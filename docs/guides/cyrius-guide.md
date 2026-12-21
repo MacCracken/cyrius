@@ -12336,7 +12336,10 @@ and there `CYRIUS_KERNEL` means what it means to `CYRIUS_TARGET_WIN=1 cycc` and 
 knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
 on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; no sign is read, so `-1` is 0 — unset
 keeps the uncapped default; through 6.7.20 a byte above `9` — a letter or `:`, after the digits or in
-their place — faulted `cycc`). The CLI reads its home and `TEMP`, and sets the variables it hands the
+their place — faulted `cycc`). Since 6.8.0 the aarch64 compilers (`cycc_aarch64`, the arm64 macOS
+and the native ARM compiler) read `CYRIUS_REGALLOC_PICKER_CAP` and `CYRIUS_REGALLOC_DUMP` the same way,
+for their float register class (float locals in v16-v31): `=0` keeps every local in its slot, `DUMP=1`
+prints an `fr:` line per local given a register. The CLI reads its home and `TEMP`, and sets the variables it hands the
 compiler and a test (`CYRIUS_TEST_DIR`, …), through the same W calls.
 
 > ⚠ Setting one from `cmd.exe`: write `set CYRIUS_STATS=1&& cycc.exe …` with **no

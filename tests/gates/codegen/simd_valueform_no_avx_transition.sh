@@ -83,6 +83,13 @@ fn _cpu_report(): i64 {
 }
 EOF
 build() { cat "$T/head.cyr" "$T/$1.cyr" | "$CC" > "$T/$1" 2>/dev/null || { echo "FAIL simd_valueform_no_avx_transition: $1 fixture did not compile"; exit 1; }; chmod +x "$T/$1"; }
+# Axis 1's two fixtures are built with the float register class off (CYRIUS_REGALLOC_PICKER_CAP=0, every local in
+# memory), as they were measured: since 6.8.0 (the perf issue's B8) the class keeps the halves of `a` and `b` in
+# xmm6-xmm9 and stores the unread `t` nowhere, and the loop — 13 register instructions — then runs at the speed of where
+# it lands: 1.95 or 2.75 ms for 2,880,000 iterations, alternating as the same loop moves by 31 bytes (a Ryzen AI 9 HX
+# PRO 370), so the honest ratio read 100 % or 141 % by placement alone. The axis is about the AVX transition, which the
+# class neither adds nor hides (a fn holding a VEX instruction keeps the class off). CHANGELOG [6.8.0]
+buildm() { cat "$T/head.cyr" "$T/$1.cyr" | CYRIUS_REGALLOC_PICKER_CAP=0 "$CC" > "$T/$1" 2>/dev/null || { echo "FAIL simd_valueform_no_avx_transition: $1 fixture did not compile"; exit 1; }; chmod +x "$T/$1"; }
 best_cpu() {  # best of 5 of the CPU time the fixture reports, in µs; `x` when a run printed none
   b=999999999; r=0
   while [ $r -lt 5 ]; do
@@ -150,7 +157,7 @@ fn main(): i64 {
     return 0;
 }
 EOF
-build std; build ref
+buildm std; buildm ref
 ratio_rounds axis1 "$T/std" "$T/ref" 170
 S=$RA; F=$RB; R100=$RR; RN1=$RN
 [ "$F" -ge 100000 ] || { echo "FAIL simd_valueform_no_avx_transition axis1: too-fast — the reference ran in ${F}us, under 100,000 (a ratio of short runs is noise; lengthen the fixtures, or the fixture is broken)"; exit 1; }

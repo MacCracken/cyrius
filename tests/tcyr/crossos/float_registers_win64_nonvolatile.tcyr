@@ -15,7 +15,10 @@
 # end in each way a fn can: the epilogue with one register and with all ten, a tail jump, a tail jump inside a loop,
 # a fn that pushes and calls after its intervals end (a save area the frame did not grow for lies under rsp, where
 # those writes land), and a tail jump inside a loop reached before the fn's first float local (that exit lays down no
-# restore block, so the class stays off for the fn). Each fn's value is checked against the same arithmetic through
+# restore block, so the class stays off for the fn), and (6.8.0, B8) a fn of 16-byte vectors (`vten`): Win64 passes and
+# returns a vector by address, so there the class holds one only where it arrives and is read whole — the parameters of
+# the value forms `vten` calls (lib/simd.cyr `f64v2_add`, `f64v2_mul`), in xmm6 and xmm7 — and every bit of each comes
+# back, the upper half too. Each fn's value is checked against the same arithmetic through
 # calls on every target; the harness rows are PE-only (System V's xmm6-xmm15 are volatile), and a named SKIP
 # elsewhere.
 #
@@ -30,6 +33,7 @@
 # green. tests/gates/codegen/float_temporaries_in_xmm.sh row (11) replays them. CHANGELOG [6.8.0]
 include "lib/syscalls.cyr"
 include "lib/assert.cyr"
+include "lib/simd.cyr"
 
 fn bits(v) { return v; }
 fn A(a: f64, b: f64): f64 { return a + b; }
@@ -156,6 +160,27 @@ fn gap_oracle(n: i64): i64 {
     return s;
 }
 fn plain(n: i64): i64 { var s = 0; var i = 0; while (i < n) { s = s + i * 3; i = i + 1; } return s; }
+# 16-byte vectors (6.8.0, B8): on System V `x`, `h` and `g` stay in xmm6 and up; on Win64 the value forms it calls hold
+# their parameters there (a vector is passed by address).
+fn vten(a: f64, n: i64): i64 {
+    var x: f64v2 = f64v2_make(bits(a), bits(a * 2.0));
+    var h: f64v2 = f64v2_splat(bits(0.5));
+    var g: f64v2 = f64v2_splat(bits(1.25));
+    var acc: f64v2 = f64v2_splat(bits(0.0));
+    var i = 0;
+    while (i < n) { acc = f64v2_add(f64v2_mul(acc, h), f64v2_mul(x, g)); i = i + 1; }
+    var r = f64v2_lo(acc) * 3 + f64v2_hi(acc);
+    return r;
+}
+fn vten_oracle(a: f64, n: i64): i64 {
+    var lo: f64 = a;
+    var hi: f64 = M(a, 2.0);
+    var acl: f64 = 0.0;
+    var ach: f64 = 0.0;
+    var i = 0;
+    while (i < n) { acl = A(M(acl, 0.5), M(lo, 1.25)); ach = A(M(ach, 0.5), M(hi, 1.25)); i = i + 1; }
+    return bits(acl) * 3 + bits(ach);
+}
 
 # ── a callee whose asm writes xmm6-xmm15 ──────────────────────────────────────────────────────
 fn clobber(): i64 {
@@ -196,6 +221,7 @@ assert_eq(loop_tail(0.75, 2), loop_tail_oracle(0.75, 2), "loop_tail: the loop's 
 assert_eq(with_call(1.5), with_call_oracle(1.5), "with_call: pushes and calls after its intervals");
 assert_eq(gap(9), gap_oracle(9), "gap: a tail jump before the first float local");
 assert_eq(gap(2), gap_oracle(2), "gap: the loop's end");
+assert_eq(vten(1.5, 6), vten_oracle(1.5, 6), "vten: 16-byte vectors in the class");
 test_group("no float local stays in xmm6-xmm15 across a call");
 var across_want: f64 = A(M(A(M(A(M(A(M(1.5, 2.0), 1.0), 2.0), 1.0), 2.0), 1.0), 2.0), 1.0);
 assert_eq(across(1.5, 4), across_want, "an accumulator across a call into asm that writes xmm6-xmm15");
@@ -329,6 +355,14 @@ fn row_gap(): i64 {
     XR = got;
     return _xs_lost();
 }
+fn row_vten(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = vten(1.5, 6);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
 fn row_with_call(): i64 {
     _xs_marks();
     _xs_set(&XB);
@@ -352,6 +386,8 @@ assert_eq(row_with_call(), 0, "with_call: kept by a fn that pushes and calls aft
 assert_eq(XR, with_call_oracle(1.5), "with_call: its value");
 assert_eq(row_gap(), 0, "gap: kept by a fn whose tail jump comes before its first float local");
 assert_eq(XR, gap_oracle(9), "gap: its value");
+assert_eq(row_vten(), 0, "vten: all 128 bits of the registers its vectors used kept");
+assert_eq(XR, vten_oracle(1.5, 6), "vten: its value");
 #endif
 
 var r = assert_summary();

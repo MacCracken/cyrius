@@ -25,25 +25,39 @@
 # over as the call's argument is, the left one's copy dropped when the right one can change nothing (its parse ran: the
 # first word it loaded stays, 3 instructions). A method returning a struct over 8 bytes is replayed too, and a
 # by-value `self` read in place (`_ilsp_plan`'s receiver).
+# Since 6.8.0 (B6) the fields of a struct local whose address never escapes are register candidates: the picker barred
+# every word of a struct local (and, after a replay, every slot one ever had), so `d`, the replay's `r` and `q` (a slot a
+# replay gave back) stayed in the frame. A struct whose words only ever move at their own slots now gives each word an
+# interval of its own (src/frontend/parse/fn/body_pass.cyr `_agg_bar`: a span is barred whole when any of its slots has a
+# reference the picker cannot rewrite — `&a`, a struct passed or copied by its address, a pair's rdx half, a narrow
+# field), an f64 word the float class's (`_agg_fw`), and `pi` / `pj` (`*P` locals) the general class's. With the box of a
+# replayed `: f64` result left out (float_temporaries_in_xmm.sh (12)) the operator loop went from 119 to 96 a pair,
+# 1.23x the f64 loop's 78 (the issue's acceptance: 1.25x, judged in (3)). What is left: pi's fields read again each
+# pair (the f64 form hoists them by hand, 11), the replay's result copied into `d` (3: a3's copy), the left operand's
+# first-word load and `_sc_post`'s (4, dead in the call path too). A straight-line fn now pays for a struct word in a
+# callee-saved register what it pays for a local there (a save and a restore: `iadd` 24 -> 28, its locals' twin 28;
+# `opair` 38 -> 46, its four words).
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads x86: FAIL by name without one).
 #   (1) x86: `a.x += h` and the other field forms on a frame struct emit no lea, at instruction ceilings (a ratchet:
-#       lower one when the code shrinks); an f32 field and a packed i64 keep theirs.
+#       lower one when the code shrinks); an f32 field and a packed i64 keep theirs. (B6) `iadd`'s struct costs no
+#       more than the same three locals (`iadd_s`): its words are given callee-saved registers as locals are.
 #   (2) aarch64, cross-built: the same fns' instruction counts (each fn's size by CYRIUS_SYMS / 4).
 #   (3) the pair loops (every pair takes the `r2 < h2` branch, so the loop is straight-line and its static
 #       instructions, plus those of each fn it calls, are what one pair executes): f64 locals, struct fields
 #       hand-inlined, struct values through an operator and `len2`, and (6.8.0, B2) the same two fns marked `#inline`
 #       and called by name, replayed with their struct parameters and result copied (`named`: 186 a pair while they were
 #       calls; 157 copying their struct parameters, B2), and (B4) the same two marked, the operator written `-`
-#       (`opinl`) — ceilings, and one digest for all five.
-#       The 1.25x ratio of the issue's acceptance is printed, not judged, until its last bite.
+#       (`opinl`) — ceilings, and one digest for all five. (B6) the issue's acceptance, judged: the operator loop
+#       costs at most 1.25x the f64-locals loop; the unmarked loop's ratio (calls) is printed.
 #   (4) CYRIUS_IR=1 builds the default build's bytes on the loops and the crossos rows.
 #   (5) tests/tcyr/crossos/struct_field_frame_slots.tcyr and (6.8.0, B2) inline_struct_values.tcyr pass whole by
 #       default and under CYRIUS_IR=3, CYRIUS_DCE=1,
 #       CYRIUS_PIE=1, CYRIUS_BOUNDS=1, CYRIUS_COVERAGE=1 and CYRIUS_REGALLOC_PICKER_CAP=0, and the loops keep
 #       their digest under each.
 #   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too; and (B2)
-#       replays of struct-valued fns there, and (B4) of an operator and a method.
+#       replays of struct-valued fns there, and (B4) of an operator and a method; and (B6, a regression row) a struct
+#       local's i64 and f64 words accumulated around a suspend in a loop against its address-taken twin.
 #   (7) the crossos rows and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
 #   (8) (6.8.0, B3) a struct parameter read in place: x86 and aarch64 instruction ceilings for an argument that is a
 #       local, a local's field, a field through a `*T` parameter and through a global pointer, and a global, each read
@@ -53,6 +67,9 @@
 #   (9) (6.8.0, B4) operators and methods replayed: x86 instruction ceilings with no call and no lea for an operator on
 #       local operands (a struct and a word result, a pair) and through pointers, one lea (the receiver's address, which
 #       goes unused) for a method reading a by-value `self` in place and one returning 24 bytes; aarch64 ceilings.
+#  (10) (6.8.0, B6) x86: a struct local of i64 words and one of f64 words, whose addresses never escape, hold their
+#       words in registers through a loop (no frame reference in it); one whose address is taken (`&a`), one passed by
+#       value to a call and one received as a 16-byte pair (rdx) keep theirs in the frame; the probe's value.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): no field at its slot (1, 3); word k at slot li + k, a narrow
 # field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a field store recorded to
@@ -109,6 +126,14 @@
 # mutant: op_term_rhs src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (_op_opd_cont(S, rb, TOKTYP(S, j)) == 1) { return 0 - 1; }\n" => "" -> "(5) default: tests/tcyr/crossos/inline_struct_values.tcyr does not compile"
 # mutant: self_copied src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (p0 == 1) { if (load64(_ilsp_q(sp, 0) + 40) > 0) { s0 = 1; } }" => "" -> "(9) mlen"
 # mutant: self_calm src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (s0 == 1) { if (calm == 1) { m = m | _ilsp_one(S, fi, rec, 0, _ilsp_q(sp, 0)); } }" => "    if (s0 == 1) { m = m | _ilsp_one(S, fi, rec, 0, _ilsp_q(sp, 0)); }" -> "(5) default inline_struct_values"
+# The aggregate bar (B6): re-imposed on every aggregate (3, 10); a span not tainted by the flags it is judged on (the
+# float class's: a word reached through `&a` given a register, 5); the spans a replay's window registered ignored (the
+# 6.7.23 vector copy's second word, and replays' parameter copies, 5); a replay window's f64 words not recorded for
+# the float class (3).
+# mutant: agg_bar_reimposed src/frontend/parse/fn/body_pass.cyr _agg_bar "            if (w > 0) { if (_agg_hit(li, w, taint, out) == 1) {" => "            if (w > 0) { if (1 == 1) {" -> "(10) gi"
+# mutant: agg_taint_unread src/frontend/parse/fn/body_pass.cyr _agg_hit "            if (load8(taint + s) != 0) { return 1; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: agg_window_spans_ignored src/frontend/parse/fn/body_pass.cyr _agg_w "    if (_inl_any == 1 && _agg_span != 0) {" => "    if (_inl_any == 2 && _agg_span != 0) {" -> "(5) default inline_struct_values"
+# mutant: agg_window_fw_lost src/frontend/parse/fn/inline.cyr _inl_win_end "    _agg_fw_take(S, lo, top);" => "" -> "(3) opinl"
 # mutant: np_ignored src/frontend/parse/fn/call_agg.cyr _sc_pre "    if (_sc_np == 1) { return t; }   # 6.8.0: the replay's `return` copies into it (`_inl_dst`)\n" => "" -> "(9) osub"
 # mutant: meth_np_unset src/frontend/parse/decl/field.cyr _field_load_on "        _sc_np = m_il;\n" => "" -> "(9) mneg"
 # CHANGELOG [6.8.0]
@@ -154,11 +179,12 @@ struct Pk { s: i32; w: i64; }
 struct Ov { v: V3; n: i64; }
 fn cadd(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; a.x += h; a.z -= a.y; return a.x + a.z; }
 fn iadd(k: i64): i64 { var a: I3; a.a = k; a.b = k; a.c = 3; a.b += k; a.c *= a.b; return a.c; }
+fn iadd_s(k: i64): i64 { var a = k; var b = k; var c = 3; b += k; c *= b; return c; }
 fn fcpy(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var o: Ov; o.v = a; o.n = 2; var q: V3 = o.v; q = o.v; return q.y; }
 fn narrow(k: i64): i64 { var f: Fm; f.f = f32_from(1.5); f.g = f.f; f.d = 2.0; return f.g; }
 fn packed(k: i64): i64 { var p: Pk; p.s = 1; p.w = k; p.w += 1; return p.w; }
 fn after(): i64 { return 0; }
-syscall(60, iadd(2) + packed(3) - 22);
+syscall(60, iadd(2) + packed(3) - 22 + iadd_s(1) - 6);
 PROBE
 if CYRIUS_SYMS="$T/syms" "$T/cc" < "$T/shape.cyr" > "$T/shape" 2> "$T/shape.err" && [ -s "$T/shape" ] && [ -s "$T/syms" ]; then
     dis "$T/shape" "$T/shape.dis"
@@ -180,12 +206,16 @@ if CYRIUS_SYMS="$T/syms" "$T/cc" < "$T/shape.cyr" > "$T/shape" 2> "$T/shape.err"
         elif [ "$1" -gt 0 ] && [ "$1" -le "$ceil" ] && [ "$2" = "$leas" ]; then ok "(1) $f: $1 instructions, $2 lea"
         else bad "(1) $f: $1 instructions (want 1..$ceil), $2 lea (want $leas)"; fi
     done <<'WANT'
-cadd 33 0
-iadd 24 0
-fcpy 34 0
+cadd 19 0
+iadd 28 0
+fcpy 22 0
 narrow 0 +
 packed 0 +
 WANT
+    set -- $(count iadd); ni=$1
+    set -- $(count iadd_s); ns=$1
+    if [ "$ni" -gt 0 ] && [ "$ni" -le "$ns" ]; then ok "(1) iadd's struct costs no more than its locals' twin ($ni <= $ns)"
+    else bad "(1) iadd: $ni instructions, its locals' twin iadd_s $ns (want no more)"; fi
     chmod +x "$T/shape"
     rc=0; timeout 20 "$T/shape" || rc=$?
     if [ "$rc" = 250 ]; then ok "(1) the shapes exit 250"; else bad "(1) the shapes exit $rc, want 250"; fi
@@ -293,14 +323,20 @@ while read -r l ceil; do
     if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(3) $l: $n instructions a pair"
     else bad "(3) $l: $n instructions a pair (want 1..$ceil)"; fi
 done <<'WANT'
-f64 106
-fields 114
-values 187
-named 122
-opinl 126
+f64 78
+fields 89
+values 161
+named 92
+opinl 96
 WANT
+# 6.8.0 (B6): the issue's acceptance — the struct-value loop (its operator and len2 marked, a2) at most 1.25x the f64 one
+if [ "$N_f64" -gt 0 ] && [ "$N_opinl" -gt 0 ] && awk -v a="$N_opinl" -v b="$N_f64" 'BEGIN { exit !(a * 100 <= b * 125) }'; then
+    ok "(3) the struct-value loop / the f64-locals loop = $N_opinl / $N_f64 = $(awk -v a="$N_opinl" -v b="$N_f64" 'BEGIN { printf "%.3f", a / b }') (at most 1.25)"
+else
+    bad "(3) the struct-value loop / the f64-locals loop = $N_opinl / $N_f64 (want at most 1.25)"
+fi
 if [ "$N_f64" -gt 0 ]; then
-    echo "  note: (3) struct values / f64 locals = $N_values / $N_f64 = $(awk -v a="$N_values" -v b="$N_f64" 'BEGIN { printf "%.2f", a / b }') (the acceptance line is 1.25)"
+    echo "  note: (3) the unmarked struct values (two calls a pair) / f64 locals = $N_values / $N_f64 = $(awk -v a="$N_values" -v b="$N_f64" 'BEGIN { printf "%.2f", a / b }')"
 fi
 
 # ── row 9 (6.8.0, B4): operators and methods replayed ───────────────────────────────────────────
@@ -351,12 +387,12 @@ if CYRIUS_SYMS="$T/opsh.syms" "$T/cc" < "$T/opsh.cyr" > "$T/opsh" 2> "$T/opsh.er
         if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ] && [ "$l" = "$leas" ] && [ "$c" = 0 ]; then ok "(9) $f: $n instructions, $l lea, no call"
         else bad "(9) $f: $n instructions (want 1..$ceil), $l lea (want $leas), $c call (want 0)"; fi
     done <<'WANT'
-osub 49 0
-optr 59 0
-odot 42 0
-opair 38 0
-mlen 36 1
-mneg 43 1
+osub 32 0
+optr 54 0
+odot 28 0
+opair 46 0
+mlen 34 1
+mneg 38 1
 WANT
     chmod +x "$T/opsh"
     rc=0; timeout 20 "$T/opsh" || rc=$?
@@ -525,6 +561,71 @@ else
     bad "(6) operators and methods in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro3.err")"
 fi
 
+# 6.8.0 (B6; a regression row, green before it): a coroutine body's struct local accumulating its i64 and f64 words
+# around a suspend, in a loop, against its twin with the struct's address taken (`var kp: *H3 = &a;`, read through kp).
+# A coroutine body is off for both register classes (`_cur_fn_has_closure`) and its fields keep the heap frame's address
+# form (`_fld_slot`), so B6's bar must change neither: the same 69112000. Here, not in inline_struct_values.tcyr with
+# the other B6 shapes, because an `async fn` needs CYRIUS_ASYNC=1, which a .tcyr cannot set; x86 only (aarch64 has no
+# coroutine frame: "`async fn` mid-body suspend is x86-only so far").
+sed -n '1,6p' "$T/coro.cyr" > "$T/coro4.cyr"
+cat >> "$T/coro4.cyr" <<'PROBE'
+struct H3 { k: i64; v: f64; w: f64; }
+fn nopark(): i64 { return 0; }
+async fn b6coro_r(C): i64 {
+    var a: H3;
+    a.k = 2; a.v = 1.5; a.w = 0.25;
+    var i = 0;
+    while (i < 3) {
+        a.k = a.k * 3 + i;
+        a.v = a.v * 1.5 + a.w;
+        var s = await nopark();
+        a.w = a.w + a.v * 0.5;
+        a.k = a.k + s;
+        i = i + 1;
+    }
+    return a.k * 1000000 + f64_to(a.v * 1000.0) + f64_to(a.w * 10.0) * 100000;
+}
+async fn b6coro_m(C): i64 {
+    var a: H3;
+    var kp: *H3 = &a;
+    a.k = 2; a.v = 1.5; a.w = 0.25;
+    var i = 0;
+    while (i < 3) {
+        a.k = a.k * 3 + i;
+        a.v = a.v * 1.5 + a.w;
+        var s = await nopark();
+        a.w = a.w + a.v * 0.5;
+        a.k = a.k + s;
+        i = i + 1;
+    }
+    return kp.k * 1000000 + f64_to(kp.v * 1000.0) + f64_to(kp.w * 10.0) * 100000;
+}
+fn drive(C): i64 {
+    var r = 0;
+    var n = 0;
+    while (n < 8) { r = future_force(C); n = n + 1; }
+    return r;
+}
+fn main(): i64 {
+    alloc_init();
+    var r1 = drive(b6coro_r(0));
+    var r2 = drive(b6coro_m(0));
+    if (r1 != r2) { syscall(60, 1); }
+    if (r1 != 69112000) { syscall(60, 2); }
+    syscall(60, 0);
+    return 0;
+}
+var e = main();
+PROBE
+if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro4.cyr" > "$T/coro4" 2> "$T/coro4.err" && [ -s "$T/coro4" ]; then
+    chmod +x "$T/coro4"
+    rc=0; timeout 20 "$T/coro4" || rc=$?
+    if [ "$rc" = 0 ]; then ok "(6) B6 in a coroutine body: a struct local's i64 and f64 words around a suspend, its twin's value (69112000)"
+    else bad "(6) B6 in a coroutine body: exit $rc, want 0 (1: the twin differs; 2: not 69112000)"; fi
+else
+    bad "(6) B6 in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro4.err")"
+fi
+
 # ── row 8 (6.8.0, B3): a struct parameter the body only reads is read where its argument lives ────────────
 cat > "$T/ips.cyr" <<'PROBE'
 struct V3 { x: f64; y: f64; z: f64; }
@@ -567,13 +668,13 @@ if CYRIUS_SYMS="$T/ips.syms" "$T/cc" < "$T/ips.cyr" > "$T/ips" 2> "$T/ips.err" &
         if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ] && [ "$l" = 0 ]; then ok "(8) $f: $n instructions, no lea"
         else bad "(8) $f: $n instructions (want 1..$ceil), $l lea (want 0)"; fi
     done <<'WANT'
-ploc 35
-pfld 37
-pptr 27
-pgptr 29
-pglob1 22
-pglob 45
-pmany 50
+ploc 21
+pfld 23
+pptr 25
+pgptr 27
+pglob1 20
+pglob 34
+pmany 39
 WANT
     chmod +x "$T/ips"
     rc=0; timeout 20 "$T/ips" || rc=$?
@@ -603,6 +704,60 @@ PROBE
         bad "(8) the null probe ($w) does not compile: $(grep -m1 '^error' "$T/nul_$w.err")"
     fi
 done
+
+# ── row 10 (6.8.0, B6): a struct local whose address never escapes keeps its words in registers ─────────────
+cat > "$T/g10.cyr" <<'PROBE'
+struct I3 { a: i64; b: i64; c: i64; }
+struct V3 { x: f64; y: f64; z: f64; }
+struct P2 { a: i64; b: i64; }
+fn mk2(a, b): P2 { var r: P2; r.a = a; r.b = b; return r; }
+fn sum3(v: V3): f64 { return v.x + v.y + v.z; }
+fn gi(k: i64): i64 { var a: I3; a.a = k; a.b = 1; a.c = 2; var i = 0; while (i < 50) { a.a = a.a + a.b; a.b = a.c ^ i; a.c = a.a + 1; i = i + 1; } return a.a + a.b + a.c; }
+fn gf(h: f64): f64 { var a: V3; a.x = h; a.y = 0.5; a.z = 0.0; var i = 0; while (i < 50) { a.z = a.z + a.x * a.y; a.x = a.x * 0.5 + a.y; i = i + 1; } return a.x + a.z; }
+fn ge(h: f64): f64 { var a: V3; a.x = h; a.y = 0.5; a.z = 0.0; var p: *V3 = &a; var i = 0; while (i < 50) { a.z = a.z + a.x * a.y; a.x = a.x * 0.5 + a.y; i = i + 1; } return a.x + p.z; }
+fn gc(h: f64): f64 { var a: V3; a.x = h; a.y = 0.5; a.z = 0.0; var s: f64 = 0.0; var i = 0; while (i < 50) { a.z = a.z + a.x * a.y; a.x = a.x * 0.5 + a.y; s = s + sum3(a); i = i + 1; } return s; }
+fn gp(k: i64): i64 { var p: P2 = mk2(k, 3); var i = 0; while (i < 50) { p.a = p.a + p.b; p.b = p.b ^ i; i = i + 1; } return p.a + p.b; }
+fn after(): i64 { return 0; }
+fn main(): i64 {
+    var s: f64 = gf(1.0) + ge(1.0) + gc(1.0);
+    return (gi(3) + gp(2) + f64_to(s * 100.0)) & 255;
+}
+syscall(60, main());
+PROBE
+if CYRIUS_SYMS="$T/g10.syms" "$T/cc" < "$T/g10.cyr" > "$T/g10" 2> "$T/g10.err" && [ -s "$T/g10" ] && [ -s "$T/g10.syms" ]; then
+    dis "$T/g10" "$T/g10.dis"
+    # frame <fn>: "<instructions of fn's innermost loop> <its frame references>" (the shortest backward jump's range)
+    frame() {
+        set -- $(span "$1" "$T/g10.syms")
+        [ $# = 2 ] || { echo "0 0"; return; }
+        awk -v lo="$1" -v hi="$2" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+            { a = $1; sub(/:$/, "", a); a = pad(a) }
+            a >= pad(lo) && a < pad(hi) { n++; ad[n] = a; ln[n] = $0 }
+            END { best = -1; bi = 0; bt = ""
+                for (i = 1; i <= n; i++) if (ln[i] ~ /\tj[a-z]+[ \t]+(0x)?[0-9a-f]+/) {
+                    t = ln[i]; sub(/.*\tj[a-z]+[ \t]+(0x)?/, "", t); sub(/[^0-9a-f].*/, "", t); t = pad(t)
+                    if (t < ad[i]) { c = 0; for (j = 1; j <= i; j++) if (ad[j] >= t) c++; if (best < 0 || c < best) { best = c; bi = i; bt = t } } }
+                m = 0; for (j = 1; j <= bi; j++) if (ad[j] >= bt && ln[j] ~ /\[rbp-/) m++
+                print best + 0, m + 0 }' "$T/g10.dis"
+    }
+    while read -r f want what; do
+        set -- $(frame "$f")
+        if [ "$1" -gt 0 ] && { { [ "$want" = 0 ] && [ "$2" = 0 ]; } || { [ "$want" = + ] && [ "$2" -ge 3 ]; }; }; then
+            ok "(10) $f: $2 frame references in its loop ($what)"
+        else bad "(10) $f: $2 frame references in its $1-instruction loop (want $want: $what)"; fi
+    done <<'WANT'
+gi 0 i64 words in registers
+gf 0 f64 words in registers
+ge + its address taken: in the frame
+gc + passed by value to a call: in the frame
+gp + a 16-byte pair result: in the frame
+WANT
+    chmod +x "$T/g10"
+    rc=0; timeout 20 "$T/g10" || rc=$?
+    if [ "$rc" = 77 ]; then ok "(10) the probe exits 77"; else bad "(10) the probe exits $rc, want 77"; fi
+else
+    bad "(10) the probe does not compile: $(grep -m1 '^error' "$T/g10.err")"
+fi
 
 # ── rows 2 and 7: aarch64, cx, PE ───────────────────────────────────────────────────────────────
 A64=""; CXCC=""; WINE=0

@@ -188,9 +188,9 @@ fn _resolve_field_base_addr(S, idx, sid): i64 {
 # address form cost a lea, an add and a load (a push, lea, add, pop and store to write it). The slot of the field at
 # `off` of aggregate `idx` (PARSE_FIELD_LOAD's encoding), `w` its width (`_fld_lw`), or -1 for the address form: a
 # narrow or f32 field, one at an offset no slot starts at (a packed struct), a global's, a capture's, a pointer-mode
-# local's (its slot holds the address), a vector's, a word outside the span the register picker bars
-# (`_fn_ra_pick`'s aggregate span: no field slot is ever promoted), and in a coroutine body, whose heap frame
-# ascends (`_ECORO_AGG_OFF`). CHANGELOG [6.8.0]
+# local's (its slot holds the address), a vector's, a word outside the aggregate's recorded span (its words are what the
+# register picker judges together: since 6.8.0 those of an aggregate no other reference reaches are each a register
+# candidate, `_agg_bar`), and in a coroutine body, whose heap frame ascends (`_ECORO_AGG_OFF`). CHANGELOG [6.8.0]
 fn _fld_slot(S, idx, off, w): i64 {
     if (w != 8) { return 0 - 1; }
     if ((off & 7) != 0) { return 0 - 1; }

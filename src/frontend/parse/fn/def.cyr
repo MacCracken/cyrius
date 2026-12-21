@@ -4014,28 +4014,25 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 # is asking, so the reference scan above (`_ra_scan_refs`, the same walk as the
                 # use counts since 6.7.20) fills a per-local flag and every later lookup is O(1).
 
-                # v6.5.57 — AN AGGREGATE'S NON-BASE WORDS ARE INVISIBLE TO THE SCAN ABOVE.
-                # A struct field or vector lane is reached as `lea rcx,[rbp+base]` then
-                # `mov [rcx+off]`, so ONLY the aggregate's base slot ever appears as an rbp
-                # disp32. Its second and later words are named by no `[rbp+disp]` reference at
-                # all, so the lea test cannot mark them and the picker was free to promote one
-                # — while the field write that really sets it goes through rcx and never
-                # reaches the register. The read then returns whatever the register held.
-                #
-                # ⚠ LATENT SINCE THE PICKER EXISTED, and it stayed latent only because those
-                # words were referenced at most once, below the `iv_c > 1` candidacy threshold.
-                # v6.5.57's aggregate-assignment copy adds a second reference and trips it:
-                # `a` / `var b: P2 = a` / `var c: P2` / `c = a` made `b.y` read 11 instead of 22.
-                # Confirmed by construction — `CYRIUS_REGALLOC_PICKER_CAP=0` makes the same
-                # source correct.
-                #
-                # An aggregate is never a good register candidate anyway (its fields are
-                # addressed, not held), so mark every slot it spans (`_ra_agg_mark`, parse/fn/body_pass.cyr). Slots
-                # descend from the named slot, matching `_try_struct_copy_init`'s `named - i` layout.
+                # THE AGGREGATE BAR. A word of an aggregate the scan above cannot see — reached through
+                # `lea rcx,[rbp+base]` then `mov [rcx+off]`, named by no `[rbp+disp]` of its own — must
+                # not be promoted: its write goes through rcx and never reaches the register (v6.5.57: the
+                # picker promoted `b.y`, which then read 11 instead of 22, so every slot an aggregate spans
+                # was barred). Since 6.8.0 an 8-byte field is one move at its own slot (decl/field.cyr
+                # `_fld_slot`), so the bar (`_ra_agg_mark` / `_agg_bar`, parse/fn/body_pass.cyr) bars an
+                # aggregate whole only when a slot of its span holds a reference the scans flag (a lea of any
+                # word, a pair's rdx half, a vector move, a narrow field's address form); otherwise each word
+                # is a candidate of its own. Slots descend from the named slot, matching
+                # `_try_struct_copy_init`'s `named - i` layout. CHANGELOG [6.5.57] [6.8.0]
+                # 6.8.0 — the float class first: its scan judges the 16-byte vectors whose every reference is their own
+                # whole move and takes back the flags those moves set, before the bar (`_fr_scan`, `_fr_vec_unbar`); the
+                # float locals and vectors it keeps in xmm6-xmm15 for their interval are barred here (`ra_unsafe`), and
+                # the rest stay candidates of the class below. CHANGELOG [6.8.0]
+                var fr_on = _fr_scan(S, ra_start, ra_end, ra_flc);
+                if (fr_on == 1) { _fr_vec_unbar(ra_flc, &ra_unsafe); }
                 _ra_agg_mark(S, ra_flc, &ra_unsafe);
-                # 6.8.0 — the float class first: float locals it keeps in xmm6-xmm15 for their interval are barred
-                # here (`ra_unsafe`), and the rest stay candidates of the class below. CHANGELOG [6.8.0]
-                var fr_n = _fr_pick(S, ra_start, ra_end, ra_flc, &ra_unsafe);
+                var fr_n = 0;
+                if (fr_on == 1) { fr_n = _fr_pick(S, ra_start, ra_end, ra_flc, &ra_unsafe); }
                 var iv_li = ra_pslots;
                 while (iv_li < ra_flc) {
                     var iv_c = load64(&ra_counts + iv_li * 8);
@@ -4086,6 +4083,8 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
             }
         }
     }
+    # 6.8.0 — aarch64 has no general class: the float class runs alone (parse/fn/body_pass.cyr). CHANGELOG [6.8.0]
+    if (_AARCH64_BACKEND == 1) { _fr_pick_alone(S, fn_start, GCP(S)); }
     _frk_clear();   # 6.8.0: this fn's float emitter records are spent (`_frk_note`, parse/fn/body_pass.cyr)
     return 0;
 }
@@ -4972,6 +4971,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # Skip regalloc when body contains asm. Misframed at v5.6.22 ship as
     # an "alignment regression" — the actual bug is layout mismatch.
     var _has_inline_asm = _fn_has_inline_asm(S);
+    _cur_fn_asm = _has_inline_asm;   # 6.8.0: the aarch64 float class is off for it (`_fr_pick_alone`)
 
     # v5.6.24 default-on: _ra_auto_cap semantics:
     #   < 0  → uncapped (every eligible fn) — DEFAULT

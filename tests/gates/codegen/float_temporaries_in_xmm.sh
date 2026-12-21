@@ -38,7 +38,8 @@
 #       ends last rather than the one used least: 130).
 #   (9) CYRIUS_IR=2's node dump: each slot reference the class rewrote is a raw emit (`ir_retag_raw`), so no IR pass
 #       reads it as a slot access; the fn still exits 48.
-#  (10) every jump of the fns of the two float rows (crossos/f32_into_f64_widens.tcyr, float_locals_in_registers.tcyr)
+#  (10) every jump of the fns of the two float rows (crossos/f32_into_f64_widens.tcyr, float_locals_in_registers.tcyr,
+#       its 16-byte vectors' fns too)
 #       lands on an instruction start, in the ELF and in the Mach-O x86_64 build: a NOP run the class left inside a
 #       batch kernel's loop, whose `jge` the compactor does not repair, was deleted and the loop's exit landed inside
 #       the next instruction (a SIGSEGV on ach; the slot numbering there put the class on the kernel's stash).
@@ -50,6 +51,21 @@
 #       an exit (the class is off there and nothing compacts them), `gap` (an exit before its first float local) saves
 #       none, CYRIUS_IR=1 builds the default bytes, and a UEFI build of `ten` saves and restores ten. (11b) the row passes under wine (a private prefix), and under
 #       CYRIUS_IR=3; real Windows is cass's leg.
+#  (12) 6.8.0 — an `#inline` fn's `: f64` result, replayed, is not boxed into xmm0 and taken straight back (x86/float.cyr
+#       EMOVQ_X0_A / EMOVQ_A_X0: the replay's `return` left `movq rax, xmm0`, so both moves held the value already):
+#       a declaration receiving it and a fn returning it, at instruction ceilings, with no `movq xmm0, rax` next to a
+#       `movq rax, xmm0` the other way round; its values are float_locals_in_registers.tcyr's (`boxed_row`, row 3).
+#  (13) 6.8.0 (the perf issue's B8) — 16-byte vectors in the class (x86: parse/fn/body_pass.cyr `_fr_vec_ok`, x86/float.cyr
+#       `_fr_vrw`): a slot pair whose every reference is one whole 16-byte move at its base is held in one of
+#       xmm6-xmm15. (13a) the f32v4 column product (float_locals_in_registers.tcyr `vprod_r`: four splats, four
+#       multiplies, three adds a column) is at most 91 instructions a column (104 through the lane's B6 / B9 tree), names
+#       the class's registers, and an operation reads one in place (V1). (13b) each `_r` fn of its `vec_row` names them
+#       and moves fewer vectors through the frame than its twin `_m` (the same code, its vectors' addresses taken).
+#       (13c) a vector no move reads is stored nowhere (`vunread`); a word-by-word copy (`vcopy`) names none of them,
+#       and a vector whose upper word is read alone (`vhi`) keeps its store. Values: row (3); on PE the value forms
+#       hold their vector parameters and save them: row (11a) `f64v2_add`. (13d) the issue's line: one f32v4 column
+#       product (`vprod_r`) costs at most half the scalar product's instructions (`sprod_v`), counted from their loops
+#       (6.8.0's review: the line had no judged row).
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
@@ -66,6 +82,11 @@
 # the loop extension dropped (3); a NOP run inside a jump the compactor cannot repair recorded (10). Win64: the class
 # off on PE (11a); its exit blocks laid down in a fn holding a closure (11a); the saves missing, the frame not grown
 # for them, the tail jump's restore missing, the class on in a fn with an exit that laid down no block (11b).
+# A replayed `: f64` result: boxed and brought back anyway (12); the box left out after any value, not only after the
+# move it would undo — a body ending in a load then returns what xmm0 held (3). 16-byte vectors (B8): the class off for
+# them (13a); a vector named by another reference taken anyway, and one whose upper word is read alone (3); the general
+# class's flags on a judged vector kept, which bars it through its own span (13b); a vector some move reads taken for
+# dead (3); the direct value form off, so a column runs the 4-lane kernel loop (13d).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
@@ -105,6 +126,14 @@
 # mutant: freg_pe_gap_ignored src/backend/x86/float.cyr _frx_ready "    if (_frx_gap != 0) { return 0; }\n" => "" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
 # mutant: freg_pe_frame_not_grown src/backend/x86/float.cyr EFREG_SAVES "    return k * 16;" => "    return 0;" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
 # mutant: freg_pe_tail_restore_missing src/backend/x86/emit.cyr ETAILJMP "    if (_cur_fn_regalloc >= 1) { if (_frx_on == 1) { _frx_emit(S, 1); } }" => "" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
+# mutant: box_kept src/backend/x86/float.cyr EMOVQ_X0_A "    if (_fx_at(S, 1) == 5) {" => "    if (_fx_at(S, 1) == 6) {" -> "(12) rdecl"
+# mutant: box_left_out_always src/backend/x86/float.cyr EMOVQ_X0_A "    if (_fx_at(S, 1) == 5) {" => "    if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: vec_class_off src/backend/x86/float.cyr EFREG_VEC "fn EFREG_VEC(S): i64 { return 1; }" => "fn EFREG_VEC(S): i64 { return 0; }" -> "(13a)"
+# mutant: vec_other_ref_taken src/frontend/parse/fn/body_pass.cyr _fr_vec_ok "if (v == _frs_get(3, li)) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: vec_filler_unchecked src/frontend/parse/fn/body_pass.cyr _fr_vec_ok "if (_frs_get(3, li - 1) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: vec_flags_kept src/frontend/parse/fn/body_pass.cyr _fr_vec_unbar "        if (load8(ok + li) != 0) { store8(uns + li, 0); }\n" => "" -> "(13b) vacc_r"
+# mutant: vec_direct_off src/frontend/parse/expr/intrin.cyr _try_vec_direct "    if (n != lanes && n != lanes * 2) { return 0; }" => "    return 0;" -> "(13d)"
+# mutant: vec_read_taken_for_dead src/frontend/parse/fn/body_pass.cyr _fr_vec_dead "if (load8(_frs + 25344 + li) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # CHANGELOG [6.7.23] [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -311,6 +340,22 @@ inner() {
                 if (t < ad[i]) { c = 0; for (j = 1; j <= i; j++) if (ad[j] >= t) c++; if (best < 0 || c < best) best = c } }
             print best }' "$1"
 }
+# fn $3's instruction count, then the sizes of its loops (each backward jump to a target inside the fn: [target,
+# jump]), smallest first
+loops() {
+    set -- "$1" "$2" "$3" $(awk -v f="$3" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2")
+    [ $# = 5 ] || return 0
+    awk -v lo="$4" -v hi="$5" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+        { a = $1; sub(/:$/, "", a); a = pad(a) }
+        a >= pad(lo) && a < pad(hi) { n++; ad[n] = a; ln[n] = $0 }
+        END { printf "%d", n; m = 0
+            for (i = 1; i <= n; i++) if (ln[i] ~ /\tj[a-z]+[ \t]+(0x)?[0-9a-f]+/) {
+                t = ln[i]; sub(/.*\tj[a-z]+[ \t]+(0x)?/, "", t); sub(/[^0-9a-f].*/, "", t); t = pad(t)
+                if (t < ad[i] && t >= pad(lo)) { c = 0; for (j = 1; j <= i; j++) if (ad[j] >= t) c++; m++; sz[m] = c } }
+            for (i = 1; i <= m; i++) for (j = i + 1; j <= m; j++) if (sz[j] < sz[i]) { x = sz[i]; sz[i] = sz[j]; sz[j] = x }
+            for (i = 1; i <= m; i++) printf " %d", sz[i]
+            print "" }' "$1"
+}
 X6='xmm([6-9]|1[0-5])([^0-9]|$)'
 # (8a) the issue's f64-locals pair kernel: every pair takes the branch, so the inner loop's instructions are what a
 # pair executes (106 through 6.7.24; the acceptance is 100 or fewer)
@@ -409,6 +454,7 @@ else
     w1=tests/tcyr/crossos/f32_into_f64_widens.tcyr
     f1="slots args rets builtins classes words"
     f2="kern with_calls copies nan_keep nan_ops zeros singles narrowed loop_f32 int_and_float many eight rot sw tail vec8"
+    f2="$f2 vprod_r vacc_r vpar_r vcall_r vbr_r vint_r vnan_r vmany_r vwide_r vmix_r vunread"   # 6.8.0, B8
     for fmt in elf macho; do
         for pair in "$w1|$f1" "$flr|$f2"; do
             src=${pair%%|*}; fns=${pair#*|}
@@ -434,7 +480,7 @@ RS='movups[ \t]+xmm([6-9]|1[0-5]), *[^,]*rbp'
 if CYRIUS_TARGET_WIN=1 CYRIUS_SYMS="$T/nsyms" "$T/cc" < "$fnv" > "$T/nv.exe" 2> "$T/nv.err" && [ -s "$T/nv.exe" ]; then
     dis "$T/nv.exe" > "$T/nv.dis"
     # fn: <saves> <restores> <nops> <xmm6-15>; the restores are one block per exit: an exact multiple of the saves
-    for f in one ten via_tail loop_tail with_call; do
+    for f in one ten via_tail loop_tail with_call f64v2_add; do
         sv=$(fcount "$T/nv.dis" "$T/nsyms" "$f" "$SV")
         rs=$(fcount "$T/nv.dis" "$T/nsyms" "$f" "$RS")
         np=$(fcount "$T/nv.dis" "$T/nsyms" "$f" '\tnop')
@@ -492,6 +538,79 @@ else
             bad "(11b) $fnv $mode does not compile for PE: $(grep -m1 '^error' "$T/nvr.err")"
         fi
     done
+fi
+
+# ── row 12: a replayed `: f64` result is neither boxed nor brought back ─────────────────────────
+printf '#inline\nfn hyp(a: f64, b: f64): f64 { return a * a + b * b; }\nfn rdecl(a: f64, b: f64): f64 { var r: f64 = hyp(a, b); return r; }\nfn rret(a: f64, b: f64): f64 { return hyp(a, b); }\nfn after(): i64 { return 0; }\nsyscall(60, f64_to(rdecl(1.0, 2.0) + rret(2.0, 0.0)));\n' > "$T/box.cyr"
+if CYRIUS_SYMS="$T/bsyms" "$T/cc" < "$T/box.cyr" > "$T/box" 2> "$T/box.err" && [ -s "$T/box" ]; then
+    dis "$T/box" > "$T/box.dis"
+    chmod +x "$T/box"
+    rc=0; "$T/box" || rc=$?
+    while read -r f ceil; do
+        n=$(fcount "$T/box.dis" "$T/bsyms" "$f" '.')
+        set -- $(awk -v f="$f" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$T/bsyms")
+        p=$(awk -v lo="$1" -v hi="$2" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+            { a = $1; sub(/:$/, "", a); a = pad(a) } a >= pad(lo) && a < pad(hi) { l = $2 " " $3
+                if (pv == "movq xmm0,rax" && l == "movq rax,xmm0") c++; pv = l } END { print c + 0 }' "$T/box.dis")
+        if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ] && [ "$p" = 0 ]; then ok "(12) $f: $n instructions, no box taken straight back"
+        else bad "(12) $f: $n instructions (want 1..$ceil), $p \`movq xmm0, rax; movq rax, xmm0\` (want 0)"; fi
+    done <<'WANT'
+rdecl 17
+rret 16
+WANT
+    if [ "$rc" = 9 ]; then ok "(12) the replayed f64 results exit 9"; else bad "(12) the replayed f64 results exit $rc, want 9"; fi
+else
+    bad "(12) the replayed f64 probe does not compile: $(grep -m1 '^error' "$T/box.err")"
+fi
+
+# ── row 13: 16-byte vectors in the class (6.8.0, B8) ──────────────────────────────────────────
+# `flr`'s `vec_row`, x86 ELF: Intel syntax, one line per instruction (`dis`), symbols from CYRIUS_SYMS.
+FM='movupd[ \t].*rbp'                     # a vector's move at a frame slot, either way
+FS='movupd[ \t]+[^,]*rbp[^,]*, *xmm'     # a vector's store to a frame slot (GNU or LLVM objdump, Intel syntax)
+if CYRIUS_SYMS="$T/vsyms" "$T/cc" < "$flr" > "$T/vec" 2> "$T/vec.err" && [ -s "$T/vec" ]; then
+    dis "$T/vec" > "$T/vec.dis"
+    # (13a) the column product: a column is the loop's whole body (every turn runs it)
+    n=$(inner "$T/vec.dis" "$T/vsyms" vprod_r)
+    x=$(fcount "$T/vec.dis" "$T/vsyms" vprod_r "$X6")
+    v1=$(fcount "$T/vec.dis" "$T/vsyms" vprod_r '(mul|add)ps[ \t]+xmm[0-5], *xmm([6-9]|1[0-5])$')
+    if [ "$n" -gt 0 ] && [ "$n" -le 91 ] && [ "$x" -ge 8 ] && [ "$v1" -ge 4 ]; then ok "(13a) vprod_r: $n instructions a column, $x naming xmm6-xmm15, $v1 operations reading one in place"
+    else bad "(13a) vprod_r: $n instructions a column (want 1..91), $x naming xmm6-xmm15 (want >= 8), $v1 operations reading one in place (want >= 4)"; fi
+    # (13b) each shape against its twin
+    for f in vprod vacc vpar vcall vbr vint vnan vmany vwide vmix; do
+        x=$(fcount "$T/vec.dis" "$T/vsyms" "${f}_r" "$X6")
+        mr=$(fcount "$T/vec.dis" "$T/vsyms" "${f}_r" "$FM")
+        mm=$(fcount "$T/vec.dis" "$T/vsyms" "${f}_m" "$FM")
+        if [ "$x" -gt 0 ] && [ "$mr" -lt "$mm" ]; then ok "(13b) ${f}_r: $x instructions name xmm6-xmm15; $mr frame moves of a vector, its twin $mm"
+        else bad "(13b) ${f}_r: $x instructions name xmm6-xmm15 (want > 0); $mr frame moves of a vector (want fewer than its twin's $mm)"; fi
+    done
+    # (13c) the dead vector, and two the class must leave in memory
+    st=$(fcount "$T/vec.dis" "$T/vsyms" vunread "$FS")
+    if [ "$st" = 0 ]; then ok "(13c) vunread: a vector no move reads is stored nowhere"
+    else bad "(13c) vunread: $st vector stores to the frame (want 0: no move reads them)"; fi
+    x=$(fcount "$T/vec.dis" "$T/vsyms" vcopy "$X6")
+    if [ "$x" = 0 ]; then ok "(13c) vcopy: a word-by-word copy keeps its vectors in memory"
+    else bad "(13c) vcopy: $x instructions name xmm6-xmm15 (want 0: its words are moved one at a time)"; fi
+    st=$(fcount "$T/vec.dis" "$T/vsyms" vhi "$FS")
+    if [ "$st" -ge 1 ]; then ok "(13c) vhi: a vector whose upper word is read alone keeps its store"
+    else bad "(13c) vhi: no vector store to the frame (want >= 1: its upper word is read there)"; fi
+    # (13d) the issue's acceptance line "the f32v4 column product stays at least 2x cheaper than the scalar one", judged
+    # on one product's instructions (every turn of both runs its whole loop body): vprod_r's column loop (its largest) 4
+    # times, the rest of the fn once and its four `vcol` calls' bodies; sprod_v's inner loop (its smallest) 16 times, its
+    # outer loop's (its largest) own words 4 times and the rest once (both end in the same `vdig`, not counted). A loop
+    # inside the column is a value form's 4-lane kernel loop (the direct form off): 16 bytes a turn, one turn.
+    lv=$(loops "$T/vec.dis" "$T/vsyms" vprod_r) || true
+    ls=$(loops "$T/vec.dis" "$T/vsyms" sprod_v) || true
+    nc=$(fcount "$T/vec.dis" "$T/vsyms" vcol '.')
+    set -- $lv; vn=$#; vt=${1:-0}; eval "vc=\${$#}"
+    set -- $ls; sn=$#; st=${1:-0}; si=${2:-0}; eval "so=\${$#}"
+    if [ "$vn" -ge 2 ] && [ "$sn" -ge 3 ] && [ "$nc" -gt 0 ]; then
+        vp=$((vt - vc + 4 * vc + 4 * nc)); sp=$((st - so + 4 * (so - si) + 16 * si)); rr=$((sp * 100 / vp))
+        rr="$((rr / 100)).$((rr / 10 % 10))$((rr % 10))x"
+        if [ "$sp" -ge $((2 * vp)) ]; then ok "(13d) the f32v4 column product: $vp instructions, the scalar one $sp ($rr cheaper; the issue's line: at least 2x)"
+        else bad "(13d) the f32v4 column product: $vp instructions against the scalar one's $sp (only $rr cheaper; the issue's line: at least 2x)"; fi
+    else bad "(13d) cannot read the products' loops (vprod_r '$lv', want its size and a loop; sprod_v '$ls', want its size and two; vcol $nc)"; fi
+else
+    bad "(13) $flr does not compile: $(grep -m1 '^error' "$T/vec.err")"
 fi
 
 if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi

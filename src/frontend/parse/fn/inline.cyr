@@ -1742,7 +1742,7 @@ fn _inl_landed(): i64 {
 # picker stops (`_fn_ra_pick`), and every local of it lived in memory; a few thousand calls met the 16,384-slot cap. The
 # crash was the picker's: it reads which slots are part of an aggregate from their marks at the fn's end, so a vector's
 # slot given to a scalar was promoted, and the vector's own bytes went on through the frame. The slots an aggregate
-# ever had are recorded now (`_agg_ever`, SLAGG) and barred (`_agg_ever_bar`), and the picker sees as far as the
+# ever had are recorded now (`_agg_span`, SLAGG) and judged (`_agg_bar`), and the picker sees as far as the
 # highest window (`_inl_rel`). A small generic or a vector wrapper, replayed unasked, keeps its slots as before.
 # CHANGELOG [6.7.23]
 var _inl_rel = 0;   # the slot past the highest window given back in this fn
@@ -1751,6 +1751,7 @@ var _inl_xs = 0;    # the slots windows kept past the arguments' own temps (`tn`
 fn _inl_win_end(S, rec, lo, tn): i64 {
     var top = GFLC(S);
     if (top > _flc_hwm) { _flc_hwm = top; }
+    _agg_fw_take(S, lo, top);   # 6.8.0: its structs' f64 words, before their types go (the float class's)
     var i = lo;
     while (i < top) {
         SLNAME(S, i, 0 - 1);

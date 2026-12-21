@@ -1085,6 +1085,10 @@ _chk_gate "$ROOT/tests/gates/codegen/const_rhs_fold.sh"
 # float operand is pushed when the other one's code leaves the registers alone, and CYRIUS_IR=1 builds the same bytes
 # on float programs.
 _chk_gate "$ROOT/tests/gates/codegen/float_temporaries_in_xmm.sh"
+# 6.8.0 (B9): aarch64 keeps float locals in v16-v31 (no `ldur d` / `stur` of one in the pair loops' inner loops), drops
+# the move where a store takes a d register's value, a load fills the register itself or an operation reads it, and
+# refuses a local across a call, an address taken, inline asm and a store a branch lands on.
+_chk_gate "$ROOT/tests/gates/codegen/float_locals_in_v_registers.sh"
 # 6.8.0: an 8-byte field of a frame struct is read and written at its slot (`a.x += h` emits no lea), the pair loop on
 # struct values against its f64-locals form, on x86 / aarch64 / cx / PE and under the modes that rewrite code; and a
 # struct-valued `#inline` fn, operator and method replayed (in a coroutine body too), its struct parameters read in

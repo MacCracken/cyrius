@@ -2347,23 +2347,7 @@ fn EMITELF(S): i64 {
 # src/main_win.cyr), so an environment that shapes cycc's image shapes cycc.exe's alike.
 # ================================================================
 
-# The count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP / CYRIUS_DSE_CAP): `dflt`
-# when `name` is unset, else the value's leading decimal digits (0 when it starts with none — so
-# `-1` reads as 0: no sign is read). The driver spelled this loop four times; a byte below `0`
-# ended it, but a byte above `9` (a letter, `:` ...) set its index to 99999 and tested the byte
-# THERE again — 99,999 bytes past the 256-byte _env_scratch — so a value such as `2x` faulted the
-# compiler (rc 139) or read on through memory. CHANGELOG [6.7.21]
-fn _env_decimal(name, dflt): i64 {
-    var p = _read_env(name);
-    if (p == 0) { return dflt; }
-    var v = 0;
-    var i = 0;
-    while (load8(p + i) >= 48 && load8(p + i) <= 57) {
-        v = v * 10 + (load8(p + i) - 48);
-        i = i + 1;
-    }
-    return v;
-}
+# The count knobs are read by `_env_decimal` (src/backend/common/runtime.cyr, every native fork's since 6.8.0).
 
 # ONE OUTPUT FORMAT PER COMPILE (6.7.21's a36). The format knobs name three families: PE
 # (CYRIUS_TARGET_WIN=1 and / or CYRIUS_TARGET_EFI=1 — together one UEFI PE), Mach-O (CYRIUS_MACHO=1)
@@ -2428,22 +2412,15 @@ fn _x86_pe_pie_refused(pe, win, efi, pie, pie_env): i64 {
     return 1;
 }
 
-# The register allocator's knobs, read before PREPROCESS (pass 2 consults them):
-#   CYRIUS_REGALLOC_DUMP=1 (v5.6.19 O4a) prints per-fn (lidx, count, first_cp, last_cp) for every fn
-#     that runs the regalloc peephole — a value starting with `1` turns it on.
-#   CYRIUS_REGALLOC_PICKER_CAP=N (v5.6.20 O4b) caps the Poletto-Sarkar picker's assignments per fn:
-#     0 = none (every local on the stack). Unset keeps the compiled-in -1 (uncapped).
+# The register allocator's knobs, read before PREPROCESS (pass 2 consults them): CYRIUS_REGALLOC_DUMP and
+# _PICKER_CAP, which every native fork reads (`_ra_knobs`, src/backend/common/runtime.cyr), then x86's own:
 #   CYRIUS_REGALLOC_AUTO_CAP=N (v5.6.24, default ON) caps the auto-enable: 0 = only an explicit
 #     `#regalloc`; N = the first N eligible fns (x86, no inline asm). Unset keeps the compiled-in -1
 #     (every eligible fn).
 # -1 (uncapped) is the compiled-in default; the environment value is read as digits only
 # (`_env_decimal`), so `-1` reads as 0.
 fn _x86_regalloc_knobs(): i64 {
-    var d = _read_env("CYRIUS_REGALLOC_DUMP");
-    if (d != 0) {
-        if (load8(d) == 49) { _ra_dump_enabled = 1; }
-    }
-    _ra_picker_cap = _env_decimal("CYRIUS_REGALLOC_PICKER_CAP", _ra_picker_cap);
+    _ra_knobs();
     _ra_auto_cap = _env_decimal("CYRIUS_REGALLOC_AUTO_CAP", _ra_auto_cap);
     return 0;
 }

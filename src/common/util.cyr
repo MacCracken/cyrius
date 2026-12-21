@@ -677,7 +677,8 @@ var _fx_cp = 0 - 1;
 var _fx_len = 5;
 var _fx_mr = 0;
 var _fx_lbl = 0 - 1;   # aarch64 only: the CP of the last landing (EPATCH); no float operand is moved across one
-fn _kfold_reset(): i64 { _kmv_st = 0 - 1; _kfold_st = 0 - 1; _fx_cp = 0 - 1; return 0; }
+var _fx_box = 0 - 1;   # 6.8.0, x86 only: the CP of a `: f64` box left out after `movq rax, xmm0` (x86/float.cyr EMOVQ_X0_A)
+fn _kfold_reset(): i64 { _kmv_st = 0 - 1; _kfold_st = 0 - 1; _fx_cp = 0 - 1; _fx_box = 0 - 1; return 0; }
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail
 # (oc..nc) is zeroed by alloc's fresh mmap pages — new fn slots default 0, which is
 # exactly what REGFN's mask/overload/body tables expect (they're only written when
@@ -2161,14 +2162,40 @@ fn SLAGG(S, li, n): i64 {
     store64(S + 0x5DBD000 + li * 8, (load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF) | (n << 32));
     return 0;
 }
-# 6.7.23 — one byte for each of a fn's first 256 slots (the register picker's reach): it was part of an aggregate of more
-# than one word at some point. An inline replay clears its slots' types and may give the slots back, so what a slot says at
-# the fn's end is its last owner's only (`_agg_ever_bar`). CHANGELOG [6.7.23]
-var _agg_ever[32];
-var _agg_ever_n = 0;
+# 6.7.23 — every aggregate of more than one word a fn registered, for its first 256 slots (the register picker's reach): an
+# inline replay clears its slots' types and may give the slots back, so what a slot says at the fn's end is its last
+# owner's only (`_agg_bar`, parse/fn/body_pass.cyr). CHANGELOG [6.7.23]
+# 6.8.0 — recorded as instances, so the picker bars only the aggregates whose words are reached some other way than one
+# 8-byte move at their own slot: per base slot, the widest span registered there (`_agg_span`, an i64 each, 2048 bytes);
+# a byte per slot that belongs to an aggregate whose base lies past the picker's 256 (`_agg_hard`: its words there cannot
+# be judged, so they are always barred); and a byte per slot that was an aggregate's f64 word (`_agg_fw`, the float
+# class's: `_agg_fw_take`). One block allocated at the first aggregate (`_agg_tb`; 0 until then, which every reader takes
+# as all clear), not bare top-level arrays: such an array is N BYTES under cybs (the seed's gen1 runs this file) and N*8
+# under cycc — the 6.7.23 byte map was `[32]`, 32 bytes under cybs for its 256, and gen1 wrote the rest over the globals
+# after it — and the compiler's static data stays under the large-static advisory
+# (diagnostics/self_compile_no_large_static_advisory.sh). CHANGELOG [6.8.0]
+var _agg_ever_n = 0;   # 1 when the block holds anything of this fn's
+var _agg_span = 0;
+var _agg_hard = 0;
+var _agg_fw = 0;
+fn _agg_tb(): i64 {
+    if (_agg_span != 0) { return 0; }
+    _agg_span = alloc(2560);
+    _agg_hard = _agg_span + 2048;
+    _agg_fw = _agg_span + 2304;
+    var i = 0;
+    while (i < 320) { store64(_agg_span + i * 8, 0); i = i + 1; }
+    return 0;
+}
 fn _agg_ever_note(li, n): i64 {
-    while (n > 0) {
-        if (li >= 0) { if (li < 256) { store8(&_agg_ever + li, 1); _agg_ever_n = 1; } }
+    _agg_tb();
+    _agg_ever_n = 1;
+    if (li >= 0) { if (li < 256) {
+            if (n > load64(_agg_span + li * 8)) { store64(_agg_span + li * 8, n); }
+            return 0;
+        } }
+    while (n > 0) {   # a base past the picker's reach: its words below it are barred
+        if (li >= 0) { if (li < 256) { store8(_agg_hard + li, 1); } }
         li = li - 1;
         n = n - 1;
     }
@@ -2178,7 +2205,7 @@ fn _agg_ever_reset(): i64 {
     if (_agg_ever_n == 0) { return 0; }
     _agg_ever_n = 0;
     var i = 0;
-    while (i < 32) { store64(&_agg_ever + i * 8, 0); i = i + 1; }
+    while (i < 320) { store64(_agg_span + i * 8, 0); i = i + 1; }   # the whole block, 2560 bytes
     return 0;
 }
 fn GLSPAN(S, li): i64 {

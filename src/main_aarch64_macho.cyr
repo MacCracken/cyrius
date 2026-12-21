@@ -193,6 +193,9 @@ if (_kbase_env_m != 0) {
     var _kb_m = _parse_hex_env(_kbase_env_m);
     if (_kb_m != 0) { S64(S + 0x18FCE8, _kb_m); }
 }
+# The register classes' knobs (CYRIUS_REGALLOC_DUMP, _PICKER_CAP) for the float class (v16-v31): `_ra_knobs`
+# (src/backend/common/runtime.cyr), as the x86 forks read them. This fork read neither. CHANGELOG [6.8.0]
+_ra_knobs();
 PREPROCESS(S);
 
 # Build file map from #@file markers (for file:line error messages)
