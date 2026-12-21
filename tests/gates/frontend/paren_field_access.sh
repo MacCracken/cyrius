@@ -79,7 +79,13 @@
 # mutant: M-GW3 src/frontend/parse/fn/traits.cyr _bnd_sites "            var d1 = _gw_read(S, i);" => "            var d1 = 0 - 1;\n            if (TOKTYP(S, i + 1) == 41) { d1 = _gw_read(S, i); }" -> "GP9 (h).show()"
 # mutant: M-GW4 src/frontend/parse/expr/postfix.cyr _pf_bsv "    if (_bs_find(S, e + 1) < 0) { return 0; }" => "    return 0;" -> "GP13 "
 # mutant: M-GW5 src/frontend/parse/fn/def.cyr _gs_cfv "    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }" => "" -> "GP15 "
-# mutant: M-GW9 src/frontend/parse/fn/def.cyr _gs_cfv "    if (_gs_cfv_star(S, a0, a) == 0) { return 0; }" => "" -> "GPD1 "
+# mutant: M-GW9 src/frontend/parse/fn/def.cyr _gs_cfv "    if (_gs_cfv_star(S, a0, a) == 0) { return 0; }" => "" -> "GDK3 "
+# mutant: M-DR1 src/frontend/parse/fn/generic.cyr _gs_cfv_w "    return _gs_dref(S, fi, a, car);" => "    return 0;" -> "GDR0 "
+# mutant: M-DR2 src/frontend/parse/fn/def.cyr _gs_cbind "    return _gs_dref(S, fi, at, 0);" => "    return 0;" -> "GDR4 "
+# mutant: M-DR3 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_decl_stars(S, b) == _gdr_k) { return 1; }" => "" -> "GDR8 "
+# mutant: M-DR4 src/frontend/parse/fn/def.cyr _gs_cb_carr "    if (TOKTYP(S, a) == 8) {" => "    if (TOKTYP(S, a) == 0) {" -> "GDR8 "
+# mutant: M-DR5 src/frontend/parse/fn/def.cyr _gs_cfv_by "    return p;" => "    return 1 - p;" -> "GPD1 "
+# mutant: M-DR6 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_nm_stars(S, fi, b, _gdr_k) == 1) { return 1; }" => "        if (_gs_nm_stars(S, fi, b, 1) == 1) { return 1; }" -> "GDR6 "
 # mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP4 (b).v.z"
 # mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
 # mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
@@ -691,27 +697,120 @@ gsrc GPK1 'fn mkq<T>(x: T): H { return mk(); } fn gg<T>(h: T): i64 { return mkq(
 runs GPK1 42 "regression: mkq(h).z reads the call's result, h no struct use (green before)"
 gsrc GPK2 'fn gg<T>(h: T): i64 { return (h) + 40; } fn main(): i64 { return gg(2); } syscall(60, main());'
 runs GPK2 42 "regression: (h) with no field after it (green before)"
-# GPD (6.8.0, the typing review): a `*` is a wrap's only as `(*pb)` (`_gs_cfv_star`). `*b.v` and `(*b.v)` with
-# `v: *T` DEREFERENCE the field — no wrap, so no forward of T — and stay refused at the definition, called (GPD1 /
-# GPD2) or not (GPD3 / GPD4), as base refused them and as the dereference forward `rdb(*h)` with `h: *T` is (GPD5,
-# green before: its neighbour; accepting it is the user's question). The a12 commit's prefix skip stepped over any `*`
-# (`_gw_open` stops at the call's `(`), so each made gg a stub: RED GPD1-GPD4 on 2861ae799 (rc 0, exit 42).
+# GPD / GDR (6.8.0, AGENT DEFAULT a19 — the coordinator's, 2026-12-20): A DEREFERENCE OF A POINTER TO T FORWARDS T, as a
+# T-typed name does. Every instance binds `rdb(*h)` with `h: *T` as `rdb(y)` with `var y: T = *h;` (T = H calls
+# `rdb$H`), but the stub scan's forward readers (`_gs_arg_named`, `_gs_carries`, `_gs_cbind`) took a value of T only as
+# a T-typed name or a carrier's T field: `fn gg<T>(h: *T) { return rdb(*h) + 40; }` kept its i64 base, whose `rdb(*h)`
+# binds i64 — refused at the definition, called or not ("generic 'rdb' has no i64 ..."). A `*` is still a wrap's only
+# as `(*pb)` (`_gs_cfv_star`, the typing review's 7a6ed4384); a dereference has its own reader (`_gs_dref`, parse/fn/
+# def.cyr): `*` k times, through wraps, of a name declared `*` k times then T; `*` of a carrier's `v: *T` field; and in
+# a carrier position `*` k times of a carrier declared with k `*`s (its value). GPD1-GPD5 (the review's rows, which
+# pinned the refusal) now run: `rdb(*b.v)` / `rdb((*b.v))` with `v: *T`, called or never called, and `rdb(*h)`. GDR0 the
+# brief's repro (H 24 B, z = 2), GDR1-GDR9 the class, GDRA the crossos values file, GDR10-GDR12 a scalar call refused as
+# the stub with its note, GDK1-GDK6 (regression rows, green before) the shapes that are no value of T and stay refused
+# at the definition: `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`: no instance binds a `p: *U` through it), `*b.v`
+# of a `v: T` field, `*h + 0`, `*y` of an untyped `var y = h;`, a closure's own `|h|`. Measured before (T6's head
+# 039200b0d and its compiler, this gate): RED GPD1-GPD5, GDR0-GDR12 and GDRA on every leg; GDK1-GDK6 green.
 GD='struct H { z: i64; w: i64; }
 struct Box<T> { v: *T; k: i64; }
 fn rdb<T>(x: T): i64 { return x.z; }
 '
-GDS="generic 'rdb' has no i64 (or other scalar) instance"
 GDM='fn main(): i64 { var h: H; h.z = 2; var b: Box<H>; b.v = &h; return gg(b); } syscall(60, main());'
 printf '%sfn gg<T>(b: Box<T>): i64 { return rdb(*b.v) + 40; }\n%s\n' "$GD" "$GDM" > "$T/GPD1.cyr"
-refused GPD1 "<source>:4:39: $GDS" "rdb(*b.v) with v: *T, called: a dereference, no wrap"
+runs GPD1 42 "rdb(*b.v) with v: *T, called (refused at the definition before)"
 printf '%sfn gg<T>(b: Box<T>): i64 { return rdb((*b.v)) + 40; }\n%s\n' "$GD" "$GDM" > "$T/GPD2.cyr"
-refused GPD2 "<source>:4:39: $GDS" "rdb((*b.v)) with v: *T, called: the \`*\` is b.v's"
+runs GPD2 42 "rdb((*b.v)) with v: *T, called"
 printf '%sfn gg<T>(b: Box<T>): i64 { return rdb(*b.v) + 40; }\nfn main(): i64 { return 42; } syscall(60, main());\n' "$GD" > "$T/GPD3.cyr"
-refused GPD3 "<source>:4:39: $GDS" "rdb(*b.v), never called"
+runs GPD3 42 "rdb(*b.v), never called: the stub"
 printf '%sfn gg<T>(b: Box<T>): i64 { return rdb((*b.v)) + 40; }\nfn main(): i64 { return 42; } syscall(60, main());\n' "$GD" > "$T/GPD4.cyr"
-refused GPD4 "<source>:4:39: $GDS" "rdb((*b.v)), never called"
+runs GPD4 42 "rdb((*b.v)), never called"
 printf '%sfn gg<T>(h: *T): i64 { return rdb(*h) + 40; }\nfn main(): i64 { var h: H; h.z = 2; return gg(&h); } syscall(60, main());\n' "$GD" > "$T/GPD5.cyr"
-refused GPD5 "<source>:4:35: $GDS" "regression: rdb(*h) with h: *T, the dereference forward (green before)"
+runs GPD5 42 "rdb(*h) with h: *T"
+printf '%s\n' 'struct H { x: i64; y: i64; z: i64; }' 'fn rdb<T>(x: T): i64 { return x.z; }' \
+  'fn gg<T>(h: *T): i64 { return rdb(*h) + 40; }' \
+  'fn main(): i64 { var h: H = H { 1, 1, 2 }; return gg(&h); } syscall(60, main());' > "$T/GDR0.cyr"
+runs GDR0 42 "the brief's repro: gg(&h) with rdb(*h), H 24 B (refused at gg's definition before)"
+GE='include "lib/alloc.cyr"
+struct H { x: i64; y: i64; z: i64; }
+struct Pt { a: i64; y: i64; }
+struct Box<T> { v: T; k: i64; }
+struct PBox<T> { v: *T; k: i64; }
+struct K { k: i64; }
+impl K { fn pick<T>(self, x: T): i64 { return x.z + self.k; } }
+fn rdb<T>(x: T): i64 { return x.z; }
+fn idt<U>(x: U): U { return x; }
+fn gx<T>(b: Box<T>): i64 { return b.v.y; }
+fn gvb<U>(b: Box<U>): Box<U> { return b; }
+fn mk1<T>(x: T): Box<T> { var b: Box<T>; b.v = x; b.k = 0; return b; }
+'
+esrc() { printf '%s%s\n' "$GE" "$2" > "$T/$1.cyr"; }
+GDW='fn g1<T>(h: *T): i64 { return rdb((*h)); }
+fn g2<T>(h: *T): i64 { return rdb(*(h)); }
+fn g3<T>(h: *T): i64 { return rdb(((*h))) + rdb(*((h))) + rdb((*(h))); }
+fn g4<T>(h: *T): i64 { var p: *T = h; return rdb(*p); }
+fn g5<T>(h: *T, w: *T): i64 { return rdb(*h) * rdb(*w); }'
+esrc GDR1 "$GDW
+fn main(): i64 { var h: H = H { 1, 1, 2 }; return g1(&h) + g2(&h) + g3(&h) + g4(&h) + g5(&h, &h) * 7 + 2; } syscall(60, main());"
+runs GDR1 42 "rdb((*h)), rdb(*(h)), rdb(((*h))), rdb(*((h))), rdb((*(h))), rdb(*p) with var p: *T, two *T"
+esrc GDR2 "$GDW
+fn f1<T>(b: PBox<T>): i64 { return rdb(*(b.v)) + rdb(*(b).v); }
+fn f2<T>(pb: *PBox<T>): i64 { return rdb(*pb.v) + rdb(*(*pb).v); }
+fn main(): i64 { return 42; } syscall(60, main());"
+runs GDR2 42 "never called: each forwarder is a stub (its base was refused before)"
+esrc GDR3 'fn gg<T>(h: *T, k: K): i64 { return k.pick(*h); }
+fn main(): i64 { var h: H = H { 1, 1, 2 }; var k: K; k.k = 40; return gg(&h, k); } syscall(60, main());'
+runs GDR3 42 "k.pick(*h): into a stub generic method"
+esrc GDR4 'fn gg<T>(h: *T): i64 { var r = idt(*h); return r.z + 20; }
+fn ff<T>(b: PBox<T>): i64 { var r = idt(*b.v); return r.z + 18; }
+fn main(): i64 { var h: H = H { 1, 1, 2 }; var b: PBox<H>; b.v = &h; b.k = 0; return gg(&h) + ff(b); } syscall(60, main());'
+runs GDR4 42 "var r = idt(*h); and idt(*b.v): r typed by T (\`_gs_cbind\`)"
+esrc GDR5 'fn gg<T>(h: *T): i64 { return gx(*h) + 20; }
+fn ff<T>(h: *T): i64 { return gx(mk1(*h)) + 18; }
+fn main(): i64 { var p: Pt = Pt { 1, 2 }; var b: Box<Pt>; b.v = p; b.k = 0; var h: H = H { 1, 2, 2 }; return gg(&b) + ff(&h); } syscall(60, main());'
+runs GDR5 42 "gx(*h) at T = Box<Pt> (the carrier position), gx(mk1(*h))"
+esrc GDR6 'fn gg<T>(pp: **T): i64 { return rdb(**pp) + 40; }
+fn main(): i64 { var h: H = H { 1, 1, 2 }; var p: *H = &h; return gg(&p); } syscall(60, main());'
+runs GDR6 42 "rdb(**pp) with pp: **T"
+esrc GDR7 'fn gg<T>(pb: *PBox<T>): i64 { return rdb(*pb.v) + 20; }
+fn ff<T>(b: PBox<T>): i64 { return rdb(*(b.v)) + 18; }
+fn main(): i64 { var h: H = H { 1, 1, 2 }; var b: PBox<H>; b.v = &h; b.k = 0; return gg(&b) + ff(b); } syscall(60, main());'
+runs GDR7 42 "rdb(*pb.v) with pb: *PBox<T>, rdb(*(b.v))"
+esrc GDR8 'fn gg<T>(pb: *Box<T>): i64 { return gx(*pb) + 20; }
+fn ff<T>(pb: *Box<T>): i64 { var r = gvb(*pb); return r.v.y + 18; }
+fn main(): i64 { var p: Pt = Pt { 1, 2 }; var b: Box<Pt>; b.v = p; b.k = 0; return gg(&b) + ff(&b); } syscall(60, main());'
+runs GDR8 42 "gx(*pb) with pb: *Box<T>: the carrier's value; var r = gvb(*pb);"
+esrc GDR9 'fn gg<T>(h: *T): i64 { return rdb(*h); }
+fn ff<T>(h: *T): i64 { return gg(h) + 20; }
+fn main(): i64 { var h: H = H { 1, 1, 2 }; return ff(&h) + gg<H>(&h) * 9 + 2; } syscall(60, main());'
+runs GDR9 42 "a forwarder of a forwarder; gg<H>(&h)"
+cp tests/tcyr/crossos/generic_deref_forward.tcyr "$T/GDRA.cyr"
+runs GDRA 0 "tests/tcyr/crossos/generic_deref_forward.tcyr"
+esrc GDR10 'fn gg<T>(h: *T): i64 { return rdb(*h) + 40; }
+fn main(): i64 { var v = 5; return gg(&v); } syscall(60, main());'
+refused GDR10 "<source>:14:39: generic 'gg' has no i64 (or other scalar) instance" "gg(&v), a scalar pointer: the stub's refusal (rdb's at gg's definition before)"
+for leg in $(legs); do
+    grep -qF "note: <source>:13:31: 'gg' forwards its type parameter to 'rdb'" "$T/GDR10.$leg.err" \
+      || bad "GDR10 ($leg): no note naming rdb(*h)'s line: $(grep 'note' "$T/GDR10.$leg.err" | head -1 || true)"
+done
+esrc GDR11 'fn gg<T>(h: *T): i64 { return rdb(*h) + 40; }
+fn main(): i64 { var v = 5; var f = &gg; return gg<i64>(&v); } syscall(60, main());'
+refused GDR11 "<source>:14:40: generic 'gg' has no i64 (or other scalar) instance" "&gg, gg<i64>(&v): the stub's refusal at each" 2
+esrc GDR12 'fn gg<T>(pb: *Box<T>): i64 { return gx(*pb) + 40; }
+fn main(): i64 { var b: Box<i64>; b.v = 5; b.k = 0; return gg(&b); } syscall(60, main());'
+refused GDR12 "<source>:14:63: generic 'gg' has no i64 (or other scalar) instance" "gg(&b) with b: Box<i64>: the stub's refusal"
+GDK="generic 'rdb' has no i64 (or other scalar) instance"
+esrc GDK1 'fn gg<T>(h: T): i64 { return rdb(*h) + 40; } fn main(): i64 { return 42; } syscall(60, main());'
+refused GDK1 "<source>:13:34: $GDK" "regression: rdb(*h) with h: T — no value of T"
+esrc GDK2 'fn gg<T>(pp: **T): i64 { return rdb(*pp) + 40; } fn main(): i64 { return 42; } syscall(60, main());'
+refused GDK2 "<source>:13:37: $GDK" "regression: rdb(*pp) with pp: **T — a *T"
+esrc GDK3 'fn gg<T>(b: Box<T>): i64 { return rdb(*b.v) + 40; } fn main(): i64 { return 42; } syscall(60, main());'
+refused GDK3 "<source>:13:39: $GDK" "regression: rdb(*b.v) with v: T"
+esrc GDK4 'fn gg<T>(h: *T): i64 { return rdb(*h + 0) + 40; } fn main(): i64 { return 42; } syscall(60, main());'
+refused GDK4 "<source>:13:35: $GDK" "regression: rdb(*h + 0)"
+esrc GDK5 'fn gg<T>(h: *T): i64 { var y = h; return rdb(*y) + 40; } fn main(): i64 { return 42; } syscall(60, main());'
+refused GDK5 "<source>:13:46: $GDK" "regression: rdb(*y) of an untyped var y = h;"
+esrc GDK6 'fn gg<T>(h: *T): i64 { var f = |h| rdb(*h); return 40; } fn main(): i64 { return 42; } syscall(60, main());'
+refused GDK6 "<source>:13:40: $GDK" "regression: |h| rdb(*h), the closure's own h"
 # GR (6.8.0, met beside a12): 6.7.17's D1 refuses, at the definition, called or not, a use of a T-typed name REBOUND where
 # it sits (`|x| x.z`, `for x in ..`) in a stub's skipped base, at the parser's token in its words (`_rbs_use`); the
 # wrapped spelling was read nowhere, so a never-called stub compiled `|x| (x).z`, `((x)).z`, `(x).m()`, `(x).z;`,

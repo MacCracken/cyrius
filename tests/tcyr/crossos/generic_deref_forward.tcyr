@@ -1,0 +1,88 @@
+# generic_deref_forward.tcyr — 6.8.0 (AGENT DEFAULT a19). A DEREFERENCE OF A POINTER TO T FORWARDS T, AS A T-TYPED
+# NAME DOES.
+#
+# ⛔ THE DEFECT (met by 6.8.0's typing lane, older than 6.8.0 — the stub scan's forward readers of 6.6.10): every
+# instance binds `rdb(*h)` with `h: *T` as `rdb(y)` with `var y: T = *h;` (at T = H it calls `rdb$H`), but the stub
+# scan took a value of T only as a T-typed NAME or a carrier's T field, so `fn gg<T>(h: *T) { return rdb(*h) + 40; }`
+# (rdb a stub) kept its i64 base, whose `rdb(*h)` binds i64: gg was refused at its definition, called or not
+# ("generic 'rdb' has no i64 (or other scalar) instance"). Each forwarder below was refused so; each now is a stub
+# whose struct calls run (the refusals of a scalar call and the shapes that stay refused:
+# tests/gates/frontend/paren_field_access.sh, GDR).
+#
+# ⚠ WHY crossos/: each value is a struct read through an instance's pointer parameter and passed by value to another
+# instance — a copy every backend lowers on its own; this file runs on pi, ecb, ach and cass at the release gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct H { x: i64; y: i64; z: i64; }
+struct Pt { a: i64; y: i64; }
+struct Box<T> { v: T; k: i64; }
+struct PBox<T> { v: *T; k: i64; }
+struct K { k: i64; }
+impl K { fn pick<T>(self, x: T): i64 { return x.z + self.k; } }
+fn rdb<T>(x: T): i64 { return x.z; }
+fn idt<U>(x: U): U { return x; }
+fn gx<T>(b: Box<T>): i64 { return b.v.y; }
+fn gvb<U>(b: Box<U>): Box<U> { return b; }
+fn mk1<T>(x: T): Box<T> { var b: Box<T>; b.v = x; b.k = 0; return b; }
+
+fn g_deref<T>(h: *T): i64 { return rdb(*h) + 40; }
+fn g_wrap<T>(h: *T): i64 { return rdb((*h)) + 40; }
+fn g_inner<T>(h: *T): i64 { return rdb(*(h)) + 40; }
+fn g_wraps<T>(h: *T): i64 { return rdb(((*h))) + rdb(*((h))) + rdb((*(h))) + 36; }
+fn g_local<T>(h: *T): i64 { var p: *T = h; return rdb(*p) + 40; }
+fn g_pick<T>(h: *T, k: K): i64 { return k.pick(*h); }
+fn g_idt<T>(h: *T): i64 { var r = idt(*h); return r.z + 40; }
+fn g_carrier<T>(h: *T): i64 { return gx(*h) + 40; }
+fn g_nested<T>(h: *T): i64 { return gx(mk1(*h)) + 40; }
+fn g_twice<T>(pp: **T): i64 { return rdb(**pp) + 40; }
+fn g_field<T>(b: PBox<T>): i64 { return rdb(*b.v) + 40; }
+fn g_fwrap<T>(b: PBox<T>): i64 { return rdb((*b.v)) + rdb(*(b.v)) + 38; }
+fn g_pfield<T>(pb: *PBox<T>): i64 { return rdb(*pb.v) + 40; }
+fn g_fidt<T>(b: PBox<T>): i64 { var r = idt(*b.v); return r.z + 40; }
+fn g_cval<T>(pb: *Box<T>): i64 { return gx(*pb) + 40; }
+fn g_cvar<T>(pb: *Box<T>): i64 { var r = gvb(*pb); return r.v.y + 40; }
+fn g_outer<T>(h: *T): i64 { return g_deref(h); }
+fn g_twoargs<T>(h: *T, w: *T): i64 { return rdb(*h) + rdb(*w) + 38; }
+
+fn run_values(): i64 {
+    var h: H = H { 1, 2, 2 };
+    var hp: *H = &h;
+    var k: K;
+    k.k = 40;
+    assert_eq(g_deref(&h), 42, "rdb(*h) with h: *T (the filed shape)");
+    assert_eq(g_wrap(&h), 42, "rdb((*h))");
+    assert_eq(g_inner(&h), 42, "rdb(*(h))");
+    assert_eq(g_wraps(&h), 42, "rdb(((*h))), rdb(*((h))), rdb((*(h)))");
+    assert_eq(g_local(&h), 42, "rdb(*p) with var p: *T");
+    assert_eq(g_pick(&h, k), 42, "k.pick(*h): a generic method");
+    assert_eq(g_idt(&h), 42, "var r = idt(*h); r.z");
+    var p: Pt = Pt { 1, 2 };
+    var b: Box<Pt>;
+    b.v = p;
+    b.k = 0;
+    assert_eq(g_carrier(&b), 42, "gx(*h) at T = Box<Pt>: the carrier position");
+    assert_eq(g_nested(&h), 42, "gx(mk1(*h))");
+    assert_eq(g_twice(&hp), 42, "rdb(**pp) with pp: **T");
+    var pb: PBox<H>;
+    pb.v = &h;
+    pb.k = 0;
+    assert_eq(g_field(pb), 42, "rdb(*b.v) with v: *T");
+    assert_eq(g_fwrap(pb), 42, "rdb((*b.v)), rdb(*(b.v))");
+    assert_eq(g_pfield(&pb), 42, "rdb(*pb.v) with pb: *PBox<T>");
+    assert_eq(g_fidt(pb), 42, "var r = idt(*b.v); r.z");
+    assert_eq(g_cval(&b), 42, "gx(*pb) with pb: *Box<T>: the carrier's value");
+    assert_eq(g_cvar(&b), 42, "var r = gvb(*pb); r.v.y");
+    assert_eq(g_outer(&h), 42, "a forwarder of a forwarder: g_deref(h)");
+    var w: H = H { 9, 9, 2 };
+    assert_eq(g_twoargs(&h, &w), 42, "two dereferences of two *T");
+    assert_eq(g_deref<H>(&h), 42, "g_deref<H>(&h), explicit");
+    return 0;
+}
+var z = run_values();
+var r = assert_summary();

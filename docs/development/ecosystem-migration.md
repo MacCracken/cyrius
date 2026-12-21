@@ -190,6 +190,16 @@ were the comparison's left operand. Nothing stops compiling. Still refused: q as
 (`q == 1`, `(q) == 1`, `x + q % 2`, `x == q % 2`, `q && ok`). No file in the cyrius repo or in the twelve folded stdlib
 libraries changes (measured).
 
+#### A dereference of a pointer to `T` forwards `T` in a generic, as a `T`-typed name does (a19)
+
+`fn gg<T>(h: *T): i64 { return rdb(*h); }` with `rdb` a generic that uses its `T` as a struct — and `rdb((*h))`,
+`rdb(*(h))`, `rdb(**pp)` with `pp: **T`, `rdb(*b.v)` / `rdb(*pb.v)` for a carrier's `v: *T` field, `k.pick(*h)`,
+`gx(*h)`, `gx(*pb)` with `pb: *Box<T>`, `var r = idt(*h); r.z` — compiles, and `gg(&h)` with a struct `h` runs its
+instance; through 6.7.24 the definition was refused, called or not, *generic 'rdb' has no i64 (or other scalar)
+instance*. A call passing a pointer to a scalar (`gg(&v)`, `gg<i64>(..)`, `&gg`) is refused naming `gg`, with a note
+at the forward. Nothing stops compiling, and no program that compiled changes. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

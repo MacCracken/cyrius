@@ -10343,6 +10343,14 @@ and `((b).v).z` for `b: Box<T>` make the base the stub as `h.z` does, and run at
 `(b.v).show()` under `T: Show` are bounded calls, a scalar `T`'s too, and `(h).other()` is refused by the bound as
 `h.other()` is; `rdb((b).v)` forwards `T` as `rdb(b.v)` does. Through 6.7.24 each was refused at the definition,
 called or not (*no struct type in scope for 'h'*), and `gg(5)` met that error instead of the stub's refusal.
+A dereference of a pointer to `T` is a value of `T` there too (6.8.0, an agent default (a19)): `rdb(*p)` with `p: *T`
+forwards `T` as `rdb(y)` with `var y: T = *p;` does — so do `rdb((*p))`, `rdb(*(p))`, `rdb(**pp)` with `pp: **T`,
+`rdb(*b.v)`, `rdb(*(b.v))` and `rdb(*pb.v)` for a carrier's `v: *T` field, `k.pick(*p)`, `gx(*p)` and `gx(mk1(*p))`
+into a stub carrier, and `gx(*pb)` with `pb: *Box<T>` (the carrier's value) — and `var r = idt(*p);` types `r` by
+`T`: such a forwarder is a stub, so `gg(&h)` with an `H` runs and `gg(&v)` with an `i64` is refused naming `gg`, its
+note at the forward. Through 6.7.24 each was refused at the definition, called or not (*generic 'rdb' has no i64 (or
+other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`), `*b.v` of a `v: T` field and `*h + 0`
+are no value of `T` and keep that refusal.
 `offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
 (6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
 it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic

@@ -5927,7 +5927,7 @@ fn _gs_cbind(S, fi, g, ni, w, dep): i64 {
         _gs_cfv_tp(S, fi, at, cs - 1);
         return 1;
     }
-    return 0;
+    return _gs_dref(S, fi, at, 0);   # 6.8.0 (a19): `idt(*h)`, `idt(*b.v)`
 }
 # ... explicit type argument w of the list from token k: 1 when it is one of fi's type parameters, whole.
 fn _gs_cb_ex(S, fi, k, w): i64 {
@@ -5959,14 +5959,26 @@ fn _gs_cb_pp(S, fi, a, d, dep): i64 {
     if (TOKTYP(S, a) != 2) { return 0; }
     var nt = TOKTYP(S, a + 1);
     if (nt != 31 && nt != 11) { return 0; }
+    return _gs_nm_stars(S, fi, a, d - st);
+}
+var _gds_h = 0;   # `_gs_decl_stars`: the annotation's token after its `*`s
+# The `*`s of the annotation the name at token a is declared with where it sits (`_gds_h` the token after them), or -1:
+# no declaration, an untyped one, or a name rebound there (6.7.17's D1).
+fn _gs_decl_stars(S, a): i64 {
     var dc = _tok_name_decl(S, _gs_open, a, TOKVAL(S, a));
-    if (dc < 0) { return 0; }
-    if (_gs_rebound(S, dc, a, TOKVAL(S, a)) == 1) { return 0; }
-    if (TOKTYP(S, dc + 1) != 49) { return 0; }
+    if (dc < 0) { return 0 - 1; }
+    if (_gs_rebound(S, dc, a, TOKVAL(S, a)) == 1) { return 0 - 1; }
+    if (TOKTYP(S, dc + 1) != 49) { return 0 - 1; }
     var h = dc + 2;
     var n = 0;
     while (TOKTYP(S, h) == 8) { h = h + 1; n = n + 1; }
-    if (n + st != d) { return 0; }
+    _gds_h = h;
+    return n;
+}
+# 1 = the name at token a is declared `*` n times then one of fi's type parameters, whole (`_gvk_tp` it).
+fn _gs_nm_stars(S, fi, a, n): i64 {
+    if (_gs_decl_stars(S, a) != n) { return 0; }
+    var h = _gds_h;
     if (TOKTYP(S, h) != 2) { return 0; }
     if (_asa_end(S, h) != h + 1) { return 0; }
     return _gs_vtp(S, fi, h);
@@ -5982,6 +5994,12 @@ fn _gs_cb_carr(S, fi, g, o, f): i64 {
     if (a < 0) { return 0; }
     a = _pwrap_in(S, a);   # 6.7.17: `gvb((b))` (`_gs_cb_pp`'s note)
     if (a < 0) { return 0; }
+    if (TOKTYP(S, a) == 8) {   # 6.8.0 (a19): `gvb(*pb)`, pb a `*Box<T>` — the carrier's value (`_gs_dref`)
+        a = _gs_dref_at(S, a);
+        if (a < 0) { return 0; }
+        if (_gdr_pe != a + 1) { return 0; }
+        if (_gs_decl_stars(S, a) != _gdr_k) { return 0; }
+    }
     if (TOKTYP(S, a) == 27) { a = a + 1; }
     if (TOKTYP(S, a) != 2) { return 0; }
     var nt = TOKTYP(S, a + 1);
@@ -6252,18 +6270,27 @@ fn _gs_cfv(S, a, byval): i64 {
             var sl = load64(_gcr + e * 24 + 16);
             if (sl < 256) {   # a `**G<..>` carrier has no fields (`_gs_cfield`)
                 var ft = _gs_gfield_at(S, load64(_gcr + e * 24 + 8), sl, TOKVAL(S, d1 + 1));
-                if (ft >= 0) { if (byval == 0 || TOKTYP(S, ft) != 8) { return sl + 1; } }
+                if (ft >= 0) { if (_gs_cfv_by(S, ft, byval) == 1) { return sl + 1; } }
             }
         }
         e = e + 1;
     }
     return 0;
 }
+# ... 1 = the field whose type starts at token ft is one `byval` reads: 0 `f: T` or `f: *T`; 1 `f: T` alone (a value of
+# T); 2 (6.8.0, a19) `f: *T` alone, whose dereference is a value of T (`_gs_dref`).
+fn _gs_cfv_by(S, ft, byval): i64 {
+    if (byval == 0) { return 1; }
+    var p = 0;
+    if (TOKTYP(S, ft) == 8) { p = 1; }
+    if (byval == 1) { return 1 - p; }
+    return p;
+}
 # 1 = the `*`s between the argument's first token a0 and the carrier's name at a are a wrap's: at most one, as
 # `(*pb)` — right inside a skipped `(`, right before the name, its `)` right after it. `*b.v` and `(*b.v)` DEREFERENCE
-# the field: no wrap, so no forward of T (the dereference forward, `rdb(*h)` with `h: *T`, is refused at the
-# definition and is the user's question). 10b7061c2 stepped over any `*`, and `_gw_open` stops at the call's `(`, so
-# `rdb(*b.v)` and `rdb((*b.v))` with `v: *T` made gg a stub where base refused it. CHANGELOG [6.8.0]
+# the field: no wrap — the dereference's own reader judges them (`_gs_dref`, 6.8.0's a19). 10b7061c2 stepped over any
+# `*`, and `_gw_open` stops at the call's `(`, so `rdb(*b.v)` and `rdb((*b.v))` read `v: T` and `v: *T` alike.
+# CHANGELOG [6.8.0]
 fn _gs_cfv_star(S, a0, a): i64 {
     var q = a0;
     while (q < a) {
@@ -6297,6 +6324,56 @@ fn _gs_cfv_tp(S, fi, a, sl): i64 {
     if (sl == 1) { while (TOKTYP(S, j) == 2) { j = j + 1; } if (TOKTYP(S, j) != 31) { return 0; } j = j + 1; }
     if (_gs_targ_whole(S, j) == 1) { _gs_vtp(S, fi, j); }
     return 0;
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a19) — A DEREFERENCE OF A POINTER TO T IS A VALUE OF T TO THE FORWARD READERS. Each instance
+# binds `rdb(*h)` with `h: *T` as `rdb(y)` with `var y: T = *h;` (at T = H it calls `rdb$H`), but the stub scan's
+# forward readers (`_gs_arg_named`, `_gs_carries`, `_gs_cbind`) took a value of T only as a T-typed NAME or a carrier's
+# T field: `fn gg<T>(h: *T): i64 { return rdb(*h) + 40; }` (rdb a stub) kept its i64 base, whose `rdb(*h)` binds i64,
+# and gg was refused at its definition, called or not ("generic 'rdb' has no i64 (or other scalar) instance"). 1 = the
+# whole argument from token a0 is `*` k times — each `*` and the argument read through balanced parentheses: `(*h)`,
+# `*(h)`, `**pp` — of a name declared `*` k times then one of fi's type parameters where it sits (`_gs_nm_stars`), or
+# `*` once of a carrier's `f: *T` field (`*b.v`, `*(b).v`, `*(b.v)`, `*pb.v`: `_gs_cfv` mode 2); `_gvk_tp` the type
+# parameter. `car` 1 (the carrier positions, `_gs_carries`): also `*` k times of a carrier declared with k `*`s — its
+# value, as the carrier's name is one (`gx(*pb)`, `pb: *Box<T>`). A `*T` value reached by a dereference (`*pp` of a
+# `**T`) is none: no instance binds a `p: *U` through it. CHANGELOG [6.8.0]
+fn _gs_dref(S, fi, a0, car): i64 {
+    var b = _gs_dref_at(S, a0);
+    if (b < 0) { return 0; }
+    if (_gdr_pe == b + 1) {
+        if (TOKTYP(S, b) != 2) { return 0; }
+        if (_gs_nm_stars(S, fi, b, _gdr_k) == 1) { return 1; }
+        if (car == 0) { return 0; }
+        if (_gcr_live(S, b) == 0) { return 0; }
+        if (_gs_decl_stars(S, b) == _gdr_k) { return 1; }
+        return 0;
+    }
+    if (_gdr_k != 1) { return 0; }
+    var cs = _gs_cfv(S, b, 2);
+    if (cs <= 0) { return 0; }
+    _gs_cfv_tp(S, fi, b, cs - 1);
+    return 1;
+}
+var _gdr_k = 0;    # `_gs_dref_at`: the `*`s it read
+var _gdr_pe = 0;   # ... the end of their operand
+# The first token of the operand under the `*`s the whole argument from token a0 starts with, each `*` and the argument
+# read through balanced parentheses; `_gdr_k` the `*`s, `_gdr_pe` the operand's end. -1: no dereference.
+fn _gs_dref_at(S, a0): i64 {
+    var t0 = TOKTYP(S, a0);
+    if (t0 != 8) { if (t0 != 10) { return 0 - 1; } }
+    var pe = _arg_next(S, a0);
+    var b = _ie_unparen(S, a0, pe);
+    pe = _ie_pe;
+    var k = 0;
+    while (TOKTYP(S, b) == 8) {
+        k = k + 1;
+        b = _ie_unparen(S, b + 1, pe);
+        pe = _ie_pe;
+    }
+    if (k == 0) { return 0 - 1; }
+    if (b >= pe) { return 0 - 1; }
+    _gdr_k = k;
+    _gdr_pe = pe;
+    return b;
 }
 # ⛔ 6.7.17 (the user's D1, 2026-10-22) — A REBOUND T-TYPED NAME IS REFUSED AT THE DEFINITION IN A SKIPPED BASE TOO. A
 # generic whose i64 base is not parsed (PARSE_FN_DEF's `_b3_skip`: a stub — `x.y` elsewhere in its body — or a bounded
