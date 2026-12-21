@@ -304,13 +304,14 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [An inline struct VALUE into a literal's `*S` element or a `: *S` return takes its first word, silently](2026-12-21-an-inline-struct-value-into-a-literal-star-s-element-or-a-star-s-return-takes-its-first-word.md)
 - [`return *p;` of a `*P3` from a fn returning `*P2` compiles silently and returns P3's first word](2026-12-21-return-deref-of-another-struct-pointer-from-a-star-s-fn-returns-its-first-word.md)
 
-**6.8.1** (5)
+**6.8.1** (6)
 
-- [A D1 stub's body is never checked: an uncalled generic with an error in it compiles](2026-12-21-a-generic-stub-s-body-is-never-checked.md)
+- [A D1 stub's body is read for its syntax only: an uncalled generic with a type error in it compiles](2026-12-21-a-generic-stub-s-body-is-never-checked.md)
 - [A typed struct declaration initialised by a free call reads its own, not-yet-written name: `var l: P3 = mk2(l);` reads the new l](2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md)
 - [agnos 1.58.0: `fd_wait_ready` can wait on a pipe and on the keys, and `AO_APPEND` appends](2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md)
 - [`lib/syscalls_x86_64_agnos.cyr` has no `thread_create`#117 / `thread_exit`#118 / `futex`#119 / `thread_self`#120 peers, and `lib/thread_agnos.cyr` is still serial](2026-12-21-agnos-sys-thread-117-120-peers.md)
 - [cyrlint's init-order rule warns a "silent zero" where the value is an address or an already-set constant](2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
+- [On Windows a socket send fails WSAENOBUFS, or an overlapped one may never complete, when the box is low on memory](2026-12-21-windows-socket-sends-fail-or-hang-under-memory-pressure.md)
 
 **6.8.2** (1)
 

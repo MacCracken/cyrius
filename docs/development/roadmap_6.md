@@ -230,7 +230,10 @@ the register picker the rv64 emitters are written against, so the port starts af
   [cyrlint's init-order rule warns a "silent zero" that is an address or a constant](issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
   (placed by the 6.8.0 integration, 2026-12-21). Two decisions for 6.8.1's open round, from the 6.8.0 dstub review:
   [a typed struct declaration initialised by a free call reads its own name](issues/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md)
-  and [a D1 stub's body is never checked](issues/2026-12-21-a-generic-stub-s-body-is-never-checked.md). And agnos's two filings (the user, 2026-12-21: "added issues by agnos will
+  and [a D1 stub's body is read for its syntax only](issues/2026-12-21-a-generic-stub-s-body-is-never-checked.md). A `lib/`
+  defect the 6.8.0 release gate met, high priority:
+  [on Windows a socket send fails WSAENOBUFS, or an overlapped one may never complete, when the box is low on memory](issues/2026-12-21-windows-socket-sends-fail-or-hang-under-memory-pressure.md).
+  And agnos's two filings (the user, 2026-12-21: "added issues by agnos will
   go into 6.8.1 work"), both waiting on agnos's `1.58.0` tag, which assigns the numbers:
   [the `thread_create` #117 – `thread_self` #120 peers, and `lib/thread_agnos.cyr` made concurrent](issues/2026-12-21-agnos-sys-thread-117-120-peers.md)
   and [`fd_wait_ready` on a pipe and on the keys, and `AO_APPEND`](issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
