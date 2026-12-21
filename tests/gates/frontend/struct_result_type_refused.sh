@@ -226,6 +226,8 @@
 # mutant: M-SWP4 src/frontend/parse/decl/struct_copy.cyr _rt_tdep "        if (TOKTYP(S, i) == 2) { if (_rcv_tp_base(S, i) == 1) { return 1; } }" => "" -> "SWPK2 kept"
 # mutant: M-SWP5 src/frontend/parse/deref_store.cyr _ssc_rty "    if (_ssc_rp == 1) { if (_inst_name != 0) { return _psv_rtn(S, _cur_fn_ix); } }" => "" -> "SWP8 a generic instance"
 # mutant: M-SWP6 src/frontend/parse/deref_store.cyr _sop_xret "    if (_dsr_rec(S, beg) == 0) { return 0; }" => "    if (_dsr_rec(S, beg) == 0) { return 0; }\n    if (_ssc_rp == 1) { return 0; }" -> "SWP6 return a + b;"
+# mutant: M-SWM1 src/frontend/parse/deref_store.cyr _ssc_tok "    if (mf >= 0) {\n        _dsr_afi = mf;" => "    if (mf >= 9999999) {\n        _dsr_afi = mf;" -> "SWM1 return q.dup();"
+# mutant: M-SWM2 src/frontend/parse/deref_store.cyr _ssc_tmeth "    var rt = _hl_pchain(S, a, o - 2);" => "    var rt = _hl_name_ty(S, TOKVAL(S, a));" -> "SWM3 return v.w.dup();"
 # mutant: M-SP2 src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "SP0 the filed repro"
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
@@ -1890,6 +1892,16 @@ fn g(): i64 { return r0; }'"$FTE" one
 refuse "SW20 at top level: take(mk24()), the call's one refusal" "'mk24' $MT" "$WQ"'fn mk24(): Q3 { var q: Q3; q.a = 1; return q; }
 var r0 = take(mk24());
 fn g(): i64 { return r0; }'"$FTE" one
+# SWM (6.8.0, met by the sret lane) — a method's result a `return` refuses by its tokens is named as the source spells
+# it, 'Q.dup', as the argument (SW3) and every parse-record refusal name it: `return q.dup();` from a scalar fn said
+# 'dup' (`_ssc_tok`, now `_ssc_tmeth`). SWM1-SWM3 RED on f8bc6e778 ('dup'); SWMK a free call keeps its name (green).
+refuse "SWM1 return q.dup(); from an : i64 fn" "$SWR - 'Q\.dup' returns the struct 'Q'" "$WQ"'fn g(): i64 { var q = Q { 3, 4 }; return q.dup(); }'"$FTE" one
+refuse "SWM2 return (q.dup()); a parameter's" "$SWR - 'Q\.dup' returns the struct 'Q'" "$WQ"'fn f(q: Q): i64 { return (q.dup()); }
+fn g(): i64 { return 0; }'"$FTE" one
+refuse "SWM3 return v.w.dup(); after a field" "$SWR - 'Q\.dup' returns the struct 'Q'" "$WQ"'struct VQ { w: Q; n; }
+fn f(v: VQ): i64 { return v.w.dup(); }
+fn g(): i64 { return 0; }'"$FTE" one
+refuse "SWMK return mkp(); a free call keeps its name" "$SWR - 'mkp' returns the struct 'Q'" "$WQ"'fn g(): i64 { return mkp(); }'"$FTE" one
 # SWP (6.8.0, met by the sret lane beside AGENT DEFAULT a32) — A STRUCT CALL RESULT OVER 8 B RETURNED FROM A FN DECLARED
 # TO RETURN A POINTER: `return mkp();` from a fn returning `*Q`, `*Pt`, `*u8`, `**Q` handed back the result's first word
 # as the pointer, silently (333), where `var h: *Pt = mkp();` (6.7.13's D14, "at every path": 6.7.14's D28 (a)), a
@@ -1906,7 +1918,7 @@ refuse "SWP3 ... returning *u8, a 24-byte Q3" "$SWPR \*u8 - 'mk3' returns the st
 fn g(): i64 { return rp(); }'"$FTE" one
 refuse "SWP4 return (mkp()); returning **Q" "$SWPR \*\*Q - 'mkp' returns the struct 'Q'" "$WQ"'fn rp(): **Q { return (mkp()); }
 fn g(): i64 { return rp(); }'"$FTE" one
-refuse "SWP5 return q.dup(); a method" "$SWPR \*Q - 'dup' returns the struct 'Q'" "$WQ"'fn rp(q: Q): *Q { return q.dup(); }
+refuse "SWP5 return q.dup(); a method" "$SWPR \*Q - 'Q\.dup' returns the struct 'Q'" "$WQ"'fn rp(q: Q): *Q { return q.dup(); }
 fn g(): i64 { return 0; }'"$FTE" one
 refuse "SWP6 return a + b; an operator" "$SWPR \*Q - 'Q_add' returns the struct 'Q'" "$WQ"'fn rp(a: Q, b: Q): *Q { return a + b; }
 fn g(): i64 { return 0; }'"$FTE" one
@@ -2892,10 +2904,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 771 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 771"; exit 1
+if [ $((nrefuse + naccept)) -lt 775 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 775"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

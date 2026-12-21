@@ -1120,7 +1120,26 @@ fn _ssc_tok(S, a0, e): i64 {
     _dsr_fno = _hl_lastnm(S, a, pe, TOKVAL(S, a));
     _dsr_afi = 0 - 1;
     _dsr_isv = 0;
+    var mf = _ssc_tmeth(S, a, pe);
+    if (mf >= 0) {
+        _dsr_afi = mf;
+        _dsr_fno = L64(_fnt_names + mf * 8);
+    }
     return 1;
+}
+# ⛔ 6.8.0 — A METHOD'S RESULT A `return` REFUSES BY ITS TOKENS IS NAMED AS THE SOURCE SPELLS IT, `Q.dup`: `return
+# q.dup();` from a scalar fn (6.7.17's D111) — and from a pointer fn — said *'dup' returns the struct 'Q'*, where the
+# argument `take(q.dup())` and every refusal read from a parse record say 'Q.dup' (6.7.14). The method a chain [a, pe)
+# ending in `.m(..)` calls (`_meth_fn_at` of its receiver's struct), else -1. CHANGELOG [6.8.0]
+fn _ssc_tmeth(S, a, pe): i64 {
+    var o = _tok_open_back(S, pe - 1);
+    if (o < a + 3) { return 0 - 1; }
+    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }
+    if (TOKTYP(S, o - 2) != 41) { return 0 - 1; }
+    var rt = _hl_pchain(S, a, o - 2);
+    if (rt <= 0) { return 0 - 1; }
+    if (rt >= 2048) { return 0 - 1; }
+    return _meth_fn_at(S, rt, TOKVAL(S, o - 1), o - 1);
 }
 # `y = q;` (`_pcmpe_struct_assign`, the value [st, cursor) just parsed, `noff` no struct): refused as `y = mkp();` is
 # (`_asa_refuse`: D27 / D32 / D33's words), naming the value. 1 = refused, `term` consumed. CHANGELOG [6.7.17]
