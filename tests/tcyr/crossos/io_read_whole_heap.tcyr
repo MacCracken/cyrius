@@ -9,7 +9,8 @@
 # issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md. Now:
 #   * the first buffer is the size the OPEN fd reports (lseek: SEEK_CUR, SEEK_END, back) plus
 #     one slack byte, so a regular file is read into ONE buffer of its own size;
-#   * a full buffer reads one byte into a local before it grows (end of file there: done);
+#   * a full buffer reads into a local before it grows (end of file there: done; one byte, 4 KiB
+#     since 6.8.0: io_read_whole_sysctl.tcyr);
 #   * a buffer the call outgrew goes back through free_via (a real free on a freeing Allocator);
 #     on the bump heap (default_alloc(), bump_allocator()) it grows in place instead (G).
 #

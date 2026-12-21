@@ -872,10 +872,11 @@ fn file_write_all(path, buf, len): i64 {
 # filled exactly was doubled before the read that would have seen end of file, so a read took
 # 4 KiB + 8 KiB + ... + the final capacity: measured 67,104,880 bytes of heap for a 2^24-byte
 # file (4.0x), 2.09x for 1,000,000 bytes (kii's 255 MB inputs cost 517 MB of RSS). Now the
-# first buffer is the size the open fd reports plus one byte, a full buffer reads one byte into
-# a local before it grows, and a buffer this call allocated grows in place on the bump heap
-# (realloc_via) while it fits the heap's current chunk, so a pipe that doubles to its end keeps
-# none of the sizes it passed through (past the chunk's end a growth copies, as any realloc does).
+# first buffer is the size the open fd reports plus one byte, a full buffer reads into a local
+# (4 KiB; one byte through 6.7.24) before it grows, and a buffer this call allocated grows in
+# place on the bump heap (realloc_via) while it fits the heap's current chunk, so a pipe that
+# doubles to its end keeps none of the sizes it passed through (past the chunk's end a growth
+# copies, as any realloc does).
 # (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
 fn file_read_whole(path, len_out): i64 {
     return file_read_whole_max(path, ALLOC_MAX - 1, len_out);
@@ -991,12 +992,17 @@ fn _io_grows_in_place(a, own): i64 {
 
 # The one bounded reader behind every file_read_whole* entry point. See file_read_whole_into
 # for the { ptr, cap } contract.
-# ⚠ A FULL BUFFER (or none yet) READS ONE BYTE into a local before it grows. End of file there
-# means the buffer already holds the whole file, so nothing is allocated for it: an exactly full
-# buffer used to double before the read that would have seen end of file (a 2^24-byte file took
-# a 2^25-byte buffer it never used), and a file of EXACTLY `max` bytes is told from a larger one
-# (a byte arrives: -EFBIG) without growing past the ceiling. It also means a read that fails at
-# once (a directory: -EISDIR) allocates nothing. CHANGELOG [6.7.19]
+# ⚠ A FULL BUFFER (or none yet) READS INTO A LOCAL before it grows. End of file there means the
+# buffer already holds the whole file, so nothing is allocated for it: an exactly full buffer used
+# to double before the read that would have seen end of file (a 2^24-byte file took a 2^25-byte
+# buffer it never used), and a file of EXACTLY `max` bytes is told from a larger one (a byte
+# arrives: -EFBIG) without growing past the ceiling. It also means a read that fails at once (a
+# directory: -EISDIR) allocates nothing. CHANGELOG [6.7.19]
+# ⚠ THAT LOCAL READ IS 4 KiB, NOT ONE BYTE, and a source with no size starts with it even into a
+# caller's buffer under 4 KiB: a Linux sysctl file (/proc/sys/kernel/overflowgid, pid_max, ...)
+# reports no size and answers end of file to every read past offset 0, so a one-byte first read
+# returned "6" for "65534\n" (and a 3-byte reused buffer "655"), silently. Its whole value must
+# arrive in the first read. CHANGELOG [6.8.0]
 # ⚠ ON THE BUMP HEAP A BUFFER THIS CALL ALLOCATED GROWS THROUGH realloc_via: it is the top
 # block — nothing else allocates during the loop — and grows where it stands, so a source with
 # no size (a pipe, /proc) that doubles to its end costs its final capacity alone, not every
@@ -1019,31 +1025,34 @@ fn _io_read_whole(a, rb, path, max): i64 {
     if (cap > max) { cap = max; }
     var own = 0;                                          # 1 once `buf` is a buffer this call allocated
     var total = 0;
+    var first[4096];                                      # the local read (see the header)
     loop {
-        if (total == cap) {
-            var one[8];
-            var m = file_read(fd, &one, 1);
+        if (total == cap || (total == 0 && left == 0 && cap < 4096)) {
+            var m = file_read(fd, &first, 4096);
             if (m < 0) { return _io_rw_fail(fd, m); }
             if (m == 0) { break; }                        # end of file: `buf` holds all of it
-            if (cap >= max) { return _io_rw_fail(fd, 0 - 27); }  # -EFBIG
-            var ncap = _io_grow_cap(cap, left, max);
-            var nb = 0;
-            if (_io_grows_in_place(a, own) == 1) {
-                nb = realloc_via(a, buf, cap + 1, ncap + 1);  # the bump heap's top block grows in place
-                if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
-            } else {
-                nb = alloc_via(a, ncap + 1);
-                if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
-                if (total > 0) { memcpy(nb, buf, total); }
-                if (own == 1) { free_via(a, buf); }
+            if (total + m > max) { return _io_rw_fail(fd, 0 - 27); }  # -EFBIG
+            if (total + m > cap) {
+                var ncap = _io_grow_cap(cap, left, max);
+                if (ncap < total + m) { ncap = total + m; }
+                var nb = 0;
+                if (_io_grows_in_place(a, own) == 1) {
+                    nb = realloc_via(a, buf, cap + 1, ncap + 1);  # the bump heap's top block grows in place
+                    if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
+                } else {
+                    nb = alloc_via(a, ncap + 1);
+                    if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
+                    if (total > 0) { memcpy(nb, buf, total); }
+                    if (own == 1) { free_via(a, buf); }
+                }
+                own = 1;
+                buf = nb;
+                cap = ncap;
+                store64(rb, nb);
+                store64(rb + 8, ncap);
             }
-            own = 1;
-            buf = nb;
-            cap = ncap;
-            store64(rb, nb);
-            store64(rb + 8, ncap);
-            store8(buf + total, load8(&one));
-            total += 1;
+            memcpy(buf + total, &first, m);
+            total += m;
             continue;
         }
         var n = file_read(fd, buf + total, _io_rw_chunk(cap - total));

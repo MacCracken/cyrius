@@ -85,6 +85,8 @@
 #   fixpoint's c2 == c3 compare made a byte count compare                          -> RED fixpoint
 #   run_ci's step tail cut at 100 code points, not 110                             -> RED run_ci, sibci
 #   sibci without _rust_shim (as through 6.7.19)                                   -> RED sibci Rust
+#   ci_steps' sudo SKIP back to the password line only (as through 6.7.24)          -> RED run_ci, sibci
+#   ci_steps' sudo SKIP taking any "should be 0"                                    -> RED run_ci, sibci
 #   run_ci's `- run: |-` header kept as the script's first line (run-ci.py's bug) -> RED run_ci (YAML)
 #   run_ci's step env: not applied                                                 -> RED run_ci (YAML)
 #   place's Decision lines put before the placement's continuation lines           -> RED place
@@ -517,9 +519,10 @@ _axis_end "fixpoint: --fixpoint and --install over seven stand-in compilers matc
 # ── run_ci and sibci (scripts/folds' run-ci.py and sibci.sh until 6.7.17) ─────────────────
 # A stand-in fold: every step shape the runner reads (a workflow default shell, a job default, a
 # step's own, block and one-line runs, the dash form, a skipped name, a `uses:` with a run,
-# continue-on-error, a sudo refusal, an empty failure, a timeout, CR LF output, a long Unicode
-# name, ${{ }} expressions), a .yaml workflow, a release workflow and a hidden one; a store slot
-# holding a stand-in `cyrius`.
+# continue-on-error, a sudo refusal (a password asked; and, 6.8.0, sudo not setuid inside a user
+# namespace, beside a failure whose message only reads "should be 0"), an empty failure, a timeout,
+# CR LF output, a long Unicode name, ${{ }} expressions), a .yaml workflow, a release workflow and
+# a hidden one; a store slot holding a stand-in `cyrius`.
 FOLDS="$T/folds"
 mkdir -p "$FOLDS"
 _mkfold() {  # <name> <fixture dir>: a fold checkout, committed and tagged v1

@@ -22,9 +22,10 @@
 # calls on every target; the harness rows are PE-only (System V's xmm6-xmm15 are volatile), and a named SKIP
 # elsewhere.
 #
-# THE CALL ROW (every target). Win64 says a callee keeps xmm6-xmm15, but cyrius never asked inline asm to:
-# lib/sigil.cyr's SHA-NI block writes xmm6 and xmm7 on Windows too. So no float local stays in one across a call:
-# `across` holds an accumulator across a call into asm that writes all ten (`clobber`), on every x86 target.
+# THE CALL ROW (every target). Win64 says a callee keeps xmm6-xmm15, but cyrius never asked inline asm to: a
+# program's own asm may write them (lib/sigil.cyr's SHA-NI block did on Windows until sigil 3.14.10, 6.8.0). So no
+# float local stays in one across a call: `across` holds an accumulator across a call into asm that writes all ten
+# (`clobber`), on every x86 target.
 #
 # MUTATION (6.8.0, wine): with the class on and the saves missing (`EFREG_SAVES` writing none) the rows of the fns
 # under test are red and the control green; with the frame not grown for them, their rows; with the tail jump's

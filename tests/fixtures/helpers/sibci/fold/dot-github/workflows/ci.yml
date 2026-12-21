@@ -33,6 +33,13 @@ jobs:
         run: echo fine
       - name: Sudo blocked
         run: echo "sudo: a password is required" >&2; exit 1
+      - name: Sudo not setuid in a user namespace
+        run: |
+          echo "sudo: /etc/sudo.conf is owned by uid 65534, should be 0" >&2
+          echo "sudo: /usr/bin/sudo must be owned by uid 0 and have the setuid bit set" >&2
+          exit 1
+      - name: A failure that reads should be 0
+        run: echo "exit status should be 0" >&2; exit 1
       - run: echo dash-form-line
       - name: A very long step name that goes on and on and on past fifty characters for sure
         run: echo long-name
