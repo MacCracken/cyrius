@@ -117,6 +117,9 @@
 #      6.7.16's D19; VK4 an ASSIGNMENT `w.p = GL` / `h = GL` copies into the pointee (6.7.17's D14, 6.7.11's ST-2); VK5
 #      D17's declaration and argument, a24's `return *(&GL);`; VK6 an untyped fn's `return GL;` is the first word; VK7
 #      an `i64` fn's is D111's refusal; VK8 `return *(&GQ);` keeps a32's words; VK9 `--syntax-only` does not judge it;
+#      VK11 (the dstub lane, 2026-12-21) `return *(&p);` of a WORD from a fn returning a `*i64`, a `*u8`, a `**P3` or a
+#      generic's `*T` is p: `_psv_rvd` took a name with no struct for one of the fn's own, which has none (RED before:
+#      "cannot return the inline ? 'p'"; 6.7.24 compiled it).
 #      VK10 a generic's base is not judged by its `*T` (`_psv_rvx`'s `_psv_rtp`): uncalled ones returning an inline P3
 #      in spellings the D1 stub reader does not read (`var l: P3 = GL; return l;`, `var l: P3 = o.s; return l;`)
 #      compile. ⚠ RK1's and VK10's base rows reach `_psv_rtp` only through those stub-reader gaps (at T = i64 each
@@ -232,6 +235,7 @@
 # mutant: M-VR1 src/frontend/parse/decl/struct_copy.cyr _istr_rdx "        if (_psv_rvn(S, sid) == 1) { return 1; }" => "" -> "V7 "
 # mutant: M-VR2 src/frontend/parse/decl/struct_copy.cyr _psv_rvn "        return _psv_rvd(S, _hl_dampn(S, a, _ie_pe), sid);" => "        return 0;" -> "V8d "
 # mutant: M-VR3 src/frontend/parse/decl/struct_copy.cyr _psv_rvd "    if (FINDLOCAL(S, TOKVAL(S, n)) < 0) { return 0; }" => "    return 0;" -> "V8a "
+# mutant: M-VR9 src/frontend/parse/decl/struct_copy.cyr _psv_rvd "    if (sid <= 0) { return 0; }" => "" -> "VK11 "
 # mutant: M-VR4 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_rcv_big(S, t) == 0) { return 0; }" => "" -> "VK2 "
 # mutant: M-VR5 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_psv_rtp(S) == 1) { return 0; }" => "" -> "VK10 "
 # mutant: M-VR6 src/frontend/parse/decl/struct_copy.cyr _psv_rv_err "    if (_tn_once(S, n) == 0) { return 0; }" => "" -> "V8h "
@@ -1076,13 +1080,24 @@ if "$CC" --syntax-only < "$T/V8a.cyr" > /dev/null 2> "$T/VK9a.err" && ! grep -q 
    && "$CC" --syntax-only < "$T/V9a.cyr" > /dev/null 2> "$T/VK9b.err" && ! grep -q '^error' "$T/VK9b.err"; then
     ok "VK9 --syntax-only does not judge the return by type, as D111 and a32 are not (a regression row)"
 else bad "VK9 --syntax-only refused the V8a / V9a source: $(grep '^error' "$T/VK9a.err" "$T/VK9b.err" | head -1 || true)"; fi
+vsrc VK11 'fn rw(c: i64): *i64 { return *(&c); }
+fn rp(p: *i64): *i64 { return *(&p); }
+fn rq(pp: **P3): **P3 { return *(&pp); }
+fn ru(p: *u8): *u8 { return *((&p)); }
+fn rg<T>(p: *T): *T { return *(&p); }
+fn main(): i64 {
+    var x: i64 = 5;
+    var p: *P3 = &GL;
+    return (rw(&x) == &x) + (*rp(&x) == 5) + (rq(&p) == &p) + (ru(&x) == &x) + (rg<i64>(&x) == &x) + (rg<P3>(&GL) == &GL) + 36;
+}'
+runs VK11 42 "return *(&p); of a word from a fn returning a *i64, *u8, **P3, or a generic's *T is p (6.7.13): 6.8.0's a33 refused it as 'the inline ?', a dangling frame value (6.7.24 compiled it)"
 vsrc VK10 'struct O { s: P3; n; }
 fn rgl<T>(x: T): *T { var l: P3 = GL; return l; }
 fn rgf<T>(x: T): *T { var o: O = O { GL, 1 }; var l: P3 = o.s; return l; }
 fn main(): i64 { return 42; }'
 runs VK10 42 "kept: a generic's base is not judged by its *T: an uncalled one returning an inline P3 the D1 stub reader does not read compiles (a regression row)"
 
-FLOOR=149
+FLOOR=150
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22); *p of a *S into a *S slot is p (a24); return *p of another struct from a typed-pointer fn is refused (a32); an inline struct value into a *S element or return is its address, a frame's return refused (a33) ($skips legs skipped)"

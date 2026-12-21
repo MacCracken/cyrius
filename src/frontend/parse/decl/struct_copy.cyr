@@ -1532,9 +1532,11 @@ fn _sfv_rret(S, a, pe, t): i64 {
     return 1;
 }
 # 1 = name token `n` is an inline S (`sid`) of this frame, a local or a by-value parameter: refused as would-dangle, the
-# value parsed; else 0.
+# value parsed; else 0. `sid` 0 — a fn returning a `*i64`, a `*u8`, a `**S`: no `*S` — has none: `return *(&p);` there is
+# `return p;` (6.7.13), a word name's own value. CHANGELOG [6.8.0]
 fn _psv_rvd(S, n, sid): i64 {
     if (n < 0) { return 0; }
+    if (sid <= 0) { return 0; }
     if (GINFN(S) != 1) { return 0; }
     if (FINDLOCAL(S, TOKVAL(S, n)) < 0) { return 0; }
     if (_hl_amp_sid(S, TOKVAL(S, n)) != sid) { return 0; }
