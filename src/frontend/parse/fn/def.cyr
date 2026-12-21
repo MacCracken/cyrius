@@ -6392,13 +6392,15 @@ fn _rbs_begin(S, fi): i64 {
 # words (kind 4, `_pf_err`'s); a destination inside the parentheses that begin its statement is left to the parse,
 # whose refusal is the instance's (`_rbs_pdst`). CHANGELOG [6.8.0]
 fn _rbs_use(S, o, t): i64 {
+    var nx = TOKTYP(S, t + 1);
+    if (nx != 41) { if (nx != 11) { return 0; } }
+    if (TOKTYP(S, t - 1) == 41) { return 0; }   # a field's name, not a receiver
+    var noff = TOKVAL(S, t);
+    if (_gsn_has(noff) == 0) { if (_gcr_has(noff) == 0) { return 0; } }
     var d1 = _gw_read(S, t);
     if (d1 < 0) { return 0; }
     var ft = TOKTYP(S, d1 + 1);
     if (ft != 2 && ft != 1) { return 0; }
-    if (TOKTYP(S, t - 1) == 41) { return 0; }   # a field's name, not a receiver
-    var noff = TOKVAL(S, t);
-    if (_gsn_has(noff) == 0) { if (_gcr_has(noff) == 0) { return 0; } }
     if (_gs_rebound_at(S, o, t) == 0) { return 0; }
     if (_rbs_pdst(S, t) == 1) { return 0; }
     _rbs_lo = t;

@@ -808,6 +808,7 @@ fn _gs_use(S, fi, i, mode): i64 {
 # Mode 0 at the name at token i, a `.` or a wrap's `)` after it: 1 = a struct use of T — a T-typed name's field or
 # method (`h.z`, `(h).z`), or a carrier's T field's (`b.v.y`, `(b.v).y`, `_gs_cfield`); a bounded site is a trait use.
 fn _gs_fuse(S, i): i64 {
+    if (_gsn_has(TOKVAL(S, i)) == 0) { if (_gcr_has(TOKVAL(S, i)) == 0) { return 0; } }   # neither: no use of T
     var d1 = _gw_read(S, i);
     if (d1 < 0) { return 0; }
     var d2 = _gw_d2;

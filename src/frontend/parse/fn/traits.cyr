@@ -1674,6 +1674,8 @@ fn _bnd_sites(S, fi, open): i64 {
         if (t2 == 13) { d = d + 1; }
         if (t2 == 14) { d = d - 1; if (d == 0) { return 0; } }
         if (t2 == 3) { if (TOKTYP(S, i + 1) == 2) { _bnr_decl(S, fi, tp, blk, i + 1); _gs_var(S, fi, i); } }
+        var n2 = TOKTYP(S, i + 1);
+        if (n2 != 41) { if (n2 != 11) { t2 = 0; } }   # a chain's name has a `.` or a wrap's `)` after it
         if (t2 == 2) {
             var d1 = _gw_read(S, i);   # 6.8.0 (a12): through a wrap, `(h).show()`, `(b).v.show()`, `(b.v).show()`
             var d2 = _gw_d2;
