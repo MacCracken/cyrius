@@ -3562,6 +3562,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/deps_locked_writes_nothing.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/deps_sources_reported.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/manifest_unknown_keys_warned.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/deps_update_refetches_untagged.sh"
+# 6.8.0 (kana's filing) — resolves of one git dep at once share the cache safely: a clone is built
+# beside its entry and renamed in whole, a killed resolve's leftover is swept, and `cyrius update`'s
+# re-fetch of an untagged entry waits for its readers. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/toolchain/deps_cache_concurrent_resolve.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/operands_checked_before_resolve.sh"
 # 6.7.6 (Break 1, lane C, the test half) — the [test] section, `scope = "test"`, test.cyml
 _chk_gate "$ROOT/tests/gates/toolchain/test_section.sh"

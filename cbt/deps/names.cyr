@@ -188,3 +188,245 @@ fn _dep_clone_dir(name, tag): i64 {
     if (key == 0) { key = ".untagged"; }
     return make_path(nd, key);
 }
+
+# ⛔ 6.8.0 (kana's filing) — THE CACHE IS SHARED BY EVERY PROJECT ON THE MACHINE, so a resolve never
+# writes `<name>/<key>` in place. Two resolves of one dep at once (kana's lanes, nine copies of a
+# tree) both found it absent and cloned into it: the loser's `git clone` failed on the winner's
+# half-made directory, or its tamper check met a clone with no `.git` yet and refused it as
+# TAMPERED. A clone is built in a private directory BESIDE the entry (same filesystem), named
+# `.<key>.tmp-<n>` (`<n>` 62 bits of the CSPRNG, created exclusively: a name no other process
+# chooses; `.`-led, so no tag can name it), held with an exclusive flock for as long as the clone
+# runs (git, inheriting the descriptor, holds it too), and renamed into place whole. A rename that
+# finds the entry there lost the race: its copy goes, and the winner's is verified as any cached
+# entry is — "tampered" keeps meaning a COMPLETE clone that is damaged. CHANGELOG [6.8.0]
+
+# A fresh private name beside `final`: `<parent>/.<base>.tmp-<n>` (a `.`-led base loses its dot:
+# `.untagged` → `.untagged.tmp-<n>`).
+fn _dep_priv_name(final): i64 {
+    var k = strlen(final);
+    while (k > 0 && load8(final + k - 1) != 47) { k = k - 1; }
+    var b = final + k;
+    if (load8(b) == 46) { b = b + 1; }
+    var sb = str_builder_new();
+    str_builder_add(sb, str_new(final, k));
+    str_builder_add_cstr(sb, ".");
+    str_builder_add_cstr(sb, b);
+    str_builder_add_cstr(sb, ".tmp-");
+    str_builder_add_int(sb, _cbt_name_nonce());
+    return str_data(str_builder_build(sb));
+}
+
+# 1 when entry name `nm` is one of those private names (`.<anything>.tmp-<digits>`), else 0.
+fn _dep_priv_named(nm): i64 {
+    if (load8(nm) != 46) { return 0; }
+    var n = strlen(nm);
+    var d = n;
+    while (d > 0 && load8(nm + d - 1) >= 48 && load8(nm + d - 1) <= 57) { d = d - 1; }
+    if (d == n || d < 7) { return 0; }
+    if (memeq(nm + d - 5, ".tmp-", 5) == 0) { return 0; }
+    return 1;
+}
+
+# 1 when flock answered that another holder has the lock (EWOULDBLOCK: 11 on Linux, 35 on Darwin).
+fn _dep_lock_busy(r): i64 {
+    if (r == 0 - 11 || r == 0 - 35) { return 1; }
+    return 0;
+}
+
+# Create a private directory beside `final` for a clone, exclusively, and lock it: its name, the
+# locked descriptor at `fdp` (the caller closes it once the directory is renamed or removed), or 0
+# with a negative errno at `fdp`. A filesystem with no flock (the lock answers anything but
+# EWOULDBLOCK) keeps its directory unlocked — a sweep there cannot lock one either, so it never
+# removes one. A directory a sweep took between the mkdir and the lock (or the open: ENOENT) is
+# gone: another is drawn. One made but not openable (a umask leaving it unreadable: EACCES) is
+# removed and that errno answered — a new name each try left 64 such directories beside the entry,
+# which no sweep can open either, and answered EEXIST (17). CHANGELOG [6.8.0]
+fn _dep_priv_make(final, fdp): i64 {
+    xmkdir_p(_dep_parent_dir(final), 0x1ED);      # a tag holding `/` nests: git made those levels
+    var tries = 0;
+    while (tries < 64) {
+        tries = tries + 1;
+        var p = _dep_priv_name(final);
+        var r = sys_mkdir(p, 0x1FF);              # git's own mode for a clone: the umask decides
+        if (r == 0) {
+            var fd = sys_open(p, O_RDONLY, 0);
+            if (fd < 0 && fd != 0 - 2) {
+                xrmdir(p);
+                store64(fdp, fd);
+                return 0;
+            }
+            if (fd >= 0) {
+                var lr = xflock(fd, LOCK_EX | LOCK_NB);
+                if (_dep_lock_busy(lr) == 0 && is_dir(str_from(p)) == 1) {
+                    store64(fdp, _cbt_lift_fd(fd));
+                    return p;
+                }
+                sys_close(fd);
+            }
+        } elif (r != 0 - 17) {
+            store64(fdp, r);
+            return 0;
+        }
+    }
+    store64(fdp, 0 - 17);
+    return 0;
+}
+
+# Remove the private directories beside `final` that no live resolve holds: one a killed resolve
+# left (its lock went with it — the kernel drops a flock when the last holder exits). A directory
+# whose lock is held is a clone in progress and is left alone; on a filesystem with no flock none
+# is removed. Never read as a cache entry either way: no tag names a `.`-led component.
+fn _dep_cache_sweep(final): i64 {
+    var par = _dep_parent_dir(final);
+    var ents = dir_list(str_from(par));
+    var i = 0;
+    while (i < vec_len(ents)) {
+        var en = vec_get(ents, i);
+        i = i + 1;
+        var nm = alloc(str_len(en) + 1);
+        memcpy(nm, str_data(en), str_len(en));
+        store8(nm + str_len(en), 0);
+        if (_dep_priv_named(nm) == 1) { _dep_priv_sweep_one(make_path(par, nm)); }
+    }
+    return 0;
+}
+
+# One sweep candidate `p`: removed only while this process holds its lock and it is still a
+# directory under that name (its owner may have renamed it into place since it was listed).
+fn _dep_priv_sweep_one(p): i64 {
+    var ps = str_from(p);
+    if (is_symlink(ps) == 1 || is_dir(ps) == 0) { return 0; }
+    var fd = sys_open(p, O_RDONLY, 0);
+    if (fd < 0) { return 0; }
+    if (xflock(fd, LOCK_EX | LOCK_NB) == 0) {
+        if (is_dir(ps) == 1) { _dep_rm_tree(p); }
+    }
+    sys_close(fd);
+    return 0;
+}
+
+# Put the finished clone `priv` in place as `final`. `refetch` 1: `final` holds the entry being
+# replaced (`cyrius update`'s untagged re-fetch) — it is renamed aside first (a directory cannot be
+# renamed onto a non-empty one) and removed once the new one is in; the entry is missing only
+# between the two renames, and a resolve that looks then clones its own. 0, or a rename's negative
+# errno — after which `priv` is removed and the old entry is back. A rename that finds `final`
+# there (another resolve won): 0, `priv` removed, the winner's verified by the caller.
+# An old entry that cannot be renamed aside (EXDEV from an overlayfs lower layer, EBUSY from a
+# mount on it) is that rename's errno, the entry kept: under the swap's exclusive lock nothing can
+# have cloned into a gap, so `final` still there means nothing was replaced — read as "another
+# resolve won", the update vendored the OLD checkout and exited 0. A missing one (ENOENT: on a
+# filesystem with no flock a concurrent swap may have moved it) goes on as before.
+# The old entry is held with an exclusive flock from before it is renamed aside until it is removed
+# or renamed back: aside it carries a private `.untagged.tmp-<n>` name, and a sweep (which runs
+# before the entry lock, on every resolve of the dep, tagged ones too) removes any such directory it
+# can lock — unheld, a sweeper could take it mid-swap, and the restore below put back a half-removed
+# entry every later resolve refuses as tampered. The flock follows the inode through the rename; the
+# blocking take waits at most for a sweeper's moment (one that opened the entry under its private
+# name just before it was renamed in): no installer can hold it under the swap's lock. CHANGELOG [6.8.0]
+fn _dep_cache_install(priv, final, refetch): i64 {
+    var aside = 0;
+    var afd = 0 - 1;
+    if (refetch == 1) {
+        afd = _dep_lock_open(final);
+        if (afd >= 0) { xflock(afd, LOCK_EX); }
+        aside = _dep_priv_name(final);
+        var ra = file_rename(final, aside);
+        if (ra != 0) {
+            aside = 0;
+            if (ra != 0 - 2 && is_dir(str_from(final)) == 1) {
+                _dep_rm_tree(priv);
+                if (afd >= 0) { sys_close(afd); }
+                return ra;
+            }
+        }
+    }
+    var r = file_rename(priv, final);
+    if (r != 0) {
+        if (is_dir(str_from(final)) == 1) { r = 0; }
+        _dep_rm_tree(priv);
+        if (r != 0 && aside != 0) {
+            if (file_rename(aside, final) == 0) { aside = 0; }
+        }
+    }
+    if (aside != 0) { _dep_rm_tree(aside); }
+    if (afd >= 0) { sys_close(afd); }
+    return r;
+}
+
+# ⛔ 6.8.0 — THE UNTAGGED ENTRY IS THE ONE A RESOLVE REPLACES (`cyrius update` re-fetches it; a tag is
+# immutable and its entry is only ever created). A reader that met the swap verified half of one
+# checkout and the rest of the next (measured: "a tracked file's content ... differs", "git could
+# not verify it"), or found the key missing between its two renames. So a reader of an untagged
+# entry holds a SHARED flock on the key's home, `<deps>/<name>` (the only untagged key there), from
+# its first look through its verify, its module copies and its manifest read (`_dep_entry_mf`), and
+# the swap holds it EXCLUSIVE. Two rules keep that free of deadlock and starvation: a process
+# holds at most one such lock and never waits for a lock while holding one, and every taker
+# passes a turnstile first — a shared flock on `<deps>` held only while the entry lock is taken,
+# which the swap holds exclusive while it waits, so a stream of readers cannot starve it (flock
+# grants a shared lock past a waiting exclusive one: measured, an update waited for minutes).
+# No flock there (an error answer): no lock, as before. CHANGELOG [6.8.0]
+var _dep_entry_fd = 0 - 1;   # the entry lock held (on `<deps>/<name>`), or -1
+var _dep_turn_fd = 0 - 1;    # the turnstile held exclusive by a swap, or -1
+
+# `dir` opened to lock (above fd 2), or -1.
+fn _dep_lock_open(dir): i64 {
+    var fd = sys_open(dir, O_RDONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    return _cbt_lift_fd(fd);
+}
+
+# Let go of the entry lock this process holds, if any.
+fn _dep_entry_unlock(): i64 {
+    if (_dep_entry_fd >= 0) { sys_close(_dep_entry_fd); }
+    _dep_entry_fd = 0 - 1;
+    return 0;
+}
+
+# Hold the untagged entry `final` shared (through the turnstile); any lock held before goes first.
+# 1 when it is held, 0 when this filesystem gave no lock.
+fn _dep_entry_lock(final): i64 {
+    _dep_entry_unlock();
+    var home = _dep_parent_dir(final);
+    var t = _dep_lock_open(_dep_parent_dir(home));
+    if (t >= 0) { xflock(t, LOCK_SH); }
+    var e = _dep_lock_open(home);
+    if (e >= 0) {
+        if (xflock(e, LOCK_SH) != 0) {
+            sys_close(e);
+            e = 0 - 1;
+        }
+    }
+    if (t >= 0) { sys_close(t); }
+    _dep_entry_fd = e;
+    if (e >= 0) { return 1; }
+    return 0;
+}
+
+# Before replacing the entry held shared: let it go, take the turnstile exclusive (new readers
+# wait), then the entry exclusive (the readers inside finish first).
+fn _dep_entry_swap_begin(final): i64 {
+    if (_dep_entry_fd < 0) { return 0; }
+    xflock(_dep_entry_fd, LOCK_UN);
+    _dep_turn_fd = _dep_lock_open(_dep_parent_dir(_dep_parent_dir(final)));
+    if (_dep_turn_fd >= 0) { xflock(_dep_turn_fd, LOCK_EX); }
+    xflock(_dep_entry_fd, LOCK_EX);
+    return 0;
+}
+
+# After the replace: the entry held shared again, the turnstile open.
+fn _dep_entry_swap_end(): i64 {
+    if (_dep_entry_fd >= 0) { xflock(_dep_entry_fd, LOCK_SH); }
+    if (_dep_turn_fd >= 0) { sys_close(_dep_turn_fd); }
+    _dep_turn_fd = 0 - 1;
+    return 0;
+}
+
+# The manifest of the entry at `dir`, read now (while its lock is held) for the transitive walk: a
+# 16-byte record [buf, len] as `_mf_read_in` answers them (buf 0: none, < 0: refused, named now).
+fn _dep_entry_mf(dir): i64 {
+    var rec = alloc(16);
+    var n = 0;
+    store64(rec, _mf_read_in(dir, &n));
+    store64(rec + 8, n);
+    return rec;
+}

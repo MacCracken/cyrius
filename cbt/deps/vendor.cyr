@@ -53,6 +53,7 @@ var _dep_ctx_kind = 0;
 var _dep_ctx_owner = 0;     # its dep name (0 for the root)
 var _dep_queue_kind = 0;    # parallel to _dep_queue: each queued directory's kind
 var _dep_queue_owner = 0;   # parallel to _dep_queue: each queued directory's dep name
+var _dep_queue_mf = 0;      # parallel to _dep_queue: a manifest read under an entry lock, or 0 (6.8.0)
 var _dep_vis_tag = 0;       # parallel to _dep_visited: the tag it resolved at (0 = none)
 var _dep_vis_git = 0;       # ... the git it resolved from (0 = none)
 var _dep_vis_path = 0;      # ... the working tree it resolved from (0 = a clone)

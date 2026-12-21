@@ -102,6 +102,10 @@
 # 6.7.22, axis 3's lsp row (programs/dev/mutate.cyr runs this one): the build removed only once the install is good.
 # mutant: lsp_left cbt/cyrius.cyr main "            sys_unlink(lsp_out);\n            if (lcr == 1) {\n                _err(\"failed to install cyrius-lsp\");\n                return 1;\n            }\n" => "            if (lcr == 1) {\n                _err(\"failed to install cyrius-lsp\");\n                return 1;\n            }\n            sys_unlink(lsp_out);\n" -> "a REFUSED lsp install leaves 0 temp dirs"
 #
+# 6.8.0, axis 7's real-clone row (kana's filing): a dep clone is built in a private directory beside its
+# cache entry; git empties it on the forwarded SIGTERM and the handler removes the directory.
+# mutant: clone_dir_left cbt/sigclean.cyr _cbt_sig_fire "    if (_cbt_sig_cdir != 0 && _cbt_sig_cdir_owner == me) { xrmdir(_cbt_sig_cdir); }\n" => "" -> "and removed its partial clone from the dep cache"
+#
 # AXIS 7 (6.7.11) — every compile FAILURE with the CLI alive leaves nothing (a compile error and
 # an undefined fn under `cyrius check`, a build renamed onto a directory, a distlib verify refused
 # mid-round, the compiler killed by a signal). Measured before writing it: every one of those
@@ -938,14 +942,15 @@ G8STAND
     check "  …no private dir is left" 0 "$(k7_dirs g8i "$TB")"
     for d in "$TB"/cyrius-*; do [ -d "$d" ] && rm -rf "$d"; done
     # the REAL git clone: the origin rewritten to an ext:: helper that never answers, so git has
-    # created the cache's clone directory and waits; forwarded the SIGTERM, git removes it.
+    # begun the clone and waits; forwarded the SIGTERM, git empties it and the CLI removes the rest.
+    # Since 6.8.0 the clone is built in a private `.v1.0.0.tmp-<n>` beside the entry (kana's filing).
     rm -rf "$G8/home/deps/sib"
     rm -f "$T/g8.up" "$T/g8.pt" "$T/p7-g8x" "$T/k7-g8x.rc"
     g8_cli g8x "" "$G8/gitconfig.ext" file:ext deps
     w=0
-    while { [ ! -s "$T/g8.up" ] || [ ! -d "$G8/home/deps/sib/v1.0.0" ]; } && [ "$w" -lt 600 ]; do sleep 0.05; w=$((w + 1)); done
+    while { [ ! -s "$T/g8.up" ] || [ -z "$(find "$G8/home/deps/sib" -maxdepth 2 -path '*/.v1.0.0.tmp-*/.git' 2>/dev/null)" ]; } && [ "$w" -lt 600 ]; do sleep 0.05; w=$((w + 1)); done
     check "deps SIGTERM'd while the real git clone waits on its remote — the partial clone exists (anti-vacuous)" yes \
-        "$([ -s "$T/g8.up" ] && [ -d "$G8/home/deps/sib/v1.0.0" ] && echo yes || echo no)"
+        "$([ -s "$T/g8.up" ] && [ -n "$(find "$G8/home/deps/sib" -maxdepth 2 -path '*/.v1.0.0.tmp-*/.git' 2>/dev/null)" ] && echo yes || echo no)"
     k7p=$(cat "$T/p7-g8x" 2>/dev/null || true)
     [ -n "$k7p" ] && kill -TERM "$k7p" 2>/dev/null || true
     { wait "$_gb"; } 2>/dev/null || true
@@ -955,7 +960,7 @@ G8STAND
     while [ -n "$k7c" ] && kill -0 "$k7c" 2>/dev/null && [ "$w" -lt 100 ]; do sleep 0.05; w=$((w + 1)); done
     check "  …the git clone is stopped" no "$([ -n "$k7c" ] && kill -0 "$k7c" 2>/dev/null && echo yes || echo no)"
     check "  …and removed its partial clone from the dep cache (a SIGKILLed or orphaned clone leaves it)" no \
-        "$([ -e "$G8/home/deps/sib/v1.0.0" ] && echo yes || echo no)"
+        "$([ -e "$G8/home/deps/sib/v1.0.0" ] || [ -n "$(find "$G8/home/deps/sib" -maxdepth 1 -name '.v1.0.0.tmp-*' 2>/dev/null)" ] && echo yes || echo no)"
     [ -n "$k7c" ] && kill -KILL "$k7c" 2>/dev/null || true
     k7u=$(cat "$T/g8.up" 2>/dev/null || true)
     [ -n "$k7u" ] && kill -KILL "$k7u" 2>/dev/null || true

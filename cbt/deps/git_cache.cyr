@@ -133,9 +133,10 @@ fn _git_probe_exec_bit(par): i64 {
     var sb = str_builder_new();
     str_builder_add_cstr(sb, par);
     str_builder_add_cstr(sb, "/.cyrius-fsprobe-");
-    str_builder_add_int(sb, sys_getpid());
+    # 6.8.0: a name no other process chooses (the directory is the shared cache: a pid is not
+    # unique across PID namespaces sharing it, and the old unlink-first removed the other's probe).
+    str_builder_add_int(sb, _cbt_name_nonce());
     var p = str_data(str_builder_build(sb));
-    sys_unlink(p);
     var fd = sys_open(p, O_WRONLY | O_CREAT | O_EXCL, 0x180);   # 0600
     # UNKNOWN, not "no": a directory we cannot write says nothing about what the
     # filesystem can STORE. Answering 2 here turned a read-only parent into a silent

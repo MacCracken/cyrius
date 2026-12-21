@@ -290,6 +290,7 @@ cbt/commands/distlib/unit.cyr|dst|distlib'"'"'s verify mirror (dist/.dlverify-<p
 cbt/build.cyr|p|_cbt_tmp_probe'"'"'s 4 KB probe in the CLI'"'"'s OWN private temp dir, unlinked at once (6.6.9: is the temp dir writable?)
 cbt/commands/lint.cyr|errf|the lint pre-pass'"'"'s stderr capture, pre-created in the private temp dir by the parent (6.6.9)
 cbt/commands/distlib/distlib.cyr|dl_errf|distlib'"'"'s self-check stderr capture (_cbt_tmpfile, 0600), pre-created in the private temp dir by the parent so a compile() that bails early still leaves a file to read (6.6.20 CBT-02)
+cbt/commands/distlib/distlib.cyr|p|_distlib_quiet_begin'"'"'s capture of the base-bundle check'"'"'s stderr: a _cbt_tmpfile (0600) in the CLI'"'"'s OWN private temp dir, tracked for the kill handler and unlinked by _distlib_quiet_end / _distlib_quiet_take (6.8.0, a9)
 cbt/quality.cyr|tmpf|a _cbt_tmpfile doctest source
 cbt/deps/git_cache.cyr|outf|a _cbt_tmpfile capture of git'"'"'s stdout
 cbt/deps/git_cache.cyr|errf|a _cbt_tmpfile capture of git'"'"'s stderr

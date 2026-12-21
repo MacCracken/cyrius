@@ -35,6 +35,8 @@ var _cbt_sig_dir_owner = 0;  # the pid that created it
 var _cbt_sig_tree_files = 0; # a scratch TREE (the distlib verify's stdlib mirror): a vec of file cstrs
 var _cbt_sig_tree_dirs = 0;  # …and a vec of its directory cstrs, parents first (0 = no tree)
 var _cbt_sig_tree_owner = 0; # the pid that registered it
+var _cbt_sig_cdir = 0;       # a dep clone's private directory beside its cache entry (6.8.0), or 0
+var _cbt_sig_cdir_owner = 0; # the pid that registered it
 
 # Make the tables this process's own (see above).
 fn _cbt_sig_claim(): i64 {
@@ -71,6 +73,18 @@ fn _cbt_sig_tree_set(files, dirs): i64 {
     _cbt_sig_tree_owner = sys_getpid();
     _cbt_sig_tree_dirs = dirs;
     _cbt_sig_tree_files = files;
+    return 0;
+}
+
+# Register the private directory a dep clone is being built in (cbt/deps/names.cyr's
+# `_dep_priv_make`), 0 to clear it. The handler removes it once the git it forwarded the signal to
+# has stopped — git empties a clone directory it did not create, and leaves the directory — so a
+# SIGTERM'd resolve leaves nothing in the shared cache. A clone SIGKILLed past the grace leaves its
+# files: the next resolve of that dep sweeps them (`_dep_cache_sweep`) — on a filesystem with flock;
+# without one nothing can tell them from a live clone and they stay. CHANGELOG [6.8.0]
+fn _cbt_sig_cdir_set(d): i64 {
+    if (d != 0) { _cbt_sig_cdir_owner = sys_getpid(); }
+    _cbt_sig_cdir = d;
     return 0;
 }
 
@@ -322,6 +336,7 @@ fn _cbt_sig_fire(n): i64 {
         }
     }
     if (_cbt_sig_tree_owner == me) { _cbt_sig_tree_drop(); }
+    if (_cbt_sig_cdir != 0 && _cbt_sig_cdir_owner == me) { xrmdir(_cbt_sig_cdir); }
     _cbt_sig_exit(n, me);
     return 0;
 }

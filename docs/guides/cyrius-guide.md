@@ -8102,6 +8102,24 @@ config keys that cannot be overridden on the command line (a `filter.*` driver, 
 that hides one, `core.autocrlf`, `core.worktree`, `extensions.worktreeConfig`) are refused
 outright, as is a `.git/info/attributes`. Untagged git deps get the content half as well.
 
+**Two resolves at once share the cache safely (6.8.0).** Every project on the machine resolves
+into the one cache, so two `cyrius` commands in two trees — CI lanes in copies of one tree, two
+checkouts on one box — may resolve the same dep at once. A clone is built in a private directory
+beside its entry (`<name>/.<tag>.tmp-<n>`, locked while it runs) and renamed into place only when
+whole: the resolve that loses the race drops its copy and verifies the winner's like any cached
+entry, so `refusing tampered cache` means a complete checkout that is damaged, never one still
+being cloned (through 6.7.24 the second resolve on a cold cache failed with `git clone failed` or
+`its .git is missing`). A private directory a killed resolve left is removed by the next resolve
+of that dep and is never read as an entry. `cyrius update`'s re-fetch of an untagged dep builds
+the new clone beside the old one and swaps it in while no resolve is reading the entry: a resolve
+already inside it finishes on the checkout it began with, and one that starts meanwhile waits for
+the swap (through 6.7.24 the update removed the entry first and cloned in its place). An update
+whose old entry cannot be moved aside (a mount on it, or a pre-warmed cache in an overlayfs lower
+layer) fails by name — `cannot move the fresh clone of dep '<name>' into the cache: <path> (errno
+N)` — vendors nothing and keeps the entry. On a filesystem without `flock` the clone is still
+built aside and renamed in, without the locks, and a killed resolve's leftover `.<tag>.tmp-<n>`
+is never removed (nothing there can tell it from a live clone): remove it by hand.
+
 ⚠ This is not a proof that the objects came from the remote: everything it reads lives inside
 the cache, so someone who can write it can also make it self-consistent. The `cyrius.lock`
 commit pin is what holds that line, and it is trust-on-first-use — pinned on the first resolve,
@@ -8179,8 +8197,9 @@ project, `dist/.dlverify-<pid>/` (with the round's `entry.cyr`), is removed too 
 kill left the ~114-file mirror there).
 `cyrius deps`'s own git — the cached checkout's verify (rev-parse, fsck, read-tree, …, with its
 `git_err`, `git_rev_out` and `dep_verify_*` captures and private index) and `git clone` — is sent
-the signal and given 2 s to exit on it, so git runs its own cleanup: a killed clone removes its
-partial directory from the dep cache (6.7.14; before, a kill left the captures and git running,
+the signal and given 2 s to exit on it, so git runs its own cleanup: a killed clone leaves nothing
+in the dep cache — git empties its private directory and the CLI removes it (6.8.0; 6.7.14's git
+removed the partial entry it was cloning in place; before 6.7.14, a kill left the captures and git running,
 and a clone went on to create the cache after the CLI had died). A git still running when the 2 s
 are up — a wrapper first on `PATH` that ignores the signal; real git exits on it — is SIGKILLed
 (6.7.15; 6.7.14 waited for as long as it ran, and a second Ctrl-C was held until then). The scratch resolve of `cyrius deps

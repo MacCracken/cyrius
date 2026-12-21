@@ -193,6 +193,7 @@ fn _deps_resolve(buf, n, cdir): i64 {
     # === Phase 4 (6.7.6, part T): the TEST SCOPE ===
     # After every production dependency, so a leaf or a dep both sides name is the production one.
     errors = errors + _deps_test_scope(buf, n, cdir);
+    _dep_entry_unlock();             # 6.8.0: an untagged entry's shared lock (names.cyr)
     return errors;
 }
 
@@ -221,6 +222,7 @@ fn _deps_pass_reset(): i64 {
     _dep_vis_desc = vec_new();
     _dep_queue_kind = vec_new();
     _dep_queue_owner = vec_new();
+    _dep_queue_mf = vec_new();
     _dep_inert = 0;                  # 6.6.13 (I10b): modules-less deps that vendored nothing
     _dep_commit_lines = vec_new();   # the release-integrity hardening item (v6.2.30): git-dep commit pins
     _dep_stdlib_seen = 0;            # 6.7.13: Phase 1 re-inits it only when [deps] stdlib is declared
@@ -297,7 +299,12 @@ fn _deps_drain(): i64 {
         # took a chmod-000 manifest for none, and the dep's own [deps.X] went unresolved in silence.
         # (The reader also steps over a leading BOM, 6.6.20, and cuts the CYML body.)
         var _tn = 0;
-        var _tbuf = _mf_read_in(_trans_dir, &_tn);
+        var _tbuf = 0;
+        var _tpre = vec_get(_dep_queue_mf, _qi - 1);   # 6.8.0: read under an entry lock
+        if (_tpre != 0) {
+            _tbuf = load64(_tpre);
+            _tn = load64(_tpre + 8);
+        } else { _tbuf = _mf_read_in(_trans_dir, &_tn); }
         if (_tbuf == 0) { continue; }
         if (_tbuf < 0) {
             errors = errors + 1;
