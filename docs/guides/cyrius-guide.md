@@ -10166,9 +10166,12 @@ it: a field of that name still wins, so `p.n < k` (and `p.n < k >> (j)`) is a co
 `fn gb<T: Show>` calls `impl Show for f64`'s method, and is refused without one, as
 `gb<f64>(h)` is — and it needs no `impl Show for i64` (6.7.11: without one, `gb(h)`,
 `gb<f64>(h)` and `p.bm(h)` were refused naming `i64`, or ran the dead stub). Any other
-argument infers `i64`, or the width a scalar-returning call declares — and (6.8.0, a31) the width a field declares
-`i8` / `i16` / `i32` (or a method declared with one) binds: `sizeof(T)` of `g(v.y)` with `y: i32` is 4 (8 through
-6.7.24), and a `var r: T` there narrows as in `g<i32>(..)`. A local of a narrow type still binds `i64` (6.3.9).
+argument infers `i64`, or the width a scalar-returning call declares (on every call path since 6.8.0, a31: through
+6.7.24 a generic whose body was not inlined ran the i64 base for it — `sz2(fi())` with `fn fi(): i32` 8 where the
+one-statement `szt(fi())` was 4 — and through a `p: *T` such a call binds `i64`) — and (6.8.0, a31) the width a
+field declares `i8` / `i16` / `i32` (or a method declared with one) binds: `sizeof(T)` of `g(v.y)` with `y: i32` is 4
+(8 through 6.7.24), and a `var r: T` there narrows as in `g<i32>(..)`. A local of a narrow type still binds `i64`
+(6.3.9).
 
 **Through a pointer parameter** (6.7.14). A `p: *T` parameter binds `T` to what its
 argument POINTS AT: a `*S` local, parameter (an untyped impl `self` included), closure

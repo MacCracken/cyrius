@@ -7,7 +7,8 @@
 # `sizeof(T)` of an `i32` field was 8 and of an `f32` one 8. A field chain whose last field is declared `f64` / `f32`
 # now binds f64 / f32, as a local of that type does, and one declared `i8` / `i16` / `i32` its width, as a call
 # declared with it does — on every chain spelling and through a method leaf as its free call (the refusals, the keeps
-# and the warnings: tests/gates/frontend/generic_scalar_field_infer.sh).
+# and the warnings: tests/gates/frontend/generic_scalar_field_infer.sh). And that free call binds its width never
+# inlined too: `sz2(fi())` with `fn fi(): i32` was 8 (the i64 base) beside the inlined `szt(fi())` 4.
 #
 # ⚠ WHY crossos/: the binding decides the instance — an f64 instance passes and adds in float registers, an i32 one
 # narrows — which every backend lowers on its own; this file runs on pi, ecb, ach and cass at the release gate.
@@ -63,6 +64,14 @@ fn gbody<U>(u: U): f64 {
     return ad(v.x, v.x);
 }
 fn fwd<U>(b: Box<U>): U { return ad(b.v, b.v); }
+fn fi(): i32 { return 2000000000; }
+fn f8(): i8 { return 100; }
+fn f16(): i16 { return 30000; }
+fn gsz<T>(p: *T): i64 {
+    var k = 0;
+    while (k < 2) { k = k + 1; }
+    return sizeof(T) + k * 0;
+}
 
 fn run_values(): i64 {
     var v: V;
@@ -133,6 +142,12 @@ fn run_values(): i64 {
     assert_eq(szt(o.mi()) * 10 + szt(o.m32()), 44, "szt(o.mi()) an i32 method 4, szt(o.m32()) an f32 one 4");
     var hh: f64 = 1.5;
     assert_eq(f64_to(ad(o.mg(hh), o.mg(hh))), 3, "ad(o.mg(h), ..): a generic method's : T at f64");
+    assert_eq(sz2(fi()) * 10 + szt(fi()), 44, "sz2(fi()) of a : i32 call never inlined 4 (8 before), as szt(fi())");
+    assert_eq(sz2(P_mi(&o)) * 10 + sz2(o.mi()), 44, "sz2(P_mi(&o)) binds i32 as the method leaf sz2(o.mi()) does");
+    assert_eq(sz2(f8()) * 10 + sz2(f16()), 12, "sz2 of : i8 / : i16 calls: 1 / 2");
+    assert_eq(adn(fi(), fi()), 0 - 294967296, "adn(fi(), fi()): the i32 instance, its var y: T narrows");
+    assert_eq(adn(f8(), f8()), 0 - 56, "adn(f8(), f8()): the i8 instance");
+    assert_eq(gsz(fi()), 8, "an i32 call given to p: *T points at nothing: i64, as before");
     return 0;
 }
 var z = run_values();

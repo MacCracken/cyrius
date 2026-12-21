@@ -15,18 +15,27 @@
 # a method leaf the scalar its free call infers — `_acv_msc` (a generic method's `: T` the f64 / f32 its step binds).
 # Each marks `_gi_sc`, so a never-inlined generic reaches the instance too. Unsigned, `bool`, `i64`, untyped, pointer
 # and array fields bind as before (i64; `u8` .. `u32` are no type argument); a struct field binds its struct as before.
+# So does the free call a method leaf mirrors (the review's fix, a proposed agent default): a call declared `: i8` /
+# `: i16` / `: i32` bound its width only in an INLINED body — `_infer_conc_at`'s call arm returned it unmarked, so
+# `sz2(fi())` ran the i64 base (8) beside `szt(fi())` 4 and `sz2(o.mi())` 4; it is marked through `x: T` now (through
+# `p: *T` such a call points at nothing and binds i64, as before).
 #
 # ROWS — each on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix; a missing tool is a SKIP that
 # names it): R0 the brief's repro verbatim (3); R1 its `szt` statement (48); V1-V9 the chain spellings, positions and
 # kinds; M1 the method leaves; W1 `blend(v.x, 3.0)` — a30's warning said where the i64 base was bound goes, the field
 # now binds the f64 instance; X1 a mixed `ad(v.x, 2)` warns and runs as `ad(t, 2)` does; B1 a bound met at f64
-# (`gb(v.x)` refused as `gb(t)` is); A1 the crossos values file (tests/tcyr/crossos/generic_scalar_field_infer.tcyr).
-# K1-K7 (regression rows, green before): an untyped field binds nothing, `ad<i64>(v.x, v.x)` keeps i64, a struct field
+# (`gb(v.x)` refused as `gb(t)` is); A1 the crossos values file (tests/tcyr/crossos/generic_scalar_field_infer.tcyr);
+# C1 a narrow call binds its width never inlined (`sz2(fi())` 4, `sz2(P_mi(&o))` as `sz2(o.mi())`, a `var y: T`
+# narrows); B2 / B3 `gb(fi())` / `gb(P_mi(&o))` meet the bound at i32 (refused naming `impl Show for i32`, as
+# `gb(o.mi())` is; each ran `impl Show for i64` before).
+# K1-K8 (regression rows, green before): an untyped field binds nothing, `ad<i64>(v.x, v.x)` keeps i64, a struct field
 # binds its struct, a `*T` field binds nothing through `x: T` and its pointee through `p: *T`, `u8` / `u32` / `bool` /
-# `i64` fields bind i64, a stub generic given a field keeps its refusal, an array field stays refused as a value.
+# `i64` fields bind i64, a stub generic given a field keeps its refusal, an array field stays refused as a value, and
+# an i32 call given to a `p: *T` binds nothing (8, inlined or not).
 #
 # MUTATION LEDGER (2026-12-21, the fld lane's F1; each `# mutant:` below replayed by programs/dev/mutate.cyr):
 #   f8bc6e778's tree + its compiler                        -> RED: R0 R1 V1-V9 M1 W1 X1 B1 A1 on every leg; K1-K7 green
+#   10d596f60's tree + its compiler (before the review fix) -> RED: C1 B2 B3 A1 on every leg; every other row green
 # mutant: M-SF1 src/frontend/parse/decl/vector.cyr _acv_fld "    if (ptr == 0) { if (ta < 0) { return _acv_fsc(S, si, _acv_f, ft); } }   # 6.8.0 (a31)" => "" -> "R0 "
 # mutant: M-SF2 src/frontend/parse/decl/vector.cyr _acv_fsc "    if (k == 1) { return _ic_sc_mark(0 - 9); }" => "" -> "R0 "
 # mutant: M-SF3 src/frontend/parse/decl/vector.cyr _acv_fsc "    if (k == 2) { return _ic_sc_mark(0 - 10); }" => "" -> "V7 "
@@ -37,6 +46,8 @@
 # mutant: M-SF8 src/frontend/parse/decl/vector.cyr _acv_msc "            if (b == 0 - 9 || b == 0 - 10) { return _ic_sc_mark(b); }" => "" -> "M1 "
 # mutant: M-SF9 src/frontend/parse/decl/vector.cyr _acv_msc "    if (r == 0 - 9 || r == 0 - 10) { return _ic_sc_mark(r); }" => "" -> "M1 "
 # mutant: M-SF10 src/frontend/parse/decl/vector.cyr _acv_msc "    if (r == 0 - 1 || r == 0 - 2 || r == 0 - 4) { return _ic_sc_mark(r); }" => "" -> "M1 "
+# mutant: M-SF11 src/frontend/parse/fn/impl.cyr _infer_conc_at "                if (ptr == 0) { if (_ic_ret == 0 - 1 || _ic_ret == 0 - 2 || _ic_ret == 0 - 4) { return _ic_sc_mark(_ic_ret); } }" => "" -> "C1 "
+# mutant: M-SF12 src/frontend/parse/fn/impl.cyr _infer_conc_at "if (ptr == 0) { if (_ic_ret == 0 - 1" => "if (ptr >= 0) { if (_ic_ret == 0 - 1" -> "K8 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -240,6 +251,39 @@ for leg in $(legs); do
       || bad "B1 ($leg): no note naming impl Show for f64: $(grep 'note' "$T/B1.$leg.err" | head -1 || true)"
 done
 
+# C1 — a call declared `: i8` / `: i16` / `: i32` binds its width never inlined too (8 each before, beside the inlined
+# `szt(fi())` 4 and the method leaf `sz2(o.mi())` 4): a free call, a method's free spelling, wrapped, a generic method's
+# argument, a top-level initializer; `adn`'s `var y: T` narrows as `adn<i32>(..)` does.
+printf '%s\n' 'fn szt<T>(a: T): i64 { return sizeof(T); }' \
+  'fn sz2<T>(a: T): i64 { var k = 0; while (k < 2) { k = k + 1; } return sizeof(T) + k * 0; }' \
+  'fn adn<T>(a: T, b: T): i64 { var k = 0; while (k < 2) { k = k + 1; } var y: T = a + b; return y + k * 0; }' \
+  'fn fi(): i32 { return 2000000000; }' 'fn f8(): i8 { return 100; }' 'fn f16(): i16 { return 30000; }' \
+  'struct P { a: i64; }' \
+  'impl P { fn mi(self): i32 { return 3; } fn gm<T>(self, a: T): i64 { var k = 0; while (k < 2) { k = k + 1; } return sizeof(T) + k * 0; } }' \
+  'var GZ = sz2(f16());' \
+  'fn main(): i64 { var o: P; o.a = 0;' \
+  '    if (sz2(P_mi(&o)) != sz2(o.mi())) { return 1; } if (adn(f8(), f8()) != 0 - 56) { return 2; }' \
+  '    if (adn(fi(), fi()) != 0 - 294967296) { return 3; }' \
+  '    return sz2(fi()) * 1000 + sz2(P_mi(&o)) * 100 + sz2(f8()) * 10 + sz2((f16())) + o.gm(fi()) + GZ + szt(fi()) - 4380; }' \
+  'syscall(60, main());' > "$T/C1.cyr"
+runs C1 42 "never inlined: sz2(fi()) 4, sz2(P_mi(&o)) 4 as sz2(o.mi()), i8 / i16 calls 1 / 2, o.gm(fi()) 4, var GZ = sz2(f16()) 2"
+# B2 / B3 — a narrow call meets a bound at its width (it ran `impl Show for i64` before; B3 said "no struct type in
+# scope for 'x'" — the inlined body at i32 — where `gb(fi())` ran the i64 impl).
+printf '%s\n' 'trait Show { fn show(self): i64; }' 'impl Show for i64 { fn show(self): i64 { return 1; } }' \
+  'fn gb<T: Show>(x: T): i64 { return x.show(); }' 'fn fi(): i32 { return 3; }' \
+  'fn main(): i64 { return gb(fi()); }' 'syscall(60, main());' > "$T/B2.cyr"
+refused B2 "<source>:5:25: generic 'gb': its type argument does not implement trait 'Show'" "gb(fi()) with fi: i32 needs impl Show for i32 (ran impl Show for i64 before)"
+printf '%s\n' 'trait Show { fn show(self): i64; }' 'impl Show for i64 { fn show(self): i64 { return 1; } }' \
+  'fn gb<T: Show>(x: T): i64 { return x.show(); }' 'struct P { a: i64; }' 'impl P { fn mi(self): i32 { return 3; } }' \
+  'fn main(): i64 { var o: P; o.a = 0; return gb(P_mi(&o)); }' 'syscall(60, main());' > "$T/B3.cyr"
+refused B3 "<source>:6:44: generic 'gb': its type argument does not implement trait 'Show'" "gb(P_mi(&o)) with mi: i32 needs impl Show for i32, as gb(o.mi()) does"
+for b in B2 B3; do
+    for leg in $(legs); do
+        grep -qF "note: the bound on type parameter 'T' needs \`impl Show for i32\`" "$T/$b.$leg.err" \
+          || bad "$b ($leg): no note naming impl Show for i32: $(grep 'note' "$T/$b.$leg.err" | head -1 || true)"
+    done
+done
+
 cp tests/tcyr/crossos/generic_scalar_field_infer.tcyr "$T/A1.cyr"
 runs A1 0 "tests/tcyr/crossos/generic_scalar_field_infer.tcyr"
 
@@ -265,8 +309,12 @@ refused K6 "<source>:4:59: generic 'rdv' has no i64 (or other scalar) instance" 
 printf '%s\n' 'fn szt<T>(a: T): i64 { return sizeof(T); }' 'struct AV { a: f64[4]; n: i64; }' \
   'fn main(): i64 { var s: AV; return szt(s.a); }' 'syscall(60, main());' > "$T/K7.cyr"
 refused K7 "array field 'a' used as a value" "regression: an array field stays refused as a value"
+printf '%s\n' 'fn gsz<T>(p: *T): i64 { var k = 0; while (k < 2) { k = k + 1; } return sizeof(T) + k * 0; }' \
+  'fn gs1<T>(p: *T): i64 { return sizeof(T); }' 'fn fi(): i32 { return 3; }' \
+  'fn main(): i64 { return gsz(fi()) * 4 + gs1(fi()) + 2; }' 'syscall(60, main());' > "$T/K8.cyr"
+runs K8 42 "regression: an i32 call given to p: *T points at nothing and binds i64 (gsz 8 never inlined, gs1 8)"
 
-FLOOR=23
+FLOOR=27
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a field chain whose leaf is declared f64 / f32 / i8 / i16 / i32 binds a generic's x: T as that type, a method leaf as its free call (AGENT DEFAULT a31); untyped, unsigned, bool, i64, pointer, struct and array fields unchanged ($skips legs skipped)"
+echo "PASS: $G — $rows rows: a field chain whose leaf is declared f64 / f32 / i8 / i16 / i32 binds a generic's x: T as that type, a method leaf and a narrow call as its free call, never inlined too (AGENT DEFAULT a31); untyped, unsigned, bool, i64, pointer, struct and array fields unchanged ($skips legs skipped)"
