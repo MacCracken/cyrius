@@ -304,6 +304,10 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [An inline struct VALUE into a literal's `*S` element or a `: *S` return takes its first word, silently](2026-12-21-an-inline-struct-value-into-a-literal-star-s-element-or-a-star-s-return-takes-its-first-word.md)
 - [`return *p;` of a `*P3` from a fn returning `*P2` compiles silently and returns P3's first word](2026-12-21-return-deref-of-another-struct-pointer-from-a-star-s-fn-returns-its-first-word.md)
 
+**6.8.1** (1)
+
+- [cyrlint's init-order rule warns a "silent zero" where the value is an address or an already-set constant](2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
+
 **6.8.2** (1)
 
 - [aarch64 compiles an f32v4 / f64v2 value form to a 4-lane kernel loop, so the f32v4 column product costs more than the scalar one — open (performance)](2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)

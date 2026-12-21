@@ -226,7 +226,9 @@ the register picker the rv64 emitters are written against, so the port starts af
   pointer, where rv64 takes x86's answer, a0); runtime.cyr's `a64` flag becomes a target id; the fork-list gates read one
   driver list derived from `src/main*.cyr`, with a census. Then one `src/main_riscv64.cyr` for both hosts (shown for aarch64
   under qemu), `src/backend/riscv64/`, the syscall peer and map, the 70 self-host emitters, the DCE scan. Gates 1 – 3, and
-  a qemu rehearsal of gate 4 (r1 == r2 under qemu-riscv64).
+  a qemu rehearsal of gate 4 (r1 == r2 under qemu-riscv64). Beside the seams, a tooling bite:
+  [cyrlint's init-order rule warns a "silent zero" that is an address or a constant](issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
+  (placed by the 6.8.0 integration, 2026-12-21).
 - **6.8.2** — rv64 whole under qemu and shipped as a cross compiler (gate 5): scalar float, SIMD (per-lane scalar under
   RV64GC), u128, struct pairs, the remaining emitters, the CLI and install plumbing, a CI arm, the corpus column. Beside
   it, as a lane: [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
