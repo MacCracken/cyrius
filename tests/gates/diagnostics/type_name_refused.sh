@@ -97,7 +97,8 @@
 #   `_crt_name` taking `f32` (-10) as the      -> RED ret_f32 (`fn f(): f32` compiled, exit 0, a binary) —
 #   type-argument leaf takes it                  6.7.16's D9 lost (6.7.23's D20 decided the other way: ret_f32 runs)
 #   the slot-open compiler (dfa5614ea)        -> RED targ_u32 / targ_bool (the vocabulary said `f64` alone)
-# mutant: M-SZV src/frontend/parse/types/slice_type.cyr _sizeof_type "    if (sz == 0) { if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); } }" => "" -> "sz_value_plus: error lines"
+# mutant: M-SZV src/frontend/parse/types/slice_type.cyr _sizeof_type "if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); }" => "" -> "sz_value_plus: error lines"
+# mutant: M-SZS src/frontend/parse/types/slice_type.cyr _sizeof_said "    if (_syntax_only == 1) { return 0; }" => "" -> "sz_value_stub: exits 1"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }
@@ -299,6 +300,17 @@ refused sz_value_ptr   "${FN}    return sizeof(*nope + 1);\n}\nsyscall(60, f());
 refused sz_value_const 'var g = 1;\nconst C = sizeof(g + g);\nsyscall(60, C);\n' "unknown type 'g' in sizeof"
 refused sz_value_next  "${FN}    var h = 1;\n    var a = sizeof(h + h);\n    var b = zz9;\n    return a;\n}\nsyscall(60, f());\n" "undefined variable 'zz9'" 2
 refused sz_known_plus  "${FN}    return sizeof(i64 + 1);\n}\nsyscall(60, f());\n" "expected ')', got '+'"
+# 6.8.0 (the typing review) — the skip runs only once the refusal was SAID (`_sizeof_said`). --syntax-only (`cyrius
+# lint`'s pre-pass) and the read of a never-called stub's body (`_unp_run`, which runs as it) refuse no name, so the
+# skip erased the operand's only error: a never-called stub's `sizeof(h + h)` compiled (rc 0, base said "expected
+# ')'"), and --syntax-only passed `sizeof(h + h)` / `sizeof(Foo + 1)` / `sizeof(p.x)`. Both RED on 2861ae799.
+refused sz_value_stub  "struct H { z: i64; }\nfn gg<T>(h: T): i64 { var k = sizeof(h + h); return h.z + k; }\nfn main(): i64 { return 42; }\nsyscall(60, main());\n" "expected ')', got '+'"
+for sx in sz_value_plus:+ sz_value_field:. sz_value_stub:+; do
+    rows=$((rows + 1))
+    r=${sx%%:*}
+    rc=0; "$CC" --syntax-only < "$T/$r.cyr" > /dev/null 2> "$T/$r.sx" || rc=$?
+    check "$r under --syntax-only: refused, one error" "1 yes 1" "$rc $(grep -qF "expected ')', got '${sx#*:}'" "$T/$r.sx" && echo yes || echo no) $(grep -c '^error' "$T/$r.sx")"
+done
 
 echo "axis 2 - every name of the vocabulary still compiles where it is taken:"
 PRE='enum Color { RED = 1; BLUE = 2; }\nstruct Pt { x; y; }\nstruct u8pair { a; b; }\n'

@@ -321,7 +321,7 @@ fn _sizeof_type(S, asrt): i64 {
     var ti = GTI(S);
     var sz = _tn_sizeof(S, ti, asrt);
     STI(S, ti + 1);
-    if (sz == 0) { if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); } }   # 6.8.0: a value, its one error
+    if (sz == 0) { if (_sizeof_said() == 1) { if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); } } }   # 6.8.0
     if (PEEKT(S) != 19) { return sz; }
     var sid = 0;
     if (TOKTYP(S, ti) == 2) { sid = FINDSTRUCT(S, TOKVAL(S, ti)); }
@@ -336,6 +336,14 @@ fn _sizeof_unk(S, ti): i64 {
     if (TOKTYP(S, ti) != 2) { return 0; }
     if (_tp_resolve(S, TOKVAL(S, ti)) != 0) { return 0; }
     if (_tn_resolve_at(S, ti) != 0) { return 0; }
+    return 1;
+}
+# 1 = `_tn_sizeof`'s refusal of a value was said, so the rest of the operand is skipped as no second error. Under
+# --syntax-only (`cyrius lint`'s pre-pass) and the read of a never-parsed body (`_unp_run`, which runs as it) the
+# refusal says nothing: the skip there erased the operand's only error, "expected ')', got '+'", and a never-called
+# stub's `sizeof(h + h)` compiled. CHANGELOG [6.8.0]
+fn _sizeof_said(): i64 {
+    if (_syntax_only == 1) { return 0; }
     return 1;
 }
 # The cursor onto the `)` that closes sizeof's operand (over nested groups; a `;` `{` `}` first leaves it): 0.
