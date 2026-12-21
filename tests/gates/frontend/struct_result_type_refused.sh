@@ -2553,9 +2553,11 @@ syscall(60, main());
 ' one
 done
 # SWAO (6.8.0, met beside a36) — A NAME INSIDE A `var` THAT DECLARES IT AGAIN IS THE ONE AROUND IT, as the parser binds
-# it (after the initialiser): the token scans (`_tok_name_decl`) stopped at the declaration being written, so `var l: P3
-# = l;` in an inner block, and `var o: P3 = o.s;`, were typed by themselves and l's first word went to the T = i64
-# instance. RED (the generic halves) with the walk as it was; SWAOK the same at T = P3 and a word's own redeclaration.
+# a copy's, a method's, an operator's, a literal's and an untyped initialiser (a typed struct declaration initialised by
+# a free call reads its own new name in the parser: a filed defect, see `_tok_name_decl`): the token scans stopped at
+# the declaration being written, so `var l: P3 = l;` in an inner block, and `var o: P3 = o.s;`, were typed by
+# themselves and l's first word went to the T = i64 instance. RED (the generic halves) with the walk as it was; SWAOK
+# the same at T = P3 and a word's own redeclaration.
 while IFS= read -r e; do swa "SWAO $e" "$e"; done <<'EOF'
 var l: P3 = GL; if (c) { var l: P3 = l; return l; } return 0;
 var l = GL; if (c) { var l = l; return l; } return 0;
