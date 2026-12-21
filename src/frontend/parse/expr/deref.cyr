@@ -76,7 +76,7 @@ fn _deref_u128_err(S, d): i64 {
     if (_panic == 1) { return 0; }
     _refuse_in_sync(S);
     var nm = _hl_lastnm(S, d + 1, GTI(S), TOKVAL(S, d + 1));
-    var star = _sval_stars(S, d + 1);
+    var star = _dst_stars(S, d + 1);
     if (_derr_seen(d, "_deref_u128_err", nm * 31 + star, 1) == 1) { return 0; }
     var sv = GTI(S);
     STI(S, d);

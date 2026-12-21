@@ -17,7 +17,8 @@
 #      branch `{ *pa } else { *pb }` (once), R4 `*pa = b;`, R5 `*pa += 1;`, R6 a for step `*pa = 3`, R7 `*(pa + 1)`,
 #      R8 `*(pa)`, R9 a `*u128` field `*h.pu`, R10 `*gpu() + 1`, R11 a method `*h.mp()`, R12 `**ppa` ('*ppa'), R13
 #      `**ppa = 3;`, R14 a `p: *u128` parameter, R15 a closure's capture, R16 top level `var T = *GPA;`, R17 top level
-#      `*GPA = 9;`, R18 two reads in one statement (once), R19 --syntax-only (what `cyrius lint` runs) refuses R1
+#      `*GPA = 9;`, R18 two reads in one statement (once), R19 --syntax-only (what `cyrius lint` runs) refuses R1, R20
+#      `**(&pa)` names 'pa' (6.8.0: `*(&pa)` is pa — it named '*pa'; `_dst_stars`)
 #   C  controls that compile and run, unchanged: C1 `var q: *u128 = *ppa;` (a pointer, 5), C2 an untyped `var p = &a;
 #      *p` (the low word, 5), C3 load64 / store64 on the halves (18), C4 `*&a` (5), C5 an untyped copy `var q = pa;
 #      *q` (5)
@@ -221,6 +222,8 @@ syscall(60, 0);'
 nref R17 "$D/r17.cyr" 1 GPA "top level: *GPA = 9;"
 fnr r18 'return *pa + *pb;'
 nref R18 "$D/r18.cyr" 1 pa "*pa + *pb (once)"
+fnr r20 'var x = **(&pa); return 0;'
+nref R20 "$D/r20.cyr" 1 pa "**(&pa) is *pa: named 'pa' (it said '*pa')"
 rc=0; "$CC" --syntax-only < "$D/r1.cyr" > /dev/null 2> "$D/so.err" || rc=$?
 if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$D/so.err")" -eq 1 ] && grep -qF "cannot dereference 'pa$MSG" "$D/so.err"; then
     ok "R19: --syntax-only refuses R1, one error"
@@ -241,4 +244,4 @@ xr C5 "$D/c5.cyr" 5 "an untyped copy var q = pa; *q"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — *pu through a typed *u128 is refused by name at the \`*\`, read or stored (F, R1-R19, the x86_64 / aarch64 / cx / PE compilers); an untyped pointer, a **u128's *pp and the halves are unchanged (C, every run leg)"
+echo "PASS: $G — *pu through a typed *u128 is refused by name at the \`*\`, read or stored (F, R1-R20, the x86_64 / aarch64 / cx / PE compilers); an untyped pointer, a **u128's *pp and the halves are unchanged (C, every run leg)"

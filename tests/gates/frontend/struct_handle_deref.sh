@@ -22,7 +22,10 @@
 #      t`, `**(&q) + t`, `return **(&q);` (each refused, or 139); H14 a handle global's and a captured handle's (139);
 #      H15 a 4-byte handle's reads 4 bytes (it read 8); H16 `**(&u)` of a `Str` handle is its header (it bound the data
 #      pointer). HK5 / HK6 `var l: P2 = **(&q);` and `if (**(&q))` refused as `*q`'s are (they compiled). Each RED
-#      before. HK7 an untyped `var x = **(&q);` takes the first word, as `var x = *q;` does (a regression row).
+#      before. HK7 an untyped `var x = **(&q);` takes the first word, as `var x = *q;` does (a regression row). HK8
+#      `**(&q) += 1` refused naming the struct 'q' points at, as `*q += 1` is (S5) — it named '*q' and hinted `**q = **q
+#      + b` (`_dst_stars`; struct_copy_type_checked.sh W9 / W10 the `*P3` twin, u128_deref_refused.sh R20 and
+#      simd_return_shapes.sh VSK12 the u128 / vector ones).
 #      HK1 `var l: P2 = *q;` refused by name as `*p` is (it compiled: a P2 handle on the first word); HK2 / HK2b `if (*q)`
 #      and `*q % 2` refused in D111's words as `*p`'s are (they read the first word); HK3 an untyped `var x = *q;` takes
 #      the first word, as `*p` does (a regression row, green before); HK4 a zone `var W: P3 = *U;` whose U the zone types
@@ -88,6 +91,7 @@
 #   M-HD9 `_hl_hstr` without it                         -> H16
 #   M-HD10 `_hl_dampn` not reading through parentheses   -> H11 (`*(*(&q))`; `**&q` still typed)
 #   M-ID11 `_hl_dinl` without it                        -> I5
+#   M-DS1 `_dst_stars` without its `& NAME` test         -> HK8 (it named '*q')
 # mutant: M-HD1 src/frontend/parse/decl/handle.cyr _hl_hdl "    return _hl_hst(S, a, e);" => "    return 0;" -> "H0 "
 # mutant: M-HD2 src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }" => "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }" -> "H0 "
 # mutant: M-HD3 src/frontend/parse/decl/handle.cyr _hl_hst_nm "            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));" => "            return 0;" -> "H7 "
@@ -110,6 +114,7 @@
 # mutant: M-HD9 src/frontend/parse/decl/handle.cyr _hl_hstr "        if (n >= 0) { return _hl_hstr(S, n, n + 1); }\n" => "" -> "H16 "
 # mutant: M-HD10 src/frontend/parse/decl/handle.cyr _hl_dampn "    var c = _ie_unparen(S, b + 1, pe);" => "    var c = b + 1;\n    _ie_pe = pe;" -> "H11 "
 # mutant: M-ID11 src/frontend/parse/decl/handle.cyr _hl_dinl "        if (n >= 0) { return _hl_dinl(S, n, n + 1); }\n" => "" -> "I5 "
+# mutant: M-DS1 src/frontend/parse/deref_store.cyr _dst_stars "    if (_hl_dampn(S, b + n - 1, _ie_pe) >= 0) { return n - 1; }\n" => "" -> "HK8 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -320,6 +325,8 @@ hsrc HK6 "fn main(): i64 { $HQ if (**(&q)) { return 1; } return 0; }"
 refused HK6 "$SWU - '**(&q)' is the struct 'P3'" "if (**(&q)) refused in D111's words, as if (*q) is (it read the first word)"
 hsrc HK7 "fn main(): i64 { $HQ var x = **(&q); return x + 32; }"
 runs HK7 42 "an untyped var x = **(&q); takes the first word, as var x = *q; does (a regression row)"
+hsrc HK8 "fn main(): i64 { $HQ **(&q) += 1; return 0; }"
+refused HK8 "compound assignment to the struct 'q' points at is refused - a struct value is not an integer or a float (write \`*p = *p + b\`)" "**(&q) += 1 names q, as *q += 1 does (it named '*q', hinting **q = **q + b)"
 
 echo "=== S (a21): a store THROUGH a struct handle is the store through a *S / *Str ==="
 printf '%s\n' 'include "lib/alloc.cyr"' 'include "lib/string.cyr"' 'include "lib/str.cyr"' \
@@ -522,7 +529,7 @@ if "$CC" --syntax-only < "$T/I0.cyr" > /dev/null 2> "$T/IK3.err" && ! grep -q '^
     ok "IK3 --syntax-only does not judge *t by type, as D111 is not (a regression row)"
 else bad "IK3 --syntax-only refused the I0 source: $(grep '^error' "$T/IK3.err" | head -1 || true)"; fi
 
-FLOOR=71
+FLOOR=72
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22) ($skips legs skipped)"
