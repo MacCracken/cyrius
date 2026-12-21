@@ -498,7 +498,7 @@ fn f(): i64 { var p: P = mp(3); return p.a * 10 + p.b; }
 syscall(60, f());'
 refused SR5b "a fn returning the struct \`P\` $R2S" "\`return ret2(..);\` at 9-16 B: once, not beside \"got \`this expression\`\""
 printf 'struct P3 { x; y; z; }\nfn f(a, b): P3 { return ret2(a, b); }\nfn main(): i64 { var q: P3 = f(1, 2); return q.x; }\nsyscall(60, main());\n' > "$T/SR5c.cyr"
-refused SR5c "struct-return fn: return must be a bare local identifier" "\`return ret2(..);\` over 16 B: the retptr arm's refusal, once"
+refused SR5c "struct-return fn: return must be a local, a global or a field of the fn's struct" "\`return ret2(..);\` over 16 B: the retptr arm's refusal, once"
 # in sync: the next statement's own error is reported (two lines)
 row SR6 'fn m1(x): P1 { ret2(x, x + 1); syscall(60, nosuch); }
 fn f(): i64 { var p: P1 = m1(3); return p.a; }
@@ -545,7 +545,7 @@ row RT10 'struct Q { a; b; c; }
 fn g(): Q { return mk(3); }
 fn f(): i64 { var p: Q = g(); return p.a; }
 syscall(60, f());'
-refused RT10 "struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct" "over 16 B: its own text, unchanged"
+refused RT10 "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it" "over 16 B: its own text, unchanged"
 row RT5 'fn mk1(a): P1 { var p = P1 { a }; return p; }
 fn g(): P1 { return mk1(7); }
 fn f(): i64 { var p: P1 = g(); return p.a; }

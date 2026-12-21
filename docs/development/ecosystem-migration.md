@@ -413,6 +413,74 @@ keeps 6.7.16's D19; an untyped return of GL is its first word; an 8-byte struct 
 element and the return. No file in the cyrius repo but the release's own test rows, and none in the twelve folded
 stdlib libraries, changes (measured).
 
+#### A struct-typed field's value into a `*S` slot is the field's address; a frame's field returned and a temporary's field stop compiling (a34)
+
+With `struct O { s: P3; k; }`, the field value `GO.s` (and `o.s` through a `*O`, `w.o.s`, `(GO).s`, `gpo().s` of a `:
+*O` call, `fncall0(&gpo).s`, a `*O` field's `wp.o.s`, a handle's `q.s`) into a `*P3` slot of its own struct — a struct
+literal's `*P3` element `W { GO.s, 1 }` (named, `((GO.s))`, a nested leaf, a generic struct's `*T` at `T = P3`), `return
+GO.s;` from a fn returning `*P3` (an `#inline` fn's, a generic's at `T = P3`, a method's `self.s`), and `var h: *P3 =
+GO.s;` (in a fn, in the declaration zone, after the first statement) — is now the field's ADDRESS, `&GO + offsetof(O,
+s)`, as an `s: *P3` argument (`ida(GO.s)`) has always taken it. Through 6.7.24 the element and the return took the
+field's FIRST WORD as the pointer, silently (reading through it faulted), and the declaration warned *assigning
+non-pointer to typed pointer* and took it too. A frame's field into the element or the declaration (`W { l.s, 1 }`, `var
+h: *P3 = o.s;` of a by-value `o: O`) is its address in its own frame. These stop compiling:
+- a frame's field returned — `return l.s;`, `return o.s;` of a by-value parameter or `self: O`, `(l.s)`, `w.o.s` of a
+  local — *cannot return the inline P3 'l.s' from a fn returning \*P3 - it lives in this frame and would dangle (return
+  a handle: var q: P3 = alloc(sizeof(P3)); q = l.s;)*: return a record that outlives the call, or declare the fn to
+  return `P3`.
+- a field of a call's, a method's or an operator's result by value (`mk().s`, `GO.dup().s`, `(mk()).s`, `mkw().o.s`)
+  into any of the three slots — *cannot initialise 'h: \*P3' from 'mk().s', a field of the temporary result of 'mk()' -
+  store it in a variable and take its field* (the return's: *... would dangle (return a handle: ...)*): the temporary
+  is gone after the statement. `var t: O = mk();` and then `t.s`.
+- another struct's field into a `*P3` declaration (`var h: *P3 = GO.q;` of a `P2`, or of an 8-byte `P1`) — *cannot copy
+  'GO.q' into a variable of a different struct/vector type: 'h'*, as D17 refuses a name of it; over 8 B returned from a
+  fn returning `*P3` (or `*u8`, `**P3`, ...) — *cannot return 'GO.q', which is the struct 'P2', from 'rp', which
+  returns '\*P3' - ...*, as a33 refuses a name of it.
+Unchanged: `&GO.s` stays refused (6.7.13's D3 (b): write `&GO + offsetof(O, s)`); an assignment `h = GO.s`, `w.p =
+GO.s`, `GX = GO.s`, `*pp = GO.s` copies the field into the pointee (6.7.17's D14); the argument `ida(GO.s)` (and
+`ida(mk().s)`, whose temporary lives through the call); an 8-byte field of another struct keeps its word in the element
+and the return; a `Str` field is a handle (6.7.16's D19 / D20). No file in the cyrius repo but the release's own test
+rows, and none in the twelve folded stdlib libraries, changes (measured).
+
+#### A struct call result into a literal's `*S` element of its own struct stops compiling (met beside a34)
+
+`W { mkp(), 1 }` with `p: *P3` and mkp returning a `P3` over 8 B — named, `(mkp())`, a nested leaf, a generic struct's
+`*T` at `T = P3`, a method's (`GL.dup()`), an operator's (`GL + GL`), `fncall0(&mkp)` — stored the result's FIRST WORD
+as the pointer, silently, where `var h: *P3 = mkp();` (6.7.13's D14) and `return mkp();` from a fn returning `*P3` are
+refused. Refused now in 6.7.17's D16 words: *cannot assign 'p: \*P3' from 'mkp', which returns the struct 'P3' - store
+it through a '\*P3' or bind a field*. Write `var t: P3 = mkp();` and `W { t, 1 }` (a frame's address), or store through
+a pointer that outlives the literal. An 8-byte result keeps its word, and `w.p = mkp();` still copies into the pointee
+(D14). No file in the cyrius repo but the release's own test rows, and none in the twelve folded stdlib libraries,
+changes (measured).
+
+#### A generic storing or returning a struct-typed field through its type parameter has no scalar instance (met beside a34)
+
+`fn rg<T>(o: *O): *T { return o.s; }` — and `return GO.s;` / `return w.o.s;` / `return gpo().s;` through `: T` or `:
+*T`, `var y: T = GO.s;`, `var h: *T = GO.s;`, `Bx<T> { GO.s, 1 }`, with `s` a struct field over 8 B of a concrete struct
+— is a stub at a scalar T now, as the same spelling with a name of the struct (`return GL;`) already is (6.7.16's D1):
+`rg<i64>(&GO)` is refused at the call (*generic 'rg' has no i64 (or other scalar) instance*), its note naming the value.
+Through 6.7.24 the `T = i64` instance used the field's first word, silently, and `var h: *T = o.s;` warned *assigning
+non-pointer to typed pointer* at the base of a generic only ever called at a struct T (it no longer does). Call it at a
+struct T. A `T`-typed field and a field of 8 B or less keep their word. No file in the cyrius repo but the release's own
+test rows, and none in the twelve folded stdlib libraries, changes (measured). The receiver is read as a `p: *O`
+parameter's wherever it points at an `O` (the 6.8.0 fval review): a `*O` global (`return GP.s;`) or `var lp: *O` local,
+`(*GP).s`, a known `&f` call (`fncall0(&gpo).s`, `callptr(&gpo).s`), a stepped pointer (`(GP + 0).s`), and a struct
+method result through one (`return GPQ.dup();` of a `*P3` global, which 6.7.24 also let through) — each stops compiling
+at a scalar T the same way. An operand (`var y: T = GP + 1;`) steps the pointer and stays a word.
+
+#### A struct-returning fn returns a global's or a struct-typed field's value as a copy (a35)
+
+What now compiles: in a fn declared `: P3` over 8 B, `return GL;` of an inline `P3` global (`(GL)` too), `return
+GO.s;` / `return (GO).s;` / `return w.o.s;` of a struct-typed field, `return p.s;` through a `*O`, `return b.v;` of a
+local `Box<P3>`, a local's, a by-value parameter's or a temporary's field (`return l.s;`, `return mk().s;`) — in an
+`#inline` fn, a generic's instance at `T = P3` and a method too. Each returns a copy, the bytes `return &GL;` (6.7.13)
+emits. Through 6.7.24 over 16 B they were refused (*struct-return: identifier is not a local*, *struct-return fn: return
+must be a bare local identifier ...*) and at 9-16 B (*... two registers ... got `GL`*); the workaround `return &GL;` or
+`var t: P3 = GL; return t;` keeps working and means the same. Nothing that compiled changes, and 8 B or less already
+returned the value. A global or field of ANOTHER struct stays refused, now naming it at every size (*a fn returning the
+struct `P3` takes a value of that struct, or a pointer to one — got `GO.q` (a `P2`)*). No file in the cyrius repo but
+the release's own test rows, and none in the twelve folded stdlib libraries, changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

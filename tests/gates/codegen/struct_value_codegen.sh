@@ -502,7 +502,7 @@ refused l10 "'mk3' returns a struct by value, and a struct result needs storage"
 exits l11 8 "L11: a Str-returning call stays a handle: gs() + 8 - gs() is pointer arithmetic" "include \"lib/str.cyr\"\nvar GS: Str = 0;\nfn gs(): Str { return GS; }\nfn main() { alloc_init(); GS = str_from(\"abc\"); return gs() + 8 - gs(); }$E"
 exits l12 5 "L12: var r = mk3(4) - s; in a fn (the filed repro: expected ';', got '-')" "${P3S}fn P3_sub(a: *P3, b: *P3) { return a.z - b.z; }\nfn main() { var s: P3 = P3 { 9, 9, 9 }; var r = mk3(4) - s; return r + 10; }$E"
 exits l13 5 "L13: return mk2(1) + a; from a fn returning Pt (expected ';')" "struct Pt { x; y; }\nfn Pt_add(a: Pt, b: Pt): Pt { var t: Pt = Pt { a.x + b.x, a.y + b.y }; return t; }\nfn mk2(v): Pt { var t: Pt = Pt { v, v }; return t; }\nfn rp(a: Pt): Pt { return mk2(1) + a; }\nfn main(): i64 { var p: Pt = Pt { 1, 2 }; var q: Pt = rp(p); return q.x + q.y; }$E"
-refused l14 "struct-return fn: return must be a bare local identifier" "L14: return mk3(1) + a; whose + returns an integer" "${P3S}fn P3_add(a: P3, b: P3): i64 { return a.x + b.x; }\nfn rp(a: P3): P3 { return mk3(1) + a; }\nfn main(): i64 { var p: P3 = P3 { 1, 2, 3 }; var q: P3 = rp(p); return q.x; }$E"
+refused l14 "struct-return fn: return must be a local, a global or a field of the fn's struct" "L14: return mk3(1) + a; whose + returns an integer" "${P3S}fn P3_add(a: P3, b: P3): i64 { return a.x + b.x; }\nfn rp(a: P3): P3 { return mk3(1) + a; }\nfn main(): i64 { var p: P3 = P3 { 1, 2, 3 }; var q: P3 = rp(p); return q.x; }$E"
 refused l15 "the left operand of 'Pt_add' is passed by address" "L15: var G: Pt = mk2(3) + H; at top level, refused once" "struct Pt { x; y; }\nfn Pt_add(a: Pt, b: Pt): Pt { var t: Pt = Pt { a.x + b.x, a.y + b.y }; return t; }\nfn mk2(v): Pt { var t: Pt = Pt { v, v }; return t; }\nvar H: Pt = Pt { 1, 2 };\nvar G: Pt = mk2(3) + H;\nsyscall(60, G.x);\n"
 # L16 / L17 (6.7.11) — a leading call's struct types an untyped declaration only when the call ends it
 # (`_var_rhs_csid`): after an integer-returning operator or a comparison the binding is untyped.
@@ -541,7 +541,7 @@ refused r11 'a fn returning the struct `P3` returns that struct — `(a, b, c)` 
 exits r12 12 "R12: fn f(): (i64, i64) { return (1, 2); } still builds" "fn f(): (i64, i64) { return (1, 2); }\nfn main(): i64 { var a, b = f(); return a * 10 + b; }$E"
 exits r13 12 "R13: an undeclared fn's return (a, b); still builds" "fn f(a, b) { return (a, b); }\nfn main(): i64 { var a, b = f(1, 2); return a * 10 + b; }$E"
 refused r14 'a multi-value return is written `return (a, b);` - drop the extra parentheses' "R14: return ((a, b)); from a Pt fn keeps its own refusal" "struct Pt { x; y; }\nfn f(a, b): Pt { return ((a, b)); }\nfn main(): i64 { var q: Pt = f(1, 2); return q.x; }$E"
-refused r15 'struct-return fn: return must be a bare local identifier' "R15: return ((a, b)); from a P3 fn keeps its own refusal" "struct P3 { x; y; z; }\nfn f(a, b): P3 { return ((a, b)); }\nfn main(): i64 { var q: P3 = f(1, 2); return q.x; }$E"
+refused r15 "struct-return fn: return must be a local, a global or a field of the fn's struct" "R15: return ((a, b)); from a P3 fn keeps its own refusal" "struct P3 { x; y; z; }\nfn f(a, b): P3 { return ((a, b)); }\nfn main(): i64 { var q: P3 = f(1, 2); return q.x; }$E"
 # R27 / R28 — the refusal judges the fn the `return` belongs to: an `#inline` or generic callee's `return (a, b);`
 # replayed inside a fn returning P3 (GIDEP) is the callee's, and builds.
 exits r27 127 "R27: an #inline fn's return (a, b); replayed in a P3 fn still builds" "struct P3 { x; y; z; }\n#inline\nfn two(a, b) { return (a, b); }\nfn f(a, b): P3 { var c, d = two(a, b); var r: P3 = P3 { c, d, 7 }; return r; }\nfn main(): i64 { var q: P3 = f(1, 2); return q.x * 100 + q.y * 10 + q.z; }$E"
@@ -552,7 +552,7 @@ exits r28 127 "R28: a generic fn's return (a, b); replayed in a P3 fn still buil
 # mk2's stale second word (the filed repro: 41). The call must END the value (`_call_ends_at`): refused by name,
 # once ('got `mk2`'), as `return mk2(1).x;` is. `return mk2(1);` (the tail call), its wrap and a dispatching
 # `mk2(1) + p` are unchanged.
-RPR='a fn returning the 9-16 byte struct `Pt` is returned in two registers, so `return` takes a local of that struct or a call returning it — got `mk2`'
+RPR='a fn returning the 9-16 byte struct `Pt` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got `mk2`'
 RPH='struct Pt { x; y; }\nfn mk2(v): Pt { var t: Pt = Pt { v, v + 40 }; return t; }\n'
 RPM="fn main(): i64 { var p: Pt = Pt { 1, 2 }; var q: Pt = g(p); return q.x * 100 + q.y; }$E"
 refused_file r16 "$RPR" "R16: return mk2(1) == p; from a Pt fn (the filed repro, verbatim: 41, q.y = mk2's y)" "$ROPR-5-pair-return-leading-call-operator.cyr"

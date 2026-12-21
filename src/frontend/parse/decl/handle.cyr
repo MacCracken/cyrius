@@ -678,6 +678,7 @@ fn _gs_tval_big(S, fi, j, ty): i64 {
     if (ty == 1) { return _gs_sres_big(S, fi, j); }
     _gs_late = 1;
     if (_gs_sval_big(S, j, _gs_expr_end(S, j)) == 1) { return 1; }
+    if (_gs_sfld_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }   # 6.8.0: a struct-typed field
     return _gs_dx_big(S, fi, j);
 }
 # 1 = the expression from token j, inside any parentheses, is a dereference of a pointer to a concrete struct over 8 B:
@@ -852,6 +853,30 @@ fn _gs_sval_big(S, j, e): i64 {
     if (_dx_plain(S, sid) == 0) { return 0; }
     if (_gs_sval_hdl(S, d, sid) == 1) { return 0; }
     return _rcv_big(S, sid);
+}
+# ⛔ 6.8.0 (met by the fval lane beside a34) — ... a struct-typed FIELD of a concrete struct over 8 B, the chain [j, e)
+# inside any parentheses ending `. name` (`GO.s`, `o.s` through a `*O`, `w.o.s`, `gpo().s`), its receiver typed as a
+# method call's is (`_gs_recv_sid`: a name by scope or a global, a field, a call), the leaf an inline struct field
+# (no `*T` field): `return o.s;` through `: T` / `: *T`, `var y: T = GO.s;`, `var h: *T = GO.s;` kept the field's
+# first word at T = i64, silently (and the last warned "assigning non-pointer to typed pointer" in the base where a
+# name of it did not). 1 = such a value. CHANGELOG [6.8.0]
+fn _gs_sfld_big(S, fi, j, e): i64 {
+    var a = _ie_unparen(S, j, e);
+    var pe = _ie_pe;
+    if (pe < a + 3) { return 0; }
+    if (TOKTYP(S, pe - 1) != 2) { return 0; }
+    if (TOKTYP(S, pe - 2) != 41) { return 0; }
+    var bs = _gs_recv_sid(S, fi, _gs_open, pe - 3, 0);
+    if (bs <= 0) { return 0; }
+    if (bs >= 2048) { return 0; }
+    var fx = FINDFIELD(S, bs - 1, TOKVAL(S, pe - 1));
+    if (fx < 0) { return 0; }
+    if (_fld_ptr_sid(S, bs - 1, fx) > 0) { return 0; }
+    var ft = GETFTYPE(S, bs - 1, fx);
+    if (ft <= 0) { return 0; }
+    if (ft >= 2048) { return 0; }
+    if (_dx_plain(S, ft) == 0) { return 0; }
+    return _rcv_big(S, ft);
 }
 # ⛔ 6.8.0 (the sret review) — ... a name the generic does not declare (nor rebinds): an INLINE global of a plain struct
 # over 8 B (`var GL: Q = Q { .. };`, GVPM 2 — not a handle, not a `*Q`). `return GL;` through `: T` / `: *T`, `var y:

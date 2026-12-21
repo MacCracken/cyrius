@@ -252,7 +252,7 @@ fn g(): i64 { var s: S8 = f(); return s.v; }
 syscall(60, g());
 '
 # The 9-16 B twin keeps its own class's refusal (unchanged).
-refuse "R1b r16.cyr: the 9-16 B twin (unchanged)" "is returned in two registers, so .return. takes a local of that struct or a call returning it — got .k." 'struct H { a; b; }
+refuse "R1b r16.cyr: the 9-16 B twin (unchanged)" "is returned in two registers, so .return. takes a local, a global or a field of that struct, or a call returning it — got .k." 'struct H { a; b; }
 struct K { c; d; }
 fn f(): H { var k: K; k.c = 3; k.d = 4; return k; }
 fn g(): i64 { var s: H = f(); return s.a; }
@@ -276,7 +276,7 @@ refuse "R5 return mk(); (tail-call shaped)" "$MS — got \`mk\` (a \`U8\`)" "$T"
 refuse "R6 return (mk());" "$MS — got \`mk\` (a \`U8\`)" "$T"'fn f(): S8 { return (mk()); }'"$E"
 refuse "R7 a handle of another struct (B7-1)" "$MS — got \`u\` (a \`U8\`)" "$T"'fn f(): S8 { var u: U8 = alloc(8); u.u = 9; return u; }'"$E"
 refuse "R8 a handle GLOBAL of another struct" "$MS — got \`GUH\` (a \`U8\`)" "$T"'fn f(): S8 { GUH = alloc(8); GUH.u = 11; return GUH; }'"$E"
-refuse "R9 return w.u; (a field of another struct)" "$MS — got \`u\` (a \`U8\`)" "$T"'fn f(): S8 { var w: W; w.u.u = 2; return w.u; }'"$E"
+refuse "R9 return w.u; (a field of another struct, named as written since 6.8.0)" "$MS — got \`w.u\` (a \`U8\`)" "$T"'fn f(): S8 { var w: W; w.u.u = 2; return w.u; }'"$E"
 refuse "R10 return u.dup(); (a method of another struct)" "$MS — got \`U8\.dup\` (a \`U8\`)" "$T"'fn f(): S8 { var u: U8; return u.dup(); }'"$E"
 refuse "R11 return *pu; (a dereference of a *U8)" "$MS — got \`\\*pu\` (a \`U8\`)" "$T"'fn f(): S8 { var u: U8; u.u = 13; var pu: *U8 = &u; return *pu; }'"$E"
 
@@ -812,7 +812,7 @@ PM='
 fn main(): i64 { var s: Q; var r: Q = mk(&s); return r.v; }
 syscall(60, main());
 '
-PR='a fn returning the 9-16 byte struct `Q` is returned in two registers, so `return` takes a local of that struct or a call returning it — got'
+PR='a fn returning the 9-16 byte struct `Q` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got'
 UZ="undefined variable 'zz' (missing include or enum?)"
 errs4 "P1 the filed repro verbatim (pr2): return zz;" 'struct Q { v; w; }
 fn mk(q: *Q): Q { return zz; }
@@ -865,7 +865,7 @@ fn mk2(q: *Q): Q { return 6 + ; }'"$PM" "error:<source>:2:42: $UZ" "error:<sourc
 errs4 "PC8 control: the 8 B class's return zz;" 'struct Q { v; }
 fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: $UZ"
 errs4 "PC9 control: the 24 B class's return zz;" 'struct Q { v; w; x; }
-fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: struct-return: identifier is not a local"
+fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: struct-return: identifier is not a local or a global of the fn's struct"
 
 # ... and the method / operator arm both struct classes share (`_return_struct_expr`): its refusal ("struct-return fn:
 # return must be a bare local identifier ...") followed a value that had reported its own error — `return zz + 1;`,
@@ -873,7 +873,7 @@ fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: struct-return: identi
 SX='impl Q { fn e(self, n): i64 { return n; } }
 fn mk2(n): i64 { return n; }
 '
-SR='struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct'
+SR="struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it"
 for sxz in 16 24; do
     if [ "$sxz" = 16 ]; then SQ="$PQ$SX"; else SQ='struct Q { v; w; x; }
 '"$SX"; fi

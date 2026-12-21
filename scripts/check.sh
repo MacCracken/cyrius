@@ -1422,6 +1422,18 @@ _chk_gate "$ROOT/tests/gates/frontend/inline_str_value.sh"
 # `*Str` (it took the record's first word). Each row on x86_64 / aarch64 / cx / PE, the crossos values file on every
 # leg, mutation-proven (header).
 _chk_gate "$ROOT/tests/gates/frontend/struct_handle_deref.sh"
+# 6.8.0 (a34, agent default) — a struct-typed FIELD value (`GO.s`, `o.s` through a `*O`, `w.o.s`, `(GO).s`) into a `*S`
+# slot of its own S — a declaration, a literal's element, a `: *S` return — is the field's address, as an `s: *S`
+# argument takes it (they took its first word; the declaration warned). A frame's field returned and a temporary's
+# (`mk().s`) are refused. Each row on x86_64 / aarch64 / cx / PE, the crossos values file on every leg, mutation-proven
+# (header).
+_chk_gate "$ROOT/tests/gates/frontend/struct_field_ptr_slot.sh"
+# 6.8.0 (a35, agent default) — a fn returning a struct BY VALUE takes a global's value and a struct-typed field's value
+# in its `return` (`return GL;`, `return (GL);`, `return GO.s;`, `return p.s;`, `return b.v;`) and returns a copy, as
+# `return &GL;` does — at every size, in an `#inline` fn, a generic's instance and a method (over 8 B they were
+# refused). Another struct's value is refused by name. Each row on x86_64 / aarch64 / cx / PE, the crossos values file
+# on every leg, mutation-proven (header).
+_chk_gate "$ROOT/tests/gates/frontend/struct_return_global_field.sh"
 
 # 6.7.13 (the struct lane, the user's decision D8 (a), 2026-10-15): a field of a `: *T` call's result is an
 # lvalue — `gp().n = 5;`, `gp().m += 5;` (the address once), `gp().h.n = 5;`, `gpg<H>().n = 5;` and a

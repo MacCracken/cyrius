@@ -1007,6 +1007,7 @@ fn _synonly_sib_local(S): i64 {
 fn _var_value(S, ann, ps): i64 {
     if (_var_bare_at != GTI(S)) {
         if (_istr_pvd(S, ann, ps) == 1) { return 0; }   # 6.7.16 (D73): `var y: *Str = *p;` is p; 6.8.0 (a24): any `*S`
+        if (_spd_pvf(S, ann, ps) == 1) { return 0; }   # 6.8.0 (a34): `var h: *P3 = o.s;` is the field's address
         _var_value_pc(S);
         return 0;
     }

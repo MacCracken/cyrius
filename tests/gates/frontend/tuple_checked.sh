@@ -925,7 +925,7 @@ refused pw2 "cannot store a tuple literal into field 'q' - it is not a tuple" "P
 refused pw3 "a tuple literal is passed only to a tuple parameter - this parameter of 'tp' is not a tuple" "PW3: \`tp(((1, 2)))\` (_sarg_paren)" "${TG}    return tp(((1, 2)));${TE}"
 refused pw4 "a tuple literal cannot initialize 'k' - its declared type is not a tuple" "PW4: \`var k: P = ((1, 2));\` (_scv_peel / _sci_pname)" "${TG}    var k: P = ((1, 2));\n    return k.a;${TE}"
 refused pw5 "$RR" "PW5: \`return ((1, 2));\` from a 16-byte \`: P\` fn (_ret_peel, the pair class)" "${P}fn mk(): P { return ((1, 2)); }\nfn f(): i64 {\n    var p: P = mk();\n    return p.a;\n}\nsyscall(60, f());\n"
-refused pw6 "struct-return fn: return must be a bare local identifier" "PW6: \`return ((1, 2));\` from a 24-byte \`: B3\` fn (_ret_peel, the retptr class: its own refusal)" "${B3}fn mk(): B3 { return ((1, 2)); }\nfn f(): i64 {\n    var p: B3 = mk();\n    return p.a;\n}\nsyscall(60, f());\n"
+refused pw6 "struct-return fn: return must be a local, a global or a field of the fn's struct" "PW6: \`return ((1, 2));\` from a 24-byte \`: B3\` fn (_ret_peel, the retptr class: its own refusal)" "${B3}fn mk(): B3 { return ((1, 2)); }\nfn f(): i64 {\n    var p: B3 = mk();\n    return p.a;\n}\nsyscall(60, f());\n"
 refused pw7 "$RR" "PW7: \`return ((1, 2)) + 1;\` (_ret_expr_head)" 'fn mk(): i64 { return ((1, 2)) + 1; }\nsyscall(60, mk());\n'
 refused pw8 "$S9" "PW8: \`p + (1, 2)\`, a by-value struct operand (_op_big_arm)" "${P}fn P_add(a: P, b: P): P {\n    var r: P;\n    r.a = a.a + b.a;\n    r.b = a.b + b.b;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + (1, 2);\n    return q.a;\n}\nsyscall(60, f());\n"
 refused pw9 "$S9" "PW9: \`p + ((1, 2))\` into a tuple operand (_op_rhs_pair_call)" "${P}fn P_add(a: P, b: (i64, i64)): P {\n    var r: P;\n    r.a = a.a + b.0;\n    r.b = a.b + b.1;\n    return r;\n}\nfn f(): i64 {\n    var p = P { 1, 2 };\n    var q = p + ((1, 2));\n    return q.a;\n}\nsyscall(60, f());\n"
@@ -960,7 +960,7 @@ TL5='    var t = (1, 2);\n    return t;\n}\n'
 refused r14a "$RT$RTD" "R14a (S6): an undeclared fn's \`return t;\`, refused once" "fn g() {\n${TL5}syscall(60, g());\n"
 refused r14b "$RT$RTD" "R14b: a scalar fn" "fn g(): i64 {\n${TL5}syscall(60, g());\n"
 refused r14c "$RT$RTD" "R14c: an 8-byte struct fn (its value class)" "struct Q { a; }\nfn g(): Q {\n${TL5}syscall(60, 0);\n"
-refused r14d "is returned in two registers, so \`return\` takes a local of that struct or a call returning it" "R14d: a 9-16 B struct fn: its own class refuses \`t\` (once)" "${P}fn g(): P {\n${TL5}syscall(60, 0);\n"
+refused r14d "is returned in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it" "R14d: a 9-16 B struct fn: its own class refuses \`t\` (once)" "${P}fn g(): P {\n${TL5}syscall(60, 0);\n"
 refused r14e "struct-return: identifier type != fn ret_sid" "R14e: a retptr struct fn: \`_ret_struct_big\` reports first" "struct P3 { a; b; c; }\nfn g(): P3 {\n    var t = (1, 2, 3);\n    return t;\n}\nsyscall(60, 0);\n"
 refused r14f "$RT$RTD" "R14f: a vector fn" "fn g(): f64v2 {\n${TL5}syscall(60, 0);\n"
 refused r14g "$RT from 'g' - it returns (i64, i64, i64)" "R14g: an arity mismatch" "fn g(): (i64, i64, i64) {\n${TL5}syscall(60, 0);\n"

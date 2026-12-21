@@ -1,0 +1,250 @@
+# struct_return_global_field.tcyr — 6.8.0 (AGENT DEFAULT a35). A FN RETURNING A STRUCT BY VALUE TAKES A GLOBAL'S
+# VALUE AND A STRUCT-TYPED FIELD'S VALUE IN ITS `return` AND RETURNS A COPY, as `return &GL;` (6.7.13's D4 (a)) and
+# `var t: P3 = GL; return t;` always did.
+#
+# ⛔ THE DEFECT (met by 6.8.0's sret lane; older than 6.8.0): the struct-return arms took a local's name or a call, so
+# over 16 B `return GL;`, `return (GL);`, `return GO.s;`, `return p.s;` through a `*O`, `return b.v;` of a local
+# `Box<P3>` were refused ("struct-return: identifier is not a local", "struct-return fn: return must be a bare local
+# identifier, ..."), and at 9-16 B "a fn returning the 9-16 byte struct `P2` is returned in two registers, so `return`
+# takes a local of that struct or a call returning it — got `GL`". Each is a copy now, at every size, in an `#inline`
+# fn, a generic's instance at T = S and a method; a field wherever it lives (a global, this frame, past a pointer, a
+# temporary). Mutating the result leaves the global as it was. A struct of 8 B or less already returned its value: its
+# rows are regression rows. Another struct's value stays refused (tests/gates/frontend/struct_return_global_field.sh).
+#
+# ⚠ WHY crossos/: the hidden result pointer (over 16 B), the two return registers (9-16 B) and the one-word return are
+# lowered by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and the gate runs it
+# on aarch64 (qemu), cx (cxvm) and PE (wine).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct P3 { x: i64; y: i64; z: i64; }
+struct O3 { n: i64; s: P3; m: i64; }
+struct W3 { k: i64; o: O3; }
+struct Box<T> { v: T; n: i64; }
+struct P2 { x: i64; z: i64; }
+struct O2 { n: i64; s: P2; m: i64; }
+struct P1 { x: i64; }
+struct O1 { n: i64; s: P1; m: i64; }
+struct P12 { x: i64; y: i32; }
+struct P20 { x: i64; y: i64; z: i32; }
+struct B3 { a: u8; b: u8; c: u8; }
+struct OD { n: i64; s: P12; t: P20; u: B3; m: i64; }
+
+var GL3: P3 = P3 { 77, 8, 9 };
+var GO3: O3 = O3 { 1, 70, 6, 3, 2 };
+var GW3: W3 = W3 { 5, 6, 60, 4, 2, 8 };
+var GB3: Box<P3> = Box<P3> { 11, 12, 13, 5 };
+var GL2: P2 = P2 { 70, 8 };
+var GO2: O2 = O2 { 1, 50, 6, 2 };
+var GL1: P1 = P1 { 70 };
+var GO1: O1 = O1 { 1, 50, 2 };
+var G12: P12 = P12 { 70, 5 };
+var G20: P20 = P20 { 60, 4, 3 };
+var GBB: B3 = B3 { 1, 2, 3 };
+var GOD: OD = OD { 1, 50, 6, 40, 7, 8, 9, 10, 11, 12 };
+var GC = 0;
+
+# ---- over 16 B: the hidden result pointer
+fn gpo3(): *O3 { return &GO3; }
+fn mko3(): O3 { var l: O3 = O3 { 1, 50, 5, 1, 2 }; return l; }
+fn r3g(): P3 { return GL3; }
+fn r3p(): P3 { return (GL3); }
+fn r3pp(): P3 { return ((GL3)); }
+fn r3f(): P3 { return GO3.s; }
+fn r3fp(): P3 { return (GO3.s); }
+fn r3hp(): P3 { return (GO3).s; }
+fn r3n(): P3 { return GW3.o.s; }
+fn r3ptr(p: *O3): P3 { return p.s; }
+fn r3box(): P3 { var b: Box<P3> = Box<P3> { GL3, 9 }; b.v.y = 1; return b.v; }
+fn r3loc(): P3 { var l: O3 = GO3; l.s.x = 40; return l.s; }
+fn r3par(o: O3): P3 { o.s.x = 30; return o.s; }
+fn r3tmp(): P3 { return mko3().s; }
+fn r3tmpp(): P3 { return (mko3()).s; }
+fn r3call(): P3 { return gpo3().s; }
+fn r3hdl(): P3 { var q: O3 = alloc(40); q.s.x = 20; q.s.y = 1; q.s.z = 2; return q.s; }
+fn r3wp(w: *W3): P3 { return w.o.s; }
+#inline
+fn i3g(): P3 { return GL3; }
+#inline
+fn i3f(p: *O3): P3 { return p.s; }
+#inline
+fn i3k(k: i64): P3 { if (k == 1) { return GL3; } return (GO3.s); }
+fn g3g<T>(x: T): T { return GL3; }
+fn g3p<T>(p: *Box<T>): T { return p.v; }
+fn g3b<T>(x: T): T { var b: Box<T> = Box<T> { x, 1 }; return b.v; }
+fn g3c<T>(x: T): P3 { return GO3.s; }
+fn g3f<T>(x: T): T { return GB3.v; }
+impl O3 {
+    fn gs(self): P3 { return self.s; }
+    fn gv(self: O3): P3 { return self.s; }
+    fn gp(self: *O3): P3 { return self.s; }
+}
+fn r3def(): P3 { defer { GC = GC + 1; } return GL3; }
+fn r3loop(n: i64): P3 {
+    var i = 0;
+    while (i < 10) { if (i == n) { return GO3.s; } i = i + 1; }
+    return GL3;
+}
+fn ck3(t: P3, x: i64, y: i64, z: i64): i64 {
+    if (t.x != x) { return 0; }
+    if (t.y != y) { return 0; }
+    if (t.z != z) { return 0; }
+    return 1;
+}
+
+# ---- 9-16 B: the two return registers
+fn gpo2(): *O2 { return &GO2; }
+fn mko2(): O2 { var l: O2 = O2 { 1, 40, 4, 2 }; return l; }
+fn r2g(): P2 { return GL2; }
+fn r2p(): P2 { return (GL2); }
+fn r2f(): P2 { return GO2.s; }
+fn r2hp(): P2 { return (GO2).s; }
+fn r2ptr(p: *O2): P2 { return p.s; }
+fn r2box(): P2 { var b: Box<P2> = Box<P2> { GL2, 9 }; b.v.z = 1; return b.v; }
+fn r2loc(): P2 { var l: O2 = GO2; l.s.x = 30; return l.s; }
+fn r2par(o: O2): P2 { o.s.x = 20; return o.s; }
+fn r2tmp(): P2 { return mko2().s; }
+fn r2call(): P2 { return gpo2().s; }
+#inline
+fn i2g(): P2 { return GL2; }
+#inline
+fn i2f(p: *O2): P2 { return p.s; }
+fn g2g<T>(x: T): T { return GL2; }
+fn g2b<T>(x: T): T { var b: Box<T> = Box<T> { x, 1 }; return b.v; }
+impl O2 { fn gs(self): P2 { return self.s; } }
+fn ck2(t: P2, x: i64, z: i64): i64 {
+    if (t.x != x) { return 0; }
+    if (t.z != z) { return 0; }
+    return 1;
+}
+
+# ---- 8 B or less: one word (regression rows: these compiled and returned the value before)
+fn r1g(): P1 { return GL1; }
+fn r1p(): P1 { return (GL1); }
+fn r1f(): P1 { return GO1.s; }
+fn r1ptr(p: *O1): P1 { return p.s; }
+#inline
+fn i1g(): P1 { return GL1; }
+fn g1g<T>(x: T): T { return GL1; }
+
+# ---- odd sizes: 12 B (two registers), 20 B (the result pointer), 3 B (one word)
+fn r12g(): P12 { return G12; }
+fn r20g(): P20 { return G20; }
+fn rbbg(): B3 { return GBB; }
+fn r12f(): P12 { return GOD.s; }
+fn r20f(): P20 { return GOD.t; }
+fn rbbf(): B3 { return GOD.u; }
+
+fn run_big(): i64 {
+    assert_eq(ck3(r3g(), 77, 8, 9), 1, "24 B: return GL3; (the filed repro's shape)");
+    assert_eq(ck3(r3p(), 77, 8, 9), 1, "24 B: return (GL3);");
+    assert_eq(ck3(r3pp(), 77, 8, 9), 1, "24 B: return ((GL3));");
+    assert_eq(ck3(r3f(), 70, 6, 3), 1, "24 B: return GO3.s;");
+    assert_eq(ck3(r3fp(), 70, 6, 3), 1, "24 B: return (GO3.s);");
+    assert_eq(ck3(r3hp(), 70, 6, 3), 1, "24 B: return (GO3).s;");
+    assert_eq(ck3(r3n(), 60, 4, 2), 1, "24 B: return GW3.o.s;");
+    assert_eq(ck3(r3ptr(&GO3), 70, 6, 3), 1, "24 B: return p.s; (p: *O3)");
+    assert_eq(ck3(r3box(), 77, 1, 9), 1, "24 B: return b.v; (a local Box<P3>)");
+    assert_eq(ck3(r3loc(), 40, 6, 3), 1, "24 B: return l.s; (a local's field)");
+    assert_eq(ck3(r3par(GO3), 30, 6, 3), 1, "24 B: return o.s; (a by-value parameter's field)");
+    assert_eq(ck3(r3tmp(), 50, 5, 1), 1, "24 B: return mko3().s; (a temporary's field)");
+    assert_eq(ck3(r3tmpp(), 50, 5, 1), 1, "24 B: return (mko3()).s;");
+    assert_eq(ck3(r3call(), 70, 6, 3), 1, "24 B: return gpo3().s; (a : *O3 call's field)");
+    assert_eq(ck3(r3hdl(), 20, 1, 2), 1, "24 B: return q.s; (a handle's field)");
+    assert_eq(ck3(r3wp(&GW3), 60, 4, 2), 1, "24 B: return w.o.s; (w: *W3)");
+    assert_eq(ck3(i3g(), 77, 8, 9), 1, "24 B: an #inline fn's return GL3;");
+    assert_eq(ck3(i3f(&GO3), 70, 6, 3), 1, "24 B: an #inline fn's return p.s;");
+    assert_eq(ck3(i3k(1), 77, 8, 9), 1, "24 B: an #inline fn's two returns (GL3)");
+    assert_eq(ck3(i3k(2), 70, 6, 3), 1, "24 B: an #inline fn's two returns ((GO3.s))");
+    assert_eq(ck3(g3g(GL3), 77, 8, 9), 1, "24 B: a generic's return GL3; at T = P3");
+    assert_eq(ck3(g3p(&GB3), 11, 12, 13), 1, "24 B: a generic's return p.v; at T = P3");
+    assert_eq(ck3(g3b(GO3.s), 70, 6, 3), 1, "24 B: a generic's return b.v; of a local Box<T> at T = P3");
+    assert_eq(ck3(g3c(5), 70, 6, 3), 1, "24 B: a generic returning P3: return GO3.s;");
+    assert_eq(ck3(g3f(GL3), 11, 12, 13), 1, "24 B: a generic's return GB3.v; at T = P3");
+    assert_eq(ck3(GO3.gs(), 70, 6, 3), 1, "24 B: a method's return self.s; (self untyped)");
+    assert_eq(ck3(GO3.gv(), 70, 6, 3), 1, "24 B: a method's return self.s; (self: O3)");
+    assert_eq(ck3(GO3.gp(), 70, 6, 3), 1, "24 B: a method's return self.s; (self: *O3)");
+    assert_eq(ck3(r3def(), 77, 8, 9), 1, "24 B: return GL3; under a defer");
+    assert_eq(GC, 1, "24 B: ... the defer ran once");
+    assert_eq(ck3(r3loop(3), 70, 6, 3), 1, "24 B: return GO3.s; in a loop");
+    assert_eq(ck3(r3loop(20), 77, 8, 9), 1, "24 B: return GL3; after a loop");
+    var t: P3 = r3g();
+    t.x = 1;
+    var u: P3 = r3f();
+    u.y = 2;
+    var v: P3 = i3g();
+    v.z = 3;
+    var w: P3 = g3g(GL3);
+    w.x = 4;
+    assert_eq(GL3.x + GL3.z, 86, "24 B: the copy is a copy (GL3 as it was)");
+    assert_eq(GO3.s.y, 6, "24 B: the copy is a copy (GO3.s as it was)");
+    assert_eq(GO3.n + GO3.m, 3, "24 B: GO3's other fields as they were");
+    assert_eq(t.x + u.y + v.z + w.x, 10, "24 B: ... and each copy took its own write");
+    return 0;
+}
+
+fn run_pair(): i64 {
+    assert_eq(ck2(r2g(), 70, 8), 1, "16 B: return GL2; (the filed repro's twin)");
+    assert_eq(ck2(r2p(), 70, 8), 1, "16 B: return (GL2);");
+    assert_eq(ck2(r2f(), 50, 6), 1, "16 B: return GO2.s;");
+    assert_eq(ck2(r2hp(), 50, 6), 1, "16 B: return (GO2).s;");
+    assert_eq(ck2(r2ptr(&GO2), 50, 6), 1, "16 B: return p.s; (p: *O2)");
+    assert_eq(ck2(r2box(), 70, 1), 1, "16 B: return b.v; (a local Box<P2>)");
+    assert_eq(ck2(r2loc(), 30, 6), 1, "16 B: return l.s;");
+    assert_eq(ck2(r2par(GO2), 20, 6), 1, "16 B: return o.s; (a by-value parameter's field)");
+    assert_eq(ck2(r2tmp(), 40, 4), 1, "16 B: return mko2().s;");
+    assert_eq(ck2(r2call(), 50, 6), 1, "16 B: return gpo2().s;");
+    assert_eq(ck2(i2g(), 70, 8), 1, "16 B: an #inline fn's return GL2;");
+    assert_eq(ck2(i2f(&GO2), 50, 6), 1, "16 B: an #inline fn's return p.s;");
+    assert_eq(ck2(g2g(GL2), 70, 8), 1, "16 B: a generic's return GL2; at T = P2");
+    assert_eq(ck2(g2b(GO2.s), 50, 6), 1, "16 B: a generic's return b.v; at T = P2");
+    assert_eq(ck2(GO2.gs(), 50, 6), 1, "16 B: a method's return self.s;");
+    var t: P2 = r2g();
+    t.x = 1;
+    var u: P2 = r2f();
+    u.z = 2;
+    assert_eq(GL2.x + GL2.z, 78, "16 B: the copy is a copy (GL2 as it was)");
+    assert_eq(GO2.s.z, 6, "16 B: the copy is a copy (GO2.s as it was)");
+    assert_eq(t.x + u.z, 3, "16 B: ... and each copy took its own write");
+    return 0;
+}
+
+fn run_word(): i64 {
+    assert_eq(r1g().x, 70, "8 B: return GL1; (kept)");
+    assert_eq(r1p().x, 70, "8 B: return (GL1); (kept)");
+    assert_eq(r1f().x, 50, "8 B: return GO1.s; (kept)");
+    assert_eq(r1ptr(&GO1).x, 50, "8 B: return p.s; (kept)");
+    assert_eq(i1g().x, 70, "8 B: an #inline fn's return GL1; (kept)");
+    assert_eq(g1g(GL1).x, 70, "8 B: a generic's return GL1; at T = P1 (kept)");
+    var t: P1 = r1g();
+    t.x = 1;
+    assert_eq(GL1.x, 70, "8 B: the copy is a copy");
+    return 0;
+}
+
+fn run_odd(): i64 {
+    var a: P12 = r12g();
+    assert_eq(a.x * 100 + a.y, 7005, "12 B: return G12; (two registers)");
+    var b: P20 = r20g();
+    assert_eq(b.x * 10000 + b.y * 100 + b.z, 600403, "20 B: return G20; (the result pointer)");
+    var c: B3 = rbbg();
+    assert_eq(c.a * 100 + c.b * 10 + c.c, 123, "3 B: return GBB; (kept)");
+    var d: P12 = r12f();
+    assert_eq(d.x * 100 + d.y, 5006, "12 B: return GOD.s;");
+    var f: P20 = r20f();
+    assert_eq(f.x * 10000 + f.y * 100 + f.z, 400708, "20 B: return GOD.t;");
+    var g: B3 = rbbf();
+    assert_eq(g.a * 10000 + g.b * 100 + g.c, 91011, "3 B: return GOD.u; (kept)");
+    return 0;
+}
+
+alloc_init();
+var z1 = run_big();
+var z2 = run_pair();
+var z3 = run_word();
+var z4 = run_odd();
+var r = assert_summary();

@@ -362,6 +362,7 @@ fn _gci_init(S, dgv, gps, dnoff): i64 {
     if (_istr_gz(S, dgv, gps) == 1) { return 1; }   # 6.7.14 (D21 (a), D18 (c)): an inline `Str` global's address
     if (_psv_gz(S, dgv) == 1) { return 1; }   # 6.8.0 (a24): `var GH: *P3 = *GP;` is GP
     if (_spd_gz(S, dgv, gps, dnoff) == 1) { return 1; }   # 6.7.17 (D17): `var GP: *P = GS;`, GS's address
+    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }   # 6.8.0 (a34): `var GP: *P = GO.s;`, the field's
     if (gps >= 0) { return 0; }
     if (gps <= 0 - 2048) { return 0; }
     if (_sci_ppsrc(S, GTI(S), dnoff, gps) == 1) {   # 6.7.17 (D12): a `**S`, by name
@@ -865,7 +866,7 @@ fn _spd_decl(S, ps, start, ann): i64 {
     if (sid <= 0) { return 0; }
     if (_dx_plain(S, sid) == 0) { return 0; }
     var b = _ie_unparen(S, start, GTI(S));
-    if (_ie_pe != b + 1) { return 0; }
+    if (_ie_pe != b + 1) { return _spd_fdecl(S, sid, start, ann); }   # 6.8.0 (a34): a struct-typed field's refusals
     if (TOKTYP(S, b) != 2) { return 0; }
     var t = _hl_amp_sid(S, TOKVAL(S, b));
     if (t <= 0) { return 0; }
@@ -930,6 +931,248 @@ fn _spd_gz(S, dgv, gps, dnoff): i64 {
     }
     STI(S, _gz_end(S, GTI(S)));
     return 1;
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a34, the coordinator's, 2026-12-21) — A STRUCT-TYPED FIELD VALUE INTO A `*S` SLOT OF ITS OWN
+# S IS THE FIELD'S ADDRESS, as an `s: *S` argument takes it (`ida(GO.s)` passes `&GO + offsetof(O, s)`) and as D17 /
+# a33 take an inline name's: `W { GO.s, 1 }` (named, `(GO.s)`, a nested leaf, a generic struct's `*T` at T = S) and
+# `return GO.s;` from a fn returning `*S` stored the field's FIRST WORD as the pointer, silently (the filed repro
+# exited 7), and `var h: *S = GO.s;` warned "assigning non-pointer to typed pointer" and took it too — `o.s` through a
+# `*O`, `w.o.s`, `(GO).s`, a `: *O` call's or `*O` field's alike. A frame value's field (an inline local's, a by-value
+# parameter's) is its address in its own frame and refused as would-dangle when returned (a33's words); a temporary's
+# (`mk().s`, a method's or an operator's result) is refused in each slot, as D14 refuses the call itself. Another
+# struct's field is refused in the declaration (D17's words) and, over 8 B, in the return (a33's); the element's is
+# `_dsr_lit`'s.
+# CHANGELOG [6.8.0]
+# The struct a struct-typed FIELD value [a, pe) (already unparenthesised) is: a chain ending `. name` whose leaf field
+# is declared a plain struct (`_ssv_fld`; `_ssv_pfld` after a head in parentheses), else 0.
+fn _sfv_ty(S, a, pe): i64 {
+    if (pe < a + 3) { return 0; }
+    if (TOKTYP(S, pe - 2) != 41) { return 0; }
+    var t = 0;
+    if (TOKTYP(S, a) == 10) { t = _ssv_pfld(S, a, pe); }
+    else { t = _ssv_fld(S, a, pe); }
+    if (t <= 0) { return 0; }
+    if (t >= 2048) { return 0; }
+    if (_dx_plain(S, t) == 0) { return 0; }
+    return t;
+}
+# Where that field [a, pe) lives: 0 in memory that outlives the fn (a global's, a capture's, or past a pointer on the
+# way: a `*T` name, field, call or method), 1 in this frame (an inline local's, a by-value parameter's), 2 in a
+# temporary (a call's, a method's or an operator's result by value: [_sfv_tb, _sfv_te)).
+var _sfv_tb = 0;
+var _sfv_te = 0;
+fn _sfv_org(S, a, pe): i64 {
+    var d = _hl_lastdot(S, a, pe);
+    while (d > a) {
+        if (_hl_pchain(S, a, d) > 0) { if (_hl_cp == 1) { return 0; } }
+        if (TOKTYP(S, d - 1) == 11) {
+            if (TOKTYP(S, a) == 10) { if (_call_close(S, a) == d - 1) { return _sfv_hd(S, a + 1, d - 1); } }
+            _sfv_tb = a;
+            _sfv_te = d;
+            return 2;
+        }
+        d = _hl_lastdot(S, a, d);
+    }
+    return _sfv_nm(S, TOKVAL(S, a));
+}
+# ... the inside [b, e) of a head in parentheses: a name's, `*(&n)`'s (n's), a dereference's (the record it points at),
+# a field chain's (its own); anything else is a call's, a method's or an operator's result, a temporary.
+fn _sfv_hd(S, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (e == b + 1) { if (TOKTYP(S, b) == 2) { return _sfv_nm(S, TOKVAL(S, b)); } }
+    if (TOKTYP(S, b) == 8) {
+        var n = _hl_dampn(S, b, e);
+        if (n >= 0) { return _sfv_nm(S, TOKVAL(S, n)); }
+        return 0;
+    }
+    if (_sfv_ty(S, b, e) > 0) { return _sfv_org(S, b, e); }
+    _sfv_tb = b;
+    _sfv_te = e;
+    return 2;
+}
+# ... a chain's head NAME: 1 an inline local or a by-value parameter of this frame (`&` takes the struct itself,
+# `_hl_amp_sid`); a capture's, a global's, a handle's, a `*T`'s 0.
+fn _sfv_nm(S, noff): i64 {
+    if (GINFN(S) != 1) { return 0; }
+    if (FINDLOCAL(S, noff) < 0) { return 0; }
+    if (_hl_amp_sid(S, noff) <= 0) { return 0; }
+    return 1;
+}
+# rax = the address of the struct-typed field [a, ..) at the cursor, parsed with the whole-field record armed as an
+# argument's is (`_fla_take`: the field recorded, NOTHING LOADED — a `*O` head that is null or unmapped is never read
+# through, as `ida(o.s)` reads none), `_fld_addr_ra`; `lit` 1: a literal's element, its `,` / `}` end it too. A field of
+# an inline aggregate in this frame escapes it (`_fn_local_addr`, as `_spd_ra`). 1 = taken; 0 = no whole field was
+# recorded (the value parsed as a word: the caller refuses it).
+fn _sfv_take(S, a, lit): i64 {
+    var fw = _fla_want;
+    var fl = _fla_lit;
+    _fla_want = a;
+    if (lit == 1) { _fla_lit = a; }
+    _fla_hit = 0;
+    PCMPE(S);
+    _fla_want = fw;
+    _fla_lit = fl;
+    if (_fla_hit == 0) { return 0; }
+    _fla_hit = 0;
+    if (_fsc_src_in_frame(S) == 1) { _fn_local_addr = 1; }
+    _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);
+    return 1;
+}
+# The span [ti, e) at the cursor, a slot of `*S` (`sid` its S): a struct-typed field of S that is no temporary's is
+# parsed into its address (`_sfv_take`; 1, the cursor on `e`), typed by its tokens BEFORE the parse so nothing is
+# loaded. A temporary's and another struct's are judged after the parse (`_spd_flit`, `_spd_fdecl`). 0 = not one,
+# nothing moved.
+fn _sfv_slot(S, ti, e, sid, lit): i64 {
+    if (sid <= 0) { return 0; }
+    if (e <= ti) { return 0; }
+    if (_dx_plain(S, sid) == 0) { return 0; }
+    var a = _ie_unparen(S, ti, e);
+    var pe = _ie_pe;
+    if (_sfv_ty(S, a, pe) != sid) { return 0; }
+    if (_sfv_org(S, a, pe) == 2) { return 0; }
+    if (_sfv_take(S, a, lit) == 0) { _sfv_miss(S, a, pe, sid); }
+    return 1;
+}
+# ... a field `_sfv_ty` typed that the parse recorded no whole field of: an internal error naming it, so a spelling the
+# record misses is never its first word taken as the address, silently. No spelling reaches it.
+fn _sfv_miss(S, a, pe, sid): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (_had_error == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": internal error: the address of the field '");
+    _sfv_pspan(S, a, pe);
+    PRSTR("' into a '*");
+    _sn_pr(S, sid);
+    PRSTR("' was not recorded (its first word is never the address)\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 0;
+}
+# The literal's element at the cursor into a `*S` field (`ps` its S, `t0` its first token): a struct-typed field of S is
+# its address (`_sfv_slot`; 1, parsed).
+fn _spd_flx(S, ps, t0): i64 {
+    if (ps <= 0) { return 0; }
+    return _sfv_slot(S, t0, _slit_eend(S, t0), ps, 1);
+}
+# The literal's element just parsed from `t0` into a `*S` field (`ps` its S, `fnm` the field's name): a temporary's
+# struct-typed field of S is refused (S's own is `_spd_flx`'s, before the parse; another struct's `_dsr_lit`'s).
+fn _spd_flit(S, ps, t0, fnm): i64 {
+    if (ps <= 0) { return 0; }
+    if (_dx_plain(S, ps) == 0) { return 0; }
+    var a = _ie_unparen(S, t0, GTI(S));
+    var pe = _ie_pe;
+    if (_sfv_ty(S, a, pe) != ps) { return 0; }
+    if (_sfv_org(S, a, pe) == 2) { return _sfv_tmp_err(S, a, pe, ps, fnm); }
+    return 0;
+}
+# A declaration's initialiser at the cursor (`_var_value`; `ann` its annotation's first token, `ps` the pointer step
+# word it declares), into a `*S` (`_ptr_ann_sid_tp`; a `**S` names none): a struct-typed field of S is its address,
+# typed as the declared pointer — no "assigning non-pointer to typed pointer" (1, parsed).
+fn _spd_pvf(S, ann, ps): i64 {
+    if (ps <= 0) { return 0; }
+    var sid = _ptr_ann_sid_tp(S, ann);
+    if (sid <= 0) { return 0; }
+    var ti = GTI(S);
+    if (_sfv_slot(S, ti, _hl_dx_end(S, ti, 5), sid, 0) == 0) { return 0; }
+    SPSC(S, ps);
+    return 1;
+}
+# `_spd_decl`'s field twin: the initialiser just parsed from `start` into the `*S` declaration at `ann` (`sid` its S) a
+# struct-typed field (`_sfv_ty`): a temporary's refused; another struct's refused by name, as D17 refuses a name's.
+# S's own is `_spd_pvf`'s, before the parse.
+fn _spd_fdecl(S, sid, start, ann): i64 {
+    var a = _ie_unparen(S, start, GTI(S));
+    var pe = _ie_pe;
+    var t = _sfv_ty(S, a, pe);
+    if (t <= 0) { return 0; }
+    if (t != sid) { return _agg_span_err(S, 0 - sid, 0 - t, TOKVAL(S, ann - 2), a, pe, TOKVAL(S, pe - 1)); }
+    if (_sfv_org(S, a, pe) == 2) {
+        _ptr_refd_ti = ann;   # the refused line says no typed-pointer warning, as D14's (`_rcv_ptr_ann`)
+        return _sfv_tmp_err(S, a, pe, sid, TOKVAL(S, ann - 2));
+    }
+    return 0;
+}
+# The zone replay's field twin (`_gci_init`, the cursor on the initialiser; `dgv` a `*S` global, no `**S`): `var GP: *S
+# = GO.s;` stores the field's address (`_sfv_slot`; 1, the cursor on the `;`), another struct's refused by name; else 0.
+fn _spd_gzf(S, dgv, gps, dnoff): i64 {
+    if (gps != 0) { return 0; }
+    if (dgv < 0) { return 0; }
+    var sid = _gv_ptr_sid(S, dgv);
+    if (sid <= 0) { return 0; }
+    if (_ps_pinned(_gv_ptr_word(S, dgv)) == 1) { return 0; }
+    if (_dx_plain(S, sid) == 0) { return 0; }
+    var ti = GTI(S);
+    var e = _gz_end(S, ti);
+    var a = _ie_unparen(S, ti, e);
+    var pe = _ie_pe;
+    var t = _sfv_ty(S, a, pe);
+    if (t <= 0) { return 0; }
+    if (t != sid) {
+        _agg_span_err(S, 0 - sid, 0 - t, dnoff, a, pe, TOKVAL(S, pe - 1));
+        STI(S, e);
+        return 1;
+    }
+    if (_sfv_slot(S, ti, e, sid, 0) == 0) { return 0; }
+    _gvi_store(S, dgv);
+    return 1;
+}
+# A temporary's field [a, pe) (`_sfv_org` 2) into a `*S` slot (`sid` its S) refused, once, at its first token (in a fn:
+# at top level the call is refused, no frame to hold its result, `_refuse_toplevel_struct_call`): `dn` a
+# declaration's or a literal element's name — "cannot initialise 'h: *P3' from 'mk().s', a field of the temporary
+# result of 'mk()' - store it in a variable and take its field" — or 0, a return: "cannot return 'mk().s' from a fn
+# returning *P3 - a field of the temporary result of 'mk()' would dangle (return a handle: var q: P3 =
+# alloc(sizeof(P3)); q = mk().s;)".
+fn _sfv_tmp_err(S, a, pe, sid, dn): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (GINFN(S) != 1) { return 0; }   # at top level the parse refused the struct result (no frame): its one error
+    if (_tn_once(S, a) == 0) { return 0; }
+    var tb = _sfv_tb;
+    var te = _sfv_te;
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    if (dn != 0) {
+        PRSTR(": cannot initialise '");
+        PRSTR(S + 0xEC00000 + dn);
+        PRSTR(": *");
+        _sn_pr(S, sid);
+        PRSTR("' from '");
+        _sfv_pspan(S, a, pe);
+        PRSTR("', a field of the temporary result of '");
+        _sfv_pspan(S, tb, te);
+        PRSTR("' - store it in a variable and take its field\n");
+    } else {
+        PRSTR(": cannot return '");
+        _sfv_pspan(S, a, pe);
+        PRSTR("' from a fn returning ");
+        _psv_rty(S, _ret_fi());
+        PRSTR(" - a field of the temporary result of '");
+        _sfv_pspan(S, tb, te);
+        PRSTR("' would dangle (return a handle: var q: ");
+        _sn_pr(S, sid);
+        PRSTR(" = alloc(sizeof(");
+        _sn_pr(S, sid);
+        PRSTR(")); q = ");
+        _sfv_pspan(S, a, pe);
+        PRSTR(";)\n");
+    }
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 0;
+}
+# The tokens [a, e) as written, on stderr (`_src_span_nm`).
+fn _sfv_pspan(S, a, e): i64 {
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, a, e, TOKVAL(S, e - 1)));
+    return 0;
 }
 # 1 = the annotation at token `ann` is `*Str` (one `*`, then the name of the `Str` struct).
 fn _istr_pann(S, ann): i64 {
@@ -1232,7 +1475,11 @@ fn _psv_rvn(S, sid): i64 {
     var e = _hl_dx_end(S, ti, 5);
     if (e < 0) { return 0; }
     var a = _ie_unparen(S, ti, e);
-    if (_ie_pe != a + 1) { return _psv_rvd(S, _hl_dampn(S, a, _ie_pe), sid); }
+    if (_ie_pe != a + 1) {
+        if (_psv_rvf(S, ti, e, sid) == 1) { return 1; }   # 6.8.0 (a34): a struct-typed field
+        a = _ie_unparen(S, ti, e);
+        return _psv_rvd(S, _hl_dampn(S, a, _ie_pe), sid);
+    }
     if (TOKTYP(S, a) != 2) { return 0; }
     var t = _hl_amp_sid(S, TOKVAL(S, a));
     if (t <= 0) { return 0; }
@@ -1241,6 +1488,47 @@ fn _psv_rvn(S, sid): i64 {
     if (_hl_capn(S, TOKVAL(S, a)) == 1) { PCMPE(S); return 1; }   # a captured copy: its environment's address
     _spd_ra(S, TOKVAL(S, a));
     STI(S, e);
+    return 1;
+}
+# `_psv_rvn`'s field twin (a34, above `_sfv_ty`): the value [ti, e) a struct-typed field in a fn returning a typed
+# pointer (`sid` its `*S`, 0 for none). S's is its address, a frame's refused as would-dangle and a temporary's refused;
+# another struct's over 8 B refused, as a name's (`_psv_rvx`); 8 B or less keeps its word (0). 1 = parsed or refused,
+# the cursor on `e`; else 0, nothing moved.
+fn _psv_rvf(S, ti, e, sid): i64 {
+    var a = _ie_unparen(S, ti, e);
+    var pe = _ie_pe;
+    var t = _sfv_ty(S, a, pe);
+    if (t <= 0) { return 0; }
+    var r = 0;
+    if (t != sid) {
+        if (_rcv_big(S, t) == 0) { return 0; }
+        if (_psv_rtp(S) == 1) { return 0; }
+        r = 1;
+    } else { r = _sfv_org(S, a, pe); }
+    if (r == 2) { _sfv_tmp_err(S, a, pe, t, 0); }
+    elif (r == 1) {
+        var fr = 0;
+        if (t == sid) { fr = 1; }
+        _psv_rvse = pe;
+        _psv_rv_err(S, a, t, fr);
+        _psv_rvse = 0;
+    }
+    if (r == 0) { return _sfv_rret(S, a, pe, t); }
+    PCMPE(S);
+    return 1;
+}
+# ... S's own field [a, pe) returned (the cursor on the value; `t` its struct): parsed with the whole-field record armed,
+# as an argument's (`_fla_take`: the field recorded, nothing loaded), its address in rax (`_fld_addr_ra`, as `_pf_fld`'s);
+# a field the record missed is `_sfv_miss`'s. 1, the cursor on the `;`.
+fn _sfv_rret(S, a, pe, t): i64 {
+    var fw = _fla_want;
+    _fla_want = a;
+    _fla_hit = 0;
+    PCMPE(S);
+    _fla_want = fw;
+    if (_fla_hit == 0) { return _sfv_miss(S, a, pe, t) + 1; }
+    _fla_hit = 0;
+    _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);
     return 1;
 }
 # 1 = name token `n` is an inline S (`sid`) of this frame, a local or a by-value parameter: refused as would-dangle, the
@@ -1266,6 +1554,13 @@ fn _psv_rvx(S, n, t): i64 {
 # *P3 - it lives in this frame and would dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q = l;)"; 0: "cannot
 # return 'GQ', which is the struct 'P2', from 'rp', which returns '*P3' - return it from a fn returning '*P2', or bind a
 # field".
+# 6.8.0 (a34): `_psv_rvse` > `n` names the span [n, _psv_rvse) as written, a field (`_psv_rv_pn`).
+var _psv_rvse = 0;
+fn _psv_rv_pn(S, n): i64 {
+    if (_psv_rvse > n) { return _sfv_pspan(S, n, _psv_rvse); }
+    PRSTR(S + 0xEC00000 + TOKVAL(S, n));
+    return 0;
+}
 fn _psv_rv_err(S, n, t, fr): i64 {
     if (_panic == 1) { return 0; }
     if (_tn_once(S, n) == 0) { return 0; }
@@ -1278,7 +1573,7 @@ fn _psv_rv_err(S, n, t, fr): i64 {
         PRSTR(": cannot return the inline ");
         _sn_pr(S, t);
         PRSTR(" '");
-        PRSTR(S + 0xEC00000 + TOKVAL(S, n));
+        _psv_rv_pn(S, n);
         PRSTR("' from a fn returning ");
         _psv_rty(S, fi);
         PRSTR(" - it lives in this frame and would dangle (return a handle: var q: ");
@@ -1286,11 +1581,11 @@ fn _psv_rv_err(S, n, t, fr): i64 {
         PRSTR(" = alloc(sizeof(");
         _sn_pr(S, t);
         PRSTR(")); q = ");
-        PRSTR(S + 0xEC00000 + TOKVAL(S, n));
+        _psv_rv_pn(S, n);
         PRSTR(";)\n");
     } else {
         PRSTR(": cannot return '");
-        PRSTR(S + 0xEC00000 + TOKVAL(S, n));
+        _psv_rv_pn(S, n);
         PRSTR("', which is the struct '");
         _sn_pr(S, t);
         PRSTR("', from '");

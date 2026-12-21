@@ -2316,6 +2316,26 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   A value over 8 B of another struct returned as another typed pointer (`*P2`, `**P3`, `*Str`, `*u8`, `*i64`) is
   refused, as the element refuses it: *cannot return 'GQ', which is the struct 'P2', from 'rp', which returns '\*P3' -
   return it from a fn returning '\*P2', or bind a field*; one of 8 B or less keeps its word there, as in the element.
+* A struct-typed FIELD's value is a `P3` value too (`struct O { s: P3; k; }`: `GO.s`, `o.s` through a `*O`, `w.o.s`,
+  `(GO).s`, `gpo().s` of a `: *O` call, a `*O` field's `wp.o.s`, a handle's `q.s`), and in the same `*P3` slots — the
+  declaration (in a fn, in the declaration zone, after the first statement), a literal's `*P3` element, `return` from a
+  fn returning `*P3` — it is the field's ADDRESS, `&GO + offsetof(O, s)`, as an `s: *P3` argument (`ida(GO.s)`) takes it
+  (6.8.0; an agent default, a34, of 2026-12-21 — through 6.7.24 the element and the return took the field's first word
+  as the address, silently, and the declaration warned *assigning non-pointer to typed pointer* and took it too). A
+  frame's field (an inline local's `l.s`, a by-value parameter's `o.s`, a by-value `self: O`'s) is its address in its
+  own frame's element and declaration, and refused when returned, in a33's words naming the field: *cannot return the
+  inline P3 'l.s' from a fn returning \*P3 - it lives in this frame and would dangle (...)*. A field of a call's, a
+  method's or an operator's result by value (`mk().s`, `GO.dup().s`, `(mk()).s`) lives in a temporary and is refused in
+  each slot: *cannot initialise 'h: \*P3' from 'mk().s', a field of the temporary result of 'mk()' - store it in a
+  variable and take its field* (an `s: *P3` argument still passes it: the temporary lives through the call). Another
+  struct's field is refused in the declaration as a name is (*cannot copy 'GO.q' into a variable of a different
+  struct/vector type: 'h'*), and into an element or a return as a name of it is (over 8 B refused, 8 B or less its
+  word). `&GO.s` itself stays refused (6.7.13's D3 (b): *the address of a field is not taken - write `&GO + offsetof(O,
+  s)`*), and an assignment `h = GO.s` / `w.p = GO.s` copies the field into the pointee, as `h = s` does. The address is
+  taken as the argument takes it, reading nothing through the head: with a null `o: *O` (`struct O { k; s: P3; }`), `var
+  h: *P3 = o.s;`, `W { o.s, 1 }`, `(*o).s` and a null `*O` global's `GP.s` in the declaration zone are `offsetof(O, s)`,
+  as `ida(o.s)` passes it, and a known `&f` call's field (`fncall0(&gpo).s`, `callptr(&gpo).s`) is its address at top
+  level as in a fn.
 
 A struct value of a different type assigned into a handle is refused
 (`cannot copy 'r' into a variable of a different struct/vector type: 'a'`), as into an inline
@@ -2494,15 +2514,23 @@ a `p: *P3` (a handle's `*h`, `*GP` of a `*P3` global or a handle global, `**pp`,
 `*w.p` of a `*P3` field, `*gp()` / `*w.pq()` / `*fncall0(&gp)` / a generic's `*gg(1)` of a `: *P3` call or method,
 `**gpp()` of a `: **P3` one, `*p` of a `p: *Box<T>`, `*(p + 0)`), and a struct VALUE through `: *T` / `: **T`
 (`return *p;`, `return GL;`) — the note says *'g' returns a struct over 8 bytes through its return type, which names
-its type parameter*; at `T = P3` it is the struct (through `*T`, p or `&GL`; a struct return takes no global by value,
-so `return GL;` through `: T` is refused there, *identifier is not a local*); through 6.7.24 the base returned the
+its type parameter*; at `T = P3` it is the struct (through `*T`, p or `&GL`; through `: T`, `return GL;` is a copy of
+GL there since 6.8.0's a35 — through 6.7.24 refused, *identifier is not a local*); through 6.7.24 the base returned the
 struct's first word. A call's RESULT through `: *T` is a temporary at every T: refused at the definition (*a struct
 value cannot be returned as \*T - 'mk' returns the struct 'P3'*), as `var h: *T = mk(9);` is D14's there. A generic
 struct is sized by its base record, its layout at `T = i64` (`Box<T> { v: T; n; }` is 16 bytes there, `W<T> { v: T;
 }` 8). The same reader takes a dereference as the struct value it is in every store above (6.8.0), and an inline
 global's value as a local's (6.7.17's D106): `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) with `p: *P3` (or
 `*GP`), `var y: T = GL;`, `y = GL;`, and `var h: *T = *p;` / `= q;` (a struct T takes its address) — `var h: *T =
-*p;` warned *assigning non-pointer to typed pointer* at the base even when every call bound `T = P3`.
+*p;` warned *assigning non-pointer to typed pointer* at the base even when every call bound `T = P3`. And a
+struct-typed FIELD of a concrete struct as the struct value it is (6.8.0): `return o.s;` through `: T` / `: *T`,
+`return w.o.s;`, `return gpo().s;`, `var y: T = GO.s;`, `var h: *T = GO.s;`, `Bx<T> { GO.s, 1 }` (through 6.7.24 the
+`T = i64` instance took the field's first word, and `var h: *T = o.s;` warned at the base); a `T`-typed field (`b.v`
+of a `*Bx<T>`) and a field of 8 bytes or less stay words. A receiver is read as a `p: *O` parameter's is wherever it
+points at an `O`: a `*O` global (`GP.s`) or local (`var lp: *O`), `(*GP).s`, a known `&f` call (`fncall0(&gpo).s`,
+`callptr(&gpo).s`), a stepped pointer (`(GP + 0).s`), and a method's result through one (`return GPQ.dup();` of a
+`*P3` global) — through 6.7.24 each handed the `T = i64` instance its first word. An operand (`GP + 1`) is no
+receiver: it steps the pointer.
 A store THROUGH the pointer is one of them too (6.7.16, the user's D99 of 2026-10-20): `*p = mk(9);` with `p: *T`,
 `**pp = mk(9);` with `pp: **T`, `*(p + 0)`, `*w.p` through a `w: Wt<T>` carrier's `*T` field — the generic has no scalar
 instance, its note *'g' stores a struct result over 8 bytes through 'p', a pointer to its type parameter*; at `T = P3`
@@ -2580,7 +2608,10 @@ through 6.7.16 it stored the struct's first word, silently). And into a scalar o
 global `i64[N]` / `u8[N]`, a slice's `.len`, a struct literal's element (`W { mkp(), 0 }`, `W { n: mkp(), .. }`, a
 global's) — in a fn, a `for` step or at top level — is *cannot assign 'w.n: i64' from 'mkp', which returns the struct
 'P2' - store it through a '\*P2' or bind a field* (the literal's element named by its field, `'n: i64'`); through
-6.7.16 each stored the first word. In a generic, a field or literal element typed by `T` (`b.v = mkp();` with `b:
+6.7.16 each stored the first word. A literal's `*P2` element of the result's OWN struct (`W2 { mkp(), 1 }`, a method's,
+an operator's, `(mkp())`, a nested leaf, a generic struct's `*T` at `T = P2`) is refused too, as `var h: *P2 = mkp();`
+is (6.7.13's D14): a literal has no pointee to copy into (6.8.0; through 6.7.24 it stored the result's first word as
+the pointer, silently). In a generic, a field or literal element typed by `T` (`b.v = mkp();` with `b:
 Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A struct-typed field
 takes the copy (or its own refusal), a `bool` field its own, and a field of the result (`w.n = mkp().a`), 8 bytes or
 less and a `Str` keep their word. A COMPOUND assignment is judged as its `=` form is (6.7.17; the user's decision D15,
@@ -2752,6 +2783,22 @@ address as the struct (`h<i32>(4)` was the slot's refusal). A name typed with no
 `T`), a `**S` — holds no struct at any `T`, so `fn h<T>(x: T): S8 { var n = 5; return &n; }` is refused at the `&n`
 with the words above, called or not, as in a non-generic fn (6.7.16, the user's D2 of 2026-10-19; through 6.7.15 such a
 generic compiled when it was never called, or called only with an integer).
+
+⚠ **`return GL;` and `return GO.s;` return a copy, at every size (6.8.0, agent default a35).** A fn declared `: S`
+returns a local of S, a call returning S — and a GLOBAL of S and a struct-typed FIELD of S: `return GL;`, `return
+(GL);`, `return GO.s;`, `return (GO).s;`, `return w.o.s;`, `return p.s;` through a `*O`, `return b.v;` of a local
+`Box<S>`, a local's or a by-value parameter's field, a temporary's (`return mk().s;`). Each returns a copy, as `return
+&GL;` (above) and `var t: S = GL; return t;` do — the bytes `return &GL;` emits — so writing the result leaves GL as it
+was; in an `#inline` fn, a generic's instance at `T = S` (`fn g<T>(x: T): T { return GL; }`) and a method (`return
+self.s;`) alike. Through 6.7.24 a fn over 16 bytes refused them (*struct-return: identifier is not a local*,
+*struct-return fn: return must be a bare local identifier …*) and one of 9-16 bytes too (*… two registers … got `GL`*);
+8 bytes or less returned the value already. A global or field of ANOTHER struct is refused by name at every size, in
+the words the 8-byte class uses (*… takes a value of that struct, or a pointer to one — got `GO.q` (a `P2`)*). The
+refusals of what no class takes say so (6.8.0): *struct-return: identifier is not a local or a global of the fn's
+struct* (`return G;` of an integer global, over 16 bytes), *struct-return fn: return must be a local, a global or a
+field of the fn's struct, or a call to a fn returning it* (`return 5;`), *… two registers, so `return` takes a local, a
+global or a field of that struct, or a call returning it — got `G`* (9-16 bytes); through 6.7.24 they said *a local*
+or *a bare local identifier* and *a call*.
 
 ⚠ **Through a fn pointer (6.7.11), the callee written `&f`.** `fncall1(&mk, 5)` and `callptr(&mk, 5)`
 know their callee, and carry its struct result as `mk(5)` does — the hidden pointer over 16 bytes,
@@ -4699,28 +4746,28 @@ warning *assigning non-pointer to typed pointer*. To copy the header instead, co
 (which binds `T = Str`), `gg<Str>(**pp)`, a generic method's `o.gm(*p)` (since 6.7.16; through 6.7.15 the instance,
 whose `x` is address-passed, was given the data word: `str_len(x)` 0).
 
-**`*p` into a `*S` slot is p, the record's address, for every struct** (6.8.0; an agent default, a24, of 2026-12-21:
-D73 applied to its class). A struct value declared into a `*S` or passed to an `s: *S` is its address
-(`var h: *P3 = l;` and `ida(l)` take `&l`, 6.7.17's D17; a literal's `*S` element and a `: *S` return too since
-6.8.0's a33, a frame's return refused as would-dangle), and `*p` of a `p: *P3` is the record p points at, so
-`var h: *P3 = *p;` binds p — in a fn, in the declaration zone and after a statement — as do a struct literal's `*P3`
-element (`W { *p, 1 }`, `W { n: 2, p: (*p) }`) and `return *p;` from a fn returning `*P3` (a generic's at `T = P3`, an
-`#inline` fn's), and an `s: *P3` argument is passed p. `*q` of a P3 handle is q there, `**pp` of a `**P3` is `*pp`, at
-every size (a 1-word struct, a 4-byte one, one with a `Str` field). Through 6.7.24 the declaration, the element and the
-return took the record's first word as the address (`h.x` read through it: 139), the declaration with the false warning
-*assigning non-pointer to typed pointer*. An ASSIGNMENT into a `*P3` — `h = *p`, `x = *p` into a parameter, `GX = *p`,
-`w.p = *p` into a `*P3` field, `*pp = *p` through a `**P3` — still copies the record into the struct the destination
-points at, as `h = l` does (6.7.11: *An ASSIGNMENT from a dereference copies the struct*; into a `*P3` field and through
-a `**P3`, 6.7.17's D14, the user's: the slot is not rebound); only `*Str` rebinds there (D73). `*p` of another struct
-into a `*Q` declaration keeps the first word and the warning, and an untyped `var x = *p;` the first word.
-`return *p;` of another struct from a fn returning a typed pointer — a `*P2`, a `*Str`, a `**P2`, a `**P3`, a `*u8`, a
-`*i64` — is refused at its `*` (6.8.0; an agent default, a32, of 2026-12-21), in the words a literal's element (`W2 {
-*p, 1 }`) and an argument (`idb(*p)`) are refused there: *cannot return '\*p', which is the struct 'P3', from 'rpo',
-which returns '\*P2' - return 'p' itself, or bind a field*. `((*p))`, `*q` of a P3 handle and `**pp` of a `**P3` alike,
-in an `#inline` fn and in a generic's instance (`rgo<P2>`); through 6.7.24 it returned the record's first word as the
-pointer, silently. To return the first field write `p.x` (or `load64(p)`), to hand the record on as another pointer type
-return `p` itself. A struct of 8 B or less and a `Str` keep their word there, as in the element; an untyped return of
-`*p` is the first word, and an `i64` return of one over 8 B is 6.7.17's D111 refusal.
+**`*p` into a `*S` slot is p, the record's address, for every struct** (6.8.0; an agent default, a24, of 2026-12-21: D73
+applied to its class). A struct value declared into a `*S` or passed to an `s: *S` is its address (`var h: *P3 = l;` and
+`ida(l)` take `&l`, 6.7.17's D17; a literal's `*S` element and a `: *S` return too since 6.8.0's a33, a frame's return
+refused as would-dangle; a struct-typed field's value `GO.s` is its address there too, 6.8.0's a34), and `*p` of a `p:
+*P3` is the record p points at, so `var h: *P3 = *p;` binds p — in a fn, in the declaration zone and after a statement —
+as do a struct literal's `*P3` element (`W { *p, 1 }`, `W { n: 2, p: (*p) }`) and `return *p;` from a fn returning `*P3`
+(a generic's at `T = P3`, an `#inline` fn's), and an `s: *P3` argument is passed p. `*q` of a P3 handle is q there,
+`**pp` of a `**P3` is `*pp`, at every size (a 1-word struct, a 4-byte one, one with a `Str` field). Through 6.7.24 the
+declaration, the element and the return took the record's first word as the address (`h.x` read through it: 139), the
+declaration with the false warning *assigning non-pointer to typed pointer*. An ASSIGNMENT into a `*P3` — `h = *p`, `x =
+*p` into a parameter, `GX = *p`, `w.p = *p` into a `*P3` field, `*pp = *p` through a `**P3` — still copies the record
+into the struct the destination points at, as `h = l` does (6.7.11: *An ASSIGNMENT from a dereference copies the
+struct*; into a `*P3` field and through a `**P3`, 6.7.17's D14, the user's: the slot is not rebound); only `*Str`
+rebinds there (D73). `*p` of another struct into a `*Q` declaration keeps the first word and the warning, and an untyped
+`var x = *p;` the first word. `return *p;` of another struct from a fn returning a typed pointer — a `*P2`, a `*Str`, a
+`**P2`, a `**P3`, a `*u8`, a `*i64` — is refused at its `*` (6.8.0; an agent default, a32, of 2026-12-21), in the words
+a literal's element (`W2 { *p, 1 }`) and an argument (`idb(*p)`) are refused there: *cannot return '\*p', which is the
+struct 'P3', from 'rpo', which returns '\*P2' - return 'p' itself, or bind a field*. `((*p))`, `*q` of a P3 handle and
+`**pp` of a `**P3` alike, in an `#inline` fn and in a generic's instance (`rgo<P2>`); through 6.7.24 it returned the
+record's first word as the pointer, silently. To return the first field write `p.x` (or `load64(p)`), to hand the record
+on as another pointer type return `p` itself. A struct of 8 B or less and a `Str` keep their word there, as in the
+element; an untyped return of `*p` is the first word, and an `i64` return of one over 8 B is 6.7.17's D111 refusal.
 
 **`*u` of a `Str` HANDLE is the header u points at**, as `*p` of a `*Str` is (6.8.0; an agent default, a13, of
 2026-12-20): a handle's word is the header's address. A handle here is a `Str` local or parameter that is no inline
