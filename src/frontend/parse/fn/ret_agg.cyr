@@ -66,6 +66,7 @@ fn _ret_struct_big(S): i64 {
     if (srn_lli < 0) { srn_lli = _slit_ret(S); }   # 6.7.14 (D12 (a)): `return P { .. };`, by name
     if (srn_lli < 0) {
         if (PEEKT(S) != 2) {
+            _deref_inl_tok(S, GTI(S), _hl_dx_end(S, GTI(S), _ret_term));   # 6.8.0 (a22): `return *t;` names its `*`
             ERR_MSG(S, "struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct", 101);
         }
         var srn_noff = PEEKV(S);

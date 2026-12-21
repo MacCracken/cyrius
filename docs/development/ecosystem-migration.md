@@ -241,6 +241,19 @@ points at (they stored the pointer word into q's first field), and a handle of 1
 refused*; it added to the first word — write `q.x += 1`), and a struct of another type keeps its refusal in `*p`'s
 words. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### `*t` of an inline struct value stops compiling (a22)
+
+`*t` where `t` is an inline struct value — `var t: Str = Str { "ab", 2 };` or any `var t: P3 = P3 { .. };`, an inline
+global, a by-value parameter, a closure's captured copy, a struct-typed field (`*o.s`), a call's, method's, operator's
+or generic's struct result (`*mk3(1)`, `*(t + t)`, `*gid(t)`), `**p` with `p: *P3`, at any size — is refused at the
+`*`, in a declaration, an assignment, an argument, a field store, a `return`, a condition and a store through it (`*t =
+v`, `*t += 1`): *cannot dereference 't': it is an inline struct value (struct 'P3'), not a pointer - use 't' itself,
+or '&t' for its address*. Through 6.7.24 it read t's first word as an address — a crash or foreign memory (`var w:
+Str = *t; str_len(w)` SIGSEGV'd), and `*t = v` wrote through it. Write `t` for the value, `&t` for its address, or
+`load64(&t)` / `t.x` for its first word. `x * *t % 2` and `rdb(*t)` now say this refusal instead of the integer-use
+or scalar-instance one. Not judged under `--syntax-only` (`cyrius lint`) or in a never-called generic's body, as
+6.7.17's D111 is not. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

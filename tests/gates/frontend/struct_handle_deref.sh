@@ -1,6 +1,6 @@
 #!/bin/sh
-# Gate: a struct HANDLE under `*` — 6.8.0 (AGENT DEFAULTS a20 and a21, the coordinator's, 2026-12-20; met by 6.8.0's
-# typing lane beside a13, older than 6.8.0).
+# Gate: a struct HANDLE and an INLINE struct value under `*` — 6.8.0 (AGENT DEFAULTS a20, a21 and a22, the coordinator's,
+# 2026-12-20; met by 6.8.0's typing lane beside a13, older than 6.8.0).
 #
 # A struct variable whose slot holds the record's ADDRESS is a handle (6.7.10's handle line: `var q: P3 = alloc(24);`,
 # a pointer-mode global, a closure's capture of one). It is typed `P3`, not `*P3`, so the dereference typer
@@ -32,6 +32,21 @@
 #      word); S6 `*q = t2` of another struct in `*p`'s words; S7 a 4-byte handle's `*q = 9` / `*q = s` write its 4 bytes
 #      (`*q = 9` wrote 8). Each RED before. S8 `*q = 10` stores the word (a regression row, green before). The `Str` rows
 #      HSK1-HSK3 of inline_str_value.sh are re-pinned the same way.
+#   I  (a22) `*t` of an INLINE struct value is refused by name, once, at the `*`: t is no pointer, and its dereference
+#      read t's first word as an address. `_deref_inl` (expr/deref.cyr), after the operand's parse in the read and the
+#      store, asks `_deref_sv`: the operand typed a plain struct or `Str` value by its tokens (`_hl_dinl`: a name, a
+#      struct-typed field, a call or method result, `*p` of a `*S`, wrapped) that is no handle, or a whole struct result
+#      its parse recorded (an operator's, a generic call's). *cannot dereference 't': it is an inline struct value
+#      (struct 'P3'), not a pointer - use 't' itself, or '&t' for its address*. I0 the staged repro verbatim (139);
+#      I1a-I1l a P3 local in a declaration, an assignment, an argument, a field store, a store and `+=` through it, `if
+#      (*t)`, `(*t).y`, `*(t)`, `*t + t`, `x * *t % 2` (D111's words before: `_sop_dinl` leaves it to the `*`) and
+#      `rdb(*t)` (the generic's scalar-call refusal before: `_slit_arg_err` asks `_deref_inl_tok`); I2a `return *t;` from
+#      a fn returning P3 ("struct-return fn: return must be a bare local identifier" before: `_ret_struct_big` asks
+#      `_deref_inl_tok`); I2b-I2j a by-value parameter, an inline global, a closure's captured copy, a struct-typed field,
+#      a call's result, `**p`, an 8-byte struct, a generic's and an operator's result; I3 the declaration zone; I4 a
+#      generic's `*v` at two struct instances, once. Each RED before (compiled, or refused in other words). IK1 `*(&t)`,
+#      `*p` of a `*P3`, `*q` of a handle, `*a` of an untyped word (a regression row); IK2 a never-called generic's body
+#      and IK3 `--syntax-only` are not judged by type, as 6.7.17's D111 is not (regression rows).
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -47,6 +62,17 @@
 #   M-HD7 `_hl_dstep` without the handle line           -> H6
 #   the a20 commit (dbbf639a6, this gate laid over it)  -> RED: S0-S7, HA on every leg (S8 green)
 #   M-HS1 `_dst_struct` without the handle arm          -> S4
+#   the a21 commit (8a7bf09a1, this gate laid over it)  -> RED: I0-I4 on every leg (IK1-IK3 green)
+#   M-ID1 `_deref_read` without `_deref_inl`             -> I0
+#   M-ID2 `_deref_store` without it                     -> I1e
+#   M-ID3 `_sop_rchk` without `_sop_dinl`               -> I1k
+#   M-ID4 `_hl_dinl` taking a handle for a value        -> IK1
+#   M-ID5 `_ret_struct_big` without `_deref_inl_tok`    -> I2a
+#   M-ID6 `_slit_arg_err` without it                    -> I1l
+#   M-ID7 the refusal keyed by its struct               -> I4
+#   M-ID8 `_deref_sv` without the recorded results      -> I2j
+#   M-ID9 `_deref_sv` without a generic call's result   -> I2i
+#   M-ID10 `_deref_inl` under --syntax-only             -> IK3
 # mutant: M-HD1 src/frontend/parse/decl/handle.cyr _hl_hdl "    return _hl_hst(S, a, e);" => "    return 0;" -> "H0 "
 # mutant: M-HD2 src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }" => "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }" -> "H0 "
 # mutant: M-HD3 src/frontend/parse/decl/handle.cyr _hl_hst_nm "            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));" => "            return 0;" -> "H7 "
@@ -55,6 +81,16 @@
 # mutant: M-HD6 src/frontend/parse/expr/postfix.cyr _pf_ty "        if (t <= 0) { t = _hl_hdl(S, a + 1, e); }" => "        if (t <= 0) { t = _hl_hstr(S, a + 1, e); }" -> "H5 "
 # mutant: M-HD7 src/frontend/parse/decl/handle.cyr _hl_dstep "    if (_hl_dhs == 1) { return 1; }" => "" -> "H6 "
 # mutant: M-HS1 src/frontend/parse/deref_store.cyr _dst_struct "    var sid = _hl_dpsid(S, d + 1, GTI(S));" => "    var sid = _hl_psid(S, d + 1, GTI(S));" -> "S4 "
+# mutant: M-ID1 src/frontend/parse/expr/deref.cyr _deref_read "    if (_deref_inl(S, d) == 1) { return 0; }" => "" -> "I0 "
+# mutant: M-ID2 src/frontend/parse/deref_store.cyr _deref_store "    _deref_inl(S, d);" => "" -> "I1e "
+# mutant: M-ID3 src/frontend/parse/deref_store.cyr _sop_rchk "    if (_sop_dinl(S, ti0) == 1) { return 0; }" => "" -> "I1k "
+# mutant: M-ID4 src/frontend/parse/decl/handle.cyr _hl_dinl "    if (_hl_hdl(S, a, e) > 0) { return 0; }" => "" -> "IK1 "
+# mutant: M-ID5 src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "            _deref_inl_tok(S, GTI(S), _hl_dx_end(S, GTI(S), _ret_term));" => "" -> "I2a "
+# mutant: M-ID6 src/frontend/parse/expr/undef.cyr _slit_arg_err "        if (_deref_inl_tok(S, w0, _arg_next(S, a)) == 1) { return 1; }" => "" -> "I1l "
+# mutant: M-ID7 src/frontend/parse/expr/deref.cyr _deref_inl_say "_derr_seen(d, \"_deref_inl_say\", 0, 1)" => "_derr_seen(d, \"_deref_inl_say\", sid, 1)" -> "I4 "
+# mutant: M-ID8 src/frontend/parse/expr/deref.cyr _deref_sv "    if (_sc_whole(S, a) != 0 - 2) { return _hl_hst_sid(S, _sc_sid); }" => "" -> "I2j "
+# mutant: M-ID9 src/frontend/parse/expr/deref.cyr _deref_sv "    return _hl_hst_sid(S, GFRS(S, fi));" => "    return 0;" -> "I2i "
+# mutant: M-ID10 src/frontend/parse/expr/deref.cyr _deref_inl "    if (_syntax_only == 1) { return 0; }\n    var sid" => "    var sid" -> "IK3 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -338,7 +374,90 @@ runs S7 42 "a 4-byte handle: *q = 9 and *q = s write its 4 bytes, as through a *
 psh S8 'fn main(): i64 { alloc_init(); var q: P3 = alloc(24); q.y = 30; q.z = 2; *q = 10; return sz(q); }'
 runs S8 42 "*q = 10 stores the word, as through a *P3 (a regression row)"
 
-FLOOR=28
+echo "=== I (a22): *t of an INLINE struct value is refused by name, once, at the * ==="
+IDX="cannot dereference"
+printf '%s\n' 'include "lib/alloc.cyr"' 'include "lib/string.cyr"' 'include "lib/str.cyr"' \
+  'fn main(): i64 { alloc_init(); var t: Str = Str { "ab", 2 }; var w: Str = *t; return str_len(w); }' \
+  'syscall(60, main());' > "$T/I0.cyr"
+refused I0 "4:75: $IDX 't': it is an inline struct value (struct 'Str'), not a pointer - use 't' itself, or '&t' for its address" "the staged repro verbatim: var w: Str = *t; (139 before)"
+IH='include "lib/alloc.cyr"
+struct P3 { x; y; z; }
+struct S8 { v; }
+struct O { s: P3; n; }
+fn sz(v: P3): i64 { return v.x + v.y + v.z; }
+fn mk3(a): P3 { var r: P3 = P3 { a, 30, 2 }; return r; }
+fn P3_add(a: P3, b: P3): P3 { var r: P3 = P3 { a.x + b.x, a.y + b.y, a.z + b.z }; return r; }
+fn gid<T>(x: T): T { return x; }
+fn rdb<T>(x: T): i64 { return x.y; }
+fn rawq(): *P3 { return alloc(24); }
+var GT: P3 = P3 { 10, 30, 2 };
+'
+isrc() { printf '%s%s\nsyscall(60, main());\n' "$IH" "$2" > "$T/$1.cyr"; }
+# irow <name> <col> <operand> <use> <what>: the source `fn main` body, one refusal at line 12, column <col>
+irow() {
+    isrc "$1" "fn main(): i64 { alloc_init(); var t: P3 = P3 { 10, 30, 2 }; $4 }"
+    refused "$1" "12:$2: $IDX '$3': it is an inline struct value (struct 'P3'), not a pointer" "$5"
+}
+irow I1a 74 t 'var l: P3 = *t; return sz(l);' "var l: P3 = *t; (a declaration, 139)"
+irow I1b 94 t 'var l: P3 = P3 { 0, 0, 0 }; l = *t; return sz(l);' "l = *t; (an assignment, 139)"
+irow I1c 72 t 'return sz(*t);' "sz(*t) (a by-value argument, 139)"
+irow I1d 119 t 'var z: P3 = P3 { 0, 0, 0 }; var o: O = O { z, 1 }; o.s = *t; return sz(o.s);' "o.s = *t; (a field store, 139)"
+irow I1e 62 t '*t = 5; return 0;' "*t = 5; (a store through it, 139)"
+irow I1f 62 t '*t += 1; return 0;' "*t += 1;"
+irow I1g 66 t 'if (*t) { return 1; } return 0;' "if (*t) (139)"
+irow I1h 70 t 'return (*t).y;' "(*t).y (refused not-a-struct)"
+irow I1i 74 '(t)' 'var l: P3 = *(t); return sz(l);' "*(t), wrapped"
+irow I1j 74 t 'var l: P3 = *t + t; return sz(l);' "*t + t, an operator's left operand (139)"
+irow I1k 84 t 'var x = 3; return x * *t % 2;' "x * *t % 2: the dereference's refusal, not t's struct (D111's words before)"
+irow I1l 73 t 'return rdb(*t);' "rdb(*t): not the generic's scalar-call refusal"
+isrc I2a 'fn rs(): P3 { var t: P3 = P3 { 10, 30, 2 }; return *t; }
+fn main(): i64 { return sz(rs()); }'
+refused I2a "12:52: $IDX 't': it is an inline struct value (struct 'P3')" "return *t; from a fn returning P3 (refused in other words before)"
+isrc I2b 'fn f(v: P3): i64 { var l: P3 = *v; return sz(l); }
+fn main(): i64 { var t: P3 = P3 { 10, 30, 2 }; return f(t); }'
+refused I2b "12:32: $IDX 'v': it is an inline struct value (struct 'P3')" "*v of a by-value parameter (139)"
+isrc I2c 'fn main(): i64 { var l: P3 = *GT; return sz(l); }'
+refused I2c "12:30: $IDX 'GT': it is an inline struct value (struct 'P3')" "*GT of an inline global (139)"
+isrc I2d 'fn main(): i64 { var t: P3 = P3 { 10, 30, 2 }; var c = |k| { var l: P3 = *t; return sz(l) + k; }; return fncall1(c, 0); }'
+refused I2d "12:74: $IDX 't': it is an inline struct value (struct 'P3')" "*t of a closure's captured copy (139)"
+isrc I2e 'fn main(): i64 { var z: P3 = P3 { 10, 30, 2 }; var o: O = O { z, 1 }; var l: P3 = *o.s; return sz(l); }'
+refused I2e "12:83: $IDX 'o.s': it is an inline struct value (struct 'P3'), not a pointer - use 'o.s' itself" "*o.s of a struct-typed field (139)"
+isrc I2f 'fn main(): i64 { var l: P3 = *mk3(10); return sz(l); }'
+refused I2f "12:30: $IDX 'mk3(10)': it is an inline struct value (struct 'P3')" "*mk3(10) of a call's result (139)"
+isrc I2g 'fn main(): i64 { alloc_init(); var p: *P3 = rawq(); p.x = 10; var l: P3 = **p; return sz(l); }'
+refused I2g "12:75: $IDX '*p': it is an inline struct value (struct 'P3')" "**p of a *P3 (139)"
+isrc I2h 'fn main(): i64 { var s: S8 = S8 { 42 }; var x = *s; return x; }'
+refused I2h "12:49: $IDX 's': it is an inline struct value (struct 'S8')" "*s of an 8-byte inline struct (139)"
+isrc I2i 'fn main(): i64 { var t: P3 = P3 { 10, 30, 2 }; var l: P3 = *gid(t); return sz(l); }'
+refused I2i "12:60: $IDX 'gid(t)': it is an inline struct value (struct 'P3')" "*gid(t) of a generic's struct result (139)"
+isrc I2j 'fn main(): i64 { var t: P3 = P3 { 10, 30, 2 }; var m: P3 = *(t + t); return sz(m); }'
+refused I2j "12:60: $IDX '(t + t)': it is an inline struct value (struct 'P3'), not a pointer - use 't + t' itself" "*(t + t) of an operator's result (139)"
+printf '%s%s\n' "$IH" 'var W: P3 = *GT;
+syscall(60, sz(W));' > "$T/I3.cyr"
+refused I3 "12:13: $IDX 'GT': it is an inline struct value (struct 'P3')" "a zone var W: P3 = *GT; (139)"
+isrc I4 'fn g<T>(v: T): i64 { var x = *v; return x; }
+fn main(): i64 { var q: P3 = P3 { 10, 30, 2 }; var s: S8 = S8 { 4 }; return g(q) + g(s); }'
+refused I4 "12:30: $IDX 'v': it is an inline struct value (struct 'P3')" "*v in a generic, two struct instances: once (139)"
+isrc IK1 'fn main(): i64 { alloc_init();
+    var t: P3 = P3 { 10, 30, 2 };
+    var l: P3 = *(&t);
+    var p: *P3 = rawq(); p.x = 1; p.y = 1; p.z = 40;
+    var m: P3 = *p;
+    var q: P3 = alloc(24); q.x = 0; q.y = 0; q.z = 0;
+    var n: P3 = *q;
+    var a = alloc(8); store64(a, 0);
+    return sz(l) + sz(m) + sz(n) + sz(*q) + *a - 42;
+}'
+runs IK1 42 "*(&t) is t, *p of a *P3, *q of a handle (sz(*q) too), *a of an untyped word are no inline value (a regression row)"
+isrc IK2 'fn g<T>(v: T): i64 { var t: P3 = P3 { 1, 2, 3 }; var x = *t; return v.x + x; }
+fn main(): i64 { return 42; }'
+runs IK2 42 "a never-called generic's body is not judged by type here, as D111 is not (a regression row)"
+rows=$((rows + 1))
+if "$CC" --syntax-only < "$T/I0.cyr" > /dev/null 2> "$T/IK3.err" && ! grep -q '^error' "$T/IK3.err"; then
+    ok "IK3 --syntax-only does not judge *t by type, as D111 is not (a regression row)"
+else bad "IK3 --syntax-only refused the I0 source: $(grep '^error' "$T/IK3.err" | head -1 || true)"; fi
+
+FLOOR=56
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21) ($skips legs skipped)"
+echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22) ($skips legs skipped)"

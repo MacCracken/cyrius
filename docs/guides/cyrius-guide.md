@@ -2224,7 +2224,12 @@ copy `sizeof(P3)` bytes into the record (*A store through a `*S` copies the stru
 `sizeof(S)` bytes wide, `*q += 1` and a struct of another type are refused as through `*p`; through a `Str` handle
 `*u = t` of a frame's inline `Str` is refused as would-dangle and `*u = gt` / `*u = *p` store the address, as through a
 `*Str` (6.7.13's D7 (1), 6.7.16's D73). Through 6.7.24 such a store was refused as through an untyped pointer, or
-stored one word (`*u = t` t's data word, under u's old length).
+stored one word (`*u = t` t's data word, under u's old length). An INLINE struct value is no pointer (a22): `*t` of an
+inline struct — a local or global declared from a struct value, a by-value parameter, a closure's captured copy, a
+struct-typed field, a call's, method's, operator's or generic's struct result, `*p` itself (`**p`), an inline `Str`
+included — is refused at its `*`, read or stored: *cannot dereference 't': it is an inline struct value (struct
+'P3'), not a pointer - use 't' itself, or '&t' for its address*. Through 6.7.24 it read t's first word as an address
+(`var w: Str = *t;` of `Str { "ab", 2 }` SIGSEGV'd). `*(&t)` is still t.
 
 An operator whose LEFT operand is a struct-typed FIELD or a DEREFERENCE dispatches (6.7.10): `var q:
 S8 = w.s + a;` calls `S8_add` and copies its result, as `l + a` with a struct variable `l` does

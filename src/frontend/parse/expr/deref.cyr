@@ -91,6 +91,90 @@ fn _deref_u128_err(S, d): i64 {
     _panic = 1;
     return 0;
 }
+# ⛔ 6.8.0 (AGENT DEFAULT a22) — `*t` OF AN INLINE STRUCT VALUE IS REFUSED BY NAME AT THE `*`, ONCE: t is no pointer (the
+# value `_hl_dinl` types). Its read took t's first word as an address — `var w: Str = *t;` of an inline `Str` bound the
+# string's bytes as a header and `str_len(w)` faulted (the staged find: 139), `*t` of a `P3` local in a declaration, an
+# assignment, an argument or a field store faulted or read foreign memory — and its store (`*t = v`) wrote there. The
+# operand of the `*` at `d` just parsed: refused, rax 0 — 1, for the reader (`_deref_read`) and the store
+# (`_deref_store`) alike; the statement parses on in sync. A type-based judgement, so not under --syntax-only (nor in a
+# never-called body's read), as 6.7.17's D111 is not. CHANGELOG [6.8.0]
+fn _deref_inl(S, d): i64 {
+    if (_syntax_only == 1) { return 0; }
+    var sid = _deref_sv(S, d + 1);
+    if (sid <= 0) { return 0; }
+    _deref_inl_say(S, d, GTI(S), sid);
+    EMOVI(S, 0);
+    SPSC(S, 0);
+    SESTYPE(S, 0);
+    SEXW(S, 0);
+    return 1;
+}
+# The struct of the value [a, cursor) just parsed when it is an inline struct value: typed by its tokens (`_hl_dinl`),
+# or a whole struct result its own parse recorded — a method's, an operator's or an if-expression's (`_sc_whole`,
+# `_sc_sid`: `*(q + q)`), or a free or generic call returning a plain struct by value, resolved as the call resolved it
+# (`_gen_resolve_call`: `*gid(q)` binds T at its call, which no token typer reads). Else 0. CHANGELOG [6.8.0]
+fn _deref_sv(S, a): i64 {
+    var t = _hl_dinl(S, a, GTI(S));
+    if (t > 0) { return t; }
+    if (_sc_whole(S, a) != 0 - 2) { return _hl_hst_sid(S, _sc_sid); }
+    var k = _pwrap_k(S, a);
+    var c = a + k;
+    if (TOKTYP(S, c) != 2) { return 0; }
+    var o = _gcall_open(S, c);
+    if (o < 0) { return 0; }
+    if (_call_close(S, o) + 1 + k != GTI(S)) { return 0; }
+    var fi = _gen_resolve_call(S, c);
+    if (fi < 0) { return 0; }
+    if (_grc_err < 0) { return 0; }
+    return _hl_hst_sid(S, GFRS(S, fi));
+}
+# ... a refusal that reads a value's tokens before the value is parsed (a struct fn's `return *t;`, a generic's
+# `rdb(*t)`, whose scalar binding would be refused first, naming no `*`): 1 = the value [b, e), inside any parentheses,
+# is one dereference `* E` of an inline struct value — refused here, in the same words.
+fn _deref_inl_tok(S, b, e): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (e <= b) { return 0; }
+    var a = _ie_unparen(S, b, e);
+    var pe = _ie_pe;
+    if (pe - a < 2) { return 0; }
+    if (TOKTYP(S, a) != 8) { return 0; }
+    if (_gz_split(S, a, pe) != 0 - 1) { return 0; }
+    var sid = _hl_dinl(S, a + 1, pe);
+    if (sid <= 0) { return 0; }
+    _deref_inl_say(S, a, pe, sid);
+    return 1;
+}
+# "cannot dereference 't': it is an inline struct value (struct 'P3'), not a pointer - use 't' itself, or '&t' for its
+# address" at the `*` (token `d`; its operand ends at `e`), the operand named as spelled (a name gets the `&` advice; a
+# field, a call or `*p` the first part alone). Once at the token (a generic's instances parse it again); the panic latch
+# set, in sync; the cursor put back.
+fn _deref_inl_say(S, d, e, sid): i64 {
+    if (_panic == 1) { return 0; }
+    _refuse_in_sync(S);
+    if (_derr_seen(d, "_deref_inl_say", 0, 1) == 1) { return 0; }   # once at the `*`, whatever struct an instance binds
+    var a = _ie_unparen(S, d + 1, e);
+    var pe = _ie_pe;
+    var sv = GTI(S);
+    STI(S, d);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": cannot dereference '");
+    _ei_pr(S, _src_span_nm(S, d + 1, e, TOKVAL(S, a)));
+    PRSTR("': it is an inline struct value (struct '");
+    _sn_pr(S, sid);
+    PRSTR("'), not a pointer - use '");
+    _ei_pr(S, _src_span_nm(S, a, pe, TOKVAL(S, a)));
+    if (pe == a + 1) {
+        PRSTR("' itself, or '&");
+        _ei_pr(S, _src_span_nm(S, a, pe, TOKVAL(S, a)));
+        PRSTR("' for its address\n");
+    } else { PRSTR("' itself\n"); }
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    _panic = 1;
+    return 0;
+}
 # `*expr` — the dereference: the operand's element at its width when it is a narrow `*T`
 # (`_esub_load`, as `p[0]` reads it: sign- / zero-extended, an f32 typed), a struct under 8 B byte-exact
 # (`_deref_small`, 6.7.11), else load64 — an untyped word. 6.7.8 (C2-5): before, every `*p` read 8
@@ -100,6 +184,7 @@ fn _deref_read(S): i64 {
     STI(S, GTI(S) + 1);
     PARSE_FACTOR(S);
     if (_deref_u128(S, d) == 1) { return 0; }   # 6.7.15 (D20): refused by name, as `pu[0]` is
+    if (_deref_inl(S, d) == 1) { return 0; }   # 6.8.0 (a22): `*t` of an inline struct value is no pointer
     var ed = _deref_ed(S);
     if (ed == 0) { ed = _amp_ew(S, d + 1, GTI(S)); }   # 6.7.16 (D21): `*(&x)` of a narrow x is x, at its width
     if (ed != 0) { return _esub_load(S, ed); }

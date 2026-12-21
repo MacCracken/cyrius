@@ -18,7 +18,8 @@
 #      operator's result after an integer one (`x + h * h == 43`, `_sop_lchk`). Now the value an operator before it
 #      binds at least as tightly is that operator's (`_sop_prec`). P1-P5 the reported shapes, P6-P10 (each refused
 #      before); PA tests/tcyr/crossos/struct_word_arithmetic_precedence.tcyr; PK1-PK8 what stays refused, the value the
-#      left operand (regression rows, green before; PK6 a prefix `*` keeps its test — 6.8.0's a22 may re-pin its words).
+#      left operand (regression rows, green before). PK6 `x * *q % 2` (q an inline Q) is refused at its `*` since 6.8.0's
+#      a22 (an inline struct value is no pointer): re-pinned to that message (it said 'q' is the struct 'Q').
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -33,14 +34,14 @@
 #                                                         PA on every leg
 #   M-OB4 `_sop_prec` without its `~` / `!` arm         -> RED 8: P6, PA on every leg
 #   M-OB5 `_sop_prec` without its unary `-` arm         -> RED 8: P5, PA on every leg
-#   M-OB6 `_sop_prec` letting a prefix `*` bind by tier -> RED 4: PK6 on every leg (`x * *q % 2` compiled)
+#   M-OB6 `_sop_prec` letting a prefix `*` bind by tier -> retired at 6.8.0's a22: every struct value a prefix `*` can
+#         take is an inline one, refused at the `*` first (struct_handle_deref.sh I1k), so it is an equivalent mutant
 #   M-OB7 `_sop_prec` taking an equal tier as looser   -> RED 12: P7 P8, PA on every leg
 # mutant: M-OB1 src/frontend/parse/deref_store.cyr _sop_ctx "if (_is_op_dispatch_tok(n) == 1) { return 0; }" => "if (n >= 6) { if (n <= 9) { return 0; } }" -> "W0 "
 # mutant: M-OB2 src/frontend/parse/deref_store.cyr _sop_rchk "    if (k == 4) { if (_sop_prec(S, ti0, TOKTYP(S, GTI(S))) == 1) { return 0; } }" => "" -> "P1 "
 # mutant: M-OB3 src/frontend/parse/deref_store.cyr _sop_lchk "if (_sop_prec(S, beg, typ) == 1) { return 0; }" => "" -> "P9 "
 # mutant: M-OB4 src/frontend/parse/deref_store.cyr _sop_prec "    if (p == 37 || p == 171) { return 1; }\n" => "" -> "P6 "
 # mutant: M-OB5 src/frontend/parse/deref_store.cyr _sop_prec "            if (p == 7) { return 1; }\n" => "" -> "P5 "
-# mutant: M-OB6 src/frontend/parse/deref_store.cyr _sop_prec "            if (p == 7) { return 1; }\n            return 0;\n" => "            if (p == 7) { return 1; }\n" -> "PK6 "
 # mutant: M-OB7 src/frontend/parse/deref_store.cyr _sop_prec "    if (lp >= _sop_lvl(n)) { return 1; }" => "    if (lp > _sop_lvl(n)) { return 1; }" -> "P7 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -233,7 +234,7 @@ refused PK4 "$SWU - 'q' is the struct 'Q'" "(q) == 1"
 psrc PK5 'if (q.me() < 1) { return 1; }'
 refused PK5 "$SWU - 'Q.me' returns the struct 'Q'" "q.me() < 1"
 psrc PK6 'return x * *q % 2;'
-refused PK6 "$SWU - 'q' is the struct 'Q'" "x * *q % 2: a prefix * keeps its test"
+refused PK6 "cannot dereference 'q': it is an inline struct value (struct 'Q'), not a pointer" "x * *q % 2: refused at the * (6.8.0's a22)"
 psrc PK7 'return x + h * h % 2;'
 refused PK7 "$SWU - 'H_mul' returns the struct 'H', the left operand of '%'" "x + h * h % 2: the product the left operand of %"
 psrc PK8 'if (q && 1) { return 1; }'

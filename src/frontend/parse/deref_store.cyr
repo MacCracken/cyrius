@@ -818,12 +818,22 @@ fn _sop_rchk(S, ti0): i64 {
     if (k == 0) { return 0; }
     if (_dsr_rec(S, ti0) == 0) { return 0; }
     if (k == 4) { if (_sop_prec(S, ti0, TOKTYP(S, GTI(S))) == 1) { return 0; } }   # 6.8.0 (a18): `1 + q == 22`
+    if (_sop_dinl(S, ti0) == 1) { return 0; }   # 6.8.0 (a22): `*t`'s operand, which the dereference refuses
     # 6.7.23: `return v + w % 4;` - the return judges the operator's result, never w
     if (ti0 != _sop_rti) { if (_ssc_rown(S, ti0) == 1) { return 0; } }
     # 6.7.23: at top level a call returning over 16 bytes refused itself (no frame): `syscall(60, mk());` said both
     if (GINFN(S) != 1) { if (_dsr_isv == 0) { if (_ret_agg_class(S, _dsr_afi) == 2) { return 1; } } }
     if (k == 2) { return _ssc_err(S, 2, _sop_bo, 0); }
     return _ssc_err(S, 3, 0, 0);
+}
+# 6.8.0 (a22) — 1 = the factor [ti0, cursor) is the operand of a prefix `*` and an inline struct value (`_deref_sv`):
+# the dereference refuses it by name at its `*` (`_deref_inl`), so `x * *t % 2` says that once — it said t's struct
+# here. CHANGELOG [6.8.0]
+fn _sop_dinl(S, ti0): i64 {
+    if (TOKTYP(S, ti0 - 1) != 8) { return 0; }
+    if (_tok_opnd_end(TOKTYP(S, ti0 - 2)) == 1) { return 0; }   # `x * t`: a binary `*`
+    if (_deref_sv(S, ti0) <= 0) { return 0; }
+    return 1;
 }
 # ⛔ 6.7.23 — A STRUCT OPERATOR'S RESULT IS THE LEFT OPERAND OF THE NEXT OPERATOR. `_sop_rchk` judges a factor, so `(v *
 # n) % 4` and `(a + b) & 3` were refused over 8 B and the same without the parentheses was not: the first word went on
@@ -1292,6 +1302,7 @@ fn _deref_store(S, term): i64 {
     STI(S, GTI(S) + 1);   # `*`
     PARSE_FACTOR(S);
     var oe = GTI(S);   # 6.7.16 (D99): the operand's end, for `_dsr_sres`
+    _deref_inl(S, d);   # 6.8.0 (a22): `*t = v` of an inline struct refused by name; the statement parses on
     if (_dst_struct(S, term, d) == 1) { return 0; }
     if (_dst_pslot(S, term, d) == 1) { return 0; }   # 6.7.17 (D14): a struct value into a `*S` slot copies through it
     if (_dst_vec(S, term, d) == 1) { return 0; }   # 6.7.17 (D23): through a `*V`, the whole vector

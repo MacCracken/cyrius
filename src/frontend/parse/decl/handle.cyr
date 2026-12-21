@@ -3428,6 +3428,28 @@ fn _hl_hst_nm(S, noff): i64 {
     if (GVPM(S, gvi) != 1) { return 0; }
     return _hl_hst_sid(S, GVTYPE(S, gvi));
 }
+# ⛔ 6.8.0 (AGENT DEFAULT a22) — `*t` OF AN INLINE STRUCT VALUE IS NO DEREFERENCE: t is no pointer. `*t` read t's
+# first word as an address — with `var t: Str = Str { "ab", 2 };` `var w: Str = *t;` bound the string's bytes as a
+# header (SIGSEGV), `*t` of a `P3` local, parameter, global, field or call result faulted or read foreign memory, `*t =
+# v` wrote there. The operand [a, e) of a `*`, inside any parentheses, typed a struct VALUE by its tokens (`_pf_ty`: a
+# name, a struct-typed field, a call or method returning the struct, `*p` of a `*S`, a head in parentheses) that is
+# no pointer and no handle (`_hl_hdl`) — a plain struct or a `Str` (a tuple, dyn or vector keeps its own rule): its
+# id, else 0. Refused by name at the `*` (`_deref_inl`). CHANGELOG [6.8.0]
+fn _hl_dinl(S, a, e): i64 {
+    if (a >= e) { return 0; }
+    var b = _ie_unparen(S, a, e);
+    var t = 0;
+    if (_ie_pe == b + 1) {   # one name, the common operand: one lookup
+        if (TOKTYP(S, b) != 2) { return 0; }
+        t = _hl_name_ty(S, TOKVAL(S, b));
+    } else { t = _pf_ty(S, a, e); }
+    if (t <= 0) { return 0; }
+    if (t >= 2048) { return 0; }
+    if (_hl_cp != 0) { return 0; }
+    if (_dx_plain(S, t) == 0) { if (t != _STR_SID(S)) { return 0; } }
+    if (_hl_hdl(S, a, e) > 0) { return 0; }
+    return t;
+}
 # `t` when it is a plain struct's id (no `Str`, tuple or dyn, no vector), else 0.
 fn _hl_hst_sid(S, t): i64 {
     if (t <= 0) { return 0; }
