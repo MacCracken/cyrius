@@ -1084,7 +1084,14 @@ fn _ilsp_inl(S, ft): i64 {
 # construct the walk does not know. -1 otherwise.
 # `_ilsp_early` is then 1 when its first read runs on every path, before anything that may not: a block's `{`, `&&` /
 # `||`, the end of a `return`.
+# ⛔ 6.8.0 — A STRUCT OPERATOR IN THE BODY IS ITS FN'S CALL. `var s = w + w;` with `w: Wq` makes no `(`, but the `+`
+# dispatches `Wq_add` (EMIT_OP_DISPATCH, or the replay of its body), which may write the argument read in place: with a
+# `Wq_add` that wrote `GW.a`, `ib(d, wq)` gave 500006 where the call gives 1006, for a free fn, an operator fn's body
+# and a by-value `self`. A statement holding a binary `+ - * /` and an operand that may be a struct value where the
+# body runs (`_ilsp_sop`) is the call `_ilsp_tk` refuses — the rule `_span_may_write` applies to a later argument, read
+# in the callee's names, not the caller's. CHANGELOG [6.8.0]
 var _ilsp_early = 0;
+var _ilsp_svb = 0;   # the name lookups `_ilsp_sv` has left for this body
 fn _ilsp_body(S, fi, rec, k): i64 {
     var bs = _ila_attrs(S, GFBS(S, fi));
     var e = GFBE(S, fi);
@@ -1093,11 +1100,15 @@ fn _ilsp_body(S, fi, rec, k): i64 {
     var n = 0;
     var may = 0;   # what follows may not run
     var ret = 0;
+    var so = 0;    # the statement's struct-operator state (`_ilsp_sop`)
     _ilsp_early = 0;
+    _ilsp_svb = 256;
     while (i < e) {
         var t = TOKTYP(S, i);
         var r = _ilsp_tk(S, rec, k, bs, i, t, pv);
         if (r < 0) { return 0 - 1; }
+        so = _ilsp_sop(S, rec, bs, i, t, pv, so);
+        if (so == 3) { return 0 - 1; }
         if (r == 1) { if (n == 0) { if (may == 0) { _ilsp_early = 1; } } }
         n = n + r;
         if (t == 13 || t == 53 || t == 54) { may = 1; }
@@ -1108,6 +1119,104 @@ fn _ilsp_body(S, fi, rec, k): i64 {
         if (t == 5) { i = _ila_attrs(S, i); }
     }
     return n;
+}
+# The struct-operator state `st` of a statement of a body from `bs` (record `rec`) after its token `i` (type `t`, the one
+# before it `pv`): bit 0 it holds a binary `+ - * /` (`_is_op_dispatch_tok`, an operand ending before it), bit 1 an
+# operand name that may be a struct value (`_ilsp_sv`; a field's name is its chain's, a declared name and a type are
+# none). 3 = both: a struct's operator fn may run. A `;` starts the next statement.
+fn _ilsp_sop(S, rec, bs, i, t, pv, st): i64 {
+    if (t == 5) { return 0; }
+    if (_is_op_dispatch_tok(t) == 1) {
+        if (_tok_opnd_end(pv) == 1) { return st | 1; }
+        return st;
+    }
+    if (t != 2) { return st; }
+    if (pv == 41 || pv == 3 || pv == 49) { return st; }
+    if (_ilsp_sv(S, rec, bs, i) == 1) { return st | 2; }
+    return st;
+}
+# 1 = the name at token `i` of a body from `bs` (record `rec`), its `.f` chain with it, may be a struct value where the
+# body runs: a local the body declared of a struct type, or of a type that is no scalar (a type parameter), or with no
+# type and given one (`_ilsp_ival`); else a parameter of a struct type (a `*S` too); else a global holding one
+# (`_gv_recv_sid`) — whole, or through a chain whose last field is a struct (`_ilsp_csv`). Past `_ilsp_svb` lookups
+# (a declaration's initializer names others, `var t = t;` itself) a name may be one.
+fn _ilsp_sv(S, rec, bs, i): i64 {
+    if (_ilsp_svb <= 0) { return 1; }
+    _ilsp_svb = _ilsp_svb - 1;
+    var s = 0;
+    var d = _ilsp_decl(S, bs, i, TOKVAL(S, i));
+    if (d >= 0) {
+        var a = TOKTYP(S, d + 2);
+        if (a == 4) { return _ilsp_ival(S, rec, bs, d + 3); }
+        if (a != 49) { return 0; }   # `var x;`
+        s = _ilsp_tsid(S, d + 3);
+    } else {
+        var p = _ila_param(S, rec, i);
+        if (p >= 0) {
+            var t = _inl_pw(rec, p, 2);
+            if (t < 0) { if (t > 0 - 2048) { s = 0 - t; } }
+        } else { s = _ilsp_gsid(S, i); }
+    }
+    if (s == 0) { return 0; }
+    if (s < 0) { return 1; }
+    return _ilsp_csv(S, s, i);
+}
+# The struct the type name at token `ti` names (its id), 0 for a scalar, -1 for anything else (a type parameter).
+fn _ilsp_tsid(S, ti): i64 {
+    var noff = TOKVAL(S, ti);
+    var s = FINDSTRUCT(S, noff);
+    if (s > 0) { return s; }
+    if (_tn_scalar(L64(S + 0xEC00000 + noff)) != 0) { return 0; }
+    return 0 - 1;
+}
+# The struct the global named at token `i` holds (`_gv_recv_sid`: its value, or a `*T`'s), else 0: no global, a vector,
+# a constant.
+fn _ilsp_gsid(S, i): i64 {
+    var vi = _findvar_core(S, TOKVAL(S, i));
+    if (vi < 0) { return 0; }
+    if (GVECP(S, vi) == 1) { return 0; }
+    if (_cst_n > 0) { if (_vcst_ix(S, vi) >= 0) { return 0; } }
+    return _gv_recv_sid(S, vi);
+}
+# 1 = the name at token `i`, a struct `s`, and the `.f` chain after it is a struct value: none, or one whose last field
+# is a struct (inline, a `Str`, a tuple); a chain this does not follow (`t.0`, an unknown field) may be one.
+fn _ilsp_csv(S, s, i): i64 {
+    var j = i + 1;
+    while (TOKTYP(S, j) == 41) {
+        if (TOKTYP(S, j + 1) != 2) { return 1; }
+        var f = FINDFIELD(S, s - 1, TOKVAL(S, j + 1));
+        if (f < 0) { return 1; }
+        var ft = GETFTYPE(S, s - 1, f);
+        if (TOKTYP(S, j + 2) != 41) {
+            if (ft > 0) { return 1; }
+            return 0;
+        }
+        s = _ilsp_next(S, s, f, ft);
+        if (s <= 0) { return 1; }
+        j = j + 2;
+    }
+    return 1;
+}
+# 1 = the initializer from token `a` of a body from `bs` to its `;` may be a struct value: it applies no binary operator
+# at its depth 0 (one that dispatches a struct's is refused at its own statement) and names one (`_ilsp_sv`).
+fn _ilsp_ival(S, rec, bs, a): i64 {
+    var i = a;
+    var d = 0;
+    var pv = 4;
+    while (i < GTCNT(S)) {
+        var t = TOKTYP(S, i);
+        if (t == 12) { return 1; }
+        if (d == 0) {
+            if (t == 5) { return 0; }
+            if (_fnw_op_tok(t) == 1) { if (_tok_opnd_end(pv) == 1) { return 0; } }
+        }
+        if (t == 10 || t == 13 || t == 28) { d = d + 1; }
+        if (t == 11 || t == 14 || t == 29) { d = d - 1; }
+        if (t == 2) { if (pv != 41) { if (_ilsp_sv(S, rec, bs, i) == 1) { return 1; } } }
+        pv = t;
+        i = i + 1;
+    }
+    return 1;
 }
 # Token `i` (type `t`, the one before it `pv`) of a body from `bs`, for parameter `k`: 1 a read of it, 0 nothing to it,
 # -1 a token the body may not hold.

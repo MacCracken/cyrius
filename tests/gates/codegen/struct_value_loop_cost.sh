@@ -72,8 +72,9 @@
 # mutant: named_not_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }" => "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }\n    if (_inl_param_why(S) == 3) { return 3; }" -> "(3) named"
 # Struct parameters read in place (B3): never (3, 8); each refusal dropped — a call, a store builtin, a later
 # argument's effect (and a struct operator in it, a call of its fn), a field store into a global the body does not
-# declare, a block's local taken for the global past it, a declared struct local with an initialiser (a handle) — gives
-# a wrong value (5); a write to the parameter or an
+# declare, a block's local taken for the global past it, a declared struct local with an initialiser (a handle), a
+# struct operator in the body (a call of its fn; and its operand an untyped local given a struct, a struct field, a
+# type parameter's local) — gives a wrong value (5); a write to the parameter or an
 # `OP=` on it, a block's local of its name, a closure, and PARSE_FIELD_LOAD's redirect lost leave a read the scan
 # counted unserved, which is refused by name, never read from the copy no one wrote (5); the read through a null
 # address on a path not taken (8); the per-word rule (8); the offset of a field argument (5).
@@ -83,6 +84,10 @@
 # mutant: store_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (c == 0 || c == 8) { return 0 - 1; }" => "    if (c == 0) { return 0 - 1; }" -> "(5) default inline_struct_values"
 # mutant: later_effect src/frontend/parse/fn/inline.cyr _ilsp_plan "        if (_ilsp_calm(S, load64(q + 32), load64(q + 40)) == 0) { calm = 0; }\n" => "" -> "(5) default inline_struct_values"
 # mutant: operator_effect src/frontend/parse/fn/inline.cyr _ilsp_calm "    if (_span_may_write(S, b, e) == 1) { return 0; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: body_operator_ok src/frontend/parse/fn/inline.cyr _ilsp_body "        if (so == 3) { return 0 - 1; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: untyped_local_no_struct src/frontend/parse/fn/inline.cyr _ilsp_sv "        if (a == 4) { return _ilsp_ival(S, rec, bs, d + 3); }" => "        if (a == 4) { return 0; }" -> "(5) default inline_struct_values"
+# mutant: struct_field_no_struct src/frontend/parse/fn/inline.cyr _ilsp_csv "            if (ft > 0) { return 1; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: type_param_scalar src/frontend/parse/fn/inline.cyr _ilsp_tsid "    return 0 - 1;" => "    return 0;" -> "(5) default inline_struct_values"
 # mutant: own_any src/frontend/parse/fn/inline.cyr _ilsp_own_agg "    if (d < 0) { return 0 - 1; }" => "    if (d < 0) { return 0; }" -> "(5) default inline_struct_values"
 # mutant: scope_flat src/frontend/parse/fn/inline.cyr _ilsp_decl "        if (t == 14) { d = d + 1; }\n" => "" -> "(5) default inline_struct_values"
 # mutant: init_ok src/frontend/parse/fn/inline.cyr _ilsp_own_agg "    if (TOKTYP(S, d + 2) != 49 || TOKTYP(S, d + 4) != 5) { return 0 - 1; }" => "    if (TOKTYP(S, d + 2) != 49) { return 0 - 1; }" -> "(5) default inline_struct_values"

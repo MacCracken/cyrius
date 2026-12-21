@@ -21,7 +21,8 @@
 # field through a global pointer, a pointer local, one local for two parameters, the destination as an argument), and
 # each body that must keep its copy (a written parameter, `OP=`, `&param`, a call writing the argument, stores through
 # a pointer, a store to the global argument, a later argument writing it, a struct operator in a later argument, whose
-# fn may write it), against the unmarked twin.
+# fn may write it, and one in the body — on each operand that may be a struct, in a free fn, an operator fn and a
+# method), against the unmarked twin.
 #
 # In this directory so every cross-OS leg runs it. The cost of the replayed loop is
 # tests/gates/codegen/struct_value_loop_cost.sh's.
@@ -260,6 +261,53 @@ fn np_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { r
 struct Wq { k: i64; m: i64; }
 var GW: *I3 = 0;
 fn Wq_add(a: Wq, b: Wq): i64 { GW.a = 500; return a.k + b.k; }
+# ... and so is one in the BODY (`_ilsp_sop`): `var s = w + w;` runs `Wq_add`, which writes the argument read in place
+# (500006 where the call gives 1006): a free fn, an operator fn's body, a method's; each operand that may be a struct.
+struct Hwq { h: Wq; z: i64; }
+struct Ib { a: i64; b: i64; c: i64; }
+struct Jb { a: i64; b: i64; c: i64; }
+var GQW = Wq { 3, 0 };
+var GHW = Hwq { 3, 0, 0 };
+#inline
+fn ip_bo(a: I3, w: Wq): i64 { var s = w + w; return a.a * 1000 + s; }
+fn np_bo(a: I3, w: Wq): i64 { var s = w + w; return a.a * 1000 + s; }
+#inline
+fn ip_bl(a: I3, k): i64 { var t: Wq; t.k = k; t.m = 0; var s = t + t; return a.a * 1000 + s; }   # its own local
+fn np_bl(a: I3, k): i64 { var t: Wq; t.k = k; t.m = 0; var s = t + t; return a.a * 1000 + s; }
+#inline
+fn ip_bg(a: I3): i64 { var s = GQW + GQW; return a.a * 1000 + s; }   # a global
+fn np_bg(a: I3): i64 { var s = GQW + GQW; return a.a * 1000 + s; }
+#inline
+fn ip_bu(a: I3, w: Wq): i64 { var t = w; var s = t + t; return a.a * 1000 + s; }   # an untyped local given one
+fn np_bu(a: I3, w: Wq): i64 { var t = w; var s = t + t; return a.a * 1000 + s; }
+#inline
+fn ip_bd(a: I3, p: *Wq): i64 { var s = *p + *p; return a.a * 1000 + s; }   # a dereference
+fn np_bd(a: I3, p: *Wq): i64 { var s = *p + *p; return a.a * 1000 + s; }
+#inline
+fn ip_bf(a: I3, h: Hwq): i64 { var s = h.h + h.h; return a.a * 1000 + s; }   # a parameter's struct field
+fn np_bf(a: I3, h: Hwq): i64 { var s = h.h + h.h; return a.a * 1000 + s; }
+#inline
+fn ip_bgf(a: I3): i64 { var s = GHW.h + GHW.h; return a.a * 1000 + s; }   # a global's struct field
+fn np_bgf(a: I3): i64 { var s = GHW.h + GHW.h; return a.a * 1000 + s; }
+#inline
+fn ip_bp(a: I3, w: Wq): i64 { var s = (w) + w; return a.a * 1000 + s; }   # parenthesised
+fn np_bp(a: I3, w: Wq): i64 { var s = (w) + w; return a.a * 1000 + s; }
+#inline
+fn ip_btp<T>(a: I3, x: T): i64 { var s = x + x; return a.a * 1000 + s; }   # a type parameter's parameter
+fn np_btp<T>(a: I3, x: T): i64 { var s = x + x; return a.a * 1000 + s; }
+#inline
+fn ip_btl<T>(a: I3, x: T): i64 { var y: T = x; var s = y + y; return a.a * 1000 + s; }   # ... and local
+fn np_btl<T>(a: I3, x: T): i64 { var y: T = x; var s = y + y; return a.a * 1000 + s; }
+#inline
+fn Ib_sub(a: Ib, b: Ib): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return a.a * 1000 + b.b + s; }
+fn Jb_sub(a: Jb, b: Jb): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return a.a * 1000 + b.b + s; }
+impl Ib {
+    #inline
+    fn me(self: Ib): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return self.a * 1000 + s; }
+}
+impl Jb {
+    fn me(self: Jb): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return self.a * 1000 + s; }
+}
 
 # ── operators, methods returning a struct over 8 bytes, and every receive (B4) ─────────────────────
 # An operator whose fn asked (`#inline`) is replayed where it is written; its twin struct's (Ux, the same layout) is
@@ -637,6 +685,77 @@ fn inplace(): i64 {
     assert_eq(a1, np_ak(d, wq + wq), "copied: a later argument's struct operator writes it (twin)");
     assert_eq(a1, 1006, "copied: a later argument's struct operator writes it");
     d.a = 1;
+    a1 = ip_bo(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_bo(d, wq), "copied: a struct operator in the body writes it (twin)");
+    d.a = 1;
+    assert_eq(a1, 1006, "copied: a struct operator in the body writes it");
+    a1 = ip_bl(d, 3);
+    d.a = 1;
+    assert_eq(a1, np_bl(d, 3), "copied: a struct operator on the body's own local writes it (twin)");
+    d.a = 1;
+    a1 = ip_bu(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_bu(d, wq), "copied: a struct operator on an untyped local given one writes it (twin)");
+    d.a = 1;
+    a1 = ip_bd(d, &wq);
+    d.a = 1;
+    assert_eq(a1, np_bd(d, &wq), "copied: a struct operator on a dereference writes it (twin)");
+    d.a = 1;
+    var hwq: Hwq; hwq.h = wq; hwq.z = 0;
+    a1 = ip_bf(d, hwq);
+    d.a = 1;
+    assert_eq(a1, np_bf(d, hwq), "copied: a struct operator on a parameter's struct field writes it (twin)");
+    d.a = 1;
+    a1 = ip_bp(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_bp(d, wq), "copied: a struct operator on a parenthesised operand writes it (twin)");
+    d.a = 1;
+    a1 = ip_btp(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_btp(d, wq), "copied: a struct operator on a type parameter's parameter writes it (twin)");
+    d.a = 1;
+    a1 = ip_btl(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_btl(d, wq), "copied: a struct operator on a type parameter's local writes it (twin)");
+    d.a = 1;
+    a1 = ip_bg(d);
+    d.a = 1;
+    assert_eq(a1, np_bg(d), "copied: a struct operator on a global in the body writes it (twin)");
+    d.a = 1;
+    a1 = ip_bgf(d);
+    d.a = 1;
+    assert_eq(a1, np_bgf(d), "copied: a struct operator on a global's struct field writes it (twin)");
+    d.a = 1;
+    GW = &GI;
+    GI.a = 1;
+    a1 = ip_bo(GI, wq);
+    GI.a = 1;
+    assert_eq(a1, np_bo(GI, wq), "copied: a struct operator in the body writes the global argument (twin)");
+    GI.a = 1;
+    assert_eq(a1, 1006, "copied: a struct operator in the body writes the global argument");
+    GI.a = 7;
+    var db: Ib; db.a = 1; db.b = 2; db.c = 3;
+    var eb: Ib; eb.a = 1; eb.b = 2; eb.c = 3;
+    var dj: Jb; dj.a = 1; dj.b = 2; dj.c = 3;
+    var ej: Jb; ej.a = 1; ej.b = 2; ej.c = 3;
+    var gb: *I3 = &db;
+    var gj: *I3 = &dj;
+    GW = gb;
+    a1 = db - eb;
+    db.a = 1;
+    GW = gj;
+    assert_eq(a1, dj - ej, "copied: a struct operator in an operator fn's body writes it (twin)");
+    dj.a = 1;
+    assert_eq(a1, 1008, "copied: a struct operator in an operator fn's body writes it");
+    GW = gb;
+    a1 = db.me();
+    db.a = 1;
+    GW = gj;
+    assert_eq(a1, dj.me(), "copied: a struct operator in a method's body writes it (twin)");
+    dj.a = 1;
+    assert_eq(a1, 1006, "copied: a struct operator in a method's body writes it");
+    GW = &d;
     d.a = 1;
     assert_eq(ip_cmp(d), np_cmp(d), "copied: OP= (twin)");
     assert_eq(d.b, 2, "copied: OP=, the argument unwritten");

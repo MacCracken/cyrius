@@ -6868,8 +6868,9 @@ evaluates them. A generic operator fn's base and instance alike. A method return
 No one can tell the copy of a struct parameter from its argument when the body only reads it (6.8.0), so then none is
 made: each `a.x` reads the argument's field where it lives. That holds when the argument names a local, a global or a
 field of either (`d`, `h.v`, `p.v` through a `*H`), no later argument can change it, and the body reads the parameter
-only as `a.f` (or `a.f.g`, through struct, `*T` and `Str` fields), makes no call, and writes only its own locals and
-parameters (no store builtin, no `*p = e`, no field of a pointer, a handle or a global). An argument that is not a
+only as `a.f` (or `a.f.g`, through struct, `*T` and `Str` fields), makes no call (a struct operator in it is its fn's
+call: `var s = w + w;` with `w` a struct keeps the copy), and writes only its own locals and parameters (no store
+builtin, no `*p = e`, no field of a pointer, a handle or a global). An argument that is not a
 local struct of the frame is read in place only when the body reads it at most once a word, and one reached through
 a pointer only when the body reads it first on every path, so a null pointer still faults where the copy read it.
 A later argument holding a struct operator counts as one that may change it (the operator is its fn's call). The same
