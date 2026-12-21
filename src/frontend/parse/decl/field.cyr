@@ -216,8 +216,9 @@ fn _fld_ld_slot(S, idx, off, w): i64 {
 }
 # The store of rax into field slot `s`. Recorded as raw bytes to CYRIUS_IR=3, as the address form's lea was: its
 # dead-store pass deletes a STORE_LOCAL by slot index, and an aggregate's word can be read through an address taken
-# before the store (`p = &a; a.x = 1; t = p.x; a.x = 2;`), which that pass cannot see. The bytes are EFLSTORE's in
-# every mode. CHANGELOG [6.8.0]
+# before the store (`p = &a; a.x = 1; t = p.x; a.x = 2;`). That pass ends its scan at any load through an address
+# (`_ir_reads_mem`, common/ir.cyr), so it keeps such a store by itself; the raw record is a second guard. The bytes are
+# EFLSTORE's in every mode. CHANGELOG [6.8.0]
 fn _fld_st_slot(S, s): i64 {
     var m = _ir_enabled;
     _IR_REC0(S, IR_RAW_EMIT);

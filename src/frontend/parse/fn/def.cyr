@@ -7437,6 +7437,11 @@ fn _gs_mret(S, a, o, cfi, xs): i64 {
 fn _gs_mtp(S, a, o, cfi, w, xs): i64 {
     var m = GFGM(S, cfi);
     if ((m & 4) == 0) { return 0; }
+    if (TOKTYP(S, o - 1) != 2) {   # 6.8.0: `.m<..>(`: its list
+        var nm = _gs_call_nm(S, o);
+        if (nm < 0) { return 0; }
+        return _tok_gen_tp_sid(S, a, nm, nm, cfi, w);
+    }
     if (((m >> (8 + w * 8)) & 255) == 1) { return _gu_okc(xs); }
     var sv = _cam_open;
     _cam_open = o;

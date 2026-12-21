@@ -2513,7 +2513,16 @@ So does a `return` handing a struct over 8 bytes through a return type that is t
 a `p: *P3` (a handle's `*h`, `*GP` of a `*P3` global or a handle global, `**pp`, `*(*pp)` and `**GPP` of a `**P3`,
 `*w.p` of a `*P3` field, `*gp()` / `*w.pq()` / `*fncall0(&gp)` / a generic's `*gg(1)` of a `: *P3` call or method,
 `**gpp()` of a `: **P3` one, `*p` of a `p: *Box<T>`, `*(p + 0)`), and a struct VALUE through `: *T` / `: **T`
-(`return *p;`, `return GL;`) — the note says *'g' returns a struct over 8 bytes through its return type, which names
+(`return *p;`, `return GL;`) — every value a plain fn returning `i64` or `*i64` refuses as a struct (a36, an agent
+default of 2026-12-21): the dereference's operand in any parentheses (`*(p)`, `*(w.p)`, `**(pp)`, `*(1 + p)`, `*(w.p +
+1)`), `*(&GL)` and `*(&l)`, `*idp(p)` of a `: *U` generic, `*self` in an impl, `b.v` of a `b: Box<P3>`, and a local by
+what its declaration copies — `return l;` after `var l: P3 = GL;`, `= q;`, `= p;` (a `*P3` name), `= *p;`, `= o.s;`, `=
+p.dup();`, `= a + b;`, after the untyped `var l = GL;` or `= p.dup();`, and after a copy of such a copy, whatever a
+call there holds (an explicit two-type list, `= pick<P3, i64>(GL, 1);`, `return gbx2<P3, i64>(GL, 1).v;`; a closure's
+body among its arguments, `= mk1(fncall0(|| { return 1; }));`, `return mk1(fncall0(|| { .. })).dup();`) and wherever
+else the name is rebound (a for-in variable or a closure parameter named `l` reads its own word, never l's); a handle
+(`var h: P3 = alloc(24);`) and a struct of 8 bytes or less stay words — the note says
+*'g' returns a struct over 8 bytes through its return type, which names
 its type parameter*; at `T = P3` it is the struct (through `*T`, p or `&GL`; through `: T`, `return GL;` is a copy of
 GL there since 6.8.0's a35 — through 6.7.24 refused, *identifier is not a local*); through 6.7.24 the base returned the
 struct's first word. A call's RESULT through `: *T` is a temporary at every T: refused at the definition (*a struct
@@ -2530,7 +2539,8 @@ of a `*Bx<T>`) and a field of 8 bytes or less stay words. A receiver is read as 
 points at an `O`: a `*O` global (`GP.s`) or local (`var lp: *O`), `(*GP).s`, a known `&f` call (`fncall0(&gpo).s`,
 `callptr(&gpo).s`), a stepped pointer (`(GP + 0).s`), and a method's result through one (`return GPQ.dup();` of a
 `*P3` global) — through 6.7.24 each handed the `T = i64` instance its first word. An operand (`GP + 1`) is no
-receiver: it steps the pointer.
+receiver: it steps the pointer; `return p + 1;` of a `p: *P3` (or a handle's) stays a word beside a `P3_add`, and a
+field after an integer operator (`c + o.s`) is word arithmetic (6.8.0: the first had no scalar instance before).
 A store THROUGH the pointer is one of them too (6.7.16, the user's D99 of 2026-10-20): `*p = mk(9);` with `p: *T`,
 `**pp = mk(9);` with `pp: **T`, `*(p + 0)`, `*w.p` through a `w: Wt<T>` carrier's `*T` field — the generic has no scalar
 instance, its note *'g' stores a struct result over 8 bytes through 'p', a pointer to its type parameter*; at `T = P3`
@@ -2644,7 +2654,10 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 as i64 - …*) — and a struct CALL, method or operator result returned from a fn declared a pointer (6.8.0: `return
 mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be returned as \*Q - 'mkp' returns the
 struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
-pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s) — the left operand of an operator that does not
+pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s), a generic call's or generic method's result
+alike (6.8.0: `return idv(GQ);`, `return o.gv(GQ);`, and in every slot here and D106's the struct a field of one or a
+`*` of a `: *U` one gives, `y = gbox(GQ).v;`, `take(*o.gm(p))`; through 6.7.24 each used the first word, and `var l: Q =
+*o.gm(p);` faulted) — the left operand of an operator that does not
 dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as `+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a
 `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the first word. A whole
 OVERLOADED-OPERATOR result over 8 bytes is

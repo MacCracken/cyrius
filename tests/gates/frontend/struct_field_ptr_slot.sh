@@ -133,7 +133,7 @@
 #   M-FG5 `_gs_recv_call` without the known `&f` arm     -> G10
 #   M-FG6 `_gs_recv_wrap` without the stepped pointer    -> G15
 #   M-FG7 `_gs_recv_pnm` reading no local                -> G14
-#   M-FG8 `_gs_recv_dot` typing an operand too           -> GK4
+#   M-FG8 `_gs_recv_dot` typing an operand too           -> GK4 (withdrawn 2026-12-21: see below)
 # mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F9b "
 # mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, sid, start, ann); }" => "{ return 0; }" -> "F9a "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
@@ -159,12 +159,20 @@
 # mutant: M-FE2 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ }" -> "EK3 "
 # mutant: M-FG1 src/frontend/parse/decl/handle.cyr _gs_tval_big "    if (_gs_sfld_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }" => "" -> "G3 "
 # mutant: M-FG2 src/frontend/parse/fn/generic.cyr _gs_sres_big "    if (_gs_sfld_big(S, fi, j, e) == 1) { return 1; }" => "" -> "G4 "
-# mutant: M-FG3 src/frontend/parse/decl/handle.cyr _gs_sfld_big "    return _rcv_big(S, ft);" => "    return 1;" -> "GK2 "
-# mutant: M-FG4 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    if (sid == 0) { if (_gs_recv_dot(S, r) == 1) { sid = _gs_recv_pnm(S, a, r); } }" => "" -> "G8 "
+# mutant: M-FG3 src/frontend/parse/decl/handle.cyr _gs_sfld_big "{ return _rcv_big(S, _gs_sfld_sid(S, fi, j, e)); }" => "{ return _gs_sfld_sid(S, fi, j, e) > 0; }" -> "GK2 "
+# mutant: M-FG4 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    if (sid == 0) { sid = _gs_recv_pnm(S, a, r); }" => "" -> "G8 "
 # mutant: M-FG5 src/frontend/parse/fn/generic.cyr _gs_recv_call "    if (kf >= 0) { return _gs_recv_kf(S, kf); }" => "" -> "G10 "
 # mutant: M-FG6 src/frontend/parse/fn/def.cyr _gs_recv_wrap "        if (s > 0) { return s; }\n    }" => "    }" -> "G15 "
 # mutant: M-FG7 src/frontend/parse/fn/generic.cyr _gs_recv_pnm "    if (TOKTYP(S, d + 1) != 49) { return 0; }" => "    return 0;" -> "G14 "
-# mutant: M-FG8 src/frontend/parse/fn/generic.cyr _gs_recv_dot "    if (TOKTYP(S, k) == 41) { return 1; }\n    return 0;" => "    return 1;" -> "GK4 "
+# M-FG8 (`_gs_recv_dot` typing an operand too -> GK4) was withdrawn by the dstub lane (2026-12-21): an operator's left
+# operand is read by `_gs_opd_sid`, which takes a `*S` for a word first (struct_result_type_refused.sh M-SWB1 -> SWBK1),
+# so the test went from `_gs_recv_sid`, and `_gs_recv_pnm` types the name wherever it is asked. `_gs_recv_dot` still
+# guards `_gs_recv_wrap`'s stepped-pointer arm (src/frontend/parse/fn/def.cyr), where its always-1 mutant SURVIVES AS AN
+# EQUIVALENT ONE (the dstub review, 2026-12-21): the one wrap that arm meets not before a `.` is an operator's left
+# operand, `(p + 1) + x`, which `_gs_opd_sid` answers as a word (a plain `*S` stepped) before it asks the wrap; for a
+# `Str` or a dyn the judge counts no operator result (`_rcv_big`), and a tuple's name starts with `(`: no operator fn
+# is its.
+# was: M-FG8 src/frontend/parse/fn/generic.cyr _gs_recv_dot "    if (TOKTYP(S, k) == 41) { return 1; }\n    return 0;" => "    return 1;" -> "GK4 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}

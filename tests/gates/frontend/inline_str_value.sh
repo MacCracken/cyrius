@@ -381,9 +381,9 @@
 #   now types `var q: *Str = *str_from(..);` (HS2) as the declared pointer (`SPSC(S, ps)`), so `_tp_warn_decl` takes
 #   `_tps_warn` and never asks `_tp_call_pointee`; the zone's `*ZU` is `_istr_gzdx` / `_psv_gz`'s (`_tp_warn_gv` never
 #   sees it) and `GP = *u` / a for step's returns before `_tp_warn_gasg`. Measured with `_tp_hdl_dref` instrumented: no
-#   input got past its `*` test (the tcyr corpus, the 18 gates naming `*Str`, ~40 shapes of every slot). The live
-#   guard, `_istr_pvd`'s `SPSC(S, ps);`, cannot carry the mutant while the dead line masks it (removing it alone: HS2
-#   quiet; both: HS2 warns at 15:37) — once the line goes, the defect's mutant is `_istr_pvd` without that SPSC -> HS2.
+#   input got past its `*` test (the tcyr corpus, the 18 gates naming `*Str`, ~40 shapes of every slot). The dead line
+#   masked the live guard, `_istr_pvd`'s `SPSC(S, ps);` (removing that alone left HS2 quiet): the dstub lane removed the
+#   line and its fn the same day, and the defect's mutant is `ptr_decl_warns` below, `_istr_pvd` without the SPSC.
 #
 # mutant: handle_none src/frontend/parse/decl/handle.cyr _hl_hstr "    _hl_cp = 1;\n    return ss;" => "    return 0;" -> "HS1 "
 # mutant: star_name_word src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }\n" => "" -> "HS1 "
@@ -398,6 +398,7 @@
 # mutant: store_through_read src/frontend/parse/decl/struct_copy.cyr _istr_dsto "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" -> "HSK1 "
 # mutant: store_through_dx src/frontend/parse/decl/struct_copy.cyr _istr_dsdx "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) {" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) {" -> "HSK2 "
 # mutant: store_through_checked src/frontend/parse/decl/struct_copy.cyr _istr_dsvc "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }" -> "HSK3 "
+# mutant: ptr_decl_warns src/frontend/parse/decl/struct_copy.cyr _istr_pvd "    SPSC(S, ps);\n" => "" -> "HS2 "
 # mutant: dsv_hint_slot src/frontend/parse/decl/struct_copy.cyr _istr_dsv "        if (pp == 1) {" => "        if (pp == 0) {" -> "X9 "
 #
 # Exit 1 = a row failed (or the compiler is missing); every leg that cannot run says so by name (a SKIP).

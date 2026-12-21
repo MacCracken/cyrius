@@ -303,20 +303,30 @@ fn _tok_name_sid(S, a, k, noff): i64 {
 # token, `_tnd_k`) with no block left open (cd 0) and no declaration found is in the state that walk began in —
 # the same unit, name and header end, tokens unchanged — so it ends where that one did. Only the tokens since
 # that use are read. (tests/gates/frontend/hot_path_call_counts.sh row D.) CHANGELOG [6.7.18]
+# 6.8.0 (met beside AGENT DEFAULT a36): A USE INSIDE A `var NAME = ..` THAT DECLARES THE SAME NAME READS THE ONE AROUND
+# IT: `if (c) { var l: P3 = l; return l; }`, `var o: P3 = o.s;`. The parser binds the name after a copy's, a method's,
+# an operator's, a literal's and an untyped initialiser; a typed struct declaration whose initialiser is a free call
+# (`var l: P3 = mk2(l);`) reads its own new name there — a defect, filed by the 6.8.0 dstub review
+# (2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name). The walk stopped at the
+# declaration being written, so the scans typed the initialiser by itself. Such a use is one with no `;` between the
+# declaration and it (`own`); an answer past one is not reused (`_tnd_own`). CHANGELOG [6.8.0]
 var _tnd_a = 0 - 1;   # the last walk: its unit start, name, header end, use token, answer, token count
 var _tnd_noff = 0;
 var _tnd_b = 0;
 var _tnd_k = 0;
 var _tnd_d = 0;
 var _tnd_tc = 0 - 1;
+var _tnd_own = 0;
 fn _tok_name_decl(S, a, k, noff): i64 {
     var b = _tok_hdr_end(S, a, k);
     var stop = a;   # the walk's floor (exclusive), or the last walk's start when it can be reused
     var reuse = 0;
-    if (a == _tnd_a && noff == _tnd_noff && b == _tnd_b && k >= _tnd_k && GTCNT(S) == _tnd_tc) {
+    if (a == _tnd_a && noff == _tnd_noff && b == _tnd_b && k >= _tnd_k && GTCNT(S) == _tnd_tc && _tnd_own == 0) {
         if (_tnd_k - 1 > a) { stop = _tnd_k - 1; reuse = 1; }
     }
     var cd = 0;
+    var own = 1;
+    _tnd_own = 0;
     var i = k - 1;
     var r = 0 - 1;
     var done = 0;
@@ -333,9 +343,12 @@ fn _tok_name_decl(S, a, k, noff): i64 {
             if (t == 14) { cd = cd + 1; }
             elif (t == 13) { if (cd > 0) { cd = cd - 1; } }
             elif (cd == 0) {
-                if (t == 2) {
+                if (t == 5) { own = 0; }
+                elif (t == 2) {
                     if (STREQ(S, TOKVAL(S, i), noff) == 1) {
-                        if (_tok_is_decl(S, i, b) == 1) { r = i; done = 1; }
+                        if (_tok_is_decl(S, i, b) == 1) {
+                            if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }
+                        }
                     }
                 }
             }

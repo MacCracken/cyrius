@@ -111,22 +111,13 @@ fn _deref_inl(S, d): i64 {
 }
 # The struct of the value [a, cursor) just parsed when it is an inline struct value: typed by its tokens (`_hl_dinl`),
 # or a whole struct result its own parse recorded — a method's, an operator's or an if-expression's (`_sc_whole`,
-# `_sc_sid`: `*(q + q)`), or a free or generic call returning a plain struct by value, resolved as the call resolved it
-# (`_gen_resolve_call`: `*gid(q)` binds T at its call, which no token typer reads). Else 0. CHANGELOG [6.8.0]
+# `_sc_sid`: `*(q + q)`). A generic call's (`*gid(q)`) is the token typer's since 6.8.0 (`_gen_call_vsid`), which made
+# the arm reading its resolved instance dead. Else 0. CHANGELOG [6.8.0]
 fn _deref_sv(S, a): i64 {
     var t = _hl_dinl(S, a, GTI(S));
     if (t > 0) { return t; }
     if (_sc_whole(S, a) != 0 - 2) { return _hl_hst_sid(S, _sc_sid); }
-    var k = _pwrap_k(S, a);
-    var c = a + k;
-    if (TOKTYP(S, c) != 2) { return 0; }
-    var o = _gcall_open(S, c);
-    if (o < 0) { return 0; }
-    if (_call_close(S, o) + 1 + k != GTI(S)) { return 0; }
-    var fi = _gen_resolve_call(S, c);
-    if (fi < 0) { return 0; }
-    if (_grc_err < 0) { return 0; }
-    return _hl_hst_sid(S, GFRS(S, fi));
+    return 0;
 }
 # ... a refusal that reads a value's tokens before the value is parsed (a struct fn's `return *t;`, a generic's
 # `rdb(*t)`, whose scalar binding would be refused first, naming no `*`): 1 = the value [b, e), inside any parentheses,

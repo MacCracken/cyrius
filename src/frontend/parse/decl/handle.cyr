@@ -677,7 +677,8 @@ fn _gs_fret_tp(S, o, fi): i64 {
 fn _gs_tval_big(S, fi, j, ty): i64 {
     if (ty == 1) { return _gs_sres_big(S, fi, j); }
     _gs_late = 1;
-    if (_gs_sval_big(S, j, _gs_expr_end(S, j)) == 1) { return 1; }
+    if (_gs_p1end == 0) { return 0; }   # 6.8.0 (a36): `_gs_sres_big`'s note
+    if (_gs_sval_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }
     if (_gs_sfld_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }   # 6.8.0: a struct-typed field
     return _gs_dx_big(S, fi, j);
 }
@@ -687,81 +688,111 @@ fn _gs_tval_big(S, fi, j, ty): i64 {
 # free call declared `: *Q` (`*gx()`).
 # ⛔ 6.8.0 (the sret review) — AND THE SPELLINGS THE TOKEN READER MISSED, each the first word at T = i64, silently: a
 # GLOBAL (`*GP` of a `*Q` global, `**GPP` of a `**Q` one, a Q handle global's `*GH`: `_gs_dx_gsid`), the `*`s counted
-# through wrapping parentheses (`*(*pp)` is `**pp`, `_gs_dx_wrap`), a known `&f` through fncallN / callptr
+# through wrapping parentheses (`*(*pp)` is `**pp`, `_gs_dx_sid`), a known `&f` through fncallN / callptr
 # (`*fncall0(&gx)`), a generic callee whose `: *Q` names no type parameter (`*gg(1)`, `_gs_dx_cfn`), and `**` of a
 # `: **Q` call, method or field (`**gpp()`, `**n.pp`: `_gs_pp_n`). CHANGELOG [6.8.0]
 fn _gs_dx_big(S, fi, j): i64 {
-    _gs_late = 1;   # a struct's size and a fn's `*T` record, which pass 1 may not know yet
-    var a = _ie_unparen(S, j, _gs_expr_end(S, j));
-    var pe = _ie_pe;
-    var n = 0;
-    var nm = a;
-    var go = 1;
-    while (go == 1) {
-        while (TOKTYP(S, nm) == 8) {
-            n = n + 1;
-            nm = nm + 1;
-        }
-        go = _gs_dx_wrap(S, nm, pe);
-        if (go == 1) {
-            nm = _ie_unparen(S, nm, pe);
-            pe = _ie_pe;
-        }
+    return _rcv_big(S, _gs_dx_sid(S, fi, j, _gs_expr_end(S, j), 0));
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a36) — THE OPERAND OF A `*` IS READ AS THE PLAIN FN'S READER READS IT (`_hl_dpsid`), IN ANY
+# PARENTHESES. The reader unwrapped `(*pp)` alone, so `return *(p);`, `*(n.p)`, `*(gp())`, `**(pp)`, `*(1 + p)`,
+# `*(n.p + 1)`, `*(&GL)`, `*(&l)`, `*idp(p)` (`idp<U>(u: *U): *U`) and `*(self)` / `*self` of an impl's untyped `self`
+# each handed the struct's FIRST WORD to the T = i64 instance in silence, where a plain fn refuses it and `return *p;` made
+# the generic a stub. The struct [a, pe) read through `n` `*`s (its own added, through any parentheses) is: 0 = none;
+# `_gs_dxh` 1 = through a word that is no typed `*S` (a handle, `&l`), 2 an untyped `self`: pointer arithmetic steps
+# neither (`*(h + 8)` is a word). `*(&l)` is l (6.7.13): the struct value itself under one `*`. CHANGELOG [6.8.0]
+var _gs_dxh = 0;
+fn _gs_dx_sid(S, fi, a, pe, n): i64 {
+    _gs_dxh = 0;
+    a = _ie_unparen(S, a, pe);
+    pe = _ie_pe;
+    while (TOKTYP(S, a) == 8) {
+        if (_gs_top_op(S, a, pe) != 0) { break; }   # `*pp + 1`: the `*` is an operand's
+        n = n + 1;
+        a = _ie_unparen(S, a + 1, pe);
+        pe = _ie_pe;
     }
     if (n == 0) { return 0; }
-    if (pe == nm + 1) { return _gs_dx_name(S, nm, n); }
-    return _rcv_big(S, _gs_dx_chain(S, fi, nm, pe, n));
+    if (a >= pe) { return 0; }
+    if (TOKTYP(S, a) == 27) { return _gs_dx_amp(S, fi, a, pe, n); }
+    var k = _hl_addop(S, a, pe);
+    if (k > a) { return _gs_dx_arith(S, fi, a, k, pe, n); }
+    if (pe == a + 1) { return _gs_dx_name(S, fi, a, n); }
+    if (_gs_top_op(S, a, pe) != 0) { return 0; }   # `*(c & n.p)`: an integer
+    var r = _gs_dx_chain(S, fi, a, pe, n);
+    _gs_dxh = 0;   # its receiver's own reading may have left it
+    return r;
 }
-# 1 = [nm, pe) is a dereference wrapped whole in parentheses (`(*pp)`, `((*pp))`): its `*`s count with the outer ones.
-fn _gs_dx_wrap(S, nm, pe): i64 {
-    if (TOKTYP(S, nm) != 10) { return 0; }
-    var b = _ie_unparen(S, nm, pe);
-    if (b == nm) { return 0; }
-    if (TOKTYP(S, b) != 8) { return 0; }
-    return 1;
+# ... `& NAME`: under one `*` the value NAME holds inline, under more NAME through the others.
+fn _gs_dx_amp(S, fi, a, pe, n): i64 {
+    if (pe != a + 2) { return 0; }   # `&x + 8` stays the byte pointer (6.7.11's D15)
+    if (TOKTYP(S, a + 1) != 2) { return 0; }
+    if (n > 1) { return _gs_dx_name(S, fi, a + 1, n - 1); }
+    var r = _gs_sval_sid(S, fi, a + 1);
+    _gs_dxh = 1;
+    return r;
 }
-# ... `*`s (n) and the name at token nm.
-fn _gs_dx_name(S, nm, n): i64 {
+# ... pointer arithmetic split at token k, `p + j`, `j + p`, `p - j` of a `*S` operand (`_hl_psid`'s rule; `p - q` is a
+# distance).
+fn _gs_dx_arith(S, fi, a, k, pe, n): i64 {
+    var r = _gs_dx_sid(S, fi, k + 1, pe, n);
+    if (_gs_dxh != 0) { r = 0; }
+    var t = TOKTYP(S, k);
+    if (t == 7 || t == 116) { if (r > 0) { return 0; } }
+    var l = _gs_dx_sid(S, fi, a, k, n);
+    if (_gs_dxh != 0) { l = 0; }
+    _gs_dxh = 0;
+    if (l > 0) { return l; }
+    return r;
+}
+# ... the name at token nm: declared with n `*`s, a handle of S under one (`_gs_sval_hdl`), an impl's untyped `self`.
+fn _gs_dx_name(S, fi, nm, n): i64 {
     if (TOKTYP(S, nm) != 2) { return 0; }
     var d = _tok_name_decl(S, _gs_open, nm, TOKVAL(S, nm));
-    if (d < 0) { return _rcv_big(S, _gs_dx_gsid(S, TOKVAL(S, nm), n)); }   # 6.8.0 (the sret review): a global
+    if (d < 0) { return _gs_dx_gsid(S, TOKVAL(S, nm), n); }   # 6.8.0 (the sret review): a global
     if (_rbn_has(S, _gs_open, TOKVAL(S, nm)) == 1) { if (_gs_rebound(S, d, nm, TOKVAL(S, nm)) == 1) { return 0; } }
-    if (TOKTYP(S, d + 1) != 49) { return 0; }
+    if (TOKTYP(S, d + 1) != 49) {
+        if (n != 1) { return 0; }
+        _gs_dxh = 2;   # arithmetic on it is the parse's refusal
+        return _gs_iself(S, fi, _gs_open, nm);
+    }
     var k = d + 2;
     var st = 0;
     while (TOKTYP(S, k) == 8) {
         st = st + 1;
         k = k + 1;
     }
-    if (TOKTYP(S, k) != 2) { return 0; }
     # 6.8.0 (the sret review): `*Box<T>` too — the generic struct's base record is its layout at T = i64, the base's own
-    # binding (as `_gs_sval_big` sizes a by-value `q: Box<T>`): `return *p;` returned Box<i64>'s first word there
-    var sid = FINDSTRUCT(S, TOKVAL(S, k));
+    # binding (as `_gs_sval_sid` sizes a by-value `q: Box<T>`): `return *p;` returned Box<i64>'s first word there
+    var sid = _tok_type_sid(S, k);
     if (sid <= 0) { return 0; }
-    if (st == n) { return _rcv_big(S, sid); }
+    if (st == n) { return sid; }
     if (st != 0) { return 0; }
     if (n != 1) { return 0; }
-    if (_gs_sval_hdl(S, d, sid) == 0) { return 0; }
-    return _rcv_big(S, sid);
+    if (_gs_sval_hdl(S, fi, d, nm) == 0) { return 0; }
+    _gs_dxh = 1;
+    return sid;
 }
 # The struct n `*`s read through the operand [b, pe): a field chain whose last field is a `*Q` field (n 2: `**Q`, ..), a
-# free call (a generic's `g<..>(..)` too) or a method declared so, a known `&f` through fncallN / callptr, or `(p + k)`
-# / `(p - k)` of a name declared so; else 0.
+# free call (a generic's `g<..>(..)` too) or a method declared so, or a known `&f` through fncallN / callptr; else 0.
 fn _gs_dx_chain(S, fi, b, pe, n): i64 {
     if (TOKTYP(S, pe - 1) == 11) {
         var o = _tok_open_back(S, pe - 1);
-        if (o == b) { return _gs_dx_arith(S, b + 1, pe - 1, n); }
         if (o == b + 1) {
             var kf = _icall_fti(S, b);   # `fncall0(&gx)`, `callptr(&gx, ..)`: gx's, as `_gs_sres` reads a known `&f`
-            if (kf >= 0) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, kf)), n); }
+            if (kf >= 0) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, kf)), 0 - 1, n); }
         }
-        if (_gcall_open(S, b) == o) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, b)), n); }
-        if (TOKTYP(S, o - 1) != 2) { return 0; }
-        if (TOKTYP(S, o - 2) != 41) { return 0; }
-        var xs = _gs_recv_sid(S, fi, _gs_open, o - 3, 0);
+        if (_gcall_open(S, b) == o) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, b)), b, n); }
+        var nm = _gs_call_nm(S, o);
+        if (nm < 0) { return 0; }
+        if (TOKTYP(S, nm - 1) != 41) { return 0; }
+        var xs = _gs_recv_sid(S, fi, _gs_open, nm - 2, 0);
         if (xs <= 0) { return 0; }
         if (xs >= 2048) { return 0; }
-        return _gs_dx_cfn(S, _meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1), n);
+        var mf = _meth_fn_at(S, xs, TOKVAL(S, nm), nm);
+        var w = _gs_gret_w(S, mf, n);
+        if (w >= 0) { return _gu_okc(_gs_mtp(S, _gs_open, o, mf, w, xs)); }   # `*b.idp(p)`: `idp<U>(self, u: *U): *U`
+        return _gs_dx_cfn(S, mf, 0 - 1, n);
     }
     if (TOKTYP(S, pe - 1) != 2) { return 0; }
     if (TOKTYP(S, pe - 2) != 41) { return 0; }
@@ -773,23 +804,16 @@ fn _gs_dx_chain(S, fi, b, pe, n): i64 {
     if (n == 1) { return _fld_ptr_sid(S, bs - 1, fx); }
     return _gs_pp_n(S, _fld_ps_get(S, bs - 1, fx), n);
 }
-# ... `p + k` / `p - k` inside the parentheses [b, e), p a name declared with n `*`s.
-fn _gs_dx_arith(S, b, e, n): i64 {
-    if (e < b + 3) { return 0; }
-    var op = TOKTYP(S, b + 1);
-    if (op != 6) { if (op != 7) { return 0; } }
-    if (_gs_dx_name(S, b, n) == 0) { return 0; }
-    var d = _tok_name_decl(S, _gs_open, b, TOKVAL(S, b));
-    if (d < 0) { return _gs_dx_gsid(S, TOKVAL(S, b), n); }   # `*(GP + 0)`
-    var k = d + 2;
-    while (TOKTYP(S, k) == 8) { k = k + 1; }
-    return FINDSTRUCT(S, TOKVAL(S, k));
-}
 # The struct n `*`s read through fn cf's result, declared `: *Q` (n 1: its record, `_hl_fn_psid`) or `: **Q` .. (its
-# step word's pin, `_gs_pp_n`); a generic's only when Q is no type parameter of its own (`_gs_gret_sid`): `fn gg<U>(u:
-# U): *Q` returns a `*Q` at every U. cf < 0: 0.
-fn _gs_dx_cfn(S, cf, n): i64 {
+# step word's pin, `_gs_pp_n`); a generic's when Q is no type parameter of its own (`_gs_gret_sid`: `fn gg<U>(u: U):
+# *Q` returns a `*Q` at every U), and (6.8.0, a36) a `: *U` one's at the struct the free call at token b binds U to
+# (`*idp(p)`; b -1: another call). cf < 0: 0.
+fn _gs_dx_cfn(S, cf, b, n): i64 {
     if (cf < 0) { return 0; }
+    if (b >= 0) {
+        var w = _gs_gret_w(S, cf, n);
+        if (w >= 0) { return _gu_okc(_tok_gen_tp_sid(S, _gs_open, b, b, cf, w)); }
+    }
     if (GFTP(S, cf) != 0) { return _gs_gret_sid(S, cf, n); }
     if (n == 1) { return _hl_fn_psid(cf); }
     return _gs_pp_n(S, _fn_ret_ps(cf), n);
@@ -815,6 +839,19 @@ fn _gs_gret_sid(S, cf, n): i64 {
     if (TOKTYP(S, k) != 2) { return 0; }
     return FINDSTRUCT(S, TOKVAL(S, k));
 }
+# ... which type parameter (0 / 1) generic cf returns behind n `*`s (`: *U`), else -1.
+fn _gs_gret_w(S, cf, n): i64 {
+    if (cf < 0) { return 0 - 1; }
+    if (GFTP(S, cf) == 0) { return 0 - 1; }
+    var k = _tok_ret_ann(S, cf);
+    if (k < 0) { return 0 - 1; }
+    while (TOKTYP(S, k) == 8) {
+        k = k + 1;
+        n = n - 1;
+    }
+    if (n != 0) { return 0 - 1; }
+    return _tok_tp_which(S, cf, k);
+}
 # The struct n `*`s read through a GLOBAL `noff` (no declaration of the generic's reaches the name, nor a rebinding):
 # a `*Q` global under one (`*GP`), a `**Q` / `***Q` one under as many as its annotation has (`**GPP`, its pin's
 # `_pps_of_pin`), a Q handle global's `*GH` (`_hl_hst_nm`'s test); else 0.
@@ -829,6 +866,7 @@ fn _gs_dx_gsid(S, noff, n): i64 {
     }
     if (n != 1) { return _gs_pp_n(S, _gv_ptr_word(S, gvi), n); }
     if (GVPM(S, gvi) != 1) { return 0; }
+    _gs_dxh = 1;
     return _hl_hst_sid(S, GVTYPE(S, gvi));
 }
 # ⛔ 6.7.17 (D106, the user's decision, 2026-10-22) — THE D1 STUB SCAN READS A STRUCT VALUE THAT IS NO CALL AS IT
@@ -836,23 +874,163 @@ fn _gs_dx_gsid(S, noff, n): i64 {
 # (p: *T) and `b.v = q;` (b: *Box<T>) kept q's first word, silently — the base parse leaves a T-typed store to the
 # scan (`_dsr_tdep`), as for `mkp()`. The expression [j, e), inside any parentheses, is one name the generic itself
 # declares (`_tok_name_decl` from `_gs_open`) as an inline struct over 8 B (`_rcv_big`): a by-value parameter `q: Q`,
-# a `var q: Q;`, a `var q: Q = ..` from a literal or a by-value call (`_tok_init_sid`; any other initialiser makes a
-# handle), an untyped `var q = Q { .. }` / `= mkp()`. 1 = such a value. CHANGELOG [6.7.17]
-fn _gs_sval_big(S, j, e): i64 {
+# a `var q: Q;`, a `var` whose initialiser makes the declaration a copy (`_gs_sval_sid`). 1 = such a value.
+# CHANGELOG [6.7.17]
+fn _gs_sval_big(S, fi, j, e): i64 {
     var a = _ie_unparen(S, j, e);
     if (_ie_pe != a + 1) { return 0; }
     if (TOKTYP(S, a) != 2) { return 0; }
-    var d = _tok_name_decl(S, _gs_open, a, TOKVAL(S, a));
-    if (d < 0) { return _gs_sval_glob(S, TOKVAL(S, a)); }   # 6.8.0 (the sret review): an inline global
+    return _rcv_big(S, _gs_sval_sid(S, fi, a));
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a36) — THE STRUCT THE NAME AT TOKEN nm HOLDS INLINE, WHATEVER ITS DECLARATION COPIES. The reader
+# took a literal's or a free call's copy alone and called every other initialiser a handle, so `var l: P3 = GL; return
+# l;` — a copy of a global, another local, a by-value parameter, a `*S` name (`= p`), a dereference (`= *p`, `= *pp` of
+# a `**S`), a field (`= o.s`), a method's, an operator's or a known `&f` call's result, wrapped or not — and the untyped
+# `var l = GL;` / `= p.dup();` / `= a + b;` handed l's FIRST WORD to the T = i64 instance in silence. Read as the
+# declaration lays the slot out in a fn (`_try_struct_copy_init`, `_uci_ps`): `var l: S = E;` is a copy when E is a
+# struct value (`_gs_vsid`), a `*S` name or a `*E` that is one, and a handle otherwise (`alloc(24)`, `gp()`, a handle's
+# name); an untyped `var l = E;` a copy of a name that holds one or of a struct result, else a word. A chain of copies
+# is followed by a loop; an initialiser that reads its own name is none. 0 = no inline struct. CHANGELOG [6.8.0]
+# 6.8.0 (the dstub review): an answer that is this use's own — a rebinding around nm, nm inside its declaration's own
+# initialiser (`_gsv_ud`) — is not the declaration's, so it is not kept: kept, a use outside the rebinding read it, and
+# `var l: P3 = GL; for l in 0..3 { .. return l; } return l;` had a scalar instance (l's first word). CHANGELOG [6.8.0]
+fn _gs_sval_sid(S, fi, nm): i64 {
+    _gsv_ud = 0 - 1;
+    var r = _gs_sval_walk(S, fi, nm);
+    if (fi < 0) { return r; }
+    if (_gsv_ud == nm) { return r; }
+    var d = _tok_name_decl(S, _gs_open, nm, TOKVAL(S, nm));
+    if (d >= 0) { _gsv_put(d, r); }
+    return r;
+}
+fn _gs_sval_walk(S, fi, nm): i64 {
+    _gsv_nm = nm;
+    _gsv_ps = 0;
+    var r = 0 - 1;
+    while (r == 0 - 1) { r = _gs_sval_hop(S, fi, _gsv_nm, _gsv_ps); }
+    if (r == 0 - 2) { return _gs_sval_ptr(S, fi, _gsv_nm, _gsv_ps); }
+    return r;
+}
+# One declaration of the walk, the name at token nm (`ps` 1: the declaration that led here is typed, so a `*S` name is
+# copied too): its struct; -2 = none inline, the name's `*S` decides (`_gs_sval_ptr`); -1 = a copy of the name
+# `_gsv_nm`, read next (`_gsv_ps` its `ps`). The walk's returns are here, out of its loop: a call returned from a loop
+# body keeps a tail-call selector in the compiler (jmp_to_next.sh's census).
+var _gsv_nm = 0;
+var _gsv_ps = 0;
+var _gsv_ud = 0 - 1;   # the name token whose hop answered 0 for that use alone
+fn _gs_sval_hop(S, fi, nm, ps): i64 {
+    var noff = TOKVAL(S, nm);
+    var d = _tok_name_decl(S, _gs_open, nm, noff);
+    if (d < 0) {
+        var g = _gs_sval_glob(S, noff);   # 6.8.0 (the sret review): an inline global
+        if (g > 0) { return g; }
+        return 0 - 2;
+    }
     # 6.7.18: `_rbn_has` first — a name the generic rebinds nowhere is rebound nowhere, so the walk is skipped
     # (`_gs_rebound_at`'s filter; each T-typed store walked from the declaration to the store). CHANGELOG [6.7.18]
-    if (_rbn_has(S, _gs_open, TOKVAL(S, a)) == 1) { if (_gs_rebound(S, d, a, TOKVAL(S, a)) == 1) { return 0; } }
-    var sid = _tok_decl_sid(S, _gs_open, d, _tok_hdr_end(S, _gs_open, a));
+    if (_rbn_has(S, _gs_open, noff) == 1) { if (_gs_rebound(S, d, nm, noff) == 1) { _gsv_ud = nm; return 0; } }
+    if (fi >= 0) {
+        var m = _gsv_get(d);
+        if (m > 0) { return m; }
+        if (m == 0) { return 0 - 2; }
+    }
+    var j = d + 2;
+    var sid = 0;
+    if (TOKTYP(S, d + 1) == 49) {
+        sid = _gs_sval_ann(S, d + 2);
+        if (sid <= 0) { return 0 - 2; }
+        j = _asa_end(S, d + 2);
+        if (TOKTYP(S, d - 1) != 3) { return sid; }   # a by-value parameter
+        if (TOKTYP(S, j) != 4) { return sid; }   # `var q: Q;`
+        j = j + 1;
+    } else {
+        if (TOKTYP(S, d - 1) != 3) { return 0 - 2; }   # an untyped parameter: `self`
+        if (TOKTYP(S, d + 1) != 4) { return 0; }
+    }
+    var e = _gs_expr_end(S, j);
+    if (nm >= j) { if (nm < e) { _gsv_ud = nm; return 0; } }   # `var y = y;`
+    var a = _ie_unparen(S, j, e);
+    e = _ie_pe;
+    if (e != a + 1) { return _gs_sval_init(S, fi, a, e, sid); }
+    if (TOKTYP(S, a) != 2) { return 0; }
+    _gsv_nm = a;
+    _gsv_ps = 0;
+    if (sid > 0) { _gsv_ps = 1; }
+    return 0 - 1;
+}
+# `_gs_sval_sid`'s answer for the declaration at token d in this scan (`_gvm_gen`: a scan's start or a swap of the scan
+# tables makes each stale), so a chain of copies (`var c = b.dup() + g;`, ..) is read once, not again at each use of a
+# link — twice at each link, a receiver and an operand. Direct-mapped: 256 entries of (token, scan, struct); -1 = none.
+var _gsv = 0;
+fn _gsv_put(d, r): i64 {
+    if (_gsv == 0) {
+        _gsv = alloc(256 * 24);
+        var z = 0;
+        while (z < 256 * 3) { S64(_gsv + z * 8, 0); z = z + 1; }
+    }
+    var p = _gsv + (d & 255) * 24;
+    S64(p, d);
+    S64(p + 8, _gvm_gen);
+    S64(p + 16, r);
+    return 0;
+}
+fn _gsv_get(d): i64 {
+    if (_gsv == 0) { return 0 - 1; }
+    var p = _gsv + (d & 255) * 24;
+    if (L64(p) != d) { return 0 - 1; }
+    if (L64(p + 8) != _gvm_gen) { return 0 - 1; }
+    return L64(p + 16);
+}
+# ... the plain struct the annotation at token `at` declares by value; 0 for a pointer, an array, a `Str`, a tuple or a dyn.
+fn _gs_sval_ann(S, at): i64 {
+    if (TOKTYP(S, at) != 2) { return 0; }
+    var sid = _tok_type_sid(S, at);
     if (sid <= 0) { return 0; }
-    if (_tds_ptr == 1) { return 0; }
     if (_dx_plain(S, sid) == 0) { return 0; }
-    if (_gs_sval_hdl(S, d, sid) == 1) { return 0; }
-    return _rcv_big(S, sid);
+    if (_gs_ann_arr(S, at, _asa_end(S, at)) == 1) { return 0; }
+    return sid;
+}
+# ... the struct a name that holds none inline points at when a typed declaration copies it (`ps` 1): a `*S`, no handle.
+fn _gs_sval_ptr(S, fi, nm, ps): i64 {
+    if (ps == 0) { return 0; }
+    var r = _gs_dx_sid(S, fi, nm, nm + 1, 1);
+    if (_gs_dxh == 1) { return 0; }
+    return r;
+}
+# ... the struct the initialiser [a, e), no single name, copies into a declaration of struct `sid` (0: untyped).
+fn _gs_sval_init(S, fi, a, e, sid): i64 {
+    if (TOKTYP(S, a) == 2) {   # a literal, `Q { .. }` / `Box<Q> { .. }`
+        var o = a + 1;
+        if (TOKTYP(S, o) == 19) { o = _tok_targs_close(S, o + 1) + 1; }
+        if (TOKTYP(S, o) == 13) {
+            if (sid > 0) { return sid; }
+            return _tok_type_sid(S, a);
+        }
+    }
+    if (sid == 0) { return _gs_sres(S, fi, _gs_open, a, e); }
+    var r = _gs_vsid(S, fi, a, e);
+    if (r <= 0) {
+        if (TOKTYP(S, a) != 8) { return 0; }
+        r = _gs_dx_sid(S, fi, a, e, 1);   # `*pp` of a `**S`: a `*S`
+        if (_gs_dxh == 1) { return 0; }
+    }
+    if (r != sid) { return 0; }   # another struct's: the declaration's own refusal
+    return sid;
+}
+# The struct value the expression [a, e) is: a struct result (`_gs_sres`), a name that holds one, a struct-typed field, a
+# dereference; else 0.
+fn _gs_vsid(S, fi, a, e): i64 {
+    var r = _gs_sres(S, fi, _gs_open, a, e);
+    if (r > 0) { return r; }
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    if (e == a + 1) {
+        if (TOKTYP(S, a) != 2) { return 0; }
+        return _gs_sval_sid(S, fi, a);
+    }
+    r = _gs_sfld_sid(S, fi, a, e);
+    if (r > 0) { return r; }
+    return _gs_dx_sid(S, fi, a, e, 0);
 }
 # ⛔ 6.8.0 (met by the fval lane beside a34) — ... a struct-typed FIELD of a concrete struct over 8 B, the chain [j, e)
 # inside any parentheses ending `. name` (`GO.s`, `o.s` through a `*O`, `w.o.s`, `gpo().s`), its receiver typed as a
@@ -860,12 +1038,14 @@ fn _gs_sval_big(S, j, e): i64 {
 # (no `*T` field): `return o.s;` through `: T` / `: *T`, `var y: T = GO.s;`, `var h: *T = GO.s;` kept the field's
 # first word at T = i64, silently (and the last warned "assigning non-pointer to typed pointer" in the base where a
 # name of it did not). 1 = such a value. CHANGELOG [6.8.0]
-fn _gs_sfld_big(S, fi, j, e): i64 {
+fn _gs_sfld_big(S, fi, j, e): i64 { return _rcv_big(S, _gs_sfld_sid(S, fi, j, e)); }
+fn _gs_sfld_sid(S, fi, j, e): i64 {
     var a = _ie_unparen(S, j, e);
     var pe = _ie_pe;
     if (pe < a + 3) { return 0; }
     if (TOKTYP(S, pe - 1) != 2) { return 0; }
     if (TOKTYP(S, pe - 2) != 41) { return 0; }
+    if (_gs_top_op(S, a, pe) != 0) { return 0; }   # 6.8.0 (a36): `c + o.s` is word arithmetic (a18), not o.s
     var bs = _gs_recv_sid(S, fi, _gs_open, pe - 3, 0);
     if (bs <= 0) { return 0; }
     if (bs >= 2048) { return 0; }
@@ -876,11 +1056,11 @@ fn _gs_sfld_big(S, fi, j, e): i64 {
     if (ft <= 0) { return 0; }
     if (ft >= 2048) { return 0; }
     if (_dx_plain(S, ft) == 0) { return 0; }
-    return _rcv_big(S, ft);
+    return ft;
 }
 # ⛔ 6.8.0 (the sret review) — ... a name the generic does not declare (nor rebinds): an INLINE global of a plain struct
 # over 8 B (`var GL: Q = Q { .. };`, GVPM 2 — not a handle, not a `*Q`). `return GL;` through `: T` / `: *T`, `var y:
-# T = GL;`, `y = GL;` kept GL's first word at T = i64, silently. 1 = such a value. CHANGELOG [6.8.0]
+# T = GL;`, `y = GL;` kept GL's first word at T = i64, silently. Its struct, else 0. CHANGELOG [6.8.0]
 fn _gs_sval_glob(S, noff): i64 {
     if (_rbn_has(S, _gs_open, noff) == 1) { return 0; }
     var gvi = _findvar_core(S, noff);
@@ -891,18 +1071,15 @@ fn _gs_sval_glob(S, noff): i64 {
     if (sid <= 0) { return 0; }
     if (sid >= 2048) { return 0; }
     if (_dx_plain(S, sid) == 0) { return 0; }
-    return _rcv_big(S, sid);
+    return sid;
 }
-# 1 = the declaration at token d, `var q: Q ..` of struct `sid`, makes a handle: an initialiser that is neither a
-# literal nor a by-value call of `sid` (`alloc(..)`, an address). No initialiser, or a parameter: 0.
-fn _gs_sval_hdl(S, d, sid): i64 {
+# 1 = the declaration at token d, `var q: Q = E;` read at the name token nm, makes a handle: E is no copy of a struct
+# (`_gs_sval_sid`: `alloc(..)`, an address). No initialiser, or a parameter: 0.
+fn _gs_sval_hdl(S, fi, d, nm): i64 {
     if (TOKTYP(S, d - 1) != 3) { return 0; }
-    if (TOKTYP(S, d + 1) != 49) { return 0; }
-    var nt = TOKTYP(S, d + 3);
-    if (nt == 5) { return 0; }
-    if (nt != 4) { return 1; }
-    if (_tok_init_sid(S, _gs_open, d, d + 4) != sid) { return 1; }
-    return 0;
+    if (_gs_sval_ann(S, d + 2) <= 0) { return 0; }
+    if (_gs_sval_sid(S, fi, nm) > 0) { return 0; }
+    return 1;
 }
 # ⛔ 6.7.17 (D15, the user's decision, 2026-10-22) — THE D1 STUB SCAN READS A COMPOUND `OP=` STORE AS ITS `=` FORM: at a
 # scalar T, `y += R` (y typed by T), `*p += R` (p a `*T`), `p[0] += R` and `b.v += R` (b reading T) combine a struct
@@ -1233,13 +1410,21 @@ fn _gz_split(S, b, e): i64 {
     if (pa >= 0) { return pa; }
     return pm;
 }
-# The `(` of `R . m < .. > (` at the `.` (token d), R the operand [os, d), when the zone's reader asks (`_gz_mx`) and
-# R's struct has a generic method m and no field m (`_mtargs_at`, the parser's member arm's own test); else 0.
+# The `(` of `R . m < .. > (` at the `.` (token d), R the operand [os, d), when R's struct has a generic method m and no
+# field m (`_mtargs_at`, the parser's member arm's own test); else 0. R's struct is the zone reader's when it asks
+# (`_gz_mx`), else (6.8.0) the chain reader's in the parser's scope: `*o.gm<P3>(p)` split at its `<`, so no reader knew
+# it for the struct value it is. CHANGELOG [6.8.0]
 fn _gz_mxopen(S, os, d): i64 {
-    if (_gz_mx == 0) { return 0; }
     if (TOKTYP(S, d + 1) != 2) { return 0; }
     if (TOKTYP(S, d + 2) != 19) { return 0; }
-    if (_mtargs_at(S, _gz_rsid(S, os, d), d + 1) == 0) { return 0; }
+    var r = 0;
+    if (_gz_mx != 0) { r = _gz_rsid(S, os, d); }
+    else {
+        var cp = _hl_cp;
+        r = _hl_pchain(S, os, d);
+        _hl_cp = cp;
+    }
+    if (_mtargs_at(S, r, d + 1) == 0) { return 0; }
     return _tok_targs_close(S, d + 3) + 1;
 }
 # The struct the receiver [a, d) is (`_gz_ty`: a value, a handle, a `*T`), the reader's state put back; 0 none.
@@ -3786,8 +3971,8 @@ fn _hl_pchain(S, b, e): i64 {
         if (fi < 0) { return 0; }
         if (GFTP(S, fi) != 0) {   # 6.7.11: `g<..>(` / `g(` declared `: *T` — its instance's T
             t = _gen_call_psid(S, b, o, fi);
+            if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }   # 6.8.0: `: P3`, `: T`, `: Bx<T>` by value
             if (t <= 0) { return 0; }
-            p = 1;
         } else {
             t = _hl_fn_psid(fi);
             if (t > 0) { p = 1; } else { t = GFRS(S, fi); }
@@ -3830,13 +4015,20 @@ fn _hl_psteps(S, t, p, i, e): i64 {
         if (TOKTYP(S, i) != 41) { return 0; }
         if (TOKTYP(S, i + 1) != 2) { return 0; }
         p = 0;
-        if (TOKTYP(S, i + 2) == 10) {
+        var mo = _mch_mopen(S, t, i + 1);   # `.m(`; 6.8.0: a generic method's `.m<..>(` too
+        if (mo > 0) {
             var mf = _meth_fn_at(S, t, TOKVAL(S, i + 1), i + 1);
             if (mf < 0) { return 0; }
-            var mc = _call_close(S, i + 2);
+            var mc = _call_close(S, mo);
             if (mc >= e) { return 0; }
+            var rs = t;
             t = _hl_fn_psid(mf);
-            if (t > 0) { p = 1; } else { t = GFRS(S, mf); }
+            if (t > 0) { p = 1; }
+            elif (GFTP(S, mf) == 0) { t = GFRS(S, mf); }
+            else {   # 6.8.0: what a generic method returns at this step's binding (`_mch_mres`: a `: *U`'s U too)
+                if (_gen_ret_ann(S, mf) > 0) { p = 1; }
+                t = _mch_mres(S, rs, i + 1, mo);
+            }
             i = mc + 1;
         } else {
             var fi2 = FINDFIELD(S, t - 1, TOKVAL(S, i + 1));
@@ -3969,6 +4161,27 @@ fn _gen_call_psid(S, b, o, fi): i64 {
     if (ann < 0) { return 0; }
     _gen_call_targs(S, b, o, fi);
     return _gen_ann_bound(S, fi, ann, _gct_c0, _gct_c1);
+}
+# ⛔ 6.8.0 (met beside AGENT DEFAULT a36) — A GENERIC CALL'S STRUCT RESULT BY VALUE, TYPED BY ITS TOKENS AS A PLAIN CALL'S.
+# The chain reader typed a generic's `: *T` alone (6.7.11), and a generic method's result not at all, so a struct-typed
+# field after one was no struct value to the word slots 6.7.17's D106 / D111 (the user's D106) refuse: `y = gbox(GL).v;`,
+# `take(gbox(GL).v)`, `if (gbox(GL).v)`, `return gbox(GL).v;` took the field's FIRST WORD in silence, where `mkb().v` is
+# refused — as `return gmk(1);` / `return idv(GL);` / `return o.gv(GL);` from a fn declared a scalar or a pointer, whose
+# value is judged before its parse, and `*o.gm(p)` of a `: *U` method (`var l: P3 = *o.gm(p);` bound a handle to the
+# first word: SIGSEGV). The struct the call at token `b` returns: a fixed `: S` / `: Bx<P3>`, a `: T` at the struct T
+# binds, a `: Bx<T>`'s instance — without instantiating a fn. 0 = none. CHANGELOG [6.8.0]
+fn _gen_call_vsid(S, b, o, fi): i64 {
+    if (_MONOMORPH_OK == 0) { return 0; }
+    var t = GFRS(S, fi);
+    if (t <= 0) {
+        var sg = _gi_sc;
+        t = _gen_ret_bound(S, fi, b, o);
+        _gi_sc = sg;
+        return _gu_okc(t);
+    }
+    if (_gz_gbase(S, t) == 0) { return _gu_okc(t); }
+    _gen_call_targs(S, b, o, fi);
+    return _gu_okc(_gu_inst_g(S, fi, t, _gct_c0, _gct_c1));
 }
 # The binding the call at token `b` (its `(` at `o`, `fi` the base) instantiates with — its explicit type arguments,
 # or those its arguments infer — into `_gct_c0` / `_gct_c1`. Shared by the two readers of a generic call's `: *T`.

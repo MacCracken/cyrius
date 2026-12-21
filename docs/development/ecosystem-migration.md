@@ -366,7 +366,9 @@ in an `#inline` fn and in a generic's instance. Through 6.7.24 it returned P3's 
 Write `p.x` or `load64(p)` for the first word, or `return p;` to hand the record on as the other pointer type (a
 deliberate reinterpretation, which a pointer return converts as it always has). Unchanged: `return *p;` into a `*P3`
 is p (a24); an untyped return of `*p` is the first word; a struct of 8 B or less and a `Str` keep their word. No file in
-the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+the cyrius repo or in the twelve folded stdlib libraries changes (measured). A generic's instance is judged to its end:
+through 6.7.24 the rest of its body was read as the generic's own once it had called another generic at a new type
+(`var l: P3 = idv(GL); return l;` in a `: *T` generic called at `T = P2`).
 
 #### A struct call result returned from a fn declared a pointer stops compiling (met beside a32)
 
@@ -378,15 +380,34 @@ pointer to it outlives the return: return a pointer to a record that does (`allo
 to return the struct. Unchanged: a result of 8 B or less and a `Str` keep their word. No file in the cyrius repo or in
 the twelve folded stdlib libraries changes (measured).
 
+#### A generic call's struct result, or a field of one, in a word slot stops compiling (met beside a36)
+
+With `fn idv<U>(u: U): U`, `fn gbox<U>(u: U): Box<U>` and generic methods `gv<U>(self, u: U): U` / `gm<U>(self, u: *U):
+*U`, a struct over 8 B that such a call returns by value is refused where a plain call's is: `return idv(GQ);`, `return
+o.gv(GQ);` from a fn returning `i64` or a pointer (*a struct value cannot be returned as i64 - 'idv' returns the struct
+'Q'*), and its struct-typed field, or a `*` of a `: *U` method's pointer, in any word slot — `y = gbox(GQ).v;`,
+`take(o.gb(GQ).v)`, `if (gbox(GQ).v)`, `y = *o.gm(p);` (*cannot assign 'y' from 'gbox(GQ).v', which is the struct
+'Q'*). Through 6.7.24 each used the struct's FIRST WORD, silently, where `return mkp();` and `y = mkb().v;` were
+refused. Bind a field (`gbox(GQ).v.a`) or declare the struct. What now works: `var l: Q = *o.gm(p);` and `take2(*o.gm(p))`
+into a by-value parameter copy the struct (they read its first word as an address: SIGSEGV). A result of 8 B or less
+keeps its word. No file in the cyrius repo but the release's own test rows, and none in the twelve folded stdlib
+libraries, changes (measured).
+
 #### A generic returning a struct through its type parameter has no scalar instance (met beside a32)
 
 `fn g<T>(x: T): T { return mkp(); }` — or `return q;` of a `q: Q` or of an inline global `GQ`, `return *p;` of a `p: *Q`
 (`*w.p`, `*gp()`, `*fncall0(&gp)`, a generic's `*gg(1)` of a `: *Q`, a handle's `*h`, `*GP` of a `*Q` global or a handle
 global, `**pp`, `*(*pp)` and `**GPP` of a `**Q`, `**gpp()` of a `: **Q`, `*p` of a `p: *Box<T>`), through `: T`, and a
-struct value (`return *p;`, `return GQ;`) through `: *T` or `: **T` — is a stub at a scalar T, as `var y: T = mkp();` is
-since 6.7.16's D1: `g(5)`, `g<i64>(..)` are refused at the call (*generic 'g' has no i64 (or other scalar) instance*),
-the note naming the returned value; so are `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) and `var h: *T = *p;` with
-`p: *Q` (or `*GP`), and `var y: T = GQ;` / `y = GQ;` of an inline global. Through 6.7.24 the T = i64 instance used the
+struct value (`return *p;`, `return GQ;`) through `: *T` or `: **T`, in every spelling a plain fn returning `i64` or
+`*i64` refuses (a36: `*(p)`, `*(w.p)`, `**(pp)`, `*(1 + p)`, `*(&GQ)`, `*(&l)`, `*idp(p)` of a `: *U` generic, `*self`,
+`b.v` of a `b: Box<Q>`; `return l;` of a local whose declaration copies one — `var l: Q = GQ;`, `= q;`, `= p;` of a `*Q`
+name, `= *p;`, `= o.q;`, `= q.dup();`, `= a + b;`, the untyped `var l = GQ;` / `= q.dup();`, a copy of a copy, a call
+with an explicit two-type list or a closure's body among its arguments, `= pick<Q, i64>(GQ, 1);`, `= mkq(fncall0(|| {
+return 1; }));`, and such a call returned itself, `return pick<Q, i64>(GQ, 1);`, `return mkq(fncall0(|| { .. })).dup();`)
+— is a stub at a scalar T, as `var y: T = mkp();` is since 6.7.16's D1: `g(5)`, `g<i64>(..)` are refused at the call
+(*generic 'g' has no i64 (or other scalar) instance*), the note naming the returned value; so are `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) and `var h: *T = *p;` with
+`p: *Q` (or `*GP`), and `var y: T = GQ;` / `y = GQ;` of an inline global, or of such a local or dereference. Through
+6.7.24 the T = i64 instance used the
 struct's first word (and `var h: *T = *p;` warned at the base even when every call bound a struct). `return mkp();`
 through `: *T` is refused at the definition: a temporary at every T. Call it at a struct T, or return a value of T. One
 file in the cyrius repo changes bytes, none its run: tests/tcyr/crossos/struct_handle_deref.tcyr, whose `rxo<T>` (called
