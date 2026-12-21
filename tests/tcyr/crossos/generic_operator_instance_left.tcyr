@@ -8,7 +8,7 @@
 # instance's body had left its own records there: gk's first word was passed as its address, a SIGSEGV on every
 # target (6.7.24). Each row below is the FIRST use of its instance, so the instance is made at its operator: a local,
 # a field, a call's result, a dereference and a global as the left operand, results of 24 bytes and of one word, and an
-# 8-byte left operand (by value, which never met it). Every fn of `tight` has no local of its own.
+# 8-byte left operand (by value, which never met it). Each `t_` fn takes its operands as parameters, so its left operand is that fn's own.
 #
 # In this directory so every cross-OS leg runs it. CHANGELOG [6.8.0]
 include "lib/syscalls.cyr"
