@@ -464,6 +464,19 @@ non-pointer to typed pointer* at the base of a generic only ever called at a str
 struct T. A `T`-typed field and a field of 8 B or less keep their word. No file in the cyrius repo but the release's own
 test rows, and none in the twelve folded stdlib libraries, changes (measured).
 
+#### A struct-returning fn returns a global's or a struct-typed field's value as a copy (a35)
+
+What now compiles: in a fn declared `: P3` over 8 B, `return GL;` of an inline `P3` global (`(GL)` too), `return
+GO.s;` / `return (GO).s;` / `return w.o.s;` of a struct-typed field, `return p.s;` through a `*O`, `return b.v;` of a
+local `Box<P3>`, a local's, a by-value parameter's or a temporary's field (`return l.s;`, `return mk().s;`) — in an
+`#inline` fn, a generic's instance at `T = P3` and a method too. Each returns a copy, the bytes `return &GL;` (6.7.13)
+emits. Through 6.7.24 over 16 B they were refused (*struct-return: identifier is not a local*, *struct-return fn: return
+must be a bare local identifier ...*) and at 9-16 B (*... two registers ... got `GL`*); the workaround `return &GL;` or
+`var t: P3 = GL; return t;` keeps working and means the same. Nothing that compiled changes, and 8 B or less already
+returned the value. A global or field of ANOTHER struct stays refused, now naming it at every size (*a fn returning the
+struct `P3` takes a value of that struct, or a pointer to one — got `GO.q` (a `P2`)*). No file in the cyrius repo but
+the release's own test rows, and none in the twelve folded stdlib libraries, changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

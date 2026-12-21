@@ -2511,8 +2511,8 @@ a `p: *P3` (a handle's `*h`, `*GP` of a `*P3` global or a handle global, `**pp`,
 `*w.p` of a `*P3` field, `*gp()` / `*w.pq()` / `*fncall0(&gp)` / a generic's `*gg(1)` of a `: *P3` call or method,
 `**gpp()` of a `: **P3` one, `*p` of a `p: *Box<T>`, `*(p + 0)`), and a struct VALUE through `: *T` / `: **T`
 (`return *p;`, `return GL;`) — the note says *'g' returns a struct over 8 bytes through its return type, which names
-its type parameter*; at `T = P3` it is the struct (through `*T`, p or `&GL`; a struct return takes no global by value,
-so `return GL;` through `: T` is refused there, *identifier is not a local*); through 6.7.24 the base returned the
+its type parameter*; at `T = P3` it is the struct (through `*T`, p or `&GL`; through `: T`, `return GL;` is a copy of
+GL there since 6.8.0's a35 — through 6.7.24 refused, *identifier is not a local*); through 6.7.24 the base returned the
 struct's first word. A call's RESULT through `: *T` is a temporary at every T: refused at the definition (*a struct
 value cannot be returned as \*T - 'mk' returns the struct 'P3'*), as `var h: *T = mk(9);` is D14's there. A generic
 struct is sized by its base record, its layout at `T = i64` (`Box<T> { v: T; n; }` is 16 bytes there, `W<T> { v: T;
@@ -2776,6 +2776,17 @@ address as the struct (`h<i32>(4)` was the slot's refusal). A name typed with no
 `T`), a `**S` — holds no struct at any `T`, so `fn h<T>(x: T): S8 { var n = 5; return &n; }` is refused at the `&n`
 with the words above, called or not, as in a non-generic fn (6.7.16, the user's D2 of 2026-10-19; through 6.7.15 such a
 generic compiled when it was never called, or called only with an integer).
+
+⚠ **`return GL;` and `return GO.s;` return a copy, at every size (6.8.0, agent default a35).** A fn declared `: S`
+returns a local of S, a call returning S — and a GLOBAL of S and a struct-typed FIELD of S: `return GL;`, `return
+(GL);`, `return GO.s;`, `return (GO).s;`, `return w.o.s;`, `return p.s;` through a `*O`, `return b.v;` of a local
+`Box<S>`, a local's or a by-value parameter's field, a temporary's (`return mk().s;`). Each returns a copy, as `return
+&GL;` (above) and `var t: S = GL; return t;` do — the bytes `return &GL;` emits — so writing the result leaves GL as it
+was; in an `#inline` fn, a generic's instance at `T = S` (`fn g<T>(x: T): T { return GL; }`) and a method (`return
+self.s;`) alike. Through 6.7.24 a fn over 16 bytes refused them (*struct-return: identifier is not a local*,
+*struct-return fn: return must be a bare local identifier …*) and one of 9-16 bytes too (*… two registers … got `GL`*);
+8 bytes or less returned the value already. A global or field of ANOTHER struct is refused by name at every size, in
+the words the 8-byte class uses (*… takes a value of that struct, or a pointer to one — got `GO.q` (a `P2`)*).
 
 ⚠ **Through a fn pointer (6.7.11), the callee written `&f`.** `fncall1(&mk, 5)` and `callptr(&mk, 5)`
 know their callee, and carry its struct result as `mk(5)` does — the hidden pointer over 16 bytes,

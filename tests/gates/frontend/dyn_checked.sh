@@ -402,7 +402,7 @@
 #       RF1 the filed repro verbatim (exit 14 = 7 + 7) on x86, and on aarch64 (qemu), cx (cxvm) and PE (wine) with
 #       the compilers the A legs built; RF2-RF5 a dyn of ANOTHER trait returned is refused by name, once — a field
 #       (bare, wrapped), a local, a global (the local's and the global's were "used as a value"); RF6 a plain 16 B
-#       struct's `return w.q;` keeps its documented two-register refusal; RF7 a plain struct field returned from a
+#       struct's `return w.q;` is a copy (6.8.0's a35; it kept the two-register refusal through 6.7.24); RF7 a plain struct field returned from a
 #       dyn fn keeps F5; RF8 a dyn global private to another file is refused as every read of it is, and a
 #       `#deprecated` one warns at the return; RF9 tests/tcyr/crossos/dyn_field_return.tcyr (the count derived)
 #       under CYRIUS_IR=1 / 3 and CYRIUS_DCE=1, on qemu-aarch64, cxvm and wine. (Met with it) a dyn field read
@@ -1494,7 +1494,7 @@ refused rf2 "cannot return dyn Tr2 'o2' (a field) ${RFX}" "RF2: \`return p.o2;\`
 refused rf3 "cannot return dyn Tr2 'o2' (a field) ${RFX}" "RF3: \`return (p.o2);\` wrapped, through a handle" "${RFH}fn f(x): dyn Tr { var p: H = x; return (p.o2); }\nsyscall(60, 0);\n"
 refused rf4 "cannot return dyn Tr2 'd2' ${RFX}" "RF4: \`return d2;\`, a dyn local of another trait (was \"used as a value\")" "${RFH}fn f(q: *Q): dyn Tr { var d2: dyn Tr2 = q; return d2; }\nsyscall(60, 0);\n"
 refused rf5 "cannot return dyn Tr2 'G2' ${RFX}" "RF5: \`return G2;\`, a dyn global of another trait (was \"used as a value\")" "${RFH}fn f(): dyn Tr { return G2; }\nsyscall(60, 0);\n"
-refused rf6 "a fn returning the 9-16 byte struct \`P2\` is returned in two registers, so \`return\` takes a local of that struct or a call returning it — got \`w\`" "RF6: \`return w.q;\` of a plain 16 B struct field keeps its documented refusal" "${RFH}struct P2 { x; y; }\nstruct WQ { a; q: P2; }\nfn f(w: *WQ): P2 { return w.q; }\nsyscall(60, 0);\n"
+exits rf6 42 "RF6: \`return w.q;\` of a plain 16 B struct field is a copy (6.8.0's a35; it was the two-register refusal)" "${RFH}struct P2 { x; y; }\nstruct WQ { a; q: P2; }\nfn f(w: *WQ): P2 { return w.q; }\nfn main(): i64 { var w: WQ = WQ { 1, 30, 12 }; var t: P2 = f(&w); w.q.x = 5; return t.x + t.y; }\nsyscall(60, main());\n"
 refused rf7 "cannot form dyn Tr from this expression" "RF7: a plain struct field returned from a dyn fn keeps F5" "${RFH}struct P2 { x; y; }\nstruct WQ { a; q: P2; }\nfn f(w: *WQ): dyn Tr { return w.q; }\nsyscall(60, 0);\n"
 printf 'private\npublic trait Tr { fn v(self): i64; }\npublic struct Q { n; }\nimpl Tr for Q { fn v(self): i64 { return self.n; } }\nvar GQ = Q { 3 };\nvar GD: dyn Tr = &GQ;\n' > "$T/rf/a.cyr"
 printf 'include "a.cyr"\nfn f(): dyn Tr { return GD; }\nsyscall(60, 0);\n' > "$T/rf/m8.cyr"

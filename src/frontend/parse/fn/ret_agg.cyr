@@ -250,14 +250,49 @@ fn _ret_ptr_src(S): i64 {
     if (_ret_slot_amp(S, a, pe) == 1) { return _ret_park_copy(S); }   # 6.7.14 (D19 (a)): `&h`, a slot
     var ps = _hl_dpsid(S, a, pe);   # 6.7.13 (D4 (a)): `& IDENT` of an inline struct too
     var kind = 1 + 2 * _hl_damp;
-    if (ps <= 0) { return 0 - 1; }
+    if (ps <= 0) { return _ret_sval(S, a, pe, e); }   # 6.8.0 (a35): a global's or a struct-typed field's value
     if (_dx_plain(S, ps) == 0) { return 0 - 1; }
     if (ps == _cur_fn_ret_sid) { if (pe == a + 1) { if (FINDLOCAL(S, TOKVAL(S, a)) >= 0) { return 0 - 1; } } }
     if (ps != _cur_fn_ret_sid) { _ret_ptr_refuse(S, st, a, pe, ps, kind); }
-    PCMPE(S);
-    var h = _HTEMP(S);
-    _HTSTORE(S, h);
-    return _ret_ptr_copy(S, h);
+    return _ret_park_copy(S);
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a35, the coordinator's, 2026-12-21) — `return v;` IN A FN RETURNING THE STRUCT S BY VALUE, v AN
+# INLINE S GLOBAL OR A STRUCT-TYPED FIELD OF S, IS A COPY OF v, as `return &GL;` (6.7.13's D4 (a)) and `var t: S = GL;
+# return t;` are: the arms took a local's name or a call, so over 16 B `return GL;`, `return (GL);`, `return GO.s;`,
+# `return p.s;` through a `*O`, `return b.v;` of a local `Box<P3>` were refused ("struct-return: identifier is not a
+# local", "return must be a bare local identifier ..."), at 9-16 B "... two registers ... got `GL`". The value's address
+# — a global's static one, as `&GL` takes it; a field's from its whole-field record (`_sfv_rret`), wherever the field
+# lives: a global, this frame, past a pointer, a temporary — is parked and S's bytes copied through it into a temp, as
+# for `return &GL;`. A value of another struct is refused by name in the 8 B class's words (`_ret_sid_refuse`). In an
+# `#inline` fn and a generic's instance at T = S alike. CHANGELOG [6.8.0]
+# The value [a, pe) (unparenthesised; the terminator at e) that `_hl_dpsid` types no pointer: the temp, the cursor on
+# e; -1 = not this shape (cursor kept).
+fn _ret_sval(S, a, pe, e): i64 {
+    var t = 0;
+    if (pe == a + 1) { t = _ret_gsid(S, a); }
+    else { t = _sfv_ty(S, a, pe); }
+    if (t <= 0) { return 0 - 1; }
+    if (t != _cur_fn_ret_sid) {
+        _ret_sid_refuse(S, a, _src_span_nm(S, a, pe, TOKVAL(S, pe - 1)), 0 - 1, t, 0);
+        return _ret_park_copy(S);
+    }
+    if (pe == a + 1) {
+        EVADDR(S, FINDVAR(S, TOKVAL(S, a)));
+        STI(S, e);
+    } else { _sfv_rret(S, a); }
+    return _ret_park_h(S);
+}
+# The struct of the inline GLOBAL name token `a` (no local or capture of its name here, nor a fn its file reaches
+# first: `_mod_fn_first`), as `&` takes it (`_hl_amp_sid`); else 0.
+fn _ret_gsid(S, a): i64 {
+    if (TOKTYP(S, a) != 2) { return 0; }
+    var noff = TOKVAL(S, a);
+    if (GINFN(S) == 1) {
+        if (FINDLOCAL(S, noff) >= 0) { return 0; }
+        if (_hl_capn(S, noff) == 1) { return 0; }
+    }
+    if (_mod_fn_first(S, noff) == 1) { return 0; }
+    return _hl_amp_sid(S, noff);
 }
 # `return &w.s;` (`a` the value's `&`, a `.` two tokens on): the address of a field, which D3 (b) refuses by
 # name — parsed here (`_addr_field_post`: once, the parse in step), so the pair class's "two registers" and the
@@ -271,6 +306,10 @@ fn _ret_addr_field(S, a): i64 {
 # The value parsed as a pointer, parked (`_HTEMP`) and the fn's struct copied through it into a temp: the temp.
 fn _ret_park_copy(S): i64 {
     PCMPE(S);
+    return _ret_park_h(S);
+}
+# ... the pointer already in rax (6.8.0).
+fn _ret_park_h(S): i64 {
     var h = _HTEMP(S);
     _HTSTORE(S, h);
     return _ret_ptr_copy(S, h);

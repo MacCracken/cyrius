@@ -209,6 +209,8 @@ fi
 # 6.7.14: that park is `_ret_park_copy`, shared with `return &h;` of a handle / `*T` / untyped `self` (D19 (a) refuses
 # it, once, `_ret_slot_amp`) — the same one slot (parse/fn/ret_agg.cyr — issues/2026-10-15-return-address-of-handle-or-
 # pointer-in-struct-fn.md).
+# 6.8.0 (a35): the one park is `_ret_park_h` — `_ret_ptr_src`'s, `_ret_park_copy`'s and `return GL;` / `return GO.s;`'s
+# (`_ret_sval`: a global's or a struct-typed field's address) — one slot per return (parse/fn/ret_agg.cyr).
 # 6.7.13 (D34 A): _vrcv_demit — `var v: f64v2 = *p;` / `v = *p;` with `p: *V` parks the operand's pointer while the
 # vector's 16 / 32 bytes are copied through it into the local (a frame slot: a vector local lives in a fn;
 # parse/decl/vector.cyr — issues/archived/2026-10-13-vector-dereference-into-vector-local-decision.md).
@@ -230,7 +232,7 @@ fi
 # 6.7.17 (D23 A): _dst_vec — `*pv = v` through a `*V` parks the pointer while `_dvec_rcv` copies the whole vector through
 # it (a frame slot in a fn, a dead global at top level; parse/deref_store.cyr — issues/2026-10-21-vector-value-in-a-word-position-
 # beyond-d100-d101.md row 1).
-HT_SPEC="PARSE_SWITCH:1 PARSE_MATCH:1 _stmt_qmark:3 _term_q:3 PARSE_FOR:4 _gv_target:1 _await_coro_suspend:1 _await_coro_force:1 _await_spill:1 _ptr_park:1 _w128_tmp:1 _pd_nreorder:1 _sarg_snap:2 _hl_gtemp:1 _hl_pval_ra:1 _hl_dx_src:1 _dlo_park:1 _hl_psrc_copy:1 _fsc_psrc:1 _ret_ptr_src:1 _ret_park_copy:1 _dst_struct:1 _dlo_vec:1 _pe_vtemp:1 _op_park_top:1 _vrcv_dparse:1 _dvi_park:1 _istr_rax_into:1 _psl_store:2 _istr_amp_cap:1 _dst_vec:1"
+HT_SPEC="PARSE_SWITCH:1 PARSE_MATCH:1 _stmt_qmark:3 _term_q:3 PARSE_FOR:4 _gv_target:1 _await_coro_suspend:1 _await_coro_force:1 _await_spill:1 _ptr_park:1 _w128_tmp:1 _pd_nreorder:1 _sarg_snap:2 _hl_gtemp:1 _hl_pval_ra:1 _hl_dx_src:1 _dlo_park:1 _hl_psrc_copy:1 _fsc_psrc:1 _ret_park_h:1 _dst_struct:1 _dlo_vec:1 _pe_vtemp:1 _op_park_top:1 _vrcv_dparse:1 _dvi_park:1 _istr_rax_into:1 _psl_store:2 _istr_amp_cap:1 _dst_vec:1"
 ht_attr=$(for f in $(find src/frontend src/common src/backend -name '*.cyr'); do
     awk '/^fn /{fn=$2; sub(/\(.*/,"",fn)} /_HTEMP\(S\)/{ if ($0 !~ /fn _HTEMP/) print fn }' "$f"
 done | sort | uniq -c | awk '{print $2":"$1}')
