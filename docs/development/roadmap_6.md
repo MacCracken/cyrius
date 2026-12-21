@@ -228,7 +228,10 @@ the register picker the rv64 emitters are written against, so the port starts af
   under qemu), `src/backend/riscv64/`, the syscall peer and map, the 70 self-host emitters, the DCE scan. Gates 1 – 3, and
   a qemu rehearsal of gate 4 (r1 == r2 under qemu-riscv64). Beside the seams, a tooling bite:
   [cyrlint's init-order rule warns a "silent zero" that is an address or a constant](issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
-  (placed by the 6.8.0 integration, 2026-12-21).
+  (placed by the 6.8.0 integration, 2026-12-21). And agnos's two filings (the user, 2026-12-21: "added issues by agnos will
+  go into 6.8.1 work"), both waiting on agnos's `1.58.0` tag, which assigns the numbers:
+  [the `thread_create` #117 – `thread_self` #120 peers, and `lib/thread_agnos.cyr` made concurrent](issues/2026-12-21-agnos-sys-thread-117-120-peers.md)
+  and [`fd_wait_ready` on a pipe and on the keys, and `AO_APPEND`](issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
 - **6.8.2** — rv64 whole under qemu and shipped as a cross compiler (gate 5): scalar float, SIMD (per-lane scalar under
   RV64GC), u128, struct pairs, the remaining emitters, the CLI and install plumbing, a CI arm, the corpus column. Beside
   it, as a lane: [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
