@@ -1139,8 +1139,8 @@ fn _ilsp_body(S, fi, rec, k): i64 {
     }
     return n;
 }
-# The struct-operator state `st` of a statement of a body from `bs` (record `rec`) after its token `i` (type `t`, the one
-# before it `pv`): bit 0 it holds a binary `+ - * /` (`_is_op_dispatch_tok`, an operand ending before it), bit 1 an
+# The struct-operator state `st` of a statement of a body from `bs` (record `rec`) after its token `i` (type `t`, the
+# one before it `pv`): bit 0 it holds a binary `+ - * /` (`_is_op_dispatch_tok`, an operand ending before it), bit 1 an
 # operand name that may be a struct value (`_ilsp_sv`; a field's name is its chain's, a declared name and a type are
 # none). 3 = both: a struct's operator fn may run. A `;` starts the next statement.
 fn _ilsp_sop(S, rec, bs, i, t, pv, st): i64 {
