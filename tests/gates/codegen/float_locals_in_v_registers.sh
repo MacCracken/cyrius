@@ -12,12 +12,14 @@
 # (aarch64/emit.cyr, above EFREG_NREG): S1, a store of a value made in a d register takes it from there; L, a load of
 # a general register stored into a local loads the local's register; O, an operation reads the register in place. It
 # landed only after measuring (6.8.0's B9: faster on a Raspberry Pi 4 and an Apple M5 Pro): the f64-locals pair loop
-# 401 -> 220 ms and 286 -> 137 ms, the struct-value loop 464 -> 254 and 344 -> 161, the f32 column product 60.8 -> 57.7
-# and 63.6 -> 60.1 (medians of 25 interleaved runs).
+# 401 -> 233 ms and 289 -> 136 ms, the struct-value loop 464 -> 256 and 346 -> 162, the f32 column product 60.8 -> 57.7
+# and 64.0 -> 60.2 (medians of 25 interleaved runs).
 #
 # ROWS. aarch64 code from src/main_aarch64.cyr, read by llvm-objdump (FAIL by name without it).
 #   (1) the issue's f64-locals pair loop: its innermost loop loads no float operand from the frame (`ldur d`), stores
-#       none there, and holds at most 10 frame references (j and pj, i64; 33 before), at its 80 instructions.
+#       none there, moves none from v16-v31 into a temporary (each operation reads its register in place: the
+#       temporary is proven dead on every path after it, `_a64fr_ddead`), and holds at most 10 frame references (j and
+#       pj, i64; 33 before), at its 80 instructions.
 #   (2) the struct-value loop (operator and len2 `#inline`, a2): the same, 14 frame references at most (41 before).
 #   (3) the shapes: S1 (`fmov d16+, d0`), L (`ldr d16+` / `ldr s16+`), O (an operation reading v16-v31).
 #   (4) the refusals: a local waiting across a call keeps its slot (`rc`), as does one whose address is taken (`ad`), and
@@ -26,11 +28,13 @@
 #       the hardware) and the two loops' digest; the row builds for Mach-O arm64 too.
 #
 # MUTATION PROOF (programs/dev/mutate.cyr): the landing ignored (S1 across an if-expression's join, 4, 5); a call not
-# recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1).
+# recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's
+# target not walked for an operand's deadness (it then proves less, 1).
 # mutant: landing_ignored src/backend/aarch64/emit.cyr _a64fr_tidy "if (q > lo) { if (_a64fr_landed(q) == 0) {" => "if (q > lo) { if (1 == 1) {" -> "(4) lnd"
 # mutant: call_unrecorded src/backend/aarch64/emit.cyr _a64fr_word "    if ((w & 0xFC000000) == 0x94000000) { vec_push(_frs_calls, p); return 0; }" => "    if ((w & 0xFC000000) == 0x94000000) { return 0; }" -> "(4) rc"
 # mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "        if ((w & 0x40000000) != 0) { return _a64fr_ref(0 - imm, 1, nslot); }" => "        if ((w & 0x40000000) != 0) { return 0; }" -> "(4) ad"
 # mutant: class_off src/backend/aarch64/emit.cyr EFREG_NREG "fn EFREG_NREG(S): i64 { return 16; }" => "fn EFREG_NREG(S): i64 { return 0; }" -> "(1) f64"
+# mutant: branch_unwalked src/backend/aarch64/emit.cyr _a64fr_dd "                vec_push(_a64fr_stk, tg);\n" => "                return 0;\n" -> "(1) f64"
 # CHANGELOG [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -125,18 +129,21 @@ while read -r l ninsn nref rw; do
         # the innermost loop of kern: from the highest backward `b`'s target to that `b`
         set -- $(awk '{ a = $1; sub(/:$/, "", a); if ($2 == "b") { t = $3; sub(/^0x/, "", t); while (length(t) < length(a)) t = "0" t
                          if (t < a && t > top) { top = t; bj = a } } A[NR] = a; L[NR] = $0 }
-                   END { c = 0; f = 0; d = 0; s = 0
+                   END { c = 0; f = 0; d = 0; s = 0; m = 0
                          for (i = 1; i <= NR; i++) if (A[i] >= top && A[i] <= bj) { c++
                              if (L[i] ~ /\[x29, #-/) f++
                              if (L[i] ~ /ldur[ \t]+d[0-9]+, \[x29/) d++
-                             if (L[i] ~ /stur[ \t]+d[0-9]+, \[x29/ || L[i] ~ /fmov[ \t]+x0, d0/) s++ }
-                         print c, f, d, s }' "$T/$l.dis")
-        if [ $# = 4 ] && [ "$1" -gt 0 ] && [ "$1" -le "$ninsn" ]; then ok "($rw) $l: $1 instructions in the inner loop (at most $ninsn: word for word)"
+                             if (L[i] ~ /stur[ \t]+d[0-9]+, \[x29/ || L[i] ~ /fmov[ \t]+x0, d0/) s++
+                             if (L[i] ~ /fmov[ \t]+d[0-9], d(1[6-9]|2[0-9]|3[01])$/ || L[i] ~ /fmov[ \t]+d1[0-5], d(1[6-9]|2[0-9]|3[01])$/) m++ }
+                         print c, f, d, s, m }' "$T/$l.dis")
+        if [ $# = 5 ] && [ "$1" -gt 0 ] && [ "$1" -le "$ninsn" ]; then ok "($rw) $l: $1 instructions in the inner loop (at most $ninsn: word for word)"
         else bad "($rw) $l: '$*' (want an inner loop of 1..$ninsn instructions)"; fi
-        if [ $# = 4 ] && [ "$3" = 0 ] && [ "$4" = 0 ]; then ok "($rw) $l: no float operand loaded from the frame, none stored there"
+        if [ $# = 5 ] && [ "$3" = 0 ] && [ "$4" = 0 ]; then ok "($rw) $l: no float operand loaded from the frame, none stored there"
         else bad "($rw) $l: $3 float operands loaded from the frame (ldur d), $4 float values stored through x0 (want 0, 0)"; fi
-        if [ $# = 4 ] && [ "$2" -le "$nref" ]; then ok "($rw) $l: $2 frame references in the inner loop (at most $nref)"
+        if [ $# = 5 ] && [ "$2" -le "$nref" ]; then ok "($rw) $l: $2 frame references in the inner loop (at most $nref)"
         else bad "($rw) $l: $2 frame references in the inner loop (want at most $nref)"; fi
+        if [ $# = 5 ] && [ "$5" = 0 ]; then ok "($rw) $l: every operand read in place (no move from v16-v31 into a temporary)"
+        else bad "($rw) $l: $5 moves from v16-v31 into a temporary in the inner loop (want 0: O reads the register in place)"; fi
     else
         bad "($rw) the $l loop does not compile for aarch64: $(grep -m1 '^error' "$T/$l.err")"
     fi

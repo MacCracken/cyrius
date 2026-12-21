@@ -5059,9 +5059,9 @@ var _rasl_cap = 0;
 # A word moves in one instruction either way (`ldur d1, [x29, #o]` or `fmov d1, d16`), so a register saves the trip
 # through memory: a value made in a d register went through x0 to be stored, and a store read back waits for its
 # forward. MEASURED BEFORE IT LANDED (6.8.0's B9; medians of 25 interleaved runs; the rewrite is word for word, so
-# the executed instructions do not change): the issue's f64-locals pair loop 401 -> 220 ms on a Raspberry Pi 4 and
-# 286 -> 137 ms on an Apple M5 Pro, its struct-value loop 464 -> 254 / 344 -> 161, the scalar f32 column product
-# 60.8 -> 57.7 / 63.6 -> 60.1. A rewrite that only swapped each move for a register move was 2.6% SLOWER on the Pi
+# the executed instructions do not change): the issue's f64-locals pair loop 401 -> 233 ms on a Raspberry Pi 4 and
+# 289 -> 136 ms on an Apple M5 Pro, its struct-value loop 464 -> 256 / 346 -> 162, the scalar f32 column product
+# 60.8 -> 57.7 / 64.0 -> 60.2. A rewrite that only swapped each move for a register move was 2.6% SLOWER on the Pi
 # on that product (a general register's value, `ldr w0` then `fmov d16, x0`, costs the A72 a transfer through its load
 # pipe, and every operand read added a move), so three shapes lose their move:
 #   S1  `fmov x0, d0; stur x0, [s]`       -> `fmov dR, d0` (and the first a NOP when x0 is dead after)
@@ -5072,7 +5072,7 @@ var _rasl_cap = 0;
 # is read off the straight-line code that follows (`_a64fr_xdead`, `_a64fr_ddead`), never assumed. No code moves:
 # aarch64 has no NOP compactor, so the NOPs stay. CHANGELOG [6.8.0]
 var _a64fr_lm = 0;      # the landing map: a byte per instruction of [_a64fr_lo, _a64fr_hi), 1 where a branch lands
-var _a64fr_lmn = 0;     # its bytes
+var _a64fr_lmn = 0;     # its bytes (and `_a64fr_vis`'s entries)
 var _a64fr_lo = 0;
 var _a64fr_hi = 0;
 fn EFREG_NREG(S): i64 { return 16; }
@@ -5156,6 +5156,9 @@ fn _a64fr_lm_begin(lo, hi): i64 {
     if (n > _a64fr_lmn) {
         _a64fr_lmn = n + 4096;
         _a64fr_lm = alloc(_a64fr_lmn);
+        _a64fr_vis = alloc(_a64fr_lmn * 8);
+        var k = 0;
+        while (k < _a64fr_lmn) { store64(_a64fr_vis + k * 8, 0); k = k + 1; }
     }
     var i = 0;
     while (i < n) { store8(_a64fr_lm + i, 0); i = i + 1; }
@@ -5461,10 +5464,13 @@ fn _a64fr_fpw(w): i64 {
     return 0;
 }
 # 1 for a word whose FP registers `_a64fr_fuse` reads exactly and which does not branch: a scalar FP word, a move
-# between an FP and a general register, or a word of none (`_a64fr_gp`).
+# between an FP and a general register, a load or store of one FP register or a pair, or a word of none (`_a64fr_gp`).
 fn _a64fr_known(w): i64 {
     if (_a64fr_fpw(w) == 1 || _a64fr_gp(w) == 1) { return 1; }
     if ((w & 0x5F20FC00) == 0x1E200000) { return 1; }
+    if ((w & 0x0E000000) == 0x0C000000) {                                  # a load or store of an FP register
+        if ((w & 0x38000000) == 0x38000000 || (w & 0x3A000000) == 0x28000000) { return 1; }
+    }
     return 0;
 }
 # 1 for a word that touches no FP / SIMD register and does not branch: an integer data-processing word, or a load or
@@ -5475,20 +5481,39 @@ fn _a64fr_gp(w): i64 {
     if ((w & 0x0A000000) == 0x08000000) { if ((w & 0x4000000) == 0) { return 1; } }
     return 0;
 }
-# 1 when d<x> is dead at `q`: on every path from there a word writes it before any reads it — a branch's paths
-# followed (both of a conditional one), 256 words and 8 branches deep at most. A call, a branch out of the fn or a word
-# of no known form is a read; so is a `ret` for v0 (and v1) when the fn returns a vector in them (`_a64fr_rv`), and for
-# no other: cyrius returns every scalar, f64 and f32 included, in x0.
+# 1 when d<x> is dead at `q`: on every path from there a word writes it before any reads it. The paths are walked
+# depth first, a conditional branch's target put by (`_a64fr_stk`) and its fall-through walked on; a word already
+# walked in this query ends its path (whatever it reaches is being or was walked, and a read there answers 0 at
+# once), and 1,024 words in all end the query as live. A call, a branch out of the fn or a word of no known form is a
+# read; so is a `ret` for v0 (and v1) when the fn returns a vector in them (`_a64fr_rv`), and for no other: cyrius
+# returns every scalar, f64 and f32 included, in x0.
 var _a64fr_bud = 0;
-var _a64fr_rv = 0;   # the v registers a `ret` of this fn reads: 1 (a 16-byte vector in q0), 2 (32 bytes in q0:q1), else 0
+var _a64fr_rv = 0;    # the v registers a `ret` of this fn reads: 1 (a 16-byte vector in q0), 2 (32 bytes in q0:q1), else 0
+var _a64fr_vis = 0;   # an i64 per instruction of the fn: the query that last walked it (`_a64fr_gen`)
+var _a64fr_gen = 0;
+var _a64fr_stk = 0;   # the branch targets still to walk
 fn _a64fr_ddead(q, x, hi): i64 {
-    _a64fr_bud = 256;
-    return _a64fr_dd(q, x, hi, 0);
+    _a64fr_bud = 1024;
+    _a64fr_gen = _a64fr_gen + 1;
+    if (_a64fr_stk == 0) { _a64fr_stk = vec_new(); }
+    vec_truncate(_a64fr_stk, 0);
+    vec_push(_a64fr_stk, q);
+    while (vec_len(_a64fr_stk) > 0) {
+        var n = vec_len(_a64fr_stk) - 1;
+        var p = vec_get(_a64fr_stk, n);
+        vec_truncate(_a64fr_stk, n);
+        if (_a64fr_dd(p, x, hi) == 0) { return 0; }
+    }
+    return 1;
 }
-fn _a64fr_dd(q, x, hi, depth): i64 {
+# One path from `q`: 1 when it writes d<x>, or reaches a word walked already, before anything reads it.
+fn _a64fr_dd(q, x, hi): i64 {
     while (_a64fr_bud > 0) {
         _a64fr_bud = _a64fr_bud - 1;
         if (q < _a64fr_lo || q >= hi) { return 0; }
+        var v = _a64fr_vis + (q - _a64fr_lo) / 4 * 8;
+        if (load64(v) == _a64fr_gen) { return 1; }
+        store64(v, _a64fr_gen);
         var w = load32(_codebuf_base + q);
         var u = _a64fr_fuse(w, x);
         if (u == 2) { return 1; }
@@ -5496,10 +5521,9 @@ fn _a64fr_dd(q, x, hi, depth): i64 {
         if (w == 0xD65F03C0) { if (x < _a64fr_rv) { return 0; } return 1; }      # ret
         var tg = _a64fr_target(w, q);
         if (tg != 0 - 1) {
-            if (depth >= 8) { return 0; }
             if ((w & 0xFC000000) == 0x14000000) { q = tg; }
             else {
-                if (_a64fr_dd(tg, x, hi, depth + 1) == 0) { return 0; }
+                vec_push(_a64fr_stk, tg);
                 q = q + 4;
             }
         } else {
