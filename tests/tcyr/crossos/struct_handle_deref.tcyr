@@ -15,7 +15,11 @@
 # handle) into a `*P3` slot — a declaration, in a fn, in the declaration zone and after a statement, a literal's `*P3`
 # element, `return *p;` from a fn returning `*P3`, an `s: *P3` argument — is p, the record's address (AGENT DEFAULT a24,
 # 6.7.16's D73 for `*Str` applied to every struct): the declaration, the element and the return took the record's first
-# word (`run_psd`). An assignment into a `*P3` keeps copying into the pointee (6.7.11; 6.7.17's D14).
+# word (`run_psd`). An assignment into a `*P3` keeps copying into the pointee (6.7.11; 6.7.17's D14). `return *p;` of
+# another struct from a fn returning a typed pointer is refused (AGENT DEFAULT a32; the rows are the gate's): what such a
+# fn still returns — the first word of an untyped return, `*pp` of a `**P3`, a 1-word struct's and a `*Str`'s word, a
+# closure's own return, a generic's `*T` at T = P3, and the two spellings the refusal names (`p.x`, `p`) — is
+# `run_rx`'s.
 #
 # ⚠ WHY crossos/: a dereference copied into a frame, a by-value argument, a struct result and a byte-exact read of a
 # small struct are lowered by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and
@@ -312,6 +316,35 @@ fn run_psd(): i64 {
     assert_eq(f.x, 10, "... the record copied through the ***P3");
     return 0;
 }
+fn rxu(p: *P3) { return *p; }
+fn rxd(pp: **P3): *P2 { return *pp; }
+fn rx1(p: *S1): *P2 { return *p; }
+fn rx1u(p: *S1): *u8 { return *p; }
+fn rxs(s: *Str): *P2 { return *s; }
+fn rxc(p: *P3): *P2 { var c = |k| { return *p; }; return fncall1(c, 0); }
+fn rxg<T>(p: *T): *T { return *p; }
+fn rxo<T>(p: *P3): *T { return *p; }
+fn rxf(p: *P3): *P2 { return p.x; }
+fn rxl(p: *P3): *P2 { return load64(p); }
+fn rxp(p: *P3): *P2 { return p; }
+fn run_rx(): i64 {
+    var p: *P3 = mkq(10);
+    var p1: *S1 = r1();
+    p1.v = 5;
+    var s: *Str = str_from("ab");
+    assert_eq(rxu(p), 10, "an untyped return of *p is the first word (kept)");
+    assert_eq(rxd(&p), p, "return *pp; of a **P3 from a *P2 fn is the pointer *pp (kept)");
+    assert_eq(rx1(p1), 5, "a 1-word struct's *p into a *P2 return keeps its word, as the element does (kept)");
+    assert_eq(rx1u(p1), 5, "... into a *u8 return");
+    assert_eq(rxs(s), s.data, "a *Str's *s into a *P2 return keeps its first word, as the element and the argument do");
+    assert_eq(rxc(p), 10, "a closure's return *p; in a fn returning *P2 is the closure's own (the first word)");
+    assert_eq(rxg<P3>(p), p, "a generic's return *p; at T = P3 is p (a24)");
+    assert_eq(rxo<P3>(p), p, "a generic's *T return of a *P3's *p at T = P3 is p (a24)");
+    assert_eq(rxf(p), 10, "the refusal's field: return p.x; is the first word");
+    assert_eq(rxl(p), 10, "... and return load64(p);");
+    assert_eq(rxp(p), p, "the refusal's pointer: return p; hands the record on as a *P2");
+    return 0;
+}
 var GS: Str = Str { "hello", 5 };
 alloc_init();
 var z1 = run_reads();
@@ -320,6 +353,7 @@ var z3 = run_stores();
 var z4 = run_str();
 var z5 = run_amp();
 var z6 = run_psd();
+var z7 = run_rx();
 assert_eq(GHZ, GPZ, "zone var GHZ: *P3 = *GPZ; is GPZ (a24)");
 assert_eq(GWZ.p, GPZ, "zone W { *GPZ, 1 } stores GPZ");
 var GH9: *P3 = *GPZ;

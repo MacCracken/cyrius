@@ -330,6 +330,17 @@ the false warning *assigning non-pointer to typed pointer*: code that wanted the
 another struct take the first word. No file in the cyrius repo or in the twelve folded stdlib libraries changes
 (measured).
 
+#### `return *p;` of another struct from a fn returning a typed pointer stops compiling (a32)
+
+With `p: *P3`, `return *p;` from a fn returning `*P2` — or a `*Str`, a `**P2`, a `**P3`, a `*u8`, a `*i64` — is refused
+at the `*`: *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns '\*P2' - return 'p' itself, or
+bind a field*, as `W2 { *p, 1 }` and `idb(*p)` already are. `((*p))`, `*q` of a P3 handle and `**pp` of a `**P3` alike,
+in an `#inline` fn and in a generic's instance. Through 6.7.24 it returned P3's FIRST WORD as the pointer, silently.
+Write `p.x` or `load64(p)` for the first word, or `return p;` to hand the record on as the other pointer type (a
+deliberate reinterpretation, which a pointer return converts as it always has). Unchanged: `return *p;` into a `*P3`
+is p (a24); an untyped return of `*p` is the first word; a struct of 8 B or less and a `Str` keep their word. No file in
+the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -1131,13 +1131,105 @@ fn _istr_ldx(S, ft, ps): i64 {
     return _psv_vdx(S, ti, _slit_eend(S, ti), ps);
 }
 # `return <v>;` (the cursor on the value) in a fn returning `Str` or a `*S` (`_psv_rsid`): `*p` is p (`_psv_vdx`, 1:
-# parsed, the cursor on the `;`).
+# parsed, the cursor on the `;`). 6.8.0 (a32): in a fn returning any typed pointer — a `*T` step word (`_fn_ret_ps`; in
+# an inline replay the replayed fn's, `_ret_fi`) — `*p` of another struct is refused (`_psv_rxs`, 1: parsed). A fn
+# returning neither is told by that word alone, before `_psv_rsid` (a struct returned by value: `_cur_fn_ret_sid`).
 fn _istr_rdx(S): i64 {
-    var sid = _psv_rsid(S);
-    if (sid <= 0) { return 0; }
+    var sid = 0;
+    if (_cur_fn_ret_sid != 0) {
+        sid = _psv_rsid(S);
+        if (sid <= 0) { return 0; }
+    } elif (_fn_ret_ps(_ret_fi()) <= 0) { return 0; }
+    else { sid = _psv_rsid(S); }
     if (_psv_lead(S) == 0) { return 0; }
     var ti = GTI(S);
-    return _psv_vdx(S, ti, _hl_dx_end(S, ti, 5), sid);
+    var e = _hl_dx_end(S, ti, 5);
+    if (_psv_vdx(S, ti, e, sid) == 1) { return 1; }
+    if (_cur_fn_ret_sid != 0) { return 0; }   # a fn returning `Str`
+    return _psv_rxs(S, ti, e);
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a32, the coordinator's, 2026-12-21) — `return *p;` OF A STRUCT FROM A FN RETURNING A TYPED
+# POINTER THAT IS NO `*S` OF ITS OWN STRUCT IS REFUSED, in the words a literal's element (`W2 { *p, 1 }`, 6.7.17's D16
+# / D106) and an argument (`idb(*p)`) use: with `p: *P3`, `return *p;` from a fn returning `*P2` (a `*Str`, a `**P2`, a
+# `*u8`, a `*i64`) returned P3's FIRST WORD as the pointer, silently, where the element, the argument and the
+# declaration refuse it — `((*p))`, `*q` of a P3 handle and `**pp` of a `**P3` alike, in an `#inline` fn and in a
+# generic's instance. Into a `*P3` it is p (a24, `_psv_vdx`). A struct of 8 B or less, a `Str` and a dyn keep their
+# word, as the element keeps it (`_rcv_big`). CHANGELOG [6.8.0]
+# The value [ti, e) at the cursor, one dereference of such a struct: refused at its `*`, its operand parsed, the cursor
+# on `e` (1); else 0, nothing moved.
+fn _psv_rxs(S, ti, e): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (e < 0) { return 0; }
+    if (_psv_rtp(S) == 1) { return 0; }
+    var ds = _hl_dstar_e(S, ti, e, 0);
+    if (ds <= 0) { return 0; }
+    if (ds >= 2048) { return 0; }
+    if (_rcv_big(S, ds) == 0) { return 0; }   # 8 B or less, a `Str`, a dyn (no `*` reaches a tuple)
+    var k = _hl_dk;
+    _psv_rx_err(S, _hl_dna, _hl_dne, ds);
+    STI(S, ti + k + 1);   # the wrap's `(`s and the `*`
+    PARSE_FACTOR(S);
+    _pw_close(S, k);
+    return 1;
+}
+# 1 = the `return` is in a generic fn's base parse and its return type names a type parameter (`: *T`, T's base
+# binding there): each instance judges its own, as 6.7.17's D111 leaves a `: T` return (`_ssc_rtp`).
+fn _psv_rtp(S): i64 {
+    if (_inst_name != 0) { return 0; }
+    var fi = _ret_fi();
+    if (fi < 0) { return 0; }
+    if (GFTP(S, fi) == 0) { return 0; }
+    if (fi != _cur_fn_ix) { return 1; }
+    var c = _vsc_rt_at(S);
+    if (c < 0) { return 1; }
+    var e = _vsc_rt_end(S, c);
+    var i = c + 1;
+    while (i < e) {
+        if (TOKTYP(S, i) == 2) { if (_rcv_tp_base(S, i) == 1) { return 1; } }
+        i = i + 1;
+    }
+    return 0;
+}
+# The refusal at the dereference's `*` (token `a`, spelled [a, pe); its struct `ds`), once: "cannot return '*p', which
+# is the struct 'P3', from 'rpo', which returns '*P2' - return 'p' itself, or bind a field".
+fn _psv_rx_err(S, a, pe, ds): i64 {
+    if (_panic == 1) { return 0; }
+    if (_tn_once(S, a) == 0) { return 0; }
+    var fi = _ret_fi();
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": cannot return '");
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, a, pe, _hl_dnm));
+    PRSTR("', which is the struct '");
+    _sn_pr(S, ds);
+    PRSTR("', from '");
+    _psv_fnm(S, fi);
+    PRSTR("', which returns '");
+    _psv_rtn(S, fi);
+    PRSTR("' - return '");
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, a + 1, pe, _hl_dnm));
+    PRSTR("' itself, or bind a field\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 0;
+}
+# Fn `fi` as the source spells it: the fn being parsed by `_cur_fn_src` (a generic instance `rgo<P2>`), a replayed one
+# by its name.
+fn _psv_fnm(S, fi): i64 {
+    if (fi == _cur_fn_ix) { return PRSTR(S + 0xEC00000 + _cur_fn_src(S)); }
+    return PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+}
+# Fn `fi`'s `*T` return: `*` and T's struct (an instance's bound one, `_fn_rpsid`), else the type its step word names.
+fn _psv_rtn(S, fi): i64 {
+    PRSTR("*");
+    if (_fn_rpsid != 0) {
+        var ps = L64(_fn_rpsid + fi * 8);
+        if (ps > 0) { return _sn_pr(S, ps); }
+    }
+    return _dsr_tn(S, _fn_ret_ps(fi), 0);
 }
 # The struct whose `*p` a `return *p;` returns as p: `Str` in a fn returning `Str` (6.7.16's D20), S in a fn returning a
 # `*S` (its `*T` record, `_fn_rpsid`; a `**S` names none) — 6.7.16's D73 for `*Str`, 6.8.0's a24 for every S — in an

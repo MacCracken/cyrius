@@ -4683,6 +4683,14 @@ return took the record's first word as the address (`h.x` read through it: 139),
 points at, as `h = l` does (6.7.11: *An ASSIGNMENT from a dereference copies the struct*; into a `*P3` field and through
 a `**P3`, 6.7.17's D14, the user's: the slot is not rebound); only `*Str` rebinds there (D73). `*p` of another struct
 into a `*Q` declaration keeps the first word and the warning, and an untyped `var x = *p;` the first word.
+`return *p;` of another struct from a fn returning a typed pointer — a `*P2`, a `*Str`, a `**P2`, a `**P3`, a `*u8`, a
+`*i64` — is refused at its `*` (6.8.0; an agent default, a32, of 2026-12-21), in the words a literal's element (`W2 {
+*p, 1 }`) and an argument (`idb(*p)`) are refused there: *cannot return '\*p', which is the struct 'P3', from 'rpo',
+which returns '\*P2' - return 'p' itself, or bind a field*. `((*p))`, `*q` of a P3 handle and `**pp` of a `**P3` alike,
+in an `#inline` fn and in a generic's instance (`rgo<P2>`); through 6.7.24 it returned the record's first word as the
+pointer, silently. To return the first field write `p.x` (or `load64(p)`), to hand the record on as another pointer type
+return `p` itself. A struct of 8 B or less and a `Str` keep their word there, as in the element; an untyped return of
+`*p` is the first word, and an `i64` return of one over 8 B is 6.7.17's D111 refusal.
 
 **`*u` of a `Str` HANDLE is the header u points at**, as `*p` of a `*Str` is (6.8.0; an agent default, a13, of
 2026-12-20): a handle's word is the header's address. A handle here is a `Str` local or parameter that is no inline
