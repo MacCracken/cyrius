@@ -997,6 +997,409 @@ fn b4recv(): i64 {
     return 0;
 }
 
+# ── 6.8.0 (B6): the fields of a struct local whose address never escapes are register candidates ────────────────
+# The register picker judged every word of a struct local together and barred them all (src/frontend/parse/fn/body_pass.cyr
+# `_agg_bar`): since B6 a struct whose words only ever move at their own slots (B1's field slots) gives each word an
+# interval of its own — an i64 word the general class's, an f64 word the float class's — and one whose address is taken
+# anywhere (a lea: `&a`, a call taking it by value, a pair's rdx half, a narrow field's address form) stays in the
+# frame. Each `_r` fn below lets the picker take its struct; its `_m` twin is the same arithmetic with the struct's
+# address taken (`var k: *T = &a;`), so its words stay in memory: the same value. Shapes: the issue's pair kernel
+# (operator and len2 replayed), loop accumulators of i64, f64 and mixed words, a nested struct, a defer reading the
+# fields at the exit, a tail call passing them, a closure in the fn, the struct passed by value to a call and to a
+# replayed fn, a field read through a pointer the struct's address made, a copy, a union's word, a 16-byte pair result,
+# more f64 words than registers, a struct returned, a `*T` field's hop, an 8-byte struct, a field written in a branch, a
+# literal initialiser, `OP=` on fields, an f64 word live across a call.
+struct B6v { x: f64; y: f64; z: f64; }
+struct B6p { pos: B6v; m: f64; }
+struct B6i { a: i64; b: i64; c: i64; }
+struct B6h { k: i64; v: f64; w: f64; }
+struct B6o { v: B6v; n: i64; }
+struct B6q { k: i64; p: *B6i; }
+union B6u { i: i64; f: f64; }
+#inline
+fn B6v_sub(a: B6v, b: B6v): B6v { var r: B6v; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+#inline
+fn b6len2(a: B6v): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }
+fn b6len2_n(a: B6v): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }
+fn b6f(a: f64, b: f64): f64 { return a + b; }
+fn b6t3(a, b, c): i64 { return a * 10000 + b * 100 + c; }
+var B6BUF[64];
+var B6D = 0;
+var B6G = B6i { 4, 5, 6 };
+fn b6fill(n): i64 {
+    var i = 0;
+    while (i < n) {
+        var p: *B6p = &B6BUF + i * 32;
+        var t: f64 = f64_from(i);
+        p.pos.x = t * 0.013; p.pos.y = t * 0.007 - 0.1; p.pos.z = 0.3 - t * 0.011; p.m = 1.0 + t * 0.001;
+        i = i + 1;
+    }
+    return 0;
+}
+fn b6kern_r(n, h2: f64): f64 {
+    var rho: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var pi: *B6p = &B6BUF + i * 32;
+        var j = 0;
+        while (j < n) {
+            var pj: *B6p = &B6BUF + j * 32;
+            var d: B6v = pi.pos - pj.pos;
+            var r2: f64 = b6len2(d);
+            if (r2 < h2) { var q: f64 = h2 - r2; rho = rho + pj.m * (q * q * q); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return rho;
+}
+fn b6kern_m(n, h2: f64): f64 {
+    var rho: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var pi: *B6p = &B6BUF + i * 32;
+        var j = 0;
+        while (j < n) {
+            var pj: *B6p = &B6BUF + j * 32;
+            var d: B6v = pi.pos - pj.pos;
+            var kd: *B6v = &d;
+            var r2: f64 = b6len2(d);
+            if (r2 < h2) { var q: f64 = h2 - r2; rho = rho + pj.m * (q * q * q); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return rho;
+}
+fn b6acc_r(n): i64 {
+    var a: B6i; a.a = 0; a.b = 1; a.c = 0;
+    var i = 0;
+    while (i < n) { a.a = a.a + i; a.b = a.b * 3 % 1000003; a.c = a.c ^ (a.a + a.b); i = i + 1; }
+    return a.a + a.b * 7 + a.c * 13;
+}
+fn b6acc_m(n): i64 {
+    var a: B6i; a.a = 0; a.b = 1; a.c = 0;
+    var k: *B6i = &a;
+    var i = 0;
+    while (i < n) { a.a = a.a + i; a.b = a.b * 3 % 1000003; a.c = a.c ^ (a.a + a.b); i = i + 1; }
+    return a.a + a.b * 7 + a.c * 13;
+}
+fn b6facc_r(n, h: f64): f64 {
+    var a: B6v; a.x = h; a.y = 0.5; a.z = 0.0;
+    var i = 0;
+    while (i < n) { a.z = a.z + a.x * a.y; a.x = a.x * 0.75 + a.y; a.y = a.y - 0.125; i = i + 1; }
+    return a.x + a.y * 3.0 + a.z;
+}
+fn b6facc_m(n, h: f64): f64 {
+    var a: B6v; a.x = h; a.y = 0.5; a.z = 0.0;
+    var k: *B6v = &a;
+    var i = 0;
+    while (i < n) { a.z = a.z + a.x * a.y; a.x = a.x * 0.75 + a.y; a.y = a.y - 0.125; i = i + 1; }
+    return a.x + a.y * 3.0 + a.z;
+}
+fn b6mix_r(n): f64 {
+    var a: B6h; a.k = 1; a.v = 0.25; a.w = 2.0;
+    var i = 0;
+    while (i < n) { a.k = a.k * 2 + i; a.v = a.v + f64_from(a.k) * a.w; a.w = a.w * 0.5; i = i + 1; }
+    return a.v + f64_from(a.k);
+}
+fn b6mix_m(n): f64 {
+    var a: B6h; a.k = 1; a.v = 0.25; a.w = 2.0;
+    var k: *B6h = &a;
+    var i = 0;
+    while (i < n) { a.k = a.k * 2 + i; a.v = a.v + f64_from(a.k) * a.w; a.w = a.w * 0.5; i = i + 1; }
+    return a.v + f64_from(a.k);
+}
+fn b6nest_r(n): f64 {
+    var o: B6o; o.v.x = 1.0; o.v.y = 2.0; o.v.z = 3.0; o.n = 0;
+    var i = 0;
+    while (i < n) { o.v.x = o.v.x + o.v.z; o.v.z = o.v.y * 0.5; o.n = o.n + 1; i = i + 1; }
+    return o.v.x + o.v.z + f64_from(o.n);
+}
+fn b6nest_m(n): f64 {
+    var o: B6o; o.v.x = 1.0; o.v.y = 2.0; o.v.z = 3.0; o.n = 0;
+    var k: *B6o = &o;
+    var i = 0;
+    while (i < n) { o.v.x = o.v.x + o.v.z; o.v.z = o.v.y * 0.5; o.n = o.n + 1; i = i + 1; }
+    return o.v.x + o.v.z + f64_from(o.n);
+}
+fn b6def_r(k): i64 {
+    var a: B6i; a.a = k; a.b = k * 2; a.c = 0;
+    defer { B6D = a.a * 100 + a.b; }
+    var i = 0;
+    while (i < 3) { a.c = a.c + a.a + a.b; a.a = a.a + 1; i = i + 1; }
+    return a.c;
+}
+fn b6def_m(k): i64 {
+    var a: B6i; a.a = k; a.b = k * 2; a.c = 0;
+    var kp: *B6i = &a;
+    defer { B6D = a.a * 100 + a.b; }
+    var i = 0;
+    while (i < 3) { a.c = a.c + a.a + a.b; a.a = a.a + 1; i = i + 1; }
+    return a.c;
+}
+fn b6tail_r(k): i64 {
+    var a: B6i; a.a = k; a.b = k + 1; a.c = 0;
+    var i = 0;
+    while (i < 4) { a.c = a.c + a.a * a.b; a.b = a.b + 1; i = i + 1; }
+    return b6t3(a.a, a.b, a.c % 100);
+}
+fn b6tail_m(k): i64 {
+    var a: B6i; a.a = k; a.b = k + 1; a.c = 0;
+    var kp: *B6i = &a;
+    var i = 0;
+    while (i < 4) { a.c = a.c + a.a * a.b; a.b = a.b + 1; i = i + 1; }
+    return b6t3(a.a, a.b, a.c % 100);
+}
+fn b6clo_r(k): i64 {
+    var a: B6i; a.a = k; a.b = k * 3; a.c = 1;
+    var f = |v| v + 1;
+    var i = 0;
+    while (i < 3) { a.c = a.c * 2 + a.a; a.a = a.a + a.b; i = i + 1; }
+    return fncall1(f, a.c);
+}
+fn b6clo_m(k): i64 {
+    var a: B6i; a.a = k; a.b = k * 3; a.c = 1;
+    var kp: *B6i = &a;
+    var f = |v| v + 1;
+    var i = 0;
+    while (i < 3) { a.c = a.c * 2 + a.a; a.a = a.a + a.b; i = i + 1; }
+    return fncall1(f, a.c);
+}
+fn b6byval_r(h: f64): f64 {
+    var a: B6v; a.x = h; a.y = 0.0; a.z = 1.0;
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < 4) { a.x = a.x + 1.0; s = s + b6len2_n(a) + b6len2(a); a.y = a.y + a.x; i = i + 1; }
+    return s + a.y;
+}
+fn b6byval_m(h: f64): f64 {
+    var a: B6v; a.x = h; a.y = 0.0; a.z = 1.0;
+    var kp: *B6v = &a;
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < 4) { a.x = a.x + 1.0; s = s + b6len2_n(a) + b6len2(a); a.y = a.y + a.x; i = i + 1; }
+    return s + a.y;
+}
+fn b6inl_r(h: f64): f64 {
+    var a: B6v; a.x = h; a.y = h * 2.0; a.z = 0.5;
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < 4) { s = s + b6len2(a); a.z = a.z + s * 0.001; a.x = a.y - a.z; i = i + 1; }
+    return s;
+}
+fn b6inl_m(h: f64): f64 {
+    var a: B6v; a.x = h; a.y = h * 2.0; a.z = 0.5;
+    var kp: *B6v = &a;
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < 4) { s = s + b6len2(a); a.z = a.z + s * 0.001; a.x = a.y - a.z; i = i + 1; }
+    return s;
+}
+fn b6alias(h: f64): f64 {
+    var a: B6v; a.x = h; a.y = 1.0; a.z = 2.0;
+    var p: *B6v = &a;
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < 3) { a.x = a.x + 2.0; s = s + p.x; p.y = p.y + s; s = s + a.y; i = i + 1; }
+    return s + a.z;
+}
+fn b6alias_n(h: f64): f64 {
+    var x: f64 = h; var y: f64 = 1.0; var z: f64 = 2.0;
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < 3) { x = x + 2.0; s = s + x; y = y + s; s = s + y; i = i + 1; }
+    return s + z;
+}
+fn b6copy_r(k): i64 {
+    var a: B6i; a.a = k; a.b = k + 1; a.c = k + 2;
+    var i = 0;
+    var t = 0;
+    while (i < 3) { var b: B6i = a; a.a = a.a * 2; b.b = b.b + a.a; t = t + b.a * 100 + b.b + a.c; i = i + 1; }
+    return t;
+}
+fn b6copy_m(k): i64 {
+    var a: B6i; a.a = k; a.b = k + 1; a.c = k + 2;
+    var kp: *B6i = &a;
+    var i = 0;
+    var t = 0;
+    while (i < 3) { var b: B6i = a; a.a = a.a * 2; b.b = b.b + a.a; t = t + b.a * 100 + b.b + a.c; i = i + 1; }
+    return t;
+}
+fn b6union_r(h: f64): i64 {
+    var u: B6u; u.f = h;
+    var i = 0;
+    while (i < 3) { u.i = u.i + 1; u.f = u.f * 2.0; i = i + 1; }
+    return u.i;
+}
+fn b6union_m(h: f64): i64 {
+    var u: B6u; u.f = h;
+    var kp: *B6u = &u;
+    var i = 0;
+    while (i < 3) { u.i = u.i + 1; u.f = u.f * 2.0; i = i + 1; }
+    return u.i;
+}
+fn b6pair_r(k): i64 {
+    var p: P2 = n_p2(k, k * 3);
+    var i = 0;
+    while (i < 3) { p.a = p.a + p.b; p.b = p.b - 1; i = i + 1; }
+    return p.a * 100 + p.b;
+}
+fn b6pair_m(k): i64 {
+    var p: P2 = n_p2(k, k * 3);
+    var kp: *P2 = &p;
+    var i = 0;
+    while (i < 3) { p.a = p.a + p.b; p.b = p.b - 1; i = i + 1; }
+    return p.a * 100 + p.b;
+}
+fn b6many_r(n, h: f64): f64 {
+    var a: B6v; a.x = h; a.y = h + 1.0; a.z = h + 2.0;
+    var b: B6v; b.x = 0.5; b.y = 0.25; b.z = 0.125;
+    var c: B6v; c.x = 1.0; c.y = 2.0; c.z = 3.0;
+    var e: B6v; e.x = 0.0; e.y = 0.0; e.z = 0.0;
+    var i = 0;
+    while (i < n) {
+        e.x = e.x + a.x * b.x + c.x; e.y = e.y + a.y * b.y + c.y; e.z = e.z + a.z * b.z + c.z;
+        a.x = a.x * 0.5; a.y = a.y * 0.5; a.z = a.z * 0.5;
+        c.x = c.x - b.z; c.y = c.y - b.y; c.z = c.z - b.x;
+        i = i + 1;
+    }
+    return e.x + e.y * 2.0 + e.z * 4.0;
+}
+fn b6many_m(n, h: f64): f64 {
+    var a: B6v; a.x = h; a.y = h + 1.0; a.z = h + 2.0;
+    var b: B6v; b.x = 0.5; b.y = 0.25; b.z = 0.125;
+    var c: B6v; c.x = 1.0; c.y = 2.0; c.z = 3.0;
+    var e: B6v; e.x = 0.0; e.y = 0.0; e.z = 0.0;
+    var kp: *B6v = &e;
+    var kq: *B6v = &a;
+    var i = 0;
+    while (i < n) {
+        e.x = e.x + a.x * b.x + c.x; e.y = e.y + a.y * b.y + c.y; e.z = e.z + a.z * b.z + c.z;
+        a.x = a.x * 0.5; a.y = a.y * 0.5; a.z = a.z * 0.5;
+        c.x = c.x - b.z; c.y = c.y - b.y; c.z = c.z - b.x;
+        i = i + 1;
+    }
+    return e.x + e.y * 2.0 + e.z * 4.0;
+}
+fn b6ret_r(h: f64): B6v {
+    var r: B6v; r.x = h; r.y = h * 2.0; r.z = h * 3.0;
+    var i = 0;
+    while (i < 3) { r.x = r.x + r.y; r.y = r.y - r.z; i = i + 1; }
+    return r;
+}
+fn b6ret_m(h: f64): B6v {
+    var r: B6v; r.x = h; r.y = h * 2.0; r.z = h * 3.0;
+    var kp: *B6v = &r;
+    var i = 0;
+    while (i < 3) { r.x = r.x + r.y; r.y = r.y - r.z; i = i + 1; }
+    return r;
+}
+fn b6hop_r(k): i64 {
+    var q: B6q; q.k = k; q.p = &B6G;
+    var i = 0;
+    var t = 0;
+    while (i < 3) { t = t + q.p.b * q.k + q.p.c; q.k = q.k + 1; i = i + 1; }
+    return t;
+}
+fn b6hop_m(k): i64 {
+    var q: B6q; q.k = k; q.p = &B6G;
+    var kp: *B6q = &q;
+    var i = 0;
+    var t = 0;
+    while (i < 3) { t = t + q.p.b * q.k + q.p.c; q.k = q.k + 1; i = i + 1; }
+    return t;
+}
+fn b6s8_r(n): i64 {
+    var s: S8; s.a = 3;
+    var i = 0;
+    while (i < n) { s.a = s.a * 5 % 9973 + i; i = i + 1; }
+    return s.a;
+}
+fn b6s8_m(n): i64 {
+    var s: S8; s.a = 3;
+    var kp: *S8 = &s;
+    var i = 0;
+    while (i < n) { s.a = s.a * 5 % 9973 + i; i = i + 1; }
+    return s.a;
+}
+fn b6branch_r(n): i64 {
+    var a: B6i; a.a = 1; a.b = 0; a.c = 0;
+    var i = 0;
+    while (i < n) { if ((i & 1) == 0) { a.b = a.a + i; } a.c = a.c + a.b; a.a = a.a + 2; i = i + 1; }
+    return a.c;
+}
+fn b6branch_m(n): i64 {
+    var a: B6i; a.a = 1; a.b = 0; a.c = 0;
+    var kp: *B6i = &a;
+    var i = 0;
+    while (i < n) { if ((i & 1) == 0) { a.b = a.a + i; } a.c = a.c + a.b; a.a = a.a + 2; i = i + 1; }
+    return a.c;
+}
+fn b6lit_r(n): i64 {
+    var a: B6i = B6i { 2, 3, 4 };
+    var i = 0;
+    while (i < n) { a.a += a.b; a.c *= 2; a.b -= 1; i = i + 1; }
+    return a.a * 10000 + a.b * 100 + a.c;
+}
+fn b6lit_m(n): i64 {
+    var a: B6i = B6i { 2, 3, 4 };
+    var kp: *B6i = &a;
+    var i = 0;
+    while (i < n) { a.a += a.b; a.c *= 2; a.b -= 1; i = i + 1; }
+    return a.a * 10000 + a.b * 100 + a.c;
+}
+fn b6call_r(h: f64): f64 {
+    var a: B6v; a.x = h; a.y = 1.0; a.z = 0.0;
+    var i = 0;
+    while (i < 4) { a.z = b6f(a.z, a.x); a.x = a.x * 1.5 + a.y; i = i + 1; }
+    return a.x + a.z;
+}
+fn b6call_m(h: f64): f64 {
+    var a: B6v; a.x = h; a.y = 1.0; a.z = 0.0;
+    var kp: *B6v = &a;
+    var i = 0;
+    while (i < 4) { a.z = b6f(a.z, a.x); a.x = a.x * 1.5 + a.y; i = i + 1; }
+    return a.x + a.z;
+}
+fn b6(): i64 {
+    b6fill(12);
+    var k1: f64 = b6kern_r(12, 9.0);
+    var k2: f64 = b6kern_m(12, 9.0);
+    assert_eq(k1, k2, "B6: the pair kernel, operator and len2 replayed (twin)");
+    assert_eq(f64_to(k1 * 1000.0), 105269704, "B6: the pair kernel");
+    assert_eq(b6acc_r(40), b6acc_m(40), "B6: i64 words accumulated in a loop (twin)");
+    assert_eq(b6facc_r(9, 1.5), b6facc_m(9, 1.5), "B6: f64 words accumulated in a loop (twin)");
+    assert_eq(b6mix_r(7), b6mix_m(7), "B6: i64 and f64 words in one struct (twin)");
+    assert_eq(b6nest_r(5), b6nest_m(5), "B6: a nested struct's words (twin)");
+    B6D = 0;
+    var d1 = b6def_r(5);
+    var dd = B6D;
+    B6D = 0;
+    var d2 = b6def_m(5);
+    assert_eq(d1, d2, "B6: a fn with a defer (twin)");
+    assert_eq(dd, B6D, "B6: the defer reads the fields at the exit (twin)");
+    assert_eq(dd, 810, "B6: the defer reads the fields at the exit");
+    assert_eq(b6tail_r(3), b6tail_m(3), "B6: the fields passed to a tail call (twin)");
+    assert_eq(b6clo_r(2), b6clo_m(2), "B6: a fn holding a closure (twin)");
+    assert_eq(b6byval_r(0.5), b6byval_m(0.5), "B6: the struct passed by value to a call and to a replayed fn (twin)");
+    assert_eq(b6inl_r(1.25), b6inl_m(1.25), "B6: the struct read in place by a replayed fn (twin)");
+    assert_eq(b6alias(0.5), b6alias_n(0.5), "B6: a field read and written through the pointer &a made");
+    assert_eq(b6copy_r(3), b6copy_m(3), "B6: a struct copied from one whose words move (twin)");
+    assert_eq(b6union_r(1.5), b6union_m(1.5), "B6: a union's word read as both members (twin)");
+    assert_eq(b6pair_r(4), b6pair_m(4), "B6: a 16-byte pair result's words (twin)");
+    assert_eq(b6many_r(6, 0.75), b6many_m(6, 0.75), "B6: twelve f64 words, more than the registers (twin)");
+    var r1: B6v = b6ret_r(0.5);
+    var r2: B6v = b6ret_m(0.5);
+    assert_eq(r1.x + r1.y * 3.0 + r1.z * 9.0, r2.x + r2.y * 3.0 + r2.z * 9.0, "B6: a struct returned (twin)");
+    assert_eq(b6hop_r(2), b6hop_m(2), "B6: a `*T` field's hop (twin)");
+    assert_eq(b6s8_r(30), b6s8_m(30), "B6: an 8-byte struct (twin)");
+    assert_eq(b6branch_r(9), b6branch_m(9), "B6: a field written in a branch, read after it (twin)");
+    assert_eq(b6lit_r(4), b6lit_m(4), "B6: a literal's words, `OP=` on them (twin)");
+    assert_eq(b6call_r(0.5), b6call_m(0.5), "B6: an f64 word live across a call (twin)");
+    return 0;
+}
+
 alloc_init();
 small();
 pair();
@@ -1010,4 +1413,5 @@ inplace();
 b4ops();
 b4meth();
 b4recv();
+b6();
 var r = assert_summary();

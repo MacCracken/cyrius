@@ -122,17 +122,122 @@ fn _ra_slots(S): i64 {
     if (w > n) { return w; }
     return n;
 }
-# ⛔ 6.7.23 — A SLOT THAT WAS PART OF AN AGGREGATE IS NO REGISTER CANDIDATE, WHOEVER HAS IT LAST. `_fn_ra_pick` reads a
-# slot's type at the fn's end, and a replay clears its slots' when it is done: the second word of a vector its body
-# copied (`fn cp(a: f64v2, b: f64v2): f64v2 { var r = a; r = b; return r; }`, replayed unasked) was promoted, its stores
-# went to the register, and the vector load read the frame — lane 1 was stale. Every slot that ever was part of one is
-# barred (`uns`) in a fn that replayed anything. CHANGELOG [6.7.23]
-fn _agg_ever_bar(uns): i64 {
-    if (_inl_any == 0) { return 0; }
-    var i = 0;
-    while (i < 256) {
-        if (load8(&_agg_ever + i) != 0) { store8(uns + i, 1); }
-        i = i + 1;
+# ⛔ 6.7.23 — A SLOT THAT WAS PART OF AN AGGREGATE IS JUDGED AS ONE, WHOEVER HAS IT LAST. `_fn_ra_pick` reads a slot's
+# type at the fn's end, and a replay clears its slots' when it is done: the second word of a vector its body copied
+# (`fn cp(a: f64v2, b: f64v2): f64v2 { var r = a; r = b; return r; }`, replayed unasked) was promoted, its stores went
+# to the register, and the vector load read the frame — lane 1 was stale. So in a fn that replayed anything every
+# aggregate ever registered counts (`_agg_span`, `_agg_hard`: parse's SLAGG and a replay's parameter copies), not only
+# the ones still typed at the end. CHANGELOG [6.7.23] [6.8.0]
+#
+# ⭐ 6.8.0 — AN AGGREGATE WHOSE WORDS ARE ONLY EVER ITS OWN SLOTS' 8-BYTE MOVES IS NO LONGER BARRED. Since 6.8.0 an
+# 8-byte field of a frame struct is one move at its slot (decl/field.cyr `_fld_slot`), so a struct local whose address
+# never escapes is a set of plain slots, each an interval of its own (an f64 word the float class's, `_agg_fw`). What
+# still reaches a word some other way — `&a` or `&a.y` (a lea), a struct passed or copied by its address, a pair's rdx
+# half, a vector move, a narrow or packed field (their address form), a field through a pointer that `&a` made — names
+# SOME slot of the aggregate with a reference the scans flag, so the whole span is barred (`_agg_bar`): every slot an
+# aggregate spans is barred in `out` when one of its span's slots is flagged in `taint` or barred in `out`, to a
+# fixpoint (time-shared slots make spans overlap). Never more than the 6.7.23 bar: only those aggregates are judged.
+# tests/tcyr/crossos/inline_struct_values.tcyr (`b6`), float_locals_in_registers.tcyr. CHANGELOG [6.8.0]
+fn _agg_bar(S, n, taint, out): i64 {
+    if (n > 256) { n = 256; }
+    var ch = 1;
+    while (ch == 1) {
+        ch = 0;
+        var li = 0;
+        while (li < n) {
+            var w = _agg_w(S, li);
+            if (w > 0) { if (_agg_hit(li, w, taint, out) == 1) { if (_agg_fill(li, w, out) == 1) { ch = 1; } } }
+            li = li + 1;
+        }
+    }
+    if (_inl_any == 1 && _agg_hard != 0) {
+        var i = 0;
+        while (i < n) {
+            if (load8(_agg_hard + i) != 0) { store8(out + i, 1); }
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+# The widest span of an aggregate based at slot `li`: typed at the fn's end (an inline one its AGG_NSLOTS, a
+# pointer-mode one its own slot) or, in a fn that replayed anything, registered there (`_agg_span`); 0 = none.
+fn _agg_w(S, li): i64 {
+    var w = 0;
+    var t = GLTYPE(S, li);
+    if (t < 0) {
+        w = 1;
+        if (GLAGG(S, li) == 1) { w = AGG_NSLOTS(S, t); }
+    }
+    if (_inl_any == 1 && _agg_span != 0) {
+        var r = load64(_agg_span + li * 8);
+        if (r > w) { w = r; }
+    }
+    return w;
+}
+# 1 when a slot of the span [li - w + 1, li] is flagged in `taint` or barred in `out`.
+fn _agg_hit(li, w, taint, out): i64 {
+    var k = 0;
+    while (k < w) {
+        var s = li - k;
+        if (s >= 0) {
+            if (load8(taint + s) != 0) { return 1; }
+            if (load8(out + s) != 0) { return 1; }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+# Bar every slot of the span in `out`; 1 when one was not barred yet.
+fn _agg_fill(li, w, out): i64 {
+    var ch = 0;
+    var k = 0;
+    while (k < w) {
+        var s = li - k;
+        if (s >= 0) { if (load8(out + s) == 0) { store8(out + s, 1); ch = 1; } }
+        k = k + 1;
+    }
+    return ch;
+}
+# Record the f64 words of the struct locals typed in slots [lo, hi) (`_agg_fw`, a byte per slot): what the float class
+# takes of an aggregate. Read where a replay clears its window's types (`_inl_win_end`) and at the pick. CHANGELOG [6.8.0]
+fn _agg_fw_take(S, lo, hi): i64 {
+    _agg_tb();
+    var li = lo;
+    while (li < hi) {
+        var t = GLTYPE(S, li);
+        if (t < 0) { if (t > 0 - 2048) {
+                var w = GLSPAN(S, li);
+                var sn = AGG_NSLOTS(S, t);
+                if (w > sn) { w = sn; }
+                var k = 0;
+                while (k < w) {
+                    var s = li - k;
+                    if (s >= 0) { if (s < 256) { if (load8(_agg_fw + s) == 0) {
+                                if (_agg_word_f64(S, 0 - t - 1, k * 8, 0) == 1) { store8(_agg_fw + s, 1); _agg_ever_n = 1; }
+                            } } }
+                    k = k + 1;
+                }
+            } }
+        li = li + 1;
+    }
+    return 0;
+}
+# 1 when the 8-byte word at byte `off` of struct `si` is an f64 field, its own or an inline struct field's.
+fn _agg_word_f64(S, si, off, d): i64 {
+    if (d > 8) { return 0; }
+    var u = ISUNION(S, si);
+    var fc = GETFCOUNT(S, si);
+    var fo = 0;
+    var fi = 0;
+    while (fi < fc) {
+        var ft = GETFTYPE(S, si, fi);
+        var sz = FIELDSZ(S, ft);
+        if (fo == off) { if (GFFK(S, si, fi) == 1) { return 1; } }
+        if (ft > 0) { if (IS_STR_FIELD(S, ft) == 0) { if (off >= fo) { if (off < fo + sz) {
+                        if (_agg_word_f64(S, ft - 1, off - fo, d + 1) == 1) { return 1; }
+                    } } } }
+        if (u == 0) { fo = fo + sz; }
+        fi = fi + 1;
     }
     return 0;
 }
@@ -509,29 +614,22 @@ fn _ra_spill_reg(act, nreg, last, cnt, fl): i64 {
     }
     return sr;
 }
-# The aggregate bar (v6.5.57 / 6.6.5; moved here from `_fn_ra_pick` at 6.8.0 so the float class asks it too): every
-# slot an aggregate local spans, by its recorded layout, is marked in `uns` — a field or a lane is reached through
-# `lea`, never by an rbp disp, so the reference scans cannot see it. Then every slot that ever was part of one
-# (`_agg_ever_bar`). CHANGELOG [6.8.0]
+# The aggregate bar (v6.5.57 / 6.6.5; moved here from `_fn_ra_pick` at 6.8.0 so the float class asks it too): a field or
+# a lane reached through `lea` names no slot of its own, so an aggregate whose span holds such a reference is barred
+# whole — every slot of its RECORDED layout (6.6.5: a pointer-mode struct local occupies ONE slot), in `uns`, which the
+# reference scan has flagged (`_agg_bar`; 6.8.0: one that only ever moves its words at their slots is not barred).
+# CHANGELOG [6.8.0]
 fn _ra_agg_mark(S, n, uns): i64 {
-    var ag_li = 0;
-    while (ag_li < n) {
-        var ag_t = GLTYPE(S, ag_li);
-        if (ag_t < 0) {
-            # 6.6.5: span the RECORDED layout. A pointer-mode struct local occupies ONE slot; the width-derived span
-            # used here before reached down over a NEIGHBOUR's slots and barred them from the picker for no reason.
-            var ag_n = 1;
-            if (GLAGG(S, ag_li) == 1) { ag_n = AGG_NSLOTS(S, ag_t); }
-            var ag_k = 0;
-            while (ag_k < ag_n) {
-                var ag_s = ag_li - ag_k;
-                if (ag_s >= 0) { if (ag_s < 256) { store8(uns + ag_s, 1); } }
-                ag_k = ag_k + 1;
-            }
-        }
-        ag_li = ag_li + 1;
-    }
-    _agg_ever_bar(uns);   # 6.7.23: and every slot that was part of one a replay has given back
+    _agg_bar(S, n, uns, uns);
+    return 0;
+}
+
+# ⛔ 6.8.0 — a reference at a displacement no slot starts at reaches into two slots: `li` as the division rounds it, and
+# the slot above, which holds its first byte. Both are flagged. Through 6.7.24 only `li` was — harmless while every
+# word an aggregate spans was barred anyway, but the bar now trusts the flags (`_agg_bar`). CHANGELOG [6.8.0]
+fn _ra_uns_pair(uns, li): i64 {
+    if (li >= 0) { if (li < 256) { store8(uns + li, 1); } }
+    if (li + 1 >= 0) { if (li + 1 < 256) { store8(uns + li + 1, 1); } }
     return 0;
 }
 
@@ -604,19 +702,22 @@ fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
                 # disp = -(idx+1+N)*8 - stash where N = _cur_fn_regalloc and stash = _cur_fn_ret_stash (the retptr
                 # slot, bytes), so idx = (-disp - stash)/8 - 1 - N. v6.4.31: without `- stash` every local of a
                 # retptr-returning fn mapped one slot high, past the param exclusion. CHANGELOG [6.4.31]
-                var li = (0 - d - _cur_fn_ret_stash) / 8 - 1 - _cur_fn_regalloc;
+                var q = 0 - d - _cur_fn_ret_stash;
+                var li = q / 8 - 1 - _cur_fn_regalloc;
                 # (the `0x48` test is a fast reject of the predicate's own first check, not a second definition)
                 var k = 0;
                 if (load8(_codebuf_base + p) == 0x48) { k = _ra_plain_slot_mov(p); }
                 if (k != 0) {
                     _ra_plain_all = _ra_plain_all + 1;   # 6.8.0: the total `_ra_scan_aligned` compares
-                    if (li >= pc) { if (li < flc) {
+                    if ((q & 7) != 0) { _ra_uns_pair(uns, li); }
+                    elif (li >= pc) { if (li < flc) {
                             store64(cnt + li * 8, load64(cnt + li * 8) + 1);
                             if (load64(fst + li * 8) == (0 - 1)) { store64(fst + li * 8, p); }
                             store64(lst + li * 8, p);
                         } }
                 } else {
-                    if (li >= 0) { if (li < 256) { store8(uns + li, 1); } }
+                    if ((q & 7) != 0) { _ra_uns_pair(uns, li); }
+                    elif (li >= 0) { if (li < 256) { store8(uns + li, 1); } }
                 }
             }
         }
@@ -981,8 +1082,9 @@ fn _frk_drop(lo, hi): i64 {
 # The scan's tables (EFREG_SCAN fills them, `_frs_reset` empties them), one block allocated once (a fn's own array is
 # static data): per slot, five i64 fields of 256 each (`_frs`: 0 moves, 1 first, 2 last, 3 byte-search references,
 # 4 register or -1); the pick's interval table, five more (5-9: lidx, first, last, reg, count); the backward branches
-# (10, 11: targets and branches, 128 at most, `_frs_bn`); a byte per slot (12: the aggregate bar). And the fn's calls,
-# its instructions naming a class register and its rewritten references: vectors of positions, ascending.
+# (10, 11: targets and branches, 128 at most, `_frs_bn`); a byte per slot (12: the aggregate bar; past it, 6.8.0, what
+# taints an aggregate's span, `_agg_bar`). And the fn's calls, its instructions naming a class register and its
+# rewritten references: vectors of positions, ascending.
 var _frs = 0;
 var _frs_calls = 0;
 var _frs_x6 = 0;
@@ -991,7 +1093,7 @@ var _frs_uj = 0;   # the spans of the jumps the NOP compactor cannot repair, (fr
 var _frs_bn = 0;
 fn _frs_reset(): i64 {
     if (_frs == 0) {
-        _frs = alloc(12 * 2048 + 256);
+        _frs = alloc(12 * 2048 + 512);
         _frs_calls = vec_new();
         _frs_x6 = vec_new();
         _frs_rw = vec_new();
@@ -1028,8 +1130,10 @@ fn _fr_slot(d32, exact): i64 {
     if (exact == 1) { if ((q & 7) != 0) { return 0 - 1; } }
     return (q + 7) / 8 - 1 - _cur_fn_regalloc;
 }
-# 1 when a slot of [0, n) is typed `f64` or `f32` (a parameter's too): only then is the class asked.
+# 1 when a slot of [0, n) is typed `f64` or `f32` (a parameter's too), or was an aggregate's f64 word (6.8.0,
+# `_agg_fw`): only then is the class asked.
 fn _fr_any(S, n): i64 {
+    _agg_fw_take(S, 0, n);
     var li = 0;
     while (li < n && li < 256) {
         if (_fr_fty(S, li) == 1) { return 1; }
@@ -1040,6 +1144,7 @@ fn _fr_any(S, n): i64 {
 fn _fr_fty(S, li): i64 {
     var t = GLTYPE(S, li);
     if (t == F64_TYID || t == F32_TYID) { return 1; }
+    if (_agg_fw != 0 && li >= 0 && li < 256) { if (load8(_agg_fw + li) != 0) { return 1; } }   # 6.8.0
     return 0;
 }
 # 1 when one of the ascending positions in vector `v` lies in [lo, hi].
@@ -1064,10 +1169,19 @@ fn _fr_pick(S, lo, hi, n, uns): i64 {
     if (_fr_any(S, n) == 0) { return 0; }
     _frs_reset();
     if (EFREG_SCAN(S, lo, hi, n) < 0) { return 0; }
+    # 6.8.0: the aggregates barred here are those the general class barred (`uns`, `_ra_agg_mark`) or whose span holds a
+    # reference this scan cannot rewrite; no other slot is the bar's (`_agg_bar`).
     var agg = _frs_at(12);
+    var tnt = agg + 256;
     var i = 0;
-    while (i < 256) { store8(agg + i, 0); i = i + 1; }
-    _ra_agg_mark(S, n, agg);
+    while (i < 256) {
+        store8(agg + i, 0);
+        var tf = load8(uns + i);
+        if (i < n) { if (_frs_get(0, i) != _frs_get(3, i)) { tf = 1; } }
+        store8(tnt + i, tf);
+        i = i + 1;
+    }
+    _agg_bar(S, n, tnt, agg);
     var iv_lidx = _frs_at(5);
     var iv_first = _frs_at(6);
     var iv_last = _frs_at(7);
@@ -1112,8 +1226,8 @@ fn _fr_pick(S, lo, hi, n, uns): i64 {
     }
     return got;
 }
-# 1 when slot `li` may have a float register: typed `f64` / `f32`, no aggregate's, two whole-word moves or more and no
-# other reference, the first of them a store.
+# 1 when slot `li` may have a float register: typed `f64` / `f32` (or an aggregate's f64 word), not barred with an
+# aggregate, two whole-word moves or more and no other reference, the first of them a store.
 fn _fr_cand(S, li, agg): i64 {
     if (_fr_fty(S, li) == 0) { return 0; }
     if (load8(agg + li) != 0) { return 0; }

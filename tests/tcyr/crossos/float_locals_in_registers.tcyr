@@ -377,6 +377,60 @@ fn boxed_row(): i64 {
     eq(acc, acn, "a replayed f64 result: accumulated in a loop");
     return 0;
 }
+# ── 6.8.0 (B6): an f64 word of a struct local whose address never escapes is the class's ─────────────────────
+# The picker barred every word of a struct local; since B6 one whose words only ever move at their own slots gives each
+# an interval (body_pass.cyr `_agg_bar`), an f64 word the float class's. Each row against plain locals or the same struct
+# with its address taken: NaN payloads rotated through words, a negative zero, an f32 field beside f64 ones (its
+# address form bars the struct), a struct word read through `&a` as an integer (barred too).
+struct FW { x: f64; y: f64; z: f64; }
+struct FWs { s: f32; d: f64; e: f64; }
+fn fw_rot(p: f64, q: f64, n, k): f64 {
+    var a: FW; a.x = p; a.y = q; a.z = 1.0;
+    var i = 0;
+    while (i < n) { var t: f64 = a.x; a.x = a.y; a.y = t; a.z = a.z * 2.0; i = i + 1; }
+    if (k == 0) { return a.x; }
+    if (k == 1) { return a.y; }
+    return a.z;
+}
+fn fw_nan(p: f64, q: f64): i64 {
+    assert_eq(bits(fw_rot(p, q, 3, 0)), bits(q), "B6: a NaN's payload rotated through f64 words");
+    assert_eq(bits(fw_rot(p, q, 3, 1)), bits(p), "B6: the other NaN's payload, rotated");
+    eq(fw_rot(p, q, 3, 2), 8.0, "B6: the third word, doubled in the loop");
+    return 0;
+}
+fn fw_zero(a: f64): i64 {
+    var w: FW; w.x = M(a, 0.0 - 1.0); w.y = 1.0; w.z = 2.0;
+    var i = 0;
+    while (i < 2) { w.z = w.y; w.y = w.x; i = i + 1; }
+    assert_eq(bits(w.z), bits(M(a, 0.0 - 1.0)), "B6: a negative zero through f64 words");
+    return 0;
+}
+fn fw_f32(n): f64 {
+    var a: FWs; a.s = f32_from(1.5); a.d = 0.5; a.e = 0.0;
+    var i = 0;
+    while (i < n) { a.e = a.e + a.d * f64_from(i); a.d = a.d * 2.0; i = i + 1; }
+    return a.e + a.d;
+}
+fn fw_f32_n(n): f64 {
+    var d: f64 = 0.5; var e: f64 = 0.0;
+    var i = 0;
+    while (i < n) { e = A(e, M(d, f64_from(i))); d = M(d, 2.0); i = i + 1; }
+    return A(e, d);
+}
+fn fw_int(h: f64): i64 {
+    var a: FW; a.x = h; a.y = 0.0; a.z = 0.0;
+    var i = 0;
+    while (i < 3) { a.y = a.y + a.x; a.x = a.x * 2.0; i = i + 1; }
+    return load64(&a + 8);
+}
+fn fw_row(): i64 {
+    test_group("f64 words of a struct local");
+    fw_nan(bits(0x7FF8000000000123), bits(0xFFF4000000000456));
+    fw_zero(0.0);
+    eq(fw_f32(6), fw_f32_n(6), "B6: an f32 field beside f64 ones");
+    assert_eq(fw_int(0.75), bits(A(A(0.75, 1.5), 3.0)), "B6: a word read through `&a` as an integer");
+    return 0;
+}
 fn struct_row(): i64 {
     var rv: V2 = rot(3.0, 4.0, 0.6, 0.8);
     eq(rv.x, S(M(3.0, 0.6), M(4.0, 0.8)), "a struct result's first field");
@@ -412,6 +466,7 @@ var e8w: f64 = A(M(A(M(1.5, 2.0), M(3.0, 0.5)), S(M(4.0, 0.25), M(6.0, 0.125))),
 eq(e8, e8w, "eight f64 parameters, two on the stack");
 struct_row();
 boxed_row();
+fw_row();
 var k = 0;
 while (k < 5) {
     var x0: f64 = M(1.25, 2.0);
