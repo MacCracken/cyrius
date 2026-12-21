@@ -1412,6 +1412,8 @@ _chk_gate "$ROOT/tests/gates/frontend/small_struct_return_type_refused.sh"
 _chk_gate "$ROOT/tests/gates/frontend/inline_str_value.sh"
 # 6.8.0 (a20, agent default) — `*q` of a struct HANDLE (`var q: P3 = alloc(24);`, a pointer-mode global, a capture of
 # one) is the struct q points at, as `*p` of a `*P3` is: `var l: P3 = *q;` SIGSEGV'd, `l = *q` stored the first word.
+# (a21) a store through a handle is the store through a `*S` / `*Str` (`*u = t` refused as would-dangle); (a22) `*t` of
+# an inline struct value is refused by name at its `*`; `**(&q)` is `*q` and `**(&t)` is `*t` (`*(&n)` is n).
 # Each row on x86_64 / aarch64 / cx / PE, the crossos values file on every leg, mutation-proven (header).
 _chk_gate "$ROOT/tests/gates/frontend/struct_handle_deref.sh"
 
