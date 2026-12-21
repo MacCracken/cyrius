@@ -1407,7 +1407,8 @@ fn _refuse_pair_return(S): i64 {
     _err_head(S);
     _ew(": a fn returning the 9-16 byte struct `", 39);
     _sn_pr(S, _cur_fn_ret_sid);
-    _ew("` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got `", 127);
+    _ew("` is returned in two registers, so `return` takes a local, a global or a field of that struct, ", 95);
+    _ew("or a call returning it — got `", 32);
     _pair_ret_offender(S);
     _ew("`\n", 2);
     _err_excerpt(S);   # 6.7.17: the source line and caret, as every error has
