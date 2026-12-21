@@ -783,6 +783,7 @@ fn _gvs_undo(S): i64 {
     _fx_mr = load64(m + 216);
     _fx_lbl = load64(m + 224);
     S64(S + 0x19E000, load64(m + 232));
+    _frk_drop(load64(m), 0x7FFFFFFFFFFFFFFF);   # 6.8.0: the float emitters' records of the code taken back
     return 1;
 }
 # The current IR basic block's node count (ir_emit counts each node there), when IR is recording.

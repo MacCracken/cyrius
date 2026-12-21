@@ -4999,6 +4999,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     S64(S + 0x1A2008, 0);  # v5.6.27: nop_run_cnt = 0
     if (_ra_rst_vec != 0) { vec_truncate(_ra_rst_vec, 0); }   # 6.7.20: this fn's restore blocks (`_ra_rst_note`)
     _fr_saves_begin();   # 6.8.0: and the float class's save blocks (parse/fn/body_pass.cyr)
+    _frk_clear();        # 6.8.0: and its float emitter records: none outlives the fn that made it
     if (_nopf_vec != 0) { vec_truncate(_nopf_vec, 0); }       # 6.7.20: and its NOP fills (`_nopf_note`)
     S64(S + 0x1AC800, 0);  # v6.5.20: sw_tbl_cnt = 0 (per-fn switch-table repair)
     S64(S + 0x1A6010, GFCNT(S));  # v5.6.27: fn_start_fcnt baseline

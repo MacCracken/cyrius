@@ -947,13 +947,35 @@ fn _ra_rst_seen(i, r): i64 {
 
 # The float emitters' records (x86 `_fx_opnds`, `EFARG`, `_fx_left`): `cp * 4 + kind` for the `movq` / `movd` into an
 # xmm register that starts at `cp` — kind 1: rax is dead after it; kind 2: so is the xmm1 it fills, read once by the
-# operation right after it. Emptied at the end of each fn's `_fn_ra_pick`; moved with its code by `_fx_shift`. Noted
-# and read by the x86 backend alone (`_frk_note`, `_frk_kind`: backend/x86/float.cyr).
+# operation right after it. Emptied at each fn's start and at the end of its `_fn_ra_pick`; moved with its code by
+# `_fx_shift`, dropped with code taken back (`_frk_drop`). Noted and read by the x86 backend alone (`_frk_note`,
+# `_frk_kind`: backend/x86/float.cyr).
 var _frk_vec = 0;
 var _frk_sorted = 0;
 fn _frk_clear(): i64 {
     if (_frk_vec != 0) { vec_truncate(_frk_vec, 0); }
     _frk_sorted = 0;
+    return 0;
+}
+# Drop the records whose move starts in [lo, hi]: code taken back (`_gvs_undo`), where a later emitter's `movq xmmN,
+# rax` at the same position would read a stale record's "rax is dead". Not `_cg_stamps_void`'s ranges: there the
+# right operand's code MOVES (its records move with it, `_fx_shift_frk`), and what goes is a `movq rax, xmm` / movaps /
+# push / movabs, never a recorded move's start — dropping there took 18 float files' shortcuts. Stable, so a sorted
+# list stays sorted. CHANGELOG [6.8.0]
+fn _frk_drop(lo, hi): i64 {
+    if (_frk_vec == 0) { return 0; }
+    var n = vec_len(_frk_vec);
+    var w = 0;
+    var i = 0;
+    while (i < n) {
+        var e = vec_get(_frk_vec, i);
+        if ((e >> 2) < lo || (e >> 2) > hi) {
+            vec_set(_frk_vec, w, e);
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    if (w < n) { vec_truncate(_frk_vec, w); }
     return 0;
 }
 # The scan's tables (EFREG_SCAN fills them, `_frs_reset` empties them), one block allocated once (a fn's own array is
