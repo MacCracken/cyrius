@@ -1160,7 +1160,7 @@ fn _distlib_quiet_begin(): i64 {
 fn _distlib_quiet_end(q, say): i64 {
     if (q != 1) { return 0; }
     sys_dup2(_dl_q_err, 2);
-    sys_close(_dl_q_err);
+    if (_dl_q_err != 2) { sys_close(_dl_q_err); }
     if (say == 1) { _cbt_relay_file(_dl_q_path); }
     sys_unlink(_dl_q_path);
     _cbt_scratch_untrack(_dl_q_path);
@@ -1175,7 +1175,7 @@ fn _distlib_quiet_take(q, np): i64 {
     store64(np, 0);
     if (q != 1) { return 0; }
     sys_dup2(_dl_q_err, 2);
-    sys_close(_dl_q_err);
+    if (_dl_q_err != 2) { sys_close(_dl_q_err); }
     var b = file_read_whole(_dl_q_path, np);
     sys_unlink(_dl_q_path);
     _cbt_scratch_untrack(_dl_q_path);
