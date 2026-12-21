@@ -13,13 +13,17 @@
 #   N   the same with the parameter the return type (`fn id<i32>(x: i32): i32`): 33
 #   I   reproduction 2 for every spelling: the builtin's own size
 #   B   a refusal that names the parameter writes it as the source does (the minted name's byte 1 never printed)
+#   C   a list already refused (`<T = i64>`) names no parameter after its `=`: under CYRIUS_MONOMORPH=0, which reads
+#       the return type, the refusal is one line (C1 a builtin, C2 a struct: since 6.7.23 a second line)
 #
 # The rows of every position (a return type, a pointer, an #inline generic, a generic struct) on every target are
 # tests/tcyr/crossos/tparam_builtin_spelling.tcyr.
-# mutant: spelling_kept src/frontend/parse/types/type.cyr _tpn_decl "else { if (_tpn_bi(S, TOKVAL(S, k)) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); } }" => "" -> "R1 "
-# mutant: spelling_kept_replay src/frontend/parse/types/type.cyr _tpn_decl "else { if (_tpn_bi(S, TOKVAL(S, k)) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); } }" => "" -> "R2 "
+# mutant: spelling_kept src/frontend/parse/types/type.cyr _tpn_named "return _tpn_bi(S, TOKVAL(S, k));" => "return 0;" -> "R1 "
+# mutant: spelling_kept_replay src/frontend/parse/types/type.cyr _tpn_named "return _tpn_bi(S, TOKVAL(S, k));" => "return 0;" -> "R2 "
 # mutant: scalars_kept src/frontend/parse/types/type.cyr _tpn_bi "if (_tn_scalar(L64(S + 0xEC00000 + noff)) != 0) { return 1; }" => "" -> "S u8 "
 # mutant: names_kept src/frontend/parse/types/type.cyr _tpn_bi "if (_crt_name(S, noff) != 0) { return 1; }" => "" -> "N cstring "
+# mutant: position_ignored src/frontend/parse/types/type.cyr _tpn_named "if (p != 19 && p != 31) { return 0; }" => "" -> "C1 "
+# mutant: position_ignored_struct src/frontend/parse/types/type.cyr _tpn_named "if (p != 19 && p != 31) { return 0; }" => "" -> "C2 "
 # CHANGELOG [6.8.0]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -103,6 +107,21 @@ for X in i32 cstring f64v2; do
         *) bad "B $X: $l, want the refusal naming type parameter '$X'" ;;
     esac
 done
+
+# C: `<T = X>` is refused at its `=`, once; X after it is no parameter, so the return type `: X` is the type X
+# one <row> <program>: under CYRIUS_MONOMORPH=0, exactly one error line, the list's
+one() {
+    rows=$((rows + 1))
+    printf '%b' "$2" | CYRIUS_MONOMORPH=0 "$CC" > /dev/null 2> "$T/c.err" || true
+    n=$(grep -ac '^error' "$T/c.err" || true)
+    l=$(grep -am1 '^error' "$T/c.err")
+    case $l in
+        *"a type parameter is a name, got '='"*) [ "$n" -eq 1 ] || bad "$1: $n error lines, want 1: $(grep -a '^error' "$T/c.err" | sed -n 2p | cut -c1-140)" ;;
+        *) bad "$1: $l, want the list's refusal at its '='" ;;
+    esac
+}
+one "C1 <T = i64> with a : i64 return" 'fn o<T = i64>(x): i64 { return 1; }\nsyscall(60, 3);\n'
+one "C2 <T = W> with a : W return, W a struct" 'struct W { a: i64; }\nfn o<T = W>(x: W): W { return x; }\nsyscall(60, 3);\n'
 
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail of $rows row(s) red"; exit 1; fi
 echo "PASS: $G — $rows rows: a type parameter spelled like a builtin type hides it"

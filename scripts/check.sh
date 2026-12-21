@@ -1763,7 +1763,8 @@ _chk_gate "$ROOT/tests/gates/frontend/mod_covers_its_names.sh"
 # compiles to the same bytes below a `struct T` of the program's own. 4 mutants.
 _chk_gate "$ROOT/tests/gates/frontend/type_param_hides_a_type.sh"
 # 6.8.0 (agent default a14) — and a builtin type of its name: `fn g<i32>(x: i32)` bound to a struct gives what `<T>`
-# gives (it crashed), an #inline body's `sizeof(i32)` replayed in it the builtin's. 4 mutants.
+# gives (it crashed), an #inline body's `sizeof(i32)` replayed in it the builtin's; `<T = i64>` names no parameter.
+# 6 mutants.
 _chk_gate "$ROOT/tests/gates/frontend/tparam_builtin_spelling_hidden.sh"
 
 # 6.7.23: a `: stack` pair forwarded through a generic (`return gen<Q>(q, d);`) or a receiver the token scan did not type (a

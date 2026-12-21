@@ -269,12 +269,21 @@ fn _tpn_decl(S, lt, kw): i64 {
     var w = 0;
     var k = _tp_nth_at(S, lt, 0);
     while (k >= 0) {
-        if (_nm_get(S, _tpn_ty, TOKVAL(S, k)) != 0) { _tpn_put(S, lt, kw, TOKVAL(S, k)); }
-        else { if (_tpn_bi(S, TOKVAL(S, k)) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); } }
+        if (_tpn_named(S, k) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); }
         w = w + 1;
         k = _tp_nth_at(S, lt, w);
     }
     return 0;
+}
+# 1 = the parameter at token `k` hides a type of its name: a struct, union or enum the source declares, or a builtin type.
+# Only a name where a parameter stands, after the list's `<` or a `,`: in a list already refused, `<T = i64>`'s `i64`
+# is none, and renaming it added a line to the refusal under CYRIUS_MONOMORPH=0 (*type parameter 'i64' cannot be this
+# fn's return type*; `<T = W>` with a struct W since 6.7.23). CHANGELOG [6.8.0]
+fn _tpn_named(S, k): i64 {
+    var p = TOKTYP(S, k - 1);
+    if (p != 19 && p != 31) { return 0; }
+    if (_nm_get(S, _tpn_ty, TOKVAL(S, k)) != 0) { return 1; }
+    return _tpn_bi(S, TOKVAL(S, k));
 }
 # 1 = the name at `noff` is a builtin type's, by its bytes: `_tn_resolve`'s vocabulary less the struct and enum lookups
 # `_tpn_types` makes — a scalar, bool, Vec, Result / Option / Tagged / cstring, a vector. (`Str` is lib/str.cyr's struct.)
