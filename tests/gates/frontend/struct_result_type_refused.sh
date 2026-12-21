@@ -233,13 +233,28 @@
 # mutant: M-SWS4 src/frontend/parse/decl/handle.cyr _gs_fret_tp "    while (TOKTYP(S, k) == 8) { k = k + 1; }" => "" -> "SWS4 gs<i64>(p)"
 # mutant: M-SWS5 src/frontend/parse/decl/handle.cyr _gs_dx_name "    if (_gs_sval_hdl(S, d, sid) == 0) { return 0; }" => "    return 0;" -> "SWS7 gs(5): a handle"
 # mutant: M-SWS6 src/frontend/parse/fn/generic.cyr _gs_note "    if (_gsw_k == 8) {" => "    if (_gsw_k == 88) {" -> "SWS1n"
-# mutant: M-SWS7 src/frontend/parse/decl/handle.cyr _gs_dx_chain "    return _fld_ptr_sid(S, bs - 1, fx);" => "    return 0;" -> "SWS8 gs<i64>(n)"
-# mutant: M-SWS8 src/frontend/parse/decl/handle.cyr _gs_dx_chain "            return _hl_fn_psid(cf);" => "            return 0;" -> "SWS9 gs<i64>()"
-# mutant: M-SWS9 src/frontend/parse/decl/handle.cyr _gs_dx_chain "        return _hl_fn_psid(_meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1));" => "        return 0;" -> "SWS10 gs<i64>(n)"
-# mutant: M-SWS10 src/frontend/parse/decl/handle.cyr _gs_dx_chain "        if (o == b) { return _gs_dx_arith(S, b + 1, pe - 1); }" => "        if (o == b) { return 0; }" -> "SWS11 gs<i64>(p)"
+# mutant: M-SWS7 src/frontend/parse/decl/handle.cyr _gs_dx_chain "    if (n == 1) { return _fld_ptr_sid(S, bs - 1, fx); }" => "    if (n == 1) { return 0; }" -> "SWS8 gs<i64>(n)"
+# mutant: M-SWS8 src/frontend/parse/decl/handle.cyr _gs_dx_cfn "    if (n == 1) { return _hl_fn_psid(cf); }" => "    if (n == 1) { return 0; }" -> "SWS9 gs<i64>()"
+# mutant: M-SWS9 src/frontend/parse/decl/handle.cyr _gs_dx_chain "        return _gs_dx_cfn(S, _meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1), n);" => "        return 0;" -> "SWS10 gs<i64>(n)"
+# mutant: M-SWS10 src/frontend/parse/decl/handle.cyr _gs_dx_chain "        if (o == b) { return _gs_dx_arith(S, b + 1, pe - 1, n); }" => "        if (o == b) { return 0; }" -> "SWS11 gs<i64>(p)"
+# mutant: M-SWS11 src/frontend/parse/decl/handle.cyr _gs_dx_name "    if (d < 0) { return _rcv_big(S, _gs_dx_gsid(S, TOKVAL(S, nm), n)); }" => "    if (d < 0) { return 0; }" -> "SWS14 gs(5)"
+# mutant: M-SWS12 src/frontend/parse/decl/handle.cyr _gs_dx_gsid "    if (n != 1) { return _gs_pp_n(S, _gv_ptr_word(S, gvi), n); }" => "    if (n != 1) { return 0; }" -> "SWS15 gs(5)"
+# mutant: M-SWS13 src/frontend/parse/decl/handle.cyr _gs_dx_gsid "    return _hl_hst_sid(S, GVTYPE(S, gvi));" => "    return 0;" -> "SWS16 gs(5)"
+# mutant: M-SWS14 src/frontend/parse/decl/handle.cyr _gs_dx_gsid "    if (_rbn_has(S, _gs_open, noff) == 1) { return 0; }" => "" -> "SWSK4 kept"
+# mutant: M-SWS15 src/frontend/parse/decl/handle.cyr _gs_dx_big "        go = _gs_dx_wrap(S, nm, pe);" => "        go = 0;" -> "SWS17 gs(pp, 5)"
+# mutant: M-SWS16 src/frontend/parse/decl/handle.cyr _gs_dx_chain "            if (kf >= 0) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, kf)), n); }" => "" -> "SWS18 gs(5)"
+# mutant: M-SWS17 src/frontend/parse/decl/handle.cyr _gs_dx_cfn "    if (GFTP(S, cf) != 0) { return _gs_gret_sid(S, cf, n); }" => "    if (GFTP(S, cf) != 0) { return 0; }" -> "SWS20 gs(5)"
+# mutant: M-SWS18 src/frontend/parse/decl/handle.cyr _gs_gret_sid "    return FINDSTRUCT(S, TOKVAL(S, k));" => "    if (TOKTYP(S, k + 1) == 19) { return 0; }\n    return FINDSTRUCT(S, TOKVAL(S, k));" -> "SWS26 gs(5)"
+# mutant: M-SWS22 src/frontend/parse/decl/handle.cyr _gs_dx_name "    var sid = FINDSTRUCT(S, TOKVAL(S, k));" => "    if (TOKTYP(S, k + 1) == 19) { return 0; }\n    var sid = FINDSTRUCT(S, TOKVAL(S, k));" -> "SWS25 gs(&b, 5)"
+# mutant: M-SWS19 src/frontend/parse/decl/handle.cyr _gs_dx_cfn "    return _gs_pp_n(S, _fn_ret_ps(cf), n);" => "    return 0;" -> "SWS21 gs(5)"
+# mutant: M-SWS20 src/frontend/parse/decl/handle.cyr _gs_dx_chain "    return _gs_pp_n(S, _fld_ps_get(S, bs - 1, fx), n);" => "    return 0;" -> "SWS22 gs(n, 5)"
+# mutant: M-SWS21 src/frontend/parse/decl/handle.cyr _gs_dx_arith "    if (d < 0) { return _gs_dx_gsid(S, TOKVAL(S, b), n); }" => "    if (d < 0) { return 0; }" -> "SWS24 gs(5)"
 # mutant: M-SWD1 src/frontend/parse/fn/generic.cyr _gs_var_sres "    while (TOKTYP(S, k) == 8) { k = k + 1; }" => "" -> "SWD1 gd<i64>(&q)"
 # mutant: M-SWD2 src/frontend/parse/decl/handle.cyr _gs_tval_big "    if (ty == 1) { return _gs_sres_big(S, fi, j); }" => "    return _gs_sres_big(S, fi, j);" -> "SWDK2 kept"
 # mutant: M-SWD3 src/frontend/parse/decl/handle.cyr _gs_tval_big "    return _gs_dx_big(S, fi, j);" => "    return 0;" -> "SWD1 gd<i64>(&q)"
+# mutant: M-SWD4 src/frontend/parse/decl/handle.cyr _gs_sval_big "    if (d < 0) { return _gs_sval_glob(S, TOKVAL(S, a)); }" => "    if (d < 0) { return 0; }" -> "SWD6 gd(5)"
+# mutant: M-SWD5 src/frontend/parse/decl/handle.cyr _gs_sval_glob "    if (_rbn_has(S, _gs_open, noff) == 1) { return 0; }" => "" -> "SWSK4 kept"
+# mutant: M-SWD6 src/frontend/parse/decl/handle.cyr _gs_sval_glob "    if (GVPM(S, gvi) != 2) { return 0; }" => "" -> "SWSK4 kept"
 # mutant: M-SP2 src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "SP0 the filed repro"
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
@@ -2038,6 +2053,110 @@ else
 fi
 refuse "SWDK2 kept: var h: *T = mkp(); is D14's, at the definition" "cannot initialise 'h: \*T' from 'mkp', which returns the struct 'Q'" "$WQ"'fn gd<T>(x: T): i64 { var h: *T = mkp(); return 7; }
 fn g(): i64 { return gd(5); }'"$FTE" one
+# SWS12-SWS24 / SWD5-SWD10 (6.8.0, the sret review) — THE SPELLINGS THE D1 READER MISSED: a GLOBAL — an inline one's
+# value (`return GQ;` through `: T` / `: *T`, `var y: T = GQ;`, `y = GQ;`, `b.v = GQ;`, `Box<T> { GQ, 1 }`: D106's
+# "a struct value that is no call", `_gs_sval_glob`), `*GPQ` of a `*Q` global, `**GPPQ` of a `**Q` one, a handle
+# global's `*GHQ` (`_gs_dx_gsid`) — the `*`s through wrapping parentheses (`*(*pp)`), a known `&f` through fncallN /
+# callptr, a generic callee whose `: *Q` names no type parameter (`*gg(1)`), and `**` of a `: **Q` call, method or
+# field (`**gpp()`, `**n.mpp()`, `**n.pp`), and `*p` of a `p: *Box<T>` / a generic callee's `: *Box<U>` (the generic
+# struct sized by its base record, its layout at T = i64, as a by-value `q: Box<T>` already was). Each gave the
+# struct's FIRST WORD at T = i64 with no diagnostic (exit 333 & 255 = 77) — RED on 473ed9dd1 (they compiled). SWSK3 /
+# SWDK3 the same generics at T = Q (green before and after); SWSK4 what stays no stub: a parameter or a for-in variable
+# named like the global, a handle global's own word, `*GPPQ` (a `*Q`), an 8-byte global, a generic callee's `: *Q`
+# where Q is its own type parameter (whose token names no struct), `*p` of a `*W<T>` whose base record is 8 bytes.
+SWV="$WQ"'var GPQ: *Q = 0;
+var GPPQ: **Q = 0;
+var GHQ: Q = 0;
+var G8 = S8 { 5 };
+struct NP { pp: **Q; k; }
+impl NP { fn mpp(self): **Q { return self.pp; } }
+fn gqp(): *Q { return &GQ; }
+fn gpp(): **Q { return &GPQ; }
+fn gg<U>(u: U): *Q { return &GQ; }
+fn setg(): i64 { GPQ = &GQ; GPPQ = &GPQ; GHQ = &GQ; return 0; }
+'
+refuse "SWS12 gs(5): return GQ; an inline global through : T" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return GQ; }
+fn g(): i64 { return gs(5); }'"$FTE" one
+sws_note "SWS12n the note names the global" "37:28"
+refuse "SWS13 gs(5): return GQ; through : *T" "$SWSM" "$SWV"'fn gs<T>(x: T): *T { return GQ; }
+fn g(): i64 { return gs(5); }'"$FTE" one
+refuse "SWS14 gs(5): return *GPQ; of a *Q global" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return *GPQ; }
+fn g(): i64 { setg(); return gs(5); }'"$FTE" one
+refuse "SWS15 gs(5): return **GPPQ; of a **Q global" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return **GPPQ; }
+fn g(): i64 { setg(); return gs(5); }'"$FTE" one
+refuse "SWS16 gs(5): return *GHQ; of a handle global" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return *GHQ; }
+fn g(): i64 { setg(); return gs(5); }'"$FTE" one
+refuse "SWS17 gs(pp, 5): return *(*pp); wrapped" "$SWSM" "$SWV"'fn gs<T>(pp: **Q, x: T): T { return *((*pp)); }
+fn g(): i64 { setg(); return gs(&GPQ, 5); }'"$FTE" one
+refuse "SWS18 gs(5): return *fncall0(&gqp);" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return *fncall0(&gqp); }
+fn g(): i64 { return gs(5); }'"$FTE" one
+refuse "SWS19 gs(5): return *callptr(&gqp);" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return *callptr(&gqp); }
+fn g(): i64 { return gs(5); }'"$FTE" one
+refuse "SWS20 gs(5): return *gg(1); a generic's : *Q" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return *gg(1); }
+fn g(): i64 { return gs(5); }'"$FTE" one
+refuse "SWS20b gs(5): return *gg<i64>(1);" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return *gg<i64>(1); }
+fn g(): i64 { return gs(5); }'"$FTE" one
+refuse "SWS21 gs(5): return **gpp(); a : **Q call" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return **gpp(); }
+fn g(): i64 { setg(); return gs(5); }'"$FTE" one
+refuse "SWS22 gs(n, 5): return **n.pp; a **Q field" "$SWSM" "$SWV"'fn gs<T>(n: NP, x: T): T { return **n.pp; }
+fn g(): i64 { setg(); var n = NP { &GPQ, 1 }; return gs(n, 5); }'"$FTE" one
+refuse "SWS23 gs(n, 5): return **n.mpp(); a : **Q method" "$SWSM" "$SWV"'fn gs<T>(n: NP, x: T): T { return **n.mpp(); }
+fn g(): i64 { setg(); var n = NP { &GPQ, 1 }; return gs(n, 5); }'"$FTE" one
+refuse "SWS24 gs(5): return *(GPQ + 0);" "$SWSM" "$SWV"'fn gs<T>(x: T): T { return *(GPQ + 0); }
+fn g(): i64 { setg(); return gs(5); }'"$FTE" one
+refuse "SWS25 gs(&b, 5): return *p; of a p: *Box<T>" "$SWSM" "$SWV"'fn gs<T>(p: *Box<T>, x: T): T { return *p; }
+fn g(): i64 { var b: Box<i64>; b.v = 1; b.n = 2; return gs(&b, 5); }'"$FTE" one
+refuse "SWS26 gs(5): return *gb(1); a generic's : *Box<U>" "$SWSM" "$SWV"'fn gb<U>(u: U): *Box<U> { return alloc(16); }
+fn gs<T>(x: T): T { return *gb(1); }
+fn g(): i64 { alloc_init(); return gs(5); }'"$FTE" one
+refuse "SWD5 gd(5): var y: T = *GPQ;" "$SWDM" "$SWV"'fn gd<T>(x: T): T { var y: T = *GPQ; return y; }
+fn g(): i64 { setg(); return gd(5); }'"$FTE" one
+refuse "SWD6 gd(5): var y: T = GQ;" "$SWDM" "$SWV"'fn gd<T>(x: T): T { var y: T = GQ; return y; }
+fn g(): i64 { return gd(5); }'"$FTE" one
+refuse "SWD7 gd(5): y = GQ; (y: T)" "$SWDM" "$SWV"'fn gd<T>(x: T): T { var y: T = x; y = GQ; return y; }
+fn g(): i64 { return gd(5); }'"$FTE" one
+refuse "SWD8 gd(&z): *d = *GPQ; (d: *T)" "$SWDM" "$SWV"'fn gd<T>(d: *T): i64 { *d = *GPQ; return 7; }
+fn g(): i64 { setg(); var z = 0; return gd(&z); }'"$FTE" one
+refuse "SWD9 gd(&b): b.v = GQ; (b: *Box<T>)" "$SWDM" "$SWV"'fn gd<T>(b: *Box<T>): i64 { b.v = GQ; return 7; }
+fn g(): i64 { var b: Box<i64>; b.v = 1; return gd(&b); }'"$FTE" one
+refuse "SWD10 gd(5): Box<T> { GQ, 1 }" "$SWDM" "$SWV"'fn gd<T>(x: T): i64 { var b = Box<T> { GQ, 1 }; return 7; }
+fn g(): i64 { return gd(5); }'"$FTE" one
+accept "SWSK3 the same returns at T = Q" "$SWV"'fn s14<T>(x: T): T { return *GPQ; }
+fn s15<T>(x: T): T { return **GPPQ; }
+fn s16<T>(x: T): T { return *GHQ; }
+fn s17<T>(pp: **Q, x: T): T { return *((*pp)); }
+fn s18<T>(x: T): T { return *fncall0(&gqp); }
+fn s20<T>(x: T): T { return *gg(1); }
+fn s21<T>(x: T): T { return **gpp(); }
+fn s22<T>(n: NP, x: T): T { return **n.pp; }
+fn s24<T>(x: T): T { return *(GPQ + 0); }
+fn s13<T>(x: T): *T { return GQ; }
+fn g(): i64 { setg(); var n = NP { &GPQ, 1 }; var a: Q = s14(GQ); var b: Q = s15(GQ); var c: Q = s16(GQ); var d: Q = s17(&GPQ, GQ);
+  var e: Q = s18(GQ); var f: Q = s20(GQ); var h: Q = s21(GQ); var i: Q = s22(n, GQ); var j: Q = s24(GQ); var p: *Q = s13(GQ);
+  return (a.a == 333) + (b.b == 444) + (c.a == 333) + (d.b == 444) + (e.a == 333) + (f.b == 444) + (h.a == 333) + (i.b == 444) + (j.a == 333) + (p == &GQ) + 32; }'"$FTE" 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
+accept "SWDK3 the same stores at T = Q copy" "$SWV"'fn d5<T>(x: T): T { var y: T = *GPQ; return y; }
+fn d6<T>(x: T): T { var y: T = GQ; return y; }
+fn d7<T>(x: T): T { var y: T = x; y = GQ; return y; }
+fn d8<T>(d: *T): i64 { *d = *GPQ; return 7; }
+fn g(): i64 { setg(); var l = Q { 1, 2 }; var a: Q = d5(l); var b: Q = d6(l); var c: Q = d7(l); d8(&l);
+  return (a.a == 333) + (b.b == 444) + (c.a == 333) + (l.b == 444) + 38; }'"$FTE" 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
+accept "SWSK4 kept: no stub where no struct value is" "$SWV"'fn k1<T>(x: T, GQ: T): T { return GQ; }
+fn k2<T>(x: T): T { var r: T = x; for GQ in 0..2 { r = GQ; } return r; }
+fn k3<T>(x: T): T { var f = |GPQ| { var y: T = *GPQ; return 0; }; return x; }
+fn k4<T>(x: T): T { return GHQ; }
+fn k5<T>(x: T): T { return *GPPQ; }
+fn k6<T>(x: T): T { return G8; }
+fn gd<Q>(u: *Q): *Q { return u; }
+fn k7<T>(x: T): T { var z = 5; return *gd(&z); }
+struct W1<T> { v: T; }
+fn k8<T>(p: *W1<T>, x: T): T { return *p; }
+fn g(): i64 { setg(); var w: W1<i64>; w.v = 9; return (k1(5, 6) == 6) + (k2(5) == 1) + (k3(5) == 5) + (k4(5) == &GQ) + (k5(5) == &GQ) + (k6(5) == 5) + (k7(1) == 5) + (k8(&w, 1) == 9) + 34; }'"$FTE" 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -2984,6 +3103,10 @@ fn g(): i64 { var z = 1; return gc(&z); }'"$FTE" one
     so "SOX [$1] SO15" "$SWP - $SOA, passed to 'syscall'" 'if (y == 1) { y = syscall(39, h + h); }'
     refuse "SWSX [$1] SWS1" "generic 'gs' has no i64 (or other scalar) instance" "$WQ"'fn gs<T>(x: T): T { return mkp(); }
 fn g(): i64 { return gs(5); }'"$FTE" one
+    refuse "SWSX [$1] SWS14" "generic 'gs' has no i64 (or other scalar) instance" "$SWV"'fn gs<T>(x: T): T { return *GPQ; }
+fn g(): i64 { setg(); return gs(5); }'"$FTE" one
+    refuse "SWSX [$1] SWD6" "generic 'gd' has no i64 (or other scalar) instance" "$SWV"'fn gd<T>(x: T): T { var y: T = GQ; return y; }
+fn g(): i64 { return gd(5); }'"$FTE" one
     refuse "SWPX [$1] SWP1" "a struct value cannot be returned as \*Q - 'mkp' returns the struct 'Q'" "$WQ"'fn rp(): *Q { return mkp(); }
 fn g(): i64 { return rp(); }'"$FTE" one
     refuse "FEX [$1] FE1" "cannot assign 'pw\.n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { 1, 0 }; var pw: *W = &w; pw.n = mkp(); return w.n; }'"$FTE" one
@@ -3005,10 +3128,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 797 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 797"; exit 1
+if [ $((nrefuse + naccept)) -lt 1105 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1105"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
