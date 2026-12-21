@@ -1,0 +1,1441 @@
+# tparam_builtin_spelling.tcyr — 6.8.0 (agent default a14): a type parameter spelled like a builtin type hides it, as one
+# spelled like a struct, union or enum does since 6.7.23 (`_tpn_fold` gives it a name of its own in the whole
+# declaration). The name means the parameter in the signature, a local, `sizeof`, a field access, a pointer, the return
+# type, an #inline generic and a generic struct's fields; an #inline body replayed inside the generic keeps the builtin.
+# Every spelling of the builtin type set, `_tn_resolve`'s vocabulary (`u128` is a keyword: refused as a type parameter
+# by name); `Str` is lib/str.cyr's struct, hidden as a struct. Through 6.7.24 the signature read the builtin and the
+# body the parameter: a struct bound crashed with no message (i8, i32, u8 ...) or was refused (bool, every vector), and
+# a scalar bound wider than the spelling was cut to the builtin's width with no message (`<u8>` at `g<i64>(300)` read
+# 44, `<i32>` kept 32 bits of 5000000000, a `*i32` parameter bound to i64 stepped 4 bytes). Each value is the one the
+# same fns spelled `<T>` give. In crossos/: the instances run on every target. CHANGELOG [6.8.0]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+
+struct P3 { a: i64; b: i64; c: i64; }
+
+fn sg_i8<i8>(x: i8) { var y: i8 = x; return y.c; }
+fn sz_i8<i8>(x: i8) { return sizeof(i8); }
+fn id_i8<i8>(x: i8): i8 { return x; }
+fn pc_i8<i8>(p: *i8) { var q: *i8 = p; return q.c + sizeof(i8); }
+#inline
+fn ig_i8<i8>(x: i8) { var y: i8 = x; return y.c + sizeof(i8); }
+#inline
+fn bs_i8(x): i64 { return x + sizeof(i8); }
+fn rp_i8<i8>(x: i8) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i8(0);
+}
+struct B_i8<i8> { v: i8; k: i64; }
+fn pv_i8<i8>(x: i8): i64 { var y: i8 = x; return y; }
+fn pd_i8<i8>(x: i8): i64 { return x / 1000000; }
+fn pr_i8<i8>(x: i8): i8 { return x; }
+fn pp_i8<i8>(p: *i8): i64 { return p[1]; }
+fn pw_i8<i8>(p: *i8) { p[1] = 5; }
+
+fn sg_u8<u8>(x: u8) { var y: u8 = x; return y.c; }
+fn sz_u8<u8>(x: u8) { return sizeof(u8); }
+fn id_u8<u8>(x: u8): u8 { return x; }
+fn pc_u8<u8>(p: *u8) { var q: *u8 = p; return q.c + sizeof(u8); }
+#inline
+fn ig_u8<u8>(x: u8) { var y: u8 = x; return y.c + sizeof(u8); }
+#inline
+fn bs_u8(x): i64 { return x + sizeof(u8); }
+fn rp_u8<u8>(x: u8) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u8(0);
+}
+struct B_u8<u8> { v: u8; k: i64; }
+fn pv_u8<u8>(x: u8): i64 { var y: u8 = x; return y; }
+fn pd_u8<u8>(x: u8): i64 { return x / 1000000; }
+fn pr_u8<u8>(x: u8): u8 { return x; }
+fn pp_u8<u8>(p: *u8): i64 { return p[1]; }
+fn pw_u8<u8>(p: *u8) { p[1] = 5; }
+
+fn sg_i16<i16>(x: i16) { var y: i16 = x; return y.c; }
+fn sz_i16<i16>(x: i16) { return sizeof(i16); }
+fn id_i16<i16>(x: i16): i16 { return x; }
+fn pc_i16<i16>(p: *i16) { var q: *i16 = p; return q.c + sizeof(i16); }
+#inline
+fn ig_i16<i16>(x: i16) { var y: i16 = x; return y.c + sizeof(i16); }
+#inline
+fn bs_i16(x): i64 { return x + sizeof(i16); }
+fn rp_i16<i16>(x: i16) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i16(0);
+}
+struct B_i16<i16> { v: i16; k: i64; }
+fn pv_i16<i16>(x: i16): i64 { var y: i16 = x; return y; }
+fn pd_i16<i16>(x: i16): i64 { return x / 1000000; }
+fn pr_i16<i16>(x: i16): i16 { return x; }
+fn pp_i16<i16>(p: *i16): i64 { return p[1]; }
+fn pw_i16<i16>(p: *i16) { p[1] = 5; }
+
+fn sg_i32<i32>(x: i32) { var y: i32 = x; return y.c; }
+fn sz_i32<i32>(x: i32) { return sizeof(i32); }
+fn id_i32<i32>(x: i32): i32 { return x; }
+fn pc_i32<i32>(p: *i32) { var q: *i32 = p; return q.c + sizeof(i32); }
+#inline
+fn ig_i32<i32>(x: i32) { var y: i32 = x; return y.c + sizeof(i32); }
+#inline
+fn bs_i32(x): i64 { return x + sizeof(i32); }
+fn rp_i32<i32>(x: i32) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i32(0);
+}
+struct B_i32<i32> { v: i32; k: i64; }
+fn pv_i32<i32>(x: i32): i64 { var y: i32 = x; return y; }
+fn pd_i32<i32>(x: i32): i64 { return x / 1000000; }
+fn pr_i32<i32>(x: i32): i32 { return x; }
+fn pp_i32<i32>(p: *i32): i64 { return p[1]; }
+fn pw_i32<i32>(p: *i32) { p[1] = 5; }
+
+fn sg_i64<i64>(x: i64) { var y: i64 = x; return y.c; }
+fn sz_i64<i64>(x: i64) { return sizeof(i64); }
+fn id_i64<i64>(x: i64): i64 { return x; }
+fn pc_i64<i64>(p: *i64) { var q: *i64 = p; return q.c + sizeof(i64); }
+#inline
+fn ig_i64<i64>(x: i64) { var y: i64 = x; return y.c + sizeof(i64); }
+#inline
+fn bs_i64(x): i64 { return x + sizeof(i64); }
+fn rp_i64<i64>(x: i64) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i64(0);
+}
+struct B_i64<i64> { v: i64; k: i64; }
+fn pv_i64<i64>(x: i64): i64 { var y: i64 = x; return y; }
+fn pd_i64<i64>(x: i64): i64 { return x / 1000000; }
+fn pr_i64<i64>(x: i64): i64 { return x; }
+fn pp_i64<i64>(p: *i64): i64 { return p[1]; }
+fn pw_i64<i64>(p: *i64) { p[1] = 5; }
+
+fn sg_u16<u16>(x: u16) { var y: u16 = x; return y.c; }
+fn sz_u16<u16>(x: u16) { return sizeof(u16); }
+fn id_u16<u16>(x: u16): u16 { return x; }
+fn pc_u16<u16>(p: *u16) { var q: *u16 = p; return q.c + sizeof(u16); }
+#inline
+fn ig_u16<u16>(x: u16) { var y: u16 = x; return y.c + sizeof(u16); }
+#inline
+fn bs_u16(x): i64 { return x + sizeof(u16); }
+fn rp_u16<u16>(x: u16) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u16(0);
+}
+struct B_u16<u16> { v: u16; k: i64; }
+fn pv_u16<u16>(x: u16): i64 { var y: u16 = x; return y; }
+fn pd_u16<u16>(x: u16): i64 { return x / 1000000; }
+fn pr_u16<u16>(x: u16): u16 { return x; }
+fn pp_u16<u16>(p: *u16): i64 { return p[1]; }
+fn pw_u16<u16>(p: *u16) { p[1] = 5; }
+
+fn sg_u32<u32>(x: u32) { var y: u32 = x; return y.c; }
+fn sz_u32<u32>(x: u32) { return sizeof(u32); }
+fn id_u32<u32>(x: u32): u32 { return x; }
+fn pc_u32<u32>(p: *u32) { var q: *u32 = p; return q.c + sizeof(u32); }
+#inline
+fn ig_u32<u32>(x: u32) { var y: u32 = x; return y.c + sizeof(u32); }
+#inline
+fn bs_u32(x): i64 { return x + sizeof(u32); }
+fn rp_u32<u32>(x: u32) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u32(0);
+}
+struct B_u32<u32> { v: u32; k: i64; }
+fn pv_u32<u32>(x: u32): i64 { var y: u32 = x; return y; }
+fn pd_u32<u32>(x: u32): i64 { return x / 1000000; }
+fn pr_u32<u32>(x: u32): u32 { return x; }
+fn pp_u32<u32>(p: *u32): i64 { return p[1]; }
+fn pw_u32<u32>(p: *u32) { p[1] = 5; }
+
+fn sg_u64<u64>(x: u64) { var y: u64 = x; return y.c; }
+fn sz_u64<u64>(x: u64) { return sizeof(u64); }
+fn id_u64<u64>(x: u64): u64 { return x; }
+fn pc_u64<u64>(p: *u64) { var q: *u64 = p; return q.c + sizeof(u64); }
+#inline
+fn ig_u64<u64>(x: u64) { var y: u64 = x; return y.c + sizeof(u64); }
+#inline
+fn bs_u64(x): i64 { return x + sizeof(u64); }
+fn rp_u64<u64>(x: u64) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u64(0);
+}
+struct B_u64<u64> { v: u64; k: i64; }
+fn pv_u64<u64>(x: u64): i64 { var y: u64 = x; return y; }
+fn pd_u64<u64>(x: u64): i64 { return x / 1000000; }
+fn pr_u64<u64>(x: u64): u64 { return x; }
+fn pp_u64<u64>(p: *u64): i64 { return p[1]; }
+fn pw_u64<u64>(p: *u64) { p[1] = 5; }
+
+fn sg_f32<f32>(x: f32) { var y: f32 = x; return y.c; }
+fn sz_f32<f32>(x: f32) { return sizeof(f32); }
+fn id_f32<f32>(x: f32): f32 { return x; }
+fn pc_f32<f32>(p: *f32) { var q: *f32 = p; return q.c + sizeof(f32); }
+#inline
+fn ig_f32<f32>(x: f32) { var y: f32 = x; return y.c + sizeof(f32); }
+#inline
+fn bs_f32(x): i64 { return x + sizeof(f32); }
+fn rp_f32<f32>(x: f32) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_f32(0);
+}
+struct B_f32<f32> { v: f32; k: i64; }
+fn pv_f32<f32>(x: f32): i64 { var y: f32 = x; return y; }
+fn pd_f32<f32>(x: f32): i64 { return x / 1000000; }
+fn pr_f32<f32>(x: f32): f32 { return x; }
+fn pp_f32<f32>(p: *f32): i64 { return p[1]; }
+fn pw_f32<f32>(p: *f32) { p[1] = 5; }
+
+fn sg_f64<f64>(x: f64) { var y: f64 = x; return y.c; }
+fn sz_f64<f64>(x: f64) { return sizeof(f64); }
+fn id_f64<f64>(x: f64): f64 { return x; }
+fn pc_f64<f64>(p: *f64) { var q: *f64 = p; return q.c + sizeof(f64); }
+#inline
+fn ig_f64<f64>(x: f64) { var y: f64 = x; return y.c + sizeof(f64); }
+#inline
+fn bs_f64(x): i64 { return x + sizeof(f64); }
+fn rp_f64<f64>(x: f64) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_f64(0);
+}
+struct B_f64<f64> { v: f64; k: i64; }
+fn pv_f64<f64>(x: f64): i64 { var y: f64 = x; return y; }
+fn pd_f64<f64>(x: f64): i64 { return x / 1000000; }
+fn pr_f64<f64>(x: f64): f64 { return x; }
+fn pp_f64<f64>(p: *f64): i64 { return p[1]; }
+fn pw_f64<f64>(p: *f64) { p[1] = 5; }
+
+fn sg_bool<bool>(x: bool) { var y: bool = x; return y.c; }
+fn sz_bool<bool>(x: bool) { return sizeof(bool); }
+fn id_bool<bool>(x: bool): bool { return x; }
+fn pc_bool<bool>(p: *bool) { var q: *bool = p; return q.c + sizeof(bool); }
+#inline
+fn ig_bool<bool>(x: bool) { var y: bool = x; return y.c + sizeof(bool); }
+#inline
+fn bs_bool(x): i64 { return x + sizeof(bool); }
+fn rp_bool<bool>(x: bool) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_bool(0);
+}
+struct B_bool<bool> { v: bool; k: i64; }
+fn pv_bool<bool>(x: bool): i64 { var y: bool = x; return y; }
+fn pd_bool<bool>(x: bool): i64 { return x / 1000000; }
+fn pr_bool<bool>(x: bool): bool { return x; }
+fn pp_bool<bool>(p: *bool): i64 { return p[1]; }
+fn pw_bool<bool>(p: *bool) { p[1] = 5; }
+
+fn sg_Vec<Vec>(x: Vec) { var y: Vec = x; return y.c; }
+fn sz_Vec<Vec>(x: Vec) { return sizeof(Vec); }
+fn id_Vec<Vec>(x: Vec): Vec { return x; }
+fn pc_Vec<Vec>(p: *Vec) { var q: *Vec = p; return q.c + sizeof(Vec); }
+#inline
+fn ig_Vec<Vec>(x: Vec) { var y: Vec = x; return y.c + sizeof(Vec); }
+#inline
+fn bs_Vec(x): i64 { return x + sizeof(Vec); }
+fn rp_Vec<Vec>(x: Vec) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_Vec(0);
+}
+struct B_Vec<Vec> { v: Vec; k: i64; }
+fn pv_Vec<Vec>(x: Vec): i64 { var y: Vec = x; return y; }
+fn pd_Vec<Vec>(x: Vec): i64 { return x / 1000000; }
+fn pr_Vec<Vec>(x: Vec): Vec { return x; }
+fn pp_Vec<Vec>(p: *Vec): i64 { return p[1]; }
+fn pw_Vec<Vec>(p: *Vec) { p[1] = 5; }
+
+fn sg_Str<Str>(x: Str) { var y: Str = x; return y.c; }
+fn sz_Str<Str>(x: Str) { return sizeof(Str); }
+fn id_Str<Str>(x: Str): Str { return x; }
+fn pc_Str<Str>(p: *Str) { var q: *Str = p; return q.c + sizeof(Str); }
+#inline
+fn ig_Str<Str>(x: Str) { var y: Str = x; return y.c + sizeof(Str); }
+#inline
+fn bs_Str(x): i64 { return x + sizeof(Str); }
+fn rp_Str<Str>(x: Str) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_Str(0);
+}
+struct B_Str<Str> { v: Str; k: i64; }
+fn pv_Str<Str>(x: Str): i64 { var y: Str = x; return y; }
+fn pd_Str<Str>(x: Str): i64 { return x / 1000000; }
+fn pr_Str<Str>(x: Str): Str { return x; }
+fn pp_Str<Str>(p: *Str): i64 { return p[1]; }
+fn pw_Str<Str>(p: *Str) { p[1] = 5; }
+
+fn sg_cstring<cstring>(x: cstring) { var y: cstring = x; return y.c; }
+fn sz_cstring<cstring>(x: cstring) { return sizeof(cstring); }
+fn id_cstring<cstring>(x: cstring): cstring { return x; }
+fn pc_cstring<cstring>(p: *cstring) { var q: *cstring = p; return q.c + sizeof(cstring); }
+#inline
+fn ig_cstring<cstring>(x: cstring) { var y: cstring = x; return y.c + sizeof(cstring); }
+#inline
+fn bs_cstring(x): i64 { return x + sizeof(cstring); }
+fn rp_cstring<cstring>(x: cstring) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_cstring(0);
+}
+struct B_cstring<cstring> { v: cstring; k: i64; }
+fn pv_cstring<cstring>(x: cstring): i64 { var y: cstring = x; return y; }
+fn pd_cstring<cstring>(x: cstring): i64 { return x / 1000000; }
+fn pr_cstring<cstring>(x: cstring): cstring { return x; }
+fn pp_cstring<cstring>(p: *cstring): i64 { return p[1]; }
+fn pw_cstring<cstring>(p: *cstring) { p[1] = 5; }
+
+fn sg_Result<Result>(x: Result) { var y: Result = x; return y.c; }
+fn sz_Result<Result>(x: Result) { return sizeof(Result); }
+fn id_Result<Result>(x: Result): Result { return x; }
+fn pc_Result<Result>(p: *Result) { var q: *Result = p; return q.c + sizeof(Result); }
+#inline
+fn ig_Result<Result>(x: Result) { var y: Result = x; return y.c + sizeof(Result); }
+#inline
+fn bs_Result(x): i64 { return x + sizeof(Result); }
+fn rp_Result<Result>(x: Result) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_Result(0);
+}
+struct B_Result<Result> { v: Result; k: i64; }
+fn pv_Result<Result>(x: Result): i64 { var y: Result = x; return y; }
+fn pd_Result<Result>(x: Result): i64 { return x / 1000000; }
+fn pr_Result<Result>(x: Result): Result { return x; }
+fn pp_Result<Result>(p: *Result): i64 { return p[1]; }
+fn pw_Result<Result>(p: *Result) { p[1] = 5; }
+
+fn sg_Option<Option>(x: Option) { var y: Option = x; return y.c; }
+fn sz_Option<Option>(x: Option) { return sizeof(Option); }
+fn id_Option<Option>(x: Option): Option { return x; }
+fn pc_Option<Option>(p: *Option) { var q: *Option = p; return q.c + sizeof(Option); }
+#inline
+fn ig_Option<Option>(x: Option) { var y: Option = x; return y.c + sizeof(Option); }
+#inline
+fn bs_Option(x): i64 { return x + sizeof(Option); }
+fn rp_Option<Option>(x: Option) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_Option(0);
+}
+struct B_Option<Option> { v: Option; k: i64; }
+fn pv_Option<Option>(x: Option): i64 { var y: Option = x; return y; }
+fn pd_Option<Option>(x: Option): i64 { return x / 1000000; }
+fn pr_Option<Option>(x: Option): Option { return x; }
+fn pp_Option<Option>(p: *Option): i64 { return p[1]; }
+fn pw_Option<Option>(p: *Option) { p[1] = 5; }
+
+fn sg_Tagged<Tagged>(x: Tagged) { var y: Tagged = x; return y.c; }
+fn sz_Tagged<Tagged>(x: Tagged) { return sizeof(Tagged); }
+fn id_Tagged<Tagged>(x: Tagged): Tagged { return x; }
+fn pc_Tagged<Tagged>(p: *Tagged) { var q: *Tagged = p; return q.c + sizeof(Tagged); }
+#inline
+fn ig_Tagged<Tagged>(x: Tagged) { var y: Tagged = x; return y.c + sizeof(Tagged); }
+#inline
+fn bs_Tagged(x): i64 { return x + sizeof(Tagged); }
+fn rp_Tagged<Tagged>(x: Tagged) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_Tagged(0);
+}
+struct B_Tagged<Tagged> { v: Tagged; k: i64; }
+fn pv_Tagged<Tagged>(x: Tagged): i64 { var y: Tagged = x; return y; }
+fn pd_Tagged<Tagged>(x: Tagged): i64 { return x / 1000000; }
+fn pr_Tagged<Tagged>(x: Tagged): Tagged { return x; }
+fn pp_Tagged<Tagged>(p: *Tagged): i64 { return p[1]; }
+fn pw_Tagged<Tagged>(p: *Tagged) { p[1] = 5; }
+
+fn sg_f64v2<f64v2>(x: f64v2) { var y: f64v2 = x; return y.c; }
+fn sz_f64v2<f64v2>(x: f64v2) { return sizeof(f64v2); }
+fn id_f64v2<f64v2>(x: f64v2): f64v2 { return x; }
+fn pc_f64v2<f64v2>(p: *f64v2) { var q: *f64v2 = p; return q.c + sizeof(f64v2); }
+#inline
+fn ig_f64v2<f64v2>(x: f64v2) { var y: f64v2 = x; return y.c + sizeof(f64v2); }
+#inline
+fn bs_f64v2(x): i64 { return x + sizeof(f64v2); }
+fn rp_f64v2<f64v2>(x: f64v2) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_f64v2(0);
+}
+struct B_f64v2<f64v2> { v: f64v2; k: i64; }
+fn pv_f64v2<f64v2>(x: f64v2): i64 { var y: f64v2 = x; return y; }
+fn pd_f64v2<f64v2>(x: f64v2): i64 { return x / 1000000; }
+fn pr_f64v2<f64v2>(x: f64v2): f64v2 { return x; }
+fn pp_f64v2<f64v2>(p: *f64v2): i64 { return p[1]; }
+fn pw_f64v2<f64v2>(p: *f64v2) { p[1] = 5; }
+
+fn sg_f64v4<f64v4>(x: f64v4) { var y: f64v4 = x; return y.c; }
+fn sz_f64v4<f64v4>(x: f64v4) { return sizeof(f64v4); }
+fn id_f64v4<f64v4>(x: f64v4): f64v4 { return x; }
+fn pc_f64v4<f64v4>(p: *f64v4) { var q: *f64v4 = p; return q.c + sizeof(f64v4); }
+#inline
+fn ig_f64v4<f64v4>(x: f64v4) { var y: f64v4 = x; return y.c + sizeof(f64v4); }
+#inline
+fn bs_f64v4(x): i64 { return x + sizeof(f64v4); }
+fn rp_f64v4<f64v4>(x: f64v4) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_f64v4(0);
+}
+struct B_f64v4<f64v4> { v: f64v4; k: i64; }
+fn pv_f64v4<f64v4>(x: f64v4): i64 { var y: f64v4 = x; return y; }
+fn pd_f64v4<f64v4>(x: f64v4): i64 { return x / 1000000; }
+fn pr_f64v4<f64v4>(x: f64v4): f64v4 { return x; }
+fn pp_f64v4<f64v4>(p: *f64v4): i64 { return p[1]; }
+fn pw_f64v4<f64v4>(p: *f64v4) { p[1] = 5; }
+
+fn sg_f32v4<f32v4>(x: f32v4) { var y: f32v4 = x; return y.c; }
+fn sz_f32v4<f32v4>(x: f32v4) { return sizeof(f32v4); }
+fn id_f32v4<f32v4>(x: f32v4): f32v4 { return x; }
+fn pc_f32v4<f32v4>(p: *f32v4) { var q: *f32v4 = p; return q.c + sizeof(f32v4); }
+#inline
+fn ig_f32v4<f32v4>(x: f32v4) { var y: f32v4 = x; return y.c + sizeof(f32v4); }
+#inline
+fn bs_f32v4(x): i64 { return x + sizeof(f32v4); }
+fn rp_f32v4<f32v4>(x: f32v4) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_f32v4(0);
+}
+struct B_f32v4<f32v4> { v: f32v4; k: i64; }
+fn pv_f32v4<f32v4>(x: f32v4): i64 { var y: f32v4 = x; return y; }
+fn pd_f32v4<f32v4>(x: f32v4): i64 { return x / 1000000; }
+fn pr_f32v4<f32v4>(x: f32v4): f32v4 { return x; }
+fn pp_f32v4<f32v4>(p: *f32v4): i64 { return p[1]; }
+fn pw_f32v4<f32v4>(p: *f32v4) { p[1] = 5; }
+
+fn sg_f32v8<f32v8>(x: f32v8) { var y: f32v8 = x; return y.c; }
+fn sz_f32v8<f32v8>(x: f32v8) { return sizeof(f32v8); }
+fn id_f32v8<f32v8>(x: f32v8): f32v8 { return x; }
+fn pc_f32v8<f32v8>(p: *f32v8) { var q: *f32v8 = p; return q.c + sizeof(f32v8); }
+#inline
+fn ig_f32v8<f32v8>(x: f32v8) { var y: f32v8 = x; return y.c + sizeof(f32v8); }
+#inline
+fn bs_f32v8(x): i64 { return x + sizeof(f32v8); }
+fn rp_f32v8<f32v8>(x: f32v8) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_f32v8(0);
+}
+struct B_f32v8<f32v8> { v: f32v8; k: i64; }
+fn pv_f32v8<f32v8>(x: f32v8): i64 { var y: f32v8 = x; return y; }
+fn pd_f32v8<f32v8>(x: f32v8): i64 { return x / 1000000; }
+fn pr_f32v8<f32v8>(x: f32v8): f32v8 { return x; }
+fn pp_f32v8<f32v8>(p: *f32v8): i64 { return p[1]; }
+fn pw_f32v8<f32v8>(p: *f32v8) { p[1] = 5; }
+
+fn sg_i32v4<i32v4>(x: i32v4) { var y: i32v4 = x; return y.c; }
+fn sz_i32v4<i32v4>(x: i32v4) { return sizeof(i32v4); }
+fn id_i32v4<i32v4>(x: i32v4): i32v4 { return x; }
+fn pc_i32v4<i32v4>(p: *i32v4) { var q: *i32v4 = p; return q.c + sizeof(i32v4); }
+#inline
+fn ig_i32v4<i32v4>(x: i32v4) { var y: i32v4 = x; return y.c + sizeof(i32v4); }
+#inline
+fn bs_i32v4(x): i64 { return x + sizeof(i32v4); }
+fn rp_i32v4<i32v4>(x: i32v4) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i32v4(0);
+}
+struct B_i32v4<i32v4> { v: i32v4; k: i64; }
+fn pv_i32v4<i32v4>(x: i32v4): i64 { var y: i32v4 = x; return y; }
+fn pd_i32v4<i32v4>(x: i32v4): i64 { return x / 1000000; }
+fn pr_i32v4<i32v4>(x: i32v4): i32v4 { return x; }
+fn pp_i32v4<i32v4>(p: *i32v4): i64 { return p[1]; }
+fn pw_i32v4<i32v4>(p: *i32v4) { p[1] = 5; }
+
+fn sg_u32v4<u32v4>(x: u32v4) { var y: u32v4 = x; return y.c; }
+fn sz_u32v4<u32v4>(x: u32v4) { return sizeof(u32v4); }
+fn id_u32v4<u32v4>(x: u32v4): u32v4 { return x; }
+fn pc_u32v4<u32v4>(p: *u32v4) { var q: *u32v4 = p; return q.c + sizeof(u32v4); }
+#inline
+fn ig_u32v4<u32v4>(x: u32v4) { var y: u32v4 = x; return y.c + sizeof(u32v4); }
+#inline
+fn bs_u32v4(x): i64 { return x + sizeof(u32v4); }
+fn rp_u32v4<u32v4>(x: u32v4) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u32v4(0);
+}
+struct B_u32v4<u32v4> { v: u32v4; k: i64; }
+fn pv_u32v4<u32v4>(x: u32v4): i64 { var y: u32v4 = x; return y; }
+fn pd_u32v4<u32v4>(x: u32v4): i64 { return x / 1000000; }
+fn pr_u32v4<u32v4>(x: u32v4): u32v4 { return x; }
+fn pp_u32v4<u32v4>(p: *u32v4): i64 { return p[1]; }
+fn pw_u32v4<u32v4>(p: *u32v4) { p[1] = 5; }
+
+fn sg_i16v8<i16v8>(x: i16v8) { var y: i16v8 = x; return y.c; }
+fn sz_i16v8<i16v8>(x: i16v8) { return sizeof(i16v8); }
+fn id_i16v8<i16v8>(x: i16v8): i16v8 { return x; }
+fn pc_i16v8<i16v8>(p: *i16v8) { var q: *i16v8 = p; return q.c + sizeof(i16v8); }
+#inline
+fn ig_i16v8<i16v8>(x: i16v8) { var y: i16v8 = x; return y.c + sizeof(i16v8); }
+#inline
+fn bs_i16v8(x): i64 { return x + sizeof(i16v8); }
+fn rp_i16v8<i16v8>(x: i16v8) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i16v8(0);
+}
+struct B_i16v8<i16v8> { v: i16v8; k: i64; }
+fn pv_i16v8<i16v8>(x: i16v8): i64 { var y: i16v8 = x; return y; }
+fn pd_i16v8<i16v8>(x: i16v8): i64 { return x / 1000000; }
+fn pr_i16v8<i16v8>(x: i16v8): i16v8 { return x; }
+fn pp_i16v8<i16v8>(p: *i16v8): i64 { return p[1]; }
+fn pw_i16v8<i16v8>(p: *i16v8) { p[1] = 5; }
+
+fn sg_u16v8<u16v8>(x: u16v8) { var y: u16v8 = x; return y.c; }
+fn sz_u16v8<u16v8>(x: u16v8) { return sizeof(u16v8); }
+fn id_u16v8<u16v8>(x: u16v8): u16v8 { return x; }
+fn pc_u16v8<u16v8>(p: *u16v8) { var q: *u16v8 = p; return q.c + sizeof(u16v8); }
+#inline
+fn ig_u16v8<u16v8>(x: u16v8) { var y: u16v8 = x; return y.c + sizeof(u16v8); }
+#inline
+fn bs_u16v8(x): i64 { return x + sizeof(u16v8); }
+fn rp_u16v8<u16v8>(x: u16v8) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u16v8(0);
+}
+struct B_u16v8<u16v8> { v: u16v8; k: i64; }
+fn pv_u16v8<u16v8>(x: u16v8): i64 { var y: u16v8 = x; return y; }
+fn pd_u16v8<u16v8>(x: u16v8): i64 { return x / 1000000; }
+fn pr_u16v8<u16v8>(x: u16v8): u16v8 { return x; }
+fn pp_u16v8<u16v8>(p: *u16v8): i64 { return p[1]; }
+fn pw_u16v8<u16v8>(p: *u16v8) { p[1] = 5; }
+
+fn sg_i8v16<i8v16>(x: i8v16) { var y: i8v16 = x; return y.c; }
+fn sz_i8v16<i8v16>(x: i8v16) { return sizeof(i8v16); }
+fn id_i8v16<i8v16>(x: i8v16): i8v16 { return x; }
+fn pc_i8v16<i8v16>(p: *i8v16) { var q: *i8v16 = p; return q.c + sizeof(i8v16); }
+#inline
+fn ig_i8v16<i8v16>(x: i8v16) { var y: i8v16 = x; return y.c + sizeof(i8v16); }
+#inline
+fn bs_i8v16(x): i64 { return x + sizeof(i8v16); }
+fn rp_i8v16<i8v16>(x: i8v16) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i8v16(0);
+}
+struct B_i8v16<i8v16> { v: i8v16; k: i64; }
+fn pv_i8v16<i8v16>(x: i8v16): i64 { var y: i8v16 = x; return y; }
+fn pd_i8v16<i8v16>(x: i8v16): i64 { return x / 1000000; }
+fn pr_i8v16<i8v16>(x: i8v16): i8v16 { return x; }
+fn pp_i8v16<i8v16>(p: *i8v16): i64 { return p[1]; }
+fn pw_i8v16<i8v16>(p: *i8v16) { p[1] = 5; }
+
+fn sg_u8v16<u8v16>(x: u8v16) { var y: u8v16 = x; return y.c; }
+fn sz_u8v16<u8v16>(x: u8v16) { return sizeof(u8v16); }
+fn id_u8v16<u8v16>(x: u8v16): u8v16 { return x; }
+fn pc_u8v16<u8v16>(p: *u8v16) { var q: *u8v16 = p; return q.c + sizeof(u8v16); }
+#inline
+fn ig_u8v16<u8v16>(x: u8v16) { var y: u8v16 = x; return y.c + sizeof(u8v16); }
+#inline
+fn bs_u8v16(x): i64 { return x + sizeof(u8v16); }
+fn rp_u8v16<u8v16>(x: u8v16) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u8v16(0);
+}
+struct B_u8v16<u8v16> { v: u8v16; k: i64; }
+fn pv_u8v16<u8v16>(x: u8v16): i64 { var y: u8v16 = x; return y; }
+fn pd_u8v16<u8v16>(x: u8v16): i64 { return x / 1000000; }
+fn pr_u8v16<u8v16>(x: u8v16): u8v16 { return x; }
+fn pp_u8v16<u8v16>(p: *u8v16): i64 { return p[1]; }
+fn pw_u8v16<u8v16>(p: *u8v16) { p[1] = 5; }
+
+fn sg_i64v2<i64v2>(x: i64v2) { var y: i64v2 = x; return y.c; }
+fn sz_i64v2<i64v2>(x: i64v2) { return sizeof(i64v2); }
+fn id_i64v2<i64v2>(x: i64v2): i64v2 { return x; }
+fn pc_i64v2<i64v2>(p: *i64v2) { var q: *i64v2 = p; return q.c + sizeof(i64v2); }
+#inline
+fn ig_i64v2<i64v2>(x: i64v2) { var y: i64v2 = x; return y.c + sizeof(i64v2); }
+#inline
+fn bs_i64v2(x): i64 { return x + sizeof(i64v2); }
+fn rp_i64v2<i64v2>(x: i64v2) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_i64v2(0);
+}
+struct B_i64v2<i64v2> { v: i64v2; k: i64; }
+fn pv_i64v2<i64v2>(x: i64v2): i64 { var y: i64v2 = x; return y; }
+fn pd_i64v2<i64v2>(x: i64v2): i64 { return x / 1000000; }
+fn pr_i64v2<i64v2>(x: i64v2): i64v2 { return x; }
+fn pp_i64v2<i64v2>(p: *i64v2): i64 { return p[1]; }
+fn pw_i64v2<i64v2>(p: *i64v2) { p[1] = 5; }
+
+fn sg_u64v2<u64v2>(x: u64v2) { var y: u64v2 = x; return y.c; }
+fn sz_u64v2<u64v2>(x: u64v2) { return sizeof(u64v2); }
+fn id_u64v2<u64v2>(x: u64v2): u64v2 { return x; }
+fn pc_u64v2<u64v2>(p: *u64v2) { var q: *u64v2 = p; return q.c + sizeof(u64v2); }
+#inline
+fn ig_u64v2<u64v2>(x: u64v2) { var y: u64v2 = x; return y.c + sizeof(u64v2); }
+#inline
+fn bs_u64v2(x): i64 { return x + sizeof(u64v2); }
+fn rp_u64v2<u64v2>(x: u64v2) {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return bs_u64v2(0);
+}
+struct B_u64v2<u64v2> { v: u64v2; k: i64; }
+fn pv_u64v2<u64v2>(x: u64v2): i64 { var y: u64v2 = x; return y; }
+fn pd_u64v2<u64v2>(x: u64v2): i64 { return x / 1000000; }
+fn pr_u64v2<u64v2>(x: u64v2): u64v2 { return x; }
+fn pp_u64v2<u64v2>(p: *u64v2): i64 { return p[1]; }
+fn pw_u64v2<u64v2>(p: *u64v2) { p[1] = 5; }
+
+fn rows_i8() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i8(p), 33, "i8: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i8(p) * 100 + sz_i8<i16>(h), 2402, "i8: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i8(p);
+    assert_eq(q.c, 33, "i8: the return type");
+    assert_eq(pc_i8<P3>(&p), 57, "i8: a pointer to the parameter");
+    assert_eq(ig_i8(p), 57, "i8: an #inline generic");
+    assert_eq(rp_i8<i16>(h), 1, "i8: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i8<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i8<P3>), 65, "i8: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i8<i64>(5000000000), 5000000000, "i8: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i8(w), 5000000000, "i8: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i8<i64>(5000000000), 5000, "i8: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i8<i64>(5000000000);
+    assert_eq(v, 5000000000, "i8: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i8<i64>(&a), 77, "i8: a pointer parameter steps the bound's size");
+    pw_i8<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i8: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u8() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u8(p), 33, "u8: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u8(p) * 100 + sz_u8<i16>(h), 2402, "u8: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u8(p);
+    assert_eq(q.c, 33, "u8: the return type");
+    assert_eq(pc_u8<P3>(&p), 57, "u8: a pointer to the parameter");
+    assert_eq(ig_u8(p), 57, "u8: an #inline generic");
+    assert_eq(rp_u8<i16>(h), 1, "u8: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u8<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u8<P3>), 65, "u8: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u8<i64>(5000000000), 5000000000, "u8: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u8(w), 5000000000, "u8: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u8<i64>(5000000000), 5000, "u8: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u8<i64>(5000000000);
+    assert_eq(v, 5000000000, "u8: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u8<i64>(&a), 77, "u8: a pointer parameter steps the bound's size");
+    pw_u8<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u8: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_i16() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i16(p), 33, "i16: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i16(p) * 100 + sz_i16<i16>(h), 2402, "i16: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i16(p);
+    assert_eq(q.c, 33, "i16: the return type");
+    assert_eq(pc_i16<P3>(&p), 57, "i16: a pointer to the parameter");
+    assert_eq(ig_i16(p), 57, "i16: an #inline generic");
+    assert_eq(rp_i16<i16>(h), 2, "i16: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i16<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i16<P3>), 65, "i16: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i16<i64>(5000000000), 5000000000, "i16: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i16(w), 5000000000, "i16: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i16<i64>(5000000000), 5000, "i16: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i16<i64>(5000000000);
+    assert_eq(v, 5000000000, "i16: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i16<i64>(&a), 77, "i16: a pointer parameter steps the bound's size");
+    pw_i16<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i16: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_i32() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i32(p), 33, "i32: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i32(p) * 100 + sz_i32<i16>(h), 2402, "i32: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i32(p);
+    assert_eq(q.c, 33, "i32: the return type");
+    assert_eq(pc_i32<P3>(&p), 57, "i32: a pointer to the parameter");
+    assert_eq(ig_i32(p), 57, "i32: an #inline generic");
+    assert_eq(rp_i32<i16>(h), 4, "i32: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i32<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i32<P3>), 65, "i32: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i32<i64>(5000000000), 5000000000, "i32: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i32(w), 5000000000, "i32: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i32<i64>(5000000000), 5000, "i32: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i32<i64>(5000000000);
+    assert_eq(v, 5000000000, "i32: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i32<i64>(&a), 77, "i32: a pointer parameter steps the bound's size");
+    pw_i32<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i32: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_i64() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i64(p), 33, "i64: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i64(p) * 100 + sz_i64<i16>(h), 2402, "i64: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i64(p);
+    assert_eq(q.c, 33, "i64: the return type");
+    assert_eq(pc_i64<P3>(&p), 57, "i64: a pointer to the parameter");
+    assert_eq(ig_i64(p), 57, "i64: an #inline generic");
+    assert_eq(rp_i64<i16>(h), 8, "i64: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i64<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i64<P3>), 81, "i64: a generic struct's fields, both typed by it");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i64<i64>(5000000000), 5000000000, "i64: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i64(w), 5000000000, "i64: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i64<i64>(5000000000), 5000, "i64: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i64<i64>(5000000000);
+    assert_eq(v, 5000000000, "i64: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i64<i64>(&a), 77, "i64: a pointer parameter steps the bound's size");
+    pw_i64<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i64: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u16() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u16(p), 33, "u16: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u16(p) * 100 + sz_u16<i16>(h), 2402, "u16: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u16(p);
+    assert_eq(q.c, 33, "u16: the return type");
+    assert_eq(pc_u16<P3>(&p), 57, "u16: a pointer to the parameter");
+    assert_eq(ig_u16(p), 57, "u16: an #inline generic");
+    assert_eq(rp_u16<i16>(h), 2, "u16: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u16<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u16<P3>), 65, "u16: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u16<i64>(5000000000), 5000000000, "u16: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u16(w), 5000000000, "u16: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u16<i64>(5000000000), 5000, "u16: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u16<i64>(5000000000);
+    assert_eq(v, 5000000000, "u16: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u16<i64>(&a), 77, "u16: a pointer parameter steps the bound's size");
+    pw_u16<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u16: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u32() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u32(p), 33, "u32: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u32(p) * 100 + sz_u32<i16>(h), 2402, "u32: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u32(p);
+    assert_eq(q.c, 33, "u32: the return type");
+    assert_eq(pc_u32<P3>(&p), 57, "u32: a pointer to the parameter");
+    assert_eq(ig_u32(p), 57, "u32: an #inline generic");
+    assert_eq(rp_u32<i16>(h), 4, "u32: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u32<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u32<P3>), 65, "u32: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u32<i64>(5000000000), 5000000000, "u32: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u32(w), 5000000000, "u32: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u32<i64>(5000000000), 5000, "u32: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u32<i64>(5000000000);
+    assert_eq(v, 5000000000, "u32: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u32<i64>(&a), 77, "u32: a pointer parameter steps the bound's size");
+    pw_u32<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u32: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u64() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u64(p), 33, "u64: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u64(p) * 100 + sz_u64<i16>(h), 2402, "u64: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u64(p);
+    assert_eq(q.c, 33, "u64: the return type");
+    assert_eq(pc_u64<P3>(&p), 57, "u64: a pointer to the parameter");
+    assert_eq(ig_u64(p), 57, "u64: an #inline generic");
+    assert_eq(rp_u64<i16>(h), 8, "u64: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u64<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u64<P3>), 65, "u64: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u64<i64>(5000000000), 5000000000, "u64: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u64(w), 5000000000, "u64: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u64<i64>(5000000000), 5000, "u64: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u64<i64>(5000000000);
+    assert_eq(v, 5000000000, "u64: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u64<i64>(&a), 77, "u64: a pointer parameter steps the bound's size");
+    pw_u64<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u64: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_f32() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_f32(p), 33, "f32: a struct bound: the signature, a local, a field");
+    assert_eq(sz_f32(p) * 100 + sz_f32<i16>(h), 2402, "f32: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_f32(p);
+    assert_eq(q.c, 33, "f32: the return type");
+    assert_eq(pc_f32<P3>(&p), 57, "f32: a pointer to the parameter");
+    assert_eq(ig_f32(p), 57, "f32: an #inline generic");
+    assert_eq(rp_f32<i16>(h), 4, "f32: an #inline body replayed in the generic keeps the builtin");
+    var b: B_f32<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_f32<P3>), 65, "f32: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_f32<i64>(5000000000), 5000000000, "f32: a wider scalar bound: the signature, a local");
+    assert_eq(pv_f32(w), 5000000000, "f32: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_f32<i64>(5000000000), 5000, "f32: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_f32<i64>(5000000000);
+    assert_eq(v, 5000000000, "f32: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_f32<i64>(&a), 77, "f32: a pointer parameter steps the bound's size");
+    pw_f32<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "f32: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_f64() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_f64(p), 33, "f64: a struct bound: the signature, a local, a field");
+    assert_eq(sz_f64(p) * 100 + sz_f64<i16>(h), 2402, "f64: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_f64(p);
+    assert_eq(q.c, 33, "f64: the return type");
+    assert_eq(pc_f64<P3>(&p), 57, "f64: a pointer to the parameter");
+    assert_eq(ig_f64(p), 57, "f64: an #inline generic");
+    assert_eq(rp_f64<i16>(h), 8, "f64: an #inline body replayed in the generic keeps the builtin");
+    var b: B_f64<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_f64<P3>), 65, "f64: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_f64<i64>(5000000000), 5000000000, "f64: a wider scalar bound: the signature, a local");
+    assert_eq(pv_f64(w), 5000000000, "f64: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_f64<i64>(5000000000), 5000, "f64: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_f64<i64>(5000000000);
+    assert_eq(v, 5000000000, "f64: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_f64<i64>(&a), 77, "f64: a pointer parameter steps the bound's size");
+    pw_f64<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "f64: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_bool() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_bool(p), 33, "bool: a struct bound: the signature, a local, a field");
+    assert_eq(sz_bool(p) * 100 + sz_bool<i16>(h), 2402, "bool: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_bool(p);
+    assert_eq(q.c, 33, "bool: the return type");
+    assert_eq(pc_bool<P3>(&p), 57, "bool: a pointer to the parameter");
+    assert_eq(ig_bool(p), 57, "bool: an #inline generic");
+    assert_eq(rp_bool<i16>(h), 8, "bool: an #inline body replayed in the generic keeps the builtin");
+    var b: B_bool<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_bool<P3>), 65, "bool: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_bool<i64>(5000000000), 5000000000, "bool: a wider scalar bound: the signature, a local");
+    assert_eq(pv_bool(w), 5000000000, "bool: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_bool<i64>(5000000000), 5000, "bool: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_bool<i64>(5000000000);
+    assert_eq(v, 5000000000, "bool: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_bool<i64>(&a), 77, "bool: a pointer parameter steps the bound's size");
+    pw_bool<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "bool: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_Vec() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_Vec(p), 33, "Vec: a struct bound: the signature, a local, a field");
+    assert_eq(sz_Vec(p) * 100 + sz_Vec<i16>(h), 2402, "Vec: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_Vec(p);
+    assert_eq(q.c, 33, "Vec: the return type");
+    assert_eq(pc_Vec<P3>(&p), 57, "Vec: a pointer to the parameter");
+    assert_eq(ig_Vec(p), 57, "Vec: an #inline generic");
+    assert_eq(rp_Vec<i16>(h), 8, "Vec: an #inline body replayed in the generic keeps the builtin");
+    var b: B_Vec<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_Vec<P3>), 65, "Vec: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_Vec<i64>(5000000000), 5000000000, "Vec: a wider scalar bound: the signature, a local");
+    assert_eq(pv_Vec(w), 5000000000, "Vec: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_Vec<i64>(5000000000), 5000, "Vec: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_Vec<i64>(5000000000);
+    assert_eq(v, 5000000000, "Vec: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_Vec<i64>(&a), 77, "Vec: a pointer parameter steps the bound's size");
+    pw_Vec<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "Vec: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_Str() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_Str(p), 33, "Str: a struct bound: the signature, a local, a field");
+    assert_eq(sz_Str(p) * 100 + sz_Str<i16>(h), 2402, "Str: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_Str(p);
+    assert_eq(q.c, 33, "Str: the return type");
+    assert_eq(pc_Str<P3>(&p), 57, "Str: a pointer to the parameter");
+    assert_eq(ig_Str(p), 57, "Str: an #inline generic");
+    assert_eq(rp_Str<i16>(h), 16, "Str: an #inline body replayed in the generic keeps the builtin");
+    var b: B_Str<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_Str<P3>), 65, "Str: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_Str<i64>(5000000000), 5000000000, "Str: a wider scalar bound: the signature, a local");
+    assert_eq(pv_Str(w), 5000000000, "Str: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_Str<i64>(5000000000), 5000, "Str: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_Str<i64>(5000000000);
+    assert_eq(v, 5000000000, "Str: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_Str<i64>(&a), 77, "Str: a pointer parameter steps the bound's size");
+    pw_Str<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "Str: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_cstring() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_cstring(p), 33, "cstring: a struct bound: the signature, a local, a field");
+    assert_eq(sz_cstring(p) * 100 + sz_cstring<i16>(h), 2402, "cstring: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_cstring(p);
+    assert_eq(q.c, 33, "cstring: the return type");
+    assert_eq(pc_cstring<P3>(&p), 57, "cstring: a pointer to the parameter");
+    assert_eq(ig_cstring(p), 57, "cstring: an #inline generic");
+    assert_eq(rp_cstring<i16>(h), 8, "cstring: an #inline body replayed in the generic keeps the builtin");
+    var b: B_cstring<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_cstring<P3>), 65, "cstring: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_cstring<i64>(5000000000), 5000000000, "cstring: a wider scalar bound: the signature, a local");
+    assert_eq(pv_cstring(w), 5000000000, "cstring: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_cstring<i64>(5000000000), 5000, "cstring: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_cstring<i64>(5000000000);
+    assert_eq(v, 5000000000, "cstring: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_cstring<i64>(&a), 77, "cstring: a pointer parameter steps the bound's size");
+    pw_cstring<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "cstring: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_Result() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_Result(p), 33, "Result: a struct bound: the signature, a local, a field");
+    assert_eq(sz_Result(p) * 100 + sz_Result<i16>(h), 2402, "Result: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_Result(p);
+    assert_eq(q.c, 33, "Result: the return type");
+    assert_eq(pc_Result<P3>(&p), 57, "Result: a pointer to the parameter");
+    assert_eq(ig_Result(p), 57, "Result: an #inline generic");
+    assert_eq(rp_Result<i16>(h), 8, "Result: an #inline body replayed in the generic keeps the builtin");
+    var b: B_Result<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_Result<P3>), 65, "Result: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_Result<i64>(5000000000), 5000000000, "Result: a wider scalar bound: the signature, a local");
+    assert_eq(pv_Result(w), 5000000000, "Result: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_Result<i64>(5000000000), 5000, "Result: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_Result<i64>(5000000000);
+    assert_eq(v, 5000000000, "Result: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_Result<i64>(&a), 77, "Result: a pointer parameter steps the bound's size");
+    pw_Result<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "Result: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_Option() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_Option(p), 33, "Option: a struct bound: the signature, a local, a field");
+    assert_eq(sz_Option(p) * 100 + sz_Option<i16>(h), 2402, "Option: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_Option(p);
+    assert_eq(q.c, 33, "Option: the return type");
+    assert_eq(pc_Option<P3>(&p), 57, "Option: a pointer to the parameter");
+    assert_eq(ig_Option(p), 57, "Option: an #inline generic");
+    assert_eq(rp_Option<i16>(h), 8, "Option: an #inline body replayed in the generic keeps the builtin");
+    var b: B_Option<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_Option<P3>), 65, "Option: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_Option<i64>(5000000000), 5000000000, "Option: a wider scalar bound: the signature, a local");
+    assert_eq(pv_Option(w), 5000000000, "Option: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_Option<i64>(5000000000), 5000, "Option: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_Option<i64>(5000000000);
+    assert_eq(v, 5000000000, "Option: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_Option<i64>(&a), 77, "Option: a pointer parameter steps the bound's size");
+    pw_Option<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "Option: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_Tagged() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_Tagged(p), 33, "Tagged: a struct bound: the signature, a local, a field");
+    assert_eq(sz_Tagged(p) * 100 + sz_Tagged<i16>(h), 2402, "Tagged: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_Tagged(p);
+    assert_eq(q.c, 33, "Tagged: the return type");
+    assert_eq(pc_Tagged<P3>(&p), 57, "Tagged: a pointer to the parameter");
+    assert_eq(ig_Tagged(p), 57, "Tagged: an #inline generic");
+    assert_eq(rp_Tagged<i16>(h), 8, "Tagged: an #inline body replayed in the generic keeps the builtin");
+    var b: B_Tagged<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_Tagged<P3>), 65, "Tagged: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_Tagged<i64>(5000000000), 5000000000, "Tagged: a wider scalar bound: the signature, a local");
+    assert_eq(pv_Tagged(w), 5000000000, "Tagged: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_Tagged<i64>(5000000000), 5000, "Tagged: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_Tagged<i64>(5000000000);
+    assert_eq(v, 5000000000, "Tagged: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_Tagged<i64>(&a), 77, "Tagged: a pointer parameter steps the bound's size");
+    pw_Tagged<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "Tagged: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_f64v2() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_f64v2(p), 33, "f64v2: a struct bound: the signature, a local, a field");
+    assert_eq(sz_f64v2(p) * 100 + sz_f64v2<i16>(h), 2402, "f64v2: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_f64v2(p);
+    assert_eq(q.c, 33, "f64v2: the return type");
+    assert_eq(pc_f64v2<P3>(&p), 57, "f64v2: a pointer to the parameter");
+    assert_eq(ig_f64v2(p), 57, "f64v2: an #inline generic");
+    assert_eq(rp_f64v2<i16>(h), 16, "f64v2: an #inline body replayed in the generic keeps the builtin");
+    var b: B_f64v2<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_f64v2<P3>), 65, "f64v2: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_f64v2<i64>(5000000000), 5000000000, "f64v2: a wider scalar bound: the signature, a local");
+    assert_eq(pv_f64v2(w), 5000000000, "f64v2: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_f64v2<i64>(5000000000), 5000, "f64v2: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_f64v2<i64>(5000000000);
+    assert_eq(v, 5000000000, "f64v2: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_f64v2<i64>(&a), 77, "f64v2: a pointer parameter steps the bound's size");
+    pw_f64v2<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "f64v2: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_f64v4() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_f64v4(p), 33, "f64v4: a struct bound: the signature, a local, a field");
+    assert_eq(sz_f64v4(p) * 100 + sz_f64v4<i16>(h), 2402, "f64v4: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_f64v4(p);
+    assert_eq(q.c, 33, "f64v4: the return type");
+    assert_eq(pc_f64v4<P3>(&p), 57, "f64v4: a pointer to the parameter");
+    assert_eq(ig_f64v4(p), 57, "f64v4: an #inline generic");
+    assert_eq(rp_f64v4<i16>(h), 32, "f64v4: an #inline body replayed in the generic keeps the builtin");
+    var b: B_f64v4<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_f64v4<P3>), 65, "f64v4: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_f64v4<i64>(5000000000), 5000000000, "f64v4: a wider scalar bound: the signature, a local");
+    assert_eq(pv_f64v4(w), 5000000000, "f64v4: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_f64v4<i64>(5000000000), 5000, "f64v4: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_f64v4<i64>(5000000000);
+    assert_eq(v, 5000000000, "f64v4: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_f64v4<i64>(&a), 77, "f64v4: a pointer parameter steps the bound's size");
+    pw_f64v4<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "f64v4: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_f32v4() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_f32v4(p), 33, "f32v4: a struct bound: the signature, a local, a field");
+    assert_eq(sz_f32v4(p) * 100 + sz_f32v4<i16>(h), 2402, "f32v4: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_f32v4(p);
+    assert_eq(q.c, 33, "f32v4: the return type");
+    assert_eq(pc_f32v4<P3>(&p), 57, "f32v4: a pointer to the parameter");
+    assert_eq(ig_f32v4(p), 57, "f32v4: an #inline generic");
+    assert_eq(rp_f32v4<i16>(h), 16, "f32v4: an #inline body replayed in the generic keeps the builtin");
+    var b: B_f32v4<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_f32v4<P3>), 65, "f32v4: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_f32v4<i64>(5000000000), 5000000000, "f32v4: a wider scalar bound: the signature, a local");
+    assert_eq(pv_f32v4(w), 5000000000, "f32v4: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_f32v4<i64>(5000000000), 5000, "f32v4: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_f32v4<i64>(5000000000);
+    assert_eq(v, 5000000000, "f32v4: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_f32v4<i64>(&a), 77, "f32v4: a pointer parameter steps the bound's size");
+    pw_f32v4<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "f32v4: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_f32v8() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_f32v8(p), 33, "f32v8: a struct bound: the signature, a local, a field");
+    assert_eq(sz_f32v8(p) * 100 + sz_f32v8<i16>(h), 2402, "f32v8: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_f32v8(p);
+    assert_eq(q.c, 33, "f32v8: the return type");
+    assert_eq(pc_f32v8<P3>(&p), 57, "f32v8: a pointer to the parameter");
+    assert_eq(ig_f32v8(p), 57, "f32v8: an #inline generic");
+    assert_eq(rp_f32v8<i16>(h), 32, "f32v8: an #inline body replayed in the generic keeps the builtin");
+    var b: B_f32v8<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_f32v8<P3>), 65, "f32v8: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_f32v8<i64>(5000000000), 5000000000, "f32v8: a wider scalar bound: the signature, a local");
+    assert_eq(pv_f32v8(w), 5000000000, "f32v8: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_f32v8<i64>(5000000000), 5000, "f32v8: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_f32v8<i64>(5000000000);
+    assert_eq(v, 5000000000, "f32v8: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_f32v8<i64>(&a), 77, "f32v8: a pointer parameter steps the bound's size");
+    pw_f32v8<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "f32v8: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_i32v4() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i32v4(p), 33, "i32v4: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i32v4(p) * 100 + sz_i32v4<i16>(h), 2402, "i32v4: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i32v4(p);
+    assert_eq(q.c, 33, "i32v4: the return type");
+    assert_eq(pc_i32v4<P3>(&p), 57, "i32v4: a pointer to the parameter");
+    assert_eq(ig_i32v4(p), 57, "i32v4: an #inline generic");
+    assert_eq(rp_i32v4<i16>(h), 16, "i32v4: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i32v4<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i32v4<P3>), 65, "i32v4: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i32v4<i64>(5000000000), 5000000000, "i32v4: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i32v4(w), 5000000000, "i32v4: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i32v4<i64>(5000000000), 5000, "i32v4: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i32v4<i64>(5000000000);
+    assert_eq(v, 5000000000, "i32v4: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i32v4<i64>(&a), 77, "i32v4: a pointer parameter steps the bound's size");
+    pw_i32v4<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i32v4: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u32v4() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u32v4(p), 33, "u32v4: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u32v4(p) * 100 + sz_u32v4<i16>(h), 2402, "u32v4: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u32v4(p);
+    assert_eq(q.c, 33, "u32v4: the return type");
+    assert_eq(pc_u32v4<P3>(&p), 57, "u32v4: a pointer to the parameter");
+    assert_eq(ig_u32v4(p), 57, "u32v4: an #inline generic");
+    assert_eq(rp_u32v4<i16>(h), 16, "u32v4: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u32v4<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u32v4<P3>), 65, "u32v4: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u32v4<i64>(5000000000), 5000000000, "u32v4: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u32v4(w), 5000000000, "u32v4: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u32v4<i64>(5000000000), 5000, "u32v4: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u32v4<i64>(5000000000);
+    assert_eq(v, 5000000000, "u32v4: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u32v4<i64>(&a), 77, "u32v4: a pointer parameter steps the bound's size");
+    pw_u32v4<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u32v4: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_i16v8() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i16v8(p), 33, "i16v8: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i16v8(p) * 100 + sz_i16v8<i16>(h), 2402, "i16v8: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i16v8(p);
+    assert_eq(q.c, 33, "i16v8: the return type");
+    assert_eq(pc_i16v8<P3>(&p), 57, "i16v8: a pointer to the parameter");
+    assert_eq(ig_i16v8(p), 57, "i16v8: an #inline generic");
+    assert_eq(rp_i16v8<i16>(h), 16, "i16v8: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i16v8<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i16v8<P3>), 65, "i16v8: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i16v8<i64>(5000000000), 5000000000, "i16v8: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i16v8(w), 5000000000, "i16v8: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i16v8<i64>(5000000000), 5000, "i16v8: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i16v8<i64>(5000000000);
+    assert_eq(v, 5000000000, "i16v8: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i16v8<i64>(&a), 77, "i16v8: a pointer parameter steps the bound's size");
+    pw_i16v8<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i16v8: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u16v8() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u16v8(p), 33, "u16v8: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u16v8(p) * 100 + sz_u16v8<i16>(h), 2402, "u16v8: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u16v8(p);
+    assert_eq(q.c, 33, "u16v8: the return type");
+    assert_eq(pc_u16v8<P3>(&p), 57, "u16v8: a pointer to the parameter");
+    assert_eq(ig_u16v8(p), 57, "u16v8: an #inline generic");
+    assert_eq(rp_u16v8<i16>(h), 16, "u16v8: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u16v8<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u16v8<P3>), 65, "u16v8: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u16v8<i64>(5000000000), 5000000000, "u16v8: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u16v8(w), 5000000000, "u16v8: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u16v8<i64>(5000000000), 5000, "u16v8: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u16v8<i64>(5000000000);
+    assert_eq(v, 5000000000, "u16v8: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u16v8<i64>(&a), 77, "u16v8: a pointer parameter steps the bound's size");
+    pw_u16v8<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u16v8: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_i8v16() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i8v16(p), 33, "i8v16: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i8v16(p) * 100 + sz_i8v16<i16>(h), 2402, "i8v16: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i8v16(p);
+    assert_eq(q.c, 33, "i8v16: the return type");
+    assert_eq(pc_i8v16<P3>(&p), 57, "i8v16: a pointer to the parameter");
+    assert_eq(ig_i8v16(p), 57, "i8v16: an #inline generic");
+    assert_eq(rp_i8v16<i16>(h), 16, "i8v16: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i8v16<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i8v16<P3>), 65, "i8v16: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i8v16<i64>(5000000000), 5000000000, "i8v16: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i8v16(w), 5000000000, "i8v16: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i8v16<i64>(5000000000), 5000, "i8v16: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i8v16<i64>(5000000000);
+    assert_eq(v, 5000000000, "i8v16: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i8v16<i64>(&a), 77, "i8v16: a pointer parameter steps the bound's size");
+    pw_i8v16<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i8v16: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u8v16() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u8v16(p), 33, "u8v16: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u8v16(p) * 100 + sz_u8v16<i16>(h), 2402, "u8v16: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u8v16(p);
+    assert_eq(q.c, 33, "u8v16: the return type");
+    assert_eq(pc_u8v16<P3>(&p), 57, "u8v16: a pointer to the parameter");
+    assert_eq(ig_u8v16(p), 57, "u8v16: an #inline generic");
+    assert_eq(rp_u8v16<i16>(h), 16, "u8v16: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u8v16<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u8v16<P3>), 65, "u8v16: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u8v16<i64>(5000000000), 5000000000, "u8v16: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u8v16(w), 5000000000, "u8v16: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u8v16<i64>(5000000000), 5000, "u8v16: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u8v16<i64>(5000000000);
+    assert_eq(v, 5000000000, "u8v16: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u8v16<i64>(&a), 77, "u8v16: a pointer parameter steps the bound's size");
+    pw_u8v16<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u8v16: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_i64v2() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_i64v2(p), 33, "i64v2: a struct bound: the signature, a local, a field");
+    assert_eq(sz_i64v2(p) * 100 + sz_i64v2<i16>(h), 2402, "i64v2: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_i64v2(p);
+    assert_eq(q.c, 33, "i64v2: the return type");
+    assert_eq(pc_i64v2<P3>(&p), 57, "i64v2: a pointer to the parameter");
+    assert_eq(ig_i64v2(p), 57, "i64v2: an #inline generic");
+    assert_eq(rp_i64v2<i16>(h), 16, "i64v2: an #inline body replayed in the generic keeps the builtin");
+    var b: B_i64v2<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_i64v2<P3>), 65, "i64v2: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_i64v2<i64>(5000000000), 5000000000, "i64v2: a wider scalar bound: the signature, a local");
+    assert_eq(pv_i64v2(w), 5000000000, "i64v2: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_i64v2<i64>(5000000000), 5000, "i64v2: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_i64v2<i64>(5000000000);
+    assert_eq(v, 5000000000, "i64v2: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_i64v2<i64>(&a), 77, "i64v2: a pointer parameter steps the bound's size");
+    pw_i64v2<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "i64v2: a store through a pointer parameter steps the bound's size");
+}
+
+fn rows_u64v2() {
+    var p: P3 = P3 { 1, 2, 33 };
+    var h: i16 = 1;
+    assert_eq(sg_u64v2(p), 33, "u64v2: a struct bound: the signature, a local, a field");
+    assert_eq(sz_u64v2(p) * 100 + sz_u64v2<i16>(h), 2402, "u64v2: sizeof the parameter, bound to a struct and to i16");
+    var q: P3 = id_u64v2(p);
+    assert_eq(q.c, 33, "u64v2: the return type");
+    assert_eq(pc_u64v2<P3>(&p), 57, "u64v2: a pointer to the parameter");
+    assert_eq(ig_u64v2(p), 57, "u64v2: an #inline generic");
+    assert_eq(rp_u64v2<i16>(h), 16, "u64v2: an #inline body replayed in the generic keeps the builtin");
+    var b: B_u64v2<P3>;
+    b.v.c = 33;
+    assert_eq(b.v.c + sizeof(B_u64v2<P3>), 65, "u64v2: a generic struct's field");
+    var w: i64 = 5000000000;
+    assert_eq(pv_u64v2<i64>(5000000000), 5000000000, "u64v2: a wider scalar bound: the signature, a local");
+    assert_eq(pv_u64v2(w), 5000000000, "u64v2: a wider scalar bound, inferred from an i64");
+    assert_eq(pd_u64v2<i64>(5000000000), 5000, "u64v2: a wider scalar bound: arithmetic on the parameter itself");
+    var v: i64 = pr_u64v2<i64>(5000000000);
+    assert_eq(v, 5000000000, "u64v2: a wider scalar bound: the return type");
+    var a: i64[3];
+    a[0] = 1;
+    a[1] = 77;
+    a[2] = 3;
+    assert_eq(pp_u64v2<i64>(&a), 77, "u64v2: a pointer parameter steps the bound's size");
+    pw_u64v2<i64>(&a);
+    assert_eq(a[0] * 100 + a[1], 105, "u64v2: a store through a pointer parameter steps the bound's size");
+}
+
+rows_i8();
+rows_u8();
+rows_i16();
+rows_i32();
+rows_i64();
+rows_u16();
+rows_u32();
+rows_u64();
+rows_f32();
+rows_f64();
+rows_bool();
+rows_Vec();
+rows_Str();
+rows_cstring();
+rows_Result();
+rows_Option();
+rows_Tagged();
+rows_f64v2();
+rows_f64v4();
+rows_f32v4();
+rows_f32v8();
+rows_i32v4();
+rows_u32v4();
+rows_i16v8();
+rows_u16v8();
+rows_i8v16();
+rows_u8v16();
+rows_i64v2();
+rows_u64v2();
+var r = assert_summary();
