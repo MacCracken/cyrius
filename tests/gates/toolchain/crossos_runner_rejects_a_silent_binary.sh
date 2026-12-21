@@ -215,6 +215,25 @@ fi
 # output) triples, CRLF output included, plus its two mutant readers.
 CSH="$ROOT/scripts/cross-os-selfhost.sh"
 awk '/^ *_co_tcyr_grade\(\) \{/ { on = 1 } on { print } on && /^ *}$/ { exit }' "$CSH" > "$D/cass_grade.sh"
+# (6.8.0) A timed-out cass test is reaped before the next one runs. `timeout 90` kills the local
+# ssh only; the test kept running on cass, held $WLT and $WLO, and every later test's compile and
+# output failed and graded "ran nothing" (6.8.0's release gate: one hang, 578 more). Reproduced on
+# cass by hand: a hung test, then a good one -> rc 0 with no output; with the reap -> 47 / 47.
+# Row R (structural, the leg needs the host): between the loop's `timeout 90 ssh` and its grading,
+# a 124 is followed by `taskkill /F /IM $WLT`. Its mutant, the reap line deleted, must read RED.
+_reap_ok() {   # $1 = a copy of cross-os-selfhost.sh; 0 when the cass loop reaps a timeout
+    awk '/cass_out=\$\(timeout 90 ssh/ { on = 1 } on { print } on && /_co_tcyr_grade "\$t"/ { exit }' "$1" > "$D/cass_loop.sh"
+    grep -q '"\$rc" = "124"' "$D/cass_loop.sh" && grep -q 'taskkill /F /IM \$WLT' "$D/cass_loop.sh"
+}
+if ! _reap_ok "$CSH"; then
+    bad "cass R: the cass loop does not reap a timed-out test (taskkill /F /IM \$WLT after rc 124) before the next"
+fi
+grep -v 'taskkill /F /IM \$WLT\\"" >/dev/null 2>&1 || true$' "$CSH" > "$D/csh_mut_reap.sh"
+if cmp -s "$D/csh_mut_reap.sh" "$CSH"; then
+    bad "cass R: the mutant (the reap deleted) edited nothing — row R is not proven"
+elif _reap_ok "$D/csh_mut_reap.sh"; then
+    bad "cass R: the mutant without the reap still reads as reaping — row R proves nothing"
+fi
 if ! grep -q '_co_tcyr_grade "\$t" "\$rc" "\$cass_out"' "$CSH"; then
     bad "cass: the cass loop does not grade with _co_tcyr_grade"
 fi

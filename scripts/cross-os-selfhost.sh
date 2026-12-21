@@ -1699,6 +1699,12 @@ if [ -n "$LIBTEST" ]; then
       cass_n=$((cass_n + 1))
       rc=0
       cass_out=$(timeout 90 ssh $SSHO cass "cmd /v /c \"cd /d C:\\cyrius-tests\\$RD && c2.exe < $wt > $WLT && $WLT > $WLO 2> $WLE & if !errorlevel! NEQ 0 (exit 1) else (type $WLO & exit 0)\"" 2>/dev/null) || rc=$?
+      # A timeout kills the local ssh only: the test keeps running on cass and holds $WLT and $WLO,
+      # so every later test's compile and output failed and read "ran nothing" (6.8.0's gate: one
+      # hang, 578 more). Reap it before the next test, as _co_cleanup does at the end. CHANGELOG [6.8.0]
+      if [ "$rc" = "124" ]; then
+        ssh $SSHO cass "cmd /c \"taskkill /F /IM $WLT\"" >/dev/null 2>&1 || true
+      fi
       _co_tcyr_grade "$t" "$rc" "$cass_out"
       why=$_g_why
       echo "TCYR_REAL cass $rel ${_g_np:-0}"
