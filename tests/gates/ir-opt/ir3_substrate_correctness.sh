@@ -40,6 +40,8 @@
 # a name-resolution interaction.
 # mutant: addra_unrecorded src/backend/x86/emit.cyr EADDRA_IMM "    _IR_REC0(S, IR_RAW_EMIT);\n    EB(S, 0x48); EB(S, 0x05);" => "    EB(S, 0x48); EB(S, 0x05);" -> "hopm CYRIUS_IR=3"
 # mutant: reads_mem_ignored src/common/ir.cyr _ir_reads_mem "    if (op == IR_LOAD64) { return 1; }" => "    if (op == IR_LOAD64) { return 0; }" -> "dsep CYRIUS_IR=3"
+# mutant: voided_fixup_patched src/backend/x86/fixup.cyr _fx_patch "        if (coff >= 0) {\n            if (ftype == 2) {" => "        if (coff >= 0 - 1) {\n            if (ftype == 2) {" -> "vfx CYRIUS_IR=3"
+# mutant: voided_fixup_relocated src/backend/pe/emit.cyr _pe_layout "        if (L64(_fixup_base + rl_fi * 16) < 0) { rl_ft = 2; }" => "        if (L64(_fixup_base + rl_fi * 16) < 0 - 1) { rl_ft = 2; }" -> "vfx PE CYRIUS_IR=3: relocations below .text"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -228,6 +230,68 @@ echo "axis 7 — a store read through a pointer before the next store survives D
 check "dsep default"     0 "$(run "$D/dsep.cyr" CYRIUS_X=0)"
 check "dsep CYRIUS_IR=3" 0 "$(run "$D/dsep.cyr" CYRIUS_IR=3)"
 
+# ── AXIS 8 (6.8.0): a fixup the compaction voided is not patched, on ELF or PE.
+# wp_compact's stage 0 voids (CP -1) a fixup whose site lies inside a run an IR=3 pass removed — here the dead
+# `movabs rcx, G; mov eax, [rcx]` load of a 4-byte global that a `*S4` literal element leaves before the address it
+# stores (6.8.0's a33). FIXUP's `_fx_patch` had no negative-CP guard, though stage 0's comment said "the patch loop
+# skips a negative CP": it wrote G's address at code offset -1, over the entry jump (exit 139 on ELF — the fn need not
+# be called; `CYRIUS_DCE=1` refused the image, "the rel32 at code offset 1 ... aims into removed code"; on PE the
+# value 5 for 6), and PE's relocation walk listed the void as a base relocation at .text's RVA - 1. Mutations:
+# `_fx_patch` without its guard -> "vfx CYRIUS_IR=3" RED; the relocation walk without its -> the PE row RED.
+cat > "$D/vfx.cyr" <<'EOF'
+struct S4 { a: i32; }
+struct W4 { p: *S4; n: i64; }
+var G4V: S4 = S4 { 6 };
+fn f(): i64 { var w4: W4 = W4 { G4V, 1 }; return w4.p.a; }
+syscall(60, f());
+EOF
+# A PE32+ image's base relocations: PE_TOTAL of them, PE_BELOW below its .text section's RVA (od reads the headers).
+u16() { od -An -tu2 -j "$2" -N2 "$1" | tr -d ' '; }
+u32() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
+pe_relocs() {
+    PE_TOTAL=0; PE_BELOW=0
+    pe=$(u32 "$1" 60); ns=$(u16 "$1" $((pe + 6))); oh=$(u16 "$1" $((pe + 20)))
+    so=$((pe + 24 + oh)); i=0; tva=0; rvs=0; rro=0
+    while [ "$i" -lt "$ns" ]; do
+        nm=$(dd if="$1" bs=1 skip=$((so + i * 40)) count=8 2> /dev/null | tr -d '\0')
+        case "$nm" in
+            .text) tva=$(u32 "$1" $((so + i * 40 + 12))) ;;
+            .reloc) rvs=$(u32 "$1" $((so + i * 40 + 8))); rro=$(u32 "$1" $((so + i * 40 + 20))) ;;
+        esac
+        i=$((i + 1))
+    done
+    p=$rro; e=$((rro + rvs))
+    while [ "$p" -lt "$e" ]; do
+        pg=$(u32 "$1" "$p"); bs=$(u32 "$1" $((p + 4)))
+        [ "$bs" -ge 8 ] || break
+        k=0
+        while [ "$k" -lt $(((bs - 8) / 2)) ]; do
+            en=$(u16 "$1" $((p + 8 + 2 * k)))
+            if [ $((en >> 12)) -ne 0 ]; then
+                PE_TOTAL=$((PE_TOTAL + 1))
+                if [ $((pg + (en & 4095))) -lt "$tva" ]; then PE_BELOW=$((PE_BELOW + 1)); fi
+            fi
+            k=$((k + 1))
+        done
+        p=$((p + bs))
+    done
+}
+echo "axis 8 — a fixup voided inside a removed run is neither patched nor relocated (6 = correct):"
+check "vfx default"     6 "$(run "$D/vfx.cyr" CYRIUS_X=0)"
+check "vfx CYRIUS_IR=3" 6 "$(run "$D/vfx.cyr" CYRIUS_IR=3)"
+env CYRIUS_IR=3 "$CC" < "$D/vfx.cyr" > "$D/vfx.bin" 2> "$D/vfx.err"
+if grep -q 'B applied' "$D/vfx.err" && grep -q '^wp-compact: ' "$D/vfx.err"; then vfxr=yes
+else vfxr="no: $(grep '^ir:\|^wp' "$D/vfx.err" | tr '\n' ' ')"; fi
+check "vfx: IR=3 removes and compacts the dead load (the shape is not vacuous)" yes "$vfxr"
+if env CYRIUS_TARGET_WIN=1 CYRIUS_IR=3 "$CC" < "$D/vfx.cyr" > "$D/vfx.exe" 2> /dev/null; then
+    pe_relocs "$D/vfx.exe"
+    check "vfx PE CYRIUS_IR=3: relocations below .text" 0 "$PE_BELOW"
+    if [ "$PE_TOTAL" -gt 0 ]; then vfxt=yes; else vfxt=none; fi
+    check "vfx PE: the image has base relocations (the row reads a real table)" yes "$vfxt"
+else
+    check "vfx PE CYRIUS_IR=3 compiles" 0 "CERR"
+fi
+
 # ── AXIS 5 (opt-in): the whole corpus, default vs IR=3, exit code AND stdout.
 # Minutes (two compiles and two runs per file), so it is NOT run by default — set
 # CYRIUS_IR3_FULL=1 to include it. This is stated rather than silently skipped: the bounded
@@ -275,7 +339,7 @@ fi
 
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB, a hop's add"
+    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB, a hop's add, a store read through a pointer, a voided fixup"
     exit 0
 fi
 echo "FAIL: ir3-substrate-correctness — $fails assertion(s) failed"

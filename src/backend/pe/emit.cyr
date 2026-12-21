@@ -1232,6 +1232,8 @@ fn _pe_layout(S): i64 {
     while (rl_fi < rl_fcnt) {
         rl_raw = L64(_fixup_base + rl_fi * 16 + 8);
         rl_ft = rl_raw >> 56;
+        # A site wp_compact's stage 0 voided (CP -1) has no address to relocate (_fx_patch skips it). CHANGELOG [6.8.0]
+        if (L64(_fixup_base + rl_fi * 16) < 0) { rl_ft = 2; }
         if (rl_ft == 0 || rl_ft == 1 || rl_ft == 3) {
             rl_coff = L64(_fixup_base + rl_fi * 16);
             # The insertion index is the first slot holding a greater coff, so equal coffs keep their

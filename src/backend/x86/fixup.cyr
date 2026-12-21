@@ -455,32 +455,38 @@ fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
         var raw = L64(faddr + 8);
         var ftype = raw >> 56;
         var idx = raw & 0x00FFFFFFFFFFFFFF;
-        if (ftype == 2) {
-            _fx_patch_call(coff, L64(_fnt_offsets + idx * 8));
-        } elif (ftype == 3) {
-            # Function address. Shared: LEA [rip+disp32]; else MOV imm64 (_fx_patch_addr).
-            # PE32+ (v5.5.5): function bodies live at ImageBase + _pe_text_rva + fn_offset
-            # instead of the ELF `entry + fn_offset`. Without this the address-of-fn operator
-            # (`&fn`) emits an ELF-style VA that Windows rejects with error 216 at load time.
-            var tgt3 = entry + L64(_fnt_offsets + idx * 8);
-            if (_TARGET_PE == 1) {
-                tgt3 = 0x140000000 + _pe_text_rva + L64(_fnt_offsets + idx * 8);
+        # A site wp_compact's stage 0 voided (a negative CP: it lay inside a run an IR=3 pass removed — a dead
+        # `movabs rcx, G` of a global load) has nothing to patch: patched, its imm64 landed at code offset -1,
+        # over the entry jump (6.8.0's a33 element rows under CYRIUS_IR=3 exited 139). _fx_patch_data and the
+        # PE relocation walk skip it too. CHANGELOG [6.8.0]
+        if (coff >= 0) {
+            if (ftype == 2) {
+                _fx_patch_call(coff, L64(_fnt_offsets + idx * 8));
+            } elif (ftype == 3) {
+                # Function address. Shared: LEA [rip+disp32]; else MOV imm64 (_fx_patch_addr).
+                # PE32+ (v5.5.5): function bodies live at ImageBase + _pe_text_rva + fn_offset
+                # instead of the ELF `entry + fn_offset`. Without this the address-of-fn operator
+                # (`&fn`) emits an ELF-style VA that Windows rejects with error 216 at load time.
+                var tgt3 = entry + L64(_fnt_offsets + idx * 8);
+                if (_TARGET_PE == 1) {
+                    tgt3 = 0x140000000 + _pe_text_rva + L64(_fnt_offsets + idx * 8);
+                }
+                _fx_patch_addr(coff, tgt3, entry, kmode);
+            } elif (ftype == 1) {
+                _fx_patch_addr(coff, _fx_str_va(dbase, soff, idx), entry, kmode);
+            } elif (ftype == 4) {
+                # PE IAT reference — patch disp32 for `FF 15 <disp32>`
+                # (call [rip+disp32]) to reach the IAT slot for import
+                # `idx`. v6.0.69: imports are grouped by DLL, so the flat
+                # imp_idx maps to a physical IAT slot via _pe_iat_slot()
+                # (identity for a single DLL). IAT_RVA = _pe_idata_rva +
+                # _pe_iat_sub_off + slot*8. RIP at the disp32 read is
+                # text_rva + coff + 4 (coff points at the disp32; +4 skips it).
+                var iat_rva = _pe_idata_rva + _pe_iat_sub_off + _pe_iat_slot(idx) * 8;
+                _fx_rel32(coff, iat_rva - (_pe_text_rva + coff + 4));
+            } elif (idx < vcnt) {
+                _fx_patch_addr(coff, _fx_var_va(dbase, pfx, idx), entry, kmode);
             }
-            _fx_patch_addr(coff, tgt3, entry, kmode);
-        } elif (ftype == 1) {
-            _fx_patch_addr(coff, _fx_str_va(dbase, soff, idx), entry, kmode);
-        } elif (ftype == 4) {
-            # PE IAT reference — patch disp32 for `FF 15 <disp32>`
-            # (call [rip+disp32]) to reach the IAT slot for import
-            # `idx`. v6.0.69: imports are grouped by DLL, so the flat
-            # imp_idx maps to a physical IAT slot via _pe_iat_slot()
-            # (identity for a single DLL). IAT_RVA = _pe_idata_rva +
-            # _pe_iat_sub_off + slot*8. RIP at the disp32 read is
-            # text_rva + coff + 4 (coff points at the disp32; +4 skips it).
-            var iat_rva = _pe_idata_rva + _pe_iat_sub_off + _pe_iat_slot(idx) * 8;
-            _fx_rel32(coff, iat_rva - (_pe_text_rva + coff + 4));
-        } elif (idx < vcnt) {
-            _fx_patch_addr(coff, _fx_var_va(dbase, pfx, idx), entry, kmode);
         }
         fi = fi + 1;
     }
