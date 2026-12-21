@@ -543,7 +543,7 @@ syscall(60, run());
 ' "error:<source>:12:29: $SGM"
 exact1 "SGK a scalar argument keeps the stub's words" "$SGH"'fn run(): i64 { return rdb(5); }
 syscall(60, run());
-' "error:<source>:12:28: generic 'rdb' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct result over 8 bytes stored in one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
+' "error:<source>:12:28: generic 'rdb' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
 
 # W — the wrap is transparent: `( .. )` around the whole literal initializer IS the initializer.
 WH='struct P { a; b; }

@@ -168,7 +168,7 @@ runs G9 "... (a *% b).h(d)?" "${N}${PR}fn g(a: N, b: N): Result { var v = (a *% 
 
 GB='struct B { v: i64; }\nstruct Q { a: i64; b: i64; }\nfn mkq(v): Q { var q: Q; q.a = v; q.b = 0; return q; }\nfn B_add(l: B, r: B): Q { return mkq(l.v + r.v); }\nfn B_sub(l: B, r: B): Q { return mkq(l.v - r.v); }\nfn B_mul(l: B, r: B): Q { return mkq(l.v * r.v); }\n'
 GM='fn main(): i64 { var a = B { 2 }; var b = B { 1 }; var q = mkq(1); return'
-GE="has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct result over 8 bytes stored in one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
+GE="has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
 for p in "G10 +%" "G11 -%" "G12 *%" "G13 +"; do
     refused "${p%% *}" "var y: T = a ${p#* } b at a scalar T: the result is a struct of 16 bytes" "error:<source>:8:77: generic 'g' $GE" "${GB}fn g<T>(x: T, a: B, b: B): i64 { var y: T = a ${p#* } b; return 3; }\n${GM} g(5, a, b); $X"
 done

@@ -242,7 +242,7 @@ refused o08 "4:26: unknown field 'nope' on struct 'Bone'" "O8: in a const" "${H}
 refused o09 "4:29: unknown field 'nope' on struct 'Bone'" "O9: in an enum value" "${H}enum E { A = offsetof(Bone, nope), B }\n${T}"
 refused o10 "4:27: unknown field 'zz' on struct 'Q4'" "O10: in an array size" "${H}var arr: i64[offsetof(Q4, zz)];\n${T}"
 refused o11 "4:15: the value of 'offsetof(..)' is discarded - a statement is an assignment or a call" "O11: offsetof(Bone, rot); as a statement" "${H}fn f(): i64 { offsetof(Bone, rot); return 0; }\n${T}"
-refused o12 "5:32: generic 'g' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct result over 8 bytes stored in one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument" "O12: offsetof(T, ..) in a generic: its i64 instance is refused at the call" "${H}fn g<T>(): i64 { return offsetof(T, rot.y); }\nfn main(): i64 { return g<i64>(); }\nvar r = main();\nsyscall(60, r);\n"
+refused o12 "5:32: generic 'g' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument" "O12: offsetof(T, ..) in a generic: its i64 instance is refused at the call" "${H}fn g<T>(): i64 { return offsetof(T, rot.y); }\nfn main(): i64 { return g<i64>(); }\nvar r = main();\nsyscall(60, r);\n"
 if grep -qF "  note: <source>:4:25: 'g' takes \`offsetof\` of its type parameter 'T', which names a field of it" "$D/o12.x86_64.err"; then ok; else bad "O12: the note does not name the offsetof line: $(grep note "$D/o12.x86_64.err" | head -1)"; fi
 # In sync: the refusal ends its statement in step, so the next statement's own error is reported, and nothing else.
 printf '%b' "${H}fn f(): i64 { var a = offsetof(Bone, nope); var b = zzq; return a; }\n${T}" > "$D/o13.cyr"
@@ -270,7 +270,7 @@ if grep -qF MSG_OFS_FIELD_PROBE "$D/k06.x86_64"; then bad "O19: the #assert's me
 # `Box<i64>`, so `offsetof(Box<T>, v.z)` was refused at the definition even when every call bound a struct). The stub
 # at i64 with its note pointing at the T in the list; fine at a struct; a path that never steps past T keeps its base.
 G='struct Box<T> { v: T; n; }\nstruct Pair<A, B> { a: A; b: B; }\nstruct In<P> { k; v: P; }\nstruct Out<P> { h: u8; w: In<P>; }\n'
-STUBM="generic 'g' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct result over 8 bytes stored in one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
+STUBM="generic 'g' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
 GM='fn main(): i64 { return g<i64>(); }\nvar r = main();\nsyscall(60, r);\n'
 NOTE7="'g' takes \`offsetof\` through a field typed by its type parameter 'T', which names a field of it"
 _note7() {   # <name> <want L:C> <what>

@@ -15,7 +15,13 @@
 # handle) into a `*P3` slot — a declaration, in a fn, in the declaration zone and after a statement, a literal's `*P3`
 # element, `return *p;` from a fn returning `*P3`, an `s: *P3` argument — is p, the record's address (AGENT DEFAULT a24,
 # 6.7.16's D73 for `*Str` applied to every struct): the declaration, the element and the return took the record's first
-# word (`run_psd`). An assignment into a `*P3` keeps copying into the pointee (6.7.11; 6.7.17's D14).
+# word (`run_psd`). An assignment into a `*P3` keeps copying into the pointee (6.7.11; 6.7.17's D14). `return *p;` of
+# another struct from a fn returning a typed pointer is refused (AGENT DEFAULT a32; the rows are the gate's): what such a
+# fn still returns — the first word of an untyped return, `*pp` of a `**P3`, a 1-word struct's and a `*Str`'s word, a
+# closure's own return, a generic's `*T` at T = P3, and the two spellings the refusal names (`p.x`, `p`) — is
+# `run_rx`'s. An inline struct VALUE into a literal's `*S` element or a `: *S` return of its own struct is its address
+# (AGENT DEFAULT a33, as 6.7.17's D17 has the declaration and the argument take it): both took its first word. A frame's
+# return is refused as would-dangle (the gate's rows); what each still takes is `run_va`'s.
 #
 # ⚠ WHY crossos/: a dereference copied into a frame, a by-value argument, a struct result and a byte-exact read of a
 # small struct are lowered by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and
@@ -65,6 +71,11 @@ var GTZ: P3 = P3 { 10, 30, 2 };
 var GPZ: *P3 = &GTZ;
 var GHZ: *P3 = *GPZ;                  # a zone *P3 declaration from *GPZ is GPZ (a24)
 var GWZ: W = W { *GPZ, 1 };           # ... and a zone literal's *P3 element
+var GLV: P3 = P3 { 7, 8, 9 };
+var GWV: W = W { GLV, 1 };            # a zone literal's *P3 element from an inline P3 is its address (a33)
+var GWVn: W = W { n: 2, p: (GLV) };
+var G1V: S1 = S1 { 3 };
+var G4V: S4 = S4 { 6 };
 
 fn run_reads(): i64 {
     var q: P3 = alloc(24);
@@ -312,6 +323,109 @@ fn run_psd(): i64 {
     assert_eq(f.x, 10, "... the record copied through the ***P3");
     return 0;
 }
+fn rxu(p: *P3) { return *p; }
+fn rxd(pp: **P3): *P2 { return *pp; }
+fn rx1(p: *S1): *P2 { return *p; }
+fn rx1u(p: *S1): *u8 { return *p; }
+fn rxs(s: *Str): *P2 { return *s; }
+fn rxc(p: *P3): *P2 { var c = |k| { return *p; }; return fncall1(c, 0); }
+fn rxg<T>(p: *T): *T { return *p; }
+fn rxo<T>(p: *P3): *T { return *p; }
+fn rxf(p: *P3): *P2 { return p.x; }
+fn rxl(p: *P3): *P2 { return load64(p); }
+fn rxp(p: *P3): *P2 { return p; }
+fn run_rx(): i64 {
+    var p: *P3 = mkq(10);
+    var p1: *S1 = r1();
+    p1.v = 5;
+    var s: *Str = str_from("ab");
+    assert_eq(rxu(p), 10, "an untyped return of *p is the first word (kept)");
+    assert_eq(rxd(&p), p, "return *pp; of a **P3 from a *P2 fn is the pointer *pp (kept)");
+    assert_eq(rx1(p1), 5, "a 1-word struct's *p into a *P2 return keeps its word, as the element does (kept)");
+    assert_eq(rx1u(p1), 5, "... into a *u8 return");
+    assert_eq(rxs(s), s.data, "a *Str's *s into a *P2 return keeps its first word, as the element and the argument do");
+    assert_eq(rxc(p), 10, "a closure's return *p; in a fn returning *P2 is the closure's own (the first word)");
+    assert_eq(rxg<P3>(p), p, "a generic's return *p; at T = P3 is p (a24)");
+    assert_eq(rxo<P3>(p), p, "a generic's *T return of a *P3's *p at T = P3 is p (a24)");
+    assert_eq(rxf(p), 10, "the refusal's field: return p.x; is the first word");
+    assert_eq(rxl(p), 10, "... and return load64(p);");
+    assert_eq(rxp(p), p, "the refusal's pointer: return p; hands the record on as a *P2");
+    return 0;
+}
+struct W2 { n: i64; p: *P3; }
+struct VN { w: W2; k: i64; }
+struct W4 { p: *S4; n: i64; }
+struct BoxV<T> { p: *T; n: i64; }
+fn rva0(): *P3 { return GLV; }
+fn rva1(): *P3 { return ((GLV)); }
+#inline
+fn rvai(): *P3 { return GLV; }
+fn rvag<T>(x: T): *T { return GLV; }
+fn rvac<T>(x: T): *P3 { return GLV; }
+impl P2 { fn gpv(self): *P3 { return GLV; } }
+fn rva1w(): *S1 { return G1V; }
+fn rva4(): *S4 { return G4V; }
+fn wvs(s: P3): i64 { var w: W = W { s, 1 }; return (w.p == &s) * 10 + w.p.z; }
+fn wv1(s: S1): i64 { var w: W1 = W1 { s, 1 }; return (w.p == &s) * 10 + w.p.v; }
+#inline
+fn wvi(): *P3 { var w: W = W { GLV, 1 }; return w.p; }
+fn wvg<T>(x: T): i64 { var b: BoxV<T> = BoxV<T> { x, 1 }; return (b.p == &x) * 10; }
+fn rvu() { return GLV; }
+fn rvk(): *P3 { return G1V; }
+fn run_va(): i64 {
+    var w: W = W { GLV, 1 };
+    assert_eq(w.p, &GLV, "W { GLV, 1 }: a *P3 element of an inline P3 global is its address (a33; was its first word)");
+    assert_eq(w.p.y, 8, "... read through it");
+    var wn: W = W { n: 1, p: GLV };
+    assert_eq(wn.p, &GLV, "the named W { n: 1, p: GLV }");
+    var wp: W = W { (GLV), 1 };
+    assert_eq(wp.p, &GLV, "W { (GLV), 1 }");
+    var v: VN = VN { 1, GLV, 2 };
+    assert_eq(v.w.p, &GLV, "a nested leaf, VN { 1, GLV, 2 }");
+    var l: P3 = P3 { 1, 2, 3 };
+    var wl: W = W { l, 1 };
+    l.y = 5;
+    assert_eq(wl.p, &l, "a local's W { l, 1 } is &l in its own frame, as var h: *P3 = l; is");
+    assert_eq(wl.p.y, 5, "... the local itself");
+    assert_eq(wvs(l), 13, "a by-value parameter's W { s, 1 } is &s (24 B)");
+    var m: S1 = S1 { 4 };
+    assert_eq(wv1(m), 14, "... an 8-byte one's");
+    var b: BoxV<P3> = BoxV<P3> { GLV, 1 };
+    assert_eq(b.p, &GLV, "a generic struct's *T at T = P3: BoxV<P3> { GLV, 1 }");
+    assert_eq(wvi(), &GLV, "an #inline fn's element");
+    assert_eq(wvg(GLV), 10, "a generic's BoxV<T> { x, 1 } at T = P3 is &x");
+    var w1: W1 = W1 { G1V, 1 };
+    var w4: W4 = W4 { G4V, 1 };
+    assert_eq(w1.p, &G1V, "an 8-byte struct's element");
+    assert_eq(w4.p, &G4V, "a 4-byte struct's element");
+    assert_eq(rva0(), &GLV, "return GLV; from a fn returning *P3 is &GLV (its first word before)");
+    assert_eq(rva0().z, 9, "... read through it");
+    assert_eq(rva1(), &GLV, "return ((GLV));");
+    assert_eq(rvai(), &GLV, "an #inline fn's return GLV;");
+    assert_eq(rvag<P3>(GLV), &GLV, "a generic's *T at T = P3");
+    assert_eq(rvac(1), &GLV, "a generic's *P3");
+    var q: P2 = P2 { 1, 2 };
+    assert_eq(q.gpv(), &GLV, "a method's");
+    assert_eq(rva1w(), &G1V, "an 8-byte struct's return");
+    assert_eq(rva4(), &G4V, "a 4-byte struct's return");
+    assert_eq(rva4().a, 6, "... read through it, 4 bytes");
+    assert_eq(GWV.p, &GLV, "the declaration zone: W { GLV, 1 }");
+    assert_eq(GWVn.p, &GLV, "the zone's named W { n: 2, p: (GLV) }");
+    assert_eq(rvu(), 7, "an untyped fn's return GLV; is its first word (kept)");
+    assert_eq(rvk(), 3, "an 8-byte struct of another type into a *P3 return keeps its word, as in the element (kept)");
+    var wk: W = W { G1V, 1 };
+    assert_eq(wk.p, 3, "... and into the element (kept)");
+    var h: *P3 = mkq(0);
+    var h0 = h;
+    h = GLV;
+    assert_eq(h, h0, "h = GLV into a *P3 copies into its pointee, as 6.7.11 has it (kept)");
+    assert_eq(h.y, 8, "... GLV copied");
+    var wa: W = W { mkq(0), 1 };
+    var wa0 = wa.p;
+    wa.p = GLV;
+    assert_eq(wa.p, wa0, "wa.p = GLV into a *P3 field copies into its pointee (6.7.17's D14, kept)");
+    return 0;
+}
 var GS: Str = Str { "hello", 5 };
 alloc_init();
 var z1 = run_reads();
@@ -320,6 +434,8 @@ var z3 = run_stores();
 var z4 = run_str();
 var z5 = run_amp();
 var z6 = run_psd();
+var z7 = run_rx();
+var z8 = run_va();
 assert_eq(GHZ, GPZ, "zone var GHZ: *P3 = *GPZ; is GPZ (a24)");
 assert_eq(GWZ.p, GPZ, "zone W { *GPZ, 1 } stores GPZ");
 var GH9: *P3 = *GPZ;
@@ -331,4 +447,6 @@ GQ.x = 7;
 assert_eq(lz.x, 50, "top level var lz: P3 = *GQ; is its own copy");
 *GQ = GT;
 assert_eq(sz(GQ), 42, "top level *GQ = GT copies");
+var GWV9: W = W { GLV, 1 };
+assert_eq(GWV9.p, &GLV, "top level after a statement: W { GLV, 1 } (a33)");
 var r = assert_summary();
