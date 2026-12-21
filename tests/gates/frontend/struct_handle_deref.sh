@@ -38,6 +38,7 @@
 #      struct-typed field, a call or method result, `*p` of a `*S`, wrapped) that is no handle, or a whole struct result
 #      its parse recorded (an operator's, a generic call's). *cannot dereference 't': it is an inline struct value
 #      (struct 'P3'), not a pointer - use 't' itself, or '&t' for its address*. I0 the staged repro verbatim (139);
+#      I0b-I0e its `Str` t in an assignment, a by-value argument (a `Str` parameter, `str_len`) and a field store (139);
 #      I1a-I1l a P3 local in a declaration, an assignment, an argument, a field store, a store and `+=` through it, `if
 #      (*t)`, `(*t).y`, `*(t)`, `*t + t`, `x * *t % 2` (D111's words before: `_sop_dinl` leaves it to the `*`) and
 #      `rdb(*t)` (the generic's scalar-call refusal before: `_slit_arg_err` asks `_deref_inl_tok`); I2a `return *t;` from
@@ -380,6 +381,21 @@ printf '%s\n' 'include "lib/alloc.cyr"' 'include "lib/string.cyr"' 'include "lib
   'fn main(): i64 { alloc_init(); var t: Str = Str { "ab", 2 }; var w: Str = *t; return str_len(w); }' \
   'syscall(60, main());' > "$T/I0.cyr"
 refused I0 "4:75: $IDX 't': it is an inline struct value (struct 'Str'), not a pointer - use 't' itself, or '&t' for its address" "the staged repro verbatim: var w: Str = *t; (139 before)"
+ISH='include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct W { s: Str; n; }
+fn tk(v: Str): i64 { return str_len(v); }
+'
+# srow <name> <col> <use> <what>: the `Str` t of I0 in `fn main`, one refusal at line 6, column <col>
+srow() {
+    printf '%sfn main(): i64 { alloc_init(); var t: Str = Str { "ab", 2 }; %s }\nsyscall(60, main());\n' "$ISH" "$3" > "$T/$1.cyr"
+    refused "$1" "6:$2: $IDX 't': it is an inline struct value (struct 'Str'), not a pointer" "$4"
+}
+srow I0b 94 'var w: Str = str_from("q"); w = *t; return str_len(w);' "w = *t; of a Str (an assignment, 139 before)"
+srow I0c 72 'return tk(*t);' "tk(*t) into a Str parameter (139 before)"
+srow I0d 103 'var o: W = W { str_from("q"), 1 }; o.s = *t; return str_len(o.s);' "o.s = *t; into a Str field (a field store, 139 before)"
+srow I0e 77 'return str_len(*t);' "str_len(*t) (139 before)"
 IH='include "lib/alloc.cyr"
 struct P3 { x; y; z; }
 struct S8 { v; }
@@ -457,7 +473,7 @@ if "$CC" --syntax-only < "$T/I0.cyr" > /dev/null 2> "$T/IK3.err" && ! grep -q '^
     ok "IK3 --syntax-only does not judge *t by type, as D111 is not (a regression row)"
 else bad "IK3 --syntax-only refused the I0 source: $(grep '^error' "$T/IK3.err" | head -1 || true)"; fi
 
-FLOOR=56
+FLOOR=60
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22) ($skips legs skipped)"
