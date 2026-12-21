@@ -429,11 +429,19 @@ fn _flt_iwarn(S, k, a, t): i64 {
     if (t == F64_TYID || t == F32_TYID) { a = 0 - 1; }
     return _mix_warn(S, k, a, GTI(S));
 }
+# The generic base the cursor is parsing, or -1. Never an instance's body: `_inst_conc0` reads 0 again after a call in
+# it mints another instance (`_instantiate_generic_fn`), so `_ret_gen_base` alone took the rest of `g$f64` for a base
+# and held its own true warning on it for ever (`szt(a) + half(1.0)` at f64, szt minted there). CHANGELOG [6.8.0]
+fn _gtw_base(S): i64 {
+    if (_inst_base_fi >= 0) { return 0 - 1; }
+    if (_ret_gen_base(S) == 1) { return _cur_fn_ix; }
+    return 0 - 1;
+}
 # 1 = held: the cursor is in a generic's base not yet used, and the integer operand is typed by its type parameter
 # (`_gtd_dep`, read from the tokens of the fn being parsed — a replayed body's own).
 fn _gtw_hold(S, kind): i64 {
-    if (_ret_gen_base(S) == 0) { return 0; }
-    var fi = _cur_fn_ix;
+    var fi = _gtw_base(S);
+    if (fi < 0) { return 0; }
     if (_gtw_used(fi) == 1) { return 0; }
     var tf = fi;
     if (_inl_end >= 0) { if (_inl_rfi >= 0) { tf = _inl_rfi; } }
@@ -460,8 +468,9 @@ fn _gtw_use(S, fi): i64 {
     if (GFTP(S, fi) == 0) { return 0; }
     if (GFIC(S, fi, 0) != 0) { return 0; }   # an instance
     if (_ew_mute == 1) { return 0; }   # a read that says nothing (`_unp_run`) uses nothing
-    if (_ret_gen_base(S) == 1) { if (_gtw_used(_cur_fn_ix) == 0) {
-            if (_cur_fn_ix != fi) { _gtw_push(_cur_fn_ix, 0 - 1, fi); }
+    var cb = _gtw_base(S);
+    if (cb >= 0) { if (_gtw_used(cb) == 0) {
+            if (cb != fi) { _gtw_push(cb, 0 - 1, fi); }
             return 0;
         } }
     return _gtw_say(S, fi);

@@ -45,6 +45,12 @@
 # mutant: M-GW13 src/frontend/parse/fn/generic.cyr _gtd_walk "        if (t == 3) { _gs_var(S, fi, i); }" => "" -> "A1 "
 # mutant: M-GW14 src/frontend/parse/expr/pexpr.cyr _gtw_hold "    if (_gtw_used(fi) == 1) { return 0; }" => "" -> "W3 "
 # mutant: M-GW15 src/frontend/parse/expr/pexpr.cyr _gtw_hold "    if (_inl_end >= 0) { if (_inl_rfi >= 0) { tf = _inl_rfi; } }" => "" -> "A1 "
+#
+# I1 I2 (the gen lane's review fix, 2026-12-21; RED on 23fae2e6b's compiler, green on d2e154eba's): an instance's body
+# is no base, even after a call in it mints another instance (`_gtw_base`) — `_inst_conc0` reads 0 again then, so the
+# rest of `g$f64` was taken for a base and its own true warning held on it for ever (I1), and a base it binds by
+# literals held on it rather than said (I2).
+# mutant: M-GW16 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_inst_base_fi >= 0) { return 0 - 1; }" => "" -> "I1 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -216,7 +222,21 @@ fn main(): i64 { return g; }
 syscall(60, main());' "$W2L"
 warns W12 5 "regression: a dead plain fn's call and a global's initializer bind the base"
 
-FLOOR=16
+# I1 — an f64 instance's own mix after `szt(a)` minted szt$f64 inside it: true there, said (silent on 23fae2e6b).
+srch I1 'fn szt<T>(a: T): i64 { return sizeof(T); }
+fn g<T>(a: T): i64 { var w = szt(a) + half(1.0); return 4; }
+fn main(): i64 { var x: f64 = 2.0; return g(x); }
+syscall(60, main());' "warning:<source>:3:48: $MIX
+"
+warns I1 4 "an f64 instance's own mix, after a call in it minted another instance — said (true there)"
+# I2 — the same instance binding blend's base by literals after minting szt$f64: blend's warning said.
+src I2 'fn szt<T>(a: T): i64 { return sizeof(T); }
+fn ou<T>(a: T): i64 { var z = szt(a); return blend(3, 5) + z; }
+fn main(): i64 { var x: f64 = 1.0; return ou(x); }
+syscall(60, main());' "$W2L"
+warns I2 13 "an f64 instance binding blend's base after minting another instance — blend's warning said"
+
+FLOOR=18
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a generic base's mix of a value typed by T with a declared float is said where the base is bound, not at the definition (AGENT DEFAULT a30); a true one stays ($skips legs skipped)"
