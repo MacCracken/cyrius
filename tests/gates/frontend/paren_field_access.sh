@@ -80,6 +80,9 @@
 # mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP4 (b).v.z"
 # mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
 # mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
+# mutant: M-GR1 src/frontend/parse/fn/def.cyr _rbs_use "    var d1 = _gw_read(S, t);" => "    var d1 = 0 - 1;\n    if (TOKTYP(S, t + 1) == 41) { d1 = t + 1; }" -> "GR1 never-called"
+# mutant: M-GR2 src/frontend/parse/fn/def.cyr _rbs_pstar "        if (TOKTYP(S, p) == 8) { return 1; }" => "" -> "GR1 ("
+# mutant: M-GR3 src/frontend/parse/fn/def.cyr _rbs_use "    if (_rbs_pdst(S, t) == 1) { return 0; }" => "" -> "GR2 a called stub"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -675,6 +678,35 @@ gsrc GPK1 'fn mkq<T>(x: T): H { return mk(); } fn gg<T>(h: T): i64 { return mkq(
 runs GPK1 42 "regression: mkq(h).z reads the call's result, h no struct use (green before)"
 gsrc GPK2 'fn gg<T>(h: T): i64 { return (h) + 40; } fn main(): i64 { return gg(2); } syscall(60, main());'
 runs GPK2 42 "regression: (h) with no field after it (green before)"
+# GR (6.8.0, met beside a12): 6.7.17's D1 refuses, at the definition, called or not, a use of a T-typed name REBOUND where
+# it sits (`|x| x.z`, `for x in ..`) in a stub's skipped base, at the parser's token in its words (`_rbs_use`); the
+# wrapped spelling was read nowhere, so a never-called stub compiled `|x| (x).z`, `((x)).z`, `(x).m()`, `(x).z;`,
+# `for x in 0..2 { (x).z }`, `(x).m<i64>(1)` and `(*x).z`, each refused by an instance. GR1: each now refused once, as
+# the instance refuses it (`(*x).z` in the paren-value's words). GR2: a destination inside a statement's parentheses
+# keeps the parse's own refusal alone (a called stub: one error, not the skip's beside it). Measured before (the a12
+# commit's compiler): GR1 built (rc 0); GR2 green (a regression row against `_rbs_use` reporting it).
+printf '%s\n' 'struct H { z: i64; }' \
+  'fn g1<T>(x: T): i64 { var q = x.z; var f = |x| (x).z; return q; }' \
+  'fn g2<T>(x: T): i64 { var q = x.z; var f = |x| ((x)).z; return q; }' \
+  'fn g3<T>(x: T): i64 { var q = x.z; var f = |x| (x).m(); return q; }' \
+  'fn g4<T>(x: T): i64 { var q = x.z; var f = |x| { (x).z; return 1; }; return q; }' \
+  'fn g5<T>(x: T): i64 { var q = x.z; for x in 0..2 { q = q + (x).z; } return q; }' \
+  'fn g6<T>(x: T): i64 { var q = x.z; var f = |x| (x).m<i64>(1); return q; }' \
+  'fn g7<T>(x: T): i64 { var q = x.z; var f = |x| (*x).z; return q; }' \
+  'fn main(): i64 { return 42; }' 'syscall(60, main());' > "$T/GR1.cyr"
+NS="no struct type in scope for 'x'; a"
+refused GR1 "<source>:2:53: $NS '.field' access needs its struct declaration" "never-called: (x).z, ((x)).z, (x).m(), (x).z;, (x).z in a for, (x).m<i64>(1), (*x).z on a rebound x" 7
+for leg in $(legs); do
+    for at in "3:55: $NS '.field' access" "4:53: $NS method call" "5:55: $NS '.field' access" "6:65: $NS '.field' access" \
+              "7:58: $NS method call" "8:52: a field is read only from a struct value - the value in these parentheses"; do
+        grep -qF "error:<source>:$at" "$T/GR1.$leg.err" || bad "GR1 ($leg): no refusal $at"
+    done
+done
+printf '%s\n' 'struct H { z: i64; }' \
+  'fn g8<T>(x: T): i64 { var q = x.z; var f = |x| { (x).z = 1; return 1; }; return q; }' \
+  'fn mk(): H { var r: H; r.z = 2; return r; }' \
+  'fn main(): i64 { return g8(mk()); }' 'syscall(60, main());' > "$T/GR2.cyr"
+refused GR2 "<source>:2:53: cannot assign to a field after parentheses" "a called stub's (x).z = 1;: the store's refusal alone (regression)"
 
 # 6.7.20 (met by the fe lane landing issues/archived/2026-11-16-must-use-warns-on-question-mark-propagation.md): a postfix `?` on a
 # parenthesised method call STATEMENT propagates as the unwrapped `s.m(x)?;` does — `(s).chk(x)?;`, `(*p).chk(x)?;`,

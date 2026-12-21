@@ -6361,7 +6361,7 @@ fn _gs_cfv_tp(S, fi, a, sl): i64 {
 # token. CHANGELOG [6.7.17]
 var _rbs_r = 0 - 1;   # the report token, -1 = none
 var _rbs_nm = 0;      # the rebound name
-var _rbs_kd = 0;      # 1 a field read, 2 a field store, 3 a method call
+var _rbs_kd = 0;      # 1 a field read, 2 a field store, 3 a method call, 4 (6.8.0) a field after `(*x)`
 fn _rbs_begin(S, fi): i64 {
     _rbs_r = 0 - 1;
     if (_syntax_only == 1) { return 0; }   # the parser's `sid == 0` arms are silent there
@@ -6385,16 +6385,27 @@ fn _rbs_begin(S, fi): i64 {
     return 0;
 }
 # ... the use at token t, when it is `x.f` / `x.m(` on a T-typed name or a carrier (`_gsn`, `_gcr`) rebound where it
-# sits: its report token and kind recorded, 1.
+# sits: its report token and kind recorded, 1. 6.8.0 (a12): read through a wrap — `|x| (x).f`, `((x)).f`, `(x).m()`,
+# `(*x).f` compiled in a never-called stub where the instance refuses them (`_gw_read`) — `(*x)` in the paren-value's
+# words (kind 4, `_pf_err`'s); a destination inside the parentheses that begin its statement is left to the parse,
+# whose refusal is the instance's (`_rbs_pdst`). CHANGELOG [6.8.0]
 fn _rbs_use(S, o, t): i64 {
-    if (TOKTYP(S, t + 1) != 41) { return 0; }
-    var ft = TOKTYP(S, t + 2);
+    var d1 = _gw_read(S, t);
+    if (d1 < 0) { return 0; }
+    var ft = TOKTYP(S, d1 + 1);
     if (ft != 2 && ft != 1) { return 0; }
     if (TOKTYP(S, t - 1) == 41) { return 0; }   # a field's name, not a receiver
     var noff = TOKVAL(S, t);
     if (_gsn_has(noff) == 0) { if (_gcr_has(noff) == 0) { return 0; } }
     if (_gs_rebound_at(S, o, t) == 0) { return 0; }
-    var r = t + 3;
+    if (_rbs_pdst(S, t) == 1) { return 0; }
+    if (_rbs_pstar(S, t) == 1) {   # the instance reads `(*x)` as a value in parentheses: refused at the wrap's `.`
+        _rbs_r = d1;
+        _rbs_nm = noff;
+        _rbs_kd = 4;
+        return 1;
+    }
+    var r = d1 + 2;
     var kind = 1;
     if (TOKTYP(S, r) == 19) {   # `x.m<..>(`
         var c = _tok_targs_close(S, r + 1);
@@ -6404,7 +6415,7 @@ fn _rbs_use(S, o, t): i64 {
     else {
         var pt = TOKTYP(S, t - 1);
         if (pt == 5 || pt == 13 || pt == 14) {   # a statement: PARSE_FIELD_STORE unless a method chain
-            var k = t + 3;
+            var k = d1 + 2;
             while (TOKTYP(S, k) == 41 && TOKTYP(S, k + 1) == 2) { k = k + 2; }
             if (TOKTYP(S, k) != 10 && TOKTYP(S, k) != 19) { kind = 2; }
         }
@@ -6413,6 +6424,36 @@ fn _rbs_use(S, o, t): i64 {
     _rbs_nm = noff;
     _rbs_kd = kind;
     return 1;
+}
+# 1 = a `*` stands in the run of `(` / `*` right before the name at token t: `(*x).f`, `(*(x)).f`.
+fn _rbs_pstar(S, t): i64 {
+    var p = t - 1;
+    while (TOKTYP(S, p) == 10 || TOKTYP(S, p) == 8) {
+        if (TOKTYP(S, p) == 8) { return 1; }
+        p = p - 1;
+    }
+    return 0;
+}
+# 1 = the name at token t sits inside the parentheses that begin its statement, and the statement assigns outside them:
+# `(x).f = v;`, `(x.f) = v;`, `(x)[0] = v;` — refused by the parse's own rule (6.7.14's D24 (a), 6.7.15's D19,
+# 6.7.16's D22), which reads no type.
+fn _rbs_pdst(S, t): i64 {
+    var p = t - 1;
+    while (TOKTYP(S, p) == 10 || TOKTYP(S, p) == 8) { p = p - 1; }
+    if (p == t - 1) { return 0; }
+    var pt = TOKTYP(S, p);
+    if (pt != 5 && pt != 13 && pt != 14) { return 0; }
+    var e = _pd_semi(S, p + 1);
+    var d = 0;
+    var i = t;
+    while (i < e) {
+        var k = TOKTYP(S, i);
+        if (k == 10 || k == 28) { d = d + 1; }
+        if (k == 11 || k == 29) { d = d - 1; }
+        if (d < 0) { if (_pf_asg_at(S, i + 1) == 1) { return 1; } }
+        i = i + 1;
+    }
+    return 0;
 }
 # ... at each token the skip walks: the use's report there (none when a consumed nested fn stepped over it).
 fn _rbs_tok(S): i64 {
@@ -6423,7 +6464,9 @@ fn _rbs_tok(S): i64 {
     if (GTI(S) != at) { return 0; }
     var pv = _panic;
     var m = "no struct type in scope for ";
-    if (_rbs_kd == 3) {
+    if (_rbs_kd == 4) {
+        _pf_err(S, at);   # the paren-value refusal, at the wrap's `.` as the instance makes it
+    } elif (_rbs_kd == 3) {
         ERR_IDENT(S, m, _rbs_nm, "; a method call needs its struct declaration (missing include?)", 0 - 1);
     } elif (_rbs_kd == 2) {
         ERR_IDENT(S, m, _rbs_nm, "; a '.field' assignment needs its struct declaration (missing include?)", 0 - 1);
