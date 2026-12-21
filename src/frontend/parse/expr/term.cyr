@@ -746,7 +746,10 @@ fn EMIT_OP_DISPATCH(S, stype, op_str, op_len, beg): i64 {
     # every other dispatch below stays byte-identical. `beg` = the lhs's first token.
     var ofp = _op_fn_peek(S, stype, op_str, op_len);
     var gfp = ofp;
+    var lx[160];
+    _op_lx_save(S, &lx);
     ofp = _op_gen_head(S, ofp, beg, GTI(S) - 1);   # 6.7.16 (D85 (a)): a generic one's instance, as its call's
+    _op_lx_load(S, &lx);   # 6.8.0: the left operand's record, which an instance made there overwrote
     if (_op_agg_ret(S, ofp) == 1) {
         return _EMIT_OP_DISPATCH_AGG(S, stype, op_str, op_len, beg, ofp);
     }
@@ -796,6 +799,56 @@ fn EMIT_OP_DISPATCH(S, stype, op_str, op_len, beg): i64 {
     return 0;
 }
 
+# ⛔ 6.8.0 — THE LEFT OPERAND IS DESCRIBED BY WHAT ITS PARSE LEFT, AND A GENERIC OPERATOR'S INSTANCE IS MADE AFTER IT. The
+# dispatch reads the left operand's record (`_op_lhs_sv`: the expression's variable and type, a call result's, field's
+# or dereference's stamp and whether `_op_lst` matched it, a method result's) once the operator fn is known, and
+# `_op_gen_head` may compile that fn's instance right there (6.7.16's D85 (a)), parsing a whole body that leaves its own
+# records. A left operand over 8 bytes is passed by its address, which came from them: `gk + g8` with `fn Gk_add<T>(l:
+# Gk, r: T)` (Gk 24 bytes) passed gk's first word as its address, a SIGSEGV on every target, unless a call had made the
+# instance earlier. A left operand of 8 bytes is passed by value, from rax, and never met it. The record is kept here
+# across the head (`lx`, 160 bytes). CHANGELOG [6.8.0]
+fn _op_lx_save(S, lx): i64 {
+    store64(lx, GESVAR(S));
+    store64(lx + 8, GESTYPE(S));
+    store64(lx + 16, _esv_name);
+    store64(lx + 24, _sc_tmp);
+    store64(lx + 32, _sc_beg);
+    store64(lx + 40, _sc_end);
+    store64(lx + 48, _lsc_hit);
+    store64(lx + 56, _lsc_sid);
+    store64(lx + 64, _lsc_tmp);
+    store64(lx + 72, _flo_hit);
+    store64(lx + 80, _flo_sid);
+    store64(lx + 88, _flo_idx);
+    store64(lx + 96, _flo_bsid);
+    store64(lx + 104, _flo_off);
+    store64(lx + 112, _dlo_hit);
+    store64(lx + 120, _dlo_sid);
+    store64(lx + 128, _dlo_h);
+    store64(lx + 136, GPSC(S));
+    return 0;
+}
+fn _op_lx_load(S, lx): i64 {
+    SESVAR(S, load64(lx));
+    SESTYPE(S, load64(lx + 8));
+    _esv_name = load64(lx + 16);
+    _sc_tmp = load64(lx + 24);
+    _sc_beg = load64(lx + 32);
+    _sc_end = load64(lx + 40);
+    _lsc_hit = load64(lx + 48);
+    _lsc_sid = load64(lx + 56);
+    _lsc_tmp = load64(lx + 64);
+    _flo_hit = load64(lx + 72);
+    _flo_sid = load64(lx + 80);
+    _flo_idx = load64(lx + 88);
+    _flo_bsid = load64(lx + 96);
+    _flo_off = load64(lx + 104);
+    _dlo_hit = load64(lx + 112);
+    _dlo_sid = load64(lx + 120);
+    _dlo_h = load64(lx + 128);
+    SPSC(S, load64(lx + 136));
+    return 0;
+}
 # The operator fn `StructName_op`, looked up WITHOUT committing its name: EMIT_OP_DISPATCH builds
 # it again at its old place, so the name pool and the fn table grow exactly as they always did.
 # -1 when there is no such fn yet. CHANGELOG [6.6.6]

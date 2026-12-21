@@ -1,0 +1,69 @@
+# generic_operator_instance_left.tcyr — 6.8.0: a generic operator fn's instance made at its operator keeps the left
+# operand.
+#
+# `gk + g8` with `fn Gk_add<T>(l: Gk, r: T)` calls the instance `Gk_add$G8` (6.7.16's D85 (a)), and the dispatch makes
+# that instance where the operator is written when no call made it before: a whole body is parsed between the left
+# operand's parse and the dispatch's reading of it (src/frontend/parse/expr/term.cyr `_op_lx_save`). A left operand
+# over 8 bytes is passed by its address, which the dispatch takes from what the operand's parse recorded, and the
+# instance's body had left its own records there: gk's first word was passed as its address, a SIGSEGV on every
+# target (6.7.24). Each row below is the FIRST use of its instance, so the instance is made at its operator: a local,
+# a field, a call's result, a dereference and a global as the left operand, results of 24 bytes and of one word, and an
+# 8-byte left operand (by value, which never met it). Every fn of `tight` has no local of its own.
+#
+# In this directory so every cross-OS leg runs it. CHANGELOG [6.8.0]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct Gk { a: i64; b: i64; c: i64; }
+struct Gs { a: i64; }
+struct G8 { x: i64; }
+struct G16 { x: i64; y: i64; }
+struct G24 { x: i64; y: i64; z: i64; }
+struct G32 { x: i64; y: i64; z: i64; w: i64; }
+struct G40 { x: i64; y: i64; z: i64; w: i64; v: i64; }
+struct Gh { k: i64; g: Gk; }
+fn Gk_add<T>(l: Gk, r: T): Gk { var o: Gk; o.a = l.a + sizeof(T); o.b = l.b * 2; o.c = l.c + 1; return o; }
+fn Gk_sub<T>(l: Gk, r: T): i64 { return l.a * 1000 + l.b * 100 + l.c * 10 + sizeof(T); }
+fn Gk_mul<T>(l: Gk, r: T): Gk { var o: Gk; o.a = l.c; o.b = l.b; o.c = l.a + sizeof(T); return o; }
+fn Gk_div<T>(l: Gk, r: T): i64 { return l.b * 100 + sizeof(T); }
+fn Gs_add<T>(l: Gs, r: T): i64 { return l.a * 100 + sizeof(T); }
+fn mkgk(a: i64): Gk { var o: Gk; o.a = a; o.b = a + 1; o.c = a + 2; return o; }
+fn gks(g: Gk): i64 { return g.a * 10000 + g.b * 100 + g.c; }
+var GG = Gk { 7, 8, 9 };
+
+fn t_local(g: Gk, r: G8): i64 { return gks(g + r); }
+fn t_word(g: Gk, r: G16): i64 { return g - r; }
+fn t_field(h: *Gh, r: G24): i64 { return gks(h.g * r); }
+fn t_call(r: G32): i64 { return gks(mkgk(4) * r); }
+fn t_deref(p: *Gk, r: G40): i64 { return *p / r; }
+fn t_glob(r: G24): i64 { return gks(GG + r); }
+fn t_small(s: Gs, r: G24): i64 { return s + r; }
+
+fn run(): i64 {
+    var g: Gk;
+    g.a = 1; g.b = 2; g.c = 3;
+    var r8: G8;
+    var r16: G16;
+    var r24: G24;
+    var r32: G32;
+    var r40: G40;
+    var h: Gh;
+    h.k = 0; h.g = g;
+    var s: Gs;
+    s.a = 5;
+    assert_eq(t_local(g, r8), 90404, "a local's left operand, a 24-byte result");
+    assert_eq(t_word(g, r16), 1246, "a local's left operand, a one-word result");
+    assert_eq(t_field(&h, r24), 30225, "a field's left operand");
+    assert_eq(t_call(r32), 60536, "a call's result as the left operand");
+    assert_eq(t_deref(&g, r40), 240, "a dereference as the left operand");
+    assert_eq(t_glob(r24), 311610, "a global's left operand");
+    assert_eq(t_small(s, r24), 524, "an 8-byte left operand, by value");
+    return 0;
+}
+test_group("a generic operator's instance made at its operator");
+run();
+var r = assert_summary();
