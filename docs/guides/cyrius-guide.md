@@ -2517,7 +2517,10 @@ a `p: *P3` (a handle's `*h`, `*GP` of a `*P3` global or a handle global, `**pp`,
 default of 2026-12-21): the dereference's operand in any parentheses (`*(p)`, `*(w.p)`, `**(pp)`, `*(1 + p)`, `*(w.p +
 1)`), `*(&GL)` and `*(&l)`, `*idp(p)` of a `: *U` generic, `*self` in an impl, `b.v` of a `b: Box<P3>`, and a local by
 what its declaration copies — `return l;` after `var l: P3 = GL;`, `= q;`, `= p;` (a `*P3` name), `= *p;`, `= o.s;`, `=
-p.dup();`, `= a + b;`, after the untyped `var l = GL;` or `= p.dup();`, and after a copy of such a copy; a handle
+p.dup();`, `= a + b;`, after the untyped `var l = GL;` or `= p.dup();`, and after a copy of such a copy, whatever a
+call there holds (an explicit two-type list, `= pick<P3, i64>(GL, 1);`, `return gbx2<P3, i64>(GL, 1).v;`; a closure's
+body among its arguments, `= mk1(fncall0(|| { return 1; }));`, `return mk1(fncall0(|| { .. })).dup();`) and wherever
+else the name is rebound (a for-in variable or a closure parameter named `l` reads its own word, never l's); a handle
 (`var h: P3 = alloc(24);`) and a struct of 8 bytes or less stay words — the note says
 *'g' returns a struct over 8 bytes through its return type, which names
 its type parameter*; at `T = P3` it is the struct (through `*T`, p or `&GL`; through `: T`, `return GL;` is a copy of

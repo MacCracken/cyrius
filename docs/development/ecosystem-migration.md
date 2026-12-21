@@ -401,10 +401,11 @@ global, `**pp`, `*(*pp)` and `**GPP` of a `**Q`, `**gpp()` of a `: **Q`, `*p` of
 struct value (`return *p;`, `return GQ;`) through `: *T` or `: **T`, in every spelling a plain fn returning `i64` or
 `*i64` refuses (a36: `*(p)`, `*(w.p)`, `**(pp)`, `*(1 + p)`, `*(&GQ)`, `*(&l)`, `*idp(p)` of a `: *U` generic, `*self`,
 `b.v` of a `b: Box<Q>`; `return l;` of a local whose declaration copies one — `var l: Q = GQ;`, `= q;`, `= p;` of a `*Q`
-name, `= *p;`, `= o.q;`, `= q.dup();`, `= a + b;`, the untyped `var l = GQ;` / `= q.dup();`, a copy of a copy) — is a
-stub at a scalar T, as `var y: T = mkp();` is
-since 6.7.16's D1: `g(5)`, `g<i64>(..)` are refused at the call (*generic 'g' has no i64 (or other scalar) instance*),
-the note naming the returned value; so are `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) and `var h: *T = *p;` with
+name, `= *p;`, `= o.q;`, `= q.dup();`, `= a + b;`, the untyped `var l = GQ;` / `= q.dup();`, a copy of a copy, a call
+with an explicit two-type list or a closure's body among its arguments, `= pick<Q, i64>(GQ, 1);`, `= mkq(fncall0(|| {
+return 1; }));`, and such a call returned itself, `return pick<Q, i64>(GQ, 1);`, `return mkq(fncall0(|| { .. })).dup();`)
+— is a stub at a scalar T, as `var y: T = mkp();` is since 6.7.16's D1: `g(5)`, `g<i64>(..)` are refused at the call
+(*generic 'g' has no i64 (or other scalar) instance*), the note naming the returned value; so are `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) and `var h: *T = *p;` with
 `p: *Q` (or `*GP`), and `var y: T = GQ;` / `y = GQ;` of an inline global, or of such a local or dereference. Through
 6.7.24 the T = i64 instance used the
 struct's first word (and `var h: *T = *p;` warned at the base even when every call bound a struct). `return mkp();`
