@@ -285,9 +285,10 @@ for every struct, `*q` of a P3 handle (q) and `**pp` of a `**P3` (`*pp`) include
 record's FIRST WORD as the address (`h.x` then dereferenced `p.x`'s value: SIGSEGV), the declaration with
 the false warning *assigning non-pointer to typed pointer*: code that wanted the first word writes `load64(p)` or
 `p.x`. Unchanged: an `s: *P3` argument already passed p; an ASSIGNMENT into a `*P3` (`h = *p`, `GX = *p`, `w.p = *p`,
-`*pp = *p`) still copies the record into the struct the destination points at (6.7.11); `*p` into an inline `P3`
-copies; an untyped `var x = *p;` and `var h: *P2 = *p;` of another struct take the first word. No file in the cyrius
-repo or in the twelve folded stdlib libraries changes (measured).
+`*pp = *p`) still copies the record into the struct the destination points at (6.7.11; 6.7.17's D14, the user's, for
+`w.p = *p` and `*pp = *p`); `*p` into an inline `P3` copies; an untyped `var x = *p;` and `var h: *P2 = *p;` of
+another struct take the first word. No file in the cyrius repo or in the twelve folded stdlib libraries changes
+(measured).
 
 ---
 

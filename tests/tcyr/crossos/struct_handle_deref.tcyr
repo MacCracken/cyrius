@@ -14,8 +14,8 @@
 # read the record's first word as the record (`run_amp`; the 6.8.0 typing3 review). `*p` of a `*P3` (and `*q` of a
 # handle) into a `*P3` slot — a declaration, in a fn, in the declaration zone and after a statement, a literal's `*P3`
 # element, `return *p;` from a fn returning `*P3`, an `s: *P3` argument — is p, the record's address (AGENT DEFAULT a24,
-# 6.8.0's D73 for `*Str` applied to every struct): the declaration, the element and the return took the record's first
-# word (`run_psd`). An assignment into a `*P3` keeps copying into the pointee (6.7.11).
+# 6.7.16's D73 for `*Str` applied to every struct): the declaration, the element and the return took the record's first
+# word (`run_psd`). An assignment into a `*P3` keeps copying into the pointee (6.7.11; 6.7.17's D14).
 #
 # ⚠ WHY crossos/: a dereference copied into a frame, a by-value argument, a struct result and a byte-exact read of a
 # small struct are lowered by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and
