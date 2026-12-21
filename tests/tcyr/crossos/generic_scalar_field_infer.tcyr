@@ -72,6 +72,10 @@ fn gsz<T>(p: *T): i64 {
     while (k < 2) { k = k + 1; }
     return sizeof(T) + k * 0;
 }
+trait Show { fn show(self): i64; }
+impl Show for i64 { fn show(self): i64 { return 1; } }
+impl Show for i32 { fn show(self): i64 { return 4; } }
+fn gb<T: Show>(x: T): i64 { return x.show(); }
 
 fn run_values(): i64 {
     var v: V;
@@ -148,6 +152,10 @@ fn run_values(): i64 {
     assert_eq(adn(fi(), fi()), 0 - 294967296, "adn(fi(), fi()): the i32 instance, its var y: T narrows");
     assert_eq(adn(f8(), f8()), 0 - 56, "adn(f8(), f8()): the i8 instance");
     assert_eq(gsz(fi()), 8, "an i32 call given to p: *T points at nothing: i64, as before");
+    var ti: i32 = 3;
+    assert_eq(gb(v.y) * 10 + gb(ti), 41, "a bound met at i32: gb(v.y) calls impl Show for i32, gb(t) of a local i64's");
+    assert_eq(gb(o.mi()) * 10 + gb(fi()), 44, "gb(o.mi()) and gb(fi()) call impl Show for i32");
+    assert_eq(gb<i64>(v.y), 1, "gb<i64>(v.y) keeps impl Show for i64");
     return 0;
 }
 var z = run_values();

@@ -27,15 +27,18 @@
 # (`gb(v.x)` refused as `gb(t)` is); A1 the crossos values file (tests/tcyr/crossos/generic_scalar_field_infer.tcyr);
 # C1 a narrow call binds its width never inlined (`sz2(fi())` 4, `sz2(P_mi(&o))` as `sz2(o.mi())`, a `var y: T`
 # narrows); B2 / B3 `gb(fi())` / `gb(P_mi(&o))` meet the bound at i32 (refused naming `impl Show for i32`, as
-# `gb(o.mi())` is; each ran `impl Show for i64` before).
+# `gb(o.mi())` is; each ran `impl Show for i64` before); B4 / B5 a narrow FIELD `gb(v.y)` (`y: i32`) and a narrow method
+# `gb(o.mi())` meet it at i32 too — refused without `impl Show for i32` where they ran i64's (a compile break; a narrow
+# local `gb(t)` still binds i64) — and B6 with one, each calls it (`gb(v.y) * 10 + gb(t)` 41; 11 before).
 # K1-K8 (regression rows, green before): an untyped field binds nothing, `ad<i64>(v.x, v.x)` keeps i64, a struct field
 # binds its struct, a `*T` field binds nothing through `x: T` and its pointee through `p: *T`, `u8` / `u32` / `bool` /
 # `i64` fields bind i64, a stub generic given a field keeps its refusal, an array field stays refused as a value, and
 # an i32 call given to a `p: *T` binds nothing (8, inlined or not).
 #
 # MUTATION LEDGER (2026-12-21, the fld lane's F1; each `# mutant:` below replayed by programs/dev/mutate.cyr):
-#   f8bc6e778's tree + its compiler                        -> RED: R0 R1 V1-V9 M1 W1 X1 B1 A1 on every leg; K1-K7 green
+#   f8bc6e778's tree + its compiler                        -> RED: R0 R1 V1-V9 M1 W1 X1 B1-B6 C1 A1 on every leg; K1-K8 green
 #   10d596f60's tree + its compiler (before the review fix) -> RED: C1 B2 B3 A1 on every leg; every other row green
+#   (B4 / B5 / B6 are a31's own narrow-field / narrow-method bound rows: RED on f8bc6e778, green on 10d596f60)
 # mutant: M-SF1 src/frontend/parse/decl/vector.cyr _acv_fld "    if (ptr == 0) { if (ta < 0) { return _acv_fsc(S, si, _acv_f, ft); } }   # 6.8.0 (a31)" => "" -> "R0 "
 # mutant: M-SF2 src/frontend/parse/decl/vector.cyr _acv_fsc "    if (k == 1) { return _ic_sc_mark(0 - 9); }" => "" -> "R0 "
 # mutant: M-SF3 src/frontend/parse/decl/vector.cyr _acv_fsc "    if (k == 2) { return _ic_sc_mark(0 - 10); }" => "" -> "V7 "
@@ -277,7 +280,25 @@ printf '%s\n' 'trait Show { fn show(self): i64; }' 'impl Show for i64 { fn show(
   'fn gb<T: Show>(x: T): i64 { return x.show(); }' 'struct P { a: i64; }' 'impl P { fn mi(self): i32 { return 3; } }' \
   'fn main(): i64 { var o: P; o.a = 0; return gb(P_mi(&o)); }' 'syscall(60, main());' > "$T/B3.cyr"
 refused B3 "<source>:6:44: generic 'gb': its type argument does not implement trait 'Show'" "gb(P_mi(&o)) with mi: i32 needs impl Show for i32, as gb(o.mi()) does"
-for b in B2 B3; do
+# B4 / B5 — a narrow field / method meets a bound at its width: refused without `impl Show for i32` (ran i64's before).
+printf '%s\n' 'trait Show { fn show(self): i64; }' 'impl Show for i64 { fn show(self): i64 { return 1; } }' \
+  'fn gb<T: Show>(x: T): i64 { return x.show(); }' 'struct V { x: f64; y: i32; }' \
+  'fn main(): i64 { var v: V; v.x = 1.5; v.y = 3; return gb(v.y); }' 'syscall(60, main());' > "$T/B4.cyr"
+refused B4 "<source>:5:55: generic 'gb': its type argument does not implement trait 'Show'" "gb(v.y) with y: i32 needs impl Show for i32 (ran impl Show for i64 before)"
+printf '%s\n' 'trait Show { fn show(self): i64; }' 'impl Show for i64 { fn show(self): i64 { return 1; } }' \
+  'fn gb<T: Show>(x: T): i64 { return x.show(); }' 'struct P { a: i64; }' 'impl P { fn mi(self): i32 { return 3; } }' \
+  'fn main(): i64 { var o: P; o.a = 0; return gb(o.mi()); }' 'syscall(60, main());' > "$T/B5.cyr"
+refused B5 "<source>:6:44: generic 'gb': its type argument does not implement trait 'Show'" "gb(o.mi()) with mi: i32 needs impl Show for i32 (ran impl Show for i64 before)"
+# B6 — with `impl Show for i32`, a narrow field, method and call each call it; a narrow local and `gb<i64>(v.y)` i64's.
+printf '%s\n' 'trait Show { fn show(self): i64; }' 'impl Show for i64 { fn show(self): i64 { return 1; } }' \
+  'impl Show for i32 { fn show(self): i64 { return 4; } }' 'fn gb<T: Show>(x: T): i64 { return x.show(); }' \
+  'fn fi(): i32 { return 3; }' 'struct V { x: f64; y: i32; }' 'struct P { a: i64; }' \
+  'impl P { fn mi(self): i32 { return 3; } }' \
+  'fn main(): i64 { var v: V; v.x = 1.5; v.y = 3; var t: i32 = 3; var o: P; o.a = 0;' \
+  '    if (gb(o.mi()) != 4) { return 1; } if (gb(fi()) != 4) { return 2; } if (gb<i64>(v.y) != 1) { return 3; }' \
+  '    return gb(v.y) * 10 + gb(t); }' 'syscall(60, main());' > "$T/B6.cyr"
+runs B6 41 "with impl Show for i32: gb(v.y) 4, gb(o.mi()) 4, gb(fi()) 4; gb(t) of an i32 local and gb<i64>(v.y) 1 (11 before)"
+for b in B2 B3 B4 B5; do
     for leg in $(legs); do
         grep -qF "note: the bound on type parameter 'T' needs \`impl Show for i32\`" "$T/$b.$leg.err" \
           || bad "$b ($leg): no note naming impl Show for i32: $(grep 'note' "$T/$b.$leg.err" | head -1 || true)"
@@ -314,7 +335,7 @@ printf '%s\n' 'fn gsz<T>(p: *T): i64 { var k = 0; while (k < 2) { k = k + 1; } r
   'fn main(): i64 { return gsz(fi()) * 4 + gs1(fi()) + 2; }' 'syscall(60, main());' > "$T/K8.cyr"
 runs K8 42 "regression: an i32 call given to p: *T points at nothing and binds i64 (gsz 8 never inlined, gs1 8)"
 
-FLOOR=27
+FLOOR=30
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a field chain whose leaf is declared f64 / f32 / i8 / i16 / i32 binds a generic's x: T as that type, a method leaf and a narrow call as its free call, never inlined too (AGENT DEFAULT a31); untyped, unsigned, bool, i64, pointer, struct and array fields unchanged ($skips legs skipped)"

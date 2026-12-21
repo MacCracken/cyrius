@@ -346,12 +346,16 @@ default of the a31 review): with `fn fi(): i32`, a generic whose body is not inl
 ran the i64 base (`sizeof(T)` 8, where the one-statement `szt(fi())` was already 4) and now calls the `i32` instance (4,
 its `var r: T` narrowing), and a bound is met at `i32`: `gb(fi())` needs `impl Show for i32` (it ran
 `impl Show for i64`; `gb<i64>(fi())` keeps that instance). Through a `p: *T` such a call points at nothing and binds
-`i64`, as before. A bound is met at the field's type: `gb(v.x)` with `fn gb<T: Show>` needs `impl Show for f64`, as
-`gb(t)` does (it ran `impl Show for i64` before); a mix with an integer (`ad(v.x, 2)`) warns at the `2` as `ad(t, 2)`
-does; a30's warning at `blend(v.x, 3.0)` goes (the f64 instance, no i64 base bound). Unchanged: an untyped, `i64`,
-unsigned (`u8` .. `u64`, no type argument) or `bool` field, a pointer field through `x: T`, a struct field, a stub
-generic's refusal, and a narrow LOCAL (still `i64`, 6.3.9). Write the type argument to keep the old instance:
-`ad<i64>(v.x, v.x)`. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+`i64`, as before. A bound is met at the field's type. What stops compiling: `gb(v.x)` with `fn gb<T: Show>` needs
+`impl Show for f64`, as `gb(t)` with `t: f64` does, and a narrow field or narrow method given to a bounded generic needs
+the impl for its width — `gb(v.y)` with `y: i32` (or `gb(o.mi())` with `fn mi(self): i32`) needs `impl Show for i32`
+(each ran `impl Show for i64` before; a narrow LOCAL `gb(t)` still meets it at `i64`, so the two spellings now differ),
+and with `impl Show for i32` present `gb(v.y)` calls it instead of i64's. Write `gb<i64>(v.y)` to keep the old instance;
+a mix with an integer (`ad(v.x, 2)`) warns at the `2` as `ad(t, 2)` does; a30's warning at `blend(v.x, 3.0)` goes (the
+f64 instance, no i64 base bound). Unchanged: an untyped, `i64`, unsigned (`u8` .. `u64`, no type argument) or `bool`
+field, a pointer field through `x: T`, a struct field, a stub generic's refusal, and a narrow LOCAL (still `i64`,
+6.3.9). Write the type argument to keep the old instance: `ad<i64>(v.x, v.x)`. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
 
 ---
 
