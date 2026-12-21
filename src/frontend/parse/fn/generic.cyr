@@ -722,7 +722,7 @@ fn _gs_sres(S, fi, a, lo, hi): i64 {
 # The struct a method call `x.m(..)` (its `)` at token r, x typed as a receiver is) returns BY VALUE: a declared
 # `: S` (a generic's plain one only), never a `: *S`.
 fn _gs_mcall_sid(S, fi, a, r): i64 {
-    var o = _tok_open_back(S, r);
+    var o = _gs_open_back(S, r);
     if (o < 3) { return 0; }
     var nm = _gs_call_nm(S, o);
     if (nm < 0) { return 0; }
@@ -808,15 +808,22 @@ fn _gs_op_fn(S, ls, op): i64 {
     if (t == 9) { return _op_fn_peek(S, ls, "div", 3); }
     return 0 - 1;
 }
-# The `)` / `]` closing the group opened at token j (parentheses and brackets nest together).
+# The `)` / `]` closing the group opened at token j (parentheses and brackets nest together). A `;` ends the scan (n)
+# unless a `{` inside the group holds it: a closure's body, `mk1(fncall0(|| { return 1; }))`. 6.8.0 (met by the dstub
+# review): its `;` made the call no struct result, so `var l: P3 = mk1(fncall0(|| { return 1; })); return l;` through
+# `: T` handed l's first word to the T = i64 instance (a stub on 5d558852d, read by `_tok_init_sid`). CHANGELOG [6.8.0]
 fn _gs_grp_close(S, j): i64 {
     var n = GTCNT(S);
     var d = 0;
+    var b = 0;   # the braces open inside the group
     while (j < n) {
         var t = TOKTYP(S, j);
         if (t == 10 || t == 28) { d = d + 1; }
         if (t == 11 || t == 29) { d = d - 1; if (d == 0) { return j; } }
-        if (t == 5 || t == 12) { return n; }
+        if (t == 13) { b = b + 1; }
+        if (t == 14) { b = b - 1; }
+        if (t == 12) { return n; }
+        if (t == 5) { if (b <= 0) { return n; } }
         j = j + 1;
     }
     return n;
@@ -1083,7 +1090,7 @@ fn _gs_fld_sid(S, sid, noff): i64 {
 # struct the callee returns whatever it binds (`_gs_ret_sid`). Anything else (a parenthesised value, a
 # subscript) 0.
 fn _gs_recv_call(S, fi, a, r, dep): i64 {
-    var o = _tok_open_back(S, r);
+    var o = _gs_open_back(S, r);
     if (o < 2) { return 0; }
     var kf = _icall_fti(S, o - 1);   # 6.8.0 (the fval review): `fncall0(&gpo)`, `callptr(&gpo, ..)` — gpo's
     if (kf >= 0) { return _gs_recv_kf(S, kf); }
@@ -1168,6 +1175,39 @@ fn _tok_open_back(S, r): i64 {
         k = k - 1;
     }
     return 0 - 1;
+}
+# ... the stub reader's: a closure's body inside the group, its `{` after the bars (`|a| {`, `|| {`), is stepped over whole
+# (`mk1(fncall0(|| { return 1; })).dup()`, `GL.ap(|| { .. })`); a `;`, another brace (a literal argument, which the
+# parse refuses), or a brace outside one ends the walk (-1). 6.8.0 (met by the dstub review): such a receiver or method
+# call was no struct result, so `return mk1(fncall0(|| { return 1; })).dup();` through `: T` returned its first word at
+# T = i64 (6.7.24 too). CHANGELOG [6.8.0]
+fn _gs_open_back(S, r): i64 {
+    var d = 0;
+    var b = 0;   # the closure body being walked: its `}` passed, its `{` not yet (and the blocks inside it)
+    var k = r;
+    while (k > 0) {
+        var t = TOKTYP(S, k);
+        if (t == 11) { d = d + 1; }
+        elif (t == 10) {
+            d = d - 1;
+            if (d == 0) { return k; }
+        }
+        elif (t == 14) { b = b + 1; }
+        elif (t == 13) {
+            if (b == 0) { return 0 - 1; }
+            if (b == 1) { if (_gs_cl_body(S, k) == 0) { return 0 - 1; } }
+            b = b - 1;
+        }
+        elif (t == 5) { if (b == 0) { return 0 - 1; } }
+        k = k - 1;
+    }
+    return 0 - 1;
+}
+# 1 = the `{` at token k opens a closure literal's body: its parameter list's closing bar before it (`|`, or `||`).
+fn _gs_cl_body(S, k): i64 {
+    var p = TOKTYP(S, k - 1);
+    if (p == 35 || p == 54) { return 1; }
+    return 0;
 }
 # An untyped impl `self` (the first parameter, no annotation) at token r: its impl's struct.
 fn _gs_iself(S, fi, a, r): i64 {

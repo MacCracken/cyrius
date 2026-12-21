@@ -286,6 +286,11 @@
 # mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }" => "r = i; done = 1;" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
 # SWAX / SWAQ / SWAR (6.8.0, the dstub review, 2026-12-21): their blocks, after SWV.
 # mutant: M-SWAX1 src/frontend/parse/fn/generic.cyr _gs_expr_end "            if (t == 19) { j = _gs_targs_end(S, j); }\n" => "" -> "SWAX1 var l: P3 = pick<P3, i64>(GL, 1); return l;"
+# mutant: M-SWAQ1 src/frontend/parse/fn/generic.cyr _gs_grp_close "        if (t == 5) { if (b <= 0) { return n; } }" => "        if (t == 5) { return n; }" -> "SWAQ1 var l: P3 = mk1(fncall0(|| { return 1; })); return l;"
+# mutant: M-SWAQ2 src/frontend/parse/fn/generic.cyr _gs_recv_call "    var o = _gs_open_back(S, r);" => "    var o = _tok_open_back(S, r);" -> "SWAQ var l: P3 = mk1(fncall0(|| { return 1; })).dup(); return l;"
+# mutant: M-SWAQ3 src/frontend/parse/fn/generic.cyr _gs_mcall_sid "    var o = _gs_open_back(S, r);" => "    var o = _tok_open_back(S, r);" -> "SWAQ var l: P3 = GL.ap(|a| { if (a) { return 1; } return 2; }); return l;"
+# mutant: M-SWAQ4 src/frontend/parse/fn/generic.cyr _gs_cl_body "    if (p == 35 || p == 54) { return 1; }\n    return 0;" => "    return 1;" -> "SWAQK2 kept"
+# mutant: M-SWAQ5 src/frontend/parse/fn/generic.cyr _gs_open_back "        elif (t == 5) { if (b == 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "SWAQ return mk1(fncall0(|| { var z = 1; return z; })).dup();"
 # mutant: M-SWB1 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }" => "" -> "SWBK1 a pointer"
 # mutant: M-SWB2 src/frontend/parse/decl/handle.cyr _gs_sfld_sid "    if (_gs_top_op(S, a, pe) != 0) { return 0; }" => "" -> "SWBK2 a field"
 # mutant: M-SWV1 src/frontend/parse/decl/handle.cyr _hl_pchain "if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }" => "p = 1;" -> "SWV return gmk(1); [plain i64]"
@@ -2709,6 +2714,51 @@ syscall(60, main());
 ' 42 'fn main(): i64 { return 42; }
 syscall(60, main());
 '
+# SWAQ (6.8.0, met by the dstub review; a regression of a36, and older spellings of the same value) — A CALL WITH A
+# CLOSURE'S BODY AMONG ITS ARGUMENTS IS A CALL. The D1 reader's group scan stopped at the body's `;` (`_gs_grp_close`),
+# and its walk back to a call's `(` at the body's braces (`_tok_open_back`), so `var l: P3 = mk1(fncall0(|| { return 1;
+# })); return l;` — a stub on 5d558852d (`_tok_init_sid` read the call by its name) — handed l's first word to the T =
+# i64 instance after a36 (regression rows, green on 5d558852d: SWAQ1 and the untyped, `callptr` and `+ GL` copies), and
+# `return mk1(fncall0(|| { .. }));`, its `.dup()`, `.. + GL`, `GL.ap(|a| { .. })` and `*(&l)` of the copy did through
+# 6.7.24 (RED on 5d558852d too). A literal argument (refused by the parse) is no closure: SWAQK2 keeps its refusal.
+SWQP="$SWXP"'fn mk1(a: i64): P3 { var r: P3 = P3 { a, 2, 3 }; return r; }
+fn mk2(a: P3): P3 { return a; }
+fn w1(a: i64): i64 { return a; }
+impl P3 { fn ap(self, f: i64): P3 { var r: P3 = P3 { self.x + 1, self.y, self.z }; return r; } }
+'
+set -f   # the returns hold `*`
+swa "SWAQ1 var l: P3 = mk1(fncall0(|| { return 1; })); return l;" 'var l: P3 = mk1(fncall0(|| { return 1; })); return l;' 'T *T **T' "$SWQP"
+while IFS= read -r e; do swa "SWAQ $e" "$e" 'T *T **T' "$SWQP"; done <<'EOF'
+var l = mk1(fncall0(|| { var z = 1; return z; })); return l;
+var l: P3 = mk1(callptr(|a| { if (a) { return 1; } return 2; }, 1)); return l;
+var l: P3 = GL.ap(|a| { if (a) { return 1; } return 2; }); return l;
+var l: P3 = mk1(fncall0(|| { return 1; })).dup(); return l;
+var l: P3 = mk1(fncall0(|| { return 1; })) + GL; return l;
+var l: P3 = mk1(fncall0(|| { return 1; })); return *(&l);
+EOF
+while IFS= read -r e; do swa "SWAQ $e" "$e" T "$SWQP"; done <<'EOF'
+return mk1(fncall0(|| { return 1; }));
+return mk1(fncall0(|| { var z = 1; return z; })).dup();
+return mk1(fncall0(|| { return 1; })) + GL;
+return GL + mk1(fncall0(|| { return 1; }));
+return GL.dup().ap(|| { return 1; });
+EOF
+set +f
+accept "SWAQK kept: a closure argument's word, and T = P3's" "$SWQP"'fn k1<T>(x: T): T { return w1(fncall0(|| { var z = 2; return z; })); }
+fn k2<T>(x: T): T { var l = w1(fncall0(|| { return 3; })); return l; }
+fn k3<T>(x: T): T { var l: P3 = mk1(fncall0(|| { return 5; })); return l; }
+fn k4<T>(x: T): T { return GL.ap(|| { return 1; }).y; }
+fn main(): i64 { var r: P3 = k3(GL); return k1(1) + k2(1) + r.x + k4(1) + 24; }
+syscall(60, main());
+' 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
+refuse "SWAQK2 kept: a literal argument is the parse's refusal" "6:31: a struct literal is an initializer" "$SWAH"'fn mk2(a: P3): P3 { return a; }
+impl P3 { fn dup(self): P3 { var r: P3 = P3 { self.x, self.y, self.z }; return r; } }
+fn g<T>(x: T): T { return mk2(P3 { 1, 2, 3 }).dup(); }
+fn main(): i64 { var r = g<i64>(5); return 0; }
+syscall(60, main());
+' one
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -3685,10 +3735,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 1992 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1992"; exit 1
+if [ $((nrefuse + naccept)) -lt 2046 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2046"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
