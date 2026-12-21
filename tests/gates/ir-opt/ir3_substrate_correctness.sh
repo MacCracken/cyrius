@@ -38,6 +38,7 @@
 # ⚠ The test that caught it is named `field_name_shadows_global`, and the shadowing is
 # IRRELEVANT: it reproduces with the field renamed and the global deleted. Do not go hunting
 # a name-resolution interaction.
+# mutant: addra_unrecorded src/backend/x86/emit.cyr EADDRA_IMM "    _IR_REC0(S, IR_RAW_EMIT);\n    EB(S, 0x48); EB(S, 0x05);" => "    EB(S, 0x48); EB(S, 0x05);" -> "hopm CYRIUS_IR=3"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -125,6 +126,33 @@ echo "axis 3 — struct field store keeps rcx live (0 = correct, 139 = SIGSEGV):
 check "fstore default"     0 "$(run "$D/fstore.cyr" CYRIUS_X=0)"
 check "fstore CYRIUS_IR=3" 0 "$(run "$D/fstore.cyr" CYRIUS_IR=3)"
 
+# ── AXIS 8 (6.8.0): EADDRA_IMM records its node, so LASE dropping a reload keeps the add after it.
+# `hp.v.m()` with `hp: *H` loads hp, adds v's offset (EADDRA_IMM) and parks the receiver (`_load_inline_hop`). The add
+# recorded no IR node, so its bytes belonged to the reload's; LASE dropped the reload of hp just stored, and the add with
+# it: the method got hp for `&hp.v` (123 read as 12, by-value `self` or pointer `self`). The global and local forms take
+# other emitters and are controls. Mutation: drop the `_IR_REC0(S, IR_RAW_EMIT);` of EADDRA_IMM -> "hopm CYRIUS_IR=3".
+cat > "$D/hopm.cyr" <<'EOF'
+struct V3 { x: i64; y: i64; z: i64; }
+struct H { k: i64; v: V3; }
+impl V3 {
+    fn sumv(self: V3): i64 { return self.x * 100 + self.y * 10 + self.z; }
+    fn sump(self): i64 { return self.x * 100 + self.y * 10 + self.z; }
+}
+var GH: *H = 0;
+fn t1(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; var hp: *H = &h; return hp.v.sumv(); }
+fn t2(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; var hp: *H = &h; return hp.v.sump(); }
+fn t3(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; GH = &h; return GH.v.sumv(); }
+fn t4(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; return h.v.sump(); }
+var r = 0;
+if (t1() == 123) { r = r + 1; }
+if (t2() == 123) { r = r + 2; }
+if (t3() == 123) { r = r + 4; }
+if (t4() == 123) { r = r + 8; }
+syscall(60, 15 - r);
+EOF
+check "hopm default"     0 "$(run "$D/hopm.cyr" CYRIUS_X=0)"
+check "hopm CYRIUS_IR=3" 0 "$(run "$D/hopm.cyr" CYRIUS_IR=3)"
+
 # ── AXIS 4: the four corpus files that carried these defects, end to end.
 # These are ORDINARY corpus tests — they pass under `cyrius test` and always did, because
 # that runs the default backend. Compiling them under IR=3 is the only thing that ever
@@ -194,7 +222,10 @@ done
 # block, which ASLR moves on every run) is masked, nothing else; each file's binaries get their
 # own names (a test whose child outlives it kept `a` busy, and the next file's compile into it
 # failed and was SKIPPED — 49 files in one sweep); and an IR=3 build that fails where the
-# default compiles is a divergence, not a skip.
+# default compiles is a divergence, not a skip. 6.8.0: and the run's OWN pid, where it prints it (a `test_scratch`
+# name, `cyr_mfu.<pid>/t2`: tests/tcyr/crossos/cli_manifest_unreadable.tcyr prints the refusal it tests, so it diverged
+# from itself on every sweep) — the shell that records `$$` execs the test, so `$$` is the test's pid; no other number
+# is masked.
 if [ "${CYRIUS_IR3_FULL:-0}" = "1" ]; then
     echo "axis 5 — FULL corpus sweep, default vs CYRIUS_IR=3:"
     total=0; div=0; nodef=0
@@ -207,14 +238,15 @@ if [ "${CYRIUS_IR3_FULL:-0}" = "1" ]; then
             div=$((div + 1)); echo "  DIVERGES: $f (the default build compiles, CYRIUS_IR=3 does not)"; continue
         fi
         chmod +x "$a" "$b"
-        timeout 60 "$a" > "$D/ao" 2>&1; ea=$?
-        timeout 60 "$b" > "$D/bo" 2>&1; eb=$?
-        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/ao" > "$D/aom"
-        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/bo" > "$D/bom"
+        timeout 60 sh -c 'echo $$ > "$1.pid"; exec "$1"' _ "$a" > "$D/ao" 2>&1; ea=$?
+        timeout 60 sh -c 'echo $$ > "$1.pid"; exec "$1"' _ "$b" > "$D/bo" 2>&1; eb=$?
+        pa=$(cat "$a.pid" 2> /dev/null); pb=$(cat "$b.pid" 2> /dev/null)
+        sed -E -e 's/0x[0-9a-f]{12}/0xADDR/g' -e "s/\\.${pa:-PID}([^0-9]|\$)/.PID\\1/g" "$D/ao" > "$D/aom"
+        sed -E -e 's/0x[0-9a-f]{12}/0xADDR/g' -e "s/\\.${pb:-PID}([^0-9]|\$)/.PID\\1/g" "$D/bo" > "$D/bom"
         if [ "$ea" != "$eb" ] || ! cmp -s "$D/aom" "$D/bom"; then
             div=$((div + 1)); echo "  DIVERGES: $f (exit $ea vs $eb)"
         fi
-        rm -f "$a" "$b" 2>/dev/null
+        rm -f "$a" "$b" "$a.pid" "$b.pid" 2>/dev/null
     done
     echo "  ($nodef of $total do not compile in the default mode either — not an IR=3 question)"
     check "full-corpus divergences (of $total)" 0 "$div"
@@ -224,7 +256,7 @@ fi
 
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB"
+    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB, a hop's add"
     exit 0
 fi
 echo "FAIL: ir3-substrate-correctness — $fails assertion(s) failed"

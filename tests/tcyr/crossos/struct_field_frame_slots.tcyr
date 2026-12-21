@@ -1,0 +1,306 @@
+# struct_field_frame_slots.tcyr — 6.8.0: an 8-byte field of an inline struct in the frame is read and written at its
+# slot.
+#
+# A struct local named at frame slot li has its word k at slot li - k, so its 8-byte fields at 8-aligned offsets are
+# loaded and stored there (src/frontend/parse/decl/field.cyr `_fld_slot`), one instruction on every backend, where the
+# address form was a lea, an add and a load (docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-
+# in-registers.md, part 1). A narrow or f32 field, one at an offset no slot starts at (a packed struct), a global's, a
+# capture's, a pointer-mode local's and a coroutine's keep the address form. Each row reads a value that went through
+# both forms where they meet: a field written at its slot and read through a pointer, a union's two members, a struct
+# copied whole after field writes, a loop the register picker sees, a struct written in a callee through `&a`.
+#
+# In this directory so every cross-OS leg runs it. The code shape and the pair loops are
+# tests/gates/codegen/struct_value_loop_cost.sh's.
+# CHANGELOG [6.8.0]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+struct V3 { x: f64; y: f64; z: f64; }
+struct I3 { a: i64; b: i64; c: i64; }
+struct W1 { v: i64; }
+struct Pk { s: i32; w: i64; }        # w at offset 4: no slot
+struct Tl { w: i64; s: i32; }        # 12 bytes, two slots
+struct Nb { a: u8; b: u16; w: i64; t: i32; }
+struct Out { v: V3; n: i64; m: f64; }
+struct Hs { name: Str; n: i64; }
+struct Pp { p: *i64; n: i64; }
+struct Fm { f: f32; g: f32; d: f64; }
+union U { i: i64; f: f64; }
+struct Node { val: i64; nx: i64; next: *Node; }
+trait Show { fn show(self): i64; }
+impl Show for i64 { fn show(self): i64 { return self + 1000; } }
+struct Bx<T: Show> { n: i64; v: T; }
+
+fn V3_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+fn V3_mk(x: f64, y: f64, z: f64): V3 { var r: V3; r.x = x; r.y = y; r.z = z; return r; }
+fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }
+fn bump(p: *I3): i64 { p.b = p.b + 100; return p.a; }
+impl W1 { fn get(self: W1): i64 { return self.v + 1; } }
+
+fn fld_rw(): i64 {
+    var a: I3;
+    a.a = 3; a.b = 5; a.c = 7;
+    assert_eq(a.a + a.b * a.c, 38, "i64 fields read back");
+    a.b = a.a;
+    assert_eq(a.b, 3, "field to field");
+    a.c = 9;
+    var t = a.c;
+    assert_eq(t, 9, "a read right after its store");
+    return 0;
+}
+fn fld_compound(): i64 {
+    var a: I3;
+    a.a = 10; a.b = 3; a.c = 0 - 7;
+    a.a += 5; a.a -= 2; a.a *= 3; a.a /= 2;
+    assert_eq(a.a, 19, "+= -= *= /=");
+    a.b <<= 4; a.b |= 1; a.b ^= 2; a.b &= 0xFF; a.b %= 7;
+    assert_eq(a.b, 51 % 7, "<<= |= ^= &= %=");
+    a.c >>= 1;
+    assert_eq(a.c, (0 - 7) >> 1, ">>=");
+    var h: f64 = 0.25;
+    var v: V3;
+    v.x = 1.5; v.y = 0.0 - 2.0; v.z = 3.0;
+    v.x += h; v.y -= h; v.z *= h; v.x /= 2.0;
+    assert_eq(v.x, 0.875, "f64 +=, /=");
+    assert_eq(v.y, 0.0 - 2.25, "f64 -=");
+    assert_eq(v.z, 0.75, "f64 *=");
+    return 0;
+}
+fn fld_ptr_step(): i64 {
+    var arr: i64[4];
+    arr[0] = 11; arr[1] = 22; arr[2] = 33; arr[3] = 44;
+    var q: Pp;
+    q.p = &arr;
+    q.n = 0;
+    q.p += 2;
+    assert_eq(load64(q.p), 33, "a *i64 field's += steps elements");
+    q.p -= 1;
+    assert_eq(load64(q.p), 22, "and -=");
+    return 0;
+}
+fn fld_through_ptr(): i64 {
+    var a: I3;
+    a.a = 1; a.b = 2; a.c = 3;
+    var p: *I3 = &a;
+    a.b = 20;
+    var seen = p.b;
+    a.b = 30;
+    assert_eq(seen, 20, "a slot store seen through &a");
+    assert_eq(p.b, 30, "the last one too");
+    p.c = 77;
+    assert_eq(a.c, 77, "a store through &a read at the slot");
+    var r = bump(&a);
+    assert_eq(r, 1, "a callee reads the slots");
+    assert_eq(a.b, 130, "a callee's write read at the slot");
+    return 0;
+}
+fn fld_union(): i64 {
+    var u: U;
+    u.f = 1.0;
+    assert_eq(u.i, 0x3FF0000000000000, "a union's f64 member read as its i64 one");
+    u.i = 0x4000000000000000;
+    assert_eq(u.f, 2.0, "and back");
+    return 0;
+}
+fn fld_packed(): i64 {
+    var k: Pk;
+    k.s = 0 - 1;
+    k.w = 0x1122334455667788;
+    assert_eq(k.s, 0 - 1, "an i32 before a packed i64");
+    assert_eq(k.w, 0x1122334455667788, "an i64 at offset 4");
+    k.w += 1;
+    assert_eq(k.w, 0x1122334455667789, "+= at offset 4");
+    var l: Tl;
+    l.w = 0 - 5; l.s = 6;
+    l.w *= 3;
+    assert_eq(l.w + l.s, 0 - 9, "a 12-byte struct's i64 and i32");
+    var n: Nb;
+    n.a = 255; n.b = 65535; n.w = 0 - 2; n.t = 0 - 3;
+    n.w -= 1;
+    assert_eq(n.w, 0 - 3, "an i64 after a u8 and a u16");
+    assert_eq(n.a + n.b + n.t, 255 + 65535 - 3, "the narrow fields around it");
+    var f: Fm;
+    f.f = f32_from(1.5); f.g = f32_from(2.5); f.d = 4.0;
+    f.d += 0.5;
+    assert_eq(f.d, 4.5, "an f64 after two f32");
+    assert_eq(f.f + f.g, f32_from(4.0), "the two f32 at their addresses");
+    return 0;
+}
+fn fld_nested(): i64 {
+    var o: Out;
+    o.v.x = 1.0; o.v.y = 2.0; o.v.z = 4.0; o.n = 9; o.m = 0.5;
+    o.v.y += o.m;
+    o.n += 1;
+    assert_eq(o.v.x + o.v.y + o.v.z, 7.5, "a nested struct's fields");
+    assert_eq(o.n, 10, "the field after it");
+    var b: V3;
+    b.x = 0.0 - 1.0; b.y = 0.0 - 2.0; b.z = 0.0 - 3.0;
+    o.v = b;
+    assert_eq(o.v.y, 0.0 - 2.0, "a struct into a struct field");
+    var q: V3 = o.v;
+    assert_eq(q.z, 0.0 - 3.0, "a struct field into a declaration");
+    o.v.z = 8.0;
+    q = o.v;
+    assert_eq(q.z, 8.0, "and into an assignment");
+    var o2: Out;
+    o2.v = o.v;
+    assert_eq(o2.v.z + o2.v.x, 7.0, "a field from a field");
+    return 0;
+}
+fn fld_str(): i64 {
+    var h: Hs;
+    h.name = str_from("frame");
+    h.n = 4;
+    assert_eq(h.name.len, 5, "a Str field's .len through its slot");
+    h.name.len = 3;
+    assert_eq(str_len(h.name), 3, "a store through a Str field's pointer");
+    assert_eq(h.name.len() + h.n, 7, "a method on a Str field");
+    return 0;
+}
+# A struct local whose slot holds the address reads through it: a Str handle, a parked `*T` field's pointer.
+fn fld_ptrmode(): i64 {
+    var s = str_from("frame");
+    var t: Str = str_from("ab");
+    assert_eq(s.len * 10 + t.len, 52, "Str handles' fields through their pointers");
+    var n1: Node;
+    var n2: Node;
+    n2.val = 7; n2.nx = 8; n1.val = 1; n1.nx = 2; n1.next = &n2;
+    assert_eq(n1.next.val * 10 + n1.next.nx, 78, "a `*T` field's chain, parked");
+    n1.next.nx += 5;
+    assert_eq(n2.nx, 13, "a store through it");
+    return 0;
+}
+fn bx_show<T: Show>(b: Bx<T>): i64 { var c: Bx<T> = b; c.n += 1; var r = c.v.show(); return r + c.n; }
+fn fld_bounded(): i64 { var b: Bx<i64>; b.n = 4; b.v = 30; return bx_show(b); }
+fn fld_self(): i64 {
+    var w: W1;
+    w.v = 41;
+    assert_eq(w.get(), 42, "a by-value 8-byte self");
+    w.v += 1;
+    assert_eq(w.v, 42, "a one-word struct's field");
+    return 0;
+}
+fn fld_copy(): i64 {
+    var a: V3 = V3_mk(1.0, 2.0, 3.0);
+    a.y = 5.0;
+    var b: V3 = a;
+    a.x = 9.0;
+    assert_eq(b.x + b.y + b.z, 9.0, "a whole copy after field writes");
+    var d: V3 = V3_sub(a, b);
+    assert_eq(d.x, 8.0, "a struct result's fields");
+    assert_eq(len2(d), 64.0, "a struct argument after field writes");
+    return 0;
+}
+# A loop the register picker sees: the fields are hot and so is the counter beside them.
+fn fld_loop(n: i64): i64 {
+    var acc: I3;
+    acc.a = 0; acc.b = 1; acc.c = 0;
+    var i = 0;
+    while (i < n) {
+        acc.a += i;
+        acc.b = acc.b * 3 % 1000003;
+        if (acc.a > acc.b) { acc.c += 1; }
+        i = i + 1;
+    }
+    var p: *I3 = &acc;
+    return p.a + p.b + p.c;
+}
+fn fld_loop_ref(n: i64): i64 {
+    var a = 0;
+    var b = 1;
+    var c = 0;
+    var i = 0;
+    while (i < n) {
+        a += i;
+        b = b * 3 % 1000003;
+        if (a > b) { c += 1; }
+        i = i + 1;
+    }
+    return a + b + c;
+}
+#inline
+fn sq_len(x: f64, y: f64): f64 {
+    var t: V3;
+    t.x = x; t.y = y; t.z = 0.0;
+    t.z += t.x * t.y;
+    return t.x * t.x + t.y * t.y + t.z;
+}
+fn fld_inline(): i64 {
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < 4) { s = s + sq_len(f64_from(i), 2.0); i = i + 1; }
+    assert_eq(s, 42.0, "a replayed body's struct local");
+    return 0;
+}
+# Replayed bodies give their struct's slots back, and the caller's locals take them in a loop the picker sees.
+struct V2 { a: i64; b: i64; }
+#inline
+fn inc1(x: i64): i64 { var w: W1; w.v = x; w.v += 1; return w.v * 2; }
+#inline
+fn inc2(x: i64): i64 { var w: V2; w.a = x; w.b = w.a + 3; w.a += w.b; return w.a; }
+fn fld_reuse(n: i64): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) {
+        s = s + inc1(i);
+        var t = i * 3;
+        var u = t + s;
+        s = s + inc2(u % 7) + t;
+        i = i + 1;
+    }
+    return s;
+}
+fn fld_reuse_ref(n: i64): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) {
+        s = s + (i + 1) * 2;
+        var t = i * 3;
+        var u = t + s;
+        var x = u % 7;
+        s = s + (x + x + 3) + t;
+        i = i + 1;
+    }
+    return s;
+}
+fn fld_closure(): i64 {
+    var a: I3;
+    a.a = 2; a.b = 3; a.c = 4;
+    var f = |k| a.a * k + a.c;
+    a.a = 5;
+    assert_eq(fncall1(f, 10), 24, "a capture copies the fields as they were");
+    assert_eq(a.a * 10 + a.c, 54, "and the frame's fields move on");
+    return 0;
+}
+fn fld_defer(): i64 {
+    var a: I3;
+    a.a = 1;
+    defer { _fd_seen = a.a; }
+    a.a = 6;
+    return a.a;
+}
+var _fd_seen = 0;
+
+fld_rw();
+fld_compound();
+fld_ptr_step();
+fld_through_ptr();
+fld_union();
+fld_packed();
+fld_nested();
+fld_str();
+fld_ptrmode();
+fld_self();
+assert_eq(fld_bounded(), 1035, "a bounded method on a T field read at its slot");
+fld_copy();
+assert_eq(fld_loop(5000), fld_loop_ref(5000), "a hot loop on fields, against locals");
+fld_inline();
+assert_eq(fld_reuse(1000), fld_reuse_ref(1000), "replayed structs' slots, taken by the caller's locals");
+fld_closure();
+assert_eq(fld_defer(), 6, "a defer's read");
+assert_eq(_fd_seen, 6, "a defer's read of a slot field");
+var r = assert_summary();

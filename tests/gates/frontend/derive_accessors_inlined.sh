@@ -43,6 +43,8 @@
 # mutant: callers_types_seen src/frontend/parse/fn/inline.cyr _inl_body "_tp_clear(S);" => "" -> "axis5 inline_body_names"
 # mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
+# 6.8.0: a struct operator in the body runs its fn, which may store before a later read (`_ila_sop`). CHANGELOG [6.8.0]
+# mutant: body_operator_no_store src/frontend/parse/fn/inline.cyr _ila_body "if (so == 3) { seen = 1; eff = 1; }" => "" -> "a struct operator in the body writes the argument's global: the value passed"
 # mutant: expression_reread src/frontend/parse/fn/inline.cyr _ila_atom "if (e != b + 1) { return 0; }" => "if (e != b + 1) { return 1; }" -> "axis4 x86_64 read_twice"
 # mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "" -> "axis1: probe gave"
 # mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_body "if (tail == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
@@ -51,11 +53,11 @@
 # mutant: asked_tail_through src/frontend/parse/fn/inline.cyr _tc_inl_divert "if ((_inl_w(rec, 0) & 2) != 0) { return 0; }" => "" -> "axis5 derive_accessor_argument_values"
 # mutant: body_address_escapes src/frontend/parse/fn/inline.cyr _inl_replay_body "    _fn_local_addr = fla;" => "    if (fla == 1) { _fn_local_addr = 1; }" -> "axis5 inline_keeps_tail_calls"
 # mutant: argument_address_lost src/frontend/parse/fn/inline.cyr _inl_replay_body "if (ilr != 0) { fla = load64(ilr + 192); tk = load64(ilr + 200); }" => "if (ilr != 0) { tk = load64(ilr + 200); }" -> "a derived setter stores `&b`, then a tail call"
-# mutant: temps_released src/frontend/parse/fn/inline.cyr _inl_call "if (_inl_tk <= top) { _inl_flc_release(S, top); }" => "_inl_flc_release(S, top);" -> "a fn with a vector parameter and locals, given one"
+# mutant: temps_released src/frontend/parse/fn/inline.cyr _inl_close "if (_inl_tk <= top) { _inl_flc_release(S, top); }" => "_inl_flc_release(S, top);" -> "a fn with a vector parameter and locals, given one"
 # mutant: window_over_temps src/frontend/parse/fn/inline.cyr _inl_win_end "if (_inl_tk > lo) { _inl_xs = _inl_xs + _inl_tk - lo - tn; lo = _inl_tk; }" => "" -> "the argument read where the body reads it"
 # mutant: attribute_seen src/frontend/parse/fn/inline.cyr _ila_attrs "if (_tl_flag_tok(t) == 1)" => "if (0 == 1)" -> "axis4 x86_64 attribute_in_body"
 # mutant: caller_names_seen src/frontend/parse/fn/table.cyr FINDLOCAL "if (r < _inl_lo) { return 0 - 1; }" => "" -> "a global read, the caller's local of its name unread"
-# mutant: body_type_kept src/frontend/parse/fn/inline.cyr _inl_call "_inl_ret_type(S);" => "" -> "untyped, f64 body: + 1 adds integers"
+# mutant: body_type_kept src/frontend/parse/fn/inline.cyr _inl_close "_inl_ret_type(S);" => "" -> "untyped, f64 body: + 1 adds integers"
 # CHANGELOG [6.7.23]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -390,7 +390,7 @@ fn _tp_param_addr(S, sid): i64 {
 # passed); without it `x.sum()` with `self: Odd` handed the callee an address. Read from the
 # tokens of param 0 by BOTH passes (`_prescan_params`, PARSE_FN_DEF), so they cannot disagree.
 # A spare bit, not a new table, so the brk layout does not move; the per-param readers test
-# `1 << argc` and the whole-mask readers go through `_smask_args`. A generic `self: Box<T>` is
+# `1 << argc` and a whole-mask reader masks it off. A generic `self: Box<T>` is
 # left unflagged. `lp` = the `(` token. CHANGELOG [6.6.11]
 fn _selfbv_bit(S, lp): i64 {
     if (TOKTYP(S, lp + 1) != 2) { return 0; }
@@ -418,19 +418,13 @@ fn _selfbv_tp(S, tnoff): i64 {
     if (tnoff == ((tp >> 32) & 0xFFFFFFFF) - 1) { return _inst_conc1; }
     return 0;
 }
-# 6.6.17 (a10): nonzero when ANY parameter is address-passed, an overflow-row one included.
-fn _smask_args(fi): i64 {
-    var m = L64(_fnt_structmask + fi * 8) & ((1 << 62) - 1);
-    if (m != 0) { return m; }
-    return _pm_row_any(fi, 1);
-}
 # ⛔ 6.6.17 (a10) — PER-PARAMETER KINDS PAST THE i64 MASKS. Each per-fn mask holds one bit per
 # parameter ordinal — `_fnt_structmask` keeps bit 62 for `_selfbv_bit`, so ordinals 0..61; the
 # SysV `_fnt_simdmask` two bits each, so 0..30 — and `1 << pc` WRAPS at 64 on x86 (the count is
 # taken mod 64). In a 70-parameter fn, parameter 66's struct bit landed on parameter 2 and
 # parameter 67's `: Str` bit on parameter 3, so a struct local passed to 2 went by address and a
 # string literal passed to 3 was `str_from`-wrapped; a struct parameter AT ordinal 62 was never
-# address-passed (`_smask_args` masks bit 62 off). An ordinal past a mask's range now lives in the
+# address-passed (bit 62 is `_selfbv_bit`'s). An ordinal past a mask's range now lives in the
 # fn's overflow row (util.cyr `_pm_row_*`), written by `_pmw` / `_pmw2` at every mask write and
 # read by `_pm_struct` / `_pm_str` / `_pm_cstr` / `_pm_simd` at every per-ordinal read. No
 # parameter-count limit: the row grows. Row kinds: 1 struct (address-passed), 2 Str, 4 cstring,

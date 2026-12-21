@@ -91,6 +91,13 @@ fn _ret_struct_big(S): i64 {
     # struct into an inline temp and return THAT. See `_local_is_sptr_param`.
     # 6.6.17 (a1): and a HANDLE (a pointer-mode local). See `_ret_local_inline`.
     srn_lli = _ret_local_inline(S, srn_lli);
+    # 6.8.0: a replayed body's value goes into the aggregate its call's receive gave it (`_ret_dst`), byte-exact; the
+    # jump is the replay's (`_rp_jmp`: none from its last statement). CHANGELOG [6.8.0]
+    if (_ret_dst() >= 0) {
+        _agc_copy_bytes(S, _ret_dst(), 0 - 1, srn_lli, 0 - 1, STRUCTSZ(S, _cur_fn_ret_sid - 1));
+        _rp_jmp(S);
+        return 0;
+    }
     # Byte-copy size (aligned up to 8 — the retptr slot is already
     # 8-aligned so padded copies are safe)
     var srn_sz = STRUCTSZ(S, _cur_fn_ret_sid - 1);
@@ -224,7 +231,7 @@ fn _ret_struct_pair(S): i64 {
 # struct's word. `&u` of another struct is refused by name (kind 3). A handle's / `*T`'s `&h` is its slot,
 # untyped here. CHANGELOG [6.7.13]
 fn _ret_ptr_src(S): i64 {
-    if (GIDEP(S) != 0) { return 0 - 1; }
+    if (GIDEP(S) != 0) { if (_ret_inl_cls() == 0) { return 0 - 1; } }   # 6.8.0: a replay carrying its class is served
     if (_dx_plain(S, _cur_fn_ret_sid) == 0) { return 0 - 1; }   # a dyn / tuple / Str fn: its own arms
     var st = GTI(S);
     var ds = _hl_dstar_t(S, st, _ret_term);

@@ -1,0 +1,1013 @@
+# inline_struct_values.tcyr — 6.8.0: a fn marked `#inline` is replayed with struct parameters and struct results.
+#
+# Such a fn was always a call ("#inline ignored: struct/aggregate parameter", "... fn returns a struct over 8
+# bytes"). Since 6.8.0 a struct parameter over 8 bytes is copied in where the callee's prologue copies it, before the
+# next argument is evaluated (src/frontend/parse/fn/inline.cyr `_inl_param_in`), and a result over 16 bytes is copied
+# by the body's `return` into the aggregate the call's receive gave it (`_inl_dst`), one of 9 to 16 bytes left in
+# rax:rdx as the callee leaves it (docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-
+# registers.md, part 1, bite B2). Each row compares a marked fn (`i_`) with its unmarked twin (`n_`, a call): sizes 8,
+# 12, 16, 24 and 32 bytes, every receive of a struct result, every `return` a struct fn takes, a written parameter,
+# `&param`, an argument a later argument writes, nested replays, generics, methods, a closure in a replayed body, and
+# a replayed result as an operator's operand.
+# Since bite B4 an operator whose fn asked is replayed where it is written (`_inl_op`), and a method returning a struct
+# over 8 bytes (`_inl_meth`), a by-value `self` read in place like any struct parameter: the `b4` rows give each size
+# (8, 12, 16, 24 and 32 bytes), a scalar result and a scalar right operand, `*S` operands, `d = d - a`, chains,
+# parentheses, a field of the result, `return a - b;`, both operands through pointers and globals, a right operand that
+# writes the left, an operator fn writing or taking the address of its parameter, a nested replay, a generic's base and
+# instance, a closure, and every receive that reaches `_struct_call_into` (an assignment, a field, a struct literal, an
+# argument, a field of the call, `match f(..)`), each against the unmarked twin (a twin struct of the same layout).
+# Since bite B3 a struct parameter the body only reads is read where its argument lives, no copy made (`_ilsp_*`): the
+# `inplace` rows give each base an argument may name (a local, a field of one, a field through a `*T`, a global, a
+# field through a global pointer, a pointer local, one local for two parameters, the destination as an argument), and
+# each body that must keep its copy (a written parameter, `OP=`, `&param`, a call writing the argument, stores through
+# a pointer, a store to the global argument, a later argument writing it, a struct operator in a later argument, whose
+# fn may write it, and one in the body — on each operand that may be a struct, in a free fn, an operator fn and a
+# method), against the unmarked twin.
+#
+# In this directory so every cross-OS leg runs it. The cost of the replayed loop is
+# tests/gates/codegen/struct_value_loop_cost.sh's.
+# CHANGELOG [6.8.0]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+struct S8 { a: i64; }
+struct S12 { a: i64; b: i32; }
+struct P2 { a: i64; b: i64; }
+struct I3 { a: i64; b: i64; c: i64; }
+struct V3 { x: f64; y: f64; z: f64; }
+struct Q4 { a: i64; b: i64; c: i64; d: i64; }
+struct Hd { k: i64; p: *I3; }
+
+var GI = I3 { 7, 8, 9 };
+var GP: *I3 = 0;
+var GP2 = P2 { 61, 62 };
+fn gp(): *I3 { return &GI; }
+fn gpp(): *P2 { return &GP2; }
+
+# ── 8 bytes: by value both ways ─────────────────────────────────────────────────────────────────
+#inline
+fn i_s8(s: S8, k): S8 { var r: S8; r.a = s.a * 10 + k; return r; }
+fn n_s8(s: S8, k): S8 { var r: S8; r.a = s.a * 10 + k; return r; }
+#inline
+fn i_s8v(s: S8): i64 { return s.a + 1; }
+fn n_s8v(s: S8): i64 { return s.a + 1; }
+
+# ── 12 bytes: the pair class, a parameter copied byte-exact ─────────────────────────────────────
+#inline
+fn i_s12(s: S12, k): S12 { var r: S12; r.a = s.a + k; r.b = s.b * 2; return r; }
+fn n_s12(s: S12, k): S12 { var r: S12; r.a = s.a + k; r.b = s.b * 2; return r; }
+
+# ── 16 bytes ─────────────────────────────────────────────────────────────────────────────────────
+#inline
+fn i_p2(a, b): P2 { var r: P2; r.a = a; r.b = b; return r; }
+fn n_p2(a, b): P2 { var r: P2; r.a = a; r.b = b; return r; }
+#inline
+fn i_p2sum(p: P2): i64 { return p.a * 10 + p.b; }
+fn n_p2sum(p: P2): i64 { return p.a * 10 + p.b; }
+#inline
+fn i_p2sw(p: P2): P2 { var r: P2; r.a = p.b; r.b = p.a; return r; }
+fn n_p2sw(p: P2): P2 { var r: P2; r.a = p.b; r.b = p.a; return r; }
+#inline
+fn i_p2pass(a, b): P2 { return i_p2(b, a); }   # a call returning the pair, passed through
+fn n_p2pass(a, b): P2 { return n_p2(b, a); }
+#inline
+fn i_p2g(): P2 { return gpp(); }                # a `: *P2` call: the struct it points at
+fn n_p2g(): P2 { return gpp(); }
+
+# ── 24 bytes ─────────────────────────────────────────────────────────────────────────────────────
+#inline
+fn i_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+fn n_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+#inline
+fn i_len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }
+fn n_len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }
+#inline
+fn i_mk3(k): I3 { var r: I3; r.a = k; r.b = k + 1; r.c = k + 2; return r; }
+fn n_mk3(k): I3 { var r: I3; r.a = k; r.b = k + 1; r.c = k + 2; return r; }
+#inline
+fn i_id3(a: I3): I3 { return a; }               # the parameter itself
+fn n_id3(a: I3): I3 { return a; }
+#inline
+fn i_pick(a: I3, b: I3, k): I3 { if (k > 0) { return a; } return b; }   # two returns, two locals
+fn n_pick(a: I3, b: I3, k): I3 { if (k > 0) { return a; } return b; }
+#inline
+fn i_deref(p: *I3): I3 { return *p; }
+fn n_deref(p: *I3): I3 { return *p; }
+#inline
+fn i_ptr(p: *I3): I3 { return p; }
+fn n_ptr(p: *I3): I3 { return p; }
+#inline
+fn i_fld(h: *Hd): I3 { return h.p; }
+fn n_fld(h: *Hd): I3 { return h.p; }
+#inline
+fn i_amp(k): I3 { var s: I3; s.a = k; s.b = k * 2; s.c = k * 3; return &s; }
+fn n_amp(k): I3 { var s: I3; s.a = k; s.b = k * 2; s.c = k * 3; return &s; }
+#inline
+fn i_glob(): I3 { return GP; }
+fn n_glob(): I3 { return GP; }
+#inline
+fn i_gcall(): I3 { return gp(); }
+fn n_gcall(): I3 { return gp(); }
+#inline
+fn i_hnd(k): I3 { var h: I3 = alloc(24); h.a = k; h.b = k; h.c = k; return h; }   # a handle: the struct it holds
+fn n_hnd(k): I3 { var h: I3 = alloc(24); h.a = k; h.b = k; h.c = k; return h; }
+#inline
+fn i_call(k): I3 { return i_mk3(k + 10); }      # a call returning the struct (nested replay)
+fn n_call(k): I3 { return n_mk3(k + 10); }
+#inline
+fn i_wr(a: I3): i64 { a.a = 100; a.b = a.b + a.c; return a.a + a.b; }   # a written parameter: the caller's is kept
+fn n_wr(a: I3): i64 { a.a = 100; a.b = a.b + a.c; return a.a + a.b; }
+#inline
+fn i_ap(a: I3): i64 { var p: *I3 = &a; p.c = 50; return a.c + load64(&a); }   # &param: the copy's address
+fn n_ap(a: I3): i64 { var p: *I3 = &a; p.c = 50; return a.c + load64(&a); }
+fn bump(p: *I3): i64 { p.a = p.a + 1000; return 1; }
+#inline
+fn i_two(a: I3, k, b: I3): i64 { return a.a * 10000 + k * 100 + b.a; }
+fn n_two(a: I3, k, b: I3): i64 { return a.a * 10000 + k * 100 + b.a; }
+#inline
+fn i_six(a: I3, b: P2, c: S8, d, e: S12, f: Q4): i64 { return a.c + b.b * 10 + c.a * 100 + d * 1000 + e.b * 10000 + f.d * 100000; }
+fn n_six(a: I3, b: P2, c: S8, d, e: S12, f: Q4): i64 { return a.c + b.b * 10 + c.a * 100 + d * 1000 + e.b * 10000 + f.d * 100000; }
+
+# ── 32 bytes ─────────────────────────────────────────────────────────────────────────────────────
+#inline
+fn i_q4(a: Q4, k): Q4 { var r: Q4; r.a = a.d + k; r.b = a.c; r.c = a.b; r.d = a.a; return r; }
+fn n_q4(a: Q4, k): Q4 { var r: Q4; r.a = a.d + k; r.b = a.c; r.c = a.b; r.d = a.a; return r; }
+
+# ── Str and a tuple ──────────────────────────────────────────────────────────────────────────────
+#inline
+fn i_sl(s: Str, k): i64 { return str_len(s) * 10 + k; }
+fn n_sl(s: Str, k): i64 { return str_len(s) * 10 + k; }
+#inline
+fn i_tp(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }
+fn n_tp(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }
+
+# ── a generic, a closure in a replayed body ──────────────────────────────────────────────────────
+#inline
+fn i_gid<T>(x: T): T { return x; }
+fn n_gid<T>(x: T): T { return x; }
+#inline
+fn i_cl(a: I3): I3 { var f = |q| { return q + 1; }; var r: I3 = a; r.b = fncall1(f, r.b); return r; }
+fn n_cl(a: I3): I3 { var f = |q| { return q + 1; }; var r: I3 = a; r.b = fncall1(f, r.b); return r; }
+
+# ── methods: a struct argument and a by-value `self` over 8 bytes ────────────────────────────────
+impl I3 {
+    #inline
+    fn i_dot(self, o: I3): i64 { return self.a * o.a + self.b * o.b + self.c * o.c; }
+    fn n_dot(self, o: I3): i64 { return self.a * o.a + self.b * o.b + self.c * o.c; }
+    #inline
+    fn i_vs(self: I3, k): i64 { self.a = self.a + k; return self.a * 100 + self.c; }
+    fn n_vs(self: I3, k): i64 { self.a = self.a + k; return self.a * 100 + self.c; }
+}
+
+# ── operators on replayed results (an operator fn itself is still a call) ───────────────────────
+impl P2 { fn add(self: P2, o: P2): P2 { var r: P2; r.a = self.a + o.a; r.b = self.b + o.b; return r; } }
+impl I3 { fn add(self: I3, o: I3): I3 { var r: I3; r.a = self.a + o.a; r.b = self.b + o.b; r.c = self.c + o.c; return r; } }
+
+# A small generic returning the pair, replayed unasked (no `#inline`): `u_w(6) + q` read its result as an unstamped word
+# and faulted on 6.7.24; its replay carries the pair now, as a marked one's does.
+fn u_w<T>(a: T): P2 { return n_p2(a, 1); }
+
+# ── a struct parameter read where its argument lives (B3) ──────────────────────────────────────────
+struct Hv { k: i64; v: I3; w: I3; }
+struct Hq { k: i64; p: *I3; }
+struct Nm { s: Str; k: i64; v: i64; }
+struct Pk { s: i32; v: I3; }
+var GH = Hv { 0, 0, 0, 0, 0, 0, 0 };
+var GPH: *Hv = 0;
+#inline
+fn ip_s3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
+fn np_s3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
+#inline
+fn ip_d3(a: I3, b: I3): I3 { var r: I3; r.a = a.a - b.a; r.b = a.b - b.b; r.c = a.c - b.c; return r; }
+fn np_d3(a: I3, b: I3): I3 { var r: I3; r.a = a.a - b.a; r.b = a.b - b.b; r.c = a.c - b.c; return r; }
+#inline
+fn ip_rot(a: I3, b: I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+fn np_rot(a: I3, b: I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+#inline
+fn ip_rotp(a: I3, b: *I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+fn np_rotp(a: I3, b: *I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+#inline
+fn ip_ak(a: I3, k): i64 { return a.a * 1000 + k; }         # a later argument writes it: copied
+fn np_ak(a: I3, k): i64 { return a.a * 1000 + k; }
+#inline
+fn ip_cmp(a: I3): i64 { a.b += 3; return a.b; }            # OP= on it: copied
+fn np_cmp(a: I3): i64 { a.b += 3; return a.b; }
+fn wglob(): i64 { GI.b = 55; return 1; }
+#inline
+fn ip_call(a: I3): i64 { var t = wglob(); return a.b + t; }   # a call that writes the argument: copied
+fn np_call(a: I3): i64 { var t = wglob(); return a.b + t; }
+#inline
+fn ip_st(a: I3, p: *I3): i64 { store64(p, 77); return a.a; }   # a store through a pointer: copied
+fn np_st(a: I3, p: *I3): i64 { store64(p, 77); return a.a; }
+#inline
+fn ip_pst(a: I3, p: *I3): i64 { p.a = 66; return a.a; }        # a field store through a `*T` parameter: copied
+fn np_pst(a: I3, p: *I3): i64 { p.a = 66; return a.a; }
+#inline
+fn ip_dst(a: I3, p: *I3): i64 { *p = 44; return a.a; }         # a store through a dereference: copied
+fn np_dst(a: I3, p: *I3): i64 { *p = 44; return a.a; }
+#inline
+fn ip_gst(a: I3): i64 { GI.c = 33; return a.c; }               # a store to a global's field: copied
+fn np_gst(a: I3): i64 { GI.c = 33; return a.c; }
+#inline
+fn ip_sc(a: I3, k): i64 { if (k > 0) { var GI: I3; GI.a = a.a; } GI.c = 33; return a.c; }   # the global, past the block
+fn np_sc(a: I3, k): i64 { if (k > 0) { var GI: I3; GI.a = a.a; } GI.c = 33; return a.c; }
+#inline
+fn ip_hw(a: I3, pp: *i64): i64 { var r: I3 = load64(pp); r.a = 5; return a.a * 10 + r.a; }   # a handle's field: copied
+fn np_hw(a: I3, pp: *i64): i64 { var r: I3 = load64(pp); r.a = 5; return a.a * 10 + r.a; }
+#inline
+fn ip_own(a: I3, k): i64 { var r: I3; r.a = a.a + k; var t = r.a * 2; k = k + 1; t += a.b; return t + k; }   # its own locals
+fn np_own(a: I3, k): i64 { var r: I3; r.a = a.a + k; var t = r.a * 2; k = k + 1; t += a.b; return t + k; }
+#inline
+fn ip_br(a: I3, k): i64 { if (k > 0) { return a.a; } elif (k < 0) { return a.b; } else { return a.c; } }
+fn np_br(a: I3, k): i64 { if (k > 0) { return a.a; } elif (k < 0) { return a.b; } else { return a.c; } }
+#inline
+fn ip_h(h: Hv): i64 { return h.v.a * 100 + h.w.c + h.k; }      # fields of its fields
+fn np_h(h: Hv): i64 { return h.v.a * 100 + h.w.c + h.k; }
+#inline
+fn ip_hp(h: Hq): i64 { return h.p.b + h.k; }                   # through a `*T` field
+fn np_hp(h: Hq): i64 { return h.p.b + h.k; }
+#inline
+fn ip_nl(a: Nm): i64 { return a.s.len * 100 + a.k; }           # through a `Str` field
+fn np_nl(a: Nm): i64 { return a.s.len * 100 + a.k; }
+#inline
+fn ip_pk(a: Pk): i64 { return a.s * 1000 + a.v.b; }            # packed: its struct field at offset 4
+fn np_pk(a: Pk): i64 { return a.s * 1000 + a.v.b; }
+#inline
+fn ip_ws(a: I3, b: I3): i64 { b.a = 9; return a.a + b.a; }     # b written (copied), a read in place
+fn np_ws(a: I3, b: I3): i64 { b.a = 9; return a.a + b.a; }
+#inline
+fn ip_unused(a: I3, k): i64 { return k * 2; }
+fn np_unused(a: I3, k): i64 { return k * 2; }
+#inline
+fn ip_outer(h: Hv): i64 { return ip_s3(h.v) + h.k; }           # a call in it: h copied, its field read in place
+fn np_outer(h: Hv): i64 { return np_s3(h.v) + h.k; }
+#inline
+fn ip_clof(a: I3): i64 { var f = |q| q + a.b; return f; }    # a closure reads its capture, the copy: copied
+fn np_clof(a: I3): i64 { var f = |q| q + a.b; return f; }
+struct Hw { k: i64; q: *Hv; }
+#inline
+fn ip_shadow(a: I3, k, q: *I3): i64 { if (k > 0) { var a: I3 = q; return a.b + 40; } return a.c; }   # a block's local of its name
+fn np_shadow(a: I3, k, q: *I3): i64 { if (k > 0) { var a: I3 = q; return a.b + 40; } return a.c; }
+#inline
+fn ip_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { return 2; } return 3; }
+fn np_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { return 2; } return 3; }
+
+# A struct operator in a later argument is a call of its fn, which may write an earlier argument: that one is copied
+# where it stands, as the call copies it (`_ilsp_calm`). In place it read the written field (102 for 3).
+struct Wq { k: i64; m: i64; }
+var GW: *I3 = 0;
+fn Wq_add(a: Wq, b: Wq): i64 { GW.a = 500; return a.k + b.k; }
+# ... and so is one in the BODY (`_ilsp_sop`): `var s = w + w;` runs `Wq_add`, which writes the argument read in place
+# (500006 where the call gives 1006): a free fn, an operator fn's body, a method's; each operand that may be a struct.
+struct Hwq { h: Wq; z: i64; }
+struct Ib { a: i64; b: i64; c: i64; }
+struct Jb { a: i64; b: i64; c: i64; }
+var GQW = Wq { 3, 0 };
+var GHW = Hwq { 3, 0, 0 };
+#inline
+fn ip_bo(a: I3, w: Wq): i64 { var s = w + w; return a.a * 1000 + s; }
+fn np_bo(a: I3, w: Wq): i64 { var s = w + w; return a.a * 1000 + s; }
+#inline
+fn ip_bl(a: I3, k): i64 { var t: Wq; t.k = k; t.m = 0; var s = t + t; return a.a * 1000 + s; }   # its own local
+fn np_bl(a: I3, k): i64 { var t: Wq; t.k = k; t.m = 0; var s = t + t; return a.a * 1000 + s; }
+#inline
+fn ip_bg(a: I3): i64 { var s = GQW + GQW; return a.a * 1000 + s; }   # a global
+fn np_bg(a: I3): i64 { var s = GQW + GQW; return a.a * 1000 + s; }
+#inline
+fn ip_bu(a: I3, w: Wq): i64 { var t = w; var s = t + t; return a.a * 1000 + s; }   # an untyped local given one
+fn np_bu(a: I3, w: Wq): i64 { var t = w; var s = t + t; return a.a * 1000 + s; }
+#inline
+fn ip_bd(a: I3, p: *Wq): i64 { var s = *p + *p; return a.a * 1000 + s; }   # a dereference
+fn np_bd(a: I3, p: *Wq): i64 { var s = *p + *p; return a.a * 1000 + s; }
+#inline
+fn ip_bf(a: I3, h: Hwq): i64 { var s = h.h + h.h; return a.a * 1000 + s; }   # a parameter's struct field
+fn np_bf(a: I3, h: Hwq): i64 { var s = h.h + h.h; return a.a * 1000 + s; }
+#inline
+fn ip_bgf(a: I3): i64 { var s = GHW.h + GHW.h; return a.a * 1000 + s; }   # a global's struct field
+fn np_bgf(a: I3): i64 { var s = GHW.h + GHW.h; return a.a * 1000 + s; }
+#inline
+fn ip_bp(a: I3, w: Wq): i64 { var s = (w) + w; return a.a * 1000 + s; }   # parenthesised
+fn np_bp(a: I3, w: Wq): i64 { var s = (w) + w; return a.a * 1000 + s; }
+#inline
+fn ip_btp<T>(a: I3, x: T): i64 { var s = x + x; return a.a * 1000 + s; }   # a type parameter's parameter
+fn np_btp<T>(a: I3, x: T): i64 { var s = x + x; return a.a * 1000 + s; }
+#inline
+fn ip_btl<T>(a: I3, x: T): i64 { var y: T = x; var s = y + y; return a.a * 1000 + s; }   # ... and local
+fn np_btl<T>(a: I3, x: T): i64 { var y: T = x; var s = y + y; return a.a * 1000 + s; }
+#inline
+fn Ib_sub(a: Ib, b: Ib): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return a.a * 1000 + b.b + s; }
+fn Jb_sub(a: Jb, b: Jb): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return a.a * 1000 + b.b + s; }
+impl Ib {
+    #inline
+    fn me(self: Ib): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return self.a * 1000 + s; }
+}
+impl Jb {
+    fn me(self: Jb): i64 { var t: Wq; t.k = 3; t.m = 0; var s = t + t; return self.a * 1000 + s; }
+}
+
+# ── operators, methods returning a struct over 8 bytes, and every receive (B4) ─────────────────────
+# An operator whose fn asked (`#inline`) is replayed where it is written; its twin struct's (Ux, the same layout) is
+# called. Sizes 8 (by value), 12 and 16 (rax:rdx), 24 and 32 bytes (copied into the receive), a scalar result, a scalar
+# right operand, `*S` operands.
+struct Ox8 { a: i64; }
+struct Ux8 { a: i64; }
+struct Ox12 { a: i64; b: i32; }
+struct Ux12 { a: i64; b: i32; }
+struct Ox16 { a: i64; b: i64; }
+struct Ux16 { a: i64; b: i64; }
+struct Ov { x: f64; y: f64; z: f64; }
+struct Uv { x: f64; y: f64; z: f64; }
+struct Oq { a: i64; b: i64; c: i64; d: i64; }
+struct Uq { a: i64; b: i64; c: i64; d: i64; }
+struct Op2 { k: i64; pos: Ov; }
+#inline
+fn Ox8_sub(a: Ox8, b: Ox8): Ox8 { var r: Ox8; r.a = a.a - b.a * 3; return r; }
+fn Ux8_sub(a: Ux8, b: Ux8): Ux8 { var r: Ux8; r.a = a.a - b.a * 3; return r; }
+#inline
+fn Ox8_mul(a: Ox8, b: Ox8): i64 { return a.a * 100 + b.a; }
+fn Ux8_mul(a: Ux8, b: Ux8): i64 { return a.a * 100 + b.a; }
+#inline
+fn Ox12_add(a: Ox12, b: Ox12): Ox12 { var r: Ox12; r.a = a.a + b.a; r.b = a.b * 10 + b.b; return r; }
+fn Ux12_add(a: Ux12, b: Ux12): Ux12 { var r: Ux12; r.a = a.a + b.a; r.b = a.b * 10 + b.b; return r; }
+#inline
+fn Ox16_add(a: Ox16, b: Ox16): Ox16 { var r: Ox16; r.a = a.a + b.b; r.b = a.b - b.a; return r; }
+fn Ux16_add(a: Ux16, b: Ux16): Ux16 { var r: Ux16; r.a = a.a + b.b; r.b = a.b - b.a; return r; }
+#inline
+fn Ox16_sub(a: *Ox16, b: *Ox16): Ox16 { var r: Ox16; r.a = a.a - b.a; r.b = a.b - b.b; a.a = 0; return r; }   # `*S`: writes through
+fn Ux16_sub(a: *Ux16, b: *Ux16): Ux16 { var r: Ux16; r.a = a.a - b.a; r.b = a.b - b.b; a.a = 0; return r; }
+#inline
+fn Ov_sub(a: Ov, b: Ov): Ov { var r: Ov; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+fn Uv_sub(a: Uv, b: Uv): Uv { var r: Uv; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+#inline
+fn Ov_add(a: Ov, b: Ov): Ov { a.x = a.x + b.x; a.y = a.y + b.y; a.z = a.z + b.z; return a; }   # writes its parameter: copied
+fn Uv_add(a: Uv, b: Uv): Uv { a.x = a.x + b.x; a.y = a.y + b.y; a.z = a.z + b.z; return a; }
+#inline
+fn Ov_mul(a: Ov, b: Ov): f64 { return a.x * b.x + a.y * b.y + a.z * b.z; }   # a scalar result
+fn Uv_mul(a: Uv, b: Uv): f64 { return a.x * b.x + a.y * b.y + a.z * b.z; }
+#inline
+fn Ov_div(a: Ov, k: f64): Ov { var r: Ov; r.x = a.x / k; r.y = a.y / k; r.z = a.z / k; return r; }   # a scalar right operand
+fn Uv_div(a: Uv, k: f64): Uv { var r: Uv; r.x = a.x / k; r.y = a.y / k; r.z = a.z / k; return r; }
+#inline
+fn Oq_add(a: Oq, b: Oq): Oq { var p: *Oq = &a; var r: Oq = b; r.a = p.a + b.d; r.d = a.d + b.a; return r; }   # &param
+fn Uq_add(a: Uq, b: Uq): Uq { var p: *Uq = &a; var r: Uq = b; r.a = p.a + b.d; r.d = a.d + b.a; return r; }
+#inline
+fn Oq_sub(a: Oq, b: Oq): Oq { return oq_neg(a) + b; }   # a nested replay: the body's own operator and call
+fn Uq_sub(a: Uq, b: Uq): Uq { return uq_neg(a) + b; }
+#inline
+fn oq_neg(a: Oq): Oq { var r: Oq; r.a = 0 - a.a; r.b = 0 - a.b; r.c = 0 - a.c; r.d = 0 - a.d; return r; }
+fn uq_neg(a: Uq): Uq { var r: Uq; r.a = 0 - a.a; r.b = 0 - a.b; r.c = 0 - a.c; r.d = 0 - a.d; return r; }
+fn ov(x: f64, y: f64, z: f64): Ov { var r: Ov; r.x = x; r.y = y; r.z = z; return r; }
+fn uv(x: f64, y: f64, z: f64): Uv { var r: Uv; r.x = x; r.y = y; r.z = z; return r; }
+fn ovs(a: Ov): i64 { return f64_to(a.x * 10000.0 + a.y * 100.0 + a.z); }
+fn uvs(a: Uv): i64 { return f64_to(a.x * 10000.0 + a.y * 100.0 + a.z); }
+fn oqs(a: Oq): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
+fn uqs(a: Uq): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
+fn ov_back(a: Ov, b: Ov): Ov { return a - b; }   # `return a - b;` from a struct fn
+fn uv_back(a: Uv, b: Uv): Uv { return a - b; }
+var GOV: Ov = Ov { 9.0, 8.0, 7.0 };
+var GUV: Uv = Uv { 9.0, 8.0, 7.0 };
+var GOP: *Ov = 0;
+var GUP: *Uv = 0;
+fn ov_bump(p: *Ov): Ov { p.x = p.x + 100.0; return ov(1.0, 1.0, 1.0); }   # an argument that writes the left operand
+fn uv_bump(p: *Uv): Uv { p.x = p.x + 100.0; return uv(1.0, 1.0, 1.0); }
+# A generic operator fn: its base at a scalar right operand, its instance at a struct one (6.7.16's D85 (a)).
+struct Gk { a: i64; b: i64; c: i64; }
+struct Uk { a: i64; b: i64; c: i64; }
+struct Gp { x: i64; y: i64; }
+#inline
+fn Gk_add<T>(l: Gk, r: T): Gk { var o: Gk; o.a = l.a + sizeof(T); o.b = l.b * 2; o.c = l.c; return o; }
+fn Uk_add<T>(l: Uk, r: T): Uk { var o: Uk; o.a = l.a + sizeof(T); o.b = l.b * 2; o.c = l.c; return o; }
+# Methods returning a struct over 8 bytes, and a by-value `self` read in place.
+impl Ov {
+    #inline
+    fn neg(self: Ov): Ov { var r: Ov; r.x = 0.0 - self.x; r.y = 0.0 - self.y; r.z = 0.0 - self.z; return r; }
+    #inline
+    fn len2(self: Ov): f64 { return self.x * self.x + self.y * self.y + self.z * self.z; }
+    #inline
+    fn half(self: Ov): Ox16 { var r: Ox16; r.a = f64_to(self.x) / 2; r.b = f64_to(self.y) / 2; return r; }   # 9-16 bytes
+    #inline
+    fn grow(self: Ov, k: f64): f64 { self.x = self.x + k; return self.x + self.y; }   # a written self: copied
+    #inline
+    fn sk(self: Ov, k: i64): f64 { return self.x + f64_from(k); }
+    #inline
+    fn ptr(self): Ov { var r: Ov; r.x = self.x + 1.0; r.y = self.y; r.z = self.z; return r; }   # `self` a pointer
+}
+impl Uv {
+    fn neg(self: Uv): Uv { var r: Uv; r.x = 0.0 - self.x; r.y = 0.0 - self.y; r.z = 0.0 - self.z; return r; }
+    fn len2(self: Uv): f64 { return self.x * self.x + self.y * self.y + self.z * self.z; }
+    fn half(self: Uv): Ux16 { var r: Ux16; r.a = f64_to(self.x) / 2; r.b = f64_to(self.y) / 2; return r; }
+    fn grow(self: Uv, k: f64): f64 { self.x = self.x + k; return self.x + self.y; }
+    fn sk(self: Uv, k: i64): f64 { return self.x + f64_from(k); }
+    fn ptr(self): Uv { var r: Uv; r.x = self.x + 1.0; r.y = self.y; r.z = self.z; return r; }
+}
+fn ov_bmp(p: *Ov): i64 { p.x = p.x + 50.0; return 2; }
+fn uv_bmp(p: *Uv): i64 { p.x = p.x + 50.0; return 2; }
+# The receives of a free call's struct result that reach `_struct_call_into` (assign, a field, a struct literal, an
+# argument, `(f(..)).x`, `f(..).x`, `match f(..)`), each with a marked callee.
+#
+struct Hov { k: i64; v: Ov; }
+struct Huv { k: i64; v: Uv; }
+#inline
+fn mkov(k: f64): Ov { var r: Ov; r.x = k; r.y = k + 1.0; r.z = k + 2.0; return r; }
+fn mkuv(k: f64): Uv { var r: Uv; r.x = k; r.y = k + 1.0; r.z = k + 2.0; return r; }
+enum Ev: union { EvV(Ov) = 3; EvN(i64); EvZ(); }
+#inline
+fn mkev(k: i64): Ev { if (k == 0) { return EvV(mkov(4.0)); } if (k == 1) { return EvN(41); } return EvZ(); }
+fn mkev_n(k: i64): Ev { if (k == 0) { return EvV(mkov(4.0)); } if (k == 1) { return EvN(41); } return EvZ(); }
+fn evs(e: Ev): i64 { match e { EvV(v) => { return ovs(v); } EvN(n) => { return n; } EvZ() => { return 7; } } return 0 - 1; }
+
+fn sum3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
+fn sumq(a: Q4): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
+
+fn small(): i64 {
+    var s: S8; s.a = 4;
+    var x: S8 = i_s8(s, 2);
+    var y: S8 = n_s8(s, 2);
+    assert_eq(x.a, y.a, "S8 result, by value (twin)");
+    assert_eq(x.a, 42, "S8 result");
+    assert_eq(i_s8v(s), n_s8v(s), "S8 parameter (twin)");
+    assert_eq(i_s8(s, 3).a, 43, "S8 result's field");
+    var t: S12; t.a = 5; t.b = 21;
+    var u: S12 = i_s12(t, 1);
+    var v: S12 = n_s12(t, 1);
+    assert_eq(u.a * 1000 + u.b, v.a * 1000 + v.b, "S12 parameter and result (twin)");
+    assert_eq(u.a * 1000 + u.b, 6042, "S12");
+    assert_eq(t.a * 1000 + t.b, 5021, "S12 argument unchanged");
+    return 0;
+}
+fn pair(): i64 {
+    var p: P2 = i_p2(3, 4);
+    var q: P2 = n_p2(3, 4);
+    assert_eq(p.a * 10 + p.b, q.a * 10 + q.b, "P2 receive (twin)");
+    assert_eq(i_p2sum(p), n_p2sum(q), "P2 parameter (twin)");
+    assert_eq(i_p2sum(p), 34, "P2 parameter");
+    var w: P2 = i_p2sw(p);
+    assert_eq(w.a * 10 + w.b, 43, "P2 swap");
+    p = i_p2sw(p);
+    q = n_p2sw(q);
+    assert_eq(p.a * 10 + p.b, q.a * 10 + q.b, "p = f(p), the destination an argument (twin)");
+    assert_eq(p.a * 10 + p.b, 43, "p = f(p)");
+    var z: P2 = i_p2pass(1, 2);
+    assert_eq(z.a * 10 + z.b, 21, "a pair call passed through a replayed return");
+    var z2: P2 = n_p2pass(1, 2);
+    assert_eq(z.a * 10 + z.b, z2.a * 10 + z2.b, "passed through (twin)");
+    assert_eq(i_p2sum(i_p2(5, 6)), 56, "a replayed result as a replayed argument");
+    assert_eq(i_p2(7, 8).b, 8, "the pair's field");
+    var g: P2 = i_p2g();
+    assert_eq(g.a * 100 + g.b, 6162, "a `*P2` call returned as the pair");
+    var g2: P2 = n_p2g();
+    assert_eq(g.a * 100 + g.b, g2.a * 100 + g2.b, "`*P2` call (twin)");
+    return 0;
+}
+fn vec3(): i64 {
+    var a: V3; a.x = 3.0; a.y = 5.0; a.z = 9.0;
+    var b: V3; b.x = 1.0; b.y = 1.5; b.z = 2.0;
+    var d: V3 = i_sub(a, b);
+    var e: V3 = n_sub(a, b);
+    assert(d.x == e.x && d.y == e.y && d.z == e.z, "V3 result (twin)");
+    assert(d.x == 2.0 && d.y == 3.5 && d.z == 7.0, "V3 result");
+    assert(i_len2(d) == n_len2(e), "V3 parameter (twin)");
+    assert(i_len2(d) == 65.25, "V3 parameter");
+    assert(i_len2(i_sub(a, b)) == 65.25, "nested: a replayed result into a replayed parameter");
+    assert(i_sub(a, b).z == 7.0, "the result's field");
+    d = i_sub(d, b);
+    e = n_sub(e, b);
+    assert(d.x == e.x && d.y == e.y && d.z == e.z, "d = f(d, b) (twin)");
+    assert(d.x == 1.0 && d.y == 2.0 && d.z == 5.0, "d = f(d, b)");
+    d = i_sub(b, d);
+    assert(d.x == 0.0 && d.y == 0.0 - 0.5 && d.z == 0.0 - 3.0, "d = f(b, d)");
+    var c: V3 = i_sub(i_sub(a, b), i_sub(b, a));
+    assert(c.x == 4.0 && c.y == 7.0 && c.z == 14.0, "nested replays in both arguments");
+    assert(a.x == 3.0 && a.y == 5.0 && a.z == 9.0 && b.y == 1.5, "the arguments unchanged");
+    return 0;
+}
+fn results(): i64 {
+    var x: I3 = i_mk3(4);
+    assert_eq(sum3(x), sum3(n_mk3(4)), "I3 built (twin)");
+    assert_eq(sum3(x), 40506, "I3 built");
+    var y: I3 = i_id3(x);
+    assert_eq(sum3(y), 40506, "the parameter returned");
+    assert_eq(sum3(i_id3(x)), sum3(n_id3(x)), "the parameter returned (twin)");
+    var z: I3 = i_mk3(1);
+    assert_eq(sum3(i_pick(x, z, 1)), 40506, "two returns: the first");
+    assert_eq(sum3(i_pick(x, z, 0)), 10203, "two returns: the second");
+    assert_eq(sum3(i_pick(x, z, 0)), sum3(n_pick(x, z, 0)), "two returns (twin)");
+    var w: I3 = i_deref(&x);
+    assert_eq(sum3(w), 40506, "return *p");
+    w = i_ptr(&z);
+    assert_eq(sum3(w), 10203, "return p, a *I3");
+    assert_eq(sum3(i_ptr(&z)), sum3(n_ptr(&z)), "return p (twin)");
+    var h: Hd; h.k = 1; h.p = &x;
+    assert_eq(sum3(i_fld(&h)), 40506, "return h.p, a *I3 field");
+    assert_eq(sum3(i_fld(&h)), sum3(n_fld(&h)), "return h.p (twin)");
+    assert_eq(sum3(i_amp(3)), 30609, "return &s");
+    assert_eq(sum3(i_amp(3)), sum3(n_amp(3)), "return &s (twin)");
+    GP = &z;
+    assert_eq(sum3(i_glob()), 10203, "return GP, a *I3 global");
+    assert_eq(sum3(i_glob()), sum3(n_glob()), "return GP (twin)");
+    assert_eq(sum3(i_gcall()), 70809, "return gp(), a *I3 call");
+    assert_eq(sum3(i_gcall()), sum3(n_gcall()), "return gp() (twin)");
+    assert_eq(sum3(i_hnd(2)), 20202, "return h, a handle");
+    assert_eq(sum3(i_hnd(2)), sum3(n_hnd(2)), "return h (twin)");
+    assert_eq(sum3(i_call(1)), 111213, "return f(..), a replayed call");
+    assert_eq(sum3(i_call(1)), sum3(n_call(1)), "return f(..) (twin)");
+    var k = i_mk3(6).b;
+    assert_eq(k, 7, "a result's field");
+    i_mk3(9);
+    var q: I3;
+    q = i_mk3(2);
+    assert_eq(sum3(q), 20304, "an assignment receives it");
+    return 0;
+}
+fn mk_into(k): I3 { return i_mk3(k); }   # a struct fn returning a replayed call
+fn params(): i64 {
+    var a: I3 = i_mk3(1);
+    assert_eq(i_wr(a), n_wr(a), "a written parameter (twin)");
+    assert_eq(i_wr(a), 105, "a written parameter");
+    assert_eq(sum3(a), 10203, "the caller's struct is not written");
+    assert_eq(i_ap(a), n_ap(a), "&param (twin)");
+    assert_eq(i_ap(a), 51, "&param");
+    assert_eq(sum3(a), 10203, "the caller's struct is not written through &param");
+    var b: I3 = i_mk3(2);
+    var i1 = i_two(a, bump(&a), b);
+    a = i_mk3(1);
+    var n1 = n_two(a, bump(&a), b);
+    assert_eq(i1, n1, "a later argument writes the first (twin)");
+    assert_eq(i1, 10102, "the first copied before a later argument writes it");
+    a = i_mk3(1);
+    assert_eq(i_two(a, 7, a), 10701, "the same struct twice");
+    var i2 = i_two(a, bump(&a), a);
+    a = i_mk3(1);
+    var n2 = n_two(a, bump(&a), a);
+    assert_eq(i2, n2, "each copied as it is reached (twin)");
+    assert_eq(i2, 11101, "each copied as it is reached");
+    a = i_mk3(1);
+    var s8: S8; s8.a = 4;
+    var s12: S12; s12.a = 1; s12.b = 5;
+    var q: Q4; q.a = 1; q.b = 2; q.c = 3; q.d = 6;
+    var p: P2 = i_p2(1, 3);
+    assert_eq(i_six(a, p, s8, 7, s12, q), n_six(a, p, s8, 7, s12, q), "six parameters, five structs (twin)");
+    assert_eq(i_six(a, p, s8, 7, s12, q), 657433, "six parameters");
+    assert_eq(sum3(mk_into(5)), 50607, "a struct fn's `return f(..)` replays into its own result");
+    return 0;
+}
+fn wide(): i64 {
+    var a: Q4; a.a = 1; a.b = 2; a.c = 3; a.d = 4;
+    var x: Q4 = i_q4(a, 10);
+    var y: Q4 = n_q4(a, 10);
+    assert_eq(sumq(x), sumq(y), "Q4 (twin)");
+    assert_eq(sumq(x), 14030201, "Q4");
+    a = i_q4(a, 0);
+    assert_eq(sumq(a), 4030201, "a = f(a)");
+    return 0;
+}
+fn others(): i64 {
+    var s = str_from("abcde");
+    assert_eq(i_sl(s, 3), n_sl(s, 3), "Str parameter (twin)");
+    assert_eq(i_sl(s, 3), 53, "Str parameter");
+    assert_eq(i_sl("xyz", 1), 31, "a string literal into a Str parameter is wrapped");
+    assert_eq(i_sl("xyz", 1), n_sl("xyz", 1), "a string literal (twin)");
+    var t: (i64, i64);
+    t.0 = 4; t.1 = 2;
+    assert_eq(i_tp(t), n_tp(t), "tuple parameter (twin)");
+    assert_eq(i_tp(t), 42, "tuple parameter");
+    var a: I3 = i_mk3(3);
+    var g: I3 = i_gid<I3>(a);
+    assert_eq(sum3(g), 30405, "a generic instance at a struct");
+    assert_eq(sum3(i_gid<I3>(a)), sum3(n_gid<I3>(a)), "a generic instance (twin)");
+    assert_eq(i_gid<i64>(9), 9, "the generic's i64 instance");
+    assert_eq(sum3(i_cl(a)), 30505, "a closure's `return` in a replayed body is its own");
+    assert_eq(sum3(i_cl(a)), sum3(n_cl(a)), "a closure (twin)");
+    var b: I3 = i_mk3(1);
+    assert_eq(a.i_dot(b), a.n_dot(b), "a method's struct argument (twin)");
+    assert_eq(a.i_dot(b), 26, "a method's struct argument");
+    assert_eq(a.i_vs(5), a.n_vs(5), "a by-value self over 8 bytes (twin)");
+    assert_eq(a.i_vs(5), 805, "a by-value self");
+    assert_eq(a.a, 3, "the receiver is not written");
+    return 0;
+}
+
+fn opers(): i64 {
+    var q: P2 = i_p2(10, 20);
+    var w: P2 = i_p2(1, 2) + q;    # a replayed pair as the left operand (it was an unstamped word: SIGSEGV)
+    var w2: P2 = n_p2(1, 2) + q;
+    assert_eq(w.a * 100 + w.b, w2.a * 100 + w2.b, "a replayed pair, left operand (twin)");
+    assert_eq(w.a * 100 + w.b, 1122, "a replayed pair, left operand");
+    w = q + i_p2(3, 4);
+    assert_eq(w.a * 100 + w.b, 1324, "a replayed pair, right operand");
+    w = i_p2(1, 1) + i_p2(2, 2);
+    assert_eq(w.a * 100 + w.b, 303, "replayed pairs, both operands");
+    var x: I3 = i_mk3(1) + i_mk3(10);
+    var x2: I3 = n_mk3(1) + n_mk3(10);
+    assert_eq(sum3(x), sum3(x2), "replayed results over 16 bytes, both operands (twin)");
+    assert_eq(sum3(x), 111315, "replayed results over 16 bytes, both operands");
+    assert_eq(i_p2(3, 4).add(i_p2(1, 1)).b, 5, "a method of a replayed pair");
+    var u: P2 = u_w(6) + q;
+    assert_eq(u.a * 100 + u.b, 1621, "an unasked replay's pair, left operand");
+    var u2: P2 = u_w(5);
+    assert_eq(u2.a * 10 + u2.b, 51, "an unasked replay's pair, received");
+    assert_eq(u_w(8).b, 1, "an unasked replay's pair, a field");
+    return 0;
+}
+
+fn inplace(): i64 {
+    var d: I3; d.a = 1; d.b = 2; d.c = 3;
+    var e: I3; e.a = 10; e.b = 20; e.c = 30;
+    assert_eq(ip_s3(d), np_s3(d), "in place: a local (twin)");
+    assert_eq(ip_s3(d), 10203, "in place: a local");
+    var h: Hv; h.k = 4; h.v = d; h.w = e;
+    assert_eq(ip_s3(h.v), np_s3(h.v), "in place: a field of a local (twin)");
+    assert_eq(ip_s3(h.w), 102030, "in place: a second field of a local");
+    var ph: *Hv = &h;
+    assert_eq(ip_s3(ph.w), np_s3(ph.w), "in place: a field through a pointer (twin)");
+    assert_eq(ip_s3(ph.v), 10203, "in place: a field through a pointer");
+    assert_eq(ip_s3(GI), np_s3(GI), "in place: a global (twin)");
+    GH.v = e;
+    assert_eq(ip_s3(GH.v), 102030, "in place: a global's field");
+    GPH = &h;
+    assert_eq(ip_s3(GPH.v), 10203, "in place: a field through a global pointer");
+    var pd: *I3 = &d;
+    assert_eq(ip_s3(pd), np_s3(pd), "in place: a pointer local (twin)");
+    var x: I3 = ip_d3(e, d);
+    var y: I3 = np_d3(e, d);
+    assert_eq(sum3(x), sum3(y), "in place: two parameters (twin)");
+    x = ip_d3(d, d);
+    assert_eq(sum3(x), 0, "in place: one local for both");
+    d = ip_d3(e, d);
+    assert_eq(sum3(d), 91827, "in place: the destination is the second argument");
+    d.a = 1; d.b = 2; d.c = 3;
+    d = ip_d3(d, e);
+    assert_eq(sum3(d), 0 - 91827, "in place: the destination is the first argument");
+    # a declaration in a loop reads the previous pass's struct as its argument (a3: today's value kept)
+    var s = 0;
+    var i = 0;
+    while (i < 4) {
+        var dd: I3 = ip_rot(e, dd);
+        if (i == 0) { dd.a = 3; dd.b = 1; dd.c = 2; }
+        s = s * 7 + dd.a + dd.b * 2 + dd.c * 3;
+        i = i + 1;
+    }
+    var s2 = 0;
+    i = 0;
+    while (i < 4) {
+        var de: I3 = np_rot(e, de);
+        if (i == 0) { de.a = 3; de.b = 1; de.c = 2; }
+        s2 = s2 * 7 + de.a + de.b * 2 + de.c * 3;
+        i = i + 1;
+    }
+    assert_eq(s, s2, "in place: `var d: I3 = rot(e, d);` in a loop (twin)");
+    assert_eq(s, 101473, "in place: `var d: I3 = rot(e, d);` in a loop");
+    var f: I3; f.a = 3; f.b = 1; f.c = 2;
+    var q: *I3 = &f;
+    s = 0;
+    i = 0;
+    while (i < 4) { var dq: I3 = ip_rotp(e, q); q = &dq; s = s * 7 + dq.a + dq.b * 2 + dq.c * 3; i = i + 1; }
+    q = &f;
+    s2 = 0;
+    i = 0;
+    while (i < 4) { var dr: I3 = np_rotp(e, q); q = &dr; s2 = s2 * 7 + dr.a + dr.b * 2 + dr.c * 3; i = i + 1; }
+    assert_eq(s, s2, "in place: `q = &d` and `var d: I3 = rot(e, q);` in a loop (twin)");
+    assert_eq(s, 1805604, "in place: `q = &d` and `var d: I3 = rot(e, q);` in a loop");
+    d.a = 1; d.b = 2; d.c = 3;
+    var a1 = ip_ak(d, bump(&d));
+    d.a = 1;
+    assert_eq(a1, np_ak(d, bump(&d)), "copied: a later argument writes it (twin)");
+    assert_eq(a1, 1001, "copied: a later argument writes it");
+    d.a = 1;
+    var wq: Wq; wq.k = 3; wq.m = 0;
+    GW = &d;
+    a1 = ip_ak(d, wq + wq);
+    d.a = 1;
+    assert_eq(a1, np_ak(d, wq + wq), "copied: a later argument's struct operator writes it (twin)");
+    assert_eq(a1, 1006, "copied: a later argument's struct operator writes it");
+    d.a = 1;
+    a1 = ip_bo(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_bo(d, wq), "copied: a struct operator in the body writes it (twin)");
+    d.a = 1;
+    assert_eq(a1, 1006, "copied: a struct operator in the body writes it");
+    a1 = ip_bl(d, 3);
+    d.a = 1;
+    assert_eq(a1, np_bl(d, 3), "copied: a struct operator on the body's own local writes it (twin)");
+    d.a = 1;
+    a1 = ip_bu(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_bu(d, wq), "copied: a struct operator on an untyped local given one writes it (twin)");
+    d.a = 1;
+    a1 = ip_bd(d, &wq);
+    d.a = 1;
+    assert_eq(a1, np_bd(d, &wq), "copied: a struct operator on a dereference writes it (twin)");
+    d.a = 1;
+    var hwq: Hwq; hwq.h = wq; hwq.z = 0;
+    a1 = ip_bf(d, hwq);
+    d.a = 1;
+    assert_eq(a1, np_bf(d, hwq), "copied: a struct operator on a parameter's struct field writes it (twin)");
+    d.a = 1;
+    a1 = ip_bp(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_bp(d, wq), "copied: a struct operator on a parenthesised operand writes it (twin)");
+    d.a = 1;
+    a1 = ip_btp(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_btp(d, wq), "copied: a struct operator on a type parameter's parameter writes it (twin)");
+    d.a = 1;
+    a1 = ip_btl(d, wq);
+    d.a = 1;
+    assert_eq(a1, np_btl(d, wq), "copied: a struct operator on a type parameter's local writes it (twin)");
+    d.a = 1;
+    a1 = ip_bg(d);
+    d.a = 1;
+    assert_eq(a1, np_bg(d), "copied: a struct operator on a global in the body writes it (twin)");
+    d.a = 1;
+    a1 = ip_bgf(d);
+    d.a = 1;
+    assert_eq(a1, np_bgf(d), "copied: a struct operator on a global's struct field writes it (twin)");
+    d.a = 1;
+    GW = &GI;
+    GI.a = 1;
+    a1 = ip_bo(GI, wq);
+    GI.a = 1;
+    assert_eq(a1, np_bo(GI, wq), "copied: a struct operator in the body writes the global argument (twin)");
+    GI.a = 1;
+    assert_eq(a1, 1006, "copied: a struct operator in the body writes the global argument");
+    GI.a = 7;
+    var db: Ib; db.a = 1; db.b = 2; db.c = 3;
+    var eb: Ib; eb.a = 1; eb.b = 2; eb.c = 3;
+    var dj: Jb; dj.a = 1; dj.b = 2; dj.c = 3;
+    var ej: Jb; ej.a = 1; ej.b = 2; ej.c = 3;
+    var gb: *I3 = &db;
+    var gj: *I3 = &dj;
+    GW = gb;
+    a1 = db - eb;
+    db.a = 1;
+    GW = gj;
+    assert_eq(a1, dj - ej, "copied: a struct operator in an operator fn's body writes it (twin)");
+    dj.a = 1;
+    assert_eq(a1, 1008, "copied: a struct operator in an operator fn's body writes it");
+    GW = gb;
+    a1 = db.me();
+    db.a = 1;
+    GW = gj;
+    assert_eq(a1, dj.me(), "copied: a struct operator in a method's body writes it (twin)");
+    dj.a = 1;
+    assert_eq(a1, 1006, "copied: a struct operator in a method's body writes it");
+    GW = &d;
+    d.a = 1;
+    assert_eq(ip_cmp(d), np_cmp(d), "copied: OP= (twin)");
+    assert_eq(d.b, 2, "copied: OP=, the argument unwritten");
+    GI.b = 8;
+    var c1 = ip_call(GI);
+    GI.b = 8;
+    assert_eq(c1, np_call(GI), "copied: a call writes the argument (twin)");
+    assert_eq(c1, 9, "copied: a call writes the argument");
+    GI.b = 8;
+    var t1 = ip_st(d, &d);
+    d.a = 1;
+    assert_eq(t1, np_st(d, &d), "copied: a store through a pointer (twin)");
+    d.a = 1;
+    assert_eq(t1, 1, "copied: a store through a pointer");
+    t1 = ip_pst(d, &d);
+    d.a = 1;
+    assert_eq(t1, np_pst(d, &d), "copied: a field store through a `*T` parameter (twin)");
+    d.a = 1;
+    t1 = ip_dst(d, &d);
+    d.a = 1;
+    assert_eq(t1, np_dst(d, &d), "copied: a dereference store (twin)");
+    assert_eq(t1, 1, "copied: a dereference store");
+    d.a = 1; d.b = 2; d.c = 3;
+    GI.c = 9;
+    t1 = ip_gst(GI);
+    GI.c = 9;
+    assert_eq(t1, np_gst(GI), "copied: a store to the global argument (twin)");
+    assert_eq(t1, 9, "copied: a store to the global argument");
+    GI.c = 9;
+    t1 = ip_sc(GI, 1);
+    GI.c = 9;
+    assert_eq(t1, np_sc(GI, 1), "copied: a global written past a block whose local had its name (twin)");
+    assert_eq(t1, 9, "copied: a global written past a block whose local had its name");
+    GI.c = 9;
+    var dp = &d;
+    t1 = ip_hw(d, &dp);
+    assert_eq(d.a, 5, "a handle's field store writes the struct it holds");
+    d.a = 1;
+    assert_eq(t1, np_hw(d, &dp), "copied: a field store through a handle local (twin)");
+    assert_eq(t1, 15, "copied: a field store through a handle local");
+    d.a = 1;
+    assert_eq(ip_own(d, 2), np_own(d, 2), "in place: stores into its own locals (twin)");
+    assert_eq(ip_br(d, 1) * 100 + ip_br(d, 0 - 1) * 10 + ip_br(d, 0), np_br(d, 1) * 100 + np_br(d, 0 - 1) * 10 + np_br(d, 0), "in place: branches (twin)");
+    assert_eq(ip_h(h), np_h(h), "in place: fields of its fields (twin)");
+    var hq: Hq; hq.k = 1; hq.p = &e;
+    assert_eq(ip_hp(hq), np_hp(hq), "in place: through a `*T` field (twin)");
+    assert_eq(ip_hp(hq), 21, "in place: through a `*T` field");
+    var nm: Nm; nm.s = str_from("abcd"); nm.k = 7; nm.v = 0;
+    assert_eq(ip_nl(nm), np_nl(nm), "in place: through a `Str` field (twin)");
+    assert_eq(ip_nl(nm), 407, "in place: through a `Str` field");
+    var pk: Pk; pk.s = 3; pk.v = d;
+    assert_eq(ip_pk(pk), np_pk(pk), "in place: a packed struct (twin)");
+    assert_eq(ip_ws(d, e), np_ws(d, e), "in place and copied: one written, one read (twin)");
+    assert_eq(e.a, 10, "the written one's argument unwritten");
+    assert_eq(ip_unused(d, 4), np_unused(d, 4), "in place: never read (twin)");
+    assert_eq(ip_outer(h), np_outer(h), "in place: a field of the enclosing replay's copy (twin)");
+    assert_eq(ip_outer(h), 10207, "in place: a field of the enclosing replay's copy");
+    assert_eq(ip_s3(i_mk3(5)), 50607, "copied: a replayed result as the argument");
+    assert_eq(ip_cmp2(d, e) * 100 + ip_cmp2(e, d) * 10 + ip_cmp2(d, d), np_cmp2(d, e) * 100 + np_cmp2(e, d) * 10 + np_cmp2(d, d), "in place: comparisons (twin)");
+    assert_eq(d.i_dot(e), 140, "in place: a method's struct argument");
+    assert_eq(fncall1(ip_clof(d), 40), fncall1(np_clof(d), 40), "copied: a closure in the body (twin)");
+    assert_eq(fncall1(ip_clof(d), 40), 42, "copied: a closure in the body");
+    assert_eq(ip_shadow(d, 1, &e) * 100 + ip_shadow(d, 0, &e), np_shadow(d, 1, &e) * 100 + np_shadow(d, 0, &e), "copied: a block's local takes its name (twin)");
+    assert_eq(ip_shadow(d, 1, &e) * 100 + ip_shadow(d, 0, &e), 6003, "copied: a block's local takes its name");
+    var hw: Hw; hw.k = 0; hw.q = &h;
+    assert_eq(ip_s3(hw.q.w), np_s3(hw.q.w), "copied: an argument through a `*T` field (twin)");
+    assert_eq(ip_s3(hw.q.w), 102030, "copied: an argument through a `*T` field");
+    return 0;
+}
+
+fn b4ops(): i64 {
+    # 8 bytes: by value, a struct and a scalar result
+    var o1: Ox8; o1.a = 50;
+    var o2: Ox8; o2.a = 4;
+    var u1: Ux8; u1.a = 50;
+    var u2: Ux8; u2.a = 4;
+    var o3: Ox8 = o1 - o2;
+    var u3: Ux8 = u1 - u2;
+    assert_eq(o3.a, u3.a, "B4: an 8-byte operator (twin)");
+    assert_eq(o3.a, 38, "B4: an 8-byte operator");
+    assert_eq(o1 * o2, u1 * u2, "B4: a scalar result of 8-byte operands (twin)");
+    assert_eq((o1 - o2 - o2).a, 26, "B4: an 8-byte chain, a field of it");
+    # 12 and 16 bytes: rax:rdx
+    var p1: Ox12; p1.a = 7; p1.b = 2;
+    var p2: Ox12; p2.a = 30; p2.b = 5;
+    var q1: Ux12; q1.a = 7; q1.b = 2;
+    var q2: Ux12; q2.a = 30; q2.b = 5;
+    var p3: Ox12 = p1 + p2;
+    var q3: Ux12 = q1 + q2;
+    assert_eq(p3.a * 1000 + p3.b, q3.a * 1000 + q3.b, "B4: a 12-byte operator (twin)");
+    p3 = p3 + p1;
+    q3 = q3 + q1;
+    assert_eq(p3.a * 1000 + p3.b, q3.a * 1000 + q3.b, "B4: a 12-byte operator, the destination its operand (twin)");
+    assert_eq(p3.a * 1000 + p3.b, 44252, "B4: a 12-byte operator, the destination its operand");
+    var r1: Ox16; r1.a = 5; r1.b = 9;
+    var r2: Ox16; r2.a = 1; r2.b = 2;
+    var s1: Ux16; s1.a = 5; s1.b = 9;
+    var s2: Ux16; s2.a = 1; s2.b = 2;
+    var r3: Ox16 = r1 + r2 + r1;
+    var s3: Ux16 = s1 + s2 + s1;
+    assert_eq(r3.a * 100 + r3.b, s3.a * 100 + s3.b, "B4: a 16-byte chain (twin)");
+    assert_eq((r1 + r2).b, (s1 + s2).b, "B4: a 16-byte operator's field (twin)");
+    var r4: Ox16 = r1 - r2;   # `*S` operands: the left one written through
+    var s4: Ux16 = s1 - s2;
+    assert_eq(r4.a * 100 + r4.b + r1.a * 10000, s4.a * 100 + s4.b + s1.a * 10000, "B4: `*S` operands, a write through one (twin)");
+    assert_eq(r1.a, 0, "B4: `*S` operands, the write reaches the caller");
+    # 24 bytes: the issue's operator
+    var a: Ov = ov(1.0, 2.0, 3.0);
+    var b: Ov = ov(10.0, 20.0, 30.0);
+    var ua: Uv = uv(1.0, 2.0, 3.0);
+    var ub: Uv = uv(10.0, 20.0, 30.0);
+    var d: Ov = b - a;
+    var ud: Uv = ub - ua;
+    assert_eq(ovs(d), uvs(ud), "B4: a 24-byte operator (twin)");
+    assert_eq(ovs(d), 91827, "B4: a 24-byte operator");
+    d = d - a;
+    ud = ud - ua;
+    assert_eq(ovs(d), uvs(ud), "B4: `d = d - a` (twin)");
+    d = a - d;
+    ud = ua - ud;
+    assert_eq(ovs(d), uvs(ud), "B4: `d = a - d` (twin)");
+    assert_eq(ovs(b - a - a), uvs(ub - ua - ua), "B4: a chain as an argument (twin)");
+    assert_eq(ovs(b - (a - b)), uvs(ub - (ua - ub)), "B4: a parenthesised right operand (twin)");
+    assert_eq(f64_to((b - a).y), f64_to((ub - ua).y), "B4: a field of the result (twin)");
+    assert_eq(ovs(ov_back(b, a)), uvs(uv_back(ub, ua)), "B4: `return a - b;` from a struct fn (twin)");
+    assert_eq(f64_to(b * a), f64_to(ub * ua), "B4: a scalar result (twin)");
+    assert_eq(f64_to(b * a), 140, "B4: a scalar result");
+    assert_eq(f64_to(b * a + a * a), 154, "B4: scalar results added");
+    assert_eq(ovs(b / 2.0), uvs(ub / 2.0), "B4: a scalar right operand (twin)");
+    assert_eq(ovs(b - a / 2.0), uvs(ub - ua / 2.0), "B4: a right operand that is a term (twin)");
+    assert_eq(ovs(b - a / 2.0), 96928, "B4: a right operand that is a term");
+    assert_eq(ovs(b + a), uvs(ub + ua), "B4: an operator fn writing its parameter (twin)");
+    assert_eq(ovs(b), 102030, "B4: an operator fn writing its parameter: the operand unwritten");
+    assert_eq(ovs(mkov(1.0) - mkov(5.0)), uvs(mkuv(1.0) - mkuv(5.0)), "B4: replayed results as both operands (twin)");
+    assert_eq(ovs(a.neg() - b), uvs(ua.neg() - ub), "B4: a method's result as the left operand (twin)");
+    assert_eq(ovs(GOV - a), uvs(GUV - ua), "B4: a global operand (twin)");
+    var h: Op2; h.k = 1; h.pos = b;
+    var hp: *Op2 = &h;
+    var hu: Huv; hu.k = 1; hu.v = ub;
+    var hup: *Huv = &hu;
+    assert_eq(ovs(hp.pos - a), uvs(hup.v - ua), "B4: a field through a pointer, the left operand (twin)");
+    assert_eq(ovs(a - hp.pos), uvs(ua - hup.v), "B4: a field through a pointer, the right operand (twin)");
+    assert_eq(ovs(h.pos - hp.pos), 0, "B4: a field and the same field through a pointer");
+    # the right operand writes the left: the left one is copied where it stands, as the call copies it
+    var c: Ov = ov(1.0, 2.0, 3.0);
+    var uc: Uv = uv(1.0, 2.0, 3.0);
+    var e: Ov = c - ov_bump(&c);
+    var ue: Uv = uc - uv_bump(&uc);
+    assert_eq(ovs(e), uvs(ue), "B4: the right operand writes the left (twin)");
+    assert_eq(ovs(e), 102, "B4: the right operand writes the left");
+    assert_eq(f64_to(c.x), 101, "B4: the right operand's write stays");
+    # 32 bytes: `&param`, a nested replay with its own operator
+    var w: Oq; w.a = 1; w.b = 2; w.c = 3; w.d = 4;
+    var uw: Uq; uw.a = 1; uw.b = 2; uw.c = 3; uw.d = 4;
+    var w2: Oq = w + w;
+    var uw2: Uq = uw + uw;
+    assert_eq(oqs(w2), uqs(uw2), "B4: a 32-byte operator taking `&param` (twin)");
+    assert_eq(oqs(w2), 5020305, "B4: a 32-byte operator taking `&param`");
+    assert_eq(oqs(w - w2), uqs(uw - uw2), "B4: a nested replay with its own operator (twin)");
+    # a generic operator fn: its base, its instance
+    var gk: Gk; gk.a = 1; gk.b = 2; gk.c = 3;
+    var uk: Uk; uk.a = 1; uk.b = 2; uk.c = 3;
+    var gp: Gp; gp.x = 5; gp.y = 6;
+    var gk2: Gk = gk + 7;
+    var uk2: Uk = uk + 7;
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, uk2.a * 10000 + uk2.b * 100 + uk2.c, "B4: a generic operator fn's base (twin)");
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, 90403, "B4: a generic operator fn's base");
+    gk2 = gk + gp;
+    uk2 = uk + gp;
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, uk2.a * 10000 + uk2.b * 100 + uk2.c, "B4: a generic operator fn's instance (twin)");
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, 170403, "B4: a generic operator fn's instance");
+    # statements, a closure's capture
+    var cl = |k| { var z: Ov = a - b; return f64_to(z.x) + k; };
+    assert_eq(fncall1(cl, 50), 41, "B4: an operator in a closure on a capture");
+    return 0;
+}
+fn b4meth(): i64 {
+    var a: Ov = ov(1.0, 2.0, 3.0);
+    var ua: Uv = uv(1.0, 2.0, 3.0);
+    var n: Ov = a.neg();
+    var un: Uv = ua.neg();
+    assert_eq(ovs(n), uvs(un), "B4: a method returning 24 bytes (twin)");
+    assert_eq(ovs(n), 0 - 10203, "B4: a method returning 24 bytes");
+    n = n.neg();
+    un = un.neg();
+    assert_eq(ovs(n), uvs(un), "B4: `n = n.neg()` (twin)");
+    assert_eq(ovs(a.neg().neg()), uvs(ua.neg().neg()), "B4: a chain of methods (twin)");
+    assert_eq(f64_to(a.neg().y), f64_to(ua.neg().y), "B4: a field of a method's result (twin)");
+    a.neg();
+    assert_eq(ovs(a), 10203, "B4: a method's result as a statement");
+    var hf: Ox16 = a.half();
+    var uhf: Ux16 = ua.half();
+    assert_eq(hf.a * 100 + hf.b, uhf.a * 100 + uhf.b, "B4: a method returning 16 bytes (twin)");
+    assert_eq(a.half().b, ua.half().b, "B4: a field of a 16-byte method result (twin)");
+    assert_eq(f64_to(a.len2()), f64_to(ua.len2()), "B4: a by-value self read (twin)");
+    assert_eq(f64_to(a.len2()), 14, "B4: a by-value self read");
+    var h: Hov; h.k = 0; h.v = a;
+    var hu: Huv; hu.k = 0; hu.v = ua;
+    assert_eq(f64_to(h.v.len2()), f64_to(hu.v.len2()), "B4: a field's by-value self (twin)");
+    var hp: *Hov = &h;
+    assert_eq(f64_to(hp.v.len2()), 14, "B4: a by-value self through a pointer");
+    GOP = &a;
+    GUP = &ua;
+    assert_eq(f64_to(GOV.len2()), f64_to(GUV.len2()), "B4: a global's by-value self (twin)");
+    assert_eq(f64_to(a.grow(5.0)), f64_to(ua.grow(5.0)), "B4: a written self (twin)");
+    assert_eq(ovs(a), 10203, "B4: a written self: the receiver unwritten");
+    assert_eq(f64_to(a.sk(ov_bmp(&a))), f64_to(ua.sk(uv_bmp(&ua))), "B4: an argument writes the receiver (twin)");
+    a.x = 1.0;
+    assert_eq(f64_to(a.sk(ov_bmp(&a))), 3, "B4: an argument writes the receiver");
+    a.x = 1.0;
+    ua.x = 1.0;
+    assert_eq(ovs(a.ptr()), uvs(ua.ptr()), "B4: a pointer self, a 24-byte result (twin)");
+    var pa: *Ov = &a;
+    assert_eq(ovs(pa.neg()), 0 - 10203, "B4: a method on a pointer local");
+    return 0;
+}
+fn b4recv(): i64 {
+    var d: Ov = mkov(1.0);
+    d = mkov(4.0);   # assign.cyr: into a struct variable
+    var ud: Uv = mkuv(1.0);
+    ud = mkuv(4.0);
+    assert_eq(ovs(d), uvs(ud), "B4 receive: an assignment (twin)");
+    var h: Hov; h.k = 9;
+    h.v = mkov(2.0);   # field.cyr: into a field
+    assert_eq(ovs(h.v), 20304, "B4 receive: a field");
+    var g: Hov = Hov { 3, mkov(5.0) };   # struct_lit.cyr: a literal's field
+    assert_eq(g.k * 1000000 + ovs(g.v), 3050607, "B4 receive: a struct literal's field");
+    assert_eq(ovs(mkov(6.0)), 60708, "B4 receive: an argument");
+    assert_eq(f64_to(mkov(7.0).z), 9, "B4 receive: a field of the call");
+    assert_eq(f64_to((mkov(8.0)).y), 9, "B4 receive: a field of the parenthesised call");
+    assert_eq(f64_to(mkov(1.0).len2()), 14, "B4 receive: a method of the call");
+    var k = 0;
+    match mkev(0) { EvV(v) => { k = ovs(v); } EvN(x) => { k = x; } EvZ() => { k = 7; } }
+    var k2 = 0;
+    match mkev_n(0) { EvV(v) => { k2 = ovs(v); } EvN(x) => { k2 = x; } EvZ() => { k2 = 7; } }
+    assert_eq(k, k2, "B4 receive: `match f(..)` (twin)");
+    assert_eq(k, 40506, "B4 receive: `match f(..)`");
+    assert_eq(evs(mkev(1)) * 10 + evs(mkev(2)), 417, "B4 receive: an enum result as an argument");
+    return 0;
+}
+
+alloc_init();
+small();
+pair();
+vec3();
+results();
+params();
+wide();
+others();
+opers();
+inplace();
+b4ops();
+b4meth();
+b4recv();
+var r = assert_summary();

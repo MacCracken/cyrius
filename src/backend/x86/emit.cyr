@@ -357,7 +357,12 @@ fn EADDR(S): i64 { if (_kfold_op(S, IR_ADD, 0) == 1) { _flags_set(S); return 0; 
 # literal `var foo[N] = { 0x.., ... };` parser path to compute &var + i
 # without going through a full expression evaluation. Encoding:
 # `48 05 imm32` (6 bytes); imm32 is the 4-byte little-endian offset.
+# 6.8.0 — recorded to CYRIUS_IR=3 as the raw bytes it is. It recorded no node, so its `add rax, imm32` went with the node
+# before it, and when LASE dropped that node (a reload of a local just stored) the add went too: `hp.v.m()` with `hp: *H`
+# passed `hp`, not `&hp.v` (`_load_inline_hop`), a wrong `self` under IR=3 only. Default and IR=1 bytes are unchanged.
+# CHANGELOG [6.8.0]
 fn EADDRA_IMM(S, n): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
     EB(S, 0x48); EB(S, 0x05);
     EB(S, n & 0xFF);
     EB(S, (n >> 8) & 0xFF);
