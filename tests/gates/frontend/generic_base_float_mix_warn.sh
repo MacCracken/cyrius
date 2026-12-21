@@ -77,15 +77,15 @@
 # mutant: M-GW25 src/frontend/parse/fn/generic.cyr _gtd_ret_t "                if (_is_tparam_of(S, g, TOKVAL(S, j + 1)) == 1) { return 2; }" => "" -> "D6 "
 # mutant: M-GW26 src/frontend/parse/fn/generic.cyr _gtd_bare "    if (_gtd_in(_gtd_pv, TOKVAL(S, i)) == 1) { return 0; }" => "" -> "D6 "
 # mutant: M-GW27 src/frontend/parse/fn/generic.cyr _gtd_decl "    if (t == 2) { if (TOKTYP(S, j + 3) == 28) { return 2; } }" => "" -> "D6 "
-# mutant: M-GW28 src/frontend/parse/fn/generic.cyr _gtd_split "            if (t == 2) { j = _gtd_targ_skip(S, j); }" => "" -> "K1 "
-# mutant: M-GW29 src/frontend/parse/fn/generic.cyr _gtd_targ_skip "    return k;" => "    return j;" -> "D6 "
+# mutant: M-GW28 src/frontend/parse/fn/generic.cyr _gtd_split "            if (t == 2) { j = _gtd_targ_skip(S, j); }" => "            if (t == 2) { j = j; }" -> "K1 "
+# mutant: M-GW29 src/frontend/parse/fn/generic.cyr _gtd_targ_skip "    return k;" => "    return j;" -> "K1 "
 # mutant: M-GW33 src/frontend/parse/fn/generic.cyr _gtd_x "    if (lv <= 1) { return 0; }" => "" -> "O1 "
 # mutant: M-GW34 src/frontend/parse/fn/generic.cyr _gtd_x "    if (_gtd_iop(TOKTYP(S, k)) == 1) { return 0; }" => "" -> "O1 "
 # mutant: M-GW35 src/frontend/parse/fn/generic.cyr _gtd_f "    if (t == 27 || t == 171 || t == 37) { return 0; }" => "" -> "O1 "
 # mutant: M-GW36 src/frontend/parse/fn/generic.cyr _gtd_any "        elif (TOKTYP(S, i + 1) == 10) { if (TOKNAME_BUILTIN(t) != 0) { i = _call_close(S, i + 1); } }" => "" -> "O1 "
 # mutant: M-GW37 src/frontend/parse/fn/generic.cyr _gtd_dref "    return _gtd_any(S, fi, a, b);" => "    return 0;" -> "F1 "
 # mutant: M-GW38 src/frontend/parse/fn/generic.cyr _gtd_pp "                        if (_gtd_ppt(S, fi, j + 3) == 1) { vec_push(_gtd_p2, TOKVAL(S, j - 1)); }" => "" -> "F1 "
-# mutant: M-GW39 src/frontend/parse/fn/generic.cyr _gtd_x "    if (_gtd_x(S, fi, a, k) == 1) { return 1; }" => "" -> "K1 "
+# mutant: M-GW39 src/frontend/parse/fn/generic.cyr _gtd_x "    if (_gtd_x(S, fi, a, k) == 1) { return 1; }" => "" -> "A1 "
 #
 # C1-C7 (the gen lane's review fix, 2026-12-21; C1 C2 C4 C5 RED on 23fae2e6b's compiler): a closure literal in a
 # generic's base is that base's (`_gtw_cl_enter` from `_pf_closure`, `_gtw_base`'s fallback) — it is its own fn, so a
