@@ -1,0 +1,52 @@
+# A whole operator struct result in a condition, an index, `match` or a `return` from `: i64` keeps its first word in silence
+
+**Status:** 🟡 **OPEN** — reproduced 2026-12-20 on the typing lane's head and on its base (8431d9a6e), x86_64.
+**Placement:** 6.8.0 — found by the 6.8.0 typing review; every find stays in this release, resolved by lane typing's wave 2, unit T1 (agent default a11) — never 7.x.
+**Discovered:** 2026-12-20, by the 6.8.0 typing lane (unit T1, met beside D1) and its review. Older than the lane.
+**Severity:** Medium (a silent wrong value).
+**Needs the user's decision:** refusing it changes what compiles. 6.7.17's D111 refuses a struct value in these
+slots when it is a name, a field, a call or a method's result; a whole OVERLOADED-OPERATOR result there is not judged.
+
+## Reproduction
+
+```cyrius
+struct H { a: i64; b: i64; c: i64; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+impl H { fn me(self): H { return self; } }
+fn main(): i64 { var h: H; h.a = 21; h.b = 0; h.c = 0; if (h + h) { return h.a + h.a; } return 1; }
+syscall(60, main());
+```
+
+rc 0, no diagnostic, exit 42: the condition reads the 24-byte result's first word. `if (h.me())` in the same place is
+refused (*a struct value cannot be used as an integer - 'H.me' returns the struct 'H'*).
+
+```cyrius
+struct H { a: i64; b: i64; c: i64; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+fn f(h: H): i64 { return h + h; }
+fn main(): i64 { var h: H; h.a = 21; h.b = 0; h.c = 0; return f(h); }
+syscall(60, main());
+```
+
+rc 0, no diagnostic, exit 42 (the first word returned as the fn's i64).
+
+Measured on the same H / H_add (x86_64, lane head and base alike): `while (h + h)` 42, `b[h + h]` 42 (the first word as
+the index), `match h + h { 42 => .. }` 42, `return (h + h);` from `: i64` 42 — each rc 0, no diagnostic. The slots that
+already refuse it: `take(h + h)` with `take(x: i64)` (*a struct value cannot be passed to an integer parameter -
+'H_add' returns the struct 'H', passed to parameter 'x' of 'take'*) and `x = h + h;` with an untyped `x` (*cannot
+assign 'x' from 'H_add', which returns the struct 'H' - ..*).
+
+## Cause
+
+D111's factor-judged slots (a condition, an index, a `match` scrutinee, a `return` from a scalar fn) read the value's
+struct through its first token (`_ssv_at`, src/frontend/parse/deref_store.cyr: a name, `*`, and since 6.8.0 `(` and
+`callptr`); an operator applied last to struct operands (`h + h`) is typed no struct there, so the slot takes the
+word. The argument and assignment slots judge the operator's result after the parse (`_sop_*` / `_dsr_rec`), which is
+why `take(h + h)` and `x = h + h` are refused.
+
+## Acceptance
+
+With the user's answer: if refused, every D111 slot refuses a whole operator struct result in the words it uses for
+`h.me()` (`if`, `while`, an index, a range bound, `match`, a for condition, `return` / `return (..)` from a scalar fn),
+an 8-byte-or-smaller result keeps D111's rule for its size, and the corpus differential names every file that
+changes; rows on x86_64, aarch64, cx and PE.

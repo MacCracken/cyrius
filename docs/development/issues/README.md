@@ -279,7 +279,7 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 **6.7.23 — repair release 5: the remaining unplaced issues (the user, 2026-12-18)** (0)
 
 
-**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (6)
+**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (17)
 
 - [`pam_unix_authenticate` passes `nullok`: an account with an empty password field authenticates](2026-10-22-pam-nullok-empty-password-authenticates.md)
 - [A struct field after parentheses, `(h).e`, keeps its first word in silence where `h.e` is refused](2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md)
@@ -287,6 +287,21 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [An inlined fn that returns a struct still calls, and a float local goes back to memory after each statement — open (performance)](2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 - [The global allocator's spinlock still runs two `mfence`s on x86_64 — open (performance)](2026-12-19-the-allocator-lock-keeps-two-x86-fences.md)
 - [Three small refactors the 6.7.x closeout could not take: each changes the compiler's bytes — open (refactor)](2026-12-19-three-refactors-that-change-the-compilers-bytes.md)
+- [A type parameter spelled like a builtin type (`fn g<i32>`) is not hidden from the names it shadows: a struct bound to it crashes in silence, and `_inl_body`'s `_tp_clear` cannot be removed](2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md)
+- [A whole operator struct result in a condition, an index, `match` or a `return` from `: i64` keeps its first word in silence](2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md)
+- [`var l: P3 = *q;` with `q` a plain struct HANDLE (`var q: P3 = alloc(24)`) compiles and crashes](2026-12-20-deref-of-a-plain-struct-handle-into-a-struct-crashes.md)
+- [`var w: Str = *u;` with `u` a `Str` handle binds the header's first word (the data pointer), in silence](2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md)
+- [`var w: Str = *t;` with `t` an INLINE `Str` compiles and crashes](2026-12-20-deref-of-an-inline-str-crashes.md)
+- [distlib: a profile that calls only its base bundle's `[embed]` accessor is refused ("add it there"), while one that also uses a base type passes](2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md)
+- [`distlib` checks a `[lib.P]` profile without the base bundle it stands on — open (from kana)](2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md)
+- [sigil's SHA-NI block writes Win64-nonvolatile xmm6, xmm7, rdi and rsi without saving them — open (fold defect)](2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md)
+- [Fold yantra: `yantra_exit(code)` is a raw `syscall(60, code)`, which fails open on agnos — the program runs on past its exit](2026-12-20-fold-yantra-exit-fails-open-on-agnos.md)
+- [`*u = t;` through a `Str` handle stores `t`'s data word into u's first field, in silence](2026-12-20-store-through-a-str-handle-stores-the-data-word.md)
+- [Two resolves of one git dependency race on `~/.cyrius/deps`, and the second calls the first's clone tampered — open (from kana)](2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md)
+
+**6.8.2** (1)
+
+- [aarch64 compiles an f32v4 / f64v2 value form to a 4-lane kernel loop, so the f32v4 column product costs more than the scalar one — open (performance)](2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
 
 **Open by design — placed arcs, not bugs** (6)
 
