@@ -8099,7 +8099,8 @@ the swap (through 6.7.24 the update removed the entry first and cloned in its pl
 whose old entry cannot be moved aside (a mount on it, or a pre-warmed cache in an overlayfs lower
 layer) fails by name — `cannot move the fresh clone of dep '<name>' into the cache: <path> (errno
 N)` — vendors nothing and keeps the entry. On a filesystem without `flock` the clone is still
-built aside and renamed in, without the locks.
+built aside and renamed in, without the locks, and a killed resolve's leftover `.<tag>.tmp-<n>`
+is never removed (nothing there can tell it from a live clone): remove it by hand.
 
 ⚠ This is not a proof that the objects came from the remote: everything it reads lives inside
 the cache, so someone who can write it can also make it self-consistent. The `cyrius.lock`
