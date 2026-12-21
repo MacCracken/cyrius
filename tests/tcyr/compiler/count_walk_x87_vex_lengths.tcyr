@@ -1,0 +1,94 @@
+# count_walk_x87_vex_lengths.tcyr — the register picker's counting walk reads x87 and VEX lengths (6.8.0).
+#
+# The picker proves that each `48 8B|89 85 <disp32>` it rewrites starts an instruction by walking the fn with the loop
+# finder (src/backend/x86/decode.cyr RA_SCAN_LOOPS); a fn the walk cannot read to its end has every candidate barred
+# (parse/fn/body_pass.cyr `_ra_scan_aligned`). DECODE_LEN reads no x87 and no VEX, so in counting mode the walk asks
+# `_rasl_xlen`: without it every fn holding an x87 builtin (f64_ln, f64_exp, ..) or an AVX batch kernel lost its
+# registers. A WRONG length is worse than none — the walk goes out of step and can come back in step past a real move
+# or onto a constant's bytes — and a walk that re-syncs reads the fn to its end all the same, so the gate rows
+# (tests/gates/ir-opt/regalloc_cross_bb.sh axis 6) cannot see every rule. Each row here is an encoding the backend
+# emits, its true length from objdump; the walk rows must land on every boundary of a run of them and count the move
+# after it. CHANGELOG [6.8.0]
+include "lib/assert.cyr"
+include "src/backend/x86/decode.cyr"
+
+var BUF[16];   # 128 bytes
+
+# Write the `n` (<= 8) bytes of `w` (low byte first) at `at`; the position after them.
+fn put(at, w, n): i64 {
+    var i = 0;
+    while (i < n) { store8(&BUF + at + i, (w >> (i * 8)) & 0xFF); i = i + 1; }
+    return at + n;
+}
+fn fill(): i64 {
+    var i = 0;
+    while (i < 16) { store64(&BUF + i * 8, 0x9090909090909090); i = i + 1; }
+    return 0;
+}
+# `_rasl_xlen` of the instruction whose `n` (<= 8) bytes are `w`, NOPs after.
+fn xlen(w, n): i64 {
+    fill();
+    put(0, w, n);
+    return _rasl_xlen(&BUF, 0);
+}
+
+test_group("x87: D8-DF, a ModR/M and its SIB / displacement");
+assert_eq(xlen(0x2404DD, 3), 3, "fld qword [rsp] (DD 04 24)");
+assert_eq(xlen(0x241CDD, 3), 3, "fstp qword [rsp] (DD 1C 24)");
+assert_eq(xlen(0xFED9, 2), 2, "fsin (D9 FE)");
+assert_eq(xlen(0x08247CD9, 4), 4, "fnstcw [rsp+8] (D9 7C 24 08)");
+assert_eq(xlen(0x0A246CD9, 4), 4, "fldcw [rsp+10] (D9 6C 24 0A)");
+assert_eq(xlen(0xC9DE, 2), 2, "fmulp st1, st0 (DE C9)");
+assert_eq(xlen(0xD9DD, 2), 2, "fstp st1 (DD D9)");
+assert_eq(xlen(0xFFFFFFF885DD, 6), 6, "fld qword [rbp-8] (DD 85 disp32)");
+
+test_group("VEX: C5 / C4, the opcode, a ModR/M, an imm8 where the map wants one");
+assert_eq(xlen(0xF20410FDC5, 5), 5, "vmovupd ymm0, [rdx+rsi*8] (C5 FD 10, SIB)");
+assert_eq(xlen(0xC158FDC5, 4), 4, "vaddpd ymm0, ymm0, ymm1 (C5 FD 58)");
+assert_eq(xlen(0x77F8C5, 3), 3, "vzeroupper (C5 F8 77: no ModR/M)");
+assert_eq(xlen(0x01D273EDC5, 5), 5, "vpsrlq ymm2, ymm2, 1 (C5 ED 73 /2 ib)");
+assert_eq(xlen(0xF20411FDC5, 5), 5, "vmovupd [rdx+rsi*8], ymm0 (C5 FD 11)");
+assert_eq(xlen(0xFFFFFEF08510FDC5, 8), 8, "vmovupd ymm0, [rbp-0x110] (disp32)");
+assert_eq(xlen(0xD1B87DE2C4, 5), 5, "vfmadd231ps ymm2, ymm0, ymm1 (C4 E2: map 0F38)");
+assert_eq(xlen(0xD2197DE2C4, 5), 5, "vbroadcastsd ymm2, xmm2 (C4 E2 7D 19)");
+assert_eq(xlen(0xD1B979E2C4, 5), 5, "vfmadd231ss xmm2, xmm0, xmm1 (C4 E2 79 B9)");
+assert_eq(xlen(0x01D0197DE3C4, 6), 6, "vextractf128 xmm0, ymm2, 1 (C4 E3: map 0F3A, ib)");
+assert_eq(xlen(0x01102444187DE3C4, 8), 8, "vinsertf128 ymm0, ymm0, [rsp+16], 1 (SIB + disp8 + ib)");
+
+test_group("anything else is 0: the walk gives up and every candidate is barred");
+assert_eq(xlen(0xC08948, 3), 0, "a REX-prefixed move is DECODE_LEN's (48 89 C0)");
+assert_eq(xlen(0x90, 1), 0, "a NOP is DECODE_LEN's");
+assert_eq(xlen(0xC1587DE0C4, 5), 0, "C4 with map 0 (reserved)");
+assert_eq(xlen(0xC1587DE4C4, 5), 0, "C4 with map 4 (not a VEX map)");
+
+# A run of them, then the picker's plain move: the counting walk lands on its end and counts the move; the plain walk
+# (no counting) still stops at the first x87 byte, as DECODE_LEN's callers expect.
+fn run(): i64 {
+    fill();
+    var p = put(0, 0x2404DD, 3);
+    p = put(p, 0xFED9, 2);
+    p = put(p, 0x241CDD, 3);
+    p = put(p, 0xF20410FDC5, 5);
+    p = put(p, 0x77F8C5, 3);
+    p = put(p, 0x01D273EDC5, 5);
+    p = put(p, 0xD2197DE2C4, 5);
+    p = put(p, 0x01D0197DE3C4, 6);
+    p = put(p, 0x102444187DE3C4, 7);
+    p = put(p, 0x01, 1);
+    p = put(p, 0xFFFFFFF8858948, 7);   # mov [rbp-8], rax
+    return p;
+}
+var bt[1024];
+var bs[1024];
+var end = run();
+_rasl_mode = 1;
+_rasl_all = 0;
+var r1 = RA_SCAN_LOOPS(&BUF, 0, end, &bt, &bs, 128, 0, 0);
+assert_eq(_rasl_ok, 1, "the counting walk reads the run to its end");
+assert_eq(_rasl_all, 1, "and counts the move after it, at an instruction start");
+assert_eq(r1, 0 - 1, "its edges are not trusted (an x87 / VEX instruction was met)");
+_rasl_mode = 0;
+var r0 = RA_SCAN_LOOPS(&BUF, 0, end, &bt, &bs, 128, 0, 0);
+assert_eq(_rasl_ok, 0, "the loop finder alone still stops at the x87 byte");
+assert_eq(r0, 0 - 1, "and answers -1, no information");
+var r = assert_summary();

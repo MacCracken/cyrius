@@ -3822,7 +3822,8 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
     # `_cur_fn_regalloc` implies is left alone — changing it would move every cx local. CHANGELOG [6.6.5]
     if (_cur_fn_regalloc > 0 && _cur_fn_has_closure == 0 && _TARGET_CX == 0) {
         var ra_flc = _ra_slots(S);
-        if (pc < ra_flc) {
+        # 6.8.0: a fn of float parameters alone is the float class's too (`_fr_any`). CHANGELOG [6.8.0]
+        if (pc < ra_flc || _fr_any(S, ra_flc) == 1) {
             var ra_start = fn_start;
             var ra_end = GCP(S);
             # -- Use-count + live-interval pass (alpha8 + v5.6.19 O4a).
@@ -3936,6 +3937,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 var iv_first[2048];
                 var iv_last[2048];
                 var iv_assigned[2048]; # which reg this interval got (-1 = spilled)
+                var iv_cnt = _ra_ivc_buf();   # 6.8.0: its references (the float class spills by them; `_ra_lscan`)
                 var iv_n = 0;
 
                 # v6.5.35 — LOOP-AWARE liveness, replacing the v5.6.22 blanket extension.
@@ -3975,8 +3977,15 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 var be_tn = L64(S + 0x1AC800);
                 if (be_tn > 256) { be_tn = 0 - 1; }
                 var be_n = 0;
-                if (_ra_candidates_ge2(&ra_counts, ra_pslots, ra_flc) == 1) {
-                    be_n = RA_SCAN_LOOPS(_codebuf_base, ra_start, ra_end, &be_t, &be_s, 128, S + 0x1AC808, be_tn);
+                # 6.8.0: the walk also counts each candidate's plain moves where an instruction starts, so it runs for
+                # one candidate too (its edges are then not read), and a local whose byte-scan count differs is barred
+                # (`_ra_scan_aligned`: a constant's bytes, or an instruction's tail, spelling a move was rewritten; a
+                # walk that cannot reach the end bars every candidate). CHANGELOG [6.8.0]
+                if (_ra_candidates_ge1(&ra_counts, ra_pslots, ra_flc) == 1) {
+                    var be_w = _ra_count_walk(S, ra_start, ra_end, &be_t, &be_s, be_tn, 1);
+                    if (_ra_candidates_ge2(&ra_counts, ra_pslots, ra_flc) == 1) { be_n = be_w; }
+                    _ra_scan_aligned(S, ra_start, ra_end, ra_pslots, ra_flc, &ra_counts, &ra_unsafe, &be_t, &be_s,
+                      be_tn);
                 }
 
                 # v6.5.35 — HOIST the per-candidate safety scan out of the picker loop.
@@ -4007,28 +4016,12 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 # source correct.
                 #
                 # An aggregate is never a good register candidate anyway (its fields are
-                # addressed, not held), so mark every slot it spans. Slots descend from the
-                # named slot, matching `_try_struct_copy_init`'s `named - i` layout.
-                var ag_li = 0;
-                while (ag_li < ra_flc) {
-                    var ag_t = GLTYPE(S, ag_li);
-                    if (ag_t < 0) {
-                        # 6.6.5: span the RECORDED layout. A pointer-mode struct local occupies
-                        # ONE slot; the width-derived span used here before reached down over a
-                        # NEIGHBOUR's slots and barred them from the picker for no reason.
-                        var ag_n = 1;
-                        if (GLAGG(S, ag_li) == 1) { ag_n = AGG_NSLOTS(S, ag_t); }
-                        var ag_k = 0;
-                        while (ag_k < ag_n) {
-                            var ag_s = ag_li - ag_k;
-                            if (ag_s >= 0) { if (ag_s < 256) { store8(&ra_unsafe + ag_s, 1); } }
-                            ag_k = ag_k + 1;
-                        }
-                    }
-                    ag_li = ag_li + 1;
-                }
-
-                _agg_ever_bar(&ra_unsafe);   # 6.7.23: and every slot that was part of one a replay has given back
+                # addressed, not held), so mark every slot it spans (`_ra_agg_mark`, parse/fn/body_pass.cyr). Slots
+                # descend from the named slot, matching `_try_struct_copy_init`'s `named - i` layout.
+                _ra_agg_mark(S, ra_flc, &ra_unsafe);
+                # 6.8.0 — the float class first: float locals it keeps in xmm6-xmm15 for their interval are barred
+                # here (`ra_unsafe`), and the rest stay candidates of the class below. CHANGELOG [6.8.0]
+                var fr_n = _fr_pick(S, ra_start, ra_end, ra_flc, &ra_unsafe);
                 var iv_li = ra_pslots;
                 while (iv_li < ra_flc) {
                     var iv_c = load64(&ra_counts + iv_li * 8);
@@ -4042,48 +4035,14 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                             store64(&iv_last + iv_n * 8, _ra_loop_extend(&be_t, &be_s, be_n, iv_f, load64(&ra_last + iv_li * 8), ra_end));
                         }
                         store64(&iv_assigned + iv_n * 8, 0 - 1);
+                        store64(iv_cnt + iv_n * 8, iv_c);
                         iv_n = iv_n + 1;
                     }
                     iv_li = iv_li + 1;
                 }
-
-                # Sort intervals by first_cp ascending (tie-break: lidx asc).
-                # Insertion sort — iv_n is small (≤ 256).
-                var sort_s = 1;
-                while (sort_s < iv_n) {
-                    var key_lidx = load64(&iv_lidx + sort_s * 8);
-                    var key_first = load64(&iv_first + sort_s * 8);
-                    var key_last = load64(&iv_last + sort_s * 8);
-                    var sort_j = sort_s - 1;
-                    var sort_done = 0;
-                    while (sort_j >= 0 && sort_done == 0) {
-                        var prev_first = load64(&iv_first + sort_j * 8);
-                        var prev_lidx = load64(&iv_lidx + sort_j * 8);
-                        var should_shift = 0;
-                        if (prev_first > key_first) { should_shift = 1; }
-                        elif (prev_first == key_first) {
-                            if (prev_lidx > key_lidx) { should_shift = 1; }
-                        }
-                        if (should_shift == 1) {
-                            store64(&iv_lidx + (sort_j + 1) * 8, prev_lidx);
-                            store64(&iv_first + (sort_j + 1) * 8, prev_first);
-                            store64(&iv_last + (sort_j + 1) * 8, load64(&iv_last + sort_j * 8));
-                            sort_j = sort_j - 1;
-                        } else { sort_done = 1; }
-                    }
-                    store64(&iv_lidx + (sort_j + 1) * 8, key_lidx);
-                    store64(&iv_first + (sort_j + 1) * 8, key_first);
-                    store64(&iv_last + (sort_j + 1) * 8, key_last);
-                    sort_s = sort_s + 1;
-                }
-
-                # Linear scan. active_iv[r] = interval index in reg r (-1 = free).
-                var active_iv[40];   # 5 i64 slots
-                var as_init = 0;
-                while (as_init < 5) {
-                    store64(&active_iv + as_init * 8, 0 - 1);
-                    as_init = as_init + 1;
-                }
+                # Sort by first position, then the linear scan (6.8.0: both shared with the float class, in
+                # parse/fn/body_pass.cyr). The general class's registers are rbx and r12-r15 (`_ra_rewrite`).
+                #
                 # Picker assignment cap: bisection knob from day 1.
                 #
                 # ⭐ v6.5.35 — this was the SECOND half of the cross-BB defect, and the one
@@ -4098,95 +4057,22 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 #
                 # The knob's own comment already said `-1 = uncapped`; the code did not
                 # implement that. The simultaneous-register constraint is enforced where it
-                # belongs — `free_r == -1` falls through to the spill heuristic — so the
-                # lifetime cap is now applied ONLY when the bisection knob asks for it.
-                var pick_cap = 0 - 1;
-                if (_ra_picker_cap >= 0) { pick_cap = _ra_picker_cap; }
-                var picked = 0;
-
-                var pi = 0;
-                while (pi < iv_n) {
-                    var cur_first = load64(&iv_first + pi * 8);
-                    var cur_last = load64(&iv_last + pi * 8);
-                    var cur_lidx = load64(&iv_lidx + pi * 8);
-                    # Expire active intervals whose last < cur_first
-                    var er = 0;
-                    while (er < _cur_fn_regalloc) {
-                        var aiv_e = load64(&active_iv + er * 8);
-                        if (aiv_e != (0 - 1)) {
-                            var aiv_e_last = load64(&iv_last + aiv_e * 8);
-                            if (aiv_e_last < cur_first) {
-                                store64(&active_iv + er * 8, 0 - 1);
-                            }
-                        }
-                        er = er + 1;
-                    }
-                    # Find a free register (lowest index — deterministic)
-                    var free_r = 0 - 1;
-                    var fr = 0;
-                    while (fr < _cur_fn_regalloc && free_r < 0) {
-                        if (load64(&active_iv + fr * 8) == (0 - 1)) { free_r = fr; }
-                        fr = fr + 1;
-                    }
-                    # Bisection cap (-1 = none; see the pick_cap note above)
-                    var cap_block = 0;
-                    if (pick_cap >= 0) {
-                        if (picked >= pick_cap) { cap_block = 1; }
-                    }
-                    # v6.5.35 — O(1) lookup into the per-local map built once above,
-                    # replacing a full-function byte walk PER CANDIDATE. Same two
-                    # disqualifiers, same answer; see the ra_unsafe note for why the walk
-                    # became unaffordable the moment the lifetime cap was lifted.
-                    var ps_safe = 1;
-                    if (cap_block == 0) {
-                        if (cur_lidx >= 0) {
-                            if (cur_lidx < 256) {
-                                if (load8(&ra_unsafe + cur_lidx) == 1) { ps_safe = 0; }
-                            } else { ps_safe = 0; }
-                        }
-                    }
-                    if (cap_block == 0 && ps_safe == 1) {
-                        if (free_r != (0 - 1)) {
-                            store64(&active_iv + free_r * 8, pi);
-                            store64(&iv_assigned + pi * 8, free_r);
-                            if (free_r + 1 > _ra_used_n) { _ra_used_n = free_r + 1; }   # v6.3.29 frame-trim
-                            picked = picked + 1;
-                        } else {
-                            # Spill heuristic: pick active reg whose interval
-                            # has FURTHEST last_cp. Tie-break: lowest reg.
-                            var spill_r = 0;
-                            var spill_last = load64(&iv_last + load64(&active_iv) * 8);
-                            var sr = 1;
-                            while (sr < _cur_fn_regalloc) {
-                                var siv = load64(&active_iv + sr * 8);
-                                var siv_last = load64(&iv_last + siv * 8);
-                                if (siv_last > spill_last) {
-                                    spill_r = sr;
-                                    spill_last = siv_last;
-                                }
-                                sr = sr + 1;
-                            }
-                            if (spill_last > cur_last) {
-                                # Evict the active one, give the reg to cur.
-                                var prev_pi = load64(&active_iv + spill_r * 8);
-                                store64(&iv_assigned + prev_pi * 8, 0 - 1);
-                                store64(&active_iv + spill_r * 8, pi);
-                                store64(&iv_assigned + pi * 8, spill_r);
-                                if (spill_r + 1 > _ra_used_n) { _ra_used_n = spill_r + 1; }   # v6.3.29 frame-trim
-                                # picked count stays — net zero (one in, one out).
-                            }
-                            # else: cur spills, iv_assigned[pi] stays -1.
-                        }
-                    }
-                    pi = pi + 1;
-                }
+                # belongs — a full register file falls through to the spill heuristic — so the
+                # lifetime cap is applied ONLY when the bisection knob asks for it (`_ra_lscan`).
+                _ra_iv_sort(iv_n, &iv_lidx, &iv_first, &iv_last, iv_cnt);
+                _ra_lscan(iv_n, &iv_lidx, &iv_first, &iv_last, &iv_assigned, iv_cnt, _cur_fn_regalloc, &ra_unsafe, 0);
+                _ra_used_n = _ra_regs_used(iv_n, &iv_assigned);   # v6.3.29 frame-trim
                 # Patch pass: time-sliced rewrite. Each assigned interval's local is rewritten ONLY within
                 # [first, last] (inclusive of last's 7-byte instruction) — one walk for every interval since
                 # 6.7.20 (`_ra_patch_pass`). CHANGELOG [6.7.20]
                 _ra_patch_pass(S, iv_n, &iv_lidx, &iv_first, &iv_last, &iv_assigned, ra_pslots, ra_flc, ra_end);
+                # 6.8.0 — then the float class's references, into the bytes the general class's patch left: its
+                # shortcuts read the instruction after a store, which may be a general register's `mov rax, rbx` now.
+                if (fr_n > 0) { _fr_patch(S, ra_start, ra_end, ra_flc); }
             }
         }
     }
+    _frk_clear();   # 6.8.0: this fn's float emitter records are spent (`_frk_note`, parse/fn/body_pass.cyr)
     return 0;
 }
 # 6.7.18 — the NOP compaction, out of _PARSE_FN_DEF_IMPL (see _fn_lase). CHANGELOG [6.7.18]
@@ -4352,6 +4238,24 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
         }
     }
     return 0;
+}
+# The fn's frame in bytes, without the float class's save area (`_fr_saves_fix` puts it below this; 6.8.0): its
+# slots, rounded to 16. Out of PARSE_FN_DEF's end so the saves and the frame patch read one formula. CHANGELOG [6.8.0]
+fn _fn_frame_bytes(S): i64 {
+    var flc = GFLC(S);
+    # v6.3.37 (A3) — cover the inline-replay path's transient param-slot peak so a
+    # live runtime `push` can't alias it (inert on default builds — _flc_hwm stays 0).
+    if (_flc_hwm > flc) { flc = _flc_hwm; }
+    # v4.8.4-alpha6: #regalloc fns reserve an extra 8-byte slot at
+    # [rbp-8] for the saved rbx. Bumping flc by 1 pre-rounding keeps
+    # the 16-byte alignment formula valid — call-site rsp stays 16-
+    # aligned for SSE-safe callees.
+    if (_cur_fn_regalloc > 0) { flc = flc + _cur_fn_regalloc; }
+    # v5.5.36 Phase 2b — struct-returning fns reserve one extra
+    # 8-byte slot for the hidden retptr stash (between regalloc
+    # saves and regular locals).
+    if (_cur_fn_ret_stash > 0) { flc = flc + 1; }
+    return (flc * 8 + 15) & (0 - 16);
 }
 # 6.7.18 — _PARSE_FN_DEF_IMPL's signature-side and body-side pieces, each its own fn (this one and the eight below),
 # so that fn keeps headroom under the per-fn x86 jump tables (see _fn_lase). Moved verbatim; each call site keeps its
@@ -5116,6 +5020,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     S64(S + 0x1A0000, 0);  # v5.6.27: jump_src_cnt = 0 (per-fn compaction)
     S64(S + 0x1A2008, 0);  # v5.6.27: nop_run_cnt = 0
     if (_ra_rst_vec != 0) { vec_truncate(_ra_rst_vec, 0); }   # 6.7.20: this fn's restore blocks (`_ra_rst_note`)
+    _fr_saves_begin();   # 6.8.0: and the float class's save blocks (parse/fn/body_pass.cyr)
+    _frk_clear();        # 6.8.0: and its float emitter records: none outlives the fn that made it
     if (_nopf_vec != 0) { vec_truncate(_nopf_vec, 0); }       # 6.7.20: and its NOP fills (`_nopf_note`)
     S64(S + 0x1AC800, 0);  # v6.5.20: sw_tbl_cnt = 0 (per-fn switch-table repair)
     S64(S + 0x1A6010, GFCNT(S));  # v5.6.27: fn_start_fcnt baseline
@@ -5748,22 +5654,12 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
     _fn_lase(S, fn_start, bp_x86);
     _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
+    # 6.8.0 — Win64: the float class's callee saves, in a save area below the locals (parse/fn/body_pass.cyr
+    # `_fr_saves_fix`): the frame grows by their bytes. CHANGELOG [6.8.0]
+    var fr_save = _fr_saves_fix(S, _fn_frame_bytes(S));
     _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86);
     # Patch frame size
-    var flc = GFLC(S);
-    # v6.3.37 (A3) — cover the inline-replay path's transient param-slot peak so a
-    # live runtime `push` can't alias it (inert on default builds — _flc_hwm stays 0).
-    if (_flc_hwm > flc) { flc = _flc_hwm; }
-    # v4.8.4-alpha6: #regalloc fns reserve an extra 8-byte slot at
-    # [rbp-8] for the saved rbx. Bumping flc by 1 pre-rounding keeps
-    # the 16-byte alignment formula valid — call-site rsp stays 16-
-    # aligned for SSE-safe callees.
-    if (_cur_fn_regalloc > 0) { flc = flc + _cur_fn_regalloc; }
-    # v5.5.36 Phase 2b — struct-returning fns reserve one extra
-    # 8-byte slot for the hidden retptr stash (between regalloc
-    # saves and regular locals).
-    if (_cur_fn_ret_stash > 0) { flc = flc + 1; }
-    var fsz = (flc * 8 + 15) & (0 - 16);
+    var fsz = _fn_frame_bytes(S) + fr_save;
     # v6.2.27: #naked emitted no ESUBRSP (frame_patch stayed 0) → nothing to patch.
     if (_cur_fn_naked == 0) { EPATCHFRAME(S, frame_patch, fsz); }
     # Record fn code end (v4.4.0 DCE) — this is GCP after epilogue + LASE + frame patch.

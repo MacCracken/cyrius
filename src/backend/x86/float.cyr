@@ -166,12 +166,13 @@ fn EFSPILL(S, k): i64 {
     EPUSHR(S);
     return GCP(S) * 64 + l;
 }
-# The float operand of a unary operation, in rax, to xmm0. Nothing reads rax after it.
+# The float operand of a unary operation, in rax, to xmm0. Nothing reads rax after it: every caller's operation writes
+# its result there (6.8.0: recorded, `_frk_note`).
 fn EFARG(S, k): i64 {
     var l = _fx_at(S, k);
     if (l != 0) { SCP(S, GCP(S) - l); }
     _IR_REC0(S, IR_RAW_EMIT);
-    if (l == 0) { _fx_mov(S, k, 0); }
+    if (l == 0) { _frk_note(GCP(S), 1); _fx_mov(S, k, 0); }
     return 0;
 }
 # movq / movd xmm<x>, rax
@@ -210,18 +211,22 @@ fn _fx_opnds(S, tk, k): i64 {
         if (_fx_s != 0) { r = r + 3; }
         SCP(S, GCP(S) - r);
     }
+    # 6.8.0: each move of rax into an xmm register here leaves rax dead (the pop or the operation's result writes it
+    # next), and the right operand's xmm1 of the held form is read once, by the operation that follows: recorded for
+    # the float register class (`_frk_note`, parse/fn/body_pass.cyr). CHANGELOG [6.8.0]
     if (t >= 0) {
         _fx_left(S, tk, k, t);
         _fx_d = t;
         _IR_REC0(S, IR_RAW_EMIT);
-        if (r == 0) { _fx_mov(S, k, 1); }
+        if (r == 0) { _frk_note(GCP(S), 2); _fx_mov(S, k, 1); }
         return 0;
     }
     _IR_REC0(S, IR_RAW_EMIT);
-    if (r != 0) { _fx_movaps(S, 1, _fx_s); } else { _fx_mov(S, k, 1); }
+    if (r != 0) { _fx_movaps(S, 1, _fx_s); } else { _frk_note(GCP(S), 1); _fx_mov(S, k, 1); }
     _fx_s = 1;
     EPOPR(S);
     _IR_REC0(S, IR_RAW_EMIT);
+    _frk_note(GCP(S), 1);
     _fx_mov(S, k, 0);
     return 0;
 }
@@ -243,7 +248,12 @@ fn _fx_left(S, tk, k, t): i64 {
     _fx_shift(S, p, a + n - p);
     var c = GCP(S);
     SCP(S, a);
-    if (n > 3) { _fx_mov(S, k, t); }
+    # 6.8.0: the move that replaces the push leaves rax dead when the right operand's code, read back by `_fx_scan`,
+    # begins by writing rax from nothing it holds (`_fx_wrax`); recorded for the float register class. CHANGELOG [6.8.0]
+    if (n > 3) {
+        if (a + n < c) { if (_fx_wrax(a + n) == 1) { _frk_note(a, 1); } }
+        _fx_mov(S, k, t);
+    }
     elif (n == 3) { _fx_movaps(S, t, m); }
     SCP(S, c);
     _xdepth = _xdepth - 1;
@@ -1509,5 +1519,604 @@ fn EMIT_F64V_FMADD(S, vbase): i64 {
     _VK_FMADD_BODY(S, vbase, 0x66, 0xF2);     # movupd, mulpd, addpd
     _VK_CLOSE(S, top, 2);
     if (tail == 1) { _VK_FMADD_TAIL(S, vbase, 0xF2, 0xF2, 2); }   # movsd, mulsd, addsd
+    return 0;
+}
+
+# ================================================================
+# THE FLOAT REGISTER CLASS — x86: float locals in xmm6-xmm15 (6.8.0)
+# ================================================================
+# The x86 half of the contract written down above `_fr_pick` (parse/fn/body_pass.cyr). System V saves no xmm register
+# across a call; Win64 (PE, and UEFI under it) keeps xmm6-xmm15, so there a fn saves the ones it used (`EFREG_SAVES`)
+# and the class is on only when every save and restore block is in place (`_frx_ready`). An interval holding a call is
+# refused on both (`_fr_pick`). xmm0-xmm5 stay the float temporaries'; the only emitters naming xmm6 or xmm7 are the
+# 7th and 8th vector arguments' (`ELOAD_F64V2_TO_XMM` and kin; System V only — Win64 passes a vector by address), and
+# an interval holding any instruction that names xmm6-xmm15 is refused (`EFREG_SCAN`). CHANGELOG [6.8.0]
+fn EFREG_NREG(S): i64 {
+    if (_TARGET_PE != 0) { if (_frx_ready(S) == 0) { return 0; } }
+    return 10;
+}
+fn EFREG_CALLEE_SAVED(S): i64 {
+    if (_TARGET_PE != 0) { return 1; }
+    return 0;
+}
+
+# ── Win64: the save and restore blocks (6.8.0; the why: `_fr_saves_fix`, parse/fn/body_pass.cyr) ───────────────────
+# A block is ten instructions, register xmm(6 + j) at offset `_frx_off(j)`: `movups [rbp+d], xmmK` in the prologue,
+# `movups xmmK, [rbp+d]` at an exit — 0F 11 / 0F 10, REX 44 from xmm8, ModR/M mod 10 rm 101, disp32: 7 bytes for xmm6
+# and xmm7, 8 for the rest, 78 in all. It is laid down as NOPs of the same lengths (`0F 1F 80 d32`, `0F 1F 84 00 d32`)
+# and the fn's end writes the used registers' moves over the first ones. movups, not movaps: the save area is only as
+# aligned as rbp.
+fn _frx_off(j): i64 {
+    if (j < 2) { return j * 7; }
+    return j * 8 - 2;
+}
+# Lay a block down here (EREGALLOC_SAVE: `rst` 0, the save block; EREGALLOC_RESTORE / ETAILJMP: `rst` 1). None once
+# the fn's range holds another's code (`_cur_fn_has_closure`: the class is off there and nothing compacts the fn), and
+# none at an exit while the fn has no float slot (`_fr_any`: the class has nothing to give a register; `_frx_gap`).
+fn _frx_emit(S, rst): i64 {
+    if (_cur_fn_has_closure != 0) { return 0; }
+    if (rst == 1) { if (_fr_any(S, _ra_slots(S)) == 0) { _frx_gap = 1; return 0; } }
+    if (rst == 0) { _frx_save_at = GCP(S); _frx_on = 1; } else { vec_push(_frx_rst, GCP(S)); }
+    E8(S, 0x0F00000000801F0F);   # nop [rax+0] (xmm6's slot), and the first byte of xmm7's
+    E3(S, 0x00801F);             # the rest of xmm7's
+    E3(S, 0);
+    var j = 2;
+    while (j < 10) {
+        E8(S, 0x0000000000841F0F);   # nop [rax+rax+0] (xmm8 to xmm15)
+        j = j + 1;
+    }
+    return 0;
+}
+# 1 when the 78 bytes at `cp` are still the NOP block `_frx_emit` laid down.
+fn _frx_intact(S, cp): i64 {
+    if (cp < 0 || cp + 78 > GCP(S)) { return 0; }
+    var j = 0;
+    while (j < 10) {
+        var b = _codebuf_base + cp + _frx_off(j);
+        if (load8(b) != 0x0F || load8(b + 1) != 0x1F) { return 0; }
+        var q = 3;
+        if (j < 2) {
+            if (load8(b + 2) != 0x80) { return 0; }
+        } else {
+            if (load8(b + 2) != 0x84 || load8(b + 3) != 0) { return 0; }
+            q = 4;
+        }
+        if (load32(b + q) != 0) { return 0; }
+        j = j + 1;
+    }
+    return 1;
+}
+# 1 when this fn laid down its save block and every block it laid down is still in place (no emission was rewound
+# over one).
+fn _frx_blocks_ok(S): i64 {
+    if (_frx_on == 0) { return 0; }
+    if (_frx_intact(S, _frx_save_at) == 0) { return 0; }
+    var n = vec_len(_frx_rst);
+    var i = 0;
+    while (i < n) {
+        if (_frx_intact(S, vec_get(_frx_rst, i)) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# 1 when the class may give out a register: the blocks are in place and every exit has one (none was passed by while
+# the fn had no float slot), so each exit restores what the prologue saved.
+fn _frx_ready(S): i64 {
+    if (_frx_gap != 0) { return 0; }
+    if (vec_len(_frx_rst) == 0) { return 0; }
+    return _frx_blocks_ok(S);
+}
+# Write the first `k` instructions of the block at `cp` (`op` 0x11 a save, 0x10 a restore) for a save area below
+# `base`: register xmm(6 + j) at [rbp - base - 16 (j + 1)].
+fn _frx_fill(cp, k, base, op): i64 {
+    var j = 0;
+    while (j < k) {
+        var b = _codebuf_base + cp + _frx_off(j);
+        if (j >= 2) { store8(b, 0x44); b = b + 1; }
+        store8(b, 0x0F);
+        store8(b + 1, op);
+        store8(b + 2, 0x85 + ((j + 6) & 7) * 8);
+        var d = 0 - (base + 16 * (j + 1));
+        store8(b + 3, d & 0xFF);
+        store8(b + 4, (d >> 8) & 0xFF);
+        store8(b + 5, (d >> 16) & 0xFF);
+        store8(b + 6, (d >> 24) & 0xFF);
+        j = j + 1;
+    }
+    return 0;
+}
+# The rest of the block at `cp` past the first `k` instructions is one NOP run the compactor deletes, while its table
+# has room (left in place, the NOPs are still a valid block).
+fn _frx_run(S, cp, k): i64 {
+    var a = cp + _frx_off(k);
+    var ln = 78 - _frx_off(k);
+    if (ln <= 0) { return 0; }
+    var nc = L64(S + 0x1A2008);
+    if (nc >= 1023) { return 0; }
+    S64(S + 0x1A2010 + nc * 16, a);
+    S64(S + 0x1A2010 + nc * 16 + 8, ln);
+    S64(S + 0x1A2008, nc + 1);
+    return 0;
+}
+# 1 when an entry of `_frx_rst` before index `i` holds position `r` (a block laid down again where a rewound one stood
+# is recorded twice; it is written once and its run recorded once).
+fn _frx_seen(i, r): i64 {
+    var j = 0;
+    while (j < i) {
+        if (vec_get(_frx_rst, j) == r) { return 1; }
+        j = j + 1;
+    }
+    return 0;
+}
+# The saves (see the contract): the used registers [0, k) saved and restored, the rest of each block a NOP run.
+# Returns the bytes the frame grows by: 16 a register. A fn the class was off for (`EFREG_NREG`: `_frx_ready` 0) has
+# `k` 0 — its blocks are all NOP runs; one whose blocks are not all in place keeps them as NOPs.
+fn EFREG_SAVES(S, k, base): i64 {
+    if (_frx_blocks_ok(S) == 0) { return 0; }
+    if (_frx_ready(S) == 0) { k = 0; }
+    _frx_fill(_frx_save_at, k, base, 0x11);
+    _frx_run(S, _frx_save_at, k);
+    var n = vec_len(_frx_rst);
+    var i = 0;
+    while (i < n) {
+        var r = vec_get(_frx_rst, i);
+        if (_frx_seen(i, r) == 0) {
+            _frx_fill(r, k, base, 0x10);
+            _frx_run(S, r, k);
+        }
+        i = i + 1;
+    }
+    return k * 16;
+}
+
+# The float emitters' records (`_frk_vec`, parse/fn/body_pass.cyr): `cp * 4 + kind` for the move into an xmm register
+# that starts at `cp` — kind 1: rax is dead after it; kind 2: so is the xmm1 it fills, read once by the operation
+# right after it.
+fn _frk_note(cp, kind): i64 {
+    if (_frk_vec == 0) { _frk_vec = vec_new(); }
+    vec_push(_frk_vec, cp * 4 + kind);
+    _frk_sorted = 0;
+    return 0;
+}
+# The kind recorded for the move at `cp`, 0 = none. Two records at one position (an emission taken back and made
+# again) answer the smaller kind.
+fn _frk_kind(cp): i64 {
+    if (_frk_vec == 0) { return 0; }
+    var n = vec_len(_frk_vec);
+    if (_frk_sorted == 0) { _frk_sort(n); }
+    var lo = 0;
+    var hi = n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if ((vec_get(_frk_vec, mid) >> 2) < cp) { lo = mid + 1; } else { hi = mid; }
+    }
+    if (lo >= n) { return 0; }
+    var e = vec_get(_frk_vec, lo);
+    if ((e >> 2) != cp) { return 0; }
+    return e & 3;
+}
+fn _frk_sort(n): i64 {
+    var i = 1;
+    while (i < n) {
+        var k = vec_get(_frk_vec, i);
+        var j = i - 1;
+        var done = 0;
+        while (j >= 0 && done == 0) {
+            var v = vec_get(_frk_vec, j);
+            if (v > k) { vec_set(_frk_vec, j + 1, v); j = j - 1; } else { done = 1; }
+        }
+        vec_set(_frk_vec, j + 1, k);
+        i = i + 1;
+    }
+    _frk_sorted = 1;
+    return 0;
+}
+
+# 1 when the instruction at code offset `at` writes rax from nothing rax held: a frame load or lea, an immediate,
+# `xor eax, eax`, a move from another general register. The float register class's store and copy shortcuts and
+# `_fx_left`'s record ask it of the instruction after the one they drop.
+fn _fx_wrax(at): i64 {
+    var b = _codebuf_base + at;
+    var o = load8(b);
+    if (o == 0xB8) { return 1; }                                          # mov eax, imm32
+    if (o == 0x31) { if (load8(b + 1) == 0xC0) { return 1; } return 0; }  # xor eax, eax
+    if (o != 0x48 && o != 0x4C) { return 0; }
+    var o1 = load8(b + 1);
+    var m = load8(b + 2);
+    if (o == 0x48) {
+        if (o1 == 0xB8) { return 1; }                                     # movabs rax, imm64
+        if (o1 == 0x8B || o1 == 0x8D) { if (m == 0x85) { return 1; } }    # mov / lea rax, [rbp+disp32]
+    }
+    if (o1 == 0x89) { if ((m & 0xC7) == 0xC0) { if (m != 0xC0 || o == 0x4C) { return 1; } } }   # mov rax, r
+    return 0;
+}
+
+# The scan (see the contract): a byte search for every `[rbp+disp32]` reference (field 3), then one walk by
+# instruction over [lo, hi) — the switch tables stepped over as RA_SCAN_LOOPS does — for the whole-word moves (fields
+# 0-2), the calls, the instructions naming xmm6-xmm15, the backward branches, and the span of every jump the NOP
+# compactor cannot repair (`_fr_uj_note`). -1 when the walk cannot be made.
+fn EFREG_SCAN(S, lo, hi, nslot): i64 {
+    var m = lo;
+    while (m + 5 <= hi) {
+        if ((load8(_codebuf_base + m) & 0xC7) == 0x85) {
+            var li = _fr_slot(load32(_codebuf_base + m + 1), 0);
+            if (li >= 0) { if (li < nslot) { _frs_set(3, li, _frs_get(3, li) + 1); } }
+        }
+        m = m + 1;
+    }
+    if (_fr_walk_begin(S, lo, hi) < 0) { return 0 - 1; }
+    var p = lo;
+    while (p < hi) {
+        if (_dw_ti < _dw_n) {
+            var tl = _dw_table_at(p);
+            if (tl < 0) { return 0 - 1; }
+            if (tl > 0) { p = p + tl; continue; }
+        }
+        var n = DECODE_LEN(_codebuf_base, p);
+        if (n <= 0) { return 0 - 1; }
+        if (_dl_c >= 0x80) {
+            var tg = _cf_jump_target(_codebuf_base, p);
+            if (tg >= lo) { if (tg < p) {
+                    if (_frs_bn >= 128) { return 0 - 1; }
+                    store64(_frs_at(10) + _frs_bn * 8, tg);
+                    store64(_frs_at(11) + _frs_bn * 8, p);
+                    _frs_bn = _frs_bn + 1;
+                } }
+            if (tg >= 0) { _fr_uj_note(S, p, n, tg); }
+        }
+        if (n == 7) { _fr_move_ref(p, nslot); }
+        _fr_kinds(p);
+        p = p + n;
+    }
+    if (p != hi) { return 0 - 1; }
+    return 0;
+}
+# The walk's switch tables: this fn's own registry (x86/decode.cyr `_dw_begin`); -1 when it overflowed.
+fn _fr_walk_begin(S, lo, hi): i64 {
+    _dw_tbl = S + 0x1AC808;
+    _dw_tn = L64(S + 0x1AC800);
+    if (_dw_tn > 256) { _dw_tn = 0 - 1; }
+    return _dw_begin(lo, hi);
+}
+# ⛔ A NOP RUN INSIDE A JUMP THE COMPACTOR CANNOT REPAIR IS NEVER RECORDED. The compactor (`_fn_nop_compact`) repairs
+# the rel32 of every jump its emitter recorded (EJCC, EJMP, EJMP0, ECALLTO: S + 0x1A0008), and nothing else: a short
+# jump an emitter wrote as bytes (`jne +7` over a fixed sequence) or a raw rel32 (the batch kernels' loop `jge`,
+# `_VK_HEAD`) keeps its distance while the bytes between it and its target shrink. A rewrite of a stash slot read in
+# a kernel's loop (`mov rdx, [slot]` -> `movq rdx, xmm6`) left its 2-byte NOP run there, the compactor deleted it, and
+# the loop's exit landed inside the next instruction (a SIGSEGV on x86_64 macOS, crossos/f32_into_f64_widens.tcyr,
+# where the slot numbering put the class on that slot). So the walk notes the span of each such jump, and a NOP run
+# that overlaps one stays in place, executed. CHANGELOG [6.8.0]
+fn _fr_uj_note(S, p, n, tg): i64 {
+    if (_fr_jump_known(S, p) == 1) { return 0; }
+    var a = p + n;
+    var b = tg;
+    if (b < a) { a = tg; b = p + n; }
+    vec_push(_frs_uj, a);
+    vec_push(_frs_uj, b);
+    return 0;
+}
+# 1 when the jump at `p` is a rel32 whose displacement the compactor's table holds (S + 0x1A0008, this fn's).
+fn _fr_jump_known(S, p): i64 {
+    var q = p;
+    var o = load8(_codebuf_base + q);
+    while (o == 0x66 || o == 0xF2 || o == 0xF3 || (o & 0xF0) == 0x40) { q = q + 1; o = load8(_codebuf_base + q); }
+    var d = 0 - 1;
+    if (o == 0xE9) { d = q + 1; }
+    if (o == 0x0F) { d = q + 2; }
+    if (d < 0) { return 0; }
+    var c = L64(S + 0x1A0000);
+    if (c > 1024) { c = 1024; }
+    var i = 0;
+    while (i < c) {
+        if (L64(S + 0x1A0008 + i * 8) == d) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 when [a, e) overlaps a span `_fr_uj_note` recorded.
+fn _fr_in_uj(a, e): i64 {
+    var n = vec_len(_frs_uj);
+    var i = 0;
+    while (i < n) {
+        if (a < vec_get(_frs_uj, i + 1)) { if (vec_get(_frs_uj, i) < e) { return 1; } }
+        i = i + 2;
+    }
+    return 0;
+}
+# The slot a whole-word general-register move `48|4C 8B|89 <mod 10, rm 101> disp32` at `p` names, or -1.
+fn _fr_move_slot(p): i64 {
+    var b = _codebuf_base + p;
+    var x = load8(b);
+    if (x != 0x48 && x != 0x4C) { return 0 - 1; }
+    var o = load8(b + 1);
+    if (o != 0x8B && o != 0x89) { return 0 - 1; }
+    if ((load8(b + 2) & 0xC7) != 0x85) { return 0 - 1; }
+    return _fr_slot(load32(b + 3), 1);
+}
+fn _fr_move_ref(p, nslot): i64 {
+    var li = _fr_move_slot(p);
+    if (li < 0 || li >= nslot) { return 0; }
+    _frs_set(0, li, _frs_get(0, li) + 1);
+    if (_frs_get(1, li) < 0) { _frs_set(1, li, p); }
+    _frs_set(2, li, p);
+    return 0;
+}
+# A call (`call`, `int`, `syscall`, `sysenter`) or an instruction naming xmm6-xmm15, recorded at `p`.
+fn _fr_kinds(p): i64 {
+    var b = _codebuf_base + p;
+    var o = load8(b);
+    while (o == 0x66 || o == 0xF2 || o == 0xF3) { b = b + 1; o = load8(b); }
+    var rex = 0;
+    if ((o & 0xF0) == 0x40) { rex = o; b = b + 1; o = load8(b); }
+    if (o == 0xE8 || o == 0xCD) { vec_push(_frs_calls, p); return 0; }
+    if (o == 0xFF) {
+        var r = (load8(b + 1) >> 3) & 7;
+        if (r == 2 || r == 3) { vec_push(_frs_calls, p); }
+        return 0;
+    }
+    if (o != 0x0F) { return 0; }
+    var o2 = load8(b + 1);
+    if (o2 == 0x05 || o2 == 0x34) { vec_push(_frs_calls, p); return 0; }
+    if (_fr_x6(o2, rex, b + 2) == 1) { vec_push(_frs_x6, p); }
+    return 0;
+}
+# 1 when the 0F-map instruction `o2` (its ModR/M at `mp`, unless it has none) may name xmm6-xmm15: either register
+# field 6 or above — a general register's field read as an xmm one only refuses more. fxsave / xrstor and the rest of
+# 0F AE touch every register.
+fn _fr_x6(o2, rex, mp): i64 {
+    if (o2 == 0xAE) { return 1; }
+    if (_fr_gpr_0f(o2) == 1) { return 0; }
+    var q = mp;
+    if (o2 == 0x38 || o2 == 0x3A) { q = q + 1; }
+    var md = load8(q);
+    if (((md >> 3) & 7) + ((rex >> 2) & 1) * 8 >= 6) { return 1; }
+    if ((md >> 6) == 3) { if ((md & 7) + (rex & 1) * 8 >= 6) { return 1; } }
+    return 0;
+}
+# 1 for an integer instruction of the 0F map, or one with no ModR/M: never an xmm register.
+fn _fr_gpr_0f(o2): i64 {
+    if (o2 == 0x0B || o2 == 0x1F || o2 == 0x31 || o2 == 0xA2 || o2 == 0x77) { return 1; }
+    if (o2 >= 0x40 && o2 <= 0x4F) { return 1; }   # cmovcc
+    if (o2 >= 0x80 && o2 <= 0x9F) { return 1; }   # jcc rel32, setcc
+    if (o2 >= 0xA3 && o2 <= 0xBF) { return 1; }   # bt*, shld / shrd, imul, cmpxchg, movzx / movsx, bsf / bsr
+    if (o2 >= 0xC0 && o2 <= 0xC1) { return 1; }   # xadd
+    if (o2 >= 0xC8 && o2 <= 0xCF) { return 1; }   # bswap
+    return 0;
+}
+
+# The rewrite (see the contract): one walk by instruction; every whole-word move of a slot with a register is
+# rewritten in place. A move of general register r becomes `movq r, xmmK` / `movq xmmK, r` (5 bytes), and three
+# shapes lose the trip through rax:
+#   L1  `mov rax, [s]; movq xmm1, rax; op xmmD, xmm1` (kind 2: xmm1 read once)  -> `op xmmD, xmmK`
+#   L2  `mov rax, [s]; movq xmmN, rax` (rax dead after it: kind 1 or 2)        -> `movaps xmmN, xmmK`
+#   L3  `mov rax, [s]; mov [d], rax` (d has a register too, rax dead after)     -> `movaps xmmD, xmmK`
+#   S1  `movq rax, xmm0; mov [s], rax` (rax dead after)                         -> `movaps xmmK, xmm0`
+# "rax dead after" is the float emitters' record for L1 / L2 (`_frk_kind`), and for L3 / S1 an instruction right after
+# the store that writes rax from nothing it held (`_fx_wrax`). None is taken across a landing: a jump to the move or
+# the operation after the load, or to the store after the `movq`, would arrive without the rewritten value. What the
+# new instruction leaves of the old range is one NOP run, recorded for the compactor while its table has room.
+# The walk is proven to read [lo, hi) to its end BEFORE a byte is written (`_fr_patch_walkable`): a walk that failed
+# half-way left a slot rewritten up to there and in memory after it. -1 = refused, nothing written (the class is off
+# for the fn); a failure after that is an internal error (`_fr_patch_lost`). CHANGELOG [6.8.0]
+fn EFREG_PATCH(S, lo, hi, nslot): i64 {
+    if (_fr_patch_walkable(S, lo, hi) == 0) { return 0 - 1; }
+    _fr_walk_begin(S, lo, hi);
+    var p = lo;
+    var pv = 0 - 1;
+    while (p < hi) {
+        if (_dw_ti < _dw_n) {
+            var tl = _dw_table_at(p);
+            if (tl < 0) { return _fr_patch_lost(); }
+            if (tl > 0) { p = p + tl; pv = 0 - 1; continue; }
+        }
+        var n = DECODE_LEN(_codebuf_base, p);
+        if (n <= 0) { return _fr_patch_lost(); }
+        var e = p + n;
+        if (n == 7) {
+            var li = _fr_move_slot(p);
+            if (li >= 0 && li < nslot) {
+                if (_frs_get(4, li) >= 0) {
+                    e = _fr_rw(S, p, pv, li, hi);
+                    pv = 0 - 1;
+                    p = e;
+                    continue;
+                }
+            }
+        }
+        pv = p;
+        p = e;
+    }
+    return 0;
+}
+# 1 when EFREG_PATCH's walk reads [lo, hi) to exactly its end: the same switch-table steps and lengths, no write.
+fn _fr_patch_walkable(S, lo, hi): i64 {
+    if (_fr_walk_begin(S, lo, hi) < 0) { return 0; }
+    var p = lo;
+    while (p < hi) {
+        if (_dw_ti < _dw_n) {
+            var tl = _dw_table_at(p);
+            if (tl < 0) { return 0; }
+            if (tl > 0) { p = p + tl; continue; }
+        }
+        var n = DECODE_LEN(_codebuf_base, p);
+        if (n <= 0) { return 0; }
+        p = p + n;
+    }
+    if (p != hi) { return 0; }
+    return 1;
+}
+# The walk failed after rewrites: the bytes it wrote are decodable (a move and a NOP run), so this is a compiler bug.
+fn _fr_patch_lost(): i64 {
+    PRSTR("error: internal: EFREG_PATCH lost its walk after rewriting (the float register class)\n");
+    _die(1);
+    return 0;
+}
+# Rewrite the move at `p` of slot `li` (the instruction before it at `pv`, -1 = none known); returns the end of what
+# was rewritten.
+fn _fr_rw(S, p, pv, li, hi): i64 {
+    var k = _frs_get(4, li);
+    var b = _codebuf_base + p;
+    var r = ((load8(b + 2) >> 3) & 7) + (load8(b) & 4) * 2;   # the general register (REX.R)
+    vec_push(_frs_rw, p);
+    if (load8(b + 1) == 0x8B) {
+        if (r == 0) {
+            var e = _fr_rw_load(S, p, k, hi);
+            if (e > 0) { return e; }
+        }
+        _fr_movq(p, k, r, 0x7E);                                  # movq r, xmmK
+    } else {
+        if (r == 0) { if (pv >= 0) { if (pv == p - 5) {
+                    if (_fr_s1(S, pv, p, k, hi) == 1) { return p + 7; }
+                } } }
+        _fr_movq(p, k, r, 0x6E);                                  # movq xmmK, r
+    }
+    _fr_fill(S, p + 5, p + 7);
+    return p + 7;
+}
+# The load shortcuts L1, L2, L3 for `mov rax, [s]` at `p` (s in xmm`k`): the end of the rewrite, or 0 for none.
+fn _fr_rw_load(S, p, k, hi): i64 {
+    var q = p + 7;
+    if (q + 4 > hi) { return 0; }
+    if (IS_JUMP_TARGET(S, q) == 1) { return 0; }
+    var b = _codebuf_base + q;
+    if (load8(b) == 0x48 && load8(b + 1) == 0x89 && load8(b + 2) == 0x85) {    # L3
+        var d = _fr_slot(load32(b + 3), 1);
+        if (d < 0 || d >= 256 || q + 7 >= hi) { return 0; }
+        var kd = _frs_get(4, d);
+        if (kd < 0) { return 0; }
+        if (_fx_wrax(q + 7) == 0) { return 0; }
+        vec_push(_frs_rw, q);
+        _fr_fill(S, p + _fr_movaps(p, kd, k), q + 7);
+        return q + 7;
+    }
+    var kind = _frk_kind(q);
+    if (kind == 0) { return 0; }
+    var ml = _fr_movin(q);
+    if (ml == 0) { return 0; }
+    var x = (load8(b + ml - 1) >> 3) & 7;
+    var o = q + ml;
+    if (kind == 2 && x == 1 && o + 5 <= hi) {                               # L1
+        if (IS_JUMP_TARGET(S, o) == 0) {
+            var ol = _fr_op_x1(o);
+            if (ol > 0) {
+                _fr_fill(S, p + _fr_op_put(p, o, k), o + ol);
+                return o + ol;
+            }
+        }
+    }
+    _fr_fill(S, p + _fr_movaps(p, x, k), o);                                 # L2
+    return o;
+}
+# The length of `movq xmmN, rax` (66 48 0F 6E, 5) or `movd xmmN, eax` (66 0F 6E, 4) at `q`, N 0-7; else 0.
+fn _fr_movin(q): i64 {
+    var b = _codebuf_base + q;
+    if (load8(b) != 0x66) { return 0; }
+    var o = 1;
+    if (load8(b + 1) == 0x48) { o = 2; }
+    if (load8(b + o) != 0x0F || load8(b + o + 1) != 0x6E) { return 0; }
+    if ((load8(b + o + 2) & 0xC7) != 0xC0) { return 0; }
+    return o + 3;
+}
+# The length of a float operation at `o` whose source is xmm1 and whose destination is xmm0-xmm5: addsd / subsd /
+# mulsd / divsd (F2 0F 58|5C|59|5E), the ss forms (F3), ucomisd (66 0F 2E), ucomiss (0F 2E); else 0.
+fn _fr_op_x1(o): i64 {
+    var b = _codebuf_base + o;
+    var f = load8(b);
+    var n = 1;
+    if (f == 0xF2 || f == 0xF3 || f == 0x66) { n = 2; } elif (f != 0x0F) { return 0; }
+    if (load8(b + n - 1) != 0x0F) { return 0; }
+    var c = load8(b + n);
+    if (f == 0xF2 || f == 0xF3) {
+        if (c != 0x58 && c != 0x59 && c != 0x5C && c != 0x5E) { return 0; }
+    } elif (c != 0x2E) { return 0; }
+    var md = load8(b + n + 1);
+    if ((md & 0xC7) != 0xC1) { return 0; }
+    if (((md >> 3) & 7) > 5) { return 0; }
+    return n + 2;
+}
+# Write at `p` the operation at `o` with its source xmm1 replaced by xmm`k`; its length.
+fn _fr_op_put(p, o, k): i64 {
+    var s = _codebuf_base + o;
+    var f = load8(s);
+    var n = 0;
+    if (f != 0x0F) { n = 1; }
+    var c = load8(s + n + 1);
+    var md = (load8(s + n + 2) & 0xF8) | (k & 7);
+    var d = _codebuf_base + p;
+    var w = 0;
+    if (n == 1) { store8(d, f); w = 1; }
+    if (k >= 8) { store8(d + w, 0x41); w = w + 1; }
+    store8(d + w, 0x0F);
+    store8(d + w + 1, c);
+    store8(d + w + 2, md);
+    return w + 3;
+}
+# S1 for the store at `p` (its slot in xmm`k`), `movq rax, xmm0` at `pv`: 1 when rewritten.
+fn _fr_s1(S, pv, p, k, hi): i64 {
+    var b = _codebuf_base + pv;
+    if (load32(b) != 0x7E0F4866 || load8(b + 4) != 0xC0) { return 0; }   # movq rax, xmm0
+    if (p + 7 + 3 > hi) { return 0; }
+    if (IS_JUMP_TARGET(S, p) == 1) { return 0; }
+    if (_fx_wrax(p + 7) == 0) { return 0; }
+    _fr_fill(S, pv + _fr_movaps(pv, k, 0), p + 7);
+    return 1;
+}
+# Write `movaps xmm<d>, xmm<s>` at `p`; its length (3, or 4 with a REX).
+fn _fr_movaps(p, d, s): i64 {
+    var b = _codebuf_base + p;
+    var w = 0;
+    if (d >= 8 || s >= 8) { store8(b, 0x40 | ((d >> 3) << 2) | (s >> 3)); w = 1; }
+    store8(b + w, 0x0F);
+    store8(b + w + 1, 0x28);
+    store8(b + w + 2, 0xC0 | ((d & 7) << 3) | (s & 7));
+    return w + 3;
+}
+# Write `movq r64, xmm<k>` (`o` 7E) or `movq xmm<k>, r64` (6E) at `p`, general register `r`: 5 bytes.
+fn _fr_movq(p, k, r, o): i64 {
+    var b = _codebuf_base + p;
+    store8(b, 0x66);
+    store8(b + 1, 0x48 | ((k >> 3) << 2) | (r >> 3));
+    store8(b + 2, 0x0F);
+    store8(b + 3, o);
+    store8(b + 4, 0xC0 | ((k & 7) << 3) | (r & 7));
+    return 5;
+}
+# NOPs over [a, e) — the long forms, so an unharvested run executes as few instructions as it can — and one NOP run
+# recorded for the compactor while its table has room (below the 1,023 runs past which it leaves the fn alone), unless
+# it lies inside a jump the compactor cannot repair (`_fr_in_uj`).
+fn _fr_fill(S, a, e): i64 {
+    if (e <= a) { return 0; }
+    var p = a;
+    while (p < e) {
+        var n = e - p;
+        if (n > 8) { n = 8; }
+        _fr_nop(p, n);
+        p = p + n;
+    }
+    if (_fr_in_uj(a, e) == 1) { return 0; }
+    var c = L64(S + 0x1A2008);
+    if (c < 1023) {
+        S64(S + 0x1A2010 + c * 16, a);
+        S64(S + 0x1A2010 + c * 16 + 8, e - a);
+        S64(S + 0x1A2008, c + 1);
+    }
+    return 0;
+}
+# One NOP of `n` bytes, 1-8, at `p`: 90, 66 90, 0F 1F 00, 0F 1F 40 00, 0F 1F 44 00 00, 66 0F 1F 44 00 00,
+# 0F 1F 80 00 00 00 00, 0F 1F 84 00 00 00 00 00.
+fn _fr_nop(p, n): i64 {
+    var b = _codebuf_base + p;
+    var i = 0;
+    while (i < n) { store8(b + i, 0); i = i + 1; }
+    if (n == 1) { store8(b, 0x90); return 0; }
+    if (n == 2) { store8(b, 0x66); store8(b + 1, 0x90); return 0; }
+    var o = 0;
+    if (n == 6) { store8(b, 0x66); o = 1; }
+    store8(b + o, 0x0F);
+    store8(b + o + 1, 0x1F);
+    if (n == 4) { store8(b + 2, 0x40); }
+    if (n == 5 || n == 6) { store8(b + o + 2, 0x44); }
+    if (n == 7) { store8(b + 2, 0x80); }
+    if (n == 8) { store8(b + 2, 0x84); }
     return 0;
 }
