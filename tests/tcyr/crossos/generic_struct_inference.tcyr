@@ -349,7 +349,7 @@ fn run_call_fields(): i64 {
     var r0 = mk8(6).b;
     assert_eq(r0, 0 - 3, "CF C0: `var r0 = mk8(6).b;`, an i8 field sign-extended");
     assert_eq(plus1(mk8(7).a), 8, "CF C0: `plus1(mk8(7).a)` as an argument (was \"expected ')'\")");
-    assert_eq(id1(mk8(7).a), 8, "CF C0: `id1(mk8(7).a)`, a generic: the field binds T = i64");
+    assert_eq(id1(mk8(7).a), 8, "CF C0: `id1(mk8(7).a)`, a generic: the i32 field binds i32 (a31; i64 to 6.7.24)");
     assert_eq(mk8(5).tot(), 2, "CF C0: `mk8(5).tot()`, a method on the result (a <= 8 B self by value)");
     var r2 = mk3(4).c;
     assert_eq(r2, 6, "CF C2: `var r2 = mk3(4).c;`, a 24 B retptr result");

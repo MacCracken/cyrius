@@ -330,6 +330,24 @@ the false warning *assigning non-pointer to typed pointer*: code that wanted the
 another struct take the first word. No file in the cyrius repo or in the twelve folded stdlib libraries changes
 (measured).
 
+#### A field declared with a scalar type binds a generic's `x: T` as that type (a31)
+
+With `fn ad<T>(a: T, b: T): T { return a + b; }` and `struct V { x: f64; y: i32; }`, `ad(v.x, v.x)` calls the `f64`
+instance — 3.0 for `v.x = 1.5`, what `var t: f64 = v.x; ad(t, t)` gives; through 6.7.24 it ran the i64 base and added the
+two doubles' bits (`f64_to` of it: 255 in the repro). So for every chain spelling — `p.x` through a `*V`, `G.x` of a
+global, `w.v.x` nested, `(v.x)`, `mk().x`, `b.v` of a `Box<f64>`, a union's or a tuple's `f64` — on every call path
+(`var r = ad(v.x, ..)` now declares an `f64`, a top-level global's initializer too), and through a method leaf as its
+free call: `ad(o.mf(), ..)` with `fn mf(self): f64`, a generic method's `: T` at `f64`. A field declared `f32` binds
+`f32` (`sizeof(T)` 4, single-precision math; 8 and integer math on the bits before), and one declared `i8` / `i16` /
+`i32` its width, as a call declared `: i32` does: `sizeof(T)` of an `i32` field is 4 (8 before) and a `var r: T` in the
+instance narrows as in `g<i32>(..)` (a field of 2,000,000,000 doubled into it reads -294,967,296 where the i64 base kept
+4,000,000,000). A bound is met at the field's type: `gb(v.x)` with `fn gb<T: Show>` needs `impl Show for f64`, as
+`gb(t)` does (it ran `impl Show for i64` before); a mix with an integer (`ad(v.x, 2)`) warns at the `2` as `ad(t, 2)`
+does; a30's warning at `blend(v.x, 3.0)` goes (the f64 instance, no i64 base bound). Unchanged: an untyped, `i64`,
+unsigned (`u8` .. `u64`, no type argument) or `bool` field, a pointer field through `x: T`, a struct field, a stub
+generic's refusal, and a narrow LOCAL (still `i64`, 6.3.9). Write the type argument to keep the old instance:
+`ad<i64>(v.x, v.x)`. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

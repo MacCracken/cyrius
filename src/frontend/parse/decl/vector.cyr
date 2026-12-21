@@ -557,9 +557,25 @@ fn _acv_fld(S, ptr, ta): i64 {
     }
     var ft = GETFTYPE(S, si, _acv_f);
     if (ft > 0) { if (ft < 2048) { return _ic_pp_ok(S, ft); } }
+    if (ptr == 0) { if (ta < 0) { return _acv_fsc(S, si, _acv_f, ft); } }   # 6.8.0 (a31)
     if (ptr != 1) { return 0 - 8; }
     if (ta >= 0) { return 0 - 8; }
     return _ic_pscalar(_fld_ps_get(S, si, _acv_f));
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a31) — A FIELD DECLARED WITH A SCALAR TYPE BINDS A GENERIC'S `x: T` AS ITS TYPE DOES.
+# Through `x: T` the leaf field fi of struct si (`ft` its type cell, no struct, no `*S`): an `f64` field f64 (-9), an
+# `f32` one f32 (-10), as a local of the type binds, and a signed `i8` / `i16` / `i32` one its width, as a call declared
+# with it and a pointer to it bind — each marking `_gi_sc`, so every call path (an inlined body or not) reaches the
+# instance. Everything else is i64: an untyped, `i64`, `bool` or unsigned (no type argument) field, a pointer field (its
+# cell 0, no float kind), an array field (its cell below every width). `ad(v.x, v.x)` ran the i64 base on the double's
+# bits, and `sizeof(T)` of an `i32` field was 8. CHANGELOG [6.8.0]
+fn _acv_fsc(S, si, fi, ft): i64 {
+    var k = GFFK(S, si, fi);
+    if (k == 1) { return _ic_sc_mark(0 - 9); }
+    if (k == 2) { return _ic_sc_mark(0 - 10); }
+    if (GFUNS(S, si, fi) != 0) { return 0 - 8; }
+    if (ft == 0 - 1 || ft == 0 - 2 || ft == 0 - 4) { return _ic_sc_mark(ft); }
+    return 0 - 8;
 }
 # A method leaf (receiver struct `_acv_s`, name token `_acv_f`, `(` `_acv_o`): the struct it returns by value
 # (`_acv_mval`); through `p: *T` or a carrier also the struct a `: *S` one points at (`_acv_mptr`), and through `p: *T`
@@ -572,13 +588,34 @@ fn _acv_meth(S, ptr, ta): i64 {
     if (mf < 0) { return 0 - 8; }
     var v = _acv_mval(S, mf, rs, nt, o);
     if (v > 0) { return _ic_pp_ok(S, v); }
-    if (ptr == 0) { return 0 - 8; }
+    if (ptr == 0) {
+        if (ta < 0) { return _acv_msc(S, mf, rs, nt, o); }   # 6.8.0 (a31)
+        return 0 - 8;
+    }
     v = _acv_mptr(S, mf, rs, nt, o);
     if (v > 0) { return v; }
     if (ptr != 1) { return 0 - 8; }
     if (ta >= 0) { return 0 - 8; }
     if (GFTP(S, mf) != 0) { return 0 - 8; }
     return _ic_pscalar(_fn_ret_ps(mf));
+}
+# 6.8.0 (a31) — ... and a method leaf through `x: T` binds the scalar it returns, as its free call `P_m(&o)` does
+# (`_ic_call_rs`): a declared `: f64` / `: f32` / `: i8` / `: i16` / `: i32` that type, a generic method's `: T` the
+# f64 / f32 its step binds (a narrow instance keeps i64, as the free call's does); marking `_gi_sc` as a field leaf
+# does. `ad(o.mf(), o.mf())` ran the i64 base on the bits where `ad(P_mf(&o), P_mf(&o))` is 3. CHANGELOG [6.8.0]
+fn _acv_msc(S, mf, rs, nt, o): i64 {
+    var r = GFRS(S, mf);
+    if (GFTP(S, mf) != 0) {
+        var w = _gen_ret_tparam(S, mf);
+        if (w >= 0) {
+            var b = _mch_bind(S, mf, rs, nt, o, w);
+            if (b == 0 - 9 || b == 0 - 10) { return _ic_sc_mark(b); }
+            return 0 - 8;
+        }
+    }
+    if (r == 0 - 9 || r == 0 - 10) { return _ic_sc_mark(r); }
+    if (r == 0 - 1 || r == 0 - 2 || r == 0 - 4) { return _ic_sc_mark(r); }
+    return 0 - 8;
 }
 # A leaf through a `*..*T` of d stars (`ptr` 2 + d — a `pp: **T` or a `**G<T>` carrier): the word its field is declared
 # with or its method returns, read d stars down (`_ic_pp_deep`), as a field chain (`_ic_pp_chain`, `_tpl_chain`) and a
