@@ -413,6 +413,35 @@ keeps 6.7.16's D19; an untyped return of GL is its first word; an 8-byte struct 
 element and the return. No file in the cyrius repo but the release's own test rows, and none in the twelve folded
 stdlib libraries, changes (measured).
 
+#### A struct-typed field's value into a `*S` slot is the field's address; a frame's field returned and a temporary's field stop compiling (a34)
+
+With `struct O { s: P3; k; }`, the field value `GO.s` (and `o.s` through a `*O`, `w.o.s`, `(GO).s`, `gpo().s` of a `:
+*O` call, `fncall0(&gpo).s`, a `*O` field's `wp.o.s`, a handle's `q.s`) into a `*P3` slot of its own struct — a struct
+literal's `*P3` element `W { GO.s, 1 }` (named, `((GO.s))`, a nested leaf, a generic struct's `*T` at `T = P3`), `return
+GO.s;` from a fn returning `*P3` (an `#inline` fn's, a generic's at `T = P3`, a method's `self.s`), and `var h: *P3 =
+GO.s;` (in a fn, in the declaration zone, after the first statement) — is now the field's ADDRESS, `&GO + offsetof(O,
+s)`, as an `s: *P3` argument (`ida(GO.s)`) has always taken it. Through 6.7.24 the element and the return took the
+field's FIRST WORD as the pointer, silently (reading through it faulted), and the declaration warned *assigning
+non-pointer to typed pointer* and took it too. A frame's field into the element or the declaration (`W { l.s, 1 }`, `var
+h: *P3 = o.s;` of a by-value `o: O`) is its address in its own frame. These stop compiling:
+- a frame's field returned — `return l.s;`, `return o.s;` of a by-value parameter or `self: O`, `(l.s)`, `w.o.s` of a
+  local — *cannot return the inline P3 'l.s' from a fn returning \*P3 - it lives in this frame and would dangle (return
+  a handle: var q: P3 = alloc(sizeof(P3)); q = l.s;)*: return a record that outlives the call, or declare the fn to
+  return `P3`.
+- a field of a call's, a method's or an operator's result by value (`mk().s`, `GO.dup().s`, `(mk()).s`, `mkw().o.s`)
+  into any of the three slots — *cannot initialise 'h: \*P3' from 'mk().s', a field of the temporary result of 'mk()' -
+  store it in a variable and take its field* (the return's: *... would dangle (return a handle: ...)*): the temporary
+  is gone after the statement. `var t: O = mk();` and then `t.s`.
+- another struct's field into a `*P3` declaration (`var h: *P3 = GO.q;` of a `P2`, or of an 8-byte `P1`) — *cannot copy
+  'GO.q' into a variable of a different struct/vector type: 'h'*, as D17 refuses a name of it; over 8 B returned from a
+  fn returning `*P3` (or `*u8`, `**P3`, ...) — *cannot return 'GO.q', which is the struct 'P2', from 'rp', which
+  returns '\*P3' - ...*, as a33 refuses a name of it.
+Unchanged: `&GO.s` stays refused (6.7.13's D3 (b): write `&GO + offsetof(O, s)`); an assignment `h = GO.s`, `w.p =
+GO.s`, `GX = GO.s`, `*pp = GO.s` copies the field into the pointee (6.7.17's D14); the argument `ida(GO.s)` (and
+`ida(mk().s)`, whose temporary lives through the call); an 8-byte field of another struct keeps its word in the element
+and the return; a `Str` field is a handle (6.7.16's D19 / D20). No file in the cyrius repo but the release's own test
+rows, and none in the twelve folded stdlib libraries, changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

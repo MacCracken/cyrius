@@ -1,0 +1,214 @@
+# struct_field_ptr_slot.tcyr — 6.8.0 (AGENT DEFAULT a34). A STRUCT-TYPED FIELD VALUE INTO A `*S` SLOT OF ITS OWN S IS
+# THE FIELD'S ADDRESS, as an `s: *S` argument takes it (`ida(GO.s)` passes `&GO + offsetof(O, s)`) and as 6.7.17's
+# D17 and 6.8.0's a33 take an inline name's.
+#
+# ⛔ THE DEFECT (met by 6.8.0's sret review; older than 6.8.0): with `struct O { s: P3; k; }`, a struct literal's `*P3`
+# element `W { GO.s, 1 }` (named, `(GO.s)`, `(GO).s`, a nested leaf, a generic struct's `*T` at T = P3) and
+# `return GO.s;` from a fn returning `*P3` (`o.s` through a `*O`, `w.o.s`, a `: *O` call's field, an `#inline` fn's, a
+# generic's, a method's) stored the field's FIRST WORD as the pointer, silently (the filed repro exited 7), and `var h:
+# *P3 = GO.s;` warned "assigning non-pointer to typed pointer" and took it too. Each is the field's address now. A
+# frame value's field (an inline local's, a by-value parameter's) is its address in its own frame (`run_fe`, `run_fd`)
+# and refused as would-dangle when returned; a temporary's (`mk().s`) is refused in every slot; another struct's field
+# keeps the refusals and the word it had (the refusals: tests/gates/frontend/struct_field_ptr_slot.sh). An assignment
+# into a `*P3` keeps copying into the pointee (6.7.17's D14), as `h = GL` does (`run_fk`).
+#
+# ⚠ WHY crossos/: a field's address in a frame, a parameter's copy, a global's and a closure's environment are lowered
+# by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and the gate runs it on
+# aarch64 (qemu), cx (cxvm) and PE (wine).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct P3 { x: i64; y: i64; z: i64; }
+struct P1 { v: i64; }
+struct O { s: P3; k: i64; }
+struct O1 { s: P1; k: i64; }
+struct W { p: *P3; n: i64; }
+struct W1 { p: *P1; n: i64; }
+struct W2 { n: i64; p: *P3; }
+struct V { w: W2; k: i64; }
+struct WW { o: O; j: i64; }
+struct WP { o: *O; j: i64; }
+struct Box<T> { p: *T; n: i64; }
+var GO: O = O { 7, 8, 9, 1 };
+var GWW: WW = WW { 1, 2, 3, 4, 5 };
+var GWP: WP = WP { 0, 0 };
+var GW: W = W { GO.s, 1 };
+var GWN: W = W { n: 2, p: (GB.s) };
+var GH: *P3 = GO.s;
+var GHB: *P3 = (GB.s);
+var GB: O = O { 4, 5, 6, 7 };
+fn ida(s: *P3): *P3 { return s; }
+fn gpo(): *O { return &GO; }
+fn gs(): *P3 { return &GO + offsetof(O, s); }
+fn rawq(): *P3 { return alloc(24); }
+fn rp(): *P3 { return GO.s; }
+fn rpp(): *P3 { return ((GO.s)); }
+fn ro(o: *O): *P3 { return o.s; }
+fn rw(w: *WW): *P3 { return w.o.s; }
+fn rg(): *P3 { return gpo().s; }
+fn rd(p: *O): *P3 { return (*p).s; }
+fn rh(): *P3 { return (GO).s; }
+#inline
+fn ri(): *P3 { return GO.s; }
+fn rgt<T>(o: *O): *T { return o.s; }
+fn rgc<T>(x: T): *P3 { return GO.s; }
+impl O { fn sp(self): *P3 { return self.s; } }
+fn rfc(): *P3 { return fncall0(&gpo).s; }
+fn rcp(): *P3 { return callptr(&gpo).s; }
+fn dr(o: *O): *P3 { var h: *P3 = o.s; return h; }
+fn ev(o: O): i64 {
+    var w: W = W { o.s, 1 };
+    var h: *P3 = o.s;
+    o.s.y = 30;
+    return (w.p == &o + offsetof(O, s)) + (h == w.p) + w.p.y + h.y;
+}
+fn e1(o: O1): i64 {
+    var w: W1 = W1 { o.s, 1 };
+    o.s.v = 7;
+    return w.p.v;
+}
+fn tl(): i64 {
+    var l: O1 = O1 { 3, 4 };
+    var w: W1 = W1 { l.s, 1 };
+    l.s.v = 42;
+    return w.p.v;
+}
+fn tg(p: *P1): i64 {
+    var a = 91;
+    var b = 92;
+    var c = 93;
+    var d = 94;
+    return p.v + a + b + c + d - 370;
+}
+fn tc(n: i64): i64 {
+    var l: O1 = O1 { n, 4 };
+    var h: *P1 = l.s;
+    return tg(h);
+}
+#inline
+fn eli(): i64 {
+    var w: W = W { GO.s, 1 };
+    return (w.p == gs()) * 10 + w.p.z;
+}
+fn eg<T>(o: *O): i64 {
+    var b: Box<T> = Box<T> { o.s, 1 };
+    return (b.p == gs()) * 10 + 1;
+}
+
+fn run_fe(): i64 {
+    var s = gs();
+    var w: W = W { GO.s, 1 };
+    assert_eq(w.p, s, "W { GO.s, 1 }: a *P3 element of a P3 field is the field's address (a34; was its first word)");
+    assert_eq(w.p.y, 8, "... read through it");
+    var wn: W = W { n: 1, p: GO.s };
+    assert_eq(wn.p, s, "the named W { n: 1, p: GO.s }");
+    var wp: W = W { ((GO.s)), 1 };
+    assert_eq(wp.p, s, "W { ((GO.s)), 1 }");
+    var wh: W = W { (GO).s, 1 };
+    assert_eq(wh.p, s, "W { (GO).s, 1 }: a head in parentheses");
+    var v: V = V { 1, GO.s, 2 };
+    assert_eq(v.w.p, s, "a nested leaf, V { 1, GO.s, 2 }");
+    var ww: W = W { GWW.o.s, 1 };
+    assert_eq(ww.p, &GWW + offsetof(WW, o) + offsetof(O, s), "a nested field, W { GWW.o.s, 1 }");
+    var wo: W = W { gpo().s, 1 };
+    assert_eq(wo.p, s, "a `: *O` call's field");
+    GWP.o = &GO;
+    var wf: W = W { GWP.o.s, 1 };
+    assert_eq(wf.p, s, "a field through a *O field");
+    var b: Box<P3> = Box<P3> { GO.s, 1 };
+    assert_eq(b.p, s, "a generic struct's *T at T = P3: Box<P3> { GO.s, 1 }");
+    assert_eq(eli(), 19, "an #inline fn's element");
+    assert_eq(eg<P3>(&GO), 11, "a generic's Box<T> { o.s, 1 } at T = P3");
+    var l: O = O { 1, 2, 3, 4 };
+    var wl: W = W { l.s, 1 };
+    l.s.y = 5;
+    assert_eq(wl.p, &l + offsetof(O, s), "a local's field is its address in its own frame");
+    assert_eq(wl.p.y, 5, "... the local's own field");
+    assert_eq(ev(l), 62, "a by-value parameter's field (24 B), the element and the declaration: its own copy");
+    assert_eq(l.s.y, 5, "... the caller's untouched");
+    var m: O1 = O1 { 3, 4 };
+    assert_eq(e1(m), 7, "an 8-byte by-value parameter's field");
+    assert_eq(tl(), 42, "a tight frame: the field written after its address was taken is read through it");
+    assert_eq(tc(5), 5, "a frame's field passed on from a tail position: the frame outlives the call");
+    var q: O = alloc(sizeof(O));
+    q.s.y = 8;
+    var wq: W = W { q.s, 1 };
+    assert_eq(wq.p, q, "a handle's field: the record it points at");
+    var c = |k| {
+        var wc: W = W { l.s, 1 };
+        return wc.p.y + k;
+    };
+    assert_eq(fncall1(c, 1), 6, "a closure's captured copy's field");
+    return 0;
+}
+
+fn run_fd(): i64 {
+    var s = gs();
+    var h: *P3 = GO.s;
+    assert_eq(h, s, "var h: *P3 = GO.s; is the field's address (a34; it warned and took the first word)");
+    var h2: *P3 = (GO.s);
+    assert_eq(h2, s, "var h2: *P3 = (GO.s);");
+    assert_eq(dr(&GO), s, "var h: *P3 = o.s; through a *O");
+    var h4: *P3 = GWW.o.s;
+    assert_eq(h4, &GWW + offsetof(WW, o) + offsetof(O, s), "var h4: *P3 = GWW.o.s;");
+    var h5: *P3 = gpo().s;
+    assert_eq(h5, s, "a `: *O` call's field");
+    var h6: *P3 = (GO).s;
+    assert_eq(h6, s, "(GO).s");
+    assert_eq(h6.z, 9, "... read through it");
+    assert_eq(GH, s, "the declaration zone: var GH: *P3 = GO.s;");
+    assert_eq(GHB, &GB + offsetof(O, s), "the zone: (GB.s) of a global declared below");
+    assert_eq(GW.p, s, "the zone: W { GO.s, 1 }");
+    assert_eq(GWN.p.y, 5, "the zone: the named W { n: 2, p: (GB.s) }");
+    return 0;
+}
+
+fn run_fr(): i64 {
+    var s = gs();
+    assert_eq(rp(), s, "return GO.s; from a fn returning *P3 is the field's address (a34; was its first word)");
+    assert_eq(rp().y, 8, "... read through it");
+    assert_eq(rpp(), s, "return ((GO.s));");
+    assert_eq(ro(&GO), s, "return o.s; through a *O");
+    assert_eq(rw(&GWW), &GWW + offsetof(WW, o) + offsetof(O, s), "return w.o.s; through a *WW");
+    assert_eq(rg(), s, "return gpo().s;");
+    assert_eq(rd(&GO), s, "return (*p).s;");
+    assert_eq(rh(), s, "return (GO).s;");
+    assert_eq(ri(), s, "an #inline fn's return GO.s;");
+    assert_eq(rgt<P3>(&GO), s, "a generic's *T at T = P3");
+    assert_eq(rgc(1), s, "a generic's *P3");
+    assert_eq(GO.sp(), s, "a method's return self.s;");
+    assert_eq(rfc(), s, "return fncall0(&gpo).s; (a known &f call's field)");
+    assert_eq(rcp(), s, "return callptr(&gpo).s;");
+    assert_eq(ida(GO.s), s, "the argument (unchanged): ida(GO.s)");
+    return 0;
+}
+
+fn run_fk(): i64 {
+    var h: *P3 = rawq();
+    var h0 = h;
+    h = GO.s;
+    assert_eq(h, h0, "kept: h = GO.s copies the field into the pointee (6.7.17's D14), as h = GL does");
+    assert_eq(h.y, 8, "... the copy");
+    var w: W = W { h0, 1 };
+    var w1: W = W { rawq(), 1 };
+    var w0 = w1.p;
+    w1.p = (GO.s);
+    assert_eq(w1.p, w0, "kept: w.p = (GO.s) copies into the pointee");
+    assert_eq(w1.p.z, 9, "... the copy");
+    return w.n - 1;
+}
+
+alloc_init();
+var z1 = run_fe();
+var z2 = run_fd();
+var z3 = run_fr();
+var z4 = run_fk();
+var GH9: *P3 = GO.s;
+var GW9: W = W { n: 2, p: ((GO.s)) };
+assert_eq(GH9, gs(), "top level after a statement: var GH9: *P3 = GO.s;");
+assert_eq(GW9.p, gs(), "top level after a statement: W { n: 2, p: ((GO.s)) }");
+var r = assert_summary();

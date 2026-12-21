@@ -68,6 +68,7 @@ fn EMIT_STRUCT_FIELD_W(S, vcnt, boff, width): i64 {
             _istr_pfld(S, pf, t0);   # 6.7.16 (D19): ... and into a `*Str` field (`W { gt, 1 }`)
             _dsr_lit(S, t0, lsi, _sfw_fi);   # 6.7.17 (D16): a struct result over 8 B into a scalar field
             _spd_lit(S, ps, t0);   # 6.8.0 (a33): an inline S into a `*S` element is its address, as D17's declaration
+            _spd_flit(S, ps, t0, _sfw_fn);   # 6.8.0 (a34): ... and a struct-typed field of S
         }
     }
     EPUSHR(S);
