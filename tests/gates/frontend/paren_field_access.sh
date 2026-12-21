@@ -99,7 +99,7 @@
 # mutant: M-GR2 src/frontend/parse/fn/def.cyr _rbs_pstar "        if (TOKTYP(S, p) == 8) { return 1; }" => "" -> "GR1 ("
 # mutant: M-GR3 src/frontend/parse/fn/def.cyr _rbs_use "    if (_rbs_pdst(S, t) == 1) { return 0; }" => "" -> "GR2 a called stub"
 # mutant: M-SH1 src/frontend/parse/expr/postfix.cyr _paren_field "    if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }\n    return _pf_value(S, st, a, k);" => "    return _pf_value(S, st, a, k);" -> "V15 "
-# mutant: M-SH2 src/frontend/parse/expr/postfix.cyr _pf_hstr "    if (TOKTYP(S, ie - 1) == 11) {" => "    if (TOKTYP(S, ie - 1) == 0) {" -> "A1 "
+# mutant: M-SH2 src/frontend/parse/expr/postfix.cyr _paren_field "    ps = _hl_hstr(S, a, ie);" => "    ps = 0;" -> "A1 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
