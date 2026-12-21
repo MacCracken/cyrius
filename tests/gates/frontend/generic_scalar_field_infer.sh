@@ -49,8 +49,8 @@
 # mutant: M-SF8 src/frontend/parse/decl/vector.cyr _acv_msc "            if (b == 0 - 9 || b == 0 - 10) { return _ic_sc_mark(b); }" => "" -> "M1 "
 # mutant: M-SF9 src/frontend/parse/decl/vector.cyr _acv_msc "    if (r == 0 - 9 || r == 0 - 10) { return _ic_sc_mark(r); }" => "" -> "M1 "
 # mutant: M-SF10 src/frontend/parse/decl/vector.cyr _acv_msc "    if (r == 0 - 1 || r == 0 - 2 || r == 0 - 4) { return _ic_sc_mark(r); }" => "" -> "M1 "
-# mutant: M-SF11 src/frontend/parse/fn/impl.cyr _infer_conc_at "                if (ptr == 0) { if (_ic_ret == 0 - 1 || _ic_ret == 0 - 2 || _ic_ret == 0 - 4) { return _ic_sc_mark(_ic_ret); } }" => "" -> "C1 "
-# mutant: M-SF12 src/frontend/parse/fn/impl.cyr _infer_conc_at "if (ptr == 0) { if (_ic_ret == 0 - 1" => "if (ptr >= 0) { if (_ic_ret == 0 - 1" -> "K8 "
+# mutant: M-SF11 src/frontend/parse/fn/impl.cyr _infer_conc_at "                    if (_ic_ret == 0 - 1 || _ic_ret == 0 - 2 || _ic_ret == 0 - 4) { return _ic_sc_mark(_ic_ret); }" => "" -> "C1 "
+# mutant: M-SF12 src/frontend/parse/fn/impl.cyr _infer_conc_at "                if (ptr == 0) {" => "                if (ptr >= 0) {" -> "K8 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
