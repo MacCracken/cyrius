@@ -356,8 +356,8 @@ if unshare --user --map-root-user --mount true 2> /dev/null; then
     git -C "$W/o/fl" commit -qam r9
     rm -rf "$W/p0/lib" "$W/p0/cyrius.lock"
     if [ "$rc" -eq 0 ] && [ -n "$OLDC" ] && [ -s "$W/r9.old" ]; then
-        rc=0; ( cd "$W/p0" && HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 \
-            exec unshare --user --map-root-user --mount sh -c 'mount --bind "$1" "$1" || exit 98; shift; exec "$@"' \
+        rc=0; ( cd "$W/p0" && exec env HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 \
+            unshare --user --map-root-user --mount sh -c 'mount --bind "$1" "$1" || exit 98; shift; exec "$@"' \
             sh "$H/deps/fl/.untagged" timeout 60 "$CY" update ) > "$W/r9.out" 2>&1 || rc=$?
         oldv=no; cmp -s "$W/p0/lib/fl.cyr" "$W/r9.old" && oldv=yes
         if [ "$rc" -eq 1 ] && grep -qF "error: cannot move the fresh clone of dep 'fl' into the cache: $H/deps/fl/.untagged (errno " "$W/r9.out" \
@@ -420,8 +420,8 @@ quit \$_exitcode
 EOF
     if [ "$rc" -eq 0 ] && [ -n "$OLDC" ]; then
         rm -rf "$W/p0/lib" "$W/p0/cyrius.lock"
-        ( cd "$W/p0" && HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 \
-            exec timeout 120 gdb -batch -nx -x "$W/r10.gdb" --args "$CY" update ) > "$W/r10u.out" 2>&1 &
+        ( cd "$W/p0" && exec env HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 \
+            timeout 120 gdb -batch -nx -x "$W/r10.gdb" --args "$CY" update ) > "$W/r10u.out" 2>&1 &
         upid=$!
         k=0; while [ ! -e "$W/r10.paused" ] && kill -0 "$upid" 2> /dev/null && [ $k -lt 600 ]; do sleep 0.1; k=$((k+1)); done
         pz=no; [ -e "$W/r10.paused" ] && pz=yes
