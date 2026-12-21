@@ -236,13 +236,13 @@ printf '%s\n' 'fn half(x: f64): f64 { return x * 0.5; }' 'fn blend<T>(a: T, b: T
   '    return a + half(d) * 2.0;' '}' 'struct V { x: f64; y: i32; }' \
   'fn main(): i64 { var v: V; v.x = 1.0; var r: f64 = blend(v.x, 3.0); return f64_to(r); }' \
   'syscall(60, main());' > "$T/W1.cyr"
-runs W1 3 "blend(v.x, 3.0): the f64 instance, no warning (a30's 4:29 said, and the base's 0 + bits, before)"
+runs W1 3 "blend(v.x, 3.0): the f64 instance, no warning (before: the same 3, with a30's warning at 4:29)"
 # X1 — a mixed call binds T from its first argument and warns at the `2` as `ad(t, 2)` with t: f64 does.
 printf '%s\n' 'fn ad<T>(a: T, b: T): T { return a + b; }' 'struct V { x: f64; y: i32; }' \
   'fn main(): i64 { var v: V; v.x = 1.5; var r: f64 = ad(v.x, 2); return f64_to(r * 10.0); }' \
   'syscall(60, main());' > "$T/X1.cyr"
 echo "warning:<source>:3:61: an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)" > "$T/X1.want"
-warns X1 15 "ad(v.x, 2): T = f64 from v.x, the 2 warned as in ad(t, 2) (no warning, the base, before)"
+warns X1 15 "ad(v.x, 2): T = f64 from v.x, the 2 warned as in ad(t, 2) (before: the same 15 from the base, no warning)"
 
 # B1 — a bound is met at f64, as `gb(t)` with t: f64 meets it (compiled at i64 before).
 printf '%s\n' 'trait Show { fn show(self): i64; }' 'impl Show for i64 { fn show(self): i64 { return 1; } }' \

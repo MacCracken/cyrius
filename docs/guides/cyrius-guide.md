@@ -10209,9 +10209,10 @@ argument infers `i64`, or the width a scalar-returning call declares (on every c
 one-statement `szt(fi())` was 4 — and through a `p: *T` such a call binds `i64`) — and (6.8.0, a31) the width a
 field declares `i8` / `i16` / `i32` (or a method declared with one) binds: `sizeof(T)` of `g(v.y)` with `y: i32` is 4
 (8 through 6.7.24), and a `var r: T` there narrows as in `g<i32>(..)`. A bound is met at that width too: `gb(v.y)`
-(or `gb(o.mi())`, `gb(fi())` with `: i32`) needs `impl Show for i32` and calls it — through 6.7.24 each ran
-`impl Show for i64`, which `gb<i64>(v.y)` keeps. A local of a narrow type still binds `i64` (6.3.9): `gb(t)` with
-`var t: i32` meets the bound at `i64`.
+(or `gb(o.mi())`, `gb(fi())` with `: i32`) needs `impl Show for i32` and calls it — through 6.7.24 `gb(v.y)`,
+`gb(o.mi())` and a `gb(fi())` whose body was not inlined ran `impl Show for i64` (which `gb<i64>(v.y)` keeps), while an
+inlined `gb(fi())` already called i32's impl, or was refused without one ("no struct type in scope"). A local of a
+narrow type still binds `i64` (6.3.9): `gb(t)` with `var t: i32` meets the bound at `i64`.
 
 **Through a pointer parameter** (6.7.14). A `p: *T` parameter binds `T` to what its
 argument POINTS AT: a `*S` local, parameter (an untyped impl `self` included), closure
