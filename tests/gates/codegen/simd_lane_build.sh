@@ -255,6 +255,8 @@ PYEOF
     if [ -n "$Q" ]; then
       chmod +x "$T/shapea"; RC=0; (cd "$T" && timeout 60 "$Q" "$T/shapea") || RC=$?
       [ "$RC" -eq 0 ] || { echo "FAIL simd_lane_build axis5: the fixture's values are wrong on aarch64 (exit $RC)"; FAIL=1; }
+    else
+      echo "  axis5 NOT RUN: the fixture's values (no qemu-aarch64 here; pi and ecb run $F)"
     fi
   else
     echo "FAIL simd_lane_build axis5: the fixture does not compile for aarch64"; grep -v '^note:' "$T/shapea.err" | head -3; FAIL=1

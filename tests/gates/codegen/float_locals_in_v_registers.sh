@@ -164,6 +164,9 @@ opinl 98 14 2
 WANT
 
 # ── rows 3, 4: the shapes and the refusals ──────────────────────────────────────────────────────
+# qemu-aarch64 runs the probes' values (rows 4-7); without it each says NOT RUN by name.
+Q=""
+for q in qemu-aarch64 qemu-aarch64-static; do command -v "$q" > /dev/null 2>&1 && { Q=$q; break; }; done
 cat > "$T/shape.cyr" <<'PROBE'
 var LB: i64[4];
 fn ident(v: f64): f64 { var a: f64 = v * 4.0; var b: f64 = a * 0.25; return b; }
@@ -215,10 +218,12 @@ if CYRIUS_SYMS="$T/shape.syms" "$T/cca" < "$T/shape.cyr" > "$T/shape" 2> "$T/sha
     else bad "(4) asmf: a fn with inline asm names v16+"; fi
     if has lnd 'b[ 	]+0x' && has lnd 'fmov[ 	]+d(1[6-9]|2[0-9]|3[01]), x0$'; then ok "(4) lnd: the store an if-expression's arms meet at moves x0"
     else bad "(4) lnd: the store at the arms' join takes a d register (one arm's value is in x0 alone)"; fi
-    if command -v qemu-aarch64 > /dev/null 2>&1; then
+    if [ -n "$Q" ]; then
         chmod +x "$T/shape"
-        rc=0; (cd "$T" && timeout 30 qemu-aarch64 "$T/shape") || rc=$?
+        rc=0; (cd "$T" && timeout 30 "$Q" "$T/shape") || rc=$?
         if [ "$rc" = 132 ]; then ok "(4) the probe exits 132"; else bad "(4) the probe exits $rc, want 132"; fi
+    else
+        echo "  (4) NOT RUN: the probe's value (no qemu-aarch64 here; pi and ecb run the probe's twin rows)"
     fi
 else
     bad "(3) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/shape.err")"
@@ -227,8 +232,6 @@ fi
 # ── row 5: the values ───────────────────────────────────────────────────────────────────────────
 if CYRIUS_MACHO_ARM=1 "$T/cca" < "$ROW" > "$T/rowm" 2> "$T/rowm.err" && [ -s "$T/rowm" ]; then ok "(5) $ROW builds for Mach-O arm64"
 else bad "(5) $ROW does not build for Mach-O arm64: $(grep -m1 '^error' "$T/rowm.err")"; fi
-Q=""
-for q in qemu-aarch64 qemu-aarch64-static; do command -v "$q" > /dev/null 2>&1 && { Q=$q; break; }; done
 if [ -z "$Q" ]; then
     echo "  (5) NOT RUN: no qemu-aarch64 here (pi and ecb run $ROW)"
 else
