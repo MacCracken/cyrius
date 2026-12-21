@@ -38,6 +38,7 @@
 # ⚠ The test that caught it is named `field_name_shadows_global`, and the shadowing is
 # IRRELEVANT: it reproduces with the field renamed and the global deleted. Do not go hunting
 # a name-resolution interaction.
+# mutant: addra_unrecorded src/backend/x86/emit.cyr EADDRA_IMM "    _IR_REC0(S, IR_RAW_EMIT);\n    EB(S, 0x48); EB(S, 0x05);" => "    EB(S, 0x48); EB(S, 0x05);" -> "hopm CYRIUS_IR=3"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -124,6 +125,33 @@ EOF
 echo "axis 3 — struct field store keeps rcx live (0 = correct, 139 = SIGSEGV):"
 check "fstore default"     0 "$(run "$D/fstore.cyr" CYRIUS_X=0)"
 check "fstore CYRIUS_IR=3" 0 "$(run "$D/fstore.cyr" CYRIUS_IR=3)"
+
+# ── AXIS 8 (6.8.0): EADDRA_IMM records its node, so LASE dropping a reload keeps the add after it.
+# `hp.v.m()` with `hp: *H` loads hp, adds v's offset (EADDRA_IMM) and parks the receiver (`_load_inline_hop`). The add
+# recorded no IR node, so its bytes belonged to the reload's; LASE dropped the reload of hp just stored, and the add with
+# it: the method got hp for `&hp.v` (123 read as 12, by-value `self` or pointer `self`). The global and local forms take
+# other emitters and are controls. Mutation: drop the `_IR_REC0(S, IR_RAW_EMIT);` of EADDRA_IMM -> "hopm CYRIUS_IR=3".
+cat > "$D/hopm.cyr" <<'EOF'
+struct V3 { x: i64; y: i64; z: i64; }
+struct H { k: i64; v: V3; }
+impl V3 {
+    fn sumv(self: V3): i64 { return self.x * 100 + self.y * 10 + self.z; }
+    fn sump(self): i64 { return self.x * 100 + self.y * 10 + self.z; }
+}
+var GH: *H = 0;
+fn t1(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; var hp: *H = &h; return hp.v.sumv(); }
+fn t2(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; var hp: *H = &h; return hp.v.sump(); }
+fn t3(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; GH = &h; return GH.v.sumv(); }
+fn t4(): i64 { var h: H; h.k = 0; h.v.x = 1; h.v.y = 2; h.v.z = 3; return h.v.sump(); }
+var r = 0;
+if (t1() == 123) { r = r + 1; }
+if (t2() == 123) { r = r + 2; }
+if (t3() == 123) { r = r + 4; }
+if (t4() == 123) { r = r + 8; }
+syscall(60, 15 - r);
+EOF
+check "hopm default"     0 "$(run "$D/hopm.cyr" CYRIUS_X=0)"
+check "hopm CYRIUS_IR=3" 0 "$(run "$D/hopm.cyr" CYRIUS_IR=3)"
 
 # ── AXIS 4: the four corpus files that carried these defects, end to end.
 # These are ORDINARY corpus tests — they pass under `cyrius test` and always did, because
@@ -228,7 +256,7 @@ fi
 
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB"
+    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB, a hop's add"
     exit 0
 fi
 echo "FAIL: ir3-substrate-correctness — $fails assertion(s) failed"
