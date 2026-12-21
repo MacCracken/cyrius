@@ -235,7 +235,7 @@
 # mutant: M-SWS6 src/frontend/parse/fn/generic.cyr _gs_note "    if (_gsw_k == 8) {" => "    if (_gsw_k == 88) {" -> "SWS1n"
 # mutant: M-SWS7 src/frontend/parse/decl/handle.cyr _gs_dx_chain "    if (n == 1) { return _fld_ptr_sid(S, bs - 1, fx); }" => "    if (n == 1) { return 0; }" -> "SWS8 gs<i64>(n)"
 # mutant: M-SWS8 src/frontend/parse/decl/handle.cyr _gs_dx_cfn "    if (n == 1) { return _hl_fn_psid(cf); }" => "    if (n == 1) { return 0; }" -> "SWS9 gs<i64>()"
-# mutant: M-SWS9 src/frontend/parse/decl/handle.cyr _gs_dx_chain "        return _gs_dx_cfn(S, _meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1), 0 - 1, n);" => "        return 0;" -> "SWS10 gs<i64>(n)"
+# mutant: M-SWS9 src/frontend/parse/decl/handle.cyr _gs_dx_chain "        return _gs_dx_cfn(S, mf, 0 - 1, n);" => "        return 0;" -> "SWS10 gs<i64>(n)"
 # mutant: M-SWS10 src/frontend/parse/decl/handle.cyr _gs_dx_sid "    if (k > a) { return _gs_dx_arith(S, fi, a, k, pe, n); }" => "    if (k > a) { return 0; }" -> "SWS11 gs<i64>(p)"
 # mutant: M-SWS11 src/frontend/parse/decl/handle.cyr _gs_dx_name "    if (d < 0) { return _gs_dx_gsid(S, TOKVAL(S, nm), n); }" => "    if (d < 0) { return 0; }" -> "SWS14 gs(5)"
 # mutant: M-SWS12 src/frontend/parse/decl/handle.cyr _gs_dx_gsid "    if (n != 1) { return _gs_pp_n(S, _gv_ptr_word(S, gvi), n); }" => "    if (n != 1) { return 0; }" -> "SWS15 gs(5)"
@@ -286,6 +286,15 @@
 # mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }" => "r = i; done = 1;" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
 # mutant: M-SWB1 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }" => "" -> "SWBK1 a pointer"
 # mutant: M-SWB2 src/frontend/parse/decl/handle.cyr _gs_sfld_sid "    if (_gs_top_op(S, a, pe) != 0) { return 0; }" => "" -> "SWBK2 a field"
+# mutant: M-SWV1 src/frontend/parse/decl/handle.cyr _hl_pchain "if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }" => "p = 1;" -> "SWV return gmk(1); [plain i64]"
+# mutant: M-SWV2 src/frontend/parse/decl/handle.cyr _gen_call_vsid "        t = _gen_ret_bound(S, fi, b, o);" => "        t = 0;" -> "SWV return idv(GL); [plain i64]"
+# mutant: M-SWV3 src/frontend/parse/decl/handle.cyr _gen_call_vsid "    return _gu_okc(_gu_inst_g(S, fi, t, _gct_c0, _gct_c1));" => "    return t;" -> "SWV return gbox(GL).v; [plain i64]"
+# mutant: M-SWV4 src/frontend/parse/decl/handle.cyr _hl_psteps "                t = _mch_mres(S, rs, i + 1, mo);" => "                t = 0;" -> "SWV return o.gv(GL); [plain i64]"
+# mutant: M-SWV5 src/frontend/parse/decl/handle.cyr _hl_psteps "                if (_gen_ret_ann(S, mf) > 0) { p = 1; }" => "" -> "SWVA1 *o.gm(p)"
+# mutant: M-SWV6 src/frontend/parse/decl/handle.cyr _gz_mxopen "        r = _hl_pchain(S, os, d);" => "        r = 0;" -> "SWV return *o.gm<P3>(p); [plain i64]"
+# mutant: M-SWV7 src/frontend/parse/decl/handle.cyr _gs_dx_chain "        if (w >= 0) { return _gu_okc(_gs_mtp(S, _gs_open, o, mf, w, xs)); }" => "" -> "SWV return *o.gm(p); [: *T]"
+# mutant: M-SWV8 src/frontend/parse/fn/generic.cyr _gs_call_nm "    if (d == 0) { return 0 - 1; }" => "    return 0 - 1;" -> "SWV return gbox<P3>(GL).v; [: T]"
+# mutant: M-SWV9 src/frontend/parse/fn/def.cyr _gs_mtp "    if (TOKTYP(S, o - 1) != 2) {" => "    if (0 == 1) {" -> "SWV return *o.gz<P3>(); [: T]"
 # mutant: M-SP2 src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "SP0 the filed repro"
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
@@ -2584,6 +2593,74 @@ syscall(60, main());
 ' 42 'fn main(): i64 { return 42; }
 syscall(60, main());
 '
+# SWV (6.8.0, met beside a36: the plain fn's reader had the gap too) — A GENERIC CALL'S STRUCT RESULT BY VALUE, AND A
+# GENERIC METHOD'S, TYPED BY ITS TOKENS AS A PLAIN CALL'S (`_gen_call_vsid` in `_hl_pchain`, `_mch_mres` in
+# `_hl_psteps`). `return gmk(1);` / `idv(GL)` / `o.gv(GL)` from a fn declared a scalar or a pointer (6.7.17's D111, the
+# pointer return's call arm) — judged before the value's parse — and a struct-typed field after such a call
+# (`gbox(GL).v`, `o.gb(GL).v`) in every word slot D106 / D111 judge took the first word in silence, where `mk()` and
+# `mkb().v` are refused; `*o.gm(p)` of a `: *U` method was no struct value: `var l: P3 = *o.gm(p);` bound a handle to the
+# first word (SIGSEGV). SWV rows RED on 5d558852d (they compiled), the generic halves with them; SWVA1 (139);
+# tests/tcyr/crossos/generic_ptr_struct_source.tcyr runs the values on every host.
+SWVP="$SWAP"'fn gmk<U>(u: U): P3 { var r: P3 = P3 { 1, 2, 3 }; return r; }
+fn idv<U>(u: U): U { return u; }
+fn gbox<U>(u: U): Bx<U> { var r: Bx<U>; r.v = u; r.n = u; return r; }
+impl O {
+    fn gv<U>(self, u: U): U { return u; }
+    fn gm<U>(self, u: *U): *U { return u; }
+    fn gb<U>(self, u: U): Bx<U> { var r: Bx<U>; r.v = u; r.n = u; return r; }
+    fn gz<U>(self): *U { return &GL; }
+}
+fn take(x: i64): i64 { return x; }
+'
+swv() {  # $1 the value: refused in a plain `: i64` / `: *i64` return and as a word, a stub through `: *T` (but a call's result)
+    for ty in 'i64' '*i64'; do
+        refuse "SWV return $1; [plain $ty]" "$SWAV" "$SWVP"'fn g('"$SWAA"'): '"$ty"' { return '"$1"'; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+' one
+    done
+    refuse "SWV var y = 1; y = $1;" "cannot assign 'y' from " "$SWVP"'fn g('"$SWAA"'): i64 { var y = 1; y = '"$1"'; return y; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+' one
+    refuse "SWV take($1)" "$SWP" "$SWVP"'fn g('"$SWAA"'): i64 { return take('"$1"'); }
+fn main(): i64 { return 0; }
+syscall(60, main());
+' one
+    refuse "SWV if ($1)" "$SWU" "$SWVP"'fn g('"$SWAA"'): i64 { if ('"$1"') { return 1; } return 0; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+' one
+    refuse "SWV return $1; [: T]" "$SWAG" "$SWVP"'fn g<T>('"$SWAA"'): T { return '"$1"'; }
+fn main(): i64 { var r = g<i64>('"$SWAC"'); return 0; }
+syscall(60, main());
+' one
+}
+set -f
+for e in 'gmk(1)' 'gmk<i64>(1)' 'idv(GL)' '(idv(GL))' 'idv<P3>(GL)' 'o.gv(GL)' 'o.gv<P3>(GL)' 'gbox(GL)' 'gbox(GL).v' \
+    '(gbox(GL)).v' 'gbox<P3>(GL).v' 'o.gb(GL).v' 'o.gb<P3>(GL).v' 'idv(GO).s' '*o.gm(p)' '*(o.gm(p))' '*o.gm<P3>(p)' '*o.gz<P3>()'; do swv "$e"; done
+for e in 'gbox(GL).v' 'o.gb<P3>(GL).v' '*o.gm(p)' '*(o.gm(p))' '*o.gm<P3>(p)'; do
+    refuse "SWV return $e; [: *T]" "$SWAG" "$SWVP"'fn g<T>('"$SWAA"'): *T { return '"$e"'; }
+fn main(): i64 { var r = g<i64>('"$SWAC"'); return 0; }
+syscall(60, main());
+' one
+done
+set +f
+refuse "SWV return idv(GL); through : *T, at the definition" "$SWPR \*T - 'idv' returns the struct 'P3'" "$SWVP"'fn g<T>(x: T): *T { return idv(GL); }
+fn main(): i64 { var r = g<i64>(1); return 0; }
+syscall(60, main());
+' one
+accept "SWVA1 *o.gm(p) and gbox(GL).v into a struct copy" "$SWVP"'fn sum(v: P3): i64 { return v.x + v.y + v.z; }
+fn main(): i64 {
+    var z = 1; var a: P3 = *GO.gm(&GL); var b: P3 = *GO.gm<P3>(&GL); var c: P3; c = *GO.gm(&GL);
+    var d: P3 = gbox(GL).v; var e: P3 = GO.gb(GL).v; var f: P3 = idv(GO).s;
+    return (a.y == 8) + (b.z == 9) + (c.x == 7) + (d.y == 8) + (e.z == 9) + (f.x == 7) + (sum(*GO.gm(&GL)) == 24)
+        + (sum(gbox(GL).v) == 24) + (gbox(GL).v.y == 8) + (gbox(5).v == 5) + (idv(6) == 6) + (*GO.gm(&z) == 1) + 30;
+}
+syscall(60, main());
+' 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -3562,8 +3639,8 @@ echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals,
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 1795 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1795"; exit 1
+if [ $((nrefuse + naccept)) -lt 1910 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1910"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

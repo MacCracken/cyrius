@@ -2651,7 +2651,10 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 as i64 - …*) — and a struct CALL, method or operator result returned from a fn declared a pointer (6.8.0: `return
 mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be returned as \*Q - 'mkp' returns the
 struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
-pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s) — the left operand of an operator that does not
+pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s), a generic call's or generic method's result
+alike (6.8.0: `return idv(GQ);`, `return o.gv(GQ);`, and in every slot here and D106's the struct a field of one or a
+`*` of a `: *U` one gives, `y = gbox(GQ).v;`, `take(*o.gm(p))`; through 6.7.24 each used the first word, and `var l: Q =
+*o.gm(p);` faulted) — the left operand of an operator that does not
 dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as `+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a
 `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the first word. A whole
 OVERLOADED-OPERATOR result over 8 bytes is

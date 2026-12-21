@@ -380,6 +380,19 @@ pointer to it outlives the return: return a pointer to a record that does (`allo
 to return the struct. Unchanged: a result of 8 B or less and a `Str` keep their word. No file in the cyrius repo or in
 the twelve folded stdlib libraries changes (measured).
 
+#### A generic call's struct result, or a field of one, in a word slot stops compiling (met beside a36)
+
+With `fn idv<U>(u: U): U`, `fn gbox<U>(u: U): Box<U>` and generic methods `gv<U>(self, u: U): U` / `gm<U>(self, u: *U):
+*U`, a struct over 8 B that such a call returns by value is refused where a plain call's is: `return idv(GQ);`, `return
+o.gv(GQ);` from a fn returning `i64` or a pointer (*a struct value cannot be returned as i64 - 'idv' returns the struct
+'Q'*), and its struct-typed field, or a `*` of a `: *U` method's pointer, in any word slot — `y = gbox(GQ).v;`,
+`take(o.gb(GQ).v)`, `if (gbox(GQ).v)`, `y = *o.gm(p);` (*cannot assign 'y' from 'gbox(GQ).v', which is the struct
+'Q'*). Through 6.7.24 each used the struct's FIRST WORD, silently, where `return mkp();` and `y = mkb().v;` were
+refused. Bind a field (`gbox(GQ).v.a`) or declare the struct. What now works: `var l: Q = *o.gm(p);` and `take2(*o.gm(p))`
+into a by-value parameter copy the struct (they read its first word as an address: SIGSEGV). A result of 8 B or less
+keeps its word. No file in the cyrius repo but the release's own test rows, and none in the twelve folded stdlib
+libraries, changes (measured).
+
 #### A generic returning a struct through its type parameter has no scalar instance (met beside a32)
 
 `fn g<T>(x: T): T { return mkp(); }` — or `return q;` of a `q: Q` or of an inline global `GQ`, `return *p;` of a `p: *Q`

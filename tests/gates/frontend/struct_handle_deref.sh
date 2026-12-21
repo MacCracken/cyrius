@@ -150,7 +150,9 @@
 #   M-ID6 `_slit_arg_err` without it                    -> I1l
 #   M-ID7 the refusal keyed by its struct               -> I4
 #   M-ID8 `_deref_sv` without the recorded results      -> I2j
-#   M-ID9 `_deref_sv` without a generic call's result   -> I2i
+#   M-ID9 `_deref_sv` without a generic call's result   -> I2i (withdrawn 2026-12-21, the dstub lane: the token typer
+#                                                         reads a generic call's struct result since then, `_hl_dinl`
+#                                                         types `*gid(t)` before the arm, and the arm went)
 #   M-ID10 `_deref_inl` under --syntax-only             -> IK3
 #   the review fix's parent (21298bbc4, this gate laid over it) -> RED: H11-H16, HK5, HK6, I5, HA on the x86_64 and PE
 #                                                         legs (aarch64 / cx build their compiler from the tree's src)
@@ -212,7 +214,6 @@
 # mutant: M-ID6 src/frontend/parse/expr/undef.cyr _slit_arg_err "        if (_deref_inl_tok(S, w0, _arg_next(S, a)) == 1) { return 1; }" => "" -> "I1l "
 # mutant: M-ID7 src/frontend/parse/expr/deref.cyr _deref_inl_say "_derr_seen(d, \"_deref_inl_say\", 0, 1)" => "_derr_seen(d, \"_deref_inl_say\", sid, 1)" -> "I4 "
 # mutant: M-ID8 src/frontend/parse/expr/deref.cyr _deref_sv "    if (_sc_whole(S, a) != 0 - 2) { return _hl_hst_sid(S, _sc_sid); }" => "" -> "I2j "
-# mutant: M-ID9 src/frontend/parse/expr/deref.cyr _deref_sv "    return _hl_hst_sid(S, GFRS(S, fi));" => "    return 0;" -> "I2i "
 # mutant: M-ID10 src/frontend/parse/expr/deref.cyr _deref_inl "    if (_syntax_only == 1) { return 0; }\n    var sid" => "    var sid" -> "IK3 "
 # mutant: M-HD8 src/frontend/parse/decl/handle.cyr _hl_hst "        if (n < 0) { return 0; }\n        return _hl_hst(S, n, n + 1);" => "        return 0;" -> "H11 "
 # mutant: M-HD9 src/frontend/parse/decl/handle.cyr _hl_hstr "        if (n >= 0) { return _hl_hstr(S, n, n + 1); }\n" => "" -> "H16 "

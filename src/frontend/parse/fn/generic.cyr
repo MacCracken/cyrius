@@ -709,11 +709,12 @@ fn _gs_sres(S, fi, a, lo, hi): i64 {
 fn _gs_mcall_sid(S, fi, a, r): i64 {
     var o = _tok_open_back(S, r);
     if (o < 3) { return 0; }
-    if (TOKTYP(S, o - 1) != 2) { return 0; }
-    if (TOKTYP(S, o - 2) != 41) { return 0; }
-    var xs = _gs_recv_sid(S, fi, a, o - 3, 0);
+    var nm = _gs_call_nm(S, o);
+    if (nm < 0) { return 0; }
+    if (TOKTYP(S, nm - 1) != 41) { return 0; }
+    var xs = _gs_recv_sid(S, fi, a, nm - 2, 0);
     if (xs <= 0) { return 0; }
-    var cfi = _meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1);
+    var cfi = _meth_fn_at(S, xs, TOKVAL(S, nm), nm);
     if (cfi < 0) { return 0; }
     if (GFTP(S, cfi) != 0) { return _gs_mret(S, a, o, cfi, xs); }
     var rs = GFRS(S, cfi);
@@ -1071,21 +1072,40 @@ fn _gs_recv_call(S, fi, a, r, dep): i64 {
     if (o < 2) { return 0; }
     var kf = _icall_fti(S, o - 1);   # 6.8.0 (the fval review): `fncall0(&gpo)`, `callptr(&gpo, ..)` — gpo's
     if (kf >= 0) { return _gs_recv_kf(S, kf); }
-    if (TOKTYP(S, o - 1) != 2) { return _gs_recv_wrap(S, fi, a, o, r, dep); }
+    var nm = _gs_call_nm(S, o);
+    if (nm < 0) { return _gs_recv_wrap(S, fi, a, o, r, dep); }
     var cfi = 0 - 1;
-    if (TOKTYP(S, o - 2) == 41) {
-        var xs = _gs_recv_sid(S, fi, a, o - 3, dep + 1);
+    if (TOKTYP(S, nm - 1) == 41) {
+        var xs = _gs_recv_sid(S, fi, a, nm - 2, dep + 1);
         if (xs <= 0) { return 0; }
-        cfi = _meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1);
+        cfi = _meth_fn_at(S, xs, TOKVAL(S, nm), nm);
         if (cfi < 0) { return 0; }
         if (GFTP(S, cfi) != 0) { return _gs_mret(S, a, o, cfi, xs); }   # 6.7.16: a generic method at its binding
     } else {
-        cfi = FINDFN(S, TOKVAL(S, o - 1));
+        cfi = FINDFN(S, TOKVAL(S, nm));
         if (cfi < 0) { return 0; }
-        if (GFTP(S, cfi) != 0) { return _gs_rcall_g(S, a, o - 1, cfi); }   # 6.7.16: a generic call at its binding
+        if (GFTP(S, cfi) != 0) { return _gs_rcall_g(S, a, nm, cfi); }   # 6.7.16: a generic call at its binding
     }
     if (cfi < 0) { return 0; }
     return _gs_ret_sid(S, cfi);
+}
+# The name token of the call whose `(` is token o: the one before it, or (6.8.0) the one before an explicit type-argument
+# list (`gbox<P3>(..)`, `.m<..>(..)`), whose results the readers of a call's `)` took for none; -1 = no call's.
+fn _gs_call_nm(S, o): i64 {
+    var k = o - 1;
+    if (TOKTYP(S, k) == 2) { return k; }
+    var d = _targ_gt_n(TOKTYP(S, k));
+    if (d == 0) { return 0 - 1; }
+    while (d > 0) {
+        k = k - 1;
+        if (k < 2) { return 0 - 1; }
+        var t = TOKTYP(S, k);
+        if (t == 19) { d = d - 1; }
+        elif (_targ_gt_n(t) > 0) { d = d + _targ_gt_n(t); }
+        elif (t != 2) { if (t != 31) { if (t != 8) { return 0 - 1; } } }
+    }
+    if (TOKTYP(S, k - 1) != 2) { return 0 - 1; }
+    return k - 1;
 }
 # ... the struct a known `&f` callee (its name at token kf) returns, as a free call's (`_gs_ret_sid`).
 fn _gs_recv_kf(S, kf): i64 {

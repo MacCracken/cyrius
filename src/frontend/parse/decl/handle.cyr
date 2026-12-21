@@ -783,12 +783,16 @@ fn _gs_dx_chain(S, fi, b, pe, n): i64 {
             if (kf >= 0) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, kf)), 0 - 1, n); }
         }
         if (_gcall_open(S, b) == o) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, b)), b, n); }
-        if (TOKTYP(S, o - 1) != 2) { return 0; }
-        if (TOKTYP(S, o - 2) != 41) { return 0; }
-        var xs = _gs_recv_sid(S, fi, _gs_open, o - 3, 0);
+        var nm = _gs_call_nm(S, o);
+        if (nm < 0) { return 0; }
+        if (TOKTYP(S, nm - 1) != 41) { return 0; }
+        var xs = _gs_recv_sid(S, fi, _gs_open, nm - 2, 0);
         if (xs <= 0) { return 0; }
         if (xs >= 2048) { return 0; }
-        return _gs_dx_cfn(S, _meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1), 0 - 1, n);
+        var mf = _meth_fn_at(S, xs, TOKVAL(S, nm), nm);
+        var w = _gs_gret_w(S, mf, n);
+        if (w >= 0) { return _gu_okc(_gs_mtp(S, _gs_open, o, mf, w, xs)); }   # `*b.idp(p)`: `idp<U>(self, u: *U): *U`
+        return _gs_dx_cfn(S, mf, 0 - 1, n);
     }
     if (TOKTYP(S, pe - 1) != 2) { return 0; }
     if (TOKTYP(S, pe - 2) != 41) { return 0; }
@@ -1400,13 +1404,21 @@ fn _gz_split(S, b, e): i64 {
     if (pa >= 0) { return pa; }
     return pm;
 }
-# The `(` of `R . m < .. > (` at the `.` (token d), R the operand [os, d), when the zone's reader asks (`_gz_mx`) and
-# R's struct has a generic method m and no field m (`_mtargs_at`, the parser's member arm's own test); else 0.
+# The `(` of `R . m < .. > (` at the `.` (token d), R the operand [os, d), when R's struct has a generic method m and no
+# field m (`_mtargs_at`, the parser's member arm's own test); else 0. R's struct is the zone reader's when it asks
+# (`_gz_mx`), else (6.8.0) the chain reader's in the parser's scope: `*o.gm<P3>(p)` split at its `<`, so no reader knew
+# it for the struct value it is. CHANGELOG [6.8.0]
 fn _gz_mxopen(S, os, d): i64 {
-    if (_gz_mx == 0) { return 0; }
     if (TOKTYP(S, d + 1) != 2) { return 0; }
     if (TOKTYP(S, d + 2) != 19) { return 0; }
-    if (_mtargs_at(S, _gz_rsid(S, os, d), d + 1) == 0) { return 0; }
+    var r = 0;
+    if (_gz_mx != 0) { r = _gz_rsid(S, os, d); }
+    else {
+        var cp = _hl_cp;
+        r = _hl_pchain(S, os, d);
+        _hl_cp = cp;
+    }
+    if (_mtargs_at(S, r, d + 1) == 0) { return 0; }
     return _tok_targs_close(S, d + 3) + 1;
 }
 # The struct the receiver [a, d) is (`_gz_ty`: a value, a handle, a `*T`), the reader's state put back; 0 none.
@@ -3953,8 +3965,8 @@ fn _hl_pchain(S, b, e): i64 {
         if (fi < 0) { return 0; }
         if (GFTP(S, fi) != 0) {   # 6.7.11: `g<..>(` / `g(` declared `: *T` — its instance's T
             t = _gen_call_psid(S, b, o, fi);
+            if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }   # 6.8.0: `: P3`, `: T`, `: Bx<T>` by value
             if (t <= 0) { return 0; }
-            p = 1;
         } else {
             t = _hl_fn_psid(fi);
             if (t > 0) { p = 1; } else { t = GFRS(S, fi); }
@@ -3997,13 +4009,20 @@ fn _hl_psteps(S, t, p, i, e): i64 {
         if (TOKTYP(S, i) != 41) { return 0; }
         if (TOKTYP(S, i + 1) != 2) { return 0; }
         p = 0;
-        if (TOKTYP(S, i + 2) == 10) {
+        var mo = _mch_mopen(S, t, i + 1);   # `.m(`; 6.8.0: a generic method's `.m<..>(` too
+        if (mo > 0) {
             var mf = _meth_fn_at(S, t, TOKVAL(S, i + 1), i + 1);
             if (mf < 0) { return 0; }
-            var mc = _call_close(S, i + 2);
+            var mc = _call_close(S, mo);
             if (mc >= e) { return 0; }
+            var rs = t;
             t = _hl_fn_psid(mf);
-            if (t > 0) { p = 1; } else { t = GFRS(S, mf); }
+            if (t > 0) { p = 1; }
+            elif (GFTP(S, mf) == 0) { t = GFRS(S, mf); }
+            else {   # 6.8.0: what a generic method returns at this step's binding (`_mch_mres`: a `: *U`'s U too)
+                if (_gen_ret_ann(S, mf) > 0) { p = 1; }
+                t = _mch_mres(S, rs, i + 1, mo);
+            }
             i = mc + 1;
         } else {
             var fi2 = FINDFIELD(S, t - 1, TOKVAL(S, i + 1));
@@ -4136,6 +4155,27 @@ fn _gen_call_psid(S, b, o, fi): i64 {
     if (ann < 0) { return 0; }
     _gen_call_targs(S, b, o, fi);
     return _gen_ann_bound(S, fi, ann, _gct_c0, _gct_c1);
+}
+# ⛔ 6.8.0 (met beside AGENT DEFAULT a36) — A GENERIC CALL'S STRUCT RESULT BY VALUE, TYPED BY ITS TOKENS AS A PLAIN CALL'S.
+# The chain reader typed a generic's `: *T` alone (6.7.11), and a generic method's result not at all, so a struct-typed
+# field after one was no struct value to the word slots 6.7.17's D106 / D111 (the user's D106) refuse: `y = gbox(GL).v;`,
+# `take(gbox(GL).v)`, `if (gbox(GL).v)`, `return gbox(GL).v;` took the field's FIRST WORD in silence, where `mkb().v` is
+# refused — as `return gmk(1);` / `return idv(GL);` / `return o.gv(GL);` from a fn declared a scalar or a pointer, whose
+# value is judged before its parse, and `*o.gm(p)` of a `: *U` method (`var l: P3 = *o.gm(p);` bound a handle to the
+# first word: SIGSEGV). The struct the call at token `b` returns: a fixed `: S` / `: Bx<P3>`, a `: T` at the struct T
+# binds, a `: Bx<T>`'s instance — without instantiating a fn. 0 = none. CHANGELOG [6.8.0]
+fn _gen_call_vsid(S, b, o, fi): i64 {
+    if (_MONOMORPH_OK == 0) { return 0; }
+    var t = GFRS(S, fi);
+    if (t <= 0) {
+        var sg = _gi_sc;
+        t = _gen_ret_bound(S, fi, b, o);
+        _gi_sc = sg;
+        return _gu_okc(t);
+    }
+    if (_gz_gbase(S, t) == 0) { return _gu_okc(t); }
+    _gen_call_targs(S, b, o, fi);
+    return _gu_okc(_gu_inst_g(S, fi, t, _gct_c0, _gct_c1));
 }
 # The binding the call at token `b` (its `(` at `o`, `fi` the base) instantiates with — its explicit type arguments,
 # or those its arguments infer — into `_gct_c0` / `_gct_c1`. Shared by the two readers of a generic call's `: *T`.

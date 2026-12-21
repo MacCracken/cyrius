@@ -22,6 +22,8 @@
 # scalar, a one-call body and a global body — a replayed `return` is the callee's (`rcall`, `rz16`, `rz24`). And
 # `var h: S = gpg<S>();` in a fn is a handle to the struct the call points at (`hb*`); a generic declared
 # `: *Box<T>` compiles and its call is a `*Box<..>` (`pb*`). 6.7.16: a `pp: **Box<T>` parameter carries T (`pq_*`).
+# 6.8.0: a generic METHOD's `*h.gm(p)` (`: *T`, inferred and `gm<S>(p)`) is the struct too — `var q: S24 = *h.gm(p);`
+# bound a handle to the first word (SIGSEGV) — and a field of a generic call's or method's `: Box<T>` (`gm_*`).
 #
 # CROSS-HOST: tests/gates/codegen/small_struct_handle_line.sh R12 runs this file on x86_64 (plain,
 # CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine); the release gate's
@@ -669,6 +671,35 @@ fn pq_ctl(): i64 { var s: S16; var ps: *S16 = &s; var ppq: **S16 = &ps; var r: P
 fn gp_ctl1(pp: **S16): i64 { return 1; }
 fn gp_ctl2(pp: **PPr<i64, S16>): i64 { return ppr(pp) * 10; }
 
+# ── 6.8.0: a generic method's `: *T`, and a struct-typed field of a generic result by value ──
+struct Hm { k; }
+impl Hm {
+    fn gm<T>(self, u: *T): *T { return u; }
+    fn gb<T>(self, u: T): Box<T> { var r: Box<T>; r.v = u; r.n = self.k; return r; }
+}
+fn gbv<T>(u: T): Box<T> { var r: Box<T>; r.v = u; r.n = 7; return r; }
+fn gm_copy(): i64 {
+    var h = Hm { 1 };
+    var p: *S24 = &G24;
+    var q: S24 = *h.gm(p);
+    var r: S16 = *h.gm<S16>(&G16);
+    var l = mk24(1);
+    l = *h.gm(p);
+    poke();
+    var v = rd24(q) * 1000 + rd16(r) + rd24(l) - 583;
+    unpoke();
+    return v;
+}
+fn gm_arg(): i64 { var h = Hm { 1 }; var p: *S24 = &G24; return take24(*h.gm(p)) + take24((*h.gm<S24>(p))) - 583; }
+fn gm_field(): i64 {
+    var h = Hm { 3 };
+    var a: S24 = gbv(G24).v;
+    var b: S24 = h.gb(G24).v;
+    var c: S16 = h.gb<S16>(G16).v;
+    return (rd24(a) == 583) * 4 + (rd24(b) == 583) * 2 + (rd16(c) == 58) + take24(gbv(G24).v) * 10;
+}
+fn gm_word(): i64 { var h = Hm { 1 }; var x = 40; return *h.gm(&x) + h.gb(2).v; }
+
 # ── top level: a declaration-zone `var Z: S = *gpg<S>();`, then statements ──
 var Z16: S16 = *gpg<S16>();
 var Z24: S24 = *gpg<S24>();
@@ -789,4 +820,8 @@ assert_eq(pq_wrap(), 96096, "6.7.16: ppn((&q)), ppn((qq)) — a wrapped argument
 assert_eq(pq_fwd(), 96088, "6.7.16: a forwarder's ppn(pp), and pp / a **Box<T> local forwarded into a stub (v.w 8)");
 assert_eq(pq_expl(), 96, "6.7.16: ppn<S16>(&q), the explicit spelling, unchanged");
 assert_eq(pq_ctl(), 561, "6.7.16: a **S16 into a **S16 parameter (1); ppr(pp) of a **PPr<i64, S16> parameter (56)");
+assert_eq(gm_copy(), 583058, "6.8.0: var q: S24 = *h.gm(p); *h.gm<S16>(&G16); l = *h.gm(p) copy (a poke after: unseen)");
+assert_eq(gm_arg(), 583, "6.8.0: take24(*h.gm(p)), take24((*h.gm<S24>(p)))");
+assert_eq(gm_field(), 5837, "6.8.0: gbv(G24).v, h.gb(G24).v, h.gb<S16>(G16).v — a field of a generic result by value");
+assert_eq(gm_word(), 42, "6.8.0: at a scalar binding *h.gm(&x) and h.gb(2).v are the words");
 var r = assert_summary();
