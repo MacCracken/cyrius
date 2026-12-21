@@ -2563,6 +2563,16 @@ fn _unp_syn_say(S): i64 {
     _unp_say();
     return 0;
 }
+# The review's siblings of those four, each refused under --syntax-only and in a plain dead fn: `break;` / `continue;`
+# outside a loop (and out of a defer body), a destructure with no call (`var a, b = 5;`), a typed or defaulted closure
+# parameter (`|a: i64|`, `|a = 1|`), an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, a subscript of a
+# literal or a parenthesised value, a float index (`a[1.5]`), `&s.f`, and a subscript of a body-local that is no
+# typed array, `*T` or slice (`_unp_local`). Each is said between `_unp_syn = 1` and `_unp_syn_off()`. CHANGELOG [6.8.0]
+fn _unp_syn_off(): i64 {
+    _unp_syn = 0;
+    _ew_say = 0;
+    return 0;
+}
 # 1 = the read is at a token of a statement the skip reported: the caller latches and says nothing.
 fn _unp_hush(S): i64 {
     if (_unp_on == 0) { return 0; }

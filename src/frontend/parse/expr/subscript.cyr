@@ -60,10 +60,14 @@ fn _arr_sub_addr(S, noff): i64 {
                 } } }   # 6.7.16: a local const (`_cst_sub_at`)
         aw = 0;
     } elif (aw == 0) {
+        _unp_syn = _unp_local(k, ix);   # 6.8.0: a body-local's, said by a never-parsed body's read too
         _sub_refuse(S, noff, k, ix, d, pw);
+        _unp_syn_off();
     } elif (aw > 8) {
         _refuse_in_sync(S);
+        _unp_syn = _unp_local(k, ix);   # 6.8.0: as above
         ERR_IDENT(S, "cannot subscript ", noff, ": a u128 element does not fit one register - use load64/store64 on its two halves", 0 - 1);
+        _unp_syn_off();
         aw = 0;
     }
     var tb = GTI(S);      # 6.7.8 (C2-8): the bounds check — an array's exact N, a `*T`'s none
@@ -118,7 +122,9 @@ fn _sub_index(S): i64 {
 fn _sub_index_err(S, ti, msg, len): i64 {
     var sv = GTI(S);
     STI(S, ti);
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too (its T is an integer there: no false float)
     ERR_MSG(S, msg, len);
+    _unp_syn_off();
     STI(S, sv);
     _panic = 0;   # the brackets parse on: the statement's other errors are its own
     return 0;
@@ -157,6 +163,7 @@ fn _sub_err(S, noff, a, b, n2): i64 {
     if (_panic == 1) { return 0; }
     _refuse_in_sync(S);
     if (_derr_seen(GTI(S), "_sub_err", ((noff * 31 + a) * 31 + b) * 31 + n2, 1) == 1) { return 0; }   # 6.7.15: once
+    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: a body-local's refusal, said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     PRSTR(": cannot subscript '");
@@ -469,8 +476,10 @@ fn _psub_ed(S, w, h, nt): i64 {
     var ew = _ek_w(ed);
     if (ew >= 1) { if (ew <= 8) { return ed; } }
     if (h == 0) {
-        return _psub_err(S, ": a subscript's base is a name, a *T field or a call returning *T", 0 - 1,
+        _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
+        _psub_err(S, ": a subscript's base is a name, a *T field or a call returning *T", 0 - 1,
           " - name the pointer first (var q: *T = ..; q[i])", "", 0);
+        return _unp_syn_off();
     }
     if (_syntax_only == 1) { return 0; }
     var hd = ": cannot subscript the result of '";
@@ -518,8 +527,10 @@ fn _psub_addr(S, ed, n): i64 {
 # A second `[` after a subscript (`a[i][j]`, `f()[i][j] = v`): refused by name, consumed.
 fn _sub_more(S): i64 {
     while (PEEKT(S) == 28) {
+        _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
         _psub_err(S, ": a subscript's result is an element, not an array", 0 - 1,
           " - a second [..] is not supported", "", 0);
+        _unp_syn_off();
         _psub_addr(S, 0, 0 - 1);
     }
     return _sub_dot(S);
@@ -529,7 +540,9 @@ fn _sub_more(S): i64 {
 # The steps past it are consumed, so it is the one error. `a[i]..n` is a range. 1 = refused. CHANGELOG [6.7.22]
 fn _sub_dot(S): i64 {
     if (_mchain_at(S, GTI(S)) == 0) { return 0; }
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     _psub_err(S, ": a subscript's result is an element, not a struct", 0 - 1, " - it has no field or method", "", 0);
+    _unp_syn_off();
     while (_mchain_at(S, GTI(S)) == 1) {
         _mchain_skip(S);
         while (PEEKT(S) == 28) { _psub_addr(S, 0, 0 - 1); }
@@ -550,7 +563,9 @@ fn _addr_field_post(S, ti0): i64 {
         if (TOKTYP(S, GTI(S) - 1) == 29) { if (_sub_dot(S) == 1) { return _addr_field_val(S); } }   # 6.7.22: `a[i].x`
         return 0;
     }
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     _aff_say(S, ti0);   # 6.7.21: the advice for the base it names
+    _unp_syn_off();
     while (PEEKT(S) == 41) {
         var t = TOKTYP(S, GTI(S) + 1);
         if (t != 2) { if (t != 1) { STI(S, GTI(S) + 1); return _addr_field_val(S); } }
@@ -577,6 +592,7 @@ fn _aff_say(S, ti0): i64 {
     if (_panic == 1) { return 0; }
     _refuse_in_sync(S);
     if (_derr_seen(GTI(S), "_aff_say", ti0, 1) == 1) { return 0; }
+    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: said by a never-parsed body's read
     var nt = ti0 + 1;
     var sid = 0;
     if (TOKTYP(S, nt) == 2) { sid = _hl_name_ty(S, TOKVAL(S, nt)); }
@@ -691,7 +707,9 @@ fn _sub_post(S, ti0): i64 {
     var ed = 0;
     var n = 0 - 1;
     if (TOKTYP(S, ti0) == 27) {
+        _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
         _psub_err(S, ": &a[i] is not supported", 0 - 1, " - write &a + i * sizeof(T) (or p + i)", "", 0);
+        _unp_syn_off();
         _tp_refd_at = GTI(S);   # 6.7.14: its `*T` destination says nothing more (`_tp_warn`)
     } elif (TOKTYP(S, GTI(S) - 1) == 29) {
         _sub_more(S);

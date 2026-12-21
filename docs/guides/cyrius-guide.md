@@ -10363,8 +10363,12 @@ it (6.8.0; through 6.7.24 a never-called stub compiled them, and `|x| { x.b; .. 
 beside the refusal). A base no call ever instantiates — like a trait default no impl inherits, or every
 impl overrides — is still read once for its syntax (6.7.17; every fn body is parsed, called or not): a syntax error in
 it is refused at its token in a plain fn's words (`return 1 +;` is *unexpected ';'*), so is a statement its shape
-alone refuses — `(s).a = 1;`, `(n) = 7;`, `(pn)[0] = 1;`, `(s).a;`, each refused under `--syntax-only` too (6.8.0;
-through 6.7.24 they compiled there) — and so is a name undefined in
+alone refuses — `(s).a = 1;`, `(n) = 7;`, `(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a
+defer body, a destructure with no call (`var a, b = 5;`), a typed or defaulted closure parameter (`|a: i64|`,
+`|a = 1|`), an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
+and a subscript of a local the body declares (or a closure's parameter) that is no typed array, `*T` or slice — each
+refused under `--syntax-only` too (6.8.0; through 6.7.24 they compiled there; a parameter's subscript is judged in each
+instance, its type being `T`'s) — and so is a name undefined in
 every instance, one that does not depend on `T` (`return zz;` is *undefined variable 'zz'*, as in a plain fn nothing
 calls; not under `--syntax-only`, where a name is a sibling file's — the agent default D110, 2026-10-22). A global
 declared after the first top-level statement, below the generic, is in scope there, as it is in an instance a call

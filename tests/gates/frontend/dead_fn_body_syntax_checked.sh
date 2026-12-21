@@ -33,6 +33,9 @@
 # mutant: M-NH1 src/common/util.cyr ERR_EXPECT "    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement" => "" -> "NH1"
 # mutant: M-NS1 src/common/util.cyr _unp_syn_say "    _unp_say();" => "" -> "NS1"
 # mutant: M-NS2 src/common/util.cyr _unp_syn_say "    if (_unp_hush(S) == 1) {" => "    if (0 == 1) {" -> "NS6"
+# mutant: M-NS3 src/frontend/parse/stmt.cyr _PARSE_BREAK "        _unp_syn = 1;" => "" -> "NS7 "
+# mutant: M-NS4 src/frontend/parse/fn/def.cyr _unp_local "    if (ix < _unp_np) { return 0; }" => "" -> "NSK1 "
+# mutant: M-NS5 src/frontend/parse/fn/call_named.cyr _pd_eo "    if (_unp_syn_say(S) == 1) { return 0; }" => "" -> "NS13 "
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -350,6 +353,64 @@ np5 NS5 "a rebound name's (x).a = 1;: the store's refusal once" "${NSH}fn gg<T>(
 $MN" "error:<source>:2:53: cannot assign to a field after parentheses - write the store without them (\`s.a = v\`)"
 np5 NS6 "a rebound name's (x).a;: the skip's refusal alone" "${NSH}fn gg<T>(x: T): i64 { var q = x.a; var f = |x| { (x).a; return 1; }; return q; }
 $MN" "error:<source>:2:55: no struct type in scope for 'x'; a '.field' access needs its struct declaration (missing include?)"
+# NS7-NS26 (6.8.0, the typing review): the siblings of NS1-NS4, the same root cause — the read says only the reports
+# marked `_unp_syn` — each refused under --syntax-only and in a plain dead fn but compiled in a never-called stub:
+# break / continue outside a loop and out of a defer body, a destructure with no call or whose call goes on, a typed or
+# defaulted closure parameter, an if expression with no else, and the subscript family (the review's `bb[0][1] = 2;`):
+# an untyped or bare body-local, a second [..], `a[i].x`, `&a[i]`, a parenthesised base, a float index, `&s.f`, a
+# closure parameter's subscript, a u128 element. A body-local's is said (`_unp_local`), a parameter's is not: `h: *T`
+# is untyped in the read, typed in every instance (NSK1). NS26 an un-inherited trait default, one error per statement.
+# NSK2: the valid shapes beside them still compile. Measured: 7a6ed4384 -> RED 60: NS7-NS26 (rc 0) on the x86_64, PE and
+# Mach-O legs (the a64 / cx compilers build from this tree);
+# `# mutant:` M-NS3 / M-NS4 / M-NS5.
+NSH2='struct P1 { a: i64; }
+fn two(): (i64, i64) { return (1, 2); }
+'
+np5 NS7 "break outside a loop" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; break; return q; }
+$MN" "error:<source>:3:43: break outside a loop or switch"
+np5 NS8 "continue outside a loop" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; continue; return q; }
+$MN" "error:<source>:3:46: continue outside a loop"
+np5 NS9 "break out of a defer body" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; defer { break; } return q; }
+$MN" "error:<source>:3:51: break cannot leave a defer body"
+np5 NS10 "continue out of a defer body" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; defer { continue; } return q; }
+$MN" "error:<source>:3:54: continue cannot leave a defer body"
+np5 NS11 "a destructure with no call" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var a, b = 5; return q; }
+$MN" "error:<source>:3:47: multi-value destructure needs a call on the right-hand side"
+np5 NS12 "a destructure whose call goes on" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var a, b = two() + 1; return q; }
+$MN" "error:<source>:3:47: multi-value destructure needs a call on the right-hand side"
+np5 NS13 "a typed closure parameter" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var f = |a: i64| a; return q; }
+$MN" "error:<source>:3:46: a closure's parameters are untyped — drop \`: T\`"
+np5 NS14 "a defaulted closure parameter" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var f = |a = 1| a; return q; }
+$MN" "error:<source>:3:47: a closure's parameters take no defaults"
+np5 NS15 "an if expression with no else" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var e = 1; e = if (e) { 1 }; return q; }
+$MN" "error:<source>:3:63: an if expression needs an else - its value must come from every path"
+np5 NS16 "the review's bb[0][1] = 2; on an untyped body-local" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var bb = 1; bb[0][1] = 2; return q; }
+$MN" "error:<source>:3:50: cannot subscript 'bb': it is not a typed array, a *T or a slice local - declare \`var a: T[N]\` or \`p: *T\` (T an integer, f64, f32 or bool), or load / store at an explicit byte offset"
+np5 NS17 "a bare array's subscript" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var bb[8]; var y = bb[0]; return q; }
+$MN" "error:<source>:3:57: cannot subscript 'bb': a bare \`var a[N]\` states no element width - declare \`var a: T[N]\` (T an integer, f64, f32 or bool), or load / store at an explicit byte offset"
+np5 NS18 "a second [..]" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var bb: i64[4]; var y = bb[0][1]; return q; }
+$MN" "error:<source>:3:65: a subscript's result is an element, not an array - a second [..] is not supported"
+np5 NS19 "a field of an element" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var bb: i64[4]; var y = bb[0].a; return q; }
+$MN" "error:<source>:3:65: a subscript's result is an element, not a struct - it has no field or method"
+np5 NS20 "&a[i]" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var bb: i64[4]; var y = &bb[0]; return q; }
+$MN" "error:<source>:3:63: &a[i] is not supported - write &a + i * sizeof(T) (or p + i)"
+np5 NS21 "a subscript of a parenthesised value" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var y = (q + 1)[0]; return q; }
+$MN" "error:<source>:3:51: a subscript's base is a name, a *T field or a call returning *T - name the pointer first (var q: *T = ..; q[i])"
+np5 NS22 "a float index" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var bb: i64[4]; var y = bb[1.5]; return q; }
+$MN" "error:<source>:3:63: a subscript's index is an integer, and this one is an f64 - convert it, \`f64_to(x)\`"
+np5 NS23 "the address of a field" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var s = P1 { 1 }; var y = &s.a; return q; }
+$MN" "error:<source>:3:64: the address of a field is not taken - write \`&s + offsetof(P1, a)\`"
+np5 NS24 "a closure parameter's subscript" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var f = |a| a[0]; return q; }
+$MN" "error:<source>:3:49: cannot subscript 'a': it is not a typed array, a *T or a slice local - declare \`var a: T[N]\` or \`p: *T\` (T an integer, f64, f32 or bool), or load / store at an explicit byte offset"
+np5 NS25 "a u128 element" "${NSH2}fn gg<T>(x: T): i64 { var q = x.a; var bb: u128[2]; var y = bb[0]; return q; }
+$MN" "error:<source>:3:63: cannot subscript 'bb': a u128 element does not fit one register - use load64/store64 on its two halves"
+np5 NS26 "an un-inherited trait default: one error per statement" "trait Tr { fn d(self): i64 { var bb = 1; bb[0] = 2; break; return 1; } }
+$MN" "error:<source>:1:44: cannot subscript 'bb': it is not a typed array, a *T or a slice local - declare \`var a: T[N]\` or \`p: *T\` (T an integer, f64, f32 or bool), or load / store at an explicit byte offset
+error:<source>:1:60: break outside a loop or switch"
+npok NSK1 "a *T parameter's subscript is no refusal in the read (untyped there)" "${NSH2}fn gg<T>(h: *T): i64 { var y = h[0]; h[1] = 2; var p: *T = h; var z = p[0]; var w: T[4]; w[0] = 1; var f = || h[0]; var g = |a| { var c: *i64 = a; return c[0]; }; return h.a; }
+$MN" 3
+npok NSK2 "a loop's break / continue, an if with an else, a destructure of a call, an untyped closure" "${NSH2}fn ff<T>(x: T): i64 { var q = x.a; var e = 1; while (e) { e = 0; break; } for (var i = 0; i < 2; i = i + 1) { continue; } e = if (e) { 1 } else { 2 }; var a, b = two(); var k = |m| m; return q; }
+$MN" 3
 
 if [ "$fail" != 0 ]; then
     echo "FAIL: dead-fn-body-syntax-checked — $fail assertion(s) failed"

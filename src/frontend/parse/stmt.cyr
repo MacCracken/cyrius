@@ -10,9 +10,10 @@ fn _PARSE_BREAK(S): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 5);
     if (_brk_depth == 0) {
-        if (_in_defer == 1) { ERR_MSG(S, "break cannot leave a defer body", 31); return 0; }
+        _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too (`_unp_syn_off`)
+        if (_in_defer == 1) { ERR_MSG(S, "break cannot leave a defer body", 31); return _unp_syn_off(); }
         ERR_MSG(S, "break outside a loop or switch", 30);
-        return 0;
+        return _unp_syn_off();
     }
     var prev_brk = L64(S + 0x18F840);
     var brk_off = EJMP0(S);
@@ -29,9 +30,10 @@ fn _PARSE_CONTINUE(S): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 5);
     if (_loop_depth == 0) {
-        if (_in_defer == 1) { ERR_MSG(S, "continue cannot leave a defer body", 34); return 0; }
+        _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too (`_unp_syn_off`)
+        if (_in_defer == 1) { ERR_MSG(S, "continue cannot leave a defer body", 34); return _unp_syn_off(); }
         ERR_MSG(S, "continue outside a loop", 23);
-        return 0;
+        return _unp_syn_off();
     }
     if (L64(S + 0x18F898) > 0) {
         # A `for`: a forward jump to its step, patched by `_cont_close` (see `_cont_vec`).

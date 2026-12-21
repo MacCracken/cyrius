@@ -1888,6 +1888,7 @@ fn _unp_probe(S, b): i64 {
     _tp_clear(S);
     if (fi >= 0) { _bind_generic_call(S, fi, 0 - 8, 0 - 8); }
     _unp_params(S, vec_get(_unp_v, b + 2));
+    _unp_np = GFLC(S);   # 6.8.0: the parameters' slots (`_unp_local`)
     S64(S + 0x19E000, 0);   # the jump-target count, as at a fn's start
     _panic = 0;
     _xdepth = 0;
@@ -1912,6 +1913,19 @@ fn _unp_fn(S): i64 {
     _unp_fx = REGFN(S, nm);
     SFFI(S, _unp_fx, 1);
     return _unp_fx;
+}
+# The read's parameter slots (`_unp_params`): slots [0, _unp_np) are untyped there, typed in every instance.
+var _unp_np = 0;
+# 1 = the read is in a never-parsed body and local slot `ix` (`k` 1: a local) is one whose type is what every instance
+# gives it, so a refusal by that type is said (`_unp_syn`): one the body declared, or any of a closure's own (its
+# parameters are untyped by the rule). A parameter's is not: `h: *T` is untyped in the read, and its `h[0]` is no
+# refusal of an instance at an integer T. CHANGELOG [6.8.0]
+fn _unp_local(k, ix): i64 {
+    if (_unp_on == 0) { return 0; }
+    if (k != 1) { return 0; }
+    if (_cur_fn_ix != _unp_fx) { return 1; }   # a closure in the body: its own frame
+    if (ix < _unp_np) { return 0; }
+    return 1;
 }
 # The parameters of the list whose `(` is token `op` (-1: none), each an untyped slot, as a closure's: a parameter's name
 # is the first name after the `(` or a `,` at depth 0; its `: Type` (a `<..>` counted) or `= default` is stepped.

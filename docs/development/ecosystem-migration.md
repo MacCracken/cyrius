@@ -117,7 +117,10 @@ twelve folded stdlib libraries changes (measured).
 Code that compiled is unchanged. What stops compiling is in a generic no call instantiates whose body uses its
 parameter as a struct (a stub) and so is read only for its syntax: a closure's or a loop's rebound name used after
 parentheses (`|x| (x).b`, `(x).show()`, `(*x).b`) and a statement its shape alone refuses (`(s).a = 1;`, `(n) = 7;`,
-`(pn)[0] = 1;`, `(s).a;`) are refused there as in a plain dead fn and in any instance; through 6.7.24 they compiled.
+`(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a defer body, `var a, b = 5;`, `|a: i64|`,
+`|a = 1|`, an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, `a[1.5]`, `&s.f`, and a subscript of
+a local the body declares that is no typed array, `*T` or slice) are refused there as in a plain dead fn and in any
+instance; through 6.7.24 they compiled. A trait default no impl inherits is read the same way.
 Fix the line as the message says. No file in the cyrius repo or in the twelve folded stdlib libraries changes
 (measured).
 
