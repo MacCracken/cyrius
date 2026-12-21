@@ -360,6 +360,7 @@ fn _gci_take_in(S, sid, k): i64 {
 fn _gci_init(S, dgv, gps, dnoff): i64 {
     if (_eu_ginit(S, dgv, gps) == 1) { return 1; }   # 6.7.23: an inline enum's constructor
     if (_istr_gz(S, dgv, gps) == 1) { return 1; }   # 6.7.14 (D21 (a), D18 (c)): an inline `Str` global's address
+    if (_psv_gz(S, dgv) == 1) { return 1; }   # 6.8.0 (a24): `var GH: *P3 = *GP;` is GP
     if (_spd_gz(S, dgv, gps, dnoff) == 1) { return 1; }   # 6.7.17 (D17): `var GP: *P = GS;`, GS's address
     if (gps >= 0) { return 0; }
     if (gps <= 0 - 2048) { return 0; }
@@ -1014,19 +1015,35 @@ fn _istr_fsc(S, term): i64 {
 # a header), silently, on every target. `*p` of a `*Str` is the header (6.7.10's decision 6) and a handle is rebound
 # to the header it is given, as `v.s = p` and `h = *p` (the user's D20, 2026-10-19) do. `**pp` (E = `*pp`) too.
 # CHANGELOG [6.7.16]
-# The source [ti, e) is ONE dereference `* E` inside any balanced parentheses, E typed `*Str` (`_hl_dstar_e`'s mode 0:
-# `*pp` of a `**Str` already reads the `*Str`): only E is parsed — rax = the header's address — the wrap closed, the
-# cursor on `e` (1); else 0, nothing moved.
-fn _istr_vdx(S, ti, e): i64 {
+# The source [ti, e): `_psv_vdx` with S = `Str`.
+fn _istr_vdx(S, ti, e): i64 { return _psv_vdx(S, ti, e, _STR_SID(S)); }
+# ⛔ 6.8.0 (AGENT DEFAULT a24) — `*p` OF A `*S` INTO A `*S` SLOT IS p, THE RECORD'S ADDRESS, FOR EVERY STRUCT, as
+# 6.7.16's D73 has it for `*Str`: a struct value declared into a `*S` or passed to an `s: *S` is its address
+# (`var h: *P3 = l;` and `ida(l)` take `&l`, 6.7.17's D17), and `*p` is the record p points at (6.7.10's decision 6).
+# `var h: *P3 = *p;` (in a fn, in the declaration zone and after a statement), a literal's `*S` element
+# (`W { *p, 1 }`) and `return *p;` from a fn returning `*S` took the record's FIRST WORD as its address, the
+# declarations with a false "assigning non-pointer to typed pointer"; `*q` of an S handle (a20) and `**pp` of a `**S`
+# alike. An assignment into a `*S` (`h = *p`, `w.p = *p`, `*pp = *p`) keeps copying into the pointee, as `h = l` does
+# (6.7.11; a `*S` field and a slot through a `**S`: 6.7.17's D14, the user's). CHANGELOG [6.8.0]
+# The source [ti, e) is ONE dereference `* E` inside any balanced parentheses, E typed `*S` with S the struct `sid`
+# (`_hl_dstar_e`'s mode 0: a `*S`, `*pp` of a `**S` — it reads the `*S` already — or an S handle): only E is parsed
+# — rax = the record's address — the wrap closed, the cursor on `e` (1); else 0, nothing moved.
+fn _psv_vdx(S, ti, e, sid): i64 {
     if (e < 0) { return 0; }
-    var ss = _STR_SID(S);
-    if (ss <= 0) { return 0; }
-    if (_hl_dstar_e(S, ti, e, 0) != ss) { return 0; }
+    if (sid <= 0) { return 0; }
+    if (_hl_dstar_e(S, ti, e, 0) != sid) { return 0; }
     var k = _hl_dk;
     STI(S, ti + k + 1);   # the wrap's `(`s and the `*`
     PARSE_FACTOR(S);
     _pw_close(S, k);
     return 1;
+}
+# 1 = the value at the cursor can open such a dereference (a `*`, or a `(` that may wrap one): a slot's cheap test
+# before it scans the value's end.
+fn _psv_lead(S): i64 {
+    var t = PEEKT(S);
+    if (t == 8 || t == 10) { return 1; }
+    return 0;
 }
 # ⛔ 6.7.16 — `*(&t) = v` / `*(&t) OP= v` OF AN INLINE `Str` t IS `t = v` / `t OP= v` (the user's D71: `*(&t)` is t):
 # `*(&t) = gt` wrote gt's first word into t.data and left t.len, `*(&t) = a` (a handle) its address, where `t = gt` and
@@ -1103,19 +1120,36 @@ fn _istr_amp_asg(S, noff, term): i64 {
     _expect_step(S, term);
     return 1;
 }
-# A struct literal's element at the cursor into field type `ft` (`pf` 1: a `*Str` field, `_istr_pfs`): a `Str` or `*Str`
-# field's `*p` is p (`_istr_vdx`, 1: parsed).
-fn _istr_ldx(S, ft, pf): i64 {
-    if (IS_STR_FIELD(S, ft) == 0) { if (pf == 0) { return 0; } }
+# A struct literal's element at the cursor into field type `ft` (`ps` the struct a `*S` field points at,
+# `_fld_ptr_sid`): a `Str` field's `*p` of a `*Str` is p, and (6.8.0, a24) a `*S` field's `*p` of a `*S` (`_psv_vdx`, 1:
+# parsed).
+fn _istr_ldx(S, ft, ps): i64 {
+    if (IS_STR_FIELD(S, ft) == 1) { ps = _STR_SID(S); }
+    if (ps <= 0) { return 0; }
+    if (_psv_lead(S) == 0) { return 0; }
     var ti = GTI(S);
-    return _istr_vdx(S, ti, _slit_eend(S, ti));
+    return _psv_vdx(S, ti, _slit_eend(S, ti), ps);
 }
-# `return <v>;` in a fn returning `Str` or `*Str` (`_istr_rstr`), the cursor on the value: `*p` is p (`_istr_vdx`, 1:
+# `return <v>;` (the cursor on the value) in a fn returning `Str` or a `*S` (`_psv_rsid`): `*p` is p (`_psv_vdx`, 1:
 # parsed, the cursor on the `;`).
 fn _istr_rdx(S): i64 {
-    if (_istr_rstr(S) == 0) { return 0; }
+    var sid = _psv_rsid(S);
+    if (sid <= 0) { return 0; }
+    if (_psv_lead(S) == 0) { return 0; }
     var ti = GTI(S);
-    return _istr_vdx(S, ti, _hl_dx_end(S, ti, 5));
+    return _psv_vdx(S, ti, _hl_dx_end(S, ti, 5), sid);
+}
+# The struct whose `*p` a `return *p;` returns as p: `Str` in a fn returning `Str` (6.7.16's D20), S in a fn returning a
+# `*S` (its `*T` record, `_fn_rpsid`; a `**S` names none) — 6.7.16's D73 for `*Str`, 6.8.0's a24 for every S — in an
+# inline replay the replayed fn's (`_ret_fi`); else 0. CHANGELOG [6.8.0]
+fn _psv_rsid(S): i64 {
+    var ss = _STR_SID(S);
+    if (ss > 0) { if (_cur_fn_ret_sid == ss) { return ss; } }
+    if (_cur_fn_ret_sid != 0) { return 0; }
+    var fi = _ret_fi();
+    if (fi < 0) { return 0; }
+    if (_fn_rpsid == 0) { return 0; }
+    return load64(_fn_rpsid + fi * 8);
 }
 # 1 = the fn whose body is being parsed returns `Str`, or (6.7.16, D73) `*Str` — its `*T` record (`_fn_rpsid`) `Str` and
 # its step the header's (no `**Str`); in an inline replay the replayed fn's (`_ret_fi`, 6.7.23: it was none).
@@ -1153,13 +1187,18 @@ fn _istr_pfdx(S, pf, term): i64 {
     var ti = GTI(S);
     return _istr_vdx(S, ti, _hl_dx_end(S, ti, term));
 }
-# A declaration's initialiser at the cursor (`_var_value`, after `var x: * Str =`): `*p` is p (1: parsed).
-fn _istr_pvd(S): i64 {
+# A declaration's initialiser at the cursor (`_var_value`; `ann` its annotation's first token, `ps` the pointer step
+# word it declares): into a `*S` (`_ptr_ann_sid_tp`: a `**S` names none) — `*Str` (6.7.16's D73), any S (6.8.0's
+# a24) — `*p` is p, typed as the declared pointer (a handle's word has no step of its own: no "assigning non-pointer
+# to typed pointer") (1: parsed).
+fn _istr_pvd(S, ann, ps): i64 {
+    var sid = _ptr_ann_sid_tp(S, ann);
+    if (sid <= 0) { return 0; }
+    if (_psv_lead(S) == 0) { return 0; }
     var ti = GTI(S);
-    if (TOKTYP(S, ti - 1) != 4) { return 0; }
-    if (TOKTYP(S, ti - 4) != 49) { return 0; }
-    if (_istr_pann(S, ti - 3) == 0) { return 0; }
-    return _istr_vdx(S, ti, _hl_dx_end(S, ti, 5));
+    if (_psv_vdx(S, ti, _hl_dx_end(S, ti, 5), sid) == 0) { return 0; }
+    SPSC(S, ps);
+    return 1;
 }
 fn _istr_fsc_err(S): i64 {
     _istr_esc(S, "cannot store the inline Str ",
@@ -1531,6 +1570,18 @@ fn _istr_gz(S, dgv, gps): i64 {
     _istr_ra(S, 2);
     if (dgv >= 0) { _gvi_store(S, dgv); }
     STI(S, _gz_end(S, GTI(S)));   # the name and its wrap (6.7.16: or `*(&gt)`): the cursor on `;`
+    return 1;
+}
+# A zone `var P: *S = <v>;` (`_gci_init`, cursor on the value; `dgv` a `*S` global — its `_gv_ptr_sid` S; a `**S`
+# names none): `*GP` is GP (`_psv_vdx`; a24, above), stored into `dgv` (1, the cursor on the `;`); else 0. `*Str` is
+# `_istr_gzdx`'s. CHANGELOG [6.8.0]
+fn _psv_gz(S, dgv): i64 {
+    var sid = _gv_ptr_sid(S, dgv);
+    if (sid <= 0) { return 0; }
+    if (_psv_lead(S) == 0) { return 0; }
+    var ti = GTI(S);
+    if (_psv_vdx(S, ti, _hl_dx_end(S, ti, 5), sid) == 0) { return 0; }
+    _gvi_store(S, dgv);
     return 1;
 }
 # A zone `var P: *Str = <v>;` (`_istr_gz`, cursor on the value): `*GP` is GP (`_istr_vdx`), stored into `dgv` (1, the

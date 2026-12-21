@@ -344,6 +344,7 @@ fn _spi_arr(S, tidx, li, si, fi, off): i64 {
         _sfw_fn = GETFNAME(S, si, fi);
         _sfw_ft = 0;
         _sfw_pf = 0;
+        _sfw_ps = 0;
         EMIT_STRUCT_FIELD_W(S, tidx, off + k * w, w);
         if (GTI(S) == g) { return 0; }
         k = k + 1;

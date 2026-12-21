@@ -315,6 +315,19 @@ the definition as before. Warnings only: no program's bytes or exit status chang
 sees fewer: three in two files of the cyrius repo (tests/tcyr/crossos/f32_mixes.tcyr's `twice` / `half`,
 simd_lane_build_and_read.tcyr's `blend`), none in the twelve folded stdlib libraries (measured).
 
+#### `*p` into a `*S` slot is p, the record's address, for every struct (a24)
+
+With `p: *P3`, `var h: *P3 = *p;` binds p (in a fn, in the declaration zone and after a statement), and so do a struct
+literal's `*P3` element (`W { *p, 1 }`) and `return *p;` from a fn returning `*P3` — what 6.7.16's D73 made of `*Str`,
+for every struct, `*q` of a P3 handle (q) and `**pp` of a `**P3` (`*pp`) included. Through 6.7.24 each took the
+record's FIRST WORD as the address (`h.x` then dereferenced `p.x`'s value: SIGSEGV), the declaration with
+the false warning *assigning non-pointer to typed pointer*: code that wanted the first word writes `load64(p)` or
+`p.x`. Unchanged: an `s: *P3` argument already passed p; an ASSIGNMENT into a `*P3` (`h = *p`, `GX = *p`, `w.p = *p`,
+`*pp = *p`) still copies the record into the struct the destination points at (6.7.11; 6.7.17's D14, the user's, for
+`w.p = *p` and `*pp = *p`); `*p` into an inline `P3` copies; an untyped `var x = *p;` and `var h: *P2 = *p;` of
+another struct take the first word. No file in the cyrius repo or in the twelve folded stdlib libraries changes
+(measured).
+
 ---
 
 ## 6.7.x — the language minor
