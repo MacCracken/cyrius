@@ -323,6 +323,60 @@ fn vec8_row(): i64 {
     return 0;
 }
 #endif
+# ── 6.8.0: an `#inline` fn's f64 result, replayed, is neither boxed into xmm0 nor taken straight back ─────────
+# The replay's `return` left `movq rax, xmm0`; boxing it for the callee's convention and bringing it back were moves of
+# the value onto itself (x86 EMOVQ_X0_A / EMOVQ_A_X0). A body that ends in a load, has two returns (a landing), has a jump
+# inside, or returns an f32 (`movd`) keeps its moves; each result against the unmarked twin, as bits.
+#inline
+fn rf_hyp(a: f64, b: f64): f64 { return a * a + b * b; }
+fn rf_hyp_n(a: f64, b: f64): f64 { return a * a + b * b; }
+#inline
+fn rf_ld(a: f64): f64 { return a; }
+#inline
+fn rf_two(a: f64, k): f64 { if (k > 0) { return a * 2.0; } return a * 3.0; }
+#inline
+fn rf_neg(a: f64): f64 { var t: f64 = a; if (a < 0.0) { t = 0.0 - a; } return t * 2.0; }
+#inline
+fn rf_s(a: f32, b: f32): f32 { return a * b; }
+fn rf_ret(a: f64, b: f64): f64 { return rf_hyp(a, b); }
+fn rf_retn(a: f64, b: f64): f64 { return rf_hyp_n(a, b); }
+fn boxed_row(): i64 {
+    test_group("replayed f64 results");
+    var a: f64 = 1.5;
+    var b: f64 = 2.25;
+    var r: f64 = rf_hyp(a, b);
+    eq(r, rf_hyp_n(a, b), "a replayed f64 result: a declaration");
+    var x: f64 = 0.0;
+    x = rf_hyp(a, b) + 1.0;
+    eq(x, A(rf_hyp_n(a, b), 1.0), "a replayed f64 result: a left operand");
+    x = 1.0 - rf_hyp(a, b);
+    eq(x, S(1.0, rf_hyp_n(a, b)), "a replayed f64 result: a right operand");
+    eq(A(rf_hyp(a, b), 0.5), A(rf_hyp_n(a, b), 0.5), "a replayed f64 result: an argument");
+    var c = 0;
+    if (rf_hyp(a, b) < 8.0) { c = 1; }
+    assert_eq(c, 1, "a replayed f64 result: a comparison");
+    eq(rf_ret(a, b), rf_retn(a, b), "a replayed f64 result: returned from an f64 fn");
+    assert_eq(f64_to(rf_hyp(a, b) * 4.0), f64_to(M(rf_hyp_n(a, b), 4.0)), "a replayed f64 result: to an integer");
+    eq(rf_ld(a), a, "a replayed f64 result: a body ending in a load");
+    eq(A(rf_two(a, 1), rf_two(a, 0)), A(M(a, 2.0), M(a, 3.0)), "a replayed f64 result: two returns");
+    eq(rf_neg(0.0 - a), M(a, 2.0), "a replayed f64 result: a jump inside, none at the end");
+    eq(rf_hyp(rf_hyp(a, 0.0), rf_hyp(b, 0.0)), rf_hyp_n(rf_hyp_n(a, 0.0), rf_hyp_n(b, 0.0)), "a replayed f64 result: nested");
+    var s1: f32 = rf_s(f32_from(1.5), f32_from(2.5));
+    var s2: f32 = Ms(f32_from(1.5), f32_from(2.5));
+    assert_eq(s1, s2, "a replayed f32 result");
+    var v: f64v2 = f64v2_splat(r);
+    eq(load64(&v + 8), rf_hyp_n(a, b), "a replayed f64 result: splat");
+    var i = 0;
+    var acc: f64 = 0.25;
+    var acn: f64 = 0.25;
+    while (i < 5) {
+        acc = acc * 0.5 + rf_hyp(acc, 0.5);
+        acn = A(M(acn, 0.5), rf_hyp_n(acn, 0.5));
+        i = i + 1;
+    }
+    eq(acc, acn, "a replayed f64 result: accumulated in a loop");
+    return 0;
+}
 fn struct_row(): i64 {
     var rv: V2 = rot(3.0, 4.0, 0.6, 0.8);
     eq(rv.x, S(M(3.0, 0.6), M(4.0, 0.8)), "a struct result's first field");
@@ -357,6 +411,7 @@ var e8: f64 = eight(1.5, 2.0, 3.0, 0.5, 4.0, 0.25, 6.0, 0.125);
 var e8w: f64 = A(M(A(M(1.5, 2.0), M(3.0, 0.5)), S(M(4.0, 0.25), M(6.0, 0.125))), 0.125);
 eq(e8, e8w, "eight f64 parameters, two on the stack");
 struct_row();
+boxed_row();
 var k = 0;
 while (k < 5) {
     var x0: f64 = M(1.25, 2.0);

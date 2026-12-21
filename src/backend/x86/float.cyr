@@ -1,10 +1,37 @@
 # ================================================================
 # SSE2 FLOAT EMISSION
 # ================================================================
-fn EMOVQ_X0_A(S): i64 { EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0); return 0; }
+# ⭐ 6.8.0 — A `: f64` RESULT BOXED RIGHT AFTER `movq rax, xmm0` IS NOT MOVED, AND NOT BROUGHT BACK. While `_fx_at` finds
+# that move ending at the cursor, rax and xmm0's low quadword hold the same 64 bits (a landing clears the record), so
+# `movq xmm0, rax` (a `: f64` result boxed for its callee, `_ret_box_f64`; a splat's first lane) would move the value
+# onto itself, and so would the `movq rax, xmm0` that brings it back (`_call_ret_flt`) while nothing was emitted since
+# (`_fx_box`, cleared by a landing and by code taken back): an `#inline` fn returning an f64, replayed, boxed its result
+# and the caller took it straight back — two instructions a call. Only xmm0's high quadword, which no scalar reads,
+# keeps what it held; a 4-byte `movd eax, xmm0` (an f32's) is no such move. The float record ends at the skipped box, so
+# no later operation takes the body's move back across a replay's end (its records lie past it). CHANGELOG [6.8.0]
+fn EMOVQ_X0_A(S): i64 {
+    if (_fx_at(S, 1) == 5) {
+        _fx_box = GCP(S);
+        _fx_cp = 0 - 1;
+        return 0;
+    }
+    EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0);
+    return 0;
+}
 # `movq rax, xmm0` / `movd eax, xmm0` (an f32's bits, zero-extended): a float operation's result goes to rax, and the
 # code position just past the move says xmm0 still holds it (`_fx_at`). CHANGELOG [6.7.23]
-fn EMOVQ_A_X0(S): i64 { _EBN(S, 0xC07E0F4866, 5); return _fx_note(S, 5); }
+fn EMOVQ_A_X0(S): i64 {
+    if (_fx_box == GCP(S)) { if (_fx_boxed(S) == 1) { _fx_box = 0 - 1; return 0; } }   # 6.8.0: see EMOVQ_X0_A
+    _EBN(S, 0xC07E0F4866, 5);
+    return _fx_note(S, 5);
+}
+# 1 when the 5 bytes before the cursor are the `movq rax, xmm0` a skipped box followed.
+fn _fx_boxed(S): i64 {
+    var p = _codebuf_base + GCP(S) - 5;
+    if (load32(p) != 0x7E0F4866) { return 0; }
+    if (load8(p + 4) != 0xC0) { return 0; }
+    return 1;
+}
 fn EMOVD_A_X0(S): i64 { _EBN(S, 0xC07E0F66, 4); return _fx_note(S, 4); }
 fn _fx_note(S, n): i64 { _fx_cp = GCP(S); _fx_len = n; _fx_mr = 0; return 0; }
 fn EI2F(S): i64 { EB(S, 0xF2); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x2A); EB(S, 0xC0); return 0; }

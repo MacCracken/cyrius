@@ -50,6 +50,10 @@
 #       an exit (the class is off there and nothing compacts them), `gap` (an exit before its first float local) saves
 #       none, CYRIUS_IR=1 builds the default bytes, and a UEFI build of `ten` saves and restores ten. (11b) the row passes under wine (a private prefix), and under
 #       CYRIUS_IR=3; real Windows is cass's leg.
+#  (12) 6.8.0 — an `#inline` fn's `: f64` result, replayed, is not boxed into xmm0 and taken straight back (x86/float.cyr
+#       EMOVQ_X0_A / EMOVQ_A_X0: the replay's `return` left `movq rax, xmm0`, so both moves held the value already):
+#       a declaration receiving it and a fn returning it, at instruction ceilings, with no `movq xmm0, rax` next to a
+#       `movq rax, xmm0` the other way round; its values are float_locals_in_registers.tcyr's (`boxed_row`, row 3).
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
@@ -66,6 +70,8 @@
 # the loop extension dropped (3); a NOP run inside a jump the compactor cannot repair recorded (10). Win64: the class
 # off on PE (11a); its exit blocks laid down in a fn holding a closure (11a); the saves missing, the frame not grown
 # for them, the tail jump's restore missing, the class on in a fn with an exit that laid down no block (11b).
+# A replayed `: f64` result: boxed and brought back anyway (12); the box left out after any value, not only after the
+# move it would undo — a body ending in a load then returns what xmm0 held (3).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
@@ -105,6 +111,8 @@
 # mutant: freg_pe_gap_ignored src/backend/x86/float.cyr _frx_ready "    if (_frx_gap != 0) { return 0; }\n" => "" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
 # mutant: freg_pe_frame_not_grown src/backend/x86/float.cyr EFREG_SAVES "    return k * 16;" => "    return 0;" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
 # mutant: freg_pe_tail_restore_missing src/backend/x86/emit.cyr ETAILJMP "    if (_cur_fn_regalloc >= 1) { if (_frx_on == 1) { _frx_emit(S, 1); } }" => "" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
+# mutant: box_kept src/backend/x86/float.cyr EMOVQ_X0_A "    if (_fx_at(S, 1) == 5) {" => "    if (_fx_at(S, 1) == 6) {" -> "(12) rdecl"
+# mutant: box_left_out_always src/backend/x86/float.cyr EMOVQ_X0_A "    if (_fx_at(S, 1) == 5) {" => "    if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # CHANGELOG [6.7.23] [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -492,6 +500,29 @@ else
             bad "(11b) $fnv $mode does not compile for PE: $(grep -m1 '^error' "$T/nvr.err")"
         fi
     done
+fi
+
+# ── row 12: a replayed `: f64` result is neither boxed nor brought back ─────────────────────────
+printf '#inline\nfn hyp(a: f64, b: f64): f64 { return a * a + b * b; }\nfn rdecl(a: f64, b: f64): f64 { var r: f64 = hyp(a, b); return r; }\nfn rret(a: f64, b: f64): f64 { return hyp(a, b); }\nfn after(): i64 { return 0; }\nsyscall(60, f64_to(rdecl(1.0, 2.0) + rret(2.0, 0.0)));\n' > "$T/box.cyr"
+if CYRIUS_SYMS="$T/bsyms" "$T/cc" < "$T/box.cyr" > "$T/box" 2> "$T/box.err" && [ -s "$T/box" ]; then
+    dis "$T/box" > "$T/box.dis"
+    chmod +x "$T/box"
+    rc=0; "$T/box" || rc=$?
+    while read -r f ceil; do
+        n=$(fcount "$T/box.dis" "$T/bsyms" "$f" '.')
+        set -- $(awk -v f="$f" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$T/bsyms")
+        p=$(awk -v lo="$1" -v hi="$2" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+            { a = $1; sub(/:$/, "", a); a = pad(a) } a >= pad(lo) && a < pad(hi) { l = $2 " " $3
+                if (pv == "movq xmm0,rax" && l == "movq rax,xmm0") c++; pv = l } END { print c + 0 }' "$T/box.dis")
+        if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ] && [ "$p" = 0 ]; then ok "(12) $f: $n instructions, no box taken straight back"
+        else bad "(12) $f: $n instructions (want 1..$ceil), $p \`movq xmm0, rax; movq rax, xmm0\` (want 0)"; fi
+    done <<'WANT'
+rdecl 17
+rret 16
+WANT
+    if [ "$rc" = 9 ]; then ok "(12) the replayed f64 results exit 9"; else bad "(12) the replayed f64 results exit $rc, want 9"; fi
+else
+    bad "(12) the replayed f64 probe does not compile: $(grep -m1 '^error' "$T/box.err")"
 fi
 
 if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi

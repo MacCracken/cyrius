@@ -1376,6 +1376,7 @@ fn _cg_stamps_void(lo, hi): i64 {
     if (_cg_in(_lb_cp, lo, hi) == 1) { _lb_cp = 0 - 1; }
     if (_cg_in(_esl_cp, lo, hi) == 1) { _esl_cp = 0 - 1; }
     if (_cg_in(_cfp, lo, hi) == 1) { _cfo = 0; }
+    if (_cg_in(_fx_box, lo, hi) == 1) { _fx_box = 0 - 1; }   # 6.8.0 (x86 EMOVQ_X0_A)
     return 0;
 }
 fn _cg_in(v, lo, hi): i64 {
