@@ -22,14 +22,28 @@ var _fma_cache = 2;
 fn _simd_cpuid_probe(out, leaf): i64 {
     #ifdef CYRIUS_ARCH_X86
     asm {
+        # Win64 makes rdi nonvolatile (the callee hands it back unchanged) and cpuid writes rdx, so
+        # the PE arm holds `out` in r8, volatile on both ABIs. CHANGELOG [6.8.0]
+        #ifndef CYRIUS_TARGET_WIN
         param_load(rdi, 0);            # out
+        #endif
+        #ifdef CYRIUS_TARGET_WIN
+        param_load(r8, 0);             # out
+        #endif
         param_load(rax, 1);            # eax = leaf
         0x53;                          # push rbx (callee-saved; CPUID clobbers it)
         0x31; 0xC9;                    # xor ecx, ecx (sub-leaf 0)
         0x0F; 0xA2;                    # cpuid (zero-extends eax / ebx / ecx / edx)
+        #ifndef CYRIUS_TARGET_WIN
         0x48; 0x89; 0x07;              # mov [rdi], rax
         0x48; 0x89; 0x5F; 0x08;        # mov [rdi+8], rbx
         0x48; 0x89; 0x4F; 0x10;        # mov [rdi+16], rcx
+        #endif
+        #ifdef CYRIUS_TARGET_WIN
+        0x49; 0x89; 0x00;              # mov [r8], rax
+        0x49; 0x89; 0x58; 0x08;        # mov [r8+8], rbx
+        0x49; 0x89; 0x48; 0x10;        # mov [r8+16], rcx
+        #endif
         0x5B;                          # pop rbx
     }
     #endif
@@ -41,10 +55,19 @@ fn _simd_cpuid_probe(out, leaf): i64 {
 fn _simd_xcr0_probe(out): i64 {
     #ifdef CYRIUS_ARCH_X86
     asm {
+        # The PE arm holds `out` in r8, as _simd_cpuid_probe does (xgetbv writes rdx). CHANGELOG [6.8.0]
+        #ifndef CYRIUS_TARGET_WIN
         param_load(rdi, 0);            # out
         0x31; 0xC9;                    # xor ecx, ecx (XCR0)
         0x0F; 0x01; 0xD0;              # xgetbv       (edx:eax = XCR0)
         0x48; 0x89; 0x07;              # mov [rdi], rax
+        #endif
+        #ifdef CYRIUS_TARGET_WIN
+        param_load(r8, 0);             # out
+        0x31; 0xC9;                    # xor ecx, ecx (XCR0)
+        0x0F; 0x01; 0xD0;              # xgetbv       (edx:eax = XCR0)
+        0x49; 0x89; 0x00;              # mov [r8], rax
+        #endif
     }
     #endif
     return 0;
