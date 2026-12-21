@@ -9,9 +9,10 @@
 # capacity: 67,104,880 bytes of heap for a 2^24-byte file (4.0x), and 536,866,952 for 2^28 (the
 # repro's max). kii's 255 MB inputs cost 517 MB of RSS.
 # THE FIX: the first buffer is the size the open fd reports (lseek) plus one slack byte; a full
-# buffer reads into a local (one byte; 4 KiB since 6.8.0) before it grows; a buffer the call
-# allocated grows in place on the bump heap (realloc_via: _bump_realloc extends the top block),
-# and on every other Allocator the buffer it outgrew goes back through free_via.
+# buffer reads into a local (one byte; 4 KiB for a source with no size, since 6.8.0) before it
+# grows; a buffer the call allocated grows in place on the bump heap (realloc_via: _bump_realloc
+# extends the top block), and on every other Allocator the buffer it outgrew goes back through
+# free_via.
 #
 # ROWS (x86_64 Linux; the filed repro, verbatim, built with the stdlib its manifest names)
 #   1. regular files of 4096, 2^24, 2^24 + 1 and 2^28 (= the repro's max; sparse, so no disk):
@@ -23,6 +24,15 @@
 #      through, plus an empty 2^25 buffer), 2^24 + 1 with heap <= 2^25 + 8, the final capacity
 #      (under twice the data: the data + its last growth step + 8; 6.7.18: 67,104,880, 4.00x);
 #      an empty pipe.
+#   4. the first read's length (a probe whose own `file_read`, defined after the include, records
+#      it): a 4096-byte regular file asks for ONE byte, so its bytes go straight to the buffer
+#      sized from the fd; a sysctl file (/proc/sys/kernel/overflowgid: no size, end of file past
+#      offset 0) asks for 4096 and gets its whole value. 6.8.0's sysctl fix read 4 KiB first for
+#      every source and copied a regular file's first 4 KiB through the local (a 4 KiB
+#      file_read_whole: 884 ns -> 1,138 - 1,416 ns, at every code offset).
+#
+# mutant: sized_first_read_4k lib/io.cyr _io_read_whole "    if (left > 0) { flen = 1; }" => "    if (left > 0) { flen = 4096; }" -> "sized first read"
+# mutant: sysctl_first_read_1 lib/io.cyr _io_read_whole "    var flen = 4096;" => "    var flen = 1;" -> "sysctl first read"
 #
 # MUTATION LEDGER (6.7.19, x86_64): lib/io.cyr from 9bbe2b32f (the 6.7.18 reader) in a scratch
 # root -> rows 1 and 3 FAIL (4096 12304, 2^24 67104880, 2^24+1 67104880, 2^28 536866952; the
@@ -109,6 +119,47 @@ for size in 0 16777216 16777217; do
     fi
     echo "  ok: pipe $size: read to end of file, heap $heap"
 done
+
+# Row 4: the first read's length — one byte for a source that reports its size, 4096 for one that
+# reports none.
+probe() {
+    {
+        for m in string fmt alloc io syscalls; do echo "include \"lib/$m.cyr\""; done
+        echo 'var _rq_first = 0 - 1;'
+        echo 'fn file_read(fd, buf, len): i64 {'
+        echo '    if (_rq_first < 0) { _rq_first = len; }'
+        echo '    return sys_read(fd, buf, len);'
+        echo '}'
+        echo 'fn main(): i64 {'
+        echo '    alloc_init();'
+        echo '    var n = 0;'
+        echo "    var p = file_read_whole(\"$1\", &n);"
+        echo '    if (p == 0) { sys_write(2, "read failed\n", 12); return 1; }'
+        echo '    fmt_int(_rq_first);'
+        echo '    sys_write(1, " ", 1);'
+        echo '    fmt_int(n);'
+        echo '    sys_write(1, "\n", 1);'
+        echo '    return 0;'
+        echo '}'
+        echo 'var _rc = main();'
+        echo 'sys_exit_group(_rc);'
+    } > "$W/first.cyr"
+    "$CC" < "$W/first.cyr" > "$W/first" 2> "$W/first.err" && [ -s "$W/first" ] && chmod +x "$W/first" \
+        && "$W/first" 2> /dev/null
+}
+head -c 4096 /dev/zero > "$W/f4"
+out=$(probe "$W/f4")
+if [ "$out" = "1 4096" ]; then echo "  ok: sized first read: a 4096-byte file asks for 1 byte first, reads 4096"
+else bad "sized first read: a 4096-byte file gave '$out' (first request, bytes), expected '1 4096'"; fi
+if [ -r /proc/sys/kernel/overflowgid ]; then
+    want=$(wc -c < /proc/sys/kernel/overflowgid)
+    out=$(probe /proc/sys/kernel/overflowgid)
+    if [ "$out" = "4096 $want" ]; then echo "  ok: sysctl first read: overflowgid asks for 4096 first, reads $want"
+    else bad "sysctl first read: overflowgid gave '$out' (first request, bytes), expected '4096 $want'"; fi
+else
+    bad "sysctl first read: /proc/sys/kernel/overflowgid is not readable here"
+fi
+rm -f "$W/f4"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $NAME: $fails row(s)"; exit 1; fi
 echo "PASS: $NAME"
