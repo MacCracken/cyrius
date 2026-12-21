@@ -89,9 +89,10 @@
 #      struct at every T: judged in the base, named as written). Each compiled before (RED). Kept (regression rows,
 #      green before): RK1 an untyped return of `*p` is the first word, `*pp` of a `**P3` is the pointer, a 1-word
 #      struct's and a `*Str`'s `*p` keep their word (as the element does), a closure's return is its own, a generic's
-#      `*T` at T = P3 is p (a24) and its base is not judged by its `*T` (a spelling the D1 stub reader does not read,
-#      `*(*pp)`: struct_result_type_refused.sh SWS has the ones it does); RK2 an `i64` return keeps 6.7.17's D111
-#      refusal; RK3 a `Str` fn's keeps its own; RK4 `--syntax-only` does not judge it.
+#      `*T` at T = P3 is p (a24) and its base is not judged by its `*T` (uncalled ones, in spellings the D1 stub reader
+#      does not read: `*(p)`, `*(&l)` — `*(*pp)` it reads since a1de67958, so rnx is a stub whose base is never parsed;
+#      struct_result_type_refused.sh SWS has the ones it reads); RK2 an `i64` return keeps 6.7.17's D111 refusal; RK3 a
+#      `Str` fn's keeps its own; RK4 `--syntax-only` does not judge it.
 #   V  (a33, AGENT DEFAULT, the coordinator's, 2026-12-21) an inline struct VALUE — an inline global, a local, a
 #      by-value parameter, a captured copy — into a literal's `*S` element or a `: *S` return of its own struct is its
 #      ADDRESS, as 6.7.17's D17 has `var h: *P3 = GL;` and `ida(GL)` take it; a frame's return is refused as
@@ -115,7 +116,12 @@
 #      8-byte struct of another type keeps its word in the element and the return; VK3 / VK3b an inline `Str` keeps
 #      6.7.16's D19; VK4 an ASSIGNMENT `w.p = GL` / `h = GL` copies into the pointee (6.7.17's D14, 6.7.11's ST-2); VK5
 #      D17's declaration and argument, a24's `return *(&GL);`; VK6 an untyped fn's `return GL;` is the first word; VK7
-#      an `i64` fn's is D111's refusal; VK8 `return *(&GQ);` keeps a32's words; VK9 `--syntax-only` does not judge it.
+#      an `i64` fn's is D111's refusal; VK8 `return *(&GQ);` keeps a32's words; VK9 `--syntax-only` does not judge it;
+#      VK10 a generic's base is not judged by its `*T` (`_psv_rvx`'s `_psv_rtp`): uncalled ones returning an inline P3
+#      in spellings the D1 stub reader does not read (`var l: P3 = GL; return l;`, `var l: P3 = o.s; return l;`)
+#      compile. ⚠ RK1's and VK10's base rows reach `_psv_rtp` only through those stub-reader gaps (at T = i64 each
+#      still returns the struct's first word): a stub's base is never parsed, so once the reader reads a spelling its
+#      row stays green and M-PR4 / M-VR5 need another.
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -174,10 +180,14 @@
 #   M-VR2 `_psv_rvn` without its `*(&l)` arm             -> V8d
 #   M-VR3 `_psv_rvd` refusing no frame                   -> V8a
 #   M-VR4 `_psv_rvx` without the 8-byte test             -> VK2
-#   M-VR5 `_psv_rvx` judging a generic's base `*T`       -> V7
+#   M-VR5 `_psv_rvx` judging a generic's base `*T`       -> VK10 (V7 until the integration below)
 #   M-VR6 `_psv_rv_err` without its once-test            -> V8h
 #   M-VR7 the would-dangle words naming the base's `*T`  -> V8h
 #   M-VR8 the other struct's words without the fn's name -> V9k
+#   2026-12-21 (the 6.8.0 integration, the release gate's step 3c): M-VR2 STALE — a34 (24176037d) put `_psv_rvf`
+#   before `_psv_rvn`'s `*(&l)` arm, which is now a block's last line: re-anchored there. M-PR4 / M-VR5 SURVIVED since
+#   a1de67958 (the sret review): the D1 stub reader reads `*(*pp)` and `return GL;` through `: *T`, so RK1's rnx and
+#   V7's rg are stubs whose base is never parsed. RK1 gains rnw (`*(p)`) and rnl (`*(&l)`); VK10 is new.
 # mutant: M-HD1 src/frontend/parse/decl/handle.cyr _hl_hdl "    return _hl_hst(S, a, e);" => "    return 0;" -> "H0 "
 # mutant: M-HD2 src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }" => "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }" -> "H0 "
 # mutant: M-HD3 src/frontend/parse/decl/handle.cyr _hl_hst_nm "            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));" => "            return 0;" -> "H7 "
@@ -220,10 +230,10 @@
 # mutant: M-VA2 src/frontend/parse/decl/struct_copy.cyr _spd_lit "    var b = _ie_unparen(S, t0, GTI(S));" => "    var b = t0;\n    _ie_pe = GTI(S);" -> "V1 "
 # mutant: M-VA3 src/frontend/parse/decl/struct_copy.cyr _spd_lit "    if (_hl_amp_sid(S, TOKVAL(S, b)) != ps) { return 0; }" => "    if (_hl_amp_sid(S, TOKVAL(S, b)) <= 0) { return 0; }" -> "VK2 "
 # mutant: M-VR1 src/frontend/parse/decl/struct_copy.cyr _istr_rdx "        if (_psv_rvn(S, sid) == 1) { return 1; }" => "" -> "V7 "
-# mutant: M-VR2 src/frontend/parse/decl/struct_copy.cyr _psv_rvn "    if (_ie_pe != a + 1) { return _psv_rvd(S, _hl_dampn(S, a, _ie_pe), sid); }" => "    if (_ie_pe != a + 1) { return 0; }" -> "V8d "
+# mutant: M-VR2 src/frontend/parse/decl/struct_copy.cyr _psv_rvn "        return _psv_rvd(S, _hl_dampn(S, a, _ie_pe), sid);" => "        return 0;" -> "V8d "
 # mutant: M-VR3 src/frontend/parse/decl/struct_copy.cyr _psv_rvd "    if (FINDLOCAL(S, TOKVAL(S, n)) < 0) { return 0; }" => "    return 0;" -> "V8a "
 # mutant: M-VR4 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_rcv_big(S, t) == 0) { return 0; }" => "" -> "VK2 "
-# mutant: M-VR5 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_psv_rtp(S) == 1) { return 0; }" => "" -> "V7 "
+# mutant: M-VR5 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_psv_rtp(S) == 1) { return 0; }" => "" -> "VK10 "
 # mutant: M-VR6 src/frontend/parse/decl/struct_copy.cyr _psv_rv_err "    if (_tn_once(S, n) == 0) { return 0; }" => "" -> "V8h "
 # mutant: M-VR7 src/frontend/parse/decl/struct_copy.cyr _psv_rv_err "        _psv_rty(S, fi);\n        PRSTR(\" - it lives" => "        _vsc_rtype(S);\n        PRSTR(\" - it lives" -> "V8h "
 # mutant: M-VR8 src/frontend/parse/decl/struct_copy.cyr _psv_rv_err "        _psv_fnm(S, fi);" => "        PRSTR(\"?\");" -> "V9k "
@@ -870,6 +880,8 @@ fn rc(p: *P3): *P2 { var c = |k| { return *p; }; return fncall1(c, 0); }
 fn rgo<T>(p: *P3): *T { return *p; }
 fn rnv<T>(p: *P3): *T { return *p; }
 fn rnx<T>(pp: **P3): *T { return *(*pp); }
+fn rnw<T>(p: *P3): *T { return *(p); }
+fn rnl<T>(x: T): *T { var l: P3 = P3 { 1, 2, 3 }; return *(&l); }
 fn r1(): *S1 { return alloc(8); }
 fn main(): i64 {
     alloc_init();
@@ -880,7 +892,7 @@ fn main(): i64 {
     var r = (ru(p) == 10) + (rpd(&p) == p) + (rp1(p1) == 5) + (rp1u(p1) == 5) + (rss(s) == s.data);
     return r + (rc(p) == 10) + (rgo<P3>(p) == p) + 35;
 }'
-runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P2 fn is the pointer; a 1-word struct's and a *Str's *p keep their word, as the element does; a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles, its base unjudged by its *T (a regression row)"
+runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P2 fn is the pointer; a 1-word struct's and a *Str's *p keep their word, as the element does; a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles, its base unjudged by its *T (*(p), *(&l)) (a regression row)"
 psrc RK2 'fn ri(p: *P3): i64 { return *p; }
 fn main(): i64 { alloc_init(); return ri(mkp()); }'
 refused RK2 "17:29: a struct value cannot be returned as i64 - '*p' is the struct 'P3'" "kept: an i64 return of *p of a P3 is 6.7.17's D111 refusal (a regression row)"
@@ -1064,8 +1076,13 @@ if "$CC" --syntax-only < "$T/V8a.cyr" > /dev/null 2> "$T/VK9a.err" && ! grep -q 
    && "$CC" --syntax-only < "$T/V9a.cyr" > /dev/null 2> "$T/VK9b.err" && ! grep -q '^error' "$T/VK9b.err"; then
     ok "VK9 --syntax-only does not judge the return by type, as D111 and a32 are not (a regression row)"
 else bad "VK9 --syntax-only refused the V8a / V9a source: $(grep '^error' "$T/VK9a.err" "$T/VK9b.err" | head -1 || true)"; fi
+vsrc VK10 'struct O { s: P3; n; }
+fn rgl<T>(x: T): *T { var l: P3 = GL; return l; }
+fn rgf<T>(x: T): *T { var o: O = O { GL, 1 }; var l: P3 = o.s; return l; }
+fn main(): i64 { return 42; }'
+runs VK10 42 "kept: a generic's base is not judged by its *T: an uncalled one returning an inline P3 the D1 stub reader does not read compiles (a regression row)"
 
-FLOOR=148
+FLOOR=149
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22); *p of a *S into a *S slot is p (a24); return *p of another struct from a typed-pointer fn is refused (a32); an inline struct value into a *S element or return is its address, a frame's return refused (a33) ($skips legs skipped)"

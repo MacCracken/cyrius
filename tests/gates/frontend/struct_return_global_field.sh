@@ -65,7 +65,7 @@
 #   M-RV6 `_ret_sval` without the global's address        -> R0
 #   M-RV7 `_ret_sval` naming no value                     -> X1c
 #   M-RM1 the retptr name refusal's old words             -> K3
-#   M-RM2 the pair refusal's old words                    -> K3b
+#   M-RM2 the pair refusal's old words (its two `_ew`s)   -> K3b
 #   M-RM3 the retptr value refusal's old words            -> K3c
 #   M-RN1 `_ret_fld_nm` naming the last name              -> X3b
 # mutant: M-RV1 src/frontend/parse/fn/ret_agg.cyr _ret_ptr_src "{ return _ret_sval(S, a, pe, e); }" => "{ return 0 - 1; }" -> "R0 "
@@ -76,7 +76,7 @@
 # mutant: M-RV6 src/frontend/parse/fn/ret_agg.cyr _ret_sval "        EVADDR(S, FINDVAR(S, TOKVAL(S, a)));" => "        PCMPE(S);" -> "R0 "
 # mutant: M-RV7 src/frontend/parse/fn/ret_agg.cyr _ret_sval "_src_span_nm(S, a, pe, TOKVAL(S, pe - 1))" => "TOKVAL(S, a)" -> "X1c "
 # mutant: M-RM1 src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "is not a local or a global of the fn's struct\", 71" => "is not a local\", 40" -> "K3 "
-# mutant: M-RM2 src/frontend/parse/fn/call_agg.cyr _refuse_pair_return "takes a local, a global or a field of that struct, or a call returning it — got `\", 127" => "takes a local of that struct or a call returning it — got `\", 105" -> "K3b "
+# mutant: M-RM2 src/frontend/parse/fn/call_agg.cyr _refuse_pair_return "takes a local, a global or a field of that struct, \", 95);\n    _ew(\"or a call returning it — got `\", 32);" => "takes a local of that struct or a call returning it — got `\", 105);" -> "K3b "
 # mutant: M-RM3 src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "            ERR_MSG(S, \"struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it\", 112);\n        }\n        var srn_noff" => "            ERR_MSG(S, \"struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct\", 101);\n        }\n        var srn_noff" -> "K3c "
 # mutant: M-RN1 src/frontend/parse/fn/ret_agg.cyr _ret_fld_nm "    return _src_span_nm(S, ist, GTI(S) - k, dflt);" => "    return dflt;" -> "X3b "
 set -u

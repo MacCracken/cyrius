@@ -72,15 +72,17 @@
 #       value to a call and one received as a 16-byte pair (rdx) keep theirs in the frame; the probe's value.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): no field at its slot (1, 3); word k at slot li + k, a narrow
-# field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a field store recorded to
-# CYRIUS_IR=3 as a STORE_LOCAL, whose dead-store pass then deletes a store read through `&a` (5); a coroutine's
-# field at its stack slot (6).
+# field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a coroutine's field at its
+# stack slot (6). Not declared: a field store recorded to CYRIUS_IR=3 as a STORE_LOCAL (`_fld_st_slot`'s raw record
+# dropped). Since 6.8.0 the dead-store pass ends its scan at every load through an address (src/common/ir.cyr
+# `_ir_reads_mem`, declared by ir3_substrate_correctness.sh as reads_mem_ignored), so each guard alone keeps (5)'s
+# "a slot store seen through &a" (`a.b = 20; t = p.b; a.b = 30;`) green; only both dropped fail it (got 2). One
+# dropped changes IR=3's bytes, never a value: no row can tell, so no single mutant can stand for it.
 # mutant: no_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (w != 8) { return 0 - 1; }" => "    return 0 - 1;" -> "(1) cadd"
 # mutant: slot_order src/frontend/parse/decl/field.cyr _fld_slot "    return li - k;" => "    return li + k;" -> "(5) default"
 # mutant: narrow_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (w != 8) { return 0 - 1; }" => "    if (w == 0) { return 0 - 1; }" -> "(5) default"
 # mutant: packed_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if ((off & 7) != 0) { return 0 - 1; }\n" => "" -> "(5) default"
 # mutant: ptrmode_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (k >= GLSPAN(S, li)) { return 0 - 1; }" => "" -> "(5) default"
-# mutant: store_as_store_local src/frontend/parse/decl/field.cyr _fld_st_slot "    _IR_REC0(S, IR_RAW_EMIT);\n    _ir_enabled = 0;\n" => "" -> "(5) CYRIUS_IR=3"
 # mutant: coroutine_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (_cur_fn_coro != 0) { return 0 - 1; }\n" => "" -> "(6)"
 # The replay of a struct-valued fn (B2): its struct parameters refused again, so `named` is two calls a pair (3).
 # A replayed pair left as an operator's unstamped left operand (5); a pair fn replayed in a coroutine body (6).

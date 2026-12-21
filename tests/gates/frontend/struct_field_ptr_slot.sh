@@ -70,7 +70,10 @@
 #      store's own-struct exemption (`w.p = mkp3()` copies into the pointee), and a literal has no pointee. Refused in
 #      D16's words now: E1 a call, E2 named `(mkp3())`, E3 a method's and an operator's, E4 a nested leaf, E5 a generic
 #      struct's `*T` at T = P3, E6 a 16-byte result (rax:rdx), E7 `fncall0(&mkp3)`. Each RED before. Kept: EK1 an
-#      8-byte result keeps its word; EK2 `w.p = mkp3();` copies into the pointee (D14).
+#      8-byte result keeps its word; EK2 `w.p = mkp3();` copies into the pointee (D14); EK3 a struct VALUE of S is no
+#      call — `W { GL, 1 }`, named `(GL)`, a local's, a by-value parameter's, a nested leaf, `Box<P3> { GL, 1 }`, the
+#      zone's — and stays a33's address (`_dsr_lit`'s `_dsr_isv` exemption: since 670c293b2 a struct-typed field of S
+#      is `_spd_flx`'s, before the parse, so a name is the value that reaches it).
 #   G  (met beside a34, pre-existing) the D1 stub scan (6.7.16's D1, the user's) did not read a struct-typed FIELD of a
 #      concrete struct over 8 B as a struct value: `var h: *T = GO.s;`, `var y: T = GO.s;`, `return o.s;` through `: *T`
 #      and `: T`, `return w.o.s;` / `return gpo().s;`, `Bx<T> { GO.s, 1 }` handed the field's FIRST WORD to the T = i64
@@ -116,9 +119,11 @@
 #   M-FS20 `_sfv_take` arming no record (`_sfv_miss`'s guard: refused, never the first word) -> F1
 #   the T commit's parent (24176037d, this gate laid over it) -> RED: T1, T2 on every leg
 #   M-FT1 `_refuse_toplevel_struct_call` not marking its token -> T1
-#   the E commit's parent (8a7624c7d, this gate laid over it) -> RED: E1-E7 on every leg (EK1, EK2 green)
+#   the E commit's parent (8a7624c7d, this gate laid over it) -> RED: E1-E7 on every leg (EK1-EK3 green)
 #   M-FE1 `_dsr_lit` exempting the own struct's call again  -> E1
-#   M-FE2 `_dsr_lit` refusing the own struct's value too    -> F1
+#   M-FE2 `_dsr_lit` refusing the own struct's value too    -> EK3 (F1 stopped catching it at 670c293b2: its fields
+#          are `_spd_flx`'s, before the parse, and never reach `_dsr_lit`; F9b / F9g / F9h go red too, a temporary's
+#          field refused in D16's words before a34's)
 #   the G commit's parent (a0a81255c, this gate laid over it) -> RED: G1-G7 on every leg (GK1, GK2 green)
 #   M-FG1 `_gs_tval_big` without `_gs_sfld_big`           -> G3
 #   M-FG2 `_gs_sres_big` without it                       -> G4
@@ -151,7 +156,7 @@
 # mutant: M-FS20 src/frontend/parse/decl/struct_copy.cyr _sfv_take "    _fla_want = a;\n" => "" -> "F1 "
 # mutant: M-FT1 src/frontend/parse/fn/call_agg.cyr _refuse_toplevel_struct_call "    _tn_once(S, ti);" => "" -> "T1 "
 # mutant: M-FE1 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ return 0; }" -> "E1 "
-# mutant: M-FE2 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ }" -> "F1 "
+# mutant: M-FE2 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ }" -> "EK3 "
 # mutant: M-FG1 src/frontend/parse/decl/handle.cyr _gs_tval_big "    if (_gs_sfld_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }" => "" -> "G3 "
 # mutant: M-FG2 src/frontend/parse/fn/generic.cyr _gs_sres_big "    if (_gs_sfld_big(S, fi, j, e) == 1) { return 1; }" => "" -> "G4 "
 # mutant: M-FG3 src/frontend/parse/decl/handle.cyr _gs_sfld_big "    return _rcv_big(S, ft);" => "    return 1;" -> "GK2 "
@@ -614,6 +619,18 @@ fn main(): i64 { var w: W1b = W1b { mk1(), 1 }; return (w.p == 3) * 42; }'
 runs EK1 42 "kept: an 8-byte result keeps its word in a *P1 element, as D14 keeps it (a regression row)"
 esrc EK2 'fn main(): i64 { alloc_init(); var w: W = W { rawq(), 1 }; var w0 = w.p; w.p = mkp3(); return (w.p == w0) * 36 + w.p.x + w.p.y + w.p.z; }'
 runs EK2 42 "kept: w.p = mkp3(); copies into the pointee (6.7.17's D14; a regression row)"
+esrc EK3 'var GWL: W = W { GL, 1 };
+fn ev(q: P3): i64 { var w: W = W { q, 1 }; return (w.p == &q) * 10 + w.p.z; }
+fn main(): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    var w: W = W { GL, 1 };
+    var wn: W = W { n: 1, p: (GL) };
+    var wl: W = W { l, 1 };
+    var v: V = V { 1, GL, 2 };
+    var b: Box<P3> = Box<P3> { GL, 1 };
+    return (w.p == &GL) + (wn.p == &GL) + (wl.p == &l) + (v.w.p == &GL) + (b.p == &GL) + (GWL.p == &GL) + ev(GL) + w.p.y + wl.p.z + 6;
+}'
+runs EK3 42 "kept: a struct VALUE of P3 into its own *P3 element is a33's address, never D16's refusal: W { GL, 1 }, named (GL), a local's, a by-value parameter's, a nested leaf, Box<P3> { GL, 1 }, the zone's (a regression row)"
 
 echo "=== G (met): the D1 stub scan reads a struct-typed field of a concrete struct as a struct value ==="
 GH="$FH"'struct Bx<T> { v: T; n; }
@@ -700,7 +717,7 @@ fn main(): i64 { return k1<i64>() + k2<i64>() + k3<i64>() - 20; }
 syscall(60, main());' > "$T/GK4.cyr"
 runs GK4 42 "kept: at T = i64 a *O global stepped as an operand (GP + 1, no dispatch), an 8-byte field (GP.m) and word fields through a *O local, a known &f call and a stepped pointer stay words"
 
-FLOOR=81
+FLOOR=82
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once; a struct call into a *S element of its own struct is refused; the D1 stub reads a struct-typed field ($skips legs skipped)"

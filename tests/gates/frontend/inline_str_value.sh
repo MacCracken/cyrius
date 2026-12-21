@@ -376,6 +376,14 @@
 #                                                     (warned), HS3 x4 (built), HS4 x7 (98), HS5 / HS5b x4 (built),
 #                                                     R1 x7 (the file is refused: `(*u).len`)
 #   real tree                                       -> GREEN
+#   2026-12-21 (6.8.0 integration, release gate step 3c): the a13 mutant `ptr_decl_warns` (`_tp_call_pointee` without
+#   its `_tp_hdl_dref` line -> HS2) SURVIVED and is withdrawn: the line is dead since 3f26dc885 (a24). `_istr_pvd`
+#   now types `var q: *Str = *str_from(..);` (HS2) as the declared pointer (`SPSC(S, ps)`), so `_tp_warn_decl` takes
+#   `_tps_warn` and never asks `_tp_call_pointee`; the zone's `*ZU` is `_istr_gzdx` / `_psv_gz`'s (`_tp_warn_gv` never
+#   sees it) and `GP = *u` / a for step's returns before `_tp_warn_gasg`. Measured with `_tp_hdl_dref` instrumented: no
+#   input got past its `*` test (the tcyr corpus, the 18 gates naming `*Str`, ~40 shapes of every slot). The live
+#   guard, `_istr_pvd`'s `SPSC(S, ps);`, cannot carry the mutant while the dead line masks it (removing it alone: HS2
+#   quiet; both: HS2 warns at 15:37) — once the line goes, the defect's mutant is `_istr_pvd` without that SPSC -> HS2.
 #
 # mutant: handle_none src/frontend/parse/decl/handle.cyr _hl_hstr "    _hl_cp = 1;\n    return ss;" => "    return 0;" -> "HS1 "
 # mutant: star_name_word src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }\n" => "" -> "HS1 "
@@ -385,7 +393,6 @@
 # mutant: capture_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_nm "    if (_cl_snap_span(esl) >= 1) { return 0; }\n    return 1;" => "    return 0;" -> "R1 "
 # mutant: field_receiver_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "if (_hl_pchain(S, b, pe) != ss) { return _hl_hstr_mt(S, b, pe, ss); }" => "if (_hl_pchain(S, b, pe) != ss) { return 0; }" -> "R1 "
 # mutant: wrap_no_handle src/frontend/parse/expr/postfix.cyr _pf_ty "        if (t <= 0) { t = _hl_hdl(S, a + 1, e); }   # 6.8.0 (a13, a20): `*u` / `*q` of a struct handle\n" => "" -> "R1 "
-# mutant: ptr_decl_warns src/frontend/parse/decl/gvar_init.cyr _tp_call_pointee "    if (_tp_hdl_dref(S, st) == 1) { return 1; }   # 6.8.0 (a13): `*u` of one\n" => "" -> "HS2 "
 # mutant: zone_untyped_unread src/frontend/parse/decl/handle.cyr _hl_hstr_gz "    if (_gu_swept == 1) { return 0; }" => "    return 0;" -> "HS4 "
 # mutant: zone_late_said_below src/frontend/parse/decl/handle.cyr _gz_dx_init "        if (_hl_dhs == 1) { return _gz_dx_late(S, dnoff, sid); }\n" => "" -> "HS5 "
 # mutant: store_through_read src/frontend/parse/decl/struct_copy.cyr _istr_dsto "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" -> "HSK1 "

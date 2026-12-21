@@ -87,7 +87,7 @@
 # them (13a); a vector named by another reference taken anyway, and one whose upper word is read alone (3); the general
 # class's flags on a judged vector kept, which bars it through its own span (13b); a vector some move reads taken for
 # dead (3); the direct value form off, so a column runs the 4-lane kernel loop (13d).
-# mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
+# mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; _fx_box" => " _fx_box" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
 # mutant: fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(3)"
@@ -98,7 +98,7 @@
 # mutant: scan_refuses src/backend/x86/float.cyr _fx_scan "if (hi - p > 1024)" => "if (hi > p)" -> "(1)"
 # mutant: result_through_rax src/backend/x86/float.cyr _fx_at "if (c != _fx_cp) { return 0; }" => "return 0;" -> "(1)"
 # mutant: ir_mode_differs src/backend/x86/float.cyr _fx_at "if (c != _fx_cp) { return 0; }" => "if (c != _fx_cp || _ir_enabled != 0) { return 0; }" -> "(2)"
-# mutant: a64_landing_keeps_d0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(5)"
+# mutant: a64_landing_keeps_d0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; _fx_box" => " _fx_box" -> "(5)"
 # mutant: a64_load_before_a_label src/backend/aarch64/emit.cyr _fx_ld "c == _fx_lbl || c < 4" => "c < 4" -> "(5)"
 # mutant: a64_operands_swapped src/backend/aarch64/emit.cyr _fx_binop "(_fx_s << 16) | (_fx_d << 5)" => "(_fx_d << 16) | (_fx_s << 5)" -> "(5)"
 # mutant: a64_nested_register_reused src/backend/aarch64/emit.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(5)"
@@ -111,7 +111,7 @@
 # mutant: freg_class_off src/backend/x86/float.cyr EFREG_NREG "    return 10;" => "    return 0;" -> "(8a)"
 # mutant: freg_x6_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_fr_hit(_frs_x6, f, e) == 0) {" => "if (1 == 1) {" -> "(8b) vec8"
 # mutant: freg_call_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_fr_hit(_frs_calls, f, e) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
-# mutant: freg_defer_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "_cur_fn_naked != 0 || _cur_fn_has_defer != 0 ||" => "_cur_fn_naked != 0 ||" -> "(8b) with_defer"
+# mutant: freg_defer_not_refused src/frontend/parse/fn/body_pass.cyr _fr_scan "_cur_fn_naked != 0 || _cur_fn_has_defer != 0 ||" => "_cur_fn_naked != 0 ||" -> "(8b) with_defer"
 # mutant: freg_other_ref_taken src/frontend/parse/fn/body_pass.cyr _fr_cand "    if (c != _frs_get(3, li)) { return 0; }\n" => "" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # mutant: freg_spill_by_end src/frontend/parse/fn/body_pass.cyr _fr_pick "iv_reg, iv_cnt, nreg, 0, 1);" => "iv_reg, iv_cnt, nreg, 0, 0);" -> "(8c)"
 # mutant: freg_l2_unrecorded src/backend/x86/float.cyr _fr_rw_load "    if (kind == 0) { return 0; }" => "    if (kind == 0) { kind = 1; }" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
