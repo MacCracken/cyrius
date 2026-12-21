@@ -39,7 +39,7 @@
 # mutant: M-GW7 src/frontend/parse/assign.cyr _asg_compound_float "    if (q == 0) { _flt_join(S, lt, 0, 0, 0, rb); }" => "    if (q == 0) { _flt_join(S, lt, 0, 0, 0, 0 - 1); }" -> "A1 "
 # mutant: M-GW8 src/frontend/parse/expr/pexpr.cyr _gtw_use "            if (_cur_fn_ix != fi) { _gtw_push(_cur_fn_ix, 0 - 1, fi); }\n            return 0;" => "" -> "A1 "
 # mutant: M-GW9 src/frontend/parse/fn/call.cyr _callee_site_checks "    if (_fnt_tparams != 0) { _gtw_use(S, fi); }" => "" -> "W1 "
-# mutant: M-GW10 src/frontend/parse/fn/generic.cyr _gtd_dep "if (_is_tparam_of(S, fi, v) == 1) { if (_gtd_szof(S, i) == 0) { return 1; } }" => "if (_is_tparam_of(S, fi, v) == 1) { return 1; }" -> "W8 "
+# mutant: M-GW10 src/frontend/parse/fn/generic.cyr _gtd_name "if (_is_tparam_of(S, fi, v) == 1) { if (_gtd_szof(S, i) == 0) { return 1; } }" => "if (_is_tparam_of(S, fi, v) == 1) { return 1; }" -> "W8 "
 # mutant: M-GW11 src/frontend/parse/fn/generic.cyr _gtd_load "    while (i < _gsn_n) { vec_push(_gtd_v, load64(_gsn + i * 8)); i = i + 1; }" => "" -> "R0 "
 # mutant: M-GW12 src/frontend/parse/fn/generic.cyr _gtd_load "    while (i < _gcr_n) { vec_push(_gtd_v, load64(_gcr + i * 24)); i = i + 1; }" => "" -> "A1 "
 # mutant: M-GW13 src/frontend/parse/fn/generic.cyr _gtd_walk "        if (t == 3) { _gs_var(S, fi, i); }" => "" -> "A1 "
@@ -51,6 +51,29 @@
 # rest of `g$f64` was taken for a base and its own true warning held on it for ever (I1), and a base it binds by
 # literals held on it rather than said (I2).
 # mutant: M-GW16 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_inst_base_fi >= 0) { return 0 - 1; }" => "" -> "I1 "
+#
+# D1-D6 (the gen lane's review fix, 2026-12-21; RED on 23fae2e6b's compiler, each warning at d2e154eba's line and
+# column): an operand whose type is declared without T warns at the definition, called or not, though its tokens name
+# a T-typed name — a field's name equal to one (`s.a` beside `a: T`, D1, D2 a compound place), the arguments of a
+# callee that declares its return without T (`isf(a)`, D3; a method `s.m(a)`, `szt(a)` / `szt<T>(a)` with `: i64`, an
+# untyped return `idu(a)`, `id(isf(a))`, a `*U` return read as the pointer `mkp(p)`, D6), a subscript's index
+# (`arr[a] +=`, D4), a pointer-like name read as the pointer or through `*` (`p`, `*p`, `(*p)` of a `p: *T`, `q` of a
+# `var q: T[4]`, D6), a field on the right of a float comparison (`half(1.0) < s.a`, D6). D5: called at f64, said once.
+# K1-K3 (green before and after — the hold is not undone): `gen2(p, 0)` (a generic's argument binds it), `mkp(p)[0]`,
+# `s.gm(a)` (a generic method), `id(a)`, `p[isf(1.0) - 7]` at f64 (silent, 12) and never called (silent); `k4(3)` says.
+# mutant: M-GW17 src/frontend/parse/fn/generic.cyr _gtd_name "    if (TOKTYP(S, i - 1) == 41) { return 0; }" => "" -> "D1 "
+# mutant: M-GW18 src/frontend/parse/fn/generic.cyr _gtd_call "        if (r == 0) { return c; }" => "" -> "D3 "
+# mutant: M-GW19 src/frontend/parse/fn/generic.cyr _gtd_dep "        } elif (t == 28) { i = _gtd_sub(S, i); }" => "        }" -> "D4 "
+# mutant: M-GW20 src/frontend/parse/fn/generic.cyr _gtd_ptr "                if (k == 2) { r = 1; }" => "" -> "D6 "
+# mutant: M-GW21 src/frontend/parse/fn/generic.cyr _gtd_name "        if (i < _gtd_ge) { return 1; }" => "" -> "K1 "
+# mutant: M-GW22 src/frontend/parse/fn/generic.cyr _gtd_ret_t "    if (GFTP(S, g) == 0) { return 0; }" => "    if (GFTP(S, g) == 0) { return 1; }" -> "D3 "
+# mutant: M-GW23 src/frontend/parse/fn/generic.cyr _gtd_call "        if (TOKTYP(S, o) == 10) { g = _call_meth_fn(S, i, o); }" => "" -> "D6 "
+# mutant: M-GW24 src/frontend/parse/fn/generic.cyr _gtd_ret_t "    if (TOKTYP(S, j + 1) != 49) { return 0; }" => "    if (TOKTYP(S, j + 1) != 49) { return 1; }" -> "D6 "
+# mutant: M-GW25 src/frontend/parse/fn/generic.cyr _gtd_ret_t "                if (_is_tparam_of(S, g, TOKVAL(S, j + 1)) == 1) { return 2; }" => "" -> "D6 "
+# mutant: M-GW26 src/frontend/parse/fn/generic.cyr _gtd_call "        if (r == 2) { if (_gtd_pread(S, c) == 0) { return c; } }" => "" -> "D6 "
+# mutant: M-GW27 src/frontend/parse/fn/generic.cyr _gtd_decl "    if (t == 2) { if (TOKTYP(S, j + 3) == 28) { return 2; } }" => "" -> "D6 "
+# mutant: M-GW28 src/frontend/parse/fn/generic.cyr _gtd_pread "    if (nt == 28 || nt == 41) { return 1; }" => "" -> "K1 "
+# mutant: M-GW29 src/frontend/parse/fn/generic.cyr _gtd_targs "    return o + 1;" => "    return 0 - 1;" -> "D6 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -236,7 +259,93 @@ fn main(): i64 { var x: f64 = 1.0; return ou(x); }
 syscall(60, main());' "$W2L"
 warns I2 13 "an f64 instance binding blend's base after minting another instance — blend's warning said"
 
-FLOOR=18
+# D1-D4 — the review's shapes, each never called: the operand's type is declared without T, so the warning is true at
+# every T and said at the definition, at d2e154eba's line and column (silent on 23fae2e6b).
+printf '%s\n' 'fn half(x: f64): f64 { return x * 0.5; }' 'fn isz(x: i64): i64 { return x; }' \
+  'fn isf(x: f64): i64 { return 7; }' 'struct S { a: i64; b: f64; }' \
+  'fn g<T>(a: T, s: *S): f64 { var r = s.a + half(1.0); return 1.0; }' 'fn main(): i64 { return 0; }' \
+  'syscall(60, main());' > "$T/D1.cyr"
+printf '%s\n' "warning:<source>:5:52: $MIX" > "$T/D1.want"
+warns D1 0 "s.a + half(1.0), a field named as a T-typed parameter, never called — said at the definition"
+srch D2 'struct S { a: i64; }
+fn g<T>(a: T, s: *S): i64 { s.a += half(1.0); return 0; }
+fn main(): i64 { return 0; }
+syscall(60, main());' "warning:<source>:3:45: $MIX
+"
+warns D2 0 "s.a += half(1.0), the field as a compound place, never called — said at the definition"
+srch D3 'fn isf(x: f64): i64 { return 7; }
+fn g<T>(a: T): i64 { var r = isf(a) + half(1.0); return 0; }
+fn main(): i64 { return 0; }
+syscall(60, main());' "warning:<source>:3:48: $MIX
+"
+warns D3 0 "isf(a) + half(1.0), a plain fn's declared return, never called — said at the definition"
+srch D4 'fn g<T>(a: T): i64 { var arr: i64[4]; arr[a] += half(1.0); return 0; }
+fn main(): i64 { return 0; }
+syscall(60, main());' "warning:<source>:2:58: $MIX
+"
+warns D4 0 "arr[a] += half(1.0), a subscript's index, never called — said at the definition"
+# D5 — D2 called at f64: the warning is true there too, and said once.
+srch D5 'struct S { a: i64; }
+fn g<T>(a: T, s: *S): i64 { s.a += half(1.0); return 0; }
+fn main(): i64 { var s: S; s.a = 0; var x: f64 = 1.0; return g(x, &s); }
+syscall(60, main());' "warning:<source>:3:45: $MIX
+"
+warns D5 0 "s.a += half(1.0) in g called at f64 — said once"
+# D6 — the class's other spellings, never called, each at d2e154eba's line and column.
+cat > "$T/D6.cyr" <<'EOF6'
+fn half(x: f64): f64 { return x * 0.5; }
+fn isf(x: f64): i64 { return 7; }
+fn szt<U>(x: U): i64 { return sizeof(U); }
+fn idu<U>(x: U) { return x; }
+fn id<U>(x: U): U { return x; }
+fn mkp<U>(x: *U): *U { return x; }
+struct S { a: i64; b: f64; }
+fn S_m(self: *S, x: i64): i64 { return x; }
+fn g1<T>(a: T, s: *S): i64 { var w = s.m(a) + half(1.0); return 0; }
+fn g2<T>(a: T): i64 { var w = szt(a) + half(1.0); var v = szt<T>(a) - half(1.0); return 0; }
+fn g3<T>(a: T): i64 { var w = idu(a) + half(1.0); return 0; }
+fn g4<T>(p: *T): i64 { var w = p + half(4.0); var v = *p - half(4.0); var u = (*p) * half(4.0); return 0; }
+fn g5<T>(a: T): i64 { var q: T[4]; var w = q + half(1.0); return 0; }
+fn g6<T>(p: *T): i64 { var w = mkp(p) + half(1.0); return 0; }
+fn g7<T>(a: T): i64 { var w = id(isf(a)) + half(1.0); return 0; }
+fn g8<T>(a: T, s: *S): i64 { if (half(1.0) < s.a) { return 1; } return 0; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+EOF6
+printf '%s\n' "warning:<source>:9:56: $MIX" "warning:<source>:10:49: $MIX" "warning:<source>:10:80: $MIX" \
+  "warning:<source>:11:49: $MIX" "warning:<source>:12:45: $MIX" "warning:<source>:12:69: $MIX" \
+  "warning:<source>:12:95: $MIX" "warning:<source>:13:57: $MIX" "warning:<source>:14:50: $MIX" \
+  "warning:<source>:15:53: $MIX" "warning:<source>:16:49: comparison mixes f64 and integer operands" > "$T/D6.want"
+warns D6 0 "a method's, szt's, an untyped return's, a *U return's operand, p / *p / (*p) of a *T, a T[4], id(isf(a)), s.a in a comparison — never called, said"
+# K1-K3 — operands typed by T stay held: at f64 (12 = five 2.5s), never called, and k4 at i64 (said there).
+cat > "$T/K.cyr" <<'EOFK'
+fn half(x: f64): f64 { return x * 0.5; }
+fn isf(x: f64): i64 { return 7; }
+fn id<U>(x: U): U { return x; }
+fn gen2<U>(x: *U, k: i64): U { return x[k]; }
+fn mkp<U>(x: *U): *U { return x; }
+struct S { a: i64; b: f64; }
+fn S_gm<U>(self: *S, x: U): U { return x; }
+fn k1<T>(p: *T): T { return gen2(p, 0) + half(1.0); }
+fn k2<T>(p: *T): T { return mkp(p)[0] + half(1.0); }
+fn k3<T>(a: T, s: *S): T { return s.gm(a) + half(1.0); }
+fn k4<T>(a: T): T { return id(a) + half(1.0); }
+fn k5<T>(p: *T): T { return p[isf(1.0) - 7] + half(1.0); }
+EOFK
+cp "$T/K.cyr" "$T/K1.cyr"
+printf '%s\n' 'fn main(): i64 {' '    var x: f64 = 2.0;' '    var s: S;' '    s.a = 1;' '    var r1: f64 = k1(&x);' \
+  '    var r2: f64 = k2(&x);' '    var r3: f64 = k3(x, &s);' '    var r4: f64 = k4(x);' '    var r5: f64 = k5(&x);' \
+  '    return f64_to(r1 + r2 + r3 + r4 + r5);' '}' 'syscall(60, main());' >> "$T/K1.cyr"
+runs K1 12 "gen2(p, 0), mkp(p)[0], s.gm(a), id(a), p[isf(1.0) - 7] at f64 — typed by T, silent"
+cp "$T/K.cyr" "$T/K2.cyr"
+printf '%s\n' 'fn main(): i64 { return 0; }' 'syscall(60, main());' >> "$T/K2.cyr"
+runs K2 0 "the same never called — silent"
+cp "$T/K.cyr" "$T/K3.cyr"
+printf '%s\n' 'fn main(): i64 { return k4(3); }' 'syscall(60, main());' >> "$T/K3.cyr"
+printf '%s\n' "warning:<source>:11:45: $MIX" > "$T/K3.want"
+warns K3 3 "k4(3), its base bound at i64 — said there"
+
+FLOOR=27
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a generic base's mix of a value typed by T with a declared float is said where the base is bound, not at the definition (AGENT DEFAULT a30); a true one stays ($skips legs skipped)"

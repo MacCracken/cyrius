@@ -1150,20 +1150,106 @@ fn _gen_rescan(S): i64 {
 # (`_gsn`: `a: T`, `p: *T`, `var d: T`, D102's untyped `var e = d;`), a struct carrier (`_gcr`: `b.v` of a `b: Box<T>`),
 # or the type parameter itself (`mk<T>()`), not inside `sizeof(T)`, an integer at every T. The names are read once per
 # fn (`_gtd_fi`), on the scan's spare tables (`_bbf_swap`). CHANGELOG [6.8.0]
+# Only where the value types the operand, as every instance types it: a field's name (`s.a`), the arguments of a call
+# whose callee declares its return without T (a plain fn, a method of one, `szt<T>(..): i64`, an untyped return — the
+# word: `_gtd_call`), a subscript's index (`arr[a]`), and a pointer-like name read as the pointer or through `*` (`p`,
+# `*p` of a `p: *T` or a `var q: T[4]`: a pointer, the untyped word — the guide's rule) type it without T, so a mix on
+# them is said at the definition, called or not. Inside a generic callee's arguments every name counts (`id(p)`).
 var _gtd_fi = 0 - 1;
 var _gtd_v = 0;
+var _gtd_pv = 0;   # the pointer-like names among them (`_gtd_ptr`)
+var _gtd_ge = 0;   # the token a generic (or unknown) callee's arguments run to
 fn _gtd_dep(S, fi, a, b): i64 {
     _gtd_load(S, fi);
+    _gtd_ge = 0 - 1;
     var i = a;
     while (i < b) {
-        if (TOKTYP(S, i) == 2) {
-            var v = TOKVAL(S, i);
-            if (_gtd_has(v) == 1) { return 1; }
-            if (_is_tparam_of(S, fi, v) == 1) { if (_gtd_szof(S, i) == 0) { return 1; } }
-        }
+        var t = TOKTYP(S, i);
+        if (t == 2) {
+            if (_gtd_name(S, fi, i) == 1) { return 1; }
+            i = _gtd_call(S, i);
+        } elif (t == 28) { i = _gtd_sub(S, i); }
         i = i + 1;
     }
     return 0;
+}
+# 1 = the name at token i reads a value typed by fi's type parameter, as the operand reads it.
+fn _gtd_name(S, fi, i): i64 {
+    if (TOKTYP(S, i - 1) == 41) { return 0; }   # a field's or a method's name (`s.a`, `s.m(a)`)
+    var v = TOKVAL(S, i);
+    if (_gtd_in(_gtd_v, v) == 1) {
+        if (i < _gtd_ge) { return 1; }   # a generic callee's argument binds its type
+        if (_gtd_in(_gtd_pv, v) == 0) { return 1; }
+        return _gtd_pread(S, i);
+    }
+    if (_is_tparam_of(S, fi, v) == 1) { if (_gtd_szof(S, i) == 0) { return 1; } }
+    return 0;
+}
+# A pointer-like value ending at token i: 1 = read as its element (`p[i]`, `p.f`); 0 = the pointer, or the word `*p`
+# reads (the guide's rule), parenthesized or not.
+fn _gtd_pread(S, i): i64 {
+    var nt = TOKTYP(S, i + 1);
+    if (nt == 28 || nt == 41) { return 1; }
+    return 0;
+}
+# A call at the name token i: past its `)` when its callee declares its return without T (`_gtd_ret_t` 0; 2, a `*T`,
+# read as the pointer), as the instance types it; else i, its arguments counted whole (`_gtd_ge`: a generic returning
+# T, an unknown or indirect callee).
+fn _gtd_call(S, i): i64 {
+    var o = i + 1;
+    var g = 0 - 1;
+    if (TOKTYP(S, i - 1) == 41) {
+        if (TOKTYP(S, o) == 10) { g = _call_meth_fn(S, i, o); }
+    } else {
+        g = FINDFN(S, TOKVAL(S, i));
+        if (TOKTYP(S, o) == 19) { o = _gtd_targs(S, g, i); }
+    }
+    if (o < 0) { return i; }
+    if (TOKTYP(S, o) != 10) { return i; }
+    var c = _call_close(S, o);
+    if (g >= 0) {
+        var r = _gtd_ret_t(S, g);
+        if (r == 0) { return c; }
+        if (r == 2) { if (_gtd_pread(S, c) == 0) { return c; } }
+    }
+    if (c > _gtd_ge) { _gtd_ge = c; }
+    return i;
+}
+# The `(` after `g<..>` at name token i, g a generic fn; else -1 (`a < b` compares).
+fn _gtd_targs(S, g, i): i64 {
+    if (g < 0) { return 0 - 1; }
+    if (GFTP(S, g) == 0) { return 0 - 1; }
+    var o = _tok_targs_close(S, i + 2);
+    if (o < 0) { return o; }
+    return o + 1;
+}
+# Callee g's declared return: 0 typed without its type parameters (a plain fn, `: i64`, none — the word), 2 a `*U` of
+# one (a pointer), 1 any other naming one (`: U`, `: Box<U>`).
+fn _gtd_ret_t(S, g): i64 {
+    if (GFTP(S, g) == 0) { return 0; }
+    var o = _gen_def_open(S, g);
+    if (o < 0) { return 1; }
+    var j = _tok_close_paren(S, o);
+    if (j < 0) { return 1; }
+    if (TOKTYP(S, j + 1) != 49) { return 0; }
+    j = j + 2;
+    if (TOKTYP(S, j) == 8) { if (TOKTYP(S, j + 1) == 2) { if (TOKTYP(S, j + 2) != 19) {
+                if (_is_tparam_of(S, g, TOKVAL(S, j + 1)) == 1) { return 2; }
+            } } }
+    var n = GTCNT(S);
+    while (j < n) {
+        var t = TOKTYP(S, j);
+        if (t == 13 || t == 5 || t == 12) { return 0; }
+        if (t == 2) { if (_is_tparam_of(S, g, TOKVAL(S, j)) == 1) { return 1; } }
+        j = j + 1;
+    }
+    return 0;
+}
+# A subscript's index (`arr[a]`, `f(x)[a]`) types nothing — the element is its base's: past its `]`.
+fn _gtd_sub(S, i): i64 {
+    var p = TOKTYP(S, i - 1);
+    if (p != 2 && p != 11 && p != 29) { return i; }
+    return _gs_grp_close(S, i);
 }
 # 1 = token i is the T of `sizeof(T)`.
 fn _gtd_szof(S, i): i64 {
@@ -1172,19 +1258,55 @@ fn _gtd_szof(S, i): i64 {
     if (TOKTYP(S, i - 2) != 2) { return 0; }
     return _noff_is(S, TOKVAL(S, i - 2), "sizeof", 6);
 }
-fn _gtd_has(noff): i64 {
-    var n = vec_len(_gtd_v);
+fn _gtd_in(vc, noff): i64 {
+    var n = vec_len(vc);
     var i = 0;
     while (i < n) {
-        if (vec_get(_gtd_v, i) == noff) { return 1; }
+        if (vec_get(vc, i) == noff) { return 1; }
         i = i + 1;
     }
     return 0;
+}
+# 1 = every declaration of name noff in the generic whose `(` is token o is pointer-like (`_gtd_decl` 2).
+fn _gtd_ptr(S, noff, o): i64 {
+    var n = GTCNT(S);
+    var j = o;
+    var d = 0;
+    var r = 0;
+    while (j < n) {
+        var t = TOKTYP(S, j);
+        if (t == 12) { return r; }
+        if (t == 13) { d = d + 1; }
+        if (t == 14) { d = d - 1; if (d == 0) { return r; } }
+        if (t == 2) { if (TOKVAL(S, j) == noff) {
+                var k = _gtd_decl(S, j);
+                if (k == 1) { return 0; }
+                if (k == 2) { r = 1; }
+            } }
+        j = j + 1;
+    }
+    return r;
+}
+# The declaration at name token j: 0 none, 1 a value (`a: T`, `var e = a;`), 2 pointer-like (`p: *T`, `var q: T[4]`).
+fn _gtd_decl(S, j): i64 {
+    var p = TOKTYP(S, j - 1);
+    var nt = TOKTYP(S, j + 1);
+    if (p == 3) { if (nt == 4) { return 1; } }   # D102's `var e = a;`
+    if (nt != 49) { return 0; }
+    if (p != 3 && p != 10 && p != 31) { return 0; }
+    var t = TOKTYP(S, j + 2);
+    if (t == 8) {
+        if (TOKTYP(S, j + 3) == 2) { if (TOKTYP(S, j + 4) != 19) { return 2; } }
+        return 1;
+    }
+    if (t == 2) { if (TOKTYP(S, j + 3) == 28) { return 2; } }
+    return 1;
 }
 fn _gtd_load(S, fi): i64 {
     if (_gtd_fi == fi) { return 0; }
     _gtd_fi = fi;
     _gtd_v = vec_new();
+    _gtd_pv = vec_new();
     var o = _gen_def_open(S, fi);
     if (o < 0) { return 0; }
     var wt = _gsw_ti;
@@ -1196,6 +1318,12 @@ fn _gtd_load(S, fi): i64 {
     if (b >= 0) { _gtd_walk(S, fi, b); }
     var i = 0;
     while (i < _gsn_n) { vec_push(_gtd_v, load64(_gsn + i * 8)); i = i + 1; }
+    i = 0;
+    while (i < _gsn_n) {
+        var v = load64(_gsn + i * 8);
+        if (_gtd_ptr(S, v, o) == 1) { vec_push(_gtd_pv, v); }
+        i = i + 1;
+    }
     i = 0;
     while (i < _gcr_n) { vec_push(_gtd_v, load64(_gcr + i * 24)); i = i + 1; }
     _bbf_swap();
