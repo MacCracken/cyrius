@@ -234,6 +234,9 @@ if (_is_macho_arm_build == 1) {
 # v5.10.39 — non-PE targets support f64v2/f64v4 value-form param
 # ABI. See main.cyr for rationale.
 PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+# The register classes' knobs (CYRIUS_REGALLOC_DUMP, _PICKER_CAP) for the float class (v16-v31): `_ra_knobs`
+# (src/backend/common/runtime.cyr), as the x86 forks read them. This fork read neither. CHANGELOG [6.8.0]
+_ra_knobs();
 PREPROCESS(S);
 
 # Build file map from #@file markers (for file:line error messages)

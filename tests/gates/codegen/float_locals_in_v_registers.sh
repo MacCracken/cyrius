@@ -26,15 +26,21 @@
 #       every float local of a fn with inline asm (`asmf`); a store where a branch lands keeps `fmov dR, x0` (`lnd`).
 #   (5) the values: tests/tcyr/crossos/float_locals_in_registers.tcyr whole under qemu-aarch64 (pi and ecb run it on
 #       the hardware) and the two loops' digest; the row builds for Mach-O arm64 too.
+#   (6) the knobs: every aarch64 fork (cross, Mach-O, native) calls `_ra_knobs()` before PREPROCESS, so
+#       CYRIUS_REGALLOC_PICKER_CAP=0 builds the shape probe naming no v16-v31, its value unchanged (132), and
+#       CYRIUS_REGALLOC_DUMP=1 prints an `fr:` line per register given. No aarch64 fork read either (6.8.0's review):
+#       PICKER_CAP=0 wrote the default's bytes, DUMP=1 printed nothing.
 #
 # MUTATION PROOF (programs/dev/mutate.cyr): the landing ignored (S1 across an if-expression's join, 4, 5); a call not
 # recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's
-# target not walked for an operand's deadness (it then proves less, 1).
+# target not walked for an operand's deadness (it then proves less, 1); the knobs unread by the cross or native fork (6).
 # mutant: landing_ignored src/backend/aarch64/emit.cyr _a64fr_tidy "if (q > lo) { if (_a64fr_landed(q) == 0) {" => "if (q > lo) { if (1 == 1) {" -> "(4) lnd"
 # mutant: call_unrecorded src/backend/aarch64/emit.cyr _a64fr_word "    if ((w & 0xFC000000) == 0x94000000) { vec_push(_frs_calls, p); return 0; }" => "    if ((w & 0xFC000000) == 0x94000000) { return 0; }" -> "(4) rc"
 # mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "        if ((w & 0x40000000) != 0) { return _a64fr_ref(0 - imm, 1, nslot); }" => "        if ((w & 0x40000000) != 0) { return 0; }" -> "(4) ad"
 # mutant: class_off src/backend/aarch64/emit.cyr EFREG_NREG "fn EFREG_NREG(S): i64 { return 16; }" => "fn EFREG_NREG(S): i64 { return 0; }" -> "(1) f64"
 # mutant: branch_unwalked src/backend/aarch64/emit.cyr _a64fr_dd "                vec_push(_a64fr_stk, tg);\n" => "                return 0;\n" -> "(1) f64"
+# mutant: knobs_unread src/main_aarch64.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) PICKER_CAP=0"
+# mutant: knobs_unread_native src/main_aarch64_native.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) src/main_aarch64_native.cyr"
 # CHANGELOG [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -238,6 +244,37 @@ else
         else bad "(5) aarch64 $l loop: exit $rc, digest '$out' (want 8778a3eb9627f7e3, x86's)"; fi
     done
 fi
+
+# ── row 6: the knobs ────────────────────────────────────────────────────────────────────────────
+# CYRIUS_REGALLOC_PICKER_CAP=0 (the bisection knob: every local in its slot) and CYRIUS_REGALLOC_DUMP=1 reach the
+# aarch64 class as they reach x86's: every aarch64 fork calls `_ra_knobs()` (src/backend/common/runtime.cyr) before
+# PREPROCESS. None did: the class could be neither turned off nor dumped (`PICKER_CAP=0` wrote the default's bytes).
+for f in src/main_aarch64.cyr src/main_aarch64_macho.cyr src/main_aarch64_native.cyr; do
+    lk=$(sed 's/#.*//' "$f" | grep -nE '^_ra_knobs\(\);' | head -1 | cut -d: -f1) || true
+    lp=$(sed 's/#.*//' "$f" | grep -nE '^PREPROCESS\(S\);' | head -1 | cut -d: -f1) || true
+    if [ -n "$lk" ] && [ -n "$lp" ] && [ "$lk" -lt "$lp" ]; then ok "(6) $f reads the register classes' knobs before PREPROCESS"
+    else bad "(6) $f does not call _ra_knobs() before PREPROCESS (line '$lk', PREPROCESS '$lp')"; fi
+done
+V16='(^|[^a-z0-9])[dsvq](1[6-9]|2[0-9]|3[01])([^0-9]|$)'
+if CYRIUS_REGALLOC_PICKER_CAP=0 "$T/cca" < "$T/shape.cyr" > "$T/shape0" 2> "$T/shape0.err" && [ -s "$T/shape0" ]; then
+    n0=$(llvm-objdump -d --no-show-raw-insn "$T/shape0" 2> /dev/null | grep -E '^ *[0-9a-f]+:' | grep -cE "$V16") || true
+    n1=$(llvm-objdump -d --no-show-raw-insn "$T/shape" 2> /dev/null | grep -E '^ *[0-9a-f]+:' | grep -cE "$V16") || true
+    if [ "$n0" = 0 ] && [ "$n1" -gt 0 ]; then ok "(6) PICKER_CAP=0: the shape probe names no v16-v31 (the default names them $n1 times)"
+    else bad "(6) PICKER_CAP=0: the shape probe names v16-v31 $n0 times (want 0; the default $n1, want > 0)"; fi
+    if [ -n "$Q" ]; then
+        chmod +x "$T/shape0"
+        rc=0; (cd "$T" && timeout 30 "$Q" "$T/shape0") || rc=$?
+        if [ "$rc" = 132 ]; then ok "(6) PICKER_CAP=0: the probe exits 132"; else bad "(6) PICKER_CAP=0: the probe exits $rc, want 132"; fi
+    else
+        echo "  (6) NOT RUN: the PICKER_CAP=0 probe's value (no qemu-aarch64 here; pi and ecb run the class's rows)"
+    fi
+else
+    bad "(6) the shape probe does not compile for aarch64 under PICKER_CAP=0: $(grep -m1 '^error' "$T/shape0.err")"
+fi
+CYRIUS_REGALLOC_DUMP=1 "$T/cca" < "$T/shape.cyr" > /dev/null 2> "$T/dump.err" || true
+nd=$(grep -cE '^fr: +lidx=[0-9]+ v=(1[6-9]|2[0-9]|3[01]) ' "$T/dump.err") || true
+if [ "$nd" -gt 0 ]; then ok "(6) DUMP=1: $nd fr: lines, each naming its v register"
+else bad "(6) DUMP=1: no 'fr: lidx=N v=16..31' line (stderr: $(grep -m1 'fr:' "$T/dump.err"))"; fi
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — aarch64 keeps float locals in v16-v31 ($GATE_ROWS rows)"; exit 0; fi
 echo "FAIL: $G — $GATE_FAILS check(s) failed"
 exit 1

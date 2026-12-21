@@ -285,6 +285,43 @@ fn _emit_sym_dump(S, base, skip): i64 {
     return 0;
 }
 
+# The count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP / CYRIUS_DSE_CAP): `dflt`
+# when `name` is unset, else the value's leading decimal digits (0 when it starts with none — so
+# `-1` reads as 0: no sign is read). The driver spelled this loop four times; a byte below `0`
+# ended it, but a byte above `9` (a letter, `:` ...) set its index to 99999 and tested the byte
+# THERE again — 99,999 bytes past the 256-byte _env_scratch — so a value such as `2x` faulted the
+# compiler (rc 139) or read on through memory. Here, not in x86/fixup.cyr, since the aarch64 forks
+# read a count knob too (`_ra_knobs`). CHANGELOG [6.7.21] [6.8.0]
+fn _env_decimal(name, dflt): i64 {
+    var p = _read_env(name);
+    if (p == 0) { return dflt; }
+    var v = 0;
+    var i = 0;
+    while (load8(p + i) >= 48 && load8(p + i) <= 57) {
+        v = v * 10 + (load8(p + i) - 48);
+        i = i + 1;
+    }
+    return v;
+}
+
+# The register classes' knobs every native fork reads before PREPROCESS (pass 2 consults them) — x86 through
+# `_x86_regalloc_knobs` (x86/fixup.cyr, which reads its CYRIUS_REGALLOC_AUTO_CAP after), the three aarch64 forks
+# directly, for their float class (v16-v31, `_fr_pick_alone`):
+#   CYRIUS_REGALLOC_DUMP=1 (v5.6.19 O4a) prints the picker's intervals per fn (the float class's `fr:` lines among
+#     them) — a value starting with `1` turns it on.
+#   CYRIUS_REGALLOC_PICKER_CAP=N (v5.6.20 O4b) caps each class's assignments per fn: 0 = none (every local in its
+#     slot: the bisection knob). Unset keeps the compiled-in -1 (uncapped); read as digits only (`_env_decimal`).
+# The aarch64 forks read neither until 6.8.0, so their float class could be neither turned off nor dumped.
+# CHANGELOG [6.7.21] [6.8.0]
+fn _ra_knobs(): i64 {
+    var d = _read_env("CYRIUS_REGALLOC_DUMP");
+    if (d != 0) {
+        if (load8(d) == 49) { _ra_dump_enabled = 1; }
+    }
+    _ra_picker_cap = _env_decimal("CYRIUS_REGALLOC_PICKER_CAP", _ra_picker_cap);
+    return 0;
+}
+
 # v6.3.3 #5: parse a "0x<hex>" env string -> i64 (0 on empty / missing 0x / a bad
 # digit). The only 0x-hex env parser in the compiler (CYRIUS_DCE_CAP is decimal);
 # CYRIUS_KERNEL_BASE (and the `[sections] base` manifest key that funnels into it)

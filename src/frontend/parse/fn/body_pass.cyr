@@ -1356,12 +1356,18 @@ fn _fr_pick_alone(S, lo, hi): i64 {
     if (_fr_pick(S, lo, hi, n, &uns) > 0) { _fr_patch(S, lo, hi, n); }
     return 0;
 }
-# CYRIUS_REGALLOC_DUMP=1: one line per float local given a register.
+# CYRIUS_REGALLOC_DUMP=1: one line per float local given a register — x86's xmm<reg>, aarch64's v<16 + reg> (its
+# field 4 counts from v16: aarch64/emit.cyr EFREG_PATCH). CHANGELOG [6.8.0]
 fn _fr_dump(li, reg, c, f, e): i64 {
     _ew("fr:   lidx=", 11);
     PRNUM(li);
-    _ew(" xmm=", 5);
-    PRNUM(reg);
+    if (_AARCH64_BACKEND == 1) {
+        _ew(" v=", 3);
+        PRNUM(16 + reg);
+    } else {
+        _ew(" xmm=", 5);
+        PRNUM(reg);
+    }
     _ew(" count=", 7);
     PRNUM(c);
     _ew(" first=", 7);
