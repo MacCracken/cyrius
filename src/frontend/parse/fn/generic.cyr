@@ -666,11 +666,14 @@ fn _gs_dst_tp(S, fi, i): i64 {
     return 0;
 }
 # 1 = the expression from token j is a struct result D24 refuses into a scalar: over 8 B, not a `Str` or a dyn.
+# 6.8.0 (a36): judged at pass 1's end alone (`_gen_rescan`), every fn, struct and global known: an initialiser that calls
+# a fn declared below read as a handle's, and a stub's mark is never taken back. CHANGELOG [6.8.0]
 fn _gs_sres_big(S, fi, j): i64 {
     _gs_late = 1;
+    if (_gs_p1end == 0) { return 0; }
     var e = _gs_expr_end(S, j);
     if (_rcv_big(S, _gs_sres(S, fi, _gs_open, j, e)) == 1) { return 1; }
-    if (_gs_sval_big(S, j, e) == 1) { return 1; }   # 6.7.17 (D106): a struct value that is no call
+    if (_gs_sval_big(S, fi, j, e) == 1) { return 1; }   # 6.7.17 (D106): a struct value that is no call
     if (_gs_sfld_big(S, fi, j, e) == 1) { return 1; }   # 6.8.0: a struct-typed field (`GO.s`, `o.s`)
     return _gs_dx_big(S, fi, j);   # 6.8.0: a dereference of a pointer to a concrete one (`*p` of a `p: *Q`)
 }
@@ -689,6 +692,7 @@ fn _gs_sres(S, fi, a, lo, hi): i64 {
     if (op > 0) { return _gs_op_sid(S, fi, a, lo, op, hi); }
     if (op < 0) { return 0; }
     if (TOKTYP(S, hi - 1) != 11) { return 0; }
+    if (TOKTYP(S, lo) == 8) { return 0; }   # `*q.me()`: a dereference (`_gs_dx_sid`), no result
     var ic = _icall_sid_at(S, lo);
     if (ic > 0) {
         if (_call_close(S, lo + 1) == hi - 1) { return ic; }
@@ -734,7 +738,7 @@ fn _gs_top_op(S, lo, hi): i64 {
             if (j >= hi) { return 0 - 1; }
             prev = 1;
         }
-        elif (t == 2 || t == 1) { prev = 1; }
+        elif (t == 2 || t == 1 || t == 137) { prev = 1; }   # 6.8.0 (a36): `callptr(&mk, ..)`, as `fncall0(&mk)` (a name)
         elif (t == 41) { prev = 0; }
         elif (t == 19) {
             var e = _tok_targs_close(S, j + 1);
@@ -743,10 +747,12 @@ fn _gs_top_op(S, lo, hi): i64 {
             j = e;
         }
         elif (_is_op_dispatch_tok(t) == 1) {   # 6.7.23: `+% -% *%` too
-            if (prev == 0) { return 0 - 1; }
-            if (t == 8 || t == 9 || t == 119) { opm = j; } else { op = j; }
+            if (prev == 0) { if (t != 8) { return 0 - 1; } }   # 6.8.0 (a36): `*p + *p`, an operand's own `*`
+            elif (t == 8 || t == 9 || t == 119) { opm = j; }
+            else { op = j; }
             prev = 0;
         }
+        elif (t == 27 && prev == 0) { prev = 0; }   # ... `*&l + q`
         else { return 0 - 1; }
         j = j + 1;
     }
@@ -757,13 +763,20 @@ fn _gs_top_op(S, lo, hi): i64 {
 fn _gs_op_sid(S, fi, a, lo, op, hi): i64 {
     var ls = 0;
     if (_gs_top_op(S, lo, op) > 0) { ls = _gs_sres(S, fi, a, lo, op); }   # 6.7.16: `a + b` of `a + b + c`, its operator's
-    else { ls = _gs_recv_sid(S, fi, a, op - 1, 0); }
+    else { ls = _gs_opd_sid(S, fi, a, lo, op); }
     if (ls <= 0) { return 0; }
     if (_dyn_is(S, ls) == 1) { return 0; }
     var ofi = _gs_op_fn(S, ls, op);
     if (ofi < 0) { return 0; }
     if (GFTP(S, ofi) != 0) { return _gs_opg(S, ofi, a, lo, op, hi); }   # 6.7.16 (D85 (a))
     return GFRS(S, ofi);
+}
+# ... the struct its left operand [lo, op), no operator's result, dispatches on: a receiver's, or (6.8.0, a36) a
+# dereference's (`*GP + q`, `*(&l) + q`).
+fn _gs_opd_sid(S, fi, a, lo, op): i64 {
+    var ls = _gs_recv_sid(S, fi, a, op - 1, 0);
+    if (ls > 0) { return ls; }
+    return _gs_dx_sid(S, fi, lo, op, 0);
 }
 # The operator fn of struct `ls` for the `+ - * /` at token op, or -1.
 fn _gs_op_fn(S, ls, op): i64 {
@@ -970,6 +983,24 @@ fn _gs_recv_sid(S, fi, a, r, dep): i64 {
     var sid = _tok_name_sid(S, a, r, TOKVAL(S, r));
     if (sid == 0) { sid = _gs_iself(S, fi, a, r); }
     if (sid == 0) { if (_gs_recv_dot(S, r) == 1) { sid = _gs_recv_pnm(S, a, r); } }   # 6.8.0: a `*S` local / global
+    if (fi < 0) { return sid; }   # a pair walk's unit: its own readers type the rest (`_tok_vinit_sid`)
+    if (sid == 0) { return _gs_sval_sid(S, fi, r); }   # 6.8.0 (a36): an untyped copy, `var o = GO;`
+    return _gs_recv_inst(S, fi, a, r, sid);
+}
+# ... name `r` typed `sid`, a generic struct's base: `Bx<P3>` (`*Bx<P3>`, `= Bx<P3> { .. }`) names its instance (6.8.0,
+# a36) — the base's `v: U` field is a word, so `return b.v;` of a `b: Bx<P3>` handed v's first word to the T = i64
+# instance. `Bx<T>` is the base.
+fn _gs_recv_inst(S, fi, a, r, sid): i64 {
+    if (_gz_gbase(S, sid) == 0) { return sid; }
+    var v = _gs_sval_sid(S, fi, r);
+    if (v > 0) { return v; }
+    var d = _tok_name_decl(S, a, r, TOKVAL(S, r));
+    if (d < 0) { return sid; }
+    if (TOKTYP(S, d + 1) != 49) { return sid; }
+    var k = d + 2;
+    while (TOKTYP(S, k) == 8) { k = k + 1; }
+    var q = _tok_type_sid(S, k);
+    if (q > 0) { return q; }
     return sid;
 }
 # ⛔ 6.8.0 (the fval review; met beside a34, older than 6.8.0) — A RECEIVER THROUGH A `*S` LOCAL OR GLOBAL, A KNOWN `&f`

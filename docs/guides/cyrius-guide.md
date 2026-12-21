@@ -2513,7 +2513,13 @@ So does a `return` handing a struct over 8 bytes through a return type that is t
 a `p: *P3` (a handle's `*h`, `*GP` of a `*P3` global or a handle global, `**pp`, `*(*pp)` and `**GPP` of a `**P3`,
 `*w.p` of a `*P3` field, `*gp()` / `*w.pq()` / `*fncall0(&gp)` / a generic's `*gg(1)` of a `: *P3` call or method,
 `**gpp()` of a `: **P3` one, `*p` of a `p: *Box<T>`, `*(p + 0)`), and a struct VALUE through `: *T` / `: **T`
-(`return *p;`, `return GL;`) — the note says *'g' returns a struct over 8 bytes through its return type, which names
+(`return *p;`, `return GL;`) — every value a plain fn returning `i64` or `*i64` refuses as a struct (a36, an agent
+default of 2026-12-21): the dereference's operand in any parentheses (`*(p)`, `*(w.p)`, `**(pp)`, `*(1 + p)`, `*(w.p +
+1)`), `*(&GL)` and `*(&l)`, `*idp(p)` of a `: *U` generic, `*self` in an impl, `b.v` of a `b: Box<P3>`, and a local by
+what its declaration copies — `return l;` after `var l: P3 = GL;`, `= q;`, `= p;` (a `*P3` name), `= *p;`, `= o.s;`, `=
+p.dup();`, `= a + b;`, after the untyped `var l = GL;` or `= p.dup();`, and after a copy of such a copy; a handle
+(`var h: P3 = alloc(24);`) and a struct of 8 bytes or less stay words — the note says
+*'g' returns a struct over 8 bytes through its return type, which names
 its type parameter*; at `T = P3` it is the struct (through `*T`, p or `&GL`; through `: T`, `return GL;` is a copy of
 GL there since 6.8.0's a35 — through 6.7.24 refused, *identifier is not a local*); through 6.7.24 the base returned the
 struct's first word. A call's RESULT through `: *T` is a temporary at every T: refused at the definition (*a struct

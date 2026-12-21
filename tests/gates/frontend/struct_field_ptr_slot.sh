@@ -159,7 +159,7 @@
 # mutant: M-FE2 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ }" -> "EK3 "
 # mutant: M-FG1 src/frontend/parse/decl/handle.cyr _gs_tval_big "    if (_gs_sfld_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }" => "" -> "G3 "
 # mutant: M-FG2 src/frontend/parse/fn/generic.cyr _gs_sres_big "    if (_gs_sfld_big(S, fi, j, e) == 1) { return 1; }" => "" -> "G4 "
-# mutant: M-FG3 src/frontend/parse/decl/handle.cyr _gs_sfld_big "    return _rcv_big(S, ft);" => "    return 1;" -> "GK2 "
+# mutant: M-FG3 src/frontend/parse/decl/handle.cyr _gs_sfld_big "{ return _rcv_big(S, _gs_sfld_sid(S, fi, j, e)); }" => "{ return _gs_sfld_sid(S, fi, j, e) > 0; }" -> "GK2 "
 # mutant: M-FG4 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    if (sid == 0) { if (_gs_recv_dot(S, r) == 1) { sid = _gs_recv_pnm(S, a, r); } }" => "" -> "G8 "
 # mutant: M-FG5 src/frontend/parse/fn/generic.cyr _gs_recv_call "    if (kf >= 0) { return _gs_recv_kf(S, kf); }" => "" -> "G10 "
 # mutant: M-FG6 src/frontend/parse/fn/def.cyr _gs_recv_wrap "        if (s > 0) { return s; }\n    }" => "    }" -> "G15 "
