@@ -19,8 +19,17 @@
 #   C   a list already refused (`<T = i64>`) names no parameter after its `=`: under CYRIUS_MONOMORPH=0, which reads
 #       the return type, the refusal is one line (C1 a builtin, C2 a struct: since 6.7.23 a second line)
 #
-# The rows of every position (a return type, a pointer, an #inline generic, a generic struct) on every target are
-# tests/tcyr/crossos/tparam_builtin_spelling.tcyr.
+# RED before 6.8.0 (b6e3637f0's compiler: 100 of 147): R1 (139); S for i8 u8 i16 i32 u16 u32 and the 12 vectors; N for
+# i8 u8 i16 i32 i64 u16 u32, Result Option Tagged cstring and the vectors; I for bool and the vectors; V for i8 u8 i16
+# u16 (220), i32 u32 (157), bool, cstring and the vectors (refused); P for i8 u8 i16 i32 u16 u32 f32 (0), Vec cstring
+# Result Option Tagged and the vectors (refused); C2.
+# REGRESSION ROWS, green before (47): R2, B (all three), C1; S for i64 u64 f32 f64 bool Vec cstring Result Option
+# Tagged; N for u64 f32 f64 bool Vec; I for the 15 spellings that are not bool or a vector; V for i64 u64 f32 f64 Vec
+# Result Option Tagged; P for i64 u64 f64 bool. R2 and those I rows hold only by the hiding once `_inl_body` no longer
+# clears the caller's binding (refactor 3; with neither, R2 is 2); the rest pin values the builtin spelling already gave.
+#
+# The rows of every position (a return type, a pointer, an #inline generic, a generic struct, a wider scalar bound) on
+# every target are tests/tcyr/crossos/tparam_builtin_spelling.tcyr.
 # mutant: spelling_kept src/frontend/parse/types/type.cyr _tpn_named "return _tpn_bi(S, TOKVAL(S, k));" => "return 0;" -> "R1 "
 # mutant: spelling_kept_replay src/frontend/parse/types/type.cyr _tpn_named "return _tpn_bi(S, TOKVAL(S, k));" => "return 0;" -> "R2 "
 # mutant: scalars_kept src/frontend/parse/types/type.cyr _tpn_bi "if (_tn_scalar(L64(S + 0xEC00000 + noff)) != 0) { return 1; }" => "" -> "S u8 "
