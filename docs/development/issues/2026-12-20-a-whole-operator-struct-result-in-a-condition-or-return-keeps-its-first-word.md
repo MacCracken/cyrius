@@ -1,7 +1,7 @@
 # A whole operator struct result in a condition, an index, `match` or a `return` from `: i64` keeps its first word in silence
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-20 on the typing lane's head and on its base (8431d9a6e), x86_64.
-**Placement:** 6.8.0 — found by the 6.8.0 typing review; every find stays in this release, resolved by lane typing's wave 2, unit T1 (agent default a11) — never 7.x.
+**Placement:** 6.8.0 — found by the 6.8.0 typing review; every find stays in this release, resolved by lane typing's wave 2, unit T3 (agent default a11) — never 7.x.
 **Discovered:** 2026-12-20, by the 6.8.0 typing lane (unit T1, met beside D1) and its review. Older than the lane.
 **Severity:** Medium (a silent wrong value).
 **Needs the user's decision:** refusing it changes what compiles. 6.7.17's D111 refuses a struct value in these

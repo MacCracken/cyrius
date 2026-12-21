@@ -11,7 +11,9 @@
 # and `bridge`. A qualified `Err.E_BAD` of the base's enum stops the alone compile naming no symbol at all, so
 # there the sidecar verify ended it first (`... and no symbol is missing — sidecar NOT written`). The sidecar
 # verify read the profile alone too, so its sidecar could not be the profile's own.
-# THE RULE (a9). A profile that compiles alone is checked exactly as before (verdict, bundle, sidecar, output).
+# THE RULE (a9). A profile that compiles alone is checked as before (verdict, bundle, sidecar, output) — save a
+# call of an `[embed]` accessor its base bundle carries, noted rather than refused (a10; the guide's *A profile on its
+# base bundle*).
 # One whose verify or self-check fails alone is checked again behind the base bundle, its sidecar naming only the
 # leaves it adds; it passes when it compiles there, with one line saying so. If it compiles neither way, the alone
 # check's bundle, sidecar, words and exit stand. E3 stays: with `[build] modules` declared the base bundle is made

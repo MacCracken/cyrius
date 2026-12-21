@@ -1,7 +1,7 @@
 # `var w: Str = *u;` with `u` a `Str` handle binds the header's first word (the data pointer), in silence
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-20 on the typing lane's head and on its base (8431d9a6e), x86_64.
-**Placement:** 6.8.0 — found by the 6.8.0 typing review; every find stays in this release, resolved by lane typing's wave 2, unit T2 (agent default a13) — never 7.x.
+**Placement:** 6.8.0 — found by the 6.8.0 typing review; every find stays in this release, resolved by lane typing's wave 2, unit T5 (agent default a13) — never 7.x.
 **Discovered:** 2026-12-20, by the 6.8.0 typing lane (unit T2, met beside D3) and its review. Older than the lane.
 **Severity:** Medium (a silent wrong value).
 **Needs the user's decision:** whether `*u` of a `Str` HANDLE is the struct (copy the header, as `*p` of a `*Str`
