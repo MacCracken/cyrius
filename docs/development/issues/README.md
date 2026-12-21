@@ -279,7 +279,7 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 **6.7.23 — repair release 5: the remaining unplaced issues (the user, 2026-12-18)** (0)
 
 
-**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (17)
+**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (22)
 
 - [`pam_unix_authenticate` passes `nullok`: an account with an empty password field authenticates](2026-10-22-pam-nullok-empty-password-authenticates.md)
 - [A struct field after parentheses, `(h).e`, keeps its first word in silence where `h.e` is refused](2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md)
@@ -298,6 +298,11 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [Fold yantra: `yantra_exit(code)` is a raw `syscall(60, code)`, which fails open on agnos — the program runs on past its exit](2026-12-20-fold-yantra-exit-fails-open-on-agnos.md)
 - [`*u = t;` through a `Str` handle stores `t`'s data word into u's first field, in silence](2026-12-20-store-through-a-str-handle-stores-the-data-word.md)
 - [Two resolves of one git dependency race on `~/.cyrius/deps`, and the second calls the first's clone tampered — open (from kana)](2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md)
+- [A scalar FIELD argument to a generic's `x: T` parameter binds nothing: `ad(v.x, v.x)` with `v.x: f64` runs the i64 base and adds the bits](2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md)
+- [A fn returning a struct by value refuses a global's or a struct-typed field's value in its `return`](2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md)
+- [A struct-typed FIELD value (`GO.s`, `o.s`) into a `*S` slot takes its first word, silently](2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md)
+- [An inline struct VALUE into a literal's `*S` element or a `: *S` return takes its first word, silently](2026-12-21-an-inline-struct-value-into-a-literal-star-s-element-or-a-star-s-return-takes-its-first-word.md)
+- [`return *p;` of a `*P3` from a fn returning `*P2` compiles silently and returns P3's first word](2026-12-21-return-deref-of-another-struct-pointer-from-a-star-s-fn-returns-its-first-word.md)
 
 **6.8.2** (1)
 
