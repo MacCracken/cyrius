@@ -891,9 +891,14 @@ fn _gs_sval_big(S, fi, j, e): i64 {
 # struct value (`_gs_vsid`), a `*S` name or a `*E` that is one, and a handle otherwise (`alloc(24)`, `gp()`, a handle's
 # name); an untyped `var l = E;` a copy of a name that holds one or of a struct result, else a word. A chain of copies
 # is followed by a loop; an initialiser that reads its own name is none. 0 = no inline struct. CHANGELOG [6.8.0]
+# 6.8.0 (the dstub review): an answer that is this use's own — a rebinding around nm, nm inside its declaration's own
+# initialiser (`_gsv_ud`) — is not the declaration's, so it is not kept: kept, a use outside the rebinding read it, and
+# `var l: P3 = GL; for l in 0..3 { .. return l; } return l;` had a scalar instance (l's first word). CHANGELOG [6.8.0]
 fn _gs_sval_sid(S, fi, nm): i64 {
+    _gsv_ud = 0 - 1;
     var r = _gs_sval_walk(S, fi, nm);
     if (fi < 0) { return r; }
+    if (_gsv_ud == nm) { return r; }
     var d = _tok_name_decl(S, _gs_open, nm, TOKVAL(S, nm));
     if (d >= 0) { _gsv_put(d, r); }
     return r;
@@ -912,6 +917,7 @@ fn _gs_sval_walk(S, fi, nm): i64 {
 # body keeps a tail-call selector in the compiler (jmp_to_next.sh's census).
 var _gsv_nm = 0;
 var _gsv_ps = 0;
+var _gsv_ud = 0 - 1;   # the name token whose hop answered 0 for that use alone
 fn _gs_sval_hop(S, fi, nm, ps): i64 {
     var noff = TOKVAL(S, nm);
     var d = _tok_name_decl(S, _gs_open, nm, noff);
@@ -922,7 +928,7 @@ fn _gs_sval_hop(S, fi, nm, ps): i64 {
     }
     # 6.7.18: `_rbn_has` first — a name the generic rebinds nowhere is rebound nowhere, so the walk is skipped
     # (`_gs_rebound_at`'s filter; each T-typed store walked from the declaration to the store). CHANGELOG [6.7.18]
-    if (_rbn_has(S, _gs_open, noff) == 1) { if (_gs_rebound(S, d, nm, noff) == 1) { return 0; } }
+    if (_rbn_has(S, _gs_open, noff) == 1) { if (_gs_rebound(S, d, nm, noff) == 1) { _gsv_ud = nm; return 0; } }
     if (fi >= 0) {
         var m = _gsv_get(d);
         if (m > 0) { return m; }
@@ -942,7 +948,7 @@ fn _gs_sval_hop(S, fi, nm, ps): i64 {
         if (TOKTYP(S, d + 1) != 4) { return 0; }
     }
     var e = _gs_expr_end(S, j);
-    if (nm >= j) { if (nm < e) { return 0; } }   # `var y = y;`
+    if (nm >= j) { if (nm < e) { _gsv_ud = nm; return 0; } }   # `var y = y;`
     var a = _ie_unparen(S, j, e);
     e = _ie_pe;
     if (e != a + 1) { return _gs_sval_init(S, fi, a, e, sid); }

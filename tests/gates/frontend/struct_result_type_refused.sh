@@ -275,7 +275,7 @@
 # mutant: M-SWA13 src/frontend/parse/decl/handle.cyr _gs_sval_init "    if (sid == 0) { return _gs_sres(S, fi, _gs_open, a, e); }" => "    if (sid == 0) { return 0; }" -> "SWAU var l = GL.dup();"
 # mutant: M-SWA14 src/frontend/parse/decl/handle.cyr _gs_sval_init "        r = _gs_dx_sid(S, fi, a, e, 1);" => "" -> "SWAI var l: P3 = *pp;"
 # mutant: M-SWA15 src/frontend/parse/decl/handle.cyr _gs_sval_sid "    if (d >= 0) { _gsv_put(d, r); }" => "" -> "SWAC 40 untyped links"
-# mutant: M-SWA16 src/frontend/parse/decl/handle.cyr _gs_sval_hop "    if (_rbn_has(S, _gs_open, noff) == 1) { if (_gs_rebound(S, d, nm, noff) == 1) { return 0; } }" => "" -> "SWAK1 kept"
+# mutant: M-SWA16 src/frontend/parse/decl/handle.cyr _gs_sval_hop "    if (_rbn_has(S, _gs_open, noff) == 1) { if (_gs_rebound(S, d, nm, noff) == 1) { _gsv_ud = nm; return 0; } }" => "" -> "SWAK1 kept"
 # mutant: M-SWA17 src/frontend/parse/decl/handle.cyr _gs_sval_ann "    if (_gs_ann_arr(S, at, _asa_end(S, at)) == 1) { return 0; }" => "" -> "SWAK1 kept"
 # mutant: M-SWA18 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    if (sid == 0) { return _gs_sval_sid(S, fi, r); }" => "    if (sid == 0) { return 0; }" -> "SWAB an untyped copy's field"
 # mutant: M-SWA19 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    return _gs_recv_inst(S, fi, a, r, sid);" => "    return sid;" -> "SWAE return b.v;"
@@ -291,6 +291,9 @@
 # mutant: M-SWAQ3 src/frontend/parse/fn/generic.cyr _gs_mcall_sid "    var o = _gs_open_back(S, r);" => "    var o = _tok_open_back(S, r);" -> "SWAQ var l: P3 = GL.ap(|a| { if (a) { return 1; } return 2; }); return l;"
 # mutant: M-SWAQ4 src/frontend/parse/fn/generic.cyr _gs_cl_body "    if (p == 35 || p == 54) { return 1; }\n    return 0;" => "    return 1;" -> "SWAQK2 kept"
 # mutant: M-SWAQ5 src/frontend/parse/fn/generic.cyr _gs_open_back "        elif (t == 5) { if (b == 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "SWAQ return mk1(fncall0(|| { var z = 1; return z; })).dup();"
+# mutant: M-SWAR1 src/frontend/parse/decl/handle.cyr _gs_sval_sid "    if (_gsv_ud == nm) { return r; }\n" => "" -> "SWAR2 a closure's l first"
+# mutant: M-SWAR2 src/frontend/parse/decl/handle.cyr _gs_sval_hop "(_gs_rebound(S, d, nm, noff) == 1) { _gsv_ud = nm; return 0; }" => "(_gs_rebound(S, d, nm, noff) == 1) { return 0; }" -> "SWAR1 a for-in l first"
+# mutant: M-SWAR3 src/frontend/parse/decl/handle.cyr _gs_sval_hop "if (nm < e) { _gsv_ud = nm; return 0; }" => "if (nm < e) { return 0; }" -> "SWAR3 a use in its own initialiser first"
 # mutant: M-SWB1 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }" => "" -> "SWBK1 a pointer"
 # mutant: M-SWB2 src/frontend/parse/decl/handle.cyr _gs_sfld_sid "    if (_gs_top_op(S, a, pe) != 0) { return 0; }" => "" -> "SWBK2 a field"
 # mutant: M-SWV1 src/frontend/parse/decl/handle.cyr _hl_pchain "if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }" => "p = 1;" -> "SWV return gmk(1); [plain i64]"
@@ -2759,6 +2762,24 @@ fn g<T>(x: T): T { return mk2(P3 { 1, 2, 3 }).dup(); }
 fn main(): i64 { var r = g<i64>(5); return 0; }
 syscall(60, main());
 ' one
+# SWAR (6.8.0, the dstub review) — THE D1 READER KEEPS ONLY A DECLARATION'S OWN ANSWER. `_gs_sval_sid` kept the walk's
+# answer per declaration (`_gsv`), also when it was 0 for that use alone: a use under a rebinding of the name (a for-in
+# variable, a closure's parameter) or inside its declaration's own initialiser (a closure's body there). A use outside
+# it, read later, took that 0 for "none inline", so `var l: P3 = GL; for l in 0..3 { if (c) { return l; } } return l;`
+# had a T = i64 instance returning l's first word (exit 7; the plain fn refuses it). RED on 8a230ae23 (each generic
+# half); the order reversed was a stub already. SWAK1's k9 keeps the rebound use a word.
+set -f   # the returns hold `*`
+swa "SWAR1 a for-in l first" 'var l: P3 = GL; for l in 0..3 { if (c) { return l; } } return l;' 'T *T **T' "$SWQP"
+swa "SWAR2 a closure's l first" 'var l: P3 = GL; var f = |l| { return l; }; return l;' 'T *T **T' "$SWQP"
+swa "SWAR3 a use in its own initialiser first" 'var l: P3 = mk1(fncall0(|| { var z = 1; return l; })); return l;' 'T *T **T' "$SWQP"
+while IFS= read -r e; do swa "SWAR $e" "$e" 'T *T **T' "$SWQP"; done <<'EOF'
+var l: P3 = GL; for l in 0..3 { if (c) { return l; } } var m: P3 = l; return m;
+var l: P3 = GL; for l in 0..3 { if (c) { return l; } } return *(&l);
+var l: P3 = GL; var f = |l| { return l; }; return *(&l);
+var l: P3 = GL; var f = |l| { return l; }; var m = l; return m;
+var l = mk1(fncall0(|| { var z = 1; return l; })); return l;
+EOF
+set +f
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -3735,10 +3756,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 2046 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2046"; exit 1
+if [ $((nrefuse + naccept)) -lt 2094 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2094"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
