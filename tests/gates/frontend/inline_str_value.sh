@@ -379,7 +379,7 @@
 # mutant: handle_none src/frontend/parse/decl/handle.cyr _hl_hstr "    _hl_cp = 1;\n    return ss;" => "    return 0;" -> "HS1 "
 # mutant: star_name_word src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }\n" => "" -> "HS1 "
 # mutant: handle_arg_word src/frontend/parse/fn/call_args.cyr _istr_dhx "    if (_hl_hstr(S, a + 1, pe) == ss) { return 1; }\n" => "" -> "HS2 "
-# mutant: call_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "        if (_hl_pchain(S, b, pe) != ss) { return 0; }" => "        return 0;" -> "HS2 "
+# mutant: call_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "        if (_hl_pchain(S, b, pe) != ss) { return _hl_hstr_mt(S, b, pe, ss); }" => "        return 0;" -> "HS2 "
 # mutant: field_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "    if (dot <= b) { return 0; }" => "    if (dot >= 0) { return 0; }" -> "R1 "
 # mutant: capture_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_nm "    if (_cl_snap_span(esl) >= 1) { return 0; }\n    return 1;" => "    return 0;" -> "R1 "
 # mutant: field_receiver_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "if (_hl_pchain(S, b, pe) != ss) { return _hl_hstr_mt(S, b, pe, ss); }" => "if (_hl_pchain(S, b, pe) != ss) { return 0; }" -> "R1 "
