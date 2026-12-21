@@ -1412,6 +1412,11 @@ fn _cg_in(v, lo, hi): i64 {
 #                          registers (`_frs_x6`), every backward branch (fields 10 / 11, `_frs_bn` of them, 128 at
 #                          most). -1 = the code cannot be walked (class off for the fn).
 #   EFREG_IS_STORE(S, at)  1 when the move at `at` (one the scan counted) writes its slot: an interval must open with one.
+#   EFREG_VEC(S)           1 when a 16-byte cell is a candidate too (6.8.0, B8; x86): the scan then also counts, per slot,
+#                          the whole 16-byte moves at the slot's first byte (field 13) and marks the slots one reads
+#                          (`_frv_ld`); a slot pair whose every reference is such a move (`_fr_vec_ok`) gets one
+#                          register for its 16 bytes, or, when no move reads it, its stores go (`_FR_DEAD`), and the
+#                          patch rewrites those moves. 0 (aarch64, cx): no vector is asked.
 #   EFREG_PATCH(S, lo, hi, n)  rewrite every reference of a slot given a register (field 4: the register's number), in
 #                          place, the rest of the old instruction a recorded NOP run — none inside a jump the NOP
 #                          compactor cannot repair (x86 `_fr_uj_note`); each rewritten reference's position into
@@ -1422,8 +1427,8 @@ fn _cg_in(v, lo, hi): i64 {
 # not). The frontend (`_fr_pick`) does the rest: the candidates, the intervals, the linear scan (`_ra_lscan`, shared
 # with the general class), and the refusals — a fn with a closure, inline asm (the picker is off there), a defer or
 # `secret var`, a coroutine body (off as for a closure) or `#naked`; a slot with any reference the scan cannot
-# rewrite (`&x`, a field, a narrower move); an interval holding a call, an instruction that names one of the class's
-# registers, or a first reference that is no store.
+# rewrite (`&x`, a field, a narrower move; for a 16-byte cell, anything but its whole moves at its base); an interval
+# holding a call, an instruction that names one of the class's registers, or a first reference that is no store.
 # CHANGELOG [6.8.0]
 
 # ================================================================

@@ -49,6 +49,12 @@ command -v objdump >/dev/null 2>&1 || { echo "FAIL simd_direct_form: objdump req
 command -v python3 >/dev/null 2>&1 || { echo "FAIL simd_direct_form: python3 required"; exit 1; }
 
 build() { "$CC" < "$T/$1.cyr" > "$T/$1" 2>/dev/null || { echo "FAIL simd_direct_form: $1 fixture did not compile"; exit 1; }; chmod +x "$T/$1"; }
+# 6.8.0 (the perf issue's B8): the float register class keeps a vector local whose every reference is a whole 16-byte
+# move in one of xmm6-xmm15 and drops a result no move reads, so the moves axes 1, 2, 6 and 7 read are register
+# moves, or gone, in a default build. Those axes are about the direct form's MEMORY shape (the op chosen, its reload
+# elided, no copy read back), so they read a build with the class off (CYRIUS_REGALLOC_PICKER_CAP=0, which keeps every
+# local in memory); the class's own form is float_temporaries_in_xmm.sh's (13). CHANGELOG [6.8.0]
+buildm() { CYRIUS_REGALLOC_PICKER_CAP=0 "$CC" < "$T/$1.cyr" > "$T/$1" 2>/dev/null || { echo "FAIL simd_direct_form: $1 fixture did not compile"; exit 1; }; chmod +x "$T/$1"; }
 
 # ── axes 1 + 2 — the direct form is emitted AND its reload is elided ─────────────────────────
 cat > "$T/direct.cyr" <<'EOF'
@@ -63,7 +69,7 @@ fn main(): i64 {
 }
 var e = main();
 EOF
-build direct
+buildm direct
 python3 - "$T/direct" <<'PYEOF' || exit 1
 import subprocess, sys, re
 d = subprocess.run(['objdump','-d','--no-show-raw-insn',sys.argv[1]],capture_output=True,text=True).stdout
@@ -241,7 +247,7 @@ EOF
 # wrappers, so those copies are unreachable; DCE removes them and leaves only the chain. Two
 # earlier cuts of this axis measured the wrapper bodies instead and reported false failures.
 "$CC" < "$T/chain.cyr" > "$T/chain" 2>/dev/null || { echo "FAIL simd_direct_form: chain fixture did not compile"; exit 1; }
-CYRIUS_DCE=1 "$CC" < "$T/chain.cyr" > "$T/chain_dce" 2>/dev/null || { echo "FAIL simd_direct_form: chain fixture did not compile under DCE"; exit 1; }
+CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_DCE=1 "$CC" < "$T/chain.cyr" > "$T/chain_dce" 2>/dev/null || { echo "FAIL simd_direct_form: chain fixture did not compile under DCE"; exit 1; }
 chmod +x "$T/chain" "$T/chain_dce"
 "$T/chain"; CRC=$?
 "$T/chain_dce"; CDRC=$?

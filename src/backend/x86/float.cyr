@@ -742,6 +742,7 @@ fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 {
     var db = _F64V_DISP(b_li);
     var dr = _F64V_DISP(dst_li);
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x85); EDISP32(S, da);   # movupd xmm0,[rbp+da]
+    _frk_note(GCP(S), 3);   # 6.8.0: xmm1 is read once, by the operation after it (the float class's V1, `_fr_vrw`)
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x8D); EDISP32(S, db);   # movupd xmm1,[rbp+db]
     if (dbl == 1) { EB(S, 0x66); }                                        # packed-double prefix
     EB(S, 0x0F);
@@ -1557,16 +1558,28 @@ fn EMIT_F64V_FMADD(S, vbase): i64 {
 # and the class is on only when every save and restore block is in place (`_frx_ready`). An interval holding a call is
 # refused on both (`_fr_pick`). xmm0-xmm5 stay the float temporaries'; the only emitters naming xmm6 or xmm7 are the
 # 7th and 8th vector arguments' (`ELOAD_F64V2_TO_XMM` and kin; System V only — Win64 passes a vector by address), and
-# an interval holding any instruction that names xmm6-xmm15 is refused (`EFREG_SCAN`). CHANGELOG [6.8.0]
+# an interval holding any instruction that names xmm6-xmm15 is refused (`EFREG_SCAN`). Since B8 a 16-byte vector cell
+# (`movupd` between xmm0-xmm7 and its base, every reference) is a candidate too, held whole (`EFREG_VEC`, `_fr_vrw`); on
+# Win64 a vector is passed and returned by address, so there the class holds one only where it arrives and is read
+# whole (a value form's own parameters). CHANGELOG [6.8.0]
 fn EFREG_NREG(S): i64 {
     if (_TARGET_PE != 0) { if (_frx_ready(S) == 0) { return 0; } }
     return 10;
 }
-# 1 when the slot move at `at` (one EFREG_SCAN counted) is a store: `mov [rbp+d32], r`.
+# 1 when the slot move at `at` (one EFREG_SCAN counted) is a store: `mov [rbp+d32], r`, or (6.8.0) a 16-byte vector's
+# `movupd [rbp+d32], xmmN`.
 fn EFREG_IS_STORE(S, at): i64 {
-    if (load8(_codebuf_base + at + 1) == 0x89) { return 1; }
+    var b = _codebuf_base + at;
+    if (load8(b) == 0x66) {
+        if (load8(b + 2) == 0x11) { return 1; }
+        return 0;
+    }
+    if (load8(b + 1) == 0x89) { return 1; }
     return 0;
 }
+# 1: a 16-byte vector local is a candidate too (6.8.0, B8; `_fr_vec_ok`, parse/fn/body_pass.cyr) — one register of the
+# class holds all 128 bits, and Win64's saves keep all 128 (`EFREG_SAVES`).
+fn EFREG_VEC(S): i64 { return 1; }
 fn EFREG_CALLEE_SAVED(S): i64 {
     if (_TARGET_PE != 0) { return 1; }
     return 0;
@@ -1797,6 +1810,7 @@ fn EFREG_SCAN(S, lo, hi, nslot): i64 {
             if (tg >= 0) { _fr_uj_note(S, p, n, tg); }
         }
         if (n == 7) { _fr_move_ref(p, nslot); }
+        if (n == 8) { _fr_vmove_ref(p, nslot); }   # 6.8.0: a 16-byte vector's whole move (field 13)
         _fr_kinds(p);
         p = p + n;
     }
@@ -1869,6 +1883,25 @@ fn _fr_move_ref(p, nslot): i64 {
     var li = _fr_move_slot(p);
     if (li < 0 || li >= nslot) { return 0; }
     _frs_set(0, li, _frs_get(0, li) + 1);
+    if (_frs_get(1, li) < 0) { _frs_set(1, li, p); }
+    _frs_set(2, li, p);
+    return 0;
+}
+# The slot a 16-byte vector's whole move `66 0F 10|11 <mod 10, rm 101> disp32` at `p` names — movupd between xmm0-xmm7
+# and [rbp+d32], every vector load and store the emitters write at a frame slot — or -1. CHANGELOG [6.8.0]
+fn _fr_vmove_slot(p): i64 {
+    var b = _codebuf_base + p;
+    if (load8(b) != 0x66 || load8(b + 1) != 0x0F) { return 0 - 1; }
+    var o = load8(b + 2);
+    if (o != 0x10 && o != 0x11) { return 0 - 1; }
+    if ((load8(b + 3) & 0xC7) != 0x85) { return 0 - 1; }
+    return _fr_slot(load32(b + 4), 1);
+}
+fn _fr_vmove_ref(p, nslot): i64 {
+    var li = _fr_vmove_slot(p);
+    if (li < 0 || li >= nslot) { return 0; }
+    _frs_set(13, li, _frs_get(13, li) + 1);
+    if (load8(_codebuf_base + p + 2) == 0x10) { store8(_frs + 25344 + li, 1); }   # read (`_frv_ld`)
     if (_frs_get(1, li) < 0) { _frs_set(1, li, p); }
     _frs_set(2, li, p);
     return 0;
@@ -1951,6 +1984,16 @@ fn EFREG_PATCH(S, lo, hi, nslot): i64 {
                     e = _fr_rw(S, p, pv, li, hi);
                     pv = 0 - 1;
                     p = e;
+                    continue;
+                }
+            }
+        }
+        if (n == 8) {   # 6.8.0: a 16-byte vector's (only a vector `_fr_vec_ok` judged has one at a slot with a register)
+            var lv = _fr_vmove_slot(p);
+            if (lv >= 0 && lv < nslot) {
+                if (_frs_get(4, lv) >= 0) {
+                    p = _fr_vrw(S, p, lv, hi);
+                    pv = 0 - 1;
                     continue;
                 }
             }
@@ -2038,6 +2081,49 @@ fn _fr_rw_load(S, p, k, hi): i64 {
     }
     _fr_fill(S, p + _fr_movaps(p, x, k), o);                                 # L2
     return o;
+}
+# ⭐ 6.8.0 — a 16-byte vector's move at `p` (slot `li`, in xmm`k`; the perf issue's B8): a store `movupd [s], xmmN`
+# becomes `movaps xmmK, xmmN`, a load `movaps xmmN, xmmK` (all 128 bits either way), and one shape loses its move:
+#   V1  `movupd xmm1, [s]; op xmmD, xmm1` (kind 3: xmm1 read once, EMIT_VEC_DIRECT)  -> `op xmmD, xmmK`
+# not across a landing at the operation; and a dead vector's stores (`_FR_DEAD`: no move reads it) go. Returns the end
+# of what was rewritten. CHANGELOG [6.8.0]
+fn _fr_vrw(S, p, li, hi): i64 {
+    var k = _frs_get(4, li);
+    var b = _codebuf_base + p;
+    var x = (load8(b + 3) >> 3) & 7;
+    vec_push(_frs_rw, p);
+    var o = p + 8;
+    if (k == _FR_DEAD) {
+        _fr_fill(S, p, o);
+        return o;
+    }
+    if (load8(b + 2) == 0x11) {
+        _fr_fill(S, p + _fr_movaps(p, k, x), o);
+        return o;
+    }
+    if (x == 1) { if (o + 4 <= hi) { if (_frk_kind(p) == 3) { if (IS_JUMP_TARGET(S, o) == 0) {
+                    var ol = _fr_vop_x1(o);
+                    if (ol > 0) {
+                        _fr_fill(S, p + _fr_op_put(p, o, k), o + ol);
+                        return o + ol;
+                    }
+                } } } }
+    _fr_fill(S, p + _fr_movaps(p, x, k), o);
+    return o;
+}
+# The length of a packed operation at `o` whose source is xmm1 and whose destination is xmm0-xmm5 — addps / subps / mulps
+# / divps (0F 58|5C|59|5E) and the pd forms (66): what EMIT_VEC_DIRECT writes after its record — else 0.
+fn _fr_vop_x1(o): i64 {
+    var b = _codebuf_base + o;
+    var n = 0;
+    if (load8(b) == 0x66) { n = 1; }
+    if (load8(b + n) != 0x0F) { return 0; }
+    var c = load8(b + n + 1);
+    if (c != 0x58 && c != 0x59 && c != 0x5C && c != 0x5E) { return 0; }
+    var md = load8(b + n + 2);
+    if ((md & 0xC7) != 0xC1) { return 0; }
+    if (((md >> 3) & 7) > 5) { return 0; }
+    return n + 3;
 }
 # The length of `movq xmmN, rax` (66 48 0F 6E, 5) or `movd xmmN, eax` (66 0F 6E, 4) at `q`, N 0-7; else 0.
 fn _fr_movin(q): i64 {

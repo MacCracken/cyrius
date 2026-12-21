@@ -5078,6 +5078,7 @@ var _a64fr_hi = 0;
 fn EFREG_NREG(S): i64 { return 16; }
 fn EFREG_CALLEE_SAVED(S): i64 { return 0; }
 fn EFREG_SAVES(S, k, base): i64 { return 0; }
+fn EFREG_VEC(S): i64 { return 0; }   # 6.8.0: no 16-byte vector local in v16-v31 (B8 is x86's)
 # 1 when the slot move at `at` (one EFREG_SCAN counted) is a store: `stur xN|dN, [x29, #o]`.
 fn EFREG_IS_STORE(S, at): i64 {
     if ((load32(_codebuf_base + at) & 0xFBE00C00) == 0xF8000000) { return 1; }
