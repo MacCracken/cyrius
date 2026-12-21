@@ -2536,7 +2536,8 @@ of a `*Bx<T>`) and a field of 8 bytes or less stay words. A receiver is read as 
 points at an `O`: a `*O` global (`GP.s`) or local (`var lp: *O`), `(*GP).s`, a known `&f` call (`fncall0(&gpo).s`,
 `callptr(&gpo).s`), a stepped pointer (`(GP + 0).s`), and a method's result through one (`return GPQ.dup();` of a
 `*P3` global) — through 6.7.24 each handed the `T = i64` instance its first word. An operand (`GP + 1`) is no
-receiver: it steps the pointer.
+receiver: it steps the pointer; `return p + 1;` of a `p: *P3` (or a handle's) stays a word beside a `P3_add`, and a
+field after an integer operator (`c + o.s`) is word arithmetic (6.8.0: the first had no scalar instance before).
 A store THROUGH the pointer is one of them too (6.7.16, the user's D99 of 2026-10-20): `*p = mk(9);` with `p: *T`,
 `**pp = mk(9);` with `pp: **T`, `*(p + 0)`, `*w.p` through a `w: Wt<T>` carrier's `*T` field — the generic has no scalar
 instance, its note *'g' stores a struct result over 8 bytes through 'p', a pointer to its type parameter*; at `T = P3`

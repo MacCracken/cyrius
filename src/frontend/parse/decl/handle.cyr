@@ -1035,6 +1035,7 @@ fn _gs_sfld_sid(S, fi, j, e): i64 {
     if (pe < a + 3) { return 0; }
     if (TOKTYP(S, pe - 1) != 2) { return 0; }
     if (TOKTYP(S, pe - 2) != 41) { return 0; }
+    if (_gs_top_op(S, a, pe) != 0) { return 0; }   # 6.8.0 (a36): `c + o.s` is word arithmetic (a18), not o.s
     var bs = _gs_recv_sid(S, fi, _gs_open, pe - 3, 0);
     if (bs <= 0) { return 0; }
     if (bs >= 2048) { return 0; }

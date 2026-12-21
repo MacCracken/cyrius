@@ -284,6 +284,8 @@
 # mutant: M-SWA22 src/frontend/parse/fn/generic.cyr _gs_top_op "            if (prev == 0) { if (t != 8) { return 0 - 1; } }" => "            if (prev == 0) { return 0 - 1; }" -> "SWAT return *p + *p;"
 # mutant: M-SWA23 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    return _gs_dx_sid(S, fi, lo, op, 0);" => "    return 0;" -> "SWAT return **pp + GL;"
 # mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }" => "r = i; done = 1;" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
+# mutant: M-SWB1 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }" => "" -> "SWBK1 a pointer"
+# mutant: M-SWB2 src/frontend/parse/decl/handle.cyr _gs_sfld_sid "    if (_gs_top_op(S, a, pe) != 0) { return 0; }" => "" -> "SWBK2 a field"
 # mutant: M-SP2 src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "SP0 the filed repro"
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
@@ -2552,6 +2554,36 @@ syscall(60, main());
 ' 42 'fn main(): i64 { return 42; }
 syscall(60, main());
 '
+# SWB (6.8.0, met beside a36) — NO FALSE STUB: a word the scan read as a struct. An operator's left operand that is a
+# `*S` (`p + 1`, `n.p + 1`, `gp() + 1`) or a handle (`h + 1`) steps or adds to a word, but beside a `P3_add` the reader
+# dispatched it (`_gs_op_sid` typed the operand by its receiver), so the generic had no scalar instance though the T = i64
+# one is right (6.7.24 too); and `c + o.s`, `c * o.s`, `-o.s` — an integer operator's operand, word arithmetic (6.8.0's
+# a18) — were read as the field they end in (`_gs_sfld_big`). SWBK1 / SWBK2 RED on 5d558852d (refused at the call).
+accept "SWBK1 a pointer or a handle steps, P3_add there" "$SWAP"'fn k1<T>(p: *P3): T { return p + 1; }
+fn k2<T>(n: *N): T { return n.p + 1; }
+fn k3<T>(x: T): T { return gp() + 1; }
+fn k4<T>(pp: **P3): T { return *pp + 1; }
+fn k5<T>(x: T): T { var h: P3 = GH; return h + 1; }
+fn k6<T>(x: T): T { return GH + 1; }
+fn k7<T>(p: *P3): T { return p.me() + 1; }
+fn main(): i64 {
+    alloc_init(); GH = alloc(24);
+    return (k1<i64>(&GL) == &GL + 24) + (k2<i64>(&GN) == &GL + 24) + (k3(1) == &GL + 24) + (k4<i64>(&GP) == &GL + 24)
+        + (k5(1) == GH + 1) + (k6(1) == GH + 1) + (k7<i64>(&GL) == &GL + 24) + 35;
+}
+syscall(60, main());
+' 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
+accept "SWBK2 a field after an integer operator is a word" "$SWAP"'fn k1<T>(o: *O, c: T): T { return c + o.s; }
+fn k2<T>(c: T): T { return c * GO.s; }
+fn k3<T>(o: *O): T { return -o.s; }
+fn k4<T>(c: T, o: *O): *T { return c + o.s; }
+fn main(): i64 { return (k1(&GO, 3) == 10) + (k2(2) == 14) + (k3<i64>(&GO) + 7 == 0) + (k4(3, &GO) == 10) + 38; }
+syscall(60, main());
+' 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -3530,8 +3562,8 @@ echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals,
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 1793 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1793"; exit 1
+if [ $((nrefuse + naccept)) -lt 1795 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1795"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

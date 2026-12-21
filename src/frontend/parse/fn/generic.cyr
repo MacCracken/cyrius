@@ -771,9 +771,14 @@ fn _gs_op_sid(S, fi, a, lo, op, hi): i64 {
     if (GFTP(S, ofi) != 0) { return _gs_opg(S, ofi, a, lo, op, hi); }   # 6.7.16 (D85 (a))
     return GFRS(S, ofi);
 }
-# ... the struct its left operand [lo, op), no operator's result, dispatches on: a receiver's, or (6.8.0, a36) a
-# dereference's (`*GP + q`, `*(&l) + q`).
+# ⛔ 6.8.0 (met beside AGENT DEFAULT a36) — ... the struct its left operand [lo, op), no operator's result, dispatches on,
+# as the parse does (`_ssv_lty`). A `*S` — a `p: *S`, `n.p`, `gp()`, `*pp` — or a handle there is a word the operator
+# steps or adds to, never a dispatch; the reader typed each as S, so `fn g<T>(p: *P3): T { return p + 1; }` beside a
+# `P3_add` had no scalar instance, though the T = i64 one is right. A dereference (`*p + q`, `*(&l) + q`) is its struct.
+# CHANGELOG [6.8.0]
 fn _gs_opd_sid(S, fi, a, lo, op): i64 {
+    var ps = _gs_dx_sid(S, fi, lo, op, 1);
+    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }
     var ls = _gs_recv_sid(S, fi, a, op - 1, 0);
     if (ls > 0) { return ls; }
     return _gs_dx_sid(S, fi, lo, op, 0);
@@ -982,7 +987,7 @@ fn _gs_recv_sid(S, fi, a, r, dep): i64 {
     if (gl > 0) { return gl; }
     var sid = _tok_name_sid(S, a, r, TOKVAL(S, r));
     if (sid == 0) { sid = _gs_iself(S, fi, a, r); }
-    if (sid == 0) { if (_gs_recv_dot(S, r) == 1) { sid = _gs_recv_pnm(S, a, r); } }   # 6.8.0: a `*S` local / global
+    if (sid == 0) { sid = _gs_recv_pnm(S, a, r); }   # 6.8.0: a `*S` local / global
     if (fi < 0) { return sid; }   # a pair walk's unit: its own readers type the rest (`_tok_vinit_sid`)
     if (sid == 0) { return _gs_sval_sid(S, fi, r); }   # 6.8.0 (a36): an untyped copy, `var o = GO;`
     return _gs_recv_inst(S, fi, a, r, sid);
@@ -1008,8 +1013,8 @@ fn _gs_recv_inst(S, fi, a, r, sid): i64 {
 # (6.7.16's D1, the user's) let `return GP.s;` / `(*GP).s` / `lp.s` (`var lp: *O`) / `fncall0(&gpo).s` /
 # `callptr(&gpo).s` / `(GP + 0).s` through `: T` or `: *T`, `Bx<T> { GP.s, 1 }` and `return GPQ.dup();` (GPQ a `*P3`
 # global) hand the struct's FIRST WORD to the instance, silently. Typed now as the parameter is: the NAME `r` of a
-# `*S` declared `var x: *S` or a global's `*S` (no `**S`) — S, only as a receiver (`.` after it or after the wraps
-# that close on it; an operator's operand steps the pointer, no dispatch), else 0. A parameter's is `_tok_name_sid`'s.
+# `*S` declared `var x: *S` or a global's `*S` (no `**S`) — S, else 0; an operator's operand steps the pointer, no
+# dispatch (`_gs_opd_sid` reads it as one first). A parameter's is `_tok_name_sid`'s.
 # CHANGELOG [6.8.0]
 fn _gs_recv_pnm(S, a, r): i64 {
     var noff = TOKVAL(S, r);
