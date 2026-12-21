@@ -2612,6 +2612,9 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
     var st = _fnst_save(S);
     STI(S, defstart);
     var sv_ibf = _inst_base_fi;
+    var sv_in = _inst_name;   # 6.8.0: an enclosing instance's own name and types (put back below)
+    var sv_ic0 = _inst_conc0;
+    var sv_ic1 = _inst_conc1;
     _inst_name = mangled;
     _inst_base_fi = base_fi;
     _inst_conc0 = conc0;
@@ -2633,10 +2636,15 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
     _rd_inst_exit(sv_rd);
     _gen_msp = sv_msp;
     _attr_unpark(attrs);
-    _inst_name = 0;
+    # ⛔ 6.8.0 — AN ENCLOSING INSTANCE'S NAME AND TYPES AGAIN, 0 outside one. They were left 0, so once an instance's body had called a
+    # generic at a new binding (or named a new `Bx<P3>`: `_instantiate_generic_struct`), the rest of that body read as a
+    # generic's BASE, whose return is left to the instances (`_psv_rtp`): `fn g<T>(x: T): *T { .. var l: P3 = idv(GL);
+    # return l; }` at T = P2 returned l's first word in silence, and a refusal named the return `*T`, not `*P3`.
+    # CHANGELOG [6.8.0]
+    _inst_name = sv_in;
     _inst_base_fi = sv_ibf;   # 6.7.16: an enclosing instance's base again (`_mret_fn`), -1 outside one
-    _inst_conc0 = 0;
-    _inst_conc1 = 0;
+    _inst_conc0 = sv_ic0;     # ... its types, which `_cur_fn_src` spells it by (`rgo<P2>`, not `rgo$P2`)
+    _inst_conc1 = sv_ic1;
     # --- restore the enclosing fn's state ---
     _fnst_restore(S, st);
     _fnst_tab_restore(S, tab);
@@ -2733,6 +2741,7 @@ fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
     var sv_ti = GTI(S);
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;
     STI(S, ds);
+    var sv_in = _inst_name;   # 6.8.0: an enclosing fn instance's (`_instantiate_generic_fn`'s note)
     _inst_name = mangled;
     var t0 = stp & 0xFFFFFFFF;
     if (t0 != 0) { _tp_bind(S, 0, t0 - 1, conc0); }
@@ -2745,7 +2754,7 @@ fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
     var sv_gt = _ta_pending_gt;
     PARSE_STRUCT_DEF(S);
     _ta_pending_gt = sv_gt;
-    _inst_name = 0;
+    _inst_name = sv_in;
     _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;
     STI(S, sv_ti);
     var r = FINDSTRUCT(S, mangled);                  # 1-based instance sid

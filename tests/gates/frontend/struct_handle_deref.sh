@@ -117,6 +117,10 @@
 #      6.7.16's D19; VK4 an ASSIGNMENT `w.p = GL` / `h = GL` copies into the pointee (6.7.17's D14, 6.7.11's ST-2); VK5
 #      D17's declaration and argument, a24's `return *(&GL);`; VK6 an untyped fn's `return GL;` is the first word; VK7
 #      an `i64` fn's is D111's refusal; VK8 `return *(&GQ);` keeps a32's words; VK9 `--syntax-only` does not judge it;
+#      V9m-V9o (the dstub lane, 2026-12-21; RED before) a generic's INSTANCE whose body calls a generic at a new binding,
+#      or names a new struct instance, before its return is still an instance (`_inst_name`, put back by the nested
+#      `_instantiate_generic_fn` / `_instantiate_generic_struct`): the rest of its body read as a base, whose `*T`
+#      return is not judged, so another struct's value returned its first word (6.7.24 too).
 #      VK11 (the dstub lane, 2026-12-21) `return *(&p);` of a WORD from a fn returning a `*i64`, a `*u8`, a `**P3` or a
 #      generic's `*T` is p: `_psv_rvd` took a name with no struct for one of the fn's own, which has none (RED before:
 #      "cannot return the inline ? 'p'"; 6.7.24 compiled it).
@@ -237,6 +241,8 @@
 # mutant: M-VR3 src/frontend/parse/decl/struct_copy.cyr _psv_rvd "    if (FINDLOCAL(S, TOKVAL(S, n)) < 0) { return 0; }" => "    return 0;" -> "V8a "
 # mutant: M-VR9 src/frontend/parse/decl/struct_copy.cyr _psv_rvd "    if (sid <= 0) { return 0; }" => "" -> "VK11 "
 # mutant: M-VR4 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_rcv_big(S, t) == 0) { return 0; }" => "" -> "VK2 "
+# mutant: M-IN1 src/frontend/parse/fn/generic.cyr _instantiate_generic_fn "    _inst_name = sv_in;" => "    _inst_name = 0;" -> "V9m "
+# mutant: M-IN2 src/frontend/parse/fn/generic.cyr _instantiate_generic_struct "    _inst_name = sv_in;" => "    _inst_name = 0;" -> "V9n "
 # mutant: M-VR5 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_psv_rtp(S) == 1) { return 0; }" => "" -> "VK10 "
 # mutant: M-VR6 src/frontend/parse/decl/struct_copy.cyr _psv_rv_err "    if (_tn_once(S, n) == 0) { return 0; }" => "" -> "V8h "
 # mutant: M-VR7 src/frontend/parse/decl/struct_copy.cyr _psv_rv_err "        _psv_rty(S, fi);\n        PRSTR(\" - it lives" => "        _vsc_rtype(S);\n        PRSTR(\" - it lives" -> "V8h "
@@ -1039,6 +1045,18 @@ vsrc V9k 'fn rgo<T>(x: *T): *T { return GL; }
 fn main(): i64 { return rgo<P2>(&GQ); }'
 refused V9k "17:31: cannot return 'GL', which is the struct 'P3', from 'rgo<P2>', which returns '*P2'" "a generic's instance at T = P2 (its *T), named as written"
 vrow V9l 17:31 "'GL', which is the struct 'P3', from 'rgc', which returns '*P2'" 'fn rgc<T>(x: T): *P2 { return GL; }' "a generic's base with a concrete *P2 (judged there)"
+vsrc V9m 'fn idv<U>(u: U): U { return u; }
+fn rgo<T>(x: T): *T { var z = x.a; var l: P3 = idv(GL); return l; }
+fn main(): i64 { return rgo<P2>(GQ); }'
+refused V9m "18:64: cannot return 'l', which is the struct 'P3', from 'rgo<P2>', which returns '*P2'" "a generic's instance whose body called a generic at a new binding before its return (compiled: l's first word)"
+vsrc V9n 'struct Bx<U> { v: U; n; }
+fn rgo<T>(x: T): *T { var z = x.a; var b: Bx<P1>; b.n = 1; return GL; }
+fn main(): i64 { return rgo<P2>(GQ); }'
+refused V9n "18:67: cannot return 'GL', which is the struct 'P3', from 'rgo<P2>', which returns '*P2'" "... or named a new struct instance, Bx<P1> (compiled)"
+vsrc V9o 'fn idv<U>(u: U): U { return u; }
+fn rgo<T>(x: T): *T { var z = x.x; var l: P3 = idv(GL); return l; }
+fn main(): i64 { return rgo<P3>(GL); }'
+refused V9o "18:64: cannot return the inline P3 'l' $MD l;)" "... at T = P3, its own struct: the frame's refusal names '*P3' (it said '*T')"
 vsrc VK1 'fn main(): i64 { var w: W = W { GQ, 1 }; return 0; }'
 refused VK1 "17:33: cannot assign 'p: *P3' from 'GQ', which is the struct 'P2' - store it through a '*P2' or bind a field" "kept: W { GQ, 1 } of another struct into a *P3 element is refused (a regression row)"
 vsrc VK2 'fn r(): *P3 { return G1; }
@@ -1097,7 +1115,7 @@ fn rgf<T>(x: T): *T { var o: O = O { GL, 1 }; var l: P3 = o.s; return l; }
 fn main(): i64 { return 42; }'
 runs VK10 42 "kept: a generic's base is not judged by its *T: an uncalled one returning an inline P3 the D1 stub reader does not read compiles (a regression row)"
 
-FLOOR=150
+FLOOR=153
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22); *p of a *S into a *S slot is p (a24); return *p of another struct from a typed-pointer fn is refused (a32); an inline struct value into a *S element or return is its address, a frame's return refused (a33) ($skips legs skipped)"

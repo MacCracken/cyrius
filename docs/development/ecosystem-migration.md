@@ -366,7 +366,9 @@ in an `#inline` fn and in a generic's instance. Through 6.7.24 it returned P3's 
 Write `p.x` or `load64(p)` for the first word, or `return p;` to hand the record on as the other pointer type (a
 deliberate reinterpretation, which a pointer return converts as it always has). Unchanged: `return *p;` into a `*P3`
 is p (a24); an untyped return of `*p` is the first word; a struct of 8 B or less and a `Str` keep their word. No file in
-the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+the cyrius repo or in the twelve folded stdlib libraries changes (measured). A generic's instance is judged to its end:
+through 6.7.24 the rest of its body was read as the generic's own once it had called another generic at a new type
+(`var l: P3 = idv(GL); return l;` in a `: *T` generic called at `T = P2`).
 
 #### A struct call result returned from a fn declared a pointer stops compiling (met beside a32)
 
