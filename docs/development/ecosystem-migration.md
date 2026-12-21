@@ -303,6 +303,18 @@ definition was refused, called or not, *generic 's2' has no i64 (or other scalar
 to a scalar is refused naming `fw`, with a note at the forward. Nothing stops compiling, and no program that compiled
 changes. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### A generic body's float mix on a value of `T` warns where the i64 base is bound (a30)
+
+`fn blend<T>(a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }` with `fn half(x: f64): f64`, called only at
+`f64` — or never — no longer warns *integer arithmetic with an f64 right operand*; through 6.7.24 its i64 base, parsed
+at the definition, warned whether or not a call bound it. So for every mix whose integer operand is typed by `T` (`a *
+half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` `h`, the f32 kinds).
+The warning is said where the base is bound — `blend(3, 5)`, `blend<i64>(..)`, `&blend`, a generic whose own base is
+bound so — at the same line and column as before; an operand typed without `T` (`k + half(d)` with `var k = 5`) warns at
+the definition as before. Warnings only: no program's bytes or exit status change. A build that counts or greps warnings
+sees fewer: three in two files of the cyrius repo (tests/tcyr/crossos/f32_mixes.tcyr's `twice` / `half`,
+simd_lane_build_and_read.tcyr's `blend`), none in the twelve folded stdlib libraries (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -10372,6 +10372,19 @@ the parser's own checks print beside the emitters (6.7.15): `h(1, 2)` to a one-p
 generic called at two types printed *'h' expects 1 argument, got 2* three times, a second
 subscript `a[0][1]` twice, and an argument or a return of the wrong shape once per instance.
 
+**A float mix on a value of `T` warns where the base is bound** (6.8.0, an agent default (a30)). The base — the `T` =
+i64 instance — is parsed at the definition whether or not a call binds it, every `T`-typed value an i64 there. A mix
+whose integer operand is typed by `T` — `return a + half(d) * 2.0;` in `fn blend<T>(a: T, b: T): T` with `fn half(x:
+f64): f64`, `a * half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64`
+`h`, and their f32 forms — warns (*integer arithmetic with an f64 right operand* and its kin) only where the base is
+bound: `blend(3, 5)`, `blend<i64>(..)`, `&blend`, a method or an operator at i64, a global's initializer, or a
+generic whose own base is bound so (`ou(3, 5)` with `ou<T>` calling `blend(x, y)`). Called only at `f64`, or never,
+`blend` warns nothing, and each instance judges its own operands as any fn does (at `f32`, `a + half(d)` warns *f32
+arithmetic with a non-f32 right operand*: `half(d)` is an f64 there). An operand typed without `T` — `k + half(d)`
+with `var k = 5`, `sizeof(T) * half(4.0)` — warns at the definition, called or not. Through 6.7.24 each such mix
+warned at the definition, called at f64 or never (the values were right). Pinned by
+`tests/gates/frontend/generic_base_float_mix_warn.sh`.
+
 **A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
 value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`
 with `b: Box<T>` / `b: *Box<T>` or a `var x: Box<T>` local, where `Box` declares

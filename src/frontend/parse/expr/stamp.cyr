@@ -486,7 +486,16 @@ fn _flk_minus(S): i64 {
     return 1;
 }
 # The integer arms' right operand: parse it, then capture the flag BEFORE the op is emitted.
-fn _RHS_F(S): i64 { _fac_q(S); _fbr_rhs = _FBR_KIND(S); _ifm_rhs = _ifm_at(S); return 0; }
+# 6.8.0 (a30): `_rhf_b` its first token, set after the parse, as `_rhs_b` is (`_INT_F64_MIX`).
+var _rhf_b = 0 - 1;
+fn _RHS_F(S): i64 {
+    var b = GTI(S);
+    _fac_q(S);
+    _rhf_b = b;
+    _fbr_rhs = _FBR_KIND(S);
+    _ifm_rhs = _ifm_at(S);
+    return 0;
+}
 # The `+` / `-` arms' right operand: a term, the flag captured as `_RHS_F` does; `_rhs_b` its first
 # token, set after the parse (a nested `+` inside it has finished), for `_add_rb1` (6.7.11).
 var _rhs_b = 0 - 1;

@@ -201,7 +201,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
                     else { _RHS_F(S); EMOVCA(S); EUNSPILL(S); EIMUL(S); _cfo = 0; }
                 }
             }
-            if (mulst <= 0) { _INT_F64_MIX(S); }
+            if (mulst <= 0) { _INT_F64_MIX(S, _tbeg, _rhf_b - 1); }   # 6.8.0 (a30): the left operand
         }
         else { if (typ == 9) {
                 var divst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
@@ -222,7 +222,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
                         } else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; } }
                     else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; }
                 }
-                if (divst <= 0) { _INT_F64_MIX(S); }
+                if (divst <= 0) { _INT_F64_MIX(S, _tbeg, _rhf_b - 1); }
             }
             else { if (typ == 34) {
                     var mlt = _FBR_ST(S);

@@ -255,7 +255,7 @@ fn _PEXPR_IMPL(S): i64 {
                     else { ESPILL(S); SPSC(S, 0); _RHS_T(S); _ptr_add(S, ps); ps = GPSC(S); _cfo = 0; }
                 } else { ESPILL(S); SPSC(S, 0); _RHS_T(S); _ptr_add(S, ps); ps = GPSC(S); _cfo = 0; }
             }
-            if (addst <= 0) { _INT_F64_MIX(S); }
+            if (addst <= 0) { _INT_F64_MIX(S, _xbeg, _rhs_b - 1); }   # 6.8.0 (a30): the left operand
         }
         elif (typ == 7) {
             var subst = _op_lst(S, _xbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
@@ -276,7 +276,7 @@ fn _PEXPR_IMPL(S): i64 {
                     else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
                 } else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
             }
-            if (subst <= 0) { _INT_F64_MIX(S); }
+            if (subst <= 0) { _INT_F64_MIX(S, _xbeg, _rhs_b - 1); }
         }
         # v5.6.2: +| / +? / -| / -? — saturating / checked add/sub.
         # Compiles to a call into lib/overflow.cyr (`_pexpr_ovf_name`). No constant-fold
@@ -300,8 +300,10 @@ fn _PEXPR_IMPL(S): i64 {
         if (go == 1) { _asw_post(S, _xbeg); }   # 6.7.21: `&p + n` of a pointer's own slot
         ps = _pexpr_bit_ps(S, typ, ps);   # 6.7.9: `& | ^` give no pointer
     }
+    _px_b = _xbeg;   # 6.8.0 (a30): a comparison's left operand starts here (`_PLOGIC_ATOM`)
     return 0;
 }
+var _px_b = 0;
 
 # v6.4.56 D3 — stricter scalar-float typecheck (WARN-only, gated on the default-on
 # CYRIUS_TYPE_CHECK flag). WARN not ERROR: an error would break the legal i64-boxed
@@ -332,9 +334,14 @@ fn _FLT_TYPE_WARN(S, kind): i64 {
         if (kind < 3 || kind == 5) { return 0; }
         if (kind >= 7 && kind <= 12) { return 0; }
     }
-    if (_warn_seen(GTI(S), "_FLT_TYPE_WARN", kind) == 1) { return 0; }   # 6.7.15: once per token and kind
+    if (_gtw_a >= 0) { if (_gtw_hold(S, kind) == 1) { return 0; } }   # 6.8.0 (a30): a generic's base, an operand of T
+    return _flt_say(S, GTI(S), kind);
+}
+# ... the warning of `kind` at token ti. CHANGELOG [6.8.0]
+fn _flt_say(S, ti, kind): i64 {
+    if (_warn_seen(ti, "_FLT_TYPE_WARN", kind) == 1) { return 0; }   # 6.7.15: once per token and kind
     _ew("warning:", 8);
-    _err_head(S);
+    _err_head_at(S, ti);
     if (kind == 0) {
         _ew(": comparison mixes f64 and integer operands\n", 44);
     } elif (kind == 2) {
@@ -375,21 +382,110 @@ fn _FLT_TYPE_WARN(S, kind): i64 {
 # 6.6.10: a float builtin's result on the right (`2 * f64_sqrt(u)`) is an f64 operand too; its
 # flag was captured by _RHS_F / _RHS_T before the integer op was emitted, and is consumed here.
 # 6.7.11: once per mix — a right operand that is an earlier mix's result (`_ifm_rhs`) was reported there.
-fn _INT_F64_MIX(S): i64 {
+# 6.8.0 (a30): [lb, le) is the integer left operand's tokens (`_mix_warn`).
+fn _INT_F64_MIX(S, lb, le): i64 {
     var fr = _fbr_rhs;
     _fbr_rhs = 0;
     if (GESTYPE(S) == F64_TYID) { fr = 1; }
     elif (GESTYPE(S) == F32_TYID) { fr = 2; }
-    if (fr == 1) { _ifm_warn(S, 2); }
-    elif (fr == 2) { _ifm_warn(S, 9); }   # 6.7.23: `n * x`, `0 - x` with an f32 x, silent through 6.7.22
+    if (fr == 1) { _ifm_warn(S, 2, lb, le); }
+    elif (fr == 2) { _ifm_warn(S, 9, lb, le); }   # 6.7.23: `n * x`, `0 - x` with an f32 x, silent through 6.7.22
     _ifm_rhs = 0;
     _int_st(S);   # 6.7.11: the `+ - * /` integer arms' result is no struct (`n - s + 10`)
     return 0;
 }
 # The result carries the mix on (`x - (x * (x + 1.5))`): re-stamped where it ends, reported or not.
-fn _ifm_warn(S, kind): i64 {
-    if (_ifm_rhs == 0) { _FLT_TYPE_WARN(S, kind); }
+fn _ifm_warn(S, kind, lb, le): i64 {
+    if (_ifm_rhs == 0) { _mix_warn(S, kind, lb, le); }
     _ifm_cp = GCP(S);
+    return 0;
+}
+
+# ⛔ 6.8.0 (AGENT DEFAULT a30) — A GENERIC'S BASE JUDGES AN OPERAND TYPED BY ITS TYPE PARAMETER WHEN THE BASE IS USED.
+# The base is the T = i64 instance, compiled at the definition whether or not any call binds it (6.3.9), so a mix
+# whose INTEGER operand is typed by T — `return a + half(d) * 2.0;` in `fn blend<T>(a: T, b: T): T` with `half(x:
+# f64): f64`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T` — warned "integer arithmetic with an
+# f64 right operand" at the definition, called only at f64 or never called (perf's B9 met it; the value was right).
+# Such a warning (kinds 0 1 2 5 8 9, the integer operand [`_gtw_a`, `_gtw_b`) named by `_mix_warn`) is held in the
+# base (`_gtw_hold`) and said when something binds the base (`_gtw_use`, from `_callee_site_checks`: `blend(3, 5)`,
+# `blend<i64>(..)`, `&blend`, a method, an operator), where it is true; a binding inside another generic's base holds
+# it on that base (`ou<T>`'s `blend(a, b)`). An instance judges its own operands (`a + 1` at T = f64 warns). An
+# operand typed without T — a `: f64` call or method, an f64 local, global or field, a literal, `sizeof(T)`, an
+# untyped `var k = 5` — is judged at the definition as before (`k + half(d)` warns, called or not). CHANGELOG [6.8.0]
+var _gtw_a = 0 - 1;   # the integer operand of the mix being reported: tokens [_gtw_a, _gtw_b), -1 none
+var _gtw_b = 0;
+var _gtw_v = 0;       # held, three words each: (base fi, token, kind), or (base fi, -1, a base it binds)
+var _gtw_u = 0;       # a byte per fi: 1 = its base is used (its held warnings said)
+# A mix warning of `kind` at the cursor whose integer operand is [a, b) (a -1: not one to hold).
+fn _mix_warn(S, kind, a, b): i64 {
+    _gtw_a = a;
+    _gtw_b = b;
+    _FLT_TYPE_WARN(S, kind);
+    _gtw_a = 0 - 1;
+    return 0;
+}
+# `_flt_join`'s: kind `k` whose right operand [a, cursor) is typed `t` — an integer operand only when no float.
+fn _flt_iwarn(S, k, a, t): i64 {
+    if (t == F64_TYID || t == F32_TYID) { a = 0 - 1; }
+    return _mix_warn(S, k, a, GTI(S));
+}
+# 1 = held: the cursor is in a generic's base not yet used, and the integer operand is typed by its type parameter
+# (`_gtd_dep`, read from the tokens of the fn being parsed — a replayed body's own).
+fn _gtw_hold(S, kind): i64 {
+    if (_ret_gen_base(S) == 0) { return 0; }
+    var fi = _cur_fn_ix;
+    if (_gtw_used(fi) == 1) { return 0; }
+    var tf = fi;
+    if (_inl_end >= 0) { if (_inl_rfi >= 0) { tf = _inl_rfi; } }
+    if (_gtd_dep(S, tf, _gtw_a, _gtw_b) == 0) { return 0; }
+    _gtw_push(fi, GTI(S), kind);
+    return 1;
+}
+fn _gtw_push(fi, t, k): i64 {
+    if (_gtw_v == 0) { _gtw_v = vec_new(); }
+    vec_push(_gtw_v, fi);
+    vec_push(_gtw_v, t);
+    vec_push(_gtw_v, k);
+    return 0;
+}
+fn _gtw_used(fi): i64 {
+    if (_gtw_u == 0) { return 0; }
+    if (fi < 0) { return 0; }
+    return load8(_gtw_u + fi);
+}
+# Fn fi is called, or its address taken (`_callee_site_checks`): when it is a generic's base, it is used — inside
+# another base not yet used, by that base (held on it).
+fn _gtw_use(S, fi): i64 {
+    if (fi < 0) { return 0; }
+    if (GFTP(S, fi) == 0) { return 0; }
+    if (GFIC(S, fi, 0) != 0) { return 0; }   # an instance
+    if (_ew_mute == 1) { return 0; }   # a read that says nothing (`_unp_run`) uses nothing
+    if (_ret_gen_base(S) == 1) { if (_gtw_used(_cur_fn_ix) == 0) {
+            if (_cur_fn_ix != fi) { _gtw_push(_cur_fn_ix, 0 - 1, fi); }
+            return 0;
+        } }
+    return _gtw_say(S, fi);
+}
+# Base fi used: its held warnings said, and the bases it binds used. Once.
+fn _gtw_say(S, fi): i64 {
+    if (_gtw_u == 0) {
+        _gtw_u = alloc(131072);
+        var z = 0;
+        while (z < 16384) { store64(_gtw_u + z * 8, 0); z = z + 1; }
+    }
+    if (load8(_gtw_u + fi) == 1) { return 0; }
+    store8(_gtw_u + fi, 1);
+    if (_gtw_v == 0) { return 0; }
+    var n = vec_len(_gtw_v);
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_gtw_v, i) == fi) {
+            var t = vec_get(_gtw_v, i + 1);
+            if (t >= 0) { _flt_say(S, t, vec_get(_gtw_v, i + 2)); }
+            else { _gtw_say(S, vec_get(_gtw_v, i + 2)); }
+        }
+        i = i + 3;
+    }
     return 0;
 }
 
@@ -406,14 +502,15 @@ fn _flt_spill(S, st): i64 {
 # stands — `_flk_f32` the right one, `_flk_lset` the left one, `l` / `e` its `_flk_left` and the position after its
 # load); else the left one's, with a warning. `c`: 0 arithmetic, 1 a comparison, 2 one with the integer literal 0,
 # whose bits are 0.0's. CHANGELOG [6.7.23]
-fn _flt_join(S, st, l, e, c): i64 {
+# 6.8.0 (a30): `rb` is the right operand's first token (`_flt_iwarn`). CHANGELOG [6.8.0]
+fn _flt_join(S, st, l, e, c, rb): i64 {
     var rt = _FBR_ST(S);
     if (rt == st) { return st; }
     if (st == F32_TYID) {
         if (_flk_f32(S) == 1) { return st; }
-        if (c == 0) { _FLT_TYPE_WARN(S, 5); }
+        if (c == 0) { _flt_iwarn(S, 5, rb, rt); }
         elif (rt == F64_TYID) { _FLT_TYPE_WARN(S, 7); }
-        elif (c == 1) { _FLT_TYPE_WARN(S, 8); }
+        elif (c == 1) { _flt_iwarn(S, 8, rb, rt); }
         return st;
     }
     if (rt == F32_TYID) {
@@ -421,8 +518,8 @@ fn _flt_join(S, st, l, e, c): i64 {
         if (c == 0) { _FLT_TYPE_WARN(S, 10); } else { _FLT_TYPE_WARN(S, 7); }
         return st;
     }
-    if (c == 0) { _FLT_TYPE_WARN(S, 1); }
-    elif (c == 1) { _FLT_TYPE_WARN(S, 0); }
+    if (c == 0) { _flt_iwarn(S, 1, rb, rt); }
+    elif (c == 1) { _flt_iwarn(S, 0, rb, rt); }
     return st;
 }
 # `%` has no float form: an operand of type `lt` / `rt` that is a float gives the integer remainder of its bits (5.5 %
@@ -438,8 +535,9 @@ fn _flt_arith(S, st, fop): i64 {
     var l = _flk_left(S);
     var e = GCP(S);
     var fa = _flt_spill(S, st);
+    var rb = GTI(S);
     if (fop < 2) { PARSE_TERM(S); } else { _fac_q(S); }
-    st = _flt_join(S, st, l, e, 0);
+    st = _flt_join(S, st, l, e, 0, rb);
     if (st == F32_TYID) { EMIT_F32_BINOP(S, fop, fa); } else { EMIT_F64_BINOP(S, fop, fa); }
     SESTYPE(S, st);
     _cfo = 0;
@@ -456,7 +554,7 @@ fn _flt_cmp(S, st, op): i64 {
     PEXPR(S);
     var c = 1;
     if (GTI(S) == b + 1) { if (TOKTYP(S, b) == 1) { if (TOKVAL(S, b) == 0) { c = 2; } } }
-    if (_flt_join(S, st, l, e, c) == F32_TYID) { EF32_CMP(S, op, fa); } else { EF64_CMP(S, op, fa); }
+    if (_flt_join(S, st, l, e, c, b) == F32_TYID) { EF32_CMP(S, op, fa); } else { EF64_CMP(S, op, fa); }
     SESTYPE(S, 0);
     return 0;
 }
@@ -475,14 +573,16 @@ fn _PLOGIC_ATOM(S): i64 {
             # fcmp and setcc), any other's the integer ESETCC. An i64 boolean either way (SESTYPE 0).
             if (_w128_cmp(S, op) == 1) { return 0; }   # 6.7.6 (D3): a u128 on the left, all 128 bits
             var cmpst = GESTYPE(S);
+            var ab = _px_b;   # 6.8.0 (a30): the left operand [ab, ot) (`_mix_warn`)
+            var ot = GTI(S);
             STI(S, GTI(S) + 1);
             _cfo = 0;
             if (cmpst == F64_TYID || cmpst == F32_TYID) { _flt_cmp(S, cmpst, op); }
             else {
                 EPUSHR(S);
                 PEXPR(S);
-                if (GESTYPE(S) == F64_TYID) { _FLT_TYPE_WARN(S, 0); }
-                elif (GESTYPE(S) == F32_TYID) { _FLT_TYPE_WARN(S, 8); }
+                if (GESTYPE(S) == F64_TYID) { _mix_warn(S, 0, ab, ot); }
+                elif (GESTYPE(S) == F32_TYID) { _mix_warn(S, 8, ab, ot); }
                 if (_w128_cmp_r(S, op) == 0) {   # 6.7.6 (D3): a u128 on the right, all 128 bits
                     EMOVCA(S);
                     EPOPR(S);

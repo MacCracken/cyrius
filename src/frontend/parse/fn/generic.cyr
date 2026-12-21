@@ -1145,6 +1145,81 @@ fn _gen_rescan(S): i64 {
     STI(S, sv);
     return 0;
 }
+# ⛔ 6.8.0 (AGENT DEFAULT a30) — AN OPERAND TYPED BY T, READ FROM THE TOKENS (`_gtw_hold`, parse/expr/pexpr.cyr): 1 = the
+# tokens [a, b) of generic fi's body name a value typed by one of its type parameters — a name the stub scan types by T
+# (`_gsn`: `a: T`, `p: *T`, `var d: T`, D102's untyped `var e = d;`), a struct carrier (`_gcr`: `b.v` of a `b: Box<T>`),
+# or the type parameter itself (`mk<T>()`), not inside `sizeof(T)`, an integer at every T. The names are read once per
+# fn (`_gtd_fi`), on the scan's spare tables (`_bbf_swap`). CHANGELOG [6.8.0]
+var _gtd_fi = 0 - 1;
+var _gtd_v = 0;
+fn _gtd_dep(S, fi, a, b): i64 {
+    _gtd_load(S, fi);
+    var i = a;
+    while (i < b) {
+        if (TOKTYP(S, i) == 2) {
+            var v = TOKVAL(S, i);
+            if (_gtd_has(v) == 1) { return 1; }
+            if (_is_tparam_of(S, fi, v) == 1) { if (_gtd_szof(S, i) == 0) { return 1; } }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 = token i is the T of `sizeof(T)`.
+fn _gtd_szof(S, i): i64 {
+    if (i < 2) { return 0; }
+    if (TOKTYP(S, i - 1) != 10) { return 0; }
+    if (TOKTYP(S, i - 2) != 2) { return 0; }
+    return _noff_is(S, TOKVAL(S, i - 2), "sizeof", 6);
+}
+fn _gtd_has(noff): i64 {
+    var n = vec_len(_gtd_v);
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_gtd_v, i) == noff) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _gtd_load(S, fi): i64 {
+    if (_gtd_fi == fi) { return 0; }
+    _gtd_fi = fi;
+    _gtd_v = vec_new();
+    var o = _gen_def_open(S, fi);
+    if (o < 0) { return 0; }
+    var wt = _gsw_ti;
+    var wk = _gsw_k;
+    var wc = _gsw_cfi;
+    _bbf_swap();
+    _gs_params(S, fi, o);
+    var b = _gs_body_open(S, _gs_at);
+    if (b >= 0) { _gtd_walk(S, fi, b); }
+    var i = 0;
+    while (i < _gsn_n) { vec_push(_gtd_v, load64(_gsn + i * 8)); i = i + 1; }
+    i = 0;
+    while (i < _gcr_n) { vec_push(_gtd_v, load64(_gcr + i * 24)); i = i + 1; }
+    _bbf_swap();
+    _gsw_ti = wt;
+    _gsw_k = wk;
+    _gsw_cfi = wc;
+    return 0;
+}
+# The body from token i (past its `{`): each `var` typed by T (`_gs_var`), as the scan reads them.
+fn _gtd_walk(S, fi, i): i64 {
+    var k = _opp_park(S);
+    var n = GTCNT(S);
+    var d = 1;
+    while (i < n) {
+        var t = TOKTYP(S, i);
+        if (t == 12) { break; }
+        if (t == 13) { d = d + 1; }
+        if (t == 14) { d = d - 1; if (d == 0) { break; } }
+        if (t == 3) { _gs_var(S, fi, i); }
+        i = i + 1;
+    }
+    _opp_unpark(S, k);
+    return 0;
+}
 # The `(` of fi's definition, from its recorded def-start.
 fn _gen_def_open(S, fi): i64 {
     var i = GFDS(S, fi) - 1;

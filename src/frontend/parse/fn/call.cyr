@@ -196,6 +196,7 @@ fn _callee_site_checks(S, fi, noff, ti): i64 {
     if (fi < 0) { return 0; }
     var r = _vis_check(S, fi, noff, ti);
     _DEPRECATED_WARN(S, fi, noff, ti);
+    if (_fnt_tparams != 0) { _gtw_use(S, fi); }   # 6.8.0 (a30): a generic's base bound says what it held (pexpr.cyr)
     return r;
 }
 
