@@ -1392,7 +1392,8 @@ fn _cg_in(v, lo, hi): i64 {
 # parameter in a float register for its live interval. The frontend owns the candidates, the intervals, the linear
 # scan (`_ra_lscan`, shared with the callee-saved general class) and the refusals; each backend supplies the rest.
 # The class is OPTIONAL; a backend that supplies none of it has the class off. What it supplies
-# (x86: src/backend/x86/float.cyr; aarch64 and cx: stubs that answer "off"; the rv64 port writes against this list):
+# (x86: src/backend/x86/float.cyr, xmm6-xmm15; aarch64: src/backend/aarch64/emit.cyr, v16-v31, the class alone there
+# (`_fr_pick_alone`); cx: stubs that answer "off"; the rv64 port writes against this list):
 #   EFREG_NREG(S)          how many float registers are free for locals in this fn (x86: xmm6-xmm15, 10; on Win64 only
 #                          when every save and restore block below is in place). 0 = class off.
 #   EFREG_CALLEE_SAVED(S)  1 when the ABI makes them callee-saved (x86 Win64): a fn then gives its caller back the ones
@@ -1410,6 +1411,7 @@ fn _cg_in(v, lo, hi): i64 {
 #                          the positions of every call (`_frs_calls`), every instruction naming one of the class's
 #                          registers (`_frs_x6`), every backward branch (fields 10 / 11, `_frs_bn` of them, 128 at
 #                          most). -1 = the code cannot be walked (class off for the fn).
+#   EFREG_IS_STORE(S, at)  1 when the move at `at` (one the scan counted) writes its slot: an interval must open with one.
 #   EFREG_PATCH(S, lo, hi, n)  rewrite every reference of a slot given a register (field 4: the register's number), in
 #                          place, the rest of the old instruction a recorded NOP run — none inside a jump the NOP
 #                          compactor cannot repair (x86 `_fr_uj_note`); each rewritten reference's position into

@@ -4086,6 +4086,8 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
             }
         }
     }
+    # 6.8.0 — aarch64 has no general class: the float class runs alone (parse/fn/body_pass.cyr). CHANGELOG [6.8.0]
+    if (_AARCH64_BACKEND == 1) { _fr_pick_alone(S, fn_start, GCP(S)); }
     _frk_clear();   # 6.8.0: this fn's float emitter records are spent (`_frk_note`, parse/fn/body_pass.cyr)
     return 0;
 }
@@ -4972,6 +4974,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # Skip regalloc when body contains asm. Misframed at v5.6.22 ship as
     # an "alignment regression" — the actual bug is layout mismatch.
     var _has_inline_asm = _fn_has_inline_asm(S);
+    _cur_fn_asm = _has_inline_asm;   # 6.8.0: the aarch64 float class is off for it (`_fr_pick_alone`)
 
     # v5.6.24 default-on: _ra_auto_cap semantics:
     #   < 0  → uncapped (every eligible fn) — DEFAULT

@@ -12,7 +12,9 @@
 # M, D), whose locals cannot stay in a register across them, compared as bits.
 #
 # In this directory so every cross-OS leg runs it (the class is x86's — System V and, with its callee saves, Win64:
-# crossos/float_registers_win64_nonvolatile.tcyr; every other target must give the same bits without it). Which fns the class engages on is tests/gates/codegen/float_temporaries_in_xmm.sh's row (8).
+# crossos/float_registers_win64_nonvolatile.tcyr — and, since 6.8.0's B9, aarch64's, v16-v31 on Linux and macOS; cx
+# must give the same bits without it). Which fns the class engages on is tests/gates/codegen/float_temporaries_in_xmm.sh's
+# row (8) (x86) and tests/gates/codegen/float_locals_in_v_registers.sh (aarch64).
 # CHANGELOG [6.8.0]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -431,6 +433,102 @@ fn fw_row(): i64 {
     assert_eq(fw_int(0.75), bits(A(A(0.75, 1.5), 3.0)), "B6: a word read through `&a` as an integer");
     return 0;
 }
+# ── 6.8.0 (B9): aarch64 keeps float locals in v16-v31, and three shapes drop their move ─────────────────────────
+# A store of a value made in a d register takes it from there (S1); a general register's load into a local loads the
+# local's register itself (L, 64 and 32 bits); an operation reads a local's register in place (O), the right operand's
+# code between. None is taken where a branch lands between the two words: an if-expression's arms meet at the store of
+# `x`, one arm's value in x0 alone and d0 holding another (`lnd`, `lnd2`). More float locals live than the class has
+# registers (`many20`), and a local that waits across a call (`rc`) stays in the frame. Each against the same
+# arithmetic one operation at a time through calls, as bits.
+fn lnd(c, p: f64, q: f64): f64 {
+    var y: f64 = p * q;
+    var x: f64 = if (c > 0) { p } else { y + q };
+    var z: f64 = x * y;
+    return z + x;
+}
+fn lnd2(c, p: f64, q: f64): f64 {
+    var y: f64 = p * q;
+    var x: f64 = if (c > 0) { y - q } else { p };
+    return x * y + x;
+}
+var LB: i64[4];
+fn ld32(p): f32 { var a: f32 = load32(p); var b: f32 = load32(p + 4); var c: f32 = a * b + a; return c; }
+fn ld32_bits(p): i64 { var a: f32 = load32(p + 4); var b: f32 = a * a; var k = b; return k; }
+fn ld64(p): f64 { var a: f64 = load64(p); var b: f64 = load64(p + 8); var c: f64 = a * b - b; return c * a; }
+fn cpy(a: f64): f64 { var b: f64 = a * 2.0; var c: f64 = b; var d: f64 = c + b; return d * c; }
+fn cmpk(a: f64, b: f64): i64 {
+    var x: f64 = a * b;
+    var y: f64 = a + b;
+    if (x < y) { return 1; }
+    if (x == y) { return 2; }
+    return 3;
+}
+fn opnd(n, h: f64): f64 {
+    var acc: f64 = 0.0;
+    var i = 0;
+    while (i < n) { var t: f64 = f64_from(i) * h; acc = acc + t * t - acc * h; i = i + 1; }
+    return acc;
+}
+fn opnd_oracle(n, h: f64): f64 {
+    var acc: f64 = 0.0;
+    var i = 0;
+    while (i < n) { var t: f64 = M(f64_from(i), h); acc = S(A(acc, M(t, t)), M(acc, h)); i = i + 1; }
+    return acc;
+}
+fn rc(a: f64): f64 { var x: f64 = a * 2.0; var y: f64 = ident(x); return x * 3.0 + y; }
+fn many20(h: f64, n): f64 {
+    var a0: f64 = h; var a1: f64 = h + 1.0; var a2: f64 = h + 2.0; var a3: f64 = h + 3.0; var a4: f64 = h + 4.0;
+    var a5: f64 = h + 5.0; var a6: f64 = h + 6.0; var a7: f64 = h + 7.0; var a8: f64 = h + 8.0; var a9: f64 = h + 9.0;
+    var b0: f64 = h * 2.0; var b1: f64 = h * 3.0; var b2: f64 = h * 4.0; var b3: f64 = h * 5.0; var b4: f64 = h * 6.0;
+    var b5: f64 = h * 7.0; var b6: f64 = h * 8.0; var b7: f64 = h * 9.0; var b8: f64 = h * 10.0; var b9: f64 = h * 11.0;
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        s = s + a0 * b9 - a1 * b8 + a2 * b7 - a3 * b6 + a4 * b5 - a5 * b4 + a6 * b3 - a7 * b2 + a8 * b1 - a9 * b0;
+        a0 = a0 + 0.5; b9 = b9 - 0.25;
+        i = i + 1;
+    }
+    return s;
+}
+fn many20_oracle(h: f64, n): f64 {
+    var a0: f64 = h; var b9: f64 = M(h, 11.0);
+    var s: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var t: f64 = A(s, M(a0, b9));
+        t = S(t, M(A(h, 1.0), M(h, 10.0))); t = A(t, M(A(h, 2.0), M(h, 9.0))); t = S(t, M(A(h, 3.0), M(h, 8.0)));
+        t = A(t, M(A(h, 4.0), M(h, 7.0))); t = S(t, M(A(h, 5.0), M(h, 6.0))); t = A(t, M(A(h, 6.0), M(h, 5.0)));
+        t = S(t, M(A(h, 7.0), M(h, 4.0))); t = A(t, M(A(h, 8.0), M(h, 3.0))); t = S(t, M(A(h, 9.0), M(h, 2.0)));
+        s = t;
+        a0 = A(a0, 0.5); b9 = S(b9, 0.25);
+        i = i + 1;
+    }
+    return s;
+}
+fn a64_row(): i64 {
+    test_group("aarch64: v16-v31 and the moves they drop");
+    eq(lnd(1, 1.5, 2.0), A(M(1.5, M(1.5, 2.0)), 1.5), "an if-expression's arms meet at a store (x0 alone)");
+    var y0: f64 = M(1.5, 2.0);
+    eq(lnd(0, 1.5, 2.0), A(M(A(y0, 2.0), y0), A(y0, 2.0)), "an if-expression's arms meet at a store (d0)");
+    eq(lnd2(1, 1.5, 2.0), A(M(S(y0, 2.0), y0), S(y0, 2.0)), "the other arm made in d0");
+    eq(lnd2(0, 1.5, 2.0), A(M(1.5, y0), 1.5), "the other arm in x0 alone");
+    store32(&LB, f32_from(1.5));
+    store32(&LB + 4, f32_from(-2.25));
+    var g32: f32 = ld32(&LB);
+    assert_eq(f32_to(g32), f32_to(As(Ms(f32_from(1.5), f32_from(-2.25)), f32_from(1.5))), "two f32 locals loaded (L, 32 bits)");
+    assert_eq(ld32_bits(&LB), bits(Ms(f32_from(-2.25), f32_from(-2.25))), "an f32 local read as its 32 bits, zero-extended");
+    LB[1] = bits(0.75);
+    LB[2] = bits(-3.5);
+    eq(ld64(&LB + 8), M(S(M(0.75, -3.5), -3.5), 0.75), "two f64 locals loaded (L, 64 bits)");
+    eq(cpy(1.25), M(A(M(1.25, 2.0), M(1.25, 2.0)), M(1.25, 2.0)), "a local copied to a local (S1 from a register)");
+    assert_eq(cmpk(1.5, 4.0), 3, "a compare reads both registers (O): greater");
+    assert_eq(cmpk(0.5, 0.25), 1, "a compare reads both registers (O): less");
+    assert_eq(cmpk(2.0, 2.0), 2, "a compare reads both registers (O): equal");
+    eq(opnd(9, 0.375), opnd_oracle(9, 0.375), "an accumulator in a loop, operands read in place");
+    eq(rc(1.25), A(M(M(1.25, 2.0), 3.0), M(1.25, 2.0)), "a local live across a call stays in the frame");
+    eq(many20(0.125, 7), many20_oracle(0.125, 7), "twenty float locals live in a loop (more than v16-v31)");
+    return 0;
+}
 fn struct_row(): i64 {
     var rv: V2 = rot(3.0, 4.0, 0.6, 0.8);
     eq(rv.x, S(M(3.0, 0.6), M(4.0, 0.8)), "a struct result's first field");
@@ -467,6 +565,7 @@ eq(e8, e8w, "eight f64 parameters, two on the stack");
 struct_row();
 boxed_row();
 fw_row();
+a64_row();
 var k = 0;
 while (k < 5) {
     var x0: f64 = M(1.25, 2.0);

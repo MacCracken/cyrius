@@ -1227,15 +1227,34 @@ fn _fr_pick(S, lo, hi, n, uns): i64 {
     return got;
 }
 # 1 when slot `li` may have a float register: typed `f64` / `f32` (or an aggregate's f64 word), not barred with an
-# aggregate, two whole-word moves or more and no other reference, the first of them a store.
+# aggregate, two whole-word moves or more and no other reference, the first of them a store (the backend's
+# EFREG_IS_STORE; 6.8.0, x86 read its opcode byte here).
 fn _fr_cand(S, li, agg): i64 {
     if (_fr_fty(S, li) == 0) { return 0; }
     if (load8(agg + li) != 0) { return 0; }
     var c = _frs_get(0, li);
     if (c < 2) { return 0; }
     if (c != _frs_get(3, li)) { return 0; }
-    if (load8(_codebuf_base + _frs_get(1, li) + 1) != 0x89) { return 0; }
+    if (EFREG_IS_STORE(S, _frs_get(1, li)) == 0) { return 0; }
     return 1;
+}
+# ⭐ 6.8.0 — THE FLOAT CLASS ALONE, on aarch64, which has no general class (`_fn_ra_pick` runs this there): the
+# aggregate bar over a map no other scan flagged, then `_fr_pick`, whose scan (aarch64/emit.cyr EFREG_SCAN) counts
+# every reference to a slot, the address forms the general class's scan would have flagged among them. Off, as the
+# general class is on x86, for a fn with inline asm (`_cur_fn_asm`) or another fn's code in its range (a closure, a
+# generic instance, a coroutine body). CHANGELOG [6.8.0]
+var _cur_fn_asm = 0;   # 1 while the fn being compiled holds inline asm (PARSE_FN_DEF, beside `_has_inline_asm`)
+fn _fr_pick_alone(S, lo, hi): i64 {
+    if (_cur_fn_has_closure != 0 || _cur_fn_asm != 0) { return 0; }
+    var n = _ra_slots(S);
+    if (n > 256) { return 0; }
+    if (_fr_any(S, n) == 0) { return 0; }
+    var uns[256];
+    var i = 0;
+    while (i < 256) { store8(&uns + i, 0); i = i + 1; }
+    _ra_agg_mark(S, n, &uns);
+    if (_fr_pick(S, lo, hi, n, &uns) > 0) { _fr_patch(S, lo, hi, n); }
+    return 0;
 }
 # CYRIUS_REGALLOC_DUMP=1: one line per float local given a register.
 fn _fr_dump(li, reg, c, f, e): i64 {
