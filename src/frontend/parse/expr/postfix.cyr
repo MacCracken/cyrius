@@ -359,6 +359,7 @@ fn _pf_value(S, st, a, k): i64 {
     if (_sc_beg == a) { if (_sc_end == GTI(S)) { nm = _sc_fn; } }   # a method / operator / `&f` callee: its fn
     if (_pf_lsc(S, a) == 0) {
         if (_sc_rbeg == a) { if (_sc_rend == GTI(S)) { return _pf_skip(S); } }   # refused at top level (no frame)
+        if (_pf_bsv(S, st, k, e, nm) == 1) { return 1; }   # 6.8.0 (a12): `(b.v).show()` at a scalar T
         _pf_err(S, e);
         return _pf_skip(S);
     }
@@ -377,6 +378,23 @@ fn _pf_value(S, st, a, k): i64 {
     }
     _pw_close(S, k);
     return _pf_chain(S, nm, st, 0 - 2 - t, sid);
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a12) — A BOUNDED CALL AFTER PARENTHESES ON A CARRIER'S T FIELD AT A SCALAR T: `(b.v).show()`
+# (`((b).v).show()`) with `b: Box<T>` and `T: Show`, T bound to i64. The site scan records it as it records `b.v.show()`
+# (`_bnd_fsite`, read through the wrap), but the wrap's value is no struct, so it was refused "the value in these
+# parentheses is not a struct" where `b.v.show()` calls `i64_show` (`_load_bs_field`). The value, in rax, is parked in
+# an anonymous slot and the method arm entered on it with no struct — the bound's impl takes it as `self`
+# (`_bs_scalar_self`), or a site the contract refused is consumed quietly. `e` the `.` after the wrap. 1 = taken.
+# CHANGELOG [6.8.0]
+fn _pf_bsv(S, st, k, e, nm): i64 {
+    if (_bs_n == 0) { return 0; }
+    if (GINFN(S) != 1) { return 0; }
+    if (_bs_opens(S, e + 2) == 0) { return 0; }
+    if (_bs_find(S, e + 1) < 0) { return 0; }
+    var t = _ptr_temp(S, 0);
+    EFLSTORE(S, t);
+    _pw_close(S, k);
+    return _pf_chain(S, nm, st, 0 - 2 - t, 0);
 }
 # 1 = the struct result stamp (`_lsc_note`) spans [a, cursor) with nothing emitted after it.
 fn _pf_lsc(S, a): i64 {

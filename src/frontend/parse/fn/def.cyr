@@ -6295,22 +6295,29 @@ fn _gcr_live(S, ni): i64 {
 # the whole argument at token a (inside a wrap) is `b.f`, b a carrier where it sits whose G declares f with G's type
 # parameter in a slot the carrier gives T — `f: T`, or `f: *T` unless `byval` (`_gsn` holds `p: *T` names,
 # `_gs_vkind` does not) — as `_gs_cfield` reads `b.f.g`; else 0. CHANGELOG [6.7.17]
+# 6.8.0 (AGENT DEFAULT a12): read through any wrap, as the parser binds it (6.7.14's D24 (a)) — `rdb((b).v)`,
+# `rdb(((b)).v)`, `rdb(((b).v))`, `rdb((*pb).v)` were refused at the definition naming `rdb` where `rdb(b.v)` is the
+# stub's forward (`_gw_read`); `_gcv_n` the carrier's name token it read. CHANGELOG [6.8.0]
+var _gcv_n = 0;
 fn _gs_cfv(S, a, byval): i64 {
     if (_gcr_n == 0) { return 0; }
-    a = _pwrap_in(S, a);
-    if (a < 0) { return 0; }
+    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }   # `(`, `(*` (`_gw_open` judges them)
     if (TOKTYP(S, a) != 2) { return 0; }
-    if (TOKTYP(S, a + 1) != 41) { return 0; }
-    if (TOKTYP(S, a + 2) != 2) { return 0; }
-    var nt = TOKTYP(S, a + 3);
+    var d1 = _gw_read(S, a);
+    if (d1 < 0) { return 0; }
+    if (TOKTYP(S, d1 + 1) != 2) { return 0; }
+    var j = _gw_shut(S, d1 + 2);
+    if (_gw_po != 0) { return 0; }
+    var nt = TOKTYP(S, j);
     if (nt != 31 && nt != 11) { return 0; }
     if (_gcr_live(S, a) == 0) { return 0; }
+    _gcv_n = a;
     var e = 0;
     while (e < _gcr_n) {
         if (load64(_gcr + e * 24) == TOKVAL(S, a)) {
             var sl = load64(_gcr + e * 24 + 16);
             if (sl < 256) {   # a `**G<..>` carrier has no fields (`_gs_cfield`)
-                var ft = _gs_gfield_at(S, load64(_gcr + e * 24 + 8), sl, TOKVAL(S, a + 2));
+                var ft = _gs_gfield_at(S, load64(_gcr + e * 24 + 8), sl, TOKVAL(S, d1 + 1));
                 if (ft >= 0) { if (byval == 0 || TOKTYP(S, ft) != 8) { return sl + 1; } }
             }
         }
@@ -6327,7 +6334,7 @@ fn _gs_cfv_tp(S, fi, a, sl): i64 {
         _gvk_tp = (tp & 0xFFFFFFFF) - 1;
         return 0;
     }
-    a = _pwrap_in(S, a);
+    a = _gcv_n;   # 6.8.0: the carrier's name `_gs_cfv` read, through any wrap
     var d = _tok_name_decl(S, _gs_open, a, TOKVAL(S, a));
     if (d < 0) { return 0; }
     if (TOKTYP(S, d + 1) != 49) { return 0; }

@@ -72,6 +72,14 @@
 #                                                             statement's error swallowed by the latch), FS8
 #   `_pf_store_err` silent under --syntax-only (= the tree before) -> RED 2: N8, FS11 (rc 0)
 # mutant: M-SO1 src/frontend/parse/expr/postfix.cyr _pf_value "    _pf_e = e;" => "" -> "SO1 --syntax-only"
+# mutant: M-GW1 src/frontend/parse/fn/generic.cyr _gs_use "        } elif (nx != 11) { return 0; }" => "        } else { return 0; }" -> "GP0 the review's repro"
+# mutant: M-GW2 src/frontend/parse/fn/generic.cyr _gw_open "            po = po + 1;" => "" -> "GP0 the review's repro"
+# mutant: M-GW3 src/frontend/parse/fn/traits.cyr _bnd_sites "            var d1 = _gw_read(S, i);" => "            var d1 = 0 - 1;\n            if (TOKTYP(S, i + 1) == 41) { d1 = _gw_read(S, i); }" -> "GP9 (h).show()"
+# mutant: M-GW4 src/frontend/parse/expr/postfix.cyr _pf_bsv "    if (_bs_find(S, e + 1) < 0) { return 0; }" => "    return 0;" -> "GP13 "
+# mutant: M-GW5 src/frontend/parse/fn/def.cyr _gs_cfv "    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }" => "" -> "GP15 "
+# mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP4 (b).v.z"
+# mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
+# mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -561,6 +569,112 @@ rows=$((rows + 1))
 crc=0; "$CC" --syntax-only < "$T/SO1.cyr" > /dev/null 2> "$T/SO1.err" || crc=$?
 if [ "$crc" -eq 0 ] && [ "$(grep -c '^error' "$T/SO1.err" || true)" -eq 0 ]; then ok "SO1 --syntax-only: ((b).v).z and (((b)).v).z parse (no false \"expected ';'\")"
 else bad "SO1 --syntax-only: rc $crc: $(grep '^error' "$T/SO1.err" | head -2 | tr '\n' '|')"; fi
+
+# ⛔ 6.8.0 (AGENT DEFAULT a12) — A FIELD OR A METHOD AFTER PARENTHESES ON A GENERIC'S TYPE-PARAMETER VALUE reads as
+# unwrapped (D24 (a) in a generic body). The stub scan (`_gs_use` / `_gs_cfield` / `_gs_bfield`, parse/fn/generic.cyr)
+# and the bounded-site scan (`_bnd_sites` / `_bnd_fsite`, parse/fn/traits.cyr) read a T-typed name or a struct carrier
+# only when a `.` follows it, so `fn gg<T>(h: T) { return (h).z + 40; }` kept its i64 base, whose parse refused the
+# definition (*no struct type in scope for 'h'*), called or not, where `h.z` makes the base the stub and runs at
+# T = H. Each chain is now read through the wrap (`_gw_read`): GP0 the review's repro verbatim, GP1-GP9 the shapes the
+# review measured, GP10 `gg(5)` the stub's refusal with its note (the parse error before), GP11 6.8.0's D1 inside a
+# generic body, GP12 / GP13 / GP15 the wraps' siblings (a carrier through `*` / nested wraps; the bounded field call
+# `(b.v).show()` at a scalar T, `_pf_bsv`; a wrapped carrier T field forwarded, `_gs_cfv`), GP14 the bound's contract
+# through a wrap, its note naming `b.v` / `h`, GP16 a never-called stub (SO1 above), GP17 `gg<i64>(5)` / `&gg`, GP18 a
+# generic METHOD. GPK1 / GPK2 (green before: regression rows): a call's `(` is no wrap (`mkq(h).z`), `(h)` with no
+# `.` after it is no use. Measured before (5ca892e23's compiler + this gate): RED GP0-GP18 on every leg, GPK green.
+GH='struct E { t: i64; p: i64; }
+struct H { z: i64; e: E; }
+struct Box<T> { v: T; n: i64; }
+trait Show { fn show(self): i64; }
+trait Other { fn other(self): i64; }
+impl Show for H { fn show(self): i64 { return self.z; } }
+impl Show for i64 { fn show(self): i64 { return self; } }
+fn mk(): H { var r: H; r.z = 2; r.e.t = 40; r.e.p = 1; return r; }
+fn mkb(): Box<H> { var b: Box<H>; b.v = mk(); b.n = 0; return b; }
+fn mkbi(): Box<i64> { var b: Box<i64>; b.v = 2; b.n = 0; return b; }
+fn rdb<T>(x: T): i64 { return x.z; }
+fn idt<T>(x: T): T { return x; }
+struct K { k: i64; }
+impl K { fn pick<T>(self, x: T): i64 { return x.z + self.k; } }
+'
+gsrc() { printf '%s%s\n' "$GH" "$2" > "$T/$1.cyr"; }
+printf '%s\n' 'struct E { t: i64; p: i64; }' 'struct H { z: i64; e: E; }' \
+  'fn mk(): H { var r: H; r.z = 2; r.e.t = 40; r.e.p = 1; return r; }' \
+  'fn gg<T>(h: T): i64 { return (h).z + 40; } fn main(): i64 { return gg(mk()); } syscall(60, main());' > "$T/GP0.cyr"
+runs GP0 42 "the review's repro verbatim: (h).z with h: T (no struct type in scope for 'h' before)"
+gsrc GP1 'fn gg<T>(h: T): i64 { return ((h)).z + 40; } fn main(): i64 { return gg(mk()); } syscall(60, main());'
+runs GP1 42 "((h)).z"
+gsrc GP2 'fn gg<T>(h: *T): i64 { return (*h).z + 40; } fn main(): i64 { var a = mk(); return gg(&a); } syscall(60, main());'
+runs GP2 42 "(*h).z with h: *T"
+gsrc GP3 'fn gg<T>(h: *T): i64 { return (h).z + 40; } fn main(): i64 { var a = mk(); return gg(&a); } syscall(60, main());'
+runs GP3 42 "(h).z with h: *T"
+gsrc GP4 'fn gg<T>(b: Box<T>): i64 { return (b).v.z + 40; } fn main(): i64 { return gg(mkb()); } syscall(60, main());'
+runs GP4 42 "(b).v.z with b: Box<T>"
+gsrc GP5 'fn gg<T>(b: Box<T>): i64 { return (b.v).z + 40; } fn main(): i64 { return gg(mkb()); } syscall(60, main());'
+runs GP5 42 "(b.v).z with b: Box<T>"
+gsrc GP6 'fn gg<T>(h: T): i64 { var x: T = h; return (x).z + 40; } fn main(): i64 { return gg(mk()); } syscall(60, main());'
+runs GP6 42 "(x).z with var x: T"
+gsrc GP7 'fn gg<T>(h: T): i64 { return (h).e.t + 2; } fn main(): i64 { return gg(mk()); } syscall(60, main());'
+runs GP7 42 "(h).e.t"
+gsrc GP8 'fn gg<T>(h: T): i64 { var y: E = (h).e; return y.t + 2; } fn main(): i64 { return gg(mk()); } syscall(60, main());'
+runs GP8 42 "var y: E = (h).e;"
+gsrc GP9 'fn gg<T: Show>(h: T): i64 { return (h).show(); } fn main(): i64 { return gg(mk()) + gg(40); } syscall(60, main());'
+runs GP9 42 "(h).show() with T: Show, at T = H and T = i64"
+GS="generic 'gg' has no i64 (or other scalar) instance"
+gsrc GP10 'fn gg<T>(h: T): i64 { return (h).z + 40; } fn main(): i64 { return gg(5); } syscall(60, main());'
+refused GP10 "<source>:15:71: $GS" "gg(5): the stub's refusal (no struct type in scope for 'h' at the definition before)"
+for leg in $(legs); do
+    grep -qF "note: <source>:15:31: 'gg' takes a field of a value typed by its type parameter" "$T/GP10.$leg.err" \
+      || bad "GP10 ($leg): no note naming (h).z's line: $(grep 'note' "$T/GP10.$leg.err" | head -1 || true)"
+done
+gsrc GP11 'fn gg<T>(h: T): i64 { var y = 0; y = (h).e; return y; } fn main(): i64 { return gg(mk()); } syscall(60, main());'
+refused GP11 "cannot assign 'y' from '(h).e', which is the struct 'E' - declare 'y: E' or bind a field" "6.8.0's D1 in a generic body: y = (h).e;"
+gsrc GP12 'fn g1<T>(b: Box<T>): i64 { return ((b).v).z + 5; }
+fn g2<T>(b: Box<T>): i64 { return ((b)).v.z + 5; }
+fn g3<T>(pb: *Box<T>): i64 { return (*pb).v.z + 5; }
+fn g4<T>(pb: *Box<T>): i64 { return (pb.v).z + 5; }
+fn g5<T>(pb: *Box<T>): i64 { return (pb).v.z + 5; }
+fn g6<T>(h: T): i64 { return ((h).e).t - 33; }
+fn main(): i64 { var b = mkb(); return g1(b) + g2(b) + g3(&b) + g4(&b) + g5(&b) + g6(mk()); } syscall(60, main());'
+runs GP12 42 "((b).v).z, ((b)).v.z, (*pb).v.z, (pb.v).z, (pb).v.z, ((h).e).t"
+gsrc GP13 'fn s1<T: Show>(b: Box<T>): i64 { return (b).v.show(); }
+fn s2<T: Show>(b: Box<T>): i64 { return (b.v).show(); }
+fn s3<T: Show>(b: Box<T>): i64 { return ((b).v).show(); }
+fn s4<T: Show>(h: T): i64 { return ((h)).show(); }
+fn s5<T: Show>(h: T): i64 { var y = h; return (y).show(); }
+fn main(): i64 { var b = mkb(); var bi = mkbi(); return s1(b) + s1(bi) + s2(b) + s2(bi) + s3(b) + s3(bi) + s4(mk()) + s4(24) + s5(mk()) + s5(2); } syscall(60, main());'
+runs GP13 42 "(b).v.show(), (b.v).show(), ((b).v).show(), ((h)).show(), (y).show() at T = H and T = i64"
+gsrc GP14 'fn gg<T: Show>(b: Box<T>): i64 { return (b.v).other(); } fn main(): i64 { return 0; } syscall(60, main());'
+refused GP14 "<source>:15:47: method 'other' is not in the bound on type parameter 'T'" "(b.v).other(): the bound's contract, once (+ 'not a struct' before)"
+gsrc GP14b 'fn gg<T: Show>(h: T): i64 { return (h).other(); } fn ff<T: Show>(b: Box<T>): i64 { return (b).v.other(); } fn main(): i64 { return 0; } syscall(60, main());'
+refused GP14b "<source>:15:40: method 'other' is not in the bound on type parameter 'T'" "(h).other(), (b).v.other(): the contract at each" 2
+for leg in $(legs); do
+    grep -qF "call only its traits' methods on 'b.v', or add" "$T/GP14.$leg.err" || bad "GP14 ($leg): the note does not name 'b.v'"
+    grep -qF "call only its traits' methods on 'h', or add" "$T/GP14b.$leg.err" || bad "GP14b ($leg): the note does not name 'h'"
+    grep -qF "call only its traits' methods on 'b.v', or add" "$T/GP14b.$leg.err" || bad "GP14b ($leg): the note does not name 'b.v'"
+done
+gsrc GP15 'fn f1<T>(b: Box<T>): i64 { return rdb((b).v); }
+fn f2<T>(b: Box<T>): i64 { var r = idt((b).v); return r.z; }
+fn f3<T>(b: Box<T>, k: K): i64 { return k.pick((b).v); }
+fn f4<T>(b: Box<T>): i64 { return rdb(((b).v)); }
+fn f5<T>(pb: *Box<T>): i64 { return rdb((*pb).v); }
+fn f6<T>(b: Box<T>): i64 { return rdb(((b)).v); }
+fn main(): i64 { var b = mkb(); var k: K; k.k = 30; return f1(b) + f2(b) + f3(b, k) + f4(b) + f5(&b) + f6(b); } syscall(60, main());'
+runs GP15 42 "rdb((b).v), idt((b).v), k.pick((b).v), rdb(((b).v)), rdb((*pb).v), rdb(((b)).v) forward T"
+gsrc GP16 'fn gn<T>(b: Box<T>): i64 { return ((b).v).z + 40; } fn main(): i64 { return 42; } syscall(60, main());'
+runs GP16 42 "a never-called ((b).v).z: the stub, its body read for syntax only (SO1)"
+gsrc GP17 'fn gg<T>(h: T): i64 { return (h).z + 40; } fn main(): i64 { var f = &gg; return gg<i64>(5); } syscall(60, main());'
+refused GP17 "<source>:15:72: $GS" "&gg, gg<i64>(5): the stub's refusal at each" 2
+gsrc GP18 'impl K { fn rd<T>(self, h: T): i64 { return (h).z + self.k; } }
+fn main(): i64 { var k: K; k.k = 40; return k.rd(mk()); } syscall(60, main());'
+runs GP18 42 "a generic method: k.rd(mk()) with (h).z"
+gsrc GP18b 'impl K { fn rd<T>(self, h: T): i64 { return (h).z + self.k; } }
+fn main(): i64 { var k: K; k.k = 40; return k.rd(5); } syscall(60, main());'
+refused GP18b "generic 'K.rd' has no i64 (or other scalar) instance" "k.rd(5): the stub method's refusal"
+gsrc GPK1 'fn mkq<T>(x: T): H { return mk(); } fn gg<T>(h: T): i64 { return mkq(h).z + 40; } fn main(): i64 { return gg(5); } syscall(60, main());'
+runs GPK1 42 "regression: mkq(h).z reads the call's result, h no struct use (green before)"
+gsrc GPK2 'fn gg<T>(h: T): i64 { return (h) + 40; } fn main(): i64 { return gg(2); } syscall(60, main());'
+runs GPK2 42 "regression: (h) with no field after it (green before)"
 
 # 6.7.20 (met by the fe lane landing issues/archived/2026-11-16-must-use-warns-on-question-mark-propagation.md): a postfix `?` on a
 # parenthesised method call STATEMENT propagates as the unwrapped `s.m(x)?;` does — `(s).chk(x)?;`, `(*p).chk(x)?;`,

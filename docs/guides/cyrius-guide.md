@@ -10254,6 +10254,12 @@ in any position, tail included), `&g`, and a generic that FORWARDS its own `T` t
 such a generic (`fn outer<T>(p: T) { return g(p); }` makes `outer(5)` an error
 too, whichever order the two are defined in). Call it with a struct argument or a
 struct type argument (6.6.10; before that each of these compiled and returned 0).
+A use written after parentheses is the same use, the wrap transparent as everywhere (6.7.14's D24 (a); 6.8.0, an agent
+default (a12)): `(h).z`, `((h)).z`, `(x).z` for a `var x: T`, `(*p).z` and `(p).z` for `p: *T`, `(b).v.z`, `(b.v).z`
+and `((b).v).z` for `b: Box<T>` make the base the stub as `h.z` does, and run at a struct `T`; `(h).show()` and
+`(b.v).show()` under `T: Show` are bounded calls, a scalar `T`'s too, and `(h).other()` is refused by the bound as
+`h.other()` is; `rdb((b).v)` forwards `T` as `rdb(b.v)` does. Through 6.7.24 each was refused at the definition,
+called or not (*no struct type in scope for 'h'*), and `gg(5)` met that error instead of the stub's refusal.
 `offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
 (6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
 it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic

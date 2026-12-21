@@ -1,0 +1,80 @@
+# generic_paren_field_value.tcyr — 6.8.0 (AGENT DEFAULT a12). A FIELD OR A METHOD AFTER PARENTHESES ON A GENERIC'S
+# TYPE-PARAMETER VALUE READS AS UNWRAPPED.
+#
+# ⛔ THE DEFECT (found by 6.8.0's typing review): 6.7.14's D24 (a) makes a wrap transparent — `(h).z` is `h.z` — but the
+# generic stub scan and the bounded-site scan read a T-typed name or a struct carrier only when a `.` follows it, so
+# `fn gg<T>(h: T) { return (h).z + 40; }` kept its i64 base, whose parse refused the definition ("no struct type in
+# scope for 'h'"), called or not, where `h.z` makes the base the stub and runs at T = H. Each spelling below was
+# refused; each now gives the unwrapped spelling's value (the refusals: tests/gates/frontend/paren_field_access.sh, GP).
+#
+# ⚠ WHY crossos/: each value is a field read or a call through an instance's frame — a by-value struct parameter, a
+# carrier's field, a scalar T's value parked for a bounded call (`_pf_bsv`) — that every backend lowers on its own;
+# this file runs on pi, ecb, ach and cass at the release gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct E { t: i64; p: i64; }
+struct H { z: i64; e: E; }
+struct Box<T> { v: T; n: i64; }
+trait Show { fn show(self): i64; }
+impl Show for H { fn show(self): i64 { return self.z; } }
+impl Show for i64 { fn show(self): i64 { return self; } }
+struct K { k: i64; }
+impl K {
+    fn pick<T>(self, x: T): i64 { return x.z + self.k; }
+    fn rd<T>(self, h: T): i64 { return (h).z + self.k; }
+}
+fn mk(): H { var r: H; r.z = 2; r.e.t = 40; r.e.p = 1; return r; }
+fn mkb(): Box<H> { var b: Box<H>; b.v = mk(); b.n = 0; return b; }
+fn mkbi(): Box<i64> { var b: Box<i64>; b.v = 7; b.n = 0; return b; }
+fn rdb<T>(x: T): i64 { return x.z; }
+fn idt<T>(x: T): T { return x; }
+
+fn g_name<T>(h: T): i64 { return (h).z + 40; }
+fn g_twice<T>(h: T): i64 { return ((h)).z + 40; }
+fn g_deref<T>(h: *T): i64 { return (*h).z + 40; }
+fn g_ptr<T>(h: *T): i64 { return (h).z + 40; }
+fn g_carrier<T>(b: Box<T>): i64 { return (b).v.z + 40; }
+fn g_cfield<T>(b: Box<T>): i64 { return (b.v).z + 40; }
+fn g_local<T>(h: T): i64 { var x: T = h; return (x).z + 40; }
+fn g_nested<T>(h: T): i64 { return (h).e.t + 2; }
+fn g_struct<T>(h: T): i64 { var y: E = (h).e; return y.t + y.p + 1; }
+fn g_show<T: Show>(h: T): i64 { return (h).show(); }
+fn g_cshow<T: Show>(b: Box<T>): i64 { return (b.v).show(); }
+fn g_cshow2<T: Show>(b: Box<T>): i64 { return ((b).v).show(); }
+fn g_pcar<T>(pb: *Box<T>): i64 { return (*pb).v.z + 40; }
+fn g_fwd<T>(b: Box<T>): i64 { return rdb((b).v) + 40; }
+fn g_idt<T>(b: Box<T>): i64 { var r = idt((b).v); return r.z + 40; }
+fn g_pick<T>(b: Box<T>, k: K): i64 { return k.pick((b).v); }
+
+fn run_values(): i64 {
+    var a = mk();
+    var b = mkb();
+    var k: K;
+    k.k = 40;
+    assert_eq(g_name(mk()), 42, "(h).z with h: T (refused at the definition before)");
+    assert_eq(g_twice(mk()), 42, "((h)).z");
+    assert_eq(g_deref(&a), 42, "(*h).z with h: *T");
+    assert_eq(g_ptr(&a), 42, "(h).z with h: *T");
+    assert_eq(g_carrier(b), 42, "(b).v.z with b: Box<T>");
+    assert_eq(g_cfield(b), 42, "(b.v).z with b: Box<T>");
+    assert_eq(g_local(mk()), 42, "(x).z with var x: T");
+    assert_eq(g_nested(mk()), 42, "(h).e.t");
+    assert_eq(g_struct(mk()), 42, "var y: E = (h).e;");
+    assert_eq(g_show(mk()) + g_show(40), 42, "(h).show() with T: Show, at T = H and T = i64");
+    assert_eq(g_cshow(b) + g_cshow(mkbi()), 9, "(b.v).show() at T = H and T = i64 (a scalar field's value as self)");
+    assert_eq(g_cshow2(b) + g_cshow2(mkbi()), 9, "((b).v).show() at T = H and T = i64");
+    assert_eq(g_pcar(&b), 42, "(*pb).v.z with pb: *Box<T>");
+    assert_eq(g_fwd(b), 42, "rdb((b).v) forwards T");
+    assert_eq(g_idt(b), 42, "idt((b).v) forwards T");
+    assert_eq(g_pick(b, k), 42, "k.pick((b).v) forwards T");
+    assert_eq(k.rd(mk()), 42, "a generic method's (h).z");
+    return 0;
+}
+var z = run_values();
+var r = assert_summary();
