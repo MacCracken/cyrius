@@ -132,7 +132,7 @@
 #   M-PR1 `_istr_rdx` without `_psv_rxs`                 -> R0
 #   M-PR2 `_istr_rdx` reading no typed pointer return     -> R0
 #   M-PR3 `_psv_rtp` skipping every generic's base        -> R2c
-#   M-PR4 `_psv_rtp` not reading the return's T           -> RK1
+#   M-PR4 `_rt_tdep` not reading the return's T           -> RK1
 #   M-PR5 `_psv_rxs` without the 8-byte / `Str` test      -> RK1
 #   M-PR6 `_psv_rx_err` without its once-test             -> R2c
 #   M-PR7 `_psv_fnm` without the instance's spelling      -> R2a
@@ -169,7 +169,7 @@
 # mutant: M-PR1 src/frontend/parse/decl/struct_copy.cyr _istr_rdx "    return _psv_rxs(S, ti, e);" => "    return 0;" -> "R0 "
 # mutant: M-PR2 src/frontend/parse/decl/struct_copy.cyr _istr_rdx "    } elif (_fn_ret_ps(_ret_fi()) <= 0) { return 0; }" => "    } elif (1 == 1) { return 0; }" -> "R0 "
 # mutant: M-PR3 src/frontend/parse/decl/struct_copy.cyr _psv_rtp "    if (GFTP(S, fi) == 0) { return 0; }\n    if (fi != _cur_fn_ix) { return 1; }" => "    if (GFTP(S, fi) == 0) { return 0; }\n    return 1;" -> "R2c "
-# mutant: M-PR4 src/frontend/parse/decl/struct_copy.cyr _psv_rtp "        if (TOKTYP(S, i) == 2) { if (_rcv_tp_base(S, i) == 1) { return 1; } }" => "" -> "RK1 "
+# mutant: M-PR4 src/frontend/parse/decl/struct_copy.cyr _rt_tdep "        if (TOKTYP(S, i) == 2) { if (_rcv_tp_base(S, i) == 1) { return 1; } }" => "" -> "RK1 "
 # mutant: M-PR5 src/frontend/parse/decl/struct_copy.cyr _psv_rxs "    if (_rcv_big(S, ds) == 0) { return 0; }" => "" -> "RK1 "
 # mutant: M-PR6 src/frontend/parse/decl/struct_copy.cyr _psv_rx_err "    if (_tn_once(S, a) == 0) { return 0; }" => "" -> "R2c "
 # mutant: M-PR7 src/frontend/parse/decl/struct_copy.cyr _psv_fnm "    if (fi == _cur_fn_ix) { return PRSTR(S + 0xEC00000 + _cur_fn_src(S)); }" => "" -> "R2a "

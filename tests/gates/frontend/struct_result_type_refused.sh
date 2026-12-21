@@ -219,6 +219,13 @@
 #   M-SW4 `_ssc_ret` answering 0                        -> RED 6: SW6-SW8, SWX SW6 x3
 # SWG (6.7.21): the same slots in a generic's instance, x: T bound to a struct over 8 B (its block, after SWK4).
 #
+# SWP (6.8.0): a struct call result over 8 B from a fn returning a pointer (its block, after SW20).
+# mutant: M-SWP1 src/frontend/parse/deref_store.cyr _ssc_rscal "    if (TOKTYP(S, c + 1) == 8) { _ssc_rp = 1; }" => "    if (TOKTYP(S, c + 1) == 8) { return 0; }" -> "SWP1 return mkp(); from a fn returning"
+# mutant: M-SWP2 src/frontend/parse/deref_store.cyr _ssc_rpv "    return _dsr_isv;" => "    return 0;" -> "SWPK1 kept"
+# mutant: M-SWP3 src/frontend/parse/deref_store.cyr _ssc_rtp "    if (_ssc_rp == 1) { return _rt_tdep(S, c); }" => "    if (_ssc_rp == 1) { return 1; }" -> "SWP8 a generic instance"
+# mutant: M-SWP4 src/frontend/parse/decl/struct_copy.cyr _rt_tdep "        if (TOKTYP(S, i) == 2) { if (_rcv_tp_base(S, i) == 1) { return 1; } }" => "" -> "SWPK2 kept"
+# mutant: M-SWP5 src/frontend/parse/deref_store.cyr _ssc_rty "    if (_ssc_rp == 1) { if (_inst_name != 0) { return _psv_rtn(S, _cur_fn_ix); } }" => "" -> "SWP8 a generic instance"
+# mutant: M-SWP6 src/frontend/parse/deref_store.cyr _sop_xret "    if (_dsr_rec(S, beg) == 0) { return 0; }" => "    if (_dsr_rec(S, beg) == 0) { return 0; }\n    if (_ssc_rp == 1) { return 0; }" -> "SWP6 return a + b;"
 # mutant: M-SP2 src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "SP0 the filed repro"
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
@@ -1883,6 +1890,43 @@ fn g(): i64 { return r0; }'"$FTE" one
 refuse "SW20 at top level: take(mk24()), the call's one refusal" "'mk24' $MT" "$WQ"'fn mk24(): Q3 { var q: Q3; q.a = 1; return q; }
 var r0 = take(mk24());
 fn g(): i64 { return r0; }'"$FTE" one
+# SWP (6.8.0, met by the sret lane beside AGENT DEFAULT a32) — A STRUCT CALL RESULT OVER 8 B RETURNED FROM A FN DECLARED
+# TO RETURN A POINTER: `return mkp();` from a fn returning `*Q`, `*Pt`, `*u8`, `**Q` handed back the result's first word
+# as the pointer, silently (333), where `var h: *Pt = mkp();` (6.7.13's D14, "at every path": 6.7.14's D28 (a)), a
+# literal's pointer element (D16) and an argument refuse it. D111's return arm (`_ssc_rscal`) let no pointer return
+# through; it now lets one through (`_ssc_rp`) for a whole call, a method, an operator, a known `&f` call, an `#inline`
+# fn's and a generic instance's (named as bound), and leaves a struct VALUE to the `*S` return arms (a24 / a32). SWP1-
+# SWP9 RED on f8bc6e778 (they compiled); SWPK1 / SWPK2 regression rows (green before); SWPX SWP1 on aarch64 / cx / PE.
+SWPR="a struct value cannot be returned as"
+refuse "SWP1 return mkp(); from a fn returning *Q" "$SWPR \*Q - 'mkp' returns the struct 'Q'" "$WQ"'fn rp(): *Q { return mkp(); }
+fn g(): i64 { return rp(); }'"$FTE" one
+refuse "SWP2 ... returning *Pt" "$SWPR \*Pt - 'mkp' returns the struct 'Q'" "$WQ"'fn rp(): *Pt { return mkp(); }
+fn g(): i64 { return rp(); }'"$FTE" one
+refuse "SWP3 ... returning *u8, a 24-byte Q3" "$SWPR \*u8 - 'mk3' returns the struct 'Q3'" "$WQ"'fn rp(): *u8 { return mk3(); }
+fn g(): i64 { return rp(); }'"$FTE" one
+refuse "SWP4 return (mkp()); returning **Q" "$SWPR \*\*Q - 'mkp' returns the struct 'Q'" "$WQ"'fn rp(): **Q { return (mkp()); }
+fn g(): i64 { return rp(); }'"$FTE" one
+refuse "SWP5 return q.dup(); a method" "$SWPR \*Q - 'dup' returns the struct 'Q'" "$WQ"'fn rp(q: Q): *Q { return q.dup(); }
+fn g(): i64 { return 0; }'"$FTE" one
+refuse "SWP6 return a + b; an operator" "$SWPR \*Q - 'Q_add' returns the struct 'Q'" "$WQ"'fn rp(a: Q, b: Q): *Q { return a + b; }
+fn g(): i64 { return 0; }'"$FTE" one
+refuse "SWP7 return fncall0(&mkp);" "$SWPR \*Q - 'mkp' returns the struct 'Q'" "$WQ"'fn rp(): *Q { return fncall0(&mkp); }
+fn g(): i64 { return rp(); }'"$FTE" one
+refuse "SWP8 a generic instance at T = Pt" "$SWPR \*Pt - 'mkp' returns the struct 'Q'" "$WQ"'fn rp<T>(): *T { return mkp(); }
+fn g(): i64 { return rp<Pt>(); }'"$FTE" one
+refuse "SWP9 an #inline fn, replayed twice" "$SWPR \*Q - 'mkp' returns the struct 'Q'" "$WQ"'#inline fn rp(): *Q { return mkp(); }
+fn g(): i64 { return rp() + rp(); }'"$FTE" one
+accept "SWPK1 kept: an 8-byte struct, a Str, *p, p" "$WQ"'fn r8(): *S8 { return mk8(); }
+fn rs(): *Str { return mks(); }
+fn rd(p: *Q): *Q { return *p; }
+fn rq(p: *Q): *Pt { return p; }
+fn g(): i64 { var q = mkp(); var s: *Str = rs(); return (r8() == 9) + (str_len(s) == 3) + (rd(&q) == &q) + (rq(&q) == &q) + 38; }'"$FTE" 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
+accept "SWPK2 kept: a generic's base *T is its instances' to judge" "$WQ"'fn rp<T>(): *T { return mkp(); }
+fn g(): i64 { return 42; }'"$FTE" 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -2827,6 +2871,8 @@ fn g(): i64 { var z = 1; return gc(&z); }'"$FTE" one
     refuse_at "SOX [$1] SO0b" "3:26: $SWR - $SOA" "$SO0B"
     so "SOX [$1] SO6" "$SWU - $SOA" 'var b: i64[64]; y = b[h + h];'
     so "SOX [$1] SO15" "$SWP - $SOA, passed to 'syscall'" 'if (y == 1) { y = syscall(39, h + h); }'
+    refuse "SWPX [$1] SWP1" "a struct value cannot be returned as \*Q - 'mkp' returns the struct 'Q'" "$WQ"'fn rp(): *Q { return mkp(); }
+fn g(): i64 { return rp(); }'"$FTE" one
     refuse "FEX [$1] FE1" "cannot assign 'pw\.n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { 1, 0 }; var pw: *W = &w; pw.n = mkp(); return w.n; }'"$FTE" one
     refuse "FEX [$1] FE15b" "cannot assign 'b\[1\]: u8' from 'mkp'" "$FQ"'fn g(): i64 { var b: u8[4]; b[1] = mkp(); return b[1]; }'"$FTE" one
     refuse "FEX [$1] FE17" "cannot assign 'n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { mkp(), 0 }; return w.n; }'"$FTE" one
@@ -2846,10 +2892,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 757 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 757"; exit 1
+if [ $((nrefuse + naccept)) -lt 771 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 771"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

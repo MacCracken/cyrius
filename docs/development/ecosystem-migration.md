@@ -341,6 +341,16 @@ deliberate reinterpretation, which a pointer return converts as it always has). 
 is p (a24); an untyped return of `*p` is the first word; a struct of 8 B or less and a `Str` keep their word. No file in
 the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### A struct call result returned from a fn declared a pointer stops compiling (met beside a32)
+
+`return mkp();` — a call, a method (`q.dup()`), an operator (`a + b`), `fncall0(&mkp)` — of a struct over 8 B from a
+fn returning `*Q`, `*Pt`, `*u8` or `**Q` (an `#inline` fn's, a generic instance's) is refused: *a struct value cannot be
+returned as \*Q - 'mkp' returns the struct 'Q'*, as `var h: *Q = mkp();` (6.7.13's D14) and a literal's pointer element
+are. Through 6.7.24 it handed back the result's FIRST WORD as the pointer, silently. The result is a temporary, so no
+pointer to it outlives the return: return a pointer to a record that does (`alloc` one and fill it), or declare the fn
+to return the struct. Unchanged: a result of 8 B or less and a `Str` keep their word. No file in the cyrius repo or in
+the twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -1182,6 +1182,10 @@ fn _psv_rtp(S): i64 {
     if (fi != _cur_fn_ix) { return 1; }
     var c = _vsc_rt_at(S);
     if (c < 0) { return 1; }
+    return _rt_tdep(S, c);
+}
+# 1 = in a generic's base parse, the return type after the `:` at token `c` names one of its type parameters.
+fn _rt_tdep(S, c): i64 {
     var e = _vsc_rt_end(S, c);
     var i = c + 1;
     while (i < e) {

@@ -2585,7 +2585,10 @@ an agent default for the user's review, the struct twin of D24 / D101): an argum
 integer or a float (`take(q)`, `take(mkp())` — *a struct value cannot be passed to an integer parameter - 'q' is the
 struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct 'Q'*), a builtin's argument
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
-as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as
+as i64 - …*) — and a struct CALL, method or operator result returned from a fn declared a pointer (6.8.0: `return
+mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be returned as \*Q - 'mkp' returns the
+struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
+pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s) — the left operand of an operator that does not dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as
 `+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a `match` subject (*a struct value cannot be used as
 an integer - …*); through 6.7.16 each passed the first word. A whole OVERLOADED-OPERATOR result over 8 bytes is
 judged there as a method's is (6.8.0; a11, an agent default): `if (h + h)`, `while`, `elif`, `switch`, an
