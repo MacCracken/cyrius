@@ -31,6 +31,8 @@
 # case 1 goes RED for gg / victim / abcdefghij / a while the underscore case stays
 # green — which is exactly the filed truth table.
 # mutant: M-NH1 src/common/util.cyr ERR_EXPECT "    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement" => "" -> "NH1"
+# mutant: M-NS1 src/common/util.cyr _unp_syn_say "    _unp_say();" => "" -> "NS1"
+# mutant: M-NS2 src/common/util.cyr _unp_syn_say "    if (_unp_hush(S) == 1) {" => "    if (0 == 1) {" -> "NS6"
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -325,6 +327,29 @@ $MN" "error:<source>:1:53: no struct type in scope for 'x'; a '.field' assignmen
 np5 NH2 "another statement's syntax error is still said" "fn gg<T>(x: T): i64 { var q = x.z; var f = |x| { x.z; return 1; }; return 1 +; }
 $MN" "error:<source>:1:53: no struct type in scope for 'x'; a '.field' assignment needs its struct declaration (missing include?)
 error:<source>:1:78: unexpected ';'"
+
+# NS (6.8.0, met beside a12): a statement refused by its SHAPE is refused in a never-parsed body too. A store after
+# parentheses (6.7.14's D24 (a)), a parenthesised destination (6.7.15's D19), a subscript store through a parenthesised
+# base (6.7.16's D22) and a call-free field read alone (6.7.15's D60) are refused under --syntax-only — the rules read
+# no type — but the read said only ERR's and ERR_EXPECT's lines, so each compiled in a never-called stub (a plain dead
+# fn refuses it). `_unp_syn` marks the four reports said (`_unp_syn_say`). NS1-NS4 each once in its words; NS5 a
+# rebound name's `(x).a = 1;` (the skip leaves it, `_rbs_pdst`): the store's refusal once; NS6 `(x).a;` on a rebound x:
+# the skip's refusal alone, the read's D60 line latched (`_unp_hush`). Measured: the commit before it -> RED 15: NS1-NS5
+# on the x86_64, PE and Mach-O legs (rc 0; the a64 / cx compilers build from this tree); `# mutant: M-NS1`.
+NSH='struct P1 { a: i64; }
+'
+np5 NS1 "a store after parentheses (D24 (a))" "${NSH}fn gg<T>(x: T): i64 { var q = x.a; var s = P1 { 1 }; (s).a = 1; return q; }
+$MN" "error:<source>:2:57: cannot assign to a field after parentheses - write the store without them (\`s.a = v\`)"
+np5 NS2 "a parenthesised destination (D19)" "${NSH}fn gg<T>(x: T): i64 { var q = x.a; var n = 1; (n) = 7; return q; }
+$MN" "error:<source>:2:47: an assignment's destination is not parenthesised - write \`n = 7\`"
+np5 NS3 "a subscript store through a parenthesised base (D22)" "${NSH}fn gg<T>(x: T): i64 { var q = x.a; var pn: *i64 = &q; (pn)[0] = 1; return q; }
+$MN" "error:<source>:2:55: a subscript's base is a name, a *T field or a call returning *T - name the pointer first (var q: *T = ..; q[i])"
+np5 NS4 "a call-free field read alone (D60)" "${NSH}fn gg<T>(x: T): i64 { var q = x.a; var s = P1 { 1 }; (s).a; return q; }
+$MN" "error:<source>:2:58: the field read 'a' is discarded - a statement is an assignment or a call"
+np5 NS5 "a rebound name's (x).a = 1;: the store's refusal once" "${NSH}fn gg<T>(x: T): i64 { var q = x.a; var f = |x| { (x).a = 1; return 1; }; return q; }
+$MN" "error:<source>:2:53: cannot assign to a field after parentheses - write the store without them (\`s.a = v\`)"
+np5 NS6 "a rebound name's (x).a;: the skip's refusal alone" "${NSH}fn gg<T>(x: T): i64 { var q = x.a; var f = |x| { (x).a; return 1; }; return q; }
+$MN" "error:<source>:2:55: no struct type in scope for 'x'; a '.field' access needs its struct declaration (missing include?)"
 
 if [ "$fail" != 0 ]; then
     echo "FAIL: dead-fn-body-syntax-checked — $fail assertion(s) failed"

@@ -2544,6 +2544,25 @@ fn _unp_hv_add(lo, hi): i64 {
     vec_push(_unp_hv, hi);
     return 0;
 }
+# ⛔ 6.8.0 — A STATEMENT REFUSED BY ITS SHAPE IS REFUSED IN A NEVER-PARSED BODY TOO. A store after parentheses
+# (`(s).a = 1;`, 6.7.14's D24 (a)), a parenthesised destination (`(n) = 7;`, 6.7.15's D19), a subscript store through
+# a parenthesised base (`(pn)[0] = 1;`, 6.7.16's D22) and a call-free field read alone (`(s).a;`, 6.7.15's D60) are
+# refused under --syntax-only — the rules read no type — but the read of a never-called stub's or an un-inherited
+# default's body (`_unp_run`) said only ERR's and ERR_EXPECT's lines, so each compiled there, where a plain dead fn
+# refuses it. `_unp_syn` is 1 while one of them is reported: the read says it as a syntax error (`_unp_syn_say`).
+# CHANGELOG [6.8.0]
+var _unp_syn = 0;
+# A report under `_unp_syn`, at its printer's start past its once-only test: said by the read, unless the skip reported
+# its statement (`_unp_hush`: latched as said). 1 = hushed: the printer returns.
+fn _unp_syn_say(S): i64 {
+    if (_unp_syn == 0) { return 0; }
+    if (_unp_hush(S) == 1) {
+        _panic = 1;
+        return 1;
+    }
+    _unp_say();
+    return 0;
+}
 # 1 = the read is at a token of a statement the skip reported: the caller latches and says nothing.
 fn _unp_hush(S): i64 {
     if (_unp_on == 0) { return 0; }
@@ -4332,6 +4351,7 @@ fn ERR_EXPECT(S, expected_type): i64 {
 # 6.7.17: either name may be a struct, `_ei_sid(sid)`, printed as the source spells it (`_sn_pr`).
 fn ERR_IDENT(S, msg, noff, tail, noff2): i64 {
     if (_err_once(S, (((msg * 31 + noff) * 31 + tail) * 31 + noff2) * 8 + 3) == 0) { return 0; }   # 6.7.14
+    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: a shape's refusal, said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     _ew(": ", 2);
@@ -4429,6 +4449,7 @@ fn _ei_pr(S, x): i64 {
 
 fn ERR_MSG(S, msg, len): i64 {
     if (_err_once(S, (msg * 31 + len) * 8 + 4) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat
+    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: a shape's refusal, said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     _ew(": ", 2);

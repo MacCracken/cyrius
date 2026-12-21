@@ -457,7 +457,10 @@ fn _pf_store_err(S): i64 {
     if (_tn_once(S, _pf_e) == 0) { return 0; }
     var p0 = _panic;
     STI(S, _pf_e);
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     ERR_MSG(S, "cannot assign to a field after parentheses - write the store without them (`s.a = v`)", 85);
+    _unp_syn = 0;
+    _ew_say = 0;
     _panic = p0;
     return 0;
 }
@@ -498,7 +501,10 @@ fn _pf_read_stmt(S, st, x): i64 {
     if (ok == 1) { if (f >= 0) {
             STI(S, f);
             var tl = " is discarded - a statement is an assignment or a call";
+            _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
             ERR_IDENT(S, "the field read ", TOKVAL(S, f), tl, 0 - 1);
+            _unp_syn = 0;
+            _ew_say = 0;
             _panic = p0;
             STI(S, x);
         } }
@@ -554,7 +560,10 @@ fn _stmt_paren_dst(S, st, sync): i64 {
     if (_pf_asg_at(S, e) == 0) { return 0; }
     if (_pd_place(S, st + k, e - k) == 0) { return 0; }
     var p0 = _panic;
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     _pd_err(S, st + k, e - k, e);
+    _unp_syn = 0;
+    _ew_say = 0;
     _panic = p0;
     if (sync == 1) {
         STI(S, st);
@@ -579,8 +588,11 @@ fn _stmt_paren_sub(S, st, e, sync): i64 {
     if (_pf_asg_at(S, x) == 0) { return 0; }
     var p0 = _panic;
     STI(S, st);
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     _psub_err(S, ": a subscript's base is a name, a *T field or a call returning *T", 0 - 1,
       " - name the pointer first (var q: *T = ..; q[i])", "", 0);   # once per site: its own `_derr_seen`
+    _unp_syn = 0;
+    _ew_say = 0;
     _panic = p0;
     if (sync == 1) { _cst_skip_sync(S); }
     return 1;
@@ -609,6 +621,7 @@ fn _pd_place(S, a, ie): i64 {
 fn _pd_err(S, a, ie, e): i64 {
     var m = ": an assignment's destination is not parenthesised - write `";
     if (_err_once(S, (m * 31 + 61) * 8 + 4) == 0) { return 0; }
+    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     PRSTR(m);
