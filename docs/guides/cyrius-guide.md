@@ -6856,14 +6856,15 @@ what the call copies: a struct parameter over 8 bytes is the body's own copy, ma
 argument that writes the struct is not seen, and the body's writes never reach the caller's), and a result is copied
 into what receives the call — `var d: V3 = sub(a, b);`, `d = sub(a, b);`, an argument, a field `sub(a, b).x`, an
 operator's operand, `return sub(a, b);` — from any `return` the fn may write (a local, a parameter, a `*S` and its
-dereference, `&s`, a call or an operator giving the struct). On every target, PE included. In an `async fn` a fn
-returning 9 to 16 bytes stays a call.
+dereference, `&s`, a call or an operator giving the struct). On every target, PE included. In an `async fn` that
+awaits (a coroutine body), a fn returning 9 to 16 bytes stays a call.
 
 **Operators and methods (6.8.0; both were calls):** an operator whose fn asked is copied where the operator is written,
 as its fn's call is — `var d: V3 = a - b;` with `#inline fn V3_sub(a: V3, b: V3): V3` replays V3_sub, its result left
 where the call leaves it (any size, a word or a struct), the left operand evaluated before the right one, as the call
 evaluates them. A generic operator fn's base and instance alike. A method returning a struct of any size is copied too
-(`var n: V3 = a.neg();`, `a.neg().neg()`, `a.neg().x`). An operator fn or a method that did not ask stays a call.
+(`var n: V3 = a.neg();`, `a.neg().neg()`, `a.neg().x`). An operator fn, or a method returning a struct over 8
+bytes, that did not ask stays a call.
 
 No one can tell the copy of a struct parameter from its argument when the body only reads it (6.8.0), so then none is
 made: each `a.x` reads the argument's field where it lives. That holds when the argument names a local, a global or a
