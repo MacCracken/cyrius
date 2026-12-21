@@ -221,7 +221,37 @@ fn _paren_field(S): i64 {
         ps = _pf_ty(S, a, ie);
         if (ps > 0) { if (_hl_cp == 1) { return _pf_ptr(S, st, a, k, ps); } }
     }
+    ps = _pf_hstr(S, a, ie);   # 6.8.0: a `Str` handle — a method's result, a field
+    if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }
     return _pf_value(S, st, a, k);
+}
+# ⛔ 6.8.0 (met beside a13) — A `Str` HANDLE IN PARENTHESES IS READ THROUGH, as the unwrapped `h.clone().len` and
+# a handle's name `(u).len` are (6.7.14's D24 (a): the wrap is transparent): `(u.clone()).len`, `(w.s).len`,
+# `(u.me()).len`, `((*u).clone()).len`, `((w).s).len` were refused "the value in these parentheses is not a
+# struct" — a `Str` result or field is a handle, which the struct-value records (`_pf_value`) do not note. The
+# inside [a, ie): a chain from a name ending in a call or method declared `: Str` or a `Str` field (`_hl_hstr`), or
+# the same after a head in parentheses (`_pf_ty`) — Str's sid, its word the header's address (`_pf_ptr`); else 0. A
+# free call keeps `_pf_call`. CHANGELOG [6.8.0]
+fn _pf_hstr(S, a, ie): i64 {
+    var ss = _STR_SID(S);
+    if (ss <= 0) { return 0; }
+    if (_hl_hstr(S, a, ie) == ss) { return ss; }
+    if (TOKTYP(S, a) != 10) { return 0; }
+    if (TOKTYP(S, ie - 1) == 11) {
+        if (_pf_ty(S, a, ie) != ss) { return 0; }
+        if (_hl_cp != 0) { return 0; }
+        return ss;
+    }
+    var dot = _hl_lastdot(S, a, ie);
+    if (dot <= a) { return 0; }
+    if (dot + 2 != ie) { return 0; }
+    var h = _pf_ty(S, a, dot);
+    if (h <= 0) { return 0; }
+    if (h >= 2048) { return 0; }
+    var fi = FINDFIELD(S, h - 1, TOKVAL(S, dot + 1));
+    if (fi < 0) { return 0; }
+    if (IS_STR_FIELD(S, GETFTYPE(S, h - 1, fi)) == 0) { return 0; }
+    return ss;
 }
 # 6.7.20 — the struct of the inside [a, e) when it may begin with a head in PARENTHESES, `_hl_cp` 1 for a `*S`: a head
 # `( H )` is typed as H is (a name or call chain — `_hl_pchain`; `*E` of a `*S`, the struct value; a `*S` by

@@ -3358,7 +3358,11 @@ the field or call the method exactly as without them, chains included, and `(s).
 was *expected ';', got '.'* (a statement *unexpected '('*). The inside may itself begin in parentheses:
 `((s).me()).a` is `(s.me()).a`, and so are `((p).me()).a`, `((*p).me()).a`, `((mk()).me()).a`, `((s).nx).a` for a
 `*S` field and `(((s).me()).me()).a` (6.7.20; through 6.7.19 a `*S` after a head in parentheses was refused *the
-value in these parentheses is not a struct*, while `((s).cp()).a`, a struct value, read). A postfix `?` on that
+value in these parentheses is not a struct*, while `((s).cp()).a`, a struct value, read). So does a `Str` HANDLE
+(6.8.0): a `: Str` method's result or a `Str` field in parentheses — `(u.clone()).len`, `(w.s).len`, `(pw.s).len`,
+`(o.w.s).len`, `(w.s.clone()).len`, `(w.s).eq(u)`, `((*u).clone()).len`, `((w).s).len` — reads as without them, as `(u).len`
+and `(str_from(..)).len` already did; through 6.7.24 each was refused *the value in these parentheses is not a
+struct*. A postfix `?` on that
 statement propagates as `s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*)
 — when the chain ENDS at the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`)
 stays *expected ';', got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation

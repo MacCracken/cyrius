@@ -286,6 +286,19 @@ fn wh_stmt(): i64 { var s: WH; s.a = 7; ((s).me()).ga(); return ((s).me()).a; }
 fn wh_gen<U>(x: U): i64 { var s: WH; s.a = x; return ((s).me()).a; }
 fn wh_cl(): i64 { var s: WH; s.a = 7; var f = |k| { return ((s).me()).a + k; }; return fncall1(f, 1); }
 var WHX = ((GWH).me()).a;
+# 6.8.0 (met beside a13): a `Str` HANDLE in parentheses — a `: Str` method's or call's result, a `Str` field, after a head
+# in parentheses too — is read through as the unwrapped one is (D24 (a)); each was "the value in these parentheses is
+# not a struct".
+struct WSt { s: Str; n; }
+struct WSo { w: WSt; m; }
+var GWSt: WSt = WSt { 0, 1 };
+fn Str_wme(self): Str { return self; }
+fn wsh_meth(): i64 { var u = str_from("ab"); return (u.clone()).len * 10 + (u.wme()).len; }
+fn wsh_fld(): i64 { var w: WSt = WSt { str_from("abc"), 1 }; var pw: *WSt = &w; return (w.s).len * 100 + (pw.s).len * 10 + ((w).s).len; }
+fn wsh_nest(): i64 { var o: WSo; o.w.s = str_from("abcd"); return (o.w.s).len * 10 + ((o.w).s).len; }
+fn wsh_chain(): i64 { var w: WSt = WSt { str_from("ab"), 1 }; var u = str_from("xyz"); return (w.s.clone()).len * 100 + ((u.wme()).wme()).len * 10 + (w.s).clone().len; }
+fn wsh_head(): i64 { var u = str_from("abcde"); var w: WSt = WSt { u, 1 }; return ((*u).clone()).len * 10 + (w.s).eq(u); }
+fn wsh_cl(): i64 { var u = str_from("ab"); var c = || (u.clone()).len; return callptr(c); }
 
 test_group("var x = (mk()); — 9-16 B, fn scope");
 assert_eq(p16(), 34, "(mk()) into a by-value parameter");
@@ -498,4 +511,13 @@ assert_eq(wh_gen<i64>(4), 4, "in a generic");
 assert_eq(wh_cl(), 8, "in a closure");
 assert_eq(WHX, 5, "top level: var X = ((G).me()).a;");
 
+GWSt.s = str_from("abcdef");
+var WSX = (GWSt.s).len * 10 + (GWSt.s.clone()).len;
+assert_eq(wsh_meth(), 22, "(u.clone()).len, (u.wme()).len: a `: Str` method's result in parentheses (6.8.0; refused)");
+assert_eq(wsh_fld(), 333, "(w.s).len, (pw.s).len, ((w).s).len: a Str field in parentheses");
+assert_eq(wsh_nest(), 44, "(o.w.s).len, ((o.w).s).len: nested");
+assert_eq(wsh_chain(), 232, "(w.s.clone()).len, ((u.wme()).wme()).len, (w.s).clone().len");
+assert_eq(wsh_head(), 51, "((*u).clone()).len (a head in parentheses), (w.s).eq(u)");
+assert_eq(wsh_cl(), 2, "in a closure");
+assert_eq(WSX, 66, "top level: (GWSt.s).len, (GWSt.s.clone()).len");
 var r = assert_summary();

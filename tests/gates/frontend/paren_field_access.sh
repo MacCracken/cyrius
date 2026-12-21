@@ -20,6 +20,8 @@
 # (tests/tcyr/crossos/struct_receive_paren_call.tcyr, the release gate's real-hardware carrier); N1-N7 the refusals,
 # each exactly one error line, no binary. 6.7.16: KC1-KC5 and A2 (a known `&f` callee's `*S`), PS0-PS11 (a subscript
 # store through a parenthesised base, D22), FS1-FS10 (a classic-for step's parenthesised destination), below.
+# 6.8.0 (met beside a13): V15 and A1's wsh_* rows — a `Str` handle in parentheses (a `: Str` method's result, a `Str`
+# field, a method on one, after a head in parentheses) is read through; it was refused "not a struct" (N1's words).
 #
 # MUTATION LEDGER (2026-10-17, a scratch copy of src/ with the one edit, this gate run as CYCC=<mutant>; the
 # aarch64 / cx compilers build from the tree's src/, so a mutant is RED on its x86_64 and PE legs):
@@ -83,6 +85,8 @@
 # mutant: M-GR1 src/frontend/parse/fn/def.cyr _rbs_use "    var d1 = _gw_read(S, t);" => "    var d1 = 0 - 1;\n    if (TOKTYP(S, t + 1) == 41) { d1 = t + 1; }" -> "GR1 never-called"
 # mutant: M-GR2 src/frontend/parse/fn/def.cyr _rbs_pstar "        if (TOKTYP(S, p) == 8) { return 1; }" => "" -> "GR1 ("
 # mutant: M-GR3 src/frontend/parse/fn/def.cyr _rbs_use "    if (_rbs_pdst(S, t) == 1) { return 0; }" => "" -> "GR2 a called stub"
+# mutant: M-SH1 src/frontend/parse/expr/postfix.cyr _paren_field "    if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }\n    return _pf_value(S, st, a, k);" => "    return _pf_value(S, st, a, k);" -> "V15 "
+# mutant: M-SH2 src/frontend/parse/expr/postfix.cyr _pf_hstr "    if (TOKTYP(S, ie - 1) == 11) {" => "    if (TOKTYP(S, ie - 1) == 0) {" -> "A1 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -245,6 +249,14 @@ printf '%s\n' 'include "lib/syscalls.cyr"' 'struct T { b; }' 'struct S { a; t: T
   '    var x = ((mk()).me()).a + ((gp()).me()).a;' '    ((s).me()).ga();' \
   '    return v + w * 10 + x * 2 + X1;' '}' 'syscall(60, main());' > "$T/V14.cyr"
 runs V14 92 "((s).me()).a, ((p).me()).a, ((*p).me()).a, ((s).nx).a, ((mk()).me()).a, top level: a *S after a head in parentheses"
+# 6.8.0 (met beside a13): a `Str` HANDLE in parentheses — a `: Str` method's result, a `Str` field, a method on one —
+# is read through, as `(u).len` and the unwrapped `u.clone().len` are; each was refused "not a struct"
+src V15 'include "lib/str.cyr"
+struct WS { s: Str; n; }
+fn main(): i64 { alloc_init(); var u = str_from("ab"); var w: WS = WS { str_from("abc"), 1 };
+    return (u.clone()).len * 10 + (w.s).len + (w.s.clone()).len * 20; }
+syscall(60, main());'
+runs V15 83 "(u.clone()).len, (w.s).len, (w.s.clone()).len: a Str handle in parentheses (6.8.0; refused)"
 cp tests/tcyr/crossos/struct_receive_paren_call.tcyr "$T/A1.cyr"
 runs A1 0 "tests/tcyr/crossos/struct_receive_paren_call.tcyr (the D24 group and every earlier one)"
 
