@@ -573,11 +573,16 @@ fn _ret_expr_sid(S, st): i64 {
     }
     if (asid == 0) {
         if (_sc_whole(S, st) != 0 - 2) { asid = _sc_sid; nm = _sc_fn; _ess_fi = _sc_fi; }   # 6.7.15: `Pt.dup`
-        elif (_fpk_ft > 0) { if (_fpk_end + k == GTI(S)) { asid = _fpk_ft; nm = _fpk_name; } }
-        elif (_fls_whole(S, st) == 1) { asid = _fls_sid; nm = _fls_name; }
+        elif (_fpk_ft > 0) { if (_fpk_end + k == GTI(S)) { asid = _fpk_ft; nm = _ret_fld_nm(S, ist, k, _fpk_name); } }
+        elif (_fls_whole(S, st) == 1) { asid = _fls_sid; nm = _ret_fld_nm(S, ist, k, _fls_name); }
     }
     _ess_nm = nm;
     return asid;
+}
+# 6.8.0: a whole field returned is named as written, its chain (`w.u`, `mk().u`), as the wider classes name it since a35
+# (`_ret_sval`); it was its last name, `u`. `[ist, cursor - k)` the value inside its wrap. CHANGELOG [6.8.0]
+fn _ret_fld_nm(S, ist, k, dflt): i64 {
+    return _src_span_nm(S, ist, GTI(S) - k, dflt);
 }
 # The pointer arm: [st, cursor), inside any parentheses, typed `*X` by the compiler's own typing
 # (`_hl_psid`) — a `*X` local or parameter, and (6.7.11, issues/2026-10-13-small-struct-return-of-pointer-
