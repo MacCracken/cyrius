@@ -1,0 +1,174 @@
+# generic_base_float_mix.tcyr — 6.8.0 (AGENT DEFAULT a30). A GENERIC BODY'S MIX OF A VALUE TYPED BY T WITH A DECLARED
+# FLOAT IS JUDGED AT THE INSTANCE THAT RUNS IT, NOT AT THE i64 BASE NO CALL BINDS.
+#
+# ⛔ THE DEFECT (met by 6.8.0's perf lane (B9), older than 6.8.0 — a generic's base is its T = i64 instance, compiled at
+# the definition whether or not a call binds it, 6.3.9): `fn blend<T>(a: T, b: T): T { var d: T = b - a; return a +
+# half(d) * 2.0; }` with `half(x: f64): f64` warned "integer arithmetic with an f64 right operand" when called only at
+# f64, and when never called — though the value was right. So did every mix whose integer operand is typed by T: `a +
+# 2.0`, `a * half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)`, `h += a` on an f64 h, at f32 the f32 kinds,
+# and a generic forwarding its T to one (`ou<T>`'s `blend(x, y)`). Such a warning is now said where the base is bound
+# (`blend(3, 5)`, `blend<i64>(..)`, `&blend`), where it is true; an operand typed without T still warns at the
+# definition. This file holds the shapes with their values — unchanged by the fix; the gate
+# (tests/gates/frontend/generic_base_float_mix_warn.sh) compiles it on x86_64, aarch64, cx and PE and requires no
+# warning.
+#
+# ⚠ WHY crossos/: each value is float arithmetic in a generic instance (an f64 or f32 operation, a float comparison, a
+# compound store through a T-typed local), which every backend lowers on its own; this file runs on pi, ecb, ach and
+# cass at the release gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+fn half(x: f64): f64 { return x * 0.5; }
+fn halff(x: f32): f32 { return x * 0.5; }
+struct P { k: f64; }
+fn P_hm(self: P, x: f64): f64 { return x * self.k; }
+struct Q { v: f64; }
+struct Box<T> { v: T; n: i64; }
+var GK: f64 = 2.0;
+
+# The integer operand on the LEFT of `+ -` (a T-typed name, a `var s: T`, D102's untyped `var e = a;`, a carrier's
+# field).
+fn blend<T>(a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }
+fn a_lit2<T>(a: T, b: T): T { var d: T = b - a; return a + 2.0 * half(d); }
+fn a_par<T>(a: T, b: T): T { var d: T = b - a; return a + (half(d) + 1.0); }
+fn a_sub<T>(a: T, b: T): T { var d: T = b - a; return a - half(d); }
+fn a_meth<T>(a: T, b: T): T { var p: P = P { 0.5 }; var d: T = b - a; return a + p.hm(d); }
+fn a_loc<T>(a: T, b: T): T { var d: T = b - a; var h: f64 = half(d); return a + h; }
+fn a_fld<T>(a: T, b: T): T { var q: Q = Q { 2.0 }; return a + q.v; }
+fn a_lit<T>(a: T, b: T): T { return a + 2.0; }
+fn a_glob<T>(a: T, b: T): T { return a + GK; }
+fn a_tvar<T>(a: T, b: T): T { var d: T = b - a; var s: T = a; return s + half(d); }
+fn a_uvar<T>(a: T, b: T): T { var d: T = b - a; var e = a; return e + half(d); }
+fn a_two<T, U>(a: T, b: U): T { return a + half(b); }
+fn a_box<T>(b: Box<T>): T { return b.v + half(2.0); }
+fn a_f32<T>(a: T, b: T): T { var d: T = b - a; return a + halff(d); }
+# ... on the left of `* /`.
+fn b_mul<T>(a: T, b: T): T { var d: T = b - a; return a * half(d); }
+fn b_div<T>(a: T, b: T): T { var d: T = b - a; return a / half(d); }
+# ... on the RIGHT of a float operation or comparison.
+fn c_add<T>(a: T, b: T): T { var d: T = b - a; return half(d) * 2.0 + a; }
+fn c_sub<T>(a: T, b: T): T { var d: T = b - a; return half(d) - a; }
+fn c_lt<T>(a: T, b: T): i64 { var d: T = b - a; if (half(d) < a) { return 1; } return 2; }
+fn c_f32<T>(a: T, b: T): T { var d: T = b - a; return halff(d) + a; }
+fn c_lt32<T>(a: T, b: T): i64 { var d: T = b - a; if (halff(d) < a) { return 1; } return 2; }
+fn c_mul<T>(a: T, b: T): T { var d: T = b - a; return half(d) * a; }
+# ... on the left of a comparison.
+fn d_lt<T>(a: T, b: T): i64 { var d: T = b - a; if (a < half(d)) { return 1; } return 2; }
+fn d_lt32<T>(a: T, b: T): i64 { var d: T = b - a; if (a < halff(d)) { return 1; } return 2; }
+fn d_eq<T>(a: T): i64 { if (a == 2.0) { return 5; } return 0; }
+# ... the place a compound assignment writes, and a float place's right operand.
+fn e_add<T>(a: T, b: T): T { var d: T = b - a; var s: T = a; s += half(d); return s; }
+fn e_sub<T>(a: T, b: T): T { var d: T = b - a; var s: T = a; s -= half(d); return s; }
+fn e_step<T>(a: T, b: T): T {
+    var d: T = b - a;
+    var s: T = a;
+    var i = 0;
+    for (i = 0; i < 2; s += half(d)) { i = i + 1; }
+    return s;
+}
+fn e_par<T>(a: T, b: T): T { var d: T = b - a; a += half(d); return a; }
+fn e_mul<T>(a: T, b: T): T { var d: T = b - a; var s: T = a; s *= half(d); return s; }
+fn f_flt<T>(a: T, b: T): T { var h: f64 = 1.0; h += a; h *= b; return h; }
+# A generic forwarding its T to one (its base binds the other's base); an `#inline` one replayed in another's base.
+fn g_fwd<T>(x: T, y: T): T { return blend(x, y); }
+#inline
+fn bi<T>(a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }
+fn g_inl<T>(x: T, y: T): T { return bi(x, y); }
+fn P_bl<T>(self: P, a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }
+
+fn v(r: f64): i64 { return f64_to(r); }
+fn v32(r: f32): i64 { return f64_to(f32_to(r)); }
+fn run_values(): i64 {
+    var x: f64 = 1.0;
+    var y: f64 = 3.0;
+    var xf: f32 = 1.0;
+    var yf: f32 = 3.0;
+    var r: f64 = blend(x, y);
+    assert_eq(v(r), 3, "blend(1.0, 3.0): a + half(d) * 2.0 — the filed repro's shape");
+    r = a_lit2(x, y);
+    assert_eq(v(r), 3, "a + 2.0 * half(d)");
+    r = a_par(x, y);
+    assert_eq(v(r), 3, "a + (half(d) + 1.0)");
+    var f5: f64 = 5.0;
+    r = a_sub(x, f5);
+    assert_eq(v(r), 0 - 1, "a - half(d), 1.0 - 2.0");
+    r = a_meth(x, y);
+    assert_eq(v(r), 2, "a + p.hm(d): a method's : f64 result");
+    r = a_loc(x, y);
+    assert_eq(v(r), 2, "a + h, h: f64 local");
+    r = a_fld(x, y);
+    assert_eq(v(r), 3, "a + q.v, a field declared f64");
+    r = a_lit(x, y);
+    assert_eq(v(r), 3, "a + 2.0, a literal");
+    r = a_glob(x, y);
+    assert_eq(v(r), 3, "a + GK, an f64 global");
+    r = a_tvar(x, y);
+    assert_eq(v(r), 2, "s + half(d), var s: T");
+    r = a_uvar(x, y);
+    assert_eq(v(r), 2, "e + half(d), var e = a (D102: typed by T)");
+    var dd: f64 = 2.0;
+    r = a_two(x, dd);
+    assert_eq(v(r), 2, "a + half(b), two type parameters");
+    var bx: Box<f64>;
+    bx.v = 1.0;
+    bx.n = 0;
+    r = a_box(bx);
+    assert_eq(v(r), 2, "b.v + half(2.0), b: Box<T>");
+    var rf: f32 = a_f32(xf, yf);
+    assert_eq(v32(rf), 2, "a + halff(d) at T = f32: an f32 return");
+    var x2: f64 = 2.0;
+    var y4: f64 = 4.0;
+    r = b_mul(x2, y4);
+    assert_eq(v(r), 2, "a * half(d)");
+    var x3: f64 = 3.0;
+    r = b_div(x3, f5);
+    assert_eq(v(r), 3, "a / half(d)");
+    r = c_add(x, y);
+    assert_eq(v(r), 3, "half(d) * 2.0 + a");
+    r = c_sub(x, f5);
+    assert_eq(v(r), 1, "half(d) - a");
+    assert_eq(c_lt(x3, f5), 1, "half(d) < a");
+    rf = c_f32(xf, yf);
+    assert_eq(v32(rf), 2, "halff(d) + a at T = f32");
+    var xf3: f32 = 3.0;
+    var yf5: f32 = 5.0;
+    assert_eq(c_lt32(xf3, yf5), 1, "halff(d) < a at T = f32");
+    r = c_mul(x2, y4);
+    assert_eq(v(r), 2, "half(d) * a");
+    var y9: f64 = 9.0;
+    var yf9: f32 = 9.0;
+    assert_eq(d_lt(x, y9), 1, "a < half(d)");
+    assert_eq(d_lt32(xf, yf9), 1, "a < halff(d) at T = f32");
+    assert_eq(d_eq(x2), 5, "a == 2.0");
+    r = e_add(x, y);
+    assert_eq(v(r), 2, "s += half(d), var s: T");
+    var x5: f64 = 5.0;
+    var y7: f64 = 7.0;
+    r = e_sub(x5, y7);
+    assert_eq(v(r), 4, "s -= half(d)");
+    r = e_step(x, y);
+    assert_eq(v(r), 3, "for (..; ..; s += half(d))");
+    r = e_par(x, y);
+    assert_eq(v(r), 2, "a += half(d), a parameter");
+    r = e_mul(x2, y4);
+    assert_eq(v(r), 2, "s *= half(d)");
+    r = f_flt(x2, y);
+    assert_eq(v(r), 9, "h += a; h *= b with h: f64");
+    r = g_fwd(x, y);
+    assert_eq(v(r), 3, "g_fwd(x, y): blend(x, y) from a generic, both at f64");
+    r = g_inl(x, y);
+    assert_eq(v(r), 3, "g_inl(x, y): an #inline generic replayed in a generic");
+    var p: P = P { 0.5 };
+    r = p.bl(x, y);
+    assert_eq(v(r), 3, "p.bl(x, y): a generic method at f64");
+    r = blend<f64>(x, y);
+    assert_eq(v(r), 3, "blend<f64>(x, y), explicit");
+    return 0;
+}
+var z = run_values();
+var r = assert_summary();

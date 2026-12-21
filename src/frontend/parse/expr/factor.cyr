@@ -586,6 +586,7 @@ fn _pf_closure(S, typ): i64 {
     # `defer` zeroed an ENCLOSING slot and ran, if at all, from the enclosing epilogue). The
     # v6.3.7 regalloc leak (`|a,b| a+b` reading an unloaded rbx) was the same family.
     var cl_st = _fnst_save(S);
+    var cl_gtw = _gtw_cl_enter(S, clfi);   # 6.8.0 (a30): a base's closure holds its mixes on T on the base (pexpr.cyr)
     _cur_fn_ix = clfi;
     # v6.3.8 — save capture state and run the free-var pre-scan BEFORE the
     # prologue/params, so the env-param decision is made in one pass. The
@@ -735,6 +736,7 @@ fn _pf_closure(S, typ): i64 {
     _fs_popto(S, _fs_floor);             # 6.6.5: close the closure body's fn-statics
     _fs_floor = cl_saved_fs_floor;
     _fnst_restore(S, cl_st);             # 6.6.7: every enclosing per-fn global
+    _gtw_cl_exit(cl_gtw);
     # Restore the enclosing fn's local tables clobbered by the closure's slots.
     _cl_restore_locals(S, cl_locsnap, cl_saved_flc);
     # v6.3.8 — restore capture state so the enclosing context resolves

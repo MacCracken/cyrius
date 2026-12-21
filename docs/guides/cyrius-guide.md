@@ -10176,7 +10176,18 @@ that pointer (6.7.15, the user's decision D23 A, 2026-10-18): through `p: *T`, `
 `g(1 + ps)`, `g((ps) - 1)`, `g(w.p + 1)` bind what `ps` / `w.p` point at, and a `*i32`'s
 `pa + 1` binds `i32` — through 6.7.14 each ran the i64 base (`p + 1` stepping 8 for a 24-byte
 `S`). `&s + n` is a byte pointer (6.7.11's D15) and binds nothing, nor does a distance
-`ps - qs` or a bitwise result (`ps + 1 & 3`).
+`ps - qs` or a bitwise result (`ps + 1 & 3`). A whole dereference binds as the pointer it reads
+(6.8.0, an agent default (a23)): with `pp: **S`, `g(*pp)` binds what `var q: *S = *pp; g(q)`
+binds — `gsz(*pp)` is 24 for a 24-byte `S` (through 6.7.24 the i64 instance, 8), `*pp` of a
+`**i32` binds `i32` — wrapped (`g((*pp))`, `g(*(pp))`), `g(**ppp)` of a `***S`, a `**S` field
+(`g(*b.v)`), a `: **S` call, `*&p` and `*(pp + 1)`, on a free call, a method and a named
+argument; and the same through `pp: **T` (`s2(*ppp)`) and into a `*Box<T>` / `Box<T>` carrier
+(`gx(*ppb)` with `ppb: **Box<Pt>`, refused *a different struct type* through 6.7.24). In a
+generic, `*pp` of its own `pp: **T` (or `*b.v` of a carrier's `v: **T` field) passed to a
+`p: *U` or a carrier forwards `T`: a forwarder into a stub is a stub (refused at its
+definition through 6.7.24), and `var r = gd(*pp);` types `r`. A VALUE is still no pointer here:
+`g(*p)` with `p: *S` is refused *a struct value is no address*, `*ppp` of a `***S` (a `**S`)
+binds nothing, and through `x: T` `*pp` binds nothing (`**pp` binds `S`).
 
 **Through a pointer-to-pointer parameter** (6.7.14). A `T` that no `x: T` / `p: *T`
 parameter and no generic struct carries is carried by the first parameter declared
@@ -10217,6 +10228,10 @@ field or `: **Box<Pt>` call, wrapped, and since 6.7.17 a `: **Box<Pt>` method or
 `Pair<i64, T>` its slot, a `Box<i32>` its scalar, on a free call and a generic method alike.
 Through 6.7.15 `nb(&q)` ran the `i64` base and read `Box<Pt>.n` at `Box<i64>`'s offset. Anything
 else (`&ps` of a `*Pt`, a `*Box<Pt>` into `**Box<T>`) binds nothing.
+A generic passing its own `T` into a stub's `pp: **U` (`s2(pp)` with `pp: **T`, `s2(&p)` with `p: *T`, `s2(*ppp)`
+with `ppp: ***T`, a `***U` from a `***T`, a method's) is a stub, as a forward into an `x: T` / `p: *T` makes it (6.8.0):
+its scalar calls are refused naming it, its struct calls run — through 6.7.24 it was refused at its definition, called
+or not (*generic 's2' has no i64 (or other scalar) instance*).
 
 **Through a generic struct parameter** (6.7.8). A `T` that no `x: T` parameter
 carries is inferred through a parameter whose generic struct names it as a whole
@@ -10357,6 +10372,28 @@ the parser's own checks print beside the emitters (6.7.15): `h(1, 2)` to a one-p
 generic called at two types printed *'h' expects 1 argument, got 2* three times, a second
 subscript `a[0][1]` twice, and an argument or a return of the wrong shape once per instance.
 
+**A float mix on a value of `T` warns where the base is bound** (6.8.0, an agent default (a30)). The base — the `T` =
+i64 instance — is parsed at the definition whether or not a call binds it, every `T`-typed value an i64 there. A mix
+whose integer operand is typed by `T` — `return a + half(d) * 2.0;` in `fn blend<T>(a: T, b: T): T` with `fn half(x:
+f64): f64`, `a * half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` `h`,
+and their f32 forms — warns (*integer arithmetic with an f64 right operand* and its kin) only where the base is bound:
+`blend(3, 5)`, `blend<i64>(..)`, `&blend`, a method or an operator at i64, a global's initializer, or a generic whose
+own base is bound so (`ou(3, 5)` with `ou<T>` calling `blend(x, y)`). A closure literal in the body is the base's too:
+`|x| { var s: f64 = a + half(1.0); .. }` with a captured `a: T` warns only where the generic's base is bound, and a base
+bound inside one is held on the generic. Called only at `f64`, or never, `blend` warns nothing, and each instance judges
+its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a non-f32 right operand*: `half(d)`
+is an f64 there). An operand typed without `T` warns at the definition, called or not, though its tokens name a
+`T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
+half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`), a call whose callee declares its return without `T`
+(`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with `fn szt<U>(x: U): i64`, an untyped return, `mkp(p)`
+with a `: *U` return, read as the pointer), a builtin's call (`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
+a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose result is an integer at every `T` (`(a <
+2)`, `a % 2`, `a << 1`, `(a & 1)`, `&a`, `!a`). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p,
+0)` with `fn gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`, and a dereference (`*p`,
+`*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
+of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
+were right). Pinned by `tests/gates/frontend/generic_base_float_mix_warn.sh`.
+
 **A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
 value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`
 with `b: Box<T>` / `b: *Box<T>` or a `var x: Box<T>` local, where `Box` declares
@@ -10380,8 +10417,8 @@ forwards `T` as `rdb(y)` with `var y: T = *p;` does — so do `rdb((*p))`, `rdb(
 into a stub carrier, and `gx(*pb)` with `pb: *Box<T>` (the carrier's value) — and `var r = idt(*p);` types `r` by
 `T`: such a forwarder is a stub, so `gg(&h)` with an `H` runs and `gg(&v)` with an `i64` is refused naming `gg`, its
 note at the forward. Through 6.7.24 each was refused at the definition, called or not (*generic 'rdb' has no i64 (or
-other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`), `*b.v` of a `v: T` field and `*h + 0`
-are no value of `T` and keep that refusal.
+other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`: it forwards `T` into a pointer parameter
+only, *Through a pointer parameter*), `*b.v` of a `v: T` field and `*h + 0` are no value of `T` and keep that refusal.
 `offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
 (6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
 it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic

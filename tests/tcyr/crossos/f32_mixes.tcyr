@@ -156,7 +156,8 @@ fn deep(x: f32, y: f32): i64 {
     assert_eq(b(s), 0x40A00000, "D9: in a loop");
     return 0;
 }
-# A generic body at T = f32: one source line, the literal of T's kind. (Its i64 base warns at both lines.)
+# A generic body at T = f32: one source line, the literal of T's kind. (Its i64 base, which no call here binds, says
+# nothing: 6.8.0's a30.)
 fn twice<T>(v: T): T { return v * 2.0; }
 fn half<T>(v: T): T { return 0.5 * v; }
 fn generic(x: f32, d: f64): i64 {

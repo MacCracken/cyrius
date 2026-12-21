@@ -277,6 +277,44 @@ Str = *t; str_len(w)` SIGSEGV'd), and `*t = v` wrote through it. Write `t` for t
 or scalar-instance one. Not judged under `--syntax-only` (`cyrius lint`) or in a never-called generic's body, as
 6.7.17's D111 is not. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### A dereference passed to a generic's pointer parameter binds as the pointer it reads (a23)
+
+With `fn sz<U>(p: *U): i64 { return sizeof(U); }` and `pp: **H` (H 24 bytes), `sz(*pp)` is 24 — what `var p: *H = *pp;
+sz(p)` gives; through 6.7.24 it was 8 (the i64 instance). So for every spelling of it: `sz((*pp))`, `sz(*(pp))`,
+`sz(**ppp)` of a `***H`, `sz(*b.v)` of a `**H` field, `sz(*mk(pp))`, `sz(*&p)`, `sz(*(pp + 1))`, a named argument
+`sz(p: *pp)`, a method `o.m(*pp)` — and `*pp` of a `**i32` binds `i32` (`sizeof(U)` 4, `p + 1` steps 4 and `*p` reads 4
+bytes, where the i64 instance stepped and read 8). The same through a `pp: **U` parameter (`s2(*ppp)`). What a
+program computes through such a call's instance changes: a `sizeof(U)`, a pointer step, a read's width, a `: U`
+result. These compile now: `idp(*pp)` into a generic `idp<U>(p: *U)` that reads `p.c` (refused *generic 'idp' has no
+i64 (or other scalar) instance*), `gx(*ppb)` with `ppb: **Box<Pt>` into a `*Box<T>` / `Box<T>` parameter (refused
+*cannot pass '\*ppb' to a parameter of a different struct type*), a generic forwarding its own `*pp` into one
+(`fn gg<T>(pp: **T) { return idp(*pp); }`, refused at its definition, called or not), and `var r = gd(*pp);
+r.pick(t)` in a generic (refused *no struct type in scope for 'r'*). Unchanged: `sz(*p)` with `p: *H` (a struct
+VALUE through `p: *U`) stays refused *a struct value is no address*, `*pp` through an `x: U` binds nothing, and an
+explicit `sz<i64>(*pp)` is 8 — write the type argument to keep the old instance. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
+
+#### A generic forwarding its `T` through a `pp: **U` parameter is a stub, as a direct forward makes it
+
+`fn fw<T>(pp: **T): i64 { return s2(pp); }` with `s2<U>(pp: **U)` a generic that uses its `U` as a struct (`var q: *U =
+*pp; return q.c;`) — and `s2(&p)` with `p: *T`, `s2(*ppp)` with `ppp: ***T`, a `***U` parameter given a `***T`, a
+method's `pp: **U`, a `var qq: **T` local — compiles, and `fw(pps)` with a struct runs its instance; through 6.7.24 the
+definition was refused, called or not, *generic 's2' has no i64 (or other scalar) instance*. A call passing a pointer
+to a scalar is refused naming `fw`, with a note at the forward. Nothing stops compiling, and no program that compiled
+changes. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
+#### A generic body's float mix on a value of `T` warns where the i64 base is bound (a30)
+
+`fn blend<T>(a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }` with `fn half(x: f64): f64`, called only at
+`f64` — or never — no longer warns *integer arithmetic with an f64 right operand*; through 6.7.24 its i64 base, parsed
+at the definition, warned whether or not a call bound it. So for every mix whose integer operand is typed by `T` (`a *
+half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` `h`, the f32 kinds).
+The warning is said where the base is bound — `blend(3, 5)`, `blend<i64>(..)`, `&blend`, a generic whose own base is
+bound so — at the same line and column as before; an operand typed without `T` (`k + half(d)` with `var k = 5`) warns at
+the definition as before. Warnings only: no program's bytes or exit status change. A build that counts or greps warnings
+sees fewer: three in two files of the cyrius repo (tests/tcyr/crossos/f32_mixes.tcyr's `twice` / `half`,
+simd_lane_build_and_read.tcyr's `blend`), none in the twelve folded stdlib libraries (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -749,10 +749,21 @@ fn _asg_float_fop(cop, lt): i64 {
 # <rhs>` (`_flt_join`): one of another kind warns, and a float literal is an f32 beside an f32 (6.7.22's decision f8,
 # the user's, 2026-12-18: `a *= 2.0` on an f32 read 2.0's low 32 bits). CHANGELOG [6.7.23]
 # `q` 1: the right operand was refused (`_cop_sres`), so its kind is not warned about too. CHANGELOG [6.7.17]
-# `fa`: EFSPILL's answer for x.
-fn _asg_compound_float(S, fop, lt, q, fa): i64 {
-    if (q == 0) { _flt_join(S, lt, 0, 0, 0); }
+# `fa`: EFSPILL's answer for x. 6.8.0 (a30): `rb` the right operand's first token (`_flt_iwarn`).
+fn _asg_compound_float(S, fop, lt, q, fa, rb): i64 {
+    if (q == 0) { _flt_join(S, lt, 0, 0, 0, rb); }
     if (lt == F64_TYID) { EMIT_F64_BINOP(S, fop, fa); } else { EMIT_F32_BINOP(S, fop, fa); }
+    return 0;
+}
+# 6.8.0 (a30): the first token of the place `x OP=` writes, its operator at token o — read back to the statement's start
+# (`;`, `{`, `}`), as `_mix_warn` names the integer operand. CHANGELOG [6.8.0]
+fn _cop_dst_b(S, o): i64 {
+    var j = o - 1;
+    while (j >= 0) {
+        var t = TOKTYP(S, j);
+        if (t == 5 || t == 13 || t == 14) { return j + 1; }
+        j = j - 1;
+    }
     return 0;
 }
 # `x OP= <expr>` with rax = x (from _asg_compound_load, whose slot type is `lt`): leaves the
@@ -777,10 +788,10 @@ fn _asg_compound_op(S, cop, lt): i64 {
     if (_ifm_at(S) == 1) { rt = 0; }   # 6.7.11: `x += x + 1.5` — that mix warned already (_INT_F64_MIX)
     if (st > 1) { if (cop == 6 || cop == 7) { EPTR_SCALE(S, st); } }   # 6.6.17: `p += n` steps T
     var fop = _asg_float_fop(cop, lt);
-    if (fop >= 0) { return _asg_compound_float(S, fop, lt, crf, fa); }
+    if (fop >= 0) { return _asg_compound_float(S, fop, lt, crf, fa, cti); }
     if (cop >= 6 && cop <= 9) {
-        if (rt == F64_TYID) { _FLT_TYPE_WARN(S, 2); }   # CHANGELOG [6.7.7]
-        elif (rt == F32_TYID) { _FLT_TYPE_WARN(S, 9); }   # CHANGELOG [6.7.23]
+        if (rt == F64_TYID) { _mix_warn(S, 2, _cop_dst_b(S, cti - 1), cti - 1); }   # CHANGELOG [6.7.7]
+        elif (rt == F32_TYID) { _mix_warn(S, 9, _cop_dst_b(S, cti - 1), cti - 1); }   # CHANGELOG [6.7.23]
     } elif (cop == 34) { _flt_mod_warn(S, lt, rt); }
     EMOVCA(S);   # rcx = expr; pop rax = x; rax = x OP rcx
     EPOPR(S);

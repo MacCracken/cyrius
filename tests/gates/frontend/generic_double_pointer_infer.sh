@@ -110,6 +110,11 @@
 #   MD8 `_ic_pp_deep` without its hops                     -> RED D1-D3 and T (as MD7)
 #   MD9 `_ic_pp_addr` without its `d > 2` arm              -> RED D3 and T (139 / PE 5, cx 3 failed: gi_deep, gi_deep2,
 #                                                             gi_dctl — `&ps` into `***T` bound P3)
+# (2026-12-21, 6.8.0 — the F rows, met beside a23 by the gen lane's G1: the stub scan's forward readers followed a
+# callee's direct and carrier positions only, so a T riding a `pp: **U` was never seen forwarded. F1-F3 on every leg;
+# the tree before (3f4132aa0): RED F1 / F2 (refused at fw1's definition) and F3 (refused naming s2, no note), every leg)
+# mutant: M-FP1 src/frontend/parse/fn/generic.cyr _gs_fwd_any "    if (_gs_fwd_pp(S, fi, cfi, open, mth, 0) == 1) { return 1; }" => "" -> "F1 "
+# mutant: M-FP2 src/frontend/parse/fn/generic.cyr _gs_fwd_pp "    return _gs_cb_pp(S, fi, a, d, 0);" => "    return _gs_cb_pp(S, fi, a, 2, 0);" -> "F1 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -447,6 +452,54 @@ for leg in x86 a64 cx pe; do
     else bad "GK2b $leg: nb(&ps): rc $r, $(grep -m1 '^error' "$D/gk2b.err")"; fi
 done
 
+echo "F. a forward through a pp: **U parameter makes the forwarder a stub (6.8.0)"
+# F1 forwarders passing their T into a stub whose T rides only a `pp: **U` / `ppp: ***U` (reading `q.c` through it):
+# `s2(pp)` with `pp: **T`, `s2(&p)` with `p: *T`, `s2(*ppp)` with `ppp: ***T` (6.8.0's a23), `s3(ppp)`, a `var qq: **T`
+# local, a method `k.m2(pp)` — 7 each at T = H. Each was refused at the forwarder's definition, called or not ("generic
+# 's2' has no i64 (or other scalar) instance"): the scan followed only the direct and carrier positions. More: the
+# tcyr's GF row (T).
+cat > "$D/f1.cyr" <<'X'
+include "lib/syscalls.cyr"
+struct H { a; b; c; }
+struct K { k; }
+fn s2<U>(pp: **U): i64 { var q: *U = *pp; return q.c; }
+fn s3<U>(ppp: ***U): i64 { var q: *U = **ppp; return q.c; }
+impl K { fn m2<U>(self, pp: **U): i64 { var q: *U = *pp; return q.c + self.k; } }
+fn fw1<T>(pp: **T): i64 { return s2(pp); }
+fn fw2<T>(p: *T): i64 { return s2(&p); }
+fn fw3<T>(ppp: ***T): i64 { return s2(*ppp); }
+fn fw4<T>(ppp: ***T): i64 { return s3(ppp); }
+fn fw5<T>(pp: **T): i64 { var qq: **T = pp; return s2(qq); }
+fn fw6<T>(pp: **T, k: K): i64 { return k.m2(pp); }
+fn main(): i64 {
+    var h: H; h.c = 7; var p0: *H = &h; var pp: **H = &p0; var ppp: ***H = &pp; var k: K; k.k = 0;
+    return fw1(pp) + fw2(p0) + fw3(ppp) + fw4(ppp) + fw5(pp) + fw6(pp, k);
+}
+syscall(60, main());
+X
+xr F1 "$D/f1.cyr" 42 "fw1..fw6 forward a **T / &p / *ppp / ***T / a **T local / a method's **U (7 each)"
+# F2 the same forwarders never called: each is a stub, the program compiles (refused at fw1's definition before)
+sed -e '/^fn main/,$d' "$D/f1.cyr" > "$D/f2.cyr"
+printf '%s\n' 'fn main(): i64 { return 42; }' 'syscall(60, main());' >> "$D/f2.cyr"
+xr F2 "$D/f2.cyr" 42 "fw1..fw6 never called (stubs)"
+# F3 a scalar call of the forwarder is the stub's refusal, at the call, with the note naming s2(pp)
+sed -e '/^fn main/,$d' "$D/f1.cyr" > "$D/f3.cyr"
+printf '%s\n' 'fn main(): i64 { var v = 5; var p0 = &v; return fw1(&p0); }' 'syscall(60, main());' >> "$D/f3.cyr"
+for leg in x86 a64 cx pe; do
+    r=0
+    case $leg in
+        x86) "$CC" < "$D/f3.cyr" > "$D/f3" 2> "$D/f3.err" || r=$? ;;
+        a64) [ -n "$A64" ] || continue; "$A64" < "$D/f3.cyr" > "$D/f3" 2> "$D/f3.err" || r=$? ;;
+        cx)  [ -n "$CXCC" ] || continue; "$CXCC" < "$D/f3.cyr" > "$D/f3" 2> "$D/f3.err" || r=$? ;;
+        pe)  CYRIUS_TARGET_WIN=1 "$CC" < "$D/f3.cyr" > "$D/f3" 2> "$D/f3.err" || r=$? ;;
+    esac
+    if [ "$r" -ne 0 ] && [ "$(grep -c '^error' "$D/f3.err" || true)" -eq 1 ] \
+       && grep -q "^error:<source>:13:53: generic 'fw1' has no i64 (or other scalar) instance" "$D/f3.err" \
+       && grep -q "note: <source>:7:34: 'fw1' forwards its type parameter to 's2'" "$D/f3.err"; then
+        ok "F3 $leg: fw1(&p0) with p0 a *i64 refused once naming fw1, its note at s2(pp)"
+    else bad "F3 $leg: fw1(&p0): rc $r, $(grep -m1 '^error' "$D/f3.err") / $(grep -m1 'note' "$D/f3.err")"; fi
+done
+
 echo "T. $TC ($N rows, $NGI GI / GK / GW / GD)"
 for leg in x86 x86:CYRIUS_IR=3 $OTHER; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
@@ -458,4 +511,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`pp: **T\` parameter binds T from a \`**S\` argument (D40 A): the filed repros (R), a \`**P3\` parameter (P), a generic method (M), the explicit spelling (E), a \`**i32\` / \`**f64\` (S, D11 (a)), a \`pp: **Box<T>\` parameter (B, 6.7.15), a wrapped or computed argument (W, D22 A / D23 A), a \`***T\` and deeper (D, D24 A), a \`pp: **Box<T>\` carries T (G, 6.7.16) and $N rows (T) on x86_64 / IR / aarch64 / cx / PE"
+echo "PASS: $G — a \`pp: **T\` parameter binds T from a \`**S\` argument (D40 A): the filed repros (R), a \`**P3\` parameter (P), a generic method (M), the explicit spelling (E), a \`**i32\` / \`**f64\` (S, D11 (a)), a \`pp: **Box<T>\` parameter (B, 6.7.15), a wrapped or computed argument (W, D22 A / D23 A), a \`***T\` and deeper (D, D24 A), a \`pp: **Box<T>\` carries T (G, 6.7.16), a forward through \`pp: **U\` makes a stub (F, 6.8.0) and $N rows (T) on x86_64 / IR / aarch64 / cx / PE"
