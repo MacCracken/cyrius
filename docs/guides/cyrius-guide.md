@@ -9999,7 +9999,8 @@ struct, union or enum of its name, so a program's own `struct T` changes no libr
 through 6.7.22 the signature read the struct, and a call crashed or was refused). A type parameter may shadow a builtin
 type's name too (`fn g<i32>(x: i32)`, `<u8>`, `<f64>`, `<cstring>`, `<Result>`, a vector): inside the generic the name
 means the parameter, signature included, and an `#inline` body replayed there keeps the builtin (6.8.0; through 6.7.24
-the signature read the builtin, and a struct bound to it crashed or was refused). At a call,
+the signature read the builtin: a struct bound to it crashed or was refused, and a wider scalar bound was cut to the
+builtin's width — `fn g<u8>(x: u8)` at `g<i64>(300)` read 44, a `*u8` parameter stepped bytes). At a call,
 the concrete type is **inferred** from the argument in the parameter `T` types —
 the first such parameter, wherever it sits (`fn g<T>(n, p: T)` infers `T` from
 `g(2, p)`'s `p`). A struct argument — a struct local or by-value struct
