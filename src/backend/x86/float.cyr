@@ -1895,18 +1895,22 @@ fn _fr_gpr_0f(o2): i64 {
 # the store that writes rax from nothing it held (`_fx_wrax`). None is taken across a landing: a jump to the move or
 # the operation after the load, or to the store after the `movq`, would arrive without the rewritten value. What the
 # new instruction leaves of the old range is one NOP run, recorded for the compactor while its table has room.
+# The walk is proven to read [lo, hi) to its end BEFORE a byte is written (`_fr_patch_walkable`): a walk that failed
+# half-way left a slot rewritten up to there and in memory after it. -1 = refused, nothing written (the class is off
+# for the fn); a failure after that is an internal error (`_fr_patch_lost`). CHANGELOG [6.8.0]
 fn EFREG_PATCH(S, lo, hi, nslot): i64 {
-    if (_fr_walk_begin(S, lo, hi) < 0) { return 0; }
+    if (_fr_patch_walkable(S, lo, hi) == 0) { return 0 - 1; }
+    _fr_walk_begin(S, lo, hi);
     var p = lo;
     var pv = 0 - 1;
     while (p < hi) {
         if (_dw_ti < _dw_n) {
             var tl = _dw_table_at(p);
-            if (tl < 0) { return 0; }
+            if (tl < 0) { return _fr_patch_lost(); }
             if (tl > 0) { p = p + tl; pv = 0 - 1; continue; }
         }
         var n = DECODE_LEN(_codebuf_base, p);
-        if (n <= 0) { return 0; }
+        if (n <= 0) { return _fr_patch_lost(); }
         var e = p + n;
         if (n == 7) {
             var li = _fr_move_slot(p);
@@ -1922,6 +1926,29 @@ fn EFREG_PATCH(S, lo, hi, nslot): i64 {
         pv = p;
         p = e;
     }
+    return 0;
+}
+# 1 when EFREG_PATCH's walk reads [lo, hi) to exactly its end: the same switch-table steps and lengths, no write.
+fn _fr_patch_walkable(S, lo, hi): i64 {
+    if (_fr_walk_begin(S, lo, hi) < 0) { return 0; }
+    var p = lo;
+    while (p < hi) {
+        if (_dw_ti < _dw_n) {
+            var tl = _dw_table_at(p);
+            if (tl < 0) { return 0; }
+            if (tl > 0) { p = p + tl; continue; }
+        }
+        var n = DECODE_LEN(_codebuf_base, p);
+        if (n <= 0) { return 0; }
+        p = p + n;
+    }
+    if (p != hi) { return 0; }
+    return 1;
+}
+# The walk failed after rewrites: the bytes it wrote are decodable (a move and a NOP run), so this is a compiler bug.
+fn _fr_patch_lost(): i64 {
+    PRSTR("error: internal: EFREG_PATCH lost its walk after rewriting (the float register class)\n");
+    _die(1);
     return 0;
 }
 # Rewrite the move at `p` of slot `li` (the instruction before it at `pv`, -1 = none known); returns the end of what

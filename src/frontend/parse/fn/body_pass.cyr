@@ -1140,7 +1140,11 @@ fn _fr_dump(li, reg, c, f, e): i64 {
 }
 # The float class's rewrite (EFREG_PATCH), then the IR's view of what it rewrote.
 fn _fr_patch(S, lo, hi, n): i64 {
-    EFREG_PATCH(S, lo, hi, n);
+    # 6.8.0: refused before any write (its walk cannot read the fn): no register was used, so none is saved
+    if (EFREG_PATCH(S, lo, hi, n) < 0) {
+        _fr_nused = 0;
+        return 0;
+    }
     ir_retag_raw(S, _frs_rw, lo);
     return 0;
 }
