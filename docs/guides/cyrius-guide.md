@@ -10228,6 +10228,10 @@ field or `: **Box<Pt>` call, wrapped, and since 6.7.17 a `: **Box<Pt>` method or
 `Pair<i64, T>` its slot, a `Box<i32>` its scalar, on a free call and a generic method alike.
 Through 6.7.15 `nb(&q)` ran the `i64` base and read `Box<Pt>.n` at `Box<i64>`'s offset. Anything
 else (`&ps` of a `*Pt`, a `*Box<Pt>` into `**Box<T>`) binds nothing.
+A generic passing its own `T` into a stub's `pp: **U` (`s2(pp)` with `pp: **T`, `s2(&p)` with `p: *T`, `s2(*ppp)`
+with `ppp: ***T`, a `***U` from a `***T`, a method's) is a stub, as a forward into an `x: T` / `p: *T` makes it (6.8.0):
+its scalar calls are refused naming it, its struct calls run — through 6.7.24 it was refused at its definition, called
+or not (*generic 's2' has no i64 (or other scalar) instance*).
 
 **Through a generic struct parameter** (6.7.8). A `T` that no `x: T` parameter
 carries is inferred through a parameter whose generic struct names it as a whole

@@ -397,6 +397,17 @@ fn gi_dctl(): i64 {
     var i: i32[2]; var pi: *i32 = &i; var ppi: **i32 = &pi; var pppi: ***i32 = &ppi;
     return gi_s3<GiP3>(ppps) * 10000 + gi_z3(pppi) * 1000 + gi_z3(pps) * 10 + gi_z3(&ps) / 8;   # 244081
 }
+# GF (6.8.0, met beside a23): a generic forwarding its T into a stub whose T rides only a `pp: **U` / `ppp: ***U` is a
+# stub too — each forwarder was refused at its definition ("generic 'gf_s2' has no i64 instance"), called or not.
+fn gf_s2<U>(pp: **U): i64 { var q: *U = *pp; return q.c; }
+fn gf_s3<U>(ppp: ***U): i64 { var q: *U = **ppp; return q.c; }
+fn gf_w1<T>(pp: **T): i64 { return gf_s2(pp); }
+fn gf_w2<T>(p: *T): i64 { return gf_s2(&p); }
+fn gf_w3<T>(ppp: ***T): i64 { return gf_s2(*ppp) * 10 + gf_s3(ppp); }
+fn gf_rows(): i64 {
+    var s = GiP3 { 1, 2, 4 }; var ps: *GiP3 = &s; var pps: **GiP3 = &ps; var ppps: ***GiP3 = &pps;
+    return gf_w1(pps) * 1000 + gf_w2(ps) * 100 + gf_w3(ppps);   # 4444
+}
 
 assert_eq(dp_filed(), 0, "the filed repro: *(*pp + 1) and second(pp) read the second element (it exited 1)");
 assert_eq(r_local(), 4202, "a **i64 local: *pp + 1 / + 2 step elements, *pp + 2 - *pp is 2");
@@ -450,4 +461,5 @@ assert_eq(gi_deep3(), 42424242, "GD: (ppps), ppps + 0, a forwarder and a : T res
 assert_eq(gi_deep4(), 434324, "GD: a generic method's ***T, a captured ***P3, a named argument");
 assert_eq(gi_dctl(), 244081, "GD: s3<P3>(ppps) unchanged; a ***i32 binds i32; a **P3 and &ps into ***T bind nothing");
 assert_eq(lb_rows(), 3264273, "LB: **LbB / **Bx<LbB> / ***LbB fields to a struct declared below, and back (D103)");
+assert_eq(gf_rows(), 4444, "GF: gf_s2(pp), gf_s2(&p), gf_s2(*ppp), gf_s3(ppp) forwarded into a pp: **U stub");
 var r = assert_summary();

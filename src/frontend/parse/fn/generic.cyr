@@ -830,12 +830,34 @@ fn _gs_fuse(S, i): i64 {
     return _gs_cfield(S, i, d1, d2);   # 6.7.11: `b.v.y` through a struct carrier
 }
 # 1 iff the call to cfi whose `(` is at `open` passes fi's T: a bare T-typed name in a direct carrying
-# position (`_gs_arg_named`), or a carrier in a struct-carrier position (`_gs_fwd_carr`, 6.7.14).
+# position (`_gs_arg_named`), or a carrier in a struct-carrier position (`_gs_fwd_carr`, 6.7.14), or (6.8.0) a pointer
+# to T in a `pp: **U` position (`_gs_fwd_pp`).
 fn _gs_fwd_any(S, fi, cfi, open, mth): i64 {
     var m = GFGM(S, cfi);
     if (_gs_arg_named(S, fi, cfi, open, (m >> 8) & 255, mth) == 1) { return 1; }
     if (_gs_arg_named(S, fi, cfi, open, (m >> 16) & 255, mth) == 1) { return 1; }
-    return _gs_fwd_carr(S, fi, cfi, open, mth);   # 6.7.14: `gx(b)`, `gx(mk1(x))`
+    if (_gs_fwd_carr(S, fi, cfi, open, mth) == 1) { return 1; }   # 6.7.14: `gx(b)`, `gx(mk1(x))`
+    if ((m & 4) == 0) { return 0; }
+    if (_gs_fwd_pp(S, fi, cfi, open, mth, 0) == 1) { return 1; }
+    return _gs_fwd_pp(S, fi, cfi, open, mth, 1);
+}
+# ⛔ 6.8.0 — A FORWARD THROUGH A `pp: **U` PARAMETER. A type parameter w of cfi that no direct and no carrier position
+# carries rides its first `*..*U` parameter of two stars or more (6.7.14's D40 A, `_gen_infer_ind` / `_pp_tparam`),
+# and every instance binds it there from fi's T — `s2(pp)` with `pp: **T` calls `s2$H` at T = H — but the scan followed
+# only the direct and carrier positions: `fn gg<T>(pp: **T) { return s2(pp); }` (s2 a stub) kept its i64 base, whose
+# `s2(pp)` binds i64, and gg was refused at its definition, called or not ("generic 's2' has no i64 (or other scalar)
+# instance"). 1 = the argument there forwards fi's T as `_gs_cbind` reads one for it (`_gs_cb_pp`: a name declared
+# with d `*`s then T, `&p` of one with d - 1, `*ppp` of one with d + 1). CHANGELOG [6.8.0]
+fn _gs_fwd_pp(S, fi, cfi, open, mth, w): i64 {
+    var m = GFGM(S, cfi);
+    if (((m >> (8 + w * 8)) & 255) != 0) { return 0; }
+    if (((m >> (24 + w * 20)) & 0xFFFFF) != 0) { return 0; }
+    var pq = _pp_tparam(S, cfi, w);
+    if (pq <= mth) { return 0; }
+    var d = _ppt_d;
+    var a = _call_arg_pk(S, cfi, open, pq - 1, pq - 1 - mth);
+    if (a < 0) { return 0; }
+    return _gs_cb_pp(S, fi, a, d, 0);
 }
 # ⛔ 6.7.14 — A FORWARD THROUGH A STRUCT CARRIER. Mode 1 followed a T-typed name only in a callee's DIRECT
 # carrying position, so a body passing its T inside a carrier into a stub `fn gx<T>(b: Box<T>)` — `gx(b)` with

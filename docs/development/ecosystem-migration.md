@@ -294,6 +294,15 @@ stays refused *a struct value is no address*, `*pp` through an `x: U` binds noth
 8 — write the type argument to keep the old instance. No file in the cyrius repo or in the twelve folded stdlib
 libraries changes (measured).
 
+#### A generic forwarding its `T` through a `pp: **U` parameter is a stub, as a direct forward makes it
+
+`fn fw<T>(pp: **T): i64 { return s2(pp); }` with `s2<U>(pp: **U)` a generic that uses its `U` as a struct (`var q: *U =
+*pp; return q.c;`) — and `s2(&p)` with `p: *T`, `s2(*ppp)` with `ppp: ***T`, a `***U` parameter given a `***T`, a
+method's `pp: **U`, a `var qq: **T` local — compiles, and `fw(pps)` with a struct runs its instance; through 6.7.24 the
+definition was refused, called or not, *generic 's2' has no i64 (or other scalar) instance*. A call passing a pointer
+to a scalar is refused naming `fw`, with a note at the forward. Nothing stops compiling, and no program that compiled
+changes. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor
