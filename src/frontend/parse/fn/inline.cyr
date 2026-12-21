@@ -935,16 +935,22 @@ fn _inl_param_in(S, rec, lo, k): i64 {
 # the scan counted, 3 the reads served, 4 the argument's first token, 5 the token after it, 6 1 = a global.
 var _ilsp_cur = 0;   # the record of the body being parsed, 0 = none
 var _ilsp_xo = 0;    # the offset `_ilsp_base` found, for the `_field_load_on` it precedes
+var _ilsp_rb = 0 - 1;   # 6.8.0 (B4): a method's receiver tokens [_ilsp_rb, _ilsp_re), for `_inl_call` (one-shot)
+var _ilsp_re = 0 - 1;
 fn _ilsp_q(sp, k): i64 { return sp + 32 + k * 64; }
 fn _ilsp_has(sp, k): i64 { return (load64(sp) >> k) & 1; }
-# The parameters of `fi` (record `rec`; `p0` 1: a method's receiver, copied already) whose argument is read in place, as
-# bits; the cursor on the first argument, untouched.
+# The parameters of `fi` (record `rec`; `p0` 1: a method's receiver, parsed already) whose argument is read in place, as
+# bits; the cursor on the first argument, untouched. 6.8.0 (B4): a by-value `self` too, when its receiver's tokens are
+# in the record (word 5 > 0: `_inl_meth_run`) and no argument may have an effect — the method arm computed its address,
+# which then goes unused.
 fn _ilsp_plan(S, fi, rec, p0, sp): i64 {
     store64(sp, 0);
     var pc = _inl_w(rec, 1);
     if (pc < 1 || pc > 6) { return 0; }
     if ((_inl_w(rec, 0) & 1) == 0) { return 0; }   # a fn that asked (a2)
-    if (_ilsp_any(rec, p0, pc) == 0) { return 0; }
+    var s0 = 0;
+    if (p0 == 1) { if (load64(_ilsp_q(sp, 0) + 40) > 0) { s0 = 1; } }
+    if (_ilsp_any(rec, p0 - s0, pc) == 0) { return 0; }
     var b = GTI(S);
     var k = p0;
     while (k < pc) {
@@ -965,6 +971,7 @@ fn _ilsp_plan(S, fi, rec, p0, sp): i64 {
         if (calm == 1) { m = m | _ilsp_one(S, fi, rec, k, q); }
         if (_ilsp_calm(S, load64(q + 32), load64(q + 40)) == 0) { calm = 0; }
     }
+    if (s0 == 1) { if (calm == 1) { m = m | _ilsp_one(S, fi, rec, 0, _ilsp_q(sp, 0)); } }
     store64(sp, m);
     return m;
 }
@@ -1296,45 +1303,30 @@ fn _ilsp_take(): i64 {
 # The call of fn `fi` (named `noff`) by replaying its body's tokens here, the cursor on the first argument; `self` 1: a
 # method's, its receiver in the accumulator and the arguments parameter 1's on. The value is in the accumulator (or the
 # vector / multi-value registers) as the call would leave it. 6.7.23: out of PARSE_FNCALL, for a method call too.
-# 6.8.0: `dst` is the aggregate a struct result over 16 bytes is copied into (`_struct_call_emit`'s), else -1.
+# 6.8.0: `dst` is the aggregate a struct result over 16 bytes is copied into (`_struct_call_emit`'s), else -1; and the
+# replay is two halves around the arguments (`_inl_open`, `_inl_close`), which an operator's replay shares (`_inl_op`).
 fn _inl_call(S, fi, noff, self, dst): i64 {
-    var rec = GFINL(S, fi);
-    var lo = GFLC(S);
-    # v6.3.38 (A-broad) — the parameters' slots are RESERVED BEFORE the arguments are evaluated, so a nested inline call
-    # in argument 1 takes slots above them instead of writing over the argument 0 already stored. (v6.3.37 A3 reserved
-    # frame SIZE only, via `_flc_hwm`, which still feeds the frame patch.)
-    var top = lo + _inl_w(rec, 2);
-    SFLC(S, top);
-    if (top > _flc_hwm) { _flc_hwm = top; }
-    # v6.5.65 — a fresh replay owns a fresh set of parameter slots: an enclosing one's provenance is dropped, so a stale
-    # slot index cannot be matched again.
-    _prov_reset();
-    var win = GCP(S);
-    # v6.5.52 — the reserved slots are INVALIDATED BEFORE the arguments: those look names up over every slot below
-    # GFLC, and an unwritten slot's stale word was read as a NAME OFFSET (measured: `rsi = 0xffffffff`, an old -1
-    # marker handed to STREQ). 6.8.0: before `self` too, which a struct's copy-in types (`_inl_param_in`).
-    var i = lo;
-    while (i < top) {
-        SLNAME(S, i, 0 - 1);
-        SLDEP(S, i, 0);
-        SLTYPE(S, i, 0);
-        i = i + 1;
-    }
-    if (self == 1) { _inl_param_in(S, rec, lo, 0); }
-    # 6.6.10: the call head's inference (by the parameter that carries each type parameter; a struct never gets here — it
-    # instantiated), read before an argument's own call replaces it.
-    var g0 = _gh_inf0;
-    var g1 = _gh_inf1;
+    var rs[480];
+    var lo = _inl_open(S, fi, &rs);
+    var rec = load64(&rs);
     var line = GTLINE(S, GTI(S));   # v6.2.41: the arity message's line
     var ilr = _ila_plan(S, fi, noff, rec, lo, self);   # 6.7.23: the arguments read in place
-    var sp[416];
-    _ilsp_plan(S, fi, rec, self, &sp);   # 6.8.0: and the struct ones
+    store64(&rs + 48, ilr);
+    var sp = &rs + 64;
+    if (self == 1) {   # 6.8.0: the receiver's tokens, for a `self` read in place (`_inl_meth_run`)
+        store64(_ilsp_q(sp, 0) + 32, _ilsp_rb);
+        store64(_ilsp_q(sp, 0) + 40, _ilsp_re);
+        _ilsp_rb = 0 - 1;
+        _ilsp_re = 0 - 1;
+    }
+    _ilsp_plan(S, fi, rec, self, sp);   # 6.8.0: and the struct ones
+    if (self == 1) { if (_ilsp_has(sp, 0) == 0) { _inl_param_in(S, rec, lo, 0); } }
     var n = self;
-    var fla = _inl_args_open();
+    store64(&rs + 56, _inl_args_open());
     if (PEEKT(S) != 11) {
         var go = 1;
         while (go == 1) {
-            if (_ila_skip(S, ilr, n) + _ilsp_skip(S, &sp, n) == 0) {
+            if (_ila_skip(S, ilr, n) + _ilsp_skip(S, sp, n) == 0) {
                 var b = GTI(S);
                 _inl_arg(S, fi, noff, rec, lo, n);
                 _inl_prov_arg(S, b);
@@ -1347,24 +1339,71 @@ fn _inl_call(S, fi, noff, self, dst): i64 {
     # v6.2.41 — the arity check here too: the call path's alone never sees a replayed call.
     # 6.7.14: an unclosed list leaves its `;` (`_expect_step`) and has no count.
     if (_expect_step(S, 11) == 1) { _check_arity_p0(S, line, noff, fi, n, 0, self); }
-    _inl_args_close(S, fla, top);
+    return _inl_close(S, fi, &rs, dst);
+}
+# The replay's state across its arguments (the caller's 480 bytes, `rs`): words 0 the record, 1 the window's first slot,
+# 2 the slot past its parameters, 3 the code position the window starts at, 4 / 5 the call head's inference, 6 the
+# record of the scalar arguments read in place (`_ila_plan`'s, or 0), 7 `_inl_args_open`'s flag; from byte 64 the
+# record of the struct ones (`_ilsp_*`, 416 bytes). The window's first slot is returned.
+fn _inl_open(S, fi, rs): i64 {
+    var rec = GFINL(S, fi);
+    var lo = GFLC(S);
+    # v6.3.38 (A-broad) — the parameters' slots are RESERVED BEFORE the arguments are evaluated, so a nested inline call
+    # in argument 1 takes slots above them instead of writing over the argument 0 already stored. (v6.3.37 A3 reserved
+    # frame SIZE only, via `_flc_hwm`, which still feeds the frame patch.)
+    var top = lo + _inl_w(rec, 2);
+    SFLC(S, top);
+    if (top > _flc_hwm) { _flc_hwm = top; }
+    # v6.5.65 — a fresh replay owns a fresh set of parameter slots: an enclosing one's provenance is dropped, so a stale
+    # slot index cannot be matched again.
+    _prov_reset();
+    store64(rs, rec);
+    store64(rs + 8, lo);
+    store64(rs + 16, top);
+    store64(rs + 24, GCP(S));
+    # v6.5.52 — the reserved slots are INVALIDATED BEFORE the arguments: those look names up over every slot below
+    # GFLC, and an unwritten slot's stale word was read as a NAME OFFSET (measured: `rsi = 0xffffffff`, an old -1
+    # marker handed to STREQ). 6.8.0: before `self` too, which a struct's copy-in types (`_inl_param_in`).
+    var i = lo;
+    while (i < top) {
+        SLNAME(S, i, 0 - 1);
+        SLDEP(S, i, 0);
+        SLTYPE(S, i, 0);
+        i = i + 1;
+    }
+    # 6.6.10: the call head's inference (by the parameter that carries each type parameter; a struct never gets here — it
+    # instantiated), read before an argument's own call replaces it.
+    store64(rs + 32, _gh_inf0);
+    store64(rs + 40, _gh_inf1);
+    store64(rs + 48, 0);
+    return lo;
+}
+# The replay of `rs` after its arguments: the parameters bound, the body parsed here, its struct result over 16 bytes
+# copied into `dst`, the window given back.
+fn _inl_close(S, fi, rs, dst): i64 {
+    var rec = load64(rs);
+    var lo = load64(rs + 8);
+    var top = load64(rs + 16);
+    var ilr = load64(rs + 48);
+    var sp = rs + 64;
+    _inl_args_close(S, load64(rs + 56), top);
     var tn = GFLC(S) - top;
     # The local count back past the parameters, the argument temps' peak kept, unless one is still pointed at.
     if (_inl_tk <= top) { _inl_flc_release(S, top); }
-    i = 0;
+    var i = 0;
     while (i < _inl_w(rec, 1)) {
         _inl_bind_param(S, rec, i, lo);
         i = i + 1;
     }
     var ti = GTI(S);
     _inl_dnext = dst;
-    var so = _ilsp_open(S, &sp, lo, rec);
-    _inl_body(S, fi, lo, ilr, g0, g1);
-    _ilsp_close(S, &sp, so);
+    var so = _ilsp_open(S, sp, lo, rec);
+    _inl_body(S, fi, lo, ilr, load64(rs + 32), load64(rs + 40));
+    _ilsp_close(S, sp, so);
     # v6.5.66 — the whole body has been emitted, so "was this parameter's slot ever read?" is answerable: a copy neither
     # read nor written is NOP'd. That also makes a chain register-resident — the copy's load was the xmm0 clobber between
     # one link's result store and the next link's read of it.
-    _prov_harvest(win, GCP(S));
+    _prov_harvest(load64(rs + 24), GCP(S));
     STI(S, ti);
     if (ilr != 0) { tn = tn + load64(ilr + 208); }
     _inl_win_end(S, rec, lo, tn);
@@ -1374,24 +1413,130 @@ fn _inl_call(S, fi, noff, self, dst): i64 {
 # ⛔ 6.7.23 — A METHOD CALL IS REPLAYED AS A CALL IS. `c.at(i)` has its own arm (`_field_load_on`), which never asked
 # whether its method is `#inline`, so one whose receiver is a `*T` would be honoured where it is called `T_at(c, i)` and
 # silently a call where it is called as a method. The receiver is in the accumulator and the cursor on the `(`; `nti` is
-# the method's name token and `beg` the chain's first. 1 = done, what follows the call included. CHANGELOG [6.7.23]
-fn _inl_meth(S, fi, noff, nti, beg): i64 {
-    if (GFINL(S, fi) == 0) { return 0; }
-    if (_ret_agg_class(S, fi) != 0) { return 0; }   # 6.8.0: `_sc_pre_m` gave a struct result over 8 B its call's temp
+# the method's name token, `beg` the chain's first and `t` the temp `_sc_pre_m` gave a struct result (-1 none). 1 = done,
+# what follows the call included. CHANGELOG [6.7.23]
+# ⛔ 6.8.0 — AND ONE RETURNING A STRUCT OVER 8 BYTES, WHICH WAS ALWAYS CALLED. Its replay leaves the result where the
+# call does: 9 to 16 bytes in rax:rdx, stored into `t` when one was asked for, and over 16 bytes copied into `t` by the
+# body's `return` (`_inl_dst`). That temp's hidden pointer is pushed before the receiver on x86 and cx, so the replay of
+# such a method is decided before it (`_inl_meth_ok` in the method arm, which tells `_sc_pre` to push none, `_sc_np`);
+# 8 bytes or less, and 9 to 16, are decided here as before. A method that did not ask (`#inline`) and returns a struct
+# over 8 bytes stays a call (a2). issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md (B4).
+# CHANGELOG [6.8.0]
+fn _inl_meth(S, fi, noff, nti, beg, t): i64 {
+    if (_ret_agg_class(S, fi) == 2) { return 0; }   # decided before its temp, in the method arm
+    if (_inl_meth_ok(S, fi) == 0) { return 0; }
+    return _inl_meth_run(S, fi, noff, nti, beg, t);
+}
+# 1 = the method call of `fi` at the cursor (on its `(`) is replayed. Untouched cursor.
+fn _inl_meth_ok(S, fi): i64 {
+    var rec = GFINL(S, fi);
+    if (rec == 0) { return 0; }
+    if (_ret_agg_class(S, fi) != 0) { if ((_inl_w(rec, 0) & 1) == 0) { return 0; } }   # 6.8.0 (a2): one that asked
     var o = GTI(S);
     STI(S, o + 1);
-    if (_inl_can(S, fi, 1) == 0) {
-        STI(S, o);
-        return 0;
-    }
-    _inl_call(S, fi, noff, 1, 0 - 1);
+    var r = _inl_can(S, fi, 1);
+    STI(S, o);
+    return r;
+}
+# The replay `_inl_meth_ok` allowed (its arguments from the `(` at the cursor), and what follows the call. The receiver's
+# tokens `[beg, nti - 1)` go to `_inl_call`, for a `self` read in place (`_ilsp_plan`).
+fn _inl_meth_run(S, fi, noff, nti, beg, t): i64 {
+    STI(S, GTI(S) + 1);
+    _ilsp_rb = beg;
+    _ilsp_re = nti - 1;
+    _inl_call(S, fi, noff, 1, t);
     _callee_site_checks(S, fi, noff, nti);
     _pure_effect_warn(S, fi, noff);
-    _sc_post(S, fi, noff, beg, 0 - 1);   # a struct of 8 bytes or less: recorded for what receives it
+    _sc_post(S, fi, noff, beg, t);   # the pair stored into `t`, its first word, or (8 bytes or less) the record
     _mcall_ret(S, fi);
     _mcall_last = fi;
-    _method_chain(S, fi, noff, beg, 0 - 1);
+    _method_chain(S, fi, noff, beg, t);
     return 1;
+}
+# ⛔ 6.8.0 — AN OPERATOR IS REPLAYED AS ITS FN'S CALL IS, WHEN THE FN ASKED (`#inline`). `var d: V3 = pi.pos - pj.pos;`
+# with `#inline fn V3_sub(a: V3, b: V3): V3` was a call — EMIT_OP_DISPATCH pushes the two operands and calls — where
+# `V3_sub(pi.pos, pj.pos)` is replayed. Each operand is what the call passes (`_OP_OPERAND_ADDR`: a struct over 8
+# bytes by its address, copied in as the prologue copies it, `_inl_param_in`): the left one, parsed already, then the
+# right one, parsed here inside the window (`_op_rhs`); either is read where it lives when the body only reads it
+# (`_ilsp_plan_op`). The result is left where the call leaves it: over 16 bytes in `t`, the temp `_sc_pre` gave it
+# with no hidden pointer pushed (`_sc_np`), else in the accumulator or rax:rdx. `svar` is the left operand's encoding
+# (`_op_lhs_sv`), `beg` its first token and `opti` the operator's. An operator fn that did not ask stays a call (a2).
+# issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md (B4). CHANGELOG [6.8.0]
+fn _inl_op(S, fi, svar, beg, opti, t): i64 {
+    var noff = L64(_fnt_names + fi * 8);
+    var rs[480];
+    var lo = _inl_open(S, fi, &rs);
+    var rec = load64(&rs);
+    store64(&rs + 32, _op_inf0);   # a generic's base binds what its dispatch inferred, as its call's (an instance its own)
+    store64(&rs + 40, _op_inf1);
+    var sp = &rs + 64;
+    _ilsp_plan_op(S, fi, rec, sp, beg, opti);
+    store64(&rs + 56, _inl_args_open());
+    if (_ilsp_has(sp, 0) == 0) {
+        _OP_OPERAND_ADDR(S, svar, fi, 0);
+        _inl_param_in(S, rec, lo, 0);
+    }
+    if (_ilsp_skip(S, sp, 1) == 0) {
+        var b = GTI(S);
+        var srt = _sop_rti;
+        _sop_rti = GTI(S);   # 6.7.17 (D111): the rhs is the operator fn's argument, no word
+        var rsvar = _op_rhs(S, fi);
+        _sop_rti = srt;
+        _OP_OPERAND_ADDR(S, rsvar, fi, 1);
+        _inl_param_in(S, rec, lo, 1);
+        _inl_prov_arg(S, b);
+    }
+    _callee_site_checks(S, fi, noff, opti);
+    _CHECK_ARITY(S, GTLINE(S, beg), noff, fi, 2, 4);   # mode 4, as the dispatch's (6.6.6)
+    return _inl_close(S, fi, &rs, t);
+}
+# 1 = operator fn `fi` is replayed where its operator is written (the left operand parsed, the cursor past the
+# operator): it asked (a2), takes two parameters (the call reports any other count), none a vector and returns none (the
+# dispatch passes words), and `_inl_can`'s limits allow it.
+fn _inl_op_ok(S, fi): i64 {
+    if (fi < 0) { return 0; }
+    var rec = GFINL(S, fi);
+    if (rec == 0) { return 0; }
+    if ((_inl_w(rec, 0) & 1) == 0) { return 0; }
+    if (_inl_w(rec, 1) != 2) { return 0; }
+    if (GIDEP(S) >= 3 || GINFN(S) != 1) { return 0; }
+    if (_fnc_vparam(S, fi) == 1) { return 0; }
+    if (_is_simd_any(S, GFRS(S, fi)) == 1) { return 0; }
+    if ((GFLG(S, fi) & 2048) != 0) { return 0; }   # an earlier definition of a redefined fn (`_fnc_no_inline`)
+    if (_inl_coro_pair(S, fi) == 1) { return 0; }
+    return _inl_can_asked(S, fi, rec);
+}
+# The operands of operator fn `fi` (record `rec`) read in place, as `_ilsp_plan`'s bits in `sp`: the right one (from
+# `opti + 1`, not parsed yet) when it is one name chain and the whole operand (`_ilsp_chain_end`), and the left one
+# (`[beg, opti)`, parsed: only its copy is dropped) when the right one can change nothing (`_ilsp_calm`; to the end of
+# the expression when it is no chain).
+fn _ilsp_plan_op(S, fi, rec, sp, beg, opti): i64 {
+    store64(sp, 0);
+    if (_ilsp_any(rec, 0, 2) == 0) { return 0; }
+    var q0 = _ilsp_q(sp, 0);
+    var q1 = _ilsp_q(sp, 1);
+    store64(q0 + 32, beg);
+    store64(q0 + 40, opti);
+    var rb = opti + 1;
+    var re = _ilsp_chain_end(S, rb);
+    store64(q1 + 32, rb);
+    store64(q1 + 40, re);
+    var m = 0;
+    var e = re;
+    if (re > 0) { m = _ilsp_one(S, fi, rec, 1, q1); }
+    else { e = _tok_expr_end(S, rb); }
+    if (_ilsp_calm(S, rb, e) == 1) { m = m | _ilsp_one(S, fi, rec, 0, q0); }
+    store64(sp, m);
+    return m;
+}
+# The token after the right operand at `rb` when that operand is one name chain, `x` or `x.f.g`, and the whole of it
+# (what follows does not continue it: `_op_opd_cont`), else -1.
+fn _ilsp_chain_end(S, rb): i64 {
+    if (TOKTYP(S, rb) != 2) { return 0 - 1; }
+    var j = rb + 1;
+    while (TOKTYP(S, j) == 41 && TOKTYP(S, j + 1) == 2) { j = j + 2; }
+    if (_op_opd_cont(S, rb, TOKTYP(S, j)) == 1) { return 0 - 1; }
+    return j;
 }
 # The body of `fi` replayed (window from `lo`, arguments read in place `ilr`, the call's inference `g0` / `g1`): its
 # scope, return class and generic binding set, its returns landed here.
@@ -1644,8 +1789,12 @@ fn _inl_can(S, fi, p0): i64 {
     if (_fnc_no_inline(S, fi) == 1) { return 0; }
     if (_inl_coro_pair(S, fi) == 1) { return 0; }   # 6.8.0
     if ((_inl_w(rec, 0) & 1) == 0) { return 1; }
-    if (_had_error != 0 || _cur_fn_naked == 1) { return 0; }
     if (_CALL_ARGC_PEEK(S) + p0 != _inl_w(rec, 1)) { return 0; }
+    return _inl_can_asked(S, fi, rec);
+}
+# `_inl_can`'s limits for a fn that asked (record `rec`), its argument count matched. 6.8.0: an operator's too (`_inl_op_ok`).
+fn _inl_can_asked(S, fi, rec): i64 {
+    if (_had_error != 0 || _cur_fn_naked == 1) { return 0; }
     var i = 0;
     while (i < GIDEP(S)) {
         if (load64(&_inl_stk + i * 8) == fi) { return 0; }

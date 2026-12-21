@@ -20,6 +20,11 @@
 # An argument that is no frame struct is read in place only where the body reads at most once a word (each read
 # computes its address again), and through an address only where a read comes first on every path (a null one faults
 # as the copy did).
+# Since 6.8.0 (B4) the operator itself is replayed when its fn asked: `var d: V3 = pi.pos - pj.pos;` with V3_sub and
+# len2 marked went from two calls a pair (163) to 126 (`_inl_op`): both operands read in place, the right one stepped
+# over as the call's argument is, the left one's copy dropped when the right one can change nothing (its parse ran: the
+# first word it loaded stays, 3 instructions). A method returning a struct over 8 bytes is replayed too, and a
+# by-value `self` read in place (`_ilsp_plan`'s receiver).
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads x86: FAIL by name without one).
 #   (1) x86: `a.x += h` and the other field forms on a frame struct emit no lea, at instruction ceilings (a ratchet:
@@ -29,7 +34,8 @@
 #       instructions, plus those of each fn it calls, are what one pair executes): f64 locals, struct fields
 #       hand-inlined, struct values through an operator and `len2`, and (6.8.0, B2) the same two fns marked `#inline`
 #       and called by name, replayed with their struct parameters and result copied (`named`: 186 a pair while they were
-#       calls; 157 copying their struct parameters, B2) — ceilings, and one digest for all four.
+#       calls; 157 copying their struct parameters, B2), and (B4) the same two marked, the operator written `-`
+#       (`opinl`) — ceilings, and one digest for all five.
 #       The 1.25x ratio of the issue's acceptance is printed, not judged, until its last bite.
 #   (4) CYRIUS_IR=1 builds the default build's bytes on the loops and the crossos rows.
 #   (5) tests/tcyr/crossos/struct_field_frame_slots.tcyr and (6.8.0, B2) inline_struct_values.tcyr pass whole by
@@ -37,13 +43,16 @@
 #       CYRIUS_PIE=1, CYRIUS_BOUNDS=1, CYRIUS_COVERAGE=1 and CYRIUS_REGALLOC_PICKER_CAP=0, and the loops keep
 #       their digest under each.
 #   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too; and (B2)
-#       replays of struct-valued fns there.
+#       replays of struct-valued fns there, and (B4) of an operator and a method.
 #   (7) the crossos rows and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
 #   (8) (6.8.0, B3) a struct parameter read in place: x86 and aarch64 instruction ceilings for an argument that is a
 #       local, a local's field, a field through a `*T` parameter and through a global pointer, and a global, each read
 #       once a word (no lea on x86), and the copy kept where the body reads a global or a pointer's struct twice a word
 #       (in place it cost more); a null `*T`'s field passed to a body that reads it only on a path not taken faults, as
 #       the copy did, and one read first faults too.
+#   (9) (6.8.0, B4) operators and methods replayed: x86 instruction ceilings with no call and no lea for an operator on
+#       local operands (a struct and a word result, a pair) and through pointers, one lea (the receiver's address, which
+#       goes unused) for a method reading a by-value `self` in place and one returning 24 bytes; aarch64 ceilings.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): no field at its slot (1, 3); word k at slot li + k, a narrow
 # field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a field store recorded to
@@ -84,6 +93,19 @@
 # mutant: per_word_off src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_slot(S, q) == 0) { if (n > AGG_NSLOTS(S, _inl_pw(rec, k, 2))) { return 0; } }" => "" -> "(8) aarch64 pglob"
 # mutant: offset_lost src/frontend/parse/decl/field.cyr _field_load_on "    var off = FIELDOFF(S, si, fi) + xo;" => "    var off = FIELDOFF(S, si, fi);" -> "(5) default inline_struct_values"
 # mutant: redirect_lost src/frontend/parse/decl/field.cyr PARSE_FIELD_LOAD "    if (_ilsp_cur != 0) { idx = _ilsp_base(S, idx); }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
+# Operators and methods (B4): the operator not replayed (3); either operand's copy kept (3); the left one read in place
+# though the right one writes it (5), a right operand that is a term taken for its first name (the rest of the term is
+# then a syntax error, 5); the receiver's copy kept (9), or dropped though an argument writes it (5); a replayed struct
+# result over 16 bytes given a hidden pointer push anyway, by an operator or a method (9).
+# mutant: op_off src/frontend/parse/fn/inline.cyr _inl_op_ok "    if (_inl_w(rec, 1) != 2) { return 0; }" => "    return 0;" -> "(3) opinl"
+# mutant: op_lhs_copied src/frontend/parse/fn/inline.cyr _ilsp_plan_op "    if (_ilsp_calm(S, rb, e) == 1) { m = m | _ilsp_one(S, fi, rec, 0, q0); }\n" => "" -> "(3) opinl"
+# mutant: op_rhs_copied src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (TOKTYP(S, rb) != 2) { return 0 - 1; }" => "    return 0 - 1;" -> "(3) opinl"
+# mutant: op_lhs_calm src/frontend/parse/fn/inline.cyr _ilsp_plan_op "    if (_ilsp_calm(S, rb, e) == 1) { m = m | _ilsp_one(S, fi, rec, 0, q0); }" => "    m = m | _ilsp_one(S, fi, rec, 0, q0);" -> "(5) default inline_struct_values"
+# mutant: op_term_rhs src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (_op_opd_cont(S, rb, TOKTYP(S, j)) == 1) { return 0 - 1; }\n" => "" -> "(5) default: tests/tcyr/crossos/inline_struct_values.tcyr does not compile"
+# mutant: self_copied src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (p0 == 1) { if (load64(_ilsp_q(sp, 0) + 40) > 0) { s0 = 1; } }" => "" -> "(9) mlen"
+# mutant: self_calm src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (s0 == 1) { if (calm == 1) { m = m | _ilsp_one(S, fi, rec, 0, _ilsp_q(sp, 0)); } }" => "    if (s0 == 1) { m = m | _ilsp_one(S, fi, rec, 0, _ilsp_q(sp, 0)); }" -> "(5) default inline_struct_values"
+# mutant: np_ignored src/frontend/parse/fn/call_agg.cyr _sc_pre "    if (_sc_np == 1) { return t; }   # 6.8.0: the replay's `return` copies into it (`_inl_dst`)\n" => "" -> "(9) osub"
+# mutant: meth_np_unset src/frontend/parse/decl/field.cyr _field_load_on "        _sc_np = m_il;\n" => "" -> "(9) mneg"
 # CHANGELOG [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -223,7 +245,11 @@ loop named '#inline
 fn V3_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
 #inline
 fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }' 'var d: V3 = V3_sub(pi.pos, pj.pos); var r2: f64 = len2(d);'
-LOOPS="f64 fields values named"
+loop opinl '#inline
+fn V3_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+#inline
+fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }' 'var d: V3 = pi.pos - pj.pos; var r2: f64 = len2(d);'
+LOOPS="f64 fields values named opinl"
 DIG=""
 # ── row 3: a pair's instructions, and one digest ────────────────────────────────────────────────
 for l in $LOOPS; do
@@ -266,13 +292,76 @@ f64 106
 fields 114
 values 187
 named 122
+opinl 126
 WANT
 if [ "$N_f64" -gt 0 ]; then
     echo "  note: (3) struct values / f64 locals = $N_values / $N_f64 = $(awk -v a="$N_values" -v b="$N_f64" 'BEGIN { printf "%.2f", a / b }') (the acceptance line is 1.25)"
 fi
 
+# ── row 9 (6.8.0, B4): operators and methods replayed ───────────────────────────────────────────
+cat > "$T/opsh.cyr" <<'PROBE'
+struct V3 { x: f64; y: f64; z: f64; }
+struct P2 { a: i64; b: i64; }
+struct H { k: i64; v: V3; }
+#inline
+fn V3_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+#inline
+fn V3_mul(a: V3, b: V3): f64 { return a.x * b.x + a.y * b.y + a.z * b.z; }
+#inline
+fn P2_add(a: P2, b: P2): P2 { var r: P2; r.a = a.a + b.b; r.b = a.b + b.a; return r; }
+impl V3 {
+    #inline
+    fn len2(self: V3): f64 { return self.x * self.x + self.y * self.y + self.z * self.z; }
+    #inline
+    fn neg(self: V3): V3 { var r: V3; r.x = 0.0 - self.x; r.y = 0.0 - self.y; r.z = 0.0 - self.z; return r; }
+}
+fn osub(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var b: V3; b.x = 1.0; b.y = 2.0; b.z = 3.0; var d: V3 = a - b; return d.y; }
+fn optr(p: *H, q: *H): f64 { var d: V3 = p.v - q.v; return d.z; }
+fn odot(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var b: V3; b.x = 1.0; b.y = 2.0; b.z = 3.0; return a * b; }
+fn opair(k: i64): i64 { var a: P2; a.a = k; a.b = 2; var b: P2; b.a = 3; b.b = 4; var c: P2 = a + b; return c.a * 10 + c.b; }
+fn mlen(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; return a.len2(); }
+fn mneg(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var n: V3 = a.neg(); return n.z; }
+fn after(): i64 { return 0; }
+fn main(): i64 {
+    var w: H; w.k = 1; w.v.x = 1.0; w.v.y = 2.0; w.v.z = 3.0;
+    var u: H; u.k = 2; u.v.x = 0.5; u.v.y = 0.5; u.v.z = 1.0;
+    var s: f64 = osub(2.0) + optr(&w, &u) + odot(1.0) + mlen(1.0) + mneg(2.0);
+    return f64_to(s) + opair(5);
+}
+syscall(60, main());
+PROBE
+if CYRIUS_SYMS="$T/opsh.syms" "$T/cc" < "$T/opsh.cyr" > "$T/opsh" 2> "$T/opsh.err" && [ -s "$T/opsh" ] && [ -s "$T/opsh.syms" ]; then
+    dis "$T/opsh" "$T/opsh.dis"
+    while read -r f ceil leas; do
+        set -- $(span "$f" "$T/opsh.syms")
+        n=0; l=0; c=0
+        if [ $# = 2 ]; then
+            set -- $(awk -v lo="$1" -v hi="$2" '
+                function pad(h) { while (length(h) < 16) h = "0" h; return h }
+                { a = $1; sub(/:$/, "", a); a = pad(a) }
+                a >= pad(lo) && a < pad(hi) { n++; if ($2 == "lea") l++; if ($2 == "call") c++ }
+                END { print n + 0, l + 0, c + 0 }' "$T/opsh.dis")
+            n=$1; l=$2; c=$3
+        fi
+        if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ] && [ "$l" = "$leas" ] && [ "$c" = 0 ]; then ok "(9) $f: $n instructions, $l lea, no call"
+        else bad "(9) $f: $n instructions (want 1..$ceil), $l lea (want $leas), $c call (want 0)"; fi
+    done <<'WANT'
+osub 49 0
+optr 59 0
+odot 42 0
+opair 38 0
+mlen 36 1
+mneg 43 1
+WANT
+    chmod +x "$T/opsh"
+    rc=0; timeout 20 "$T/opsh" || rc=$?
+    if [ "$rc" = 104 ]; then ok "(9) the operator and method shapes exit 104"; else bad "(9) the operator and method shapes exit $rc, want 104"; fi
+else
+    bad "(9) the operator and method shapes do not compile: $(grep -m1 '^error' "$T/opsh.err")"
+fi
+
 # ── row 4: CYRIUS_IR=1 builds the default's bytes ───────────────────────────────────────────────
-for s in "$T/f64.cyr" "$T/fields.cyr" "$T/values.cyr" "$T/named.cyr" "$T/shape.cyr" "$ROW" "$ROW2"; do
+for s in "$T/f64.cyr" "$T/fields.cyr" "$T/values.cyr" "$T/named.cyr" "$T/opinl.cyr" "$T/shape.cyr" "$T/opsh.cyr" "$ROW" "$ROW2"; do
     "$T/cc" < "$s" > "$T/d" 2> /dev/null
     CYRIUS_IR=1 "$T/cc" < "$s" > "$T/i" 2> /dev/null
     if [ -s "$T/d" ] && cmp -s "$T/d" "$T/i"; then ok "(4) $(basename "$s"): CYRIUS_IR=1 builds the default's bytes"
@@ -386,6 +475,49 @@ if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro2.cyr" > "$T/coro2" 2> "$T/coro2.err" && [ -
     else bad "(6) replays in a coroutine body: exit $rc, want 0"; fi
 else
     bad "(6) replays in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro2.err")"
+fi
+
+# 6.8.0 (B4): an operator and a method replayed in a coroutine body — results over 16 bytes received, a struct operand
+# read in place (its coroutine frame slot, by address). (A 9-16 B operator result received there is refused today,
+# "a struct local in an `async fn` is not supported yet", replayed or not.)
+sed -n '1,6p' "$T/coro.cyr" > "$T/coro3.cyr"
+cat >> "$T/coro3.cyr" <<'PROBE'
+struct I3 { a: i64; b: i64; c: i64; }
+#inline
+fn I3_sub(x: I3, y: I3): I3 { var r: I3; r.a = x.a - y.a; r.b = x.b - y.b; r.c = x.c - y.c; return r; }
+impl I3 {
+    #inline
+    fn neg(self: I3): I3 { var r: I3; r.a = 0 - self.a; r.b = 0 - self.b; r.c = 0 - self.c; return r; }
+}
+fn nopark(): i64 { return 0; }
+async fn steps(C): i64 {
+    var v: I3; v.a = 9; v.b = 8; v.c = 7;
+    var w: I3; w.a = 1; w.b = 2; w.c = 3;
+    var s1 = await nopark();
+    var d: I3 = v - w;
+    var s2 = await nopark();
+    var n: I3 = d.neg();
+    return 0 - (n.a * 10000 + n.b * 100 + n.c);
+}
+fn main(): i64 {
+    alloc_init();
+    var C = steps(0);
+    var r1 = future_force(C);
+    var r2 = future_force(C);
+    var r3 = future_force(C);
+    if (r3 != 80604) { syscall(60, 1); }
+    syscall(60, 0);
+    return 0;
+}
+var e = main();
+PROBE
+if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro3.cyr" > "$T/coro3" 2> "$T/coro3.err" && [ -s "$T/coro3" ]; then
+    chmod +x "$T/coro3"
+    rc=0; timeout 20 "$T/coro3" || rc=$?
+    if [ "$rc" = 0 ]; then ok "(6) an operator and a method replayed in a coroutine body"
+    else bad "(6) operators and methods in a coroutine body: exit $rc, want 0"; fi
+else
+    bad "(6) operators and methods in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro3.err")"
 fi
 
 # ── row 8 (6.8.0, B3): a struct parameter the body only reads is read where its argument lives ────────────
@@ -515,6 +647,24 @@ pmany 41
 WANT
     else
         bad "(8) the in-place shapes do not compile for aarch64: $(grep -m1 '^error' "$T/ipsa.err")"
+    fi
+    if CYRIUS_SYMS="$T/opsha.syms" "$A64" < "$T/opsh.cyr" > "$T/opsha" 2> "$T/opsha.err" && [ -s "$T/opsha" ] && [ -s "$T/opsha.syms" ]; then
+        while read -r f ceil; do
+            set -- $(span "$f" "$T/opsha.syms")
+            n=0
+            [ $# = 2 ] && n=$(((0x$2 - 0x$1) / 4))
+            if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(9) aarch64 $f: $n instructions"
+            else bad "(9) aarch64 $f: $n instructions (want 1..$ceil)"; fi
+        done <<'WANT'
+osub 48
+optr 55
+odot 37
+opair 37
+mlen 28
+mneg 42
+WANT
+    else
+        bad "(9) the operator and method shapes do not compile for aarch64: $(grep -m1 '^error' "$T/opsha.err")"
     fi
 fi
 

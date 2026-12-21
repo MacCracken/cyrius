@@ -9,6 +9,13 @@
 # 12, 16, 24 and 32 bytes, every receive of a struct result, every `return` a struct fn takes, a written parameter,
 # `&param`, an argument a later argument writes, nested replays, generics, methods, a closure in a replayed body, and
 # a replayed result as an operator's operand.
+# Since bite B4 an operator whose fn asked is replayed where it is written (`_inl_op`), and a method returning a struct
+# over 8 bytes (`_inl_meth`), a by-value `self` read in place like any struct parameter: the `b4` rows give each size
+# (8, 12, 16, 24 and 32 bytes), a scalar result and a scalar right operand, `*S` operands, `d = d - a`, chains,
+# parentheses, a field of the result, `return a - b;`, both operands through pointers and globals, a right operand that
+# writes the left, an operator fn writing or taking the address of its parameter, a nested replay, a generic's base and
+# instance, a closure, and every receive that reaches `_struct_call_into` (an assignment, a field, a struct literal, an
+# argument, a field of the call, `match f(..)`), each against the unmarked twin (a twin struct of the same layout).
 # Since bite B3 a struct parameter the body only reads is read where its argument lives, no copy made (`_ilsp_*`): the
 # `inplace` rows give each base an argument may name (a local, a field of one, a field through a `*T`, a global, a
 # field through a global pointer, a pointer local, one local for two parameters, the destination as an argument), and
@@ -253,6 +260,117 @@ fn np_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { r
 struct Wq { k: i64; m: i64; }
 var GW: *I3 = 0;
 fn Wq_add(a: Wq, b: Wq): i64 { GW.a = 500; return a.k + b.k; }
+
+# ── operators, methods returning a struct over 8 bytes, and every receive (B4) ─────────────────────
+# An operator whose fn asked (`#inline`) is replayed where it is written; its twin struct's (Ux, the same layout) is
+# called. Sizes 8 (by value), 12 and 16 (rax:rdx), 24 and 32 bytes (copied into the receive), a scalar result, a scalar
+# right operand, `*S` operands.
+struct Ox8 { a: i64; }
+struct Ux8 { a: i64; }
+struct Ox12 { a: i64; b: i32; }
+struct Ux12 { a: i64; b: i32; }
+struct Ox16 { a: i64; b: i64; }
+struct Ux16 { a: i64; b: i64; }
+struct Ov { x: f64; y: f64; z: f64; }
+struct Uv { x: f64; y: f64; z: f64; }
+struct Oq { a: i64; b: i64; c: i64; d: i64; }
+struct Uq { a: i64; b: i64; c: i64; d: i64; }
+struct Op2 { k: i64; pos: Ov; }
+#inline
+fn Ox8_sub(a: Ox8, b: Ox8): Ox8 { var r: Ox8; r.a = a.a - b.a * 3; return r; }
+fn Ux8_sub(a: Ux8, b: Ux8): Ux8 { var r: Ux8; r.a = a.a - b.a * 3; return r; }
+#inline
+fn Ox8_mul(a: Ox8, b: Ox8): i64 { return a.a * 100 + b.a; }
+fn Ux8_mul(a: Ux8, b: Ux8): i64 { return a.a * 100 + b.a; }
+#inline
+fn Ox12_add(a: Ox12, b: Ox12): Ox12 { var r: Ox12; r.a = a.a + b.a; r.b = a.b * 10 + b.b; return r; }
+fn Ux12_add(a: Ux12, b: Ux12): Ux12 { var r: Ux12; r.a = a.a + b.a; r.b = a.b * 10 + b.b; return r; }
+#inline
+fn Ox16_add(a: Ox16, b: Ox16): Ox16 { var r: Ox16; r.a = a.a + b.b; r.b = a.b - b.a; return r; }
+fn Ux16_add(a: Ux16, b: Ux16): Ux16 { var r: Ux16; r.a = a.a + b.b; r.b = a.b - b.a; return r; }
+#inline
+fn Ox16_sub(a: *Ox16, b: *Ox16): Ox16 { var r: Ox16; r.a = a.a - b.a; r.b = a.b - b.b; a.a = 0; return r; }   # `*S`: writes through
+fn Ux16_sub(a: *Ux16, b: *Ux16): Ux16 { var r: Ux16; r.a = a.a - b.a; r.b = a.b - b.b; a.a = 0; return r; }
+#inline
+fn Ov_sub(a: Ov, b: Ov): Ov { var r: Ov; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+fn Uv_sub(a: Uv, b: Uv): Uv { var r: Uv; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+#inline
+fn Ov_add(a: Ov, b: Ov): Ov { a.x = a.x + b.x; a.y = a.y + b.y; a.z = a.z + b.z; return a; }   # writes its parameter: copied
+fn Uv_add(a: Uv, b: Uv): Uv { a.x = a.x + b.x; a.y = a.y + b.y; a.z = a.z + b.z; return a; }
+#inline
+fn Ov_mul(a: Ov, b: Ov): f64 { return a.x * b.x + a.y * b.y + a.z * b.z; }   # a scalar result
+fn Uv_mul(a: Uv, b: Uv): f64 { return a.x * b.x + a.y * b.y + a.z * b.z; }
+#inline
+fn Ov_div(a: Ov, k: f64): Ov { var r: Ov; r.x = a.x / k; r.y = a.y / k; r.z = a.z / k; return r; }   # a scalar right operand
+fn Uv_div(a: Uv, k: f64): Uv { var r: Uv; r.x = a.x / k; r.y = a.y / k; r.z = a.z / k; return r; }
+#inline
+fn Oq_add(a: Oq, b: Oq): Oq { var p: *Oq = &a; var r: Oq = b; r.a = p.a + b.d; r.d = a.d + b.a; return r; }   # &param
+fn Uq_add(a: Uq, b: Uq): Uq { var p: *Uq = &a; var r: Uq = b; r.a = p.a + b.d; r.d = a.d + b.a; return r; }
+#inline
+fn Oq_sub(a: Oq, b: Oq): Oq { return oq_neg(a) + b; }   # a nested replay: the body's own operator and call
+fn Uq_sub(a: Uq, b: Uq): Uq { return uq_neg(a) + b; }
+#inline
+fn oq_neg(a: Oq): Oq { var r: Oq; r.a = 0 - a.a; r.b = 0 - a.b; r.c = 0 - a.c; r.d = 0 - a.d; return r; }
+fn uq_neg(a: Uq): Uq { var r: Uq; r.a = 0 - a.a; r.b = 0 - a.b; r.c = 0 - a.c; r.d = 0 - a.d; return r; }
+fn ov(x: f64, y: f64, z: f64): Ov { var r: Ov; r.x = x; r.y = y; r.z = z; return r; }
+fn uv(x: f64, y: f64, z: f64): Uv { var r: Uv; r.x = x; r.y = y; r.z = z; return r; }
+fn ovs(a: Ov): i64 { return f64_to(a.x * 10000.0 + a.y * 100.0 + a.z); }
+fn uvs(a: Uv): i64 { return f64_to(a.x * 10000.0 + a.y * 100.0 + a.z); }
+fn oqs(a: Oq): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
+fn uqs(a: Uq): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
+fn ov_back(a: Ov, b: Ov): Ov { return a - b; }   # `return a - b;` from a struct fn
+fn uv_back(a: Uv, b: Uv): Uv { return a - b; }
+var GOV: Ov = Ov { 9.0, 8.0, 7.0 };
+var GUV: Uv = Uv { 9.0, 8.0, 7.0 };
+var GOP: *Ov = 0;
+var GUP: *Uv = 0;
+fn ov_bump(p: *Ov): Ov { p.x = p.x + 100.0; return ov(1.0, 1.0, 1.0); }   # an argument that writes the left operand
+fn uv_bump(p: *Uv): Uv { p.x = p.x + 100.0; return uv(1.0, 1.0, 1.0); }
+# A generic operator fn: its base at a scalar right operand, its instance at a struct one (6.7.16's D85 (a)).
+struct Gk { a: i64; b: i64; c: i64; }
+struct Uk { a: i64; b: i64; c: i64; }
+struct Gp { x: i64; y: i64; }
+#inline
+fn Gk_add<T>(l: Gk, r: T): Gk { var o: Gk; o.a = l.a + sizeof(T); o.b = l.b * 2; o.c = l.c; return o; }
+fn Uk_add<T>(l: Uk, r: T): Uk { var o: Uk; o.a = l.a + sizeof(T); o.b = l.b * 2; o.c = l.c; return o; }
+# Methods returning a struct over 8 bytes, and a by-value `self` read in place.
+impl Ov {
+    #inline
+    fn neg(self: Ov): Ov { var r: Ov; r.x = 0.0 - self.x; r.y = 0.0 - self.y; r.z = 0.0 - self.z; return r; }
+    #inline
+    fn len2(self: Ov): f64 { return self.x * self.x + self.y * self.y + self.z * self.z; }
+    #inline
+    fn half(self: Ov): Ox16 { var r: Ox16; r.a = f64_to(self.x) / 2; r.b = f64_to(self.y) / 2; return r; }   # 9-16 bytes
+    #inline
+    fn grow(self: Ov, k: f64): f64 { self.x = self.x + k; return self.x + self.y; }   # a written self: copied
+    #inline
+    fn sk(self: Ov, k: i64): f64 { return self.x + f64_from(k); }
+    #inline
+    fn ptr(self): Ov { var r: Ov; r.x = self.x + 1.0; r.y = self.y; r.z = self.z; return r; }   # `self` a pointer
+}
+impl Uv {
+    fn neg(self: Uv): Uv { var r: Uv; r.x = 0.0 - self.x; r.y = 0.0 - self.y; r.z = 0.0 - self.z; return r; }
+    fn len2(self: Uv): f64 { return self.x * self.x + self.y * self.y + self.z * self.z; }
+    fn half(self: Uv): Ux16 { var r: Ux16; r.a = f64_to(self.x) / 2; r.b = f64_to(self.y) / 2; return r; }
+    fn grow(self: Uv, k: f64): f64 { self.x = self.x + k; return self.x + self.y; }
+    fn sk(self: Uv, k: i64): f64 { return self.x + f64_from(k); }
+    fn ptr(self): Uv { var r: Uv; r.x = self.x + 1.0; r.y = self.y; r.z = self.z; return r; }
+}
+fn ov_bmp(p: *Ov): i64 { p.x = p.x + 50.0; return 2; }
+fn uv_bmp(p: *Uv): i64 { p.x = p.x + 50.0; return 2; }
+# The receives of a free call's struct result that reach `_struct_call_into` (assign, a field, a struct literal, an
+# argument, `(f(..)).x`, `f(..).x`, `match f(..)`), each with a marked callee.
+#
+struct Hov { k: i64; v: Ov; }
+struct Huv { k: i64; v: Uv; }
+#inline
+fn mkov(k: f64): Ov { var r: Ov; r.x = k; r.y = k + 1.0; r.z = k + 2.0; return r; }
+fn mkuv(k: f64): Uv { var r: Uv; r.x = k; r.y = k + 1.0; r.z = k + 2.0; return r; }
+enum Ev: union { EvV(Ov) = 3; EvN(i64); EvZ(); }
+#inline
+fn mkev(k: i64): Ev { if (k == 0) { return EvV(mkov(4.0)); } if (k == 1) { return EvN(41); } return EvZ(); }
+fn mkev_n(k: i64): Ev { if (k == 0) { return EvV(mkov(4.0)); } if (k == 1) { return EvN(41); } return EvZ(); }
+fn evs(e: Ev): i64 { match e { EvV(v) => { return ovs(v); } EvN(n) => { return n; } EvZ() => { return 7; } } return 0 - 1; }
 
 fn sum3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
 fn sumq(a: Q4): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
@@ -589,6 +707,177 @@ fn inplace(): i64 {
     return 0;
 }
 
+fn b4ops(): i64 {
+    # 8 bytes: by value, a struct and a scalar result
+    var o1: Ox8; o1.a = 50;
+    var o2: Ox8; o2.a = 4;
+    var u1: Ux8; u1.a = 50;
+    var u2: Ux8; u2.a = 4;
+    var o3: Ox8 = o1 - o2;
+    var u3: Ux8 = u1 - u2;
+    assert_eq(o3.a, u3.a, "B4: an 8-byte operator (twin)");
+    assert_eq(o3.a, 38, "B4: an 8-byte operator");
+    assert_eq(o1 * o2, u1 * u2, "B4: a scalar result of 8-byte operands (twin)");
+    assert_eq((o1 - o2 - o2).a, 26, "B4: an 8-byte chain, a field of it");
+    # 12 and 16 bytes: rax:rdx
+    var p1: Ox12; p1.a = 7; p1.b = 2;
+    var p2: Ox12; p2.a = 30; p2.b = 5;
+    var q1: Ux12; q1.a = 7; q1.b = 2;
+    var q2: Ux12; q2.a = 30; q2.b = 5;
+    var p3: Ox12 = p1 + p2;
+    var q3: Ux12 = q1 + q2;
+    assert_eq(p3.a * 1000 + p3.b, q3.a * 1000 + q3.b, "B4: a 12-byte operator (twin)");
+    p3 = p3 + p1;
+    q3 = q3 + q1;
+    assert_eq(p3.a * 1000 + p3.b, q3.a * 1000 + q3.b, "B4: a 12-byte operator, the destination its operand (twin)");
+    assert_eq(p3.a * 1000 + p3.b, 44252, "B4: a 12-byte operator, the destination its operand");
+    var r1: Ox16; r1.a = 5; r1.b = 9;
+    var r2: Ox16; r2.a = 1; r2.b = 2;
+    var s1: Ux16; s1.a = 5; s1.b = 9;
+    var s2: Ux16; s2.a = 1; s2.b = 2;
+    var r3: Ox16 = r1 + r2 + r1;
+    var s3: Ux16 = s1 + s2 + s1;
+    assert_eq(r3.a * 100 + r3.b, s3.a * 100 + s3.b, "B4: a 16-byte chain (twin)");
+    assert_eq((r1 + r2).b, (s1 + s2).b, "B4: a 16-byte operator's field (twin)");
+    var r4: Ox16 = r1 - r2;   # `*S` operands: the left one written through
+    var s4: Ux16 = s1 - s2;
+    assert_eq(r4.a * 100 + r4.b + r1.a * 10000, s4.a * 100 + s4.b + s1.a * 10000, "B4: `*S` operands, a write through one (twin)");
+    assert_eq(r1.a, 0, "B4: `*S` operands, the write reaches the caller");
+    # 24 bytes: the issue's operator
+    var a: Ov = ov(1.0, 2.0, 3.0);
+    var b: Ov = ov(10.0, 20.0, 30.0);
+    var ua: Uv = uv(1.0, 2.0, 3.0);
+    var ub: Uv = uv(10.0, 20.0, 30.0);
+    var d: Ov = b - a;
+    var ud: Uv = ub - ua;
+    assert_eq(ovs(d), uvs(ud), "B4: a 24-byte operator (twin)");
+    assert_eq(ovs(d), 91827, "B4: a 24-byte operator");
+    d = d - a;
+    ud = ud - ua;
+    assert_eq(ovs(d), uvs(ud), "B4: `d = d - a` (twin)");
+    d = a - d;
+    ud = ua - ud;
+    assert_eq(ovs(d), uvs(ud), "B4: `d = a - d` (twin)");
+    assert_eq(ovs(b - a - a), uvs(ub - ua - ua), "B4: a chain as an argument (twin)");
+    assert_eq(ovs(b - (a - b)), uvs(ub - (ua - ub)), "B4: a parenthesised right operand (twin)");
+    assert_eq(f64_to((b - a).y), f64_to((ub - ua).y), "B4: a field of the result (twin)");
+    assert_eq(ovs(ov_back(b, a)), uvs(uv_back(ub, ua)), "B4: `return a - b;` from a struct fn (twin)");
+    assert_eq(f64_to(b * a), f64_to(ub * ua), "B4: a scalar result (twin)");
+    assert_eq(f64_to(b * a), 140, "B4: a scalar result");
+    assert_eq(f64_to(b * a + a * a), 154, "B4: scalar results added");
+    assert_eq(ovs(b / 2.0), uvs(ub / 2.0), "B4: a scalar right operand (twin)");
+    assert_eq(ovs(b - a / 2.0), uvs(ub - ua / 2.0), "B4: a right operand that is a term (twin)");
+    assert_eq(ovs(b - a / 2.0), 96928, "B4: a right operand that is a term");
+    assert_eq(ovs(b + a), uvs(ub + ua), "B4: an operator fn writing its parameter (twin)");
+    assert_eq(ovs(b), 102030, "B4: an operator fn writing its parameter: the operand unwritten");
+    assert_eq(ovs(mkov(1.0) - mkov(5.0)), uvs(mkuv(1.0) - mkuv(5.0)), "B4: replayed results as both operands (twin)");
+    assert_eq(ovs(a.neg() - b), uvs(ua.neg() - ub), "B4: a method's result as the left operand (twin)");
+    assert_eq(ovs(GOV - a), uvs(GUV - ua), "B4: a global operand (twin)");
+    var h: Op2; h.k = 1; h.pos = b;
+    var hp: *Op2 = &h;
+    var hu: Huv; hu.k = 1; hu.v = ub;
+    var hup: *Huv = &hu;
+    assert_eq(ovs(hp.pos - a), uvs(hup.v - ua), "B4: a field through a pointer, the left operand (twin)");
+    assert_eq(ovs(a - hp.pos), uvs(ua - hup.v), "B4: a field through a pointer, the right operand (twin)");
+    assert_eq(ovs(h.pos - hp.pos), 0, "B4: a field and the same field through a pointer");
+    # the right operand writes the left: the left one is copied where it stands, as the call copies it
+    var c: Ov = ov(1.0, 2.0, 3.0);
+    var uc: Uv = uv(1.0, 2.0, 3.0);
+    var e: Ov = c - ov_bump(&c);
+    var ue: Uv = uc - uv_bump(&uc);
+    assert_eq(ovs(e), uvs(ue), "B4: the right operand writes the left (twin)");
+    assert_eq(ovs(e), 102, "B4: the right operand writes the left");
+    assert_eq(f64_to(c.x), 101, "B4: the right operand's write stays");
+    # 32 bytes: `&param`, a nested replay with its own operator
+    var w: Oq; w.a = 1; w.b = 2; w.c = 3; w.d = 4;
+    var uw: Uq; uw.a = 1; uw.b = 2; uw.c = 3; uw.d = 4;
+    var w2: Oq = w + w;
+    var uw2: Uq = uw + uw;
+    assert_eq(oqs(w2), uqs(uw2), "B4: a 32-byte operator taking `&param` (twin)");
+    assert_eq(oqs(w2), 5020305, "B4: a 32-byte operator taking `&param`");
+    assert_eq(oqs(w - w2), uqs(uw - uw2), "B4: a nested replay with its own operator (twin)");
+    # a generic operator fn: its base, its instance
+    var gk: Gk; gk.a = 1; gk.b = 2; gk.c = 3;
+    var uk: Uk; uk.a = 1; uk.b = 2; uk.c = 3;
+    var gp: Gp; gp.x = 5; gp.y = 6;
+    var gk2: Gk = gk + 7;
+    var uk2: Uk = uk + 7;
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, uk2.a * 10000 + uk2.b * 100 + uk2.c, "B4: a generic operator fn's base (twin)");
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, 90403, "B4: a generic operator fn's base");
+    gk2 = gk + gp;
+    uk2 = uk + gp;
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, uk2.a * 10000 + uk2.b * 100 + uk2.c, "B4: a generic operator fn's instance (twin)");
+    assert_eq(gk2.a * 10000 + gk2.b * 100 + gk2.c, 170403, "B4: a generic operator fn's instance");
+    # statements, a closure's capture
+    var cl = |k| { var z: Ov = a - b; return f64_to(z.x) + k; };
+    assert_eq(fncall1(cl, 50), 41, "B4: an operator in a closure on a capture");
+    return 0;
+}
+fn b4meth(): i64 {
+    var a: Ov = ov(1.0, 2.0, 3.0);
+    var ua: Uv = uv(1.0, 2.0, 3.0);
+    var n: Ov = a.neg();
+    var un: Uv = ua.neg();
+    assert_eq(ovs(n), uvs(un), "B4: a method returning 24 bytes (twin)");
+    assert_eq(ovs(n), 0 - 10203, "B4: a method returning 24 bytes");
+    n = n.neg();
+    un = un.neg();
+    assert_eq(ovs(n), uvs(un), "B4: `n = n.neg()` (twin)");
+    assert_eq(ovs(a.neg().neg()), uvs(ua.neg().neg()), "B4: a chain of methods (twin)");
+    assert_eq(f64_to(a.neg().y), f64_to(ua.neg().y), "B4: a field of a method's result (twin)");
+    a.neg();
+    assert_eq(ovs(a), 10203, "B4: a method's result as a statement");
+    var hf: Ox16 = a.half();
+    var uhf: Ux16 = ua.half();
+    assert_eq(hf.a * 100 + hf.b, uhf.a * 100 + uhf.b, "B4: a method returning 16 bytes (twin)");
+    assert_eq(a.half().b, ua.half().b, "B4: a field of a 16-byte method result (twin)");
+    assert_eq(f64_to(a.len2()), f64_to(ua.len2()), "B4: a by-value self read (twin)");
+    assert_eq(f64_to(a.len2()), 14, "B4: a by-value self read");
+    var h: Hov; h.k = 0; h.v = a;
+    var hu: Huv; hu.k = 0; hu.v = ua;
+    assert_eq(f64_to(h.v.len2()), f64_to(hu.v.len2()), "B4: a field's by-value self (twin)");
+    var hp: *Hov = &h;
+    assert_eq(f64_to(hp.v.len2()), 14, "B4: a by-value self through a pointer");
+    GOP = &a;
+    GUP = &ua;
+    assert_eq(f64_to(GOV.len2()), f64_to(GUV.len2()), "B4: a global's by-value self (twin)");
+    assert_eq(f64_to(a.grow(5.0)), f64_to(ua.grow(5.0)), "B4: a written self (twin)");
+    assert_eq(ovs(a), 10203, "B4: a written self: the receiver unwritten");
+    assert_eq(f64_to(a.sk(ov_bmp(&a))), f64_to(ua.sk(uv_bmp(&ua))), "B4: an argument writes the receiver (twin)");
+    a.x = 1.0;
+    assert_eq(f64_to(a.sk(ov_bmp(&a))), 3, "B4: an argument writes the receiver");
+    a.x = 1.0;
+    ua.x = 1.0;
+    assert_eq(ovs(a.ptr()), uvs(ua.ptr()), "B4: a pointer self, a 24-byte result (twin)");
+    var pa: *Ov = &a;
+    assert_eq(ovs(pa.neg()), 0 - 10203, "B4: a method on a pointer local");
+    return 0;
+}
+fn b4recv(): i64 {
+    var d: Ov = mkov(1.0);
+    d = mkov(4.0);   # assign.cyr: into a struct variable
+    var ud: Uv = mkuv(1.0);
+    ud = mkuv(4.0);
+    assert_eq(ovs(d), uvs(ud), "B4 receive: an assignment (twin)");
+    var h: Hov; h.k = 9;
+    h.v = mkov(2.0);   # field.cyr: into a field
+    assert_eq(ovs(h.v), 20304, "B4 receive: a field");
+    var g: Hov = Hov { 3, mkov(5.0) };   # struct_lit.cyr: a literal's field
+    assert_eq(g.k * 1000000 + ovs(g.v), 3050607, "B4 receive: a struct literal's field");
+    assert_eq(ovs(mkov(6.0)), 60708, "B4 receive: an argument");
+    assert_eq(f64_to(mkov(7.0).z), 9, "B4 receive: a field of the call");
+    assert_eq(f64_to((mkov(8.0)).y), 9, "B4 receive: a field of the parenthesised call");
+    assert_eq(f64_to(mkov(1.0).len2()), 14, "B4 receive: a method of the call");
+    var k = 0;
+    match mkev(0) { EvV(v) => { k = ovs(v); } EvN(x) => { k = x; } EvZ() => { k = 7; } }
+    var k2 = 0;
+    match mkev_n(0) { EvV(v) => { k2 = ovs(v); } EvN(x) => { k2 = x; } EvZ() => { k2 = 7; } }
+    assert_eq(k, k2, "B4 receive: `match f(..)` (twin)");
+    assert_eq(k, 40506, "B4 receive: `match f(..)`");
+    assert_eq(evs(mkev(1)) * 10 + evs(mkev(2)), 417, "B4 receive: an enum result as an argument");
+    return 0;
+}
+
 alloc_init();
 small();
 pair();
@@ -599,4 +888,7 @@ wide();
 others();
 opers();
 inplace();
+b4ops();
+b4meth();
+b4recv();
 var r = assert_summary();

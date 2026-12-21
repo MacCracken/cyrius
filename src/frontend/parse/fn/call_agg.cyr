@@ -329,6 +329,7 @@ fn _ret_small_struct(S, fi): i64 {
 #             (`_sc_*` in parse/state.cyr) a destination matches with `_sc_whole`
 # At top level there is no frame: a >16 B call is refused here; a 9-16 B one is recorded without
 # a temp, and a destination that needs storage refuses it. CHANGELOG [6.6.6]
+var _sc_np = 0;   # 6.8.0 (B4): 1 = the call is replayed (`_inl_meth_ok`, `_inl_op_ok`): its temp gets no hidden pointer pushed
 fn _sc_pre(S, fi, noff, beg): i64 {
     _sc_n0 = 0;
     if (_pe_vret(S, fi) == 1) {   # 6.7.12: a Win64 vector result's hidden pointer
@@ -344,6 +345,7 @@ fn _sc_pre(S, fi, noff, beg): i64 {
     }
     if (cls == 1) { if (beg != _sc_want) { return 0 - 1; } }
     var t = _agg_temp(S, GFRS(S, fi));
+    if (_sc_np == 1) { return t; }   # 6.8.0: the replay's `return` copies into it (`_inl_dst`)
     if (cls == 2) { if (_AARCH64_BACKEND == 0) {
             EFLADDR(S, t);
             EPUSHR(S);

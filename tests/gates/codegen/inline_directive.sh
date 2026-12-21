@@ -34,6 +34,11 @@
 # mutant: copy_uncaptured src/frontend/parse/fn/inline.cyr _inl_cap_copied "    if (_local_is_sptr_param(S, li) == 0) { return 0; }" => "    return 0;" -> "axis2: a #inline with a struct parameter was refused"
 # mutant: generic_takes_struct src/frontend/parse/fn/inline.cyr _inl_auto "    if (_inl_param_why(S) != 0) { return 0; }" => "    if (_inl_param_why(S) == 6) { return 0; }" -> "axis2: a #inline with no #inline: a small generic given a struct is a call: 0 calls of f$P3 left, expected 1"
 # mutant: caller_pure src/frontend/parse/fn/inline.cyr _inl_ctx "_cur_fn_is_pure = 0;" => "" -> "axis5: a #pure caller is not judged by its own calls alone"
+# 6.8.0 (B4): an operator and a method returning a struct over 16 bytes replayed; an operator fn that did not ask a call.
+# mutant: op_not_replayed src/frontend/parse/fn/inline.cyr _inl_op_ok "    if (_inl_w(rec, 1) != 2) { return 0; }" => "    return 0;" -> "axis2: a #inline with an operator returning a struct over 16 bytes: 1 calls of P3_sub left, expected 0"
+# mutant: op_unasked src/frontend/parse/fn/inline.cyr _inl_op_ok "    if ((_inl_w(rec, 0) & 1) == 0) { return 0; }\n" => "" -> "axis2: a #inline with no #inline: an operator fn is a call"
+# mutant: meth_late src/frontend/parse/decl/field.cyr _field_load_on "        if (_ret_agg_class(S, mfi) == 2) { m_il = _inl_meth_ok(S, mfi); }" => "" -> "axis2: a #inline with a method returning a struct over 16 bytes: 1 calls of P3_neg left, expected 0"
+# mutant: meth_pair_unasked src/frontend/parse/fn/inline.cyr _inl_meth "    if (_ret_agg_class(S, fi) == 2) { return 0; }   # decided before its temp, in the method arm" => "    if (_ret_agg_class(S, fi) != 0) { return 0; }" -> "axis2: a #inline with a method returning 9 to 16 bytes: 1 calls of P2_sw left, expected 0"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: inline_directive: cannot cd to $R"; exit 1; }
@@ -183,6 +188,41 @@ takes "a struct parameter and result over 16 bytes" 42 f 0 'struct P3 { a: i64; 
 #inline
 fn f(p: P3, k): P3 { var r: P3 = p; r.c = r.a * k + r.b; return r; }
 fn main(): i64 { var p: P3 = P3 { 4, 2, 0 }; var q: P3 = f(p, 10); return q.c; }
+var e = main();
+syscall(60, e);'
+# 6.8.0 (B4): an operator whose fn asked is replayed where it is written, and a method returning a struct over 8 bytes;
+# an operator fn that did not ask stays a call (a2), even a small generic one, whose free call is replayed unasked.
+takes "an operator returning a struct over 16 bytes" 33 P3_sub 0 'struct P3 { a: i64; b: i64; c: i64; }
+#inline
+fn P3_sub(x: P3, y: P3): P3 { var r: P3; r.a = x.a - y.a; r.b = x.b - y.b; r.c = x.c - y.c; return r; }
+fn main(): i64 { var p: P3 = P3 { 40, 20, 9 }; var q: P3 = P3 { 1, 2, 3 }; var d: P3 = p - q; return d.a - d.c; }
+var e = main();
+syscall(60, e);'
+takes "an operator returning a word" 31 P2_mul 0 'struct P2 { a: i64; b: i64; }
+#inline
+fn P2_mul(x: P2, y: P2): i64 { return x.a * y.a + x.b * y.b; }
+fn main(): i64 { var p: P2 = P2 { 3, 4 }; var q: P2 = P2 { 5, 4 }; return p * q; }
+var e = main();
+syscall(60, e);'
+takes "a method returning a struct over 16 bytes" 12 P3_neg 0 'struct P3 { a: i64; b: i64; c: i64; }
+impl P3 {
+    #inline
+    fn neg(self: P3): P3 { var r: P3; r.a = 0 - self.a; r.b = 0 - self.b; r.c = 0 - self.c; return r; }
+}
+fn main(): i64 { var p: P3 = P3 { 4, 2, 9 }; var n: P3 = p.neg(); return n.a + n.b + n.c + 27; }
+var e = main();
+syscall(60, e);'
+takes "a method returning 9 to 16 bytes" 11 P2_sw 0 'struct P2 { a: i64; b: i64; }
+impl P2 {
+    #inline
+    fn sw(self: P2): P2 { var r: P2; r.a = self.b; r.b = self.a; return r; }
+}
+fn main(): i64 { var p: P2 = P2 { 1, 9 }; var n: P2 = p.sw(); return n.a + n.b + 1; }
+var e = main();
+syscall(60, e);'
+takes "no #inline: an operator fn is a call" 33 P3_sub 1 'struct P3 { a: i64; b: i64; c: i64; }
+fn P3_sub<T>(x, y: T): i64 { return 33; }
+fn main(): i64 { var p: P3 = P3 { 40, 20, 9 }; return p - 5; }
 var e = main();
 syscall(60, e);'
 takes "no #inline: a small generic given a struct is a call" 9 'f$P3' 1 'struct P3 { a: i64; b: i64; c: i64; }

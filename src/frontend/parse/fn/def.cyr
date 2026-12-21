@@ -7368,7 +7368,11 @@ fn _opi_arg(pk): i64 {
     if (pk == 1) { return _opi_r; }
     return 0 - 1;
 }
+var _op_inf0 = 0 - 8;   # 6.8.0 (B4): what `_op_gen_head` inferred, as `_gh_inf0` / `_gh_inf1` a call's (`_inl_op`)
+var _op_inf1 = 0 - 8;
 fn _op_gen_head(S, fi, beg, opti): i64 {
+    _op_inf0 = 0 - 8;
+    _op_inf1 = 0 - 8;
     if (_MONOMORPH_OK == 0) { return fi; }
     if (fi < 0) { return fi; }
     if (GFTP(S, fi) == 0) { return fi; }
@@ -7379,6 +7383,8 @@ fn _op_gen_head(S, fi, beg, opti): i64 {
     _gi_sc = 0;
     var c0 = _op_gen_bind(S, fi, beg, opti, e, 0);
     var c1 = _op_gen_bind(S, fi, beg, opti, e, 1);
+    _op_inf0 = c0;
+    _op_inf1 = c1;
     STI(S, opti);
     var ofi = _op_gen_pick(S, fi, c0, c1);
     STI(S, sv);

@@ -757,6 +757,7 @@ fn EMIT_OP_DISPATCH(S, stype, op_str, op_len, beg): i64 {
     # For struct vars, push address instead of value (6.6.20: and for a `*S` operand at any size)
     var svar = _op_lhs_sv(S, ofp, beg, opti);
     _op_lhs_check(S, ofp, stype, beg);   # 6.7.3
+    if (_inl_op_ok(S, ofp) == 1) { return _op_inl_small(S, ofp, svar, beg, opti); }   # 6.8.0 (B4): its `#inline` body
     _OP_OPERAND_ADDR(S, svar, ofp, 0);
     EPUSHR(S);
     _op_lhs_snap(S, ofp);   # 6.7.7: a by-value operand the right one may write is copied here
@@ -796,6 +797,27 @@ fn EMIT_OP_DISPATCH(S, stype, op_str, op_len, beg): i64 {
     # as an integer, `q * q < 3.0` compared them, and `(q * q) * 2.0` was 0. CHANGELOG [6.7.23]
     _call_ret_flt(S, GFRS(S, ofi));
     _sc_post_small(S, ofi, opnoff, beg);   # 6.6.11: a <= 8 B struct result, for the destination's type check
+    return 0;
+}
+# 6.8.0 (B4) — the dispatch above with the operator fn `fi` replayed (`_inl_op`): the result typed as its call's.
+fn _op_inl_small(S, fi, svar, beg, opti): i64 {
+    _inl_op(S, fi, svar, beg, opti, 0 - 1);
+    SESTYPE(S, 0);
+    SPSC(S, _fn_ret_ps(fi));
+    _call_ret_flt(S, GFRS(S, fi));
+    _sc_post_small(S, fi, L64(_fnt_names + fi * 8), beg);
+    return 0;
+}
+# ... and `_EMIT_OP_DISPATCH_AGG`'s: a struct result over 8 B, in the temp `_sc_pre` gives it with no hidden pointer
+# pushed (`_sc_np`), or (9-16 B, none asked for) left in rax:rdx. `noff` names the call for its record.
+fn _op_inl_agg(S, fi, noff, svar, beg, opti): i64 {
+    _sc_np = 1;
+    var t = _sc_pre(S, fi, noff, beg);
+    _sc_np = 0;
+    _inl_op(S, fi, svar, beg, opti, t);
+    SESTYPE(S, 0);
+    SPSC(S, 0);
+    _sc_post(S, fi, noff, beg, t);
     return 0;
 }
 
@@ -878,6 +900,7 @@ fn _EMIT_OP_DISPATCH_AGG(S, stype, op_str, op_len, beg, gfi): i64 {
     if (gfi != ofi) { ofi = gfi; opnoff = L64(_fnt_names + ofi * 8); }   # 6.7.16: `gfi`, a generic one's instance
     var svar = _op_lhs_sv(S, ofi, beg, opti);   # GESVAR, or (6.6.20) a `*S` operand's address
     _op_lhs_check(S, ofi, stype, beg);   # 6.7.3
+    if (_inl_op_ok(S, ofi) == 1) { return _op_inl_agg(S, ofi, opnoff, svar, beg, opti); }   # 6.8.0 (B4)
     var park = 0 - 1;
     if (svar == 0 - 1) { park = _op_park_lhs(S, ofi); }
     var tn = _tsc_n;
