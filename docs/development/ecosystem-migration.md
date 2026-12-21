@@ -462,7 +462,11 @@ changes (measured).
 Through 6.7.24 the `T = i64` instance used the field's first word, silently, and `var h: *T = o.s;` warned *assigning
 non-pointer to typed pointer* at the base of a generic only ever called at a struct T (it no longer does). Call it at a
 struct T. A `T`-typed field and a field of 8 B or less keep their word. No file in the cyrius repo but the release's own
-test rows, and none in the twelve folded stdlib libraries, changes (measured).
+test rows, and none in the twelve folded stdlib libraries, changes (measured). The receiver is read as a `p: *O`
+parameter's wherever it points at an `O` (the 6.8.0 fval review): a `*O` global (`return GP.s;`) or `var lp: *O` local,
+`(*GP).s`, a known `&f` call (`fncall0(&gpo).s`, `callptr(&gpo).s`), a stepped pointer (`(GP + 0).s`), and a struct
+method result through one (`return GPQ.dup();` of a `*P3` global, which 6.7.24 also let through) — each stops compiling
+at a scalar T the same way. An operand (`var y: T = GP + 1;`) steps the pointer and stays a word.
 
 #### A struct-returning fn returns a global's or a struct-typed field's value as a copy (a35)
 
