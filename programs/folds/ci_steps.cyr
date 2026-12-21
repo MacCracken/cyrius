@@ -23,10 +23,10 @@
 # unless include_release.
 #
 # Output (to `out_fd`): one line per step, OK / FAIL (SKIP only for a step that fails because sudo
-# needs a password — a runner package install that cannot run here; named, never counted as a
-# pass), `[workflow] [job] [shell] name | last output line`; a failing continue-on-error step is a
-# NON-GATING FAIL line. With list_only, the steps and shells and nothing run. ci_run answers 1 when
-# any gating step failed, else 0.
+# cannot run here — it needs a password, or it is not setuid root inside a user namespace (6.8.0):
+# a runner package install; named, never counted as a pass), `[workflow] [job] [shell] name | last
+# output line`; a failing continue-on-error step is a NON-GATING FAIL line. With list_only, the
+# steps and shells and nothing run. ci_run answers 1 when any gating step failed, else 0.
 #
 # The environment each step gets is `env` (the caller's) with RUNNER_TEMP set and GITHUB_ENV /
 # GITHUB_PATH / GITHUB_OUTPUT / GITHUB_STEP_SUMMARY defaulted into it, then the workflow's, the
@@ -43,6 +43,19 @@
 # goldens are a PyYAML oracle's). CHANGELOG [6.7.17]
 
 include "programs/dev/helper_common.cyr"
+
+# 1 when a step's output says sudo cannot run here: it needs a password (a plain unprivileged run), or
+# it is not setuid root (inside `unshare --user`, where /usr/bin/sudo and /etc/sudo.conf read as owned
+# by the overflow uid: "sudo: /etc/sudo.conf is owned by uid 65534, should be 0", "sudo: /usr/bin/sudo
+# must be owned by uid 0 and have the setuid bit set"). Either way the step is a runner package
+# install that cannot run here. Each match is sudo's own wording: a bare "should be 0" would turn a
+# test step's own failure message into a SKIP. CHANGELOG [6.8.0]
+fn _ci_sudo_refused(out): i64 {
+    if (hc_has(out, "sudo: a password is required") == 1) { return 1; }
+    if (hc_has(out, "must be owned by uid 0 and have the setuid bit set") == 1) { return 1; }
+    if (hc_has(out, "sudo.conf is owned by uid") == 1) { return 1; }
+    return 0;
+}
 
 # Python str.lstrip(' ') length: the leading spaces of a line.
 fn _ci_indent(l): i64 {
@@ -708,7 +721,7 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                 var ok = 0;
                 if (timed == 0 && rc == 0) { ok = 1; }
                 var lsb = hc_sb();
-                if (ok == 0 && hc_has(out, "sudo: a password is required") == 1) {
+                if (ok == 0 && _ci_sudo_refused(out) == 1) {
                     _ci_head(lsb, "SKIP", base, jobn, shk, name);
                     hc_sbc(lsb, "needs sudo (a CI-runner package install) — cannot run here\n");
                     _ci_put(out_fd, hc_sbend(lsb));
