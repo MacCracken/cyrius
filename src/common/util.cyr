@@ -2530,6 +2530,33 @@ fn _unp_say(): i64 {
     }
     return 0;
 }
+# ⛔ 6.8.0 — A STATEMENT THE SKIP REPORTED IS NOT REPORTED AGAIN BY THE READ. A stub's skipped base reports a rebound
+# T-typed name's `x.f` at its statement in the parser's words (6.7.17's D1, `_rbs_tok`), and the read of that body after
+# the image (`_unp_run`) parsed the same statement for its syntax and said its error too: `|x| { x.z; return 1; }` in a
+# never-called stub was *no struct type in scope for 'x'; a '.field' assignment ..* and *expected '=', got ';'* at
+# one token, where a called stub's instance says the first alone (its latch swallows the rest of the statement). The
+# reported statements' token spans (`_unp_hv`, first and last token pairs): a report the read would say inside one is
+# latched as said (`_unp_hush`). CHANGELOG [6.8.0]
+var _unp_hv = 0;
+fn _unp_hv_add(lo, hi): i64 {
+    if (_unp_hv == 0) { _unp_hv = vec_new(); }
+    vec_push(_unp_hv, lo);
+    vec_push(_unp_hv, hi);
+    return 0;
+}
+# 1 = the read is at a token of a statement the skip reported: the caller latches and says nothing.
+fn _unp_hush(S): i64 {
+    if (_unp_on == 0) { return 0; }
+    if (_unp_hv == 0) { return 0; }
+    var g = GTI(S);
+    var n = vec_len(_unp_hv);
+    var i = 0;
+    while (i < n) {
+        if (g >= vec_get(_unp_hv, i)) { if (g <= vec_get(_unp_hv, i + 1)) { return 1; } }
+        i = i + 2;
+    }
+    return 0;
+}
 fn _ew(b, n): i64 {
     if (_ew_mute == 1) { if (_ew_say == 0) { return n; } }
     if (_eb_on == 1) { return _eb_put(b, n); }
@@ -4105,6 +4132,7 @@ fn WARN_AT(S, ti, msg, len): i64 {
 
 fn ERR(S): i64 {
     if (_err_once(S, 1) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat (`_err_dup`)
+    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement
     _unp_say();   # 6.7.17: a syntax error, said by a never-parsed body's read too
     var typ = PEEKT(S);
     _ew("error:", 6);
@@ -4221,6 +4249,7 @@ fn ERR_EXPECT(S, expected_type): i64 {
     # 6.7.16: `load64<i64>(p)` (_ngt_callee_lt, parse/builtin.cyr)
     if (expected_type == 10) { if (_ngt_callee_lt(S) == 1) { return 0; } }
     if (_err_once(S, expected_type * 8 + 2) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat
+    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement
     _unp_say();   # 6.7.17: a syntax error, said by a never-parsed body's read too
     var got = PEEKT(S);
     _ew("error:", 6);

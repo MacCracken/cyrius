@@ -30,6 +30,7 @@
 # MUTATION PROOF: restore the `dce_has_us == 0` + bitmap skip in src/main.cyr and
 # case 1 goes RED for gg / victim / abcdefghij / a while the underscore case stays
 # green — which is exactly the filed truth table.
+# mutant: M-NH1 src/common/util.cyr ERR_EXPECT "    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement" => "" -> "NH1"
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -311,6 +312,19 @@ npok NU8 "D110's boundary: a global declared after the first statement, below th
 ${MN}var LATE = 4;
 " 3
 [ "$((NPN - NUN0))" -ge 45 ] || { echo "  FAIL: axis 6 ran $((NPN - NUN0)) row-legs (floor 45)"; fail=$((fail + 1)); }
+
+# NH (6.8.0, met beside a12): a statement the stub's skip REPORTED is not reported again by the read. The skip reports a
+# rebound T-typed name's `x.z` in the parser's words (6.7.17's D1, `_rbs_tok`); the read after the image (`_unp_run`)
+# parsed that statement for its syntax and said its error too — `|x| { x.z; return 1; }` in a never-called stub was two
+# errors at one token (*.. '.field' assignment ..* and *expected '=', got ';'*), where a called stub's instance says
+# the first alone. The reported statements are latched in the read (`_unp_hush`). NH1 one error; NH2 another
+# statement's syntax error in the same body is still said. Measured: the commit before it -> RED 6: NH1 (two lines),
+# NH2 (three) on the x86_64, PE and Mach-O legs (the a64 / cx compilers build from this tree); `# mutant: M-NH1`.
+np5 NH1 "a reported statement's syntax is not said again" "fn gg<T>(x: T): i64 { var q = x.z; var f = |x| { x.z; return 1; }; return q; }
+$MN" "error:<source>:1:53: no struct type in scope for 'x'; a '.field' assignment needs its struct declaration (missing include?)"
+np5 NH2 "another statement's syntax error is still said" "fn gg<T>(x: T): i64 { var q = x.z; var f = |x| { x.z; return 1; }; return 1 +; }
+$MN" "error:<source>:1:53: no struct type in scope for 'x'; a '.field' assignment needs its struct declaration (missing include?)
+error:<source>:1:78: unexpected ';'"
 
 if [ "$fail" != 0 ]; then
     echo "FAIL: dead-fn-body-syntax-checked — $fail assertion(s) failed"

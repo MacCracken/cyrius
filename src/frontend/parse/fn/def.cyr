@@ -6362,6 +6362,8 @@ fn _gs_cfv_tp(S, fi, a, sl): i64 {
 var _rbs_r = 0 - 1;   # the report token, -1 = none
 var _rbs_nm = 0;      # the rebound name
 var _rbs_kd = 0;      # 1 a field read, 2 a field store, 3 a method call, 4 (6.8.0) a field after `(*x)`
+var _rbs_lo = 0;      # 6.8.0: the use's first token and its statement's last (`_unp_hush`)
+var _rbs_hi = 0;
 fn _rbs_begin(S, fi): i64 {
     _rbs_r = 0 - 1;
     if (_syntax_only == 1) { return 0; }   # the parser's `sid == 0` arms are silent there
@@ -6399,6 +6401,8 @@ fn _rbs_use(S, o, t): i64 {
     if (_gsn_has(noff) == 0) { if (_gcr_has(noff) == 0) { return 0; } }
     if (_gs_rebound_at(S, o, t) == 0) { return 0; }
     if (_rbs_pdst(S, t) == 1) { return 0; }
+    _rbs_lo = t;
+    _rbs_hi = _rbs_end(S, t);
     if (_rbs_pstar(S, t) == 1) {   # the instance reads `(*x)` as a value in parentheses: refused at the wrap's `.`
         _rbs_r = d1;
         _rbs_nm = noff;
@@ -6424,6 +6428,25 @@ fn _rbs_use(S, o, t): i64 {
     _rbs_nm = noff;
     _rbs_kd = kind;
     return 1;
+}
+# The last token of the statement holding the name at token t: its `;`, or the `}` / EOF that ends it first.
+fn _rbs_end(S, t): i64 {
+    var n = GTCNT(S);
+    var d = 0;
+    var i = t;
+    while (i < n) {
+        var k = TOKTYP(S, i);
+        if (k == 12) { return i; }
+        if (k == 10 || k == 13 || k == 28) { d = d + 1; }
+        if (k == 11 || k == 29) { d = d - 1; }
+        if (k == 14) {
+            if (d <= 0) { return i; }
+            d = d - 1;
+        }
+        if (k == 5) { if (d <= 0) { return i; } }
+        i = i + 1;
+    }
+    return n;
 }
 # 1 = a `*` stands in the run of `(` / `*` right before the name at token t: `(*x).f`, `(*(x)).f`.
 fn _rbs_pstar(S, t): i64 {
@@ -6472,6 +6495,7 @@ fn _rbs_tok(S): i64 {
         ERR_IDENT(S, m, _rbs_nm, "; a '.field' assignment needs its struct declaration (missing include?)", 0 - 1);
     } else { ERR_IDENT(S, m, _rbs_nm, "; a '.field' access needs its struct declaration (missing include?)", 0 - 1); }
     _panic = pv;   # the skip steps on; nothing after the base is latched by it
+    _unp_hv_add(_rbs_lo, _rbs_hi);   # 6.8.0: the body's read after the image says nothing more there (`_unp_hush`)
     return 0;
 }
 # 1 = the carrier `noff` has an entry for the struct named `gn` at `slot` (a `**G` one's 256 + slot too).
