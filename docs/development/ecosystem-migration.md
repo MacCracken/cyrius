@@ -289,10 +289,10 @@ result. These compile now: `idp(*pp)` into a generic `idp<U>(p: *U)` that reads 
 i64 (or other scalar) instance*), `gx(*ppb)` with `ppb: **Box<Pt>` into a `*Box<T>` / `Box<T>` parameter (refused
 *cannot pass '\*ppb' to a parameter of a different struct type*), a generic forwarding its own `*pp` into one
 (`fn gg<T>(pp: **T) { return idp(*pp); }`, refused at its definition, called or not), and `var r = gd(*pp);
-r.pick(t)` in a generic (refused *no struct type in scope for 'r'*). Unchanged: `sz(*p)` with `p: *H` (a struct VALUE through `p: *U`)
-stays refused *a struct value is no address*, `*pp` through an `x: U` binds nothing, and an explicit `sz<i64>(*pp)` is
-8 — write the type argument to keep the old instance. No file in the cyrius repo or in the twelve folded stdlib
-libraries changes (measured).
+r.pick(t)` in a generic (refused *no struct type in scope for 'r'*). Unchanged: `sz(*p)` with `p: *H` (a struct
+VALUE through `p: *U`) stays refused *a struct value is no address*, `*pp` through an `x: U` binds nothing, and an
+explicit `sz<i64>(*pp)` is 8 — write the type argument to keep the old instance. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
 
 #### A generic forwarding its `T` through a `pp: **U` parameter is a stub, as a direct forward makes it
 
