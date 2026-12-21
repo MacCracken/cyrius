@@ -12,6 +12,9 @@
 #   S   reproduction 1 for every spelling of the builtin type set (`_tn_resolve`'s vocabulary), no include: 33
 #   N   the same with the parameter the return type (`fn id<i32>(x: i32): i32`): 33
 #   I   reproduction 2 for every spelling: the builtin's own size
+#   V   a scalar bound wider than the spelling keeps its width through the signature and a local (`fn g<u8>(x: u8)` at
+#       `g<i64>(5000000000)`): 100, as `<T>` gives; through 6.7.24 cut to the builtin's width with no message
+#   P   a pointer parameter (`p: *u8`) bound to i64 steps 8 bytes: `p[1]` is 77; through 6.7.24 the builtin's size
 #   B   a refusal that names the parameter writes it as the source does (the minted name's byte 1 never printed)
 #   C   a list already refused (`<T = i64>`) names no parameter after its `=`: under CYRIUS_MONOMORPH=0, which reads
 #       the return type, the refusal is one line (C1 a builtin, C2 a struct: since 6.7.23 a second line)
@@ -94,6 +97,18 @@ fn main(): i64 { var h: i16 = 1; return g<i16>(h); }
 var r = main(); syscall(60, r);
 EOF
     run "I $X the replayed body's sizeof($X)" "$W"
+    sed "s/@/$X/g" > "$T/p.cyr" <<'EOF'
+fn g<@>(x: @): i64 { var y: @ = x; return y / 1000000; }
+fn main(): i64 { return g<i64>(5000000000) - 4900; }
+var r = main(); syscall(60, r);
+EOF
+    run "V $X a wider scalar bound keeps its width: the signature, a local" 100
+    sed "s/@/$X/g" > "$T/p.cyr" <<'EOF'
+fn g<@>(p: *@): i64 { return p[1]; }
+fn main(): i64 { var a: i64[3]; a[0] = 1; a[1] = 77; a[2] = 3; return g<i64>(&a); }
+var r = main(); syscall(60, r);
+EOF
+    run "P $X a pointer parameter steps the bound's size" 77
 done
 
 # B: a bound that names no trait is refused naming the parameter, spelled as the source spells it
