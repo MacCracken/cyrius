@@ -624,11 +624,12 @@ fn _gs_expr_end(S, j): i64 {
     }
     return n;
 }
-# ⛔ 6.8.0 (the dstub review) — A `<` AT TOKEN j OPENING A CALL'S TYPE-ARGUMENT LIST, as `_gs_top_op` reads one: closed
-# (`_tok_targs_close`) before a `(` (`pick<P3, i64>(`, `o.pk2<P3, i64>(`). Its closing token, else j. `_gs_expr_end` ended
-# `var l: P3 = pick<P3, i64>(GL, 1);` at the list's `,`, so the D1 reader saw `pick<P3` (a handle) and the T = i64
-# instance returned l's first word; `return pick<P3, i64>(GL, 1);` was no struct result. (A literal's `Pr<A, B> {` is
-# read where a literal is, by `_tok_targs_close`: `_gs_sval_init`, `_tok_init_sid`.) CHANGELOG [6.8.0]
+# ⛔ 6.8.0 (the dstub review) — A `<` AT TOKEN j OPENING A CALL'S TYPE-ARGUMENT LIST, as `_gs_top_op` reads one:
+# closed (`_tok_targs_close`) before a `(` (`pick<P3, i64>(`, `o.pk2<P3, i64>(`). Its closing token, else j.
+# `_gs_expr_end` ended `var l: P3 = pick<P3, i64>(GL, 1);` at the list's `,`, so the D1 reader saw `pick<P3` (a
+# handle) and the T = i64 instance returned l's first word; `return pick<P3, i64>(GL, 1);` was no struct result. (A
+# literal's `Pr<A, B> {` is read where a literal is, by `_tok_targs_close`: `_gs_sval_init`, `_tok_init_sid`.)
+# CHANGELOG [6.8.0]
 fn _gs_targs_end(S, j): i64 {
     var ce = _tok_targs_close(S, j + 1);
     if (ce <= j) { return j; }
@@ -1176,11 +1177,11 @@ fn _tok_open_back(S, r): i64 {
     }
     return 0 - 1;
 }
-# ... the stub reader's: a closure's body inside the group, its `{` after the bars (`|a| {`, `|| {`), is stepped over whole
-# (`mk1(fncall0(|| { return 1; })).dup()`, `GL.ap(|| { .. })`); a `;`, another brace (a literal argument, which the
-# parse refuses), or a brace outside one ends the walk (-1). 6.8.0 (met by the dstub review): such a receiver or method
-# call was no struct result, so `return mk1(fncall0(|| { return 1; })).dup();` through `: T` returned its first word at
-# T = i64 (6.7.24 too). CHANGELOG [6.8.0]
+# ... the stub reader's: a closure's body inside the group, its `{` after the bars (`|a| {`, `|| {`), is stepped over
+# whole (`mk1(fncall0(|| { return 1; })).dup()`, `GL.ap(|| { .. })`); a `;`, another brace (a literal argument, which
+# the parse refuses), or a brace outside one ends the walk (-1). 6.8.0 (met by the dstub review): such a receiver or
+# method call was no struct result, so `return mk1(fncall0(|| { return 1; })).dup();` through `: T` returned its first
+# word at T = i64 (6.7.24 too). CHANGELOG [6.8.0]
 fn _gs_open_back(S, r): i64 {
     var d = 0;
     var b = 0;   # the closure body being walked: its `}` passed, its `{` not yet (and the blocks inside it)
