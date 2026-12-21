@@ -110,6 +110,17 @@ the result to its struct (`var r: H = h + h;`) and read a field (`if (r.a != 0)`
 after an integer one (`1 + h + h`) or under `!`, and a fn with no declared return. No file in the cyrius repo or in the
 twelve folded stdlib libraries changes (measured).
 
+#### A generic's `(h).z` compiles; a never-called stub's body is read as an instance reads it (a12)
+
+`(h).z` (and `((h)).z`, `(*p).z`, `(b).v.z`, `(b.v).z`, `(h).show()` under a bound, `rdb((b).v)`) in a generic whose
+`h` is typed by its type parameter compiles as `h.z` does; through 6.7.24 the definition was refused, called or not.
+Code that compiled is unchanged. What stops compiling is in a generic no call instantiates whose body uses its
+parameter as a struct (a stub) and so is read only for its syntax: a closure's or a loop's rebound name used after
+parentheses (`|x| (x).b`, `(x).show()`, `(*x).b`) and a statement its shape alone refuses (`(s).a = 1;`, `(n) = 7;`,
+`(pn)[0] = 1;`, `(s).a;`) are refused there as in a plain dead fn and in any instance; through 6.7.24 they compiled.
+Fix the line as the message says. No file in the cyrius repo or in the twelve folded stdlib libraries changes
+(measured).
+
 ---
 
 ## 6.7.x — the language minor
