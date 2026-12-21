@@ -459,6 +459,12 @@ fn _dsr_fld(S, ti, eq, lfd): i64 {
 # ... a struct literal's element (`W { mkp(), 0 }`, `W { n: mkp(), .. }`, a global's), its value [ti, cursor) into
 # field `fi` of struct `si`, named by the field: 'n: i64'. In a generic fn's base parse a generic struct's element is
 # each instance's to judge. CHANGELOG [6.7.17]
+# ⛔ 6.8.0 (met by the fval lane beside a34) — AND A RESULT INTO A `*S` ELEMENT OF ITS OWN S: `W { mkp(), 1 }` (named,
+# `(mkp())`, a nested leaf, a generic struct's `*T` at T = P3; a method's `GL.dup()`, an operator's `GL + GL`) stored
+# the result's FIRST WORD as the pointer, silently, where `var h: *P3 = mkp();` is refused (6.7.13's D14) and `return
+# mkp();` from a fn returning `*P3` too (b54a39201): the field store's exemption (`w.p = mkp()` copies into the pointee,
+# D14) was read here, where a literal has no pointee. A struct VALUE of S (`_dsr_isv`: a name, a field, `*p`) is the
+# `*S` element arms' (a24, a33, a34). CHANGELOG [6.8.0]
 fn _dsr_lit(S, ti, si, fi): i64 {
     if (_syntax_only == 1) { return 0; }
     if (si < 0) { return 0; }
@@ -466,7 +472,7 @@ fn _dsr_lit(S, ti, si, fi): i64 {
     if (GETFTYPE(S, si, fi) > 0) { return 0; }
     if (GFBOOL(S, si, fi) == 1) { return 0; }
     if (_dsr_rec(S, ti) == 0) { return 0; }
-    if (_fld_ptr_sid(S, si, fi) == _dsr_sid) { return 0; }
+    if (_fld_ptr_sid(S, si, fi) == _dsr_sid) { if (_dsr_isv == 1) { return 0; } }
     if (_dsr_lit_tp(S, si) == 1) { return 0; }
     _dsr_tm = 2;
     _dsr_tk = ((si + 1) << 16) | fi;

@@ -53,6 +53,13 @@
 #      struct by value, and a struct result needs storage in a fn's frame*) and then 6.7.17's D16 store refusal at the
 #      same call: `_refuse_toplevel_struct_call` marks its token once (`_tn_once`), which `_dsr_err` asks. T1 / T2 one
 #      error each (two before).
+#   E  (met beside a34, pre-existing) a struct CALL result over 8 B into a literal's `*S` element of its OWN S (`W {
+#      mkp3(), 1 }`) stored the result's FIRST WORD as the pointer, silently, where `var h: *P3 = mkp3();` is refused
+#      (6.7.13's D14) and `return mkp3();` too: 6.7.17's D16 element refusal (`_dsr_lit`, deref_store.cyr) read the field
+#      store's own-struct exemption (`w.p = mkp3()` copies into the pointee), and a literal has no pointee. Refused in
+#      D16's words now: E1 a call, E2 named `(mkp3())`, E3 a method's and an operator's, E4 a nested leaf, E5 a generic
+#      struct's `*T` at T = P3, E6 a 16-byte result (rax:rdx), E7 `fncall0(&mkp3)`. Each RED before. Kept: EK1 an
+#      8-byte result keeps its word; EK2 `w.p = mkp3();` copies into the pointee (D14).
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -78,6 +85,9 @@
 #   M-FS17 `_sfv_rret` without the field's address       -> F7
 #   the T commit's parent (24176037d, this gate laid over it) -> RED: T1, T2 on every leg
 #   M-FT1 `_refuse_toplevel_struct_call` not marking its token -> T1
+#   the E commit's parent (8a7624c7d, this gate laid over it) -> RED: E1-E7 on every leg (EK1, EK2 green)
+#   M-FE1 `_dsr_lit` exempting the own struct's call again  -> E1
+#   M-FE2 `_dsr_lit` refusing the own struct's value too    -> F1
 # mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "            _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F1 "
 # mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, ps, sid, start, ann); }" => "{ return 0; }" -> "F5 "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
@@ -96,6 +106,8 @@
 # mutant: M-FS16 src/frontend/parse/decl/struct_copy.cyr _sfv_ra "    if (_flo_sid != sid) { return 0; }" => "    if (_flo_sid == sid) { return 0; }" -> "F1 "
 # mutant: M-FS17 src/frontend/parse/decl/struct_copy.cyr _sfv_rret "    _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);" => "" -> "F7 "
 # mutant: M-FT1 src/frontend/parse/fn/call_agg.cyr _refuse_toplevel_struct_call "    _tn_once(S, ti);" => "" -> "T1 "
+# mutant: M-FE1 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ return 0; }" -> "E1 "
+# mutant: M-FE2 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ }" -> "F1 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -458,7 +470,49 @@ var GQ: WQ = WQ { n: 1, p: (mk()) };
 syscall(60, 0);' > "$T/T2.cyr"
 refused T2 "24:29: $TS" "after a statement, WQ { n: 1, p: (mk()) } into another struct's *P2: the call's refusal alone"
 
-FLOOR=43
+echo "=== E (met): a struct call result into a literal's *S element of its own struct is refused, as D14 refuses it ==="
+EH="$FH"'struct Box<T> { p: *T; n; }
+struct WQ2 { p: *P2; n; }
+var GL: P3 = P3 { 7, 8, 9 };
+fn mkp3(): P3 { var l: P3 = P3 { 1, 2, 3 }; return l; }
+fn mkq(): P2 { var l: P2 = P2 { 4, 5 }; return l; }
+fn mk1(): P1 { var l: P1 = P1 { 3 }; return l; }
+fn P3_add(a: P3, b: P3): P3 { var r: P3 = P3 { a.x + b.x, a.y + b.y, a.z + b.z }; return r; }
+impl P3 { fn dup(self): P3 { var r: P3 = P3 { self.x, self.y, self.z }; return r; } }
+'
+esrc() { printf '%s%s\nsyscall(60, main());\n' "$EH" "$2" > "$T/$1.cyr"; }
+DS="- store it through a '*P3' or bind a field"
+esrc E1 'fn main(): i64 { var w: W = W { mkp3(), 1 }; return 0; }'
+refused E1 "30:33: cannot assign 'p: *P3' from 'mkp3', which returns the struct 'P3' $DS" "W { mkp3(), 1 } of its own struct (it stored the first word)"
+esrc E2 'fn main(): i64 { var w: W = W { n: 1, p: (mkp3()) }; return 0; }'
+refused E2 "30:43: cannot assign 'p: *P3' from 'mkp3', which returns the struct 'P3' $DS" "the named W { n: 1, p: (mkp3()) }"
+esrc E3 'fn main(): i64 { var w: W = W { GL.dup(), 1 }; var w2: W = W { GL + GL, 1 }; return 0; }'
+rows=$((rows + 1))
+for leg in $(legs); do
+    compile "$leg" E3
+    n=$(grep -c '^error' "$T/E3.$leg.err" || true)
+    if [ "$crc" -ne 0 ] && [ "$n" -eq 2 ] && grep -qF "30:33: cannot assign 'p: *P3' from 'P3.dup', which returns the struct 'P3' $DS" "$T/E3.$leg.err" \
+       && grep -qF "30:64: cannot assign 'p: *P3' from 'P3_add', which returns the struct 'P3' $DS" "$T/E3.$leg.err" && [ ! -s "$T/E3.$leg" ]; then
+        ok "E3 a method's W { GL.dup(), 1 } and an operator's W { GL + GL, 1 }: each refused ($leg)"
+    else bad "E3 ($leg): rc $crc, $n error lines (want 2): $(grep '^error' "$T/E3.$leg.err" | head -2 | tr '\n' ' ')"; fi
+done
+esrc E4 'fn main(): i64 { var v: V = V { 1, mkp3(), 2 }; return 0; }'
+refused E4 "30:36: cannot assign 'p: *P3' from 'mkp3', which returns the struct 'P3' $DS" "a nested leaf V { 1, mkp3(), 2 }"
+esrc E5 'fn main(): i64 { var b: Box<P3> = Box<P3> { mkp3(), 1 }; return 0; }'
+refused E5 "30:45: cannot assign 'p: *P3' from 'mkp3', which returns the struct 'P3' $DS" "a generic struct's *T at T = P3"
+esrc E6 'fn main(): i64 { var w: WQ2 = WQ2 { mkq(), 1 }; return 0; }'
+refused E6 "30:37: cannot assign 'p: *P2' from 'mkq', which returns the struct 'P2' - store it through a '*P2' or bind a field" "a 16-byte result (rax:rdx) into its own *P2"
+printf '%s%s%s\n' 'include "lib/fnptr.cyr"
+' "$EH" 'fn main(): i64 { var w: W = W { fncall0(&mkp3), 1 }; return 0; }
+syscall(60, main());' > "$T/E7.cyr"
+refused E7 "31:33: cannot assign 'p: *P3' from 'mkp3', which returns the struct 'P3' $DS" "fncall0(&mkp3), a known &f call's"
+esrc EK1 'struct W1b { p: *P1; n; }
+fn main(): i64 { var w: W1b = W1b { mk1(), 1 }; return (w.p == 3) * 42; }'
+runs EK1 42 "kept: an 8-byte result keeps its word in a *P1 element, as D14 keeps it (a regression row)"
+esrc EK2 'fn main(): i64 { alloc_init(); var w: W = W { rawq(), 1 }; var w0 = w.p; w.p = mkp3(); return (w.p == w0) * 36 + w.p.x + w.p.y + w.p.z; }'
+runs EK2 42 "kept: w.p = mkp3(); copies into the pointee (6.7.17's D14; a regression row)"
+
+FLOOR=52
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once ($skips legs skipped)"
+echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once; a struct call into a *S element of its own struct is refused ($skips legs skipped)"

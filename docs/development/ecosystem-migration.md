@@ -442,6 +442,17 @@ GO.s`, `GX = GO.s`, `*pp = GO.s` copies the field into the pointee (6.7.17's D14
 and the return; a `Str` field is a handle (6.7.16's D19 / D20). No file in the cyrius repo but the release's own test
 rows, and none in the twelve folded stdlib libraries, changes (measured).
 
+#### A struct call result into a literal's `*S` element of its own struct stops compiling (met beside a34)
+
+`W { mkp(), 1 }` with `p: *P3` and mkp returning a `P3` over 8 B — named, `(mkp())`, a nested leaf, a generic struct's
+`*T` at `T = P3`, a method's (`GL.dup()`), an operator's (`GL + GL`), `fncall0(&mkp)` — stored the result's FIRST WORD
+as the pointer, silently, where `var h: *P3 = mkp();` (6.7.13's D14) and `return mkp();` from a fn returning `*P3` are
+refused. Refused now in 6.7.17's D16 words: *cannot assign 'p: \*P3' from 'mkp', which returns the struct 'P3' - store
+it through a '\*P3' or bind a field*. Write `var t: P3 = mkp();` and `W { t, 1 }` (a frame's address), or store through
+a pointer that outlives the literal. An 8-byte result keeps its word, and `w.p = mkp();` still copies into the pointee
+(D14). No file in the cyrius repo but the release's own test rows, and none in the twelve folded stdlib libraries,
+changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

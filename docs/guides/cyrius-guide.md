@@ -2597,7 +2597,10 @@ through 6.7.16 it stored the struct's first word, silently). And into a scalar o
 global `i64[N]` / `u8[N]`, a slice's `.len`, a struct literal's element (`W { mkp(), 0 }`, `W { n: mkp(), .. }`, a
 global's) — in a fn, a `for` step or at top level — is *cannot assign 'w.n: i64' from 'mkp', which returns the struct
 'P2' - store it through a '\*P2' or bind a field* (the literal's element named by its field, `'n: i64'`); through
-6.7.16 each stored the first word. In a generic, a field or literal element typed by `T` (`b.v = mkp();` with `b:
+6.7.16 each stored the first word. A literal's `*P2` element of the result's OWN struct (`W2 { mkp(), 1 }`, a method's,
+an operator's, `(mkp())`, a nested leaf, a generic struct's `*T` at `T = P2`) is refused too, as `var h: *P2 = mkp();`
+is (6.7.13's D14): a literal has no pointee to copy into (6.8.0; through 6.7.24 it stored the result's first word as
+the pointer, silently). In a generic, a field or literal element typed by `T` (`b.v = mkp();` with `b:
 Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A struct-typed field
 takes the copy (or its own refusal), a `bool` field its own, and a field of the result (`w.n = mkp().a`), 8 bytes or
 less and a `Str` keep their word. A COMPOUND assignment is judged as its `=` form is (6.7.17; the user's decision D15,
