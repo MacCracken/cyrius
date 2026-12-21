@@ -1052,7 +1052,9 @@ fn _gs_arg_named(S, fi, cfi, open, k, mth): i64 {
     var a0 = a;
     a = _pwrap_in(S, a);   # 6.7.17: `vb((x))`, `p.pick((t))` (`_gs_cb_pp`'s note)
     if (a < 0) { return _gs_cfv_w(S, fi, a0, 0); }   # 6.8.0 (a12): `rdb((b).v)` (`_gs_cfv`)
-    if (TOKTYP(S, a) != 2) { return _gs_cfv_w(S, fi, a0, 0); }   # ... `rdb(((b).v))`, `rdb((*pb).v)`; (a19) `rdb(*h)`
+    if (TOKTYP(S, a) != 2) {   # ... `rdb(((b).v))`, `rdb((*pb).v)`; (a19) `rdb(*h)`; (a23) `idp(*pp)` into a `p: *U`
+        return _gs_cfv_w(S, fi, a0, 2 * _ic_ptr_param(S, cfi, k - 1));
+    }
     var nt = TOKTYP(S, a + 1);
     if (nt == 41) { if (_gs_cfv(S, a, 0) > 0) { return 1; } return 0; }   # 6.7.17: `rdb(b.v)`, a carrier's T field
     if (nt != 31 && nt != 11) { return 0; }
@@ -1060,7 +1062,8 @@ fn _gs_arg_named(S, fi, cfi, open, k, mth): i64 {
 }
 # 1 = the whole argument at token a, its wraps read through, is a carrier's T field (`_gs_cfv`, by value or not), or
 # (6.8.0, AGENT DEFAULT a19) a dereference to a value of T — `rdb(*h)` with `h: *T`, `rdb(*b.v)` with `v: *T` — and in
-# a carrier position (`car` 1) to a carrier's value, `gx(*pb)` (`_gs_dref`). CHANGELOG [6.8.0]
+# a carrier position (`car` 1) to a carrier's value, `gx(*pb)` (`_gs_dref`); (a23) into a `p: *U` (`car` 2) or a
+# carrier position a dereference to a `*T`, `idp(*pp)` with `pp: **T`. CHANGELOG [6.8.0]
 fn _gs_cfv_w(S, fi, a, car): i64 {
     if (_gs_cfv(S, a, 0) > 0) { return 1; }
     return _gs_dref(S, fi, a, car);
@@ -1358,6 +1361,7 @@ fn _ic_arg(S, fi, a, k): i64 {
     if (a < 0) { return 0 - 8; }
     if (ptr == 1) {
         if (TOKTYP(S, a) == 2) { if (TOKTYP(S, a + 1) == 41) { return _ic_chain(S, a); } }
+        if (TOKTYP(S, a) == 8) { return _ic_parith(S, a, _arg_next(S, a)); }   # 6.8.0 (a23): `sz(*pp)`, `pp: **S`
     }
     if (ptr == 0) { if (TOKTYP(S, a) == 8) { return _ic_deref(S, a); } }
     if (_gen_arg_whole(S, a) == 0) { return 0 - 8; }
@@ -1472,7 +1476,7 @@ fn _gsc_arg(S, a): i64 {
     if (_acv_is == 1) { return _gu_okc(cv); }
     var t = TOKTYP(S, a);
     if (t == 10) { return _gsc_wrap(S, a); }    # 6.7.11: `gw((w))`
-    if (t == 8) { return _gsc_deref(S, a); }    # 6.7.11: `gw(*wp)`
+    if (t == 8) { return _gsc_pderef(S, a); }    # 6.7.11: `gw(*wp)`; 6.8.0 (a23): `gx(*ppb)`
     if (t == 27) {
         if (_gsc_name_end(S, a + 1) == 0) { return 0; }
         return _gsc_addr_of(S, TOKVAL(S, a + 1));
@@ -1501,6 +1505,17 @@ fn _gsc_deref(S, a): i64 {
     var e = _arg_next(S, a);
     if (_gz_split(S, a, e) != 0 - 1) { return 0; }
     return _hl_dpsid(S, a + 1, e);
+}
+# 6.8.0 (AGENT DEFAULT a23) — a carrier's whole dereference is the G<X> it is (`_gsc_deref`), else the G<X> the pointer
+# it reads points at, as that pointer binds (`_hl_psid`): `gx(*ppb)` with `ppb: **Box<Pt>` is `var q: *Box<Pt> = *ppb;
+# gx(q)` — it reached the base, refused "a different struct type". Through `x: T` no pointer binds (`_ic_deref` reads
+# `_gsc_deref` alone). CHANGELOG [6.8.0]
+fn _gsc_pderef(S, a): i64 {
+    var s = _gsc_deref(S, a);
+    if (s > 0) { return s; }
+    var e = _arg_next(S, a);
+    if (_gz_split(S, a, e) != 0 - 1) { return 0; }
+    return _hl_psid(S, a, e);
 }
 # A struct carrier given a field chain `h.bp` / `hp.bp` / `self.bp` / `GH.k.bp` (the whole argument):
 # what its LEAF field points at when it is declared `*G<X>` — each hop through an inline struct field

@@ -10176,7 +10176,18 @@ that pointer (6.7.15, the user's decision D23 A, 2026-10-18): through `p: *T`, `
 `g(1 + ps)`, `g((ps) - 1)`, `g(w.p + 1)` bind what `ps` / `w.p` point at, and a `*i32`'s
 `pa + 1` binds `i32` — through 6.7.14 each ran the i64 base (`p + 1` stepping 8 for a 24-byte
 `S`). `&s + n` is a byte pointer (6.7.11's D15) and binds nothing, nor does a distance
-`ps - qs` or a bitwise result (`ps + 1 & 3`).
+`ps - qs` or a bitwise result (`ps + 1 & 3`). A whole dereference binds as the pointer it reads
+(6.8.0, an agent default (a23)): with `pp: **S`, `g(*pp)` binds what `var q: *S = *pp; g(q)`
+binds — `gsz(*pp)` is 24 for a 24-byte `S` (through 6.7.24 the i64 instance, 8), `*pp` of a
+`**i32` binds `i32` — wrapped (`g((*pp))`, `g(*(pp))`), `g(**ppp)` of a `***S`, a `**S` field
+(`g(*b.v)`), a `: **S` call, `*&p` and `*(pp + 1)`, on a free call, a method and a named
+argument; and the same through `pp: **T` (`s2(*ppp)`) and into a `*Box<T>` / `Box<T>` carrier
+(`gx(*ppb)` with `ppb: **Box<Pt>`, refused *a different struct type* through 6.7.24). In a
+generic, `*pp` of its own `pp: **T` (or `*b.v` of a carrier's `v: **T` field) passed to a
+`p: *U` or a carrier forwards `T`: a forwarder into a stub is a stub (refused at its
+definition through 6.7.24), and `var r = gd(*pp);` types `r`. A VALUE is still no pointer here:
+`g(*p)` with `p: *S` is refused *a struct value is no address*, `*ppp` of a `***S` (a `**S`)
+binds nothing, and through `x: T` `*pp` binds nothing (`**pp` binds `S`).
 
 **Through a pointer-to-pointer parameter** (6.7.14). A `T` that no `x: T` / `p: *T`
 parameter and no generic struct carries is carried by the first parameter declared
@@ -10380,8 +10391,8 @@ forwards `T` as `rdb(y)` with `var y: T = *p;` does — so do `rdb((*p))`, `rdb(
 into a stub carrier, and `gx(*pb)` with `pb: *Box<T>` (the carrier's value) — and `var r = idt(*p);` types `r` by
 `T`: such a forwarder is a stub, so `gg(&h)` with an `H` runs and `gg(&v)` with an `i64` is refused naming `gg`, its
 note at the forward. Through 6.7.24 each was refused at the definition, called or not (*generic 'rdb' has no i64 (or
-other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`), `*b.v` of a `v: T` field and `*h + 0`
-are no value of `T` and keep that refusal.
+other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`: it forwards `T` into a pointer parameter
+only, *Through a pointer parameter*), `*b.v` of a `v: T` field and `*h + 0` are no value of `T` and keep that refusal.
 `offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
 (6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
 it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic

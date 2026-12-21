@@ -1,0 +1,106 @@
+# generic_deref_pointer_param.tcyr — 6.8.0 (AGENT DEFAULT a23). A DEREFERENCE PASSED TO A GENERIC'S POINTER PARAMETER
+# BINDS ITS TYPE PARAMETER TO WHAT THAT POINTER POINTS AT, AS THE NAMED SPELLING DOES.
+#
+# ⛔ THE DEFECT (met by 6.8.0's typing3 lane (T7), older than 6.8.0 — 6.7.14's `p: *T` binding): with
+# `fn sz<U>(p: *U): i64 { return sizeof(U); }` and `pp: **H` (H 24 B), `var p: *H = *pp; sz(p)` gave 24 but
+# `sz(*pp)` gave 8 — the call-site inference read a whole dereference only through an `x: T` parameter, so through
+# `p: *U` it bound U = i64; a stub `idp<U>(p: *U)` refused `idp(*pp)` ("no i64 instance"), and a generic forwarding
+# `*pp` of its `**T` into one was refused at its definition. The same through a `pp: **U` parameter (`s2(*ppp)`) and a
+# `*Box<U>` / `Box<U>` carrier (`gx(*ppb)`, refused "a different struct type"). Each now binds as its named spelling
+# (the refusals and the keeps: tests/gates/frontend/generic_deref_pointer_param.sh).
+#
+# ⚠ WHY crossos/: each value is read through an instance's pointer parameter whose layout the binding decides — a
+# load every backend lowers on its own; this file runs on pi, ecb, ach and cass at the release gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct H { a: i64; b: i64; c: i64; }
+struct B { v: **H; n: i64; }
+struct K { k: i64; }
+impl K { fn pickp<U>(self, p: *U): i64 { return p.c + self.k; } }
+impl K { fn szm<U>(self, p: *U): i64 { return sizeof(U); } }
+struct Box<T> { v: T; n: i64; }
+struct PPBox<T> { v: **T; n: i64; }
+fn sz<U>(p: *U): i64 { return sizeof(U); }
+fn s2<U>(pp: **U): i64 { return sizeof(U); }
+fn gsz<T>(b: *Box<T>): i64 { return sizeof(T); }
+fn gvz<T>(b: Box<T>): i64 { return sizeof(T); }
+fn idp<U>(p: *U): i64 { return p.c; }
+fn rd2<U>(pp: **U): i64 { var q: *U = *pp; return q.c; }
+fn gxp<T>(b: *Box<T>): i64 { return b.v.c; }
+fn rdv<U>(x: U): i64 { return x.c; }
+fn mkpp(pp: **H): **H { return pp; }
+
+fn g_fwd<T>(pp: **T): i64 { return idp(*pp); }
+fn g_wraps<T>(pp: **T): i64 { return idp((*pp)) + idp(*(pp)) + idp(((*pp))) + idp(*((pp))) - 126; }
+fn g_three<T>(ppp: ***T): i64 { return idp(**ppp) + idp(*(*ppp)) - 42; }
+fn g_named<T>(pp: **T): i64 { return idp(p: *pp); }
+fn g_meth<T>(pp: **T, k: K): i64 { return k.pickp(*pp); }
+fn g_field<T>(b: PPBox<T>): i64 { return idp(*b.v); }
+fn g_pfield<T>(pb: *PPBox<T>): i64 { return idp(*pb.v) + idp(*(pb.v)) + idp((*pb.v)) - 84; }
+fn g_fval<T>(b: PPBox<T>): i64 { return rdv(**b.v); }
+fn g_carr<T>(ppb: **Box<T>): i64 { return gxp(*ppb); }
+fn g_tbox<T>(pp: **T): i64 { return gvz(*pp); }
+
+fn run_values(): i64 {
+    var h: H;
+    h.a = 1;
+    h.b = 2;
+    h.c = 42;
+    var p0: *H = &h;
+    var pp: **H = &p0;
+    var ppp: ***H = &pp;
+    var p: *H = *pp;
+    assert_eq(sz(*pp), 24, "sz(*pp), pp: **H (8 before)");
+    assert_eq(sz(p), 24, "sz(p), var p: *H = *pp (the named spelling)");
+    assert_eq(sz(*pp) * 100 + sz(p), 2424, "the brief's repro (120 as an exit code)");
+    assert_eq(sz((*pp)) + sz(*(pp)) + sz(((*pp))) + sz(*((pp))), 96, "sz((*pp)), sz(*(pp)), sz(((*pp))), sz(*((pp)))");
+    assert_eq(sz(**ppp) + sz(*(*ppp)), 48, "sz(**ppp), sz(*(*ppp)) of a ***H");
+    assert_eq(sz(p: *pp), 24, "sz(p: *pp), a named argument");
+    var k: K;
+    k.k = 0;
+    assert_eq(k.szm(*pp), 24, "k.szm(*pp), a method's p: *U");
+    var b: B;
+    b.v = pp;
+    b.n = 0;
+    assert_eq(sz(*b.v), 24, "sz(*b.v), a v: **H field");
+    assert_eq(sz(*mkpp(pp)) + sz(*&p0) + sz(*(pp + 0)), 72, "sz(*mkpp(pp)), sz(*&p0), sz(*(pp + 0))");
+    var x: i32 = 7;
+    var px: *i32 = &x;
+    var ppx: **i32 = &px;
+    assert_eq(sz(*ppx), 4, "sz(*ppx), ppx: **i32 binds i32 (8 before)");
+    assert_eq(s2(*ppp), 24, "s2(*ppp) through pp: **U (8 before)");
+    var bx: Box<H>;
+    bx.v = h;
+    bx.n = 0;
+    var pb: *Box<H> = &bx;
+    var ppb: **Box<H> = &pb;
+    assert_eq(gsz(*ppb) + gvz(*ppb), 48, "gsz(*ppb), gvz(*ppb): a *Box<H> into a carrier (refused before)");
+    assert_eq(sz<i64>(*pp), 8, "sz<i64>(*pp), explicit: unchanged");
+    assert_eq(sz(*ppp), 8, "sz(*ppp), a **H: binds nothing, as var q: **H = *ppp; sz(q)");
+    assert_eq(idp(*pp), 42, "idp(*pp) through a stub's p: *U (refused before)");
+    assert_eq(k.pickp(*pp), 42, "k.pickp(*pp), a stub method");
+    assert_eq(rd2(*ppp), 42, "rd2(*ppp), a stub's pp: **U");
+    assert_eq(gxp(*ppb), 42, "gxp(*ppb), a stub carrier");
+    assert_eq(g_fwd(pp), 42, "g_fwd(pp): idp(*pp) forwarded from a pp: **T (refused at its definition before)");
+    assert_eq(g_wraps(pp), 42, "g_wraps(pp): its wraps");
+    assert_eq(g_three(ppp), 42, "g_three(ppp): idp(**ppp), idp(*(*ppp)) of a ***T");
+    assert_eq(g_named(pp), 42, "g_named(pp): idp(p: *pp)");
+    assert_eq(g_meth(pp, k), 42, "g_meth(pp, k): k.pickp(*pp)");
+    var cb: PPBox<H>;
+    cb.v = pp;
+    cb.n = 0;
+    assert_eq(g_field(cb), 42, "g_field(cb): idp(*b.v), v: **T");
+    assert_eq(g_pfield(&cb), 42, "g_pfield(&cb): idp(*pb.v), idp(*(pb.v)), idp((*pb.v))");
+    assert_eq(g_fval(cb), 42, "g_fval(cb): rdv(**b.v), a value of T");
+    assert_eq(g_carr(ppb), 42, "g_carr(ppb): gxp(*ppb), ppb: **Box<T>");
+    assert_eq(g_tbox(&pb), 24, "g_tbox(&pb): gvz(*pp) at T = Box<H>");
+    return 0;
+}
+var z = run_values();
+var r = assert_summary();

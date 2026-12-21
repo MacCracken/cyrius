@@ -528,6 +528,8 @@ fn _pp_is_tp(S, tn): i64 {
 # `gd2(b.mw().pp)` (a `**P` field after a method) and a `**Box<P>` one into a `pp: **Box<T>` carrier ran the i64 base
 # (`sizeof(T)` 8) or were refused "a different struct type" — the chain arm walked fields only. `_acv_bind` (mode 2 + d)
 # reads any receiver head and step first. CHANGELOG [6.7.17]
+# 6.8.0 (AGENT DEFAULT a23): a whole dereference binds as the pointer it reads does — `s2(*ppp)` with `ppp: ***S` as
+# `var q: **S = *ppp; s2(q)` (its pin's pointee word, `_hl_pw`); it ran the i64 base (`sizeof(T)` 8). CHANGELOG [6.8.0]
 fn _ic_pp_arg(S, a, d): i64 {
     var e = _ic_arith_end(S, a);
     if (e > 0) { return _ic_pp_deep(S, _hl_pw(S, a, e), d); }
@@ -537,6 +539,7 @@ fn _ic_pp_arg(S, a, d): i64 {
     if (a < 0) { return 0 - 8; }
     var t = TOKTYP(S, a);
     if (t == 27) { return _ic_pp_addr(S, a + 1, d); }
+    if (t == 8) { return _ic_pp_deep(S, _hl_pw(S, a, _arg_next(S, a)), d); }   # 6.8.0 (a23)
     if (t != 2) { return 0 - 8; }
     if (TOKTYP(S, a + 1) == 41) { return _ic_pp_deep(S, _ic_pp_chain(S, a), d); }
     if (_gen_arg_whole(S, a) == 0) { return 0 - 8; }

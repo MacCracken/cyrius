@@ -3508,6 +3508,11 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_ptr_param_infer.sh"
 # filed repros, a `**S` parameter, a generic method, the explicit spelling, and the tcyr's GI / GK rows, x86 / IR /
 # aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_double_pointer_infer.sh"
+# 6.8.0 (AGENT DEFAULT a23) — a dereference passed to a generic's pointer parameter (`p: *U`, `pp: **U`, a `*Box<U>` /
+# `Box<U>` carrier) binds as the pointer it reads (`sz(*pp)` 24 with `pp: **H`, not 8); a generic forwarding `*pp` of
+# its `**T` into a stub is a stub, and `var r = gd(*pp);` is typed. The brief's repro, the spellings and positions,
+# the crossos values file, the keeps, x86 / aarch64 / cx / PE. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/frontend/generic_deref_pointer_param.sh"
 # 6.7.14 — a program's own struct (or union) named like a vector type is that struct as a parameter type too (the
 # user's decision D41 A, 2026-10-16): `fn g(v: f32v4)` took the SIMD vector ("SIMD vector has no named fields"). The
 # filed repro, every vector name, a union, a struct declared below the fn (the two scans agree), beside lib/simd.cyr,

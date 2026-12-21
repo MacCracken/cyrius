@@ -277,6 +277,23 @@ Str = *t; str_len(w)` SIGSEGV'd), and `*t = v` wrote through it. Write `t` for t
 or scalar-instance one. Not judged under `--syntax-only` (`cyrius lint`) or in a never-called generic's body, as
 6.7.17's D111 is not. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### A dereference passed to a generic's pointer parameter binds as the pointer it reads (a23)
+
+With `fn sz<U>(p: *U): i64 { return sizeof(U); }` and `pp: **H` (H 24 bytes), `sz(*pp)` is 24 — what `var p: *H = *pp;
+sz(p)` gives; through 6.7.24 it was 8 (the i64 instance). So for every spelling of it: `sz((*pp))`, `sz(*(pp))`,
+`sz(**ppp)` of a `***H`, `sz(*b.v)` of a `**H` field, `sz(*mk(pp))`, `sz(*&p)`, `sz(*(pp + 1))`, a named argument
+`sz(p: *pp)`, a method `o.m(*pp)` — and `*pp` of a `**i32` binds `i32` (`sizeof(U)` 4, `p + 1` steps 4 and `*p` reads 4
+bytes, where the i64 instance stepped and read 8). The same through a `pp: **U` parameter (`s2(*ppp)`). What a
+program computes through such a call's instance changes: a `sizeof(U)`, a pointer step, a read's width, a `: U`
+result. These compile now: `idp(*pp)` into a generic `idp<U>(p: *U)` that reads `p.c` (refused *generic 'idp' has no
+i64 (or other scalar) instance*), `gx(*ppb)` with `ppb: **Box<Pt>` into a `*Box<T>` / `Box<T>` parameter (refused
+*cannot pass '\*ppb' to a parameter of a different struct type*), a generic forwarding its own `*pp` into one
+(`fn gg<T>(pp: **T) { return idp(*pp); }`, refused at its definition, called or not), and `var r = gd(*pp);
+r.pick(t)` in a generic (refused naming `P.pick`). Unchanged: `sz(*p)` with `p: *H` (a struct VALUE through `p: *U`)
+stays refused *a struct value is no address*, `*pp` through an `x: U` binds nothing, and an explicit `sz<i64>(*pp)` is
+8 — write the type argument to keep the old instance. No file in the cyrius repo or in the twelve folded stdlib
+libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor
