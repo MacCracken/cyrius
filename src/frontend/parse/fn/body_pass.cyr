@@ -689,8 +689,9 @@ fn _ra_plain_slot_mov(p): i64 {
 #
 # ⚠ The scan sees disp32 only. An rbp disp8 or SIB reference to a local slot would be invisible to all three
 # stages; none is emitted into a regalloc fn (only ASM_PARAM_LOAD uses disp8, and inline-asm fns never enable the
-# picker). tests/gates/codegen/simd_intrinsic_operand_slots.sh axis F pins that census. An aggregate's non-base
-# words are reached through `lea`, never by an rbp disp, so `_fn_ra_pick` marks those separately (v6.5.57).
+# picker). tests/gates/codegen/simd_intrinsic_operand_slots.sh axis F pins that census. Since 6.8.0 an aggregate's
+# 8-byte field is a move at its own slot, which this scan counts; a lea of any of its words flags that slot, and the
+# aggregate bar then bars the whole span (`_agg_bar`). CHANGELOG [6.5.57] [6.8.0]
 fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
     _ra_plain_all = 0;
     var p = lo;
