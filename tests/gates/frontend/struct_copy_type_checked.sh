@@ -472,6 +472,15 @@ var r = main(); syscall(60, r);
 wrefuse "W8 *(&s) -= 1  (unchanged)" "compound assignment to struct 's' $WTAIL (write \`a = a + b\`)" "$P3Q3"'fn main(): i64 { var s: P3 = P3{1,2,3}; *(&s) -= 1; return s.x; }
 var r = main(); syscall(60, r);
 '
+# W9 / W10 (6.8.0, the typing3 review) — `*(&p)` is p, so `**(&p) OP= v` names what `*p OP= v` names: the struct 'p'
+# points at (`*p = *p + b`), and `***(&pp)` the struct '*pp' points at. They said '*p' / '**pp' and hinted `**p = **p +
+# b` (`_dst_stars`, parse/deref_store.cyr). Measured on the parent's compiler (1d0053071): RED W9 W10 (the old words).
+wrefuse "W9 **(&p) += 1" "compound assignment to the struct 'p' points at $WTAIL (write \`*p = *p + b\`)" "$P3Q3"'fn main(): i64 { var s: P3 = P3{1,2,3}; var p: *P3 = &s; **(&p) += 1; return s.x; }
+var r = main(); syscall(60, r);
+'
+wrefuse "W10 ***(&pp) -= 1" "compound assignment to the struct '*pp' points at $WTAIL (write \`**pp = **pp + b\`)" "$P3Q3"'fn main(): i64 { var s: P3 = P3{1,2,3}; var p: *P3 = &s; var pp: **P3 = &p; ***(&pp) -= 1; return s.x; }
+var r = main(); syscall(60, r);
+'
 # A13, C7-C16 (6.7.14, D17 (a)) — `*(&s) OP= v` on a struct value s: refused as `s OP= v` is, ONE error, no binary.
 SMSG="is refused - a struct value is not an integer or a float (write \`a = a + b\`)"
 srefuse() {  # $1 label  $2 the name the refusal names  $3 source
@@ -873,7 +882,7 @@ nwrefuse "NW6 GPP = mkq() at top level" "9:7: cannot copy 'mkq' into a variable 
 
 # Anti-vacuous: a rewritten row list must move these, and a `refuse`/`accept` helper that
 # silently stopped running would leave them at 0.
-[ "$nrefuse" -ge 82 ] || { echo "FAIL: only $nrefuse refusal rows ran (floor 82)"; fail=$((fail+1)); }   # 6.7.17: GW (vala) + NW (valb); 6.7.15: + R29-R32, W1-W8; 6.7.16: + R33, R34, R35, R36, PN1-PN10; 6.7.17: + NW1-NW6
+[ "$nrefuse" -ge 84 ] || { echo "FAIL: only $nrefuse refusal rows ran (floor 84)"; fail=$((fail+1)); }   # 6.7.17: GW (vala) + NW (valb); 6.7.15: + R29-R32, W1-W8; 6.7.16: + R33, R34, R35, R36, PN1-PN10; 6.7.17: + NW1-NW6; 6.8.0: + W9, W10
 [ "$naccept" -ge 15 ] || { echo "FAIL: only $naccept acceptance rows ran (floor 15)"; fail=$((fail+1)); }
 # And the message this gate greps for must still be the one the compiler emits, spelled in
 # exactly one place in src/ — a reworded diagnostic with an unchanged gate greps for nothing

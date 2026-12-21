@@ -833,8 +833,8 @@ fn _gs_fuse(S, i): i64 {
 # position (`_gs_arg_named`), or a carrier in a struct-carrier position (`_gs_fwd_carr`, 6.7.14).
 fn _gs_fwd_any(S, fi, cfi, open, mth): i64 {
     var m = GFGM(S, cfi);
-    if (_gs_arg_named(S, cfi, open, (m >> 8) & 255, mth) == 1) { return 1; }
-    if (_gs_arg_named(S, cfi, open, (m >> 16) & 255, mth) == 1) { return 1; }
+    if (_gs_arg_named(S, fi, cfi, open, (m >> 8) & 255, mth) == 1) { return 1; }
+    if (_gs_arg_named(S, fi, cfi, open, (m >> 16) & 255, mth) == 1) { return 1; }
     return _gs_fwd_carr(S, fi, cfi, open, mth);   # 6.7.14: `gx(b)`, `gx(mk1(x))`
 }
 # ⛔ 6.7.14 — A FORWARD THROUGH A STRUCT CARRIER. Mode 1 followed a T-typed name only in a callee's DIRECT
@@ -862,8 +862,8 @@ fn _gs_carries(S, fi, a, dep): i64 {
     if (dep > 8) { return 0; }
     var a0 = a;
     a = _pwrap_in(S, a);   # 6.7.17: `gx((b))`, `gx(mk1((x)))` — a wrap carries what it wraps (`_gs_cb_pp`'s note)
-    if (a < 0) { return _gs_cfv_w(S, a0); }   # 6.8.0 (a12): `gx((b).v)` (`_gs_cfv`)
-    if (TOKTYP(S, a) != 2) { return _gs_cfv_w(S, a0); }   # ... `gx(((b).v))`, `gx((*pb).v)`
+    if (a < 0) { return _gs_cfv_w(S, fi, a0, 1); }   # 6.8.0 (a12): `gx((b).v)` (`_gs_cfv`)
+    if (TOKTYP(S, a) != 2) { return _gs_cfv_w(S, fi, a0, 1); }   # ... `gx(((b).v))`, `gx((*pb).v)`; (a19) `gx(*h)`
     var nt = TOKTYP(S, a + 1);
     if (nt == 31 || nt == 11) {
         if (_gcr_live(S, a) == 1) { return 1; }   # 6.7.17 (D1): either, where it sits
@@ -1045,23 +1045,25 @@ fn _gs_targs_fwd(S, fi, j): i64 {
 # 1 iff the argument for parameter k-1 (k is 1-based; 0 = none) of the call to cfi whose `(` is at
 # `open` is a bare T-typed name (6.7.7: by name too, `_call_arg_for`). `mth` 1: a method call, whose
 # list starts at parameter 1 (6.7.11).
-fn _gs_arg_named(S, cfi, open, k, mth): i64 {
+fn _gs_arg_named(S, fi, cfi, open, k, mth): i64 {
     if (k <= mth) { return 0; }
     var a = _call_arg_pk(S, cfi, open, k - 1, k - 1 - mth);
     if (a < 0) { return 0; }
     var a0 = a;
     a = _pwrap_in(S, a);   # 6.7.17: `vb((x))`, `p.pick((t))` (`_gs_cb_pp`'s note)
-    if (a < 0) { return _gs_cfv_w(S, a0); }   # 6.8.0 (a12): `rdb((b).v)` (`_gs_cfv`)
-    if (TOKTYP(S, a) != 2) { return _gs_cfv_w(S, a0); }   # ... `rdb(((b).v))`, `rdb((*pb).v)`
+    if (a < 0) { return _gs_cfv_w(S, fi, a0, 0); }   # 6.8.0 (a12): `rdb((b).v)` (`_gs_cfv`)
+    if (TOKTYP(S, a) != 2) { return _gs_cfv_w(S, fi, a0, 0); }   # ... `rdb(((b).v))`, `rdb((*pb).v)`; (a19) `rdb(*h)`
     var nt = TOKTYP(S, a + 1);
     if (nt == 41) { if (_gs_cfv(S, a, 0) > 0) { return 1; } return 0; }   # 6.7.17: `rdb(b.v)`, a carrier's T field
     if (nt != 31 && nt != 11) { return 0; }
     return _gsn_live(S, a);   # 6.7.17 (D1)
 }
-# 1 = the whole argument at token a, its wraps read through, is a carrier's T field (`_gs_cfv`, by value or not).
-fn _gs_cfv_w(S, a): i64 {
+# 1 = the whole argument at token a, its wraps read through, is a carrier's T field (`_gs_cfv`, by value or not), or
+# (6.8.0, AGENT DEFAULT a19) a dereference to a value of T — `rdb(*h)` with `h: *T`, `rdb(*b.v)` with `v: *T` — and in
+# a carrier position (`car` 1) to a carrier's value, `gx(*pb)` (`_gs_dref`). CHANGELOG [6.8.0]
+fn _gs_cfv_w(S, fi, a, car): i64 {
     if (_gs_cfv(S, a, 0) > 0) { return 1; }
-    return 0;
+    return _gs_dref(S, fi, a, car);
 }
 # The first token of argument k (0-based) of the call whose `(` is at `open`, or -1. The arguments
 # are stepped over by `_arg_next`: ⛔ 6.7.7 — this scan counted a closure's `|a, b|` comma, so in

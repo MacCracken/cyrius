@@ -1317,7 +1317,9 @@ low word and kept the old high word, and a `u128` local initializer stored its v
 halves.
 
 Wrapping ops (`+%` etc.) document intent at the call site that a wrap is
-expected — bytes are identical to the bare operator. Saturating and
+expected — bytes are identical to the bare operator. On a struct, `+% -% *%` call its operator fn as
+`+ - *` do (`var r: H = h +% h;` is `H_add`; 6.8.0, a17 — through 6.7.24 a struct over 8 bytes was
+refused there as an integer). Saturating and
 checked variants compile to calls into `lib/overflow.cyr` helpers
 (`_sat_add_i64`, `_chk_add_i64`, etc.). Checked-panic uses `syscall(60, 57)`;
 exit code 57 is reserved to distinguish overflow panics from POSIX signal
@@ -2209,6 +2211,28 @@ a fn declared `: S8`, an operator's right operand, an if-expression branch, and 
 copy (below), in a fn and at top level. A closure captures the handle and reads through it. As
 an operator's LEFT operand a handle is pointer arithmetic (no dispatch), and `&q` is its slot.
 
+**Under `*` a struct handle is the `*S` its word is (6.8.0; an agent default, a20, of 2026-12-20).** `*q` of a handle
+— a struct local declared from no struct value (`var q: P3 = alloc(24);`), a pointer-mode global, a closure's capture
+of one; `*u` of a `Str` handle since a13 — is the struct q points at, exactly as `*p` of a `p: *P3` is: `var l: P3 =
+*q;` is l's own copy, `l = *q` and `o.s = *q` copy, `sz(*q)` passes the record, `return *q;`, `O { *q, 1 }`, `(*q).y`,
+`*q + l` (the operator fn) and `gg<P3>(*q)` take it, a handle of 1..7 bytes reads its bytes alone, and in a word slot
+`*q` is refused as `*p` is (`if (*q)`, `*q % 2`: *a struct value cannot be used as an integer - '\*q' is the struct
+'P3'*), as is `*q` into another struct; an untyped `var x = *q;` takes the first word, as `*p` does. Through 6.7.24
+`*q` read the record's first word and each struct slot took that word as the record (`var l: P3 = *q;` SIGSEGV'd).
+A store THROUGH a handle is the store through a `*S` (a21): `*q = l`, `*q = mk3(5)`, `*q = *p2`, `*q = p2` and `*q = h2`
+copy `sizeof(P3)` bytes into the record (*A store through a `*S` copies the struct*), `*q = 10` stores one word at most
+`sizeof(S)` bytes wide, `*q += 1` and a struct of another type are refused as through `*p`; through a `Str` handle
+`*u = t` of a frame's inline `Str` is refused as would-dangle and `*u = gt` / `*u = *p` store the address, as through a
+`*Str` (6.7.13's D7 (1), 6.7.16's D73). Through 6.7.24 such a store was refused as through an untyped pointer, or
+stored one word (`*u = t` t's data word, under u's old length). An INLINE struct value is no pointer (a22): `*t` of an
+inline struct — a local or global declared from a struct value, a by-value parameter, a closure's captured copy, a
+struct-typed field, a call's, method's, operator's or generic's struct result, `*p` itself (`**p`), an inline `Str`
+included — is refused at its `*`, read or stored: *cannot dereference 't': it is an inline struct value (struct
+'P3'), not a pointer - use 't' itself, or '&t' for its address*. Through 6.7.24 it read t's first word as an address
+(`var w: Str = *t;` of `Str { "ab", 2 }` SIGSEGV'd). `*(&t)` is still t — under another `*` too: `**(&q)`, `**&q`
+and `*(*(&q))` of a handle are `*q` in every slot above, and `**(&t)` of an inline t is `*t`, refused (through 6.7.24
+the outer `*` read the record's first word as the record).
+
 An operator whose LEFT operand is a struct-typed FIELD or a DEREFERENCE dispatches (6.7.10): `var q:
 S8 = w.s + a;` calls `S8_add` and copies its result, as `l + a` with a struct variable `l` does
 (see *Parentheses, struct operands and `Str` fields*). Through 6.7.9 the first words were added,
@@ -2561,10 +2585,11 @@ an agent default for the user's review, the struct twin of D24 / D101): an argum
 integer or a float (`take(q)`, `take(mkp())` — *a struct value cannot be passed to an integer parameter - 'q' is the
 struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct 'Q'*), a builtin's argument
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
-as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
-range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
-first word. A whole OVERLOADED-OPERATOR result over 8 bytes is judged there as a method's is (6.8.0; a11, an agent
-default): `if (h + h)`, `while`, `elif`, `switch`, an if-expression's or a `for` condition, `b[h * h]`, a range bound,
+as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as
+`+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a `match` subject (*a struct value cannot be used as
+an integer - …*); through 6.7.16 each passed the first word. A whole OVERLOADED-OPERATOR result over 8 bytes is
+judged there as a method's is (6.8.0; a11, an agent default): `if (h + h)`, `while`, `elif`, `switch`, an
+if-expression's or a `for` condition, `b[h * h]`, a range bound,
 `match h - h`, a builtin's argument (`store64(p, h + h)`) and `return h + h;` / `return (h + h);` from a scalar fn are
 refused naming the operator's fn (*a struct value cannot be used as an integer - 'H_add' returns the struct 'H'*), as
 `if (h.me())` already was; through 6.7.24 each used the result's first word (`if ((h + h))` and `take(h + h)` were
@@ -2574,7 +2599,9 @@ and the argument of a callee held in a variable take the word (a known `&f`'s ar
 parameter since 6.7.23, every parameter since 6.8.0)
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
-operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
+operator's result is an integer*) whatever operator follows it (6.8.0; a18, an agent default: `if (1 + q == 22)`,
+`x * q % 2`, `-q == 1` and `x + h * h == 1` read the word `y = 1 + q;` reads; through 6.7.24 each was refused as the
+next operator's left operand). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
 the instance binds to a struct over 8 bytes (`x: T`, `var y: T = x;` at T = Q) is that struct in every slot above
 (D106's and D111's alike), and a generic declared to return anything but one of its type parameters (`fn gr<T>(x: T):
 i64`) refuses `return x;` and `return mkp();` as any fn does; through 6.7.20 each used the first word. At T = i64 or
@@ -3362,7 +3389,12 @@ value in these parentheses is not a struct*, while `((s).cp()).a`, a struct valu
 (6.8.0): a `: Str` method's result or a `Str` field in parentheses — `(u.clone()).len`, `(w.s).len`, `(pw.s).len`,
 `(o.w.s).len`, `(w.s.clone()).len`, `(w.s).eq(u)`, `((*u).clone()).len`, `((w).s).len` — reads as without them, as `(u).len`
 and `(str_from(..)).len` already did; through 6.7.24 each was refused *the value in these parentheses is not a
-struct*. A postfix `?` on that
+struct*. Such a chain is a pointer source as unwrapped too (6.8.0, 6.7.14's D24 (a)): with `v: *H`, `*(b).v`,
+`*((b)).v`, `*(*pb).v` and `*(pb).v` are `*b.v` — `var y: H = *(b).v;`, `y = *(b).v;`, `take(*(b).v)`,
+`(*(b).v).z`, `*(b).v = g;`, `return *(b).v;` and `l = (b).v;` copy the H it points at, `**(b).pp` reads through a
+`pp: **H`, `*(w).s` of a `Str` field is the header, and `takeq((b).v)` into a `*Q` or `var y: Q = *(b).v;` is refused
+as `b.v` is; through 6.7.24 each read the chain as an untyped word (a SIGSEGV, a wrong value, a false refusal, or a
+mismatch that compiled). A postfix `?` on that
 statement propagates as `s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*)
 — when the chain ENDS at the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`)
 stays *expected ';', got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation
@@ -4654,8 +4686,8 @@ zone types `Str` only after that line (`var U = V.clone();` of another untyped g
 refused by name — *cannot copy-init 'W' from a dereference of a Str global the zone types only after this line
 (annotate it `: Str`)* — since W was laid out before U's type was known. Kept: an untyped word is no handle (`var v =
 load64(x); var w: Str = *v;` binds the word `*v` reads), an untyped position takes the data word (`var x = *u;`, an
-untyped parameter; 6.7.13's D18 (c)), and a store THROUGH a handle (`*u = t`, `*u = gt`, `*u = *p`) still stores its
-one word into u's first field.
+untyped parameter; 6.7.13's D18 (c)). A store THROUGH a handle (`*u = t`, `*u = gt`, `*u = *p`) is the store through a
+`*Str` since 6.8.0's a21 (*Under `*` a struct handle is the `*S` its word is*, the handle line above).
 
 At top level, `var H: Str = gt;` with `gt` an inline `Str` global binds a handle global to gt's static
 header, as the same line in a fn does — in the declaration zone and after the first statement alike (the
@@ -10342,6 +10374,14 @@ and `((b).v).z` for `b: Box<T>` make the base the stub as `h.z` does, and run at
 `(b.v).show()` under `T: Show` are bounded calls, a scalar `T`'s too, and `(h).other()` is refused by the bound as
 `h.other()` is; `rdb((b).v)` forwards `T` as `rdb(b.v)` does. Through 6.7.24 each was refused at the definition,
 called or not (*no struct type in scope for 'h'*), and `gg(5)` met that error instead of the stub's refusal.
+A dereference of a pointer to `T` is a value of `T` there too (6.8.0, an agent default (a19)): `rdb(*p)` with `p: *T`
+forwards `T` as `rdb(y)` with `var y: T = *p;` does — so do `rdb((*p))`, `rdb(*(p))`, `rdb(**pp)` with `pp: **T`,
+`rdb(*b.v)`, `rdb(*(b.v))` and `rdb(*pb.v)` for a carrier's `v: *T` field, `k.pick(*p)`, `gx(*p)` and `gx(mk1(*p))`
+into a stub carrier, and `gx(*pb)` with `pb: *Box<T>` (the carrier's value) — and `var r = idt(*p);` types `r` by
+`T`: such a forwarder is a stub, so `gg(&h)` with an `H` runs and `gg(&v)` with an `i64` is refused naming `gg`, its
+note at the forward. Through 6.7.24 each was refused at the definition, called or not (*generic 'rdb' has no i64 (or
+other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`), `*b.v` of a `v: T` field and `*h + 0`
+are no value of `T` and keep that refusal.
 `offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
 (6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
 it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic

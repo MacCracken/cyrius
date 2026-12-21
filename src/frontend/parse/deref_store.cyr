@@ -16,13 +16,13 @@
 # struct refused by name; any other value (untyped, an integer) is stored as the struct's word at `sizeof(S)` bytes,
 # at most 8, never past the object (`_dst_word`). 1 = done (`term` consumed); 0 = not this shape (cursor untouched).
 fn _dst_struct(S, term, d): i64 {
-    var sid = _hl_dpsid_p(S, d + 1, GTI(S));
+    var sid = _hl_dpsid(S, d + 1, GTI(S));
     if (sid <= 0) { return 0; }
     if (_dx_plain(S, sid) == 0) { return 0; }
     if (_hl_dstep(_ps_step(GPSC(S)), STRUCTSZ(S, sid - 1)) == 0) { return 0; }
     var nm = _hl_lastnm(S, d + 1, GTI(S), TOKVAL(S, d + 1));
     if (PEEKT(S) != 4) {
-        if (_asg_pair_at(S) == 1) { _dst_cop_err(S, nm, _sval_stars(S, d + 1)); }   # 6.7.15: `**pp` names '*pp'
+        if (_asg_pair_at(S) == 1) { _dst_cop_err(S, nm, _dst_stars(S, d + 1)); }   # 6.7.15: `**pp` names '*pp'
         return 0;
     }
     STI(S, GTI(S) + 1);   # `=`
@@ -161,7 +161,7 @@ fn _dvec_cop_err(S, d): i64 {
     _ew("error:", 6);
     _err_head(S);
     PRSTR(": compound assignment to the vector '");
-    _dst_spell(S, nm, _sval_stars(S, d + 1));
+    _dst_spell(S, nm, _dst_stars(S, d + 1));
     PRSTR("' points at is refused - a vector value is not an integer or a float (write the long form with the packed-op builtins)\n");
     _err_excerpt(S);
     _had_error = 1;
@@ -276,6 +276,17 @@ fn _dst_cop_pp(S, nm, star): i64 {
     _err_excerpt(S);
     _had_error = 1;
     return 0;
+}
+# The `*`s `_dst_spell` writes before the last name of the dereference operand at `a` (`_sval_stars`), one fewer when
+# they end at `& NAME` (inside any parentheses): `*(&p)` is p (6.7.13), so `**(&p) += 1` names the struct 'p' points
+# at and hints `*p = *p + b`, where it said '*p' and `**p = **p + b` (which reads through the struct's first word).
+# CHANGELOG [6.8.0]
+fn _dst_stars(S, a): i64 {
+    var n = _sval_stars(S, a);
+    if (n == 0) { return 0; }
+    var b = _ie_unparen(S, a, GTI(S));
+    if (_hl_dampn(S, b + n - 1, _ie_pe) >= 0) { return n - 1; }
+    return n;
 }
 # `star` `*`s, then the name `nm`, on stderr.
 fn _dst_spell(S, nm, star): i64 {
@@ -817,12 +828,23 @@ fn _sop_rchk(S, ti0): i64 {
     var k = _sop_ctx(S, ti0, e);
     if (k == 0) { return 0; }
     if (_dsr_rec(S, ti0) == 0) { return 0; }
+    if (k == 4) { if (_sop_prec(S, ti0, TOKTYP(S, GTI(S))) == 1) { return 0; } }   # 6.8.0 (a18): `1 + q == 22`
+    if (_sop_dinl(S, ti0) == 1) { return 0; }   # 6.8.0 (a22): `*t`'s operand, which the dereference refuses
     # 6.7.23: `return v + w % 4;` - the return judges the operator's result, never w
     if (ti0 != _sop_rti) { if (_ssc_rown(S, ti0) == 1) { return 0; } }
     # 6.7.23: at top level a call returning over 16 bytes refused itself (no frame): `syscall(60, mk());` said both
     if (GINFN(S) != 1) { if (_dsr_isv == 0) { if (_ret_agg_class(S, _dsr_afi) == 2) { return 1; } } }
     if (k == 2) { return _ssc_err(S, 2, _sop_bo, 0); }
     return _ssc_err(S, 3, 0, 0);
+}
+# 6.8.0 (a22) — 1 = the factor [ti0, cursor) is the operand of a prefix `*` and an inline struct value (`_deref_sv`):
+# the dereference refuses it by name at its `*` (`_deref_inl`), so `x * *t % 2` says that once — it said t's struct
+# here. CHANGELOG [6.8.0]
+fn _sop_dinl(S, ti0): i64 {
+    if (TOKTYP(S, ti0 - 1) != 8) { return 0; }
+    if (_tok_opnd_end(TOKTYP(S, ti0 - 2)) == 1) { return 0; }   # `x * t`: a binary `*`
+    if (_deref_sv(S, ti0) <= 0) { return 0; }
+    return 1;
 }
 # ⛔ 6.7.23 — A STRUCT OPERATOR'S RESULT IS THE LEFT OPERAND OF THE NEXT OPERATOR. `_sop_rchk` judges a factor, so `(v *
 # n) % 4` and `(a + b) & 3` were refused over 8 B and the same without the parentheses was not: the first word went on
@@ -844,6 +866,7 @@ fn _sop_lchk(S, beg, typ, opr): i64 {
     var hit = _dsr_rec(S, beg);
     _ssc_pay = pay;
     if (hit == 0) { return 0; }
+    if (_sop_prec(S, beg, typ) == 1) { return 0; }   # 6.8.0 (a18): `x + a * b == c`, the right operand of `x +`
     # `return a + b & 3;` from a fn of a struct over 8 B is refused by the return, in its own words; at 8 B it is not
     if (opr == 0) { if (_ssc_rown(S, beg) == 1) {
             if (_cur_fn_ret_sid == 0) { return 0; }
@@ -896,17 +919,20 @@ fn _ssc_rown(S, ti0): i64 {
     if (_cur_fn_ret_sid != 0) { return 1; }
     return _vsc_rskip(S);
 }
-# The word slot the factor [ti0, e) fills (6.8.0: or the whole expression, `_sop_xchk`), by its tokens: 3 the left
-# operand of an operator that does not dispatch (all but `+ - * /`), a condition, an index, a range bound, a `match`
-# subject, a `for` condition; 2 a builtin's whole argument (`_sop_bo` its `(`; not `callptr` / fncallN, whose callee's
-# parameter takes it); else 0.
+# The word slot the factor [ti0, e) fills (6.8.0: or the whole expression, `_sop_xchk`), by its tokens: 4 the left
+# operand of an operator that does not dispatch (all but `+ - * /` and `+% -% *%`; 6.8.0, a18: unless the operator
+# before it binds it, `_sop_prec`, asked by `_sop_rchk` once the value is a struct), 3 a condition, an index, a range
+# bound, a `match` subject, a `for` condition; 2 a builtin's whole argument (`_sop_bo` its `(`; not `callptr` /
+# fncallN, whose callee's parameter takes it); else 0. 6.8.0 (a17, AGENT DEFAULT): the dispatch set is the parse's
+# own, `_is_op_dispatch_tok` — a copy of `+ - * /` alone refused `var r: H = h +% h;` over 8 B as an integer use, where
+# the guide makes `+% -% *%` an alias for the bare operator. CHANGELOG [6.8.0]
 fn _sop_ctx(S, ti0, e): i64 {
     var n = TOKTYP(S, e);
     # 6.7.23: `v + w % 4` is `v + (w % 4)`, w's word - only a whole right operand is the operator fn's argument
     if (ti0 == _sop_rti) { if (_sop_rtx == 1 || _tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; } }
     if (_tal_binop(n) == 1) {
-        if (n >= 6) { if (n <= 9) { return 0; } }
-        return 3;
+        if (_is_op_dispatch_tok(n) == 1) { return 0; }   # 6.8.0 (a17): `h +% h` calls H_add as `h + h` does
+        return 4;
     }
     var p = TOKTYP(S, ti0 - 1);
     if (p == 28) {
@@ -926,6 +952,40 @@ fn _sop_ctx(S, ti0, e): i64 {
         _sop_bo = bo;
         return 2;
     }
+    return 0;
+}
+# ⛔ 6.8.0 (a18, AGENT DEFAULT: a false refusal older than 6.8.0, 6.7.17's D111) — THE OPERATOR AFTER A VALUE DECIDES
+# ITS SLOT ONLY WHEN IT TAKES THE VALUE AS ITS LEFT OPERAND. `_sop_ctx` read the token after the value with no
+# precedence, so `if (1 + q == 22)`, `x * q == 21`, `x + q & 3` and `-q == 1` (q a struct over 8 B) refused q as the
+# next operator's left operand where q is the operand of the tighter `+` / `*` / unary `-` before it: word arithmetic,
+# as D111 has it for `if (x + q)` and `y = 1 + q;`. `_sop_lchk` read a term or an operator's result the same way (`x +
+# h * h == 1`). 1 = the value starting at `ti0` belongs to the operator before it: a unary `-` / `~` / `!` (a factor is
+# its whole operand), or a binary operator that binds at least as tightly as `n` (both tiers group left to right). A
+# prefix `*` / `&` keeps the test it had: `*p % 2` is the dereference's own value, judged where it ends. CHANGELOG [6.8.0]
+fn _sop_prec(S, ti0, n): i64 {
+    if (ti0 < 2) { return 0; }
+    var p = TOKTYP(S, ti0 - 1);
+    if (p == 37 || p == 171) { return 1; }
+    if (p == 7 || p == 8 || p == 27) {
+        if (_tok_opnd_end(TOKTYP(S, ti0 - 2)) == 0) {
+            if (p == 7) { return 1; }
+            return 0;
+        }
+    }
+    var lp = _sop_lvl(p);
+    if (lp == 0) { return 0; }
+    if (lp >= _sop_lvl(n)) { return 1; }
+    return 0;
+}
+# Binary operator token `t`'s tier, tightest highest: 5 `* / % << >> >>> *% *| *?` (PARSE_TERM's loop), 4 `+ - & | ^`
+# and `+% +| +? -% -| -?` (PEXPR's; both `_gz_bin`'s), 3 a comparison, 2 `&&`, 1 `||`; 0 no binary operator.
+fn _sop_lvl(t): i64 {
+    var g = _gz_bin(t);
+    if (g == 2) { return 5; }
+    if (g == 1) { return 4; }
+    if (t >= 17) { if (t <= 22) { return 3; } }
+    if (t == 53) { return 2; }
+    if (t == 54) { return 1; }
     return 0;
 }
 # `_bx_pcmpe_arg`, the argument [t, cursor) for parameter `ord` of fn `fi` just parsed: a struct value or call over 8
@@ -1059,7 +1119,7 @@ fn _dsr_judge(S, a, e, from, na, ne): i64 {
     if (_ps_pinned(w) == 1) {
         if (_pp_sid(S, _ps_pin(w)) == _dsr_sid) { return 0; }   # a `*Q` slot of Q itself: B7-1c's copy, not this rule
     } else {
-        if (_hl_dpsid_p(S, a, e) > 0) { return 0; }   # a struct pointee: `_dst_struct`'s
+        if (_hl_dpsid(S, a, e) > 0) { return 0; }   # a struct pointee: `_dst_struct`'s
         if (_ps_vdesc(w) != 0) { return 0; }
     }
     if (_dsr_tdep(S, a, e, from) == 1) { return 0; }
@@ -1068,7 +1128,7 @@ fn _dsr_judge(S, a, e, from, na, ne): i64 {
 # `_dsr_judge`'s untyped operand [a, e): refused unless its pointee is a struct or, in a generic's base parse, it may be
 # typed by the type parameter (`_dsr_tdep`). 1 = refused. CHANGELOG [6.7.17]
 fn _dsr_untyped(S, a, e, from, na, ne): i64 {
-    if (_hl_dpsid_p(S, a, e) > 0) { return 0; }
+    if (_hl_dpsid(S, a, e) > 0) { return 0; }
     if (_dsr_tdep(S, a, e, from) == 1) { return 0; }
     return _dsr_err(S, na, ne, 0, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
 }
@@ -1253,6 +1313,7 @@ fn _deref_store(S, term): i64 {
     STI(S, GTI(S) + 1);   # `*`
     PARSE_FACTOR(S);
     var oe = GTI(S);   # 6.7.16 (D99): the operand's end, for `_dsr_sres`
+    _deref_inl(S, d);   # 6.8.0 (a22): `*t = v` of an inline struct refused by name; the statement parses on
     if (_dst_struct(S, term, d) == 1) { return 0; }
     if (_dst_pslot(S, term, d) == 1) { return 0; }   # 6.7.17 (D14): a struct value into a `*S` slot copies through it
     if (_dst_vec(S, term, d) == 1) { return 0; }   # 6.7.17 (D23): through a `*V`, the whole vector

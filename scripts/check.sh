@@ -1387,6 +1387,13 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_arg_type_refused.sh"
 # parentheses count as its own only when they wrap the whole of it, another struct is refused inside any of them, and a
 # float or a constant given for a struct passed by value over 8 bytes is refused in any call.
 _chk_gate "$ROOT/tests/gates/frontend/struct_operand_refused.sh"
+# 6.8.0 (a17, agent default) — `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do: D111's word-slot
+# judge took them for integer operators (`var r: H = h +% h;` refused); its result in a word slot is refused naming the
+# fn. (a18, agent default) a struct operand after an integer one, or under a unary `-` / `~` / `!`, is word arithmetic
+# whatever operator follows (`if (1 + q == 22)`, `x * q % 4`, `-q == 1`, `x + h * h == 43` were refused as the next
+# operator's left operand); `q == 1`, `x + q % 2` stay refused. Each row on x86_64 / aarch64 / cx / PE, the crossos
+# values files on every leg, mutation-proven (header).
+_chk_gate "$ROOT/tests/gates/frontend/struct_operand_binding.sh"
 
 # 6.7.11 (the struct lane, the user's decision 2026-10-13): the value a fn returning a struct of 8 B
 # or less returns is checked by its struct, as the 9-16 B and > 16 B classes check theirs: another
@@ -1407,6 +1414,12 @@ _chk_gate "$ROOT/tests/gates/frontend/small_struct_return_type_refused.sh"
 # 6.7.14 (D20 (a), 2026-10-16): `t = a` into an inline `Str` from a `Str` handle (a name, a `: Str` call or
 # method, a `Str` field) copies the header (it stored the handle into t.data), and a bare `var t: Str;` is D7 (1)'s.
 _chk_gate "$ROOT/tests/gates/frontend/inline_str_value.sh"
+# 6.8.0 (a20, agent default) — `*q` of a struct HANDLE (`var q: P3 = alloc(24);`, a pointer-mode global, a capture of
+# one) is the struct q points at, as `*p` of a `*P3` is: `var l: P3 = *q;` SIGSEGV'd, `l = *q` stored the first word.
+# (a21) a store through a handle is the store through a `*S` / `*Str` (`*u = t` refused as would-dangle); (a22) `*t` of
+# an inline struct value is refused by name at its `*`; `**(&q)` is `*q` and `**(&t)` is `*t` (`*(&n)` is n).
+# Each row on x86_64 / aarch64 / cx / PE, the crossos values file on every leg, mutation-proven (header).
+_chk_gate "$ROOT/tests/gates/frontend/struct_handle_deref.sh"
 
 # 6.7.13 (the struct lane, the user's decision D8 (a), 2026-10-15): a field of a `: *T` call's result is an
 # lvalue — `gp().n = 5;`, `gp().m += 5;` (the address once), `gp().h.n = 5;`, `gpg<H>().n = 5;` and a

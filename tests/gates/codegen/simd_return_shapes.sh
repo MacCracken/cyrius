@@ -3726,6 +3726,9 @@ syscall(60, r());
     VSK6) printf '%s' "$VSKH"'fn r(): i64 { var w: f64v2; var pv: *f64v2 = &w; var ppv: **f64v2 = &pv; **ppv -= 1; return 0; }
 syscall(60, r());
 ' ;;
+    VSK12) printf '%s' "$VSKH"'fn r(): i64 { var w: f64v2; var pv: *f64v2 = &w; **(&pv) += 1; return 0; }
+syscall(60, r());
+' ;;
     VSK7) printf '%s' "$VSKH"'fn r(): i64 { var w: f64v2; *(&w) += 1; return 0; }
 syscall(60, r());
 ' ;;
@@ -3746,7 +3749,7 @@ syscall(60, r());
 ' ;;
     esac
 }
-VSK_ROWS="VSK1 VSK2 VSK3 VSK4 VSK5 VSK6 VSK7 VSK8 VSK9 VSK10 VSK11"
+VSK_ROWS="VSK1 VSK2 VSK3 VSK4 VSK5 VSK6 VSK7 VSK8 VSK9 VSK10 VSK11 VSK12"
 VSR="a value-form vector local is assigned only from"
 vsk_msg() {
     case "$1" in
@@ -3756,6 +3759,7 @@ vsk_msg() {
     VSK4) echo "$VSR"; ;;
     VSK5) echo "compound assignment to the vector 'pv' points at is refused - a vector value is not an integer or a float";;
     VSK6) echo "compound assignment to the vector '*ppv' points at is refused";;
+    VSK12) echo "compound assignment to the vector 'pv' points at is refused";;   # 6.8.0: `*(&pv)` is pv (it said '*pv')
     VSK7) echo "compound assignment to vector 'w' is refused - a vector value is not an integer or a float";;
     VSK8) echo "cannot copy 'p4' into a variable of a different struct/vector type: 'pv'";;
     VSK9) echo "'mk2' returns a vector by value, and a vector result needs storage in a fn's frame - call it inside a fn";;

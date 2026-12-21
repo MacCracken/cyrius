@@ -202,8 +202,12 @@
 # global, a closure's capture of one, a `Str` field, a `: Str` call or method (HS2, the tcyr's hs_* rows, R_TOP26). Into
 # another struct it is refused by name, as `*p` is (HS3; it bound a handle to the data word). At top level in the zone
 # and after a statement (HS4); a zone global the zone types only after the line is refused by name (HS5 / HS5b; it bound
-# the data word). Kept: `*v` of an untyped word, an untyped `var x = *u;` (HSK1), and a store THROUGH a handle —
-# `*u = t`, `*u = *p`, `*u = gt` store their word (HSK1 / HSK2), `*u = mkq()` keeps 6.7.17's D13 refusal (HSK3).
+# the data word). Kept: `*v` of an untyped word, an untyped `var x = *u;` (HSK1b).
+# 6.8.0 (AGENT DEFAULT a21, the coordinator's, 2026-12-20): a store THROUGH a `Str` handle is the store through a
+# `*Str`: `*u = t` of a frame's inline `Str` is refused as would-dangle (HSK1, the a13 program verbatim: it stored t's
+# data word, 112), `*u = *p` stores p and `*u = gt` gt's address (HSK2: 113, was 3), `*u = mkq()` is refused in a
+# `*Str`'s D18 words (HSK3; it said D13's) — a local, a parameter, a global and a field alike
+# (tests/gates/frontend/struct_handle_deref.sh S0-S3).
 #
 # ROWS: R0 the filed repro verbatim; R1 tests/tcyr/crossos/inline_str_value.tcyr (its row count derived,
 # floor 275) on x86_64 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu — EMULATION, not
@@ -226,7 +230,8 @@
 # on every leg), NM2 / NM3 the named element keeps the `Str` field's refusals (6.7.17, D21); ZS1 the D22 filed repro
 # verbatim (3 on every leg), ZS2 its zone line, ZS3 / ZS4 a field read and an if-expression keep their word (6.7.17,
 # D22); HS1 the 6.8.0 staged find verbatim (22 on every leg), HS2 the slots, no warning, HS3 another struct refused, HS4 top
-# level, HS5 / HS5b a zone global typed after the line refused, HSK1-HSK3 the word kept (6.8.0, a13); CMP a handle into
+# level, HS5 / HS5b a zone global typed after the line refused, HSK1b the word kept (6.8.0, a13), HSK1-HSK3 a store through a
+# handle as through a `*Str` (6.8.0, a21); CMP a handle into
 # the retyped methods builds
 # byte-identical to the
 # untyped methods on the x86_64, PE, aarch64 and cx compilers; AS1 an inline `Str` in an `async fn` across awaits
@@ -372,19 +377,19 @@
 #   real tree                                       -> GREEN
 #
 # mutant: handle_none src/frontend/parse/decl/handle.cyr _hl_hstr "    _hl_cp = 1;\n    return ss;" => "    return 0;" -> "HS1 "
-# mutant: star_name_word src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }\n" => "" -> "HS1 "
+# mutant: star_name_word src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }\n" => "" -> "HS1 "
 # mutant: handle_arg_word src/frontend/parse/fn/call_args.cyr _istr_dhx "    if (_hl_hstr(S, a + 1, pe) == ss) { return 1; }\n" => "" -> "HS2 "
-# mutant: call_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "        if (_hl_pchain(S, b, pe) != ss) { return 0; }" => "        return 0;" -> "HS2 "
+# mutant: call_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "        if (_hl_pchain(S, b, pe) != ss) { return _hl_hstr_mt(S, b, pe, ss); }" => "        return 0;" -> "HS2 "
 # mutant: field_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "    if (dot <= b) { return 0; }" => "    if (dot >= 0) { return 0; }" -> "R1 "
 # mutant: capture_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_nm "    if (_cl_snap_span(esl) >= 1) { return 0; }\n    return 1;" => "    return 0;" -> "R1 "
 # mutant: field_receiver_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "if (_hl_pchain(S, b, pe) != ss) { return _hl_hstr_mt(S, b, pe, ss); }" => "if (_hl_pchain(S, b, pe) != ss) { return 0; }" -> "R1 "
-# mutant: wrap_no_handle src/frontend/parse/expr/postfix.cyr _pf_ty "        if (t <= 0) { t = _hl_hstr(S, a + 1, e); }   # 6.8.0 (a13): `*u` of a `Str` handle\n" => "" -> "R1 "
+# mutant: wrap_no_handle src/frontend/parse/expr/postfix.cyr _pf_ty "        if (t <= 0) { t = _hl_hdl(S, a + 1, e); }   # 6.8.0 (a13, a20): `*u` / `*q` of a struct handle\n" => "" -> "R1 "
 # mutant: ptr_decl_warns src/frontend/parse/decl/gvar_init.cyr _tp_call_pointee "    if (_tp_hdl_dref(S, st) == 1) { return 1; }   # 6.8.0 (a13): `*u` of one\n" => "" -> "HS2 "
 # mutant: zone_untyped_unread src/frontend/parse/decl/handle.cyr _hl_hstr_gz "    if (_gu_swept == 1) { return 0; }" => "    return 0;" -> "HS4 "
-# mutant: zone_late_said_below src/frontend/parse/decl/handle.cyr _gz_dx_init "        if (_hl_dhs == 1) { return _gz_dx_late(S, dnoff); }\n" => "" -> "HS5 "
-# mutant: store_through_read src/frontend/parse/decl/struct_copy.cyr _istr_dsto "    if (_hl_dpsid_p(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" => "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" -> "HSK1 "
-# mutant: store_through_dx src/frontend/parse/decl/struct_copy.cyr _istr_dsdx "    if (_hl_dpsid_p(S, d + 1, ti - 1) != ss) {" => "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) {" -> "HSK2 "
-# mutant: store_through_judged src/frontend/parse/deref_store.cyr _dsr_untyped "    if (_hl_dpsid_p(S, a, e) > 0) { return 0; }" => "    if (_hl_dpsid(S, a, e) > 0) { return 0; }" -> "HSK3 "
+# mutant: zone_late_said_below src/frontend/parse/decl/handle.cyr _gz_dx_init "        if (_hl_dhs == 1) { return _gz_dx_late(S, dnoff, sid); }\n" => "" -> "HS5 "
+# mutant: store_through_read src/frontend/parse/decl/struct_copy.cyr _istr_dsto "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" -> "HSK1 "
+# mutant: store_through_dx src/frontend/parse/decl/struct_copy.cyr _istr_dsdx "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) {" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) {" -> "HSK2 "
+# mutant: store_through_checked src/frontend/parse/decl/struct_copy.cyr _istr_dsvc "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }" -> "HSK3 "
 #
 # Exit 1 = a row failed (or the compiler is missing); every leg that cannot run says so by name (a SKIP).
 set -u
@@ -1516,9 +1521,10 @@ syscall(60, str_len(ZW));
 EOF
 refused HS5b "cannot copy-init 'ZW' from a dereference of a Str global the zone types only after this line (annotate it \`: Str\`): 'ZL'" "a zone \`*ZL\`, ZL = late() of a fn declared below"
 
-# --- HSK1: kept — `*v` of an untyped word (`var v = load64(..)`) binds the word it reads (a handle on the data pointer),
-#     `var x = *u;` (untyped) takes the data word (6.7.13's D18 (c)), and a store THROUGH a handle (`*u = t`) keeps its
-#     one-word store (t's data word into u's first field; u's length kept): 100 + 10 + 2 ---
+# --- HSK1: re-pinned at 6.8.0's a21 (agent default): a store THROUGH a `Str` handle is the store through a `*Str` —
+#     the a13 program verbatim, whose `*u = t` (t a frame's inline `Str`) stored t's data word into u's first field
+#     (112), is refused as `*p = t` through a `*Str` is (D7 (1): would dangle). HSK1b keeps the rest of it: `*v` of an
+#     untyped word binds the word it reads, an untyped `var x = *u;` takes the data word (100 + 10) ---
 cat > "$T/HSK1.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -1538,10 +1544,27 @@ fn main(): i64 {
 }
 syscall(60, main());
 EOF
-runs HSK1 112 "kept: \`*v\` of an untyped word, \`var x = *u;\`, a store through \`*u = t\` (its word)" "$XLEGS $OLEGS"
+refused HSK1 "14:10: cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle" "\`*u = t\` through a handle refused as through a \`*Str\` (a21; it stored t's data word)"
+cat > "$T/HSK1b.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+fn main(): i64 {
+    alloc_init();
+    var u = str_from("ab");
+    var b = alloc(8);
+    store64(b, u);
+    var v = load64(b);
+    var w: Str = *v;
+    var x = *u;
+    return (w == str_data(u)) * 100 + (x == str_data(u)) * 10;
+}
+syscall(60, main());
+EOF
+runs HSK1b 110 "kept: \`*v\` of an untyped word, \`var x = *u;\` (a regression row)" "$XLEGS $OLEGS"
 
-# --- HSK2: kept — a store THROUGH a handle is not a read of its header: `*u = t` (t a frame's inline `Str`), `*u = *p`
-#     (p a `*Str`) and `*u = gt` each store their one word into u's first field, as through 6.7.24 (100 + 10 + 1 + 2) ---
+# --- HSK2: re-pinned at a21: `*u = *p` (p a `*Str`) stores p and `*u = gt` gt's address, as through a `*Str` (6.7.16's
+#     D73, 6.7.13's D7 (1)); u's length kept (100 + 10 + 2 + 1). Through a21 they stored the data word (3) ---
 cat > "$T/HSK2.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -1550,19 +1573,16 @@ var gt: Str = Str { "xyz", 3 };
 fn main(): i64 {
     alloc_init();
     var u = str_from("ab");
-    var t: Str = Str { "xyz", 3 };
-    *u = t;
-    var r = (load64(u) == t.data) * 100;
     var v0 = str_from("klmn");
     var p: *Str = v0;
     *u = *p;
-    r = r + (load64(u) == v0.data) * 10;
+    var r = (load64(u) == p) * 100;
     *u = gt;
-    return r + (load64(u) == gt.data) + str_len(u);
+    return r + (load64(u) == &gt) * 10 + str_len(u) + 1;
 }
 syscall(60, main());
 EOF
-runs HSK2 113 "kept: \`*u = t\`, \`*u = *p\`, \`*u = gt\` through a handle store their word" "$XLEGS $OLEGS"
+runs HSK2 113 "\`*u = *p\` stores p, \`*u = gt\` gt's address, as through a \`*Str\` (a21)" "$XLEGS $OLEGS"
 cat > "$T/HSK3.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/str.cyr"
@@ -1571,7 +1591,7 @@ fn mkq(): Q1 { var r: Q1; r.a = 7; r.b = 8; return r; }
 fn main(): i64 { alloc_init(); var u = str_from("ab"); *u = mkq(); return str_len(u); }
 syscall(60, main());
 EOF
-refused HSK3 "cannot assign '*u' from 'mkq', which returns the struct 'Q1' - store it through a '*Q1' or bind a field" "kept: \`*u = mkq()\` through a handle, 6.7.17's D13 words"
+refused HSK3 "cannot copy 'mkq' into a variable of a different struct/vector type: 'u'" "\`*u = mkq()\` through a handle in a \`*Str\`'s words (6.7.17's D18; a21 — it said D13's)"
 
 # --- CMP: a Str HANDLE passed to the five retyped methods compiles byte-identical to the untyped methods ---
 rows=$((rows + 1))

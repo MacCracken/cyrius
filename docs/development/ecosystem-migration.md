@@ -166,8 +166,49 @@ variable now warns, as `*p` does (6.8.0's D3). These stop compiling: `*u` into a
 declaration zone `var W: Str = *U;` where `U` is an untyped global the zone types `Str` only after that line (`var U =
 V.clone();` of another untyped global, or a call to a fn declared below) — annotate `U` `: Str` or declare `W` after the
 first statement. Code that relied on `*u` being the data pointer can write `str_data(u)` (or `load64(u)`). Unchanged:
-an untyped position (`var x = *u;`, an untyped parameter) takes the data word, an untyped word's `*v` binds the word it
-reads, and a store through a handle (`*u = t`) still stores one word. No file in the cyrius repo or in the twelve
+an untyped position (`var x = *u;`, an untyped parameter) takes the data word and an untyped word's `*v` binds the word
+it reads; a store through a handle (`*u = t`) is a21's (below). No file in the cyrius repo or in the twelve folded
+stdlib libraries changes (measured).
+
+#### `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do (a17)
+
+With `fn H_add(x: H, y: H): H` (`H_sub`, `H_mul`) and `H` over 8 bytes, `var r: H = h +% h;`, `r = h -% h;`,
+`take(h *% h)` into an `H` parameter, `(h +% h).a` and a generic's `var r: T = v +% w;` at T = H compile and call the
+operator fn, as `h + h` does; through 6.7.24 each was refused, *a struct value cannot be used as an integer - 'h' is the
+struct 'H'* (an 8-byte struct's `s +% s` always compiled). Nothing stops compiling. Where the result is refused (a word
+slot: `if (h +% h)`, `return h *% h;` from a scalar fn, `h +% h == 1`) the message now names the operator's fn, as for
+`h + h`: *... - 'H_add' returns the struct 'H'*. A saturating or checked operator (`+|`, `+?`, ...) does not dispatch and
+keeps its refusal. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
+#### A struct operand after an integer one is word arithmetic whatever operator follows (a18)
+
+With `q` a struct over 8 bytes, `if (1 + q == 22)`, `x + q < 50`, `x * q == 21`, `1 + q.me() == 22`, `-q == 1`, `!q ==
+0`, `x + q & 3` (`(x + q) & 3`), `x * q % 4`, `21 == q && ok` and an operator's struct result after an integer one (`x +
+h * h == 43`) compile and read the word `y = 1 + q;` reads (q's first word; a call's or an operator result's first
+word); through 6.7.24 each was refused, *a struct value cannot be used as an integer - 'q' is the struct 'Q'*, as if q
+were the comparison's left operand. Nothing stops compiling. Still refused: q as the next operator's left operand
+(`q == 1`, `(q) == 1`, `x + q % 2`, `x == q % 2`, `q && ok`). No file in the cyrius repo or in the twelve folded stdlib
+libraries changes (measured).
+
+#### A dereference of a pointer to `T` forwards `T` in a generic, as a `T`-typed name does (a19)
+
+`fn gg<T>(h: *T): i64 { return rdb(*h); }` with `rdb` a generic that uses its `T` as a struct — and `rdb((*h))`,
+`rdb(*(h))`, `rdb(**pp)` with `pp: **T`, `rdb(*b.v)` / `rdb(*pb.v)` for a carrier's `v: *T` field, `k.pick(*h)`,
+`gx(*h)`, `gx(*pb)` with `pb: *Box<T>`, `var r = idt(*h); r.z` — compiles, and `gg(&h)` with a struct `h` runs its
+instance; through 6.7.24 the definition was refused, called or not, *generic 'rdb' has no i64 (or other scalar)
+instance*. A call passing a pointer to a scalar (`gg(&v)`, `gg<i64>(..)`, `&gg`) is refused naming `gg`, with a note
+at the forward. Nothing stops compiling, and no program that compiled changes. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
+
+#### `*(b).v` is `*b.v`: a chain after parentheses is a pointer source as unwrapped (6.7.14's D24 (a))
+
+With `v: *H` (and `(b)`, `((b))`, `(*pb)`, `(pb)` heads), `var y: H = *(b).v;`, `take(*(b).v)`, `*((b).v + 0)`,
+`**(b).pp` and `*((b).v)` crashed (SIGSEGV: a handle bound to H's first word); `y = *(b).v;` and `l = (b).v;` stored one
+word (`y = ..` with a false *assigning non-pointer to typed pointer*); `*(w).s` of a `Str` field bound its data
+pointer. Each now behaves as its unwrapped spelling. These compile now: `(*(b).v).z`, `*(b).v = g;`, `return *(b).v;`
+(they were refused). These stop compiling, as `b.v` does: a wrapped `*H` passed to a `*Q` parameter (`takeq((b).v)`,
+*cannot pass '(b).v' to a parameter of a different struct type*) and `var y: Q = *(b).v;` (*cannot copy '*(b).v' into a
+variable of a different struct/vector type*) — fix the type, as for `b.v`. No file in the cyrius repo or in the twelve
 folded stdlib libraries changes (measured).
 
 #### A type parameter spelled like a builtin type hides it in its whole declaration (a14)
@@ -189,6 +230,52 @@ builtin-spelled parameter is its return type and whose body returns a word while
 i64 { .. return y.c; }` at `ig(p)`), refused as its `<T>` spelling is (*struct-return fn: return must be a bare local
 identifier ..*) — rename the parameter. No file in the cyrius repo changes (measured: every git-tracked source, x86_64
 and the aarch64 cross, the same status, bytes and messages).
+
+#### `*q` of a struct handle is the struct q points at, as `*p` of a `*P3` is (a20)
+
+With `var q: P3 = alloc(24);` (or a pointer-mode global, a closure's capture of a handle), `var l: P3 = *q;` is l's own
+copy and `l.x + l.y + l.z` reads the record; through 6.7.24 `*q` read the record's first word and l bound it as the
+record (SIGSEGV). The same in every slot `*p` of a `*P3` fills: `l = *q` and `o.s = *q` copy (they stored the word,
+`l = *q` with a false *assigning non-pointer to typed pointer*), `sz(*q)` passes the record (SIGSEGV), and `return
+*q;`, `O { *q, 1 }`, `(*q).y`, `*(*n).p` and `*q + l` compile (refused or SIGSEGV before); a handle of 1..7 bytes reads
+its own bytes (it read 8, past the record). These stop compiling, as for `*p`: `*q` into another struct (`var l: P2 =
+*q;`, *cannot copy '*q' into a variable of a different struct/vector type*), and `*q` in a word slot — `if (*q)`, `*q %
+2`, `*q == 1`, `y = *q` into an untyped `y` (*a struct value cannot be used as an integer - '\*q' is the struct 'P3'*
+/ *cannot assign 'y' from '\*q', which is the struct 'P3'*): read a field (`q.x`), or `load64(q)` for the first word.
+Unchanged: an untyped `var x = *q;` takes the first word, as `*p` does. `**(&q)`, `**&q` and `*(*(&q))` are `*q`
+(`*(&q)` is q, 6.7.13): each of the above holds for them, and `var l: P2 = **(&q);`, `if (**(&q))` and `**(&q) += 1`
+stop compiling as their `*q` spellings do (through 6.7.24 the outer `*` read the record's first word as the record).
+No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
+#### A store through a struct handle is the store through a `*S` / `*Str` (a21)
+
+Through a `Str` handle (a local, a parameter, a handle global, a `Str` field), `*u = t` with `t` a frame's inline `Str`
+stops compiling — *cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle*,
+as through a `p: *Str`; through 6.7.24 it stored t's data word into u's first field and kept u's length (a header that
+reads past the string). Store a handle (`str_new(data, len)`), or copy the fields (`u.data = t.data; u.len = t.len;`).
+`*u = gt` (an inline global) and `*u = *p` (`p: *Str`) store gt's / p's address, as through a `*Str` (6.7.13's D7 (1),
+6.7.16's D73), where they stored the data word; `*u = mkq()` of another struct is refused in a `*Str`'s words (*cannot
+copy 'mkq' into a variable of a different struct/vector type*). Through a plain struct handle (`var q: P3 =
+alloc(24);`) the store copies as through a `*P3`: `*q = l`, `*q = mk3(5)`, `*q = *p2`, `*q = GT` compile (they were
+refused *cannot assign '\*q' from 'l', which is the struct 'P3'*), `*q = p2` and `*q = h2` copy the record p2 / h2
+points at (they stored the pointer word into q's first field), and a handle of 1..7 bytes stores its own bytes (`*q =
+9` wrote 8). These stop compiling, as through `*p`: `*q += 1` (*compound assignment to the struct 'q' points at is
+refused*; it added to the first word — write `q.x += 1`), and a struct of another type keeps its refusal in `*p`'s
+words. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
+#### `*t` of an inline struct value stops compiling (a22)
+
+`*t` where `t` is an inline struct value — `var t: Str = Str { "ab", 2 };` or any `var t: P3 = P3 { .. };`, an inline
+global, a by-value parameter, a closure's captured copy, a struct-typed field (`*o.s`), a call's, method's, operator's
+or generic's struct result (`*mk3(1)`, `*(t + t)`, `*gid(t)`), `**p` with `p: *P3`, `**(&t)` (`*(&t)` is t), at any
+size — is refused at the
+`*`, in a declaration, an assignment, an argument, a field store, a `return`, a condition and a store through it (`*t =
+v`, `*t += 1`): *cannot dereference 't': it is an inline struct value (struct 'P3'), not a pointer - use 't' itself,
+or '&t' for its address*. Through 6.7.24 it read t's first word as an address — a crash or foreign memory (`var w:
+Str = *t; str_len(w)` SIGSEGV'd), and `*t = v` wrote through it. Write `t` for the value, `&t` for its address, or
+`load64(&t)` / `t.x` for its first word. `x * *t % 2` and `rdb(*t)` now say this refusal instead of the integer-use
+or scalar-instance one. Not judged under `--syntax-only` (`cyrius lint`) or in a never-called generic's body, as
+6.7.17's D111 is not. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
 ---
 

@@ -1,0 +1,224 @@
+# struct_handle_deref.tcyr — 6.8.0 (AGENT DEFAULTS a20, a21). `*q` OF A STRUCT HANDLE IS THE STRUCT q POINTS AT, as
+# `*p` of a `*S` is, AND A STORE THROUGH IT IS THE STORE THROUGH A `*S` / `*Str`.
+#
+# ⛔ THE DEFECT (met by 6.8.0's typing lane beside a13; older than 6.8.0): a struct HANDLE (`var q: P3 = alloc(24);`,
+# a struct variable whose slot holds the record's address, 6.7.10's handle line) is typed `P3`, not `*P3`, so `*q`
+# read the record's FIRST WORD and every struct slot took that word as the record: `var l: P3 = *q;`, `sz(*q)` and
+# `*q + z` faulted (SIGSEGV), `l = *q` and `o.s = *q` stored the word (a wrong value, with a false "assigning
+# non-pointer to typed pointer"), `return *q;`, `(*q).y` and `O { *q, 1 }` were refused, and a 4-byte handle's `*q`
+# read 8 bytes (a20). A store THROUGH a handle was no store through a `*S`: `*q = t`, `*q = mk3(5)`, `*q = *p2`,
+# `*q = GT` were refused as through an untyped pointer, `*q = p2` and `*q = h2` stored the pointer word, a 4-byte
+# handle's `*q = 9` wrote 8 bytes, and through a `Str` handle `*u = *p` / `*v = GS` stored the header's data word
+# (a21). Each now behaves as the same spelling through a `p: *P3` / `*Str` does (the refusals:
+# tests/gates/frontend/struct_handle_deref.sh). `**(&q)` is `*q` — `*(&q)` is q (6.7.13), under another `*` too: it
+# read the record's first word as the record (`run_amp`; the 6.8.0 typing3 review).
+#
+# ⚠ WHY crossos/: a dereference copied into a frame, a by-value argument, a struct result and a byte-exact read of a
+# small struct are lowered by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and
+# the gate runs it on aarch64 (qemu), cx (cxvm) and PE (wine).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct P3 { x: i64; y: i64; z: i64; }
+struct P2 { a: i64; b: i64; }
+struct S4 { a: i32; }
+struct S8 { v: i64; }
+struct O { s: P3; n: i64; }
+struct N { p: *P3; k: i64; }
+impl P3 { fn me(self): P3 { return self; } }
+fn sz(v: P3): i64 { return v.x + v.y + v.z; }
+fn sz2(v: P2): i64 { return v.a + v.b; }
+fn mk3(a: i64): P3 { var r: P3 = P3 { a, 30, 2 }; return r; }
+fn P3_add(a: P3, b: P3): P3 { var r: P3 = P3 { a.x + b.x, a.y + b.y, a.z + b.z }; return r; }
+fn gg<T>(v: T): i64 { return v.x + v.y + v.z; }
+fn fill(q: *P3, x: i64): i64 { q.x = x; q.y = 30; q.z = 2; return 0; }
+fn rawq(): *P3 { return alloc(24); }
+fn mkq(x: i64): *P3 { var p: *P3 = rawq(); fill(p, x); return p; }
+fn rq(): P3 { var q: P3 = mkq(10); return *q; }
+fn gloc<T>(n: i64): i64 {
+    var q: T = alloc(24);
+    q.x = n;
+    q.y = 30;
+    q.z = 2;
+    var l: T = *q;
+    q.x = 0;
+    return l.x + l.y + l.z;
+}
+var GQ: P3 = 0;
+var GT: P3 = P3 { 1, 1, 40 };
+
+fn run_reads(): i64 {
+    var q: P3 = alloc(24);
+    fill(q, 10);
+    var l: P3 = *q;
+    q.x = 0;
+    assert_eq(sz(l), 42, "var l: P3 = *q; is l's own copy");
+    q.x = 10;
+    var m: P3 = P3 { 0, 0, 0 };
+    m = *q;
+    q.x = 0;
+    assert_eq(sz(m), 42, "m = *q copies");
+    q.x = 10;
+    assert_eq(sz(*q), 42, "sz(*q) passes the record");
+    assert_eq(sz((*q)), 42, "sz((*q))");
+    var z: P3 = P3 { 0, 0, 0 };
+    var o: O = O { z, 1 };
+    o.s = *q;
+    assert_eq(sz(o.s), 42, "o.s = *q copies into the field");
+    var o2: O = O { *q, 1 };
+    assert_eq(sz(o2.s), 42, "O { *q, 1 }");
+    assert_eq((*q).y + 12, 42, "(*q).y");
+    assert_eq(((*q).me()).y + 12, 42, "((*q).me()).y");
+    var n: N = alloc(16);
+    n.p = q;
+    var ln: P3 = *(*n).p;
+    assert_eq(sz(ln), 42, "*(*n).p of a *P3 field after (*n), n a handle");
+    var r: P3 = *q + z;
+    assert_eq(sz(r), 42, "*q + z dispatches P3_add");
+    assert_eq(sz(rq()), 42, "return *q; from a fn returning P3");
+    assert_eq(gg<P3>(*q), 42, "gg<P3>(*q)");
+    assert_eq(gg(*q), 42, "gg(*q) binds P3");
+    var h: P3 = alloc(24);
+    h = *q;
+    assert_eq(sz(h), 42, "h = *q into another handle copies into its record");
+    var pp: *P3 = mkq(0);
+    pp = *q;
+    assert_eq(sz(pp), 42, "pp = *q into a *P3 copies into its pointee");
+    var w: P3 = (*q);
+    assert_eq(sz(w), 42, "var w: P3 = (*q);");
+    var w2: P3 = *(q);
+    assert_eq(sz(w2), 42, "var w2: P3 = *(q);");
+    var x = *q;
+    assert_eq(x, 10, "an untyped var x = *q; takes the first word, as *p does");
+    var i = 0;
+    var f: P3 = P3 { 0, 0, 0 };
+    for (i = 0; i < 1; f = *q) { i = i + 1; }
+    assert_eq(sz(f), 42, "a for step f = *q");
+    var q0: P3 = mkq(10);
+    var qb: P3 = q0;
+    var lb: P3 = *qb;
+    assert_eq(sz(lb), 42, "a bound second handle");
+    var qa: P3 = 0;
+    qa = mkq(10);
+    var la: P3 = *qa;
+    assert_eq(sz(la), 42, "a handle assigned after its declaration");
+    GQ = mkq(10);
+    var lg: P3 = *GQ;
+    GQ.x = 0;
+    assert_eq(sz(lg), 42, "*GQ of a handle global");
+    var c = |k| { var lc: P3 = *q; return sz(lc) + k; };
+    assert_eq(fncall1(c, 0), 42, "*q of a captured handle");
+    assert_eq(gloc<P3>(10), 42, "var l: T = *q; at T = P3");
+    return 0;
+}
+fn run_small(): i64 {
+    var b = alloc(32);
+    store64(b, 0x2300000007);
+    store64(b + 8, 35);
+    var q4: S4 = b;
+    var x4 = *q4;
+    assert_eq(x4, 7, "a 4-byte handle's *q reads its 4 bytes, as *p does");
+    var l4: S4 = *q4;
+    assert_eq(l4.a, 7, "var l: S4 = *q4;");
+    var q8: S8 = b;
+    var l8: S8 = *q8;
+    assert_eq(l8.v, 0x2300000007, "an 8-byte handle");
+    var q2: P2 = b;
+    assert_eq(sz2(*q2), 0x2300000007 + 35, "a 16-byte handle into a by-value parameter");
+    return 0;
+}
+fn run_stores(): i64 {
+    var q: P3 = mkq(10);
+    var t: P3 = P3 { 1, 1, 40 };
+    *q = t;
+    assert_eq(sz(q), 42, "*q = t copies t into the record");
+    t.x = 50;
+    assert_eq(q.x, 1, "a copy, not a rebind");
+    *q = mk3(5);
+    assert_eq(sz(q), 37, "*q = mk3(5) copies the result");
+    var p2: *P3 = mkq(3);
+    *q = *p2;
+    assert_eq(sz(q), 35, "*q = *p2 copies");
+    *q = p2;
+    assert_eq(q.x, 3, "*q = p2 copies through p2, as through a *P3");
+    var h2: P3 = mkq(4);
+    *q = h2;
+    assert_eq(sz(q), 36, "*q = h2 copies through the other handle");
+    *q = GT;
+    assert_eq(sz(q), 42, "*q = GT copies the global");
+    *q = 5;
+    assert_eq(q.x, 5, "*q = 5 stores the word, as through a *P3");
+    GQ = mkq(0);
+    *GQ = t;
+    assert_eq(GQ.x, 50, "*GQ = t through a handle global");
+    var c = |k| { *q = t; return q.x + k; };
+    assert_eq(fncall1(c, 0), 50, "*q = t through a captured handle");
+    var b = alloc(16);
+    store64(b, 0 - 1);
+    store64(b + 8, 0 - 1);
+    var q4: S4 = b;
+    var s4: S4 = S4 { 7 };
+    *q4 = s4;
+    assert_eq(load64(b) >> 32, 0xFFFFFFFF, "*q4 = s4 writes 4 bytes, never past the record");
+    *q4 = 9;
+    assert_eq(load64(b) >> 32, 0xFFFFFFFF, "*q4 = 9 writes 4 bytes");
+    assert_eq(q4.a, 9, "*q4 = 9");
+    return 0;
+}
+fn run_str(): i64 {
+    var u = str_from("abc");
+    var p: *Str = str_from("klmn");
+    *u = *p;
+    assert_eq(load64(u), p, "*u = *p through a Str handle stores p, as through a *Str (D73)");
+    var v = str_from("xyz");
+    *v = GS;
+    assert_eq(load64(v), &GS, "*v = GS stores GS's address, as through a *Str (D7 (1))");
+    assert_eq(str_len(v), 3, "its length kept");
+    return 0;
+}
+fn run_amp(): i64 {
+    var q: P3 = mkq(10);
+    assert_eq(sz(**(&q)), 42, "sz(**(&q)) is sz(*q)");
+    var l: P3 = *(*(&q));
+    var l2: P3 = **&q;
+    q.x = 0;
+    assert_eq(sz(l) + sz(l2), 84, "var l: P3 = *(*(&q)); and **&q copy");
+    q.x = 10;
+    var m: P3 = P3 { 0, 0, 0 };
+    m = **(&q);
+    assert_eq(sz(m), 42, "m = **(&q) copies");
+    assert_eq((**(&q)).y, 30, "(**(&q)).y");
+    var t: P3 = P3 { 1, 1, 40 };
+    **(&q) = t;
+    t.x = 50;
+    assert_eq(sz(q), 42, "**(&q) = t copies into the record");
+    var r: P3 = **(&q) + t;
+    assert_eq(sz(r), 133, "**(&q) + t dispatches P3_add");
+    var b = alloc(16);
+    store64(b, 0x2300000007);
+    var q4: S4 = b;
+    var x4 = **(&q4);
+    assert_eq(x4, 7, "a 4-byte handle's **(&q4) reads its 4 bytes");
+    var u = str_from("abc");
+    var w: Str = **(&u);
+    assert_eq(str_len(w) + str_len(**(&u)), 6, "**(&u) of a Str handle is its header");
+    return 0;
+}
+var GS: Str = Str { "hello", 5 };
+alloc_init();
+var z1 = run_reads();
+var z2 = run_small();
+var z3 = run_stores();
+var z4 = run_str();
+var z5 = run_amp();
+var lz: P3 = *GQ;
+GQ.x = 7;
+assert_eq(lz.x, 50, "top level var lz: P3 = *GQ; is its own copy");
+*GQ = GT;
+assert_eq(sz(GQ), 42, "top level *GQ = GT copies");
+var r = assert_summary();

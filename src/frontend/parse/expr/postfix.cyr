@@ -221,37 +221,16 @@ fn _paren_field(S): i64 {
         ps = _pf_ty(S, a, ie);
         if (ps > 0) { if (_hl_cp == 1) { return _pf_ptr(S, st, a, k, ps); } }
     }
-    ps = _pf_hstr(S, a, ie);   # 6.8.0: a `Str` handle — a method's result, a field
+    # ⛔ 6.8.0 (met beside a13) — A `Str` HANDLE IN PARENTHESES IS READ THROUGH, as the unwrapped `h.clone().len` and
+    # a handle's name `(u).len` are (6.7.14's D24 (a): the wrap is transparent): `(u.clone()).len`, `(w.s).len`,
+    # `(u.me()).len`, `((*u).clone()).len`, `((w).s).len` were refused "the value in these parentheses is not a
+    # struct" — a `Str` result or field is a handle, which the struct-value records (`_pf_value`) do not note. The
+    # inside: a chain ending in a call or method declared `: Str` or a `Str` field, from a name or a head in
+    # parentheses (`_hl_hstr`, whose `_hl_pchain` reads such a head) — Str's sid, its word the header's address
+    # (`_pf_ptr`). A free call keeps `_pf_call`. CHANGELOG [6.8.0]
+    ps = _hl_hstr(S, a, ie);
     if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }
     return _pf_value(S, st, a, k);
-}
-# ⛔ 6.8.0 (met beside a13) — A `Str` HANDLE IN PARENTHESES IS READ THROUGH, as the unwrapped `h.clone().len` and
-# a handle's name `(u).len` are (6.7.14's D24 (a): the wrap is transparent): `(u.clone()).len`, `(w.s).len`,
-# `(u.me()).len`, `((*u).clone()).len`, `((w).s).len` were refused "the value in these parentheses is not a
-# struct" — a `Str` result or field is a handle, which the struct-value records (`_pf_value`) do not note. The
-# inside [a, ie): a chain from a name ending in a call or method declared `: Str` or a `Str` field (`_hl_hstr`), or
-# the same after a head in parentheses (`_pf_ty`) — Str's sid, its word the header's address (`_pf_ptr`); else 0. A
-# free call keeps `_pf_call`. CHANGELOG [6.8.0]
-fn _pf_hstr(S, a, ie): i64 {
-    var ss = _STR_SID(S);
-    if (ss <= 0) { return 0; }
-    if (_hl_hstr(S, a, ie) == ss) { return ss; }
-    if (TOKTYP(S, a) != 10) { return 0; }
-    if (TOKTYP(S, ie - 1) == 11) {
-        if (_pf_ty(S, a, ie) != ss) { return 0; }
-        if (_hl_cp != 0) { return 0; }
-        return ss;
-    }
-    var dot = _hl_lastdot(S, a, ie);
-    if (dot <= a) { return 0; }
-    if (dot + 2 != ie) { return 0; }
-    var h = _pf_ty(S, a, dot);
-    if (h <= 0) { return 0; }
-    if (h >= 2048) { return 0; }
-    var fi = FINDFIELD(S, h - 1, TOKVAL(S, dot + 1));
-    if (fi < 0) { return 0; }
-    if (IS_STR_FIELD(S, GETFTYPE(S, h - 1, fi)) == 0) { return 0; }
-    return ss;
 }
 # 6.7.20 — the struct of the inside [a, e) when it may begin with a head in PARENTHESES, `_hl_cp` 1 for a `*S`: a head
 # `( H )` is typed as H is (a name or call chain — `_hl_pchain`; `*E` of a `*S`, the struct value; a `*S` by
@@ -263,20 +242,16 @@ fn _pf_ty(S, a, e): i64 {
     a = _ie_unparen(S, a, e);
     e = _ie_pe;
     if (a >= e) { return 0; }
+    # 6.8.0: a head in parentheses with no pointer arithmetic after it is `_hl_pchain`'s own reading (`_hl_ppchain`),
+    # read once — through `_hl_psid` first it was read twice at each level of nesting. CHANGELOG [6.8.0]
+    if (TOKTYP(S, a) == 10) { if (_hl_addop(S, a, e) < 0) { return _hl_pchain(S, a, e); } }
     var t = _hl_psid(S, a, e);
     if (t > 0) { _hl_cp = 1; return t; }
     if (TOKTYP(S, a) == 8) {   # `*E`, E a `*S`: the struct value
         t = _hl_psid(S, a + 1, e);
-        if (t <= 0) { t = _hl_hstr(S, a + 1, e); }   # 6.8.0 (a13): `*u` of a `Str` handle
+        if (t <= 0) { t = _hl_hdl(S, a + 1, e); }   # 6.8.0 (a13, a20): `*u` / `*q` of a struct handle
         _hl_cp = 0;
         return t;
-    }
-    if (TOKTYP(S, a) == 10) {
-        var c = _call_close(S, a);
-        if (c + 1 >= e) { return 0; }
-        t = _pf_ty(S, a, c + 1);
-        if (t <= 0) { return 0; }
-        return _hl_psteps(S, t, _hl_cp, c + 1, e);
     }
     return _hl_pchain(S, a, e);
 }
