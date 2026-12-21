@@ -7,7 +7,7 @@
 # 6.7.18 (H): every fn of cycc's OWN source stays under 3/4 of the three per-fn x86 tables (jump targets, jump
 # sources, NOP runs), measured by a probe copy of the compiler — _PARSE_FN_DEF_IMPL had saturated its jump sources.
 # mutant: replay_targets_kept src/backend/x86/jump.cyr _jt_evict "if (_jie_t == 0) { return n; }" => "return n;" -> "one fn calling an #inline clamp 1,100 times"
-# mutant: window_budget_off src/frontend/parse/fn/inline.cyr _inl_can "if (_inl_bytes > 262144 || _inl_xs > 256) { return 0; }" => "" -> "5,000 struct temps passed"
+# mutant: window_budget_off src/frontend/parse/fn/inline.cyr _inl_can_asked "if (_inl_bytes > 262144 || _inl_xs > 256) { return 0; }" => "" -> "5,000 struct temps passed"
 # Mutant: the 6.7.17 tree (src/ at l6718-integ) -> H RED, naming _PARSE_FN_DEF_IMPL (1024 sources) and
 # _PARSE_FACTOR_IMPL (898).
 set -e
