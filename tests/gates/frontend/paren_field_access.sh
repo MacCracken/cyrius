@@ -79,6 +79,7 @@
 # mutant: M-GW3 src/frontend/parse/fn/traits.cyr _bnd_sites "            var d1 = _gw_read(S, i);" => "            var d1 = 0 - 1;\n            if (TOKTYP(S, i + 1) == 41) { d1 = _gw_read(S, i); }" -> "GP9 (h).show()"
 # mutant: M-GW4 src/frontend/parse/expr/postfix.cyr _pf_bsv "    if (_bs_find(S, e + 1) < 0) { return 0; }" => "    return 0;" -> "GP13 "
 # mutant: M-GW5 src/frontend/parse/fn/def.cyr _gs_cfv "    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }" => "" -> "GP15 "
+# mutant: M-GW9 src/frontend/parse/fn/def.cyr _gs_cfv "    if (_gs_cfv_star(S, a0, a) == 0) { return 0; }" => "" -> "GPD1 "
 # mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP4 (b).v.z"
 # mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
 # mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
@@ -690,6 +691,27 @@ gsrc GPK1 'fn mkq<T>(x: T): H { return mk(); } fn gg<T>(h: T): i64 { return mkq(
 runs GPK1 42 "regression: mkq(h).z reads the call's result, h no struct use (green before)"
 gsrc GPK2 'fn gg<T>(h: T): i64 { return (h) + 40; } fn main(): i64 { return gg(2); } syscall(60, main());'
 runs GPK2 42 "regression: (h) with no field after it (green before)"
+# GPD (6.8.0, the typing review): a `*` is a wrap's only as `(*pb)` (`_gs_cfv_star`). `*b.v` and `(*b.v)` with
+# `v: *T` DEREFERENCE the field — no wrap, so no forward of T — and stay refused at the definition, called (GPD1 /
+# GPD2) or not (GPD3 / GPD4), as base refused them and as the dereference forward `rdb(*h)` with `h: *T` is (GPD5,
+# green before: its neighbour; accepting it is the user's question). The a12 commit's prefix skip stepped over any `*`
+# (`_gw_open` stops at the call's `(`), so each made gg a stub: RED GPD1-GPD4 on 2861ae799 (rc 0, exit 42).
+GD='struct H { z: i64; w: i64; }
+struct Box<T> { v: *T; k: i64; }
+fn rdb<T>(x: T): i64 { return x.z; }
+'
+GDS="generic 'rdb' has no i64 (or other scalar) instance"
+GDM='fn main(): i64 { var h: H; h.z = 2; var b: Box<H>; b.v = &h; return gg(b); } syscall(60, main());'
+printf '%sfn gg<T>(b: Box<T>): i64 { return rdb(*b.v) + 40; }\n%s\n' "$GD" "$GDM" > "$T/GPD1.cyr"
+refused GPD1 "<source>:4:39: $GDS" "rdb(*b.v) with v: *T, called: a dereference, no wrap"
+printf '%sfn gg<T>(b: Box<T>): i64 { return rdb((*b.v)) + 40; }\n%s\n' "$GD" "$GDM" > "$T/GPD2.cyr"
+refused GPD2 "<source>:4:39: $GDS" "rdb((*b.v)) with v: *T, called: the \`*\` is b.v's"
+printf '%sfn gg<T>(b: Box<T>): i64 { return rdb(*b.v) + 40; }\nfn main(): i64 { return 42; } syscall(60, main());\n' "$GD" > "$T/GPD3.cyr"
+refused GPD3 "<source>:4:39: $GDS" "rdb(*b.v), never called"
+printf '%sfn gg<T>(b: Box<T>): i64 { return rdb((*b.v)) + 40; }\nfn main(): i64 { return 42; } syscall(60, main());\n' "$GD" > "$T/GPD4.cyr"
+refused GPD4 "<source>:4:39: $GDS" "rdb((*b.v)), never called"
+printf '%sfn gg<T>(h: *T): i64 { return rdb(*h) + 40; }\nfn main(): i64 { var h: H; h.z = 2; return gg(&h); } syscall(60, main());\n' "$GD" > "$T/GPD5.cyr"
+refused GPD5 "<source>:4:35: $GDS" "regression: rdb(*h) with h: *T, the dereference forward (green before)"
 # GR (6.8.0, met beside a12): 6.7.17's D1 refuses, at the definition, called or not, a use of a T-typed name REBOUND where
 # it sits (`|x| x.z`, `for x in ..`) in a stub's skipped base, at the parser's token in its words (`_rbs_use`); the
 # wrapped spelling was read nowhere, so a never-called stub compiled `|x| (x).z`, `((x)).z`, `(x).m()`, `(x).z;`,

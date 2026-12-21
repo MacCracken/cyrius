@@ -6301,8 +6301,10 @@ fn _gcr_live(S, ni): i64 {
 var _gcv_n = 0;
 fn _gs_cfv(S, a, byval): i64 {
     if (_gcr_n == 0) { return 0; }
-    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }   # `(`, `(*` (`_gw_open` judges them)
+    var a0 = a;
+    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }   # `(`, `(*` (`_gw_open` judges the `(`s)
     if (TOKTYP(S, a) != 2) { return 0; }
+    if (_gs_cfv_star(S, a0, a) == 0) { return 0; }
     var d1 = _gw_read(S, a);
     if (d1 < 0) { return 0; }
     if (TOKTYP(S, d1 + 1) != 2) { return 0; }
@@ -6324,6 +6326,23 @@ fn _gs_cfv(S, a, byval): i64 {
         e = e + 1;
     }
     return 0;
+}
+# 1 = the `*`s between the argument's first token a0 and the carrier's name at a are a wrap's: at most one, as
+# `(*pb)` — right inside a skipped `(`, right before the name, its `)` right after it. `*b.v` and `(*b.v)` DEREFERENCE
+# the field: no wrap, so no forward of T (the dereference forward, `rdb(*h)` with `h: *T`, is refused at the
+# definition and is the user's question). 10b7061c2 stepped over any `*`, and `_gw_open` stops at the call's `(`, so
+# `rdb(*b.v)` and `rdb((*b.v))` with `v: *T` made gg a stub where base refused it. CHANGELOG [6.8.0]
+fn _gs_cfv_star(S, a0, a): i64 {
+    var q = a0;
+    while (q < a) {
+        if (TOKTYP(S, q) == 8) {
+            if (q == a0) { return 0; }
+            if (q != a - 1) { return 0; }
+            if (TOKTYP(S, a + 1) != 11) { return 0; }
+        }
+        q = q + 1;
+    }
+    return 1;
 }
 # ... `_gvk_tp` for such a field at slot sl (`_gs_cbind`'s, read by `_bnr_uvar`): fi's type parameter the carrier's
 # annotation names there — fi's only one when it has one — else 0 (`_gs_cb_carr`'s reading).
