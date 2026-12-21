@@ -281,6 +281,7 @@ fn _ila_body(S, fi): i64 {
     var eff = 0;  # the body has stored
     var ret = 0;
     var br = 0 - 1;   # the depth of a `(` inside which what follows may not run; -1 = it runs
+    var so = 0;   # 6.8.0: the statement's struct-operator state (`_ila_sop`)
     var e = GFBE(S, fi);
     var i = _ila_attrs(S, GFBS(S, fi));
     var pv = 13;  # the token before, attributes aside
@@ -289,6 +290,8 @@ fn _ila_body(S, fi): i64 {
         var c = _ila_tok(t);
         if (c == 0) { return 0; }
         var un = 1 - _ila_vend(pv);
+        so = _ila_sop(S, rec, i, t, un, so);
+        if (so == 3) { seen = 1; eff = 1; }   # a struct's operator fn may run: a store, for what reads after it
         if (un == 1) {
             if (c == 5 || c == 13) { return 0; }
             if (c == 6) { if (t != 7) { return 0; } }   # `*p`, `&p`, `|x| ..`
@@ -334,6 +337,22 @@ fn _ila_body(S, fi): i64 {
     if (due != pc) { st = 0; }
     _ilb_st = st;
     return 1;
+}
+# ⛔ 6.8.0 — A STRUCT OPERATOR IN THE BODY IS A CALL THAT MAY STORE. `return (GQ + GQ) + x * 1000;` with `GQ` a struct
+# global runs `Wq_add` before x is read, and `is7(GX)` read GX after a `Wq_add` that wrote it: 700006 where the call
+# gives 1006 (6.7.23's in-place read; the scan saw a store only at a store builtin's `)`). A statement holding a binary
+# `+ - * /` and a name that may be a struct value marks a store there (`_ilb_ef` for every later read), as
+# `_ilsp_sop` does for a struct parameter. The scan takes no `.` and no `var`, and `_ila_plan` no parameter of a struct
+# type, so such a name is a global holding one (`_ilsp_gsid`). The state `st` after token `i` (type `t`, `un` 1 when
+# an operator there is unary): bit 0 a binary `+ - * /`, bit 1 such a name; a `;` starts the next statement.
+# CHANGELOG [6.8.0]
+fn _ila_sop(S, rec, i, t, un, st): i64 {
+    if (t == 5) { return 0; }
+    if (un == 0) { if (_is_op_dispatch_tok(t) == 1) { return st | 1; } }
+    if (t != 2) { return st; }
+    if (_ila_param(S, rec, i) >= 0) { return st; }
+    if (_ilsp_gsid(S, i) != 0) { return st | 2; }
+    return st;
 }
 
 # 6.7.23 — fn `fi`'s body builds a vector lane by lane and returns it (parse/expr/lanes.cyr `_lb_scan`), each lane one

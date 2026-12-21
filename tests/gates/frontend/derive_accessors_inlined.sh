@@ -42,6 +42,8 @@
 # parse/types/type.cyr; type_param_hides_a_type.sh), a body names no type parameter of its caller's, cleared or not.
 # mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
+# 6.8.0: a struct operator in the body runs its fn, which may store before a later read (`_ila_sop`). CHANGELOG [6.8.0]
+# mutant: body_operator_no_store src/frontend/parse/fn/inline.cyr _ila_body "if (so == 3) { seen = 1; eff = 1; }" => "" -> "a struct operator in the body writes the argument's global: the value passed"
 # mutant: expression_reread src/frontend/parse/fn/inline.cyr _ila_atom "if (e != b + 1) { return 0; }" => "if (e != b + 1) { return 1; }" -> "axis4 x86_64 read_twice"
 # mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "" -> "axis1: probe gave"
 # mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_body "if (tail == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
