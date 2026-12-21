@@ -10066,7 +10066,8 @@ struct's instance, and a 9+ byte one at the top level is refused "call it inside
 struct global is). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
 `T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
 it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
-or not). Only a WHOLE argument binds `T`: `g(p.y)`, a scalar field (an `f64` one too),
+or not). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or
+`bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
 `g(p.x + p.y)` and `g(p + 1)` infer `i64` (through a `p: *T`, a typed pointer plus or
 minus `n` is still that pointer — below), and through an `x: T` parameter so does
 every POINTER — a `pp: *Pt` parameter, a `var q: *Pt` local, `&p`, a `*Pt` global,
@@ -10085,7 +10086,12 @@ carries what it wraps in a generic's own body too: `vb((x))` and `gx((b))` forwa
 local or parameter, an `f64` global, a float literal, a call returning `f64` (a
 generic one at its `f64` instance), and (6.7.16) a closure's captured `f64`, as the local it
 captures: `|| gid(h) * 2.0` (the user's D3, 2026-10-19; through 6.7.15 the capture ran the i64
-base on the double's bits) — binds `T = f64` and calls the `f64` instance,
+base on the double's bits), and (6.8.0, an agent default (a31)) a **field** declared `f64` — `g(v.x)` with
+`struct V { x: f64; }`, on every chain spelling: `p.x` through a `*V`, `G.x` of a global, `w.v.x` nested, `(v.x)`,
+`mk().x`, a carrier's `b.v` of a `Box<f64>`, a union's or tuple's `f64` — as `var t: f64 = v.x; g(t)` does, and a
+**method** declared `: f64` (or a generic method's `: T` at its `f64` instance) as its free call `P_m(&o)` does
+(through 6.7.24 each ran the i64 base: `ad(v.x, v.x)` with `x + x` added the doubles' bits, and a bound met
+`impl .. for i64`) — binds `T = f64` and calls the `f64` instance,
 exactly as `g<f64>(h)` does, and a `: T` return there is an `f64`: `gid(h) * 2.0`
 is a float multiply and `var v = gid(h);` declares an `f64` (6.7.9; before it the
 call ran the i64 base — `dbl(h)` with `x + x` added the double's bits — and its
@@ -10105,7 +10111,8 @@ An `f64` value the instance returns as its `T` rounds once too, in every spellin
 `return h;`, a tail-shaped `return fd(..);` into a `: f64` fn (never a tail call there), and a
 `(.., T, ..)` element of `return (a, b);`, of `ret2(a, b)` or of a forwarded multi-value call
 `return pairf(..);` whose callee returns an `f64` in that place. A float
-literal stays `f64`, and a scalar `f32` field infers `i64` as an `f64` one does. Through
+literal stays `f64`; a field declared `f32` (and a `: f32` method) binds `f32` as an `f64` one binds `f64` (6.8.0,
+a31; through 6.7.24 it inferred `i64`: `sizeof(T)` 8). Through
 6.7.20 `g<f32>(f)` was refused (*unknown type 'f32' as a type argument*) and `g(f)` ran
 the `i64` instance on the bits: **an existing `g(f)` with `f: f32` now runs the `f32`
 instance** — float math where it was integer math on the bit pattern. Since 6.7.23 a fn
@@ -10159,7 +10166,14 @@ it: a field of that name still wins, so `p.n < k` (and `p.n < k >> (j)`) is a co
 `fn gb<T: Show>` calls `impl Show for f64`'s method, and is refused without one, as
 `gb<f64>(h)` is — and it needs no `impl Show for i64` (6.7.11: without one, `gb(h)`,
 `gb<f64>(h)` and `p.bm(h)` were refused naming `i64`, or ran the dead stub). Any other
-argument infers `i64`, or the width a scalar-returning call declares.
+argument infers `i64`, or the width a scalar-returning call declares (on every call path since 6.8.0, a31: through
+6.7.24 a generic whose body was not inlined ran the i64 base for it — `sz2(fi())` with `fn fi(): i32` 8 where the
+one-statement `szt(fi())` was 4 — and through a `p: *T` such a call binds `i64`) — and (6.8.0, a31) the width a
+field declares `i8` / `i16` / `i32` (or a method declared with one) binds: `sizeof(T)` of `g(v.y)` with `y: i32` is 4
+(8 through 6.7.24), and a `var r: T` there narrows as in `g<i32>(..)`. A bound is met at that width too: `gb(v.y)`
+(or `gb(o.mi())`, `gb(fi())` with `: i32`) needs `impl Show for i32` and calls it — through 6.7.24 each ran
+`impl Show for i64`, which `gb<i64>(v.y)` keeps. A local of a narrow type still binds `i64` (6.3.9): `gb(t)` with
+`var t: i32` meets the bound at `i64`.
 
 **Through a pointer parameter** (6.7.14). A `p: *T` parameter binds `T` to what its
 argument POINTS AT: a `*S` local, parameter (an untyped impl `self` included), closure

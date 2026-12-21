@@ -1,0 +1,162 @@
+# generic_scalar_field_infer.tcyr — 6.8.0 (AGENT DEFAULT a31). A FIELD DECLARED WITH A SCALAR TYPE BINDS A GENERIC'S
+# `x: T` AS ITS TYPE DOES.
+#
+# ⛔ THE DEFECT (met by 6.8.0's gen lane review, older than 6.8.0 — the whole-argument inference of 6.7.9 / 6.7.21):
+# with `fn ad<T>(a: T, b: T): T { return a + b; }` and `struct V { x: f64; y: i32; }`, `ad(v.x, v.x)` ran the i64
+# base and added the two doubles' bits (exit 255 for 3), where `var t: f64 = v.x; ad(t, t)` calls the f64 instance;
+# `sizeof(T)` of an `i32` field was 8 and of an `f32` one 8. A field chain whose last field is declared `f64` / `f32`
+# now binds f64 / f32, as a local of that type does, and one declared `i8` / `i16` / `i32` its width, as a call
+# declared with it does — on every chain spelling and through a method leaf as its free call (the refusals, the keeps
+# and the warnings: tests/gates/frontend/generic_scalar_field_infer.sh). And that free call binds its width never
+# inlined too: `sz2(fi())` with `fn fi(): i32` was 8 (the i64 base) beside the inlined `szt(fi())` 4.
+#
+# ⚠ WHY crossos/: the binding decides the instance — an f64 instance passes and adds in float registers, an i32 one
+# narrows — which every backend lowers on its own; this file runs on pi, ecb, ach and cass at the release gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+fn ad<T>(a: T, b: T): T { return a + b; }
+fn szt<T>(a: T): i64 { return sizeof(T); }
+fn adn<T>(a: T, b: T): i64 {
+    var y: T = a + b;
+    return y;
+}
+fn sz2<T>(a: T): i64 {
+    var k = 0;
+    while (k < 2) { k = k + 1; }
+    return sizeof(T) + k * 0;
+}
+fn half(x: f64): f64 { return x / 2.0; }
+fn blend<T>(a: T, b: T): T {
+    var d: T = b - a;
+    return a + half(d) * 2.0;
+}
+struct V { x: f64; y: i32; }
+struct W { v: V; n: i64; }
+struct N { a: i8; b: i16; c: i32; f: f32; u: u8; w: u32; k: bool; q: i64; }
+struct Box<T> { v: T; }
+union UF { f: f64; i: i64; }
+struct P { a: i64; v: f64; }
+impl P {
+    fn mf(self): f64 { return self.v; }
+    fn mi(self): i32 { return 3; }
+    fn m32(self): f32 { return 1.5; }
+    fn mg<T>(self, x: T): T { return x; }
+}
+impl V { fn gm<T>(self, a: T): T { return a + a; } }
+var GV: V = V { 0.75, 2 };
+var GR = ad(GV.x, GV.x);
+fn mk(): V {
+    var v: V;
+    v.x = 1.25;
+    v.y = 4;
+    return v;
+}
+fn rr(v: V): f64 { return ad(v.x, v.x); }
+fn gbody<U>(u: U): f64 {
+    var v: V;
+    v.x = 1.5;
+    return ad(v.x, v.x);
+}
+fn fwd<U>(b: Box<U>): U { return ad(b.v, b.v); }
+fn fi(): i32 { return 2000000000; }
+fn f8(): i8 { return 100; }
+fn f16(): i16 { return 30000; }
+fn gsz<T>(p: *T): i64 {
+    var k = 0;
+    while (k < 2) { k = k + 1; }
+    return sizeof(T) + k * 0;
+}
+trait Show { fn show(self): i64; }
+impl Show for i64 { fn show(self): i64 { return 1; } }
+impl Show for i32 { fn show(self): i64 { return 4; } }
+fn gb<T: Show>(x: T): i64 { return x.show(); }
+
+fn run_values(): i64 {
+    var v: V;
+    v.x = 1.5;
+    v.y = 3;
+    var r: f64 = ad(v.x, v.x);
+    assert_eq(f64_to(r), 3, "ad(v.x, v.x), the brief's repro: the f64 instance (255 before)");
+    assert_eq(szt(v.y) * 10 + szt(v.x), 48, "szt(v.y) * 10 + szt(v.x): an i32 field 4, an f64 one 8 (88 before)");
+    assert_eq(sz2(v.y) * 10 + sz2(v.x), 48, "sz2 (never inlined): the same 48");
+    var p: *V = &v;
+    assert_eq(f64_to(ad(p.x, p.x) * 10.0), 30, "ad(p.x, p.x) through a *V");
+    assert_eq(f64_to(ad(GV.x, GV.x) * 10.0), 15, "ad(GV.x, GV.x), a global's field");
+    assert_eq(f64_to(GR * 10.0), 15, "var GR = ad(GV.x, GV.x) at the top level: an f64");
+    var w: W;
+    w.v = v;
+    w.n = 0;
+    assert_eq(f64_to(ad(w.v.x, w.v.x) * 10.0), 30, "ad(w.v.x, w.v.x), nested");
+    assert_eq(f64_to(ad((v.x), ((v).x)) * 10.0), 30, "ad((v.x), ((v).x)), wrapped");
+    assert_eq(f64_to(ad(a: v.x, b: v.x) * 10.0), 30, "ad(a: v.x, b: v.x), named arguments");
+    assert_eq(f64_to(v.gm(v.x) * 10.0), 30, "v.gm(v.x), a generic method's argument");
+    assert_eq(f64_to(ad(mk().x, mk().x) * 10.0), 25, "ad(mk().x, mk().x), a call's struct result");
+    var pw: *V = &v;
+    assert_eq(f64_to(ad((*pw).x, (*pw).x) * 10.0), 30, "ad((*pw).x, (*pw).x)");
+    var b: Box<f64>;
+    b.v = 2.5;
+    assert_eq(f64_to(ad(b.v, b.v)) * 10 + szt(b.v), 58, "ad(b.v, b.v) of a Box<f64>: 5.0, sizeof 8");
+    assert_eq(f64_to(fwd(b)), 5, "fwd(b): ad(b.v, b.v) in Box<U>'s instance at f64");
+    var bi: Box<i32>;
+    bi.v = 7;
+    assert_eq(szt(bi.v) * 100 + ad(bi.v, bi.v), 414, "a Box<i32>'s v: i32 binds i32 (sizeof 4), 7 + 7");
+    var u: UF;
+    u.f = 1.5;
+    assert_eq(f64_to(ad(u.f, u.f)), 3, "ad(u.f, u.f), a union's f64 field");
+    var t: (f64, i64) = (1.5, 2);
+    assert_eq(f64_to(ad(t.0, t.0)), 3, "ad(t.0, t.0), a tuple's f64 element");
+    assert_eq(f64_to(rr(v)), 3, "return ad(v.x, v.x); from a : f64 fn");
+    assert_eq(f64_to(gbody(5)), 3, "ad(v.x, v.x) inside a generic's body");
+    var q = ad(v.x, v.x);
+    assert_eq(f64_to(q * 2.0), 6, "var q = ad(v.x, v.x); declares an f64");
+    var h: f64 = 0.0;
+    h = ad(v.x, v.x);
+    assert_eq(f64_to(h) + f64_to(ad(v.x, v.x) * 2.0) * 10, 63, "h = ad(..); and ad(..) * 2.0");
+    assert_eq(f64_to(blend(v.x, 3.0) * 10.0), 30, "blend(v.x, 3.0): the f64 instance");
+    var n: N;
+    n.a = 100;
+    n.b = 30000;
+    n.c = 2000000000;
+    n.f = 1.5;
+    n.u = 200;
+    n.w = 7;
+    n.k = true;
+    n.q = 9;
+    assert_eq(szt(n.a), 1, "an i8 field binds i8");
+    assert_eq(szt(n.b), 2, "an i16 field binds i16");
+    assert_eq(szt(n.c), 4, "an i32 field binds i32");
+    assert_eq(szt(n.f), 4, "an f32 field binds f32, as an f32 local does");
+    assert_eq(sz2(n.a) + sz2(n.b) + sz2(n.c) + sz2(n.f), 11, "the same, never inlined");
+    assert_eq(adn(n.a, n.a), 0 - 56, "adn(n.a, n.a): the i8 instance, its var y: T narrows 200 to -56 (adn<i8>)");
+    assert_eq(adn(n.b, n.b), 0 - 5536, "adn(n.b, n.b): the i16 instance (60000 narrows to -5536)");
+    assert_eq(adn(n.c, n.c), 0 - 294967296, "adn(n.c, n.c): the i32 instance (4000000000 narrows)");
+    var hf: f32 = ad(n.f, n.f);
+    assert_eq(f64_to(f32_to(hf)), 3, "ad(n.f, n.f): the f32 instance");
+    assert_eq(szt(n.u) + szt(n.w) + szt(n.k) + szt(n.q), 32, "u8 / u32 / bool / i64 fields bind i64");
+    var o: P;
+    o.a = 0;
+    o.v = 1.5;
+    assert_eq(f64_to(ad(o.mf(), o.mf())), 3, "ad(o.mf(), o.mf()): a method leaf's : f64, as ad(P_mf(&o), ..)");
+    assert_eq(szt(o.mi()) * 10 + szt(o.m32()), 44, "szt(o.mi()) an i32 method 4, szt(o.m32()) an f32 one 4");
+    var hh: f64 = 1.5;
+    assert_eq(f64_to(ad(o.mg(hh), o.mg(hh))), 3, "ad(o.mg(h), ..): a generic method's : T at f64");
+    assert_eq(sz2(fi()) * 10 + szt(fi()), 44, "sz2(fi()) of a : i32 call never inlined 4 (8 before), as szt(fi())");
+    assert_eq(sz2(P_mi(&o)) * 10 + sz2(o.mi()), 44, "sz2(P_mi(&o)) binds i32 as the method leaf sz2(o.mi()) does");
+    assert_eq(sz2(f8()) * 10 + sz2(f16()), 12, "sz2 of : i8 / : i16 calls: 1 / 2");
+    assert_eq(adn(fi(), fi()), 0 - 294967296, "adn(fi(), fi()): the i32 instance, its var y: T narrows");
+    assert_eq(adn(f8(), f8()), 0 - 56, "adn(f8(), f8()): the i8 instance");
+    assert_eq(gsz(fi()), 8, "an i32 call given to p: *T points at nothing: i64, as before");
+    var ti: i32 = 3;
+    assert_eq(gb(v.y) * 10 + gb(ti), 41, "a bound met at i32: gb(v.y) calls impl Show for i32, gb(t) of a local i64's");
+    assert_eq(gb(o.mi()) * 10 + gb(fi()), 44, "gb(o.mi()) and gb(fi()) call impl Show for i32");
+    assert_eq(gb<i64>(v.y), 1, "gb<i64>(v.y) keeps impl Show for i64");
+    return 0;
+}
+var z = run_values();
+var r = assert_summary();

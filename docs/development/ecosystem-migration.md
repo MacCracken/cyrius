@@ -330,6 +330,33 @@ the false warning *assigning non-pointer to typed pointer*: code that wanted the
 another struct take the first word. No file in the cyrius repo or in the twelve folded stdlib libraries changes
 (measured).
 
+#### A field declared with a scalar type binds a generic's `x: T` as that type (a31)
+
+With `fn ad<T>(a: T, b: T): T { return a + b; }` and `struct V { x: f64; y: i32; }`, `ad(v.x, v.x)` calls the `f64`
+instance — 3.0 for `v.x = 1.5`, what `var t: f64 = v.x; ad(t, t)` gives; through 6.7.24 it ran the i64 base and added
+the two doubles' bits (`f64_to` of it: 255 in the repro). So for every chain spelling — `p.x` through a `*V`, `G.x` of a
+global, `w.v.x` nested, `(v.x)`, `mk().x`, `b.v` of a `Box<f64>`, a union's or a tuple's `f64` — on every call path
+(`var r = ad(v.x, ..)` now declares an `f64`, a top-level global's initializer too), and through a method leaf as its
+free call: `ad(o.mf(), ..)` with `fn mf(self): f64`, a generic method's `: T` at `f64`. A field declared `f32` binds
+`f32` (`sizeof(T)` 4, single-precision math; 8 and integer math on the bits before), and one declared `i8` / `i16` /
+`i32` its width, as a call declared `: i32` does: `sizeof(T)` of an `i32` field is 4 (8 before) and a `var r: T` in the
+instance narrows as in `g<i32>(..)` (a field of 2,000,000,000 doubled into it reads -294,967,296 where the i64 base kept
+4,000,000,000). The free call a narrow method leaf mirrors binds its width on every call path too (a proposed agent
+default of the a31 review): with `fn fi(): i32`, a generic whose body is not inlined — `sz2(fi())`, `sz2(P_mi(&o))` —
+ran the i64 base (`sizeof(T)` 8, where the one-statement `szt(fi())` was already 4) and now calls the `i32` instance (4,
+its `var r: T` narrowing), and a bound is met at `i32`: `gb(fi())` needs `impl Show for i32` (it ran
+`impl Show for i64`; `gb<i64>(fi())` keeps that instance). Through a `p: *T` such a call points at nothing and binds
+`i64`, as before. A bound is met at the field's type. What stops compiling: `gb(v.x)` with `fn gb<T: Show>` needs
+`impl Show for f64`, as `gb(t)` with `t: f64` does, and a narrow field or narrow method given to a bounded generic needs
+the impl for its width — `gb(v.y)` with `y: i32` (or `gb(o.mi())` with `fn mi(self): i32`) needs `impl Show for i32`
+(each ran `impl Show for i64` before; a narrow LOCAL `gb(t)` still meets it at `i64`, so the two spellings now differ),
+and with `impl Show for i32` present `gb(v.y)` calls it instead of i64's. Write `gb<i64>(v.y)` to keep the old instance;
+a mix with an integer (`ad(v.x, 2)`) warns at the `2` as `ad(t, 2)` does; a30's warning at `blend(v.x, 3.0)` goes (the
+f64 instance, no i64 base bound). Unchanged: an untyped, `i64`, unsigned (`u8` .. `u64`, no type argument) or `bool`
+field, a pointer field through `x: T`, a struct field, a stub generic's refusal, and a narrow LOCAL (still `i64`,
+6.3.9). Write the type argument to keep the old instance: `ad<i64>(v.x, v.x)`. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -3520,6 +3520,11 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_deref_pointer_param.sh"
 # f64 or never called. The filed repro, the arms and spellings in the crossos values file, never called, and the true
 # warnings that stay, x86 / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_base_float_mix_warn.sh"
+# 6.8.0 (AGENT DEFAULT a31) — a field chain whose leaf is declared `f64` / `f32` / `i8` / `i16` / `i32` binds a generic's
+# `x: T` as that type (`ad(v.x, v.x)` the f64 instance, 3, not the bits' sum; `szt(v.y)` of an i32 field 4), and a
+# method leaf as its free call. The brief's repro, every chain spelling and kind, the crossos values file, and the
+# keeps (untyped, unsigned, bool, pointer, struct and array fields), x86 / aarch64 / cx / PE. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/frontend/generic_scalar_field_infer.sh"
 # 6.7.14 — a program's own struct (or union) named like a vector type is that struct as a parameter type too (the
 # user's decision D41 A, 2026-10-16): `fn g(v: f32v4)` took the SIMD vector ("SIMD vector has no named fields"). The
 # filed repro, every vector name, a union, a struct declared below the fn (the two scans agree), beside lib/simd.cyr,
