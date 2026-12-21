@@ -89,10 +89,9 @@ fn in_generic2<Wa, Wb>(x: Wa, y: Wb, n): i64 {
     if (n == 1) { r = size_own<Wa>(x) * 10000 + size_both(0); }
     return r + sizeof(Wa) * 100000 + sizeof(Wb) * 1000000;
 }
-# A type parameter spelled like a builtin type keeps its spelling: `_tpn_fold` gives one a name of its own only when the
-# program declares a struct, union or enum of it. So the body's `i32` would read the caller's type parameter `i32` but
-# for the clear in `_inl_body` (202 for 401, 2 for 8, no diagnostic). Regression rows: green on 6.7.24.
-# CHANGELOG [6.8.0]
+# A type parameter spelled like a builtin type has a name of its own too (6.8.0's a14, `_tpn_fold`), so the body's `i32`
+# is the builtin, never the caller's type parameter `i32`, though `_inl_body` no longer clears the caller's binding
+# (without the hiding: 202 for 401, 2 for 8, no diagnostic). Regression rows: green on 6.7.24. CHANGELOG [6.8.0]
 #inline
 fn size_scalars(x): i64 { return x + sizeof(i32) * 100 + sizeof(u8); }
 #inline

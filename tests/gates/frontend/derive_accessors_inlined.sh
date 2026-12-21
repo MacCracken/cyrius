@@ -38,9 +38,10 @@
 # mutant: skipped_after_return src/frontend/parse/fn/inline.cyr _ila_body "if (ret == 1) { seen = 1; br = 0; }" => "if (ret == 1) { seen = 1; }" -> "axis6 after_a_return inlined"
 # mutant: branch_never_joins src/frontend/parse/fn/inline.cyr _ila_body "if (d < br) { br = 0 - 1; }" => "" -> "axis4 x86_64 read_after_the_join"
 # mutant: branch_joins_early src/frontend/parse/fn/inline.cyr _ila_body "if (d < br) { br = 0 - 1; }" => "br = 0 - 1;" -> "axis6 inside_parentheses inlined"
-# `_inl_body`'s `_tp_clear(S)` is load-bearing: `_tpn_fold` gives a type parameter a name of its own only when the program
-# declares a struct, union or enum of it, so one spelled like a builtin type (`fn g<i32>`) is the body's `i32` too.
-# mutant: callers_types_seen src/frontend/parse/fn/inline.cyr _inl_body "_tp_clear(S);" => "" -> "axis5 inline_body_names"
+# A replayed body never reads the caller's type parameters, though `_inl_body` keeps the caller's binding (6.8.0 removed
+# its clear): every type parameter spelled like a type the body can name has a name of its own (`_tpn_fold`: a struct,
+# union or enum's since 6.7.23, a builtin's since 6.8.0's a14). So the mutant is the builtin's hiding.
+# mutant: callers_types_seen src/frontend/parse/types/type.cyr _tpn_decl "else { if (_tpn_bi(S, TOKVAL(S, k)) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); } }" => "" -> "axis5 inline_body_names"
 # mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
 # 6.8.0: a struct operator in the body runs its fn, which may store before a later read (`_ila_sop`). CHANGELOG [6.8.0]

@@ -7,7 +7,8 @@
 # and an #inline body's `sizeof(i32)` replayed in the generic was kept from the caller's binding only by a clear.
 #
 #   R1  the filed reproduction 1, verbatim: a struct bound to `<i32>` gives 33, as `<T>` does (139 through 6.7.24)
-#   R2  the filed reproduction 2, verbatim: the replayed body's `sizeof(i32)` is the builtin's, 4
+#   R2  the filed reproduction 2, verbatim: the replayed body's `sizeof(i32)` is the builtin's, 4 — the hiding alone
+#       keeps it, since 6.8.0 removed `_inl_body`'s clear of the caller's binding (refactor 3; with neither, 2)
 #   S   reproduction 1 for every spelling of the builtin type set (`_tn_resolve`'s vocabulary), no include: 33
 #   N   the same with the parameter the return type (`fn id<i32>(x: i32): i32`): 33
 #   I   reproduction 2 for every spelling: the builtin's own size
@@ -16,6 +17,7 @@
 # The rows of every position (a return type, a pointer, an #inline generic, a generic struct) on every target are
 # tests/tcyr/crossos/tparam_builtin_spelling.tcyr.
 # mutant: spelling_kept src/frontend/parse/types/type.cyr _tpn_decl "else { if (_tpn_bi(S, TOKVAL(S, k)) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); } }" => "" -> "R1 "
+# mutant: spelling_kept_replay src/frontend/parse/types/type.cyr _tpn_decl "else { if (_tpn_bi(S, TOKVAL(S, k)) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); } }" => "" -> "R2 "
 # mutant: scalars_kept src/frontend/parse/types/type.cyr _tpn_bi "if (_tn_scalar(L64(S + 0xEC00000 + noff)) != 0) { return 1; }" => "" -> "S u8 "
 # mutant: names_kept src/frontend/parse/types/type.cyr _tpn_bi "if (_crt_name(S, noff) != 0) { return 1; }" => "" -> "N cstring "
 # CHANGELOG [6.8.0]

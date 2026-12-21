@@ -1678,9 +1678,9 @@ fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
     var c0 = _tp_c0;
     var n1 = _tp_n1;
     var c1 = _tp_c1;
-    # ⛔ 6.7.23 — AND NONE OF IT IS LEFT FOR THE BODY: `sizeof(T)` or a `*T` in an inlined fn that is no generic, T a struct,
-    # read the caller's T when the call sat in a `g<T>` (1 for 24 at `g<i8>`, no diagnostic). CHANGELOG [6.7.23]
-    _tp_clear(S);
+    # The caller's binding stays: a body cannot name one of the caller's type parameters, each spelled like a type the
+    # body could name having a name of its own (`_tpn_fold`: a struct / union / enum's, 6.7.23; a builtin's, 6.8.0's a14).
+    # CHANGELOG [6.8.0]
     _bind_inl_generic(S, fi, g0, g1);   # 6.6.17 (a3): an instance binds its own
     store64(&_inl_stk + GIDEP(S) * 8, fi);
     SIDEP(S, GIDEP(S) + 1);
