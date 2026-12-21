@@ -606,19 +606,34 @@ fn _gs_name_dep(S, fi, a, j, dep): i64 {
     if (g >= 0) { if (GFTP(S, g) != 0) { return 1; } }
     return 0;
 }
-# The token ending the expression that starts at token j: its `;`, or the `,` / closer that ends it.
+# The token ending the expression that starts at token j: its `;`, or the `,` / closer that ends it. A call's
+# type-argument list's `,` ends nothing (`_gs_targs_end`).
 fn _gs_expr_end(S, j): i64 {
     var n = GTCNT(S);
     var d = 0;
     while (j < n) {
         var t = TOKTYP(S, j);
         if (t == 12) { return j; }
-        if (d == 0) { if (t == 5 || t == 31) { return j; } }
+        if (d == 0) {
+            if (t == 5 || t == 31) { return j; }
+            if (t == 19) { j = _gs_targs_end(S, j); }
+        }
         if (t == 10 || t == 28 || t == 13) { d = d + 1; }
         if (t == 11 || t == 29 || t == 14) { d = d - 1; if (d < 0) { return j; } }
         j = j + 1;
     }
     return n;
+}
+# ⛔ 6.8.0 (the dstub review) — A `<` AT TOKEN j OPENING A CALL'S TYPE-ARGUMENT LIST, as `_gs_top_op` reads one: closed
+# (`_tok_targs_close`) before a `(` (`pick<P3, i64>(`, `o.pk2<P3, i64>(`). Its closing token, else j. `_gs_expr_end` ended
+# `var l: P3 = pick<P3, i64>(GL, 1);` at the list's `,`, so the D1 reader saw `pick<P3` (a handle) and the T = i64
+# instance returned l's first word; `return pick<P3, i64>(GL, 1);` was no struct result. (A literal's `Pr<A, B> {` is
+# read where a literal is, by `_tok_targs_close`: `_gs_sval_init`, `_tok_init_sid`.) CHANGELOG [6.8.0]
+fn _gs_targs_end(S, j): i64 {
+    var ce = _tok_targs_close(S, j + 1);
+    if (ce <= j) { return j; }
+    if (TOKTYP(S, ce + 1) != 10) { return j; }
+    return ce;
 }
 # `var y: T = E;` at token i (its `var`), T one of fi's type parameters: 1 when E is a struct result over 8 B. 6.8.0:
 # and `var y: *T = E;` / `**T` of a struct VALUE (`_gs_tval_big`): `var h: *T = *p;` of a `p: *Q` warned at the base

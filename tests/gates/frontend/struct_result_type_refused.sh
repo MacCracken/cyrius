@@ -284,6 +284,8 @@
 # mutant: M-SWA22 src/frontend/parse/fn/generic.cyr _gs_top_op "            if (prev == 0) { if (t != 8) { return 0 - 1; } }" => "            if (prev == 0) { return 0 - 1; }" -> "SWAT return *p + *p;"
 # mutant: M-SWA23 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    return _gs_dx_sid(S, fi, lo, op, 0);" => "    return 0;" -> "SWAT return **pp + GL;"
 # mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }" => "r = i; done = 1;" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
+# SWAX / SWAQ / SWAR (6.8.0, the dstub review, 2026-12-21): their blocks, after SWV.
+# mutant: M-SWAX1 src/frontend/parse/fn/generic.cyr _gs_expr_end "            if (t == 19) { j = _gs_targs_end(S, j); }\n" => "" -> "SWAX1 var l: P3 = pick<P3, i64>(GL, 1); return l;"
 # mutant: M-SWB1 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }" => "" -> "SWBK1 a pointer"
 # mutant: M-SWB2 src/frontend/parse/decl/handle.cyr _gs_sfld_sid "    if (_gs_top_op(S, a, pe) != 0) { return 0; }" => "" -> "SWBK2 a field"
 # mutant: M-SWV1 src/frontend/parse/decl/handle.cyr _hl_pchain "if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }" => "p = 1;" -> "SWV return gmk(1); [plain i64]"
@@ -2305,13 +2307,13 @@ impl P3 {
 SWAA='p: *P3, pp: **P3, q: P3, o: *O, n: *N, b: Bx<P3>, c: i64'
 SWAC='&GL, &GP, GL, &GO, &GN, GB, 1'
 SWAV="is the struct 'P3'\|is the struct 'Bx<P3>'\|returns the struct 'P3'\|returns the struct 'Bx<P3>'"
-swa() {  # $1 label  $2 the body, its `return` last  [$3 the returns, `T *T **T`]
+swa() {  # $1 label  $2 the body, its `return` last  [$3 the returns, `T *T **T`]  [$4 the prelude, $SWAP]
     for ty in ${3:-T *T **T}; do
-        refuse "$1 [plain ${ty%T}i64]" "$SWAV" "$SWAP"'fn g('"$SWAA"'): '"${ty%T}"'i64 { '"$2"' }
+        refuse "$1 [plain ${ty%T}i64]" "$SWAV" "${4:-$SWAP}"'fn g('"$SWAA"'): '"${ty%T}"'i64 { '"$2"' }
 fn main(): i64 { alloc_init(); GH = alloc(24); var r = g('"$SWAC"'); return 0; }
 syscall(60, main());
 ' one
-        refuse "$1 [: $ty]" "$SWAG" "$SWAP"'fn g<T>('"$SWAA"'): '"$ty"' { '"$2"' }
+        refuse "$1 [: $ty]" "$SWAG" "${4:-$SWAP}"'fn g<T>('"$SWAA"'): '"$ty"' { '"$2"' }
 fn main(): i64 { alloc_init(); GH = alloc(24); var r = g<i64>('"$SWAC"'); return 0; }
 syscall(60, main());
 ' one
@@ -2657,6 +2659,52 @@ fn main(): i64 {
     return (a.y == 8) + (b.z == 9) + (c.x == 7) + (d.y == 8) + (e.z == 9) + (f.x == 7) + (sum(*GO.gm(&GL)) == 24)
         + (sum(gbox(GL).v) == 24) + (gbox(GL).v.y == 8) + (gbox(5).v == 5) + (idv(6) == 6) + (*GO.gm(&z) == 1) + 30;
 }
+syscall(60, main());
+' 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
+# SWAX (6.8.0, the dstub review; a regression of a36, and older spellings of its class) — A TYPE-ARGUMENT LIST'S `,` ENDS
+# NO EXPRESSION. The D1 reader ends an initialiser or a returned value at a `,` of its own depth (`_gs_expr_end`), so
+# `var l: P3 = pick<P3, i64>(GL, 1); return l;` was read as `pick<P3` — a handle — and the T = i64 instance returned l's
+# first word: a stub on 5d558852d (read by `_tok_init_sid`), exit 7 after a36 (SWAX1, the regression row). The same `,`
+# left `return pick<P3, i64>(GL, 1);`, `return gbx2<P3, i64>(GL, 1).v;` and their copies unread through 6.7.24 (RED on
+# 5d558852d too). `_gs_targs_end` steps a call's list, closed before its `(` (`_gs_top_op`'s rule).
+SWXP="$SWAP"'fn pick<A, B>(a: A, b: B): A { return a; }
+fn gbx2<U, V>(u: U, v: V): Bx<U> { var r: Bx<U>; r.v = u; r.n = u; return r; }
+struct Pr<A, B> { a: A; b: B; }
+impl P3 { fn pk2<A, B>(self, a: A, b: B): A { return a; } }
+'
+set -f   # the returns hold `*`
+swa "SWAX1 var l: P3 = pick<P3, i64>(GL, 1); return l;" 'var l: P3 = pick<P3, i64>(GL, 1); return l;' 'T *T **T' "$SWXP"
+while IFS= read -r e; do swa "SWAX $e" "$e" 'T *T **T' "$SWXP"; done <<'EOF'
+var l: P3 = pick<P3, P3>(GL, GL); return l;
+var l: P3 = pick<P3, f64>(GL, 1.0); return l;
+var l: P3 = pick<P3, O>(GL, GO); return l;
+var l: P3 = pick<P3, Bx<P3>>(GL, b); return l;
+var l = pick<P3, i64>(GL, 1); return l;
+var l: P3 = pick<P3, i64>(GL, 1) + GL; return l;
+var l: P3 = pick<P3, i64>(GL, 1).dup(); return l;
+var l: P3 = GL.pk2<P3, i64>(GL, 1); return l;
+var l: P3 = pick<P3, i64>(GL, 1); return *(&l);
+return gbx2<P3, i64>(GL, 1).v;
+var l = Pr<P3, i64> { GL, 1 }; return l.a;
+EOF
+while IFS= read -r e; do swa "SWAX $e" "$e" T "$SWXP"; done <<'EOF'
+return pick<P3, i64>(GL, 1);
+return pick<P3, i64>(GL, 1).dup();
+return pick<P3, i64>(GL, 1) + GL;
+return (pick<P3, i64>(GL, 1));
+EOF
+set +f
+refuse "SWAX var y: T = l; of a pick<P3, i64> copy" "$SWAG" "$SWXP"'fn g<T>(x: T): i64 { var l: P3 = pick<P3, i64>(GL, 1); var y: T = l; return 7; }
+fn main(): i64 { return g(5); }
+syscall(60, main());
+' one
+accept "SWAXK kept: a word through a two-type list, and T = P3's" "$SWXP"'fn k1<T>(x: T): T { var l = pick<i64, P3>(5, GL); return l; }
+fn k2<T>(x: T): T { var c = 3; var y = c < 4; return y; }
+fn k3<T>(x: T): T { var l: P3 = pick<P3, i64>(GL, 1); return l; }
+fn k4<T>(x: T): T { var l = pick<P3, i64>(GL, 1); return l.y; }
+fn main(): i64 { var r: P3 = k3(GL); return k1(1) + k2(1) + r.y + k4(1) + 20; }
 syscall(60, main());
 ' 42 'fn main(): i64 { return 42; }
 syscall(60, main());
@@ -3637,10 +3685,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 1910 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1910"; exit 1
+if [ $((nrefuse + naccept)) -lt 1992 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1992"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
