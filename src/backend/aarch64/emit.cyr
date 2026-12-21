@@ -5069,7 +5069,8 @@ var _rasl_cap = 0;
 #   O   `ldur dX, [s] .. op .., dX, ..`  -> `nop .. op .., dR, ..` (nothing between reads or writes dX or dR, dX dead
 #                                          after the operation)
 # None is taken where a branch lands between the two instructions (that path would skip the first), and "dead after"
-# is read off the straight-line code that follows (`_a64fr_xdead`, `_a64fr_ddead`), never assumed. No code moves:
+# is read off the code that follows, never assumed: x0 on the straight line (`_a64fr_xdead`), an operand's dX on every
+# path (`_a64fr_ddead`: a call or a branch out of the fn reads it, a `ret` only v0 / v1 of a vector result). No code moves:
 # aarch64 has no NOP compactor, so the NOPs stay. CHANGELOG [6.8.0]
 var _a64fr_lm = 0;      # the landing map: a byte per instruction of [_a64fr_lo, _a64fr_hi), 1 where a branch lands
 var _a64fr_lmn = 0;     # its bytes (and `_a64fr_vis`'s entries)
@@ -5375,7 +5376,10 @@ fn _a64fr_st(q, w, hi): i64 {
     return 0;
 }
 # O: a load `fmov dX, dR` at `q` whose value an operation reads with nothing between that reads or writes dX or dR, no
-# branch landing after the load, and dX dead after the operation: the operation reads dR, the load is a NOP.
+# branch landing after the load, and dX dead after the operation: the operation reads dR, the load is a NOP. dX is
+# dead at once when the operation writes it — an FP 2-source operation whose Rd (bits 4:0) is dX; a compare writes
+# only the flags (its bits 4:0 are opc, 0 for `fcmp`), so its dX is proven dead by the walk like any other: a left
+# operand in d0 skipped it (6.8.0's review). CHANGELOG [6.8.0]
 fn _a64fr_opnd(q, x, r, hi): i64 {
     var o = q + 4;
     var k = 0;
@@ -5386,7 +5390,7 @@ fn _a64fr_opnd(q, x, r, hi): i64 {
         if (ux != 0) {
             if (ux != 1) { return 0; }
             if (_a64fr_fop(w) == 0) { return 0; }
-            if ((w & 31) != x) { if (_a64fr_ddead(o + 4, x, hi) == 0) { return 0; } }
+            if ((w & 0x5F203C00) == 0x1E202000 || (w & 31) != x) { if (_a64fr_ddead(o + 4, x, hi) == 0) { return 0; } }
             if (((w >> 5) & 31) == x) { w = (w & 0xFFFFFC1F) | (r << 5); }
             if (((w >> 16) & 31) == x) { w = (w & 0xFFE0FFFF) | (r << 16); }
             store32(_codebuf_base + o, w);
@@ -5507,7 +5511,9 @@ fn _a64fr_ddead(q, x, hi): i64 {
     }
     return 1;
 }
-# One path from `q`: 1 when it writes d<x>, or reaches a word walked already, before anything reads it.
+# One path from `q`: 1 when it writes d<x>, or reaches a word walked already, before anything reads it. A branch to
+# itself is a placeholder its fixup has not resolved yet — ETAILJMP's `b` to another fn, resolved at link (fixup type
+# 4) — so it leaves the fn, a read; followed, it read as a word walked already: dead (6.8.0's review). CHANGELOG [6.8.0]
 fn _a64fr_dd(q, x, hi): i64 {
     while (_a64fr_bud > 0) {
         _a64fr_bud = _a64fr_bud - 1;
@@ -5521,6 +5527,7 @@ fn _a64fr_dd(q, x, hi): i64 {
         if (u != 0) { return 0; }
         if (w == 0xD65F03C0) { if (x < _a64fr_rv) { return 0; } return 1; }      # ret
         var tg = _a64fr_target(w, q);
+        if (tg == q) { return 0; }
         if (tg != 0 - 1) {
             if ((w & 0xFC000000) == 0x14000000) { q = tg; }
             else {

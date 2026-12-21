@@ -30,16 +30,21 @@
 #       CYRIUS_REGALLOC_PICKER_CAP=0 builds the shape probe naming no v16-v31, its value unchanged (132), and
 #       CYRIUS_REGALLOC_DUMP=1 prints an `fr:` line per register given. No aarch64 fork read either (6.8.0's review):
 #       PICKER_CAP=0 wrote the default's bytes, DUMP=1 printed nothing.
+#   (7) O's proof: a compare's left operand in d0 is walked for deadness like any operand (`fcmp` writes no d
+#       register), and a tail call's unresolved `b` leaves the fn: an operand read on a path to either keeps its move.
 #
 # MUTATION PROOF (programs/dev/mutate.cyr): the landing ignored (S1 across an if-expression's join, 4, 5); a call not
 # recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's
-# target not walked for an operand's deadness (it then proves less, 1); the knobs unread by the cross or native fork (6).
+# target not walked for an operand's deadness (it then proves less, 1); the knobs unread by the cross or native fork (6);
+# a compare's left operand not walked, a tail call's placeholder `b` followed (7).
 # mutant: landing_ignored src/backend/aarch64/emit.cyr _a64fr_tidy "if (q > lo) { if (_a64fr_landed(q) == 0) {" => "if (q > lo) { if (1 == 1) {" -> "(4) lnd"
 # mutant: call_unrecorded src/backend/aarch64/emit.cyr _a64fr_word "    if ((w & 0xFC000000) == 0x94000000) { vec_push(_frs_calls, p); return 0; }" => "    if ((w & 0xFC000000) == 0x94000000) { return 0; }" -> "(4) rc"
 # mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "        if ((w & 0x40000000) != 0) { return _a64fr_ref(0 - imm, 1, nslot); }" => "        if ((w & 0x40000000) != 0) { return 0; }" -> "(4) ad"
 # mutant: class_off src/backend/aarch64/emit.cyr EFREG_NREG "fn EFREG_NREG(S): i64 { return 16; }" => "fn EFREG_NREG(S): i64 { return 0; }" -> "(1) f64"
 # mutant: branch_unwalked src/backend/aarch64/emit.cyr _a64fr_dd "                vec_push(_a64fr_stk, tg);\n" => "                return 0;\n" -> "(1) f64"
 # mutant: knobs_unread src/main_aarch64.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) PICKER_CAP=0"
+# mutant: fcmp_left_unwalked src/backend/aarch64/emit.cyr _a64fr_opnd "if ((w & 0x5F203C00) == 0x1E202000 || (w & 31) != x) {" => "if ((w & 31) != x) {" -> "(7) fcc"
+# mutant: tail_b_followed src/backend/aarch64/emit.cyr _a64fr_dd "        if (tg == q) { return 0; }\n" => "" -> "(7) ftc"
 # mutant: knobs_unread_native src/main_aarch64_native.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) src/main_aarch64_native.cyr"
 # CHANGELOG [6.8.0]
 set -u
@@ -275,6 +280,58 @@ CYRIUS_REGALLOC_DUMP=1 "$T/cca" < "$T/shape.cyr" > /dev/null 2> "$T/dump.err" ||
 nd=$(grep -cE '^fr: +lidx=[0-9]+ v=(1[6-9]|2[0-9]|3[01]) ' "$T/dump.err") || true
 if [ "$nd" -gt 0 ]; then ok "(6) DUMP=1: $nd fr: lines, each naming its v register"
 else bad "(6) DUMP=1: no 'fr: lidx=N v=16..31' line (stderr: $(grep -m1 'fr:' "$T/dump.err"))"; fi
+# ── row 7: the O shape's proof that dX is dead after its operation ─────────────────────────────
+# The operand's move is dropped only when dX is dead on every path after the operation (`_a64fr_ddead`). A compare
+# writes no d register: its bits 4:0 are opc (0 for `fcmp`), not Rd, so a left operand in d0 must be walked too
+# (`fcc`: a call follows the compare, so d0 is read for all the walk knows, and `fmov d0, dR` stays). A tail call's
+# `b` is a placeholder until the link (ETAILJMP, fixup type 4): a branch to itself, which is leaving the fn, never a
+# word walked already (`ftc`: `fmov d1, dR` stays). Where nothing follows but `ret`, both operands are read in place
+# (`fcd`). Values: no emitter reads d0 after a compare, and no cyrius callee reads a d register its caller did not
+# set, so these are the proof's rows, not a value's (6.8.0's review).
+cat > "$T/dd.cyr" <<'PROBE'
+fn g(n): i64 { return n + 1; }
+fn fcc(a: f64, b: f64): i64 {
+    var x: f64 = a * b;
+    var y: f64 = a + b;
+    if (x < y) { return g(3) + 1; }
+    return 0;
+}
+fn fcd(a: f64, b: f64): i64 {
+    var x: f64 = a * b;
+    var y: f64 = a + b;
+    if (x < y) { return 1; }
+    return 0;
+}
+fn ftc(a: f64, b: f64, n): i64 {
+    var x: f64 = a * b;
+    var z: f64 = a + b;
+    var y: f64 = z * x;
+    if (f64_to(y) > 100) { return 7; }
+    return g(n);
+}
+fn main(): i64 { return fcc(1.5, 2.0) + fcd(1.5, 2.0) * 10 + ftc(1.5, 2.0, 5) * 20; }
+syscall(60, main());
+PROBE
+# fcc 5, fcd 1, ftc 6: 5 + 10 + 120 = 135
+VR='d(1[6-9]|2[0-9]|3[01])'
+if CYRIUS_SYMS="$T/dd.syms" "$T/cca" < "$T/dd.cyr" > "$T/dd" 2> "$T/dd.err" && [ -s "$T/dd" ]; then
+    hasd() { fdis "$1" "$T/dd" "$T/dd.syms" | grep -qE "$2"; }
+    if hasd fcc "fmov[ 	]+d0, $VR\$" && hasd fcc 'fcmp[ 	]+d0, '; then ok "(7) fcc: a compare's left operand in d0 is walked (a call follows): its move stays"
+    else bad "(7) fcc: no 'fmov d0, dR' feeding 'fcmp d0, ..' (the compare read dR in place: its d0 walk was skipped)"; fi
+    if hasd ftc "fmov[ 	]+d1, $VR\$" && hasd ftc "fmul[ 	]+d0, $VR, d1\$"; then ok "(7) ftc: a tail call leaves the fn (its b reads d1): the operand's move stays"
+    else bad "(7) ftc: no 'fmov d1, dR' feeding 'fmul d0, dR, d1' (a tail call's placeholder b read as a word walked already)"; fi
+    if fdis fcd "$T/dd" "$T/dd.syms" | grep -qE "fcmp[ 	]+$VR, $VR\$"; then ok "(7) fcd: a compare with only ret after reads both registers in place"
+    else bad "(7) fcd: no 'fcmp dR, dR' (the compare's operands are dead after it: O applies)"; fi
+    if [ -n "$Q" ]; then
+        chmod +x "$T/dd"
+        rc=0; (cd "$T" && timeout 30 "$Q" "$T/dd") || rc=$?
+        if [ "$rc" = 135 ]; then ok "(7) the probe exits 135"; else bad "(7) the probe exits $rc, want 135"; fi
+    else
+        echo "  (7) NOT RUN: the probe's value (no qemu-aarch64 here; pi and ecb run tests/tcyr/crossos/float_locals_in_registers.tcyr)"
+    fi
+else
+    bad "(7) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/dd.err")"
+fi
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — aarch64 keeps float locals in v16-v31 ($GATE_ROWS rows)"; exit 0; fi
 echo "FAIL: $G — $GATE_FAILS check(s) failed"
 exit 1

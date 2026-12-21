@@ -506,6 +506,24 @@ fn many20_oracle(h: f64, n): f64 {
     }
     return s;
 }
+# 6.8.0's review: O drops an operand's move only when its dX is dead on every path after the operation. A compare
+# writes no d register, so its left operand in d0 is walked like any other; a tail call's `b` (unresolved until the
+# link) leaves the fn. A compare of a float local against a value, the local used after it, then a tail call (`cmpt`),
+# and a compare with a call on one path and a tail call on the other (`cmpt_c`). No callee reads a d register its
+# caller did not set, so the values were right either way: these pin them.
+fn cmpt_to(k, v: f64): i64 { return k * 1000 + f64_to(v * 8.0); }
+fn cmpt(a: f64, b: f64, k): i64 {
+    var x: f64 = a * b;
+    if (x < 2.0) { k = k + 1; }
+    var y: f64 = x + b;
+    return cmpt_to(k, y);
+}
+fn cmpt_c(a: f64, b: f64): i64 {
+    var x: f64 = a * b;
+    var y: f64 = a + b;
+    if (x < y) { return cmpt_to(2, x - y) + 1; }
+    return cmpt_to(3, y);
+}
 fn a64_row(): i64 {
     test_group("aarch64: v16-v31 and the moves they drop");
     eq(lnd(1, 1.5, 2.0), A(M(1.5, M(1.5, 2.0)), 1.5), "an if-expression's arms meet at a store (x0 alone)");
@@ -528,6 +546,10 @@ fn a64_row(): i64 {
     eq(opnd(9, 0.375), opnd_oracle(9, 0.375), "an accumulator in a loop, operands read in place");
     eq(rc(1.25), A(M(M(1.25, 2.0), 3.0), M(1.25, 2.0)), "a local live across a call stays in the frame");
     eq(many20(0.125, 7), many20_oracle(0.125, 7), "twenty float locals live in a loop (more than v16-v31)");
+    assert_eq(cmpt(1.5, 1.0, 4), cmpt_to(5, A(M(1.5, 1.0), 1.0)), "a local compared, used after, then a tail call (less)");
+    assert_eq(cmpt(2.0, 1.5, 4), cmpt_to(4, A(M(2.0, 1.5), 1.5)), "a local compared, used after, then a tail call (not less)");
+    assert_eq(cmpt_c(1.5, 2.0), cmpt_to(2, S(M(1.5, 2.0), A(1.5, 2.0))) + 1, "a compare, then a call on its taken path");
+    assert_eq(cmpt_c(3.0, 2.0), cmpt_to(3, A(3.0, 2.0)), "a compare, then a tail call on its other path");
     return 0;
 }
 # ── 6.8.0 (B8): a 16-byte vector in the class ─────────────────────────────────────────────────────────────────
