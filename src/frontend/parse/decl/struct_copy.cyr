@@ -1218,15 +1218,21 @@ fn _istr_dsto(S, d, ti): i64 {
     var ss = _STR_SID(S);
     if (ss <= 0) { return 0; }
     if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }
-    return _istr_dsv(S, ti);
+    return _istr_dsv(S, ti, 0);
 }
 # The value just parsed from `ti` into a `Str` slot through a pointer: a global's or a capture's inline `Str` is its
-# header's address in rax; a frame's is refused by name.
-fn _istr_dsv(S, ti): i64 {
+# header's address in rax; a frame's is refused by name. Its hint names the store that works there: through a `**Str`
+# (`pp` 1) a handle; through a `*Str` or a handle the fields, since `*p = str_new(..)` writes the new header's address
+# into p's first field (as `*p = *q` stores q). CHANGELOG [6.8.0]
+fn _istr_dsv(S, ti, pp): i64 {
     var r = _istr_at(S, ti, GTI(S));
     if (r == 1) {
+        if (pp == 1) {
+            return _istr_esc(S, "cannot store the inline Str ",
+              " through a pointer - its header lives in this frame and would dangle (store a handle: str_new(data, len))");
+        }
         return _istr_esc(S, "cannot store the inline Str ",
-          " through a pointer - its header lives in this frame and would dangle (store a handle: str_new(data, len))");
+          " through a pointer - its header lives in this frame and would dangle (copy its fields: .data and .len)");
     }
     return _istr_ra(S, r);
 }
@@ -1239,7 +1245,7 @@ fn _istr_dsv(S, ti): i64 {
 # `*pp = <v>` (`_istr_dsto`): the operand [d + 1, ti - 1) a `**Str` (its pointee the `*Str` `_hl_dref_psid` names).
 fn _istr_dspp(S, d, ti, ss): i64 {
     if (_hl_dref_psid(S, d + 1, ti - 1) != ss) { return 0; }
-    return _istr_dsv(S, ti);
+    return _istr_dsv(S, ti, 1);
 }
 # 1 = field `fi` of struct `si` (`_fst_on`'s leaf, read before the RHS) is a `*Str`: its pointee `Str` and its step
 # the header's 16 bytes (`_istr_pdst`: no `**Str`).

@@ -24,6 +24,7 @@
 #     cannot return the inline Str 't' from a fn returning Str - its header lives in this frame and would
 #       dangle (return a handle: str_new(data, len))
 #     cannot store the inline Str 't' into a global / into a field / through a pointer - ... (store a handle: ...)
+#       — through a `*Str` the hint is (copy its fields: .data and .len) (6.8.0)
 # A global's address is static and a capture is a copy in the closure's environment, so neither is refused
 # (a closure returned out of t's frame keeps its copy: K4); a `defer` runs in the frame. A position that takes
 # no `Str` value (an untyped parameter, store or fn return) keeps the word (K5, K6).
@@ -390,6 +391,7 @@
 # mutant: store_through_read src/frontend/parse/decl/struct_copy.cyr _istr_dsto "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" -> "HSK1 "
 # mutant: store_through_dx src/frontend/parse/decl/struct_copy.cyr _istr_dsdx "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) {" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) {" -> "HSK2 "
 # mutant: store_through_checked src/frontend/parse/decl/struct_copy.cyr _istr_dsvc "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }" => "    if (_hl_psid(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }" -> "HSK3 "
+# mutant: dsv_hint_slot src/frontend/parse/decl/struct_copy.cyr _istr_dsv "        if (pp == 1) {" => "        if (pp == 0) {" -> "X9 "
 #
 # Exit 1 = a row failed (or the compiler is missing); every leg that cannot run says so by name (a SKIP).
 set -u
@@ -531,6 +533,8 @@ MR="cannot return the inline Str 't' from a fn returning Str - its header lives 
 MG="cannot store the inline Str 't' into a global - its header lives in this frame and would dangle (store a handle: str_new(data, len))"
 MF="cannot store the inline Str 't' into a field - its header lives in this frame and would dangle (store a handle: str_new(data, len))"
 MP="cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle (store a handle: str_new(data, len))"
+# Through a `*Str` the hint is the fields: `*ps = str_new(..)` writes the header's address into ps's first field (6.8.0).
+MPS="cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle (copy its fields: .data and .len)"
 
 # --- X: a frame's inline Str where it would outlive the frame ---
 row X1 'fn mk(): Str { var t: Str = Str { "abcdefg", 7 }; return t; }
@@ -553,7 +557,7 @@ refused X7 "$MF" "\`p.s = (t);\` through a \`*W\`"
 row X8 'fn go(): i64 { var t: Str = Str { "abcdefg", 7 }; var w: W = W { t, 1 }; return f(w.s); }'
 refused X8 "$MF" "\`W { t, 1 }\`, a literal's Str field"
 row X9 'fn go(): i64 { var t: Str = Str { "abcdefg", 7 }; var ps: *Str = new_slot(); *ps = t; return 0; }'
-refused X9 "$MP" "\`*ps = t;\` through a \`*Str\`"
+refused X9 "$MPS" "\`*ps = t;\` through a \`*Str\`"
 row X10 'fn go(): i64 { var c = || { var t: Str = Str { "abcdefg", 7 }; G = t; return 0; }; return callptr(c); }'
 refused X10 "$MG" "a closure body's own inline Str into a global"
 row X11 'fn go(): i64 { var t: Str = Str { "abcdefg", 7 }; var w: W = W { 0, 1 }; var i = 0; for (i = 0; i < 1; w.s = t) { i = i + 1; } return 0; }'
@@ -594,7 +598,7 @@ refused X21 "$MG" "\`G = *(&t);\` into a Str global"
 row X22 'fn go(): i64 { var t: Str = Str { "abcdefg", 7 }; var w: W = W { 0, 1 }; w.s = *(&t); return 0; }'
 refused X22 "$MF" "\`w.s = *(&t);\` into a Str field"
 row X23 'fn go(): i64 { var t: Str = Str { "abcdefg", 7 }; var ps: *Str = new_slot(); *ps = *(&t); return 0; }'
-refused X23 "$MP" "\`*ps = *(&t);\` through a \`*Str\`"
+refused X23 "$MPS" "\`*ps = *(&t);\` through a \`*Str\`"
 row X24 'fn go(): i64 { var t: Str = Str { "abcdefg", 7 }; var q: *Str = 0; var pp: **Str = &q; *pp = *((&t)); return 0; }'
 refused X24 "$MP" "\`*pp = *((&t));\` through a \`**Str\`"
 row X25 'fn go(): i64 { var t: Str = Str { "abcdefg", 7 }; var w: W = W { *&t, 1 }; return 0; }'

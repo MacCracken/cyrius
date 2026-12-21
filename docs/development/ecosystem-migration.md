@@ -252,7 +252,9 @@ No file in the cyrius repo or in the twelve folded stdlib libraries changes (mea
 Through a `Str` handle (a local, a parameter, a handle global, a `Str` field), `*u = t` with `t` a frame's inline `Str`
 stops compiling — *cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle*,
 as through a `p: *Str`; through 6.7.24 it stored t's data word into u's first field and kept u's length (a header that
-reads past the string). Store a handle (`str_new(data, len)`), or copy the fields (`u.data = t.data; u.len = t.len;`).
+reads past the string). Copy the fields (`u.data = t.data; u.len = t.len;`), as the message's hint now says through
+a `*Str` or a handle (*copy its fields: .data and .len*; it said *store a handle*, but `*u = str_new(..)` stores the new
+header's address into u's first field, as `*u = *p` stores p). Through a `**Str` the hint still names a handle.
 `*u = gt` (an inline global) and `*u = *p` (`p: *Str`) store gt's / p's address, as through a `*Str` (6.7.13's D7 (1),
 6.7.16's D73), where they stored the data word; `*u = mkq()` of another struct is refused in a `*Str`'s words (*cannot
 copy 'mkq' into a variable of a different struct/vector type*). Through a plain struct handle (`var q: P3 =
