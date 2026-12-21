@@ -620,14 +620,20 @@ fn _gs_expr_end(S, j): i64 {
     }
     return n;
 }
-# `var y: T = E;` at token i (its `var`), T one of fi's type parameters: 1 when E is a struct result over 8 B.
+# `var y: T = E;` at token i (its `var`), T one of fi's type parameters: 1 when E is a struct result over 8 B. 6.8.0:
+# and `var y: *T = E;` / `**T` of a struct VALUE (`_gs_tval_big`): `var h: *T = *p;` of a `p: *Q` warned at the base
+# and kept Q's first word at T = i64, where T = Q binds p (a24). CHANGELOG [6.8.0]
 fn _gs_var_sres(S, fi, i): i64 {
     if (TOKTYP(S, i + 1) != 2) { return 0; }
     if (TOKTYP(S, i + 2) != 49) { return 0; }
-    if (TOKTYP(S, i + 3) != 2) { return 0; }
-    if (TOKTYP(S, i + 4) != 4) { return 0; }
-    if (_is_tparam_of(S, fi, TOKVAL(S, i + 3)) == 0) { return 0; }
-    if (_gs_sres_big(S, fi, i + 5) == 0) { return 0; }
+    var k = i + 3;
+    while (TOKTYP(S, k) == 8) { k = k + 1; }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (TOKTYP(S, k + 1) != 4) { return 0; }
+    if (_is_tparam_of(S, fi, TOKVAL(S, k)) == 0) { return 0; }
+    var ty = 1;
+    if (k > i + 3) { ty = 2; }
+    if (_gs_tval_big(S, fi, k + 2, ty) == 0) { return 0; }
     _gsw_k = 3;
     _gsw_ti = i + 1;
     return 1;
@@ -664,7 +670,8 @@ fn _gs_sres_big(S, fi, j): i64 {
     _gs_late = 1;
     var e = _gs_expr_end(S, j);
     if (_rcv_big(S, _gs_sres(S, fi, _gs_open, j, e)) == 1) { return 1; }
-    return _gs_sval_big(S, j, e);   # 6.7.17 (D106): a struct value that is no call
+    if (_gs_sval_big(S, j, e) == 1) { return 1; }   # 6.7.17 (D106): a struct value that is no call
+    return _gs_dx_big(S, fi, j);   # 6.8.0: a dereference of a pointer to a concrete one (`*p` of a `p: *Q`)
 }
 # The struct the expression [lo, hi) results in, as D24 / D27 / D32 read it: a whole call — free, generic (at the
 # binding the call makes), a method, a known `&f` through fncallN / callptr — inside any parentheses, or one

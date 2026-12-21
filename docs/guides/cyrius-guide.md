@@ -2480,9 +2480,14 @@ naming the line (6.7.16, the user's D1 of 2026-10-19 — the same for `x = mk(9)
 instance, was not judged and kept the struct's first word, and `g<i32>(5)` was refused in the declaration's words).
 So does a `return` handing a struct over 8 bytes through a return type that is the type parameter (6.8.0, D1 read at a
 `return`): `fn g<T>(x: T): T { return mk(9); }`, `return q;` of a `q: P3`, `return *p;` of a `p: *P3` (a handle's `*h`,
-`*w.p` of a `*P3` field, `*gp()` / `*w.pq()` of a `: *P3` call or method, `*(p + 0)`), and the same through `: *T` /
-`: **T` — the note says *'g' returns a struct over 8 bytes through its return type, which names its type parameter*;
-at `T = P3` it is the struct (through `*T`, p); through 6.7.24 the base returned the struct's first word.
+`*w.p` of a `*P3` field, `*gp()` / `*w.pq()` of a `: *P3` call or method, `*(p + 0)`), and a struct VALUE through `:
+*T` / `: **T` (`return *p;`) — the note says *'g' returns a struct over 8 bytes through its return type, which names
+its type parameter*; at `T = P3` it is the struct (through `*T`, p); through 6.7.24 the base returned the struct's
+first word. A call's RESULT through `: *T` is a temporary at every T: refused at the definition (*a struct value
+cannot be returned as \*T - 'mk' returns the struct 'P3'*), as `var h: *T = mk(9);` is D14's there. The same reader
+takes a dereference as the struct value it is in every store above (6.8.0): `var y: T = *p;`, `y = *p;`, `*d = *p;`
+(d: `*T`) with `p: *P3`, and `var h: *T = *p;` / `= q;` (a struct T takes its address) — `var h: *T = *p;` warned
+*assigning non-pointer to typed pointer* at the base even when every call bound `T = P3`.
 A store THROUGH the pointer is one of them too (6.7.16, the user's D99 of 2026-10-20): `*p = mk(9);` with `p: *T`,
 `**pp = mk(9);` with `pp: **T`, `*(p + 0)`, `*w.p` through a `w: Wt<T>` carrier's `*T` field — the generic has no scalar
 instance, its note *'g' stores a struct result over 8 bytes through 'p', a pointer to its type parameter*; at `T = P3`

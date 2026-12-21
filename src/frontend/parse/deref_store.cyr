@@ -1052,8 +1052,8 @@ fn _ssc_ret(S, st): i64 {
 # struct's pointer return can hand it on. `_ssc_rscal` let no pointer return through; it now lets one through with
 # `_ssc_rp` 1: a whole call is refused here, an operator's result after its parse (`_sop_xret`), and a struct VALUE
 # (`_dsr_isv` 1: a dereference, an inline value) is left to the `*S` return arms (`_istr_rdx`: 6.8.0's a24 and a32). A
-# generic's base judges a pointer return whose type names no type parameter (`_rt_tdep`), its instances each theirs. 8
-# B or less, a `Str`, a dyn keep their word, as D111 keeps them. CHANGELOG [6.8.0]
+# generic's base judges it too (`_ssc_rtp`): no T makes a temporary's pointer valid. 8 B or less, a `Str`, a dyn keep
+# their word, as D111 keeps them. CHANGELOG [6.8.0]
 var _ssc_rp = 0;
 # The return type kind 0 names: as written (`_vsc_rtype`), a generic instance's pointer as bound (`*P2`, not `*T`).
 fn _ssc_rty(S): i64 {
@@ -1084,12 +1084,11 @@ fn _ssc_rscal(S, st): i64 {
 # 1 = the fn being parsed is a generic whose return type (after the `:` at token `c`) is one of its type parameters
 # (`: T`), or no plain name: a struct `T` returns the struct. 6.7.21: only that — a generic declared `: i64` returning
 # `x: T` bound to a struct in the instance is judged as any fn is (it handed back x's first word). CHANGELOG [6.7.21]
-# 6.8.0: a pointer return (`_ssc_rp`) is judged in an instance, and in the base when its type names no type parameter
-# (`_rt_tdep`, which answers 0 in an instance), as the `*S` return arms judge it (`_psv_rtp`).
+# 6.8.0: a pointer return (`_ssc_rp`) is judged in the base too: a struct result there is a temporary at every T.
 fn _ssc_rtp(S, c): i64 {
     if (_cur_fn_ix < 0) { return 0; }
     if (GFTP(S, _cur_fn_ix) == 0) { return 0; }
-    if (_ssc_rp == 1) { return _rt_tdep(S, c); }
+    if (_ssc_rp == 1) { return 0; }
     if (TOKTYP(S, c + 1) != 2) { return 1; }
     if (_tn_resolve_at(S, c + 1) == _tn_code(4, 7)) { return 1; }
     return 0;
