@@ -536,6 +536,7 @@ struct HsP { a; b; }
 var GHP: HsP = HsP { 20, 2 };
 fn Str_hsp(self): *HsP { return &GHP; }
 fn hs_pfw(): i64 { var u = str_from("ab"); return ((*u).hsp()).a + ((*u)).len; }
+fn hs_fmeth(): i64 { var w: W = W { str_from("abc"), 1 }; var x: Str = *w.s.clone(); var y: Str = Str { "z", 1 }; y = *w.s.clone(); return f(x) * 100 + f(y) * 10 + f(*w.s.clone()); }
 fn hs_keep(): i64 { var u = str_from("abc"); var b = alloc(8); store64(b, u); var v = load64(b); var w: Str = *v; var x = *u; return (w == str_data(u)) * 100 + (x == str_data(u)) * 10 + (fd(u) == 97); }
 alloc_init();
 var R_TOP = f(gt);   # at top level, a global inline `Str`
@@ -921,6 +922,7 @@ assert_eq(hs_wrap(), 222, "(*u), *(u), ((*u))");
 assert_eq(hs_step(), 133, "a for step w = *u");
 assert_eq(hs_kcall(), 3, "callptr(&f, *u): a known callee's Str parameter (6.8.0's D2)");
 assert_eq(hs_pfw(), 22, "((*u).hsp()).a: a `*T` method on the header after parentheses; ((*u)).len");
+assert_eq(hs_fmeth(), 333, "*w.s.clone(): a `: Str` method on a Str field (a declaration, an assignment, an argument)");
 assert_eq(hs_keep(), 111, "kept: *v of an untyped word, var x = *u (untyped) and fd(u) take the word");
 assert_eq(R_TOP26, 413, "top level: var HSW: Str = *hsu; str_len(*hsu); the zone's var HSZ: Str = *ZSB;");
 var r = assert_summary();

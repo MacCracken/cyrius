@@ -377,6 +377,7 @@
 # mutant: call_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "        if (_hl_pchain(S, b, pe) != ss) { return 0; }" => "        return 0;" -> "HS2 "
 # mutant: field_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "    if (dot <= b) { return 0; }" => "    if (dot >= 0) { return 0; }" -> "R1 "
 # mutant: capture_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_nm "    if (_cl_snap_span(esl) >= 1) { return 0; }\n    return 1;" => "    return 0;" -> "R1 "
+# mutant: field_receiver_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "if (_hl_pchain(S, b, pe) != ss) { return _hl_hstr_mt(S, b, pe, ss); }" => "if (_hl_pchain(S, b, pe) != ss) { return 0; }" -> "R1 "
 # mutant: wrap_no_handle src/frontend/parse/expr/postfix.cyr _pf_ty "        if (t <= 0) { t = _hl_hstr(S, a + 1, e); }   # 6.8.0 (a13): `*u` of a `Str` handle\n" => "" -> "R1 "
 # mutant: ptr_decl_warns src/frontend/parse/decl/gvar_init.cyr _tp_call_pointee "    if (_tp_hdl_dref(S, st) == 1) { return 1; }   # 6.8.0 (a13): `*u` of one\n" => "" -> "HS2 "
 # mutant: zone_untyped_unread src/frontend/parse/decl/handle.cyr _hl_hstr_gz "    if (_gu_swept == 1) { return 0; }" => "    return 0;" -> "HS4 "

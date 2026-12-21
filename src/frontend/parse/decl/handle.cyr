@@ -3351,7 +3351,7 @@ fn _gu_note_ti(gvi): i64 {
 # `Str` field (a handle).
 fn _hl_hstr_ch(S, b, pe, ss): i64 {
     if (TOKTYP(S, pe - 1) == 11) {
-        if (_hl_pchain(S, b, pe) != ss) { return 0; }
+        if (_hl_pchain(S, b, pe) != ss) { return _hl_hstr_mt(S, b, pe, ss); }
         if (_hl_cp != 0) { return 0; }
         return 1;
     }
@@ -3365,6 +3365,20 @@ fn _hl_hstr_ch(S, b, pe, ss): i64 {
     var fi = FINDFIELD(S, h - 1, TOKVAL(S, dot + 1));
     if (fi < 0) { return 0; }
     return IS_STR_FIELD(S, GETFTYPE(S, h - 1, fi));
+}
+# ... a method declared `: Str` called on a receiver the chain reader does not type, itself a `Str` handle: a `Str`
+# field (`*w.s.clone()` — `_hl_psteps` stops at a `Str` field). 1 = a handle. CHANGELOG [6.8.0]
+fn _hl_hstr_mt(S, b, pe, ss): i64 {
+    var o = _tok_open_back(S, pe - 1);
+    if (o < b + 3) { return 0; }
+    if (TOKTYP(S, o - 1) != 2) { return 0; }
+    if (TOKTYP(S, o - 2) != 41) { return 0; }
+    if (_hl_hstr(S, b, o - 2) != ss) { return 0; }
+    var mf = _meth_fn_at(S, ss, TOKVAL(S, o - 1), o - 1);
+    if (mf < 0) { return 0; }
+    if (_hl_fn_psid(mf) > 0) { return 0; }
+    if (GFRS(S, mf) != ss) { return 0; }
+    return 1;
 }
 # The struct `&noff` takes the address of, resolved as the `&` factor resolves it (a local, a closure
 # capture, a global): an inline local (a by-value parameter of 8 B or less too), an address-passed by-value
