@@ -2563,7 +2563,13 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
-first word. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
+first word. A whole OVERLOADED-OPERATOR result over 8 bytes is judged there as a method's is (6.8.0; a11, an agent
+default): `if (h + h)`, `while`, `elif`, `switch`, an if-expression's or a `for` condition, `b[h * h]`, a range bound,
+`match h - h`, a builtin's argument (`store64(p, h + h)`) and `return h + h;` / `return (h + h);` from a scalar fn are
+refused naming the operator's fn (*a struct value cannot be used as an integer - 'H_add' returns the struct 'H'*), as
+`if (h.me())` already was; through 6.7.24 each used the result's first word (`if ((h + h))` and `take(h + h)` were
+refused). A result of 8 bytes or less, a `: *T` operator fn's pointer and a struct destination (`var r: H = h + h;`)
+keep their meaning. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
 and the argument of a callee held in a variable take the word (a known `&f`'s argument is `f(..)`'s: its by-value struct
 parameter since 6.7.23, every parameter since 6.8.0)
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
@@ -3352,7 +3358,11 @@ the field or call the method exactly as without them, chains included, and `(s).
 was *expected ';', got '.'* (a statement *unexpected '('*). The inside may itself begin in parentheses:
 `((s).me()).a` is `(s.me()).a`, and so are `((p).me()).a`, `((*p).me()).a`, `((mk()).me()).a`, `((s).nx).a` for a
 `*S` field and `(((s).me()).me()).a` (6.7.20; through 6.7.19 a `*S` after a head in parentheses was refused *the
-value in these parentheses is not a struct*, while `((s).cp()).a`, a struct value, read). A postfix `?` on that
+value in these parentheses is not a struct*, while `((s).cp()).a`, a struct value, read). So does a `Str` HANDLE
+(6.8.0): a `: Str` method's result or a `Str` field in parentheses — `(u.clone()).len`, `(w.s).len`, `(pw.s).len`,
+`(o.w.s).len`, `(w.s.clone()).len`, `(w.s).eq(u)`, `((*u).clone()).len`, `((w).s).len` — reads as without them, as `(u).len`
+and `(str_from(..)).len` already did; through 6.7.24 each was refused *the value in these parentheses is not a
+struct*. A postfix `?` on that
 statement propagates as `s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*)
 — when the chain ENDS at the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`)
 stays *expected ';', got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation
@@ -4627,6 +4637,25 @@ warning *assigning non-pointer to typed pointer*. To copy the header instead, co
 = p.len;`). A generic's `x: T` at `T = Str` is passed the header the same way — `gg<Str>(*p)`, the inferred `gg(*p)`
 (which binds `T = Str`), `gg<Str>(**pp)`, a generic method's `o.gm(*p)` (since 6.7.16; through 6.7.15 the instance,
 whose `x` is address-passed, was given the data word: `str_len(x)` 0).
+
+**`*u` of a `Str` HANDLE is the header u points at**, as `*p` of a `*Str` is (6.8.0; an agent default, a13, of
+2026-12-20): a handle's word is the header's address. A handle here is a `Str` local or parameter that is no inline
+header — `var u = str_from(..)`, `var u: Str = str_from(..)`, `fn f(u: Str)` — a `Str` handle global (in the
+declaration zone an untyped `var U = str_from(..)` too), a closure's capture of one, a `Str` field (`*o.s`), and a
+call or method declared `: Str` (`*str_from(..)`, `*u.clone()`). So `var w: Str = *u;` is w's own copy of the header
+(a later `u.len = 1` leaves w), `w = *u` into an inline `Str` copies it, `f(*u)` / `str_len(*u)` pass u, `o.s = *u`,
+`h = *u`, `var q: *Str = *u;`, `W { *u, 1 }` and `return *u;` store or return u, `gg<Str>(*u)` and `e.eq(*u)` pass
+it, `(*u).len` reads it, and through a callee held in a variable `*u` is warned about as `*p` is (D3) — wrapped
+(`(*u)`, `*(u)`), in a for step and at top level alike; into another struct it is refused by name (*cannot copy '*u'
+into a variable of a different struct/vector type: 'l'*). Through 6.7.24 each read the header's first word, the data
+pointer, as the header: `var w: Str = *u; str_len(w)` was 0 (or a crash), `w = *u` warned *assigning non-pointer to
+typed pointer*, and `(*u).len` was refused. In the declaration zone, `var W: Str = *U;` with U an untyped global the
+zone types `Str` only after that line (`var U = V.clone();` of another untyped global, a fn declared below) is
+refused by name — *cannot copy-init 'W' from a dereference of a Str global the zone types only after this line
+(annotate it `: Str`)* — since W was laid out before U's type was known. Kept: an untyped word is no handle (`var v =
+load64(x); var w: Str = *v;` binds the word `*v` reads), an untyped position takes the data word (`var x = *u;`, an
+untyped parameter; 6.7.13's D18 (c)), and a store THROUGH a handle (`*u = t`, `*u = gt`, `*u = *p`) still stores its
+one word into u's first field.
 
 At top level, `var H: Str = gt;` with `gt` an inline `Str` global binds a handle global to gt's static
 header, as the same line in a fn does — in the declaration zone and after the first statement alike (the
@@ -10303,6 +10332,12 @@ in any position, tail included), `&g`, and a generic that FORWARDS its own `T` t
 such a generic (`fn outer<T>(p: T) { return g(p); }` makes `outer(5)` an error
 too, whichever order the two are defined in). Call it with a struct argument or a
 struct type argument (6.6.10; before that each of these compiled and returned 0).
+A use written after parentheses is the same use, the wrap transparent as everywhere (6.7.14's D24 (a); 6.8.0, an agent
+default (a12)): `(h).z`, `((h)).z`, `(x).z` for a `var x: T`, `(*p).z` and `(p).z` for `p: *T`, `(b).v.z`, `(b.v).z`
+and `((b).v).z` for `b: Box<T>` make the base the stub as `h.z` does, and run at a struct `T`; `(h).show()` and
+`(b.v).show()` under `T: Show` are bounded calls, a scalar `T`'s too, and `(h).other()` is refused by the bound as
+`h.other()` is; `rdb((b).v)` forwards `T` as `rdb(b.v)` does. Through 6.7.24 each was refused at the definition,
+called or not (*no struct type in scope for 'h'*), and `gg(5)` met that error instead of the stub's refusal.
 `offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
 (6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
 it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic
@@ -10377,9 +10412,18 @@ a destructure's right-hand side the enclosing `x` (`var q, x = pr(x.b);`). `g`'s
 loop or the destructure's block closes — or captured by a closure that does not rebind it — is unchanged. A generic
 whose `i64` base is not parsed — a bounded one with no `impl` of its bound for `i64`, or a stub — refuses its first
 such use at the definition all the same, never called included, with the same words at the same place (its other
-lines are judged in each instance). A base no call ever instantiates — like a trait default no impl inherits, or every
+lines are judged in each instance), once for its statement. Written after parentheses it is the same use — `|x| (x).b`,
+`((x)).b`, `(x).show()`, `(x).b;` — and `(*x).b` is refused in the parenthesised value's words, as an instance refuses
+it (6.8.0; through 6.7.24 a never-called stub compiled them, and `|x| { x.b; .. }` there said a second *expected '='*
+beside the refusal). A base no call ever instantiates — like a trait default no impl inherits, or every
 impl overrides — is still read once for its syntax (6.7.17; every fn body is parsed, called or not): a syntax error in
-it is refused at its token in a plain fn's words (`return 1 +;` is *unexpected ';'*), and so is a name undefined in
+it is refused at its token in a plain fn's words (`return 1 +;` is *unexpected ';'*), so is a statement its shape
+alone refuses — `(s).a = 1;`, `(n) = 7;`, `(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a
+defer body, a destructure with no call (`var a, b = 5;`), a typed or defaulted closure parameter (`|a: i64|`,
+`|a = 1|`), an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
+and a subscript of a local the body declares (or a closure's parameter) that is no typed array, `*T` or slice — each
+refused under `--syntax-only` too (6.8.0; through 6.7.24 they compiled there; a parameter's subscript is judged in each
+instance, its type being `T`'s) — and so is a name undefined in
 every instance, one that does not depend on `T` (`return zz;` is *undefined variable 'zz'*, as in a plain fn nothing
 calls; not under `--syntax-only`, where a name is a sibling file's — the agent default D110, 2026-10-22). A global
 declared after the first top-level statement, below the generic, is in scope there, as it is in an instance a call

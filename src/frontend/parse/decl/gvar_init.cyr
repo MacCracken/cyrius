@@ -1324,7 +1324,20 @@ fn _tp_call_pointee(S, st, psid): i64 {
     if (psid <= 0) { return 0; }
     if (psid != _STR_SID(S)) { return 0; }
     if (_tp_hdl_name(S, st) == 1) { return 1; }   # 6.7.16: a `Str` handle's name
+    if (_tp_hdl_dref(S, st) == 1) { return 1; }   # 6.8.0 (a13): `*u` of one
     if (_tpv_sid(S, st) == psid) { return 1; }
+    return 0;
+}
+# 6.8.0 (AGENT DEFAULT a13) — `*u` OF A `Str` HANDLE is the header u points at, whose address a `*Str` holds (as `*p` of
+# a `*Str`, quiet by its factor's step word): `var q: *Str = *GU;`, `= *o.s`, `= *str_from(..)` warned. 1 = the value
+# from `st` to the cursor is one dereference, inside any parentheses, of a `Str` handle (`_hl_hstr`). CHANGELOG [6.8.0]
+fn _tp_hdl_dref(S, st): i64 {
+    var a = _ie_unparen(S, st, GTI(S));
+    var pe = _ie_pe;
+    if (pe - a < 2) { return 0; }
+    if (TOKTYP(S, a) != 8) { return 0; }
+    if (_gz_split(S, a, pe) != 0 - 1) { return 0; }
+    if (_hl_hstr(S, a + 1, pe) > 0) { return 1; }
     return 0;
 }
 # 1 = capture `noff` is a `Str` handle's (its slot one word, no `*Str`).

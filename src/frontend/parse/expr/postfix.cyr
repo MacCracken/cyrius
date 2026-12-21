@@ -221,7 +221,37 @@ fn _paren_field(S): i64 {
         ps = _pf_ty(S, a, ie);
         if (ps > 0) { if (_hl_cp == 1) { return _pf_ptr(S, st, a, k, ps); } }
     }
+    ps = _pf_hstr(S, a, ie);   # 6.8.0: a `Str` handle — a method's result, a field
+    if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }
     return _pf_value(S, st, a, k);
+}
+# ⛔ 6.8.0 (met beside a13) — A `Str` HANDLE IN PARENTHESES IS READ THROUGH, as the unwrapped `h.clone().len` and
+# a handle's name `(u).len` are (6.7.14's D24 (a): the wrap is transparent): `(u.clone()).len`, `(w.s).len`,
+# `(u.me()).len`, `((*u).clone()).len`, `((w).s).len` were refused "the value in these parentheses is not a
+# struct" — a `Str` result or field is a handle, which the struct-value records (`_pf_value`) do not note. The
+# inside [a, ie): a chain from a name ending in a call or method declared `: Str` or a `Str` field (`_hl_hstr`), or
+# the same after a head in parentheses (`_pf_ty`) — Str's sid, its word the header's address (`_pf_ptr`); else 0. A
+# free call keeps `_pf_call`. CHANGELOG [6.8.0]
+fn _pf_hstr(S, a, ie): i64 {
+    var ss = _STR_SID(S);
+    if (ss <= 0) { return 0; }
+    if (_hl_hstr(S, a, ie) == ss) { return ss; }
+    if (TOKTYP(S, a) != 10) { return 0; }
+    if (TOKTYP(S, ie - 1) == 11) {
+        if (_pf_ty(S, a, ie) != ss) { return 0; }
+        if (_hl_cp != 0) { return 0; }
+        return ss;
+    }
+    var dot = _hl_lastdot(S, a, ie);
+    if (dot <= a) { return 0; }
+    if (dot + 2 != ie) { return 0; }
+    var h = _pf_ty(S, a, dot);
+    if (h <= 0) { return 0; }
+    if (h >= 2048) { return 0; }
+    var fi = FINDFIELD(S, h - 1, TOKVAL(S, dot + 1));
+    if (fi < 0) { return 0; }
+    if (IS_STR_FIELD(S, GETFTYPE(S, h - 1, fi)) == 0) { return 0; }
+    return ss;
 }
 # 6.7.20 — the struct of the inside [a, e) when it may begin with a head in PARENTHESES, `_hl_cp` 1 for a `*S`: a head
 # `( H )` is typed as H is (a name or call chain — `_hl_pchain`; `*E` of a `*S`, the struct value; a `*S` by
@@ -237,6 +267,7 @@ fn _pf_ty(S, a, e): i64 {
     if (t > 0) { _hl_cp = 1; return t; }
     if (TOKTYP(S, a) == 8) {   # `*E`, E a `*S`: the struct value
         t = _hl_psid(S, a + 1, e);
+        if (t <= 0) { t = _hl_hstr(S, a + 1, e); }   # 6.8.0 (a13): `*u` of a `Str` handle
         _hl_cp = 0;
         return t;
     }
@@ -352,12 +383,14 @@ fn _pf_value(S, st, a, k): i64 {
     PCMPE(S);
     _sc_want = w;
     _fla_want = fw;
+    _pf_e = e;   # 6.8.0: a wrap the inside held moved it, and a refusal's skip starts here (`_pf_skip`)
     if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); return _pf_skip(S); }
     if (_fla_hit == 1) { return _pf_fld(S, st, k); }
     var nm = _hl_lastnm(S, a, GTI(S), TOKVAL(S, a));
     if (_sc_beg == a) { if (_sc_end == GTI(S)) { nm = _sc_fn; } }   # a method / operator / `&f` callee: its fn
     if (_pf_lsc(S, a) == 0) {
         if (_sc_rbeg == a) { if (_sc_rend == GTI(S)) { return _pf_skip(S); } }   # refused at top level (no frame)
+        if (_pf_bsv(S, st, k, e, nm) == 1) { return 1; }   # 6.8.0 (a12): `(b.v).show()` at a scalar T
         _pf_err(S, e);
         return _pf_skip(S);
     }
@@ -376,6 +409,23 @@ fn _pf_value(S, st, a, k): i64 {
     }
     _pw_close(S, k);
     return _pf_chain(S, nm, st, 0 - 2 - t, sid);
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a12) — A BOUNDED CALL AFTER PARENTHESES ON A CARRIER'S T FIELD AT A SCALAR T: `(b.v).show()`
+# (`((b).v).show()`) with `b: Box<T>` and `T: Show`, T bound to i64. The site scan records it as it records `b.v.show()`
+# (`_bnd_fsite`, read through the wrap), but the wrap's value is no struct, so it was refused "the value in these
+# parentheses is not a struct" where `b.v.show()` calls `i64_show` (`_load_bs_field`). The value, in rax, is parked in
+# an anonymous slot and the method arm entered on it with no struct — the bound's impl takes it as `self`
+# (`_bs_scalar_self`), or a site the contract refused is consumed quietly. `e` the `.` after the wrap. 1 = taken.
+# CHANGELOG [6.8.0]
+fn _pf_bsv(S, st, k, e, nm): i64 {
+    if (_bs_n == 0) { return 0; }
+    if (GINFN(S) != 1) { return 0; }
+    if (_bs_opens(S, e + 2) == 0) { return 0; }
+    if (_bs_find(S, e + 1) < 0) { return 0; }
+    var t = _ptr_temp(S, 0);
+    EFLSTORE(S, t);
+    _pw_close(S, k);
+    return _pf_chain(S, nm, st, 0 - 2 - t, 0);
 }
 # 1 = the struct result stamp (`_lsc_note`) spans [a, cursor) with nothing emitted after it.
 fn _pf_lsc(S, a): i64 {
@@ -438,7 +488,10 @@ fn _pf_store_err(S): i64 {
     if (_tn_once(S, _pf_e) == 0) { return 0; }
     var p0 = _panic;
     STI(S, _pf_e);
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     ERR_MSG(S, "cannot assign to a field after parentheses - write the store without them (`s.a = v`)", 85);
+    _unp_syn = 0;
+    _ew_say = 0;
     _panic = p0;
     return 0;
 }
@@ -479,7 +532,10 @@ fn _pf_read_stmt(S, st, x): i64 {
     if (ok == 1) { if (f >= 0) {
             STI(S, f);
             var tl = " is discarded - a statement is an assignment or a call";
+            _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
             ERR_IDENT(S, "the field read ", TOKVAL(S, f), tl, 0 - 1);
+            _unp_syn = 0;
+            _ew_say = 0;
             _panic = p0;
             STI(S, x);
         } }
@@ -535,7 +591,10 @@ fn _stmt_paren_dst(S, st, sync): i64 {
     if (_pf_asg_at(S, e) == 0) { return 0; }
     if (_pd_place(S, st + k, e - k) == 0) { return 0; }
     var p0 = _panic;
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     _pd_err(S, st + k, e - k, e);
+    _unp_syn = 0;
+    _ew_say = 0;
     _panic = p0;
     if (sync == 1) {
         STI(S, st);
@@ -560,8 +619,11 @@ fn _stmt_paren_sub(S, st, e, sync): i64 {
     if (_pf_asg_at(S, x) == 0) { return 0; }
     var p0 = _panic;
     STI(S, st);
+    _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
     _psub_err(S, ": a subscript's base is a name, a *T field or a call returning *T", 0 - 1,
       " - name the pointer first (var q: *T = ..; q[i])", "", 0);   # once per site: its own `_derr_seen`
+    _unp_syn = 0;
+    _ew_say = 0;
     _panic = p0;
     if (sync == 1) { _cst_skip_sync(S); }
     return 1;
@@ -590,6 +652,7 @@ fn _pd_place(S, a, ie): i64 {
 fn _pd_err(S, a, ie, e): i64 {
     var m = ": an assignment's destination is not parenthesised - write `";
     if (_err_once(S, (m * 31 + 61) * 8 + 4) == 0) { return 0; }
+    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     PRSTR(m);

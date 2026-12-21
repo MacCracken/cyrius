@@ -502,6 +502,42 @@ var ZSI = zs_id(ZSB);              # ... inferred T = Str
 fn zs_zone(): i64 { return ZSB.len * 10000 + ZSW.len * 1000 + ZSK.len * 100 + ZSG.len * 10 + ZSI.len; }
 fn zs_same(): i64 { return (ZSI == ZSB) * 10 + (ZSG == ZSW); }
 fn zs_wrapm(): i64 { var h = str_from("abc"); var k = (h.clone()); var k2 = ((h.clone().clone())); return k.len * 10 + k2.len; }
+
+# 6.8.0 (AGENT DEFAULT a13): `*u` of a `Str` HANDLE is the header u points at, as `*p` of a `*Str` is (6.7.15's D14): a
+# handle's word is the header's address, but `*u` read the header's first word — the data pointer — as the header, so
+# `var w: Str = *u;` bound it and `str_len(w)` read 0, in every slot (inline_str_value.sh HS1, the filed repro: 2, want
+# 22). A handle: a `Str` local or parameter that is no inline header (`var u = str_from(..)` too), a handle global, a
+# capture of one, a `Str` field, a `: Str` call or method. An untyped word keeps the word load (hs_keep).
+var GHS: Str = 0;                  # a `Str` handle global the hs_glob row sets
+var HSZ: Str = *ZSB;               # the declaration zone: `*` of a handle global is its own copy
+fn hs_decl(): i64 { var u = str_from("ab"); var w: Str = *u; u.len = 1; return f(w) * 10 + f(u); }
+fn hs_typed(): i64 { var u: Str = str_from("abc"); var w: Str = *u; w.len = 1; return f(u) * 10 + f(w); }
+fn hs_asg(): i64 { var u = str_from("abcd"); var w: Str = Str { "xyz", 3 }; w = *u; u.len = 1; return f(w) * 10 + f(u); }
+fn hs_bare(): i64 { var u: Str = str_from("ab"); var w: Str; w = *u; return f(w) * 10 + fd(w) - 97; }
+fn hs_arg(): i64 { var u = str_from("abcde"); return f(*u) * 10 + str_len((*u)); }
+fn hs_param(u: Str): i64 { var w: Str = *u; return f(w) * 100 + f(*u) * 10 + str_len((*u)); }
+fn hs_glob(): i64 { GHS = str_from("abcd"); var w: Str = *GHS; w.len = 2; var r = f(*GHS) * 10 + f(w); GHS = 0; return r; }
+fn hs_cap(): i64 { var u = str_from("abc"); var c = || { var w: Str = *u; return f(w) * 10 + f(*u); }; return callptr(c); }
+fn hs_fld(): i64 { var o: W = W { str_from("abcd"), 1 }; var w: Str = *o.s; o.s.len = 1; return f(w) * 10 + f(*o.s); }
+fn hs_call(): i64 { var w: Str = *str_from("abcd"); var x: Str = Str { "z", 1 }; x = *str_from("ab"); return f(*str_from("abc")) * 100 + f(w) * 10 + f(x); }
+fn hs_meth(): i64 { var u: Str = str_from("abc"); var w: Str = *u.clone(); return f(w) * 10 + f(*u.clone()); }
+fn hs_fstore(): i64 { var u = str_from("abc"); var o: W = W { str_from("q"), 1 }; o.s = *u; return (o.s == u) * 100 + f(o.s); }
+fn hs_hdest(): i64 { var u = str_from("abc"); var h: Str = str_from("q"); h = *u; return (h == u) * 100 + f(h); }
+fn hs_pstr(): i64 { var u = str_from("abc"); var q: *Str = *u; var q2: *Str = 0; q2 = *u; return (q == u) * 100 + (q2 == u) * 10 + str_len(q); }
+fn hs_lit(): i64 { var u = str_from("abc"); var o: W = W { *u, 1 }; return (o.s == u) * 100 + f(o.s); }
+fn hs_rets(u: Str): Str { return *u; }
+fn hs_ret(): i64 { var u = str_from("abc"); var r = hs_rets(u); return (r == u) * 100 + f(r); }
+fn hs_gen(): i64 { var u = str_from("abcd"); return gg<Str>(*u) * 10 + gg(*u); }
+fn hs_meq(): i64 { var u = str_from("abc"); var e = str_from("abc"); return e.eq(*u) * 10 + (*u).len; }
+fn hs_wrap(): i64 { var u = str_from("ab"); var w: Str = (*u); var x: Str = *(u); var y: Str = ((*u)); return f(w) * 100 + f(x) * 10 + f(y); }
+fn hs_step(): i64 { var u = str_from("abc"); var w: Str = Str { "z", 1 }; var i = 0; var n = 0; for (i = 0; i < 2; w = *u) { n = n * 10 + f(w); i = i + 1; } return n * 10 + f(w); }
+fn hs_kcall(): i64 { var u = str_from("abc"); return callptr(&f, *u); }
+struct HsP { a; b; }
+var GHP: HsP = HsP { 20, 2 };
+fn Str_hsp(self): *HsP { return &GHP; }
+fn hs_pfw(): i64 { var u = str_from("ab"); return ((*u).hsp()).a + ((*u)).len; }
+fn hs_fmeth(): i64 { var w: W = W { str_from("abc"), 1 }; var x: Str = *w.s.clone(); var y: Str = Str { "z", 1 }; y = *w.s.clone(); return f(x) * 100 + f(y) * 10 + f(*w.s.clone()); }
+fn hs_keep(): i64 { var u = str_from("abc"); var b = alloc(8); store64(b, u); var v = load64(b); var w: Str = *v; var x = *u; return (w == str_data(u)) * 100 + (x == str_data(u)) * 10 + (fd(u) == 97); }
 alloc_init();
 var R_TOP = f(gt);   # at top level, a global inline `Str`
 GA = str_from("abcde");
@@ -581,6 +617,10 @@ var zsg = zs_id(zsl);
 var zsn = zsl;                     # a name keeps its word: untyped
 var zsw = (zsl.clone());           # wrapped (6.7.17: `_var_rhs_mchain` sees through the wrap)
 var R_TOP24 = zsl.len * 100 + zsk.len * 10 + zsg.len + (zsn == zsl) * 1000 + zsw.len * 10000;
+var hsu = str_from("abcd");        # after a statement: `*` of a handle global is the header it points at (6.8.0, a13)
+var HSW: Str = *hsu;
+hsu.len = 1;
+var R_TOP26 = f(HSW) * 100 + str_len(*hsu) * 10 + HSZ.len;
 gi4.len = 2;
 GH = 0;
 GPS = 0;
@@ -860,4 +900,29 @@ assert_eq(z_wrap(), 77, "declaration zone: var HZ2: Str = ((gz)); var PZ: *Str =
 assert_eq(z_word(), 1, "declaration zone: an untyped var UZ = gz; keeps gz's first word (D22 (b))");
 assert_eq(z_rebind(), 27, "HZ3 = str_from(..) rebinds the handle global: gz is untouched");
 assert_eq(z_below(), 333, "declaration zone: var HB: Str = gb; with gb declared below binds gb's header (D17; refused before)");
+assert_eq(hs_decl(), 21, "var w: Str = *u; with var u = str_from(..): w is its own copy of the header (6.8.0, a13; was 2-ish: the data word)");
+assert_eq(hs_typed(), 31, "... var u: Str = str_from(..)");
+assert_eq(hs_asg(), 41, "w = *u into an inline Str copies the header");
+assert_eq(hs_bare(), 20, "w = *u into a bare var w: Str;");
+assert_eq(hs_arg(), 55, "f(*u) / str_len((*u)) pass the header u points at");
+assert_eq(hs_param(str_from("abc")), 333, "a Str parameter's *u: a declaration, an argument");
+assert_eq(hs_glob(), 42, "*GHS of a Str handle global");
+assert_eq(hs_cap(), 33, "a closure's captured handle");
+assert_eq(hs_fld(), 41, "*o.s of a Str field (a handle)");
+assert_eq(hs_call(), 342, "*str_from(..) of a `: Str` call: a declaration, an assignment, an argument");
+assert_eq(hs_meth(), 33, "*u.clone() of a `: Str` method");
+assert_eq(hs_fstore(), 103, "o.s = *u into a Str field stores u, as w.s = *p stores p");
+assert_eq(hs_hdest(), 103, "h = *u into a Str handle rebinds h to u, as h = *p does");
+assert_eq(hs_pstr(), 113, "var q: *Str = *u; / q = *u take u, the header's address");
+assert_eq(hs_lit(), 103, "W { *u, 1 }: a literal's Str field is u");
+assert_eq(hs_ret(), 103, "return *u; from a fn returning Str returns u");
+assert_eq(hs_gen(), 44, "gg<Str>(*u) / gg(*u) into a generic's x: T");
+assert_eq(hs_meq(), 13, "e.eq(*u) and (*u).len");
+assert_eq(hs_wrap(), 222, "(*u), *(u), ((*u))");
+assert_eq(hs_step(), 133, "a for step w = *u");
+assert_eq(hs_kcall(), 3, "callptr(&f, *u): a known callee's Str parameter (6.8.0's D2)");
+assert_eq(hs_pfw(), 22, "((*u).hsp()).a: a `*T` method on the header after parentheses; ((*u)).len");
+assert_eq(hs_fmeth(), 333, "*w.s.clone(): a `: Str` method on a Str field (a declaration, an assignment, an argument)");
+assert_eq(hs_keep(), 111, "kept: *v of an untyped word, var x = *u (untyped) and fd(u) take the word");
+assert_eq(R_TOP26, 413, "top level: var HSW: Str = *hsu; str_len(*hsu); the zone's var HSZ: Str = *ZSB;");
 var r = assert_summary();

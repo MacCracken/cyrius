@@ -1143,7 +1143,7 @@ fn _istr_rstr(S): i64 {
 fn _istr_dsdx(S, d, ti, term): i64 {
     var ss = _STR_SID(S);
     if (ss <= 0) { return 0; }
-    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { if (_hl_dref_psid(S, d + 1, ti - 1) != ss) { return 0; } }
+    if (_hl_dpsid_p(S, d + 1, ti - 1) != ss) { if (_hl_dref_psid(S, d + 1, ti - 1) != ss) { return 0; } }
     return _istr_vdx(S, ti, _hl_dx_end(S, ti, term));
 }
 # A `*Str` field's value at the cursor (`_fst_on`, `pf` its `_istr_pfs`, ending at `term`): `*p` is p (1: parsed).
@@ -1177,7 +1177,7 @@ fn _istr_lit(S, ft, t0): i64 {
 fn _istr_dsto(S, d, ti): i64 {
     var ss = _STR_SID(S);
     if (ss <= 0) { return 0; }
-    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }
+    if (_hl_dpsid_p(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }
     return _istr_dsv(S, ti);
 }
 # The value just parsed from `ti` into a `Str` slot through a pointer: a global's or a capture's inline `Str` is its
@@ -1463,7 +1463,7 @@ fn _istr_dsvc(S, d, ti, term): i64 {
     var ss = _STR_SID(S);
     var e = _hl_dx_end(S, ti, term);
     if (ss <= 0 || e < 0) { PCMPE(S); return 0; }
-    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }
+    if (_hl_dpsid_p(S, d + 1, ti - 1) != ss) { PCMPE(S); return 0; }
     var u = _istr_vsid(S, ti, e);
     if (u == 0) { return _mv_span(S, ti, GTI(S), ss, 3); }   # 6.7.17 (D99): a multi-value call, as through a `*P`
     var pn = _hl_lastnm(S, d + 1, ti - 1, TOKVAL(S, d + 1));

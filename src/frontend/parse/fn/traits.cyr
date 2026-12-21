@@ -1584,11 +1584,11 @@ fn _bs_find(S, ti): i64 {
     }
     return 0 - 1;
 }
-# `recv.m(` at token i, `recv` a bounded receiver r: `m` must be a method of exactly one of its
-# slot's traits — recorded as a site; otherwise refused at the method name.
-fn _bnd_site(S, tp, blk, i, r): i64 {
+# `recv.m(` at token i, `recv` a bounded receiver r, m at token mt (6.8.0: `(recv).m(`, `_gw_read`): `m` must be a
+# method of exactly one of its slot's traits — recorded as a site; otherwise refused at the method name.
+fn _bnd_site(S, tp, blk, i, r, mt): i64 {
     var slot = L64(_bnr_tab + r * 24 + 8);
-    var m = TOKVAL(S, i + 2);
+    var m = TOKVAL(S, mt);
     var n = L64(blk + slot * 9 * 8);
     var hit = 0 - 1;
     var hits = 0;
@@ -1596,21 +1596,22 @@ fn _bnd_site(S, tp, blk, i, r): i64 {
     while (k < n) {
         var tx = L64(blk + (slot * 9 + 1 + k) * 8);
         if (_trm_of(S, tx, m) >= 0) {
-            if (hits == 1) { return _bnd_site_refuse(S, i, i + 2, tx, 0, L64(_bnr_tab + r * 24 + 16)); }
+            if (hits == 1) { return _bnd_site_refuse(S, i, mt, tx, 0, L64(_bnr_tab + r * 24 + 16)); }
             hit = tx;
             hits = 1;
         }
         k = k + 1;
     }
     var tpn = ((tp >> (slot * 32)) & 0xFFFFFFFF) - 1;
-    if (hit < 0) { return _bnd_site_miss(S, blk, slot, i, i + 2, tpn, L64(_bnr_tab + r * 24 + 16)); }
-    _bs_add(S, i + 2, hit, tpn, L64(_bnr_tab + r * 24 + 16));
+    if (hit < 0) { return _bnd_site_miss(S, blk, slot, i, mt, tpn, L64(_bnr_tab + r * 24 + 16)); }
+    _bs_add(S, mt, hit, tpn, L64(_bnr_tab + r * 24 + 16));
     return 0;
 }
 # The two refusals of a bounded call whose method (token mti) no trait of the bound declares (tx -1; tpn the
 # type parameter) or a second trait declares too (tx that trait) — at the method's name, the call recorded as a
 # refused site so the parser consumes it quietly. The receiver, for the note, is the name at ri, or the field
-# chain `ri.f` when mti is two names past it (`b.v.other()`, `_bnd_fsite`; CHANGELOG [6.7.15]).
+# chain `ri.f` when mti is two names past it (`b.v.other()`, `_bnd_fsite`; CHANGELOG [6.7.15]; 6.8.0: through a wrap,
+# `(b).v.other()`, `_gw_read`).
 # Reported without the panic latch (saved, cleared, put back): the site scan is a pre-scan nothing resyncs, so the
 # first refusal's latch swallowed every later one of the compile — another definition's, or a second in one body —
 # and they were fixed one compile at a time. A repeat at one token still prints once (`_err_once`). CHANGELOG [6.7.16]
@@ -1625,7 +1626,11 @@ fn _bnd_site_refuse(S, ri, mti, tx, tpn, isptr): i64 {
         if (_err_quiet == 0) {   # 6.7.15: a refusal printed as nothing (a repeat) prints no orphan note
             _ew("  note: a bound is the contract for a bounded type parameter - call only its traits' methods on '", 97);
             PRSTR(S + 0xEC00000 + TOKVAL(S, ri));
-            if (mti == ri + 4) { _ew(".", 1); PRSTR(S + 0xEC00000 + TOKVAL(S, ri + 2)); }
+            var d1 = _gw_read(S, ri);
+            if (d1 >= 0) { if (_gw_d2 >= 0) { if (_gw_d2 + 1 == mti) {
+                        _ew(".", 1);
+                        PRSTR(S + 0xEC00000 + TOKVAL(S, d1 + 1));
+                    } } }
             _ew("', or add a trait that declares this one to the bound\n", 54);
         }
     }
@@ -1669,14 +1674,18 @@ fn _bnd_sites(S, fi, open): i64 {
         if (t2 == 13) { d = d + 1; }
         if (t2 == 14) { d = d - 1; if (d == 0) { return 0; } }
         if (t2 == 3) { if (TOKTYP(S, i + 1) == 2) { _bnr_decl(S, fi, tp, blk, i + 1); _gs_var(S, fi, i); } }
+        var n2 = TOKTYP(S, i + 1);
+        if (n2 != 41) { if (n2 != 11) { t2 = 0; } }   # a chain's name has a `.` or a wrap's `)` after it
         if (t2 == 2) {
-            if (TOKTYP(S, i + 1) == 41) { if (TOKTYP(S, i + 2) == 2) { if (_bnd_mopen(S, fi, i + 3) == 1) {
+            var d1 = _gw_read(S, i);   # 6.8.0 (a12): through a wrap, `(h).show()`, `(b).v.show()`, `(b.v).show()`
+            var d2 = _gw_d2;
+            if (d1 >= 0) { if (TOKTYP(S, d1 + 1) == 2) { if (_bnd_mopen(S, fi, d1 + 2) == 1) {
                         if (TOKTYP(S, i - 1) != 41) {
                             var r = _bnr_find(S, TOKVAL(S, i));
-                            if (r >= 0) { if (_gs_rebound_at(S, open, i) == 0) { _bnd_site(S, tp, blk, i, r); } }   # 6.7.17 (D1)
+                            if (r >= 0) { if (_gs_rebound_at(S, open, i) == 0) { _bnd_site(S, tp, blk, i, r, d1 + 1); } }   # 6.7.17 (D1)
                         }
                     } } }
-            if (TOKTYP(S, i + 3) == 41) { if (_bnd_mopen(S, fi, i + 5) == 1) { _bnd_fsite(S, fi, blk, open, i); } }   # 6.7.14
+            if (d2 >= 0) { if (_bnd_mopen(S, fi, d2 + 2) == 1) { _bnd_fsite(S, fi, blk, open, i, d1, d2); } }   # 6.7.14
         }
         i = i + 1;
     }
@@ -1733,18 +1742,18 @@ fn _bnd_tyname(S, fi, noff): i64 {
 # T-typed name is: a method no trait of the bound declares (`b.v.other()` under `T: Show`), or one two traits
 # declare, is refused at the definition by `_bnd_site`'s two refusals (`_bnd_site_refuse`), called or not; it
 # compiled and called the instance's own method. CHANGELOG [6.7.15]
-fn _bnd_fsite(S, fi, blk, open, i): i64 {
+# 6.8.0 (a12): d1 / d2 the chain's two `.` (`_gw_read`), so `(b).v.show()` and `(b.v).show()` are this site too.
+fn _bnd_fsite(S, fi, blk, open, i, d1, d2): i64 {
     if (TOKTYP(S, i - 1) == 41) { return 0; }
-    if (TOKTYP(S, i + 1) != 41) { return 0; }
-    if (TOKTYP(S, i + 2) != 2) { return 0; }
-    if (TOKTYP(S, i + 4) != 2) { return 0; }
+    if (TOKTYP(S, d1 + 1) != 2) { return 0; }
+    if (TOKTYP(S, d2 + 1) != 2) { return 0; }
     var d = _tok_name_decl(S, open, i, TOKVAL(S, i));
     if (d < 0) { return 0; }
     if (_gs_rebound(S, d, i, TOKVAL(S, i)) == 1) { return 0; }   # 6.7.17 (D1): `|b| b.v.show()` is b's own
-    var r = _bnd_fslot(S, fi, d, TOKVAL(S, i + 2));
+    var r = _bnd_fslot(S, fi, d, TOKVAL(S, d1 + 1));
     if (r < 0) { return 0; }
     var slot = r;
-    var m = TOKVAL(S, i + 4);
+    var m = TOKVAL(S, d2 + 1);
     var n = L64(blk + slot * 9 * 8);
     if (_bnd_slot_on(blk, slot) == 0) { return 0; }   # an unbounded slot: no contract
     var tpn = ((GFTP(S, fi) >> (slot * 32)) & 0xFFFFFFFF) - 1;
@@ -1753,13 +1762,13 @@ fn _bnd_fsite(S, fi, blk, open, i): i64 {
     while (k < n) {
         var tx = L64(blk + (slot * 9 + 1 + k) * 8);
         if (_trm_of(S, tx, m) >= 0) {
-            if (hit >= 0) { return _bnd_site_refuse(S, i, i + 4, tx, tpn, 0); }
+            if (hit >= 0) { return _bnd_site_refuse(S, i, d2 + 1, tx, tpn, 0); }
             hit = tx;
         }
         k = k + 1;
     }
-    if (hit < 0) { return _bnd_site_miss(S, blk, slot, i, i + 4, tpn, 0); }
-    _bs_add(S, i + 4, hit, tpn, 0);
+    if (hit < 0) { return _bnd_site_miss(S, blk, slot, i, d2 + 1, tpn, 0); }
+    _bs_add(S, d2 + 1, hit, tpn, 0);
     return 0;
 }
 # The declaration at token d (`name: [*]G<..>`): the slot (0 / 1) of fi's type parameter that G's field

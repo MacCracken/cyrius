@@ -126,6 +126,50 @@ pointer and `&e` into a `*E` are unchanged, and so is a callee held in a variabl
   defines its own `fn _fatal_exit` beside one of them now gets `warning: duplicate fn '_fatal_exit'`, and its definition
   wins — rename yours.
 
+#### A whole overloaded-operator struct result is refused in a word slot, as a method's result is (a11)
+
+With `fn H_add(x: H, y: H): H` and `H` over 8 bytes, `if (h + h)`, `while (h + h)`, `elif`, `switch`, an
+if-expression's or a `for` condition, `b[h * h]` (a read or a store's index), a range bound (`0..h + h`), `match h - h`,
+a builtin's argument (`store64(p, h + h)`, `syscall(n, h + h)`, `load64(h + h)`) and `return h + h;` / `return (h + h);`
+from a fn declared a scalar stop compiling, in the words `if (h.me())` already gets: *a struct value cannot be used as an
+integer - 'H_add' returns the struct 'H'* (*… cannot be returned as i64 - …*, *… passed to 'store64'*). Through 6.7.24
+each compiled and used the result's first word, silently (`if ((h + h))` and `take(h + h)` were already refused). Bind
+the result to its struct (`var r: H = h + h;`) and read a field (`if (r.a != 0)`), or read the field directly
+(`(h + h).a`). Unchanged: a result of 8 bytes or less, a `: *H` operator fn's pointer, a struct destination, an operand
+after an integer one (`1 + h + h`) or under `!`, and a fn with no declared return. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
+
+#### A generic's `(h).z` compiles; a never-called stub's body is read as an instance reads it (a12)
+
+`(h).z` (and `((h)).z`, `(*p).z`, `(b).v.z`, `(b.v).z`, `(h).show()` under a bound, `rdb((b).v)`) in a generic whose
+`h` is typed by its type parameter compiles as `h.z` does; through 6.7.24 the definition was refused, called or not.
+Code that compiled is unchanged. What stops compiling is in a generic no call instantiates whose body uses its
+parameter as a struct (a stub) and so is read only for its syntax: a closure's or a loop's rebound name used after
+parentheses (`|x| (x).b`, `(x).show()`, `(*x).b`) and a statement its shape alone refuses (`(s).a = 1;`, `(n) = 7;`,
+`(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a defer body, `var a, b = 5;`, `|a: i64|`,
+`|a = 1|`, an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, `a[1.5]`, `&s.f`, and a subscript of
+a local the body declares that is no typed array, `*T` or slice) are refused there as in a plain dead fn and in any
+instance; through 6.7.24 they compiled. A trait default no impl inherits is read the same way.
+Fix the line as the message says. No file in the cyrius repo or in the twelve folded stdlib libraries changes
+(measured).
+
+#### `*u` of a `Str` handle is the header u points at, as `*p` of a `*Str` is (a13)
+
+With `var u = str_from("ab");` (or `var u: Str = ..`, a `Str` parameter, a handle global, a capture, a `Str` field, a
+`: Str` call or method), `var w: Str = *u;` is w's own copy of the header and `str_len(w)` is 2; through 6.7.24 w bound
+the header's first word, the data pointer, and `str_len(w)` read 0 (or garbage). The same in every slot `*p` of a
+`*Str` fills: `w = *u` into an inline `Str` copies (it stored the data word, warning *assigning non-pointer to typed
+pointer*), `f(*u)` / `str_len(*u)` pass u, `o.s = *u`, `h = *u`, `var q: *Str = *u;`, `W { *u, 1 }`, `return *u;`
+store or return u, `(*u).len` reads u's length (it was refused), and `callptr(fp, *u, k)` through a callee held in a
+variable now warns, as `*p` does (6.8.0's D3). These stop compiling: `*u` into another struct (`var l: P2 = *u;`,
+*cannot copy '*u' into a variable of a different struct/vector type*; it bound a handle to the data word), and in the
+declaration zone `var W: Str = *U;` where `U` is an untyped global the zone types `Str` only after that line (`var U =
+V.clone();` of another untyped global, or a call to a fn declared below) — annotate `U` `: Str` or declare `W` after the
+first statement. Code that relied on `*u` being the data pointer can write `str_data(u)` (or `load64(u)`). Unchanged:
+an untyped position (`var x = *u;`, an untyped parameter) takes the data word, an untyped word's `*v` binds the word it
+reads, and a store through a handle (`*u = t`) still stores one word. No file in the cyrius repo or in the twelve
+folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

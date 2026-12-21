@@ -1910,6 +1910,7 @@ fn _unp_probe(S, b): i64 {
     _tp_clear(S);
     if (fi >= 0) { _bind_generic_call(S, fi, 0 - 8, 0 - 8); }
     _unp_params(S, vec_get(_unp_v, b + 2));
+    _unp_np = GFLC(S);   # 6.8.0: the parameters' slots (`_unp_local`)
     S64(S + 0x19E000, 0);   # the jump-target count, as at a fn's start
     _panic = 0;
     _xdepth = 0;
@@ -1934,6 +1935,19 @@ fn _unp_fn(S): i64 {
     _unp_fx = REGFN(S, nm);
     SFFI(S, _unp_fx, 1);
     return _unp_fx;
+}
+# The read's parameter slots (`_unp_params`): slots [0, _unp_np) are untyped there, typed in every instance.
+var _unp_np = 0;
+# 1 = the read is in a never-parsed body and local slot `ix` (`k` 1: a local) is one whose type is what every instance
+# gives it, so a refusal by that type is said (`_unp_syn`): one the body declared, or any of a closure's own (its
+# parameters are untyped by the rule). A parameter's is not: `h: *T` is untyped in the read, and its `h[0]` is no
+# refusal of an instance at an integer T. CHANGELOG [6.8.0]
+fn _unp_local(k, ix): i64 {
+    if (_unp_on == 0) { return 0; }
+    if (k != 1) { return 0; }
+    if (_cur_fn_ix != _unp_fx) { return 1; }   # a closure in the body: its own frame
+    if (ix < _unp_np) { return 0; }
+    return 1;
 }
 # The parameters of the list whose `(` is token `op` (-1: none), each an untyped slot, as a closure's: a parameter's name
 # is the first name after the `(` or a `,` at depth 0; its `: Type` (a `<..>` counted) or `= default` is stepped.
@@ -6213,28 +6227,54 @@ fn _gcr_live(S, ni): i64 {
 # the whole argument at token a (inside a wrap) is `b.f`, b a carrier where it sits whose G declares f with G's type
 # parameter in a slot the carrier gives T — `f: T`, or `f: *T` unless `byval` (`_gsn` holds `p: *T` names,
 # `_gs_vkind` does not) — as `_gs_cfield` reads `b.f.g`; else 0. CHANGELOG [6.7.17]
+# 6.8.0 (AGENT DEFAULT a12): read through any wrap, as the parser binds it (6.7.14's D24 (a)) — `rdb((b).v)`,
+# `rdb(((b)).v)`, `rdb(((b).v))`, `rdb((*pb).v)` were refused at the definition naming `rdb` where `rdb(b.v)` is the
+# stub's forward (`_gw_read`); `_gcv_n` the carrier's name token it read. CHANGELOG [6.8.0]
+var _gcv_n = 0;
 fn _gs_cfv(S, a, byval): i64 {
     if (_gcr_n == 0) { return 0; }
-    a = _pwrap_in(S, a);
-    if (a < 0) { return 0; }
+    var a0 = a;
+    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }   # `(`, `(*` (`_gw_open` judges the `(`s)
     if (TOKTYP(S, a) != 2) { return 0; }
-    if (TOKTYP(S, a + 1) != 41) { return 0; }
-    if (TOKTYP(S, a + 2) != 2) { return 0; }
-    var nt = TOKTYP(S, a + 3);
+    if (_gs_cfv_star(S, a0, a) == 0) { return 0; }
+    var d1 = _gw_read(S, a);
+    if (d1 < 0) { return 0; }
+    if (TOKTYP(S, d1 + 1) != 2) { return 0; }
+    var j = _gw_shut(S, d1 + 2);
+    if (_gw_po != 0) { return 0; }
+    var nt = TOKTYP(S, j);
     if (nt != 31 && nt != 11) { return 0; }
     if (_gcr_live(S, a) == 0) { return 0; }
+    _gcv_n = a;
     var e = 0;
     while (e < _gcr_n) {
         if (load64(_gcr + e * 24) == TOKVAL(S, a)) {
             var sl = load64(_gcr + e * 24 + 16);
             if (sl < 256) {   # a `**G<..>` carrier has no fields (`_gs_cfield`)
-                var ft = _gs_gfield_at(S, load64(_gcr + e * 24 + 8), sl, TOKVAL(S, a + 2));
+                var ft = _gs_gfield_at(S, load64(_gcr + e * 24 + 8), sl, TOKVAL(S, d1 + 1));
                 if (ft >= 0) { if (byval == 0 || TOKTYP(S, ft) != 8) { return sl + 1; } }
             }
         }
         e = e + 1;
     }
     return 0;
+}
+# 1 = the `*`s between the argument's first token a0 and the carrier's name at a are a wrap's: at most one, as
+# `(*pb)` — right inside a skipped `(`, right before the name, its `)` right after it. `*b.v` and `(*b.v)` DEREFERENCE
+# the field: no wrap, so no forward of T (the dereference forward, `rdb(*h)` with `h: *T`, is refused at the
+# definition and is the user's question). 10b7061c2 stepped over any `*`, and `_gw_open` stops at the call's `(`, so
+# `rdb(*b.v)` and `rdb((*b.v))` with `v: *T` made gg a stub where base refused it. CHANGELOG [6.8.0]
+fn _gs_cfv_star(S, a0, a): i64 {
+    var q = a0;
+    while (q < a) {
+        if (TOKTYP(S, q) == 8) {
+            if (q == a0) { return 0; }
+            if (q != a - 1) { return 0; }
+            if (TOKTYP(S, a + 1) != 11) { return 0; }
+        }
+        q = q + 1;
+    }
+    return 1;
 }
 # ... `_gvk_tp` for such a field at slot sl (`_gs_cbind`'s, read by `_bnr_uvar`): fi's type parameter the carrier's
 # annotation names there — fi's only one when it has one — else 0 (`_gs_cb_carr`'s reading).
@@ -6245,7 +6285,7 @@ fn _gs_cfv_tp(S, fi, a, sl): i64 {
         _gvk_tp = (tp & 0xFFFFFFFF) - 1;
         return 0;
     }
-    a = _pwrap_in(S, a);
+    a = _gcv_n;   # 6.8.0: the carrier's name `_gs_cfv` read, through any wrap
     var d = _tok_name_decl(S, _gs_open, a, TOKVAL(S, a));
     if (d < 0) { return 0; }
     if (TOKTYP(S, d + 1) != 49) { return 0; }
@@ -6272,7 +6312,9 @@ fn _gs_cfv_tp(S, fi, a, sl): i64 {
 # token. CHANGELOG [6.7.17]
 var _rbs_r = 0 - 1;   # the report token, -1 = none
 var _rbs_nm = 0;      # the rebound name
-var _rbs_kd = 0;      # 1 a field read, 2 a field store, 3 a method call
+var _rbs_kd = 0;      # 1 a field read, 2 a field store, 3 a method call, 4 (6.8.0) a field after `(*x)`
+var _rbs_lo = 0;      # 6.8.0: the use's first token and its statement's last (`_unp_hush`)
+var _rbs_hi = 0;
 fn _rbs_begin(S, fi): i64 {
     _rbs_r = 0 - 1;
     if (_syntax_only == 1) { return 0; }   # the parser's `sid == 0` arms are silent there
@@ -6296,16 +6338,31 @@ fn _rbs_begin(S, fi): i64 {
     return 0;
 }
 # ... the use at token t, when it is `x.f` / `x.m(` on a T-typed name or a carrier (`_gsn`, `_gcr`) rebound where it
-# sits: its report token and kind recorded, 1.
+# sits: its report token and kind recorded, 1. 6.8.0 (a12): read through a wrap — `|x| (x).f`, `((x)).f`, `(x).m()`,
+# `(*x).f` compiled in a never-called stub where the instance refuses them (`_gw_read`) — `(*x)` in the paren-value's
+# words (kind 4, `_pf_err`'s); a destination inside the parentheses that begin its statement is left to the parse,
+# whose refusal is the instance's (`_rbs_pdst`). CHANGELOG [6.8.0]
 fn _rbs_use(S, o, t): i64 {
-    if (TOKTYP(S, t + 1) != 41) { return 0; }
-    var ft = TOKTYP(S, t + 2);
-    if (ft != 2 && ft != 1) { return 0; }
+    var nx = TOKTYP(S, t + 1);
+    if (nx != 41) { if (nx != 11) { return 0; } }
     if (TOKTYP(S, t - 1) == 41) { return 0; }   # a field's name, not a receiver
     var noff = TOKVAL(S, t);
     if (_gsn_has(noff) == 0) { if (_gcr_has(noff) == 0) { return 0; } }
+    var d1 = _gw_read(S, t);
+    if (d1 < 0) { return 0; }
+    var ft = TOKTYP(S, d1 + 1);
+    if (ft != 2 && ft != 1) { return 0; }
     if (_gs_rebound_at(S, o, t) == 0) { return 0; }
-    var r = t + 3;
+    if (_rbs_pdst(S, t) == 1) { return 0; }
+    _rbs_lo = t;
+    _rbs_hi = _rbs_end(S, t);
+    if (_rbs_pstar(S, t) == 1) {   # the instance reads `(*x)` as a value in parentheses: refused at the wrap's `.`
+        _rbs_r = d1;
+        _rbs_nm = noff;
+        _rbs_kd = 4;
+        return 1;
+    }
+    var r = d1 + 2;
     var kind = 1;
     if (TOKTYP(S, r) == 19) {   # `x.m<..>(`
         var c = _tok_targs_close(S, r + 1);
@@ -6315,7 +6372,7 @@ fn _rbs_use(S, o, t): i64 {
     else {
         var pt = TOKTYP(S, t - 1);
         if (pt == 5 || pt == 13 || pt == 14) {   # a statement: PARSE_FIELD_STORE unless a method chain
-            var k = t + 3;
+            var k = d1 + 2;
             while (TOKTYP(S, k) == 41 && TOKTYP(S, k + 1) == 2) { k = k + 2; }
             if (TOKTYP(S, k) != 10 && TOKTYP(S, k) != 19) { kind = 2; }
         }
@@ -6324,6 +6381,55 @@ fn _rbs_use(S, o, t): i64 {
     _rbs_nm = noff;
     _rbs_kd = kind;
     return 1;
+}
+# The last token of the statement holding the name at token t: its `;`, or the `}` / EOF that ends it first.
+fn _rbs_end(S, t): i64 {
+    var n = GTCNT(S);
+    var d = 0;
+    var i = t;
+    while (i < n) {
+        var k = TOKTYP(S, i);
+        if (k == 12) { return i; }
+        if (k == 10 || k == 13 || k == 28) { d = d + 1; }
+        if (k == 11 || k == 29) { d = d - 1; }
+        if (k == 14) {
+            if (d <= 0) { return i; }
+            d = d - 1;
+        }
+        if (k == 5) { if (d <= 0) { return i; } }
+        i = i + 1;
+    }
+    return n;
+}
+# 1 = a `*` stands in the run of `(` / `*` right before the name at token t: `(*x).f`, `(*(x)).f`.
+fn _rbs_pstar(S, t): i64 {
+    var p = t - 1;
+    while (TOKTYP(S, p) == 10 || TOKTYP(S, p) == 8) {
+        if (TOKTYP(S, p) == 8) { return 1; }
+        p = p - 1;
+    }
+    return 0;
+}
+# 1 = the name at token t sits inside the parentheses that begin its statement, and the statement assigns outside them:
+# `(x).f = v;`, `(x.f) = v;`, `(x)[0] = v;` — refused by the parse's own rule (6.7.14's D24 (a), 6.7.15's D19,
+# 6.7.16's D22), which reads no type.
+fn _rbs_pdst(S, t): i64 {
+    var p = t - 1;
+    while (TOKTYP(S, p) == 10 || TOKTYP(S, p) == 8) { p = p - 1; }
+    if (p == t - 1) { return 0; }
+    var pt = TOKTYP(S, p);
+    if (pt != 5 && pt != 13 && pt != 14) { return 0; }
+    var e = _pd_semi(S, p + 1);
+    var d = 0;
+    var i = t;
+    while (i < e) {
+        var k = TOKTYP(S, i);
+        if (k == 10 || k == 28) { d = d + 1; }
+        if (k == 11 || k == 29) { d = d - 1; }
+        if (d < 0) { if (_pf_asg_at(S, i + 1) == 1) { return 1; } }
+        i = i + 1;
+    }
+    return 0;
 }
 # ... at each token the skip walks: the use's report there (none when a consumed nested fn stepped over it).
 fn _rbs_tok(S): i64 {
@@ -6334,12 +6440,15 @@ fn _rbs_tok(S): i64 {
     if (GTI(S) != at) { return 0; }
     var pv = _panic;
     var m = "no struct type in scope for ";
-    if (_rbs_kd == 3) {
+    if (_rbs_kd == 4) {
+        _pf_err(S, at);   # the paren-value refusal, at the wrap's `.` as the instance makes it
+    } elif (_rbs_kd == 3) {
         ERR_IDENT(S, m, _rbs_nm, "; a method call needs its struct declaration (missing include?)", 0 - 1);
     } elif (_rbs_kd == 2) {
         ERR_IDENT(S, m, _rbs_nm, "; a '.field' assignment needs its struct declaration (missing include?)", 0 - 1);
     } else { ERR_IDENT(S, m, _rbs_nm, "; a '.field' access needs its struct declaration (missing include?)", 0 - 1); }
     _panic = pv;   # the skip steps on; nothing after the base is latched by it
+    _unp_hv_add(_rbs_lo, _rbs_hi);   # 6.8.0: the body's read after the image says nothing more there (`_unp_hush`)
     return 0;
 }
 # 1 = the carrier `noff` has an entry for the struct named `gn` at `slot` (a `**G` one's 256 + slot too).
@@ -7486,7 +7595,7 @@ fn _deref_struct_at(S, d): i64 {
     if (TOKTYP(S, d + 1) != 2) { return 1; }
     var t = TOKTYP(S, d + 2);
     if (t == 41 || t == 28 || t == 10 || t == 19) { return 1; }   # `.f`, `[i]`, a call: not one name
-    if (_hl_dpsid(S, d + 1, d + 2) > 0) { return 1; }
+    if (_hl_dpsid_p(S, d + 1, d + 2) > 0) { return 1; }
     return 0;
 }
 

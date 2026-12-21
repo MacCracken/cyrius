@@ -128,21 +128,21 @@ fn _gcr_note(S, fi, noff, ti, pp): i64 {
     }
     return 0;
 }
-# Mode 0 at `x.f.g` (token i on x): 1 when x is a carrier and G's field f is declared with G's own type
-# parameter in a slot the carrier gives T (`f: T` / `f: *T`) — a struct use of T, as `t.g` on a `t: T`
-# is. One hop: `b.inner.v.y` through a field typed `Box<T>` is not followed (bind `var t: T = b.inner.v;`).
-fn _gs_cfield(S, i): i64 {
+# Mode 0 at `x.f.g` (token i on x, d1 / d2 the chain's two `.`, `_gw_read`): 1 when x is a carrier and G's field f is
+# declared with G's own type parameter in a slot the carrier gives T (`f: T` / `f: *T`) — a struct use of T, as `t.g`
+# on a `t: T` is. One hop: `b.inner.v.y` through a field typed `Box<T>` is not followed (bind `var t: T = b.inner.v;`).
+# 6.8.0 (a12): read through a wrap, `(b).v.y`, `(b.v).y`. CHANGELOG [6.8.0]
+fn _gs_cfield(S, i, d1, d2): i64 {
     if (_gcr_n == 0) { return 0; }
-    if (TOKTYP(S, i + 2) != 2) { return 0; }
-    if (TOKTYP(S, i + 3) != 41) { return 0; }
-    if (TOKTYP(S, i + 4) != 2) { return 0; }
+    if (d2 < 0) { return 0; }
+    if (TOKTYP(S, d2 + 1) != 2) { return 0; }
     if (_gcr_live(S, i) == 0) { return 0; }   # 6.7.17 (D1): a carrier's name rebound where it sits is not one
     var noff = TOKVAL(S, i);
     var e = 0;
     while (e < _gcr_n) {
         if (load64(_gcr + e * 24) == noff) {
             if (load64(_gcr + e * 24 + 16) < 256) {   # 6.7.16: a `**G<..>` carrier has no fields (`_gs_pparam`)
-                if (_gs_gfield_tp(S, load64(_gcr + e * 24 + 8), load64(_gcr + e * 24 + 16), TOKVAL(S, i + 2)) == 1) { return 1; }
+                if (_gs_gfield_tp(S, load64(_gcr + e * 24 + 8), load64(_gcr + e * 24 + 16), TOKVAL(S, d1 + 1)) == 1) { return 1; }
             }
         }
         e = e + 1;
@@ -192,15 +192,62 @@ fn _gs_gfield_tok(S, lt, fnoff): i64 {
     }
     return 0 - 1;
 }
-# 6.7.14: mode 0 at `x.f.m(` (token i on x): 1 = a bounded site was recorded at m on a carrier's T field
-# (`_bnd_fsite`) — a trait use, as the name site `t.m(` is.
-fn _gs_bfield(S, i): i64 {
+# 6.7.14: mode 0 at `x.f.m(` (d2 the `.` before m, `_gw_read`; 6.8.0: `(x).f.m(`, `(x.f).m(`): 1 = a bounded site was
+# recorded at m on a carrier's T field (`_bnd_fsite`) — a trait use, as the name site `t.m(` is.
+fn _gs_bfield(S, d2): i64 {
     if (_bs_n == 0) { return 0; }
-    if (TOKTYP(S, i + 3) != 41) { return 0; }
-    if (_bs_opens(S, i + 5) == 0) { return 0; }   # 6.7.16 (D4): `b.v.m<..>(` too
-    var b = _bs_find(S, i + 4);
+    if (d2 < 0) { return 0; }
+    if (_bs_opens(S, d2 + 2) == 0) { return 0; }   # 6.7.16 (D4): `b.v.m<..>(` too
+    var b = _bs_find(S, d2 + 1);
     if (b < 0) { return 0; }
     return _bs_tuse(b);
+}
+# ⛔ 6.8.0 (AGENT DEFAULT a12) — A FIELD OR A METHOD AFTER PARENTHESES ON A VALUE OF T. 6.7.14's D24 (a) makes a wrap
+# transparent (`(h).z` is `h.z`), and each instance reads it so, but the stub scan (`_gs_use`, `_gs_cfield`,
+# `_gs_bfield`) and the bounded-site scan (`_bnd_sites`, `_bnd_fsite`) read a T-typed name or a struct carrier only when
+# a `.` follows it: `fn gg<T>(h: T) { return (h).z + 40; }` kept its i64 base, whose parse of `(h).z` refused the
+# definition ("no struct type in scope for 'h'"), called or not, where `h.z` makes the base the stub (and `gg(5)` is
+# refused at the call). The chain from the name at token i is now read through the wrap: the grouping `(` before it
+# (`_grp_open`; a unary `*` right inside one, `(*p)`) and each `)` closing one of them between its steps — `(h).z`,
+# `((h)).z`, `(*p).z`, `(p).z`, `(b).v.z`, `(b.v).z`, `(h).show()`. With no wrap it is the `x.f.g` reading.
+# CHANGELOG [6.8.0]
+var _gw_d2 = 0;   # `_gw_read`: the chain's second `.`, after the first step's name (-1: none)
+var _gw_po = 0;   # `_gw_shut`: the wrap's `(` not yet closed
+# The chain's first `.` from the name at token i (-1: none), `_gw_d2` its second.
+fn _gw_read(S, i): i64 {
+    _gw_d2 = 0 - 1;
+    _gw_po = _gw_open(S, i);
+    var j = _gw_shut(S, i + 1);
+    if (TOKTYP(S, j) != 41) { return 0 - 1; }
+    if (TOKTYP(S, j + 1) != 2) { return j; }
+    var k = _gw_shut(S, j + 2);
+    if (TOKTYP(S, k) == 41) { _gw_d2 = k; }
+    return j;
+}
+# The grouping `(` opening right before the name at token i, through a unary `*` right inside one (`(*p)`).
+fn _gw_open(S, i): i64 {
+    var k = i - 1;
+    var po = 0;
+    while (k > 0) {
+        var t = TOKTYP(S, k);
+        if (t == 8) {
+            if (TOKTYP(S, k - 1) != 10) { return po; }
+        } elif (t == 10) {
+            if (_grp_open(S, k) == 0) { return po; }
+            po = po + 1;
+        } else { return po; }
+        k = k - 1;
+    }
+    return po;
+}
+# From token j, the `)` closing the wrap's open `(` (`_gw_po` of them at most): the token after them.
+fn _gw_shut(S, j): i64 {
+    while (_gw_po > 0) {
+        if (TOKTYP(S, j) != 11) { return j; }
+        _gw_po = _gw_po - 1;
+        j = j + 1;
+    }
+    return j;
 }
 # 1 = token k, past a method name, opens a call the site scan may have recorded there: `(`, or an explicit list's `<`
 # (recorded only when `_bnd_mopen` took it, so the site's lookup is the test). CHANGELOG [6.7.16]
@@ -738,24 +785,10 @@ fn _gs_use(S, fi, i, mode): i64 {
         if (nx == 4) { return _gs_asg_sres(S, fi, i); }   # 6.7.16 (D1): `y = mkp();`, y typed by T
         if (nx == 28) { return _gs_sub_sres(S, fi, i); }   # 6.7.16 (D99): `p[i] = mkp();`, p a `*T`
         if (_is_cop_tok(nx) == 1) { return _gs_cop_asg(S, fi, i); }   # 6.7.17 (D15): `y += mkp();`, y typed by T
-        if (nx != 41) { return 0; }
-        if (_gs_fst_sres(S, fi, i) == 1) { return 1; }   # 6.7.17 (D16): `b.v = mkp();`, b reading T
-        if (TOKTYP(S, i + 2) == 41) { return 0; }
-        # 6.7.16: a FIELD name (`g.v` of `g.v.v`, `q.a` of `q.a.k`) is no T-typed name or carrier, whatever
-        # parameter it shares a spelling with; modes 1 / 2 read `.`-preceded names for `_gs_mfwd`. CHANGELOG [6.7.16]
-        if (TOKTYP(S, i - 1) == 41) { return 0; }
-        # 6.7.1 (C3): a by-value bounded method call is a TRAIT use, never a struct use — whatever i64
-        # implements. Whether the i64 base is valid is `_bnd_base_bad`'s judgment (the base skipped, a
-        # scalar call refused naming i64); counting the site a struct use made the base the dead stub,
-        # which has no scalar instance, so `gb(h)` / `gb<f64>(h)` with only `impl Show for f64` were
-        # refused naming i64. CHANGELOG [6.7.11]
-        if (_bs_n > 0) { if (_bs_opens(S, i + 3) == 1) {   # 6.7.16 (D4): `t.m<..>(` too
-                var bsi = _bs_find(S, i + 2);
-                if (bsi >= 0) { if (_bs_tuse(bsi) == 1) { return 0; } }
-            } }
-        if (_gsn_live(S, i) == 1) { return 1; }   # 6.7.17 (D1): not a name rebound where it sits
-        if (_gs_bfield(S, i) == 1) { return 0; }   # 6.7.14: `b.v.show()`, a bounded site, is a trait use
-        return _gs_cfield(S, i);   # 6.7.11: `b.v.y` through a struct carrier
+        if (nx == 41) {
+            if (_gs_fst_sres(S, fi, i) == 1) { return 1; }   # 6.7.17 (D16): `b.v = mkp();`, b reading T
+        } elif (nx != 11) { return 0; }   # 6.8.0 (a12): `(h).z`, `(b).v.y` (`_gw_read`)
+        return _gs_fuse(S, i);
     }
     if (nx != 19 && nx != 10) { return 0; }
     if (_gs_mfwd(S, fi, i, mode) == 1) { return 1; }   # 6.7.11: `p.pick(t)` (6.7.14: `p.pick<T>(t)`)
@@ -771,6 +804,30 @@ fn _gs_use(S, fi, i, mode): i64 {
     if (mode == 2) { if (f == 1) { _bbf_push(cfi); } return 0; }
     if (f == 1) { _gsw_cfi = cfi; }
     return f;
+}
+# Mode 0 at the name at token i, a `.` or a wrap's `)` after it: 1 = a struct use of T — a T-typed name's field or
+# method (`h.z`, `(h).z`), or a carrier's T field's (`b.v.y`, `(b.v).y`, `_gs_cfield`); a bounded site is a trait use.
+fn _gs_fuse(S, i): i64 {
+    if (_gsn_has(TOKVAL(S, i)) == 0) { if (_gcr_has(TOKVAL(S, i)) == 0) { return 0; } }   # neither: no use of T
+    var d1 = _gw_read(S, i);
+    if (d1 < 0) { return 0; }
+    var d2 = _gw_d2;
+    if (TOKTYP(S, d1 + 1) == 41) { return 0; }   # `x..y`: a range
+    # 6.7.16: a FIELD name (`g.v` of `g.v.v`, `q.a` of `q.a.k`) is no T-typed name or carrier, whatever
+    # parameter it shares a spelling with; modes 1 / 2 read `.`-preceded names for `_gs_mfwd`. CHANGELOG [6.7.16]
+    if (TOKTYP(S, i - 1) == 41) { return 0; }
+    # 6.7.1 (C3): a by-value bounded method call is a TRAIT use, never a struct use — whatever i64
+    # implements. Whether the i64 base is valid is `_bnd_base_bad`'s judgment (the base skipped, a
+    # scalar call refused naming i64); counting the site a struct use made the base the dead stub,
+    # which has no scalar instance, so `gb(h)` / `gb<f64>(h)` with only `impl Show for f64` were
+    # refused naming i64. CHANGELOG [6.7.11]
+    if (_bs_n > 0) { if (_bs_opens(S, d1 + 2) == 1) {   # 6.7.16 (D4): `t.m<..>(` too
+            var bsi = _bs_find(S, d1 + 1);
+            if (bsi >= 0) { if (_bs_tuse(bsi) == 1) { return 0; } }
+        } }
+    if (_gsn_live(S, i) == 1) { return 1; }   # 6.7.17 (D1): not a name rebound where it sits
+    if (_gs_bfield(S, d2) == 1) { return 0; }   # 6.7.14: `b.v.show()`, a bounded site, is a trait use
+    return _gs_cfield(S, i, d1, d2);   # 6.7.11: `b.v.y` through a struct carrier
 }
 # 1 iff the call to cfi whose `(` is at `open` passes fi's T: a bare T-typed name in a direct carrying
 # position (`_gs_arg_named`), or a carrier in a struct-carrier position (`_gs_fwd_carr`, 6.7.14).
@@ -803,9 +860,10 @@ fn _gs_arg_carries(S, fi, cfi, open, k, mth): i64 {
 # itself a carrier instance (`outer(b)`, `b: Box<Pt>`), so the forwarder is a stub as `gx` is. CHANGELOG [6.7.15]
 fn _gs_carries(S, fi, a, dep): i64 {
     if (dep > 8) { return 0; }
+    var a0 = a;
     a = _pwrap_in(S, a);   # 6.7.17: `gx((b))`, `gx(mk1((x)))` — a wrap carries what it wraps (`_gs_cb_pp`'s note)
-    if (a < 0) { return 0; }
-    if (TOKTYP(S, a) != 2) { return 0; }
+    if (a < 0) { return _gs_cfv_w(S, a0); }   # 6.8.0 (a12): `gx((b).v)` (`_gs_cfv`)
+    if (TOKTYP(S, a) != 2) { return _gs_cfv_w(S, a0); }   # ... `gx(((b).v))`, `gx((*pb).v)`
     var nt = TOKTYP(S, a + 1);
     if (nt == 31 || nt == 11) {
         if (_gcr_live(S, a) == 1) { return 1; }   # 6.7.17 (D1): either, where it sits
@@ -991,13 +1049,19 @@ fn _gs_arg_named(S, cfi, open, k, mth): i64 {
     if (k <= mth) { return 0; }
     var a = _call_arg_pk(S, cfi, open, k - 1, k - 1 - mth);
     if (a < 0) { return 0; }
+    var a0 = a;
     a = _pwrap_in(S, a);   # 6.7.17: `vb((x))`, `p.pick((t))` (`_gs_cb_pp`'s note)
-    if (a < 0) { return 0; }
-    if (TOKTYP(S, a) != 2) { return 0; }
+    if (a < 0) { return _gs_cfv_w(S, a0); }   # 6.8.0 (a12): `rdb((b).v)` (`_gs_cfv`)
+    if (TOKTYP(S, a) != 2) { return _gs_cfv_w(S, a0); }   # ... `rdb(((b).v))`, `rdb((*pb).v)`
     var nt = TOKTYP(S, a + 1);
     if (nt == 41) { if (_gs_cfv(S, a, 0) > 0) { return 1; } return 0; }   # 6.7.17: `rdb(b.v)`, a carrier's T field
     if (nt != 31 && nt != 11) { return 0; }
     return _gsn_live(S, a);   # 6.7.17 (D1)
+}
+# 1 = the whole argument at token a, its wraps read through, is a carrier's T field (`_gs_cfv`, by value or not).
+fn _gs_cfv_w(S, a): i64 {
+    if (_gs_cfv(S, a, 0) > 0) { return 1; }
+    return 0;
 }
 # The first token of argument k (0-based) of the call whose `(` is at `open`, or -1. The arguments
 # are stepped over by `_arg_next`: ⛔ 6.7.7 — this scan counted a closure's `|a, b|` comma, so in

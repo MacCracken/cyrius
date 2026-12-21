@@ -224,6 +224,10 @@
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
 # mutant: M-SP5 src/frontend/parse/deref_store.cyr _ssv_lty "if (k == 2) { return _hl_amp_sid(S, TOKVAL(S, b)); }" => "if (k == 2) { t = _hl_pchain(S, b, e); }" -> "SPN3"
 # mutant: M-SPC src/frontend/parse/deref_store.cyr _ssv_at "        sid = _ssv_fld(S, a, pe);   # 6.8.0" => "        sid = 0;   # 6.8.0" -> "SPC1 "
+# mutant: M-SO2 src/frontend/parse/deref_store.cyr _sop_lchk "    if (_tal_binop(typ) == 0) { return _sop_xchk(S, beg); }" => "    if (_tal_binop(typ) == 0) { return 0; }" -> "SO0 the find's repro verbatim: if"
+# mutant: M-SO3 src/frontend/parse/deref_store.cyr _sop_xchk "    if (k == 0) { return _sop_xret(S, beg, e); }" => "    if (k == 0) { return 0; }" -> "SO0b the find's repro verbatim"
+# mutant: M-SO4 src/frontend/parse/deref_store.cyr _sop_xret "    while (k + 1 < beg) {" => "    while (k > 0) {" -> "SO13 return (h + h);"
+# mutant: M-SO5 src/frontend/parse/deref_store.cyr _sop_xchk "    if (k == 2) { return _ssc_err(S, 2, _sop_bo, 0); }\n" => "" -> "SO15 syscall(39, h + h)"
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
 
@@ -2124,6 +2128,136 @@ sp "SPC4 return callptr(&mk).e;" "$SWR - 'callptr(&mk)\.e' is the struct 'E'" 'r
 sp "SPC5 y = fncall0(&mk).e; (as through 6.7.24: a regression row)" "cannot assign 'y' from 'fncall0(&mk)\.e', which is the struct 'E'" 'y = fncall0(&mk).e;'
 spk "SPCK callptr(&mk).e.t, callptr(&mk).w, var e: E = callptr(&mk).e" 'var e: E = callptr(&mk).e; y = e.p + callptr(&mk).e.t + take(callptr(&mk).w) - 1;' 42
 
+echo "=== 6.8.0 (a11): a whole operator struct result over 8 B is refused where a method's is ==="
+# AGENT DEFAULT a11 (6.8.0's; the staged find 2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-
+# first-word.md): 6.7.17's D111 judged a struct value or call in the word slots by FACTOR (`_sop_rchk`) and a `return` by
+# its tokens (`_ssc_tok`), so `if (h.me())` and `if ((h + h))` were refused and `if (h + h)` with `fn H_add(..): H` (24 B)
+# took the result's first word in silence: no factor spans an operator's whole result, and the tokens typed none. Now
+# `_sop_lchk`'s caller judges the whole expression where no operator continues it (`_sop_xchk`: an operator applied last,
+# its record `_dsr_rec`, `_sop_ctx`'s slot, or a scalar fn's whole `return` value, `_sop_xret`), in D111's words naming
+# the operator's fn. SO0 / SO0b the find's two repros verbatim (42 through 6.7.24); SO1-SO22 each slot where
+# `h.me()` is refused (`if`, `while`, `elif`, `switch`, an if-expression's and a `for` condition, an index read and
+# store, both range bounds, `match`, `return` / `return (..)` from `: i64` and `: f64`, `syscall` / `store64` /
+# `load64`, a closure, a generic's instance, top level at 16 B); SOH twelve operator shapes by four readers; SOK what keeps
+# its meaning (8 B, a `: *Q` operator fn's pointer, a struct destination, a field of the result, word arithmetic after an
+# integer operand, `!` of it); SOX SO0 / SO0b / SO6 / SO15 on aarch64 / cx / PE. (the tree before it: the lane's head
+# bb41cf133 with this gate laid over it; each mutant: its `# mutant:` line in this header, programs/dev/mutate.cyr;
+# 2026-12-20:)
+#   M-SO1 the tree before it (bb41cf133)                -> RED 84: SO0 SO0b SO1-SO22 (compiled), SOH x48, SOX x12
+#   M-SO2 `_sop_lchk` routing no expression's end      -> RED 84: every row M-SO1 names (the return arm is reached
+#                                                         through it)
+#   M-SO3 `_sop_xchk` without its return arm            -> RED 20: SO0b SO12-SO14 SO20, SOH x12 (return), SOX SO0b x3
+#   M-SO4 `_sop_xret` reading no wrapping parentheses   -> RED 1: SO13 (`return (h + h);`)
+#   M-SO5 `_sop_xchk` without its builtin arm (kind 3)  -> RED 19: SO15-SO17 SO22, SOH x12 (store64), SOX SO15 x3
+SOS='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+struct H { a: i64; b: i64; c: i64; }
+struct P { a: i64; b: i64; }
+struct S8 { v: i64; }
+struct Q { a: i64; b: i64; c: i64; }
+struct B<T> { a: T; b: T; c: T; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+fn H_sub(x: H, y: H): H { var r: H; r.a = x.a - y.a + 42; r.b = 0; r.c = 0; return r; }
+fn H_mul(x: H, y: H): H { var r: H; r.a = x.a * 2; r.b = 0; r.c = 0; return r; }
+fn H_div(x: H, y: H): H { var r: H; r.a = 42; r.b = 0; r.c = 0; return r; }
+fn P_add(x: P, y: P): P { var r: P; r.a = x.a + y.a; r.b = 0; return r; }
+fn S8_add(x: S8, y: S8): S8 { var r: S8; r.v = x.v + y.v; return r; }
+var gq = Q { 0, 0, 0 };
+fn Q_add(x: Q, y: Q): *Q { gq.a = x.a + y.a; return &gq; }
+fn B_add<T>(x: B<T>, y: B<T>): B<T> { var r: B<T>; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+impl H { fn me(self): H { return self; } }
+fn mk(): H { var r: H; r.a = 21; r.b = 0; r.c = 0; return r; }
+fn gi<T>(x: T): i64 { if (x + x) { return 1; } return 0; }
+fn gr<T>(x: T): i64 { return x + x; }
+var gp = P { 21, 0 };
+'
+SOF='fn g(hp: H): i64 {
+var h: H; h.a = 21; h.b = 0; h.c = 0; var p: P; p.a = 21; p.b = 0; var s: S8; s.v = 21; var bb: B<i64>; bb.a = 21; bb.b = 0; bb.c = 0; var y = 0; var x = 0;
+'
+SOE='
+return y; }
+fn main(): i64 { alloc_init(); var h: H; h.a = 21; h.b = 0; h.c = 0; return g(h); }
+syscall(60, main());
+'
+SO0S='struct H { a: i64; b: i64; c: i64; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+impl H { fn me(self): H { return self; } }
+fn main(): i64 { var h: H; h.a = 21; h.b = 0; h.c = 0; if (h + h) { return h.a + h.a; } return 1; }
+syscall(60, main());
+'
+SO0B='struct H { a: i64; b: i64; c: i64; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+fn f(h: H): i64 { return h + h; }
+fn main(): i64 { var h: H; h.a = 21; h.b = 0; h.c = 0; return f(h); }
+syscall(60, main());
+'
+SOA="'H_add' returns the struct 'H'"
+refuse_at "SO0 the find's repro verbatim: if (h + h)" "4:60: $SWU - $SOA" "$SO0S"
+refuse_at "SO0b the find's repro verbatim: return h + h; from : i64" "3:26: $SWR - $SOA" "$SO0B"
+so() {  # $1 label  $2 the message  $3 the statements in g
+    refuse "$1" "$2" "$SOS$SOF$3$SOE" one
+}
+so "SO1 if (h + h)" "$SWU - $SOA" 'if (h + h) { y = 1; }'
+so "SO2 while (h + h)" "$SWU - $SOA" 'while (h + h) { y = 1; break; }'
+so "SO3 elif (h + h)" "$SWU - $SOA" 'if (y == 1) { y = 3; } elif (h + h) { y = 1; }'
+so "SO4 switch (h + h)" "$SWU - $SOA" 'switch (h + h) { case 42: y = 1; break; default: y = 2; }'
+so "SO5 an if-expression's condition" "$SWU - $SOA" 'y = if (h + h) { 1 } else { 2 };'
+so "SO6 b[h + h], an index" "$SWU - $SOA" 'var b: i64[64]; y = b[h + h];'
+so "SO7 b[h + h] = 1, a store's index" "$SWU - $SOA" 'var b: i64[64]; b[h + h] = 1;'
+so "SO8 a range's end 0..h + h" "$SWU - $SOA" 'for i in 0..h + h { y = 1; }'
+so "SO9 a range's start h + h..50" "$SWU - $SOA" 'for i in h + h..50 { y = 1; }'
+so "SO10 match h + h { .. }" "$SWU - $SOA" 'match h + h { 42 => { y = 1; } _ => { y = 2; } }'
+so "SO11 a for condition" "$SWU - $SOA" 'for (var i = 0; h + h; i = i + 1) { y = 1; break; }'
+so "SO12 return h + h; from an : i64 fn" "$SWR - $SOA" 'return h + h;'
+so "SO13 return (h + h);" "$SWR - $SOA" 'return (h + h);'
+refuse "SO14 return h + h; from an : f64 fn" "a struct value cannot be returned as f64 - $SOA" "$SOS"'fn f(h: H): f64 { return h + h; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+' one
+so "SO15 syscall(39, h + h)" "$SWP - $SOA, passed to 'syscall'" 'if (y == 1) { y = syscall(39, h + h); }'
+so "SO16 store64(&x, h + h)" "$SWP - $SOA, passed to 'store64'" 'store64(&x, h + h);'
+so "SO17 load64(h + h)" "$SWP - $SOA, passed to 'load64'" 'if (y == 1) { y = load64(h + h); }'
+so "SO18 a closure's condition" "$SWU - $SOA" 'var cl = || { if (h + h) { return 1; } return 0; }; y = fncall0(cl);'
+refuse "SO19 a generic's instance at H: if (x + x)" "$SWU - $SOA" "$SOS$SOF"'y = gi(h);'"$SOE" one
+refuse "SO20 a generic's instance at H: return x + x;" "$SWR - $SOA" "$SOS$SOF"'y = gr(h);'"$SOE" one
+refuse "SO21 top level, 16 B: if (gp + gp)" "$SWU - 'P_add' returns the struct 'P'" "$SOS"'var y = 0;
+if (gp + gp) { y = 1; }
+syscall(60, y);
+' one
+refuse "SO22 top level, 16 B: syscall(60, gp + gp)" "$SWP - 'P_add' returns the struct 'P', passed to 'syscall'" "$SOS"'syscall(60, gp + gp);
+' one
+# SOH — each operator shape by four readers: a condition and an index (`_sop_xchk`), a return (`_sop_xret`), a builtin's
+# argument (`_sop_xchk`, kind 2)
+soh() {  # $1 the value as written  $2 the operator's fn  $3 its struct
+    sm="'$2' returns the struct '$3'"
+    so "SOH if ($1)" "$SWU - $sm" "if ($1) { y = 1; }"
+    so "SOH b[$1]" "$SWU - $sm" "var b: i64[64]; y = b[$1];"
+    so "SOH return $1" "$SWR - $sm" "return $1;"
+    so "SOH store64(&x, $1)" "$SWP - $sm, passed to 'store64'" "store64(&x, $1);"
+}
+soh 'h - h' H_sub H
+soh 'h * h' H_mul H
+soh 'h / h' H_div H
+soh 'h + h + h' H_add H
+soh 'h.me() + h' H_add H
+soh '(h) + (h)' H_add H
+soh 'mk() + h' H_add H
+soh '(h + h) * h' H_mul H
+soh 'h + (h + h)' H_add H
+soh 'hp + hp' H_add H
+soh 'p + p' P_add P
+soh 'bb + bb' B_add B
+sok() {  # $1 label  $2 the statements in g (y the result)  $3 the exit
+    accept "$1" "$SOS$SOF$2$SOE" "$3" "syscall(60, $3);"
+}
+sok "SOK1 an 8-byte result: its word in if / an index" 'if (s + s) { y = 1; } var b: i64[64]; b[42] = 5; y = y + b[s + s];' 6
+accept "SOK2 an 8-byte result: return s + s;" "$SOS"'fn rs(s: S8): i64 { return s + s; }
+'"$SOF"'y = rs(s);'"$SOE" 42 'syscall(60, 42);'
+sok "SOK3 a struct destination" 'var r: H = h + h; if (r.a == 42) { y = 1; } r = h - h; y = y + r.a;' 43
+sok "SOK4 a : *Q operator fn's pointer" 'var q: Q; q.a = 21; q.b = 0; q.c = 0; if (q + q) { y = 2; } var pq: *Q = q + q; y = y + pq.a;' 44
+sok "SOK5 a field of the result" 'if ((h + h).a == 42) { y = 1; } var b: i64[64]; b[42] = 4; y = y + b[(h + h).a];' 5
+sok "SOK6 after an integer operand, under !: word arithmetic" 'x = 1 + h + h; if (x == 43) { y = 1; } y = y + 6; if (!(h + h)) { y = 9; }' 7
+
 # TV (6.7.16, the user's D102, 2026-10-20; issues/archived/2026-10-20-generic-untyped-local-from-type-parameter-value-refused.md)
 # — AN UNTYPED `var y = x;` HOLDING A VALUE OF T TAKES T'S TYPE IN EACH INSTANCE. The stub scan saw no T-typed name in y,
 # so the i64 base parsed `y.b` at the definition: the filed repro (TV0) was rc 1, "no struct type in scope for 'y'",
@@ -2689,6 +2823,10 @@ fn g(): i64 { var z = 1; return gc(&z); }'"$FTE" one
     sp "SPX [$1] SPH if ((h + h).e)" "$SWU - '(h + h)\.e' is the struct 'E'" 'if ((h + h).e) { y = 1; }'
     sp "SPX [$1] SP8" "a struct value cannot be a variant's payload - '(h)\.o' is the struct 'S8', passed to 'Ok'" 'var tg, vl = Ok((h).o);'
     sp "SPCX [$1] SPC3" "$SWP - 'callptr(&mk)\.e' is the struct 'E', passed to parameter 'x' of 'take'" 'y = take(callptr(&mk).e);'
+    refuse_at "SOX [$1] SO0" "4:60: $SWU - $SOA" "$SO0S"
+    refuse_at "SOX [$1] SO0b" "3:26: $SWR - $SOA" "$SO0B"
+    so "SOX [$1] SO6" "$SWU - $SOA" 'var b: i64[64]; y = b[h + h];'
+    so "SOX [$1] SO15" "$SWP - $SOA, passed to 'syscall'" 'if (y == 1) { y = syscall(39, h + h); }'
     refuse "FEX [$1] FE1" "cannot assign 'pw\.n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { 1, 0 }; var pw: *W = &w; pw.n = mkp(); return w.n; }'"$FTE" one
     refuse "FEX [$1] FE15b" "cannot assign 'b\[1\]: u8' from 'mkp'" "$FQ"'fn g(): i64 { var b: u8[4]; b[1] = mkp(); return b[1]; }'"$FTE" one
     refuse "FEX [$1] FE17" "cannot assign 'n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { mkp(), 0 }; return w.n; }'"$FTE" one
