@@ -60,16 +60,17 @@ fn EMIT_STRUCT_FIELD_W(S, vcnt, boff, width): i64 {
         # consumes the pair. Right before the PCMPE, as T5b's sites. CHANGELOG [6.7.11]
         _refuse_lossy_pair(S);
         var t0 = GTI(S);
-        # 6.7.16: `V { *p, 1 }`, a `*Str`'s `*p` into a `Str` / `*Str` field, is p; 6.8.0 (a24): any `*S`'s into a `*S`
-        if (_istr_ldx(S, ft, ps) == 0) {
-            _istr_lsv(S, ft, t0, _sfw_fn);   # PCMPE; 6.7.17 (D18): a struct value of another type into a `Str` field
-            _ifs_bx(S, fk, t0, _sfw_fn);
-            _istr_lit(S, ft, t0);   # 6.7.13 (D7 (1)): an inline `Str` into a `Str` field
-            _istr_pfld(S, pf, t0);   # 6.7.16 (D19): ... and into a `*Str` field (`W { gt, 1 }`)
-            _dsr_lit(S, t0, lsi, _sfw_fi);   # 6.7.17 (D16): a struct result over 8 B into a scalar field
-            _spd_lit(S, ps, t0);   # 6.8.0 (a33): an inline S into a `*S` element is its address, as D17's declaration
-            _spd_flit(S, ps, t0, _sfw_fn);   # 6.8.0 (a34): ... and a struct-typed field of S
-        }
+        # 6.7.16: `V { *p, 1 }`, a `*Str`'s `*p` into a `Str` / `*Str` field, is p; 6.8.0 (a24): any `*S`'s into a `*S`;
+        # (a34) a struct-typed field of S into a `*S` is its address, nothing loaded (`_spd_flx`)
+        if (_istr_ldx(S, ft, ps) == 0) { if (_spd_flx(S, ps, t0) == 0) {
+                _istr_lsv(S, ft, t0, _sfw_fn);   # PCMPE; 6.7.17 (D18): another type's struct value into a `Str` field
+                _ifs_bx(S, fk, t0, _sfw_fn);
+                _istr_lit(S, ft, t0);   # 6.7.13 (D7 (1)): an inline `Str` into a `Str` field
+                _istr_pfld(S, pf, t0);   # 6.7.16 (D19): ... and into a `*Str` field (`W { gt, 1 }`)
+                _dsr_lit(S, t0, lsi, _sfw_fi);   # 6.7.17 (D16): a struct result over 8 B into a scalar field
+                _spd_lit(S, ps, t0);   # 6.8.0 (a33): an inline S into a `*S` element is its address, as D17's
+                _spd_flit(S, ps, t0, _sfw_fn);   # 6.8.0 (a34): ... a temporary's struct-typed field of S refused
+            } }
     }
     EPUSHR(S);
     # Load variable address into x1/rcx via fixup

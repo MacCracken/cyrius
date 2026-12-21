@@ -9,9 +9,11 @@
 # WORD as the pointer, silently (the staged repro exited 7), and `var h: *P3 = GO.s;` warned "assigning non-pointer to
 # typed pointer" and took it too. The arms (src/frontend/parse/decl/struct_copy.cyr): the type of the value by its
 # tokens (`_sfv_ty`: a chain ending `. name`, a plain struct leaf), where it lives (`_sfv_org`: memory that outlives
-# the fn, this frame, a temporary), and its address from the field read's own stamp (`_sfv_ra`, `_flo_note`'s): the
-# element after `_spd_lit` in EMIT_STRUCT_FIELD_W (`_spd_flit`), the declaration from `_spd_decl` (`_spd_fdecl`), the
-# declaration zone from `_gci_init` (`_spd_gzf`), the return from `_psv_rvn` (`_psv_rvf`).
+# the fn, this frame, a temporary), and its address from the whole-field record an argument arms (`_sfv_take`:
+# decided by its tokens BEFORE the parse, nothing loaded): the element before the parse in EMIT_STRUCT_FIELD_W
+# (`_spd_flx`), the declaration from `_var_value` (`_spd_pvf`), the declaration zone from `_gci_init` (`_spd_gzf`), the
+# return from `_psv_rvn` (`_psv_rvf`, `_sfv_rret`); a temporary's and another struct's after the parse (`_spd_flit`,
+# `_spd_fdecl`).
 #
 #   F0  the staged repro verbatim: its exit is the low byte of `&GO + offsetof(O, s)` (read from its twin with rp's
 #       `return &GO;` — s is O's first field — the same code, so the same layout; 7, GO.s's first word, before); F0b
@@ -21,7 +23,10 @@
 #   F3  a frame's field in its own frame, the element and the declaration: a local's, a by-value parameter's (24 B, and
 #       an 8-byte O1's), a tight frame that writes the field after its address was taken; F3t a frame's field passed on
 #       from a tail position (the frame escapes, `_fn_local_addr`: no `jmp`).
-#   F4  the declaration zone (named, `(GB.s)` of a global declared below), F4b top level after a statement.
+#   F4  the declaration zone (named, `(GB.s)` of a global declared below), F4b top level after a statement; F4c / F4d
+#       a known `&f` call's field (`fncall0(&gpo).s`, `callptr(&gpo).s`), the declaration and the element, in the zone
+#       and after a statement (6.8.0 fval review: the address was taken from the field read's stamp, which the call's
+#       top-level code passed, so each kept the FIRST WORD — the zone's declaration silently, its warning gone).
 #   F5  the declaration in a fn: `GO.s`, `(GO.s)`, `o.s` of a `*O`, `GWW.o.s`, `gpo().s`, `(GO).s` — no warning.
 #   F6  a generic struct's `*T` at T = P3 (`Box<P3> { GO.s, 1 }`), an `#inline` fn's element, a generic's
 #       `Box<T> { o.s, 1 }` at T = P3.
@@ -39,6 +44,10 @@
 #       handle: ...)*. F9f at top level the call's own refusal stays the one error (a regression row, green before).
 #   F10 another struct's field into the declaration is refused in D17's words (`GO.q`, a P2; `GO.m`, an 8-byte P1; in
 #       the zone), into a return over 8 B in a33's (`*P3`, `*u8`, `**P3`, a generic's base with a concrete `*P2`).
+#   F11 a NULL `*ON` head (`offsetof(ON, s)` 8): `var h: *P3 = o.s;`, `W { o.s, 1 }`, `((*o).s)`, a null `*ON` field's
+#       `wp.o.s`, a null `: *ON` call's `g0().s` — the offset, as `ida(o.s)` passes it; F11b a null `*ON` global's
+#       `GPN.s` / `(*GPN).s` in the zone and after a statement (6.8.0 fval review: the element and the declarations
+#       loaded the field's first word before taking its address — a dead load through the head: SIGSEGV, PE 5).
 #   Each RED before but F9f (it compiled — silently, or with the false warning — and took the first word).
 # Kept (regression rows, green before): FK1 `W { GO.q, 1 }` refused in `_dsr_lit`'s words; FK2 an 8-byte field of
 # another struct keeps its word in the element and the return; FK3 `&GO.s` stays refused with 6.7.13's D3 (b) hint;
@@ -74,23 +83,27 @@
 #
 # MUTATION LEDGER (2026-12-21; replayed by programs/dev/mutate.cyr from the lines below):
 #   the tree before (6856ee0c1, this gate laid over it) -> RED: F0-F9e, F9g-F10g, FA on every leg (F9f, FK1-FK8 green)
-#   M-FS1 EMIT_STRUCT_FIELD_W without `_spd_flit`        -> F1
-#   M-FS2 `_spd_decl` without `_spd_fdecl`               -> F5
+#   M-FS1 EMIT_STRUCT_FIELD_W without `_spd_flit`        -> F9b
+#   M-FS2 `_spd_decl` without `_spd_fdecl`               -> F9a
 #   M-FS3 `_gci_init` without `_spd_gzf`                 -> F4
 #   M-FS4 `_psv_rvn` without `_psv_rvf`                  -> F7
 #   M-FS5 `_sfv_org` without the pointer on the way      -> F2
 #   M-FS6 `_sfv_nm` finding no frame                     -> F8a
 #   M-FS7 `_sfv_hd` without the dereference              -> F7
-#   M-FS8 `_sfv_ra` not escaping the frame               -> F3t
-#   M-FS9 `_spd_fdecl` without typing the pointer        -> F5
+#   M-FS8 `_sfv_take` not escaping the frame             -> F3t
+#   M-FS9 `_spd_pvf` without typing the pointer          -> F5
 #   M-FS10 `_spd_flit` without the temporary's refusal   -> F9b
 #   M-FS11 `_sfv_tmp_err` at top level                   -> F9f
 #   M-FS12 `_spd_fdecl` warning beside its refusal       -> F9a
 #   M-FS13 `_psv_rv_err` naming the chain's first name   -> F8a
 #   M-FS14 `_spd_fdecl` taking another struct's field    -> F10a
 #   M-FS15 `_psv_rvf` without the 8-byte test            -> FK2
-#   M-FS16 `_sfv_ra` ignoring the stamp's struct         -> F1
+#   M-FS16 `_sfv_slot` ignoring the slot's struct        -> FK1
 #   M-FS17 `_sfv_rret` without the field's address       -> F7
+#   the review fix's parent (6d9aa1dbd, this gate laid over it) -> RED: F4c, F4d, F11, F11b on every leg
+#   M-FS18 EMIT_STRUCT_FIELD_W without `_spd_flx`        -> F11
+#   M-FS19 `_var_value` without `_spd_pvf`               -> F5
+#   M-FS20 `_sfv_take` arming no record (`_sfv_miss`'s guard: refused, never the first word) -> F1
 #   the T commit's parent (24176037d, this gate laid over it) -> RED: T1, T2 on every leg
 #   M-FT1 `_refuse_toplevel_struct_call` not marking its token -> T1
 #   the E commit's parent (8a7624c7d, this gate laid over it) -> RED: E1-E7 on every leg (EK1, EK2 green)
@@ -100,23 +113,26 @@
 #   M-FG1 `_gs_tval_big` without `_gs_sfld_big`           -> G3
 #   M-FG2 `_gs_sres_big` without it                       -> G4
 #   M-FG3 `_gs_sfld_big` without the 8-byte test          -> GK2
-# mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "            _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F1 "
-# mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, ps, sid, start, ann); }" => "{ return 0; }" -> "F5 "
+# mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F9b "
+# mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, sid, start, ann); }" => "{ return 0; }" -> "F9a "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
 # mutant: M-FS4 src/frontend/parse/decl/struct_copy.cyr _psv_rvn "        if (_psv_rvf(S, ti, e, sid) == 1) { return 1; }" => "" -> "F7 "
 # mutant: M-FS5 src/frontend/parse/decl/struct_copy.cyr _sfv_org "        if (_hl_pchain(S, a, d) > 0) { if (_hl_cp == 1) { return 0; } }" => "" -> "F2 "
 # mutant: M-FS6 src/frontend/parse/decl/struct_copy.cyr _sfv_nm "    if (_hl_amp_sid(S, noff) <= 0) { return 0; }\n    return 1;" => "    return 0;" -> "F8a "
 # mutant: M-FS7 src/frontend/parse/decl/struct_copy.cyr _sfv_hd "        if (n >= 0) { return _sfv_nm(S, TOKVAL(S, n)); }\n        return 0;" => "        if (n >= 0) { return _sfv_nm(S, TOKVAL(S, n)); }" -> "F7 "
-# mutant: M-FS8 src/frontend/parse/decl/struct_copy.cyr _sfv_ra "{ _fn_local_addr = 1; }" => "{ _fn_local_addr = 0; }" -> "F3t "
-# mutant: M-FS9 src/frontend/parse/decl/struct_copy.cyr _spd_fdecl "    if (_sfv_ra(S, start, sid) == 1) { SPSC(S, ps); }" => "    _sfv_ra(S, start, sid);" -> "F5 "
+# mutant: M-FS8 src/frontend/parse/decl/struct_copy.cyr _sfv_take "{ _fn_local_addr = 1; }" => "{ _fn_local_addr = 0; }" -> "F3t "
+# mutant: M-FS9 src/frontend/parse/decl/struct_copy.cyr _spd_pvf "    SPSC(S, ps);" => "" -> "F5 "
 # mutant: M-FS10 src/frontend/parse/decl/struct_copy.cyr _spd_flit "    if (_sfv_org(S, a, pe) == 2) { return _sfv_tmp_err(S, a, pe, ps, fnm); }" => "" -> "F9b "
 # mutant: M-FS11 src/frontend/parse/decl/struct_copy.cyr _sfv_tmp_err "    if (GINFN(S) != 1) { return 0; }" => "" -> "F9f "
 # mutant: M-FS12 src/frontend/parse/decl/struct_copy.cyr _spd_fdecl "        _ptr_refd_ti = ann;" => "" -> "F9a "
 # mutant: M-FS13 src/frontend/parse/decl/struct_copy.cyr _psv_rv_pn "    if (_psv_rvse > n) { return _sfv_pspan(S, n, _psv_rvse); }" => "" -> "F8a "
 # mutant: M-FS14 src/frontend/parse/decl/struct_copy.cyr _spd_fdecl "    if (t != sid) { return _agg_span_err(S, 0 - sid, 0 - t, TOKVAL(S, ann - 2), a, pe, TOKVAL(S, pe - 1)); }" => "    if (t != sid) { return 0; }" -> "F10a "
 # mutant: M-FS15 src/frontend/parse/decl/struct_copy.cyr _psv_rvf "        if (_rcv_big(S, t) == 0) { return 0; }" => "" -> "FK2 "
-# mutant: M-FS16 src/frontend/parse/decl/struct_copy.cyr _sfv_ra "    if (_flo_sid != sid) { return 0; }" => "    if (_flo_sid == sid) { return 0; }" -> "F1 "
+# mutant: M-FS16 src/frontend/parse/decl/struct_copy.cyr _sfv_slot "    if (_sfv_ty(S, a, pe) != sid) { return 0; }" => "    if (_sfv_ty(S, a, pe) <= 0) { return 0; }" -> "FK1 "
 # mutant: M-FS17 src/frontend/parse/decl/struct_copy.cyr _sfv_rret "    _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);" => "" -> "F7 "
+# mutant: M-FS18 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "{ if (_spd_flx(S, ps, t0) == 0) {" => "{ if (0 == 0) {" -> "F11 "
+# mutant: M-FS19 src/frontend/parse/decl/gvar.cyr _var_value "        if (_spd_pvf(S, ann, ps) == 1) { return 0; }" => "" -> "F5 "
+# mutant: M-FS20 src/frontend/parse/decl/struct_copy.cyr _sfv_take "    _fla_want = a;\n" => "" -> "F1 "
 # mutant: M-FT1 src/frontend/parse/fn/call_agg.cyr _refuse_toplevel_struct_call "    _tn_once(S, ti);" => "" -> "T1 "
 # mutant: M-FE1 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ return 0; }" -> "E1 "
 # mutant: M-FE2 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ }" -> "F1 "
@@ -334,6 +350,20 @@ var GW3: W = W { GO.s, 1 };
 var GH3: *P3 = ((GO.s));
 syscall(60, (GW3.p == gs()) * 20 + (GH3 == gs()) * 13 + GW3.p.x + GH3.x - 5);' > "$T/F4b.cyr"
 runs F4b 42 "top level after a statement: W { GO.s, 1 } and var GH3: *P3 = ((GO.s));"
+printf '%s%s\n' "$FH" 'var GK1: *P3 = fncall0(&gpo).s;
+var GK2: *P3 = callptr(&gpo).s;
+var GKW: W = W { fncall0(&gpo).s, 1 };
+var GKN: W = W { n: 2, p: (callptr(&gpo).s) };
+fn main(): i64 { var s = gs(); return (GK1 == s) * 10 + (GK2 == s) * 10 + (GKW.p == s) * 10 + (GKN.p == s) * 12 + GK1.y - GKN.p.x - 1; }
+syscall(60, main());' > "$T/F4c.cyr"
+runs F4c 42 "the declaration zone: a known &f call's field, fncall0(&gpo).s / callptr(&gpo).s, the declaration and the element (the first word before, the declaration silently)"
+printf '%s%s\n' "$FH" 'alloc_init();
+var GK1: *P3 = fncall0(&gpo).s;
+var GK2: *P3 = callptr(&gpo).s;
+var GKW: W = W { fncall0(&gpo).s, 1 };
+var GKN: W = W { n: 2, p: (callptr(&gpo).s) };
+syscall(60, (GK1 == gs()) * 10 + (GK2 == gs()) * 10 + (GKW.p == gs()) * 10 + (GKN.p == gs()) * 12 + GK1.y - GKN.p.x - 1);' > "$T/F4d.cyr"
+runs F4d 42 "top level after a statement: the same four (the declaration warned and took the first word, the element silently)"
 fsrc F5 'fn dr(o: *O): *P3 { var h: *P3 = o.s; return h; }
 fn main(): i64 {
     var s = gs();
@@ -422,6 +452,35 @@ frow F10d 22:23 "cannot return 'GO.q', $VX" 'fn rp(): *P3 { return GO.q; }' "ret
 frow F10e 22:23 "cannot return 'GO.s', which is the struct 'P3', from 'rp', which returns '*u8'" 'fn rp(): *u8 { return GO.s; }' "into a *u8"
 frow F10f 22:24 "cannot return 'GO.s', which is the struct 'P3', from 'rp', which returns '**P3'" 'fn rp(): **P3 { return GO.s; }' "into a **P3"
 frow F10g 22:31 "cannot return 'GO.s', which is the struct 'P3', from 'rgc', which returns '*P2'" 'fn rgc<T>(x: T): *P2 { return GO.s; }' "a generic's base with a concrete *P2 (judged there)"
+fsrc F11 'struct ON { k; s: P3; }
+struct WN { o: *ON; j; }
+fn idn(s: *P3): *P3 { return s; }
+fn g0(): *ON { return 0; }
+fn dn(o: *ON): i64 {
+    var h: *P3 = o.s;
+    var w: W = W { o.s, 1 };
+    var wn: W = W { n: 1, p: ((*o).s) };
+    var b = 8;
+    return (h == b) + (w.p == b) + (wn.p == b) + (h == idn(o.s)) * 2;
+}
+fn main(): i64 {
+    var wp: WN = WN { 0, 0 };
+    var h: *P3 = wp.o.s;
+    var w: W = W { g0().s, 1 };
+    return dn(0) * 6 + (h == 8) * 6 + (w.p == 8) * 6;
+}'
+runs F11 42 "a null *ON head (offsetof(ON, s) 8): var h: *P3 = o.s;, W { o.s, 1 }, ((*o).s), a null field's wp.o.s, a null call's g0().s - the offset, as ida(o.s) (SIGSEGV before: the first word was loaded)"
+printf '%s%s\n' "$FH" 'struct ON { k; s: P3; }
+var GPN: *ON = 0;
+var GHN: *P3 = GPN.s;
+var GWN: W = W { GPN.s, 1 };
+var GHD: *P3 = (*GPN).s;
+var GZ = 1;
+GZ = 2;
+var GHN2: *P3 = GPN.s;
+var GWN2: W = W { n: 3, p: (GPN.s) };
+syscall(60, (GHN == 8) * 8 + (GWN.p == 8) * 8 + (GHD == 8) * 8 + (GHN2 == 8) * 9 + (GWN2.p == 8) * 9);' > "$T/F11b.cyr"
+runs F11b 42 "a null *ON global's GPN.s / (*GPN).s / W { GPN.s, 1 } in the zone and after a statement: the offset (SIGSEGV at start-up before)"
 fsrc FK1 'fn main(): i64 { var w: W = W { GO.q, 1 }; return 0; }'
 refused FK1 "22:33: cannot assign 'p: *P3' from 'GO.q', which is the struct 'P2' - store it through a '*P2' or bind a field" "kept: W { GO.q, 1 } refused in _dsr_lit's words (a regression row)"
 fsrc FK2 'fn r(): *P3 { return GO.m; }

@@ -280,7 +280,7 @@ fn _ret_sval(S, a, pe, e): i64 {
     if (pe == a + 1) {
         EVADDR(S, FINDVAR(S, TOKVAL(S, a)));
         STI(S, e);
-    } else { _sfv_rret(S, a); }
+    } else { _sfv_rret(S, a, pe, t); }
     return _ret_park_h(S);
 }
 # The struct of the inline GLOBAL name token `a` (no local or capture of its name here, nor a fn its file reaches

@@ -11,6 +11,9 @@
 # and refused as would-dangle when returned; a temporary's (`mk().s`) is refused in every slot; another struct's field
 # keeps the refusals and the word it had (the refusals: tests/gates/frontend/struct_field_ptr_slot.sh). An assignment
 # into a `*P3` keeps copying into the pointee (6.7.17's D14), as `h = GL` does (`run_fk`).
+# The fval review's fix: the address is the field's whole-field record, decided before the parse, so nothing is read
+# through the head — a NULL `*ON` head gives `offsetof(ON, s)` as `ida(o.s)` does (`run_fn`; it faulted), and a known
+# `&f` call's field at top level is its address (it kept the first word: the zone's `GHK`, `GWK`, after a statement).
 #
 # ⚠ WHY crossos/: a field's address in a frame, a parameter's copy, a global's and a closure's environment are lowered
 # by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and the gate runs it on
@@ -33,6 +36,8 @@ struct V { w: W2; k: i64; }
 struct WW { o: O; j: i64; }
 struct WP { o: *O; j: i64; }
 struct Box<T> { p: *T; n: i64; }
+struct ON { k: i64; s: P3; }
+struct WN { o: *ON; j: i64; }
 var GO: O = O { 7, 8, 9, 1 };
 var GWW: WW = WW { 1, 2, 3, 4, 5 };
 var GWP: WP = WP { 0, 0 };
@@ -98,6 +103,13 @@ fn eg<T>(o: *O): i64 {
     var b: Box<T> = Box<T> { o.s, 1 };
     return (b.p == gs()) * 10 + 1;
 }
+fn g0(): *ON { return 0; }
+fn idn(s: *P3): *P3 { return s; }
+var GPN: *ON = 0;
+var GHN: *P3 = GPN.s;
+var GWNN: W = W { GPN.s, 1 };
+var GHK: *P3 = fncall0(&gpo).s;
+var GWK: W = W { n: 3, p: (callptr(&gpo).s) };
 
 fn run_fe(): i64 {
     var s = gs();
@@ -187,6 +199,27 @@ fn run_fr(): i64 {
     return 0;
 }
 
+fn run_fn(): i64 {
+    var o: *ON = 0;
+    var h: *P3 = o.s;
+    assert_eq(h, 8, "a null *ON's var h: *P3 = o.s; is offsetof(ON, s), nothing read through it (it faulted)");
+    assert_eq(h, idn(o.s), "... as the argument idn(o.s) passes it");
+    var w: W = W { o.s, 1 };
+    assert_eq(w.p, 8, "a null *ON's W { o.s, 1 }");
+    var wd: W = W { n: 2, p: ((*o).s) };
+    assert_eq(wd.p, 8, "a null *ON's named ((*o).s)");
+    var wp: WN = WN { 0, 0 };
+    var hf: *P3 = wp.o.s;
+    assert_eq(hf, 8, "a null *ON field's wp.o.s");
+    var wg: W = W { g0().s, 1 };
+    assert_eq(wg.p, 8, "a null : *ON call's g0().s");
+    assert_eq(GHN, 8, "the zone: a null *ON global's var GHN: *P3 = GPN.s;");
+    assert_eq(GWNN.p, 8, "the zone: W { GPN.s, 1 }");
+    assert_eq(GHK, gs(), "the zone: var GHK: *P3 = fncall0(&gpo).s; is the field's address (it was its first word)");
+    assert_eq(GWK.p, gs(), "the zone: W { n: 3, p: (callptr(&gpo).s) }");
+    return 0;
+}
+
 fn run_fk(): i64 {
     var h: *P3 = rawq();
     var h0 = h;
@@ -207,8 +240,15 @@ var z1 = run_fe();
 var z2 = run_fd();
 var z3 = run_fr();
 var z4 = run_fk();
+var z5 = run_fn();
 var GH9: *P3 = GO.s;
 var GW9: W = W { n: 2, p: ((GO.s)) };
 assert_eq(GH9, gs(), "top level after a statement: var GH9: *P3 = GO.s;");
 assert_eq(GW9.p, gs(), "top level after a statement: W { n: 2, p: ((GO.s)) }");
+var GHK9: *P3 = fncall0(&gpo).s;
+var GWK9: W = W { callptr(&gpo).s, 1 };
+var GHN9: *P3 = GPN.s;
+assert_eq(GHK9, gs(), "top level after a statement: var GHK9: *P3 = fncall0(&gpo).s;");
+assert_eq(GWK9.p, gs(), "top level after a statement: W { callptr(&gpo).s, 1 }");
+assert_eq(GHN9, 8, "top level after a statement: a null *ON global's GPN.s");
 var r = assert_summary();

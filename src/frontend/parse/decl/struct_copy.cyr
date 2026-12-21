@@ -866,7 +866,7 @@ fn _spd_decl(S, ps, start, ann): i64 {
     if (sid <= 0) { return 0; }
     if (_dx_plain(S, sid) == 0) { return 0; }
     var b = _ie_unparen(S, start, GTI(S));
-    if (_ie_pe != b + 1) { return _spd_fdecl(S, ps, sid, start, ann); }   # 6.8.0 (a34): a struct-typed field
+    if (_ie_pe != b + 1) { return _spd_fdecl(S, sid, start, ann); }   # 6.8.0 (a34): a struct-typed field's refusals
     if (TOKTYP(S, b) != 2) { return 0; }
     var t = _hl_amp_sid(S, TOKVAL(S, b));
     if (t <= 0) { return 0; }
@@ -999,21 +999,69 @@ fn _sfv_nm(S, noff): i64 {
     if (_hl_amp_sid(S, noff) <= 0) { return 0; }
     return 1;
 }
-# rax = the address of the field the parse just read from `t0` (`_flo_note`'s stamp: the whole value, inside any
-# parentheses, nothing emitted since), a field of struct `sid` — as `_flo_addr_ra` takes an operator's operand; an
-# inline aggregate's of this frame escapes it (`_fn_local_addr`, as `_spd_ra`). 1 = emitted; 0 = no such stamp.
-fn _sfv_ra(S, t0, sid): i64 {
-    if (_flo_cp != GCP(S)) { return 0; }
-    if (_flo_sid != sid) { return 0; }
-    if (_opd_span(S, _flo_beg, _flo_end, t0) == 0) { return 0; }
-    if (_flo_idx < 0 - 1) { if (_flo_idx > 0 - 1000000) {
-            if (_local_struct_is_ptr(S, 0 - 2 - _flo_idx, 0 - _flo_bsid) == 0) { _fn_local_addr = 1; }
-        } }
-    _fld_addr_ra(S, _flo_idx, _flo_bsid, _flo_off, 0 - 1);
+# rax = the address of the struct-typed field [a, ..) at the cursor, parsed with the whole-field record armed as an
+# argument's is (`_fla_take`: the field recorded, NOTHING LOADED — a `*O` head that is null or unmapped is never read
+# through, as `ida(o.s)` reads none), `_fld_addr_ra`; `lit` 1: a literal's element, its `,` / `}` end it too. A field of
+# an inline aggregate in this frame escapes it (`_fn_local_addr`, as `_spd_ra`). 1 = taken; 0 = no whole field was
+# recorded (the value parsed as a word: the caller refuses it).
+fn _sfv_take(S, a, lit): i64 {
+    var fw = _fla_want;
+    var fl = _fla_lit;
+    _fla_want = a;
+    if (lit == 1) { _fla_lit = a; }
+    _fla_hit = 0;
+    PCMPE(S);
+    _fla_want = fw;
+    _fla_lit = fl;
+    if (_fla_hit == 0) { return 0; }
+    _fla_hit = 0;
+    if (_fsc_src_in_frame(S) == 1) { _fn_local_addr = 1; }
+    _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);
     return 1;
 }
-# The literal's element just parsed from `t0` into a `*S` field (`ps` its S, `fnm` the field's name): a struct-typed
-# field of S is its address (`_sfv_ra`), a temporary's refused. Another struct's is `_dsr_lit`'s.
+# The span [ti, e) at the cursor, a slot of `*S` (`sid` its S): a struct-typed field of S that is no temporary's is
+# parsed into its address (`_sfv_take`; 1, the cursor on `e`), typed by its tokens BEFORE the parse so nothing is
+# loaded. A temporary's and another struct's are judged after the parse (`_spd_flit`, `_spd_fdecl`). 0 = not one,
+# nothing moved.
+fn _sfv_slot(S, ti, e, sid, lit): i64 {
+    if (sid <= 0) { return 0; }
+    if (e <= ti) { return 0; }
+    if (_dx_plain(S, sid) == 0) { return 0; }
+    var a = _ie_unparen(S, ti, e);
+    var pe = _ie_pe;
+    if (_sfv_ty(S, a, pe) != sid) { return 0; }
+    if (_sfv_org(S, a, pe) == 2) { return 0; }
+    if (_sfv_take(S, a, lit) == 0) { _sfv_miss(S, a, pe, sid); }
+    return 1;
+}
+# ... a field `_sfv_ty` typed that the parse recorded no whole field of: an internal error naming it, so a spelling the
+# record misses is never its first word taken as the address, silently. No spelling reaches it.
+fn _sfv_miss(S, a, pe, sid): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (_had_error == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": internal error: the address of the field '");
+    _sfv_pspan(S, a, pe);
+    PRSTR("' into a '*");
+    _sn_pr(S, sid);
+    PRSTR("' was not recorded (its first word is never the address)\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    return 0;
+}
+# The literal's element at the cursor into a `*S` field (`ps` its S, `t0` its first token): a struct-typed field of S is
+# its address (`_sfv_slot`; 1, parsed).
+fn _spd_flx(S, ps, t0): i64 {
+    if (ps <= 0) { return 0; }
+    return _sfv_slot(S, t0, _slit_eend(S, t0), ps, 1);
+}
+# The literal's element just parsed from `t0` into a `*S` field (`ps` its S, `fnm` the field's name): a temporary's
+# struct-typed field of S is refused (S's own is `_spd_flx`'s, before the parse; another struct's `_dsr_lit`'s).
 fn _spd_flit(S, ps, t0, fnm): i64 {
     if (ps <= 0) { return 0; }
     if (_dx_plain(S, ps) == 0) { return 0; }
@@ -1021,13 +1069,24 @@ fn _spd_flit(S, ps, t0, fnm): i64 {
     var pe = _ie_pe;
     if (_sfv_ty(S, a, pe) != ps) { return 0; }
     if (_sfv_org(S, a, pe) == 2) { return _sfv_tmp_err(S, a, pe, ps, fnm); }
-    _sfv_ra(S, t0, ps);
     return 0;
 }
-# `_spd_decl`'s field twin: the initialiser just parsed from `start` into the `*S` declaration at `ann` (`sid` its S,
-# `ps` its step) a struct-typed field (`_sfv_ty`): S's is its address, typed as the declaration's pointer, a
-# temporary's refused; another struct's refused by name, as D17 refuses a name's.
-fn _spd_fdecl(S, ps, sid, start, ann): i64 {
+# A declaration's initialiser at the cursor (`_var_value`; `ann` its annotation's first token, `ps` the pointer step
+# word it declares), into a `*S` (`_ptr_ann_sid_tp`; a `**S` names none): a struct-typed field of S is its address,
+# typed as the declared pointer — no "assigning non-pointer to typed pointer" (1, parsed).
+fn _spd_pvf(S, ann, ps): i64 {
+    if (ps <= 0) { return 0; }
+    var sid = _ptr_ann_sid_tp(S, ann);
+    if (sid <= 0) { return 0; }
+    var ti = GTI(S);
+    if (_sfv_slot(S, ti, _hl_dx_end(S, ti, 5), sid, 0) == 0) { return 0; }
+    SPSC(S, ps);
+    return 1;
+}
+# `_spd_decl`'s field twin: the initialiser just parsed from `start` into the `*S` declaration at `ann` (`sid` its S) a
+# struct-typed field (`_sfv_ty`): a temporary's refused; another struct's refused by name, as D17 refuses a name's.
+# S's own is `_spd_pvf`'s, before the parse.
+fn _spd_fdecl(S, sid, start, ann): i64 {
     var a = _ie_unparen(S, start, GTI(S));
     var pe = _ie_pe;
     var t = _sfv_ty(S, a, pe);
@@ -1037,11 +1096,10 @@ fn _spd_fdecl(S, ps, sid, start, ann): i64 {
         _ptr_refd_ti = ann;   # the refused line says no typed-pointer warning, as D14's (`_rcv_ptr_ann`)
         return _sfv_tmp_err(S, a, pe, sid, TOKVAL(S, ann - 2));
     }
-    if (_sfv_ra(S, start, sid) == 1) { SPSC(S, ps); }
     return 0;
 }
 # The zone replay's field twin (`_gci_init`, the cursor on the initialiser; `dgv` a `*S` global, no `**S`): `var GP: *S
-# = GO.s;` stores the field's address (1, the cursor on the `;`), another struct's refused by name; else 0.
+# = GO.s;` stores the field's address (`_sfv_slot`; 1, the cursor on the `;`), another struct's refused by name; else 0.
 fn _spd_gzf(S, dgv, gps, dnoff): i64 {
     if (gps != 0) { return 0; }
     if (dgv < 0) { return 0; }
@@ -1060,9 +1118,7 @@ fn _spd_gzf(S, dgv, gps, dnoff): i64 {
         STI(S, e);
         return 1;
     }
-    if (_sfv_org(S, a, pe) == 2) { return 0; }
-    PCMPE(S);
-    _sfv_ra(S, ti, sid);
+    if (_sfv_slot(S, ti, e, sid, 0) == 0) { return 0; }
     _gvi_store(S, dgv);
     return 1;
 }
@@ -1457,20 +1513,20 @@ fn _psv_rvf(S, ti, e, sid): i64 {
         _psv_rv_err(S, a, t, fr);
         _psv_rvse = 0;
     }
-    if (r == 0) { return _sfv_rret(S, a); }
+    if (r == 0) { return _sfv_rret(S, a, pe, t); }
     PCMPE(S);
     return 1;
 }
-# ... S's own field [a, ..) returned (the cursor on the value): parsed with the whole-field record armed, as an
-# argument's (`_fla_take`: the field recorded, nothing loaded), its address in rax (`_fld_addr_ra`, as `_pf_fld`'s). 1,
-# the cursor on the `;`.
-fn _sfv_rret(S, a): i64 {
+# ... S's own field [a, pe) returned (the cursor on the value; `t` its struct): parsed with the whole-field record armed,
+# as an argument's (`_fla_take`: the field recorded, nothing loaded), its address in rax (`_fld_addr_ra`, as `_pf_fld`'s);
+# a field the record missed is `_sfv_miss`'s. 1, the cursor on the `;`.
+fn _sfv_rret(S, a, pe, t): i64 {
     var fw = _fla_want;
     _fla_want = a;
     _fla_hit = 0;
     PCMPE(S);
     _fla_want = fw;
-    if (_fla_hit == 0) { return 1; }
+    if (_fla_hit == 0) { return _sfv_miss(S, a, pe, t) + 1; }
     _fla_hit = 0;
     _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);
     return 1;

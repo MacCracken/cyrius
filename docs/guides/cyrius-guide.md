@@ -2332,7 +2332,11 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   variable of a different struct/vector type: 'h'*), and into an element or a return as a name of it is (over 8 B
   refused, 8 B or less its word). `&GO.s`
   itself stays refused (6.7.13's D3 (b): *the address of a field is not taken - write `&GO + offsetof(O, s)`*), and an
-  assignment `h = GO.s` / `w.p = GO.s` copies the field into the pointee, as `h = s` does.
+  assignment `h = GO.s` / `w.p = GO.s` copies the field into the pointee, as `h = s` does. The address is taken as the
+  argument takes it, reading nothing through the head: with a null `o: *O` (`struct O { k; s: P3; }`), `var h: *P3 =
+  o.s;`, `W { o.s, 1 }`, `(*o).s` and a null `*O` global's `GP.s` in the declaration zone are `offsetof(O, s)`, as
+  `ida(o.s)` passes it, and a known `&f` call's field (`fncall0(&gpo).s`, `callptr(&gpo).s`) is its address at top
+  level as in a fn.
 
 A struct value of a different type assigned into a handle is refused
 (`cannot copy 'r' into a variable of a different struct/vector type: 'a'`), as into an inline
