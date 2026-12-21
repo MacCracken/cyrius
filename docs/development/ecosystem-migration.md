@@ -121,6 +121,23 @@ parentheses (`|x| (x).b`, `(x).show()`, `(*x).b`) and a statement its shape alon
 Fix the line as the message says. No file in the cyrius repo or in the twelve folded stdlib libraries changes
 (measured).
 
+#### `*u` of a `Str` handle is the header u points at, as `*p` of a `*Str` is (a13)
+
+With `var u = str_from("ab");` (or `var u: Str = ..`, a `Str` parameter, a handle global, a capture, a `Str` field, a
+`: Str` call or method), `var w: Str = *u;` is w's own copy of the header and `str_len(w)` is 2; through 6.7.24 w bound
+the header's first word, the data pointer, and `str_len(w)` read 0 (or garbage). The same in every slot `*p` of a
+`*Str` fills: `w = *u` into an inline `Str` copies (it stored the data word, warning *assigning non-pointer to typed
+pointer*), `f(*u)` / `str_len(*u)` pass u, `o.s = *u`, `h = *u`, `var q: *Str = *u;`, `W { *u, 1 }`, `return *u;`
+store or return u, `(*u).len` reads u's length (it was refused), and `callptr(fp, *u, k)` through a callee held in a
+variable now warns, as `*p` does (6.8.0's D3). These stop compiling: `*u` into another struct (`var l: P2 = *u;`,
+*cannot copy '*u' into a variable of a different struct/vector type*; it bound a handle to the data word), and in the
+declaration zone `var W: Str = *U;` where `U` is an untyped global the zone types `Str` only after that line (`var U =
+V.clone();` of another untyped global, or a call to a fn declared below) — annotate `U` `: Str` or declare `W` after the
+first statement. Code that relied on `*u` being the data pointer can write `str_data(u)` (or `load64(u)`). Unchanged:
+an untyped position (`var x = *u;`, an untyped parameter) takes the data word, an untyped word's `*v` binds the word it
+reads, and a store through a handle (`*u = t`) still stores one word. No file in the cyrius repo or in the twelve
+folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

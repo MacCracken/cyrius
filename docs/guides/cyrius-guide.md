@@ -4634,6 +4634,25 @@ warning *assigning non-pointer to typed pointer*. To copy the header instead, co
 (which binds `T = Str`), `gg<Str>(**pp)`, a generic method's `o.gm(*p)` (since 6.7.16; through 6.7.15 the instance,
 whose `x` is address-passed, was given the data word: `str_len(x)` 0).
 
+**`*u` of a `Str` HANDLE is the header u points at**, as `*p` of a `*Str` is (6.8.0; an agent default, a13, of
+2026-12-20): a handle's word is the header's address. A handle here is a `Str` local or parameter that is no inline
+header — `var u = str_from(..)`, `var u: Str = str_from(..)`, `fn f(u: Str)` — a `Str` handle global (in the
+declaration zone an untyped `var U = str_from(..)` too), a closure's capture of one, a `Str` field (`*o.s`), and a
+call or method declared `: Str` (`*str_from(..)`, `*u.clone()`). So `var w: Str = *u;` is w's own copy of the header
+(a later `u.len = 1` leaves w), `w = *u` into an inline `Str` copies it, `f(*u)` / `str_len(*u)` pass u, `o.s = *u`,
+`h = *u`, `var q: *Str = *u;`, `W { *u, 1 }` and `return *u;` store or return u, `gg<Str>(*u)` and `e.eq(*u)` pass
+it, `(*u).len` reads it, and through a callee held in a variable `*u` is warned about as `*p` is (D3) — wrapped
+(`(*u)`, `*(u)`), in a for step and at top level alike; into another struct it is refused by name (*cannot copy '*u'
+into a variable of a different struct/vector type: 'l'*). Through 6.7.24 each read the header's first word, the data
+pointer, as the header: `var w: Str = *u; str_len(w)` was 0 (or a crash), `w = *u` warned *assigning non-pointer to
+typed pointer*, and `(*u).len` was refused. In the declaration zone, `var W: Str = *U;` with U an untyped global the
+zone types `Str` only after that line (`var U = V.clone();` of another untyped global, a fn declared below) is
+refused by name — *cannot copy-init 'W' from a dereference of a Str global the zone types only after this line
+(annotate it `: Str`)* — since W was laid out before U's type was known. Kept: an untyped word is no handle (`var v =
+load64(x); var w: Str = *v;` binds the word `*v` reads), an untyped position takes the data word (`var x = *u;`, an
+untyped parameter; 6.7.13's D18 (c)), and a store THROUGH a handle (`*u = t`, `*u = gt`, `*u = *p`) still stores its
+one word into u's first field.
+
 At top level, `var H: Str = gt;` with `gt` an inline `Str` global binds a handle global to gt's static
 header, as the same line in a fn does — in the declaration zone and after the first statement alike (the
 user's decision D21 (a), 2026-10-16): `H.len = 3` writes `gt.len`, `H = str_from("xy")` rebinds H and leaves

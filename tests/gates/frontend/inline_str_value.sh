@@ -193,6 +193,18 @@
 # struct field of a different struct type: 'v'". A frame's inline `Str` there (`O { t, 1, 2 }`, `O { *(&t), 1, 2 }`) is
 # refused as would-dangle (ND3, NS3), and a `Str` name whose nested field opens with no `Str` leaf keeps its refusal (ND4).
 #
+# 6.8.0 (AGENT DEFAULT a13, the coordinator's, 2026-12-20; the 6.8.0 typing lane's staged find): `*u` of a `Str` HANDLE
+# is the header u points at, as `*p` of a `*Str` is (6.7.15's D14): a handle's word is the header's address, but `*u`
+# read the header's first word — the data pointer — as the header, so `var w: Str = *u;` with `var u = str_from(..)`
+# bound it (HS1, the find verbatim: 22, was 2), and `w = *u` (with a false "assigning non-pointer to typed pointer"),
+# `f(*u)`, `o.s = *u`, `h = *u`, `var q: *Str = *u;`, `W { *u, 1 }`, `return *u;`, `gg<Str>(*u)`, `(*u).len` (refused) and
+# a for step alike. A handle: a `Str` local or parameter that is no inline header (`var u = str_from(..)` too), a handle
+# global, a closure's capture of one, a `Str` field, a `: Str` call or method (HS2, the tcyr's hs_* rows, R_TOP26). Into
+# another struct it is refused by name, as `*p` is (HS3; it bound a handle to the data word). At top level in the zone
+# and after a statement (HS4); a zone global the zone types only after the line is refused by name (HS5 / HS5b; it bound
+# the data word). Kept: `*v` of an untyped word, an untyped `var x = *u;` (HSK1), and a store THROUGH a handle —
+# `*u = t`, `*u = *p`, `*u = gt` store their word (HSK1 / HSK2), `*u = mkq()` keeps 6.7.17's D13 refusal (HSK3).
+#
 # ROWS: R0 the filed repro verbatim; R1 tests/tcyr/crossos/inline_str_value.tcyr (its row count derived,
 # floor 275) on x86_64 (plain, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu — EMULATION, not
 # hardware), cx (cxvm) and PE (wine, a private prefix); X1-X19 refused (the message first, ONE `^error`, no
@@ -213,7 +225,9 @@
 # refused there (6.7.17, D20), CA3 a captured t's `*(&t) += 1` refused (6.7.17); NM1 the D21 filed repro verbatim (4
 # on every leg), NM2 / NM3 the named element keeps the `Str` field's refusals (6.7.17, D21); ZS1 the D22 filed repro
 # verbatim (3 on every leg), ZS2 its zone line, ZS3 / ZS4 a field read and an if-expression keep their word (6.7.17,
-# D22); CMP a handle into the retyped methods builds
+# D22); HS1 the 6.8.0 staged find verbatim (22 on every leg), HS2 the slots, no warning, HS3 another struct refused, HS4 top
+# level, HS5 / HS5b a zone global typed after the line refused, HSK1-HSK3 the word kept (6.8.0, a13); CMP a handle into
+# the retyped methods builds
 # byte-identical to the
 # untyped methods on the x86_64, PE, aarch64 and cx compilers; AS1 an inline `Str` in an `async fn` across awaits
 # (x86_64, CYRIUS_ASYNC=1).
@@ -351,7 +365,25 @@
 #      (the fix reverted)                             ZS1 x7, ZS2 x4 (refused "no struct type in scope")
 #   s2 `_var_rhs_mchain` without its unwrap (the    -> RED 7: R1 x7 (the file stops compiling: zs_wrapm's `(h.clone())`
 #      compiler before the fix)                       and the top-level `(zsl.clone())` untyped)
+#   2026-12-20 (6.8.0, AGENT DEFAULT a13 `*u` of a `Str` handle; mutate.cyr on the lane tree, the `# mutant:` lines):
+#   the tree before (16a41ab9d)                   -> RED: HS1 x7 (2) and x4 no-warning legs green, HS2 x7 (35) + x4
+#                                                     (warned), HS3 x4 (built), HS4 x7 (98), HS5 / HS5b x4 (built),
+#                                                     R1 x7 (the file is refused: `(*u).len`)
 #   real tree                                       -> GREEN
+#
+# mutant: handle_none src/frontend/parse/decl/handle.cyr _hl_hstr "    _hl_cp = 1;\n    return ss;" => "    return 0;" -> "HS1 "
+# mutant: star_name_word src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }\n" => "" -> "HS1 "
+# mutant: handle_arg_word src/frontend/parse/fn/call_args.cyr _istr_dhx "    if (_hl_hstr(S, a + 1, pe) == ss) { return 1; }\n" => "" -> "HS2 "
+# mutant: call_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "        if (_hl_pchain(S, b, pe) != ss) { return 0; }" => "        return 0;" -> "HS2 "
+# mutant: field_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_ch "    if (dot <= b) { return 0; }" => "    if (dot >= 0) { return 0; }" -> "R1 "
+# mutant: capture_no_handle src/frontend/parse/decl/handle.cyr _hl_hstr_nm "    if (_cl_snap_span(esl) >= 1) { return 0; }\n    return 1;" => "    return 0;" -> "R1 "
+# mutant: wrap_no_handle src/frontend/parse/expr/postfix.cyr _pf_ty "        if (t <= 0) { t = _hl_hstr(S, a + 1, e); }   # 6.8.0 (a13): `*u` of a `Str` handle\n" => "" -> "R1 "
+# mutant: ptr_decl_warns src/frontend/parse/decl/gvar_init.cyr _tp_call_pointee "    if (_tp_hdl_dref(S, st) == 1) { return 1; }   # 6.8.0 (a13): `*u` of one\n" => "" -> "HS2 "
+# mutant: zone_untyped_unread src/frontend/parse/decl/handle.cyr _hl_hstr_gz "    if (_gu_swept == 1) { return 0; }" => "    return 0;" -> "HS4 "
+# mutant: zone_late_said_below src/frontend/parse/decl/handle.cyr _gz_dx_init "        if (_hl_dhs == 1) { return _gz_dx_late(S, dnoff); }\n" => "" -> "HS5 "
+# mutant: store_through_read src/frontend/parse/decl/struct_copy.cyr _istr_dsto "    if (_hl_dpsid_p(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" => "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) { return _istr_dspp(S, d, ti, ss); }" -> "HSK1 "
+# mutant: store_through_dx src/frontend/parse/decl/struct_copy.cyr _istr_dsdx "    if (_hl_dpsid_p(S, d + 1, ti - 1) != ss) {" => "    if (_hl_dpsid(S, d + 1, ti - 1) != ss) {" -> "HSK2 "
+# mutant: store_through_judged src/frontend/parse/deref_store.cyr _dsr_untyped "    if (_hl_dpsid_p(S, a, e) > 0) { return 0; }" => "    if (_hl_dpsid(S, a, e) > 0) { return 0; }" -> "HSK3 "
 #
 # Exit 1 = a row failed (or the compiler is missing); every leg that cannot run says so by name (a SKIP).
 set -u
@@ -1377,6 +1409,168 @@ var G = if (c == 1) { str_from("ab") } else { str_from("abc") };
 syscall(60, G.len);
 EOF
 refused ZS4 "no struct type in scope for 'G'" "an if-expression of handles keeps its word, after a statement"
+
+# --- HS1: the staged find (6.8.0, AGENT DEFAULT a13), verbatim: `var w: Str = *u;` with `u` a `Str` HANDLE copies the
+#     header u points at, as `*p` of a `*Str` does (6.7.15's D14) — w bound the header's first word, the data pointer, so
+#     `str_len(w)` read 0 (exit 2, want 22); no warning before or after ---
+cat > "$T/HS1.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+fn st(s: Str, k: i64): i64 { return str_len(s) * 10 + k; }
+fn main(): i64 { alloc_init(); var u = str_from("ab"); var w: Str = *u; return st(w, 2); }
+syscall(60, main());
+EOF
+rows=$((rows + 1))
+for leg in $(legs); do
+    compile "$leg" HS1
+    if [ "$crc" -ne 0 ] || [ ! -s "$T/HS1.$leg" ]; then bad "HS1 ($leg): did not build (rc $crc)"
+    elif grep -q '^warning' "$T/HS1.$leg.err"; then bad "HS1 ($leg): warned: $(grep '^warning' "$T/HS1.$leg.err" | head -1)"
+    else ok "HS1 \`var w: Str = *u;\` ($leg): no warning"; fi
+done
+runs HS1 22 "the staged find: \`var w: Str = *u;\` (u = str_from(..)) copies the header (was 2: the data word)" "$XLEGS $OLEGS"
+
+# --- HS2: the other slots, each spelled once, no warning: an assignment (`w = *u`, it warned "assigning non-pointer to
+#     typed pointer"), a `Str` argument, a field store, a handle global, a `*Str` declaration of a `: Str` call's
+#     dereference (it warned) — 2 + 20 + 300 + 4000 + 50000 = 54322, exit 54322 % 256 = 50 ---
+cat > "$T/HS2.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct W { s: Str; n; }
+var GU: Str = 0;
+fn main(): i64 {
+    alloc_init();
+    var u = str_from("ab");
+    var w: Str = Str { "xyz", 3 };
+    w = *u;
+    var v: Str = str_from("abc");
+    var o: W = W { str_from("q"), 1 };
+    o.s = *v;
+    GU = str_from("abcd");
+    var q: *Str = *str_from("abcde");
+    return str_len(w) + str_len(*u) * 10 + str_len(o.s) * 100 + str_len(*GU) * 1000 + str_len(q) * 10000;
+}
+syscall(60, main() % 256);
+EOF
+rows=$((rows + 1))
+for leg in $(legs); do
+    compile "$leg" HS2
+    if [ "$crc" -ne 0 ] || [ ! -s "$T/HS2.$leg" ]; then bad "HS2 ($leg): did not build (rc $crc)"
+    elif grep -q '^warning' "$T/HS2.$leg.err"; then bad "HS2 ($leg): warned: $(grep '^warning' "$T/HS2.$leg.err" | head -1)"
+    else ok "HS2 the slots ($leg): no warning"; fi
+done
+runs HS2 50 "w = *u, str_len(*u), o.s = *v, *GU, var q: *Str = *str_from(..) (54322; each read the data word)" "$XLEGS $OLEGS"
+
+# --- HS3: `*u` is the Str u points at, so into ANOTHER struct it is refused by name, as `*p` of a `*Str` is (it bound a
+#     P2 handle to the data word) ---
+cat > "$T/HS3.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+struct P2 { a; b; }
+fn main(): i64 { alloc_init(); var u = str_from("ab"); var l: P2 = *u; return l.a; }
+syscall(60, main());
+EOF
+refused HS3 "cannot copy '*u' into a variable of a different struct/vector type: 'l'" "\`var l: P2 = *u;\` (another struct), as \`*p\` of a \`*Str\`"
+
+# --- HS4: top level — the declaration zone (an annotated handle global, and an untyped one the zone types `Str` from its
+#     `str_from(..)`) and after the first statement: each its own copy (2 + 30 + 400 = 432, exit 176) ---
+cat > "$T/HS4.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+var ZT: Str = str_from("ab");
+var ZU = str_from("abc");
+var ZW: Str = *ZT;
+var ZX: Str = (*ZU);
+alloc_init();
+var GV: Str = str_from("abcd");
+var GW: Str = *GV;
+ZT.len = 0;
+ZU.len = 0;
+GV.len = 0;
+syscall(60, str_len(ZW) + str_len(ZX) * 10 + str_len(GW) * 100 - 256);
+EOF
+runs HS4 176 "the zone's \`var ZW: Str = *ZT;\`, \`(*ZU)\` of an untyped one, and \`var GW: Str = *GV;\` after a statement (was 0)" "$XLEGS $OLEGS"
+
+# --- HS5: a zone handle global the zone types only after the line (a method on another untyped global, a fn declared
+#     below) has no inline header laid out for the copy: refused by name — not bound to the data word, nor "declared
+#     below" ---
+cat > "$T/HS5.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+var ZU = str_from("ab");
+var ZM = ZU.clone();
+var ZX: Str = *ZM;
+syscall(60, str_len(ZX));
+EOF
+refused HS5 "cannot copy-init 'ZX' from a dereference of a Str global the zone types only after this line (annotate it \`: Str\`): 'ZM'" "a zone \`*ZM\`, ZM = ZU.clone() typed at the zone's end"
+cat > "$T/HS5b.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+var ZL = late();
+var ZW: Str = *ZL;
+fn late(): Str { return str_from("abc"); }
+syscall(60, str_len(ZW));
+EOF
+refused HS5b "cannot copy-init 'ZW' from a dereference of a Str global the zone types only after this line (annotate it \`: Str\`): 'ZL'" "a zone \`*ZL\`, ZL = late() of a fn declared below"
+
+# --- HSK1: kept — `*v` of an untyped word (`var v = load64(..)`) binds the word it reads (a handle on the data pointer),
+#     `var x = *u;` (untyped) takes the data word (6.7.13's D18 (c)), and a store THROUGH a handle (`*u = t`) keeps its
+#     one-word store (t's data word into u's first field; u's length kept): 100 + 10 + 2 ---
+cat > "$T/HSK1.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+fn main(): i64 {
+    alloc_init();
+    var u = str_from("ab");
+    var b = alloc(8);
+    store64(b, u);
+    var v = load64(b);
+    var w: Str = *v;
+    var x = *u;
+    var r = (w == str_data(u)) * 100 + (x == str_data(u)) * 10;
+    var t: Str = Str { "xyz", 3 };
+    *u = t;
+    return r + (str_data(u) == load64(&t)) + str_len(u) - 1;
+}
+syscall(60, main());
+EOF
+runs HSK1 112 "kept: \`*v\` of an untyped word, \`var x = *u;\`, a store through \`*u = t\` (its word)" "$XLEGS $OLEGS"
+
+# --- HSK2: kept — a store THROUGH a handle is not a read of its header: `*u = t` (t a frame's inline `Str`), `*u = *p`
+#     (p a `*Str`) and `*u = gt` each store their one word into u's first field, as through 6.7.24 (100 + 10 + 1 + 2) ---
+cat > "$T/HSK2.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+var gt: Str = Str { "xyz", 3 };
+fn main(): i64 {
+    alloc_init();
+    var u = str_from("ab");
+    var t: Str = Str { "xyz", 3 };
+    *u = t;
+    var r = (load64(u) == t.data) * 100;
+    var v0 = str_from("klmn");
+    var p: *Str = v0;
+    *u = *p;
+    r = r + (load64(u) == v0.data) * 10;
+    *u = gt;
+    return r + (load64(u) == gt.data) + str_len(u);
+}
+syscall(60, main());
+EOF
+runs HSK2 113 "kept: \`*u = t\`, \`*u = *p\`, \`*u = gt\` through a handle store their word" "$XLEGS $OLEGS"
+cat > "$T/HSK3.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+struct Q1 { a; b; }
+fn mkq(): Q1 { var r: Q1; r.a = 7; r.b = 8; return r; }
+fn main(): i64 { alloc_init(); var u = str_from("ab"); *u = mkq(); return str_len(u); }
+syscall(60, main());
+EOF
+refused HSK3 "cannot assign '*u' from 'mkq', which returns the struct 'Q1' - store it through a '*Q1' or bind a field" "kept: \`*u = mkq()\` through a handle, 6.7.17's D13 words"
 
 # --- CMP: a Str HANDLE passed to the five retyped methods compiles byte-identical to the untyped methods ---
 rows=$((rows + 1))

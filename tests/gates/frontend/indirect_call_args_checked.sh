@@ -29,6 +29,8 @@
 #       through fncall2, an inline global at top level, `*(&si)` of a closure's captured copy. None for a closure's
 #       captured copy read by name (its environment words' address: the header), a handle, `&si`, `h.s`, `str_from(..)`,
 #       a `*Str`, or a known callee (whose `Str` parameter takes the header). Through 6.7.24 none was said anywhere
+#       6.8.0 (AGENT DEFAULT a13): `*u` of a `Str` HANDLE is the header, as `*p` is (S7), and W21's `var si: Str = *s;` is an
+#       inline copy since, so it is said there
 #   F   6.8.0 (D2, the user's decision, 2026-12-20: "every argument, as f(..)"): the callee written `&f`, EVERY argument is
 #       the one `f(..)` passes, through `callptr` and `fncallN` alike — converted (an f64 into an `f32` rounds, an `f32`
 #       into an `f64` widens, a struct into a `*E` or an untyped `self` passes its address: `callptr(&walk, a)` 7, not 42),
@@ -64,6 +66,7 @@
 # mutant: str_deref_unsaid src/frontend/parse/expr/callee.cyr _icall_istr "    if (k == 0) { if (_istr_dref(S, a, pe) == 0) { return 0; } }" => "    if (k == 0) { return 0; }" -> "S2 "
 # mutant: capture_said src/frontend/parse/expr/callee.cyr _icall_istr "    if (k == 3) { if (_istr_am == 0) { return 0; } }" => "" -> "S4 "
 # mutant: str_said_per_instance src/frontend/parse/expr/callee.cyr _icall_istr "if (_warn_seen(a, \"_icall_istr\", ord) == 1) { return 0; }" => "" -> "S6 "
+# mutant: handle_deref_unsaid src/frontend/parse/expr/callee.cyr _istr_dref "if (_hl_psid(S, a + 1, pe) != ss) { if (_hl_hstr(S, a + 1, pe) != ss) { return 0; } }" => "if (_hl_psid(S, a + 1, pe) != ss) { return 0; }" -> "S7 "
 # mutant: paren_field_unsaid src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "W25 "
 # mutant: refused_callee_warns src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_err_n + _tsc_n != ce_en) { ce_en = 0 - 1; }" => "" -> "R21 "
 # mutant: vector_judged_twice src/frontend/parse/decl/vector.cyr _vop_whole "if (ti0 == _icall_sa) { return 0; }" => "" -> "R18 "
@@ -225,11 +228,13 @@ warns W25 "a field after parentheses" "$(word 14:22 '(h).e' E "$HV")\n$(word 15:
 runs W27 "the argument a warning names, written" "${V}fn rt(k: i64, x: *E): i64 { return x.t + k; }\n${X}var fr = &rt;\nreturn callptr(fr, 1, &e) + callptr(fr, 1, q) + callptr(fr, 1, &h + offsetof(H, e)) - 15; }\n"
 refused W20 "a known callee's integer parameter given 16 bytes: f(..)'s refusal" "error:<source>:13:44: a struct value cannot be passed to an integer parameter - 'e' is the struct 'E', passed to parameter 'x' of 'iw'" "${V}${X}return callptr(&w, 3, e) + callptr(&iw, 3, e) + callptr(&iw, 3, a); }\n"
 runs W20k "... an untyped one and 8 bytes into an i64 take the word" "${N}${V}${X}return callptr(&w, 3, e) + callptr(&iw, 3, a) + fncall2(&iw, 3, a) - 0; }\n"
-runs W21 "what is no struct value" "include \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/slice.cyr\"\n${V}${X}alloc_init(); var hd: E = &e; var s = str_from(\"ab\"); var si: Str = *s; var vv = vec_new(); var fl = 1.5; var ar: i64[2]; ar[0] = 1; var sl: [i64] = 0;\nvar r = callptr(fp, 9, q) + callptr(fp, 9, &e) + callptr(fp, 9, hd) + callptr(fp, 9, s) + callptr(fp, 9, si) + callptr(fp, 9, vv) + callptr(fp, 9, fl) + callptr(fp, 9, e.t) + callptr(fp, 9, sl) + callptr(fp, 9, ar) + callptr(fp, 9, a.a == 7) + callptr(fp, 9, pp(q)) + callptr(fp, 9, \"x\") + callptr(&pe, 9, &e);\nreturn r - 117; }\n"
-
-echo "S. 6.8.0 (D3): an inline Str to a callee held in a variable: its word, with the struct's warning"
+# 6.8.0 (AGENT DEFAULT a13): `var si: Str = *s;` with s a `Str` handle copies the header, so si is an inline `Str` and
+# D3's warning names it; through 6.7.24 si was a handle bound to the header's data word, and said nothing (W21 re-pinned)
 SW5="is the struct 'Str', passed as its first word: the callee is a value, not \`&f\`, so its parameter is unknown - to pass the struct, have it take a \`Str\` or \`*Str\` and pass"
 istr() { printf '%s' "warning:<source>:$1: '$2' $SW5 $3"; }
+warns W21 "what is no struct value, and si: the inline copy \`*s\` of a handle is since 6.8.0 (a13), D3's warning" "$(istr 18:106 si '&si')" "include \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/slice.cyr\"\n${V}${X}alloc_init(); var hd: E = &e; var s = str_from(\"ab\"); var si: Str = *s; var vv = vec_new(); var fl = 1.5; var ar: i64[2]; ar[0] = 1; var sl: [i64] = 0;\nvar r = callptr(fp, 9, q) + callptr(fp, 9, &e) + callptr(fp, 9, hd) + callptr(fp, 9, s) + callptr(fp, 9, si) + callptr(fp, 9, vv) + callptr(fp, 9, fl) + callptr(fp, 9, e.t) + callptr(fp, 9, sl) + callptr(fp, 9, ar) + callptr(fp, 9, a.a == 7) + callptr(fp, 9, pp(q)) + callptr(fp, 9, \"x\") + callptr(&pe, 9, &e);\nreturn r - 117; }\n"
+
+echo "S. 6.8.0 (D3): an inline Str to a callee held in a variable: its word, with the struct's warning"
 SH='include "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\ninclude "lib/fnptr.cyr"\nfn sk(s: Str, k: i64): i64 { return k; }\nfn st(s: Str, k: i64): i64 { return str_len(s) * 10 + k; }\nstruct HS { n: i64; s: Str; }\nvar gs: Str = Str { "abcd", 4 };\n'
 warns S1 "the filed repro verbatim: its value (2) and one warning" "$(istr 5:74 si '&si')" 'include "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\nfn st(s: Str, k: i64): i64 { return str_len(s) * 10 + k; }\nfn go(p: *Str): i64 { var si: Str = *p; var fp = &st; return callptr(fp, si, 2); }\nfn main(): i64 { alloc_init(); return go(str_from("abcd")); }\nsyscall(60, main());\n' 2
 warns S2 "\`*p\` of a \`*Str\`, in parentheses, \`*(&si)\`, a closure callee, through fncall2" "$(istr 10:21 '*p' p)\n$(istr 11:23 si '&si')\n$(istr 12:21 '*(&si)' '&si')\n$(istr 14:20 si '&si')\n$(istr 15:22 '*p' p)" "${SH}fn go(p: *Str): i64 { var si: Str = *p; var fp = &sk;\nvar r = callptr(fp, *p, 1);\nr = r + callptr(fp, ((si)), 1);\nr = r + fncall2(fp, *(&si), 1);\nvar c = |s, k| k;\nr = r + fncall2(c, si, 1);\nr = r + callptr(fp, (*p), 5);\nreturn r; }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
@@ -237,6 +242,9 @@ warns S3 "an inline global, at top level" "$(istr 11:25 gs '&gs')" "${SH}var gf 
 warns S4 "a closure's captured copy: the header, unsaid; through \`*(&si)\`: its word, said" "$(istr 9:114 '*(&si)' '&si')" "${SH}fn go(p: *Str): i64 { var si: Str = *p; var fp = &st; var fq = &sk; var c = |k| callptr(fp, si, k) + callptr(fq, *(&si), 0) - 38; return fncall1(c, 7); }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
 runs S5 "none for a handle, \`&si\`, \`h.s\`, \`str_from(..)\`, a \`*Str\`, a known callee" "${SH}fn go(p: *Str): i64 { var s = str_from(\"abcd\"); var t: Str = str_from(\"abcd\"); var si: Str = *p; var h: HS; h.n = 1; h.s = t; var fp = &st;\nreturn callptr(fp, s, 2) + callptr(fp, t, 0) + callptr(fp, &si, 0) + callptr(fp, h.s, 0) + callptr(fp, str_from(\"abcd\"), 0) + callptr(fp, p, 0) + callptr(&st, si, 0) + fncall2(&st, *p, 0) - 313; }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
 warns S6 "once in a generic called at two types" "$(istr 9:83 si '&si')" "${SH}fn gn<T>(k: T, p: *Str): i64 { var si: Str = *p; var fp = &sk; return callptr(fp, si, 9); }\nfn main(): i64 { alloc_init(); var s = str_from(\"ab\"); return (gn(5, s) + gn(s, s)) / 2; }\nsyscall(60, main());\n"
+# 6.8.0 (AGENT DEFAULT a13): `*u` of a `Str` HANDLE is the header u points at, as `*p` of a `*Str` is: its first word is
+# the data pointer, so D3's warning names it, with u to pass (through 6.7.24 it was a word, unsaid)
+warns S7 "\`*u\` of a handle (a local, a parameter, in parentheses, a \`: Str\` call), as \`*p\` is" "$(istr 10:21 '*u' u)\n$(istr 11:23 '*g' g)\n$(istr 12:21 '*str_from("x")' 'str_from("x")')\n$(istr 13:21 '*q' q)" "${SH}fn go(q: Str): i64 { var u = str_from(\"abcd\"); var g: Str = str_from(\"ab\"); var fp = &sk;\nvar r = callptr(fp, *u, 1);\nr = r + fncall2(fp, ((*g)), 1);\nr = r + callptr(fp, *str_from(\"x\"), 1);\nr = r + callptr(fp, *q, 6);\nreturn r; }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
 
 echo "F. 6.8.0 (D2): a known callee's every argument is f(..)'s, through callptr and fncallN"
 F='include "lib/fnptr.cyr"\nstruct E { t: i64; p: i64; }\nstruct A { a: i64; b: i64; }\nstruct B { z: i64; y: i64; a: i64; }\nstruct N { next: *N; v: i64; }\nimpl E { fn us(self, k): i64 { return self.t + k; } }\n'

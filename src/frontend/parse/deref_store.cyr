@@ -16,7 +16,7 @@
 # struct refused by name; any other value (untyped, an integer) is stored as the struct's word at `sizeof(S)` bytes,
 # at most 8, never past the object (`_dst_word`). 1 = done (`term` consumed); 0 = not this shape (cursor untouched).
 fn _dst_struct(S, term, d): i64 {
-    var sid = _hl_dpsid(S, d + 1, GTI(S));
+    var sid = _hl_dpsid_p(S, d + 1, GTI(S));
     if (sid <= 0) { return 0; }
     if (_dx_plain(S, sid) == 0) { return 0; }
     if (_hl_dstep(_ps_step(GPSC(S)), STRUCTSZ(S, sid - 1)) == 0) { return 0; }
@@ -1059,7 +1059,7 @@ fn _dsr_judge(S, a, e, from, na, ne): i64 {
     if (_ps_pinned(w) == 1) {
         if (_pp_sid(S, _ps_pin(w)) == _dsr_sid) { return 0; }   # a `*Q` slot of Q itself: B7-1c's copy, not this rule
     } else {
-        if (_hl_dpsid(S, a, e) > 0) { return 0; }   # a struct pointee: `_dst_struct`'s
+        if (_hl_dpsid_p(S, a, e) > 0) { return 0; }   # a struct pointee: `_dst_struct`'s
         if (_ps_vdesc(w) != 0) { return 0; }
     }
     if (_dsr_tdep(S, a, e, from) == 1) { return 0; }
@@ -1068,7 +1068,7 @@ fn _dsr_judge(S, a, e, from, na, ne): i64 {
 # `_dsr_judge`'s untyped operand [a, e): refused unless its pointee is a struct or, in a generic's base parse, it may be
 # typed by the type parameter (`_dsr_tdep`). 1 = refused. CHANGELOG [6.7.17]
 fn _dsr_untyped(S, a, e, from, na, ne): i64 {
-    if (_hl_dpsid(S, a, e) > 0) { return 0; }
+    if (_hl_dpsid_p(S, a, e) > 0) { return 0; }
     if (_dsr_tdep(S, a, e, from) == 1) { return 0; }
     return _dsr_err(S, na, ne, 0, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
 }
