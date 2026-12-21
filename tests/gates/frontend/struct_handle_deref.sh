@@ -70,10 +70,11 @@
 #      global, a capture) in each slot; P7 a 1-word and a 4-byte struct; P8 a struct with a `Str` field. Each took the
 #      record's first word (the declarations warned). RED before. P5 the `s: *P3` argument passed p already (a
 #      regression row). Kept: PK1 `*p` into an inline P3 copies, an untyped `var x = *p;` is the first word; PK2 an
-#      ASSIGNMENT into a `*P3` — a local, a parameter, a global, a `*P3` field, through a `**P3`, a handle's `*q` —
-#      copies the record into the pointee, as `h = l` does (6.7.11's ST-2; 6.7.17's D14, the user's, for the field and
-#      the slot through a `**P3`); PK3 `var h: *P2 = *p;` of a `*P3` warns and takes the first word, PK4 / PK5
-#      `W2 { *p, 1 }` and `idb(*p)` into a `*P2` are refused (regression rows, green before).
+#      ASSIGNMENT into a `*P3` — a local, a parameter, a global, a `*P3` field, through a `**P3` (`*pd = *p`), through
+#      a `***P3` (`**ppf = *p`), a handle's `*q` — copies the record into the pointee, as `h = l` does (6.7.11's ST-2;
+#      6.7.17's D14, the user's, for the field and the slots through a `**P3` / `***P3`); PK3 `var h: *P2 = *p;` of a
+#      `*P3` warns and takes the first word, PK4 / PK5 `W2 { *p, 1 }` and `idb(*p)` into a `*P2` are refused
+#      (regression rows, green before).
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -695,13 +696,19 @@ fn main(): i64 {
     var pd: **P3 = &d;
     *pd = *p;
     r = r + (d == d0) * (d.x == 10);
+    var f: *P3 = rawq();
+    var f0 = f;
+    var pf: **P3 = &f;
+    var ppf: ***P3 = &pf;
+    **ppf = *p;
+    r = r + (f == f0) * (f.x == 10);
     var e: *P3 = rawq();
     var e0 = e;
     e = *q;
     r = r + (e == e0) * (e.x == 10);
-    return r + ap(rawq(), p) + 36;
+    return r + ap(rawq(), p) + 35;
 }'
-runs PK2 42 "kept: an assignment into a *P3 (a local, a parameter, a global, a *P3 field, through a **P3; *q of a handle) copies the record into its pointee, as h = l (6.7.11's ST-2; 6.7.17's D14; a regression row)"
+runs PK2 42 "kept: an assignment into a *P3 (a local, a parameter, a global, a *P3 field, through a **P3, through a ***P3 (**ppf = *p); *q of a handle) copies the record into its pointee, as h = l (6.7.11's ST-2; 6.7.17's D14; a regression row)"
 psrc PK3 'fn main(): i64 { alloc_init(); var p: *P3 = mkp(); var h: *P2 = *p; return (h == 10) + 41; }'
 rows=$((rows + 1))
 for leg in $(legs); do

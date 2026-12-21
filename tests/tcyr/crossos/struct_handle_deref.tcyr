@@ -303,6 +303,13 @@ fn run_psd(): i64 {
     d = *p;
     assert_eq(d, d0, "d = *p into a *P3 copies into its pointee, as d = l (6.7.11, kept)");
     assert_eq(d.x, 10, "... the record copied");
+    var f: *P3 = mkq(0);
+    var f0 = f;
+    var pf: **P3 = &f;
+    var ppf: ***P3 = &pf;
+    **ppf = *p;
+    assert_eq(f, f0, "**ppf = *p through a ***P3 copies into the pointee, f not rebound (6.7.17's D14, kept)");
+    assert_eq(f.x, 10, "... the record copied through the ***P3");
     return 0;
 }
 var GS: Str = Str { "hello", 5 };
