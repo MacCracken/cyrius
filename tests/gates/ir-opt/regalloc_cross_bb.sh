@@ -43,10 +43,14 @@
 # a time; `_ra_scan_aligned` (parse/fn/body_pass.cyr) proves each match is an instruction with the loop finder's walk,
 # and bars every candidate of a fn the walk cannot read to its end. Axis 7: an instruction's last byte 0x48 joined to
 # a 32-bit move (`add rax, 0x48; mov [rbp+d], eax`) reads as a 64-bit store, and its rewrite gave `add rax, 0x49; mov
-# esp, eax` — a SIGSEGV through 6.7.24 — in a plain fn, in one holding an x87 instruction and in one holding an AVX
-# instruction (run only where the CPU has AVX2; NOT RUN by name elsewhere). Each the oracle (the picker off) and 43.
-# Axis 6: the walk steps over x87, which the length decoder does not read (x86/decode.cyr `_rasl_x87_len`), so a fn
-# calling f64_ln keeps its locals in registers. Their mutants: tests/data/mutants/regalloc_literal_bytes.txt.
+# esp, eax` — a SIGSEGV through 6.7.24 — in a plain fn, in one holding an x87 instruction, in one holding an AVX
+# instruction (run only where the CPU has AVX2; NOT RUN by name elsewhere) and in one the walk cannot read (65 switch
+# tables, past `_dw_begin`'s 64: every candidate barred). Each the oracle (the picker off) and 43. Axis 6: the walk
+# steps over x87 and VEX, which the length decoder does not read (x86/decode.cyr `_rasl_xlen`), so a fn holding one
+# keeps its locals in registers — x87 (f64_ln), and VEX in each length shape the backend emits: C5 with vzeroupper's
+# missing ModR/M (f64v256_add), map 0F's imm8 (f64v256_abs's vpsrlq), C4 map 0F38 (f64v256_scale's vbroadcastsd), C4
+# map 0F3A's imm8 (f64v256_dot's vextractf128); a wrong length desyncs the walk and bars them all (static: these are
+# compiled, not run). Their mutants: tests/data/mutants/regalloc_literal_bytes.txt.
 set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -240,17 +244,53 @@ check "and the shared answer is the correct one" 135 "$(ran "$D/x87_off.bin")"
 if od -An -v -tx1 "$D/x87.bin" 2>/dev/null | tr -d ' \n' | grep -q 'd9edd9c9d9f1'; then
     check "premise: the fn holds an x87 instruction" "yes" "yes"
 else check "premise: the fn holds an x87 instruction" "yes" "no"; fi
-fm_on=$(frame_movs "$D/x87.bin")
-fm_off=$(frame_movs "$D/x87_off.bin")
-echo "    frame accesses: regalloc ON=$fm_on  OFF=$fm_off"
-if [ -s "$D/x87.bin" ] && [ "$fm_on" -lt "$fm_off" ]; then
-    check "a fn holding an x87 instruction keeps its locals in registers" "yes" "yes"
-else check "a fn holding an x87 instruction keeps its locals in registers" "yes" "no"; fi
+# Each probe below is the x87 one's fn with its f64_ln line swapped for an AVX kernel, so each must take as many frame
+# accesses out as the twin with NO such line (`plain`): a walk that went out of step and came back would still read
+# the fn to its end, but miss a real move and bar its local — fewer taken out. Derived, never quoted.
+sed 's/^    LN = f64_ln(f64_from(n));$/    LN = 0.0;/' "$D/x87.cyr" > "$D/plain.cyr"
+"$CC" < "$D/plain.cyr" > "$D/plain.bin" 2>/dev/null || true
+CYRIUS_REGALLOC_PICKER_CAP=0 "$CC" < "$D/plain.cyr" > "$D/plain_off.bin" 2>/dev/null || true
+k_twin=$(( $(frame_movs "$D/plain_off.bin") - $(frame_movs "$D/plain.bin") ))
+if [ -s "$D/plain.bin" ] && [ "$k_twin" -gt 0 ]; then check "premise: the twin without an x87 / AVX line keeps its locals ($k_twin)" "yes" "yes"
+else check "premise: the twin without an x87 / AVX line keeps its locals ($k_twin)" "yes" "no"; fi
+kept_regs() {   # kept_regs <label> <on.bin> <off.bin>: as many frame accesses taken out as the twin's
+    k_on=$(frame_movs "$2"); k_off=$(frame_movs "$3")
+    echo "    frame accesses: regalloc ON=$k_on  OFF=$k_off  (the twin takes out $k_twin)"
+    if [ -s "$2" ] && [ $((k_off - k_on)) -eq "$k_twin" ]; then check "$1" "yes" "yes"; else check "$1" "yes" "no"; fi
+}
+kept_regs "a fn holding an x87 instruction keeps its locals in registers" "$D/x87.bin" "$D/x87_off.bin"
+# The probes include nothing (the kernels and f64_ln are builtins): `frame_movs` counts the whole binary, so a library
+# fn's picks would hide whether THIS fn kept its registers.
+vex_probe() {   # vex_probe <name> <the line holding the AVX kernel>: compiled ON and OFF, not run
+    { echo 'var AV: f64[8];'
+      echo 'var AW: f64[8];'
+      echo 'var LN: f64 = 0.0;'
+      echo 'fn t(n: i64): i64 {'
+      echo '    var acc = 0;'
+      echo '    var i = 0;'
+      echo "    $2"
+      echo '    while (i < n) {'
+      echo '        acc = acc + i * 3;'
+      echo '        i = i + 1;'
+      echo '    }'
+      echo '    return acc;'
+      echo '}'
+      echo 'syscall(60, t(10) & 255);'; } > "$D/$1.cyr"
+    "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2>/dev/null || true
+    CYRIUS_REGALLOC_PICKER_CAP=0 "$CC" < "$D/$1.cyr" > "$D/$1_off.bin" 2>/dev/null || true
+}
+vex_probe vadd 'f64v256_add(&AW, &AV, &AV, 4);'
+kept_regs "a fn holding f64v256_add (C5, vzeroupper) keeps its locals in registers" "$D/vadd.bin" "$D/vadd_off.bin"
+vex_probe vabs 'f64v256_abs(&AW, &AV, 4);'
+kept_regs "a fn holding f64v256_abs (map 0F imm8) keeps its locals in registers" "$D/vabs.bin" "$D/vabs_off.bin"
+vex_probe vscale 'f64v256_scale(&AW, &AV, f64_from(3), 4);'
+kept_regs "a fn holding f64v256_scale (C4, map 0F38) keeps its locals in registers" "$D/vscale.bin" "$D/vscale_off.bin"
+vex_probe vdot 'LN = f64v256_dot(&AW, &AV, 4);'
+kept_regs "a fn holding f64v256_dot (C4, map 0F3A imm8) keeps its locals in registers" "$D/vdot.bin" "$D/vdot_off.bin"
 
 # ── AXIS 7 (6.8.0): an instruction's last byte joined to a 32-bit move is no move.
 straddle_probe() {   # straddle_probe <name> <a line put in the fn before x's first store>
-    { echo 'include "lib/simd.cyr"'
-      echo 'var AV: f64[4];'
+    { echo 'var AV: f64[4];'
       echo 'var AW: f64[4];'
       echo 'var LN: f64 = 0.0;'
       echo 'fn h(v: i64): i64 { return v + 1; }'
@@ -284,6 +324,23 @@ if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
 else
     echo "  NOT RUN: an instruction's tail in a fn holding an AVX instruction — no AVX2 on this CPU"
 fi
+# A fn the walk cannot read: more switch jump tables than `_dw_begin` follows (64), so every candidate is barred.
+sw=''
+j=0
+while [ $j -lt 65 ]; do
+    sw="$sw    switch (p) { case 0: { s = s + 1; } case 1: { s = s + 2; } case 2: { s = s + 3; } case 3: { s = s + 4; } }
+"
+    j=$((j + 1))
+done
+straddle_probe tailsw "var s = 0;
+$sw    a = a + s;"
+check "an instruction's tail in a fn the walk cannot read (65 switch tables) (regalloc ON agrees with OFF)" \
+  "$(ran "$D/tailsw_off.bin")" "$(ran "$D/tailsw.bin")"
+check "and the shared answer is the correct one" 43 "$(ran "$D/tailsw_off.bin")"
+# ANTI-VACUOUS: the fn really is one the walk gives up on — its candidates all barred, so no register given out.
+if [ -s "$D/tailsw.bin" ] && [ "$(frame_movs "$D/tailsw.bin")" = "$(frame_movs "$D/tailsw_off.bin")" ]; then
+    check "premise: the 65-switch fn's candidates are all barred (no frame access removed)" "yes" "yes"
+else check "premise: the 65-switch fn's candidates are all barred (no frame access removed)" "yes" "no"; fi
 
 # ── AXIS 4: the capstone. A compiler this pass rewrote must still reproduce itself
 # byte-identically — the strongest statement available, on the largest program in the tree.

@@ -9,14 +9,14 @@
 # byte joined to the next instruction spells one too: `add rax, 0x48` (48 83 C0 48) then the 32-bit store
 # `mov [rbp+d], eax` (89 85 d32) reads as a 64-bit store of that local, and its rewrite put the REX in the add's
 # immediate: `add rax, 0x49; mov esp, eax`, a SIGSEGV. Since 6.8.0 a match counts only where an instruction starts
-# (`_ra_scan_aligned`; the walk steps over x87); a fn the walk cannot read to its end bars every candidate.
+# (`_ra_scan_aligned`; the walk steps over x87 and VEX); a fn the walk cannot read to its end bars every candidate.
 #
 # Each row puts such bytes in a fn whose locals the picker takes: a constant at the immediate's first and second
 # byte, as a store and as a load, as an integer and as a float's bits; an instruction's tail joined to a 32-bit move,
-# also in a fn holding an x87 instruction; and both in a fn holding an AVX instruction the decoder cannot walk. The
-# constants' displacements are this target family's (x86: five callee-saved registers, then the locals from
-# [rbp-0x30]); the tail rows need none. Every other target must give the same values. In this directory so every
-# cross-OS leg runs it. CHANGELOG [6.8.0]
+# also in a fn holding an x87 instruction; and both in a fn holding an AVX instruction the length decoder cannot
+# read. The constants' displacements are this target family's (x86: five callee-saved registers, then the locals
+# from [rbp-0x30]); the tail rows need none. Every other target must give the same values. In this directory so
+# every cross-OS leg runs it. CHANGELOG [6.8.0]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -87,10 +87,11 @@ fn straddle_x87(p: i64): i64 {
     return a;
 }
 #endif
-# Fns holding AVX instructions (f64v256_add's loop, emitted in place), which the length decoder cannot walk: every
-# candidate is barred there. Compiled on every target and run where the CPU has AVX (cass's Celeron has none: an
-# illegal instruction there). `straddle_avx` is `straddle` with the AVX line: RED (SIGSEGV) through 6.7.24, and while
-# a failed walk barred only a local with a match inside a `movabs` immediate.
+# Fns holding AVX instructions (f64v256_add's loop, emitted in place), which the length decoder cannot read: the count
+# walk steps over VEX (x86/decode.cyr `_rasl_xlen`). Compiled on every target and run where the CPU has AVX (cass's
+# Celeron has none: an illegal instruction there). `straddle_avx` is `straddle` with the AVX line: RED (SIGSEGV)
+# through 6.7.24, and while a fn holding one barred only a local with a match inside a `movabs` immediate. (A fn the
+# walk cannot read at all — past 64 switch tables — bars every candidate: tests/gates/ir-opt/regalloc_cross_bb.sh.)
 var AV: f64[4];
 var AW: f64[4];
 fn with_avx(n: i64): i64 {
@@ -129,10 +130,10 @@ var avx = 1;
 avx = simd_has_avx2();
 #endif
 if (avx == 1) {
-    assert_eq(with_avx(3), 0x7FFFFFFF + 32 + 0x400, "in a fn the length decoder cannot walk");
-    assert_eq(straddle_avx(5), 43, "an instruction's tail in a fn the length decoder cannot walk");
+    assert_eq(with_avx(3), 0x7FFFFFFF + 32 + 0x400, "a constant in a fn holding an AVX instruction");
+    assert_eq(straddle_avx(5), 43, "an instruction's tail in a fn holding an AVX instruction");
 } else {
-    assert_skip("in a fn the length decoder cannot walk (no AVX on this CPU)");
-    assert_skip("an instruction's tail in a fn the length decoder cannot walk (no AVX on this CPU)");
+    assert_skip("a constant in a fn holding an AVX instruction (no AVX on this CPU)");
+    assert_skip("an instruction's tail in a fn holding an AVX instruction (no AVX on this CPU)");
 }
 var r = assert_summary();

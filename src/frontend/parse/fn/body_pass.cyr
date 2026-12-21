@@ -634,10 +634,10 @@ fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
 # and the rewrite's REX landed in the add's immediate (`add rax, 0x49; mov esp, eax`). So the loop finder's walk
 # (RA_SCAN_LOOPS, x86/decode.cyr; `_ra_count_walk`) counts the same moves at instruction starts only: when its total
 # is the byte scan's (`_ra_plain_all`), no match lies inside or across another instruction; when not (rare), a
-# second walk counts them per local, and a local whose two counts differ is barred (the walk steps over x87, which
-# the length decoder does not read: `_rasl_x87_len`). A fn the walk cannot read to its end (an AVX instruction, more
-# than 64 switch tables) bars EVERY candidate: there a match cannot be told from a constant's bytes or an
-# instruction's tail. tests/tcyr/crossos/regalloc_literal_bytes.tcyr. CHANGELOG [6.8.0]
+# second walk counts them per local, and a local whose two counts differ is barred (the walk steps over x87 and VEX,
+# which the length decoder does not read: `_rasl_xlen`). A fn the walk cannot read to its end (more than 64 switch
+# tables, an instruction neither reads) bars EVERY candidate: there a match cannot be told from a constant's bytes or
+# an instruction's tail. tests/tcyr/crossos/regalloc_literal_bytes.tcyr. CHANGELOG [6.8.0]
 var _ra_acnt = 0;
 var _ra_plain_all = 0;   # the byte scan's plain moves with a negative displacement, every local's (`_ra_scan_refs`)
 var _ra_posb = 0;        # the positions RA_SCAN_LOOPS writes in mode 2 (`_rasl_pos`), `_ra_posc` of them
