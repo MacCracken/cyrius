@@ -79,6 +79,13 @@
 #      (handle.cyr), asked beside `_gs_sval_big` by `_gs_sres_big` and `_gs_tval_big`: G1-G6 the i64 call refused (*generic
 #      'dg' has no i64 (or other scalar) instance*), G7 the P3-only generic runs with no warning. Each RED before. Kept:
 #      GK1 a T-typed field (`b.v` of a `*Bx<T>`) is no stub; GK2 an 8-byte field keeps its word at T = i64.
+#      G8-G17 (6.8.0 fval review) the receivers the scan's reader (`_gs_recv_sid`) left untyped, each the first word at
+#      T = i64, silently: a `*O` GLOBAL (`GP.s`, `Bx<T> { GP.s, 1 }`, `GPQ.dup()` of a `*P3` global's method), a
+#      dereference head `(*GP).s` / `((*GP)).s`, a known `&f` call (`fncall0(&gpo).s`, `callptr(&gpo).s`,
+#      `fncall0(&gpo).sv()`), a `var lp: *O` LOCAL's `lp.s`, a stepped pointer `(GP + 0).s` — typed as a `p: *O`
+#      parameter is (`_gs_recv_pnm`, `_gs_recv_kf`, `_gs_recv_step`), each refused at T = i64. Kept: GK3 each at T = P3
+#      is the struct; GK4 at T = i64 `GP + 1` (an operand steps the pointer, even beside an `O_add`: only a receiver
+#      before a `.` is typed), an 8-byte `GP.m` and word fields stay words.
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -116,6 +123,12 @@
 #   M-FG1 `_gs_tval_big` without `_gs_sfld_big`           -> G3
 #   M-FG2 `_gs_sres_big` without it                       -> G4
 #   M-FG3 `_gs_sfld_big` without the 8-byte test          -> GK2
+#   the review fix's parent (e1b687818, this gate laid over it) -> RED: G8-G17 on every leg (GK3, GK4 green)
+#   M-FG4 `_gs_recv_sid` without the `*S` local / global arm -> G8
+#   M-FG5 `_gs_recv_call` without the known `&f` arm     -> G10
+#   M-FG6 `_gs_recv_wrap` without the stepped pointer    -> G15
+#   M-FG7 `_gs_recv_pnm` reading no local                -> G14
+#   M-FG8 `_gs_recv_dot` typing an operand too           -> GK4
 # mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F9b "
 # mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, sid, start, ann); }" => "{ return 0; }" -> "F9a "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
@@ -142,6 +155,11 @@
 # mutant: M-FG1 src/frontend/parse/decl/handle.cyr _gs_tval_big "    if (_gs_sfld_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }" => "" -> "G3 "
 # mutant: M-FG2 src/frontend/parse/fn/generic.cyr _gs_sres_big "    if (_gs_sfld_big(S, fi, j, e) == 1) { return 1; }" => "" -> "G4 "
 # mutant: M-FG3 src/frontend/parse/decl/handle.cyr _gs_sfld_big "    return _rcv_big(S, ft);" => "    return 1;" -> "GK2 "
+# mutant: M-FG4 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    if (sid == 0) { if (_gs_recv_dot(S, r) == 1) { sid = _gs_recv_pnm(S, a, r); } }" => "" -> "G8 "
+# mutant: M-FG5 src/frontend/parse/fn/generic.cyr _gs_recv_call "    if (kf >= 0) { return _gs_recv_kf(S, kf); }" => "" -> "G10 "
+# mutant: M-FG6 src/frontend/parse/fn/def.cyr _gs_recv_wrap "        if (s > 0) { return s; }\n    }" => "    }" -> "G15 "
+# mutant: M-FG7 src/frontend/parse/fn/generic.cyr _gs_recv_pnm "    if (TOKTYP(S, d + 1) != 49) { return 0; }" => "    return 0;" -> "G14 "
+# mutant: M-FG8 src/frontend/parse/fn/generic.cyr _gs_recv_dot "    if (TOKTYP(S, k) == 41) { return 1; }\n    return 0;" => "    return 1;" -> "GK4 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -638,8 +656,51 @@ runs GK1 42 "kept: a T-typed field b.v of a *Bx<T> through : T is no stub (a reg
 gsrc GK2 'fn g1<T>(x: T): T { return GO.m; }
 fn main(): i64 { return g1<i64>(1) * 14; }'
 runs GK2 42 "kept: an 8-byte field (GO.m, a P1) through : T keeps its word at T = i64 (a regression row)"
+GX='var GP: *O = &GO;
+var GQ: P3 = P3 { 7, 8, 9 };
+var GPQ: *P3 = &GQ;
+impl P3 { fn dup(self): P3 { var t: P3 = *self; return t; } }
+impl O { fn sv(self): P3 { var t: P3 = self.s; return t; } }
+'
+# gx <name> <generic> <what>: the generic on line 28 after GX, then a main calling it at T = i64 (line 29); refused there
+gx() {
+    printf '%s%s%s\nfn main(): i64 { var a = rg<i64>(); return 0; }\nsyscall(60, main());\n' "$GH" "$GX" "$2" > "$T/$1.cyr"
+    refused "$1" "29:34: generic 'rg' $NI" "$3"
+}
+gx G8 'fn rg<T>(): T { return GP.s; }' "return GP.s; (GP a *O global) through : T at T = i64 (the field's first word before, silently)"
+gx G9 'fn rg<T>(): T { return (*GP).s; }' "return (*GP).s; (a dereference head)"
+gx G10 'fn rg<T>(): T { return fncall0(&gpo).s; }' "return fncall0(&gpo).s; (a known &f call's field)"
+gx G11 'fn rg<T>(): *T { return callptr(&gpo).s; }' "return callptr(&gpo).s; through a *T"
+gx G12 'fn rg<T>(): i64 { var b: Bx<T> = Bx<T> { GP.s, 1 }; return b.n; }' "Bx<T> { GP.s, 1 } at T = i64"
+gx G13 'fn rg<T>(): T { return GPQ.dup(); }' "return GPQ.dup(); (GPQ a *P3 global: the method's P3 result)"
+gx G14 'fn rg<T>(): T { var lp: *O = &GO; return lp.s; }' "return lp.s; of a var lp: *O local"
+gx G15 'fn rg<T>(): T { return (GP + 0).s; }' "return (GP + 0).s; (a *O stepped)"
+gx G16 'fn rg<T>(): T { return fncall0(&gpo).sv(); }' "return fncall0(&gpo).sv(); (a known &f call's method)"
+gx G17 'fn rg<T>(): *T { var y: *T = ((*GP)).s; return y; }' "var y: *T = ((*GP)).s; (a wrapped dereference)"
+printf '%s%s%s\n' "$GH" "$GX" 'fn r1<T>(): T { return GP.s; }
+fn r2<T>(): T { return (*GP).s; }
+fn r3<T>(): T { return fncall0(&gpo).s; }
+fn r4<T>(): *T { return callptr(&gpo).s; }
+fn r5<T>(): i64 { var b: Bx<T> = Bx<T> { GP.s, 1 }; return b.v.y; }
+fn r6<T>(): T { return GPQ.dup(); }
+fn r7<T>(): T { var lp: *O = &GO; return lp.s; }
+fn r8<T>(): T { return (GP + 0).s; }
+fn r9<T>(): T { return fncall0(&gpo).sv(); }
+fn main(): i64 {
+    var t = r1<P3>().y + r2<P3>().y + r3<P3>().y + r4<P3>().y + r5<P3>() + r6<P3>().y + r7<P3>().y + r8<P3>().y;
+    return t + r9<P3>().y - 30;
+}
+syscall(60, main());' > "$T/GK3.cyr"
+runs GK3 42 "kept: each of G8-G16's generics at T = P3 is the struct (or its address through *T), as before"
+printf '%s%s%s\n' "$GH" "$GX" 'fn O_add(a: O, b: O): O { var t: O = O { 1, 2, 3, 4, 5, 6, 7 }; return t; }
+fn k1<T>(): T { var y: T = GP + 1; return y - GP; }
+fn k2<T>(): T { return GP.m; }
+fn k3<T>(): T { var lp: *O = &GO; return lp.k + fncall0(&gpo).k + (GP + 0).k; }
+fn main(): i64 { return k1<i64>() + k2<i64>() + k3<i64>() - 20; }
+syscall(60, main());' > "$T/GK4.cyr"
+runs GK4 42 "kept: at T = i64 a *O global stepped as an operand (GP + 1, no dispatch), an 8-byte field (GP.m) and word fields through a *O local, a known &f call and a stepped pointer stay words"
 
-FLOOR=61
+FLOOR=81
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once; a struct call into a *S element of its own struct is refused; the D1 stub reads a struct-typed field ($skips legs skipped)"

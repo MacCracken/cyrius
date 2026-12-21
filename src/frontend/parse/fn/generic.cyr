@@ -969,7 +969,52 @@ fn _gs_recv_sid(S, fi, a, r, dep): i64 {
     if (gl > 0) { return gl; }
     var sid = _tok_name_sid(S, a, r, TOKVAL(S, r));
     if (sid == 0) { sid = _gs_iself(S, fi, a, r); }
+    if (sid == 0) { if (_gs_recv_dot(S, r) == 1) { sid = _gs_recv_pnm(S, a, r); } }   # 6.8.0: a `*S` local / global
     return sid;
+}
+# ⛔ 6.8.0 (the fval review; met beside a34, older than 6.8.0) — A RECEIVER THROUGH A `*S` LOCAL OR GLOBAL, A KNOWN `&f`
+# CALL OR A STEPPED POINTER WAS UNTYPED, where a `p: *S` parameter's is S (`_tok_decl_sid`): at T = i64 the D1 stub scan
+# (6.7.16's D1, the user's) let `return GP.s;` / `(*GP).s` / `lp.s` (`var lp: *O`) / `fncall0(&gpo).s` /
+# `callptr(&gpo).s` / `(GP + 0).s` through `: T` or `: *T`, `Bx<T> { GP.s, 1 }` and `return GPQ.dup();` (GPQ a `*P3`
+# global) hand the struct's FIRST WORD to the instance, silently. Typed now as the parameter is: the NAME `r` of a
+# `*S` declared `var x: *S` or a global's `*S` (no `**S`) — S, only as a receiver (`.` after it or after the wraps
+# that close on it; an operator's operand steps the pointer, no dispatch), else 0. A parameter's is `_tok_name_sid`'s.
+# CHANGELOG [6.8.0]
+fn _gs_recv_pnm(S, a, r): i64 {
+    var noff = TOKVAL(S, r);
+    var d = _tok_name_decl(S, a, r, noff);
+    if (d < 0) { return _gs_gptr_sid(S, noff); }
+    if (TOKTYP(S, d + 1) != 49) { return 0; }
+    if (TOKTYP(S, d + 2) != 8) { return 0; }
+    if (TOKTYP(S, d + 3) != 2) { return 0; }
+    return FINDSTRUCT(S, TOKVAL(S, d + 3));
+}
+# ... a `*S` GLOBAL `noff` (no declaration of the unit reaches it, nor a rebinding): S; a `**S` (its pin) none.
+fn _gs_gptr_sid(S, noff): i64 {
+    if (_rbn_has(S, _gs_open, noff) == 1) { return 0; }
+    var gvi = _findvar_core(S, noff);
+    if (gvi < 0) { return 0; }
+    if (_ps_pinned(_gv_ptr_word(S, gvi)) == 1) { return 0; }
+    return _gv_ptr_sid(S, gvi);
+}
+# 1 = the token after `r` (past the `)`s of wraps that close on it) is a `.`: `r` is a receiver.
+fn _gs_recv_dot(S, r): i64 {
+    var k = r + 1;
+    while (TOKTYP(S, k) == 11) { k = k + 1; }
+    if (TOKTYP(S, k) == 41) { return 1; }
+    return 0;
+}
+# ... the inside [b, e) of a receiver's wrap `(p + k)` / `(p - k)`, p a `*S` parameter, local or global: S (the pointer
+# stepped, `p + n` n records on, 6.7.15's D23 A); else 0.
+fn _gs_recv_step(S, a, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (e < b + 3) { return 0; }
+    if (TOKTYP(S, b) != 2) { return 0; }
+    var op = TOKTYP(S, b + 1);
+    if (op != 6) { if (op != 7) { return 0; } }
+    if (_gs_rebound_at(S, _gs_open, b) == 1) { return 0; }
+    return _gs_recv_pnm(S, a, b);
 }
 # The struct field `noff` of struct sid holds: an inline struct field's type, a `*T` field's T, else 0
 # (`_gsc_chain`'s hop).
@@ -988,6 +1033,8 @@ fn _gs_fld_sid(S, sid, noff): i64 {
 fn _gs_recv_call(S, fi, a, r, dep): i64 {
     var o = _tok_open_back(S, r);
     if (o < 2) { return 0; }
+    var kf = _icall_fti(S, o - 1);   # 6.8.0 (the fval review): `fncall0(&gpo)`, `callptr(&gpo, ..)` — gpo's
+    if (kf >= 0) { return _gs_recv_kf(S, kf); }
     if (TOKTYP(S, o - 1) != 2) { return _gs_recv_wrap(S, fi, a, o, r, dep); }
     var cfi = 0 - 1;
     if (TOKTYP(S, o - 2) == 41) {
@@ -1001,6 +1048,12 @@ fn _gs_recv_call(S, fi, a, r, dep): i64 {
         if (cfi < 0) { return 0; }
         if (GFTP(S, cfi) != 0) { return _gs_rcall_g(S, a, o - 1, cfi); }   # 6.7.16: a generic call at its binding
     }
+    if (cfi < 0) { return 0; }
+    return _gs_ret_sid(S, cfi);
+}
+# ... the struct a known `&f` callee (its name at token kf) returns, as a free call's (`_gs_ret_sid`).
+fn _gs_recv_kf(S, kf): i64 {
+    var cfi = FINDFN(S, TOKVAL(S, kf));
     if (cfi < 0) { return 0; }
     return _gs_ret_sid(S, cfi);
 }
