@@ -283,6 +283,7 @@
 # mutant: M-SWA21 src/frontend/parse/fn/generic.cyr _gs_top_op "t == 2 || t == 1 || t == 137" => "t == 2 || t == 1" -> "SWAT return callptr(&mk);"
 # mutant: M-SWA22 src/frontend/parse/fn/generic.cyr _gs_top_op "            if (prev == 0) { if (t != 8) { return 0 - 1; } }" => "            if (prev == 0) { return 0 - 1; }" -> "SWAT return *p + *p;"
 # mutant: M-SWA23 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    return _gs_dx_sid(S, fi, lo, op, 0);" => "    return 0;" -> "SWAT return **pp + GL;"
+# mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }" => "r = i; done = 1;" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
 # mutant: M-SP2 src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "SP0 the filed repro"
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
@@ -2530,6 +2531,27 @@ fn main(): i64 { var r = g<P3>(GL); return 0; }
 syscall(60, main());
 ' one
 done
+# SWAO (6.8.0, met beside a36) — A NAME INSIDE A `var` THAT DECLARES IT AGAIN IS THE ONE AROUND IT, as the parser binds
+# it (after the initialiser): the token scans (`_tok_name_decl`) stopped at the declaration being written, so `var l: P3
+# = l;` in an inner block, and `var o: P3 = o.s;`, were typed by themselves and l's first word went to the T = i64
+# instance. RED (the generic halves) with the walk as it was; SWAOK the same at T = P3 and a word's own redeclaration.
+while IFS= read -r e; do swa "SWAO $e" "$e"; done <<'EOF'
+var l: P3 = GL; if (c) { var l: P3 = l; return l; } return 0;
+var l = GL; if (c) { var l = l; return l; } return 0;
+var l: P3 = GL; if (c) { var l = l.dup(); return l; } return 0;
+if (c) { var q: P3 = q; return q; } return 0;
+if (c) { var p: P3 = p; return p; } return 0;
+if (c) { var GL: P3 = GL; return GL; } return 0;
+if (c) { var o: P3 = o.s; return o; } return 0;
+EOF
+accept "SWAOK kept: a word's own redeclaration, and T = P3's" "$SWAP"'fn k1<T>(x: T): T { var l = 5; if (x) { var l = l + 1; return l; } return 0; }
+fn k2<T>(p: *P3): *T { if (p) { var p = p; return p; } return 0; }
+fn k3<T>(x: T, c: i64): T { var l: P3 = GL; if (c) { var l: P3 = l; l.y = 30; return l; } return l; }
+fn main(): i64 { var r: P3 = k3(GL, 1); return (k1(1) == 6) + (k2<i64>(&GL) == &GL) + r.y + (GL.y == 8) + 9; }
+syscall(60, main());
+' 42 'fn main(): i64 { return 42; }
+syscall(60, main());
+'
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -3508,8 +3530,8 @@ echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals,
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 1750 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1750"; exit 1
+if [ $((nrefuse + naccept)) -lt 1793 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1793"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
