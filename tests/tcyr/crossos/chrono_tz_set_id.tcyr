@@ -12,8 +12,9 @@
 #   C2  with the bit: tz_load is the system's zone, and a name is not looked up under TZDIR
 #   C3  (Linux) the same once the child gave its group id back (real == effective): AT_SECURE alone
 #       still says so
-# What cannot run is named: no second group, a filesystem that ignores the bit (nosuid), a runner
-# that starts no child (qemu-user), and the targets with no set-id files (Windows, agnos, cx).
+# What cannot run is named: no second group (or one chgrp cannot give: a user namespace), a filesystem that
+# ignores the bit (nosuid), a runner that starts no child (qemu-user), and the targets with no set-id files
+# (Windows, agnos, cx).
 # MUTATION: _ctz_privileged answering 0 -> C2 and C3 RED; its auxv_get line removed -> C3 RED; its id
 # checks removed -> C2 RED on macOS (which has no AT_SECURE). The child reads its own ids: until it did,
 # the first and the last of these read as a filesystem that ignores the bit.
@@ -160,15 +161,24 @@ fn si_all(): i64 {
             vec_push(a, "/usr/bin/chgrp");
             vec_push(a, g);
             vec_push(a, prog);
-            assert_eq(exec_vec(a), 0, "C (the second group)");
-            assert_eq(sys_chmod(prog, 1517), 0, "C (02755)");
-            var got = si_run(prog, "0", fix);
-            if (got == SI_OBEYED) { assert_skip("C2 this filesystem ignores the set-group-id bit (nosuid)"); }
-            else {
-                assert_eq(got, SI_REFUSED, "C2 a set-group-id program takes neither TZ nor TZDIR");
-                #ifdef CYRIUS_TARGET_LINUX
-                assert_eq(si_run(prog, "1", fix), SI_REFUSED, "C3 nor once its group ids are equal again (AT_SECURE)");
-                #endif
+            # A group `id -G` lists that this runner cannot give a file is a runner's limit, named like
+            # the others: in a user namespace mapping only the caller's ids, every other group reads as
+            # the overflow gid 65534 and chgrp answers EINVAL (6.8.0; it was a FAIL there).
+            var cg = exec_vec(a);
+            if (cg != 0) {
+                assert_skip("C2 this runner cannot give the copy its second group (chgrp refused)");
+            } else {
+                assert_eq(cg, 0, "C (the second group)");
+                assert_eq(sys_chmod(prog, 1517), 0, "C (02755)");
+                var got = si_run(prog, "0", fix);
+                if (got == SI_OBEYED) { assert_skip("C2 this filesystem ignores the set-group-id bit (nosuid)"); }
+                else {
+                    assert_eq(got, SI_REFUSED, "C2 a set-group-id program takes neither TZ nor TZDIR");
+                    #ifdef CYRIUS_TARGET_LINUX
+                    assert_eq(si_run(prog, "1", fix), SI_REFUSED,
+                      "C3 nor once its group ids are equal again (AT_SECURE)");
+                    #endif
+                }
             }
         }
     }
