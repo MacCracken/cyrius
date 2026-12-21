@@ -41,7 +41,9 @@
 #   F9  a temporary's field (`mk().s`: a call's, a method's, `(mk()).s`, `mkw().o.s`) into each slot is refused (a
 #       temporary, as 6.7.13's D14 refuses the call): *cannot initialise 'h: \*P3' from 'mk().s', a field of the
 #       temporary result of 'mk()' - store it in a variable and take its field*; the return *... would dangle (return a
-#       handle: ...)*. F9f at top level the call's own refusal stays the one error (a regression row, green before).
+#       handle: ...)*. F9f at top level the call's own refusal stays the one error (a regression row, green before);
+#       F9h / F9i a method's result there (`GO.dup().s`: the zone's element, a declaration after a statement), whose
+#       first token is no call token the call's refusal marks — `_sfv_tmp_err`'s own top-level test keeps it one error.
 #   F10 another struct's field into the declaration is refused in D17's words (`GO.q`, a P2; `GO.m`, an 8-byte P1; in
 #       the zone), into a return over 8 B in a33's (`*P3`, `*u8`, `**P3`, a generic's base with a concrete `*P2`).
 #   F11 a NULL `*ON` head (`offsetof(ON, s)` 8): `var h: *P3 = o.s;`, `W { o.s, 1 }`, `((*o).s)`, a null `*ON` field's
@@ -93,7 +95,8 @@
 #   M-FS8 `_sfv_take` not escaping the frame             -> F3t
 #   M-FS9 `_spd_pvf` without typing the pointer          -> F5
 #   M-FS10 `_spd_flit` without the temporary's refusal   -> F9b
-#   M-FS11 `_sfv_tmp_err` at top level                   -> F9f
+#   M-FS11 `_sfv_tmp_err` at top level                   -> F9h (F9f stopped catching it at 8a7624c7d: the call's
+#          refusal marks `mk`, which `_tn_once` reads first; a method's `GO.dup().s` starts at GO)
 #   M-FS12 `_spd_fdecl` warning beside its refusal       -> F9a
 #   M-FS13 `_psv_rv_err` naming the chain's first name   -> F8a
 #   M-FS14 `_spd_fdecl` taking another struct's field    -> F10a
@@ -123,7 +126,7 @@
 # mutant: M-FS8 src/frontend/parse/decl/struct_copy.cyr _sfv_take "{ _fn_local_addr = 1; }" => "{ _fn_local_addr = 0; }" -> "F3t "
 # mutant: M-FS9 src/frontend/parse/decl/struct_copy.cyr _spd_pvf "    SPSC(S, ps);" => "" -> "F5 "
 # mutant: M-FS10 src/frontend/parse/decl/struct_copy.cyr _spd_flit "    if (_sfv_org(S, a, pe) == 2) { return _sfv_tmp_err(S, a, pe, ps, fnm); }" => "" -> "F9b "
-# mutant: M-FS11 src/frontend/parse/decl/struct_copy.cyr _sfv_tmp_err "    if (GINFN(S) != 1) { return 0; }" => "" -> "F9f "
+# mutant: M-FS11 src/frontend/parse/decl/struct_copy.cyr _sfv_tmp_err "    if (GINFN(S) != 1) { return 0; }" => "" -> "F9h "
 # mutant: M-FS12 src/frontend/parse/decl/struct_copy.cyr _spd_fdecl "        _ptr_refd_ti = ann;" => "" -> "F9a "
 # mutant: M-FS13 src/frontend/parse/decl/struct_copy.cyr _psv_rv_pn "    if (_psv_rvse > n) { return _sfv_pspan(S, n, _psv_rvse); }" => "" -> "F8a "
 # mutant: M-FS14 src/frontend/parse/decl/struct_copy.cyr _spd_fdecl "    if (t != sid) { return _agg_span_err(S, 0 - sid, 0 - t, TOKVAL(S, ann - 2), a, pe, TOKVAL(S, pe - 1)); }" => "    if (t != sid) { return 0; }" -> "F10a "
@@ -435,6 +438,14 @@ printf '%s%s\n' "$FH" 'alloc_init();
 var GH: *P3 = mk().s;
 syscall(60, 0);' > "$T/F9f.cyr"
 refused F9f "23:15: 'mk' returns a struct by value, and a struct result needs storage in a fn's frame" "top level after a statement: the call's own refusal is the one error"
+FD='impl O { fn dup(self): O { var l: O = O { 1, 2, 3, 4, 5, 6, 7 }; return l; } }'
+printf '%s%s\n%s\n' "$FH" "$FD" 'var GW: W = W { GO.dup().s, 1 };
+syscall(60, 0);' > "$T/F9h.cyr"
+refused F9h "23:20: 'O.dup' returns a struct by value, and a struct result needs storage in a fn's frame" "the zone's W { GO.dup().s, 1 }: the method's own refusal is the one error"
+printf '%s%s\n%s\n' "$FH" "$FD" 'alloc_init();
+var GH: *P3 = GO.dup().s;
+syscall(60, 0);' > "$T/F9i.cyr"
+refused F9i "24:18: 'O.dup' returns a struct by value, and a struct result needs storage in a fn's frame" "top level after a statement: var GH: *P3 = GO.dup().s; one error"
 fsrc F9g 'struct Box<T> { p: *T; n; }
 fn mkw(): WW { var l: WW = WW { 1, 2, 3, 4, 5, 6, 7, 8 }; return l; }
 fn main(): i64 { var b: Box<P3> = Box<P3> { mkw().o.s, 1 }; return 0; }'
