@@ -362,6 +362,27 @@ and `var h: *T = *p;` with `p: *Q`. Through 6.7.24 the T = i64 instance used the
 definition: a temporary at every T. Call it at a struct T, or return a value of T. One file in the cyrius repo changes bytes, none its run: tests/tcyr/crossos/struct_handle_deref.tcyr,
 whose `rxo<T>` (called only at a struct T) is a stub now; none in the twelve folded stdlib libraries (measured).
 
+#### An inline struct value into a literal's `*S` element or a `*S` return is its address; a frame's return stops compiling (a33)
+
+With `var GL: P3 = ..;`, a struct literal's `*P3` element `W { GL, 1 }` (named, `(GL)`, a nested leaf, a generic
+struct's `*T` at `T = P3`, in a fn and at top level) and `return GL;` from a fn returning `*P3` (an `#inline` fn's, a
+generic's at `T = P3`, a method's) now take GL's ADDRESS, as `var h: *P3 = GL;` and `ida(GL)` have since 6.7.17's D17.
+Through 6.7.24 both took GL's FIRST WORD as the pointer, silently (reading through it faulted). A local's or a by-value
+parameter's value into the element (`W { l, 1 }`) is its address in its own frame, as the declaration's is. These stop
+compiling:
+- a frame's value returned from a fn returning `*S` — `return l;` of a local, `return s;` of a by-value parameter,
+  `return (l);`, `return *(&l);` — *cannot return the inline P3 'l' from a fn returning \*P3 - it lives in this frame
+  and would dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q = l;)*: return a record that outlives the call
+  (the hint's heap copy), or declare the fn to return `P3`. (`return *(&l);` returned `&l`, a dangling pointer.)
+- a value over 8 B of another struct returned as a typed pointer — `return GQ;` (a `P2`) from a fn returning `*P3`, or
+  any struct value into a `*P2`, `**P3`, `*Str`, `*u8`, `*i64` return — *cannot return 'GQ', which is the struct 'P2',
+  from 'rp', which returns '\*P3' - return it from a fn returning '\*P2', or bind a field*, as the element already
+  refuses it. Write `return &GQ;` for a deliberate reinterpretation, or a field.
+Unchanged: an assignment `w.p = GL` / `h = GL` into a `*P3` copies GL into the pointee (6.7.17's D14); an inline `Str`
+keeps 6.7.16's D19; an untyped return of GL is its first word; an 8-byte struct of another type keeps its word in the
+element and the return. No file in the cyrius repo but the release's own test rows, and none in the twelve folded
+stdlib libraries, changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

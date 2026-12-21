@@ -2305,7 +2305,17 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   s's ADDRESS, as passing s to a `p: *P3` parameter does (6.7.17; the user's decision D17, 2026-10-22: a
   declaration has no pointee to copy into yet). Through 6.7.16 p held s's first field as an address and the first
   `p.x` faulted (and a top-level one warned *assigning non-pointer to typed pointer*). A value of another struct
-  type is refused by name there, as `p = u` and `f(u)` are.
+  type is refused by name there, as `p = u` and `f(u)` are. So do a struct literal's `*P3` ELEMENT (`W { s, 1 }`,
+  `W { n: 1, p: s }`, `(s)`, a nested leaf, a generic struct's `*T` at `T = P3`; in a fn and at top level) and
+  `return s;` from a fn RETURNING `*P3` (an `#inline` fn's, a generic's at `T = P3`, a method's): s's address (6.8.0;
+  an agent default, a33, of 2026-12-21 — through 6.7.24 both took s's first word as the address, silently). The
+  element takes a local's or a by-value parameter's address in its own frame, as the declaration does; a frame's
+  RETURN (`return l;`, `return s;` of a by-value parameter, `return *(&l);`) would dangle and is refused, as 6.7.16's
+  D19 refuses a frame's `Str`: *cannot return the inline P3 'l' from a fn returning \*P3 - it lives in this frame and
+  would dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q = l;)*. An inline global's is its static address.
+  A value over 8 B of another struct returned as another typed pointer (`*P2`, `**P3`, `*Str`, `*u8`, `*i64`) is
+  refused, as the element refuses it: *cannot return 'GQ', which is the struct 'P2', from 'rp', which returns '\*P3' -
+  return it from a fn returning '\*P2', or bind a field*; one of 8 B or less keeps its word there, as in the element.
 
 A struct value of a different type assigned into a handle is refused
 (`cannot copy 'r' into a variable of a different struct/vector type: 'a'`), as into an inline
@@ -4685,7 +4695,8 @@ whose `x` is address-passed, was given the data word: `str_len(x)` 0).
 
 **`*p` into a `*S` slot is p, the record's address, for every struct** (6.8.0; an agent default, a24, of 2026-12-21:
 D73 applied to its class). A struct value declared into a `*S` or passed to an `s: *S` is its address
-(`var h: *P3 = l;` and `ida(l)` take `&l`, 6.7.17's D17), and `*p` of a `p: *P3` is the record p points at, so
+(`var h: *P3 = l;` and `ida(l)` take `&l`, 6.7.17's D17; a literal's `*S` element and a `: *S` return too since
+6.8.0's a33, a frame's return refused as would-dangle), and `*p` of a `p: *P3` is the record p points at, so
 `var h: *P3 = *p;` binds p — in a fn, in the declaration zone and after a statement — as do a struct literal's `*P3`
 element (`W { *p, 1 }`, `W { n: 2, p: (*p) }`) and `return *p;` from a fn returning `*P3` (a generic's at `T = P3`, an
 `#inline` fn's), and an `s: *P3` argument is passed p. `*q` of a P3 handle is q there, `**pp` of a `**P3` is `*pp`, at
