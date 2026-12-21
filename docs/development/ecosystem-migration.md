@@ -166,9 +166,9 @@ variable now warns, as `*p` does (6.8.0's D3). These stop compiling: `*u` into a
 declaration zone `var W: Str = *U;` where `U` is an untyped global the zone types `Str` only after that line (`var U =
 V.clone();` of another untyped global, or a call to a fn declared below) — annotate `U` `: Str` or declare `W` after the
 first statement. Code that relied on `*u` being the data pointer can write `str_data(u)` (or `load64(u)`). Unchanged:
-an untyped position (`var x = *u;`, an untyped parameter) takes the data word, an untyped word's `*v` binds the word it
-reads, and a store through a handle (`*u = t`) still stores one word. No file in the cyrius repo or in the twelve
-folded stdlib libraries changes (measured).
+an untyped position (`var x = *u;`, an untyped parameter) takes the data word and an untyped word's `*v` binds the word
+it reads; a store through a handle (`*u = t`) is a21's (below). No file in the cyrius repo or in the twelve folded
+stdlib libraries changes (measured).
 
 #### `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do (a17)
 
@@ -224,6 +224,22 @@ its own bytes (it read 8, past the record). These stop compiling, as for `*p`: `
 / *cannot assign 'y' from '\*q', which is the struct 'P3'*): read a field (`q.x`), or `load64(q)` for the first word.
 Unchanged: an untyped `var x = *q;` takes the first word, as `*p` does. No file in the cyrius repo or in the twelve
 folded stdlib libraries changes (measured).
+
+#### A store through a struct handle is the store through a `*S` / `*Str` (a21)
+
+Through a `Str` handle (a local, a parameter, a handle global, a `Str` field), `*u = t` with `t` a frame's inline `Str`
+stops compiling — *cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle*,
+as through a `p: *Str`; through 6.7.24 it stored t's data word into u's first field and kept u's length (a header that
+reads past the string). Store a handle (`str_new(data, len)`), or copy the fields (`u.data = t.data; u.len = t.len;`).
+`*u = gt` (an inline global) and `*u = *p` (`p: *Str`) store gt's / p's address, as through a `*Str` (6.7.13's D7 (1),
+6.7.16's D73), where they stored the data word; `*u = mkq()` of another struct is refused in a `*Str`'s words (*cannot
+copy 'mkq' into a variable of a different struct/vector type*). Through a plain struct handle (`var q: P3 =
+alloc(24);`) the store copies as through a `*P3`: `*q = l`, `*q = mk3(5)`, `*q = *p2`, `*q = GT` compile (they were
+refused *cannot assign '\*q' from 'l', which is the struct 'P3'*), `*q = p2` and `*q = h2` copy the record p2 / h2
+points at (they stored the pointer word into q's first field), and a handle of 1..7 bytes stores its own bytes (`*q =
+9` wrote 8). These stop compiling, as through `*p`: `*q += 1` (*compound assignment to the struct 'q' points at is
+refused*; it added to the first word — write `q.x += 1`), and a struct of another type keeps its refusal in `*p`'s
+words. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
 ---
 

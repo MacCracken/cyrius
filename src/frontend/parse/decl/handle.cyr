@@ -3257,21 +3257,12 @@ fn _hl_name_pw(S, noff): i64 {
 # parentheses, naming a struct `&` takes the address of (`_hl_amp_sid`) — `_hl_damp` 1: its step word is 1,
 # not the struct's size (`_hl_dstep`) — else `_hl_psid`'s typing. Asked by the dereference consumers only:
 # `&x + n` stays the byte pointer (6.7.11 D15). CHANGELOG [6.7.13]
-# 6.8.0 (AGENT DEFAULTS a13, a20): and a struct HANDLE's name, field or call (`_hl_hdl`), read as the `*S` its word is —
-# `_hl_dhs` 1. CHANGELOG [6.8.0]
+# 6.8.0 (AGENT DEFAULTS a13, a20, a21): and a struct HANDLE's name, field or call (`_hl_hdl`), read as the `*S` its word
+# is — `_hl_dhs` 1 — by every dereference consumer: a store THROUGH it (`*u = v`: `_dst_struct`, `_dsr_*`, `_istr_ds*`)
+# and the write scan (`_deref_struct_at`) too, so `*u = t` is `*p = t` through a `*S` / `*Str`. CHANGELOG [6.8.0]
 var _hl_damp = 0;
 var _hl_dhs = 0;   # 6.8.0: 1 = the dereference `_hl_dpsid` typed last is a struct handle's (`_hl_hdl`)
 fn _hl_dpsid(S, a, e): i64 {
-    var t = _hl_dpsid_p(S, a, e);
-    if (t > 0) { return t; }
-    t = _hl_hdl(S, a, e);
-    if (t > 0) { _hl_dhs = 1; }
-    return t;
-}
-# ... a typed pointer's or an address-of's alone (no handle): a store THROUGH the dereference (`*u = v`, `_dst_*`,
-# `_dsr_*`, `_istr_ds*`) and the write scan (`_deref_struct_at`) ask this one, so they keep the word a handle's `*u`
-# stores. CHANGELOG [6.8.0]
-fn _hl_dpsid_p(S, a, e): i64 {
     _hl_dhs = 0;
     _hl_damp = 0;
     var b = _ie_unparen(S, a, e);
@@ -3280,7 +3271,11 @@ fn _hl_dpsid_p(S, a, e): i64 {
                 if (t > 0) { _hl_damp = 1; }
                 return t;
             } } }
-    return _hl_psid(S, a, e);
+    var t2 = _hl_psid(S, a, e);
+    if (t2 > 0) { return t2; }
+    t2 = _hl_hdl(S, a, e);
+    if (t2 > 0) { _hl_dhs = 1; }
+    return t2;
 }
 # The struct a HANDLE operand [a, e) points at — a `Str` handle (`_hl_hstr`) or a plain struct's (`_hl_hst`) — `_hl_cp`
 # 1 (read as a `*S`); else 0. CHANGELOG [6.8.0]

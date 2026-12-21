@@ -2219,6 +2219,12 @@ of one; `*u` of a `Str` handle since a13 — is the struct q points at, exactly 
 `*q` is refused as `*p` is (`if (*q)`, `*q % 2`: *a struct value cannot be used as an integer - '\*q' is the struct
 'P3'*), as is `*q` into another struct; an untyped `var x = *q;` takes the first word, as `*p` does. Through 6.7.24
 `*q` read the record's first word and each struct slot took that word as the record (`var l: P3 = *q;` SIGSEGV'd).
+A store THROUGH a handle is the store through a `*S` (a21): `*q = l`, `*q = mk3(5)`, `*q = *p2`, `*q = p2` and `*q = h2`
+copy `sizeof(P3)` bytes into the record (*A store through a `*S` copies the struct*), `*q = 10` stores one word at most
+`sizeof(S)` bytes wide, `*q += 1` and a struct of another type are refused as through `*p`; through a `Str` handle
+`*u = t` of a frame's inline `Str` is refused as would-dangle and `*u = gt` / `*u = *p` store the address, as through a
+`*Str` (6.7.13's D7 (1), 6.7.16's D73). Through 6.7.24 such a store was refused as through an untyped pointer, or
+stored one word (`*u = t` t's data word, under u's old length).
 
 An operator whose LEFT operand is a struct-typed FIELD or a DEREFERENCE dispatches (6.7.10): `var q:
 S8 = w.s + a;` calls `S8_add` and copies its result, as `l + a` with a struct variable `l` does
@@ -4673,8 +4679,8 @@ zone types `Str` only after that line (`var U = V.clone();` of another untyped g
 refused by name — *cannot copy-init 'W' from a dereference of a Str global the zone types only after this line
 (annotate it `: Str`)* — since W was laid out before U's type was known. Kept: an untyped word is no handle (`var v =
 load64(x); var w: Str = *v;` binds the word `*v` reads), an untyped position takes the data word (`var x = *u;`, an
-untyped parameter; 6.7.13's D18 (c)), and a store THROUGH a handle (`*u = t`, `*u = gt`, `*u = *p`) still stores its
-one word into u's first field.
+untyped parameter; 6.7.13's D18 (c)). A store THROUGH a handle (`*u = t`, `*u = gt`, `*u = *p`) is the store through a
+`*Str` since 6.8.0's a21 (*Under `*` a struct handle is the `*S` its word is*, the handle line above).
 
 At top level, `var H: Str = gt;` with `gt` an inline `Str` global binds a handle global to gt's static
 header, as the same line in a fn does — in the declaration zone and after the first statement alike (the
