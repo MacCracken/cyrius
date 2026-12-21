@@ -24,13 +24,16 @@
 # RFC 4231 case 2, aes_gcm_encrypt GCM case 14, `_nmul64` (2^64 - 1)^2, and where the CPU has them the AES-NI blocks
 # (FIPS 197 C.3 / C.1) and the GHASH multiply (GCM case 2); `atomic_cas` / `atomic_fetch_add`'s answers, and (x86)
 # CPUID leaf 0's maximum leaf. W (PE only; a named SKIP elsewhere, and for a block the CPU cannot run): the control,
-# the three CPUID probes, `_nmul64`, hmac_sha256, aes_gcm_encrypt, sha256, the SHA-NI compress alone, the two AES
-# blocks, the GHASH multiply, then W8: `atomic_cas`, `atomic_fetch_add`, `_simd_cpuid_probe`, `_simd_xcr0_probe` (where
-# CPUID.1:ECX.OSXSAVE is set). Measured with sigil 3.14.9's lib/sigil.cyr: 11 W rows red, under wine (an AMD CPU) and
-# on cass (a Celeron J4125), both with SHA-NI, AES-NI and PCLMULQDQ — the SHA-NI and GHASH paths 0x1803 (xmm6, xmm7,
-# rsi, rdi), the AES blocks and `_nmul64` 0x1800, the CPUID probes 0x1000; the control green. With lib/atomic.cyr and
-# lib/cpuid.cyr before 6.8.0 the four W8 rows red there, each 0x1000 (rdi). With 3.14.10 and the 6.8.0 lib/ every row
-# green there, and V green on ecb, ach, pi. cx refuses the sigil bundle by name, so this file is never built for it.
+# the three CPUID probes, `_nmul64`, hmac_sha256, aes_gcm_encrypt, sha256, the SHA-NI compress through
+# `_sha_ni_blocks` (its init and one block, no padding), the two AES blocks, the GHASH multiply, then W8:
+# `atomic_cas`, `atomic_fetch_add`, `_simd_cpuid_probe`, `_simd_xcr0_probe` (where CPUID.1:ECX.OSXSAVE is set).
+# Measured with sigil 3.14.9's lib/sigil.cyr: 11 W rows red, under wine (an AMD CPU) and on cass (a Celeron J4125),
+# both with SHA-NI, AES-NI and PCLMULQDQ — the SHA-NI and GHASH paths 0x1803 (xmm6, xmm7, rsi, rdi), the AES blocks
+# and `_nmul64` 0x1800, the CPUID probes 0x1000; the control green. With lib/atomic.cyr and lib/cpuid.cyr before
+# 6.8.0 the four W8 rows red there, each 0x1000 (rdi). With 3.14.10 and the 6.8.0 lib/ every row green there, and V
+# green on ecb, ach, pi. V, the W0 control and every "under the harness" value row are regression rows (green with
+# 3.14.9 and the old lib/ too); the "keeps them" rows are the RED-before rows (the 11 with 3.14.9's sigil, the four
+# W8 with the old lib/). cx refuses the sigil bundle by name, so this file is never built for it.
 # CHANGELOG [6.8.0]
 include "lib/sigil.cyr"
 include "lib/atomic.cyr"
@@ -410,9 +413,10 @@ if (sha_ni_available() == 1) {
     set_abc();
     assert_eq(row_sha256(), 0, "W5 sha256 keeps them (3.14.9: xmm6, xmm7, rsi, rdi)");
     assert_eq(nv_hex_eq(&NV_OUT, V_SHA_ABC, 32), 1, "W5 sha256 under the harness: its value");
-    # The compress itself, on a state of zeros: the block alone between the marks.
+    # The compress through `_sha_ni_blocks` (its init and one block, no padding), on a state of zeros.
     memset(&NV_OUT, 0, 64);
-    assert_eq(row_sha_compress(), 0, "W5 _sha_ni_compress_one keeps them (3.14.9: xmm6, xmm7, rsi, rdi)");
+    assert_eq(row_sha_compress(), 0,
+      "W5 _sha_ni_blocks (init + _sha_ni_compress_one) keeps them (3.14.9: xmm6, xmm7, rsi, rdi)");
 } else {
     assert_skip("W5 no SHA-NI here: the SHA-NI compress does not run (sha256 and hmac took the software path)");
 }
