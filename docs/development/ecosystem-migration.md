@@ -222,8 +222,10 @@ its own bytes (it read 8, past the record). These stop compiling, as for `*p`: `
 *q;`, *cannot copy '*q' into a variable of a different struct/vector type*), and `*q` in a word slot — `if (*q)`, `*q %
 2`, `*q == 1`, `y = *q` into an untyped `y` (*a struct value cannot be used as an integer - '\*q' is the struct 'P3'*
 / *cannot assign 'y' from '\*q', which is the struct 'P3'*): read a field (`q.x`), or `load64(q)` for the first word.
-Unchanged: an untyped `var x = *q;` takes the first word, as `*p` does. No file in the cyrius repo or in the twelve
-folded stdlib libraries changes (measured).
+Unchanged: an untyped `var x = *q;` takes the first word, as `*p` does. `**(&q)`, `**&q` and `*(*(&q))` are `*q`
+(`*(&q)` is q, 6.7.13): each of the above holds for them, and `var l: P2 = **(&q);`, `if (**(&q))` and `**(&q) += 1`
+stop compiling as their `*q` spellings do (through 6.7.24 the outer `*` read the record's first word as the record).
+No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
 #### A store through a struct handle is the store through a `*S` / `*Str` (a21)
 
@@ -245,7 +247,8 @@ words. No file in the cyrius repo or in the twelve folded stdlib libraries chang
 
 `*t` where `t` is an inline struct value — `var t: Str = Str { "ab", 2 };` or any `var t: P3 = P3 { .. };`, an inline
 global, a by-value parameter, a closure's captured copy, a struct-typed field (`*o.s`), a call's, method's, operator's
-or generic's struct result (`*mk3(1)`, `*(t + t)`, `*gid(t)`), `**p` with `p: *P3`, at any size — is refused at the
+or generic's struct result (`*mk3(1)`, `*(t + t)`, `*gid(t)`), `**p` with `p: *P3`, `**(&t)` (`*(&t)` is t), at any
+size — is refused at the
 `*`, in a declaration, an assignment, an argument, a field store, a `return`, a condition and a store through it (`*t =
 v`, `*t += 1`): *cannot dereference 't': it is an inline struct value (struct 'P3'), not a pointer - use 't' itself,
 or '&t' for its address*. Through 6.7.24 it read t's first word as an address — a crash or foreign memory (`var w:

@@ -16,6 +16,13 @@
 #      `*q` reads 4 bytes (`_deref_small`; it read 8, past the record); H9 top level, in the declaration zone and after
 #      a statement (139); H10 `var l: T = *q;` at T = P3 (139). HA tests/tcyr/crossos/struct_handle_deref.tcyr. Each RED
 #      before.
+#      H11-H16 (the 6.8.0 typing3 review, MF5) `**(&q)` is `*q`: `*(&q)` is q (6.7.13), a handle under another `*` too
+#      (`_hl_dampn`, read by `_hl_hst`, `_hl_hstr` and `_hl_dinl`) — H11 `sz(**(&q))`, `var l: P3 = *(*(&q));`, `**&q`
+#      (139); H12 `m = **(&q)`, `o.s = **(&q)`, `O { **(&q), 1 }` (a word stored; refused); H13 `(**(&q)).y`, `**(&q) =
+#      t`, `**(&q) + t`, `return **(&q);` (each refused, or 139); H14 a handle global's and a captured handle's (139);
+#      H15 a 4-byte handle's reads 4 bytes (it read 8); H16 `**(&u)` of a `Str` handle is its header (it bound the data
+#      pointer). HK5 / HK6 `var l: P2 = **(&q);` and `if (**(&q))` refused as `*q`'s are (they compiled). Each RED
+#      before. HK7 an untyped `var x = **(&q);` takes the first word, as `var x = *q;` does (a regression row).
 #      HK1 `var l: P2 = *q;` refused by name as `*p` is (it compiled: a P2 handle on the first word); HK2 / HK2b `if (*q)`
 #      and `*q % 2` refused in D111's words as `*p`'s are (they read the first word); HK3 an untyped `var x = *q;` takes
 #      the first word, as `*p` does (a regression row, green before); HK4 a zone `var W: P3 = *U;` whose U the zone types
@@ -47,7 +54,8 @@
 #      a call's result, `**p`, an 8-byte struct, a generic's and an operator's result; I3 the declaration zone; I4 a
 #      generic's `*v` at two struct instances, once. Each RED before (compiled, or refused in other words). IK1 `*(&t)`,
 #      `*p` of a `*P3`, `*q` of a handle, `*a` of an untyped word (a regression row); IK2 a never-called generic's body
-#      and IK3 `--syntax-only` are not judged by type, as 6.7.17's D111 is not (regression rows).
+#      and IK3 `--syntax-only` are not judged by type, as 6.7.17's D111 is not (regression rows). I5 `**(&t)` of an
+#      inline P3 / `Str` t is `*t`, refused at its `*` (the review's MF5 sibling: it compiled, 139).
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -74,6 +82,12 @@
 #   M-ID8 `_deref_sv` without the recorded results      -> I2j
 #   M-ID9 `_deref_sv` without a generic call's result   -> I2i
 #   M-ID10 `_deref_inl` under --syntax-only             -> IK3
+#   the review fix's parent (21298bbc4, this gate laid over it) -> RED: H11-H16, HK5, HK6, I5, HA on the x86_64 and PE
+#                                                         legs (aarch64 / cx build their compiler from the tree's src)
+#   M-HD8 `_hl_hst` without its `*(&q)` arm             -> H11
+#   M-HD9 `_hl_hstr` without it                         -> H16
+#   M-HD10 `_hl_dampn` not reading through parentheses   -> H11 (`*(*(&q))`; `**&q` still typed)
+#   M-ID11 `_hl_dinl` without it                        -> I5
 # mutant: M-HD1 src/frontend/parse/decl/handle.cyr _hl_hdl "    return _hl_hst(S, a, e);" => "    return 0;" -> "H0 "
 # mutant: M-HD2 src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }" => "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }" -> "H0 "
 # mutant: M-HD3 src/frontend/parse/decl/handle.cyr _hl_hst_nm "            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));" => "            return 0;" -> "H7 "
@@ -92,6 +106,10 @@
 # mutant: M-ID8 src/frontend/parse/expr/deref.cyr _deref_sv "    if (_sc_whole(S, a) != 0 - 2) { return _hl_hst_sid(S, _sc_sid); }" => "" -> "I2j "
 # mutant: M-ID9 src/frontend/parse/expr/deref.cyr _deref_sv "    return _hl_hst_sid(S, GFRS(S, fi));" => "    return 0;" -> "I2i "
 # mutant: M-ID10 src/frontend/parse/expr/deref.cyr _deref_inl "    if (_syntax_only == 1) { return 0; }\n    var sid" => "    var sid" -> "IK3 "
+# mutant: M-HD8 src/frontend/parse/decl/handle.cyr _hl_hst "        if (n < 0) { return 0; }\n        return _hl_hst(S, n, n + 1);" => "        return 0;" -> "H11 "
+# mutant: M-HD9 src/frontend/parse/decl/handle.cyr _hl_hstr "        if (n >= 0) { return _hl_hstr(S, n, n + 1); }\n" => "" -> "H16 "
+# mutant: M-HD10 src/frontend/parse/decl/handle.cyr _hl_dampn "    var c = _ie_unparen(S, b + 1, pe);" => "    var c = b + 1;\n    _ie_pe = pe;" -> "H11 "
+# mutant: M-ID11 src/frontend/parse/decl/handle.cyr _hl_dinl "        if (n >= 0) { return _hl_dinl(S, n, n + 1); }\n" => "" -> "I5 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -277,6 +295,31 @@ printf '%s\n' 'include "lib/alloc.cyr"' 'struct P3 { x; y; z; }' 'fn sz(v: P3): 
   'fn mk3(a): P3 { var r: P3 = P3 { a, 30, 2 }; return r; }' 'var U = mk3(10);' 'var W: P3 = *U;' \
   'syscall(60, sz(W));' > "$T/HK4.cyr"
 refused HK4 "5:9: 'mk3' returns a struct by value, and a struct result needs storage in a fn's frame" "a zone *U of a struct call says the call's refusal alone (a regression row)"
+HQ='alloc_init(); var q: P3 = alloc(24); q.x = 10; q.y = 30; q.z = 2;'
+hsrc H11 "fn main(): i64 { $HQ var l: P3 = *(*(&q)); var l2: P3 = **&q; q.x = 0; return sz(l) + sz(l2) + sz(**(&q)) - 74; }"
+runs H11 42 "sz(**(&q)), var l: P3 = *(*(&q));, **&q: **(&q) is *q (139 before)"
+hsrc H12 "fn main(): i64 { $HQ var m: P3 = P3 { 0, 0, 0 }; m = **(&q); var z: P3 = P3 { 0, 0, 0 }; var o: O = O { z, 1 }; o.s = **(&q); var o2: O = O { **(&q), 1 }; q.x = 0; return sz(m) + sz(o.s) + sz(o2.s) - 84; }"
+runs H12 42 "m = **(&q), o.s = **(&q), O { **(&q), 1 } copy (a word stored, or refused, before)"
+hsrc H13 "fn rq2(): P3 { var q: P3 = alloc(24); q.x = 10; q.y = 30; q.z = 2; return **(&q); }
+fn main(): i64 { alloc_init(); var q: P3 = alloc(24); q.x = 0; q.y = 0; q.z = 0; var t: P3 = P3 { 10, 30, 2 }; **(&q) = t; t.x = 0; var r: P3 = **(&q) + t; return (**(&q)).y + sz(rq2()) + sz(r) - 104; }"
+runs H13 42 "(**(&q)).y, **(&q) = t, **(&q) + t dispatches P3_add, return **(&q); (refused, or 139, before)"
+hsrc H14 "var GQ: P3 = 0;
+fn main(): i64 { $HQ GQ = alloc(24); GQ.x = 10; GQ.y = 30; GQ.z = 2; var lg: P3 = **(&GQ); GQ.x = 0; var c = |k| { var lc: P3 = **(&q); return sz(lc) + k; }; return sz(lg) + fncall1(c, 0) - 42; }"
+runs H14 42 "**(&GQ) of a handle global, **(&q) of a captured handle (139 before)"
+printf '%s\n' 'include "lib/alloc.cyr"' 'struct S4 { a: i32; }' 'fn main(): i64 {' '    alloc_init();' \
+  '    var b = alloc(16);' '    store64(b, 0x2300000007);' '    var q: S4 = b;' '    var x = **(&q);' '    var l: S4 = **(&q);' \
+  '    return x + (x >> 32) * 100 + l.a + 28;' '}' 'syscall(60, main());' > "$T/H15.cyr"
+runs H15 42 "a 4-byte handle's **(&q) reads its 4 bytes, as *q does (it read 8)"
+printf '%s\n' 'include "lib/alloc.cyr"' 'include "lib/string.cyr"' 'include "lib/str.cyr"' \
+  'fn main(): i64 { alloc_init(); var u = str_from("ab"); var w: Str = **(&u); return str_len(w) + str_len(**(&u)) + 38; }' \
+  'syscall(60, main());' > "$T/H16.cyr"
+runs H16 42 "**(&u) of a Str handle is its header, as *u is (it bound the data pointer: 38)"
+hsrc HK5 "fn main(): i64 { $HQ var l: P2 = **(&q); return 0; }"
+refused HK5 "cannot copy '**(&q)' into a variable of a different struct/vector type: 'l'" "var l: P2 = **(&q); refused as *q is (it compiled)"
+hsrc HK6 "fn main(): i64 { $HQ if (**(&q)) { return 1; } return 0; }"
+refused HK6 "$SWU - '**(&q)' is the struct 'P3'" "if (**(&q)) refused in D111's words, as if (*q) is (it read the first word)"
+hsrc HK7 "fn main(): i64 { $HQ var x = **(&q); return x + 32; }"
+runs HK7 42 "an untyped var x = **(&q); takes the first word, as var x = *q; does (a regression row)"
 
 echo "=== S (a21): a store THROUGH a struct handle is the store through a *S / *Str ==="
 printf '%s\n' 'include "lib/alloc.cyr"' 'include "lib/string.cyr"' 'include "lib/str.cyr"' \
@@ -454,6 +497,12 @@ refused I3 "12:13: $IDX 'GT': it is an inline struct value (struct 'P3')" "a zon
 isrc I4 'fn g<T>(v: T): i64 { var x = *v; return x; }
 fn main(): i64 { var q: P3 = P3 { 10, 30, 2 }; var s: S8 = S8 { 4 }; return g(q) + g(s); }'
 refused I4 "12:30: $IDX 'v': it is an inline struct value (struct 'P3')" "*v in a generic, two struct instances: once (139)"
+isrc I5 'fn main(): i64 { var t: P3 = P3 { 10, 30, 2 }; var l: P3 = **(&t); return sz(l); }'
+refused I5 "12:60: $IDX '*(&t)': it is an inline struct value (struct 'P3'), not a pointer - use '*(&t)' itself" "**(&t) of an inline P3: *(&t) is t (139 before)"
+printf '%s\n' 'include "lib/alloc.cyr"' 'include "lib/string.cyr"' 'include "lib/str.cyr"' \
+  'fn main(): i64 { alloc_init(); var t: Str = Str { "ab", 2 }; var w: Str = **(&t); return str_len(w); }' \
+  'syscall(60, main());' > "$T/I5b.cyr"
+refused I5b "4:75: $IDX '*(&t)': it is an inline struct value (struct 'Str')" "**(&t) of an inline Str (139 before)"
 isrc IK1 'fn main(): i64 { alloc_init();
     var t: P3 = P3 { 10, 30, 2 };
     var l: P3 = *(&t);
@@ -473,7 +522,7 @@ if "$CC" --syntax-only < "$T/I0.cyr" > /dev/null 2> "$T/IK3.err" && ! grep -q '^
     ok "IK3 --syntax-only does not judge *t by type, as D111 is not (a regression row)"
 else bad "IK3 --syntax-only refused the I0 source: $(grep '^error' "$T/IK3.err" | head -1 || true)"; fi
 
-FLOOR=60
+FLOOR=71
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22) ($skips legs skipped)"

@@ -10,7 +10,8 @@
 # `*q = GT` were refused as through an untyped pointer, `*q = p2` and `*q = h2` stored the pointer word, a 4-byte
 # handle's `*q = 9` wrote 8 bytes, and through a `Str` handle `*u = *p` / `*v = GS` stored the header's data word
 # (a21). Each now behaves as the same spelling through a `p: *P3` / `*Str` does (the refusals:
-# tests/gates/frontend/struct_handle_deref.sh).
+# tests/gates/frontend/struct_handle_deref.sh). `**(&q)` is `*q` — `*(&q)` is q (6.7.13), under another `*` too: it
+# read the record's first word as the record (`run_amp`; the 6.8.0 typing3 review).
 #
 # ⚠ WHY crossos/: a dereference copied into a frame, a by-value argument, a struct result and a byte-exact read of a
 # small struct are lowered by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and
@@ -180,12 +181,41 @@ fn run_str(): i64 {
     assert_eq(str_len(v), 3, "its length kept");
     return 0;
 }
+fn run_amp(): i64 {
+    var q: P3 = mkq(10);
+    assert_eq(sz(**(&q)), 42, "sz(**(&q)) is sz(*q)");
+    var l: P3 = *(*(&q));
+    var l2: P3 = **&q;
+    q.x = 0;
+    assert_eq(sz(l) + sz(l2), 84, "var l: P3 = *(*(&q)); and **&q copy");
+    q.x = 10;
+    var m: P3 = P3 { 0, 0, 0 };
+    m = **(&q);
+    assert_eq(sz(m), 42, "m = **(&q) copies");
+    assert_eq((**(&q)).y, 30, "(**(&q)).y");
+    var t: P3 = P3 { 1, 1, 40 };
+    **(&q) = t;
+    t.x = 50;
+    assert_eq(sz(q), 42, "**(&q) = t copies into the record");
+    var r: P3 = **(&q) + t;
+    assert_eq(sz(r), 133, "**(&q) + t dispatches P3_add");
+    var b = alloc(16);
+    store64(b, 0x2300000007);
+    var q4: S4 = b;
+    var x4 = **(&q4);
+    assert_eq(x4, 7, "a 4-byte handle's **(&q4) reads its 4 bytes");
+    var u = str_from("abc");
+    var w: Str = **(&u);
+    assert_eq(str_len(w) + str_len(**(&u)), 6, "**(&u) of a Str handle is its header");
+    return 0;
+}
 var GS: Str = Str { "hello", 5 };
 alloc_init();
 var z1 = run_reads();
 var z2 = run_small();
 var z3 = run_stores();
 var z4 = run_str();
+var z5 = run_amp();
 var lz: P3 = *GQ;
 GQ.x = 7;
 assert_eq(lz.x, 50, "top level var lz: P3 = *GQ; is its own copy");

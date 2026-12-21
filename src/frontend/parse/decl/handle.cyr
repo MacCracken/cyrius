@@ -3301,7 +3301,11 @@ fn _hl_hstr(S, a, e): i64 {
     if (b >= pe) { return 0; }
     var r = 0;
     if (pe == b + 1) { if (TOKTYP(S, b) == 2) { r = _hl_hstr_nm(S, TOKVAL(S, b), ss); } }
-    else { r = _hl_hstr_ch(S, b, pe, ss); }
+    else {
+        var n = _hl_dampn(S, b, pe);   # 6.8.0: `*(&u)` is u
+        if (n >= 0) { return _hl_hstr(S, n, n + 1); }
+        r = _hl_hstr_ch(S, b, pe, ss);
+    }
     if (r == 0) { return 0; }
     _hl_cp = 1;
     return ss;
@@ -3396,7 +3400,11 @@ fn _hl_hstr_mt(S, b, pe, ss): i64 {
 # else 0. CHANGELOG [6.8.0]
 fn _hl_hst(S, a, e): i64 {
     var b = _ie_unparen(S, a, e);
-    if (_ie_pe != b + 1) { return 0; }
+    if (_ie_pe != b + 1) {
+        var n = _hl_dampn(S, b, _ie_pe);   # 6.8.0: `*(&q)` is q
+        if (n < 0) { return 0; }
+        return _hl_hst(S, n, n + 1);
+    }
     if (TOKTYP(S, b) != 2) { return 0; }
     var t = _hl_hst_nm(S, TOKVAL(S, b));
     if (t <= 0) { return 0; }
@@ -3442,7 +3450,11 @@ fn _hl_dinl(S, a, e): i64 {
     if (_ie_pe == b + 1) {   # one name, the common operand: one lookup
         if (TOKTYP(S, b) != 2) { return 0; }
         t = _hl_name_ty(S, TOKVAL(S, b));
-    } else { t = _pf_ty(S, a, e); }
+    } else {
+        var n = _hl_dampn(S, b, _ie_pe);   # 6.8.0: `*(&t)` is t
+        if (n >= 0) { return _hl_dinl(S, n, n + 1); }
+        t = _pf_ty(S, a, e);
+    }
     if (t <= 0) { return 0; }
     if (t >= 2048) { return 0; }
     if (_hl_cp != 0) { return 0; }
@@ -3456,6 +3468,24 @@ fn _hl_hst_sid(S, t): i64 {
     if (t >= 2048) { return 0; }
     if (_dx_plain(S, t) == 0) { return 0; }
     return t;
+}
+# ⛔ 6.8.0 — `*(&n)` IS n (6.7.13) UNDER ANOTHER `*` TOO: with `var q: P3 = alloc(24);` `**(&q)` is `*q` (a20), but
+# the handle typers (`_hl_hst`, `_hl_hstr`) and the inline-value typer (`_hl_dinl`) read a name, so the outer `*`
+# was untyped and read the record's first word as the record: `sz(**(&q))`, `var l: P3 = **&q;`, a capture's or a
+# global's, `return **(&q);` faulted, `l = **(&q)` and `o.s = **(&q)` stored the word, `(**(&q)).y` and `**(&q) = l`
+# were refused, `**(&q) + l` did not dispatch, `if (**(&q))` and `**(&q) += 1` read the word, a 4-byte handle's read 8
+# bytes, `**(&u)` of a `Str` handle bound the data pointer, and `**(&t)` of an inline t was no `*t` (a22's refusal).
+# The range [b, pe) (already unparenthesised) is `*` and an operand that is, inside any balanced parentheses, exactly
+# `& NAME` (`*(&n)`, `*&n`, `*((&n))`): the NAME's token, for the typer to read as n itself; else -1.
+# CHANGELOG [6.8.0]
+fn _hl_dampn(S, b, pe): i64 {
+    if (TOKTYP(S, b) != 8) { return 0 - 1; }
+    if (b + 1 >= pe) { return 0 - 1; }
+    var c = _ie_unparen(S, b + 1, pe);
+    if (_ie_pe != c + 2) { return 0 - 1; }
+    if (TOKTYP(S, c) != 27) { return 0 - 1; }
+    if (TOKTYP(S, c + 1) != 2) { return 0 - 1; }
+    return c + 1;
 }
 # The struct `&noff` takes the address of, resolved as the `&` factor resolves it (a local, a closure
 # capture, a global): an inline local (a by-value parameter of 8 B or less too), an address-passed by-value

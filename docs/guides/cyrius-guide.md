@@ -2229,7 +2229,9 @@ inline struct — a local or global declared from a struct value, a by-value par
 struct-typed field, a call's, method's, operator's or generic's struct result, `*p` itself (`**p`), an inline `Str`
 included — is refused at its `*`, read or stored: *cannot dereference 't': it is an inline struct value (struct
 'P3'), not a pointer - use 't' itself, or '&t' for its address*. Through 6.7.24 it read t's first word as an address
-(`var w: Str = *t;` of `Str { "ab", 2 }` SIGSEGV'd). `*(&t)` is still t.
+(`var w: Str = *t;` of `Str { "ab", 2 }` SIGSEGV'd). `*(&t)` is still t — under another `*` too: `**(&q)`, `**&q`
+and `*(*(&q))` of a handle are `*q` in every slot above, and `**(&t)` of an inline t is `*t`, refused (through 6.7.24
+the outer `*` read the record's first word as the record).
 
 An operator whose LEFT operand is a struct-typed FIELD or a DEREFERENCE dispatches (6.7.10): `var q:
 S8 = w.s + a;` calls `S8_add` and copies its result, as `l + a` with a struct variable `l` does
