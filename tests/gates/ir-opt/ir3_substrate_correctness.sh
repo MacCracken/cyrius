@@ -39,6 +39,7 @@
 # IRRELEVANT: it reproduces with the field renamed and the global deleted. Do not go hunting
 # a name-resolution interaction.
 # mutant: addra_unrecorded src/backend/x86/emit.cyr EADDRA_IMM "    _IR_REC0(S, IR_RAW_EMIT);\n    EB(S, 0x48); EB(S, 0x05);" => "    EB(S, 0x48); EB(S, 0x05);" -> "hopm CYRIUS_IR=3"
+# mutant: reads_mem_ignored src/common/ir.cyr _ir_reads_mem "    if (op == IR_LOAD64) { return 1; }" => "    if (op == IR_LOAD64) { return 0; }" -> "dsep CYRIUS_IR=3"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -208,6 +209,24 @@ for fld in edges LASE DSE; do
     else check "one fn's $fld is counted" "> 0" "$n1"; fi
     check "three fns' $fld = 3 x one fn's ($n1)" "$((n1 * 3))" "$n3"
 done
+
+# ── AXIS 7 (6.8.0): a store read back through a pointer before the next store of its local is live.
+# `ir_dead_store_capped` scanned from `x = 20` to `x = 30`, saw `LOAD_LOCAL(p)` and a `LOAD64` and no read of x, and
+# deleted the store: `*p` read 1 (exit 62 where 0 is right; `load64(p)` and an 8-byte `p.v` through a `*W` alike).
+# The lea that made p is raw bytes, so the pass cannot tell which local escaped: any load through an address ends its
+# scan (`_ir_reads_mem`). Mutation: `_ir_reads_mem` answering 0 -> "dsep CYRIUS_IR=3" RED.
+cat > "$D/dsep.cyr" <<'EOF'
+struct W { v: i64; }
+fn deref(): i64 { var x = 1; var p: *i64 = &x; x = 20; var t = *p; x = 30; return t + x; }
+fn ld(): i64 { var x = 1; var p = &x; x = 20; var t = load64(p); x = 30; return t + x; }
+fn fld(): i64 { var x = 1; var p: *W = &x; x = 20; var t = p.v; x = 30; return t + x; }
+var v = deref() + ld() - 100;
+if (v == 0) { v = fld() - 50; }
+syscall(60, v & 255);
+EOF
+echo "axis 7 — a store read through a pointer before the next store survives DSE (0 = correct):"
+check "dsep default"     0 "$(run "$D/dsep.cyr" CYRIUS_X=0)"
+check "dsep CYRIUS_IR=3" 0 "$(run "$D/dsep.cyr" CYRIUS_IR=3)"
 
 # ── AXIS 5 (opt-in): the whole corpus, default vs IR=3, exit code AND stdout.
 # Minutes (two compiles and two runs per file), so it is NOT run by default — set

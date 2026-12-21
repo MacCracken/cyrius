@@ -1352,6 +1352,18 @@ fn _ir_find_spill_intervals(S): i64 {
 #
 # Returns kill count. CYRIUS_DSE_CAP=N caps kills for bisection.
 
+# ⛔ 6.8.0 — A READ THROUGH AN ADDRESS ENDS THE SCAN. `var p = &x; x = 20; var t = *p; x = 30;` read x through p between
+# the two stores, and the pass saw only `LOAD_LOCAL(p)` and a `LOAD64`: it deleted `x = 20` and t was 1 (CYRIUS_IR=3
+# alone; `load64(p)` and an 8-byte `p.f` through a `*T` too). The lea that took the address is raw bytes, so no slot
+# index says which local escaped: any node that loads through rax or rcx may read the stored one. CHANGELOG [6.8.0]
+fn _ir_reads_mem(op): i64 {
+    if (op == IR_LOAD8) { return 1; }
+    if (op == IR_LOAD16) { return 1; }
+    if (op == IR_LOAD32) { return 1; }
+    if (op == IR_LOAD64) { return 1; }
+    if (op == IR_RAX_CLOBBER) { return 1; }   # ELODC, `mov rax, [rcx]`
+    return 0;
+}
 fn ir_dead_store_capped(S, cap): i64 {
     var bcnt = IR_BCNT(S);
     var killed = 0;
@@ -1380,6 +1392,7 @@ fn ir_dead_store_capped(S, cap): i64 {
                     elif (oj == IR_SYSCALL) { j = count; }
                     elif (oj == IR_RAW_EMIT) { j = count; }
                     elif (oj == IR_TAIL_JMP) { j = count; }
+                    elif (_ir_reads_mem(oj) == 1) { j = count; }   # 6.8.0: may read it through &x
                     elif (oj == IR_LOAD_ADDR_L && aj == lidx) { j = count; }
                     elif (oj == IR_LOAD_LOCAL && aj == lidx) {
                         # Use found before re-store; not dead.
