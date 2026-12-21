@@ -33,7 +33,8 @@
 #      key (the prepend supplies it) and fails to compile WITH it
 #  10  `test_standalone = "yes"` is refused by name; the test is not run; exit 1
 #  11  --print-config shows build.test_standalone from the manifest
-#  12  THIS repo: a scratch copy of the real cyrius.cyml + VERSION + lib/ + build/cycc and every
+#  12  THIS repo: a scratch copy of the real cyrius.cyml + VERSION + lib/ + src/ (a compiler-source test
+#      includes it; 6.8.0) + build/cycc and every
 #      tests/tcyr file defining `fn run()` (floor 22): `cyrius test tests` passes all of them;
 #      the same copy with test_standalone deleted fails (the key is what makes it work)
 #
@@ -185,7 +186,7 @@ grep -qF '  build.test_standalone = true  (manifest: [build] test_standalone)' "
 
 # ── 12: this repo's own corpus ──────────────────────────────────────────────────────────────
 R="$W/repo"; mkdir -p "$R/build"
-cp cyrius.cyml VERSION "$R/" && cp -R lib "$R/lib" && cp "$CC" "$R/build/cycc" || { echo "FAIL: test_absorbs_tests: could not stage the repo copy"; exit 1; }
+cp cyrius.cyml VERSION "$R/" && cp -R lib "$R/lib" && cp -R src "$R/src" && cp "$CC" "$R/build/cycc" || { echo "FAIL: test_absorbs_tests: could not stage the repo copy"; exit 1; }
 grep -rl '^fn run(' tests/tcyr | sort > "$W/runfns"
 NR=$(grep -c . "$W/runfns" || true)
 [ "$NR" -ge 22 ] || fail "12: only $NR tests/tcyr files define fn run() (floor 22) — the reader is blind"
