@@ -54,6 +54,7 @@ _ir_is_foldable_binop a64 a64m a64n cx
 _ir_liveness_bail a64 a64m a64n cx
 _ir_op_opaque_stack a64 a64m a64n cx
 _ir_opname a64 a64m a64n cx
+_ir_reads_mem a64 a64m a64n cx
 _ir_set_bb a64 a64m a64n cx
 _ir_succ_livein a64 a64m a64n cx
 _ir_succ_union a64 a64m a64n cx
