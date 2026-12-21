@@ -1,6 +1,6 @@
 #!/bin/sh
 # Gate: a struct HANDLE and an INLINE struct value under `*` — 6.8.0 (AGENT DEFAULTS a20, a21 and a22, the coordinator's,
-# 2026-12-20; met by 6.8.0's typing lane beside a13, older than 6.8.0).
+# 2026-12-20; met by 6.8.0's typing lane beside a13, older than 6.8.0) — and `*p` into a `*S` slot (a24, 2026-12-21).
 #
 # A struct variable whose slot holds the record's ADDRESS is a handle (6.7.10's handle line: `var q: P3 = alloc(24);`,
 # a pointer-mode global, a closure's capture of one). It is typed `P3`, not `*P3`, so the dereference typer
@@ -59,6 +59,21 @@
 #      `*p` of a `*P3`, `*q` of a handle, `*a` of an untyped word (a regression row); IK2 a never-called generic's body
 #      and IK3 `--syntax-only` are not judged by type, as 6.7.17's D111 is not (regression rows). I5 `**(&t)` of an
 #      inline P3 / `Str` t is `*t`, refused at its `*` (the review's MF5 sibling: it compiled, 139).
+#   P  (a24, AGENT DEFAULT, the coordinator's, 2026-12-21) `*p` of a `*S` — and `*q` of an S handle, and `**pp` of a
+#      `**S` — into a `*S` slot is p, the record's address, for every struct: 6.7.16's D73 (the user's, for `*Str`)
+#      applied to its class, as `var h: *P3 = l;` takes `&l`. The slot's arm asks `_psv_vdx` (decl/struct_copy.cyr):
+#      the source one dereference of a `*S` with the slot's S, only its operand parsed. P0 the repro verbatim (a false
+#      "assigning non-pointer to typed pointer" and 139 -> 10); P1 a declaration in a fn, `((*p))`, `**pp`, `*n.p`,
+#      `*gp()` (`_istr_pvd`); P2 top level: the declaration zone (`_psv_gz`) and after a statement, a declaration and a
+#      literal; P3 a literal's `*P3` element, positional and named (`_sfw_ps`, `_istr_ldx`); P4 `return *p;` from a fn
+#      returning `*P3`, a generic's at T = P3, an `#inline` fn's (`_psv_rsid`); P6 a handle's `*q` (a local, a handle
+#      global, a capture) in each slot; P7 a 1-word and a 4-byte struct; P8 a struct with a `Str` field. Each took the
+#      record's first word (the declarations warned). RED before. P5 the `s: *P3` argument passed p already (a
+#      regression row). Kept: PK1 `*p` into an inline P3 copies, an untyped `var x = *p;` is the first word; PK2 an
+#      ASSIGNMENT into a `*P3` — a local, a parameter, a global, a `*P3` field, through a `**P3`, a handle's `*q` —
+#      copies the record into the pointee, as `h = l` does (6.7.11's ST-2); PK3 `var h: *P2 = *p;` of a `*P3` warns
+#      and takes the first word, PK4 / PK5 `W2 { *p, 1 }` and `idb(*p)` into a `*P2` are refused (regression rows,
+#      green before).
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -92,6 +107,12 @@
 #   M-HD10 `_hl_dampn` not reading through parentheses   -> H11 (`*(*(&q))`; `**&q` still typed)
 #   M-ID11 `_hl_dinl` without it                        -> I5
 #   M-DS1 `_dst_stars` without its `& NAME` test         -> HK8 (it named '*q')
+#   2026-12-21 (a24; d2e154eba's tree, this gate laid over it) -> RED: P0-P4, P6-P8, HA on every leg (P5, PK1-PK5 green)
+#   M-PS1 `_istr_pvd` asking `Str` only (D73's arm)      -> P0
+#   M-PS2 `_istr_pvd` without typing the value           -> P6 (a handle's `*q` warned)
+#   M-PS3 `_gci_init` without `_psv_gz`                  -> P2
+#   M-PS4 `_sfw_set` without the `*S` field's struct     -> P3
+#   M-PS5 `_psv_rsid` answering no `*S`                  -> P4
 # mutant: M-HD1 src/frontend/parse/decl/handle.cyr _hl_hdl "    return _hl_hst(S, a, e);" => "    return 0;" -> "H0 "
 # mutant: M-HD2 src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }" => "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }" -> "H0 "
 # mutant: M-HD3 src/frontend/parse/decl/handle.cyr _hl_hst_nm "            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));" => "            return 0;" -> "H7 "
@@ -115,6 +136,11 @@
 # mutant: M-HD10 src/frontend/parse/decl/handle.cyr _hl_dampn "    var c = _ie_unparen(S, b + 1, pe);" => "    var c = b + 1;\n    _ie_pe = pe;" -> "H11 "
 # mutant: M-ID11 src/frontend/parse/decl/handle.cyr _hl_dinl "        if (n >= 0) { return _hl_dinl(S, n, n + 1); }\n" => "" -> "I5 "
 # mutant: M-DS1 src/frontend/parse/deref_store.cyr _dst_stars "    if (_hl_dampn(S, b + n - 1, _ie_pe) >= 0) { return n - 1; }\n" => "" -> "HK8 "
+# mutant: M-PS1 src/frontend/parse/decl/struct_copy.cyr _istr_pvd "    var sid = _ptr_ann_sid_tp(S, ann);" => "    var sid = _STR_SID(S);" -> "P0 "
+# mutant: M-PS2 src/frontend/parse/decl/struct_copy.cyr _istr_pvd "    SPSC(S, ps);\n" => "" -> "P6 "
+# mutant: M-PS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_psv_gz(S, dgv) == 1) { return 1; }" => "" -> "P2 "
+# mutant: M-PS4 src/frontend/parse/decl/struct_lit.cyr _sfw_set "    _sfw_ps = _fld_ptr_sid(S, si, fi);" => "    _sfw_ps = _istr_pfs(S, si, fi) * _STR_SID(S);" -> "P3 "
+# mutant: M-PS5 src/frontend/parse/decl/struct_copy.cyr _psv_rsid "    return load64(_fn_rpsid + fi * 8);" => "    return 0;" -> "P4 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -529,7 +555,174 @@ if "$CC" --syntax-only < "$T/I0.cyr" > /dev/null 2> "$T/IK3.err" && ! grep -q '^
     ok "IK3 --syntax-only does not judge *t by type, as D111 is not (a regression row)"
 else bad "IK3 --syntax-only refused the I0 source: $(grep '^error' "$T/IK3.err" | head -1 || true)"; fi
 
-FLOOR=72
+echo "=== P (a24): *p of a *S into a *S slot is p, the record's address, for every struct ==="
+printf '%s\n' 'include "lib/alloc.cyr"' 'struct P3 { x; y; z; }' 'fn rawq(): *P3 { return alloc(24); }' \
+  'fn main(): i64 { alloc_init(); var p: *P3 = rawq(); p.x = 10; var h: *P3 = *p; return h.x; }' \
+  'syscall(60, main());' > "$T/P0.cyr"
+runs P0 10 "the repro verbatim: var h: *P3 = *p; is p (139 with a false warning before)"
+PH='include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct P3 { x; y; z; }
+struct P2 { a; b; }
+struct S1 { v; }
+struct S4 { a: i32; }
+struct SW { s: Str; n; }
+struct W { p: *P3; n; }
+struct W1 { p: *S1; n; }
+struct WS { p: *SW; n; }
+struct N { p: *P3; k; }
+fn rawq(): *P3 { return alloc(24); }
+fn mkp(): *P3 { var p: *P3 = rawq(); p.x = 10; p.y = 30; p.z = 2; return p; }
+fn ida(s: *P3): *P3 { return s; }
+var GX: *P3 = 0;
+'
+psrc() { printf '%s%s\nsyscall(60, main());\n' "$PH" "$2" > "$T/$1.cyr"; }
+psrc P1 'fn gp(): *P3 { return GX; }
+fn main(): i64 {
+    alloc_init();
+    var p: *P3 = mkp();
+    GX = p;
+    var pp: **P3 = &p;
+    var n: N = N { p, 1 };
+    var h: *P3 = *p;
+    var h2: *P3 = ((*p));
+    var h3: *P3 = **pp;
+    var h4: *P3 = *n.p;
+    var h5: *P3 = *gp();
+    return (h == p) + (h2 == p) + (h3 == p) + (h4 == p) + (h5 == p) + 37;
+}'
+runs P1 42 "var h: *P3 = *p; / ((*p)) / **pp / *n.p / *gp() in a fn are p (the first word, with a false warning, before)"
+printf '%s%s\n' "$PH" 'var GP: *P3 = mkp();
+var GH: *P3 = *GP;
+var GH2: *P3 = ((*GP));
+var GW: W = W { *GP, 1 };
+var R0 = (GH == GP) + (GH2 == GP) + (GW.p == GP);
+GP.x = 10;
+var GH3: *P3 = *GP;
+var GW3: W = W { *GP, 1 };
+syscall(60, R0 + (GH3 == GP) + (GW3.p == GP) + 37);' > "$T/P2.cyr"
+runs P2 42 "top level: *GP into a *P3 global and a literal's *P3 element, in the declaration zone and after a statement"
+psrc P3 'fn main(): i64 {
+    alloc_init();
+    var p: *P3 = mkp();
+    var w: W = W { *p, 1 };
+    var w2: W = W { n: 2, p: (*p) };
+    return (w.p == p) + (w2.p == p) + 40;
+}'
+runs P3 42 "W { *p, 1 } and W { n: 2, p: (*p) }: the literal's *P3 element is p (the first word before)"
+psrc P4 'fn rpd(p: *P3): *P3 { return *p; }
+fn rpw(p: *P3): *P3 { return ((*p)); }
+fn rgd<T>(p: *T): *T { return *p; }
+#inline fn rpi(p: *P3): *P3 { return *p; }
+fn main(): i64 {
+    alloc_init();
+    var p: *P3 = mkp();
+    return (rpd(p) == p) + (rpw(p) == p) + (rgd<P3>(p) == p) + (rpi(p) == p) + 38;
+}'
+runs P4 42 "return *p; / ((*p)) from a fn returning *P3, a generic's at T = P3, an #inline fn's (the first word before)"
+psrc P5 'fn main(): i64 {
+    alloc_init();
+    var p: *P3 = mkp();
+    var pp: **P3 = &p;
+    return (ida(*p) == p) + (ida(**pp) == p) + (ida(((*p))) == p) + 39;
+}'
+runs P5 42 "ida(*p), ida(**pp), ida(((*p))) into an s: *P3 parameter pass p (a regression row: p before too)"
+psrc P6 'var GQ: P3 = 0;
+fn rpq(): *P3 { var q: P3 = GQ; return *q; }
+fn main(): i64 {
+    alloc_init();
+    var q: P3 = alloc(24);
+    GQ = alloc(24);
+    var h: *P3 = *q;
+    var hg: *P3 = *GQ;
+    var w: W = W { *q, 1 };
+    var c = |k| { var hc: *P3 = *q; return (hc == q) + k; };
+    return (h == q) + (hg == GQ) + (w.p == q) + (rpq() == GQ) + (ida(*q) == q) + fncall1(c, 36);
+}'
+runs P6 42 "*q of a P3 handle (a local, a handle global, a capture) into a *P3 declaration, element, return, argument is q"
+psrc P7 'fn rp1(p: *S1): *S1 { return *p; }
+fn rp4(p: *S4): *S4 { return *p; }
+fn ida1(s: *S1): *S1 { return s; }
+fn r1(): *S1 { return alloc(8); }
+fn r4(): *S4 { return alloc(8); }
+fn main(): i64 {
+    alloc_init();
+    var p1: *S1 = r1();
+    p1.v = 5;
+    var p4: *S4 = r4();
+    var h1: *S1 = *p1;
+    var h4: *S4 = *p4;
+    var w1: W1 = W1 { *p1, 1 };
+    return (h1 == p1) + (h4 == p4) + (w1.p == p1) + (rp1(p1) == p1) + (rp4(p4) == p4) + (ida1(*p1) == p1) + 36;
+}'
+runs P7 42 "a 1-word S1 and a 4-byte S4: the declaration, the element, the return, the argument are p"
+psrc P8 'fn rps(p: *SW): *SW { return *p; }
+fn ids(s: *SW): *SW { return s; }
+fn rsw(): *SW { return alloc(24); }
+fn main(): i64 {
+    alloc_init();
+    var p: *SW = rsw();
+    p.n = 5;
+    var h: *SW = *p;
+    var w: WS = WS { *p, 1 };
+    return (h == p) + (w.p == p) + (rps(p) == p) + (ids(*p) == p) + 38;
+}'
+runs P8 42 "a struct with a Str field: the declaration, the element, the return, the argument are p"
+psrc PK1 'fn main(): i64 { alloc_init(); var p: *P3 = mkp(); var l: P3 = *p; var x = *p; p.x = 0; return sz(l) + x - 10; }
+fn sz(v: P3): i64 { return v.x + v.y + v.z; }'
+runs PK1 42 "kept: *p into an inline P3 copies the record, an untyped var x = *p; is the first word (a regression row)"
+psrc PK2 'fn ap(x: *P3, p: *P3): i64 { var x0 = x; x = *p; return (x == x0) * (x.x == 10); }
+fn main(): i64 {
+    alloc_init();
+    var p: *P3 = mkp();
+    var q: P3 = alloc(24);
+    q.x = 10;
+    var h: *P3 = rawq();
+    var h0 = h;
+    h = *p;
+    var r = (h == h0) * (h.x == 10);
+    GX = rawq();
+    var g0 = GX;
+    GX = *p;
+    r = r + (GX == g0) * (GX.x == 10);
+    var w: W = W { rawq(), 1 };
+    var w0 = w.p;
+    w.p = *p;
+    r = r + (w.p == w0) * (w.p.x == 10);
+    var d: *P3 = rawq();
+    var d0 = d;
+    var pd: **P3 = &d;
+    *pd = *p;
+    r = r + (d == d0) * (d.x == 10);
+    var e: *P3 = rawq();
+    var e0 = e;
+    e = *q;
+    r = r + (e == e0) * (e.x == 10);
+    return r + ap(rawq(), p) + 36;
+}'
+runs PK2 42 "kept: an assignment into a *P3 (a local, a parameter, a global, a *P3 field, through a **P3; *q of a handle) copies the record into its pointee, as h = l (6.7.11's ST-2; a regression row)"
+psrc PK3 'fn main(): i64 { alloc_init(); var p: *P3 = mkp(); var h: *P2 = *p; return (h == 10) + 41; }'
+rows=$((rows + 1))
+for leg in $(legs); do
+    [ "$leg" = pe ] && [ "$WINE" -eq 0 ] && continue
+    compile "$leg" PK3
+    if [ "$crc" -ne 0 ] || [ ! -s "$T/PK3.$leg" ]; then bad "PK3 ($leg): did not build: $(grep '^error' "$T/PK3.$leg.err" | head -1 || true)"; continue; fi
+    nw=$(grep -c '^warning' "$T/PK3.$leg.err" || true)
+    if [ "$nw" -ne 1 ] || ! grep '^warning' "$T/PK3.$leg.err" | grep -qF "17:67: assigning non-pointer to typed pointer"; then
+        bad "PK3 ($leg): want one warning at 17:67 'assigning non-pointer to typed pointer': $(grep '^warning' "$T/PK3.$leg.err" | head -2 | tr '\n' ' ')"; continue; fi
+    execute "$leg" PK3
+    if [ "$got" = 42 ]; then ok "PK3 kept: var h: *P2 = *p; of a *P3 warns and takes the first word ($leg): exit 42"
+    else bad "PK3 ($leg): exit $got, want 42"; fi
+done
+psrc PK4 'struct W2 { p: *P2; n; }
+fn main(): i64 { alloc_init(); var p: *P3 = mkp(); var w: W2 = W2 { *p, 1 }; return 0; }'
+refused PK4 "cannot assign 'p: *P2' from '*p', which is the struct 'P3'" "kept: W2 { *p, 1 } of a *P3 into a *P2 element is refused (a regression row)"
+psrc PK5 'fn idb(s: *P2): *P2 { return s; }
+fn main(): i64 { alloc_init(); var p: *P3 = mkp(); return idb(*p); }'
+refused PK5 "cannot pass '*p' to a parameter of a different struct type in a call to 'idb'" "kept: idb(*p) of a *P3 into an s: *P2 parameter is refused (a regression row)"
+
+FLOOR=86
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22) ($skips legs skipped)"
+echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22); *p of a *S into a *S slot is p (a24) ($skips legs skipped)"

@@ -4670,6 +4670,19 @@ warning *assigning non-pointer to typed pointer*. To copy the header instead, co
 (which binds `T = Str`), `gg<Str>(**pp)`, a generic method's `o.gm(*p)` (since 6.7.16; through 6.7.15 the instance,
 whose `x` is address-passed, was given the data word: `str_len(x)` 0).
 
+**`*p` into a `*S` slot is p, the record's address, for every struct** (6.8.0; an agent default, a24, of 2026-12-21:
+D73 applied to its class). A struct value held where a `*S` is held is its address (`var h: *P3 = l;` and `ida(l)` take
+`&l`), and `*p` of a `p: *P3` is the record p points at, so `var h: *P3 = *p;` binds p — in a fn, in the declaration
+zone and after a statement — as do a struct literal's `*P3` element (`W { *p, 1 }`, `W { n: 2, p: (*p) }`) and `return
+*p;` from a fn returning `*P3` (a generic's at `T = P3`, an `#inline` fn's), and an `s: *P3` argument is passed p. `*q`
+of a P3 handle is q there, `**pp` of a `**P3` is `*pp`, at every size (a 1-word struct, a 4-byte one, one with a `Str`
+field). Through 6.7.24 the declaration, the element and the return took the record's first word as the address
+(`h.x` read through it: 139), the declaration with the false warning *assigning non-pointer to typed pointer*. An
+ASSIGNMENT into a `*P3` — `h = *p`, `x = *p` into a parameter, `GX = *p`, `w.p = *p` into a `*P3` field, `*pp = *p`
+through a `**P3` — still copies the record into the struct the destination points at, as `h = l` does (6.7.11: *An
+ASSIGNMENT from a dereference copies the struct*); only `*Str` rebinds there (D73). `*p` of another struct into a `*Q`
+declaration keeps the first word and the warning, and an untyped `var x = *p;` the first word.
+
 **`*u` of a `Str` HANDLE is the header u points at**, as `*p` of a `*Str` is (6.8.0; an agent default, a13, of
 2026-12-20): a handle's word is the header's address. A handle here is a `Str` local or parameter that is no inline
 header — `var u = str_from(..)`, `var u: Str = str_from(..)`, `fn f(u: Str)` — a `Str` handle global (in the

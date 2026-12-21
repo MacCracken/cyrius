@@ -25,6 +25,7 @@ var _sfw_fk = 0;
 var _sfw_fn = 0;   # 6.7.3: that field's name (a bool field's refusal names it); _sfw_fk + 16 = a bool
 var _sfw_ft = 0;   # 6.7.13: the field's type, for an inline `Str` element (`_istr_lit`)
 var _sfw_pf = 0;   # 6.7.16: 1 = the field is a `*Str` (`_istr_pfs`), for an inline `Str` element (`_istr_pfld`)
+var _sfw_ps = 0;   # 6.8.0 (a24): the struct a `*S` field points at (`_fld_ptr_sid`; a `**S` none), for `_istr_ldx`
 var _sfw_si = 0 - 1;   # 6.7.17 (D16): the field's struct and index, for `_dsr_lit`
 var _sfw_fi = 0;
 fn _sfw_set(S, si, fi): i64 {
@@ -33,7 +34,9 @@ fn _sfw_set(S, si, fi): i64 {
     _sfw_fk = _fk_bx(S, si, fi);
     _sfw_fn = GETFNAME(S, si, fi);
     _sfw_ft = GETFTYPE(S, si, fi);
-    _sfw_pf = _istr_pfs(S, si, fi);
+    _sfw_ps = _fld_ptr_sid(S, si, fi);
+    _sfw_pf = 0;
+    if (_sfw_ps > 0) { _sfw_pf = _istr_pfs(S, si, fi); }
     return 0;
 }
 # 6.6.12: 1 = the value is already in rax (a nested-literal walk parsed it), consumed on entry.
@@ -46,6 +49,8 @@ fn EMIT_STRUCT_FIELD_W(S, vcnt, boff, width): i64 {
     _sfw_ft = 0;
     var pf = _sfw_pf;
     _sfw_pf = 0;
+    var ps = _sfw_ps;
+    _sfw_ps = 0;
     var lsi = _sfw_si;   # 6.7.17 (D16)
     _sfw_si = 0 - 1;
     if (_sfw_have == 1) { _sfw_have = 0; }
@@ -55,7 +60,8 @@ fn EMIT_STRUCT_FIELD_W(S, vcnt, boff, width): i64 {
         # consumes the pair. Right before the PCMPE, as T5b's sites. CHANGELOG [6.7.11]
         _refuse_lossy_pair(S);
         var t0 = GTI(S);
-        if (_istr_ldx(S, ft, pf) == 0) {   # 6.7.16: `V { *p, 1 }`, a `*Str`'s `*p` into a `Str` / `*Str` field, is p
+        # 6.7.16: `V { *p, 1 }`, a `*Str`'s `*p` into a `Str` / `*Str` field, is p; 6.8.0 (a24): any `*S`'s into a `*S`
+        if (_istr_ldx(S, ft, ps) == 0) {
             _istr_lsv(S, ft, t0, _sfw_fn);   # PCMPE; 6.7.17 (D18): a struct value of another type into a `Str` field
             _ifs_bx(S, fk, t0, _sfw_fn);
             _istr_lit(S, ft, t0);   # 6.7.13 (D7 (1)): an inline `Str` into a `Str` field

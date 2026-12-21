@@ -546,7 +546,7 @@ fn PARSE_VAR(S): i64 {
     var scv_start = GTI(S);
     if (pscale < 0) { _eu_tagv(S, scv_start, 0 - pscale); }   # 6.7.23: `var e: E = W;`
     var scv_prev = _scv_arm(S, pscale, scalar_type + lfloat + slice_elt_w + lbool);   # 6.6.11; 6.7.11: + an untyped wrap
-    _var_value(S);   # PCMPE; 6.7.16: a bare declaration's 0
+    _var_value(S, ann_ti, pscale);   # PCMPE; 6.7.16: a bare declaration's 0
     _scv_disarm(S, scv_prev);
     _scv_rec_ann(S, pscale, scv_start);   # 6.7.13 (D13): a method / operator struct result into `: i64`
     _bx_decl(S, lbool, noff, scv_start);   # 6.7.3 (B2): a bool takes a boolean value

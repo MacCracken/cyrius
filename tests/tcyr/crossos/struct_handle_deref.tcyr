@@ -11,7 +11,11 @@
 # handle's `*q = 9` wrote 8 bytes, and through a `Str` handle `*u = *p` / `*v = GS` stored the header's data word
 # (a21). Each now behaves as the same spelling through a `p: *P3` / `*Str` does (the refusals:
 # tests/gates/frontend/struct_handle_deref.sh). `**(&q)` is `*q` — `*(&q)` is q (6.7.13), under another `*` too: it
-# read the record's first word as the record (`run_amp`; the 6.8.0 typing3 review).
+# read the record's first word as the record (`run_amp`; the 6.8.0 typing3 review). `*p` of a `*P3` (and `*q` of a
+# handle) into a `*P3` slot — a declaration, in a fn, in the declaration zone and after a statement, a literal's `*P3`
+# element, `return *p;` from a fn returning `*P3`, an `s: *P3` argument — is p, the record's address (AGENT DEFAULT a24,
+# 6.8.0's D73 for `*Str` applied to every struct): the declaration, the element and the return took the record's first
+# word (`run_psd`). An assignment into a `*P3` keeps copying into the pointee (6.7.11).
 #
 # ⚠ WHY crossos/: a dereference copied into a frame, a by-value argument, a struct result and a byte-exact read of a
 # small struct are lowered by every backend on its own; this file runs on pi, ecb, ach and cass at the release gate, and
@@ -30,6 +34,11 @@ struct S4 { a: i32; }
 struct S8 { v: i64; }
 struct O { s: P3; n: i64; }
 struct N { p: *P3; k: i64; }
+struct W { p: *P3; n: i64; }
+struct S1 { v: i64; }
+struct W1 { p: *S1; n: i64; }
+struct SW { s: Str; n: i64; }
+struct WS { p: *SW; n: i64; }
 impl P3 { fn me(self): P3 { return self; } }
 fn sz(v: P3): i64 { return v.x + v.y + v.z; }
 fn sz2(v: P2): i64 { return v.a + v.b; }
@@ -50,7 +59,12 @@ fn gloc<T>(n: i64): i64 {
     return l.x + l.y + l.z;
 }
 var GQ: P3 = 0;
+var GQ2: P3 = 0;
 var GT: P3 = P3 { 1, 1, 40 };
+var GTZ: P3 = P3 { 10, 30, 2 };
+var GPZ: *P3 = &GTZ;
+var GHZ: *P3 = *GPZ;                  # a zone *P3 declaration from *GPZ is GPZ (a24)
+var GWZ: W = W { *GPZ, 1 };           # ... and a zone literal's *P3 element
 
 fn run_reads(): i64 {
     var q: P3 = alloc(24);
@@ -209,6 +223,88 @@ fn run_amp(): i64 {
     assert_eq(str_len(w) + str_len(**(&u)), 6, "**(&u) of a Str handle is its header");
     return 0;
 }
+fn ida(s: *P3): *P3 { return s; }
+fn rpd(p: *P3): *P3 { return *p; }
+fn rpw(p: *P3): *P3 { return ((*p)); }
+fn rpq(): *P3 { var q: P3 = GQ2; return *q; }
+fn rgd<T>(p: *T): *T { return *p; }
+fn gpz(): *P3 { return GPZ; }
+fn ida1(s: *S1): *S1 { return s; }
+fn r1(): *S1 { return alloc(8); }
+fn r4(): *S4 { return alloc(8); }
+fn rsw(): *SW { return alloc(24); }
+fn rp1(p: *S1): *S1 { return *p; }
+fn rp4(p: *S4): *S4 { return *p; }
+fn idsw(s: *SW): *SW { return s; }
+fn rpsw(p: *SW): *SW { return *p; }
+fn run_psd(): i64 {
+    var p: *P3 = mkq(10);
+    var h: *P3 = *p;
+    assert_eq(h, p, "var h: *P3 = *p; is p, the record's address (a24)");
+    var h2: *P3 = ((*p));
+    assert_eq(h2, p, "var h2: *P3 = ((*p));");
+    var pp: **P3 = &p;
+    var h3: *P3 = **pp;
+    assert_eq(h3, p, "var h3: *P3 = **pp; is *pp");
+    var n: N = N { p, 1 };
+    var h4: *P3 = *n.p;
+    assert_eq(h4, p, "var h4: *P3 = *n.p; through a *P3 field");
+    var h5: *P3 = *gpz();
+    assert_eq(h5, GPZ, "var h5: *P3 = *gpz(); through a : *P3 call");
+    var w: W = W { *p, 1 };
+    assert_eq(w.p, p, "W { *p, 1 } stores p in the literal's *P3 element");
+    var w2: W = W { n: 2, p: (*p) };
+    assert_eq(w2.p, p, "W { n: 2, p: (*p) }, named and wrapped");
+    assert_eq(rpd(p), p, "return *p; from a fn returning *P3");
+    assert_eq(rpw(p), p, "return ((*p));");
+    assert_eq(rgd<P3>(p), p, "a generic's return *p; at T = P3");
+    assert_eq(ida(*p), p, "ida(*p) into an s: *P3 parameter is p");
+    assert_eq(ida(**pp), p, "ida(**pp)");
+    var q: P3 = mkq(10);
+    var hq: *P3 = *q;
+    assert_eq(hq, q, "var hq: *P3 = *q; of a P3 handle is q");
+    var wq: W = W { *q, 1 };
+    assert_eq(wq.p, q, "W { *q, 1 } of a handle");
+    assert_eq(ida(*q), q, "ida(*q) of a handle");
+    GQ2 = mkq(10);
+    var hg: *P3 = *GQ2;
+    assert_eq(hg, GQ2, "*GQ2 of a handle global into a *P3 declaration");
+    assert_eq(rpq(), GQ2, "return *q; of a handle from a fn returning *P3");
+    var c = |k| { var hc: *P3 = *q; return (hc == q) + k; };
+    assert_eq(fncall1(c, 0), 1, "*q of a captured handle into a *P3 declaration");
+    var p1: *S1 = r1();
+    p1.v = 5;
+    var h1: *S1 = *p1;
+    assert_eq(h1, p1, "a 1-word struct: var h1: *S1 = *p1;");
+    var w1: W1 = W1 { *p1, 1 };
+    assert_eq(w1.p, p1, "W1 { *p1, 1 }");
+    assert_eq(rp1(p1), p1, "return *p1; from a fn returning *S1");
+    assert_eq(ida1(*p1), p1, "ida1(*p1)");
+    var p4: *S4 = r4();
+    var h4b: *S4 = *p4;
+    assert_eq(h4b, p4, "a 4-byte struct: var h: *S4 = *p4;");
+    assert_eq(rp4(p4), p4, "return *p4; from a fn returning *S4");
+    var ps: *SW = rsw();
+    ps.n = 5;
+    var hs: *SW = *ps;
+    assert_eq(hs, ps, "a struct with a Str field: var hs: *SW = *ps;");
+    var ws: WS = WS { *ps, 1 };
+    assert_eq(ws.p, ps, "WS { *ps, 1 }");
+    assert_eq(rpsw(ps), ps, "return *ps; from a fn returning *SW");
+    assert_eq(idsw(*ps), ps, "idsw(*ps)");
+    var l: P3 = *p;
+    p.x = 0;
+    assert_eq(l.x, 10, "*p into an inline P3 copies the record (kept)");
+    p.x = 10;
+    var x = *p;
+    assert_eq(x, 10, "an untyped var x = *p; is the first word (kept)");
+    var d: *P3 = mkq(0);
+    var d0 = d;
+    d = *p;
+    assert_eq(d, d0, "d = *p into a *P3 copies into its pointee, as d = l (6.7.11, kept)");
+    assert_eq(d.x, 10, "... the record copied");
+    return 0;
+}
 var GS: Str = Str { "hello", 5 };
 alloc_init();
 var z1 = run_reads();
@@ -216,6 +312,13 @@ var z2 = run_small();
 var z3 = run_stores();
 var z4 = run_str();
 var z5 = run_amp();
+var z6 = run_psd();
+assert_eq(GHZ, GPZ, "zone var GHZ: *P3 = *GPZ; is GPZ (a24)");
+assert_eq(GWZ.p, GPZ, "zone W { *GPZ, 1 } stores GPZ");
+var GH9: *P3 = *GPZ;
+var GW9: W = W { ((*GPZ)), 1 };
+assert_eq(GH9, GPZ, "top level after a statement: var GH9: *P3 = *GPZ;");
+assert_eq(GW9.p, GPZ, "top level after a statement: W { ((*GPZ)), 1 }");
 var lz: P3 = *GQ;
 GQ.x = 7;
 assert_eq(lz.x, 50, "top level var lz: P3 = *GQ; is its own copy");
