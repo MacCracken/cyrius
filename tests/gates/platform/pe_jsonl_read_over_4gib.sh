@@ -13,7 +13,8 @@
 # WHY A GATE. The row is J2 of tests/tcyr/crossos/fold_io_rw_over_int_max.tcyr, built only with
 # FOLD_IO_RUN_J2 defined: jsonl_read keeps 2^32 + 17 bytes resident and walks them twice byte by byte,
 # and on cass the build and the whole file took 71 s idle and J2 alone 84 s beside another run — no
-# margin inside cross-os-selfhost.sh's 90 s per-test budget, so the corpus run skips J2 by name. This
+# margin inside cross-os-selfhost.sh's 90 s per-test budget then (180 s since 6.8.0, but 4 GiB resident
+# on an 8 GB cass puts it near its commit limit), so the corpus run skips J2 by name. This
 # gate builds the file for PE with FOLD_IO_RUN_J2 defined and runs it under wine (wine is NOT
 # hardware: by hand on cass at 6.7.20, the J2 shape read line 1 as 8 bytes on 1.17.1, and the
 # whole file passed 20 of 20 on 1.17.2).

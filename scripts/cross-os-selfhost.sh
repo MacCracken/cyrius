@@ -1710,7 +1710,10 @@ if [ -n "$LIBTEST" ]; then
       wt=$(echo "$t" | tr '/' '\\')
       cass_n=$((cass_n + 1))
       rc=0
-      cass_out=$(timeout 90 ssh $SSHO cass "cmd /v /c \"cd /d C:\\cyrius-tests\\$RD && c2.exe < $wt > $WLT && $WLT > $WLO 2> $WLE & if !errorlevel! NEQ 0 (exit 1) else (type $WLO & exit 0)\"" 2>/dev/null) || rc=$?
+      # 180 s: the limit only catches a hang. 6.8.0's gate timed out a test at 90 s whose own output
+      # was whole (typed_pointer_slot_width.tcyr: 49 passed, 0 failed) — the round trip (the compile,
+      # Defender's look at a new unsigned exe, the run, ssh) ran past it on a loaded cass. CHANGELOG [6.8.0]
+      cass_out=$(timeout 180 ssh $SSHO cass "cmd /v /c \"cd /d C:\\cyrius-tests\\$RD && c2.exe < $wt > $WLT && $WLT > $WLO 2> $WLE & if !errorlevel! NEQ 0 (exit 1) else (type $WLO & exit 0)\"" 2>/dev/null) || rc=$?
       # A timeout kills the local ssh only: the test keeps running on cass and holds $WLT and $WLO,
       # so every later test's compile and output failed and read "ran nothing" (6.8.0's gate: one
       # hang, 578 more). Reap it before the next test, as _co_cleanup does at the end. CHANGELOG [6.8.0]
@@ -1737,7 +1740,7 @@ if [ -n "$LIBTEST" ]; then
         echo "  ... $cass_n/$SEL_N (pass $cass_p, fail $cass_f, skip $cass_s)"
       fi
     done
-    [ "$cass_t" != "0" ] && echo "  ⚠ $cass_t test(s) TIMED OUT at 90s (counted as failures)"
+    [ "$cass_t" != "0" ] && echo "  ⚠ $cass_t test(s) TIMED OUT at 180s (counted as failures)"
     echo "  ran $cass_p passed, $cass_f failed, $cass_s skipped on cass"
     if [ "$cass_f" != "0" ]; then
       echo "  failing:$cass_bad"

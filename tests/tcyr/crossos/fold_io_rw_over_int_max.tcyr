@@ -26,8 +26,8 @@
 #       row keeps 2 GiB resident, which pi (1.8 GB) cannot.
 #   J2  jsonl_read on a file of 2^32 + 16 bytes (`{"a":1}\n` grown by sys_ftruncate): two lines,
 #       line 0's bytes, line 1 the 2^32 + 8 zero bytes. Windows only: ReadFile's DWORD count wraps
-#       at 2^32. Built only with FOLD_IO_RUN_J2 defined (cass has no margin for it inside the 90 s
-#       per-test budget), so tests/gates/platform/pe_jsonl_read_over_4gib.sh runs it under wine.
+#       at 2^32. Built only with FOLD_IO_RUN_J2 defined (it keeps 4 GiB resident on cass, an 8 GB
+#       box), so tests/gates/platform/pe_jsonl_read_over_4gib.sh runs it under wine.
 # Measured before the refold (sigil 3.14.5, sandhi 1.14.8, patra 1.17.1; the C rows removed, since
 # the helpers did not exist): ecb and ach W1 -22 (EINVAL), W2 -1, P1 Err (the 2^32 read refused, the
 # drain ended at once) and J1 0 (jsonl_read's one read refused); cass and wine W1 -5, W2 -1 (the DWORD
@@ -178,15 +178,17 @@ xunlink(jpath);
 # grown by sys_ftruncate (SetEndOfFile), so NTFS writes none of its zeros (a write past the end
 # would zero-fill 4 GiB on disk). jsonl_read keeps 2^32 + 17 bytes resident and walks them twice
 # byte by byte. On cass (Celeron J4125, 8 GB) the build and the whole file took 71 s idle, and J2
-# alone 84 s beside another run — no margin inside cross-os-selfhost.sh's 90 s per-test budget. So
-# the corpus run skips it by name, and tests/gates/platform/pe_jsonl_read_over_4gib.sh builds this
+# alone 84 s beside another run — no margin inside cross-os-selfhost.sh's 90 s per-test budget of
+# the time. Since 6.8.0 that budget is 180 s, but 4 GiB resident on an 8 GB box puts cass near its
+# commit limit, where a Winsock send was refused WSAENOBUFS (6.8.0's release gate). So the corpus run
+# still skips it by name, and tests/gates/platform/pe_jsonl_read_over_4gib.sh builds this
 # file with FOLD_IO_RUN_J2 defined and runs it under wine (20-40 s).
 #ifndef CYRIUS_TARGET_WIN
 println("  skip: J2 runs on Windows only (ReadFile's DWORD count wraps at 2^32; macOS is J1, Linux answers short)");
 #endif
 #ifdef CYRIUS_TARGET_WIN
 #ifndef FOLD_IO_RUN_J2
-println("  skip: J2 not run (71-84 s on cass: no margin in its 90 s budget); pe_jsonl_read_over_4gib.sh runs it");
+println("  skip: J2 not run (4 GiB resident and 71-84 s on cass, an 8 GB box); pe_jsonl_read_over_4gib.sh runs it");
 #endif
 #ifdef FOLD_IO_RUN_J2
 fn j_grown(path, size): i64 {
