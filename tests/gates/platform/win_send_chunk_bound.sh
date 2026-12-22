@@ -19,15 +19,22 @@
 #           length on the same line, so one relay is one send on a socket with room (before 6.7.20's
 #           a16 the relay returned only the bytes written, and a read past one send's bound lost its
 #           tail: the 6.7.20 review measured 32 MiB read, 16 MiB sent; since a16 it writes all it
-#           read). Floors: 3 send sites, 1 WSASend fn, 1 relay read (today's: lib/net.cyr's
-#           _net_os_send, lib/async_win.cyr's relay writer, _async_send_task and async_relay_once,
-#           lib/tls_native_conn.cyr's _tn_os_write).
+#           read). 6.8.0: the three socket sends call `_win_send_nobufs(..)` (lib/syscalls_windows.cyr:
+#           one bounded send, asked again for half while Windows refuses it WSAENOBUFS), whose own two
+#           raw sends the rule above holds; a call of it is counted apart (N). Floors: 2 raw send
+#           sites (_win_send_nobufs's), 3 calls of it (lib/net.cyr's _net_os_send, lib/async_win.cyr's
+#           _asw_relay_write, lib/tls_native_conn.cyr's _tn_os_write), 1 WSASend fn (_async_send_task),
+#           1 relay read (async_relay_once). A blinded raw-send pattern reads 0 raw sites: RED.
+#   axis 1b STATIC (6.8.0): both retry loops stand — _win_send_nobufs reads 10055 and halves `n`,
+#           _async_send_task reads 10055 and halves `sl`. Wine never answers WSAENOBUFS, so axis 2
+#           cannot see them; on cass the old lib failed net_rw_over_int_max's S1 / S2 in 13 of 30 runs
+#           near the commit limit, the fixed one 0 of 30.
 #   axis 2  BEHAVIOUR under wine (a private WINEPREFIX; SKIPPED BY NAME without wine — NOT hardware;
 #           the cass cross-OS leg runs the same .tcyr): net_send_chunk_bound.tcyr and
 #           net_rw_over_int_max.tcyr built CYRIUS_TARGET_WIN=1, each `<N> passed, 0 failed` with
-#           N at its floor (42 and 27: under wine W5 / A1 skip by name, its overlapped WSASend
-#           completing only once the peer drains it; 42 since 6.7.21's D3 made W6 a loop to EOF)
-#           and exit 0.
+#           N at its floor (42 and 32: under wine W5 skips by name, its overlapped WSASend
+#           completing only once the peer drains it; 42 since 6.7.21's D3 made W6 a loop to EOF; 32
+#           since 6.8.0 gave A1 a peer that drains from a thread, 27 with A1 skipped) and exit 0.
 #
 # MUTANTS (measured 2026-12-13, 6.7.20 w3lib lane, K2; wine 11.20; each in a scratch copy):
 #   the 6.7.19 lib (the fix's four files     axis 1 FAIL (4: net.cyr:_net_os_send, async_win.cyr:
@@ -40,6 +47,8 @@
 #                                            net_rw_over_int_max 26 / 1)
 #   _net_os_send back to `_io_rw_chunk(len)` axis 1 FAIL (net.cyr:_net_os_send); axis 2 FAIL
 #                                            (net_send_chunk_bound 23 / 5: W1-W3; net_rw 26 / 1)
+#   either retry loop removed (6.8.0)        axis 1b FAIL (the fn named); axis 1 and 2 pass — wine
+#                                            never answers WSAENOBUFS; on cass S1 / S2 go RED
 #   _async_send_task's WSABUF.len back to    axis 1 FAIL (async_win.cyr:_async_send_task); axis 2
 #   _asw_buf_len (1 GiB)                     passes — W5 / A1 skip under wine; on cass W5 is RED
 #                                            (the 6.7.19 lib: 32 MiB taken whole)
@@ -84,6 +93,7 @@ for f in "$ROOT"/lib/*.cyr $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort); do
         /^fn [A-Za-z_0-9]+\(/ { fn = $2; sub(/\(.*/, "", fn); bw = 0 }
         c ~ /_win_send_chunk\(/ { bw = 1 }
         c ~ /syscall\((0xF047|61511),/ { print (c ~ /_win_send_chunk\(/ ? "S ok " : "S BAD ") F ":" fn ":" NR }
+        c ~ /_win_send_nobufs\(/ && c !~ /^fn / { print "N ok " F ":" fn ":" NR }
         c ~ /syscall\((0xF02A|61482),/ { print (bw ? "W ok " : "W BAD ") F ":" fn ":" NR }
         c ~ /_asw_relay_read\(/ && c !~ /^fn / { print (c ~ /_win_send_chunk\(/ ? "R ok " : "R BAD ") F ":" fn ":" NR }
     ' "$f"
@@ -91,17 +101,27 @@ done > "$D/census"
 s1=$(awk '$1 == "S" && $2 == "ok"' "$D/census" | wc -l | tr -d ' ')
 w1=$(awk '$1 == "W" && $2 == "ok"' "$D/census" | wc -l | tr -d ' ')
 r1=$(awk '$1 == "R" && $2 == "ok"' "$D/census" | wc -l | tr -d ' ')
+n1=$(awk '$1 == "N" && $2 == "ok"' "$D/census" | wc -l | tr -d ' ')
 b1=$(awk '$2 == "BAD" {print $3}' "$D/census" | tr '\n' ' ')
 if [ -n "$b1" ]; then bad "axis 1: a Winsock send (or a relay read feeding one) asks for more than _win_send_chunk allows: $b1"
-elif [ "$s1" -lt 3 ] || [ "$w1" -lt 1 ] || [ "$r1" -lt 1 ]; then bad "axis 1: $s1 bounded send site(s) (floor 3), $w1 bounded WSASend fn(s) (floor 1), $r1 bounded relay read(s) (floor 1) — the census reads nothing"
+elif [ "$s1" -lt 2 ] || [ "$n1" -lt 3 ] || [ "$w1" -lt 1 ] || [ "$r1" -lt 1 ]; then bad "axis 1: $s1 bounded raw send site(s) (floor 2), $n1 call(s) of _win_send_nobufs (floor 3), $w1 bounded WSASend fn(s) (floor 1), $r1 bounded relay read(s) (floor 1) — the census reads nothing"
 else ok; fi
+
+# axis 1b — a send Windows refuses WSAENOBUFS (10055) is asked again for half, in both loops.
+for spec in "lib/syscalls_windows.cyr _win_send_nobufs n" "lib/async_win.cyr _async_send_task sl"; do
+    set -- $spec
+    awk -v FN="$2" '/^fn / { on = (index($2, FN "(") == 1) } on' "$ROOT/$1" > "$D/retry_$2"
+    if [ ! -s "$D/retry_$2" ]; then bad "axis 1b: $1 has no fn $2"
+    elif grep -q '10055' "$D/retry_$2" && grep -qE "^ *$3 = $3 / 2;" "$D/retry_$2"; then ok
+    else bad "axis 1b: $2 ($1) no longer asks a send Windows refuses WSAENOBUFS (10055) again for half ('$3 = $3 / 2;')"; fi
+done
 
 # axis 2 — behaviour under wine.
 if ! command -v wine >/dev/null 2>&1; then
     echo "  SKIP: axis 2 (no wine on PATH) — the census above still holds; cass runs the .tcyr"; skips=$((skips + 1))
 else
     mkdir -p "$WP" "$WHM" "$D/run"
-    for row in "net_send_chunk_bound 42" "net_rw_over_int_max 27"; do
+    for row in "net_send_chunk_bound 42" "net_rw_over_int_max 32"; do
         t=${row% *}; floor=${row#* }
         ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "tests/tcyr/crossos/$t.tcyr" > "$D/run/$t.exe" 2> "$D/run/$t.err" ) || true
         if [ ! -s "$D/run/$t.exe" ]; then

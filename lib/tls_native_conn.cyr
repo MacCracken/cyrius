@@ -889,7 +889,8 @@ fn _tn_os_write(fd, buf, n): i64 {
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }  # never a descriptor (6.7.16)
     # At most 16 MiB a send (_win_send_chunk): Windows copies a send whole into kernel memory and
     # refuses INT_MAX bytes WSAENOBUFS (measured on cass). A short write is legal. CHANGELOG [6.7.20]
-    var w = syscall(0xF047, fd, buf, _win_send_chunk(n), 0);    # send
+    # Refused, it is asked again for half, down to 64 KiB (_win_send_nobufs). CHANGELOG [6.8.0]
+    var w = _win_send_nobufs(fd, buf, n);    # send
     if (w >= 0) { return w; }
     var e = _tn_win_sockerr();
     if (_tn_is_notsock(e) == 1) { return sys_write(fd, buf, n); }   # a pipe / file HANDLE

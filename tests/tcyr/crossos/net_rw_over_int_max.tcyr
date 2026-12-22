@@ -28,8 +28,9 @@
 #   R1  sock_recv with len N on a socket holding 3 bytes: Ok(3), the bytes
 #   R2  sock_recv with len 2^32: Ok(3)
 #   A1  async_send of N on the async runtime: a short count > 0 (Windows: at most 16 MiB, on the
-#       socket async_connect made; skipped BY NAME under wine, whose overlapped WSASend completes
-#       only once the peer drains it)
+#       socket async_connect made, with a peer that drains it from a thread: an overlapped WSASend
+#       completes only once Winsock has taken all of it, which wine and a loaded Windows box take only
+#       as the peer reads. Until 6.8.0 A1 had no drainer and was skipped by name under wine.)
 #   A2  async_recv with len 2^32 on a socket holding 3 bytes: 3, the bytes      (Windows: was 0;
 #       there the reading end is async_connect's, since a WSARecv completes through the
 #       runtime's IOCP only on a socket associated with it)
@@ -50,6 +51,7 @@ include "lib/syscalls.cyr"
 include "lib/io.cyr"
 include "lib/net.cyr"
 include "lib/async.cyr"
+include "lib/thread.cyr"
 
 var N = 0x80000000;         # INT_MAX + 1, and ALLOC_MAX: the largest single alloc()
 var G4 = 0x100000000;       # 2^32: a 32-bit count of 0
@@ -58,16 +60,6 @@ var EAG = 11;               # how sock_send_all reports a full non-blocking sock
 #ifdef CYRIUS_TARGET_MACOS
 EAG = 35;
 #endif
-
-# 1 under wine: its ntdll exports wine_get_version, which no Windows ntdll has. 0 off Windows.
-fn _nr_is_wine(): i64 {
-    #ifdef CYRIUS_TARGET_WIN
-    var nt = syscall(0xF013, "ntdll.dll");
-    if (nt == 0) { return 0; }
-    if (syscall(0xF014, nt, "wine_get_version") != 0) { return 1; }
-    #endif
-    return 0;
-}
 
 # The port (host order) socket `fd` is bound to, or -1.
 fn _nr_port(fd): i64 {
@@ -122,6 +114,21 @@ fn _nr_async_pair(rt): i64 {
     if (is_err_result(at) == 1) { sock_close(cfd); return 0 - 1; }
     _nr_peer = afd;
     return cfd;
+}
+
+# A1's peer on Windows: read until the sender closes (or an error), so the overlapped send completes.
+# An overlapped WSASend completes only when Winsock has taken ALL of it. On an idle box it takes 16 MiB
+# with no reader; near the commit limit it waits for one, and A1 waited for ever (cass, 6.8.0's release
+# gate: the output stopped at "=== A:"). The row is about the request's length, not about how much
+# Windows buffers, so the peer drains. CHANGELOG [6.8.0]
+var _nr_dbuf = 0;
+fn _nr_drain(peer): i64 {
+    var got = 1;
+    while (got > 0) {
+        var t, v = sock_recv(peer, _nr_dbuf, 65536);
+        if (is_err_result(t) == 1) { got = 0; } else { got = v; }
+    }
+    return 0;
 }
 
 # 1 when buf[0..3) is "abc".
@@ -190,20 +197,23 @@ fn _nr_rows(buf): i64 {
     sock_close(_nr_peer);
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    if (_nr_is_wine() == 1) {
-        println("  skip: A1 async_send under wine — its overlapped WSASend waits for the peer to drain");
-    } else {
-        fd = _nr_async_pair(rt);
-        assert(fd >= 0, "A1: a loopback pair");
-        if (fd < 0) { return 0; }
+    fd = _nr_async_pair(rt);
+    assert(fd >= 0, "A1: a loopback pair");
+    if (fd < 0) { return 0; }
+    _nr_dbuf = alloc(65536);
+    var dt = 0;
+    if (_nr_dbuf != 0) { dt = thread_create(&_nr_drain, _nr_peer); }
+    assert(dt != 0, "A1: a peer that drains (a thread)");
+    if (dt != 0) {                  # no drainer: the send could wait for ever, so it is not made
         var hw = async_send(rt, fd, buf, N);
         assert(hw != 0, "A1: a task");
         var aw = task_join(rt, hw);
         assert(aw > 0, "A1 async_send of 0x80000000 bytes: a positive count");
         assert(aw <= 16777216, "A1 async_send on Windows: at most 16 MiB a send (6.7.20)");
-        sock_close(fd);
-        sock_close(_nr_peer);
     }
+    sock_close(fd);                 # the drainer reads EOF and returns
+    if (dt != 0) { thread_join(dt); }
+    sock_close(_nr_peer);
     #endif
     # A2 reads on `rcv` what `snd` sent. On Windows the reading end is the one async_connect made.
     fd = _nr_pair();

@@ -1,9 +1,10 @@
 # On Windows a socket send fails WSAENOBUFS, or an overlapped one may never complete, when the box is low on memory
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-21 on cass (Windows, 8 GB), with 6.8.0's integration tree (a20256ecd).
-**Placement:** 6.8.1 — a `lib/` defect, so high priority (CLAUDE.md), beside the seams (the 6.8.0 integration's placement,
-2026-12-21, the agent's default: older than 6.8.0, and its fix needs repeated runs on cass under a controlled memory
-load) — never 7.x.
+**Status:** 🟡 **OPEN** — reproduced 2026-12-21 on cass (Windows, 8 GB), with 6.8.0's integration tree (a20256ecd);
+fixed in 6.8.0 (below), archived at its close.
+**Placement:** 6.8.0 — moved from 6.8.1 by the integration the same day (the agent's default; the user's to turn): it
+turned two of three release-gate runs RED on cass, so the release could not tag around it, and the fix packed small.
+Filed at 6.8.1 first because its fix was thought to need a controlled memory load on cass.
 **Discovered:** 2026-12-21, by 6.8.0's release gate on a20256ecd: `tests/tcyr/crossos/net_rw_over_int_max.tcyr` hung past
 the cass leg's 90 s. Older than 6.8.0: the test's binary is byte-identical to the one that passed on cass in the gate on
 0d4fab880 an hour earlier, and 6.7.20 already lowered the per-send request to 16 MiB for the same WSAENOBUFS.
@@ -36,3 +37,18 @@ allocates one 2 GiB buffer (`alloc(0x80000000)`), which itself takes most of tha
   or the row's peer drains it — with the hang's actual cause measured first.
 - Shown on cass under a controlled load (a helper that commits memory until the commit limit is close, then runs the
   test 200 times): 0 failures and 0 hangs, where the same load reproduces the failure without the fix.
+  ⚠ Not run as written (6.8.0): cass is the user's desktop, with their applications open, and a helper that takes it to
+  its commit limit can fail those. The evidence instead: the old and the fixed binary run alternately on cass at its
+  own load (~1.9 GB commit free), 30 pairs — the old failed S1 / S2 WSAENOBUFS in 13, the fixed in 0, and neither hung.
+
+## The fix (6.8.0)
+
+- `_win_send_nobufs` (lib/syscalls_windows.cyr): one send of at most `_win_send_chunk(len)`, asked again for half while
+  Windows answers WSAENOBUFS, down to 64 KiB; `_net_os_send`, `_asw_relay_write` and `_tn_os_write` send through it, and
+  `_async_send_task` reissues its overlapped `WSASend` the same way. A short count is legal for every caller.
+- `net_rw_over_int_max.tcyr`'s A1 gives the overlapped send a peer that drains it from a thread, on Windows and under
+  wine (it was skipped by name there), so the row is about the request's length, not how much Windows buffers.
+- `win_send_chunk_bound.sh` counts the helper's calls apart from the raw sends (a blinded raw-send rule reads RED) and
+  axis 1b requires both retry loops (each removed: RED); its wine floor for this test is 32.
+- On cass with the fixed lib: this test 32 / 32 and the 31 other cross-host tests on the changed send paths (async
+  relay, http, tls_native, ws, net) all pass.
