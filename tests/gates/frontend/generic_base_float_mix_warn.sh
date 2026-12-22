@@ -50,7 +50,12 @@
 # is no base, even after a call in it mints another instance (`_gtw_base`) — `_inst_conc0` reads 0 again then, so the
 # rest of `g$f64` was taken for a base and its own true warning held on it for ever (I1; `szt(a)` is also typed
 # without T since D1-D6), and a base it binds by literals held on it rather than said (I2).
-# mutant: M-GW16 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_inst_base_fi >= 0) { return 0 - 1; }" => "" -> "I2 "
+# M-GW16 (`_gtw_base` without its `if (_inst_base_fi >= 0) { return 0 - 1; }` -> I2) is withdrawn (6.8.0's integration,
+# 2026-12-21; the release gate's step 3c on 41e57bb21: SURVIVED). Since the dstub lane's DS-2 (d871e6c0d) a nested
+# instantiation puts `_inst_conc0` back, so `_ret_gen_base` already answers "no base" inside an instance's body and this
+# guard is a second one nothing reaches. Measured: the compiler without the line compiles every tests/tcyr, benches,
+# fuzz and programs source (1,078) to the same bytes, exit code and messages, and I1 / I2 stay green. The defect I1 / I2
+# name is held at its root by struct_handle_deref.sh's M-IN1 / M-IN2 (V9m, V9n: DS-2's restore removed).
 #
 # D1-D6, O1 (the gen lane's review fix, 2026-12-21; RED on 23fae2e6b's compiler, each warning at d2e154eba's line and
 # column): an operand typed without T warns at the definition, called or not, though its tokens name a T-typed name.
