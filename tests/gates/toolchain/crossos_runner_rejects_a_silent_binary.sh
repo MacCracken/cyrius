@@ -234,6 +234,23 @@ if cmp -s "$D/csh_mut_reap.sh" "$CSH"; then
 elif _reap_ok "$D/csh_mut_reap.sh"; then
     bad "cass R: the mutant without the reap still reads as reaping — row R proves nothing"
 fi
+# (6.8.0) Row S: a failing cass test says why. Its stdout and stderr lived in $WLO / $WLE only until
+# the next test, and the leg printed the name alone (net_resolve_deadline failed once in 6.8.0's gate,
+# no row named). Both failure arms call _co_cass_said, which keeps them as _fail_<test>.* and prints
+# their FAIL lines (shown on cass by hand). Its mutant, the calls deleted, must read RED.
+_said_ok() {   # $1 = a copy of cross-os-selfhost.sh; 0 when both failure arms print what the run said
+    awk '/^ *for t in \$TESTS; do/ { on = 1 } on { print } on && /^ *done$/ { exit }' "$1" | grep -c '_co_cass_said "\$base" "\$rel"' | grep -qx 2 &&
+        grep -q '^ *_co_cass_said() {' "$1"
+}
+if ! _said_ok "$CSH"; then
+    bad "cass S: a failing or timed-out cass test does not print what its run said (_co_cass_said in both arms)"
+fi
+grep -v '^ *_co_cass_said "\$base" "\$rel"$' "$CSH" > "$D/csh_mut_said.sh"
+if cmp -s "$D/csh_mut_said.sh" "$CSH"; then
+    bad "cass S: the mutant (the calls deleted) edited nothing — row S is not proven"
+elif _said_ok "$D/csh_mut_said.sh"; then
+    bad "cass S: the mutant without the calls still reads as printing — row S proves nothing"
+fi
 if ! grep -q '_co_tcyr_grade "\$t" "\$rc" "\$cass_out"' "$CSH"; then
     bad "cass: the cass loop does not grade with _co_tcyr_grade"
 fi

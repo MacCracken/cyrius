@@ -1691,6 +1691,18 @@ if [ -n "$LIBTEST" ]; then
       fi
       return 0
     }
+    # What a failing run said: its stdout and stderr stay in $WLO / $WLE only until the next test
+    # overwrites them, and the leg printed the test's name alone (6.8.0's gate: net_resolve_deadline
+    # failed once, no row named, and 9 runs by hand passed). Keep both as _fail_<test>.out / .err in
+    # the staging, which a red leg keeps, and print their FAIL / took lines. Nothing at all printed
+    # means the run said nothing such: its compile may have failed (c2.exe's errors are not kept).
+    # CHANGELOG [6.8.0]
+    _co_cass_said() {   # $1 = the test's basename, $2 = its path under tests/tcyr
+      _cs=$(timeout 30 ssh $SSHO cass "cmd /c \"cd /d C:\\cyrius-tests\\$RD && copy /y $WLO _fail_$1.out >nul & copy /y $WLE _fail_$1.err >nul & type $WLE & type $WLO\"" 2>/dev/null | tr -d '\r' | grep -E 'FAIL|took|panic|error' | head -8) || _cs=""
+      if [ -n "$_cs" ]; then printf '%s\n' "$_cs" | sed "s|^|    $2: |"
+      else echo "    $2: no FAIL line in its output (kept as _fail_$1.out / .err on cass)"; fi
+      return 0
+    }
     cass_p=0; cass_f=0; cass_t=0; cass_s=0; cass_bad=""; cass_skipped=""; cass_n=0
     for t in $TESTS; do
       base=$(basename "$t")
@@ -1714,8 +1726,10 @@ if [ -n "$LIBTEST" ]; then
         cass_p=$((cass_p + 1))
       elif [ "$rc" = "124" ]; then
         cass_t=$((cass_t + 1)); cass_f=$((cass_f + 1)); cass_bad="$cass_bad ${base}(HANG)"
+        _co_cass_said "$base" "$rel"
       else
         cass_f=$((cass_f + 1)); cass_bad="$cass_bad ${base}${why}"
+        _co_cass_said "$base" "$rel"
       fi
       # Progress: 260 sequential SSH round-trips is minutes of silence otherwise, and
       # silence is exactly what made the hang look like normal slowness.
