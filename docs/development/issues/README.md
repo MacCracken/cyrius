@@ -282,13 +282,17 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.1** (5)
+**6.8.1** (9)
 
 - [A D1 stub's body is read for its syntax only: an uncalled generic with a type error in it compiles](2026-12-21-a-generic-stub-s-body-is-never-checked.md)
 - [A typed struct declaration initialised by a free call reads its own, not-yet-written name: `var l: P3 = mk2(l);` reads the new l](2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md)
 - [agnos 1.58.0: `fd_wait_ready` can wait on a pipe and on the keys, and `AO_APPEND` appends](2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md)
 - [`lib/syscalls_x86_64_agnos.cyr` has no `thread_create`#117 / `thread_exit`#118 / `futex`#119 / `thread_self`#120 peers, and `lib/thread_agnos.cyr` is still serial](2026-12-21-agnos-sys-thread-117-120-peers.md)
 - [cyrlint's init-order rule warns a "silent zero" where the value is an address or an already-set constant](2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
+- [The native TLS system root set does not survive `alloc_reset()`: the next `tls_connect` reads it out of reused memory](2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md)
+- [sibci renders `${{ github.workspace }}` as empty, so a fold's CI step that uses it fails here and passes on GitHub](2026-12-22-sibci-renders-github-workspace-empty.md)
+- [`tls_set_idle_timeout` ends a TLS write whose peer is reading steadily (Linux)](2026-12-22-tls-idle-timeout-ends-a-live-write.md)
+- [`sys_recvmsg` is undefined in a Windows build; its twin `sys_sendmsg` is defined there](2026-12-22-windows-peer-lacks-sys-recvmsg.md)
 
 **6.8.2** (1)
 

@@ -1621,16 +1621,16 @@ Dense linear algebra on f64 matrices. Decompositions (LU, Cholesky, QR, SVD, eig
 | `mat_eq` | `mat_eq(a, b, tol) → 0/1` | Element-wise equality within tolerance |
 | `mat_trace` | `mat_trace(m) → i64` | Trace (sum of diagonal) |
 | `mat_lu` | `mat_lu(m, out_lu, out_piv) → i64` | LU decomposition with partial pivoting |
-| `mat_lu_solve` | `mat_lu_solve(lu, piv, b, out_x)` | Solve Ax=b from LU factors |
+| `mat_lu_solve` | `mat_lu_solve(lu, piv, b, out_x) → i64` | Solve Ax=b from LU factors (0, or -2 refused) |
 | `mat_det` | `mat_det(m) → i64` | Determinant via LU |
 | `mat_inv` | `mat_inv(m) → i64` | Matrix inverse via LU (0 if singular) |
 | `mat_cholesky` | `mat_cholesky(m, out_l) → 0/1` | Cholesky factorization (SPD matrices) |
-| `mat_cholesky_solve` | `mat_cholesky_solve(l, b, out_x)` | Solve Ax=b from Cholesky factor |
-| `mat_qr` | `mat_qr(m, out_q, out_r)` | QR decomposition via Householder |
+| `mat_cholesky_solve` | `mat_cholesky_solve(l, b, out_x) → i64` | Solve Ax=b from Cholesky factor (0, or -2 refused) |
+| `mat_qr` | `mat_qr(m, out_q, out_r) → i64` | QR decomposition via Householder (0, -1 out of memory, -2 refused) |
 | `mat_gaussian_elim` | `mat_gaussian_elim(aug) → 0/1` | Gaussian elimination on augmented matrix |
-| `mat_least_squares` | `mat_least_squares(a, b, out_x)` | Least-squares solve via QR |
+| `mat_least_squares` | `mat_least_squares(a, b, out_x) → i64` | Least-squares solve via QR (0, -1 out of memory, -2 refused) |
 | `mat_eigen_sym` | `mat_eigen_sym(m, out_vals, out_vecs) → i64` | Eigendecomposition (symmetric) via Jacobi |
-| `mat_svd` | `mat_svd(m, out_u, out_sigma, out_vt)` | SVD via eigendecomposition |
+| `mat_svd` | `mat_svd(m, out_u, out_sigma, out_vt) → i64` | SVD by one-sided Jacobi on a pivoted QR (0, -1 out of memory, -2 refused, -3 no convergence) |
 | `mat_pseudo_inv` | `mat_pseudo_inv(m) → i64` | Moore-Penrose pseudoinverse |
 | `mat_rank` | `mat_rank(m, tol) → i64` | Numerical rank (SVD-based) |
 | `mat_condition` | `mat_condition(m) → i64` | Condition number σ_max/σ_min (-1 if singular) |

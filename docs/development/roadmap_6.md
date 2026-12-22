@@ -235,6 +235,11 @@ the register picker the rv64 emitters are written against, so the port starts af
   go into 6.8.1 work"), both waiting on agnos's `1.58.0` tag, which assigns the numbers:
   [the `thread_create` #117 – `thread_self` #120 peers, and `lib/thread_agnos.cyr` made concurrent](issues/2026-12-21-agnos-sys-thread-117-120-peers.md)
   and [`fd_wait_ready` on a pipe and on the keys, and `AO_APPEND`](issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
+  And four finds of the 6.8.0 fold wave (2026-12-22, the agent's placement), three in `lib/` and one in sibci:
+  [the native TLS system roots do not survive `alloc_reset()`](issues/2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md),
+  [`tls_set_idle_timeout` ends a live write](issues/2026-12-22-tls-idle-timeout-ends-a-live-write.md),
+  [the Windows peer has no `sys_recvmsg`](issues/2026-12-22-windows-peer-lacks-sys-recvmsg.md) and
+  [sibci renders `github.workspace` as empty](issues/2026-12-22-sibci-renders-github-workspace-empty.md).
 - **6.8.2** — rv64 whole under qemu and shipped as a cross compiler (gate 5): scalar float, SIMD (per-lane scalar under
   RV64GC), u128, struct pairs, the remaining emitters, the CLI and install plumbing, a CI arm, the corpus column. Beside
   it, as a lane: [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)

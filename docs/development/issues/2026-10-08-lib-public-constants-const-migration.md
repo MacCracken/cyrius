@@ -12,7 +12,8 @@ are each a hard error.
 **Discovered:** the 6.7.6 fold wave (W2), which left each fold's public-`const` sweep to its own minor and found
 sandhi's `HTTP_OK` / `HTTP_NOT_FOUND` blocked by `lib/http.cyr`'s same-name `var`s (roadmap.md § *Constraints on any
 fold release*); filed 2026-10-08 from roadmap.md.
-**Severity:** Low — no defect today; it gates the folds' own `const` adoption.
+**Severity:** Low — it gates the folds' own `const` adoption, and `lib/math.cyr` answers wrong for a program that assigns an
+`F64_*` name (below, 2026-12-22).
 **Affects:** cycc 6.7.2 (the release that added `const`) – 6.7.6, `lib/*.cyr` outside the folds.
 
 ## Summary
@@ -41,6 +42,14 @@ printf 'const HTTP_OK = 200;\nvar HTTP_OK = 200;\nsyscall(60, 0);\n' | ./build/c
 
 (The census is a heuristic: it misses non-literal initialisers and lower-case names, and does not see `&X` uses,
 which a `const` also refuses.)
+
+## A consequence that is a defect today — added 2026-12-22 (ganita 1.5.2's review, the 6.8.0 fold wave)
+
+`lib/math.cyr`'s own kernels read the public `F64_*` vars, so one assignment anywhere in the program changes what
+`f64_cos`, `f64_sin` and `f64_ln` answer. On 6.8.0, x86_64: `f64_cos(0.5)` is `3fec1528065b7d50`, and
+`3fee1528065b7d50` after `F64_HALF = 0x3FD0000000000000;`. By the filing, aarch64's polyfill `f64_ln(0.5)` moves too after
+`F64_ONE = 2.0`, and `_f64_rem_pio2`'s large-argument path by an ulp. Making the `F64_*` block `const` ends it. Until then the
+kernels can read private `const` copies, as ganita's do since 1.3.1, which changes no program's compile.
 
 ## Root cause
 
