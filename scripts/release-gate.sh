@@ -534,6 +534,9 @@ for H in ecb ach cass pi; do
     _rg_corp="tests/tcyr/crossos"
     if grep -q "^  corpus: ALL " "$T/co.out"; then _rg_corp="the full tcyr corpus"; fi
     if ! grep -q "LIBTEST_OK: $H" "$T/co.out"; then
+        # What each failing test said (cass prints them as `    <test>: <line>`, 6.8.0): the tail
+        # alone dropped them, and $T goes with the gate. CHANGELOG [6.8.0]
+        grep -E '^    [A-Za-z0-9_./-]+\.tcyr: ' "$T/co.out" | head -24 || true
         tail -8 "$T/co.out"
         fail "cross-host platform tcyr FAILED on $H (found-by-ports stdlib rot — see the failing test in $_rg_corp)"
     fi
