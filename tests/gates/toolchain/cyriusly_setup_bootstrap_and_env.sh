@@ -68,7 +68,9 @@ if ! "$CC" < programs/cyriusly.cyr > "$T/cyriusly" 2> "$T/cy.err" || [ ! -s "$T/
     echo "FAIL: $G — programs/cyriusly.cyr does not build: $(grep -m1 -i error "$T/cy.err")"; exit 1
 fi
 chmod +x "$T/cyriusly"
-VER=$(tr -d '[:space:]' < VERSION)
+# The version is the COPY's (`co` archives HEAD), read where C2 installs it: the working tree's VERSION
+# is the next one during a release's bump, before its commit (6.8.0's close read versions/6.8.0, which a
+# 6.7.24 copy never writes: a false RED).
 # co <dir>: a clean checkout copy (the tracked build/cycc included).
 co() {
     mkdir -p "$1" && git -C "$ROOT" archive HEAD | tar -x -C "$1" \
@@ -117,7 +119,7 @@ check "C0 anti-vacuous: the CYRIUS_BOUNDS=1 build of cyrfmt differs from the def
 setup_in "$T/c" "$T/hc" "$T/chc" "$T/c.log" CYRIUS_BOUNDS=1
 check "C1 setup exits 0" 0 "$RC"
 check "C2 the installed bin/cyrfmt is the default build, byte for byte" identical \
-    "$(cmp -s "$T/chc/versions/$VER/bin/cyrfmt" "$T/cyrfmt.plain" && echo identical || echo differs)"
+    "$(cmp -s "$T/chc/versions/$(tr -d '[:space:]' < "$T/c/VERSION")/bin/cyrfmt" "$T/cyrfmt.plain" && echo identical || echo differs)"
 
 echo ""
 if [ "$fails" -gt 0 ]; then
