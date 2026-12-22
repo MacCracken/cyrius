@@ -1,6 +1,6 @@
 #!/bin/sh
 # distlib_profile_on_base.sh — 6.8.0 (a9; kana's filing,
-# docs/development/issues/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md). A
+# docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md). A
 # `[lib.P]` profile that stands on its package's base bundle — a consumer lists `dist/<pkg>.cyr` before
 # `dist/<pkg>-P.cyr` — passes `distlib --all`, and its sidecar names only the leaves it adds.
 #
@@ -140,6 +140,10 @@ cp "$CC" "$H/bin/cycc"
 chmod +x "$H/bin/"*
 cp -R "$ROOT/lib" "$H/lib"
 cp -R "$ROOT/lib" "$H/versions/6.7.24/lib"
+# The tree's own VERSION too: a consumer with no pin (R1b's c2) resolves the stdlib through the CLI's own
+# version's slot, which is 6.7.24 only until the bump (6.8.0's close: R1b could not open lib/vec.cyr).
+V=$(cat "$ROOT/VERSION")
+if [ "$V" != 6.7.24 ]; then mkdir -p "$H/versions/$V"; cp -R "$ROOT/lib" "$H/versions/$V/lib"; fi
 CY="$H/bin/cyrius"
 run() { d=$1; shift; ( cd "$d" && env -u CYRIUS_DCE -u CYRIUS_DEFINES HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 timeout 300 "$CY" "$@" ); }
 # The stdlib leaves a sidecar names, one per line (its comment lines dropped).
