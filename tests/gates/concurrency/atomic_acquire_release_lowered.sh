@@ -28,7 +28,7 @@
 #       trip answers 42.
 #   X1  x86_64 (native run): neither fn holds an `mfence` (0F AE F0) or a `call` to atomic_fence;
 #       calibrated the same way (atomic_fence's body: one mfence; _calib: one call). Round trip 42.
-#   L   the global allocator's spinlock (6.8.0, issues/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md),
+#   L   the global allocator's spinlock (6.8.0, issues/archived/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md),
 #       in the same probe, which includes lib/alloc.cyr: on x86_64 (native run) neither
 #       _alloc_lock_acquire nor _alloc_lock_release holds an `mfence` or a `call` to atomic_fence
 #       (`lock cmpxchg` is the barrier, and a plain store is a release under TSO); on aarch64 (the A3

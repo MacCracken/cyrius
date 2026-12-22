@@ -1,6 +1,8 @@
-# Fold yantra: `yantra_exit(code)` is a raw `syscall(60, code)`, which fails open on agnos — the program runs on past its exit
+# Fold yantra: `yantra_exit(code)` is a raw `syscall(60, code)`, which fails open on agnos — the program runs on past its exit — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-20 on the base lane's head (l680-base), lib/yantra.cyr = yantra 1.3.1.
+> ✅ **RESOLVED in v6.8.0** (yantra 1.3.2, tagged by the user 2026-12-20 and refolded at `f70f3527b`, byte-identical to `cyrius distlib` at yantra `dbf9a3a` (pin 6.7.24; sibci green), with docs/ecosystem.md's row moved; and lane tparam's TP-4, commit `e83aa074e`. Agent default a8 (the coordinator's, 2026-12-20): fixed at yantra's source — `yantra_exit` ends through `sys_exit_group`, which lib/syscalls_x86_64_agnos.cyr lowers to agnos's exit#0. The filed reproduction, verbatim, traces `sc 0 5`, `exit 5` under the fake agnos kernel (1.3.1: `sc 60 5`, `sc 0 11`, `exit 11`). Row: tests/gates/stdlib/fatal_exit_one_definition.sh axis A `A yantra` (`yantra_exit(7)` then a raw agnos exit 11: the last call is `sc 0 7` and the run exits 7; RED on 1.3.1's bytes), mutant `yantra_raw_exit`; folds_agnos_parity.sh 13 of 13. CHANGELOG [6.8.0])
+
+**Status:** ✅ **RESOLVED in v6.8.0** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-20 on the base lane's head (l680-base), lib/yantra.cyr = yantra 1.3.1.
 **Placement:** 6.8.0 — found by the 6.8.0 base review; every find stays in this release, resolved by yantra 1.3.2 (tagged by the user) and lane tparam, unit Y1 (agent default a8) — never 7.x.
 **Discovered:** 2026-12-20, by the 6.8.0 base review of unit A4 (refactor 1, one fatal exit). Not caused by the lane.
 **Severity:** Medium (an exit that returns: a silent fail-open in a folded stdlib that supports agnos).

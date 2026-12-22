@@ -11,7 +11,7 @@
 # alloc corrupts memory — ~5000 corruptions across 4 threads).
 #
 # 6.8.0, when the lock lost its two x86 fences
-# (issues/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md): 8
+# (issues/archived/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md): 8
 # threads, from 4, held until all have started, in 4 rounds. A lock whose
 # CAS is a load and a store is RED here: the declared mutant
 # alloc_lock_cas_split in tests/data/mutants/alloc_lock.txt. CHANGELOG [6.8.0]

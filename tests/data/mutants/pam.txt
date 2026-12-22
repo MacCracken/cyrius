@@ -1,5 +1,5 @@
 # pam.txt — 6.8.0: pam_unix_authenticate runs unix_chkpwd with `nonull` (the user, 2026-10-22: an account with
-# no password never authenticates; issues/2026-10-22-pam-nullok-empty-password-authenticates.md). The stand-in
+# no password never authenticates; issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md). The stand-in
 # row needs no account and runs on every Linux host; the real helper's rows, with this same mutant in their
 # header, are tests/gates/platform/pam_refuses_empty_password.sh's. Format and runner: lib_sample.txt,
 # programs/dev/mutate.cyr.

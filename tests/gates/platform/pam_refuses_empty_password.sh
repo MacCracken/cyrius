@@ -2,7 +2,7 @@
 # Gate: pam_unix_authenticate runs unix_chkpwd with `nonull`, so an account with no password never
 # authenticates — measured against the REAL helper, with no privileged account (6.8.0).
 #
-# THE CHANGE (issues/2026-10-22-pam-nullok-empty-password-authenticates.md; the user, 2026-10-22: refuse the
+# THE CHANGE (issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md; the user, 2026-10-22: refuse the
 # empty password at 6.8.0). lib/pam.cyr ran the helper as `unix_chkpwd <user> nullok`, its only mode: an
 # account whose /etc/shadow field is empty, whose /etc/passwd field is empty, or whose stored hash is the hash
 # of the empty string took the empty password. It passes `nonull`; no opt-in for passwordless accounts.

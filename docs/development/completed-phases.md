@@ -76,7 +76,17 @@ per-minor max heading, not carried over from the deleted text.
 
 ---
 
-## v6.7.x — one line per release (active)
+## v6.8.x — one line per release (active)
+
+The RISC-V minor (roadmap_6.md). Each release's spec and the user's decisions are in its CHANGELOG entry.
+
+| Release | Shipped | What it was |
+|---|---|---|
+| **6.8.0** | 2026-12-21 | The minor's open, no rv64 code yet: the six placed issues (PAM's empty password refused, a `;`-less `#assert` no longer hides the next fn from pass 1, `#inline` struct parameters and results, float locals in xmm6 – xmm15 / v16 – v31, the allocator lock's two x86 fences gone, three refactors), kana's two filings (a distlib profile on its base bundle, the git-dep cache race), sigil 3.14.10 and yantra 1.3.2 refolded, and every find of its sixteen lanes over six waves — 23 issues, D1 – D4 the user's, a1 – a36 agent defaults; no ledger id spent. Record: CHANGELOG [6.8.0] |
+
+---
+
+## v6.7.x — one line per release (closed at 6.7.24)
 
 The language minor. Each release's spec and the user's decisions are in its CHANGELOG entry (traits: ADR-007); what
 is still ahead is in roadmap.md.

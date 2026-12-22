@@ -1,6 +1,6 @@
 #!/bin/sh
 # float_locals_in_v_registers.sh — 6.8.0 (B9): aarch64 keeps float locals in v16-v31
-# (docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md, part 2 on aarch64).
+# (docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md, part 2 on aarch64).
 #
 # WHY. The float register class (parse/fn/body_pass.cyr `_fr_pick`) was x86's; aarch64 kept every f64 / f32 local in
 # its frame slot, so each float statement went `fmov x0, d0; stur x0, [x29, #-o]` and each operand `ldur d1, [x29,

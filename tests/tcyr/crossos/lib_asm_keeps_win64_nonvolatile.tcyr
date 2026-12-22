@@ -11,7 +11,7 @@
 # (volatile on both ABIs), the System V arms byte-identical. cyrius's own generated PE code keeps them
 # (x86/emit.cyr `_pe_path_frame`, CHANGELOG [6.6.20]; the float class's saves, 6.8.0), and with these fixes no lib/
 # asm block writes a Win64-nonvolatile register on PE.
-# issues/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md.
+# issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md.
 #
 # HOW. `_nv_set` keeps the caller's own xmm6-xmm15, rbx, rsi, rdi and r12-r15 in NV_NB and loads a mark into each (both
 # halves of an xmm); the call under test is the very next statement; `_nv_get` reads the seventeen back and puts the

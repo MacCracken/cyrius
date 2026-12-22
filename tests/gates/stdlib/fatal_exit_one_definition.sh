@@ -1,5 +1,5 @@
 #!/bin/sh
-# fatal_exit_one_definition.sh — 6.8.0 (issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md,
+# fatal_exit_one_definition.sh — 6.8.0 (issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md,
 # refactor 1). Every target-neutral stdlib abort ends the process through lib/fatal.cyr's _fatal_exit, which is
 # syscall 0 on agnos and 60 (lowered per target) everywhere else.
 #

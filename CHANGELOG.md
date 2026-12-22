@@ -4,9 +4,5401 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [6.8.0] — 2026-12-21
 
-### Changed
+**The first release of v6.8.x, the RISC-V minor — the six issues placed at 6.8.0 and kana's two filings, before the
+rv64 port starts in 6.8.1 (the user, 2026-12-20: "We will be moving onto 6.8.0 work"; of kana's filings: "please
+additionally review and add to release").** No rv64 code lands here. `#inline` takes struct parameters and results, float
+locals live in xmm6 – xmm15 on x86 (and in v16 – v31 on aarch64), `callptr(&f, ..)` judges every argument as `f(..)`
+does, `(h).e` is refused as `h.e` is, PAM refuses the empty password, the allocator lock drops its two x86 fences, and
+two `cyrius` commands resolving one git dep no longer race. Every silent wrong value a lane met is repaired here, over
+six waves. yantra 1.3.2 and sigil 3.14.10 are refolded. The work landed on main, cut from `6.7.24`:
+- wave 1 (6 lanes): base, inl, freg, typing, dist, deps
+- wave 2 (4 lanes): perf, tparam, sigil, typing3 (typing's second units ran in it too)
+- wave 3 (2 lanes): gen and deref, which typing3's review found
+- wave 4 (2 lanes): fld and sret, which gen's and deref's reviews found
+- wave 5 (1 lane): fval, which sret found
+- wave 6 (1 lane): dstub, which the release gate's own mutants found
+
+Decisions, all the user's of 2026-12-20 (the one round at the open, every recommended answer):
+- **D1** `(h).e`, a struct field over 8 bytes after parentheses, is refused where `h.e` is
+- **D2** `callptr(&f, ..)` and `fncallN(&f, ..)` check and convert every argument as `f(..)` does
+- **D3** an inline `Str` given to a callee held in a variable keeps its value and warns
+- **D4** a `#assert` without its `;` no longer makes the first pass skip the next fn
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned (`680_decisions.md` has their full text):
+- **a1** PAM has no opt-in for passwordless accounts, and a stored hash of "" is refused too
+- **a2** only a fn marked `#inline` is replayed with struct parameters or results · **a3** an inlined struct result is
+  built in its destination only when nothing aliases it · **a4** an `#inline` struct-returning fn is never newly refused
+- **a5** the raw exit-60 sites in the allocator backends stay · **a6** the allocator lock in the form 6.8.1's sweep keeps
+- **a7** the f32v4 2x line's fixed form · **a8** yantra_exit fixed at yantra's source (1.3.2) and refolded
+- **a9** a distlib profile that does not compile alone is checked behind its base bundle · **a10** and may call the base
+  bundle's `[embed]` accessor
+- **a11** a whole operator struct result over 8 bytes in a one-word slot is refused · **a12** `(h).z` on a type-parameter
+  value compiles as `h.z` · **a13** `*u` of a `Str` handle copies the header · **a14** a type parameter spelled like a
+  builtin type hides it · **a28** (`Str` is not in a14's set; a14's "nothing stops compiling" corrected)
+- **a15** sigil's asm blocks keep Win64's nonvolatile registers (sigil 3.14.10); the PE float class keeps refusing an
+  interval that holds a call · **a16** a perf change stays only where the quiet-box timing shows it faster
+- **a17** `+%` / `-%` / `*%` on a struct call its operator fn · **a18** a struct operand after an integer one is word
+  arithmetic · **a19** `rdb(*h)` forwards T · **a29** and a carrier's `*b.v` / `gx(*pb)`
+- **a20** `*q` of a struct handle is the struct · **a21** a store through a handle is the store through a `*S` · **a22**
+  `*t` of an inline struct value is refused · **a27** (a20 / a21 / a22 in word slots and `*q += 1`)
+- **a23** `*pp` into a generic's `p: *U` binds U to what it points at · **a24** `*p` of a `*S` into a `*S` declaration,
+  element or return is p (amended: assignments keep copying, 6.7.17's D14)
+- **a25** a struct local's word gets a callee-saved register by a local's rule · **a26** a 16-byte cell is judged by its
+  references
+- **a30** a generic body's float mix is judged where the i64 base is bound
+- **a31** a field declared f64 / f32 / i8 / i16 / i32 binds a generic's `x: T` as that type (amended: a method leaf binds
+  as its free call; a narrow field, method or call binds its width on every path, a narrow local keeps i64)
+- **a32** `return *p;` of another struct from a `*S` fn is refused (amended: every typed pointer return) · **a33** an
+  inline struct value into a `*S` element or return is its address, a frame's return refused as would-dangle (amended:
+  another struct over 8 B into any typed pointer return refused; `return *(&l);` refused as `return l;` is)
+- **a34** a struct-typed field's value into a `*S` slot is its address; a temporary's field is refused (amended: another
+  struct's field into a `*S` declaration refused at any size; a struct call result over 8 B into a literal's `*S`
+  element refused as D14 refuses the declaration; D1's stub reads a struct-typed field through T) · **a35** a
+  struct-returning fn returns a global's or a field's value as a copy
+- **a36** 6.7.16's D1 reads every struct value a generic's `: T` / `: *T` / `: **T` return hands back that a plain `i64` /
+  `*i64` fn refuses (amended: an uncalled generic's `*l` of an inline struct copy is refused at the definition, as a22
+  refuses a plain fn's)
+- sret's `: *T` return is one of D14's paths: a struct call result returned through `: *T` is refused at the definition
+
+**⚠ Behaviour changes** (each lane's sections say more; "beyond" marks an agent's step past a decision's text):
+
+*A value changes with no message:*
+- through `callptr(&f, ..)` / `fncallN(&f, ..)` each argument is converted as `f(..)` does (D2): an `f64` into an `f32` rounds
+  (0 -> 42), an `f32` into an `f64` widens (0 -> 15), a struct into a `*E` or untyped `self` passes its address (`walk` 42 -> 7,
+  `pe` a crash -> 42, each losing 6.7.23's a15 warning)
+- below a `;`-less `#assert` (beyond D4: `#pe_import`) after the first top-level statement, a call above the next fn gets its
+  signature (D4): a by-value struct over 8 bytes 24 where it crashed, an `: f64` result 9 where 0, a `_str` overload chosen
+- a struct value into a `*S` slot of its own struct is its address, not its first word (6.7.16's D73 / 6.7.17's D17, by agent
+  default): `var h: *P3 = *p;` binds p, unwarned (139 -> 10), `W { *p, 1 }`, `return *p;` (a24), `W { GL, 1 }`, `return GL;`
+  (a33), a field `GO.s` there, a null `*O` head's `offsetof(O, s)` where it faulted (a34); `h = *p` still copies (6.7.17's D14)
+- `*u` of a `Str` handle is its header wherever `*p` of a `*Str` is (a13; beyond: a `Str` field, a `: Str` call); a struct
+  handle's `o.s = *q` and `*q = p2` copy the record, a 1 – 7 byte one its own bytes (a20, a21; beyond: `var x = *q;`), `*u = gt`
+  keeps u's length (a21); `**(&q)` is `*q` (beyond a20); `l = (b).v;`, `*(w).s` read unwrapped (6.7.14's D24 (a))
+- a field or method declared `f64` / `f32` binds a generic's `x: T` as that type (`ad(v.x, v.x)` 3 where 255), and one, or a
+  call, declared `i8` / `i16` / `i32` its width (`szt(v.y)` 4 where 8; `gb(v.y)` calls an `impl Show for i32`, 4 where 1), a
+  narrow local still i64 (a31; beyond: methods, calls, the width); `*pp` of a `**H` into `p: *U` binds H (`sz(*pp)` 24 where 8;
+  a23; beyond: into `pp: **U`)
+- a type parameter spelled like a builtin type hides it (a14): a struct bound to `fn g<i32>` gives `<T>`'s value where it
+  crashed (139); beyond a14, a wider scalar keeps its width (`g<u8>` at `g<i64>(300)` 300, not 44; a `*u8` at i64 steps 8), and
+  `<f32>` / `<f64>` no longer divide the parameter as a float
+- miscompiles (no decision): an `#inline` fn's parameter read after a struct operator (700006 -> 1006); on x86 a constant
+  spelling a frame move and an `i32` store after a 0x48 byte (a wrong value, SIGILL, SIGSEGV); three crashes (139): an unasked
+  copy's 9 – 16 byte left operand (`u_w(6) + q` 1621), a generic operator's instance first made at its operator (`gk + g8`),
+  a generic method's `*o.gm(p)` into a struct declaration or a by-value argument (it copies now)
+- under `CYRIUS_IR=3`, on x86, older than 6.8.0: `hp.v.m()` hands the method `&hp.v` (123 read as 12); a store read back through
+  a pointer is kept (it read 1); a removed load's data fixup no longer lands on the entry jump (139 at start; 5 for 6 on PE)
+- on PE, sigil's asm blocks (a15, sigil 3.14.10) and, beyond a15, `atomic_cas`, `atomic_fetch_add` and two SIMD probes hand a
+  Win64 caller back the xmm6 / xmm7 / rdi / rsi they write; the System V bytes are unchanged
+- on Windows, a socket send Winsock refuses WSAENOBUFS near the commit limit is asked again for half, down to 64 KiB: a short
+  count where `sock_send`, `async_send`, the TLS writer and the async relay answered Err(10055) (the integration; cass
+  13 of 30 -> 0 of 30)
+- `pam_unix_authenticate` / `_r` answer PAM_AUTH_FAIL to the empty password of an account with none, a hash of "" too, no opt-in
+  (the user's placement, 2026-10-22; a1); `file_read_whole*` of a sysctl file gives the whole value ("65534\n", not "6"); on
+  agnos `yantra_exit` ends the program (a8; beyond: `sys_exit_group`), and a full `ARENA_FULL_ABORT` arena exits 70 where it
+  returned 0 to its caller
+
+*Stops compiling:*
+- `(h).e`, a field over 8 bytes after parentheses, in a one-word slot `h.e` is refused in, `Ok((h).o)` at any size (D1), and
+  `callptr(&f, ..).e` (as 6.7.17's D106 has `fncall0(&f).e`); `takeq((b).v)`, `var y: Q = *(b).v;` (6.7.14's D24 (a); beyond
+  D1); a whole operator struct result over 8 bytes in a one-word slot (`if (h + h)`, an index, `return h + h;`; a11)
+- through `callptr(&f, ..)`, what `f(..)` refuses (D2): a `bool` given 5, another struct or depth, a struct over 8 bytes into an
+  integer, a struct into a `*i64`, `**E` or `*fn`, an integer literal into a `cstring`, an integer into a vector, the wrong
+  count; below a `;`-less `#assert` / `#pe_import`, a call with the wrong count (D4)
+- `*q` of a struct handle into another struct or a word slot, and `*q += 1` (a27); `*u` of a `Str` handle into another struct,
+  and a zone `var W: Str = *U;` before the zone types U (beyond a13); `*u = t` of a frame's `Str` (a21); `*t` of an inline
+  struct value (a22, a27; it could be right: write `*w.p`); `**(&q)` / `**(&t)` there (beyond a20, a22, a27)
+- in a never-called stub generic or un-inherited trait default, `(x).z` of a rebound T and a statement its shape refuses
+  (`break;` outside a loop), as a dead fn's (beyond a12); `ig<i64>` returning a word with a struct bound (a28); `*pp` of a `**S`
+  into a generic good only at i64 (beyond a23); a field, method or call meeting a bound at f64 or its width (beyond a31)
+- a struct value whose first word a typed pointer slot took (a32 – a34; beyond: every typed pointer return, and what a33 / a34
+  call "stays refused" compiled): another struct's `*p`, `GQ` or field over 8 bytes returned as a typed pointer, its field into
+  a `*S` declaration at any size; `return mkp();` from a pointer fn or a generic's `: *T` (6.7.13's D14, beyond);
+  `W { mkp(), 1 }` (6.7.17's D16, by a34); a temporary's field; a frame's value or field returned (dangles)
+- a generic storing or returning a concrete struct over 8 bytes, its field or a method's result, through T: no scalar instance
+  (6.7.16's D1, beyond; the field and the method by a34), in every spelling a plain `i64` / `*i64` fn refuses — `*(p)`,
+  `*(&l)`, `*(1 + p)`, `*self`, `b.v` of a `Box<Q>`, a local by what its declaration copies (a36); an uncalled generic's `*l`
+  of an inline copy (a36, amended)
+- a generic call's or generic method's struct result over 8 bytes in a word slot or an `i64` / pointer return, in plain fns
+  too (`return idv(GQ);`, `y = gbox(GQ).v;`, `y = *o.gm(p);`; 6.7.17's D106 / D111, spellings they missed); an instance's
+  body after it calls another generic at a new type (it read as the base: `rgo<P2>`'s `return l;` of a P3)
+- a program's own `_fatal_exit` of another arity beside eight stdlib files; of one, it warns and, defined after the include, is
+  every stdlib abort's exit
+
+*Warns where it was silent:* an inline `Str` given to a callee held in a variable, naming `&si`, value unchanged (D3), and there
+`*p` of a `*Str` (beyond D3) and a `Str` handle's `*u` (a13 with D3); through `callptr(&f, ..)` a `Str` into a `cstring` and an
+integer constant into a float (D2); `ad(v.x, 2)` at the `2` (a31).
+
+*Warns less:* `#inline` with a struct, `Str` or tuple parameter or a struct result over 8 bytes, on an operator fn or method
+too, is honoured, its "ignored" warnings gone, values the same (a2, a4; 6.7.23's D33); the false *assigning non-pointer to typed
+pointer* goes from `w = *u` (a13) and a generic's `var h: *T = *p;` / `= o.s;`; a T-typed float mix warns only where its i64
+base is bound (a30, beyond; a31); below a `;`-less `#assert` / `#pe_import` the false `undefined function`s go, a `#deprecated`
+fn's own warning in its place (D4).
+
+*Now compiles:* below a `;`-less `#assert` / `#pe_import`, a parameter-default call and an explicit instance (D4); `(h).z` on a
+type-parameter value (a12), `(*(b).v).z` (6.7.14's D24 (a)), `(*u).len` (a13), `(u.clone()).len`, `((b).v).z` under
+`--syntax-only`; a vector through `callptr(&f, ..)` (D2); `h +% h` (a17); `1 + q == 22` (a18; beyond: any operator, `!q`);
+`rdb(*h)`, `*b.v`, `gx(*pb)` (a19, a29; beyond: `**pp`); `idp(*pp)` (a23; beyond: carriers, `pp: **U`); a handle's `return *q;`,
+`*q = l` (a20, a21); a struct bound to a vector spelling or a `: u8` return (a14), and `<bool>`, `<cstring>` or a vector
+spelling at an integer, a subscripted `*Vec` parameter (beyond a14); a global's or a field's value returned from a by-value
+struct fn, as a copy (a35); a generic returning `p + 1` of a `*S` beside its operator fn, or `c + o.s`, at a scalar T (no
+false stub); in an uncalled generic this release makes a stub (sret's returns through T, a36), an error in its body such as
+`l += GQ` of a struct, as in 6.7.16's D1 stubs (filed for 6.8.1).
+
+*Also:* float locals (on aarch64 a parameter too) and a struct's f64 words live in xmm6 – xmm15 on x86, with 16-byte vectors,
+and in v16 – v31 on aarch64 (not in a fn with inline asm): an `asm` block cannot leave a value there for a later one, and an
+`asm` interrupt or context-switch path must save the whole v file; aarch64 reads `CYRIUS_REGALLOC_*`. The PE float class still
+refuses an interval holding a call (a15); PE copies a fn with a struct or `*S` parameter as the other targets do (beyond a2:
+unasked ones too). `cyrius distlib`: a profile that does not compile alone, or uses the base's `Enum.NAME`, passes behind
+`dist/<pkg>.cyr` (a9; `distlib <P>` writes the base first; `--check` reads a 6.7.24 sidecar STALE), as does one calling an
+`[embed]` accessor the base carries (a10; a mix names the uncarried alone). `cyrius deps`: concurrent resolves of one git dep
+succeed, a clone or an untagged swap works in a `.<key>.tmp-<n>` directory (a killed clone's stays until the next resolve), a
+resolve and an update wait for each other, an update that cannot swap, or a refused one on Windows, keeps its entry, and new
+words name a failed swap or clone directory. Words, stream order or tooling only: `distlib --check`'s names, `-v`'s stderr
+order, `sibci`'s SKIP, refusals of code that never compiled.
+
+What a program meets at this pin is in [ecosystem-migration.md § 6.8.0](docs/development/ecosystem-migration.md).
+
+Release-gate GREEN on `af305d1f4`: check.sh 737 / 737 shell gates and the driver 128 / 128, 0 SKIPs; the stub sweep; 1,847 of 1,847
+declared gate mutants killed; ecb, ach, cass and pi self-host and run the whole corpus of 945 files with 0 failed.
+cycc 2,509,040 → 2,625,152 B (+116,112, +4.6 %: wave 1 with typing's second units +57,624, wave 2 +16,632, wave 3 with IG-1 and
+IG-2 +12,432, wave 4 +12,688, wave 5 +8,536, wave 6 +8,200), `cycc-native-aarch64` 2,815,704 → 3,013,752 B, the dead-code
+floor 82 fns / 12,600 B → 82 / 12,596 B.
+self_compile 337 ms in the gate's run. Head to head on the same box (min of 6, one core), 6.7.24 compiles its own source in 299 ms
+and 6.8.0 its own in 320 ms, +6.9 %, for 4.6 % more compiler; on the same input +1.8 % (6.7.24's source) and +2.2 % (6.8.0's).
+
+**Speed**, 6.7.24's release against this one, each with its own compiler and stdlib (AMD Ryzen AI 9 HX PRO 370, a quiet box,
+one fast core, interleaved). The register work shows in the code: the `#inline` operator pair's loop is 96 instructions where
+6.7.24's is 251, and the f64 loop beside it 78 where it was 106 (`struct_value_loop_cost.sh`'s count). The threaded allocation
+bench of the allocator-lock issue (8 threads × 200,000 `alloc(64)`, the 8 fast cores, 16 interleaved pairs) runs in 0.79x: median
+226 → 178 ms, with the x86 lock's two fences gone (a6, a16).
+
+On the bench rows, one layout misleads in both directions. The first run (164 rows on both, the minimum of 5) flagged ten rows
+faster and eight slower by more than 5 % and 2 ns. Each of their twelve benches was then built by both compilers at sixteen code
+offsets (a padding fn of 0 – 60 bytes ahead of every include) and timed interleaved: 71 rows, compared by the median over the
+offsets. All but six are within 5 % of 6.7.24 — `str/last_index_of_4k` spans 1,620 – 4,014 ns by offset on BOTH sides,
+`dispatch/chain_16` 31 – 44, `shortcircuit/and_both` 28 – 51. Faster: `getenv/miss` 0.93x and `getenv/path_hit` 0.95x. Slower:
+`fmt/str_cat` 57 → 63 ns and `fmt/str_from_int` 25 → 28 ns, which a bisection puts on `lib/alloc.cyr`'s two lock bodies — whose
+single-threaded path runs the same seven instructions as 6.7.24's; they are 17 bytes shorter, and any filler after them gives
+57 and 24 ns again, so it is where the code lands; `simd/i8_gemm_64_scalar` 1.05x (it moves between 428 and 438 µs as unrelated
+lib files change); `dispatch/chain_8` 15 → 16 ns. One row was slower at every offset, `io/read_whole_4k` (1,138 – 1,416 ns
+against 884): IG-5 repairs it (902 – 959).
+
+
+**Security:** no vulnerability by CLAUDE.md's test, and no ledger id; the next is `CYRIUS-2026-0061`.
+
+### PAM refuses an empty password, `#assert` in pass 1, one fatal exit, the allocator lock's fences (lane base, wave 1)
+
+Lane base, wave 1 (branch `l680-base`, cut from `8431d9a6e`; head `03ac0f773`, merged `cc5a0f5e2`): nine bites and seven
+review fixes, 16 commits, in five units (A1: BS-1; A2: BS-2; A3: BS-3; A4: BS-4; A5: BS-5). BS-6 – BS-8 are three gates
+BS-4 turned red, met by check.sh at BS-5; BS-9 was met in the lane gate. It closes three issue files, one of them with
+lane tparam. Two decisions are the user's: refuse the empty password (2026-10-22, placed at 6.8.0) and D4 (2026-12-20, the
+`#assert` hole). a1, a5 and a6 are agent defaults, not the user's decisions. Refactor 3 of the refactors issue was blocked
+here, its premise false for a type parameter spelled like a builtin type; it lands in lane tparam (`25fdfedcd`) after the
+agent default a14. cycc 2,509,040 B at the lane's head, the size of 6.7.24 with bytes that differ; the dead-code floor 82
+fns / 12,600 B -> 82 / 12,596 B.
+
+#### BS-1 — `pam_unix_authenticate` runs unix_chkpwd with `nonull`: an account with no password never authenticates (lane base, commit 5a4302f4e)
+
+- **Was:** `lib/pam.cyr` ran the helper as `unix_chkpwd <user> nullok`, its only mode. An account whose `/etc/shadow` field
+  was empty, whose `/etc/passwd` field was empty (no shadow line), or whose stored hash was the hash of the empty string
+  (`$6$` and yescrypt, measured) answered PAM_AUTH_OK to the empty password.
+- **Now** `pam_unix_authenticate` and `pam_unix_authenticate_r` pass `nonull`: each of the four is PAM_AUTH_FAIL /
+  `Err(PamAuthFail)`. A set password verifies as before; a wrong one, a locked account and an unknown user are
+  PAM_AUTH_FAIL as before. No early return for an empty password: `nonull` refuses it, and the row "an empty password is
+  one NUL" stays true. Linux only: both changed spans are inside `#ifdef CYRIUS_TARGET_LINUX`, so no other target's bytes
+  change.
+- **Decision:** the user's, 2026-10-22 (keep `nullok` in 6.7.18, refuse the empty password at 6.8.0). Agent default a1
+  (not the user's): no opt-in API for passwordless accounts — the audit's `pam_unix_authenticate_opts(..,
+  PAM_ALLOW_EMPTY)` is not added — and a stored hash of the empty string is refused too.
+- **Measured,** the real helper run directly in `unshare -Urm` (Linux-PAM on anshan), the empty password, `nullok` /
+  `nonull`: an empty shadow field 0 / 7, a `$6$` hash of "" 0 / 7, a yescrypt hash of "" 0 / 7, an empty passwd field
+  0 / 7; the right password 0 / 0; locked 7 / 7; an unknown user 9 / 9. Through `lib/pam.cyr`: the four empty shapes
+  0 -> 1, the right password 0 -> 0, a wrong one 1 -> 1.
+- **Rows:** `crossos/pam_fail_closed.tcyr` — a stand-in helper that records its arguments wants `2 cy-no-such-user nonull`
+  (RED before: 17 passed 1 failed -> 18 passed on x86_64 and on pi; 18 on qemu-aarch64 after). New gate
+  `platform/pam_refuses_empty_password.sh` (registered after `secure_exec_reopens_std_fds.sh`): the real unix_chkpwd in a
+  private user + mount namespace, a tmpfs over /run, a literal passwd and shadow bind-mounted, 28 rows — H (the helper's
+  own `nullok` / `nonull` answers), E (the four empty shapes, a locked account, an unknown user, the Result form), P (set
+  passwords), M (in-gate mutant: `nullok` put back reopens the four E rows). A named SKIP (77) off Linux, without the
+  helper, or where `unshare -Urm` is refused (pi: *write failed /proc/self/uid_map: Operation not permitted*). The hashes
+  are literals made with crypt(3); `openssl passwd` refuses the empty password. Mutants: `nullok_back` in the gate's
+  header and `pam_nullok_back` in the new `tests/data/mutants/pam.txt`, 2 of 2 killed by their named rows.
+- **Docs:** `docs/stdlib-reference.md` § pam.cyr; ecosystem-migration's new § 6.8.0, and its 6.7.18 entry ("refusing that
+  is placed at 6.8.0" -> "6.8.0 refuses that too"). Not compiler source: no fixpoint or seed exposure.
+
+Closes [2026-10-22-pam-nullok-empty-password-authenticates.md](docs/development/issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md).
+
+#### BS-2 — a fn just below a `;`-less `#assert` or `#pe_import(..)` after the first top-level statement is registered (D4) (lane base, commit 360181589)
+
+- **Was:** pass 1's walk after the first top-level statement (`_prescan_tail_loop`, `src/frontend/parse/fn/def.cyr`) had
+  no arm for `#assert` or `#pe_import`, and the `;` of each is optional. Its statement skipper looked for a `;`, ran a
+  `;`-less one on into the next fn and stepped over it, so that fn was never registered and a call written above it was
+  compiled against no signature. Measured on 6.7.24, each against the same file with the `;`:
+  - a struct over 8 bytes passed by value crashed: SIGSEGV (rc 139) on x86_64, aarch64 (qemu and pi) and both macOS
+    hosts, an access violation (0xC0000005) on Windows; called above the first statement after a false
+    `undefined function 'sum'` warning, from below it with nothing on stderr;
+  - an `: f64` result was read as an integer: `var x = nine() * 2.0; return f64_to(x) / 2;` gave 0 for 9;
+  - `pr(s)` with a `pr_str(s: Str)` sibling below ran `pr`, 1 for 2;
+  - `two(1)` into `fn two(a, b)` built;
+  - a `#deprecated` fn said `undefined function 'old'`;
+  - a call filling a parameter default failed with *pass 1 did not record its definition (internal)*, and an explicit
+    generic `gp<i32>(42)` with `undefined function 'gp'`;
+  - in a `private` file the call got its one private report and a false `undefined function`.
+- **Now** the file behaves as it does with the `;`: 24, 9, 2, *'two' expects 2 arguments, got 1*, *'old' is deprecated:
+  use new*, 3 and 42, and the private call its one report. `#assert` takes pass 1's own `_tl_assert(S, 0)`;
+  `#pe_import("dll", "name")` a new `_tl_pe_step`, which steps it token for token as `_stmt_pe_import` does (the strings'
+  `+ ".."` joins included), then its optional `;`.
+- **Decision:** D4, the user's, 2026-12-20 ("Fix it"). ⚠ Beyond D4's text, which names `#assert` alone: `#pe_import(..)`
+  is the same defect in the same function (the guide writes it without its `;`, and it crashed the same way); its
+  result is its `;` form's. Every other `;`-optional top-level form was checked: `private` had its arm already; `use`,
+  `mod`, `public` / `pub`, `shared` / `object` / `kernel`, `return`, `secret var` and `extern fn` after the first statement
+  are refused programs, and this changes none of them.
+- **Unchanged:** a file with the `;`, or with the directive above its first statement. Differential on x86_64: all 1,783
+  git-tracked `.cyr` / `.tcyr` / `.bcyr` / `.fcyr` (lib/ included) give the same status, output bytes and messages on
+  6.7.24's compiler and on this one; on the aarch64 cross the 40 that hold an `#assert` or a `#pe_import` likewise.
+- **Refactor 2** (the issue's section 2): `_vis_defer` and `_vis_report_late` stay, and `src/frontend/parse/fn/call.cyr`
+  is not touched. They are reachable: a valid program reached the late report through this hole, and a refused one still
+  does — a statement missing its `;` above a private fn gets *expected ';', got fn* and exactly one private report, from
+  `_vis_report_late`; with it reporting nothing only the `;` error is left. A marker build: 326 of the 1,783 sources reach
+  `_vis_defer` (100 of them build), none the late report. The two gate comments that called the deferral unreachable are
+  corrected.
+- **Rows:** `crossos/forward_ref_abi_binding.tcyr` +10 (28 -> 38), callers above the first statement and below it
+  (`_fra_arm = 1;` is the real top-level statement they need: above it every row is green on the broken compiler), one
+  `;`-less directive per fn — the by-value struct after an `#assert` and after a `#pe_import`, the `: f64` result, the
+  `_str` sibling, a parameter default, an explicit generic: 38 of 38 on x86_64, qemu-aarch64, wine, cxvm, ecb, ach, pi
+  and cass (before: refused; with those two rows dropped, 139 on x86_64, aarch64 and the macOS hosts, 0xC0000005 on cass,
+  exit 5 under wine, exit 1 on cxvm). `frontend/private_forward_reference.sh`
+  axis 4, 9 rows: after each directive one private report and no `undefined function`, their no-`private` controls (exit
+  42), the wrong-arity refusal, the deprecation warning (8 RED on 6.7.24), and `late`, a regression row (green on 6.7.24),
+  which must say *expected ';', got fn*. `diagnostics/diag_location_eof_and_tail_private.sh` P7, x86_64 and the aarch64
+  cross, a regression row: the late report names the call's line, `<source>:2:15`, with its excerpt and caret, as the
+  header's 6.7.21 note claimed with no row to show it; its row floor 24 -> 26. Mutants `assert_arm_gone`, `pe_arm_gone`,
+  `late_report_off`, `late_at_cursor` and `late_no_excerpt`: the two gates' 13 of 13 killed by their named rows.
+- **Docs:** the guide's `#assert` paragraph and its `#pe_import` list; ecosystem-migration § 6.8.0.
+- cycc 2,509,040 B, bytes differ; 82 unreachable fns / 12,600 B. Fixpoint and seed-derive OK.
+
+D4 and refactor 2 of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-3 — `_tp_clear(S)` in `_inl_body` is load-bearing: refactor 3 is not made here, and its mutant is back (lane base, commit 98f809d30)
+
+- **The premise** — since `_tpn_fold`, a body cannot name one of the caller's type parameters — held only for a type
+  parameter spelled like a struct, union or enum the program declares, the names 6.7.23's a16 renames. One spelled like a
+  builtin type (`fn g<i32, u8>`, `<f64>`, `<cstring>`, `<Result>`, `<Option>`) kept its spelling, so without the clear an
+  `#inline` body naming that builtin read the caller's binding: `#inline fn sz(x): i64 { return x + sizeof(<ty>); }`
+  called in `fn g<<ty>>(x: <ty>)` at `g<i16>` gave 2 where i32 is 4, u8 1, f64 8, cstring 8, Result 8 and Option 8 —
+  rc 0, no diagnostic.
+- **What the corpus could not see:** with the line removed, all 1,783 git-tracked sources were identical on x86_64 and on
+  the aarch64 cross (status, image and messages), and so were the triage's hand shapes. A marker build found 4 corpus
+  sources that reach a visible binding (74 replays) and none that resolves a type through it: the blind spot behind
+  6.7.23's withdrawn mutant and the triage's "dead".
+- **Not made here:** a safe deletion needs a builtin-spelled type parameter hidden or refused, a language question. The
+  lane staged it (bound to a 24-byte struct such a generic built silently and exited 139). Agent default a14 hides it
+  (lane tparam, `e52fc93a8`), and refactor 3 lands there: `25fdfedcd` removes `_tp_clear(S)` and keeps the save / restore
+  of the four `_tp_*` words (1,794 sources the same on x86_64 and the aarch64 cross).
+- **Rows,** regression rows (green on 6.7.24, RED with the line removed and no hiding): `crossos/inline_body_names.tcyr`
+  +4 (33 -> 37) — `named_like_scalars<i32, u8>` calling an `#inline` `sizeof(i32) * 100 + sizeof(u8)` in tail position and
+  as a value (401; 202 without the clear), `named_like_f64<f64>` (8; 2) and `named_like_cstring<cstring>` (8; 2): 37 of 37
+  on x86_64, qemu-aarch64, cxvm and wine. `frontend/derive_accessors_inlined.sh`: the false "No mutant for `_inl_body`'s
+  `_tp_clear(S)`" note is replaced by the reason and the mutant 6.7.23 withdrew, `callers_types_seen`, killed by axis 5 and
+  by the tcyr's row (2 of 2). Lane tparam re-anchors it on the hiding. No compiler byte changed in this bite.
+
+Refactor 3 of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-4 — one fatal exit, `lib/fatal.cyr`; `ARENA_FULL_ABORT` exits 70 on agnos (lane base, commit 3fd49864a)
+
+- **Was:** nine target-neutral aborts each carried their own exit. `_vec_die`, `_hm_die`, `_sb_die`, `_tagged_die`,
+  `_overflow_die`, `_bounds_fail`, `_bounds_neg` and `result_unwrap`'s Err arm had two arms, `syscall(0, n)` under
+  `CYRIUS_TARGET_AGNOS` and `syscall(60, n)` elsewhere; `arena_alloc` under ARENA_FULL_ABORT had a bare `syscall(60, 70)`
+  on every target. 60 is SYS_WINSIZE on agnos, so there the arena printed its line and returned 0 into a caller that had
+  asked to die (against the fake agnos kernel: `sc 60 70`, then the program ran on).
+- **Now** the new leaf `lib/fatal.cyr` holds `_fatal_exit(code)`: agnos's exit (0) under `CYRIUS_TARGET_AGNOS`, 60 elsewhere,
+  which each backend lowers to its own exit. It includes nothing, has no public fn and holds only syntax cybs compiles.
+  The nine call it, each file including the leaf; the `_die` names stay. The agnos arena ends: `sc 0 70`, exit 70. Every
+  other exit code and message is unchanged.
+- **Not `sys_exit`:** lib/alloc.cyr includes lib/syscalls.cyr only under `CYRIUS_TARGET_AGNOS` (the issue's premise held
+  there alone), so these modules had no `sys_exit` elsewhere. Including it adds 16,480 B to a program with lib/result.cyr
+  alone (41,856 -> 58,336) and 28,920 B to one with lib/overflow.cyr alone, and from lib/vec.cyr, which is compiler
+  source, it breaks the seed chain: cybs refuses `const EPOLL_EVENT_SIZE = 12;` (measured). The leaf's comment records it.
+- **Agent default a5** (not the user's): the five raw exit-60 lines of the per-target allocator backends stay — alloc_init's
+  Linux arm in lib/alloc.cyr, lib/alloc_macos.cyr, lib/alloc_windows.cyr and lib/alloc_cx.cyr's two — each in an arm only
+  its own target compiles. lib/fatal.cyr's comment lists them (lib/alloc_agnos.cyr exits nowhere), and the gate's census
+  pins exactly those five.
+- **Sizes:** lib/result.cyr alone 41,856 -> 41,856 B (4,552 -> 4,552 under `CYRIUS_DCE=1`), lib/overflow.cyr alone 4,552 ->
+  4,552. cycc 2,509,040 B, bytes differ; 82 unreachable fns / 12,600 -> 12,596 B. bench_vec, bench_hashmap and bench_str
+  build to the same sizes, and their disassemblies differ only at the abort sites (four instructions -> one `call`) and in
+  the new 14-instruction `_fatal_exit`; no hot-path instruction changed. Timings: the integration's quiet-box rows.
+- **Can stop compiling:** a program's own `fn _fatal_exit` beside one of the eight including modules. With one parameter it
+  warns *duplicate fn '_fatal_exit' (last definition wins; first defined in lib/fatal.cyr)*, and defined after the
+  include it becomes the stdlib aborts' exit; with another parameter count it is refused, *duplicate fn '_fatal_exit'
+  disagrees about arity*.
+- **Rows:** new gate `stdlib/fatal_exit_one_definition.sh` (registered after `print_helpers_one_write.sh`). Axis A builds
+  the nine aborts for agnos and runs them under `tests/fixtures/agnos_sctrace.cyr` in `cli` mode: each logs its line,
+  then `sc 0 <code>` as its last call. The arena row is RED on 6.7.24's lib/ (`#60(70) #0(11)`); the other eight are
+  regression rows. Axis B, the census (RED on 6.7.24): `_fatal_exit` is the two arms, lib/fatal.cyr includes nothing, each
+  of the nine calls it and its file includes the leaf, and no first-party `lib/*.cyr` / `lib/unicode/*.cyr` holds a raw
+  exit but a5's five (floor 90 files). Axis A is a named SKIP off x86_64 Linux. New `crossos/fatal_exit_codes.tcyr` (34,
+  regression rows: 34 of 34 on 6.7.24): by self-spawn each abort exits with its code (1; 57 for overflow; 70 for the
+  arena), not a signal, and its stderr is its one line, with five in-process rows beside them; cx and qemu-user
+  (`nospawn`) name the nine death rows as not run. 34 of 34 on x86_64, wine, ecb, ach, pi and cass; 5 and 9 not run on
+  qemu-aarch64 and cxvm. Mutants `agnos_arm_lost`, `arena_raw_exit`, `vec_raw_exit` and `bounds_neg_raw` in the gate's
+  header, `arena_exit_gone` in the new `tests/data/mutants/fatal.txt`: 5 of 5 killed by their named rows.
+- **Also:** the stale comments are gone ("Kept raw — … syscalls.cyr-free", overflow.cyr's "raw Linux exit 60" header), and
+  hashmap.cyr's `_map_grow_a` comment, which sat above `_hm_die`, is back above `_map_grow_a`. Docs: stdlib-modules (114
+  modules), stdlib-reference (the Includes lines, the coverage note's two internal leaves, the ARENA_FULL_ABORT row), the
+  guide's arena-policy row, ecosystem-migration § 6.8.0. The api-surface snapshot is unchanged: 6,919 public fns,
+  `_fatal_exit` private.
+- **The issue's premise** "No program behaves wrongly" did not hold here either: the arena's abort failed open on agnos.
+
+Refactor 1 of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-5 — the allocator's spinlock runs no `mfence` on x86_64 (lane base, commit 226a17775)
+
+- **Was:** `_alloc_lock_acquire` called `atomic_fence()` after its winning CAS and `_alloc_lock_release` before its store
+  of 0, on both architectures. On x86_64 `lock cmpxchg` is a full barrier and a plain store is a release under TSO, so
+  every allocation of a program that had started a thread paid two out-of-line `mfence`s for nothing (16 ns each on a
+  Ryzen 7 5800H, 25 ns on a Ryzen AI 9 HX PRO 370).
+- **Now** none on x86_64 (Linux, macOS, Windows, agnos): `_alloc_lock_acquire` 98 -> 86 B, `_alloc_lock_release` 70 -> 65 B,
+  two `atomic_fence` calls (8 instructions each, one an `mfence`) fewer per threaded allocation. aarch64 keeps its
+  `dmb ish` pair, its code byte-identical to the parent commit's build: cycc-native-aarch64 (2,815,704 B), the
+  aarch64-hosted cross compiler, the arm64 Mach-O compiler, and alloc_thread_safe.tcyr as aarch64 ELF and Mach-O. The
+  acquire arm keeps a `return 0;` of its own beside the fn's last one: without it aarch64's code differs, 8 B a lock.
+- **Agent default a6** (not the user's): the lock in the form 6.8.1's fail-closed sweep keeps — the spin and the store
+  outside every arch ladder, each fence alone under `#ifndef CYRIUS_ARCH_X86`. A target that is not x86 gets the spin, the
+  store and `atomic_fence`'s arm for it (as BS-5r words it): cx has none, and no threads, so its lock is never taken; a new
+  architecture needs lib/atomic.cyr's `atomic_fence` and `atomic_cas` arms.
+- **The comment,** "THE LOCK", puts the ordering as lib/sync.cyr's header does, and lists what is read without the lock and
+  why none of it needs the release fence: `alloc_used` (and `_poison_hidden`), the `_alloc_scope` / `_threads_active`
+  pre-checks, `_threads_active` in the lock, alloc_init's `_heap_base` test, sankoch's stranded-arena test and its arm,
+  `_agnos_heap_resets` / `_cx_heap_resets`, the default allocator's own publish. The issue's two stale claims are gone
+  (the fence is no "cheap near-no-op"; aarch64's CAS is ldaxr / stlxr), and lib/freelist.cyr's lock comment no longer
+  cites alloc.cyr's line.
+- **Rows:** `concurrency/atomic_acquire_release_lowered.sh` axis L (its probe includes lib/alloc.cyr): x86_64 — no `mfence`
+  in either fn and 0 `call atomic_fence` (RED before: 1 and 1), one call to `atomic_cas` / `atomic_store`, the lock taken
+  and given back with `_threads_active` set; aarch64 under qemu — one `bl atomic_fence` in each fn and no inline `dmb`
+  (regression rows); source — the spin and the store at `#if` depth 0, each fence directly under
+  `#ifndef CYRIUS_ARCH_X86` (RED before). Five header mutants. `memory/alloc_thread_safe.tcyr`: 8 threads (from 4), held
+  at a start barrier, 4 rounds (regression rows), 20 of 20 runs clean on x86_64 (all cores and two), qemu-aarch64, wine,
+  ach, ecb, pi and cass. The new `tests/data/mutants/alloc_lock.txt`, `alloc_lock_cas_split` (the CAS as a load and a
+  store): RED 20 of 20 on all cores, 40 of 40 on two (8 of 20 with the old one-round shape), 20 of 20 on cass, ach, ecb
+  and pi; on one core no run goes RED, and the list says so. 6 of 6 killed by their named rows. The test's header said
+  ~2 MB forced heap growth; the first chunk is 256 MB on Linux and macOS and 16 MB on Windows, and it says so.
+- **Bench:** the threaded allocation bench before and after: the integration's quiet-box row.
+- cycc 2,509,040 B, bytes differ; 82 / 12,596 B. Fixpoint and seed-derive OK.
+
+Closes [2026-12-19-the-allocator-lock-keeps-two-x86-fences.md](docs/development/issues/archived/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
+
+#### BS-6 — `decl_after_statement_named.sh` derives `struct Str`'s line (lane base, commit ac13fffbb)
+
+- BS-4's `include "lib/fatal.cyr"` in lib/str.cyr moved `struct Str` from line 24 to 25, and nine rows quoting the
+  refusal's `(lib/str.cyr:24)` went RED with the compiler unchanged (572 passed, 9 failed). They name the line the file
+  has (`awk` over lib/str.cyr; a named FAIL if `struct Str` is gone): 581 passed, under `bash -eo pipefail` from `/` too.
+  Test only.
+
+Met in [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-7 — `deps_out_of_closure_named.sh` counts alloc's closure as one N (lane base, commit 36b6ca46b)
+
+- lib/alloc.cyr includes lib/fatal.cyr since BS-4, so `[deps] stdlib = ["syscalls", "alloc"]` vendors and locks one file
+  more, and R1 / R1b / R2 went RED on their pinned counts (18 verified where 17 was pinned, 17 rows where 16) with the
+  resolver unchanged. The three are one N, 17, the closure of syscalls + alloc, its comment naming what grew it (6.7.19's
+  alloc_scope, 6.8.0's fatal): R1 verifies N + 1, R1b and R2 N. 13 passed, pipefail-safe. Test only.
+
+Met in [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-8 — `bounds_mode_checked.sh`'s OFF row looks for the checker's own literal (lane base, commit 8437bda9a)
+
+- BS-4's `crossos/fatal_exit_codes.tcyr` holds lib/bounds.cyr's two abort lines as its expected stderr, and the OFF row,
+  which greps every subscript-using `.tcyr`'s mode-off binary for `bounds: index`, read them as the checker: 1 of 226 rows
+  RED with no checker anywhere. It matches the checker's own `"bounds: index "` ended by its NUL (`tr` NUL to newline,
+  `bounds: index $`), counted with `grep -c`: mode off 0 hits (the old grep 2), a `CYRIUS_BOUNDS=1` build 1. 225 rows
+  green, OFF over 490 files, pipefail-safe. Test only.
+
+Met in [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-2r — four new rows' long lines are wrapped (lane base, review fix, commit f1c9b7761)
+
+- forward_ref_abi_binding.tcyr's `fwd_asrt_sum` / `fwd_pe_sum` assertions (BS-2) and inline_body_names.tcyr's
+  `named_like_scalars` one (BS-3) split before their labels, which are unchanged, so every mutant's killing row still
+  matches; the tcyr's `_inl_body` comment has its CHANGELOG pointer on a line of its own. Layout only: 38 of 38 and 37 of
+  37; cyrlint keeps only the base's warnings.
+
+Review of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-6r — `decl_after_statement_named.sh`'s comment counts nine rows (lane base, review fix, commit 7611e3b2b)
+
+- "turned ten rows red" -> "nine": nine rows name `lib/str.cyr:$SL`, and the measurement was 572 passed, 9 failed. Comment
+  only.
+
+Review of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-1r — `lib_mutants_killed.sh`'s header names the three lists 6.8.0 adds (lane base, review fix, commit 804c7ee99)
+
+- `pam.txt` (BS-1), `fatal.txt` (BS-4) and `alloc_lock.txt` (BS-5), which the gate's `tests/data/mutants/*.txt` glob
+  already read; the header's enumeration stopped at 6.7.23. Comment only; the FLOOR (166) is the integration's.
+
+Review of [2026-10-22-pam-nullok-empty-password-authenticates.md](docs/development/issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md),
+[2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md)
+and [2026-12-19-the-allocator-lock-keeps-two-x86-fences.md](docs/development/issues/archived/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
+
+#### BS-4r — README and doc-health count 114 `lib/*.cyr` modules (lane base, review fix, commit dc0f5a071)
+
+- README's figures table, its Standard Library heading and its paragraph said 113, and doc-health's row for
+  docs/stdlib-modules.md "113 … re-derived 6.7.23"; `ls lib/*.cyr | wc -l` is 114 since BS-4 added lib/fatal.cyr.
+  doc-health's dated 6.7.23 figures line stays, a record. `fold_table_matches_vendored.sh`, which reads README, green.
+
+Review of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-2r2 — the D4 crash is named per target (lane base, review fix, commit 4bff95c5b)
+
+- The guide's `#assert` paragraph and the ecosystem-migration entry said the by-value call crashed with rc 139; the lane's
+  own cass run measured an access violation, 0xC0000005, for the PE build. Both name SIGSEGV (rc 139) on Linux and macOS
+  and the access violation on Windows. Wording only; `guide_examples_compile.sh` and four other gates that read those
+  pages green.
+
+Review of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-5r — the allocator lock's comment says what a target in neither arch ladder gets (lane base, review fix, commit a8e0abc18)
+
+- THE LOCK said a target that is not x86 "gets the fenced lock, never an empty one", as BS-5's commit message does.
+  `atomic_fence` and `atomic_cas` have only x86 and aarch64 arms, so such a target gets the spin, the store and
+  `atomic_fence`'s arm for it: cx has none, and no threads, so its lock is never taken; a new architecture needs
+  lib/atomic.cyr's `atomic_fence` and `atomic_cas` arms. Comment only: cycc's bytes unchanged.
+
+Review of [2026-12-19-the-allocator-lock-keeps-two-x86-fences.md](docs/development/issues/archived/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
+
+#### BS-8r — `bounds_mode_checked.sh`'s OFF pattern is proven first, on a checked build (OFFa) (lane base, review fix, commit f54a26c3e)
+
+- BS-8 narrowed OFF to the checker's NUL-ended literal, and nothing showed the pattern still finds the checker: a literal
+  reworded in preprocess.cyr would let OFF pass over all 490 files having tested nothing. Row OFFa builds
+  `crossos/bounds_mode_in_range.tcyr` with `CYRIUS_BOUNDS=1` and requires at least one hit of the one pattern the OFF loop
+  uses (`CHK_LIT`). Mutant M30b, the literal reworded to `"bounds: idx "`: OFFa RED while OFF stays green (49 of 226 red).
+  Unmutated: 226 rows green, pipefail-safe.
+
+Review of [2026-12-19-three-refactors-that-change-the-compilers-bytes.md](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+
+#### BS-9 — `alloc_thread_safe.tcyr`'s rows are named skips where `thread_create` starts no thread (cx) (lane base, commit 03ac0f773)
+
+- Met in the lane gate's per-file loop: on cxvm the file exited 2, two of its four rows FAILed ("every concurrent alloc()
+  returned a live block (got 32000, expected 0)", "default_alloc() never returned 0"). Not BS-5's doing: 6.7.24's 4-thread
+  file fails the same two there (got 4000). cx's `thread_create` returns 0 and runs nothing, and the test never read the
+  handle. `_at_run` counts refused handles, and where `THREADS_CONCURRENT` is 0 and a handle was refused each of the four
+  rows is an `assert_skip` by name; agnos (an inline body, handle 1) still runs them, and a refused handle where threads
+  are real still FAILs. After: x86_64, qemu-aarch64 and wine 4 of 4, cxvm 4 skipped (exit 0); `alloc_lock_cas_split` is
+  still killed by its row. Test only.
+
+Met in [2026-12-19-the-allocator-lock-keeps-two-x86-fences.md](docs/development/issues/archived/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
+
+#### base lane — the lane gate
+
+Head `03ac0f773`, merged `cc5a0f5e2`. The review raised seven must-fix items, the seven review fixes above; one of them was
+the handoff's own text too (the D4 crash named per target, which BS-2r2 fixes in the tree). The lane staged two issue files,
+both resolved in lane tparam: a type parameter spelled like a builtin type is not hidden (a14) and yantra's exit fails open
+on agnos (a8, yantra 1.3.2).
+- **Fixpoint:** `build/cycc` == cycc(src), c2 == c3, 2,509,040 B, 82 unreachable fns / 12,596 B (not committed: the
+  integration rebuilds build/cycc and cycc-native-aarch64). **Seed-derive:** `scripts/seed-derive-cycc.sh` OK (gen2 ==
+  build/cycc, gen1 / gen2 diagnostics equal) on the lane's final src; the review fixes changed one lib/alloc.cyr comment
+  and no cycc byte.
+- **check.sh: not run on the lane's head;** the integration runs it on the merged tree. At BS-5 (`226a17775`,
+  `CYRIUS_CHECK_JOBS=3`) all 725 gates ran and 4 were red: the three BS-4 had moved (BS-6 – BS-8) and
+  `frontend/bound_forward_chain_scale.sh`, a scale gate, green when run alone.
+- **Gates:** 45, each under `sh` and `bash -eo pipefail`: 90 of 90 green, twice (before and after BS-9) — the ten the lane
+  edited or added, those that name a changed fn, those that read a changed doc, mutant list or `.tcyr`, and
+  `check_gate_census`, `tcyr_epilogue_shape` (923, floor 922), `tcyr_corpus_cross_compiles` (923; agnos allowlist 1),
+  `raw_syscall_literals_routed` (2,032 sites), `capacity_cap_exits`, `folds_agnos_parity` (13 of 13) and
+  `agnos_peer_fake_kernel`. `lib_mutants_killed` and the serial `alloc_via_no_plumbing` ran alone.
+  `pam_refuses_empty_password` ran its rows here, not its SKIP.
+- **Mutants:** the D4 gates 13 of 13, PAM 2 of 2, the fatal exit 5 of 5, the allocator lock 6 of 6, `callers_types_seen`
+  2 of 2; `lib_mutants_killed` 169 of 169 (166 at 6.7.24, one each from pam.txt, fatal.txt and alloc_lock.txt; its FLOOR
+  166 untouched, the integration's).
+- **Per-file exit codes:** the five `.tcyr` the lane added or changed, on x86_64, qemu-aarch64 (`nospawn`), cxvm and wine
+  (a private prefix), the cross compilers rebuilt from the tree: 20 of 20 exit 0 — fatal_exit_codes 34 / 5 / 5 / 34,
+  forward_ref_abi_binding 38 on each, inline_body_names 37 on each, pam_fail_closed 18 + 1 skip / 18 + 1 / 5 / 5,
+  alloc_thread_safe 4 / 4 / 4 skipped / 4. The whole x86_64 corpus at BS-4 and at BS-5, 923 `.tcyr` in a PID namespace:
+  922 exit 0; `crossos/chrono_tz_set_id.tcyr` fails only inside `unshare --user` (no second group is mapped), 7 of 7
+  outside it.
+- **Hardware:** `CYRIUS_CROSS_OS_FULL=0 sh scripts/cross-os-selfhost.sh <host> crossos` from a snapshot of BS-4 and of BS-5:
+  `SELFHOST_OK` and `LIBTEST_OK` on ecb (569 files both times), ach (569) and pi (568, 567); cass `SELFHOST_OK`, and at
+  BS-4 561 passed and 1 failed — `bench_timer_floor.tcyr`, a live-timing file, while four host legs loaded the box (alone
+  on cass three times: 188 of 188) — and at BS-5 `LIBTEST_OK` 562 on a rerun (the first run, under check.sh's load, hung
+  `crossos/net_rw_over_int_max.tcyr` at 90 s, a socket test that takes no lock). BS-2's file ran 38 of 38 and BS-5's
+  8-thread test 20 of 20 on all four. The review fixes and BS-9 used no host: no compiler byte changed, and BS-9 acts on
+  cx alone.
+- **Not run in the lane:** check.sh on the head, the whole corpus on the hosts, timings (other lanes shared the box: the
+  vec / map / str rows and the threaded allocation bench are the integration's quiet-box runs), a real agnos (the fake
+  kernel only).
+
+### Inlined struct parameters and results (lane inl, wave 1)
+
+Lane inl, wave 1 (branch `l680-inl`, cut from `8431d9a6e`; head `a64e8ce2c`, merged `b20014e0d`), 16 commits: the four
+bites of one issue's part 1, in four units (P1: IL-1, B1; P2: IL-3, B2; P3: IL-4, B3 (a); P4: IL-8, B4), five finds met
+on the way (IL-2, IL-5, IL-6, IL-7, IL-9) and seven review fixes. Part 1 is the struct half of
+[2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md):
+a struct-valued fn was never inlined, so `var d: V3 = pi.pos - pj.pos;` called its operator fn and copied the result
+through the hidden pointer. Part 2, float locals in registers, is lane freg's; wave 2's last bites, which judge the
+issue's 1.25x line and close it, are lane perf's. The work was placed at 6.8.0 by 6.7.23's D33 (the user, 2026-12-19).
+Three agent defaults apply, not the user's decisions (2026-12-20): a2, only a fn that asked `#inline` is replayed with
+struct parameters or results, and unasked replays are unchanged; a3, an inlined result is built in its destination only
+where no argument names it and its address was never taken — this lane builds none there (B3 (b) not done), so every
+result is copied and a3's rows keep today's values; a4, no `return p;`, `*p`, `q.p` or `&p` of such a fn is newly
+refused. cycc 2,509,040 -> 2,529,600 B at the lane's head (+20,560); the compiler's own source has no `#inline`, so the
+growth is the replay.
+
+The filed loop, static instructions a pair (every pair takes the same branch, so static = executed), x86_64: 251 on
+6.7.24, V3_sub and len2 called (`#inline` on them was ignored there); 187 with neither marked (IL-1's fields alone); 126
+at the lane's head with both marked; the f64-locals loop 106. aarch64: 98 against 80. That is 1.19x and 1.23x on static
+count before freg's and perf's bites. The ceilings below are the lane's; wave 2's B6 (lane perf) lowers the loops further
+and raises `iadd` and `opair` (a25).
+
+#### IL-1 — an 8-byte field of a struct in the frame is read and written at its slot (lane inl, commit ea71070df)
+
+- **Was:** every field of a struct local was reached through its address, on every backend: `a.x` a lea, an add and a
+  load; `a.x = e` a push, lea, add, pop and store.
+- **Now (no decision needed: code only; values, ABI and what compiles unchanged)** a struct local named at frame slot li
+  has its word k at slot li - k, so an 8-byte field at an 8-aligned offset is one load or store at its slot
+  (`_fld_slot`, `src/frontend/parse/decl/field.cyr`) on x86_64, PE, Mach-O x86_64, aarch64, Mach-O arm64 and cx: `a.x`,
+  `a.x = e`, `a.x OP= e`, a struct copied into a field or out of one (`b.v = a`, `q = b.v`, `var q: V3 = b.v`), a `*T`
+  field's chain (`n.next.val`), a `Str` field's `.len`, a bounded method on a T field and an 8-byte by-value `self`. A
+  narrow or `f32` field, an offset that is not 8-aligned (a packed struct), a global, a capture, a pointer-mode local and
+  every local of a coroutine body (its heap frame ascends) keep the address form.
+- A field store is recorded to `CYRIUS_IR=3` as raw bytes. Recorded as a local store, its dead-store pass deleted a store
+  read back through `&a`: `p = &a; a.b = 20; seen = p.b; a.b = 30;` read 2 (the mutant `store_as_store_local`). A field
+  load is the local load's own node. `CYRIUS_IR=1` gives the default's bytes.
+- **Measured (x86_64, a pair; perf_event_open and the objdump static count agree):** the hand-inlined struct-field loop
+  135 -> 114 (what the same loop costs with each field a plain f64 local), struct values through `-` and `len2` 251 ->
+  187, f64 locals 106 unchanged; one digest for all. A fn, x86_64 / aarch64: `a.x += h` (f64) 58 -> 33 / 54 -> 29, its
+  i64 form 50 -> 24 / 51 -> 24, a field copy 99 -> 34 / 101 -> 36, a narrow field 30 -> 26 / 35 -> 31, a packed i64 28 /
+  32, unchanged. The compiler's own source has none of these shapes: built by 6.7.24 and by itself, it is the same bytes.
+- **Rows:** `crossos/struct_field_frame_slots.tcyr` (51; green before, value rows) on x86_64 (by default and under
+  `CYRIUS_IR=1`, `CYRIUS_IR=3`, `CYRIUS_DCE=1`, `CYRIUS_PIE=1`, `CYRIUS_BOUNDS=1`, `CYRIUS_COVERAGE=1`,
+  `CYRIUS_REGALLOC_PICKER_CAP=0`), aarch64 under qemu, cx, PE under wine, and on ecb, ach, cass and pi; the new
+  `codegen/struct_value_loop_cost.sh`, registered in check.sh after `float_temporaries_in_xmm.sh`: (1) x86 ceilings and
+  no lea for the field forms, an `f32` field and a packed i64 keeping theirs, (2) aarch64 ceilings, (3) the pair loops'
+  static counts and one digest (the values / f64 ratio printed, 1.76), (4) `CYRIUS_IR=1` bytes, (5) the seven modes, (6)
+  a struct local across awaits read through `&v`, (7) aarch64, cx and PE. Red before: (1) and (3). 7 mutants, 7 killed.
+- The rule is the RISC-V backend's part-1 contract: EFLLOAD / EFLSTORE at slot li - k addresses the word at offset 8k
+  (stated at `_fld_slot`). No emitter is added.
+- Part 1 of
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### IL-2 — the `CYRIUS_IR=3` corpus sweep masks the run's own pid (lane inl, commit 98a95aab0)
+
+- **Fixed (a gate only), met in passing:** `ir3_substrate_correctness.sh` axis 5 (`CYRIUS_IR3_FULL=1`, the release gate's
+  IR=3 sweep) compared each corpus file's output by default and under `CYRIUS_IR=3` with only 48-bit addresses masked.
+  `crossos/cli_manifest_unreadable.tcyr` prints the refusal it tests, which names its scratch directory
+  `cyr_mfu.<pid>/t2`, so it diverged from itself on every sweep: *full-corpus divergences (of 921) — expected 0, got 1*,
+  on a tree with no IR=3 defect. Each binary runs as `sh -c 'echo $$ > a.pid; exec a'` now, so `$$` is the test's own
+  pid, and `.<that pid>` alone is masked.
+- **Row:** the sweep itself, 1 divergence before, 0 after (921 files).
+- No issue file. Met while working on
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### IL-3 — `#inline` replays a fn with struct parameters and struct results, copying both (a2, a4) (lane inl, commit 591955f01)
+
+- **Was:** `#inline` on a fn with a struct, `Str` or tuple parameter, or returning a struct over 8 bytes, warned
+  `#inline ignored: struct/aggregate parameter` or `#inline ignored: fn returns a struct over 8 bytes` and stayed a call.
+  The prologue names a struct parameter over 8 bytes on its frame copy, and the replay's record read the renamed slot as
+  a filler.
+- **Now (a2, agent default 2026-12-20: a fn that asked; a4, agent default 2026-12-20: no `return` form newly refused)**
+  it is replayed, with no warning. Each struct parameter over 8 bytes is copied in as the prologue copies it, when its
+  argument is reached: `i_two(a, bump(&a), a)` sees a, then the bumped a, and the body's writes never reach the caller's
+  struct. A by-value `self` over 8 bytes is copied the same way, and a string literal given a `Str` parameter is wrapped
+  as the call wraps it (`i_sl("xyz", 1)` 31). The result goes into what receives the call — a declaration, an assignment
+  (`p = f(p)`, `d = f(b, d)`), an argument, a field (`f(..).x`), an operand, a statement, `return f(..)` from a struct fn
+  — from any `return` the fn may write: a local, a parameter, `*p`, `p` (a `*S`), `q.p`, `&s`, a global, a call. Over 16
+  bytes the `return` copies into the receiving storage; from 9 to 16 it leaves rax:rdx, as the call does.
+- **A call, with no warning:** in an `async fn` that awaits (a coroutine body), a fn returning 9 to 16 bytes — replayed
+  there, its pair's frame load refuses the coroutine's frame (`mk2(4, 5);` was refused where the call compiles). A small
+  generic given a struct parameter, which nobody asked to inline, stays a call (a2); its i64 instance is still replayed.
+  IL-8 replays operators and methods returning a struct.
+- **PE:** a fn with a struct or a `*S` parameter was never replayed there, 6.7.23's `*T` replays included (`i_deref`,
+  `i_ptr` and `i_fld` were calls on PE and replays on ELF): the value-form vector test read the struct-address mask. It
+  reads the replay's record now, so PE replays what every other target replays, unasked replays too. `_smask_args` lost
+  its only caller and is deleted.
+- **Fixed with it (no decision needed: a crash):** a 9 to 16 byte call result was not stamped as an operator's left
+  operand when its callee may have been replayed. `var y: P2 = u_w(6) + q;` with `fn u_w<T>(a: T): P2`, an unmarked small
+  generic, exited 139 on 6.7.24; it gives 1621. A replay carries its callee's return class now, so the pair is there.
+- **Measured:** V3_sub and len2 marked and called by name (`named`): 186 -> 157 instructions a pair on x86_64, 158 -> 132
+  on aarch64; one digest for all four loops on every target and mode.
+- **Rows:** `crossos/inline_struct_values.tcyr` (97, each shape against its unmarked twin: parameters and results of 8,
+  12, 16, 24 and 32 bytes, every `return` and every receive above, a written parameter and `&param`, a later argument
+  writing an earlier one, six parameters, nested replays, `Str` and tuples, generics, a closure in a body, a method's
+  struct argument and `self`, results as operands); green before but its last three rows (SIGSEGV). `inline_directive.sh`
+  axis 2: the two refusal rows are `takes` rows, with a parameter and a result over 16 bytes and an unasked small generic
+  given a struct (a call), red before; 4 mutants. `tuple_checked.sh` P6 (a tuple parameter replayed, no warning) and P6b (its
+  copy is its own). `struct_value_loop_cost.sh` (3) `named` ceiling 157, (4), (5) and (7) run the new file, (6) replays in
+  a coroutine body; 3 mutants. 24 of 24 mutants killed on the two gates. On ecb, ach, cass and pi: 97 and 51 passed.
+- The guide's `#inline` section: struct parameters and struct results.
+- Part 1 of
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### IL-4 — a struct parameter the `#inline` body only reads is read where its argument lives (a2, a3) (lane inl, commit f9078f70e)
+
+- **Was (IL-3):** every struct argument over 8 bytes was copied into the parameter, as the prologue copies it.
+- **Now (no decision needed: the same values; a2, agent default 2026-12-20: a fn that asked)** no copy is made where
+  nobody could tell it from the argument. The argument names storage of the parameter's struct: a local (an inline
+  struct, a `*S` local, a handle) or a global, then inline struct fields (`d`, `h.v`, `pi.pos`, `GPH.v`). No later
+  argument may have an effect. And the body, scanned by its tokens before it is parsed, reads the parameter only as
+  `a.f` or `a.f.g` (through struct, `*T` and `Str` fields, to a leaf that is no struct and no array), makes no call, holds
+  no store builtin, closure or struct literal, writes only its own locals, a parameter whole, or a field of its own
+  `var x: T;` or of a copied struct parameter, and declares no `var` of the parameter's name. Each `a.f` then reads the
+  argument's field where it lives: one load at its frame slot for a local (IL-1), through the pointer or the global
+  otherwise.
+- Two more terms. An argument that is no struct of the frame is read in place only when the body reads it at most once
+  a word, since each read computes its address again (`len2(G)` on aarch64: 42 instructions in place, 38 copied). One
+  reached through an address is read in place only when the body's first read of it runs on every path, so a null
+  pointer faults where the copy dereferenced it. A global argument is still looked up once at the argument, so its
+  `private` and `#deprecated` checks fire as before.
+- A read the scan counted that the parse did not take to the argument is refused by name, *internal: an inlined fn's
+  struct parameter was not read where its argument is*, never read from the copy nobody wrote.
+- IL-5 adds a later argument's struct operator to the effects, and IL-4r a struct operator in the body to the calls;
+  neither form shipped.
+- **Not done: B3 (b), the result built in its destination,** the unit plan's optional last step (the ratio did not need
+  it). Every result is copied, so a3's two rows (agent default 2026-12-20) keep today's values: `var d: I3 = rot(e, d);`
+  in a loop (101473) and `q = &d` then `var d: I3 = rot(e, q)` (1805604).
+- **Measured (instructions a fn, x86_64 / aarch64):** `len2(d)` 52 -> 35 / 43 -> 27; `len2(w.v)` 57 -> 37 / 48 -> 29;
+  `sum(p.v)` 39 -> 27 / 35 -> 24; `sum(GH.v)` 39 -> 29 / 37 -> 32; `sum(G)` 34 -> 22 / 32 -> 25; `len2(G)` and
+  `len2(p.v)`, which read a word twice, copied and unchanged. `named`: 157 -> 122 a pair on x86_64 (1.15x the f64 loop's
+  106), 132 -> 94 on aarch64.
+- **Rows:** `crossos/inline_struct_values.tcyr` `inplace` (58, so 155: every base and every shape that must copy, against
+  the unmarked twin; green before, regression rows); `struct_value_loop_cost.sh` (3) `named` at most 122, and (8) x86 and
+  aarch64 ceilings for the in-place shapes and the copied ones, and a null `*H`'s field read late (copied) and early (in
+  place), each a SIGSEGV as the copy was; red before on every in-place shape. 15 mutants; 25 of the gate's 25 killed. On
+  ecb, ach, cass and pi: 155 passed.
+- The guide's `#inline` section: when a struct parameter is read in place.
+- Part 1 of
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### IL-5 — a struct operator in a later argument keeps an earlier struct argument copied (lane inl, commit 15ba37bcf)
+
+- **Never shipped (IL-4's own):** IL-4 judged "a later argument may have an effect" by the scan of 6.7.23's scalar
+  in-place reads, which sees calls, stores and assignments but not a struct operator, which is a call of its fn:
+  `fx(a, b + b)` with a `V3_add` that wrote `a.x` read the written field in place (102 where the call, which copies `a`
+  where it stands, gives 3). Both scans are asked now (`_ilsp_calm`). 6.7.23's scalar in-place reads, probed with the
+  same shape (`fs(x, b * b)`, the operator writing x), give the call's value.
+- **Rows:** `inline_struct_values.tcyr` *copied: a later argument's struct operator writes it* (155 -> 157; red before,
+  500006 for 1006); `struct_value_loop_cost.sh` mutants `later_effect` (re-anchored) and `operator_effect`, both killed.
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+
+#### IL-6 — a generic operator fn's instance made at its operator keeps a left operand over 8 bytes (lane inl, commit ac87b57a3)
+
+- **Was, through 6.7.24 on x86_64 and aarch64:** `gk + g8` with `fn Gk_add<T>(l: Gk, r: T)` and Gk 24 bytes calls the
+  instance `Gk_add$G8` (6.7.16's D85 (a)). When no call had made that instance, the dispatch compiled it at the operator:
+  a whole body parsed between the left operand's parse and the dispatch's reading of what that parse recorded. A left
+  operand over 8 bytes is passed by its address, taken from those records, so gk's first word was passed as its address:
+  a SIGSEGV for a local, a field, a call's result, a dereference and a global, whatever the result's size. An 8-byte left
+  operand is passed by value and never met it.
+- **Now (no decision needed: a crash)** the dispatch keeps the left operand's record across the instance's compile
+  (`_op_lx_save` / `_op_lx_load`, `src/frontend/parse/expr/term.cyr`). IL-8 replays through the same dispatch.
+- **Rows:** the new `crossos/generic_operator_instance_left.tcyr` (7, each the first use of its instance), exit 139 before
+  on x86_64 and aarch64 under qemu; 7 of 7 on x86_64 (by default and under `CYRIUS_IR=1`, `CYRIUS_IR=3`, `CYRIUS_DCE=1`,
+  `CYRIUS_PIE=1`), aarch64 under qemu, cx, PE under wine, and on ecb, ach, cass and pi. A crash prints no FAIL line, so
+  it has no declared mutant.
+- Met while writing IL-8's rows for
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+  (no issue of its own).
+
+#### IL-7 — `CYRIUS_IR=3`: a method on a struct field reached through a pointer local gets the field (lane inl, commit f0760f49c)
+
+- **Was, through 6.7.24 under `CYRIUS_IR=3`, on x86:** `add rax, imm32` (EADDRA_IMM) recorded no IR node, so its bytes
+  belonged to the node before it. `hp.v.m()` with `hp: *H` loads hp, just stored, adds v's offset and parks the receiver;
+  LASE dropped the reload of hp, and the add with it, so the method's `self` was hp, not `&hp.v`: 123 read as 12, with a
+  by-value or a pointer `self`, `#inline` or not.
+- **Now (no decision needed: a wrong value)** EADDRA_IMM records itself as raw bytes first, as the other opaque emitters
+  do. The default's and `CYRIUS_IR=1`'s output is unchanged (600 corpus compiles compared byte for byte), and all 11
+  `tests/gates/ir-opt` gates are green.
+- **Rows:** `ir3_substrate_correctness.sh` axis 8 (`hopm`; a global's and a local's receiver are controls), exit 3
+  before; mutant `addra_unrecorded`, killed.
+- Met when IL-8's row ran under the cost gate's IR=3 leg, closing
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+  (no issue of its own).
+
+#### IL-8 — `#inline` replays an operator where it is written, and a method returning a struct over 8 bytes (a2) (lane inl, commit 1665e08a2)
+
+- **Was:** `var d: V3 = a - b;` with `#inline fn V3_sub(a: V3, b: V3): V3` was a call (the operator's dispatch pushes
+  both operands and calls), where `V3_sub(a, b)` was replayed (IL-3). A method returning a struct over 8 bytes was a call
+  (IL-3 kept it one).
+- **Now (a2, agent default 2026-12-20: an operator fn or a method that asked)** an operator whose fn asked is replayed
+  where it is written, as the call would run it. Each operand is what the call passes, the left one first (its parse has
+  run), the right one parsed inside the replay; each is copied in as the prologue copies it, or read in place on IL-4's
+  terms: the right one when it is a name or field chain and the whole operand (stepped over as a call's argument is), the
+  left one when the right one can change nothing (only its copy is dropped). The result is left where the call leaves it
+  — 8 bytes or less in rax, 9 to 16 in rax:rdx, over 16 in the temp the call would use, with no hidden pointer pushed —
+  so every receive is the call's: a declaration, an assignment, an argument, a field, `return a - b;`, a chain, a left
+  operand. A generic operator fn's base gets what its dispatch inferred; an instance binds its own.
+- **A call, as before:** an operator fn that did not ask, one with other than 2 parameters, one with a vector parameter or
+  result, an earlier definition of a redefined fn, a 9 to 16 byte result in a coroutine body, and `#inline`'s limits.
+- **Methods:** a method returning a struct over 8 bytes that asked is replayed — `var n: V3 = a.neg();`,
+  `a.neg().neg()`, `a.neg().x` — over 16 bytes decided before its temp, as the call pushes the hidden pointer before
+  `self` on x86 and cx. A by-value `self` over 8 bytes is read in place on IL-4's terms when the receiver names storage of
+  its struct and no argument can change it: `a.len2()` on a local, 52 -> 36 instructions on x86_64, 43 -> 28 on aarch64
+  (the receiver's `lea` stays, unused). A method that did not ask and returns a struct over 8 bytes stays a call (a2); an
+  unasked small method returning 8 bytes or less is still replayed, as in 6.7.23.
+- **Measured (static instructions a pair):** the filed loop with V3_sub and len2 marked and the operator written `-`
+  (`opinl`), 163 -> 126 on x86_64 and 134 -> 98 on aarch64; f64 locals 106 and 80, so 1.19x and 1.23x before freg's and
+  perf's bites (the 1.25x line is judged in wave 2, B6). The operator form costs 4 more than `named` (122): the left
+  operand's first-word load its parse emitted (3) and a load of the result temp's first word (1), both dead in the call
+  path too. A caller grows by the body its call left (x86_64, a call each before): `osub` 33 -> 49, `optr` 29 -> 59,
+  `odot` 29 -> 42, `opair` 31 -> 38, `mneg` 22 -> 43; `mlen` 52 -> 36.
+- **Rows:** `crossos/inline_struct_values.tcyr` +73 (`b4ops`, `b4meth`, `b4recv`, each against an unmarked twin struct of
+  the same layout; 230), green before; `inline_directive.sh` axis 2: an operator over 16 bytes, one returning a word,
+  methods returning 24 and 16 bytes (red before, *1 calls of P3_sub left*), and an unasked small generic operator still a
+  call; 4 mutants. `struct_value_loop_cost.sh` (3) `opinl` at most 126 (red before: 163), (9) six operator and method
+  shapes at x86 and aarch64 ceilings (red before: a call each), (6) an operator and a method in a coroutine body, (4)
+  `CYRIUS_IR=1` bytes; 9 mutants, 35 of the gate's 35 killed. One mutant, dropping a generic operator base's inferred
+  type, survives as an equivalent (at a generic operator's base T resolves to a word for every scalar probed) and is not
+  declared. On ecb, ach, cass and pi: 230, 51 and 7 passed.
+- `_inl_call` is split into `_inl_open` / `_inl_close`, shared with the operator's replay, and `_inl_can`'s limits for a
+  fn that asked into `_inl_can_asked`.
+- The guide's `#inline` section: operators and methods.
+- Part 1 of
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### IL-9 — `generic_operator_instance_left.tcyr`'s header names its fns rightly (lane inl, commit dbdbc8527)
+
+- **A comment.** The header said every fn of a `tight` group had no local; the file has no such group.
+- Met with
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+  (no issue of its own).
+
+#### IL-4r — a struct operator in an `#inline` body is its fn's call, so the parameter it may write is copied (lane inl, review fix, commit 9e86921e1)
+
+- IL-4 counted only a `(` after a value as a call, so a struct operator in the body let a struct parameter be read in
+  place while the operator fn wrote its argument: with `var s = w + w;` in the body, `ib(d, wq)` gave 500006 where the
+  call gives 1006; `d - e` through an `#inline` operator fn 500008 for 1008; `d.me()` with a by-value `self` 500006. A
+  statement holding a binary `+ - * /` and an operand that may be a struct value in the callee's names now keeps the
+  copy: a struct or `*S` parameter, a body local typed with a struct or with a type that is no scalar (a type parameter),
+  an untyped local given a struct (`var t = w;`), a global holding one, a chain ending at a struct field (`h.h`,
+  `GHW.h`), through `*p` or `(w)`. It is judged a statement at a time, so `r.x = a.x - b.x; ... return r;` bodies (V3_sub,
+  len2, the pair loop) keep their in-place reads, and every cost-gate ceiling is unchanged. Never shipped.
+- **Rows:** 17 *copied: a struct operator ...* rows in `inline_struct_values.tcyr` (247), red on the lane's head
+  (500006 / 500008), green on x86_64, aarch64 under qemu, cx and PE under wine; 4 mutants, killed by the (5) row. The
+  guide's in-place paragraph says a struct operator in the body is its fn's call.
+- Found by the lane's review:
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+
+#### IL-4r2 — a struct operator in an `#inline` body ends 6.7.23's scalar in-place reads (lane inl, review fix, commit a6ea1b630)
+
+- **Was, through 6.7.24:** 6.7.23's scalar in-place reads (IN-3) marked an effect in an inlined body only at a store
+  builtin's `)`, so a struct operator, a call of its fn, that wrote a global did not end them. With GQ a struct global,
+  `#inline fn is7(x) { return (GQ + GQ) + x * 1000; }` read its argument after `Wq_add` had written it: `is7(GX)` 700006
+  where the call gives 1006.
+- **Now (no decision needed: a wrong value)** a statement holding a binary `+ - * /` and a name that may be a struct value
+  (on this path, a global holding one) counts as a store there, so every later read is copied; a read before it stays in
+  place, with today's value.
+- **Rows:** `crossos/derive_accessor_argument_values.tcyr` (59 -> 63: the operator before the read, its unmarked twin,
+  the read before the operator, and that the operator ran), red on the lane's head; mutant `body_operator_no_store` in
+  `derive_accessors_inlined.sh`, killed.
+- Found by the lane's review beside IL-4r, closing
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+  (no issue of its own; the in-place reads are IN-3's, of
+  [2026-11-16-derived-accessor-costs-more-than-load-store.md](docs/development/issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md)).
+
+#### IL-8r — the guide says which replays stay calls (lane inl, review fix, commit 9a26e4e9a)
+
+- **Docs only.** Two sentences of the guide's `#inline` section disagreed with the code. *In an `async fn` a fn returning
+  9 to 16 bytes stays a call* (IL-3's): only a coroutine body keeps it a call, and an `async fn` that never suspends
+  replays it (mk2 there exits 45 with no call). *An operator fn or a method that did not ask stays a call* (IL-8's): an
+  unasked method returning 8 bytes or less is still replayed, as in 6.7.23; only one returning a struct over 8 bytes
+  needs the ask. Both say so now.
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+
+#### IL-1r — check.sh's comment on `struct_value_loop_cost.sh` names what the gate judges (lane inl, review fix, commit d336f963a)
+
+- **A comment.** The registration comment described IL-1 alone; it names what IL-3, IL-4 and IL-8 made the gate judge
+  too: struct-valued `#inline` fns, operators and methods replayed, replays in a coroutine body, and in-place reads.
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+
+#### IL-8r2 — two of `derive_accessors_inlined.sh`'s mutants follow their lines into `_inl_close` (lane inl, review fix, commit 4fbe67497)
+
+- **A gate only.** IL-8 split `_inl_call` into `_inl_open` / `_inl_close`, which moved the temps' release and
+  `_inl_ret_type` out of it, so the mutants `temps_released` and `body_type_kept` matched nothing in `_inl_call` (STALE
+  ANCHOR): two declared rows proved nothing. Re-anchored on `_inl_close`; 25 of the gate's 25 killed. (The commit message
+  names IL-3, `591955f01`, as the split; it is IL-8's, `1665e08a2`.)
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+
+#### IL-8r3 — `jump_target_cap.sh`'s `window_budget_off` follows its line into `_inl_can_asked` (lane inl, review fix, commit 662f3ec13)
+
+- **A gate only.** IL-8 moved `_inl_can`'s limits for a fn that asked into `_inl_can_asked`, shared with the operator's
+  replay, so the mutant matched nothing in `_inl_can` (STALE ANCHOR) and the replay window's budget was no longer proved.
+  Re-anchored; both of the gate's mutants killed.
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+
+#### IL-4r3 — `_ilsp_sop`'s comment keeps to 120 characters (lane inl, review fix, commit a64e8ce2c)
+
+- **A comment.** IL-4r's comment above `_ilsp_sop` had a 121-character line (cyrlint's count for `inline.cyr` 33 -> 34).
+  Reflowed; `build/cycc` byte-identical, seed-derive OK.
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+
+#### inl lane — the lane gate
+
+At `a64e8ce2c`:
+- **Fixpoint and seed-derive:** `build/cycc` is the fixpoint of the lane's src (c2 == c3), 2,529,600 B, not committed:
+  the integration rebuilds it and `cycc-native-aarch64`. The cross compilers were rebuilt from the tree (`cycc_aarch64`,
+  `cycc_cx`, `cxvm`, `cycc_win_cross`; not committed). `scripts/seed-derive-cycc.sh` is OK on the final src.
+- **check.sh: not run at the head** (the wave's rule: the integration runs the one full check.sh), so the head has no
+  summary line from it. Each unit ran it with `CYRIUS_CHECK_JOBS=4`: 724 of 724 green at P1; at P2, P3 and P4, 724 of 724
+  produced a result and one row was red, the driver's doc stamp (state.md cites cycc 2,509,040; the integration
+  restamps). In its place at the head, 55 gates — every one the lane edited and every one that names one of the 118
+  changed fns — ran alone under `sh` and under `bash -eo pipefail`, each in a PID namespace: 110 of 110 exit 0, with no
+  SKIP, NOT RUN or FAIL line; twice, the second after the re-anchors.
+- **Per-file exit codes:** the four `.tcyr` the lane added or changed (`derive_accessor_argument_values` 63,
+  `generic_operator_instance_left` 7, `inline_struct_values` 247, `struct_field_frame_slots` 51) on x86_64, aarch64 under
+  qemu, cx and PE under wine (a private prefix, its wineserver stopped): 16 of 16 exit 0.
+- **The whole corpus and the IR=3 sweep, at P4:** 925 files natively in a PID namespace, green but
+  `crossos/chrono_tz_set_id.tcyr`, which fails only inside the namespace (it maps no second group; the base compiler
+  alike); `CYRIUS_IR3_FULL=1`, 0 divergences of 923.
+- **Mutants:** `struct_value_loop_cost.sh` 39 of 39, `derive_accessors_inlined.sh` 25 of 25, `jump_target_cap.sh` 2 of
+  2, and 26 of 26 declared in ten more gates whose anchors are in a changed fn.
+- **Hardware:** the rows ran on ecb (Mach-O arm64, ad-hoc signed), ach (Mach-O x86_64), cass (PE, under
+  `C:\cyrius-tests`) and pi (aarch64 ELF) at each unit, the last at P4: `inline_struct_values` 230,
+  `struct_field_frame_slots` 51 and `generic_operator_instance_left` 7 passed, 0 failed, on each; scratch removed. The
+  review fixes' rows (247, 63) ran on x86_64, qemu, cx and wine, not on the hosts.
+- **Not run in the lane:** the whole check.sh at the head, `cross-os-selfhost.sh`, the whole corpus on the hosts.
+- **Filed:** nothing by the lane.
+
+### Float locals in xmm6 – xmm15 (lane freg, wave 1)
+
+Lane freg, wave 1 (branch `l680-freg`, cut from `8431d9a6e`; head `07e2303ce`, merged `aca184bd7`): three bites in two units
+(R1: FR-1, FR-2; R2: FR-3) and four review fixes. It is part 2, B5 (x86 System V) and B7 (Win64), of one issue, inlined
+struct returns and float locals in registers, which the user moved to 6.8.0 (6.7.23's D33, 2026-12-19). Part 1 is lane
+inl's; B6, B8 and B9 are lane perf's, in wave 2. No decision from 6.8.0's user round applies. Two agent defaults do. They
+are NOT the user's decisions: a7 (the f32v4 >= 2x line is measured on one fixed form, against 6.7.24's code) and a15 (the
+PE class keeps refusing an interval that holds a call). Every result keeps its bits, and no calling convention changes.
+cycc 2,509,040 -> 2,529,624 B at the lane's head (+20,584). cycc's own image keeps every slot in its class.
+
+#### FR-1 — float locals live in xmm6 – xmm15 on x86 System V (lane freg, commit 6e2a8291d)
+
+- **Was:** an `f64` / `f32` local lived in its frame slot, or in rbx / r12 – r15 when the general class chose it. Either
+  way every reference went through `rax` and a `movq`, around every statement.
+- **Now** (ELF, Mach-O x86_64, agnos) the picker has a second class, `_fr_pick` (parse/fn/body_pass.cyr). An `f64` / `f32`
+  local or parameter is kept in one of xmm6 – xmm15 from its first reference to its last, extended over its loop's backward
+  branches. A reference becomes one `movq` between that register and the general register the instruction named. Three
+  shapes skip the trip through `rax`:
+  - a float operation's operand: `OP xmmD, xmmK`, or `movaps xmmN, xmmK`;
+  - a stored result: `movaps xmmK, xmm0`. The `movd` form is never taken, so an f32 store keeps its zero-extended word;
+  - a local copied to another: one `movaps`.
+- **Where `rax` is dead:** the float emitters record that `rax` is dead after a `movq` (`_frk_note` in `_fx_opnds`,
+  `EFARG`, `_fx_left`; `_fx_shift` moves the records). The fact is never read from the bytes. At a return landing,
+  `mov rax, [x]; movq xmm0, rax` leaves `rax` live for a caller that calls through a fn pointer.
+- **Spills and the general class:** the class spills by use count, so a loop's accumulator keeps its register. It runs
+  before the general class, and a local it takes is barred there. The other locals stay candidates there, so a float
+  local live across a call keeps rbx / r12 – r15, as before.
+- **The shared scan:** the interval build and the linear scan are split out of `_fn_ra_pick` and shared (`_ra_iv_sort`,
+  `_ra_lscan`, `_ra_agg_mark`, `_ra_regs_used`). The general class makes the same choices as before.
+- **Refused:**
+  - a fn with a closure, a coroutine, defer / `secret var`, `#naked` or inline asm;
+  - a slot with any reference the aligned scan cannot rewrite (`&x`, a field, a narrower move);
+  - an interval that holds a call (`syscall`, `int` and `sysenter` count as calls; System V saves no xmm register);
+  - an interval with an instruction naming xmm6+: the 7th / 8th vector argument;
+  - a slot whose first reference is not a store.
+- **A rewrite never records a NOP run inside a jump the compactor cannot repair** (`_fr_uj_note`): a raw rel8, or
+  `_VK_HEAD`'s kernel-loop `jge`, which is written as bytes. This was met on ach in the lane's first host run. Mach-O's slot
+  numbering gave the class a stash slot inside a `_VK_` loop of `crossos/f32_into_f64_widens.tcyr`. Its 2-byte NOP run was
+  deleted, and the loop's exit landed mid-instruction: SIGSEGV, on ach only. Fixed in this commit, with row (10).
+- **IR:** the picker never reads `_ir_enabled`, so `CYRIUS_IR=1` builds the default bytes. Under `CYRIUS_IR=3`, a rewritten
+  LOAD_LOCAL / STORE_LOCAL / STORE_PARM node becomes a raw emit (`ir_retag_raw`).
+- **Other targets:** on PE / UEFI, aarch64 and cx the class is off (`EFREG_NREG` 0). PE gets it in FR-3.
+- **The dump:** `CYRIUS_REGALLOC_DUMP=1` prints an `fr:` line for each float local given a register.
+- **The backend contract for the rv64 port** is in `src/backend/common/runtime.cyr` ("THE FLOAT REGISTER CLASS — THE
+  BACKEND CONTRACT (6.8.0)"). It covers:
+  - `EFREG_NREG` (none = class off), `EFREG_CALLEE_SAVED`, `EFREG_SCAN` and `EFREG_PATCH`;
+  - the emitter records and the frontend's refusals;
+  - the read-back rule: an f32 local read as an integer word is its 32 bits, zero-extended (rv64's `fmv.x.w`
+    sign-extends).
+- **Can change:** between statements, xmm6 – xmm15 held nothing of cyrius's except the 7th and 8th vector arguments. An
+  `asm` block that leaves a value there for a later block loses it when float locals in those registers run between the
+  two. A probe on ELF exits 1 here and 0 on 6.7.24. Those registers were never promised, as with xmm2 – xmm5 at 6.7.23
+  (XM-1).
+- **Executed instructions** (perf_event_open, x86_64 ELF; no wall clock):
+
+| shape | 6.7.24 | 6.8.0 |
+|---|---|---|
+| the issue's f64-locals pair loop (60 x 60, every pair takes the branch), a pair | 106.68 | 78.68 |
+| twelve float locals and an accumulator, an iteration | 123 | 95 |
+| f32v4 column product (a7's form), vector / scalar | 578 / 1,580 = 2.73x | 579 / 1,382 = 2.39x |
+
+- **Acceptance:** the f64-locals loop must cost at most 100 a pair; it costs 78.68 (the triage's reachable figure: 78.67).
+  The f32v4 line must stay at least 2x (a7). The scalar side got cheaper, as the brief warned. Digests are unchanged
+  (c26b543b8f4c4f04 / 48795bcb6052ee3f), and both f32v4 forms give the same digest on both compilers.
+- **Static counts:** the pair loop's inner loop went from 106 to 78 instructions. The twelve-local loop went from 158 to
+  128; spilling by end instead of by use count would give 130.
+- **Compile cost:** self-compile +0.08 % instructions (5,251.4 M -> 5,255.5 M).
+- **Engagement:** the class takes registers in 79 corpus files (18,145 float locals). In those 79, `CYRIUS_IR=1` matches
+  the default byte for byte, and IR=3 and DCE=1 are green. The aarch64, cx and PE outputs are byte-identical to 6.7.24's.
+  The whole corpus (924 files) gives 6.7.24's results.
+- **Rows:**
+  - New `crossos/float_locals_in_registers.tcyr` (43). Each case is checked against the same arithmetic done through
+    calls:
+    - the issue's pair kernel (nested loops, a branch, an accumulator);
+    - calls inside a loop, including a callee that uses xmm6+ itself;
+    - copies, NaN payloads through rotations and through arithmetic, a negative zero;
+    - f32: its integer read is zero-extended, and a narrowed f32;
+    - a local read as int and as float, an address-taken local, a float local returned through a fn pointer;
+    - twelve float locals, eight f64 parameters (two on the stack), a struct result, a switch;
+    - the refused fns: defer, closure, tail call, and two f64 parameters before eight f64v2.
+
+    It also passes under PIE, BOUNDS, POISON, COVERAGE, FRAMETRIM=0 and RELOADELIM=0, on qemu-aarch64, cxvm and PE (wine).
+  - `float_temporaries_in_xmm.sh`:
+    - row (1)'s ceilings lowered: mad 19 -> 14, mads 18 -> 13, dot3 29 -> 20, dot3s 29 -> 20, nest 28 -> 21, less
+      21 -> 16, lesss 21 -> 16, pair 133 -> 102;
+    - row (3) runs the new row under IR=0, DCE=1 and IR=3;
+    - new row (8): (8a) the pair kernel's inner loop is at most 78 instructions and uses xmm6 – xmm15; (8b) which fns of
+      the new row the class takes and which it refuses; (8c) the twelve-local loop is at most 128;
+    - new row (9): in CYRIUS_IR=2's dump, the rewritten references are raw nodes;
+    - new row (10): every jump in the two float rows' fns lands on an instruction start (ELF and Mach-O x86_64,
+      llvm-objdump). Without the raw-jump rule it fails, naming the jump;
+    - 12 new mutants, each killed by its named row.
+  - `regalloc_cross_bb.sh` axis 5: a float interval across a backward branch gives 108 (the picker-off value), and 213
+    without the loop extension. Mutant `freg_xbb_no_loop_extension`.
+- **Brief corrections 1 – 7** of the triage are applied as written.
+
+Part 2, B5, of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### FR-2 — a constant whose bytes spell a local's frame move is no longer rewritten (lane freg, commit 264f009fa)
+
+- **Was** (through 6.7.24, every x86 target): the general class's reference scan read the fn's code a byte at a time,
+  looking for `48 8B|89 85 <disp32>` (`mov rax, [rbp+d]` / `mov [rbp+d], rax`). Its patch pass rewrote every match for a
+  local that got a register. `var k = 0x7FFFFFFFC8858948;` is a `movabs rax, imm64` whose immediate spells
+  `mov [rbp-0x38], rax`, a store to local `a`. `a` got r12, the constant became 0x48C589497FC38948, and the code after it
+  ran out of step. The result was a silent wrong value (33 for 32) or a SIGILL; `CYRIUS_REGALLOC_PICKER_CAP=0` gave the
+  right one. The lane met this while splitting the scan for FR-1.
+- **Now** the loop finder's walk (RA_SCAN_LOOPS, x86/decode.cyr) also counts those moves where an instruction starts, and
+  runs for a single candidate too (its loop edges are still used only for two or more).
+  - When its total equals the byte scan's, no match lies inside another instruction.
+  - Otherwise a second walk records the matches' positions, and a local whose two counts differ is barred
+    (`_ra_scan_aligned`, `_ra_count_slots`, body_pass.cyr).
+
+  FR-2r replaced this bite's rule for a fn the walk cannot read. cycc's own image bars no slot.
+- **Compile cost:** self-compile +0.47 % instructions.
+- **Rows:**
+  - New `crossos/regalloc_literal_bytes.tcyr`, five shapes, all RED on 6.7.24: a store's bytes at the immediate's first
+    byte and at its second, a load's bytes, a NaN's payload, and a fn holding AVX. The AVX row runs where
+    `simd_has_avx2()` says so and is a named skip elsewhere. cass's Celeron J4125 has no AVX and died on an illegal
+    instruction in the lane's first host run. The row is green on x86 ELF, PE (wine; natively on cass, 4 passed and 1
+    skipped), qemu-aarch64 and cxvm.
+  - New `tests/data/mutants/regalloc_literal_bytes.txt`, 3 mutants: the per-local bar dropped, the totals trusted, the
+    immediate check off. Each is killed by its named row; `lib_mutants_killed.sh` runs every list.
+- No decision was needed: this is a miscompile of valid cyrius.
+
+Met in [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### FR-3 — Win64 too: the class saves the registers it used (lane freg, commit f34562e76)
+
+- **Was, in FR-1 alone (never shipped):** the class was off on PE and UEFI, because Win64 keeps xmm6 – xmm15 for the
+  caller.
+- **Now** (Windows and UEFI), under `_TARGET_PE`, `EFREG_CALLEE_SAVED` is 1 and `EFREG_NREG` is 10 for a fn whose save
+  blocks are all in place.
+  - **The blocks:** the prologue (EREGALLOC_SAVE), each epilogue (EREGALLOC_RESTORE) and each tail jump (ETAILJMP) lay
+    down a 78-byte block of NOPs after the general class's saves / restores (`_frx_emit`). The block is as long as ten
+    `movups [rbp+d32], xmmK` for xmm6 – xmm15. The prologue's block is always laid down (in a regalloc frame, not
+    `#naked`). An exit's block is laid down only once the fn has a float slot.
+  - **At the fn's end**, `EFREG_SAVES` writes the moves for the registers the class used (`_fr_nused`; the class hands
+    out a prefix). They save into an area below the locals, `[rbp - base - 16(j+1)]`, all 128 bits of each register. The
+    rest of each block is recorded as NOP runs that the per-fn compactor deletes, as `_ra_frame_trim` does for the
+    general class's unused saves. The frame grows 16 bytes a register (`_fn_frame_bytes`, now the one frame formula).
+- **The class stays off:**
+  - in a fn that reaches a tail jump before its first float local (`_frx_gap`: a register given out later could be live
+    there on the loop's next iteration);
+  - in a fn whose blocks are not all intact.
+- **The blocks left as NOPs:** a fn whose range holds another fn's code (a closure, a generic instance, a coroutine) lays
+  down no block after that point. A prologue block it laid down before stays as 78 bytes of NOPs. So does the block of any
+  PE fn whose compaction is skipped (1,024 or more jump sources or NOP runs, more than 256 switch tables).
+- **An interval that holds a call stays refused on Win64, as on System V** (a15, the coordinator's agent default of
+  2026-12-20). Cyrius never asked inline asm to keep xmm6 – xmm15. sigil 3.14.9's SHA-NI block (`_sha_ni_compress_one`,
+  taken on cass's Goldmont Plus) writes xmm6 / xmm7, so a float local kept there across a call into it would come back
+  changed. FR-1's notes planned to lift the refusal on PE. A program that was right through 6.7.24 would then compute
+  wrong, and that is the user's call.
+- **Whom the saves serve:** a fn's caller (a Windows caller of a cyrius callback, or a C caller). No cyrius fn relies on
+  a callee keeping them. The backend contract in `src/backend/common/runtime.cyr` says so for the rv64 port. On aarch64
+  and cx, `EFREG_SAVES` is a stub.
+- **Can change:** as in FR-1. On PE a callee gives its caller's xmm6 – xmm15 back, so an `asm` block's value there is
+  lost only to the caller's own float locals between two blocks. A probe under wine exits 1 here and 0 on 6.7.24.
+- **Bytes:**
+  - ELF, Mach-O x86_64, agnos, aarch64 and cx outputs are byte-identical to FR-1's compiler (the whole ELF corpus of 925
+    files; elsewhere, the 36 crossos float files).
+  - The PE compiler's own image (cycc.exe, 3,142,144 B) is the same bytes from FR-1's backend and from this one.
+  - PE corpus: 650 of 925 outputs are unchanged, +13,824 B in all over 294.6 MB. The growth is fns holding a nested
+    generic instance or a closure, which keep their prologue block as NOPs: `generic_forward_chain_deep` 272,896 ->
+    304,128 B (+11.4 %), `inline_str_value` and `closure_captured_float_operands` +3,072 B. The float-heavy files shrink
+    8,192 B each (linalg, math, ganita_f32_trig_large, f64_pow_domain, preprocessor_past_cap).
+  - All 275 changed PE outputs run under wine with FR-1's outcome: 268 pass, and the same 7 fail with both compilers. The
+    7 already failed under wine: compiler/large_source, compiler/large_input, crossos/f64_rust_surface,
+    crossos/forward_ref_abi_binding, crossos/mod_covers_its_names, crossos/tls_native_io_eintr,
+    frontend/preprocessor_past_cap.
+- **Engagement on PE:** 91 fns of `float_locals_in_registers.tcyr` get `fr:` lines (0 with FR-1), and 28 fns of the new
+  row.
+- **Compile cost** (instructions, FR-1's compiler against this one on the same source): ELF self-compile +0.02 %
+  (5,325.3 M -> 5,326.5 M); PE (`CYRIUS_TARGET_WIN=1`, src/main_win.cyr) +0.40 % (5,404.8 M -> 5,426.5 M). A block at
+  every exit measured +3.4 %, hence exits lay one only once a float slot exists. Byte-by-byte emission measured +0.83 %,
+  hence `E8`.
+- **Rows:**
+  - New `crossos/float_registers_win64_nonvolatile.tcyr`: 23 assertions on PE; elsewhere 9 and a named skip. `_xs_set`
+    (inline asm) keeps the caller's xmm6 – xmm15 and loads a mark into both halves of each. The fn under test runs next,
+    and `_xs_get` reads the ten back. The fns under test:
+    - `one`: the epilogue, 2 registers;
+    - `ten`: all 10;
+    - `via_tail`: a tail jump;
+    - `loop_tail`: a tail jump inside a loop;
+    - `with_call`: pushes and calls after its intervals;
+    - `gap`: a tail jump in a loop before the first float local, so the class is off;
+    - an integer CONTROL.
+
+    Each fn's value is also checked against an oracle on every target. In `across`, an f64 accumulator kept across a call
+    into asm that writes xmm6 – xmm15 keeps its value (every x86 target).
+  - The row is green with FR-1's compiler (class off on PE). It is green under wine, natively on cass (23 / 23), and on
+    ecb, ach and pi (9 each). With the class on and the saves missing, 5 rows are red under wine AND on cass (`one`
+    mask 3, `ten` 1023, the two tail rows, `with_call` 3), and the control stays green.
+  - `float_temporaries_in_xmm.sh`: row (3) runs the new row on ELF (IR=0, DCE=1, IR=3). New row (11):
+    - (11a) the PE build: each fn under test saves k registers and restores them at each exit, with no NOP left. `ten`
+      saves 10; `plain` and `gap` save none. IR=1 PE bytes equal the default. A fn holding a closure keeps <= 10 NOPs
+      (no exit block). A UEFI build of `ten` saves and restores 10.
+    - (11b) the row runs under wine with IR=0 and IR=3, in a private prefix. Without wine it reports "NOT RUN" by name.
+  - 6 mutants: class off on PE, blocks after a closure, saves missing, frame not grown, tail restore missing, the gap
+    ignored. The gate's 39 of 39 mutants are killed, each by its named row.
+- **UEFI:** static rows only (11a); it was not booted under OVMF.
+- FR-1's "x86 System V" wording in the row's header and the gate's row (8) is refreshed.
+
+Part 2, B7, of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### FR-2r — a match at no instruction start is no move in any fn: the walk steps over x87, an unwalkable fn bars every candidate (lane freg, review fix, commit e2d3327db)
+
+- **Was, in FR-2 alone (never shipped):** in a fn the walk could not read to its end (one holding an x87 or AVX
+  instruction), only a local with a match inside a `movabs` immediate was barred (`_ra_imm_covered`).
+- **The sibling shape stayed open there:** an instruction's last byte 0x48 followed by a 32-bit move. With `x: i32`,
+  `x = p + 72;` is `add rax, 0x48; mov [rbp+d], eax`, which reads as `48 89 85 d32`, a 64-bit store of x. Its rewrite gave
+  `add rax, 0x49; mov esp, eax`, a SIGSEGV. In the review's shape, a fn holding x87 exits 139 on the lane and gives 43
+  with the picker off; 6.7.24 crashes the same way.
+- **Now** `_ra_scan_aligned` bars EVERY candidate where the walk cannot reach the fn's end, because a match there cannot be
+  told from a constant's bytes or an instruction's tail. `_ra_imm_covered` is gone.
+- **The walk steps over x87** (`_rasl_x87_len`: D8 – DF, a ModR/M and its SIB / displacement). Measured first: the walk's
+  failures in the corpus were x87 in 124 of 129 fns, from the `fld` / `fstp` of every x87 builtin (`f64_ln`, `f64_exp`,
+  and ganita's sinh / tan / asin / acos / atan2 / asinh / f32 exp / ln / log2 among them), and VEX in 5. Barring them all
+  would have taken the registers of every fn calling one of those builtins.
+- A walk that met x87 still answers -1 for its loop edges, so those fns' picks are unchanged from the lane's. Every ELF
+  corpus output is byte-identical to the lane's except the changed row and the three files holding an AVX fn. In those
+  three every candidate is barred, because VEX is still unwalked (FR-2r2). cycc's own image is unchanged.
+- **Rows:**
+  - `regalloc_literal_bytes.tcyr` gains three rows: `straddle` (walkable; FR-2 already gave the right value, and it is RED
+    SIGSEGV on 6.7.24); `straddle_x87` (x86 only; RED on 6.7.24 and on the lane before this commit); `straddle_avx` (AVX2
+    hosts; RED on both). 8 passed on ELF and PE (wine), 7 and 1 named skip on qemu-aarch64 and cxvm.
+  - `regalloc_cross_bb.sh` axis 6: a fn holding x87 keeps its locals in registers (2 frame accesses against 11 with the
+    picker off).
+  - `regalloc_cross_bb.sh` axis 7: the tail shapes against the picker-off value, 43, each by name, because a SIGSEGV
+    names no `.tcyr` row. Without AVX2 the AVX row reports NOT RUN by name.
+  - Mutants: `ra_imm_cover_off` is replaced by `ra_failed_walk_bar_off`, and `ra_tail_count_mismatch_kept` and
+    `ra_x87_walk_off` are added. 5 of 5 killed.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### FR-1r — a float emitter record never outlives its fn or code taken back (lane freg, review fix, commit 7aa944d5e)
+
+- **Was:** `_frk_vec` holds the records that `rax` is dead after a `movq` (`cp * 4 + kind`), which FR-1's L1 / L2 / S1
+  shortcuts read. It was emptied only at the end of `_fn_ra_pick`, and nothing dropped a record when code was taken back.
+  A later emitter's unrecorded `movq xmmN, rax` could land where a stale record sat: a return's, whose `rax` a caller
+  through a fn pointer reads. That record would then drop a load whose `rax` is still read. No shape reproduces it: an
+  instrumented compiler over all 925 `.tcyr` found no fn that begins with a record at or past its start.
+- **Now** each fn's start calls `_frk_clear()` (def.cyr, beside `_fr_saves_begin()`). `_gvs_undo` (gvar_init.cyr) drops
+  the records at or past the position it restores (`_frk_drop`, a stable filter, so the sorted list stays sorted). A
+  global initializer that is taken back does hold records (2 for each mixed f64 term), though today the same code is
+  emitted again at the same positions.
+- **⚠ Not as the review proposed:** `_cg_stamps_void(lo, hi)` drops no record. Its x86 callers' ranges cover the right
+  operand's code, and that code MOVES; its records move with it (`_fx_shift_frk`). What those callers take back is a
+  `movq rax, xmm`, a movaps, a push or a movabs, never the start of a recorded move. Dropping records there cost 18 float
+  corpus files their shortcuts.
+- **Bytes:** the 243 corpus files that use f64 / f32 compile byte-identical to the previous commit's compiler, and cycc's
+  image is unchanged. No row: the hazard has no reproduction.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### FR-1r2 — EFREG_PATCH proves its walk before it writes; a failure after a rewrite is an internal error (lane freg, review fix, commit f22f90df7)
+
+- **Was:** when its walk failed, EFREG_PATCH returned 0 without a word, and `_fn_ra_pick` ignored the answer. A failure
+  after some rewrites would leave a slot half in xmmK and half in memory. That cannot happen today (EFREG_SCAN walked the
+  same bytes), but nothing enforced it.
+- **Now** `_fr_patch_walkable` (x86/float.cyr) runs the same walk with no write, to exactly the fn's end. When it fails,
+  EFREG_PATCH answers -1 before any write, and `_fr_patch` gives the fn no float register (`_fr_nused` 0, so a PE fn saves
+  none).
+- A failure inside the rewrite loop calls `_fr_patch_lost`: `error: internal: EFREG_PATCH lost its walk after rewriting
+  (the float register class)`, through `_die`. `diagnostic_writer_census` counts 123 exits, all through `_die`.
+- No row: no shape reaches either path. The 243 float corpus files are byte-identical on ELF and on PE
+  (`CYRIUS_TARGET_WIN=1`), and cycc's image is unchanged. The fix's two `return _fr_patch_lost();` inside the walk are
+  two more in-loop tail-call selectors (see the lane gate).
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### FR-2r2 — the counting walk reads VEX too, so a fn holding an AVX kernel keeps its registers (lane freg, review fix, commit 07e2303ce)
+
+- **Was, in FR-2r alone (never shipped):** every candidate of a fn holding an AVX instruction was barred, because the walk
+  could not read VEX. That turned the picker off around every `f64v256_*` / `f32v8_*` kernel.
+  `simd_intrinsic_operand_slots.sh` axis D went RED: its operand-slot rows no longer exercised the hole they pin. The lane
+  gate found it; the lane caused it.
+- **Now** `_rasl_xlen` (renamed from `_rasl_x87_len`) also reads VEX, through `_rasl_vex_len`:
+  - C5 and one payload byte (map 0F), or C4 and two (map 1 is 0F, 2 is 0F38, 3 is 0F3A; any other map answers 0);
+  - the opcode;
+  - a ModR/M and its SIB / displacement, except for 0F 77 (vzeroupper / vzeroall), which has none;
+  - an imm8 in map 0F3A, and after map 0F's 70 – 73, C2 and C4 – C6.
+- **Picks:** loop edges are still not trusted past one candidate (-1), so the picks are unchanged from the lane's. Every
+  ELF corpus output is byte-identical to FR-2's compiler except the changed row file. Over the corpus, 130 walks met x87
+  or VEX, and all 130 read their fn to its end. The bar on every candidate now fires only past `_dw_begin`'s 64 switch
+  tables.
+- **Rows:**
+  - New `compiler/count_walk_x87_vex_lengths.tcyr` (28). It checks each x87 / VEX encoding the backend emits at its
+    objdump length, refuses the reserved maps, and checks that the counting walk reads a run of them to its end and counts
+    the move after it, while the loop finder alone still stops. A length rule that a re-synced walk hides shows up only
+    here.
+  - `regalloc_cross_bb.sh` axis 6: each VEX length shape (`f64v256_add`, `_abs`, `_scale`, `_dot`) and x87 take out as
+    many frame accesses as a twin without that line.
+  - `regalloc_cross_bb.sh` axis 7: adds the tail in a fn with 65 switches, RED SIGSEGV on the lane, with its premise
+    that every candidate there is barred.
+  - `regalloc_literal_bytes.tcyr`'s AVX rows are renamed: the length decoder cannot read them, and the counting walk
+    can.
+  - Mutants: 11 of 11 killed by their named rows. Added: `ra_vex2` / `ra_vex3` walk off, vzeroupper's ModR/M, both
+    imm8 rules, the map check. `ra_failed_walk_bar_off` is now killed by the 65-switch row.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### freg lane — the lane gate
+
+Head `07e2303ce`. The review raised five must-fix items and one item to file:
+- must-fix 1 and 2 are FR-2r, including its walkable `straddle` row;
+- must-fix 4 is FR-1r and must-fix 5 is FR-1r2;
+- must-fix 3 is the CHANGELOG text, which this section carries;
+- the item to file: sigil 3.14.9's `_sha_ni_compress_one` writes the Win64-nonvolatile xmm6 / xmm7 / rdi / rsi without
+  saving them. It is filed as
+  [2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md](docs/development/issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md),
+  and lane sigil resolves it at sigil's source (3.14.10, a15).
+
+FR-2r2 fixes a failure the lane caused, which the lane gate found.
+
+- **Fixpoint:** `build/cycc` == cycc(src/main.cyr), 2,529,624 B. **Seed-derive:** OK after each src change, the last on
+  the final src (`=== OK: build/cycc is machine-derivable from the 29024-byte seed ===`).
+- **check.sh: NOT run on the final head;** the integration runs it. On FR-2's tree and on FR-3's, 723 of 723 shell gates
+  passed. The one red row each time was the driver's doc-stamp (`state.md`'s cycc size), which the integration stamps.
+- **Gates on the final tree:** 32, each one the lane's bites touch or that names a fn the lane changed. Each ran alone
+  under `sh` and `bash -eo pipefail`: 64 of 64 green. The first pass, before `07e2303ce`, had
+  `simd_intrinsic_operand_slots.sh` RED under both (FR-2r2).
+  - codegen/: aarch64_stack_shuttle_peepholes, aggregate_copy_all_words, coverage_exec_hits, cx_crossos_rows_run,
+    cx_tailcall_and_vm_traps, dead_code_floor, decode_len_coverage, decode_len_fast_path, f64v4_ymm_disasm,
+    float_temporaries_in_xmm, inline_directive, jump_target_cap, simd_f32v8_disasm, simd_intrinsic_operand_slots,
+    wholeprogram_nop_compaction;
+  - diagnostics/: diagnostic_writer_census;
+  - frontend/: const_init_bake_and_fold, duplicate_fn_arity_mismatch, duplicate_fn_attribution,
+    generic_toplevel_stale_local, hot_path_call_counts, inline_async_warned, macro_invocation_boundary,
+    visibility_private;
+  - ir-opt/: frametrim, regalloc_cross_bb;
+  - platform/: darwin_syscall_literals_routed, pe_hosted_elf_object;
+  - toolchain/: cybs_leading_underscore, fork_flag_parity, lib_mutants_killed, tcyr_epilogue_shape.
+- **⚠ Not among them: `jmp_to_next.sh`**, a check.sh gate that counts the `jmp +0` in cycc's own image. FR-1r2's two
+  `return _fr_patch_lost();` inside EFREG_PATCH's walk are two more in-loop tail-call selectors, the shape its ceiling
+  already admits. The integration raised the ceiling 65 -> 67 (`b3918f27c`).
+- **Mutants:** `float_temporaries_in_xmm.sh` 39 of 39 (21 before the lane, +12 in FR-1, +6 in FR-3);
+  `regalloc_cross_bb.sh` 1 of 1 (programs/dev/mutate.cyr); `tests/data/mutants/regalloc_literal_bytes.txt` 11 of 11
+  (`lib_mutants_killed.sh`). Each mutant is killed by its named row.
+- **Per-file exit codes**, the lane's four `.tcyr` (passed, + named skips), every exit 0:
+
+| where | float_locals_in_registers | float_registers_win64_nonvolatile | regalloc_literal_bytes | count_walk_x87_vex_lengths |
+|---|---|---|---|---|
+| x86_64 ELF | 43 | 9 + 1 | 8 | 28 |
+| qemu-aarch64 | 43 | 9 + 1 | 7 + 1 | 28 |
+| cxvm | 43 | 9 + 1 | 7 + 1 | 28 |
+| PE under wine | 43 | 23 | 8 | 28 |
+| ach (x86_64 Mach-O, AVX2) | 43 | 9 + 1 | 8 | 28 |
+| cass (PE, no AVX) | 43 | 23 | 6 + 2 | 28 |
+
+- **Hardware** (`scripts/cross-os-selfhost.sh`, the whole corpus):
+  - R1's first run (before FR-1's last two repairs): ach SIGSEGV in `crossos/f32_into_f64_widens.tcyr`, which is FR-1's
+    raw-jump rule (the rebuilt Mach-O binary then passed 79 on ach). ecb, pi and cass were OK.
+  - R1's second run: cass lacked AVX for `regalloc_literal_bytes.tcyr`, which became FR-2's named skip; ach, ecb and pi
+    were OK.
+  - On FR-3's final src, every host gave SELFHOST_OK + LIBTEST_OK: cass (910, 15 skipped), ecb (918 of 925), ach (918 of
+    925), pi (919 of 925).
+  - The review fixes ran the four rows on ach and cass only. ecb and pi were not run: the picker does not run on aarch64,
+    and qemu-aarch64 is green.
+- **Not re-measured after the review fixes:** a7's ratio and the self-compile's instruction count. FR-1r, FR-1r2 and
+  FR-2r2 leave the float corpus's bytes as they were. FR-2r changed only three AVX files' bytes, and FR-2r2 put them back.
+
+### `(h).e`, indirect calls, an operator's struct result, a `Str` handle under `*` (lane typing, waves 1 and 2)
+
+Branch `l680-typing`, merged twice, 24 commits: 17 bites and 7 review fixes. Wave 1 was cut from `8431d9a6e` (head
+`e4ea2159b`, merged `bb41cf133`): four bites and four review fixes. Wave 2 was cut from `bb41cf133` (head `4dacfa323`,
+merged `d3fc8d15a`): thirteen bites and three review fixes. The lane closes four issue files:
+- the two placed at 6.8.0 at the v6.7.x closeout, under the user's D1, D2 and D3 (2026-12-20);
+- two that wave 1 met and its review staged, under a11 and a13. These are agent defaults, the coordinator's and not the
+  user's decisions (2026-12-20).
+
+a12, also an agent default, is the typing review's find. It was never staged, so it has no issue file.
+
+Beyond the decisions' text:
+- `*p` of a `*Str` warns as an inline `Str` does (TY-4, D3).
+- Two shapes are refused by name (TY-15, a13).
+- Three bites met beside a12 refuse in a never-called stub generic what an instance or a plain dead fn already refuses
+  (TY-9, TY-11, TY-11r). No 6.8.0 decision covers them. They rest on older decisions of the user's: 6.7.17's D1,
+  6.7.14's D24 (a), 6.7.15's D19 / D60 and 6.7.16's D22.
+
+Two answers the lane kept are changed later in this release by lane typing3:
+- a store through a `Str` handle (TY-15's kept shape; a21);
+- `rdb(*h)` / `rdb(*b.v)` (TY-8r's refusal; a19, a29).
+
+cycc 2,509,040 -> 2,509,048 B at wave 1's head, and 2,509,048 -> 2,521,432 B at wave 2's. Three of wave 2's steps
+are whole 4,096-byte pages: section padding. The dead-code floor is 82 fns / 12,600 B throughout. Speed was not timed,
+because other lanes ran beside it. Every cost below is in executed user-mode instructions (perf_event_open).
+
+#### TY-1 — `(h).e`, a struct field after parentheses, is refused wherever `h.e` is (D1) (lane typing, commit 41eadfa8a)
+
+- **Was:** `_ssv_at` read a chain from its first name, so a value that began with `(` was typed as no struct. A
+  struct-typed field over 8 bytes written after a head in parentheses passed its FIRST WORD, silently. This happened in
+  every one-word slot where `h.e` is refused (6.7.17's D106 / D111). The filed repro
+  `y = (h).e; return w(2, (h).e) + y - 40;` exited 42 with no diagnostic on x86_64, aarch64, cx and PE.
+- **Now (the user's D1, 2026-12-20: "refuse it as h.e is"):** each such slot refuses it in `h.e`'s words, naming the
+  value as written:
+  - at 4:66, *cannot assign 'y' from '(h).e', which is the struct 'E' - declare 'y: E' or bind a field*;
+  - at 4:85, *a struct value cannot be passed to an integer parameter - '(h).e' is the struct 'E', passed to parameter
+    'x' of 'w'*.
+- **The slots:**
+  - a name, a typed declaration (a scalar, `*i64`), a scalar field / element / `*p` store, a compound, a literal's
+    element and a for step;
+  - an integer, f64, builtin or syscall argument;
+  - `==`, `%`, `if`, `while`, an index, a range bound, `match`, a for condition, and `return` from a scalar fn;
+  - a variant's payload at every size: `Ok((h).o)` of an 8-byte struct is refused as `Ok(h.o)` is (6.7.21's D6);
+  - top level and the declaration zone.
+- **The heads:**
+  - `(h)`, `(ph)`, `(*ph)`, `(mk())`, `((h))`, `(o.h)`, `(o).h`;
+  - a by-value parameter's, a global's and a handle's;
+  - `(ph + 1)`, `(**pph)`, `(h.me())`, `(callptr(&mk))`, `(h + h)`, `(*(&h))` and `((h + h).me())`.
+
+  An inline union enum's field after parentheses (`(h).u`) is refused too.
+- **How:** `_ssv_at` has a new `t == 10` arm, `_ssv_pfld`. It types the head as `_pf_ty` does. Where `_pf_ty` types
+  nothing, it reads an operator's result or a dereference inside the head by its tokens (`_ssv_ety`, `_ssv_opty`,
+  `_ssv_lty`). It reads tokens because a typed declaration and a `return` are judged before the value is parsed. Every
+  reader of `_ssv_at` inherits the arm. `_icall_word_pfld`, the indirect call's private copy of the same typing, is
+  gone, and W25's mutant is re-pointed at the new arm.
+- **Unchanged:**
+  - `(h).w`, `(h).s` (a `Str`), `(h).e.t` and an 8-byte field in a word slot;
+  - a `*E` field;
+  - every slot that takes the struct: `var e: E = (h).e`, `e = (h).e`, by-value and `*E` arguments, `(h).e + (h).e`,
+    `(h).e.sum()`, a field store and a literal's element;
+  - a pointer parameter keeps its own refusal: for `tp((h).e)` and `x: *i64` it is *cannot pass 'e' to a parameter that
+    is not a pointer to its struct type*;
+  - a handle's `+` (`(hh + hh).e`) keeps the parse's own refusal.
+- **Measured:**
+  - A 524-row matrix (31 slots x 17 heads), each row against the unwrapped spelling, run on the x86_64, aarch64, cx, PE
+    and win-cross compilers: 456 rows are newly refused, and none differs from the unwrapped form's message. All five
+    compilers give the same verdicts.
+  - Corpus differential (x86_64 1,548 files; aarch64, cx and PE 1,423 each): 0 change. The 12 folds' 1,076 sources hold
+    no `( .. ).name` head.
+  - Self-compile: +161,863 instructions (+0.003 %).
+  - 4,000 `(h).x` word reads: +4.1 %.
+  - 100 statements of 60-deep wraps: +7.3 %. `_pf_ty` peels one level per pass, as the parse's own wrap reading does.
+- **Rows:**
+  - `struct_result_type_refused.sh`: SP0 (the repro verbatim, both lines), SP1 - SP28, SPH (17 heads x 7 readers),
+    SPU1 - SPU2, SP8, SPN, SPK1 - SPK11 and SPX on aarch64, cx and PE. It has four declared mutants (M-SP2 - M-SP5),
+    the gate's first. On the tree before: 163 rows RED.
+  - New `crossos/paren_struct_field_value.tcyr` (17): 17 / 17 on x86_64, qemu-aarch64, cxvm, wine, ecb, ach, cass and pi.
+- **Guide:** the D106 / D111 paragraph.
+
+[2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md)
+
+#### TY-2 — `callptr(&f, ..).q` is refused where `fncall1(&f, ..).q` is (lane typing, commit a33ea9b0d)
+
+- **Was:** take one struct-typed field of one known `&f` call. Spelled `fncall0(&mk).e`, it was refused in every D106 /
+  D111 slot. Spelled `callptr(&mk).e`, it passed its first word in all of them: `y = callptr(&mk).e;` gave 40 with no
+  diagnostic. `callptr` is keyword token 137, and `_ssv_at` never dispatched it.
+- **Now** it is refused in the name spelling's words, *cannot assign 'y' from 'callptr(&mk).e', which is the struct 'E' -
+  declare 'y: E' or bind a field*, on x86_64, aarch64, cx and PE. No new decision was needed: the user's D106
+  (2026-10-22) and 6.7.17's D111 already cover it, and `_hl_pchain` reads `callptr(&f)` since 6.7.16.
+- **Unchanged:** the result's word fields, the field's own fields and an `E` destination (all 42).
+- **Measured:** corpus differential of both bites against `8431d9a6e`: 0 change. The corpus's 57 `callptr(..).name` lines
+  are word fields.
+- **Rows:** SPC1 - SPC4, SPC5 (`fncall0`, a regression row), SPCK and SPCX. The mutant M-SPC is RED 7. In
+  `paren_struct_field_value.tcyr`, `k_icall`: 18 / 18 on the same eight.
+
+Met with [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md) (no issue of its own).
+
+#### TY-3 — a known `&f` callee's every argument is the direct call's (D2) (lane typing, commit 1aa492a9d)
+
+- **Was:** `callptr(&f, ..)` / `fncallN(&f, ..)` sent only a struct passed by value through the direct call's arm
+  (6.7.23's agent default a15). Every other argument was pushed as a word. For example, with `fn walk(n: *N)` and `a`
+  a struct, `callptr(&walk, a)` gave 42, with a warning: the value read through a's first word. `walk(a)` gives 7.
+- **Now (the user's D2, 2026-12-20: "every argument, as f(..)"):** each argument goes through `_call_arg_one`, which
+  holds the direct call's checks, conversions, copy and push. Through `callptr` and through `fncallN`:
+
+| call | before (x86_64, aarch64, cx) | now |
+|---|---|---|
+| `callptr(&f, 1.5)`, `x: f32` | 0 | 42 |
+| an `f32` into an `f64` parameter | 0 | 15 (widened, 6.7.23's D2) |
+| `callptr(&pe, 2, e)`, `e: *E` | 139 / 139 / 4, with a warning | 42, no warning |
+| `callptr(&walk, a)` | 42, with a warning | 7, no warning |
+| `callptr(&g, 2, v)`, a value-form vector | refused, *.. passed to 'callptr'* | 42 |
+| `callptr(&b, 5)`, `x: bool` | 5 | refused |
+| `callptr(&pa, &x)`, another struct | 9 | refused |
+| `callptr(&pa, &q)`, another depth | 1 | refused |
+| `callptr(&w, 2, e)`, 16 bytes into an `i64` | 42 | refused |
+| `callptr(&g, 7, 5)`, an integer into `x: f64v2` | built; the callee read 0 | refused |
+| `callptr(&iw, 3)`, two parameters | built, 3 | *'iw' expects 2 arguments, got 1* |
+
+- **Refused in `f(..)`'s words, once, at the argument:** the shapes above, plus a struct into a `*i64`, `**E` or `*fn`,
+  and an integer literal into a `cstring`.
+- **The wrong count** is reported at the call's line, as `f(..)` reports it, with no column. It comes after a
+  `fncallN`'s own N message, never beside it. A short call to a callee with defaults keeps C15's words.
+- **Warns as `f(..)` does:** a `Str` into a `cstring`, and an integer constant into a float.
+- **Unchanged:** an untyped parameter, 8 bytes or less into an `i64`, `0` into a pointer, `&e` into a `*E`, and every
+  argument of a callee held in a variable.
+- **How:**
+  - `_icall_sarg` routes every argument of a known callee (a variadic's tail too), not only those below its parameter
+    count.
+  - `_PINDIRECT_CALL_IN` keeps a caller-owned `tbl` / `st`. The env decision, ECALLPOPS, ECALLCLEAN and ECALLPTR_PE use
+    the count of int-class pushes, not the argument count.
+  - On every target but PE, `_simd_arg_second_pass` loads the vectors after ECALLPOPS. PE passes a vector by address in
+    its int slot.
+  - `_icall_arity` judges the count.
+  - Retired: `_icall_dynp`, `_icall_word`'s known-callee arm, `_arr_iarg`'s `cfi >= 0` branch (now `_arr_parg`'s,
+    through the direct arm), and `_pps_other`'s `*V` arm (a `*V` parameter is address-passed).
+- **Measured:**
+  - A matrix of 15 parameter kinds x 27 arguments x two spellings x four compilers, 3,240 indirect rows, each against
+    `f(..)`. Before, 1,104 differed in verdict or message; now 0 do. 75 rows differ in value only, and each is an
+    address passed as an integer.
+  - Corpus differential (x86_64 1,548; aarch64, cx and PE 1,423 each): only `indirect_struct_args.tcyr` changes, from
+    its new rows. The 12 folds hold no known `&f` call, and their 1,020 own sources do not change.
+  - Self-compile: +800 instructions.
+  - A file of 4,000 `callptr(&f3, i, 1.5, &e)` calls: +21.8 %, about 26 K per call. That is the cost of the direct
+    call's checks.
+- **Rows:**
+  - `indirect_call_args_checked.sh`:
+    - W17 - W20, W23 and W26 re-pinned to `f(..)`'s values and words;
+    - W20k;
+    - F1 - F14, through `callptr` and `fncallN` on x86_64, aarch64, cx and PE;
+    - six new mutants, `other_struct_advised` re-pointed and four retired: 25 of 25 killed.
+  - `simd_return_shapes.sh` VA23 now names *parameter 'n' of 'takei'*.
+  - `struct_result_type_refused.sh`: SPK9 becomes SP29, so `callptr(&w, 2, (h).e)` is refused in SP10's words.
+  - `crossos/indirect_struct_args.tcyr` gains `t_every`, 12 value rows: 105 / 105 on x86_64, qemu-aarch64, cxvm, wine,
+    ecb, ach, cass and pi.
+
+  The issue's R7, R20 and W21 did not move (W21 moves with TY-15).
+- **Guide:** the indirect-call "Arguments (6.7.23, 6.8.0)" paragraph, the count sentence and the D111 paragraph's
+  carve-out.
+
+[2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md), forms 1 - 4
+
+#### TY-4 — an inline `Str` given to a callee held in a variable warns, as a struct value does (D3) (lane typing, commit b5e403e46)
+
+- **Was:** in `var fp = &st; callptr(fp, si, 2)`, with `si` an inline `Str`, the call passed si's first word, the data
+  pointer. But `st(s: Str, k)` takes the header's address. The filed repro exited 2 where 42 is meant, and said nothing:
+  `_dsr_rec` leaves a `Str` out, because a handle's word is the header's address.
+- **Now (the user's D3, 2026-12-20: "same value, plus a warning"):** it still exits 2. There is now one warning at the
+  argument (5:74), once per argument token, so a generic called at two types warns once: *'si' is the struct 'Str',
+  passed as its first word: the callee is a value, not `&f`, so its parameter is unknown - to pass the struct, have it
+  take a `Str` or `*Str` and pass &si*.
+- **It warns for:** a local, a bare `var t: Str;`, an inline global and `*(&si)`. ⚠ Beyond D3's text, it also warns for
+  `*p` of a `*Str`, naming `p`. The issue measured that call at 2.
+- **Silent:**
+  - a handle, `&si`, a `Str` field `h.s`, `str_from(..)` and a `*Str`;
+  - a closure's captured copy read by its name, which passes its environment's address, the header (42);
+  - a known `&f` callee, whose `Str` parameter takes the header (TY-3).
+- **Measured:** 0 of 5,817 compiles change on the four targets, and none of the 12 folds' 1,020 sources gains the warning.
+  Self-compile: +9,939 instructions. 4,000 `Str` handles passed through a variable: +0.74 %.
+- **Rows:** `indirect_call_args_checked.sh`:
+  - S1, the filed repro verbatim: exit 2, one warning. `warns` takes an optional exit now.
+  - S2 - S4 and S6: 20 rows RED before.
+  - S5, the silent shapes: green before, a regression row.
+  - four new mutants, and `word_unsaid`'s anchor re-derived: 29 of 29 killed.
+- **Guide:** the sentence went in with TY-3's paragraph.
+
+[2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md), form 5
+
+#### TY-3r — the indirect-call gate drops a helper nothing calls (lane typing, review fix, commit 2bc6c0a7a)
+
+- D2 retired the known-callee pointer warning (*passed as its first word to a pointer parameter of ..*). That warning
+  was what `ptr()` printed, and no row called `ptr()`. The helper and its clause in the helper comment are gone. Test only.
+
+Review of [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md).
+
+#### TY-3r2 — the D109 comment names `_arr_parg` for a known `&f` callee's argument (lane typing, review fix, commit 1b297fd69)
+
+- Since D2, a known callee's argument runs `_call_arg_one` -> `_arg_push_snap` -> `_bx_pcmpe_arg` -> `_arr_parg`.
+  `_arr_iarg` serves only a callee held in a name declared `*fn( .. )`. Comment only: `build/cycc` is unchanged (cmp).
+
+Review of [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md).
+
+#### TY-3r3 — `simd_return_shapes.sh`'s mutation ledgers follow D2 (lane typing, review fix, commit 3097d99bd)
+
+- D2 moved VA23 (`callptr(&takei, callptr(&mk2, 41, 7))`) from M-VA3 to M-VA2.
+  - M-VA2 is now RED 50: VA3, VA4, VA15 - VA19, VA23, VA27 and VA29, on five legs.
+  - M-VA3 is now RED 20: VA20 - VA22 and VA26.
+- The D109 ledger: without `_arr_parg`, `_bx_pcmpe_arg` reddens AP1 - AP5 and AP10 - AP16.
+- Both were probed with mutant compilers. Test only.
+
+Review of [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md).
+
+#### TY-1r — `struct_result_type_refused.sh`'s M-SP1 / M-SP2 counts include SP29 and SPC (lane typing, review fix, commit e4ea2159b)
+
+- Re-measured on the gate as it stands:
+  - M-SP2 is RED 164: SP0 - SP29, SP8, SPU1, SPU2, SPH x119 and SPX x12.
+  - M-SP1, the tree before the lane, is RED 171: the same rows plus SPC1 - SPC4 and SPCX x3. SP29 kept its word there,
+    as SPK9.
+- Test only.
+
+Review of [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md).
+
+#### TY-5 — a whole overloaded-operator struct result over 8 bytes is refused in a word slot, as a method's result is (a11) (lane typing, commit d1e3ebd1b)
+
+- **Was:** D111 judged a struct value one factor at a time (`_sop_rchk`) and judged a `return` by its tokens
+  (`_ssc_ret`). No factor spans an operator's whole result, so such a result was never judged. With
+  `fn H_add(x: H, y: H): H` (24 bytes), these took the result's first word, silently:
+  - `if (h + h)`, `while`, `elif`, `switch`, an if-expression's or a `for` condition;
+  - `b[h + h]` (a read or a store's index) and a range bound;
+  - `match h + h` and a builtin's argument;
+  - `return h + h;` / `return (h + h);` from a scalar fn.
+
+  The issue's two repros exited 42. `if (h.me())`, `if ((h + h))` and `take(h + h)` were already refused.
+- **Now (a11, the coordinator's agent default of 2026-12-20, not the user's decision: 6.7.17's D111 where an operator
+  applies last):** each is refused in D111's words, naming the operator's fn:
+  - at 4:60, *a struct value cannot be used as an integer - 'H_add' returns the struct 'H'*;
+  - at 3:26, *a struct value cannot be returned as i64 - 'H_add' returns the struct 'H'*;
+  - for a builtin, *... passed to 'store64'*.
+- **Covered:**
+  - every operator shape: `h - h`, `h * h`, `h / h`, chains, `h.me() + h`, `(h) + (h)`, `mk() + h`, `(h + h) * h` and
+    `h + (h + h)`;
+  - a by-value parameter's result, a 16-byte struct's (`'P_add'`) and a generic struct's (`'B_add'`);
+  - in a fn, in a closure, in a generic's instance and at top level;
+  - a return from `: i64` and from `: f64`.
+- **Unchanged:** a result of 8 bytes or less, a `: *T` operator fn's pointer, a struct destination (`var r: H = h + h;`),
+  a field of the result (`(h + h).a`), an operand after an integer one (`1 + h + h`) or under `!`, and a fn with no
+  declared return.
+- **How:**
+  - `_sop_lchk`'s callers, the PEXPR and PARSE_TERM loops, now judge the whole expression where no operator continues it
+    (`_sop_xchk`).
+  - A `return`'s whole value is judged inside any wrapping parentheses by `_sop_xret`. It shares `_ssc_ret`'s fn test,
+    split out as `_ssc_rscal`.
+  - The struct-result stamp is tested first, so nothing else pays.
+  - The judging runs after the parse rather than on tokens. A first cut that typed `return l OP r` by its tokens cost the
+    self-compile +0.11 %.
+- **Measured:**
+  - An 855-program slot matrix (45 slots x 19 values), each shape against `h.me()` in the same slot, on x86_64, aarch64,
+    cx, PE and the win cross compiler. Before, the 10 operator shapes over 8 bytes compiled in 21 slots where `h.me()`
+    is refused. Now each is refused wherever `h.me()` is, and still compiles wherever `h.me()` compiles.
+  - Corpus differential (x86_64 1,548; aarch64, cx and PE 1,423 each) and the 12 folds' 1,020 sources: 0 change.
+  - Self-compile: +409 K instructions (+0.008 %).
+- **Rows:**
+  - `struct_result_type_refused.sh`: SO0 / SO0b (the repros verbatim), SO1 - SO22, SOH (12 shapes x 4 readers),
+    SOK1 - SOK6, and SOX on aarch64, cx and PE.
+  - Four declared mutants, M-SO2 - M-SO5. On the tree before: RED 84.
+  - The gate runs 1,034 rows (1,047 checks). Its floor stays 757 for the integration.
+- **Hardware:** no host run. It is a front-end refusal, and the corpus is byte-identical on the four targets.
+- **Guide:** the D111 paragraph.
+
+[2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md](docs/development/issues/archived/2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md)
+
+#### TY-6 — a value in `sizeof` is its one error (lane typing, commit 5ca892e23)
+
+- **Diagnostics only. Was:** `sizeof(h + h)`, `sizeof(p.x)`, `sizeof(f(1))`, `sizeof(*nope + 1)` and a const's
+  `sizeof(g + g)` each gave two errors: *unknown type 'h' in sizeof*, then *expected ')', got '+'* (or '.' / '(').
+  `_tn_refuse` clears the latch, so the rest of the operand met the `)` test.
+- **Now** `_sizeof_type` steps to the operand's own `)` once the name is no type. The result is one error, and the next
+  statement's own error is still reported.
+- **Unchanged:** `sizeof(i64 + 1)` keeps its one *expected ')'*. `sizeof(h + h;`, with no `)`, keeps both errors.
+- ⚠ As committed, the skip also ran under `--syntax-only` and in a never-called stub's read: TY-6r.
+- **Measured:** 0 of 5,817 compiles change; self-compile -132 instructions.
+- **Rows:** `type_name_refused.sh` sz_value_plus / _field / _call / _ptr / _const / _next (RED 6 before) and
+  sz_known_plus (a regression row). M-SZV is the gate's first declared mutant.
+
+Met with [2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md](docs/development/issues/archived/2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md) (no issue of its own).
+
+#### TY-7 — `--syntax-only` no longer says *expected ';', got ')'* for `((b).v).z` (lane typing, commit b7132ca4c)
+
+- **Diagnostics only.** Take `((b).v).z` or `(((b)).v).z` with `b` untyped. The inner wrap's `_paren_field` moved
+  `_pf_e` to its own `.`, so the refusal's skip ended on the outer `)`.
+- The build's refusal latched the panic and hid this. But `--syntax-only`, and the read of a never-called stub's body,
+  reported a false *expected ';', got ')'* twice on a file that parses.
+- `_pf_value` now puts its `.` back. The build's report is unchanged: one error.
+- **Rows:** `paren_field_access.sh` SO1 (`--syntax-only` rc 0; RED before) and M-SO1.
+
+Met with a12 (below). a12 was never staged, so there is no issue file.
+
+#### TY-8 — a field or a method after parentheses on a generic's type-parameter value reads as unwrapped (a12) (lane typing, commit 10b7061c2)
+
+- **Was:** two scans read a T-typed name, or a struct carrier, only when a `.` followed it: the stub scan (`_gs_use` /
+  `_gs_cfield` / `_gs_bfield`) and the bounded-site scan (`_bnd_sites` / `_bnd_fsite`).
+  - So `fn gg<T>(h: T): i64 { return (h).z + 40; }` kept its i64 base. The base's parse refused the definition, called
+    or not: *no struct type in scope for 'h'*.
+  - `h.z` instead makes the base the stub, and it runs at T = H.
+  - `gg(5)` met that parse error instead of the stub's refusal.
+- **Now (a12, the coordinator's agent default of 2026-12-20, not the user's decision: 6.7.14's D24 (a) in a generic
+  body; the typing review's find):** each chain is read through the wrap (`_gw_read`). The wrap is the grouping `(`
+  before the name, a unary `*` right inside one, and each `)` closing one between the chain's steps.
+  - These give 42 as unwrapped, on x86_64, aarch64, cx and PE: `(h).z`, `((h)).z`, `(x).z` for a `var x: T`, `(*p).z` /
+    `(p).z` for `p: *T`, `(b).v.z`, `(b.v).z`, `((b).v).z`, `(*pb).v.z`, `(h).e.t` and `var y: E = (h).e;`.
+  - `gg(5)`, `gg<i64>(5)` and `&gg` get the stub's refusal and its note.
+  - Under `T: Show`, `(h).show()` and `(b.v).show()` are bounded calls at a struct T and at a scalar T. At a scalar T,
+    `_pf_bsv` parks the field's value as `self`, as `_load_bs_field` does.
+  - `(h).other()` / `(b.v).other()` get the bound's one refusal, its note naming `h` / `b.v`.
+  - `rdb((b).v)`, `idt((b).v)`, `k.pick((b).v)` and `rdb((*pb).v)` forward T, as `rdb(b.v)` does (`_gs_cfv`).
+  - 6.8.0's D1 still refuses `y = (h).e;` in the body.
+- **Nothing that compiled changes.**
+- **Measured:**
+  - A matrix of 1,010 rows, each wrapped spelling against its unwrapped one: 6 receiver kinds x 2 - 5 wrapped spellings x
+    14 bodies x 4 calls (struct, scalar, explicit `<i64>`, never called).
+  - Before: 138 same, 872 differ. Now: 990 same, 20 differ. 18 of those 20 come from the matrix pairing `rdb((*h))` with
+    `rdb(h)`; the true twin is `rdb(*h)`, which gives the same refusal. The other 2 differ only in the DCE note's byte
+    count.
+  - 389 rows went from refused to compiling, and none went the other way.
+  - Corpus differential (5,821 compiles on the four targets): only the new `.tcyr` changes. The 12 folds' 1,076 sources:
+    0 change.
+  - Cost: TY-12.
+- **Rows:**
+  - `paren_field_access.sh`: GP0 (the review's repro verbatim, 42) - GP18b, and GPK1 - GPK2 (regression rows), each on
+    four legs. Before: RED 100 lines. Declared mutants M-GW1 - M-GW8.
+  - New `crossos/generic_paren_field_value.tcyr` (17): 17 / 17 on x86_64, qemu-aarch64, cxvm, wine, ecb, ach, cass and pi.
+- **Guide:** the stub paragraph.
+
+The typing review's find, agent default a12; never staged, so no issue file.
+
+#### TY-9 — a never-called stub generic refuses a rebound name's use after parentheses, as an instance does (lane typing, commit aff7bbea1)
+
+- **Was:** 6.7.17's D1 refuses a use of a rebound T-typed name (`|x| x.z`, `for x in ..`) in a stub's skipped base, at the
+  definition, called or not (`_rbs_use`). But `_rbs_use` read only `x.`. So these compiled in a stub no call
+  instantiated, where any instance refuses them:
+  - `|x| (x).z`, `((x)).z`, `(x).m()` and `(x).z;`;
+  - `for x in 0..2 { (x).z }`;
+  - `(x).m<i64>(1)` and `(*x).z`.
+- **Now (no new decision: 6.7.17's D1, the user's of 2026-10-22, with 6.7.14's D24 (a)):** `_rbs_use` reads the chain
+  through the wrap, so each shape is refused once, at the instance's token, in the instance's words.
+  - `(*x).z` is refused in the parenthesised value's words, at the wrap's `.`.
+  - A destination inside the parentheses that open its statement (`(x).z = 1;`) is left to the parse's own refusal, so a
+    called stub reports it once.
+- ⚠ **Stops compiling:** such a body in a never-called stub.
+- **Measured:** 17 shapes, never-called against called: each never-called report now equals the called one.
+- **Rows:** `paren_field_access.sh` GR1 (one never-called file with seven stubs: seven errors; RED before, rc 0) and GR2
+  (a regression row). Mutants M-GR1 - M-GR3.
+
+Met with a12; no issue file.
+
+#### TY-10 — a never-called stub's refused statement is one error (lane typing, commit c038f519b)
+
+- **Diagnostics only.** In a never-called stub, `|x| { x.z; return 1; }` gave two errors at one token: the skip's
+  refusal, then *expected '=', got ';'* from the body's syntax read (`_unp_run`). A called stub gives the first alone.
+- `_rbs_tok` records the reported statement's span, and ERR / ERR_EXPECT in the read latch inside it (`_unp_hush`).
+  Another statement's syntax error in the same body is still reported.
+- **Rows:** `dead_fn_body_syntax_checked.sh` NH1 and NH2, on the x86_64, PE, Mach-O, aarch64 and cx legs, and M-NH1, the
+  gate's first declared mutant. Before: RED 6.
+
+Met with a12; no issue file.
+
+#### TY-11 — a statement its shape alone refuses is refused in a never-called stub's body too (lane typing, commit 55d8c4503)
+
+- **Was:** four statements are refused under `--syntax-only` and in a plain dead fn:
+  - a store after parentheses, `(s).a = 1;` (6.7.14's D24 (a));
+  - a parenthesised destination, `(n) = 7;` (6.7.15's D19);
+  - a subscript store through a parenthesised base, `(pn)[0] = 1;` (6.7.16's D22);
+  - a call-free field read alone, `(s).a;` (6.7.15's D60).
+
+  The read of a never-parsed body (`_unp_run`) reported only ERR's and ERR_EXPECT's lines, so each of the four compiled
+  in a never-called stub generic and in an un-inherited trait default.
+- **Now (no new rule: those decisions, the user's, and v6.5.17's rule that every fn body is parsed, called or not):**
+  `_unp_syn` marks those four reports, and the read reports them (`_unp_syn_say`). They latch inside a statement the
+  skip already reported.
+- ⚠ **Stops compiling:** such a body in a never-called stub.
+- As first written, its guide and migration text claimed the whole class. TY-11r covers the siblings and names the
+  shapes.
+- **Rows:** `dead_fn_body_syntax_checked.sh` NS1 - NS4 (each once, in `--syntax-only`'s words), NS5 and NS6. Mutants
+  M-NS1 and M-NS2. Before: RED 15.
+
+Met with a12; no issue file.
+
+#### TY-12 — a12's scans ask first whether a name can hold a T (lane typing, commit 03d09454f)
+
+- `_gs_fuse`, `_rbs_use` and `_bnd_sites` read a name's chain through a wrap. Now they first ask whether the name can
+  hold a T: a `.` or `)` must follow it, and it must be a T-typed name or a carrier. The answers are the same.
+- 400 stub generics of ten calls each: +2,001,977 instructions over TY-6's tree before this commit, +1,021,592
+  (+0.63 %) after it. Self-compile: -428. No row changes, and the two gates' 15 declared mutants are killed.
+
+Met with a12; no issue file.
+
+#### TY-13 — the guide's stub paragraph names TY-9 – TY-11's shapes (lane typing, commit 9fb8a5d16)
+
+- Documentation only: the *Generic Functions* passage on a base no call instantiates. `guide_examples_compile.sh` is
+  green.
+
+Met with a12; no issue file.
+
+#### TY-14 — the migration page's 6.8.0 entry for a12 and what was met beside it (lane typing, commit 16a41ab9d)
+
+- Documentation only. Measured: no repo or fold file changes.
+
+Met with a12; no issue file.
+
+#### TY-15 — `*u` of a `Str` handle is the header u points at, as `*p` of a `*Str` is (a13) (lane typing, commit 54e27fbc7)
+
+- **Was:** a `Str` handle's word is the header's address, but the handle is typed `Str`, not `*Str`. So `*u` read the
+  header's first word, the data pointer, as if it were the header.
+  - `var w: Str = *u;` with `var u = str_from("ab");` bound that pointer, and `st(w, 2)` gave 2 where 22 is meant.
+  - Garbage lengths, or a false *assigning non-pointer to typed pointer*, in the same way: `w = *u`, `st(*u, 2)`,
+    `o.s = *u`, `h = *u`, `var q: *Str = *u;`, `W { *u, 1 }`, `return *u;`, `gg<Str>(*u)` and a for step.
+  - `(*u).len` was refused.
+- **Now (a13, the coordinator's agent default of 2026-12-20, not the user's decision: as `*p` of a `*Str` since 6.7.15's
+  D14):** the find gives 22 on x86_64 (also `CYRIUS_IR=1`, `CYRIUS_IR=3`, `CYRIUS_DCE=1`), aarch64, cx and PE.
+- **Which operands are handles:**
+  - a local or parameter typed `Str` that is no inline header: `var u: Str = str_from(..)`, `var u = str_from(..)`
+    (6.7.12's D29 types it `Str`), `var u: Str = 0; u = ..`, `var u: Str = h;` and `fn f(u: Str)`;
+  - a `Str` handle global. In the declaration zone this includes an untyped `var U = str_from(..)`, which 6.7.17's D22
+    types at the end of pass 1; pass 1 reads it from the initialiser's tokens;
+  - a closure's capture of a handle;
+  - not names, but typed the same way: a `Str` field (`*o.s`), and a call or method declared `: Str` (`*str_from(..)`,
+    `*u.clone()`).
+- **Not handles:** an inline `Str`, an untyped word (`var v = load64(x)`) and `*(&u)`.
+- **Every slot `*p` of a `*Str` fills:**
+  - `w = *u` copies.
+  - `f(*u)` and `str_len(*u)` pass u.
+  - `o.s = *u`, `h = *u`, `var q: *Str = *u;`, `W { *u, 1 }` and `return *u;` store or return u.
+  - `gg<Str>(*u)` and `e.eq(*u)` pass u.
+  - `(*u).len` reads it.
+  - The same for steps, wrapped forms and top level.
+  - Through a callee held in a variable, `callptr(fp, *u, k)` now gets D3's warning (TY-4), as `*p` does.
+- ⚠ **Beyond a13's text** (it follows from "as `*p` is"). These stop compiling:
+  - `var l: P2 = *u;`, *cannot copy '*u' into a variable of a different struct/vector type: 'l'*. It bound a `P2`
+    handle to the data word.
+  - In the zone, a `var W: Str = *U;` whose untyped `U` the zone types only after that line: *cannot copy-init 'W' from
+    a dereference of a Str global the zone types only after this line (annotate it `: Str`): 'U'*.
+- **Kept:**
+  - An untyped position (`var x = *u;`, an untyped parameter) takes the data word.
+  - `*v` of an untyped word binds the word it reads.
+  - A store through a handle (`*u = t`) stores one word. Lane typing3's a21 changes that later in this release.
+- **How:**
+  - `_hl_hstr` and its readers (`decl/handle.cyr`).
+  - `_hl_dpsid` answers a handle as a `*Str` for reads. Every destination keeps `_hl_dpsid_p`, so a store through a
+    handle is unchanged.
+  - `_sci_star` sends `* IDENT ;` of a handle to `_sci_dexpr`.
+  - In the zone, `_gz_dx_late` refuses what pass 1 cannot read.
+  - `_tp_hdl_dref` silences the false warning.
+- **Measured:**
+  - A 440-cell matrix: 15 operand kinds x 30 positions, each handle cell against `*p` of a `*Str`. Before, every handle
+    cell at a `Str` position read the data word. Now every source cell equals the `*Str` reference in value, rc and
+    warning.
+  - Corpus differential (5,821 compiles): only `inline_str_value.tcyr` changes. The 12 folds' 1,076 sources: 0 change.
+  - On the same input, the cost is unchanged. Self-compiling its own, larger source: +10.64 M instructions (+0.20 %).
+    A stress file of handle dereferences: -1.97 % (the base printed 1,000 warnings).
+- **Rows:**
+  - `inline_str_value.sh`:
+    - HS1, the find verbatim, gives 22 on seven legs;
+    - HS2 - HS5 and HS5b;
+    - HSK1 - HSK3, the kept shapes (regression rows);
+    - 13 declared mutants, the gate's first (14 with TY-16).
+
+    Before: RED 44.
+  - `crossos/inline_str_value.tcyr`: the `hs_*` rows, R_TOP26 and the zone's `var HSZ: Str = *ZSB;`. The file has 300
+    rows: 300 / 300 on x86_64, qemu-aarch64, cxvm, wine, ecb, ach, cass and pi.
+  - `indirect_call_args_checked.sh`:
+    - W21 is re-pinned from `runs` to `warns`. Its `var si: Str = *s;` of a handle is an inline copy now, so D3 says what
+      it says for one, and the value (9) is unchanged.
+    - S7: `*u`, `((*g))`, `*str_from("x")` and `*q` of a `Str` parameter, through a callee in a variable: four warnings,
+      exit 9.
+    - The mutant `handle_deref_unsaid`. Before: RED 8.
+- **Guide:** a paragraph after the one on `*p` into a `*Str` slot.
+
+[2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md](docs/development/issues/archived/2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md)
+
+#### TY-16 — `*w.s.clone()`, a `: Str` method on a `Str` field, is a handle too (a13) (lane typing, commit 673afaf03)
+
+- This is a13's own spelling, which TY-15 missed. `_hl_pchain` stops at a `Str` field, so `var x: Str = *w.s.clone();`
+  bound the clone's data word: a garbage length, 14202225566381506 in the row.
+- `_hl_hstr_mt` now types a method declared `: Str` whose receiver is itself a `Str` handle. The declaration, an
+  assignment and an argument copy or pass the header.
+- **Rows:** `inline_str_value.tcyr` hs_fmeth (RED on TY-15's compiler) and the mutant `field_receiver_no_handle`. Corpus:
+  only `inline_str_value.tcyr` changes.
+
+[2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md](docs/development/issues/archived/2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md)
+
+#### TY-17 — a `Str` handle in parentheses is read through (lane typing, commit 2861ae799)
+
+- **Was:** these were refused, *a field is read only from a struct value - the value in these parentheses is not a
+  struct*:
+  - `(u.clone()).len`, `(w.s).len`, `(pw.s).len`, `(o.w.s).len` and `(w.s.clone()).len`;
+  - `(w.s).eq(u)`, `((*u).clone()).len`, `((w).s).len` and `(u.wme()).len`;
+  - a top-level `(GW.s).len`.
+
+  `u.clone().len` and `(u).len` compile. The defect is older than 6.8.0, since 6.7.24 refuses the same. It was met while
+  closing a13's `(*u).len`.
+- **Now (no decision needed: a false refusal under 6.7.14's D24 (a)):** `_pf_hstr` reads the inside through `_pf_ptr`,
+  its word the header's address. The inside is a chain `_hl_hstr` types as a `Str` handle, or the same after a head in
+  parentheses typed by `_pf_ty`.
+- **Unchanged:** a free call keeps `_pf_call`, and a store after the wrap keeps its refusal.
+- **Rows:**
+  - `paren_field_access.sh` V15 (83 on four legs), with M-SH1 and M-SH2. Before: RED 8.
+  - A1's carrier `crossos/struct_receive_paren_call.tcyr` gains the `wsh_*` rows and WSX: 144 / 144 on x86_64,
+    qemu-aarch64, cxvm, wine, ecb, ach, cass and pi.
+- **Corpus:** only the two `.tcyr` files change.
+- **Guide:** the Parentheses section.
+
+Met with [2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md](docs/development/issues/archived/2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md) (no issue of its own).
+
+#### TY-6r — a value in `sizeof` keeps its only error under `--syntax-only` and in a never-called stub (lane typing, review fix, commit a832c6880)
+
+- **In TY-6 alone (never shipped):** the skip ran whenever `_tn_sizeof` read no type. But under `--syntax-only` (`cyrius
+  lint`'s pre-pass) and in `_unp_run`'s read, `_tn_refuse` says nothing, so the skip erased the operand's only error.
+  - A never-called stub's `sizeof(h + h)` compiled (6.7.24 refuses it).
+  - `--syntax-only` passed `sizeof(h + h)`, `sizeof(Foo + 1)` and `sizeof(p.x)`.
+- **Now** the skip runs only when the refusal was reported (`_sizeof_said`). With it, nothing compiles differently from
+  6.7.24, and the build's one-error report stands.
+- **Rows:** `type_name_refused.sh` sz_value_stub, and the `--syntax-only` rows of sz_value_plus / _field / _stub (RED on
+  TY-17's tree). The mutant M-SZS is new and M-SZV is re-anchored. 217 -> 221 rows.
+
+Met with [2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md](docs/development/issues/archived/2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md) (no issue of its own).
+
+#### TY-8r — a dereference of a carrier's `*T` field is no wrap (lane typing, review fix, commit 7a6ed4384)
+
+- **In TY-8 alone (never shipped):** `_gs_cfv`'s prefix skip stepped over any leading `*`. So
+  `fn gg<T>(b: Box<T>) { return rdb(*b.v) + 40; }` (with `v: *T`) and `rdb((*b.v))` made gg a stub, called (42) or never
+  called. 6.7.24 refused both at the definition, *generic 'rdb' has no i64 (or other scalar) instance*, as it refuses
+  `rdb(*h)` with `h: *T`.
+- **Now** a `*` belongs to a wrap only as `(*pb)` (`_gs_cfv_star`).
+  - These keep 42: `rdb((*pb).v)`, `rdb((b).v)`, `rdb(((b)).v)`, `idt((*pb).v)`, `k.pick((*pb).v)` and `rdb(b.v)`.
+  - These stay refused: `*pb.v`, `*(b).v`, `*(b.v)` and `idt(*b.v)`.
+- ⚠ At the release head, lane typing3's a19 and a29 make `rdb(*h)` and `rdb(*b.v)` forward T. Both compile and give 42
+  (measured on the integrated `build/cycc`), and typing3 re-pins GPD1 - GPD4 to `runs 42`.
+- **Rows:** `paren_field_access.sh` GPD1 - GPD4 (called and never called, on four legs; RED on TY-17's tree) and GPD5
+  (`rdb(*h)`, green before). The mutant M-GW9. 118 -> 123 rows.
+
+The typing review's round 2 on a12; no issue file.
+
+#### TY-11r — break / continue, a destructure, a closure parameter, an else-less if and the subscript family are refused in a never-called stub too (lane typing, review fix, commit 4dacfa323)
+
+- TY-11 marked four reports, while its guide and migration text claimed the whole class. These siblings are each refused
+  under `--syntax-only` and in a plain dead fn, but still compiled in a never-called stub generic or an un-inherited
+  trait default:
+  - `break;` / `continue;` outside a loop or out of a defer body;
+  - a destructure with no call (`var a, b = 5;`), or one whose call goes on;
+  - a typed or defaulted closure parameter (`|a: i64|`, `|a = 1|`);
+  - an if expression with no else;
+  - `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, a float index and `&s.f`;
+  - a subscript of a local the body declares, or of a closure's own parameter, that is no typed array, `*T` or slice, or
+    that is a u128 element.
+
+  ⚠ Each stops compiling there now.
+- **Kept:** a parameter's subscript is still judged in each instance. The read makes every parameter an untyped slot,
+  and `h: *T`'s `h[0]` is valid at an integer T, so it is not refused (NSK1).
+- **Not in the class (checked):** `fncall1(f, x: 1)` is not refused under `--syntax-only`, because it needs resolution.
+- The guide's stub paragraph and the a12 migration entry now name the shapes.
+- **Rows:** `dead_fn_body_syntax_checked.sh`:
+  - NS7 - NS26, one per shape (NS26 is an un-inherited trait default), on x86_64, PE, Mach-O, aarch64 and cx. RED 60
+    before: rc 0 on the x86_64, PE and Mach-O legs;
+  - the keep rows NSK1 and NSK2;
+  - the mutants M-NS3 - M-NS5. All six of the gate's mutants are killed.
+- **Corpus:** 1,424 files, built and under `--syntax-only` on x86_64: 0 change.
+
+The typing review's round 2 on a12; no issue file.
+
+#### typing lane — the lane gate
+
+Wave 1 head `e4ea2159b`, wave 2 head `4dacfa323`. Nothing under `build/` was committed on the lane.
+
+Wave 1's review raised five must-fix items. Four are commits (TY-3r, TY-3r2, TY-3r3 and TY-1r). The fifth corrected
+this entry's D2 text: the count is reported at the call's line, not at the argument. Checked: `callptr(&iw, 3)` gives
+`error:<source>:4: 'iw' expects 2 arguments, got 1`. Wave 2's review raised three (TY-6r, TY-8r and TY-11r).
+
+- **Bootstrap:**
+  - `build/cycc` is the fixpoint of the lane's source at each head: 2,509,048 B at wave 1's, 2,521,432 B at wave 2's.
+  - `sh scripts/seed-derive-cycc.sh` passed after every source bite and on both heads: *build/cycc is machine-derivable
+    from the 29024-byte seed*.
+- **check.sh: not run on the lane.** The integration runs the one full suite on the merged tree.
+- **Wave 1 gates:** 17 gates, each alone in its own PID namespace, under `sh` and under `bash -eo pipefail`. These were
+  the three the lane edited, those naming a changed fn, `_call_arg_one`'s gates and the `.tcyr` / guide gates.
+  - 33 of 34 runs were green on the first pass.
+  - `cx_crossos_rows_run.sh` under `sh` was RED at R36 (`path_which_rules.tcyr` on cxvm, 40 / 41).
+  - Cause: the lane's harness ran that gate's `sh` and `bash` runs at the same time, in two PID namespaces sharing one
+    TMPDIR, and `test_scratch`'s `cyrius_pw.<pid>` names collided. Two such concurrent runs failed 6 of 6.
+  - Alone, the gate passed 157 / 157. The cx bytecode of that file and `build/cxvm` are byte-identical between base and
+    lane.
+- **Wave 2 gates:** 90, each alone under `sh` and under `bash -eo pipefail`: all green, no SKIP. They were:
+  - every gate the lane edited;
+  - every gate naming one of the 105 fns it changed;
+  - the review's sweep;
+  - the gates naming the messages TY-11r marks.
+- **Mutants:** every declared mutant was killed (programs/dev/mutate.cyr) in the unit that added it:
+  - `indirect_call_args_checked.sh` 30;
+  - `struct_result_type_refused.sh` 9 (M-SP2 - M-SP5, M-SPC, M-SO2 - M-SO5);
+  - `paren_field_access.sh` 15;
+  - `inline_str_value.sh` 14;
+  - `dead_fn_body_syntax_checked.sh` 6;
+  - `type_name_refused.sh` 2.
+
+  Wave 2's lane gate re-ran the last two gates' mutants and M-GW9. release-gate step 3c now replays them all.
+- **Gate rows, floors left for the integration:**
+
+| gate | rows | floor |
+|---|---|---|
+| `struct_result_type_refused.sh` | 1,034 (1,047 checks) | 757 |
+| `indirect_call_args_checked.sh` | 332 | 244 |
+| `paren_field_access.sh` | 123 | 91 |
+| `inline_str_value.sh` | 143 | 132 |
+| `type_name_refused.sh` | 221 | 140 |
+
+  The R1 floor of `inline_str_value.tcyr` stays 275 (it has 300 rows).
+- **Per-file exit codes:** each compile rc 0 and each exit 0, on x86_64, qemu-aarch64, cxvm and PE under wine (a private
+  prefix):
+
+| file | wave | assertions |
+|---|---|---|
+| `indirect_struct_args` | 1 | 105 / 105 |
+| `paren_struct_field_value` | 1 | 18 / 18 |
+| `generic_paren_field_value` | 2 | 17 / 17 |
+| `inline_str_value` | 2 | 300 / 300 |
+| `struct_receive_paren_call` | 2 | 144 / 144 |
+
+  `CYRIUS_TARGET_WIN=1 build/cycc` also compiles wave 1's two files.
+- **Hardware:** each `.tcyr` above ran on ecb, ach, cass and pi, with exit 0 and its full count; host scratch was removed.
+  - ecb: cross Mach-O arm64, ad-hoc codesign.
+  - ach: `CYRIUS_MACHO=1`.
+  - cass: `C:\cyrius-tests`, `.bat` errorlevel.
+  - pi: `cycc_aarch64`.
+
+  TY-5 and wave 2's review fixes ran on no host. The compiler's self-host on the hosts, and the whole corpus there, are
+  the integration's.
+- **Corpus differential**, base against each bite (rc, bytes and diagnostics):
+  - x86_64: 1,548 files, 1,549 with the new `.tcyr` (src/ and bootstrap/ included). aarch64, cx and PE: 1,423, then
+    1,424 each.
+  - No file changes but the lane's own new rows: `indirect_struct_args.tcyr` (TY-3), `generic_paren_field_value.tcyr`
+    (TY-8), `inline_str_value.tcyr` (TY-15, TY-16) and `struct_receive_paren_call.tcyr` (TY-17).
+  - The 12 folds' sources: 0 change at every bite.
+- **Staged and asked:**
+  - Wave 1's review staged the a11 and a13 finds. TY-5 and TY-15 resolve them.
+  - Wave 2's review staged three finds: `*q` of a plain struct handle, a store through a `Str` handle, and `*t` of an
+    inline `Str`. Lane typing3 resolves them (a20 - a22).
+  - Three false refusals were asked, not staged, and lane typing3 resolves them:
+    - `+%` / `-%` / `*%` on a struct over 8 bytes (a17);
+    - `if (1 + q == 22)` (a18);
+    - `rdb(*h)` with `h: *T` (a19).
+
+### distlib checks a profile with its base bundle (lane dist, wave 1)
+
+Lane dist, wave 1 (branch `l680-dist`, cut from `979b13b83`), in two units merged apart: K1, kana's filing, at head
+`364bf6476` (merged `d0824ff93`), and K2, the find K1's review made, at head `6406e00f1` (merged `f19ec1e8d`).
+Seventeen commits: seven bites (DL-1 – DL-7) and ten review fixes. It closes two issue files. Both rules are agent
+defaults, the coordinator's of 2026-12-20, not the user's decisions: a9 for kana's filing (the user added the filing to
+6.8.0 that day) and a10 for the review's find. cbt/, docs/ and tests/gates only: nothing under src/, bootstrap/ or lib/
+changed, so cycc's bytes did not move. distlib's sidecar verify runs only on an x86_64 Linux CLI, so every measurement
+below is x86_64 Linux.
+
+A consumer lists `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr`, so a `[lib.P]` profile may stand on its base bundle.
+distlib now checks such a profile that way. A profile that uses the package's own types, constants or a qualified enum
+passes `distlib --all`, and its sidecar names only what it adds. A profile may call an `[embed]` accessor its base
+bundle carries. And `--check` names the committed bundle in its words.
+
+#### DL-1 — a profile that does not compile alone is checked behind its base bundle (a9) (lane dist, commit 19bff0da4)
+
+- **Was:** since 6.6.19 (E3) every bundle is checked alone. A `[lib.P]` module that uses a type, a constant or a fn of
+  the package's own `[lib]` modules does not compile alone: an unknown type or an undefined variable stops the parse,
+  and `--allow-undef` reaches neither. The filed repro under 6.7.24 printed:
+
+  ```
+  dist/baseprof.cyr: 10 lines (v0.1.0)
+  warn: distlib: dist/baseprof-extra.cyr: 3 name(s) still undefined after the sidecar verify converged ...
+  dist/baseprof-extra.deps: 0 stdlib leaf requirements
+    error:dist/baseprof-extra.cyr:12:17: unknown type 'Pair' for parameter 'p'
+    error:dist/baseprof-extra.cyr:13:34: undefined variable 'PAIR_OK' (missing include or enum?)
+  error: distlib: the generated bundle does not compile: dist/baseprof-extra.cyr
+        (undefined fns are already downgraded — this is a REAL defect
+         in the bundle, not the consumer's missing stdlib).
+    2 bundle(s) regenerated (base + profiles)
+  ```
+
+  It exited 1, though a consumer that lists `dist/<pkg>.cyr` first compiles these bundles (kana's `parallel`, `ai` and
+  `bridge`). The sidecar verify read the profile alone too, so the profile's sidecar repeated the base's leaves.
+- **Now** (a9, an agent default, not the user's decision), a profile that compiles alone is checked exactly as before.
+  Take a profile whose converged verify leaves names undefined and whose self-check fails alone. It is checked again
+  behind `dist/<pkg>.cyr`:
+  - the verify has the base bundle and its sidecar's leaves in the unit (the owner rule skips a base leaf as it skips
+    any in-unit declarer);
+  - the self-check has `include "dist/<pkg>.cyr"` first.
+
+  When that compiles, the profile passes. Its sidecar and requires block name only the leaves it adds beyond
+  `dist/<pkg>.deps`, and one line says so. The filed repro now prints the following, and exits 0:
+
+  ```
+  dist/baseprof.cyr: 10 lines (v0.1.0)
+  dist/baseprof-extra.deps: 0 stdlib leaf requirements
+    dist/baseprof-extra.cyr does not compile alone: checked behind the base bundle dist/baseprof.cyr (written by this run), as a consumer lists them — its sidecar names only the leaves it adds
+  dist/baseprof-extra.cyr: 7 lines (v0.1.0)
+    2 bundle(s) regenerated (base + profiles)
+  ```
+
+- **Which base:**
+  - `--all` uses the one it wrote first (`(written by this run)`), and none when that base failed this run.
+  - `--check` uses the committed one (`(committed)`).
+  - `cyrius distlib <P>` uses the one on disk (`(on disk)`). When there is none, it first builds one as a bare
+    `cyrius distlib` would, writing `dist/<pkg>.cyr` and its `.deps` (`(built by this run: it was not on disk)`).
+- **Compiles neither way:** the alone check's bundle, sidecar, words and exit 1 stand. The second check's own messages
+  are captured into the CLI's temp file `distlib_onbase` and dropped. Behind the base, a RETIRED name is reported as
+  RETIRED, since no base cures it. There is no retry when the alone self-check fails on a RETIRED name, or when the
+  capture cannot be written.
+- **E3 stays:** with `[build] modules` declared, `dist/<pkg>.cyr` is made of them (`_distlib_modules(0)` takes
+  `[build] modules` before `[lib] modules`). So no profile of such a manifest is checked behind its base, whether or
+  not `[lib] modules` is declared beside them.
+- **`--check`** runs the alone self-check for a profile whose verify left names undefined. That is one compile; it
+  chooses which sidecar is compared and never changes the verdict. Other bundles get no new compile.
+- **Code:**
+  - The self-check moved out of `cmd_distlib` into `_distlib_selfcheck(out_path, base)` /
+    `_distlib_selfcheck_verdict`, its words byte-identical. The dead local `dl_base` is gone, and so is a v6.5.14
+    comment that v6.5.17's note contradicted.
+  - The converged verify's verdicts (an unlisted `[embed]` accessor refused, the unowned warning) are said by
+    `cmd_distlib` for the check that stands, base bundles too, in the same order and words.
+  - `_distlib_relay_selfcheck` (publish.cyr) reads a buffer.
+  - `scripts/check.sh`'s `_CHK_CLI_SCRATCH` names `distlib_onbase`.
+- **kana**, read only, with a throwaway home. There is no kana checkout on anshan, so HEAD 2.0.1 (`35b727f`) came from
+  GitHub.
+  - At HEAD, `parallel` and `ai` pass behind `dist/kana.cyr`. Their sidecars are `thread` (was `string thread`) and
+    `sandhi` (was `sandhi string bayan`). The 6.7.24 CLI exits 1 on both.
+  - `bridge` exists only in kana's uncommitted 2.1.0 working tree on arch, read with a `tar -c` over ssh; nothing was
+    written there. It passes with an empty sidecar (was `string`). It still warns 13 names unowned, its
+    `[deps.hisab]` names, which 6.7.24 warned among its 36.
+- **Rows:** a new gate, `tests/gates/toolchain/distlib_profile_on_base.sh`. It honours `$CYCC`, builds its CLI from
+  cbt/, and runs in a throwaway CYRIUS_HOME and HOME.
+  - R1 is the filed repro, verbatim. After it, `--check` reads both bundles current, and the producer's build and a
+    consumer of both bundles print 5.
+  - R1b is a base with the leaf `vec` and a profile that adds `string`: the profile's sidecar and requires block name
+    `string` alone.
+  - R2 (a name neither bundle defines) and R2b (a syntax error behind the base) give the 6.7.24 CLI's output, exit 1.
+  - R3 has two standalone profiles, one calling a consumer hook. Their bundle, sidecar and output are byte-identical
+    to the 6.7.24 CLI's.
+  - R4 is E3: `[build]` modules alone, and beside `[lib]` modules.
+  - R5 runs `distlib extra` alone, with the base on disk and with it absent.
+  - R6 is a base on disk without its requires block.
+  - R7: a profile calling the base's `[embed]` accessor passes, and one calling an accessor neither bundle carries is
+    refused.
+
+  On `979b13b83`'s CLI, R1, R1b, R5, R6 and R7 are RED (12 lines of the gate as this commit wrote it). R2, R2b, R3 and
+  R4 are green there: they are the regression rows. The gate declares 7 mutants, all killed. The moved
+  code's mutant anchors were re-pointed in `distlib_bundle_selfcheck.sh` (7), `distlib_embed.sh` (2) and
+  `distlib_sidecar_verified.sh` (2). On the four gates whose anchors moved, 40 of 40 mutants are killed.
+- The CLI cross-compiles for PE, Mach-O x86_64 and arm64, aarch64 and agnos (agnos 96,688 B, unchanged).
+
+[2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-1r — a profile whose alone verify fails naming no symbol is checked behind its base bundle too (lane dist, review fix, commit a1685aa15)
+
+- **Was, in DL-1 alone (never shipped) and in 6.7.24:** the retry came only after a verify that converged. A qualified
+  `Err.E_BAD` of the base's enum stops the alone compile with `no struct type in scope for 'Err'`, which names no
+  symbol. So the verify ended `... and no symbol is missing — sidecar NOT written`, exit 1, for a pair of bundles a
+  consumer builds (that consumer exits 5). 6.7.24's `--check` exited 1 there too.
+- **Now** a profile's verify speaks through a capture (`_distlib_quiet_take`); no capture is open while the base
+  bundle is built.
+  - A verify that failed on a required target's compile naming no symbol (`_dl_vnosym`, set by
+    `_distlib_target_collect`) is retried behind the base, as a failing self-check is. The retry is
+    `_distlib_profile_retry`, split out of `_distlib_profile_on_base`.
+  - When the retry stands, the alone words are dropped. Otherwise they are said, the raw bundle is put back, and the
+    exit is 6.7.24's.
+  - A verify that could not run, or that names what is wrong, is not retried. No base bundle cures it, and
+    `distlib <P>` would build one for nothing.
+- **Can change:** under `distlib -v`, with stdout and stderr merged, a profile verify's stderr now prints after that
+  verify's round traces rather than among them. Only the agnos-only warning is on stderr there, when it fires. Each
+  stream's bytes are unchanged.
+- **Rows:**
+  - R8 passes `--all` with the note and none of the alone words; `--check` reads it current, and a consumer exits 5.
+    R8 is RED on DL-1's CLI.
+  - R8b, `Err.E_BAD + ;`, fails both ways: the 6.7.24 CLI's output and bundle bytes, exit 1, no sidecar.
+  - The reviewer's fixture, `Err.E_BAD + NOPE_X`, reaches the self-check path, not this one: alone, the verify
+    extracts `NOPE_X`.
+  - 4 new mutants (the trigger, the flag, the alone words unsaid / said); 11 of 11 killed.
+
+Review of [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-1r2 — the gate checks `distlib --check` behind the committed base bundle (lane dist, review fix, commit a4e2105c4)
+
+- R1's only `--check` row runs on the filed repro, whose base has no leaves. So the alone sidecar and the on-base one
+  are the same, and `current` is printed either way: the reviewer's mutant `check_no_base` survived.
+- Had that regressed, every profile whose on-base sidecar differs would read STALE forever after `--all`. That is the
+  path a producer's CI gates on, kana's among them.
+- R1b now runs `distlib --check` after `--all` on the `vec` base. It requires exit 0 and `current` for
+  `dist/bp2-extra.cyr` (sidecar `string`; alone it is `vec string`) and for `dist/bp2-bare.cyr`, each with its
+  `(committed)` note.
+- `check_no_base` is killed (12 of 12). Test only.
+
+Review of [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-1r3 — R2c: a profile that compiles neither way, on a base with a leaf (lane dist, review fix, commit aeaaecc35)
+
+- R2 and R2b run on a base without leaves, where the alone and the on-base requires blocks are both empty. So dropping
+  the put-back of the alone bundle went unseen: mutant `alone_not_put_back` survived.
+- Without the put-back, the bundle keeps the on-base requires block (`string`) while the sidecar is written from the
+  alone leaves (`vec string`). That breaks 6.6.18's rule that the block equals the sidecar.
+- R2c, on the `vec` base: `distlib bad`, a profile reading `NOPE_Y`, which nothing defines, exits 1 with the 6.7.24
+  CLI's output. Its `dist/bp2-bad.cyr` (requires `vec`, `string`) and `dist/bp2-bad.deps` are byte-equal to that CLI's.
+- `alone_not_put_back` is killed (13 of 13). Test only.
+
+Review of [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-1r4 — R9: a base bundle that failed `--all` is lent to no profile (lane dist, review fix, commit 0cb1ecebf)
+
+- No row covered the rule "none when the base failed this run" (`_dl_all_base = 2`): mutant `all_base_failed_lent`
+  survived. Had it regressed, `--all` would check a profile behind a base it had just written and refused, and say
+  `(written by this run)`.
+- R9's base module calls `D_len()` for an `[embed]` its `[lib]` does not list, so `dist/bf.cyr` is written and then
+  refused. Its profile uses the base's `Pair`. `--all` exits 1, prints no `checked behind` line, and gives the 6.7.24
+  CLI's output.
+- The mutant is killed (14 of 14). Test only.
+
+Review of [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-2 — a profile checked behind its base bundle is no longer blamed for the base's own undefined names (lane dist, commit a611c9bdc)
+
+- **Was, in DL-1 alone (never shipped):** behind its base, a profile's verify unit holds the base's code too, so the
+  names the base leaves undefined came back as the profile's. Two shapes:
+  - `distlib extra`, with a refused base on disk (`dist/bf.cyr` calls `D_len()` for an embed its `[lib]` does not
+    list), refused the profile: `dist/bf-extra.cyr calls D_len(), ... add it there`. The profile calls no `D_len`,
+    and the advice would carry the embed twice.
+  - A base that calls a consumer hook had the hook repeated in the profile's unowned warning, after the base's own
+    warning: `2 name(s) still undefined ... base_hook, extra_hook`.
+- **Now**, when `_distlib_profile_retry` succeeds, `_distlib_vnames_own` cuts the on-base check's names to those the
+  profile bundle's code uses (srcscan's blanker and identifier set). A bundle it cannot read keeps every name. A name
+  only the base uses is the base's, said when the base is checked.
+- The alone check and a standalone profile are untouched: R3 is still byte-identical to the 6.7.24 CLI's.
+- **Rows:**
+  - R9b, `distlib extra` behind that refused base: exit 0 with the note, and no `D_len` line.
+  - R10: the profile's warning names `extra_hook` alone, and `base_hook` appears once.
+  - Mutants `base_names_blamed` and `base_names_kept` are killed (16 of 16).
+
+Met in [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md)
+(writing DL-1r4's row).
+
+#### DL-1r5 — ecosystem-migration: `distlib --check` already passed a profile on its base bundle (lane dist, review fix, commit 9d4e9908d)
+
+- § 6.8.0 said such a profile "passes `distlib --all`, `--check` and `distlib <P>` where 6.7.24 exited 1". That is false
+  for `--check`: 6.7.24's runs no self-check, and read these profiles `current` at exit 0. kana's workaround was to
+  gate on it.
+- The page now says:
+  - `--all` and `distlib <P>` are the ones that change;
+  - `--check` already passed such a profile, unless the sidecar verify refused it, as it refused DL-1r's qualified
+    enum;
+  - `--check` now checks the profile behind the committed `dist/<pkg>.cyr`, and reads it STALE until `--all` is
+    rerun when its sidecar shrinks.
+- Docs only.
+- Measured again for these notes, on a base with the leaf `vec` and a profile whose 6.7.24 sidecar is `vec string`:
+  6.7.24's `--check` reads it `current`. This release's reads it STALE, exit 1, until `distlib --all` writes `string`.
+
+Review of [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-1r6 — the guide quotes the base-bundle note whole; `_distlib_selfcheck`'s E3 comment names the base (lane dist, review fix, commit 665dbd2b4)
+
+- The guide quoted the note as if it ended at `as a consumer lists them`. The printed line is indented two spaces and
+  goes on: `— its sidecar names only the leaves it adds`. It is now quoted whole, beside the three spellings of where
+  the base came from.
+- `_distlib_selfcheck`'s comment said "checked ALONE", which is untrue when `base` is not 0. It now reads "ALONE, or
+  (6.8.0, a9) behind its base BUNDLE only: never beside the producer's [embed] prelude, and never beside its [build]
+  modules".
+- Comment and doc only: the CLI's bytes are unchanged.
+
+Review of [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-3 — `distlib_profile_on_base.sh` reaches its verdict under `bash -eo pipefail` (lane dist, commit 364bf6476)
+
+- Met at the lane gate: under `bash -eo pipefail`, the gate stopped with rc 1 and no output, in the PASSING case.
+  - Its `leaves` helper was `[ -f "$1" ] && grep … | sed …`, and the filed repro's base has no sidecar.
+  - Its failure paths stopped before the verdict too: `diff … | head -8 | sed` (diff exits 1 on the difference it
+    shows), the `cp` of a bundle a failure left unwritten, the setup runs, and R1b's requires-block read.
+- The fix:
+  - `leaves` answers nothing for an absent file.
+  - The diffs are read from a file (`showdiff`).
+  - The copies, the setup runs and the block read end `|| :`.
+- Under both shells the gate passes (15 rows then), and on a failing scratch tree it ends
+  `FAIL: distlib_profile_on_base (N)`.
+- It is listed in `gates_verdict_under_pipefail.sh`'s GATES. That gate passes under sh and under `bash -eo pipefail`
+  (71 gates reach their verdict). Test only.
+
+Met in [2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md](docs/development/issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md).
+
+#### DL-4 — a profile calling an `[embed]` accessor its base bundle carries is noted, not refused (a10) (lane dist, commit c9bbf53e6)
+
+- **Was:** take a `[lib.P]` module that compiles alone and calls `D()` / `D_len()` for an embed that `[lib] embed`
+  lists but its own `[lib.P] embed` does not. 6.7.24 and DL-1 alike refused it. The filed repro printed this, and
+  exited 1:
+
+  ```
+  dist/em.cyr: 2 lines (v0.1.0)
+  error: distlib: dist/em-extra.cyr calls D_len(), the accessor of [embed] D, but cyrius.cyml [lib.extra] embed does not list D — a bundle carries only the embeds it names; add it there
+    2 bundle(s) regenerated (base + profiles)
+  ```
+
+  Following the advice put the bytes in both bundles. A consumer listing `dist/em.cyr` then `dist/em-extra.cyr` then
+  warned `duplicate fn 'D'` / `'D_len'`. The same call passed once the profile also used a base type, because that
+  profile was checked behind the base (DL-1).
+- **Now** (a10, an agent default, not the user's decision), `_distlib_embed_unlisted(out_path, names, carried)` takes
+  the NAMEs the base carries. `_distlib_base_embeds` reads them from the manifest's `[lib] embed`, as a NAME or a
+  list, for a profile only, whether or not `dist/<pkg>.cyr` is on disk.
+  - Such an accessor is not refused, and is cut from the unowned warning (`_distlib_vnames_drop_carried`).
+  - One line after the sidecar line names the carrier. The filed repro now prints the following, and exits 0:
+
+  ```
+  dist/em.cyr: 2 lines (v0.1.0)
+  dist/em-extra.deps: 0 stdlib leaf requirements
+    dist/em-extra.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/em.cyr carries it ([lib] embed), as a consumer lists them
+  dist/em-extra.cyr: 1 lines (v0.1.0)
+    2 bundle(s) regenerated (base + profiles)
+  ```
+
+  - There is one note per profile, plural for several accessors: `calls D(), D_len(), F_len(), the accessors of
+    [embed] D, F: ... carries them`. It is printed under `--check` too.
+  - A base made of `[build] modules` carries `[lib] embed` too, since `cmd_distlib(0)` writes it either way.
+  - A mistyped `[lib] embed` carries nothing, so the profile gets 6.7.24's refusal. The base bundle itself passes
+    `carried = 0`, as before.
+- **Unchanged:**
+  - An accessor neither bundle carries is refused in 6.7.24's words.
+  - A profile that compiles alone keeps the alone check's sidecar.
+  - The base fns a profile calls stay in its unowned warning.
+  - A `[lib.P] embed` that lists the embed too gives the 6.7.24 CLI's output and bundle bytes.
+- **Changed for a mix:** a profile that calls a carried and an uncarried accessor is refused for the uncarried one
+  alone, with no note. 6.7.24 refused both.
+- **Rows:**
+  - R11 is the find's repro, verbatim. It exits 0 with the note. The profile bundle has no `# --- [embed] ---`
+    section; the base has one. The profile's sidecar is the alone check's, which is empty. `--check` reads both
+    bundles current. A consumer of both builds with no `duplicate fn` and exits 4. `distlib extra` with no `dist/`
+    does the same.
+  - R11b has `[lib] embed = ["D", "F"]` and compares the whole `--all` output:
+    - `both` calls D(), D_len(), F_len() and the base fn `pair_one`: one plural note, with `pair_one` still warned;
+    - `plain` gets no note;
+    - `other` (E_len) and `own` (`[lib.own] embed = ["D"]`) give the 6.7.24 CLI's output (regression rows);
+    - `mixed` is refused for E_len alone;
+    - a consumer exits 105.
+  - R11c is a base made of `[build]` modules.
+  - R7 gains a line: behind the base, no alone-check name (Pair, D_len) is said.
+  - On `364bf6476`'s CLI, R11, R11b and R11c are RED (7 lines).
+  - 6 new mutants, and `distlib_embed.sh`'s `unlisted_ok` is re-anchored: 31 of 31 killed.
+
+[2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md).
+
+#### DL-5 — `distlib --check` names the committed bundle in its verdicts, not its temp (lane dist, commit 4cc0818f3)
+
+- **Was**, in 6.7.24 too: `--check` regenerates `dist/<b>.cyr` into `dist/.check-<b>.cyr` and deletes it before it
+  returns. But its verdicts on the bundle named that temp, a file nobody can open after the run:
+  - the `[embed]` refusal: `error: distlib: dist/.check-em-extra.cyr calls D_len() ...`;
+  - the unowned warning: `warn: distlib: dist/.check-hk-extra.cyr: 1 name(s) still undefined ...`;
+  - the agnos-only warning;
+  - the sidecar line: `dist/.check-bp2.deps: 1 stdlib leaf requirements`;
+  - every sidecar-verify failure: `... sidecar NOT written: dist/.check-qe-extra.cyr`.
+
+  Only `current:` and `STALE:` named `dist/<b>.cyr`.
+- **Now** `_distlib_shown_bundle` (all.cyr, beside `_distlib_check`) maps a `dist/.check-` path to the bundle it stands
+  for, under `--check` only. Five call sites use it: `_distlib_verify_fail` (unit.cyr), `_distlib_report_unowned`
+  (verify.cyr), the agnos-only warning (targets.cyr), and the `[embed]` refusal and the sidecar line (distlib.cyr).
+- Errors about the temp file itself (cannot create, read back, write) still name it. Outside `--check` nothing
+  changes.
+- No decision was needed: it changes a message's wording.
+- **Rows:**
+  - R12 runs `--check` on R11b's em2, R8b's qe2, R1b's bp2 and an agnos-only fixture. No line names `.check-`.
+  - R12 is RED on `c9bbf53e6`'s CLI (10 lines).
+  - 5 mutants, one per call site. Every declared mutant of the 16 gates anchored in the five changed files is killed:
+    121 of 121.
+
+Met in [2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md)
+(fixing it).
+
+#### DL-6 — ecosystem-migration: a profile calling its base bundle's `[embed]` accessor, and `--check`'s names (lane dist, commit 4804da596)
+
+- A subsection under § 6.8.0, after a9's, which it leaves as it was. It covers:
+  - the refusal that now passes with one note;
+  - how a producer that listed the embed under `[lib.P] embed` drops the duplicate;
+  - what stays refused;
+  - `--check` naming `dist/<b>.cyr`.
+- Docs only.
+
+[2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md).
+
+#### DL-7 — R11d: `[lib] embed = "D"`, the NAME spelling, carries the accessor too (lane dist, commit 001276120)
+
+- The NAME spelling goes through the same reader (`_distlib_base_embeds` → `_mf_strs`), so DL-4 covers it. This row
+  pins it: RED on `364bf6476`'s CLI (refused), green from DL-4 on.
+- The gate's header now says R12 is RED before DL-5. Test only.
+
+[2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md).
+
+#### DL-4r — the guide's a9 paragraph names DL-4's exception (lane dist, review fix, commit 3b574709b)
+
+- *A profile on its base bundle* said that a profile that compiles alone keeps its bundle, sidecar, output and verdict.
+- DL-4 changes that for a profile that calls an `[embed]` accessor its base bundle carries. The sentence now names that
+  exception and points to *Bundles*.
+- Docs only.
+
+Review of [2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md).
+
+#### DL-6r — ecosystem-migration's a10 subsection qualifies a9's "Unchanged" bullet (lane dist, review fix, commit a8f6d0dbb)
+
+- a9's bullet says that two kinds of profile behave as in 6.7.24: one that compiles alone, and every profile of a
+  manifest that declares `[build] modules`.
+- a10 changes both for a profile that calls an accessor `[lib] embed` lists. The find's repro compiles alone, and
+  R11c's profile belongs to a `[build]`-modules manifest.
+- One bullet in the a10 subsection says so; a9's text is untouched. Docs only.
+
+Review of [2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md).
+
+#### DL-6r2 — ecosystem-migration no longer lists the mixed-accessor profile as unchanged (lane dist, review fix, commit 92fa8c69b)
+
+- The a10 "Unchanged:" bullet carried the mixed profile in a parenthetical. That case did change: 6.7.24 refused both
+  D_len and E_len, and this release refuses E_len alone (R11b's `mixed`).
+- It is now a bullet of its own, with what 6.7.24 did. Docs only.
+
+Review of [2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md).
+
+#### DL-5r — the verify's read failure of the `--check` temp names the temp (lane dist, review fix, commit 6406e00f1)
+
+- **Was, in DL-5 alone (never shipped):** every path given to `_distlib_verify_fail` went through
+  `_distlib_shown_bundle`. So under `--check`, the verify's own failure to read `dist/.check-<b>.cyr` (`sidecar verify
+  cannot read the bundle`) named `dist/<b>.cyr`, a file the read never touched. 6.7.24 named the temp, as this
+  release does now.
+- **Now** that error is said with `_err_ctx` against `out_path`, as `cannot create`, `write failed` and `cannot read
+  the bundle back for its self-check` are. The verdicts keep the mapping.
+- **Row:** nothing makes that read fail on demand. distlib writes the temp and renames it into place, and deleting it
+  from a second run is a race. So R12b reads the call site:
+  - the error is said against `out_path`, unmapped;
+  - no `_distlib_verify_fail` is left for it;
+  - the two sibling file operations it matches are unmapped too.
+
+  Mutant `check_temp_read_mapped` is killed; with R12's five, 6 of 6.
+
+Review of [2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md).
+
+#### dist lane — the lane gate
+
+K1's head is `364bf6476` and K2's is `6406e00f1`.
+- **Reviews:**
+  - K1's review raised 6 must-fix items (DL-1r – DL-1r6) and one item to file. That item, a profile calling its base's
+    `[embed]` accessor, was staged, and K2 resolved it as DL-4 under the coordinator's a10.
+  - K2's review raised 4 must-fix items (DL-4r, DL-6r, DL-6r2, DL-5r).
+  - Three defects met on the way are fixed in their own commits: DL-2, DL-3 and DL-5. The lane filed no issue.
+- **Fixpoint:** `build/cycc` == c2 == c3; the lane's src/ is `979b13b83`'s. **Seed-derive:** not required, and not
+  run: `git diff 979b13b83..6406e00f1 -- src bootstrap lib` is empty.
+- **check.sh:** not run by the lane; the integration runs the one full suite.
+- **Gates**, each run alone under `sh` and under `bash -eo pipefail`:
+  - K1: 72 of 72 green, on 36 gates. They are the 19 `distlib_*.sh`, every gate that names a changed fn or name,
+    `guide_examples_compile`, `check_gate_census`, `check_stale_home_reaper`, `cli_temp_dir_no_leak`,
+    `manifest_key_inventory`, `manifest_scan_decoys`, `removed_symbol_census`, `stdlib_key_scan_quoted`,
+    `build_undefined_leaf_hint` and `embed_registered_names`. The first pass had one red,
+    `distlib_profile_on_base.sh` under pipefail (DL-3).
+  - K2, on its final head: 70 of 70 green, on 35 gates. They are the 19 `distlib_*.sh`, `auto_deps_verb_gate`,
+    `build_undefined_leaf_hint`, `check_gate_census`, `deps_commit_pins_kept`, `embed_registered_names`,
+    `guide_examples_compile`, `manifest_key_inventory`, `manifest_scan_decoys`, `removed_symbol_census`,
+    `stdlib_key_scan_quoted`, and six gates that read the guide.
+  - `gates_verdict_under_pipefail.sh` ran alone after the last gate edit: PASS under both shells, 71 gates.
+- **Mutants** (programs/dev/mutate.cyr, in a PID namespace):
+  - `distlib_profile_on_base.sh` declares 28, all killed: 16 at K1, then 6 (DL-4), 5 (DL-5) and 1 (DL-5r).
+  - K1: 111 of 111 on the 16 other gates with mutants anchored in cbt/commands/distlib/ or publish.cyr.
+  - K2: 121 of 121 on the 16 gates anchored in the five changed files.
+- **Per-file loop:** no `.tcyr` was added or changed, so there was none.
+- **Hardware:** no host leg ran; distlib's verify runs on an x86_64 Linux CLI only. The CLI cross-compiles for PE
+  (855,040 B), Mach-O x86_64 (667,648), Mach-O arm64 (803,384), aarch64 (803,568) and agnos (96,688, unchanged).
+- `cyrfmt --check` is clean on the five changed `.cyr` files; cyrlint's warning counts are unchanged.
+- **At the integration, `a0516922d`:** the merged tree failed axis 6 of `cli_child_redirect_closed_std_fds.sh`, which
+  requires a same-fd guard on every `sys_dup2` / `sys_close` pair in cbt/ and programs/.
+  - It flagged `_distlib_quiet_end` and `_distlib_quiet_take`, the capture of DL-1 and DL-1r: each closed the saved
+    fd right after `sys_dup2(_dl_q_err, 2)` with no guard.
+  - Both now close it only when it is not 2.
+  - The saved fd comes from `F_DUPFD` at 10 or above, so no run changes; the census's rule holds every such pair.
+  - The lane chose its gates by the fn names it changed. This census reads every file by shape, so it was not in
+    that set.
+- **Re-run for these notes** (2026-12-21, at `1f4a6706d`):
+  - `distlib_profile_on_base.sh` PASS.
+  - The same gate on older trees is RED on exactly the rows each later commit names as RED before it:
+    - `979b13b83`: 43 lines, on R1, R1b, R5, R6, R7, R8, R9b, R10 and R11 – R12b;
+    - `364bf6476`: 20 lines, on R11, R11b, R11c, R11d, R12 and R12b;
+    - `c9bbf53e6`: 12 lines, on R12 and R12b.
+  - Axis 6 is RED on `a0516922d^`, at the two sites, and green on `a0516922d`.
+
+### Two resolves of one git dependency share the cache safely (lane deps, wave 1)
+
+Lane deps, wave 1, unit G1: branch `l680-deps` (cut from `b9a3f0dac`; head `fcb3bcd41`, merged `158aaf64c`), seven commits:
+three bites (DP-1 the fix; DP-2 a gate's allowlist row, met while running the gates the lane owed; DP-3 the layout of two of
+the lane's own rows, met by the lane gate) and four review fixes. It closes one issue, kana's filing, which the user placed in
+6.8.0 on 2026-12-20 ("kana found another dep issue and filed it"). No decision applies, the user's or an agent default: it is a
+toolchain race, and no single resolve gives another answer. Everything is in the CLI (`cbt/`), its gates and the guide; nothing
+under `src/`, `bootstrap/` or `build/` changed, so there is no fixpoint or seed exposure.
+
+#### DP-1 — a clone is built beside its cache entry and renamed in whole (lane deps, commit d5c98e138)
+
+- **Was:** the git-dep cache `<CYRIUS_HOME>/deps/<name>/<key>` is one for every project on the machine, and a resolve cloned
+  into it in place. Two `cyrius` commands resolving the same dep on a cold cache both found it absent and both cloned there:
+  the loser's `git clone` failed on the winner's half-made directory (`git clone failed for dep '<name>'`), or its tamper
+  check met a clone with no `.git` yet and refused it (`refusing tampered cache: its .git is missing, is not a real
+  directory, or git cannot read it.`). kana's CI lost 3 of its 9 lanes this way; on 6.7.24 one of two resolves failed in 5
+  tries of 5.
+- **Now** a clone is built in a private `<name>/.<key>.tmp-<n>` beside its entry: the same filesystem, `<n>` 62 bits of the
+  CSPRNG (`_cbt_name_nonce`), created exclusively (the untagged key gives `.untagged.tmp-<n>`; a tag holding `/` nests, and
+  its parent is made first). The resolve opens it and takes an exclusive `flock`, which git inherits, so the lock lives
+  exactly as long as the clone; then it renames the clone into place whole. A rename that fails while the entry is a
+  directory lost the race: the private copy is removed and the winner's entry is verified as any cached entry is. So
+  `refusing tampered cache` keeps meaning a complete checkout that is damaged, in the same words. The content verify runs
+  at the entry's name after the rename, where every cached entry's runs (it writes nothing in the entry); git's exit status
+  is checked in the private directory. Two new messages, each with exit 1: `error: cannot move the fresh clone of dep
+  '<name>' into the cache: <path> (errno N)` when a rename fails otherwise, and `error: cannot create a private clone
+  directory beside <path> for dep '<name>' (errno N)`.
+- **Leftovers:** every resolve of a git dep, cached or not, removes the `.<x>.tmp-<digits>` directories beside the entry
+  whose lock it can take (`LOCK_NB`), while it holds the lock and after checking that each is still a directory under that
+  name. The kernel drops a flock when its last holder exits, SIGKILL included, so "nobody holds its lock" means "a killed
+  resolve left it". A live clone's directory is left alone, and no leftover is read as an entry, because no tag is `.`-led.
+  On a filesystem without `flock` the sweep can lock nothing and so removes nothing. The brief asked for "older than the
+  run"; the lane did not use that rule, because it removes a live clone that a concurrent resolve started earlier (R1's
+  own case). No `deps --clean` verb exists, and none was added.
+- **A SIGTERM, SIGINT or SIGHUP** makes git empty a clone directory it did not create and leave the directory. So the
+  private directory is registered with the kill handler (a new slot, `_cbt_sig_cdir_set`, in `cbt/sigclean.cyr`), which
+  removes it once git has stopped. A SIGTERM'd resolve still leaves nothing in the shared cache, as 6.7.14 promised. A clone
+  SIGKILLed past the grace leaves its files, and the next resolve of that dep removes them.
+- **`cyrius update`'s re-fetch of an untagged dep** no longer removes the entry first. It builds the new clone aside,
+  renames the old entry aside (to a fresh `.untagged.tmp-<n>`, so a crash leaves it to the sweep), renames the new one in
+  and removes the old one. If the rename-in loses to a resolve that cloned into the gap, the winner's checkout (an equally
+  fresh fetch) is kept. If it fails for any other reason, the old entry is renamed back.
+- **Readers of an untagged entry** hold a SHARED flock on its home `<deps>/<name>`, the only untagged key there, from their
+  first look through the verify, the module copies and the manifest read for the transitive walk, which now happens under
+  the lock. The swap's two renames hold that lock EXCLUSIVE. The swap therefore waits for every reader already inside, and
+  no reader sees the gap between the renames. Every taker first passes a turnstile: a shared flock on `<deps>`, held only
+  while it takes the entry lock. The swap holds the turnstile exclusive while it waits. Linux and Darwin grant a shared
+  flock even while an exclusive one is waiting, and the first cut without the turnstile kept an update waiting for minutes
+  behind 4 looping readers (measured, then killed by PID). A process holds at most one such lock and never waits for one
+  while holding one. A tagged entry is only ever created, so it has no reader lock.
+- **Windows (PE)** has no fork and no git: no clone runs there, so there is no private directory and no rename. The sweep
+  and the entry locks cannot open a directory on PE and do nothing. One PE change: `cyrius update` on a hand-placed
+  untagged entry removed it and then refused the re-fetch (`needs a git clone, which cyrius cannot run on this platform`,
+  exit 1), a loss nothing on PE could undo. The refusal is the same (exit 1), and the entry is kept. `cyrius deps` on that
+  entry is unchanged: exit 0, the "NOT verified" warning, its bytes vendored. A planted `.untagged.tmp-77` stays on PE.
+- **The exec-bit probe** `_git_probe_exec_bit`, the one file the verify writes beside an entry, is named with
+  `_cbt_name_nonce` instead of the pid, and the name is no longer unlinked first. A pid is not unique across PID namespaces
+  that share one cache, and the old unlink-first removed another process's probe mid-probe, which gave that process a wrong
+  `core.fileMode` answer.
+- **Unchanged:** at a pin move, `cyrius update` runs the pin-move dry pass (6.7.13's "one extra resolve at such a move")
+  before the real one, so an untagged dep is re-fetched twice there. Both re-fetches are now safe.
+- **Rows:** a new gate, `tests/gates/toolchain/deps_cache_concurrent_resolve.sh` (file:// origins, a throwaway
+  `CYRIUS_HOME`, no network), registered in check.sh after `deps_update_refetches_untagged.sh`:
+  - R1: 6 `cyrius deps` at once from 6 project copies on a cold cache, 10 rounds, with three deps (tag `1.0.0`, tag
+    `rel/1.0` with a nested entry, and an untagged one). Every resolve exits 0 and vendors its tag's bytes, and every entry
+    is its tag's commit with a clean tree. RED before: at round 0, `git clone failed for dep 'tg'` and `refusing tampered
+    cache: its .git is missing …`.
+  - R2a and R2b: a damaged complete entry (a tracked file edited, or `.git` removed) is refused by all 6 at once in today's
+    words and is not replaced. Green before: a regression row.
+  - R3a: no `.tmp-` directory is left after the clean and the refused runs. Green before.
+  - R3b: a stale private directory (no lock) holding other bytes is removed and never vendored. RED before.
+  - R3c: a resolve held mid-clone (by a git on PATH that sleeps on `clone`) keeps its private directory while a second
+    resolve succeeds beside it. RED before.
+  - R3d: that resolve SIGKILLed (its process group) leaves its directory; the next resolve removes it and succeeds. RED
+    before.
+  - R4: 6 at once re-verify a warm cache. Green before: a regression row.
+  - R5, a stress row: 5 `cyrius update`s (the origin moved before each) while 3 resolves loop on the untagged entry. No read
+    is refused and no update waits past 60 s. RED before: 11 of 128 reads refused.
+  - R6: a reader is paused inside its verify of the untagged entry (between `read-tree` and `diff-files`) while `update`
+    re-fetches. The update waits, the reader exits 0, then the update lands. RED before: the reader was refused with "a
+    tracked file's content … differs".
+  - R7: a reader that starts while that update waits enters only after the swap, and vendors the new bytes (the
+    turnstile). RED before.
+  - R8, under wine (a named SKIP without it): `cyrius.exe update` refuses the untagged re-fetch by name with exit 1 and
+    keeps the hand-placed entry. RED before: the entry was removed.
+  - Seven `# mutant:` lines, each killed by its row: `clone_in_place` (R1), `already_there_is_error` (R1), `sweep_dropped`
+    (R3b), `sweep_ignores_lock` (R3c), `reader_unlocked` (R6), `swap_not_exclusive` (R6) and `turnstile_dropped` (R7).
+  - `cli_temp_dir_no_leak.sh`'s real-clone SIGTERM row waits for the partial clone in `.v1.0.0.tmp-*/.git` and checks that
+    neither the entry nor a `.v1.0.0.tmp-*` directory is left. It was RED with the clone change before that edit, because
+    it read the old in-place path. New mutant `clone_dir_left` (the handler's rmdir dropped), killed on "and removed its
+    partial clone from the dep cache".
+  - No floor changed; `tests/gates` gains one `.sh` (`check_gate_census.sh` green).
+- **Measured** ("before" is the CLI built from `b9a3f0dac`'s `cbt/`; counts and verdicts, no timings):
+
+| case | before | after |
+|---|---|---|
+| anshan, the coordinator's repro: two `cyrius deps` at once, `[deps.sakshi]` git https tag 2.7.1, the cache emptied each try, 5 tries | one resolve exits 1 in 5 of 5 | 0 of 5, and again on the lane's final CLI (one `2.7.1` entry, no `.tmp-` left) |
+| anshan, 6 at once, one tagged dep | 15 of 18 resolves failed (3 rounds) | 0 of 60 (10 rounds) |
+| anshan, 1 updater × 6 updates, 4 looping readers, a 1,500-file untagged dep | 380 of 578 reads refused | 0 of 281 (built aside without the reader locks: 9 of 270) |
+| ecb (arm64 macOS), ach (Intel macOS), pi (aarch64 Linux): R1 ×5 rounds, R3b, R3c, R3d, R6, R7 | 0 of 6 on each | 6 of 6 on each |
+| wine and cass, `update` on a hand-placed untagged entry | exit 1, the entry removed | exit 1, the entry kept |
+
+  On ecb the CLI was cross-built with `CYRIUS_MACHO_ARM=1` and ad-hoc signed on the host (AMFI SIGKILLs an unsigned one:
+  exit 137). On ach it was built with `CYRIUS_MACHO=1`. On pi it was built with a `cycc_aarch64` from this tree. Flock on a
+  directory descriptor works on Darwin. R3d on macOS is a plain kill of the CLI and the git stand-in, because macOS has no
+  setsid. On cass the CLI ran under `C:\cyrius-tests`.
+- **Guide:** a new paragraph, "Two resolves at once share the cache safely (6.8.0)", after the one on the verified git-dep
+  cache. The 6.7.14 sentence about the kill handler now says the kill removes the clone's private directory.
+
+[docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md](docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md)
+
+#### DP-2 — `tool_writes_never_truncate.sh` axis 4 allowlists distlib's base-bundle stderr capture (lane deps, commit 6e308e177)
+
+- Axis 4 was RED at the lane's base `b9a3f0dac`, and at main's `f19ec1e8d`, on `cbt/commands/distlib/distlib.cyr|p`. The
+  dist lane's `_distlib_quiet_begin` (a9) opens an O_TRUNC `_cbt_tmpfile` capture in the CLI's own private temp dir. The
+  kill handler tracks it, and `_distlib_quiet_end` / `_distlib_quiet_take` unlink it. It is a temp, like every allowlisted
+  key, but it was not listed. The fix is one allowlist row with its reason, in this gate and not in the dist lane's file.
+  The gate is the row: RED before, green after. Test only.
+
+Met while running the gates of [docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md](docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md).
+
+#### DP-1r — an update whose old untagged entry cannot be renamed aside fails by name and keeps it (lane deps, review fix, commit 58b090679)
+
+- **Was, in DP-1 alone (never shipped):** the re-fetch ignored the result of renaming the old entry aside. When that rename
+  failed (EBUSY for a mount on the entry; EXDEV for a pre-warmed cache in an overlayfs lower layer), the rename-in then
+  failed on the entry that was still there, and the "another resolve won" arm read that as success. `re-fetching` was
+  printed, the fresh clone was thrown away, the OLD checkout was vendored, and the update exited 0.
+- **On 6.7.24, in the same two cases** (the installed CLI, probed for these notes in a user + mount namespace): exit 1.
+  `_dep_rm_tree` emptied the entry, its rmdir failed, and the verify refused what was left (`refusing tampered cache: its
+  .git is missing …`). The checkout was gone.
+- **Now** a failed aside rename (any errno but ENOENT) that leaves the entry a directory removes the private copy and
+  returns that errno, as `error: cannot move the fresh clone of dep '<name>' into the cache: <path> (errno N)`. The update
+  exits 1, vendors nothing and keeps the entry whole. Under the swap's exclusive lock nothing else can have cloned into a
+  gap. ENOENT (a concurrent swap on a filesystem without flock) goes on as before. The reviewer's probes on the final CLI:
+  overlayfs exit 1 (errno 18), bind mount exit 1 (errno 16), nothing vendored, the entry still at its old commit.
+- **Rows:** R9 in `deps_cache_concurrent_resolve.sh` puts a bind mount on the entry inside `unshare --user --map-root-user
+  --mount` (a named SKIP when user namespaces are off). RED before (exit 0, the old bytes vendored), green after. Mutant
+  `aside_failure_swallowed`. Guide: one sentence in "Two resolves at once share the cache safely".
+
+Review of [docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md](docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md).
+
+#### DP-1r2 — the update's swap holds the old untagged entry locked while it is aside (lane deps, review fix, commit 6af86cc7b)
+
+- **Was, in DP-1 alone (never shipped):** during the swap the old entry sat under a fresh `.untagged.tmp-<n>` that no
+  process held a lock on. `_dep_cache_sweep` runs on every resolve of the dep, before the entry lock and for a tagged
+  resolve of the same name too, so it could take the old entry mid-swap. On the restore path (the rename-in failed with no
+  entry there) the restore then found nothing, and the entry was lost. If the sweep was met mid-removal, a half-removed
+  entry was put back, and every later resolve refused it as tampered.
+- **Now** `_dep_cache_install` opens the old entry and takes a blocking `LOCK_EX` on it before the aside rename. It closes
+  it only once the aside is removed or renamed back, and also on DP-1r's early return. The flock follows the inode, so a
+  sweep's `LOCK_NB` finds it busy and leaves it. Under the swap's exclusive entry lock no installer can hold that inode, so
+  the blocking take waits at most for a sweeper's moment. No deadlock path exists (worked through), and R5 – R7 stay green
+  locally and on ecb, ach and pi.
+- **Rows:** R10 (x86-64 with gdb; a named SKIP without either). gdb stops `cyrius update` at its rename-in (`catch syscall
+  82`, the new path being the entry) and makes it fail with EFAULT, while a resolve of the dep at a tag sweeps
+  `<deps>/fl/`. RED before (the sweep removed the aside, and the entry was lost), green after (the entry restored whole).
+  Mutant `aside_unlocked`.
+
+Review of [docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md](docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md).
+
+#### DP-1r3 — a private clone directory made but not openable is removed and its errno named (lane deps, review fix, commit 89aff344f)
+
+- **Was, in DP-1 alone (never shipped):** under a umask such as 0477, the mkdir gave mode 0300 and the open failed with
+  EACCES. `_dep_priv_make` then drew another name, 64 times, and left 64 such directories beside the entry, which no sweep
+  can open either. It reported errno 17.
+- **Now** an open that fails with anything but ENOENT removes that directory and returns the open's own errno: `cannot
+  create a private clone directory beside <entry> for dep '<name>' (errno 13)`, exit 1, nothing left beside the entry.
+  ENOENT means a sweep took the directory before the lock, and as with a lost lock another name is drawn. 6.7.24 under the
+  same umask (probed for these notes) also exited 1, with `git clone failed for dep '<name>'` and then the tampered
+  refusal.
+- **Rows:** R11, a cold resolve under umask 0477 (a named SKIP as root). RED before (errno 17, 64 left), green after (errno
+  13, nothing left). Mutant `unopenable_priv_left`. The gate's EXIT trap now restores `u+rwX` (it was `u+w`) before it
+  removes its scratch.
+
+Review of [docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md](docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md).
+
+#### DP-1r4 — the guide says a killed resolve's leftover stays on a filesystem without flock (lane deps, review fix, commit 467d6dedc)
+
+- The guide said, with no qualification, that the next resolve of the dep removes a private directory a killed resolve
+  left. It then closed with "On a filesystem without `flock` …, without the locks", as if only the locks were missing
+  there. `_dep_priv_sweep_one` removes only what it can lock, so on such a filesystem it removes nothing. The closing
+  sentence now reads: "On a filesystem without `flock` the clone is still built aside and renamed in, without the locks,
+  and a killed resolve's leftover `.<tag>.tmp-<n>` is never removed (nothing there can tell it from a live clone): remove
+  it by hand." `cbt/sigclean.cyr`'s comment on the SIGKILL leftover says the same. Docs and a comment only: the CLI builds
+  byte-identical.
+
+Review of [docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md](docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md).
+
+#### DP-3 — `deps_cache_concurrent_resolve.sh` R9 and R10 keep their `exec` on the subshell's own line (lane deps, commit fcb3bcd41)
+
+- The lane gate found this one, and the lane caused it. Axis 3 of `check_sh_targeted_path_cleans_up.sh` (no
+  trap-installing script replaces itself with `exec`) flagged R9's and R10's `exec`. It opened a continuation line, so the
+  scanner could not see the `( cd … &&` subshell it runs in. `gates_verdict_under_pipefail.sh`'s axis 2, which runs that
+  gate, went red with it. Both rows now spell `( cd … && exec env … \` on one line, as the gate's other rows do. The
+  commands that run are unchanged. Both gates are green again under `sh` and `bash -eo pipefail`, and
+  `deps_cache_concurrent_resolve.sh` gives 15 passed, 0 failed. Test only.
+
+Met in [docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md](docs/development/issues/archived/2026-12-20-two-resolves-of-one-git-dep-race-on-the-shared-cache-from-kana.md).
+
+#### deps lane — the lane gate
+
+Run on `fcb3bcd41`. The review raised four must-fix items (DP-1r – DP-1r4) and none to file; the lane gate met one more
+(DP-3). Nothing was filed or staged. `cyrfmt --check` and `cyrlint` are clean on the two `.cyr` files the review fixes
+changed.
+
+- **Fixpoint:** `build/cycc` is the fixpoint of the lane's `src/` (c1 → c2 → c3; c2 equals c3 and equals `build/cycc`).
+  **Seed-derive:** not run, and not owed: `git diff --stat b9a3f0dac HEAD -- src bootstrap` is empty, and `cbt/` is not
+  compiler source. The worktree's ignored `build/cyrius` was rebuilt from `cbt/` for the gates; nothing under `build/` was
+  committed.
+- **check.sh:** not run in full in the lane, so there is no summary line here. The integration runs it on the merged tree.
+- **Gates:** 40, each run alone, under `sh` and under `bash -eo pipefail`, each in its own PID namespace. They are every
+  `tests/gates/toolchain/deps_*.sh` (28), `gates_verdict_under_pipefail`, `cli_temp_dir_no_leak`,
+  `tool_writes_never_truncate`, `check_gate_census`, `gates_never_write_tree`, `gates_read_only_the_tree`,
+  `gates_run_from_foreign_cwd`, `platform/agnos_peer_fake_kernel`, and the gates that scan gate files
+  (`check_sh_targeted_path_cleans_up`, `check_driver_skip_is_not_pass`, `kill_pid_guarded`, `stub_sweep_self_proof`). All
+  80 of 80 runs exit 0 on the tree of `fcb3bcd41`. In the first pass, at `467d6dedc`, `gates_verdict_under_pipefail` was
+  RED under both shells through `check_sh_targeted_path_cleans_up` (DP-3). That gate and every gate that scans gate files
+  were rerun green on the fixed text. The other 30 keep their first-pass greens, since `fcb3bcd41` changes only that
+  gate's text, which none of them reads. `deps_cache_concurrent_resolve.sh` gives 15 passed, 0 failed and no SKIP: R8
+  (wine), R9 (user namespaces), R10 (gdb) and R11 all ran.
+- **Mutants:** `programs/dev/mutate.cyr` over `deps_cache_concurrent_resolve.sh`, in a PID namespace, kills 10 of 10, each
+  by its named row: the seven of DP-1, plus `aside_failure_swallowed` (R9), `aside_unlocked` (R10) and
+  `unopenable_priv_left` (R11). `cli_temp_dir_no_leak.sh`'s `clone_dir_left` was killed at DP-1.
+- **Per-file loop:** none to run, since the lane adds and changes no `.tcyr`.
+- **Hardware:** the CLI was cross-built from the lane's tree: for ecb with `CYRIUS_MACHO_ARM=1` and ad-hoc signed, for ach
+  with `CYRIUS_MACHO=1`, and for pi with a `cycc_aarch64` built from `src/main_aarch64.cyr`. DP-1's host script (R1 ×5
+  rounds, R3b, R3c, R3d, R6, R7) gives 6 of 6 on each host, and R11 (umask 0477: exit 1, errno 13 named, nothing left) is
+  green on each. The PE CLI cross-builds from `src/main_win.cyr`, and R8 is green under wine. cass ran DP-1's PE case. The
+  scratch directories were removed from the hosts. The compiler's self-host on the hosts was not run, since nothing the
+  compiler is built from changed.
+
+### Struct fields and 16-byte vectors in registers; aarch64's float class (lane perf, wave 2)
+
+Lane perf, wave 2 (branch `l680-perf`, cut from `b6e3637f0`; head `303b4c67d`, merged `035589635`): six bites and six review
+fixes. It is the last of three lanes on one issue,
+[inlined struct returns and float locals in registers](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md):
+lane inl (wave 1) replays `#inline` fns with struct parameters and results, lane freg (wave 1) keeps float locals in
+xmm6 - xmm15, and this lane takes the rest of part 2 — a struct local's words (the triage's B6), x86's 16-byte vectors (B8),
+aarch64 (B9) — and judges the two acceptance lines that had no row. The issue is resolved with it; aarch64's f32v4 line,
+and a vector held in a register there, are filed below. The user's decision is 6.7.23's D33 (2026-12-19): both parts in
+6.8.0, as one issue with numbers; values, calling conventions and what compiles stay as they are. Agent defaults, not the
+user's decisions: a16 (B8 is one revertable commit, kept only on the integration's quiet-box timing; B9 lands on aarch64
+only what is faster on both a Raspberry Pi 4 and an Apple M5 Pro), a25 (a struct word gets a callee-saved register by a
+local's rule), a26 (a 16-byte cell is judged by its references; a vector no move reads is not stored), a7 (the f32v4
+column product's fixed form), a15 (no float interval holds a call). cycc 2,566,664 -> 2,574,888 B at the lane's head
+(+8,224); no fn of its own has an f64, a vector or a struct word the picker now takes, so its image is the same built by
+the base compiler or the lane's.
+
+#### PF-1 — a replayed `: f64` result is neither boxed into xmm0 nor taken straight back (lane perf, commit f511d6e67)
+
+- **Was:** an `#inline` fn returning an f64, replayed, ended its `return` with `movq rax, xmm0`; the replay then boxed the
+  value for the callee's convention (`movq xmm0, rax`) and the caller took it straight back (`movq rax, xmm0`): two moves of
+  the value onto itself a call. `var r: f64 = hyp(a, b);` was 19 instructions, `return hyp(a, b);` 18.
+- **Now** (x86: ELF, Mach-O, agnos, PE) both are left out while the move that made the value is the last instruction, with no
+  landing between: rax and xmm0's low quadword hold the same bits there. The float record ends at that point, so no later
+  float operation takes the body's move back across the replay's end. 17 and 16 instructions. Unchanged: a body ending in a
+  load, two returns (a landing), an f32's 4-byte `movd`, a real call's result. aarch64 and cx: both moves were no code
+  already. The decision is the x86 backend's alone (EMOVQ_X0_A / EMOVQ_A_X0); the front end is unchanged.
+- **Measured** (x86_64, executed instructions a pair, perf_event_open): the struct-value pair loop 119.68 -> 117.68, the
+  named form 115.68 -> 113.68; the f64-locals, fields and values loops unchanged. It is 2 of the 20 instructions the operator
+  loop still had over the f64 loop with PF-2 alone (1.254x, one instruction short of the line). Self-compile +0.005 %.
+- Same bits everywhere; no decision needed (codegen only).
+- **Rows:** `float_temporaries_in_xmm.sh` row (12): `rdecl` <= 17 and `rret` <= 16 instructions, with no `movq xmm0, rax;
+  movq rax, xmm0` (RED before: 19 and 18); `crossos/float_locals_in_registers.tcyr` `boxed_row`, 14 rows (the commit
+  message says 16) — a declaration, a left and a right operand, an argument, a comparison, a return from an f64 fn, to an
+  integer, a body ending in a load, two returns, a jump inside, nested, an f32 result, a splat, accumulated in a loop — each
+  against the unmarked twin, as bits; green before. Mutants `box_kept` and `box_left_out_always`, 2 of 2 killed.
+
+Part 2, x86, of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-2 — the fields of a struct local whose address never escapes live in registers (a25) (lane perf, commit 548b70adf)
+
+- **Was:** the register picker barred every word of a struct local and, in a fn that replayed anything, every slot an
+  aggregate ever had (6.7.23's `_agg_ever_bar`). `var d: V3 = pi.pos - pj.pos;`, a replay's own struct, a slot a replay
+  gave back and a `*P` local stayed in the frame, loaded and stored around each statement.
+- **Now** each aggregate is judged on its references (`_agg_bar`): one whose words are only ever moved at their own slots
+  (since lane inl's B1 an 8-byte field is one move at its slot) gives each word a register interval of its own, an i64 word
+  in rbx / r12 - r15 and an f64 word in xmm6 - xmm15 (x86: ELF, Mach-O, agnos, PE). One with any other reference keeps every
+  word in memory as before: `&a`, `&a.y`, a struct passed or copied by its address, a 9 - 16 byte call result's second
+  register, a vector move, a narrow or packed field, a field through the pointer `&a` made — judged to a fixpoint, because
+  slots a replay gives back are time-shared and spans overlap. The rows show these in memory too: a struct initialised by a
+  literal (`var a: T = T { 2, 3, 4 };`), one copied whole, one passed by value, one returned, and every struct of a fn with
+  a closure (the picker is off there). Only the aggregates 6.7.23's bar judged are judged, so nothing is barred that was not.
+- **aarch64** (Linux, macOS): a struct's f64 words are held in v16 - v31 by PF-3's float class; its i64 words stay in memory
+  (there is no general class there). cx: unchanged.
+- **a25 (agent default):** a struct word gets a callee-saved register by a local's rule, two references or more, so a
+  straight-line fn pays the save and restore its locals would: `iadd` 24 -> 28 instructions (its three-locals twin is 28),
+  `opair` 38 -> 46 (four words in rbx / r12 - r14). Held only where an interval meets a loop, a struct would cost otherwise
+  than the same locals.
+- **Measured** (x86_64, executed instructions a pair, perf_event_open; aarch64 counted by llvm-objdump, where every pair takes
+  the branch and static = executed, and unchanged by both bites):
+
+| loop | base `b6e3637f0` | + PF-1 | + PF-2 | aarch64 |
+|---|---|---|---|---|
+| f64 locals | 78.68 | 78.68 | 78.68 | 80 |
+| struct fields, hand-inlined | 101.68 | 101.68 | 89.68 | 88 |
+| struct values, unmarked (two calls a pair) | 179.68 | 179.68 | 161.68 | 159 |
+| struct values, `V3_sub` / `len2` marked, by name | 115.68 | 113.68 | 92.68 | 94 |
+| struct values, marked, `pi.pos - pj.pos` | 119.68 | 117.68 | **96.68** | 98 |
+| the last over f64 locals | 1.521 | 1.496 | **1.229** | 1.225 |
+
+- The issue's line is 1.25x. The unmarked loop stays a printed note, 2.06x (a2: only an `#inline` fn is replayed). What is
+  left of the 18 instructions over the f64 loop: 11 re-read `pi.pos` in the inner loop where the f64 form hoists it by hand,
+  3 copy the replay's result into `d` (a3's build in place was not done), and 3 + 1 are dead loads left by the operator's
+  parse and its result temp.
+- **Shapes,** x86 instructions a fn, base -> now: `cadd` 31 -> 19, `fcpy` 34 -> 22, `osub` 49 -> 32, `optr` 59 -> 54, `odot`
+  42 -> 28, `mlen` 36 -> 34, `mneg` 43 -> 38, `ploc` 35 -> 21, `pfld` 37 -> 23, `pptr` 27 -> 25, `pgptr` 29 -> 27, `pglob1`
+  22 -> 20, `pglob` 45 -> 34, `pmany` 50 -> 39; `iadd` 24 -> 28 and `opair` 38 -> 46 (a25).
+- **Same results:** all 932 `.tcyr` built by the base and the new compiler, run in a PID namespace: 527 differ in bytes, every
+  one with the base's exit code and output (two print heap addresses); 405 byte-identical. Self-compile +0.071 % ELF (with
+  PF-1), +0.098 % PE. Nothing changes what compiles.
+- **Fixed with it — the seed's gen1 wrote past a 32-byte table** (since 6.7.23). The picker's slot map was a bare top-level
+  `var _agg_ever[32];`: 256 bytes under cycc, 32 under cybs, where a bare top-level array is N bytes. So the gen1 compiler
+  that cybs builds wrote past it into the globals after it whenever an aggregate covered a slot past 31, and its reset
+  zeroed 256 bytes there at each fn's start; seed-derive's gen2 still matched. PF-2's first draft added three more such
+  tables and gen1 refused its own source ("nesting too deep (over 6 MB of the compiler's stack)"); sized for cybs, the
+  compiler's static data tripped the large-static advisory and four gates. The record (`_agg_span`, `_agg_hard`, `_agg_fw`)
+  is now one block allocated at the first aggregate. Row: seed-derive, RED on the draft; no row of its own (no output
+  changed).
+- **Also:** a frame reference at a displacement no slot starts at (a narrow lane read of a spilled vector, `mov eax,
+  [rbp-0x2c]`) flags both slots it touches; it flagged the slot below the one holding its first byte. No output changed with
+  it (those references sit in fns with no candidate); it guards the words this bite lets through.
+- **Rows:** `struct_value_loop_cost.sh` (3) the 1.25x line judged, RED before (117 / 78 at PF-1, 119 / 78 on the base), and
+  every x86 ceiling lowered to what is measured, f64 106 -> 78, fields 114 -> 89, values 187 -> 161, named 122 -> 92, the
+  operator loop 126 -> 96, with the shapes above (aarch64's unchanged); (1) `iadd` costs no more than its locals' twin; (10)
+  an I3 and a V3 local keep their words in registers through a 50-iteration loop, 0 frame references in it (RED before: 7
+  each), while `&a` taken, passed by value and a 16-byte pair result keep 7 / 8 / 5. `crossos/inline_struct_values.tcyr`
+  `b6`, 24 rows, each fn against its twin with the struct's address taken: the issue's pair kernel, i64 / f64 / mixed words
+  in loops, a nested struct, a `defer`, a tail call, a closure, by value to a call and to a replayed fn, read in place, a
+  field through `&a`, a copy, a union, a pair result, twelve f64 words, a struct returned, a `*T` field, an 8-byte struct,
+  a field written in a branch, a literal with `OP=`, an f64 word live across a call; under default, IR=3, DCE, PIE, BOUNDS,
+  COVERAGE and PICKER_CAP=0 and on aarch64, cx and PE. `crossos/float_locals_in_registers.tcyr` `fw_row`, 6: NaN payloads
+  and -0.0 through f64 words, an f32 field beside f64 ones, a word read through `&a` as an integer. Green before. Mutants
+  `agg_bar_reimposed`, `agg_taint_unread`, `agg_window_spans_ignored`, `agg_window_fw_lost`: 4 of 4 killed.
+
+Part 2 (B6) of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-3 — aarch64 keeps float locals in v16 - v31 (a16) (lane perf, commit 3e76b26bd)
+
+- **Was:** aarch64 had no register class: every float local and parameter was loaded and stored around each statement.
+- **Now** (Linux and Mach-O arm64) the float class has an aarch64 backend: v16 - v31, which AAPCS64 keeps nothing of across a
+  call, so there are no saves and an interval holding a call stays in the frame, as on x86 System V. A float local or
+  parameter, or a struct local's f64 word whose address never escapes (PF-2, a replay's own struct words included), whose
+  every reference is a whole-word move at its slot, lives in one of them for its interval. Also in the frame: a local whose
+  address is taken, and every float local of a fn with inline asm. The rewrite is word for word (aarch64 has no NOP
+  compactor), and three shapes drop a move: a store of a value made in a d register takes it from there (`fmov dR, d0`), a
+  load stored into a local loads the local's register (`ldr dR` / `ldr sR`), and an operation reads the register in place
+  where the temporary it replaces is dead on every path after it (a call, a tail call and a branch out of the fn read it).
+  None across a landing; "dead" is read off the code that follows, never assumed.
+- **Measured before landing** (a16), medians of 25 interleaved runs, a Raspberry Pi 4 pinned to one core and an Apple M5
+  Pro, the lane's final compiler against the pre-B9 base; executed instructions by a qemu plugin:
+
+| bench | pi | ecb | executed |
+|---|---|---|---|
+| f64-locals pair loop | 401.1 -> 233.5 ms | 289.1 -> 136.4 ms | 80.68 a pair, both |
+| struct-value pair loop | 464.4 -> 256.1 ms | 346.4 -> 161.6 ms | 98.68 a pair, both |
+| scalar f32 4 x 4 product | 60.84 -> 57.67 ms | 63.97 -> 60.20 ms | 1,744 a product, both |
+
+- The plain swap of every move, without the three shapes, was 2.6 % SLOWER on the Pi's scalar f32 product, in every one of
+  25 pairs: an integer load stored into a float local became `ldr w0; fmov d16, x0`, a transfer through the A72's load pipe.
+  It did not land. Spreads: pi 0.02 - 0.4 % (IQR / median), ecb 0.7 - 2.2 %.
+- **The issue's lines on aarch64:** the struct-value loop is 98.68 / 80.68 = 1.22x the f64 loop, the f64 loop 80.68 a pair.
+  The instruction counts do not move; the time does. Same values: every digest, every row. Nothing fused; no calling
+  convention changed.
+- x86: all 932 `.tcyr` build to the bytes they had (the front end's store test moved to the backends, EFREG_IS_STORE).
+  aarch64 corpus, base against final, under qemu-aarch64: 137 differ in bytes, every one with the base's exit code and
+  output; 795 identical.
+- **Rows:** new gate `float_locals_in_v_registers.sh`, registered in check.sh: (1) / (2) the two loops' inner loops, 80 / 98
+  instructions, no `ldur d` or float store through x0, at most 10 / 14 frame references (33 / 41 before); (3) the three
+  shapes present; (4) a local across a call, an address taken, a fn with inline asm, and the store an if-expression's arms
+  meet at each keep their moves (the probe exits 132); (5) `float_locals_in_registers.tcyr` whole under qemu-aarch64, the
+  loops' digest, a Mach-O arm64 build. RED on the base: 8 rows. Mutants `landing_ignored`, `call_unrecorded`,
+  `address_uncounted`, `class_off`: 4 of 4. `crossos/float_locals_in_registers.tcyr` `a64_row`, 16: the if-expression
+  landing both ways, 32- and 64-bit loads, an f32 read as its bits, a copy, compares, an accumulator, a local across a
+  call, twenty float locals live in a loop (more than 16); green before.
+
+Part 2 (B9), aarch64, of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-4 — aarch64 builds a vector written lane by lane in registers, with `ins` / `dup` (a16) (lane perf, commit 0cadc5b1e)
+
+- **Was:** on aarch64 a body that declares a vector, stores each lane once, in order, and returns it — every `_make` and
+  `_splat` — stored its lanes through the vector's address and read the narrow stores back as one 16-byte load, which a
+  processor cannot forward. 6.7.23 built it in registers on x86 alone. `f32v4_splat` was 42 instructions.
+- **Now** it is built in v0 (and v1 for 32 bytes): lane 0 is loaded at its own width into s0 / d0 and each next one inserted
+  (`ins v0.T[j], v2.T[0]`), a zero first lane is a `movi` and a zero later lane no code, and one value in every lane is one
+  `dup`. `f32v4_splat` 11 instructions, `f64v4_splat` 12. Inlining such a body stays x86's; cx keeps the stores and loads.
+- **Measured before landing** (a7's f32v4 column product, medians of 25 interleaved runs): pi 231.6 -> 153.0 ms, ecb 130.6 ->
+  85.8 ms; 2,934 -> 2,334 executed instructions a product. The new build's runs on pi were trimodal (about 100, 150 and 197
+  ms), and every one of 50, over two rounds, was below every base run. The issue's line — aarch64 keeps its stores and
+  loads until measured faster there — is met by the measurement.
+- **Still:** on aarch64 the f32v4 product costs MORE than the scalar one, 2,334 against 1,744 instructions, 153 against
+  57.7 ms on pi and 85.8 against 60.2 on ecb: `f32v4_mul` / `_add` are 4-lane kernel loops there, not one NEON instruction
+  (filed below).
+- Same values.
+- **Rows:** `simd_lane_build.sh` axis 5, aarch64's shapes: `posts` inserts lane 1 of each half, no 16-byte read of narrow
+  stores, no store through an address, the f32v4 / f64v4 splats one `dup` (11 / 12 instructions) and `mov v1`, the fixture's
+  values under qemu — RED on the base, 10 checks; axis 6, `simd_lane_build_and_read.tcyr` under qemu-aarch64 (103 / 103) and a
+  Mach-O arm64 build. Mutants `a64_held_ignored`, `a64_ins_lane_shifted`, `a64_splat_high_missing`, `a64_far_lane_misread`; 15
+  of 15 killed with the old ones. `simd_lane_build_and_read.tcyr`: a vector past an unscaled offset's reach (`far4`, `far2`,
+  `far8`), 5 rows, green before.
+
+Part 2 (B9), aarch64, of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-5 — aarch64's float class proves an operand register dead along every path (lane perf, commit 2588c4ea0)
+
+- PF-3's deadness walk stopped at the first branch, an FP load or store, or 32 words, so a temporary read by an `fcmp`
+  before an `if`, or an operand in a loop's last statement, kept its `fmov dX, dR`: 7 such moves in the f64-locals loop's
+  inner loop, 4 in the struct-value loop's. The prototype that was timed had none; it assumed the temporary dead.
+- **Now** the walk is depth first over every path (a conditional branch's target put by, a word walked already ending its
+  path, 1,024 words in all); a `ret` reads only the v registers a vector return uses, and a single FP load or store is read
+  exactly. Never shipped without it. Before it the same benches read pi 236.0 / 266.4 / 60.16 / 155.6 ms and ecb 136.8 /
+  161.3 / 60.41 / 85.58 (f64 loop, struct-value loop, scalar and vector products); with it, PF-3's and PF-4's tables.
+- **Rows:** `float_locals_in_v_registers.sh` (1), (2) "every operand read in place" (RED on PF-4's commit: 7 and 4); mutant
+  `branch_unwalked`; the gate's 5 mutants, 5 of 5.
+
+Part 2 (B9), aarch64, of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-6 — 16-byte vectors live in xmm6 - xmm15 on x86 (a16, a26) (lane perf, commit 75a883030)
+
+- **Was:** a vector local lived in memory: a value form (`f32v4_mul(a, b)`, the direct form since 6.7.23) read its operands
+  from the frame with `movupd` and stored its result there.
+- **Now** (System V: ELF, Mach-O x86_64, agnos) a 16-byte cell every reference to which is one whole 16-byte move at its base
+  — a value form's operand or result, a splat's or lane build's store, a parameter's arrival, an argument, a call's result, a
+  return — is held in one of xmm6 - xmm15 for its interval: a store is `movaps xmmK, xmmN`, a load `movaps xmmN, xmmK`, and a
+  value form's right operand is read from the register in place (add, sub, mul, div; ps and pd). The verdict is the
+  references, not the type (a26): `f32v4`, `f64v2`, `i32v4` and the other 16-byte lanes, each half of an `f64v4` /
+  `f32v8`, and a replay's own result, whose slot has lost its type. A cell no move reads is dead and its stores go (a26):
+  what a replayed value form leaves of its own result, one store a vector operation.
+- **Kept in memory as before:** a vector whose address is taken (`&v`, a batch kernel), whose lane is read
+  (`f32v4_lane1(v)` is a 4-byte load), that is copied word by word (`var b: f32v4 = a;`), whose upper word is read alone
+  (`f64v2_hi`), one live across a call or an instruction naming xmm6 - xmm15, and every one under
+  `CYRIUS_REGALLOC_PICKER_CAP=0`. The general class's flags that the cell's own moves set are taken back before the
+  aggregate bar, which would otherwise bar the cell through its own span.
+- **PE (Windows, UEFI):** Win64 passes and returns a vector by address, and the value forms are real calls there, so the
+  class holds only what arrives and is read whole: `lib/simd.cyr`'s value forms' own parameters (`f64v2_add`'s `a` and `b` in
+  xmm6 / xmm7, saved and restored whole by lane freg's blocks). A fn's own vector locals stay in memory. aarch64 and cx:
+  unchanged, every corpus output byte-identical.
+- **Measured** (executed instructions, perf_event_open, the lane before this commit against it; every pair of builds gives
+  the same digest):
+
+| program | before | after |
+|---|---|---|
+| a7's f32v4 column product, a product | 579.0 | 527.0 |
+| the scalar f32 product, a product | 1,382.0 | 1,382.0 |
+| scalar over vector | 2.39x | 2.62x |
+| the f64v4 pair loop, a pair | 117.07 | 113.07 |
+| an f64v2 accumulator loop, a turn | 20.0 | 16.0 |
+
+- The column loop is 104 -> 91 instructions; the ten registers hold four splats, four products and `q0`, and every right
+  operand is read in place. Self-compile +0.028 % ELF, +0.044 % PE.
+- **Kept by timing (a16):** the integration's quiet-box A/B, 25 interleaved rounds pinned to cpus 0 - 3 and 12 - 15, medians
+  with / without: the column product 0.647, the f64v2 accumulator 0.957, the f64v4 pair loop 0.979; the control, the scalar
+  product, 1.077. The control's own fn is unchanged, but in that build it shares its file with the column product, so its
+  code moved: it reads placement as well as noise. The f64v4 loop's 2 % lies inside the 7.7 % the control moved; the column
+  product's 35 % does not.
+- **Same results:** x86 ELF corpus, 53 outputs differ in bytes, every one with the base's exit code and output; PE 51 differ
+  (the value forms and their callers), all with the base's outcome under wine.
+- **Two gates read the memory form, and build with the class off** (`CYRIUS_REGALLOC_PICKER_CAP=0`): `simd_direct_form.sh`
+  axes 1, 2, 6 and 7 judge the direct form's frame shape, and axis 1 was RED with the class ("no direct-form sequence
+  emitted"); `simd_valueform_no_avx_transition.sh` axis 1, where the register-held loop ran under the gate's 100 ms floor,
+  and lengthened, its time was its placement — 1.95 or 2.75 ms per 2,880,000 turns as the same loop moved by 31 bytes, the
+  honest ratio 100 % or 144 % against a 170 % bound. In the memory form it reads 96 - 105 %. The axis judges the AVX
+  transition, which the class neither adds nor hides: a fn holding a VEX instruction keeps the class off.
+- **Rows:** `crossos/float_locals_in_registers.tcyr` `vec_row`, 17, each shape against its twin with every vector's address
+  taken: the column product (both equal the scalar product's digest), an f64v2 accumulator through a loop, parameters, a
+  vector passed to a call and one waiting across it, both arms of an `if`, i32v4 lanes, NaN payloads, -0.0, an sNaN, an
+  infinity, twelve vectors live in a loop, a 256-bit vector's halves, f64 locals and vectors in one loop, and the shapes kept
+  in memory. `float_registers_win64_nonvolatile.tcyr` `vten`: on PE every bit of the caller's xmm6 - xmm15 comes back (26 /
+  26 under wine and on cass). `float_temporaries_in_xmm.sh` (13a) the column loop <= 91 instructions (104 before), at least
+  8 naming xmm6 - xmm15 and 4 read in place; (13b) each `_r` fn moves fewer vectors through the frame than its twin
+  (`vprod` 9 against 29, `vmany` 6 against 28, `vpar` 0 against 7); (13c) `vunread` stores no vector, `vcopy` names no
+  class register, `vhi` keeps its store; (11a) PE `f64v2_add` saves 2 and restores 2. RED before: (13a), (13b) all ten,
+  (13c) `vunread`. Mutants `vec_class_off`, `vec_other_ref_taken`, `vec_filler_unchecked`, `vec_flags_kept`,
+  `vec_read_taken_for_dead`: 5 of 5.
+
+Part 2 (B8), x86, of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-3r — the aarch64 compilers read `CYRIUS_REGALLOC_PICKER_CAP` and `CYRIUS_REGALLOC_DUMP` (lane perf, review fix, commit db1b12998)
+
+- **Was, in PF-3 alone (never shipped):** only the x86 forks read the register allocator's knobs, so aarch64's float class
+  could not be turned off with the bisection knob (`=0` gave the default's bytes) nor dumped (no `fr:` line).
+- **Now** the reads are one fn every native fork calls, `_ra_knobs` (src/backend/common/runtime.cyr): `cycc_aarch64`, the
+  arm64 macOS compiler and the native ARM compiler call it before the preprocessor. `CYRIUS_REGALLOC_PICKER_CAP=0` keeps
+  every float local in its slot; `CYRIUS_REGALLOC_DUMP=1` prints an `fr:` line per local given a register, naming it `v=16`
+  to `v=31` (it printed `xmm=n`, n counted from v16). The guide's count-knob paragraph names the aarch64 compilers.
+- **Rows:** `float_locals_in_v_registers.sh` (6): each aarch64 fork calls `_ra_knobs()` before the preprocessor; the shape
+  probe under `PICKER_CAP=0` names no v16 - v31 (44 by default) and exits 132; `DUMP=1` prints 22 `fr: lidx=N v=..` lines.
+  Mutants `knobs_unread`, `knobs_unread_native`: 2 of 2.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-5r — "dead after its operation" holds for a compare and a tail call (lane perf, review fix, commit b789936c9)
+
+- Two holes in the proof behind PF-3's in-place reads. A compare: the walk took bits 4:0 for the destination, and for an
+  `fcmp` they are 0, so with the left operand in d0 the walk was skipped and `fmov d0, dR` dropped although a compare writes
+  no d register; it now walks every compare. A tail call: its `b` is the placeholder 0x14000000 until the link, a branch to
+  itself, which the walk read as "walked already", so dead; a branch to its own position now leaves the fn, a read.
+- No value was wrong: no emitter reads d0 after a compare, and no cyrius callee reads a d register its caller did not set.
+  The proof was, for the shapes it claims. The pair loops are unchanged (80 / 98, every operand read in place).
+- **Rows:** `float_locals_in_v_registers.sh` (7): a call after a compare keeps `fmov d0, dR`, a tail call keeps `fmov d1,
+  dR`, and with only `ret` after, `fcmp dR, dR` reads in place (exit 135); `float_locals_in_registers.tcyr` `a64_row`
+  `cmpt` / `cmpt_c`, 4 rows (98 / 98 on x86 and qemu-aarch64). Mutants `fcmp_left_unwalked`, `tail_b_followed`; the gate's 9
+  declared mutants, 9 of 9.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-2r — the aggregate bar's comments say what is true since PF-2 (lane perf, review fix, commit 30caf1f39)
+
+- `_fn_ra_pick`'s 6.5.57 block said "an aggregate is never a good register candidate anyway ... mark every slot it spans",
+  and `_ra_scan_refs`'s header the same. Both now say an 8-byte field is one move at its slot and only an aggregate with a
+  flagged reference in its span is barred, with the 6.5.57 history in one line. Comments only: cycc byte-identical.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-3r2 — two aarch64 value checks say NOT RUN by name without qemu-aarch64 (lane perf, review fix, commit ff058ef7c)
+
+- `float_locals_in_v_registers.sh` row (4) ran its exit check only when `command -v qemu-aarch64` found it (never
+  `qemu-aarch64-static`, which row (5) looks for) and said nothing otherwise; `simd_lane_build.sh` axis 5 (PF-4) checked
+  its fixture's values the same way. The qemu lookup now precedes row (4), every value row runs through it or prints `(N)
+  NOT RUN: ..`, and axis 5 prints `axis5 NOT RUN`. Shown with qemu-aarch64 off `PATH`, under `sh` and `bash -eo pipefail`.
+  Gates only.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-6r — the issue's 2x f32v4 line is judged on x86, its 1.25x line on aarch64 (lane perf, review fix, commit d639ae86d)
+
+- Two acceptance lines had no judged row. `float_temporaries_in_xmm.sh` (13d) counts one f32v4 column product from the
+  disassembly the gate reads (the column loop 4 times, the rest once, the four column bodies; a 4-lane kernel loop inside
+  the column one turn) against the scalar one (its inner loop 16 times, its outer loop's own words 4 times, the rest):
+  1,392 against 518, 2.68x; the line is 2x. On aarch64 the 1.25x line rested on two ceilings, which together would pass
+  98 / 78 = 1.256; `float_locals_in_v_registers.sh` (2) now judges the struct-value loop x 100 <= the f64 loop x 125: 98 / 80
+  = 1.225x.
+- Mutants `vec_direct_off` (the direct form off: 1,158 against 1,392, 1.20x) -> (13d) and `op_rhs_copied_a64` (the operator's
+  right operand copied: 109 / 80) -> (2): 2 of 2.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### PF-2r2 — a coroutine body's struct words, against the address-taken twin (lane perf, review fix, commit 303b4c67d)
+
+- PF-2's watch list named coroutines, and `b6()` had no row for one: an `async fn` needs `CYRIUS_ASYNC=1`, which a `.tcyr`
+  cannot set. The row is `struct_value_loop_cost.sh` (6), beside its coroutine probes: `b6coro_r` accumulates an H3 local's
+  i64 and f64 words in a loop around an `await`, `b6coro_m` reads them through `&a`; both 69112000. A regression row, green
+  before: a coroutine body is off for both register classes, and its fields keep the heap frame's address form. x86 only
+  (a mid-body suspend is x86's so far). `inline_struct_values.tcyr`'s B6 header points to it.
+
+Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+#### Filed — aarch64's f32v4 / f64v2 value forms run a 4-lane kernel loop (lane perf's review, placed at 6.8.2)
+
+[2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md](docs/development/issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md):
+aarch64 has no direct value form (`_try_vec_direct` refuses it, and its `EMIT_VEC_DIRECT` is a stub), so
+`f32v4_mul(a, b)` is a loop of one turn through three addresses, and the issue's f32v4 line is not met there: the column
+product counts 2,078 against the scalar 1,700 on the static model (x86: 518 against 1,392), 2,334 against 1,744 executed.
+Same values. A NEON direct emitter is more than a day's work; the integration placed it at 6.8.2, beside rv64's SIMD (an
+agent default, 2026-12-21). With it, the float class could hold a vector in v16 - v31 as PF-6 does on x86.
+
+#### perf lane — the lane gate
+
+At `303b4c67d`:
+- **Fixpoint:** `build/cycc` == cycc(src), 2,574,888 B (not committed: the integration rebuilt it and
+  `cycc-native-aarch64`). **Seed-derive:** OK on the final src (gen2 == `build/cycc`, gen3 the fixpoint, the same
+  diagnostics), and on each commit that touched what cybs compiles; RED only on PF-2's first draft (above).
+- **check.sh: not run on the final head;** the integration runs the one full suite. In the lane, every shell gate gave a
+  result and passed: 728 of 728 at PF-2 (`548b70adf`), 729 of 729 at PF-5 (`2588c4ea0`, 0 NOT RUN) and at PF-6
+  (`75a883030`, 0 NOT RUN, 0 skipped). At each the driver's one red row was `state.md`'s cycc size, which the integration
+  stamps (127 of 128 at PF-5).
+- **Gates on the final tree:** the 25 the lane edited or that name a changed fn (92 fns), each alone in a PID namespace,
+  under `sh` and `bash -eo pipefail`: 50 of 50 pass, no NOT RUN. Among them `float_locals_in_v_registers.sh` (31 rows),
+  `struct_value_loop_cost.sh` (107), `pe_hosted_elf_object.sh` (75), `fork_flag_parity.sh` (361), and the serial
+  `simd_valueform_no_avx_transition.sh` alone: 99 % / 101 % and 104 % / 96 %.
+- **Mutants:** every one the lane declared, each killed by its named row when it landed (`programs/dev/mutate.cyr`):
+  `float_temporaries_in_xmm.sh` 8 (PF-1, PF-6, PF-6r), `struct_value_loop_cost.sh` 4, `float_locals_in_v_registers.sh` 10,
+  `simd_lane_build.sh` 15 of 15 with the old ones.
+- **Per-file exit codes:** the four `.tcyr` the lane changed, on x86 ELF, x86 `CYRIUS_IR=3`, qemu-aarch64, cx and PE under
+  wine: 20 of 20 exit 0 — `float_locals_in_registers` 98 / 98, `float_registers_win64_nonvolatile` 10 and 1 skipped (PE 26 /
+  26), `inline_struct_values` 271 / 271, `simd_lane_build_and_read` 103 / 103.
+- **Every fork builds** from the final src: x86 ELF, x86_64 Mach-O, PE, cx, aarch64 cross, arm64 Mach-O, aarch64 native.
+- **Hardware:** `cross-os-selfhost.sh <host> crossos` at `303b4c67d`, the self-host and the whole corpus: `SELFHOST_OK` and
+  `LIBTEST_OK` on pi (926 of 932, 6 skipped; its native compiler built from the tree, so the native fork's knob call and
+  PF-5r self-host on real ARM), ecb (925, 7 skipped), ach (925, 7) and cass (917, 15). The same four were green at
+  `548b70adf`, `2588c4ea0` and `75a883030`.
+- **Met, not fixed in the lane (another lane's files):** a generic body warns "integer arithmetic with an f64 right operand"
+  at `return a + half(d) * 2.0;` with `fn half(x: f64): f64`, called or never called, though the value is right
+  (`simd_lane_build_and_read.tcyr`'s `blend`); recorded as the coordinator's a30.
+
+### A type parameter spelled like a builtin type; yantra 1.3.2's exit on agnos (lane tparam, wave 2)
+
+Lane tparam, wave 2 (branch `l680-tparam`, cut from `b6e3637f0`; head `780a0c1a6`, merged `6ab9f0356`): four bites in two
+units (U1: TP-1 – TP-3; Y1: TP-4), then three review fixes. It closes two of this release's issue files, both the base
+lane's finds, and lands refactor 3, the last part of
+[the three refactors](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+No decision here is the user's: a14 (a type parameter spelled like a builtin type is hidden), a28 (`Str` is not in a14's
+set, and the one shape a14 makes stop compiling) and a8 (yantra's exit is fixed at yantra's source) are agent defaults,
+the coordinator's of 2026-12-20. cycc 2,566,664 B at the lane's head, the same size as its base `b6e3637f0`'s (the bytes
+differ).
+
+#### TP-1 — a type parameter spelled like a builtin type hides it in its whole declaration (a14) (lane tparam, commit e52fc93a8)
+
+- **Was, through 6.7.24:** `_tpn_fold` gave a type parameter a spelling of its own only when the program declares a
+  struct, union or enum of its name (6.7.23's a16), so in `fn g<i32>(x: i32)` the signature read the builtin `i32` and
+  the body the parameter. A struct bound to it built with no message and crashed: the filed reproduction 1 (`g(p)` with
+  `p: P3`) exited 139 on x86_64 and aarch64, and so did the same call for `<i8>` / `<i16>` / `<u8>` / `<u16>` / `<u32>`,
+  and with the parameter as the return type for i8 / i16 / i32 / i64, Result / Option / Tagged / cstring. Or it was
+  refused: a struct bound to a vector spelling, an integer bound to `<bool>` or to a vector, a `: u8` / `: u16` / `: u32`
+  return (*struct-return: identifier is not struct-typed*). cx and PE gave reproduction 1's 33 by luck: the struct
+  reached the parameter by reference.
+- **And, unseen until the lane's review:** a scalar bound wider than the spelling was cut to it with no message.
+  `fn g<u8>(x: u8): i64 { return x; }` at `g<i64>(300)` read 44; at `g<i64>(5000000000)` `<i8>` / `<u8>` / `<i16>` /
+  `<u16>` kept 8 / 16 bits and `<i32>` / `<u32>` 32, in the signature, a local, a `: X` return and an inferred call
+  alike; `<f32>` / `<f64>` divided the parameter itself (`return x / 1000000;`) as a float; a `p: *u8` / `*i16` / `*i32`
+  / `*f32` parameter bound to i64 stepped 1 / 2 / 4 / 4 bytes, reading and writing (`p[1]` read 0 for 77; a store
+  landed in `a[0]`).
+- **Now (a14, the coordinator's agent default, 2026-12-20)** `_tpn_decl` renames a parameter whose spelling `_tpn_bi`
+  says is a builtin type's, as a16 renames one spelled like a struct (its spelling and one byte 1). The set is derived
+  from the tables, not listed: `_tn_resolve`'s vocabulary less the struct and enum lookups `_tpn_types` already makes —
+  `_crt_name` (i8 i16 i32 i64, f32 f64, Result Option Tagged cstring, the vectors) and `_tn_scalar` (u8 u16 u32 u64,
+  bool, Vec), 28 spellings. `u128` is a keyword: refused as a type parameter by name already. The name means the
+  parameter everywhere in the declaration — the signature, a local, `sizeof`, a field, a pointer, the return type, an
+  `#inline` generic, a generic struct's field — and an `#inline` body replayed inside the generic keeps the builtin.
+  Every value is the `<T>` spelling's: reproduction 1 gives 33 on x86_64, aarch64 (qemu, and pi with the tracked native
+  compiler against the tree's), cx, PE under wine and on cass; a wider scalar bound keeps its width (300, 5000000000), a
+  pointer steps the bound's 8 bytes, and `<bool>` / `<cstring>` / a vector bound to an integer, and a subscripted `*Vec`
+  / `*cstring` / `*Result` / `*Option` / `*Tagged` / vector parameter, compile. i64 and u64 compute what they did, and
+  f64 too but for a divide of the parameter itself. The filed reproduction 2 gives 4, as before, on the same six.
+- **`Str` stays out of the set (a28, agent default 2026-12-20):** it is no builtin type (`sizeof(Str)` without
+  lib/str.cyr is *unknown type 'Str'*); with lib/str.cyr it is a struct, which a16 already hides. A build with a `Str`
+  arm gave the same exit codes and image bytes on nine `Str`-spelled probes, so the arm was a line no row could kill.
+- **Stops compiling (a28, which corrects a14's "nothing stops compiling"):** a generic whose builtin-spelled parameter
+  is its return type and whose body returns a word while a struct is bound —
+  `fn ig<i64>(x: i64): i64 { var y: i64 = x; return y.c; }` at `ig(p)` — is refused as its `<T>` spelling is, *struct-return
+  fn: return must be a bare local identifier, or a call to a fn returning the same struct*. On 6.7.24 it built and
+  crashed (139), with or without `#inline`; 6.8.0's wave-1 tree gave 33 for the `#inline` one. No file in the repo has
+  the shape. Rename the parameter: `fn ig<T>(x: T): i64` gives 33.
+- **Measured:** every spelling × the signature with a local and a field, `sizeof` bound to a struct and to i16, the
+  return type, a `*X` pointer, an `#inline` generic, an `#inline` replay and a generic struct's field, built and run
+  with both compilers: each value equals the same file's with every parameter spelled `<T>` (203 of 203). Corpus
+  differential, every git-tracked `.cyr` / `.tcyr` / `.fcyr` / `.bcyr` (1,794, `lib/`, `docs/` and the archive
+  included; status, image bytes and stderr), base against this commit: x86_64 1,794 the same (1,473 build, 321 refused
+  alone), the aarch64 cross 1,794 the same (1,461 / 333). No file changes.
+- **Rows:** the new gate `frontend/tparam_builtin_spelling_hidden.sh`, registered beside `type_param_hides_a_type.sh`:
+  R1 / R2 the filed reproductions verbatim, then for every spelling S (reproduction 1, no include), N (the parameter the
+  return type) and I (reproduction 2), and B (a refusal names `'i32'` / `'cstring'` / `'f64v2'` as written, with no byte
+  1): 89 rows and 3 mutants here, 147 and 6 at the lane's head. The new `crossos/tparam_builtin_spelling.tcyr`: 203
+  assertions (377 at the lane's head), refused whole by 6.7.24's compiler. The guide's Generic Functions gains a
+  sentence and ecosystem-migration.md 6.8.0 an entry (both corrected by TP-1r).
+- [2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md](docs/development/issues/archived/2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md)
+
+#### TP-2 — `_inl_body` keeps the caller's type-parameter binding: refactor 3 (lane tparam, commit 25fdfedcd)
+
+- **Changed (no decision needed: nothing a program does changes; it rests on TP-1's a14).** `_tp_clear(S);` and its
+  6.7.23 comment are gone from `_inl_body`, which cleared the caller's type-parameter binding before a replayed `#inline`
+  body was parsed. With a type parameter spelled like a builtin type hidden (TP-1), every type parameter a replayed body
+  could name has a name of its own, so the clear guarded nothing. The save / restore of the four `_tp_*` words stays
+  (`_bind_inl_generic` writes them); a three-line comment says why the binding may stay.
+- **Measured:** the filed reproduction 2 of TP-1's issue gives 4 without the clear (4 on the base and at TP-1; 2 with
+  neither the clear nor the hiding, the silent wrong value the issue named). Every spelling's replay (the gate's I rows)
+  gives the builtin's size; with neither: i32 2, u8 2, f64 2, cstring 2, Result 2, Option 2 (want 4, 1, 8, 8, 8, 8), the
+  vectors refused. A `fn c<U>` replayed inside `fn g<T, U>` (explicit, inferred, reversed, two parameters): 8, 1, 8, 8
+  with and without the clear. Corpus differential against TP-1's compiler: 1,794 the same on x86_64 and the aarch64
+  cross. `crossos/inline_body_names.tcyr` 37 of 37 on x86_64, qemu-aarch64, pi (native and cross), cxvm, wine and cass;
+  with the hiding removed as well, its four builtin-spelling rows fail (202 for 401 twice, 2 for 8 twice).
+- **Rows:** `derive_accessors_inlined.sh`'s mutant `callers_types_seen` lost its anchor (`_tp_clear(S);`) and is
+  re-anchored on the hiding in `_tpn_decl` (TP-3 moves it to `_tpn_named`), killed by "axis5 inline_body_names" and by
+  the tcyr row "a type parameter spelled like a builtin type: the body's i32 and u8, in tail position"; its note, and
+  `inline_body_names.tcyr`'s comment above the four rows, now say the binding stays and the hiding keeps the body from
+  it. `tparam_builtin_spelling_hidden.sh` gains R2's mutant, `spelling_kept_replay` (the hiding removed: R1 139, R2 2).
+- Refactor 3 of
+  [the three refactors](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md);
+  refactors 1 and 2 are lane base's.
+
+#### TP-3 — a list refused at its `=` (`fn o<T = i64>`) is one error under CYRIUS_MONOMORPH=0 (lane tparam, commit f6e0607b4)
+
+- **Fixed (no decision needed: an error cascade on a program that is refused either way), met in passing:**
+  `_tpn_decl` renamed every name `_tp_nth_at` counts at the list's depth, which in a list already refused at its `=`
+  includes the type after it. Under `CYRIUS_MONOMORPH=0`, which reads the return type, `struct W ..; fn o<T = W>(x: W):
+  W` has given a second line since 6.7.23, *type parameter 'W' cannot be this fn's return type* (measured on 6.7.24),
+  and TP-1 gave `fn o<T = i64>(x): i64` the same second line (`generic_tparam_count_refused.sh` P3 [mono0] went red).
+  `_tpn_named` renames only a name where a parameter stands, after the list's `<` or a `,`: the refusal is its one line,
+  *a type parameter is a name, got '='*. The default build gave one line before and gives it now.
+- **Rows:** `tparam_builtin_spelling_hidden.sh` C1 (a builtin; red at TP-1 alone) and C2 (a struct; red on 6.7.24),
+  mutants `position_ignored` / `position_ignored_struct`; the R1 / R2 mutants and `derive_accessors_inlined.sh`'s
+  `callers_types_seen` move their anchor to `_tpn_named`. `generic_tparam_count_refused.sh` is green again. Corpus
+  differential against TP-2's compiler: 1,794 the same on x86_64 and the aarch64 cross; on pi the native compiler gives
+  both programs one line; the crossos rows' images are byte-identical to TP-2's on x86_64, aarch64, cx and PE.
+- No issue file. Met while closing
+  [2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md](docs/development/issues/archived/2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md).
+
+#### TP-4 — `yantra_exit(code)` built for agnos ends the program: yantra 1.3.2's row (a8) (lane tparam, commit e83aa074e)
+
+- **The fix is yantra's (a8, the coordinator's agent default, 2026-12-20).** yantra 1.3.1's `yantra_exit` ended with a
+  raw `syscall(60, code)`, which on agnos is SYS_WINSIZE: it answered and returned, and the program ran on past its
+  exit. yantra 1.3.2 (tagged by the user, refolded at `f70f3527b`) calls `sys_exit_group(code)`, which
+  `lib/syscalls_x86_64_agnos.cyr` lowers to `syscall(SYS_EXIT, code)` with `SYS_EXIT = 0`, agnos's exit: no cyrius
+  defect. Every other target defines `sys_exit_group` too. What 1.3.2 changes on x86 Linux (`exit_group`, every thread)
+  is the refold's, and was not measured here.
+- **The filed reproduction, verbatim** (`yantra_exit(5);` then `syscall(0, 11);`, built with `CYRIUS_TARGET_AGNOS=1` and
+  run under the fake agnos kernel, `tests/fixtures/agnos_sctrace.cyr` in cli mode): 1.3.2 traces `sc 0 5`, `exit 5`;
+  1.3.1 traced `sc 60 5`, then `sc 0 11`, `exit 11`.
+- **Row:** `fatal_exit_one_definition.sh` axis A gains `A yantra`: a probe calls `yantra_exit(7)` and then a raw agnos
+  exit 11; the last call is `sc 0 7` and the run exits 7. On a scratch tree with 1.3.1's bytes it alone is RED (`#60(7)
+  #0(11)`, exit 11). Axis A and not `folds_agnos_parity.sh`: that gate builds each fold for Linux and agnos and runs
+  nothing, while axis A already runs each abort under the fake kernel. Axis B skips a fold bundle by its distlib
+  header, so a fold's exit had no row anywhere; the header's axis A paragraph says so. Mutant `yantra_raw_exit`
+  (`syscall(60, code);` back in `yantra_exit`, in mutate's copy) is killed by "A yantra"; the gate's mutants 5 of 5.
+  `folds_agnos_parity.sh` 13 of 13.
+- [2026-12-20-fold-yantra-exit-fails-open-on-agnos.md](docs/development/issues/archived/2026-12-20-fold-yantra-exit-fails-open-on-agnos.md)
+
+#### TP-1r — the migration entry and the guide say what a scalar bound now computes (lane tparam, review fix, commit 4770ad620)
+
+- TP-1's ecosystem-migration.md entry said "A scalar bound computes what it computed", which is false. It now names the
+  change — a scalar bound wider than the spelling keeps its width, as `<T>` does (the 44 that is 300, the 32 bits of
+  5000000000, the float divide, the 1 / 2 / 4 / 4-byte pointer steps) — and the refused shapes that compile. The guide's
+  Generic Functions parenthetical says that through 6.7.24 a wider scalar bound was cut to the builtin's width. Measured
+  base against lane, 28 spellings × 5 shapes (a local, a pointer read, a pointer store, a `: X` return, an inferred call)
+  and the direct divide: every lane value is the `<T>` spelling's. Docs only.
+- [2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md](docs/development/issues/archived/2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md)
+
+#### TP-1r2 — rows for a scalar bound wider than the spelling (lane tparam, review fix, commit 55bf4b31b)
+
+- TP-1's rows bound only a struct (or i16 for `sizeof`), so the scalar-bound change had none.
+  `tparam_builtin_spelling_hidden.sh` gains V (`fn g<@>(x: @): i64 { var y: @ = x; return y / 1000000; }` at
+  `g<i64>(5000000000) - 4900`, want 100) and P (`p: *@` bound to i64, `p[1]` is 77) for each of the 28 spellings, the
+  refused shapes included: 147 rows. `crossos/tparam_builtin_spelling.tcyr` gains, per spelling (29, `Str` included), pv
+  (the signature and a local, explicit and inferred), pd (arithmetic on the parameter itself), pr (a `: X` return) and pp
+  / pw (a pointer read and a store): 377 assertions. The new rows for the ten scalar spellings are 32 of 50 red on the
+  base's compiler (i8 0, i16 -3584, i32 705032704, a store landing in `a[0]`). 377 of 377 on x86_64, qemu-aarch64,
+  cxvm and wine (pi and cass at the lane gate); the file spelled `<T>` gives 377 of 377 with either compiler.
+- [2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md](docs/development/issues/archived/2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md)
+
+#### TP-1r3 — the gate's header names its RED-before rows and its regression rows (lane tparam, review fix, commit 780a0c1a6)
+
+- With `b6e3637f0`'s compiler 100 of the 147 rows are red: R1, S 18, N 23, I 13 (bool and the vectors), V 20, P 24, C2;
+  6.7.24's compiler reds the same 100. The 47 green there are named regression rows: R2, B (all three), C1, S 10, N 5,
+  I 15, V 8, P 4. R2 and those I rows hold only by the hiding now that `_inl_body` keeps the binding (TP-2); the rest pin
+  values the builtin spelling already gave. Comment only.
+- [2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md](docs/development/issues/archived/2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md)
+
+#### tparam lane — the lane gate
+
+Head `780a0c1a6`. The review raised three must-fix items (TP-1r, TP-1r2, TP-1r3); nothing was filed or staged.
+
+- **Fixpoint:** `build/cycc` == cycc(src) == cycc(cycc(src)), 2,566,664 B (not committed: the integration rebuilds it).
+  The cross compilers rebuilt from the tree equal `build/cycc_aarch64`, `build/cycc_cx`, `build/cxvm` and
+  `build/cycc_win_cross`. **Seed-derive:** OK on the final `src/` (*build/cycc is machine-derivable from the 29024-byte
+  seed*). The review fixes and TP-4 changed no `src/`, `bootstrap/` or `lib/` file.
+- **check.sh: not run in the lane**, so there is no summary line from it; the integration runs the one full check.sh on
+  the merged tree. In its place, each gate alone (its own PID namespace) under `sh` and under `bash -eo pipefail`, all
+  PASS both: `tparam_builtin_spelling_hidden` (147 rows), `derive_accessors_inlined`, `simd_param_inline_reach`,
+  `inline_directive`, `type_param_hides_a_type` (133 the same), `fatal_exit_one_definition`, `check_gate_census`,
+  `tcyr_epilogue_shape` (933 `.tcyr`, floor 922), `guide_examples_compile`, `generic_tparam_count_refused`,
+  `folds_agnos_parity` (13 of 13), `gates_never_write_tree` (alone, after the rest) — every gate the lane edited or
+  added, and every gate naming `_tpn_named`, `_tpn_bi`, `_tpn_fold`, `_inl_body` or `yantra_exit`. The eight that read
+  the guide or the migration page, under `sh`: `manifest_key_inventory`, `bounds_mode_checked`,
+  `double_pointer_pin_capacity`, `asm_mnemonics_whole`, `global_redeclaration_one_definition`, `coverage_exec_hits`,
+  `dyn_checked`, `removed_symbol_census`, all PASS. At U1, 24 more `#inline` and generic gates passed.
+- **Mutants:** `tparam_builtin_spelling_hidden.sh` 6 of 6 on the final tree, each by its named row;
+  `fatal_exit_one_definition.sh` 5 of 5 at TP-4.
+- **Per-file exit codes:** `crossos/tparam_builtin_spelling.tcyr` 377 of 377, exit 0, on x86_64, qemu-aarch64, cxvm,
+  wine, pi (compiled natively with the tree's `main_aarch64_native` and cross-built: byte-identical images, both 377 of
+  377) and cass (`C:\cyrius-tests`); `crossos/inline_body_names.tcyr` 37 of 37 on x86_64, qemu-aarch64, cxvm and wine
+  (on pi and cass at TP-2). cyrfmt `--check` is clean on the regenerated tcyr.
+- **Hardware:** pi and cass, for the rows above; ecb and ach were not used. The compiler's self-host on the hosts was
+  not run. TP-4's row runs on x86_64 Linux under the fake agnos kernel; agnos itself is no host.
+- **The filed repros, verbatim:** reproduction 1 exits 33 (139 on 6.7.24), reproduction 2 gives 4 with `_tp_clear`
+  gone, and the yantra one traces `sc 0 5`, `exit 5`.
+
+### sigil 3.14.10: every asm block keeps Win64's nonvolatile registers; the same in lib/atomic.cyr and lib/cpuid.cyr (lane sigil, wave 2)
+
+Lane sigil, wave 2 (branch `l680-sigil`, cut from `b6e3637f0`; head `4bf36147d`, merged `ac6d4b16f`), seven commits: the
+refold (SG-2), two finds met in passing (SG-1, SG-3) and four review fixes; the integration's `5627e8d89` is the lane's named
+patch (SG-4). A fold fix, made at the fold's source: sigil `be7bd57` (its pin, cyrius 6.7.22 -> 6.7.24), `d84bf48` (the fix
+and its row) and `c8a1901` (release 3.14.10), on sigil's `main`. One agent default applies, a15 (the coordinator's,
+2026-12-20), not the user's decision: sigil's asm blocks keep Win64's nonvolatile registers on PE, and the PE float class
+keeps refusing an interval that holds a call (R2's rule), because letting one hold a call would narrow what inline asm may
+write on Windows, which stays the user's call. No language change: nothing stops compiling, the asm fixes leave every
+System V output byte-identical, and SG-3 changes `lib/io.cyr`'s code on every target. `build/cycc` is unchanged at the
+lane's head, 2,566,664 B: `lib/atomic.cyr` is in its include chain, and its System V arm did not change.
+
+#### SG-1 — `chrono_tz_set_id.tcyr` names a second group chgrp cannot give as a SKIP (lane sigil, commit 5e1f4dbad)
+
+- **Was:** in a user namespace that maps only the caller's ids (`unshare --user --map-current-user`, how this release's lanes
+  run corpus loops), `id -G` lists every other group as the overflow gid 65534. The test chose it as its second group, chgrp
+  answered EINVAL and row C failed (exit 1, `FAIL: C (the second group)`), which turned `bounds_mode_corpus.sh` row R red
+  there.
+- **Then (this commit alone; SG-1r replaced it before the lane's head)** a chgrp failure read as the named SKIP "C2 this
+  runner cannot give the copy its second group (chgrp refused)". Outside the namespace the test was unchanged, 7 passed.
+- Test only. The review found that it skipped every chgrp failure (SG-1r).
+
+Met while running the sigil-named gates; no issue file.
+
+#### SG-2 — sigil 3.14.10: on Windows every asm block in `lib/sigil.cyr` keeps the caller's nonvolatile registers (a15) (lane sigil, commit 262f0effb)
+
+- **Was:** Win64 makes a callee hand back xmm6 - xmm15, rbx, rbp, rdi, rsi and r12 - r15. Through sigil 3.14.9 these blocks
+  wrote some of them and put none back: the SHA-NI compress and the PCLMULQDQ GHASH multiply wrote xmm6, xmm7, rdi and rsi;
+  the AES-NI block encrypts and `_nmul64` wrote rdi and rsi; the three CPUID probes wrote rdi. The SHA-NI block's header said
+  "All XMM registers are caller-saved in System V x86-64 — clobber is safe". So a C or Windows caller (a host program, a
+  callback) of a cyrius fn that reached `sha256`, `hmac_sha256`, AES-GCM or the big-integer multiply on PE got its own
+  registers back changed. No cyrius caller saw it: cyrius code keeps no value in rdi or rsi across a call, and since 6.8.0
+  R2 the float class keeps no float local in xmm6+ across one.
+- **Now (agent default a15, the coordinator's, 2026-12-20)** each block saves what it writes under `#ifdef
+  CYRIUS_TARGET_WIN`. It pushes the general registers, keeps all 128 bits of xmm6 and xmm7 in 32 bytes below them, and
+  restores them last, after its scrubs, so the caller gets its own values back, never the digest or H. `_nmul64` carries
+  out_lo / out_hi in r8 / r9 there instead (volatile on both ABIs), so its hot path has no stack traffic.
+- **The sweep:** every `asm {` block in sigil's `src/`, five files. There is no SHA-1 NI path and no SHA-512 NI path.
+
+| block | writes a Win64-nonvolatile register | 3.14.10, under `CYRIUS_TARGET_WIN` |
+|---|---|---|
+| `sha_ni.cyr` `_sha_ni_cpuid_max_basic`, `_sha_ni_cpuid_probe` | rdi (rbx was already pushed) | push / pop rdi |
+| `sha_ni.cyr` `_sha_ni_compress_one` | rdi, rsi, xmm6, xmm7 | push rdi, rsi; `sub rsp, 32`; movdqu both xmm; restored after the scrub |
+| `aes_ni.cyr` `_aes_ni_cpuid_probe` | rdi (rbx was already pushed) | push / pop rdi |
+| `aes_ni.cyr` `aes256_encrypt_block_ni`, `aes128_encrypt_block_ni` | rdi, rsi | push / pop |
+| `aes_gcm.cyr` `_ghash_clmul_absorb` | rdi, rsi, xmm6, xmm7 | as the SHA-NI compress; restored after the clearing |
+| `mul64.cyr` `_nmul64` | rsi, rdi | out_lo / out_hi in r8 / r9 |
+| `mul64.cyr` `_nmul64_hi`; `crypto_scratch.cyr` `_sigil_tp_base` (x86, Linux only; aarch64) | none | unchanged |
+
+- **Byte-identical off PE:** sigil's `programs/smoke.cyr` (`CYRIUS_DCE=0`) compares equal before and after on x86_64 and
+  aarch64 ELF, and a program on `lib/sigil.cyr` compares equal between the 3.14.9 and 3.14.10 bundles for x86_64 and aarch64
+  ELF and x86_64 and arm64 Mach-O. The PE build changes, and both new sequences are in it.
+- **Unchanged:** the PE float class still refuses an interval that holds a call (R2's rule, a15).
+- **Measured** with the new row (sigil's own row gives the same numbers):
+
+| target | 3.14.9's blocks | 3.14.10 |
+|---|---|---|
+| PE under wine (Ryzen AI 9 HX PRO 370: SHA-NI, AES-NI, PCLMULQDQ) | rc 11, 19 passed / 11 failed: the rows through the SHA-NI or GHASH path (`sha256`, the compress, hmac, gcm, GHASH) 0x1803 (xmm6, xmm7, rsi, rdi), the AES blocks and `_nmul64` 0x1800, the CPUID probes 0x1000; the control green | 30 / 0 |
+| cass (Windows, Celeron J4125, SHA-NI) | rc 11, the same 11 rows and values | 30 / 0 |
+| x86_64 Linux, ach (i7-7820HQ: AES-NI, no SHA-NI) | — | 9 / 0, 1 skipped (not PE) |
+| qemu-aarch64, pi, ecb | — | 6 / 0, 3 skipped |
+
+- **Rows:** `tests/tcyr/crossos/sigil_asm_keeps_win64_nonvolatile.tcyr` (new; SG-2r renames it). `_nv_set` stores the caller's
+  xmm6 - xmm15, rbx, rsi, rdi and r12 - r15 and loads a mark into each; the call under test is the next statement; `_nv_get`
+  reads them back and restores the caller's. The row fns keep no local, so the register picker cannot hand rbx to one between
+  the two calls. V (every target): each block's value against its published vector (FIPS 180-4, RFC 4231, the GCM spec, FIPS
+  197). W (PE; a named SKIP elsewhere, and where the CPU lacks the feature): a control row, one row per block, and `sha256`,
+  `hmac_sha256` and `aes_gcm_encrypt`. In sigil: `tests/tcyr/win64_nonvolatile.tcyr` (new); the suite 7,391 / 0 across 154
+  files, fuzz 77 / 0. cx refuses the sigil bundle by name, so the row is never built for it.
+- **The fold:** sigil `be7bd57` moved its pin to 6.7.24 (`cyrius deps --relock`, 41 rows verified, six stdlib hashes changed);
+  `c8a1901` regenerated the 15 dist bundles with `cyrius distlib --all` on 6.7.24 (no sidecar changed). `lib/sigil.cyr` is
+  `c8a1901`'s `dist/sigil.cyr` byte-identical (sha256 `c9fcf00c…217762`). sigil's CI, run isolated at `c8a1901` by `sibci`
+  with SG-2r2's classifier: rc=0, ok=19, fail=0, skip=1; the skip is the Constant-time census step, whose `sudo apt-get`
+  cannot run there, and the census run by hand at `c8a1901` matches its reviewed counts (x86_64 97 functions, aarch64 99).
+  No answer, signature or bundle requirement changes, and no public fn is added or removed (the api-surface snapshot is
+  untouched). `docs/ecosystem.md`'s row reads `(refold v6.8.0, sigil 3.14.10 @ c8a1901, 2026-12-20, pin 6.7.24)`, README's
+  fold line `sigil 3.14.10`, and `float_registers_win64_nonvolatile.tcyr`'s call-row comment no longer says sigil's block
+  writes xmm6 / xmm7.
+
+Closes [2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md](docs/development/issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md).
+
+#### SG-2r — `lib/atomic.cyr` and `lib/cpuid.cyr` keep Win64's rdi (lane sigil, review fix, commit 51250257e)
+
+- **Was:** the same root cause in cyrius's own `lib/`. `atomic_cas` / `atomic_fetch_add` (`lib/atomic.cyr`) and
+  `_simd_cpuid_probe` / `_simd_xcr0_probe` (`lib/cpuid.cyr`) loaded their pointer into rdi and did not put it back, so on PE
+  a C or Windows caller of a cyrius fn that reached one got rdi back changed. The allocator's lock takes `atomic_cas` once a
+  thread runs; the probes are behind `lib/math.cyr`'s and `lib/simd.cyr`'s CPU checks.
+- **Now** their PE arms hold the pointer in rdx (the atomics) or r8 (the probes, since cpuid and xgetbv write rdx), volatile
+  on both ABIs. The System V arms are byte-identical (the encodings checked with llvm-mc). With this, no `lib/` asm block
+  writes a Win64-nonvolatile register on PE.
+- `lib/atomic.cyr` is in the compiler's include chain (`src/main.cyr` -> `lib/alloc.cyr` -> `lib/atomic.cyr`): `build/cycc`
+  is still the fixpoint (cmp), and seed-derive is OK. The PE compiler's allocator lock calls `atomic_cas`, so its own bytes
+  change with the PE arm.
+- **Rows:** the crossos row is renamed `tests/tcyr/crossos/lib_asm_keeps_win64_nonvolatile.tcyr`, with W8 rows for the four
+  fns on the same harness and V7 / V8 value rows. With the old `lib/atomic.cyr` and `lib/cpuid.cyr` the four W8 rows are red,
+  0x1000 (rdi) each: 41 passed / 4 failed (rc 4) under wine and on cass. Now 45 / 0 on both; x86_64 ELF and ach 14 / 0, 1
+  skipped; qemu-aarch64, pi and ecb 10 / 0, 4 skipped. Built with the old and the new `lib/`, the row is cmp-identical for
+  x86_64 ELF, x86_64 Mach-O and aarch64 ELF. `docs/ecosystem.md`'s sigil row names the renamed file.
+- ⚠ Beyond a15's text, which names sigil's blocks: the review's must-fix, under the same issue.
+
+Review of [2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md](docs/development/issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md).
+
+#### SG-2r2 — `sibci` / `run_ci` name a step whose sudo is not setuid as a SKIP (lane sigil, review fix, commit 245e5f920)
+
+- **Was:** `programs/folds/ci_steps.cyr` named a step SKIP only when sudo asked for a password. Inside `unshare --user`, how
+  this release runs corpus loops, sudo is not setuid root and says so in other words, so sigil `c8a1901`'s Constant-time
+  census step (`sudo apt-get install binutils-aarch64-linux-gnu`) read FAIL and `sibci` answered rc=1 fail=1, where the 3.14.9
+  lane got skip=1.
+- **Now** `_ci_sudo_refused` matches sudo's own three wordings: "sudo: a password is required", "must be owned by uid 0 and
+  have the setuid bit set" and "sudo.conf is owned by uid" (both namespace lines measured on anshan). A bare "should be 0"
+  would turn a test step's own failure message into a SKIP, so it is not matched. Re-run at `c8a1901`: `sigil @ c8a1901 (pin
+  6.7.24): rc=0 ok=19 fail=0 skip=1`.
+- **Rows:** `dev_helpers_match_golden.sh`'s run_ci / sibci axis. The stand-in fold gains a step that prints the namespace
+  refusal (SKIP) and one whose failure reads "exit status should be 0" (FAIL); the run_ci list / list_release / run goldens
+  and sibci's run golden carry the two lines (sibci: ok=12 fail=8 skip=2). Two mutations, each RED: the classifier back to
+  the password line alone, and a bare "should be 0" match. Gate PASS, 22 axes. Tools only.
+
+Review of the fold CI run for [2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md](docs/development/issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md).
+
+#### SG-3 — `file_read_whole*` reads a Linux sysctl file whole (lane sigil, commit 47516ba3a)
+
+- **Was:** `_io_read_whole`, behind every `file_read_whole*`, read ONE byte into a local before it grew a full buffer (or
+  made a first one). A Linux sysctl file (`/proc/sys/kernel/overflowgid`, `pid_max`, ...) reports no size and answers end of
+  file to every read past offset 0: `dd bs=1` of overflowgid prints "6", `bs=3` "655" (kernel 7.3.9). So
+  `file_read_whole("/proc/sys/kernel/overflowgid")` answered "6", length 1, for "65534\n", and a reused 3-byte
+  `file_read_whole_into` buffer answered "655", both silently.
+- **Now** the local read is 4 KiB, and a source with no size starts with it even into a caller's buffer under 4 KiB, so the
+  value arrives whole in the first read. The allocations are unchanged: a regular file takes one buffer of its size + 1, an
+  empty file the 1-byte buffer, a pipe of 8,192 bytes 4,097 + 8,193; -EFBIG and -EISDIR allocate as before.
+- **Rows:** `crossos/io_read_whole_sysctl.tcyr` (new): S1 overflowgid and S2 pid_max, read fresh, equal one 4,096-byte read
+  at offset 0; S3 overflowgid into a reused 3-byte buffer is the whole value. With the old `lib/io.cyr` rc 8 (S1 and S2 length
+  1, S3 3); now 16 / 0 on x86_64, qemu-aarch64 and pi, and a named skip on PE (wine), cx, ach and ecb. Mutation: the
+  reused-buffer start removed turns S3 RED (length 3). The other `file_read_whole` tests give what they gave with the old
+  `lib/io.cyr`, and `read_whole_heap`, `manifest_read_whole_file`, `cli_pe_file_size_and_sibling_tools`,
+  `distlib_owner_rule_shared` and `distlib_deps_sidecar` PASS under `sh` and `bash -eo pipefail`. The 6.7.19 "one byte into a
+  local" comments say 4 KiB.
+
+Met while writing SG-1r, which reads the overflow gid; no issue file.
+
+#### SG-1r — `chrono_tz_set_id.tcyr` never picks the overflow gid, and a chgrp failure is a FAIL again (lane sigil, review fix, commit 554078977)
+
+- **Was, in SG-1 alone (never shipped):** every chgrp failure was a SKIP, so a real member group refused, an `exec_vec`
+  regression or a 127 from a missing `/usr/bin/chgrp` skipped C2 and C3 in silence; and a dead `assert_eq(cg, 0, ..)` stood
+  in the branch where `cg` was 0.
+- **Now** `si_group()` never picks the gid `/proc/sys/kernel/overflowgid` names (65534 where that cannot be read; read
+  through `file_read_whole`, whole since SG-3), so the namespace reads the existing "C2 this user has no second group" SKIP,
+  and `assert_eq(exec_vec(a), 0, "C (the second group)")` is a FAIL again, as in 6.7.24. The header names the case: "no second
+  group (or only the unmapped overflow group: a user namespace)".
+- **Rows:** the test itself. In the namespace rc 0, 3 passed and 1 skipped (C2 named); on the host 7 passed (C, C1 - C3); pi
+  7 / 0, ach and ecb 6 / 0 (no AT_SECURE row). Mutation: the overflow-gid skip removed gives rc 1 in the namespace, "FAIL: C
+  (the second group) (got 1, expected 0)". Test only.
+
+Review of SG-1; no issue file.
+
+#### SG-2r3 — the row says what its SHA-NI row calls, and which rows are regression rows (lane sigil, review fix, commit 4bf36147d)
+
+- The SHA-NI row's comment said "the compress itself ... the block alone between the marks" and its W5 label named
+  `_sha_ni_compress_one`, but `row_sha_compress` calls `_sha_ni_blocks` (`_sha_ni_init()` and one `_sha_ni_compress_one`).
+  The comment and the label name `_sha_ni_blocks` now (its init and one block, no padding). The header says that V, the W0
+  control and every "under the harness" value row are regression rows (green with 3.14.9 and the old `lib/` too), and that
+  the "keeps them" rows are the RED-before ones (the 11 with 3.14.9's sigil, the four W8 with the old `lib/`).
+- Comments and one label only: x86_64 ELF 14 / 0, 1 skipped; PE under wine 45 / 0.
+
+Review of [2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md](docs/development/issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md).
+
+#### SG-4 — two WHY comments name sigil 3.14.10 (lane sigil's named patch, at the integration, commit 5627e8d89)
+
+- `src/backend/common/runtime.cyr` (the `EFREG_CALLEE_SAVED` / `EFREG_SAVES` note) and `src/frontend/parse/fn/body_pass.cyr`
+  (the `_fr_pick` ⛔ paragraph) said `lib/sigil.cyr`'s SHA-NI block "writes xmm6 / xmm7" on Win64. They say it did until
+  sigil 3.14.10, and `body_pass.cyr` that a program's own asm may write them. The rule they explain is unchanged: on PE an
+  interval holding a call is still refused (a15).
+- Comments only: the compiler's bytes are unchanged, and the integration's fixpoint and seed-derive cover it as a `src/`
+  change. The patch went through the integration because lane perf owned `body_pass.cyr`.
+
+Met in [2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md](docs/development/issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md).
+
+#### sigil lane — the lane gate
+
+Head `4bf36147d`. The review raised four must-fix items (SG-2r, SG-2r2, SG-1r, SG-2r3); SG-3 was met while writing one. No
+issue was filed or staged.
+
+- **Fixpoint:** `build/cycc` -> c1 -> c2 -> c3 gives c2 == c3 == `build/cycc` (cmp), 2,566,664 B, unchanged. **Seed-derive:**
+  OK, "build/cycc is machine-derivable from the 29024-byte seed", after SG-2r and again on the final tree.
+- **check.sh: NOT run on the lane;** the integration runs it.
+- **Gates:** 87, each alone in its own PID namespace, under `sh` and `bash -eo pipefail`: every gate that names a changed fn
+  or file (`atomic_cas`, `atomic_fetch_add`, `_simd_cpuid_probe`, `_simd_xcr0_probe`, `_io_read_whole`, `file_read_whole`,
+  `ci_steps`, `sibci`, `run_ci`, sigil, `chrono_tz_set_id`, the rows, README, `docs/ecosystem.md`), the two edited gates
+  (`read_whole_heap`, `dev_helpers_match_golden`), `tcyr_epilogue_shape` (934 `.tcyr`, floor 922) and
+  `removed_symbol_census`; the two serial gates (`sync_mutex_three_state`, `gates_verdict_under_pipefail`) alone. Among them
+  the fold gates: `fold_table_matches_vendored` (13 rows, 13 README pairs), `folds_agnos_parity` (13 / 13),
+  `pe_no_raw_syscall_bytes`, `tls_sigil_include_warning_free`, `lint_reports_unparseable`, `cx_crossos_rows_run` (157 / 157).
+  All PASS but `linux_auxv_without_proc`, exit 77, a named SKIP (row V4c: no setpriv, or no subordinate ids for `unshare
+  --map-auto`, on anshan; every row that ran passed). `cx_crossos_rows_run` read 156 / 157 on a first run: the lane's runner
+  had started its `sh` and `bash` runs at once in two PID namespaces sharing one TMPDIR, so row R24 drew the other run's
+  pid-based scratch names. Run alone, 157 / 157 under both. The api-surface check matches its snapshot (6,919 public fns).
+- **Per-file exit codes:** the five `.tcyr` the lane added or changed (`chrono_tz_set_id`, `float_registers_win64_nonvolatile`,
+  `io_read_whole_heap`, `io_read_whole_sysctl`, `lib_asm_keeps_win64_nonvolatile`) on x86_64 ELF, qemu-aarch64, cx (cxvm) and
+  PE (wine): all exit 0 but one expected case, cx refusing `lib_asm_keeps_win64_nonvolatile` at compile time, naming
+  `lib/sigil.cyr` as outside its scope, as the header says.
+- **Hardware:** cass ran the old and new `.exe` for the 11 W rows and the four W8 rows; ach, ecb and pi ran the crossos
+  rows. Scratch removed on all four. The compiler's self-host on the hosts was not run; the PE compiler's bytes change with
+  SG-2r, and release-gate step 4 runs it on cass.
+- **The fold:** `sibci` at sigil `c8a1901`, re-run by the integration: rc=0, ok=19, fail=0, skip=1 (the constant-time census
+  needs sudo). `lib/sigil.cyr` is byte-identical to `c8a1901`'s `dist/sigil.cyr`.
+- **Older than the lane** (the same with the base `lib/io.cyr`): under qemu-aarch64, `io_rw_over_int_max`'s 11 child-pipe rows
+  read 127 (qemu-user starts no child there); under cxvm in the lane's namespace, `system_programs_not_from_cwd`'s
+  `exec_cmd("exit 3")` reads 127.
+
+### `+%` on a struct, word arithmetic before a comparison, `*p` forwarded in a generic, `*q` of a struct handle, `*t` of an inline struct (lane typing3, wave 2)
+
+Branch `l680-typing3` (cut from `b6e3637f0`; head `d12b2bf0c`, merged `b5c6db88c`), 15 commits of the lane's own: seven
+bites in three units (T6: TR-1, TR-2; T7: TR-3, TR-4; T8: TR-5 – TR-7) and eight review fixes. It closes three issue
+files, the typing lane's finds of 2026-12-20: `*q` of a struct handle, a store through a `Str` handle, and `*t` of an
+inline `Str`. TR-1 – TR-3 lift false refusals older than 6.8.0 that typing's wave 2 listed as blocked (T3, T4); they
+have no issue file. TR-4 was met beside TR-3 and never filed.
+
+No rule here is the user's decision but TR-4's, 6.7.14's D24 (a) (the user's, 2026-10-16: the wrap is transparent).
+a17 – a22 are agent defaults, the coordinator's of 2026-12-20, each a fork that can still be turned; with them a27
+(a20's and a21's further refusals, a22 not judged under `--syntax-only`) and a29 (a carrier pointer's value, a
+carrier's `*b.v`) are kept. The three issue files asked for the user's decision; they were answered by a20, a21 and
+a22. Where what shipped goes past a default's text:
+- a18 names a comparison after the value; any operator after it is word arithmetic, so are `!q` and `~q`, and so is an
+  operator's struct result after an integer one;
+- a19 names `*p` of a `*T`; `**pp` of a `pp: **T` forwards T too;
+- a20 names a struct destination; a handle of 1..7 bytes reads its own bytes in an untyped `var x = *q;` too;
+- a22's text says `*t` crashes; where t's first field holds an address it read the pointee, and it stops compiling;
+- `**(&q)` and `**(&t)` are `*q` and `*t` (6.7.13's `*(&n)` is n), refusals included (TR-5r2).
+
+cycc 2,566,664 → 2,575,080 B at the lane's head (+8,416: TR-3 +4,096 of section padding, TR-5 and TR-6 +96, TR-7
++4,224); the unreachable-fn note 82 throughout. No heap, IR or backend change. The guide and ecosystem-migration.md
+§ 6.8.0 carry each rule in the commit that made it.
+
+#### TR-1 — `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do (lane typing3, commit d1a294edc)
+
+- **Fixed (agent default a17, the coordinator's, 2026-12-20; a false refusal older than 6.8.0, 6.7.17's D111).** With
+  `fn H_add(x: H, y: H): H` and `H` over 8 bytes, `var r: H = h +% h;` was refused
+  `` a struct value cannot be used as an integer - 'h' is the struct 'H' `` where `h + h` compiles; an 8-byte struct's
+  `s +% s` always compiled. D111's word-slot judge (`_sop_ctx`) counted only `+ - * /` (tokens 6 – 9) as dispatching,
+  where the parse dispatches `+% -% *%` (113, 116, 119) too: the guide calls them an alias for the bare operator. The
+  judge now asks the parse's own set, `_is_op_dispatch_tok`; there is no second copy. rc 1 → rc 0, exit 42, on x86_64,
+  aarch64 (qemu), cx (cxvm) and PE (wine).
+- **Compiles now and calls the operator fn:** `-%` and `*%`; in an assignment, a by-value argument, a by-value
+  parameter's, a method's or a call's result, `(h)`, a global, `*ph`, a struct-typed field; at 16 bytes, on a generic
+  struct, in chains (`h +% h *% h`, `h -% h +% h`), `(h +% h).a`, `(h +% h).me()`, `return x +% y;` from a struct fn, a
+  generic's `var r: T = v +% w;` at T = H, a closure.
+- **Still refused, in other words:** in a word slot (`if (h +% h)`, `return h *% h;` from a `: i64` fn, `h +% h == 1`,
+  `h *% h % 2`) the message names the operator fn, in a11's and 6.7.23's words
+  (`` a struct value cannot be used as an integer - 'H_add' returns the struct 'H' ``), where it named `h`. A top-level
+  16-byte `var rp: P = gp +% gp;` is refused as `gp + gp` is: a struct result needs a fn's frame. `+| +? -| -? *| *?`
+  do not dispatch and keep their refusal.
+- Nothing stops compiling. Measured: 0 of 1,442 files change on x86_64, aarch64, cx and PE, and 0 of the 12 folds'
+  1,020 sources. Self-compile +1,201,457 executed instructions (+0.022 %): the `_is_op_dispatch_tok` call per factor
+  that a binary operator follows.
+- **Rows:** new gate `struct_operand_binding.sh` W0 – W5, WA (new `crossos/struct_wrapping_operator_dispatch.tcyr`, 28),
+  WK1 – WK5 (WK5, `h +| h`, a regression row), on four legs: RED 44 on the lane's base. Mutant M-OB1 (the 6 – 9 test
+  back) killed. The tcyr is 28 / 28 on pi, ecb, ach and cass.
+
+No issue file (typing's T3 met it beside a11).
+
+#### TR-2 — a struct operand after an integer one is word arithmetic whatever operator follows (lane typing3, commit 039200b0d)
+
+- **Fixed (agent default a18, the coordinator's, 2026-12-20; a false refusal older than 6.8.0, 6.7.17's D111).** With `q`
+  a struct over 8 bytes, `if (1 + q == 22)`, `if (x + q < 50)`, `if (x * q == 21)`, `if (1 + q.me() == 22)` and
+  `if (-q == 1)` were refused `` a struct value cannot be used as an integer - 'q' is the struct 'Q' `` (*'Q.me'
+  returns …* for the method), where `if (x + q)` and `y = 1 + q;` compiled. D111's judge read the token after a value
+  with no precedence and took q for the comparison's left operand; q is the right operand of the tighter `+`, which is
+  word arithmetic by D111's written carve-out. rc 1 → rc 0, exit 42, on x86_64, aarch64 (qemu), cx (cxvm) and PE
+  (wine).
+- **The value is the word `y = 1 + q;` reads:** q's first word (q.a = 5 gives 6), a call's or an operator result's first
+  word (`1 + q.me()` 22, `x + h * h` 43); a captured q in a closure reads the capture's word, as `t = 1 + q` does there.
+  It is not q's address, which the brief's note said. No code generation changed: each shape gives its split spelling's
+  value.
+- **⚠ Beyond a18's text,** which names a comparison after the value: any operator after it, `x + q & 3` (`(x + q) & 3`),
+  `x * q % 4`, `21 == q && ok`, `x - q || 0`; `!q == 0`, `~q == -22`; and an operator's struct result after an integer
+  one, `x + h * h == 43`. In a fn, a closure, a generic's instance and at top level.
+- **Still refused, q the next operator's own left operand:** `q == 1`, `(q) == 1`, `x + q % 2`, `x == q % 2`,
+  `q.me() < 1`, `x + h * h % 2` (6.7.23's words), `q && 1`; and `x * *q % 2`, judged at the dereference (TR-7 re-words
+  it).
+- New `_sop_prec`: the value belongs to the operator before it when that is a unary `-` / `~` / `!` (a `-` after a token
+  that ends no operand, `_tok_opnd_end`) or a binary operator whose tier (`_sop_lvl`, read from `_gz_bin`) is at least
+  the next one's; a prefix `*` / `&` keeps the old test. It is asked only once the value is a struct over 8 bytes, in
+  `_sop_rchk` and `_sop_lchk`.
+- Nothing stops compiling. Measured over TR-1 and TR-2 together: of 1,444 files on four targets none changes but the
+  two new `.tcyr`, and 0 of the 12 folds' 1,020 sources. Self-compile -272 instructions against TR-1. A first cut, the test before the struct test, cost +6.6M (+0.12 %);
+  keeping `e` live in `_sop_rchk` cost +0.49M though the branch never ran.
+- **Rows:** `struct_operand_binding.sh` P1 – P10 (the five filed shapes first), PA (new
+  `crossos/struct_word_arithmetic_precedence.tcyr`, 48), PK1 – PK8 (regression rows), on four legs: RED 44 on TR-1's
+  tree. Mutants M-OB2 – M-OB7 each killed by its named row. The tcyr is 48 / 48 on pi, ecb, ach and cass.
+
+No issue file (typing's T3 met it).
+
+#### TR-3 — a dereference of a pointer to `T` forwards `T` in a generic, as a `T`-typed name does (lane typing3, commit 0226d02b5)
+
+- **Fixed (agent default a19, the coordinator's, 2026-12-20, with a29; a false refusal older than 6.8.0, 6.6.10's forward
+  readers).** `fn gg<T>(h: *T): i64 { return rdb(*h) + 40; }` with `fn rdb<T>(x: T): i64 { return x.z; }` was refused at
+  gg's definition, called or not, `` generic 'rdb' has no i64 (or other scalar) instance ``, even when every call passed
+  a `*H`. The stub scan's forward readers (`_gs_arg_named`, `_gs_carries`, `_gs_cbind`) took a value of T only as a
+  T-typed name or a carrier's T field, so gg kept its i64 base. A new reader, `_gs_dref`, takes a dereference to a
+  value of T. With `H` 24 bytes (z = 2) `gg(&h)` returns 42 on x86_64, aarch64, cx and PE; rc 1 before.
+- **Taken:** `*h`, `(*h)`, `*(h)`, in any wraps, of an `h: *T` parameter or a `var p: *T`; `*b.v`, `(*b.v)`, `*(b.v)`,
+  `*pb.v` of a carrier's `v: *T` field (a29); in a direct position (`rdb(*h)`, `k.pick(*h)`), a carrier position
+  (`gx(*h)`, `gx(mk1(*h))`) and a `: U` call's typing (`var r = idt(*h); r.z`); and in a carrier position a carrier
+  pointer's value, `gx(*pb)` and `var r = gvb(*pb);` with `pb: *Box<T>` (a29). **⚠ Beyond a19's text:** `**pp` of a
+  `pp: **T`, k stars of a name declared with k stars and then T.
+- A call that passes a pointer to a scalar (`gg(&v)`, `gg<i64>(&v)`) and `&gg` are refused naming gg, with the note
+  `'gg' forwards its type parameter to 'rdb'` at `rdb(*h)`; before, gg itself was refused.
+- **Still refused at the definition (no value of T):** `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`), `*b.v` of a
+  `v: T` field, `*h + 0`, `*y` of an untyped `var y = h;`.
+- Nothing stops compiling, and no program that compiled changes: 5,780 compiles on four targets and the 12 folds' 1,020
+  sources, 0 change but the new tcyr. Self-compile unchanged (5,410,254,338 → 5,410,254,163 instructions). 400
+  generics of ten `rdb(*h)` forwards compile in 302.6M instructions, their `var y: T = *h; rdb(y)` spelling in 283.6M.
+- **Rows:** `paren_field_access.sh` GPD1 – GPD5 (they pinned the refusal; re-pinned to 42), GDR0 – GDR12, GDRA (new
+  `crossos/generic_deref_forward.tcyr`, 19), GDK1 – GDK6 (regression rows), on four legs: RED 80 on TR-2's tree.
+  Mutants M-DR1 – M-DR6 killed; M-GW9 re-anchored to GDK3, since its old killer GPD1 now runs. The tcyr is 19 / 19 on
+  pi, ecb, ach and cass.
+
+No issue file (typing's T4 met it).
+
+#### TR-4 — `*(b).v` is `*b.v`: a chain after a head in parentheses is a pointer source as unwrapped (lane typing3, commit d84e6b70a)
+
+- **Fixed, and ⚠ Changed (6.7.14's D24 (a), the user's, 2026-10-16: the wrap is transparent; met beside TR-3, older
+  than 6.8.0).** The typed-pointer reader that every dereference, pointer source and `Str` handle consumer asks
+  (`_hl_pchain`) read a chain only from a name or a call. With `v: *H`, the wrapped spellings of `b.v` — a `(b)`,
+  `((b))`, `(*pb)` or `(pb)` head — were an untyped word. Of 23 shapes in four spellings, 16 differed from `b.v`:
+  - `var y: H = *(b).v;`, `take(*(b).v)`, `*((b).v + 0)`, `*((b).v)` and `**(b).pp` (`pp: **H`) SIGSEGV'd;
+  - `y = *(b).v;` and `l = (b).v;` into an inline `H` stored one word, 49 for 42, the first with a false
+    `assigning non-pointer to typed pointer`;
+  - `(*(b).v).z`, `*(b).v = g;` and `return *(b).v;` were refused;
+  - `*(w).s` of a `Str` field bound its data pointer (a length 0 for 2);
+  - `rdb(*(b).v)` in a generic bound i64.
+
+  Each now behaves as its unwrapped spelling: verdict, value and words, with the name as spelled.
+- **⚠ Stops compiling, as `b.v` does:** `takeq((b).v)`, a `*H` into a `*Q`
+  (`` cannot pass '(b).v' to a parameter of a different struct type in a call to 'takeq' ``), and `var y: Q = *(b).v;`
+  (`` cannot copy '*(b).v' into a variable of a different struct/vector type: 'y' ``). The lane cites 6.8.0's D1 (the
+  user's, 2026-12-20) beside D24 (a); D1's text is a 16-byte field in a word slot, and these two follow from D24 (a).
+- `_hl_ppchain` reads a head `( X )` as `_pf_ty` types it, then its steps; `_hl_cw` (a `**` field's step) and
+  `_hl_psrc` (a `*T` assignment source) let such a head through; `_pf_ty` reads a head in parentheses once, where it
+  read it twice per level of nesting.
+- No file of the repo or the 12 folds changes (5,780 compiles, 1,020 fold sources): a corpus blind spot, which the new
+  tcyr fills. Self-compile +934,925 executed instructions (+0.017 %): `_hl_cw`'s guard +201K, `_hl_psrc`'s +131K, the
+  rest `_hl_pchain`'s heads that are no name. A first cut cost +1.45M.
+- **Rows:** `paren_field_access.sh` PD1 – PD11, PDA (new `crossos/paren_chain_pointer_source.tcyr`, 20), PDK1, PDK2, on
+  four legs: RED 60 on TR-3's tree, 157 rows after. Mutants M-PC1 – M-PC4 killed. The tcyr is 20 / 20 on pi, ecb, ach
+  and cass.
+
+No issue file (met beside TR-3).
+
+#### TR-5 — `*q` of a struct handle is the struct q points at, as `*p` of a `*P3` is (lane typing3, commit dbbf639a6)
+
+- **Fixed, and ⚠ Changed (agent default a20, the coordinator's, 2026-12-20, a13 extended to every struct handle; with
+  a27; older than 6.8.0).** A struct handle — `var q: P3 = alloc(24);`, a pointer-mode global, a closure's capture of
+  one — is typed `P3`, not `*P3`, so `*q` read the record's first word and each struct slot took that word as the
+  record. The filed repro, `var l: P3 = *q;`, exited 139 and exits 42 on x86_64, aarch64 (qemu), cx (cxvm) and PE
+  (wine).
+- **Each read now behaves as `*p` does,** in a fn, a closure, a generic's instance and at top level (the declaration
+  zone and after a statement): `l = *q` gave 12 with a false `assigning non-pointer to typed pointer`; `o.s = *q`
+  stored the word; `sz(*q)` and `*q + l` (`P3_add`) SIGSEGV'd; `return *q;`, `O { *q, 1 }`, `(*q).y` and `*(*n).p` were
+  refused. Over 15 operand kinds and 33 positions, every read position of the five handle kinds (a local, a bound
+  handle, a handle assigned later, a global, a capture) equals `*p` of a `*P3`; before, 22 of 24 positions each gave
+  139, 10 or a refusal.
+- **⚠ Beyond a20's text,** which names a struct destination: a handle of 1..7 bytes reads its own bytes in an untyped
+  `var x = *q;` too, where it read 8, past the record (a 4-byte handle over `0x2300000007`: `x >> 32` was 35, now 0).
+  An untyped `var x = *q;` of a larger handle keeps the first word, as `*p` does.
+- **⚠ Stops compiling (a27), as for `*p`:** `*q` into another struct, `var l: P2 = *q;`
+  (`` cannot copy '*q' into a variable of a different struct/vector type: 'l' ``; it SIGSEGV'd), and `*q` in a word
+  slot, `if (*q)`, `*q % 2`, `*q == 1` and `y = *q` into an untyped y
+  (`` a struct value cannot be used as an integer - '*q' is the struct 'P3' ``,
+  `` cannot assign 'y' from '*q', which is the struct 'P3' - declare 'y: P3' or bind a field ``). Through 6.7.24 those
+  read q's first field: `if (*q)` tested q.x, and `y = *q` gave it.
+- `_hl_dpsid`, the dereference typer every consumer asks, gains a handle arm, `_hl_hdl`: a13's `_hl_hstr`, then the new
+  `_hl_hst`. `_sci_star`, `_pf_ty`'s `*E` arm, `_deref_small` and `_hl_dstep` follow it. A zone `var W: P3 = *U;` of
+  `var U = mk3(10);` gives the call's refusal alone; a first cut added a second one in `Str`'s words.
+- Measured: 0 of 5,784 compiles on four targets change, 0 of the 12 folds' 1,020 sources. Self-compile unchanged.
+- **Rows:** new gate `struct_handle_deref.sh` H0 (the filed repro) – H10, HA (new `crossos/struct_handle_deref.tcyr`, 29
+  here), HK1 – HK4 (HK3, HK4 regression rows), on four legs: RED 60 on TR-4's tree. Mutants M-HD1 – M-HD7 killed;
+  M-HD6 first survived with `(*q).y`, which `_pf_value` reads, and is killed by `*(*n).p`. `inline_str_value.sh`'s
+  star_name_word, wrap_no_handle and zone_late_said_below re-anchored and killed.
+
+[docs/development/issues/archived/2026-12-20-deref-of-a-plain-struct-handle-into-a-struct-crashes.md](docs/development/issues/archived/2026-12-20-deref-of-a-plain-struct-handle-into-a-struct-crashes.md)
+
+#### TR-6 — a store through a struct handle is the store through a `*S` / `*Str` (lane typing3, commit 8a7bf09a1)
+
+- **⚠ Changed (agent default a21, the coordinator's, 2026-12-20, with a27; older than 6.8.0: a13 kept it).** a13 typed the
+  READ `*u` of a `Str` handle as a `*Str`'s, and kept every store THROUGH a handle on `_hl_dpsid_p`, which had no handle
+  arm. The store consumers (`_dst_struct`, `_dsr_judge`, `_dsr_untyped`, `_istr_dsdx`, `_istr_dsto`, `_istr_dsvc`) and
+  the write scan (`_deref_struct_at`) now ask `_hl_dpsid`, and `_hl_dpsid_p` is gone: one typer.
+- **Through a `Str` handle** — a local, a parameter, a handle global, a `Str` field:
+  - **⚠ stops compiling:** `*u = t` with t a frame's inline `Str`. The filed repro stored t's data word under u's old
+    length, a header that reads past the string (exit 3, no message). It is one error at 4:92 on the four compilers,
+    as through a `*Str` (6.7.13's D7 (1)):
+    `` cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle ``;
+  - **⚠ computes something else, with no message:** `*u = gt` (an inline global) and `*u = *p` (`p: *Str`) store the
+    address, as through a `*Str` (D7 (1), 6.7.16's D73); they stored the data word;
+  - `*u = mkq()` of another struct keeps its refusal, now in a `*Str`'s words (6.7.17's D18).
+- **Through a plain struct handle** (`var q: P3 = alloc(24);`) a store copies as through a `*P3`:
+  - `*q = l`, `*q = mk3(5)`, `*q = *p2` and `*q = GT` compile; they were refused as through an untyped pointer;
+  - **⚠ computes something else, with no message:** `*q = p2` and `*q = h2` copy the record p2 / h2 points at, where
+    they stored the pointer word into q's first field; a handle of 1..7 bytes stores its own bytes (`*q = 9` wrote 8);
+  - **⚠ stops compiling (a27):** `*q += 1`, `` compound assignment to the struct 'q' points at is refused ``; it added
+    to the first field. A struct of another type keeps its refusal, in `*p`'s words. `*q = 10` stores one word at most
+    `sizeof(S)` wide, as before.
+- Measured: 0 of 5,784 compiles change, 0 of the 12 folds' 1,020 sources; self-compile unchanged. The write scan's
+  line has no observable row (another arm already copies the argument); it keeps the scan reading what `_dlo_park`
+  dispatches on.
+- **Rows:** `struct_handle_deref.sh` S0 (the filed repro), S1a – S1c (a `Str` parameter, a handle global, a `Str`
+  field), S2 – S7, S8 (a regression row), the tcyr's run_stores / run_str (46 asserts), on four legs: RED 44 on TR-5's
+  tree; mutant M-HS1. `inline_str_value.sh` HSK1 – HSK3, which pinned the one-word store as kept, are re-pinned (RED
+  15), HSK1b keeps its untyped half (110); its store mutants re-anchored, store_through_judged retired as equivalent
+  (`_istr_dsvc` refuses first), store_through_checked added: 4 of 4 killed.
+
+[docs/development/issues/archived/2026-12-20-store-through-a-str-handle-stores-the-data-word.md](docs/development/issues/archived/2026-12-20-store-through-a-str-handle-stores-the-data-word.md)
+
+#### TR-7 — `*t` of an inline struct value is refused at its `*` (lane typing3, commit 32b5b7381)
+
+- **⚠ Changed (agent default a22, the coordinator's, 2026-12-20, with a27; older than 6.8.0).** `*t` of an inline struct
+  read t's first word as an address. The filed repro, `var w: Str = *t;` of `Str { "ab", 2 }`, bound the string's
+  bytes as a header and exited 139. It is one error at 4:75 on x86_64, aarch64, cx and PE:
+  `` cannot dereference 't': it is an inline struct value (struct 'Str'), not a pointer - use 't' itself, or '&t' for its address ``
+  (for a field, call or `*p` operand: `` … - use 'o.s' itself ``).
+- **Refused once, at the `*`,** for every inline struct value — a local or global declared from a struct value, a
+  by-value parameter, a closure's captured copy, a struct-typed field (`*o.s`), a call's, method's, operator's or
+  generic's struct result (`*mk3(10)`, `*(t + t)`, `*gid(t)`), `**p` of a `p: *P3`, at every size, 8 bytes included —
+  in a declaration, an assignment, an argument, a field store, a condition, a `return`, the declaration zone and a
+  store through it (`*t = 5`, `*t += 1`). A generic's `*v` at two struct instances says it once.
+- ⚠ Before, each faulted, read foreign memory or wrote there — except where t's first field holds an address: then
+  `*t` read the word it points at. `struct W { p: i64; }`, `var w: W = W { &g }; var x = *w;` gave g's 42 through 6.7.24
+  and stops compiling; `*w.p` and `load64(w.p)` give 42.
+- `x * *t % 2`, `return *t;` from a fn returning a struct over 16 bytes and `rdb(*t)` now give this refusal; they said
+  't' is the struct 'P3', `struct-return fn: return must be a bare local identifier`, and the generic's scalar-instance
+  refusal.
+- **Not judged (a27)** under `--syntax-only` (`cyrius lint`) or in a never-called generic's body, as 6.7.17's D111 is
+  not; a dead fn is parsed and judged. **Unchanged:** `*(&t)` is t; `*q` of a handle; `*a` of an untyped word;
+  `*fncall0(fp)` (an untyped result) and `*gid(p)` of a pointer keep their word.
+- Measured: 0 of 5,784 compiles change, 0 of the 12 folds' 1,020 sources; self-compile unchanged. A first cut, the
+  test in `_sop_rchk` before a18's with `e` kept live, cost +488,600 instructions though the branch was rarely taken.
+- **Rows:** `struct_handle_deref.sh` I0 (the filed repro), I1a – I1l, I2a – I2j, I3, I4, IK1 – IK3 (regression rows), on
+  four legs: RED 100 on TR-6's tree; mutants M-ID1 – M-ID10 killed; floor 56. `struct_operand_binding.sh` PK6
+  (`x * *q % 2`, q inline) re-pinned to these words (RED 4); its M-OB6 retired as equivalent, since every struct value a
+  prefix `*` takes is an inline one and is refused at the `*` first.
+
+[docs/development/issues/archived/2026-12-20-deref-of-an-inline-str-crashes.md](docs/development/issues/archived/2026-12-20-deref-of-an-inline-str-crashes.md)
+
+#### TR-5r — `inline_str_value.sh`'s `call_no_handle` mutant names the line it mutates (lane typing3, review fix, commit f0cf88689)
+
+- Its anchor had not matched since 6.8.0 typing's `673afaf03` (a13's `*w.s.clone()`), which rewrote that line of
+  `_hl_hstr_ch` to `{ return _hl_hstr_mt(S, b, pe, ss); }`, and release-gate step 3c read it as a STALE ANCHOR. Older
+  than the lane; met beside TR-5's re-anchors of the same gate. 14 of 14 killed, call_no_handle by HS2. No code
+  changed.
+
+No issue file.
+
+#### TR-2r — `struct_operand_binding.sh` holds the comparison, `&&` and `||` tiers of `_sop_lvl` (lane typing3, review fix, commit 2cd960854)
+
+- Two mutants of `_sop_lvl` survived the gate: `&&` at `||`'s tier let `if (x || q && 1)` compile, and the comparisons
+  at `&&`'s tier let `if (x && q == 21)` compile, q (a 24-byte Q) the left operand of the tighter operator, which D111
+  refuses. PK9 `x && q == 21` and PK10 `x || q && 1` are regression rows, refused before and after on four legs; M-OB8
+  and M-OB9 are killed (8 of 8). Floor 31 → 33.
+
+No issue file.
+
+#### TR-3r — `paren_field_access.sh` holds `_gs_dref`'s carrier-value test (lane typing3, review fix, commit 41343caf9)
+
+- Dropping the `_gcr_live` test from `_gs_dref` survived the gate. `*p` in a carrier position was then a value of T
+  whatever p is: a generic holding `gx(*p)` with p a pointer to a concrete carrier became a stub (`gg(5, &b)` refused,
+  no i64 instance), and one with `p: *i64` compiled where it is refused at the definition. GDK7 (`gx(*p)` with
+  `p: *Box<H>`, 42) and GDK8 (`p: *i64`, refused naming gx) are regression rows on four legs; M-DR7 and M-DR8 killed.
+
+No issue file.
+
+#### TR-4r — `_paren_field` asks `_hl_hstr` for a `Str` handle in parentheses; `_pf_hstr` is gone (lane typing3, review fix, commit c565d6335)
+
+- Met in the review pass: `paren_field_access.sh`'s M-SH2 (`_pf_hstr`'s call arm disabled), killed on the lane's base,
+  survived on the lane, so release-gate step 3c was RED. TR-4 taught `_hl_pchain` a head in parentheses, so `_hl_hstr`,
+  asked first, reads `((*u).clone())`, `((w).s)` and `((w.me()).s.clone())` itself; `_pf_hstr`'s two later arms asked
+  the same reader on the same range and could not answer otherwise. The fn is folded into its one call site, and M-SH2
+  is re-anchored on that arm (killed by A1).
+- 0 of 1,438 tracked sources change in output or diagnostics; 13 probes of the shapes give the same values.
+  `paren_field_access.sh` 159 rows, 27 of 27 mutants. Seed-derive OK.
+
+No issue file.
+
+#### TR-7r — `struct_handle_deref.sh` holds TR-7 for an inline `Str` in an assignment, an argument and a field store (lane typing3, review fix, commit 21298bbc4)
+
+- The issue accepts the refusal in a declaration, an assignment, an argument and a field store, for `Str` and any other
+  inline struct; block I had `Str` in the declaration alone (I0). I0b `w = *t;`, I0c `tk(*t)` into a `Str` parameter,
+  I0d `o.s = *t;` into a `Str` field and I0e `str_len(*t)` are each refused once at the `*` on four legs; on the lane's
+  base each built and SIGSEGV'd (RED on its x86_64 and PE legs). Floor 56 → 60.
+
+[docs/development/issues/archived/2026-12-20-deref-of-an-inline-str-crashes.md](docs/development/issues/archived/2026-12-20-deref-of-an-inline-str-crashes.md)
+
+#### TR-5r2 — `**(&q)` of a struct handle is `*q`, and `**(&t)` of an inline struct is `*t` (lane typing3, review fix, commit 1d0053071)
+
+- **⚠ Changed (6.7.13's `*(&n)` is n, under another `*` too; ⚠ beyond a20's, a22's and a27's text, which name `*q` and
+  `*t`).** The handle typers (`_hl_hst`, `_hl_hstr`) and TR-7's inline-value typer (`_hl_dinl`) read a name, so with
+  `var q: P3 = alloc(24);` the outer `*` of `**(&q)` was untyped and read the record's first word as the record:
+  - `sz(**(&q))`, `var l: P3 = *(*(&q));`, `**&q`, a global's and a capture's, `return **(&q);` SIGSEGV'd or were
+    refused;
+  - `l = **(&q)` and `o.s = **(&q)` stored the word (10, with a false warning);
+  - `(**(&q)).y` and `**(&q) = t` were refused, and `**(&q) + t` did not dispatch;
+  - a 4-byte handle's read 8 bytes, and `**(&u)` of a `Str` handle bound the data pointer (`str_len` 0);
+  - `**(&t)` of an inline t SIGSEGV'd.
+
+  Each now behaves as its `*q` / `*u` spelling (TR-5, TR-6, a13).
+- **⚠ Stops compiling:** `var l: P2 = **(&q);`, `if (**(&q))` and `**(&q) += 1`, which compiled on the word, as their
+  `*q` spellings are; and `**(&t)` of an inline t, at its `*`, as `*t` is.
+- `_hl_dampn` reads an operand that is `*` and then `& NAME`, inside any parentheses, as NAME; `_hl_hst`, `_hl_hstr` and
+  `_hl_dinl` ask it, so every consumer of the handle and inline typing takes it: the dereference, the store through it,
+  `_deref_small`, `_hl_dstep`, the `Str` argument reader.
+- **Rows:** `struct_handle_deref.sh` H11 – H16, HK5 – HK7, I5, I5b (+ M-HD8, M-HD9, M-HD10, M-ID11), the crossos file's
+  run_amp (54 asserts): on the parent's compiler H11 – H16, HK5, HK6, I5, I5b and HA are RED on x86_64 and PE. 22 of 22
+  mutants killed. Floor 60 → 71. 1 of 1,438 tracked sources changes, the crossos file the rows were added to. The tcyr
+  is 54 / 54 on pi, ecb, ach and cass. Seed-derive OK.
+
+[docs/development/issues/archived/2026-12-20-deref-of-a-plain-struct-handle-into-a-struct-crashes.md](docs/development/issues/archived/2026-12-20-deref-of-a-plain-struct-handle-into-a-struct-crashes.md) ·
+[docs/development/issues/archived/2026-12-20-deref-of-an-inline-str-crashes.md](docs/development/issues/archived/2026-12-20-deref-of-an-inline-str-crashes.md)
+
+#### TR-5r3 — `**(&p) OP= v` names the struct 'p' points at, as `*p OP= v` does (lane typing3, review fix, commit abd1e3354)
+
+- Met with TR-5r2. The refusals that spell a dereference's operand as `*`s and then its last name (`_dst_spell`: a
+  struct's and a vector's `OP=` through a pointer, a u128 dereference) counted every leading `*`. So `**(&q) += 1` of a
+  struct handle, `**(&p) += 1` of a `*P3` and `**(&pv) += 1` of a `*f64v2` named '*q', '*p' and '*pv' and hinted
+  `**p = **p + b`, which reads through the struct's first word, and `**(&pa)` of a `*u128` named '*pa'. `_dst_stars`
+  drops the `*` that a `& NAME` operand cancels; `***(&pp)` keeps '*pp'. Words only: each is refused on the parent's
+  compiler too.
+- **Rows** (RED on the parent's compiler, in the old words): `struct_handle_deref.sh` HK8 (+ M-DS1, killed),
+  `struct_copy_type_checked.sh` W9, W10 (floor 84), `u128_deref_refused.sh` R20, `simd_return_shapes.sh` VSK12 (host,
+  IR=3, cx, aarch64, win64). 0 of 1,438 tracked sources change. Seed-derive OK.
+
+No issue file.
+
+#### TR-5r4 — `check.sh`'s registration of `struct_handle_deref.sh` names what the gate holds (lane typing3, review fix, commit d12b2bf0c)
+
+- The comment names a20, a21 (a store through a handle), a22 (`*t` of an inline struct refused) and `**(&q)` /
+  `**(&t)`. Comment only.
+
+No issue file.
+
+#### typing3 lane — the lane gate
+
+At `d12b2bf0c`. Nothing under `build/` was committed on the lane; the integration rebuilt `build/cycc` and the ARM
+binary.
+- **Bootstrap:** `build/cycc` is the fixpoint of the lane's src (`cmp`), 2,575,080 B. Seed derive OK after each bite's
+  src and after the last src change (TR-5r3): *build/cycc is machine-derivable from the 29024-byte seed*.
+- **check.sh: not run on the lane** (the integration runs the one full suite), so there is no summary line. Instead the
+  148 gates of the final sweep: every gate naming a changed fn (`_hl_hst`, `_hl_hstr`, `_hl_dinl`, `_paren_field`,
+  `_dst_struct`, `_dvec_cop_err`, `_deref_u128_err`, `_sop_lvl` and `_gs_dref` among them), the four gates the review
+  edited, and the census, tree-write, tcyr-shape, cross-compile, mutant, format and guide gates, each in its own PID
+  namespace under `sh` and `bash -eo pipefail`: 148 of 148 green, and no named SKIP fired. The two `# check: serial`
+  gates and `hot_path_call_counts.sh` ran alone (T8's list named it under `codegen/`; it lives under `frontend/` and
+  ran there).
+- **The environment, not a fix:** gates that need `build/cyrfmt`, `build/cyrius`, `build/cyrlint`, `build/cyrius-init`,
+  `build/cyrdoc` or `build/cyaudit` were green once those were built from the tree. Inside one `unshare --user`
+  namespace `bounds_mode_corpus.sh`'s row R (`crossos/chrono_tz_set_id.tcyr`, whose C row chgrp's to the user's second
+  group) is red with the base's, TR-3's and the final compiler alike, and green outside it: the namespace maps that
+  group away.
+- **Mutants:** every `# mutant:` anchor in the files the lane changed (158) is valid. Replayed: `inline_str_value.sh`
+  14 / 14, `struct_operand_binding.sh` 8 / 8, `paren_field_access.sh` 27 / 27, `struct_handle_deref.sh` 22 / 22 and
+  M-DS1, and the 33 mutants of `inline_enum_refused`, `struct_operand_refused`, `struct_result_type_refused`,
+  `indirect_call_args_checked`, `pair_scan_types_receivers`, `dead_fn_body_syntax_checked` and `misread_forms_refused`
+  that sit in the lane's files: all killed by their named rows. Release-gate step 3c replays the new ones, each a
+  compiler rebuild and a run of its gate.
+- **Per-file exit codes:** the lane's five `.tcyr` (`generic_deref_forward` 19, `paren_chain_pointer_source` 20,
+  `struct_handle_deref` 54, `struct_word_arithmetic_precedence` 48, `struct_wrapping_operator_dispatch` 28) on x86_64,
+  aarch64 (qemu), cx (cxvm) and PE (wine): 20 of 20 exit 0, 0 failed.
+- **Hardware:** each new `.tcyr` was cross-built for pi (aarch64 ELF), ecb (Mach-O arm64, ad-hoc signed there), ach
+  (Mach-O x86_64) and cass (PE, under `C:\cyrius-tests`) when its unit landed, and passed with exit 0 on all four;
+  `struct_handle_deref.tcyr` again at the head, 54 / 54. The lane did not run the compiler's self-host or the whole
+  corpus there. Remote scratch removed.
+- **Differentials:** each bite against its parent on 1,442 to 1,446 sources × x86_64, aarch64, cx and PE (up to 5,784
+  compiles) and the 12 folds' 1,020 sources: 0 change but the new `.tcyr`. In the review: TR-4r 0 of 1,438, TR-5r2 1
+  (its crossos file), TR-5r3 0.
+- **Staged:** nothing. Two finds that change what a program that compiles computes went to the coordinator and became
+  wave 3's: a dereference passed to a generic's `p: *U` binds U = i64 (`sz(*pp)` is 8 where `var p: *H = *pp; sz(p)`
+  is 24; T7) is **a23**, lane gen; `var h: *P3 = *p;` binding P3's first word as the pointer under a warning (139; T8)
+  is **a24**, lane deref.
+
+### A dereference binds a generic's pointer parameter; a generic's float mix warns where its base is bound (lane gen, wave 3)
+
+Lane gen, wave 3 (branch `l680-gen`, cut from `d2e154eba`; head `44069058a`, merged `4040ff1ce`), 11 commits: six bites
+in two units (G1: GN-1 – GN-5; G2: GN-6) and five review fixes (GN-6r – GN-6r5). It closes no issue file: a23 is
+typing3's T7 Blocked line, GN-2 was met beside it and never filed, and a30 is perf's B9 note. No rule here is the
+user's decision. a23 (a dereference passed to a generic's `p: *U` binds U to what it points at, as the named spelling
+does) and a30 (a generic body's arithmetic on a call whose return type is declared is judged by that return type: no
+*integer arithmetic with an f64 right operand* warning, called or never called) are agent defaults, the coordinator's
+of 2026-12-21, each a fork that can still be turned. GN-2 (a generic forwarding its `T` through a stub's `pp: **U` is a
+stub) is the lane's proposed default, in a23's class. Where what shipped goes past a default's text:
+- a23 names a `p: *U` parameter. The same binding holds through a `pp: **U` (`s2(*ppp)` 8 → 24) and into a
+  `*Box<U>` / `Box<U>` carrier (`gx(*ppb)`, refused before), and GN-2 adds the `pp: **U` position to the stub scan;
+- a23 names what binds. A generic body that is right only at the i64 instance now meets its struct instance's
+  refusals when called with `*pp`, as it always did when called with the named spelling: `if (*p)`, `*p == 4`, `*p + 1`
+  and a `: U` result returned as an `i64` stop compiling. The lane did not list these; they were measured for this
+  entry;
+- a30 names a call whose return type is declared. What shipped covers every mix whose integer operand is typed by `T`:
+  a float literal, local, field or global beside it, `h += a`, the f32 kinds, a closure's capture, a dereference. A
+  warning that is TRUE at the i64 instance is kept and said where that instance is bound (`blend(3, 5)`,
+  `blend<i64>(..)`, `&blend`), although a30's text reads "no warning, called or never called". That judgement is the
+  lane's proposed default.
+
+cycc 2,583,296 → 2,595,624 B at the lane's head (+12,328): GN-1 and GN-2 +0 (section padding), GN-6 +4,120, the review
+fixes +8,208. The unreachable-fn note reads 82 throughout. No heap, IR or backend change: every changed file is under
+`src/frontend/parse/`. The guide and ecosystem-migration.md § 6.8.0 carry each rule in the commit that made it, and the
+review fixes rewrote the guide's a30 paragraph.
+
+#### GN-1 — a dereference passed to a generic's pointer parameter binds as the pointer it reads (a23) (lane gen, commit 3f4132aa0)
+
+- **Was, through 6.7.24** (older than 6.8.0: 6.7.14's `p: *T` binding): the call-site inference read a whole
+  dereference only through an `x: T` parameter. Through `p: *U` it ran the i64 instance. With
+  `fn sz<U>(p: *U): i64 { return sizeof(U); }`, `pp: **H` and H 24 bytes, `var p: *H = *pp; sz(p)` gave 24 and `sz(*pp)`
+  gave 8, so the brief's repro exited 56 where 120 was meant. Three refusals came with it. A stub
+  `idp<U>(p: *U)` refused `idp(*pp)` with *generic 'idp' has no i64 (or other scalar) instance*. A generic forwarding
+  `*pp` of its own `**T` into one was refused at its definition, called or not, because a19's scan took `*` k times
+  only of a name declared with k. In a generic, `var r = gd(*pp); r.pick(t)` was refused *no struct type in scope for
+  'r'*.
+- **Now (agent default a23, the coordinator's, 2026-12-21):** the argument binds what the named spelling binds. That
+  holds for `*pp`, the wrapped forms (`(*pp)`, `*(pp)`), `**ppp` of a `***H`, a `**H` field (`*b.v`), a `: **H` call,
+  `*&p` and `*(pp + 1)`, on a free call, a method and a named argument. `*pp` of a `**i32` binds `i32`, as `p: *i32`
+  does (6.7.15's D11 (a)): `sizeof(U)` is 4, `p + 1` steps 4 and `*p` reads 4 bytes. The repro exits 120 on x86_64,
+  aarch64 (qemu), cx (cxvm) and PE (wine).
+  - Through a `pp: **U` parameter `*ppp` is read k levels deeper (`_ic_pp_arg`): `s2(*ppp)` is 24, where it was 8.
+  - A `*Box<U>` / `Box<U>` carrier reads the `G<X>` the pointer points at (`_gsc_pderef`): `gx(*ppb)` with
+    `ppb: **Box<Pt>` runs. It was refused *cannot pass '\*ppb' to a parameter of a different struct type*.
+  - The stub scan takes `*` k times of a name, carrier or carrier field declared with k + 1 `*`s as forwarding `T` into
+    a `p: *U` or a carrier position (`_gs_dref`, `_gs_cb_dref`, `_gs_cb_carr`, `_gs_cfv_ft`). Its token twins type
+    what the parser binds (`_tok_ta_pderef`, `_tok_pp_arg`, `_tok_sc_pderef`). So a forwarder of `*pp` (or `*b.v` of a
+    carrier's `v: **T`, or `**b.v` into an `x: U`) is a stub: its struct calls run, and its scalar call is refused
+    naming it, with a note at the forward. `var r = gd(*pp);` types `r`.
+- **Unchanged:** `sz(*p)` with `p: *H` (a struct VALUE through `p: *U`) is still refused *a struct value is no
+  address*. `*pp` through an `x: U` still binds nothing (`**pp` binds H). `*ppp` of a `***H` still binds nothing
+  through `p: *U`, as `var q: **H = *ppp; sz(q)` does. An explicit `sz<i64>(*pp)` is 8: write the type argument to
+  keep the old instance.
+- **Stops compiling** (beyond a23's text, measured for this entry): a body that works only at the i64 instance, when it
+  is called with `*pp` of a `**S`. With `pp: **H`, `fn g<U>(p: *U): i64 { if (*p) { .. } }` and `return *p == 4;` are
+  refused *a struct value cannot be used as an integer - '\*p' is the struct 'H'*. `return *p + 1;` calls an `H_add`
+  the program does not define, so the build is refused (*refusing to emit binary with 1 reachable undefined
+  function(s)*). `fn g<U>(p: *U): U { return *p; }` with `var r = g(*pp); return r;` in an `i64` fn is
+  refused *a struct value cannot be returned as i64*. Each was always refused through `var q: *H = *pp; g(q)`, and
+  each compiled through 6.7.24 on the first word.
+- **Measured:** the lane's gate, with GN-3's GS10, on `d2e154eba`'s tree and compiler was RED on 80 checks: R0,
+  V1 – V7, GS1 – GS10 and A1 on every leg, plus GS9's note on 4 legs. K1 – K6 were green. In a corpus differential
+  of `d2e154eba`'s compiler against this one (1,803 tracked sources, x86_64 and the aarch64 cross: 3,606 compiles),
+  nothing changed but the new `.tcyr` (rc 1 → 0). The same held for the 12 folds' 1,316 tracked sources. This is a
+  corpus blind spot: no file passes `*pp` to a generic's pointer parameter. The self-compile cost nothing on the same
+  input. typing3's `stress_dref.cyr` (400 generics × ten `rdb(*h)`) costs +0.14 % instructions, from one
+  `_ic_ptr_param` per dereference forward.
+- **Rows:** new gate `generic_deref_pointer_param.sh` (x86_64, aarch64 under qemu, cx under cxvm, PE under wine):
+  - R0, the brief's repro verbatim (120);
+  - V1 – V7, the call-site spellings and positions;
+  - GS1 – GS9, the forwarders and the token twins, GS9 being a scalar call refused as the stub, with its note (GS10 is
+    GN-3's);
+  - A1, the new `crossos/generic_deref_pointer_param.tcyr` (28);
+  - K1 – K6, regression rows, green before;
+  - mutants M-PD1 – M-PD13, each killed by its named row.
+
+  `paren_field_access.sh`'s a19 mutants on the readers changed here are 10 of 10. The `.tcyr` is 28 / 28 on pi, ecb,
+  ach and cass (cross-built).
+
+No issue file (typing3's T7 Blocked line, which the coordinator answered with a23).
+
+#### GN-2 — a generic forwarding its `T` through a stub's `pp: **U` parameter is a stub (a23's class) (lane gen, commit 4d667ab0a)
+
+- **Was, through 6.7.24** (older than 6.8.0: 6.7.14's D40 gave `**T` its binding, but the stub scan followed a callee's
+  direct and carrier positions only): `fn fw<T>(pp: **T): i64 { return s2(pp); }` was refused at its definition,
+  called or not, with *generic 's2' has no i64 (or other scalar) instance*. Here `s2<U>(pp: **U)` uses its `U` as a
+  struct (`var q: *U = *pp; return q.c;`). The same happened for `s2(&p)` with `p: *T`, for `s2(*ppp)` with `ppp: ***T`
+  (GN-1's spelling), for a `***U` given a `***T`, for a method's `pp: **U` and for a `var qq: **T` local.
+- **Now (the lane's proposed agent default, met beside a23; the class of 6.8.0's a19):** `_gs_fwd_any` asks the new
+  `_gs_fwd_pp`. For each type parameter of the callee with no direct and no carrier position, it reads the argument at
+  the callee's first `*..*U` parameter with `_gs_cb_pp`, the reader `_gs_cbind` already uses there. The forwarder is a
+  stub. A struct call runs (7 each). A scalar call, `fw1(&p0)` with `p0: *i64`, is refused naming `fw1`, with its note
+  at `s2(pp)`. Nothing stops compiling, and no program that compiled changes.
+- **Measured:** the gate on GN-1's tree and compiler was RED on 14 checks:
+  - F1 and F2, refused at fw1's definition on 5 legs each;
+  - F3, refused naming `s2` with no note, on 4 legs.
+
+  Every other row was green. In the differential against GN-1 (the same 3,606 compiles), nothing changed but
+  `double_pointer_deref_step.tcyr` (rc 1 → 0, its new GF rows), and 0 of the folds' 1,316 sources changed. The
+  self-compile and the stress files are unchanged.
+- **Rows:** `generic_double_pointer_infer.sh` block F, on x86_64, x86_64 under `CYRIUS_IR=3`, aarch64, cx and PE:
+  - F1, `fw1` – `fw6` (42);
+  - F2, the same never called (42);
+  - F3, the scalar call refused once naming `fw1`, its note at `s2(pp)`.
+
+  `crossos/double_pointer_deref_step.tcyr` GF (4444) is 53 / 53 on pi, ecb, ach and cass. The gate's first two
+  declared mutants, M-FP1 and M-FP2, are killed by F1. With them the gate leaves prose-only proof: the integration
+  lowered `check_gate_census.sh`'s PROSE_CEIL from 486 to 485.
+
+No issue file (met beside a23, never filed).
+
+#### GN-3 — a23's rows: the carrier twin's field-chain and value shapes (lane gen, commit dbc94d2b1)
+
+- In a generic, `var r = gb(*w.ppb); r.pick(t)` (a `**Box<P>` field, with w a value or a `*W`) and `var r = gv(**ppb);`
+  are typed by `_tok_sc_pderef`'s chain arm and its value arm. No row pinned either arm, so each mutant compiled the
+  gate green. New row GS10 runs them on the four legs; on `d2e154eba` they were refused *a different struct type*. It
+  is killed by the new mutants M-PD14 and M-PD15. Rows only: the compiler is unchanged.
+
+No issue file.
+
+#### GN-4 — GS5 and the a23 migration note name the refusal `d2e154eba` gave (lane gen, commit 696102ba4)
+
+- On `d2e154eba`, `var r = gd(*pp); r.pick(t)` in a generic was refused at its definition with *no struct type in
+  scope for 'r'*, because the call bound nothing. A refusal naming the stub `P.pick` came only from GN-1's
+  intermediate tree, which had the binding without the scan's twin. The gate's header, the GS5 label and
+  ecosystem-migration.md's a23 entry now say so. Words only.
+
+No issue file.
+
+#### GN-5 — the a23 migration paragraph reflowed (lane gen, commit 9cf97003c)
+
+- GN-4 left one line of ecosystem-migration.md at 134 columns. The paragraph is reflowed to 120 with the words
+  unchanged.
+
+No issue file.
+
+#### GN-6 — a generic body's float mix on a value of `T` warns where its i64 base is bound, not at the definition (a30) (lane gen, commit 23fae2e6b)
+
+The rule below is the one the lane shipped: GN-6 as completed by its review fixes, GN-6r – GN-6r4. Their first cuts
+never shipped.
+
+- **Was, through 6.7.24** (older than 6.8.0: a generic's base is its T = i64 instance, parsed at the definition whether
+  or not a call binds it, 6.3.9): take `fn blend<T>(a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }`
+  with `fn half(x: f64): f64`. blend warned *integer arithmetic with an f64 right operand* at 4:29 when called only at
+  f64 and when never called, though the value was right (3).
+  - So did every mix whose integer operand is typed by `T`: `a * half(d)`, `half(d) - a`, `if (a < half(d))`,
+    `a == 2.0`, `s += half(d)` on a `var s: T`, and `h += a` on an `f64` h.
+  - So did the f32 kinds, `b.v` of a `Box<T>`, and a dereference (`*p`, `*mkp(p)`, `**pp` of a `pp: **T`; through a
+    narrow pointer it is the element).
+  - So did a closure literal's mix on a captured `a: T`, and a generic forwarding its `T` to one (`ou<T>`'s
+    `blend(x, y)`, in its body or a closure of it).
+- **Now (agent default a30, the coordinator's, 2026-12-21; met by 6.8.0's perf lane, B9):** such a warning is held in
+  the base (`_gtw_hold`) and said where the base is bound, at the same line and column. The places that bind it are
+  `blend(3, 5)`, `blend<i64>(3, 5)`, `&blend`, a method or operator at i64, a global's initializer, and a generic whose
+  own base is bound so. The binding is read by `_gtw_use` in `_callee_site_checks`, the one per-callee hook every call
+  path takes. An instance judges its own operands. At f32, `a + half(d)` keeps *f32 arithmetic with a non-f32 right
+  operand*, which is true there.
+- **The operand is read as the instance types it** (`_gtd_dep`, from the stub scan's T-typed names and carriers). So an
+  operand typed without `T` still warns at the definition, called or not:
+  - `k + half(d)` with `var k = 5`, and `sizeof(T) * half(4.0)`;
+  - a field (`s.a + half(1.0)` beside `a: T`);
+  - a call whose callee declares its return without `T`: `isf(a)`, a method of one, `szt<U>(..): i64`, an untyped
+    return, `f64_to(a)`;
+  - a subscript's index (`arr[a] += half(1.0)`), and a `*T` read as the pointer (`p + half(4.0)`);
+  - an integer result: `(a < 2)`, `a % 2`, `&a`, `!a`.
+- **The lane's proposed default** (the one judgement a30 leaves open): a warning that is TRUE at the i64 instance is
+  kept and said where that instance is bound. It is not dropped. A binding inside a never-called generic's own base does
+  not say it, because that base is not bound.
+- **Warnings only:** no byte or exit status changes. In the corpus differential of GN-5's compiler against GN-6's (1,804
+  tracked sources × x86_64 and the aarch64 cross: 3,608 compiles), the diagnostics changed in three files only. The new
+  `.tcyr` lost 34 warnings. Three warnings left two files of the repo:
+  - `crossos/f32_mixes.tcyr`: kinds 2 and 1 at its `twice` / `half`, which run at f32 / f64 only. Their comment said
+    the base warns, and now says it does not;
+  - `crossos/simd_lane_build_and_read.tcyr`: the `blend` perf met.
+
+  The review fixes changed nothing against GN-6 on the same 3,608 compiles. 0 of the 12 folds' 1,316 sources change,
+  measured at GN-6 and again for this entry, GN-5's compiler against the lane's head.
+- **Cost, executed instructions:**
+  - The self-compile is +0.044 % on the same input: `_px_b` per expression, `_RHS_F`'s first token, and the
+    `_fnt_tparams` test per call. A first cut was +0.235 %. The review fixes changed it by nothing within noise.
+  - typing3's stress files are +0.15 % to +0.17 %, from `_gtw_use` per call in a generic program.
+  - A worst case for the hold (400 generics, five held mixes each, every one called at f64 and ten at i64) is −3.4 %:
+    2,000 warnings printed before, 50 after.
+- **Hardware:** each host compiled the repro, its never-called twin and `fam.cyr` (the `.tcyr`'s generics, alone) with
+  its own native compiler, built from GN-6's tree and from `d2e154eba`'s. Before: 1, 1 and 34 warnings. After: 0, 0
+  and 0. The exits were 3, 0 and 42 both times, on pi, ecb, ach and cass.
+- **Rows:** new gate `generic_base_float_mix_warn.sh`, on x86_64, aarch64 under qemu, cx under cxvm and PE under wine,
+  comparing warnings line for line on each leg:
+  - R0, the brief's repro verbatim (exit 3, no warning), and R1, its never-called twin;
+  - A1, the new `crossos/generic_base_float_mix.tcyr` (35), with every arm and spelling, and N1, every generic of it
+    never called;
+  - W1 – W8 and W10 – W12, regression rows, green before: the true warning stays, once, at its own line and column;
+  - W9, red before on the base's line: blend at f32 alone keeps its instance's own kind 5.
+
+  On `d2e154eba` the gate was RED on 20 checks: R0, R1, A1, N1 and W9 on every leg. The review fixes add I1, I2,
+  D1 – D6, O1, F1, F2, K1 – K3 and C1 – C7, for 37 rows (FLOOR 37). Mutants M-GW1 – M-GW15 come from here and
+  M-GW16 – M-GW39 from the review fixes: 39 of 39 are killed, each by its named row.
+
+No issue file (perf's B9 note, which the coordinator answered with a30).
+
+#### GN-6r — an f64 instance's body is no generic base after a call in it mints another instance (lane gen, review fix, commit b8df204ff)
+
+- **Was, at GN-6 alone (never shipped):** `_gtw_hold` / `_gtw_use` asked `_ret_gen_base`, which reads `_inst_conc0`.
+  `_instantiate_generic_fn` sets that to 0, not to the enclosing instance's value, after it mints a nested instance.
+  Take `fn g<T>(a: T): i64 { var w = szt(a) + half(1.0); .. }` called at f64. After `szt$f64` was minted, the rest of
+  `g$f64` was taken for a base, so its own true warning (3:48: `szt(a)` is an i64 at every T) was held on the instance
+  for ever. `d2e154eba` said it. With an untyped-return callee, `idu(a) + half(1.0)`, the silent line computes the bits'
+  sum (exit 255). A base bound by literals after it, `ou<T>`'s `blend(3, 5)`, was held on the instance and not said.
+- **Now:** `_gtw_base` names the base being parsed, never an instance's body. `_inst_base_fi` is saved and restored
+  around each nested instance.
+- **Rows:** I1 (the instance's own warning, exit 4) and I2 (blend's warning said, exit 13), on the four legs. Mutant
+  M-GW16.
+
+Review of GN-6. No issue file.
+
+#### GN-6r2 — an operand typed without `T` warns at the definition again: a field, a declared-return call, a subscript's index, a pointer (lane gen, review fix, commit e3e4969f3)
+
+- **Was, at GN-6 alone (never shipped):** `_gtd_dep` held a mix whenever ANY token of the integer operand named a
+  T-typed name. So operands whose type is declared without `T`, which are true at every T, were held. In a
+  never-called generic they were never said; `d2e154eba` said each. The review's four were:
+  - `s.a + half(1.0)` with `struct S { a: i64; }` beside `a: T` (5:52);
+  - `s.a += half(1.0)` (3:45);
+  - `isf(a) + half(1.0)` with `fn isf(x: f64): i64` (3:48);
+  - `arr[a] += half(1.0)` (2:58).
+
+  The same root showed in a method of a plain fn, a generic whose declared return names none of its type parameters
+  (`szt(a)` with `: i64`), an untyped return, `id(isf(a))`, a `: *U` return read as the pointer (`mkp(p)`), a `p: *T`
+  or `var q: T[4]` read as the pointer, and a field on the right of a float comparison.
+- **Now:** a name after `.` is a field's or a method's. A call whose callee declares its return without `T` is stepped
+  past its `)`. A subscript's index is stepped. A pointer-like name counts only when read as its element. Inside a
+  generic or unknown callee's arguments every name counts, so `mkp(p)[0]`, `s.gm(a)` and `p[..]` stay held. This cut's
+  reading of `*p` as the word at every T was itself wrong, and GN-6r4 corrects it.
+- **Rows:** D1 – D4 (the review's four, never called), D5 (at f64, said once), D6 (the other spellings, at
+  `d2e154eba`'s lines and columns), and K1 – K3 (held shapes silent at f64 and never called; `k4(3)` says), on the
+  four legs. Mutants M-GW17 – M-GW29.
+
+Review of GN-6. No issue file.
+
+#### GN-6r3 — a closure literal in a generic's base holds its mixes on that base (lane gen, review fix, commit fe7612063)
+
+- **Was, through 6.7.24 and at GN-6:** a closure literal is its own fn. Its body runs with its own
+  `_cur_fn_ix` (`_pf_closure`), so `_ret_gen_base` read 0 there and a30 held nothing. `fn g<T>(a: T): f64 { var f =
+  |x| { var s: f64 = a + half(1.0); return f64_to(s); }; .. }` warned at 4:62 when called only at f64 (exit 2) and when
+  never called. A generic base called from such a closure (`ou<T>`'s `|x| { return blend(a, a); }`, with ou at f64
+  only) was taken as bound, and blend's warning was said.
+- **Now:** `_gtw_cl_enter` / `_gtw_cl_exit`, around the closure body in `_pf_closure`, record the base around the
+  literal (for a closure in a closure, the outer one's). `_gtw_base` answers with it while that closure is the fn being
+  parsed. The mix is held on the generic, and a binding made in the closure is held as an edge on it. It is said where
+  the base is bound (`g(3)`, `ou(3)`). An instance's closure judges its own operands: at f32 it keeps its kind 5.
+- **Rows:** C1 (f64, silent, 2), C2 (never called), C3 (`g(3)`: 4:62 once), C4 (a closure in a closure, 6), C5 (ou at
+  f64: blend silent), C6 (`ou(3)`: blend's 4:72 once) and C7 (f32: its own kind 5), on the four legs. Mutants M-GW30 –
+  M-GW32.
+
+Review of GN-6. No issue file.
+
+#### GN-6r4 — the operand is typed by its operators: a dereference is held, an integer result is said (lane gen, review fix, commit ecff0eed6)
+
+- **Was:**
+  - GN-6r2 read `*p` of a `p: *T` as the untyped word at every T (never shipped). Through a narrow pointer it is the
+    element: an f32 at T = f32 (the guide, § Pointers). So `fn g<T>(p: *T): T { .. return *p + half(4.0); }` called
+    only at f32 said the BASE's *integer arithmetic with an f64 right operand* beside its instance's own *f32
+    arithmetic with a non-f32 right operand*, and `*mkp(p)` / `*(p + 0)` did the same; GN-6 had held them.
+  - `**pp` of a `pp: **T` did so on GN-6 and through 6.7.24, because the stub scan records no `**T` name.
+  - Operands whose value is an integer at every T were still held, and in a never-called generic they were never said
+    (never shipped; `d2e154eba` said each). These were a comparison or logical (`(a < 2) + half(1.0)`, `(a == a)`,
+    `(a > 1 && a < 3)`), `a % 2`, `(a & 1)`, `a << 1`, a checked or saturating operator, `&a`, `!a`, `~a`, a builtin's
+    call (`f64_to(a)`), an intrinsic's (`sizeof(T)`) and a fn pointer's (`fncall1(f, a)`).
+- **Now:** `_gtd_dep` reads the operand as the parser does (`_gtd_x`):
+  - It splits the operand at its last operator of the lowest level (`_gtd_split`; a generic call's `<..>` is no
+    comparison).
+  - A comparison, logical or integer operator gives no T; `+ - * /` take either side.
+  - In a factor (`_gtd_f`), `&x !x ~x` give no T, `-x` takes its operand, `*x` the element (`_gtd_dref`, which counts
+    every name it reads, and `_gtd_pp` for a recorded `**T` name), and `( .. )` its inside.
+  - A name alone is read by `_gtd_bare`: a pointer-like name is the pointer.
+  - A call is read by `_gtd_call`. Anything else counts on any read of a T-typed name, but not a field's name, nor the
+    arguments of a callee typed without `T` (a builtin's and an unknown callee's included), nor a subscript's index.
+
+  `_gtd_szof` and `_gtd_pread` are gone: `sizeof` is an unknown callee's call. The guide's a30 paragraph names the
+  dereference and the integer results.
+- **Rows:** F1 (f32: only the instance's four kind-5 lines, 4), F2 (never called: silent), O1 (ten integer-result
+  operands never called, at `d2e154eba`'s lines and columns), D6 without its two dereferences, and K1 with `0.0 - a`,
+  `(a * 1.0)` and `id<T>(a)` (13), on the four legs. New mutants M-GW33 – M-GW39. M-GW10, M-GW18, M-GW19, M-GW21,
+  M-GW23, M-GW26, M-GW28 and M-GW29 are re-anchored, as is M-GW8, stale since GN-6r rewrote `_gtw_use`. I2 is named as
+  M-GW16's killer.
+
+Review of GN-6. No issue file.
+
+#### GN-6r5 — the a30 gate's M-GW28 builds, and M-GW29 / M-GW39 name the rows that kill them (lane gen, review fix, commit 44069058a)
+
+- At GN-6r4 the mutation driver killed 36 of 39:
+  - M-GW28 removed the `if` an `elif` hangs from, so `src/main.cyr` no longer compiled. It is a no-op now.
+  - M-GW29's misread `<` gives D6 the same answer by another road; K1's `id<T>(a)` goes red.
+  - M-GW39 (the left side of `+ - * /` ignored) is caught by A1 and N1, not K1.
+
+  All 39 are killed now, each by its named row. Gate header only.
+
+Review of GN-6. No issue file.
+
+#### gen lane — the lane gate
+
+Head `44069058a`. Nothing under `build/` was committed on the lane: the integration rebuilt `build/cycc` and the ARM
+binary. The review raised two must-fix items: the over-hold (GN-6r2) and the closure (GN-6r3). GN-6r was met in the
+functions both rework. GN-6r4 corrects a defect GN-6r2's first cut made and finishes its class with the integer
+results, and GN-6r5 is the gate's mutant hygiene.
+
+- **Fixpoint:** `build/cycc` == cycc(src), 2,595,624 B (`cmp`) on the final src. **Seed-derive:** OK on GN-1's and
+  GN-2's src (GN-3 – GN-5 change no src), twice on GN-6's (before and after its comment-only reflows), after GN-6r3,
+  and on the final src (GN-6r4; GN-6r5 touches only the gate): *build/cycc is machine-derivable from the 29024-byte
+  seed*.
+- **check.sh: not run on the lane** (the integration runs the one full suite), so there is no summary line. Instead, 57
+  gates each ran alone in its own PID namespace, under `sh` and under `bash -eo pipefail`: 114 runs. They were the three
+  lane gates, the 23 gates naming a changed fn, the closure gates, and the hygiene and neighbour gates (among them
+  `f64_int_mix_warn`, `f32_mix_warn`, `simd_lane_build`, `struct_handle_deref`, `check_gate_census`,
+  `gates_never_write_tree`, `tcyr_corpus_cross_compiles`, `guide_examples_compile`, `cybs_call_arity_named`,
+  `removed_symbol_census` and `diagnostic_writer_census`). 113 of 114 were green.
+  - `cx_crossos_rows_run.sh` under bash was red once in the parallel batch, on R36 (`path_which_rules.tcyr` on cxvm,
+    40 / 41, *a hit allocates exactly one copy of its answer*). It was green alone, 157 / 157. Not the lane's: that
+    file's cx binary is byte-identical under `d2e154eba`'s toolchain and the lane's, and the lane touches no `lib/`.
+  - At G1 and at G2, the 120 and then 131 gates that define a generic fn or match a float-mix warning's words were all
+    green on each unit's final compiler.
+- **Mutants:** `generic_base_float_mix_warn.sh` 39 of 39 and `generic_deref_pointer_param.sh` 15 of 15 are killed,
+  each by its named row; `generic_double_pointer_infer.sh`'s M-FP1 and M-FP2 2 of 2; `paren_field_access.sh`'s a19
+  mutants on the changed readers 10 of 10. Release-gate step 3c replays them, each a compiler rebuild and a four-leg
+  run of its gate.
+- **Per-file exit codes:** the four `.tcyr` the lane added or changed were run on x86_64, aarch64 (qemu), cx (cxvm) and
+  PE (wine): `double_pointer_deref_step` 53, `f32_mixes` 101, `generic_base_float_mix` 35 and
+  `generic_deref_pointer_param` 28. All 16 exit 0, every assert passes, and none warns.
+- **Hardware:** at GN-1 and GN-2, `generic_deref_pointer_param.tcyr` (28 / 28) and `double_pointer_deref_step.tcyr`
+  (53 / 53) were cross-built and passed on pi, ecb, ach and cass. At GN-6, each host's own native compiler compiled the
+  repro, its never-called twin and `fam.cyr` (GN-6's hardware line). `generic_base_float_mix.tcyr` itself and the
+  review fixes' tree were not run on the hosts, and the lane did not run the compiler's self-host or the whole corpus
+  there. Remote scratch was removed and checked on each host.
+- **Differentials:** each unit against its parent, as above: 3,606 / 3,608 compiles on x86_64 and the aarch64 cross,
+  and the 12 folds' 1,316 sources. GN-6's compiler against the final one changes 0 bytes, 0 rc and 0 diagnostics.
+- **Self-compile**, executed instructions with the final src as input: 5,475,035,976 with GN-6's compiler and
+  5,475,035,404 with the final one, unchanged within noise.
+- `cyrfmt --check` is clean on every changed `.cyr`. `cyrlint` counts are at the base's.
+- **Staged:** the review's find, that a scalar field argument to a generic's `x: T` binds nothing (`ad(v.x, v.x)` with
+  `v.x: f64` ran the i64 base, exit 255), was older than 6.8.0 and was staged for a decision. It became the agent
+  default a31 and is lane fld's (wave 4).
+
+### `*p` into a `*S` declaration, literal element or return is p, for every struct (lane deref, wave 3)
+
+Branch `l680-deref` (cut from `d2e154eba`; head `7153ea937`, merged `35a5aa71a`), 3 commits: one bite (unit D1, DR-1)
+and two review fixes. There is no issue file: typing3's T8 met the shape and left it blocked, as a change to what a
+program that compiles computes (typing3's lane gate).
+
+The rule is the agent default a24, the coordinator's of 2026-12-21, not the user's decision: 6.7.16's D73 (the user's,
+2026-10-20, for `*Str`) applied to every struct. a24's text named every slot D73 names. Four of them are assignment
+slots: `h = *p`, `GX = *p`, `w.p = *p` and `*pp = *p`. For a plain struct the user has already decided those the other
+way, so the lane left them unchanged. They copy the record into the destination's pointee: 6.7.11's ST-2 and ST-8 (ST-8
+is the user's D2 of 2026-10-13) and 6.7.17's D14 (the user's, 2026-10-22: the slot is not rebound). At the lane's review
+(2026-12-21) a24's record was amended to the slots that changed: the `*S` declaration, a literal's `*S` element and a
+`: *S` return. An `s: *S` argument already passed p. The split is 6.7.17's: a declaration takes the address (D17), an
+assignment copies (D14).
+
+cycc 2,583,296 B before and after (the growth lands in alignment padding); the unreachable-fn note 82 throughout. No
+heap, IR or backend change.
+
+#### DR-1 — `*p` of a `*S` into a `*S` declaration, literal element and `: *S` return is p, for every struct (lane deref, commit 3f26dc885)
+
+- **Changed (agent default a24, the coordinator's, 2026-12-21, as amended 2026-12-21; not the user's decision).** With
+  `p: *P3`, these took the record's FIRST WORD as the address:
+  - `var h: *P3 = *p;`, in a fn, in the declaration zone and after a statement;
+  - a literal's `*P3` element: `W { *p, 1 }`, and `W { n: 2, p: (*p) }` (named and wrapped);
+  - `return *p;` from a fn returning `*P3`, a generic's at `T = P3` and an `#inline` fn's included.
+
+  The declaration also warned *assigning non-pointer to typed pointer*. Each is p now, as `var h: *P3 = l;` takes `&l`
+  (6.7.17's D17), and the declaration does not warn. The same holds for `*q` of a P3 handle (a20), which is q, and for
+  `**pp` of a `**P3`, which is `*pp`. `((*p))`, `*n.p` and `*gp()` follow the same rule at every size: a 1-word struct, a
+  4-byte struct, and a struct with a `Str` field.
+- **The repro** (typing3's T8, verbatim): rc 0 with the warning at 4:78 and exit 139 (`h.x` read through `p.x`'s value)
+  became rc 0, no warning, exit 10. Measured on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine).
+- **Unchanged:**
+  - An `s: *P3` argument already passed p: `ida(*p)`, `ida(**pp)`, `ida(((*p)))`.
+  - An ASSIGNMENT into a `*P3` still copies the record into the struct the destination points at, as `h = l` does. This
+    covers a local (`h = *p`), a parameter (`x = *p`), a global (`GX = *p`), a `*P3` field (`w.p = *p`), a store
+    through a `**P3` (`*pp = *p`) and a handle's `h = *q`. The authority is 6.7.11's ST-2 / ST-8, and 6.7.17's D14
+    (the user's) for the field and the stores through a pointer. Only `*Str` rebinds there (D73).
+  - `*p` into an inline `P3` copies the record.
+  - An untyped `var x = *p;` is the first word.
+  - `*p` of another struct: `var h: *P2 = *p;` warns and takes the first word, and `W2 { *p, 1 }` and `idb(*p)` into a
+    `*P2` are refused in today's words.
+  - A slot of type `**S` names no struct, so it is unchanged (measured for `var h: **P3 = *ppp;`, its zone, literal and
+    return twins).
+- **How:** in `src/frontend/parse/decl/struct_copy.cyr`, `_psv_vdx(S, ti, e, sid)` is D73's `_istr_vdx` for any struct.
+  Its source is one dereference `* E`, wrapped or not, with E typed `*S` for the slot's S; only E is parsed, so rax is
+  the record's address. `_istr_vdx` is now `_psv_vdx(.., Str)`. The arms are:
+  - `_istr_pvd(S, ann, ps)`, the declaration. It reads the annotation's struct with `_ptr_ann_sid_tp`, so `*T` at
+    `T = P3` counts too, and SPSC sets the declared step, so a handle's `*q` does not warn.
+    `_var_value(S, ann, ps)` (`decl/gvar.cyr`) passes it PARSE_VAR's `ann_ti` and `pscale`.
+  - `_psv_gz`, the declaration zone (`_gv_ptr_sid`), called after `_istr_gz` in `_gci_init`.
+  - `_istr_ldx(S, ft, ps)`, the literal element. `ps` is the field's `_fld_ptr_sid`, carried by `_sfw_ps`: `_sfw_set`
+    (`decl/struct_lit.cyr`) sets it, and asks `_istr_pfs` only for a pointer field. `decl/array_field.cyr` clears it. A
+    `Str` field keeps D20.
+  - `_psv_rsid`, the return. It reads the fn's `*T` record `_fn_rpsid`, and the replayed fn's in an inline replay.
+  - `_psv_lead`, the cheap `*` / `(` test before a slot scans its value's end.
+
+  The guide has one paragraph after D73's, and ecosystem-migration.md § 6.8.0 one entry. The registration of
+  `struct_handle_deref.sh` in check.sh names a24.
+- **Measured:**
+  - **Differential.** d2e154eba's compiler against the lane's, on rc, bytes and diagnostics. The repo's 1,450
+    git-tracked `.cyr` / `.tcyr` / `.bcyr` / `.fcyr` sources (under tests, benches, fuzz, programs, lib, cbt and
+    bootstrap, with `src/main*.cyr`) on x86_64 and the aarch64 cross, 2,900 compiles: one file changes,
+    `crossos/struct_handle_deref.tcyr`, through its own new rows. The 12 folds' 1,316 sources on both targets, 2,632
+    compiles: 0 change.
+  - **Self-compile.** 5,444,975,5xx → 5,445,159,3xx executed instructions (+183.7k, +0.0034 %), with the output
+    byte-identical. All of it is the return arm's record read on every `return`. With `_psv_lead`'s token test placed
+    before that read, the cost was +294.8k.
+- **Rows:** `tests/gates/frontend/struct_handle_deref.sh` gains block P on four legs: x86_64, aarch64 (qemu), cx (cxvm)
+  and PE (wine).
+  - P0 is the repro verbatim.
+  - P1 tests a fn's declaration from `*p`, `((*p))`, `**pp`, `*n.p` and `*gp()`.
+  - P2 tests top level: the zone and after a statement, a declaration and a literal.
+  - P3 tests `W { *p, 1 }` and `W { n: 2, p: (*p) }`.
+  - P4 tests `return *p;` and `((*p))`, a generic's at `T = P3`, and an `#inline` fn's.
+  - P5 tests `ida(*p)`, `ida(**pp)` and `ida(((*p)))`. It is a regression row: p before too.
+  - P6 tests a handle's `*q` in each slot: a local, a handle global and a capture.
+  - P7 tests a 1-word `S1` and a 4-byte `S4`.
+  - P8 tests a struct with a `Str` field.
+  - Kept, as regression rows: PK1 (an inline copy, and an untyped `var x = *p;`), PK2 (the assignment slots copy into
+    the pointee), PK3 (`var h: *P2 = *p;` warns, the first word), PK4 and PK5 (`W2 { *p, 1 }` and `idb(*p)` refused).
+
+  Laid over d2e154eba the gate is RED, 36 = P0 – P4, P6 – P8 and HA, on each of the 4 legs; P5 and PK1 – PK5 are green.
+  FLOOR 72 → 86. Mutants M-PS1 – M-PS5, one an arm, were each killed by its named row (P0, P6, P2, P3, P4).
+  `tests/tcyr/crossos/struct_handle_deref.tcyr` gains `run_psd` and four top-level asserts (the zone's GHZ / GWZ, after
+  a statement GH9 / GW9): 54 → 90 asserts, 0 warnings. On d2e154eba's compiler it reads 63 passed and 27 failed, each
+  an a24 row giving the first word.
+- **Pre-existing, not changed:** a generic's own body still warns *assigning non-pointer to typed pointer* once for
+  `var h: *T = *p;`. T is unbound there, as for `var h: *T = x;` with `x: T`. The `T = P3` instance binds p (41 → 42).
+- **Met beside it, pre-existing:** two shapes, both repaired in wave 4 by lane sret (a32 and a33; see that lane's
+  section):
+  - `return *p;` of a `*P3` from a fn returning `*P2` returned P3's first word in silence.
+  - An inline struct value in a literal's `*S` element or a `: *S` return took its first word.
+
+No issue file (typing3's T8 met it, blocked; the agent default a24).
+
+#### DR-1r — the kept assignment copy is credited to 6.7.11 and the user's 6.7.17 D14; the lead sentence names D17's slots only (lane deref, review fix, commit 660bd5a03)
+
+- DR-1 credited the kept copy for `w.p = *p` into a `*P3` field and `*pp = *p` through a `**P3` to 6.7.11 alone. Six
+  places said so: the guide's a24 paragraph, the ecosystem-migration entry, `_psv_vdx`'s ⛔ comment, the PK2 header
+  text and label in `struct_handle_deref.sh`, and the tcyr header. 6.7.11's ST-2 names only `l = *p`, `G = *p`, `o.s =
+  *p` and `q = *p` into a `*S`'s pointee. A `*S` field, and a slot reached through a `**S`, copy because of 6.7.17's D14
+  (the user's, 2026-10-22: the slot is not rebound). Each place now names both.
+- The guide's and the comment's lead sentence, "a struct value held where a `*S` is held is its address", went too
+  far. An inline value in a literal's `*S` element or a `: *S` return still took its first word (wave 4's a33). The
+  sentence now names 6.7.17's D17 slots: a value declared into a `*S` or passed to an `s: *S`.
+- The tcyr header's "6.8.0's D73" now reads 6.7.16's.
+- Comments and docs only: the fixpoint is byte-identical (2,583,296 B), and seed-derive is OK.
+
+No issue file (review of DR-1; a24).
+
+#### DR-1r2 — PK2 pins a store through a `***P3` (`**ppf = *p`) copying into the pointee (lane deref, review fix, commit 7153ea937)
+
+- PK2 now also runs `var ppf: ***P3 = &pf; **ppf = *p;`. f is not rebound and `f.x` is copied, by 6.7.17's D14 (the
+  user's). The result is exit 42 on x86_64, aarch64, cx and PE. `run_psd` mirrors it with two asserts (90 → 92).
+- It is a regression row: the behaviour is kept, and the case gives 42 on d2e154eba too. Before this fix, PK2 pinned a
+  store through a `**P3` (`*pd = *p`) only, although a24's acceptance and the lane's own list name a store through a
+  `***P3` as well.
+
+No issue file (review of DR-1; a24).
+
+#### deref lane — the lane gate
+
+Head `7153ea937`. The review raised two fixes (DR-1r, DR-1r2). Nothing was filed from the lane. Its two pre-existing
+finds became wave 4's a32 and a33 (lane sret). Nothing under `build/` was committed on the lane. The integration rebuilt
+`build/cycc` and, with `cyrius pulsar`, `build/cycc-native-aarch64`, which the lane left at d2e154eba's.
+
+- **Fixpoint:** `build/cycc` == cycc(src/main.cyr), c1 → c2 → c3 with c2 == c3, 2,583,296 B. It is byte-identical to
+  the 3f26dc885 build, because DR-1r's src edit is a comment. `build/cycc_aarch64`, `cycc_cx`, `cxvm` and
+  `cycc_win_cross`, rebuilt from the final tree, are byte-identical to the lane's.
+- **Seed-derive:** OK at 3f26dc885, after 660bd5a03, and on the final tree: *build/cycc is machine-derivable from the
+  29024-byte seed*.
+- **check.sh: not run on the lane;** the integration runs the one full suite on the merged tree, so there is no summary
+  line. Instead the lane ran 58 gates, each alone in its own PID namespace under `sh` and `bash -eo pipefail`:
+  116 of 116 runs exit 0, and no named SKIP fired.
+  - The list is DR-1's sweep of 48: every gate naming `assigning non-pointer`, `_istr_*`, `_sfw_*`, `_var_value`,
+    `_gci_init`, struct_lit / struct_copy, `*Str`, D73, `_fld_ptr_sid` or `_ret_fi`, among them `inline_str_value.sh`
+    with D73's DS1 and ds_* rows unchanged, `typed_pointer_warn_sign.sh` and `struct_copy_type_checked.sh`. It adds
+    the census, tree-write, tcyr-shape, cross-compile, mutant, format and guide gates, and `hot_path_call_counts.sh`.
+  - The review added every gate whose text names a changed fn, `struct_handle_deref`, `cyrius-guide.md` or
+    `ecosystem-migration`.
+  - `struct_handle_deref.sh`: PASS, 86 rows, 0 legs skipped, HA 92 / 92 on x86_64, aarch64, cx and PE. No timing gate
+    was red.
+  - cyrfmt `--check` is clean and the cyrlint counts are unchanged on every edited src file.
+- **Mutants:** M-PS1 – M-PS5, 5 of 5 killed, each by its named row (`programs/dev/mutate.cyr --jobs 4`, the final
+  anchors).
+- **Per-file exit codes:** `tests/tcyr/crossos/struct_handle_deref.tcyr` gives exit 0, 0 warnings and 92 passed,
+  0 failed, on each leg: x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix).
+- **Hardware:** the same file was cross-built for pi (aarch64 ELF), ecb (`CYRIUS_MACHO_ARM=1`, ad-hoc signed there),
+  ach (`CYRIUS_MACHO=1`) and cass (PE, under `C:\cyrius-tests`, read through a `.bat`). It gave 92 / 92 and exit 0 on
+  all four, and 90 / 90 at DR-1. The lane did not run the compiler's self-host or the whole corpus on the hosts. Remote
+  scratch was removed: pi, ecb and ach are clean, and cass reports `Test-Path` False.
+- **A trap in a borrowed script:** typing3's T8 differential script (`dif1.sh`) starts each status as `st=SAME` and
+  appends BYTES / DIAG to it. A bytes-only or diagnostics-only change then prints `SAME BYTES`, and a
+  `grep -v '^SAME'` filter hides it. The lane reads its results with `grep -E 'BYTES|DIAG|RC'`. typing3's own result
+  files hold no BYTES or DIAG line (checked), so its "0 change" claims stand.
+
+### A scalar field binds a generic's `x: T` as its type (lane fld, wave 4)
+
+Lane fld, wave 4 (branch `l680-fld`, cut from `f8bc6e778`; head `073835eb4`, merged `3975817e9`), 6 commits: one bite
+(unit F1, FD-1) and five review fixes (FD-1r – FD-1r5). Four are the review's must-fix items, and FD-1r4 is a line
+FD-1r made too long. The lane closes one issue file, which lane gen's review (wave 3) staged. That file asked for the
+user's decision. The coordinator answered it with the agent default a31 (2026-12-21), and the user made no decision on
+it. a31: a field chain whose last field is declared with a scalar type binds a generic's `x: T` as a local of that type
+does. In four places what shipped goes past a31's text:
+- **Narrow fields.** a31 says both "as a local of that type does" and "`szt(v.y)` of an `i32` field is 4". For `i8` /
+  `i16` / `i32` the two disagree, because a narrow local binds `i64` (6.3.9). The lane went with the number: a narrow
+  field binds its width, and a narrow LOCAL still binds `i64`. **So the two spellings now differ:** `szt(v.y)` is 4
+  and `var t: i32 = v.y; szt(t)` is 8. For `f64` / `f32` both readings give the same answer. This is the lane's
+  proposed default, and the coordinator kept it.
+- **Method leaves.** a31 names field chains. A method leaf (`o.mf()`) has the same cause and now binds what its free
+  call `P_mf(&o)` binds (FD-1). This is the lane's proposed default, in a31's class.
+- **Narrow calls.** A call declared `: i8` / `: i16` / `: i32` now binds its width on every call path, not only where
+  the generic's body is inlined (FD-1r). Through a `p: *T` it keeps `i64`. This is the review's proposed default, and
+  the coordinator kept it.
+- **Bounds.** a31 names what binds. A bound is then met at the type that binds, so some calls stop compiling. Without
+  the impl for that type, `gb(v.x)` is refused, and at the narrow width so are `gb(v.y)`, `gb(o.mi())` and `gb(fi())`
+  (FD-1 and FD-1r, pinned by FD-1r2).
+
+cycc 2,595,728 → 2,599,824 B at the lane's head (+4,096, all at FD-1). FD-1r's five lines fit in section padding, and
+the other review fixes are comments or layout. The unreachable-fn note reads 82 throughout. There is no heap, IR or
+backend change: the compiler changes are in `src/frontend/parse/decl/vector.cyr` and `src/frontend/parse/fn/impl.cyr`.
+The guide (§ Generic Functions) and ecosystem-migration.md § 6.8.0 carry the rule in the commits that made it.
+
+#### FD-1 — a field declared `f64` / `f32` / `i8` / `i16` / `i32` binds a generic's `x: T` as that type, and a method leaf as its free call (a31) (lane fld, commit 10d596f60)
+
+- **Was:** take `fn ad<T>(a: T, b: T): T { return a + b; }` and `struct V { x: f64; y: i32; }`. `ad(v.x, v.x)` ran
+  the i64 base and added the two doubles' bits. The filed repro (`var r: f64 = ad(v.x, v.x); return f64_to(r);`)
+  exited 255 with no diagnostic, where `var t: f64 = v.x; ad(t, t)` gives 3. `szt(v.y) * 10 + szt(v.x)` was 88: neither
+  field bound anything. The values are the same on 6.7.24 and on `f8bc6e778`.
+- **Cause:** the call-site inference reads a field chain through `_ic_arg` → `_acv_bind` → `_acv_fld`
+  (`src/frontend/parse/decl/vector.cyr`). Through `x: T` that reader answered a leaf only when it was a struct, so the
+  f64 binding of 6.7.9 and the f32 binding of 6.7.21 never reached a field. A method leaf had the same cause.
+  `ad(o.mf(), o.mf())` with `fn mf(self): f64` ran the base, where its free call `ad(P_mf(&o), ..)` gives 3.
+- **Now (agent default a31, the coordinator's, 2026-12-21; not the user's decision):** a parser pass handles a field
+  leaf that is neither a struct nor a `*S` through `x: T` with the new `_acv_fsc`. A token pass still answers structs
+  only.
+  - A field declared `f64` binds f64, and one declared `f32` binds f32, as a local of the type does.
+  - A field declared `i8` / `i16` / `i32` binds its width, as a call declared with it and a `*i32` pointee do.
+  - Untyped, `i64`, unsigned (`u8` / `u16` / `u32` are not type arguments), `bool`, pointer and array fields bind
+    `i64`, as before.
+
+  The repro exits 3, and the `szt` line gives 48 (i32 4, f64 8).
+- **Every chain spelling binds the same way:**
+  - `p.x` through a `*V`, `(*pw).x`, `GV.x` of a global, `w.v.x` nested, `(v.x)` and `((v).x)`;
+  - a named argument `ad(a: v.x, b: v.x)`, a generic method's argument `v.gm(v.x)`, and `mk().x`;
+  - `b.v` of a `Box<f64>`, also through `fw(b)` in `Box<U>`'s instance;
+  - a union's or a tuple's `f64`.
+
+  It holds in every position: a top-level `var GR = ad(GV.x, ..)`, a return, a generic's body, and `h = ad(..)`.
+  `var q = ad(v.x, ..)` now declares an `f64`.
+- **A method leaf** binds what its free call binds. This goes through `_acv_meth` and the new `_acv_msc`:
+  - a declared `: f64` / `: f32` / `: i8` / `: i16` / `: i32` binds that type;
+  - a generic method's `: T` binds the f64 / f32 its step binds (a narrow instance keeps `i64`, as the free call's
+    does).
+
+  `ad(o.mf(), o.mf())` 255 → 3, and `szt(o.mi())` 8 → 4.
+- **Never-inlined generics too.** Each answer that is not `i64` marks `_gi_sc` (`_ic_sc_mark`), so a generic whose body
+  is never inlined also reaches the instance. `sz2` of i8 / i16 / i32 / f32 fields is 1 / 2 / 4 / 4 (8 each before).
+- **What moves with it:**
+  - `sizeof(T)` of an `i32` field is 4, and of an `f32` field 4, where both were 8. An f32 field gets single-precision
+    math, where it got integer math on the bits.
+  - A narrow field narrows a `var y: T` in the instance, as `adn<i32>(..)` does. An `i32` field of 2,000,000,000
+    doubled reads -294,967,296, where the i64 base kept 4,000,000,000.
+  - A narrow LOCAL, parameter or global still binds `i64`: `var t: i32 = 3; szt(t)` is 8 before and after.
+  - A bound is met at the field's type. `gb(v.x)` with `fn gb<T: Show>` and only `impl Show for i64` is refused:
+    *generic 'gb': its type argument does not implement trait 'Show'*, with the note *the bound on type parameter 'T'
+    needs `impl Show for f64`*. `gb(t)` with `t: f64` is refused the same way; `gb(v.x)` ran `impl Show for i64`
+    before. A narrow field or method is met at its width (`gb(v.y)`, `gb(o.mi())` need `impl Show for i32`). FD-1r2
+    documents that and pins it with rows.
+  - `blend(v.x, 3.0)` loses a30's warning *integer arithmetic with an f64 right operand* (at 4:29). The field now binds
+    the f64 instance, so the i64 base is not bound. Its value, 3, is unchanged.
+  - `ad(v.x, 2)` now takes `T = f64` from `v.x` and warns at the `2`, as `ad(t, 2)` does: *an integer stored into an
+    f64/f32 slot keeps its integer bits (write a float literal)*. Before, it ran the base with no warning. The row's
+    value is 15 both ways.
+  - `tests/tcyr/crossos/generic_struct_inference.tcyr` now calls the i32 instance for `id1(mk8(7).a)` (P8's
+    `a: i32`). Its value, 8, is unchanged, and its label, which said "the field binds T = i64", names the i32 binding.
+- **Unchanged (regression rows K1 – K7, green before):**
+  - an untyped field: `szt(u.x)` is 8, and `ad(u.x, u.x)` is the integer 34;
+  - `ad<i64>(v.x, v.x)` keeps the bits' sum, as `ad<i64>(t, t)` does;
+  - a struct field: `szt(w.v)` is 12;
+  - a `*f64` / `*i32` field binds nothing through `x: T` and binds its pointee through `p: *T`;
+  - `u8` / `u16` / `u32` / `bool` / `i64` fields are 8 each;
+  - a stub generic given an f64 field (`rdv(v.x)`) keeps *has no i64 (or other scalar) instance*;
+  - an array field is still refused as a value.
+- **Measured:** the repro 255 → 3 and the `szt` line 88 → 48, on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine).
+  - **Real hardware:** each host compiled three programs with its own compiler, built once from the tree and once from
+    `f8bc6e778`'s. The programs were the repro, the `szt` line, and `fam.cyr`, which holds the tcyr's rows as one
+    program (42 when all are right). The compilers were pi's `main_aarch64_native`, ecb's `main_aarch64_macho`, ach's
+    `main_x86_macho` and cass's `main_win`.
+    - pi, ecb and ach: 255 / 88 / 1 with 13 warnings before, 3 / 48 / 42 with none after.
+    - cass: -1 / 88 / 1 before, 3 / 48 / 42 after. The -1 is the 32-bit exit of the bits' `f64_to`.
+- **Corpus differential:** `f8bc6e778`'s compiler against this one, comparing rc, bytes and diagnostics. It covered
+  1,805 git-tracked `.cyr` / `.tcyr` / `.bcyr` / `.fcyr` files on x86_64 and the aarch64 cross (3,610 compiles).
+  - Bytes change in `generic_struct_inference.tcyr` on both targets: 261 of 261 pass both ways, and with the
+    `id1(mk8(7).a)` line deleted both compilers emit identical bytes.
+  - Bytes and diagnostics change in the new tcyr.
+  - Nothing else changes, and no rc changes. The 12 folds' 1,316 tracked sources: 0 change.
+- **Cost (executed instructions, perf_event_open):** the self-compile is 5,479.9 M with both compilers (3 pairs,
+  within ±100). `generic_struct_inference.tcyr` 362,822,390 → 362,580,475 (-0.07 %).
+- **Rows:**
+  - New gate `tests/gates/frontend/generic_scalar_field_infer.sh`, registered in check.sh beside a30's gate. It runs
+    23 rows × x86_64 / aarch64 (qemu) / cx / PE (wine): R0 the repro verbatim, R1, V1 – V9, M1, W1, X1, B1, A1, and K1 –
+    K7. On `f8bc6e778` every row but K1 – K7 is RED on every leg (68 failures). It has 10 mutants, M-SF1 – M-SF10, one
+    per arm of `_acv_fld` / `_acv_fsc` / `_acv_meth` / `_acv_msc`, each killed by its named row.
+  - New `tests/tcyr/crossos/generic_scalar_field_infer.tcyr`: 35 asserts, 35 of 35 on the four legs. `f8bc6e778`
+    passes 1 of 35, with 13 warnings.
+- **Docs:** the guide's § Generic Functions changed in four places: the whole-argument sentence, the f64-argument list
+  (it names the field and the method leaf), the f32 paragraph, and the narrow-width sentence. ecosystem-migration.md
+  § 6.8.0 has the a31 block.
+
+Resolves [2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md](docs/development/issues/archived/2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md).
+
+#### FD-1r — a call declared `: i8` / `: i16` / `: i32` binds its width through `x: T` on every call path (lane fld, review fix, commit 98b2ff40b)
+
+- **Was:** `_infer_conc_at`'s call arm (`src/frontend/parse/fn/impl.cyr`) returned `_ic_call_rs`'s -1 / -2 / -4 without
+  marking `_gi_sc`, so only an inlined body took the width. With `fn fi(): i32`:
+  - `sz2(fi())`, a generic never inlined, ran the i64 base (`sizeof(T)` 8), beside the one-statement `szt(fi())` 4;
+  - `sz2(P_mi(&o))` was 8, beside FD-1's method leaf `sz2(o.mi())` 4;
+  - with only `impl Show for i64`, `return gb(fi());` ran that impl, while `gb(o.mi())` was refused (FD-1);
+  - `gb(P_mi(&o))` and `gb(fi()) * 10`, where the body is inlined at i32, said *no struct type in scope for 'x'*.
+- **Now (the review's proposed agent default, the guide's rule applied to every path, kept; beyond a31's text):** the
+  arm marks a narrow call through `x: T` (`_ic_sc_mark`), as the field and method leaves do.
+  - Every path is 4, and a `var y: T` narrows: `adn(fi(), fi())` of 2,000,000,000 is -294,967,296.
+  - A bound is met at i32. `gb(fi())` and `gb(P_mi(&o))` are refused: *its type argument does not implement trait
+    'Show'*, with the note *needs `impl Show for i32`*.
+  - `gb<i64>(fi())` keeps the old instance.
+- **The `p: *T` guard (one judgement beyond the review's one-line fix):** the mark is for `x: T` only. Through a
+  `p: *T`, an i32 call points at nothing. Unguarded, `gsz(fi())` and the inlined `gs1(fi())` went 8 → 4. So `p: *T`
+  keeps `i64` on both paths, pinned by row K8 and mutant M-SF12.
+- **Differential**, FD-1's compiler against this one: 3,610 compiles (1,805 tracked sources × x86_64 and the aarch64
+  cross) and the 12 folds' 1,316 sources, all the same.
+- **Rows** in `generic_scalar_field_infer.sh`:
+  - C1, never inlined: `sz2(fi())` 4, `sz2(P_mi(&o))` equal to `sz2(o.mi())`, i8 / i16 calls 1 / 2, `o.gm(fi())`,
+    `var GZ = sz2(f16())`, and `adn`'s narrowing;
+  - B2 / B3: refused, naming `impl Show for i32`;
+  - K8: `p: *T` keeps `i64`.
+
+  On FD-1's compiler C1, B2, B3 and A1 are RED. New mutants M-SF11 (the mark deleted) and M-SF12 (the ptr guard
+  dropped) are killed. The crossos tcyr gains six narrow-call rows (41 asserts).
+- **Docs:** the guide's "or the width a scalar-returning call declares" now says "on every call path since 6.8.0" and
+  gives the `p: *T` keep. The migration block gains the `sz2(fi())` 8 → 4 paragraph.
+- FD-1 had named this as met, not fixed. The lane fixed it here.
+
+Review of [2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md](docs/development/issues/archived/2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md).
+
+#### FD-1r2 — a narrow field or method given to a bounded generic meets the bound at its width: rows and the documented compile break (lane fld, review fix, commit a61b2fd51)
+
+- **No compiler change:** FD-1 made the break, and this commit pins it and writes it down.
+  - With only `impl Show for i64`, `gb(v.y)` (`y: i32`) and `gb(o.mi())` (`: i32`) are refused, naming
+    `impl Show for i32`. Through 6.7.24 each ran `impl Show for i64` (measured: exit 1).
+  - With `impl Show for i32` present, each calls it: `gb(v.y) * 10 + gb(t)` is 41, where it was 11.
+  - A narrow LOCAL `gb(t)` still meets the bound at `i64`.
+- **Rows:**
+  - B4 and B5 are refused on every leg, naming `impl Show for i32`.
+  - B6 has `impl Show for i32` present: 41; `gb(o.mi())` and `gb(fi())` 4; `gb<i64>(v.y)` 1.
+
+  They are RED on `f8bc6e778` and green on FD-1's compiler. The gate now has 30 rows × 4 legs, and the crossos tcyr
+  gains three bound rows (44 asserts).
+- **Docs:**
+  - The migration block had compared the field to `gb(t)` at every width. That comparison now covers `f64` only, and
+    "what stops compiling" names the narrow break with its keep, `gb<i64>(v.y)`.
+  - The guide's narrow-width sentence says the bound is met at that width, and a narrow local's at `i64`.
+
+Review of [2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md](docs/development/issues/archived/2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md).
+
+#### FD-1r3 — `_infer_conc_at`'s header says what a31 made true (lane fld, review fix, commit 45507df7a)
+
+- The 6.7.21 parenthetical said "(a scalar f32 field infers i64, as an f64 one does)". It now says that since 6.8.0 a
+  scalar f32 / f64 field binds its type through the chain reader (`_acv_fsc`).
+- The 6.3.9 note "Narrow-scalar args infer as i64" now says that a narrow LOCAL still infers `i64`, while a narrow
+  field, method or call binds its width.
+- Comment only: cycc is byte-identical.
+
+Review of [2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md](docs/development/issues/archived/2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md).
+
+#### FD-1r4 — the narrow-call mark fits in 120 columns (lane fld, review fix, commit 56d7e915f)
+
+- FD-1r's mark was one line of 128 columns, which took cyrlint's *line exceeds 120 characters* count on `impl.cyr`
+  from 4 to 5. It is now two nested lines and the count is 4 again. cycc is byte-identical (fixpoint `cmp`).
+- The gate's M-SF11 / M-SF12 anchors follow the new lines, and 12 of 12 mutants are killed, each by its named row.
+
+Review of [2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md](docs/development/issues/archived/2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md).
+
+#### FD-1r5 — `_acv_fld`'s, `_acv_meth`'s and `_acv_bind`'s headers name a31's `x: T` scalar answer (lane fld, review fix, commit 073835eb4)
+
+- `_acv_fld`'s header says that through `x: T` a field declared f64 / f32 / a signed narrow width binds it
+  (`_acv_fsc`).
+- `_acv_meth`'s says a method leaf binds the scalar its free call binds (`_acv_msc`).
+- `_acv_bind`'s reader contract says a parser pass answers those scalars through `x: T`, while a token pass still
+  answers structs only.
+- The block was reflowed within 120 columns, so cyrlint's long-line count on `vector.cyr` went 22 → 21. Comment only:
+  cycc is byte-identical.
+
+Review of [2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md](docs/development/issues/archived/2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md).
+
+#### fld lane — the lane gate
+
+Head `073835eb4`. Nothing under `build/` was committed on the lane: the integration rebuilt `build/cycc` and the ARM
+binary at `6856ee0c1`. The review raised four must-fix items: FD-1r, FD-1r2, FD-1r3 and FD-1r5. No issue was filed or
+staged.
+
+- **Fixpoint:** `build/cycc` == cycc(src), 2,599,824 B (`cmp`), on the final src.
+- **Seed-derive:** OK on FD-1's committed src, on FD-1r's, and on the final src after `073835eb4`: *build/cycc is
+  machine-derivable from the 29024-byte seed*.
+- **check.sh was not run on the lane** (the integration runs the one full suite), so there is no check.sh summary.
+  This is the lane gate's summary line: `142 gates, each alone under sh and under bash -eo pipefail (284 runs): 282
+  green, 2 red — dead_code_floor.sh under both shells, pre-existing`.
+  - Each gate ran in its own PID namespace: 139 of them eight at a time, and the three timing gates
+    (`dce_seed_pass_linear`, `bound_forward_chain_scale`, `generic_definitions_scale_linear`) alone.
+  - The 142 gates are:
+    - FD-1's 130 gates that define a generic fn or match a float-mix warning's words;
+    - the hygiene gates, among them `check_gate_census`, `tcyr_epilogue_shape`, `tracked_sources_canonically_formatted`,
+      `gates_never_write_tree`, `tcyr_corpus_cross_compiles`, `guide_examples_compile`, `release_gate_gate_mutants`,
+      `cx_crossos_rows_run` (157 / 157), `diagnostic_writer_census` and `cybs_call_arity_named`;
+    - the gates naming each changed fn;
+    - `dead_code_floor` and `dce_eliminates`.
+  - No gate skipped a leg.
+  - **`dead_code_floor.sh` is red, and the failure is pre-existing:** *_ir_reads_mem a64 / a64m / a64n / cx newly
+    unreachable*.
+    - The same gate fails the same way on a copy of the lane base `f8bc6e778` with its own compiler. `161f194dd`,
+      which added `_ir_reads_mem`, is in the base.
+    - Main's `da36f99bd` adds the floor line. With that line applied to a copy of the lane's final tree, the gate
+      passes: 331 entries, all on the floor.
+    - The lane adds no unreachable fn.
+- **The lane's own gate:** `generic_scalar_field_infer.sh` PASS, 30 rows × 4 legs, 0 legs skipped, under `sh` and
+  `bash -eo pipefail`.
+  - FD-1's tree and compiler: RED on C1, B2, B3 and A1.
+  - `f8bc6e778`'s: RED on R0, R1, V1 – V9, M1, W1, X1, B1 – B6, C1 and A1. K1 – K8 are green.
+- **Mutants:** 12 of 12 killed, each by its named row. They were re-run after FD-1r4's line split.
+- **Per-file exit codes:**
+  - `generic_scalar_field_infer.tcyr`: 44 / 44 on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine), exit 0, no
+    warning. FD-1's compiler passes 39 / 44, and `f8bc6e778`'s 3 / 44.
+  - `generic_struct_inference.tcyr`: 261 / 261 on x86_64 / aarch64 / PE, and 260 / 260 on cx (one row is
+    `#ifndef CYRIUS_TARGET_CX`).
+- **Hardware:** each host's own compiler was built from FD-1's tree and from the final one. Each host then compiled
+  `fam2.cyr`, which holds the review's rows as one program: 1 with FD-1's compiler (`sz2(fi())` 8), 42 with the final
+  one, on pi, ecb, ach and cass. FD-1's hardware run is in its entry.
+  - The `.tcyr` files themselves were not run on the hosts; their rows ran there as `fam.cyr` / `fam2.cyr`.
+  - The lane did not run the compiler's self-host or the whole corpus on the hosts.
+  - Remote scratch was removed on each host (cass: `Test-Path` False).
+- **Differentials:** FD-1 against `f8bc6e778`, and FD-1r against FD-1, as in their entries. The later commits are
+  byte-identical.
+- **Formatting and lint:** `cyrfmt --check` is clean on `impl.cyr`, `vector.cyr` and both tcyr. cyrlint long-line
+  counts: `impl.cyr` 4 (as at `f8bc6e778`), `vector.cyr` 21 (22 before). No floor changed.
+
+### `return *p;` of another struct refused, an inline struct value into a `*S` element or return is its address, the D1 stub read at a return (lane sret, wave 4)
+
+Branch `l680-sret` (cut from `f8bc6e778`; head `763104cf1`, merged `0ead0e549`), 9 commits: seven bites in two units
+(S1: SR-1 – SR-6; S2: SR-7) and two review fixes (SR-4r, SR-4r2). It closes two issue files. Lane deref's review
+(wave 3) staged both, and both answers are agent defaults, the coordinator's of 2026-12-21, not the user's decisions:
+a32 refuses `return *p;` of another struct, and a33 makes an inline struct value its address in a `*S` element or a
+`*S` return.
+
+SR-2 – SR-6 and SR-4r were met beside a32 and have no issue file. They make no new rule: they apply decisions already
+made to the slot a `return` fills.
+- **6.7.16's D1** (the user, 2026-10-19: "Refused as a generic with no scalar instance"): SR-4, SR-5, SR-6, SR-4r.
+- **6.7.13's D14 and 6.7.14's D28 (a)** (the user's): a struct result over 8 B is no pointer, "at every path";
+  **6.7.17's D16** (the user's, 2026-10-22) for a literal's pointer element. Read at a pointer return: SR-2, and
+  SR-5's `: *T` half.
+- **6.7.17's D111**, that release's agent default: a struct value or call over 8 B in a `return` from a scalar fn is
+  refused. SR-2 opens its return arm to pointer returns, and SR-3 corrects the name it prints.
+
+cycc 2,595,728 → 2,608,416 B at the lane's head (+12,688). No heap, IR or backend change.
+
+#### SR-1 — `return *p;` of another struct from a fn returning a typed pointer is refused (a32) (lane sret, commit be4f74045)
+
+- **Changed (agent default a32, the coordinator's, 2026-12-21; not the user's decision).** With `p: *P3`, `return *p;`
+  from a fn returning `*P2` returned P3's FIRST WORD as the pointer, in silence. A literal's `*P2` element
+  (`W2 { *p, 1 }`) and an `s: *P2` argument (`idb(*p)`) were already refused. The return is now refused at the `*`,
+  once: *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns '\*P2' - return 'p' itself, or bind
+  a field*.
+  - The words follow the element's (*cannot assign 'p: \*P2' from '\*p', which is the struct 'P3' - store it through a
+    '\*P3' or bind a field*). The argument has words of its own (*cannot pass '\*p' to a parameter of a different
+    struct type in a call to 'idb'*).
+  - The spellings: `((*p))`, `**pp` of a `**P3`, `*q` of a P3 handle, `*n.p` of a `*P3` field, `*gx()`, a handle
+    global's `*GQ`, and a later `return` of the fn.
+  - In an `#inline` fn it is reported once, at the definition. In a generic's instance it names the instance as
+    written (`rgo<P2>`) with the type as bound; a generic's base with a concrete pointer type is judged there, named as
+    written (`*Box<T>`).
+  - ⚠ **Beyond a32's text**, which names a `*S` of another struct: every typed pointer return the element already
+    refuses the value into is refused: `*Str`, `**P2`, `**P3` (its own struct, one `*` too many), `*u8`, `*i64`, and
+    `*S1` (a 1-word struct). The lane proposed it as an agent default; a32's record was not amended.
+- **The repro** (the issue's, verbatim) compiled with rc 0, no diagnostic, and exited 10. It now fails with rc 1: one
+  error at 5:30, no binary. Measured on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine).
+- **Unchanged:**
+  - `return *p;` into a `*P3` is p (a24).
+  - A struct of 8 B or less and a `Str` keep their word, as they do in the element. The argument refuses an 8-byte
+    struct and the declaration warns, so the three slots disagreed before and still do; the return now sits with the
+    element.
+  - An untyped return of `*p` is the first word.
+  - An `i64` return of a P3's `*p` is still refused by 6.7.17's D111. a32's text and the issue's Acceptance say it
+    "keeps the first word", but it did not compile through 6.7.24 either (RK2).
+  - `return p;` of a `*P3` from a `*P2` fn (a pointer, no dereference) compiles, as the declaration and the element
+    accept it; only the argument refuses it.
+  - A generic's base whose return type IS a type parameter behind `*`s is left to its instances (`_psv_rtp`,
+    `_rt_tdep`). SR-4 makes such a base a stub.
+  - `--syntax-only` does not judge it (RK4).
+- **How:** in `_istr_rdx` (`src/frontend/parse/decl/struct_copy.cyr`), `_psv_rxs` runs once a24's `_psv_vdx`
+  declines, that is, when the dereference is not of the fn's own `*S`.
+  - It acts in a fn whose `*T` step word (`_fn_ret_ps`) says the fn returns a typed pointer: a replayed `#inline` fn's,
+    a generic instance's.
+  - It refuses one dereference of a struct over 8 B (`_hl_dstar_e` mode 0), once a token (`_tn_once`), and parses the
+    operand so the parse goes on.
+  - An instance's type is read from its record (`_psv_rtn`).
+- **Measured:** the self-compile, in user-mode instructions (perf_event_open, f8bc6e778's `src/main.cyr` as input, the
+  median of 3), went from 5,478,155.1k to 5,477,480k. The arm reads the fn's `*T` word before `_psv_rsid`, so a fn
+  returning no pointer skips `_STR_SID` and `_psv_rsid`. The corpus differential at this commit: nothing changes.
+- **Rows:** in `tests/gates/frontend/struct_handle_deref.sh`, R0 (the repro verbatim), R1a – R1f, R2a – R2c and
+  R3a – R3g, on four legs.
+  - R0 – R3g are RED on f8bc6e778 on every leg: they compiled.
+  - RK1 – RK4 are regression rows, green before.
+  - Mutants M-PR1 – M-PR9.
+  - `tests/tcyr/crossos/struct_handle_deref.tcyr` gains `run_rx`, 11 asserts on the values a typed-pointer fn still
+    returns (92 → 103), and gives 103 / 103 on pi, ecb, ach and cass.
+  - The guide and ecosystem-migration.md § 6.8.0 each have an entry.
+
+Resolves [2026-12-21-return-deref-of-another-struct-pointer-from-a-star-s-fn-returns-its-first-word.md](docs/development/issues/archived/2026-12-21-return-deref-of-another-struct-pointer-from-a-star-s-fn-returns-its-first-word.md).
+
+#### SR-2 — a struct call result over 8 B returned from a fn declared a pointer is refused (lane sret, commit b54a39201)
+
+- **Was:** `return mkp();` of a struct over 8 B from a fn returning `*Q`, `*Pt`, `*u8` or `**Q` handed back the
+  result's FIRST WORD as the pointer, in silence (exit 333 & 255). The same held for a method (`q.dup()`), an operator
+  (`a + b`), `fncall0(&mkp)`, a wrapped call, and in an `#inline` fn and a generic's instance.
+  - The same value is refused elsewhere: `var h: *Pt = mkp();` (6.7.13's D14, "at every path" by 6.7.14's D28 (a)), a
+    literal's pointer element (6.7.17's D16), and an argument.
+  - 6.7.17's D111 return arm (`_ssc_rscal`, `src/frontend/parse/deref_store.cyr`) let no pointer return through.
+- **Now** it is refused: *a struct value cannot be returned as \*Q - 'mkp' returns the struct 'Q'*. The result is a
+  temporary, so no pointer to it outlives the return.
+  - A whole call is refused before the parse (`_ssc_ret`), an operator's result after it (`_sop_xret`), and both are
+    let through by `_ssc_rp`.
+  - An instance whose base is a stub names its type as bound (`_ssc_rty`: `*Pt`, not `*T`).
+  - A struct VALUE in a pointer return (a dereference, an inline value) is left to the `*S` return arms (`_ssc_rpv`):
+    a24, SR-1 and SR-7.
+  - A generic's `return mkp();` through `: *T` is refused at the definition since SR-5.
+- **Decision:** no new one. This is D14 / D28 (a) and D16 read at a return, and D111's arm opened to pointer returns.
+  ⚠ D14's text names a declaration. The lane named "a `: *T` fn's return slot is one of D14's paths" as a proposed
+  agent default for the record; `680_decisions.md` does not record it.
+- **Unchanged:** a result of 8 B or less, a `Str` and a dyn keep their word, as D111 keeps them.
+- **Measured:** the self-compile went from 5,477,480k to 5,477,541.8k (+61.5k) for the pointer-return call arm. The
+  corpus differential: nothing changes.
+- **Rows:** in `tests/gates/frontend/struct_result_type_refused.sh`, SWP1 – SWP9, plus SWPX SWP1 on aarch64, cx and PE.
+  - They are RED on f8bc6e778: they compiled. SWP1's source exited 77 there and is refused on every leg.
+  - SWPK1 is a regression row. SWPK2 became SWP10 at SR-5.
+  - 6 mutants; 52 of 52 killed across this gate and `struct_handle_deref.sh`, whose M-PR4 anchor moves to `_rt_tdep`.
+  - The guide (D111's slots) and ecosystem-migration.md § 6.8.0 each have an entry.
+
+No issue file (met beside a32 in unit S1, probes h1 – h3).
+
+#### SR-3 — a method result a `return` refuses is named as the source spells it, 'Q.dup' (lane sret, commit 19b9d28aa)
+
+- **Was:** `return q.dup();` from a scalar fn (D111), and since SR-2 from a pointer fn, said *a struct value cannot be
+  returned as i64 - 'dup' returns the struct 'Q'*. The argument `take(q.dup())`, and every refusal read from a parse
+  record, say 'Q.dup' (6.7.14).
+- **Now** it says *… - 'Q.dup' returns the struct 'Q'*. The return's by-token reader `_ssc_tok` asks `_ssc_tmeth` for
+  the method a chain ending in `.m(..)` calls (its receiver typed by `_hl_pchain`, then `_meth_fn_at`) and names it by
+  `_fn_src_name`. A free call keeps its name. Diagnostics only: the code it refuses never compiled.
+- **Rows:** in `struct_result_type_refused.sh`, SWM1 – SWM3 (RED on f8bc6e778: 'dup') and SWMK (regression); SWP5 is
+  re-pinned to 'Q.dup'. Mutants M-SWM1 and M-SWM2: 17 of 17 killed in the gate. The corpus differential: nothing
+  changes.
+
+No issue file (met in SR-2's SWP5).
+
+#### SR-4 — a generic returning a concrete struct over 8 B through its type parameter has no scalar instance (6.7.16's D1) (lane sret, commit 4cd7e6bda)
+
+- **Was:** a generic that returns a concrete struct over 8 B through a return type that is its type parameter handed
+  back the struct's FIRST WORD at T = i64, in silence: `fn g<T>(x: T): T { return mkp(); }` with `g(5)` exited 77. The
+  base parse leaves a return typed by T to its instances, and the base IS the T = i64 instance. A plain fn refuses
+  each of these (D111, SR-1, SR-2). The shapes:
+  - through `: T`: `return mkp();`, `return q;` of a `q: Q`, `return *p;` of a `p: *Q`, a handle's `*h`, `*n.p` of a
+    `*Q` field, `*gq()` and `*n.pq()` of a `: *Q` call or method, `*(p + 0)`;
+  - through `: *T` or `: **T`: a struct value such as `return *p;`.
+- **Now** the D1 stub scan reads the return. Its scalar calls (`g(5)`, `g<i64>(..)`) are refused by name: *generic 'g'
+  has no i64 (or other scalar) instance*. The note names the value: *'g' returns a struct over 8 bytes through its
+  return type, which names its type parameter*. At a struct T the generic returns the struct, and through `*T` it
+  returns p.
+  - ⚠ D1's text names a struct result stored in or through a T value. Its stub refusal still says "a struct result …
+    stored in one" until SR-6, so the return is a new line of the same rule.
+- **How:**
+  - `_gs_ret_sres` (`src/frontend/parse/decl/handle.cyr`, kind 8) is called from `_gs_scan_w` (`fn/def.cyr`). It acts
+    when the fn's return type is a type parameter behind any `*` (`_gs_fret_tp`).
+  - The value is a struct result or value over 8 B (`_gs_sres_big`), or a dereference of a pointer to a concrete one
+    (`_gs_dx_big`): a name at the dereference's depth, a handle, a field chain ending in a `*Q` field, a free call or
+    method declared `: *Q`, or `p + n`.
+  - The note's text is `_gs_note` (`fn/generic.cyr`).
+  - The base's own return judges skip only a return type that IS a type parameter behind `*`s (`_rt_tdep`, narrowed).
+    `: *Box<T>` is a pointer to a struct at every T, so the base judges it and names it as written (`_psv_rty`:
+    '\*Box<T>'; R3h).
+- **Rows:**
+  - In `struct_result_type_refused.sh`: SWS1 – SWS11 with SWS1n, SWS2n and SWS4n, plus SWSX SWS1 on aarch64, cx and PE.
+    They are RED on f8bc6e778: they compiled. SWSK1 and SWSK2 are regression rows.
+  - In `struct_handle_deref.sh`: R3h (RED before), and RK1's `rnx<T>`, a spelling the reader did not read then
+    (`*(*pp)`; SR-4r reads it).
+  - Mutants M-SWS1 – M-SWS10 and M-PR10: 64 of 64 killed across both gates.
+- **Measured (the corpus differential):** one file, `tests/tcyr/crossos/struct_handle_deref.tcyr`, changes bytes and
+  its note. Its `rxo<T>`, called only at P3, is a stub now, so its unreachable base is 8 B smaller: "405 unreachable
+  fns (61503 -> 61495 bytes)". Its run is unchanged, 103 / 103. No fold source changes.
+- **Docs:** the guide (D1's paragraph) and ecosystem-migration.md § 6.8.0 each have an entry.
+
+No issue file (met beside a32 in unit S1, probes a14 and l1).
+
+#### SR-5 — the D1 reader takes a dereference as the struct value it is; a struct into a `*T` slot is a stub only where a struct T makes it valid (lane sret, commit a5aa7747f)
+
+The rule has two halves. A struct in a slot typed by a type parameter makes a stub at a scalar T (6.7.16's D1) only
+when a struct T makes it valid there. Where no T does, it is refused at the definition.
+- **Was:** the D1 scan read no dereference. With `p: *Q`, a struct over 8 B:
+  - `var h: *T = *p;` warned *assigning non-pointer to typed pointer* at the base, even when every call bound T = Q,
+    where the instance binds p (a24). At T = i64 it kept Q's first word.
+  - `var y: T = *p;`, `y = *p;` (y: T) and `*d = *p;` (d: `*T`) kept the first word at T = i64, in silence.
+- **Now** each makes the generic a stub at a scalar T, as a struct result does (D1). The false warning at
+  `var h: *T = *p;` is gone.
+  - `_gs_sres_big` (`fn/generic.cyr`) asks `_gs_dx_big` too. That covers every D1 store: a declaration, an
+    assignment, a store through `*T`, a field, a literal element.
+  - `_gs_var_sres` reads `var y: *T` / `**T` as an assignment into a `p: *T` is read, for a struct VALUE only
+    (`_gs_tval_big`, `decl/handle.cyr`): a struct T takes a value's address (6.7.17's D17, a24).
+  - ⚠ Beyond D1's text, as SR-4: D1 names a struct RESULT, and these are struct values.
+- **The other half:** a call's RESULT in a `*T` slot is a temporary at every T.
+  - `var h: *T = mkp();` stays D14's refusal at the definition, as before.
+  - `return mkp();` through `: *T` is now refused at the definition as well: *a struct value cannot be returned as
+    \*T - 'mkp' returns the struct 'Q'*. SR-2 had left it to the instances and SR-4 made it a stub. `_ssc_rtp`
+    (`deref_store.cyr`) judges a pointer return in the base, and kind 8 counts only a struct value through `*T`
+    (`_gs_tval_big`).
+- **Rows:** in `struct_result_type_refused.sh`:
+  - SWD1 – SWD4 with SWD1n, and SWDK1 (a generic called at T = Q only: no warning, h is p). All are RED on f8bc6e778.
+  - SWDK2 (D14 at the definition) is a regression row.
+  - SWS5 is re-pinned (refused at the definition) and SWP8 is rebuilt on a stub base.
+  - SWPK2 becomes SWP10 (refused at the definition; RED before, because it compiled).
+  - Three new mutants, M-SWD1 – M-SWD3, with M-SWP3 and M-SWS2 re-anchored: 67 of 67 killed across both gates.
+- **Measured:** the self-compile is unchanged (5,477,541.8k). The corpus differential gives only
+  `struct_handle_deref.tcyr`'s bytes, as at SR-4, and no fold source.
+- **Docs:** the guide (D1's paragraph) and ecosystem-migration.md § 6.8.0 each have an entry.
+
+No issue file (met beside a32 in unit S1, probes i3 and i4).
+
+#### SR-6 — the stub generic's refusal names a struct returned through its type parameter (lane sret, commit 071bfd80c)
+
+- **Was:** *generic 'g' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a
+  T-typed value, \`&x\` of one returned as a struct, or a struct result over 8 bytes stored in one …)*. Since SR-4 and
+  SR-5 a stub is also a struct returned through T and a struct VALUE stored in a T-typed name.
+- **Now** it reads *… or a struct over 8 bytes stored in one or returned through one …* (`_refuse_gen_stub`,
+  `fn/generic.cyr`), and the note still names the line. Diagnostics only.
+- **Rows:** the five rows that pin the words are re-pinned: `field_offset_advice.sh` o12 and STUBM,
+  `struct_literal_type_refused.sh`'s rdb row, `struct_operand_refused.sh` GE and `struct_result_type_refused.sh` RBVB.
+  Each is RED on a5aa7747f's compiler, which prints the old words, and all four gates are green.
+- **Measured:** the self-compile is unchanged. The corpus differential gives only `struct_handle_deref.tcyr`'s bytes
+  (SR-4) and no fold source; 68 of 68 related gates are green.
+
+No issue file (met beside a32 in unit S1; S1's handoff had first left the words, because five gates pin them).
+
+#### SR-7 — an inline struct value into a literal's `*S` element or a `*S` return is its address; a frame's return is refused as would-dangle (a33) (lane sret, commit 473ed9dd1)
+
+- **Changed (agent default a33, the coordinator's, 2026-12-21; not the user's decision).** With `var GL: P3 = ..;`,
+  these took GL's FIRST WORD as the pointer, in silence:
+  - a literal's `*P3` element: `W { GL, 1 }`, named, `(GL)`, a nested leaf, a generic struct's `*T` at T = P3; in a
+    fn, in the declaration zone (a global declared below too) and after a statement;
+  - `return GL;` and `return (GL);` from a fn returning `*P3`: an `#inline` fn's, a generic's at T = P3, a method's.
+
+  Each is now GL's ADDRESS, as `var h: *P3 = GL;` and `ida(GL)` have been since 6.7.17's D17. In the element, a
+  local's and a by-value parameter's value is its address in its own frame, as the declaration takes it.
+- **Stops compiling:**
+  - A frame's value returned from a fn returning `*S`: `return l;` of a local, `return s;` of a by-value parameter,
+    `return (l);`, and `return *(&l);`, which is l (6.7.13) and returned a dangling `&l` through a24's arm. It is
+    refused at the name, once, in the words 6.7.16's D19 has for `Str`: *cannot return the inline P3 'l' from a fn
+    returning \*P3 - it lives in this frame and would dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q =
+    l;)*. The return type is named as bound in an instance. The hint is a P3 HANDLE: `var h: *P3 = alloc(..)` warns by
+    the guide's typed-pointer rule, and `q = l` into a handle copies (6.6.16).
+  - A value over 8 B of ANOTHER struct into any typed pointer return: *cannot return 'GQ', which is the struct 'P2',
+    from 'rp', which returns '\*P3' - return it from a fn returning '\*P2', or bind a field*. This covers `*P2`,
+    `**P3`, `*Str`, `*u8`, `*i64` and `*P1`, in an `#inline` fn (once), a generic's instance (named as written,
+    `rgo<P2>`) and a generic's base with a concrete pointer type.
+  - ⚠ **Beyond a33's text**, which says "a value of another struct stays refused": in a return it compiled through
+    6.7.24, with the first word (`fn rp(): *P2 { var l: P3 = mk3(1); return l; }` exited 1). The lane proposed the
+    refusal into every typed pointer return as an agent default; a33's record was not amended.
+- **The repro** (the issue's, verbatim) still compiles, with rc 0. It exited 7, GL's first word; it now exits the low
+  byte of &GL. Its twin `return rp().y + w.p.z;` gives 17 (8 + 9); it gave 139. A frame's `return l;`, `return s;`
+  and `return *(&l);` compiled (7, 7, a dangling `&l`) and now give one error each, and so does `return GQ;` from
+  `*P3` (it exited 7). Measured on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine).
+- **Unchanged:**
+  - An assignment `w.p = GL` or `h = GL` into a `*P3` copies GL into the pointee (6.7.17's D14).
+  - An inline `Str` keeps D19.
+  - An untyped return of GL is its first word.
+  - An `i64` return of GL is D111's refusal.
+  - `return *(&GQ);` of another struct keeps SR-1's words.
+  - A struct of 8 B or less of another type keeps its word in the element and the return. The declaration and the
+    argument refuse it: a disagreement that predates the lane (VK2).
+- **How:** `src/frontend/parse/decl/struct_copy.cyr` and `struct_lit.cyr`.
+  - **Element:** `_spd_lit` runs after `_dsr_lit` in EMIT_STRUCT_FIELD_W. A `*S` field (`_sfw_ps`) whose element is
+    one name, inside any parentheses, that `&` takes as an inline S (`_hl_amp_sid`: an inline local, a by-value
+    parameter, a captured copy, an inline global) leaves its address in rax (`_spd_ra`, D17's own emitter).
+  - **Return:** `_psv_rvn` runs from `_istr_rdx` before a24's and SR-1's arms. A global's value returns its static
+    address. A frame's is refused (`_psv_rvd`), once (`_tn_once`), and the value is parsed so the parse goes on.
+    Another struct's value is refused by `_psv_rvx`.
+  - A generic's base leaves a return type that names its type parameter to its instances and the D1 stub (`_psv_rtp`,
+    as SR-1). `--syntax-only` does not judge it.
+  - The return arm's capture case (`_hl_capn`: the environment's address) cannot be reached from source today. No
+    closure declares a return type, and a closure's `return` is its own. The arm is kept, and no row reaches it. A
+    capture into the element was already its address (V4).
+- **Measured:** the self-compile on 071bfd80c's `src/main.cyr` went from 5,490,943,452 to 5,490,943,109 instructions
+  (−343, noise). cycc grew 2,604,112 → 2,604,320 B (+208).
+  - The corpus differential names one file, `struct_handle_deref.tcyr`, through its new a33 rows: the old compiler
+    builds them to the first word and crashes on them. No fold source changes.
+- **Rows:** in `struct_handle_deref.sh`, section V, on four legs:
+  - V0 is the repro verbatim. Its exit is checked against `(&GL) & 255`, read from a twin with rp's `return &GL;`,
+    which is byte-identical code once fixed, so GL sits at the same address on every leg. V0b is the
+    `rp().y + w.p.z` twin.
+  - V1 – V3b and V5 – V7 check values, V8a – V8h the would-dangle refusals, and V9a – V9l the other-struct refusals.
+  - V4 and VK1 – VK9 are regression rows, green before.
+  - Laid over 071bfd80c's tree, V0 – V3b, V5 – V9l and HA are RED on every leg.
+  - Mutants M-VA1 – M-VA3 and M-VR1 – M-VR8: 11 of 11 killed, each by its named row. M-VR6 first named V8g, which was
+    the wrong row: an `#inline` fn's definition reports once even without the once-test. It was repointed to V8h, the
+    generic's two instances.
+  - `struct_handle_deref.tcyr` gains `run_va` and two top-level rows, the zone and after a statement (103 → 136
+    asserts). It gives 136 / 136 on pi, ecb, ach and cass.
+- **Docs:** the guide's `var p: *P3 = s;` bullet (D17) now names the element and the return, the frame's refusal and
+  the other-struct refusal, and a24's paragraph points at them. ecosystem-migration.md § 6.8.0 has an entry.
+
+Resolves [2026-12-21-an-inline-struct-value-into-a-literal-star-s-element-or-a-star-s-return-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-an-inline-struct-value-into-a-literal-star-s-element-or-a-star-s-return-takes-its-first-word.md).
+
+#### SR-4r — the D1 stub reader takes the spellings it missed (lane sret, review fix, commit a1de67958)
+
+- **Was, after SR-4 and SR-5:** through a `: T` / `: *T` return, or a D1 store typed by a type parameter, these
+  spellings handed a concrete struct over 8 B to the T = i64 instance with no diagnostic, which used its FIRST WORD.
+  The review's e1 – e5, e8, f1, f4 and f5 each exited 77.
+- **Now** each makes the generic a stub at a scalar T (6.7.16's D1). The edit is to `src/frontend/parse/decl/handle.cyr`
+  only.
+  - **A global under `*`s** (`_gs_dx_name` / `_gs_dx_arith` → `_gs_dx_gsid`): `*GP` of a `*Q` global, `**GPP` of a
+    `**Q` one (its pin, `_gs_pp_n`), a Q handle global's `*GH`, and `*(GP + 0)`.
+  - **The `*`s counted through wrapping parentheses** (`_gs_dx_wrap`): `*(*pp)`, `*((*pp))` and `*(*GPP)`.
+  - **`_gs_dx_chain`:**
+    - a known `&f` through fncallN or callptr: `*fncall0(&gx)`, `*callptr(&gx)`;
+    - a generic callee `gg(..)` or `gg<..>(..)` whose `: *Q` names no type parameter (`_gs_dx_cfn`, `_gs_gret_sid`);
+    - n `*`s through a `: **Q` call, method or field: `**gpp()`, `**n.mpp()`, `**n.pp`, `**fncall0(&gpp)`. These
+      were met beside the review's list: the same reader and class, whose chain arm stopped at one `*`.
+  - **An INLINE global's value** (`_gs_sval_big` → `_gs_sval_glob`; 6.7.17's D106, "a struct value that is no call"):
+    `return GQ;` through `: T` or `: *T`, and `var y: T = GQ;`, `y = GQ;`, `y += GQ;`, `*d = GQ;`, `p[0] = GQ;`,
+    `b.v = GQ;`, `Box<T> { GQ, 1 }`, `var h: *T = GQ;`. Each holds for the untyped `var GQ = Q {..}`, the annotated
+    literal and the `var GQ: Q = G0;` forms.
+  - **`*p` of a `p: *Box<T>`**, and a generic callee's `: *Box<U>`, were met as well: SR-4's `*Box<..>` bail. The
+    generic struct is sized by its base record, its layout at T = i64, as a by-value `q: Box<T>` already was. So
+    `fn g<T>(p: *Box<T>, x: T): T { return *p; }` with `g(&b, 5)`, which exited 77, is a stub. `W<T> { v: T; }`,
+    8 B there, stays a word.
+  - A parameter, a closure parameter or a for-in variable named like the global is not the global (`_rbn_has`). A
+    type parameter's token in a callee's signature names no struct, so `: *U` is none.
+- **Before / after** (x86_64; the T = P3 twins are unchanged):
+  - e1 `return *GP;` exited 77 and is now refused at `g(5)`, with the note *'g' returns a struct over 8 bytes through
+    its return type, which names its type parameter*. So are e2 `*(*pp)`, e3 `*fncall0(&gx)`, e4 `*gg(1)`, e5
+    `return GL;`, and f4, `return GL;` through `: *T`.
+  - e8 `var y: T = *GP;`, f1 `var y: T = GL;` and f5 `y = GL;` are refused, with the note *'g' stores a struct result
+    over 8 bytes in 'y', typed by its type parameter*.
+- **Rows:** in `struct_result_type_refused.sh`, SWS12 – SWS26 (with SWS12n, the note, and SWS20b, `gg<i64>(1)`), SWD5
+  – SWD10, and SWSX SWS14 / SWD6 on aarch64, cx and PE.
+  - They are RED on SR-7's compiler (473ed9dd1) with the gate laid over its tree: 29 failed, each because it compiled.
+  - SWSK3 (the same returns at T = Q: the struct, p, &GQ), SWDK3 (the stores at T = Q copy) and SWSK4 are green before
+    and after. SWSK4 covers what stays no stub: a parameter, for-in or closure name, a handle global's word, `*GPPQ`,
+    an 8-byte global, `gd<Q>`, `*W1<T>`.
+  - Mutants M-SWS11 – M-SWS22 and M-SWD4 – M-SWD6, with M-SWS7 – M-SWS10 re-anchored: 44 of 44 killed over the
+    gate's whole ledger, each by its named row.
+  - The gate's FLOOR goes 797 → 1105, as 972 refusals plus 133 acceptances. Main had raised it to 1034 meanwhile; the
+    merge kept 1105.
+- **Measured (the corpus differential):** one file, `struct_handle_deref.tcyr`, changes bytes: "410 unreachable fns
+  (61908 -> 61897 bytes)". A generic called only at P3 is a stub now. No fold source changes.
+- **Docs:** the guide's paragraph on D1 at a return names the new spellings and the generic struct's base-record
+  sizing. It also says that `return GL;` through `: T` at T = P3 is refused by the struct return's own rule; see the
+  lane gate. The ecosystem-migration entry names the new spellings as well.
+
+Review of SR-4 and SR-5 (must-fix 1); no issue file.
+
+#### SR-4r2 — two lane doc lines reflowed to 120 columns (lane sret, review fix, commit 763104cf1)
+
+- Two lines are re-wrapped. One is in ecosystem-migration.md's "A generic returning a struct through its type
+  parameter has no scalar instance" (184 characters: SR-4's, re-worded by SR-4r). The other is the guide's sentence
+  on a struct call result from a pointer fn (171: SR-2's).
+- `git diff -w --word-diff` shows no word changed. `guide_examples_compile` is green under sh and bash. Docs only.
+
+Review of SR-2 and SR-4 (must-fix 2); no issue file.
+
+#### sret lane — the lane gate
+
+Head `763104cf1`. The review raised two must-fix items (SR-4r, SR-4r2) and one file-as-issue. Nothing under `build/`
+was committed on the lane. The integration rebuilt `build/cycc`, 2,608,416 B, and `build/cycc-native-aarch64` at the
+merge (`6856ee0c1`).
+
+- **Fixpoint:** cycc(src) == `build/cycc` == f2 == f3 (cmp), 2,608,416 B. Each src commit was also checked at its
+  fixpoint when it was made.
+- **Seed-derive:** OK on each src commit and on the final src: *build/cycc is machine-derivable from the 29024-byte
+  seed*.
+- **check.sh:** not run on the lane, so there is no summary line; the integration runs the one full suite on the merged
+  tree. Instead each gate ran alone in its own PID namespace, under `sh` and `bash -eo pipefail`.
+  - The 85 gates of the final list are S2's 75 plus every gate naming a changed fn, `no i64 (or other scalar)
+    instance`, cyrius-guide.md or ecosystem-migration.md. That is 168 runs, plus the serial
+    `generic_definitions_scale_linear.sh` alone (2): 170 of 170 exit 0, 0 skipped.
+  - After the floor and docs commits, `struct_result_type_refused.sh`, `check_gate_census.sh` and the 9 gates that
+    read the edited docs ran again under both shells: all exit 0.
+  - `struct_result_type_refused.sh` printed "1123 passed, 0 failed (972 refusals, 133 acceptances)".
+    `struct_handle_deref.sh` ran 148 rows with 0 legs skipped; its FLOOR went 86 → 108 (S1) → 148 (S2).
+  - S1's 68 gates and S2's 75 were green on their own heads. `gates_never_write_tree.sh` needs `build/cyrius` and
+    `build/cyrfmt`, and `default_named_args_checked.sh` skips its lint leg without `build/cyrlint`. Each was built into
+    the worktree's gitignored `build/`, and the gate was then green.
+- **Mutants:** S1 killed 67 of 67 (`struct_handle_deref.sh` and `struct_result_type_refused.sh`), S2 11 of 11, and
+  the review 44 of 44 over `struct_result_type_refused.sh`'s whole ledger, each by its named row
+  (`programs/dev/mutate.cyr`).
+- **Corpus differential:** each unit's compiler against its base's, on rc, bytes and diagnostics.
+  - The repo's 1,452 git-tracked `.cyr` / `.tcyr` / `.bcyr` / `.fcyr` sources (under tests, benches, fuzz, programs,
+    lib, cbt and bootstrap, with `src/main*.cyr`), on x86_64 and the aarch64 cross: 2,904 compiles. The 12 folds'
+    1,316 tracked sources on both targets: 2,632 compiles.
+  - Only `tests/tcyr/crossos/struct_handle_deref.tcyr` changes, each time: SR-4's stub base, SR-7's new rows, then
+    SR-4r's stub base. No fold source changes.
+- **Per-file exit codes:** `struct_handle_deref.tcyr`, the lane's only `.tcyr`, was built by the tree's compilers. It
+  gives exit 0 and "136 passed, 0 failed (136 total)" on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a
+  private prefix).
+- **Hardware:** the same file was cross-built for pi (aarch64 ELF), ecb (`CYRIUS_MACHO_ARM=1`, ad-hoc signed there),
+  ach (`CYRIUS_MACHO=1`) and cass (PE, under `C:\cyrius-tests`, read through a `.bat`). It gave 103 / 103 at S1 and
+  136 / 136 at S2, exit 0 on all four.
+  - It was not run again after SR-4r, a front-end stub-scan change.
+  - The lane did not run the compiler's self-host or the whole corpus on the hosts.
+  - Remote scratch was removed: pi, ecb and ach report it gone, and cass `Test-Path` False.
+- **Format and lint:** cyrfmt `--check` is clean, and the cyrlint counts are unchanged on every edited src file.
+- **Compile cost:** the self-compile is −613.3k instructions (−0.0112 %) against f8bc6e778 at S1's head, and −343
+  (noise) at S2. SR-4r was not measured; `hot_path_call_counts.sh` is green. No wall-clock timing was taken on the
+  shared box.
+- **Wave 5:** two finds went to lane fval, each pre-existing: a struct-typed field's value into a `*S` slot (`W { GO.s,
+  1 }`, `return GO.s;` and `var h: *P3 = GO.s;` take its first word; the review's file-as-issue, staged) is a34, and
+  a struct-returning fn refusing `return GL;` of a global or a struct-typed field (the fix step's Blocked line) is a35.
+- **The merge:** the integration's check.sh met a pre-existing defect through SR-7's element rows under
+  `CYRIUS_IR=3`. FIXUP patched a fixup that the IR=3 compaction had voided. The integration fixed it in `224142f15`
+  (its own section).
+
+### A struct-typed field value into a `*S` slot is its address, and a struct-returning fn takes a global's or a field's value (lane fval, wave 5)
+
+Branch `l680-fval` (cut from `6856ee0c1`; head `f8c6a2d06`, merged `b00b29cfc`, rebuilt at the integration's
+`a864d17da`), 12 commits: seven bites in two units (V1: FV-1 – FV-4; V2: FV-5 – FV-7) and five review fixes (FV-1r,
+FV-1r2, FV-4r, FV-6r, FV-4r2). It closes two issue files, which the sret lane (wave 4) met and which are older than
+this release: each reproduces on 6.7.24. Both answers are agent defaults, the coordinator's of 2026-12-21, not the
+user's decisions. The first file asked for the user's decision, and none was taken:
+- **a34** (FV-1): a struct-typed field's value into a `*S` slot of its own struct is the field's address, as an
+  `s: *S` argument takes it and as 6.7.17's D17 and this release's a33 take an inline name's.
+- **a35** (FV-5): a fn returning a struct by value takes a global's value and a struct-typed field's value in its
+  `return`, and returns a copy.
+
+The integration kept the lane's proposals as amendments of the same day: a34 (i) – (v) and a35 (i) – (iv).
+FV-2 – FV-4, FV-6 and FV-7 were met beside the two and have no issue file:
+- FV-3 reads the user's 6.7.17 D16 (2026-10-22) to its own text, with 6.7.13's D14 as its twin (a34 (iii)).
+- FV-4 and FV-4r read the user's 6.7.16 D1 (2026-10-19) for a field and a method result (a34 (iv)).
+- FV-2, FV-6 and FV-7 change diagnostics only.
+
+cycc 2,608,416 → 2,616,952 B at the lane's head (+8,536); `cycc-native-aarch64` 2,947,864 → 2,948,216 B at the
+integration. Only the front end changes (`src/frontend/parse/`): no heap region, IR or backend change. The dead-code
+floor stays 82 fns / 12,596 B. No wall-clock timing was taken.
+
+#### FV-1 — a struct-typed field's value into a `*S` slot of its own struct is the field's address (a34) (lane fval, commit 24176037d)
+
+- **Was:** take `struct O { s: P3; k; }`. A struct literal's `*P3` element `W { GO.s, 1 }` and `return GO.s;` from a
+  fn returning `*P3` took the field's FIRST WORD as the pointer, in silence. `var h: *P3 = GO.s;` warned *assigning
+  non-pointer to typed pointer* and took it too. An `s: *P3` argument, `ida(GO.s)`, has always passed
+  `&GO + offsetof(O, s)`, so the slots disagreed on one value.
+- **Now (agent default a34, the coordinator's, 2026-12-21; not the user's decision):** each is the field's address,
+  `&GO + offsetof(O, s)`, as 6.7.17's D17 and a33 take an inline name's. The declaration's warning goes.
+  - The slots:
+    - the element: positional, named, `((GO.s))`, `(GO).s`, a nested leaf, a generic struct's `*T` at T = P3; in a
+      fn, in the declaration zone and after a statement;
+    - `return GO.s;` and `return (GO.s);`, also an `#inline` fn's, a generic's at T = P3 and a method's `self.s`;
+    - `var h: *P3 = GO.s;`, in a fn, in the zone and after a statement.
+  - The spellings: `o.s` through a `*O`, `w.o.s`, `gpo().s` of a `: *O` call, `fncall0(&gpo).s` / `callptr(&gpo).s`,
+    `(*p).s`, a `*O` field's `wp.o.s` and a handle's `q.s`.
+  - A frame's field (an inline local's `l.s`, a by-value parameter's `o.s`) is its address in its own frame, in the
+    element and the declaration. That frame then makes no tail `jmp`.
+  - The address is the argument's, and nothing is read through the head (FV-1r). With a null `o: *O`, `o.s` gives
+    `offsetof(O, s)`. A known `&f` call's field is its address at top level as in a fn.
+- **⚠ Stops compiling:**
+  - **A frame's field returned** from a `*S` fn is refused as would-dangle, in a33's words naming the chain. This
+    covers `return l.s;`, a by-value parameter's or a `self: O`'s `o.s`, `(l.s)`, `w.o.s` of a local and
+    `(*(&l)).s`: *cannot return the inline P3 'l.s' from a fn returning \*P3 - it lives in this frame and would
+    dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q = l.s;)*. An untyped `self` and `self: *O` are
+    pointers, so their field is its address.
+  - **A temporary's field** is refused in each of the three slots (a34 (ii)). A temporary is a call's, a method's or
+    an operator's result by value: `mk().s`, `GO.dup().s`, `(mk()).s`, `mkw().o.s`. The declaration and the element
+    say *cannot initialise 'h: \*P3' from 'mk().s', a field of the temporary result of 'mk()' - store it in a variable
+    and take its field*. The return says *cannot return 'mk().s' from a fn returning \*P3 - a field of the temporary
+    result of 'mk()' would dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q = mk().s;)*. At top level the
+    call's own no-frame refusal stays the one error.
+  - **Another struct's field into the declaration** is refused at any size (a34 (i)), in D17's words: *cannot copy
+    'GO.q' into a variable of a different struct/vector type: 'h'*. Through 6.7.24 it warned and took the word, an
+    8-byte field (`GO.m` of a `P1`) included.
+  - **Another struct's field over 8 B returned** from a fn returning `*P3` (or `*u8`, `**P3`, …) is refused in a33's
+    words: *cannot return 'GO.q', which is the struct 'P2', from 'rp', which returns '\*P3' - return it from a fn
+    returning '\*P2', or bind a field*. ⚠ a34's text and the issue's Acceptance say this "stays refused", but it
+    compiled through 6.7.24 and returned the first word (measured on 6.7.24's compiler). Only the element
+    (`W { GO.q, 1 }`) refused it before.
+- **Unchanged:**
+  - `&GO.s` stays refused, with 6.7.13's D3 (b) hint `&GO + offsetof(O, s)`.
+  - An assignment copies the field into the pointee, as `h = GL` does (6.7.17's D14; a24 as amended). The seven
+    spellings already agreed, so none changed: `h = GO.s` of a local and of a parameter, `h = (GO.s)`, `w.p = GO.s`,
+    `pw.p = GWW.o.s`, `GX = GO.s`, `*pp = GO.s`.
+  - The argument, `ida(mk().s)` included: the temporary lives through the call (a34 (ii)).
+  - An 8-byte field of another struct keeps its word in the element and the return.
+  - A `Str` field keeps its handle (6.7.16's D19 / D20).
+  - An untyped fn's `return GO.s;` is the first word, and an `i64` fn's is refused by D111.
+- **How:** the arms are in `src/frontend/parse/decl/struct_copy.cyr`, hooked from `struct_lit.cyr`.
+  - `_sfv_ty` types the value by its tokens: a chain ending `. name` whose leaf is a plain struct. It reads through
+    `_ssv_fld` / `_ssv_pfld`, so a head in parentheses and a known `&f` call count too.
+  - `_sfv_org` says where the field lives: 0 for memory that outlives the fn, 1 for this frame, 2 for a temporary.
+  - The return (`_psv_rvf` from `_psv_rvn`, then `_sfv_rret`) arms the whole-field record as an argument does
+    (`_fla_take`) and loads nothing. For a first field (offset 0), `return GO.s;` emits exactly what `return &GO;`
+    emits.
+  - The element, the declaration and the zone as shipped are FV-1r's.
+- **The repro** (the issue's, verbatim) exited 7 on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine). It now exits the
+  low byte of `&GO + offsetof(O, s)`: 0 / 0 / 8 / 1. Its twin `return rp().y + w.p.z;` gave 139 / 139 / 252 / 5 and
+  gives 17 on every leg.
+- **Rows:** the new gate `tests/gates/frontend/struct_field_ptr_slot.sh` runs on x86_64, aarch64 (qemu), cx and PE
+  (wine, a private prefix). It is registered in check.sh beside `struct_handle_deref.sh`.
+  - F0 is the repro verbatim, its exit equal to its `return &GO;` twin's; F0b is the twin (17).
+  - F1 – F7 cover the element, pointers, a frame and a tail position, the zone and after a statement, the declaration,
+    generics / `#inline`, and the return (`fncall0(&gpo).s` and `callptr(&gpo).s` included).
+  - F8a – F8h refuse a frame's return, F9a – F9g a temporary and F10a – F10g another struct. FK1 – FK8 are
+    regression rows.
+  - RED on `6856ee0c1`'s tree with the gate laid over it, on every leg: F0 – F9e, F9g – F10g and FA. F9f and FK1 –
+    FK8 were green before.
+  - 17 mutants, M-FS1 – M-FS17, each killed by its named row.
+  - The new `tests/tcyr/crossos/struct_field_ptr_slot.tcyr` has 53 assertions here (66 after FV-1r). It passes on pi,
+    ecb (Mach-O arm64, ad-hoc signed), ach (Intel macOS) and cass (Windows, under `C:\cyrius-tests`), and under qemu,
+    cxvm and wine.
+  - Still green: `struct_handle_deref.sh` (148 rows), `struct_result_type_refused.sh` (1,123) and 68 related gates.
+- **Differential**, `6856ee0c1`'s compiler against V1's head, by rc, bytes and diagnostics: 1,806 tracked sources on
+  x86_64 and the aarch64 cross (3,612 compiles), and the 12 folds' 1,316 on both (2,632). Only the new `.tcyr`
+  changes, and no fold source.
+- **Docs:** the guide's `var p: *P3 = s;` bullet gains the struct-typed field beside the inline name, and a24's
+  paragraph names a34. Ecosystem-migration § 6.8.0.
+- [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md)
+
+#### FV-2 — a top-level struct call refused for want of a frame is the one error at its token (lane fval, commit 8a7624c7d)
+
+- **Diagnostics only** (no decision needed: these programs are refused before and after). At top level, with mk
+  returning a struct over 16 B, take `var GX: WX = WX { mk(), 1 };` (an `i64` field) or `WQ { n: 1, p: (mk()) }`
+  (another struct's `*P2` field). Each printed the call's refusal, *'mk' returns a struct by value, and a struct result
+  needs storage in a fn's frame — call it inside a fn*. Then it printed 6.7.17's D16 store refusal at the same call:
+  *cannot assign 'n: i64' from 'mk', which returns the struct 'O' - …*. Only the first is printed now.
+- **How:** `_refuse_toplevel_struct_call` (`src/frontend/parse/fn/call_agg.cyr`) marks its token once (`_tn_once`), and
+  `_dsr_err` asks for that mark first.
+- **Measured:** one error instead of two on all four legs, and nothing that compiles changes. 6.7.24 printed both.
+- **Rows:** `struct_field_ptr_slot.sh` T1 / T2 printed two error lines each on FV-1's tree, every leg, and print one
+  now. Mutant M-FT1 is killed by T1.
+- Met with [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md) (no issue of its own).
+
+#### FV-3 — a struct call result over 8 B into a literal's `*S` element of its own struct is refused (lane fval, commit a0a81255c)
+
+- **Was:** take `W { mkp(), 1 }`, with `p: *P3` and mkp returning a `P3`. It stored the result's FIRST WORD as the
+  pointer, in silence: `return w.p;` exited 1. The same held for these:
+  - named, `(mkp())`, a nested leaf, a generic struct's `*T` at T = P3;
+  - a method's `GL.dup()`, an operator's `GL + GL`, `fncall0(&mkp)`;
+  - a 16-byte rax:rdx result into its own `*P2`.
+
+  `var h: *P3 = mkp();` (6.7.13's D14) and `return mkp();` from a `*P3` fn (SR-2) were already refused. 6.7.17's D16
+  element refusal (`_dsr_lit`, `src/frontend/parse/deref_store.cyr`) borrowed the field store's own-struct exemption,
+  where `w.p = mkp()` copies into the pointee (D14). A literal has no pointee to copy into.
+- **⚠ Stops compiling (a34 (iii), agent default, the coordinator's, 2026-12-21):** each is refused in D16's words:
+  *cannot assign 'p: \*P3' from 'mkp', which returns the struct 'P3' - store it through a '\*P3' or bind a field*.
+  - This reads the user's 6.7.17 D16 to its own text, "a struct result over 8 B into a … pointer field is refused",
+    with D14's declaration as its twin.
+  - The exemption now covers only a struct VALUE of S (`_dsr_isv`): a name, a field or `*p`. The `*S` element arms of
+    a24, a33 and a34 take those as an address.
+  - Each case compiled before and is refused now, on all four legs. Older than the lane.
+- **Unchanged:** an 8-byte result keeps its word, and `w.p = mkp();` still copies into the pointee.
+- **Rows:** E1 – E7 were RED on FV-2's tree, every leg. EK1 (an 8-byte result's word) and EK2 (`w.p = mkp3();`
+  copies) were green before. Mutants M-FE1 (killed by E1) and M-FE2 (killed by F1).
+- **Docs:** the guide's D16 paragraph and ecosystem-migration § 6.8.0.
+- Met with [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md) (no issue of its own).
+
+#### FV-4 — the D1 stub scan reads a struct-typed field of a concrete struct as the struct value it is (lane fval, commit 53be25e89)
+
+- **Was:** take `fn rg<T>(o: *O): *T { return o.s; }`, with s a field over 8 B of a concrete struct. It handed the
+  field's FIRST WORD to the T = i64 instance, in silence: `rg<i64>(&GO)` exited 7. So did these:
+  - `return GO.s;`, `return w.o.s;` and `return gpo().s;` through `: T` or `: *T`;
+  - `var y: T = GO.s;`, `var h: *T = GO.s;` and `Bx<T> { GO.s, 1 }`.
+
+  The same spelling with a name (`return GL;`, `var y: T = GL;`) already makes the generic a stub (6.7.16's D1;
+  6.7.17's D106; SR-4r). Also, `var h: *T = o.s;` warned *assigning non-pointer to typed pointer* at the base of a
+  generic only ever called at T = P3.
+- **⚠ Now (a34 (iv), agent default, the coordinator's, 2026-12-21, reading the user's 6.7.16 D1 for a field):** such
+  a generic has no scalar instance.
+  - The scalar call is refused: *generic 'rg' has no i64 (or other scalar) instance: …*. Its note names the value:
+    *'rg' returns a struct over 8 bytes through its return type, which names its type parameter*.
+  - Measured on all four legs.
+  - The base's false warning is gone.
+  - ⚠ Beyond D1's text, which names a struct result over 8 B stored in a T-typed name. A field is a struct value, read
+    as SR-5 reads a name.
+  - FV-4r widens the receivers it reads.
+- **How:** `_gs_sfld_big` (`src/frontend/parse/decl/handle.cyr`) is asked beside `_gs_sval_big` by `_gs_sres_big`
+  (`: T` slots, `src/frontend/parse/fn/generic.cyr`) and `_gs_tval_big` (`*T` slots). It reads a chain ending
+  `. name` whose leaf is an inline struct field over 8 B of a concrete struct. Its receiver is typed as a method
+  call's receiver is (`_gs_recv_sid`).
+- **Unchanged:** a T-typed field (`b.v` of a `*Bx<T>`) and a field of 8 B or less stay words.
+- **Rows:** G1 – G7 were RED on FV-3's tree, every leg. GK1 and GK2 were green before. Mutants M-FG1 (killed by G3),
+  M-FG2 (G4) and M-FG3 (GK2). `struct_result_type_refused.sh` (the D1 stub rows, 1,123) is green.
+- **Docs:** the guide's D1 paragraph and ecosystem-migration § 6.8.0.
+- Met with [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md) (no issue of its own).
+
+#### FV-5 — a fn returning a struct by value takes a global's or a struct-typed field's value in its `return`, as a copy (a35) (lane fval, commit 4c4bad7df)
+
+- **Was:** in a fn declared `: P3` over 16 B, `return GL;` of an inline global was refused: *struct-return: identifier
+  is not a local*. A field or a parenthesised name got *struct-return fn: return must be a bare local identifier, or a
+  call to a fn returning the same struct*. At 9 – 16 B the refusal was *a fn returning the 9-16 byte struct `P2` is
+  returned in two registers, so `return` takes a local of that struct or a call returning it — got `GL`*. Meanwhile
+  `return &GL;` (6.7.13's D4 (a)) and `var t: P3 = GL; return t;` compiled and meant the same. 8 B or less already
+  returned the value.
+- **Now (agent default a35, the coordinator's, 2026-12-21; not the user's decision):** each returns a copy, at every
+  size and on every backend. Nothing that compiled changes.
+  - The values: `return GL;`, `return (GL);`, `return GO.s;`, `return (GO).s;`, `return w.o.s;`, `return p.s;`
+    through a `*O`, and `return b.v;` of a local `Box<P3>`.
+  - Also a local's, a by-value parameter's or a temporary's field: `return l.s;`, `return mk().s;`, `(mk()).s`. A
+    by-value return copies before the frame or the temporary dies (a35 (i)).
+  - Also in an `#inline` fn, a generic's instance at T = S (`fn g<T>(x: T): T { return GL; }`) and a method
+    (`return self.s;`).
+  - It emits the bytes `return &GL;` emits. Writing the result leaves GL as it was.
+  - The name resolves as `&GL` does (a35 (iii)). A module file's own fn of that name comes before another file's
+    global (6.7.23's D9), and there the old refusal stands.
+  - A global or field of ANOTHER struct stays refused (a35 (ii)). It is now named as written, at every size, in the
+    8 B class's words: *a fn returning the struct `P3` takes a value of that struct, or a pointer to one — got `GO.q`
+    (a `P2`)*. Over 8 B it said *identifier is not a local*, *return must be a bare local identifier, …* or *… got
+    `GO`*.
+  - A capture's value has no reachable source, so it has no arm and no row (a35 (iv)). No closure declares a return
+    type, and a closure's `return` is its own.
+- **Unchanged:**
+  - a local's `return t;`, `return mk();`, `return &GL;` and `return *GP;`;
+  - a handle global, which is already a `*S`;
+  - `Str`, dyn and tuple fns: an inline `Str` keeps 6.7.16's D19 / D20.
+- **How:** `_ret_sval` (`src/frontend/parse/fn/ret_agg.cyr`) is asked by `_ret_ptr_src` when the value types no
+  pointer. The retptr class, the pair class and an inline replay carrying its class all ask `_ret_ptr_src`, so one arm
+  serves all three.
+  - A bare name goes through `_ret_gsid`. It needs no local, capture or own-file fn of that name, then an inline global
+    of a plain struct. The address is taken as `&GL` takes it: `EVADDR(FINDVAR(..))`, with visibility checked.
+  - A field goes through FV-1's `_sfv_ty`, then `_sfv_rret` (the whole-field record).
+  - The address is parked and the struct copied through it (`_ret_park_h`, split from `_ret_park_copy`).
+- **The repro** (the issue's, verbatim) was refused on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine). It now gives 86
+  on each. The 16 B twin was refused and gives 78. The 8 B twin gave 70 and still does.
+- **Rows:** the new gate `tests/gates/frontend/struct_return_global_field.sh` runs on four legs, with 31 rows here and
+  35 at the lane's head. It is registered after `struct_field_ptr_slot.sh`.
+  - R0 is the repro verbatim (86), its binary equal to its `return &GL;` twin's. R0b gives 78 and R0c gives 70.
+  - R1 – R3 are a 16-shape matrix at 24, 16 and 8 B.
+  - R4 – R6 cover `#inline` fns, generics at T = S, methods, a defer and a loop. R7 covers odd sizes (12, 20 and 3 B).
+  - R8 / R8b put a module's own fn before another file's global. R9 checks `--syntax-only`.
+  - X1a – X1g, X2a – X2d and X3a refuse another struct with one error naming it. K1 – K3 are regression rows.
+  - RED on FV-4's tree with the gate laid over it, on every leg: R0, R0b, R1, R2, R4, R5, R7, R8b, R9, RA, X1a – X1g
+    and X2a – X2d. R0c, R3, R6, R8, X3a and K1 – K3 were green before.
+  - Seven mutants, M-RV1 – M-RV7, all killed.
+  - The new `tests/tcyr/crossos/struct_return_global_field.tcyr` (67 assertions) passes on pi, ecb, ach and cass, and
+    under qemu, cxvm and wine. The final compiler emits byte-identical binaries for the four hosts.
+  - Re-pinned: `dyn_checked.sh` RF6 pinned the two-register refusal, and `return w.q;` of a 16 B field is now a copy
+    (42). `hidden_temp_census.sh`'s one park is now `_ret_park_h` (total 39).
+- **Differential**, FV-4's compiler and its aarch64 cross against this one's: 1,809 tracked sources on both targets
+  (3,618 compiles) and the 12 folds' 1,316 on both (2,632). Only the new `.tcyr` changes (refused → compiles).
+- **Docs:** the guide gains a paragraph after "`return &s;` is `return s;`": `return GL;` and `return GO.s;` return a
+  copy at every size. The generic paragraph's "a struct return takes no global by value" now says a35 makes it a copy.
+  Ecosystem-migration § 6.8.0 says what now compiles.
+- [2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md](docs/development/issues/archived/2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md)
+
+#### FV-6 — the three struct-return refusals that state what `return` takes name a global and a field (lane fval, commit 9216034b8)
+
+- **Diagnostics only** (no decision needed: nothing that compiles changes). The three refusals described the rule a35
+  widened:
+  - Over 16 B, for an integer global, an array or an undefined name: *struct-return: identifier is not a local* →
+    *struct-return: identifier is not a local or a global of the fn's struct*.
+  - For `return 5;`, `return mk3(1).a;` or `return ((1, 2));`: *struct-return fn: return must be a bare local
+    identifier, or a call to a fn returning the same struct* → *struct-return fn: return must be a local, a global or
+    a field of the fn's struct, or a call to a fn returning it*.
+  - At 9 – 16 B: *… two registers, so `return` takes a local of that struct or a call returning it — got `G`* →
+    *… takes a local, a global or a field of that struct, or a call returning it — got `G`*.
+
+  A script that matches the old texts needs the new ones.
+- **Rows:** K3 / K3b / K3c were RED on FV-5's tree, every leg, and R8 quotes the first text. Mutants M-RM1 – M-RM3 are
+  killed. These rows quoted the old words and are re-pinned to the new:
+  - `multi_value_into_named_struct.sh` SR5c / RT10, `small_struct_return_type_refused.sh` R1b / PR / PC9 / SR;
+  - `tuple_checked.sh` pw6 / r14d, `method_receiver_chain_lookaheads.sh` SRF, `struct_operand_refused.sh` SR;
+  - `dx_diag_format.sh` EX1, `call_result_field.sh` R1 / R2, `struct_value_codegen.sh` l14 / r15 / RPR.
+- **Differential:** one change beyond the new `.tcyr`. The refusal text of
+  `docs/development/issues/repros/2026-10-08-struct-operator-results-5-pair-return-leading-call-operator.cyr` changes
+  on x86_64 and aarch64.
+- **Docs:** the guide's a35 paragraph quotes the three new texts.
+- Met with [2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md](docs/development/issues/archived/2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md) (no issue of its own).
+
+#### FV-7 — a fn returning a struct of 8 B or less names another struct's whole field as written in its refusal (lane fval, commit 6d9aa1dbd)
+
+- **Diagnostics only.** Take `return GO.v;`, `return (p.v);` or `return mk().q;` of another struct's field, from a fn
+  returning an 8-byte struct. The refusal said *… got `v` (a `Q1`)*, naming the field's last name, while the wider
+  classes name the chain since FV-5. `_ret_fld_nm` (`ret_agg.cyr`) now writes it as the source spells it
+  (`_src_span_nm`): *got `GO.v`*, `p.v`, `mk().q`, `w.u`. This holds for a struct field and for a `Str` field.
+- **Rows:** X3b (`GO.v`) and X3c (`(p.v)`) were RED on FV-6's tree, every leg. Mutant M-RN1 is killed by X3b.
+  `small_struct_return_type_refused.sh` R9 (`w.u`) is re-pinned, with 593 rows green. The differential is FV-6's.
+- Met with [2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md](docs/development/issues/archived/2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md) (no issue of its own).
+
+#### FV-1r — a34's slots take the field's address from the whole-field record, decided before the parse (lane fval, review fix, commit 670c293b2)
+
+- **Was, in FV-1 alone (never shipped):** the element, the declaration and the zone parsed the field's FIRST WORD.
+  Only then did they take the address, from the leaf load's stamp (`_sfv_ra`). This failed two ways.
+  - The dead load read through the head. Take `var o: *O = 0;` with `O { k; s: P3; }`. Then `var h: *P3 = o.s;` and
+    `W { o.s, 1 }` faulted (139 on x86_64 and aarch64, 5 on PE). The zone's `var GH: *P3 = GP.s;` of a null `*O`
+    global faulted at start-up. `ida(o.s)` and `return o.s;` pass `offsetof(O, s)`.
+  - At top level a known `&f` call (`fncall0(&gpo).s`, `callptr(&gpo).s`) emits a byte after the stamp. So each slot
+    kept the first word (exit 7 on every leg): the zone's declaration silently, the element too, and after a
+    statement with the warning.
+- **Now** each slot is typed by its tokens BEFORE the parse (`_sfv_slot`: `_sfv_ty`, `_sfv_org`). It is then parsed
+  with the whole-field record armed, as an argument is (`_sfv_take`: `_fla_take` records it, nothing is loaded, then
+  `_fld_addr_ra`). A frame base still escapes the frame.
+  - The element is decided before EMIT_STRUCT_FIELD_W's parse (`_spd_flx`), the declaration in `_var_value`
+    (`_spd_pvf`) and the zone in `_spd_gzf`. `_sfv_ra` is gone.
+  - A temporary's field and another struct's field are still judged after the parse, for the refusals only
+    (`_spd_flit`, `_spd_fdecl`).
+  - Suppose `_sfv_ty` types a field that the record misses. That is an internal error naming the field (`_sfv_miss`),
+    never the first word. No spelling reaches it, and M-FS20 proves the guard. The return's `_sfv_rret` (a34's `*S`
+    return, a35's copy) reports a miss the same way.
+  - a34 (v) records the rule (2026-12-21).
+- **Rows:**
+  - F4c: the zone's `fncall0(&gpo).s` / `callptr(&gpo).s`, in the declaration and the element. F4d: the same after a
+    statement.
+  - F11: a null `*ON` head in a fn, giving `offsetof(ON, s)` = 8, equal to `ida(o.s)`. It covers `o.s`,
+    `W { o.s, 1 }`, `((*o).s)`, a null field's `wp.o.s` and a null call's `g0().s`.
+  - F11b: a null `*ON` global's `GPN.s`, `(*GPN).s` and the element, in the zone and after a statement.
+  - RED on FV-7's tree with the gate laid over it: F4c, F4d and FA on x86_64, aarch64, cx and PE; F11 and F11b on
+    x86_64, aarch64 and PE. cxvm reads a null address as memory, so they were green there.
+  - `struct_field_ptr_slot.tcyr` grows from 53 to 66 assertions: `run_fn`, the zone's GHN / GWNN / GHK / GWK, and
+    GHK9 / GWK9 / GHN9 after a statement. Before the fix it faulted at start-up (x86_64).
+  - The mutation ledger is re-anchored (M-FS1, M-FS2, M-FS8, M-FS9, M-FS16), and M-FS18 – M-FS20 are added. On the
+    replay of M-FS1 – M-FS20, 19 are killed and M-FS11 survives (FV-1r2).
+- **Measured:** the differential compares FV-7's compiler with this one on 1,691 tracked sources, x86_64 and the
+  aarch64 cross (3,382 compiles). Only the `.tcyr` changes. On hardware the `.tcyr` passes 66 / 66 on pi, ecb, ach and
+  cass.
+- **Docs:** the last sentence of the guide's a34 bullet says the address reads nothing through the head.
+- Review of [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md).
+
+#### FV-1r2 — the gate's mutant M-FS11 is killed again (lane fval, review fix, commit e1b687818)
+
+- **Test only.** The replay found that M-FS11, which removes `_sfv_tmp_err`'s top-level test, survived. Its row F9f
+  (`var GH: *P3 = mk().s;` after a statement) stopped catching it at FV-2. Since then the call's refusal marks its
+  token, and `_tn_once` at `mk` silences the temporary's refusal on its own.
+- A method's result starts at its receiver, not at a token the call's refusal marks. So two forms print two errors
+  with the mutant and one without, measured on a mutated compiler: `W { GO.dup().s, 1 }` in the zone, and
+  `var GH: *P3 = GO.dup().s;` after a statement.
+- **Rows:** F9h (the zone's element) and F9i (a declaration after a statement) give one error each on every leg. They
+  were green before, as regression rows for the guard. M-FS11 is re-pointed to F9h and killed on replay. 69 rows are
+  green. No compiler change.
+- Review of [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md).
+
+#### FV-4r — the D1 stub scan reads a receiver through a `*S` global or local, a dereference, a known `&f` call and a stepped pointer (lane fval, review fix, commit 13835a3c4)
+
+- **Was, through 6.7.24 and in FV-4:** `_gs_recv_sid` typed a `p: *O` parameter and no other pointer. With
+  `var GP: *O`, these still handed the field's first word to the T = i64 instance in silence (exit 7):
+  - `return GP.s;`, `return (*GP).s;`, `return fncall0(&gpo).s;` and `return callptr(&gpo).s;` through `: T` or `: *T`;
+  - `Bx<T> { GP.s, 1 }`;
+  - `return GPQ.dup();` (GPQ a `*P3` global), the method result's word.
+
+  Met beside them, with the same root: a `var lp: *O` local's `lp.s`, `((*GP)).s`, a stepped pointer `(GP + 0).s`,
+  and a known `&f` call's method `fncall0(&gpo).sv()`.
+- **⚠ Now (a34 (iv), as FV-4):** each is a stub at a scalar T: *generic 'rg' has no i64 (or other scalar) instance*.
+  - `_gs_recv_sid` types a NAME as S when it is a receiver, that is, when a `.` follows it or the wraps that close on
+    it. The name must be declared `var x: *S` or be a `*S` global, not `**S` and not rebound (`_gs_recv_dot`,
+    `_gs_recv_pnm`, `_gs_gptr_sid`).
+  - `_gs_recv_call` reads a known `&f` call through fncallN / callptr as the callee's struct (`_gs_recv_kf`,
+    `_icall_fti`).
+  - `_gs_recv_wrap` reads `(p + k)` / `(p - k)` of a `*S` receiver (`_gs_recv_step`).
+  - Every reader of `_gs_recv_sid` gains them alike: the field (`_gs_sfld_big`), a method's result (`_gs_mcall_sid`),
+    a dereference chain (`_gs_dx_chain`) and a method forwarder (`_gs_mcallee`).
+- **Unchanged:** an operator's operand (`var y: T = GP + 1;`) steps the pointer and is never typed, so it stays a word.
+  An 8-byte `GP.m` and word fields stay words.
+- **Rows:**
+  - G8 – G17 are each refused at T = i64. All 40 of 40 (every leg) were RED on FV-1r2's tree with the gate laid over
+    it.
+  - Kept, green before: GK3 (each at T = P3 is the struct, 42) and GK4 (`GP + 1` beside an `O_add`, `GP.m`, word
+    fields).
+  - 81 rows, 321 ok; the floor goes from 61 to 81.
+  - Mutants M-FG4 – M-FG8 are declared. On replay, M-FG1 – M-FG8 are 8 of 8 killed.
+  - The differential (FV-1r2's compiler against this, 3,382 compiles) shows no source change. The 45 gates that name
+    the D1 scan or its refusal are green.
+- **Docs:** the guide's D1 field sentence names the receivers. The migration entry is FV-4r2.
+- Review of [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md) (FV-4 was met with it).
+
+#### FV-6r — `_refuse_pair_return`'s text is two calls under the 120-column line, and the guide's a34 and a24 paragraphs are reflowed (lane fval, review fix, commit fba6a1ff4)
+
+- **Layout only.** FV-6 wrote the new words as one 142-character `_ew(..., 127)` line in `call_agg.cyr`. That was a
+  new cyrlint warning, "line exceeds 120 characters", taking the file from 12 warnings to 13. It is now two calls of
+  95 + 32 bytes, and the message is byte-identical. cyrlint is back to 6856ee0c1's 12 warnings on the file, the same
+  set.
+- The guide's a34 bullet (FV-1) and a24 paragraph each broke with a short line inside. Both are reflowed at 120
+  columns, with the words unchanged.
+- **Rows:** these are green, with seed-derive OK:
+  - the gates quoting the refusal: `struct_return_global_field.sh` K3b, `small_struct_return_type_refused.sh`,
+    `struct_value_codegen.sh`, `dx_diag_format.sh`, `call_result_field.sh`, `tuple_checked.sh` and
+    `stack_param_homing_matrix.sh`;
+  - `guide_examples_compile.sh`.
+- Review of [2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md](docs/development/issues/archived/2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md).
+
+#### FV-4r2 — the migration page's D1 field-stub entry names FV-4r's receivers (lane fval, review fix, commit f8c6a2d06)
+
+- **Documentation only.** Ecosystem-migration § 6.8.0 has the entry "A generic storing or returning a struct-typed
+  field through its type parameter has no scalar instance". It now names what FV-4r made a stub at a scalar T:
+  - a `*O` global (`return GP.s;`) or a `var lp: *O` local;
+  - `(*GP).s`, `fncall0(&gpo).s` / `callptr(&gpo).s` and `(GP + 0).s`;
+  - `return GPQ.dup();` of a `*P3` global.
+
+  It also names the operand that stays a word, `GP + 1`.
+- Review of [2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md).
+
+#### fval lane — the lane gate
+
+Head `f8c6a2d06`. The review raised four must-fix items: items 1 and 2 are FV-1r, item 3 is FV-4r and item 4 is FV-6r.
+It filed nothing. FV-1r2 is a gate defect met while replaying the mutants. Nothing under `build/` was committed on the
+lane.
+- **Fixpoint:** `build/cycc` == cycc(src/main.cyr), 2,616,952 B. V1's head was 2,616,776 B and V2's 2,616,840 B.
+- **Seed-derive:** OK on V1's final `src/`, on each V2 commit's and after each review source commit (FV-1r, FV-4r,
+  FV-6r).
+- **Dead code:** the unreachable-fn note is unchanged, 82 fns / 12,596 B.
+- **check.sh: not run on the lane;** the integration runs the one full suite on the merged tree. Instead 68 gates ran,
+  each alone (10 at a time, each in its own PID namespace), under `sh` and `bash -eo pipefail`. They are:
+  - every gate the lane's commits edited or added;
+  - every gate that names one of the 46 functions the lane changed (`grep -rlw`);
+  - the 45 gates that name the D1 scan or its refusal.
+- **Results:** 136 runs, all green but one. `bound_forward_chain_scale.sh` failed under `sh` in the pool: [T1] took 78 ms
+  against 24 ms, 3.2× over its 3.0× limit. It is a `# check: serial` timing gate, and run alone it is green under both
+  shells (2.1× / 0.7×). The cause is the pool's load.
+- **Also green:** the 69 further gates of the two units' related lists (`sh`), and the two readers of
+  ecosystem-migration.md, `removed_symbol_census.sh` and `deps_commit_pins_kept.sh` (`sh` and `bash`).
+- **Mutants:** `struct_field_ptr_slot.sh` declares 31.
+  - M-FS1 – M-FS20 and M-FG1 – M-FG8 were replayed at the review, and all are killed after FV-1r2.
+  - M-FT1, M-FE1 and M-FE2 were killed at their commits.
+  - `struct_return_global_field.sh` declares 11 (M-RV1 – M-RV7, M-RM1 – M-RM3, M-RN1), 11 of 11 killed at V2's head.
+- **Per-file exit codes:** the lane's two `.tcyr` exit 0 on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine).
+  `struct_field_ptr_slot.tcyr` passes 66 / 66 and `struct_return_global_field.tcyr` 67 / 67. Both pass
+  `cyrfmt --check`.
+- **Hardware:** the same 66 / 66 and 67 / 67 on pi, ecb (Mach-O arm64, ad-hoc signed), ach (Mach-O x86_64) and cass
+  (`C:\cyrius-tests`). The scratch is removed on each host. The self-host on the hosts and the whole corpus are the
+  integration's.
+- **Differentials:**
+  - At FV-1 (3,612 + 2,632 compiles), FV-5 (3,618 + 2,632), FV-1r and FV-4r (3,382 each), only the lane's own `.tcyr`
+    changes.
+  - At FV-6, one filed repro's refusal text also changes (`docs/development/issues/repros/`).
+  - No fold source changes at any of them.
+- **Filed at the integration**, from the lane's Blocked line, and not resolved here: cyrlint's init-order rule warns
+  "silent zero at init" on an ADDRESS of a later global. Its shapes are `var GP: *P3 = &GB;`, D17's `= GB`, a33's
+  `W { GB, 1 }` and a34's `var GH: *P3 = (GB.s);`. The new `struct_field_ptr_slot.tcyr` draws two such warnings by
+  design, and no gate lints `.tcyr` files.
+  [2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md](docs/development/issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
+
+### The D1 stub reads every struct value a generic's `: T` / `: *T` / `: **T` return hands back that a plain fn refuses (lane dstub, wave 6)
+
+Branch `l680-dstub` (cut from `5d558852d`; head `ef96240e4`, merged `7315ee1a5`, rebuilt at the integration's
+`01896035a`), 17 commits: nine bites in one unit (W1: DS-1 – DS-9), six review fixes (DS-4r1 – DS-4r3, DS-5r, DS-4r4,
+DS-6r) and two documentation commits. The release gate's step 3c found it. Repairing its ten gate mutants (the
+integration's `5d558852d`) showed that the D1 stub scan missed five spellings of a struct value returned through
+`: *T`: `return *(p);`, `return *(&GL);`, `return *(&l);`, `var l: P3 = GL; return l;` and `var l: P3 = o.s; return l;`.
+Each compiled at T = i64 and returned the struct's first word (exit 7, 7, 1, 7, 7), where a plain `*i64` fn refuses
+every one. It has no issue file. Its answer is an agent default, the coordinator's of 2026-12-21, not the user's
+decision:
+- **a36** (DS-4): 6.7.16's D1 stub scan reads every struct value over 8 B that a generic's `: T` / `: *T` / `: **T`
+  return hands back and a plain fn returning `i64` / `*i64` refuses. The generic has no scalar instance.
+
+The integration kept the lane's proposal as an amendment of the same day, **a36 (i)**: an uncalled generic whose body
+dereferences an inline struct copy (`var l: P3 = GL; return *l;`) is refused at the definition, as a plain fn's body
+is (a22). Through 6.7.24 its base read l as a handle and was a stub.
+DS-1 – DS-3 and DS-5 – DS-7 were met beside a36 and have no issue file:
+- DS-1 repairs a regression of this release's a33.
+- DS-2, DS-5 and DS-7 repair older silent wrong values (DS-7 in plain fns too, by 6.7.17's D106 / D111).
+- DS-3 changes diagnostics only. DS-6 removes false stubs.
+- DS-8 and DS-9 are the brief's two cleanups.
+
+The review found three spellings the lane's table did not hold, two of them regressions of a36 against `5d558852d`; each
+is repaired (DS-4r1 – DS-4r3). It also found two defects that are the user's call, filed at 6.8.1's open round (the
+integration's `a20256ecd`): a typed struct declaration initialised by a free call reads its own, not-yet-written name
+(`var l: P3 = mk2(l);`, older than 6.8.0), and a D1 stub's body is read for its syntax only (an uncalled stub with a type
+error in it compiles; since 6.7.16's D1, and this release makes more generics stubs).
+
+cycc 2,616,952 → 2,625,152 B at the lane's head (+8,200); `cycc-native-aarch64` 2,948,216 → 3,013,760 B at the
+integration (its code grew 8,040 B and crossed a 64 KiB boundary, so its RW segment moved one 64 KiB page). Only the
+front end changes (`src/frontend/parse/`): no heap region, IR or backend change. The dead-code floor stays 82 fns /
+12,596 B. Every source the lane could reach compiles to the same bytes: 3,125 tracked sources of the tree and the twelve
+folds, x86_64 and the aarch64 cross, 6,250 compiles, differ only in the lane's own test. The 27 benches are identical,
+so the release's timings stand. No wall-clock timing was taken.
+
+#### DS-1 — `return *(&p);` of a word from a typed-pointer fn is p again (lane dstub, commit 6abb6080e)
+
+- **Was, in this release only:** a33's frame arm in `_psv_rvd` (`struct_copy.cyr`) compared "no struct" with "no
+  `*S`". It refused `fn rw(c: i64): *i64 { return *(&c); }` as *cannot return the inline ? 'c' .. would dangle*.
+- **Now:** the arm asks only when the fn returns a `*S`. `return *(&p);` of a local or parameter of `i64`, `*i64`,
+  `**S` or a generic's `p: *T` is p, as 6.7.13's `*(&x)` is x and as through 6.7.24. `return *(&l);` of a frame `P3`
+  from a `*i64` fn stays refused (*cannot return '\*(&l)', which is the struct 'P3'*).
+- **Rows:** `struct_handle_deref.sh` VK11, exit 42 on every leg (refused on `5d558852d`). Mutant M-VR9.
+
+#### DS-2 — a generic's instance is judged to the end of its body (lane dstub, commit d871e6c0d)
+
+- **Was, through 6.7.24:** `_instantiate_generic_fn` set `_inst_name`, `_inst_conc0` and `_inst_conc1` to 0 after a
+  nested instantiation, and `_instantiate_generic_struct` set `_inst_name` to 0. The rest of the instance's body then
+  read as the generic's base, whose `*T` return is left to the instances. `fn rgo<T>(x: T): *T { var z = x.a; var l:
+  P3 = idv(GL); return l; }` at T = P2 returned l's first word, silently.
+- **⚠ Now:** each is put back to the enclosing instance's. That body is refused, and a refusal there names `rgo<P2>` and
+  `*P3`, not `rgo$P2` and `*T`.
+- **Rows:** `struct_handle_deref.sh` V9m, V9n, V9o on every leg. Mutants M-IN1 and M-IN2.
+
+#### DS-3 — a refused return names the callee and the struct as written (lane dstub, commit 62ad8f1af)
+
+- **Message only.** 6.7.17's D111 return refusal names a whole call's callee (`_ssc_cnm`): for `return mk1(c);` it said
+  'c', the argument, and says 'mk1'. A generic struct's instance prints as written (`_sn_pr`): 'Bx<P3>', where it said
+  'Bx$P3'.
+- **Rows:** `struct_result_type_refused.sh` SWN1 – SWN5 and SWNK. Mutants M-SWN1 – M-SWN3.
+
+#### DS-4 — the D1 stub reads every struct value a `: T` / `: *T` / `: **T` return hands back that a plain fn refuses (a36) (lane dstub, commit 9ea98545c)
+
+- **Was, through 6.7.24:** the D1 stub scan (`handle.cyr`, `generic.cyr`) missed most of the spellings below: a
+  dereference's operand in parentheses or arithmetic, `& NAME`, `self`, a generic struct's instance, a local by what
+  its declaration copies. The spec's five, and 1,257 of the class table's 2,013 bodies, compiled at T = i64 (also at
+  i32 and f64) and returned the struct's first word.
+- **⚠ Now (agent default a36, the coordinator's, 2026-12-21; not the user's decision):** the generic has no scalar
+  instance. `g(5)` and `g<i64>(..)` are refused at the call, *generic 'g' has no i64 (or other scalar) instance*, with
+  the note at the returned value. The spellings read, a plain fn refusing each:
+  - a dereference's operand in any parentheses: `*(p)`, `*((p))`, `*(GP)`, `**(pp)`, `*(*(pp))`, `*(n.p)`, `*(gp())`,
+    `*(fncall0(&gp))`, `*(p.me())`;
+  - `& NAME` under `*`: `*(&GL)`, `*&GL`, `*(&l)`, `**(&p)`, `***(&pp)`;
+  - pointer arithmetic on a typed operand, either side: `*(1 + p)`, `*((p) + 1)`, `*(n.p + 1)`, `*(gp() + 1)` (a
+    handle's `*(h + 8)` and `*(8 + &GL)` stay byte addresses, words);
+  - a `: *U` generic at its binding (`*idp(p)`, `*idp<P3>(p)`), a generic method's `*o.gm(p)`, an explicit list's
+    result `gbox<P3>(GL).v`;
+  - an impl's untyped `self`: `*self`, `*(self)`, `var l: P3 = self; return l;`;
+  - a generic struct's instance: `b.v`, `(b).v`, `pb.v`, `(*pb).v` of a `Bx<P3>`;
+  - a local, by what its declaration copies: a global, another local, a by-value parameter, a `*P3` name, `*p`,
+    `*(p + 1)`, a field (`o.s`, `(o).s`, `GO.s`, `w.o.s`, `gpo().s`, `b.v`), a call, method, operator or known-`&f`
+    result (`mk()`, `GL.dup()`, `GL + GL`, `fncall0(&mk)`, `idv(GL)`), the untyped `var l = ` of the same, and chains
+    of such copies, typed, untyped or mixed;
+  - the operator forms: `*p + *p`, `*GP + GL`, `**pp + GL`.
+  The same reader judges the stores typed by T: `var y: T = l;`, `*d = *(p);`, `Bx<T> { l, x }`.
+- **The memo.** A local's answer is kept per declaration (`_gsv`) and judged only at the end of pass 1, when every fn
+  and struct is registered. A 40-link chain of copies reads in well under 20 s (SWAC); without the memo 24 links took
+  15 s.
+- **Unchanged (words, as in the plain fn):** a handle (`var h: P3 = alloc(24)`, `gp()`, `GH`), `p + 1` of a `*P3`
+  beside a `P3_add` (DS-6), `c + o.s`, `-o.s`, the untyped `var l = p;` / `= o.s;` / `= *p;`, an array `P3[2]`, a
+  struct of 8 B or less. Spellings the plain fn refuses for another reason (`*(&a[0])`, `*(&GO.s)`, a struct literal
+  returned) are refused the same way in the generic.
+- **⚠ a36 (i), the integration's amendment:** an uncalled generic whose body dereferences an inline copy (`var l: P3 =
+  GL; return *l;`) is refused at the definition in a22's words, as a plain fn's is.
+- **Also:** a `Bx<i32>` of 8 B is no longer a stub. It was sized by its 16-byte base record, and is now sized by its own
+  8-byte instance (`_gs_sres_big` / `_gs_tval_big` judge at the end of pass 1). A callee declared below the generic was
+  likewise judged a handle, a false stub that stuck.
+- **The class, measured:** a generated table of 1,330 return bodies × the three returns × four struct layouts (24, 16,
+  3 and 8 B). At 24 B, of 2,013 bodies a plain fn refuses, 1,257 compiled in the generic and returned the first word
+  on `5d558852d`; 0 do now. False stubs (a plain fn takes a word, the generic was a stub): 84 → 0. At 16 B the same;
+  at 3 and 8 B no stub where the plain fn keeps the word.
+- **Rows:** `struct_result_type_refused.sh` SWA0 – SWA4 (the spec's five), SWA0t, SWAX's per-target legs, the `swa`
+  table (SWAE 37 values, SWAI 36 typed copies, SWAU 9 untyped, SWAB 17 bodies, each a plain half and a generic half
+  over the three returns), SWAT, SWAM, SWAD, SWAC, and the regression rows SWAK1, SWAK2, SWAS1, SWAF. Mutants
+  M-SWA1 – M-SWA23. `struct_handle_deref.sh`: M-PR4 and M-VR5 had lost their witnesses; the shape that still reaches
+  `_rt_tdep` is the earlier definition of a redefined generic, so RK5 and VK10 now run it.
+
+#### DS-5 — a name inside a `var` that declares it again is the one around it, to the token scans (lane dstub, commit 2a0e3e3fb)
+
+- **Was, through 6.7.24:** `_tok_name_decl` (`pair_scan.cyr`) took a use inside `var NAME = ..` for the declaration
+  being written. `if (c) { var l: P3 = l; return l; }` and `var o: P3 = o.s;` in a generic through `: T` were typed by
+  themselves, so the T = i64 instance returned the first word.
+- **Now:** the token scans (the D1 stub, the pair walks, generic binding) read the outer name. The parser binds the
+  name after a copy's, a method's, an operator's, a literal's and an untyped initialiser, so they now agree there. A
+  typed struct declaration initialised by a free call, `var l: P3 = mk2(l);`, reads its own new name in the parser:
+  filed for 6.8.1 (DS-5r).
+- **Rows:** SWAO (7 bodies, both halves), SWAOK. Mutant M-SWAO1.
+
+#### DS-6 — no false stub for a `*S` or handle operand, or a field after an integer operator (lane dstub, commit bc5940e2a)
+
+- **Was, through 6.7.24:** a generic returning `p + 1` of a `p: *P3` (or `n.p + 1`, `gp() + 1`, `*pp + 1`, a handle's
+  `h + 1`) beside a `P3_add` had no scalar instance, though its T = i64 instance is right. `c + o.s` and `-o.s` (word
+  arithmetic, a18) were read as the field.
+- **Now:** `_gs_opd_sid` takes a `*S` or a handle for a word before typing a receiver, and `_gs_sfld_sid` refuses a span
+  with an operator. Each compiles at T = i64. The `_gs_recv_dot` test in `_gs_recv_sid` is dead and goes:
+  `struct_field_ptr_slot.sh`'s M-FG8 is withdrawn in its ledger and M-FG4 re-anchored.
+- **Rows:** SWBK1, SWBK2. Mutants M-SWB1, M-SWB2.
+
+#### DS-7 — a generic call's or a generic method's struct result by value is typed by its tokens, as a plain call's (lane dstub, commit 15953e99f)
+
+- **Was, through 6.7.24, in plain fns too:** the token reader did not type a generic call's struct result by value.
+  `return idv(GQ);` and `return o.gv(GQ);` from a fn returning `i64` or a pointer, `y = gbox(GQ).v;`,
+  `take(o.gb(GQ).v)`, `if (gbox(GQ).v)` and `y = *o.gm(p);` each used the struct's first word, silently, where
+  `return mkp();` and `y = mkb().v;` are refused. `var l: Q = *o.gm(p);` and `take2(*o.gm(p))` read the first word as
+  an address and faulted (139).
+- **⚠ Now (6.7.17's D106, the user's, and D111, an agent default, applied to spellings they missed):** each is refused
+  in their words, for example *a struct value cannot be returned as i64 - 'idv' returns the struct 'Q'* and *cannot
+  assign 'y' from 'gbox(GQ).v', which is the struct 'Q'*. `var l: Q = *o.gm(p);` and `take2(*o.gm(p))` copy the
+  struct. `_gen_call_vsid` types the result (`: S`, a bound `: T`, a `: Bx<T>` instance), `_hl_psteps` reads a generic
+  method and `.m<..>(`, and `_gz_mxopen` reads `R.m<..>(`. `_deref_sv`'s generic-call arm is dead and goes
+  (`struct_handle_deref.sh`'s M-ID9 withdrawn).
+- **Rows:** SWV (18 values × 7 slots, 5 through `: *T`, `idv(GL)` at the definition), SWVA1 (139 → 42).
+  `tests/tcyr/crossos/generic_ptr_struct_source.tcyr` gains `gm_copy`, `gm_arg`, `gm_field`, `gm_word`: 108 / 108 on
+  pi, ecb, ach and cass (it had 104). Mutants M-SWV1 – M-SWV9.
+
+#### DS-8 — `_tp_hdl_dref` goes; `inline_str_value.sh` declares its live mutant (lane dstub, commit 68ccf4485)
+
+- **Dead code.** `gvar_init.cyr`'s `_tp_hdl_dref` and its line in `_tp_call_pointee` went (dead since `3f26dc885`,
+  a24). The defect the integration withdrew as `ptr_decl_warns` has a live mutant again: `_istr_pvd` without its
+  `SPSC(S, ps);`, killed by HS2.
+
+#### DS-9 — `_fld_st_slot`'s comment (lane dstub, commit 8a230ae23)
+
+- **Comment only.** Since `161f194dd` the dead-store pass ends its scan at a load through an address, and the raw
+  record is a second guard.
+
+#### DS-4r1 — a call's type-argument list ends no expression in the D1 reader (lane dstub, review fix, commit dfb7a7708)
+
+- **Was, at DS-4 (a regression of a36):** `_gs_expr_end` ended an initialiser at the `,` inside `<P3, i64>`, so `var l:
+  P3 = pick<P3, i64>(GL, 1); return l;` through `: T` read `pick<P3` as a handle. It was a stub on `5d558852d`; at DS-4
+  the T = i64 instance returned l's first word. `return pick<P3, i64>(GL, 1);` and `return gbx2<P3, i64>(GL, 1).v;`
+  gave the first word through 6.7.24.
+- **⚠ Now:** a list closed before `(` is stepped (`_gs_targs_end`, `_gs_top_op`'s rule). Each is a stub at T = i64,
+  with `<P3, P3>`, `<P3, f64>`, the untyped copy, `.dup()`, `+ GL`, a method's `GL.pk2<P3, i64>(..)` and `var y: T = l;`.
+- **Rows:** SWAX1 (the regression row) and 16 more SWAX bodies, SWAXK. Mutant M-SWAX1.
+
+#### DS-4r2 — a call with a closure's body among its arguments is a call to the D1 reader (lane dstub, review fix, commit 23ab6bca1)
+
+- **Was, at DS-4 (a regression of a36, met by the fix step):** `_gs_grp_close` gave up at a `;` inside a closure's
+  body, so `var l: P3 = mk1(fncall0(|| { return 1; })); return l;` through `: T` read no call. It was a stub on
+  `5d558852d`; at DS-4 it returned l's first word. `return mk1(fncall0(|| { .. })).dup();`, `.. + GL` and
+  `GL.ap(|a| { .. })` gave the first word through 6.7.24.
+- **⚠ Now:** a `;` inside braces is held, and `_gs_open_back` steps a closure's body walking back to a call's `(`. Each
+  is a stub at T = i64. A struct-literal argument keeps the parse's refusal.
+- **Rows:** SWAQ1 and 11 more, SWAQK, SWAQK2. Mutants M-SWAQ1 – M-SWAQ5.
+
+#### DS-4r3 — the D1 reader keeps only a declaration's own answer (lane dstub, review fix, commit aec844ad1)
+
+- **Was, at DS-4:** the per-declaration memo kept an answer one use had decided. With `var l: P3 = GL; for l in 0..3 {
+  if (c) { return l; } } return l;` (or a closure's `|l|` first), the rebound use's "no struct" was kept for l, and the
+  T = i64 instance returned l's first word.
+- **⚠ Now:** `_gs_sval_hop` marks its two use-dependent answers (a rebinding around the use; a use inside the
+  declaration's own initialiser), and `_gs_sval_sid` keeps neither. The order of the uses no longer matters.
+- **Rows:** SWAR1 – SWAR3 and 5 more; SWAK1's k9 kept. Mutants M-SWAR1 – M-SWAR3; M-SWA16 re-anchored.
+
+#### DS-5r, DS-4r4, DS-6r — comments, gate hygiene and a ledger (lane dstub, review fixes, commits 1a070d99c, ea5f3d23e, 92f2be82a)
+
+- **DS-5r (comment only):** the comment above `_tnd_a` and SWAO's block comment list which initialisers the parser
+  binds after, and name the free-call exception's filing.
+- **DS-4r4 (test only):** `swa()` turns off file-name expansion for its unquoted `*T` / `**T` returns and restores the
+  caller's setting. The SWAO loop ran with it on: with a root file `zzT`, 28 SWAO rows failed on the file name; now 0.
+- **DS-6r (ledger only):** M-FG8's note says `_gs_recv_dot` still guards `_gs_recv_wrap`'s stepped-pointer arm, where
+  its always-1 mutant is an equivalent one.
+- **Docs (`6ef28ba17`, `ef96240e4`):** the guide's a36 list and the migration note name the spellings DS-4r1 – DS-4r3
+  read; two comment lines over 120 columns are re-wrapped. The compiler's bytes are unchanged.
+
+#### dstub lane — the lane gate
+
+- **Fixpoint:** `build/cycc` == cycc(src/main.cyr), 2,625,152 B. **Seed-derive:** OK after each source commit and on
+  the tip.
+- **Gates:** 23, each alone in a PID namespace, under `sh` and under `bash -eo pipefail`: 46 runs, all exit 0, no leg
+  skipped. `struct_result_type_refused.sh` 2,125 passed (floor 1,105 → 2,094), `struct_handle_deref.sh` 154 rows
+  (floor 149 → 154), `struct_field_ptr_slot.sh` 82, `inline_str_value.sh` 144, and every gate naming a changed fn.
+- **Mutants:** the four gates' 186 declared mutants, all killed, each by its named row.
+- **Per-file exit codes:** `generic_ptr_struct_source.tcyr` 108 / 108 on x86_64, aarch64 (qemu), cx (cxvm) and PE
+  (wine), and on pi, ecb, ach and cass.
+- **Differentials:** DS-9's compiler against the tip's, 6,250 compiles: 0 differences; `5d558852d`'s against DS-9's: only
+  the lane's own test.
+- **check.sh: not run on the lane;** the integration runs the one full suite on the merged tree.
+
+### Landed on main before the open (after 6.7.24's tag, 2026-12-19)
+
+#### Changed
 - **`lib/sync.cyr`, `lib/sync_macos.cyr`: an uncontended `mutex_lock` / `mutex_unlock` pair is three to six times faster on x86_64**
   (the user, 2026-12-19). The Linux and macOS mutex put an `atomic_fence` (`mfence`) beside each `atomic_cas`, which is a
   `lock cmpxchg` there and already a full barrier; 6.7.21's Windows mutex leaves it out. The five fences are now aarch64's alone,
@@ -15,7 +5407,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bare CAS plus half a syscall, and the fences alone cost more than that where a syscall takes 60 ns. `sync_mutex_three_state.sh`
   axis 8 pins both halves, with four declared mutants.
 
-### Fixed
+#### Fixed
 - `programs/release/place.cyr` keeps a Placement line's parenthetical and appends the placement to it, and names every lane and
   unit an issue is placed in. It replaced the parenthetical, so placing 6.8.0's issues dropped what five of them carried (the user's
   quoted words, who placed each and why), and an issue placed in several units was named for the last. A parenthetical that
@@ -26,9 +5418,195 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Two timing gates ran under their own too-fast floor on a faster CPU (`simd_valueform_no_avx_transition.sh`,
   `tls13_key_share_scan_linear.sh`): longer fixtures, the same bounds.
 
-### Docs
+#### Docs
 - `docs/development/dev-tools-linux.md` lists what three sets of gates need and it did not name: `qemu-system-aarch64`, `rustup`, an
   installed cyrius older than 6.6.4.
+
+### The integration
+
+#### IG-1 — `CYRIUS_IR=3` keeps a store that is read back through a pointer (commit 161f194dd)
+
+- **Was:** under `CYRIUS_IR=3`, the dead-store pass deleted the store in `var p = &x; x = 20; var t = *p; x = 30;`, so `t`
+  read 1. The same happened with `load64(p)` and with an 8-byte `p.f`. The pass looked for a later store to the same slot,
+  and could not see that the `lea` that made `p` named that slot. The bug is at least as old as 6.7.24. Lane inl had a patch
+  for it (its P1), but it did not land with lane freg's merge.
+- **Now** any load through an address ends the scan (`_ir_reads_mem`).
+- **Rows:** `ir3_substrate_correctness.sh` axis 7 `dsep`, which fails on the previous compiler (exit 218). Mutant
+  `reads_mem_ignored` is killed.
+
+#### IG-2 — the hint in the store-through-a-pointer refusal names a store that works (commit f8bc6e778)
+
+- **Was:** storing a frame's inline `Str` through a `*Str` or a `Str` handle (a21) is refused with the hint *store a handle:
+  str_new(data, len)*. But `*p = str_new(..)` writes the new header's address into p's first field, as `*p = *q` stores q. The
+  string then read length 0, or a handle kept its old length.
+- **Now** the hint reads *copy its fields: .data and .len*. Through a `**Str` the hint still names a handle, which is correct
+  there.
+- **Rows:** `inline_str_value.sh` X9 and X23 check the new wording, and X18 and X24 the old. Mutant `dsv_hint_slot` is killed
+  by X9.
+
+#### IG-3 — distlib's stderr capture restores fd 2 (commit a0516922d)
+
+- `_distlib_quiet_end` and `_distlib_quiet_take` closed the saved descriptor right after `dup2`, without the same-fd guard. On
+  the merged tree, `cli_child_redirect_closed_std_fds.sh` axis 6 failed. Both now go through the guard.
+
+#### IG-4 — FIXUP never patches a fixup the `CYRIUS_IR=3` compaction voided (commit 224142f15)
+
+- **Was:** the compaction's stage 0 voids (CP -1) a fixup whose site lies inside a run an IR=3 pass removed, and says
+  "the patch loop skips a negative CP". `_fx_patch` did not. When IR=3 removed a dead `movabs rcx, G; mov eax, [rcx]`
+  (the load of a 4-byte global that a33's `*S4` literal element leaves before the address it stores), G's address was
+  written at code offset -1, over the entry jump. The program crashed at start (139), even when the fn was never called.
+  Under `CYRIUS_IR=3 CYRIUS_DCE=1` the image was refused ("the rel32 at code offset 1 ... aims into removed code"). On PE
+  the value was wrong (5 for 6), and the image carried a base relocation at `.text`'s RVA - 1. The bug is older than
+  6.8.0: no IR=3 pass had removed a node carrying a data fixup in the corpus until sret's a33 rows.
+- **Now** `_fx_patch` and PE's relocation walk skip a voided site, as `_fx_patch_data` always did.
+- **Rows:** `ir3_substrate_correctness.sh` axis 8 `vfx`: the shape exits 6 under `CYRIUS_IR=3` (139 before), a row that
+  the IR=3 build really removes and compacts the load, and none of the PE image's relocations below `.text` (1 before).
+  Mutants `voided_fixup_patched` and `voided_fixup_relocated` are killed. `ir3_dce_corpus.sh` is green again (943 files),
+  and `coverage_mode_corpus.sh`'s IR=3 leg no longer notes `struct_handle_deref.tcyr`'s 139.
+
+#### IG-5 — a regular file's first read goes straight to its buffer again (commit 032bb8f18)
+
+- **Was:** 6.8.0's sysctl fix (`47516ba3a`, met in lane sigil) made `_io_read_whole`'s local read 4 KiB for every source, so
+  a `file_read_whole*` of a regular file read its first 4 KiB into the stack local and copied them into the buffer sized
+  from the fd. The release timings met it: a 4 KiB `file_read_whole` took 1,138 – 1,416 ns at every one of sixteen code
+  offsets, where 6.7.24 took 884. No value changed.
+- **Now** the local read is 4 KiB only for a source that reports no size (a sysctl file, a pipe), whose whole value must
+  arrive in the first read; one that reports its size reads one byte there, as 6.7.24 did, and the rest straight into its
+  buffer: 902 – 959 ns at the same sixteen offsets.
+- **Rows:** `read_whole_heap.sh` row 4 records the first request's length through a program's own `file_read`: a 4096-byte
+  file asks for 1, `/proc/sys/kernel/overflowgid` for 4096 and reads its whole value. Mutants `sized_first_read_4k` and
+  `sysctl_first_read_1` are killed.
+
+#### Where the lanes met
+
+- **The float class's two tail-call selectors in a loop.** `jmp_to_next.sh`'s ceiling rose from 65 to 67 (`b3918f27c`). The
+  float class's `EFREG_PATCH` walk holds two of them (`return _fr_patch_lost();`), a shape the ceiling already admits.
+- **A compiler-source test in the repo copy.** `test_absorbs_tests.sh` row 12 copies `src/` too (`3b0c21e62`):
+  `crossos/count_walk_x87_vex_lengths.tcyr` includes `src/backend/x86/decode.cyr`.
+- **sigil 3.14.10 named.** Two comments say why the PE float class refuses an interval that holds a call (`5627e8d89`): until
+  sigil 3.14.10, sigil's SHA-NI block wrote xmm6 and xmm7 on Win64.
+- **Floors moved to what the merged tree runs** (`f078f021b`):
+  - `indirect_call_args_checked.sh`: 244 to 332 rows;
+  - `struct_result_type_refused.sh`: 757 to 1,034;
+  - `check_gate_census.sh`'s prose-only ceiling: 486 to 485.
+- **The lanes' nine staged finds** are filed as this release's issues (`1f4a6706d`). Each names the unit and the agent default
+  that resolved it, and all nine are archived here.
+- **The IR=3 dead-store helper on the other backends.** `dead_code_floor.txt` records `_ir_reads_mem` (IG-1) as
+  unreachable on aarch64, Mach-O arm64, the native ARM compiler and cx (`da36f99bd`): only the x86 backend drives the IR
+  passes.
+- **Wave 4's floor.** `struct_result_type_refused.sh`'s floor is 1,105 rows on the merged tree (`0ead0e549`, the sret
+  merge, where it ran 1,123): no other lane added rows to it.
+- **Wave 4's three staged finds and wave 5's two** are filed as this release's issues (`5c09ae528`): a31, a32 and a33 name
+  the unit that resolved them; a34 and a35 name lane fval.
+- **Wave 5's jump-to-next.** `jmp_to_next.sh`'s ceiling rose from 67 to 68 (`fa6df5420`). a34's `_sfv_org` returns
+  `_sfv_hd(..)` inside its field walk, the in-loop tail-call selector shape the ceiling already admits; it is the only such
+  site wave 5 added (measured over the lane's diff).
+- **Wave 5's Blocked line** is filed (`27720b6c9`): cyrlint's init-order rule warns "silent zero at init" on an address
+  and on a constant-initialized later global, neither of which is a zero. The integration widened the lane's address half
+  with the constant half (`var GX = GN; var GN = 5;` exits 5). It is placed at 6.8.1, beside the seams.
+- **The release gate's stub sweep** (step 3b, stub B) found that `fatal_exit_one_definition.sh` skipped (exit 77) when its
+  fake-kernel tracer did not build. The compiler under test builds that tracer, so the skip let a compiler that does nothing
+  pass. It now fails, naming the build (`0d4fab880`); the sweep is green on it under both stubs, with its five mutants killed.
+  Steps 1 – 4 had been green on `dcd4aa31a`, and the gate ran again in full on the fixed commit.
+- **Ten gate mutants without a kill** (step 3c, on `0d4fab880`: 1,792 of 1,802). Lanes merged after them had moved or
+  overtaken the code they edit, and only the release gate replays every mutant. `5d558852d` re-anchors five
+  (`landing_keeps_xmm0`, `a64_landing_keeps_d0`, `freg_defer_not_refused`, M-VR2, M-RM2), gives three a witness the later code
+  still reaches (M-PR4, M-VR5, M-FE2), and withdraws two whose defect no single edit shows any more (`store_as_store_local`,
+  `ptr_decl_warns`). Two floors rise: `struct_field_ptr_slot.sh` 81 to 82, `struct_handle_deref.sh` 148 to 149. The repair
+  met the gap lane dstub closes (a36).
+- **Wave 6's merge** (`7315ee1a5`) and rebuild (`01896035a`): `build/cycc` 2,625,152 B, fixpoint and seed-derive OK;
+  `build/cycc-native-aarch64` 3,013,760 B, its code 8,040 B larger and across a 64 KiB boundary, so its RW segment moved
+  one page. The dead-code floor stays 82 fns / 12,596 B.
+- **Wave 6's two finds that are the user's call** are filed at 6.8.1's decision round (`a20256ecd`): a typed struct
+  declaration initialised by a free call reads its own, not-yet-written name (`var l: P3 = mk2(l);` exits 10 where the outer
+  l gives 11; older than 6.8.0, and a binding rule), and a D1 stub's body is read for its syntax only (an uncalled
+  generic with `l += GQ` compiles; since 6.7.16, and this release makes more generics stubs).
+- **The release gate on `a20256ecd`** was green at steps 1 – 3 (737 / 737, the driver 128 / 128) and on ecb and ach, and
+  RED on cass: `net_rw_over_int_max.tcyr` hung past the leg's 90 s, and the 578 tests after it graded "ran nothing". Two
+  defects, neither from this release's code (the test's binary is byte-identical to the one that passed on cass on
+  `0d4fab880`):
+  - **The cass leg did not reap a timed-out test** (`c1f9db3b4`). `timeout 90` killed the local ssh only; the test kept
+    running on cass and held the per-run exe and its output file, so every later compile and run failed silently.
+    Reproduced on cass by hand (a hung test, then a good one: rc 0, no output; with the reap: 47 / 47). The loop now
+    reaps after a 124; `crossos_runner_rejects_a_silent_binary.sh` row R holds it, with its mutant.
+  - **A Windows socket send under memory pressure** (filed, `27b01c68b`, placed at 6.8.1, high priority). With cass at
+    1.9 GB of commit free, the test's 16 MiB `sock_send` answered WSAENOBUFS in 7 of 30, 1 of 20 and 1 of 40 runs by
+    hand; the hang is most likely its overlapped A1 send, which completes only when Winsock takes all 16 MiB.
+- **The stub issue's wording** (`27b01c68b`): a D1 stub's body is read for its syntax only (6.8.0's TY-9 – TY-11), since
+  6.7.16 — the filing had said "never checked" and "new in 6.8.0".
+- **The release gate on `27b01c68b`** was green at steps 1 – 3 and on ecb and ach; cass ran 928 passed, 1 failed, 16
+  skipped. `net_resolve_deadline.tcyr` failed once and the leg named no row: a failing test's stdout and stderr lived on
+  cass only until the next test overwrote them. It passed 9 of 9 runs by hand on cass, and in the two runs before. Both
+  failure arms now keep a failing run's output as `_fail_<test>.out / .err` in the kept staging and print its FAIL lines
+  (`f4a2eab8a`, shown on cass by hand; `crossos_runner_rejects_a_silent_binary.sh` row S, with its mutant).
+- **The release gate on `f4a2eab8a`** was green at steps 1 – 3 and on ecb and ach; cass ran 927 passed, 2 failed, 16
+  skipped. Both timed out at 90 s:
+  - `net_rw_over_int_max.tcyr`: its saved output showed S1 / S2 refused WSAENOBUFS and then stopped inside the async
+    rows. The send fix moved from 6.8.1 into this release (`04b4ce540`, the agent's default: it turned two of three gate
+    runs RED, and it packed small): a Winsock send Windows refuses WSAENOBUFS is asked again for half, down to 64 KiB
+    (`_win_send_nobufs` for `_net_os_send`, `_asw_relay_write` and `_tn_os_write`; `_async_send_task`'s overlapped
+    `WSASend` reissued the same way), and A1's overlapped send gets a peer that drains from a thread, on Windows and now
+    under wine (floor 27 -> 32). Interleaved on cass the old binary failed 13 of 30 runs, the fixed one 0 of 30; the 31
+    other cross-host tests on the changed send paths pass there. `win_send_chunk_bound.sh` counts the helper's calls apart
+    from the raw sends and its axis 1b holds both retry loops (three mutants RED). Reviewed once; its must-fix (the helper
+    asks `_win_fd_aliases` first, `pe_reroute_failure_errno.sh` axis 6) is in the commit. The issue's controlled-load
+    criterion was not run: cass is the user's desktop, and taking it to its commit limit can fail the applications open
+    on it.
+  - `typed_pointer_slot_width.tcyr`: its own output was whole (49 passed, 0 failed); the round trip ran past 90 s on a
+    loaded cass. The per-test limit is 180 s (`f768c8a0a`); it only catches a hang.
+  - The gate printed a failing host's last 8 lines, which dropped the leg's FAIL lines; it prints them now (`41e57bb21`).
+- **The release gate on `41e57bb21`** was green at steps 1 – 4 (all four hosts on the full corpus, cass among them) and
+  the stub sweep; step 3c killed 1,847 of 1,848 mutants. `generic_base_float_mix_warn.sh`'s M-GW16 survived: since the
+  dstub lane's DS-2 a nested instantiation puts `_inst_conc0` back, so `_gtw_base`'s `_inst_base_fi` guard is a second
+  one nothing reaches. Withdrawn with evidence (`af305d1f4`): the compiler without the line compiles all 1,078 tests /
+  benches / fuzz / programs sources to the same bytes, exit code and messages; DS-2's own mutants hold the root.
+- **At the close, check.sh after the bump** read two gates RED that had never run with VERSION past 6.7.24, both fixed in
+  the gate: `distlib_profile_on_base.sh` staged the stdlib only under `versions/6.7.24`, so a consumer with no pin could
+  not open `lib/vec.cyr` (`6775513e3`); `cyriusly_setup_bootstrap_and_env.sh`'s C2 read the working tree's VERSION while
+  it installs a copy of HEAD (`f9743437e`). `gates_verdict_under_pipefail.sh`, which runs the first, follows.
+
+### Filed
+
+Four issues left open, the only ones this release files for later:
+- [2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md](docs/development/issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md):
+  aarch64's `f32v4` / `f64v2` value forms run a kernel loop where x86 emits one SIMD instruction (lane perf's review); a
+  NEON direct emitter, placed at 6.8.2 beside rv64's SIMD.
+- [2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md](docs/development/issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md):
+  cyrlint's init-order rule warns "silent zero at init" on every reference to a later global, where only one whose
+  initializer runs at init is a zero; an address (`&GB`, D17's `= GB`, a33 / a34's slots) and a constant-initialized
+  global already hold their value (lane fval's Blocked line, widened at the integration); a day-plus scanner repair,
+  placed at 6.8.1 beside the seams.
+- [2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md](docs/development/issues/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md):
+  `var l: P3 = mk2(l);` hands mk2 the new, unwritten l, where a method, an operator, a literal and an untyped
+  initialiser read the outer one (lane dstub's review; older than 6.8.0). Which binding is meant is the user's call:
+  placed at 6.8.1's decision round.
+- [2026-12-21-a-generic-stub-s-body-is-never-checked.md](docs/development/issues/2026-12-21-a-generic-stub-s-body-is-never-checked.md):
+  a D1 stub's body is read for its syntax only, so an uncalled stub with `l += GQ` of a struct local compiles; since
+  6.7.16, and sret and a36 make more generics stubs (lane dstub's review). Checking every type rule there is a change to
+  D1: placed at 6.8.1's decision round.
+
+Fifteen finds were filed and closed here, each by the unit and agent default its Placement line names — fourteen the lanes met, and one the release gate met on cass:
+- [a type parameter spelled like a builtin type](docs/development/issues/archived/2026-12-20-a-type-parameter-spelled-like-a-builtin-type-is-not-hidden.md)
+  (tparam, a14) · [an operator's whole struct result in a one-word slot](docs/development/issues/archived/2026-12-20-a-whole-operator-struct-result-in-a-condition-or-return-keeps-its-first-word.md)
+  (typing, a11) · [`*u` of a `Str` handle](docs/development/issues/archived/2026-12-20-deref-of-a-str-handle-into-an-inline-str-binds-its-data-pointer.md)
+  (typing, a13)
+- [`*q` of a plain struct handle](docs/development/issues/archived/2026-12-20-deref-of-a-plain-struct-handle-into-a-struct-crashes.md)
+  (typing3, a20) · [a store through a `Str` handle](docs/development/issues/archived/2026-12-20-store-through-a-str-handle-stores-the-data-word.md)
+  (typing3, a21) · [`*t` of an inline `Str`](docs/development/issues/archived/2026-12-20-deref-of-an-inline-str-crashes.md)
+  (typing3, a22)
+- [a distlib profile calling its base's `[embed]` accessor](docs/development/issues/archived/2026-12-20-distlib-a-profile-calling-only-its-bases-embed-is-refused.md)
+  (dist, a10) · [sigil's SHA-NI block and Win64's nonvolatile registers](docs/development/issues/archived/2026-12-20-fold-sigil-sha-ni-block-writes-win64-nonvolatile-registers.md)
+  (sigil 3.14.10, a15) · [yantra_exit on agnos](docs/development/issues/archived/2026-12-20-fold-yantra-exit-fails-open-on-agnos.md)
+  (yantra 1.3.2, a8)
+- [a scalar field argument to a generic's `x: T`](docs/development/issues/archived/2026-12-21-a-scalar-field-argument-to-a-generics-t-parameter-binds-nothing.md)
+  (fld, a31) · [`return *p;` of another struct](docs/development/issues/archived/2026-12-21-return-deref-of-another-struct-pointer-from-a-star-s-fn-returns-its-first-word.md)
+  (sret, a32) · [an inline struct value into a `*S` element or return](docs/development/issues/archived/2026-12-21-an-inline-struct-value-into-a-literal-star-s-element-or-a-star-s-return-takes-its-first-word.md)
+  (sret, a33)
+- [a struct-typed field's value into a `*S` slot](docs/development/issues/archived/2026-12-21-a-struct-typed-field-value-into-a-star-s-slot-takes-its-first-word.md)
+  (fval, a34) · [a struct-returning fn's `return GL;`](docs/development/issues/archived/2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md)
+  (fval, a35)
+- [Windows socket sends under memory pressure](docs/development/issues/archived/2026-12-21-windows-socket-sends-fail-or-hang-under-memory-pressure.md)
+  (the integration, `04b4ce540`; moved from 6.8.1, the agent's default)
 
 ## [6.7.24] — 2026-12-19
 
@@ -78,7 +5656,7 @@ language change, and no byte of the compiler but its version string.
 - **Folds:** 13 files, each byte-identical to its tag.
 - **Backlog:** 13 open issues, none of 6.7.x. Five are placed at 6.8.0, six are open by design, two wait for a seed-rotation minor.
   Those probed this pass still reproduce. Filed here:
-  [three refactors that change the compiler's bytes](docs/development/issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md),
+  [three refactors that change the compiler's bytes](docs/development/issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md),
   which a closeout does not take: the shared fatal exit (the rest of P6), `_vis_report_late` and `_tp_clear` in `_inl_body`.
 
 Release-gate GREEN on `7d2b033fe`: check.sh 723 / 723 shell gates and the driver 128 / 128, 0 SKIPs; the stub sweep; 1,366 of 1,366 declared
@@ -702,7 +6280,7 @@ At `9dfb445a6`, whose `src/` is `c0fd3ee47`'s:
 - **For a bisect:** `c4732136c` (IN-7) does not build by itself; its new fn sits inside another, and the next commit,
   `f36e8ce62`, moves it out.
 - **Filed:** nothing by the lane. What D33 moves to 6.8.0 is
-  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
 
 ### Exact and shortest float text, `f32` parsing (lane ftext, wave 1)
 
@@ -2836,11 +8414,11 @@ At `23367de37`. Nothing under `build/` was committed on the lane.
   aarch64, cx and PE compilers.
 - **Filed, the user's to place;** each is older than the lane and each would stop programs that compile today or change what one
   computes:
-  - [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md):
+  - [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md):
     through `&f` an f64 is not rounded to an `f32` parameter, a `bool` is not judged, a pointer to another struct is taken, a `*E`
     parameter given the struct takes its first word, and an `i64` one takes a struct over 8 bytes. An inline `Str` to a callee held in
     a variable passes its data pointer.
-  - [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md):
+  - [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md):
     `y = (h).e;` and `w(2, (h).e)` keep the first word in silence, where `h.e` is refused.
 
 ### Struct operators group left to right (lane sops, wave 4)
@@ -3137,15 +8715,15 @@ At `c28114676`. Nothing under `build/` was committed on the lane.
 ### Filed
 
 Five issues, the most a release files:
-- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md):
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md):
   the part of the pair-loop issue D33 moves to 6.8.0.
 - [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md),
   closed here (lane icall).
 - [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md),
   closed here (lane sops).
-- [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md):
+- [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md):
   the other arguments of `callptr(&f, ..)`; the user's to decide and place.
-- [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md):
+- [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md):
   `(h).e`; the user's to decide and place.
 
 ## [6.7.22] — 2026-12-19
@@ -28892,7 +34470,7 @@ effective uid or gid mismatch, or an auxv the process may not read.
 - **The audit** (6f744d433): `docs/audit/2026-10-22-security-audit.md`, 28 findings across eight surfaces (27
   confirmed, 1 uncertain — the KeyUpdate flood), `CYRIUS-2026-0038` – `0050` recorded; the four decisions above.
   `lib/pam.cyr`'s `nullok` kept and filed:
-  [2026-10-22-pam-nullok-empty-password-authenticates.md](docs/development/issues/2026-10-22-pam-nullok-empty-password-authenticates.md),
+  [2026-10-22-pam-nullok-empty-password-authenticates.md](docs/development/issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md),
   refusing empty passwords placed at 6.8.0 (the user: "6.8.0 sorry"; 6ccb60584, 47eb741d3).
 
 ### The network parsers and libs — CYRIUS-2026-0038, 0043, 0049, finding 19, D1 (the net lane)
@@ -29894,7 +35472,7 @@ intermediate): all agree with OpenSSL.
 
 ### Filed, not fixed
 
-- [lib/pam.cyr's `nullok`](docs/development/issues/2026-10-22-pam-nullok-empty-password-authenticates.md) — kept (the
+- [lib/pam.cyr's `nullok`](docs/development/issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md) — kept (the
   user, 2026-10-22), refusing empty passwords placed at 6.8.0. Nothing else was filed: every other find of the lanes
   and their reviews is fixed above.
 

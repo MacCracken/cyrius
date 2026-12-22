@@ -4,7 +4,7 @@
 emitter for aarch64 is more than a day's work, so it was not fixed in the lane.
 **Placement:** 6.8.2 — beside rv64's SIMD, which answers the same target question in `_try_vec_direct` (the 6.8.0 integration's placement, 2026-12-21, the agent's default: a NEON direct value-form emitter is more than a day's work, a filing under the five-per-release cap) — never 7.x.
 **Discovered:** 2026-12-20, reviewing lane perf's B9 against
-[the inlined struct returns and float locals issue](2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)'s
+[the inlined struct returns and float locals issue](archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)'s
 acceptance lines.
 **Severity:** Medium (performance). Every form gives the same bits.
 **Affects:** cycc_aarch64, the arm64 macOS and the native ARM compiler, every version with the value forms (6.7.23's

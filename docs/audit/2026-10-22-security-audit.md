@@ -665,7 +665,7 @@ Action pins: for each pin, curl -s https://api.github.com/repos/<owner>/<action>
 
 **Fix (planned).** Default to "nonull" and refuse plen == 0 before forking. Add an explicit opt-in (e.g. pam_unix_authenticate_opts(user, password, PAM_ALLOW_EMPTY)) for the console-login case that wants nullok. Document the change in the CHANGELOG / ecosystem-migration, because it changes what an existing caller gets for an empty-password account.
 
-**Status:** KEPT (the user, 2026-10-22) — `nullok` stays; refusing empty passwords is placed at 6.8.0 (`docs/development/issues/2026-10-22-pam-nullok-empty-password-authenticates.md`). Since `bf8e1ed52` (local) the password is sent NUL-terminated, so an account with an empty hash accepts the empty password only, no longer ANY password.
+**Status:** KEPT (the user, 2026-10-22) — `nullok` stays; refusing empty passwords is placed at 6.8.0 (`docs/development/issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md`). Since `bf8e1ed52` (local) the password is sent NUL-terminated, so an account with an empty hash accepts the empty password only, no longer ANY password.
 
 ## Finding 24 (hardening) — JSON accepts duplicate object keys and answers the FIRST, the opposite of most JSON readers; the flat and tree parsers also disagree on escaped keys
 

@@ -34,473 +34,1086 @@ does or builds; never a per-repo worklist.*
 
 ### 6.8.0
 
-#### `cyrius distlib`: a `[lib.P]` profile that stands on its base bundle passes (kana's filing; a9)
+The first release of the RISC-V minor; no rv64 code lands in it. Most of it changes no program; what follows is what can.
+The user's decisions are D1 – D4, the a-numbers are agent defaults (CHANGELOG [6.8.0]'s head). Each lane's block below says
+what stops compiling, what computes something different, and how to migrate. yantra 1.3.2 and sigil 3.14.10 are refolded
+(yantra's block is lane tparam's, sigil's lane sigil's).
 
-- A profile whose modules use the base bundle's types, constants or fns — one that does not compile alone — is checked
-  behind `dist/<pkg>.cyr`, as a consumer lists them, and passes `distlib --all` and `distlib <P>` where 6.7.24 exited 1
-  with `the generated bundle does not compile` (or, for a qualified `Enum.NAME` of the base's enum, with the sidecar
-  verify's `... and no symbol is missing — sidecar NOT written`). One line says so (`... checked behind the base bundle
-  ...`). `--check` already passed such a profile (it runs no self-check), unless the sidecar verify refused it; it now
-  checks it behind the committed `dist/<pkg>.cyr`, and reads it STALE until `--all` is rerun when its sidecar shrinks.
-- Its sidecar `dist/<pkg>-<P>.deps` and its requires block now name only the leaves it adds beyond `dist/<pkg>.deps`:
-  regenerate with `cyrius distlib --all` (`--check` reads the committed profile STALE until you do). A consumer keeps
-  listing `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr` in `[deps.X] modules`.
-- `cyrius distlib <P>` for such a profile builds `dist/<pkg>.cyr` first when it is not on disk.
-- Unchanged: a profile that compiles alone (bundle, sidecar, output), one that compiles neither way (the same failure),
-  and every profile of a manifest that declares `[build] modules` (6.6.19's E3: a [build] module lends no name).
-- A release script that ignored `distlib --all`'s exit status for such a profile can stop.
+These need care at the pin bump. **A value changes with no message:**
+- **PAM refuses the empty password (a1):** `pam_unix_authenticate` answers PAM_AUTH_FAIL for an account with no password,
+  or a stored hash of "", where it answered PAM_AUTH_OK. There is no opt-in.
+- **`callptr(&f, ..)` / `fncallN(&f, ..)` convert every argument as `f(..)` does (D2):** an f64 into an `f32` rounds, an
+  `f32` into an `f64` widens, and a struct into a `*E` or an untyped `self` passes its address.
+- **`*p` of a `*S` into a `*S` declaration, element or return is p (a24),** and an inline struct value or a struct-typed
+  field there is its address (a33, a34), where each took the record's first word. Assignments keep copying (D14).
+- **A field declared f64 / f32 / i8 / i16 / i32 binds a generic's `x: T` as that type (a31),** and so does a call
+  declared `: i8` / `: i16` / `: i32`; a narrow LOCAL still binds i64.
+- **`*pp` into a generic's `p: *U` binds U to what it points at (a23):** `sz(*pp)` with `pp: **H` is 24, where it was 8.
+- **A type parameter spelled like a builtin type hides it (a14):** `fn g<u8>(x: u8)` at `g<i64>(300)` is 300, not 44.
+- **`*u` / `*q` of a handle is the record it points at (a13, a20, a21),** in reads and in stores through it.
+- **A value an `asm` block leaves in xmm6 – xmm15 (or v16 – v31 on aarch64) for a later block** can be lost: float
+  locals live there now.
 
-#### `cyrius distlib`: a profile calling an `[embed]` accessor its base bundle carries passes (a10)
+**These stop compiling:**
+- **`(h).e` where `h.e` is refused (D1),** and `Ok((h).o)` at any size.
+- **Through `callptr(&f, ..)`, what `f(..)` refuses (D2):** a bool given a non-bool, a pointer of another struct or depth,
+  a struct over 8 bytes into an integer, an integer literal into a `cstring`, the wrong argument count.
+- **A whole operator struct result over 8 bytes in a one-word slot (a11),** `*t` of an inline struct value (a22), `*q`
+  of a handle into another struct or a word slot (a20, a27), and `*u = t` of a frame's inline `Str` through a handle
+  (a21).
+- **`return *p;` of another struct, or a struct call result, from a fn returning a typed pointer (a32),** and a frame's
+  inline value or field returned from a `*S` fn (a33, a34) — each returned the first word or a dangling address.
+- **A generic that returns or stores a concrete struct over 8 bytes through its type parameter, called at a scalar T**
+  (6.7.16's D1, read at a return), and a generic body that works only at i64 called with `*pp` (a23).
+- **A narrow field, method or call given to a bounded generic** needs the impl for its width (a31): `gb(v.y)` with
+  `y: i32` needs `impl Show for i32`.
+- **Below a `;`-less `#assert` (or `#pe_import`), a call with the wrong number of arguments (D4);** and a program's own
+  `_fatal_exit` beside the stdlib with another parameter count.
 
-- A `[lib.P]` module that calls `D()` / `D_len()` for an `[embed] D` that `[lib] embed` lists, and that `[lib.P] embed`
-  does not, is no longer refused (`... does not list D — a bundle carries only the embeds it names; add it there`,
-  exit 1): `dist/<pkg>.cyr` carries it, and a consumer lists that bundle first. One line names the carrier
-  (`dist/<pkg>-<P>.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/<pkg>.cyr carries it ([lib]
-  embed), as a consumer lists them`), and the accessor is not in the unowned warning.
-- A producer that listed `D` under `[lib.P] embed` to satisfy that refusal can drop it and rerun `cyrius distlib --all`:
-  the profile bundle then carries no copy, and a consumer of both bundles stops warning `duplicate fn 'D'` / `'D_len'`.
-  Keeping it changes nothing.
-- Unchanged: an accessor neither bundle carries is refused in the same words; the profile's sidecar is the alone
-  check's.
-- A profile that mixes a carried and an uncarried accessor is refused for the uncarried one alone (6.7.24 refused both).
-- This qualifies a9's "Unchanged" bullet above: a profile that compiles alone and calls such an accessor now passes, and
-  so does one of a manifest that declares `[build] modules` — `dist/<pkg>.cyr` carries `[lib] embed` whatever modules
-  make it.
-- `cyrius distlib --check` names the committed bundle (`dist/<b>.cyr`, `dist/<b>.deps`) in its refusals, warnings,
-  sidecar lines and verify failures, where it named the temp `dist/.check-<b>.cyr` it regenerates into. A CI step that
-  matched `.check-` in that output matches the committed name now.
 
-#### A struct field after parentheses is refused where the unwrapped field is (the user's D1)
+#### PAM refuses an empty password, `#assert` in pass 1, one fatal exit, the allocator lock's fences (lane base, wave 1)
 
-A struct-typed field over 8 bytes written after a head in parentheses — `(h).e`, `(*ph).e`, `(mk()).e`, `(o).h.e`,
-`(h.me()).e`, `(a + b).e` — stops compiling in every one-word slot where `h.e` already does: `y = (h).e;` into an
-untyped or scalar name, `var z: i64 = (h).e;`, a scalar field, element or `*p` store, an integer or float argument, a
-builtin's argument, a condition, an index, a range bound, `return (h).e;` from a scalar fn, and `Ok((h).o)` at any
-size. Through 6.7.24 it compiled and used the field's first word. The error is `h.e`'s, naming the value as written.
-Bind the field to its struct (`var e: E = (h).e;`), pass its address, or read one of its own fields (`(h).e.t`). The
-same field of a known callee's result spelled `callptr(&f, ..).e` is refused in those slots too, as `fncall1(&f, ..).e`
-already was. No file in the cyrius repo or in the twelve folded stdlib libraries is affected (measured).
+Three bites change what an existing program does. BS-1 is the user's decision of 2026-10-22, BS-2 the user's D4
+(2026-12-20); BS-4 needed none (agent default a5 keeps the allocator backends' own exits). The allocator lock (BS-5)
+changes no answer.
 
-#### A known `&f` callee's every argument is the direct call's (the user's D2)
+**BS-1 — `pam_unix_authenticate` refuses the empty password (the user, 2026-10-22; a1, an agent default)**
+- **Computes something else (Linux, the one target with the helper):** `pam_unix_authenticate(user, "")` and
+  `pam_unix_authenticate_r` for an account whose `/etc/shadow` field is empty, whose `/etc/passwd` field is empty with no
+  shadow line, or whose stored hash is the hash of the empty string (`$6$`, yescrypt): PAM_AUTH_FAIL / `Err(PamAuthFail)`,
+  where it was PAM_AUTH_OK. There is no message; the answer is all a caller sees. The two now run unix_chkpwd with
+  `nonull`, where they passed `nullok`.
+- **Migrate:** a login path that let an account with no password in gives that account a password. There is no opt-in for
+  passwordless accounts (a1).
+- **Unchanged:** a set password verifies; a wrong one, a locked account and an unknown user are PAM_AUTH_FAIL, as before.
 
-`callptr(&walk, a)` with `fn walk(n: *N)` and `a` a struct now passes `&a`, as `walk(a)` does: it returned the value read
-through a's first word (42 where `walk(a)` gives 7), with a warning. Where the callee is written `&f`, `callptr(&f, ..)`
-and `fncallN(&f, ..)` check and convert every argument as `f(..)` does — through 6.7.24 only a struct passed by value
-was: an f64 into an `f32` parameter rounds (`callptr(&f, 1.5)` 42 where it read 0), an `f32` into an `f64` widens, a
-struct into a `*E` or an untyped `self` passes its address (it passed the first word and crashed), and a vector local
-or call goes in its register into a value-form vector parameter (it was refused). These stop compiling, in `f(..)`'s
-words: a `bool` parameter given a non-bool (`callptr(&b, 5)`), a pointer to another struct or of another depth
-(`callptr(&pa, &x)`, `callptr(&pa, &q)`), a struct into an integer parameter (over 8 bytes), a `*i64`, a `**E` or a
-`*fn`, an integer literal into a `cstring`, an integer into a value-form vector, and the wrong argument count
-(`callptr(&iw, 3)` into two parameters: *'iw' expects 2 arguments, got 1*). A `Str` into a `cstring` and an integer
-constant into a float warn as the direct call does. An untyped parameter, 8 bytes or less into an `i64`, `0` into a
-pointer and `&e` into a `*E` are unchanged, and so is a callee held in a variable. Fix a refused call as you would
-`f(..)`. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+**BS-2 — a `;`-less `#assert` or `#pe_import(..)` after the first top-level statement no longer hides the fn below it (the user's D4, 2026-12-20; `#pe_import` beyond D4's text)**
+- The compiler's first pass stepped over the fn just below such a line, so a call written above that fn was compiled
+  against no signature. The file now behaves as it does with the `;`.
+- **Stops compiling:** a call to that fn with the wrong number of arguments, *'two' expects 2 arguments, got 1*. It built.
+- **Computes something else:** a struct over 8 bytes passed by value reaches the callee (it crashed: SIGSEGV, rc 139, on
+  Linux and macOS; an access violation, 0xC0000005, on Windows); an `: f64` result in arithmetic is an f64 (`var x =
+  nine() * 2.0;` read nine's result as an integer: 0 where 9 is meant); a `_str` overload below is chosen (`pr(s)` ran
+  `pr`).
+- **Compiles where it was refused, warns where it was wrong:** a call filling a parameter default and an explicit generic
+  instance (`gp<i32>(42)`) build; a `#deprecated` fn warns *is deprecated* where it said `undefined function`, and the
+  false `undefined function` warnings are gone.
+- **Migrate:** fix a refusal by passing the arguments the fn declares. A program that worked around a wrong value drops
+  the workaround. A file with the `;`, or with the directive above its first statement, is unchanged; none in the repo or
+  its stdlibs changes (measured). On a pin below 6.8.0, write the `;`.
 
-#### `lib/pam.cyr` — an account with no password never authenticates (lane base)
+**BS-4 — `lib/fatal.cyr`: one fatal exit; `ARENA_FULL_ABORT` exits 70 on agnos (no decision: the policy's own answer; a5, an agent default)**
+- **Computes something else, on agnos:** an arena under `ARENA_FULL_ABORT` that fills prints its line and ends the
+  program, exit 70; it returned 0 into the caller, which ran on (its exit was a bare `syscall(60, 70)`, SYS_WINSIZE on
+  agnos). Every other target already exited 70.
+- **Can stop compiling:** a program that defines its own `fn _fatal_exit` and includes `lib/vec.cyr`, `lib/hashmap.cyr`,
+  `lib/str.cyr`, `lib/tagged.cyr`, `lib/result.cyr`, `lib/overflow.cyr`, `lib/bounds.cyr` or `lib/alloc.cyr`, directly or
+  through another module. With another parameter count it is refused (*duplicate fn '_fatal_exit' disagrees about arity:
+  this one takes 2, the one in lib/fatal.cyr takes 1*); with one parameter it warns *duplicate fn '_fatal_exit' (last
+  definition wins; first defined in lib/fatal.cyr)*, and defined after the include it becomes the exit of every stdlib
+  abort. Rename yours.
+- **Vendoring:** those modules include the new `lib/fatal.cyr`. `cyrius deps` brings it (alloc's closure is one file
+  larger); a `lib/` copied by hand takes it from the same release.
+- Exit codes and abort lines are unchanged everywhere else.
 
-- **`pam_unix_authenticate` and `pam_unix_authenticate_r` run unix_chkpwd with `nonull`** (the user, 2026-10-22; it was
-  `nullok`). An account whose `/etc/shadow` field is empty, whose `/etc/passwd` field is empty, or whose stored hash is
-  the hash of the empty string now answers PAM_AUTH_FAIL / `Err(PamAuthFail)` for the empty password, where it answered
-  PAM_AUTH_OK. A set password verifies as before. There is no opt-in for passwordless accounts: a login path that let
-  one in gives it a password.
+Nothing to migrate: BS-3 (rows only; the refactor it blocked lands in lane tparam), BS-5 (the allocator lock runs no
+`mfence` on x86_64; no program computes anything different and nothing stops compiling), BS-6 – BS-9 (gates and a test)
+and the review fixes.
 
-#### A `;`-less `#assert` or `#pe_import(..)` after the first top-level statement no longer hides the fn below it (lane base)
+#### Inlined struct parameters and results (lane inl, wave 1)
 
-- **The file behaves as it does with the `;`** (the user's D4, 2026-12-20). The compiler's first pass stepped over the
-  fn just below such a line, so a call written above that fn was compiled against no signature. Now: a call there with
-  the wrong number of arguments **stops compiling** (`'f' expects 2 arguments, got 1`); a struct over 8 bytes passed by
-  value reaches the callee (it crashed: SIGSEGV, rc 139, on Linux and macOS; an access violation, 0xC0000005, on
-  Windows); an `: f64` result is read as an f64; a `_str` overload below is chosen; a `#deprecated` one warns; a
-  parameter default is filled and an explicit generic instance found (both refused before). A file with the `;`, or
-  with the line above its first statement, is unchanged; none in the repo or its stdlibs changes. Fix a refusal by
-  passing the arguments the fn declares.
+`#inline` now copies a fn with struct parameters or a struct result, an operator whose fn asked, and a method returning
+a struct, where it warned and called; and a struct parameter the body only reads is not copied. Each copy computes what
+the call computes, on every target: no program's value changes from that, and nothing stops compiling. What a consumer
+can meet is the warnings it no longer gets and two wrong values put right. Agent defaults a2 – a4 (2026-12-20), not the
+user's decisions; the work is 6.7.23's D33 (the user, 2026-12-19).
 
-#### `lib/fatal.cyr` — one fatal exit; ARENA_FULL_ABORT exits 70 on agnos (lane base)
+**IL-3 — `#inline` takes effect on a fn with struct parameters or a struct result, and its two warnings are gone (an agent default, a2)**
 
-- **An arena under `ARENA_FULL_ABORT` exits 70 on agnos too.** Its abort was a bare `syscall(60, 70)`, which is
-  SYS_WINSIZE on agnos: it printed its line and returned 0. Every other target is unchanged (exit 70). An agnos program
-  that ran on past a full ABORT arena now ends there, as the policy says.
-- **The stdlib's aborts share one exit, `_fatal_exit(code)` in the new leaf `lib/fatal.cyr`**, which `vec`, `hashmap`,
-  `str`, `tagged`, `result`, `overflow`, `bounds` and `alloc` include. Exit codes and lines are unchanged. A program that
-  defines its own `fn _fatal_exit` beside one of them now gets `warning: duplicate fn '_fatal_exit'`, and its definition
-  wins — rename yours.
+- **The same values, other code:** `#inline` on a fn with a struct, `Str` or tuple parameter, or returning a struct over 8
+  bytes, is honoured: the fn is copied at its calls, its struct parameters copied in as the call copies them and its
+  result copied into what receives it. With IL-8 an operator whose fn asked (`a - b`) and a method returning a struct
+  over 8 bytes that asked are copied too. The program is faster there and a little larger.
+- **A script that matches the warnings changes:** `#inline ignored: struct/aggregate parameter` and
+  `#inline ignored: fn returns a struct over 8 bytes` are no longer printed. The old advice, *pass a `*T`*, is no longer
+  needed; a `*T` parameter kept for it works as before, so both are right.
+- **Still a call, with no warning:** a fn returning 9 to 16 bytes inside an `async fn` that awaits; a small generic given a
+  struct parameter, which nobody asked to inline; an operator fn, or a method returning a struct over 8 bytes, that did
+  not ask.
+- **Windows (PE):** a fn with a struct parameter or a `*S` parameter is copied there as on every other target — with a
+  `*S` one also where the compiler copies a small generic unasked; through 6.7.24 PE always called it. The same values.
 
-#### A whole overloaded-operator struct result is refused in a word slot, as a method's result is (a11)
+**IL-4r2 — An `#inline` fn's scalar parameter is the value passed, whatever a struct operator in its body writes (no decision: a wrong value)**
 
-With `fn H_add(x: H, y: H): H` and `H` over 8 bytes, `if (h + h)`, `while (h + h)`, `elif`, `switch`, an
-if-expression's or a `for` condition, `b[h * h]` (a read or a store's index), a range bound (`0..h + h`), `match h - h`,
-a builtin's argument (`store64(p, h + h)`, `syscall(n, h + h)`, `load64(h + h)`) and `return h + h;` / `return (h + h);`
-from a fn declared a scalar stop compiling, in the words `if (h.me())` already gets: *a struct value cannot be used as an
-integer - 'H_add' returns the struct 'H'* (*… cannot be returned as i64 - …*, *… passed to 'store64'*). Through 6.7.24
-each compiled and used the result's first word, silently (`if ((h + h))` and `take(h + h)` were already refused). Bind
-the result to its struct (`var r: H = h + h;`) and read a field (`if (r.a != 0)`), or read the field directly
-(`(h + h).a`). Unchanged: a result of 8 bytes or less, a `: *H` operator fn's pointer, a struct destination, an operand
-after an integer one (`1 + h + h`) or under `!`, and a fn with no declared return. No file in the cyrius repo or in the
-twelve folded stdlib libraries changes (measured).
+- **Changes what it computes:** an `#inline` fn whose body applies a struct operator — `GQ + GQ`, a call of its operator
+  fn — and then reads a scalar parameter, where that operator fn writes the variable passed for it: with
+  `#inline fn is7(x) { return (GQ + GQ) + x * 1000; }`, `is7(GX)` read GX after the operator had written it (700006 where
+  the call gives 1006). It reads the value passed now, as the call does. Nothing to change, unless code made up for the
+  old value.
 
-#### A generic's `(h).z` compiles; a never-called stub's body is read as an instance reads it (a12)
+**IL-7 — Under `CYRIUS_IR=3`, a method on a struct field reached through a pointer local gets the field (no decision: a wrong value; x86)**
 
-`(h).z` (and `((h)).z`, `(*p).z`, `(b).v.z`, `(b.v).z`, `(h).show()` under a bound, `rdb((b).v)`) in a generic whose
-`h` is typed by its type parameter compiles as `h.z` does; through 6.7.24 the definition was refused, called or not.
-Code that compiled is unchanged. What stops compiling is in a generic no call instantiates whose body uses its
-parameter as a struct (a stub) and so is read only for its syntax: a closure's or a loop's rebound name used after
-parentheses (`|x| (x).b`, `(x).show()`, `(*x).b`) and a statement its shape alone refuses (`(s).a = 1;`, `(n) = 7;`,
-`(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a defer body, `var a, b = 5;`, `|a: i64|`,
-`|a = 1|`, an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, `a[1.5]`, `&s.f`, and a subscript of
-a local the body declares that is no typed array, `*T` or slice) are refused there as in a plain dead fn and in any
-instance; through 6.7.24 they compiled. A trait default no impl inherits is read the same way.
-Fix the line as the message says. No file in the cyrius repo or in the twelve folded stdlib libraries changes
-(measured).
+- **Changes what it computes, with `CYRIUS_IR=3` only:** `hp.v.m()` with `hp: *H` handed the method hp for `&hp.v` (123
+  read as 12), with a by-value or a pointer `self`. It gets the field. The default build and `CYRIUS_IR=1` are
+  unchanged. Nothing to change.
 
-#### `*u` of a `Str` handle is the header u points at, as `*p` of a `*Str` is (a13)
+#### Float locals in xmm6 – xmm15 (lane freg, wave 1)
 
-With `var u = str_from("ab");` (or `var u: Str = ..`, a `Str` parameter, a handle global, a capture, a `Str` field, a
-`: Str` call or method), `var w: Str = *u;` is w's own copy of the header and `str_len(w)` is 2; through 6.7.24 w bound
-the header's first word, the data pointer, and `str_len(w)` read 0 (or garbage). The same in every slot `*p` of a
-`*Str` fills: `w = *u` into an inline `Str` copies (it stored the data word, warning *assigning non-pointer to typed
-pointer*), `f(*u)` / `str_len(*u)` pass u, `o.s = *u`, `h = *u`, `var q: *Str = *u;`, `W { *u, 1 }`, `return *u;`
-store or return u, `(*u).len` reads u's length (it was refused), and `callptr(fp, *u, k)` through a callee held in a
-variable now warns, as `*p` does (6.8.0's D3). These stop compiling: `*u` into another struct (`var l: P2 = *u;`,
-*cannot copy '*u' into a variable of a different struct/vector type*; it bound a handle to the data word), and in the
-declaration zone `var W: Str = *U;` where `U` is an untyped global the zone types `Str` only after that line (`var U =
-V.clone();` of another untyped global, or a call to a fn declared below) — annotate `U` `: Str` or declare `W` after the
-first statement. Code that relied on `*u` being the data pointer can write `str_data(u)` (or `load64(u)`). Unchanged:
-an untyped position (`var x = *u;`, an untyped parameter) takes the data word and an untyped word's `*v` binds the word
-it reads; a store through a handle (`*u = t`) is a21's (below). No file in the cyrius repo or in the twelve folded
-stdlib libraries changes (measured).
+**FR-1, FR-3 — a float local may live in `xmm6` – `xmm15` between calls on x86 (no decision: those registers were never promised)**
+- **Only hand-written `asm` can see it.** Every f64 / f32 result keeps its bits, NaN payloads and signed zeros included,
+  and no calling convention changes. The class takes no register in a fn that holds inline asm. On aarch64 and cx it is
+  off, and their output is unchanged.
+- **An `asm` block that leaves a value in one of xmm6 – xmm15 for a LATER block** loses it when float locals kept in those
+  registers run between the two:
+  - on System V (ELF, Mach-O x86_64, agnos): a call, between the blocks, to any fn whose `f64` / `f32` locals the class
+    took, or the caller's own float locals between them;
+  - on PE / UEFI: only the caller's own float locals between the blocks, because there a callee hands its caller
+    xmm6 – xmm15 back.
 
-#### `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do (a17)
+  Measured: `put6(&G); var x: f64 = a * b; var y: f64 = x + a; ...; get6(&G);` reads back another value. It exits 1
+  here and 0 on 6.7.24, on ELF and on PE under wine. Through 6.7.24 cyrius wrote xmm6 / xmm7 only for a 7th / 8th vector
+  argument. Keep the value in a local or a global between the blocks, or do the whole step in one block.
+- **An interrupt or context-switch path written in `asm`** (agnos, a kernel) that saves only `xmm0` – `xmm5` around
+  cyrius code must save `xmm0` – `xmm15` now: the interrupted fn may hold a float local in xmm6 – xmm15, and on System V a
+  handler's callee is free to use them.
+- **On Windows, `asm` that cyrius code calls may still write xmm6 – xmm15.** No cyrius fn keeps a float local in one
+  across a call (6.8.0's agent default a15). A Windows or C caller of a cyrius fn gets its own xmm6 – xmm15 back: the
+  class saves what it used. `asm` that such a caller reaches through a cyrius fn must keep them itself, as Win64 requires
+  and as sigil 3.14.10's SHA-NI block now does.
 
-With `fn H_add(x: H, y: H): H` (`H_sub`, `H_mul`) and `H` over 8 bytes, `var r: H = h +% h;`, `r = h -% h;`,
-`take(h *% h)` into an `H` parameter, `(h +% h).a` and a generic's `var r: T = v +% w;` at T = H compile and call the
-operator fn, as `h + h` does; through 6.7.24 each was refused, *a struct value cannot be used as an integer - 'h' is the
-struct 'H'* (an 8-byte struct's `s +% s` always compiled). Nothing stops compiling. Where the result is refused (a word
-slot: `if (h +% h)`, `return h *% h;` from a scalar fn, `h +% h == 1`) the message now names the operator's fn, as for
-`h + h`: *... - 'H_add' returns the struct 'H'*. A saturating or checked operator (`+|`, `+?`, ...) does not dispatch and
-keeps its refusal. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+**FR-2, FR-2r — a 64-bit constant whose bytes spell a local's frame move, or a narrow store after an instruction ending in the byte 0x48, gives its value (no decision: a miscompile)**
+- Through 6.7.24, on every x86 target (ELF, PE, Mach-O x86_64, agnos), two shapes could compute a wrong value with no
+  message, or die with SIGILL or SIGSEGV, when the register picker gave the local a register:
+  - a program holding a 64-bit constant whose bytes are `48 8B` or `48 89`, then `85` and a local's frame displacement:
+    a hash constant, a NaN-boxing tag, `var k = 0x7FFFFFFFC8858948;`;
+  - a program that stores an `i32` / `u32` local right after an instruction whose last byte is 0x48 (`x = p + 72;` or
+    `x = p & 0x48;` with `x: i32`).
 
-#### A struct operand after an integer one is word arithmetic whatever operator follows (a18)
+  It computes the right value now. There is nothing to change. A program that worked around it with
+  `CYRIUS_REGALLOC_PICKER_CAP=0` can drop the variable.
+- The picker now counts a frame move only where an instruction starts. A fn that the counting walk cannot read to its
+  end (past 64 switch tables) keeps its locals in memory. That costs speed, never a value.
 
-With `q` a struct over 8 bytes, `if (1 + q == 22)`, `x + q < 50`, `x * q == 21`, `1 + q.me() == 22`, `-q == 1`, `!q ==
-0`, `x + q & 3` (`(x + q) & 3`), `x * q % 4`, `21 == q && ok` and an operator's struct result after an integer one (`x +
-h * h == 43`) compile and read the word `y = 1 + q;` reads (q's first word; a call's or an operator result's first
-word); through 6.7.24 each was refused, *a struct value cannot be used as an integer - 'q' is the struct 'Q'*, as if q
-were the comparison's left operand. Nothing stops compiling. Still refused: q as the next operator's left operand
-(`q == 1`, `(q) == 1`, `x + q % 2`, `x == q % 2`, `q && ok`). No file in the cyrius repo or in the twelve folded stdlib
-libraries changes (measured).
+Nothing else here changes what a program does. FR-1r, FR-1r2 and FR-2r2 change no program's bytes. FR-3 changes PE images'
+bytes: a PE fn holding a closure or a nested generic instance carries a 78-byte NOP block (the deep generic chain row's
+image +11 %). `CYRIUS_REGALLOC_DUMP=1` now prints an `fr:` line for each float local given a register.
 
-#### A dereference of a pointer to `T` forwards `T` in a generic, as a `T`-typed name does (a19)
+#### `(h).e`, indirect calls, an operator's struct result, a `Str` handle under `*` (lane typing, waves 1 and 2)
 
-`fn gg<T>(h: *T): i64 { return rdb(*h); }` with `rdb` a generic that uses its `T` as a struct — and `rdb((*h))`,
-`rdb(*(h))`, `rdb(**pp)` with `pp: **T`, `rdb(*b.v)` / `rdb(*pb.v)` for a carrier's `v: *T` field, `k.pick(*h)`,
-`gx(*h)`, `gx(*pb)` with `pb: *Box<T>`, `var r = idt(*h); r.z` — compiles, and `gg(&h)` with a struct `h` runs its
-instance; through 6.7.24 the definition was refused, called or not, *generic 'rdb' has no i64 (or other scalar)
-instance*. A call passing a pointer to a scalar (`gg(&v)`, `gg<i64>(..)`, `&gg`) is refused naming `gg`, with a note
-at the forward. Nothing stops compiling, and no program that compiled changes. No file in the cyrius repo or in the
-twelve folded stdlib libraries changes (measured).
+**TY-1 — A struct field after parentheses is refused where the unwrapped field is (the user's D1, 2026-12-20)**
 
-#### `*(b).v` is `*b.v`: a chain after parentheses is a pointer source as unwrapped (6.7.14's D24 (a))
+- **Stops compiling:** a struct-typed field over 8 bytes written after a head in parentheses, in every one-word slot
+  where `h.e` already stops. The heads include `(h).e`, `(*ph).e`, `(mk()).e`, `(o).h.e`, `(h.me()).e`, `(a + b).e` and
+  `(callptr(&mk)).e`. The slots:
+  - `y = (h).e;` into an untyped or scalar name, and `var z: i64 = (h).e;`;
+  - a scalar field, element or `*p` store;
+  - an integer, float or builtin argument;
+  - a condition, an index, a range bound, `match`, and `return (h).e;` from a scalar fn;
+  - `Ok((h).o)` at any size, as `Ok(h.o)` already is.
 
-With `v: *H` (and `(b)`, `((b))`, `(*pb)`, `(pb)` heads), `var y: H = *(b).v;`, `take(*(b).v)`, `*((b).v + 0)`,
-`**(b).pp` and `*((b).v)` crashed (SIGSEGV: a handle bound to H's first word); `y = *(b).v;` and `l = (b).v;` stored one
-word (`y = ..` with a false *assigning non-pointer to typed pointer*); `*(w).s` of a `Str` field bound its data
-pointer. Each now behaves as its unwrapped spelling. These compile now: `(*(b).v).z`, `*(b).v = g;`, `return *(b).v;`
-(they were refused). These stop compiling, as `b.v` does: a wrapped `*H` passed to a `*Q` parameter (`takeq((b).v)`,
-*cannot pass '(b).v' to a parameter of a different struct type*) and `var y: Q = *(b).v;` (*cannot copy '*(b).v' into a
-variable of a different struct/vector type*) — fix the type, as for `b.v`. No file in the cyrius repo or in the twelve
-folded stdlib libraries changes (measured).
+  Through 6.7.24 each compiled and used the field's first word, in silence. The error is `h.e`'s, naming the value as
+  written: *cannot assign 'y' from '(h).e', which is the struct 'E' - declare 'y: E' or bind a field*.
+  - Bind the field to its struct (`var e: E = (h).e;`), pass its address, or read one of its own fields (`(h).e.t`).
+- **Unchanged:** `(h).w`, `(h).s` of a `Str`, `(h).e.t`, an 8-byte field in a word slot, and every slot that takes the
+  struct. A pointer parameter keeps its own refusal.
+- No file in the cyrius repo or in the twelve folded stdlib libraries is affected (measured).
 
-#### A type parameter spelled like a builtin type hides it in its whole declaration (a14)
+**TY-2 — `callptr(&f, ..).e` is refused where `fncall1(&f, ..).e` is (no new decision: the user's D106 and 6.7.17's D111)**
 
-In `fn g<i32>(x: i32)` (and `<u8>`, `<f64>`, `<bool>`, `<cstring>`, `<Result>`, a vector, any builtin type's name) the
-name means the type parameter everywhere in the declaration, the signature included, as a name spelled like a struct,
-union or enum has since 6.7.23; an `#inline` body replayed inside it keeps the builtin. A struct bound to such a
-parameter now gives what the `<T>` spelling gives: through 6.7.24 the signature read the builtin, so a call built with
-no message and crashed (`g(p)` with `p: P3` exited 139 for i8 / i16 / i32 / u8 / u16 / u32, and a `: i32` return crashed
-too), or was refused (`<bool>`, every vector, a `: u8` return). A scalar bound wider than the spelling now keeps its
-width, as `<T>` does: through 6.7.24 `fn g<u8>(x: u8): i64 { return x; }` at `g<i64>(300)` read `x` as a u8 (44, no
-message), `<i32>` at `g<i64>(5000000000)` cut it to 32 bits (`<i8>` / `<u8>` / `<i16>` / `<u16>` to 8 / 16) — in the
-signature, a `var y: i32 = x` local, a `: i32` return and an inferred `g(v)` with `v: i64` alike; `<f32>` / `<f64>`
-divided the parameter itself (`return x / 1000000;`) as a float, a wrong value — and a `p: *u8` / `*i16` / `*i32` /
-`*f32` parameter bound to i64 stepped 1 / 2 / 4 / 4 bytes, reading and writing; now 300, 5000000000 and 8-byte steps. A
-`<bool>`, `<cstring>` or vector spelling bound to an integer, and a subscripted `*Vec` / `*cstring` / `*Result` /
-`*Option` / `*Tagged` / vector parameter, compile where they were refused. What stops compiling: a generic whose
-builtin-spelled parameter is its return type and whose body returns a word while a struct is bound (`fn ig<i64>(x: i64):
-i64 { .. return y.c; }` at `ig(p)`), refused as its `<T>` spelling is (*struct-return fn: return must be a bare local
-identifier ..*) — rename the parameter. No file in the cyrius repo changes (measured: every git-tracked source, x86_64
-and the aarch64 cross, the same status, bytes and messages).
+- **Stops compiling:** a struct-typed field over 8 bytes of a known callee's result, spelled `callptr(&f, ..).e`, in the
+  same one-word slots. Spelled `fncall0(&f).e`, it was already refused there. `y = callptr(&mk).e;` gave the field's first
+  word with no message. Migrate as for TY-1.
+- **Unchanged:** the result's word fields, the field's own fields and a struct destination. The corpus's 57
+  `callptr(..).name` lines are word fields.
 
-#### `*q` of a struct handle is the struct q points at, as `*p` of a `*P3` is (a20)
+**TY-3 — A known `&f` callee's every argument is the direct call's (the user's D2, 2026-12-20)**
 
-With `var q: P3 = alloc(24);` (or a pointer-mode global, a closure's capture of a handle), `var l: P3 = *q;` is l's own
-copy and `l.x + l.y + l.z` reads the record; through 6.7.24 `*q` read the record's first word and l bound it as the
-record (SIGSEGV). The same in every slot `*p` of a `*P3` fills: `l = *q` and `o.s = *q` copy (they stored the word,
-`l = *q` with a false *assigning non-pointer to typed pointer*), `sz(*q)` passes the record (SIGSEGV), and `return
-*q;`, `O { *q, 1 }`, `(*q).y`, `*(*n).p` and `*q + l` compile (refused or SIGSEGV before); a handle of 1..7 bytes reads
-its own bytes (it read 8, past the record). These stop compiling, as for `*p`: `*q` into another struct (`var l: P2 =
-*q;`, *cannot copy '*q' into a variable of a different struct/vector type*), and `*q` in a word slot — `if (*q)`, `*q %
-2`, `*q == 1`, `y = *q` into an untyped `y` (*a struct value cannot be used as an integer - '\*q' is the struct 'P3'*
-/ *cannot assign 'y' from '\*q', which is the struct 'P3'*): read a field (`q.x`), or `load64(q)` for the first word.
-Unchanged: an untyped `var x = *q;` takes the first word, as `*p` does. `**(&q)`, `**&q` and `*(*(&q))` are `*q`
-(`*(&q)` is q, 6.7.13): each of the above holds for them, and `var l: P2 = **(&q);`, `if (**(&q))` and `**(&q) += 1`
-stop compiling as their `*q` spellings do (through 6.7.24 the outer `*` read the record's first word as the record).
-No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+The callee written `&f`, through `callptr(&f, ..)` and `fncallN(&f, ..)`. A callee held in a variable is unchanged.
+Through 6.7.24 only a struct passed by value was checked and converted there as the direct call does.
 
-#### A store through a struct handle is the store through a `*S` / `*Str` (a21)
+- ⚠ **Computes something else, with no message:**
+  - `callptr(&walk, a)`, with `fn walk(n: *N)` and `a` a struct, passes `&a` as `walk(a)` does: 7 where it gave 42 (the
+    value read through a's first word), and its warning is gone.
+  - An f64 into an `f32` parameter rounds: `callptr(&f, 1.5)` gives 42 where the callee read 0.
+  - An `f32` into an `f64` parameter widens.
+  - A struct into a `*E` or an untyped `self` passes its address. It passed the first word and crashed, with a warning.
+- **Stops compiling, in `f(..)`'s words:**
+  - a `bool` parameter given a non-bool (`callptr(&b, 5)`);
+  - a pointer to another struct or of another depth (`callptr(&pa, &x)`, `callptr(&pa, &q)`);
+  - a struct over 8 bytes into an integer parameter, and a struct into a `*i64`, `**E` or `*fn`;
+  - an integer literal into a `cstring`, and an integer into a value-form vector;
+  - the wrong argument count: `callptr(&iw, 3)` into two parameters gives *'iw' expects 2 arguments, got 1*.
 
-Through a `Str` handle (a local, a parameter, a handle global, a `Str` field), `*u = t` with `t` a frame's inline `Str`
-stops compiling — *cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle*,
-as through a `p: *Str`; through 6.7.24 it stored t's data word into u's first field and kept u's length (a header that
-reads past the string). Copy the fields (`u.data = t.data; u.len = t.len;`), as the message's hint now says through
-a `*Str` or a handle (*copy its fields: .data and .len*; it said *store a handle*, but `*u = str_new(..)` stores the new
-header's address into u's first field, as `*u = *p` stores p). Through a `**Str` the hint still names a handle.
-`*u = gt` (an inline global) and `*u = *p` (`p: *Str`) store gt's / p's address, as through a `*Str` (6.7.13's D7 (1),
-6.7.16's D73), where they stored the data word; `*u = mkq()` of another struct is refused in a `*Str`'s words (*cannot
-copy 'mkq' into a variable of a different struct/vector type*). Through a plain struct handle (`var q: P3 =
-alloc(24);`) the store copies as through a `*P3`: `*q = l`, `*q = mk3(5)`, `*q = *p2`, `*q = GT` compile (they were
-refused *cannot assign '\*q' from 'l', which is the struct 'P3'*), `*q = p2` and `*q = h2` copy the record p2 / h2
-points at (they stored the pointer word into q's first field), and a handle of 1..7 bytes stores its own bytes (`*q =
-9` wrote 8). These stop compiling, as through `*p`: `*q += 1` (*compound assignment to the struct 'q' points at is
-refused*; it added to the first word — write `q.x += 1`), and a struct of another type keeps its refusal in `*p`'s
-words. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+  Fix such a call as you would fix `f(..)`.
+- **New warnings, same binary:** a `Str` into a `cstring`, and an integer constant into a float, warn as the direct call
+  does.
+- **Works now:** a vector local or call into a value-form vector parameter. It was refused (*.. passed to 'callptr'*).
+- **Unchanged:** an untyped parameter, 8 bytes or less into an `i64`, `0` into a pointer, and `&e` into a `*E`.
+- No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
-#### `*t` of an inline struct value stops compiling (a22)
+**TY-4 — An inline `Str` given to a callee held in a variable warns (the user's D3, 2026-12-20)**
 
-`*t` where `t` is an inline struct value — `var t: Str = Str { "ab", 2 };` or any `var t: P3 = P3 { .. };`, an inline
-global, a by-value parameter, a closure's captured copy, a struct-typed field (`*o.s`), a call's, method's, operator's
-or generic's struct result (`*mk3(1)`, `*(t + t)`, `*gid(t)`), `**p` with `p: *P3`, `**(&t)` (`*(&t)` is t), at any
-size — is refused at the
-`*`, in a declaration, an assignment, an argument, a field store, a `return`, a condition and a store through it (`*t =
-v`, `*t += 1`): *cannot dereference 't': it is an inline struct value (struct 'P3'), not a pointer - use 't' itself,
-or '&t' for its address*. Through 6.7.24 it read t's first word as an address — a crash or foreign memory (`var w:
-Str = *t; str_len(w)` SIGSEGV'd), and `*t = v` wrote through it. Write `t` for the value, `&t` for its address, or
-`load64(&t)` / `t.x` for its first word. `x * *t % 2` and `rdb(*t)` now say this refusal instead of the integer-use
-or scalar-instance one. Not judged under `--syntax-only` (`cyrius lint`) or in a never-called generic's body, as
-6.7.17's D111 is not. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+- **New warning, same binary:** `var fp = &st; callptr(fp, si, 2)`, with `si` an inline `Str` (`var si: Str = *p;`, a bare
+  `var t: Str;`, an inline global), still passes si's data pointer, as before. Now it says so once, at the argument:
+  *'si' is the struct 'Str', passed as its first word: the callee is a value, not `&f`, so its parameter is unknown - to
+  pass the struct, have it take a `Str` or `*Str` and pass &si*. `*p` of a `*Str` there warns too, naming `p`.
+  - If fp's fn takes a `Str`, pass `&si`; that call gives the right answer.
+- Nothing stops compiling, and no value changes. No repo or fold file gains the warning (measured). The repo's 6.8.0
+  migration section has no entry for this: the lane judged none needed.
 
-#### A dereference passed to a generic's pointer parameter binds as the pointer it reads (a23)
+**TY-5 — A whole overloaded-operator struct result is refused in a word slot, as a method's result is (agent default a11, 2026-12-20)**
 
-With `fn sz<U>(p: *U): i64 { return sizeof(U); }` and `pp: **H` (H 24 bytes), `sz(*pp)` is 24 — what `var p: *H = *pp;
-sz(p)` gives; through 6.7.24 it was 8 (the i64 instance). So for every spelling of it: `sz((*pp))`, `sz(*(pp))`,
-`sz(**ppp)` of a `***H`, `sz(*b.v)` of a `**H` field, `sz(*mk(pp))`, `sz(*&p)`, `sz(*(pp + 1))`, a named argument
-`sz(p: *pp)`, a method `o.m(*pp)` — and `*pp` of a `**i32` binds `i32` (`sizeof(U)` 4, `p + 1` steps 4 and `*p` reads 4
-bytes, where the i64 instance stepped and read 8). The same through a `pp: **U` parameter (`s2(*ppp)`). What a
-program computes through such a call's instance changes: a `sizeof(U)`, a pointer step, a read's width, a `: U`
-result. These compile now: `idp(*pp)` into a generic `idp<U>(p: *U)` that reads `p.c` (refused *generic 'idp' has no
-i64 (or other scalar) instance*), `gx(*ppb)` with `ppb: **Box<Pt>` into a `*Box<T>` / `Box<T>` parameter (refused
-*cannot pass '\*ppb' to a parameter of a different struct type*), a generic forwarding its own `*pp` into one
-(`fn gg<T>(pp: **T) { return idp(*pp); }`, refused at its definition, called or not), and `var r = gd(*pp);
-r.pick(t)` in a generic (refused *no struct type in scope for 'r'*). Unchanged: `sz(*p)` with `p: *H` (a struct
-VALUE through `p: *U`) stays refused *a struct value is no address*, `*pp` through an `x: U` binds nothing, and an
-explicit `sz<i64>(*pp)` is 8 — write the type argument to keep the old instance. No file in the cyrius repo or in the
-twelve folded stdlib libraries changes (measured).
+- **Stops compiling:** with `fn H_add(x: H, y: H): H` and `H` over 8 bytes, these stop compiling:
+  - `if (h + h)`, `while (h + h)`, `elif`, `switch`, and an if-expression's or a `for` condition;
+  - `b[h * h]`, a read or a store's index, and a range bound (`0..h + h`);
+  - `match h - h`;
+  - a builtin's argument (`store64(p, h + h)`, `syscall(n, h + h)`, `load64(h + h)`);
+  - `return h + h;` / `return (h + h);` from a fn declared a scalar.
 
-#### A generic forwarding its `T` through a `pp: **U` parameter is a stub, as a direct forward makes it
+  The words are those `if (h.me())` already gets: *a struct value cannot be used as an integer - 'H_add' returns the
+  struct 'H'* (*… cannot be returned as i64 - …*, *… passed to 'store64'*). Through 6.7.24 each compiled and used the
+  result's first word, silently; `if ((h + h))` and `take(h + h)` were already refused.
+  - Bind the result to its struct (`var r: H = h + h;`) and read a field (`if (r.a != 0)`), or read the field directly
+    (`(h + h).a`).
+- **Unchanged:** a result of 8 bytes or less, a `: *H` operator fn's pointer, a struct destination, an operand after an
+  integer one (`1 + h + h`) or under `!`, and a fn with no declared return.
+- No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
-`fn fw<T>(pp: **T): i64 { return s2(pp); }` with `s2<U>(pp: **U)` a generic that uses its `U` as a struct (`var q: *U =
-*pp; return q.c;`) — and `s2(&p)` with `p: *T`, `s2(*ppp)` with `ppp: ***T`, a `***U` parameter given a `***T`, a
-method's `pp: **U`, a `var qq: **T` local — compiles, and `fw(pps)` with a struct runs its instance; through 6.7.24 the
-definition was refused, called or not, *generic 's2' has no i64 (or other scalar) instance*. A call passing a pointer
-to a scalar is refused naming `fw`, with a note at the forward. Nothing stops compiling, and no program that compiled
-changes. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+**TY-8 — A field or a method after parentheses on a generic's type-parameter value reads as unwrapped (agent default a12, 2026-12-20)**
 
-#### A generic body's float mix on a value of `T` warns where the i64 base is bound (a30)
+- **Works now:** in a generic whose `h` is typed by its type parameter, `(h).z` compiles as `h.z` does, and so do
+  `((h)).z`, `(*p).z`, `(b).v.z`, `(b.v).z`, `(h).show()` under a bound and `rdb((b).v)`. Through 6.7.24 the definition
+  was refused, called or not (*no struct type in scope for 'h'*).
+- Code that compiled is unchanged. What a12 makes stop compiling, in a never-called stub, is TY-9, TY-11 and TY-11r.
 
-`fn blend<T>(a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }` with `fn half(x: f64): f64`, called only at
-`f64` — or never — no longer warns *integer arithmetic with an f64 right operand*; through 6.7.24 its i64 base, parsed
-at the definition, warned whether or not a call bound it. So for every mix whose integer operand is typed by `T` (`a *
-half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` `h`, the f32 kinds).
-The warning is said where the base is bound — `blend(3, 5)`, `blend<i64>(..)`, `&blend`, a generic whose own base is
-bound so — at the same line and column as before; an operand typed without `T` (`k + half(d)` with `var k = 5`) warns at
-the definition as before. Warnings only: no program's bytes or exit status change. A build that counts or greps warnings
-sees fewer: three in two files of the cyrius repo (tests/tcyr/crossos/f32_mixes.tcyr's `twice` / `half`,
-simd_lane_build_and_read.tcyr's `blend`), none in the twelve folded stdlib libraries (measured).
+**TY-9 — A never-called stub generic refuses a rebound name's use after parentheses (no new decision: 6.7.17's D1 with 6.7.14's D24 (a))**
 
-#### `*p` into a `*S` slot is p, the record's address, for every struct (a24)
+- **Stops compiling:** in a generic no call instantiates, whose body uses its parameter as a struct (a stub), and which
+  is therefore read only for its syntax. A closure's or a loop's rebound name used after parentheses: `|x| (x).z`,
+  `((x)).z`, `(x).m()`, `(x).z;`, `for x in 0..2 { (x).z }`, `(x).m<i64>(1)`, `(*x).z`.
+  - Through 6.7.24 these compiled there. Any instance, and `|x| x.z` in the same stub, already refused them.
+  - Fix the line as the message says, or remove the generic if nothing calls it.
 
-With `p: *P3`, `var h: *P3 = *p;` binds p (in a fn, in the declaration zone and after a statement), and so do a struct
-literal's `*P3` element (`W { *p, 1 }`) and `return *p;` from a fn returning `*P3` — what 6.7.16's D73 made of `*Str`,
-for every struct, `*q` of a P3 handle (q) and `**pp` of a `**P3` (`*pp`) included. Through 6.7.24 each took the
-record's FIRST WORD as the address (`h.x` then dereferenced `p.x`'s value: SIGSEGV), the declaration with
-the false warning *assigning non-pointer to typed pointer*: code that wanted the first word writes `load64(p)` or
-`p.x`. Unchanged: an `s: *P3` argument already passed p; an ASSIGNMENT into a `*P3` (`h = *p`, `GX = *p`, `w.p = *p`,
-`*pp = *p`) still copies the record into the struct the destination points at (6.7.11; 6.7.17's D14, the user's, for
-`w.p = *p` and `*pp = *p`); `*p` into an inline `P3` copies; an untyped `var x = *p;` and `var h: *P2 = *p;` of
-another struct take the first word. No file in the cyrius repo or in the twelve folded stdlib libraries changes
-(measured).
+**TY-11 — A statement its shape alone refuses is refused in a never-called stub's body (no new decision: 6.7.14's D24 (a), 6.7.15's D19 / D60, 6.7.16's D22)**
 
-#### A field declared with a scalar type binds a generic's `x: T` as that type (a31)
+- **Stops compiling,** in a never-called stub generic or in a trait default no impl inherits: `(s).a = 1;`, `(n) = 7;`,
+  `(pn)[0] = 1;` and `(s).a;`.
+  - Each is refused under `--syntax-only` and in a plain fn nothing calls. Through 6.7.24 each compiled in such a body.
+  - Fix the line as the message says.
 
-With `fn ad<T>(a: T, b: T): T { return a + b; }` and `struct V { x: f64; y: i32; }`, `ad(v.x, v.x)` calls the `f64`
-instance — 3.0 for `v.x = 1.5`, what `var t: f64 = v.x; ad(t, t)` gives; through 6.7.24 it ran the i64 base and added
-the two doubles' bits (`f64_to` of it: 255 in the repro). So for every chain spelling — `p.x` through a `*V`, `G.x` of a
-global, `w.v.x` nested, `(v.x)`, `mk().x`, `b.v` of a `Box<f64>`, a union's or a tuple's `f64` — on every call path
-(`var r = ad(v.x, ..)` now declares an `f64`, a top-level global's initializer too), and through a method leaf as its
-free call: `ad(o.mf(), ..)` with `fn mf(self): f64`, a generic method's `: T` at `f64`. A field declared `f32` binds
-`f32` (`sizeof(T)` 4, single-precision math; 8 and integer math on the bits before), and one declared `i8` / `i16` /
-`i32` its width, as a call declared `: i32` does: `sizeof(T)` of an `i32` field is 4 (8 before) and a `var r: T` in the
-instance narrows as in `g<i32>(..)` (a field of 2,000,000,000 doubled into it reads -294,967,296 where the i64 base kept
-4,000,000,000). The free call a narrow method leaf mirrors binds its width on every call path too (a proposed agent
-default of the a31 review): with `fn fi(): i32`, a generic whose body is not inlined — `sz2(fi())`, `sz2(P_mi(&o))` —
-ran the i64 base (`sizeof(T)` 8, where the one-statement `szt(fi())` was already 4) and now calls the `i32` instance (4,
-its `var r: T` narrowing), and a bound is met at `i32`: `gb(fi())` needs `impl Show for i32` (it ran
-`impl Show for i64`; `gb<i64>(fi())` keeps that instance). Through a `p: *T` such a call points at nothing and binds
-`i64`, as before. A bound is met at the field's type. What stops compiling: `gb(v.x)` with `fn gb<T: Show>` needs
-`impl Show for f64`, as `gb(t)` with `t: f64` does, and a narrow field or narrow method given to a bounded generic needs
-the impl for its width — `gb(v.y)` with `y: i32` (or `gb(o.mi())` with `fn mi(self): i32`) needs `impl Show for i32`
-(each ran `impl Show for i64` before; a narrow LOCAL `gb(t)` still meets it at `i64`, so the two spellings now differ),
-and with `impl Show for i32` present `gb(v.y)` calls it instead of i64's. Write `gb<i64>(v.y)` to keep the old instance;
-a mix with an integer (`ad(v.x, 2)`) warns at the `2` as `ad(t, 2)` does; a30's warning at `blend(v.x, 3.0)` goes (the
-f64 instance, no i64 base bound). Unchanged: an untyped, `i64`, unsigned (`u8` .. `u64`, no type argument) or `bool`
-field, a pointer field through `x: T`, a struct field, a stub generic's refusal, and a narrow LOCAL (still `i64`,
-6.3.9). Write the type argument to keep the old instance: `ad<i64>(v.x, v.x)`. No file in the cyrius repo or in the
-twelve folded stdlib libraries changes (measured).
+**TY-11r — The rest of that class: break / continue, a destructure, a closure parameter, an else-less if, the subscript family (no new decision; a plain dead fn already refuses each)**
 
-#### `return *p;` of another struct from a fn returning a typed pointer stops compiling (a32)
+- **Stops compiling,** in the same bodies:
+  - `break;` / `continue;` outside a loop or out of a defer body;
+  - a destructure with no call (`var a, b = 5;`) or one whose call goes on;
+  - a typed or defaulted closure parameter (`|a: i64|`, `|a = 1|`);
+  - an if expression with no else;
+  - `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, `a[1.5]` and `&s.f`;
+  - a subscript of a local the body declares that is no typed array, `*T` or slice.
+- **Unchanged:** a parameter's subscript (`h: *T`'s `h[0]`) is still judged in each instance.
+- No file in the cyrius repo or in the twelve folded stdlib libraries changes, for TY-9, TY-11 or TY-11r (measured).
 
-With `p: *P3`, `return *p;` from a fn returning `*P2` — or a `*Str`, a `**P2`, a `**P3`, a `*u8`, a `*i64` — is refused
-at the `*`: *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns '\*P2' - return 'p' itself, or
-bind a field*, as `W2 { *p, 1 }` and `idb(*p)` already are. `((*p))`, `*q` of a P3 handle and `**pp` of a `**P3` alike,
-in an `#inline` fn and in a generic's instance. Through 6.7.24 it returned P3's FIRST WORD as the pointer, silently.
-Write `p.x` or `load64(p)` for the first word, or `return p;` to hand the record on as the other pointer type (a
-deliberate reinterpretation, which a pointer return converts as it always has). Unchanged: `return *p;` into a `*P3`
-is p (a24); an untyped return of `*p` is the first word; a struct of 8 B or less and a `Str` keep their word. No file in
-the cyrius repo or in the twelve folded stdlib libraries changes (measured). A generic's instance is judged to its end:
-through 6.7.24 the rest of its body was read as the generic's own once it had called another generic at a new type
-(`var l: P3 = idv(GL); return l;` in a `: *T` generic called at `T = P2`).
+**TY-15 — `*u` of a `Str` handle is the header u points at, as `*p` of a `*Str` is (agent default a13, 2026-12-20)**
 
-#### A struct call result returned from a fn declared a pointer stops compiling (met beside a32)
+- ⚠ **Computes something else, with no message:**
+  - Take `var u = str_from("ab");`, or `var u: Str = ..`, a `Str` parameter, a handle global, a capture, a `Str` field, or
+    a `: Str` call or method. Then `var w: Str = *u;` is w's own copy of the header, and `str_len(w)` is 2. Through
+    6.7.24 w bound the header's first word, the data pointer, and `str_len(w)` read 0 (or garbage).
+  - The same holds in every slot `*p` of a `*Str` fills:
+    - `w = *u` into an inline `Str` copies. It stored the data word, with a false *assigning non-pointer to typed
+      pointer*.
+    - `f(*u)` and `str_len(*u)` pass u.
+    - `o.s = *u`, `h = *u`, `var q: *Str = *u;`, `W { *u, 1 }` and `return *u;` store or return u.
+  - Code that wanted the data pointer writes `str_data(u)` (or `load64(u)`).
+- **New warning:** `callptr(fp, *u, k)`, through a callee held in a variable, warns as `*p` does (TY-4).
+- **Stops compiling:**
+  - `*u` into another struct: `var l: P2 = *u;` gives *cannot copy '*u' into a variable of a different struct/vector
+    type*. It bound a handle to the data word.
+  - In the declaration zone, `var W: Str = *U;` where `U` is an untyped global the zone types `Str` only after that line:
+    `var U = V.clone();` of another untyped global, or a call to a fn declared below.
+    - Annotate `U` `: Str`, or declare `W` after the first statement.
+- **Works now:** `(*u).len`, which was refused.
+- **Unchanged:**
+  - An untyped position (`var x = *u;`, an untyped parameter) takes the data word.
+  - An untyped word's `*v` binds the word it reads.
+  - A store through a handle (`*u = t`) is answered by lane typing3's a21 in this release, not here.
+- No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
-`return mkp();` — a call, a method (`q.dup()`), an operator (`a + b`), `fncall0(&mkp)` — of a struct over 8 B from a
-fn returning `*Q`, `*Pt`, `*u8` or `**Q` (an `#inline` fn's, a generic instance's) is refused: *a struct value cannot be
-returned as \*Q - 'mkp' returns the struct 'Q'*, as `var h: *Q = mkp();` (6.7.13's D14) and a literal's pointer element
-are. Through 6.7.24 it handed back the result's FIRST WORD as the pointer, silently. The result is a temporary, so no
-pointer to it outlives the return: return a pointer to a record that does (`alloc` one and fill it), or declare the fn
-to return the struct. Unchanged: a result of 8 B or less and a `Str` keep their word. No file in the cyrius repo or in
-the twelve folded stdlib libraries changes (measured).
+**TY-16 — `*w.s.clone()` is a handle too (agent default a13)**
 
-#### A generic call's struct result, or a field of one, in a word slot stops compiling (met beside a36)
+- ⚠ **Computes something else, with no message:** `var x: Str = *w.s.clone();`, a `: Str` method on a `Str` field, copies
+  the clone's header. It bound the clone's data word, so its length was garbage. Nothing to migrate unless code read that
+  word: then write `str_data(w.s.clone())`.
 
-With `fn idv<U>(u: U): U`, `fn gbox<U>(u: U): Box<U>` and generic methods `gv<U>(self, u: U): U` / `gm<U>(self, u: *U):
-*U`, a struct over 8 B that such a call returns by value is refused where a plain call's is: `return idv(GQ);`, `return
-o.gv(GQ);` from a fn returning `i64` or a pointer (*a struct value cannot be returned as i64 - 'idv' returns the struct
-'Q'*), and its struct-typed field, or a `*` of a `: *U` method's pointer, in any word slot — `y = gbox(GQ).v;`,
-`take(o.gb(GQ).v)`, `if (gbox(GQ).v)`, `y = *o.gm(p);` (*cannot assign 'y' from 'gbox(GQ).v', which is the struct
-'Q'*). Through 6.7.24 each used the struct's FIRST WORD, silently, where `return mkp();` and `y = mkb().v;` were
-refused. Bind a field (`gbox(GQ).v.a`) or declare the struct. What now works: `var l: Q = *o.gm(p);` and `take2(*o.gm(p))`
-into a by-value parameter copy the struct (they read its first word as an address: SIGSEGV). A result of 8 B or less
-keeps its word. No file in the cyrius repo but the release's own test rows, and none in the twelve folded stdlib
-libraries, changes (measured).
+#### distlib checks a profile with its base bundle (lane dist, wave 1)
 
-#### A generic returning a struct through its type parameter has no scalar instance (met beside a32)
+**DL-1 — a profile that does not compile alone is checked behind its base bundle (a9; kana's filing)**
 
-`fn g<T>(x: T): T { return mkp(); }` — or `return q;` of a `q: Q` or of an inline global `GQ`, `return *p;` of a `p: *Q`
-(`*w.p`, `*gp()`, `*fncall0(&gp)`, a generic's `*gg(1)` of a `: *Q`, a handle's `*h`, `*GP` of a `*Q` global or a handle
-global, `**pp`, `*(*pp)` and `**GPP` of a `**Q`, `**gpp()` of a `: **Q`, `*p` of a `p: *Box<T>`), through `: T`, and a
-struct value (`return *p;`, `return GQ;`) through `: *T` or `: **T`, in every spelling a plain fn returning `i64` or
-`*i64` refuses (a36: `*(p)`, `*(w.p)`, `**(pp)`, `*(1 + p)`, `*(&GQ)`, `*(&l)`, `*idp(p)` of a `: *U` generic, `*self`,
-`b.v` of a `b: Box<Q>`; `return l;` of a local whose declaration copies one — `var l: Q = GQ;`, `= q;`, `= p;` of a `*Q`
-name, `= *p;`, `= o.q;`, `= q.dup();`, `= a + b;`, the untyped `var l = GQ;` / `= q.dup();`, a copy of a copy, a call
-with an explicit two-type list or a closure's body among its arguments, `= pick<Q, i64>(GQ, 1);`, `= mkq(fncall0(|| {
-return 1; }));`, and such a call returned itself, `return pick<Q, i64>(GQ, 1);`, `return mkq(fncall0(|| { .. })).dup();`)
-— is a stub at a scalar T, as `var y: T = mkp();` is since 6.7.16's D1: `g(5)`, `g<i64>(..)` are refused at the call
-(*generic 'g' has no i64 (or other scalar) instance*), the note naming the returned value; so are `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) and `var h: *T = *p;` with
-`p: *Q` (or `*GP`), and `var y: T = GQ;` / `y = GQ;` of an inline global, or of such a local or dereference. Through
-6.7.24 the T = i64 instance used the
-struct's first word (and `var h: *T = *p;` warned at the base even when every call bound a struct). `return mkp();`
-through `: *T` is refused at the definition: a temporary at every T. Call it at a struct T, or return a value of T. One
-file in the cyrius repo changes bytes, none its run: tests/tcyr/crossos/struct_handle_deref.tcyr, whose `rxo<T>` (called
-only at a struct T) is a stub now; none in the twelve folded stdlib libraries (measured).
+- **Which profiles:** a `[lib.P]` profile whose modules use the base bundle's types, constants or fns, so that it does
+  not compile alone.
+- **6.7.24:** `distlib --all` and `distlib <P>` failed it, exit 1: `error: distlib: the generated bundle does not
+  compile ... a REAL defect in the bundle`.
+- **6.8.0:** it is checked behind `dist/<pkg>.cyr`, as a consumer lists them, and passes. One line says so, for
+  example `  dist/<pkg>-<P>.cyr does not compile alone: checked behind the base bundle dist/<pkg>.cyr (written by this
+  run), as a consumer lists them — its sidecar names only the leaves it adds`. A release script that ignored `distlib
+  --all`'s exit status for such a profile can stop doing so.
+- **Its sidecar shrinks:** `dist/<pkg>-<P>.deps` and the bundle's requires block now name only the leaves the profile
+  adds beyond `dist/<pkg>.deps`. kana's `ai`, for example, went from `sandhi string bayan` to `sandhi`.
+- **`--check` at the pin bump:**
+  - 6.7.24's `--check` ran no self-check and read these profiles `current`, exit 0.
+  - 6.8.0's checks them behind the committed `dist/<pkg>.cyr`. A profile whose sidecar shrinks reads `STALE: ...`,
+    exit 1.
+  - Migrate: run `cyrius distlib --all` once on the new pin and commit `dist/`. A CI that gates on `distlib --check`,
+    as kana's does, goes red until you do.
+- **`cyrius distlib <P>`** for such a profile builds `dist/<pkg>.cyr` and `dist/<pkg>.deps` first when they are not on
+  disk, and says `(built by this run: it was not on disk)`.
+- **Consumers:** keep listing `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr` in `[deps.X] modules`. The profile's
+  requires block no longer brings the base's leaves; the base bundle's block does.
+- **Unchanged:**
+  - a profile that compiles alone (but see DL-4 and DL-5);
+  - a profile that compiles neither way: the same bundle, sidecar, words and exit 1;
+  - every profile of a manifest that declares `[build] modules` (6.6.19's E3: a `[build]` module lends no name; DL-4
+    qualifies this for `[embed]`).
 
-#### An inline struct value into a literal's `*S` element or a `*S` return is its address; a frame's return stops compiling (a33)
+**DL-1r — a qualified `Enum.NAME` of the base's enum is checked behind the base too (a9)**
 
-With `var GL: P3 = ..;`, a struct literal's `*P3` element `W { GL, 1 }` (named, `(GL)`, a nested leaf, a generic
-struct's `*T` at `T = P3`, in a fn and at top level) and `return GL;` from a fn returning `*P3` (an `#inline` fn's, a
-generic's at `T = P3`, a method's) now take GL's ADDRESS, as `var h: *P3 = GL;` and `ida(GL)` have since 6.7.17's D17.
-Through 6.7.24 both took GL's FIRST WORD as the pointer, silently (reading through it faulted). A local's or a by-value
-parameter's value into the element (`W { l, 1 }`) is its address in its own frame, as the declaration's is. These stop
-compiling:
-- a frame's value returned from a fn returning `*S` — `return l;` of a local, `return s;` of a by-value parameter,
-  `return (l);`, `return *(&l);` — *cannot return the inline P3 'l' from a fn returning \*P3 - it lives in this frame
-  and would dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q = l;)*: return a record that outlives the call
-  (the hint's heap copy), or declare the fn to return `P3`. (`return *(&l);` returned `&l`, a dangling pointer.)
-- a value over 8 B of another struct returned as a typed pointer — `return GQ;` (a `P2`) from a fn returning `*P3`, or
-  any struct value into a `*P2`, `**P3`, `*Str`, `*u8`, `*i64` return — *cannot return 'GQ', which is the struct 'P2',
-  from 'rp', which returns '\*P3' - return it from a fn returning '\*P2', or bind a field*, as the element already
-  refuses it. Write `return &GQ;` for a deliberate reinterpretation, or a field.
-Unchanged: an assignment `w.p = GL` / `h = GL` into a `*P3` copies GL into the pointee (6.7.17's D14); an inline `Str`
-keeps 6.7.16's D19; an untyped return of GL is its first word; an 8-byte struct of another type keeps its word in the
-element and the return. No file in the cyrius repo but the release's own test rows, and none in the twelve folded
-stdlib libraries, changes (measured).
+- **Which profiles:** a profile that writes `Err.E_BAD` for the base's enum `Err`.
+- **6.7.24:** the alone compile stops naming no symbol, so `distlib --all`, `distlib <P>` and `distlib --check` all
+  exited 1 at the sidecar verify: `... and no symbol is missing — sidecar NOT written`.
+- **6.8.0:** the profile passes behind `dist/<pkg>.cyr`, with the note.
+- **Migrate:** run `cyrius distlib --all` and commit the sidecar it now writes.
 
-#### A struct-typed field's value into a `*S` slot is the field's address; a frame's field returned and a temporary's field stop compiling (a34)
+**DL-4 — a profile calling an `[embed]` accessor its base bundle carries passes (a10)**
 
-With `struct O { s: P3; k; }`, the field value `GO.s` (and `o.s` through a `*O`, `w.o.s`, `(GO).s`, `gpo().s` of a `:
-*O` call, `fncall0(&gpo).s`, a `*O` field's `wp.o.s`, a handle's `q.s`) into a `*P3` slot of its own struct — a struct
-literal's `*P3` element `W { GO.s, 1 }` (named, `((GO.s))`, a nested leaf, a generic struct's `*T` at `T = P3`), `return
-GO.s;` from a fn returning `*P3` (an `#inline` fn's, a generic's at `T = P3`, a method's `self.s`), and `var h: *P3 =
-GO.s;` (in a fn, in the declaration zone, after the first statement) — is now the field's ADDRESS, `&GO + offsetof(O,
-s)`, as an `s: *P3` argument (`ida(GO.s)`) has always taken it. Through 6.7.24 the element and the return took the
-field's FIRST WORD as the pointer, silently (reading through it faulted), and the declaration warned *assigning
-non-pointer to typed pointer* and took it too. A frame's field into the element or the declaration (`W { l.s, 1 }`, `var
-h: *P3 = o.s;` of a by-value `o: O`) is its address in its own frame. These stop compiling:
-- a frame's field returned — `return l.s;`, `return o.s;` of a by-value parameter or `self: O`, `(l.s)`, `w.o.s` of a
-  local — *cannot return the inline P3 'l.s' from a fn returning \*P3 - it lives in this frame and would dangle (return
-  a handle: var q: P3 = alloc(sizeof(P3)); q = l.s;)*: return a record that outlives the call, or declare the fn to
-  return `P3`.
-- a field of a call's, a method's or an operator's result by value (`mk().s`, `GO.dup().s`, `(mk()).s`, `mkw().o.s`)
-  into any of the three slots — *cannot initialise 'h: \*P3' from 'mk().s', a field of the temporary result of 'mk()' -
-  store it in a variable and take its field* (the return's: *... would dangle (return a handle: ...)*): the temporary
-  is gone after the statement. `var t: O = mk();` and then `t.s`.
-- another struct's field into a `*P3` declaration (`var h: *P3 = GO.q;` of a `P2`, or of an 8-byte `P1`) — *cannot copy
-  'GO.q' into a variable of a different struct/vector type: 'h'*, as D17 refuses a name of it; over 8 B returned from a
-  fn returning `*P3` (or `*u8`, `**P3`, ...) — *cannot return 'GO.q', which is the struct 'P2', from 'rp', which
-  returns '\*P3' - ...*, as a33 refuses a name of it.
-Unchanged: `&GO.s` stays refused (6.7.13's D3 (b): write `&GO + offsetof(O, s)`); an assignment `h = GO.s`, `w.p =
-GO.s`, `GX = GO.s`, `*pp = GO.s` copies the field into the pointee (6.7.17's D14); the argument `ida(GO.s)` (and
-`ida(mk().s)`, whose temporary lives through the call); an 8-byte field of another struct keeps its word in the element
-and the return; a `Str` field is a handle (6.7.16's D19 / D20). No file in the cyrius repo but the release's own test
-rows, and none in the twelve folded stdlib libraries, changes (measured).
+- **Which profiles:** a `[lib.P]` module that calls `D()` / `D_len()` for an `[embed] D` that `[lib] embed` lists, as a
+  NAME or a list, while its own `[lib.P] embed` does not.
+- **6.7.24 refused it**, exit 1: `... does not list D — a bundle carries only the embeds it names; add it there`.
+- **6.8.0 passes it**, with one note naming the carrier: `  dist/<pkg>-<P>.cyr calls D_len(), the accessor of [embed]
+  D: the base bundle dist/<pkg>.cyr carries it ([lib] embed), as a consumer lists them`. The accessor is no longer
+  in the profile's unowned warning.
+- This holds for a manifest that declares `[build] modules` too, since `dist/<pkg>.cyr` carries `[lib] embed` whatever
+  modules make it. It qualifies DL-1's "unchanged" for such manifests.
+- **Migrate:** a producer that listed `D` under `[lib.P] embed` to satisfy the old refusal can drop it and rerun
+  `cyrius distlib --all`. The profile bundle then carries no copy, and a consumer of both bundles stops warning
+  `duplicate fn 'D'` / `'D_len'`. Keeping it changes nothing.
+- **A profile that calls a carried and an uncarried accessor** is refused for the uncarried one alone, in the same
+  words. 6.7.24 refused both, so fix the line it names.
+- **Unchanged:** an accessor neither bundle carries is refused as before. The profile's sidecar is the alone check's.
 
-#### A struct call result into a literal's `*S` element of its own struct stops compiling (met beside a34)
+**DL-5 — `distlib --check` names the committed bundle, not its temp**
 
-`W { mkp(), 1 }` with `p: *P3` and mkp returning a `P3` over 8 B — named, `(mkp())`, a nested leaf, a generic struct's
-`*T` at `T = P3`, a method's (`GL.dup()`), an operator's (`GL + GL`), `fncall0(&mkp)` — stored the result's FIRST WORD
-as the pointer, silently, where `var h: *P3 = mkp();` (6.7.13's D14) and `return mkp();` from a fn returning `*P3` are
-refused. Refused now in 6.7.17's D16 words: *cannot assign 'p: \*P3' from 'mkp', which returns the struct 'P3' - store
-it through a '\*P3' or bind a field*. Write `var t: P3 = mkp();` and `W { t, 1 }` (a frame's address), or store through
-a pointer that outlives the literal. An 8-byte result keeps its word, and `w.p = mkp();` still copies into the pointee
-(D14). No file in the cyrius repo but the release's own test rows, and none in the twelve folded stdlib libraries,
-changes (measured).
+- **6.7.24:** under `--check`, the `[embed]` refusal, the unowned and agnos-only warnings, the sidecar line and every
+  sidecar-verify failure named `dist/.check-<b>.cyr`. That is the temp `--check` regenerates into and deletes.
+- **6.8.0:** they name `dist/<b>.cyr` / `dist/<b>.deps`, as `current:` and `STALE:` always did.
+- **Migrate:** a CI step that matched `.check-` in that output must match the committed name. Errors about the temp
+  file itself (it cannot be created, written or read) still name the temp.
 
-#### A generic storing or returning a struct-typed field through its type parameter has no scalar instance (met beside a34)
+#### Two resolves of one git dependency share the cache safely (lane deps, wave 1)
 
-`fn rg<T>(o: *O): *T { return o.s; }` — and `return GO.s;` / `return w.o.s;` / `return gpo().s;` through `: T` or `:
-*T`, `var y: T = GO.s;`, `var h: *T = GO.s;`, `Bx<T> { GO.s, 1 }`, with `s` a struct field over 8 B of a concrete struct
-— is a stub at a scalar T now, as the same spelling with a name of the struct (`return GL;`) already is (6.7.16's D1):
-`rg<i64>(&GO)` is refused at the call (*generic 'rg' has no i64 (or other scalar) instance*), its note naming the value.
-Through 6.7.24 the `T = i64` instance used the field's first word, silently, and `var h: *T = o.s;` warned *assigning
-non-pointer to typed pointer* at the base of a generic only ever called at a struct T (it no longer does). Call it at a
-struct T. A `T`-typed field and a field of 8 B or less keep their word. No file in the cyrius repo but the release's own
-test rows, and none in the twelve folded stdlib libraries, changes (measured). The receiver is read as a `p: *O`
-parameter's wherever it points at an `O` (the 6.8.0 fval review): a `*O` global (`return GP.s;`) or `var lp: *O` local,
-`(*GP).s`, a known `&f` call (`fncall0(&gpo).s`, `callptr(&gpo).s`), a stepped pointer (`(GP + 0).s`), and a struct
-method result through one (`return GPQ.dup();` of a `*P3` global, which 6.7.24 also let through) — each stops compiling
-at a scalar T the same way. An operand (`var y: T = GP + 1;`) steps the pointer and stays a word.
+Nothing stops compiling. A single resolve's answer is the same: the same bytes vendored, the same commit pinned, and the same
+refusal of a damaged entry in the same words. What changes is what happens when several `cyrius` commands use one
+`~/.cyrius/deps` at once, plus two failure paths of `cyrius update`.
 
-#### A struct-returning fn returns a global's or a struct-typed field's value as a copy (a35)
+**DP-1 — a clone is built beside its cache entry and renamed in whole (no decision: a toolchain race)**
+- **Resolves in parallel trees on a cold cache now all succeed.** Through 6.7.24, two resolves of one git dep at once failed
+  one of them with `git clone failed for dep '<name>'` or `refusing tampered cache: its .git is missing …`. A CI that runs one
+  `cyrius deps --locked` alone before its parallel lanes, the workaround for that failure, can drop the step. Keeping it
+  changes nothing.
+- **The cache holds directories that are no entries.** While a clone runs, `<CYRIUS_HOME>/deps/<name>/` holds a
+  `.<key>.tmp-<n>` directory beside the entries (`.untagged.tmp-<n>` for an untagged dep). It also holds one after a SIGKILLed
+  clone, until that dep's next resolve, and for a moment during a `cyrius update` swap. No tag is `.`-led, so a script or tool
+  that lists the cache to find tags skips names that begin with `.`. Never copy, vendor or pin from one.
+- **On a filesystem without `flock`** (some network mounts) a clone is still built aside and renamed in, but a SIGKILLed
+  clone's `.<key>.tmp-<n>` is never removed, because nothing there can tell it from a live clone. Remove it by hand when no
+  resolve is running: `rm -rf <CYRIUS_HOME>/deps/<name>/.<key>.tmp-<n>`.
+- **A resolve of an untagged dep can wait for a `cyrius update` of that dep in another tree, and the update waits for the
+  resolves already reading the entry.** The wait lasts as long as the other command's verify, module copies and manifest read
+  (or the update's swap), not its build. A CI that runs `cyrius update` beside other resolves of the same untagged dep, under
+  a tight timeout, sees that wait. Through 6.7.24 such a resolve failed instead, or read a half-made checkout.
+- **Windows:** `cyrius update` of a hand-placed untagged entry still refuses the re-fetch (`needs a git clone, which cyrius
+  cannot run on this platform`, exit 1). The entry is now kept; it used to be removed first. Nothing to do.
 
-What now compiles: in a fn declared `: P3` over 8 B, `return GL;` of an inline `P3` global (`(GL)` too), `return
-GO.s;` / `return (GO).s;` / `return w.o.s;` of a struct-typed field, `return p.s;` through a `*O`, `return b.v;` of a
-local `Box<P3>`, a local's, a by-value parameter's or a temporary's field (`return l.s;`, `return mk().s;`) — in an
-`#inline` fn, a generic's instance at `T = P3` and a method too. Each returns a copy, the bytes `return &GL;` (6.7.13)
-emits. Through 6.7.24 over 16 B they were refused (*struct-return: identifier is not a local*, *struct-return fn: return
-must be a bare local identifier ...*) and at 9-16 B (*... two registers ... got `GL`*); the workaround `return &GL;` or
-`var t: P3 = GL; return t;` keeps working and means the same. Nothing that compiled changes, and 8 B or less already
-returned the value. A global or field of ANOTHER struct stays refused, now naming it at every size (*a fn returning the
-struct `P3` takes a value of that struct, or a pointer to one — got `GO.q` (a `P2`)*). No file in the cyrius repo but
-the release's own test rows, and none in the twelve folded stdlib libraries, changes (measured).
+**DP-1r — an update whose old untagged entry cannot be renamed aside fails by name and keeps it (no decision)**
+- When the cached untagged entry cannot be renamed, `cyrius update` of that dep exits 1 with `error: cannot move the fresh
+  clone of dep '<name>' into the cache: <path> (errno N)`, vendors nothing, and leaves the entry whole at its old commit. Two
+  examples: errno 18 for a pre-warmed `~/.cyrius/deps` in a container image's overlayfs lower layer, and errno 16 for a mount
+  on the entry. 6.7.24 also exited 1 there, but it first emptied the entry and then refused it as tampered (`its .git is
+  missing …`), and every later resolve went on refusing it until it was removed.
+- **To migrate:** keep the cache on a writable layer (copy the pre-warmed cache out of the image's lower layer, or point
+  `CYRIUS_HOME` at a writable directory), or remove the entry first (`rm -rf <CYRIUS_HOME>/deps/<name>/.untagged`). A script
+  that matched the tampered refusal for this case now matches `cannot move the fresh clone`. A plain `cyrius deps` on such a
+  cache is unchanged: it renames no existing entry.
+
+#### Struct fields and 16-byte vectors in registers; aarch64's float class (lane perf, wave 2)
+
+No value changes and nothing stops compiling or warns. Every bite changes the code a program gets, not what it computes: the
+whole corpus built before and after gives the same exit code and output for every file (x86_64 for PF-1 / PF-2 and PF-6,
+aarch64 under qemu for PF-3 - PF-5, PE under wine for PF-6). A program changes bytes and gets faster, and a straight-line
+fn that holds a struct's words in rbx / r12 - r15 pays their saves as it would for locals (a25). Two things can be seen
+from outside the program's own code.
+
+**PF-3 — aarch64 keeps float locals in v16 - v31 (no decision: AAPCS64 keeps none of them across a call, and cyrius never
+promised them to `asm`)**
+
+- **Only hand-written `asm`, or code that interrupts a fn, can see it.** A float local or parameter, and a struct's f64 word
+  whose address never escapes, lives in one of v16 - v31 for a stretch with no call in it (Linux and Mach-O arm64). A fn
+  that holds inline asm keeps the class off, and no such value is held across a call, so an `asm` block never sees one of
+  its own fn's locals there.
+- **An `asm` block that leaves a value in v16 - v31 for a LATER block** loses it when a fn with float locals runs between
+  the two. Keep it in a local or a global between the blocks, or do the whole step in one block.
+- **An interrupt or context-switch path written in `asm`** that saves only d0 - d7 around preempted scalar float code
+  (6.7.23's advice) saves the whole v register file now: v16 - v31 hold live values mid-fn.
+- The same holds on x86 for xmm6 - xmm15, where lane freg's float locals live in this release; PF-2 adds a struct's f64
+  words and PF-6 16-byte vectors to them, and PF-2 a struct's i64 words to rbx / r12 - r15, which the callee saves.
+- cx has no inline `asm`, and its bytecode is unchanged.
+
+**PF-3r — the aarch64 compilers read `CYRIUS_REGALLOC_PICKER_CAP` and `CYRIUS_REGALLOC_DUMP` (no decision: what the two knobs
+mean on the x86 compilers)**
+
+- `cycc_aarch64`, the arm64 macOS compiler and the native ARM compiler ignored both. With `CYRIUS_REGALLOC_DUMP=1` in the
+  environment they now print an `fr: lidx=N v=16 ..` line on stderr for each float local given a register; a script that
+  reads an aarch64 build's stderr under that knob meets the new lines. With `CYRIUS_REGALLOC_PICKER_CAP=0` they keep every
+  float local in its slot, as 6.7.24 did. Nothing to change unless a build exports either knob for an x86 bisection and
+  also builds for aarch64.
+
+#### A type parameter spelled like a builtin type; yantra 1.3.2's exit on agnos (lane tparam, wave 2)
+
+**TP-1 — a type parameter spelled like a builtin type hides it in its whole declaration (a14, agent default)**
+
+- In `fn g<i32>(x: i32)` — and `<u8>`, `<f64>`, `<bool>`, `<cstring>`, `<Result>`, a vector, any builtin type's name —
+  the name is the type parameter everywhere in the declaration, the signature included, as a name spelled like a
+  struct, union or enum has been since 6.7.23. An `#inline` body replayed inside the generic keeps the builtin
+  (`sizeof(i32)` there is 4). `Str` is no builtin: with lib/str.cyr it is a struct, hidden since 6.7.23 (a28).
+- A struct bound to such a parameter gives what the `<T>` spelling gives. Through 6.7.24 the call built with no message
+  and crashed (`g(p)` with `p: P3` exited 139 for i8 / i16 / i32 / u8 / u16 / u32, and a `: i32` return crashed too) or
+  was refused (a vector spelling, a `: u8` return). Nothing to do.
+- ⚠ **A value changes:** a scalar bound wider than the spelling keeps its width, as `<T>` does.
+  `fn g<u8>(x: u8): i64 { return x; }` at `g<i64>(300)` is 300 (44 through 6.7.24); `<i32>` at `g<i64>(5000000000)`
+  keeps the 64 bits (6.7.24 cut them to 32, and `<i8>` / `<u8>` / `<i16>` / `<u16>` to 8 / 16), in the signature, a
+  `var y: i32 = x` local, a `: i32` return and an inferred `g(v)` with `v: i64` alike; `<f32>` / `<f64>` no longer divide
+  the parameter itself (`return x / 1000000;`) as a float; a `p: *u8` / `*i16` / `*i32` / `*f32` parameter bound to i64
+  steps 8 bytes, reading and writing (1 / 2 / 4 / 4 through 6.7.24). A generic that meant the builtin in its signature
+  names its type parameter otherwise: `fn g<T>(x: u8): i64 { return x; }` at `g<i64>(300)` is 44 again.
+- Compile where they were refused: a `<bool>`, `<cstring>` or vector spelling bound to an integer, and a subscripted
+  `*Vec` / `*cstring` / `*Result` / `*Option` / `*Tagged` / vector parameter. Nothing to do.
+- **Stops compiling (a28):** a generic whose builtin-spelled parameter is its return type and whose body returns a word
+  while a struct is bound — `fn ig<i64>(x: i64): i64 { var y: i64 = x; return y.c; }` at `ig(p)` — is refused as its
+  `<T>` spelling is, *struct-return fn: return must be a bare local identifier, or a call to a fn returning the same
+  struct*. Through 6.7.24 it built and crashed (139), with or without `#inline`. Rename the parameter:
+  `fn ig<T>(x: T): i64 { var y: T = x; return y.c; }` returns the word (33).
+- No file in the cyrius repo changes (measured: every git-tracked source, x86_64 and the aarch64 cross, the same status,
+  bytes and messages).
+
+#### sigil 3.14.10: every asm block keeps Win64's nonvolatile registers; the same in lib/atomic.cyr and lib/cpuid.cyr (lane sigil, wave 2)
+
+Nothing stops compiling. The asm fixes leave every System V output (x86_64 / aarch64 ELF, x86_64 / arm64 Mach-O)
+byte-identical; what changes is what a PE program hands back to a C or Windows caller, and what `file_read_whole*` reads from
+a Linux sysctl file.
+
+**SG-2 — sigil 3.14.10: on Windows, sigil's asm blocks keep the caller's nonvolatile registers (a15, the coordinator's agent default, 2026-12-20)**
+- Nothing to change. A cyrius program computes what it did, on every target.
+- On PE, a C or Windows caller (a host program, a callback) of a cyrius fn that hashes, MACs, seals or multiplies big
+  integers (`sha256`, `hmac_sha256`, AES-GCM, the AES-NI block encrypts, `_nmul64`) gets its xmm6 / xmm7 / rdi / rsi back.
+  Through 3.14.9 it got them changed: on a SHA-NI or PCLMULQDQ CPU for the hash and GHASH paths, on any CPU for `_nmul64`
+  and the CPUID probes. A host that saved them itself around such a call can stop.
+- The PE build of a program on `lib/sigil.cyr` has new bytes in those blocks: pushes, and 32 bytes of stack for xmm6 / xmm7
+  in the SHA-NI compress and the GHASH multiply.
+- A project that vendors sigil from sigil's own repo takes 3.14.10 on cyrius 6.7.24 or later (its pin).
+
+**SG-2r — `lib/atomic.cyr` and `lib/cpuid.cyr` keep Win64's rdi (⚠ beyond a15's text: the same root cause in cyrius's own `lib/`)**
+- Nothing to change; the System V arms are byte-identical.
+- On PE, a C or Windows caller of a cyrius fn that reaches `atomic_cas`, `atomic_fetch_add` (the allocator's lock, once a
+  thread runs) or the CPUID probes behind `lib/math.cyr`'s and `lib/simd.cyr`'s CPU checks gets its rdi back. Their PE arms
+  hold the pointer in rdx / r8.
+- An `asm` block of your own that follows `lib/atomic.cyr`'s old pattern on Windows (`param_load(rdi, ..)` with no save) has
+  the same defect: on the PE arm use r8 - r11 / xmm0 - xmm5, or push and pop what you write (keep all 128 bits of an xmm).
+
+**SG-3 — `file_read_whole*` reads a Linux sysctl file whole**
+- **A value changes with no message:** `file_read_whole("/proc/sys/kernel/overflowgid", &n)` gives "65534\n" with `n` == 6,
+  where it gave "6" with `n` == 1; `file_read_whole_into` with a reused buffer under the value's size gives the whole value,
+  where it gave the buffer's length of it ("655"). The same holds for every file that reports no size and answers end of file
+  past offset 0 (the `/proc/sys` files): its value arrives in the first read, up to 4 KiB. Code that worked round it (one
+  `file_read` at offset 0) can go back to `file_read_whole`.
+- `_io_read_whole`'s frame is 4 KiB larger (its first read's local; one word through 6.7.24). A caller on a small stack of its
+  own making has that much less below it.
+- Allocations are unchanged: a regular file, an empty file and a pipe take the buffers they took.
+
+#### `+%` on a struct, word arithmetic before a comparison, `*p` forwarded in a generic, `*q` of a struct handle, `*t` of an inline struct (lane typing3, wave 2)
+
+TR-1 – TR-3 change no program that compiled: `+% -% *%` on a struct over 8 bytes call its operator fn (a17), a struct
+operand after an integer one is word arithmetic whatever operator follows (a18), and a generic's `rdb(*h)` with
+`h: *T` forwards T (a19, a29). Each compiles what was refused, and no file in the cyrius repo or the twelve folded
+stdlib libraries changes. These change one that exists. Every rule below is an agent default, the coordinator's of
+2026-12-20, not the user's decision, except TR-4's (6.7.14's D24 (a), the user's).
+
+**TR-4 — `*(b).v` is `*b.v`: a chain after a head in parentheses is a pointer source as unwrapped (6.7.14's D24 (a), the user's, 2026-10-16)**
+- **Stops compiling, as `b.v` does:** a wrapped `*H` field passed for a `*Q` parameter, `takeq((b).v)`
+  (`` cannot pass '(b).v' to a parameter of a different struct type in a call to 'takeq' ``), and `var y: Q = *(b).v;`
+  (`` cannot copy '*(b).v' into a variable of a different struct/vector type: 'y' ``). Fix the type as for `b.v`; to
+  read one struct through another's layout, pass an untyped word.
+- **Computes something else, with no message:** `l = (b).v;` into an inline `H` copies the H it points at, as
+  `l = b.v;` does; it stored the pointer word into l's first field. `*(w).s` and `*(*pw).s` of a `Str` field are the
+  header (they bound the data pointer: a length of 0 for 2). `y = *(b).v;` copies H too; it stored one word, under a
+  false `assigning non-pointer to typed pointer`.
+- **Works now:** `var y: H = *(b).v;`, `take(*(b).v)`, `*((b).v + 0)`, `*((b).v)` and `**(b).pp`, which SIGSEGV'd (a
+  handle bound to H's first word);
+  `(*(b).v).z`, `*(b).v = g;` and `return *(b).v;`, which were refused; `rdb(*(b).v)` in a generic.
+- Heads `(b)`, `((b))`, `(*pb)` and `(pb)` alike. No file in the cyrius repo or in the twelve folded stdlib libraries
+  changes (measured).
+
+**TR-5 — `*q` of a struct handle is the struct q points at, as `*p` of a `*P3` is (agent default a20, with a27, 2026-12-20)**
+
+A struct handle is a struct-typed name that holds the record's address: `var q: P3 = alloc(24);`, a pointer-mode
+global, a closure's capture of one.
+- **Stops compiling, as for `*p`:**
+  - `*q` into another struct: `var l: P2 = *q;`, `` cannot copy '*q' into a variable of a different struct/vector type: 'l' ``.
+    It bound the first word as the record and crashed.
+  - `*q` in a word slot: `if (*q)`, `*q % 2`, `*q == 1`, and `y = *q` into an untyped `y`
+    (`` a struct value cannot be used as an integer - '*q' is the struct 'P3' ``,
+    `` cannot assign 'y' from '*q', which is the struct 'P3' - declare 'y: P3' or bind a field ``). Through 6.7.24
+    each read q's first field: `if (*q)` tested `q.x`, and `y = *q` gave it. Write the field, `if (q.x)`, or
+    `load64(q)` for the first word.
+- **Computes something else, with no message:** a handle of 1..7 bytes reads its own bytes, in an untyped
+  `var x = *q;` too; it read 8, past the record (a 4-byte handle over `0x2300000007`: `x >> 32` was 35, now 0). For
+  the 8 bytes, write `load64(q)`. `o.s = *q` copies the record into the field, where it stored the first word.
+- **Works now:** `var l: P3 = *q;` and `sz(*q)` (they SIGSEGV'd), `l = *q` (12 under a false warning, now the record),
+  `*q + l` (`P3_add`), `return *q;`, `O { *q, 1 }`, `(*q).y`, `*(*n).p`, in a fn, a closure, a generic's instance and
+  at top level.
+- **Unchanged:** an untyped `var x = *q;` of a handle of 8 bytes or more takes the first word, as `*p` does.
+
+**TR-6 — A store through a struct handle is the store through a `*S` / `*Str` (agent default a21, with a27, 2026-12-20)**
+- **Stops compiling:** through a `Str` handle (a local, a parameter, a handle global, a `Str` field), `*u = t` with `t`
+  a frame's inline `Str`:
+  `` cannot store the inline Str 't' through a pointer - its header lives in this frame and would dangle ``, as
+  through a `*Str`. It stored t's data word into u's first field and kept u's length, a header that reads past the
+  string. To give u t's string, copy the fields: `u.data = t.data; u.len = t.len;` (the repro then reads 2), or bind
+  u to a new header, `u = str_new(t.data, t.len);`. Not `*u = str_new(..)`: a handle stored through a handle is its
+  header's address, written into u's data word with u's length kept (D7 (1)'s model; measured: `load64(u)` is the new
+  header, `str_len(u)` stays 3).
+  - **The refusal's hint changes,** through a `*Str` as through a handle: it ends *(copy its fields: .data and .len)*
+    where it said *(store a handle: str_new(data, len))*, which stored the new header's address into the first field,
+    as `*u = *p` stores p. A script that matches the old hint needs the new one. Through a `**Str` the hint still names
+    a handle.
+- **Stops compiling:** through a plain struct handle, `*q += 1`,
+  `` compound assignment to the struct 'q' points at is refused ``. It added 1 to the record's first field; write
+  `q.x += 1`.
+- **Computes something else, with no message:**
+  - `*u = gt` (an inline `Str` global) and `*u = *p` (`p: *Str`) store gt's / p's address into u's data word and keep
+    u's length, as through a `*Str` (6.7.13's D7 (1), 6.7.16's D73); they stored gt's / p's data word. To copy the
+    header, copy its fields (`u.data = gt.data; u.len = gt.len;`), as D73 says for a `*Str`.
+  - `*q = p2` (a `*P3`) and `*q = h2` (another handle) copy the record they point at; they stored the pointer word into
+    q's first field.
+  - A handle of 1..7 bytes stores its own bytes: `*q = 9` wrote 8, past the record.
+- **Works now:** `*q = l`, `*q = mk3(5)`, `*q = *p2`, `*q = GT`, which were refused as through an untyped pointer
+  (`` cannot assign '*q' from 'l', which is the struct 'P3' - store it through a '*P3' or bind a field ``).
+- **Unchanged:** `*q = 10` stores one word, at most `sizeof(S)` wide; `*u = mkq()` of another struct is refused, now in
+  a `*Str`'s words (`` cannot copy 'mkq' into a variable of a different struct/vector type ``). Through a plain handle
+  a struct of another type stays refused, now in `*p`'s words (`` cannot copy 'l' into a variable of a different
+  struct/vector type: 'q' ``).
+
+**TR-7 — `*t` of an inline struct value stops compiling (agent default a22, with a27, 2026-12-20)**
+- **Stops compiling:** `*t` where `t` is an inline struct value — `var t: Str = Str { "ab", 2 };` or any
+  `var t: P3 = P3 { .. };`, an inline global, a by-value parameter, a closure's captured copy, a struct-typed field
+  (`*o.s`), a call's, method's, operator's or generic's struct result (`*mk3(1)`, `*(t + t)`, `*gid(t)`), `**p` with
+  `p: *P3` — at every size, read or stored: a declaration, an assignment, an argument, a field store, a condition, a
+  `return`, `*t = v`, `*t += 1`.
+  `` cannot dereference 't': it is an inline struct value (struct 'P3'), not a pointer - use 't' itself, or '&t' for its address ``.
+  Through 6.7.24 it read t's first field as an address and read or wrote there; `var w: Str = *t; str_len(w)`
+  SIGSEGV'd.
+  - For the value write `t`; for its address `&t`; for its first field `t.x` (or `load64(&t)`).
+  - ⚠ **Where t's first field holds an address, `*t` read the word it points at, and the value could be right:**
+    `struct W { p: i64; }`, `var w: W = W { &g }; var x = *w;` gave g (42) through 6.7.24. Write `*w.p` or
+    `load64(w.p)`, which give 42 on every release.
+- **Other words:** `x * *t % 2`, `return *t;` from a fn returning a struct over 16 bytes and `rdb(*t)` were refused and
+  now give this refusal.
+- **Unchanged:** `*(&t)` is t; `*q` of a handle and `*p` of a pointer. Not judged under `--syntax-only` (`cyrius lint`)
+  or in a never-called generic's body, as 6.7.17's D111 is not: such code fails at its first real compile.
+
+**TR-5r2 — `**(&q)` of a struct handle is `*q`, and `**(&t)` of an inline struct is `*t` (6.7.13's `*(&n)` is n, with a20, a22 and a27)**
+- **Stops compiling, as the `*q` / `*t` spelling does:** `var l: P2 = **(&q);`, `if (**(&q))` and `**(&q) += 1`, which
+  compiled on the record's first word; `**(&t)` of an inline t, which crashed. Write `q.x`, or the `*q` spelling's fix
+  above; `**&q` and `*(*(&q))` are the same.
+- **Computes something else, with no message:** `o.s = **(&q)` copies the record (it stored the first word); a 4-byte
+  handle's `**(&q)` reads 4 bytes (it read 8); `**(&u)` of a `Str` handle is its header (it bound the data pointer,
+  `str_len` 0). `l = **(&q)` copies too, where it stored the word under a false warning.
+- **Works now:** `sz(**(&q))`, `var l: P3 = *(*(&q));`, `return **(&q);`, `(**(&q)).y`, `**(&q) = t`,
+  `**(&q) + t` (dispatches), a global's and a capture's.
+- No file in the cyrius repo or in the twelve folded stdlib libraries changes for TR-4 – TR-7 and TR-5r2 (measured:
+  every git-tracked source on x86_64, aarch64, cx and PE, and the folds' 1,020 sources).
+
+**TR-1 — `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do (agent default a17, 2026-12-20)**
+- **Works now:** with `fn H_add(x: H, y: H): H` (`H_sub`, `H_mul`) and `H` over 8 bytes, `var r: H = h +% h;`,
+  `r = h -% h;`, `take(h *% h)` into an `H` parameter, `(h +% h).a` and a generic's `var r: T = v +% w;` at T = H call
+  the operator fn, as `h + h` does. Through 6.7.24 each was refused,
+  `` a struct value cannot be used as an integer - 'h' is the struct 'H' ``. An 8-byte struct's `s +% s` always
+  compiled.
+- **Other words:** where the result is still refused, in a word slot (`if (h +% h)`, `return h *% h;` from a scalar
+  fn, `h +% h == 1`), the message names the operator's fn, as for `h + h`:
+  `` a struct value cannot be used as an integer - 'H_add' returns the struct 'H' ``, where it named `h`.
+- **Unchanged:** a saturating or checked operator (`+|`, `+?`, ...) does not dispatch and keeps its refusal.
+
+**TR-2 — a struct operand after an integer one is word arithmetic whatever operator follows (agent default a18, 2026-12-20)**
+- **Works now:** with `q` a struct over 8 bytes, `if (1 + q == 22)`, `x + q < 50`, `x * q == 21`, `1 + q.me() == 22`,
+  `-q == 1`, `!q == 0`, `x + q & 3` (`(x + q) & 3`), `x * q % 4`, `21 == q && ok`, and an operator's struct result
+  after an integer one (`x + h * h == 43`). Each reads the word `y = 1 + q;` reads: q's first word, or a call's or an
+  operator result's first word. Through 6.7.24 each was refused,
+  `` a struct value cannot be used as an integer - 'q' is the struct 'Q' ``, as if q were the comparison's left
+  operand.
+- **Still refused,** q the next operator's own left operand: `q == 1`, `(q) == 1`, `x + q % 2`, `x == q % 2`,
+  `q && ok`.
+
+**TR-3 — a dereference of a pointer to `T` forwards `T` in a generic, as a `T`-typed name does (agent default a19, with a29, 2026-12-20)**
+- **Works now:** `fn gg<T>(h: *T): i64 { return rdb(*h); }`, with `rdb` a generic that uses its `T` as a struct, and
+  `rdb((*h))`, `rdb(*(h))`, `rdb(**pp)` with `pp: **T`, `rdb(*b.v)` / `rdb(*pb.v)` for a carrier's `v: *T` field,
+  `k.pick(*h)`, `gx(*h)`, `gx(*pb)` with `pb: *Box<T>`, and `var r = idt(*h); r.z`. `gg(&h)` with a struct `h` runs its
+  instance. Through 6.7.24 the definition was refused, called or not,
+  `` generic 'rdb' has no i64 (or other scalar) instance ``.
+- **Other words:** a call passing a pointer to a scalar (`gg(&v)`, `gg<i64>(..)`, `&gg`) is refused naming `gg`, with
+  a note at the forward.
+
+#### A dereference binds a generic's pointer parameter; a generic's float mix warns where its base is bound (lane gen, wave 3)
+
+GN-2 changes no program that compiled. A generic forwarding its `T` through a stub's `pp: **U`, as in `s2(pp)`,
+`s2(&p)` or `s2(*ppp)`, compiles where its definition was refused (*generic 's2' has no i64 (or other scalar)
+instance*), called or not. So do a `***U` parameter given a `***T`, a method's `pp: **U` and a `var qq: **T` local; a
+call with a struct (`fw(pps)`) runs its instance, and a call passing a pointer to a scalar is refused naming the
+forwarding generic (`fw`), with a note at the forward. GN-3 – GN-5 are rows and words. The two below change what an
+existing program gets. Both are agent defaults, the coordinator's of 2026-12-21, not the user's decisions. No file in
+the cyrius repo or in the twelve folded stdlib libraries changes value or status for either (measured: every tracked
+source on x86_64 and the aarch64 cross, and the folds' 1,316 sources).
+
+**GN-1 — A dereference passed to a generic's pointer parameter binds as the pointer it reads (agent default a23)**
+- **Computes something else, with no message:** with `fn sz<U>(p: *U): i64 { return sizeof(U); }` and `pp: **H`
+  (H 24 bytes), `sz(*pp)` is 24. That is what `var p: *H = *pp; sz(p)` gives; through 6.7.24 it was 8, the i64
+  instance. The same holds for:
+  - the wrapped forms `sz((*pp))` and `sz(*(pp))`;
+  - `sz(**ppp)` of a `***H`, `sz(*b.v)` of a `**H` field, `sz(*mk(pp))`, `sz(*&p)` and `sz(*(pp + 1))`;
+  - a named argument and a method (`o.m(*pp)`);
+  - a `pp: **U` parameter: `s2(*ppp)` 8 → 24.
+
+  `*pp` of a `**i32` binds `i32`: `sizeof(U)` is 4, `p + 1` steps 4 and `*p` reads 4 bytes, where the i64 instance
+  gave 8. What such a call's instance computes changes: a `sizeof(U)`, a pointer step (`load64(p + 1)` now reads past
+  the record), a read's width, a `: U` result.
+- **Stops compiling** (measured for these notes; it follows from the rule, and the named spelling was always refused
+  this way): a generic body that works only at the i64 instance, called with `*pp` of a `**S`.
+  - `if (*p)` and `*p == 4` are refused *a struct value cannot be used as an integer - '\*p' is the struct 'H'*.
+  - `*p + 1` calls an `H_add` the program does not define (*refusing to emit binary with 1 reachable undefined
+    function(s)*).
+  - `fn g<U>(p: *U): U { return *p; }` with `var r = g(*pp); return r;` in an `i64` fn is refused *a struct value
+    cannot be returned as i64*.
+
+  Through 6.7.24 each compiled on the record's first word.
+- **To keep the old instance**, write the type argument: `sz<i64>(*pp)` is 8, as before, and the bodies above compile
+  as they did.
+- **Works now:**
+  - `idp(*pp)` into a generic `idp<U>(p: *U)` that reads `p.c` (refused *generic 'idp' has no i64 (or other scalar)
+    instance*);
+  - `gx(*ppb)` with `ppb: **Box<Pt>` into a `*Box<T>` / `Box<T>` parameter (refused *cannot pass '\*ppb' to a
+    parameter of a different struct type*);
+  - a generic forwarding its own `*pp` into one, `fn gg<T>(pp: **T) { return idp(*pp); }`, or `*b.v` of a carrier's
+    `v: **T`. Its definition was refused, called or not; now a scalar call is refused naming `gg`, with a note at the
+    forward;
+  - `var r = gd(*pp); r.pick(t)` in a generic (refused *no struct type in scope for 'r'*).
+- **Unchanged:** `sz(*p)` with `p: *H` (a struct VALUE through `p: *U`) stays refused *a struct value is no address*.
+  `*pp` through an `x: U` binds nothing. `*ppp` of a `***H` (a `**H`) binds nothing through `p: *U`.
+
+**GN-6 — A generic body's float mix on a value of `T` warns where the i64 base is bound (agent default a30)**
+- **Warnings only, fewer of them:** no program's bytes or exit status change. A generic body's float mix whose integer
+  operand is typed by `T` no longer warns at the definition when the generic is called only at `f64` / `f32`, or never.
+  For example `return a + half(d) * 2.0;` in `fn blend<T>(a: T, b: T): T` with `fn half(x: f64): f64` warned
+  *integer arithmetic with an f64 right operand*. The same goes for `a * half(d)`, `half(d) - a`, `if (a < half(d))`,
+  `a == 2.0`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` h, the f32 kinds, `b.v` of a `Box<T>`, a
+  dereference (`*p`, `**pp`), a closure's mix on a captured `a: T`, and a generic forwarding its `T` to one.
+- The warning is still said, at the same line and column, where the i64 base is bound: `blend(3, 5)`,
+  `blend<i64>(..)`, `&blend`, a method or operator at i64, a global's initializer, or a generic whose own base is bound
+  so.
+- An operand typed without `T` warns at the definition as before: `k + half(d)` with `var k = 5`, a field `s.a`, a
+  call declared without `T` (`isf(a)`, `f64_to(a)`), a subscript's index, a `*T` read as the pointer, `(a < 2)`,
+  `a % 2`.
+- A build that counts or greps warnings sees three fewer in two files of the cyrius repo:
+  `tests/tcyr/crossos/f32_mixes.tcyr`'s `twice` / `half` and `simd_lane_build_and_read.tcyr`'s `blend`. It sees none in
+  the twelve folded stdlib libraries (measured).
+
+#### `*p` into a `*S` declaration, literal element or return is p, for every struct (lane deref, wave 3)
+
+This rule is the agent default a24, the coordinator's of 2026-12-21, as amended at the lane's review on 2026-12-21. It
+is not a user decision. It applies 6.7.16's D73 (the user's, for `*Str`) to every struct. No file in the cyrius repo or
+in the twelve folded stdlib libraries changes (measured: 2,900 and 2,632 compiles).
+
+**DR-1 — `*p` of a `*S` into a `*S` declaration, literal element and `: *S` return is p, for every struct**
+- **Computes something else.** With `p: *P3`, these three spellings bind p, the record's address:
+  - `var h: *P3 = *p;`, in a fn, in the declaration zone and after a statement;
+  - a struct literal's `*P3` element: `W { *p, 1 }`, and `W { n: 2, p: (*p) }`;
+  - `return *p;` from a fn returning `*P3`, a generic's at `T = P3` and an `#inline` fn's included.
+
+  Through 6.7.24 each took the record's FIRST WORD as the address. The declaration did so under the warning
+  *assigning non-pointer to typed pointer*; the element and the return did so in silence. `h.x` then read through
+  `p.x`'s value, so the filed shape gave SIGSEGV and now gives 10. The same holds for `*q` of a P3 handle, which is q,
+  and for `**pp` of a `**P3`, which is `*pp`. Wrapped and chained sources (`((*p))`, `*n.p`, `*gp()`) behave alike.
+- **To migrate:** code that meant the first word as the pointer writes it out: `load64(p)`, or the field, `p.x`. In a
+  `*P3` declaration that spelling still draws *assigning non-pointer to typed pointer*, as the old one did (measured:
+  42 with both compilers, two warnings each). Code that already wanted the address can keep `*p`, or write `p`.
+- **Unchanged:**
+  - An `s: *P3` argument already passed p.
+  - An ASSIGNMENT into a `*P3` still copies the record into the struct the destination points at, as `h = l` does. This
+    covers `h = *p`, `x = *p` into a parameter, `GX = *p`, `w.p = *p` into a `*P3` field, and `*pp = *p` or
+    `**ppf = *p` through a pointer. The authority is 6.7.11, and 6.7.17's D14 (the user's) for the field and the stores
+    through a pointer. To rebind instead, assign the pointer: `h = p`.
+  - `*p` into an inline `P3` copies.
+  - An untyped `var x = *p;` is the first word.
+  - `var h: *P2 = *p;` of another struct warns and takes the first word.
+  - A generic's own body still warns once for `var h: *T = *p;`. Its `T = P3` instance binds p.
+
+#### A scalar field binds a generic's `x: T` as its type (lane fld, wave 4)
+
+The rule is the agent default a31, the coordinator's of 2026-12-21; the user made no decision on it.
+- Three judgements go past a31's text: a narrow field binds its width (FD-1), a method leaf binds as its free call
+  (FD-1), and a narrow call binds its width on every call path (FD-1r). The first and third are the lane's proposed
+  defaults, kept by the coordinator. The method leaf is the lane's proposed default in a31's class.
+- FD-1r2 – FD-1r5 change no program. FD-1r2 adds rows and documents FD-1's narrow bound break, which is in FD-1's
+  block below; the other three are comments and layout.
+- Measured: no file in the cyrius repo or in the twelve folded stdlib libraries changes its result or whether it
+  compiles. One repo file changes bytes, with the same value: `tests/tcyr/crossos/generic_struct_inference.tcyr`'s
+  `id1(mk8(7).a)` now calls the i32 instance and is still 8.
+
+**FD-1 — A field declared `f64` / `f32` / `i8` / `i16` / `i32`, or a method declared so, binds a generic's `x: T` as that type (agent default a31)**
+- **Computes something else, with no message.** The examples use `fn ad<T>(a: T, b: T): T { return a + b; }` and
+  `struct V { x: f64; y: i32; }`.
+  - **An `f64` field:** `ad(v.x, v.x)` calls the `f64` instance. For `v.x = 1.5` it gives 3.0, what
+    `var t: f64 = v.x; ad(t, t)` gives. Through 6.7.24 it ran the i64 base and added the two doubles' bits (`f64_to` of
+    the result: 255).
+    - This holds for every chain spelling: `p.x` through a `*V`, `G.x`, `w.v.x`, `(v.x)`, a named argument, a method's
+      argument, `mk().x`, `b.v` of a `Box<f64>`, and a union's or tuple's `f64`.
+    - It holds in every position. `var q = ad(v.x, ..)` now declares an `f64`, and so does a top-level
+      `var GR = ad(GV.x, ..)`.
+  - **An `f32` field:** binds `f32`. `sizeof(T)` is 4 and the math is single-precision, where it was 8 and integer math
+    on the bits.
+  - **An `i8` / `i16` / `i32` field:** binds its width. `sizeof(T)` is 1 / 2 / 4, where it was 8, and a `var y: T` in
+    the instance narrows as in `g<i32>(..)`. An `i32` field of 2,000,000,000 doubled into it reads -294,967,296, where
+    the i64 base kept 4,000,000,000.
+  - ⚠ **A narrow LOCAL, parameter or global still binds `i64` (6.3.9).** So the two spellings now differ:
+    `szt(v.y)` is 4, and `var t: i32 = v.y; szt(t)` is 8.
+  - **A method leaf** binds what its free call `P_m(&o)` binds.
+    - `ad(o.mf(), o.mf())` with `fn mf(self): f64` is 3, where it was 255.
+    - `szt(o.mi())` with `fn mi(self): i32` is 4, where it was 8.
+    - A generic method's `: T` binds at its f64 / f32 instance.
+- **Stops compiling:** a bound is met at the type the field or method binds.
+  - `gb(v.x)` with `fn gb<T: Show>` and only `impl Show for i64` is refused: *generic 'gb': its type argument does not
+    implement trait 'Show'*, with *note: the bound on type parameter 'T' needs `impl Show for f64`, and there is none*.
+    `gb(t)` with `t: f64` is refused the same way. Through 6.7.24 `gb(v.x)` ran `impl Show for i64`.
+  - `gb(v.y)` with `y: i32`, and `gb(o.mi())` with `fn mi(self): i32`, are refused, naming `impl Show for i32`. Each
+    ran `impl Show for i64` before. A narrow LOCAL `gb(t)` still meets the bound at `i64`.
+- **Calls a different impl:** with `impl Show for i32` present, `gb(v.y)` and `gb(o.mi())` call it, where they called
+  i64's.
+- **Warnings move** (no byte or exit status changes for these two shapes; a build that counts warnings sees the
+  difference):
+  - `blend(v.x, 3.0)`, with 6.8.0's a30 generic, loses *integer arithmetic with an f64 right operand*. The f64
+    instance is bound, not the base. The value is unchanged.
+  - `ad(v.x, 2)` now warns at the `2`, as `ad(t, 2)` does: *an integer stored into an f64/f32 slot keeps its integer
+    bits (write a float literal)*. It warned nothing before. The tested value is 15 both ways.
+- **To migrate:**
+  - To keep the old instance, write the type argument: `ad<i64>(v.x, v.x)`, `szt<i64>(v.y)`, `gb<i64>(v.y)`.
+  - A bounded generic given such a field or method needs `impl Show for f64` or `impl Show for i32`, or the explicit
+    `<i64>`.
+  - Code that read an `f64` field through the i64 base was adding the doubles' bits. The f64 instance is what that code
+    meant.
+  - To bind a narrow LOCAL at its width, write `g<i32>(t)`.
+- **Unchanged:**
+  - an untyped, `i64`, unsigned (`u8` / `u16` / `u32` / `u64`, no type argument) or `bool` field;
+  - a pointer field through `x: T` (its pointee through `p: *T`, as before);
+  - a struct field, and an array field, which is still refused as a value;
+  - a stub generic's refusal (`rdv(v.x)`).
+
+**FD-1r — A call declared `: i8` / `: i16` / `: i32` binds its width in a generic whose body is not inlined (the review's proposed agent default under a31)**
+- **Computes something else, with no message.** With `fn fi(): i32`, take a generic whose body is not inlined, such
+  as `fn sz2<T>(a: T): i64` with a loop in it.
+  - Through 6.7.24 `sz2(fi())` ran the i64 base: `sizeof(T)` was 8, while the one-statement `szt(fi())` was already 4.
+    It now calls the `i32` instance (4).
+  - A `var y: T` there narrows: `adn(fi(), fi())` of 2,000,000,000 is -294,967,296, where it was 4,000,000,000.
+  - The same holds for `sz2(P_mi(&o))`, `: i8` / `: i16` calls, a generic method's argument and a top-level
+    initializer.
+- **Stops compiling:** with only `impl Show for i64`, `return gb(fi());` is refused, naming `impl Show for i32`. Through
+  6.7.24 it ran `impl Show for i64`.
+- **Words only:** `gb(P_mi(&o))`, and `gb(fi())` where gb's body is inlined (`gb(fi()) * 10`), never compiled. Through
+  6.7.24 they said *no struct type in scope for 'x'*; they now get the bound's words.
+- **Calls a different impl:** with `impl Show for i32` present, `return gb(fi());` calls it, where it called i64's.
+- **To migrate:** `sz2<i64>(fi())` and `gb<i64>(fi())` keep the old instance. Or add `impl Show for i32`.
+- **Unchanged:** a `p: *T` parameter given such a call. It points at nothing and binds `i64`, inlined or not:
+  `gsz(fi())` is 8.
+
+#### `return *p;` of another struct refused, an inline struct value into a `*S` element or return is its address, the D1 stub read at a return (lane sret, wave 4)
+
+Two of these rules are agent defaults, the coordinator's of 2026-12-21, not the user's decisions: a32 (SR-1) and a33
+(SR-7). The rest apply decisions already made to the slot a `return` fills: the user's 6.7.16 D1 (a generic that uses
+its type parameter as a struct has no scalar instance), the user's 6.7.13 D14 / 6.7.14 D28 (a) (a struct result is no
+pointer), and 6.7.17's D111. No file in the cyrius repo or in the twelve folded stdlib libraries changes, except
+`tests/tcyr/crossos/struct_handle_deref.tcyr` (lane typing3's test; sret added its `rxo`)
+(measured: 2,904 and 2,632 compiles). It changes
+bytes, not its run: its `rxo<T>`, called only at a struct T, is a stub now (SR-4). SR-3 and SR-6 change only the
+words of a refusal, and SR-4r2 only docs, so they have no block here.
+
+**SR-1 — `return *p;` of another struct from a fn returning a typed pointer stops compiling (a32)**
+- **Stops compiling.** With `p: *P3`, a struct over 8 B, `return *p;` from a fn returning `*P2` is refused at the `*`:
+  *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns '\*P2' - return 'p' itself, or bind a
+  field*, as `W2 { *p, 1 }` and `idb(*p)` already are. The same holds in a fn returning `*Str`, `**P2`, `**P3`, `*u8`,
+  `*i64` or `*S1`. Through 6.7.24 it returned P3's FIRST WORD as the pointer, in silence.
+  - The refused spellings are `((*p))`, `**pp` of a `**P3`, `*q` of a P3 handle, `*n.p`, `*gx()` and a handle
+    global's `*GQ`, in an `#inline` fn and a generic's instance.
+- **To migrate:**
+  - For the first word, write `p.x` or `load64(p)`.
+  - To hand the record on as the other pointer type (a deliberate reinterpretation), write `return p;`. A pointer
+    return converts that as it always has.
+- **Unchanged:**
+  - `return *p;` into a `*P3` is p (a24).
+  - An untyped return of `*p` is the first word.
+  - A struct of 8 B or less and a `Str` keep their word.
+  - An `i64` return of `*p` is refused, as before (6.7.17's D111).
+
+**SR-2 — a struct call result returned from a fn declared a pointer stops compiling**
+- **Stops compiling.** `return mkp();` of a struct over 8 B from a fn returning `*Q`, `*Pt`, `*u8` or `**Q` is refused:
+  *a struct value cannot be returned as \*Q - 'mkp' returns the struct 'Q'*. This covers a call, a method
+  (`q.dup()`), an operator (`a + b`) and `fncall0(&mkp)`, in an `#inline` fn and a generic's instance.
+  - `var h: *Q = mkp();` (6.7.13's D14) and a literal's pointer element (6.7.17's D16) are already refused this way.
+  - Through 6.7.24 it handed back the result's FIRST WORD as the pointer, in silence.
+- **To migrate:** the result is a temporary, so no pointer to it outlives the return. Either return a pointer to a
+  record that does (`alloc` one and fill it), or declare the fn to return the struct.
+- **Unchanged:** a result of 8 B or less, a `Str` and a dyn keep their word.
+
+**SR-4 — a generic returning a struct through its type parameter has no scalar instance**
+- **Stops compiling.** A generic that returns a concrete struct over 8 B through `: T` has no scalar instance, as
+  `var y: T = mkp();` has had none since 6.7.16's D1. So does one that returns a struct value through `: *T` or `: **T`.
+  - The returns: `fn g<T>(x: T): T { return mkp(); }`, `return q;` of a `q: Q`, `return *p;` of a `p: *Q`, a handle's
+    `*h`, `*n.p`, and `*gq()` or `*n.pq()` of a `: *Q`.
+  - A call at a scalar T (`g(5)`, `g<i64>(..)`) is refused at the call: *generic 'g' has no i64 (or other scalar)
+    instance*. The note names the returned value.
+  - Through 6.7.24 the T = i64 instance used the struct's first word: `g(5)` exited 77.
+- **To migrate:** call the generic at a struct T, or return a value of T.
+- **Unchanged:** at a struct T the generic returns the struct (through `*T`, p). An uncalled generic still compiles.
+
+**SR-5 — a struct value stored in a T-typed slot makes the generic a stub; `return mkp();` through `: *T` stops compiling**
+- **Stops compiling.** With `p: *Q`, a struct over 8 B, `var y: T = *p;`, `y = *p;` (y: T), `*d = *p;` (d: `*T`) and
+  `var h: *T = *p;` make the generic a stub, as a struct result does (D1). A call at a scalar T is refused. Through
+  6.7.24 the T = i64 instance kept Q's first word.
+- **Stops compiling.** `return mkp();` through `: *T` is refused at the definition, whatever T is: *a struct value
+  cannot be returned as \*T - 'mkp' returns the struct 'Q'*. The result is a temporary at every T, as
+  `var h: *T = mkp();` already was.
+- **No longer warns.** `var h: *T = *p;` in a generic called only at a struct T no longer warns *assigning non-pointer
+  to typed pointer* at the base. The value is unchanged: the instance binds p (a24).
+- **To migrate:**
+  - Call the generic at a struct T.
+  - For `return mkp();` through `: *T`, return a pointer to a record that outlives the call, or declare `: T`.
+
+**SR-7 — an inline struct value into a literal's `*S` element or a `*S` return is its address; a frame's return stops compiling (a33)**
+- **Computes something else.** With `var GL: P3 = ..;`, a struct literal's `*P3` element `W { GL, 1 }` and `return GL;`
+  from a fn returning `*P3` now take GL's ADDRESS, as `var h: *P3 = GL;` and `ida(GL)` have since 6.7.17's D17.
+  - The element covers the named form, `(GL)`, a nested leaf, and a generic struct's `*T` at `T = P3`, in a fn and at
+    top level. The return covers `(GL)`, and an `#inline` fn's, a generic's at `T = P3` and a method's.
+  - Through 6.7.24 both took GL's FIRST WORD as the pointer, in silence: the filed program exited 7, and reading
+    through the pointer faulted.
+  - In the element, a local's or a by-value parameter's value (`W { l, 1 }`) is its address in its own frame, as the
+    declaration's is.
+  - To migrate: code that meant the first word writes `GL.x` or `load64(&GL)`.
+- **Stops compiling: a frame's value returned from a fn returning `*S`.** This is `return l;` of a local, `return s;`
+  of a by-value parameter, `return (l);`, and `return *(&l);`, which returned `&l`, a dangling pointer:
+  *cannot return the inline P3 'l' from a fn returning \*P3 - it lives in this frame and would dangle (return a handle:
+  var q: P3 = alloc(sizeof(P3)); q = l;)*.
+  - To migrate: return a record that outlives the call, as in the hint (`q = l` into the handle copies l), or declare
+    the fn to return `P3`.
+- **Stops compiling: a value over 8 B of another struct returned as a typed pointer.** This is `return GQ;` (a `P2`)
+  from a fn returning `*P3`, or any such struct value into a `*P2`, `**P3`, `*Str`, `*u8`, `*i64` or `*P1` return:
+  *cannot return 'GQ', which is the struct 'P2', from 'rp', which returns '\*P3' - return it from a fn returning '\*P2',
+  or bind a field*. Through 6.7.24 it returned the value's first word. The element already refused it.
+  - To migrate: for a deliberate reinterpretation write `return &GQ;`; otherwise bind a field.
+- **Unchanged:**
+  - An assignment `w.p = GL` or `h = GL` into a `*P3` copies GL into the pointee (6.7.17's D14).
+  - An inline `Str` keeps 6.7.16's D19.
+  - An untyped return of GL is its first word.
+  - A struct of 8 B or less of another type keeps its word in the element and the return.
+
+**SR-4r — the D1 stub reads every spelling of the struct value (review fix of SR-4 and SR-5)**
+- **Stops compiling.** These spellings now make a generic a stub too, in a return through `: T` / `: *T` or a store
+  into a T-typed slot. Through 6.7.24 each gave the struct's first word at T = i64 (exit 77 on the review's probes);
+  calls at a scalar T are now refused as in SR-4.
+  - **A global:** `return GQ;` of an inline global; `var y: T = GQ;`, `y = GQ;`, `y += GQ;`, `*d = GQ;`, `p[0] = GQ;`,
+    `b.v = GQ;`, `Box<T> { GQ, 1 }`, `var h: *T = GQ;`; `*GP` of a `*Q` global, `**GPP` of a `**Q` one, a handle
+    global's `*GH`, `*(GP + 0)`.
+  - **Wrapped or chained dereferences:** `*(*pp)` and `*((*pp))`; `*fncall0(&f)` and `*callptr(&f)`; a generic
+    callee's `: *Q` (`*gg(1)`); `**gpp()`, `**n.mpp()` and `**n.pp` of a `**Q`.
+  - **A generic struct:** `*p` of a `p: *Box<T>`, sized by its layout at T = i64.
+- **To migrate:** as SR-4, call the generic at a struct T.
+- **Unchanged:** a parameter, a closure parameter or a for-in variable named like a global is not the global. A handle
+  global's own word, an 8-byte global and `*W1<T>` of an 8-byte generic struct stay words.
+
+#### A struct-typed field value into a `*S` slot is its address, and a struct-returning fn takes a global's or a field's value (lane fval, wave 5)
+
+Two of these rules are agent defaults, the coordinator's of 2026-12-21, not the user's decisions: a34 (FV-1) and a35
+(FV-5). Both carry the integration's amendments of the same day.
+- FV-3 reads the user's 6.7.17 D16 to its own text (a34 (iii)).
+- FV-4 and FV-4r read the user's 6.7.16 D1 for a struct-typed field and a method result (a34 (iv)).
+- Measured: no file in the cyrius repo or in the twelve folded stdlib libraries changes its result or whether it
+  compiles, except the lane's own two tests. FV-6 also changes the refusal text of one repro under
+  `docs/development/issues/repros/`.
+
+Some bites get no block here:
+- **FV-5 (a35)** only makes refused code compile, and nothing that compiled changes. In a fn declared `: P3`,
+  `return GL;`, `return (GL);`, `return GO.s;`, `return (GO).s;`, `return w.o.s;`, `return p.s;` through a `*O`,
+  `return b.v;` of a local `Box<P3>`, and a local's, a by-value parameter's or a temporary's field (`return l.s;`,
+  `return mk().s;`) now return a copy at every size. This also holds in an `#inline` fn, a generic's instance at T = P3
+  and a method. It is the bytes `return &GL;` emits, and `return &GL;` and `var t: P3 = GL; return t;` keep working
+  and mean the same. Through 6.7.24 they were refused over 16 B (*struct-return: identifier is not a local*,
+  *struct-return fn: return must be a bare local identifier ...*) and at 9 – 16 B (*... returned in two registers, so
+  `return` takes a local of that struct or a call returning it — got `GL`*); 8 B or less already returned the value.
+  A global or field of ANOTHER struct stays refused, now named at every size: *a fn returning the struct `P3` takes a
+  value of that struct, or a pointer to one — got `GO.q` (a `P2`)*.
+- **FV-2, FV-6 and FV-7** change only the words of a refusal on code that never compiled. FV-2 drops a duplicate
+  error, FV-6 rewords the three struct-return refusals to name a global and a field, and FV-7 names another struct's
+  field as written (`GO.v`, not `v`). A script that matches the old texts needs the new ones.
+- **FV-1r, FV-1r2, FV-6r and FV-4r2** fix FV-1's never-shipped defects, a gate, the layout and these docs. FV-1r's
+  rule (the address reads nothing through the head) is in FV-1's block.
+
+**FV-1 — a struct-typed field's value into a `*S` slot of its own struct is the field's address; a frame's field returned and a temporary's field stop compiling (a34)**
+- **Computes something else, with no message.** Take `struct O { s: P3; k; }` and `struct W { p: *P3; n; }`. The
+  field value `GO.s` into a `*P3` slot of its own struct is now the field's ADDRESS, `&GO + offsetof(O, s)`. An
+  `s: *P3` argument (`ida(GO.s)`) has always taken that address. Through 6.7.24 the slots took the field's FIRST WORD
+  as the pointer:
+  - a struct literal's `*P3` element `W { GO.s, 1 }`: named, `((GO.s))`, `(GO).s`, a nested leaf, a generic struct's
+    `*T` at T = P3, in a fn, in the declaration zone and after a statement. It was silent.
+  - `return GO.s;` from a fn returning `*P3`, including an `#inline` fn's, a generic's at T = P3 and a method's
+    `self.s`. It was silent.
+  - `var h: *P3 = GO.s;`, in a fn, in the zone and after a statement. It warned *assigning non-pointer to typed
+    pointer*; the warning is gone.
+
+  The spellings are `GO.s`, `o.s` through a `*O`, `w.o.s`, `gpo().s`, `fncall0(&gpo).s`, `callptr(&gpo).s`, `(*p).s`,
+  `wp.o.s` and a handle's `q.s`. A frame's field into the element or the declaration is its address in its own frame:
+  `W { l.s, 1 }`, or `var h: *P3 = o.s;` of a by-value `o: O`. Nothing is read through the head, so a null `o: *O`
+  gives `offsetof(O, s)` where 6.7.24 faulted. The filed repro's twin `rp().y + w.p.z` gave 139 and gives 17.
+- **Stops compiling:**
+  - **A frame's field returned** from a fn returning `*P3`. This covers `return l.s;`, `return o.s;` of a by-value
+    parameter or a `self: O`, `(l.s)` and `w.o.s` of a local: *cannot return the inline P3 'l.s' from a fn returning
+    \*P3 - it lives in this frame and would dangle (return a handle: var q: P3 = alloc(sizeof(P3)); q = l.s;)*. It
+    returned the field's first word.
+  - **A temporary's field into any of the three slots.** A temporary is a call's, a method's or an operator's result
+    by value: `mk().s`, `GO.dup().s`, `(mk()).s`, `mkw().o.s`. The message is *cannot initialise 'h: \*P3' from
+    'mk().s', a field of the temporary result of 'mk()' - store it in a variable and take its field*. The return's
+    says *… would dangle (return a handle: …)*.
+  - **Another struct's field into a `*P3` declaration**, at any size: `var h: *P3 = GO.q;` of a `P2`, or of an 8-byte
+    `P1`. The message is *cannot copy 'GO.q' into a variable of a different struct/vector type: 'h'*, as 6.7.17's
+    D17 refuses a name of that struct. It warned and took the word.
+  - **Another struct's field over 8 B returned** from a fn returning `*P3` (or `*u8`, `**P3`, …): *cannot return
+    'GO.q', which is the struct 'P2', from 'rp', which returns '\*P3' - return it from a fn returning '\*P2', or bind
+    a field*, as a33 refuses a name of it. It compiled in silence and returned the first word.
+- **To migrate:**
+  - Code that meant the field's first word writes it: `GO.s.x`.
+  - A frame's field returned has two fixes. Declare the fn to return `P3`, since `return l.s;` there is a copy
+    (FV-5). Or return a record that outlives the call, as the hint's heap copy does.
+  - A temporary's field: `var t: O = mk();`, then `t.s`.
+  - Another struct's field read deliberately as a `*P3` (a reinterpretation): write its address,
+    `&GO + offsetof(O, q)`, in the declaration or the return.
+- **Unchanged:**
+  - `&GO.s` stays refused (6.7.13's D3 (b)): write `&GO + offsetof(O, s)`.
+  - An ASSIGNMENT copies the field into the pointee (6.7.17's D14): `h = GO.s`, `w.p = GO.s`, `GX = GO.s`,
+    `*pp = GO.s`.
+  - The argument `ida(GO.s)`, and `ida(mk().s)`, whose temporary lives through the call.
+  - An 8-byte field of another struct keeps its word in the element and the return.
+  - A `Str` field is a handle (6.7.16's D19 / D20).
+
+**FV-3 — a struct call result over 8 B into a literal's `*S` element of its own struct stops compiling (a34 (iii))**
+- **Stops compiling.** Take `W { mkp(), 1 }` with `p: *P3` and mkp returning a `P3` over 8 B. The same holds named,
+  as `(mkp())`, in a nested leaf, in a generic struct's `*T` at T = P3, for a method's (`GL.dup()`), an operator's
+  (`GL + GL`) and `fncall0(&mkp)`, and for a 16-byte result into its own `*P2`. Each is refused in 6.7.17's D16 words:
+  *cannot assign 'p: \*P3' from 'mkp', which returns the struct 'P3' - store it through a '\*P3' or bind a field*.
+  Through 6.7.24 it stored the result's FIRST WORD as the pointer, in silence. `var h: *P3 = mkp();` (6.7.13's D14)
+  is refused the same way, and `return mkp();` from a fn returning `*P3` is refused too (lane sret's SR-2).
+- **To migrate:** the result is a temporary, so no pointer to it outlives the statement. Write `var t: P3 = mkp();`
+  and then `W { t, 1 }`, which takes the frame's address (a33). Or store through a pointer that outlives the literal.
+- **Unchanged:** an 8-byte result keeps its word, and `w.p = mkp();` still copies into the pointee (D14).
+
+**FV-4 — a generic storing or returning a struct-typed field through its type parameter has no scalar instance (a34 (iv))**
+- **Stops compiling.** Take `fn rg<T>(o: *O): *T { return o.s; }`, where `s` is a struct field over 8 B of a concrete
+  struct. Each of these makes the generic a stub at a scalar T:
+  - `return GO.s;`, `return w.o.s;` or `return gpo().s;` through `: T` or `: *T`;
+  - `var y: T = GO.s;`, `var h: *T = GO.s;` or `Bx<T> { GO.s, 1 }`.
+
+  So `rg<i64>(&GO)` is refused at the call: *generic 'rg' has no i64 (or other scalar) instance*, its note naming
+  the value. The same spelling with a name of the struct (`return GL;`) already is (6.7.16's D1). Through 6.7.24 the
+  T = i64 instance used the field's first word, in silence (exit 7).
+- **To migrate:** call it at a struct T, as `rg<P3>(&GO)`. If the word was meant, read the word field (`o.s.x`).
+- **Also:** `var h: *T = o.s;` no longer warns *assigning non-pointer to typed pointer* at the base of a generic only
+  ever called at a struct T.
+- **Unchanged:** a `T`-typed field and a field of 8 B or less keep their word.
+
+**FV-4r — the same through a receiver that points at the struct (review fix of FV-4, a34 (iv))**
+- **Stops compiling.** The field's receiver is read as a `p: *O` parameter's wherever it points at an `O`. Each of
+  these is a stub at a scalar T, as in FV-4:
+  - a `*O` global (`return GP.s;`) or a `var lp: *O` local (`lp.s`);
+  - `(*GP).s` and `((*GP)).s`;
+  - a known `&f` call: `fncall0(&gpo).s`, `callptr(&gpo).s`, `fncall0(&gpo).sv()`;
+  - a stepped pointer, `(GP + 0).s`;
+  - `Bx<T> { GP.s, 1 }`;
+  - a struct method result through such a receiver: `return GPQ.dup();` of a `*P3` global. 6.7.24 let it through
+    too.
+
+  Through 6.7.24 each handed the first word to the T = i64 instance, in silence.
+- **To migrate:** as FV-4.
+- **Unchanged:** an operand steps the pointer and stays a word: `var y: T = GP + 1;`, even beside an `O_add`. So do
+  an 8-byte `GP.m` and word fields.
+
+#### The D1 stub reads every struct value a generic's return hands back that a plain fn refuses (lane dstub, wave 6)
+
+One of these rules is an agent default, the coordinator's of 2026-12-21, not the user's decision: a36 (DS-4) with its
+amendment a36 (i). DS-2 and DS-7 apply decisions already made to spellings the compiler missed: the user's 6.7.16 D1, the
+user's 6.7.17 D106 and 6.7.17's D111. No file in the cyrius repo or in the twelve folded stdlib libraries changes its
+bytes, its run or whether it compiles, except the lane's own test, `tests/tcyr/crossos/generic_ptr_struct_source.tcyr`
+(measured: 6,250 compiles). DS-1 restores 6.7.24's behaviour, DS-3 changes only a refusal's words, and DS-4r1 – DS-4r3
+widen DS-4, so they have no block of their own.
+
+**DS-4 — a generic returning a struct value through `: T`, `: *T` or `: **T` has no scalar instance, in every spelling
+a plain fn refuses (a36)**
+- **Stops compiling.** This extends SR-4 and SR-5 (lane sret). A generic that hands back a struct over 8 B through its
+  type parameter, in any spelling a plain fn returning `i64` or `*i64` refuses, is a stub at a scalar T. A call at
+  `T = i64` (or i32, f64) is refused: *generic 'g' has no i64 (or other scalar) instance*, the note naming the value.
+  Through 6.7.24 the instance used the struct's first word.
+  - Dereferences: `return *(p);`, `*(&GQ)`, `*(&l)`, `**(pp)`, `*(1 + p)`, `*(w.p + 1)`, `*idp(p)` of a `: *U` generic,
+    `*o.gm(p)` of a generic method, `*self`.
+  - A generic struct's instance: `return b.v;` of a `b: Box<Q>`, `(b).v`, `pb.v`, `(*pb).v`.
+  - A local, by what its declaration copies: `var l: Q = GQ; return l;`, and `= q;`, `= p;` of a `*Q` name, `= *p;`,
+    `= o.q;`, `= q.dup();`, `= a + b;`, the untyped `var l = GQ;` / `= q.dup();`, a copy of a copy.
+  - A call with an explicit two-type list or a closure's body among its arguments: `var l: Q = pick<Q, i64>(GQ, 1);`,
+    `= mkq(fncall0(|| { return 1; }));`, and such a call returned itself (`return pick<Q, i64>(GQ, 1);`,
+    `return mkq(fncall0(|| { .. })).dup();`).
+  - Stores typed by T: `var y: T = l;` of such a local, `*d = *(p);` (d: `*T`).
+  - A local whose name is rebound elsewhere in the body (a for-in's `l`, a closure's `|l|`) is judged by its
+    declaration, whatever the order of the uses.
+- **Stops compiling (a36 (i)).** An uncalled generic whose body dereferences an inline struct copy, `var l: Q = GQ;
+  return *l;`, is refused at the definition in a22's words, as a plain fn's body is. Through 6.7.24 it was a stub.
+- **To migrate:** call the generic at a struct T, or return a value of T. For the first word, write `l.x` or `load64(p)`.
+- **Now compiles (no false stub).** A generic returning `p + 1` of a `p: *Q` beside a `Q_add` (DS-6), or `c + o.q` /
+  `-o.q`, compiles at T = i64 and steps the pointer or adds the word; through 6.7.24 it had no scalar instance. A
+  `Box<i32>` of 8 B is no longer a stub.
+- **Unchanged:** a handle, the untyped `var l = p;` / `= o.q;` / `= *p;`, an array `Q[2]` and a struct of 8 B or less
+  keep their word. At a struct T the generic returns the struct.
+- **Not checked, as before:** a stub's own body. In an uncalled generic that a36 makes a stub, some errors in the body
+  go unreported (`l += GQ` of a struct), as in 6.7.16's D1 stubs. Filed for 6.8.1's decision round.
+
+**DS-2 — a generic's instance is judged to the end of its body**
+- **Stops compiling.** Through 6.7.24, once an instance's body had called another generic at a new type, the rest of it
+  was read as the generic's base. `fn rgo<T>(x: T): *T { var z = x.a; var l: P3 = idv(GL); return l; }` at `T = P2`
+  returned l's first word, silently. It is refused now, the refusal naming `rgo<P2>` (it said `rgo$P2` and `*T`).
+- **To migrate:** return a pointer that outlives the frame, or declare the fn to return the struct.
+
+**DS-7 — a generic call's struct result, or a field of one, in a word slot stops compiling**
+- **Stops compiling.** With `fn idv<U>(u: U): U`, `fn gbox<U>(u: U): Box<U>` and generic methods `gv<U>(self, u: U): U`
+  / `gm<U>(self, u: *U): *U`, a struct over 8 B that such a call returns by value is refused where a plain call's is.
+  - `return idv(GQ);` and `return o.gv(GQ);` from a fn returning `i64` or a pointer: *a struct value cannot be returned
+    as i64 - 'idv' returns the struct 'Q'*.
+  - Its struct-typed field, or `*` of a `: *U` method's pointer, in any word slot: `y = gbox(GQ).v;`,
+    `take(o.gb(GQ).v)`, `if (gbox(GQ).v)`, `y = *o.gm(p);` — *cannot assign 'y' from 'gbox(GQ).v', which is the
+    struct 'Q'*.
+  - Through 6.7.24 each used the struct's FIRST WORD, silently, where `return mkp();` and `y = mkb().v;` were refused.
+- **To migrate:** bind a field (`gbox(GQ).v.a`) or declare the struct.
+- **Now works:** `var l: Q = *o.gm(p);` and `take2(*o.gm(p))` into a by-value parameter copy the struct. Through 6.7.24
+  they read its first word as an address and faulted (SIGSEGV).
+- **Unchanged:** a result of 8 B or less keeps its word.
 
 ---
 

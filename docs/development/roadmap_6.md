@@ -45,14 +45,14 @@ as a planning aid, never a cap (user, 2026-06-10: "no worries about patch size, 
 Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opens with the platform work (the user, 2026-12-19, below);
 where these arcs sit around it is decided at the v6.7.x close.
 
-**Placed at 6.8.0** (the first release after v6.7.x): [inlined struct returns and float locals in registers](issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
-(6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/2026-10-22-pam-nullok-empty-password-authenticates.md)
+**Placed at 6.8.0** (the first release after v6.7.x) — ✅ shipped 2026-12-21 ([CHANGELOG [6.8.0]](../../CHANGELOG.md): these six, kana's two filings and every find its sixteen lanes met, 23 issues): [inlined struct returns and float locals in registers](issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+(6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md)
 (the user, 2026-10-22, at the 6.7.18 audit). Both stay at 6.8.0, ahead of the RISC-V
 platform work (the user, 2026-12-19: "Keep it at 6.8.0"). Placed there by the 6.7.x closeout, each the agent's default until the user
-says otherwise: [`(h).e` keeps a struct's first word](issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md),
-[what an indirect call does not judge](issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md),
-[three refactors that change the compiler's bytes](issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md) and
-[the allocator lock's two x86 fences](issues/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
+says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md),
+[what an indirect call does not judge](issues/archived/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md),
+[three refactors that change the compiler's bytes](issues/archived/2026-12-19-three-refactors-that-change-the-compilers-bytes.md) and
+[the allocator lock's two x86 fences](issues/archived/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
 
 ### The DCE compaction arc
 

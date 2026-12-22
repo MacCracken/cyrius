@@ -931,7 +931,7 @@ fn _distlib_rewrite(path, b, n): i64 {
     return 0;
 }
 
-# ⭐ 6.8.0 (a9; kana's filing, issues/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md) —
+# ⭐ 6.8.0 (a9; kana's filing, issues/archived/2026-12-20-distlib-checks-a-profile-without-its-base-bundle-from-kana.md) —
 # A PROFILE THAT STANDS ON ITS BASE BUNDLE. A consumer lists `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr`, so a
 # [lib.P] module may use the base's types, constants and fns (kana's KanaError, KanaBuf, KANA_ERR_NONE). Checked
 # alone (6.6.19's E3), such a bundle cannot parse — an unknown type or an undefined variable stops it before

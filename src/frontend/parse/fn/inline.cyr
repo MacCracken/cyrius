@@ -1548,7 +1548,7 @@ fn _inl_close(S, fi, rs, dst): i64 {
 # body's `return` (`_inl_dst`). That temp's hidden pointer is pushed before the receiver on x86 and cx, so the replay of
 # such a method is decided before it (`_inl_meth_ok` in the method arm, which tells `_sc_pre` to push none, `_sc_np`);
 # 8 bytes or less, and 9 to 16, are decided here as before. A method that did not ask (`#inline`) and returns a struct
-# over 8 bytes stays a call (a2). issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md (B4).
+# over 8 bytes stays a call (a2). issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md (B4).
 # CHANGELOG [6.8.0]
 fn _inl_meth(S, fi, noff, nti, beg, t): i64 {
     if (_ret_agg_class(S, fi) == 2) { return 0; }   # decided before its temp, in the method arm
@@ -1589,7 +1589,7 @@ fn _inl_meth_run(S, fi, noff, nti, beg, t): i64 {
 # (`_ilsp_plan_op`). The result is left where the call leaves it: over 16 bytes in `t`, the temp `_sc_pre` gave it
 # with no hidden pointer pushed (`_sc_np`), else in the accumulator or rax:rdx. `svar` is the left operand's encoding
 # (`_op_lhs_sv`), `beg` its first token and `opti` the operator's. An operator fn that did not ask stays a call (a2).
-# issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md (B4). CHANGELOG [6.8.0]
+# issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md (B4). CHANGELOG [6.8.0]
 fn _inl_op(S, fi, svar, beg, opti, t): i64 {
     var noff = L64(_fnt_names + fi * 8);
     var rs[480];

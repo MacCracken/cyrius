@@ -1,6 +1,6 @@
 #!/bin/sh
 # struct_value_loop_cost.sh — 6.8.0: what a struct value costs in a pair loop, against the same loop on f64 locals
-# (docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+# (docs/development/issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
 #
 # WHY. pravash's density loop on struct values (`var d: V3 = pi.pos - pj.pos;`, `len2(d)`) ran 2.33x the
 # instructions of its f64-locals form. Part of it was the fields: an 8-byte field of a struct in the frame was read

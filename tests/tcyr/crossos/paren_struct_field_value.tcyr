@@ -1,7 +1,7 @@
 # paren_struct_field_value.tcyr — 6.8.0 (D1, the user's decision, 2026-12-20: "refuse it as h.e is"). A STRUCT FIELD
 # AFTER PARENTHESES KEEPS ITS VALUE WHERE THE STRUCT IS TAKEN.
 #
-# ⛔ THE DEFECT (issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md): `(h).e`, a 16-byte
+# ⛔ THE DEFECT (issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md): `(h).e`, a 16-byte
 # struct field after a head in parentheses, passed its FIRST WORD in every one-word slot where `h.e` is refused —
 # `y = (h).e;` 40, `w(2, (h).e)` 42, silently. Those slots now refuse it in h.e's words
 # (tests/gates/frontend/struct_result_type_refused.sh, SP / SPX). What stays is pinned here: a word field, a `Str`, a

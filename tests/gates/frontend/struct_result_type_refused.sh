@@ -2857,7 +2857,7 @@ fn gp<T>(p: *T): i64 { if (take(p) != 0) { return 1; } return 0; }
 fn g(): i64 { var q = Q { 3, 4 }; return gf(q) * 10 + gp(&q); }'"$FTE" 31 'syscall(60, 31);'
 
 echo "=== 6.8.0 (D1): a struct field after parentheses, (h).e, is refused wherever h.e is ==="
-# The filed repro (issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md), decided by the user (D1,
+# The filed repro (issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md), decided by the user (D1,
 # 2026-12-20: "refuse it as h.e is"): `y = (h).e;` and `w(2, (h).e)` passed the field's first word (exit 42, no
 # diagnostic) where `h.e` is refused. `_ssv_at` (parse/deref_store.cyr) read a chain from its first name, so a value
 # beginning `(` was typed no struct; its `_ssv_pfld` arm types the head as `_pf_ty` does (a name, a pointer, `*p`, a

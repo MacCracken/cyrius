@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gate: a fn returning a struct BY VALUE takes a global's value and a struct-typed field's value in its `return` and
 # returns a copy — 6.8.0 (AGENT DEFAULT a35, the coordinator's, 2026-12-21; met by 6.8.0's sret lane, older than 6.8.0;
-# issues/2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md).
+# issues/archived/2026-12-21-a-struct-returning-fn-refuses-a-globals-or-a-fields-value.md).
 #
 # The struct-return arms took a local's name or a call: over 16 B `return GL;`, `return (GL);`, `return GO.s;`,
 # `return p.s;` through a `*O` and `return b.v;` of a local `Box<P3>` were refused ("struct-return: identifier is not a
