@@ -11,17 +11,18 @@
 # -2), as openat has since 6.7.12. The filed repro is group 1-2's rows; the cwd decoy in group 2
 # is what tells a chmod of the wrong file from a chmod of the right one. CHANGELOG [6.7.14]
 #
-# Windows has no at-family wrappers, cx serves no mkdirat / fchmodat (a host call handed a guest
-# pointer) and agnos has neither: those three SKIP by name. Fixtures are per-pid names in the cwd
-# (test_scratch), removed at the end; removing them is itself a row.
+# On Windows both wrappers decline, AT_FDCWD included (-38, since 6.8.1; they were undefined), and make
+# nothing: rows of its own. cx serves no mkdirat / fchmodat (a host call handed a guest pointer) and agnos
+# has neither: those two SKIP by name. Fixtures are per-pid names in the cwd (test_scratch), removed at the
+# end; removing them is itself a row.
 include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/syscalls.cyr"
 include "lib/assert.cyr"
+include "lib/io.cyr"
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_CX
 #ifndef CYRIUS_TARGET_AGNOS
-include "lib/io.cyr"
 include "lib/str.cyr"
 include "lib/vec.cyr"
 include "lib/fs.cyr"
@@ -92,7 +93,13 @@ fn _af_rows(): i64 {
 alloc_init();
 var _armed = 0;
 #ifdef CYRIUS_TARGET_WIN
-println("SKIP: windows has no at-family wrappers (sys_mkdirat / sys_fchmodat)");
+test_group("Windows: sys_mkdirat and sys_fchmodat decline and make nothing");
+var _w_name = test_scratch("mkat_w");
+assert_eq(sys_mkdirat(3, _w_name, 493), 0 - 38, "sys_mkdirat(dirfd, name) is -38");
+assert_eq(sys_mkdirat(AT_FDCWD, _w_name, 493), 0 - 38, "sys_mkdirat(AT_FDCWD, name) is -38");
+assert_eq(xrmdir(_w_name) == 0, 0, "neither made the directory");
+assert_eq(sys_fchmodat(3, _w_name, 256, 0), 0 - 38, "sys_fchmodat(dirfd, name) is -38");
+assert_eq(sys_fchmodat(AT_FDCWD, _w_name, 256, 0), 0 - 38, "sys_fchmodat(AT_FDCWD, name) is -38");
 _armed = 1;
 #endif
 #ifdef CYRIUS_TARGET_CX
