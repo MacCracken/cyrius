@@ -485,7 +485,7 @@ hold a reader indefinitely. The libssl backend applies OpenSSL's own rules.
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
 | `tls_set_deadline(ctx, abs_ns)` | (i64, i64) → i64 | 0 / `TLS_ERR_*` | An absolute deadline for the connection: the handshake and every later `tls_read` / `tls_write` (native: the close_notify `tls_close` sends, too). `abs_ns` is on lib/chrono's monotonic `clock_now_ns()` scale (`clock_now_ns() + 5000000000` is five seconds from now); 0 clears it; it may be changed between reads. Set it between `tls_connect_alloc(_in)` and `tls_connect_complete` (or `tls_accept_alloc(_in)` and `tls_accept_complete`) so it bounds the handshake. Once it passes, reads and writes return `TLS_ERR_TIMEOUT`, `*_complete` returns 0, and the native ctx is failed (a record may be half read: the stream cannot resume). Returns 0, `TLS_ERR_INVALID_PARAM` (ctx 0, `abs_ns` < 0), or on a libssl without `SSL_get_error` `TLS_ERR_NOT_IMPLEMENTED`: a deadline that cannot be honoured is refused, never ignored. With neither it nor an idle timeout set, nothing changes and no clock is read. |
-| `tls_set_idle_timeout(ctx, ms)` | (i64, i64) → i64 | 0 / `TLS_ERR_*` | An inactivity timeout (6.7.22), beside the deadline or alone: the handshake or a read / write that waits `ms` milliseconds with no byte moving ends exactly as at the deadline. It starts at each call and again whenever bytes move (libssl: whenever the socket becomes ready), so a slow live transfer is not cut. 0 clears it. While it or a deadline is set, the socket's own `SO_RCVTIMEO` / `SO_SNDTIMEO` do not apply. Returns as `tls_set_deadline` does (`ms` < 0: `TLS_ERR_INVALID_PARAM`). |
+| `tls_set_idle_timeout(ctx, ms)` | (i64, i64) → i64 | 0 / `TLS_ERR_*` | An inactivity timeout (6.7.22), beside the deadline or alone: the handshake or a read / write that waits `ms` milliseconds with no byte moving ends exactly as at the deadline. It starts at each call and again whenever bytes move (libssl: whenever the socket becomes ready), so a slow live transfer is not cut. What counts as movement for a read and for a write: "What the idle timeout counts" below. 0 clears it. While it or a deadline is set, the socket's own `SO_RCVTIMEO` / `SO_SNDTIMEO` do not apply. Returns as `tls_set_deadline` does (`ms` < 0: `TLS_ERR_INVALID_PARAM`). |
 | `tls_pending(ctx)` | (i64) → i64 | bytes / `TLS_ERR_*` | The plaintext already held, which the next `tls_read` returns without touching the socket (6.7.22). 0 when none is, and on a failed or closed connection; bytes in the socket's receive queue are not counted. `TLS_ERR_INVALID_PARAM` (ctx 0); on libssl `TLS_ERR_NOT_IMPLEMENTED` without `SSL_pending`. |
 
 On a bare native ctx (no shim) the same verbs are `tls_native_set_deadline(ctx, abs_ns)`,
@@ -499,6 +499,24 @@ On a bare native ctx (no shim) the same verbs are `tls_native_set_deadline(ctx, 
 | Native, agnos, a tagged socket | `sock_recv` / `sock_send` take the time left themselves; from agnos 1.57.13 `sock_send_dl#109` bounds each send (6.7.11). On an older kernel a send can overshoot by one stall (~8 s): the kernel waits for each segment's ACK inside the call and `sock_send#48` takes no time bound. |
 | Native, a custom transport (`tls_native_set_transport`), an agnos fd that is not a socket, a Windows HANDLE that is not a socket (a pipe, a file) | Checked BETWEEN calls only: a single call is bounded by the transport itself. |
 | libssl | Every `SSL_connect` / `SSL_accept` / `SSL_read` / `SSL_write` runs with the socket non-blocking, driven by `SSL_get_error`'s `WANT_READ` / `WANT_WRITE` and `fd_wait_ready`; the socket's status flags are restored after each call. |
+
+**What the idle timeout counts (6.8.1).** On a socket, on both backends:
+
+- **A read** counts the bytes that arrive. What an earlier write left in the send buffer is not counted: a response that
+  comes only once the peer has read a long upload needs an idle timeout longer than that takes.
+- **A write** counts the bytes that leave: the kernel takes some of it, or the socket's send queue shrinks because the
+  peer's side took some (Linux `SIOCOUTQ`, macOS `SO_NWRITE`, Windows 10 1703 and later `SIO_TCP_INFO`; fewer than 64
+  bytes, and one for each minute of the timeout, count as none, because they may be window probes). So a write to a peer
+  that keeps reading goes on however long the socket stays unwritable. Until 6.8.1 it ended when the socket was unwritable
+  for the timeout, which Linux reports until a third of the send buffer is free: a healthy upload failed.
+- **A silent peer** ends the write one to two timeouts after the last byte moved, because the queue is judged at the
+  end of each period. The deadline is not passed by it.
+- **What a sender cannot see.** A TCP receiver opens its window in steps, not at each read: a segment, or a large part of
+  its receive buffer (256 KiB on macOS's loopback). Nothing moves between two steps, so a peer so slow that one step takes
+  longer than the timeout counts as silent. A Unix socket's reader is seen each time it finishes a buffer of the
+  sender's, a pipe's at each read on Linux.
+- Where the system does not answer (an older Windows, wine, a seccomp filter that refuses `ioctl`), a write ends when the
+  socket was unwritable for the timeout and one more write finds no room.
 
 **Windows, native (6.6.14):** the default transport reads and writes a Winsock socket with
 `ws2_32` `recv` / `send` — it used `ReadFile` / `WriteFile`, which fail on a socket, so until
@@ -519,7 +537,8 @@ writer makes: on Linux a socket is written with `sendto(2)` (44 on x86_64, 206 o
 `write(2)` only for an fd that is not a socket), and on macOS each connection adds one
 `setsockopt(2)`. A seccomp allowlist around a native TLS writer must permit them — one that
 permits `write` but not `sendto` kills the process on its first record write. (A deadline adds
-`fcntl` and `poll`, as it has since 6.6.13; so does an idle timeout, 6.7.22.)
+`fcntl` and `poll`, as it has since 6.6.13; so does an idle timeout, 6.7.22, and a write that has to wait
+under one adds `ioctl` on Linux and `getsockopt` on macOS, 6.8.1.)
 
 #### SIGPIPE on the libssl backend (6.6.14)
 

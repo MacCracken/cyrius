@@ -1340,8 +1340,11 @@ fn tls_set_deadline(ctx, abs_ns): i64 {
 # tls_read / tls_write that waits `ms` milliseconds with no byte moving ends as at the deadline —
 # tls_read / tls_write return TLS_ERR_TIMEOUT, the *_complete verbs 0 — and it starts again whenever
 # bytes move, so a slow but live transfer goes on (a deadline re-armed per read would cut it). 0 clears
-# it; it may be changed between reads. Set it between the two staged-connect phases to bound the
-# handshake too. While it or a deadline is set the socket's own SO_RCVTIMEO / SO_SNDTIMEO do not apply.
+# it; it may be changed between reads. A read counts the bytes that arrive, a write the bytes that leave: a peer
+# that stops reading ends a write one to two periods after the last byte moved, and one that reads so slowly
+# that its TCP window opens less often than every `ms` counts as silent (the contract, "Deadline"). Set it
+# between the two staged-connect phases to bound the handshake too. While it or a deadline is set the
+# socket's own SO_RCVTIMEO / SO_SNDTIMEO do not apply.
 # Native backend: tls_native_set_idle_timeout. libssl backend: kept at shim +40, applied by the
 # deadline's loop (_tls_ssl_io), which counts a socket that became ready as bytes moving. Returns 0,
 # TLS_ERR_INVALID_PARAM (ctx 0, ms < 0), TLS_ERR_WRONG_THREAD, or TLS_ERR_NOT_IMPLEMENTED on a libssl
@@ -1872,6 +1875,27 @@ fn _tls_sigpipe_release(sp): i64 {
     return 0;
 }
 
+# How much of what was written to `sock` the peer's side has taken, as a number that only rises (the native
+# _tn_sent_mark, written here because a libssl-only build has no native stack): SIOCOUTQ, or FIONREAD for a pipe.
+# -1 where neither answers. Linux x86_64 only, as the libssl backend. CHANGELOG [6.8.1]
+fn _tls_ssl_sent_mark(sock): i64 {
+    var v[8];
+    store64(&v, 0);
+    if (sys_ioctl(sock, 0x5411, &v) < 0) {
+        if (sys_ioctl(sock, 0x541B, &v) < 0) { return 0 - 1; }
+    }
+    return 0x100000000 - (load32(&v) & 0xFFFFFFFF);
+}
+
+# 1 when at least 64 bytes, and one more for each minute of the idle timeout `ms`, left the socket's queue
+# between the marks `from` and `to` (the native _tn_queue_moved: less may be window probes, which some peers'
+# kernels take though nobody reads), else 0. CHANGELOG [6.8.1]
+fn _tls_ssl_queue_moved(from, to, ms): i64 {
+    if (from < 0 || to < 0) { return 0; }
+    if (to - from < 64 + ms / 60000) { return 0; }
+    return 1;
+}
+
 # The libssl backend under a deadline (shim +24, tls_set_deadline) or an idle timeout (shim +40,
 # tls_set_idle_timeout, 6.7.22; it starts again each time the socket becomes ready): one SSL_connect / SSL_accept /
 # SSL_read / SSL_write (`op`) with the socket non-blocking for the call. libssl then answers
@@ -1884,8 +1908,12 @@ fn _tls_sigpipe_release(sp): i64 {
 # socket cannot be made non-blocking or waited on. tls_read / tls_write return it as is;
 # _tls_libssl_complete records a CONNECT / ACCEPT failure from it (6.6.16: it used to collapse
 # those two to 1 / 0 here, and the failure's code was lost).
-# Each wait's bounds are taken after the call, not before it: a long SSL_write used to be followed by a wait of
-# the time that was left when it began, past the deadline. CHANGELOG [6.8.1]
+# An idle period that ends in WANT_WRITE is a timeout only when nothing left the socket's queue in it
+# (_tls_ssl_queue_moved) and one more call still wants to write, as in the native _tn_nb_write_all: Linux calls a
+# socket writable only once a third of its send buffer is free, so an upload to a peer that read all the time ended
+# here. And each wait's bounds are taken after the call, not before it: a long SSL_write used to be followed by
+# a wait of the time that was left when it began, past the deadline.
+# Issue 2026-12-22-tls-idle-timeout-ends-a-live-write; CHANGELOG [6.8.1]
 # ⛔ 6.6.13 (CYRIUS-2026-0017) — WHY. The libssl calls ran on the caller's blocking socket: a peer, or
 # anyone on the path, holding back the next byte held the thread for ever, and the shim had no
 # deadline to give. Issue 2026-10-01-tls-native-no-deadline; CHANGELOG [6.6.13].
@@ -1896,6 +1924,8 @@ fn _tls_ssl_io(ctx, op, buf, n): i64 {
     var dl = load64(ctx + 24);
     var lim = 0;
     var fresh = 1;                                      # 1: bytes moved, so the next wait starts a new period
+    var mark = 0 - 1;                                   # the send queue when the period started
+    var last = 0;                                       # 1: the period ended and nothing left the queue
     var res = TLS_ERR_IO;
     var saved = 0 - 1;
     if (_fn_SSL_get_error != 0) { saved = fd_set_nonblocking(sock); }
@@ -1918,16 +1948,31 @@ fn _tls_ssl_io(ctx, op, buf, n): i64 {
                 if (e == 2 || e == 3) {                 # SSL_ERROR_WANT_READ / _WANT_WRITE
                     var ww = 0;
                     if (e == 3) { ww = 1; }
-                    if (fresh == 1) { lim = _tls_ssl_bound(ctx); fresh = 0; }
-                    var ms = (lim - clock_now_ns() + 999999) / 1000000;
-                    if (ms < 0) { ms = 0; }
-                    if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
-                    var w = fd_wait_ready(sock, ww, ms);
-                    if (w < 0) {
-                        if (w != 0 - 4) { res = TLS_ERR_IO; more = 0; }
+                    if (last == 1 && ww == 1) {
+                        res = TLS_ERR_TIMEOUT;
+                        more = 0;
+                    } else {
+                        if (fresh == 1 || last == 1) {  # (a last call that wants to READ now has written)
+                            lim = _tls_ssl_bound(ctx);
+                            if (idle != 0) { mark = _tls_ssl_sent_mark(sock); }
+                            fresh = 0;
+                            last = 0;
+                        }
+                        var ms = (lim - clock_now_ns() + 999999) / 1000000;
+                        if (ms < 0) { ms = 0; }
+                        if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
+                        var w = fd_wait_ready(sock, ww, ms);
+                        if (w < 0) {
+                            if (w != 0 - 4) { res = TLS_ERR_IO; more = 0; }
+                        }
+                        if (w == 1 && idle != 0) { fresh = 1; }     # bytes to move: idle starts again
+                        # The idle period ended (the deadline is judged above).
+                        if (w == 0 && idle != 0 && clock_now_ns() >= lim) {
+                            if (ww == 0) { res = TLS_ERR_TIMEOUT; more = 0; }
+                            elif (_tls_ssl_queue_moved(mark, _tls_ssl_sent_mark(sock), idle) == 1) { fresh = 1; }
+                            else { last = 1; }
+                        }
                     }
-                    if (w == 1 && idle != 0) { fresh = 1; }     # bytes to move: idle starts again
-                    if (w == 0 && clock_now_ns() >= lim) { res = TLS_ERR_TIMEOUT; more = 0; }
                 } else {
                     res = _tls_ssl_io_ret(ssl, r);
                     more = 0;

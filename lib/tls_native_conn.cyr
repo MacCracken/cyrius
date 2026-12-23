@@ -717,10 +717,15 @@ fn tls_native_set_deadline(ctx, abs_ns): i64 {
 # waits `ms` milliseconds with no byte moving fails with TLS_ERR_TIMEOUT and the ctx fails with it, as
 # at the deadline. It starts at each call and again whenever bytes move, so a slow but live transfer
 # goes on. 0 (the default) clears it. It works beside the deadline — whichever comes first ends the
-# call — or alone, and may be changed between reads. It bounds by transport as the deadline does
-# (tls_native_set_deadline): a custom transport, and a Windows HANDLE that is not a socket, only
-# between calls; on agnos a tagged socket's write re-arms at the end of a window in which bytes moved,
-# so a stall there ends within two of them. While it or a deadline is set, the socket's own
+# call — or alone, and may be changed between reads.
+#   - A READ counts the bytes that arrive.
+#   - A WRITE counts the bytes that leave: the kernel took some of it, or its send queue shrank because the
+#     peer's side took some (_tn_sent_mark). That is judged when the period ends, so a peer that stops reading
+#     ends the write one to two periods after the last byte moved. TCP opens a receiver's window in steps, not
+#     per read (a segment, up to a large part of the peer's receive buffer): a peer so slow that one step takes
+#     longer than `ms` cannot be told from a silent one.
+# It bounds by transport as the deadline does (tls_native_set_deadline): a custom transport, and a Windows
+# HANDLE that is not a socket, only between calls. While it or a deadline is set, the socket's own
 # SO_RCVTIMEO / SO_SNDTIMEO do not apply. Returns TLS_OK, or TLS_ERR_INVALID_PARAM for ctx 0 or ms < 0.
 # ⛔ 6.7.22 — WHY. The deadline was the only bound, and it switched the socket's own timeouts off: a
 # client under a request deadline could not say "give up after 5 s of silence" — a peer that stopped
@@ -1146,13 +1151,65 @@ fn _tn_nb_off(fd, saved): i64 {
     #endif
 }
 
+# How much of what was written to `fd` the peer's side has taken, as a number that only rises: of two marks with
+# no write between them, the later is the greater by the bytes that left the send queue. -1 where the system
+# does not say (wine; an fd that has no queue), always on agnos, whose write does not come here.
+#   Linux    SIOCOUTQ (the TIOCOUTQ number), the bytes not acknowledged yet; a pipe has only FIONREAD, the bytes
+#            its reader has not read
+#   macOS    SO_NWRITE (SOL_SOCKET 0xFFFF, 0x1024), the bytes in the send buffer
+#   Windows  SIO_TCP_INFO, version 0 (88 bytes): BytesOut - BytesInFlight - BytesRetrans. BytesOut alone rises
+#            with every retransmission to a peer that is gone
+# CHANGELOG [6.8.1]
+fn _tn_sent_mark(fd): i64 {
+    var v[8];
+    store64(&v, 0);
+    #ifdef CYRIUS_TARGET_LINUX
+    if (sys_ioctl(fd, 0x5411, &v) < 0) {
+        if (sys_ioctl(fd, 0x541B, &v) < 0) { return 0 - 1; }
+    }
+    return 0x100000000 - (load32(&v) & 0xFFFFFFFF);
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    var vl[8];
+    store64(&vl, 4);
+    if (syscall(55, fd, 0xFFFF, 0x1024, &v, &vl) < 0) { return 0 - 1; }      # getsockopt
+    return 0x100000000 - (load32(&v) & 0xFFFFFFFF);
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    if (_win_fd_aliases(fd) == 1) { return 0 - 1; }                          # never a descriptor (6.7.16)
+    var ti[88];
+    var tl[8];
+    store64(&tl, 0);
+    if ((syscall(0xF027, fd, 0xD8000027, &v, 4, &ti, 88, &tl, 0, 0) & 0xFFFFFFFF) != 0) { return 0 - 1; }   # WSAIoctl
+    if ((load64(&tl) & 0xFFFFFFFF) < 88) { return 0 - 1; }
+    return load64(&ti + 48) - (load32(&ti + 28) & 0xFFFFFFFF) - (load32(&ti + 68) & 0xFFFFFFFF);
+    #endif
+    return 0 - 1;
+}
+
+# 1 when the queue moved between the marks `from` and `to` (_tn_sent_mark) over an idle period of `idle` ns, else
+# 0, as where either is unknown. A sender whose peer's window is closed probes it with one byte, at most once a
+# minute after the first few, and a Windows peer's kernel TAKES that byte though nobody reads: so the least
+# that counts is 64 bytes and one more for each minute. A window that really opens moves a segment. CHANGELOG [6.8.1]
+fn _tn_queue_moved(from, to, idle): i64 {
+    if (from < 0 || to < 0) { return 0; }
+    if (to - from < 64 + idle / 60000000000) { return 0; }
+    return 1;
+}
+
 # The default transport's bounded write (Linux, macOS, Windows), under the deadline `dl` and the idle
 # timeout `idle` (ns), either 0 for none: the fd is non-blocking
 # for the duration — a write either moves bytes or answers would-block, which waits for
 # writability with the time left — and it is restored on every exit (_tn_nb_off). The clock is
 # re-checked after each partial write too, so a peer that reads a trickle cannot stretch the call
-# past the deadline; each one starts the idle timeout again. _TN_NB_NOT_SOCK for a Windows HANDLE that
-# is not a socket.
+# past the deadline; each one starts the idle timeout again. An idle period that ends without the fd becoming
+# writable is a timeout only when nothing left the send queue in it (_tn_queue_moved) and one more
+# write finds no room either. _TN_NB_NOT_SOCK for a Windows HANDLE that is not a socket.
+# ⛔ 6.8.1 — WHY. "Not writable for `idle`" was taken for "no byte moved for `idle`". Linux calls a socket writable
+# only once a third of its send buffer is free (a Unix socket: three quarters), and Windows once a whole earlier send
+# is gone, so an upload to a peer that read all the time failed TLS_ERR_TIMEOUT when that took longer than the
+# timeout. One more write is not enough: Windows takes none until then, nor Linux under TCP_NOTSENT_LOWAT.
+# Issue 2026-12-22-tls-idle-timeout-ends-a-live-write; CHANGELOG [6.8.1]
 fn _tn_nb_write_all(fd, buf, len, dl, idle): i64 {
     var saved = _tn_nb_on(fd);
     if (saved < 0) {
@@ -1163,22 +1220,37 @@ fn _tn_nb_write_all(fd, buf, len, dl, idle): i64 {
     var sent = 0;
     var more = 1;
     var lim = _tn_bound(dl, idle);
+    var mark = 0 - 1;                                # the send queue at this idle period's first would-block
+    var last = 0;                                    # 1: the period ended and nothing left the queue
     while (more == 1) {
         var w = _tn_os_write(fd, buf + sent, len - sent);
         if (w > 0) {
             sent = sent + w;
+            mark = 0 - 1;
+            last = 0;
             if (idle != 0 && sent < len) { lim = _tn_bound(dl, idle); }
             if (sent >= len) { more = 0; }
             elif (clock_now_ns() >= lim) { res = TLS_ERR_TIMEOUT; more = 0; }
         } else {
             var again = 0;
             if (w == 0 - _tn_eagain()) { again = 1; }
-            if (w == 0 - 4) { again = 1; }                   # EINTR
+            if (w == 0 - 4) { again = 2; }                   # EINTR: no answer about room
             if (again == 0) { res = TLS_ERR_IO; more = 0; }
+            elif (again == 1 && last == 1) { res = TLS_ERR_TIMEOUT; more = 0; }
             else {
+                if (idle != 0 && mark < 0) { mark = _tn_sent_mark(fd); }
                 var wr = _tn_wait(fd, 1, lim);
-                if (wr == 0) { res = TLS_ERR_TIMEOUT; more = 0; }
-                elif (wr < 0) { res = TLS_ERR_IO; more = 0; }
+                if (wr < 0) { res = TLS_ERR_IO; more = 0; }
+                elif (wr == 0) {
+                    if (dl != 0 && clock_now_ns() >= dl) { res = TLS_ERR_TIMEOUT; more = 0; }
+                    else {
+                        var now = _tn_sent_mark(fd);
+                        if (_tn_queue_moved(mark, now, idle) == 1) {
+                            mark = now;
+                            lim = _tn_bound(dl, idle);
+                        } else { last = 1; }
+                    }
+                }
             }
         }
     }
