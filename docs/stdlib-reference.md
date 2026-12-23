@@ -18,7 +18,7 @@ Memory and string operations on null-terminated C strings.
 |----------|-----------|-------------|
 | `strlen` | `strlen(s) → len` | Length of null-terminated string. Reads whole 8-aligned words, the one holding `s` first (its bytes before `s` masked), so the cost does not depend on `s`'s offset mod 8; every word read holds a byte of the string, so it never crosses a page (6.7.21) |
 | `streq` | `streq(a, b) → 0/1` | Compare two strings for equality. One pass, eight bytes a step, stopping at the first difference or NUL (6.7.21; was strlen twice then memeq); no read crosses into a page past either string |
-| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). The first bytes alone, then eight bytes a compare (6.7.21); like the byte loop it replaced it reads no page beyond the first differing byte's: `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe (aarch64: aligned loads only, so it runs with the MMU off) |
+| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). The first bytes alone, then eight bytes a compare (6.7.21); like the byte loop it replaced it reads no page beyond the first differing byte's: `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe (aarch64 and riscv64: aligned loads only, so it runs with aarch64's MMU off) |
 | `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |
 | `memmove` | `memmove(dst, src, n) → dst` | Copy n bytes, correct for any overlap (6.7.19) |
 | `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
@@ -378,7 +378,7 @@ CLI argument parsing. On Linux `args_init()` copies the arguments from the proce
 
 ### fnptr.cyr
 
-Indirect function calls — an inline-assembly body per native target, `callptr` on cx.
+Indirect function calls — an inline-assembly body on x86_64 and aarch64, `callptr` on riscv64 and cx.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -883,7 +883,7 @@ instead of overflowing the request buffer (CYRIUS-2026-0010).
 
 ### dynlib.cyr
 
-Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, agnos and Windows
+Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, riscv64, agnos and Windows
 `dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall — on Windows the loader's body is compiled out,
 so a PE build that links the file warns at nothing (6.7.20).
 
@@ -1370,7 +1370,7 @@ an uncontended lock/unlock pair went **392 ns → 48 ns** (against ~7 ns for a b
 `atomic_cas`), and that tax compounded through every lock-guarded structure in
 the stdlib. On x86_64 the `lock cmpxchg` is the barrier and no `mfence` stands beside
 it (Windows since 6.7.21, Linux and macOS since 6.8.0): **44 ns → 8 ns** on a Ryzen 7
-5800H. aarch64 keeps its explicit fences.
+5800H. Every other architecture (aarch64, riscv64) keeps its explicit fences.
 
 ### async.cyr
 
