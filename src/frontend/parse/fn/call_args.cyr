@@ -102,6 +102,7 @@ fn _fn_src_name(S, fi, noff): i64 {
 fn _cur_fn_src(S): i64 {
     var fi = _cur_fn_ix;
     var nm = L64(_fnt_names + fi * 8);
+    if (_gk_on == 1) { if (STREQ(S, nm, _gk_mn) == 1) { return _gk_cfn; } }   # 6.8.1: a never-called generic's check
     if (_inst_base_fi >= 0) { if (_gen_inst_of(S, fi, _inst_base_fi) == 1) {
             return _fsn_spell(S, nm, GFMETH(S, _inst_base_fi), _inst_conc0, _inst_conc1);
         } }

@@ -304,7 +304,8 @@ refused sz_known_plus  "${FN}    return sizeof(i64 + 1);\n}\nsyscall(60, f());\n
 # lint`'s pre-pass) and the read of a never-called stub's body (`_unp_run`, which runs as it) refuse no name, so the
 # skip erased the operand's only error: a never-called stub's `sizeof(h + h)` compiled (rc 0, base said "expected
 # ')'"), and --syntax-only passed `sizeof(h + h)` / `sizeof(Foo + 1)` / `sizeof(p.x)`. Both RED on 2861ae799.
-refused sz_value_stub  "struct H { z: i64; }\nfn gg<T>(h: T): i64 { var k = sizeof(h + h); return h.z + k; }\nfn main(): i64 { return 42; }\nsyscall(60, main());\n" "expected ')', got '+'"
+# 6.8.1 (D4): the stub's body is checked, so without --syntax-only it says a plain fn's words.
+refused sz_value_stub  "struct H { z: i64; }\nfn gg<T>(h: T): i64 { var k = sizeof(h + h); return h.z + k; }\nfn main(): i64 { return 42; }\nsyscall(60, main());\n" "unknown type 'h' in sizeof"
 for sx in sz_value_plus:+ sz_value_field:. sz_value_stub:+; do
     rows=$((rows + 1))
     r=${sx%%:*}

@@ -10654,7 +10654,31 @@ instance, its type being `T`'s) — and so is a name undefined in
 every instance, one that does not depend on `T` (`return zz;` is *undefined variable 'zz'*, as in a plain fn nothing
 calls; not under `--syntax-only`, where a name is a sibling file's — the agent default D110, 2026-10-22). A global
 declared after the first top-level statement, below the generic, is in scope there, as it is in an instance a call
-below that declaration mints (a plain fn above it refuses the name); nothing else in it is judged. Through 6.7.16 such a body compiled unread.
+below that declaration mints (a plain fn above it refuses the name). Through 6.7.16 such a body compiled unread, and through 6.8.0 nothing else in it
+was judged.
+
+**A body no call instantiates reports every error a plain fn's would** (6.8.1, the user's D4, 2026-12-22), as long as it
+is one whatever `T` is: a type error (`var l: P3 = GL; l += GL;` is *compound assignment to struct 'l' is refused*), a
+call's argument count, an unknown field of a struct the body names, a `bool` given a number, a mismatched `return` — in a
+plain fn's words, at a plain fn's place, once. Beside a value of `T` the rest of the statement is still judged:
+`x.show(two(1))`, `if (x.a > two(1))`, `var y: T = two(1);` and `P3 { x.a, 2, 3, 4 }` each report. A struct that carries
+`T` is judged as a struct: with `b: Box<T>`, `b.nope`, a wrong value for a field declared without `T`, `if (b)` and
+`var i: i64 = b;` are refused, `b.v` is `T`'s. What an instance could satisfy is not refused — any use of a `T` value
+itself (`x.a`, `x.m(..)`, `x + 1`, `*p` of a `p: *T`), passing one anywhere, a bound on it: each instance judges those.
+The same goes for a generic method, and for a trait default no impl inherits (there `self` is what is not known). Such a
+body needs its includes like any other: a closure with captures in it wants `lib/alloc.cyr`.
+
+```
+struct P3 { x; y; z; }
+var GL: P3 = P3 { 7, 8, 9 };
+fn two(a: i64, b: i64): i64 { return a + b; }
+fn g<T>(x: T): i64 {
+    x.show(two(1));          # refused: 'two' expects 2 arguments, got 1
+    var l: P3 = GL;
+    l.nope = x.a;            # refused: unknown field 'nope' on struct 'P3'
+    return x.b;              # nothing said: an instance may have it
+}
+```
 
 ```
 struct Pt { x; y; }

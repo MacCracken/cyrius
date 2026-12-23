@@ -1834,6 +1834,8 @@ fn _dl_pw_say(S, k): i64 {
 # instance minted, MUTED (`_ew_mute`) — only a syntax error is said (ERR's `unexpected ..`, ERR_EXPECT's `expected ..`:
 # `_unp_say`), never a refusal about an instance that does not exist. One said refuses the build: the image dropped
 # (its length 0), `_had_error` set. CHANGELOG [6.7.17]
+# 6.8.1 (the user's D4): and checked for the errors every instance has (`_gk_run`, parse/fn/stub_check.cyr), which says
+# both, in source order.
 var _unp_fx = 0 - 1;   # the fn entry a read's body is parsed as (`$unp`, never defined)
 fn _unp_rec(S, kind, fi, op, bt, ft): i64 {
     if (_unp_on == 1) { return 0; }
@@ -1861,11 +1863,13 @@ fn _unp_in(v, x): i64 {
     return 0;
 }
 # 1 = recorded body `i` was never parsed and is not an earlier entry's (an inherited generic default records its base
-# once per impl).
+# once per impl). Asked of each in turn: a body past every earlier one's token is no repeat (`_unp_hi`).
+var _unp_hi = 0 - 1;
 fn _unp_due(i): i64 {
     var b = i * 5;
     var bt = vec_get(_unp_v, b + 3);
     var j = 0;
+    if (bt > _unp_hi) { j = i; _unp_hi = bt; }
     while (j < i) {
         if (vec_get(_unp_v, j * 5 + 3) == bt) { return 0; }
         j = j + 1;
@@ -1876,32 +1880,7 @@ fn _unp_due(i): i64 {
 fn _unp_run(S): i64 {
     _eb_end();   # 6.7.17: the parse window ended by now (`_dl_pw_fin`); every fork calls this after its parse
     if (_unp_v == 0) { return 0; }
-    var ol = L64(S + 0x1903F8);
-    var he = _had_error;
-    var so = _syntax_only;
-    var gv = GVCNT(S);
-    _unp_names = 1 - so;   # 6.7.17 (D110): an undefined name too, as a never-called plain fn's
-    _syntax_only = 1;
-    _ir_enabled = 0;
-    _ew_mute = 1;
-    var n = vec_len(_unp_v) / 5;
-    var i = 0;
-    while (i < n) {
-        if (_unp_due(i) == 1) { _unp_probe(S, i * 5); }
-        i = i + 1;
-    }
-    _ew_mute = 0;
-    _ew_say = 0;
-    _unp_names = 0;
-    _syntax_only = so;
-    SVCNT(S, gv);
-    _had_error = he;
-    S64(S + 0x1903F8, ol);
-    if (_unp_said > 0) {
-        _had_error = 1;
-        S64(S + 0x1903F8, 0);
-    }
-    return 0;
+    return _gk_run(S);
 }
 fn _unp_probe(S, b): i64 {
     var fi = vec_get(_unp_v, b + 1);
@@ -4893,6 +4872,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # (flag 2048) — pass 1 left the LAST definition's start, so an instance minted between the
     # definitions is minted from the one that wins, not from the body in hand.
     if (_gtp != 0) { if ((GFLG(S, fi) & 2048) == 0) { SFDS(S, fi, _defstart_ti + 1); } }
+    if (_gk_on == 1) { SFDS(S, fi, _defstart_ti + 1); }   # 6.8.1 (D4): a checked copy: no prescan read it
     if (_gtp != 0) { if (_inst_name == 0) { _bnd_fn_record(S, fi, _gtp, _gen_def_open(S, fi)); } }   # 6.7.1 (C3): once (pass 1 did)
     # v6.5.0 Phase 1 (public/private): stamp this fn's ORIGIN FILE, derived from the
     # line of its `fn` keyword via the file map the preprocessor already builds for
@@ -5675,9 +5655,11 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # CHANGELOG [6.6.5]
     var bp_x86 = 0;
     if (_AARCH64_BACKEND == 0 && _TARGET_CX == 0) { bp_x86 = 1; }
-    if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
-    _fn_lase(S, fn_start, bp_x86);
-    _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
+    if (_gk_on == 0) {   # 6.8.1 (D4): a checked copy's code is dropped (parse/fn/stub_check.cyr)
+        if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
+        _fn_lase(S, fn_start, bp_x86);
+        _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
+    }
     # 6.8.0 — Win64: the float class's callee saves, in a save area below the locals (parse/fn/body_pass.cyr
     # `_fr_saves_fix`): the frame grows by their bytes. CHANGELOG [6.8.0]
     var fr_save = _fr_saves_fix(S, _fn_frame_bytes(S));
@@ -6582,7 +6564,7 @@ fn _gs_dref_at(S, a0): i64 {
 var _rbs_r = 0 - 1;   # the report token, -1 = none
 var _rbs_nm = 0;      # the rebound name
 var _rbs_kd = 0;      # 1 a field read, 2 a field store, 3 a method call, 4 (6.8.0) a field after `(*x)`
-var _rbs_lo = 0;      # 6.8.0: the use's first token and its statement's last (`_unp_hush`)
+var _rbs_lo = 0;      # 6.8.0: the use's first token and its statement's last (`_unp_hv_add`)
 var _rbs_hi = 0;
 fn _rbs_begin(S, fi): i64 {
     _rbs_r = 0 - 1;
@@ -6717,7 +6699,7 @@ fn _rbs_tok(S): i64 {
         ERR_IDENT(S, m, _rbs_nm, "; a '.field' assignment needs its struct declaration (missing include?)", 0 - 1);
     } else { ERR_IDENT(S, m, _rbs_nm, "; a '.field' access needs its struct declaration (missing include?)", 0 - 1); }
     _panic = pv;   # the skip steps on; nothing after the base is latched by it
-    _unp_hv_add(_rbs_lo, _rbs_hi);   # 6.8.0: the body's read after the image says nothing more there (`_unp_hush`)
+    _unp_hv_add(_rbs_lo, _rbs_hi);   # 6.8.0: the body's read after the image says nothing more there (`_gk_dup`)
     return 0;
 }
 # 1 = the carrier the name at token a reads has an entry for the struct named `gn` at `slot` (a `**G` one's 256 + slot
@@ -7098,7 +7080,7 @@ fn _tpl_err(S, k): i64 {
 # put back.
 var _tpl_sv = 0;
 fn _tpl_beg(S, k): i64 {
-    if (_inst_name != 0) { return 0; }
+    if (_inst_name != 0) { if (_gk_on == 0) { return 0; } }   # 6.8.1 (D4): a checked copy has no base's report
     if (_panic == 1) { return 0; }
     _err_n = _err_n + 1;
     if (_tn_once(S, k) == 0) { return 0; }

@@ -629,7 +629,7 @@ fn _pd_place(S, a, ie): i64 {
 fn _pd_err(S, a, ie, e): i64 {
     var m = ": an assignment's destination is not parenthesised - write `";
     if (_err_once(S, (m * 31 + 61) * 8 + 4) == 0) { return 0; }
-    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: said by a never-parsed body's read
+    _unp_syn_say();   # 6.8.0: said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     PRSTR(m);

@@ -58,9 +58,9 @@
 #      `_deref_inl_tok`); I2b-I2j a by-value parameter, an inline global, a closure's captured copy, a struct-typed field,
 #      a call's result, `**p`, an 8-byte struct, a generic's and an operator's result; I3 the declaration zone; I4 a
 #      generic's `*v` at two struct instances, once. Each RED before (compiled, or refused in other words). IK1 `*(&t)`,
-#      `*p` of a `*P3`, `*q` of a handle, `*a` of an untyped word (a regression row); IK2 a never-called generic's body
-#      and IK3 `--syntax-only` are not judged by type, as 6.7.17's D111 is not (regression rows). I5 `**(&t)` of an
-#      inline P3 / `Str` t is `*t`, refused at its `*` (the review's MF5 sibling: it compiled, 139).
+#      `*p` of a `*P3`, `*q` of a handle, `*a` of an untyped word (a regression row); IK3 `--syntax-only` is not
+#      judged by type, as 6.7.17's D111 is not (a regression row); IK2 a never-called generic's body is, since 6.8.1.
+#      I5 `**(&t)` of an inline P3 / `Str` t is `*t`, refused at its `*` (the review's MF5 sibling: it compiled, 139).
 #   P  (a24, AGENT DEFAULT, the coordinator's, 2026-12-21) `*p` of a `*S` — and `*q` of an S handle, and `**pp` of a
 #      `**S` — into a `*S` slot is p, the record's address, for every struct: 6.7.16's D73 (the user's, for `*Str`)
 #      applied to its class, as `var h: *P3 = l;` takes `&l`. The slot's arm asks `_psv_vdx` (decl/struct_copy.cyr):
@@ -671,7 +671,7 @@ isrc IK1 'fn main(): i64 { alloc_init();
 runs IK1 42 "*(&t) is t, *p of a *P3, *q of a handle (sz(*q) too), *a of an untyped word are no inline value (a regression row)"
 isrc IK2 'fn g<T>(v: T): i64 { var t: P3 = P3 { 1, 2, 3 }; var x = *t; return v.x + x; }
 fn main(): i64 { return 42; }'
-runs IK2 42 "a never-called generic's body is not judged by type here, as D111 is not (a regression row)"
+refused IK2 "12:58: $IDX 't': it is an inline struct value (struct 'P3')" "in a never-called generic too (6.8.1, D4: it compiled)"
 rows=$((rows + 1))
 if "$CC" --syntax-only < "$T/I0.cyr" > /dev/null 2> "$T/IK3.err" && ! grep -q '^error' "$T/IK3.err"; then
     ok "IK3 --syntax-only does not judge *t by type, as D111 is not (a regression row)"

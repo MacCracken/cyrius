@@ -517,6 +517,7 @@ fn _mret_ret_check(S, st): i64 {
 # the fn being parsed. CHANGELOG [6.7.16]
 fn _mret_fn(S): i64 {
     if (_inst_base_fi < 0) { return _cur_fn_ix; }
+    if (_inst_base_fi == _unp_fx) { return _cur_fn_ix; }   # 6.8.1 (D4): a trait default's check has no base's arm
     if (_gen_inst_of(S, _cur_fn_ix, _inst_base_fi) == 0) { return _cur_fn_ix; }   # a closure in the instance's body
     return _inst_base_fi;
 }

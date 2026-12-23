@@ -459,6 +459,23 @@ fn _tn_once(S, ti): i64 {
     store8(_tn_seen + ti, 1);
     return 1;
 }
+# The table holds tokens [0, n): those appended since it was made too (6.8.1: a never-called generic's copy).
+fn _tn_grow(n): i64 {
+    if (_tn_seen == 0 || n <= _tn_seen_n) { return 0; }
+    n = n * 2;
+    var p = alloc(n);
+    if (p == 0) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var c = 0;
+        if (i < _tn_seen_n) { c = load8(_tn_seen + i); }
+        store8(p + i, c);
+        i = i + 1;
+    }
+    _tn_seen = p;
+    _tn_seen_n = n;
+    return 0;
+}
 # 1 = token `ti` was reported already (`_tn_once`), without marking it. CHANGELOG [6.7.13]
 fn _tn_seen_at(S, ti): i64 {
     if (_tn_seen == 0) { return 0; }

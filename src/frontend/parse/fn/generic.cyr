@@ -2709,26 +2709,9 @@ fn _fnst_tab_restore(S, b): i64 {
 # the bite-4 consults substitute, patch returns + epilogue + frame, `EPATCH` the jump,
 # restore. Returns the specialized fi, or -2 for the not-yet-handled pc>0 case (the
 # caller errors). pc=0 only this bite (param re-emission is the follow-on).
-fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
-    if (_gu_noinst == 1) { _gu_miss = 1; return 0 - 4; }   # 6.7.16: never at the zone sweep (`_gu_tp`)
-    if (_unp_on == 1) { return 0 - 4; }   # 6.7.17: never in a never-parsed body's read (`_unp_run`): no instance is
-    # A STRUCT type argument re-emits the body with T bound to the struct sid, so a `T`
-    # parameter is a by-value struct parameter and `p.x` resolves (v6.3.39, one parameter).
-    # 6.7.1 (C3): on a two-parameter generic too — a struct as either argument, or both
-    # (`g<Pt, i64>`, `g(5, p)`, `g(p, q)`). The refusal that stood here (-3) called the
-    # combination "unproven"; nothing in the instance path depends on which slot holds the
-    # struct, and tests/tcyr/crossos/generic_two_param_struct.tcyr now proves every call path
-    # on every backend. CHANGELOG [6.7.1]
-    # 6.7.1 (C3): every instance satisfies the generic's bounds — refused (once per pair of types)
-    # before anything is minted; -4 = refused and reported.
-    if (GFBND(S, base_fi) != 0) { if (_bnd_check_fn(S, base_fi, conc0, conc1) == 1) { return 0 - 4; } }
-    var base_noff = L64(_fnt_names + base_fi * 8);
-    var mangled = _mint_generic_name(S, base_noff, conc0, conc1);
-    var spec = FINDFN(S, mangled);
-    if (spec >= 0) { return spec; }                 # dedup hit
-    var defstart = GFDS(S, base_fi);
-    if (defstart == 0) { return 0 - 2; }            # 0 = no recorded def-start
-    defstart = defstart - 1;                        # stored +1 (token index 0 is valid)
+# The definition whose `fn` is token `defstart`, parsed as `base_fi`'s instance `mangled` at the types (conc0, conc1): the
+# instance's body, or (6.8.1, D4) the copy of a never-called generic's (parse/fn/stub_check.cyr).
+fn _inst_parse(S, base_fi, mangled, conc0, conc1, defstart): i64 {
     # --- save the ENCLOSING fn's state (the fn currently being emitted) ---
     # 6.6.7 — ALL of it, through the shared snapshot (parse/state.cyr `_fnst_save`) plus the
     # compaction tables. The hand-kept list here saved rp_vec by LENGTH while the nested
@@ -2746,7 +2729,8 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
     # to the concretes — full fidelity (params, struct args, masks) for free. ---
     var jmp = EJMP0(S);
     var jt_snap = _jt_snapshot(S);   # v6.3.35: save enclosing fn's jump targets (PARSE_FN_DEF resets them)
-    var tab = _fnst_tab_save(S);
+    var tab = 0;
+    if (mangled != _gk_mn) { tab = _fnst_tab_save(S); }   # 6.8.1 (D4): no fn is around a checked copy
     var st = _fnst_save(S);
     STI(S, defstart);
     var sv_ibf = _inst_base_fi;
@@ -2785,7 +2769,7 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
     _inst_conc1 = sv_ic1;
     # --- restore the enclosing fn's state ---
     _fnst_restore(S, st);
-    _fnst_tab_restore(S, tab);
+    if (tab != 0) { _fnst_tab_restore(S, tab); }
     _jt_merge(S, jt_snap, jmp);      # v6.3.35: restore enclosing targets; 6.7.16: the instance's range, not its targets
     EPATCH(S, jmp);
     # The instance is emitted INLINE in the enclosing fn's code range (jumped over),
@@ -2795,8 +2779,32 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
     _cl_restore_locals(S, locsnap, sv_flc);
     _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;
     STI(S, sv_ti);
+    return 0;
+}
+fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
+    if (_gu_noinst == 1) { _gu_miss = 1; return 0 - 4; }   # 6.7.16: never at the zone sweep (`_gu_tp`)
+    if (_unp_on == 1) { return 0 - 4; }   # 6.7.17: never in a never-parsed body's read (`_unp_run`): no instance is
+    # A STRUCT type argument re-emits the body with T bound to the struct sid, so a `T`
+    # parameter is a by-value struct parameter and `p.x` resolves (v6.3.39, one parameter).
+    # 6.7.1 (C3): on a two-parameter generic too — a struct as either argument, or both
+    # (`g<Pt, i64>`, `g(5, p)`, `g(p, q)`). The refusal that stood here (-3) called the
+    # combination "unproven"; nothing in the instance path depends on which slot holds the
+    # struct, and tests/tcyr/crossos/generic_two_param_struct.tcyr now proves every call path
+    # on every backend. CHANGELOG [6.7.1]
+    # 6.7.1 (C3): every instance satisfies the generic's bounds — refused (once per pair of types)
+    # before anything is minted; -4 = refused and reported.
+    if (GFBND(S, base_fi) != 0) { if (_bnd_check_fn(S, base_fi, conc0, conc1) == 1) { return 0 - 4; } }
+    var base_noff = L64(_fnt_names + base_fi * 8);
+    var mangled = _mint_generic_name(S, base_noff, conc0, conc1);
+    if (_gk_on == 1) { if (_gk_wmang(S, mangled) == 1) { return 0 - 4; } }   # 6.8.1 (D4): at the check's own type, no body
+    var spec = FINDFN(S, mangled);
+    if (spec >= 0) { return spec; }                 # dedup hit
+    var defstart = GFDS(S, base_fi);
+    if (defstart == 0) { return 0 - 2; }            # 0 = no recorded def-start
+    defstart = defstart - 1;                        # stored +1 (token index 0 is valid)
+    _inst_parse(S, base_fi, mangled, conc0, conc1, defstart);
     spec = FINDFN(S, mangled);                       # now registered by PARSE_FN_DEF
-    if (spec >= 0) { _unp_iv = _unp_mark(_unp_iv, base_fi); }   # 6.7.17: its base's body parsed (`_unp_run`)
+    if (spec >= 0) { if (_gk_on == 0) { _unp_iv = _unp_mark(_unp_iv, base_fi); } }   # 6.7.17: its base's body parsed (`_unp_run`)
     _gen_inst_record(S, spec, base_fi, conc0, conc1);   # 6.6.17 (a3, a5)
     _gen_inherit_dep(S, spec, base_fi);              # 6.6.16: `#deprecated` reaches instances
     return spec;

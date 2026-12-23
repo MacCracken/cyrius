@@ -1,0 +1,517 @@
+# PARSER — fn: the check of a body pass 2 never parses (`_unp_run`): its syntax read, then the copy `_gk_copy` makes
+# (parse/fn/stub_copy.cyr) parsed as an instance whose errors are a plain fn's.
+# ================================================================
+# ⛔ 6.8.1 (the user's D4, 2026-12-22: "an uncalled generic's body reports every type error a plain fn's would") — 6.8.0
+# read such a body for its syntax alone, so `fn g<T>(p: *P3): T { var l: P3 = GL; l += GL; return *p; }` compiled, and
+# the error showed at the first call that built. The copy holds what is the same for every T, so an error in it is one in
+# every instance. It is parsed at a struct no program names (`$W`, 24 bytes); an error is kept only when the i64, f64
+# and one-word struct (`$V`) parses report it at the same token too, so a rule about T itself (a by-value struct array,
+# a scalar's `*T`) refuses nothing. The image is built by now: the code, fixups, strings and globals the parse adds are
+# taken back. CHANGELOG [6.8.1]
+var _gk_w = 0;       # the sids of `$W` (0: not made yet) and `$X`, a second type parameter's ...
+var _gk_x = 0;
+var _gk_v = 0;       # ... and of `$V`
+var _gk_wn = 0;      # the name `$W`
+var _gk_rs = 0;      # a parse's error records: (source token, unit, text, its length) quadruples (`_gk_take`)
+var _gk_dn = 0;      # the source tokens reported already
+var _gk_out = 0;     # the errors said, all bodies
+
+fn _gk_wnm(S): i64 {
+    if (_gk_w == 0) { _gk_mk(S); }
+    return _gk_wn;
+}
+fn _gk_name2(S, c): i64 {
+    NPOS_GUARD(S, 8);
+    var nm = GNPOS(S);
+    store8(S + 0xEC00000 + nm, 36);
+    store8(S + 0xEC00000 + nm + 1, c);
+    store8(S + 0xEC00000 + nm + 2, 0);
+    SNPOS(S, nm + 3);
+    return nm;
+}
+var _gk_in = 0;
+fn _gk_name3(S): i64 {   # `i64`
+    if (_gk_in != 0) { return _gk_in; }
+    NPOS_GUARD(S, 8);
+    _gk_in = GNPOS(S);
+    store8(S + 0xEC00000 + _gk_in, 105);
+    store8(S + 0xEC00000 + _gk_in + 1, 54);
+    store8(S + 0xEC00000 + _gk_in + 2, 52);
+    store8(S + 0xEC00000 + _gk_in + 3, 0);
+    SNPOS(S, _gk_in + 4);
+    return _gk_in;
+}
+fn _gk_mk(S): i64 {
+    _gk_wn = _gk_name2(S, 87);
+    _gk_w = _gk_mk1(S, _gk_wn, 3);
+    _gk_x = _gk_mk1(S, _gk_name2(S, 88), 3);
+    _gk_v = _gk_mk1(S, _gk_name2(S, 86), 1);
+    return 0;
+}
+fn _gk_mk1(S, nm, n): i64 {
+    var s = REGSTRUCT(S, nm);
+    while (n > 0) {
+        ADDFIELD(S, s - 1, _gk_name2(S, 96 + n));
+        n = n - 1;
+    }
+    return s;
+}
+# 1 = the struct table or the field pool has no room for a check's own (its refusal would be the program's).
+fn _gk_full(S): i64 {
+    if (GSTC(S) >= 1000) { return 1; }
+    if (L64(S + 0x1AC018) >= 8000) { return 1; }
+    return 0;
+}
+
+# ── the records ───────────────────────────────────────────────────────────────────────────────────────────────────
+fn _gk_open(): i64 {
+    _eb_rn = 0;
+    _eb_len = 0;
+    _eb_ls = 0;
+    _eb_max = 0 - 1;
+    _eb_on = 1;
+    return 0;
+}
+# The errors held since `_gk_open`, into `_gk_rs`: tokens [c0, ..) are copy `b`'s, any other the source's own. A copy's
+# error at a name of its own (`'$'`) is none of the source's. The window is closed.
+var _gk_c0 = 0;
+var _gk_cb = 0;   # the copy being parsed
+var _gk_bm = 0;   # `_bnd_memo_n` and `_had_error` before the body's parses
+var _gk_he = 0;
+var _gk_lv = 0;   # its statements that ended with the latch set: what the source has after such an error is skipped
+fn _gk_latch(S, ti): i64 {
+    if (ti < _gk_c0) { return 0; }
+    if (ti - _gk_c0 >= _gk_len(_gk_cb)) { return 0; }
+    _gk_lv = _unp_mark(_gk_lv, _gk_un(_gk_cb, ti - _gk_c0));
+    return 0;
+}
+fn _gk_take(S, c0, b): i64 {
+    _gk_c0 = c0;
+    _gk_rs = vec_new();
+    _eb_on = 0;
+    if (_eb_rn > 0) { _eb_close(); }
+    var r = 0;
+    while (r < _eb_rn) {
+        var k = load64(_eb_rv + r * 16);
+        var s = load64(_eb_rv + r * 16 + 8);
+        var e = _eb_len;
+        if (r + 1 < _eb_rn) { e = load64(_eb_rv + (r + 1) * 16 + 8); }
+        if (e - s > 5) { if (load8(_eb_buf + s + 1) == 114) { _gk_take1(S, b, k, s, e - s); } }
+        r = r + 1;
+    }
+    _eb_rn = 0;
+    _eb_len = 0;
+    _eb_ls = 0;
+    return 0;
+}
+fn _gk_take1(S, b, k, s, n): i64 {
+    var u = 0 - 1;
+    var c0 = _gk_c0;
+    if (k >= c0) {
+        k = k - c0;
+        if (k > _gk_len(b)) { return 0; }   # recovery ran past the copy
+        if (k == _gk_len(b)) { k = k - 1; }
+        if (_gk_own(S, s, n) == 1) { return 0; }
+        u = _gk_un(b, k);
+        if (_unp_in(_gk_lv, u) == 1) { u = 0 - u; }
+        k = _gk_at(b, k);
+        if (k < _gk_s0) { return 0; }   # the head: the definition's own refusal
+    }
+    vec_push(_gk_rs, k);
+    vec_push(_gk_rs, u);
+    _gk_text(S, s, n);
+    return 0;
+}
+# The record's text and its length pushed, in the source's words: `$W` / `$X` written as the type parameter it stood for
+# (`Box<T>`), the copy's own table name (`g$$W`) as the fn's.
+var _gk_tn = 0;   # `_gk_tpat`: the bytes its answer stands in for
+fn _gk_text(S, s, n): i64 {
+    var m = n;
+    var i = 0;
+    var nm = 0;
+    while (i < n) {
+        nm = _gk_tpat(S, s + i, n - i);
+        if (nm >= 0) { m = m + _gk_slen(S, nm); i = i + _gk_tn; }
+        else { i = i + 1; }
+    }
+    var p = alloc(m);
+    var o = 0;
+    i = 0;
+    while (i < n) {
+        nm = _gk_tpat(S, s + i, n - i);
+        if (nm >= 0) {
+            while (load8(S + 0xEC00000 + nm) != 0) { store8(p + o, load8(S + 0xEC00000 + nm)); o = o + 1; nm = nm + 1; }
+            i = i + _gk_tn;
+        } else {
+            store8(p + o, load8(_eb_buf + s + i));
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    vec_push(_gk_rs, p);
+    return vec_push(_gk_rs, o);
+}
+# The name to write for the `_gk_tn` held bytes at s, or -1 (an excerpt's line is the source's own: only a head and its
+# notes, which open at the margin or with two spaces, name a type or a fn).
+fn _gk_tpat(S, s, n): i64 {
+    var c = load8(_eb_buf + s);
+    var mn = _gk_ismn(S, s, n);
+    if (mn == 0) { if (c != 36 || n < 2) { return 0 - 1; } }
+    var l = s;
+    while (l > 0) {
+        if (load8(_eb_buf + l - 1) == 10) { break; }
+        l = l - 1;
+    }
+    if (load8(_eb_buf + l + 2) == 32) { return 0 - 1; }
+    if (mn > 0) { _gk_tn = mn; return _gk_cfn; }
+    _gk_tn = 2;
+    c = load8(_eb_buf + s + 1);
+    if (c == 88) { return _gk_tp1; }
+    if (c == 87) { return _gk_tp0; }
+    return 0 - 1;
+}
+# The length of the copy's table name when the held bytes at s are it, else 0.
+fn _gk_ismn(S, s, n): i64 {
+    if (_gk_mn == 0) { return 0; }
+    var p = S + 0xEC00000 + _gk_mn;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        if (i >= n) { return 0; }
+        if (load8(_eb_buf + s + i) != load8(p + i)) { return 0; }
+        i = i + 1;
+    }
+    return i;
+}
+# 1 = the first line of the record at s holds `'$`, a name of the copy's alone.
+fn _gk_own(S, s, n): i64 {
+    var i = 0;
+    while (i + 1 < n) {
+        var c = load8(_eb_buf + s + i);
+        if (c == 10) { return 0; }
+        if (c == 39) { if (load8(_eb_buf + s + i + 1) == 36) {
+                if (_gk_ismn(S, s + i + 1, n - i - 1) == 0) { return 1; }
+            } }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _gk_rec_at(v, k): i64 {
+    var i = 0;
+    while (i < vec_len(v)) {
+        if (vec_get(v, i) == k) { return i; }
+        i = i + 4;
+    }
+    return 0 - 1;
+}
+
+# ── the parse ─────────────────────────────────────────────────────────────────────────────────────────────────────
+# Copy `b` appended to the token stream (never at a place an earlier copy had: a report is said once per token), then
+# parsed as `base`'s instance at type `c`. 0 = no room.
+fn _gk_parse(S, base, b, c): i64 {
+    var c0 = GTCNT(S);
+    var n = _gk_len(b);
+    var i = 0;
+    var m = n + 1;   # a `}` for each block: recovery that steps over one still ends in the copy, not in `_wd_eof_tick`
+    while (i < n) { if (_gk_bt(b, i) == 13) { m = m + 1; } i = i + 1; }
+    if (c0 + m + 1 >= 4194304) { return 0; }
+    i = 0;
+    while (i <= m) {
+        var p = load64(b) + (n - 1) * 24;
+        var t = 14;
+        if (i < n) {
+            p = load64(b) + i * 24;
+            t = load64(p);
+            if (t > 255) { if (c < 0) { t = t >> 8; } else { t = t & 255; } }
+        }
+        if (i == m) { t = 12; }
+        S64(S + 0x8C00000 + (c0 + i) * 8, t);
+        S64(S + 0xAC00000 + (c0 + i) * 8, load64(p + 8));
+        S64(S + 0xCC00000 + (c0 + i) * 8, L64(S + 0xCC00000 + (load64(p + 16) & 0xFFFFFFFF) * 8));
+        i = i + 1;
+    }
+    STCNT(S, c0 + m + 1);
+    _tn_grow(c0 + m + 1);
+    var c1 = 0;
+    if (_gk_tp1 >= 0) { c1 = c; if (c == _gk_w) { c1 = _gk_x; } }
+    var st = _fnst_save(S);
+    _gk_mn = _mint_generic_name(S, L64(_fnt_names + base * 8), c, c1);
+    S64(S + 0x19E000, 0);
+    _panic = 0;
+    _xdepth = 0;
+    _gk_open();
+    _gk_lv = 0;
+    _bnd_memo_n = _gk_bm;   # each parse says the bound refusals the parse window did not
+    _had_error = _gk_he;
+    _gk_c0 = c0;
+    _gk_cb = b;
+    _gk_on = 1;
+    _inst_parse(S, base, _gk_mn, c, c1, c0);
+    _gk_on = 0;
+    _gk_take(S, c0, b);
+    _fnst_restore(S, st);
+    return 1;
+}
+# A spelling `n` that must outlive the next one: committed when it is their scratch (`_fn_src_name`).
+fn _fsn_keep(S, n): i64 {
+    if (n != GNPOS(S)) { return n; }
+    var e = n;
+    while (load8(S + 0xEC00000 + e) != 0) { e = e + 1; }
+    SNPOS(S, e + 1);
+    return n;
+}
+var _gk_ran = 0;   # 1: the body in hand was checked
+# The errors every T has in recorded body `r`, into `_gk_rs`.
+fn _gk_check(S, r): i64 {
+    _gk_rs = vec_new();
+    _gk_ran = 0;
+    if (_gk_full(S) == 1) { return 0; }
+    if (_gk_w == 0) { _gk_mk(S); }
+    var fi = vec_get(_unp_v, r + 1);
+    var bt = vec_get(_unp_v, r + 3);
+    var ft = vec_get(_unp_v, r + 4);
+    var b = _gk_copy(S, ft, vec_get(_unp_v, r + 2), bt, vec_get(_unp_v, r));
+    if (b == 0) { return 0; }
+    _gk_cfn = TOKVAL(S, ft + 1);
+    if (fi >= 0) { _gk_cfn = _fsn_keep(S, _fn_src_name(S, fi, L64(_fnt_names + fi * 8))); }
+    else { fi = _unp_fn(S); }
+    if (_gk_parse(S, fi, b, _gk_w) == 0) { return 0; }
+    _gk_ran = 1;
+    var v = _gk_rs;
+    var w = 0;
+    while (w < 3) {
+        if (vec_len(v) == 0) { w = 3; }
+        else {
+            var c = 0 - 8;
+            if (w == 1) { c = 0 - 9; }
+            if (w == 2) { c = _gk_v; }
+            if (_gk_parse(S, fi, b, c) == 1) { v = _gk_both(v, _gk_rs); }
+            w = w + 1;
+        }
+    }
+    _gk_rs = v;
+    return 0;
+}
+# The errors of `a` that `b` has too, and those of a statement with no part of T: whatever T is, it is that text.
+fn _gk_both(a, b): i64 {
+    var v = vec_new();
+    var i = 0;
+    while (i < vec_len(a)) {
+        if (_gk_rec_at(b, vec_get(a, i)) >= 0 || _unp_in(_gk_cln, _gk_stof(vec_get(a, i))) == 1) { _gk_copy4(v, a, i); }
+        i = i + 4;
+    }
+    return v;
+}
+fn _gk_copy4(v, a, i): i64 {
+    vec_push(v, vec_get(a, i));
+    vec_push(v, vec_get(a, i + 1));
+    vec_push(v, vec_get(a, i + 2));
+    vec_push(v, vec_get(a, i + 3));
+    return 0;
+}
+
+# ── what is said ──────────────────────────────────────────────────────────────────────────────────────────────────
+# The statement source token k is in (`_gk_sm`), 0 when outside the body.
+fn _gk_stof(k): i64 {
+    if (_gk_sm == 0 || k < _gk_s0 || k >= _gk_e) { return 0; }
+    return load64(_gk_sm + (k - _gk_s0) * 8);
+}
+# 1 = the error at source token k, in statement u of the copy (-1: the syntax read's), is not said: its token was
+# reported already, or an earlier error of its source statement, checked in another statement of the copy, latched — a
+# plain fn's parse is silent after it but for an undefined name and a call's count (`_gk_loud`, nq = 1).
+fn _gk_dup(v, k, u, nq): i64 {
+    if (_unp_in(_gk_dn, k) == 1) { return 1; }
+    if (_unp_hv != 0) {
+        var j = 0;
+        while (j < vec_len(_unp_hv)) {
+            if (k >= vec_get(_unp_hv, j)) { if (k <= vec_get(_unp_hv, j + 1)) { return 1; } }
+            j = j + 2;
+        }
+    }
+    var s = _gk_stof(k);
+    if (_gk_ran == 1) { if (_unp_in(_gk_cln, s) == 1) {   # parsed as it stands: what the parse said is all of it
+            if (u == 0 - 1) { return 1; }
+            return 0;
+        } }
+    var i = 0;
+    var hd = 0;   # the syntax read's error at a token the check read too: it is no plain fn's when the check has another
+    if (_gk_ran == 1 && u == 0 - 1 && k >= _gk_s0 && k < _gk_e) { if (_unp_in(_gk_mal, s) == 0) { hd = load8(_gk_hd + k - _gk_s0); } }
+    while (i < vec_len(v)) {
+        var k1 = vec_get(v, i);
+        if (k1 < k) { if (vec_get(v, i + 1) != u) { if (_gk_stof(k1) == s) {
+                    if (hd == 1) { return 1; }
+                    if (nq == 0) { if (vec_get(v, i + 1) < 0 - 1) { return 1; } }
+                } } }
+        i = i + 4;
+    }
+    return 0;
+}
+fn _gk_lit_at(p, lit, n): i64 {
+    while (n > 0) {
+        n = n - 1;
+        if (load8(p + n) != load8(lit + n)) { return 0; }
+    }
+    return 1;
+}
+# 1 = the report at p (n bytes) is one the latch does not silence: its first line says `undefined variable '` or
+# `' expects `.
+fn _gk_loud(p, n): i64 {
+    var i = 0;
+    while (i + 20 < n) {
+        if (load8(p + i) == 10) { return 0; }
+        if (_gk_lit_at(p + i, "undefined variable '", 20) == 1 || _gk_lit_at(p + i, "' expects ", 10) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 = v has record i of `a`: one at its token k, of the same words when the statement is malformed (a call's count is
+# refused at the token after it, where a `)` may be missing).
+fn _gk_has_it(v, k, a, i): i64 {
+    var j = _gk_rec_at(v, k);
+    if (j < 0) { return 0; }
+    if (_unp_in(_gk_mal, _gk_stof(k)) == 0 && _gk_ran == 1) { return 1; }
+    var n = vec_get(a, i + 3);
+    while (j < vec_len(v)) {
+        if (vec_get(v, j) == k) { if (vec_get(v, j + 3) == n) {
+                if (_gk_lit_at(vec_get(v, j + 2), vec_get(a, i + 2), n) == 1) { return 1; }
+            } }
+        j = j + 4;
+    }
+    return 0;
+}
+fn _gk_join(v, r, a): i64 {
+    var i = 0;
+    while (i < vec_len(a)) {
+        var k = vec_get(a, i);
+        var nq = _gk_loud(vec_get(a, i + 2), vec_get(a, i + 3));
+        if (_gk_dup(r, k, vec_get(a, i + 1), nq) == 0) { if (_gk_has_it(v, k, a, i) == 0) { _gk_copy4(v, a, i); } }
+        i = i + 4;
+    }
+    return 0;
+}
+# One body: the check's errors `ck` and its syntax read's `sy`, said in source order.
+fn _gk_say(S, ck, sy): i64 {
+    var v = vec_new();
+    _gk_join(v, ck, ck);
+    _gk_join(v, ck, sy);
+    var n = vec_len(v);
+    var done = 0;
+    while (done < n) {
+        var m = 0 - 1;
+        var i = 0;
+        while (i < n) {
+            if (vec_get(v, i + 3) >= 0) { if (m < 0 || vec_get(v, i) < vec_get(v, m)) { m = i; } }
+            i = i + 4;
+        }
+        _ew(vec_get(v, m + 2), vec_get(v, m + 3));
+        vec_set(v, m + 3, 0 - 1);
+        _gk_dn = _unp_mark(_gk_dn, vec_get(v, m));
+        _gk_out = _gk_out + 1;
+        done = done + 4;
+    }
+    return 0;
+}
+# The tokens the parse reported an error at (`_tn_seen`; `_edup`: a warning's identity is negative), and the `fn` or
+# `async` of each nested fn it refused, a stub's own among them (`_nested_fn_seen`).
+fn _gk_seed(S): i64 {
+    var k = 0;
+    while (_nfn_seen != 0 && k < vec_len(_nfn_seen)) {
+        var kw = vec_get(_nfn_seen, k);
+        _gk_dn = _unp_mark(_gk_dn, kw);
+        if (TOKTYP(S, kw - 1) == 134) { _gk_dn = _unp_mark(_gk_dn, kw - 1); }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < _tn_seen_n) {
+        if (load8(_tn_seen + k) == 1) { _gk_dn = _unp_mark(_gk_dn, k); }
+        k = k + 1;
+    }
+    if (_had_error == 0 || _edup == 0) { return 0; }
+    var i = 0;
+    while (i < _edup_cap) {
+        if (load64(_edup + i * 16) > 0) { if (load64(_edup + i * 16 + 8) > 0) {
+                _gk_dn = _unp_mark(_gk_dn, load64(_edup + i * 16) - 1);
+            } }
+        i = i + 1;
+    }
+    return 0;
+}
+# Every recorded body no instance parsed: read, checked, said. Called with the image built (`_unp_run`), whose length,
+# code, fixups, strings and globals are the ones it found.
+fn _gk_run(S): i64 {
+    var ol = L64(S + 0x1903F8);
+    var he = _had_error;
+    var so = _syntax_only;
+    var gv = GVCNT(S);
+    var cp = GCP(S);
+    var fx = GFCNT(S);
+    var sp = GSPOS(S);
+    var tc = GTCNT(S);
+    var cv = _cov_mode;
+    _cov_mode = 0;
+    _ir_enabled = 0;
+    _gk_out = 0;
+    _gk_seed(S);
+    _gk_he = he;
+    var n = vec_len(_unp_v);
+    var r = 0;
+    while (r < n) {
+        if (_unp_due(r / 5) == 1) {
+            _gk_bm = _bnd_memo_n;
+            _gk_check(S, r);   # first: the read below writes over a number where a name is due (`_err_unname`)
+            var ck = _gk_rs;
+            _gk_bm = _bnd_memo_n;
+            _had_error = he;
+            _syntax_only = 1;
+            _unp_names = 1 - so;   # 6.7.17 (D110): an undefined name too, as a never-called plain fn's
+            _ew_mute = 1;
+            _gk_open();
+            _unp_probe(S, r);
+            _gk_take(S, GTCNT(S), 0);
+            _ew_mute = 0;
+            _ew_say = 0;
+            _unp_names = 0;
+            _syntax_only = so;
+            _bnd_memo_n = _gk_bm;   # a bound refusal the read met is not said
+            _gk_say(S, ck, _gk_rs);
+            SVCNT(S, gv);
+            SCP(S, cp);
+            SFCNT(S, fx);
+            SSPOS(S, sp);
+        }
+        r = r + 5;
+    }
+    STCNT(S, tc);
+    _cov_mode = cv;
+    _had_error = he;
+    S64(S + 0x1903F8, ol);
+    if (_gk_out > 0) {
+        _had_error = 1;
+        S64(S + 0x1903F8, 0);
+    }
+    return 0;
+}
+# 1 = the argument at the cursor is a copy's `$`, a value of T: pushed unread, whatever the parameter is.
+fn _gk_arg(S, st): i64 {
+    if (PEEKT(S) != 2) { return 0; }
+    if (PEEKV(S) != _gk_nm(S, 0)) { return 0; }
+    STI(S, GTI(S) + 1);
+    EMOVI(S, 0);
+    EPUSHR(S);
+    store64(st, load64(st) + 1);
+    return 1;
+}
+# 1 = type `c` is the check's own, whose bounds hold.
+fn _gk_witness(c): i64 {
+    if (c <= 0) { return 0; }
+    if (c == _gk_w || c == _gk_x || c == _gk_v) { return 1; }
+    return 0;
+}
+# 1 = an instance's name spells one of them (`f$$W`): `$$` is in no other.
+fn _gk_wmang(S, n): i64 {
+    var p = S + 0xEC00000 + n;
+    while (load8(p) != 0) {
+        if (load8(p) == 36) { if (load8(p + 1) == 36) { return 1; } }
+        p = p + 1;
+    }
+    return 0;
+}

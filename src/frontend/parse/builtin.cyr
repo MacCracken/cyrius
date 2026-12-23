@@ -529,7 +529,7 @@ fn _rsv_in_fnptr(S, ti): i64 {
 # (`var 140737488355327 = 1;`), and reading its NUMBER as an offset into the name pool faulted.
 fn _RSV_INTRINSIC_DECL(S, noff, ti, isfn): i64 {
     if (TOKTYP(S, ti) != 2) { return 0; }
-    if (_inst_name != 0) { return 0; }
+    if (_inst_name != 0) { if (_gk_on == 0) { return 0; } }
     if (_is_ident_intrinsic(S, noff) == 0) {
         if (_IS_FNCALL_NAME(S, noff) == 0) { return 0; }
         if (isfn == 1) { if (_rsv_in_fnptr(S, ti) == 1) { return 0; } }

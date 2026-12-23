@@ -2544,6 +2544,9 @@ fn SEXW(S, v): i64 { store64(S + 0x1903F0, v); return 0; }
 var _ew_mute = 0;   # 1: nothing is written ...
 var _ew_say = 0;    # ... but the report being printed while this is 1
 var _unp_on = 0;    # 1 while a body pass 2 never parsed is read (`_unp_run`, parse/fn/def.cyr)
+var _gk_on = 0;     # 6.8.1 (D4): 1 while its copy is parsed for a plain fn's errors (parse/fn/stub_check.cyr) ...
+var _gk_mn = 0;     # ... the name it is parsed under, and the one a refusal calls it by
+var _gk_cfn = 0;
 var _unp_said = 0;  # the reports that read said (a syntax error, an undefined name)
 var _unp_names = 0; # 1: the read says an undefined name too (D110; not under --syntax-only, whose names are a sibling's)
 var _unp_v = 0;     # per body pass 2 stepped: kind (0 a generic base, 1 a trait default), fi, its `(`, its first token, its `fn`
@@ -2563,7 +2566,7 @@ fn _unp_say(): i64 {
 # never-called stub was *no struct type in scope for 'x'; a '.field' assignment ..* and *expected '=', got ';'* at
 # one token, where a called stub's instance says the first alone (its latch swallows the rest of the statement). The
 # reported statements' token spans (`_unp_hv`, first and last token pairs): a report the read would say inside one is
-# latched as said (`_unp_hush`). CHANGELOG [6.8.0]
+# not said (`_gk_dup`, parse/fn/stub_check.cyr). CHANGELOG [6.8.0]
 var _unp_hv = 0;
 fn _unp_hv_add(lo, hi): i64 {
     if (_unp_hv == 0) { _unp_hv = vec_new(); }
@@ -2579,15 +2582,9 @@ fn _unp_hv_add(lo, hi): i64 {
 # refuses it. `_unp_syn` is 1 while one of them is reported: the read says it as a syntax error (`_unp_syn_say`).
 # CHANGELOG [6.8.0]
 var _unp_syn = 0;
-# A report under `_unp_syn`, at its printer's start past its once-only test: said by the read, unless the skip reported
-# its statement (`_unp_hush`: latched as said). 1 = hushed: the printer returns.
-fn _unp_syn_say(S): i64 {
-    if (_unp_syn == 0) { return 0; }
-    if (_unp_hush(S) == 1) {
-        _panic = 1;
-        return 1;
-    }
-    _unp_say();
+# A report under `_unp_syn`, at its printer's start past its once-only test: said by the read.
+fn _unp_syn_say(): i64 {
+    if (_unp_syn == 1) { _unp_say(); }
     return 0;
 }
 # The review's siblings of those four, each refused under --syntax-only and in a plain dead fn: `break;` / `continue;`
@@ -2598,19 +2595,6 @@ fn _unp_syn_say(S): i64 {
 fn _unp_syn_off(): i64 {
     _unp_syn = 0;
     _ew_say = 0;
-    return 0;
-}
-# 1 = the read is at a token of a statement the skip reported: the caller latches and says nothing.
-fn _unp_hush(S): i64 {
-    if (_unp_on == 0) { return 0; }
-    if (_unp_hv == 0) { return 0; }
-    var g = GTI(S);
-    var n = vec_len(_unp_hv);
-    var i = 0;
-    while (i < n) {
-        if (g >= vec_get(_unp_hv, i)) { if (g <= vec_get(_unp_hv, i + 1)) { return 1; } }
-        i = i + 2;
-    }
     return 0;
 }
 fn _ew(b, n): i64 {
@@ -2629,12 +2613,10 @@ var _ew_hn = 0;
 fn _ew_hold(b, n): i64 {
     if (_ew_hp == 0) { _ew_hp = alloc(1024); }
     if (n > 5) { if (load8(b) == 101 && load8(b + 1) == 114) { _ew_hn = 0; } }   # `error`: a report starts
-    var i = 0;
-    while (i < n && _ew_hn < 1024) {
-        store8(_ew_hp + _ew_hn, load8(b + i));
-        _ew_hn = _ew_hn + 1;
-        i = i + 1;
-    }
+    var m = n;
+    if (m > 1024 - _ew_hn) { m = 1024 - _ew_hn; }
+    _wcopy(_ew_hp + _ew_hn, b, m);
+    _ew_hn = _ew_hn + m;
     return n;
 }
 # ⛔ A MESSAGE THE SOURCE WROTE IS PRINTED ESCAPED: a `#deprecated("…")` / `#assert …, "…"` message (any text a program
@@ -2844,6 +2826,7 @@ fn _eb_at(S, ln): i64 {
     var r = _eb_rv + (_eb_rn - 1) * 16;
     if (load64(r) != 0 - 2) { return 0; }
     if (load64(r + 8) != _eb_ls) { return 0; }
+    if (ti < 0) { if (_gk_on == 1) { ti = _err_ti(S, GTI(S)); } }   # 6.8.1: a copy's tokens (parse/fn/stub_check.cyr) are not in line order
     if (ti < 0) { ti = _eb_line_ti(S, ln); }
     store64(r, ti);
     if (ti > _eb_max) { _eb_max = ti; }
@@ -4208,7 +4191,6 @@ fn WARN_AT(S, ti, msg, len): i64 {
 
 fn ERR(S): i64 {
     if (_err_once(S, 1) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat (`_err_dup`)
-    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement
     _unp_say();   # 6.7.17: a syntax error, said by a never-parsed body's read too
     var typ = PEEKT(S);
     _ew("error:", 6);
@@ -4325,7 +4307,6 @@ fn ERR_EXPECT(S, expected_type): i64 {
     # 6.7.16: `load64<i64>(p)` (_ngt_callee_lt, parse/builtin.cyr)
     if (expected_type == 10) { if (_ngt_callee_lt(S) == 1) { return 0; } }
     if (_err_once(S, expected_type * 8 + 2) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat
-    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement
     _unp_say();   # 6.7.17: a syntax error, said by a never-parsed body's read too
     var got = PEEKT(S);
     _ew("error:", 6);
@@ -4408,7 +4389,7 @@ fn ERR_EXPECT(S, expected_type): i64 {
 # 6.7.17: either name may be a struct, `_ei_sid(sid)`, printed as the source spells it (`_sn_pr`).
 fn ERR_IDENT(S, msg, noff, tail, noff2): i64 {
     if (_err_once(S, (((msg * 31 + noff) * 31 + tail) * 31 + noff2) * 8 + 3) == 0) { return 0; }   # 6.7.14
-    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: a shape's refusal, said by a never-parsed body's read
+    _unp_syn_say();   # 6.8.0: a shape's refusal, said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     _ew(": ", 2);
@@ -4506,7 +4487,7 @@ fn _ei_pr(S, x): i64 {
 
 fn ERR_MSG(S, msg, len): i64 {
     if (_err_once(S, (msg * 31 + len) * 8 + 4) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat
-    if (_unp_syn_say(S) == 1) { return 0; }   # 6.8.0: a shape's refusal, said by a never-parsed body's read
+    _unp_syn_say();   # 6.8.0: a shape's refusal, said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
     _ew(": ", 2);
