@@ -523,9 +523,10 @@ fn flags_parse(h, argc, argv): i64 {
 # the five targets — 1 is io_destroy on aarch64 and unrouted on PE". THAT WAS FALSE
 # and is recorded here rather than deleted, because it is the kind of plausible
 # rationale that gets copied. The compiler REWRITES the source syscall number per
-# target (ESYSXLAT): `src/backend/aarch64/emit.cyr:1162` carries `write: 1→64`,
-# `:757` carries the Darwin `1→4`, `src/backend/x86/emit.cyr:976` the Mach-O
-# `1→0x2000004`, and `.github/workflows/ci.yml:1429` is an ON-HARDWARE Windows gate
+# target (ESYSXLAT): `src/backend/common/syscall_rows.cyr` carries `write: 1→64`,
+# the Mach-O arm of ESYSXLAT in `src/backend/aarch64/emit.cyr` the Darwin `1→4`,
+# the `_msx` rows of `src/backend/x86/emit.cyr` the Mach-O `1→0x2000004`, and
+# `.github/workflows/ci.yml`'s "Run hello-world on Windows" is an ON-HARDWARE gate
 # whose whole body is `syscall(1, 1, "hi\n", 3)`. Measured at 6.6.5: a
 # `syscall(1, 2, …)` probe prints on x86-64 Linux, under qemu-aarch64 and under wine
 # on PE. Taken at face value the old claim condemned ~170 other in-tree sites.

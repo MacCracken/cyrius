@@ -392,8 +392,9 @@ fn _pf_syscall(S): i64 {
     # kernel table, because the peer cannot name calls the stdlib has no wrapper for.
     #
     # Gated implicitly, not by a target flag: `_SYSX_MEANT` is the real table only on
-    # the aarch64 backend and a `return 0;` stub on x86/PE/cx, so this costs those
-    # forks nothing. `_TARGET_MACHO == 0` keeps it off the Mach-O ARM arm, which has
+    # the aarch64 backend and a `return 0;` stub on x86/PE/cx and on riscv64, whose
+    # src/backend/riscv64/syscalls.cyr reports its own, so this costs those forks
+    # nothing. `_TARGET_MACHO == 0` keeps it off the Mach-O ARM arm, which has
     # its own routing diagnostic above.
     if (_TARGET_MACHO == 0) { _sysx_raw_warn(S, sc_num); }
     # Mach-O: the literal numbers rerouted at parse time — arm64's __got-bound libSystem routines (pthread_create,

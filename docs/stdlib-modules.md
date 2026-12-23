@@ -1,7 +1,7 @@
 # Standard Library — Module Index
 
-> Categorized inventory of the Cyrius standard library: **114 `lib/*.cyr`
-> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.8.0 —
+> Categorized inventory of the Cyrius standard library: **115 `lib/*.cyr`
+> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.8.1 —
 > the twelve folded stdlibs vendored byte-identical among them (sandhi-pattern), with **0 git
 > deps**. Every module appears once in the category table below, the per-OS / per-target peers
 > and the `tls_native_*` splits in a row of their own (their public surface IS the parent's).
