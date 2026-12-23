@@ -14,11 +14,11 @@
 The cross-OS self-host gate cross-builds cycc for **every** target on this one
 Linux box, then verifies. Two capabilities make platform bugs cheap to fix:
 
-- **Run target binaries locally** — `qemu-user` runs the aarch64 ELF cycc and
+- **Run target binaries locally** — `qemu-user` runs the aarch64 and riscv64 ELF cycc and
   `wine` runs the Windows PE `cycc.exe` **here**, so a self-host miscompile
   (e.g. the shared `_TARGET_MACHO`-undefined bug) is reproduced + bisected in a
   ~30 s local loop instead of round-tripping to `pi`/`cass` every iteration.
-- **Disassemble any target** — `llvm-objdump` reads x86-64 / aarch64 / PE /
+- **Disassemble any target** — `llvm-objdump` reads x86-64 / aarch64 / riscv64 / PE /
   Mach-O, so a codegen bug can be read straight out of the emitted binary.
 
 When these were missing, platform debugging stalled — install them first.
@@ -60,13 +60,15 @@ do not call.
 | Tool | Arch pkg | apt pkg | Why it's needed | Verify |
 |------|----------|---------|-----------------|--------|
 | `qemu-aarch64` | `qemu-user` | `qemu-user` | Run the **aarch64 ELF** cycc locally — reproduce/bisect the native-aarch64 self-host without SSHing to `pi`. ⚠ A test that runs ITSELF as a child (`argv(0)` or `/proc/self/exe`) runs under it only with an aarch64 `binfmt_misc` entry — `qemu-user-binfmt` (Arch, Debian / Ubuntu): without one the child's `execve` fails `ENOEXEC`, the spawn answers 127, and those rows read as false aarch64 defects (see *Local self-host repro*). ⚠ qemu-user implements no `process_vm_readv` / `process_vm_writev` (-38): `crossos/ns_rootfs_syscalls.tcyr` reads 14 passed / 5 failed under it and is green on `pi` (6.7.16's D75) | `qemu-aarch64 --version`; the entry: `ls /proc/sys/fs/binfmt_misc/qemu-aarch64` |
+| `qemu-riscv64` | `qemu-user` | `qemu-user` | Run the **riscv64 ELF** output and `cycc_riscv64` built for riscv64 (6.8.1). See *riscv64* below: some tests fail under it and pass on the board, and a crash under it leaves a core file | `qemu-riscv64 --version` |
 | `qemu-system-x86_64` | `qemu-system-x86` | `qemu-system-x86` | **`check.sh` gate** — `scripts/qemu-boot-gate.sh` really BOOTS the `kernel;` build and asserts it writes `AGNOS` to serial. **Absent → the gate exits 77, a SKIP: check.sh still exits 0** (`GREEN, with N gate(s) SKIPPED`), while `release-gate.sh` step 3 fails on it; CI sets `CYRIUS_REQUIRE_BOOT=1` to make it a hard FAIL | `qemu-system-x86_64 --version` |
 | `wine` | `wine` | `wine` | Run the **Windows PE** `cycc.exe` locally — reproduce/bisect the Windows self-host without SSHing to `cass` | `wine --version` |
-| `llvm-objdump` | `llvm` | `llvm` | Disassemble **x86-64 / aarch64 / PE / Mach-O** — read codegen out of any emitted target binary | `llvm-objdump --version` |
+| `llvm-objdump` | `llvm` | `llvm` | Disassemble **x86-64 / aarch64 / riscv64 / PE / Mach-O** — read codegen out of any emitted target binary (binutils' x86-64 `objdump` refuses riscv64: "can't disassemble for architecture UNKNOWN") | `llvm-objdump --version` |
+| `llvm-mc` | `llvm` | `llvm` | Assemble one riscv64 instruction to its word: what the riscv64 gates compare the backend's words with (6.8.1; see *riscv64* below) | `llvm-mc --version` |
 | `objdump` / `nm` | `binutils` | `binutils` | x86-64 ELF disasm (several check.sh gates read `objdump -d`) / quick header and symbol dumps | `objdump --version` |
 | `gdb` | `gdb` | `gdb` | Debug the x86-64 Linux cycc + emitted ELF | `gdb --version` |
 | `lldb` | `lldb` | `lldb` | Debug under wine / inspect Mach-O-shaped output | `lldb --version` |
-| `ssh` / `scp` | `openssh` | `openssh-client` | **Authoritative** cross-host self-host verification on real hardware (`ecb`/`ach`/`pi`/`cass`) — see `scripts/cross-os-selfhost.sh` | `ssh -V` |
+| `ssh` / `scp` | `openssh` | `openssh-client` | **Authoritative** cross-host self-host verification on real hardware (`ecb`/`ach`/`pi`/`cass`/`rv`) — see `scripts/cross-os-selfhost.sh` | `ssh -V` |
 | `python` + `pyyaml` | `python` `python-yaml` | `python3` `python3-yaml` | Validate `.github/workflows/*.yml` locally; CI parses PE headers with python, and some check.sh gates (`scripts/sign-efi-gate.sh` among them) run python helpers | `python3 -c "import yaml"` |
 | `xxd` | `tinyxxd` (or `vim`) | `xxd` | Inspect Mach-O/PE magic; the macOS tarball builders read magic with it (`macos_tarball_ships_release_scripts.sh` axis 5 SKIPs without it) | `xxd -v` |
 | `file` | `file` | `file` | Confirm emitted binary format (`Mach-O … arm64`, `PE32+`, `ELF … aarch64`) | `file --version` |
@@ -95,10 +97,12 @@ invoked in a non-comment line. Packages are Arch / apt; "base" ships in a minima
 | Package (Arch / apt) | Tools | What runs them | Missing → |
 |---|---|---|---|
 | `qemu-user` | `qemu-aarch64` | ~110 gates (aarch64 builds run locally) | per gate: SKIP or a named SKIP leg |
+| `qemu-user` | `qemu-riscv64` | the `tests/gates/platform/riscv64_*.sh` gates that run a program, and the `rv64` row of the gates that read `tests/gates/drivers.inc` (6.8.1) | per gate: SKIP or a named SKIP leg |
 | `qemu-system-x86` | `qemu-system-x86_64` | `scripts/qemu-boot-gate.sh`, `tests/gates/codegen/dce_kernel_compaction_boots.sh`, the driver's EFI rows (`programs/checks/platform_efi.cyr`); the opt-in row 4 of `tests/gates/memory/alloc_first_chunk_small_board.sh` | SKIP (the two shell gates FAIL under `CYRIUS_REQUIRE_BOOT=1`) |
 | `qemu-system-aarch64` / `qemu-system-arm` | `qemu-system-aarch64` | `tests/gates/platform/mem_chunks_bare_metal_aarch64.sh` (boots a bare-metal aarch64 image) | SKIP |
 | `wine` | `wine`, `winepath`, `wineserver` | ~100 gates (PE builds run locally) | per gate: SKIP or a named SKIP leg |
 | `llvm` | `llvm-objdump` | 9 gates (e.g. `ir_nop_harvest.sh`, `lazy_init_release_fence.sh`) | FAIL or SKIP, per gate |
+| `llvm` | `llvm-mc` | `riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_asm_arms.sh` (6.8.1) | SKIP for the first; the other two run without it and name the row they left out |
 | `binutils` | `objdump`, `readelf`, `ld` | `objdump` in 25 gate files (disassembly checks, `agnos-crossbuild-gate.sh` among them), `readelf` in 11 (`object_hides_libc_names.sh`, `dyn_checked.sh`, …), `ld` in `dyn_checked.sh` | per gate: SKIP, a named SKIP leg, or a disassembly check not run |
 | `gcc` | `gcc`, `cc` | `call_site_stack_alignment.sh`, `ffi_stack_protected_extern_c.sh` (gcc), `default_named_args_checked.sh`, `header_spellings_and_size.sh` (cc); `scripts/install.sh` builds the dlopen helper into check.sh's staged `CYRIUS_HOME`, which the driver's libssl `.tcyr` groups, its live TLS row and `tls_libssl_hostname_binding.sh`'s libssl legs read (`$CYRIUS_HOME/dlopen-helper`, else `$HOME/.cyrius/dlopen-helper`) | SKIP |
 | `clang` | `clang` | `header_spellings_and_size.sh` (the aarch64 / Darwin / Win64 header rows) | those three rows are not run (no SKIP is reported) |
@@ -112,7 +116,7 @@ invoked in a non-comment line. Packages are Arch / apt; "base" ships in a minima
 | `file` | `file` | `aarch64_tarball_ships_release_bins.sh` | SKIP |
 | `git` | `git` | ~40 gates (deps / lock / local-mode rows, `cyriusly_setup_bootstrap_and_env.sh`), `removed_symbol_census.sh` (the last release tag) | FAIL or SKIP, per gate |
 | `tar`, `gzip` | `tar`, `gzip` | the release-tarball gates (`ci_installs_the_release_tarball.sh`, `install_paths_ship_init_templates.sh`, `aarch64_tarball_ships_release_bins.sh`) | SKIP |
-| `openssh` / `openssh-client` | `ssh`, `scp` | `release-gate.sh` step 4 (`scripts/cross-os-selfhost.sh`: ecb, ach, cass, pi) | step 4 RED |
+| `openssh` / `openssh-client` | `ssh`, `scp` | `release-gate.sh` step 4 (`scripts/cross-os-selfhost.sh`: ecb, ach, cass, pi, rv) | step 4 RED |
 | base (`coreutils`, `util-linux`, `findutils`, `procps`, `gawk`/`mawk`, `sed`, `grep`, `bash`) | `timeout`, `sha256sum`, `od`, `dd`, `truncate`, `mkfifo`, `stat`; `setsid`, `setarch`, `unshare`, `mount`; `find`, `xargs`; `ps`; `awk`; `sed`; `grep`; `bash` | everywhere (`bash` also runs the pipefail checks, `gates_verdict_under_pipefail.sh`) | FAIL |
 
 `tests/gates/toolchain/deps_relock_refused.sh` also wants one installed cyrius older than 6.6.4 and SKIPs
@@ -134,7 +138,7 @@ dlopen helper (an HTTP/1.1 response from `one.one.one.one`). It probes the addre
 live rows inside the test (exit 0: no SKIP reaches the verdict, and that leg is simply not run).
 The TLS gates (`tls_libssl_hostname_binding.sh`, `tls_first_use_thread_race.sh`,
 `tls_native_client_auth_openssl.sh`) run against a local OpenSSL `s_server` on loopback. (The
-cross-OS leg's `ssh` to ecb / ach / cass / pi is step 4's, above.)
+cross-OS leg's `ssh` to ecb / ach / cass / pi / rv is step 4's, above.)
 
 The cyrius compiler itself is **bootstrapped**, not packaged: `sh bootstrap/bootstrap.sh` (seed asm → `cybs` → `cycc`). No crates.io, no toolchain package — that's the point.
 
@@ -147,6 +151,9 @@ The cyrius compiler itself is **bootstrapped**, not packaged: `sh bootstrap/boot
   - aarch64 ELF — `cat src/main_aarch64.cyr | build/cycc > cc_a64 && chmod +x cc_a64` gives the
     x86-64 cross compiler that emits aarch64 ELF; `cat src/main_aarch64.cyr | ./cc_a64 > cycc_a64`
     gives the aarch64-hosted compiler
+  - riscv64 ELF — `cat src/main_riscv64.cyr | build/cycc > cc_rv && chmod +x cc_rv` gives the
+    x86-64 cross compiler that emits riscv64 ELF; the same source through `./cc_rv` gives the
+    riscv64-hosted compiler (one driver for both, 6.8.1)
   - x86 Mach-O — `cat src/main_x86_macho.cyr | CYRIUS_MACHO=1 build/cycc`
   - arm64 Mach-O — **two steps**: `cc_a64` as above, then
     `cat src/main_aarch64_macho.cyr | CYRIUS_MACHO_ARM=1 ./cc_a64`
@@ -162,21 +169,80 @@ The cyrius compiler itself is **bootstrapped**, not packaged: `sh bootstrap/boot
 - **Local self-host repro:** `qemu-aarch64 ./cycc_a64 < src/main_aarch64.cyr` and `wine ./cycc.exe < src/main_win.cyr` (run from the repo root, with `cycc_a64` / `cycc.exe` from the lines above) reproduce the real-hardware self-host result locally: each output equals its compiler byte for byte.
   ⚠ **A `.tcyr` that spawns itself needs an aarch64 `binfmt_misc` entry to run under `qemu-aarch64`** on an x86_64 host. `qemu-user` emulates one process: the test's child `execve` of its own aarch64 ELF goes to the host kernel, which without the entry refuses it `ENOEXEC` (`qemu-aarch64 -strace` shows `errno=8 (Exec format error)`), so the spawn answers 127 and every row that reads the child fails — a false aarch64 defect. Measured 2026-10-19 on this box with no entry: `crossos/exec_capture_status.tcyr` 13 passed / 14 failed (rc 14) and `crossos/process_capture_closed_std_fds.tcyr` 7 / 37 (rc 37), both green on real `pi`. Install `qemu-user-binfmt` (Arch `extra`; Debian / Ubuntu) and check `ls /proc/sys/fs/binfmt_misc/qemu-aarch64`, or read those files on `pi`. The self-spawning files (derive the list, never quote its count): `grep -rlE 'argv\(0\)|/proc/self/exe' tests/tcyr --include='*.tcyr'`. `programs/dev/xb.cyr` prints this note when it runs such a file with no entry. (6.7.16; a cyrius program since 6.7.17)
   ⚠ **qemu-user has no `process_vm_readv` / `process_vm_writev`.** Both answer -38 under `qemu-aarch64` (11.1.2), so `crossos/ns_rootfs_syscalls.tcyr` reads 14 passed / 5 failed (rc 5) there and 19 / 19 on real `pi`. The file does not excuse them on aarch64 — a -38 there is its own defect signature (a number routed to no call) — so read those five rows on `pi` (6.7.16's D75, the user, 2026-10-20; the file's header says the same). The other two local emulators name what they lack instead of failing: the x86_64 `cxvm` prints `not run: this host has no <call> route` for the calls it refuses (`ns_rootfs_syscalls.tcyr`: 4 passed, 0 failed, 14 not-run lines; `sysinfo_uname.tcyr`'s uname / sysinfo and `platform/sandbox_syscalls.tcyr`'s prctl too), and `bench_timer_floor.tcyr` names its no-op-versus-clock-read row there (an interpreted no-op costs ~2 µs against a ~3 µs clock read), and a PE build under `wine` prints `not run: this wine prefix has no system roots` per group that needs the system trust store, plus `not run: wine's crypt32 does not set certificate property <id>` per memory-store row (`crossos/tls_system_trust_store.tcyr` in a fresh prefix: 170 passed, 0 failed). Neither fires on real hardware (cass reads 301 / 301). (6.7.16)
-- **Authoritative verify:** `sh scripts/cross-os-selfhost.sh <ecb|ach|pi|cass> [tcyr-subdir]` self-hosts on the real host (qemu/wine are for fast iteration; **real hardware is the gate** — see CLAUDE.md "Cross-OS self-host is non-negotiable, on REAL hardware"). Arg 2 is a **subdirectory of `tests/tcyr`**, not a filename glob: the release gate passes `crossos` for all four hosts (`scripts/release-gate.sh` step 4), and a directory that does not exist is a hard `LIBTEST_FAIL` (`scripts/cross-os-selfhost.sh`, the `no such directory tests/tcyr/$LIBTEST` check) instead of a glob that matches nothing and passes. `CYRIUS_CROSS_OS_FULL=1` runs the whole `tests/tcyr` corpus instead (it alone also starts the lib-test, 6.7.12), and the hosts in the script's `CO_FULL_HOSTS` run it by default (6.7.12, D8 — ecb, ach and pi; cass since 6.7.14, when its full run reached zero; `CYRIUS_CROSS_OS_FULL=0` forces the subset). Safe to run concurrently (a private `mktemp -d` locally, a per-run `~/_cyaud_<id>` remotely, `C:\cyrius-tests\_cyaud_<id>` on cass): the release gate starts the four legs beside check.sh and waits for them at step 4 (`CYRIUS_GATE_SERIAL=1` walks them one at a time after it).
+- **Authoritative verify:** `sh scripts/cross-os-selfhost.sh <ecb|ach|pi|cass|rv> [tcyr-subdir]` self-hosts on the real host (qemu/wine are for fast iteration; **real hardware is the gate** — see CLAUDE.md "Cross-OS self-host is non-negotiable, on REAL hardware"). Arg 2 is a **subdirectory of `tests/tcyr`**, not a filename glob: the release gate passes `crossos` for every host (`scripts/release-gate.sh` step 4), and a directory that does not exist is a hard `LIBTEST_FAIL` (`scripts/cross-os-selfhost.sh`, the `no such directory tests/tcyr/$LIBTEST` check) instead of a glob that matches nothing and passes. `CYRIUS_CROSS_OS_FULL=1` runs the whole `tests/tcyr` corpus instead (it alone also starts the lib-test, 6.7.12), and the hosts in the script's `CO_FULL_HOSTS` run it by default (6.7.12, D8 — ecb, ach and pi; cass since 6.7.14, when its full run reached zero; `CYRIUS_CROSS_OS_FULL=0` forces the subset). Safe to run concurrently (a private `mktemp -d` locally, a per-run `~/_cyaud_<id>` remotely, `C:\cyrius-tests\_cyaud_<id>` on cass): the release gate starts the legs beside check.sh and waits for them at step 4 (`CYRIUS_GATE_SERIAL=1` walks them one at a time after it).
+
+## riscv64
+
+`cycc_riscv64` is in the tree and not in a release until 6.8.2
+([platform-status.md](../platform-status.md), [ADR-008](../adr/008-riscv64-target.md)). It is built by hand, from the
+repo root:
+
+```sh
+cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64
+build/cycc_riscv64 < prog.cyr > prog && chmod +x prog
+ulimit -c 0; qemu-riscv64 ./prog
+```
+
+**Under qemu.**
+
+- ⚠ **Set `ulimit -c 0` first.** qemu-user writes a core file into the working directory when the program it runs
+  crashes: `qemu_<program>_<date>-<time>_<pid>.core`, as large as the memory the program had mapped: 8 MB for the
+  smallest program, 1.9 GB for `cycc_riscv64` built for riscv64 (measured 2026-12-23).
+- ⚠ **When a test fails here, run it on the board before looking for a bug.** Of the 535 `.tcyr` files that compile for
+  riscv64, 25 fail under qemu-user 11.2.0 and every one passes on the board (measured 2026-12-23). 21 of them start a
+  riscv64 program as a child, which the kernel refuses without a `binfmt_misc` entry for riscv64, as on aarch64
+  (*Local self-host repro*, above). The other four are in `tests/tcyr/crossos/`: `ns_rootfs_syscalls`
+  (`process_vm_readv` answers -38), `path_failure_errno` (an empty path beside a NULL answers -14, not -2),
+  `thread_detach` (the address space does not return to its size), and `sync_mutex_contended`, which measures time and
+  fails only on some runs.
+- `qemu-riscv64 -strace -D <log>` writes every system call to a file, by riscv64's own names and with the children's. A
+  child that could not start shows as `execve(…) = -1 errno=8`.
+
+The self-host in two steps: `r0` is the compiler for riscv64 built here, `r1` is what it builds of itself. They are the
+same bytes.
+
+```sh
+cat src/main_riscv64.cyr | build/cycc_riscv64 > r0 && chmod +x r0
+qemu-riscv64 ./r0 < src/main_riscv64.cyr > r1 && [ -s r1 ] && cmp r0 r1
+```
+
+**An instruction's word.** `llvm-mc` gives the word a line of assembly has; name the extensions, or `mul` is refused:
+
+```sh
+echo 'mul a0, a0, a1' | llvm-mc -triple=riscv64 -mattr=+m,+a,+f,+d -show-encoding
+```
+
+`llvm-objdump -d` reads the emitted executables as they are. `sh tests/gates/platform/riscv64_core.sh --write` makes the
+backend's table of words again; read its diff.
+
+**The board, `ssh rv`.** An Orange Pi RV2: 8 SpacemiT X60 cores (RVA22 with the vector extension, which cyrius does not
+use), 8 GB of memory, 4 KB pages. It runs Armbian with an Ubuntu 24.04 userland on Linux 6.18. gcc 13.3, binutils 2.42
+(so `objdump -d` works there), python3 and curl are installed; git, `file`, gdb and xxd are not. Work in a directory of
+your own under the home directory and remove it when done.
+
+```sh
+sh scripts/cross-os-selfhost.sh rv crossos
+```
+
+is its leg of the release gate (6.8.1). The compiler built here rebuilds itself on the board, twice, and the three files
+must be the same bytes; then the native CLI and the compiler's flags are checked. The test files are chosen from the
+whole corpus, whatever the last argument names: every `.tcyr` that compiles for riscv64. One that is refused for
+anything but an unwritten emitter or sakshi's missing arm fails the leg, and so does a count under the script's
+`CO_RV_FLOOR`. The full corpus joins in 6.8.2.
 
 ## Verify your env
 
 ```sh
-for t in qemu-aarch64 qemu-system-x86_64 wine llvm-objdump objdump nm readelf gcc cc clang gdb lldb \
-         ssh scp tar gzip xxd file sha256sum diff cmp cpio parted mformat python3 openssl curl git; do
+for t in qemu-aarch64 qemu-riscv64 qemu-system-x86_64 wine llvm-objdump llvm-mc objdump nm readelf gcc cc \
+         clang gdb lldb ssh scp tar gzip xxd file sha256sum diff cmp cpio parted mformat python3 openssl curl git; do
   command -v "$t" >/dev/null 2>&1 && echo "✅ $t" || echo "❌ $t  (install per table above)"
 done
 python3 -c "import yaml" 2>/dev/null && echo "✅ pyyaml" || echo "❌ pyyaml"
 [ -f /usr/share/edk2-ovmf/x64/OVMF_CODE.4m.fd ] && echo "✅ OVMF (Arch path)" || echo "❌ OVMF at /usr/share/edk2-ovmf/x64/"
 ```
 
-A `❌` on `qemu-aarch64` or `wine` means platform self-host bugs can only be
-reproduced by SSHing to `pi`/`cass` — install them before any cross-target
+A `❌` on `qemu-aarch64`, `qemu-riscv64` or `wine` means platform self-host bugs can only be
+reproduced by SSHing to `pi`/`rv`/`cass` — install them before any cross-target
 codegen work. A `❌` on `qemu-system-x86_64` or `openssl` is worse in kind: those
 two gates do not fail, they **SKIP**, so check.sh comes back `GREEN, with N gate(s)
 SKIPPED` over untested kernel boot and untested EFI signing — and the release gate
