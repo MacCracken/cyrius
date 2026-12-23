@@ -219,6 +219,7 @@ fn _fsn_num(S, wp, n, lim): i64 {
 # spelling in order (a token the parser made). CHANGELOG [6.7.15]
 fn _src_span_nm(S, a, e, dflt): i64 {
     if (e <= a) { return dflt; }
+    if (_gk_on == 1) { if (_gk_span(S, a, e) == 1) { a = _gk_sa; e = _gk_se; } }   # 6.8.1 (D4)
     NPOS_GUARD(S, 2048);
     var b = GNPOS(S) + 1024;
     var lim = b + 960;

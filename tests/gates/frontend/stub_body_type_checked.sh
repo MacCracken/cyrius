@@ -86,6 +86,22 @@
 # mutant: M-GK56 src/frontend/parse/fn/stub_copy.cyr _gk_mlhs "    return 1;" => "    return 0;" -> "TT28 "
 # mutant: M-GK57 src/frontend/parse/fn/stub_copy.cyr _gk_helt "if (_gk_nc == 0 || e == s) {" => "if (1 == 1) {" -> "TT28 "
 # mutant: M-GK58 src/frontend/parse/fn/stub_copy.cyr _gk_hoist "    if (_gk_bt(d, s) == 10) { if (_gk_htup(S, d, s, e) == 1) { return 0; } }" => "" -> "V15 "
+# mutant: M-GK60 src/frontend/parse/fn/stub_copy.cyr _gk_targs "    if (o >= 0) { return o - 1; }" => "" -> "TT29 "
+# mutant: M-GK61 src/frontend/parse/fn/call_args.cyr _src_span_nm "    if (_gk_on == 1) { if (_gk_span(S, a, e) == 1) { a = _gk_sa; e = _gk_se; } }" => "" -> "TT30 "
+# mutant: M-GK62 src/frontend/parse/fn/stub_copy.cyr _gk_asg "if (kc == 2) { _gk_num(r, 1, o + 2); }" => "if (kc == 2) { _gk_num(r, 1, o); }" -> "TT31 "
+# mutant: M-GK63 src/frontend/parse/fn/stub_copy.cyr _gk_asg "            elif (_gk_find(S, TOKVAL(S, i)) < 0 && FINDVAR(S, TOKVAL(S, i)) < 0) { _gk_num(b, 0, o + 1); }" => "" -> "TT32 "
+# mutant: M-GK64 src/frontend/parse/fn/stub_copy.cyr _gk_vend "    if (_gk_tcopy(S, x + 1, z, a) == 1) { return x; }" => "" -> "TT33 "
+# mutant: M-GK65 src/frontend/parse/fn/stub_copy.cyr _gk_vend "    if (_gk_istup(S, x + 1, z) == 1) { return x + 1; }" => "" -> "TT33 "
+# mutant: M-GK66 src/frontend/parse/fn/stub_copy.cyr _gk_dcl0 "    _gk_put(b, 5, 0, e);" => "    _gk_put(b, 5, 0, t);" -> "TT33 "
+# mutant: M-GK67 src/frontend/parse/fn/stub_check.cyr _gk_has_it "if (_gk_loud(vec_get(v, j + 2), vec_get(v, j + 3)) == 0) { return 1; }" => "return 1;" -> "TT34 "
+# mutant: M-GK68 src/frontend/parse/fn/stub_copy.cyr _gk_asg "        if (k == 0 && _gk_bad == 0) { _gk_cat(_gk_pre, b); _gk_put(_gk_pre, 5, 0, _gk_i); }" => "" -> "TT34 "
+# mutant: M-GK69 src/frontend/parse/fn/stub_copy.cyr _gk_ret "        if (k != 2 && _gk_bad == 0) { _gk_hoist_all(S, d); }" => "" -> "TT34 "
+# mutant: M-GK70 src/frontend/parse/fn/stub_copy.cyr _gk_var "        if (k != 2 && _gk_bad == 0) { _gk_hoist_all(S, d); }" => "" -> "TT34 "
+# mutant: M-GK71 src/frontend/parse/fn/stub_copy.cyr _gk_hdr "        if (k != 2 && _gk_bad == 0) { _gk_hoist(S, b, n0, _gk_len(b)); }" => "" -> "TT34 "
+# mutant: M-GK72 src/frontend/parse/fn/stub_copy.cyr _gk_copy "    _gk_uid = 1;" => "    _gk_uid = 0;" -> "TT34 "
+# mutant: M-GK73 src/frontend/parse/fn/stub_copy.cyr _gk_stmt1 "    if (_gk_nost(t) == 1) { _gk_bad = 1; return 0; }" => "" -> "TT35 "
+# mutant: M-GK74 src/frontend/parse/fn/stub_copy.cyr _gk_steps "                if (k != 2) { _gk_ixbad(S, b, n0, pl, i); }" => "" -> "TT36 "
+# mutant: M-GK75 src/frontend/parse/fn/stub_copy.cyr _gk_ixbad "    if (_gk_len(b) != n0 + 1) { if (_gk_none(S, b, n0) == 1) { _gk_cut(_gk_pre, pl); } }" => "" -> "TT36 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -341,6 +357,37 @@ q.dup<i64>(x.a);'
 tt TT28 'x.m()(2); n = x.m()(two(1));
 if (x.m()(2)) { n = 1; } two(x.m()(2), 1); x.o(x.m()(2));
 x.m() = 5; var y = x.a(1)(2)(3); return x.m()(2);'
+tt TT29 'idv<Nope>(x); n = idv<Nope>(x.a);
+mkb<Nope>(x, two(1)); zn<Nope>(x);'
+tt TT30 'var l: i64[4]; l[x.a] = GL; l[x.a + 1] = GL;
+l[two(x.a, 1)] += GL; l[n + x.a] = b;'
+tt TT31 'var l: P3 = GL; l += x.a; l -= x.f; b += x;
+var a: i64[3]; a = x.a; a += x.a; a = x;
+var v: i64[3] = x.a; n = sizeof(@T) + GL.nope;'
+tt TT32 'zz = x.a; zy = x; zx += x.a; zw = x.a + 1;
+two = x.a; P3 = x.a; KN = x.a;'
+tt TT33 'var a1 = 1; var a1 = x.a; var a1 = x; var a1: @T = x; var a1 = (x.a, 2);
+var y: @T = x; var y: @T = (x); var y: i64 = x.a; var y: f64 = x.f; var y = (x);
+var y: P3 = x.p; var y: Bx<@T> = b; var y: @T[2];'
+tt TT34 'sh(Ci(GL)) + x.a;
+two(1) + x.a;
+two(1) - two(2, x.a, 3); n = GL.nope;
+sh(Ci(GL)) x.a;
+tp(GL.nope) + x.a;
+n = two(1) + x.a 5;
+var y = two(1) x.a;
+if (two(1) x.a) { return two(1) x.a; }
+return GL.nope + x.a x;'
+tt TT35 '(two(1)) + x.a;
+5 + two(1) + x.a;
+!two(1) + x.a;
+-two(1) + x.a;'
+tt TT36 'zz[two(1) x.a] = 1;
+n = zy[1 2] + x.a;
+zx.a[two(1) x.a] = 1;
+GL[1 2] = x.a;
+n = b[1 2] + x.a;
+n = two(1)[1 2] + x.a;'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -408,7 +455,7 @@ dn D6 "a plain struct beside it: its own field, a sum, a count" 'fn g<T>(x: T): 
     l += x;
     return tp(x) + tp(x, 1);
 }' "${E}9:12: unknown field 'nope' on struct 'P3'
-${E}10:7: compound assignment to struct 'l' is refused - a struct value is not an integer or a float (write \`a = a + b\`)
+${E}10:10: compound assignment to struct 'l' is refused - a struct value is not an integer or a float (write \`a = a + b\`)
 ${E}11: 'tp' expects 1 argument, got 2"
 
 echo "=== C: a struct carrier of T ==="

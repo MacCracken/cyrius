@@ -378,6 +378,7 @@ fn _gk_dup(v, k, u, nq): i64 {
             return 0;
         } }
     var i = 0;
+
     var hd = 0;   # the syntax read's error at a token the check read too: it is no plain fn's when the check has another
     if (_gk_ran == 1 && u == 0 - 1 && k >= _gk_s0 && k < _gk_e) { if (_unp_in(_gk_mal, s) == 0) { hd = load8(_gk_hd + k - _gk_s0); } }
     while (i < vec_len(v)) {
@@ -408,12 +409,12 @@ fn _gk_loud(p, n): i64 {
     }
     return 0;
 }
-# 1 = v has record i of `a`: one at its token k, of the same words when the statement is malformed (a call's count is
-# refused at the token after it, where a `)` may be missing).
+# 1 = v has record i of `a`: one at its token k, of the same words when the statement is malformed or that one is a call's
+# count (refused at the token after it, which may be wrong itself: `two(1) + x.a;`).
 fn _gk_has_it(v, k, a, i): i64 {
     var j = _gk_rec_at(v, k);
     if (j < 0) { return 0; }
-    if (_unp_in(_gk_mal, _gk_stof(k)) == 0 && _gk_ran == 1) { return 1; }
+    if (_unp_in(_gk_mal, _gk_stof(k)) == 0 && _gk_ran == 1) { if (_gk_loud(vec_get(v, j + 2), vec_get(v, j + 3)) == 0) { return 1; } }
     var n = vec_get(a, i + 3);
     while (j < vec_len(v)) {
         if (vec_get(v, j) == k) { if (vec_get(v, j + 3) == n) {
@@ -553,6 +554,24 @@ fn _gk_elt(S): i64 {
     if (PEEKV(S) == _gk_nm(S, 0)) { return 1; }
     if (PEEKV(S) == _gk_wn) { return 2; }
     return 0;
+}
+# 1 = tokens [a, e) of the copy being parsed are source tokens [`_gk_sa`, `_gk_se`), a value of T among them written as a
+# number (`l[x.a]`). One written `$` stays its own: what is said of it is none of the source's.
+var _gk_sa = 0;
+var _gk_se = 0;
+fn _gk_span(S, a, e): i64 {
+    a = a - _gk_c0;
+    e = e - _gk_c0;
+    if (a < 0 || e > _gk_len(_gk_cb)) { return 0; }
+    _gk_sa = _gk_at(_gk_cb, a);
+    _gk_se = _gk_at(_gk_cb, e - 1) + 1;
+    while (a < e) {
+        var k = _gk_at(_gk_cb, a);
+        if (k < _gk_sa || k >= _gk_se) { return 0; }
+        if (_gk_bt(_gk_cb, a) == 2) { if (load64(load64(_gk_cb) + a * 24 + 8) == _gk_nm(S, 0)) { return 0; } }
+        a = a + 1;
+    }
+    return 1;
 }
 # 1 = the call at the cursor is `callptr($)`, one of T's.
 fn _gk_manyc(S): i64 {
