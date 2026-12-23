@@ -838,7 +838,10 @@ fn dynlib_open(path): i64 {
         return 0;
     }
 
-    var lo_vaddr = 0xFFFFFFFFFFFFFFFF;
+    # The highest i64, since `<` is signed: 0xFFFFFFFFFFFFFFFF is -1, below every address, so each
+    # library was mapped one page past the start of its reservation, and an object with nothing to
+    # load passed the test below and crashed. CHANGELOG [6.8.1]
+    var lo_vaddr = 0x7FFFFFFFFFFFFFFF;
     var hi_vaddr = 0;
     var dyn_offset = 0;
     var dyn_size = 0;

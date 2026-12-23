@@ -13,3 +13,4 @@ dynlib_found_by_a_prefix lib/dynlib.cyr _dynlib_find_loaded "streq(h + _DYNLIB_P
 dynlib_needs_eight lib/dynlib.cyr _dynlib_open_needed "while (pos < sect + sect_size && " => "while (pos < sect + 8 * DYN_SIZE && " -> crossos/dynlib_survives_alloc_reset.tcyr "L3 its import is bound to the ninth"
 dynlib_init_without_arguments lib/dynlib.cyr _dynlib_call_init "return fncall3(fp, argc, _args_sp0 + 8, _args_sp0 + 8 + (argc + 1) * 8);" => "return fncall0(fp);" -> crossos/dynlib_survives_alloc_reset.tcyr "I and argv"
 dynlib_relr_bitmap_not_advanced lib/dynlib.cyr _dynlib_process_relr "            at = at + 504;\n" => "" -> crossos/dynlib_survives_alloc_reset.tcyr "P each word the table names is an address now"
+dynlib_lowest_address_signed lib/dynlib.cyr dynlib_open "lo_vaddr = 0x7FFFFFFFFFFFFFFF;" => "lo_vaddr = 0xFFFFFFFFFFFFFFFF;" -> crossos/dynlib_survives_alloc_reset.tcyr "M an object with no segment to load is refused"
