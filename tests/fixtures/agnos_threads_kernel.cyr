@@ -23,6 +23,9 @@
 #           tid word is not 4-aligned
 #   stack   a munmap of the stack a live thread stands on (its own too, unless thread_exit comes next)
 #   after   a system call other than thread_exit by a thread whose stack is gone
+# A thread that unmapped its own stack stands on none, though its tid word names it until its thread_exit is
+# done. The range is free from that munmap on: the next mmap may answer it, and that mapping's owner may
+# unmap it, however late the first thread leaves.
 # Numbers it does not know answer -1, as an agnos that lacks them does. Linux x86_64 only.
 # CHANGELOG [6.8.1]
 
@@ -145,14 +148,15 @@ fn _k_timespec(tid, regs, ms): i64 {
     return at;
 }
 
-# Does [a, a + n) hold the stack of a live thread? A thread is live while its tid word names it.
+# Does [a, a + n) hold the stack of a live thread? A thread is live while its tid word names it, and one
+# that has unmapped its stack (T_GONE) stands on none: what is mapped there now is somebody else's.
 fn _k_stack_in(tid, a, n): i64 {
     var hit = 0;
     var i = 0;
     while (i < T_MAX) {
         var t = &_k_t + i * T_NB;
         var top = load64(t + T_TOP);
-        if (load64(t) != 0 && top > a && top <= a + n) {
+        if (load64(t) != 0 && load64(t + T_GONE) == 0 && top > a && top <= a + n) {
             if (load64(t) == tid) { store64(t + T_GONE, 1); }
             else {
                 var w = 0;
