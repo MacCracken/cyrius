@@ -11,6 +11,9 @@
 #   _BACKEND_X86_CODE      1: the code buffer holds x86-64 instructions, so the passes that read or rewrite their bytes
 #                          run (DSE, LASE, the register picker, both NOP compactors, a return jmp taken back)
 #   _BACKEND_WORD_CODE     1: every instruction is one 4-byte word, so an `asm { }` block's raw bytes are padded to four
+#   _BACKEND_HALF_NOP      what fills the second half of a word there: a 2-byte instruction that does nothing (riscv64's
+#                          c.nop), for the block may run on past its end; 0: the architecture has none, so what ends
+#                          there is no whole instruction
 #   _BACKEND_RETPTR_REG    where a callee finds the hidden pointer to a struct result over 16 bytes, as ESTOREREGPARM's
 #                          register: 0 = it IS integer argument 0 (pushed before the user's arguments, which move up by
 #                          one); another = a register of its own (aarch64's x8: EFLADDR_X8, after the arguments)

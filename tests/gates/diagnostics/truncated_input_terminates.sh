@@ -138,6 +138,7 @@ fn f() { for
 fn f() { match
 fn f() { match (
 fn f() { switch (x) {
+switch ) { case 9 : { switch ( { case : { } { match ( ( ( ) ) { { if ) { ( ( ) ) { { } } } } } } { } } } case 3 : { } case 4 : { } case 6 : { } } } case 140737488355327
 fn f() { return
 var
 var x

@@ -1,0 +1,51 @@
+# asm_block_runs_on.tcyr: 6.8.1: a program runs on past the end of an `asm { }` block, wherever its raw bytes end.
+#
+# On a target whose instructions are 4-byte words a block that ends between two of them is padded. riscv64 has 2-byte
+# instructions too (the C extension), so a block may end on a whole one there, and the pad behind it was two zero
+# bytes, the illegal instruction: exit 132. It is a 2-byte `nop` now. x86_64 is not padded, and an aarch64 instruction
+# ends on a word. The bytes themselves: tests/gates/codegen/asm_mnemonics_whole.sh, axis 10.
+
+include "lib/assert.cyr"
+
+# x + 1 by one instruction, the block's last; then the fn goes on.
+fn one(x): i64 {
+    var r = 0;
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 0); 0x48; 0xFF; 0xC0; }                 # inc rax
+    asm { 0x48; 0x89; 0x45; 0xF0; }                               # mov [rbp - 16], rax: r
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 0); 0x00; 0x04; 0x00; 0x91; }            # add x0, x0, #1
+    asm { 0xA0; 0x03; 0x1F; 0xF8; }                               # stur x0, [x29, #-16]: r
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 0); 0x05; 0x05; }                        # c.addi a0, 1
+    asm { 0x23; 0x38; 0xA4; 0xFE; }                               # sd a0, -16(s0): r
+    #endif
+    return r;
+}
+# The same with an instruction of each length before the last, and the last one alone in its block.
+fn three(x): i64 {
+    var r = 0;
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 0); 0x48; 0xFF; 0xC0; nop; 0x48; 0xFF; 0xC0; }
+    asm { 0x48; 0xFF; 0xC0; }
+    asm { 0x48; 0x89; 0x45; 0xF0; }
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 0); 0x00; 0x04; 0x00; 0x91; nop; 0x00; 0x04; 0x00; 0x91; }
+    asm { 0x00; 0x04; 0x00; 0x91; }
+    asm { 0xA0; 0x03; 0x1F; 0xF8; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 0); 0x05; 0x05; 0x05; 0x05; nop; }       # a whole word of them, and back on the grid
+    asm { 0x05; 0x05; nop; }                                      # a 4-byte instruction across two words
+    asm { 0x23; 0x38; 0xA4; 0xFE; }
+    #endif
+    return r;
+}
+
+assert_eq(one(41), 42, "a block that ends on its last instruction, whatever its length");
+assert_eq(three(39), 42, "short and long instructions in one block, and a block of a short one");
+var ec = assert_summary();
+syscall(60, ec);

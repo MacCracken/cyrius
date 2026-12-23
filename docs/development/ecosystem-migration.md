@@ -52,7 +52,7 @@ the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
 
 **Computes something else:**
 - **`param_load`'s index counts parameters, not frame slots.** Code that added one to get past the hidden pointer of a struct-returning fn,
-  or past a vector parameter's other slots, has to take that out again. Nothing changes in a fn that has neither,
+  past a vector parameter's other slots, or past the environment of a closure that captures, has to take that out again. Nothing changes in a fn with none of them,
   except in a coroutine, where no index reached a parameter.
 - **A `var` or `const` of a `defer` body ends at the body's `}`.** Code after the block that named it now gets the outer variable, or *undefined
   variable*; it was reading a value nothing had written yet.

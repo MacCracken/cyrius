@@ -1,0 +1,123 @@
+# param_load_closure.tcyr: 6.8.1: `param_load(reg, idx)` in a closure loads the closure's own parameter `idx`. A
+# closure that captures keeps the address of what it captured in the frame slot before its parameters, and until 6.8.1
+# `param_load` took the index for the slot: parameter 0 was that address, and each later one its neighbour. The fns
+# whose parameters are not in the slots of their numbers for another reason: tests/tcyr/codegen/param_load_slots.tcyr.
+# The mutants: tests/data/mutants/param_load.txt.
+
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+
+var out = 0;
+var other = 0;
+
+# Each closure stores one parameter through a later one. What a wrong slot gives is an address too, so the row fails
+# and the test does not crash.
+fn captures(n): i64 {
+    var f = |v, p1, p2| {
+        #ifdef CYRIUS_ARCH_X86
+        asm { param_load(rax, 0); param_load(rcx, 2); 0x48; 0x89; 0x01; }     # mov [rcx], rax
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; } # str x0, [x1]
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { param_load(a0, 0); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; } # sd a0, 0(a1)
+        #endif
+        return n;
+    };
+    return callptr(f, 33, &out, &out);
+}
+fn captures_second(n): i64 {
+    var f = |first, v, p| {
+        #ifdef CYRIUS_ARCH_X86
+        asm { param_load(rax, 1); param_load(rcx, 2); 0x48; 0x89; 0x01; }
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { param_load(x0, 1); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { param_load(a0, 1); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; }
+        #endif
+        return first + n;
+    };
+    return callptr(f, 5, &other, &out);
+}
+fn captures_nothing(): i64 {
+    var f = |v, p1, p2, p3| {
+        #ifdef CYRIUS_ARCH_X86
+        asm { param_load(rax, 0); param_load(rcx, 2); 0x48; 0x89; 0x01; }
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { param_load(a0, 0); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; }
+        #endif
+        return 0;
+    };
+    return callptr(f, 34, &out, &out, &out);
+}
+# A closure in a closure, both with a capture: the inner one's parameters, then the outer one's behind it.
+fn nested(n): i64 {
+    var f = |v, p1, p2| {
+        var g = |w, q1, q2| {
+            #ifdef CYRIUS_ARCH_X86
+            asm { param_load(rax, 0); param_load(rcx, 2); 0x48; 0x89; 0x01; }
+            #endif
+            #ifdef CYRIUS_ARCH_AARCH64
+            asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }
+            #endif
+            #ifdef CYRIUS_ARCH_RISCV64
+            asm { param_load(a0, 0); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; }
+            #endif
+            return v + n;
+        };
+        var r = callptr(g, 35, &other, &other);
+        #ifdef CYRIUS_ARCH_X86
+        asm { param_load(rax, 0); param_load(rcx, 2); 0x48; 0x89; 0x01; }
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { param_load(a0, 0); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; }
+        #endif
+        return r;
+    };
+    return callptr(f, 36, &out, &out);
+}
+# A fn's own parameters, behind a closure that captures one of them.
+fn around(v, p1, p2): i64 {
+    var f = |x| { return x + v; };
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 0); param_load(rcx, 2); 0x48; 0x89; 0x01; }
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 0); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; }
+    #endif
+    return callptr(f, 1);
+}
+fn main(): i64 {
+    alloc_init();
+    assert_eq(captures(7), 7, "a closure that captures: its result");
+    assert_eq(out, 33, "a closure that captures: parameter 0");
+    out = 0;
+    assert_eq(captures_second(7), 12, "a closure that captures: its first parameter and its capture");
+    assert_eq(out, &other, "a closure that captures: parameter 1");
+    assert_eq(captures_nothing(), 0, "a closure that captures nothing: its result");
+    assert_eq(out, 34, "a closure that captures nothing: parameter 0");
+    assert_eq(nested(7), 43, "a closure in a closure: its result");
+    assert_eq(other, 35, "a closure in a closure: parameter 0 of the inner one");
+    assert_eq(out, 36, "a closure in a closure: parameter 0 of the outer one, behind it");
+    assert_eq(around(37, &out, &out), 38, "a fn with a closure in it: the closure's result");
+    assert_eq(out, 37, "a fn with a closure in it: its own parameter 0");
+    var r = assert_summary();
+    return r;
+}
+
+var ec = main();
+syscall(60, ec);

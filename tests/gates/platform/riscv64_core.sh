@@ -12,7 +12,7 @@
 #   words    tests/fixtures/riscv64_core/words.cyr calls the emitters one by one, at the edges of every field, and each
 #            word is the one words.txt holds; the assembly beside it there is what llvm-mc makes those words of (compared
 #            where llvm-mc is installed: the table is what the gate needs)
-#   refused  a value past its field, a pair past 2 GiB, a branch with no compare right before it: named, no image; and
+#   refused  a value past its field, a pair past its reach, a branch with no compare right before it: named, no image; and
 #            two whole programs: a call of a fn with no body, and data out of an auipc's reach
 #   image    file(1) names the output, a static executable and with --pie a position-independent one
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
@@ -131,8 +131,8 @@ no b 1 "a store's offset" "-2049 does not fit a store's 12-bit offset"
 no c 1 "a branch past 4 KiB" "4096 does not fit a conditional branch"
 no d 1 "a jal past 1 MiB" "-1048580 does not fit a jal"
 no e 1 "a jump off the 4-byte grid" "6 does not fit a jal"
-no f 3 "an address past 2 GiB" "is 2147481600 bytes from its use, past the 2 GiB an auipc pair reaches"
-no g 3 "a call past 2 GiB" "is -2147485700 bytes from its use, past the 2 GiB an auipc pair reaches"
+no f 3 "an address past the reach" "is 2147481600 bytes from its use; an auipc pair reaches 2147481599 forwards and 2147485696 back"
+no g 3 "a call past the reach" "is -2147485700 bytes from its use; an auipc pair reaches 2147481599 forwards and 2147485696 back"
 no h 1 "a branch with no compare" "a riscv64 conditional jump at code offset 0 with no compare right before it"
 no i 1 "an instruction between a compare and its branch" "at code offset 4 with no compare right before it"
 no j 1 "a label between a compare and its branch" "at code offset 8 with no compare right before it"
@@ -162,7 +162,7 @@ rc=0; ( cd "$T/t" && "$CC" < src/main_riscv64.cyr ) > "$T/near" 2> "$T/near.err"
 [ "$rc" = 0 ] || bad "refused: the copy does not build: $(grep -m1 '^error' "$T/near.err" || true)"
 chmod +x "$T/near"
 printf 'var a = 1;\nsyscall(60, a);\n' > "$T/n.cyr"
-said "data out of reach" "$T/near" "$T/n.cyr" "past the 2 GiB an auipc pair reaches"
+said "data out of reach" "$T/near" "$T/n.cyr" "bytes from its use; an auipc pair reaches 2147481599 forwards and 2147485696 back"
 
 # ── image, run ───────────────────────────────────────────────────────────────────────────────
 printf 'syscall(60, 42);\n' > "$T/exit.cyr"

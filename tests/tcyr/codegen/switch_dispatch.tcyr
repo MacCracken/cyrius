@@ -471,5 +471,38 @@ assert_eq(forty_fallout(38), 138, "arm 38 fallout");
 assert_eq(forty_fallout(39), 139, "arm 39 fallout");
 assert_eq(forty_fallout(40), 0 - 1, "arm default fallout");
 
+# The distance from the lowest case to the highest is more than an i64 holds: a chain (6.8.1; it was a table with no
+# entries, and the program crashed).
+fn wide_ends(x): i64 {
+    switch (x) {
+        case 0x8000000000000000: return 1;
+        case 0x7FFFFFFFFFFFFFFF: return 2;
+        case 3: return 3;
+        case 4: return 4;
+        case 5: return 5;
+        default: return 9;
+    }
+    return 0;
+}
+fn wide_half(x): i64 {
+    var r = 9;
+    switch (x) {
+        case 0 - 0x4000000000000000: r = 1;
+        case 0x4000000000000000: r = 2;
+        case 0: r = 3;
+        case 1: r = 4;
+    }
+    return r;
+}
+test_group("cases further apart than an i64 counts");
+assert_eq(wide_ends(0x8000000000000000), 1, "the lowest i64");
+assert_eq(wide_ends(0x7FFFFFFFFFFFFFFF), 2, "the highest i64");
+assert_eq(wide_ends(4), 4, "one between");
+assert_eq(wide_ends(6), 9, "the default");
+assert_eq(wide_half(0 - 0x4000000000000000), 1, "a distance of exactly 2^63, its low end");
+assert_eq(wide_half(0x4000000000000000), 2, "a distance of exactly 2^63, its high end");
+assert_eq(wide_half(1), 4, "a distance of exactly 2^63, one between");
+assert_eq(wide_half(2), 9, "a distance of exactly 2^63, no case");
+
 var _exit_code = assert_summary();
 syscall(60, _exit_code);

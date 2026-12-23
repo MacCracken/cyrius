@@ -193,6 +193,7 @@ fn FIXUP(S): i64 {
     if (dce_enabled == 0) { totvar = _rv_layout(S, data); }
     _emit_sym_dump(S, entry, 0);
     var fcnt_pre = GFCNT(S);
+    _rv_uw_settle(S);
     _rv_patch_fns(S, fcnt_pre);
     # What can be reached.
     var fnc = GFNC(S);

@@ -1736,18 +1736,19 @@ fn _wp_sort_prefix(S): i64 {
         }
         w = w + w;
     }
-    # Coalesce overlapping and abutting runs into maximal disjoint ones. The two producers are
-    # meant to register disjoint bytes — `ir_apply_lase` fills an IR_ELIMINATED node's span, and
-    # `ir_const_fold` consumes the eliminated nodes inside the span it fills
-    # (`_ir_fold_consume_span`, CHANGELOG [6.7.15]) — but an overlapping
+    # Coalesce overlapping and abutting runs into maximal disjoint ones. An overlapping
     # pair would both double-count in the prefix sum AND defeat the move loop's
     # `rp == run.cp` test for the contained run, so fewer bytes would be removed than
     # `_wp_shift` claims and every position above would be repaired wrongly.
-    # ⚠ UNPROVEN INSURANCE, SAID PLAINLY. Disabling this merge changes nothing measurable on
-    # this tree: the compacted compiler still self-hosts and the corpus still passes, so no
-    # input reaches the overlapping state today. It is kept because the state is reachable by
-    # construction and its failure mode is a wrong repair rather than a lost optimisation —
-    # not because anything has demonstrated it firing.
+    # The two IR passes register disjoint bytes: `ir_apply_lase` fills an IR_ELIMINATED node's
+    # span, and `ir_const_fold` consumes the eliminated nodes inside the span it fills
+    # (`_ir_fold_consume_span`, CHANGELOG [6.7.15]).
+    # ⛔ The dead-code sweep does not, so this merge is NOT insurance: a generic instance is
+    # emitted inside the body of the fn that asked for it, and since 6.8.1 every dead body is
+    # judged before one is filled, so a dead instance in a dead fn is registered beside its host.
+    # Without the merge CYRIUS_DCE=1 takes 1,091 bytes of such a program for its 785 dead ones and
+    # the image crashes. tests/gates/diagnostics/dce_note_not_after_error.sh, row B `nested`, and
+    # its mutant runs_not_merged. CHANGELOG [6.8.1]
     var wq = 0;
     var rq = 1;
     while (rq < n) {

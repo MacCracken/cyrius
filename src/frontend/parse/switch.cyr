@@ -398,7 +398,9 @@ fn PARSE_SWITCH(S): i64 {
             # .text — still tiny, and wider enum dispatches (e.g. the
             # 40+-variant tagged-union switches in libro / kybernet)
             # now hit the O(1) path.
-            if (range < 1024) { use_table = 1; }
+            # 6.8.1: cases further apart than an i64 counts wrap `range` below 0; it passed both
+            # tests, and the arms were patched in far outside the table. CHANGELOG [6.8.1]
+            if (range >= 0 && range < 1024) { use_table = 1; }
         }
     }
     # v5.6.0 + v5.11.39: jump-table path is x86-only. aarch64 and cx

@@ -2,7 +2,8 @@
 # RISC-V 64 CODE EMISSION
 # ================================================================
 # RV64GC with the double-float ABI (lp64d): the base every 64-bit RISC-V Linux board runs. No vector extension, and no
-# compressed instruction is written, so every instruction is one 4-byte word. CHANGELOG [6.8.1]
+# compressed instruction is written, so every instruction is one 4-byte word (an `asm { }` block may hold a user's own
+# compressed one: `_BACKEND_HALF_NOP`). CHANGELOG [6.8.1]
 #
 # Registers: a0 = the accumulator (x86's rax, aarch64's x0), a1 = the second operand and the address of a load or a
 # store (rcx, x1), a2 and a3 the second and third value of a multi-value return; a0-a5 a call's first six arguments, a
@@ -22,6 +23,7 @@
 var _BACKEND_NAME = "riscv64";
 var _BACKEND_X86_CODE = 0;
 var _BACKEND_WORD_CODE = 1;
+var _BACKEND_HALF_NOP = 0x0001;  # c.nop: no instruction written here has 2 bytes, but a block's raw ones may
 var _BACKEND_RETPTR_REG = 0;     # a0: the hidden pointer is integer argument 0 (lp64d), as on x86_64
 var _BACKEND_F64_IN_FP = 0;      # a0
 var _BACKEND_VEC_IN_PLACE = 0;
@@ -56,6 +58,7 @@ var _INLINE_OK = 0;              # no automatic inlining (CYRIUS_INLINE is x86's
 # is no more an error than a call of an undefined fn there is (`_dce_undef_check`, runtime.cyr), and its trap stays in
 # the image: lib/ has float code beside its integer code, and a program may use only the second. CHANGELOG [6.8.1]
 var _rv_uw = 0;                  # vec: every use, as the emitter's name, the token and the code offset
+var _rv_uw_at = 0 - 1;           # the last one's code offset
 var _rv_uw_need = 0;             # 1: the program can reach one, so there is no image
 # Returns the zero word's position.
 fn _rv_unwritten(S, name): i64 {
@@ -63,28 +66,49 @@ fn _rv_unwritten(S, name): i64 {
     var i = 0;
     while (i < 4) { EB(S, 0); i = i + 1; }   # no EW: a block's raw bytes may have left the 4-byte grid
     if (_rv_uw == 0) { _rv_uw = vec_new(); }
-    # A use at or past this offset was taken back.
-    while (vec_len(_rv_uw) > 0 && vec_get(_rv_uw, vec_len(_rv_uw) - 1) >= at) {
+    vec_push(_rv_uw, name);
+    vec_push(_rv_uw, GTI(S));
+    vec_push(_rv_uw, at);
+    _rv_uw_at = at;
+    return at;
+}
+# A use shared code took back is over: a global's constant initializer goes into the file, not into code. Bytes written
+# one by one (EB) at offset `cp` say so of every use from there on, for they may be zeros themselves. An instruction
+# never is, so what it overwrote is seen at the end, by _rv_uw_settle, and EW does not ask: shared code goes back with
+# the cursor to patch a jump, and forward again. CHANGELOG [6.8.1]
+fn _rv_uw_back(cp): i64 {
+    while (vec_len(_rv_uw) > 0 && vec_get(_rv_uw, vec_len(_rv_uw) - 1) >= cp) {
         vec_pop(_rv_uw);
         vec_pop(_rv_uw);
         vec_pop(_rv_uw);
     }
-    vec_push(_rv_uw, name);
-    vec_push(_rv_uw, GTI(S));
-    vec_push(_rv_uw, at);
-    return at;
+    _rv_uw_at = 0 - 1;
+    if (vec_len(_rv_uw) > 0) { _rv_uw_at = vec_get(_rv_uw, vec_len(_rv_uw) - 1); }
+    return 0;
+}
+# The uses whose zero word is gone, marked by the offset -1. FIXUP asks before it writes anything: a call of an
+# undefined fn becomes two zero words (`_rv_patch_fn`, --allow-undef), and one may stand where a use was taken back.
+# CHANGELOG [6.8.1]
+fn _rv_uw_settle(S): i64 {
+    if (_rv_uw == 0) { return 0; }
+    var i = 2;
+    while (i < vec_len(_rv_uw)) {
+        var at = vec_get(_rv_uw, i);
+        if (at + 4 > GCP(S) || load32(_codebuf_base + at) != 0) { vec_set(_rv_uw, i, 0 - 1); }
+        i = i + 3;
+    }
+    return 0;
 }
 # 1 when the program can reach an emitter that is not written (`live` is FIXUP's bitmap), each named, but not beside the
 # program's own errors, and not under --syntax-only, which asks about the source alone and gets no image. The use is
-# judged by the innermost fn that holds its offset; one outside every fn is reached. A use shared code took back (a
-# global's constant initializer goes into the file, not into code) is over: its zero word is gone. CHANGELOG [6.8.1]
+# judged by the innermost fn that holds its offset; one outside every fn is reached. CHANGELOG [6.8.1]
 fn _rv_unwritten_say(S, live): i64 {
     if (_rv_uw == 0) { return 0; }
     var said = vec_new();
     var i = 0;
     while (i < vec_len(_rv_uw)) {
         var name = vec_get(_rv_uw, i);
-        if (_rv_uw_live(S, vec_get(_rv_uw, i + 2), live) == 1 && _rv_uw_seen(said, name) == 0) {
+        if (_rv_uw_live(vec_get(_rv_uw, i + 2), live) == 1 && _rv_uw_seen(said, name) == 0) {
             vec_push(said, name);
             _rv_uw_need = 1;
             if (_had_error == 0 && _syntax_only == 0) { _rv_uw_name(S, name, vec_get(_rv_uw, i + 1)); }
@@ -94,8 +118,8 @@ fn _rv_unwritten_say(S, live): i64 {
     if (_rv_uw_need == 1 && _syntax_only == 0) { _had_error = 1; }
     return _rv_uw_need;
 }
-fn _rv_uw_live(S, at, live): i64 {
-    if (at + 4 > GCP(S) || load32(_codebuf_base + at) != 0) { return 0; }
+fn _rv_uw_live(at, live): i64 {
+    if (at < 0) { return 0; }
     var host = _dce_inner_host(at);
     if (host < 0) { return 1; }
     if ((load8(live + (host >> 3)) & (1 << (host & 7))) != 0) { return 1; }
@@ -135,6 +159,7 @@ fn _rv_declined(name): i64 {
 fn EB(S, b): i64 {
     var cp = load64(S + 0x18C108);
     if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    if (cp <= _rv_uw_at) { _rv_uw_back(cp); }
     store8(_codebuf_base + cp, b & 0xFF);
     store64(S + 0x18C108, cp + 1);
     return 0;

@@ -141,8 +141,10 @@ fn _asm_is_param_load(S, noff): i64 {
 # The frame slot parameter `idx` of the fn in hand was homed in. A parameter is not its own slot when a value-form
 # vector stands before it (2 or 4 slots, the unnamed ones first) or a coroutine's SELF does (slot 0): each owns one slot
 # with a name, or, a struct's that was copied in (`_sptr_param_localize1`), with a type. `param_load` took the index
-# for the slot, so it read half of a vector as a pointer. CHANGELOG [6.8.1]
+# for the slot, so it read half of a vector as a pointer. A closure that captures has its environment in the slot before
+# its parameters, which are one slot each (_pf_closure): parameter 0 was read as that pointer. CHANGELOG [6.8.1]
 fn _asm_param_slot(S, idx): i64 {
+    if (_cl_capturing == 1 && _cl_env_lidx >= 0) { return _cl_env_lidx + 1 + idx; }
     var li = 0;
     var ord = 0;
     while (li < _cur_fn_pslots) {

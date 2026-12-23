@@ -56,7 +56,9 @@
 #  10  (6.8.1) riscv64's: nop, ret, wfi, ecall, ebreak, fence.i, fence.tso, `fence` bare and with its two sets, and
 #      param_load by a register's ABI name, near and past a load's 2 KiB, each to llvm-mc's word; `fence` on three lines
 #      is three of them; a name that is none, a set that is none, one set alone, `fence.x` and a register that is none
-#      (`a8`, `a0x`, `t7`, `s12`, `x10`) are refused by name, rc 1, nothing written; `in` too
+#      (`a8`, `a0x`, `t7`, `s12`, `x10`) are refused by name, rc 1, nothing written; `in` too. A block whose raw bytes end
+#      on a 2-byte instruction is filled up with c.nop (01 00), not with the two zero bytes that are the illegal
+#      instruction; tests/tcyr/crossos/asm_block_runs_on.tcyr runs on past one
 #
 # Mutations (6.7.14, each in a scratch copy of the tree, the compiler rebuilt):
 #   the asm arm's keyword-76 route dropped                     -> 1 RED (`unexpected in`), 2 RED, 5 RED
@@ -76,6 +78,7 @@
 #   aarch64 ASM_PARAM_LOAD reading _asm_aarch64_reg again      -> 8 RED (param_load(x0abc, 0), (x31, 0) compile)
 # mutant: rv64_fence_sets_swapped src/backend/riscv64/emit.cyr _asm_rv_fence "(pred << 24) | (succ << 20)" => "(pred << 20) | (succ << 24)" -> "10: riscv64 `asm { fence rw, w }`"
 # mutant: rv64_param_load_far src/backend/riscv64/emit.cyr _asm_rv_param_load "from = rd;" => "" -> "10: riscv64 `asm { param_load(t3, 600) }`"
+# mutant: rv64_half_word_zeros src/frontend/parse/stmt.cyr _stmt_asm "if ((GCP(S) & 3) == 2) { EB(S, _BACKEND_HALF_NOP); EB(S, _BACKEND_HALF_NOP >> 8); }" => "" -> "10: riscv64 `asm { 0x05; 0x05; }`"
 # mutant: rv64_register_first_letters src/backend/riscv64/emit.cyr _asm_rv_reg " || ((n >> 24) & 0xFF) != 0" => "" -> "10: `asm { param_load(s10x, 0); }`"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -360,6 +363,9 @@ fence iw, or|0f 00 60 09
 fence nop fence.i|0f 00 f0 0f 13 00 00 00 0f 10 00 00
 fence rw, rw; fence; nop;|0f 00 30 03 0f 00 f0 0f 13 00 00 00
 0x01; 0x00; nop; 0x01; 0x00;|01 00 13 00 00 00 01 00
+0x05; 0x05;|05 05 01 00
+0x05; 0x05; nop;|05 05 13 00 00 00 01 00
+0x05; 0x05; 0x05;|05 05 05 00
 param_load(a0, 0)|03 35 84 ff
 param_load(a7, 1)|83 38 04 ff
 param_load(ra, 0)|83 30 84 ff

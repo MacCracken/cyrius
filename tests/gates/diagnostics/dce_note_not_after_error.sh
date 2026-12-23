@@ -27,6 +27,7 @@
 # mutant: x86_filled_as_judged src/backend/x86/fixup.cyr _fx_dce_sweep "_bm_set(rmb, fi);" => "_bm_set(rmb, fi); if (dce_enabled == 1) { _fx_dce_fill(S, fnc, rmb); }" -> "x86-ELF B naked:"
 # mutant: words_filled_as_judged src/backend/common/dce_words.cyr _dce_word_sweep "_bm_set(sw, fi);" => "_bm_set(sw, fi); if (fill == 1) { _dce_word_fill(S, fnc, sw, nop); }" -> "riscv64-ELF B naked:"
 # mutant: nested_counted_twice src/backend/common/runtime.cyr _dce_swept_build "_dce_cover_merge(b, n)" => "n" -> "x86-ELF B nested:"
+# mutant: runs_not_merged src/common/ir.cyr _wp_sort_prefix "if (ccp <= pcp + plen) {" => "if (ccp == pcp + plen) {" -> "x86-ELF B nested:"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}

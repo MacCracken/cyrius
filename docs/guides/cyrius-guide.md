@@ -8930,11 +8930,15 @@ refused, naming it: `mov cr9, rax` names `cr9`, `int 256` names `256`, `ltr eax`
 whole, `rax` to `r15`: `param_load(rax, 0)` is 48 8B 45 F8. Any other operand is refused, naming it:
 `param_load(raxx, 0)` names `raxx`, `param_load(r8d, 0)` names `r8d`. (6.7.16: the first letters
 decided, so those loaded `rax` and a 64-bit `r8`.)
+Whatever else has a slot does not count: the hidden pointer of a struct result, a vector parameter's other slots, a closure's
+environment (6.8.1; the index was the slot's through 6.8.0). ⚠ Two uses are not refused and do not load a parameter: in a
+`#naked` fn, which has no frame, read the argument registers instead; an index past the last parameter reads a local.
 
 `idx` counts parameters, not frame slots: a struct over 8 bytes passed by value
-is one (its address is loaded), and so is a vector (its first 8 bytes are). (Before 6.8.1 it counted slots, so
-the parameters of a function that returns a large struct or an `f64v4`, and those behind a vector
-parameter, loaded a neighbour; a coroutine's loaded whatever the stack held.)
+is one (its address is loaded), and so is a vector (its first 8 bytes are). In a closure it counts the closure's
+own. (Before 6.8.1 it counted slots, so the parameters of a function that returns a large struct or an
+`f64v4`, those behind a vector parameter, and those of a closure that captures loaded a neighbour; a
+coroutine's loaded whatever the stack held.)
 
 A mnemonic is matched by its whole name, and one the assembler does not have is refused, naming
 it: `asm { clix; }` is `unknown x86 asm mnemonic 'clix'`, and on aarch64 `asm { nopx; }` is
@@ -8953,7 +8957,8 @@ On riscv64 (6.8.1) they are `nop`, `ret`, `ecall`, `ebreak`, `wfi`, `fence.i`, `
 and `param_load(reg, idx)`. `fence` takes what has to be done before it and what may only be done
 after it, each some of the letters `iorw` in that order: `fence rw, w`. Alone it is the full one,
 `fence iorw, iorw`. `param_load` takes an integer register by its ABI name (`a0` to `a7`, `t0` to
-`t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register.
+`t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register. A block's raw bytes may be a
+compressed instruction's two, and may end on one: the program runs on past it.
 
 ```
 #ifplat aarch64
