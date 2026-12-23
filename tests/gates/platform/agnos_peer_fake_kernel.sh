@@ -138,6 +138,9 @@
 # mutant: keys_value lib/syscalls_x86_64_agnos.cyr - "var EP_KEYS = 0x20000;" => "var EP_KEYS = 0x10007;" -> "EP_KEYS is a target of #20 op 3"
 # mutant: hangup_is_no_answer lib/syscalls_x86_64_agnos.cyr fd_wait_ready "if (m > 0) { return 1; }" => "if (m == EPOLLIN || m == EPOLLOUT) { return 1; }" -> "no writer left: 1"
 # mutant: watch_kept lib/syscalls_x86_64_agnos.cyr _agnos_fd_wait "    if (sys_epoll_set(ep, tg, 0) != 0) { sys_epoll_ctl(ep, 2, 0); }" => "" -> "an empty pipe: SET"
+# 6.8.1: axis 27 file_append_locked by kernel (the same issue):
+# mutant: append_bit_dropped lib/io.cyr file_append_locked "O_WRONLY | O_CREAT | O_APPEND" => "O_WRONLY | O_CREAT" -> "agnos 1.58.0 appends the record itself"
+# mutant: older_kernel_not_sought lib/io.cyr file_append_locked "if (_agnos_threads() == 0) {" => "if (_agnos_threads() == 2) {" -> "an older kernel is sought to the end"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1982,6 +1985,32 @@ check "a kernel before 1.58.0 watches neither: EP_KEYS is -1 there" "-1" "$(mark
 run "$T/a26.cyr" epsim
 check "  and a pipe -9 for either end, 1 at once to async_await_readable_ms" "-9 1 -9 -9" \
     "$(mark 381) $(mark 383) $(mark 385) $(mark 386)"
+
+# ── axis 27 — file_append_locked: AO_APPEND where the kernel honours it (agnos 1.58.0; 6.8.1) ─────
+# Measured on the released kernels in qemu, 4 CPUs, four writers of 100 records each: four threads on
+# 1.58.2 lost 126 of the 400 to the seek and lose none now. tests/tcyr/crossos/file_append_many_writers.tcyr
+# is that program; here the calls are pinned, for no agnos host runs in the release gate.
+echo "axis 27 — file_append_locked opens AO_APPEND, and seeks only on a kernel that ignores it (6.8.1):"
+# files <tag>: the file calls between marker <tag> and the next: `open <flags>`, `read`, `lock <op>`,
+# `seek <offset> <whence>`, `write <fd> <count>`, `close <fd>`.
+files() { awk -v t="$1" '$1 == "sc" && $2 == 999 { if (on) exit; if ($3 == t) { on = 1; next } }
+    !on || $1 != "sc" { next }
+    $2 == 7 { printf "%sopen %d", s, $5 % 65536 } $2 == 5 { printf "%sread %s", s, $3 } $2 == 59 { printf "%slock %s", s, $4 }
+    $2 == 58 { printf "%sseek %s %s", s, $4, $5 } $2 == 1 { printf "%swrite %s %s", s, $3, $5 } $2 == 6 { printf "%sclose %s", s, $3 }
+    $2 == 7 || $2 == 5 || $2 == 59 || $2 == 58 || $2 == 1 || $2 == 6 { s = " / " }' "$T/run.log"; }
+cat > "$T/a27.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+syscall(999, 400, 0);
+syscall(999, 401, file_append_locked("/tmp/logf", "abcd", 4));
+sys_exit(0);
+EOF
+run "$T/a27.cyr" k158
+check "agnos 1.58.0 appends the record itself: AO_APPEND (0x400) in the open, a lock, one write, no seek" \
+    "open 17665 / lock 2 / write 5 4 / lock 8 / close 5; 4" "$(files 400); $(mark 401)"
+run "$T/a27.cyr" k1720
+check "an older kernel is sought to the end, under the lock" \
+    "open 17665 / lock 2 / seek 0 2 / write 5 4 / lock 8 / close 5; 4" "$(files 400); $(mark 401)"
 
 echo ""
 if [ "$fails" = "0" ]; then

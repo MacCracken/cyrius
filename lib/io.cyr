@@ -1696,20 +1696,18 @@ fn file_lock_shared(fd): i64 {
     return xflock(fd, LOCK_SH);
 }
 
-# Append data to a file under an exclusive lock. Linux/macOS use kernel-atomic
-# O_APPEND (robust even against non-cooperating writers); agnos's kernel does NOT
-# honor AO_APPEND yet (agnos syscall.cyr:614 "AO_APPEND TODO"), so there the
-# LOCK_EX hold makes an explicit SEEK_END (xlseek #58) + write atomic instead.
+# Append data to a file under an exclusive lock. Returns `len`, or a negative errno. The open is O_APPEND
+# on every target, so the kernel puts each write at the end the file has at that moment, whoever else is
+# appending: a program that takes no lock, or on agnos a second thread, which the lock does not hold back
+# (it is the process's). ⛔ A kernel before agnos 1.58.0 takes AO_APPEND and ignores it: there the seek to
+# the end under the lock stands in for it, and on FAT / exFAT, which such a kernel does not seek, the
+# record REPLACES the file. CHANGELOG [6.8.1]
 fn file_append_locked(path, buf, len): i64 {
-    var flags = O_WRONLY | O_CREAT;
-    #ifndef CYRIUS_TARGET_AGNOS
-    flags |= O_APPEND;
-    #endif
-    var fd = file_open(path, flags, 0x1A4);
+    var fd = file_open(path, O_WRONLY | O_CREAT | O_APPEND, 0x1A4);
     if (fd < 0) { return fd; }
     file_lock(fd);
     #ifdef CYRIUS_TARGET_AGNOS
-    xlseek(fd, 0, 2);                  # SEEK_END — agnos AO_APPEND is a kernel TODO
+    if (_agnos_threads() == 0) { xlseek(fd, 0, 2); }      # SEEK_END, on a kernel before 1.58.0
     #endif
     # v6.6.6: loops until the whole record lands — one write could append a PREFIX of the
     # record and return that count as success, so a caller testing `< 0` logged a torn line

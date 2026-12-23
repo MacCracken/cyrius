@@ -273,8 +273,8 @@ echo "PASS: CYRIUS_TARGET_AGNOS sync.cyr no-op mutex + sys_access stub -> define
 #     file_lock/file_unlock/file_trylock/file_lock_shared/file_append_locked were
 #     CYRIUS_TARGET_LINUX-only + raw syscall(73), so undefined -> ud2/SIGILL stubs
 #     on agnos (descent's persist_init -> libro FileStore -> file_append_locked
-#     trapped at BOOT). Now routed through xflock (#59) + xlseek SEEK_END (agnos
-#     AO_APPEND is a kernel TODO). FAILS if cycc reports any helper undefined, and
+#     trapped at BOOT). Now routed through xflock (#59), and an AO_APPEND open or,
+#     before agnos 1.58.0, xlseek SEEK_END. FAILS if cycc reports any helper undefined, and
 #     asserts the agnos flock number #59 (0x3b) is emitted (a regression to raw
 #     #73 or a dropped helper is caught). See 2026-06-21-agnos-io-flock-helpers.md.
 cat > "$W/_agnos_flock_gate.cyr" <<'CYR'
@@ -292,7 +292,7 @@ fn main(): i64 {
     file_trylock(fd);
     file_unlock(fd);
     file_close(fd);
-    return file_append_locked("_agnos_flock_probe", "x", 1);  # open + lock + xlseek SEEK_END + write
+    return file_append_locked("_agnos_flock_probe", "x", 1);  # open + lock + write
 }
 CYR
 build/cyrius build --agnos "$W/_agnos_flock_gate.cyr" "$W/_agnos_flock_gate.out" >"$W/_agnos_flock_gate.log" 2>&1 \
@@ -308,7 +308,7 @@ if command -v objdump >/dev/null 2>&1; then
     grep -qE 'mov +e[a-z]+,0x3b\b' "$W/_agnos_flock_gate.dis" \
         || { echo "FAIL: io flock probe emits no SYS_FLOCK #59 (0x3b) — agnos flock rotted to raw Linux #73?"; exit 1; }
 fi
-echo "PASS: CYRIUS_TARGET_AGNOS io.cyr file-lock helpers (xflock #59 + xlseek SEEK_END) -> defined + valid agnos ELF"
+echo "PASS: CYRIUS_TARGET_AGNOS io.cyr file-lock helpers (xflock #59, append) -> defined + valid agnos ELF"
 
 # 1h. signal constants + sigset wrappers + net_config #61 + winsize #60 (v6.2.39).
 #     SILENT-undefined class again: an undefined CONST (SIGHUP / SYS_NET_CONFIG /

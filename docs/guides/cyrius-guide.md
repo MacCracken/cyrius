@@ -4238,8 +4238,8 @@ overwrites the other. Only whether a fn was entered is stable from run to run, a
 
 **Per target.** The dump opens its file through the routes every target already has — no new OS
 call: `O_WRONLY | O_CREAT | O_APPEND` on Linux, Windows and cx, the Darwin flags (0x209) on macOS, and
-on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a seek to the end (its kernel does not honour
-`AO_APPEND` yet). cx takes no `#naked`, so such a fn is an ordinary counted one there.
+on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a seek to the end (a kernel before 1.58.0 ignores
+`AO_APPEND`). cx takes no `#naked`, so such a fn is an ordinary counted one there.
 `cyrius coverage --exec` runs host binaries only, so it never runs cx bytecode.
 
 **The compiler itself.** `cyrius coverage` measures what a project's programs enter, never the compiler.
@@ -13119,7 +13119,7 @@ AO_WRONLY = 0x1
 AO_RDWR = 0x2
 AO_CREAT = 0x100
 AO_TRUNC = 0x200
-AO_APPEND = 0x400
+AO_APPEND = 0x400     (every write goes to the end of the file; agnos 1.58.0, ignored before it)
 AO_DIRECTORY = 0x800
 AO_NOFOLLOW = 0x1000  (refuse a final symlink)
 AO_EXCL = 0x2000      (with AO_CREAT: refuse a name that exists)
@@ -13130,6 +13130,11 @@ A create takes its mode through `sys_open_mode(name, namelen, flags, mode)` (6.7
 `file_open(path, O_CREAT | …, mode)`, which dropped it on agnos through 6.7.21: a file created at 0600
 was 0644. agnos has no umask, so the mode is stored as given. ext2 and ZFS keep it; FAT and exFAT have
 none to keep, and a kernel before 1.57.18 ignores it (0644).
+
+An append takes `file_append_locked(path, buf, len)`, on every target: on agnos it opens `AO_APPEND` on a
+kernel that has it, so the threads of one program lose none of each other's records (6.8.1), and seeks to
+the end under the lock on an older one. A raw `AO_APPEND` open on a kernel before 1.58.0 writes from the
+start of the file and answers the full count.
 
 **4-argument convention** (for `rename`, `link`): argument 4 rides in r10 (not on
 the stack), following the FASTCALL variant of the SysV ABI. The compiler handles

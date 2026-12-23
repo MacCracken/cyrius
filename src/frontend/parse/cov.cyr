@@ -394,8 +394,8 @@ fn _cov_tail(S): i64 {
 # pass), as the bounds checker is. No subscripts (so the bounds-checked mode adds no check to it),
 # no includes, no library call, no top-level `var` (the exit value stays the program's), no exit.
 # The open by target, read from the flag table (`_TARGET_AGNOS` is not set until after PREPROCESS):
-# agnos #7 (name, length, AO_WRONLY | AO_CREAT | AO_APPEND = 0x501), then #58 to SEEK_END — its
-# kernel does not honour AO_APPEND yet (lib/io.cyr `file_append_locked`) —, the 4-argument write #1
+# agnos #7 (name, length, AO_WRONLY | AO_CREAT | AO_APPEND = 0x501), then #58 to SEEK_END — a kernel
+# before 1.58.0 ignores AO_APPEND (lib/io.cyr `file_append_locked`) —, the 4-argument write #1
 # and close #6; Darwin O_WRONLY | O_CREAT | O_APPEND = 0x209 (2 / 1 / 3 reach open / write / close
 # through the Mach-O routes); every other target (x86 / aarch64 Linux, PE, cx) 1089, mode 0644. An
 # open that fails returns quietly: the CLI names a run that left no record.

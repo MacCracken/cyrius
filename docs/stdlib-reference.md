@@ -293,7 +293,7 @@ here. All take/return raw cstrings + POSIX-shaped `0` / negative-errno.
 | `file_lock` / `file_unlock` | `(fd) → 0/-errno` | Exclusive lock / release (blocking on Linux, macOS and Windows; agnos flock is **non-blocking** — a contended `LOCK_EX` returns -1) |
 | `file_trylock` | `file_trylock(fd) → 0/-errno` | Non-blocking exclusive lock: -11 when another holder has it (Linux and Windows; Darwin -35, agnos -1) |
 | `file_lock_shared` | `file_lock_shared(fd) → 0/-errno` | Shared (read) lock |
-| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock (kernel `O_APPEND` off agnos; explicit SEEK_END under the lock on agnos) |
+| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock, in an `O_APPEND` open: the kernel puts each write at the end of the file (6.8.1 on agnos too, from kernel 1.58.0; an older one is sought to the end under the lock) |
 
 **Result-returning variants (v5.8.30):** Each `*_r` returns
 `Result<T, IoError>`. The `IoError` enum has variants

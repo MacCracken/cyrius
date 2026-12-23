@@ -137,6 +137,7 @@
 #           (BKS_CAPABLE), and 24 (BKS_INSTALLED too) once an install succeeded. Op 1 is refused by its
 #           fd: 12..18 answer -2..-8, 5 (what open#7 hands out) installs and answers 0, and any other
 #           fd is -1, as is any other op.
+#   k158  — agnos 1.58.0 (6.8.1): k1720 with thread_self#120 (7), the kernel that appends an AO_APPEND open.
 #   k1717 — agnos 1.57.17: none of #112 - #115, and readlink#70 refuses a target longer than its
 #           buffer.
 #   k1652 — agnos 1.56.52: k1717 with no lstat#102 either (-1).
@@ -147,7 +148,7 @@
 # mmap#27 maps for real, as in cli, so a probe has a heap. open#7 answers fd 5 — or -1 when AO_EXCL
 # meets a name that exists, and from k1718 on when AO_MODE carries a mode above 07777 — and stat#33 and
 # lstat#102 then answer the LAST name a create (AO_CREAT) made with its mode, 0644 where the kernel
-# takes none. write#1 accepts the whole count. fsync#115 (k1718, k1720) answers 0 for a file's fd, 3..31,
+# takes none. write#1 accepts the whole count. fsync#115 (k1718, k1720, k158) answers 0 for a file's fd, 3..31,
 # and -1 for any other and for fd 9, a file whose flush fails.
 # The ep* modes (6.7.22) model epoll#19 - #21 and the waits around it on ONE clock, which only waits
 # and sleeps move: a timed #21 that ends moves it to the event, or by its a4; sleep_ms#41 by its ms.
@@ -178,14 +179,14 @@
 #     bytes fit, and with EPOLLERR once 3 is closed. EP_KEYS (0x20000): a key at 1.5 s.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths; and #116
-# answers -1 in every mode but k1720, a kernel before 1.57.20. #117 - #119 answer -1 in EVERY mode: a
-# program traced here has one thread. #120 answers in ep158 alone: a kernel of 1.58.0 or later.
+# answers -1 in every mode but k1720 and k158, a kernel before 1.57.20. #117 - #119 answer -1 in EVERY mode: a
+# program traced here has one thread. #120 answers in ep158 and k158 alone: a kernel of 1.58.0 or later.
 # A kernel with threads is tests/fixtures/agnos_threads_kernel.cyr.
 # CHANGELOG [6.8.1]
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
 # sock_connect#47 / sock_listen#56 answer id 0, sock_peer#106 answers 127.0.0.1:8080 packed
 # ((0x7F000001 << 16) | 8080) and net_config#61 field 0 (net_ip) answers 10.0.2.15.
-# Outside the rg* / as* modes (whose table answers them 0), k1718 and k1720: console_mode#110 answers 1 (the flags
+# Outside the rg* / as* modes (whose table answers them 0), k1718, k1720 and k158: console_mode#110 answers 1 (the flags
 # before the call: CM_NOECHO set), so a wrapper that drops the kernel's answer reads 0, not 1; and
 # fd_kind#111 answers as agnos 1.57.13 does — -1 for fd < 0 or fd >= 32, FDK_CONSOLE (1) for fds
 # 0..2, FDK_FILE (2) for any other fd. (6.7.11)
@@ -678,8 +679,14 @@ fn _st_is_k(mode): i64 {
 
 # 1 iff the k* kernel is 1.57.18 or later.
 fn _st_k_has_1718(mode): i64 {
-    if (_st_mode_is(mode, "k1720") == 1) { return 1; }
+    if (_st_k_has_1720(mode) == 1) { return 1; }
     return _st_mode_is(mode, "k1718");
+}
+
+# 1 iff the k* kernel is 1.57.20 or later.
+fn _st_k_has_1720(mode): i64 {
+    if (_st_mode_is(mode, "k158") == 1) { return 1; }
+    return _st_mode_is(mode, "k1720");
 }
 
 var _k_cm = 0;               # console_mode#110's flags
@@ -782,7 +789,8 @@ fn _st_k_answer(pid, mode, nr, k, regs): i64 {
         return 0 - 1;
     }
     if (_st_k_has_1718(mode) == 0) { return _st_answer(mode, nr, k, a1, a3); }
-    if (nr == 116 && _st_mode_is(mode, "k1720") == 1) {
+    if (nr == 120 && _st_mode_is(mode, "k158") == 1) { return 7; }
+    if (nr == 116 && _st_k_has_1720(mode) == 1) {
         if (a1 == 0) { return _k_boot; }
         if (a1 != 1) { return 0 - 1; }
         if (a2 >= 12 && a2 <= 18) { return 10 - a2; }
