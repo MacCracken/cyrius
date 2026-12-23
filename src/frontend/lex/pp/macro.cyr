@@ -760,43 +760,50 @@ fn PP_DEFINED(S, src_base, pos): i64 {
     return 0;
 }
 
+# THE PLATFORMS, one row each (6.8.1; two hand-written byte compares and their copy in directive.cyr until then): the
+# word `#ifplat` takes, the symbol a driver predefines for it, and the side of that symbol where a raw syscall number is
+# the kernel's own, not an x86_64 one the backend translates (`_pp_a64_open`, directive.cyr): 1 = where it is defined,
+# 0 = where it is not (x86 alone). A new architecture is one row in the first two. CHANGELOG [6.8.1]
+fn _pp_plat_word(k): i64 {
+    if (k == 0) { return "x86"; }
+    if (k == 1) { return "aarch64"; }
+    return 0;
+}
+fn _pp_plat_sym(k): i64 {
+    if (k == 0) { return "CYRIUS_ARCH_X86"; }
+    if (k == 1) { return "CYRIUS_ARCH_AARCH64"; }
+    return 0;
+}
+fn _pp_plat_native(k): i64 {
+    if (k == 0) { return 0; }
+    return 1;
+}
+# The row of the operand at `base + pos`, its word (`sym` 0) or its symbol (`sym` 1) whole; -1 = none of them.
+fn _pp_plat_at(base, pos, sym): i64 {
+    var k = 0;
+    var w = _pp_plat_word(0);
+    while (w != 0) {
+        if (sym == 1) { w = _pp_plat_sym(k); }
+        if (_pp_a64_sym(base, pos, w) == 1) { return k; }
+        k = k + 1;
+        w = _pp_plat_word(k);
+    }
+    return 0 - 1;
+}
+
 # Given the position right after "#ifplat " (i.e. pointing at PLAT),
 # resolve PLAT → CYRIUS_ARCH_<UPPER> and return 1 if that symbol is
-# defined. Supported: `x86` and `aarch64`. Unknown platforms return
-# 0 (fail-closed: block skipped). Used by the v5.4.19 `#ifplat`
-# directive; the comparison hashes are computed at call time from
-# the same literal strings that compiler bootstrap would register.
+# defined. Unknown platforms return 0 (fail-closed: block skipped).
+# Used by the v5.4.19 `#ifplat` directive; the symbol is hashed at call
+# time from the same literal string the compiler's driver registers.
 # `base` is the buffer the directive sits in, as PP_DEFINED's `src_base`: S + _SRCB for
 # PP_PASS, PP_IFDEF_PASS's uncapped `tmp` (its S + _SRCB copy stops at 1 MiB). 6.6.20
 fn PP_IFPLAT_MATCH(S, base, pos): i64 {
     # Skip leading whitespace (spaces and tabs — 6.6.20, see PP_SEP)
-    pos = PP_SEP(base, pos);
-    var target_hash = 0;
-    # "x86" = 78 38 36 — 3 chars, must be followed by a terminator
-    if (load8(base + pos) == 120 && load8(base + pos + 1) == 56 && load8(base + pos + 2) == 54) {
-        var nc = load8(base + pos + 3);
-        if (nc == 32 || nc == 9 || nc == 10 || nc == 13 || nc == 0) {
-            target_hash = PP_HASH_CSTR("CYRIUS_ARCH_X86");
-        }
-    }
-    # "aarch64" = 61 61 72 63 68 36 34 — 7 chars, must be followed by a terminator
-    if (target_hash == 0) {
-        if (load8(base + pos) == 97 && load8(base + pos + 1) == 97 && load8(base + pos + 2) == 114
-          && load8(base + pos + 3) == 99 && load8(base + pos + 4) == 104
-          && load8(base + pos + 5) == 54 && load8(base + pos + 6) == 52) {
-            var nc = load8(base + pos + 7);
-            if (nc == 32 || nc == 9 || nc == 10 || nc == 13 || nc == 0) {
-                target_hash = PP_HASH_CSTR("CYRIUS_ARCH_AARCH64");
-            }
-        }
-    }
-    if (target_hash == 0) { return 0; }
-    var di = 0;
-    while (di < _pp_flag_count) {
-        if (load64(S + 0x190800 + di * 8) == target_hash) { return 1; }
-        di = di + 1;
-    }
-    return 0;
+    var k = _pp_plat_at(base, PP_SEP(base, pos), 0);
+    if (k < 0) { return 0; }
+    if (PP_FLAG_SLOT(S, PP_HASH_CSTR(_pp_plat_sym(k))) < 0) { return 0; }
+    return 1;
 }
 
 fn PP_SKIPLINE(S, ip, bl): i64 {

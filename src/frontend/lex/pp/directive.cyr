@@ -432,7 +432,8 @@ fn PP_NEUT_PASS(S): i64 {
 # directive becomes `#@a+` where a TAKEN branch whose condition implies aarch64 opens, and
 # `#@a-` where it closes (`#else`, `#elif`, `#endif`). Native = the defined side of
 # CYRIUS_ARCH_AARCH64 (`#ifdef`, `#ifplat aarch64`, the `#else` of `#ifndef`) or the
-# undefined side of CYRIUS_ARCH_X86 (`#ifndef`, the `#else` of `#ifdef` / `#ifplat x86`) —
+# undefined side of CYRIUS_ARCH_X86 (`#ifndef`, the `#else` of `#ifdef` / `#ifplat x86`):
+# each platform's side is its row in pp/macro.cyr (`_pp_plat_native`, 6.8.1) —
 # the rule tests/gates/platform/raw_syscall_literals_routed.sh applies to lib/. `#if <expr>`
 # and an `#elif` are neutral. Relative +/- rather than a state, so an included file's own
 # blocks (expanded by a LATER pass with a fresh depth counter) nest inside an outer region.
@@ -487,16 +488,13 @@ fn _pp_a64_open(base, pos, ks, d, out, op): i64 {
     var ni = 0;
     var ne = 0;
     pos = PP_SEP(base, pos);   # 6.6.20: a blank RUN, tabs included, before the operand (PP_SEP)
-    if (kind == 2) {
-        if (_pp_a64_sym(base, pos, "aarch64") == 1) { ni = 1; }
-        if (_pp_a64_sym(base, pos, "x86") == 1) { ne = 1; }
-    }
-    if (kind < 2) {
-        var a = _pp_a64_sym(base, pos, "CYRIUS_ARCH_AARCH64");
-        var x = _pp_a64_sym(base, pos, "CYRIUS_ARCH_X86");
-        if (kind == 1) { var t = a; a = x; x = t; }
-        if (a == 1) { ni = 1; }
-        if (x == 1) { ne = 1; }
+    var k = 0 - 1;
+    if (kind == 2) { k = _pp_plat_at(base, pos, 0); }
+    if (kind < 2) { k = _pp_plat_at(base, pos, 1); }
+    if (k >= 0) {
+        ni = _pp_plat_native(k);
+        if (kind == 1) { ni = 1 - ni; }   # `#ifndef`: its if-side is the undefined one
+        ne = 1 - ni;
     }
     _pp_a64_nif = _pp_a64_nif & (0 - 1 - b);
     _pp_a64_nel = _pp_a64_nel & (0 - 1 - b);
@@ -705,8 +703,8 @@ fn ISENDIF(S, pos, bl): i64 {
 }
 
 # `#ifplat PLAT` (v5.4.19) — sugar for `#ifdef CYRIUS_ARCH_<PLAT>`.
-# Supported platform tokens: `x86`, `aarch64`. Unknown tokens fall
-# through as false (block skipped). `#endplat` is paired with
+# The platform tokens are pp/macro.cyr's rows (`_pp_plat_word`). Unknown tokens
+# fall through as false (block skipped). `#endplat` is paired with
 # `#ifplat`; semantically identical to `#endif` but visually pairs.
 # "#ifplat " = 23 69 66 70 6C 61 74 20
 fn ISIFPLAT(S, pos, bl): i64 {

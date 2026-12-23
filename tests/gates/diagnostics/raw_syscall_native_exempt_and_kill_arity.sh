@@ -13,7 +13,8 @@
 #   of CYRIUS_ARCH_AARCH64 or the undefined side of CYRIUS_ARCH_X86, the frame rule
 #   tests/gates/platform/raw_syscall_literals_routed.sh applies to lib/. Rows: `#ifdef`, the
 #   enum spelling, `#ifndef CYRIUS_ARCH_X86`, the `#else` of `#ifdef CYRIUS_ARCH_X86`,
-#   `#ifplat aarch64`, a call whose next token lies past its `#endif` (the scan is anchored on
+#   `#ifplat aarch64`, the `#else` of `#ifplat x86` and of `#ifndef CYRIUS_ARCH_AARCH64` (6.8.1: every platform is
+#   a row of pp/macro.cyr's table, and each spelling asks it), a call whose next token lies past its `#endif` (the scan is anchored on
 #   the call's own `)`), and a whole INCLUDED file under `#ifdef CYRIUS_ARCH_AARCH64` whose own
 #   `#ifdef CYRIUS_ARCH_X86` block closes before the literal (its blocks are expanded by a later
 #   preprocessor pass with a fresh depth counter; the markers nest).
@@ -47,7 +48,11 @@
 #   `_sc_arity_skip`'s kill skip without `_TARGET_MACHO == 1` (rebuilt $CC) -> RED 1 (x86-Linux)
 #   `_sc_arity_skip` without the kill skip at all (rebuilt $CC)             -> RED 1 (x86-macOS)
 #   `_sysx_meant_here` scanning to the cursor, not the call's `)`            -> RED 1 (lines 38-40)
-#   real tree                                                               -> GREEN, 19 of 19
+#   real tree                                                               -> GREEN
+# 6.8.1, the platform table (programs/dev/mutate.cyr runs these): a word misspelled, x86's side turned, `#ifndef`'s
+# mutant: word_wrong src/frontend/lex/pp/macro.cyr _pp_plat_word "return \"aarch64\";" => "return \"aarch46\";" -> "lines 17 and 47: a skipped arm"
+# mutant: x86_side src/frontend/lex/pp/macro.cyr _pp_plat_native "if (k == 0) { return 0; }" => "" -> "line 9 (#ifndef CYRIUS_ARCH_X86): flagged"
+# mutant: ifndef_side src/frontend/lex/pp/directive.cyr _pp_a64_open "if (kind == 1) { ni = 1 - ni; }" => "" -> "line 52 (the #else of #ifndef CYRIUS_ARCH_AARCH64): flagged"
 # ⚠ Axes 1-2 BUILD the aarch64 compiler from the WORKING-TREE src/ with $CC, so a source revert
 # reddens them even under the installed compiler; axis 3 runs $CC itself.
 #
@@ -119,7 +124,20 @@ fn edge(): i64 {
     ;
     return 0;
 }
-var r = native() + ib() + ia() + ia_out() + forged() + after_str() + edge();
+fn others(): i64 {
+#ifplat x86
+    var m0 = 0;
+#else
+    var m1 = syscall(8, 0, 0, 0, 0);
+#endplat
+#ifndef CYRIUS_ARCH_AARCH64
+    var m2 = 0;
+#else
+    var m3 = syscall(291, 0, 0, 0, 0, 0);
+#endif
+    return 0;
+}
+var r = others() + native() + ib() + ia() + ia_out() + forged() + after_str() + edge();
 EOF
 ( cd "$D" && "$A64" < "$D/n.cyr" > "$D/n.bin" 2> "$D/n.err" ); nrc=$?
 [ "$nrc" = 0 ] || { bad "the axis 1/2 probe compiles on aarch64 (rc $nrc: $(grep -v '^note' "$D/n.err" | head -1))"; }
@@ -128,10 +146,15 @@ warned() { grep -q "^warning:$1:[0-9]*: raw syscall $2 is x86_64" "$D/n.err" && 
 
 echo "axis 1 — a native aarch64 number inside an aarch64 region is not flagged:"
 for row in "4 8 #ifdef CYRIUS_ARCH_AARCH64" "5 291 #ifdef CYRIUS_ARCH_AARCH64" "6 8 an enum constant under #ifdef" \
-           "9 8 #ifndef CYRIUS_ARCH_X86" "14 291 the #else of #ifdef CYRIUS_ARCH_X86" "17 8 #ifplat aarch64"; do
+           "9 8 #ifndef CYRIUS_ARCH_X86" "14 291 the #else of #ifdef CYRIUS_ARCH_X86" "17 8 #ifplat aarch64" \
+           "47 8 the #else of #ifplat x86" "52 291 the #else of #ifndef CYRIUS_ARCH_AARCH64"; do
     set -- $row; ln=$1; num=$2; shift 2
     if [ "$(warned "<source>:$ln" "$num")" = no ]; then ok "line $ln ($*): silent"; else bad "line $ln ($*): flagged"; fi
 done
+# ANTI-VACUOUS: a skipped arm is silent too, so lines 17 and 47 mean something only while each arm is compiled.
+printf '#ifplat aarch64\nvar r = 1;\n#else\nvar r = = 2;\n#endplat\n#ifplat x86\nvar q = = 2;\n#else\nvar q = 1;\n#endplat\nsyscall(93, r + q);\n' > "$D/arm.cyr"
+if "$A64" < "$D/arm.cyr" > "$D/arm.bin" 2> "$D/arm.err"; then ok "lines 17 and 47: \`#ifplat aarch64\` and the #else of \`#ifplat x86\` are the arms compiled"
+else bad "lines 17 and 47: a skipped arm ($(grep '^error' "$D/arm.err" | head -1))"; fi
 if [ "$(warned "<source>:3[89]" 291)" = no ] && [ "$(warned "<source>:40" 291)" = no ]; then ok "lines 38-40: a native call whose next token lies past its #endif: silent"
 else bad "lines 38-40: the native call was judged at the token AFTER its #endif"; fi
 if [ "$(warned "inc/native_file.cyr:4" 8)" = no ]; then ok "an included file under #ifdef CYRIUS_ARCH_AARCH64, after its own X86 block: silent"
