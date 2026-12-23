@@ -13,6 +13,8 @@
 #   L3 * the command starts a process in its TERM trap and exits: with the command reaped nothing names that
 #        process's parent, so only the process group they share leads to it
 #   L4 * a process the command had left behind before the TERM (its parent gone, PPID 1): the same
+#   N1, N2 * (Linux) L1 and L2 for a command that leads no process group, as lib/regression.cyr's and
+#        lib/async.cyr's children do not: there only the walk of /proc reaches the process
 #   E  * (Linux) a listed process that ends during the grace is off the list while the command still runs
 #   G    (Linux) once the group is empty the KILL no longer goes to it: its number is free for a stranger
 # ⛔ Every pid signalled here is one this file started. A run against a deliberately broken module belongs in a
@@ -38,8 +40,10 @@ enum LateChild {
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
 #ifndef CYRIUS_TARGET_CX
-# Start `/bin/sh -c script` at the head of a process group of its own, its stdout on a pipe, and wait for
-# the "up" it prints. Returns its pid (0: it did not start) with the pipe's read end in `rd_out`.
+var _lc_lead = 1;           # 1: the commands lead a process group of their own, 0: they stay in this one
+
+# Start `/bin/sh -c script`, its stdout on a pipe, and wait for the "up" it prints. Returns its pid (0: it
+# did not start) with the pipe's read end in `rd_out`.
 fn _lc_start(script, rd_out): i64 {
     var pfd[8];
     store64(rd_out, 0 - 1);
@@ -56,7 +60,7 @@ fn _lc_start(script, rd_out): i64 {
     ev[1] = 0;
     var pid = sys_fork();
     if (pid == 0) {
-        sys_setsid();
+        if (_lc_lead == 1) { sys_setsid(); }
         sys_dup2(wr, 1);
         sys_execve("/bin/sh", &av, &ev);
         sys_exit(127);
@@ -122,6 +126,14 @@ fn _lc_l_rows(): i64 {
     _lc_row(&_regression_kill_tree, left, "R L2: a process the command left does");
     _lc_row(&_regression_kill_tree, bye, "R L3: the command starts a process in its TERM trap and exits");
     _lc_row(&_regression_kill_tree, orphan, "R L4: a process the command had left behind before the TERM");
+    #ifdef CYRIUS_TARGET_LINUX
+    _lc_lead = 0;
+    _lc_row(&proc_kill_tree, own, "P N1: L1, and the command leads no process group");
+    _lc_row(&proc_kill_tree, left, "P N2: L2, and the command leads no process group");
+    _lc_row(&_regression_kill_tree, own, "R N1: L1, and the command leads no process group");
+    _lc_row(&_regression_kill_tree, left, "R N2: L2, and the command leads no process group");
+    _lc_lead = 1;
+    #endif
     return 0;
 }
 #endif
