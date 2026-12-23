@@ -1697,16 +1697,14 @@ fn file_lock_shared(fd): i64 {
 # Append data to a file under an exclusive lock. Returns `len`, or a negative errno. The open is O_APPEND
 # on every target, so the kernel puts each write at the end the file has at that moment, whoever else is
 # appending: a program that takes no lock, or on agnos a second thread, which the lock does not hold back
-# (it is the process's). ⛔ A kernel before agnos 1.58.0 takes AO_APPEND and ignores it: there the seek to
-# the end under the lock stands in for it, and on FAT / exFAT, which such a kernel does not seek, the
-# record REPLACES the file. CHANGELOG [6.8.1]
+# (it is the process's). A kernel before agnos 1.58.0 ignores AO_APPEND: _io_append_seek. CHANGELOG [6.8.1]
 fn file_append_locked(path, buf, len): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_agnos_threads() == 0) { return _io_append_seek(path, buf, len); }
+    #endif
     var fd = file_open(path, O_WRONLY | O_CREAT | O_APPEND, 0x1A4);
     if (fd < 0) { return fd; }
     file_lock(fd);
-    #ifdef CYRIUS_TARGET_AGNOS
-    if (_agnos_threads() == 0) { xlseek(fd, 0, 2); }      # SEEK_END, on a kernel before 1.58.0
-    #endif
     # v6.6.6: loops until the whole record lands — one write could append a PREFIX of the
     # record and return that count as success, so a caller testing `< 0` logged a torn line
     # and called it written. The lock is held across the loop, so the record stays contiguous.
@@ -1716,6 +1714,45 @@ fn file_append_locked(path, buf, len): i64 {
     file_close(fd);
     return n;
 }
+
+#ifdef CYRIUS_TARGET_AGNOS
+# file_append_locked on a kernel before agnos 1.58.0, which writes an AO_APPEND open from the start: a seek
+# to the end, under the lock. ⛔ On an fd opened AFTER the lock was taken: that kernel's SEEK_END answers the
+# size the file had at the open, so of two processes each wrote over the records the other had added while
+# it waited (176 of 400 lost, agnos 1.57.20). ⛔ And a FAT / exFAT file does not seek there: a write fd holds
+# at most 4096 bytes, which REPLACE the file at its close. So what the file has is written first, and an
+# append that would pass the 4096 is -27 (EFBIG) with the file as it was. CHANGELOG [6.8.1]
+fn _io_append_seek(path, buf, len): i64 {
+    var old[4096];
+    var k = 0;
+    var rd = file_open(path, O_RDONLY, 0);
+    if (rd >= 0) {
+        if (xlseek(rd, 0, 2) < 0) {
+            k = file_read(rd, &old, 4096);
+            if (k + len > 4096) { k = 0 - 27; }
+        }
+        file_close(rd);
+        if (k < 0) { return k; }
+    }
+    var fd = file_open(path, O_WRONLY | O_CREAT, 0x1A4);
+    if (fd < 0) { return fd; }
+    file_lock(fd);
+    var w = fd;
+    if (k == 0) {
+        if (xlseek(fd, 0, 2) >= 0) { w = file_open(path, O_WRONLY, 0); }
+    }
+    var n = w;
+    if (w >= 0) {
+        if (w != fd) { xlseek(w, 0, 2); }
+        n = _io_write_full(w, &old, k);
+        if (n >= 0) { n = _io_write_full(w, buf, len); }
+        if (w != fd) { file_close(w); }
+    }
+    file_unlock(fd);
+    file_close(fd);
+    return n;
+}
+#endif
 
 # Check if file exists (try to open read-only). A DIRECTORY exists too, on every target (6.7.21's a13,
 # the agent's default, 6.7.16's D95 shape): Windows opens a directory only with

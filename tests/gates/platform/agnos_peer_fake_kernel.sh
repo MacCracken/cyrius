@@ -141,6 +141,9 @@
 # 6.8.1: axis 27 file_append_locked by kernel (the same issue):
 # mutant: append_bit_dropped lib/io.cyr file_append_locked "O_WRONLY | O_CREAT | O_APPEND" => "O_WRONLY | O_CREAT" -> "agnos 1.58.0 appends the record itself"
 # mutant: older_kernel_not_sought lib/io.cyr file_append_locked "if (_agnos_threads() == 0) {" => "if (_agnos_threads() == 2) {" -> "an older kernel is sought to the end"
+# mutant: end_of_a_stale_open lib/io.cyr _io_append_seek "if (xlseek(fd, 0, 2) >= 0) { w = file_open(path, O_WRONLY, 0); }" => "xlseek(fd, 0, 2);" -> "an older kernel is sought to the end"
+# mutant: fat_file_replaced lib/io.cyr _io_append_seek "k = file_read(rd, &old, 4096);" => "k = 0;" -> "writes back what it has first"
+# mutant: fat_file_overrun lib/io.cyr _io_append_seek "if (k + len > 4096) { k = 0 - 27; }" => "" -> "an append past the 4096 bytes"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1991,12 +1994,12 @@ check "  and a pipe -9 for either end, 1 at once to async_await_readable_ms" "-9
 # 1.58.2 lost 126 of the 400 to the seek and lose none now. tests/tcyr/crossos/file_append_many_writers.tcyr
 # is that program; here the calls are pinned, for no agnos host runs in the release gate.
 echo "axis 27 — file_append_locked opens AO_APPEND, and seeks only on a kernel that ignores it (6.8.1):"
-# files <tag>: the file calls between marker <tag> and the next: `open <flags>`, `read`, `lock <op>`,
-# `seek <offset> <whence>`, `write <fd> <count>`, `close <fd>`.
+# files <tag>: the file calls between marker <tag> and the next: `open <flags>`, `read <fd>`, `lock <op>`,
+# `seek <fd> <offset> <whence>`, `write <fd> <count>`, `close <fd>`.
 files() { awk -v t="$1" '$1 == "sc" && $2 == 999 { if (on) exit; if ($3 == t) { on = 1; next } }
     !on || $1 != "sc" { next }
     $2 == 7 { printf "%sopen %d", s, $5 % 65536 } $2 == 5 { printf "%sread %s", s, $3 } $2 == 59 { printf "%slock %s", s, $4 }
-    $2 == 58 { printf "%sseek %s %s", s, $4, $5 } $2 == 1 { printf "%swrite %s %s", s, $3, $5 } $2 == 6 { printf "%sclose %s", s, $3 }
+    $2 == 58 { printf "%sseek %s %s %s", s, $3, $4, $5 } $2 == 1 { printf "%swrite %s %s", s, $3, $5 } $2 == 6 { printf "%sclose %s", s, $3 }
     $2 == 7 || $2 == 5 || $2 == 59 || $2 == 58 || $2 == 1 || $2 == 6 { s = " / " }' "$T/run.log"; }
 cat > "$T/a27.cyr" <<'EOF'
 include "lib/alloc.cyr"
@@ -2009,8 +2012,31 @@ run "$T/a27.cyr" k158
 check "agnos 1.58.0 appends the record itself: AO_APPEND (0x400) in the open, a lock, one write, no seek" \
     "open 17665 / lock 2 / write 5 4 / lock 8 / close 5; 4" "$(files 400); $(mark 401)"
 run "$T/a27.cyr" k1720
-check "an older kernel is sought to the end, under the lock" \
-    "open 17665 / lock 2 / seek 0 2 / write 5 4 / lock 8 / close 5; 4" "$(files 400); $(mark 401)"
+# Its SEEK_END is the size the file had at the open, so the fd it writes through is opened under the lock:
+# of 400 records from four processes, 176 were lost on agnos 1.57.20 through the fd that waited.
+check "an older kernel is sought to the end, through an fd opened under the lock" \
+    "open 0 / seek 5 0 2 / close 5 / open 16641 / lock 2 / seek 5 0 2 / open 1 / seek 7 0 2 / write 7 4 / close 7 / lock 8 / close 5; 4" \
+    "$(files 400); $(mark 401)"
+# A FAT file does not seek there, and its write fd holds 4096 bytes that replace the file at the close.
+cat > "$T/a27v.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+var b[4096];
+syscall(999, 402, 0);
+syscall(999, 403, file_append_locked("/mnt/logv", "abcd", 4));
+syscall(999, 404, file_append_locked("/mnt/logv", &b, 4094));
+syscall(999, 405, file_append_locked("/mnt/logv", &b, 4093));
+sys_exit(0);
+EOF
+run "$T/a27v.cyr" k1720
+check "  a FAT file there does not seek: the append writes back what it has first" \
+    "open 0 / seek 8 0 2 / read 8 / close 8 / open 16641 / lock 2 / write 8 3 / write 8 4 / lock 8 / close 8; 4" \
+    "$(files 402); $(mark 403)"
+check "  an append past the 4096 bytes such a file's fd holds is -27, and opens nothing for writing" \
+    "open 0 / seek 8 0 2 / read 8 / close 8; -27 4093" "$(files 403); $(mark 404) $(mark 405)"
+run "$T/a27v.cyr" k158
+check "  agnos 1.58.0 appends to a FAT file itself" "open 17665 / lock 2 / write 8 4 / lock 8 / close 8; 4" \
+    "$(files 402); $(mark 403)"
 
 echo ""
 if [ "$fails" = "0" ]; then

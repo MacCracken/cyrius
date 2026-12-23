@@ -138,6 +138,8 @@
 #           fd: 12..18 answer -2..-8, 5 (what open#7 hands out) installs and answers 0, and any other
 #           fd is -1, as is any other op.
 #   k158  — agnos 1.58.0 (6.8.1): k1720 with thread_self#120 (7), the kernel that appends an AO_APPEND open.
+#   In every k* mode an open answers fd 5, or 7 while 5 is open. A name ending `v` is a FAT file, fd 8 (6.8.1):
+#   it holds 3 bytes and does not seek (#58 is -1).
 #   k1717 — agnos 1.57.17: none of #112 - #115, and readlink#70 refuses a target longer than its
 #           buffer.
 #   k1652 — agnos 1.56.52: k1717 with no lstat#102 either (-1).
@@ -691,6 +693,8 @@ fn _st_k_has_1720(mode): i64 {
 
 var _k_cm = 0;               # console_mode#110's flags
 var _k_boot = 16;            # boot_kernel#116's state word
+var _k_fd5 = 0;              # 1 while fd 5 is open
+var _k_fat_left = 0;         # what #5 has not read of the FAT file, fd 8
 
 # 1 iff the `n` bytes of the child's memory at `addr` are the NUL-terminated `want`.
 fn _st_name_is(pid, addr, n, want): i64 {
@@ -739,6 +743,19 @@ fn _st_k_stat(pid, buf, m): i64 {
 
 # open#7(name, n, flags): fd 5, or -1 (see the mode list at the top); a create is remembered.
 fn _st_k_open(pid, mode, addr, n, flags): i64 {
+    if (n > 0 && _st_name_is(pid, addr + n - 1, 1, "v") == 1) {
+        _k_fat_left = 3;
+        return 8;
+    }
+    var fd = _st_k_open1(pid, mode, addr, n, flags);
+    if (fd < 0) { return fd; }
+    if (_k_fd5 == 1) { return 7; }
+    _k_fd5 = 1;
+    return fd;
+}
+
+# What the open of any other name answers: 5, or -1.
+fn _st_k_open1(pid, mode, addr, n, flags): i64 {
     var cm = 0x1A4;
     if ((flags & 0x4000) != 0 && _st_k_has_1718(mode) == 1) {
         cm = (flags >> 32) & 0xFFFFFFFF;
@@ -769,6 +786,15 @@ fn _st_k_answer(pid, mode, nr, k, regs): i64 {
     var a3 = load64(regs + 96);
     if (nr == 27) { return _st_cli_mmap(pid, regs, a1); }
     if (nr == 7) { return _st_k_open(pid, mode, a1, a2, a3); }
+    if (nr == 6 && a1 == 5) { _k_fd5 = 0; }
+    if (nr == 58 && a1 == 8) { return 0 - 1; }
+    if (nr == 5 && a1 == 8) {
+        var got = _k_fat_left;
+        if (a3 < got) { got = a3; }
+        _st_poke_bytes(pid, a2, 120, got);
+        _k_fat_left = _k_fat_left - got;
+        return got;
+    }
     if (nr == 1) { return a3; }
     if (nr == 33 || nr == 102 || nr == 70) {
         var m = _st_k_mode_of(pid, a1, a2);

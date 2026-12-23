@@ -13133,7 +13133,9 @@ none to keep, and a kernel before 1.57.18 ignores it (0644).
 
 An append takes `file_append_locked(path, buf, len)`, on every target: on agnos it opens `AO_APPEND` on a
 kernel that has it, so the threads of one program lose none of each other's records (6.8.1), and seeks to
-the end under the lock on an older one. A raw `AO_APPEND` open on a kernel before 1.58.0 writes from the
+the end under the lock on an older one. A FAT or exFAT file does not seek on that older kernel and holds at
+most 4096 bytes from one open: an append there writes back what the file has first, and one that would pass
+the 4096 answers -27 and changes nothing. A raw `AO_APPEND` open on a kernel before 1.58.0 writes from the
 start of the file and answers the full count.
 
 **4-argument convention** (for `rename`, `link`): argument 4 rides in r10 (not on
