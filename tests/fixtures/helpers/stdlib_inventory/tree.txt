@@ -93,6 +93,32 @@ fn alpha_width(): i64 {
 }
 
 fn _alpha_own(n): i64 { return n; }
+
+#ifdef CYRIUS_TARGET_WIN
+fn alpha_two(a): i64 {
+#else
+fn alpha_two(a, b): i64 {
+#endif
+    #ifdef CYRIUS_ARCH_X86
+    a = a + 1;
+    #endif
+    return a;
+}
+
+#ifdef CYRIUS_ARCH_X86
+#inline
+#endif
+fn alpha_end(a): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return a;
+}
+    #else
+    #ifdef CYRIUS_ARCH_AARCH64
+    a = a + 1;
+    #endif
+    return a;
+}
+    #endif
 == lib/beta.cyr
 include "lib/alpha.cyr"
 #ifdef CYRIUS_TARGET_WIN
@@ -136,10 +162,10 @@ impl S { fn beta_open(self): i64 { return beta_open("z"); } }
 == tests/data/coverage_floors.txt
 # floors
 core 50.0
-lib/alpha.cyr 2/5
+lib/alpha.cyr 2/8
 lib/beta.cyr 1/8
 == cov.txt
-core lib/alpha.cyr 5 5
+core lib/alpha.cyr 5 8
 peer lib/beta_win.cyr 2 Windows
 miss lib/beta.cyr beta_cb
 == fuzz/alpha_fill.fcyr

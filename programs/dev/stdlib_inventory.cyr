@@ -77,7 +77,7 @@ var SI_TESTS = 5;
 struct Ladder {
     path;
     line;
-    fun;        # the fn it is in
+    fun;        # the fn whose body it is in, or 0 (it stands between fns)
     seen;       # one bit per set of architectures some line of it is compiled for
     tested;     # the architectures it names: SI_X86 | SI_ARM | SI_THIRD
     linux;      # 1 when Linux compiles it
@@ -402,24 +402,58 @@ fn _si_is_peer(path): i64 {
     return 0;
 }
 
-# The first fn declared at or above each line: vec of { line, name }, by line.
+# How many lines below its `fn` the body of the fn `w` has just answered ends. Each arm of a conditional starts with the
+# braces its conditional did, and where one closes the body, the others do too: it ends with the conditional. One the
+# fn is itself in goes on, after an `#else`, with another's text.
+fn _si_fn_lines(w: *SrcWalk): i64 {
+    var at = vec_new();         # the braces open where each conditional of the body starts
+    var off = 0;                # 1 in an arm the fn is not in
+    var shut = 0;               # 1 once an arm has closed the body
+    var dep = 0;
+    var r = 0;
+    var i = w.evi;
+    var p = w.kw;
+    while (p < w.len) {
+        while (w.ev != 0 && i < vec_len(w.ev) && (vec_get(w.ev, i) >> 2) - w.base == p) {
+            var k = vec_get(w.ev, i) & 3;
+            i = i + 1;
+            if (k == SRC_COND_IF) { vec_push(at, dep); }
+            elif (k == SRC_COND_ELSE) { if (vec_len(at) > 0) { dep = vec_get(at, vec_len(at) - 1); } else { off = 1; } }
+            elif (k == SRC_COND_END) {
+                if (vec_len(at) > 0) { vec_pop(at); } else { off = 0; }
+                if (shut == 1 && vec_len(at) == 0) { return r; }
+            }
+        }
+        var c = load8(w.buf + p);
+        p = p + 1;
+        if (c == 10) { r = r + 1; }
+        if (off == 1) { continue; }
+        if (c == 123) { dep = dep + 1; }
+        elif (c == 125) { dep = dep - 1; if (dep <= 0) { shut = 1; if (vec_len(at) == 0) { return r; } } }
+    }
+    return r;
+}
+
+# The fns of a file: vec of { first line, last line, name }.
 fn _si_decls(code): i64 {
     var v = vec_new();
     var w: *SrcWalk = _src_walk(hc_d(code), hc_n(code));
     while (_src_next(w) == 1) {
         if (w.kind != SRC_DECL_FN && w.kind != SRC_DECL_METHOD) { continue; }
         vec_push(v, w.line);
+        vec_push(v, w.line + _si_fn_lines(w));
         vec_push(v, str_from_buf(w.buf + w.at, w.n));
     }
     return v;
 }
 
+# The fn whose body `line` is in, or 0.
 fn _si_fn_at(decls, line): i64 {
     var i = 0;
     var r = 0;
     while (i < vec_len(decls)) {
-        if (vec_get(decls, i) <= line) { r = vec_get(decls, i + 1); }
-        i = i + 2;
+        if (vec_get(decls, i) <= line && line <= vec_get(decls, i + 1)) { r = vec_get(decls, i + 2); }
+        i = i + 3;
     }
     return r;
 }

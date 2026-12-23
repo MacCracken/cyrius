@@ -403,6 +403,8 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 
 ## The architecture ladders
 
+The second column is the fn whose body the ladder is in; `-` stands between fns.
+
 <!-- inventory: ladders -->
 | at | fn | names | a third architecture compiles | then |
 |---|---|---|---|---|
@@ -446,11 +448,11 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `lib/poison.cyr:164` | `_poison_lock_acquire` | x86, aarch64 | **nothing** | `return 0;` |
 | `lib/poison.cyr:175` | `_poison_lock_release` | aarch64 | **nothing** | `atomic_store(&_poison_lock, 0);` |
 | `lib/regression.cyr:931` | `_regression_sigpipe_hold` | x86, aarch64 | **nothing** | `if (rc != 0) { return 0; }` |
-| `lib/simd.cyr:53` | `f64v2_make` | x86 | **nothing** | `fn f64v2_splat(x_bits): f64v2 {` |
-| `lib/simd.cyr:152` | `f64v4_make` | x86 | **nothing** | `fn f64v4_splat(x_bits): f64v4 {` |
-| `lib/simd.cyr:282` | `f32v4_make` | x86 | **nothing** | `fn f32v4_splat(x_bits): f32v4 {` |
-| `lib/simd.cyr:516` | `i32v4_make` | x86 | **nothing** | `fn i32v4_splat(x): i32v4 {` |
-| `lib/simd.cyr:566` | `i64v2_make` | x86 | **nothing** | `fn i64v2_splat(x): i64v2 {` |
+| `lib/simd.cyr:53` | - | x86 | **nothing** | `fn f64v2_splat(x_bits): f64v2 {` |
+| `lib/simd.cyr:152` | - | x86 | **nothing** | `fn f64v4_splat(x_bits): f64v4 {` |
+| `lib/simd.cyr:282` | - | x86 | **nothing** | `fn f32v4_splat(x_bits): f32v4 {` |
+| `lib/simd.cyr:516` | - | x86 | **nothing** | `fn i32v4_splat(x): i32v4 {` |
+| `lib/simd.cyr:566` | - | x86 | **nothing** | `fn i64v2_splat(x): i64v2 {` |
 | `lib/string.cyr:55` | `streq` | aarch64 | x86's arm | `}` |
 | `lib/string.cyr:128` | `memeq` | aarch64 | x86's arm | `}` |
 | `lib/string.cyr:336` | `memcpy` | aarch64 | **nothing** | `if ((dst & 7) != 0) {` |
@@ -466,7 +468,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `lib/syscalls.cyr:279` | `signal_default` | x86, aarch64 | **nothing** | `}` |
 | `lib/thread.cyr:217` | `_thread_spawn` | x86, aarch64 | **nothing** | `return ret;` |
 | `lib/thread.cyr:321` | `_thread_spawn_detached` | x86, aarch64 | **nothing** | `return ret;` |
-| `lib/thread_local.cyr:164` | `_tlocal_zero` | x86 | **nothing** | `var _tlocal_foreign = 0;    # set by thread_local_use_foreig` |
+| `lib/thread_local.cyr:164` | - | x86 | **nothing** | `var _tlocal_foreign = 0;    # set by thread_local_use_foreig` |
 | `lib/thread_local.cyr:554` | `_tlocal_install` | x86 | **nothing** | `}` |
 | `lib/thread_local.cyr:558` | `_tlocal_install` | aarch64 | **nothing** | `}` |
 | `lib/thread_local.cyr:611` | `thread_local_get` | x86, aarch64 | **nothing** | `return ret;` |
@@ -493,7 +495,7 @@ The next wave's sweep gives every row with "nothing" an arm or an `#else`. They 
 | leaves every wrapper undefined (the compiler says so) | `lib/syscalls.cyr` (39) |
 | a missing fence | `_chrono_init_mdays`, the five of `lib/sync.cyr`, `_poison_lock_release`, `_tn_pk_find`, `_tn_pk_new`, `_tn_pk_add` |
 | an unaligned load | `memcpy`, `memmove` (two); and `streq`, `memeq`, which take x86's arm |
-| already declines, or cannot matter | `lib/cpuid.cyr` (two), `lib/simd.cyr` (five: only the `#inline` hint), `_fdlopen_enter_ldso`, `fdlopen_init`, `fdlopen_init_full`, `fdlopen_init_trusted`, `dynlib_bootstrap_tls` (964, answered at 970), `dynlib_bootstrap_tls` (929, the same), `_tlocal_zero`, and `lib/tls.cyr`'s six: its libssl backend needs `fdlopen_init_full`, which refuses off x86-64 |
+| already declines, or cannot matter | `lib/cpuid.cyr` (two), `lib/simd.cyr` (five: only the `#inline` hint), `_fdlopen_enter_ldso`, `fdlopen_init`, `fdlopen_init_full`, `fdlopen_init_trusted`, `dynlib_bootstrap_tls` (964, answered at 970), `dynlib_bootstrap_tls` (929, the same), `lib/thread_local.cyr` (164: `_tlocal_pool_take` and `_tlocal_pool_give`, which only the Windows and x86-64 macOS threads use), and `lib/tls.cyr`'s six: its libssl backend needs `fdlopen_init_full`, which refuses off x86-64 |
 
 `atomic_load_acquire` and `atomic_store_release` compile x86's arm, so no count of empty ladders finds them: the sweep's
 gate has to ask for an arm that names the architecture, not only for code.
