@@ -151,7 +151,6 @@ HISTORY='cbt/cyrius.cyr|Part 1 shipped at v5.11.17 in cbt/deps.cyr
 lib/syscalls_macos.cyr|`cbt/deps.cyr:_file_size` uses STAT_SIZE and was fine
 programs/checks/main.cyr|`cyrius fmt --check cbt/commands.cyr` exited 1 at 6.6.6
 programs/checks/main.cyr|(cbt/deps.cyr had a dry-run branch the CLI could never reach)
-src/backend/aarch64/emit.cyr|_file_size in cbt/deps.cyr] ran as aarch64 io_getevents(4)
 scripts/cross-os-selfhost.sh|papered-over since v6.0.40, deps.cyr'"'"'s'
 printf '%s\n' "$HISTORY" > "$W/history"
 { grep -rnIE 'cbt/(commands|deps)\.cyr|(^|[^a-zA-Z0-9_/.-])(commands|deps)\.cyr' cbt lib programs src scripts || true; } \
