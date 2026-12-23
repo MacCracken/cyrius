@@ -27,9 +27,13 @@
 #          the list (nothing selected, TLS_OK): the server's answer must be exactly one non-empty
 #          name filling the extension (RFC 7301 §3.1, decode_error), nothing stored; A6 an empty
 #          name and A7 a list shorter than the extension the same.
+# 6.8.1 (met beside 2026-12-22-native-tls-hostname-check-reads-past-a-malformed-subjectaltname):
+#   D1-D7  a P-384 CertificateVerify's signature is one DER SEQUENCE { r, s } and nothing else, as a
+#          P-256 one always was: its two header bytes were not looked at, and bytes after s were ignored.
 # Each row builds a fresh client + server and hands the client a flight sealed in memory, with the
 # EncryptedExtensions replaced and the CertificateVerify edited as the row needs. On the lib before
-# the 6.7.12 fix: E1 E2 A2 A3 M1 M2 V1 V2 W1 fail; before the 6.7.14 fix: E5 E6 M3 A4 A5 A6 A7.
+# the 6.7.12 fix: E1 E2 A2 A3 M1 M2 V1 V2 W1 fail; before the 6.7.14 fix: E5 E6 M3 A4 A5 A6 A7;
+# before 6.8.1: D2-D7.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -146,6 +150,16 @@ fn _leaf(hex): i64 {
     memcpy(body + 6, _h(hex), cl);
     if (_tn_parse_certificate_12(c, body, 6 + cl) != TLS_OK) { return 0; }
     return load64(c + TLS_CTX_OFF_SERVER_CERT);
+}
+
+# Both ends' answer on the P-384 signature sig[0..n) over "msg": 1 when the client's check of a server and
+# the server's check of a client both take it, 0 when neither does, else -1.
+fn _p384_both(leaf, sig, n): i64 {
+    var a = _tn_verify_sig_scheme(TLS_SIG_ECDSA_SECP384R1_SHA384, leaf, "msg", 3, sig, n);
+    var b = _tn_verify_client_sig(TLS_SIG_ECDSA_SECP384R1_SHA384, leaf, "msg", 3, sig, n, 0);
+    if (a == 1 && b == TLS_OK) { return 1; }
+    if (a == 0 && b == TLS_ERR_AUTHN) { return 0; }
+    return 0 - 1;
 }
 
 # W1's entropy: the same bytes for the same request, so two clients build one ClientHello.
@@ -304,6 +318,34 @@ fn main(): i64 {
     assert_eq(_tn_13_scheme_curve_ok(TLS_SIG_ECDSA_SECP384R1_SHA384, p256), 0, "K3: 0x0503 on P-256 refused");
     assert_eq(_tn_13_scheme_curve_ok(TLS_SIG_ECDSA_SECP256R1_SHA256, p384), 0, "K4: 0x0403 on P-384 refused");
     assert_eq(_tn_13_scheme_curve_ok(TLS_SIG_RSA_PSS_RSAE_SHA256, p256), 1, "K5: a non-ECDSA scheme is not bound here");
+
+    test_group("CertificateVerify, ecdsa_secp384r1_sha384: one DER SEQUENCE { r, s }, nothing around it");
+    var priv[48];
+    var point[97];
+    var rnd[56];
+    memset(&rnd, 0x5A, 56);
+    assert_eq(ecdh_p384_keygen(&rnd, 56, &priv, &point), 0, "a P-384 key pair");
+    memcpy(x509_cert_pubkey(p384), &point + 1, 96);          # the leaf now carries that key
+    var good[128];
+    var sg[128];
+    var sn = ecdsa_p384_sign_der(&priv, "msg", 3, &good, 128);
+    assert_gt(sn, 95, "signs");
+    memset(&good + sn, 0, 128 - sn);
+    memcpy(&sg, &good, 128);
+    assert_eq(_p384_both(p384, &sg, sn), 1, "D1: the signature as made verifies, both ends");
+    assert_eq(_p384_both(p384, &sg, sn + 1), 0, "D2: one byte after the SEQUENCE");
+    store8(&sg + 1, sn - 1);
+    assert_eq(_p384_both(p384, &sg, sn + 1), 0, "D3: one byte after s, inside the SEQUENCE");
+    store8(&sg + 1, sn - 3);
+    assert_eq(_p384_both(p384, &sg, sn), 0, "D4: a SEQUENCE one byte shorter than r and s");
+    store8(&sg + 1, sn - 1);
+    assert_eq(_p384_both(p384, &sg, sn), 0, "D5: a SEQUENCE longer than the signature");
+    store8(&sg + 1, sn - 2);
+    store8(&sg, 0x31);
+    assert_eq(_p384_both(p384, &sg, sn), 0, "D6: a SET in its place");
+    store8(&sg, 0);
+    store8(&sg + 1, 0);
+    assert_eq(_p384_both(p384, &sg, sn), 0, "D7: no header at all");
 
     test_group("W1: the refusal's alert reaches the wire (the connect driver)");
     var w = _w1();

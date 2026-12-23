@@ -668,22 +668,14 @@ fn tls_native_client_open_handshake(ctx, record, record_len, out, out_max, out_c
       out, out_max, out_ct);
 }
 
-# Verify a DER-encoded ECDSA-P384 signature (SHA-384). sigil ships
-# ecdsa_p384_verify on RAW r||s (96 bytes), so parse the DER SEQUENCE { r, s }
-# into a 96-byte buffer (each left-padded to 48) with sigil's _ecdsa_der_int_w.
-# `pk` is the 96-byte affine Qx||Qy. Returns 1 (valid) / 0 (invalid/malformed).
+# Verify a DER ECDSA P-384 signature over SHA-384 of `msg`: sigil has ecdsa_p256_verify_der for the other
+# curve only. `pk` is the 96-byte affine Qx||Qy. Returns 1 (valid) / 0 (invalid or not strict DER).
+# 6.8.1: the strict reader TLS 1.2 uses. This read r and s and nothing around them: any bytes in place of the
+# SEQUENCE's header, and any after s, went with a good signature. CHANGELOG [6.8.1]
 fn _tn_ecdsa_p384_verify_der(pk, msg, msg_len, sig_der, sig_der_len): i64 {
-    # v6.2.25: stack-local r||s scratch (was a per-call global-bump alloc, hit per
-    # mTLS p384 client-CertificateVerify) — consumed by ecdsa_p384_verify before
-    # return. Mirrors the sigil ecdsa_p256_verify_der secret-var fix.
-    var rawbuf[96];
-    var raw = &rawbuf;
-    memset(raw, 0, 96);
-    var off = _ecdsa_der_int_w(sig_der, 2, sig_der_len, raw, 48);
-    if (off < 0) { return 0; }
-    off = _ecdsa_der_int_w(sig_der, off, sig_der_len, raw + 48, 48);
-    if (off < 0) { return 0; }
-    return ecdsa_p384_verify(pk, msg, msg_len, raw);
+    var dg[48];
+    sha384(msg, msg_len, &dg);
+    return _tn_ecdsa_p384_verify_digest_der(pk, &dg, 48, sig_der, sig_der_len);
 }
 
 # Verify an RSA signature over `msg` with the leaf cert's RSA pubkey, dispatched

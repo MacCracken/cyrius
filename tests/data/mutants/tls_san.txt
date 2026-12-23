@@ -1,6 +1,6 @@
 # tls_san.txt — 6.8.1: native TLS's readers of a certificate's DER keep to the element they read in: the subjectAltName walk of
 # the hostname check (one mutant per length it bounds and per rule it reads a list by), the pinned public key and the one a
-# Windows distrust list names, and the purposes of an extendedKeyUsage.
+# Windows distrust list names, the purposes of an extendedKeyUsage, and the SEQUENCE around a P-384 signature.
 # ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
 # anchor in the same change: the driver reads a stale anchor as RED.
 # Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
@@ -21,3 +21,6 @@ spki_past_tbs lib/tls_native_conn.cyr tls_native_get_peer_spki_der "der_walk(der
 distrust_key_past_certificate lib/tls_native_hs12.cyr _tn_spki_md5 "_tn_der_hdr(der, cp + cl, cp, &tp, &tl)" => "_tn_der_hdr(der, dlen, cp, &tp, &tl)" -> crossos/tls_hostname_verdicts.tcyr "a TBSCertificate longer than its certificate: no key"
 eku_server_for_client lib/tls_native_hs12.cyr _tn_eku_purpose_ok "want = X509_EKU_CLIENT_AUTH;" => "want = X509_EKU_SERVER_AUTH;" -> crypto/tls_native_ca_eku.tcyr "serverAuth, client purpose: 0"
 eku_any_refused lib/tls_native_hs12.cyr _tn_eku_purpose_ok "(want | X509_EKU_ANY)" => "want" -> crypto/tls_native_ca_eku.tcyr "anyExtendedKeyUsage, client purpose: 1"
+p384_bytes_after_signature lib/tls_native_hs13.cyr _tn_ecdsa_p384_verify_digest_der "    if (2 + seq_len != sig_der_len) { return 0; }\n" => "" -> crypto/tls13_ee_cv_conformance.tcyr "D2: one byte after the SEQUENCE"
+p384_bytes_after_s lib/tls_native_hs13.cyr _tn_ecdsa_p384_verify_digest_der "if (off != end) { return 0; }" => "if (off < 0) { return 0; }" -> crypto/tls13_ee_cv_conformance.tcyr "D3: one byte after s, inside the SEQUENCE"
+p384_any_tag lib/tls_native_hs13.cyr _tn_ecdsa_p384_verify_digest_der "    if ((load8(sig_der) & 0xFF) != 0x30) { return 0; }\n" => "" -> crypto/tls13_ee_cv_conformance.tcyr "D6: a SET in its place"
