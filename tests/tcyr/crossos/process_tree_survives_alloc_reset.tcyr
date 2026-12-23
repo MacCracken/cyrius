@@ -11,7 +11,7 @@
 # Every kill maps a list of its own now.
 #
 # THE ROWS (Linux; those marked * on macOS too, which ends a process group and has no list; Windows and
-# agnos have no fork / no list here, and assert that much)
+# agnos have no fork / no list here, and assert that much; X is Windows')
 #   H * proc_kill_tree takes nothing from the heap                          (took 102,400 bytes, once)
 #   R1* the filed repro's case 1: a time limit, alloc_reset(), 1 MB of the program's, a time limit: no
 #       word of the megabyte changes                                                     (~13 words did)
@@ -29,6 +29,9 @@
 #       child made for it. ⛔ NEVER ask with a number whose low half is 0xFFFFFFFF or 0: they reach
 #       every process of this user, and this process's own group.
 #   A   a refused list (ALLOC_MAX = 0): the kill still ends the child itself
+#   X   (Windows) a command, a reset and the megabyte, a command: both run, and no word of it changes. The
+#       system directory's name was kept in alloc() memory, and every command line starts with it
+#                                  (the second answered -1, or ran the program the planted text named)
 # ⛔ Every pid signalled here is one this file forked. A run against a deliberately broken module belongs in a
 # pid namespace: `unshare --user --map-current-user --pid --fork --mount-proc`. CHANGELOG [6.8.1]
 include "lib/assert.cyr"
@@ -55,7 +58,6 @@ enum TreeSurvive {
 # The planted word. Its low half is a number no kernel gives a process: read as a pid it is nobody.
 const PTS_WORD = 0x5555555555555555;
 
-#ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
 #ifndef CYRIUS_TARGET_CX
 fn _pts_plant(n): i64 {
@@ -72,6 +74,20 @@ fn _pts_changed(p, n): i64 {
     for (var i = 0; i < n; i += 8) { if (load64(p + i) != PTS_WORD) { c += 1; } }
     return c;
 }
+
+#ifdef CYRIUS_TARGET_WIN
+fn _pts_command_row(): i64 {
+    test_group("X: a command, alloc_reset(), 1 MB of the program's, a command");
+    assert_eq(exec_cmd("exit 5"), 5, "X the first command runs (the premise)");
+    alloc_reset();
+    var p = _pts_plant(PTS_PLANT);
+    assert_eq(exec_cmd("exit 6"), 6, "X the second one runs too");
+    assert_eq(_pts_changed(p, PTS_PLANT), 0, "X no word of the program's megabyte changed");
+    return 0;
+}
+#endif
+
+#ifndef CYRIUS_TARGET_WIN
 
 # A process of this file's that waits to be ended, and ends by itself after 20 s if nobody does.
 fn _pts_nap(): i64 {
@@ -400,6 +416,7 @@ alloc_init();
 #ifdef CYRIUS_TARGET_WIN
 test_group("Windows ends a command through its job");
 assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (-ENOSYS), and no list of processes to keep");
+_pts_command_row();
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
 var _pts_st = 0;
