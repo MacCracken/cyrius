@@ -52,7 +52,8 @@ the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
 
 **Computes something else:**
 - **`param_load`'s index counts parameters, not frame slots.** Code that added one to get past the hidden pointer of a struct-returning fn,
-  or past a vector parameter's other slots, has to take that out again. Nothing changes in a fn that has neither.
+  or past a vector parameter's other slots, has to take that out again. Nothing changes in a fn that has neither,
+  except in a coroutine, where no index reached a parameter.
 - aarch64 Linux: `syscall(7, fds, n, ms)` (and `SYS_POLL`) takes `ms` as an int, as x86_64 does: a value over INT_MAX gives its low 32 bits.
   `fd_wait_ready` clamps and is unaffected.
 - A program built for aarch64 with a condition over more than 1 MiB of code has to be built again.
@@ -69,7 +70,8 @@ the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
   pair on one handle, load the new certificate first and then its key.
 - An ECDSA key of 0, or not below its curve's order, is `TLS_ERR_KEY_UNSUPPORTED`. A key's first load that has no memory is `TLS_ERR_OOM`.
 - Decoded server and client keys, PEM and DER, stay in the process's memory until it exits; `alloc_reset()` no longer clears them.
-- Refused, as OpenSSL refuses them: a server certificate with a malformed subjectAltName (`TLS_ERR_CERT_HOSTNAME_MISMATCH`), a Certificate
+- Refused, as OpenSSL refuses them (but for a bad length inside an otherName, which native TLS alone refuses): a server certificate with a
+  malformed subjectAltName (`TLS_ERR_CERT_HOSTNAME_MISMATCH`), a Certificate
   message that does not frame (`TLS_ERR_BAD_HANDSHAKE`) or carries an extension nobody asked for (`TLS_ERR_HANDSHAKE_FAILED`), and a P-384
   CertificateVerify that is not DER (`TLS_ERR_AUTHN`).
 - **A certificate with an RSA key under 2,048 bits no longer parses** (it was 1,017): a TLS server that has one fails with
@@ -107,7 +109,9 @@ the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
 - **patra:** if a process was killed inside a write under cyrius 6.7.19 to 6.8.0, rebuild its indexes once: `CREATE INDEX ON t (col)`, or an
   `ALTER TABLE` that adds or drops a column. A thread that ends calls `patra_thread_release()` last.
 - **mabda:** with `-D MABDA_PNG` / `-D MABDA_JPEG`, `[deps.chitra]` moves to 1.4.2, `[deps.sankoch]` goes, and `sankoch` is in `[deps].stdlib`. A lost
-  wgpu device is `GPU_ERR_DEVICE_LOST` from `gpu_compute_dispatch` (it was `GPU_ERR_VALIDATION`).
+  wgpu device is `GPU_ERR_DEVICE_LOST` from `gpu_compute_dispatch` (it was `GPU_ERR_VALIDATION`). `alloc_reset()` no longer takes back an
+  object or a `gpu_*_new` descriptor made outside a scope: release each one (`gpu_*_release`, `gpu_*_free`), or it stays in use. One made inside an
+  `alloc_push` scope is released before that scope's reset. A column of a `row_major` matrix is refused.
 - **bayan:** `bayan_markdown_parse_buf_a` answers 0 for a negative length. **ganita:** a few solves past about 2^3072 are refused (-2, 0 or null).
   **yantra:** the WebDriver verb after a JS dialog no longer fails once.
 
@@ -137,6 +141,8 @@ the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
 - A `SYS_*` is 1000 + the kernel's number there (`SYS_RENAMEAT`, `SYS_POLL` and `SYS_EPOLL_WAIT` excepted). Code that hands one to the KERNEL, as a
   seccomp filter does, takes 1000 off under `#ifdef CYRIUS_ARCH_RISCV64`: a filter built from the name matches nothing, and so ALLOWS what it
   was written to refuse.
+- A raw x86_64 number that riscv64 has no translation for answers -38 there: 13 (`rt_sigaction`) and 231 (`exit_group`) are two. Written as a
+  literal it is a warning that names what to write; in a variable there is no word.
 
 ### 6.8.0
 
