@@ -21,6 +21,8 @@
 #       three in one command or in a here-document, or four of the table's labels in a gate that sources it. A gate
 #       that names four drivers at all lists them, and says so with `drv_seen` (then a new one fails it). Three
 #       hand-written legs are no list: what they check is the shared front end's (`drivers sample=yes`).
+#       A driver written as its stem (`aarch64 win cx`) counts like its name in a file that spells `main_$x`
+#       anywhere, whatever carries the stem there: the loop's variable, a function's $1, a list variable, `set --`.
 #       `# driver-names: <reason, three words or more>` on the line, or the line before it, excuses it.
 #   W   a gate that can run a PE through the helper exports a WINEPREFIX of its own and stops its server on EXIT
 #       (gates_never_write_tree.sh axis 9 reads a gate's own text, and `wine` is not in it)
@@ -29,6 +31,7 @@
 # mutant: planted_driver_unseen tests/gates/drivers.inc - "if ! drv \"$_drv_d\" driver > /dev/null 2>&1; then" => "if false; then" -> "P2 "
 # mutant: planted_list tests/gates/diagnostics/dx_multi_error.sh - "for _fk in $(drivers); do" => "for _fk in main main_win main_aarch64 main_aarch64_native main_x86_macho main_aarch64_macho main_cx; do" -> "L2 tests/gates/diagnostics/dx_multi_error.sh:"
 # mutant: planted_stems tests/gates/frontend/struct_duplicate_field.sh - "for d in $(drivers here=direct); do\n" => "for f in aarch64 win cx; do cat \"src/main_$f.cyr\"; done > /dev/null\nfor d in $(drivers here=direct); do\n" -> "L2 tests/gates/frontend/struct_duplicate_field.sh:"
+# mutant: planted_stem_value tests/gates/frontend/struct_duplicate_field.sh - "for d in $(drivers here=direct); do\n" => "FORKS=\"aarch64 win cx\"; mk() { cat \"src/main_$1.cyr\"; }; for f in $FORKS; do mk $f; done > /dev/null\nfor d in $(drivers here=direct); do\n" -> "L2 tests/gates/frontend/struct_duplicate_field.sh:"
 # mutant: planted_builds tests/gates/diagnostics/nested_fn_refused.sh - "OTHERS=\"\" " => "cat src/main_win.cyr > /dev/null\ncat src/main_cx.cyr > /dev/null\ncat src/main_aarch64.cyr > /dev/null\ncat src/main_x86_macho.cyr > /dev/null\nOTHERS=\"\" " -> "L2 tests/gates/diagnostics/nested_fn_refused.sh:"
 # mutant: wrong_backend tests/gates/drivers.inc - "x86m  x86      macos-x86_64" => "x86m  aarch64  macos-x86_64" -> "F1 main_x86_macho"
 # mutant: wrong_target tests/gates/drivers.inc - "windows-x86_64  pe-x86_64 " => "windows-x86_64  elf-x86_64" -> "F2 main_win"
@@ -163,15 +166,30 @@ function names(s,   w, pre, cnt, had) {   # how many drivers s names: src/main_x
     return cnt
 }
 function words(s, set, pfx,   n, a, i, c, had) {   # how many of the set's names are words of s
-    c = 0; split("", had); n = split(s, a, /[ \t"':|]+/)
-    for (i = 1; i <= n; i++) if (((pfx a[i]) in set) && !(a[i] in had)) { had[a[i]] = 1; c++ }
+    c = 0; split("", had); n = split(s, a, /[ \t"':|;(){}]+/)
+    for (i = 1; i <= n; i++) if (((pfx a[i]) in set) && !(a[i] in had)) { had[a[i]] = 1; c++; if (pfx != "") allst[pfx a[i]] = 1 }
     return c
 }
-function say(k, l, n) {
-    if (n in excused || (n - 1) in excused) return
-    gsub(/[ \t]+/, " ", l); printf "%s:%d: %s: %s\n", FILENAME, n, k, substr(l, 1, 120)
+function out(k, l, n) {   # one report a line
+    if (n in excused || (n - 1) in excused || n in said) return
+    said[n] = 1
+    gsub(/[ \t]+/, " ", l); printf "%s:%d: %s: %s\n", fname, n, k, substr(l, 1, 120)
+}
+# one place that may hold a list: by name when s names `min` drivers, else by stem, held back until the whole file is
+# read (a function or a variable may carry the stem to `main_$x`), else, where `lab`, by four of the table's labels
+function place(k, s, n, min, lab) {
+    if (names(s) >= min) { out(k, s, n); return 1 }
+    if (words(s, isdrv, "main_") >= min) { ns++; sk[ns] = k; sl[ns] = s; sn[ns] = n }
+    if (lab && table && words(s, islab, "") >= 4) { out(k ", by label", s, n); return 1 }
+    return 0
+}
+function assigns(s) {   # s is `X="..`, `export X="..` or `set -- ..`, and takes its words from no command
+    sub(/^[ \t({]*((then|do|else)[ \t]+)?((export|readonly|local)[ \t]+)?/, "", s)
+    return s ~ /^([A-Za-z_][A-Za-z0-9_]*=["']|set[ \t]+--)/ && s !~ /=["']?\$\(/
 }
 function endfile(   n, w) {
+    if (stem) for (n = 1; n <= ns; n++) out(sk[n] ", by stem", sl[n], sn[n])
+    if (stem) for (w in allst) all[w] = 1
     n = 0; for (w in all) n++
     if (n >= 4 && !seen && !filex && !lists) printf "%s:1: file: names %d drivers by hand, and no drv_seen says which it covers\n", fname, n
 }
@@ -181,48 +199,43 @@ BEGIN {
 }
 FNR == 1 {
     if (fname != "") endfile()
-    fname = FILENAME; hd = buf = hbuf = ""; seen = filex = table = 0; split("", lv); split("", excused); split("", all)
+    fname = FILENAME; hd = buf = hbuf = ""; seen = filex = table = stem = ns = 0
+    split("", excused); split("", said); split("", all); split("", allst)
 }
 /# driver-names: [^ ]+ [^ ]+ [^ ]+/ { excused[FNR] = 1; filex = 1 }
 {
     l = $0
     if (hd != "") {
         t = l; sub(/^\t+/, "", t)
-        if (t == hd) { if (names(hbuf) >= 3) say("table", hbuf, hat); hd = hbuf = "" } else hbuf = hbuf " " l
+        if (t == hd) { place("table", hbuf, hat, 3, 0); hd = hbuf = "" } else hbuf = hbuf " " l
         next
     }
     if (l ~ /^[ \t]*#/) l = ""; else sub(/[ \t]#[ \t].*$/, "", l)
     if (buf == "") at = FNR
     if (l ~ /\\$/) { sub(/\\$/, "", l); buf = buf l " "; next }
     buf = buf l; q = buf
-    if (buf ~ /^[ \t]*[A-Za-z_][A-Za-z0-9_]*="[^"]*$/ && gsub(/"/, "", q) == 1) { buf = buf " "; next }   # a value over lines
+    if (buf ~ /^[ \t]*((export|readonly|local)[ \t]+)?[A-Za-z_][A-Za-z0-9_]*="[^"]*$/ && gsub(/"/, "", q) == 1) { buf = buf " "; next }   # a value over lines
     line = buf; buf = ""
     if (line ~ /drivers\.inc"/) table = 1
+    if (line ~ /main_["']?[$%]/) stem = 1
     if (line ~ /(^|[^A-Za-z0-9_])drv_seen /) { seen = 1; next }
     if (match(line, /<<-?[ \t]*['"\\]?[A-Za-z_]+/)) { hd = substr(line, RSTART, RLENGTH); gsub(/[<'" \t\\-]/, "", hd); hat = at }
     listed = 0; rest = line
     while (match(rest, /(^|[^A-Za-z0-9_])for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+in[ \t][^;]*/)) {
         f = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
-        v = f; sub(/^[^A-Za-z_]?for[ \t]+/, "", v); sub(/[ \t].*/, "", v)
-        if (names(f) >= 2) { say("for", f, at); listed = 1 }
-        else if (table && words(f, islab, "") >= 4) say("for, by label", f, at)
-        else if (words(f, isdrv, "main_") >= 2) { lv[v] = f; lat[v] = at }
+        if (place("for", f, at, 2, 1)) listed = 1
     }
-    for (v in lv) if (index(line, "main_$" v) || index(line, "main_${" v)) { say("for, by stem", lv[v], lat[v]); delete lv[v] }
     if (listed) next
-    if (line ~ /^[ \t]*([A-Za-z_][A-Za-z0-9_]*=["']|set[ \t]+--)/ && line !~ /=["']?\$\(/) {
-        if (names(line) >= 2) say("value", line, at)
-        next
-    }
+    if (assigns(line)) place("value", line, at, 2, 1)   # whole first: a value may hold a separator
     n = split(line, a, /&&|\|\||[;|]/)
-    for (i = 1; i <= n; i++) if (names(a[i]) >= 3) say("command", a[i], at)
+    for (i = 1; i <= n; i++) if (assigns(a[i])) place("value", a[i], at, 2, 1); else place("command", a[i], at, 3, 0)
 }
 END { if (fname != "") endfile() }
 AWK
 DRV=$(drivers | tr '\n' ' ')
 LAB=$(for d in $(drivers); do drv "$d" label; done | tr '\n' ' ')
 lists() { awk -v drivers="$DRV" -v labels="$LAB" -v lists="$1" -f "$T/lists.awk" /dev/null $(cat "$2"); }
-# driver-names: the spellings the reader must know, one file each: `== <what it reports, or clean> <name>`
+# driver-names: the spellings the reader must know, one file each: `== <what it reports, + between two, or clean> <name>`
 cat > "$T/fx" <<'FX'
 == for names
 for d in main_win main_cx; do echo "$d"; done
@@ -241,14 +254,46 @@ for f in aarch64 win cx; do
 done
 == for,-by-stem braced_stems
 for f in win cx; do cat "src/main_${f}.cyr"; done
+== for,-by-stem+file stems_by_function
+mk() { "$CC" < "src/main_$1.cyr" > "$T/$1"; }
+for f in aarch64 win cx aarch64_native x86_macho; do mk "$f"; done
+== value,-by-stem+file stems_by_variable
+FORKS="aarch64 win cx aarch64_native"
+for f in $FORKS; do "$CC" < "src/main_$f.cyr" > "$T/$f"; done
+== value,-by-stem stems_by_set
+set -- aarch64 win cx
+for f; do "$CC" < "src/main_$f.cyr"; done
+== command,-by-stem stems_by_pipe
+printf '%s\n' aarch64 win cx | while read -r f; do cat src/main_"$f".cyr; done
+== table,-by-stem stems_by_rows
+while read -r f; do cat "src/main_$f.cyr"; done <<'EOF'
+aarch64
+win
+cx
+EOF
+== file stems_by_calls
+mk() { "$CC" < "src/main_$1.cyr" > "$T/$1"; }
+mk aarch64; mk win
+mk cx
+mk x86_macho
 == for,-by-label labels
 . "$ROOT/tests/gates/drivers.inc"
 for l in x86 a64 win cx; do "$T/$l" < p.cyr; done
+== value,-by-label labels_by_variable
+. "$ROOT/tests/gates/drivers.inc"
+LEGS="x86 a64 win cx"
+for l in $LEGS; do "$T/$l" < p.cyr; done
 == value variable
 DRIVERS="main_win main_cx"
 == value variable_over_lines
 FORKS="main_win.cyr
 main_cx.cyr"
+== value exported
+export DRIVERS="main_win main_cx"
+== value second_on_its_line
+x=1; if true; then DRIVERS="main_win main_cx"; fi
+== value with_separators
+LEGS="main_win|w;main_cx|c"
 == value set
 set -- main_win main_cx
 == command listing
@@ -302,10 +347,10 @@ nfx=0
 while read -r want name; do
     nfx=$((nfx + 1)); echo "$T/fxd/$name" > "$T/one"
     got=$(lists 0 "$T/one" | sed 's/^[^:]*:[0-9]*: \([^:]*\):.*/\1/; s/ /-/g' | tr '\n' ' ')
-    if [ "$want" = clean ]; then w=""; else w="$want "; fi
+    if [ "$want" = clean ]; then w=""; else w="$(echo "$want" | tr + ' ') "; fi
     if [ "$got" = "$w" ]; then ok "L1 $name: $want"; else bad "L1 $name: reported '$got', want '$w'"; fi
 done < "$T/fxd/.want"
-[ "$nfx" -ge 24 ] || bad "L1: only $nfx fixtures (floor 24)"
+[ "$nfx" -ge 34 ] || bad "L1: only $nfx fixtures (floor 34)"
 find tests/gates -name '*.sh' | sort > "$T/gates"
 find programs/checks -name '*.cyr' | sort > "$T/checks"
 find scripts -name '*.sh' | sort > "$T/scripts"
