@@ -533,13 +533,13 @@ fn _st_rg_pipe_read(pid, mode, fd, buf, len, k): i64 {
     return n;
 }
 
-# The answer to waitpid#4 with `a1`.
 # 1 iff `mode` is one of terminate_children's: rgtree, rgfull, rgstuck.
 fn _st_rg_tree(mode): i64 {
     if (_st_mode_is(mode, "rgtree") == 1 || _st_mode_is(mode, "rgfull") == 1) { return 1; }
     return _st_mode_is(mode, "rgstuck");
 }
 
+# The answer to waitpid#4 with `a1`.
 fn _st_rg_wait(mode, a1): i64 {
     if (_st_rg_tree(mode) == 1) {
         if (a1 != 0 - 1) { return 0 - 1; }
