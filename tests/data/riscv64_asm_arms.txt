@@ -1,0 +1,108 @@
+# The riscv64 instructions of lib/'s asm blocks, each word llvm-mc's for its text. Written by
+# tests/gates/platform/riscv64_asm_arms.sh --write, which says what it is for.
+lib/atomic.cyr:atomic_load_acquire ff843503 param_load(a0, 0)
+lib/atomic.cyr:atomic_load_acquire 00053503 ld a0, 0(a0)
+lib/atomic.cyr:atomic_load_acquire 0230000f fence r, rw
+lib/atomic.cyr:atomic_load_acquire fea43823 sd a0, -16(s0)
+lib/atomic.cyr:atomic_store_release ff843503 param_load(a0, 0)
+lib/atomic.cyr:atomic_store_release ff043583 param_load(a1, 1)
+lib/atomic.cyr:atomic_store_release 0310000f fence rw, w
+lib/atomic.cyr:atomic_store_release 00b53023 sd a1, 0(a0)
+lib/atomic.cyr:atomic_cas ff843503 param_load(a0, 0)
+lib/atomic.cyr:atomic_cas ff043583 param_load(a1, 1)
+lib/atomic.cyr:atomic_cas fe843603 param_load(a2, 2)
+lib/atomic.cyr:atomic_cas 00000793 li a5, 0
+lib/atomic.cyr:atomic_cas 140536af 1: lr.d.aq a3, (a0)
+lib/atomic.cyr:atomic_cas 00b69863 bne a3, a1, 2f
+lib/atomic.cyr:atomic_cas 1ac5372f sc.d.rl a4, a2, (a0)
+lib/atomic.cyr:atomic_cas fe071ae3 bnez a4, 1b
+lib/atomic.cyr:atomic_cas 00100793 li a5, 1
+lib/atomic.cyr:atomic_cas fef43023 2: sd a5, -32(s0)
+lib/atomic.cyr:atomic_fetch_add ff843503 param_load(a0, 0)
+lib/atomic.cyr:atomic_fetch_add ff043583 param_load(a1, 1)
+lib/atomic.cyr:atomic_fetch_add 06b5352f amoadd.d.aqrl a0, a1, (a0)
+lib/atomic.cyr:atomic_fetch_add fea43423 sd a0, -24(s0)
+lib/atomic.cyr:atomic_fence 0330000f fence rw, rw
+lib/fdlopen.cyr:dl_setjmp 00953023 sd s1, 0(a0)
+lib/fdlopen.cyr:dl_setjmp 01253423 sd s2, 8(a0)
+lib/fdlopen.cyr:dl_setjmp 01353823 sd s3, 16(a0)
+lib/fdlopen.cyr:dl_setjmp 01453c23 sd s4, 24(a0)
+lib/fdlopen.cyr:dl_setjmp 03553023 sd s5, 32(a0)
+lib/fdlopen.cyr:dl_setjmp 03653423 sd s6, 40(a0)
+lib/fdlopen.cyr:dl_setjmp 02253823 sd sp, 48(a0)
+lib/fdlopen.cyr:dl_setjmp 02153c23 sd ra, 56(a0)
+lib/fdlopen.cyr:dl_setjmp 05753023 sd s7, 64(a0)
+lib/fdlopen.cyr:dl_setjmp 05853423 sd s8, 72(a0)
+lib/fdlopen.cyr:dl_setjmp 05953823 sd s9, 80(a0)
+lib/fdlopen.cyr:dl_setjmp 05a53c23 sd s10, 88(a0)
+lib/fdlopen.cyr:dl_setjmp 07b53023 sd s11, 96(a0)
+lib/fdlopen.cyr:dl_setjmp 06853423 sd s0, 104(a0)
+lib/fdlopen.cyr:dl_setjmp 00000513 li a0, 0
+lib/fdlopen.cyr:dl_setjmp 00008067 ret
+lib/fdlopen.cyr:dl_longjmp 0015b613 seqz a2, a1
+lib/fdlopen.cyr:dl_longjmp 00053483 ld s1, 0(a0)
+lib/fdlopen.cyr:dl_longjmp 00853903 ld s2, 8(a0)
+lib/fdlopen.cyr:dl_longjmp 01053983 ld s3, 16(a0)
+lib/fdlopen.cyr:dl_longjmp 01853a03 ld s4, 24(a0)
+lib/fdlopen.cyr:dl_longjmp 02053a83 ld s5, 32(a0)
+lib/fdlopen.cyr:dl_longjmp 02853b03 ld s6, 40(a0)
+lib/fdlopen.cyr:dl_longjmp 03053103 ld sp, 48(a0)
+lib/fdlopen.cyr:dl_longjmp 03853083 ld ra, 56(a0)
+lib/fdlopen.cyr:dl_longjmp 04053b83 ld s7, 64(a0)
+lib/fdlopen.cyr:dl_longjmp 04853c03 ld s8, 72(a0)
+lib/fdlopen.cyr:dl_longjmp 05053c83 ld s9, 80(a0)
+lib/fdlopen.cyr:dl_longjmp 05853d03 ld s10, 88(a0)
+lib/fdlopen.cyr:dl_longjmp 06053d83 ld s11, 96(a0)
+lib/fdlopen.cyr:dl_longjmp 06853403 ld s0, 104(a0)
+lib/fdlopen.cyr:dl_longjmp 00c58533 add a0, a1, a2
+lib/fdlopen.cyr:dl_longjmp 00008067 ret
+lib/thread.cyr:_thread_spawn ff843503 param_load(a0, 0)
+lib/thread.cyr:_thread_spawn ff043583 param_load(a1, 1)
+lib/thread.cyr:_thread_spawn fe843603 param_load(a2, 2)
+lib/thread.cyr:_thread_spawn fe043683 param_load(a3, 3)
+lib/thread.cyr:_thread_spawn fe843703 param_load(a4, 2)
+lib/thread.cyr:_thread_spawn 0dc00893 li a7, 220
+lib/thread.cyr:_thread_spawn 00000073 ecall
+lib/thread.cyr:_thread_spawn 02051063 bnez a0, 1f
+lib/thread.cyr:_thread_spawn 00013303 ld t1, 0(sp)
+lib/thread.cyr:_thread_spawn 00813503 ld a0, 8(sp)
+lib/thread.cyr:_thread_spawn 01010113 addi sp, sp, 16
+lib/thread.cyr:_thread_spawn 000300e7 jalr t1
+lib/thread.cyr:_thread_spawn 00000513 li a0, 0
+lib/thread.cyr:_thread_spawn 05d00893 li a7, 93
+lib/thread.cyr:_thread_spawn 00000073 ecall
+lib/thread.cyr:_thread_spawn fca43c23 1: sd a0, -40(s0)
+lib/thread.cyr:_thread_spawn_detached ff843503 param_load(a0, 0)
+lib/thread.cyr:_thread_spawn_detached ff043583 param_load(a1, 1)
+lib/thread.cyr:_thread_spawn_detached fe843603 param_load(a2, 2)
+lib/thread.cyr:_thread_spawn_detached fe043683 param_load(a3, 3)
+lib/thread.cyr:_thread_spawn_detached fe843703 param_load(a4, 2)
+lib/thread.cyr:_thread_spawn_detached 0dc00893 li a7, 220
+lib/thread.cyr:_thread_spawn_detached 00000073 ecall
+lib/thread.cyr:_thread_spawn_detached 02051c63 bnez a0, 1f
+lib/thread.cyr:_thread_spawn_detached 00013483 ld s1, 0(sp)
+lib/thread.cyr:_thread_spawn_detached 00813903 ld s2, 8(sp)
+lib/thread.cyr:_thread_spawn_detached 01013303 ld t1, 16(sp)
+lib/thread.cyr:_thread_spawn_detached 01813503 ld a0, 24(sp)
+lib/thread.cyr:_thread_spawn_detached 02010113 addi sp, sp, 32
+lib/thread.cyr:_thread_spawn_detached 000300e7 jalr t1
+lib/thread.cyr:_thread_spawn_detached 00048513 mv a0, s1
+lib/thread.cyr:_thread_spawn_detached 00090593 mv a1, s2
+lib/thread.cyr:_thread_spawn_detached 0d700893 li a7, 215
+lib/thread.cyr:_thread_spawn_detached 00000073 ecall
+lib/thread.cyr:_thread_spawn_detached 00000513 li a0, 0
+lib/thread.cyr:_thread_spawn_detached 05d00893 li a7, 93
+lib/thread.cyr:_thread_spawn_detached 00000073 ecall
+lib/thread.cyr:_thread_spawn_detached fca43c23 1: sd a0, -40(s0)
+lib/thread_local.cyr:_tlocal_install ff843503 param_load(a0, 0)
+lib/thread_local.cyr:_tlocal_install 00050213 mv tp, a0
+lib/thread_local.cyr:thread_local_get ff843503 param_load(a0, 0)
+lib/thread_local.cyr:thread_local_get 00351513 slli a0, a0, 3
+lib/thread_local.cyr:thread_local_get 00450533 add a0, a0, tp
+lib/thread_local.cyr:thread_local_get 00053503 ld a0, 0(a0)
+lib/thread_local.cyr:thread_local_get fea43823 sd a0, -16(s0)
+lib/thread_local.cyr:thread_local_set ff843503 param_load(a0, 0)
+lib/thread_local.cyr:thread_local_set ff043583 param_load(a1, 1)
+lib/thread_local.cyr:thread_local_set 00351513 slli a0, a0, 3
+lib/thread_local.cyr:thread_local_set 00450533 add a0, a0, tp
+lib/thread_local.cyr:thread_local_set 00b53023 sd a1, 0(a0)

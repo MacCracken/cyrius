@@ -41,7 +41,7 @@
 #     - Args 7+: 16 bytes per arg (preserves SP alignment), pushed in
 #       pidx order via `str xN, [sp, #-16]!`.
 #
-#   cx bytecode, and any architecture without an arm above (neither CYRIUS_ARCH_X86
+#   cx bytecode, riscv64, and any architecture without an arm above (neither CYRIUS_ARCH_X86
 #   nor CYRIUS_ARCH_AARCH64: a cx build predefines CYRIUS_TARGET_CX alone):
 #     - No asm: each fncallN is `callptr(fp, …)`, the compiler's own indirect call
 #       (cx's `callind`), so it follows whatever convention the backend has. Through

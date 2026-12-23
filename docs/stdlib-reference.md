@@ -1304,8 +1304,8 @@ last-definition-wins silently replace the MPMC channel on agnos only.
 
 Per-thread slot storage (TLS): **128 slots × 8 bytes** per thread. The public `TLOCAL_MAX_SLOTS` reports
 the count; the storage is sized by a `const`, so writing the var changes nothing (6.7.9). On Linux the
-block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on aarch64) and each
-worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
+block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on aarch64, `tp` on
+riscv64) and each worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
 per thread); macOS owns its thread-pointer register, so each real thread's block is found through
 a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos and cx,
 both single-threaded, keep one process-global array. Includes: syscalls, alloc, atomic, mmap.
@@ -1331,17 +1331,17 @@ Slots 0–15 are reserved for applications that pick a fixed slot; a library tak
 
 ### atomic.cyr
 
-Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops, `ldar` / `stlr` and `dmb ish` on aarch64; plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
+Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops, `ldar` / `stlr` and `dmb ish` on aarch64; an `lr.d` / `sc.d` loop, `amoadd.d` and fences on riscv64 (6.8.1); plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on both arches); no ordering |
+| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on every architecture); no ordering |
 | `atomic_store` | `atomic_store(ptr, val) → 0` | Atomic 8-byte store; no ordering |
-| `atomic_load_acquire` | `atomic_load_acquire(ptr) → i64` | Load-acquire: no later access of this thread is performed before it — the reader's half of a flag publish (6.7.20). aarch64 `ldar`; a plain load on x86_64 (TSO) and cx. `ptr` must be 8-aligned |
-| `atomic_store_release` | `atomic_store_release(ptr, val) → 0` | Store-release: every earlier access of this thread is performed before it — the writer's half (6.7.20). aarch64 `stlr`; a plain store on x86_64 and cx. `ptr` must be 8-aligned |
-| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not. Acquire-release on aarch64 (`ldaxr` / `stlxr`), a full barrier on x86 (`lock cmpxchg`); bracket with `atomic_fence()` for a full barrier everywhere |
-| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add). Acquire-release on aarch64, a full barrier on x86 (`lock xadd`) |
-| `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64) |
+| `atomic_load_acquire` | `atomic_load_acquire(ptr) → i64` | Load-acquire: no later access of this thread is performed before it — the reader's half of a flag publish (6.7.20). aarch64 `ldar`; riscv64 `ld` and `fence r, rw`; a plain load on x86_64 (TSO) and cx. `ptr` must be 8-aligned |
+| `atomic_store_release` | `atomic_store_release(ptr, val) → 0` | Store-release: every earlier access of this thread is performed before it — the writer's half (6.7.20). aarch64 `stlr`; riscv64 `fence rw, w` and `sd`; a plain store on x86_64 and cx. `ptr` must be 8-aligned |
+| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not. Acquire-release on aarch64 (`ldaxr` / `stlxr`) and riscv64 (`lr.d.aq` / `sc.d.rl`), a full barrier on x86 (`lock cmpxchg`); bracket with `atomic_fence()` for a full barrier everywhere |
+| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add). Acquire-release on aarch64 and riscv64 (`amoadd.d.aqrl`), a full barrier on x86 (`lock xadd`) |
+| `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64; `fence rw, rw` on riscv64) |
 
 ### sync.cyr (v6.1.16)
 
@@ -2431,7 +2431,7 @@ A secure exec (the kernel's AT_SECURE, or a real / effective uid or gid that dif
 | `fdlopen_init` | `fdlopen_init(state) → -1/-6/-8` | Probe helper; use fdlopen_init_full for full orchestration |
 | `fdlopen_init_full` | `fdlopen_init_full(state) → 0 or negative` | Complete ld.so-entry dance; populates fn pointers on success |
 | `fdlopen_helper_available` | `fdlopen_helper_available() → 0/1` | Check if ~/.cyrius/dlopen-helper exists |
-| `dl_setjmp` | `dl_setjmp(buf) → 0/nonzero` | Capture x86_64 callee-saved state (128-byte jmp_buf) |
+| `dl_setjmp` | `dl_setjmp(buf) → 0/nonzero` | Capture the callee-saved registers, sp and the return address into a 128-byte jmp_buf (x86_64, aarch64 and riscv64; not the float registers). Windows and cx: a stub that answers 0 |
 | `dl_longjmp` | `dl_longjmp(buf, val)` | Restore state and jump (does not return) |
 | `fdlopen_slot` | `fdlopen_slot(state, offset) → fn*` | Get fn pointer at offset in state (0 if uninit) |
 | `fdlopen_dlopen` | `fdlopen_dlopen(state) → fn*` | Get real glibc dlopen |

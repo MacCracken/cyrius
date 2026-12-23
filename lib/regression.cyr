@@ -1017,8 +1017,9 @@ fn regression_pipe_write_all(fd, buf, n, timeout_ms): i64 {
 # has already inherited the caller's disposition, so the ignore never reaches an exec'd child.
 # Returns 1 when it switched SIG_DFL to SIG_IGN (`_regression_sigpipe_release` puts it back).
 # The query is sigaction with act = 0: Linux rt_sigaction (x86 #13 / aarch64 #134, the
-# 32-byte kernel struct), macOS the 3-arg BSD sigaction (ESYSXLAT renumbers 13 / 134 to 46;
-# the handler is the struct's first 8 bytes there too). Other targets have no SIGPIPE.
+# 32-byte kernel struct; riscv64 #134, 24 bytes: it has no restorer), macOS the 3-arg BSD
+# sigaction (ESYSXLAT renumbers 13 / 134 to 46; the handler is the struct's first 8 bytes
+# there too). Other targets have no SIGPIPE.
 fn _regression_sigpipe_hold(): i64 {
     var old[32];
     var i = 0;
@@ -1031,7 +1032,11 @@ fn _regression_sigpipe_hold(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     rc = syscall(134, SIGPIPE, 0, &old, 8);
     #else
+    #ifdef CYRIUS_ARCH_RISCV64
+    rc = syscall(1134, SIGPIPE, 0, &old, 8);   # 1000 + riscv64's own number (6.8.1)
+    #else
     #assert 0 == 1, "_regression_sigpipe_hold has no arm for this architecture";
+    #endif
     #endif
     #endif
     #endif

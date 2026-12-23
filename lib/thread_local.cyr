@@ -3,9 +3,9 @@
 # Includes its own definers (6.6.9): syscalls.cyr, alloc.cyr, atomic.cyr, mmap.cyr (6.7.19).
 #
 # Each thread gets its own 4KB block addressed via the CPU's
-# thread-pointer register: `%fs` on x86_64, `TPIDR_EL0` on aarch64.
-# The block is installed via `arch_prctl(ARCH_SET_FS, tls)` (x86)
-# or `msr TPIDR_EL0, x0` (aarch64) by `thread_local_init`, and by
+# thread-pointer register: `%fs` on x86_64, `TPIDR_EL0` on aarch64, `tp` on riscv64.
+# The block is installed via `arch_prctl(ARCH_SET_FS, tls)` (x86),
+# `msr TPIDR_EL0, x0` (aarch64) or `mv tp, a0` (riscv64) by `thread_local_init`, and by
 # `CLONE_SETTLS` in `_thread_spawn` for worker threads so each
 # thread automatically inherits a fresh block on creation.
 # No block is on the bump heap, so every slot survives `alloc_reset()` (6.7.19): the
@@ -470,7 +470,7 @@ fn _tlocal_agnos_init(): i64 {
 # Foreign-host coexistence (v6.3.26). When cyrius code runs INSIDE a
 # glibc-hosted process — mabda's wgpu C-launcher (ADR-004): C `main` gets
 # full libc init, then calls into cyrius — glibc owns the thread-pointer
-# register (`%fs` on x86, TPIDR_EL0 on aarch64). Its TCB holds the thread
+# register (`%fs` on x86, TPIDR_EL0 on aarch64, tp on riscv64). Its TCB holds the thread
 # self-pointer at offset 0 and the **stack-protector canary at %fs:0x28**.
 # The default Linux path below would (a) `arch_prctl(ARCH_SET_FS)` a fresh
 # cyrius block over glibc's %fs and (b) write cyrius slots into %fs:[0..0x78],
@@ -550,7 +550,7 @@ fn _tlocal_foreign_base(): i64 {
 # its first crypto use), and two claims at once were both handed the same slot: two libraries then
 # overwrote each other's per-thread state (issues/2026-12-08-thread-local-alloc-is-not-atomic;
 # tests/tcyr/crossos/thread_local_alloc_concurrent.tcyr). Target-agnostic (a process-global
-# counter; atomic_cas has x86, aarch64 and cx arms); works identically on the %fs/TPIDR,
+# counter; atomic_cas has an arm for each); works identically on the %fs/TPIDR/tp,
 # macOS/agnos, foreign, and Windows backends below. CHANGELOG [6.7.19]
 var _tlocal_next_slot = 16;    # first allocator-managed slot; 0-15 are frozen
 # Hand out the next free thread-local slot (monotonic, always >= 16), or -1 if
@@ -570,8 +570,9 @@ fn thread_local_alloc(): i64 {
 # Install `tls` as the current thread's thread-pointer register base.
 # x86_64: syscall(158, ARCH_SET_FS=0x1002, tls)
 # aarch64: msr TPIDR_EL0, tls
+# riscv64: mv tp, tls (an ordinary register: no compiled code ever writes it)
 # Returns 0 on success, non-zero on failure (x86 only; aarch64 never
-# fails at EL0).
+# fails at EL0, and riscv64's is one move).
 # v6.6.8: never called on macOS (thread_local_init returns before it; the slots live in a
 # process-global array there), but the x86 arm still COMPILED there, and Darwin has no
 # arch_prctl — every x86-macOS build that included this file warned "syscall 158 not routed".
@@ -601,11 +602,20 @@ fn _tlocal_install(tls): i64 {
     }
     return 0;
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        param_load(a0, 0);             # tls
+        0x13; 0x02; 0x05; 0x00;        # mv tp, a0
+    }
+    return 0;
+    #endif
     # No arm: refused by name. The body would end without an answer. CHANGELOG [6.8.1]
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     #ifndef CYRIUS_TARGET_CX
     #assert 0 == 1, "_tlocal_install has no arm for this architecture";
+    #endif
     #endif
     #endif
     #endif
@@ -675,9 +685,20 @@ fn thread_local_get(slot): i64 {
         0xA2; 0x03; 0x1F; 0xF8;        # stur x2, [x29, #-16]     ; ret = x2
     }
     #else
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        # Frame: [s0-8]=slot, [s0-16]=ret
+        param_load(a0, 0);             # slot
+        0x13; 0x15; 0x35; 0x00;        # slli a0, a0, 3           ; slot*8
+        0x33; 0x05; 0x45; 0x00;        # add a0, a0, tp
+        0x03; 0x35; 0x05; 0x00;        # ld a0, 0(a0)
+        0x23; 0x38; 0xA4; 0xFE;        # sd a0, -16(s0)           ; ret = a0
+    }
+    #else
     #ifndef CYRIUS_TARGET_CX
     # Every slot would read 0. CHANGELOG [6.8.1]
     #assert 0 == 1, "thread_local_get has no arm for this architecture";
+    #endif
     #endif
     #endif
     #endif
@@ -719,9 +740,19 @@ fn thread_local_set(slot, val): i64 {
         0x22; 0x78; 0x20; 0xF8;        # str  x2, [x1, x0, lsl #3] ; store slot*8
     }
     #else
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        param_load(a0, 0);             # slot
+        param_load(a1, 1);             # val
+        0x13; 0x15; 0x35; 0x00;        # slli a0, a0, 3            ; slot*8
+        0x33; 0x05; 0x45; 0x00;        # add a0, a0, tp
+        0x23; 0x30; 0xB5; 0x00;        # sd a1, 0(a0)
+    }
+    #else
     #ifndef CYRIUS_TARGET_CX
     # The value would be dropped. CHANGELOG [6.8.1]
     #assert 0 == 1, "thread_local_set has no arm for this architecture";
+    #endif
     #endif
     #endif
     #endif

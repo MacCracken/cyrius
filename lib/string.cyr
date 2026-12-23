@@ -51,8 +51,8 @@ fn strlen(s: cstring): i64 {
 # ⛔ ALIGNED LOADS ARE THE RULE, unaligned ones the exception x86 and cx are named for. Here, in memeq,
 # memcpy and memmove the aligned arm is every other architecture's, so one this file does not name never
 # loads an unaligned word (it did through 6.8.0, where only aarch64 was named). The unaligned arm of
-# streq and memeq is guarded against aarch64 alone: past the aligned arm's `return` it is dead code for a
-# new architecture, until its name joins that guard. CHANGELOG [6.8.1]
+# streq and memeq is guarded against aarch64 and riscv64 by name: past the aligned arm's `return` it is dead
+# code for a new architecture, until its name joins that guard. CHANGELOG [6.8.1]
 fn streq(a: cstring, b: cstring): i64 {
     var lo = 0x0101010101010101;
     var hi = 0x8080808080808080;
@@ -89,6 +89,7 @@ fn streq(a: cstring, b: cstring): i64 {
     #endif
     #endif
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     var i = 0;
     while (1) {
         if (((a + i) & 4095) <= 4088 && ((b + i) & 4095) <= 4088) {
@@ -109,6 +110,7 @@ fn streq(a: cstring, b: cstring): i64 {
         }
     }
     return 0;
+    #endif
     #endif
 }
 
@@ -198,6 +200,7 @@ fn memeq(a, b, n): i64 {
     #endif
     #endif
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     if (n < 8) {
         if (n >= 4) {
             if (((a & 4095) + n) <= 4096 && ((b & 4095) + n) <= 4096) {
@@ -244,6 +247,7 @@ fn memeq(a, b, n): i64 {
         }
     }
     return 1;
+    #endif
     #endif
 }
 
