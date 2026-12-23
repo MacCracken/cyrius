@@ -1736,6 +1736,9 @@ fn _io_append_seek(path, buf, len): i64 {
     var rd = file_open(path, O_RDONLY, 0);
     if (rd >= 0) {
         if (xlseek(rd, 0, 2) < 0) {
+            # Nothing to add: never open it for writing, for the close would replace a longer file by its first
+            # 4096 bytes, which the test below takes for the whole of it.
+            if (len <= 0) { file_close(rd); return len; }
             k = file_read(rd, &old, 4096);
             if (k + len > 4096) { k = 0 - 27; }
         }

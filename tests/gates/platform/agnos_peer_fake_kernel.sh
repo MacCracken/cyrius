@@ -144,6 +144,7 @@
 # mutant: end_of_a_stale_open lib/io.cyr _io_append_seek "if (xlseek(fd, 0, 2) >= 0) { w = file_open(path, O_WRONLY, 0); }" => "xlseek(fd, 0, 2);" -> "an older kernel is sought to the end"
 # mutant: fat_file_replaced lib/io.cyr _io_append_seek "k = file_read(rd, &old, 4096);" => "k = 0;" -> "writes back what it has first"
 # mutant: fat_file_overrun lib/io.cyr _io_append_seek "if (k + len > 4096) { k = 0 - 27; }" => "" -> "an append past the 4096 bytes"
+# mutant: fat_file_cut_by_nothing lib/io.cyr _io_append_seek "            if (len <= 0) { file_close(rd); return len; }\n" => "" -> "an append of 0 bytes to it"
 # mutant: close_answer_dropped lib/io.cyr _io_close_written "if (n >= 0 && c < 0) { return c; }" => "" -> "file_write_all and file_write_all_r answer it too"
 # mutant: append_close_dropped lib/io.cyr file_append_locked "return _io_close_written(fd, n);" => "file_close(fd);\n    return n;" -> "a close that fails is the answer"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
@@ -2028,6 +2029,7 @@ syscall(999, 402, 0);
 syscall(999, 403, file_append_locked("/mnt/logv", "abcd", 4));
 syscall(999, 404, file_append_locked("/mnt/logv", &b, 4094));
 syscall(999, 405, file_append_locked("/mnt/logv", &b, 4093));
+syscall(999, 409, file_append_locked("/mnt/logv", &b, 0));
 sys_exit(0);
 EOF
 run "$T/a27v.cyr" k1720
@@ -2036,6 +2038,10 @@ check "  a FAT file there does not seek: the append writes back what it has firs
     "$(files 402); $(mark 403)"
 check "  an append past the 4096 bytes such a file's fd holds is -27, and opens nothing for writing" \
     "open 0 / seek 8 0 2 / read 8 / close 8; -27 4093" "$(files 403); $(mark 404) $(mark 405)"
+# A read that fills the 4096 is all there is, or the start of more: on agnos 1.57.20 an append of 0 bytes cut
+# a 10000-byte FAT file to its first 4096, and answered 0.
+check "  an append of 0 bytes to it is 0, and opens nothing for writing" "open 0 / seek 8 0 2 / close 8; 0" \
+    "$(files 405); $(mark 409)"
 # agnos 1.58.0 stores a FAT file's bytes at the close, and can refuse them there. The tracer's always does.
 cat > "$T/a27c.cyr" <<'EOF'
 include "lib/alloc.cyr"
