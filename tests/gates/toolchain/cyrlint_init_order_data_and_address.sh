@@ -24,9 +24,21 @@
 # mutant: no_array programs/lint/init_order.cyr _iu_data "if (IS_ARR_FIELD(_iut_ft) == 1) { return 1; }" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: wide_plain programs/lint/init_order.cyr _iu_data "if (_iut_ft == 0 - 16) { plain = 0; }" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: struct_plain programs/lint/init_order.cyr _iu_data "sid = _iut_ft; plain = 0;" => "sid = _iut_ft;" -> "axis 3: cyrlint and the compiler agree"
-# mutant: nan_data programs/lint/init_order.cyr _ce_top_quiet "{ _iu_ferr = 1; }" => "{ _iu_ferr = 0; }" -> "axis 3: cyrlint and the compiler agree"
+# mutant: nan_data programs/lint/init_order.cyr _iu_binop "{ return _iu_nov(); }   # a NaN" => "{ }" -> "axis 3: cyrlint and the compiler agree"
 # mutant: const_kind programs/lint/init_order.cyr _iu_cst "k = _iu_ann_kind(j + 1); " => "" -> "axis 3: cyrlint and the compiler agree"
-# mutant: const_lead programs/lint/init_order.cyr _iu_cst "if (k < 0) { k = _iu_lead(j + 1); }" => "" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_unread programs/lint/init_order.cyr _iu_cst "if (k < 0) { k = load64(&o); }" => "" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_true programs/lint/init_order.cyr _iu_operand "    _iu_fk = 3;\n    if (t == 169)" => "    _iu_fk = 0;\n    if (t == 169)" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_compare programs/lint/init_order.cyr _iu_binop "    _iu_fk = 3;\n" => "    _iu_fk = 0;\n" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_if programs/lint/init_order.cyr _iu_ifx "if (_iu_fk != 3) { rk = _iu_fk; }" => "" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_if_bool programs/lint/init_order.cyr _iu_ifx "if (_iu_fk != 3) { rk = _iu_fk; }" => "rk = 0;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_call programs/lint/init_order.cyr _iu_ret_kind "return _iu_ann_kind(m + 2);" => "return 0;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_builtin programs/lint/init_order.cyr _iu_ret_kind "    if (_iu_nf(nm, 24) == 221) { return 1; }\n" => "" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_not programs/lint/init_order.cyr _iu_unary_ev "return v == 0;" => "return 1;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_inverted programs/lint/init_order.cyr _iu_unary_ev "return v ^ (0 - 1);" => "return v;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: skipped_operand programs/lint/init_order.cyr _iu_nov "if (_iu_skip == 0) { _iu_ferr = 1; }" => "_iu_ferr = 1;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: guess_denormal programs/lint/init_order.cyr _iu_guess "return f64_div(f64_from(12345679), f64_from(10000019));" => "return 1;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: guess_one programs/lint/init_order.cyr - "var _IU_GUESS = 0x7FFFFFFF;" => "var _IU_GUESS = 1;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: float_compare programs/lint/init_order.cyr _iu_fcmp "return f64_eq(a, b);" => "return 1;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: generic_unbound programs/lint/init_order.cyr _iu_env "store64(r + 8, _iut_ft);" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: macro_call programs/lint/init_order.cyr _iu_id "if (mt != 0 && fix < 0 && e < n) {" => "if (mt == 0 - 1) {" -> "axis 3: cyrlint and the compiler agree"
 # mutant: amp_value programs/lint/init_order.cyr _iu_addr "return _iu_amp(r - 1);" => "return 0;" -> "axis 2: the warned names"
@@ -358,6 +370,13 @@ var d43 = B2<i64, P1> { 1, 2 };
 var d44 = 7 / (CZ + 1);
 var d45 = BX<P3> { 1, 2, 3, 4 };
 var d46: f64 = CF32 * 2.0;
+var d47 = CF / CFN * CZ;
+var d48 = CFR * 2.0;
+var d49 = CIF * 2.0;
+var d50 = 8 / CNZ;
+var d51 = CT + CTT;
+var d52 = AT { 1, 2, 3 };
+var d53 = 8 / (CSQ - 1);
 var r01 = f(1);
 var r02 = "abc";
 var r03 = &d01;
@@ -388,6 +407,18 @@ var r27 = 1 && 1;
 var r28 = CI + CF;
 var r29 = BU { 1 < 2, 1 };
 var r30 = CFN * CSQ / CFZ - CFN / CFZ;
+var r31 = CF + CT;
+var r32 = 1.5 / CTT;
+var r33 = 1.5 + (CB);
+var r34 = CF * CIB;
+var r35 = CF / CBF;
+var r36 = CF - CNZ;
+var r37 = P3 { CIF, 1, 3 };
+var r38 = 8 / CIF;
+var r39 = 8 / CNOT;
+var r40 = 8 / CIZ;
+var r41 = 8 / CSC;
+var r42 = 8 / CEQ;
 EOF
 cat > "$T/pre" <<'EOF'
 #define SQ(x) ((x) * (x))
@@ -400,6 +431,7 @@ struct BX<T> { v: T; k; }
 struct B2<A, B> { a: A; b: B; }
 struct AF { a: i32[2]; k; }
 struct ZF { e: E0; k; }
+struct AT { a: i32[3 & ~1]; k; }
 struct BU { b: bool; k; }
 union UU { a; b; }
 enum E { EA; EB = 5; }
@@ -413,6 +445,18 @@ const CFN = cfn(2.0);
 const CB = CI > 2;
 const CS = "xx";
 const CSQ = csq(3);
+const CFR = f64_from(3);
+const CBF = cbf(3);
+const CT = true;
+const CTT = (CT);
+const CNOT = !CI;
+const CNZ = !CZ;
+const CIZ = ~(0 - 1);
+const CIF = if (CI > 1) { 1.5 } else { 2.5 };
+const CIB = if (CI > 9) { true } elif (CI > 1) { false } else { CT };
+const CSC = 0 && 1 / CZ;
+const CEQ = CF == 2.5;
+const fn cbf(x): bool { return x > 1; }
 const fn csq(x) { return x * x; }
 const fn cfn(x: f64): f64 { return x; }
 fn f(a) { return a; }
@@ -420,7 +464,7 @@ fn alloc(n) { return 0; }
 EOF
 NAMES=$(sed -n 's/^var \([a-z0-9]*\).*/\1/p' "$T/shapes")
 LATE=$(printf '%s\n' "$NAMES" | grep '^r' | paste -sd' ' -)
-check "axis 3: the table holds its shapes (floor)" yes "$([ "$(printf '%s\n' "$NAMES" | wc -l)" -ge 76 ] && echo yes || echo no)"
+check "axis 3: the table holds its shapes (floor)" yes "$([ "$(printf '%s\n' "$NAMES" | wc -l)" -ge 95 ] && echo yes || echo no)"
 { sed -n '1p' "$T/pre"; for v in $NAMES; do echo "var rd_$v = $v;"; done; sed '1d' "$T/pre"; cat "$T/shapes"
   echo 'const LATE_C = 4;'; } > "$T/shapes.cyr"
 lint "$T/shapes.cyr"

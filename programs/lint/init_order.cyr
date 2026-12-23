@@ -181,6 +181,16 @@ fn _iu_words(): i64 {
     _iu_word("Result", 215);
     _iu_word("Option", 215);
     _iu_word("Tagged", 215);
+    _iu_word("f64_add", 221);   # a builtin whose result is an f64 (the others' is an integer)
+    _iu_word("f64_sub", 221);
+    _iu_word("f64_mul", 221);
+    _iu_word("f64_div", 221);
+    _iu_word("f64_from", 221);
+    _iu_word("f64_neg", 221);
+    _iu_word("f64_abs", 221);
+    _iu_word("f64_floor", 221);
+    _iu_word("f64_ceil", 221);
+    _iu_word("f64_trunc", 221);
     return 0;
 }
 
@@ -266,6 +276,7 @@ fn _iu_punct(c): i64 {
     if (c == 46) { return 41; }
     if (c == 58) { return 49; }
     if (c == 33) { return 171; }
+    if (c == 126) { return 37; }
     return 999;
 }
 # The two-byte token at `p` (its type), or 0. `>>>` is the caller's.
@@ -284,7 +295,12 @@ fn _iu_punct2(c, d): i64 {
         if (c == 124) { return 54; }
         return 0;
     }
-    if (c == 43 || c == 45 || c == 42) { if (d == 37 || d == 124 || d == 63) { return 999; } }   # `+%` `+|` `+?` ..
+    if (d == 37) {   # the wrapping `+%` `-%` `*%`
+        if (c == 43) { return 113; }
+        if (c == 45) { return 116; }
+        if (c == 42) { return 119; }
+    }
+    if (c == 43 || c == 45 || c == 42) { if (d == 124 || d == 63) { return 999; } }   # `+|` `+?` ..: a call
     return 0;
 }
 
@@ -823,7 +839,7 @@ fn _iu_safe(i): i64 {
         if (t == 10 || t == 13 || t == 28) { d = d + 1; }
         if (t == 11 || t == 14 || t == 29) { d = d - 1; }
         if (d < 0) { return 1; }
-        if (t == 7) { run = run + 1; } else { run = 0; }
+        if (t == 7 || t == 37 || t == 171) { run = run + 1; } else { run = 0; }
         if (d + run > 500) { return 0; }
         i = i + 1;
     }
@@ -901,41 +917,25 @@ fn _cst_kind_peek(S, ci): i64 {
     if (load64(_iu_en + ci * 64 + 32) == 0) { _iu_cst(ci); }
     return load64(_iu_en + ci * 64 + 40);
 }
-# Const `ci`'s kind and value. The compiler's evaluator runs const fns too; here such a const has its fn's type and
-# the value 1: only a zero (a divisor) or a NaN would decide otherwise.
+# Const `ci`'s kind and value.
 fn _iu_cst(ci): i64 {
     store64(_iu_en + ci * 64 + 32, 1);
-    store64(_vecv_base + ci * 8, 1);
+    store64(_vecv_base + ci * 8, _IU_GUESS);
     if (_iu_dep > 100) { return 0; }
     _iu_dep = _iu_dep + 1;
-    var s_ok = _cf_ok;
-    var s_ti = _cf_ti;
-    var s_en = _cf_enum;
-    var s_mx = _gvk_fmix;
     var j = load64(_iu_en + ci * 64 + 16) + 1;
     var k = 0 - 1;
     if (_iu_t(j) == 49) { k = _iu_ann_kind(j + 1); j = _iut_end; }
-    if (_iu_t(j) == 4) {
-        var o: i64[3];
-        if (_iu_safe(j + 1) == 1) {
-            _cf_enum = 1;
-            var v = _CF_TRY(0, j + 1, 5);
-            _cf_enum = 0;
-            if (_cf_ok == 1) { store64(_vecv_base + ci * 8, v); if (k < 0) { k = 0; } }
-            elif (_gvk_fscan(0, j + 1) != 0) {
-                v = _ce_top_quiet(0, j + 1, &o);
-                if (load64(&o + 8) == 0) { store64(_vecv_base + ci * 8, v); if (k < 0) { k = load64(&o); } }
-            }
-        }
-        if (k < 0) { k = _iu_lead(j + 1); }
-    }
+    if (_iu_t(j) == 4) { if (_iu_safe(j + 1) == 1) {
+            var o: i64[3];
+            var v = _ce_top_quiet(0, j + 1, &o);
+            if (load64(&o + 8) != 0) { v = _iu_guess(load64(&o)); }
+            if (k < 0) { k = load64(&o); }
+            store64(_vecv_base + ci * 8, v);
+        } }
     if (k < 0) { k = 0; }
     store64(_iu_en + ci * 64 + 40, k);
     store64(_iu_en + ci * 64 + 32, 2);
-    _cf_ok = s_ok;
-    _cf_ti = s_ti;
-    _cf_enum = s_en;
-    _gvk_fmix = s_mx;
     _iu_dep = _iu_dep - 1;
     return 0;
 }
@@ -951,114 +951,221 @@ fn _iu_ann_kind(t): i64 {
     }
     return 0;
 }
-# The kind of a const's value the folders do not take: a comparison or a logic operator is a bool, else its first
-# operand's kind (a string, a float, another const, a fn's return type).
-fn _iu_lead(i): i64 {
-    var k = i;
-    while (_iu_t(k) != 5 && _iu_t(k) != 12) {
-        var t = _iu_t(k);
-        if (t >= 17 && t <= 22) { return 3; }
-        if (t == 53 || t == 54 || t == 171) { return 3; }
-        if (t == 10 || t == 13 || t == 28) { if (_iu_mate(k) > k) { k = _iu_mate(k); } }
-        k = k + 1;
+
+# ── Constant expressions ───────────────────────────────────────────────────────────────────────────────────────────
+# The value and the kind (a const's: 0 int, 1 f64, 2 string, 3 bool, 5 f32) of the expression at a token, as the
+# compiler's evaluator gives them (`_ce_expr`, parse/fn/const_eval.cyr): its precedence, the LEFT operand's kind picking
+# the arithmetic, a comparison and `!` a bool, an if-expression its taken arm. Not its own code, which runs const fns:
+# a call is a value of its fn's type and `sizeof` an integer, each a number no expression makes 0 (_iu_guess) - only a
+# zero, as a divisor, or a NaN would decide otherwise. An f32 is held as a binary64.
+var _iu_fk = 0;
+var _iu_ferr = 0;    # 1 = refused: a division by 0, a NaN, no expression
+var _iu_skip = 0;    # > 0 in an operand or an arm that is not taken: parsed, not computed
+var _IU_GUESS = 0x7FFFFFFF;    # 2^31 - 1, a prime
+fn FLIT_NUM(i): i64 { return load64(_iu_fl + i * 8); }
+fn FLIT_F32(i): i64 { return FLIT_NUM(i); }   # every walk here is check-only: a leaf's bits are never stored
+fn GVTYPE(S, vi): i64 { return _iu_ty; }
+fn _ce_slot(v, k, want, b32): i64 { return v; }
+fn _ce_top_quiet(S, ti, o): i64 {
+    var s_ti = _iu_gti;
+    var s_err = _iu_ferr;
+    var s_skip = _iu_skip;
+    _iu_gti = ti;
+    _iu_ferr = 0;
+    _iu_skip = 0;
+    var v = _iu_ev(1);
+    store64(o, _iu_fk);
+    store64(o + 8, _iu_ferr);
+    store64(o + 16, _iu_gti);
+    _iu_gti = s_ti;
+    _iu_ferr = s_err;
+    _iu_skip = s_skip;
+    return v;
+}
+fn _iu_guess(k): i64 {
+    _iu_fk = k;
+    if (k == 1 || k == 5) { return f64_div(f64_from(12345679), f64_from(10000019)); }
+    if (k == 3) { return 1; }
+    return _IU_GUESS;
+}
+# How tightly the operator token `t` binds its operands; 0 = no binary operator.
+fn _iu_prec(t): i64 {
+    if (t == 54) { return 1; }
+    if (t == 53) { return 2; }
+    if (t >= 17 && t <= 22) { return 3; }
+    if (t == 6 || t == 7 || t == 27 || t == 35 || t == 36 || t == 113 || t == 116) { return 4; }
+    if (t == 8 || t == 9 || t == 34 || t == 38 || t == 39 || t == 119 || t == 152) { return 5; }
+    return 0;
+}
+# The expression at the cursor, its operators binding at `p` or tighter.
+fn _iu_ev(p): i64 {
+    var v = _iu_unary_ev();
+    while (_iu_ferr == 0) {
+        var t = _iu_t(_iu_gti);
+        var q = _iu_prec(t);
+        if (q < p) { return v; }
+        var k = _iu_fk;
+        var off = 0;
+        if (t == 54 && v != 0) { off = 1; }
+        if (t == 53 && v == 0) { off = 1; }
+        _iu_gti = _iu_gti + 1;
+        _iu_skip = _iu_skip + off;
+        var b = _iu_ev(q + 1);
+        _iu_skip = _iu_skip - off;
+        v = _iu_binop(t, k, v, b);
     }
-    while (_iu_t(i) == 10 || _iu_t(i) == 7) { i = i + 1; }
-    if (_iu_t(i) == 30) { return 2; }
-    if (_iu_t(i) == 61) { return 1; }
-    if (_iu_t(i) != 2) { return 0; }
-    var nm = TOKVAL(0, i);
-    var ci = _cst_find_at(0, nm, i);
-    if (ci >= 0) { return _cst_kind_peek(0, ci); }
+    return v;
+}
+fn _iu_binop(t, k, a, b): i64 {
+    var q = _iu_prec(t);
+    if (k == 2 || _iu_fk == 2) { _iu_ferr = 1; return 0; }
+    _iu_fk = 3;
+    if (q == 1) { return (a != 0) | (b != 0); }
+    if (q == 2) { return (a != 0) & (b != 0); }
+    var fl = k == 1 || k == 5;
+    if (q == 3) { if (fl == 1) { return _iu_fcmp(t, a, b); } return _iu_icmp(t, a, b); }
+    if (t == 27 || t == 34 || t == 35 || t == 36 || t == 38 || t == 39 || t == 152) { fl = 0; }
+    if (fl == 0) { _iu_fk = 0; return _iu_ibin(t, a, b); }
+    _iu_fk = k;
+    if (t == 6 || t == 113) { a = f64_add(a, b); }
+    elif (t == 7 || t == 116) { a = f64_sub(a, b); }
+    elif (t == 9) { a = f64_div(a, b); }
+    else { a = f64_mul(a, b); }
+    if ((a & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return _iu_nov(); }   # a NaN
+    return a;
+}
+fn _iu_nov(): i64 { if (_iu_skip == 0) { _iu_ferr = 1; } return 0; }
+fn _iu_ibin(t, a, b): i64 {
+    if (t == 6 || t == 113) { return a + b; }
+    if (t == 7 || t == 116) { return a - b; }
+    if (t == 27) { return a & b; }
+    if (t == 35) { return a | b; }
+    if (t == 36) { return a ^ b; }
+    if (t == 38) { return a << (b & 63); }
+    if (t == 39) { return a >> (b & 63); }
+    if (t == 152) { return _CF_ASR(a, b); }
+    if (t == 8 || t == 119) { return a * b; }
+    if (b == 0) { return _iu_nov(); }
+    if (t == 9) { if (b == 0 - 1) { return 0 - a; } return a / b; }   # INT_MIN / -1 traps
+    if (b == 0 - 1) { return 0; }
+    return a % b;
+}
+fn _iu_icmp(t, a, b): i64 {
+    if (t == 17) { return a == b; }
+    if (t == 18) { return a != b; }
+    if (t == 19) { return a < b; }
+    if (t == 20) { return a > b; }
+    if (t == 21) { return a <= b; }
+    return a >= b;
+}
+fn _iu_fcmp(t, a, b): i64 {
+    if (t == 17) { return f64_eq(a, b); }
+    if (t == 18) { return f64_eq(a, b) == 0; }
+    if (t == 19) { return f64_lt(a, b); }
+    if (t == 20) { return f64_gt(a, b); }
+    if (t == 21) { return f64_gt(a, b) == 0; }
+    return f64_lt(a, b) == 0;
+}
+fn _iu_unary_ev(): i64 {
+    var t = _iu_t(_iu_gti);
+    if (t != 7 && t != 37 && t != 171) { return _iu_operand(); }
+    _iu_gti = _iu_gti + 1;
+    var v = _iu_unary_ev();
+    if (_iu_fk == 2) { _iu_ferr = 1; }
+    if (t == 7) {
+        if (_iu_fk == 1 || _iu_fk == 5) { return v ^ (1 << 63); }
+        _iu_fk = 0;
+        return 0 - v;
+    }
+    _iu_fk = 0;
+    if (t == 37) { return v ^ (0 - 1); }
+    _iu_fk = 3;
+    return v == 0;
+}
+fn _iu_operand(): i64 {
+    var t = _iu_t(_iu_gti);
+    var v = TOKVAL(0, _iu_gti);
+    if (t == 2) { return _iu_named(v); }
+    if (t == 15) { return _iu_ifx(); }
+    _iu_gti = _iu_gti + 1;
+    if (t == 10) {
+        v = _iu_ev(1);
+        _iu_want(11);
+        return v;
+    }
+    _iu_fk = 1;
+    if (t == 61) { return FLIT_NUM(v); }
+    _iu_fk = 2;
+    if (t == 30) { return _IU_GUESS; }
+    _iu_fk = 3;
+    if (t == 169) { return 1; }
+    if (t == 170) { return 0; }
+    _iu_fk = 0;
+    if (t != 1) { _iu_ferr = 1; }
+    return v;
+}
+fn _iu_want(t): i64 {
+    if (_iu_t(_iu_gti) != t) { _iu_ferr = 1; }
+    _iu_gti = _iu_gti + 1;
+    return 0;
+}
+# A name: a call, `E.A`, a const or an enum constant. One no followed file declares is an integer.
+fn _iu_named(nm): i64 {
+    var i = _iu_gti;
+    if (_iu_t(i + 1) == 10) {
+        _iu_gti = _iu_mate(i + 1) + 1;
+        if (_iu_gti == 1) { _iu_ferr = 1; }
+        return _iu_guess(_iu_ret_kind(nm));
+    }
+    var vi = 0 - 1;
+    if (_iu_t(i + 1) == 41) {
+        _iu_gti = i + 3;
+        vi = _enum_variant_in(0, nm, TOKVAL(0, i + 2));
+    } else {
+        _iu_gti = i + 1;
+        vi = _findvar_at(0, nm, i);
+    }
+    if (vi < 0) { return _iu_guess(0); }
+    var k = 0;
+    if (load64(_iu_en + vi * 64 + 8) == 3) { k = _cst_kind_peek(0, vi); }
+    elif (load64(_iu_en + vi * 64 + 8) != 2) { return _iu_guess(0); }
+    _iu_fk = k;
+    return load64(_vecv_base + vi * 8);
+}
+# The kind of what a call of `nm` returns: an f64 builtin's, or its fn's return type.
+fn _iu_ret_kind(nm): i64 {
+    if (_iu_nf(nm, 24) == 221) { return 1; }
     var f = _iu_nf(nm, 48);
     if (f == 0) { return 0; }
     var m = _iu_mate(load64(_iu_fs + (f - 1) * 24));
     if (m == 0 || _iu_t(m + 1) != 49) { return 0; }
     return _iu_ann_kind(m + 2);
 }
-
-# ── Floats ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-# A constant f64 expression over the tokens _gvk_fscan passed: literals, constants, `+ - * /` and parentheses.
-var _iu_fk = 0;
-var _iu_ferr = 0;
-fn FLIT_NUM(i): i64 { return load64(_iu_fl + i * 8); }
-fn FLIT_F32(i): i64 { return FLIT_NUM(i); }   # every walk here is check-only: a leaf's bits are never stored
-fn GVTYPE(S, vi): i64 { return _iu_ty; }
-fn _ce_slot(v, k, want, b32): i64 { return v; }
-fn _ce_top_quiet(S, ti, o): i64 {
-    _iu_gti = ti;
-    _iu_ferr = 0;
-    var v = _iu_fsum();
-    if (_iu_fk != 0) { if ((v & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { _iu_ferr = 1; } }   # a NaN
-    store64(o, _iu_fk);
-    store64(o + 8, _iu_ferr);
-    store64(o + 16, _iu_gti);
-    return v;
-}
-fn _iu_fsum(): i64 {
-    var v = _iu_fmul();
-    while (_iu_ferr == 0) {
-        var t = _iu_t(_iu_gti);
-        if (t != 6 && t != 7) { return v; }
-        v = _iu_fop(t, v);
-    }
-    return v;
-}
-fn _iu_fmul(): i64 {
-    var v = _iu_fone();
-    while (_iu_ferr == 0) {
-        var t = _iu_t(_iu_gti);
-        if (t != 8 && t != 9) { return v; }
-        v = _iu_fop(t, v);
-    }
-    return v;
-}
-# `v` `t` the operand after the operator at the cursor; the LEFT operand's kind picks the arithmetic (`_ce_binop`).
-fn _iu_fop(t, v): i64 {
-    var k = _iu_fk;
-    _iu_gti = _iu_gti + 1;
-    var b = 0;
-    if (t == 6 || t == 7) { b = _iu_fmul(); } else { b = _iu_fone(); }
-    _iu_fk = k;
-    if (k == 0) {
-        if (t == 6) { return v + b; }
-        if (t == 7) { return v - b; }
-        if (t == 8) { return v * b; }
-        if (b == 0) { _iu_ferr = 1; return 0; }
-        if (b == 0 - 1) { return 0 - v; }
-        return v / b;
-    }
-    if (t == 6) { return f64_add(v, b); }
-    if (t == 7) { return f64_sub(v, b); }
-    if (t == 8) { return f64_mul(v, b); }
-    return f64_div(v, b);
-}
-fn _iu_fone(): i64 {
-    var t = _iu_t(_iu_gti);
-    var v = TOKVAL(0, _iu_gti);
-    _iu_gti = _iu_gti + 1;
-    if (t == 7) {
-        v = _iu_fone();
-        if (_iu_fk == 0) { return 0 - v; }
-        return v ^ (1 << 63);
-    }
-    if (t == 10) {
-        v = _iu_fsum();
-        if (_iu_t(_iu_gti) != 11) { _iu_ferr = 1; }
+# `if (c) { a } elif (c) { b } else { d }`: a bool when every arm is one.
+fn _iu_ifx(): i64 {
+    var res = 0;
+    var rk = 3;
+    var done = 0;
+    var t = 15;
+    while (t != 23 && _iu_ferr == 0) {
+        t = _iu_t(_iu_gti);
+        if (t != 15 && t != 50 && t != 23) { _iu_ferr = 1; return 0; }
         _iu_gti = _iu_gti + 1;
-        return v;
+        var c = 1;
+        _iu_skip = _iu_skip + done;
+        if (t != 23) { c = _iu_operand(); }
+        var off = 0;
+        if (c == 0) { off = 1; }
+        _iu_skip = _iu_skip + off;
+        _iu_want(13);
+        var v = _iu_ev(1);
+        _iu_want(14);
+        _iu_skip = _iu_skip - off - done;
+        if (_iu_fk != 3) { rk = _iu_fk; }
+        if (done == 0 && off == 0) { res = v; done = 1; }
     }
-    if (t == 61) { _iu_fk = 1; return FLIT_NUM(v); }
-    _iu_fk = 0;
-    if (t == 1) { return v; }
-    if (t != 2) { _iu_ferr = 1; return 0; }
-    var vi = 0 - 1;
-    if (_iu_t(_iu_gti) == 41) {
-        vi = _enum_variant_in(0, v, TOKVAL(0, _iu_gti + 1));
-        _iu_gti = _iu_gti + 2;
-    } else { vi = _findvar_at(0, v, _iu_gti - 1); }
-    if (vi < 0) { _iu_ferr = 1; return 0; }
-    if (load64(_iu_en + vi * 64 + 8) == 3) { _iu_fk = _cst_kind_peek(0, vi); }
-    return load64(_vecv_base + vi * 8);
+    _iu_fk = rk;
+    return res;
 }
 
 # ── Types ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1191,12 +1298,9 @@ fn _iu_type_arr(o): i64 {
     var e_fk = _iut_fk;
     var n = 0;
     if (_iu_safe(o + 1) == 1) {
-        _cf_ok = 1;
-        _cf_ti = o + 1;
-        _cf_enum = 1;
-        n = _CF_EXPR(0);
-        _cf_enum = 0;
-        if (_cf_ok == 0) { e_ft = _iu_struct(0, 0, 1, 0, 0); n = 1; }
+        var out: i64[3];
+        n = _ce_top_quiet(0, o + 1, &out);
+        if (load64(&out + 8) != 0) { e_ft = _iu_struct(0, 0, 1, 0, 0); n = 1; }
     }
     _iu_ar = _iu_fit(_iu_ar, _iu_an, &_iu_ac, 24);
     var r = _iu_ar + _iu_an * 24;
@@ -1206,6 +1310,7 @@ fn _iu_type_arr(o): i64 {
     _iut_ft = 0 - (1 << 40) - _iu_an;
     _iut_fk = 0;
     _iut_ps = 0;
+    _iut_half = 0;
     _iut_end = m + 1;
     _iu_an = _iu_an + 1;
     return 0;
