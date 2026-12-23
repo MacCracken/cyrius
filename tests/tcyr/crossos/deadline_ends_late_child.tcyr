@@ -10,7 +10,11 @@
 # THE ROWS (P: lib/process.cyr's proc_kill_tree, R: lib/regression.cyr's twin; * = red before, on Linux)
 #   L1 * the command itself traps the TERM and starts a process then: it is ended with the command
 #   L2 * the command goes at the TERM, and a process it left traps its own TERM and starts one: the same
+#   L3 * the command starts a process in its TERM trap and exits: with the command reaped nothing names that
+#        process's parent, so only the process group they share leads to it
+#   L4 * a process the command had left behind before the TERM (its parent gone, PPID 1): the same
 #   E  * (Linux) a listed process that ends during the grace is off the list while the command still runs
+#   G    (Linux) once the group is empty the KILL no longer goes to it: its number is free for a stranger
 # ⛔ Every pid signalled here is one this file started. A run against a deliberately broken module belongs in a
 # pid namespace: `unshare --user --map-current-user --pid --fork --mount-proc`. CHANGELOG [6.8.1]
 include "lib/assert.cyr"
@@ -87,7 +91,7 @@ fn _lc_ended(p): i64 {
 }
 
 # One L row: end the command `script` starts through `kill` (a proc_kill_tree), and look for the
-# process it started once it had its TERM.
+# process whose number it printed after its "up".
 fn _lc_row(kill, script, what): i64 {
     test_group(what);
     var rd: i64 = 0;
@@ -97,10 +101,10 @@ fn _lc_row(kill, script, what): i64 {
     if (pid <= 1) { return 0; }
     assert_eq(fncall2(kill, pid, &st), 0, "it is ended");
     var late = _lc_number(rd);
-    assert_gt(late, 1, "and had started a process after its TERM (the premise)");
+    assert_gt(late, 1, "and had started the process this row is about (the premise)");
     if (late <= 1) { return 0; }
     var gone = _lc_ended(late);
-    assert_eq(gone, 1, "the process it started during the grace is ended too");
+    assert_eq(gone, 1, "the process it started is ended too");
     if (gone == 0) { sys_kill(late, 9); }
     return 0;
 }
@@ -108,10 +112,16 @@ fn _lc_row(kill, script, what): i64 {
 fn _lc_l_rows(): i64 {
     var own = "trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done";
     var left = "(trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done) & exec sleep 20";
+    var bye = "trap 'sleep 20 >/dev/null & echo $!; exit 0' TERM; echo up; while :; do sleep 0.1; done";
+    var orphan = "n=$(sleep 20 >/dev/null & echo $!); printf 'up\\n%s\\n' $n; exec sleep 20";
     _lc_row(&proc_kill_tree, own, "P L1: the command traps its TERM and starts a process");
     _lc_row(&proc_kill_tree, left, "P L2: a process the command left does");
+    _lc_row(&proc_kill_tree, bye, "P L3: the command starts a process in its TERM trap and exits");
+    _lc_row(&proc_kill_tree, orphan, "P L4: a process the command had left behind before the TERM");
     _lc_row(&_regression_kill_tree, own, "R L1: the command traps its TERM and starts a process");
     _lc_row(&_regression_kill_tree, left, "R L2: a process the command left does");
+    _lc_row(&_regression_kill_tree, bye, "R L3: the command starts a process in its TERM trap and exits");
+    _lc_row(&_regression_kill_tree, orphan, "R L4: a process the command had left behind before the TERM");
     return 0;
 }
 #endif
@@ -148,6 +158,28 @@ fn _lc_e_process(): i64 {
         store64(snap + i * 8, 0);              # a FAIL must not KILL whoever has that number now
     }
     assert_eq(listed, 0, "nothing that ended is still listed for the KILL");
+    _proc_kill_finish(&ks, &st);
+    sys_close(rd);
+    return 0;
+}
+
+fn _lc_g_process(): i64 {
+    test_group("P G: the command's process group is empty");
+    var rd: i64 = 0;
+    var st[8];
+    var ks[_PROC_KILL_STATE];
+    var pid = _lc_start("echo up; exec sleep 20", &rd);
+    assert_gt(pid, 1, "the command runs (the premise)");
+    if (pid <= 1) { return 0; }
+    _proc_kill_begin(&ks, pid, 0);
+    assert_eq(load64(&ks + 40), 1, "its group is to get the KILL (the premise)");
+    for (var i = 0; i < LC_WAIT && load64(&ks + 16) == 0; i += 1) {
+        _proc_kill_step(&ks, &st);
+        sleep_ms(5);
+    }
+    assert_eq(load64(&ks + 16), 1, "it goes at the TERM, and is reaped (the premise)");
+    assert_eq(load64(&ks + 40), 0, "the KILL no longer goes to its group");
+    store64(&ks + 40, 0);                      # a FAIL must not KILL whoever has that number now
     _proc_kill_finish(&ks, &st);
     sys_close(rd);
     return 0;
@@ -201,6 +233,7 @@ _lc_l_rows();
 #endif
 #ifdef CYRIUS_TARGET_LINUX
 _lc_e_process();
+_lc_g_process();
 _lc_e_regression();
 #endif
 #ifdef CYRIUS_TARGET_WIN

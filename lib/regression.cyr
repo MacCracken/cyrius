@@ -703,12 +703,17 @@ fn _regression_tree_sweep(tb, n, term): i64 {
 # KILL: lib/process.cyr's `_proc_kill_group` shape. It signalled `pid` alone before. `kill(-pid,
 # 0)` answers 0 only while a group of that id has a live member, and POSIX does not reuse a pid
 # while its group exists, so the probe cannot reach a stranger's group. CHANGELOG [6.6.11]
+# Linux (6.8.1): when `pid` leads a group, whoever is still in it gets the KILL too, for what `pid`
+# started in its TERM trap before it exited has no parent /proc could list it under. This module's own
+# verbs make no group there (`_regression_child_guard`). lib/process.cyr's `_proc_kill_finish` twin.
+# CHANGELOG [6.8.1]
 fn _regression_kill_tree(pid, stbuf): i64 {
     var tb = _regression_tree_take();     # this kill's own; with none, `pid` alone is ended
     var n = _regression_tree_collect(tb, pid);
     var tgt = pid;
+    var grp = sys_kill(0 - pid, 0) == 0;  # 1 while the group `pid` leads, when it does, has a member
     #ifdef CYRIUS_TARGET_MACOS
-    if (sys_kill(0 - pid, 0) == 0) { tgt = 0 - pid; }
+    if (grp == 1) { tgt = 0 - pid; }
     #endif
     sys_kill(tgt, 15);
     var got = 0;
@@ -721,7 +726,8 @@ fn _regression_kill_tree(pid, stbuf): i64 {
             if (w < 0) { got = 2; }
         }
         if (got != 0) {
-            if (tgt != pid) { if (sys_kill(tgt, 0) != 0) { go = 0; } }
+            if (grp == 1 && sys_kill(0 - pid, 0) != 0) { grp = 0; }
+            if (tgt != pid) { if (grp == 0) { go = 0; } }
             elif (_regression_tree_sweep(tb, n, 1) == 0) { go = 0; }
         } else {
             _regression_tree_sweep(tb, n, 0);
@@ -735,7 +741,7 @@ fn _regression_kill_tree(pid, stbuf): i64 {
     if (got != 0) { root = 0; }
     n = _regression_tree_late(tb, root, n);
     _regression_tree_kill_all(tb, n);
-    if (tgt != pid) { sys_kill(tgt, 9); }
+    if (grp == 1) { sys_kill(0 - pid, 9); }
     if (got == 0) { sys_kill(pid, 9); sys_waitpid(pid, stbuf, 0); }
     _regression_tree_sweep(tb, n, 0);
     _regression_tree_give(tb);

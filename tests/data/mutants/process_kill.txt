@@ -22,6 +22,12 @@ regression_pid_past_32_bits lib/regression.cyr _regression_is_pid "    if (p > 0
 # while the command still runs. ⛔ NOT declared: lib/regression.cyr's half of the second one. Its kill is one
 # call, so a mutant would KILL a number that has been free for a second; lib/process.cyr's killer blanks the
 # list before the KILL.
-kill_late_child_unlisted lib/process.cyr _proc_kill_finish "_proc_tree_late(snap, root, load64(ks + 24));" => "load64(ks + 24);" -> crossos/deadline_ends_late_child.tcyr "the process it started during the grace is ended too"
+kill_late_child_unlisted lib/process.cyr _proc_kill_finish "_proc_tree_late(snap, root, load64(ks + 24));" => "load64(ks + 24);" -> crossos/deadline_ends_late_child.tcyr "the process it started is ended too"
 kill_ended_entry_listed lib/process.cyr _proc_kill_step "_proc_snap_sweep(load64(ks + 32), load64(ks + 24), 0); return 0;" => "return 0;" -> crossos/deadline_ends_late_child.tcyr "nothing that ended is still listed for the KILL"
-regression_late_child_unlisted lib/regression.cyr _regression_kill_tree "    n = _regression_tree_late(tb, root, n);\n" => "" -> crossos/deadline_ends_late_child.tcyr "the process it started during the grace is ended too"
+regression_late_child_unlisted lib/regression.cyr _regression_kill_tree "    n = _regression_tree_late(tb, root, n);\n" => "" -> crossos/deadline_ends_late_child.tcyr "the process it started is ended too"
+
+# 6.8.1: a process whose parent has exited is found by the process group it shares with the command, and
+# that group gets no KILL once it is empty (the killer clears the word before the KILL would go out).
+kill_group_spared lib/process.cyr _proc_kill_finish "    if (load64(ks + 40) == 1) { sys_kill(0 - pid, 9); }\n" => "" -> crossos/deadline_ends_late_child.tcyr "the process it started is ended too"
+kill_group_empty_kept lib/process.cyr _proc_kill_step "    if (load64(ks + 40) == 1) { if (sys_kill(0 - pid, 0) != 0) { store64(ks + 40, 0); } }\n" => "" -> crossos/deadline_ends_late_child.tcyr "the KILL no longer goes to its group"
+regression_group_spared lib/regression.cyr _regression_kill_tree "    if (grp == 1) { sys_kill(0 - pid, 9); }\n" => "" -> crossos/deadline_ends_late_child.tcyr "the process it started is ended too"
