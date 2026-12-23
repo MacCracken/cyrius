@@ -81,6 +81,9 @@ var _post_cap_arch_x86 = 1;
 #ifdef CYRIUS_ARCH_AARCH64
 var _post_cap_arch_aarch64 = 1;
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+var _post_cap_arch_riscv64 = 1;
+#endif
 
 # 3. PP_DEFINED (negative path) — query a name NOT registered.
 #    If past-cap reads return stale hash bytes that happen to match
@@ -113,13 +116,16 @@ fn main() {
     assert_eq(_post_cap_eval_if_gt, 1, "PP_EVAL_IF > past cap");
 
     # PP_DEFINED on a pre-cap-registered builtin (CYRIUS_ARCH_*) past
-    # the cap. Exactly one of the two arch flags is set at any build.
+    # the cap. Exactly one of the arch flags is set at any build.
     var arch_count = 0;
     #ifdef CYRIUS_ARCH_X86
     arch_count = arch_count + _post_cap_arch_x86;
     #endif
     #ifdef CYRIUS_ARCH_AARCH64
     arch_count = arch_count + _post_cap_arch_aarch64;
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    arch_count = arch_count + _post_cap_arch_riscv64;
     #endif
     assert_eq(arch_count, 1, "PP_DEFINED past cap finds pre-cap-registered arch flag");
 

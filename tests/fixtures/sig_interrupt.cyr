@@ -74,9 +74,14 @@ fn _si_catch(sig): i64 {
     store64(&act + 8, 0x04000000);                   # SA_RESTORER, and no SA_RESTART
     store64(&act + 16, &_si_restorer);
     return syscall(13, sig, &act, 0, 8);
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     return syscall(134, sig, &act, 0, 8);
+    #else
+    #ifdef CYRIUS_ARCH_RISCV64                       # no restorer field: the mask is the third word, and empty too
+    return syscall(1134, sig, &act, 0, 8);
+    #endif
+    #endif
     #endif
     #endif
     #ifdef CYRIUS_TARGET_MACOS

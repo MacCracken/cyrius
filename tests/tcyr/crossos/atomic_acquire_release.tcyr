@@ -4,9 +4,10 @@
 # atomic_load / atomic_store are atomicity-only — on aarch64 a plain `ldr` / `str` — so a reader
 # that checked a published flag and then read the data behind it had nothing ordering the second
 # load after the first, unless it paid a full `dmb ish` (atomic_fence) after every such read.
-# atomic_load_acquire is `ldar` and atomic_store_release `stlr` on aarch64; on x86_64 (TSO) and cx
-# (one guest thread) they are the plain load / store. tests/gates/concurrency/
-# atomic_acquire_release_lowered.sh pins the instructions; this file pins the behaviour.
+# atomic_load_acquire is `ldar` and atomic_store_release `stlr` on aarch64; on riscv64 a plain access and one
+# fence (6.8.1); on x86_64 (TSO) and cx (one guest thread) they are the plain load / store. The instructions are
+# pinned by tests/gates/concurrency/atomic_acquire_release_lowered.sh and, riscv64's, by tests/gates/platform/
+# riscv64_asm_arms.sh; this file pins the behaviour.
 #
 # 1. Round trip: what atomic_store_release writes, atomic_load_acquire (and atomic_load) read
 #    back, on a global and on a heap cell, for the edge values; atomic_store_release returns 0.
@@ -114,6 +115,9 @@ fn _ar_consumer(): i64 {
 #ifdef CYRIUS_ARCH_AARCH64
 # Both aarch64 targets (Linux, macOS) start real threads: the ordering row must not skip there.
 assert_eq(THREADS_CONCURRENT, 1, "aarch64: thread_create starts a real thread (the row is not skipped)");
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
+assert_eq(THREADS_CONCURRENT, 1, "riscv64: thread_create starts a real thread (the row is not skipped)");
 #endif
 if (THREADS_CONCURRENT == 1) {
     test_group("100000 flag / payload handoffs between two threads");

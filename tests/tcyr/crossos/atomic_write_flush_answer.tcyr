@@ -105,6 +105,9 @@ fn _afa_nr_fsync(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     return 82;
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return 82;
+    #endif
     #ifdef CYRIUS_ARCH_X86
     return 74;
     #endif

@@ -127,6 +127,12 @@ fn nk6(p: P3): i64 {
         0xC0; 0x03; 0x5F; 0xD6;         # ret
     }
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x13; 0x05; 0x60; 0x00;         # li a0, 6
+        0x67; 0x80; 0x00; 0x00;         # ret
+    }
+    #endif
 }
 fn _same(m, base): i64 { if (m == base) { return 1; } return 0; }
 fn _deeper(m, base): i64 { if (m < base) { return 1; } return 0; }
@@ -322,6 +328,12 @@ fn nk6f(p: P3): i64 {
     asm {
         0xC0; 0x00; 0x80; 0xD2;         # mov x0, #6
         0xC0; 0x03; 0x5F; 0xD6;         # ret
+    }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x13; 0x05; 0x60; 0x00;         # li a0, 6
+        0x67; 0x80; 0x00; 0x00;         # ret
     }
     #endif
 }

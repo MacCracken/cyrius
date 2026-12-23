@@ -104,9 +104,14 @@ if (ecs_pid == 0) {
     var sr = 0 - 1;
     #ifdef CYRIUS_ARCH_X86
     sr = syscall(160, 7, &rl);                          # setrlimit
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     sr = syscall(164, 7, &rl);
+    #else
+    #ifdef CYRIUS_ARCH_RISCV64
+    sr = syscall(1164, 7, &rl);
+    #endif
+    #endif
     #endif
     if (sr != 0) { sys_exit(71); }
     loop { if (sys_open("/dev/null", 0, 0) < 0) { break; } }

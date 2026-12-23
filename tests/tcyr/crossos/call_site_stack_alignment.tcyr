@@ -98,7 +98,7 @@ include "lib/math.cyr"
 # `mprobe` where it is used (measured: `unexpected enum` at the definition).
 enum Tri { TA; TB; TC; }
 
-# (entry rsp + 8) & 15 on x86 / sp & 15 on aarch64 — 0 means the caller's `call` was
+# (entry rsp + 8) & 15 on x86 / sp & 15 on aarch64 and riscv64 — 0 means the caller's `call` was
 # 16-byte aligned. #naked on its own line (the byte-based fmt/lint tools skip `#` lines).
 #naked
 fn align_probe(): i64 {
@@ -116,9 +116,17 @@ fn align_probe(): i64 {
         0xC0; 0x03; 0x5F; 0xD6;         # ret
     }
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x13; 0x75; 0xF1; 0x00;         # andi a0, sp, 15
+        0x67; 0x80; 0x00; 0x00;         # ret
+    }
+    #endif
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     return 0;
+    #endif
     #endif
     #endif
 }
@@ -149,9 +157,17 @@ fn align_probe5(p1, p2, p3, p4, p5): i64 {
         0xC0; 0x03; 0x5F; 0xD6;         # ret
     }
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x13; 0x75; 0xF1; 0x00;         # andi a0, sp, 15
+        0x67; 0x80; 0x00; 0x00;         # ret
+    }
+    #endif
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     return 0;
+    #endif
     #endif
     #endif
 }
@@ -189,7 +205,7 @@ fn align_probe7_8(p1, p2, p3, p4, p5, p6, p7): i64 {
 }
 
 # The control: the same three instructions reading ONE 8-BYTE SLOT higher than the probe
-# (x86 rsp+16 vs rsp+8; aarch64 sp+8 vs sp+0), so it reads 8 wherever align_probe reads 0.
+# (x86 rsp+16 vs rsp+8; aarch64 and riscv64 sp+8 vs sp+0), so it reads 8 wherever align_probe reads 0.
 #naked
 fn align_probe_8(): i64 {
     #ifdef CYRIUS_ARCH_X86
@@ -206,9 +222,18 @@ fn align_probe_8(): i64 {
         0xC0; 0x03; 0x5F; 0xD6;         # ret
     }
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x13; 0x05; 0x81; 0x00;         # addi a0, sp, 8
+        0x13; 0x75; 0xF5; 0x00;         # andi a0, a0, 15
+        0x67; 0x80; 0x00; 0x00;         # ret
+    }
+    #endif
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     return 8;
+    #endif
     #endif
     #endif
 }
@@ -250,6 +275,9 @@ var ARCH_OK = 0;
 ARCH_OK = 1;
 #endif
 #ifdef CYRIUS_ARCH_AARCH64
+ARCH_OK = 1;
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
 ARCH_OK = 1;
 #endif
 

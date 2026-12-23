@@ -73,8 +73,8 @@ fn ok1(got, want): i64 {
     return 1;
 }
 
-# The x87 control word, read with fnstcw (0 on aarch64, which has no x87). f64_exp/f64_exp2 raise precision control
-# on PE and must put the caller's word BACK: it is nonvolatile in the Win64 ABI. On Linux and
+# The x87 control word, read with fnstcw (0 on aarch64 and riscv64, which have no x87).
+# f64_exp/f64_exp2 raise precision control on PE and must put the caller's word BACK: it is nonvolatile in the Win64 ABI. On Linux and
 # macOS the word is 0x37F before and after anyway; on Windows it is 0x27F, and a missing
 # restore would leave it 0x37F. #naked on its own line (the byte-based fmt/lint tools skip `#`).
 #naked
@@ -92,6 +92,12 @@ fn fpcw_probe(): i64 {
     asm {
         0x00; 0x00; 0x80; 0xD2;         # mov x0, #0
         0xC0; 0x03; 0x5F; 0xD6;         # ret
+    }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x13; 0x05; 0x00; 0x00;         # li a0, 0
+        0x67; 0x80; 0x00; 0x00;         # ret
     }
     #endif
 }

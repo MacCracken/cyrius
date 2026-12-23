@@ -44,12 +44,18 @@ fn _hs_nr_connect(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     return 203;
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return 203;
+    #endif
     #ifdef CYRIUS_ARCH_X86
     return 42;
     #endif
 }
 fn _hs_nr_write(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
+    return 64;
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
     return 64;
     #endif
     #ifdef CYRIUS_ARCH_X86

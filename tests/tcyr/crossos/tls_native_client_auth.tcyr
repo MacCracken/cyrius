@@ -867,6 +867,9 @@ fn test_default_clock(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     nr = 113;
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    nr = 113;
+    #endif
     var f[32];                                           # four struct sock_filter {u16, u8, u8, u32}
     store64(&f, 0x20);                                   # A = seccomp_data.nr
     store64(&f + 8, 0x15 | (1 << 24) | (nr << 32));      # A == nr ? next : skip one
