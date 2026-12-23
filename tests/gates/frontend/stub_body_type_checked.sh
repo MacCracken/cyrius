@@ -72,6 +72,20 @@
 # mutant: M-GK37 src/frontend/parse/fn/stub_copy.cyr _gk_stmt0 "    if (af == 1) { _gk_after(S, d, st); }" => "" -> "TT15 "
 # mutant: M-GK38 src/frontend/parse/fn/stub_check.cyr _gk_run "            _gk_take(S, tc, 0);" => "            _gk_take(S, GTCNT(S), 0);" -> "E10 "
 # mutant: M-GK39 src/frontend/parse/fn/ret_agg.cyr _b3_skip_tok "if (TOKTYP(S, GTI(S) - 1) == 8) { return 0; }" => "" -> "V11 "
+# mutant: M-GK46 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "        if (k == 2) { any = 1; vec_push(v, s); }" => "        if (k == 2) { any = 1; vec_push(v, s); return 2; }" -> "TT21 "
+# mutant: M-GK47 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "if (ck == 2 && _gk_bt(d, cs) == 1) {" => "if (1 == 0) {" -> "V15 "
+# mutant: M-GK48 src/frontend/parse/fn/stub_copy.cyr _gk_masg "else { _gk_many(S, b, e + 1); }" => "else { _gk_num(b, 0, e + 1); }" -> "TT22 "
+# mutant: M-GK59 src/frontend/parse/fn/stub_copy.cyr _gk_ntgt "    if (t != 5) { _gk_put(b, t, TOKVAL(S, at), at); }" => "" -> "TT22 "
+# mutant: M-GK49 src/frontend/parse/stmt.cyr _masg_ebool "    if (_gk_on == 1) { if (_gk_manyc(S) == 1) { return 1; } }" => "" -> "V15 "
+# mutant: M-GK50 src/frontend/parse/fn/stub_copy.cyr _gk_steps "if (k == 2) { _gk_ix(S, d, v, i); }" => "if (k == 2) { _gk_hlist(S, d, v); }" -> "TT23 "
+# mutant: M-GK51 src/frontend/parse/fn/stub_copy.cyr _gk_bcall "    _gk_list(S, d, v, 11);" => "    if (_gk_list(S, d, v, 11) == 1) { _gk_hlist(S, d, v); return 2; }" -> "TT24 "
+# mutant: M-GK52 src/frontend/parse/fn/stub_copy.cyr _gk_fcall "if (vec_get(v, 2) != 0) {" => "if (1 == 1) {" -> "TT25 "
+# mutant: M-GK53 src/frontend/parse/fn/stub_copy.cyr _gk_rhs "    if (w == 0) { return _gk_hoist_all(S, r); }" => "    return _gk_hoist_all(S, r);" -> "TT26 "
+# mutant: M-GK54 src/frontend/parse/fn/stub_copy.cyr _gk_call "if (any == 1 && tc < 0 &&" => "if (any == 1 &&" -> "TT27 "
+# mutant: M-GK55 src/frontend/parse/fn/stub_copy.cyr _gk_opd1 "    return _gk_ncall(S, b, i);" => "    return 2;" -> "TT28 "
+# mutant: M-GK56 src/frontend/parse/fn/stub_copy.cyr _gk_mlhs "    return 1;" => "    return 0;" -> "TT28 "
+# mutant: M-GK57 src/frontend/parse/fn/stub_copy.cyr _gk_helt "if (_gk_nc == 0 || e == s) {" => "if (1 == 1) {" -> "TT28 "
+# mutant: M-GK58 src/frontend/parse/fn/stub_copy.cyr _gk_hoist "    if (_gk_bt(d, s) == 10) { if (_gk_htup(S, d, s, e) == 1) { return 0; } }" => "" -> "V15 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -228,6 +242,7 @@ fn rr(n): i64 { if (n == 1) { return N(1); } return K(n); }
 fn mkb<U>(x: U, n: i64): Bx<U> { var b: Bx<U>; b.v = x; b.n = n; return b; }
 fn nz<U>(x: U, n: i64 = 1): i64 { return n; }
 fn sh(s: Sh): i64 { return 1; }
+fn fncall2(f, a, b): i64 { return callptr(f, a, b); }
 fn vec_len(v): i64 { return 0; }
 fn vec_get(v, i): i64 { return 0; }
 var GA: i64[4] = { 1, 2, 3, 4 };
@@ -240,7 +255,8 @@ tt() {
         rows=$((rows + 1))
         cc "$leg" "$T/$1p.cyr" "$T/$1p_$leg"; r1=$RC
         cc "$leg" "$T/$1g.cyr" "$T/$1g_$leg"; r2=$RC
-        grep -E '^error' "$T/$1p_$leg.err" > "$T/$1.want" || true
+        # cx refuses an undefined callee of the image, where the plain fn's body is
+        grep -E '^error' "$T/$1p_$leg.err" | grep -v 'undefined function(s) called' > "$T/$1.want" || true
         grep -E '^error' "$T/$1g_$leg.err" | sed 's/Tt/TT/g' > "$T/$1.got" || true
         if [ "$r1" -eq 0 ] || [ ! -s "$T/$1.want" ]; then echo "  FAIL: $1 $leg: the plain fn is not refused: $2"; fail=$((fail + 1))
         elif [ "$r2" -eq 0 ]; then echo "  FAIL: $1 $leg: the stub compiled: $2"; fail=$((fail + 1))
@@ -297,6 +313,34 @@ var m: P2 = b;
 n = mkb(b, 1).nope; n = mkb(x.a, 1).nope;'
 tt TT20 'nz(n: 1, zz: x); nz(x: x, x: x); nz(n: two(1), x: x);
 nz(x: x, n: 1, 2); nz(x: b, n: 1, n: 2); n = nz(x: x, n: 1).zz; nz(n: x.a, x: 1, n: 1);'
+tt TT21 'n = if (GL) { x.a } else { 1 }; var a = if (b) { x.a } else { 1 };
+n = if (n) { x.a } else { GL }; var c = if (n) { x.a } else { GL.nope };
+n = if (n) { GL } else { x.a }; two(if (n) { x.a } else { GL }, 1);
+n = if (n) { x.a } elif (GL) { x.b } else { x.a };
+var d: bool = if (n) { x.w } else { 5 };
+n = if (n) { x.a } else { 1; };
+n = if (n) { x.a } else { };'
+tt TT22 'n, zz = x.prr(); GL, n = x.prr(); var y = x.a; y, y = x.prr(); y, zz = x.prr();
+zz, n = x.prr(); n, KK = x.prr(); n, n = x.prr();
+x.a, n = x.prr(); n, x.a = x.prr(); x.ar[1], n = pr();'
+tt TT23 'n = x.ar[GL]; x.ar[GL] = 1;
+n = x.ar[b]; x.ar[two(1)] = x.ar[GL.nope];
+n = x.ar[two];'
+tt TT24 'store64(n, x.a, GL); store64(x.a, GL); store64(b, x.a);
+n = load64(x.a, 1); load64(x.a); n = load64(GL) + x.a;
+syscall(1, x.a, GL); n = syscall(x.a, 1, 2, 3, 4, 5, 6, 7);
+n = f64_lt(x.f, GL); var a: bool = load64(x.a); n = bitget(x.a, GL, 1);'
+tt TT25 'fncall2(&two, x.a); fncall2(&two, x.a, GL);
+callptr(&two, x.a); n = callptr(&two, x.a, GL); callptr(&tp, x.a, GL);
+callptr(x.a, GL.nope);'
+tt TT26 'x.a = P3 { 1, 2, 3 }; x.p = (P3 { 1, 2, 3 }); x.a += P3 { 1, 2, 3 };
+x.a = rr(1); var y: @T = rr(1); b.v = rr(1);'
+tt TT27 'nofn<i64>(x.a); n = nofn<@T>(x.a, 1);
+two<i64>(x.a, 2); two<@T>(x.a, 2);
+q.dup<i64>(x.a);'
+tt TT28 'x.m()(2); n = x.m()(two(1));
+if (x.m()(2)) { n = 1; } two(x.m()(2), 1); x.o(x.m()(2));
+x.m() = 5; var y = x.a(1)(2)(3); return x.m()(2);'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -694,6 +738,16 @@ fn a1<T>(x: T, b: Bx<T>, n: i64): Bx<T> {
     return b;
 }
 fn a2<T, U>(x: T, y: U, p: Pr<T, U>): i64 { x.x = 1; var a: Pr<P3, i64> = p; p = a; p.inn = GB; tb(p.inn); return a.c; }
+$MN" 3
+ok V15 "an if value beside T's, a tuple, a builtin's and a pointer's call, an index, a pair's targets" "${VH}fn a1<T>(x: T, p: *T, q: *P3, n: i64, cb: *fn(T): T): i64 {
+    x.t = (1, 2); x.t = (two(1, 2), |a, c| a + c); x.a = pr(); var w: bool = true; w, n = x.pair(); var y = x; y, n = x.pair(); n, y = pr();
+    n = if (n) { x.a } else { 2 }; tp(if (n) { x.o } else { 5 }); var l: *P3 = if (n) { x.o } else { q }; q = if (n) { 0 } else { x.o };
+    w = if (n) { x.w } else { true }; var f: f64 = if (n) { x.f } else { 2.0 }; var r = if (n) { x.o } else { 0 }; r.x = 1; r = (if (x.a) { x.o } else { 1 }).z;
+    x.ar[n] = 1; x.ar[|a| a] = x.ar[if (n) { 1 } else { x.a }]; x.v[n + 1] = 1.0;
+    store64(p, x.a); store64(&x, 5); f64v_add(p, x.o, q, 2); f = f64_add(x.f, 1.0) + f64_from(x.a); w = f64_lt(x.f, 1.0); syscall(1, x.a, x.b, 4);
+    n = callptr(&two, x.a, n) + fncall1(cb, x) + callptr(cb, x) + fncall1(&tp, x) + callptr(x.o, GL); callptr(cb, x).y = 1; var h = callptr(&pr);
+    return x.o(1).z(3) + load64(p + n);
+}
 $MN" 3
 
 echo "=== L: nothing of the check is left ==="

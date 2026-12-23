@@ -246,6 +246,7 @@ var _gk_hr = 0;   # 1: a `return`'s value, where `rs(3) + 1` of a `: stack` pair
 fn _gk_hoist(S, d, s, e): i64 {
     while (_gk_wrap(d, s, e) == 1) { s = s + 1; e = e - 1; }
     if (e - s < 2) { return 0; }
+    if (_gk_bt(d, s) == 10) { if (_gk_htup(S, d, s, e) == 1) { return 0; } }
     var at = _gk_at(d, s);
     var x = _gk_at(d, e - 1) + 1;   # its end: `(x).z` is refused at the token after it
     if (_gk_iscall(S, d, s, e) == 0) {
@@ -264,6 +265,28 @@ fn _gk_hoist(S, d, s, e): i64 {
     }
     _gk_app(_gk_pre, d, s, e);
     return _gk_put(_gk_pre, 5, 0, x);
+}
+# A tuple `( a, b )` is a value where T has one: its elements, each checked alone. 0 = no tuple.
+fn _gk_htup(S, d, s, e): i64 {
+    var dp = 0;
+    var i = s;
+    var t = 0;
+    while (i < e - 1) {
+        t = _gk_bt(d, i);
+        if (t == 10 || t == 28 || t == 13) { dp = dp + 1; }
+        if (t == 11 || t == 29 || t == 14) { dp = dp - 1; if (dp == 0) { return 0; } }
+        i = i + 1;
+    }
+    i = s + 1;
+    while (s < e - 1) {
+        s = s + 1;
+        t = _gk_bt(d, s);
+        if (t == 31 && dp == 1 || s == e - 1) { _gk_hoist(S, d, i, s); i = s + 1; }
+        if (t == 35 && s == i) { while (s < e - 1 && _gk_bt(d, s + 1) != 35) { s = s + 1; } }   # a closure's names
+        if (t == 10 || t == 28 || t == 13) { dp = dp + 1; }
+        if (t == 11 || t == 29 || t == 14) { dp = dp - 1; }
+    }
+    return 1;
 }
 fn _gk_bt(d, k): i64 { return load64(load64(d) + k * 24); }
 # 1 = tokens [s, e) of `d` are one value in parentheses.
@@ -417,10 +440,21 @@ fn _gk_wlist(S, b, d, v, op, at): i64 {
 fn _gk_hlist(S, d, v): i64 {
     var i = 0;
     while (i < vec_len(v)) {
-        if (vec_get(v, i + 2) != 2) { _gk_hoist(S, d, vec_get(v, i), vec_get(v, i + 1)); }
+        if (vec_get(v, i + 2) != 2) { _gk_helt(S, d, vec_get(v, i), vec_get(v, i + 1)); }
         i = i + 5;
     }
     return 0;
+}
+# ... in parentheses when it is what no expression is (`_gk_ncall`): an argument ends at a `)`.
+fn _gk_helt(S, d, s, e): i64 {
+    if (_gk_nc == 0 || e == s) { return _gk_hoist(S, d, s, e); }
+    var at = _gk_at(d, s);
+    _gk_put(_gk_pre, 2, _gk_nm(S, 0), at);
+    _gk_put(_gk_pre, 4, 0, at);
+    _gk_put(_gk_pre, 10, 0, at);
+    _gk_app(_gk_pre, d, s, e);
+    _gk_put(_gk_pre, 11, 0, at);
+    return _gk_put(_gk_pre, 5, 0, at);
 }
 
 # ── a call ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -473,9 +507,8 @@ fn _gk_call(S, b, i, j, tc): i64 {
                 _gk_qset(i, j, tc, d, v, 0);
                 return _gk_gcall(S, b, fi, 0);
             } } }
-    if (tc >= 0) { if (_gk_dep(S, i + 2, tc) == 1) { any = 1; fi = 0 - 1; } }
-    if (any == 1) {
-        if (_IS_FNCALL_NAME(S, noff) == 1 || _is_mulh64_word(S, noff) == 1) { fi = 0 - 1; }
+    if (_IS_FNCALL_NAME(S, noff) == 1) { return _gk_fcall(S, b, i, d, v); }
+    if (any == 1 && tc < 0 && _is_mulh64_word(S, noff) == 0) {   # with a type list it is refused, whatever is in it
         if (fi >= 0) { if (_gk_ovl(S, fi, v) == 1) { fi = 0 - 1; } }
         if (fi < 0) { _gk_hlist(S, d, v); return 2; }
     }
@@ -851,13 +884,21 @@ fn _gk_paren(S, b): i64 {
     _gk_wlist(S, b, d, v, 10, i);
     return any;
 }
-# A builtin's call: with an argument of T, its value is taken as T's (what a builtin's own rules read is not followed).
+# A builtin's call: its arguments are words, and its value has the same type whatever they are. `callptr` is one of the
+# fn it is given first (`_gk_fcall`).
 fn _gk_bcall(S, b): i64 {
     var i = _gk_i;
     var d = _gk_buf();
     var v = vec_new();
     _gk_i = i + 1;
-    if (_gk_list(S, d, v, 11) == 1) { _gk_hlist(S, d, v); return 2; }
+    _gk_list(S, d, v, 11);
+    if (TOKTYP(S, i) == 137) { return _gk_fcall(S, b, i, d, v); }
+    _gk_tok(S, b, i);
+    return _gk_wlist(S, b, d, v, 10, i + 1);
+}
+# `callptr(f, ..)`, `fncallN(f, ..)`, its name token i: a call of f's fn when f is not T's, else its other arguments.
+fn _gk_fcall(S, b, i, d, v): i64 {
+    if (vec_len(v) > 0) { if (vec_get(v, 2) != 0) { _gk_hlist(S, d, v); return 2; } }
     _gk_tok(S, b, i);
     return _gk_wlist(S, b, d, v, 10, i + 1);
 }
@@ -867,12 +908,13 @@ fn _gk_steps(S, b, n0, k): i64 {
         var i = _gk_i;
         var t = _gk_t(S, i);
         if (t == 41 && _gk_t(S, i + 1) == 41) { return k; }   # a range's `..`
+        if (t == 41 && k == 3 && _gk_ca < 0) { k = _gk_c2(S, b, n0, 3); }   # `(if (c) { x } else { q }).f`
         if (t == 41) { k = _gk_dot(S, b, n0, k); }
         elif (t == 28) {
             var d = _gk_buf();
             var v = vec_new();
             var y = _gk_list(S, d, v, 29);
-            if (k == 2) { _gk_hlist(S, d, v); }
+            if (k == 2) { _gk_ix(S, d, v, i); }
             else {
                 k = 0;   # no struct is subscripted
                 _gk_put(b, 28, 0, i);
@@ -887,6 +929,27 @@ fn _gk_steps(S, b, n0, k): i64 {
         else { return k; }
     }
     return k;
+}
+# The index `d` of a subscript of T's (its `[` token i) is a number whatever T is: it stands as a `*i64`'s.
+fn _gk_ix(S, d, v, i): i64 {
+    if (vec_len(v) != 5) { return _gk_hlist(S, d, v); }
+    if (vec_get(v, 2) == 2) { return 0; }
+    _gk_nh = _gk_nh + 1;
+    _gk_put(_gk_pre, 3, 0, i);
+    _gk_put(_gk_pre, 2, _gk_nm(S, _gk_nh), i);
+    _gk_put(_gk_pre, 49, 0, i);
+    _gk_put(_gk_pre, 8, 0, i);
+    _gk_put(_gk_pre, 2, _gk_name3(S), i);
+    _gk_put(_gk_pre, 4, 0, i);
+    _gk_num(_gk_pre, 0, i);
+    _gk_put(_gk_pre, 5, 0, i);
+    _gk_put(_gk_pre, 2, _gk_nm(S, _gk_nh), i);
+    _gk_put(_gk_pre, 28, 0, i);
+    _gk_cat(_gk_pre, d);
+    _gk_put(_gk_pre, 29, 0, _gk_i - 1);
+    _gk_put(_gk_pre, 4, 0, _gk_i - 1);
+    _gk_num(_gk_pre, 0, _gk_i - 1);
+    return _gk_put(_gk_pre, 5, 0, _gk_i - 1);
 }
 fn _gk_dot(S, b, n0, k): i64 {
     var i = _gk_i;
@@ -928,10 +991,10 @@ fn _gk_dot(S, b, n0, k): i64 {
             _gk_qset(i, j, tc, d, v, n0);
             return _gk_gcall(S, b, mf, 1);
         }
-        if (mf == 0 - 1) { if (tc < 0 || x == 0) {
-                _gk_toks(S, b, i, j);
-                return _gk_wlist(S, b, d, v, 10, j);
-            } }
+        if (mf == 0 - 1) {   # a type list on a method no generic has the name of is refused
+            _gk_toks(S, b, i, j);
+            return _gk_wlist(S, b, d, v, 10, j);
+        }
         _gk_hoist(S, b, n0, _gk_len(b));
     }
     _gk_hlist(S, d, v);
@@ -972,7 +1035,7 @@ fn _gk_opd1(S, b): i64 {
         if (t == 171) { return _gk_true(b, i); }
         return 2;
     }
-    if (t == 15) { return _gk_ifx(S, b); }
+    if (t == 15) { return _gk_ifx(S, b, n0); }
     if (t == 35 || t == 54) { return _gk_clos(S, b); }
     var k = 0;
     if (t == 10) { k = _gk_paren(S, b); }
@@ -983,41 +1046,83 @@ fn _gk_opd1(S, b): i64 {
     k = _gk_steps(S, b, n0, k);
     if (k != 2) { return k; }
     _gk_cut(b, n0);
-    return 2;
+    if (_gk_t(S, _gk_i) != 10) { return 2; }
+    return _gk_ncall(S, b, i);
 }
-# `if (c) { a } elif (d) { b } else { e }` as a value.
-fn _gk_ifx(S, b): i64 {
+# `x.m()(2)`: what a call gives is not called, and the parser says so at the `(`.
+var _gk_nc = 0;      # 1: the statement holds one
+fn _gk_ncall(S, b, i): i64 {
+    _gk_nc = 1;
+    _gk_many(S, b, i);
+    _gk_put(b, 10, 0, _gk_i);
+    _gk_put(b, 11, 0, _gk_i);
+    while (1 == 1) {
+        var t = _gk_t(S, _gk_i);
+        if (t == 10) { _gk_i = _call_close(S, _gk_i) + 1; }
+        elif (t == 28) { while (_gk_t(S, _gk_i) != 29 && _gk_t(S, _gk_i) != 12) { _gk_i = _gk_i + 1; } _gk_i = _gk_i + 1; }
+        elif (t == 41) { _gk_i = _gk_i + 2; }
+        else { return 0; }
+        if (_gk_i >= _gk_e) { _gk_i = _gk_e; _gk_bad = 1; return 0; }
+    }
+    return 0;
+}
+# `if (c) { a } elif (d) { b } else { e }` as a value, its copy at entry n0 of b. Its branches have one type, so a branch
+# of T is written as the first that is not; the whole is T's where nothing says its type (`_gk_c2`), and stands where a
+# place does. With T's alone, its conditions are checked.
+fn _gk_ifx(S, b, n0): i64 {
     var d = _gk_buf();
-    var v = vec_new();
+    var v = vec_new();   # where the branches of T go in d
     var any = 0;
+    var cs = 0 - 1;      # the first other branch
+    var ce = 0;
+    var cx = 0;          # ... its `}`
+    var ck = 0;          # ... 2 when it is one number: no struct, nothing to refuse
+    var s = 0;
     var i = _gk_i;
     var t = 15;
     while (t == 15 || t == 50 || t == 23) {
         _gk_tok(S, d, _gk_i);
         _gk_i = _gk_i + 1;
-        if (t != 23) {
-            vec_push(v, _gk_len(d) + 1);
-            _gk_hdr(S, d, 169, 0);
-            vec_push(v, _gk_len(d) - 1);
-        }
+        if (t != 23) { _gk_hdr(S, d, 169, 0); }
         if (_gk_t(S, _gk_i) != 13) { _gk_bad = 1; return 0; }
         _gk_tok(S, d, _gk_i);
         _gk_i = _gk_i + 1;
-        var s = _gk_len(d);
-        if (_gk_expr(S, d) == 2) { any = 1; }
-        else { vec_push(v, s); vec_push(v, _gk_len(d)); }
+        s = _gk_len(d);
+        var k = 1;
+        if (_gk_t(S, _gk_i) != 14) { k = _gk_exprc(S, d); k = _gk_c0k(S, d, s, k); }   # `{ }` is the parser's to refuse
+        if (k == 2) { any = 1; vec_push(v, s); }
+        else {
+            k = 1;
+            if (_gk_len(d) == s + 1) { if (_gk_bt(d, s) == 1 || _gk_bt(d, s) == 61) { k = 2; } }
+            if (k > ck) { cs = s; ce = _gk_len(d); cx = _gk_i; ck = k; }
+            if (_gk_t(S, _gk_i) == 5 && _gk_t(S, _gk_i + 1) == 14) { _gk_tok(S, d, _gk_i); _gk_i = _gk_i + 1; }   # ... `{ 1; }` too
+        }
         if (_gk_t(S, _gk_i) != 14) { _gk_bad = 1; return 0; }
         _gk_tok(S, d, _gk_i);
         _gk_i = _gk_i + 1;
         if (t == 23) { t = 0; } else { t = _gk_t(S, _gk_i); }
     }
-    if (any == 0) { return _gk_cat(b, d); }
-    i = 0;
-    while (i < vec_len(v)) {
-        _gk_hoist(S, d, vec_get(v, i), vec_get(v, i + 1));
-        i = i + 2;
+    vec_push(v, _gk_len(d));
+    t = 0;
+    s = 0;
+    while (t < vec_len(v)) {
+        _gk_app(b, d, s, vec_get(v, t));
+        s = vec_get(v, t);
+        t = t + 1;
+        if (t < vec_len(v)) {
+            if (cs < 0) { _gk_num(b, 0, i); }
+            else {   # its `}` too, where a value cut short is refused
+                if (ck == 2 && _gk_bt(d, cs) == 1) { _gk_put(b, 2, _gk_nm(S, 0), cx); } else { _gk_app(b, d, cs, ce); }
+                _gk_put(b, 14, 0, cx);
+                s = s + 1;
+            }
+        }
     }
-    return 2;
+    if (any == 0) { return 0; }
+    _gk_uk = 0;
+    _gk_ca = 0 - 1;
+    if (cs < 0) { return _gk_c2(S, b, n0, 3); }
+    return 3;
 }
 # A closure. An expression body with something to check in front of it, or a value of T, is written as a block.
 fn _gk_clos(S, b): i64 {
@@ -1233,6 +1338,7 @@ fn _gk_stmt0(S, b): i64 {
     var id = _gk_sid;
     var mk = vec_len(_gk_env);
     _gk_bad = 0;
+    _gk_nc = 0;
     _gk_stmt1(S, d);
     if (_gk_bad == 1) {
         _gk_cut(d, 0);   # what was whole before the malformed token stays checked (`_gk_pre`)
@@ -1397,9 +1503,17 @@ fn _gk_asg(S, b, cl): i64 {
         _gk_i = o + 1;
         var kr = _gk_exprc(S, r);
         kr = _gk_c0k(S, r, 0, kr);
+        if (_gk_bad == 1) { return 0; }
         if (k == 3 && kr == 0) { k = 0; _gk_cu = 1; }
-        if (k != 0) { if (kr == 0) { _gk_hoist_all(S, r); } }
-        else {
+        if (k != 0) {
+            if (kr == 0) { _gk_rhs(S, r, o); }
+            if (k == 2 && _gk_mlhs(S, i, o) == 1) {   # `x.m() = 5;`
+                _gk_many(S, b, i);
+                _gk_tok(S, b, o);
+                _gk_num(b, 0, o);
+                k = 0;
+            }
+        } else {
             _gk_cat(b, d);
             _gk_tok(S, b, o);
             if (kr == 2) { _gk_cat(b, d); } else { _gk_cat(b, r); }
@@ -1407,14 +1521,24 @@ fn _gk_asg(S, b, cl): i64 {
     } elif (_is_cop_tok(t) == 1 && _gk_t(S, _gk_i + 1) == 4) {
         _gk_i = o + 2;
         var kc = _gk_exprc(S, r);
-        if (_gk_c0k(S, r, 0, kc) == 2) { _gk_num(r, 1, o); }
-        elif (k == 2) { _gk_hoist_all(S, r); }
+        kc = _gk_c0k(S, r, 0, kc);
+        if (_gk_bad == 1) { return 0; }
+        if (kc == 2) { _gk_num(r, 1, o); }
+        elif (k == 2) { _gk_rhs(S, r, o); }
         if (k == 3) { k = 0; }   # no struct has a compound assignment
         if (k == 0) {
             _gk_cat(b, d);
             _gk_toks(S, b, o, o + 2);
             _gk_cat(b, r);
         }
+    } elif (t == 31 && k == 2 && TOKTYP(S, o - 1) != 11) {   # `x.a, n = f();`: no first target is a field, an element, a `*p`
+        t = 41;
+        if (TOKTYP(S, o - 1) == 29) { t = 28; }
+        if (TOKTYP(S, i) == 8) { t = 8; }
+        _gk_put(b, 2, _gk_nm(S, 0), i);
+        _gk_put(b, 31, 0, i);
+        if (t != 8) { _gk_put(b, 2, _gk_nm(S, 0), i); }
+        return _gk_ntgt(S, b, t, o, i);
     } else {
         if (t != cl) {   # an operator: the whole of it, read again
             _gk_cut(_gk_pre, p0);
@@ -1423,31 +1547,57 @@ fn _gk_asg(S, b, cl): i64 {
             k = _gk_expr(S, d);
         }
         if (k == 3) { k = 0; }
-        if (k == 0) { _gk_cat(b, d); }
+        if (k == 0) { _gk_cat(b, d); if (_gk_bt(d, 0) == 169 && TOKTYP(S, i) != 169) { _gk_bad = 1; } }   # `x.a && 1;`
     }
     if (_gk_t(S, _gk_i) != cl) { _gk_bad = 1; }
     if (k == 0 || _gk_bad == 1) { return 1; }
     if (cl == 5) { _gk_i = _gk_i + 1; }
     return 0;
 }
-# `a, b = f(..);`
+# The value `r` assigned to a place of T's, checked in front of the statement; one no place takes as it is (a literal, a
+# `: stack` enum's two values), as an assignment to a word.
+fn _gk_rhs(S, r, o): i64 {
+    var s = 0;
+    var e = _gk_len(r);
+    while (_gk_wrap(r, s, e) == 1) { s = s + 1; e = e - 1; }
+    var w = 0;
+    if (_gk_bt(r, s) == 2 && _gk_bt(r, e - 1) == 14) { w = 1; }
+    if (_gk_iscall(S, r, s, e) == 1) { w = _callee_returns_pair_at(S, _gk_at(r, s)); }
+    if (w == 0) { return _gk_hoist_all(S, r); }
+    _gk_put(_gk_pre, 2, _gk_nm(S, 0), o);
+    _gk_put(_gk_pre, 4, 0, o);
+    _gk_cat(_gk_pre, r);
+    return _gk_put(_gk_pre, 5, 0, _gk_i);
+}
+# 1 = the value [i, o) is a call (`x.m()`), which nothing is assigned to.
+fn _gk_mlhs(S, i, o): i64 {
+    if (TOKTYP(S, i) == 8 || TOKTYP(S, i) == 10 || TOKTYP(S, o - 1) != 11) { return 0; }
+    return 1;
+}
+# `a, b = f(..);`, a call of T's one that returns as many values.
 fn _gk_masg(S, b, cl): i64 {
     var i = _gk_i;
     while (_gk_t(S, _gk_i) == 2 || _gk_t(S, _gk_i) == 31) { _gk_i = _gk_i + 1; }
-    if (_gk_t(S, _gk_i) != 4) { _gk_bad = 1; return 1; }
-    var e = _gk_i + 1;
-    _gk_i = e;
+    var e = _gk_i;
+    _gk_toks(S, b, i, e);
+    if (_gk_t(S, e) != 4) { return _gk_ntgt(S, b, _gk_t(S, e), e, i); }
+    _gk_tok(S, b, e);
+    _gk_i = e + 1;
     var d = _gk_buf();
     var k = _gk_expr(S, d);
     if (_gk_t(S, _gk_i) != cl) { _gk_bad = 1; return 1; }
-    if (k == 0) { if (_gk_uses(S, i, e) == 0) {
-            _gk_toks(S, b, i, e);
-            _gk_cat(b, d);
-            return 1;
-        } }
-    if (k == 0) { _gk_hoist_all(S, d); }
-    if (cl == 5) { _gk_i = _gk_i + 1; }
-    return 0;
+    if (k == 0) { _gk_cat(b, d); } else { _gk_many(S, b, e + 1); }
+    return 1;
+}
+# A target of a multi-value assignment that is no plain name shows at a token of type t (`.`, `[`, `*`), told at token at;
+# the statement, from token i, is stepped to its `;`.
+fn _gk_ntgt(S, b, t, at, i): i64 {
+    if (t != 5) { _gk_put(b, t, TOKVAL(S, at), at); }
+    if (t == 28) { _gk_num(b, 0, at); _gk_put(b, 29, 0, at); }
+    _gk_sync(S, i);
+    if (TOKTYP(S, _gk_i - 1) != 5) { _gk_bad = 1; return 1; }
+    _gk_i = _gk_i - 1;
+    return 1;
 }
 fn _gk_ret(S, b): i64 {
     var i = _gk_i;
@@ -1577,7 +1727,7 @@ fn _gk_var(S, b): i64 {
     if (_gk_bad == 1) { return 0; }
     var kd = 0;
     var ca = 0;
-    if (k == 3 && a == 0) { kd = 3 + 2 * _gk_uk; ca = _gk_ca; k = 0; }
+    if (k == 3 && a == 0) { if (_gk_ca < 0) { k = _gk_c2(S, d, 0, k); } else { kd = 3 + 2 * _gk_uk; ca = _gk_ca; k = 0; } }
     k = _gk_c0k(S, d, 0, k);
     if (a == 0 && k == 2) {
         _gk_i = _gk_i + 1;
@@ -1586,7 +1736,20 @@ fn _gk_var(S, b): i64 {
     if (dp == 1) {
         kd = 2;
         if (x == e) { ca = _gk_carr(S, a, e); if (ca >= 0) { kd = 3; _gk_cu = 1; } elif (e == a + 1) { ca = a; } }
-        if (k == 0 && kd == 2) { _gk_hoist_all(S, d); k = 2; }
+        if (k == 0 && kd == 2) {
+            var pr = 0;
+            if (ini == 1) { if (_gk_iscall(S, d, 0, _gk_len(d)) == 1) { pr = _callee_returns_pair_at(S, _gk_at(d, 0)); } }
+            if (pr == 0) { _gk_hoist_all(S, d); }
+            else {   # a `: stack` enum's two values are no variable's
+                _gk_nh = _gk_nh + 1;
+                _gk_put(_gk_pre, 3, 0, i);
+                _gk_put(_gk_pre, 2, _gk_nm(S, _gk_nh), i);
+                _gk_put(_gk_pre, 4, 0, x);
+                _gk_cat(_gk_pre, d);
+                _gk_put(_gk_pre, 5, 0, _gk_i);
+            }
+            k = 2;
+        }
     }
     if (a > 0) { if (TOKTYP(S, a) == 173) { if (k == 2) {   # a dyn is declared with its value
                 _gk_i = _gk_i + 1;

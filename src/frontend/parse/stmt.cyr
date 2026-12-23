@@ -572,6 +572,7 @@ fn _masg_bools(S, t0, n, fi): i64 {
     return 0;
 }
 fn _masg_ebool(S, fi, k): i64 {
+    if (_gk_on == 1) { if (_gk_manyc(S) == 1) { return 1; } }   # 6.8.1 (D4): a call of T's, whose values may be bool
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
     if ((GFLG(S, fi) & (8192 << k)) == 0) { return 0; }
