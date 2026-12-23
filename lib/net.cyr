@@ -1686,7 +1686,8 @@ fn net_is_localhost(host): bool {
     return _net_name_ieq(host, n, "localhost", 9) || (n > 10 && _net_name_ieq(host + n - 10, 10, ".localhost", 10));
 }
 
-# net_is_localhost's private name until 6.7.22, kept while a vendored sandhi calls it.
+# net_is_localhost's private name until 6.7.22, kept for a program that carries a sandhi of its own from
+# before 1.14.11 (lib/sandhi.cyr calls the public name since). CHANGELOG [6.8.1]
 fn _net_is_localhost(host): bool {
     return net_is_localhost(host);
 }
@@ -1825,7 +1826,7 @@ fn _net_conf_scan_fam(path, want, out16, out_scope): i64 {
 }
 
 # net_hosts_ipv4 / net_nameserver_ipv4 as one private fn until 6.7.22 (`want` == 0: the nameserver
-# scan), kept while a vendored sandhi calls it.
+# scan), kept as `_net_is_localhost` is.
 fn _net_conf_scan(path, want): i64 {
     return _net_conf_scan_fam(path, want, 0, 0);
 }

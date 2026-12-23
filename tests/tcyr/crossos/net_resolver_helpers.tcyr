@@ -10,9 +10,8 @@
 # THE ROWS
 #   L   net_is_localhost: the names RFC 6761 gives the loopback, and near misses
 #   P   net_parse_ipv6: the RFC 4291 forms byte by byte; every refusal leaves the 16 bytes alone
-#   D   the same answers as sandhi's own parser, over P's texts and 4,000 generated ones, so
-#       sandhi can adopt this one. ⚠ _sandhi_net_parse_ipv6 is private to the fold: when a sandhi
-#       release drops it for net_parse_ipv6, this group has done its work and goes with it.
+#       (a group D compared it with sandhi's own parser, over P's texts and 4,000 generated ones, until sandhi
+#       1.14.11 adopted this one: the two are one function since, so D had nothing left to compare; 6.8.1)
 #   Z   net_if_index: a decimal index; the loopback interface by name; on Linux every interface
 #       against /sys/class/net/<name>/ifindex, the kernel's other answer
 #   F   the four file readers over fixtures: one family, both, CRLF, a line over 1 KiB, no final
@@ -21,7 +20,7 @@
 #   W   a link-local address on this host: a datagram, a connected datagram socket and a TCP connect
 #       reach it WITH its scope; on Linux both connects fail without it (a sendto of one's own
 #       address is routed locally either way). Named not-run where the host has no such address.
-#   N   the old private names sandhi calls give the same answers
+#   N   the old private names, which sandhi called through 1.14.10, give the same answers
 #
 # MEASURED BEFORE (the 6.7.21 lib): the file does not compile on any target, none of the public
 # names exists. CHANGELOG [6.7.22]
@@ -32,28 +31,9 @@ include "lib/result.cyr"
 include "lib/str.cyr"
 include "lib/fmt.cyr"
 include "lib/vec.cyr"
-include "lib/hashmap.cyr"
 include "lib/io.cyr"
 include "lib/fs.cyr"
-include "lib/fnptr.cyr"
-include "lib/tagged.cyr"
-include "lib/mmap.cyr"
 include "lib/net.cyr"
-include "lib/ws.cyr"
-include "lib/math.cyr"
-include "lib/chrono.cyr"
-include "lib/random.cyr"
-include "lib/thread.cyr"
-include "lib/thread_local.cyr"
-include "lib/process.cyr"
-include "lib/dynlib.cyr"
-include "lib/fdlopen.cyr"
-include "lib/tls.cyr"
-include "lib/sakshi.cyr"
-include "lib/sigil.cyr"
-include "lib/bayan.cyr"
-include "lib/sandhi.cyr"
-include "lib/async.cyr"
 include "lib/assert.cyr"
 
 # Pack a.b.c.d the way sock_connect wants it (network byte order in memory).
@@ -95,25 +75,21 @@ fn _rh_localhost_rows(): i64 {
     return 0;
 }
 
-# One text both parsers take, as hi, lo.
+# One text the parser takes, as hi, lo.
 fn _rh_ok(text, hi, lo): i64 {
     var b[16];
     memset(&b, 0xA5, 16);
     assert_eq(net_parse_ipv6(text, &b), 0, text);
     assert_eq(_rh_is(&b, hi, lo), 1, "…its 16 bytes");
-    memset(&b, 0xA5, 16);
-    assert_eq(_sandhi_net_parse_ipv6(text, &b), 0, "…D sandhi's parser takes it too");
-    assert_eq(_rh_is(&b, hi, lo), 1, "…D to the same bytes");
     return 0;
 }
 
-# One text both parsers refuse.
+# One text the parser refuses.
 fn _rh_no(text): i64 {
     var b[16];
     memset(&b, 0xA5, 16);
     assert_eq(net_parse_ipv6(text, &b), 0 - 1, text);
     assert_eq(_rh_untouched(&b), 1, "…and nothing was written");
-    assert_eq(_sandhi_net_parse_ipv6(text, &b), 0 - 1, "…D sandhi's parser refuses it too");
     return 0;
 }
 
@@ -160,50 +136,6 @@ fn _rh_parse_rows(): i64 {
     memset(&b, 0xA5, 16);
     assert_eq(net_parse_ipv6(0, &b), 0 - 1, "no text at all");
     assert_eq(_rh_untouched(&b), 1, "…and nothing was written");
-    return 0;
-}
-
-# 4,000 texts of 0 to 23 characters drawn from an address's own alphabet (a fixed seed), through both
-# parsers: the same verdict, and the same bytes when they take it.
-fn _rh_differential(): i64 {
-    test_group("6.7.22 — D: net_parse_ipv6 and sandhi's parser agree on 4,000 generated texts");
-    var abc = "::::::::1122f0.%";
-    var x = 0x2545F491;
-    var text[32];
-    var a[16];
-    var b[16];
-    var taken = 0;
-    var differ = 0;
-    var k = 0;
-    while (k < 4000) {
-        x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
-        var n = (x >> 12) % 24;
-        var i = 0;
-        while (i < n) {
-            x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
-            # Every other text spaces its ':' out, or almost none of them would be an address.
-            var c = load8(abc + ((x >> 12) & 15));
-            if ((k & 1) == 1) {
-                if (i % 2 == 1) { c = 58; }
-                elif (c == 58 && (x >> 20) % 8 != 0) { c = 49; }
-            }
-            store8(&text + i, c);
-            i = i + 1;
-        }
-        store8(&text + n, 0);
-        memset(&a, 0xA5, 16);
-        memset(&b, 0xA5, 16);
-        var ra = net_parse_ipv6(&text, &a);
-        var rb = _sandhi_net_parse_ipv6(&text, &b);
-        if (ra != rb || memeq(&a, &b, 16) != 1) {
-            differ = differ + 1;
-            if (differ < 4) { println(&text); }
-        }
-        if (ra == 0) { taken = taken + 1; }
-        k = k + 1;
-    }
-    assert_eq(differ, 0, "no text gets two answers");
-    assert(taken >= 100, "…and at least 100 of them were addresses (else the row says little)");
     return 0;
 }
 
@@ -525,16 +457,13 @@ fn _rh_wire_rows(): i64 {
 #endif
 
 fn _rh_old_name_rows(): i64 {
-    test_group("6.7.22 — N: the private names sandhi calls still answer");
+    test_group("6.7.22 — N: the private names sandhi called through 1.14.10 still answer");
     assert(_net_is_localhost("API.localhost."), "_net_is_localhost takes what net_is_localhost takes");
     assert(!_net_is_localhost("notlocalhost"), "…and refuses what it refuses");
     var p = _rh_conf("nameserver 2001:db8::53\n10.1.1.1 host.example\nnameserver 10.0.0.53\n");
     assert_eq(_net_conf_scan(p, 0), _rh_ip(10, 0, 0, 53), "_net_conf_scan(path, 0) is net_nameserver_ipv4");
     assert_eq(_net_conf_scan(p, "HOST.example"), _rh_ip(10, 1, 1, 1), "_net_conf_scan(path, name) is net_hosts_ipv4");
     assert_eq(_net_conf_scan(p, "none.example"), 0 - 1, "…-1 for a name it does not list");
-    var a[16];
-    assert_eq(_sandhi_resolve_nameserver6_in(p, &a), 0, "sandhi's own IPv6 pass, over _net_skip_ws and _net_field_end");
-    assert_eq(_rh_is(&a, 0x20010db800000000, 0x53), 1, "…finds what net_nameserver_ipv6 finds");
     xunlink(p);
     var line = "  ab\tc#d";
     assert_eq(_net_skip_ws(line, 8, 0), 2, "_net_skip_ws: the first byte that is no space or tab");
@@ -546,7 +475,6 @@ fn _rh_old_name_rows(): i64 {
 alloc_init();
 _rh_localhost_rows();
 _rh_parse_rows();
-_rh_differential();
 _rh_index_rows();
 _rh_hosts_rows();
 _rh_conf_rows();
