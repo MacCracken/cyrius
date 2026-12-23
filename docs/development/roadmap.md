@@ -30,14 +30,14 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
 
 **Inside v6.8.x**
 
-1. **6.8.2**, as § *v6.8.x — Platform: RISC-V rv64* has it. Beside it, when a `src/` lane is free: `#inline` on the
-   compiler's hot accessors and the stale `CYRIUS_PROF` buckets
+1. **6.8.2**, as § *v6.8.x — Platform: RISC-V rv64* has it, and in it, as a `src/` lane of its own (the user, 2026-12-23:
+   "lets do it"), `#inline` on the compiler's hot accessors with the stale `CYRIUS_PROF` buckets
    ([the rung proposal](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) § B0; it
    needs no rung).
 2. **rv64 finished as a platform**: shipped natively (a tarball, the installer, a CI arm; 6.8.1's a3), and
    [a bare-metal riscv64 target](proposals/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
    doen't need to support agnos on rv64 in 6.8").
-3. **One pass over the fixed-width backends, aarch64 and riscv64 together**: the compaction repair model
+3. **One pass over the fixed-width backends, aarch64 and riscv64 together** (6.8.3 or later: the user, 2026-12-23): the compaction repair model
    ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (an `async
    fn` that suspends in its body is x86-only: refused for aarch64, cx and riscv64). Then PE and x86 Mach-O compaction.
    The stdlib review's S2 beside it.
@@ -105,8 +105,11 @@ the register picker the rv64 emitters are written against, so the port starts af
   (each refuses by its name: scalar float, SIMD — per-lane scalar under RV64GC — u128, a fn that returns a struct over 8
   bytes or a `dyn`) and 96 at sakshi, which has no riscv64 arm.
   - the emitters, then cxvm on riscv64 (it needs the floats), the CLI and install plumbing, the corpus column, the full
-    corpus on the board, DCE compaction for riscv64 (its model is not written; `CYRIUS_DCE=1` fills with no-ops there). § *The line after 6.8.1*, item 3,
-    has that one in the pass over aarch64 and riscv64 together; which of the two holds is the user's at 6.8.2's open;
+    corpus on the board. Dead-code compaction for riscv64 is not in it (the user, 2026-12-23: "can go later in
+    6.8.3+"): it comes with aarch64's, § *The line after 6.8.1*, item 3, and `CYRIUS_DCE=1` fills with no-ops there until then;
+  - `#inline` on eleven of the compiler's hot accessors, a `src/` lane (item 1). Tried on x86_64 Linux only, on a scratch copy:
+    a self-compile 349 → 301 ms, the output byte-identical. Done when the seed derivation and the fixpoint hold, the five hosts
+    self-host, and the before and after are measured on the released tree;
   - [five folds leave a third architecture out of 38 ladders](issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md):
     sakshi, sigil, bayan, sankoch and vani, each fixed at its source, released and refolded. First: the 96 wait for it;
   - as a lane, [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
