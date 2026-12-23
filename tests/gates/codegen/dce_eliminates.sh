@@ -29,6 +29,9 @@
 # mutant: fn_address_stale src/common/ir.cyr wp_compact "if (pft == 3) {" => "if (pft == 99) {" -> "axis2: the eliminated cycc"
 # mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
 #   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])
+# Then 6.8.1's: a removed fn's switch table kept in the registry, and the audit walking with the count from before the move
+# mutant: dead_table_kept src/common/ir.cyr wp_compact "if (_wp_removed_at(S, sc) == 0) {" => "if (sc >= 0) {" -> "axis11"
+# mutant: audit_reads_old_count src/backend/x86/fixup.cyr _fx_dce_compact "if (_dw_tn >= 0) { _dw_tn = _wpsw_n; }" => "" -> "axis11"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: dce_eliminates: cannot cd to $R"; exit 1; }
@@ -467,5 +470,41 @@ while [ $a -le 5 ]; do
   a=$((a + 1))
 done
 
-echo "PASS dce_eliminates: $SAVED B removed (not padded), eliminated cycc reproduces the normal build byte-identically, float path unaffected, default path inert, the pad after compacted code is zero, no 4,096-run cap, a live instance nested in a dead one kept (x86, WX=0, aarch64, cx), a losing body roots nothing (its range moved by the CYRIUS_IR=3 seam too), a #naked redirect past 49,152 sources repaired once, an E8 inside an immediate is no call (a raw asm block and a jump table keep the byte scan)"
+# ── axis 11 — 6.8.1: a removed fn's switch table leaves the registry with it ──────────────────
+# The record of a table inside a removed body was re-based like a live one, to an address inside the
+# live fn that stands before it. The audit after the move met a table there that is not that fn's own
+# and refused a good program: "corrupted 1 live function body". 11a is the filed program, verbatim;
+# 11b puts a live switch behind the dead one (its table moves down and is still walked and dispatched
+# on); 11c has two dead tables around a live one.
+# issues/archived/2026-12-23-dce-refuses-a-live-fn-after-a-dead-jump-table.md
+A11LIVE='fn live(a, b): i64 {
+    if (a == b) { return 1; }
+    var s = 0;
+    while (a > 0) {
+        s = s * 31 + a * 3 + b * 5 - (a ^ b);
+        s = s ^ (s >> 7);
+        s = s + a * b + (s & 255) * 17;
+        a = a - 1;
+    }
+    return s;
+}'
+sw11() {   # $1 = fn name, $2 = added to every case's value
+  echo "fn $1(x): i64 {"; echo '    switch (x) {'
+  _i=0; while [ "$_i" -lt 8 ]; do echo "        case $_i: return $((10 + _i * 11 + $2));"; _i=$((_i + 1)); done
+  echo '    }'; echo '    return 0;'; echo '}'
+}
+{ echo "$A11LIVE"; sw11 dead 0; echo 'fn main(): i64 { return live(3, 4) & 0; }'; echo 'var r = main();'; echo 'syscall(231, r);'; } > "$T/a11.cyr"
+{ echo "$A11LIVE"; sw11 dead 0; sw11 pick 1; echo 'fn main(): i64 { return (live(3, 4) & 0) + pick(3) + pick(7); }'; echo 'var r = main();'; echo 'syscall(231, r);'; } > "$T/b11.cyr"
+{ echo "$A11LIVE"; sw11 dead 0; sw11 pick 1; echo "$A11LIVE" | sed 's/fn live/fn live2/'; sw11 dead2 2
+  echo 'fn main(): i64 { return ((live(3, 4) + live2(5, 6)) & 0) + pick(0) + pick(5); }'; echo 'var r = main();'; echo 'syscall(231, r);'; } > "$T/c11.cyr"
+for row in "a 0" "b 132" "c 77"; do
+  set -- $row
+  CYRIUS_DCE=1 "$T/stage1" < "$T/${1}11.cyr" > "$T/${1}11d" 2> "$T/${1}11.err" || {
+    echo "FAIL dce_eliminates axis11${1}: a good program is refused under CYRIUS_DCE=1: $(grep -a -m1 'error' "$T/${1}11.err")"; exit 1; }
+  grep -qa 'bytes of dead code eliminated' "$T/${1}11.err" || { echo "FAIL dce_eliminates axis11${1}: nothing was eliminated"; exit 1; }
+  chmod +x "$T/${1}11d"; got=0; "$T/${1}11d" || got=$?
+  [ "$got" = "$2" ] || { echo "FAIL dce_eliminates axis11${1}: the CYRIUS_DCE=1 binary exits $got, want $2"; exit 1; }
+done
+
+echo "PASS dce_eliminates: $SAVED B removed (not padded), eliminated cycc reproduces the normal build byte-identically, float path unaffected, default path inert, the pad after compacted code is zero, no 4,096-run cap, a live instance nested in a dead one kept (x86, WX=0, aarch64, cx), a losing body roots nothing (its range moved by the CYRIUS_IR=3 seam too), a #naked redirect past 49,152 sources repaired once, an E8 inside an immediate is no call (a raw asm block and a jump table keep the byte scan), a removed switch table leaves the registry"
 exit 0

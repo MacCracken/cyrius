@@ -2143,18 +2143,32 @@ fn wp_compact(S): i64 {
     # this pass has already moved the buffer, so leave the registries describing the NEW
     # layout and clear the run table — otherwise the second pass re-shifts positions by the
     # first pass's deletions and every repair is double-counted.
+    # A record whose bytes were removed is dropped: it has no image, and its shifted position lies
+    # in whatever stands before the run — the audit's walk of that fn met a table there that is not
+    # its own and refused the program. CHANGELOG [6.8.1]
     var rj = 0;
+    var jk = 0;
     while (rj < _wpjs_n) {
         var rc = L64(_wpjs_base + rj * 8);
-        S64(_wpjs_base + rj * 8, rc - _wp_shift(S, rc));
+        if (_wp_removed_at(S, rc) == 0) {
+            S64(_wpjs_base + jk * 8, rc - _wp_shift(S, rc));
+            jk = jk + 1;
+        }
         rj = rj + 1;
     }
+    _wpjs_n = jk;
     var rs = 0;
+    var sk = 0;
     while (rs < _wpsw_n) {
         var sc = L64(_wpsw_base + rs * 16);
-        S64(_wpsw_base + rs * 16, sc - _wp_shift(S, sc));
+        if (_wp_removed_at(S, sc) == 0) {
+            S64(_wpsw_base + sk * 16 + 8, L64(_wpsw_base + rs * 16 + 8));
+            S64(_wpsw_base + sk * 16, sc - _wp_shift(S, sc));
+            sk = sk + 1;
+        }
         rs = rs + 1;
     }
+    _wpsw_n = sk;
     var _done = _wp_deleted;
     _wpnr_n = 0;
     return _done;

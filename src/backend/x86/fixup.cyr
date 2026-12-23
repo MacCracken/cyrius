@@ -996,6 +996,7 @@ fn _fx_dce_compact(S, live, fnc, kmode, pre_ok, rmb, sym_base): i64 {
     var wpdf = _wp_data_follows;
     _wp_code_end = _dce_code_end;
     var moved = wp_compact(S);
+    if (_dw_tn >= 0) { _dw_tn = _wpsw_n; }   # the removed bodies' tables left the registry. CHANGELOG [6.8.1]
     _wp_post_patch = 0;
     _wp_data_follows = 0;
     _dce_drift_check(S, moved);
