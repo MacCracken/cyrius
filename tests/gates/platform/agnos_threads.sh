@@ -112,7 +112,9 @@ for t in $CORPUS; do
     [ -n "$f" ] || { echo "  FAIL: $t.tcyr is gone from tests/tcyr — the corpus list is stale"; fails=$((fails + 1)); continue; }
     n=$((n + 1))
     agnos "$t" "$f"
-    run "$t" 48
+    slots=48
+    [ "$t" != thread_churn_flat ] || slots=41          # its TCF_BATCH threads and the first one: it needs no more
+    run "$t" "$slots"
     ends "$t" 0 "$t: green with threads"
     check "$t: the kernel's contract holds" 0 "$(rep "$t" bad)"
     least "$t: threads made" 1 "$(rep "$t" threads)"
