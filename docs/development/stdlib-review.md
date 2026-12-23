@@ -504,5 +504,6 @@ The three of `lib/syscalls.cyr` still say nothing: its table and its two `sigact
 | no arm has code | the `#inline` hint | `simd` |
 
 `tests/gates/platform/arch_ladders_fail_closed.sh` keeps it so (`stdlib_inventory.cyr --gaps`), and builds and runs the
-library for an architecture that does not exist. A plain load where an acquire is meant is code, and no reader of ladders
-can call it wrong: that gate lists the fns that must refuse by name.
+library for an architecture that does not exist. The reader also names an `#else` that holds machine code, which is some
+other architecture's, and it takes an `#elif` for no answer: that directive reads a number. A plain load where an acquire
+is meant is code, and no reader of ladders can call it wrong: that gate lists the fns that must refuse by name.

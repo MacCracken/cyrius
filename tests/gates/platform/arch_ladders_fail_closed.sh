@@ -15,8 +15,9 @@
 #
 # Rows:
 #   census    programs/dev/stdlib_inventory.cyr --gaps over lib/: no ladder a third architecture falls through (nothing
-#             for it, or x86's arm), and the reader saw the ladders. A comment alone in the `#else` answers it, for a
-#             place where nothing is right. riscv64's arm answers riscv64, not the port after it
+#             for it, x86's arm, or an `#else` with another architecture's machine code), and the reader saw the
+#             ladders. A comment alone in the `#else` answers it, for a place where nothing is right. riscv64's arm
+#             answers riscv64, not the port after it; an `#elif`'s answers none
 #   refuses   every `#assert 0` of lib/ that says "<fn> has no arm for this architecture" is in the fn it names, and the
 #             made-up architecture's build of its file prints it, exits non-zero and writes no program; the fns that
 #             cannot be right without an arm are among them (a plain load is code, and no census can call it wrong)
@@ -25,8 +26,10 @@
 #
 # MUTATION (programs/dev/mutate.cyr runs these): a fence given to aarch64 alone; a refusal taken out; a plain load in
 # place of one; a refusal that names another fn; the loader's decline for aarch64 alone; a lock behind x86's name; an
-# indirect call that drops an argument.
+# indirect call that drops an argument; aarch64's bytes in every other architecture's arm; an `#elif` for an `#else`.
 # mutant: fence_arm_alone lib/sync.cyr mutex_unlock "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "census: lib/sync.cyr"
+# mutant: bytes_for_the_rest lib/atomic.cyr atomic_fence "#ifdef CYRIUS_ARCH_AARCH64" => "#ifndef CYRIUS_ARCH_X86" -> "census: lib/atomic.cyr"
+# mutant: elif_for_else lib/atomic.cyr atomic_fence "    #else\n    #ifdef CYRIUS_ARCH_AARCH64\n" => "    #elif CYRIUS_ARCH_AARCH64\n    #ifdef CYRIUS_ARCH_AARCH64\n" -> "census: lib/atomic.cyr"
 # mutant: refusal_gone lib/atomic.cyr atomic_cas "    #assert 0 == 1, \"atomic_cas has no arm for this architecture\";\n" => "" -> "census: lib/atomic.cyr"
 # mutant: plain_load lib/atomic.cyr atomic_load_acquire "#assert 0 == 1, \"atomic_load_acquire has no arm for this architecture\";" => "ret = load64(p);" -> "refuses: atomic_load_acquire"
 # mutant: wrong_name lib/thread.cyr _thread_spawn_detached "\"_thread_spawn_detached has" => "\"_thread_spawn has" -> "refuses: lib/thread.cyr"

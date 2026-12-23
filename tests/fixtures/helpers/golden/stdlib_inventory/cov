@@ -3,15 +3,15 @@ rc=0
 ## totals
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| core | 3 | 2 | 271 | 25 | 5/10 | 15 | 17/28 | 2 |
+| core | 3 | 2 | 358 | 25 | 5/10 | 15 | 24/37 | 2 |
 | rest | 4 | 1 | 27 | 14 | 1/12 | 2 | - | 8 |
-| all | 7 | 3 | 298 | 39 | 6/22 | 17 | 17/28 | 10 |
+| all | 7 | 3 | 385 | 39 | 6/22 | 17 | 24/37 | 10 |
 
 ## core
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `alpha` * | 110 | 10 | 5/10 | 1 | 1 | - | 2 | 1 | 2 | alpha_fill | 5 | 6/12 | 1 + peer, file |
-| `zeta` * | 159 | 15 | - | - | - | - | 1 | - | - | - | - | 11/16 | 1 |
+| `zeta` * | 246 | 15 | - | - | - | - | 1 | - | - | - | - | 18/25 | 1 |
 | `unicode/gamma` | 2 | - | - | - | 1 | - | - | - | - | - | - | - | - |
 
 ## rest
@@ -52,7 +52,16 @@ rc=0
 | `lib/zeta.cyr:126` | `zeta_half` | x86, aarch64 | its own arm | `return p;` |
 | `lib/zeta.cyr:137` | `zeta_other` | aarch64 | **nothing** | `p = p * 2;` |
 | `lib/zeta.cyr:141` | `zeta_other` | x86, another | an error that names the fn | `return p;` |
-| `lib/zeta.cyr:153` | - | x86 | **nothing** | `mod zeta;` |
+| `lib/zeta.cyr:153` | - | x86 | **nothing** | `fn _zeta_raw(x): i64 {` |
+| `lib/zeta.cyr:158` | `_zeta_raw` | x86 | **another architecture's code** | `return x;` |
+| `lib/zeta.cyr:169` | `_zeta_raw_body` | x86 | **another architecture's code** | `}` |
+| `lib/zeta.cyr:175` | `_zeta_raw_body` | x86 | aarch64's arm | `return x;` |
+| `lib/zeta.cyr:181` | - | x86 | **another architecture's code** | `fn _zeta_elif(x): i64 {` |
+| `lib/zeta.cyr:188` | `_zeta_elif` | x86, aarch64 | **nothing** | `return x;` |
+| `lib/zeta.cyr:197` | `_zeta_elif_refused` | x86 | **nothing** | `return x;` |
+| `lib/zeta.cyr:208` | `_zeta_elif_else` | x86, aarch64 | its own arm | `return x;` |
+| `lib/zeta.cyr:221` | `_zeta_elif_raw` | x86 | **another architecture's code** | `return x;` |
+| `lib/zeta.cyr:237` | `_zeta_elif_target` | x86 | **nothing** | `return x;` |
 
 stdlib_inventory: 7 modules in 2 families, 6 bench rows read
 --- stderr

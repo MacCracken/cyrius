@@ -17,5 +17,12 @@ lib/zeta.cyr:100 zeta_both: x86's arm
 lib/zeta.cyr:119 zeta_half: nothing
 lib/zeta.cyr:137 zeta_other: nothing
 lib/zeta.cyr:153 -: nothing
-stdlib_inventory: 28 ladders a third architecture reaches, 17 it falls through
+lib/zeta.cyr:158 _zeta_raw: another architecture's code
+lib/zeta.cyr:169 _zeta_raw_body: another architecture's code
+lib/zeta.cyr:181 -: another architecture's code
+lib/zeta.cyr:188 _zeta_elif: nothing
+lib/zeta.cyr:197 _zeta_elif_refused: nothing
+lib/zeta.cyr:221 _zeta_elif_raw: another architecture's code
+lib/zeta.cyr:237 _zeta_elif_target: nothing
+stdlib_inventory: 37 ladders a third architecture reaches, 24 it falls through
 --- stderr
