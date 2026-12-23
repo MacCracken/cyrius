@@ -272,6 +272,7 @@ src/
   main_aarch64_macho.cyr    macOS aarch64 Mach-O entry
   main_x86_macho.cyr    macOS x86_64 Mach-O entry (Intel Mac)
   main_win.cyr          Windows PE entry
+  main_riscv64.cyr      riscv64 entry (one driver: the cross-compiler and the compiler that runs on riscv64)
   main_cx.cyr           cyrius-x bytecode entry
   version_str.cyr       Auto-generated version string
 
@@ -282,7 +283,7 @@ src/
 
   backend/x86/          x86_64 emission (emit/jump/fixup/decode) + float.cyr = SSE/AVX scalar-f64 + ALL SIMD emitters
   backend/aarch64/      aarch64 emission + NEON SIMD emitters (same emit/jump/fixup structure)
-  backend/riscv64/      riscv64 system call translation (syscalls.cyr)
+  backend/riscv64/      riscv64 emission (emit/jump/fixup) + system call translation (syscalls.cyr)
   backend/pe/           Windows PE/COFF container emission
   backend/macho/        macOS Mach-O container emission (arm64 + x86_64)
   backend/cx/           cyrius-x bytecode emission (scalar VM; SIMD lowers to per-lane loops)

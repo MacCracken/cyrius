@@ -27,6 +27,8 @@
 #       `# driver-names: <reason, three words or more>` on the line, or the line before it, excuses it.
 #   W   a gate that can run a PE through the helper exports a WINEPREFIX of its own and stops its server on EXIT
 #       (gates_never_write_tree.sh axis 9 reads a gate's own text, and `wine` is not in it)
+#   D   the two documents that show the source tree, README.md and docs/architecture/cyrius.md, name every driver (D1)
+#       and every backend (D2), and the second names every file of a backend (D3)
 #   S   a compiler that runs under an emulator is not there on every box, and drv_cc / drv_emit say so by 77: a gate
 #       that builds one in a loop over the table keeps that code and tells it from a failure. S1 the reader on a
 #       fixture of each kind; S2 the gates
@@ -49,6 +51,8 @@
 # mutant: nothing_written_passes tests/gates/drivers.inc drv_wrote "if [ \"$2\" = 0 ]; then [ -s \"$3\" ]; return; fi" => "if [ \"$2\" = 0 ]; then return 0; fi" -> "H8 "
 # mutant: warnings_lost tests/gates/drivers.inc drv_wrote "$0 !~ lib' \"$4\"" => "0' \"$4\"" -> "H8 "
 # mutant: no_teardown tests/gates/codegen/simd_iv_ops_every_target.sh - "trap '_wine_down \"$WP\"; rm -rf \"$T\"' EXIT" => "trap 'rm -rf \"$T\"' EXIT" -> "W tests/gates/codegen/simd_iv_ops_every_target.sh"
+# mutant: driver_not_documented README.md - "  main_riscv64.cyr " => "  the riscv64 one  " -> "D1 README.md"
+# mutant: backend_file_not_documented docs/architecture/cyrius.md - "| `emit`, `jump`, `fixup`, `syscalls` (the system call translation) |" => "| `syscalls` (the system call translation) |" -> "D3 docs/architecture/cyrius.md"
 # mutant: missing_emulator_is_red tests/gates/codegen/frame_before_parameters.sh - "    rc=0; drv_emit \"$d\" \"$T\" || rc=$?\n" => "    drv_emit \"$d\" \"$T\" || { bad \"build: $l: $DRV_WHY\"; continue; }\n    rc=0\n" -> "S2 tests/gates/codegen/frame_before_parameters.sh:"
 # CHANGELOG [6.8.1]
 set -u
@@ -418,6 +422,19 @@ while IFS= read -r g; do
     else bad "W $g runs a PE through tests/gates/drivers.inc and does not export a WINEPREFIX of its own, or has no _wine_down in its EXIT trap"; fi
 done < "$T/users"
 if [ "$nw" -ge 6 ]; then ok "W the $nw gates that can run a PE through the helper were read"; else bad "W only $nw gates that can run a PE through the helper (floor 6)"; fi
+
+# ── D: the documents that show the source tree ──────────────────────────────────────────────────
+r0=$GATE_FAILS; nf=0; A=docs/architecture/cyrius.md
+for f in README.md "$A"; do
+    for d in $(drivers); do grep -qE "(^|[^A-Za-z0-9_])$d\.cyr" "$f" || bad "D1 $f does not name src/$d.cyr"; done
+    for b in src/backend/*/; do grep -qF "${b#src/}" "$f" || bad "D2 $f does not name $b"; done
+done
+for f in src/backend/*/*.cyr; do
+    nf=$((nf + 1)); b=${f%/*}; s=${f##*/}
+    grep -F "| \`$b/\` |" "$A" | grep -qF "\`${s%.cyr}\`" || bad "D3 $A: the row of $b/ does not name ${s%.cyr}"
+done
+[ "$nf" -ge 20 ] || bad "D3 only $nf files under src/backend/ (floor 20)"
+[ "$GATE_FAILS" = "$r0" ] && ok "D the two source trees in the documents have the $n drivers, the backends and their $nf files"
 
 # ── S: a missing emulator is no failure ─────────────────────────────────────────────────────────
 # emulated <list of gates>: a line for each drv_cc / drv_emit of a loop's driver, when the loop's selector lets one
