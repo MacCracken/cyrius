@@ -238,6 +238,18 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
   ladders](docs/development/issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md). sakshi's is why 96 corpus files
   wait on riscv64.
 
+### Size, speed and the release gate
+
+- **cycc is 2,715,280 B** (6.8.0: 2,625,152 B, +90,128 B, +3.4 %); nearly all of it checks the types in a generic that nothing calls (D4).
+  `cycc-native-aarch64` is 3,079,392 B (3,013,752 B). The dead-code floor is 82 fns, 12,596 B.
+- **It compiles itself in 346 ms** on a quiet anshan (338 ms at 6.8.0). Head to head on one core, the least of 15 runs: 6.8.0's own source
+  321 ms and 6.8.1's own 346 ms, and each compiler takes the same time as the other on the same source. The compiler is no slower; there
+  is more of it.
+- **`release-gate.sh` is GREEN on `54712b25a`**: the fixpoint, the seed derivation, check.sh 756 of 756 shell gates and the driver's 128
+  rows with 0 SKIPs, the stub sweep, and all 2,437 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+  the compiler to the same bytes on real hardware. The corpus is 966 files: ecb and ach pass 957, cass 950 and pi 959, and the rest skip
+  by name; rv passes 533 of the 538 that compile for riscv64 and skips 5. None failed. The commits after it change documents and the version only.
+
 ## [6.8.0] — 2026-12-21
 
 **The first release of v6.8.x, the RISC-V minor — the six issues placed at 6.8.0 and kana's two filings, before the
@@ -131040,7 +131052,7 @@ v5.11.x continues with v5.11.20 syscall DRY consolidation next.
 socket-syscall wrappers** — closes
 [kybernet socket-syscall wrappers](docs/development/issues/archived/2026-05-11-kybernet-socket-syscall-wrappers.md);
 partial-closes
-[kybernet fn_table + identifier buffer caps](issues/archived/2026-05-11-kybernet-fn-table-identifier-buffer-caps.md)
+[kybernet fn_table + identifier buffer caps](docs/development/issues/archived/2026-05-11-kybernet-fn-table-identifier-buffer-caps.md)
 (identifier buffer half this slot; fn_table 4096 → 8192 split to
 v5.11.19). Audit at slot entry revealed the reporter's "single
 source-line edit" framing was wrong for fn_table; honest scope
