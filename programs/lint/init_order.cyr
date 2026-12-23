@@ -85,6 +85,7 @@ var _iu_flc = 0;
 var _iu_md = 0;       # a macro definition (24 bytes): its text `(a, b) body`, a name · arm · older one of the name
 var _iu_mdn = 0;
 var _iu_mdc = 0;
+var _iu_xb = 0;       # _iu_expand's 64 KiB, one for every call: an expansion is not expanded again
 var _iu_defs = 0;     # 1 = every definition is known (_iu_build)
 var _iu_rb[2];        # the include reader's { ptr, cap }
 var _iu_ready = 0;    # 1 = the tables hold the file being linted
@@ -508,10 +509,12 @@ fn _iu_expand(buf, p, n, mt, off): i64 {
     var q = _iu_group(buf, p, n);
     if (q < 0) { return 0 - 1; }
     var ml = _iu_nf(mt, 8);
-    var txt = alloc(ml + 65536);
-    if (txt == 0) { return _dp_oom(); }
-    memcpy(txt, _iu_np + _iu_nf(mt, 0), ml);
-    var out = txt + ml;
+    var txt = _iu_np + _iu_nf(mt, 0);
+    if (_iu_xb == 0) {
+        _iu_xb = alloc(65536);
+        if (_iu_xb == 0) { return _dp_oom(); }
+    }
+    var out = _iu_xb;
     var on = 0;
     var pe = _iu_group(txt, 0, ml);
     if (pe < 0) { return 0 - 1; }

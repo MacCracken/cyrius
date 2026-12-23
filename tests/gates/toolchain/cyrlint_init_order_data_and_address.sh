@@ -48,6 +48,7 @@
 # mutant: macro_any_name programs/lint/init_order.cyr _iu_define "    if (load8(buf + p) < 65 || load8(buf + p) > 90) { return 0; }\n" => "    if (_is_id_start(load8(buf + p)) == 0) { return 0; }\n" -> "axis 4 macro name"
 # mutant: macro_any_arm programs/lint/init_order.cyr _iu_macro "if (_iu_in(load64(r + 8), _iu_arm) == 1) { return load64(r); }" => "return load64(r);" -> "axis 4 macro in two arms"
 # mutant: macro_ambiguous programs/lint/init_order.cyr _iu_macro "n > 1 || " => "" -> "axis 4 macro in either arm"
+# mutant: macro_kept programs/lint/init_order.cyr _iu_expand "if (_iu_xb == 0) {\n" => "if (1 == 1) {\n" -> "axis 6 macro calls"
 # mutant: macro_or_fn programs/lint/init_order.cyr _iu_macro "n > 1 || (_iu_nf(nm, 56) & 4) != 0" => "n > 1" -> "axis 4 macro or fn"
 # mutant: amp_value programs/lint/init_order.cyr _iu_addr "return _iu_amp(r - 1);" => "return 0;" -> "axis 2: the warned names"
 # mutant: amp_read programs/lint/init_order.cyr _iu_amp "if (_iu_unary(p - 1) == 1) { return 0; }" => "" -> "axis 2: the warned names"
@@ -740,6 +741,10 @@ lint "$T/h.cyr"; check "axis 6 structs: 2^59 leaves, one inside itself" "62:b:63
 lint "$T/h.cyr"; check "axis 6 refs: 20,001 references" 20001 "$(printf '%s\n' "$W" | tr '|' '\n' | grep -c ':b:2$')"
 awk 'BEGIN { for (i = 0; i < 20000; i++) print "var b = b + b;" }' > "$T/h.cyr"
 lint "$T/h.cyr"; check "axis 6 one name: declared and read 20,000 times" "1:b:2" "${W%%|*}"
+{ echo 'fn f(): i64 { return 5; }'; echo '#define SQ(x) ((x) * (x))'; echo 'var a = b + c;'; echo 'var b = SQ(3);'
+  awk 'BEGIN { for (i = 0; i < 8000; i++) printf "var m%d = SQ(%d);\n", i, i }'; echo 'var c = f();'; } > "$T/h.cyr"
+mrc=0; ( ulimit -v 200000 && timeout 20 "$T/cyrlint" "$T/h.cyr" > "$T/lo" 2> "$T/le" ) || mrc=$?
+check "axis 6 macro calls: 8,000 in 200 MB (each kept 64 KiB)" "0 1" "$mrc $(grep -c "global var init refs 'c'" "$T/le")"
 { echo '#ifdef X'; rep 'var a = b;
 ' 20000; echo '#else'; rep 'var b = f();
 ' 20000; echo '#endif'; } > "$T/h.cyr"
