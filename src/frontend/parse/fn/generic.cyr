@@ -1654,8 +1654,9 @@ fn _gtd_walk(S, fi, i): i64 {
     return 0;
 }
 # The `(` of fi's definition, from its recorded def-start.
-fn _gen_def_open(S, fi): i64 {
-    var i = GFDS(S, fi) - 1;
+fn _gen_def_open(S, fi): i64 { return _gen_open_at(S, GFDS(S, fi) - 1); }
+# ... of the definition whose `fn` is token i (-1: none).
+fn _gen_open_at(S, i): i64 {
     if (i < 0) { return 0 - 1; }
     var n = GTCNT(S);
     while (i < n) {

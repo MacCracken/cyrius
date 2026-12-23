@@ -1908,7 +1908,13 @@ fn _unp_probe(S, b): i64 {
     var st = _fnst_save(S);
     _cur_fn_ix = _unp_fn(S);
     _tp_clear(S);
-    if (fi >= 0) { _bind_generic_call(S, fi, 0 - 8, 0 - 8); }
+    if (fi >= 0) {   # its own type parameters' names (6.8.1: not a later definition's)
+        var lt = vec_get(_unp_v, b + 4) + 2;
+        var u = _gs_gtp(S, lt, 0);
+        if (u >= 0) { _tp_bind(S, 0, u, 0 - 8); }
+        u = _gs_gtp(S, lt, 1);
+        if (u >= 0) { _tp_bind(S, 1, u, 0 - 8); }
+    }
     _unp_params(S, vec_get(_unp_v, b + 2));
     _unp_np = GFLC(S);   # 6.8.0: the parameters' slots (`_unp_local`)
     S64(S + 0x19E000, 0);   # the jump-target count, as at a fn's start
@@ -4680,7 +4686,9 @@ fn _fn_coro_open(S): i64 {
 # A generic base fn's body that no i64 instance compiles: walked, not parsed, and a dead `rax = 0` stub emitted. Out
 # of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
 fn _fn_b3_stub(S, fi, _defstart_ti): i64 {
-    _unp_rec(S, 0, fi, _gen_def_open(S, fi), GTI(S), _defstart_ti);   # 6.7.17: read when no instance parses it
+    # 6.7.17: read when no instance parses it. 6.8.1: its own `(`, not the last definition's: the first of two with
+    # different parameter names was read with the second's (*undefined variable 'p'*).
+    _unp_rec(S, 0, fi, _gen_open_at(S, _defstart_ti), GTI(S), _defstart_ti);
     var _b3_bd = 1;
     _rbs_begin(S, fi);   # 6.7.17 (D1): a rebound T-typed name's `x.f` / `x.m(` here, refused as a plain fn's
     while (_b3_bd > 0) {

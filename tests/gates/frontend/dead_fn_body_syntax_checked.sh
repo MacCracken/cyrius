@@ -38,6 +38,7 @@
 # mutant: M-NS5 src/frontend/parse/fn/call_named.cyr _pd_eo "    if (_unp_syn_say(S) == 1) { return 0; }" => "" -> "NS13 "
 # mutant: M-NS6 src/frontend/parse/decl/receive.cyr _dt_rhs_check_t "        if (_unp_on == 1) { if (_dt_mlist_m(S, term) == 1) { return 0; } }" => "" -> "NSK3 "
 # mutant: M-NS7 src/common/util.cyr _die "    if (_ew_mute == 1 && _ew_hn > 0) { _ew_mute = 0; _ew(_ew_hp, _ew_hn); }" => "" -> "NS27 "
+# mutant: M-NS8 src/frontend/parse/fn/def.cyr _fn_b3_stub "_gen_open_at(S, _defstart_ti)" => "_gen_def_open(S, fi)" -> "NSK4 "
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -424,6 +425,12 @@ fn Mx_mm<T>(self: Mx, t: T): (i64, i64) { return (1, 2); }
 struct Mw { p: Mx; }
 fn gg<T>(p: Mx, w: Mw, t: T): i64 { var q = t.a; var a, b = p.mm<T>(t); a, b = p.mm<i64>(1); var c, d = ((w.p.mm<T>(t))); for (var i = 0; i < 1; a, b = p.mm<T>(t)) { break; } return q + a + b + c + d; }
 $MN" 3
+# NSK4 (6.8.1, met beside D4): the first of two definitions was read with the last one's parameter names (*undefined
+# variable 'p'*), so a valid pair was refused. Its own error is still said. Measured: e88d88b2a -> RED 3; `# mutant: M-NS8`.
+np5 NSK4 "the first of two definitions is read with its own parameters" "fn hh<T>(p: *T): i64 { var q: T = *p; return q.x + zz; }
+fn hh<U>(r: *U): i64 { var q: U = *r; return q.x; }
+$MN" "warning:<source>:2:1: duplicate fn 'hh' (last definition wins; first defined in <source>)
+error:<source>:1:52: undefined variable 'zz' (missing include or enum?)"
 # NS27 (6.8.1, met beside D4): a body nested past the 256 levels ended the compile at exit 1 with nothing on stderr: the
 # refusal was written inside the muted read. It is the plain fn's now, at its column. Measured: e88d88b2a -> RED 3;
 # `# mutant: M-NS7`.
