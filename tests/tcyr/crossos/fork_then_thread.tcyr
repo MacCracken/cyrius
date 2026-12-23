@@ -88,4 +88,4 @@ fn main(): i64 {
     return r;
 }
 var ec = main();
-syscall(60, ec);
+sys_exit(ec);

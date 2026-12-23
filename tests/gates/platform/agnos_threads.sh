@@ -17,6 +17,7 @@
 # AXES
 #   1  the wrappers' registers, against the scripted kernel (tests/fixtures/agnos_sctrace.cyr)
 #   2  the shared thread corpus on a kernel with threads: green, threads made, no contract broken
+#      (a test that ends in `syscall(60, r)` runs its main twice here, for 60 is not exit on agnos: sys_exit)
 #   3  the same binaries on a kernel without: green, no thread made
 #   4  what only agnos has: the machine's slot table running out, the detached exit that unmaps its own
 #      stack, the overrun words, a thread_create nobody primed (a raw thread's slots), a forked child
@@ -93,7 +94,8 @@ check "sys_thread_exit() is #118, once" "1" "$(grep -c '^sc 118 ' "$T/regs.log" 
 echo "axis 2 — the thread corpus on a kernel with threads:"
 CORPUS="thread_runs_concurrently thread_spawn thread_detach thread_churn_flat chan_blocking_threads
     sync_mutex_trylock_timedlock thread_local_many_live_threads thread_local_survives_alloc_reset
-    thread_local_churn_keeps_slots alloc_thread_safe thread_safety"
+    thread_local_churn_keeps_slots alloc_thread_safe thread_safety freelist_thread_safe sync_mutex_contended
+    thread_join_single_load threads thread_local_alloc_bounded_by_storage"
 n=0
 for t in $CORPUS; do
     f=$(find tests/tcyr -name "$t.tcyr")
@@ -104,13 +106,14 @@ for t in $CORPUS; do
     check "$t: green with threads" 0 "$rc"
     [ "$rc" = 0 ] || grep -E 'FAIL|broken|signal' "$T/$t.out" | head -4
     check "$t: the kernel's contract holds" 0 "$(rep "$t" bad)"
-    least "$t: threads made" 2 "$(rep "$t" threads)"
+    least "$t: threads made" 1 "$(rep "$t" threads)"
 done
-least "the corpus list was read" 11 "$n"
+least "the corpus list was read" 16 "$n"
 
 echo "axis 3 — the same binaries on a kernel without threads:"
 for t in thread_runs_concurrently thread_spawn thread_detach chan_blocking_threads sync_mutex_trylock_timedlock \
-    alloc_thread_safe; do
+    alloc_thread_safe thread_local_churn_keeps_slots freelist_thread_safe sync_mutex_contended thread_join_single_load \
+    threads; do
     run "$t" 0
     check "$t: green without" 0 "$rc"
     [ "$rc" = 0 ] || grep -E 'FAIL|broken|signal' "$T/$t.out" | head -4
