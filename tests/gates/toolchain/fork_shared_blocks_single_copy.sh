@@ -97,8 +97,10 @@ mkdir "$T/cc"
 drv_legs "$T/cc" runs!=wine || { echo "FAIL: fork_shared_blocks_single_copy: $DRV_WHY"; exit 1; }
 # mainrow <label> <compiler> <driver> <program> <want> <what>
 mainrow() {
-    rows=$((rows + 1)); r=x
-    if ! "$2" < "$T/$4.cyr" > "$T/$4" 2> "$T/$4.err" || [ ! -s "$T/$4" ]; then bad "main $1: $6 does not compile: $(head -1 "$T/$4.err")"; return; fi
+    rows=$((rows + 1))
+    r=0; "$2" < "$T/$4.cyr" > "$T/$4" 2> "$T/$4.err" || r=$?
+    if [ "$r" != 0 ] && drv_notyet "$3" "$T/$4.err"; then drv_notyet_row "main $1: $6"; return; fi
+    if [ "$r" != 0 ] || [ ! -s "$T/$4" ]; then bad "main $1: $6 does not compile: $(head -1 "$T/$4.err")"; return; fi
     if ! drv_runs "$3"; then echo "  SKIP (named): main $1 — $DRV_WHY"; return; fi
     r=0; drv_run "$3" "$T/cc" "$T/$4" < /dev/null > /dev/null 2>&1 || r=$?
     [ "$r" = "$5" ] || bad "main $1: $6 exited $r (want $5)"
@@ -110,5 +112,5 @@ done < "$T/cc/legs"
 sed 's/^/  SKIP (named): runtime main rows — /' "$T/cc/legs.skip"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_shared_blocks_single_copy: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_shared_blocks_single_copy: $rows rows — one heap-region block ($n drivers), one \`main\` lookup ($nmain drivers), one cx cmdline scan, one /proc/self/cmdline reader ($nproc drivers); the auto-call finds exactly \`main\`"
+echo "PASS fork_shared_blocks_single_copy: $rows rows — one heap-region block ($n drivers), one \`main\` lookup ($nmain drivers), one cx cmdline scan, one /proc/self/cmdline reader ($nproc drivers); the auto-call finds exactly \`main\`$DRV_NOTYET_SAID"
 exit 0

@@ -2698,11 +2698,11 @@ fn _eb_begin(): i64 {
     return 0;
 }
 # A FAULT IN THE COMPILER WRITES WHAT IS HELD, THEN DIES OF THE FAULT. Held diagnostics a crash would lose printed
-# before it unbuffered, so on Linux (x86_64, aarch64) SIGSEGV / SIGBUS / SIGFPE / SIGILL run `_eb_fault` on a stack of
-# its own (a fault past the stack's end too): the records written, the signal raised again at its default action — the
-# exit status is the fault's, as before. One-shot (SA_RESETHAND) and undeferred (SA_NODEFER), so a fault inside the
-# write, or the raise, ends the process at once. Elsewhere (macOS, Windows, cx) a fault prints what is held only under
-# CYRIUS_DIAG_UNBUFFERED=1. CHANGELOG [6.7.17]
+# before it unbuffered, so on Linux (x86_64, aarch64, riscv64) SIGSEGV / SIGBUS / SIGFPE / SIGILL run `_eb_fault` on a
+# stack of its own (a fault past the stack's end too): the records written, the signal raised again at its default
+# action — the exit status is the fault's, as before. One-shot (SA_RESETHAND) and undeferred (SA_NODEFER), so a fault
+# inside the write, or the raise, ends the process at once. Elsewhere (macOS, Windows, cx) a fault prints what is held
+# only under CYRIUS_DIAG_UNBUFFERED=1. CHANGELOG [6.7.17]
 fn _eb_fault(sig): i64 {
     _eb_end();
     #ifdef CYRIUS_TARGET_LINUX
@@ -2711,6 +2711,9 @@ fn _eb_fault(sig): i64 {
     #endif
     #ifdef CYRIUS_ARCH_AARCH64
     syscall(129, syscall(172), sig);  # kill(getpid(), sig) — the native numbers (no ESYSXLAT row)
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    syscall(1129, syscall(1172), sig);   # the same two: 1000 + riscv64's own number. CHANGELOG [6.8.1]
     #endif
     #endif
     _die(128 + sig);
@@ -2743,6 +2746,13 @@ fn _eb_arm(): i64 {
     syscall(134, 7, &act, 0, 8);
     syscall(134, 8, &act, 0, 8);
     syscall(134, 4, &act, 0, 8);
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64        # no restorer field at all: the mask follows the flags. CHANGELOG [6.8.1]
+    syscall(1132, ss, 0);          # sigaltstack
+    syscall(1134, 11, &act, 0, 8); # rt_sigaction
+    syscall(1134, 7, &act, 0, 8);
+    syscall(1134, 8, &act, 0, 8);
+    syscall(1134, 4, &act, 0, 8);
     #endif
     #endif
     return 0;

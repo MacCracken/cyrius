@@ -1,0 +1,48 @@
+# ================================================================
+# RISC-V 64 JUMP / PATCH HELPERS
+# ================================================================
+# A conditional branch reaches 4 KiB and `jal` 1 MiB; a fn body has no such bound, so a jump whose distance is not
+# known when it is written is the far pair, `auipc t1, hi; jalr x0, lo(t1)`, 2 GiB either way. Whatever is patched is
+# checked against its reach and refused by name past it, never truncated to a branch that lands somewhere else.
+# CHANGELOG [6.8.1]
+
+# The halves of a pc-relative distance: auipc adds hi << 12 to its own address and the second instruction's immediate is
+# signed, so hi is rounded and lo is what is left, in [-2048, 2047].
+fn _rv_pcrel_hi(rel): i64 { return (rel + 2048) >>> 12; }
+fn _rv_pcrel_lo(rel): i64 { return rel & 0xFFF; }
+# 1 when an auipc pair does not reach `rel`; said by name.
+fn _rv_pcrel_far(rel): i64 {
+    var hi = _rv_pcrel_hi(rel);
+    if (hi >= 0 - 524288 && hi <= 524287) { return 0; }
+    _ew("error: riscv64: a jump or an address is ", 40);
+    PRNUM(rel);
+    _ew(" bytes from its use, past the 2 GiB an auipc pair reaches\n", 58);
+    _had_error = 1;
+    return 1;
+}
+
+# An unconditional jump to patch: its offset. The register is t1, which no emitter keeps a value in across a jump.
+fn EJMP0(S): i64 {
+    var patch = GCP(S);
+    EW(S, 0x00000317);   # auipc t1, 0
+    EW(S, 0x00030067);   # jalr x0, 0(t1)
+    return patch;
+}
+
+# Patch the jump at `off` to land here. A `break`'s placeholder has the chain's link in its first word (PARSE_BREAK,
+# parse/stmt.cyr), so both words are written whole.
+fn EPATCH(S, off): i64 {
+    _kfold_reset();
+    var cp = GCP(S);
+    _fx_lbl = cp;
+    if (_rv_uw != 0) { return 0; }   # an emitter was not written: `off` may be no jump, and there will be no image
+    var rel = cp - off;
+    if (_rv_pcrel_far(rel) == 1) { return 0; }
+    var a = _codebuf_base + off;
+    store32(a, _rv_u(0x17, 6, _rv_pcrel_hi(rel)));
+    store32(a + 4, _rv_i(0x67, 0, 0, 6, _rv_pcrel_lo(rel)));
+    return 0;
+}
+
+fn EJMP(S, target): i64 { return _rv_unwritten(S, "EJMP"); }
+fn EJCC(S, cc): i64 { return _rv_unwritten(S, "EJCC"); }

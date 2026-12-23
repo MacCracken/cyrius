@@ -21,8 +21,8 @@
 #   R   the filed repro VERBATIM (exit 7 = the predefine is on), compiled by every fork that can
 #       execute here and RUN on its target, for 1 / 0 / empty / no / unset — 7 / 0 / 0 / refused
 #       (rc 1, 0 bytes, the named error) / 0. The legs are tests/gates/drivers.inc's:
-#         x86, a64, win, cx            the x86-64 Linux compilers ($CYCC is x86), each output on its
-#                                      target: native, qemu-aarch64, wine, cxvm
+#         x86, a64, win, cx, rv64      the x86-64 Linux compilers ($CYCC is x86), each output on its
+#                                      target: native, qemu-aarch64, wine, cxvm, qemu-riscv64
 #         a64n, a64@qemu-aarch64       the aarch64 COMPILERS under qemu-aarch64 (their own env read)
 #         win@wine, and cx@wine        the PE compilers under wine (kernel32's GetEnvironmentVariableW
 #                                      since 6.7.19)
@@ -121,6 +121,8 @@ while IFS='|' read -r l c d; do
             named=no; grep -qx 'error: CYRIUS_POISON must be 0 or 1 (or unset): no' "$T/o.err" && named="refused by name"
             [ "$rc" -ge 124 ] && named="timeout or signal (rc $rc)"
             got="compile $rc, $sz bytes, $named"
+        elif [ "$rc" != 0 ] && drv_notyet "$d" "$T/o.err"; then
+            drv_notyet_row "R $l CYRIUS_POISON=[$v]"; continue
         elif [ "$rc" != 0 ] || [ "$sz" = 0 ]; then
             got="compile $rc, $sz bytes: $(grep -m1 -i error "$T/o.err" | tr -d '\r')"
         else
@@ -168,5 +170,5 @@ if [ "$skips" -gt 0 ]; then
     echo "SKIP: $G — $skips leg(s) could not run here (named above); all $checks checks that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS: $G — $checks checks"
+echo "PASS: $G — $checks checks$DRV_NOTYET_SAID"
 exit 0

@@ -30,8 +30,9 @@
 #                          drv_cc's, labelled with the driver's label; and, without `here`, the driver compiled by
 #                          itself for the system its output runs on, under that system's emulator, labelled
 #                          <label>@<emulator> (cycc.exe under wine, the aarch64 cycc_aarch64 under qemu). What
-#                          this box cannot run is in <dir>/legs.skip, `<label>: <what is missing>`; rc 0, or 1
-#                          when a driver does not build (DRV_WHY). A wine leg needs what drv_run's does
+#                          this box cannot run is in <dir>/legs.skip, `<label>: <what is missing>`; a driver that
+#                          cannot compile itself yet has no such leg and a drv_notyet_row; rc 0, or 1 when a driver
+#                          does not build (DRV_WHY). A wine leg needs what drv_run's does
 #   drv_runs <driver>      can this box run what the driver writes? 0, or 77 with the missing program in DRV_WHY
 #   drv_run <driver> <dir> <program> [args]
 #                          run <program>, which the driver wrote, on this box, for DRV_TIMEOUT seconds at most
@@ -40,6 +41,23 @@
 #   drv_seen <gate> <driver>...
 #                          for a gate whose legs differ too much for one loop: the drivers it has covered. A
 #                          driver not among them is a FAIL line and rc 1
+#
+#   drv_notyet <driver|label> <stderr file>
+#                          0 when that compile failed only at what the driver's target does not have YET, said in
+#                          DRV_WHY: emitters its backend has not written (the compiler names each, `the riscv64
+#                          backend cannot compile this yet: X is not written`, and only when the program has no
+#                          error of its own), or lib/ with no system-call peer for its Linux. A gate's row prints it
+#                          through `drv_notyet_row` and is no verdict; nothing is listed anywhere, so the row runs
+#                          on the day the emitter is written. 1: a failure like any other. With `-` for the file:
+#                          is the peer missing (a program that includes lib/ and has errors of its own)
+#   drv_notyet_row <row>   print `  NOT YET: <row>: <DRV_WHY>` and count it in DRV_NOTYET. DRV_NOTYET_SAID, empty with
+#                          none, is what the gate's PASS line ends with: a green line never claims such a row
+#
+#   drv_wrote <driver|label> <rc> <image> <stderr file> <row>
+#                          did a compile that is to write an image do its part: 0 it did, DRV_IMAGE is 1; or it stopped
+#                          only at what its target has not got yet: 0, DRV_IMAGE is 0, the row is printed, and what
+#                          the compiler said of it is taken out of the file: what the front end said of the program
+#                          is left, and is held to as on any other target. 1: a failure
 #
 #   The drv_cc / drv_emit / drv_image rcs: 0 done, 1 the build failed (DRV_WHY says what), 77 this box cannot run
 #   that compiler (DRV_WHY names what is missing). They build with $CC, else $CYCC, else build/cycc, from ROOT.
@@ -73,9 +91,13 @@ main_aarch64_native  a64n  aarch64  linux-aarch64   elf-aarch64    qemu-aarch64 
 main_win             win   x86      windows-x86_64  pe-x86_64      direct        wine          main          CYRIUS_TARGET_WIN=1 -
 main_x86_macho       x86m  x86      macos-x86_64    macho-x86_64   none          none          main          CYRIUS_MACHO=1      -
 main_aarch64_macho   a64m  aarch64  macos-aarch64   macho-aarch64  none          none          main_aarch64  CYRIUS_MACHO_ARM=1  -
+main_riscv64         rv64  riscv64  linux-x86_64    elf-riscv64    direct        qemu-riscv64  main          -                   -
 main_cx              cx    cx       linux-x86_64    cyx            direct        cxvm          main          -                   yes
 "
 DRV_WHY=""
+DRV_IMAGE=0
+DRV_NOTYET=0
+DRV_NOTYET_SAID=""
 
 # One row's words are $1..$10 in the two loops below, in _DRV_FACTS's order.
 _drv_fact() {   # <fact> <the row's ten words> -> the word; rc 1 for no such fact
@@ -222,7 +244,10 @@ drv_legs() {
         if ! drv_runs "$_drv_g"; then echo "$_drv_l: $DRV_WHY" >> "$_drv_dir/legs.skip"; continue; fi
         if [ "$_drv_r" = wine ]; then _drv_o="$_drv_dir/$_drv_g.exe"; _drv_wine "$_drv_dir"; _drv_r="\"$_drv_dir/wine.sh\""
         else _drv_o="$_drv_dir/$_drv_g.own"; fi
-        _drv_build "$_drv_dir/$_drv_g" - "$_drv_g" "$_drv_o" || return 1
+        if ! _drv_build "$_drv_dir/$_drv_g" - "$_drv_g" "$_drv_o"; then
+            if drv_notyet "$_drv_g" "$_drv_o.err"; then drv_notyet_row "$_drv_l: its own source"; continue; fi
+            return 1
+        fi
         printf '#!/bin/sh\nexec %s "%s" "$@"\n' "$_drv_r" "$_drv_o" > "$_drv_dir/$_drv_g@"
         chmod +x "$_drv_dir/$_drv_g@"
         echo "$_drv_l|$_drv_dir/$_drv_g@|$_drv_g" >> "$_drv_dir/legs"
@@ -260,6 +285,45 @@ drv_run() {
         *) if [ ! -x "$_drv_p" ]; then chmod +x "$_drv_p"; fi
            timeout "${DRV_TIMEOUT:-120}" "$_drv_r" "$_drv_p" "$@" ;;
     esac
+}
+
+drv_notyet() {
+    _drv_d=$1
+    case $_drv_d in main*) ;; *) _drv_d=$(drivers "label=$1") || return 1 ;; esac
+    _drv_b=$(drv "$_drv_d" backend) || return 1
+    _drv_n=0
+    if [ "$2" != - ]; then
+        _drv_n=$(grep -ac '^error' "$2" || true)
+        if [ "$_drv_n" = 0 ]; then return 1; fi
+        _drv_u="^error:.*: the $_drv_b backend cannot compile this yet: \\(.*\\) is not written\$"
+        if [ "$(grep -ac "$_drv_u" "$2" || true)" = "$_drv_n" ]; then
+            DRV_WHY="the $_drv_b backend has not written $_drv_n emitter(s) it needs, $(sed -n "/$_drv_u/{s//\\1/p;q;}" "$2") first"
+            return 0
+        fi
+        if [ "$(grep -ac '^error:lib/' "$2" || true)" != "$_drv_n" ]; then return 1; fi
+    fi
+    _drv_a=$(drv "$_drv_d" target)
+    case $_drv_a in elf-*) _drv_a=lib/syscalls_${_drv_a#elf-}_linux.cyr ;; *) return 1 ;; esac
+    if [ -f "$ROOT/$_drv_a" ]; then return 1; fi
+    DRV_WHY="lib/ has no system calls for it: no $_drv_a"
+    return 0
+}
+
+drv_notyet_row() {
+    DRV_NOTYET=$((DRV_NOTYET + 1))
+    DRV_NOTYET_SAID="; $DRV_NOTYET row(s) NOT YET possible, named above"
+    echo "  NOT YET: $1: $DRV_WHY"
+}
+
+drv_wrote() {
+    DRV_IMAGE=1
+    if [ "$2" = 0 ]; then [ -s "$3" ]; return; fi
+    DRV_IMAGE=0
+    drv_notyet "$1" "$4" || return 1
+    drv_notyet_row "$5"
+    # with no peer, lib/'s own calls of its wrappers are undefined too
+    case $DRV_WHY in lib/*) _drv_u="^warning: undefined function 'sys_" ;; *) _drv_u='^$' ;; esac
+    awk -v lib="$_drv_u" '/^error/ { x = 1; next } x && /^    / { next } { x = 0 } $0 !~ lib' "$4" > "$4.fe" && mv -f "$4.fe" "$4"
 }
 
 drv_seen() {

@@ -43,8 +43,10 @@ pass=0
 # still hands its compiler to the self-host rows below and they are scored too.
 row() {
   lbl=$1; c=$2; src=$3; ev=$4; keep=${5:-}
-  if [ "$ev" = - ]; then "$c" < "$src" > "$T/o" 2>"$T/e"; rc=$?
-  else env "$ev" "$c" < "$src" > "$T/o" 2>"$T/e"; rc=$?; fi
+  rc=0
+  if [ "$ev" = - ]; then "$c" < "$src" > "$T/o" 2>"$T/e" || rc=$?
+  else env "$ev" "$c" < "$src" > "$T/o" 2>"$T/e" || rc=$?; fi
+  if [ "$rc" -ne 0 ] && drv_notyet "${lbl#selfhost-}" "$T/e"; then drv_notyet_row "$lbl $src"; return 0; fi
   if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then
     echo "  FAIL: $lbl $src: build rc $rc, $(wc -c < "$T/o") bytes"; sed -n 1,3p "$T/e"; fail=$((fail + 1)); return 0
   fi
@@ -73,10 +75,10 @@ done
 
 # control: the advisory still fires on a program that has the static data
 printf 'var big[20000];\nvar r = 1;\n' > "$T/big.cyr"
-"$T/x86" < "$T/big.cyr" > "$T/o" 2>"$T/e"; rc=$?
+rc=0; "$T/x86" < "$T/big.cyr" > "$T/o" 2>"$T/e" || rc=$?
 if [ "$rc" -eq 0 ] && grep -q '^warning: large static data (160' "$T/e"; then pass=$((pass + 1))
 else echo "  FAIL: control: 160 KB of globals built rc $rc without the advisory (the rows above prove nothing)"; fail=$((fail + 1)); fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL self_compile_no_large_static_advisory: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS self_compile_no_large_static_advisory: $pass rows — no advisory on any fork's build or self-host shape (x86, PE, x86/arm64 Mach-O, aarch64, cx); the control still warns"
+echo "PASS self_compile_no_large_static_advisory: $pass rows — no advisory on any fork's build or self-host shape (x86, PE, x86/arm64 Mach-O, aarch64, cx); the control still warns$DRV_NOTYET_SAID"
 exit 0

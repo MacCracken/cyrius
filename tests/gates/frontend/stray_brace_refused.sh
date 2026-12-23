@@ -220,6 +220,7 @@ fork_rows() {
     refused_f "f_$1" "<source>:3:1" "F ($1): a.cyr" "$T/a.cyr" "$2"
     include_i "fi_$1" "F ($1): the agnos three-file build (I1)" inc1 "$2"
     rc=0; timeout 60 "$2" < "$T/kept.cyr" > "$T/fk_$1" 2> "$T/fk_$1.err" || rc=$?
+    if [ "$rc" -ne 0 ] && drv_notyet "$1" "$T/fk_$1.err"; then drv_notyet_row "F ($1): the kept file"; return; fi
     if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/fk_$1.err" && [ -s "$T/fk_$1" ]; then ok "F ($1): the kept file compiles"
     else bad "F ($1): the kept file: rc $rc: $(grep '^error' "$T/fk_$1.err" | head -1)"; fi
 }
@@ -239,4 +240,4 @@ include_i fi_pe "F (PE target, CYRIUS_TARGET_WIN=1): the agnos three-file build 
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — an unmatched module-scope '}' is refused in pass 1, once, positioned (R, P, H, I, X), on every fork that runs here (F); every legitimate module-scope '}' still compiles and nothing after it is dropped (K)"
+echo "PASS: $G — an unmatched module-scope '}' is refused in pass 1, once, positioned (R, P, H, I, X), on every fork that runs here (F); every legitimate module-scope '}' still compiles and nothing after it is dropped (K)$DRV_NOTYET_SAID"

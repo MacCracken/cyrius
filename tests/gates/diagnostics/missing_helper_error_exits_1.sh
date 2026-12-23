@@ -86,6 +86,7 @@ fn main() { var a = undefined_var_q; var b = nope_fn(3); return a + b; }
 var r = main();
 syscall(60, r);
 EOF
+sed 's/undefined_var_q/1/' "$T/multi_err.cyr" > "$T/undef_call.cyr"
 # anti-vacuous: the same ops with their helpers present
 cat > "$T/pf_ok.cyr" <<'EOF'
 include "lib/syscalls.cyr"
@@ -136,6 +137,12 @@ done
 for c in $HERE; do
   rc=0; env -u CYRIUS_ASYNC "$T/$c" < "$T/multi_err.cyr" > "$T/o" 2>"$T/e" || rc=$?
   n=$(grep -c '^error' "$T/e" || true)
+  # a backend with unwritten emitters stops before the reachability pass that finds the second: asked of the program
+  # without the first error, since a program's own errors hide the unwritten emitters
+  if [ "$rc" -eq 1 ] && [ "$n" -eq 1 ] && grep -q "undefined variable 'undefined_var_q'" "$T/e"; then
+    "$T/$c" < "$T/undef_call.cyr" > /dev/null 2> "$T/e2" || true
+    if drv_notyet "$c" "$T/e2"; then drv_notyet_row "$c multi_err: the undefined-call refusal"; continue; fi
+  fi
   if [ "$rc" -ne 1 ] || [ "$n" -ne 2 ] || ! grep -q "undefined variable 'undefined_var_q'" "$T/e" || ! grep -q '^error.*undefined function' "$T/e"; then
     _bad "$c multi_err: rc $rc, $n error line(s) — expected rc 1 with the undefined variable AND the undefined-call refusal"; grep '^error' "$T/e" | head -3 | sed 's/^/      /'
   else pass=$((pass + 1)); fi
@@ -161,5 +168,5 @@ if awk '/^if \(/{last=$0} /^var fcnt = GFCNT\(S\);/{found=1; exit} END{exit (fou
 else _bad "src/main_cx.cyr: the fixup walk is no longer guarded by _had_error"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL missing_helper_error_exits_1: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS missing_helper_error_exits_1: $pass rows — 7 aarch64 polyfills + slice/await/async on$HERE exit 1 with one error, multi-error parity on each, helpers-present rows build, backstops in place"
+echo "PASS missing_helper_error_exits_1: $pass rows — 7 aarch64 polyfills + slice/await/async on$HERE exit 1 with one error, multi-error parity on each, helpers-present rows build, backstops in place$DRV_NOTYET_SAID"
 exit 0

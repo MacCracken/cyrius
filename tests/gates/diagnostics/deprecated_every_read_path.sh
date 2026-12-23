@@ -471,7 +471,8 @@ for fx in "$T"/fx/*.cyr; do
     for c in $COMPILERS; do
         arc=0; "$T/$c" < "$fx" > "$T/a.bin" 2> "$T/a.err" || arc=$?
         src=0; "$T/$c" < "$T/strip.$n.cyr" > "$T/s.bin" 2> "$T/s.err" || src=$?
-        if [ "$arc" -ne 0 ] || [ ! -s "$T/a.bin" ]; then
+        # no image yet is no failure: the warnings are the front end's, and are held to all the same
+        if ! drv_wrote "$c" "$arc" "$T/a.bin" "$T/a.err" "$n [$c]: the image"; then
             _bad "$n [$c]: the fixture did not compile (rc $arc)"; sed 's/^/      /' "$T/a.err" | head -3; continue
         fi
         got "$T/a.err" > "$T/got"
@@ -484,7 +485,9 @@ for fx in "$T"/fx/*.cyr; do
         if [ ! -s "$T/badcols" ]; then _ok
         else _bad "$n [$c]: warnings not at their name's column: $(tr '\n' ' ' < "$T/badcols")"
         fi
-        if [ "$src" -ne 0 ] || grep -q 'is deprecated' "$T/s.err"; then _bad "$n [$c]: the attribute-free twin failed (rc $src) or warned"
+        if [ "$DRV_IMAGE" = 0 ]; then
+            if grep -q 'is deprecated' "$T/s.err"; then _bad "$n [$c]: the attribute-free twin warned"; else _ok; fi
+        elif [ "$src" -ne 0 ] || grep -q 'is deprecated' "$T/s.err"; then _bad "$n [$c]: the attribute-free twin failed (rc $src) or warned"
         elif cmp -s "$T/a.bin" "$T/s.bin"; then _ok
         else _bad "$n [$c]: the binary CHANGED with the attribute — #deprecated must be diagnostics only"
         fi
@@ -537,7 +540,7 @@ EOF
 for c in $COMPILERS; do
     arc=0; "$T/$c" < "$T/repro.cyr" > "$T/a.bin" 2> "$T/a.err" || arc=$?
     dep=$({ grep 'is deprecated' "$T/a.err" || true; })
-    if [ "$arc" -eq 0 ] && [ -s "$T/a.bin" ] && [ "$dep" = "warning:<source>:34:12: 'OLD_V' is deprecated: use NEW_V" ]; then _ok
+    if drv_wrote "$c" "$arc" "$T/a.bin" "$T/a.err" "filed repro [$c]: the image" && [ "$dep" = "warning:<source>:34:12: 'OLD_V' is deprecated: use NEW_V" ]; then _ok
     else _bad "filed repro [$c]: want rc 0 and the one warning 34:12 'OLD_V' (none on helper), got rc $arc:"; sed 's/^/      /' "$T/a.err" | head -4
     fi
 done
@@ -590,14 +593,15 @@ for c in $COMPILERS; do
     arc=0; ( cd "$T/inc" && "$T/$c" < dig.cyr > dig.bin 2> dig.err ) || arc=$?
     ( cd "$T/inc_twin" && "$T/$c" < dig.cyr > dig.bin 2> dig.err ) || true
     nraw=$(LC_ALL=C tr -d '\040-\176\200-\377\n' < "$T/inc/dig.err" | wc -c)
-    if [ "$arc" -ne 0 ] || [ ! -s "$T/inc/dig.bin" ]; then
+    if ! drv_wrote "$c" "$arc" "$T/inc/dig.bin" "$T/inc/dig.err" "taar include [$c]: the image"; then
         _bad "taar include [$c]: the consumer did not compile (rc $arc)"; sed 's/^/      /' "$T/inc/dig.err" | head -3
     elif cmp -s "$T/inc/dig.err" "$T/inc/want" && [ "$nraw" -eq 0 ]; then _ok
     else
         _bad "taar include [$c]: want each renamed constant at the consumer's line, the messages escaped ($nraw raw control bytes); got:"
         LC_ALL=C cat -v "$T/inc/dig.err" | sed 's/^/      /' | head -8
     fi
-    if cmp -s "$T/inc/dig.bin" "$T/inc_twin/dig.bin" && ! grep -q 'is deprecated' "$T/inc_twin/dig.err"; then _ok
+    if [ "$DRV_IMAGE" = 0 ] && ! grep -q 'is deprecated' "$T/inc_twin/dig.err"; then _ok
+    elif cmp -s "$T/inc/dig.bin" "$T/inc_twin/dig.bin" && ! grep -q 'is deprecated' "$T/inc_twin/dig.err"; then _ok
     else _bad "taar include [$c]: the binary changed with the attributes, or the twin warned"
     fi
 done
@@ -645,7 +649,8 @@ EOF
 for c in $COMPILERS; do
     "$T/$c" < "$T/strict.cyr" > "$T/n.bin" 2> "$T/n.err" || true
     src=0; "$T/$c" --strict < "$T/strict.cyr" > "$T/s.bin" 2> "$T/s.err" || src=$?
-    if [ "$src" -eq 0 ] && [ -s "$T/s.bin" ] && cmp -s "$T/n.bin" "$T/s.bin" && cmp -s "$T/n.err" "$T/s.err" \
+    if drv_wrote "$c" "$src" "$T/s.bin" "$T/n.err" "--strict [$c]: the image" && { [ "$DRV_IMAGE" = 1 ] || drv_wrote "$c" "$src" "$T/s.bin" "$T/s.err" "--strict [$c]: the image, with the flag"; } \
+        && cmp -s "$T/n.bin" "$T/s.bin" && cmp -s "$T/n.err" "$T/s.err" \
         && [ "$(grep -c 'is deprecated' "$T/s.err")" -eq 4 ]; then _ok
     else _bad "--strict [$c]: want rc 0, the same 4 warnings and the same binary as without it (rc $src)"; sed 's/^/      /' "$T/s.err" | head -4
     fi
@@ -659,5 +664,5 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL deprecated_every_read_path: $fail failed, $pass passed"
     exit 1
 fi
-echo "PASS deprecated_every_read_path: $pass rows — $NFX fixtures, $NROWS uses of a #deprecated var / const, each warned exactly once at its name by [$COMPILERS], binaries identical without the attribute; the filed repro (34:12, helper unmarked); the taar block through an include, messages escaped; --strict unescalated"
+echo "PASS deprecated_every_read_path: $pass rows — $NFX fixtures, $NROWS uses of a #deprecated var / const, each warned exactly once at its name by [$COMPILERS], binaries identical without the attribute; the filed repro (34:12, helper unmarked); the taar block through an include, messages escaped; --strict unescalated$DRV_NOTYET_SAID"
 exit 0

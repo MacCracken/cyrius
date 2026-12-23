@@ -6881,7 +6881,8 @@ the same as `#ifdef CYRIUS_ARCH_<PLAT>`. It closes with `#endplat` or `#endif`:
 #endif
 ```
 
-Recognized plat tokens: `x86` and `aarch64`. Any other token (`x86_64`, `riscv64`,
+Recognized plat tokens: `x86`, `aarch64` and, since 6.8.1, `riscv64`
+(`CYRIUS_ARCH_RISCV64`, which `cycc_riscv64` defines). Any other token (`x86_64`,
 `linux`, `macos`, `windows`, ...) is not an error: it never matches, so the block is
 skipped and an `#else` arm is taken. For an OS, use `#ifdef CYRIUS_TARGET_*`.
 `#ifplat` works in the main source and in included files. (Before v6.6.20 it was not

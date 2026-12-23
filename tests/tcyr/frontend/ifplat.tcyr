@@ -1,10 +1,10 @@
 # Regression for v5.4.19 — #ifplat preprocessor directive.
 #
 # Sugar for #ifdef CYRIUS_ARCH_<UPPER>. Both old and new forms
-# must gate identically under both x86 and aarch64 builds. The
-# test doesn't need to know which arch it's running on; it just
-# asserts that the #ifplat-gated path and the #ifdef-gated path
-# produce the same value for every platform token.
+# must gate identically under x86, aarch64 and (6.8.1) riscv64
+# builds. The test doesn't need to know which arch it's running
+# on; it just asserts that the #ifplat-gated path and the
+# #ifdef-gated path produce the same value for every platform token.
 
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -37,19 +37,31 @@ new_arm = 1;
 #endplat
 assert_eq(old_arm, new_arm, "ifplat aarch64 gates same as ifdef CYRIUS_ARCH_AARCH64");
 
+# ── Equivalence: #ifplat riscv64 ↔ #ifdef CYRIUS_ARCH_RISCV64 ──
+test_group("ifplat riscv64 mirrors ifdef CYRIUS_ARCH_RISCV64");
+var old_rv = 0;
+var new_rv = 0;
+#ifdef CYRIUS_ARCH_RISCV64
+old_rv = 1;
+#endif
+#ifplat riscv64
+new_rv = 1;
+#endplat
+assert_eq(old_rv, new_rv, "ifplat riscv64 gates same as ifdef CYRIUS_ARCH_RISCV64");
+
 # ── At least one arch must be active (current build is one of them) ──
 test_group("exactly one arch is defined");
-assert_eq(old_x86 + old_arm, 1, "exactly one of x86 / aarch64 is the live arch");
-assert_eq(new_x86 + new_arm, 1, "ifplat reports same liveness as ifdef");
+assert_eq(old_x86 + old_arm + old_rv, 1, "exactly one of x86 / aarch64 / riscv64 is the live arch");
+assert_eq(new_x86 + new_arm + new_rv, 1, "ifplat reports same liveness as ifdef");
 
 # ── Unknown platform falls through as false ──
 test_group("unknown platform is fail-closed");
 var unknown_flag = 1;
-#ifplat riscv64
+#ifplat loongarch64
 unknown_flag = 0;
 #endplat
-# unknown_flag should still be 1 because #ifplat riscv64 never matches
-# on x86 or aarch64 — the body is skipped.
+# unknown_flag should still be 1: no compiler defines a symbol for
+# loongarch64, so the body is skipped on every target.
 assert_eq(unknown_flag, 1, "#ifplat for unknown plat skips body (fail-closed)");
 
 var r = assert_summary();

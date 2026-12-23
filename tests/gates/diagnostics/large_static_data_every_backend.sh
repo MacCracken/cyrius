@@ -66,7 +66,8 @@ pass=0
 # row <shape> <fixture> <want 1|0>
 row() {
   lbl=$1; fx=$2; want=$3
-  "$T/$lbl" < "$T/$fx.cyr" > "$T/o" 2>"$T/e"; rc=$?
+  rc=0; "$T/$lbl" < "$T/$fx.cyr" > "$T/o" 2>"$T/e" || rc=$?
+  if [ "$rc" -ne 0 ] && drv_notyet "$lbl" "$T/e"; then drv_notyet_row "$lbl $fx"; return; fi
   if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then echo "  FAIL: $lbl $fx: build rc $rc"; fail=$((fail + 1)); return; fi
   got=0; grep -q '^warning: large static data (' "$T/e" && got=1
   if [ "$got" -ne "$want" ]; then
@@ -88,5 +89,5 @@ na64=$("$T/a64" < "$T/big.cyr" 2>&1 >/dev/null | sed -n 's/^warning: large stati
 if [ -n "$n86" ] && [ "$n86" = "$na64" ]; then pass=$((pass + 1)); else echo "  FAIL: x86 reports '$n86' bytes, aarch64 '$na64' for the same globals"; fail=$((fail + 1)); fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL large_static_data_every_backend: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS large_static_data_every_backend: $pass rows — advisory on$SHAPES, silent on small statics and on cx's own heap"
+echo "PASS large_static_data_every_backend: $pass rows — advisory on$SHAPES, silent on small statics and on cx's own heap$DRV_NOTYET_SAID"
 exit 0

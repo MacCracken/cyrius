@@ -19,8 +19,8 @@
 # positive rows below pin exactly that. CHANGELOG [6.6.10]
 #
 # ONE ROW PER (compiler configuration × mode): x86 ELF, PE, EFI, x86 Mach-O, aarch64 ELF, arm64
-# Mach-O, cx. The compilers are built FROM SOURCE with $CC, so reverting the fix turns this RED.
-# `object;` is not a directive at all on the aarch64 and cx forks ("unexpected object"), which is
+# Mach-O, cx, riscv64 ELF. The compilers are built FROM SOURCE with $CC, so reverting the fix turns this RED.
+# `object;` is not a directive at all on the aarch64, cx and riscv64 forks ("unexpected object"), which is
 # a refusal already; those rows require rc 1 and the word `object`.
 # (The native macOS drivers main_x86_macho.cyr / main_aarch64_macho.cyr share these fixups; they
 # cannot run here and were measured on ach / ecb at 6.6.10.)
@@ -43,7 +43,7 @@ ulimit -c 0
 chmod +x "$T/x86"
 CC="$T/x86"   # it builds the rest
 mkdir "$T/cc"
-for d in $(drivers sample=yes); do   # aarch64 and cx
+for d in $(drivers sample=yes) $(drivers backend=riscv64); do   # aarch64, cx and riscv64
   drv_cc "$d" "$T/cc" || { echo "FAIL object_mode_non_elf_refused: $DRV_WHY"; exit 1; }
   ln -s "$T/cc/$d" "$T/${d#main_}"
 done
@@ -98,10 +98,14 @@ refused "arm64 Mach-O" object CYRIUS_MACHO_ARM=1 aarch64 'object'
 refused cx kernel - cx '`kernel;` is not supported by the cx bytecode backend'
 refused cx shared - cx '`shared;` is not supported by the cx bytecode backend'
 refused cx object - cx 'object'
+# riscv64 ELF — none (the kernel image mode is not in 6.8.x's port; `object;` is no directive there)
+refused "riscv64 ELF" kernel - riscv64 '`kernel;` is not supported for riscv64 ELF output'
+refused "riscv64 ELF" shared - riscv64 '`shared;` is not supported for riscv64 ELF output'
+refused "riscv64 ELF" object - riscv64 'object'
 
 # The rows above are one set for each image a driver writes: the Mach-O and PE drivers' through the cross that
 # writes the same image, main_aarch64_native's with main_aarch64's.
-drv_seen object_mode_non_elf_refused main main_win main_x86_macho main_aarch64 main_aarch64_native main_aarch64_macho main_cx \
+drv_seen object_mode_non_elf_refused main main_win main_x86_macho main_aarch64 main_aarch64_native main_aarch64_macho main_cx main_riscv64 \
   || fail=$((fail + 1))
 
 # The in-tree `kernel;` UEFI programs still build (check.sh's platform_efi also compiles efi_probe).
@@ -114,5 +118,5 @@ for p in programs/efi_probe.cyr programs/efi_fn_exit_probe.cyr; do
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL object_mode_non_elf_refused: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS object_mode_non_elf_refused: $pass rows — kernel;/shared;/object; refused by name on PE (kernel; kept), EFI (kernel; kept), x86 Mach-O, aarch64 ELF (shared;), arm64 Mach-O and cx; every mode still builds on x86 ELF; the EFI kernel; programs build"
+echo "PASS object_mode_non_elf_refused: $pass rows — kernel;/shared;/object; refused by name on PE (kernel; kept), EFI (kernel; kept), x86 Mach-O, aarch64 ELF (shared;), arm64 Mach-O, cx and riscv64 ELF; every mode still builds on x86 ELF; the EFI kernel; programs build"
 exit 0

@@ -62,8 +62,9 @@
 #       last line, `syscall(60, r);` — the exit hook, group E)
 #   CC1 an instrumented cycc compiles src/main.cyr byte-identical to cycc(src); its dump is ONE block
 #       of > 500 records (through src/main.cyr's own `syscall(SYS_EXIT, _had_error);`)
-#   L1-L5 aarch64 (qemu), the main_aarch64_native fork (qemu), PE through main.cyr and through the
-#       main_win fork (wine), cx (cxvm; H1 there since 6.7.11, when cx gained the `main` auto-call)
+#   L1-L6 aarch64 (qemu), the main_aarch64_native fork (qemu), PE through main.cyr and through the
+#       main_win fork (wine), cx (cxvm; H1 there since 6.7.11, when cx gained the `main` auto-call),
+#       riscv64 (qemu, 6.8.1: NOT YET by name until its backend has the emitters the dump needs)
 #
 # GROUP E — EVERY EXIT ROUTE (P5B-3). A program that leaves through an exit syscall never reaches
 # `_cov_tail`, so the syscall builtin hooks every exit whose NUMBER is a compile-time constant
@@ -381,6 +382,7 @@ run_bin() {
     case $1 in
         qemu) (cd "$T" && timeout 120 qemu-aarch64 "$2" > "$2.out" 2>&1) || GOT=$? ;;
         pe) cp "$2" "$2.exe"; (cd "$T" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" timeout 300 wine "$2.exe" > "$2.out" 2>&1) || GOT=$? ;;
+        rv) (cd "$T" && timeout 120 qemu-riscv64 "$2" > "$2.out" 2>&1) || GOT=$? ;;
         cxvm) (cd "$T" && timeout 120 "$T/cxvm" < "$2" > "$2.out" 2>&1) || GOT=$? ;;
         *) (cd "$T" && timeout 120 "$2" > "$2.out" 2>&1) || GOT=$? ;;
     esac
@@ -396,6 +398,7 @@ hx() {
     f="$D"; [ "$runr" = pe ] && f=cov.out
     rm -f "$D"
     rc=0; (cd "$dir" && env "$@" CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$f" $comp < "$src" > "$T/hx.bin" 2> "$T/hx.err") || rc=$?
+    if [ "$runr" = rv ] && [ "$rc" != 0 ] && drv_notyet rv64 "$T/hx.err"; then drv_notyet_row "$row"; return; fi
     if [ "$rc" != 0 ] || [ ! -s "$T/hx.bin" ]; then bad "$row: did not compile under the mode (rc $rc): $(grep -m1 '^error' "$T/hx.err")"; return; fi
     rc=0; (cd "$dir" && env -u CYRIUS_COVERAGE -u CYRIUS_COVERAGE_FILE "$@" $comp < "$src" > "$T/hx.plain" 2> "$T/hx.perr") || rc=$?
     if [ "$rc" != 0 ] || [ ! -s "$T/hx.plain" ]; then bad "$row: the plain build did not compile (rc $rc): $(grep -m1 '^error' "$T/hx.perr")"; return; fi
@@ -640,6 +643,15 @@ if [ -x "$T/cc_cx" ]; then
     hx "L5 cx (cxvm): H3" "$T/h3.cyr" "$T" cxvm "$T/h3.want" "$T/cc_cx"
     hx "L5 cx (cxvm): H1 — the auto-called main counted, its return the exit (6.7.11)" "$T/h1.cyr" "$T" cxvm "$T/h1.want" "$T/cc_cx"
 else bad "L5 cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
+# riscv64 (6.8.1): the mode's switch is fork_flag_parity.sh's rows; these are the counters and the dump.
+mkdir "$T/cc"
+if ! drv_cc main_riscv64 "$T/cc"; then bad "L6 riscv64: $DRV_WHY"
+elif ! drv_runs main_riscv64; then echo "  SKIP (named): L6 riscv64: $DRV_WHY"
+else
+    hx "L6 riscv64 (qemu): H1" "$T/h1.cyr" "$T" rv "$T/h1.want" "$T/cc/main_riscv64"
+    hx "L6 riscv64 (qemu): H2" "$T/h2.cyr" "$T" rv "$T/h2.want" "$T/cc/main_riscv64"
+    hx "L6 riscv64 (qemu): H3" "$T/h3.cyr" "$T" rv "$T/h3.want" "$T/cc/main_riscv64"
+fi
 
 # ════════════════════════════════════════════════════════════════════════════════════════════════
 # GROUP E — EVERY EXIT ROUTE (P5B-3). A program that leaves through an exit syscall never reaches the
@@ -1100,7 +1112,7 @@ else bad "G5 the guide's derive clause found $GD5 time(s) (want 1); rc $RC, exit
 # Each driver has its own legs above, no two alike (what runs its output, which rows its target has): a new one is
 # named here until it has some. The two Mach-O drivers' are the crosses that write their image (H5, DW); ecb and
 # ach run them.
-drv_seen "$G" main main_aarch64 main_aarch64_native main_win main_cx main_x86_macho main_aarch64_macho || fails=$((fails + 1))
+drv_seen "$G" main main_aarch64 main_aarch64_native main_win main_cx main_x86_macho main_aarch64_macho main_riscv64 || fails=$((fails + 1))
 if [ "$fails" -ne 0 ]; then echo "FAIL $G: $fails of $rows row(s) red"; exit 1; fi
-echo "PASS $G: $rows rows — CYRIUS_COVERAGE 1 / 0 / empty / other refused; CYRIUS_COVERAGE_FILE required (255 B edge); the predefine in the entry and an include; kernel / EFI / shared / object refused; no source spelling; flag-table headroom; mode off byte-identical; the per-fn counters, the map and the exit dump exact on x86 (every codegen mode), aarch64, the native fork, PE (main.cyr and main_win) and cx; every exit route (the constant-numbered exit syscalls per target, panic, the bounds checker, fork, threads; #naked / runtime-variable residuals; agnos and Darwin structural); every fn shape (#inline replays, closures, generics, methods, async bodies, #naked as not instrumented, no __cyrius_ record, defer, tail calls, the top-level micro-frame); the guide's example, quoted texts, reserved names and derive line rule held to the compiler"
+echo "PASS $G: $rows rows — CYRIUS_COVERAGE 1 / 0 / empty / other refused; CYRIUS_COVERAGE_FILE required (255 B edge); the predefine in the entry and an include; kernel / EFI / shared / object refused; no source spelling; flag-table headroom; mode off byte-identical; the per-fn counters, the map and the exit dump exact on x86 (every codegen mode), aarch64, the native fork, PE (main.cyr and main_win) and cx; every exit route (the constant-numbered exit syscalls per target, panic, the bounds checker, fork, threads; #naked / runtime-variable residuals; agnos and Darwin structural); every fn shape (#inline replays, closures, generics, methods, async bodies, #naked as not instrumented, no __cyrius_ record, defer, tail calls, the top-level micro-frame); the guide's example, quoted texts, reserved names and derive line rule held to the compiler$DRV_NOTYET_SAID"
 exit 0

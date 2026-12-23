@@ -302,9 +302,10 @@ for c in $OTHERS; do
   _refused "$c" one "fn 'outer'" 1
   _refused "$c" clos_top "a closure" 1
   _build "$c" ctl_block
+  if [ "$BRC" -ne 0 ] && drv_notyet "$c" "$T/$c.ctl_block.err"; then drv_notyet_row "$c ctl_block"; continue; fi
   if [ "$BRC" -ne 0 ] || [ ! -s "$T/$c.ctl_block" ]; then _bad "$c ctl_block: a legal program was refused (rc $BRC)"; else pass=$((pass + 1)); fi
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS $G: $pass rows — a nested fn / async fn (fn, if, while, switch case, @unsafe, closure in a fn and at top level, impl method, generic base / stub / instance, #inline, bodiless header) is ONE named error with no cascade and no binary on x86, aarch64 and$OTHERS; two definitions report twice; the pair scans skip it; a fn in a top-level block still runs 3"
+echo "PASS $G: $pass rows — a nested fn / async fn (fn, if, while, switch case, @unsafe, closure in a fn and at top level, impl method, generic base / stub / instance, #inline, bodiless header) is ONE named error with no cascade and no binary on x86, aarch64 and$OTHERS; two definitions report twice; the pair scans skip it; a fn in a top-level block still runs 3$DRV_NOTYET_SAID"
 exit 0

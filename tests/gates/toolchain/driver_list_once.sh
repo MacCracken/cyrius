@@ -15,7 +15,8 @@
 #       image it is itself, F4 what it writes runs here and exits 42 (a SKIP by name without the emulator)
 #   H   the helpers: a selector that means nothing gives a word no driver has, never an empty loop; drv_seen
 #       names what is missing; a PE is not run without the gate's own WINEPREFIX; a missing emulator is 77 / a
-#       skip by name
+#       skip by name; H7 drv_notyet takes what a target has not got yet, and no other error beside it;
+#       H8 drv_wrote tells an image from that, and leaves the warnings beside it to be read
 #   L   no gate lists drivers by hand: L1 the reader on a fixture per spelling, and on what is no list; L2 the
 #       gates, the check driver and scripts/. A list is two or more drivers in a `for`, in a value or in `set --`,
 #       three in one command or in a here-document, or four of the table's labels in a gate that sources it. A gate
@@ -40,6 +41,10 @@
 # mutant: empty_loop tests/gates/drivers.inc - "echo \"drivers-inc:no-driver-has:$(echo \"$*\" | tr ' ' ,)\"; return 1" => "return 1" -> "H1 "
 # mutant: shared_prefix tests/gates/drivers.inc _drv_wine "[ -n \"\\${WINEPREFIX:-}\" ] ||" => "true ||" -> "H4 "
 # mutant: emulator_assumed tests/gates/drivers.inc drv_cc "DRV_WHY=\"$_drv_h is not installed\"; return 77" => ":" -> "H5 "
+# mutant: own_error_hidden tests/gates/drivers.inc drv_notyet "= \"$_drv_n\" ]; then\n            DRV_WHY" => "!= 0 ]; then\n            DRV_WHY" -> "H7 "
+# mutant: peer_assumed_missing tests/gates/drivers.inc drv_notyet "if [ -f \"$ROOT/$_drv_a\" ]; then return 1; fi" => "" -> "H7 "
+# mutant: nothing_written_passes tests/gates/drivers.inc drv_wrote "if [ \"$2\" = 0 ]; then [ -s \"$3\" ]; return; fi" => "if [ \"$2\" = 0 ]; then return 0; fi" -> "H8 "
+# mutant: warnings_lost tests/gates/drivers.inc drv_wrote "$0 !~ lib' \"$4\"" => "0' \"$4\"" -> "H8 "
 # mutant: no_teardown tests/gates/codegen/simd_iv_ops_every_target.sh - "trap '_wine_down \"$WP\"; rm -rf \"$T\"' EXIT" => "trap 'rm -rf \"$T\"' EXIT" -> "W tests/gates/codegen/simd_iv_ops_every_target.sh"
 # CHANGELOG [6.8.1]
 set -u
@@ -112,7 +117,7 @@ for d in $(drivers); do
     elif [ "$(fmt "$T/$d.img")" = "$want" ]; then ok "F3 $d itself is $want, for $(drv "$d" host)"
     else bad "F3 $d: the table's host is $(drv "$d" host), its image $(fmt "$T/$d.img")"; fi
 done
-[ "$n" -ge 7 ] || bad "F: only $n drivers (floor 7)"
+[ "$n" -ge 8 ] || bad "F: only $n drivers (floor 8)"
 
 # ── H: the helpers ──────────────────────────────────────────────────────────────────────────────
 h1=""
@@ -150,6 +155,42 @@ want=$(drivers here=direct | wc -l | tr -d ' '); got=$(wc -l < "$T/none/legs" | 
 left=$( { drivers here!=direct here!=none; drivers here=direct runs!=direct runs!=cxvm; } | grep -c '^main' || true)
 if [ "$got" = "$want" ] && [ "$(grep -c 'is not installed$' "$T/none/legs.skip" || true)" = "$left" ]; then ok "H6 drv_legs without an emulator: $got legs, the $left others in legs.skip by name"
 else bad "H6 drv_legs without an emulator: $got legs (want $want), skipped: $(tr '\n' ';' < "$T/none/legs.skip")"; fi
+# H7: what a target does not have yet is told from a failure by what the compiler said, never by the driver's name
+notyet() {   # <driver> <stderr text> -> what drv_notyet makes of it
+    printf "$2" > "$T/h7"
+    if drv_notyet "$1" "$T/h7"; then echo "$DRV_WHY"; else echo no; fi
+}
+be=riscv64; uw="error:a.cyr:1:2: the $be backend cannot compile this yet: EFNPRO is not written\n    fn f() {\n"
+own="error:a.cyr:3:1: undefined variable 'zz'\n"; h7=""
+for d in $(drivers "backend=$be"); do
+    [ "$(notyet "$d" "warning: w\n$uw$uw")" = "the $be backend has not written 2 emitter(s) it needs, EFNPRO first" ] || h7="$h7 $d:unwritten"
+    [ "$(notyet "$d" "$uw$own")" = no ] || h7="$h7 $d:own-error"
+    [ "$(notyet "$d" "")" = no ] || h7="$h7 $d:silent"
+done
+for d in $(drivers "backend!=$be"); do [ "$(notyet "$d" "$uw")" = no ] || h7="$h7 $d:another-backend"; done
+mkdir -p "$T/h7root/lib"; keep=$ROOT; ROOT="$T/h7root"
+for d in $(drivers target=elf-aarch64); do
+    [ "$(notyet "$d" "error:lib/a.cyr:1:1: undefined variable 'X'\n")" = "lib/ has no system calls for it: no lib/syscalls_aarch64_linux.cyr" ] || h7="$h7 $d:no-peer"
+    [ "$(notyet "$d" "error:lib/a.cyr:1:1: undefined variable 'X'\n$own")" = no ] || h7="$h7 $d:no-peer-own-error"
+done
+: > "$T/h7root/lib/syscalls_aarch64_linux.cyr"
+for d in $(drivers target=elf-aarch64); do [ "$(notyet "$d" "error:lib/a.cyr:1:1: undefined variable 'X'\n")" = no ] || h7="$h7 $d:has-peer"; done
+ROOT=$keep
+if [ -z "$h7" ]; then ok "H7 drv_notyet: an unwritten emitter and a missing system-call peer, each alone; any other error is a failure"
+else bad "H7 drv_notyet:$h7"; fi
+# H8: a compile's result, for a gate that goes on with it: an image, or a named NOT YET row and what else was said
+wrote() {   # <rc> <image text> <stderr text> -> <return> <DRV_IMAGE> <NOT YET rows> <the stderr that is left, | for a newline>
+    printf "$2" > "$T/h8.img"; printf "$3" > "$T/h8.err"; r=0
+    drv_wrote main_riscv64 "$1" "$T/h8.img" "$T/h8.err" "a row" > "$T/h8.out" || r=$?
+    echo "$r $DRV_IMAGE $(grep -c '^  NOT YET: a row: ' "$T/h8.out" || true) $(tr '\n' '|' < "$T/h8.err")"
+}
+h8=""
+[ "$(wrote 0 image "warning: w\n")" = "0 1 0 warning: w|" ] || h8="$h8 image"
+[ "$(wrote 0 "" "")" = "1 1 0 " ] || h8="$h8 rc-0-and-nothing-written"
+[ "$(wrote 1 "" "warning: w\n$uw    ^\nnote: n\n")" = "0 0 1 warning: w|note: n|" ] || h8="$h8 not-yet"
+[ "$(wrote 1 "" "$uw$own")" = "1 0 0 $(printf "$uw$own" | tr '\n' '|')" ] || h8="$h8 own-error"
+if [ -z "$h8" ]; then ok "H8 drv_wrote: an image, a NOT YET row with the rest of what was said kept, or a failure"
+else bad "H8 drv_wrote:$h8"; fi
 
 # ── L: no gate lists the drivers by hand ────────────────────────────────────────────────────────
 cat > "$T/lists.awk" <<'AWK'

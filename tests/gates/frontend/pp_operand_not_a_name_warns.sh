@@ -23,6 +23,9 @@
 # mutant: macro_refused src/frontend/lex/pp/macro.cyr _pp_operand_name "if (k == 8) { if (load8(p + i) == 40) { return 1; } }" => "" -> "Q main define_macro"
 # mutant: if_zero_warned src/frontend/lex/pp/macro.cyr _pp_operand_name "if (n == 1) { if (load8(p) == 48) { if (k == 3) { return 1; } if (k == 5) { return 1; } } }" => "" -> "Q main if_zero"
 # mutant: cli_warned_twice src/frontend/lex/pp/macro.cyr _pp_cbt_line "if (pos >= _bnd_entry_start(base, GBL(S))) { return 0; }" => "if (pos >= 0) { return 0; }" -> "C2"
+# mutant: riscv64_no_plat src/frontend/lex/pp/macro.cyr _pp_plat_word "if (k == 2) { return \"riscv64\"; }" => "" -> "F rv64 platform"
+# mutant: riscv64_everywhere src/frontend/lex/pp/macro.cyr _pp_plat_sym "return \"CYRIUS_ARCH_RISCV64\"" => "return \"CYRIUS_TARGET_LINUX\"" -> "Q main ifplat_other"
+# mutant: riscv64_not_defined src/main_riscv64.cyr - "PP_PREDEFINE(S, \"CYRIUS_ARCH_RISCV64\");" => "" -> "F rv64 platform"
 # mutant: module_silent src/frontend/lex/pp/macro.cyr _pp_cbt_line "if (_pms_mod >= 0) { return 0; }" => "" -> "C1"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -108,6 +111,7 @@ row Q number_note  "#define L 2\n#if L == 2 // note\n$E" 3
 row Q bits_note    "#define L 2\n#ifdef L - 64-bit only\n$E" 3
 row Q angle_note   "#define L 2\n#ifdef L - see <name>\n$E" 3
 row Q ifplat_other "#ifplat riscv64\n$P" 4
+row Q ifplat_none  "#ifplat loongarch64\n$P" 4
 row Q skipped      '#ifdef NOPE\n#ifdef AA;\n#endif\n#define B;\n#if 1\n#endif\n#endif\nsyscall(60, 4);\n' 4
 row Q elif_unread  '#define L 1\n#if L == 1\nsyscall(60, 3);\n#elif L==2\n#endif\nsyscall(60, 4);\n' 3
 
@@ -141,6 +145,23 @@ for d in $(drivers here=direct driver!=main); do
     else bad "F $nm warns and compiles: rc $rc [$diag]"; fi
 done
 
-[ "$GATE_ROWS" -ge 94 ] || [ "$GATE_FAILS" -gt 0 ] || bad "floor: only $GATE_ROWS rows ran (want 94)"
+# and each defines its own architecture's symbol, no other: `#ifplat <plat>` is taken there and nowhere else (cx, a
+# bytecode, defines none). The region names an undeclared name, so what was taken is what the compile refuses.
+for p in x86 aarch64 riscv64; do
+    s=CYRIUS_ARCH_$(echo "$p" | tr a-z A-Z)
+    printf '#ifplat %s\nvar p_%s = plat_%s;\n#endplat\n#ifdef %s\nvar s_%s = sym_%s;\n#endif\n' "$p" "$p" "$p" "$s" "$p" "$p"
+done > "$D/w/plat.cyr"
+for d in $(drivers here=direct); do
+    nm=$(drv "$d" label); be=$(drv "$d" backend)
+    drv_cc "$d" "$D/cc" || { bad "F $nm: $DRV_WHY"; continue; }
+    want="plat_$be sym_$be "; say="$be alone"
+    if [ "$be" = cx ]; then want=""; say="none of the three"; fi
+    ( cd "$D/w" && "$D/cc/$d" < plat.cyr > f.bin 2> f.err ) || true   # judged by what it names
+    took=$(sed -n "s/^error:.*undefined variable '\([a-z0-9_]*\)'.*/\1/p" "$D/w/f.err" | tr '\n' ' ')
+    if [ "$took" = "$want" ]; then ok "F $nm takes #ifplat, and its symbol's #ifdef: $say"
+    else bad "F $nm platform: took [$took], want [$want]"; fi
+done
+
+[ "$GATE_ROWS" -ge 102 ] || [ "$GATE_FAILS" -gt 0 ] || bad "floor: only $GATE_ROWS rows ran (want 102)"
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: pp_operand_not_a_name_warns: $GATE_FAILS row(s) failed, $GATE_ROWS passed"; exit 1; fi
 echo "PASS: pp_operand_not_a_name_warns: $GATE_ROWS rows (an operand that is no name, a number #if does not read, a second test on the line: warned at its place, compiled as before)"

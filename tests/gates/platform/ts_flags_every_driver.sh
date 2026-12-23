@@ -216,5 +216,5 @@ fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL ts_flags_every_driver ($fail failed, $pass passed)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: ts_flags_every_driver — $skips leg(s) could not run; every one that ran passed ($pass) (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS ts_flags_every_driver: $pass rows — the filed repro, $nrows-row TS table on $ndrv drivers (qemu / wine, not hardware), both Mach-O builds, ts_test_runner 1/1 on aarch64"
+echo "PASS ts_flags_every_driver: $pass rows — the filed repro, $nrows-row TS table on $ndrv drivers (qemu / wine, not hardware), both Mach-O builds, ts_test_runner 1/1 on aarch64$DRV_NOTYET_SAID"
 exit 0

@@ -339,7 +339,8 @@ for fx in "$T"/fx/*.cyr; do
     for c in $COMPILERS; do
         arc=0; "$T/$c" < "$fx" > "$T/a.bin" 2> "$T/a.err" || arc=$?
         src=0; "$T/$c" < "$T/strip.$n.cyr" > "$T/s.bin" 2> "$T/s.err" || src=$?
-        if [ "$arc" -ne 0 ] || [ ! -s "$T/a.bin" ]; then
+        # no image yet is no failure: the warnings are the front end's, and are held to all the same
+        if ! drv_wrote "$c" "$arc" "$T/a.bin" "$T/a.err" "$n [$c]: the image"; then
             _bad "$n [$c]: the fixture did not compile (rc $arc)"; sed 's/^/      /' "$T/a.err" | head -3; continue
         fi
         sed -n "s/^warning:<source>:\([0-9]*\):[0-9]*: '[^']*' is deprecated: .*/\1/p" "$T/a.err" | sort -n > "$T/got"
@@ -348,7 +349,9 @@ for fx in "$T"/fx/*.cyr; do
             _bad "$n [$c]: deprecation warnings on lines {$(tr '\n' ' ' < "$T/got")} — want exactly one on each of {$(tr '\n' ' ' < "$T/want.$n")}"
             { grep 'is deprecated' "$T/a.err" || true; } | sed 's/^/      /' | head -12
         fi
-        if [ "$src" -ne 0 ] || grep -q 'is deprecated' "$T/s.err"; then _bad "$n [$c]: the attribute-free twin failed (rc $src) or warned"
+        if [ "$DRV_IMAGE" = 0 ]; then
+            if grep -q 'is deprecated' "$T/s.err"; then _bad "$n [$c]: the attribute-free twin warned"; else _ok; fi
+        elif [ "$src" -ne 0 ] || grep -q 'is deprecated' "$T/s.err"; then _bad "$n [$c]: the attribute-free twin failed (rc $src) or warned"
         elif cmp -s "$T/a.bin" "$T/s.bin"; then _ok
         else _bad "$n [$c]: the binary CHANGED with the attribute — #deprecated must be diagnostics only"
         fi
@@ -462,7 +465,7 @@ EOF
 for c in $COMPILERS; do
     arc=0; ( cd "$T/ctl" && "$T/$c" < ctl.cyr > ctl.bin 2> ctl.err ) || arc=$?
     nraw=$(LC_ALL=C tr -d '\040-\176\200-\377\n' < "$T/ctl/ctl.err" | wc -c)
-    if [ "$arc" -ne 0 ] || [ ! -s "$T/ctl/ctl.bin" ]; then
+    if ! drv_wrote "$c" "$arc" "$T/ctl/ctl.bin" "$T/ctl/ctl.err" "control bytes [$c]: the image"; then
         _bad "control bytes [$c]: the fixture did not compile (rc $arc)"; sed 's/^/      /' "$T/ctl/ctl.err" | head -3
     elif cmp -s "$T/ctl/ctl.err" "$T/ctl/want" && [ "$nraw" -eq 0 ]; then _ok
     else
@@ -489,5 +492,5 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL deprecated_every_call_path: $fail failed, $pass passed"
     exit 1
 fi
-echo "PASS deprecated_every_call_path: $pass rows — $NFX fixtures, $NROWS call sites, each warned exactly once on its own line by [$COMPILERS], binaries identical without the attribute; the filed repro verbatim (tail 14:18); the PE vector paths; an async fn; a message's control bytes escaped; bare #deprecated refused"
+echo "PASS deprecated_every_call_path: $pass rows — $NFX fixtures, $NROWS call sites, each warned exactly once on its own line by [$COMPILERS], binaries identical without the attribute; the filed repro verbatim (tail 14:18); the PE vector paths; an async fn; a message's control bytes escaped; bare #deprecated refused$DRV_NOTYET_SAID"
 exit 0

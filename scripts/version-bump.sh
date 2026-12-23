@@ -107,6 +107,7 @@ if [ "$DOCS_ONLY" = "0" ] && [ -f src/main.cyr ]; then
     LEN_CYCC=$((${#NEW} + 6))            # "cycc " + version + "\n"
     LEN_CYCC_WIN=$((${#NEW} + 10))       # "cycc_win " + version + "\n"
     LEN_CYCC_AARCH64=$((${#NEW} + 14))   # "cycc_aarch64 " + version + "\n"
+    LEN_CYCC_RISCV64=$((${#NEW} + 14))   # "cycc_riscv64 " + version + "\n"
     cat > src/version_str.cyr <<EOF
 # src/version_str.cyr — AUTO-GENERATED from \`VERSION\` by
 # \`scripts/version-bump.sh\`. Do NOT edit by hand; the next bump
@@ -129,6 +130,8 @@ var _VERSION_STR_CYCC_WIN      = "cycc_win $NEW\n";
 var _VERSION_LEN_CYCC_WIN      = $LEN_CYCC_WIN;
 var _VERSION_STR_CYCC_AARCH64  = "cycc_aarch64 $NEW\n";
 var _VERSION_LEN_CYCC_AARCH64  = $LEN_CYCC_AARCH64;
+var _VERSION_STR_CYCC_RISCV64  = "cycc_riscv64 $NEW\n";
+var _VERSION_LEN_CYCC_RISCV64  = $LEN_CYCC_RISCV64;
 
 # v5.11.25: bare-version string for cbt/cyrius.cyr's version-resolved
 # dispatcher. Compared against cyrius.cyml's \`[package].cyrius\` field

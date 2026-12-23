@@ -244,13 +244,16 @@ d9() {
     { grep -v 'applies to a fn' "$T/fx/$1.want" || true; } > "$T/fx/$1.tw.want"
     for c in $COMPILERS; do
         crc=0; "$T/$c" < "$T/fx/$1.cyr" > "$T/d.bin" 2> "$T/d.err" || crc=$?
+        # no image yet is no failure (drv_wrote): the warnings are the front end's, and are held to all the same
+        wrote=1; drv_wrote "$c" "$crc" "$T/d.bin" "$T/d.err" "D9 $1 [$c]: the image" || wrote=0
         { grep -v '^note' "$T/d.err" || true; } > "$T/d.got"
-        if [ "$crc" -ne 0 ] || [ ! -s "$T/d.bin" ] || ! cmp -s "$T/d.got" "$T/fx/$1.want"; then
+        if [ "$wrote" = 0 ] || ! cmp -s "$T/d.got" "$T/fx/$1.want"; then
             echo "  FAIL: D9 $1 [$c]: rc $crc, stderr differs from the want:"; diff "$T/d.got" "$T/fx/$1.want" | head -6 | sed 's/^/      /'
             fail=$((fail + 1)); continue
         fi
         trc=0; "$T/$c" < "$T/fx/$1.tw.cyr" > "$T/d.tw" 2> "$T/d.twe" || trc=$?
         { grep -v '^note' "$T/d.twe" || true; } > "$T/d.twg"
+        if [ "$DRV_IMAGE" = 0 ]; then pass=$((pass + 1)); continue; fi
         if [ "$trc" -ne 0 ] || ! cmp -s "$T/d.bin" "$T/d.tw" || ! cmp -s "$T/d.twg" "$T/fx/$1.tw.want"; then
             echo "  FAIL: D9 $1 [$c]: the attribute-free twin differs (rc $trc; binary or stderr)"; diff "$T/d.twg" "$T/fx/$1.tw.want" | head -4 | sed 's/^/      /'
             fail=$((fail + 1)); continue
@@ -271,6 +274,7 @@ d9 zone
 sed -e 's/^warning:/error:/' -e 's/, so it is dropped$/, and --strict refuses an attribute no fn takes/' "$T/fx/zone.want" > "$T/fx/zone.strict"
 for c in $COMPILERS; do
     src=0; "$T/$c" --strict < "$T/fx/zone.cyr" > "$T/s.bin" 2> "$T/s.err" || src=$?
+    if drv_notyet "$c" -; then drv_notyet_row "D9 zone --strict [$c]"; continue; fi   # zone.cyr includes lib/syscalls.cyr
     { grep -E '^(error|warning)' "$T/s.err" || true; } > "$T/s.got"
     nx=$({ grep -c '^    ' "$T/s.err" || true; })
     if [ "$src" -ne 0 ] && [ ! -s "$T/s.bin" ] && cmp -s "$T/s.got" "$T/fx/zone.strict" && [ "$nx" -eq $((nz * 2)) ]; then pass=$((pass + 1))
@@ -679,8 +683,9 @@ warning:<source>:34:12: 'OLD_V' is deprecated: use NEW_V
 EOF
 for c in $COMPILERS; do
     crc=0; "$T/$c" < "$T/fx/repro.cyr" > "$T/r.bin" 2> "$T/r.err" || crc=$?
+    wrote=1; drv_wrote "$c" "$crc" "$T/r.bin" "$T/r.err" "D9 filed repro [$c]: the image" || wrote=0
     { grep -v '^note' "$T/r.err" || true; } > "$T/r.got"
-    if [ "$crc" -eq 0 ] && [ -s "$T/r.bin" ] && cmp -s "$T/r.got" "$T/fx/repro.want"; then pass=$((pass + 1))
+    if [ "$wrote" = 1 ] && cmp -s "$T/r.got" "$T/fx/repro.want"; then pass=$((pass + 1))
     else echo "  FAIL: D9 filed repro [$c]: rc $crc:"; diff "$T/r.got" "$T/fx/repro.want" | head -4 | sed 's/^/      /'; fail=$((fail + 1))
     fi
 done
@@ -710,8 +715,9 @@ printf '%s\n%s\n%s\n' "error:<source>:2:1: #naked applies to a fn; it is followe
     "    #naked" "    ^" > "$T/fx/d11.strict"
 for c in $COMPILERS; do
     crc=0; "$T/$c" < "$T/fx/d11.cyr" > "$T/r.bin" 2> "$T/r.err" || crc=$?
+    wrote=1; drv_wrote "$c" "$crc" "$T/r.bin" "$T/r.err" "D11 repro [$c]: the image" || wrote=0
     { grep -v '^note' "$T/r.err" || true; } > "$T/r.got"
-    if [ "$crc" -eq 0 ] && [ -s "$T/r.bin" ] && cmp -s "$T/r.got" "$T/fx/d11.want"; then pass=$((pass + 1))
+    if [ "$wrote" = 1 ] && cmp -s "$T/r.got" "$T/fx/d11.want"; then pass=$((pass + 1))
     else echo "  FAIL: D11 repro [$c]: rc $crc:"; diff "$T/r.got" "$T/fx/d11.want" | head -4 | sed 's/^/      /'; fail=$((fail + 1))
     fi
     src=0; "$T/$c" --strict < "$T/fx/d11.cyr" > "$T/s.bin" 2> "$T/s.err" || src=$?
@@ -811,5 +817,5 @@ else echo "  FAIL: D9 refused declarations: rc $crc:"; diff "$T/m.got" "$T/fx/re
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL attribute_lands_on_its_item: $fail failed, $pass passed"; exit 1; fi
-echo "PASS attribute_lands_on_its_item: $pass rows — a pending attribute skips a generic instance; impl methods take every directive; #must_use and #pure checks reach the dot call; an attribute no fn takes — before an impl too (D11) — is reported at its token and dropped (D9) on [$COMPILERS]"
+echo "PASS attribute_lands_on_its_item: $pass rows — a pending attribute skips a generic instance; impl methods take every directive; #must_use and #pure checks reach the dot call; an attribute no fn takes — before an impl too (D11) — is reported at its token and dropped (D9) on [$COMPILERS]$DRV_NOTYET_SAID"
 exit 0

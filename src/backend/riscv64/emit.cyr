@@ -1,0 +1,497 @@
+# ================================================================
+# RISC-V 64 CODE EMISSION
+# ================================================================
+# RV64GC with the double-float ABI (lp64d): the base every 64-bit RISC-V Linux board runs. No vector extension, and no
+# compressed instruction is written, so every instruction is one 4-byte word. CHANGELOG [6.8.1]
+#
+# Registers: a0 = the accumulator (x86's rax, aarch64's x0), a1 = the second operand and the address of a load or a
+# store (rcx, x1); a0-a5 a system call's arguments and a7 its number; t1 a far jump's scratch; s0 the frame pointer,
+# ra the return address. tp and gp are never written: they are the loader's (thread-local storage) and the linker's.
+# sp stays 16-aligned, so a push is 16 bytes. There is no flags register.
+
+# The PE and Mach-O emitters parse/ names: src/backend/common/foreign_shims.cyr, included by the driver after this file.
+#define BACKEND_NOT_X86
+
+# What shared code asks of a backend; each question's meaning is in backend/common/target.cyr (three more are
+# answered in fixup.cyr).
+var _BACKEND_NAME = "riscv64";
+var _BACKEND_X86_CODE = 0;
+var _BACKEND_WORD_CODE = 1;
+var _BACKEND_RETPTR_REG = 0;     # a0: the hidden pointer is integer argument 0 (lp64d), as on x86_64
+var _BACKEND_F64_IN_FP = 0;      # a0
+var _BACKEND_VEC_IN_PLACE = 0;
+var _BACKEND_VEC_BUILD = 0;
+var _BACKEND_JUMP_TABLE = 0;
+var _BACKEND_REGALLOC = 0;
+var _BACKEND_CORO = 0;
+var _BACKEND_SC_ARITY = 1;       # a raw number under 1000 is x86_64's (`_rv_syscall_nr`), so its table judges it
+fn _backend_exit_nr(n): i64 {    # exit_group: x86_64's number, and riscv64's own exit and exit_group
+    if (n == 231 || n == 1093 || n == 1094) { return 1; }
+    return 0;
+}
+
+# The code positions the peepholes of the other backends rewind to. No emitter here rewinds, so none is ever set;
+# shared code clears and saves them.
+var _flags_reflect_rax = 0;
+var _flags_cp = 0 - 1;
+var _last_push_cp = 0 - 1;
+var _last_emovca_cp = 0 - 1;
+var _last_movca_popr_cp = 0 - 1;
+var _INLINE_OK = 0;              # no automatic inlining (CYRIUS_INLINE is x86's); `#inline` is the front end's
+
+# ================================================================
+# What this backend does not write yet
+# ================================================================
+# Every emitter shared code can call is defined here, and one that is not written stops the compile BY NAME: it calls
+# `_rv_unwritten`, never `return 0`, which would drop an instruction from a program that then runs. The parse goes on
+# and no error is counted, so the program's own errors are reported as every backend reports them; FIXUP then names what
+# is missing, each emitter once, at its first use: exit 1, no image (`_rv_unwritten_say`). A program with errors of its
+# own prints those alone. In the code buffer a zero word, which no RISC-V core executes, stands for the instructions:
+# shared code tells what an expression emitted by the code position. CHANGELOG [6.8.1]
+var _rv_uw = 0;                  # vec: an emitter's name, then the token of its first use
+# Returns the zero word's position, what an emitter with a place to patch returns.
+fn _rv_unwritten(S, name): i64 {
+    var at = GCP(S);
+    var i = 0;
+    while (i < 4) { EB(S, 0); i = i + 1; }   # no EW: a block's raw bytes may have left the 4-byte grid
+    if (_rv_uw == 0) { _rv_uw = vec_new(); }
+    var n = vec_len(_rv_uw);
+    i = 0;
+    while (i < n) {
+        if (vec_get(_rv_uw, i) == name) { return at; }   # one literal, one address
+        i = i + 2;
+    }
+    vec_push(_rv_uw, name);
+    vec_push(_rv_uw, GTI(S));
+    return at;
+}
+# 1 when the program needs an emitter that is not written, each named (not beside the program's own errors, and not
+# under --syntax-only, which asks about the source alone and gets no image). CHANGELOG [6.8.1]
+fn _rv_unwritten_say(S): i64 {
+    if (_rv_uw == 0) { return 0; }
+    if (_had_error == 1 || _syntax_only == 1) { return 1; }
+    var n = vec_len(_rv_uw);
+    var i = 0;
+    while (i < n) {
+        var ti = vec_get(_rv_uw, i + 1);
+        _ew("error:", 6);
+        _err_head_at(S, ti);
+        _ew(": the riscv64 backend cannot compile this yet: ", 47);
+        PRSTR(vec_get(_rv_uw, i));
+        _ew(" is not written\n", 16);
+        _err_excerpt_at(S, ti);
+        i = i + 2;
+    }
+    _had_error = 1;
+    return 1;
+}
+# An emitter whose question this backend answers no (`_BACKEND_VEC_IN_PLACE` ..): shared code does not call it, and a
+# call is a fault of the compiler. CHANGELOG [6.8.1]
+fn _rv_declined(name): i64 {
+    _ew("error: internal: the riscv64 backend was asked for ", 51);
+    PRSTR(name);
+    _ew(", which it answers no to (src/backend/common/target.cyr)\n", 57);
+    _die(1);
+    return 0;
+}
+
+# ================================================================
+# Words
+# ================================================================
+# A byte: an `asm { }` block's raw code (padded to four by the block, `_BACKEND_WORD_CODE`).
+fn EB(S, b): i64 {
+    var cp = load64(S + 0x18C108);
+    if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    store8(_codebuf_base + cp, b & 0xFF);
+    store64(S + 0x18C108, cp + 1);
+    return 0;
+}
+# An instruction. One off the 4-byte grid is a fault of the compiler, named here and not by the program's SIGILL.
+fn EW(S, w): i64 {
+    var cp = load64(S + 0x18C108);
+    if ((cp & 3) != 0) {
+        _ew("error: internal: a riscv64 instruction at code offset ", 54);
+        PRNUM(cp);
+        _ew(", off the 4-byte grid\n", 22);
+        _die(1);
+    }
+    if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    store32(_codebuf_base + cp, w);
+    store64(S + 0x18C108, cp + 4);
+    return 0;
+}
+
+# The instruction formats. A 12-bit immediate is signed and is the caller's to keep in [-2048, 2047].
+# I: op rd, rs1, imm (addi, ld, jalr).
+fn _rv_i(op, f3, rd, rs1, imm): i64 {
+    return ((imm & 0xFFF) << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | op;
+}
+# S: a store of rs2 at rs1 + imm.
+fn _rv_s(f3, rs2, rs1, imm): i64 {
+    return (((imm >> 5) & 0x7F) << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | ((imm & 0x1F) << 7) | 0x23;
+}
+# U: op rd, imm20 (lui 0x37, auipc 0x17).
+fn _rv_u(op, rd, imm20): i64 { return ((imm20 & 0xFFFFF) << 12) | (rd << 7) | op; }
+
+fn _rv_addi(S, rd, rs1, imm): i64 { return EW(S, _rv_i(0x13, 0, rd, rs1, imm)); }
+fn _rv_ld(S, rd, rs1, imm): i64 { return EW(S, _rv_i(0x03, 3, rd, rs1, imm)); }
+fn _rv_sd(S, rs2, rs1, imm): i64 { return EW(S, _rv_s(3, rs2, rs1, imm)); }
+
+# ================================================================
+# Constants
+# ================================================================
+# v into rd. addi's immediate is signed, so the low twelve bits are taken as a signed number and the rest rounded to
+# match: `lui; addiw` reaches every 32-bit value (addiw's sum wraps at 32 bits, which 0x7FFFF800 .. 0x7FFFFFFF need:
+# their lui is 0x80000, a negative number), and a wider one is what is above its low twelve bits, shifted into place
+# past its zeros, and those bits added. 8 instructions at most. `>>>` is the arithmetic shift. CHANGELOG [6.8.1]
+fn _rv_li(S, rd, v): i64 {
+    if (v >= 0 - 2048 && v <= 2047) { return _rv_addi(S, rd, 0, v); }
+    var lo = v & 0xFFF;
+    if (lo >= 2048) { lo = lo - 4096; }
+    if (v >= 0 - 2147483648 && v <= 2147483647) {
+        EW(S, _rv_u(0x37, rd, (v - lo) >> 12));
+        if (lo != 0) { EW(S, _rv_i(0x1B, 0, rd, rd, lo)); }   # addiw
+        return 0;
+    }
+    var hi = (v - lo) >>> 12;
+    var sh = 12;
+    while ((hi & 1) == 0) { hi = hi >>> 1; sh = sh + 1; }     # hi is not 0: v is no 12-bit value
+    # What lui can load whole is one instruction, twelve zeros of the shift given back to it.
+    if (sh >= 24 && (hi < 0 - 2048 || hi > 2047) && hi >= 0 - 524288 && hi <= 524287) { hi = hi << 12; sh = sh - 12; }
+    _rv_li(S, rd, hi);
+    EW(S, _rv_i(0x13, 1, rd, rd, sh));                        # slli
+    if (lo != 0) { _rv_addi(S, rd, rd, lo); }
+    return 0;
+}
+fn EMOVI(S, v): i64 { return _rv_li(S, 10, v); }
+
+# ================================================================
+# The stack
+# ================================================================
+# addi sp, sp, -16; sd a0, 0(sp)
+fn EPUSHR(S): i64 { _rv_addi(S, 2, 2, 0 - 16); return _rv_sd(S, 10, 2, 0); }
+# ld a0, 0(sp); addi sp, sp, 16
+fn EPOPR(S): i64 { _rv_ld(S, 10, 2, 0); return _rv_addi(S, 2, 2, 16); }
+
+# ================================================================
+# Addresses, and the globals
+# ================================================================
+# rd = an address FIXUP fills in: `auipc rd, hi; addi rd, rd, lo`, relative to the auipc, so the same code runs at any
+# load address (--pie). The fixup is recorded at the auipc, before the pair.
+fn _rv_la(S, rd): i64 { EW(S, _rv_u(0x17, rd, 0)); return _rv_addi(S, rd, rd, 0); }
+fn EVLOAD(S, idx): i64 { RECFIX(S, idx); _rv_la(S, 11); return _rv_ld(S, 10, 11, 0); }    # a1 = &g; ld a0, 0(a1)
+fn EVSTORE(S, idx): i64 { RECFIX(S, idx); _rv_la(S, 11); return _rv_sd(S, 10, 11, 0); }   # a1 = &g; sd a0, 0(a1)
+fn ESADDR(S, soff): i64 { RECFIX(S, (1 << 56) | soff); return _rv_la(S, 10); }
+
+# ================================================================
+# System calls, and a Linux program's start and end
+# ================================================================
+# The riscv64 number of a literal: x86_64's under 1000 is translated, 1000 + n is riscv64's own n. -1: no route here.
+# This is what a program's start, output and end need; the full table is the one aarch64 translates by.
+# CHANGELOG [6.8.1]
+fn _rv_syscall_nr(n): i64 {
+    if (n >= 1000) { return n - 1000; }
+    if (n == 0) { return 63; }     # read
+    if (n == 1) { return 64; }     # write
+    if (n == 3) { return 57; }     # close
+    if (n == 60) { return 93; }    # exit
+    if (n == 231) { return 94; }   # exit_group
+    return 0 - 1;
+}
+# syscall(num, a1, .. a6), each pushed in order: the arguments into a0-a5, the number, whose slot is below them, into
+# a7. `lit` is the number when it is a literal, -1 when it is not. The answer is in a0.
+fn ESCPOPS(S, n, lit): i64 {
+    if (_sc_argc_refuse(S, n) == 1) { return 0; }   # > 6 arguments: no backend can pass them
+    if (lit < 0) { return _rv_unwritten(S, "ESCPOPS (a syscall whose number is not a literal)"); }
+    var nr = _rv_syscall_nr(lit);
+    if (nr < 0) { return _rv_unwritten(S, "ESCPOPS (this syscall number has no riscv64 route)"); }
+    var i = 0;
+    while (i < n - 1) { _rv_ld(S, 10 + n - 2 - i, 2, i * 16); i = i + 1; }
+    _rv_addi(S, 2, 2, n * 16);
+    _rv_li(S, 17, nr);
+    return EW(S, 0x73);   # ecall
+}
+# exit(a0)
+fn EEXIT(S): i64 { _rv_li(S, 17, 93); return EW(S, 0x73); }
+# The shared stubs of the syscalls whose number is not a literal: ESCPOPS writes none, so there are none.
+fn ESYSX_STUBS(S): i64 { return 0; }
+
+# The entry sp ([sp] = argc, argv, NULL, envp) into the stdlib's anchor `_args_sp0`, as a Linux executable's first
+# landing code: lib/args.cyr and getenv read the initial stack through it. Only in a program that declares the anchor.
+# aarch64/emit.cyr's keeps the why. CHANGELOG [6.8.1]
+fn EPARK_ARGS_SP0(S): i64 {
+    if (L64(S + 0x18FCA0) != 0) { return 0; }
+    var vi = _find_gvar_by_name(S, "_args_sp0", 9);
+    if (vi < 0) { return 0; }
+    _rv_addi(S, 10, 2, 0);   # mv a0, sp
+    return EVSTORE(S, vi);
+}
+
+# A set-id start reopens a closed fd 0, 1 or 2 on /dev/null, the riscv64 half of src/backend/x86/secure_start.cyr
+# (which keeps the why and the modes): AT_SECURE read from the auxv on the entry stack, then fcntl(F_GETFD) on each,
+# and openat where it answers EBADF; exit 127 when that fails. An ordinary start walks the vector and issues no
+# syscall. t0-t2, a0-a2, a7 and s1 are free at the landing, and sp is left as it was; a0 leaves as 0, so a program with
+# no exit value exits 0. CHANGELOG [6.8.1]
+fn ESECURE_STD_FDS(S): i64 {
+    if (L64(S + 0x18FCA0) != 0) { return 0; }
+    EW(S, 0x00013283);   # ld t0, 0(sp)                  argc
+    EW(S, 0x01010313);   # addi t1, sp, 16
+    EW(S, 0x00329293);   # slli t0, t0, 3
+    EW(S, 0x00530333);   # add t1, t1, t0                envp
+    EW(S, 0x00033283);   # env: ld t0, 0(t1)
+    EW(S, 0x00830313);   # addi t1, t1, 8
+    EW(S, 0xFE029CE3);   # bnez t0, env
+    EW(S, 0x00033283);   # aux: ld t0, 0(t1)             a_type
+    EW(S, 0x00833383);   # ld t2, 8(t1)                  a_val
+    EW(S, 0x01030313);   # addi t1, t1, 16
+    EW(S, 0x08028663);   # beqz t0, done                 AT_NULL: no AT_SECURE
+    EW(S, 0xFE928293);   # addi t0, t0, -23              AT_SECURE
+    EW(S, 0xFE0296E3);   # bnez t0, aux
+    EW(S, 0x08038063);   # beqz t2, done
+    EW(S, 0x766562B7);   # lui t0, 0x76656               "/dev/null" on the stack
+    EW(S, 0x42F2829B);   # addiw t0, t0, 0x42F           "/dev"
+    EW(S, 0x6C7573B7);   # lui t2, 0x6C757
+    EW(S, 0xE2F3839B);   # addiw t2, t2, -0x1D1          "/nul"
+    EW(S, 0xFF010113);   # addi sp, sp, -16
+    EW(S, 0x00512023);   # sw t0, 0(sp)
+    EW(S, 0x00712223);   # sw t2, 4(sp)
+    EW(S, 0x06C00293);   # li t0, 'l'
+    EW(S, 0x00513423);   # sd t0, 8(sp)
+    EW(S, 0x00000493);   # li s1, 0
+    EW(S, 0x00048513);   # fd: mv a0, s1                 fcntl(s1, F_GETFD)
+    EW(S, 0x00100593);   # li a1, 1
+    EW(S, 0x01900893);   # li a7, 25
+    EW(S, 0x00000073);   # ecall
+    EW(S, 0x00950513);   # addi a0, a0, 9                -EBADF
+    EW(S, 0x02051863);   # bnez a0, next
+    EW(S, 0xF9C00513);   # li a0, -100                   openat(AT_FDCWD, path, flags)
+    EW(S, 0x00010593);   # mv a1, sp
+    EW(S, 0x00020637);   # lui a2, 0x20                  O_RDONLY | O_NOFOLLOW (0x20000: the generic value)
+    EW(S, 0x00049463);   # bnez s1, open
+    EW(S, 0x00160613);   # addi a2, a2, 1                fd 0: O_WRONLY
+    EW(S, 0x03800893);   # open: li a7, 56
+    EW(S, 0x00000073);   # ecall
+    EW(S, 0x00950863);   # beq a0, s1, next
+    EW(S, 0x07F00513);   # li a0, 127
+    EW(S, 0x05E00893);   # li a7, 94                     exit_group
+    EW(S, 0x00000073);   # ecall
+    EW(S, 0x00148493);   # next: addi s1, s1, 1
+    EW(S, 0x00300293);   # li t0, 3
+    EW(S, 0xFA54EAE3);   # bltu s1, t0, fd
+    EW(S, 0x01010113);   # addi sp, sp, 16
+    EW(S, 0x00000513);   # done: li a0, 0
+    return 0;
+}
+
+# What a raw x86_64 number means elsewhere (the "raw syscall N is x86_64 `x`" warning, src/common/syscall_xlat.cyr): a
+# number under 1000 is x86_64's here and is translated, so there is nothing to warn of.
+fn _SYSX_MEANT(n): i64 { return 0; }
+fn _SYSX_USE(n): i64 { return 0; }
+fn _SYSX_ACTUALLY(n): i64 { return 0; }
+
+# ================================================================
+# What this backend has no use for: it answers, and writes nothing
+# ================================================================
+# A float is a bit pattern in a0 between operations (`_BACKEND_F64_IN_FP` 0), so x86's moves to and from xmm0 are none.
+fn EMOVQ_X0_A(S): i64 { return 0; }
+fn EMOVQ_A_X0(S): i64 { return 0; }
+# There are no flags to branch on: a condition is its 0 / 1 (`_cond_op`, parse/ctrl.cyr).
+fn ESETCC_FUSE(S): i64 { return 0; }
+# No register allocation (`_BACKEND_REGALLOC` 0): nothing is saved, no loop is scanned, no float register is given out.
+fn EREGALLOC_SAVE(S, n): i64 { return 0; }
+fn EREGALLOC_RESTORE(S, n): i64 { return 0; }
+var _rasl_mode = 0;
+var _rasl_all = 0;
+var _rasl_ok = 0;
+var _rasl_pos = 0;
+var _rasl_cap = 0;
+fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; }
+fn EFREG_NREG(S): i64 { return 0; }
+fn EFREG_CALLEE_SAVED(S): i64 { return 0; }
+fn EFREG_VEC(S): i64 { return 0; }
+fn EFREG_SCAN(S, lo, hi, nslot): i64 { return 0 - 1; }
+fn EFREG_PATCH(S, lo, hi, nslot): i64 { return _rv_declined("EFREG_PATCH"); }
+fn EFREG_SAVES(S, k, base): i64 { return _rv_declined("EFREG_SAVES"); }
+fn EFREG_IS_STORE(S, at): i64 { return _rv_declined("EFREG_IS_STORE"); }
+fn EFREG_PRNAME(reg): i64 { return _rv_declined("EFREG_PRNAME"); }
+# `_BACKEND_VEC_IN_PLACE` 0, `_BACKEND_VEC_BUILD` 0.
+fn _F64V_DISP(idx): i64 { return _rv_declined("_F64V_DISP"); }
+fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return _rv_declined("EMIT_VEC_DIRECT"); }
+fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return _rv_declined("EMIT_VEC_DIRECT2"); }
+fn EVLANE_LD(S, disp, w): i64 { return _rv_declined("EVLANE_LD"); }
+fn EVLANE_ST(S, disp, w): i64 { return _rv_declined("EVLANE_ST"); }
+fn EVLANES(S, w, n, z, d): i64 { return _rv_declined("EVLANES"); }
+fn EVLANES_ST(S, disp, by): i64 { return _rv_declined("EVLANES_ST"); }
+fn EVSPLAT(S, w, n): i64 { return _rv_declined("EVSPLAT"); }
+# `_BACKEND_JUMP_TABLE` 0, `_BACKEND_RETPTR_REG` 0, and a Windows exit's argument.
+fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 { return _rv_declined("ESWITCH_DISPATCH_PRE"); }
+fn ESWITCH_DISPATCH_TABLE(S, range): i64 { return _rv_declined("ESWITCH_DISPATCH_TABLE"); }
+fn EFLADDR_X8(S, lli): i64 { return _rv_declined("EFLADDR_X8"); }
+fn EDROPI64(S): i64 { return _rv_declined("EDROPI64"); }
+
+# ================================================================
+# Not written yet, each stopping the compile by name (`_rv_unwritten`)
+# ================================================================
+# Moves, and the operand on the stack.
+fn EMOVCA(S): i64 { return _rv_unwritten(S, "EMOVCA"); }
+fn EPOPC(S): i64 { return _rv_unwritten(S, "EPOPC"); }
+fn EMOVDR(S): i64 { return _rv_unwritten(S, "EMOVDR"); }
+fn EMOVRDXRAX(S): i64 { return _rv_unwritten(S, "EMOVRDXRAX"); }
+fn EMOVRA_RDX(S): i64 { return _rv_unwritten(S, "EMOVRA_RDX"); }
+fn EMOVR3RAX(S): i64 { return _rv_unwritten(S, "EMOVR3RAX"); }
+fn EMOVRA_R3(S): i64 { return _rv_unwritten(S, "EMOVRA_R3"); }
+fn EXORAA(S): i64 { return _rv_unwritten(S, "EXORAA"); }
+fn ESPILL(S): i64 { return _rv_unwritten(S, "ESPILL"); }
+fn EUNSPILL(S): i64 { return _rv_unwritten(S, "EUNSPILL"); }
+fn ELODC(S): i64 { return _rv_unwritten(S, "ELODC"); }
+fn ESTOC(S): i64 { return _rv_unwritten(S, "ESTOC"); }
+# Integer arithmetic, shifts and compares.
+fn EADDR(S): i64 { return _rv_unwritten(S, "EADDR"); }
+fn ESUBR(S): i64 { return _rv_unwritten(S, "ESUBR"); }
+fn EIMUL(S): i64 { return _rv_unwritten(S, "EIMUL"); }
+fn EMULH(S): i64 { return _rv_unwritten(S, "EMULH"); }
+fn EIDIV(S): i64 { return _rv_unwritten(S, "EIDIV"); }
+fn ECQO(S): i64 { return _rv_unwritten(S, "ECQO"); }
+fn EANDR(S): i64 { return _rv_unwritten(S, "EANDR"); }
+fn EORR(S): i64 { return _rv_unwritten(S, "EORR"); }
+fn EXORR(S): i64 { return _rv_unwritten(S, "EXORR"); }
+fn ENOTR(S): i64 { return _rv_unwritten(S, "ENOTR"); }
+fn ESHLCL(S): i64 { return _rv_unwritten(S, "ESHLCL"); }
+fn ESHRCL(S): i64 { return _rv_unwritten(S, "ESHRCL"); }
+fn EASHRCL(S): i64 { return _rv_unwritten(S, "EASHRCL"); }
+fn ESHLIMM(S, n): i64 { return _rv_unwritten(S, "ESHLIMM"); }
+fn EADDIMM_X1(S, val): i64 { return _rv_unwritten(S, "EADDIMM_X1"); }
+fn EADDRA_IMM(S, n): i64 { return _rv_unwritten(S, "EADDRA_IMM"); }
+fn ECMPR(S): i64 { return _rv_unwritten(S, "ECMPR"); }
+fn ETESTAZ(S): i64 { return _rv_unwritten(S, "ETESTAZ"); }
+fn ESETCC(S, op): i64 { return _rv_unwritten(S, "ESETCC"); }
+# Loads and stores through an address.
+fn ELOAD8(S): i64 { return _rv_unwritten(S, "ELOAD8"); }
+fn ELOAD16(S): i64 { return _rv_unwritten(S, "ELOAD16"); }
+fn ELOAD32(S): i64 { return _rv_unwritten(S, "ELOAD32"); }
+fn ELOAD64(S): i64 { return _rv_unwritten(S, "ELOAD64"); }
+fn ESTORE8(S): i64 { return _rv_unwritten(S, "ESTORE8"); }
+fn ESTORE16(S): i64 { return _rv_unwritten(S, "ESTORE16"); }
+fn ESTORE32(S): i64 { return _rv_unwritten(S, "ESTORE32"); }
+fn ESTORE64(S): i64 { return _rv_unwritten(S, "ESTORE64"); }
+fn EFIELD_LOAD_W(S, width): i64 { return _rv_unwritten(S, "EFIELD_LOAD_W"); }
+# Globals and locals.
+fn EVADDR(S, idx): i64 { return _rv_unwritten(S, "EVADDR"); }
+fn EVADDR_X1(S, idx): i64 { return _rv_unwritten(S, "EVADDR_X1"); }
+fn EVLOAD_W(S, idx, width): i64 { return _rv_unwritten(S, "EVLOAD_W"); }
+fn EVSTORE_W(S, idx, width): i64 { return _rv_unwritten(S, "EVSTORE_W"); }
+fn EFLADDR(S, lli): i64 { return _rv_unwritten(S, "EFLADDR"); }
+fn EFLADDR_X1(S, lli): i64 { return _rv_unwritten(S, "EFLADDR_X1"); }
+fn EFLLOAD(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD"); }
+fn EFLLOAD_W(S, idx, width): i64 { return _rv_unwritten(S, "EFLLOAD_W"); }
+fn EFLSTORE(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE"); }
+fn EFLSTORE_W(S, idx, width): i64 { return _rv_unwritten(S, "EFLSTORE_W"); }
+fn ELOAD_LOCAL_ADDR(S, adisp): i64 { return _rv_unwritten(S, "ELOAD_LOCAL_ADDR"); }
+# Frames, parameters and calls.
+fn EFNPRO(S): i64 { return _rv_unwritten(S, "EFNPRO"); }
+fn ESUBRSP(S): i64 { return _rv_unwritten(S, "ESUBRSP"); }
+fn EPATCHFRAME(S, patch, size): i64 { return _rv_unwritten(S, "EPATCHFRAME"); }
+fn EFNEPI(S): i64 { return _rv_unwritten(S, "EFNEPI"); }
+fn EFNREDIRECT(S, old_off, old_end, new_off): i64 { _rv_unwritten(S, "EFNREDIRECT"); return 0; }   # 1 = no room for it
+fn ESTOREPARM(S, pidx, lidx, pc): i64 { return _rv_unwritten(S, "ESTOREPARM"); }
+fn ESTOREREGPARM(S, pidx, disp): i64 { return _rv_unwritten(S, "ESTOREREGPARM"); }
+fn ECALLTO(S, target): i64 { return _rv_unwritten(S, "ECALLTO"); }
+fn ECALLFIX(S, fnidx): i64 {
+    if (fnidx < 0) {   # a failed lookup that reached the emitter must not become a fixup. CHANGELOG [6.6.9]
+        if (_had_error == 0) { ERR_MSG(S, "internal: a call was emitted for an unresolved function (index < 0)", 67); }
+        return 0;
+    }
+    return _rv_unwritten(S, "ECALLFIX");
+}
+fn ECALLPOPS(S, n): i64 { return _rv_unwritten(S, "ECALLPOPS"); }
+fn ECALLCLEAN(S, n): i64 { return _rv_unwritten(S, "ECALLCLEAN"); }
+fn ECALLIND(S, idx): i64 { return _rv_unwritten(S, "ECALLIND"); }
+fn ETAILJMP(S, fnidx): i64 { return _rv_unwritten(S, "ETAILJMP"); }
+fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 { return _rv_unwritten(S, "ELOAD_FN_ADDR"); }
+fn ETLFRAME_OPEN(S): i64 { return _rv_unwritten(S, "ETLFRAME_OPEN"); }
+fn ETLFRAME_CLOSE(S, patch, nslots): i64 { return _rv_unwritten(S, "ETLFRAME_CLOSE"); }
+fn EDEFER_SAVE(S): i64 { return _rv_unwritten(S, "EDEFER_SAVE"); }
+fn EDEFER_RESTORE(S): i64 { return _rv_unwritten(S, "EDEFER_RESTORE"); }
+fn ECLENV(S): i64 { return _rv_unwritten(S, "ECLENV"); }
+fn ECLNORM(S, idx): i64 { return _rv_unwritten(S, "ECLNORM"); }
+fn ECLTAG(S): i64 { return _rv_unwritten(S, "ECLTAG"); }
+# Struct pairs.
+fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_STRUCT_INT_PAIR"); }
+fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_STRUCT_INT_PAIR"); }
+fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 { return _rv_unwritten(S, "ESTRUCT_BYVAL_COPY"); }
+# u128.
+fn EW128_ACCI(S, op): i64 { return _rv_unwritten(S, "EW128_ACCI"); }
+fn EW128_ACCM(S, op): i64 { return _rv_unwritten(S, "EW128_ACCM"); }
+fn EW128_CMP(S, op): i64 { return _rv_unwritten(S, "EW128_CMP"); }
+fn EW128_TST(S, op): i64 { return _rv_unwritten(S, "EW128_TST"); }
+# Floats.
+fn EFSPILL(S, k): i64 { return _rv_unwritten(S, "EFSPILL"); }
+fn EFARG(S, k): i64 { return _rv_unwritten(S, "EFARG"); }
+fn EFLIT_AT(S, b, e, v, k): i64 { return _rv_unwritten(S, "EFLIT_AT"); }
+fn EMIT_FLOAT_LIT(S, fval): i64 { return _rv_unwritten(S, "EMIT_FLOAT_LIT"); }
+fn EI2F(S): i64 { return _rv_unwritten(S, "EI2F"); }
+fn EF2I(S): i64 { return _rv_unwritten(S, "EF2I"); }
+fn EF32_FROM(S): i64 { return _rv_unwritten(S, "EF32_FROM"); }
+fn EF32_TO(S): i64 { return _rv_unwritten(S, "EF32_TO"); }
+fn EMIT_F64_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F64_BINOP"); }
+fn EMIT_F32_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F32_BINOP"); }
+fn EF64_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF64_CMP"); }
+fn EF32_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF32_CMP"); }
+fn EF64_NEG(S): i64 { return _rv_unwritten(S, "EF64_NEG"); }
+fn EF64_ABS(S): i64 { return _rv_unwritten(S, "EF64_ABS"); }
+fn EF64SQRT(S): i64 { return _rv_unwritten(S, "EF64SQRT"); }
+fn EF64FLOOR(S): i64 { return _rv_unwritten(S, "EF64FLOOR"); }
+fn EF64CEIL(S): i64 { return _rv_unwritten(S, "EF64CEIL"); }
+fn EF64ROUND(S): i64 { return _rv_unwritten(S, "EF64ROUND"); }
+fn EF64TRUNC(S): i64 { return _rv_unwritten(S, "EF64TRUNC"); }
+fn EF64_SIN(S): i64 { return _rv_unwritten(S, "EF64_SIN"); }
+fn EF64_COS(S): i64 { return _rv_unwritten(S, "EF64_COS"); }
+fn EF64_ATAN(S): i64 { return _rv_unwritten(S, "EF64_ATAN"); }
+fn EF64_EXP(S): i64 { return _rv_unwritten(S, "EF64_EXP"); }
+fn EF64_EXP2(S): i64 { return _rv_unwritten(S, "EF64_EXP2"); }
+fn EF64_LN(S): i64 { return _rv_unwritten(S, "EF64_LN"); }
+fn EF64_LOG2(S): i64 { return _rv_unwritten(S, "EF64_LOG2"); }
+# Vectors.
+fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V2_PAIR"); }
+fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V4_PAIR"); }
+fn EFLSTORE_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V2_PAIR"); }
+fn EFLSTORE_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V4_PAIR"); }
+fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V2_TO_XMM"); }
+fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V4_TO_XMM"); }
+fn ESTOREPARM_F64V2(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V2"); }
+fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V4"); }
+fn EMIT_F64V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_LOOP"); }
+fn EMIT_F64V_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_UNARY"); }
+fn EMIT_F64V_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_SCALE"); }
+fn EMIT_F64V_AXPY(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_AXPY"); }
+fn EMIT_F64V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_DOT"); }
+fn EMIT_F64V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_FMADD"); }
+fn EMIT_F64V4_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_LOOP"); }
+fn EMIT_F64V4_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_UNARY"); }
+fn EMIT_F64V4_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_SCALE"); }
+fn EMIT_F64V4_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_DOT"); }
+fn EMIT_F64V4_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_FMADD"); }
+fn EMIT_F32V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_LOOP"); }
+fn EMIT_F32V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_DOT"); }
+fn EMIT_F32V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_FMADD"); }
+fn EMIT_F32V8_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_LOOP"); }
+fn EMIT_F32V8_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_DOT"); }
+fn EMIT_F32V8_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_FMADD"); }
+fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_BINOP"); }
+fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 { return _rv_unwritten(S, "EMIT_IVEC_SHIFT"); }
+fn EMIT_IVEC_DP8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_DP8"); }
+fn EMIT_IVEC_TBL8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_TBL8"); }
+
+# An `asm { }` block's mnemonics (its raw bytes are EB's).
+fn ASM_MNEMONIC(S): i64 {
+    _rv_unwritten(S, "ASM_MNEMONIC");
+    STI(S, GTI(S) + 1);
+    _asm_skip_stmt(S);
+    return 0;
+}
+# `in` lexes as the for-in keyword (76), so the asm block hands it here: riscv64 has no port input, and it is refused as
+# any mnemonic the assembler lacks is.
+fn ASM_KW_IN(S): i64 {
+    _asm_refuse(S, GTI(S), "unknown riscv64 asm mnemonic ");
+    return 0;
+}

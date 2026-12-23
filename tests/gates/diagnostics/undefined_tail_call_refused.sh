@@ -101,6 +101,8 @@ EOF
 # refuse <compiler> <fixture> <needle> — rc 1, the needle on stderr, no output
 refuse() {
   rc=0; "$T/$1" < "$T/$2.cyr" > "$T/o" 2>"$T/e" || rc=$?
+  # its FIXUP names what is not written and stops: no image, and no reachability pass before every emitter is there
+  if [ ! -s "$T/o" ] && drv_notyet "$1" "$T/e"; then drv_notyet_row "$1 $2"; return; fi
   if [ "$rc" -ne 1 ]; then _bad "$1 $2: rc $rc, expected 1 (a reachable undefined call must be refused)"; sed 's/^/      /' "$T/e" | grep -v '^      note\|routes n=' | head -3; return; fi
   if ! grep -q "$3" "$T/e"; then _bad "$1 $2: refused without naming it ('$3' missing)"; sed 's/^/      /' "$T/e" | head -3; return; fi
   pass=$((pass + 1))
@@ -122,7 +124,8 @@ refuse cx deadfirst 'undefined function(s) called (cx backend)'
 for c in $HERE; do
   rc=0; "$T/$c" < "$T/deadtail.cyr" > "$T/o" 2>"$T/e" || rc=$?
   if [ "$c" != cx ]; then
-    if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$c deadtail: rc $rc — an undefined call in an UNREACHABLE fn must still build"; continue; fi
+    if [ ! -s "$T/o" ] && drv_notyet "$c" "$T/e"; then drv_notyet_row "$c deadtail: the image"   # the warning is held to
+    elif [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$c deadtail: rc $rc — an undefined call in an UNREACHABLE fn must still build"; continue; fi
   fi
   if ! grep -qx "warning: undefined function 'no_such_fn'" "$T/e"; then _bad "$c deadtail: no pre-pass 'undefined function' warning (x86 prints it)"; continue; fi
   pass=$((pass + 1))
@@ -145,5 +148,5 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL undefined_tail_call_refused: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS undefined_tail_call_refused: $pass rows — tail/non-tail/dead-first refused on$HERE, pre-pass warning on each, --allow-undef honoured"
+echo "PASS undefined_tail_call_refused: $pass rows — tail/non-tail/dead-first refused on$HERE, pre-pass warning on each, --allow-undef honoured$DRV_NOTYET_SAID"
 exit 0

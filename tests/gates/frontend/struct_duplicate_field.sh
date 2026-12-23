@@ -77,6 +77,7 @@ run() {
     RC=0
     if [ "$fl" = - ]; then ( cd "$D" && "$W/$c" < "$f" > "$W/o" 2> "$W/e0" ) || RC=$?
     else ( cd "$D" && "$W/$c" "$fl" < "$f" > "$W/o" 2> "$W/e0" ) || RC=$?; fi
+    if drv_wrote "$c" "$RC" "$W/o" "$W/e0" "$f $fl [$c]: the image"; then RC=0; fi
     grep -v '^note: ' "$W/e0" > "$W/e" || true
     EX=none
     if [ "$c" = x86 ] && [ "$RC" = 0 ]; then chmod +x "$W/o"; EX=0; "$W/o" > /dev/null 2>&1 || EX=$?; fi
@@ -231,5 +232,5 @@ g1row "C2 a duplicate at field 40, the warning and the first field" c2.cyr 87 \
 [ "$FAIL" = "$x" ] && echo "  ok axis 4: the seed-built gen1 derives a 48-field struct byte-identically to cycc (the #define flags kept, a duplicate past field 32 the first)"
 
 if [ "$FAIL" -ne 0 ]; then echo "FAIL: struct_duplicate_field — $FAIL of $ROWS rows red"; exit 1; fi
-echo "PASS: struct_duplicate_field — $ROWS rows: a field name declared twice is a warning naming both positions, an error under --strict (cycc, cyrius build, [build] strict), on x86, aarch64, PE and cx; a generic struct once; the filed repro's decoders agree on the first field"
+echo "PASS: struct_duplicate_field — $ROWS rows: a field name declared twice is a warning naming both positions, an error under --strict (cycc, cyrius build, [build] strict), on$HERE; a generic struct once; the filed repro's decoders agree on the first field$DRV_NOTYET_SAID"
 exit 0

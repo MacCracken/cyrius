@@ -769,11 +769,13 @@ fn PP_DEFINED(S, src_base, pos): i64 {
 fn _pp_plat_word(k): i64 {
     if (k == 0) { return "x86"; }
     if (k == 1) { return "aarch64"; }
+    if (k == 2) { return "riscv64"; }
     return 0;
 }
 fn _pp_plat_sym(k): i64 {
     if (k == 0) { return "CYRIUS_ARCH_X86"; }
     if (k == 1) { return "CYRIUS_ARCH_AARCH64"; }
+    if (k == 2) { return "CYRIUS_ARCH_RISCV64"; }
     return 0;
 }
 fn _pp_plat_native(k): i64 {

@@ -166,5 +166,5 @@ for d in $(drivers here=none); do
 done
 echo "  built: $nm drivers of another system (executed there by the release gate, not here)"
 
-echo "PASS: all $NF src/main*.cyr drivers answer --version with $VER"
+echo "PASS: all $NF src/main*.cyr drivers answer --version with $VER$DRV_NOTYET_SAID"
 exit 0

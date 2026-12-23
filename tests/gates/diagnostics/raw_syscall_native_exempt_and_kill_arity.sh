@@ -30,7 +30,8 @@
 #   6.8.1, a platform with NO native side: the backend translates x86_64's numbers there (riscv64's rule), so a raw
 #   literal warns on both sides of its symbol. The table had only two answers, and either one silenced true warnings:
 #   1 on the platform's own side, 0 everywhere else, today's aarch64 builds included. The rows build the compiler from a
-#   copy of src/ with one more platform planted in the table's word and symbol rows and none in `_pp_plat_native`.
+#   copy of src/ with one more platform planted in the table's word and symbol rows and none in `_pp_plat_native`;
+#   riscv64's own row, which has none, is asked the same.
 # AXIS 3 — a 3-arg kill WARNS again off Darwin. 6.6.10 skipped the arity warning for
 #   `syscall(62, pid, sig, posix)` (Darwin's kill) with no target check, and this arity table
 #   runs on the x86 ELF and Mach-O backends, so a wrong 3-arg kill compiled SILENTLY on
@@ -59,6 +60,7 @@
 # mutant: ifndef_side src/frontend/lex/pp/directive.cyr _pp_a64_open "if (kind == 1) { ni = 1 - ni; }" => "" -> "line 52 (the #else of #ifndef CYRIUS_ARCH_AARCH64): flagged"
 # mutant: no_side_is_defined src/frontend/lex/pp/macro.cyr _pp_plat_native "return 0 - 1;" => "return 1;" -> "a platform with no native side: 0 of 3 warn on its own side"
 # mutant: no_side_is_undefined src/frontend/lex/pp/macro.cyr _pp_plat_native "return 0 - 1;" => "return 0;" -> "a platform with no native side: 0 of 3 warn on the other side"
+# mutant: riscv64_side src/frontend/lex/pp/macro.cyr _pp_plat_native "if (k == 0) { return 0; }" => "if (k == 0) { return 0; } if (k == 2) { return 1; }" -> "warn on riscv64's own side"
 # ⚠ Axes 1-2 BUILD the aarch64 compiler from the WORKING-TREE src/ with $CC, so a source revert
 # reddens them even under the installed compiler; axis 3 runs $CC itself.
 #
@@ -223,8 +225,8 @@ var d = syscall(8, 0, 0, 0);
 #endif
 syscall(60, 0);
 EOF
-sides() {   # sides <probe> <the lines that must warn> <which side>
-    rc=0; "$D/a64p" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$?
+sides() {   # sides <probe> <the lines that must warn> <which side> [compiler]
+    rc=0; "${4:-$D/a64p}" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$?
     got=$(sed -n 's/^warning:<source>:\([0-9]*\):[0-9]*: raw syscall 8 is x86_64 .*/\1/p' "$D/$1.err" | tr '\n' ' ')
     n=0; for ln in $2; do case " $got" in *" $ln "*) n=$((n + 1)) ;; esac; done
     if [ "$rc" = 0 ] && [ "$got" = "$2 " ]; then ok "a platform with no native side: a raw literal warns on $3 (lines $2)"
@@ -232,6 +234,10 @@ sides() {   # sides <probe> <the lines that must warn> <which side>
 }
 sides other "4 9 12" "the other side"   # line 18, inside a native aarch64 region, stays silent
 sides own "3 6 11" "its own side"
+# riscv64 (6.8.1) is such a row in the table as it is: the same two probes with its names, on this tree's compiler.
+for p in other own; do sed 's/CYRIUS_ARCH_PLANTED/CYRIUS_ARCH_RISCV64/; s/#ifplat planted/#ifplat riscv64/' "$D/$p.cyr" > "$D/rv_$p.cyr"; done
+sides rv_other "4 9 12" "the other side of riscv64" "$A64"
+sides rv_own "3 6 11" "riscv64's own side" "$A64"
 
 echo "axis 3 — a 3-arg kill warns off Darwin:"
 printf 'fn k3(): i64 { return syscall(62, 0, 0, 5); }\nfn k1(): i64 { return syscall(62, 0); }\nvar r = k3() + k1();\n' > "$D/k.cyr"

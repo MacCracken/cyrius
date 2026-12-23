@@ -164,7 +164,8 @@ for f in $RUNNABLE; do
   # 2a — SURVIVAL. #inline followed by a #derive'd struct must still compile. A directive
   # the second region does not consume terminates the pass-1 scan, and the struct after it
   # is never registered: "error: unexpected struct", pointing at an innocent later line.
-  "$T/cc_$f" < "$T/shape.cyr" > "$T/o_shape" 2>"$T/e_shape"
+  "$T/cc_$f" < "$T/shape.cyr" > "$T/o_shape" 2>"$T/e_shape" || true   # judged by the artifact below, not the status
+  if [ ! -s "$T/o_shape" ] && drv_notyet "$f" "$T/e_shape"; then drv_notyet_row "axis2a, 2b src/$f.cyr"; continue; fi
   if [ ! -s "$T/o_shape" ]; then
     echo "FAIL directive_fork_parity axis2a: src/$f.cyr cannot compile #inline followed by #derive"
     sed 's/^/      /' "$T/e_shape" | head -3
@@ -249,6 +250,10 @@ printf 'var z = 0;\nz = 1;\n#deprecated\nfn f(a): i64 { return a; }\nvar r = f(1
 printf '#naked\nfn nk(): i64 { return 0; }\nvar r = nk();\n' > "$T/naked_pre.cyr"
 printf 'var z = 0;\nz = 1;\n#naked\nfn nk(): i64 { return 0; }\nvar r = nk();\n' > "$T/naked_post.cyr"
 
+# built <fork>: its compile wrote an image, or stopped only at what its target has not got yet (tests/gates/drivers.inc):
+# the warnings and the refusals below are the front end's, and are held to on such a fork as on any other.
+built() { if [ -s "$T/o" ]; then return 0; fi; drv_notyet "$1" "$T/e"; }
+
 W1="is deprecated: use new_thing"; W2="#must_use result of 'mu' is discarded"
 W3="#pure fn calls #io fn 'doio'"; W4="#pure fn calls #alloc fn 'doalloc'"
 rows=0
@@ -256,7 +261,7 @@ for f in $RUNNABLE; do
   c="$T/cc_$f"
   for pos in pre post; do
     "$c" < "$T/$pos.cyr" > "$T/o" 2>"$T/e" || true   # judged by the artifact below, not the status
-    [ -s "$T/o" ] || { echo "FAIL directive_fork_parity axis2c: src/$f.cyr could not compile the $pos-position attribute fixture"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; }
+    built "$f" || { echo "FAIL directive_fork_parity axis2c: src/$f.cyr could not compile the $pos-position attribute fixture"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; }
     for w in "$W1" "$W2" "$W3" "$W4"; do
       if ! grep -qF "$w" "$T/e"; then
         echo "FAIL directive_fork_parity axis2c: src/$f.cyr ($pos first statement) does not print: $w"
@@ -268,16 +273,16 @@ for f in $RUNNABLE; do
     rows=$((rows + 1))
   done
   "$c" < "$T/ctl.cyr" > "$T/o" 2>"$T/e" || true   # judged by the artifact below, not the status
-  if [ ! -s "$T/o" ] || grep -qE 'is deprecated|#must_use result|#pure fn calls' "$T/e"; then
+  if ! built "$f" || grep -qE 'is deprecated|#must_use result|#pure fn calls' "$T/e"; then
     echo "FAIL directive_fork_parity axis2c: src/$f.cyr: the attribute-FREE control failed to build or printed attribute warnings"; exit 1
   fi
   # 2d — #assert is a declaration-phase directive
   "$c" < "$T/assert.cyr" > "$T/o" 2>"$T/e" || true   # judged by the artifact below, not the status
-  if [ ! -s "$T/o" ]; then echo "FAIL directive_fork_parity axis2d: src/$f.cyr refuses a struct declared after a top-level #assert"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; fi
+  if ! built "$f"; then echo "FAIL directive_fork_parity axis2d: src/$f.cyr refuses a struct declared after a top-level #assert"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; fi
   rc=0; "$c" < "$T/assert_false.cyr" > "$T/o" 2>"$T/e" || rc=$?
   if [ "$rc" -eq 0 ] || ! grep -q '#assert failed: sz' "$T/e"; then echo "FAIL directive_fork_parity axis2d: src/$f.cyr accepted a FALSE top-level #assert (rc $rc)"; exit 1; fi
   rc=0; "$c" < "$T/assert_wrap.cyr" > "$T/o" 2>"$T/e" || rc=$?
-  if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then
+  if ! built "$f" || { [ "$rc" -ne 0 ] && [ -s "$T/o" ]; }; then
     echo "FAIL directive_fork_parity axis2d: src/$f.cyr cannot compile a WRAPPED top-level #assert followed by a struct, an enum and a global (rc $rc)"
     sed 's/^/      /' "$T/e" | grep -v 'routes n=' | grep -E 'error' | head -3
     echo "  Pass 1 (_tl_assert arm=0) stopped somewhere other than where PARSE_STMT's #assert arm"
@@ -312,5 +317,5 @@ for f in $RUNNABLE; do
 done
 [ "$rows" -ge 12 ] || { echo "FAIL directive_fork_parity axis2c: only $rows row(s) measured, expected >= 12"; exit 1; }
 
-echo "PASS directive_fork_parity: $NF forks + PARSE_PROG route every directive through _tl_directive · #inline non-inert on $checked forks · #deprecated/#must_use/#pure->#io/#alloc warn before AND after the first statement, control silent · #assert declaration-phase, wrapped or not · bare #deprecated refused · #naked inert on cx only (macho pair structural here, run on ecb/ach)"
+echo "PASS directive_fork_parity: $NF forks + PARSE_PROG route every directive through _tl_directive · #inline non-inert on $checked forks · #deprecated/#must_use/#pure->#io/#alloc warn before AND after the first statement, control silent · #assert declaration-phase, wrapped or not · bare #deprecated refused · #naked inert on cx only (macho pair structural here, run on ecb/ach)$DRV_NOTYET_SAID"
 exit 0

@@ -1,0 +1,178 @@
+# ================================================================
+# RISC-V 64 FIXUP + ELF EMISSION
+# ================================================================
+# Every address in the code is an `auipc; addi` pair (`_rv_la`, emit.cyr), patched here from the distance to its target,
+# so no address is absolute and `--pie` moves the image as it is. Writes a riscv64 ELF64 executable (e_machine 0xF3 =
+# 243, e_flags 4: the double-float ABI, no compressed instructions). CHANGELOG [6.8.1]
+
+# What the shared half (runtime.cyr) asks of this FIXUP; the questions are in backend/common/target.cyr. Fixup types:
+# 0 a global, 1 a string, 2 a call, 3 a fn's address, 4 a tail call.
+fn _backend_elf_mode(km): i64 { return 0; }   # `kernel;`, `shared;`, `object;`: no writer yet, refused by name
+fn _backend_ft_fn(ft): i64 {
+    if (ft >= 2 && ft <= 4) { return 1; }
+    return 0;
+}
+fn _backend_ft_var(ft): i64 {
+    if (ft == 0) { return 1; }
+    return 0;
+}
+
+# THE KNOBS THAT NAME ANOTHER IMAGE FORMAT, refused before the compile: one line, exit 1, no output. The driver passes
+# each read (exactly "1", as cycc reads them); the first one set is named, in the order cycc's own refusals check them
+# — CYRIUS_MACHO_ARM=1 (an arm64 Mach-O: aarch64's), the PE by CYRIUS_TARGET_EFI=1 over CYRIUS_TARGET_WIN=1,
+# CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1 (x86_64's) — and CYRIUS_KERNEL=1 last, which asks for a kernel image, as a
+# `kernel;` source does (FIXUP's refusal, `_mode_unsupported`). One text for the cross compiler and the one that runs
+# on riscv64: one driver builds both. 0 when none is set. CHANGELOG [6.8.1]
+fn _rv_format_refused(macho_arm, win, efi, macho, agnos, kernel): i64 {
+    var k = 0;
+    var who = " requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.\n";
+    if (macho_arm == 1) {
+        k = "CYRIUS_MACHO_ARM=1";
+        who = " requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.\n";
+    }
+    elif (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; }
+    elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; }
+    elif (macho == 1) { k = "CYRIUS_MACHO=1"; }
+    elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; }
+    elif (kernel == 1) {
+        k = "CYRIUS_KERNEL=1";
+        who = " is not supported for riscv64 ELF output: this backend writes no kernel image\n";
+    }
+    if (k == 0) { return 0; }
+    _ew("error: ", 7);
+    PRSTR(k);
+    PRSTR(who);
+    return 1;
+}
+
+# ================================================================
+# The image's layout
+# ================================================================
+# ET_EXEC at 0x400000, as on x86_64 and aarch64; 0 for --pie, where the kernel picks the base.
+fn _rv_base(): i64 {
+    if (_pie_mode == 1) { return 0; }
+    return 0x400000;
+}
+# The code's file offset: past the ELF header and the program headers, two with W^X and one without (CYRIUS_WX=0).
+fn _rv_text_foff(S): i64 {
+    if (_wx_active(S) == 1) { return 176; }
+    return 120;
+}
+# The first instruction's address.
+fn _entry_base(S): i64 { return _rv_base() + _rv_text_foff(S); }
+# The data's file offset: riscv64's pages are 4 KiB (Sv39 / Sv48), and a segment starts on one.
+fn _rv_data_foff(S, cp): i64 {
+    var end = _rv_text_foff(S) + cp;
+    if (_wx_active(S) == 1) { return (end + 4095) & (0 - 4096); }
+    return end;
+}
+var _wx_dbase_frozen = 0;   # the data segment's address, as FIXUP patched the code for it. CHANGELOG [6.6.3]
+# The data's address: a page of its own with W^X (`_wx_data_vaddr`), else right after the code.
+fn _rv_dbase(S, cp): i64 {
+    if (_wx_active(S) == 1) { return _wx_data_vaddr(S, _entry_base(S), cp); }
+    return _entry_base(S) + cp;
+}
+
+# ================================================================
+# FIXUP
+# ================================================================
+# The `auipc; addi` at code offset `coff` made to reach the address `rel` bytes from it; each keeps its register.
+fn _rv_patch_la(coff, rel): i64 {
+    if (_rv_pcrel_far(rel) == 1) { return 0; }
+    var a = _codebuf_base + coff;
+    store32(a, (load32(a) & 0xFFF) | ((_rv_pcrel_hi(rel) & 0xFFFFF) << 12));
+    store32(a + 4, (load32(a + 4) & 0xFFFFF) | (_rv_pcrel_lo(rel) << 20));
+    return 0;
+}
+
+fn FIXUP(S): i64 {
+    # `kernel;` / `shared;` / `object;`, refused by name (runtime.cyr).
+    if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
+    if (_rv_unwritten_say(S) == 1) { return 0; }
+    # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back.
+    var cp = (GCP(S) + 7) & (0 - 8);
+    SCP(S, cp);
+    var entry = _entry_base(S);
+    var dbase = _rv_dbase(S, cp);
+    _wx_dbase_frozen = dbase;   # EMITELF writes the segment at the address patched here, never a re-derived one
+    var data = dbase - entry;   # the data area, as the code offsets count
+    var totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0);
+    _check_mem_cap(S, data + _gv_zend, 0);
+    _emit_sym_dump(S, entry, 0);
+    var fcnt = GFCNT(S);
+    var fi = 0;
+    while (fi < fcnt) {
+        var coff = L64(_fixup_base + fi * 16);
+        var raw = L64(_fixup_base + fi * 16 + 8);
+        var ftype = raw >> 56;
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        fi = fi + 1;
+        # A failed compile's table may hold an entry of no type (a caller that failed a lookup records -1), and there
+        # is no image to patch: aarch64/fixup.cyr keeps the case.
+        if (_had_error == 1) { continue; }
+        if (ftype == 0) { _rv_patch_la(coff, data + GVOFF(S, idx) - coff); }
+        elif (ftype == 1) { _rv_patch_la(coff, data + _gv_isz + idx - coff); }
+        else {
+            _ew("error: internal: a riscv64 fixup of type ", 41);
+            PRNUM(ftype);
+            _ew(", which nothing here records\n", 29);
+            _die(1);
+        }
+    }
+    S64(S + 0x18FCD0, totvar);
+    return 0;
+}
+
+# ================================================================
+# ELF EMISSION
+# ================================================================
+# One program header at O + op, and the offset past it: `flags` 5 R+X, 6 R+W, 7 all three.
+fn _rv_phdr(O, op, flags, foff, va, fsz, msz): i64 {
+    S64(O + op, (flags << 32) | 1);   # PT_LOAD
+    S64(O + op + 8, foff);
+    S64(O + op + 16, va);
+    S64(O + op + 24, va);
+    S64(O + op + 32, fsz);
+    S64(O + op + 40, msz);
+    S64(O + op + 48, 4096);
+    return op + 56;
+}
+# The image into _output_base, its length into S + 0x1903F8: 0 for a failed compile, and for a --syntax-only one of a
+# program with an emitter missing.
+fn EMITELF(S): i64 {
+    if (_had_error == 1 || _rv_uw != 0) { S64(S + 0x1903F8, 0); return 0; }
+    _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
+    var cp = GCP(S);
+    var wx = _wx_active(S);
+    var base = _rv_base();
+    var text = _rv_text_foff(S);
+    var dfoff = _rv_data_foff(S, cp);
+    var dbase = 0;
+    if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }
+    # The file ends at the strings; the zero globals after them are memory only, with a 4 KiB tail.
+    var filesz = (dfoff + _gv_fend + 7) & (0 - 8);
+    var memsz = ((dfoff + _gv_zend + 7) & (0 - 8)) + 4096;
+    var shdr = filesz + 40;           # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
+    _check_output_cap(S, shdr + 6 * 64, _gv_isz);
+    var O = _output_base;
+    S64(O, 0x00010102464C457F);       # \x7fELF, 64-bit, little-endian, version 1
+    S64(O + 8, 0);
+    S64(O + 16, 0x0000000100F30002 + _pie_mode);   # e_type 2 (3 with --pie), e_machine 243, e_version 1
+    S64(O + 24, base + text);         # e_entry
+    S64(O + 32, 64);                  # e_phoff
+    S64(O + 40, shdr);                # e_shoff
+    S64(O + 48, 0x0038004000000004);  # e_flags EF_RISCV_FLOAT_ABI_DOUBLE, e_ehsize 64, e_phentsize 56
+    S64(O + 56, 0x0005000600400001 + wx);          # e_phnum 1 or 2, e_shentsize 64, e_shnum 6, e_shstrndx 5
+    var op = 64;
+    if (wx == 1) {
+        op = _rv_phdr(O, op, 5, 0, base, text + cp, text + cp);
+        op = _rv_phdr(O, op, 6, dfoff, dbase, filesz - dfoff, memsz - dfoff);
+    } else { op = _rv_phdr(O, op, 7, 0, base, filesz, memsz); }
+    _wcopy(O + op, _codebuf_base, cp);
+    op = _wzero_to(O, op + cp, dfoff);
+    op = _data_file_part(S, O, op);
+    op = _wzero_to(O, op, filesz);
+    op = _elf64_shdr_tail(O, op, base + text, text, cp, dbase, dfoff, filesz);
+    S64(S + 0x1903F8, op);
+    return 0;
+}

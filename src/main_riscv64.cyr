@@ -1,0 +1,177 @@
+# ================================================================
+# Cyrius Compiler — the riscv64 driver
+# ================================================================
+# Writes riscv64 Linux ELF executables: RV64GC, the double-float ABI (src/backend/riscv64/). Named cycc_riscv64.
+# One file for both hosts. On x86_64 it is the cross compiler:
+#   cat src/main_riscv64.cyr | ./build/cycc > build/cycc_riscv64
+# and the same source, compiled by that, is the compiler that runs on riscv64 (there is no _native twin, as aarch64's
+# has): a raw system-call number under 1000 is x86_64's on riscv64 and is translated, so `Sys` below serves both.
+# The heap map is src/main.cyr's (tests/gates/memory/heapmap.sh). No CYRIUS_IR here: the IR regions are x86's.
+# CHANGELOG [6.8.1]
+
+# ================================================================
+# MODULES
+# ================================================================
+enum Sys { SYS_READ = 0; SYS_WRITE = 1; SYS_OPEN = 2; SYS_CLOSE = 3; SYS_BRK = 12; SYS_EXIT = 60; }
+
+include "src/version_str.cyr"
+include "src/common/util.cyr"
+include "src/backend/common/tokens.cyr"
+include "src/backend/common/target.cyr"
+include "src/backend/common/runtime.cyr"
+include "src/backend/riscv64/emit.cyr"
+include "src/backend/riscv64/jump.cyr"
+include "src/backend/common/foreign_shims.cyr"
+include "src/common/ir.cyr"
+include "src/frontend/lex/lex.cyr"
+# The TypeScript front end and the JS emitter (--lex-ts / --parse-ts / --emit-js), on every compiler.
+include "src/frontend/ts/lex.cyr"
+include "src/frontend/ts/parse.cyr"
+include "src/backend/js/emit.cyr"
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+
+# The return-patch vector, declared before parse/ names it and made below.
+var rp_vec = 0;
+
+include "src/frontend/parse/parse.cyr"
+include "src/backend/riscv64/fixup.cyr"
+
+# ================================================================
+# MAIN
+# ================================================================
+# The command line, read whole (_cmdline_read, src/common/util.cyr). The flags are every fork's: --version,
+# --syntax-only, --allow-undef, --strict, --pie, and the TypeScript modes' (src/frontend/ts/driver_args.cyr).
+var _allow_undef = 0;
+include "src/frontend/ts/driver_flags.cyr"
+include "src/frontend/ts/driver_args.cyr"
+var _vn = _cmdline_read();
+var _vbuf = _cmdline_buf;
+if (_vn > 0) {
+    var _vi = 0;
+    # Skip argv[0]
+    while (_vi < _vn) { if (load8(_vbuf + _vi) == 0) { _vi = _vi + 1; break; } _vi = _vi + 1; }
+    while (_vi < _vn) {
+        _ts_arg(_vbuf + _vi, _vn - _vi);
+        if (_vi + 4 <= _vn) {
+            if (load8(_vbuf + _vi) == 45 && load8(_vbuf + _vi + 1) == 45) {
+                var _va = load8(_vbuf + _vi + 2);
+                var _vc = load8(_vbuf + _vi + 3);
+                if (_va == 118 && _vc == 101) {   # "--ve" (--version): print and exit
+                    _write_out_all(_VERSION_STR_CYCC_RISCV64, _VERSION_LEN_CYCC_RISCV64);
+                    syscall(SYS_EXIT, 0);
+                }
+                if (_va == 115 && _vc == 121) { _syntax_only = 1; }   # "--sy" (--syntax-only)
+                if (_va == 97 && _vc == 108) { _allow_undef = 1; }    # "--al" (--allow-undef)
+            }
+        }
+        if (_arg_is_strict(_vbuf + _vi, _vn - _vi) == 1) { _strict_mode = 1; }
+        if (_vi + 5 <= _vn) {   # "--pie"
+            if (load8(_vbuf + _vi) == 45 && load8(_vbuf + _vi + 1) == 45) {
+                if (load8(_vbuf + _vi + 2) == 112 && load8(_vbuf + _vi + 3) == 105 && load8(_vbuf + _vi + 4) == 101) { _pie_mode = 1; }
+            }
+        }
+        # The next argument (past the next \0)
+        while (_vi < _vn && load8(_vbuf + _vi) != 0) { _vi = _vi + 1; }
+        _vi = _vi + 1;
+    }
+}
+
+# The arena: 246 MiB, to the brk-final line of src/main.cyr's heap map. A refused extension is named.
+var S = syscall(SYS_BRK, 0);
+var _arena_top = syscall(SYS_BRK, S + 0xF600000);
+if (_arena_top < S + 0xF600000) {
+    syscall(SYS_WRITE, 2, "error: cannot map the 246 MiB compiler arena (brk refused it; check ulimit -v / ulimit -d)\n", 91);
+    syscall(SYS_EXIT, 1);
+}
+_HEAP_INIT_SCRATCH(S);
+alloc_init();
+rp_vec = vec_new();
+include "src/common/heap_regions.cyr"
+
+# The input: a TypeScript mode's `<file>` argument, else stdin.
+include "src/frontend/ts/driver_input.cyr"
+var bl = 0;
+var done = 0;
+while (done == 0) {
+    var n = syscall(SYS_READ, _input_fd, S + _SRCB + bl, _SRC_CAP - bl);
+    if (n <= 0) { done = 1; }
+    else {
+        bl = bl + n;
+        if (bl >= _SRC_CAP) {
+            var probe[1];
+            var pn = syscall(SYS_READ, _input_fd, &probe, 1);
+            if (pn > 0) {
+                syscall(SYS_WRITE, 2, "error: input exceeds the 24MB source buffer\n", 44);
+                syscall(SYS_EXIT, 1);
+            }
+            done = 1;
+        }
+    }
+}
+if (_input_fd != 0) { syscall(SYS_CLOSE, _input_fd); }
+SBL(S, bl);
+# The TypeScript modes run here and exit; a cyrius compile passes through.
+include "src/frontend/ts/driver.cyr"
+
+_init_cyrius_lib();
+PP_PREDEFINE(S, "CYRIUS_ARCH_RISCV64");
+# A knob that names another image format is refused before the compile: rc 1, no output.
+if (_rv_format_refused(_env_var_is_1("CYRIUS_MACHO_ARM"), _env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), _env_var_is_1("CYRIUS_KERNEL")) == 1) { syscall(SYS_EXIT, 1); }
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
+PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
+# A vector is passed by value on every target but Windows.
+PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+_ra_knobs();
+PREPROCESS(S);
+FM_BUILD(S);
+LEX(S);
+
+# The initial jump over the fn bodies
+var jmp_patch = EJMP0(S);
+
+# Read before pass 1, which records a generic struct's type parameters by it.
+if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
+
+_tl_pass1(S, 0);   # every global and struct registered, no fn body
+_tl_pass2(S, 0);   # the fn bodies
+
+# The landing of the initial jump: the start of main code
+EPATCH(S, jmp_patch);
+EPARK_ARGS_SP0(S);   # the entry sp into the stdlib's anchor
+ESECURE_STD_FDS(S);  # a set-id start's closed fd 0 / 1 / 2 -> /dev/null
+
+# The enums' values first, then the globals' initializers
+var gvar_save_ti = GTI(S);
+_tl_enum_inits(S);
+EMIT_GVAR_INITS(S);
+STI(S, gvar_save_ti);
+
+_warn_undefined_prepass(S);
+
+# The top-level statements
+PARSE_PROG(S);
+_eb_end();   # the parse is over: what it holds is written, in source order
+var _pp_dbg = _read_env("CYRIUS_DEBUG_PHASES");
+if (_pp_dbg != 0) { if (load8(_pp_dbg) == 49) { syscall(SYS_WRITE, 2, "[phase] riscv64 PARSE_PROG done\n", 32); } }
+
+# The exit value: the last global, or what `fn main` returns when the program has one
+var lv = GLVAR(S);
+if (lv >= 0) { EVLOAD(S, lv); }
+if (L64(S + 0x18FCA0) == 0) {
+    var _main_found = _find_fn_by_name(S, "main", 4);
+    if (_main_found >= 0) {
+        var _main_off = L64(_fnt_offsets + _main_found * 8);
+        if (_main_off >= 0) { ECALLTO(S, _main_off); }
+    }
+}
+_cov_tail(S);     # the execution-coverage dump, the exit value kept (parse/cov.cyr)
+EEXIT(S);
+ESYSX_STUBS(S);   # the shared stubs of a syscall whose number is not a literal, after all code
+
+FIXUP(S);
+_capacity_warnings(S, 67108864, 1);
+EMITELF(S);
+_unp_run(S);      # the bodies pass 2 never parsed, read for their syntax (parse/fn/def.cyr)
+_write_out_all(_output_base, L64(S + 0x1903F8));
+syscall(SYS_EXIT, _had_error);

@@ -19,6 +19,8 @@ var _VERSION_STR_CYCC_WIN      = "cycc_win 6.8.0\n";
 var _VERSION_LEN_CYCC_WIN      = 15;
 var _VERSION_STR_CYCC_AARCH64  = "cycc_aarch64 6.8.0\n";
 var _VERSION_LEN_CYCC_AARCH64  = 19;
+var _VERSION_STR_CYCC_RISCV64  = "cycc_riscv64 6.8.0\n";
+var _VERSION_LEN_CYCC_RISCV64  = 19;
 
 # v5.11.25: bare-version string for cbt/cyrius.cyr's version-resolved
 # dispatcher. Compared against cyrius.cyml's `[package].cyrius` field

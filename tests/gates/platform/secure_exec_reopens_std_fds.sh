@@ -9,7 +9,7 @@
 # THE FIX. The landing reads AT_SECURE from the auxv on the entry stack and, only when it is set, opens
 # /dev/null on each closed std fd (write-only for 0, read-only for 1 and 2, as glibc does), or exits 127.
 # x86_64: src/backend/x86/secure_start.cyr, one copy of the bytes for `_x86_landing` and for cyrld's `_start`;
-# aarch64: ESECURE_STD_FDS, for the cross and the native driver. CHANGELOG [6.7.22]
+# aarch64 and riscv64: ESECURE_STD_FDS, for the cross and the native driver. CHANGELOG [6.7.22], [6.8.1]
 #
 # ROWS (Linux only; anything else is a named SKIP, exit 77)
 #   A   an ORDINARY start is as it was: the filed repro exits 3 with an empty file, and 2 with LOG LINE in
@@ -23,10 +23,13 @@
 #   C   aarch64, under qemu: tests/tcyr/crossos/secure_start_std_fds.tcyr, which forges the secure start (a
 #       set-id qemu is itself a glibc program: it reopens the fds before the guest runs). The native
 #       driver writes the cross driver's bytes
+#   R   riscv64, under qemu: the same file, the same way; a start that is not secure issues no syscall of its own
+#       and exits 0 when no exit value is set
 #   D   the code is in an executable only: not in an object;, shared; or kernel; output
 #   M   re-run here, each from a scratch copy of the tree: the x86 landing's call deleted -> B's repro is
 #       back to 2 and LOG LINE; cyrld's copy loop emptied -> the linked repro the same; the aarch64
-#       driver's call deleted -> C's file fails its five secure rows
+#       driver's call deleted -> C's file fails its five secure rows; the riscv64 driver's -> R's file does,
+#       and no executable holds the code
 #
 # HOW B IS SET-ID. First choice a private user namespace (the repro owned by its uid 0, mode 4755, on its
 # own tmpfs, run as its uid 1); else the repro set-gid to one of this user's supplementary groups, in the
@@ -35,6 +38,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. tests/gates/drivers.inc
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 G=secure_exec_reopens_std_fds
@@ -171,15 +175,37 @@ else
     skip "C — qemu-aarch64 not found"
 fi
 
+# ---- R: riscv64 ----------------------------------------------------------------------------------
+printf 'var x = 3;\nsyscall(60, x);\n' > "$D/rx3.cyr"
+printf 'struct P { a; b; }\n' > "$D/rx0.cyr"
+check "the riscv64 compiler builds" yes "$(build "$CC" src/main_riscv64.cyr "$D/ccr")"
+check "R a program that exits 3, and one that sets no exit value, build for riscv64" "yes yes" \
+    "$(build "$D/ccr" "$D/rx3.cyr" "$D/rx3") $(build "$D/ccr" "$D/rx0.cyr" "$D/rx0")"
+rforged() {   # rforged <compiler> <out> <label> <want>: the forged secure start, or the reason there is none yet
+    if drv_notyet main_riscv64 -; then drv_notyet_row "$3"; return; fi
+    check "$3: it builds" yes "$(build "$1" "$T" "$2")"
+    rc=0; timeout 120 qemu-riscv64 "$2" > "$2.out" 2>&1 || rc=$?
+    check "$3" "$4" "$rc $(tail -1 "$2.out")"
+}
+if command -v qemu-riscv64 > /dev/null 2>&1; then
+    for v in 3 0; do rc=0; qemu-riscv64 "$D/rx$v" || rc=$?; check "R riscv64: an ordinary start exits $v" $v "$rc"; done
+    check "R riscv64: an ordinary start adds no syscall" "exit " "$(trace qemu-riscv64 "$D/rx3")"
+    rforged "$D/ccr" "$D/tr" "R riscv64: every row of $T" "0 15 passed, 0 failed (15 total)"
+else
+    skip "R — qemu-riscv64 not found"
+fi
+
 # ---- D: executables only -------------------------------------------------------------------------
 # How many times the entry code's first instructions are in a file.
 X86=488b0424488d44c4104883c008488378f800
 A64=e90340f9ea4300914a0d098b
+RV=8332010013030101939232003303530083320300
 has() { od -An -v -tx1 "$2" | tr -d ' \n' | grep -o "$1" | wc -l | tr -d ' '; }
 check "D an x86_64 executable holds it once" 1 "$(has $X86 "$D/r")"
 check "D a cyrld-linked one once" 1 "$(has $X86 "$D/rld")"
 check "D an object; module does not" 0 "$(has $X86 "$D/ro.o")"
 check "D an aarch64 executable holds it once" 1 "$(build "$D/cca" "$REPRO" "$D/ra2" > /dev/null; has $A64 "$D/ra2")"
+check "D a riscv64 executable holds it once" 1 "$(has $RV "$D/rx3")"
 for m in shared kernel; do
     printf '%s;\nvar x = 1;\nfn f(): i64 { return x; }\n' $m > "$D/$m.cyr"
     check "D a $m; image builds" yes "$(build "$CC" "$D/$m.cyr" "$D/$m.x")"
@@ -198,6 +224,7 @@ mutate() {
 mutate "x86 landing" src/backend/x86/emit.cyr '/^        _x86_secure_start(S);/d'
 mutate "cyrld" programs/cyrld.cyr 's/^    while (sw < swords) {$/    while (sw < 0) {/'
 mutate "aarch64 driver" src/main_aarch64.cyr '/^ESECURE_STD_FDS(S);/d'
+mutate "riscv64 driver" src/main_riscv64.cyr '/^ESECURE_STD_FDS(S);/d'
 mbuild() { ( cd "$D/mt" && build "$CC" "$1" "$2" ); }
 check "M the mutant compiler builds" yes "$(mbuild src/main.cyr "$D/mcc")"
 check "M the mutant cyrld builds" yes "$(mbuild programs/cyrld.cyr "$D/mld")"
@@ -214,11 +241,17 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     rc=0; timeout 120 qemu-aarch64 "$D/mta" > "$D/mta.out" 2>&1 || rc=$?
     check "M aarch64 driver: the five secure rows fail" "5 10 passed, 5 failed (15 total)" "$rc $(tail -1 "$D/mta.out")"
 fi
+check "M the mutant riscv64 compiler builds, and a program with it" "yes yes" \
+    "$(mbuild src/main_riscv64.cyr "$D/mccr") $(build "$D/mccr" "$D/rx3.cyr" "$D/mrx3")"
+check "M riscv64 driver: the executable no longer holds the code" 0 "$(has $RV "$D/mrx3")"
+if command -v qemu-riscv64 > /dev/null 2>&1; then
+    rforged "$D/mccr" "$D/mtr" "M riscv64 driver: the five secure rows fail" "5 10 passed, 5 failed (15 total)"
+fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails row(s))"; exit 1; fi
 if [ "$skips" -ne 0 ]; then
     echo "SKIP: $G — some rows could not run (named above); every row that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS: $G — a set-id start's closed fd 0, 1 or 2 is /dev/null before the program runs (cycc, --pie, cyrld-linked; aarch64 under qemu), an ordinary start issues no syscall more, and each mutant reopens the hole"
+echo "PASS: $G — a set-id start's closed fd 0, 1 or 2 is /dev/null before the program runs (cycc, --pie, cyrld-linked; aarch64 and riscv64 under qemu), an ordinary start issues no syscall more, and each mutant reopens the hole$DRV_NOTYET_SAID"
 exit 0

@@ -137,6 +137,14 @@ row() {
     else
         _rc=0; ( cd "$_d" && env -i "$@" "$RUN" "$BIN" < "$_m.cyr" > "$T/o" 2> "$T/e" ) || _rc=$?
     fi
+    # a target whose backend stops at the fn the file holds (drv_notyet) still tells which slot's file was opened: the
+    # error quotes the fn. The other slot lacks the name an `undef` row calls.
+    if [ "$_e" != nofile ] && [ "$_rc" -ne 0 ] && drv_notyet "$LBL" "$T/e"; then
+        NYET=$((NYET + 1)); _fn=zz_from_chome
+        case "$_e $_m" in "ok mh"|"undef mc") _fn=zz_from_home ;; esac
+        if grep -q "^    fn $_fn()" "$T/e"; then _ok; else _bad "[$LBL] $_n: the file it opened does not define $_fn"; fi
+        return
+    fi
     case "$_e" in
         ok)
             if [ "$_rc" -ne 0 ] || [ ! -s "$T/o" ]; then
@@ -194,6 +202,7 @@ strict() {
 }
 
 NCOMP=0
+NYET=0
 while read -r LBL BIN RUN NATIVE; do
     NCOMP=$((NCOMP + 1))
     # precedence, both environ orders
@@ -254,6 +263,7 @@ while read -r LBL BIN RUN NATIVE; do
     strict drift_strict_pad9000 PAD="$P9000" CYRIUS_HOME="$B" CYRIUS_STRICT_PIN=1
     drift 0 mc drift_nowarn_split8k PAD="$(pad 8176)" CYRIUS_NO_WARN_PIN_DRIFT=1 CYRIUS_HOME="$B"
     drift 1 mc drift_nowarn_overlong CYRIUS_HOME="$B" CYRIUS_NO_WARN_PIN_DRIFT="1$(pad 299)"
+    if [ "$NYET" != 0 ]; then drv_notyet_row "[$LBL] $NYET rows' image (the slot is read off the line the error quotes)"; NYET=0; fi
 done < "$T/compilers"
 
 [ "$NCOMP" -ge 1 ] || _bad "no compiler ran (floor 1)"
@@ -264,5 +274,5 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL $G: $fail failed, $pass passed"
     exit 1
 fi
-echo "PASS $G: $pass rows over $NCOMP compilers [$(cut -d' ' -f1 "$T/compilers" | tr '\n' ' ')] — CYRIUS_HOME's slot before HOME's in both orders, empty = unset, no fall-through, the whole environ read (past 4 KB / 8 KB and across read boundaries), the 1984-B bound never truncated, pin drift once on either branch, its opt-out knobs read past 4 KB too"
+echo "PASS $G: $pass rows over $NCOMP compilers [$(cut -d' ' -f1 "$T/compilers" | tr '\n' ' ')] — CYRIUS_HOME's slot before HOME's in both orders, empty = unset, no fall-through, the whole environ read (past 4 KB / 8 KB and across read boundaries), the 1984-B bound never truncated, pin drift once on either branch, its opt-out knobs read past 4 KB too$DRV_NOTYET_SAID"
 exit 0
