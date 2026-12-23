@@ -52,7 +52,7 @@
 # mutant: warnings_lost tests/gates/drivers.inc drv_wrote "$0 !~ lib' \"$4\"" => "0' \"$4\"" -> "H8 "
 # mutant: no_teardown tests/gates/codegen/simd_iv_ops_every_target.sh - "trap '_wine_down \"$WP\"; rm -rf \"$T\"' EXIT" => "trap 'rm -rf \"$T\"' EXIT" -> "W tests/gates/codegen/simd_iv_ops_every_target.sh"
 # mutant: driver_not_documented README.md - "  main_riscv64.cyr " => "  the riscv64 one  " -> "D1 README.md"
-# mutant: backend_file_not_documented docs/architecture/cyrius.md - "| `emit`, `jump`, `fixup`, `syscalls` (the system call translation) |" => "| `syscalls` (the system call translation) |" -> "D3 docs/architecture/cyrius.md"
+# mutant: backend_file_not_documented docs/architecture/cyrius.md - "| `emit`, `jump`, `fixup`, `syscalls` (the system call routing). No float" => "| `syscalls` (the system call routing). No float" -> "D3 docs/architecture/cyrius.md"
 # mutant: missing_emulator_is_red tests/gates/codegen/frame_before_parameters.sh - "    rc=0; drv_emit \"$d\" \"$T\" || rc=$?\n" => "    drv_emit \"$d\" \"$T\" || { bad \"build: $l: $DRV_WHY\"; continue; }\n    rc=0\n" -> "S2 tests/gates/codegen/frame_before_parameters.sh:"
 # CHANGELOG [6.8.1]
 set -u
