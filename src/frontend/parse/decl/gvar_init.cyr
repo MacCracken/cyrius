@@ -1,5 +1,6 @@
-# PARSER — decl: enum-named global initializers in the image (`_gvk_*`, `_spc_*`), the global initializer checks
-# (`_gvs_*`, `_gvi_*`), the typed-pointer warnings (`_tp_*`) and EMIT_GVAR_INITS.
+# PARSER — decl: enum-named global initializers in the image (`_gvk_*`; the float and literal folders they call are in
+# const_float.cyr and const_lit.cyr), the global initializer checks (`_gvs_*`, `_gvi_*`), the typed-pointer warnings
+# (`_tp_*`) and EMIT_GVAR_INITS.
 # ================================================================
 # Split from parse/decl.cyr at 6.7.18, unchanged; parse.cyr includes parse/decl/ in source order. CHANGELOG [6.7.18]
 
@@ -219,111 +220,9 @@ fn _gvk_sup1(S, g, k, vi): i64 {
     S64(a, L64(a) | ((1 << k) << 40));
     return 0;
 }
-# A float scalar's float literal, optionally negated, then `;` (`_gai_ok` 1): the bits the replayed store writes —
-# binary64 for an `f64` global or an untyped `var K = 1.5;`, binary32 zero-extended for an `f32` (_f32_init_round
-# rounds, _gai_f32 gives the same bits). The integer folder above refused the literal, so an x86 `kernel;` build left
-# `var G: f64 = 1.5;` to its late replay and the program read 0 (issues/2026-10-08-kernel-float-global-init-not-
-# baked.md). `sti` = the entry's `var`, `ti` its initializer. CHANGELOG [6.7.14]
-fn _gvk_flt(S, sti, vi, ti): i64 {
-    _gai_ok = 0;
-    _gvk_fmix = 0;
-    var t = GVTYPE(S, vi);
-    if (t != F64_TYID) { if (t != F32_TYID) { if (TOKTYP(S, sti + 2) != 4) { return 0; } } }
-    var lt = ti;
-    var neg = 0;
-    if (TOKTYP(S, lt) == 7) { neg = 1; lt = lt + 1; }
-    if (TOKTYP(S, lt) != 61 || TOKTYP(S, lt + 1) != 5) { return _gvk_fx(S, t, ti); }   # 6.7.15
-    _gai_ok = 1;
-    var fk = 1;
-    if (t == F32_TYID) { fk = 2; }
-    return _flit_k(TOKVAL(S, lt), neg, fk);   # 6.7.23 (D3): an f32's rounded once
-}
-# ⛔ 6.7.15 — AND A CONSTANT F64 EXPRESSION (issues/2026-10-16-kernel-float-global-constant-not-a-literal-left-
-# late.md): an f64 const (`var G: f64 = CF;`), a parenthesized literal (`= (1.5)`) and f64 arithmetic of them
-# (`= 1.5 + 1.0`, `= -CF`, `= CF * 2.0`) are constants 6.7.2's const evaluator computes as binary64 bits, but only
-# the bare literal was baked: the rest stayed a replayed store, which an x86 `kernel;` build runs after its program
-# (it read 0, warned "use a constant"). The initializer is evaluated at the TOP context, quietly (_ce_top_quiet),
-# when its tokens to the `;` are only float literals, f64 consts (the names the replay reads as those consts, none
-# another file's private one), `( )`, `+ - * /` and unary `-` (_gvk_fscan) — so a call, a variable, an integer or
-# an enum operand (whose mix the replay warns about) never reach the evaluator. A NaN result (its bits are the
-# target's) is refused by the evaluator, quietly, and left to the replay. Baked as the literal is: binary64, or an
-# `f32` global's binary32 rounding (_gai_f32), and dropped from the replay by _gvk_quiet. CHANGELOG [6.7.15]
-fn _gvk_fx(S, t, ti): i64 {
-    if (_gvk_fscan(S, ti) == 0) { return 0; }
-    var o: i64[3];
-    var v = _ce_top_quiet(S, ti, &o);
-    if (load64(&o + 8) != 0) { return 0; }
-    var k = load64(&o);
-    if (k != 1) { if (k != 5) { return 0; } }   # 6.7.23: 5 an f32
-    if (TOKTYP(S, load64(&o + 16)) != 5) { return 0; }
-    _gai_ok = 1;
-    if (t == F32_TYID) { return _ce_slot(v, k, 5, _ce_b32); }
-    if (t == F64_TYID) { return _ce_slot(v, k, 1, 0 - 1); }
-    return v;
-}
-# ⛔ 6.7.16 — AND AN INTEGER OR ENUM OPERAND (the user's decision D15 (a), 2026-10-19; issues/2026-10-18-kernel-float-
-# global-mixed-int-operand-left-late.md). `var M: f64 = 1.5 + 1;` and `= 1.5 * E.A` were left to the replay, because
-# the scan took float literals and f64 consts only: an x86 `kernel;` build read 0 (and named them late), an earlier
-# initializer's read saw 0 and a call in one that wrote M was reset. The scan now also takes an integer literal, an
-# integer const and an enum constant, bare or qualified (`E.A`: a name, `.`, a member of that enum; `_gvk_fname`),
-# and the evaluator computes the mix as the run-time arithmetic does — the LEFT operand's kind picks f64 and the
-# integer is its raw bits (`_ce_binop`) — so an f64 result is baked. An integer left operand (`1 + 1.5`: integer
-# arithmetic on the float's bits) is no f64 result and stays with the replay, as does a NaN. The replay's warning about
-# the mix is kept: such an entry (`_gvk_mw`) is parsed once more, its code taken back (_gvi_baked). CHANGELOG [6.7.16]
-var _gvk_fmix = 0;   # the scan met an integer operand
-var _gvk_mw = 0;     # per deferred entry: 1 = a baked float with an integer operand (its replay warns)
-fn _gvk_fscan(S, ti): i64 {
-    _gvk_fmix = 0;
-    var k = ti;
-    var n = 0;
-    while (TOKTYP(S, k) != 5) {
-        if (k >= GTCNT(S)) { return 0; }
-        var t = TOKTYP(S, k);
-        if (t == 2) {
-            var w = _gvk_fname(S, k);
-            if (w == 0) { return 0; }
-            n = n + 1;
-            k = k + w - 1;
-        } elif (t == 61) { n = n + 1; }
-        elif (t == 1) { n = n + 1; _gvk_fmix = 1; }   # 6.7.16: an integer literal
-        elif (t < 6 || t > 11) { return 0; }   # + - * / ( )
-        k = k + 1;
-    }
-    return n;
-}
-# The operand at token `k`, as the replay reads it — its token count, 0 = not one the bake takes: an f64 const, or
-# (6.7.16) an integer const (1), a qualified enum constant (`E.A`, 3: _gvk_fqual) or a bare one (1: _gvk_fenum); not
-# another file's private name, not a call, not a field.
-fn _gvk_fname(S, k): i64 {
-    var nt = TOKTYP(S, k + 1);
-    if (nt == 10) { return 0; }   # a call
-    if (nt == 41) { return _gvk_fqual(S, k); }
-    if (_gvk_name_ok(S, k) == 0) { return 0; }
-    var ci = _cst_find_at(S, TOKVAL(S, k), k);
-    if (ci < 0) { return _gvk_fenum(S, k); }
-    var ck = _cst_kind_peek(S, ci);
-    if (ck != 0) { if (ck != 1) { if (ck != 5) { return 0; } } }
-    if (_findvar_at(S, TOKVAL(S, k), k) != L64(_cst_tab + ci * 64 + 24)) { return 0; }
-    if (ck == 0) { _gvk_fmix = 1; }
-    return 1;
-}
-# A bare enum constant: the global the name resolves to (as the replay's read) is one.
-fn _gvk_fenum(S, k): i64 {
-    var vi = _findvar_at(S, TOKVAL(S, k), k);
-    if (vi < 0) { return 0; }
-    if (GVECP(S, vi) != 1) { return 0; }
-    if (GVENUMID(S, vi) <= 0) { return 0; }
-    _gvk_fmix = 1;
-    return 1;
-}
-# `E.A`: E no variable, A a constant of the enum named E (_enum_qual_resolve's first answer, quietly).
-fn _gvk_fqual(S, k): i64 {
-    if (TOKTYP(S, k + 2) != 2) { return 0; }
-    if (_ce_is_var(S, TOKVAL(S, k)) == 1) { return 0; }
-    if (_enum_variant_in(S, TOKVAL(S, k), TOKVAL(S, k + 2)) < 0) { return 0; }
-    _gvk_fmix = 1;
-    return 3;
-}
+# A float global's constant initializer (`_gvk_flt` .. `_gvk_fqual`) in its old place; cyrlint includes it too.
+# CHANGELOG [6.8.1]
+include "src/frontend/parse/decl/const_float.cyr"
 
 # ⛔ 6.7.14 — A BAKED SCALAR IS NOT REPLAYED WHERE ITS STORE WROTE WHAT THE SLOT ALREADY HOLDS (issues/2026-10-08-const-
 # init-redundant-store-and-unfolded-const-operand.md item 1; the user's decision D11 (b), 2026-10-16). `var X = C;`,
@@ -464,138 +363,9 @@ fn _spc_try(S, gi, idx, sid): i64 {
     store64(_gvs_b + gi * 8, _gvs_snap(b));   # 6.7.15: its bytes, for a later literal's compare (_gvs_quiet)
     return 0;
 }
-# One walk (`d` = 0: check only); 1 = every leaf folded and the list ends at its `}`.
-fn _spc_walk(S, sid, d): i64 {
-    _spc_ti = GTI(S);
-    _spc_ok = 1;
-    if (_spc_named(S) == 1) { _spc_nfields(S, sid - 1, d); }
-    else { _spc_fields(S, sid - 1, 0, d); }
-    if (_spc_ok == 0) { return 0; }
-    if (TOKTYP(S, _spc_ti) != _spc_cl) { return 0; }
-    return 1;
-}
-# A named-field list (`name: value`, any order — _STRUCT_INIT_BODY's test): each leaf at its field's FIELDOFF, as the
-# replay stores it. Not baked: a nested struct field (the replay refuses it in this form), an unknown or repeated name,
-# a field left out — the replay reports those. A `kernel;` build's named literal was left to the late replay, so its
-# program read zeros where the positional form read the values. CHANGELOG [6.7.14]
-fn _spc_named(S): i64 {
-    if (TOKTYP(S, _spc_ti) != 2) { return 0; }
-    if (TOKTYP(S, _spc_ti + 1) != 49) { return 0; }
-    return 1;
-}
-fn _spc_nfields(S, si, d): i64 {
-    if (ISUNION(S, si) == 1) { _spc_ok = 0; return 0; }
-    var fc = GETFCOUNT(S, si);
-    var seen[32];   # 6.7.22: a bit for each field (parse/decl/struct_lit.cyr `_fset_add`)
-    _fset_clear(&seen);
-    while (_spc_named(S) == 1) {
-        var fi = _spc_fidx(S, si, fc, TOKVAL(S, _spc_ti));
-        if (fi < 0) { _spc_ok = 0; return 0; }
-        if (_fset_add(&seen, fi) == 1) { _spc_ok = 0; return 0; }
-        if (_spi_is_nested(S, GETFTYPE(S, si, fi)) == 1) { _spc_ok = 0; return 0; }
-        _spc_ti = _spc_ti + 2;
-        _spc_leaf(S, si, fi, FIELDOFF(S, si, fi), d);
-        if (_spc_ok == 0) { return 0; }
-    }
-    var k = 0;
-    while (k < fc) {   # 6.7.22: one of no size may be left out (`_sl_named_left`)
-        if (_fset_has(&seen, k) == 0) { if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; } }
-        k = k + 1;
-    }
-    return 0;
-}
-# The field of struct `si` named by the string at `noff`, or -1.
-fn _spc_fidx(S, si, fc, noff): i64 {
-    var fi = 0;
-    while (fi < fc) {
-        if (STREQTOK(S, GETFNAME(S, si, fi), noff) == 1) { return fi; }
-        fi = fi + 1;
-    }
-    return 0 - 1;
-}
-# ⛔ 6.7.22 — A FIELD OF NO SIZE IS STEPPED, AS THE REPLAY STEPS IT (`_spi_zskip`). An empty struct's field, `e: E` or `e:
-# E[3]`, left the whole literal to the replay, which an x86 `kernel;` build runs after its program: `S { 5, 6 }` read 0
-# there. A value of E's own given for it (`S { 5, e0, 6 }`) is a name, no constant, and is the replay's as before.
-# CHANGELOG [6.7.22]
-fn _spc_fields(S, si, base, d): i64 {
-    if (ISUNION(S, si) == 1) { _spc_ok = 0; return 0; }
-    var fc = GETFCOUNT(S, si);
-    var fi = 0;
-    while (fi < fc) {
-        if (_spc_ok == 0) { return 0; }
-        var ft = GETFTYPE(S, si, fi);
-        var off = base + FIELDOFF(S, si, fi);
-        if (_spi_is_nested(S, ft) == 1) {
-            if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }   # 6.7.22: no bytes and no element (below)
-            if (_dyn_is(S, ft) == 1) { _spc_ok = 0; return 0; }   # 6.7.8 (V8): never baked; the replay refuses it
-            if (_eu_is(S, ft) == 1) { _spc_ok = 0; return 0; }    # 6.7.23: an inline enum's fields, the same
-            _spc_fields(S, ft - 1, off, d);
-        } elif (IS_ARR_FIELD(ft) == 1) { _spc_arr(S, ft, off, d); }   # 6.7.22
-        else { _spc_leaf(S, si, fi, off, d); }
-        fi = fi + 1;
-    }
-    return 0;
-}
-fn _spc_leaf(S, si, fi, off, d): i64 {
-    var ft = GETFTYPE(S, si, fi);
-    if (ft > 0 || ft < 0 - 8) { _spc_ok = 0; return 0; }   # Str (> 0), u128 / Vec (< -8), a named array (6.7.22)
-    var tm = 31;   # 6.7.7: a tuple literal's last element ends at its `)`
-    if (_spc_cl == 11) { if (fi == GETFCOUNT(S, si) - 1) { tm = 11; } }
-    var v = _spc_val(S, GFFK(S, si, fi), tm);
-    if (_spc_ok == 1) { if (d != 0) { _gai_put(d + off, FIELDSZ(S, ft), v); } }
-    return 0;
-}
-# An array field's N elements at `off`, at its stride (6.7.22): a struct's as a nested struct field's.
-fn _spc_arr(S, ft, off, d): i64 {
-    if (ARR_SID(ft) > 0) { return _spc_arr_s(S, ft, off, d); }
-    var w = _ek_w(ARR_ED(ft));
-    var k = _ek_fk(ARR_ED(ft)) & 15;
-    var n = ARR_N(ft);
-    var i = 0;
-    while (i < n) {
-        var v = _spc_val(S, k, 31);
-        if (_spc_ok == 0) { return 0; }
-        if (d != 0) { _gai_put(d + off + i * w, w, v); }
-        i = i + 1;
-    }
-    return 0;
-}
-fn _spc_arr_s(S, ft, off, d): i64 {
-    var es = ARR_SID(ft);
-    var w = STRUCTSZ(S, es - 1);
-    var n = ARR_N(ft);
-    var i = 0;
-    if (w == 0) { return 0; }   # no bytes and no element, whatever N is
-    while (i < n) {
-        _spc_fields(S, es - 1, off + i * w, d);
-        if (_spc_ok == 0) { return 0; }
-        i = i + 1;
-    }
-    return 0;
-}
-# The constant at `_spc_ti` for a leaf of float kind `k` (0 an integer or a bool), ended by a `,`, the literal's `}` or
-# token `tm`; its separator stepped. `_spc_ok` 0 when it is none.
-fn _spc_val(S, k, tm): i64 {
-    var ti = _spc_ti;
-    var v = 0;
-    _gai_ok = 0;
-    # An f32 field holds binary32 bits (the replayed store rounds, _f32_init_round): an x86
-    # kernel runs that store after its program, so it read 1.5's binary64 bits (0.0). CHANGELOG [6.7.10]
-    if (k != 0) { v = _gai_flit(S, ti, k); }
-    if (_gai_ok == 1) {
-        ti = ti + 1;
-        if (TOKTYP(S, ti - 1) == 7) { ti = ti + 1; }
-    } else {
-        _cf_enum = 1;
-        v = _CF_TRY(S, ti, tm);
-        _cf_enum = 0;
-        if (_cf_ok == 0) { _spc_ok = 0; return 0; }
-        ti = _cf_ti;
-    }
-    if (TOKTYP(S, ti) == 31) { ti = ti + 1; }
-    _spc_ti = ti;
-    return v;
-}
+# The walk of a literal of constants (`_spc_walk` .. `_spc_val`) in its old place; cyrlint includes it too.
+# CHANGELOG [6.8.1]
+include "src/frontend/parse/decl/const_lit.cyr"
 
 # ⛔ 6.7.15 — A BAKED STRUCT LITERAL IS NOT STORED AGAIN AT STARTUP (issues/2026-10-16-zone-struct-literal-baked-and-
 # stored.md). `var p = P { 1, 2 };`, its named form and a tuple literal `(1, 2)` put their bytes in the image

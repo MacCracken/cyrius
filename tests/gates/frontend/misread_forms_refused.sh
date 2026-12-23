@@ -112,10 +112,10 @@
 # mutant: tool_dotted_name_ends cbt/srcscan.cyr _src_mod_item "while (q < w.len && load8(b + q) == 46) {" => "while (0 == 1) {" -> "MH "
 # mutant: zero_size_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "" -> "ZT "
 # mutant: nothing_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "return 0;" -> "Z1 "
-# mutant: empty_field_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_fields "if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }" => "if (_fld_zsz(S, ft) == 1) { _spc_ok = 0; return 0; }" -> "ZK2"
-# mutant: zero_size_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_nfields "if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; }" => "_spc_ok = 0;" -> "ZK1"
+# mutant: empty_field_unbaked src/frontend/parse/decl/const_lit.cyr _spc_fields "if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }" => "if (_fld_zsz(S, ft) == 1) { _spc_ok = 0; return 0; }" -> "ZK2"
+# mutant: zero_size_unbaked src/frontend/parse/decl/const_lit.cyr _spc_nfields "if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; }" => "_spc_ok = 0;" -> "ZK1"
 # mutant: field_bits_wrap src/frontend/parse/decl/struct_lit.cyr _fset_has "if ((load8(b + (k >> 3)) & (1 << (k & 7))) != 0) { return 1; }" => "if ((load64(b) & (1 << (k & 63))) != 0) { return 1; }" -> "Z7 "
-# mutant: wide_literal_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_nfields "if (fi < 0) { _spc_ok = 0; return 0; }" => "if (fi < 0 || fi > 62) { _spc_ok = 0; return 0; }" -> "ZK4"
+# mutant: wide_literal_unbaked src/frontend/parse/decl/const_lit.cyr _spc_nfields "if (fi < 0) { _spc_ok = 0; return 0; }" => "if (fi < 0 || fi > 62) { _spc_ok = 0; return 0; }" -> "ZK4"
 set -u
 G=misread_forms_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -11,6 +11,7 @@ include "lib/str.cyr"
 include "lib/args.cyr"
 include "lib/fs.cyr"                     # is_symlink — the nearest-manifest probe (6.7.20)
 include "src/frontend/lex/attr.cyr"    # LEXATTRWORD — the lexer's own `#` attribute list
+include "programs/lint/init_order.cyr"   # the init-order rule's judgement, on the compiler's own folders (6.8.1)
 
 var _warnings = 0;
 var _errors = 0;
@@ -2451,9 +2452,9 @@ fn lint_file(buf, total): i64 {
 #
 # v5.7.32 (mabda surfacing): cyrius initializes top-level
 # `var X = expr;` declarations in source declaration order. If
-# `expr` references a constant declared LATER in the same file,
-# the reference resolves to 0 (default zero-init) at the time X
-# is evaluated. No warning, no error.
+# `expr` reads a global declared LATER in the same file whose own
+# initializer runs at startup, it reads 0 (default zero-init). No
+# warning, no error.
 #
 # Mabda v3 Step 4f.ii hit this on hardware-iter work and burned
 # 30+ minutes on a "wedged GPU" misdiagnosis before a CPU
@@ -2466,6 +2467,12 @@ fn lint_file(buf, total): i64 {
 # Pass 2 walks every `var X = expr;` initializer, scans the expr
 # for identifier tokens, and warns if an IDENT was declared at a
 # line LATER than X (silent zero at init time).
+#
+# Not every such reference is a zero: a later global EMITTED AS DATA
+# (a constant initializer) already holds its value, and a use of its
+# ADDRESS (`&Y`; an inline struct's name in a `*S` slot) does not
+# depend on when it is set. `_iu_silent` (programs/lint/init_order.cyr)
+# answers both, with the compiler's own folders. CHANGELOG [6.8.1]
 #
 # Scope deliberately narrow: only `var → var` references. fns,
 # enums, and structs are forward-ref-safe (fn addresses fixed at
@@ -2718,7 +2725,7 @@ fn _gio_scan_init(buf, p, total, lineno, self_off, do_warn): i64 {
         }
         elif (_is_id_start(c) == 1) {
             var id_e = _scan_id_end(buf, p, total);
-            if (do_warn == 1) { _gio_check_ref(buf, p, id_e - p, lineno, self_off); }
+            if (do_warn == 1) { _gio_check_ref(buf, total, p, id_e - p, lineno, self_off); }
             p = id_e;
         }
         else { p = p + 1; }
@@ -2731,13 +2738,15 @@ fn _gio_scan_init(buf, p, total, lineno, self_off, do_warn): i64 {
 # being initialized (whose name is at self_off). v6.6.5, review round 3: compared by
 # OFFSET, not line — `var A = 1 + B; var B = g();` on ONE line reads B as 0 (measured:
 # exit 1) and a line compare saw two equal lines and stayed silent.
-fn _gio_check_ref(buf, at, len, lineno, self_off): i64 {
+fn _gio_check_ref(buf, total, at, len, lineno, self_off): i64 {
     var i = 0;
     while (i < _gio_n) {
         if (load64(_gio_off + i * 8) > self_off) {
             if (_eq_substr(buf, load64(_gio_off + i * 8), load64(_gio_len + i * 8), at, len) == 1) {
-                _gio_warn(buf, lineno, i);
-                return 1;   # one warn per reference
+                if (_iu_silent(buf, total, at, self_off, load64(_gio_off + i * 8)) == 0) {
+                    _gio_warn(buf, lineno, i);
+                    return 1;   # one warn per reference
+                }
             }
         }
         i = i + 1;
@@ -2817,7 +2826,7 @@ fn _gio_brace_decls(buf, pos, eol, total, lineno, pass, d, in_str): i64 {
     return 0;
 }
 
-fn lint_globals_init_order(buf, total): i64 {
+fn lint_globals_init_order(buf, total, path): i64 {
     if (_gio_off == 0) {
         _gio_off  = alloc(2048);   # 256 × 8B
         _gio_len  = alloc(2048);
@@ -2825,6 +2834,8 @@ fn lint_globals_init_order(buf, total): i64 {
         if (_gio_off == 0 || _gio_len == 0 || _gio_line == 0) { return _dp_oom(); }
     }
     _gio_n = 0;
+    _iu_ready = 0;   # its tokens and tables are built at the file's first forward reference
+    _iu_path = path;
     # Pass 1 collects every top-level `var IDENT` (name, line); pass 2 scans each
     # initializer and warns on a name declared later in the file (silent zero at
     # init). "Top level" = brace depth 0 AND not inside a multi-line string, both
@@ -2906,7 +2917,7 @@ fn _lint_one(path, strict, exit_with_count): i64 {
 
     lint_file(buf, n);
     lint_deferrals(buf, n);
-    lint_globals_init_order(buf, n);
+    lint_globals_init_order(buf, n, path);
     lint_error_enum_namespace(buf, n, path);
 
     # Deferral summary goes to STDERR (with its per-line notes), and BEFORE the
