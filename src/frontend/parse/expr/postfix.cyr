@@ -170,11 +170,13 @@ fn _IFS_K(t): i64 {
 # written from `beg` (the receiver's first token; -1 for a free call). CHANGELOG [6.7.16]
 fn _call_fld_err(S, fi, noff, beg): i64 {
     if (fi >= 0) { if (GFRS(S, fi) == MULTIRET_SID) { return _mret_fld_err(S, fi, noff, beg); } }
+    _refuse_in_sync(S);   # 6.8.1: the chain is stepped to the statement's `;`, so the next statement is not
     _err_ident_fn(S, "cannot take a field of the result of ", noff, fi, ": it does not return a struct", 0 - 1);
     return 0;
 }
 fn _mret_fld_err(S, fi, noff, beg): i64 {
     if (_panic == 1) { return 0; }
+    _refuse_in_sync(S);   # 6.8.1
     if (_derr_seen(GTI(S), "_mret_fld_err", fi * 31 + noff, 1) == 1) { return 0; }   # 6.7.15: once per site
     _ew("error:", 6);
     _err_head(S);
