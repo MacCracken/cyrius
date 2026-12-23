@@ -725,15 +725,15 @@ fn _si_bench_fn(b, p, e, fs, own: *Own, done): i64 {
     return 0;
 }
 
-# A bench row is a `.._row(all, "name", &fn` or a `bench_new("name")` with the timed `&fn` after it.
+# A bench row is a `.._row(all, ..)` or a `bench_run..(..)` with a `&fn` inside its parentheses, however its name is
+# spelled. One handed the fn as a value (`bc_row(all, name, fp, n, want)`) is a helper's, whose callers are the rows.
 fn _si_bench(): i64 {
     var ns = hc_glob_names(_si_at(hc_s("benches")), ".bcyr");
     var rows = 0;
     var i = 0;
     while (i < vec_len(ns)) {
-        var raw = _si_read(hc_join2(hc_s("benches"), vec_get(ns, i)));
+        var code = _si_code(_si_read(hc_join2(hc_s("benches"), vec_get(ns, i))));
         i = i + 1;
-        var code = _si_code(raw);
         var b = hc_d(code);
         var n = hc_n(code);
         var own: *Own = _si_declared(code);
@@ -750,16 +750,20 @@ fn _si_bench(): i64 {
         while (p < n) {
             if (_src_ident_char(load8(b + p)) == 0) { p = p + 1; continue; }
             var e = _src_ident_end(b, p, n);
-            var k = 0;
-            if (hc_at_str(raw, e - 4, hc_s("_row(all, \"")) == 1) { k = 1; }
-            if (hc_at_str(raw, p, hc_s("bench_new(\"")) == 1) { k = 1; }
+            var k = hc_at_str(code, e - 4, hc_s("_row(all, "));
+            if (e < n && hc_at_str(code, p, hc_s("bench_run")) == 1) { if (load8(b + e) == 40) { k = 1; } }
             p = e;
             if (k == 0) { continue; }
-            var q = hc_findb(code, 38, p);
-            if (q < 0) { break; }
+            var end = _src_skip_parens(b, e, n);
+            var q = hc_findb(code, 38, e);
+            if (q < 0 || q >= end) { continue; }
             rows = rows + 1;
             _si_nfile = _si_nfile + 1;
-            _si_bench_fn(b, q + 1, _src_ident_end(b, q + 1, n), fs, own, _src_ids_new(0));
+            var done = _src_ids_new(0);
+            while (q >= 0 && q < end) {
+                _si_bench_fn(b, q + 1, _src_ident_end(b, q + 1, n), fs, own, done);
+                q = hc_findb(code, 38, q + 1);
+            }
         }
     }
     return rows;

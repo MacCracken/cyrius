@@ -151,10 +151,15 @@ fn f(): i64 { return beta_open(0); }
 == benches/b.bcyr
 fn bw_one(): i64 { return alpha_one(1); }
 fn bw_two(): i64 { return bw_one() + beta_open(0); }
+fn bw_three(): i64 { return alpha_load(0); }
+fn _row(all, name, fp, n): i64 { return bc_row(all, name, fp, n); }
 fn main(): i64 {
     bc_row(all, "one", &bw_one, 10);
     bc_row(all, "two", &bw_two, 10);
+    _row(all, _name(k), &bw_three, 10);
     var b = bench_new("three");
     bench_run(b, &bw_one, 10);
+    b = bench_new(_name(k));
+    bench_run_batch(b, &bw_two, 10, 5);
     return 0;
 }

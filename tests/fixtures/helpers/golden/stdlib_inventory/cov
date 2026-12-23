@@ -10,14 +10,14 @@ rc=0
 ## core
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `alpha` * | 55 | 5 | 5/5 | 1 | 1 | - | 1 | 1 | 2 | alpha_fill | 3 | 1/5 | 1 + peer, file |
+| `alpha` * | 55 | 5 | 5/5 | 1 | 1 | - | 1 | 1 | 2 | alpha_fill | 5 | 1/5 | 1 + peer, file |
 | `unicode/gamma` | 1 | - | - | - | 1 | - | - | - | - | - | - | - | - |
 
 ## rest
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `beta` | 14 | 8 | 1/8 | - | - | 1 | - | - | 2 | alpha_other | 1 | - | 5 |
-| `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 2 | - | 1 | - | 1 + kernel |
+| `beta` | 14 | 8 | 1/8 | - | - | 1 | - | - | 2 | alpha_other | 2 | - | 5 |
+| `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 2 | - | 2 | - | 1 + kernel |
 
 ## ladders
 | at | fn | names | a third architecture compiles | then |
@@ -28,5 +28,5 @@ rc=0
 | `lib/alpha.cyr:34` | `alpha_kind` | x86 | aarch64's arm | `}` |
 | `lib/alpha.cyr:42` | `alpha_width` | x86, aarch64 | its own arm | `}` |
 
-stdlib_inventory: 4 modules in 2 families, 3 bench rows read
+stdlib_inventory: 4 modules in 2 families, 5 bench rows read
 --- stderr

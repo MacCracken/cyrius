@@ -299,7 +299,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `fmt` | 583 | 14 | 9/14 | 9 | 7 | 24 | 15 | - | 41 | - | 6 | - | 9 |
 | `regex` | 1278 | 14 | 13/14 | - | - | - | - | - | 13 | - | 6 | - | 5 + peer |
 | `str` | 1065 | 76 | 64/76 | 14 | 6 | 42 | 28 | - | 161 | str_coerce | 24 | - | 14 + peer |
-| `string` | 779 | 17 | 17/17 | 46 | 11 | 47 | 46 | - | 358 | string, string_memmove | 34 | 3/5 | 7 |
+| `string` | 779 | 17 | 17/17 | 46 | 11 | 47 | 46 | - | 358 | string, string_memmove | 35 | 3/5 | 7 |
 | `unicode/_cased_data` | 18 | - | - | - | - | - | - | - | - | - | - | - | - |
 | `unicode/_casefold_data` | 31 | - | - | - | - | - | - | - | - | - | - | - | - |
 | `unicode/_categories_data` | 16 | - | - | - | - | - | - | - | - | - | - | - | - |

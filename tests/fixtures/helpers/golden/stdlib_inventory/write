@@ -1,6 +1,6 @@
 rc=0
 --- stdout
-stdlib_inventory: 4 modules in 2 families, 3 bench rows read
+stdlib_inventory: 4 modules in 2 families, 5 bench rows read
 --- stderr
 --- stdlib-review.md
 # A review
@@ -25,14 +25,14 @@ Prose between the blocks stays.
 <!-- inventory: core -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `alpha` * | 55 | 5 | 2/5 | 1 | 1 | - | 1 | 1 | 2 | alpha_fill | 3 | 1/5 | 1 + peer, file |
+| `alpha` * | 55 | 5 | 2/5 | 1 | 1 | - | 1 | 1 | 2 | alpha_fill | 5 | 1/5 | 1 + peer, file |
 | `unicode/gamma` | 1 | - | - | - | 1 | - | - | - | - | - | - | - | - |
 <!-- /inventory -->
 <!-- inventory: rest -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `beta` | 14 | 8 | 1/8 | - | - | 1 | - | - | 2 | alpha_other | 1 | - | 5 |
-| `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 2 | - | 1 | - | 1 + kernel |
+| `beta` | 14 | 8 | 1/8 | - | - | 1 | - | - | 2 | alpha_other | 2 | - | 5 |
+| `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 2 | - | 2 | - | 1 + kernel |
 <!-- /inventory -->
 <!-- inventory: ladders -->
 | at | fn | names | a third architecture compiles | then |
