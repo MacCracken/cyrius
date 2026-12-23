@@ -3,7 +3,7 @@
 # what it DOES, not just that it happened.
 #
 # WHAT THIS PINS. A consumer's own `var SYS_FOO = <x86_64 number>` shadows the stdlib's
-# arch-aware definition (lib/syscalls.cyr -> syscalls_x86_64_linux.cyr /
+# arch-aware definition (lib/syscalls.cyr -> syscalls_x86_64_linux.cyr / syscalls_riscv64_linux.cyr /
 # syscalls_aarch64_linux.cyr). On x86 the two agree and nothing happens. Everywhere else the
 # consumer's value WINS and the emitted svc issues A DIFFERENT, VALID SYSCALL — the build
 # succeeds and the wrong call is made silently. MEASURED under qemu on the two live instances

@@ -1415,7 +1415,7 @@ fn _esx_poll_trap(S): i64 {
 # x86-macOS and ELF-aarch64. lib/chrono.cyr's sleep_ms (poll) stays the portable spelling.
 # v6.5.51 — the generated x86_64 <-> aarch64 syscall correspondence, used by the
 # raw-literal diagnostic in parse/expr/callee.cyr. Included HERE rather than in the shared
-# frontend so the ~225 rows cost nothing on the x86/PE/cx forks, which carry
+# frontend so the ~225 rows cost nothing on the x86/PE/cx/riscv64 forks, which carry
 # `return 0;` stubs instead.
 include "src/common/syscall_xlat.cyr"
 

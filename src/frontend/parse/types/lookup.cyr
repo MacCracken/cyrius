@@ -451,7 +451,8 @@ fn _dupval_warn(S, noff): i64 {
     _ew("' redefined with conflicting value (last definition wins)\n", 58);
     # v6.5.50 — a `SYS_*` redefinition is not a cosmetic name collision, and the
     # generic wording above hides that. The stdlib's syscall numbers are ARCH-AWARE
-    # (lib/syscalls.cyr -> syscalls_x86_64_linux.cyr / syscalls_aarch64_linux.cyr);
+    # (lib/syscalls.cyr -> syscalls_x86_64_linux.cyr / syscalls_aarch64_linux.cyr /
+    # syscalls_riscv64_linux.cyr);
     # a consumer's own `var SYS_FOO = <x86_64 number>` agrees on x86 and WINS
     # everywhere else, so the emitted svc issues a different, valid syscall and the
     # build succeeds. MEASURED under qemu on the two live instances found at v6.5.37:
