@@ -1,0 +1,183 @@
+# sankoch_outlives_an_alloc_scope.tcyr — the folded sankoch and lib/alloc_scope.cyr's scope stack (6.8.1).
+#
+# ⛔ WHY. `alloc_push(al)` routes every alloc() to the caller's Allocator, and the guide's step loop resets that
+# Allocator at each step. Through sankoch 2.10.2 (cyrius 6.7.19 to 6.8.0) what the library keeps for the life of the
+# process came from alloc() too: a table first built inside a step was that step's memory, the next step handed it to
+# the program, and crc32() went on reading it. A context opened before the loop lost what it had taken inside a step
+# the same way. sankoch 2.10.3 takes its own blocks with `_alloc_unscoped` and a context's from where the context was
+# opened. For the second it READS THE SCOPE STACK: `_alloc_scope`, `_alloc_scope_n` and the 16-byte entries
+# { covered scope, its bytes } of `_alloc_scope_saved`. Those are private names of lib/alloc_scope.cyr, so a change of
+# that layout compiles and is wrong here only. This file is what goes RED.
+#
+# THE ROWS
+#   A   crc32, crc64 and a zlib round trip in three steps. A sankoch call before the loop has put the library's reset
+#       guard on the heap; the tables these need are first built inside step 0. Every answer is the bitwise
+#       reference's, and the block the program takes first in each later step (what step 0 held) keeps its bytes
+#   B   a ZIP writer opened before the loop and given one member a step: every member is found by its name and
+#       extracts to its own bytes
+#   C   the same writer opened in an OUTER scope: also, what it takes inside a step is served by the outer scope's
+#       arena, not by the step's (the program's blocks there keep their bytes) and not by the process heap
+#
+# MEASURED BEFORE (lib/sankoch.cyr 2.10.2, x86_64): from step 1 on A's crc32 answered 4294967295 and its crc64 was
+# wrong, then zlib_compress crashed; B on its own crashed in zip_writer_finish. MUTANTS, each a scratch copy of lib/:
+# alloc_push and alloc_pop with 24-byte entries in `_alloc_scope_saved`, and `_sankoch_scope_to` that always routes to
+# the process heap: C's process-heap row alone RED, 10,320 bytes for 0, each. On cx this file is R68 of
+# tests/gates/codegen/cx_crossos_rows_run.sh. CHANGELOG [6.8.1]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/atomic.cyr"
+include "lib/sync.cyr"
+include "lib/assert.cyr"
+include "lib/sankoch.cyr"
+
+const _SO_N = 4096;                 # the input's length
+const _SO_PLANT = 1000000;          # past all that a step's calls hold, and inside the step's first chunk
+const _SO_MEMBERS = 70;             # past the 64 records a ZIP writer opens with
+
+var _so_src: u8[4096];              # static, so no block of the test's own is a scope's
+var _so_dst: u8[16384];
+var _so_out: u8[4096];
+var _so_zip: u8[32768];
+
+fn _so_fill(): i64 {
+    var i = 0;
+    while (i < _SO_N) {
+        store8(&_so_src + i, ((i * 7) ^ (i >> 3)) & 0xFF);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The CRC a bit at a time: no table, so no memory of its own to lose.
+fn _so_crc(poly, all, p, n): i64 {
+    var c = all;
+    var i = 0;
+    while (i < n) {
+        c = c ^ load8(p + i);
+        var k = 0;
+        while (k < 8) {
+            if ((c & 1) != 0) { c = (c >> 1) ^ poly; }
+            else { c = c >> 1; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return c ^ all;
+}
+
+# The bytes of p[0..n) that are not v.
+fn _so_changed(p, n, v): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < n) {
+        if (load8(p + i) != v) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+
+fn _so_step_rows(): i64 {
+    test_group("6.8.1 — A: sankoch's tables, first built inside a step");
+    var want = _so_crc(0xEDB88320, 0xFFFFFFFF, &_so_src, _SO_N);
+    var want64 = _so_crc(0xC96C5795D7870F42, 0xFFFFFFFFFFFFFFFF, &_so_src, _SO_N);
+    assert(crc32_bzip2(&_so_src, _SO_N) != 0, "a first sankoch call before the loop: its reset guard is on the heap");
+    var step = arena_allocator_growable(4000000);
+    assert(step != 0, "a step arena");
+    var s = 0;
+    while (s < 3) {
+        reset_via(step);
+        assert_eq(alloc_push(step), 0, "the step's scope opens");
+        var mine = 0;
+        if (s > 0) {
+            mine = alloc(_SO_PLANT);
+            memset(mine, 0x5A, _SO_PLANT);
+        }
+        assert_eq(crc32(&_so_src, _SO_N), want, "crc32");
+        assert_eq(crc64(&_so_src, _SO_N), want64, "crc64");
+        var c = zlib_compress(&_so_src, _SO_N, &_so_dst, 16384);
+        assert(c > 0, "zlib_compress");
+        memset(&_so_out, 0, _SO_N);
+        assert_eq(zlib_decompress(&_so_dst, c, &_so_out, _SO_N), _SO_N, "zlib_decompress");
+        assert_eq(memeq(&_so_src, &_so_out, _SO_N), 1, "…to the same bytes");
+        if (s > 0) { assert_eq(_so_changed(mine, _SO_PLANT, 0x5A), 0, "the program's own block keeps its bytes"); }
+        assert_eq(alloc_pop(), 0, "the step's scope closes");
+        s = s + 1;
+    }
+    return 0;
+}
+
+# Member k's name, "member-kk", into the caller's 16 bytes.
+fn _so_name(buf, k): i64 {
+    memcpy(buf, "member-00", 10);
+    store8(buf + 7, 48 + k / 10);
+    store8(buf + 8, 48 + k % 10);
+    return 0;
+}
+
+# A writer opened under the scope that is open now, one member a step, a plant over the step's memory in each. The
+# plant is the step's first and only large block; the member's name is the program's, so it is overwritten too.
+fn _so_zip_rows(): i64 {
+    var w = zip_writer_init(&_so_zip, 32768);
+    assert(w != 0, "zip_writer_init");
+    var step = arena_allocator_growable(65536);
+    var global_before = 0;
+    var harm = 0;
+    var refused = 0;
+    var k = 0;
+    while (k < _SO_MEMBERS) {
+        reset_via(step);
+        if (alloc_push(step) != 0) { refused = refused + 1; }
+        var mine = alloc(8192);
+        memset(mine, 0x5A, 8192);
+        var name = alloc(16);
+        _so_name(name, k);
+        if (k == 1) { global_before = alloc_used(); }       # step 0 has made the process's tables and the step's chunk
+        if (zip_add(w, name, &_so_src + k * 8, 40, ZIP_STORE) < 0) { refused = refused + 1; }
+        harm = harm + _so_changed(mine, 8192, 0x5A);
+        alloc_pop();
+        k = k + 1;
+    }
+    var grew = alloc_used() - global_before;
+    assert_eq(refused, 0, "every scope opens and every member is taken");
+    assert_eq(harm, 0, "the step's own blocks keep their bytes");
+    # The step's memory goes to the program once more before the directory is written from the writer's records.
+    reset_via(step);
+    alloc_push(step);
+    var last = alloc(60000);
+    memset(last, 0x5A, 60000);
+    alloc_pop();
+    var n = zip_writer_finish(w);
+    assert(n > 0, "zip_writer_finish");
+    assert_eq(_so_changed(last, 60000, 0x5A), 0, "…which writes nothing over the step's block either");
+    var z = zip_open(&_so_zip, n);
+    assert(z != 0, "zip_open");
+    var found = 0;
+    var whole = 0;
+    k = 0;
+    while (z != 0 && k < _SO_MEMBERS) {
+        var nm[16];
+        _so_name(&nm, k);
+        var at = zip_find(z, &nm);
+        if (at == k) { found = found + 1; }
+        if (at >= 0 && zip_extract(z, at, &_so_out, 40) == 40 && memeq(&_so_out, &_so_src + k * 8, 40) == 1) {
+            whole = whole + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(found, _SO_MEMBERS, "every member is found by its name");
+    assert_eq(whole, _SO_MEMBERS, "…and extracts to its own bytes");
+    return grew;
+}
+
+_so_fill();
+_so_step_rows();
+test_group("6.8.1 — B: a ZIP writer opened before the step loop");
+_so_zip_rows();
+test_group("6.8.1 — C: a ZIP writer opened in an outer scope");
+var _so_outer = arena_allocator(400000);
+assert(_so_outer != 0, "an outer arena");
+assert_eq(alloc_push(_so_outer), 0, "the outer scope opens");
+assert_eq(_so_zip_rows(), 0, "the writer's records come from the outer scope's arena, none from the process heap");
+assert_eq(alloc_pop(), 0, "the outer scope closes");
+var r = assert_summary();
