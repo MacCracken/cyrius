@@ -145,6 +145,30 @@ fn main(): i64 {
     var trc = pb_read_varint(&tbuf, 0, 1, &tv);
     assert_eq(trc, 0 - 1, "truncated varint returns -1");
 
+    # --- a length no message can hold: a peer's varint, negative or past the end (CYRIUS-2026-0061) ---
+    test_group("a length-delimited field's length is checked before it is used");
+    var hb[16];
+    store8(&hb, 0x0A);                                     # field 1, wire type LEN
+    store8(&hb + 1, 0xF5);
+    for (var hi = 2; hi < 10; hi += 1) { store8(&hb + hi, 0xFF); }
+    store8(&hb + 10, 0x01);                                # the length is 2^64 - 11
+    var hp = 77; var hn = 77; var hf = 0; var hw = 0;
+    assert_eq(pb_read_bytes(&hb, 1, 11, &hp, &hn), 0 - 1, "a length of -11 is refused");
+    assert_eq(hn, 77, "and no length is handed out");
+    var hpos = 0; var hturns = 0;
+    while (hpos >= 0 && hpos < 11 && hturns < 1000) {      # the usual decode loop over an unknown field
+        hpos = pb_read_tag(&hb, hpos, 11, &hf, &hw);
+        if (hpos >= 0) { hpos = pb_skip(&hb, hpos, 11, hw); }
+        hturns += 1;
+    }
+    assert_eq(hturns, 1, "a decode loop over it ends");
+    store8(&hb + 1, 0xFF); store8(&hb + 9, 0x7F); store8(&hb + 10, 0);
+    assert_eq(pb_read_bytes(&hb, 1, 11, &hp, &hn), 0 - 1, "a length of 2^63 - 1 is refused");
+    store8(&hb + 1, 3);
+    assert_eq(pb_read_bytes(&hb, 1, 5, &hp, &hn), 5, "a length that ends at the end is taken");
+    assert_eq(hn, 3, "with its length");
+    assert_eq(pb_read_bytes(&hb, 1, 4, &hp, &hn), 0 - 1, "one byte past the end is refused");
+
     # --- wire 1 double + wire 5 float (v6.3.42 f64/f32 bit-reinterpret helpers) ---
     test_group("double / float");
     var pf_v = f64_div(f64_from(7), f64_from(2));   # 3.5 — exactly representable in f32
