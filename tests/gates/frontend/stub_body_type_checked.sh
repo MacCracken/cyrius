@@ -58,6 +58,9 @@
 # mutant: M-GK27 src/frontend/parse/fn/stub_copy.cyr _gk_match "        en = _gk_menum(S, _gk_i + 1);" => "" -> "V6 "
 # mutant: M-GK28 src/frontend/parse/fn/stub_copy.cyr _gk_arm "if (r == 2) { _gk_num(b, 0, i); } else { _gk_cat(b, d); }" => "_gk_cat(b, d);" -> "V6 "
 # mutant: M-GK30 src/frontend/parse/fn/stub_copy.cyr _gk_for "if (k == 2) { _gk_put(d, 2, _gk_nm(S, 0), i + 3); }" => "if (k == 2) { _gk_num(d, 0, i + 3); }" -> "V7 "
+# mutant: M-GK32 src/frontend/parse/fn/stub_copy.cyr _gk_const "    var k = _gk_ck(S, x + 1, e);" => "    var k = _gk_uses(S, x + 1, e);" -> "TT10 "
+# mutant: M-GK33 src/frontend/parse/fn/stub_copy.cyr _gk_const "{ _gk_cnames(S, x + 1, e); _gk_num(b, 1, x); }" => "{ _gk_num(b, 1, x); }" -> "TT11 "
+# mutant: M-GK34 src/frontend/parse/fn/stub_copy.cyr _gk_asg "if (k == 2 && o == i + 1) {" => "if (1 == 0) {" -> "TT12 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -198,7 +201,8 @@ tw TW33 'var mulh64 = 1;'
 tw TW34 'two(GL.nope, GL.nope2); break;'
 
 echo "=== TT: beside a value of T too ==="
-# <id> <statement>, in a fn whose x is a TT or a T, b a carrier of it, q a *P3: the statement is on line N of both.
+# <id> <statement>, in a fn whose x is a TT or a T, b a carrier of it, q a *P3: the statement is on line N of both. `@T` in
+# it is that type (the stub's parameter is spelled `Tt`, as wide as TT).
 TTH="${TH}struct Bx<U> { v: U; n; }
 struct P2 { x; y; }
 struct Nest { i: P3; j: P2; k; }
@@ -217,14 +221,14 @@ var GA: i64[4] = { 1, 2, 3, 4 };
 const KK = 9;
 "
 tt() {
-    printf '%sfn p(x: TT, b: Bx<TT>, q: *P3, n: i64): i64 {\n%s\nreturn x.a; }\n%s' "$TTH" "$2" "$MN" > "$T/$1p.cyr"
-    printf '%sfn g<T>(x: T, b: Bx<T>, q: *P3, n: i64): i64 {\n%s\nreturn x.a; }\n%s' "$TTH" "$2" "$MN" > "$T/$1g.cyr"
+    printf '%sfn p(x: TT, b: Bx<TT>, q: *P3, n: i64): i64 {\n%s\nreturn x.a; }\n%s' "$TTH" "$2" "$MN" | sed 's/@T/TT/g' > "$T/$1p.cyr"
+    printf '%sfn g<Tt>(x: Tt, b: Bx<Tt>, q: *P3, n: i64): i64 {\n%s\nreturn x.a; }\n%s' "$TTH" "$2" "$MN" | sed 's/@T/Tt/g' > "$T/$1g.cyr"
     for leg in $LEGS; do
         rows=$((rows + 1))
         cc "$leg" "$T/$1p.cyr" "$T/$1p_$leg"; r1=$RC
         cc "$leg" "$T/$1g.cyr" "$T/$1g_$leg"; r2=$RC
         grep -E '^error' "$T/$1p_$leg.err" > "$T/$1.want" || true
-        grep -E '^error' "$T/$1g_$leg.err" > "$T/$1.got" || true
+        grep -E '^error' "$T/$1g_$leg.err" | sed 's/Tt/TT/g' > "$T/$1.got" || true
         if [ "$r1" -eq 0 ] || [ ! -s "$T/$1.want" ]; then echo "  FAIL: $1 $leg: the plain fn is not refused: $2"; fail=$((fail + 1))
         elif [ "$r2" -eq 0 ]; then echo "  FAIL: $1 $leg: the stub compiled: $2"; fail=$((fail + 1))
         elif ! cmp -s "$T/$1.want" "$T/$1.got"; then echo "  FAIL: $1 $leg: $2: got $(tr '\n' '|' < "$T/$1.got"), a plain fn's $(tr '\n' '|' < "$T/$1.want")"; fail=$((fail + 1))
@@ -241,6 +245,9 @@ tt TT6 'match (x.e) { Sq(c, d) => { n = c.x; } Zz(d) => { two(d); } Ci() => { n 
 tt TT7 'match x.a { two(1) => { n = 1; } _ => { continue; } }'
 tt TT8 'match n { x.a + two(1) => { two(1); } _ => { zz = 2; } }'
 tt TT9 'for v in x.o { var v = 1; var v = 2; n = GL; } for v in x.o { v = GL; two(v); if (n) { continue; } }'
+tt TT10 'const K = x.a; const M = n + x.a;'
+tt TT11 'const K = sizeof(@T) + zz; const M = sizeof(@T) + GL; const O = offsetof(@T, a) + offsetof(P3, nope);'
+tt TT12 'const K = sizeof(@T); K = 5; const K = 2; const M = K + zz; const O = if (sizeof(@T) == 8) { 1 } else { GL };'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -581,6 +588,12 @@ ok V8 "a body with fewer jumps than x86's table holds, whatever its copy has" "s
 fn g<T>(x: T, n: i64): i64 {
 $RP
 return x.a; }
+$MN" 3
+ok V9 "a const whose value follows T" "${VH}fn a1<T>(x: T, n: i64): i64 {
+    const Q = sizeof(T); var a: i64[Q]; a[0] = Q; const R = Q * 2 + offsetof(T, a); n = R;
+    const O = if (sizeof(T) == 8) { 1 } else { 2 }; const D = 100 / (sizeof(T) - 8); n = O + D;
+    return n;
+}
 $MN" 3
 
 echo "=== L: nothing of the check is left ==="
