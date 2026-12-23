@@ -243,7 +243,7 @@
 # mutant: M-VR3 src/frontend/parse/decl/struct_copy.cyr _psv_rvd "    if (FINDLOCAL(S, TOKVAL(S, n)) < 0) { return 0; }" => "    return 0;" -> "V8a "
 # mutant: M-VR9 src/frontend/parse/decl/struct_copy.cyr _psv_rvd "    if (sid <= 0) { return 0; }" => "" -> "VK11 "
 # mutant: M-VR4 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_rcv_big(S, t) == 0) { return 0; }" => "" -> "VK2 "
-# mutant: M-IN1 src/frontend/parse/fn/generic.cyr _instantiate_generic_fn "    _inst_name = sv_in;" => "    _inst_name = 0;" -> "V9m "
+# mutant: M-IN1 src/frontend/parse/fn/generic.cyr _inst_parse "    _inst_name = sv_in;" => "    _inst_name = 0;" -> "V9m "
 # mutant: M-IN2 src/frontend/parse/fn/generic.cyr _instantiate_generic_struct "    _inst_name = sv_in;" => "    _inst_name = 0;" -> "V9n "
 # mutant: M-VR5 src/frontend/parse/decl/struct_copy.cyr _psv_rvx "    if (_psv_rtp(S) == 1) { return 0; }" => "" -> "VK10 "
 # mutant: M-VR6 src/frontend/parse/decl/struct_copy.cyr _psv_rv_err "    if (_tn_once(S, n) == 0) { return 0; }" => "" -> "V8h "

@@ -98,7 +98,7 @@
 #   type-argument leaf takes it                  6.7.16's D9 lost (6.7.23's D20 decided the other way: ret_f32 runs)
 #   the slot-open compiler (dfa5614ea)        -> RED targ_u32 / targ_bool (the vocabulary said `f64` alone)
 # mutant: M-SZV src/frontend/parse/types/slice_type.cyr _sizeof_type "if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); }" => "" -> "sz_value_plus: error lines"
-# mutant: M-SZS src/frontend/parse/types/slice_type.cyr _sizeof_said "    if (_syntax_only == 1) { return 0; }" => "" -> "sz_value_stub: exits 1"
+# mutant: M-SZS src/frontend/parse/types/slice_type.cyr _sizeof_said "    if (_syntax_only == 1) { return 0; }" => "" -> "sz_value_stub under --syntax-only"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }

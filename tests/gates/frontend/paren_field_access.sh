@@ -87,7 +87,6 @@
 # mutant: M-DR5 src/frontend/parse/fn/def.cyr _gs_cfv_by "    return p;" => "    return 1 - p;" -> "GPD1 "
 # mutant: M-DR6 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_nm_stars(S, fi, b, _gdr_k) == 1) { return 1; }" => "        if (_gs_nm_stars(S, fi, b, 1) == 1) { return 1; }" -> "GDR6 "
 # mutant: M-DR7 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gcr_live(S, b) == 0) { return 0; }\n" => "" -> "GDK7 "
-# mutant: M-DR8 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gcr_live(S, b) == 0) { return 0; }\n" => "" -> "GDK8 "
 # mutant: M-PC1 src/frontend/parse/decl/handle.cyr _hl_pchain "{ if (ko < 0) { return _hl_ppchain(S, b, e); } }" => "{ if (ko < 0) { return 0; } }" -> "PD1 "
 # mutant: M-PC2 src/frontend/parse/decl/handle.cyr _hl_cw "{ if (ko < 0) { if (TOKTYP(S, b) != 10) { return 0; } } }" => "{ if (ko < 0) { return 0; } }" -> "PD9 "
 # mutant: M-PC3 src/frontend/parse/decl/handle.cyr _hl_psrc "{ if (_icall_open_at(S, a) < 0) { if (TOKTYP(S, a) != 10) { return 0; } } }" => "{ if (_icall_open_at(S, a) < 0) { return 0; } }" -> "PD8 "
@@ -95,7 +94,7 @@
 # mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP4 (b).v.z"
 # mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
 # mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
-# mutant: M-GR1 src/frontend/parse/fn/def.cyr _rbs_use "    var d1 = _gw_read(S, t);" => "    var d1 = 0 - 1;\n    if (TOKTYP(S, t + 1) == 41) { d1 = t + 1; }" -> "GR1 never-called"
+# mutant: M-GR1 src/frontend/parse/fn/def.cyr _rbs_use "    var d1 = _gw_read(S, t);" => "    var d1 = 0 - 1;\n    if (TOKTYP(S, t + 1) == 41) { d1 = t + 1; }" -> "GR3 "
 # mutant: M-GR2 src/frontend/parse/fn/def.cyr _rbs_pstar "        if (TOKTYP(S, p) == 8) { return 1; }" => "" -> "GR1 ("
 # mutant: M-GR3 src/frontend/parse/fn/def.cyr _rbs_use "    if (_rbs_pdst(S, t) == 1) { return 0; }" => "" -> "GR2 a called stub"
 # mutant: M-SH1 src/frontend/parse/expr/postfix.cyr _paren_field "    if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }\n    return _pf_value(S, st, a, k);" => "    return _pf_value(S, st, a, k);" -> "V15 "
@@ -720,7 +719,8 @@ runs GPK2 42 "regression: (h) with no field after it (green before)"
 # GDK7 / GDK8 (regression rows, green before): `*p` in a carrier position is a value of T only when p is one of the
 # scan's carriers where it sits (`_gs_dref`'s `_gcr_live` test) — `gx(*p)` with `p: *Box<H>`, a CONCRETE carrier, is
 # no forward: gg keeps its i64 base and runs (GDK7: without the test gg became a stub and `gg(5, &b)` was refused), and
-# with `p: *i64` stays refused naming gx at the definition (GDK8: without the test it compiled). M-DR7 / M-DR8.
+# with `p: *i64` stays refused naming gx at the definition (GDK8: without the test it compiled, until 6.8.1's check of
+# a never-called body refused it too). M-DR7.
 GD='struct H { z: i64; w: i64; }
 struct Box<T> { v: *T; k: i64; }
 fn rdb<T>(x: T): i64 { return x.z; }
@@ -907,6 +907,10 @@ for leg in $(legs); do
         grep -qF "error:<source>:$at" "$T/GR1.$leg.err" || bad "GR1 ($leg): no refusal $at"
     done
 done
+# GR3 (6.8.1): with no room in the 1,024-struct table for the uncalled-body check's own structs, the definition's scan
+# still says GR1's seven by itself (with room, the check says them too, in the same words).
+{ awk 'BEGIN { for (i = 0; i < 1010; i++) printf "struct S%d { a; } ", i }'; cat "$T/GR1.cyr"; } > "$T/GR3.cyr"
+refused GR3 "<source>:2:53: $NS '.field' access needs its struct declaration" "GR1's seven with a full struct table" 7
 printf '%s\n' 'struct H { z: i64; }' \
   'fn g8<T>(x: T): i64 { var q = x.z; var f = |x| { (x).z = 1; return 1; }; return q; }' \
   'fn mk(): H { var r: H; r.z = 2; return r; }' \
