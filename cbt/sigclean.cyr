@@ -365,8 +365,16 @@ fn _cbt_sig_on(sig, fnp): i64 {
     var i = 0;
     while (i < 32) { store8(&act + i, 0); store8(&old + i, 0); i = i + 1; }
     #ifdef CYRIUS_TARGET_LINUX
-    # struct kernel_sigaction: handler, flags, restorer, mask (u64); sigsetsize 8.
+    # struct kernel_sigaction: handler, flags, restorer, mask (u64); sigsetsize 8. riscv64 has no restorer, so its mask
+    # is the third word: written at +24 it would be past the struct, and nothing blocked. CHANGELOG [6.8.1]
     store64(&act, fnp);
+    #ifdef CYRIUS_ARCH_RISCV64
+    store64(&act + 16, 0x4003);
+    var rqr = syscall(1134, sig, 0, &old, 8);   # rt_sigaction (1000 + riscv64's 134; vDSO return)
+    if (rqr != 0) { return rqr; }
+    if (load64(&old) == 1) { return 0; }
+    return syscall(1134, sig, &act, 0, 8);
+    #else
     store64(&act + 24, 0x4003);
     #ifdef CYRIUS_ARCH_X86
     store64(&act + 8, 0x04000000);              # SA_RESTORER
@@ -375,12 +383,16 @@ fn _cbt_sig_on(sig, fnp): i64 {
     if (qr != 0) { return qr; }
     if (load64(&old) == 1) { return 0; }        # SIG_IGN
     return syscall(13, sig, &act, 0, 8);
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     var aqr = syscall(134, sig, 0, &old, 8);    # rt_sigaction (aarch64 #134; vDSO return)
     if (aqr != 0) { return aqr; }
     if (load64(&old) == 1) { return 0; }
     return syscall(134, sig, &act, 0, 8);
+    #else
+    #assert 0 == 1, "_cbt_sig_on has no arm for this architecture";
+    #endif
+    #endif
     #endif
     #endif
     #ifdef CYRIUS_TARGET_MACOS
