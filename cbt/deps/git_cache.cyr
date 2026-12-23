@@ -773,7 +773,7 @@ fn _git_cache_verify(clone_dir, tag_or_0, head, want_url): i64 {
     _cbt_scratch_track(outf);
     # The probe must be as big as what git was writing: the private index (and its
     # index.lock) is the size of the cache's own — a 400-file dep's is ~40 KB, and a probe
-    # smaller than that passed while read-tree / update-index had failed. CHANGELOG [6.6.9]
+    # smaller than that passed while read-tree / the refresh had failed. CHANGELOG [6.6.9]
     _git_cap_want = _git_index_size(clone_dir) + 4096;
     var r = _git_cap_judge(_git_cache_verify_raw(clone_dir, tag_or_0, head, want_url, idx, outf));
     _git_cap_want = 0;
@@ -856,8 +856,18 @@ fn _git_cache_verify_raw(clone_dir, tag_or_0, head, want_url, idx, outf): i64 {
     # precisely. ANYTHING ELSE is git failing — 128 is "cannot create index.lock" in a full
     # temp dir — and must not fall through: diff-files on an index with no stat data then
     # exits 1 and a healthy cache read as reason 4, tampered. CHANGELOG [6.6.9]
-    var urr = _git_run(clone_dir, idx, "update-index", "-q", "--refresh", 0, 0, 0);
-    if (urr != 0 && urr != 1) { return 3; }
+    # ⚠ `add --refresh`, never `update-index --refresh`: from git 2.98 update-index opens an
+    # object transaction first, which makes and removes a directory in the cache's own
+    # `.git/objects` — a write to the shared cache on every resolve, and exit 128 (a refused
+    # healthy dep) when it is read-only. `add --refresh` adds nothing: it is the same refresh
+    # with the same exit codes, and opens none. Its one difference is a tag with no files,
+    # where `.` matches nothing and git exits 128: there is nothing to refresh then.
+    # CHANGELOG [6.8.1]
+    var urr = _git_run(clone_dir, idx, "add", "--refresh", "--", ".", 0, 0);
+    if (urr != 0 && urr != 1) {
+        if (_git_run(clone_dir, idx, "ls-files", "-s", "-z", 0, outf, 0) != 0) { return 3; }
+        if (_file_size(outf) != 0) { return 3; }
+    }
     var dfr = _git_run(clone_dir, idx, "diff-files", "--quiet", 0, 0, 0, 0);
     if (dfr != 0) {
         # 1 = a real difference; anything else (or -1) is git failing, not the tree differing.

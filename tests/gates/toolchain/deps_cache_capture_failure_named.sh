@@ -34,7 +34,7 @@
 #      "could NOT be verified", an errno, the temp dir, NO "tampered", NO "rm -rf", no bare
 #      sha. N=5 and 4/8 KB free are the NEARLY-full states the first cut of this bite still
 #      called tampered (review, 6.6.9): the probe ran after the verify's cleanup had freed the
-#      room git lacked, and a failed `update-index --refresh` fell through to diff-files.
+#      room git lacked, and a failed index refresh fell through to diff-files.
 #   1b. A dep with 1500 files (a ~150 KB index) on a 1 MB tmpfs with 0-320 KB left: the same,
 #      proving the probe is sized to the index (a fixed 64 KB probe passed at 128-320 KB).
 #   2. $TMPDIR routes around it: N=2 on /tmp with TMPDIR at a roomy dir resolves rc 0; a
@@ -54,7 +54,7 @@
 #      and `--verify` passes. (6.6.9-6.7.11: shasum stood in for sha256sum, and with neither
 #      the error said so.)
 #   7. STATIC: `_git_run` opens the capture BEFORE `sys_fork()` and the child never opens it.
-#   8. A git on PATH whose `update-index` exits 128: reported as git failing (reason 3),
+#   8. A git on PATH whose index refresh (any command with `--refresh`) exits 128: reported as git failing (reason 3),
 #      never as "a tracked file's content ... differs" (reason 4).
 #   9. STATIC: `_git_cache_verify_raw` never cleans its temps (the wrapper judges, THEN
 #      cleans); `_sha256sum_file` starts no process (6.7.12).
@@ -83,7 +83,8 @@
 #   the bite's first cut (9d2f2c8a)                  -> axes 1 (N=5, 4 and 8 KB free),
 #                                                       1b, 3, 5, 8, 9 FAIL
 #   h. judge AFTER the cleanup                       -> axes 1 (N=5), 1b, 9 FAIL
-#   i. update-index status ignored again             -> axis 8 FAIL
+#   i. the refresh's status ignored again            -> axis 8 FAIL, declared for programs/dev/mutate.cyr:
+# mutant: i cbt/deps/git_cache.cyr _git_cache_verify_raw "if (urr != 0 && urr != 1) {" => "if (urr == 99999) {" -> "axis 8: a failing index refresh"
 #   j. (retired 6.7.12 with `_sha_finish`)
 #   k. mkdir's errno ignored (every failure looped)  -> axis 5 FAIL (both halves)
 #   l. judge probe fixed at 64 KB (not index-sized)  -> axis 1b FAIL (128-320 KB free)
@@ -196,7 +197,7 @@ if [ "$NS" = 1 ]; then
     # ── axis 1: the filing's starved runs, and the NEARLY-full sweep ──
     # nr_inodes 2..4 fail every capture outright. 5, and a 64 KB tmpfs with 4 or 8 KB left,
     # are the NEARLY full states the first cut still called tampered: git's last write ran out
-    # (update-index's index.lock, a rev-parse capture), the verify's cleanup then freed the
+    # (the refresh's index.lock, a rev-parse capture), the verify's cleanup then freed the
     # room, and a probe asked afterwards passed. Wherever the resolve does not succeed it must
     # be the named reason 10; where it does succeed (roomier points) rc 0 is fine.
     x=0; nref=0
@@ -218,7 +219,7 @@ if [ "$NS" = 1 ]; then
     done
     [ "$x" = 0 ] && echo "  ok: axis 1: nr_inodes 2-8 and 0/4/8/12 KB free — all $nref non-resolving runs refuse with 'could NOT be verified' + the temp dir + errno; no tamper, no rm -rf, no stray sha"
     # The BIG dep: its index is ~150 KB, so any probe smaller than the index passes while
-    # read-tree / update-index could not write it (measured: a fixed 64 KB probe let 128-320
+    # read-tree / the refresh could not write it (measured: a fixed 64 KB probe let 128-320
     # KB free read as "tampered: git could not verify it").
     x=0; nref=0
     for k in 0 64 128 192 256 320; do
@@ -344,20 +345,21 @@ for f in _git_run; do
 done
 [ "$x" = 0 ] && echo "  ok: axis 7: _git_run creates its capture in the parent, before the fork, and only there"
 
-# ── axis 8: an update-index that FAILS is git failing, never "a file differs" ─────────
-# A git on PATH that answers `update-index` with 128 (what "cannot create index.lock" exits)
-# and runs the real git for everything else. The fall-through read an index with no stat
-# data through diff-files, which exits 1 — reason 4, "a tracked file's content ... differs",
+# ── axis 8: an index refresh that FAILS is git failing, never "a file differs" ─────────
+# A git on PATH that answers the refresh with 128 (what "cannot create index.lock" exits) and
+# runs the real git for everything else. It keys on `--refresh`, not on the command that carries
+# it: that was `update-index` until 6.8.1 and is `add` since. The fall-through read an index with
+# no stat data through diff-files, which exits 1 — reason 4, "a tracked file's content ... differs",
 # against a cache nobody changed.
 x=0
 RG=$(command -v git)
 mkdir -p "$W/gw"
-printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = update-index ] && exit 128; done\nexec "%s" "$@"\n' "$RG" > "$W/gw/git" && chmod +x "$W/gw/git"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = --refresh ] && exit 128; done\nexec "%s" "$@"\n' "$RG" > "$W/gw/git" && chmod +x "$W/gw/git"
 rc=0; ( cd "$W/p" && PATH="$W/gw:$PATH" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 exec "$W/bin/cyrius" deps ) > "$W/a9.out" 2>&1 || rc=$?
-[ "$rc" -ne 0 ] || { fail "axis 8: a failing update-index still resolved rc 0 — a cache nobody hashed was vendored"; x=1; }
-grep -q "content, mode or type differs" "$W/a9.out" && { fail "axis 8: a failing update-index was read as a CONTENT difference (reason 4):"; sed 's/^/      /' "$W/a9.out" | head -2; x=1; }
-grep -q "git could not verify it" "$W/a9.out" || { fail "axis 8: a failing update-index is not reported as git failing:"; sed 's/^/      /' "$W/a9.out" | head -2; x=1; }
-[ "$x" = 0 ] && echo "  ok: axis 8: update-index exiting 128 is reported as git failing, not as a tracked file differing"
+[ "$rc" -ne 0 ] || { fail "axis 8: a failing index refresh still resolved rc 0 — a cache nobody hashed was vendored"; x=1; }
+grep -q "content, mode or type differs" "$W/a9.out" && { fail "axis 8: a failing index refresh was read as a CONTENT difference (reason 4):"; sed 's/^/      /' "$W/a9.out" | head -2; x=1; }
+grep -q "git could not verify it" "$W/a9.out" || { fail "axis 8: a failing index refresh is not reported as git failing:"; sed 's/^/      /' "$W/a9.out" | head -2; x=1; }
+[ "$x" = 0 ] && echo "  ok: axis 8: an index refresh exiting 128 is reported as git failing, not as a tracked file differing"
 
 # ── axis 9: STATIC — judged with the temps in place; the tool memo needs a real run ─────
 x=0

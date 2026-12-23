@@ -35,13 +35,13 @@
 # ⛔ EVERY POST-MUTATION RESOLVE RUNS UNDER GIT_ALLOW_PROTOCOL=none. Without it a verdict
 # could come from a silent re-clone that repaired the mutation, not from the check.
 #
-# Axes: B1-B16 benign (rc 0, module bytes == EXPECT), R1-R30 refusals (rc != 0, the named
+# Axes: B1-B18 benign (rc 0, module bytes == EXPECT; B18 has no module), R1-R30 refusals (rc != 0, the named
 # reason, the cache path printed, module bytes, cyrius.lock and the CLI's temp dir
 # untouched), O1 recovery
 # (every refusal is reversible OFFLINE — which also proves each refusal was caused by its
 # own mutation and not by a broken fixture; for the reason-7 axes the reversal is removing
 # the SETTING, which a reset/clean does not do), C1 clone status, U1/U2 untagged deps.
-# 65 in total; the count is asserted, not floored (see the end).
+# 67 in total; the count is asserted, not floored (see the end).
 #
 # ⚠ WHAT THIS GATE CANNOT PROVE, because nothing offline can: that the objects came from the
 # declared remote. Everything the check reads lives inside the cache, so a local tamper
@@ -113,6 +113,10 @@
 #   M33 drop `_git_err_clear()` at the end of _git_cache_refuse  -> R1-R11 R14-R17 R20-R27
 #       R29 R30 R30b (26 axes: every refusal now also asserts the CLI's private temp dir is
 #       left as it was found, which is what R28's delta check only did for the pin branches)
+# Two more, declared for programs/dev/mutate.cyr (6.8.1). M35 also reds 28 other axes where git is
+# 2.98 or later (B1-B9 B14-B16 R1-R10 R14-R16 R30 R30b U1), and B17 alone on an older one:
+# mutant: M35 cbt/deps/git_cache.cyr _git_cache_verify_raw "\"add\", \"--refresh\", \"--\", \".\", 0, 0);" => "\"update-index\", \"-q\", \"--refresh\", 0, 0, 0);" -> "B17 (rc="
+# mutant: M36 cbt/deps/git_cache.cyr _git_cache_verify_raw "if (_file_size(outf) != 0) { return 3; }" => "return 3;" -> "B18 (rc="
 # ⚠ FOUR axes exist BECAUSE a ledger run could not prove the check they cover. M7 and M11b
 # reddened NOTHING against B1-B18: R19 (a gutted-but-real `.git` inside a git-repo home —
 # git's discovery keeps CLIMBING past an invalid `.git`) is what makes the ceiling
@@ -1024,6 +1028,40 @@ if firstx "$PA" "$EXPECT"; then
     else bad "B15 (rc=$r, module=$(sha_of "$PB/lib/foo.cyr")): $(grep -m1 -i error "$W/b15.out" || echo 'NO ERROR')"; fi
 fi
 
+AX=B17
+# The verify runs no `git update-index`: from git 2.98 that command opens an object transaction
+# first, a directory made and removed in the shared cache's own .git/objects, and exits 128 when
+# the cache is read-only. On such a git most axes above red without the fix; this one reds on
+# EVERY git, with a wrapper whose update-index fails as 2.98's does. The log proves the
+# verify went through the wrapper. CHANGELOG [6.8.1]
+mkdir -p "$W/shim"
+{   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/shim.log"\n' "$W"
+    printf 'for a in "$@"; do\n    [ "$a" = update-index ] && { echo "fatal: failed to start object transaction" >&2; exit 128; }\ndone\n'
+    printf 'exec "%s" "$@"\n' "$(command -v git)"
+} > "$W/shim/git"; chmod +x "$W/shim/git"
+freshcache; P="$W/b17"; mkconsumer "$P" "" 1
+if first "$P"; then
+    : > "$W/shim.log"
+    s0=$(snap "$C"); r=$(ENVX="PATH=\"$W/shim:\$PATH\"" rerun "$P" "$W/b17.out"); s1=$(snap "$C")
+    if [ "$r" -eq 0 ] && [ "$(sha_of "$P/lib/foo.cyr")" = "$EXPECT" ] && [ "$s0" = "$s1" ] && grep -q 'read-tree HEAD' "$W/shim.log"; then
+        ok "B17 a git whose update-index opens an object transaction (2.98 on): the verify runs no update-index"
+    else bad "B17 (rc=$r, the verify's read-tree logged $(grep -c 'read-tree HEAD' "$W/shim.log" || true) time(s)): $(grep -m1 -i error "$W/b17.out" || echo 'NO ERROR')"; fi
+fi
+
+AX=B18
+# A tag with no files at all: `add --refresh -- .` matches nothing there and exits 128. There is
+# nothing to refresh, so it is no git failure — the resolve says the module is missing, never that
+# the cache was tampered with. CHANGELOG [6.8.1]
+OE="$W/oempty"; mkdir -p "$OE"
+( cd "$OE" && git init -q . && git commit -q --allow-empty -m v1 && git tag 1.0.0 )
+freshcache; P="$W/b18"; mkconsumer2 "$P" "file://$OE"
+rc=0; if ( cd "$P" && GIT_ALLOW_PROTOCOL=file "$CY" deps > "$W/b18a.out" 2>&1 ); then rc=0; else rc=$?; fi
+[ -d "$C/.git" ] || bad "B18 setup: the first resolve left no cache (rc=$rc): $(tail -2 "$W/b18a.out")"
+s0=$(snap "$C"); r=$(ENVX="" rerun "$P" "$W/b18.out"); s1=$(snap "$C")
+if [ "$r" -ne 0 ] && ! grep -q 'tampered cache' "$W/b18.out" && grep -q 'not found at tag' "$W/b18.out" && [ "$s0" = "$s1" ]; then
+    ok "B18 a tag with no files: the missing module is reported, not a tampered cache"
+else bad "B18 (rc=$r): $(grep -m1 -i error "$W/b18.out" || echo 'NO ERROR')"; fi
+
 AX=R28d
 # The COMMIT PIN is looked up by (name, url, tag) too, so the same suffix equivalence decides
 # whether it binds — and there the failure mode is not a refusal but a SILENT TOFU RE-PIN: the
@@ -1097,16 +1135,16 @@ if [ "$r" -ne 0 ] && grep -q 'content, mode or type differs' "$W/u1.out" && grep
 else bad "U1 (rc=$r, module=$(sha_of "$P/lib/foo.cyr")): $(grep -m1 -i error "$W/u1.out" || echo 'NO ERROR')"; fi
 
 # ══ floors ═══════════════════════════════════════════════════════════════════════════════
-# 16 benign (B1-B16) + 30 refusal (R1-R30) + 15 sub-axes (B13b R4b R5b R11b R15b R16b R17b
-# R17c R22b R23b R27b R28b R28c R28d R30b — R18/R19 inline) + O1 + C1 + U1 + U2 = 65. DERIVED, not
-# tuned: `grep -c 'ok "' ` over this file is the same 65. Counted as pass+fail+SKIPPED
+# 18 benign (B1-B18) + 30 refusal (R1-R30) + 15 sub-axes (B13b R4b R5b R11b R15b R16b R17b
+# R17c R22b R23b R27b R28b R28c R28d R30b — R18/R19 inline) + O1 + C1 + U1 + U2 = 67. DERIVED, not
+# tuned. Counted as pass+fail+SKIPPED
 # rather than as a floor below the total: a skip is bookkeeping, not a missing axis, so a
 # harness that dies early can never read green by "skipping". The three skippable axes (B7
 # without `unshare -r`, R17/R17b/R20 without python3, B12 on a git that does not flag the
 # legacy author line) still have to be COUNTED.
 TOTAL=$((pass + fail + skipped))
-if [ "$TOTAL" -ne 65 ]; then
-    bad "FLOOR: $TOTAL axes accounted for (65 expected: $pass passed, $fail failed, $skipped skipped) — the harness died early"
+if [ "$TOTAL" -ne 67 ]; then
+    bad "FLOOR: $TOTAL axes accounted for (67 expected: $pass passed, $fail failed, $skipped skipped) — the harness died early"
 fi
 
 echo "deps_git_cache_verified: $pass passed, $fail failed, $skipped skipped"
