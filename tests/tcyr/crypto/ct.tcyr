@@ -78,4 +78,9 @@ assert_eq(ct_eq_bytes(d1, d2, 32), 1, "two identical 32-byte digests");
 store8(d2 + 31, 0xFF);
 assert_eq(ct_eq_bytes(d1, d2, 32), 0, "rejection-late mismatch (last byte)");
 
+test_group("ct_eq_bytes refuses a negative length");
+assert_eq(ct_eq_bytes(d1, d1, 0), 1, "no bytes are equal");
+assert_eq(ct_eq_bytes(d1, d2, 0 - 1), 0, "a length of -1 compares nothing and is not equal");
+assert_eq(ct_eq_bytes_lens(d1, 0 - 1, d2, 0 - 1), 0, "nor through the two-length form");
+
 var r = assert_summary();
