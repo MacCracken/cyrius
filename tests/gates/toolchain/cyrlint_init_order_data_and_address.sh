@@ -60,6 +60,9 @@
 # mutant: buckets_kept programs/cyrlint.cyr lint_globals_init_order "        store64(_gio_hb + load64(_gio_tab + _gio_n * 40 + 32) * 16, 0);\n" => "" -> "axis 4 two files"
 # mutant: chain_lost programs/cyrlint.cyr _gio_name "    else { store64(_gio_tab + (load64(b + 8) - 1) * 40 + 24, _gio_n); }\n" => "" -> "axis 5b first later"
 # mutant: unbounded programs/lint/init_order.cyr _iu_silent "    if (_iu_work > 50000000) { return 0; }\n" => "" -> "axis 6 one name"
+# mutant: names_unread programs/cyrlint.cyr _gio_line_decls "_gio_more_names(buf, id_end, total, lineno, pass, decl)" => "decl" -> "axis 4 destructure"
+# mutant: own_is_later programs/cyrlint.cyr _gio_more_names "        last = q;\n" => "" -> "axis 4 its own names"
+# mutant: same_line programs/cyrlint.cyr _gio_more_names "        lineno = lineno + _count_nl(buf, p, q);\n" => "" -> "axis 4 destructure"
 # CHANGELOG [6.8.1]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -472,6 +475,26 @@ var d = c;
 var c = f();
 var c = 5;
 syscall(60, b + d);
+EOF
+row "axis 4 destructure (each of its names is set there)" 22 "3:s:9|4:q:8|5:p:7" <<'EOF'
+fn f(): i64 { return 5; }
+fn three(x) { return (f(), x, 7); }
+var a = 10 + s;
+var b = q;
+var c = p + 5;
+var d = 0;
+var p,   # the first, here
+    q,
+    s = three(d);
+var e = s + q;
+syscall(60, a + b + c + e);
+EOF
+row "axis 4 its own names (no later declaration)" 56 "3:r:4" <<'EOF'
+fn f(): i64 { return 5; }
+fn two(x, y) { return (f() + x, 6 + y); }
+var p, q = two(q, r);
+var r = f();
+syscall(60, p * 10 + q);
 EOF
 row "axis 4 other arm (never compiled with the reader)" 6 "" <<'EOF'
 fn f(): i64 { return 7; }

@@ -2762,7 +2762,7 @@ fn _gio_scan_init(buf, p, total, lineno, self_off, do_warn): i64 {
 }
 
 # Warn if the identifier buf[at, at+len) names a top-level var declared AFTER the one
-# being initialized (whose name is at self_off). v6.6.5, review round 3: compared by
+# being initialized (whose name is at self_off; a destructure's last name). v6.6.5, review round 3: compared by
 # OFFSET, not line — `var A = 1 + B; var B = g();` on ONE line reads B as 0 (measured:
 # exit 1) and a line compare saw two equal lines and stayed silent.
 fn _gio_check_ref(buf, total, at, len, lineno, self_off): i64 {
@@ -2795,6 +2795,39 @@ fn _count_nl(buf, a, b): i64 {
     return n;
 }
 
+# Past whitespace, line ends and comments (an attribute is none), from p.
+fn _gio_gap(buf, p, total): i64 {
+    while (p < total) {
+        var c = load8(buf + p);
+        if (c == 10 || _dp_ws(c) == 1) { p = p + 1; }
+        elif (c == 35) {
+            if (_lx_attr_len(buf, p, total) > 0) { return p; }
+            p = _find_eol(buf, p, total);
+        }
+        else { return p; }
+    }
+    return p;
+}
+
+# The further names of a destructure (`var p, q, s = f();`), from just past its first: each is a global set there, so
+# an earlier `var b = q;` reads 0 as it does for p, and only p was recorded. They take no annotation and may stand on
+# lines of their own. Returns the last one's offset, or `last`, the first's. CHANGELOG [6.8.1]
+fn _gio_more_names(buf, p, total, lineno, pass, last): i64 {
+    while (1 == 1) {
+        var q = _gio_gap(buf, p, total);
+        if (q >= total) { return last; }
+        if (load8(buf + q) != 44) { return last; }
+        q = _gio_gap(buf, q + 1, total);
+        if (q >= total) { return last; }
+        if (_is_id_start(load8(buf + q)) == 0 || _gio_decl_start(buf, q, total) == 1) { return last; }
+        lineno = lineno + _count_nl(buf, p, q);
+        p = _scan_id_end(buf, q, total);
+        if (pass == 1) { _gio_name(buf, q, p - q, lineno); }
+        last = q;
+    }
+    return last;
+}
+
 # Every top-level declaration that STARTS at pos (a line start, or just past a `}` that
 # closed the line's last open brace), then each one that follows a `;` ending the one
 # before (`var a = 1; var b = LATER;`) — v6.6.5, round 3: also when that `;` sits on a
@@ -2809,9 +2842,10 @@ fn _gio_line_decls(buf, pos, eol, total, lineno, pass): i64 {
         if (pass == 1) {
             _gio_name(buf, decl, id_end - decl, lineno);
         }
+        var self_off = _gio_more_names(buf, id_end, total, lineno, pass, decl);
         var semi = 0 - 1;
         var eq = _gio_header(buf, id_end, total);
-        if (eq >= 0) { semi = _gio_scan_init(buf, eq + 1, total, lineno, decl, pass - 1); }
+        if (eq >= 0) { semi = _gio_scan_init(buf, eq + 1, total, lineno, self_off, pass - 1); }
         else { semi = _gio_hsemi; }
         _gio_front = _gio_stop;
         at = 0 - 1;
