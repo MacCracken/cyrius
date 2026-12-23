@@ -67,6 +67,18 @@ fn jump_to(sp, entry): i64 {
     return 0;
 }
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+var NR_PRLIMIT64 = 1261;           # 1000 + riscv64's own number
+fn jump_to(sp, entry): i64 {
+    asm {
+        param_load(a0, 0);         # sp
+        param_load(a1, 1);         # entry
+        0x13; 0x01; 0x05; 0x00;    # mv sp, a0
+        0x67; 0x80; 0x05; 0x00;    # jr a1
+    }
+    return 0;
+}
+#endif
 
 # Start this program again with the std fds in `mask` closed (bit n: fd n), an auxv whose AT_SECURE is
 # `sec` (-1: no such entry), fd 1 on `out` when it is >= 0, and no fd to be had when `nofile` is 1.
