@@ -16,6 +16,10 @@ var _cr_leaf_p256 = "3082014a3081f1a003020102020107300a06082a8648ce3d04030230133
 var _cr_leaf_p384 = "3082016b3081f1a003020102020107300a06082a8648ce3d04030230133111300f06035504030c087463722070333834301e170d3235303130313030303030305a170d3439313233313030303030305a300f310d300b06035504030c04703338343059301306072a8648ce3d020106082a8648ce3d03010703420004ac24534c62c6e7e531dbc1cc379068a0cd33e35a65f33d8bf6b2b6908120242b71e727b0726d8402e446d15dacae6fa5f24866eeb89abf0f28b54d34d5be5903a33a303830130603551d11040c300a82087463722e7465737430130603551d25040c300a06082b06010505070301300c0603551d130101ff04023000300a06082a8648ce3d0403020369003066023100fb7be0255a426f16551dd15ddb0c40bec1b75325204e448005ea598048db417e89b9bd651660919fc5410582212e60bf023100d95568c2cb9386dff97a7d57065e6e4e6d77c9f207f10ba37f1598ff9e999965bc0175e5fd00408c268ad1484e56fbbe";
 var _cr_leaf_ed = "308201353081e8a003020102020107300506032b65703011310f300d06035504030c06746372206564301e170d3235303130313030303030305a170d3439313233313030303030305a300d310b300906035504030c0265643059301306072a8648ce3d020106082a8648ce3d03010703420004ac24534c62c6e7e531dbc1cc379068a0cd33e35a65f33d8bf6b2b6908120242b71e727b0726d8402e446d15dacae6fa5f24866eeb89abf0f28b54d34d5be5903a33a303830130603551d11040c300a82087463722e7465737430130603551d25040c300a06082b06010505070301300c0603551d130101ff04023000300506032b6570034100fbabb18d293d53cdfa7de605eecbe8deb0b73d83ab329ba25757f3d1f3ab5607423eab5400d6c1e9e1eeb4a444ec1ebad2be6c93966e4d5295c010045e27860c";
 var _cr_leaf_out = "308201483081efa003020102020107300a06082a8648ce3d04030230123110300e06035504030c07746372206f7574301e170d3235303130313030303030305a170d3439313233313030303030305a300e310c300a06035504030c036f75743059301306072a8648ce3d020106082a8648ce3d03010703420004ac24534c62c6e7e531dbc1cc379068a0cd33e35a65f33d8bf6b2b6908120242b71e727b0726d8402e446d15dacae6fa5f24866eeb89abf0f28b54d34d5be5903a33a303830130603551d11040c300a82087463722e7465737430130603551d25040c300a06082b06010505070301300c0603551d130101ff04023000300a06082a8648ce3d0403020348003045022100a2f5a61aca3e7e358a7d433276f579aa4286c7bcbf642512585379894d23b21802206a9b15651ad3096c8c619cc4d4a899809ec92cdae6bf83e0b37f4a46a2f0ea83";
+# Two Ed25519 keys, and the certificate of the first.
+var _cr_key_a = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAbiOp6WYa+2QeUIH9P22AFkGmhty+vvDmtPaRMC6gfL\n-----END PRIVATE KEY-----\n";
+var _cr_key_b = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIE4MUO5f2I3d7G3YVoNU9X/oz7N4/WEMwb3Ae865DjK5\n-----END PRIVATE KEY-----\n";
+var _cr_crt_a = "308201253081d8a00302010202142d22183d7fc05a63c73971fb99786e196a22d0d3300506032b65703011310f300d06035504030c06746372206564301e170d3235303130313030303030305a170d3439313233313030303030305a3011310f300d06035504030c06746372206564302a300506032b65700321006f95e94b91d3b520392a96bb788c1a964a0981e775fc27c4c257691137accbb2a3423040301d0603551d0e0416041496c927d867ea1edab3cd562287237e64602bfe07300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020204300506032b6570034100243ea296889a0406281c90b5fe1c5a6fa89df09f86a1943bed93e5ac7bd7848a4a4c5c0c9d16a7dd60fd386999553d9e7d6353896598969ec38f209b06d14c0b";
 
 fn _cr_leaf_hex(k): i64 {
     if (k == 0) { return _cr_leaf_rsa; }
@@ -292,6 +296,122 @@ fn _cr_test_system(): i64 {
     return 0;
 }
 
+# ---- the PEM keys ----
+
+# A server's credentials loaded as every accept does. The load's answer; 1 when it answered OK with another key.
+fn _cr_load(pem, want): i64 {
+    var n = strlen(_cr_crt_a);
+    var s = tls_native_new_server(hex_decode(_cr_crt_a, n), n / 2, pem, strlen(pem));
+    var rc = tls_native_server_load_creds(s);
+    if (rc != TLS_OK) { return rc; }
+    if (load64(load64(s + TLS_CTX_OFF_KEY_MAT)) != want) { return 1; }
+    return TLS_OK;
+}
+
+# How many keys the cache holds, walked: -1 when the list does not end, -2 when it leads into [base, base + n).
+fn _cr_keys(base, n): i64 {
+    var e = _tn_pk_head;
+    var k = 0;
+    while (e != 0) {
+        if (_cr_in(e, base, n) == 1) { return 0 - 2; }
+        k = k + 1;
+        if (k > _TN_PK_CACHE_MAX) { return 0 - 1; }
+        e = load64(e);
+    }
+    return k;
+}
+
+# Test-only: an empty cache.
+fn _cr_keys_forget(): i64 {
+    _tn_pk_head = 0;
+    _tn_pk_count = 0;
+    return 0;
+}
+
+fn _cr_test_keys(): i64 {
+    var a = 0;
+    var b = 0;
+    pem_decode_privkey(_cr_key_a, strlen(_cr_key_a), &_cr_mat, 48, &a);
+    a = load64(&_cr_mat);
+    pem_decode_privkey(_cr_key_b, strlen(_cr_key_b), &_cr_mat, 48, &b);
+    b = load64(&_cr_mat);
+
+    test_group("a PEM key loaded before alloc_reset(), then the same key and another");
+    _cr_keys_forget();
+    alloc_reset();
+    assert_eq(_cr_load(_cr_key_a, a), TLS_OK, "the first load");
+    alloc_reset();
+    assert_eq(_cr_load(_cr_key_a, a), TLS_OK, "the same key after the reset");
+    var n = _cr_keys(0, 0);
+    assert_eq(n, 1, "the cache holds that one key, in a list that ends");
+    if (n == 1) { assert_eq(_cr_load(_cr_key_b, b), TLS_OK, "another key loads (it never returned)"); }
+    var i = 0;
+    while (i < 40) {
+        alloc_reset();
+        if (_cr_keys(0, 0) > 0) { _cr_load(_cr_key_a, a); }
+        i = i + 1;
+    }
+    assert_eq(_cr_keys(0, 0), 2, "40 resets later it holds the two keys");
+    assert_eq(_tn_pk_count, 2, "  and has used up two places");
+
+    test_group("a PEM key loaded before alloc_reset(), and the memory used for something else");
+    _cr_keys_forget();
+    alloc_reset();
+    assert_eq(_cr_load(_cr_key_a, a), TLS_OK, "the first load");
+    var p = _cr_plant();
+    n = _cr_keys(p, CR_PLANT);
+    assert_eq(n, 1, "the key is not in the memory the reset issued again");
+    if (n == 1) { assert_eq(_cr_load(_cr_key_a, a), TLS_OK, "the same key loads (it crashed)"); }
+
+    test_group("one scope per connection, no alloc_reset()");
+    _cr_keys_forget();
+    alloc_reset();
+    var al = arena_allocator(CR_PLANT + 65536);
+    alloc_push(al);
+    var rc = _cr_load(_cr_key_a, a);
+    alloc_pop();
+    assert_eq(rc, TLS_OK, "the first connection's load");
+    reset_via(al);
+    alloc_push(al);
+    p = alloc(CR_PLANT);
+    memset(p, 0x55, CR_PLANT);
+    n = _cr_keys(p, CR_PLANT);
+    rc = 1;
+    if (n == 1) { rc = _cr_load(_cr_key_a, a); }
+    alloc_pop();
+    assert_eq(n, 1, "the key is not in the memory the scope issued again");
+    assert_eq(rc, TLS_OK, "the second connection's load (it crashed)");
+
+    test_group("a first load whose scratch is refused");
+    _cr_keys_forget();
+    alloc_reset();
+    var hn = strlen(_cr_crt_a);
+    var crt = hex_decode(_cr_crt_a, hn);
+    var s = tls_native_new_server(crt, hn / 2, _cr_key_a, strlen(_cr_key_a));
+    var t = test_allocator();
+    test_allocator_fail_after(t, 1);    # the key material's 48 bytes are served, the decoder's scratch is not
+    alloc_push(t);
+    rc = tls_native_server_load_creds(s);
+    alloc_pop();
+    assert_eq(rc, TLS_ERR_OOM, "answers TLS_ERR_OOM, not that the key is no good");
+    assert_eq(_cr_keys(0, 0), 0, "  nothing is remembered of it");
+    assert_eq(_cr_load(_cr_key_a, a), TLS_OK, "  and the good key loads the next time");
+    fl_fail_after(0);
+    _cr_keys_forget();
+    rc = _cr_load(_cr_key_a, a);
+    fl_fail_after(0 - 1);
+    assert_eq(rc, TLS_OK, "a refused cache entry: the key is decoded for that load alone");
+    assert_eq(_cr_keys(0, 0), 0, "  and the cache stays empty");
+
+    test_group("a key that is no good is remembered as such");
+    assert_eq(_cr_load("-----BEGIN PRIVATE KEY-----\nMC4C\n-----END PRIVATE KEY-----\n", 0), TLS_ERR_KEY_UNSUPPORTED,
+      "a truncated body is refused");
+    assert_eq(_cr_keys(0, 0), 1, "  and its refusal is cached");
+    return 0;
+}
+
+var _cr_mat: i64[6];
+
 # First, in a cold process: what the stack builds for the life of the process takes nothing from the heap but the
 # certificate struct tls_init_main() parses its junk into, which nothing reads afterwards.
 fn _cr_test_warm(): i64 {
@@ -316,5 +436,6 @@ fn cr_rows(): i64 {
     _cr_test_set();
     _cr_test_set_refused();
     _cr_test_system();
+    _cr_test_keys();
     return 0;
 }

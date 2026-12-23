@@ -1,5 +1,5 @@
-# tls_caches_reset.txt — 6.8.1: what native TLS keeps for the life of the process (the system root set)
-# lies where neither alloc_reset() nor an alloc_push scope's reset reaches, and a load that was refused memory
+# tls_caches_reset.txt — 6.8.1: what native TLS keeps for the life of the process (the system root set, the decoded PEM
+# keys) lies where neither alloc_reset() nor an alloc_push scope's reset reaches, and a load that was refused memory
 # is never remembered.
 # ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
 # anchor in the same change: the driver reads a stale anchor as RED.
@@ -11,3 +11,5 @@ roots_rsa_left_in_scratch lib/tls_native_hs12.cyr _tn_ca_keep_copy "store64(k + 
 roots_sig_left_in_scratch lib/tls_native_hs12.cyr _tn_ca_keep_copy "_x509_set_sig(k, p, slen);" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "no root, and no word of one, points into the heap or the stack"
 roots_refused_published lib/tls_native_hs12.cyr _tn_ca_load_into "if (total == TLS_ERR_OOM || set == TLS_ERR_OOM) {" => "if (total == TLS_ERR_OOM) {" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "a load refused memory answers TLS_ERR_OOM and publishes nothing"
 roots_refused_leaks lib/tls_native_hs12.cyr _tn_ca_fill_set "_tn_ca_drop(alc, load64(set + 8 + stored * 8));" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "  no small block is left behind"
+pem_key_on_heap lib/tls_native_hs13.cyr _tn_pk_new "var e = fl_alloc(_TN_PK_HDR + pem_len);" => "var e = alloc(_TN_PK_HDR + pem_len);" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "the cache holds that one key, in a list that ends"
+pem_key_refused_kept lib/tls_native_hs13.cyr _tn_pk_decode "if (alloc(pem_len) == 0) { return TLS_ERR_OOM; }" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "  nothing is remembered of it"

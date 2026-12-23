@@ -421,7 +421,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_CLOCK` | -24 | The handshake verifies its peer and the wall clock cannot be read (it answers 0 or less: agnos's dead RTC, a transport's `now_fn`, a failed `clock_gettime`), so no certificate date can be judged (6.7.22; until then the dates were skipped without a word). `*_complete` returns 0 and the ctx keeps the code; a server sends `internal_error`. `tls_native_set_time_unchecked(ctx, 1)` accepts certificates with their dates unchecked, by name; `TLS_VERIFY_NONE` reads no clock. | native |
 | `TLS_ERR_WOULD_BLOCK` | -9 | A non-blocking socket had nothing ready (`WANT_READ` / `WANT_WRITE`) and no deadline or idle timeout is set: call again. A blocking socket answers it only for a would-block that is not its own timeout expiring — a signal (`EINTR`) interrupting the wait; the expiry is `TLS_ERR_TIMEOUT` (6.7.21). Read and write only — a `*_complete` that would block FAILS, finally (`TLS_ERR_HANDSHAKE_FAILED` below). The native backend needs a BLOCKING socket — there `EAGAIN` reads as `TLS_ERR_IO` and fails the connection; bound a native read with `tls_set_deadline` or `tls_set_idle_timeout` instead. `sock_accept` satisfies the blocking requirement on every target, whatever the listener's mode (6.6.16: before it, Windows and macOS handed the accepted socket the listener's non-blocking mode — `FIONBIO` / `O_NONBLOCK` — so a server with a non-blocking listener and no deadline failed every native handshake `TLS_ERR_IO` there, and only there). | libssl |
 | `TLS_ERR_HANDSHAKE_FAILED` | -2 | The connection's handshake failed and libssl named no terminal error — a `*_complete` that would have blocked (a non-blocking socket, no deadline or idle timeout) among them (6.6.16, see "Failure"). Every later read returns it. | libssl (native: under "other") |
-| `TLS_ERR_OOM` | -11 | The ctx's record buffer could not be allocated (the first read or write, from an exhausted arena). | native |
+| `TLS_ERR_OOM` | -11 | The ctx's record buffer could not be allocated (the first read or write, from an exhausted arena). From `tls_native_server_load_creds` / `tls_native_set_client_key`: a PEM key's decode had no memory (6.8.1: it read as `TLS_ERR_KEY_UNSUPPORTED`). | native |
 | `TLS_ERR_INVALID_PARAM` | -10 | `tls_read` with `maxlen <= 0` (does not fail the ctx). | native |
 | `TLS_ERR_RECORD_OVERFLOW` | -20 | An authenticated record whose plaintext exceeds 2^14 bytes (RFC 8446 §5.4; `lib/tls_native_lowlevel.cyr`). | native |
 | other `TLS_ERR_*` | | Passed through from the record layer. Every `TLS_ERR_*` value is distinct (pinned by `tests/tcyr/crypto/tls_native_scaffold.tcyr`). | native |
@@ -633,14 +633,15 @@ libssl's session-cache state machine; this is acknowledged technical debt, not a
     `a` never disturbs another connection's roots.
 - **`alloc_reset()` and an `alloc_push` scope** take back every connection whose memory they own,
   as they do everything else on the heap. What the native stack keeps for the life of the process
-  is out of their reach: the system root sets, with a Windows store's trust policy, are on the
-  freelist, and the crypto tables are static storage (6.8.1; until then the root sets were on the
-  global heap, and the next connect after a reset read them out of memory that had been issued
-  again). A first load that is refused memory answers
+  is out of their reach: the system root sets, with a Windows store's trust policy, and the decoded
+  PEM keys are on the freelist, and every other table is static storage (6.8.1; until then the root
+  sets and the keys were on the global heap, and the next connect or accept after a reset read them
+  out of memory that had been issued again). A first load that is refused memory answers
   `TLS_ERR_OOM` and is not remembered: the next one tries again.
 - **A PEM private key** (a server's in `creds`, or a native client's own key) is decoded once
   per process per distinct key text (6.6.16). The decode and a copy of the text stay on the
-  global heap for the life of the process, never in `a`. Every later load of the same text
+  freelist for the life of the process, never in `a`: neither `reset_via(a)` nor `alloc_reset()`
+  clears them, so a key a server has loaded is in its memory until it exits. Every later load of the same text
   costs 0 B. At most 32 texts are kept; a further text is decoded on every load, onto the
   global heap, as every PEM key was until 6.6.16 (120 B per accept for a 119-byte Ed25519
   key). A DER key never takes the decoder.
