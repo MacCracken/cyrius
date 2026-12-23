@@ -139,6 +139,7 @@
 # mutant: default_is_a_param programs/dev/stdlib_inventory.cyr _si_takes_len "            want = 0;\n" => "" -> "stdlib_inventory/print differs"
 # mutant: nested_comma programs/dev/stdlib_inventory.cyr _si_takes_len "c == 44 && dep == 1" => "c == 44" -> "stdlib_inventory/print differs"
 # mutant: first_param_dropped programs/dev/stdlib_inventory.cyr _si_takes_len "var want = 1;" => "var want = 0;" -> "stdlib_inventory/print differs"
+# mutant: third_is_not_named programs/dev/stdlib_inventory.cyr _si_arch "{ return SI_THIRD; }" => "{ return 0; }" -> "stdlib_inventory/print differs"
 # mutant: ifplat_dropped programs/dev/stdlib_inventory.cyr _si_arch " || hc_eqc(name, \"x86\") == 1" => "" -> "stdlib_inventory/print differs"
 # mutant: not_linux_reached programs/dev/stdlib_inventory.cyr _si_cond "{ c.linux_alt = 0; }" => "{ }" -> "stdlib_inventory/print differs"
 # mutant: other_target_reached programs/dev/stdlib_inventory.cyr _si_cond "        c.linux = 0;\n" => "" -> "stdlib_inventory/print differs"

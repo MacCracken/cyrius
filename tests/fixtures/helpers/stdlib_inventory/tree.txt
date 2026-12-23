@@ -228,6 +228,16 @@ fn alpha_width(): i64 {
     return 0;
 }
 
+fn zeta_own(x): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    x = x + 1;
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    x = x + 2;
+    #endif
+    return x;
+}
+
 mod zeta;
 fn go(n): i64 { return n; }
 fn again(): i64 { return zeta_go(1); }

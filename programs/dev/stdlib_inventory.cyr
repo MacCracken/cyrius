@@ -96,7 +96,7 @@ var SI_ANY = 7;
 # One open conditional: what its arm in force, and its other one, are compiled for.
 struct Cond {
     line;
-    arch;       # 1 when it tests an architecture
+    arch;       # the architecture it tests (SI_X86 ..), or 0
     now;        # a set of SI_X86 .. ...
     alt;
     linux;      # ... whether Linux compiles it ...
@@ -371,7 +371,7 @@ fn _si_cond(l, line): *Cond {
     var name = vec_get(ws, 1);
     if (hc_eqc(kw, "#if") == 1) { return c; }
     var a = _si_arch(name);
-    if (a != 0) { c.arch = 1; c.now = a; c.alt = SI_ANY - a; }
+    if (a != 0) { c.arch = a; c.now = a; c.alt = SI_ANY - a; }
     elif (hc_eqc(name, "CYRIUS_TARGET_LINUX") == 1) { c.linux_alt = 0; }
     elif (hc_pre(name, "CYRIUS_TARGET_") == 1) {
         c.linux = 0;
@@ -496,7 +496,7 @@ fn _si_scan(path, raw, code, lads): i64 {
             set = set & c.now;
             linux = linux & c.linux;
             own = own & c.own;
-            if (c.arch == 1) { arch = 1; }
+            if (c.arch != 0) { arch = 1; }
             if (arch == 0) { at = c.line; }
             j = j + 1;
         }
@@ -521,8 +521,7 @@ fn _si_scan(path, raw, code, lads): i64 {
                     last = n;
                 }
             }
-            if (o.now < o.alt) { last.tested = last.tested | o.now; } else { last.tested = last.tested | o.alt; }
-            if (o.now == SI_ARM || o.alt == SI_ARM) { last.tested = last.tested | SI_ARM; }
+            last.tested = last.tested | o.arch;
             continue;
         }
         if (own == 1 && hc_pre(vec_get(ls, i - 1), "include \"") == 1) {
