@@ -157,7 +157,7 @@ fn _dce_fn_count_gate(): i64 {
             if (buf == 0) { fail = fail + _scan_red(": the scan cannot read ", path); }
             else {
                 if (_find_str_from(buf, load64(&lenb), 0, by_fixups, strlen(by_fixups)) >= 0) {
-                    fail = fail + _scan_red(": the DCE fn count is GFCNT, the fixup count (the kybernet hang), in ", path);
+                    fail = fail + _scan_red(": the DCE fn count is GFCNT (the kybernet hang) in ", path);
                 }
                 if (_find_str_from(buf, load64(&lenb), 0, small_live, strlen(small_live)) >= 0) {
                     fail = fail + _scan_red(": live[] is back at 512 bytes, out of bounds past 4096 fns, in ", path);

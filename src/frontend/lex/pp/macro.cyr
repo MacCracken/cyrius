@@ -763,9 +763,9 @@ fn PP_DEFINED(S, src_base, pos): i64 {
 # THE PLATFORMS, one row each (6.8.1; two hand-written byte compares and their copy in directive.cyr until then): the
 # word `#ifplat` takes, the symbol a driver predefines for it, and the side of that symbol where a raw syscall number is
 # the kernel's own, not an x86_64 one the backend translates (`_pp_a64_open`, directive.cyr): 1 = where it is defined,
-# 0 = where it is not (x86), -1 = NEITHER SIDE: the backend translates x86_64's numbers where it is defined, and where it
-# is not may be any other target. A new architecture is a row in the first two, and one in the third only when its raw
-# numbers are the kernel's own; without one it answers -1 and silences no warning. CHANGELOG [6.8.1]
+# 0 = where it is not (x86), -1 = NEITHER SIDE: the backend translates x86_64's numbers where it is defined, and
+# where it is not may be any other target. A new architecture is a row in the first two, and one in the third only when
+# its raw numbers are the kernel's own; without one it answers -1 and silences no warning. CHANGELOG [6.8.1]
 fn _pp_plat_word(k): i64 {
     if (k == 0) { return "x86"; }
     if (k == 1) { return "aarch64"; }

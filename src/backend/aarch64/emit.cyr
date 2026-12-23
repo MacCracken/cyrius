@@ -51,7 +51,8 @@ var _last_movca_popr_cp = 0 - 1;
 #define BACKEND_NOT_X86
 #define BACKEND_HAS_MACHO_ARM64
 
-# What shared code asks of a backend; each question's meaning is in backend/common/target.cyr (fixup.cyr has three more).
+# What shared code asks of a backend; each question's meaning is in backend/common/target.cyr (three more are
+# answered in fixup.cyr).
 var _BACKEND_NAME = "aarch64";
 var _BACKEND_X86_CODE = 0;
 var _BACKEND_WORD_CODE = 1;

@@ -4656,7 +4656,8 @@ fn _fn_coro_open(S): i64 {
     if (_pending_coro == 1) {
         if (_BACKEND_CORO == 0) {
             if (_coro_refusal == 0) {
-                _coro_refusal = _backend_msg("`async fn` mid-body suspend is x86-only so far (", " has no coroutine frame yet)");
+                _coro_refusal = _backend_msg("`async fn` mid-body suspend is x86-only so far (",
+                  " has no coroutine frame yet)");
             }
             ERR_MSG(S, _coro_refusal, _cstr_len(_coro_refusal));
         }
@@ -5644,7 +5645,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # below this line used to walk cx BYTECODE looking for x86 ModRM bytes, and NOP-fill on a
     # match. `_BACKEND_X86_CODE` is each backend's own answer (backend/common/target.cyr).
     # The reasoning the CO-03 comment gives for aarch64 — the compiler's own output never
-    # spells the pattern, a consumer's could — holds verbatim for cx, whose opcode assignment is not a fixed ISA and can change under us.
+    # spells the pattern, a consumer's could — holds verbatim for cx, whose opcode assignment is
+    # not a fixed ISA and can change under us.
     # Measured inert today: 44 of 44 cx-compilable corpus files emit identical bytecode with
     # this gate, the same standing the register picker's own has. One local,
     # read four times, so the two per-byte walks below do not gain a second global load.

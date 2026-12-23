@@ -88,8 +88,9 @@ fn _agg_temp_t(S, n, ty): i64 {
 }
 
 # The call itself, cursor just past `(`: the retptr (`_BACKEND_RETPTR_REG` 0: pushed as int arg 0, before
-# the user args; else in its own register, aarch64's X8, after them), every user arg through the callee gates, the call, and for a
-# rax:rdx return the pair store. The result lands in the aggregate whose field-0 slot is `dst`.
+# the user args; else in its own register, aarch64's X8, after them), every user arg through the callee
+# gates, the call, and for a rax:rdx return the pair store. The result lands in the aggregate whose
+# field-0 slot is `dst`.
 # Shared by PARSE_VAR's two receives and every call site below that used to have no destination.
 # ⛔ 6.8.0 — OR THE CALLEE'S BODY, REPLAYED HERE, WHEN IT ASKED (`#inline`): every receive of a struct result comes through
 # here, so `var d: V3 = sub(a, b);`, `d = sub(a, b);`, `take(sub(a, b))`, `sub(a, b).x` and the expression's own temp

@@ -2,7 +2,8 @@
 # CODE EMISSION (writes to the code buffer at _codebuf_base + CP — off-heap since v6.4.49)
 # ================================================================
 
-# What shared code asks of a backend; each question's meaning is in backend/common/target.cyr (fixup.cyr has three more).
+# What shared code asks of a backend; each question's meaning is in backend/common/target.cyr (three more are
+# answered in fixup.cyr).
 var _BACKEND_NAME = "x86_64";
 var _BACKEND_X86_CODE = 1;
 var _BACKEND_WORD_CODE = 0;

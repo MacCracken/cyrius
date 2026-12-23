@@ -761,11 +761,12 @@ fn _lower_mulh64(S): i64 {
 # ⛔ THE PE (Windows) PARSE-TIME REROUTES — a LITERAL syscall number `n` with `a` values pushed (the number itself
 # counted) reaches a kernel32 / ws2_32 / shell32 / dxgi call through its emitter (src/backend/x86/emit.cyr; every other
 # backend takes the shim in src/backend/common/foreign_shims.cyr), so the generic path never emits the Linux-only
-# `syscall` (0F 05). One row per route; 1 when it emitted. Linux numbers keep their Linux arity (`syscall(1, fd, buf, len)` is WriteFile); 0xF001+ is
-# an out-of-band block for calls with no Linux number (lib/syscalls_windows.cyr, process_win, thread_win, args_win,
-# fs_win, async_win, net, io, chrono name them). A number held in a var reaches EPE_SYSCALL_DYNAMIC instead (Linux
-# numbers only: a 0xF0xx id there is -38, with no warning at an arity that has a routable member); an unrouted literal
-# warns (`_pe_warn_unrouted`, whose note lists these rows) and is -38. Each row was its own `sc_num == N` arm, spread
+# `syscall` (0F 05). One row per route; 1 when it emitted. Linux numbers keep their Linux arity
+# (`syscall(1, fd, buf, len)` is WriteFile); 0xF001+ is an out-of-band block for calls with no Linux number
+# (lib/syscalls_windows.cyr, process_win, thread_win, args_win, fs_win, async_win, net, io, chrono name them). A number
+# held in a var reaches EPE_SYSCALL_DYNAMIC instead (Linux numbers only: a 0xF0xx id there is -38, with no warning at an
+# arity that has a routable member); an unrouted literal warns (`_pe_warn_unrouted`, whose note lists these rows) and is
+# -38. Each row was its own `sc_num == N` arm, spread
 # over _pf_syscall and a chain of eight helpers kept apart for a cybs per-function reference limit that 6.7.18
 # measured does not exist; one table since 6.7.20. CHANGELOG [6.7.20]
 fn _pe_route_lit(S, n, a): i64 {

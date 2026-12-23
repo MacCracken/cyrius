@@ -112,7 +112,7 @@ nb=$(find src/backend -mindepth 2 -maxdepth 2 -name fixup.cyr | wc -l | tr -d ' 
 check "dce: the real files: the row passes" 0 "$(row "$T/dce" --dce-fn-count-row)"
 check "  and counts every backend's ($nb)" "$nb" "$(sed -n "s/.*(\([0-9]*\) backends' fixup.cyr read).*/\1/p" "$T/dce.out")"
 printf '    var fnc = GFCNT(S);\n' > "$T/dce/src/backend/zz64/fixup.cyr"
-dce "GFCNT in a third backend" 'the DCE fn count is GFCNT, .* in .*/src/backend/zz64/fixup\.cyr$'
+dce "GFCNT in a third backend" 'the DCE fn count is GFCNT .* in .*/src/backend/zz64/fixup\.cyr$'
 printf '    var live[512];\n' > "$T/dce/src/backend/zz64/fixup.cyr"
 dce "a 512-byte live[] in a third backend" 'live\[\] is back at 512 bytes, .* in .*/src/backend/zz64/fixup\.cyr$'
 if [ "$SKIPS" = 0 ]; then
