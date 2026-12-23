@@ -1,0 +1,4 @@
+rc=1
+--- stdout
+--- stderr
+stdlib_inventory: a family has no block, or two, in the document

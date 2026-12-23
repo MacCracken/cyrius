@@ -1,0 +1,1126 @@
+# programs/dev/stdlib_inventory.cyr — the inventory of the non-folded standard library: one row per module of
+# lib/ and lib/unicode/, grouped into the families docs/development/stdlib-review.md names.
+#
+# WHY. The stdlib review (docs/development/roadmap_6.md, "the stdlib review arc") hardens, refactors and
+# speeds up the library family by family over several releases. Each phase opens on the same figures and
+# closes on them again, so they come from the tree, never from the last phase's table.
+#
+# Usage:  cyrius run programs/dev/stdlib_inventory.cyr [options]
+#   --write        rewrite the document's generated blocks (without it they are printed)
+#   --doc FILE     the document (default docs/development/stdlib-review.md of the checkout)
+#   --cov FILE     entered-fn figures that go before tests/data/coverage_floors.txt's; repeatable. A line is
+#                  `core lib/x.cyr <entered> <public>` (a table of tests/gates/memory/coverage_floors.inc's
+#                  _cf_measure) or `lib/x.cyr <entered>/<public>` (a floors file); any other is not read
+#   --repo DIR     the checkout (default: $CYRIUS_REPO, or the one around the cwd)
+#
+# WHAT THE DOCUMENT GIVES IT. The rows of the first table under `## Families`: `| <family> | `mod`, `mod` (peer), .. |`.
+# The words in parentheses say who, beside the caller, chooses a length the module reads. A module of lib/ in no
+# family, or in two, and a name that is no module are errors: a new module is placed before the figures print.
+# The blocks it writes are between `<!-- inventory: KEY -->` and `<!-- /inventory -->`: KEY is a family, `totals`
+# or `ladders`.
+#
+# THE FIGURES, in the order of the columns:
+#   module     `*` when a compiler's own image holds it: included from a src/main*.cyr outside an agnos, cx or
+#              -D arm. A change there moves the compiler's bytes, so it needs the fixpoint and the seed
+#   lines      of the file
+#   fns        its public fns, every target's arm, by the reader `cyrius coverage` uses (cbt/srcscan.cyr)
+#   entered    of those, the ones the .tcyr corpus enters, over the ones counted for it
+#   lib folds cbt programs src     FILES there that call one of them: its name before a `(`, in a file that declares no
+#              fn of that name, or behind a `&`, in one that declares no variable of it either. Of a module with no
+#              public fn, any fn of its; where nothing calls those either (the module is data, constants or includes,
+#              or the compiler calls it for an operator), the files there that `include` it. A name two peers declare
+#              counts for both: one text calls whichever the target compiles. A fold is a file docs/ecosystem.md's
+#              table names
+#   tests      .tcyr files that call one
+#   fuzz       the harnesses in fuzz/ whose opening comment names the module's file; one that names none counts
+#              for the module its own name starts with (the longest that fits)
+#   bench      the rows of benches/*.bcyr whose timed fn calls one, itself or through the file's own fns
+#   ladders    `#ifdef CYRIUS_ARCH_*` / `#ifplat` ladders that leave a third architecture on Linux with no arm, over
+#              those one could reach. A ladder is the arms with no code between them
+#   lengths    its public fns that take a length, then the document's words. A parameter is one by its name: it ends in
+#              len, length, size, sz, cap, capacity, cnt, count, max or bytes; it is, or ends in a `_` and, n, num,
+#              total, argc, nfds, nevents, maxevents or nchanges; or it starts with `n_`
+#
+# Exit: 0 · 1 a document or module the figures cannot be placed in · 2 usage / setup. Linux only. Its row:
+# tests/gates/toolchain/dev_helpers_match_golden.sh. CHANGELOG [6.8.1]
+
+include "programs/dev/helper_common.cyr"
+include "lib/hashmap.cyr"
+include "cbt/srcscan.cyr"
+
+var PROG = "stdlib_inventory";
+
+struct Mod {
+    path;       # `lib/x.cyr`
+    name;       # `x`, `unicode/x`
+    fold;       # 1: a fold, in no family
+    fam;        # its family's index, or -1
+    out;        # the document's words for its lengths, or 0
+    lines;
+    fns;
+    lens;       # its public fns with a length parameter
+    by: i64[12];    # the files that call it, by where they are (SI_LIB ..), then those that include it (from SI_INC on)
+    cov;        # `n/m`, or 0
+    fuzz;       # harness names, a vec
+    bench;
+    gaps;       # ladders with no arm for a third architecture ...
+    lads;       # ... of those one reaches
+    comp;       # 1 when a compiler holds it
+}
+
+var SI_LIB = 0;
+var SI_FOLDS = 1;
+var SI_CBT = 2;
+var SI_PROGRAMS = 3;
+var SI_SRC = 4;
+var SI_TESTS = 5;
+var SI_INC = 6;
+
+# An `#ifdef CYRIUS_ARCH_*` ladder.
+struct Ladder {
+    path;
+    line;
+    fun;        # the fn whose body it is in, or 0 (it stands between fns)
+    seen;       # one bit per set of architectures some line of it is compiled for
+    tested;     # the architectures it names: SI_X86 | SI_ARM | SI_THIRD
+    linux;      # 1 when Linux compiles it
+    at;         # where the block it stands in opens (0: none)
+    then;       # the next line a third architecture compiles after it, or 0
+}
+
+var SI_X86 = 1;
+var SI_ARM = 2;
+var SI_THIRD = 4;
+var SI_ANY = 7;
+
+# One open conditional: what its arm in force, and its other one, are compiled for.
+struct Cond {
+    line;
+    arch;       # the architecture it tests (SI_X86 ..), or 0
+    now;        # a set of SI_X86 .. ...
+    alt;
+    linux;      # ... whether Linux compiles it ...
+    linux_alt;
+    own;        # ... and whether a compiler's build does: no agnos, cx or -D arm
+    own_alt;
+}
+
+# The names a file declares itself. A variable hides no call: `f(1)` calls the fn below a `var f` too.
+struct Own {
+    fns;        # with `fn`
+    any;        # ... or with `var` or `const`
+}
+
+var SI_CALL = 1;
+var SI_ADDR = 2;
+
+var _si_root = 0;
+var _si_mods = 0;       # the Mods, by path
+var _si_names = 0;      # public fn name -> the indices of the modules that declare it
+var _si_fams = 0;       # the families' names, in the document's order
+var _si_lads = 0;
+var _si_mark = 0;       # by module: the last file (or bench row) counted for it
+var _si_nfile = 0;
+
+fn _si_die(msg, code): i64 { return hc_die(PROG, msg, code); }
+fn _si_at(rel): i64 { return hc_cstr(hc_join2(_si_root, rel)); }
+
+# The file at `rel` below the checkout, whole, or 0.
+fn _si_read(rel): i64 { return hc_read(_si_at(rel)); }
+
+# A copy of `s` with its comments, strings and chars blanked.
+fn _si_code(s): i64 {
+    var c = hc_dup(s);
+    _src_blank_noncode(hc_d(c), hc_n(c));
+    return c;
+}
+
+fn _si_mod(i): *Mod { return vec_get(_si_mods, i); }
+fn _si_cond_of(v, i): *Cond { return vec_get(v, i); }
+fn _si_lad(v, i): *Ladder { return vec_get(v, i); }
+
+# The index of the module named `name` (a Str), or -1.
+fn _si_find(name): i64 {
+    var i = 0;
+    while (i < vec_len(_si_mods)) {
+        var m: *Mod = _si_mod(i);
+        if (hc_eq(m.name, name) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# ── the modules and their families ───────────────────────────────────────────────────────
+
+# The files docs/ecosystem.md's fold table names: rows that open "| `lib/".
+fn _si_folds(): i64 {
+    var v = vec_new();
+    var t = _si_read(hc_s("docs/ecosystem.md"));
+    if (t == 0) { _si_die(hc_s("cannot read docs/ecosystem.md (the fold table)"), 2); }
+    var ls = hc_split(t, 10);
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = vec_get(ls, i);
+        i = i + 1;
+        if (hc_pre(l, "| `lib/") == 0) { continue; }
+        var e = hc_findb(l, 96, 3);
+        if (e > 0) { vec_push(v, hc_sub(l, 3, e)); }
+    }
+    if (vec_len(v) == 0) { _si_die(hc_s("docs/ecosystem.md names no fold (a row that opens with | `lib/)"), 2); }
+    return v;
+}
+
+fn _si_in(v, s): i64 {
+    var i = 0;
+    while (i < vec_len(v)) {
+        if (hc_eq(vec_get(v, i), s) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _si_modules_in(dirc, prefc, folds): i64 {
+    var ns = hc_glob_names(_si_at(hc_s(dirc)), ".cyr");
+    var i = 0;
+    while (i < vec_len(ns)) {
+        var b = vec_get(ns, i);
+        var m: Mod = alloc(sizeof(Mod));
+        memset(m, 0, sizeof(Mod));
+        m.path = hc_dup(hc_joinc(hc_s(dirc), hc_cstr(b)));
+        m.name = hc_dup(hc_ccat(prefc, hc_sub(b, 0, hc_n(b) - 4)));
+        m.fold = _si_in(folds, m.path);
+        m.fam = 0 - 1;
+        m.fuzz = vec_new();
+        vec_push(_si_mods, m);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# One entry of a family's row, "`mod`" or "`mod` (words)": place the module.
+fn _si_place(fam, ent): i64 {
+    var a = hc_findb(ent, 96, 0);
+    var b = 0 - 1;
+    if (a >= 0) { b = hc_findb(ent, 96, a + 1); }
+    if (b < 0) { _si_die(hc_cat3(hc_s("the Families table: no `module` in '"), ent, hc_s("'")), 1); }
+    var name = hc_sub(ent, a + 1, b);
+    var k = _si_find(name);
+    if (k < 0) { _si_die(hc_cat3(hc_s("the Families table names `"), name, hc_s("`, which is no module of lib/")), 1); }
+    var m: *Mod = _si_mod(k);
+    if (m.fold == 1) { _si_die(hc_cat3(hc_s("the Families table names `"), name, hc_s("`, a fold")), 1); }
+    if (m.fam >= 0) { _si_die(hc_cat3(hc_s("the Families table names `"), name, hc_s("` twice")), 1); }
+    m.fam = fam;
+    var o = hc_findb(ent, 40, b);
+    if (o >= 0) { m.out = hc_sub(ent, o + 1, hc_findb(ent, 41, o)); }
+    return 0;
+}
+
+# The entries of a row's second cell: split at each `,` outside parentheses.
+fn _si_row(fam, cell): i64 {
+    var dep = 0;
+    var from = 0;
+    var i = 0;
+    while (i <= hc_n(cell)) {
+        var c = 44;
+        if (i < hc_n(cell)) { c = hc_at(cell, i); }
+        if (c == 40) { dep = dep + 1; }
+        elif (c == 41) { dep = dep - 1; }
+        elif (c == 44 && dep == 0) {
+            _si_place(fam, hc_strip(hc_sub(cell, from, i)));
+            from = i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _si_families(doc): i64 {
+    _si_fams = vec_new();
+    var ls = hc_split(doc, 10);
+    var on = 0;
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = vec_get(ls, i);
+        i = i + 1;
+        if (hc_pre(l, "## ") == 1) { on = hc_eqc(l, "## Families"); continue; }
+        if (on == 0) { continue; }
+        if (hc_pre(l, "|") == 0) {
+            if (vec_len(_si_fams) > 0) { break; }       # the table ends at its first line that is no row
+            continue;
+        }
+        var cs = hc_split(l, 124);
+        if (vec_len(cs) < 4 || hc_findb(vec_get(cs, 2), 96, 0) < 0) { continue; }      # the heading
+        vec_push(_si_fams, hc_strip(vec_get(cs, 1)));
+        _si_row(vec_len(_si_fams) - 1, hc_strip(vec_get(cs, 2)));
+    }
+    if (vec_len(_si_fams) == 0) { _si_die(hc_s("the document has no table under `## Families`"), 1); }
+    i = 0;
+    while (i < vec_len(_si_mods)) {
+        var m: *Mod = _si_mod(i);
+        if (m.fam < 0 && m.fold == 0) {
+            _si_die(hc_cat3(hc_s("`"), m.name, hc_s("` is in no family (the document's `## Families` table)")), 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── a module's public fns ────────────────────────────────────────────────────────────────
+
+# 1 when the parameter named p[0, n) is a length. The words of the first list are whole names or stand after a `_`:
+# more names end in them that are none (`signum`). The second list's end a name of a length whatever is before them
+# (`buflen`, `strbufsz`, `riovcnt`), and `n_offers` counts the offers.
+fn _si_is_len(p, n): i64 {
+    var s = hc_mk(p, n);
+    if (hc_pre(s, "n_") == 1) { return 1; }
+    var w = hc_split(hc_s("n num total argc nfds nevents maxevents nchanges"), 32);
+    var i = 0;
+    while (i < vec_len(w)) {
+        var x = vec_get(w, i);
+        if (hc_eq(s, x) == 1 || hc_suf_s(s, hc_ccat("_", x)) == 1) { return 1; }
+        i = i + 1;
+    }
+    w = hc_split(hc_s("len length size sz cap capacity cnt count max bytes"), 32);
+    i = 0;
+    while (i < vec_len(w)) {
+        if (hc_suf_s(s, vec_get(w, i)) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when the fn whose name ends at `e` in the blanked text takes a length: the first name after its `(`
+# and after each `,` of the list is a parameter's.
+fn _si_takes_len(b, e, lim): i64 {
+    var p = _src_skip_ws_nl(b, e, lim);
+    if (p >= lim || load8(b + p) != 40) { return 0; }
+    var end = _src_skip_parens(b, p, lim);
+    var want = 1;
+    var dep = 0;
+    while (p < end) {
+        var c = load8(b + p);
+        if (c == 40 || c == 91) { dep = dep + 1; }
+        elif (c == 41 || c == 93) { dep = dep - 1; }
+        elif (c == 44 && dep == 1) { want = 1; }
+        elif (_src_ident_char(c) == 1) {
+            var q = _src_ident_end(b, p, end);
+            if (want == 1 && _si_is_len(b + p, q - p) == 1) { return 1; }
+            want = 0;
+            p = q;
+            continue;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+fn _si_name(nm, i): i64 {
+    var v = map_get(_si_names, nm);
+    if (v == 0) { v = vec_new(); map_set(_si_names, nm, v); }
+    if (vec_len(v) == 0 || vec_get(v, vec_len(v) - 1) != i) { vec_push(v, i); }
+    return 0;
+}
+
+fn _si_fns(i, code): i64 {
+    var m: *Mod = _si_mod(i);
+    _si_name(m.path, i);                    # for _si_includes: no fn's name has a `/`
+    var b = hc_d(code);
+    var n = hc_n(code);
+    var w: *SrcWalk = _src_walk(b, n);
+    var fpriv = _src_file_private(b, n);
+    while (_src_next_pub(w, fpriv) == 1) {
+        m.fns = m.fns + 1;
+        if (_si_takes_len(b, w.at + w.n, n) == 1) { m.lens = m.lens + 1; }
+        _si_name(_src_sym(w), i);
+    }
+    if (m.fns > 0) { return 0; }
+    w = _src_walk(b, n);                    # none: who uses it calls its private ones
+    while (_src_next(w) == 1) { if (w.kind == SRC_DECL_FN) { _si_name(_src_sym(w), i); } }
+    return 0;
+}
+
+# ── the conditionals: ladders, and what a compiler includes ───────────────────────────────
+
+fn _si_arch(name): i64 {
+    if (hc_eqc(name, "CYRIUS_ARCH_X86") == 1 || hc_eqc(name, "x86") == 1) { return SI_X86; }
+    if (hc_eqc(name, "CYRIUS_ARCH_AARCH64") == 1 || hc_eqc(name, "aarch64") == 1) { return SI_ARM; }
+    if (hc_pre(name, "CYRIUS_ARCH_") == 1 || hc_eqc(name, "riscv64") == 1) { return SI_THIRD; }
+    return 0;
+}
+
+# The conditional the directive line `l` opens.
+fn _si_cond(l, line): *Cond {
+    var c: Cond = alloc(sizeof(Cond));
+    memset(c, 0, sizeof(Cond));
+    c.line = line;
+    c.now = SI_ANY;
+    c.alt = SI_ANY;
+    c.linux = 1;
+    c.linux_alt = 1;
+    c.own = 1;
+    c.own_alt = 1;
+    var ws = vec_new();
+    var all = hc_split(hc_replace(l, hc_s("\t"), hc_s(" ")), 32);
+    var i = 0;
+    while (i < vec_len(all)) {
+        if (hc_n(vec_get(all, i)) > 0) { vec_push(ws, vec_get(all, i)); }
+        i = i + 1;
+    }
+    if (vec_len(ws) < 2) { return c; }
+    var kw = vec_get(ws, 0);
+    var name = vec_get(ws, 1);
+    if (hc_eqc(kw, "#if") == 1) { return c; }
+    var a = _si_arch(name);
+    if (a != 0) { c.arch = a; c.now = a; c.alt = SI_ANY - a; }
+    elif (hc_eqc(name, "CYRIUS_TARGET_LINUX") == 1) { c.linux_alt = 0; }
+    elif (hc_pre(name, "CYRIUS_TARGET_") == 1) {
+        c.linux = 0;
+        if (hc_suf(name, "_AGNOS") == 1 || hc_suf(name, "_CX") == 1) { c.own = 0; }
+    }
+    else { c.own = 0; }
+    if (hc_eqc(kw, "#ifndef") == 1) { _si_flip(c); }
+    return c;
+}
+
+fn _si_flip(c: *Cond): i64 {
+    var t = c.now;
+    c.now = c.alt;
+    c.alt = t;
+    t = c.linux;
+    c.linux = c.linux_alt;
+    c.linux_alt = t;
+    t = c.own;
+    c.own = c.own_alt;
+    c.own_alt = t;
+    return 0;
+}
+
+# 1 for a file that is another target's peer: Linux never compiles it.
+fn _si_is_peer(path): i64 {
+    var t = hc_split(hc_s("_macos.cyr _win.cyr _windows.cyr _agnos.cyr _cx.cyr"), 32);
+    var i = 0;
+    while (i < vec_len(t)) {
+        if (hc_suf_s(path, vec_get(t, i)) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# How many lines below its `fn` the body of the fn `w` has just answered ends. Each arm of a conditional starts with the
+# braces its conditional did, and where one closes the body, the others do too: it ends with the conditional. One the
+# fn is itself in goes on, after an `#else`, with another's text.
+fn _si_fn_lines(w: *SrcWalk): i64 {
+    var at = vec_new();         # the braces open where each conditional of the body starts
+    var off = 0;                # 1 in an arm the fn is not in
+    var shut = 0;               # 1 once an arm has closed the body
+    var dep = 0;
+    var r = 0;
+    var i = w.evi;
+    var p = w.kw;
+    while (p < w.len) {
+        while (w.ev != 0 && i < vec_len(w.ev) && (vec_get(w.ev, i) >> 2) - w.base == p) {
+            var k = vec_get(w.ev, i) & 3;
+            i = i + 1;
+            if (k == SRC_COND_IF) { vec_push(at, dep); }
+            elif (k == SRC_COND_ELSE) { if (vec_len(at) > 0) { dep = vec_get(at, vec_len(at) - 1); } else { off = 1; } }
+            elif (k == SRC_COND_END) {
+                if (vec_len(at) > 0) { vec_pop(at); } else { off = 0; }
+                if (shut == 1 && vec_len(at) == 0) { return r; }
+            }
+        }
+        var c = load8(w.buf + p);
+        p = p + 1;
+        if (c == 10) { r = r + 1; }
+        if (off == 1) { continue; }
+        if (c == 123) { dep = dep + 1; }
+        elif (c == 125) { dep = dep - 1; if (dep <= 0) { shut = 1; if (vec_len(at) == 0) { return r; } } }
+    }
+    return r;
+}
+
+# The fns of a file: vec of { first line, last line, name }.
+fn _si_decls(code): i64 {
+    var v = vec_new();
+    var w: *SrcWalk = _src_walk(hc_d(code), hc_n(code));
+    while (_src_next(w) == 1) {
+        if (w.kind != SRC_DECL_FN && w.kind != SRC_DECL_METHOD) { continue; }
+        vec_push(v, w.line);
+        vec_push(v, w.line + _si_fn_lines(w));
+        vec_push(v, str_from_buf(w.buf + w.at, w.n));
+    }
+    return v;
+}
+
+# The fn whose body `line` is in, or 0.
+fn _si_fn_at(decls, line): i64 {
+    var i = 0;
+    var r = 0;
+    while (i < vec_len(decls)) {
+        if (vec_get(decls, i) <= line && line <= vec_get(decls, i + 1)) { r = vec_get(decls, i + 2); }
+        i = i + 3;
+    }
+    return r;
+}
+
+# Read the conditional lines of the file `raw` (`code` its blanked copy). Its `#ifdef CYRIUS_ARCH_*` ladders join
+# _si_lads (`lads` 1); answers the files it includes in an arm a compiler's build takes.
+fn _si_scan(path, raw, code, lads): i64 {
+    var incs = vec_new();
+    var st = vec_new();
+    var wait = vec_new();       # ladders whose next line a third architecture compiles is not met yet
+    var last: *Ladder = 0;      # the ladder closed last, with no code after it
+    var decls = 0;
+    var peer = _si_is_peer(path);
+    var ls = hc_split(raw, 10);
+    var cs = hc_split(code, 10);
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = hc_strip(vec_get(ls, i));
+        i = i + 1;
+        var k = SRC_COND_NONE;
+        if (hc_pre(l, "#") == 1) { k = _src_cond_kind(hc_d(l), 0, hc_n(l)); }
+        if (k == SRC_COND_END) { if (vec_len(st) > 0) { vec_pop(st); } continue; }
+        if (k == SRC_COND_ELSE) {
+            if (vec_len(st) > 0) { _si_flip(vec_get(st, vec_len(st) - 1)); }
+            continue;
+        }
+        # what the open arms are compiled for
+        var set = SI_ANY;
+        var linux = 1 - peer;
+        var own = 1;
+        var arch = 0;
+        var at = 0;
+        var j = 0;
+        while (j < vec_len(st)) {
+            var c: *Cond = _si_cond_of(st, j);
+            set = set & c.now;
+            linux = linux & c.linux;
+            own = own & c.own;
+            if (c.arch != 0) { arch = 1; }
+            if (arch == 0) { at = c.line; }
+            j = j + 1;
+        }
+        if (k == SRC_COND_IF) {
+            var o: *Cond = _si_cond(l, i);
+            vec_push(st, o);
+            if (o.arch == 0 || lads == 0) { continue; }
+            if (arch == 0) {
+                var same = 0;
+                if (last != 0) { if (last.at == at) { same = 1; } }
+                if (same == 0) {
+                    if (decls == 0) { decls = _si_decls(code); }
+                    var n: Ladder = alloc(sizeof(Ladder));
+                    memset(n, 0, sizeof(Ladder));
+                    n.path = path;
+                    n.line = i;
+                    n.fun = _si_fn_at(decls, i);
+                    n.linux = linux;
+                    n.at = at;
+                    vec_push(_si_lads, n);
+                    vec_push(wait, n);
+                    last = n;
+                }
+            }
+            last.tested = last.tested | o.arch;
+            continue;
+        }
+        if (own == 1 && hc_pre(vec_get(ls, i - 1), "include \"") == 1) {
+            var e = hc_findb(l, 34, 9);
+            if (e > 0) { vec_push(incs, hc_sub(l, 9, e)); }
+        }
+        if (hc_n(hc_strip(vec_get(cs, i - 1))) == 0) { continue; }
+        # a line of code
+        if (arch == 1) { if (last != 0) { last.seen = last.seen | (1 << set); } continue; }
+        last = 0;
+        if (linux == 0) { continue; }
+        j = 0;
+        while (j < vec_len(wait)) {
+            var g: *Ladder = _si_lad(wait, j);
+            g.then = l;
+            j = j + 1;
+        }
+        wait = vec_new();
+    }
+    return incs;
+}
+
+# What a third architecture compiles of a ladder: 0 nothing, 1 x86's arm, 2 aarch64's, 3 its own ..
+fn _si_arm(g: *Ladder): i64 {
+    if ((g.seen & (1 << SI_THIRD)) != 0) { return 3; }
+    if ((g.seen & (1 << (SI_THIRD | SI_ARM))) != 0) { return 2; }
+    if ((g.seen & (1 << (SI_THIRD | SI_X86))) != 0) { return 1; }
+    return 0;
+}
+
+# .. or 4, nothing here and an arm of its own at another ladder of the same fn (lib/fdlopen.cyr's dl_setjmp).
+fn _si_third(g: *Ladder): i64 {
+    var a = _si_arm(g);
+    if (a != 0 || g.fun == 0) { return a; }
+    var i = 0;
+    while (i < vec_len(_si_lads)) {
+        var o: *Ladder = _si_lad(_si_lads, i);
+        i = i + 1;
+        if (o.linux == 0 || o.fun == 0) { continue; }
+        if (hc_eq(o.path, g.path) == 1 && hc_eq(o.fun, g.fun) == 1 && _si_arm(o) == 3) { return 4; }
+    }
+    return 0;
+}
+
+fn _si_count_ladders(): i64 {
+    var i = 0;
+    while (i < vec_len(_si_lads)) {
+        var g: *Ladder = _si_lad(_si_lads, i);
+        i = i + 1;
+        if (g.linux == 0) { continue; }
+        var j = 0;
+        while (j < vec_len(_si_mods)) {
+            var m: *Mod = _si_mod(j);
+            if (hc_eq(m.path, g.path) == 1) {
+                m.lads = m.lads + 1;
+                if (_si_third(g) == 0) { m.gaps = m.gaps + 1; }
+            }
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+# Mark the modules a compiler's image holds: everything src/main*.cyr includes, through every file.
+fn _si_compilers(): i64 {
+    var todo = vec_new();
+    var ns = hc_glob_names(_si_at(hc_s("src")), ".cyr");
+    var i = 0;
+    while (i < vec_len(ns)) {
+        if (hc_pre(vec_get(ns, i), "main") == 1) { vec_push(todo, hc_joinc(hc_s("src"), hc_cstr(vec_get(ns, i)))); }
+        i = i + 1;
+    }
+    var seen = map_new_str();
+    i = 0;
+    while (i < vec_len(todo)) {
+        var p = vec_get(todo, i);
+        i = i + 1;
+        if (map_has(seen, p) == 1) { continue; }
+        map_set(seen, p, 1);
+        var raw = _si_read(p);
+        if (raw == 0) { continue; }
+        var inc = _si_scan(p, raw, raw, 0);
+        var j = 0;
+        while (j < vec_len(inc)) { vec_push(todo, hc_dup(vec_get(inc, j))); j = j + 1; }
+    }
+    i = 0;
+    while (i < vec_len(_si_mods)) {
+        var m: *Mod = _si_mod(i);
+        m.comp = map_has(seen, m.path);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── who calls it ─────────────────────────────────────────────────────────────────────────
+
+# SI_CALL when the name at b[p, e) is called, SI_ADDR when its address is taken, else 0.
+fn _si_is_use(b, p, e, n): i64 {
+    if (p > 0) {
+        var c = load8(b + p - 1);
+        if (c == 38) { return SI_ADDR; }
+        if (c == 46) { return 0; }
+    }
+    var q = _src_skip_ws(b, e, n);
+    if (q < n) { if (load8(b + q) == 40) { return SI_CALL; } }
+    return 0;
+}
+
+# Mark the modules whose fns b[from, to) calls, each once for the mark `id`; `add` is what a new mark adds to
+# (a SI_ place, or -1 for a bench row). `self` is the module the file is, or -1.
+fn _si_uses(b, from, to, own: *Own, id, add, self): i64 {
+    var cell[16];
+    var p = from;
+    while (p < to) {
+        if (_src_ident_char(load8(b + p)) == 0) { p = p + 1; continue; }
+        var e = _src_ident_end(b, p, to);
+        var k = _si_is_use(b, p, e, to);
+        if (k != 0) {
+            var mine = own.fns;
+            if (k == SI_ADDR) { mine = own.any; }
+            store64(&cell, b + p);
+            store64(&cell + 8, e - p);
+            var v = map_get(_si_names, &cell);
+            if (v != 0) { if (_src_ids_has(mine, b + p, e - p) == 0) { _si_count(v, id, add, self); } }
+        }
+        p = e;
+    }
+    return 0;
+}
+
+fn _si_count(v, id, add, self): i64 {
+    var i = 0;
+    while (i < vec_len(v)) {
+        var k = vec_get(v, i);
+        i = i + 1;
+        if (k == self || load64(_si_mark + k * 8) == id) { continue; }
+        store64(_si_mark + k * 8, id);
+        var m: *Mod = _si_mod(k);
+        if (add < 0) { m.bench = m.bench + 1; }
+        else { m.by[add] = m.by[add] + 1; }
+    }
+    return 0;
+}
+
+fn _si_declared(code): *Own {
+    var own: Own = alloc(sizeof(Own));
+    var b = hc_d(code);
+    own.any = _src_ids_new(0);
+    _src_ids_add_decl_tokens(own.any, b, hc_n(code));
+    own.fns = _src_ids_new(0);
+    var w: *SrcWalk = _src_walk(b, hc_n(code));
+    while (_src_next(w) == 1) { if (w.kind == SRC_DECL_FN) { _src_ids_add(own.fns, b + w.at, w.n); } }
+    return own;
+}
+
+# Mark the modules an `include "lib/x.cyr"` line of the file `raw` names, in any arm.
+fn _si_includes(raw, id, add, self): i64 {
+    var p = hc_findc(raw, "include \"", 0);
+    while (p >= 0) {
+        var e = hc_findb(raw, 34, p + 9);
+        if (e < 0) { return 0; }
+        if (_src_include_line(hc_d(raw), p, hc_n(raw)) == 1) {
+            var v = map_get(_si_names, hc_sub(raw, p + 9, e));
+            if (v != 0) { _si_count(v, id, add, self); }
+        }
+        p = hc_findc(raw, "include \"", e);
+    }
+    return 0;
+}
+
+fn _si_file(raw, code, place, self): i64 {
+    _si_nfile = _si_nfile + 2;
+    _si_includes(raw, _si_nfile - 1, place + SI_INC, self);
+    return _si_uses(hc_d(code), 0, hc_n(code), _si_declared(code), _si_nfile, place, self);
+}
+
+# The files at the place `k` that use the module: that call it or, where nothing anywhere calls it, include it.
+fn _si_by(m: *Mod, k): i64 {
+    var i = 0;
+    while (i < SI_INC) {
+        if (m.fns > 0 || m.by[i] > 0) { return m.by[k]; }
+        i = i + 1;
+    }
+    return m.by[SI_INC + k];
+}
+
+# Every file under the directory `dirc` that ends in `ext`.
+fn _si_tree(dirc, ext, place): i64 {
+    var all = vec_new();
+    var failed = vec_new();
+    var d = _si_at(hc_s(dirc));
+    if (hc_is_dir(d) == 0) { return 0; }
+    if (dir_walk_checked(str_from(d), all, failed) != 0) { _si_die(hc_ccat("cannot list ", vec_get(failed, 0)), 2); }
+    var i = 0;
+    while (i < vec_len(all)) {
+        var f = vec_get(all, i);
+        i = i + 1;
+        if (hc_suf(f, ext) == 0) { continue; }
+        var s = hc_read(hc_cstr(f));
+        if (s == 0) { _si_die(hc_ccat("cannot read ", f), 2); }
+        _si_file(s, _si_code(s), place, 0 - 1);
+    }
+    return 0;
+}
+
+# ── fuzz harnesses and bench rows ─────────────────────────────────────────────────────────
+
+fn _si_fuzz(): i64 {
+    var ns = hc_glob_names(_si_at(hc_s("fuzz")), ".fcyr");
+    var i = 0;
+    while (i < vec_len(ns)) {
+        var f = vec_get(ns, i);
+        i = i + 1;
+        var t = _si_read(hc_join2(hc_s("fuzz"), f));
+        var e = 0;                          # the end of the opening comment
+        while (e < hc_n(t) && hc_at(t, e) == 35) {
+            e = hc_findb(t, 10, e) + 1;
+            if (e == 0) { e = hc_n(t); }
+        }
+        var head = hc_sub(t, 0, e);
+        var stem = hc_dup(hc_sub(f, 0, hc_n(f) - 5));
+        var said = 0;
+        var best = 0 - 1;                   # the module with the longest name the harness's starts with
+        var bl = 0;
+        var j = 0;
+        while (j < vec_len(_si_mods)) {
+            var m: *Mod = _si_mod(j);
+            if (hc_find(head, m.path, 0) >= 0) { vec_push(m.fuzz, stem); said = 1; }
+            if (hc_eq(stem, m.name) == 1 || hc_pre_s(stem, hc_catc(m.name, "_")) == 1) {
+                if (hc_n(m.name) > bl) { best = j; bl = hc_n(m.name); }
+            }
+            j = j + 1;
+        }
+        if (said == 0 && best >= 0) {
+            var m2: *Mod = _si_mod(best);
+            vec_push(m2.fuzz, stem);
+        }
+    }
+    return 0;
+}
+
+# What the fn named by b[p, e) calls, through the file's own fns: `fs` holds { name, body from, body to } of each,
+# `done` the ones read for this row.
+fn _si_bench_fn(b, p, e, fs, own: *Own, done): i64 {
+    if (_src_ids_has(done, b + p, e - p) == 1) { return 0; }
+    var i = 0;
+    while (i < vec_len(fs)) {
+        if (hc_eq(vec_get(fs, i), hc_mk(b + p, e - p)) == 1) {
+            _src_ids_add(done, b + p, e - p);
+            var from = vec_get(fs, i + 1);
+            var to = vec_get(fs, i + 2);
+            _si_uses(b, from, to, own, _si_nfile, 0 - 1, 0 - 1);
+            var q = from;
+            while (q < to) {
+                if (_src_ident_char(load8(b + q)) == 0) { q = q + 1; continue; }
+                var qe = _src_ident_end(b, q, to);
+                if (_si_is_use(b, q, qe, to) != 0) { _si_bench_fn(b, q, qe, fs, own, done); }
+                q = qe;
+            }
+            return 0;
+        }
+        i = i + 3;
+    }
+    return 0;
+}
+
+# A bench row is a `.._row(all, ..)` or a `bench_run..(..)` with a `&fn` inside its parentheses, however its name is
+# spelled. One handed the fn as a value (`bc_row(all, name, fp, n, want)`) is a helper's, whose callers are the rows.
+fn _si_bench(): i64 {
+    var ns = hc_glob_names(_si_at(hc_s("benches")), ".bcyr");
+    var rows = 0;
+    var i = 0;
+    while (i < vec_len(ns)) {
+        var code = _si_code(_si_read(hc_join2(hc_s("benches"), vec_get(ns, i))));
+        i = i + 1;
+        var b = hc_d(code);
+        var n = hc_n(code);
+        var own: *Own = _si_declared(code);
+        var fs = vec_new();
+        var w: *SrcWalk = _src_walk(b, n);
+        while (_src_next(w) == 1) {
+            if (vec_len(fs) > 0) { vec_set(fs, vec_len(fs) - 1, w.kw); }
+            if (w.kind != SRC_DECL_FN) { continue; }
+            vec_push(fs, str_from_buf(b + w.at, w.n));
+            vec_push(fs, w.at + w.n);
+            vec_push(fs, n);
+        }
+        var p = 0;
+        while (p < n) {
+            if (_src_ident_char(load8(b + p)) == 0) { p = p + 1; continue; }
+            var e = _src_ident_end(b, p, n);
+            var k = hc_at_str(code, e - 4, hc_s("_row(all, "));
+            if (e < n && hc_at_str(code, p, hc_s("bench_run")) == 1) { if (load8(b + e) == 40) { k = 1; } }
+            p = e;
+            if (k == 0) { continue; }
+            var end = _src_skip_parens(b, e, n);
+            var q = hc_findb(code, 38, e);
+            if (q < 0 || q >= end) { continue; }
+            rows = rows + 1;
+            _si_nfile = _si_nfile + 1;
+            var done = _src_ids_new(0);
+            while (q >= 0 && q < end) {
+                _si_bench_fn(b, q + 1, _src_ident_end(b, q + 1, n), fs, own, done);
+                q = hc_findb(code, 38, q + 1);
+            }
+        }
+    }
+    return rows;
+}
+
+# ── the coverage figures ─────────────────────────────────────────────────────────────────
+
+fn _si_cov(pathc): i64 {
+    var t = hc_read(pathc);
+    if (t == 0) { _si_die(hc_ccat("cannot read ", hc_s(pathc)), 2); }
+    var ls = hc_split(t, 10);
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var w = hc_split(vec_get(ls, i), 32);
+        i = i + 1;
+        if (vec_len(w) < 2) { continue; }
+        var path = vec_get(w, 0);
+        var fig = vec_get(w, 1);
+        if (hc_eqc(path, "core") == 1 && vec_len(w) >= 4) {
+            path = fig;
+            fig = hc_dup(hc_cat3(vec_get(w, 2), hc_s("/"), vec_get(w, 3)));
+        }
+        if (hc_findb(fig, 47, 0) <= 0) { continue; }
+        var j = 0;
+        while (j < vec_len(_si_mods)) {
+            var m: *Mod = _si_mod(j);
+            if (hc_eq(m.path, path) == 1) { m.cov = fig; }
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+# The `n` (k 0) or `m` (k 1) of a figure `n/m`.
+fn _si_fig(fig, k): i64 {
+    var v = 0;
+    hc_pyint(vec_get(hc_split(fig, 47), k), &v);
+    return v;
+}
+
+# ── the blocks ───────────────────────────────────────────────────────────────────────────
+
+fn _si_cell(sb, s): i64 {
+    hc_sba(sb, s);
+    return hc_sbc(sb, " | ");
+}
+
+fn _si_celln(sb, n): i64 {
+    if (n == 0) { return _si_cell(sb, hc_s("-")); }
+    return _si_cell(sb, hc_itoa(n));
+}
+
+fn _si_end_row(sb): i64 {
+    store64(sb + 8, load64(sb + 8) - 1);        # the blank after the last `|`
+    return hc_sbc(sb, "\n");
+}
+
+fn _si_ratio(sb, a, b): i64 {
+    if (b == 0) { return _si_cell(sb, hc_s("-")); }
+    return _si_cell(sb, hc_cat3(hc_itoa(a), hc_s("/"), hc_itoa(b)));
+}
+
+fn _si_family_block(fam): i64 {
+    var sb = hc_sb();
+    hc_sbc(sb, "| module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench |");
+    hc_sbc(sb, " ladders | lengths |\n");
+    hc_sbc(sb, "|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|\n");
+    var i = 0;
+    while (i < vec_len(_si_mods)) {
+        var m: *Mod = _si_mod(i);
+        i = i + 1;
+        if (m.fam != fam) { continue; }
+        hc_sbc(sb, "| `");
+        hc_sba(sb, m.name);
+        if (m.comp == 1) { _si_cell(sb, hc_s("` *")); } else { _si_cell(sb, hc_s("`")); }
+        _si_cell(sb, hc_itoa(m.lines));
+        _si_celln(sb, m.fns);
+        if (m.cov != 0) { _si_cell(sb, m.cov); } else { _si_cell(sb, hc_s("-")); }
+        var k = 0;
+        while (k < 6) { _si_celln(sb, _si_by(m, k)); k = k + 1; }
+        if (vec_len(m.fuzz) == 0) { _si_cell(sb, hc_s("-")); } else { _si_cell(sb, hc_join(m.fuzz, ", ")); }
+        _si_celln(sb, m.bench);
+        _si_ratio(sb, m.gaps, m.lads);
+        var ln = hc_s("-");
+        if (m.lens > 0) { ln = hc_itoa(m.lens); }
+        if (m.out != 0) { if (m.lens > 0) { ln = hc_cat3(ln, hc_s(" + "), m.out); } else { ln = m.out; } }
+        _si_cell(sb, ln);
+        _si_end_row(sb);
+    }
+    return hc_sbend(sb);
+}
+
+# One row of the totals: family `fam`, or every one of them (-1).
+fn _si_total_row(sb, fam): i64 {
+    var t: i64[10];
+    var i = 0;
+    while (i < 10) { t[i] = 0; i = i + 1; }
+    i = 0;
+    while (i < vec_len(_si_mods)) {
+        var m: *Mod = _si_mod(i);
+        i = i + 1;
+        if (m.fold == 1 || (fam >= 0 && m.fam != fam)) { continue; }
+        t[0] = t[0] + 1;
+        t[1] = t[1] + m.lines;
+        t[2] = t[2] + m.fns;
+        if (m.cov != 0) { t[3] = t[3] + _si_fig(m.cov, 0); t[4] = t[4] + _si_fig(m.cov, 1); }
+        elif (m.fns > 0) { t[5] = t[5] + m.fns; }
+        t[6] = t[6] + m.gaps;
+        t[7] = t[7] + m.lads;
+        t[8] = t[8] + m.lens;
+        t[9] = t[9] + m.comp;
+    }
+    hc_sbc(sb, "| ");
+    if (fam < 0) { _si_cell(sb, hc_s("all")); } else { _si_cell(sb, vec_get(_si_fams, fam)); }
+    _si_celln(sb, t[0]);
+    _si_celln(sb, t[9]);
+    _si_celln(sb, t[1]);
+    _si_celln(sb, t[2]);
+    _si_ratio(sb, t[3], t[4]);
+    _si_celln(sb, t[5]);
+    _si_ratio(sb, t[6], t[7]);
+    _si_celln(sb, t[8]);
+    return _si_end_row(sb);
+}
+
+fn _si_totals_block(): i64 {
+    var sb = hc_sb();
+    hc_sbc(sb, "| family | modules | in a compiler | lines | fns | entered | not measured | ladders |");
+    hc_sbc(sb, " fns taking a length |\n");
+    hc_sbc(sb, "|---|--:|--:|--:|--:|--:|--:|--:|--:|\n");
+    var i = 0;
+    while (i < vec_len(_si_fams)) { _si_total_row(sb, i); i = i + 1; }
+    _si_total_row(sb, 0 - 1);
+    return hc_sbend(sb);
+}
+
+fn _si_ladders_block(): i64 {
+    var sb = hc_sb();
+    hc_sbc(sb, "| at | fn | names | a third architecture compiles | then |\n|---|---|---|---|---|\n");
+    var i = 0;
+    while (i < vec_len(_si_lads)) {
+        var g: *Ladder = _si_lad(_si_lads, i);
+        i = i + 1;
+        if (g.linux == 0) { continue; }
+        hc_sbc(sb, "| `");
+        hc_sba(sb, g.path);
+        hc_sbc(sb, ":");
+        hc_sbi(sb, g.line);
+        hc_sbc(sb, "` | ");
+        if (g.fun != 0) { hc_sbc(sb, "`"); hc_sba(sb, g.fun); _si_cell(sb, hc_s("`")); }
+        else { _si_cell(sb, hc_s("-")); }
+        var ns = vec_new();
+        if ((g.tested & SI_X86) != 0) { vec_push(ns, hc_s("x86")); }
+        if ((g.tested & SI_ARM) != 0) { vec_push(ns, hc_s("aarch64")); }
+        if ((g.tested & SI_THIRD) != 0) { vec_push(ns, hc_s("a third")); }
+        _si_cell(sb, hc_join(ns, ", "));
+        var t = _si_third(g);
+        if (t == 0) { _si_cell(sb, hc_s("**nothing**")); }
+        elif (t == 1) { _si_cell(sb, hc_s("x86's arm")); }
+        elif (t == 2) { _si_cell(sb, hc_s("aarch64's arm")); }
+        elif (t == 3) { _si_cell(sb, hc_s("its own arm")); }
+        else { _si_cell(sb, hc_s("its own arm, at the fn's other ladder")); }
+        if (g.then == 0) { _si_cell(sb, hc_s("-")); }
+        else {
+            hc_sbc(sb, "`");
+            hc_sba(sb, hc_replace(hc_uhead(g.then, 60), hc_s("|"), hc_s("\\|")));
+            _si_cell(sb, hc_s("`"));
+        }
+        _si_end_row(sb);
+    }
+    return hc_sbend(sb);
+}
+
+# The block named `key`, or 0.
+fn _si_block(key): i64 {
+    if (hc_eqc(key, "totals") == 1) { return _si_totals_block(); }
+    if (hc_eqc(key, "ladders") == 1) { return _si_ladders_block(); }
+    var i = 0;
+    while (i < vec_len(_si_fams)) {
+        if (hc_eq(vec_get(_si_fams, i), key) == 1) { return _si_family_block(i); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The document with every block written anew. Every family has its block.
+fn _si_doc(doc, print): i64 {
+    var ls = hc_split(doc, 10);
+    var sb = hc_sb();
+    var left = vec_len(_si_fams);
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = vec_get(ls, i);
+        hc_sba(sb, l);
+        if (i + 1 < vec_len(ls)) { hc_sbc(sb, "\n"); }
+        i = i + 1;
+        if (hc_pre(l, "<!-- inventory: ") == 0) { continue; }
+        var key = hc_sub(l, 16, hc_find(l, hc_s(" -->"), 16));
+        var b = _si_block(key);
+        if (b == 0) {
+            _si_die(hc_ccat("the document asks for a block that is no family, totals or ladders: ", key), 1);
+        }
+        if (hc_eqc(key, "totals") == 0 && hc_eqc(key, "ladders") == 0) { left = left - 1; }
+        hc_sba(sb, b);
+        if (print == 1) { hc_out(hc_cat3(hc_s("## "), key, hc_s("\n"))); hc_out(b); hc_outc("\n"); }
+        while (i < vec_len(ls) && hc_eqc(vec_get(ls, i), "<!-- /inventory -->") == 0) { i = i + 1; }
+        if (i == vec_len(ls)) { _si_die(hc_ccat("no <!-- /inventory --> closes the block ", key), 1); }
+    }
+    if (left != 0) { _si_die(hc_s("a family has no block, or two, in the document"), 1); }
+    return hc_sbend(sb);
+}
+
+# ── main ─────────────────────────────────────────────────────────────────────────────────
+
+fn _si_read_modules(): i64 {
+    var i = 0;
+    var raws = vec_new();
+    var codes = vec_new();
+    while (i < vec_len(_si_mods)) {
+        var m: *Mod = _si_mod(i);
+        var raw = _si_read(m.path);
+        if (raw == 0) { _si_die(hc_ccat("cannot read ", m.path), 2); }
+        var code = _si_code(raw);
+        vec_push(raws, raw);
+        vec_push(codes, code);
+        m.lines = hc_countc(raw, "\n");
+        if (m.fold == 0) {
+            _si_fns(i, code);
+            _si_scan(m.path, raw, code, 1);
+        }
+        i = i + 1;
+    }
+    _si_mark = alloc(vec_len(_si_mods) * 8 + 8);
+    memset(_si_mark, 0, vec_len(_si_mods) * 8 + 8);
+    i = 0;
+    while (i < vec_len(_si_mods)) {
+        var m2: *Mod = _si_mod(i);
+        var place = SI_LIB;
+        if (m2.fold == 1) { place = SI_FOLDS; }
+        _si_file(vec_get(raws, i), vec_get(codes, i), place, i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    hc_opt("write", 0);
+    hc_opt("doc", 1);
+    hc_opt("cov", 2);
+    hc_opt("repo", 1);
+    hc_parse(PROG, "stdlib_inventory [--write] [--doc FILE] [--cov FILE]... [--repo DIR]", 0);
+    _si_root = hc_repo_root(hc_optv("repo"));
+    if (_si_root == 0) { _si_die(hc_s("no cyrius checkout here (run it from the checkout, or give --repo)"), 2); }
+    var docp = _si_at(hc_s("docs/development/stdlib-review.md"));
+    if (hc_optv("doc") != 0) { docp = hc_cstr(hc_optv("doc")); }
+    var doc = hc_read(docp);
+    if (doc == 0) { _si_die(hc_ccat("cannot read ", hc_s(docp)), 2); }
+    _si_mods = vec_new();
+    _si_names = map_new_str();
+    _si_lads = vec_new();
+    var folds = _si_folds();
+    _si_modules_in("lib", "", folds);
+    _si_modules_in("lib/unicode", "unicode/", folds);
+    _si_families(doc);
+    _si_read_modules();
+    _si_count_ladders();
+    _si_compilers();
+    _si_tree("cbt", ".cyr", SI_CBT);
+    _si_tree("programs", ".cyr", SI_PROGRAMS);
+    _si_tree("src", ".cyr", SI_SRC);
+    _si_tree("tests", ".tcyr", SI_TESTS);
+    _si_fuzz();
+    var rows = _si_bench();
+    var cov = _si_at(hc_s("tests/data/coverage_floors.txt"));
+    if (hc_is_file(cov) == 1) { _si_cov(cov); }
+    var i = 0;
+    while (i < vec_len(hc_optv("cov"))) { _si_cov(hc_cstr(vec_get(hc_optv("cov"), i))); i = i + 1; }
+    var write = 0;
+    if (hc_optv("write") != 0) { write = 1; }
+    var out = _si_doc(doc, 1 - write);
+    if (write == 1) {
+        if (hc_replace_file(docp, out) != 0) { _si_die(hc_ccat("cannot write ", hc_s(docp)), 2); }
+    }
+    var sb = hc_sb();
+    hc_sbc(sb, "stdlib_inventory: ");
+    hc_sbi(sb, vec_len(_si_mods) - vec_len(folds));
+    hc_sbc(sb, " modules in ");
+    hc_sbi(sb, vec_len(_si_fams));
+    hc_sbc(sb, " families, ");
+    hc_sbi(sb, rows);
+    hc_sbc(sb, " bench rows read");
+    hc_outln(hc_sbend(sb));
+    return 0;
+}
+
+var r = main();
+sys_exit(r);

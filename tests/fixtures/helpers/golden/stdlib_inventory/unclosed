@@ -1,0 +1,4 @@
+rc=1
+--- stdout
+--- stderr
+stdlib_inventory: no <!-- /inventory --> closes the block ladders

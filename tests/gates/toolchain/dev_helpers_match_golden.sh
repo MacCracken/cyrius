@@ -14,7 +14,7 @@
 # script's own output on the fixture input, captured before the script was removed, and each axis
 # runs the cyrius program on the same input and compares byte for byte. Two exceptions are named
 # where they stand: run_ci's YAML axis checks a repair of the old runner against an oracle, and place's
-# goldens are its own 6.8.0 output (below).
+# goldens are its own 6.8.0 output (below). stdlib_inventory (6.8.1) replaced no script.
 #
 # Hermetic: every external the helpers drive is a stand-in from tests/fixtures/helpers/stub/ (a
 # compiler that writes shell scripts, qemu-aarch64, wine, cxvm, curl), the checkouts are scratch
@@ -59,6 +59,10 @@
 #   assemble           the CHANGELOG entry and the migration section, --dry, both refusals
 #   roadmap_state      --derive, every template operation dry and real (a Python regex, a Python
 #                      format string, difflib's diff), the refusals
+#   stdlib_inventory   (6.8.1, replaced no script: the goldens are its own output, each figure of the small tree
+#                      counted by hand) the printed blocks, --write (the prose kept, a second run changes
+#                      nothing), --cov before the floors file, and the refusals: a module in no family, in
+#                      two, unknown, a fold, a block no key or no end closes
 #   no Python          `find scripts -name '*.py'` is empty, and no file under scripts/ has a
 #                      python #! line (the issue's acceptance: scripts/ holds no Python); and no
 #                      string in programs/{dev,folds,release} names a script they replaced (a
@@ -68,8 +72,8 @@
 #                      stage, an empty stage, an install that replaces and one that finds it equal
 #   default checkout   with no CYRIUS_REPO / --repo: a project named someapp (src/main.cyr and a
 #                      cyrius.cyml, as `cyrius init` makes) is never the cyrius checkout — the
-#                      resolver walks past it, and regen_issue_index, ab, place, fixpoint, xb and
-#                      probe refuse it and write nothing; one named cyrius is found from a subdir
+#                      resolver walks past it, and regen_issue_index, ab, place, fixpoint, xb,
+#                      probe and stdlib_inventory refuse it and write nothing; one named cyrius is found from a subdir
 #   stat fields        every stat buffer the helpers read goes through lib's STAT_* constants (the
 #                      macOS layouts differ), never a numeric offset
 # FLOOR: the axis count is at least 20.
@@ -104,6 +108,64 @@
 # mutant: inner_dropped programs/release/place.cyr _sub_place_units "        hc_sba(sb, inner);" => "" -> "place/run differs"
 # mutant: last_unit_wins programs/release/place.cyr _place_unit "vec_push(vec_get(e, 2), u); return 0; }" => "vec_set(e, 2, vec_new()); vec_push(vec_get(e, 2), u); return 0; }" -> "place/run differs"
 # mutant: rerun_appended programs/release/place.cyr _sub_place_units "hc_n(inner) > 0 && hc_find(inner, opened, 0) < 0" => "hc_n(inner) > 0" -> "place/run differs"
+# 6.8.1's, run by programs/dev/mutate.cyr too: a ladder with no arm read as x86's, a call in a file that declares the
+# name itself, the Families table read on into the tables --write put after it; then a rule of the figures each
+# mutant: gap_is_an_arm programs/dev/stdlib_inventory.cyr _si_third "var a = _si_arm(g);" => "var a = _si_arm(g); if (a == 0) { a = 1; }" -> "stdlib_inventory/print differs"
+# mutant: own_name_is_a_call programs/dev/stdlib_inventory.cyr _si_uses "if (_src_ids_has(mine, b + p, e - p) == 0) { _si_count(v, id, add, self); }" => "_si_count(v, id, add, self);" -> "stdlib_inventory/print differs"
+# mutant: table_never_ends programs/dev/stdlib_inventory.cyr _si_families "if (vec_len(_si_fams) > 0) { break; }" => "" -> "stdlib_inventory/write differs"
+# mutant: var_hides_a_call programs/dev/stdlib_inventory.cyr _si_uses "var mine = own.fns;" => "var mine = own.any;" -> "stdlib_inventory/print differs"
+# mutant: var_address_is_a_use programs/dev/stdlib_inventory.cyr _si_uses "{ mine = own.any; }" => "{ mine = own.fns; }" -> "stdlib_inventory/print differs"
+# mutant: bench_name_literal programs/dev/stdlib_inventory.cyr _si_bench "hc_s(\"_row(all, \")" => "hc_s(\"_row(all,  \")" -> "stdlib_inventory/print differs"
+# mutant: bench_run_dropped programs/dev/stdlib_inventory.cyr _si_bench "{ k = 1; }" => "{ }" -> "stdlib_inventory/print differs"
+# mutant: bench_helper_is_a_row programs/dev/stdlib_inventory.cyr _si_bench "if (q < 0 || q >= end) { continue; }" => "if (q < 0) { continue; }" -> "stdlib_inventory/print differs"
+# mutant: fn_never_ends programs/dev/stdlib_inventory.cyr _si_fn_at " && line <= vec_get(decls, i + 1)" => "" -> "stdlib_inventory/print differs"
+# mutant: arm_of_another_fn programs/dev/stdlib_inventory.cyr _si_fn_lines "else { off = 1; }" => "" -> "stdlib_inventory/print differs"
+# mutant: first_arm_ends_it programs/dev/stdlib_inventory.cyr _si_fn_lines "shut = 1; if (vec_len(at) == 0) { return r; }" => "return r;" -> "stdlib_inventory/print differs"
+# mutant: includes_dropped programs/dev/stdlib_inventory.cyr _si_by "return m.by[SI_INC + k];" => "return 0;" -> "stdlib_inventory/print differs"
+# mutant: includes_for_calls programs/dev/stdlib_inventory.cyr _si_by "m.fns > 0 || m.by[i] > 0" => "m.fns > 0" -> "stdlib_inventory/print differs"
+# mutant: dot_is_a_call programs/dev/stdlib_inventory.cyr _si_is_use "if (c == 46) { return 0; }" => "" -> "stdlib_inventory/print differs"
+# mutant: amp_dropped programs/dev/stdlib_inventory.cyr _si_is_use "if (c == 38) { return SI_ADDR; }" => "" -> "stdlib_inventory/print differs"
+# mutant: peer_file_reached programs/dev/stdlib_inventory.cyr _si_is_peer "{ return 1; }" => "{ return 0; }" -> "stdlib_inventory/print differs"
+# mutant: other_ladder programs/dev/stdlib_inventory.cyr _si_third "{ return 4; }" => "{ return 0; }" -> "stdlib_inventory/print differs"
+# mutant: same_ladder programs/dev/stdlib_inventory.cyr _si_scan "if (last.at == at) { same = 1; }" => "same = 1;" -> "stdlib_inventory/print differs"
+# mutant: len_suffix_dropped programs/dev/stdlib_inventory.cyr _si_is_len "if (hc_suf_s(s, vec_get(w, i)) == 1) { return 1; }" => "if (hc_eq(s, vec_get(w, i)) == 1) { return 1; }" -> "stdlib_inventory/print differs"
+# mutant: len_n_prefix_dropped programs/dev/stdlib_inventory.cyr _si_is_len "if (hc_pre(s, \"n_\") == 1) { return 1; }" => "" -> "stdlib_inventory/print differs"
+# mutant: fold_in_the_totals programs/dev/stdlib_inventory.cyr _si_total_row "if (m.fold == 1 || (fam >= 0 && m.fam != fam)) { continue; }" => "if (fam >= 0 && m.fam != fam) { continue; }" -> "stdlib_inventory/print differs"
+# mutant: unmeasured_dropped programs/dev/stdlib_inventory.cyr _si_total_row "elif (m.fns > 0) { t[5] = t[5] + m.fns; }" => "" -> "stdlib_inventory/print differs"
+# mutant: private_fns_dropped programs/dev/stdlib_inventory.cyr _si_fns "{ if (w.kind == SRC_DECL_FN) { _si_name(_src_sym(w), i); } }" => "{ }" -> "stdlib_inventory/print differs"
+# mutant: private_call_counts programs/dev/stdlib_inventory.cyr _si_fns "if (m.fns > 0) { return 0; }" => "" -> "stdlib_inventory/print differs"
+# mutant: len_word_ends_any_name programs/dev/stdlib_inventory.cyr _si_is_len "hc_eq(s, x) == 1 || hc_suf_s(s, hc_ccat(\"_\", x)) == 1" => "hc_suf_s(s, x) == 1" -> "stdlib_inventory/print differs"
+# mutant: len_word_suffix_dropped programs/dev/stdlib_inventory.cyr _si_is_len " || hc_suf_s(s, hc_ccat(\"_\", x)) == 1" => "" -> "stdlib_inventory/print differs"
+# mutant: default_is_a_param programs/dev/stdlib_inventory.cyr _si_takes_len "            want = 0;\n" => "" -> "stdlib_inventory/print differs"
+# mutant: nested_comma programs/dev/stdlib_inventory.cyr _si_takes_len "c == 44 && dep == 1" => "c == 44" -> "stdlib_inventory/print differs"
+# mutant: first_param_dropped programs/dev/stdlib_inventory.cyr _si_takes_len "var want = 1;" => "var want = 0;" -> "stdlib_inventory/print differs"
+# mutant: third_is_not_named programs/dev/stdlib_inventory.cyr _si_arch "{ return SI_THIRD; }" => "{ return 0; }" -> "stdlib_inventory/print differs"
+# mutant: ifplat_dropped programs/dev/stdlib_inventory.cyr _si_arch " || hc_eqc(name, \"x86\") == 1" => "" -> "stdlib_inventory/print differs"
+# mutant: not_linux_reached programs/dev/stdlib_inventory.cyr _si_cond "{ c.linux_alt = 0; }" => "{ }" -> "stdlib_inventory/print differs"
+# mutant: other_target_reached programs/dev/stdlib_inventory.cyr _si_cond "        c.linux = 0;\n" => "" -> "stdlib_inventory/print differs"
+# mutant: dash_d_arm_is_own programs/dev/stdlib_inventory.cyr _si_cond "    else { c.own = 0; }" => "" -> "stdlib_inventory/print differs"
+# mutant: if_arm_dropped programs/dev/stdlib_inventory.cyr _si_cond "if (hc_eqc(kw, \"#if\") == 1) { return c; }" => "" -> "stdlib_inventory/print differs"
+# mutant: tab_after_directive programs/dev/stdlib_inventory.cyr _si_cond "hc_split(hc_replace(l, hc_s(\"\\t\"), hc_s(\" \")), 32)" => "hc_split(l, 32)" -> "stdlib_inventory/print differs"
+# mutant: else_ignored programs/dev/stdlib_inventory.cyr _si_scan "if (vec_len(st) > 0) { _si_flip(vec_get(st, vec_len(st) - 1)); }" => "" -> "stdlib_inventory/print differs"
+# mutant: ladder_never_ends programs/dev/stdlib_inventory.cyr _si_scan "        last = 0;\n" => "" -> "stdlib_inventory/print differs"
+# mutant: then_from_another_target programs/dev/stdlib_inventory.cyr _si_scan "        if (linux == 0) { continue; }\n" => "" -> "stdlib_inventory/print differs"
+# mutant: other_fns_arm programs/dev/stdlib_inventory.cyr _si_third " && hc_eq(o.fun, g.fun) == 1" => "" -> "stdlib_inventory/print differs"
+# mutant: other_targets_arm programs/dev/stdlib_inventory.cyr _si_third "o.linux == 0 || " => "" -> "stdlib_inventory/print differs"
+# mutant: other_files_arm programs/dev/stdlib_inventory.cyr _si_third "hc_eq(o.path, g.path) == 1 && " => "" -> "stdlib_inventory/print differs"
+# mutant: compiler_includes_of_includes programs/dev/stdlib_inventory.cyr _si_compilers "{ vec_push(todo, hc_dup(vec_get(inc, j))); j = j + 1; }" => "{ map_set(seen, hc_dup(vec_get(inc, j)), 1); j = j + 1; }" -> "stdlib_inventory/print differs"
+# mutant: any_src_is_a_compiler programs/dev/stdlib_inventory.cyr _si_compilers "hc_pre(vec_get(ns, i), \"main\") == 1" => "1 == 1" -> "stdlib_inventory/print differs"
+# mutant: own_module_counts programs/dev/stdlib_inventory.cyr _si_count "k == self || " => "" -> "stdlib_inventory/print differs"
+# mutant: each_call_counts programs/dev/stdlib_inventory.cyr _si_count " || load64(_si_mark + k * 8) == id" => "" -> "stdlib_inventory/print differs"
+# mutant: fuzz_name_ignored programs/dev/stdlib_inventory.cyr _si_fuzz "vec_push(m.fuzz, stem); said = 1;" => "" -> "stdlib_inventory/print differs"
+# mutant: fuzz_body_names programs/dev/stdlib_inventory.cyr _si_fuzz "var head = hc_sub(t, 0, e);" => "var head = t;" -> "stdlib_inventory/print differs"
+# mutant: bench_recursion programs/dev/stdlib_inventory.cyr _si_bench_fn "_src_ids_add(done, b + p, e - p);" => "" -> "stdlib_inventory/print differs"
+# mutant: bench_first_fn_only programs/dev/stdlib_inventory.cyr _si_bench "q = hc_findb(code, 38, q + 1);" => "q = 0 - 1;" -> "stdlib_inventory/print differs"
+# mutant: comment_is_code programs/dev/stdlib_inventory.cyr _si_code "    _src_blank_noncode(hc_d(c), hc_n(c));\n" => "" -> "stdlib_inventory/print differs"
+# mutant: any_file_is_a_test programs/dev/stdlib_inventory.cyr _si_tree "if (hc_suf(f, ext) == 0) { continue; }" => "" -> "stdlib_inventory/print differs"
+# mutant: include_in_a_comment programs/dev/stdlib_inventory.cyr _si_includes "if (_src_include_line(hc_d(raw), p, hc_n(raw)) == 1) {" => "if (1 == 1) {" -> "stdlib_inventory/print differs"
+# mutant: method_is_own programs/dev/stdlib_inventory.cyr _si_declared "if (w.kind == SRC_DECL_FN) {" => "if (w.kind == SRC_DECL_FN || w.kind == SRC_DECL_METHOD) {" -> "stdlib_inventory/print differs"
+# mutant: then_uncut programs/dev/stdlib_inventory.cyr _si_ladders_block "hc_uhead(g.then, 60)" => "g.then" -> "stdlib_inventory/print differs"
+# mutant: bar_unescaped programs/dev/stdlib_inventory.cyr _si_ladders_block "hc_replace(hc_uhead(g.then, 60), hc_s(\"|\"), hc_s(\"\\\\|\"))" => "hc_uhead(g.then, 60)" -> "stdlib_inventory/print differs"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -139,6 +201,7 @@ _build xb programs/dev/xb.cyr
 _build envprobe programs/dev/envprobe.cyr
 _build ab programs/dev/ab.cyr
 _build fixpoint programs/dev/fixpoint.cyr
+_build stdlib_inventory programs/dev/stdlib_inventory.cyr
 _build run_ci programs/folds/run_ci.cyr
 _build sibci programs/folds/sibci.cyr
 _build cymlcheck programs/folds/cymlcheck.cyr
@@ -223,6 +286,51 @@ for c in c1 c2 c3 c4 c5 c6 c7; do
     done
 done
 _axis_end "keepboth: seven conflict files, plain and --sep, match the replaced script"
+
+# ── stdlib_inventory (6.8.1; replaced no script) ─────────────────────────────────────────
+# tree.txt is a small checkout, one `== path` block a file: under its own names a reader of tests/ would take
+# its .cyr / .tcyr files for the repo's.
+_axis_begin
+# _si_tree <dir>: the fixture checkout, fresh
+_si_tree() {
+    rm -rf "$1"
+    sed -n 's/^== //p' "$F/stdlib_inventory/tree.txt" | while read -r f; do mkdir -p "$1/$(dirname "$f")"; done
+    awk -v r="$1" '/^== /{ if (f != "") close(f); f = r "/" $2; printf "" > f; next } { print > f }' "$F/stdlib_inventory/tree.txt"
+}
+# _si_run <golden> <option>...: a run over $R, its document after it in the report when <golden> is a --write case
+_si_run() {
+    c=$1; shift
+    "$BIN/stdlib_inventory" --repo "$R" "$@" > "$T/o" 2> "$T/e" && rc=0 || rc=$?
+    case $c in
+        write*) _rep "$T/rep" "$rc" "$T/o" "$T/e" stdlib-review.md "$R/$SID" ;;
+        *) _rep "$T/rep" "$rc" "$T/o" "$T/e" ;;
+    esac
+    _golden "stdlib_inventory/$c" "$T/rep"
+}
+SID=docs/development/stdlib-review.md
+R="$T/si"
+_si_tree "$R"
+_si_run print
+_si_run cov --cov "$R/cov.txt"
+_si_run write --write
+cp "$R/$SID" "$T/si_once"
+_si_run write --write
+cmp -s "$T/si_once" "$R/$SID" || _fail "stdlib_inventory --write a second time changed the document"
+# the refusals: <case> <sed over the document>, and nothing written
+_si_bad() {
+    _si_tree "$R"
+    sed "$2" "$R/$SID" > "$T/si_doc" && cp "$T/si_doc" "$R/$SID"
+    _si_run "$1" --write
+    cmp -s "$T/si_doc" "$R/$SID" || _fail "stdlib_inventory: the refused case $1 wrote the document"
+}
+_si_bad unplaced 's/, `beta_win` (kernel)//'
+_si_bad twice 's/^| rest | /&`alpha`, /'
+_si_bad unknown 's/^| rest | /&`delta`, /'
+_si_bad fold 's/^| rest | /&`foldy`, /'
+_si_bad no_block '/inventory: rest/,/\/inventory/d'
+_si_bad bad_key 's/inventory: ladders/inventory: steps/'
+_si_bad unclosed '/inventory: ladders/,$s/^<!-- .inventory -->$//'
+_axis_end "stdlib_inventory: the figures of a small checkout, --write (twice the same), --cov, and seven refusals that write nothing"
 
 # ── probe ────────────────────────────────────────────────────────────────────────────────
 PR="$T/probe_repo"
@@ -763,7 +871,7 @@ fi
 if [ "$ENC" = "NONE NONE " ]; then
     _tree "$CA" > "$T/ck_before"
     for h in "regen_issue_index" "ab HEAD HEAD" "place --ver 9.9.9 --date 2026-10-22 --dry" \
-        "fixpoint --fixpoint st" "xb x.cyr" "probe run ."; do
+        "fixpoint --fixpoint st" "xb x.cyr" "probe run ." "stdlib_inventory --write"; do
         set -- $h
         b=$1
         shift
@@ -777,7 +885,7 @@ if [ "$ENC" = "NONE NONE " ]; then
 else
     echo "  note: $NAME: the helper runs from a someapp project are NOT RUN — this gate's temp dir is inside the cyrius checkout $ENC, which each of them would act on (set TMPDIR outside it); the resolver rows above ran"
 fi
-_axis_end "the default checkout: a project named someapp is never taken for the cyrius checkout (six helpers refuse it, nothing written); one named cyrius is found from a subdirectory"
+_axis_end "the default checkout: a project named someapp is never taken for the cyrius checkout (seven helpers refuse it, nothing written); one named cyrius is found from a subdirectory"
 
 # ── no Python under scripts/ ─────────────────────────────────────────────────────────────
 # The conversion's acceptance (the issue): scripts/ holds no Python. Every file is looked at — by
@@ -832,4 +940,4 @@ if [ "$FAILS" -ne 0 ]; then
     echo "FAIL: $NAME: $FAILS case(s) differ from the replaced scripts' output"
     exit 1
 fi
-echo "PASS $NAME: $AXES axes — each helper byte-identical to the script it replaced on its fixture input (run_ci's YAML repair: to its oracle; the default checkout: to cbt's cyrius-checkout rule)"
+echo "PASS $NAME: $AXES axes — each helper byte-identical to the script it replaced on its fixture input (run_ci's YAML repair: to its oracle; stdlib_inventory: to its counted goldens; the default checkout: to cbt's cyrius-checkout rule)"
