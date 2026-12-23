@@ -1884,6 +1884,8 @@ fn _tls_sigpipe_release(sp): i64 {
 # socket cannot be made non-blocking or waited on. tls_read / tls_write return it as is;
 # _tls_libssl_complete records a CONNECT / ACCEPT failure from it (6.6.16: it used to collapse
 # those two to 1 / 0 here, and the failure's code was lost).
+# Each wait's bounds are taken after the call, not before it: a long SSL_write used to be followed by a wait of
+# the time that was left when it began, past the deadline. CHANGELOG [6.8.1]
 # ⛔ 6.6.13 (CYRIUS-2026-0017) — WHY. The libssl calls ran on the caller's blocking socket: a peer, or
 # anyone on the path, holding back the next byte held the thread for ever, and the shim had no
 # deadline to give. Issue 2026-10-01-tls-native-no-deadline; CHANGELOG [6.6.13].
@@ -1891,15 +1893,16 @@ fn _tls_ssl_io(ctx, op, buf, n): i64 {
     var ssl = load64(ctx + 8);
     var sock = load64(ctx + 16);
     var idle = load64(ctx + _TLS_SHIM_OFF_IDLE);
-    var lim = _tls_ssl_bound(ctx);
+    var dl = load64(ctx + 24);
+    var lim = 0;
+    var fresh = 1;                                      # 1: bytes moved, so the next wait starts a new period
     var res = TLS_ERR_IO;
     var saved = 0 - 1;
     if (_fn_SSL_get_error != 0) { saved = fd_set_nonblocking(sock); }
     var more = 1;
     if (saved < 0) { more = 0; }
     while (more == 1) {
-        var rem = lim - clock_now_ns();
-        if (rem <= 0) {
+        if (dl != 0 && clock_now_ns() >= dl) {
             res = TLS_ERR_TIMEOUT;
             more = 0;
         } else {
@@ -1915,13 +1918,16 @@ fn _tls_ssl_io(ctx, op, buf, n): i64 {
                 if (e == 2 || e == 3) {                 # SSL_ERROR_WANT_READ / _WANT_WRITE
                     var ww = 0;
                     if (e == 3) { ww = 1; }
-                    var ms = (rem + 999999) / 1000000;
+                    if (fresh == 1) { lim = _tls_ssl_bound(ctx); fresh = 0; }
+                    var ms = (lim - clock_now_ns() + 999999) / 1000000;
+                    if (ms < 0) { ms = 0; }
                     if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
                     var w = fd_wait_ready(sock, ww, ms);
                     if (w < 0) {
                         if (w != 0 - 4) { res = TLS_ERR_IO; more = 0; }
                     }
-                    if (w == 1 && idle != 0) { lim = _tls_ssl_bound(ctx); }   # bytes to move: idle starts again
+                    if (w == 1 && idle != 0) { fresh = 1; }     # bytes to move: idle starts again
+                    if (w == 0 && clock_now_ns() >= lim) { res = TLS_ERR_TIMEOUT; more = 0; }
                 } else {
                     res = _tls_ssl_io_ret(ssl, r);
                     more = 0;
