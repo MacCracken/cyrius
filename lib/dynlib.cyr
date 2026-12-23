@@ -228,21 +228,17 @@ fn _phdr_memsz(p) : i64 { return load64(p + 40); }
 # Dynamic section parsing
 # ================================================================
 
-# Walk PT_DYNAMIC entries to extract linking metadata.
-# Returns a scratch struct (128 bytes):
+# Walk PT_DYNAMIC entries to extract linking metadata into `result` (_DYNLIB_DINFO bytes; an absent
+# tag is 0):
 #   +0:  symtab_vaddr    +8:  strtab_vaddr   +16: strtab_size
 #   +24: gnuhash_vaddr   +32: rela_vaddr     +40: rela_size
 #   +48: jmprel_vaddr    +56: jmprel_size    +64: init_vaddr
 #   +72: init_array_vaddr +80: init_array_size
-#   +88: needed[8] (up to 8 DT_NEEDED strtab offsets)
-#   +88+0..63: needed offsets   +88+64: needed_count
-fn _parse_dynamic(base, dyn_offset, dyn_size): i64 {
-    var result = alloc(160);
-    if (result == 0) { return 0; }
-    var ri = 0;
-    while (ri < 160) { store8(result + ri, 0); ri = ri + 1; }
-
-    var needed_count = 0;
+# 6.8.1: it was a 160-byte heap block every open left behind, with room for 8 DT_NEEDED;
+# _dynlib_open_needed reads those from the section. CHANGELOG [6.8.1]
+const _DYNLIB_DINFO = 88;
+fn _parse_dynamic(result, base, dyn_offset, dyn_size): i64 {
+    memset(result, 0, _DYNLIB_DINFO);
     var pos = base + dyn_offset;
     var end = pos + dyn_size;
 
@@ -262,17 +258,10 @@ fn _parse_dynamic(base, dyn_offset, dyn_size): i64 {
         elif (d_tag == DT_INIT)     { store64(result + 64, d_val); }
         elif (d_tag == DT_INIT_ARRAY)   { store64(result + 72, d_val); }
         elif (d_tag == DT_INIT_ARRAYSZ) { store64(result + 80, d_val); }
-        elif (d_tag == DT_NEEDED) {
-            if (needed_count < 8) {
-                store64(result + 88 + needed_count * 8, d_val);
-                needed_count = needed_count + 1;
-            }
-        }
 
         pos = pos + DYN_SIZE;
     }
-    store64(result + 152, needed_count);
-    return result;
+    return 0;
 }
 
 # ================================================================
@@ -675,6 +664,23 @@ fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): 
     return 0;
 }
 
+# Load the libraries a dynamic section names (DT_NEEDED), in its order. Nothing closes these opens: a
+# dependency stays loaded. All of them: only the first 8 were loaded, and the imports the others
+# define stayed 0 with the open answering a handle. CHANGELOG [6.8.1]
+fn _dynlib_open_needed(sect, sect_size, dynstr, strsz): i64 {
+    var pos = sect;
+    while (pos < sect + sect_size && load64(pos) != DT_NULL) {
+        var name_off = load64(pos + 8);
+        # A name outside the string table is skipped
+        if (load64(pos) == DT_NEEDED && (strsz == 0 || name_off < strsz)) {
+            # Skip ld-linux (already loaded by kernel)
+            if (memeq(dynstr + name_off, "ld-linux", 8) == 0) { dynlib_open(dynstr + name_off); }
+        }
+        pos = pos + DYN_SIZE;
+    }
+    return 0;
+}
+
 # ================================================================
 # Public API
 # ================================================================
@@ -863,8 +869,9 @@ fn dynlib_open(path): i64 {
     syscall(3, fd);
 
     # Parse dynamic section from the properly loaded segments
-    var dinfo = _parse_dynamic(bias, dyn_offset, dyn_size);
-    if (dinfo == 0) { cyr_munmap(base, span); return 0; }
+    var dinfo_b[_DYNLIB_DINFO];
+    var dinfo = &dinfo_b;
+    _parse_dynamic(dinfo, bias, dyn_offset, dyn_size);
     var symtab_vaddr  = load64(dinfo);
     var strtab_vaddr  = load64(dinfo + 8);
     var gnuhash_vaddr = load64(dinfo + 24);
@@ -914,23 +921,7 @@ fn dynlib_open(path): i64 {
     # Register before loading deps (prevents circular loading)
     _dynlib_register(h);
 
-    # Load dependencies (DT_NEEDED). Nothing closes these opens: a dependency stays loaded.
-    var needed_count = load64(dinfo + 152);
-    var ni = 0;
-    while (ni < needed_count) {
-        var name_off = load64(dinfo + 88 + ni * 8);
-        # Validate name offset is within string table
-        if (strtab_size > 0 && name_off >= strtab_size) {
-            ni += 1;
-            continue;
-        }
-        var dep_name = dynstr + name_off;
-        # Skip ld-linux (already loaded by kernel)
-        if (memeq(dep_name, "ld-linux", 8) == 0) {
-            dynlib_open(dep_name);
-        }
-        ni += 1;
-    }
+    _dynlib_open_needed(bias + dyn_offset, dyn_size, dynstr, strtab_size);
 
     # Process relocations (RELA + JMPREL)
     var rela_vaddr = load64(dinfo + 32);

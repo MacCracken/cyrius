@@ -10,3 +10,4 @@ dynlib_close_ignores_the_opens lib/dynlib.cyr dynlib_close "if (opens > 0 || " =
 dynlib_close_of_a_used_library lib/dynlib.cyr dynlib_close " || load64(handle + _DYNLIB_BOUND) == 1" => "" -> crossos/dynlib_survives_alloc_reset.tcyr "C4 whose import still reads the word"
 dynlib_close_of_a_closed_library lib/dynlib.cyr dynlib_close "if (_dynlib_is_loaded(handle) == 0) { return 0; }" => "if (handle == 0) { return 0; }" -> crossos/dynlib_survives_alloc_reset.tcyr "C5 closing a closed library answers 0"
 dynlib_found_by_a_prefix lib/dynlib.cyr _dynlib_find_loaded "streq(h + _DYNLIB_PATH, name) == 1" => "memeq(h + _DYNLIB_PATH, name, 4) == 1" -> crossos/dynlib_survives_alloc_reset.tcyr "L1 the second is a library of its own"
+dynlib_needs_eight lib/dynlib.cyr _dynlib_open_needed "while (pos < sect + sect_size && " => "while (pos < sect + 8 * DYN_SIZE && " -> crossos/dynlib_survives_alloc_reset.tcyr "L3 its import is bound to the ninth"

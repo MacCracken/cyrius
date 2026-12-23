@@ -11,7 +11,7 @@
 # THE ROWS (x86_64 Linux, the one target the loader serves; every other one asserts its refusals).
 # Each group runs in a child of its own, so a crash is that group's red rows and the loader starts
 # empty every time. The libraries are ELF objects of 2,048 bytes this file writes: one word and one
-# slot exported, one import, at most one DT_NEEDED. Only S uses the system's.
+# slot exported, one import. Only S uses the system's.
 #   R1  the filed repro: a library, alloc_reset(), 1 MB of the program's, the same library again: the
 #       same handle, it finds its word, and no word of the megabyte changes    (NOT found, or SIGSEGV)
 #   R2  another library after the reset: a handle of its own, its import bound to the first library's
@@ -28,6 +28,8 @@
 #   L1  two names with one hash are two libraries          (the second open answered the first library)
 #   L2  the seventeenth library is found like the others: opened again it is the same one, and the
 #       next one's import is bound to it                                      (a second copy; left at 0)
+#   L3  the ninth library a library needs is loaded too, and the open takes nothing from the heap
+#                                                                          (left at 0; 160 bytes an open)
 #   N   refused memory (ALLOC_MAX) is dynlib_open's 0, nothing stays mapped, and it opens later
 #   S   the system's libc, libm and libz: the filed libraries, a failing libc call, getenv
 # CHANGELOG [6.8.1]
@@ -52,11 +54,12 @@ const DSO_SIZE = 2048;
 const DSO_SYMS = 176;                 # the ELF header and two program headers end here
 const DSO_STRS = 272;                 # four symbols later: the loader counts them from this gap
 const DSO_DYN = 1536;
-const DSO_RELA = 1728;
-const DSO_WORD = 1760;                # what `word` names
-const DSO_SLOT = 1768;                # what `slot` names; the import's address is stored here
+const DSO_RELA = 1792;
+const DSO_WORD = 1824;                # what `word` names
+const DSO_SLOT = 1832;                # what `slot` names; the import's address is stored here
 
 var _dso_strs = 0;                    # bytes of the string table in use
+var _dso_first = 0;                   # a library named eight times before `need` (0: not at all)
 
 fn _dso_str(b, s): i64 {
     var at = _dso_strs;
@@ -104,12 +107,16 @@ fn _dso_write(path, word, value, slot, want, need): i64 {
     store32(&b + 124, 6);
     store64(&b + 128, DSO_DYN);
     store64(&b + 136, DSO_DYN);
-    store64(&b + 152, 160);
-    store64(&b + 160, 160);
+    store64(&b + 152, 256);
+    store64(&b + 160, 256);
     _dso_sym(&b, 1, word, DSO_WORD);
     _dso_sym(&b, 2, slot, DSO_SLOT);
     if (want != 0) { _dso_sym(&b, 3, want, 0); }
     var d = 0;
+    if (_dso_first != 0) {
+        var first = _dso_str(&b, _dso_first);
+        while (d < 8) { d = _dso_dyn(&b, d, 1, first); }
+    }
     if (need != 0) { d = _dso_dyn(&b, d, 1, _dso_str(&b, need)); }     # DT_NEEDED
     d = _dso_dyn(&b, d, 5, DSO_STRS);
     d = _dso_dyn(&b, d, 6, DSO_SYMS);
@@ -135,6 +142,7 @@ var _dsr_a[64];                       # word_a 0xA1, slot_a
 var _dsr_b[64];                       # word_b 0xB2, slot_b = word_a, no DT_NEEDED: an earlier library's
 var _dsr_c[64];                       # word_c 0xC3, slot_c = word_a, needs _dsr_a
 var _dsr_e[64];                       # __environ and environ
+var _dsr_n[64];                       # word_n 0xD4, slot_n = word_a; needs _dsr_e eight times, then _dsr_a
 var _dsr_az[64];                      # two names whose 32-bit hashes (h * 33 + c) are one:
 var _dsr_bY[64];                      # 'a' * 33 + 'z' == 'b' * 33 + 'Y'
 
@@ -355,6 +363,16 @@ fn _dsr_seventeenth(): i64 {
     return 0;
 }
 
+fn _dsr_ninth_need(): i64 {
+    var used = alloc_used();
+    var h = dynlib_open(&_dsr_n);
+    _dsr_put(0, _dsr_word(h, "word_n"));
+    var ha = dynlib_open(&_dsr_a);
+    _dsr_put(1, ha != 0 && _dsr_word(h, "slot_n") == dynlib_sym(ha, "word_a"));
+    _dsr_put(2, alloc_used() - used);
+    return 0;
+}
+
 fn _dsr_refused(): i64 {
     var max = ALLOC_MAX;
     ALLOC_MAX = 0;
@@ -441,18 +459,22 @@ fn _dsr_rows(): i64 {
     _dsr_name(&_dsr_b, "dsr_b.so");
     _dsr_name(&_dsr_c, "dsr_c.so");
     _dsr_name(&_dsr_e, "dsr_e.so");
+    _dsr_name(&_dsr_n, "dsr_n.so");
     _dsr_name(&_dsr_az, "dsr_az.so");
     _dsr_name(&_dsr_bY, "dsr_bY.so");
     var made = _dso_write(&_dsr_a, "word_a", 0xA1, "slot_a", 0, 0);
     made += _dso_write(&_dsr_b, "word_b", 0xB2, "slot_b", "word_a", 0);
     made += _dso_write(&_dsr_c, "word_c", 0xC3, "slot_c", "word_a", &_dsr_a);
     made += _dso_write(&_dsr_e, "__environ", 1, "environ", 0, 0);
+    _dso_first = &_dsr_e;
+    made += _dso_write(&_dsr_n, "word_n", 0xD4, "slot_n", "word_a", &_dsr_a);
+    _dso_first = 0;
     made += _dso_write(&_dsr_az, "word_az", 0xAF, "slot_az", 0, 0);
     made += _dso_write(&_dsr_bY, "word_bY", 0xBF, "slot_bY", 0, 0);
     _dsr_r = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
-    assert_eq(made, 6, "the test libraries are written");
+    assert_eq(made, 7, "the test libraries are written");
     assert_gt(_dsr_r, 0, "the page the children answer in is mapped");
-    if (made != 6 || _dsr_r <= 0) { return 0; }
+    if (made != 7 || _dsr_r <= 0) { return 0; }
 
     test_group("R1: a library, a reset, the same library again");
     _dsr_run(&_dsr_same);
@@ -534,6 +556,12 @@ fn _dsr_rows(): i64 {
     assert_eq(_dsr_got(2), 1, "L2 opened again it is the same library");
     assert_eq(_dsr_got(3), 1, "L2 and the next one's import is bound to it");
 
+    test_group("L3: a library that needs nine");
+    _dsr_run(&_dsr_ninth_need);
+    assert_eq(_dsr_got(0), 0xD4, "L3 it finds its word");
+    assert_eq(_dsr_got(1), 1, "L3 its import is bound to the ninth");
+    assert_eq(_dsr_got(2), 0, "L3 the loads took nothing from the heap");
+
     test_group("N: refused memory");
     _dsr_run(&_dsr_refused);
     assert_eq(_dsr_got(0), 0, "N dynlib_open answers 0");
@@ -546,6 +574,7 @@ fn _dsr_rows(): i64 {
     xunlink(&_dsr_b);
     xunlink(&_dsr_c);
     xunlink(&_dsr_e);
+    xunlink(&_dsr_n);
     xunlink(&_dsr_az);
     xunlink(&_dsr_bY);
     return 0;
