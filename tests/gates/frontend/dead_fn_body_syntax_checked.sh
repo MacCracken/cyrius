@@ -30,12 +30,14 @@
 # MUTATION PROOF: restore the `dce_has_us == 0` + bitmap skip in src/main.cyr and
 # case 1 goes RED for gg / victim / abcdefghij / a while the underscore case stays
 # green — which is exactly the filed truth table.
-# mutant: M-NH1 src/common/util.cyr ERR_EXPECT "    if (_unp_hush(S) == 1) { _panic = 1; return 0; }   # 6.8.0: the skip reported this statement" => "" -> "NH1"
-# mutant: M-NS1 src/common/util.cyr _unp_syn_say "    _unp_say();" => "" -> "NS1"
-# mutant: M-NS2 src/common/util.cyr _unp_syn_say "    if (_unp_hush(S) == 1) {" => "    if (0 == 1) {" -> "NS6"
-# mutant: M-NS3 src/frontend/parse/stmt.cyr _PARSE_BREAK "        _unp_syn = 1;" => "" -> "NS7 "
+# mutant: M-NH1 src/frontend/parse/fn/stub_check.cyr _gk_dup "    if (_unp_hv != 0) {" => "    if (0 == 1) {" -> "NS28 "
+# mutant: M-NS1 src/common/util.cyr _unp_syn_say "    if (_unp_syn == 1) { _unp_say(); }" => "" -> "NS21 "
+# mutant: M-NS3 src/frontend/parse/stmt.cyr _PARSE_BREAK "        _unp_syn = 1;" => "" -> "NS28 "
 # mutant: M-NS4 src/frontend/parse/fn/def.cyr _unp_local "    if (ix < _unp_np) { return 0; }" => "" -> "NSK1 "
-# mutant: M-NS5 src/frontend/parse/fn/call_named.cyr _pd_eo "    if (_unp_syn_say(S) == 1) { return 0; }" => "" -> "NS13 "
+# mutant: M-NS5 src/frontend/parse/fn/call_named.cyr _pd_eo "    _unp_syn_say();" => "" -> "NS28 "
+# mutant: M-NS6 src/frontend/parse/decl/receive.cyr _dt_rhs_check_t "        if (_unp_on == 1) { if (_dt_mlist_m(S, term) == 1) { return 0; } }" => "" -> "NSK3 "
+# mutant: M-NS7 src/common/util.cyr _die "    if (_ew_mute == 1 && _ew_hn > 0) { _ew_mute = 0; _ew(_ew_hp, _ew_hn); }" => "" -> "NS27 "
+# mutant: M-NS8 src/frontend/parse/fn/def.cyr _fn_b3_stub "_gen_open_at(S, _defstart_ti)" => "_gen_def_open(S, fi)" -> "NSK4 "
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -295,7 +297,8 @@ for leg in $LEGS; do
         echo "  FAIL: NU6 $leg: --syntax-only: rc $NRC: $(grep -E '^(error|warning)' "$T/NU6_$leg.err" | tr '\n' '|')"; fail=$((fail + 1))
     else echo "  ok: NU6 $leg: --syntax-only says no name (rc 0)"; fi
 done
-npok NU7 "ANTI-VACUOUS: every name a never-parsed body reaches resolves" 'trait Show { fn s(self): i64; }
+npok NU7 "ANTI-VACUOUS: every name a never-parsed body reaches resolves" 'include "lib/alloc.cyr"
+trait Show { fn s(self): i64; }
 enum E { A, B }
 const K = 4;
 var gl = 5;
@@ -322,7 +325,7 @@ ${MN}var LATE = 4;
 # rebound T-typed name's `x.z` in the parser's words (6.7.17's D1, `_rbs_tok`); the read after the image (`_unp_run`)
 # parsed that statement for its syntax and said its error too — `|x| { x.z; return 1; }` in a never-called stub was two
 # errors at one token (*.. '.field' assignment ..* and *expected '=', got ';'*), where a called stub's instance says
-# the first alone. The reported statements are latched in the read (`_unp_hush`). NH1 one error; NH2 another
+# the first alone. What the read has in the reported statements is not said (`_gk_dup`). NH1 one error; NH2 another
 # statement's syntax error in the same body is still said. Measured: the commit before it -> RED 6: NH1 (two lines),
 # NH2 (three) on the x86_64, PE and Mach-O legs (the a64 / cx compilers build from this tree); `# mutant: M-NH1`.
 np5 NH1 "a reported statement's syntax is not said again" "fn gg<T>(x: T): i64 { var q = x.z; var f = |x| { x.z; return 1; }; return q; }
@@ -337,7 +340,7 @@ error:<source>:1:78: unexpected ';'"
 # no type — but the read said only ERR's and ERR_EXPECT's lines, so each compiled in a never-called stub (a plain dead
 # fn refuses it). `_unp_syn` marks the four reports said (`_unp_syn_say`). NS1-NS4 each once in its words; NS5 a
 # rebound name's `(x).a = 1;` (the skip leaves it, `_rbs_pdst`): the store's refusal once; NS6 `(x).a;` on a rebound x:
-# the skip's refusal alone, the read's D60 line latched (`_unp_hush`). Measured: the commit before it -> RED 15: NS1-NS5
+# the skip's refusal alone, not the read's D60 line. Measured: the commit before it -> RED 15: NS1-NS5
 # on the x86_64, PE and Mach-O legs (rc 0; the a64 / cx compilers build from this tree); `# mutant: M-NS1`.
 NSH='struct P1 { a: i64; }
 '
@@ -411,6 +414,36 @@ npok NSK1 "a *T parameter's subscript is no refusal in the read (untyped there)"
 $MN" 3
 npok NSK2 "a loop's break / continue, an if with an else, a destructure of a call, an untyped closure" "${NSH2}fn ff<T>(x: T): i64 { var q = x.a; var e = 1; while (e) { e = 0; break; } for (var i = 0; i < 2; i = i + 1) { continue; } e = if (e) { 1 } else { 2 }; var a, b = two(); var k = |m| m; return q; }
 $MN" 3
+# NSK3 (6.8.1, met beside D4): `var a, b = p.mm<T>(t);` in a never-called stub was "multi-value destructure needs a call on
+# the right-hand side" (6.8.0's NS11 / NS12 said it in the read, where no parameter has a type, so `p.mm<..>(` was no
+# generic method's call), while the same body called compiles. Every spelling: a destructure, an assignment, a for step,
+# parentheses, a method on a field; the read says nothing about a right-hand side ending in `.m<..>(..)`
+# (`_dt_mlist_m`). Measured: e88d88b2a -> RED 3 (x86_64, PE, Mach-O; the a64 / cx compilers build from this tree);
+# `# mutant: M-NS6`.
+npok NSK3 "a destructure of a generic method's explicit call" "struct Mx { q; }
+fn Mx_mm<T>(self: Mx, t: T): (i64, i64) { return (1, 2); }
+struct Mw { p: Mx; }
+fn gg<T>(p: Mx, w: Mw, t: T): i64 { var q = t.a; var a, b = p.mm<T>(t); a, b = p.mm<i64>(1); var c, d = ((w.p.mm<T>(t))); for (var i = 0; i < 1; a, b = p.mm<T>(t)) { break; } return q + a + b + c + d; }
+$MN" 3
+# NSK4 (6.8.1, met beside D4): the first of two definitions was read with the last one's parameter names (*undefined
+# variable 'p'*), so a valid pair was refused. Its own error is still said. Measured: e88d88b2a -> RED 3; `# mutant: M-NS8`.
+np5 NSK4 "the first of two definitions is read with its own parameters" "fn hh<T>(p: *T): i64 { var q: T = *p; return q.x + zz; }
+fn hh<U>(r: *U): i64 { var q: U = *r; return q.x; }
+$MN" "warning:<source>:2:1: duplicate fn 'hh' (last definition wins; first defined in <source>)
+error:<source>:1:52: undefined variable 'zz' (missing include or enum?)"
+# NS27 (6.8.1, met beside D4): a body nested past the 256 levels ended the compile at exit 1 with nothing on stderr: the
+# refusal was written inside the muted read. It is the plain fn's now, at its column. Measured: e88d88b2a -> RED 3;
+# `# mutant: M-NS7`.
+np5 NS27 "a body nested past 256 levels says why" "fn gg<T>(x: T): i64 { var q = x.a; $(awk 'BEGIN { for (i = 0; i < 260; i++) printf "if (1) { " }')$(awk 'BEGIN { for (i = 0; i < 260; i++) printf "} " }') return q; }
+$MN" "error:<source>:1:2308: nesting too deep (over 256 levels — truncated or hostile source)"
+# NS28 (6.8.1, D4): with no room in the 1,024-struct table for the body check's own structs, a never-called body is read
+# for its syntax alone, as NS1-NS26's were in 6.8.0: a shape's refusal is said all the same, and nothing more
+# in a statement the skip reported. `# mutant:` M-NS3 / M-NS5 / M-NH1.
+np5 NS28 "a full struct table: a shape's refusal is said" "$(awk 'BEGIN { for (i = 0; i < 1010; i++) printf "struct S%d { a; } ", i }')
+fn gg<T>(x: T): i64 { var q = x.a; var h = |x| { (x).a; return 1; }; if (q) { break; } var f = |a: i64| a; return q; }
+$MN" "error:<source>:2:55: no struct type in scope for 'x'; a '.field' access needs its struct declaration (missing include?)
+error:<source>:2:86: break outside a loop or switch
+error:<source>:2:98: a closure's parameters are untyped — drop \`: T\`"
 
 if [ "$fail" != 0 ]; then
     echo "FAIL: dead-fn-body-syntax-checked — $fail assertion(s) failed"

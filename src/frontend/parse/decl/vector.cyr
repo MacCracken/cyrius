@@ -783,7 +783,10 @@ fn _vrcv_demit(S, dst, ty, verb, noff): i64 {
     var ti = GTI(S);
     var a = ti + _vrcv_k + 1;
     var vd = _vrcv_dparse(S);
-    if (vd == 0) { return _vrcv_err(S, ti, verb, 0); }
+    if (vd == 0) {
+        if (_vrcv_dsaid == 1) { return 0; }   # 6.8.1: E's own error comes alone
+        return _vrcv_err(S, ti, verb, 0);
+    }
     if (0 - vd != ty) { return _vrcv_dbad(S, ti, ty, vd, noff, _hl_lastnm(S, a, _vrcv_dpe, TOKVAL(S, a))); }
     _vec_desc(S, ty);
     _agc_copy_bytes(S, dst, 0 - 1, _AGC_DREF(_vrcv_dh), 0 - 1, GVEC_NSLOTS(S) * 8);
@@ -791,15 +794,21 @@ fn _vrcv_demit(S, dst, ty, verb, noff): i64 {
 }
 # The kind-4 dereference at the cursor (`_vrcv_k` parentheses, then `*`): E parsed (rax = the pointer) and kept in a
 # hidden temp (`_vrcv_dh`), `_vrcv_dpe` the token after E, the wrap's `)`s consumed; E's vector (`_dop_vd`: its step
-# word, or `&x` of a vector), else 0. The receive's (`_vrcv_demit`) and (6.7.14, D35) the vector return's
-# (`_ret_vderef`).
+# word, or `&x` of a vector), else 0 — 6.8.1: `_vrcv_dsaid` 1 when E's parse reported an error of its own, or E starts
+# with a name this file cannot type (`_lead_unseen`): no refusal follows. The receive's (`_vrcv_demit`) and (6.7.14,
+# D35) the vector return's (`_ret_vderef`).
 var _vrcv_dh = 0;
 var _vrcv_dpe = 0;
+var _vrcv_dsaid = 0;
 fn _vrcv_dparse(S): i64 {
     var k = _vrcv_k;
     var a = GTI(S) + k + 1;
+    var he = _had_error;
+    var en = _err_n;
     STI(S, a);
     PARSE_FACTOR(S);
+    _vrcv_dsaid = _own_err(en, he);
+    if (_lead_unseen(S, a) == 1) { _vrcv_dsaid = 1; }
     var vd = _dop_vd(S, a, GTI(S));   # its step word's vector, or `&x` of a vector
     _vrcv_dh = _HTEMP(S);
     _HTSTORE(S, _vrcv_dh);
@@ -2099,10 +2108,11 @@ fn _vrcv_decl(S, noff, pscale, ann): i64 {
         return 0;
     }
     _vec_desc(S, pscale);
-    var named = _sci_slots(S, noff, pscale, GVEC_NSLOTS(S));
+    var named = _sci_anon(S, noff, pscale, GVEC_NSLOTS(S));   # 6.8.1 (D3): the initialiser reads an outer `noff`
     STI(S, GTI(S) + 1);   # `=`
     if (k == 4) { _vrcv_demit(S, named, pscale, "initialised", noff); }   # 6.7.13 (D34): `*p`
     else { _vrcv_emit(S, named, pscale, k); }
+    SLNAME(S, named, noff);
     _expect_step(S, 5);
     return 1;
 }

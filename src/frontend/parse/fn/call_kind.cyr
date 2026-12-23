@@ -640,7 +640,7 @@ fn _sar_src(S, fi, cls, want): i64 {
 fn _sar_none(S, ti, fi): i64 {
     var e = _arg_next(S, ti);
     if (_vrcv_nofnw(S, ti, e) == 1) { PCMPE(S); }
-    else { _sar_err(S, ti, fi); }
+    elif (_undef_lead_said(S, ti) == 0) { _sar_err(S, ti, fi); }   # 6.8.1: a name that is nothing is undefined
     STI(S, e);
     return 0;
 }
@@ -747,6 +747,7 @@ fn _sar_dsrc(S, fi): i64 {
     if (GTI(S) == e) { vd = _dop_vd(S, a + 1, e); }
     if (vd != 0) { return vd; }
     if (_own_err(en, he) == 1) { he = 2; }   # 6.7.17: after an earlier error too
+    if (_lead_unseen(S, a + 1) == 1) { he = 2; }   # 6.8.1: a call naming no fn; --syntax-only, another file's name
     if (he != 2) { _sar_err(S, ti, fi); }
     STI(S, e);
     return 0;
@@ -880,6 +881,7 @@ fn _sar_err(S, ti, fi): i64 {
 #   * otherwise PCMPE (plus 6.7.3's bool check and 6.7.6's f32 rounding) and EPUSHR.
 # CHANGELOG [5.10.38] [6.5.2] [6.6.5] [6.6.13] [6.3.36]
 fn _call_arg_one(S, fi, uarg, noff, tbl, st): i64 {
+    if (_gk_on == 1) { if (_gk_arg(S, st) == 1) { return 0; } }
     var cls = _pm_simd(fi, uarg);   # 6.6.17 (a10)
     if (cls > 0) {
         var vs = _later_args_may_write(S);   # 6.7.7: its register is loaded after them (`_simd_arg_snap`)

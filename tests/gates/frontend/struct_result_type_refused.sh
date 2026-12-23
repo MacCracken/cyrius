@@ -283,7 +283,7 @@
 # mutant: M-SWA21 src/frontend/parse/fn/generic.cyr _gs_top_op "t == 2 || t == 1 || t == 137" => "t == 2 || t == 1" -> "SWAT return callptr(&mk);"
 # mutant: M-SWA22 src/frontend/parse/fn/generic.cyr _gs_top_op "            if (prev == 0) { if (t != 8) { return 0 - 1; } }" => "            if (prev == 0) { return 0 - 1; }" -> "SWAT return *p + *p;"
 # mutant: M-SWA23 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    return _gs_dx_sid(S, fi, lo, op, 0);" => "    return 0;" -> "SWAT return **pp + GL;"
-# mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }" => "r = i; done = 1;" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
+# mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; }" => "if (own == 2) { _tnd_own = 1; }" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
 # SWAX / SWAQ / SWAR (6.8.0, the dstub review, 2026-12-21): their blocks, after SWV.
 # mutant: M-SWAX1 src/frontend/parse/fn/generic.cyr _gs_expr_end "            if (t == 19) { j = _gs_targs_end(S, j); }\n" => "" -> "SWAX1 var l: P3 = pick<P3, i64>(GL, 1); return l;"
 # mutant: M-SWAQ1 src/frontend/parse/fn/generic.cyr _gs_grp_close "        if (t == 5) { if (b <= 0) { return n; } }" => "        if (t == 5) { return n; }" -> "SWAQ1 var l: P3 = mk1(fncall0(|| { return 1; })); return l;"
@@ -293,7 +293,8 @@
 # mutant: M-SWAQ5 src/frontend/parse/fn/generic.cyr _gs_open_back "        elif (t == 5) { if (b == 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "SWAQ return mk1(fncall0(|| { var z = 1; return z; })).dup();"
 # mutant: M-SWAR1 src/frontend/parse/decl/handle.cyr _gs_sval_sid "    if (_gsv_ud == nm) { return r; }\n" => "" -> "SWAR2 a closure's l first"
 # mutant: M-SWAR2 src/frontend/parse/decl/handle.cyr _gs_sval_hop "(_gs_rebound(S, d, nm, noff) == 1) { _gsv_ud = nm; return 0; }" => "(_gs_rebound(S, d, nm, noff) == 1) { return 0; }" -> "SWAR1 a for-in l first"
-# mutant: M-SWAR3 src/frontend/parse/decl/handle.cyr _gs_sval_hop "if (nm < e) { _gsv_ud = nm; return 0; }" => "if (nm < e) { return 0; }" -> "SWAR3 a use in its own initialiser first"
+# (SWAR3's own arm in `_gs_sval_hop` is met no more: since 6.8.1 the walk never answers with the declaration being
+# written, a closure's statements in its initialiser included — own_initialiser_reads_outer.sh M-GN9.)
 # mutant: M-SWB1 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }" => "" -> "SWBK1 a pointer"
 # mutant: M-SWB2 src/frontend/parse/decl/handle.cyr _gs_sfld_sid "    if (_gs_top_op(S, a, pe) != 0) { return 0; }" => "" -> "SWBK2 a field"
 # mutant: M-SWV1 src/frontend/parse/decl/handle.cyr _hl_pchain "if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }" => "p = 1;" -> "SWV return gmk(1); [plain i64]"
@@ -2557,11 +2558,10 @@ syscall(60, main());
 ' one
 done
 # SWAO (6.8.0, met beside a36) — A NAME INSIDE A `var` THAT DECLARES IT AGAIN IS THE ONE AROUND IT, as the parser binds
-# a copy's, a method's, an operator's, a literal's and an untyped initialiser (a typed struct declaration initialised by
-# a free call reads its own new name in the parser: a filed defect, see `_tok_name_decl`): the token scans stopped at
-# the declaration being written, so `var l: P3 = l;` in an inner block, and `var o: P3 = o.s;`, were typed by
-# themselves and l's first word went to the T = i64 instance. RED (the generic halves) with the walk as it was; SWAOK
-# the same at T = P3 and a word's own redeclaration.
+# every initialiser (6.8.1, D3: a free call's too, `var l: P3 = mk2(l);` — own_initialiser_reads_outer.sh): the token
+# scans stopped at the declaration being written, so `var l: P3 = l;` in an inner block, and `var o: P3 = o.s;`, were
+# typed by themselves and l's first word went to the T = i64 instance. RED (the generic halves) with the walk as it was;
+# SWAOK the same at T = P3 and a word's own redeclaration.
 while IFS= read -r e; do swa "SWAO $e" "$e"; done <<'EOF'
 var l: P3 = GL; if (c) { var l: P3 = l; return l; } return 0;
 var l = GL; if (c) { var l = l; return l; } return 0;
@@ -2777,13 +2777,14 @@ syscall(60, main());
 set -f   # the returns hold `*`
 swa "SWAR1 a for-in l first" 'var l: P3 = GL; for l in 0..3 { if (c) { return l; } } return l;' 'T *T **T' "$SWQP"
 swa "SWAR2 a closure's l first" 'var l: P3 = GL; var f = |l| { return l; }; return l;' 'T *T **T' "$SWQP"
-swa "SWAR3 a use in its own initialiser first" 'var l: P3 = mk1(fncall0(|| { var z = 1; return l; })); return l;' 'T *T **T' "$SWQP"
+# (6.8.1, D3: a use inside its own initialiser reads the outer name, so these two have one, a word)
+swa "SWAR3 a use in its own initialiser first" 'var l = 2; if (c) { var l: P3 = mk1(fncall0(|| { var z = 1; return l; })); return l; } return 0;' 'T *T **T' "$SWQP"
 while IFS= read -r e; do swa "SWAR $e" "$e" 'T *T **T' "$SWQP"; done <<'EOF'
 var l: P3 = GL; for l in 0..3 { if (c) { return l; } } var m: P3 = l; return m;
 var l: P3 = GL; for l in 0..3 { if (c) { return l; } } return *(&l);
 var l: P3 = GL; var f = |l| { return l; }; return *(&l);
 var l: P3 = GL; var f = |l| { return l; }; var m = l; return m;
-var l = mk1(fncall0(|| { var z = 1; return l; })); return l;
+var l = 2; if (c) { var l = mk1(fncall0(|| { var z = 1; return l; })); return l; } return 0;
 EOF
 set +f
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame

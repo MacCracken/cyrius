@@ -265,6 +265,25 @@ slots[3] = 7;          # Subscript: an element-typed array, a *T or a slice (see
 x = x + 1;             # Reassignment
 ```
 
+**A `var` in a fn binds its name after its initializer.** A use of the declared name inside its own initializer
+reads the binding around it — an enclosing block's local, a parameter, a global, a closure's capture — whatever the
+initializer is: a word, a copy, a literal, an operator, a method, a call, a destructure's right-hand side.
+
+```
+fn f(c: i64): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    if (c) { var l: P3 = mk2(l); return l.x; }    # mk2 is passed the outer l; the return reads the new one
+    return l.x;
+}
+```
+
+With no binding around it the use is refused, *undefined variable 'l'*. A declaration in a loop's body is a new one on
+each pass, so `while (..) { var l: P3 = step(l); .. }` steps the outer `l` every time, never the last pass's: to carry
+a value from pass to pass, declare it before the loop and assign it (`l = step(l);`). (6.8.1, the user's decision D3,
+2026-12-22. Through 6.8.0 one form read the NEW, not yet written variable, silently: a call whose result is written
+straight into it — a struct over 8 bytes, a vector, an inline enum, a `dyn` — typed or not. Pinned by
+`tests/gates/frontend/own_initialiser_reads_outer.sh`.)
+
 ### Type names (6.6.16)
 
 Every place that names a type — a `var` annotation (local or global), `*T`, `[T]` /
@@ -10656,7 +10675,38 @@ instance, its type being `T`'s) — and so is a name undefined in
 every instance, one that does not depend on `T` (`return zz;` is *undefined variable 'zz'*, as in a plain fn nothing
 calls; not under `--syntax-only`, where a name is a sibling file's — the agent default D110, 2026-10-22). A global
 declared after the first top-level statement, below the generic, is in scope there, as it is in an instance a call
-below that declaration mints (a plain fn above it refuses the name); nothing else in it is judged. Through 6.7.16 such a body compiled unread.
+below that declaration mints (a plain fn above it refuses the name). Through 6.7.16 such a body compiled unread, and through 6.8.0 nothing else in it
+was judged.
+
+**A body no call instantiates is judged as a plain fn's is, for what is wrong whatever `T` is** (6.8.1, the user's D4,
+2026-12-22): a type error (`var l: P3 = GL; l += GL;` is *compound assignment to struct 'l' is refused*), a call's argument
+count, an unknown field of a struct the body names, a `bool` given a number, a mismatched `return` — in a plain fn's words,
+at a plain fn's place, once. Beside a value of `T` the rest of the statement is still judged: `x.show(two(1))`, `if (x.a >
+two(1))`, `var y: T = two(1);`, `P3 { x.a, 1 }`, `n = if (n) { x.a } else { GL };`, `x.o[GL]` and `x.a = [1, 2];` each
+report. A struct that carries `T` is judged as a struct: with `b: Box<T>`, `b.nope`, a wrong value for a field declared
+without `T`, `if (b)`, `b = GL;` and `var i: i64 = b;` are refused, `b.v` is `T`'s. What an instance could satisfy is not
+refused — any use of a `T` value itself (`x.a`, `x.m(..)`, `x + 1`, `*p` of a `p: *T`), passing one anywhere, a bound on
+it: each instance judges those.
+
+Four things of such a body wait for an instance though they may be wrong at every `T`. The value of a generic's call whose
+type argument is read from a `T` value that is no plain name (`var c: P2 = mkb(x.a, 1);`: which `Box` it is, is not known;
+its arguments are counted). An `if` value both of whose branches follow `T`. A rule about the value of a `const` that
+follows `T` (`const Q = "a" + sizeof(T);`; the names in it are judged). And after a token the parse cannot take, the rest
+of that statement: one of the errors a plain fn's would add may be missing.
+The same goes for a generic method, and for a trait default no impl inherits (there `self` is what is not known). Such a
+body needs its includes like any other: a closure with captures in it wants `lib/alloc.cyr`.
+
+```
+struct P3 { x; y; z; }
+var GL: P3 = P3 { 7, 8, 9 };
+fn two(a: i64, b: i64): i64 { return a + b; }
+fn g<T>(x: T): i64 {
+    x.show(two(1));          # refused: 'two' expects 2 arguments, got 1
+    var l: P3 = GL;
+    l.nope = x.a;            # refused: unknown field 'nope' on struct 'P3'
+    return x.b;              # nothing said: an instance may have it
+}
+```
 
 ```
 struct Pt { x; y; }
@@ -10702,7 +10752,9 @@ A multi-value return's element typed by a type parameter is the instance's bindi
 `var t: (f64, i64) = mm2<f64>(h);`, a multi-value assignment (6.7.16; through 6.7.15 every instance's `V` element
 was an `i64` word: `a * 2.0` was integer arithmetic on the double's bits, and the `(f64, i64)` capture was refused).
 The checks read the instance's values too: `var t: (i64, i64) = mm2<f64>(h);` is refused (it returns `(f64, i64)`),
-as for a fn written `(f64, i64)`. A narrower integer (`V = i32`) stays an `i64` slot, as `(i32, i64)` does.
+as for a fn written `(f64, i64)`. A narrower integer (`V = i32`) stays an `i64` slot, as `(i32, i64)` does. An element
+may be a pointer to a struct of `V`'s, `fn at<V>(p: *Box<V>): (*Box<V>, i64)`, an `i64` slot as every pointer element is
+(6.8.1; it was refused *unknown type 'V' as a type argument*, where `: *Box<V>` alone compiled).
 
 ### Generic structs
 

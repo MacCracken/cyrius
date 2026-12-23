@@ -169,10 +169,7 @@ fn _mret_elem(S, fi, quiet): i64 {
         _fnp_ret_step(S, 1 - quiet);
         return 0 - 8;
     }
-    if (PEEKT(S) == 8) {
-        _ptr_annot(S, 0 - 1, quiet);
-        return 0 - 8;
-    }
+    if (PEEKT(S) == 8) { return _mret_ptr(S, fi, quiet); }
     var t = _classify_return_type(S, PEEKV(S));
     var tp = 0;
     if (t == 0) {

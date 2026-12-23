@@ -271,9 +271,15 @@ fn _enum_qual_none(S, bti, bnoff, vn): i64 {
 # reported. The resolver's, and the statement / `&` paths' that never reach it (`_enum_qual_store_refused`,
 # `_enum_qual_lv_refuse`, `_stmt_enum_qual`). Not under --syntax-only: a file read alone may lack the other
 # declaration of an enum of that name (one may be declared twice) — its unknown names stay opaque. CHANGELOG [6.7.16]
+# 6.8.1: a never-parsed body's read says it (`_unp_names`: the whole program is known); it was "undefined variable
+# 'Col'", the enum's name. CHANGELOG [6.8.1]
 fn _enum_qual_bad(S, bnoff, vn, mti): i64 {
-    if (_syntax_only == 1) { return 0; }
-    return _enum_qual_bad_any(S, bnoff, vn, mti);
+    if (_syntax_only == 0) { return _enum_qual_bad_any(S, bnoff, vn, mti); }
+    if (_unp_names == 0) { return 0; }
+    _unp_syn = 1;
+    var r = _enum_qual_bad_any(S, bnoff, vn, mti);
+    _unp_syn_off();
+    return r;
 }
 # ... under --syntax-only too: a const context names every unknown name there (`_ce_qual_unk`).
 fn _enum_qual_bad_any(S, bnoff, vn, mti): i64 {
@@ -529,7 +535,7 @@ fn _rsv_in_fnptr(S, ti): i64 {
 # (`var 140737488355327 = 1;`), and reading its NUMBER as an offset into the name pool faulted.
 fn _RSV_INTRINSIC_DECL(S, noff, ti, isfn): i64 {
     if (TOKTYP(S, ti) != 2) { return 0; }
-    if (_inst_name != 0) { return 0; }
+    if (_inst_name != 0) { if (_gk_on == 0) { return 0; } }
     if (_is_ident_intrinsic(S, noff) == 0) {
         if (_IS_FNCALL_NAME(S, noff) == 0) { return 0; }
         if (isfn == 1) { if (_rsv_in_fnptr(S, ti) == 1) { return 0; } }

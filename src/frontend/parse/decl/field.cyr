@@ -464,6 +464,7 @@ fn _resolve_leaf_field(S, si, fi, off): i64 {
         # v6.5.19: a resolution failure, not a syntax one — see ERR_IDENT in
         # src/common/util.cyr for why the message class is load-bearing.
         if (ifi < 0) {
+            _refuse_in_sync(S);   # 6.8.1: the read steps on to the statement's `;`
             ERR_IDENT(S, "unknown field ", ifnoff, " on struct ", _ei_sid(isi + 1));
             _rlf_off = off;
             return ft;
@@ -2249,6 +2250,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
         # v6.5.19 --syntax-only: a wrong field NAME is not a grammar error, so stay
         # silent and do not _panic (which would swallow the next real syntax error).
         if (_syntax_only == 1) { _synonly_chain_call(S); return 0; }   # 6.7.16: a call in the chain
+        _refuse_in_sync(S);   # 6.8.1: the read steps on to the statement's `;`
         ERR_IDENT(S, "unknown field ", fnoff, " on struct ", _ei_sid(si + 1));
         return 0;
     }

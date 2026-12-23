@@ -1293,7 +1293,7 @@ fn _ret_vderef(S): i64 {
     var t = _agg_temp_t(S, n, ty);
     var vd = _vrcv_dparse(S);
     if (0 - vd == ty) { _agc_copy_bytes(S, t, 0 - 1, _AGC_DREF(_vrcv_dh), 0 - 1, n * 8); }
-    else { _ret_vrefuse(S, ti); }
+    elif (vd != 0 || _vrcv_dsaid == 0) { _ret_vrefuse(S, ti); }   # 6.8.1: E's own error comes alone
     return _ret_vt_done(S, t, n);
 }
 # The 6.6.6 rule's refusal at token `ti` (the value's first), the cursor kept. 0.

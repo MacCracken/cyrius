@@ -41,6 +41,10 @@
 #      the first statement (untyped there too before), V6e a generic's `(V, i64)`, a generic method's, an f64 method,
 #      and an f64 comparison that stays an integer, V6k a `kernel;` build (its replay runs after the program: the types
 #      are read at the end of pass 1); the tcyr's MZ rows (T) on every leg
+#   V7 (6.8.1) a `*Box<T>` element is read under the binding too, as `: *Box<T>` is: V7 a free fn's, a method's, one of
+#      two type parameters', a `**`, first and last, called and forwarded, run on every leg (refused "unknown type 'T'
+#      as a type argument" at the definition before); V7a / V7b a name that is no type parameter there is refused, once
+# mutant: M-V7a src/frontend/parse/types/ptr_ann.cyr _mret_ptr "    _ret_ptr_bind(S, fi);" => "" -> "V7 "
 #
 # MUTATION LEDGER (2026-10-20; each mutant a scratch copy of the tree with the one change, its 2-stage cycc, this gate
 # run from the copy with CYCC= that cycc, so the aarch64 / cx / PE compilers are built from the mutant too):
@@ -335,6 +339,51 @@ nf=$(grep -c 'integer arithmetic with an f64' "$D/v6k.err" || true)
 nk=$(grep -c '^warning.*in a kernel build the initializer' "$D/v6k.err" || true)
 if [ "$krc" -eq 0 ] && [ "$nf" -eq 0 ] && [ "$nk" -eq 2 ]; then ok "V6k x86 kernel: the zone typed before the late replay (no f64-mix warning; its 2 late-initializer warnings)"
 else bad "V6k x86 kernel: rc $krc, $nf f64-mix warning(s), $nk late-initializer warning(s): $(grep -m1 '^warning' "$D/v6k.err")"; fi
+
+echo "V7. (6.8.1) a *Box<T> element is read under the binding"
+cat > "$D/v7.cyr" <<'EOF'
+struct P1 { x; }
+struct P3 { x; y; z; }
+struct Bx<U> { v: U; n: i64; }
+struct Pr<A, B> { a: A; b: B; }
+fn m1<T>(p: *Bx<T>, k: i64): (*Bx<T>, i64) { return (p, k + 1); }
+fn m2<T>(p: *Bx<T>, k: i64): (i64, *Bx<T>) { return (k + 1, p); }
+fn m3<A, B>(p: *Pr<A, B>, q: *Bx<B>): (*Pr<A, B>, i64, *Bx<B>) { return (p, 5, q); }
+fn m4<T>(p: *Bx<T>, pp: **Bx<T>): (**Bx<T>, *Bx<Bx<T>>) { return (pp, 0); }
+impl P1 { fn mm<T>(self, p: *Bx<T>): (*Bx<T>, i64) { return (p, self.x); } }
+trait Q { fn tq(self): (*Bx<P3>, i64); }
+fn nb(p: *Bx<P3>): i64 { return p.n * 10 + p.v.z; }
+fn ni(p: *Bx<i64>): i64 { return p.n + p.v; }
+fn np(p: *Pr<i64, P3>): i64 { return p.a + p.b.y; }
+fn nt<T>(p: *Bx<T>): i64 { return p.n; }
+fn nx<T>(p: *Bx<T>): i64 { var a, n = m1<T>(p, 6); return nt<T>(a) + n; }
+fn main(): i64 {
+    var b: Bx<P3>; b.v.x = 1; b.v.y = 2; b.v.z = 3; b.n = 4;
+    var i: Bx<i64>; i.v = 10; i.n = 20;
+    var w: Pr<i64, P3>; w.a = 9; w.b.y = 8;
+    var r = 0;
+    var a, n = m1(&b, 1);
+    if (nb(a) != 43 || n != 2) { r = r + 1; }
+    var c, d = m2(&i, 7);
+    if (c != 8 || ni(d) != 30) { r = r + 2; }
+    var e, f, g = m3(&w, &b);
+    if (np(e) != 17 || f != 5 || nb(g) != 43) { r = r + 4; }
+    var pb: *Bx<P3> = &b;
+    var h, j = m4(pb, &pb);
+    if (h != &pb || j != 0) { r = r + 8; }
+    var o = P1 { 33 };
+    var k, l = o.mm(&b);
+    if (nb(k) != 43 || l != 33) { r = r + 16; }
+    if (nx(&b) != 11 || nx<i64>(&i) != 27) { r = r + 32; }
+    return r;
+}
+syscall(60, main());
+EOF
+xr V7 "$D/v7.cyr" 0 "*Bx<T>, *Pr<A, B>, **Bx<T> elements of a free fn, a method, a forwarder and a trait member"
+printf 'struct Bx<U> { v: U; }\nfn m<T>(p: *T): (*Bx<T>, *Bx<Zork>) { return (0, 1); }\nfn main(): i64 { return 3; }\nsyscall(60, main());\n' > "$D/v7a.cyr"
+rf V7a "$D/v7a.cyr" 1 "unknown type 'Zork' as a type argument" "an unknown type beside the parameter's"
+printf 'struct Bx<U> { v: U; }\nfn m<T>(p: *T): (*Bx<T>, i64) { return (0, 1); }\nfn k(p): (*Bx<T>, i64) { return (p, 1); }\nfn main(): i64 { return 3; }\nsyscall(60, main());\n' > "$D/v7b.cyr"
+rf V7b "$D/v7b.cyr" 1 "3:15: unknown type 'T' as a type argument" "the name T in the next fn, which declares none"
 
 echo "  $fails failed, $skips skipped"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
