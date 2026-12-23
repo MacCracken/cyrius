@@ -1,0 +1,3 @@
+# defer_scope.txt: 6.8.1: what a defer body declares ends at its `}`. Format and runner: lib_sample.txt,
+# programs/dev/mutate.cyr. The shapes the mutant refuses are in lang/defer.tcyr, which it does not compile.
+defer_no_scope src/frontend/parse/stmt.cyr _PARSE_DEFER "    SCOPE_PUSH(S);\n    PARSE_PROG(S);\n    SCOPE_POP(S);\n    _loop_depth = sv_ld;" => "    PARSE_PROG(S);\n    _loop_depth = sv_ld;" -> crossos/defer_every_return_path.tcyr "the parameter is read after a defer body that declares its name"
