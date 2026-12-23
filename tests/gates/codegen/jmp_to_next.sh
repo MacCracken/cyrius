@@ -44,10 +44,12 @@ CC=${CYCC:-"$R/build/cycc"}
 "$CC" < src/main.cyr > "$T/cc" 2> "$T/cc.err" && [ -s "$T/cc" ] \
     || { echo "FAIL: jmp_to_next: the compiler does not build from src/"; sed -n 1,3p "$T/cc.err"; exit 1; }
 chmod +x "$T/cc"
-JMP0_CEIL=68   # 6.7.20: every one an in-loop tail-call selector (64 on the x86cg lane; the integration adds
+JMP0_CEIL=71   # 6.7.20: every one an in-loop tail-call selector (64 on the x86cg lane; the integration adds
                # cbt's `_ugc_bare`, `return _ugc_block(S, k);` inside its walk — the same shape). 6.8.0: +2, the
                # float class's EFREG_PATCH (x86/float.cyr), `return _fr_patch_lost();` twice inside its walk;
-               # +1, a34's `_sfv_org` (decl/struct_copy.cyr), `return _sfv_hd(..);` inside its field walk
+               # +1, a34's `_sfv_org` (decl/struct_copy.cyr), `return _sfv_hd(..);` inside its field walk.
+               # 6.8.1: +3, the generic stub's check (parse/fn/stub_copy.cyr): `_gk_inf` returns `_gk_atoks(..)` twice
+               # and `_gk_venum` `GENUMNM(..)` once, each inside its walk
 fails=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }
