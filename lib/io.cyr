@@ -1670,12 +1670,10 @@ fn _io_name_exists(path): i64 {
 # ud2/SIGILL stubs on agnos + macOS, AND wrong-numbered on aarch64-Linux. That
 # trapped descent's persist_init at boot on agnos (libro FileStore →
 # file_append_locked). Routing through xflock fixes all four targets at once.
-# NOTE on agnos: flock there is advisory + NON-blocking (a contended LOCK_EX
-# returns -1, no kernel wait); single-process consumers see no contention, and a
-# blocking poll-spin is the caller's job if it ever runs multi-process.
-# (issue 2026-06-21-agnos-io-flock-helpers.md.)
+# NOTE on agnos: a contended lock waits there since agnos 1.57.7; an older kernel answers -1 at once.
+# Whose the lock is: xflock above. (issue 2026-06-21-agnos-io-flock-helpers.md.) CHANGELOG [6.8.1]
 
-# Exclusive file lock (blocking on Linux, macOS and Windows; non-blocking on agnos — see note).
+# Exclusive file lock: waits until it has it.
 fn file_lock(fd): i64 {
     return xflock(fd, LOCK_EX);
 }
