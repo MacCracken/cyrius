@@ -27,6 +27,10 @@
 #   statx natively (6.6.12 B09 spells them through the 1000+N alias band). If a later change
 #   declares them natively, those rows go away and this axis goes RED — re-pick two numbers
 #   from `_SYSX_MEANT`, do not delete the axis.
+#   6.8.1, a platform with NO native side: the backend translates x86_64's numbers there (riscv64's rule), so a raw
+#   literal warns on both sides of its symbol. The table had only two answers, and either one silenced true warnings:
+#   1 on the platform's own side, 0 everywhere else, today's aarch64 builds included. The rows build the compiler from a
+#   copy of src/ with one more platform planted in the table's word and symbol rows and none in `_pp_plat_native`.
 # AXIS 3 — a 3-arg kill WARNS again off Darwin. 6.6.10 skipped the arity warning for
 #   `syscall(62, pid, sig, posix)` (Darwin's kill) with no target check, and this arity table
 #   runs on the x86 ELF and Mach-O backends, so a wrong 3-arg kill compiled SILENTLY on
@@ -53,6 +57,8 @@
 # mutant: word_wrong src/frontend/lex/pp/macro.cyr _pp_plat_word "return \"aarch64\";" => "return \"aarch46\";" -> "lines 17 and 47: a skipped arm"
 # mutant: x86_side src/frontend/lex/pp/macro.cyr _pp_plat_native "if (k == 0) { return 0; }" => "" -> "line 9 (#ifndef CYRIUS_ARCH_X86): flagged"
 # mutant: ifndef_side src/frontend/lex/pp/directive.cyr _pp_a64_open "if (kind == 1) { ni = 1 - ni; }" => "" -> "line 52 (the #else of #ifndef CYRIUS_ARCH_AARCH64): flagged"
+# mutant: no_side_is_defined src/frontend/lex/pp/macro.cyr _pp_plat_native "return 0 - 1;" => "return 1;" -> "a platform with no native side: 0 of 3 warn on its own side"
+# mutant: no_side_is_undefined src/frontend/lex/pp/macro.cyr _pp_plat_native "return 0 - 1;" => "return 0;" -> "a platform with no native side: 0 of 3 warn on the other side"
 # ⚠ Axes 1-2 BUILD the aarch64 compiler from the WORKING-TREE src/ with $CC, so a source revert
 # reddens them even under the installed compiler; axis 3 runs $CC itself.
 #
@@ -168,6 +174,65 @@ echo "axis 2 — ANTI-VACUOUS: the same literals outside a region still warn:"
 [ "$(warned "<source>:30" 8)" = yes ] && ok "line 30: a FORGED #@a+ in the source does not exempt" || bad "line 30: a forged #@a+ silenced the warning"
 [ "$(warned "<source>:35" 291)" = yes ] && ok "line 35: #@a+ inside a string literal does not exempt" || bad "line 35: a string's text silenced the warning"
 
+# A platform the table gives no native side: one row planted in a copy of src/, `_pp_plat_native` left alone.
+mkdir "$D/plat" && cp -R src "$D/plat/src" && ln -s "$ROOT/lib" "$D/plat/lib"
+awk '/^fn _pp_plat_(word|sym)\(k\)/ { on = 1; n = 0; v = /word/ ? "planted" : "CYRIUS_ARCH_PLANTED" }
+     on && /^    if \(k == / { n++ }
+     on && /^    return 0;/ { print "    if (k == " n ") { return \"" v "\"; }"; np++ }
+     /^}/ { on = 0 }
+     { print } END { exit np == 2 ? 0 : 1 }' src/frontend/lex/pp/macro.cyr > "$D/plat/src/frontend/lex/pp/macro.cyr" \
+    || bad "a platform with no native side: the row was not planted (_pp_plat_word / _pp_plat_sym moved)"
+( cd "$D/plat" && "$CC" < src/main_aarch64.cyr > "$D/a64p" 2> "$D/a64p.err" ) \
+    || bad "a platform with no native side: the copy does not build ($(grep -m1 '^error' "$D/a64p.err"))"
+chmod +x "$D/a64p"
+cat > "$D/other.cyr" <<'EOF'
+#ifdef CYRIUS_ARCH_PLANTED
+var a = 0;
+#else
+var a = syscall(8, 0, 0, 0);
+#endif
+#ifplat planted
+var b = 0;
+#else
+var b = syscall(8, 0, 0, 0);
+#endplat
+#ifndef CYRIUS_ARCH_PLANTED
+var c = syscall(8, 0, 0, 0);
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+#ifplat planted
+var e = 0;
+#else
+var e = syscall(8, 0, 0, 0, 0);
+#endplat
+#endif
+syscall(60, 0);
+EOF
+cat > "$D/own.cyr" <<'EOF'
+#define CYRIUS_ARCH_PLANTED 1
+#ifdef CYRIUS_ARCH_PLANTED
+var a = syscall(8, 0, 0, 0);
+#endif
+#ifplat planted
+var b = syscall(8, 0, 0, 0);
+#endplat
+#ifndef CYRIUS_ARCH_PLANTED
+var c = 0;
+#else
+var d = syscall(8, 0, 0, 0);
+#endif
+syscall(60, 0);
+EOF
+sides() {   # sides <probe> <the lines that must warn> <which side>
+    rc=0; "$D/a64p" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$?
+    got=$(sed -n 's/^warning:<source>:\([0-9]*\):[0-9]*: raw syscall 8 is x86_64 .*/\1/p' "$D/$1.err" | tr '\n' ' ')
+    n=0; for ln in $2; do case " $got" in *" $ln "*) n=$((n + 1)) ;; esac; done
+    if [ "$rc" = 0 ] && [ "$got" = "$2 " ]; then ok "a platform with no native side: a raw literal warns on $3 (lines $2)"
+    else bad "a platform with no native side: $n of 3 warn on $3 (rc $rc, lines: $got, want $2)"; fi
+}
+sides other "4 9 12" "the other side"   # line 18, inside a native aarch64 region, stays silent
+sides own "3 6 11" "its own side"
+
 echo "axis 3 — a 3-arg kill warns off Darwin:"
 printf 'fn k3(): i64 { return syscall(62, 0, 0, 5); }\nfn k1(): i64 { return syscall(62, 0); }\nvar r = k3() + k1();\n' > "$D/k.cyr"
 "$CC" < "$D/k.cyr" > "$D/k.bin" 2> "$D/k.err"
@@ -214,7 +279,7 @@ rc=0; CYRIUS_TARGET_WIN=1 "$CC" < "$D/pe8.cyr" > "$D/pe8.exe" 2> "$D/pe8.err" ||
 [ "$rc" = 0 ] && ok "PE (control): the WSARecv reroute at argc 8 still compiles" || bad "PE: the argc-8 WSARecv reroute was refused (rc $rc): $(head -1 "$D/pe8.err")"
 
 echo "raw_syscall_native_exempt_and_kill_arity: $pass passed, $fail failed"
-[ "$pass" -ge 27 ] || { echo "FAIL: raw_syscall_native_exempt_and_kill_arity — only $pass of the 27 rows passed"; exit 1; }
+[ "$pass" -ge 32 ] || { echo "FAIL: raw_syscall_native_exempt_and_kill_arity — only $pass of the 32 rows passed"; exit 1; }
 [ "$fail" = 0 ] || { echo "FAIL: raw_syscall_native_exempt_and_kill_arity"; exit 1; }
 echo "PASS: raw_syscall_native_exempt_and_kill_arity"
 exit 0
