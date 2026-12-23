@@ -586,11 +586,16 @@ failure, -1 = null handle or an unresolved libssl symbol.
 | `tls_ctx_use_private_key_file(handle, path, type)` | (i64, cstr, i64) → i64 | 1 / 0 / -1 | mTLS: the client's private key. Native auto-detects PEM or DER (`type` ignored); client contexts only, and the same read as above (the key stays referenced from that buffer). |
 
 **A client's pair (6.8.1).** The two verbs come in either order, and the one that completes the pair answers 0
-when the key is not the certificate's. The ctx then holds neither, so a hook that ignores the 0 connects with no
-certificate; until then native took any two, connected over TLS 1.3 and met the server's refusal at its
-first read, and libssl answered 1 for a key of another kind. To replace a pair on the same handle, call both
-again: a half put over a complete pair opens the next one, and the old half it does not fit leaves. A file native
-refuses for itself changes nothing (until then the bytes of a bad certificate stayed in the ctx).
+when the key is not the certificate's. Native: the ctx then holds neither half, so load both again. libssl: the ctx
+may keep the certificate but presents none without its key. So a hook that ignores the 0 connects with no
+certificate; until 6.8.1 native took any two, connected over TLS 1.3 and met the server's refusal at its
+first read, and libssl answered 1 for a key of another kind.
+
+To replace a pair on the same handle, load the new certificate first and then its key: that order works on both
+backends. A half put over a complete pair opens the next one, and on native the old half it does not fit leaves.
+libssl answers 0 for a key of the same kind that is not the loaded certificate's, so the key first works there only
+for a pair of another kind; native takes either order. A file native refuses for itself changes nothing (until
+6.8.1 the bytes of a bad certificate stayed in the ctx).
 
 ### Hook-time configuration (typed wrappers)
 

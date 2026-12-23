@@ -801,7 +801,8 @@ var TLS_CREDFILE_MAX = 1048576;
 
 # The libssl arm of the two verbs below: SSL_CTX_use_certificate_file or SSL_CTX_use_PrivateKey_file
 # (`use_fn`, `is_key` = 1 for the key), and 0 for the half that completes a pair which does not belong together. A half
-# put over a complete pair is not checked: it opens the next one. Returns 1/0/-1.
+# put over a complete pair is not checked here: it opens the next one (libssl itself refuses a same-kind key that is
+# not the loaded certificate's, so the certificate goes first). Returns 1/0/-1.
 # ⛔ 6.8.1 — WHY. A key of another kind than the certificate's took a slot of its own and both verbs answered 1;
 # a certificate put over a key it does not fit dropped the key and answered 1. libssl then presents no
 # certificate at all, whatever the caller does with the 0.
