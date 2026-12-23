@@ -1,5 +1,10 @@
 # Cyrius Development Roadmap — v6.7.x (active minor)
 
+> ⚠ **v6.7.x is closed (6.7.24, 2026-12-19) and this file has not been rotated yet.** The active minor is v6.8.x: its
+> plan, and the order of the arcs after 6.8.1 (the user, 2026-12-23), are in [roadmap_6.md](roadmap_6.md) § *The line
+> after 6.8.1* and its two v6.8.x sections. The rotation — this file becomes v6.8.x's and v6.7.x's shipped plan is
+> archived — is a docs bite owed at 6.8.1's close.
+
 **Scope** — the **active minor only** (v6.7.x, the LANGUAGE minor): what is left of its release sequence, the spec
 of each remaining feature, the Break 2 candidates, the folded-stdlib follow-ups and the unscheduled 6.x backlog.
 Shipped work does not stay here: each release's record, with the user's decisions, is its
@@ -264,7 +269,10 @@ here as "owed".
 1. **The self_compile budget and the growth-tax audit — the later performance track owns both** (user, 2026-07-29;
    the audit is likely dropped, decided at that track's opening review). Input: **1,175 ms · 1,806,240 B at 6.7.6**
    (923 ms · 1,586,184 B at 6.6.19; the old ≤ 700 ms / ≤ 1.20 MB pair is exceeded on both halves — an input to
-   re-decide, not a missed target). Record the outcome here.
+   re-decide, not a missed target). At 6.8.0: 2,625,152 B, and 337 ms in its gate run on anshan (on archaemenid, the
+   box of the 6.7.6 figure, 6.7.24 took 556 ms). What a self-compile's time is made of was measured on 2026-12-23:
+   [the efficiency proposal](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md). Record the outcome
+   here.
 
 ## Standing notes — traps this minor must not re-learn
 

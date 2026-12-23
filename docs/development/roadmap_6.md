@@ -40,10 +40,56 @@ as a planning aid, never a cap (user, 2026-06-10: "no worries about patch size, 
 
 ---
 
-## Between v6.7.x and RISC-V — the DCE compaction arc and the net migration (placed 2026-10-02)
+## The line after 6.8.1 — the order (the user, 2026-12-23)
 
-Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opens with the platform work (the user, 2026-12-19, below);
-where these arcs sit around it is decided at the v6.7.x close.
+Set in one planning round after a review of the language (the user, 2026-12-23, while 6.8.1 closed). Arcs in sequence:
+where a minor ends is the user's, each arc's size is stated by the user at its open, and dense minors are fine ("I
+don't have a problem with dense minors"). This section holds placements and links; an item's text is its proposal or
+its section below.
+
+**Inside v6.8.x**
+
+1. **6.8.2**, as § *v6.8.x — Platform: RISC-V rv64* has it. Beside it, when a `src/` lane is free: `#inline` on the
+   compiler's hot accessors and the stale `CYRIUS_PROF` buckets
+   ([the rung proposal](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) § B0; it
+   needs no rung).
+2. **rv64 finished as a platform**: shipped natively (a tarball, the installer, a CI arm; 6.8.1's a3), and
+   [a bare-metal riscv64 target](proposals/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
+   doen't need to support agnos on rv64 in 6.8").
+3. **One pass over the fixed-width backends, aarch64 and riscv64 together**: the compaction repair model (§ *The DCE
+   compaction arc*, written once for both), then the coroutine frame (an `async fn` that suspends in its body is
+   x86-only: refused for aarch64, cx and riscv64). Then PE and x86 Mach-O compaction. The stdlib review's S2 beside it.
+4. **Dead-code elimination as the default build**, once every target compacts: a decision of the user's
+   ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
+5. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
+
+**After it** (the same minor or the next: the user's boundary)
+
+6. [The stage-1 rung](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) (the
+   compiler written in full cyrius; the user: "yes - full cyrius - second rung if benifetial"), then
+   [one value record and one type reader for expressions](proposals/2026-12-23-one-value-record-and-one-type-reader-for-expressions.md)
+   (the user: "Yes, scope it"), then the value features that wait on it: § *u128 as a value type*, tuple element types,
+   typed fn pointers, [the enum proposal](proposals/archived/2026-12-02-data-carrying-enum-variants.md)'s stage 3, and
+   a Future that carries more than one word.
+7. **The placed library arcs**, where lanes are free: § *The native-TLS capability arc*, § *`lib/net.cyr` AF_UNIX*,
+   § *The syscall families still unnamed by the stdlib* (with riscv64 arms from the start), § *The public-constants
+   `const` migration*, the TypeScript arc ([roadmap.md](roadmap.md) § *Placed arcs*) and § *The test-suite pass's long
+   tail*. The next full security audit (the last was 6.7.18's).
+8. **Later, each needing a call from the user first**: IR passes and register allocation for aarch64 and riscv64,
+   line-level debug info and rv32 bare metal ([roadmap-future.md](roadmap-future.md)); § *A seed-rotation minor* only
+   on its own trigger.
+
+**A docs bite owed at 6.8.1's close.** [roadmap.md](roadmap.md) is still v6.7.x's file. It becomes v6.8.x's: this
+section and the two v6.8.x sections below move there, v6.7.x's shipped plan is archived, and
+[doc-health.md](../doc-health.md)'s three roadmap rows are re-dated. Not done on 2026-12-23: 6.8.1's branch had
+rewritten the v6.8.x release outline in place, and moving it under that edit would have conflicted.
+
+---
+
+## Placed arcs — the DCE compaction arc, the net migration and the library arcs (placed 2026-10-02; sequenced 2026-12-23)
+
+Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opened with the platform work (the user, 2026-12-19,
+below); where these arcs sit around it was set on 2026-12-23: § *The line after 6.8.1*, items 3, 6 and 7.
 
 **Placed at 6.8.0** (the first release after v6.7.x) — ✅ shipped 2026-12-21 ([CHANGELOG [6.8.0]](../../CHANGELOG.md): these six, kana's two filings and every find its sixteen lanes met, 23 issues): [inlined struct returns and float locals in registers](issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 (6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md)
@@ -56,10 +102,10 @@ says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19
 
 ### The DCE compaction arc
 
-Order: **aarch64 first** (its own repair model, which rv64 reuses; cheaper after 6.6.18's ESYSXLAT fold), then PE /
-x86 Mach-O (no consumer today). Every target is correct today — the unsupported ones only skip the shrink, and since
-6.6.18 each names itself and its reason in the "compaction declined: <why>" note (static x86 ELF past the 4,096-run
-repair-registry cap says so too).
+Order: **aarch64 and riscv64 first, one repair model for both** (riscv64 exists since 6.8.1 and fills with no-ops as
+aarch64 does, so the model is written once: § *The line after 6.8.1*, item 3; cheaper after 6.6.18's ESYSXLAT fold),
+then PE / x86 Mach-O (no consumer today). Every target is correct today — the unsupported ones only skip the shrink,
+and since 6.6.18 each names itself and its reason in the "compaction declined: <why>" note.
 
 - ⚠ **aarch64 compaction must repair the resolved `bl <ESYSXLAT stub>` sites** (6.6.18 XLAT-2): a variable syscall
   number calls a shared per-class stub through a `bl` with no fixup-table entry and no position registry, and
@@ -82,9 +128,6 @@ repair-registry cap says so too).
   with the ftype=4 IAT-reference fixups patched AFTER that re-layout, since their displacement is computed from
   `_pe_idata_rva`. ⚠ Order matters: fixing geometry without displacements, or the reverse, gives a binary that looks
   fine and faults later — the shape that cost three attempts at v6.5.72.
-- **The WPNR 4,096-run merge** — merge a dead run into the previous one when `cp == prev_cp + prev_len` — lifts static
-  x86 ELF's compaction cliff at 4,097 dead fns; then `dce_data_vaddr_frozen.sh` becomes a behavioural gate (≤ 4,096
-  dead fns of ≳ 520 B cross a 2 MB bucket).
 - **Acceptance**: `tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh` is **inverted** — axes 1-2 assert
   PE and Mach-O shrink *and still run* (verified by RUNNING on cass and ach — the defect class is "smaller and
   broken"); axis 3 (ELF still eliminates) is unchanged. Re-grep the decline / `_pe_layout` / IAT-disp32 sites in
@@ -100,6 +143,12 @@ repair-registry cap says so too).
 nine ESYSXLAT x86-compat rows remap them. The sharp edge is gone (the issue closed at v6.5.7 + v6.5.11, deliberately
 without §4) but the work is not: that remap is load-bearing for everything that calls `net.cyr` on aarch64, so this is
 a migration — written up in [ecosystem-migration.md](ecosystem-migration.md) when it ships — not a deletion.
+
+⚠ **Premise-check before this is pulled (2026-12-23).** [platform-status.md](../platform-status.md) calls `net.cyr`'s
+x86_64 numbers **by design** ("the stdlib rule is the x86 number plus an `ESYSXLAT` row"), a gate holds both aarch64
+rows per number (`tests/gates/platform/net_esysxlat_coupling.sh`), and 6.8.1's agent default a1 gives riscv64 the same
+rule (a raw number under 1000 is x86_64's and is translated). If that rule stands, this entry is retired, not
+scheduled: the user's call. It is not in § *The line after 6.8.1* for that reason.
 
 ### `lib/net.cyr` AF_UNIX
 
@@ -125,6 +174,8 @@ every name is the user's call at the arc's open, with a per-name collision surve
 u128 parameters, returns and struct fields carried as a 16-byte value — a call / return ABI change on five backends,
 after 6.7.7's aarch64 pair-register fix. 6.7.13 closes the bug half (the capture miscompile; the other shapes refused by
 name — [issue](issues/archived/2026-10-08-u128-params-returns-fields-captures.md)); this is the carriage half.
+With riscv64 it is six backends since 6.8.1. Sequenced 2026-12-23 behind the value-record arc (§ *The line after
+6.8.1*, item 6), where a 16-byte value kind is one row of the judge instead of a path in each position.
 
 ### The test-suite pass's long tail (placed 2026-12-12)
 
@@ -165,7 +216,13 @@ So nothing forces a new seed: v6.7.x only guards the one input (gate row S of `c
 three caps since 6.7.11). **The trigger** is cybs.cyr outgrowing a cap — the label table is the tight one (6 left after
 6.7.11's two cybs fixes, [the silent statement call](issues/archived/2026-10-08-cybs-undefined-fn-call-in-statement-silent.md)
 and [the locationless syntax error](issues/archived/2026-10-08-cybs-bare-syntax-error-no-location.md), sized against it) — or
-a deliberate decision to rotate.
+a deliberate decision to rotate. Derived again 2026-12-23, the gate's own way, on main and on 6.8.1's branch: input
+121,408 / 131,072 B · labels 508 / 512 (4 left) · code 23,431 / 65,536 B.
+
+**A stage-1 rung does not need a new seed** (the user, 2026-12-23: the compiler is to be written in full cyrius, "second
+rung if benifetial" — [proposal](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md)).
+With it cybs compiles a frozen copy of the compiler and never `src/` itself, so cybs's caps stop bounding the
+compiler's source, and the trigger above is left with cybs's own fixes.
 
 **If it happens, it is its own MINOR** (the user): a new seed is a new trusted root, so it never rides a patch and it
 is never a reason to open 7.x — it opens a 6.x minor (a minor break). While the seed is open, everything about it is
@@ -290,8 +347,9 @@ of a launch date ([`docs/audit/2026-06-10-deep-dive-review.md`](../audit/2026-06
   derivation (`build/cycc` is machine-derivable from the 29 KB seed, byte-identical).
 - **Diagnostics — the error-reporting half shipped in v6.4.x** (column + excerpt v6.4.60, multi-error recovery
   v6.4.62, the reserved-word diagnostic naming the token v6.4.77).
-- **Debug-info (DWARF) — still absent**, and crash localization is x86-ELF-only. 6.x-line codegen work: it is a
-  roadmap-future.md row, not a v7 item.
+- **Debug-info (DWARF) — still absent.** Crash localization to a fn and an offset (`CYRIUS_SYMS`) is written by every
+  native backend since v6.3.23 ([crash-localization.md](crash-localization.md); not cx); what is absent is line-level
+  information and anything a debugger reads. 6.x-line codegen work: it is a roadmap-future.md row, not a v7 item.
 - **stdlib-reference coverage** — `docs/stdlib-reference.md` covers a subset of the `lib/*.cyr` modules (re-derive the
   gap; 65 of 99 at 2026-08-07, 106 modules now). Docs work, so it can ride the public-release track.
 - **Toolchain evolution (LSP / formatter / linter)** — `cbt/` and `programs/` tooling: 6.x-line work, an `issues/` file
