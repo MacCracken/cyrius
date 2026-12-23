@@ -48,9 +48,8 @@ calls for the saturating and checked operators. `security` is the one module not
 To write them again at the start and the end of a phase:
 
 ```sh
-cat programs/dev/stdlib_inventory.cyr | build/cycc > "$T/inv" && chmod +x "$T/inv"
-"$T/inv" --write                       # entered: from tests/data/coverage_floors.txt
-"$T/inv" --write --cov "$T/cf/table"   # entered: from a run of the corpus, below
+cyrius run programs/dev/stdlib_inventory.cyr --write                       # entered: from tests/data/coverage_floors.txt
+cyrius run programs/dev/stdlib_inventory.cyr --write --cov "$T/cf/table"   # entered: from a run of the corpus, below
 ```
 
 "Entered" here is a run of the whole corpus on five hosts, as one union: x86-64 Linux, aarch64 Linux (pi), macOS arm64
@@ -68,6 +67,8 @@ _cf_measure "$T/cyrius" "$ROOT" "$T/union" "$T/cf"    # writes $T/cf/table, the 
 No host runs agnos or cx, so their eight peers (317 fns) stay unmeasured, and the 18 fns in agnos and cx arms of
 other files are not counted. The floors file is x86-64 Linux alone: a write
 without `--cov` shows the other targets' peers as not measured. "No test enters it" below means on none of the five.
+The compiler puts no counter in a `#naked` fn, so one never reads as entered: the two that `fdlopen` lacks (19/21) are
+`dl_setjmp` and `dl_longjmp`, which `tests/tcyr/crossos/setjmp_naked.tcyr` calls.
 
 ## Families
 
@@ -219,9 +220,10 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
    `MAP_FIXED`, both segment maps' results are dropped, the relocations' `r_offset < span` is signed, and an unresolved
    symbol stays unrelocated without a word (read).
 5. `lib/fdlopen.cyr` `_fdlopen_mmap_elf_v` (526): the program headers are never compared with the file's size, the
-   `mprotect` at 650 is dropped, and a refused header leaves the file mapped (read). Off x86-64 `fdlopen_init*` refuse, but
-   `fdlopen_helper_available` (467) can still answer "available", and `_fdlopen_verify_trusted` (971), the check that the
-   helper is root's, reads the mode and owner where x86-64 keeps them.
+   `mprotect` at 650 is dropped, and a refused header leaves the file mapped (read). Off x86-64 `fdlopen_init*` refuse, and on
+   aarch64 the two checks before them answer 0. On a third architecture `fdlopen_helper_available` (467) can still answer
+   "available", and `_fdlopen_verify_trusted` (971), the check that the helper is root's, reads the mode and owner where
+   x86-64 keeps them.
 6. `lib/fnptr.cyr` `fncall0` to `fncall8`: on a third architecture they call nothing and return 0. Every callback, allocator
    and comparator goes through them, so this is the first ladder to fail closed.
 7. `lib/flags.cyr` `_flags_parse_int` (308): no overflow test. Reproduced: `--num=18446744073709551617` is accepted as 1.
@@ -265,7 +267,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
    the process ends a 5 s wait at once with -1 and kills the body, and a deadline of 2^32 + 5 ms expires in 5 ms.
    `fd_wait_ready` already handles both.
 7. `lib/thread.cyr` `mmap_stack`: the guard page's `mprotect` result is dropped, so a thread can run with no guard.
-8. No test enters the rwlock, future, join and select fns of `lib/async.cyr` (12 of them).
+8. No test enters the rwlock, future, join and select fns of `lib/async.cyr` (11 of them), or its `cancel_token_check`.
 
 ## memory
 
@@ -365,8 +367,9 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `vec` * | 538 | 23 | 23/23 | 14 | 6 | 39 | 46 | 35 | 113 | vec | 9 | - | 6 |
 <!-- /inventory -->
 
-1. `lib/hashmap.cyr`, `lib/hashseed.cyr`: keys are often a peer's. Check that each map seeds its hash, and what one does
-   when `sys_getrandom` is refused.
+1. `lib/hashmap.cyr`, `lib/hashmap_fast.cyr`: keys are often a peer's, and both maps seed every hash through
+   `lib/hashseed.cyr`: from the OS's random bytes or, when `sys_getrandom` is refused, from a nanosecond time mix.
+   `tests/tcyr/crossos/hashseed_os_rng_source.tcyr` pins both sources. Keep that when S2 or S3 touches a map.
 2. `lib/slice.cyr`: `slice_set` takes any length. No test enters the `slice_unchecked_get_*` fns or `sys_read_slice`.
 3. `lib/vec.cyr` `vec_reserve_a` grows to exactly what was asked, so a reserve before each push copies the vec every time
    (read). For S3.
@@ -388,7 +391,8 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
    first.
 3. `lib/simd.cyr`: no test enters 23 of its public fns, among them `f64v2_dot` and `i16v8_mul`. The aarch64 value forms
    have an open issue.
-4. `lib/cpuid.cyr`: the two probes answer 0 off x86, which means "absent". That is right, and wants a comment.
+4. `lib/cpuid.cyr`: the two probes answer 0 off x86, which means "absent". That is right, and the comment above each
+   says so.
 
 ## testing
 
