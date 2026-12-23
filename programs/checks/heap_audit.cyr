@@ -45,8 +45,8 @@ fn _verify_inline(buf, n, pattern, region, file): i64 {
 
 # The files of the CVE-05 scan: every source of the parser and every compiler driver, listed from the tree.
 # ⛔ 6.8.1: they were named by hand, one call each, and the list had missed src/main_x86_macho.cyr and 15 of the
-# parser's 69 files: a guard in one of those read PASS. A directory that cannot be listed, or that gives no file,
-# fails by name. CHANGELOG [6.7.18] [6.8.1]
+# parser's 69 files: a guard in one of those read PASS. A directory that cannot be listed or that gives no file, and
+# a file that cannot be read, each fail by name, and the count is of the files read. CHANGELOG [6.7.18] [6.8.1]
 var _cve05_n = 0;
 fn _cve05_red(what, path): i64 {
     _p("  ");
@@ -58,17 +58,25 @@ fn _cve05_red(what, path): i64 {
     return 1;
 }
 
+# ⚠ Not `_file_contains_substr`: its 0 is "not there" and "could not open" alike, and a scan for what must be ABSENT
+# passed over a file it never read.
 fn _cve05_scan(files): i64 {
+    var guard = "NPOS_GUARD(S, 256)";
     var fail = 0;
     var i = 0;
     while (i < vec_len(files)) {
         var path = str_data(vec_get(files, i));
-        if (_file_contains_substr(path, "NPOS_GUARD(S, 256)") == 1) {
-            fail = fail + _cve05_red(": magic-256 NPOS_GUARD reappeared in ", path);
+        var lenb[8];
+        var buf = file_read_whole(path, &lenb);
+        if (buf == 0) { fail = fail + _cve05_red(": the scan cannot read ", path); }
+        else {
+            _cve05_n = _cve05_n + 1;
+            if (_find_str_from(buf, load64(&lenb), 0, guard, strlen(guard)) >= 0) {
+                fail = fail + _cve05_red(": magic-256 NPOS_GUARD reappeared in ", path);
+            }
         }
         i = i + 1;
     }
-    _cve05_n = _cve05_n + vec_len(files);
     return fail;
 }
 
@@ -91,7 +99,9 @@ fn _cve05_guard_gate(): i64 {
     var src_dir = _root_path("src");
     var names = vec_new();
     var drivers = vec_new();
-    if (dir_list_checked(str_from(src_dir), names) < 0) { fail = fail + _cve05_red(": the scan cannot list ", src_dir); }
+    if (dir_list_checked(str_from(src_dir), names) < 0) {
+        fail = fail + _cve05_red(": the scan cannot list ", src_dir);
+    }
     i = 0;
     while (i < vec_len(names)) {
         var name = vec_get(names, i);
