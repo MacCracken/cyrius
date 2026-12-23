@@ -25,10 +25,10 @@
 #   lines      of the file
 #   fns        its public fns, every target's arm, by the reader `cyrius coverage` uses (cbt/srcscan.cyr)
 #   entered    of those, the ones the .tcyr corpus enters, over the ones counted for it
-#   lib folds cbt programs src     FILES there that call one of them (a name before a `(`, or behind a `&`, that
-#              the file does not declare itself); of a module with no public fn, any fn of its. A name two peers
-#              declare counts for both: one text calls whichever the target compiles. A fold is a file
-#              docs/ecosystem.md's table names
+#   lib folds cbt programs src     FILES there that call one of them: its name before a `(`, in a file that declares no
+#              fn of that name, or behind a `&`, in one that declares no variable of it either. Of a module with no
+#              public fn, any fn of its. A name two peers declare counts for both: one text calls whichever the
+#              target compiles. A fold is a file docs/ecosystem.md's table names
 #   tests      .tcyr files that call one
 #   fuzz       the harnesses in fuzz/ whose opening comment names the module's file; one that names none counts
 #              for the module its own name starts with (the longest that fits)
@@ -101,6 +101,15 @@ struct Cond {
     own;        # ... and whether a compiler's build does: no agnos, cx or -D arm
     own_alt;
 }
+
+# The names a file declares itself. A variable hides no call: `f(1)` calls the fn below a `var f` too.
+struct Own {
+    fns;        # with `fn`
+    any;        # ... or with `var` or `const`
+}
+
+var SI_CALL = 1;
+var SI_ADDR = 2;
 
 var _si_root = 0;
 var _si_mods = 0;       # the Mods, by path
@@ -572,31 +581,34 @@ fn _si_compilers(): i64 {
 
 # ── who calls it ─────────────────────────────────────────────────────────────────────────
 
-# 1 when the name at b[p, e) is called or its address taken.
+# SI_CALL when the name at b[p, e) is called, SI_ADDR when its address is taken, else 0.
 fn _si_is_use(b, p, e, n): i64 {
     if (p > 0) {
         var c = load8(b + p - 1);
-        if (c == 38) { return 1; }
+        if (c == 38) { return SI_ADDR; }
         if (c == 46) { return 0; }
     }
     var q = _src_skip_ws(b, e, n);
-    if (q < n) { if (load8(b + q) == 40) { return 1; } }
+    if (q < n) { if (load8(b + q) == 40) { return SI_CALL; } }
     return 0;
 }
 
 # Mark the modules whose fns b[from, to) calls, each once for the mark `id`; `add` is what a new mark adds to
-# (a SI_ place, or -1 for a bench row). `own` holds the names the file declares; `self` the module it is, or -1.
-fn _si_uses(b, from, to, own, id, add, self): i64 {
+# (a SI_ place, or -1 for a bench row). `self` is the module the file is, or -1.
+fn _si_uses(b, from, to, own: *Own, id, add, self): i64 {
     var cell[16];
     var p = from;
     while (p < to) {
         if (_src_ident_char(load8(b + p)) == 0) { p = p + 1; continue; }
         var e = _src_ident_end(b, p, to);
-        if (_si_is_use(b, p, e, to) == 1) {
+        var k = _si_is_use(b, p, e, to);
+        if (k != 0) {
+            var mine = own.fns;
+            if (k == SI_ADDR) { mine = own.any; }
             store64(&cell, b + p);
             store64(&cell + 8, e - p);
             var v = map_get(_si_names, &cell);
-            if (v != 0) { if (_src_ids_has(own, b + p, e - p) == 0) { _si_count(v, id, add, self); } }
+            if (v != 0) { if (_src_ids_has(mine, b + p, e - p) == 0) { _si_count(v, id, add, self); } }
         }
         p = e;
     }
@@ -617,9 +629,14 @@ fn _si_count(v, id, add, self): i64 {
     return 0;
 }
 
-fn _si_declared(code): i64 {
-    var own = _src_ids_new(0);
-    _src_ids_add_decl_tokens(own, hc_d(code), hc_n(code));
+fn _si_declared(code): *Own {
+    var own: Own = alloc(sizeof(Own));
+    var b = hc_d(code);
+    own.any = _src_ids_new(0);
+    _src_ids_add_decl_tokens(own.any, b, hc_n(code));
+    own.fns = _src_ids_new(0);
+    var w: *SrcWalk = _src_walk(b, hc_n(code));
+    while (_src_next(w) == 1) { if (w.kind == SRC_DECL_FN) { _src_ids_add(own.fns, b + w.at, w.n); } }
     return own;
 }
 
@@ -685,7 +702,7 @@ fn _si_fuzz(): i64 {
 
 # What the fn named by b[p, e) calls, through the file's own fns: `fs` holds { name, body from, body to } of each,
 # `done` the ones read for this row.
-fn _si_bench_fn(b, p, e, fs, own, done): i64 {
+fn _si_bench_fn(b, p, e, fs, own: *Own, done): i64 {
     if (_src_ids_has(done, b + p, e - p) == 1) { return 0; }
     var i = 0;
     while (i < vec_len(fs)) {
@@ -698,7 +715,7 @@ fn _si_bench_fn(b, p, e, fs, own, done): i64 {
             while (q < to) {
                 if (_src_ident_char(load8(b + q)) == 0) { q = q + 1; continue; }
                 var qe = _src_ident_end(b, q, to);
-                if (_si_is_use(b, q, qe, to) == 1) { _si_bench_fn(b, q, qe, fs, own, done); }
+                if (_si_is_use(b, q, qe, to) != 0) { _si_bench_fn(b, q, qe, fs, own, done); }
                 q = qe;
             }
             return 0;
@@ -719,7 +736,7 @@ fn _si_bench(): i64 {
         var code = _si_code(raw);
         var b = hc_d(code);
         var n = hc_n(code);
-        var own = _si_declared(code);
+        var own: *Own = _si_declared(code);
         var fs = vec_new();
         var w: *SrcWalk = _src_walk(b, n);
         while (_src_next(w) == 1) {

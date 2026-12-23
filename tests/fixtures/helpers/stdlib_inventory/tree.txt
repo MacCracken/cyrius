@@ -126,6 +126,13 @@ fn t(): i64 { return alpha_one(1) + beta_open("y"); }
 == tests/tcyr/core/own.tcyr
 fn alpha_one(x): i64 { return x; }
 fn t(): i64 { return alpha_one(1); }
+== tests/tcyr/core/var.tcyr
+fn t(): i64 { var alpha_one = 1; return alpha_one(alpha_one); }
+== tests/tcyr/core/addr.tcyr
+fn t(): i64 { var alpha_kind = 1; return load64(&alpha_kind); }
+== tests/tcyr/core/method.tcyr
+struct S { a; }
+impl S { fn beta_open(self): i64 { return beta_open("z"); } }
 == tests/data/coverage_floors.txt
 # floors
 core 50.0

@@ -111,8 +111,10 @@
 # 6.8.1's, run by programs/dev/mutate.cyr too: a ladder with no arm read as x86's, a call in a file that declares the
 # name itself, the Families table read on into the tables --write put after it; then a rule of the figures each
 # mutant: gap_is_an_arm programs/dev/stdlib_inventory.cyr _si_third "var a = _si_arm(g);" => "var a = _si_arm(g); if (a == 0) { a = 1; }" -> "stdlib_inventory/print differs"
-# mutant: own_name_is_a_call programs/dev/stdlib_inventory.cyr _si_uses "if (_src_ids_has(own, b + p, e - p) == 0) { _si_count(v, id, add, self); }" => "_si_count(v, id, add, self);" -> "stdlib_inventory/print differs"
+# mutant: own_name_is_a_call programs/dev/stdlib_inventory.cyr _si_uses "if (_src_ids_has(mine, b + p, e - p) == 0) { _si_count(v, id, add, self); }" => "_si_count(v, id, add, self);" -> "stdlib_inventory/print differs"
 # mutant: table_never_ends programs/dev/stdlib_inventory.cyr _si_families "if (vec_len(_si_fams) > 0) { break; }" => "" -> "stdlib_inventory/write differs"
+# mutant: var_hides_a_call programs/dev/stdlib_inventory.cyr _si_uses "var mine = own.fns;" => "var mine = own.any;" -> "stdlib_inventory/print differs"
+# mutant: var_address_is_a_use programs/dev/stdlib_inventory.cyr _si_uses "{ mine = own.any; }" => "{ mine = own.fns; }" -> "stdlib_inventory/print differs"
 # mutant: len_suffix_dropped programs/dev/stdlib_inventory.cyr _si_is_len "if (hc_suf_s(s, vec_get(w, i)) == 1) { return 1; }" => "if (hc_eq(s, vec_get(w, i)) == 1) { return 1; }" -> "stdlib_inventory/print differs"
 # mutant: len_n_prefix_dropped programs/dev/stdlib_inventory.cyr _si_is_len "if (hc_pre(s, \"n_\") == 1) { return 1; }" => "" -> "stdlib_inventory/print differs"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
