@@ -1461,7 +1461,7 @@ fn tls_native_new_server(cert_chain, cert_len, key, key_len): i64 {
 # Issue 2026-12-22-tls-server-der-key-parsed-per-accept; CHANGELOG [6.8.1]
 #
 # 6.8.1 — AND THE KEY'S PUBLIC KEY IS DERIVED ONCE, IN THE SAME RECORD. Every load compares it with the
-# certificate's (_tn_pair_check), and deriving it costs what a signature does. What is remembered is the
+# certificate's (_tn_pair_why), and deriving it costs what a signature does. What is remembered is the
 # public key, not "this pair fits": the comparison itself is a memeq, made anew against whatever
 # certificate the ctx holds, so a renewed certificate over the same key costs nothing and no verdict can be
 # served for another pair. Issue 2026-12-22-native-tls-loads-a-key-that-is-not-the-certificates.
