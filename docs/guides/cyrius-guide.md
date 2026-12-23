@@ -1975,7 +1975,7 @@ A field is untyped (`x;`, 8 bytes, i64) or annotated `x: T`, where `T` is one of
 | `i8` / `i16` / `i32` | 1 / 2 / 4 | Narrow and **signed**: `p.x` sign-extends. |
 | `i64` | 8 | The same as no annotation. |
 | `u8` / `u16` / `u32` | 1 / 2 / 4 | Narrow and **unsigned** (6.7.10): `p.x` zero-extends, and a write or an `OP=` stores only the field's bytes, so it wraps there (`c.r = 250; c.r += 10;` gives 4). |
-| `u64` | 8 | |
+| `u64` | 8 | The same 64 bits as `i64`, and the same operators: `<`, `>`, `/` and `%` are signed, so a `u64` with its top bit set is below 0. Only `u128` compares unsigned. |
 | `f64` | 8 | **Typed** — `p.x + p.y`, `p.x * 2.0`, `-p.x` and `p.x < p.y` are float operations. |
 | `f32` | 4 | Typed (single-precision arithmetic): its binary32 bits (6.7.10). |
 | `bool`, `cstring`, `Result`, `Option`, `Tagged`, an enum | 8 | An enum may be declared before or after the struct. `bool` since 6.6.16 (it was refused). |
@@ -6920,8 +6920,9 @@ evaluated in an included file, where both arms compiled.)
 
 **End an architecture ladder.** An arm for `CYRIUS_ARCH_X86` beside one for
 `CYRIUS_ARCH_AARCH64` gives every other architecture nothing, and the build succeeds: a lock
-that locks nothing, a fn that answers 0. Write `#ifndef CYRIUS_ARCH_X86` where the arm means
-"not x86" (a fence, an aligned load), or end the ladder with an `#else` that refuses by name:
+that locks nothing, a fn that answers whatever its result register held. Write
+`#ifndef CYRIUS_ARCH_X86` where the arm means "not x86" (a fence, an aligned load), or end the
+ladder with an `#else` that refuses by name:
 
 ```
 fn cpu_relax(): i64 {
