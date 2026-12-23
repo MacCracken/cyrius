@@ -310,18 +310,24 @@ fn _tn_client_offered_ext(ctx, et): i64 {
     return 0;
 }
 
-# 1 if RFC 8446 §4.2's table lets a ServerHello (`msg` 0) or EncryptedExtensions (`msg` 1)
-# carry extension type `et`, else 0. ServerHello: pre_shared_key (41), supported_versions,
-# key_share. EncryptedExtensions: server_name, max_fragment_length (1), supported_groups,
-# use_srtp (14), heartbeat (15), ALPN, client_certificate_type (19), server_certificate_type
-# (20), early_data (42). A TLS 1.2 ServerHello (`msg` 2) has no such table (RFC 5246 §7.4.1.4:
-# what the ClientHello carried, _tn_client_offered_ext): 1. CHANGELOG [6.7.12] [6.7.14]
+# 1 if RFC 8446 §4.2's table lets a ServerHello (`msg` 0), EncryptedExtensions (`msg` 1) or an entry
+# of a server's Certificate (`msg` 3, 6.8.1) carry extension type `et`, else 0. ServerHello:
+# pre_shared_key (41), supported_versions, key_share. EncryptedExtensions: server_name,
+# max_fragment_length (1), supported_groups, use_srtp (14), heartbeat (15), ALPN,
+# client_certificate_type (19), server_certificate_type (20), early_data (42). Certificate:
+# status_request (5), signed_certificate_timestamp (18). A TLS 1.2 ServerHello (`msg` 2) has no such
+# table (RFC 5246 §7.4.1.4: what the ClientHello carried, _tn_client_offered_ext): 1.
+# CHANGELOG [6.7.12] [6.7.14]
 fn _tn_client_ext_allowed(et, msg): i64 {
     if (msg == 2) { return 1; }
     if (msg == 0) {
         if (et == 41) { return 1; }
         if (et == TLS_EXT_SUPPORTED_VERSIONS) { return 1; }
         if (et == TLS_EXT_KEY_SHARE) { return 1; }
+        return 0;
+    }
+    if (msg == 3) {
+        if (et == 5 || et == 18) { return 1; }
         return 0;
     }
     if (et == TLS_EXT_SERVER_NAME) { return 1; }
@@ -337,14 +343,14 @@ fn _tn_client_ext_allowed(et, msg): i64 {
 }
 
 # The client's walk of every extension in a 1.3 ServerHello (`msg` 0), an EncryptedExtensions
-# (`msg` 1) or a 1.2 ServerHello (`msg` 2) block (`ep`, `total` bytes), the HelloRetryRequest
-# walk's rule (RFC 8446 §4.2): one our ClientHello did not carry (_tn_client_offered_ext — read
-# from the bytes we sent, so a pre_shared_key passes once the client offers one) is
-# unsupported_extension; one we offered that this message may not carry (_tn_client_ext_allowed)
-# is illegal_parameter; a type the block already carried is illegal_parameter (RFC 8446 §4.2 /
-# RFC 5246 §7.4.1.4: no more than one extension of a type in a block — the HelloRetryRequest
-# walk's alert); a block that does not frame is decode_error. TLS_OK, or the refusal
-# (_tn_hs_refuse: the alert recorded, the ctx failed).
+# (`msg` 1), a 1.2 ServerHello (`msg` 2) or an entry of a 1.3 Certificate (`msg` 3): its block is
+# `ep`, `total` bytes, and the rule the HelloRetryRequest walk's (RFC 8446 §4.2): one our
+# ClientHello did not carry (_tn_client_offered_ext — read from the bytes we sent, so a
+# pre_shared_key passes once the client offers one) is unsupported_extension; one we offered that
+# this message may not carry (_tn_client_ext_allowed) is illegal_parameter; a type the block already
+# carried is illegal_parameter (RFC 8446 §4.2 / RFC 5246 §7.4.1.4: no more than one extension of a
+# type in a block — the HelloRetryRequest walk's alert); a block that does not frame is
+# decode_error. TLS_OK, or the refusal (_tn_hs_refuse: the alert recorded, the ctx failed).
 # ⛔ 6.7.12 — WHY. The ServerHello parse looked up supported_versions and key_share and never read
 # the rest, and EncryptedExtensions was searched for ALPN alone ("lenient on malformed exts"), so a
 # server's unsolicited extension passed. 6.7.14: a repeated type passed (_tn_find_ext takes the
@@ -845,60 +851,59 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
         store64(ctx + TLS_CTX_OFF_CERT_REQUESTED, 1);
         pos = pos + cr_total;
     }
-    # Certificate
     if (tls_native_handshake_read_header(plain + pos, plen - pos, &mt, &ml) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (mt != TLS_HS_CERTIFICATE) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
+    # Certificate (RFC 8446 §4.4.2): the request context, empty from a server; then the
+    # certificate_list, which fills the message with one entry or more: the leaf, then what certifies
+    # it (TLS order; up to 16 are kept for verify_chain, one that does not parse is left out). An
+    # entry is a certificate, whose DER ends where the entry says (`cert` + 8 is its own length), and
+    # its extensions, walked like EncryptedExtensions'. What does not frame is decode_error.
+    # ⛔ 6.8.1 — WHY. The list was read as far as it made sense: bytes after it, bytes in it that are no
+    # entry, and an entry with no extension block or one longer than the list all passed, as the server
+    # never let them pass from a client. No extension in it was looked at. CHANGELOG [6.8.1]
     var cert_total = _TLS_HANDSHAKE_HEADER_LEN + ml;
     var cbody = plain + pos + _TLS_HANDSHAKE_HEADER_LEN;
-    var crc = load8(cbody) & 0xFF;
-    var cp = 1 + crc;
-    if (cp + 3 > ml) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    var clist_len = _tn_be24_r(cbody + cp);            # certificate_list length
-    cp = cp + 3;
-    var clist_end = cp + clist_len;
-    if (clist_end > ml) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    # First CertificateEntry = the leaf.
-    if (cp + 3 > clist_end) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    var cert_len = _tn_be24_r(cbody + cp);
-    cp = cp + 3;
-    if (cp + cert_len > clist_end) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    var leaf = x509_cert_alloc_into(_tn_arena(ctx));
-    if (leaf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    var lst = _x509_parse_st(cbody + cp, cert_len, leaf, _tn_arena(ctx));
-    if (lst != 1) {
-        _tn_log_unparsed(ctx, _TN_PURPOSE_SERVER, lst);
-        return _tn_ctx_fail(ctx, TLS_ERR_CERT_INVALID);
-    }
-    store64(ctx + TLS_CTX_OFF_SERVER_CERT, leaf);
-    cp = cp + cert_len;
-    if (cp + 2 <= clist_end) { cp = cp + 2 + _tn_be16_r(cbody + cp); }   # skip leaf entry extensions
-    # Remaining CertificateEntries = intermediates (TLS order: leaf-signer
-    # first → top intermediate last). Capture up to 16 for verify_chain.
+    if (ml < 4) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    if ((load8(cbody) & 0xFF) != 0) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    if (4 + _tn_be24_r(cbody + 1) != ml) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    if (ml == 4) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var inters = _tn_alloc(ctx, 8 + 16 * 8);
     if (inters == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     var nint = 0;
-    var idone = 0;
-    while (idone == 0) {
-        if (cp + 3 > clist_end) { idone = 1; }
-        if (idone == 0) {
-            var ilen = _tn_be24_r(cbody + cp);
-            cp = cp + 3;
-            if (cp + ilen > clist_end) { idone = 1; }
-            if (idone == 0) {
-                if (nint < 16) {
-                    var icert = x509_cert_alloc_into(_tn_arena(ctx));
-                    if (icert != 0) {
-                        if (x509_parse_into(cbody + cp, ilen, icert, _tn_arena(ctx)) == 1) {
-                            store64(inters + 8 + nint * 8, icert);
-                            nint = nint + 1;
-                        }
-                    }
+    var leaf = 0;
+    var cp = 4;
+    while (cp < ml) {
+        if (cp + 3 > ml) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+        var cert_len = _tn_be24_r(cbody + cp);
+        var der = cbody + cp + 3;
+        cp = cp + 3 + cert_len;
+        if (cert_len == 0 || cp + 2 > ml) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+        var xl = _tn_be16_r(cbody + cp);
+        cp = cp + 2 + xl;
+        if (cp > ml) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+        var xw = _tn_client_ext_walk(ctx, cbody + cp - xl, xl, 3);
+        if (xw != TLS_OK) { return xw; }
+        if (leaf == 0) {
+            leaf = x509_cert_alloc_into(_tn_arena(ctx));
+            if (leaf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
+            var lst = _x509_parse_st(der, cert_len, leaf, _tn_arena(ctx));
+            if (lst != 1) {
+                _tn_log_unparsed(ctx, _TN_PURPOSE_SERVER, lst);
+                return _tn_ctx_fail(ctx, TLS_ERR_CERT_INVALID);
+            }
+            if (load64(leaf + 8) != cert_len) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+            store64(ctx + TLS_CTX_OFF_SERVER_CERT, leaf);
+        } elif (nint < 16) {
+            var icert = x509_cert_alloc_into(_tn_arena(ctx));
+            if (icert == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
+            if (x509_parse_into(der, cert_len, icert, _tn_arena(ctx)) == 1) {
+                if (load64(icert + 8) != cert_len) {
+                    return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE);
                 }
-                cp = cp + ilen;
-                if (cp + 2 > clist_end) { idone = 1; }
-                if (idone == 0) { cp = cp + 2 + _tn_be16_r(cbody + cp); }
+                store64(inters + 8 + nint * 8, icert);
+                nint = nint + 1;
             }
         }
     }
@@ -2810,8 +2815,11 @@ fn _tn_ct_eq(a, b, n): i64 {
 # as the client skips one), verify the chain to the ctx's trust roots as a TLS CLIENT identity
 # (_tn_verify_chain, _TN_PURPOSE_CLIENT, at _tn_verify_now(ctx)) and store the leaf at
 # TLS_CTX_OFF_CLIENT_CERT, where tls_native_get_peer_cert_der / _spki_der read it. The entries
-# must fill the list exactly. Returns TLS_OK or a negative TLS_ERR_* with the ctx failed:
-# TLS_ERR_BAD_HANDSHAKE (framing), TLS_ERR_CERT_INVALID (the leaf does not parse, or the chain
+# must fill the list exactly, and each certificate its entry (6.8.1). Returns TLS_OK or a negative
+# TLS_ERR_* with the ctx failed:
+# TLS_ERR_BAD_HANDSHAKE (framing), TLS_ERR_HANDSHAKE_FAILED (an entry with an extension: our
+# CertificateRequest asks for none, RFC 8446 §4.4.2; unsupported_extension, 6.8.1),
+# TLS_ERR_CERT_INVALID (the leaf does not parse, or the chain
 # does not verify — no trust roots included), TLS_ERR_CLOCK (the wall clock cannot be read, 6.7.22),
 # TLS_ERR_OOM. The DER stays in `list`'s buffer,
 # which the parsed certs point into. CHANGELOG [6.6.14] (CYRIUS-2026-0019)
@@ -2831,8 +2839,10 @@ fn _tn_server_take_client_chain(ctx, list, list_len, is13): i64 {
         pos = pos + cl;
         if (is13 == 1) {
             if (pos + 2 > list_len) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-            pos = pos + 2 + _tn_be16_r(list + pos);
+            var xl = _tn_be16_r(list + pos);
+            pos = pos + 2 + xl;
             if (pos > list_len) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
+            if (xl != 0) { return _tn_hs_refuse(ctx, TLS_AD_UNSUPPORTED_EXTENSION, TLS_ERR_HANDSHAKE_FAILED); }
         }
         if (leaf == 0) {
             # v6.2.25: parsed into the per-connection arena.
@@ -2843,10 +2853,12 @@ fn _tn_server_take_client_chain(ctx, list, list_len, is13): i64 {
                 _tn_log_unparsed(ctx, _TN_PURPOSE_CLIENT, lst);
                 return _tn_ctx_fail(ctx, TLS_ERR_CERT_INVALID);
             }
+            if (load64(leaf + 8) != cl) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
         } elif (nint < 16) {
             var ic = x509_cert_alloc_into(_tn_arena(ctx));
             if (ic == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
             if (x509_parse_into(der, cl, ic, _tn_arena(ctx)) == 1) {
+                if (load64(ic + 8) != cl) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
                 store64(inters + 8 + nint * 8, ic);
                 nint = nint + 1;
             }

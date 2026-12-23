@@ -30,10 +30,16 @@
 # 6.8.1 (met beside 2026-12-22-native-tls-hostname-check-reads-past-a-malformed-subjectaltname):
 #   D1-D7  a P-384 CertificateVerify's signature is one DER SEQUENCE { r, s } and nothing else, as a
 #          P-256 one always was: its two header bytes were not looked at, and bytes after s were ignored.
+#   C1-C14 the server's Certificate frames exactly (RFC 8446 §4.4.2): an empty context, a list that fills the
+#          message, entries that fill the list, each a certificate with no byte after it and an extension
+#          block; an extension the client did not ask for is unsupported_extension. The client read the
+#          list as far as it made sense.
+#   S1/S2  no byte after a client's certificate either.
+#   W2     the server refuses an extension in a client's entry too, and that alert reaches the wire.
 # Each row builds a fresh client + server and hands the client a flight sealed in memory, with the
 # EncryptedExtensions replaced and the CertificateVerify edited as the row needs. On the lib before
 # the 6.7.12 fix: E1 E2 A2 A3 M1 M2 V1 V2 W1 fail; before the 6.7.14 fix: E5 E6 M3 A4 A5 A6 A7;
-# before 6.8.1: D2-D7.
+# before 6.8.1: D2-D7, C1-C7, C9, C10, C13, C14, S1, S2 and W2 (C8 and C12 were refused without the alert).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -96,6 +102,51 @@ fn _ee(exts_hex, out): i64 {
     return 6 + el;
 }
 
+# The server's Certificate message p[0..n) (one entry, no extensions) as row C`G_CT` has it; returns
+# its new length. `q` is the byte after the message.
+var G_CT = 0;
+fn _cert_edit(p, n): i64 {
+    var k = G_CT;
+    var q = p + n;
+    var grow = 0;                                                       # bytes added to the list
+    var tail = 0;                                                       # ... and after it
+    if (k == 1 || k == 11) { _tn_be24_w(q, 1); store8(q + 3, 0xAA); _tn_be16_w(q + 4, 0); }   # an entry that is no certificate
+    if (k == 1) { tail = 6; }                                           # ... after the list
+    if (k == 11) { grow = 6; }                                          # ... in it
+    if (k == 2) { store8(q, 0); grow = 1; }                             # a byte after the last entry
+    if (k == 3) { grow = 0 - 2; }                                       # no extension block
+    if (k == 4) { _tn_be16_w(q - 2, 4); }                               # a block of 4 bytes that are not there
+    if (k == 5) { _tn_be24_w(q, 5); store8(q + 3, 0xAA); grow = 4; }    # a second certificate cut short
+    if (k == 6) { memset(q, 0, 5); grow = 5; }                          # ... of no bytes
+    if (k == 7) {                                                       # a request context of one byte
+        var i = n;
+        while (i > 5) { store8(p + i, load8(p + i - 1)); i = i - 1; }
+        store8(p + 4, 1);
+        store8(p + 5, 0);
+        _tn_be24_w(p + 1, n + 1 - 4);
+        return n + 1;
+    }
+    if (k == 8) { grow = 0 - (n - 8); }                                 # an empty list
+    if (k == 9 || k == 10) {                                            # status_request, or half an extension
+        _tn_be16_w(q - 2, 4);
+        _tn_be16_w(q, 5);
+        _tn_be16_w(q + 2, k - 9);
+        grow = 4;
+    }
+    if (k == 13) { store8(q, 0); _tn_be24_w(p + 8, n - 13 + 1); grow = 1; }   # a byte after the certificate, in its entry
+    if (k == 14) {                                                      # ... after a second one, the same again
+        var l = n - 13;
+        _tn_be24_w(q, l + 1);
+        memcpy(q + 3, p + 11, l);
+        memset(q + 3 + l, 0, 3);
+        grow = l + 6;
+    }
+    if (k == 12) { store8(p + 4, 1); return n; }                        # a context's length, and no context
+    _tn_be24_w(p + 5, n - 8 + grow);
+    _tn_be24_w(p + 1, n - 4 + grow + tail);
+    return n + grow + tail;
+}
+
 # G_SRV's flight with `ee` (`ee_n` bytes) as its EncryptedExtensions; its CertificateVerify's scheme
 # replaced by `cv_scheme` (0 = keep) and `cv_extra` (0 or 1) trailing byte added. Fed through the
 # server's transcript and sealed into `rec`; returns the record length.
@@ -109,6 +160,7 @@ fn _flight(ee, ee_n, cv_scheme, cv_extra, rec, rec_max): i64 {
     p = p + ee_n;
     var n = _tn_build_certificate(srv, p, 4096);
     if (n <= 0) { return 0 - 1; }
+    if (G_CT != 0) { n = _cert_edit(p, n); }
     tls_native_transcript_update(ts, p, n);
     p = p + n;
     n = _tn_build_cert_verify(srv, p, 1024, "TLS 1.3, server CertificateVerify", 33);
@@ -160,6 +212,30 @@ fn _p384_both(leaf, sig, n): i64 {
     if (a == 1 && b == TLS_OK) { return 1; }
     if (a == 0 && b == TLS_ERR_AUTHN) { return 0; }
     return 0 - 1;
+}
+
+# Row C`k`: the flight with its Certificate edited is refused as `want`, with the alert `desc`.
+fn _c_row(k, want, desc, what): i64 {
+    var ee = alloc(64);
+    G_CT = k;
+    assert_eq(_row(ee, _ee("", ee), 0, 0), want, what);
+    G_CT = 0;
+    return assert_eq(_alert(), desc, "  its alert");
+}
+
+# The server's answer to a client's certificate_list that holds CERT23 twice, with `a` bytes after the first in its
+# entry and `b` after the second.
+fn _s_row(a, b): i64 {
+    if (_pair() != 0) { return 0 - 900; }
+    var cl = _hn(CERT23);
+    var p = alloc(2 * cl + 16);
+    memset(p, 0, 2 * cl + 16);
+    _tn_be24_w(p, cl + a);
+    memcpy(p + 3, _h(CERT23), cl);
+    var q = p + 3 + cl + a + 2;
+    _tn_be24_w(q, cl + b);
+    memcpy(q + 3, _h(CERT23), cl);
+    return _tn_server_take_client_chain(G_SRV, p, 2 * (cl + 5) + a + b, 1);
 }
 
 # W1's entropy: the same bytes for the same request, so two clients build one ClientHello.
@@ -229,6 +305,37 @@ fn _w1(): i64 {
     var pn = tls_native_server_open_handshake(srv2, arec, 5 + al, pt, 64, &ct);
     if (pn != 2) { G_W1 = 0 - 4; return rc; }
     if (ct != TLS_CT_ALERT) { G_W1 = 0 - 5; return rc; }
+    G_W1 = ((load8(pt) & 0xFF) << 8) | (load8(pt + 1) & 0xFF);
+    return rc;
+}
+
+# W2: a client's certificate_list whose entry carries a status_request, read by the server; what the server then
+# sends (_tn_client_auth_alert, over a socketpair) opened by the client, in G_W1. Returns the server's
+# answer; -999 where a socketpair is refused.
+fn _w2(): i64 {
+    G_W1 = 0 - 1;
+    var fds: i64[1];
+    if (sys_socketpair(1, 1, 0, &fds) < 0) { return 0 - 999; }
+    var fdp = load64(&fds);
+    var sfd = fdp & 0xFFFFFFFF;
+    var cfd = (fdp >> 32) & 0xFFFFFFFF;
+    var pr = _pair();
+    if (pr != 0) { return 0 - 900 + pr; }
+    var cl = _hn(CERT23);
+    var list = alloc(cl + 9);
+    _tn_be24_w(list, cl);
+    memcpy(list + 3, _h(CERT23), cl);
+    memcpy(list + 3 + cl, "\x00\x04\x00\x05\x00\x00", 6);
+    var rc = _tn_server_take_client_chain(G_SRV, list, cl + 9, 1);
+    _tn_client_auth_alert(G_SRV, sfd, rc, 0, 1);
+    sys_close(sfd);
+    var rec = alloc(512);
+    var n = _read_n(cfd, rec, 5);
+    if (n == 5) { n = n + _read_n(cfd, rec + 5, ((load8(rec + 3) & 0xFF) << 8) | (load8(rec + 4) & 0xFF)); }
+    sys_close(cfd);
+    var pt = alloc(64);
+    var ct = 0;
+    if (tls_native_client_open_handshake(G_CL, rec, n, pt, 64, &ct) != 2) { return rc; }
     G_W1 = ((load8(pt) & 0xFF) << 8) | (load8(pt + 1) & 0xFF);
     return rc;
 }
@@ -319,6 +426,26 @@ fn main(): i64 {
     assert_eq(_tn_13_scheme_curve_ok(TLS_SIG_ECDSA_SECP256R1_SHA256, p384), 0, "K4: 0x0403 on P-384 refused");
     assert_eq(_tn_13_scheme_curve_ok(TLS_SIG_RSA_PSS_RSAE_SHA256, p256), 1, "K5: a non-ECDSA scheme is not bound here");
 
+    test_group("the server's Certificate: every byte of it is part of an entry");
+    var bad = TLS_ERR_BAD_HANDSHAKE;
+    _c_row(1, bad, TLS_AD_DECODE_ERROR, "C1: an entry after the list");
+    _c_row(2, bad, TLS_AD_DECODE_ERROR, "C2: a byte after the last entry");
+    _c_row(3, bad, TLS_AD_DECODE_ERROR, "C3: an entry without its extension block");
+    _c_row(4, bad, TLS_AD_DECODE_ERROR, "C4: an extension block longer than the list");
+    _c_row(5, bad, TLS_AD_DECODE_ERROR, "C5: a second certificate longer than the list");
+    _c_row(6, bad, TLS_AD_DECODE_ERROR, "C6: a second certificate of no bytes");
+    _c_row(7, bad, TLS_AD_DECODE_ERROR, "C7: a request context, which only a client's may have");
+    _c_row(8, bad, TLS_AD_DECODE_ERROR, "C8: an empty list");
+    _c_row(9, TLS_ERR_HANDSHAKE_FAILED, TLS_AD_UNSUPPORTED_EXTENSION, "C9: status_request, which the client did not send");
+    _c_row(10, bad, TLS_AD_DECODE_ERROR, "C10: an extension longer than its block");
+    _c_row(11, TLS_OK, 0, "C11: a second certificate that does not parse is left out");
+    _c_row(12, bad, TLS_AD_DECODE_ERROR, "C12: a request context of one byte that is not there");
+    _c_row(13, bad, TLS_AD_DECODE_ERROR, "C13: a byte after the certificate, inside its entry");
+    _c_row(14, bad, TLS_AD_DECODE_ERROR, "C14: a byte after a second certificate, inside its entry");
+    assert_eq(_s_row(0, 0), TLS_ERR_CERT_INVALID, "S0: a client's certificate, twice: the server reads it, and trusts no root for it");
+    assert_eq(_s_row(1, 0), bad, "S1: a byte after it, inside its entry");
+    assert_eq(_s_row(0, 1), bad, "S2: a byte after the second, inside its entry");
+
     test_group("CertificateVerify, ecdsa_secp384r1_sha384: one DER SEQUENCE { r, s }, nothing around it");
     var priv[48];
     var point[97];
@@ -355,6 +482,14 @@ fn main(): i64 {
         assert_eq(w, TLS_ERR_HANDSHAKE_FAILED, "W1: connect refuses the flight");
         assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_UNSUPPORTED_EXTENSION,
           "W1: the client sent a fatal unsupported_extension, sealed under its handshake key");
+    }
+
+    var w2 = _w2();
+    if (w2 == 0 - 999) {
+        assert_skip("W2: socketpair refused on this target");
+    } else {
+        assert_eq(w2, TLS_ERR_HANDSHAKE_FAILED, "W2: the server refuses a client's entry with an extension");
+        assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_UNSUPPORTED_EXTENSION, "W2: and sends unsupported_extension");
     }
 
     var rc = assert_summary();

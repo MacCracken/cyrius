@@ -628,33 +628,34 @@ fn _tn_build_certificate_12(ctx, out, out_max): i64 {
 }
 
 # Client: parse a TLS 1.2 Certificate body (header already stripped).
-# Explicit ordered bounds checks; rejects an empty certificate_list
-# (the server MUST authenticate) and a zero inner cert length; bounds
-# the cert against the list, not just the message. Parses the leaf via
-# sigil x509 and stores it at OFF_SERVER_CERT, and the certificates after it
-# (TLS order, up to 16; one that does not parse is skipped, as the TLS 1.3
-# client skips one) at OFF_SERVER_INTERS for _tn_verify_chain. Every entry
-# must be a non-empty ASN.1Cert inside the list. Returns TLS_OK or a
-# negative TLS_ERR_*.
+# The certificate_list fills the message and its entries, each a non-empty
+# ASN.1Cert with nothing after its DER, fill the list: anything else is decode_error
+# (6.8.1: bytes after the list, or after a certificate in its entry, were ignored,
+# and no refusal here told the server why). An empty list, or
+# an empty first entry, is TLS_ERR_CERT_INVALID: the server MUST authenticate.
+# Parses the leaf via sigil x509 and stores it at OFF_SERVER_CERT, and the
+# certificates after it (TLS order, up to 16; one that does not parse is skipped,
+# as the TLS 1.3 client skips one) at OFF_SERVER_INTERS for _tn_verify_chain.
+# Returns TLS_OK or a negative TLS_ERR_*. CHANGELOG [6.8.1]
 # ⛔ 6.7.18 — WHY the intermediates: this kept the leaf only, so a TLS 1.2 server
 # that sent its intermediate (most do) failed every verifying connect — no path
 # to a root — and no 1.2 chain ever met a CA's nameConstraints. CHANGELOG [6.7.18]
 fn _tn_parse_certificate_12(ctx, body, blen): i64 {
-    if (blen < 3) { return TLS_ERR_BAD_HANDSHAKE; }
+    if (blen < 3) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var list_len = _tn_be24_r(body);
+    if (3 + list_len != blen) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     if (list_len == 0) { _tn_log_cert(ctx, _TN_PURPOSE_SERVER, "the peer sent none"); return TLS_ERR_CERT_INVALID; }
     var cp = 3;
-    if (cp + list_len > blen) { return TLS_ERR_BAD_HANDSHAKE; }
-    if (cp + 3 > blen) { return TLS_ERR_BAD_HANDSHAKE; }
+    if (cp + 3 > blen) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var cert_len = _tn_be24_r(body + cp);
     cp = cp + 3;
     if (cert_len == 0) { _tn_log_cert(ctx, _TN_PURPOSE_SERVER, "the peer sent none"); return TLS_ERR_CERT_INVALID; }
-    if (cert_len > list_len - 3) { return TLS_ERR_BAD_HANDSHAKE; }
-    if (cp + cert_len > blen) { return TLS_ERR_BAD_HANDSHAKE; }
+    if (cert_len > list_len - 3) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var leaf = x509_cert_alloc_into(_tn_arena(ctx));
     if (leaf == 0) { return TLS_ERR_OOM; }
     var lst = _x509_parse_st(body + cp, cert_len, leaf, _tn_arena(ctx));
     if (lst != 1) { _tn_log_unparsed(ctx, _TN_PURPOSE_SERVER, lst); return TLS_ERR_CERT_INVALID; }
+    if (load64(leaf + 8) != cert_len) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     store64(ctx + TLS_CTX_OFF_SERVER_CERT, leaf);
     var list_end = 3 + list_len;
     cp = cp + cert_len;
@@ -662,15 +663,17 @@ fn _tn_parse_certificate_12(ctx, body, blen): i64 {
     if (inters == 0) { return TLS_ERR_OOM; }
     var nint = 0;
     while (cp < list_end) {
-        if (cp + 3 > list_end) { return TLS_ERR_BAD_HANDSHAKE; }
+        if (cp + 3 > list_end) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
         var il = _tn_be24_r(body + cp);
         cp = cp + 3;
-        if (il == 0) { return TLS_ERR_BAD_HANDSHAKE; }                 # ASN.1Cert<1..2^24-1>
-        if (il > list_end - cp) { return TLS_ERR_BAD_HANDSHAKE; }
+        if (il == 0 || il > list_end - cp) {                           # ASN.1Cert<1..2^24-1>
+            return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE);
+        }
         if (nint < 16) {
             var ic = x509_cert_alloc_into(_tn_arena(ctx));
             if (ic == 0) { return TLS_ERR_OOM; }
             if (x509_parse_into(body + cp, il, ic, _tn_arena(ctx)) == 1) {
+                if (load64(ic + 8) != il) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
                 store64(inters + 8 + nint * 8, ic);
                 nint = nint + 1;
             }

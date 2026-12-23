@@ -1493,7 +1493,7 @@ fn _tn_send_hs_alert(ctx, fd): i64 {
 # certificate_required in TLS 1.3 (`is13`, RFC 8446 §4.4.2.4), handshake_failure in 1.2 (RFC 5246
 # §7.4.6). Otherwise by `rc`: a chain that does not verify is bad_certificate, a malformed
 # message decode_error, a signature that does not verify decrypt_error, a scheme we did not offer
-# illegal_parameter.
+# illegal_parameter; an alert the refusal recorded itself (_tn_hs_refuse) goes before all of these.
 fn _tn_client_auth_alert(ctx, fd, rc, empty, is13): i64 {
     var desc = TLS_AD_INTERNAL_ERROR;
     if (rc == TLS_ERR_CERT_INVALID) { desc = TLS_AD_BAD_CERTIFICATE; }
@@ -1504,6 +1504,10 @@ fn _tn_client_auth_alert(ctx, fd, rc, empty, is13): i64 {
     if (empty == 1) {
         desc = TLS_AD_HANDSHAKE_FAILURE;
         if (is13 == 1) { desc = TLS_AD_CERTIFICATE_REQUIRED; }
+    }
+    if (load64(ctx + TLS_CTX_OFF_HS_ALERT) != 0) {
+        desc = load64(ctx + TLS_CTX_OFF_HS_ALERT);
+        store64(ctx + TLS_CTX_OFF_HS_ALERT, 0);
     }
     _tn_send_fatal_alert(ctx, fd, desc);
     return _tn_ctx_fail(ctx, rc);

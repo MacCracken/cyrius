@@ -209,6 +209,12 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   supported_versions of 0x0304 (illegal_parameter; with no supported_versions, protocol_version),
   and a key_share — missing_extension without one — on the client's group whose key is exactly
   that group's length (illegal_parameter; a byte after the key is decode_error).
+  **The server's Certificate frames exactly** (RFC 8446 §4.4.2; 6.8.1): an empty request context, a
+  certificate_list that holds an entry and fills the message, entries that fill the list, each
+  a certificate with no byte after it and an extension block. Anything else is decode_error, and an extension in an entry
+  unsupported_extension, since the client asks for none. Until 6.8.1 the client read the list as
+  far as it made sense and did not look at the extensions. A certificate after the leaf that does
+  not parse is still left out.
 - **TLS 1.3 server.** It takes the first of its groups the client sent a usable share for — a
   usable x25519 share is taken over asking for a group it prefers, which would cost a round trip —
   and otherwise sends ONE HelloRetryRequest for the first of its groups the client lists, reads the
@@ -229,7 +235,9 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   not parse either (decode_error), and once the hello parses, an extension type named twice
   (RFC 8446 §4.2; the user's D82) and a legacy_compression_methods other than the single null method
   (RFC 8446 §4.1.2; the user's D83) are illegal_parameter — until 6.7.16 the server negotiated on
-  the first copy and never read the compression byte.
+  the first copy and never read the compression byte. An extension in an entry of a client's
+  Certificate is unsupported_extension (6.8.1; it was passed over): the server's CertificateRequest
+  asks for none.
   **Which version a ClientHello asks for is its supported_versions' alone** (RFC 8446 §4.2.1): one
   listing 0x0304 is TLS 1.3; one without it, or without the extension, is TLS 1.2 — a key_share
   does not make it 1.3 (until 6.6.15 it did, so the server negotiated 1.3 with a client that had
@@ -244,7 +252,8 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   be one of them. A ServerKeyExchange signed with an ECDSA scheme is read as TLS 1.2 defines it —
   the scheme names the hash, the key names the curve — so a P-384 server certificate that signs
   SHA-256 verifies. A ServerHello extension block, when present, fills the rest of the message: a
-  byte after it is decode_error (6.7.15; until then it was ignored).
+  byte after it is decode_error (6.7.15; until then it was ignored). So does the Certificate's
+  list (6.8.1), and a Certificate that does not frame is answered with that alert.
 - **TLS 1.2 server.** It picks the first of its groups the client's supported_groups lists, its
   own first group when the client sends none (RFC 8422 §4), and refuses a client listing none of
   them with handshake_failure. A ClientHello's extension block, when present, fills the rest of the
