@@ -3110,6 +3110,10 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     # so the DCE seed pass took it as a root and kept the NEXT fn alive. CHANGELOG [6.6.11]
     _async_ctor_entry(S, fi_f, noff_f);
     EFNPRO(S);
+    # The frame before the parameters are stored in it, as in every other fn: below sp a signal handler's own frame is
+    # written, and aarch64 Linux, riscv64 and Windows keep no byte there. Through 6.8.0 this stood after them, so a signal in
+    # between gave the Future another call's arguments. CHANGELOG [6.8.1]
+    var frame_patch = ESUBRSP(S);
     # params p0..p{pc-1} → anonymous local slots 0..pc-1
     # ⛔ v6.5.70: this used to read `if (i < 6) { ESTOREPARM(S, i, i, 0); }` — TWO defects in
     # one line, and together they made `async fn` SILENTLY WRONG at arity >= 7. Parameters
@@ -3130,7 +3134,6 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
         SFLC(S, i + 1);
         i = i + 1;
     }
-    var frame_patch = ESUBRSP(S);
     # v6.5.69: a COROUTINE's object is also its FRAME, so it is sized for the body's locals
     # rather than just its arguments: [fp, argc, SELF, state, local0 … local{flc-1}].
     # ⛔ Getting this wrong is a heap overflow, not a wrong answer: the transform stores the

@@ -101,8 +101,8 @@
 # GROUP F — EVERY FN SHAPE (P5B-4). An `#inline` replay re-parses its callee's body inside the
 # caller and bumps the callee's counter (parse/cov.cyr `_cov_body` with ti -1, the 1-for-1 swap for
 # PARSE_FNCALL's one PARSE_PROG; the callee's line recorded only when its definition has not); a
-# closure bumps its own once its frame is open (`_cl_frame_open`, the 1-for-1 swap for
-# `_PARSE_FACTOR_IMPL`'s one ESUBRSP), named at its closing bar's line; a `#naked` fn is recorded as
+# closure bumps its own once its parameters are stored (`_cl_cov_hit`, called by
+# `_PARSE_FACTOR_IMPL`), named at its closing bar's line; a `#naked` fn is recorded as
 # not instrumented (`- <file>:<line> <name>`). Each probe falls off the top level and its WHOLE dump
 # is held exactly (a closure's `__clNNNNN` — its fn index — is compared as `__cl#` everywhere):
 #   F1  `#inline inl` replayed twice directly and once inside a replayed `#inline inl2` -> 3; inl2 1
@@ -184,7 +184,7 @@
 # MUTATION LEDGER (P5B-4; the same procedure, 2026-10-12; "N of 243"):
 #   M6   the replay swap reverted (PARSE_FNCALL's PARSE_PROG)     -> RED 17 of 243: F1 on every leg and x86
 #        codegen mode, E13 on every leg (`inl` / `die` absent)
-#   M7   the closure swap reverted (`_PARSE_FACTOR_IMPL`'s ESUBRSP) -> RED 32 of 243: F2 / F8 / A6 on every leg
+#   M7   the closure's `_cl_cov_hit` dropped (6.8.1)               -> RED 33 of 254: F2 / F8 / A6 on every leg
 #        and x86 codegen mode, A4 x86 / IR=3 / aarch64 / PE (`capt`'s closure absent)
 #   M7b  the closure's line taken at its REGFN (the opening side) -> RED 11 of 243: F2 on every leg and x86
 #        codegen mode (the two-line bar list named at line 5, not 6)
@@ -894,8 +894,8 @@ else bad "E cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 # ════════════════════════════════════════════════════════════════════════════════════════════════
 # GROUP F — EVERY FN SHAPE (P5B-4). An `#inline` replay re-parses its callee's body inside the
 # CALLER and bumps the callee's counter (parse/cov.cyr `_cov_body` with ti -1, the 1-for-1 swap for
-# `PARSE_FNCALL`'s PARSE_PROG); a closure bumps its own once its frame is open (`_cl_frame_open`,
-# the 1-for-1 swap for `_PARSE_FACTOR_IMPL`'s ESUBRSP), named at its closing bar's line; a `#naked`
+# `PARSE_FNCALL`'s PARSE_PROG); a closure bumps its own once its parameters are stored (`_cl_cov_hit`,
+# called by `_PARSE_FACTOR_IMPL`), named at its closing bar's line; a `#naked`
 # fn is recorded as not instrumented (`- <file>:<line> <name>`). Each probe falls off the top level,
 # holds the exit to the plain build's and to its stated value, and the whole dump exactly (no lib is
 # included, so every record is the program's own).

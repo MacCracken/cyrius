@@ -605,6 +605,10 @@ fn _pf_closure(S, typ): i64 {
     var cl_jmp = EJMP0(S);
     S64(_fnt_offsets + clfi * 8, GCP(S));
     EFNPRO(S);
+    # The frame before the parameters are stored in it, as in every other fn: below sp a signal handler's own frame is
+    # written, and aarch64 Linux, riscv64 and Windows keep no byte there. Through 6.8.0 it was reserved after the parameter
+    # list, so a signal in between gave the body another call's arguments. CHANGELOG [6.8.1]
+    var cl_frame_patch = ESUBRSP(S);
     # v6.3.8 — a capturing closure takes the heap env object as a HIDDEN param;
     # captured-var reads in the body load from its slot (see PARSE_FACTOR).
     # v6.5.17 — that param moved from FIRST to LAST. The frame slot is still
@@ -703,9 +707,9 @@ fn _pf_closure(S, typ): i64 {
     # (closures were untested), so `sub rsp, imm32` kept its 0 placeholder. The
     # closure then ran on a 0-byte frame: the first push in the body wrote at
     # [rsp-8] == [rbp-8], clobbering param slot 0, so `|x| x` returned garbage.
-    # v6.3.7 — capture the patch handle and patch the real frame size below
+    # v6.3.7 — the frame's patch handle is captured (above) and its real size patched below
     # (mirrors PARSE_FN_DEF's prologue ESUBRSP → EPATCHFRAME).
-    var cl_frame_patch = _cl_frame_open(S, clfi);   # 6.7.10 (P5-B): ESUBRSP, then the coverage hit
+    _cl_cov_hit(S, clfi);
     # 6.6.7 — defer-flag init jmp, resolved at the closure's end exactly as PARSE_FN_DEF does
     # (and, as there, emitted only for a block body that can register a defer).
     var cl_dij = _defer_init_jmp(S, _cl_body_has_defer(S), 0);

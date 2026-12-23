@@ -720,6 +720,7 @@ fn _run_regression_gates(): i64 {
     _section("IR cross-BB liveness + spill detection (perf-arc substrate)");
     _gate("ir_liveness_cfg fixpoint converges + precise (exit BBs live_out==0) + spill-interval detection, behavior-safe (v6.3.27)", "tests/gates/ir-opt/ir_liveness_cfg.sh");
     _gate("callee-saved frame-trim: trimmed cycc self-hosts, shrinks vs CYRIUS_FRAMETRIM=0, behavior-preserving (v6.3.29)", "tests/gates/ir-opt/frametrim.sh");
+    _gate("every fn reserves its frame before it stores a parameter in it (6.8.1). Below sp a signal handler's frame is written, and a closure and an `async fn`'s constructor stored their parameters there and lowered sp after: a signal in between gave the closure, or the Future, other arguments than the call's. Reads the instruction after each prologue every native driver writes", "tests/gates/codegen/frame_before_parameters.sh");
     _gate("redundant-reload elimination: self-hosts, shrinks vs CYRIUS_RELOADELIM=0, control-flow-safe, behavior-preserving (v6.3.30)", "tests/gates/ir-opt/reloadelim.sh");
     _gate("freelist agnos mmap-ABI: Linux round-trip=42, the agnos build runs on the fake kernel with both mmap#27 lengths in a1, _fl_mmap routes the single-arg agnos mmap (v6.3.31)", "tests/gates/memory/freelist_agnos_mmap.sh");
     _gate("single-owner mutex: thread+sync co-include has 0 duplicate-fn warnings, lock still guards under contention, thread*.cyr delegate to sync (v6.3.44)", "tests/gates/concurrency/mutex_single_owner.sh");
