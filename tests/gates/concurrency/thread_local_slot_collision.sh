@@ -15,7 +15,8 @@
 #      one that arrives through a local, an assignment, a helper fn's answer or another global.
 #      Read from code, comments dropped. lib/thread_local.cyr (the definer) and lib/thread_agnos.cyr
 #      (it saves and clears every slot by number) are the two that name slots themselves.
-#   F  the floor: 11 slots in 3 modules (sigil 1, patra 9, sandhi 1)
+#   F  the floor: 15 slots in 3 modules (sigil 1, patra 13, sandhi 1; patra had 9 until 1.17.5, 6.8.1). It is
+#      the exact count: a refold that claims more raises it, or a slot can leave the reading unseen
 #
 # 6.7.22 (test-suite pass D) — it read ONE of patra's nine slots, not sandhi's, and no call: patra's
 # TLS_PR pinned to 1, a literal slot at a call, and an allocator that hands one slot out twice, the
@@ -34,6 +35,7 @@
 # mutant: literal_from_a_helper lib/sigil.cyr _sigil_ensure_slot "if (s != (0 - 1)) { return s; }" => "if (s != (0 - 1)) { return 9; }" -> "2 lib/sigil.cyr: a literal slot, or an expression: 9"
 # mutant: literal_after_the_claim lib/patra.cyr - "TLS_WFAIL = thread_local_alloc();" => "TLS_WFAIL = thread_local_alloc();\n        TLS_PR = 1;" -> "2 lib/patra.cyr: TLS_PR can hold a literal slot"
 # mutant: one_slot_two_names lib/patra.cyr - "TLS_PR = thread_local_alloc();" => "TLS_PR = TLS_TOKS;" -> "2 lib/patra.cyr: TLS_PR can hold the slot of TLS_TOKS"
+# mutant: slot_out_of_the_reading lib/patra.cyr - "return thread_local_get(TLS_FREED);\n}\n\nfn _pt_freed_set(num): i64 {\n    if (TLS_FREED < 0) { _patra_tls_ensure(); }\n    thread_local_set(TLS_FREED, num);" => "return 0;\n}\n\nfn _pt_freed_set(num): i64 {" -> "F only 14 claimed slots"
 set -u
 NAME=thread_local_slot_collision
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -137,7 +139,7 @@ done
 touch "$T/held"
 n=$(grep -c . "$T/held" || true); m=$(cut -d' ' -f1 "$T/held" | sort -u | grep -c . || true)
 [ "$GATE_FAILS" -gt 0 ] || ok "2 $n slots in $m modules, each claimed from the allocator"
-if [ "$n" -lt 11 ] || [ "$m" -lt 3 ]; then bad "F only $n claimed slots in $m modules (floor 11 in 3: sigil, patra, sandhi)"; fi
+if [ "$n" -lt 15 ] || [ "$m" -lt 3 ]; then bad "F only $n claimed slots in $m modules (floor 15 in 3: sigil, patra, sandhi)"; fi
 
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME — $GATE_FAILS row(s) red"; exit 1; fi
 echo "PASS: $NAME — every thread-local slot in lib/ is claimed from the allocator (>= 16, each its own); v6.3.25 collision class closed structurally (v6.4.65)"
