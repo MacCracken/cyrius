@@ -34,7 +34,8 @@
 #       resolved through the entry's directory) is clean, through tool/run.cyr
 #   F11 a Windows-only lib/ peer is checked through its public module under CYRIUS_TARGET_WIN=1
 #       (`check <private dir>/unit.cyr`, holding `include "lib/plat.cyr"`)
-#   F12 an aarch64-only lib/ peer gets one Information note and is NOT compiled
+#   F12 an aarch64-only lib/ peer gets one Information note and is NOT compiled; F12b a riscv64-only one too (until
+#       6.8.1 its #ifdef was a name the server did not know, so it was compiled for x86_64: "undefined function")
 #   F13 a file `[lsp] skip` names is never compiled (an empty list)
 #   F14 a public lib/ module is checked alone, with no [deps] prepend: no duplicate-fn warnings (and
 #       the private directory its include file lived in is gone after the session)
@@ -118,6 +119,7 @@
 #   a SKIP / NOTE publish keeping the document's unit record  F29b
 #   _cu_walk's nested-project probe back to `file_exists(<dir>/cyrius.cyml) == 1` (the 6.7.20 w3lib
 #       review)  F30b (src/frag.cyr checked through sub/use.cyr, src/dfrag.cyr through dsub/use.cyr)
+# mutant: riscv64_unknown programs/cyrius-lsp.cyr _cu_sym_mask "    if (n == 19 && memeq(s, \"CYRIUS_ARCH_RISCV64\", 19) == 1) { return 256; }\n" => "" -> "F12b lib/plat_rv.cyr"
 # THE SHELL: the gate re-runs itself under `bash -eo pipefail` (GitHub's `run:` semantics), as
 # lsp_diagnostics_file_column.sh does; `CY_LSP_GATE_INNER=1` keeps the shell that started it. A
 # pipeline that can end early is written so its status is never the verdict (6.7.15's lesson: the
@@ -460,6 +462,9 @@ include "lib/plat_win.cyr"
 #ifdef CYRIUS_ARCH_AARCH64
 include "lib/plat_a64.cyr"
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+include "lib/plat_rv.cyr"
+#endif
 #ifdef CYRIUS_TARGET_LINUX
 #ifdef CYRIUS_ARCH_X86
 include "lib/plat_lx.cyr"
@@ -468,11 +473,12 @@ include "lib/plat_lx.cyr"
 EOF
 printf 'fn plat_os(): i64 { return plat_base() + 1; }\n' > "$P/lib/plat_win.cyr"
 printf 'fn plat_os(): i64 { return plat_base() + 2; }\n' > "$P/lib/plat_a64.cyr"
+printf 'fn plat_os(): i64 { return plat_base() + 4; }\n' > "$P/lib/plat_rv.cyr"
 printf 'fn plat_os(): i64 { return plat_base() + 3; }\n' > "$P/lib/plat_lx.cyr"
 printf '# Usage: include "lib/fnptr.cyr"\nfn fncall0(fp): i64 { return 0; }\n' > "$P/lib/fnptr.cyr"
 printf 'var x = plat_os();\n' > "$P/src/main.cyr"
 { trap '' PIPE; start; open_msg Open "$P/lib/plat_win.cyr"; open_msg Open "$P/lib/plat_a64.cyr"; open_msg Open "$P/lib/plat.cyr"
-  open_msg Open "$P/lib/fnptr.cyr"; stop; true; } 2> /dev/null | serve "$W/r11"
+  open_msg Open "$P/lib/fnptr.cyr"; open_msg Open "$P/lib/plat_rv.cyr"; stop; true; } 2> /dev/null | serve "$W/r11"
 PW=$(pub "$W/r11" p4/lib/plat_win.cyr)
 if grep -q '^run: check /.*/unit.cyr | cwd='"$P"' | CYRIUS_TARGET_WIN=1$' "$W/r11.shim" \
    && grep -q '^unit.cyr: include "lib/plat.cyr"$' "$W/r11.shim" && ! printf '%s' "$PW" | grep -q '"severity":[12]'; then
@@ -485,8 +491,13 @@ else fail "F20 lib/plat_win.cyr: ${PW:-none} / lib/plat.cyr first: $(pub "$W/r11
 PA=$(pub "$W/r11" p4/lib/plat_a64.cyr)
 if printf '%s' "$PA" | grep -qF '"severity":3' && printf '%s' "$PA" | grep -qF 'aarch64 Linux, aarch64 macOS (through lib/plat.cyr)' \
    && [ "$(printf '%s' "$PA" | { grep -o '"severity"' || true; } | wc -l)" = 1 ] && [ "$(grep -c '^run: check' "$W/r11.shim")" = 3 ]; then
-    ok "F12 lib/plat_a64.cyr (aarch64 only): one Information note, no compile (3 checks for 4 files)"
+    ok "F12 lib/plat_a64.cyr (aarch64 only): one Information note, no compile (3 checks for 5 files)"
 else fail "F12 lib/plat_a64.cyr: ${PA:-none} / runs: $(tr '\n' ';' < "$W/r11.shim")"; fi
+PR=$(pub "$W/r11" p4/lib/plat_rv.cyr)
+if printf '%s' "$PR" | grep -qF '"severity":3' && printf '%s' "$PR" | grep -qF 'not compiled here: ' && printf '%s' "$PR" | grep -qF 'riscv64 Linux (through lib/plat.cyr)' \
+   && ! printf '%s' "$PR" | grep -qE 'aarch64|cx' && [ "$(printf '%s' "$PR" | { grep -o '"severity"' || true; } | wc -l)" = 1 ]; then
+    ok "F12b lib/plat_rv.cyr (riscv64 only): one Information note naming riscv64 Linux alone"
+else fail "F12b lib/plat_rv.cyr: ${PR:-none}"; fi
 LEFT=$(cd "$W/tmp" && { ls -d cyrius-lsp-* 2> /dev/null || true; } | tr '\n' ' ')
 if empty "$W/r11" p4/lib/plat.cyr && grep -q '^unit.cyr: include "lib/plat.cyr"$' "$W/r11.shim" \
    && ! grep -q 'with-deps.*lib/plat' "$W/r11.shim" && [ -z "$LEFT" ]; then
@@ -553,7 +564,8 @@ else fail "F22 runs: $(tr '\n' ';' < "$W/r22.shim") / b.cyr: $(pub "$W/r22" p1/s
 #   (6.7.17: src/main.cyr, src/main_win.cyr and src/main_x86_macho.cyr have no exemption — their own
 #       `large static data` warning is gone, the TS scratch stack alloc()'d; an empty list like
 #       every other file)
-#   lib/alloc_cx.cyr (cx), lib/syscalls_aarch64_linux.cyr (aarch64) — the one Information NOTE
+#   lib/alloc_cx.cyr (cx), lib/syscalls_aarch64_linux.cyr (aarch64), lib/syscalls_riscv64_linux.cyr (riscv64) — the
+#       one Information NOTE
 #   src/main_aarch64_native.cyr — named by this repo's `[lsp] skip` (built only by the aarch64
 #       compiler, raw: a check of it on x86_64 with the [deps] prepend read its SYS_* numbers as
 #       conflicts and republished `syscall arity mismatch` on util.cyr, env.cyr, runtime.cyr, lex.cyr,
@@ -570,7 +582,7 @@ for f in $(tree_files); do
     last=$(grep "^\"uri\":\"TREE/$f\"," "$W/rs.t" | awk '{ l = $0 } END { if (NR) print l }' || true)
     [ -n "$last" ] && seen=$((seen + 1))
     case "$f" in
-        lib/alloc_cx.cyr|lib/syscalls_aarch64_linux.cyr)
+        lib/alloc_cx.cyr|lib/syscalls_aarch64_linux.cyr|lib/syscalls_riscv64_linux.cyr)
             sev=$(printf '%s' "$last" | { grep -o '"severity":[0-9]' || true; } | tr '\n' ' ')
             [ "$sev" = '"severity":3 ' ] && printf '%s' "$last" | grep -qF 'not compiled here' && continue ;;
         *) [ "$last" = "\"uri\":\"TREE/$f\",\"diagnostics\":[]}}" ] && continue ;;
