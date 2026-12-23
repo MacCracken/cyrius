@@ -21,7 +21,7 @@
 #             made-up architecture's build of its file prints it, exits non-zero and writes no program; the fns that
 #             cannot be right without an arm are among them (a plain load is code, and no census can call it wrong)
 #   right     with those arms given to the made-up architecture (and nothing else changed) the library is right on it:
-#             eight tests of the locks, the indirect calls, the loaders and TLS run there. Seven failed on 6.8.0's
+#             nine tests of the locks, the indirect calls, the loaders and TLS run there. Eight failed on 6.8.0's
 #
 # MUTATION (programs/dev/mutate.cyr runs these): a fence given to aarch64 alone; a refusal taken out; a plain load in
 # place of one; a refusal that names another fn; the loader's decline for aarch64 alone; a lock behind x86's name; an
@@ -31,6 +31,7 @@
 # mutant: plain_load lib/atomic.cyr atomic_load_acquire "#assert 0 == 1, \"atomic_load_acquire has no arm for this architecture\";" => "ret = load64(p);" -> "refuses: atomic_load_acquire"
 # mutant: wrong_name lib/thread.cyr _thread_spawn_detached "\"_thread_spawn_detached has" => "\"_thread_spawn has" -> "refuses: lib/thread.cyr"
 # mutant: loader_arm_alone lib/dynlib.cyr dynlib_open "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "census: lib/dynlib.cyr"
+# mutant: decline_arm_alone lib/fdlopen.cyr _fdlopen_mmap_elf_v "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "right: tests/tcyr/crossos/fdlopen_dynlib_decline.tcyr"
 # mutant: lock_behind_x86 lib/freelist.cyr _fl_lock_acquire "    while (atomic_cas(&_fl_lock, 0, 1) == 0) {" => "    while (_fl_lock == 0 - 1) {" -> "right: tests/tcyr/crossos/freelist_thread_safe.tcyr"
 # mutant: argument_dropped lib/fnptr.cyr fncall8 "return callptr(fp, a, b, c, d, e, f, g, h);" => "return callptr(fp, a, b, c, d, e, f, g, 0);" -> "right: tests/tcyr/crossos/fncall_stack_args.tcyr"
 # CHANGELOG [6.8.1]
@@ -117,6 +118,7 @@ sed "/^fn dl_\(set\|long\)jmp(/,/^}/{$P;}" lib/fdlopen.cyr > "$T/t/lib/fdlopen.c
 sed "/^fn _regression_sigpipe_hold(/,/^}/{$P;}" lib/regression.cyr > "$T/t/lib/regression.cyr"
 for t in crossos/fncall_stack_args crossos/fork_allocator_locks crossos/freelist_large_reuse \
     crossos/freelist_thread_safe crossos/regex_shared_program crossos/dynlib_survives_alloc_reset \
+    crossos/fdlopen_dynlib_decline \
     crossos/thread_local_alloc_concurrent crypto/tls; do
     p="$T/p.${t##*/}"           # a name of its own: the last one's file can still be busy when its process is gone
     t=tests/tcyr/$t.tcyr
@@ -127,7 +129,7 @@ for t in crossos/fncall_stack_args crossos/fork_allocator_locks crossos/freelist
     [ "$rc" = 0 ] && ok "right: $t" || bad "right: $t exits $rc: $(grep -m1 'FAIL' "$T/out" || true)"
 done
 
-[ "$GATE_ROWS" -ge 10 ] || [ "$GATE_FAILS" != 0 ] || bad "rows: $GATE_ROWS passed, floor 10"
+[ "$GATE_ROWS" -ge 11 ] || [ "$GATE_FAILS" != 0 ] || bad "rows: $GATE_ROWS passed, floor 11"
 if [ "$GATE_FAILS" = 0 ]; then
     echo "PASS: $G ($GATE_ROWS rows)"
     exit 0

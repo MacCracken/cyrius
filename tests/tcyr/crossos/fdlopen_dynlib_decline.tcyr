@@ -1,5 +1,7 @@
 # fdlopen_dynlib_decline.tcyr — v6.6.4: the two x86_64-Linux-only facilities DECLINE on
-# aarch64 by decision, on every entry point, and still work on x86-Linux.
+# every architecture but x86_64 by decision, on every entry point, and still work on x86-Linux.
+# The group's guard is the declines' own, `#ifndef CYRIUS_ARCH_X86`: while both named aarch64 alone, a
+# third architecture ran x86_64's loader and no row here. CHANGELOG [6.8.1]
 #
 # lib/fdlopen.cyr and lib/dynlib.cyr are x86_64-Linux loaders (ld-linux-x86-64.so.2, an x86
 # asm trampoline, R_X86_64_* relocations, arch_prctl(ARCH_SET_FS) TLS). Their raw fstat(5) /
@@ -91,8 +93,8 @@ fn _passwd_is_roots(): i64 {
 
 fn main(): i64 {
     alloc_init();
-    #ifdef CYRIUS_ARCH_AARCH64
-    test_group("aarch64: fdlopen / dynlib decline on every entry point");
+    #ifndef CYRIUS_ARCH_X86
+    test_group("not x86_64: fdlopen / dynlib decline on every entry point");
     # ⚠ Which of these DISCRIMINATE. The regression this file guards is "the 5/6 ESYSXLAT rows
     # present, a decline removed" — not the 6.6.3 tree, whose accidental failures happen to
     # return the same values as a decline. Against that mutant: the two FIXTURE assertions
@@ -187,11 +189,6 @@ fn main(): i64 {
     var auxw = alloc(4096);
     assert_eq(dynlib_read_auxv(auxw, 4096), 0 - 1, "dynlib_read_auxv() == -1 (no \\proc\\self\\auxv is opened)");
     assert_eq(dynlib_read_auxv(0, 4096), 0 - 3, "dynlib_read_auxv(NULL) is still -3");
-    #endif
-    #ifdef CYRIUS_TARGET_CX
-    # Every group above is an x86 / aarch64 / PE arm, so a cx build ran nothing and printed only
-    # `0 passed` — a silent skip that read as a green cx run. It names itself. CHANGELOG [6.7.20]
-    println("  skip: cx — fdlopen / dynlib are native loaders (x86_64-Linux, declining on aarch64 and PE); no cx row");
     #endif
     return assert_summary();
 }
