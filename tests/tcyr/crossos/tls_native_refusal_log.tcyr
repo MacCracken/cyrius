@@ -167,7 +167,12 @@ fn _rl_chain(root, leaf, a, b): i64 {
     return tls_native_client_verify_chain(_rl_ctx("rl.test", root, leaf, a, b), RL_NOW);
 }
 
-# The same, under a trust policy that distrusts the one certificate `denied`.
+# leaf <- ca <- root, judged at the time `t`.
+fn _rl_chain_at(t, leaf, ca): i64 {
+    return tls_native_client_verify_chain(_rl_ctx("rl.test", _rl_root, leaf, ca, 0), t);
+}
+
+# The same as _rl_chain, under a trust policy that distrusts the one certificate `denied`.
 fn _rl_policy(denied): i64 {
     var c = _rl_ctx("rl.test", _rl_root, _rl_leaf, _rl_int, 0);
     var pol = alloc(_TN_POL_LEN);
@@ -206,6 +211,12 @@ fn _rl_rows(): i64 {
       "tls_native server certificate: its keyUsage or extendedKeyUsage does not allow this use: rl.test", "a clientAuth certificate from a server");
     _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int_exp, 0), no, SK_WARN,
       "tls_native server certificate: a CA of its chain has expired or is not valid yet: rl.test", "leaf <- int_exp");
+    # 6.8.1: 0 is cyrius's word for "check no dates" here; sigil refuses it since 3.16.0 and is given its
+    # X509_TIME_UNCHECKED (issue 2026-12-22-sigil-3-16-0-refuses-time-0-tls-time-unchecked-mode).
+    _rl(_rl_chain_at(0, _rl_leaf, _rl_int_exp), TLS_OK, 0, 0, "...at a time of 0, which checks no dates: verifies");
+    _rl(_rl_chain_at(X509_TIME_UNCHECKED, _rl_leaf, _rl_int_exp), TLS_OK, 0, 0, "...at sigil's X509_TIME_UNCHECKED: verifies");
+    _rl(_rl_chain_at(0 - 1, _rl_leaf, _rl_int), no, SK_WARN,
+      "tls_native server certificate: it has expired or is not valid yet: rl.test", "leaf <- int at -1, which is no time");
     _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int_notca, 0), no, SK_WARN,
       "tls_native server certificate: a certificate of its chain is not a CA's: rl.test", "leaf <- int_notca");
     _rl(_rl_chain(_rl_root, _rl_bad, _rl_int, 0), no, SK_WARN,

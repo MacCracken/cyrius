@@ -4059,13 +4059,10 @@ sigil::aes_gcm_encrypt_iv/9
 sigil::aes_gcm_global_init/0
 sigil::aes_ni_available/0
 sigil::agnosys_capture_n/4
-sigil::agnosys_cstr_starts_with/2
 sigil::agnosys_dm_name_check/2
 sigil::agnosys_is_abs_path/1
 sigil::agnosys_is_hex_char/1
 sigil::agnosys_is_name_char/1
-sigil::agnosys_json_emit_cstr_or_null/2
-sigil::agnosys_read_fd_to_str/2
 sigil::agnosys_rooted_paths_untrusted/0
 sigil::agnosys_run_capture/4
 sigil::agnosys_run_capture_timeout/5
@@ -4073,7 +4070,6 @@ sigil::agnosys_run_checked/2
 sigil::agnosys_run_checked_stdin/5
 sigil::agnosys_run_checked_timeout/3
 sigil::agnosys_shred_unlink/2
-sigil::agnosys_uname/1
 sigil::agnosys_write_all/3
 sigil::alog_clear/1
 sigil::alog_events/1
@@ -4089,6 +4085,7 @@ sigil::argon2d/9
 sigil::argon2i/9
 sigil::argon2id/9
 sigil::argon2id_into/10
+sigil::argon2id_into_n/11
 sigil::artifact_change_new/4
 sigil::artifact_content_hash/1
 sigil::artifact_path/1
@@ -4100,8 +4097,6 @@ sigil::artifact_signer_key_id/1
 sigil::artifact_trust_level/1
 sigil::artifact_type/1
 sigil::artifact_type_name/1
-sigil::attest_measurements/1
-sigil::attestation_result_new/1
 sigil::audit_artifact_signed/4
 sigil::audit_artifact_verified/5
 sigil::audit_event_name/1
@@ -4153,7 +4148,6 @@ sigil::bn_sub_assign/3
 sigil::bn_test_bit/2
 sigil::bn_to_be/4
 sigil::bn_zero/2
-sigil::certpin_check_pin_expiry/2
 sigil::certpin_compute_spki_pin/1
 sigil::certpin_ct_streq/2
 sigil::certpin_entry_backup_count/1
@@ -4166,7 +4160,6 @@ sigil::certpin_entry_pin_count/1
 sigil::certpin_entry_pins/1
 sigil::certpin_entry_pins_arr/1
 sigil::certpin_entry_set_backup_count/2
-sigil::certpin_entry_set_backups/3
 sigil::certpin_entry_set_backups_arr/2
 sigil::certpin_entry_set_expires/2
 sigil::certpin_entry_set_host/2
@@ -4190,6 +4183,7 @@ sigil::certpin_info_sha256_fp/1
 sigil::certpin_info_spki_sha256/1
 sigil::certpin_info_subject/1
 sigil::certpin_info_to_json/2
+sigil::certpin_info_to_json_a/3
 sigil::certpin_set_count/1
 sigil::certpin_set_enforce/1
 sigil::certpin_set_entries/1
@@ -4242,16 +4236,12 @@ sigil::crl_version/1
 sigil::crypto_bank_set/1
 sigil::crypto_tls_main_init/0
 sigil::der_algid_null/2
-sigil::der_ctx/2
-sigil::der_int_bytes/2
 sigil::der_int_small/1
 sigil::der_null/0
 sigil::der_octet/2
 sigil::der_oid_raw/2
 sigil::der_raw/2
 sigil::der_seq/1
-sigil::der_set/1
-sigil::der_skip/5
 sigil::der_tlv/3
 sigil::der_walk/6
 sigil::dmverity_close/1
@@ -4280,7 +4270,6 @@ sigil::dmverity_format_timeout/5
 sigil::dmverity_hash_algo_str/1
 sigil::dmverity_hash_hex_len/1
 sigil::dmverity_is_hex_char/1
-sigil::dmverity_is_name_char/1
 sigil::dmverity_open/1
 sigil::dmverity_run_capture/3
 sigil::dmverity_run_checked/1
@@ -4297,6 +4286,7 @@ sigil::dmverity_status_set_is_verified/2
 sigil::dmverity_status_set_name/2
 sigil::dmverity_status_set_root_hash/2
 sigil::dmverity_status_to_json/2
+sigil::dmverity_status_to_json_a/3
 sigil::dmverity_supported/0
 sigil::dmverity_validate_hex/2
 sigil::dmverity_validate_root_hash/2
@@ -4434,6 +4424,7 @@ sigil::ima_status_set_active/2
 sigil::ima_status_set_measurement_count/2
 sigil::ima_status_set_policy_loaded/2
 sigil::ima_status_to_json/2
+sigil::ima_status_to_json_a/3
 sigil::ima_target_str/1
 sigil::ima_verify_file_integrity/1
 sigil::ima_write_policy/1
@@ -4544,7 +4535,6 @@ sigil::luks_format/3
 sigil::luks_fs_as_str/1
 sigil::luks_fs_mkfs_cmd/1
 sigil::luks_generate_key/1
-sigil::luks_is_name_char/1
 sigil::luks_keyfile_path/0
 sigil::luks_mkfs/2
 sigil::luks_mount/3
@@ -4565,7 +4555,6 @@ sigil::mldsa65_keypair_from_seed/3
 sigil::mldsa65_sign/4
 sigil::mldsa65_verify/4
 sigil::mldsa_caddq/1
-sigil::mldsa_decompose/1
 sigil::mldsa_freeze/1
 sigil::mldsa_high_bits/1
 sigil::mldsa_invntt_tomont/1
@@ -4618,7 +4607,6 @@ sigil::mldsa_polyvecl_pointwise_poly_montgomery/3
 sigil::mldsa_polyvecl_reduce/1
 sigil::mldsa_polyvecl_uniform_eta/3
 sigil::mldsa_polyvecl_uniform_gamma1/3
-sigil::mldsa_power2round/1
 sigil::mldsa_reduce32/1
 sigil::mldsa_rej_eta/4
 sigil::mldsa_rej_uniform/4
@@ -4635,10 +4623,6 @@ sigil::p256_scalarmul_var/4
 sigil::p384_reduce/2
 sigil::p384_scalarmul_base/2
 sigil::p384_scalarmul_var/3
-sigil::pcr_actual/1
-sigil::pcr_expected/1
-sigil::pcr_measurement_new/2
-sigil::pcr_set_actual/2
 sigil::pem_count_cert_blocks/2
 sigil::pem_decode_certs/4
 sigil::pem_decode_certs_into/6
@@ -4733,6 +4717,7 @@ sigil::rsa_pss_sign_sha256/4
 sigil::rsa_pss_sign_sha384/4
 sigil::rsa_pss_verify_sha256/8
 sigil::rsa_pss_verify_sha384/8
+sigil::rsa_pss_verify_sha512/8
 sigil::rsa_pubkey_from_der/7
 sigil::sc_muladd/4
 sigil::sc_reduce/2
@@ -4834,17 +4819,11 @@ sigil::sha384_init/0
 sigil::sha384_init_into/1
 sigil::sha384_update/3
 sigil::sha512/3
-sigil::sha512_bsig0/1
-sigil::sha512_bsig1/1
-sigil::sha512_ch/3
 sigil::sha512_finalize/2
 sigil::sha512_global_init/0
 sigil::sha512_hex/2
 sigil::sha512_init/0
 sigil::sha512_init_into/1
-sigil::sha512_maj/3
-sigil::sha512_ssig0/1
-sigil::sha512_ssig1/1
 sigil::sha512_transform/1
 sigil::sha512_update/3
 sigil::sha_ni_available/0
@@ -4862,7 +4841,6 @@ sigil::sigil_err_from_syscall_ret/1
 sigil::sigil_err_invalid_argument/1
 sigil::sigil_err_invalid_argument_nr/0
 sigil::sigil_err_io/2
-sigil::sigil_err_module_not_loaded/1
 sigil::sigil_err_msg/1
 sigil::sigil_err_not_supported/1
 sigil::sigil_err_not_supported_nr/0
@@ -5103,6 +5081,7 @@ sigil::x509_cert_alloc/0
 sigil::x509_cert_alloc_into/1
 sigil::x509_cert_curve/1
 sigil::x509_cert_eku/1
+sigil::x509_cert_eku_purposes/1
 sigil::x509_cert_has_name_constraints/1
 sigil::x509_cert_is_ca/1
 sigil::x509_cert_key_usage/1

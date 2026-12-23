@@ -36,6 +36,15 @@
 #     failed every server that sends an intermediate, the 1.2 control row 6.7.17 failed): the
 #     control and www.good.test <- nc-lower <- int_nc connect; the audit's repro, the upper-CA and
 #     the anchor refusals are REFUSED.
+#   OVER sigil's limit for one check (6.8.1, the issue 2026-12-22-sigil-3-16-0-over-limit-constraint-
+#     checks-use-up-the-tls-path-budget, its PKI): a leaf of 271 names, and CAs of one name and key, three
+#     of them with 1,000 excluded subtrees (546,000 units a check, X509_NC_CHECK_MAX is 2^19) that
+#     forbid none of its names. sigil refuses such a check uncompared, so it costs the search nothing:
+#     [heavy1, heavy2, small] and [heavy1, heavy2, heavy3, plain] connect (connect -6 while each was
+#     charged as the largest check).
+#   a leaf with NO SUBJECT, so its subjectAltName is critical (RFC 5280 §4.2.1.6; Let's Encrypt's
+#     short-lived certificates): www.good.test <- int_nc connects — sigil refused the certificate at
+#     parse until 3.15.3 (folded 6.8.1).
 # SKIP (exit 77, named): openssl(1) missing. ANTI-VACUITY: the rows run are counted and floored.
 #
 # MEASURED RED (6.7.18): with l6718-integ's lib/ (sigil 3.13.13, no walker check) 5 rows fail —
@@ -48,6 +57,7 @@
 # mutant: upper_ca_not_read lib/tls_native_hs12.cyr _tn_nc_below_ok "if (x509_name_constraints_check(ca, c) == 0) { return 0; }" => "" -> "an UPPER CA: victim-bank.test <- nc-lower <- int_nc <- root"
 # mutant: no_ca_read lib/tls_native_hs12.cyr _tn_nc_below_ok "if (x509_cert_has_name_constraints(ca) == 0) { return 1; }" => "return 1;" -> "the ANCHOR: victim-bank.test <- int_plain <- root_nc"
 # mutant: ca_name_is_a_host lib/tls_native_hs12.cyr _tn_nc_below_ok "x509_name_constraints_check_ca(ca, c)" => "x509_name_constraints_check(ca, c)" -> "a CA named like a host under the ANCHOR: www.good.test"
+# mutant: over_limit_charged lib/tls_native_hs12.cyr _tn_nc_cost "if (n > X509_NC_CHECK_MAX / u) { return 0; }" => "if (n > X509_NC_CHECK_MAX / u) { return X509_NC_CHECK_MAX; }" -> "OVER sigil's limit: 271 names <- [heavy1, heavy2, small]"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
@@ -62,7 +72,7 @@ BGP=""
 trap 'for p in $BGP; do kill "$p" 2>/dev/null || true; done; rm -rf "$T"' EXIT
 FAILS=0
 NROWS=0
-FLOOR=19
+FLOOR=23
 TO=""
 command -v timeout >/dev/null 2>&1 && TO="timeout 30"
 
@@ -102,6 +112,16 @@ for s in "victim DNS:victim-bank.test" "www DNS:www.good.test" "bad DNS:x.bad.go
     printf '[ l_%s ]\nbasicConstraints = critical,CA:FALSE\nkeyUsage = critical,digitalSignature\nextendedKeyUsage = serverAuth\nsubjectAltName = %s\n' \
         "$1" "$2" >> "$T/ext.cnf"
 done
+{ for s in plain small heavy; do
+      printf '[ ov_%s ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' "$s"
+      [ "$s" = small ] && echo 'nameConstraints = critical,excluded;DNS:bad.test'
+      [ "$s" = heavy ] && echo 'nameConstraints = critical,@nc_heavy'
+  done
+  echo '[ nc_heavy ]'
+  i=1001; while [ "$i" -le 2000 ]; do echo "excluded;DNS.$i = nn$i"; i=$((i + 1)); done
+  printf '[ l_many ]\nsubjectAltName = @san_many\n[ san_many ]\nDNS.1 = localhost\n'
+  i=1001; while [ "$i" -le 1270 ]; do echo "DNS.$i = w$i.good.test"; i=$((i + 1)); done
+} >> "$T/ext.cnf"
 for k in root int low leaf; do q openssl ecparam -name prime256v1 -genkey -noout -out "$T/$k.key"; done
 q openssl req -x509 -new -key "$T/root.key" -subj /CN=nc-gate-root -days 2 \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -out "$T/root.pem"
@@ -117,6 +137,12 @@ sign() {
         -extfile "$T/ext.cnf" -extensions "$5" -out "$T/$1.pem"
 }
 for v in int_nc int_ncc int_plain int_ex int_xv; do sign "$v" nc-gate-int root root "$v" int; done
+# a leaf with an empty subject: `/` is openssl's spelling of it
+SER=$((SER + 1))
+printf '[ l_nosubj ]\nbasicConstraints = critical,CA:FALSE\nkeyUsage = critical,digitalSignature\nextendedKeyUsage = serverAuth\nsubjectAltName = critical,DNS:www.good.test\n' >> "$T/ext.cnf"
+q openssl req -new -key "$T/leaf.key" -subj / -out "$T/leaf_nosubj.csr"
+q openssl x509 -req -in "$T/leaf_nosubj.csr" -CA "$T/int_plain.pem" -CAkey "$T/int.key" -set_serial "$SER" -days 2 \
+    -extfile "$T/ext.cnf" -extensions l_nosubj -out "$T/leaf_nosubj.pem"
 sign lower nc-gate-lower int_plain int lower low
 sign lower_h sub.other.test int_plain int lower low     # a CA named like a host, no SAN
 sign leaf_victim leaf-victim int_plain int l_victim leaf
@@ -126,6 +152,10 @@ sign leaf_l_victim leaf-l-victim lower low l_victim leaf
 sign leaf_l_www leaf-l-www lower low l_www leaf
 sign leaf_l_dot leaf-l-dot lower low l_dot leaf
 sign leaf_h_www leaf-h-www lower_h low l_www leaf
+for v in heavy1 heavy2 heavy3; do sign "$v" nc-gate-int root root ov_heavy int; done
+sign small nc-gate-int root root ov_small int
+sign plain nc-gate-int root root ov_plain int
+sign leaf_many leaf-many plain int l_many leaf
 
 # ── the native client: cli <port> <host> <trust root .pem> <12|13> ──
 # Verification ON (the default), the one root installed with tls_native_set_ca_bundle. Prints
@@ -268,6 +298,10 @@ row 12 root    leaf_victim   int_nc          victim-bank.test  refused 47 "the a
 row 12 root    leaf_l_www    lower,int_nc    www.good.test     ok      ok "an UPPER CA: www.good.test <- nc-lower <- int_nc <- root"
 row 12 root    leaf_l_victim lower,int_nc    victim-bank.test  refused 47 "an UPPER CA: victim-bank.test <- nc-lower <- int_nc <- root"
 row 12 root_nc leaf_victim   int_plain       victim-bank.test  refused 47 "the ANCHOR: victim-bank.test <- int_plain <- root_nc"
+row 13 root    leaf_many     heavy1,heavy2,small        localhost ok ok "OVER sigil's limit: 271 names <- [heavy1, heavy2, small] <- root"
+row 13 root    leaf_many     heavy1,heavy2,heavy3,plain localhost ok ok "OVER sigil's limit: 271 names <- [heavy1, heavy2, heavy3, plain] <- root"
+row 12 root    leaf_many     heavy1,heavy2,small        localhost ok ok "OVER sigil's limit: 271 names <- [heavy1, heavy2, small] <- root"
+row 13 root    leaf_nosubj   int_nc          www.good.test     ok      ok "a leaf with no subject and a critical SAN: www.good.test <- int_nc <- root"
 
 if [ "$NROWS" -lt "$FLOOR" ]; then _fail "only $NROWS rows ran (floor $FLOOR)"; fi
 if [ "$FAILS" = 0 ]; then echo "PASS: $G: $NROWS rows"; exit 0; fi

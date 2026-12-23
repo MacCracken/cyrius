@@ -1,0 +1,8 @@
+# tls_chain_search.txt — 6.8.1: what native TLS's certificate path search gives sigil 3.16.0 and charges for it. A time
+# of 0 is translated at the search's one entry, and a nameConstraints check sigil refuses to run costs nothing.
+# ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+search_time_zero lib/tls_native_hs12.cyr _tn_chain_search "    if (now_unix == 0) { now_unix = X509_TIME_UNCHECKED; }\n" => "" -> crossos/tls_native_refusal_log.tcyr "...at a time of 0, which checks no dates: verifies"
+search_over_limit_charged lib/tls_native_hs12.cyr _tn_nc_cost "if (n > X509_NC_CHECK_MAX / u) { return 0; }" => "if (n > X509_NC_CHECK_MAX / u) { return X509_NC_CHECK_MAX; }" -> crossos/tls_native_name_constraints.tcyr "[2 x ovr_over, ovr_small]: verifies through ovr_small (the filed row: it was refused)"
+search_at_limit_free lib/tls_native_hs12.cyr _tn_nc_cost "if (n > X509_NC_CHECK_MAX / u) { return 0; }" => "if (n >= X509_NC_CHECK_MAX / u) { return 0; }" -> crossos/tls_native_name_constraints.tcyr "the check at the limit is charged in full"

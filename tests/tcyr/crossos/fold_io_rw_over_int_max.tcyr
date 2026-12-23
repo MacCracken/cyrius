@@ -2,9 +2,9 @@
 #
 # Three folds handed a whole remaining length over INT_MAX to ONE read(2) / write(2) and looped
 # only on a short count: sigil's agnosys_write_all and agnosys_run_capture_timeout, sandhi's download
-# fd sink _sandhi_dl_fd_sink, patra's jsonl_read. (sigil's agnosys_read_fd_to_str is chunked too, but
-# its alloc(cap + 1) is refused above ALLOC_MAX = 2^31, so its request is at or below INT_MAX and no
-# row can drive it past INT_MAX.) Darwin refuses a count over INT_MAX outright (-EINVAL, nothing
+# fd sink _sandhi_dl_fd_sink, patra's jsonl_read. (sigil's agnosys_read_fd_to_str was chunked too, and
+# no row could drive it past INT_MAX: its alloc(cap + 1) is refused above ALLOC_MAX = 2^31. sigil
+# 3.15.0 removed it.) Darwin refuses a count over INT_MAX outright (-EINVAL, nothing
 # moved); Windows' ReadFile / WriteFile take a DWORD count, so 2^32 wraps to 0 and a write of 0 bytes
 # reads as no progress; Linux caps a request at MAX_RW_COUNT and answers short, so it was always
 # green. Fixed at each fold's source —

@@ -365,8 +365,8 @@ fn tls_native_set_entropy(rand_fn): i64 {
 # custom transport's now() (if installed) takes precedence — the freestanding-TLS
 # clock hook.
 # The time, always > 0, or 0 when the clock cannot be read: a source that answers 0 or less, a failed
-# clock_gettime. ⚠ 0 must never reach the chain verifier as a time — to sigil's _x509_in_window it
-# means "do not check the dates" — so the callers go through _tn_verify_now, which refuses it.
+# clock_gettime. ⚠ 0 must never reach the chain verifier as a time — to _tn_chain_search it means
+# "do not check the dates" — so the callers go through _tn_verify_now, which refuses it.
 fn _tn_now_unix(): i64 {
     var t = _tn_clock_unix();
     if (t <= 0) { return 0; }
@@ -419,8 +419,9 @@ fn tls_native_set_time_unchecked(ctx, on): i64 {
 }
 
 # The time a handshake of `ctx` judges the peer's certificates at, for _tn_verify_chain: the wall clock;
-# 0 — the verifier's "do not check the dates" — only when the ctx asked for exactly that; or
-# TLS_ERR_CLOCK, the ctx failed with it, when the clock cannot be read.
+# 0 — the verifier's "do not check the dates", which _tn_chain_search gives sigil as X509_TIME_UNCHECKED —
+# only when the ctx asked for exactly that; or TLS_ERR_CLOCK, the ctx failed with it, when the clock
+# cannot be read.
 # ⛔ 6.7.22 — WHY. An unreadable clock answered 0 and went to the verifier as it was, so a host with a
 # dead RTC, or a now_fn that returns 0, accepted EXPIRED certificates from a trusted CA without a word
 # — one value for "unchecked on purpose" and "the clock failed". A code of its own, so a dead RTC does

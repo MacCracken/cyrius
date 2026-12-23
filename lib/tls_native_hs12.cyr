@@ -3868,9 +3868,11 @@ const _TN_CHAIN_PATH_MAX = 18;
 # (~8.6 s at RSA-4096 with a 128-bit exponent, the costliest key sigil parses) and ~3,000 checks of
 # up to sigil's per-check cap. A real chain is at most 4 deep, with a few candidates a depth and
 # one or two constrained CAs. The signature budget is 64 P-256 verifies (~0.25 s on the
-# development host); 2^20 units is 16 checks at sigil's X509_NC_CHECK_MAX — what one depth's 16
-# candidates can spend — ~0.11 s. Both are numbers of their own, so a later raise of sigil's
-# per-check cap does not raise the total. The issue
+# development host); 2^20 units is ~0.11 s: two checks at sigil's X509_NC_CHECK_MAX (2^19 since
+# 3.16.0, 2^16 before it), three of the heaviest real leaf known (275,831 units). Both are numbers
+# of their own: 3.16.0's raise of the per-check cap did not raise the total. (sigil's
+# x509_verify_chain has the same total for its own walk, X509_NC_TOTAL_MAX; the single checks this
+# search calls have none.) The issue
 # 2026-12-10-sigil-tls-path-builder-has-no-total-work-limit; CHANGELOG [6.7.19]
 const _TN_CHAIN_SIG_MAX = 64;
 const _TN_CHAIN_NC_MAX = 1048576;
@@ -3895,15 +3897,21 @@ fn _tn_sig_cost(ca): i64 {
 }
 
 # The units one nameConstraints check of the CA `ca` over `cert` costs: 0 when `ca` has none, else
-# sigil's own measure of the check — the names it compares (_x509_nc_name_count) times the CA's
-# subtree weight (_x509_nc_units) — and X509_NC_CHECK_MAX for a check past that cap (sigil refuses
-# it uncompared; it is charged as the largest check). CHANGELOG [6.7.19]
+# sigil's own measure of the comparing — the names it compares (_x509_nc_name_count) times the CA's
+# subtree weight (_x509_nc_units) — and 0 for a check past X509_NC_CHECK_MAX: sigil refuses it
+# without comparing a name. CHANGELOG [6.7.19]
+# ⛔ 6.8.1 — WHY 0. Such a check was charged as the largest one, a sixteenth of _TN_CHAIN_NC_MAX until
+# sigil 3.16.0 made it half: two over-limit CAs sent before the right one then used up the search, and
+# a valid chain was refused. 0 buys a peer nothing: the check refuses its candidate, so there is at
+# most one for each signature, and those have a budget of their own. CHANGELOG [6.8.1]
+# sigil also counts the length of a commonName it reads as a host name (3.16.0). That is not charged:
+# the leaf's is read once a signature at most, so 64 times what a flight holds (64 KB), a byte at a time.
 fn _tn_nc_cost(ca, cert): i64 {
     if (x509_cert_has_name_constraints(ca) == 0) { return 0; }
     var u = _x509_nc_units(ca);
     if (u < 1) { u = 1; }                   # x509_parse refuses an empty extension; never divide by 0
     var n = _x509_nc_name_count(cert);
-    if (n > X509_NC_CHECK_MAX / u) { return X509_NC_CHECK_MAX; }
+    if (n > X509_NC_CHECK_MAX / u) { return 0; }
     return n * u;
 }
 
@@ -4048,7 +4056,7 @@ fn _tn_chain_refuse(ctx, purpose, reason): i64 {
 # (_tn_nc_below_ok) inside the conjunction that SELECTS it: one that does not is skipped, as a
 # wrongly purposed CA is. CHANGELOG [6.7.18]
 # ⛔ 6.7.19 — WHY `spent`: every step of this search runs on certificates the peer chose, before it
-# is authenticated, and nothing bounded their sum (sigil bounds one nameConstraints check): ~300
+# is authenticated, and nothing bounded their sum (sigil bounds each nameConstraints check): ~300
 # signatures and ~3,000 constraint checks for one Certificate message. One budget per search
 # (_TN_CHAIN_SIG_MAX / _TN_CHAIN_NC_MAX, above _tn_nc_cost) pays for each step before it runs, and
 # the pair _x509_verify_link has just checked is not checked again. CHANGELOG [6.7.19]
@@ -4059,7 +4067,12 @@ fn _tn_verify_chain(ctx, leaf, inters, now_unix, purpose): i64 {
 
 # _tn_verify_chain's search, recording what it spent in `spent` ([0] the signature work, in P-256
 # verifies, [1] the nameConstraints units; zeroed here) — the tests read it. CHANGELOG [6.7.19]
+# `now_unix` 0 is cyrius's word for "check no dates" (tls_native_set_time_unchecked, and a caller of
+# tls_native_client_verify_chain). It is translated here, at the one entry: sigil refuses 0 since 3.16.0,
+# as what a failed clock reads, and takes X509_TIME_UNCHECKED for it. A clock's own 0 never gets here
+# (_tn_verify_now). CHANGELOG [6.8.1]
 fn _tn_chain_search(ctx, leaf, inters, now_unix, purpose, spent): i64 {
+    if (now_unix == 0) { now_unix = X509_TIME_UNCHECKED; }
     store64(spent, 0);
     store64(spent + 8, 0);
     var path: i64[_TN_CHAIN_PATH_MAX];      # path[0] the leaf, path[k] the CA selected at depth k - 1
