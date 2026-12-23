@@ -10701,11 +10701,13 @@ struct P3 { x; y; z; }
 var GL: P3 = P3 { 7, 8, 9 };
 fn two(a: i64, b: i64): i64 { return a + b; }
 fn g<T>(x: T): i64 {
-    x.show(two(1));          # refused: 'two' expects 2 arguments, got 1
+    x.show(two(1));
     var l: P3 = GL;
-    l.nope = x.a;            # refused: unknown field 'nope' on struct 'P3'
+    l.nope = x.a;
     return x.b;              # nothing said: an instance may have it
 }
+# error: 'two' expects 2 arguments, got 1
+# error: unknown field 'nope' on struct 'P3'
 ```
 
 ```
