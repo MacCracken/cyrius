@@ -9,6 +9,7 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/vec.cyr"
+include "lib/fnptr.cyr"
 include "lib/syscalls.cyr"
 include "lib/simd.cyr"
 
@@ -117,6 +118,26 @@ fn pl_vector(v, w: f64v4): i64 {
     #endif
 }
 
+# A closure in a fn that returns through a pointer: neither that fn's hidden slot nor the closure's own environment is
+# before its parameters. The other closures: tests/tcyr/crossos/param_load_closure.tcyr.
+fn pl_ret_struct_closure(n): Quad {
+    var f = |v, o1, o2| {
+        #ifdef CYRIUS_ARCH_X86
+        asm { param_load(rax, 0); param_load(rcx, 2); 0x48; 0x89; 0x01; }   # mov [rcx], rax
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { param_load(a0, 0); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; }     # sd a0, 0(a1)
+        #endif
+        return n;
+    };
+    var q: Quad;
+    q.a = callptr(f, 48, &pl_out, &pl_out); q.b = 2; q.c = 3; q.d = 4;
+    return q;
+}
+
 var pl_out = 0;
 # In a fn: a struct or vector result needs a frame to come back to.
 fn pl_slots(): i64 {
@@ -139,6 +160,9 @@ fn pl_slots(): i64 {
     assert_eq(pl_out, 47, "the parameter behind a struct passed by value");
     assert_eq(pl_struct(q), &q, "a struct passed by value: its address");
     assert_eq(pl_vector(1, z), 5, "a vector parameter: its first word");
+    var h: Quad = pl_ret_struct_closure(9);
+    assert_eq(pl_out, 48, "a closure in a fn that returns a struct by pointer: parameter 0");
+    assert_eq(h.a * 1000 + h.b * 100 + h.c * 10 + h.d, 9234, "and the struct that fn returns");
     return 0;
 }
 

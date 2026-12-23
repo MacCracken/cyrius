@@ -72,6 +72,7 @@ crossos/narrow_global_init_width.tcyr
 crossos/narrow_param_width.tcyr
 crossos/narrow_slot_width.tcyr
 crossos/nested_call_value_regressions.tcyr
+crossos/param_load_closure.tcyr
 crossos/payload_enum.tcyr
 crossos/pp_conditional_arms.tcyr
 crossos/pp_directive_inside_multiline_string.tcyr
