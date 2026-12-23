@@ -91,7 +91,7 @@ through — and checks each file in one of five modes:
 | itself | the file is an entry: the manifest's `[build] entry`, or a `.cyr` no other includes (a test file is always its own) | the file | its list, and each file the compile names (as before) |
 | fragment | an entry includes it, on the server's own target | that entry | its list, and each named file whose own unit is the same entry |
 | peer | an entry includes it only under `CYRIUS_TARGET_WIN`, `_AGNOS`, `CYRIUS_MACHO` or `_EFI` (an x86_64 Linux server selects these) | that entry, with the selector in its environment | its list, and the unit's other open peers' |
-| note | only a target the server cannot compile for includes it (aarch64, cx) | nothing | one Information diagnostic saying so |
+| note | only a target the server cannot compile for includes it (aarch64, riscv64, cx) | nothing | one Information diagnostic saying so |
 | skip | `[lsp] skip` names it | nothing | an empty list |
 
 A fragment reached by several entries is checked through the manifest's entry
