@@ -1,0 +1,130 @@
+# param_load_slots.tcyr: 6.8.1: `param_load(reg, idx)` loads PARAMETER `idx`, which is not frame slot `idx` in a fn that
+# returns through a pointer (a struct over 16 bytes, an f64v4: the pointer is stored above parameter 0) nor behind a
+# value-form vector (2 or 4 slots). It read slot `idx`: the return pointer for parameter 0, half of the vector for the
+# one after it. A coroutine's parameters are in tests/gates/frontend/coroutine_fnptr_and_completion.sh, the plain ones
+# in param_load.tcyr. The mutants: tests/data/mutants/param_load.txt.
+
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/syscalls.cyr"
+include "lib/simd.cyr"
+
+# Each stores its parameter `v` through its last one, both read by param_load. The address is passed more than once,
+# so a slot that is wrong by what stands before it still holds an address: the row fails, and the test does not crash.
+struct Quad { a: i64; b: i64; c: i64; d: i64; }
+fn pl_ret_struct(first, v, o1, o2): Quad {
+    var q: Quad;
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 1); param_load(rcx, 3); 0x48; 0x89; 0x01; }   # mov [rcx], rax
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 1); param_load(x1, 3); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+    #endif
+    q.a = first; q.b = 2; q.c = 3; q.d = 4;
+    return q;
+}
+fn pl_ret_struct_first(v, o1, o2): Quad {
+    var q: Quad;
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0x41; 0x54; param_load(r12, 0); param_load(rcx, 2); 0x4C; 0x89; 0x21; 0x41; 0x5C; }   # r12, kept
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+    #endif
+    q.a = 1; q.b = 2; q.c = 3; q.d = 4;
+    return q;
+}
+fn pl_after_f64v2(w: f64v2, v, o1, o2): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 1); param_load(rcx, 3); 0x48; 0x89; 0x01; }   # mov [rcx], rax
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 1); param_load(x1, 3); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+    #endif
+    return 0;
+}
+fn pl_after_f64v4(first, w: f64v4, v, o1, o2, o3, o4): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 2); param_load(rcx, 6); 0x48; 0x89; 0x01; }   # mov [rcx], rax
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 2); param_load(x1, 6); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+    #endif
+    return 0;
+}
+fn pl_ret_f64v4(w: f64v2, v, o1, o2, o3): f64v4 {
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 1); param_load(rcx, 4); 0x48; 0x89; 0x01; }   # mov [rcx], rax
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 1); param_load(x1, 4); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+    #endif
+    var r: f64v4 = f64v4_make(1, 2, 3, 4);
+    return r;
+}
+# A struct over 8 bytes is copied in, so its own slot has no name; the parameters behind it keep theirs.
+fn pl_after_struct(s: Quad, v, o1, o2, o3): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 1); param_load(rcx, 3); 0x48; 0x89; 0x01; }   # mov [rcx], rax
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 1); param_load(x1, 3); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+    #endif
+    return s.d;
+}
+# What the parameter itself gives: a struct's address, a vector's first word.
+fn pl_struct(s: Quad): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 0); }
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 0); }
+    #endif
+}
+fn pl_vector(v, w: f64v4): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(rax, 1); }
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x0, 1); }
+    #endif
+}
+
+var pl_out = 0;
+# In a fn: a struct or vector result needs a frame to come back to.
+fn pl_slots(): i64 {
+    var q: Quad = pl_ret_struct(9, 42, &pl_out, &pl_out);
+    assert_eq(pl_out, 42, "a fn that returns a struct by pointer: parameter 1");
+    assert_eq(q.a * 1000 + q.b * 100 + q.c * 10 + q.d, 9234, "and the struct it returns");
+    var k: Quad = pl_ret_struct_first(43, &pl_out, &pl_out);
+    assert_eq(pl_out, 43, "a fn that returns a struct by pointer: parameter 0 is not the pointer");
+    assert_eq(k.a * 1000 + k.b * 100 + k.c * 10 + k.d, 1234, "and the struct it returns");
+    var w: f64v2 = f64v2_make(5, 6);
+    pl_after_f64v2(w, 44, &pl_out, &pl_out);
+    assert_eq(pl_out, 44, "the parameter behind an f64v2");
+    var z: f64v4 = f64v4_make(5, 6, 7, 8);
+    pl_after_f64v4(3, z, 45, &pl_out, &pl_out, &pl_out, &pl_out);
+    assert_eq(pl_out, 45, "the parameter behind an f64v4");
+    var y: f64v4 = pl_ret_f64v4(w, 46, &pl_out, &pl_out, &pl_out);
+    assert_eq(pl_out, 46, "a vector parameter and a vector returned by pointer");
+    assert_eq(f64v4_lane3_ptr(&y), 4, "and the vector it returns");
+    assert_eq(pl_after_struct(q, 47, &pl_out, &pl_out, &pl_out), 4, "a struct parameter's own field");
+    assert_eq(pl_out, 47, "the parameter behind a struct passed by value");
+    assert_eq(pl_struct(q), &q, "a struct passed by value: its address");
+    assert_eq(pl_vector(1, z), 5, "a vector parameter: its first word");
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    test_group("a parameter whose slot is not its index");
+    pl_slots();
+    var r = assert_summary();
+    return r;
+}
+
+var ec = main();
+syscall(60, ec);

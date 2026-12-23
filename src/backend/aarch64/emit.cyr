@@ -3567,10 +3567,11 @@ fn _asm_aarch64_xreg(n): i64 {
 }
 
 # v6.0.67: asm-block `param_load(reg, idx)` — emit `ldur reg, [x29, #disp]` loading the
-# idx-th parameter from its ACTUAL prologue slot (disp = -(idx+1+_cur_fn_regalloc)*8),
-# instead of hardcoded `[x29,#-N]` byte literals that break on prologue drift. Byte-
-# identical to the old literals when _cur_fn_regalloc==0. ldur's imm9 is signed
-# -256..255; params beyond that ERR (rare). See issue 2026-05-21-asm-block-global-symbol-pseudo.
+# idx-th parameter from its ACTUAL prologue slot (EFLLOAD's formula, `_asm_param_slot`'s slot),
+# instead of hardcoded `[x29,#-N]` byte literals that break on prologue drift. Byte-identical to
+# the old literals when nothing stands before it. A slot past ldur's -256 is reached through the
+# register itself, so no other one is written. Until 6.8.1 it was an error, and a fn that returns
+# through a pointer read the slot above. See issue 2026-05-21-asm-block-global-symbol-pseudo.
 # The register is read whole (_asm_aarch64_xreg): `x31` loaded x3 and `x0abc` x0 until 6.7.16, and
 # any other operand is refused, naming it (6.7.16's D33). CHANGELOG [6.7.16]
 fn ASM_PARAM_LOAD(S, noff): i64 {
@@ -3588,9 +3589,14 @@ fn ASM_PARAM_LOAD(S, noff): i64 {
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 11) { ERR(S); }      # )
     STI(S, GTI(S) + 1);
-    var disp = 0 - ((idx + 1 + _cur_fn_regalloc) * 8);
-    if (disp < 0 - 256) { ERR(S); }      # ldur imm9 signed range
-    EW(S, 0xF8400000 | ((disp & 0x1FF) << 12) | (29 << 5) | reg);
+    var below = (_asm_param_slot(S, idx) + 1 + _cur_fn_regalloc) * 8 + _cur_fn_ret_stash;
+    if (below <= 256) {
+        EW(S, 0xF8400000 | (((0 - below) & 0x1FF) << 12) | (29 << 5) | reg);
+        return 0;
+    }
+    EW(S, 0xD14003A0 | ((below >> 12) << 10) | reg);              # sub reg, x29, #(below >> 12), lsl #12
+    EW(S, 0xD1000000 | ((below & 0xFFF) << 10) | (reg << 5) | reg);   # sub reg, reg, #(below & 4095)
+    EW(S, 0xF9400000 | (reg << 5) | reg);                         # ldr reg, [reg]
     return 0;
 }
 

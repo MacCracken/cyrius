@@ -1,0 +1,7 @@
+# param_load.txt: 6.8.1: `param_load(reg, idx)` reads the slot parameter `idx` was homed in, which is not slot `idx` in a
+# fn that returns through a pointer or behind a value-form vector. x86_64's; the aarch64 and riscv64 emitters share the
+# slot walk, and a coroutine's parameters are rows O of tests/gates/frontend/coroutine_fnptr_and_completion.sh. The
+# format and the runner: lib_sample.txt, programs/dev/mutate.cyr.
+param_load_no_stash src/backend/x86/emit.cyr ASM_PARAM_LOAD "* 8) - _cur_fn_ret_stash;" => "* 8);" -> codegen/param_load_slots.tcyr "a fn that returns a struct by pointer: parameter 0 is not the pointer"
+param_load_index_is_slot src/backend/x86/emit.cyr ASM_PARAM_LOAD "idx = _asm_param_slot(S, idx);" => "" -> codegen/param_load_slots.tcyr "the parameter behind an f64v2"
+param_load_struct_slot_unnamed src/backend/common/tokens.cyr _asm_param_slot " || GLTYPE(S, li) != 0" => "" -> codegen/param_load_slots.tcyr "the parameter behind a struct passed by value"

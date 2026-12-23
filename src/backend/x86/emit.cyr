@@ -6894,9 +6894,11 @@ fn _asm_x86_reg(n): i64 {
 # loading the idx-th parameter from its ACTUAL prologue slot, instead of hardcoding
 # `[rbp-N]` byte literals that silently break when the prologue layout shifts (the
 # sigil AES-NI / cyrius atomic.cyr coupling bug class). disp uses the SAME formula the
-# prologue spills params at: -(idx + 1 + _cur_fn_regalloc)*8. Byte-identical to the old
-# hand-rolled literals when _cur_fn_regalloc==0 (disp8 form, mod=01, rm=rbp). noff is
-# the mnemonic's name offset. The dispatch matches the whole name (_asm_is_param_load, 6.7.14).
+# prologue spills params at (EFLLOAD's), the parameter's slot being `_asm_param_slot`'s. Byte-identical
+# to the old hand-rolled literals when nothing stands before it (disp8 form, mod=01, rm=rbp). Until 6.8.1
+# a fn that returns through a pointer read the slot above (parameter 0 was that pointer), and a coroutine
+# its dead stack. noff is the mnemonic's name offset. The dispatch matches the whole name
+# (_asm_is_param_load, 6.7.14).
 # The register is read whole (_asm_x86_gpr): `raxx` and `r8d` loaded rax and a 64-bit r8 until
 # 6.7.16, and any other operand is refused, naming it (6.7.16's D33). CHANGELOG [6.7.16]
 # See issue 2026-05-21-asm-block-global-symbol-pseudo.
@@ -6913,7 +6915,11 @@ fn ASM_PARAM_LOAD(S, noff): i64 {
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 11) { ERR(S); }      # )
     STI(S, GTI(S) + 1);
-    var disp = 0 - ((idx + 1 + _cur_fn_regalloc) * 8);
+    idx = _asm_param_slot(S, idx);
+    var coro = _ECORO_SLOT(S, idx);
+    var off = 0;
+    if (coro == 1) { off = _ECORO_OFF(S, idx); idx = _coro_base; }
+    var disp = 0 - ((idx + 1 + _cur_fn_regalloc) * 8) - _cur_fn_ret_stash;
     if (reg < 8) { EB(S, 0x48); } else { EB(S, 0x4C); }   # REX.W (+REX.R for r8-15)
     EB(S, 0x8B);                                           # mov r64, r/m64
     var rl = reg & 7;
@@ -6923,6 +6929,13 @@ fn ASM_PARAM_LOAD(S, noff): i64 {
     } else {
         EB(S, 0x85 | (rl << 3));    # mod=10 (disp32), rm=101 (rbp)
         EDISP32(S, disp);
+    }
+    if (coro == 1) {                # mov r64, [r64 + disp32]: through the frame's address, no other register written
+        if (reg < 8) { EB(S, 0x48); } else { EB(S, 0x4D); }
+        EB(S, 0x8B);
+        EB(S, 0x80 | (rl << 3) | rl);
+        if (rl == 4) { EB(S, 0x24); }   # rsp and r12 as a base take a SIB byte
+        EDISP32(S, off);
     }
     return 0;
 }

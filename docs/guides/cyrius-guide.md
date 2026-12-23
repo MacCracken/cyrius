@@ -8847,10 +8847,15 @@ refused, naming it: `mov cr9, rax` names `cr9`, `int 256` names `256`, `ltr eax`
 `[rax]` and `mov cr8, rax` wrote CR0, and `int` kept the vector's low 8 bits, so `int 256` was
 `int 0`.)
 
-`param_load(reg, idx)` loads parameter `idx` from its prologue slot into a 64-bit register named
+`param_load(reg, idx)` loads parameter `idx` (the first is 0) from its prologue slot into a 64-bit register named
 whole, `rax` to `r15`: `param_load(rax, 0)` is 48 8B 45 F8. Any other operand is refused, naming it:
 `param_load(raxx, 0)` names `raxx`, `param_load(r8d, 0)` names `r8d`. (6.7.16: the first letters
 decided, so those loaded `rax` and a 64-bit `r8`.)
+
+`idx` counts parameters, not frame slots: a struct over 8 bytes passed by value
+is one (its address is loaded), and so is a vector (its first 8 bytes are). (Before 6.8.1 it counted slots, so
+the parameters of a function that returns a large struct or an `f64v4`, and those behind a vector
+parameter, loaded a neighbour; a coroutine's loaded whatever the stack held.)
 
 A mnemonic is matched by its whole name, and one the assembler does not have is refused, naming
 it: `asm { clix; }` is `unknown x86 asm mnemonic 'clix'`, and on aarch64 `asm { nopx; }` is

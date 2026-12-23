@@ -44,7 +44,10 @@
 #   N1-N3 the coroutine's slot 0 (SELF) carries no name, flags or type of the previous fn's
 #      local 0: a global of that name is the global (was SELF's address), a local of that name is
 #      no duplicate, a #inline coroutine names no stale parameter reason                  6.7.9
-#   PE (wine) G H I1 J3 J4 K N1 N2, aarch64 (qemu) K, cx (cxvm) K + L + the coroutine refusal (the cx
+#   O  `param_load` in a coroutine's inline asm, before its first await and after it: a parameter into
+#      r9 and r12 (as a base it takes a SIB byte), the cell's address into rcx -> 42 43 (was a SIGSEGV:
+#      it read a stack slot, and a coroutine's parameters live in the heap frame)         6.8.1
+#   PE (wine) G H I1 J3 J4 K N1 N2 O, aarch64 (qemu) K, cx (cxvm) K + L + the coroutine refusal (the cx
 #   leg says PENDING while the tree has no src/backend/common/env.cyr — S2 bite 10 — and FAILS if
 #   that file exists and the cx compiler still refuses CYRIUS_ASYNC).
 #
@@ -59,6 +62,8 @@
 # `_await_operand_is_future` -> J5 RED. 6.6.12: push `_defer_emit_init`'s fall-through jmp for a
 # coroutine again -> M RED. 6.7.9: drop `_coro_slot0_reserve`'s name reset -> N1, N2 and PE N1, N2
 # RED; its SLDEP -> N3 RED (a pointer reason); its SLTYPE -> N3 RED (a struct reason).
+# mutant: param_load_stack src/backend/x86/emit.cyr ASM_PARAM_LOAD "var coro = _ECORO_SLOT(S, idx);" => "var coro = 0;" -> "O: param_load"
+# mutant: param_load_no_sib src/backend/x86/emit.cyr ASM_PARAM_LOAD "if (rl == 4) { EB(S, 0x24); }" => "" -> "O: param_load"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -595,6 +600,32 @@ if grep '#inline ignored' "$T/n3.err" | grep -qv 'runs through its Future'; then
     bad "N3: the previous fn's slot-0 type reached the coroutine: $(grep '#inline ignored' "$T/n3.err" | grep -vm1 'runs through its Future')"
 else ok "N3: no stale *T / struct parameter reason for a coroutine that has neither"; fi
 
+cat > "$T/o.cyr" <<EOF
+$PRE
+async fn steps(a, b, out): i64 {
+    asm {
+        0x41; 0x54;                                  # push r12
+        param_load(r12, 0); param_load(rcx, 2);
+        0x4C; 0x89; 0x21;                            # mov [rcx], r12
+        0x41; 0x5C;                                  # pop r12
+    }
+    var s1 = await nopark();
+    asm { param_load(rcx, 2); param_load(r9, 1); 0x4C; 0x89; 0x49; 0x08; }   # mov [rcx + 8], r9
+    return a + b;
+}
+fn main(): i64 {
+    alloc_init();
+    var cell: i64[2];
+    var C = steps(42, 43, &cell);
+    var r1 = future_force(C); var r2 = future_force(C);
+    fmt_int(cell[0]); syscall(1, 1, " ", 1); fmt_int(cell[1]); syscall(1, 1, " ", 1); fmt_int(r2);
+    return 0;
+}
+var e = main();
+syscall(60, 0);
+EOF
+run o '42 43 85' "O: param_load in a coroutine"
+
 # ── the same rows on PE (wine) and, for the plain-Future row, aarch64 (qemu) ──────────────────
 # CYRIUS_ASYNC is a compiler env knob, so async rows exist only as shell gates; these legs are what
 # exercises the lockstep lib/async.cyr + constructor off the x86_64-Linux path.
@@ -620,6 +651,7 @@ if command -v wine > /dev/null 2>&1; then
     xrun "$WRUN" "$WCC" k '103 103 103 7 7 11' "PE K: a plain Future runs once"
     xrun "$WRUN" "$WCC" n1 '5 42 6 6 5 ' "PE N1: a global named like the previous fn's local 0, in a coroutine"
     xrun "$WRUN" "$WCC" n2 '3 42' "PE N2: a coroutine local named like the previous fn's parameter 0"
+    xrun "$WRUN" "$WCC" o '42 43 85' "PE O: param_load in a coroutine"
 else echo "  SKIP: PE leg (wine not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < "$ROOT/src/main_aarch64.cyr" > "$T/cc_a64" 2>/dev/null && chmod +x "$T/cc_a64"; then
@@ -659,4 +691,4 @@ else bad "cx leg: could not build src/main_cx.cyr / programs/cxvm.cyr"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: coroutine_fnptr_and_completion — $fails axis(es) red"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: coroutine_fnptr_and_completion — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: coroutine_fnptr_and_completion — fncallN / callptr / closure calls inside a coroutine reach their callee (A-C); a completed coroutine answers with its value and runs nothing again (D-F); 0- and 9-parameter coroutines (G-H); a fall-off completes (I1-I4); await yields its value and forces Futures, inside any expression (J1-J5); a plain Future runs once (K); 9+ plain parameters refused (L); no dead jmp after the resume dispatch (M); slot 0 (SELF) keeps no previous fn's local name, flags or type (N1-N3); PE / aarch64 / cx legs"
+echo "PASS: coroutine_fnptr_and_completion — fncallN / callptr / closure calls inside a coroutine reach their callee (A-C); a completed coroutine answers with its value and runs nothing again (D-F); 0- and 9-parameter coroutines (G-H); a fall-off completes (I1-I4); await yields its value and forces Futures, inside any expression (J1-J5); a plain Future runs once (K); 9+ plain parameters refused (L); no dead jmp after the resume dispatch (M); slot 0 (SELF) keeps no previous fn's local name, flags or type (N1-N3); param_load reads a coroutine parameter from the heap frame (O); PE / aarch64 / cx legs"

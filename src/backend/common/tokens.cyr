@@ -137,3 +137,20 @@ fn _asm_is_param_load(S, noff): i64 {
     if (L64(S + 0xEC00000 + noff + 8) & 0xFFFFFF != 0x6461) { return 0; }
     return 1;
 }
+
+# The frame slot parameter `idx` of the fn in hand was homed in. A parameter is not its own slot when a value-form
+# vector stands before it (2 or 4 slots, the unnamed ones first) or a coroutine's SELF does (slot 0): each owns one slot
+# with a name, or, a struct's that was copied in (`_sptr_param_localize1`), with a type. `param_load` took the index
+# for the slot, so it read half of a vector as a pointer. CHANGELOG [6.8.1]
+fn _asm_param_slot(S, idx): i64 {
+    var li = 0;
+    var ord = 0;
+    while (li < _cur_fn_pslots) {
+        if (L64(S + 0x5D9D000 + li * 8) != 0 - 1 || GLTYPE(S, li) != 0) {
+            if (ord == idx) { return li; }
+            ord = ord + 1;
+        }
+        li = li + 1;
+    }
+    return li + idx - ord;
+}
