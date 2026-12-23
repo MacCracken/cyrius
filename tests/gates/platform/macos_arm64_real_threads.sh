@@ -81,15 +81,18 @@ grep -q 'n == 1700' "$AE" || fail "_macho_arm_routes does not claim 1700 — eve
 # thread_runs_concurrently.tcyr assert against a serial backend and fail the release gate.
 # Windows is NOT a serial peer: thread_create is CreateThread (v6.0.61). This axis listed it
 # among the serial peers from v6.5.44 to 6.6.15 and so ENFORCED the stale 0 (CHANGELOG [6.6.16]).
-for f in lib/thread_agnos.cyr; do
-    grep -qE '^var THREADS_CONCURRENT = 0;' "$ROOT/$f" \
-        || fail "$f is a serial peer (bodies run inline) but does not declare THREADS_CONCURRENT = 0"
-done
+# agnos (6.8.1) is both: it ASKS the kernel, and each answer picks its mechanism.
+grep -qE '^var THREADS_CONCURRENT = _agnos_threads\(\);' "$ROOT/lib/thread_agnos.cyr" \
+    || fail "lib/thread_agnos.cyr does not take THREADS_CONCURRENT from the kernel's answer (_agnos_threads()) — a constant is wrong on one of the two kernels it runs on"
 # Assert the MECHANISM, not only the value: each value below is justified by what that
 # backend's thread_create body actually does, so read the body (fn line to its closing `}`).
 _tc_body() { awk '/^fn thread_create\(/{p=1} p{print} p&&/^}/{exit}' "$ROOT/$1"; }
-_tc_body lib/thread_agnos.cyr | grep -q 'fncall1(fp, arg)' \
-    || fail "lib/thread_agnos.cyr's thread_create no longer runs the body inline (fncall1) — re-derive its THREADS_CONCURRENT from its mechanism"
+_tc_body lib/thread_agnos.cyr | grep -qF 'if (_agnos_threads() == 0) { return _thr_serial(fp, arg); }' \
+    || fail "lib/thread_agnos.cyr's thread_create does not run the serial body exactly where _agnos_threads() is 0 — THREADS_CONCURRENT would not say what it does"
+_tc_body lib/thread_agnos.cyr | grep -qF 'return _thr_start(fp, arg, _THR_JOINABLE);' \
+    || fail "lib/thread_agnos.cyr's thread_create does not start a thread where _agnos_threads() is 1"
+awk '/^fn _thr_serial\(/{p=1} p{print} p&&/^}/{exit}' "$ROOT/lib/thread_agnos.cyr" | grep -q 'fncall1(fp, arg)' \
+    || fail "lib/thread_agnos.cyr's _thr_serial no longer runs the body inline (fncall1)"
 # (6.7.19: its parameter block is a stack block, so the call reads `syscall(61447, &a)`; 6.7.22: the
 # thread enters through `_thr_win_entry`, which runs the body and gives the slot block back.)
 _tc_body lib/thread_win.cyr | grep -q 'syscall(61447, &a)' \
@@ -224,4 +227,4 @@ NDPAIR=$(od -An -v -tx4 "$T/d.bin" | tr -s ' ' '\n' | awk 'p == "d63f0200" && $0
 NCALL=$(printf '%s\n' "$A64" | sed 's/#.*//' | grep -c 'syscall(1702, ' || true)
 [ "$NCALL" = 1 ] || fail "lib/thread_macos.cyr's arm64 arm has $NCALL pthread_detach (1702) calls, expected the one after pthread_create — without it libpthread keeps every exited thread"
 
-echo "PASS macos_arm64_real_threads (1700 -> __got[$SLOT] = _pthread_create, 1702 -> __got[$DSLOT] = _pthread_detach, arm64-Mach-O-guarded, stubbed in every fork, THREADS_CONCURRENT honest on every backend: 1 on Linux, both macOS arches (pthread_create / bsdthread_create) and Windows, 0 on agnos; the int result sign-extended at $NPAIR/2 emitted sites)"
+echo "PASS macos_arm64_real_threads (1700 -> __got[$SLOT] = _pthread_create, 1702 -> __got[$DSLOT] = _pthread_detach, arm64-Mach-O-guarded, stubbed in every fork, THREADS_CONCURRENT honest on every backend: 1 on Linux, both macOS arches (pthread_create / bsdthread_create) and Windows, the kernel's own answer on agnos; the int result sign-extended at $NPAIR/2 emitted sites)"

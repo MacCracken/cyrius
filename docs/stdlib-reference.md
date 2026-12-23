@@ -253,7 +253,7 @@ File I/O wrappers around Linux syscalls.
 | `file_read` | `file_read(fd, buf, len) → n` | Read bytes: ONE request, as asked — on macOS a `len` over INT_MAX is -22, on Windows one of 4 GiB or more is cut mod 2^32 (the `*_all` helpers split it) |
 | `file_write` | `file_write(fd, buf, len) → n` | Write bytes: one request, as `file_read` |
 | `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file. Each request is at most 1 GiB, so any `max` works on every target (6.7.19: over INT_MAX it was -22 on macOS, and a `max` of 2^32 read as an empty file on Windows); the same for `file_read_all_r` and `file_read_whole*` |
-| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked` |
+| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked`. A failure is a negative errno (`Err` from `_r`), a failed close included (6.8.1: `file_write_all`, `_r` and the append dropped that one) |
 | `file_exists` | `file_exists(path) → 0/1` | Check if file exists: a read-only open, closed again. A directory is 1 on every target — on Windows, whose read-only open of a directory is -13 (only `O_DIRECTORY` opens one), a -13 is asked once more with `O_DIRECTORY` (6.7.21's a13; it answered 0 there, natively and for a cx guest on a Windows host). A name the program may not open reads as absent (0) |
 | `getenv` | `getenv(name) → cstr/0` | Look up an environment variable |
 | `print` | `print(msg, len)` | Write to stdout |
@@ -290,10 +290,10 @@ here. All take/return raw cstrings + POSIX-shaped `0` / negative-errno.
 |----------|-----------|-------------|
 | `file_write_atomic` | `file_write_atomic(path, buf, len) → 0/-errno` | Write a unique sibling temp → fsync → close → rename over `path`. On any failure the temp is unlinked, `path` is left intact and the errno is the answer; a failed fsync counts since 6.7.22 (it was renamed over `path` and answered 0). An fsync the filesystem or fd REFUSES, having nothing to flush, is no failure and the write still succeeds: -EINVAL, -ENOTSUP / -EOPNOTSUPP or -ENOSYS, and on Windows `ERROR_INVALID_FUNCTION` or `ERROR_NOT_SUPPORTED`. One a signal interrupts (-EINTR) is asked again. The same for `file_replace_atomic`, which is built on it |
 | `file_create_exclusive` | `file_create_exclusive(path, mode) → fd/-17` | No-clobber create, kernel-atomic on every target: `O_CREAT\|O_EXCL` on Linux/macOS, `CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT` on Windows, `AO_CREAT\|AO_EXCL` on agnos (v6.6.9 — it was a non-atomic `file_exists` pre-check there). A name that exists as a file, a directory or a symlink — **even a dangling one** — is -17 everywhere (before 6.6.9 Windows followed a dangling link and created its target) |
-| `file_lock` / `file_unlock` | `(fd) → 0/-errno` | Exclusive lock / release (blocking on Linux, macOS and Windows; agnos flock is **non-blocking** — a contended `LOCK_EX` returns -1) |
+| `file_lock` / `file_unlock` | `(fd) → 0/-errno` | Exclusive lock / release: a contended lock waits (on agnos since kernel 1.57.7; -1 at once before it). On agnos the lock is the process's, not the handle's |
 | `file_trylock` | `file_trylock(fd) → 0/-errno` | Non-blocking exclusive lock: -11 when another holder has it (Linux and Windows; Darwin -35, agnos -1) |
 | `file_lock_shared` | `file_lock_shared(fd) → 0/-errno` | Shared (read) lock |
-| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock (kernel `O_APPEND` off agnos; explicit SEEK_END under the lock on agnos) |
+| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock, in an `O_APPEND` open: the kernel puts each write at the end of the file (6.8.1 on agnos too, from kernel 1.58.0; an older one is sought to the end under the lock, and a FAT file there, which does not seek, takes up to 4096 bytes, then -27; on a kernel before 1.58.0 a FAT / exFAT file has no lock, so only one process may append to it at a time) |
 
 **Result-returning variants (v5.8.30):** Each `*_r` returns
 `Result<T, IoError>`. The `IoError` enum has variants
@@ -522,7 +522,7 @@ Functional patterns via function pointers. Includes: fnptr, vec, syscalls.
 | `vec_any` | `vec_any(vec, &fn) → 0/1` | True if any fn(item)==1 |
 | `vec_all` | `vec_all(vec, &fn) → 0/1` | True if all fn(item)==1 |
 | `vec_find_by` | `vec_find_by(vec, &fn) → item` | First match (0 if none) |
-| `fork_with_pre_exec` | `fork_with_pre_exec(cmd, argv, envp, &cb, data) → pid` | Fork + callback + exec |
+| `fork_with_pre_exec` | `fork_with_pre_exec(cmd, argv, envp, &cb, data) → pid` | Fork + callback + exec; the callback may allocate, with other threads running (6.8.1) |
 
 ### bench.cyr
 
@@ -1006,7 +1006,7 @@ Readiness wait (every peer, v6.6.13; `sys_ppoll` 6.7.9):
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `sys_ppoll` | `sys_ppoll(fds, nfds, tsp, sigmask, sigsetsize) → n/0/-errno` | The kernel's ppoll over a caller-owned array of `nfds` 8-byte `struct pollfd` entries: the count with a nonzero `revents`, 0 when the `struct timespec *tsp` passes (0 = no timeout), or -errno; `sigmask` 0 leaves the mask alone, else `sigsetsize` must be 8. x86_64 and aarch64 Linux issue it; macOS declines with -78 and Windows, agnos and cx with -38 (6.7.9) |
-| `fd_wait_ready` | `fd_wait_ready(fd, want_write, timeout_ms) → 1/0/-errno` | Wait until `fd` is readable (`want_write` = 0) or writable (≠ 0) for at most `timeout_ms` (< 0 = indefinitely). 1 = ready, **including an error or hang-up** (the next read/write reports it); 0 = timed out; -errno (-4 EINTR — re-check your clock and wait again; -9 EBADF / Windows -10038 WSAENOTSOCK for an fd that is not open or is negative — never a silent timeout). poll(2) on Linux and macOS (any fd); WSAPoll on Windows (**sockets only**); on agnos (6.7.22, kernel 1.57.18) `epoll_wait`#21 on a socket, a channel end, a signalfd or a timerfd, -9 for an fd it cannot watch (a pipe, a file, the console) and -12 when no epoll instance can be had; an older agnos kernel and cx decline with -38 |
+| `fd_wait_ready` | `fd_wait_ready(fd, want_write, timeout_ms) → 1/0/-errno` | Wait until `fd` is readable (`want_write` = 0) or writable (≠ 0) for at most `timeout_ms` (< 0 = indefinitely). 1 = ready, **including an error or hang-up** (the next read/write reports it); 0 = timed out; -errno (-4 EINTR — re-check your clock and wait again; -9 EBADF / Windows -10038 WSAENOTSOCK for an fd that is not open or is negative — never a silent timeout). poll(2) on Linux and macOS (any fd); WSAPoll on Windows (**sockets only**); on agnos (6.7.22, kernel 1.57.18) `epoll_wait`#21 on a socket, a channel end, a signalfd, a timerfd or (kernel 1.58.0) a pipe end, -9 for an fd it cannot watch (a file, the console, an older kernel's pipe) and -12 when no epoll instance can be had; an older agnos kernel and cx decline with -38 |
 
 The fd-based mount API (every peer, 6.7.20) — Linux 5.2's calls, which build a mount on file
 descriptors and attach it to a directory fd the caller opened and checked, where `sys_mount`
@@ -1036,13 +1036,16 @@ peer is standalone, so these exist on no other target:
 | `sys_chan_endow_stdio` / `sys_chan_endow_disarm` | `(fd) → child_fd` · `() → 0` | v6.6.7 — PTY-mode endowment (the channel becomes the child's 0/1/2) and the explicit disarm. `sys_chan_endow(-1)` is now REFUSED (-5) instead of silently disarming |
 | `sys_chan_winsz_set` | `sys_chan_winsz_set(fd, cols, rows, xpix, ypix) → 0/-CH_E_*` | 6.7.22 (agnos 1.57.17) — the emulator's end sizes the terminal it endowed, or is about to; pixels 0 = unknown. A field outside 0..65535 is -6 before the kernel call (the four share one word), cols or rows 0 the kernel's -6. A changed size raises SIGWINCH in the terminal's watchers |
 | `sys_chan_winsz` / `sys_chan_winsz_px` | `(fd) → word/-1` | 6.7.22 (agnos 1.57.17) — the size of the terminal channel `fd`: `(cols << 16) \| rows`, or `(xpix << 16) \| ypix`. -1 is "not a terminal, or never sized", so it also tells a terminal channel from a display channel. Probe: `sys_chan_caps` bits 6 and 7 |
-| `sys_waitpid_block` / `sys_waitpid_any_block` | `(pid) → status` · `() → status` | v6.6.7 (1.57.7 `WAIT_BLOCK`) — block in the kernel until the child exits. pid < 0 and > 15 are refused: `0x100 \| -1` is the NON-blocking wait-any poll, which reaps whichever child exited. Decode with `WIFEXITED`/`WEXITSTATUS`/`WIFSIGNALED`/`WTERMSIG` (ABI §4.9; SIGKILL = 265) |
+| `sys_waitpid_block` / `sys_waitpid_any_block` | `(pid) → status` · `() → status` | v6.6.7 (1.57.7 `WAIT_BLOCK`) — block in the kernel until the child exits. pid < 0 and > 254 are refused: `0x100 \| -1` is the NON-blocking wait-any poll, which reaps whichever child exited. Decode with `WIFEXITED`/`WEXITSTATUS`/`WIFSIGNALED`/`WTERMSIG` (ABI §4.9; SIGKILL = 265) |
+| `sys_thread_create` · `sys_thread_exit` | `(desc) → tid/-1/-11` · no return | 6.8.1 (agnos 1.58.0, #117 / #118) — start a thread from a 40-byte descriptor `{ entry, stack top, argument, FS base, address of a u32 tid word }` / end the calling one. The entry must not return, and the stack top is 8 past a multiple of 16. -11: none of the machine's 48 slots is free. The kernel stores 0 in the tid word and wakes it once the thread's stack may be freed. `thread_create` (thread.cyr) does all of it |
+| `sys_futex` | `sys_futex(uaddr, op, val, timeout_ms) → 0/-11/-110/-1 · count` | 6.8.1 (agnos 1.58.0, #119) — `FUTEX_WAIT` (0) sleeps while the u32 at `uaddr` is `val`, at most `timeout_ms` (< 0: no limit): 0 woken, -11 it was not `val`, -110 the time ran out. `FUTEX_WAKE` (1) wakes at most `val` waiters and answers how many |
+| `sys_thread_self` | `sys_thread_self(op, val) → tid / 0 / value / -1` | 6.8.1 (agnos 1.58.0, #120) — `THS_TID` (0) the caller's thread id (the first thread's is the pid), `THS_SET_FS` (1) / `THS_GET_FS` (2) its FS base, which `thread_local.cyr` owns. -1 on an older kernel |
 | `sys_kill_tree` · `sys_spawn_limits` · `sys_sock_peer` · `sys_sched_yield_to` | | v6.6.7 — `kill`#16 with `KILL_TREE`; #107 one-shot caps for the next child (`(0, 0)` probes AND disarms); #106 the packed remote address of a conn; #108 the directed yield |
 | `sys_read_nb` / `sys_write_nb` | `(fd, buf, n)` | v6.6.7 — the O_NONBLOCK forms (a4 = 1): read → -2 "nothing yet", write → 0 when a full pipe takes nothing. `sys_read` / `sys_write` pass a4 = 0 and BLOCK on pipes and channels (agnos 1.57.8 / 1.57.9) |
 | `sys_getcwd` | `sys_getcwd(buf, size) → n/-1/-38` | 6.7.22 (agnos 1.57.18, #113) — the working directory and its NUL into `buf`; the length does NOT count the NUL (Linux's getcwd(2) counts it). -1 when it does not fit, with nothing written; -38 on an older kernel. `sys_chdir` (#112) answers 0 / -1 there since the same release, where it was -38 |
 | `sys_open_mode` | `sys_open_mode(name, namelen, flags, mode) → fd/-1` | 6.7.22 (agnos 1.57.18) — `sys_open` whose create stores `mode` (0..07777) as given; agnos has no umask. A mode outside that range is -1 with nothing created. FAT / exFAT and an older kernel ignore the mode. `file_open` takes it on every target |
-| `sys_epoll_set` | `sys_epoll_set(epfd, target, events) → 0/-1` | 6.7.22 (agnos 1.57.17, #20 op 3) — watch `target` for `events` (`EPOLLIN`, `EPOLLOUT`, `EPOLLRDHUP`; `EPOLLERR` / `EPOLLHUP` always come), replacing its watch; 0 events deletes it. `target` is a signalfd, timerfd, kernel-socket or (1.57.18) channel fd, or `EP_TCP \| id` for a TCP conn or listener the caller owns. -1: not watchable. `sys_epoll_ctl(epfd, op, fd)` keeps agnos's own ops, 1 (watch for input) and 2 (clear ALL, not Linux's DEL) |
-| `sys_epoll_wait` | `sys_epoll_wait(epfd, events, max, timeout) → n/0/-4/-1` | 6.7.22 — Linux's four arguments (it took three and only polled): at most `timeout` ms, 0 polls, < 0 no limit; -4 a signal came first. A record is 12 bytes, `{u32 mask; u64 target}`. A kernel before agnos 1.57.18 is polled, asleep in between. ⚠ agnos never frees an instance's watch list: keep one per process |
+| `sys_epoll_set` | `sys_epoll_set(epfd, target, events) → 0/-1` | 6.7.22 (agnos 1.57.17, #20 op 3) — watch `target` for `events` (`EPOLLIN`, `EPOLLOUT`, `EPOLLRDHUP`; `EPOLLERR` / `EPOLLHUP` always come), replacing its watch; 0 events deletes it. `target` is a signalfd, timerfd, kernel-socket, (1.57.18) channel or (1.58.0) pipe fd, `EP_TCP \| id` for a TCP conn or listener the caller owns, or `EP_KEYS` (6.8.1, agnos 1.58.0) for the keys: `EPOLLIN` when `sys_kbscan` would return a scancode. -1: not watchable. `sys_epoll_ctl(epfd, op, fd)` keeps agnos's own ops, 1 (watch for input) and 2 (clear ALL, not Linux's DEL) |
+| `sys_epoll_wait` | `sys_epoll_wait(epfd, events, max, timeout) → n/0/-4/-1` | 6.7.22 — Linux's four arguments (it took three and only polled): at most `timeout` ms, 0 polls, < 0 no limit; -4 a signal came first. A record is 12 bytes, `{u32 mask; u64 target}`. A kernel before agnos 1.57.18 is polled, asleep in between. ⚠ A kernel before agnos 1.57.20 never frees an instance's watch list: keep one per process |
 | `sys_sock_connect_dl` | `sys_sock_connect_dl(dst_ip, dst_port, src_port, ms) → conn_id/-1` | 6.7.22 (agnos 1.57.18, #47 with `SC_TIMED`) — `sys_sock_connect` bounded by `ms`: > 0 at most that long (and ~8 s), < 0 the ~8 s alone, 0 no wait at all — the id at once, then `EPOLLOUT` on `EP_TCP \| id` is connected and `EPOLLERR` / `EPOLLHUP` refused. -1 is a refusal and a deadline alike; `net_connect_nb` tells them apart. An older kernel ignores `ms` |
 | `sys_power_source` | `sys_power_source() → word/-1` | 6.7.22 (agnos 1.57.18, #114) — what the machine runs on, one cached word: the state is `w & 0xFF` (`PSRC_UNKNOWN` 0, `PSRC_MAINS` 1, `PSRC_BATTERY` 2), the `PSRC_F_*` bits above it say why, so never compare the whole word. Negative on a kernel before 1.57.18 |
 | `sys_boot_kernel` | `sys_boot_kernel(op, fd) → word / 0 / -1..-8` | 6.7.23 (agnos 1.57.20, #116) — the boot partition's kernel. `BKO_STATE`: a word of `BKS_*` bits (test a bit, never the whole word), negative only on a kernel before 1.57.20; `fd` is ignored. `BKO_INSTALL`: the kernel in the open regular file `fd` is written, read back and compared, and tried once at the next boot → 0, or the negative of a `BKE_*` (`BKE_ARG` 1, `BKE_IMAGE` 2, `BKE_ESP` 3, `BKE_TRIAL` 4, `BKE_SPACE` 5, `BKE_IO` 6, `BKE_BUSY` 7, `BKE_LOADER` 8). It becomes the default only if it comes up; nothing confirms it from user space |
@@ -1074,7 +1077,7 @@ Linux-shaped buffers (v6.5.16), so every accessor works unchanged there; Windows
 | `sysinfo_blk_read` / `sysinfo_blk_write` | `(buf, tag) → sectors/-1` | agnos only: cumulative sectors per block-device tag |
 | `sys_sched_kicks` | `sys_sched_kicks() → n/-1/-errno` | agnos: reschedule IPIs sent since boot (-1 from a kernel older than 1.57.9); -ENOSYS elsewhere: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Linux, Windows and cx |
 | `system_uptime` / `system_total_memory` / `system_free_memory` | `() → n/-errno` | One-call forms of the accessors |
-| `sys_gettid` | `sys_gettid() → tid/-errno` | Thread id: Linux `gettid`, agnos its pid; -ENOSYS where it is not wired: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Windows and cx |
+| `sys_gettid` | `sys_gettid() → tid/-errno` | Thread id: Linux `gettid`, agnos `thread_self`#120 (its pid on a kernel before 1.58.0); -ENOSYS where it is not wired: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Windows and cx |
 | `is_root` | `is_root() → 0/1` | Effective uid 0 (Linux, macOS), uid 0 (agnos); always 0 on Windows |
 
 ## Identity & Authentication
@@ -1227,7 +1230,7 @@ OS threads, atomics, async runtime, and portable locks.
 
 ### thread.cyr
 
-OS thread creation and synchronization: clone + futex on Linux, where each thread gets its own mmap'd stack and a TLS block installed at clone time. The other targets route to a peer with the same public surface — `thread_win` (Win32 threads), `thread_macos` (libSystem `pthread_create` on arm64 since v6.5.44, raw `bsdthread_*` on x86 since 6.6.19, joins and channels parked on `__ulock`) and `thread_agnos` (bodies run inline; see the capabilities below).
+OS thread creation and synchronization: clone + futex on Linux, where each thread gets its own mmap'd stack and a TLS block installed at clone time. The other targets route to a peer with the same public surface — `thread_win` (Win32 threads), `thread_macos` (libSystem `pthread_create` on arm64 since v6.5.44, raw `bsdthread_*` on x86 since 6.6.19, joins and channels parked on `__ulock`) and `thread_agnos` (6.8.1: `thread_create`#117 and `futex`#119 on an agnos kernel that has them, 1.58.0 or later; on an older one bodies run inline. See the capabilities and the agnos note below).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1255,15 +1258,22 @@ Two capabilities, exported by every thread peer, say what a target can do — as
 test a target name: `THREADS_CONCURRENT` (1 = `thread_create` starts a second thread; 0 = the
 body runs inline at create) and `CHAN_BLOCKING` (1 = `chan_recv` / `chan_send` block and any
 number of producer and consumer threads may share the ring; 0 = no second thread exists to end
-a wait). Both capabilities: Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · agnos 0 · cx 0
-(6.6.16; x86 macOS was 0 until 6.6.19 started real bsdthread threads there). A pool of workers
-that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
+a wait). Both capabilities: Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · cx 0 · agnos the
+kernel's own answer, read when the program starts: 1 from agnos 1.58.0, 0 before (6.8.1; 0 on every
+kernel until then). A pool of workers that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
+
+**agnos (6.8.1).** Processes and threads share 48 slots, the whole machine's, so `thread_create` answers
+0 far sooner than on Linux: a pool must run with the threads it got. A stack is `THREAD_STACK_SIZE` =
+512 KB (a public var there: set it before starting a thread that needs another size, 32 KB at least) and
+has no guard page: an overrun is found when the thread's body returns, and ends the program with
+status 70. `sys_exit` ends the process from any thread; to end one thread, return from its body.
 
 ⚠ **Fork from a threaded program with `fork_safe()`** (`freelist.cyr`, 6.7.19), not a bare
 `sys_fork()`. fork copies only the calling thread: an allocator lock another thread holds at
 that moment stays held in the child, and the child's first allocation spins for ever. A child
 that only `execve`s without allocating is unaffected (`process.cyr`'s `run` / `spawn` build
-their argv on the stack).
+their argv on the stack). `async_timeout` and `fork_with_pre_exec`, whose child runs your code, fork with it since
+6.8.1.
 
 ⚠ `chan_*` here is the **in-process MPMC thread channel**. agnos's kernel
 channel syscalls (`#97 chan_op`, minted v6.5.8) are deliberately named
@@ -1328,8 +1338,8 @@ chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
 |----------|-----------|-------------|
 | `mutex_new` | `mutex_new() → ptr` | Create mutex (8-byte cell = `MUTEX_SIZE`, 0=unlocked) |
 | `mutex_lock` | `mutex_lock(m) → 0` | Acquire (blocking; acquire barrier). Uncontended = one CAS, no syscall |
-| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. agnos / cx: 0 for a held cell — held by the caller's own thread, or on agnos by the thread whose inline `thread_create` is running the caller |
-| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. agnos / cx: trylock's answer at once — the holder (the caller's own thread, or on agnos the thread whose inline `thread_create` is running the caller) cannot release before the caller returns |
+| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. cx, and an agnos kernel before 1.58.0: 0 for a held cell — held by the caller's own thread, or on agnos by the thread whose inline `thread_create` is running the caller |
+| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. cx, and an agnos kernel before 1.58.0: trylock's answer at once — the holder (the caller's own thread, or on agnos the thread whose inline `thread_create` is running the caller) cannot release before the caller returns |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release (release barrier). Syscalls **only** when the cell says a waiter may be parked |
 
 The third state is what removes the syscall from the uncontended release path:
@@ -1353,9 +1363,9 @@ Cooperative async runtime with epoll event loop. Tasks are function pointers sch
 | `async_timed_out` | `async_timed_out(rt) → 1/0` | 6.7.21 — 1 when the current task's last park ended at its deadline, 0 when its fd woke it (or it parked with none); 0 outside a task and on agnos |
 | `async_sleep_ms` | `async_sleep_ms(ms) → 0/-1` | Sleep for ms milliseconds (Linux: a timerfd; elsewhere the platform sleep). `ms <= 0` returns at once; above INT_MAX it is clamped on Windows / agnos, never truncated (6.6.20) |
 | `async_read` | `async_read(fd, buf, len) → n` | Non-blocking read via fcntl O_NONBLOCK |
-| `async_await_readable_ms` | `async_await_readable_ms(fd, ms) → 1/0` | v6.5.6 — wait at most `ms` (< 0: no limit) for fd to be readable (data, a hang-up, or a pending connection on a listener); 1 = readable (a regular file is always readable), 0 = timeout / EINTR / not open (at once, never a hang); an `ms` above INT_MAX is clamped to it. One `fd_wait_ready` on every host target: poll(2) on Linux (since 6.6.20 — the epoll body it replaced read a regular file as a timeout and hung for ever on a closed fd), BSD poll on macOS and WSAPoll on Windows (sockets only; another HANDLE answers 0 at once) since 6.6.19; on agnos one `epoll_wait`#21 that takes nothing, for a socket, a channel end, a signalfd or a timerfd (6.7.22, agnos 1.57.18 — an older kernel has the socket adapter's readiness probe, which pre-accepts / peeks one byte into a stash the next accept / read delivers first), and an fd it cannot watch (a pipe, a file) answers 1 at once (its read blocks) |
+| `async_await_readable_ms` | `async_await_readable_ms(fd, ms) → 1/0` | v6.5.6 — wait at most `ms` (< 0: no limit) for fd to be readable (data, a hang-up, or a pending connection on a listener); 1 = readable (a regular file is always readable), 0 = timeout / EINTR / not open (at once, never a hang); an `ms` above INT_MAX is clamped to it. One `fd_wait_ready` on every host target: poll(2) on Linux (since 6.6.20 — the epoll body it replaced read a regular file as a timeout and hung for ever on a closed fd), BSD poll on macOS and WSAPoll on Windows (sockets only; another HANDLE answers 0 at once) since 6.6.19; on agnos one `epoll_wait`#21 that takes nothing, for a socket, a channel end, a signalfd, a timerfd or (agnos 1.58.0) a pipe end (6.7.22, agnos 1.57.18 — an older kernel has the socket adapter's readiness probe, which pre-accepts / peeks one byte into a stash the next accept / read delivers first), and an fd it cannot watch (a file, an older kernel's pipe) answers 1 at once (its read blocks) |
 | `async_await_readable` | `async_await_readable(fd) → 0` | Block without limit until fd is readable: `async_await_readable_ms(fd, -1)`. On macOS, Windows and agnos a no-op that returned at once until 6.6.19 |
-| `async_timeout` | `async_timeout(fp, arg, ms) → result/-1` | Run function with timeout (ms); uses fork/pipe/epoll |
+| `async_timeout` | `async_timeout(fp, arg, ms) → result/-1` | Run function with timeout (ms); it runs in a forked child, and may allocate with other threads running (6.8.1) |
 | `cancel_token_new` | `cancel_token_new() → tok` | Create cancellation token (0 = live) |
 | `cancel_token_signal` | `cancel_token_signal(tok) → 0/-1` | Signal cancellation (atomic_store) |
 | `cancel_token_check` | `cancel_token_check(tok) → 1/0` | Check if cancelled (atomic_load; 1 = cancelled) |

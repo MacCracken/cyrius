@@ -959,7 +959,9 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/io.cyr"
-print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, 7);
+# A dead store of its own: the DSE_CAP rows leaned on one that lib/io.cyr happened to have (6.8.1).
+fn ds(x): i64 { var a = x + 1; a = x + 2; return a; }
+print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, ds(5));
 XC
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
     [ "$(drv "$d" backend)" = x86 ] || continue

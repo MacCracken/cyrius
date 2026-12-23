@@ -2,8 +2,8 @@
 # release pair) can allocate at once, even when another thread held an allocator lock at the
 # moment of the fork. Runs on Linux x86_64, pi (aarch64), ecb (macOS arm64) and ach (Intel Mac)
 # through the release gate's cross-OS leg. On Windows it asserts its premise (no fork) and that
-# fork_safe gives every lock back; on agnos and cx (no second thread) the threaded rows assert
-# their premise and are skipped (cx still forks, single-threaded).
+# fork_safe gives every lock back; on cx, and on agnos before 1.58.0 (no second thread), the threaded
+# rows assert their premise and are skipped (both still fork, single-threaded).
 #
 # ⛔ WHY (6.7.19, bote 2026-11-02). fork copies only the calling thread. Once `_threads_active`
 # is set, alloc() and fl_alloc() take spinlocks, and a lock another thread held when the process
@@ -13,6 +13,10 @@
 # through a plain sys_fork on 6.7.18. Nothing in the stdlib knew a fork was happening; bote took
 # the underscore lock functions itself. fork_safe() takes freelist's, the poison core's and
 # alloc()'s locks before the fork and releases them on both sides. CHANGELOG [6.7.19]
+#
+# 6.8.1: the lib's own forks whose child runs the CALLER'S code did not use it: async_timeout (all three
+# backends) and fork_with_pre_exec forked with a bare sys_fork, so a body or callback that allocated hung
+# in a threaded program. Each is pinned against each lock. CHANGELOG [6.8.1]
 #
 # Two shapes:
 #   * PINNED (one per lock and per entry point): a thread takes the lock and keeps it ~100 ms;
@@ -35,6 +39,8 @@ include "lib/atomic.cyr"
 include "lib/thread.cyr"
 include "lib/freelist.cyr"
 include "lib/chrono.cyr"
+include "lib/async.cyr"
+include "lib/callback.cyr"
 
 # The lock a holder thread takes (`which`): alloc()'s, freelist's, the poison core's.
 var _FAL_ALLOC = 0;
@@ -137,8 +143,30 @@ fn _fal_fork(how): i64 {
     return pid;
 }
 
-# agnos: sys_waitpid(pid) takes no options and there is no WNOHANG; nothing below runs there.
-#ifndef CYRIUS_TARGET_AGNOS
+# Reap child `pid` if it has ended: `pid`, with its wait status at `st`; 0 while it runs; < 0 when it is
+# not ours. agnos's sys_waitpid is this poll, and takes the pid alone.
+fn _fal_poll(pid, st): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    var s = sys_waitpid(pid);
+    if (s == 0 - 2) { return 0; }
+    if (s < 0) { return s; }
+    store64(st, s);
+    return pid;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return sys_waitpid(pid, st, WNOHANG);
+    #endif
+}
+
+# End child `pid` and reap it. 0 and 1 are no child: kill(0) would signal this program's whole group.
+fn _fal_kill(pid): i64 {
+    if (pid <= 1) { return 0; }
+    sys_kill(pid, SIGKILL);
+    var st = 0;
+    while (_fal_poll(pid, &st) == 0) { sleep_ms(1); }
+    return 0;
+}
+
 # The child's exit status, 100 + the signal that ended it, 98 if the wait failed, or 124 when
 # it had not exited after 3 s (it is then killed and reaped).
 fn _fal_wait(pid): i64 {
@@ -146,7 +174,7 @@ fn _fal_wait(pid): i64 {
     var st = 0;
     var t0 = clock_now_ms();
     while (clock_now_ms() - t0 < 3000) {
-        var r = sys_waitpid(pid, &st, WNOHANG);
+        var r = _fal_poll(pid, &st);
         if (r == pid) {
             if (WIFSIGNALED(st) == 1) { return 100 + WTERMSIG(st); }
             return WEXITSTATUS(st);
@@ -154,8 +182,7 @@ fn _fal_wait(pid): i64 {
         if (r < 0) { return 98; }
         sleep_ms(1);
     }
-    sys_kill(pid, SIGKILL);
-    sys_waitpid(pid, &st, 0);
+    _fal_kill(pid);
     return 124;
 }
 
@@ -187,7 +214,7 @@ fn _fal_reap_all(): i64 {
             var p = load64(&_fal_pids + i * 8);
             var st = 0;
             if (p > 0) {
-                if (sys_waitpid(p, &st, WNOHANG) == p) {
+                if (_fal_poll(p, &st) == p) {
                     if (WIFEXITED(st) == 1 && WEXITSTATUS(st) == 7) { _fal_answered = _fal_answered + 1; }
                     store64(&_fal_pids + i * 8, 0);
                     left = left - 1;
@@ -200,11 +227,7 @@ fn _fal_reap_all(): i64 {
     var j = 0;
     while (j < 24) {
         var q = load64(&_fal_pids + j * 8);
-        if (q > 0) {
-            var st2 = 0;
-            sys_kill(q, SIGKILL);
-            sys_waitpid(q, &st2, 0);
-        }
+        if (q > 0) { _fal_kill(q); }
         j = j + 1;
     }
     return 0;
@@ -227,6 +250,9 @@ fn _fal_storm(which): i64 {
     if (sys_pipe(&fds) < 0) { return 97; }
     var rfd = load32(&fds);
     var wfd = load32(&fds + 4);
+    #ifdef CYRIUS_TARGET_AGNOS
+    wfd = load64(&fds + 8);          # agnos's pipe#25 fills two i64 slots
+    #endif
     var th = thread_create(&_fal_hold_loop, which);
     if (th == 0) { return 97; }
     while (atomic_load(&_fal_cycles) == 0) { }      # the holder is running before the first fork
@@ -259,7 +285,36 @@ fn _fal_storm(which): i64 {
     thread_join(th);
     return 0;
 }
-#endif
+
+# What async_timeout runs in its child: allocate behind lock `which`; 7 = it got a block.
+fn _fal_body(which): i64 {
+    var p = 0;
+    if (which == _FAL_ALLOC) { p = alloc(64); }
+    if (which == _FAL_FL) { p = fl_alloc(64); }
+    if (p == 0) { return 5; }
+    store64(p, 7);
+    return load64(p);
+}
+
+# fork_with_pre_exec's callback: allocate behind lock `which` and exit with the verdict (no exec).
+fn _fal_pre_exec(which): i64 { return _fal_child(which, 0 - 1); }
+
+# A pinned case through a verb that forks: a thread holds lock `which` ~100 ms and main calls the verb
+# once the holder has it. Returns the child's verdict: 7 = it allocated; from async_timeout -1 = it hung
+# until the 3 s ran out, from fork_with_pre_exec 124.
+fn _fal_verb(which, pre_exec): i64 {
+    atomic_store(&_fal_held, 0);
+    var th = thread_create(&_fal_hold_once, which);
+    if (th == 0) { return 97; }
+    while (atomic_load(&_fal_held) == 0) { }
+    var got = 0;
+    if (pre_exec == 0) { got = async_timeout(&_fal_body, which, 3000); }
+    #ifndef CYRIUS_TARGET_AGNOS
+    if (pre_exec == 1) { got = _fal_wait(fork_with_pre_exec("/", 0, 0, &_fal_pre_exec, which)); }
+    #endif
+    thread_join(th);
+    return got;
+}
 
 fn _fal_locks_free(): i64 {
     if (_alloc_lock != 0) { return 0; }
@@ -278,7 +333,6 @@ assert_eq(_threads_active, 0, "premise: no thread has started yet");
 assert_eq(fork_safe(), 0 - 38, "premise: PE has no fork (fork_safe returns sys_fork's -ENOSYS, -38)");
 #endif
 #ifndef CYRIUS_TARGET_WIN
-#ifndef CYRIUS_TARGET_AGNOS
 # cx: fl_alloc answers 0 by design (cxvm maps no guest memory; lib/freelist.cyr _fl_mmap), so
 # the child there allocates through alloc() only.
 var _fal_fl_served = 1;
@@ -295,7 +349,6 @@ if (_fal_p0 == 0) {
 }
 assert_gt(_fal_p0, 0, "fork_safe returns the child's pid in the parent");
 assert_eq(_fal_wait(_fal_p0), 7, "the child allocates (fl_alloc, then alloc) and exits 7 (4 = fl_alloc failed)");
-#endif
 #endif
 assert_eq(_fal_locks_free(), 1, "every allocator lock is free after it");
 
@@ -314,11 +367,10 @@ if (THREADS_CONCURRENT == 1) {
 }
 if (THREADS_CONCURRENT == 0) {
     assert_eq(THREADS_CONCURRENT, 0,
-      "agnos / cx: thread bodies run inline or not at all, so no other thread holds a lock at a fork");
+      "cx / agnos before 1.58.0: thread bodies run inline or not at all, so no other thread holds a lock at a fork");
 }
 
 #ifndef CYRIUS_TARGET_WIN
-#ifndef CYRIUS_TARGET_AGNOS
 if (THREADS_CONCURRENT == 1) {
     test_group("pinned: another thread holds the lock when main forks");
     assert_eq(_fal_case(_FAL_ALLOC, _FAL_SAFE), 7,
@@ -359,8 +411,17 @@ if (THREADS_CONCURRENT == 1) {
     assert_eq(_fal_bytes, 24, "freelist lock: 24 answers on the pipe");
     assert_gte(_fal_contended, 24, "freelist lock: the holder took and dropped the lock between every two forks");
     assert_eq(_fal_locks_free(), 1, "every allocator lock is free afterwards");
+
+    test_group("the verbs whose child runs the caller's code fork with every lock held");
+    assert_eq(_fal_verb(_FAL_ALLOC, 0), 7, "async_timeout, alloc() lock held: the body's alloc(64) answers");
+    assert_eq(_fal_verb(_FAL_FL, 0), 7, "async_timeout, freelist lock held: the body's fl_alloc(64) answers");
+    #ifndef CYRIUS_TARGET_AGNOS
+    assert_eq(_fal_verb(_FAL_ALLOC, 1), 7, "fork_with_pre_exec, alloc() lock held: the callback's alloc(64) answers");
+    assert_eq(_fal_verb(_FAL_FL, 1), 7, "fork_with_pre_exec, freelist lock held: the callback's fl_alloc(64) answers");
+    assert_eq(_fal_verb(_FAL_POISON, 1), 7, "fork_with_pre_exec, poison lock held: a poisoned fl_alloc answers");
+    #endif
+    assert_eq(_fal_locks_free(), 1, "every allocator lock is free afterwards");
 }
-#endif
 #endif
 
 var r = assert_summary();

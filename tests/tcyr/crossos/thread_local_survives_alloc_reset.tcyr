@@ -41,10 +41,15 @@ include "lib/chrono.cyr"
 include "lib/thread.cyr"
 include "lib/thread_local.cyr"
 
+#ifdef CYRIUS_TARGET_AGNOS
+const TSR_K = 32;          # the machine has 48 slots, and other processes hold some
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+const TSR_K = 70;          # workers: past a 63-block Windows slab mapping and a 64-entry registry chunk
+#endif
 enum TlSurvive {
     TSR_PLANT = 1048576;   # bytes planted where the heap restarts: over every block the heap held
     TSR_WORD = 0x5A5A5A5A; # the planted word: no slot value
-    TSR_K = 70;            # workers: past a 63-block Windows slab mapping and a 64-entry registry chunk
     TSR_WAIT = 20000;      # 1 ms naps before a wait is a FAIL, never a hang
 }
 
@@ -182,7 +187,7 @@ fn _tsr_heap_rows(): i64 {
     return 0;
 }
 
-var _tsr_hs: i64[70];
+var _tsr_hs: i64[TSR_K];
 
 fn _tsr_worker_rows(): i64 {
     if (THREADS_CONCURRENT != 1) { return 0; }

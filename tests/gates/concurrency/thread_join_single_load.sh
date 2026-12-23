@@ -70,6 +70,13 @@ echo "axis 5 — the sibling futex waiters keep the same discipline:"
 n_sib=$({ grep -cE 'FUTEX_WAIT, load64\(' lib/thread.cyr lib/sync.cyr 2>/dev/null || true; } | awk -F: '{s+=$2} END{print s+0}')
 check "no re-loading waiter anywhere in thread.cyr/sync.cyr" 0 "$n_sib"
 
+# 6.8.1 — the agnos peer joins on futex#119. The join loop its kernel's own docs show loads the word twice,
+# once for the condition and once for the call: the 6.5.8 deadlock.
+AG=$(awk '/^fn thread_join\(/,/^}/' lib/thread_agnos.cyr)
+check "agnos: the FUTEX_WAIT expected-value is the observed tid" 1 "$(printf '%s\n' "$AG" | grep -c 'sys_futex(t, FUTEX_WAIT, tid, ' || true)"
+check "agnos: the condition tests it too" 1 "$(printf '%s\n' "$AG" | grep -c 'while (tid != 0)' || true)"
+check "agnos: two loads, the first look and the bottom of the loop" 2 "$(printf '%s\n' "$AG" | grep -c 'load32(t);' || true)"
+
 echo "axis 6 — runtime: kernel semantics + join backstop:"
 crc=0; "$CC" < tests/tcyr/concurrency/thread_join_single_load.tcyr > "$D/t.bin" 2> "$D/t.err" || crc=$?
 check "thread_join_single_load.tcyr compiles" 0 "$crc"

@@ -133,6 +133,20 @@
 # 6.7.23: axis 25 boot_kernel#116 (issues/archived/2026-12-11-agnos-sys-boot-kernel-116-peer.md). Re-runnable
 # (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_peer_fake_kernel.sh`):
 # mutant: bootk_zeros lib/syscalls_x86_64_agnos.cyr sys_boot_kernel "op, fd, 0, 0)" => "op, fd)" -> "is one #116(1, 9, 0, 0) after a 7-argument call"
+# 6.8.1: axis 26 a pipe end and the keys (issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
+# Re-runnable, as axis 25's above:
+# mutant: keys_value lib/syscalls_x86_64_agnos.cyr - "var EP_KEYS = 0x20000;" => "var EP_KEYS = 0x10007;" -> "EP_KEYS is a target of #20 op 3"
+# mutant: hangup_is_no_answer lib/syscalls_x86_64_agnos.cyr fd_wait_ready "if (m > 0) { return 1; }" => "if (m == EPOLLIN || m == EPOLLOUT) { return 1; }" -> "no writer left: 1"
+# mutant: watch_kept lib/syscalls_x86_64_agnos.cyr _agnos_fd_wait "    if (sys_epoll_set(ep, tg, 0) != 0) { sys_epoll_ctl(ep, 2, 0); }" => "" -> "an empty pipe: SET"
+# 6.8.1: axis 27 file_append_locked by kernel (the same issue):
+# mutant: append_bit_dropped lib/io.cyr file_append_locked "O_WRONLY | O_CREAT | O_APPEND" => "O_WRONLY | O_CREAT" -> "agnos 1.58.0 appends the record itself"
+# mutant: older_kernel_not_sought lib/io.cyr file_append_locked "if (_agnos_threads() == 0) {" => "if (_agnos_threads() == 2) {" -> "an older kernel is sought to the end"
+# mutant: end_of_a_stale_open lib/io.cyr _io_append_seek "if (xlseek(fd, 0, 2) >= 0) { w = file_open(path, O_WRONLY, 0); }" => "xlseek(fd, 0, 2);" -> "an older kernel is sought to the end"
+# mutant: fat_file_replaced lib/io.cyr _io_append_seek "k = file_read(rd, &old, 4096);" => "k = 0;" -> "writes back what it has first"
+# mutant: fat_file_overrun lib/io.cyr _io_append_seek "if (k + len > 4096) { k = 0 - 27; }" => "" -> "an append past the 4096 bytes"
+# mutant: fat_file_cut_by_nothing lib/io.cyr _io_append_seek "            if (len <= 0) { file_close(rd); return len; }\n" => "" -> "an append of 0 bytes to it"
+# mutant: close_answer_dropped lib/io.cyr _io_close_written "if (n >= 0 && c < 0) { return c; }" => "" -> "file_write_all and file_write_all_r answer it too"
+# mutant: append_close_dropped lib/io.cyr file_append_locked "return _io_close_written(fd, n);" => "file_close(fd);\n    return n;" -> "a close that fails is the answer"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -318,12 +332,16 @@ syscall(999, 64, load64(&sb));
 syscall(999, 65, sys_getsockname(fd, &sa, &alen));
 syscall(999, 66, sys_getpeername(1, &sa, &alen));
 syscall(999, 67, SIGXCPU * 1000 + FLOCK_E_TABLE_FULL * 100 + PROCLIST_ZOMBIE);
+syscall(999, 68, sys_waitpid_block(256));
+sys_waitpid_block(47);
 sys_exit(0);
 EOF
 run "$T/a3.cyr" plain
 check "sys_waitpid_block(-1) is refused — 0x100|-1 is the reaping wait-any POLL" "-1 0" "$(mark 50) $(between 50 4)"
 check "sys_waitpid_block(255) is refused — it would become 0x1FF (any child)" "-1" "$(mark 51)"
 check "sys_waitpid_block(3) is #4(0x103)" "259" "$(after 52 4 | awk '{ print $1 }')"
+check "sys_waitpid_block(47) is #4(0x12F) — pids run to 47 since agnos 1.58.0" "303" "$(after 68 4 | awk '{ print $1 }')"
+check "sys_waitpid_block(256) is refused — it would wait for pid 0" "-1 0" "$(mark 68) $(between 67 4)"
 check "sys_waitpid_any_block is #4(0x1FF)" "511" "$(after 53 4 | awk '{ print $1 }')"
 check "sys_kill_tree(5, 9) is #16(5, 0x109)" "5 265" "$(after 54 16 | cut -d' ' -f1-2)"
 check "sys_kill_tree with a sig above 63 is refused" "-1" "$(mark 55)"
@@ -1903,6 +1921,144 @@ run "$T/a25r.cyr" k1720
 check "K1 the filed repro exits 0 on a 1.57.20 kernel" "exit 0" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
 run "$T/a25r.cyr" k1718
 check "K1   and 1 (its own \"before 1.57.20\") on an older one" "exit 1" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
+
+# ── axis 26 — a pipe end and the keys can be waited for (agnos 1.58.0; 6.8.1) ────────────────────
+# The released 1.58.0 and 1.58.2 kernels ran the same shapes in qemu when this was written: the mask and
+# the time of each pipe row, and a key press on a USB keyboard ending the wait on EP_KEYS. No agnos host
+# runs in the release gate, so here the tracer's pipe and clock stand in for them.
+echo "axis 26 — fd_wait_ready waits on a pipe end; EP_KEYS is the keys (6.8.1):"
+cat > "$T/a26.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/async.cyr"
+var p[16];
+var b[64];
+sys_pipe(&p);
+var rd = load64(&p);
+var wr = load64(&p + 8);
+syscall(999, 380, 0);
+syscall(999, 381, fd_wait_ready(rd, 0, 300));
+syscall(999, 382, fd_wait_ready(wr, 1, 300) * 100 + _agnos_fd_wait(wr, 1, 300));
+syscall(999, 383, async_await_readable_ms(rd, 300));
+sys_write(wr, &b, 3569);
+syscall(999, 384, fd_wait_ready(rd, 0, 300) * 100 + _agnos_fd_wait(rd, 0, 300));
+syscall(999, 385, fd_wait_ready(wr, 1, 0));
+sys_read(rd, &b, 1);
+syscall(999, 386, fd_wait_ready(wr, 1, 0));
+sys_read(rd, &b, 4080);
+sys_close(wr);
+syscall(999, 387, fd_wait_ready(rd, 0, 0 - 1) * 100 + _agnos_fd_wait(rd, 0, 0 - 1));
+sys_exit(0);
+EOF
+cat > "$T/a26w.cyr" <<'EOF'
+var p[16];
+sys_pipe(&p);
+sys_close(load64(&p));
+syscall(999, 388, fd_wait_ready(load64(&p + 8), 1, 0 - 1) * 100 + _agnos_fd_wait(load64(&p + 8), 1, 0 - 1));
+syscall(999, 389, 0);
+syscall(999, 390, fd_wait_ready(0, 0, 300));
+sys_exit(0);
+EOF
+cat > "$T/a26k.cyr" <<'EOF'
+var b[16];
+var ep = sys_epoll_create();
+syscall(999, 391, 0);
+syscall(999, 392, sys_epoll_set(ep, EP_KEYS, EPOLLIN));
+syscall(999, 393, sys_epoll_wait(ep, &b, 1, 300));
+syscall(999, 394, sys_epoll_wait(ep, &b, 1, 0 - 1));
+syscall(999, 395, load32(&b) * 1000000 + load64(&b + 4));
+syscall(999, 396, fd_wait_ready(EP_KEYS, 0, 300));
+sys_exit(0);
+EOF
+run "$T/a26.cyr" ep158
+check "an empty pipe: SET, one #21 with the deadline, the delete; 0 when it passes" \
+    "20 3 3 1 / 21 4294967297 300 / 20 3 3 0; 0" "$(watch 380); $(mark 381)"
+check "  its write end is ready at once (EPOLLOUT)" "104" "$(mark 382)"
+check "  async_await_readable_ms keeps its bound there: one #21, and 0" "0 4294967297 300" \
+    "$(mark 383) $(after 382 21 | cut -d' ' -f3-4)"
+check "bytes in it: 1, the mask EPOLLIN" "101" "$(mark 384)"
+check "the write end with 511 bytes free is not ready, with 512 it is (AGNOS_PIPE_BUF)" "0 1" "$(mark 385) $(mark 386)"
+check "no writer left: 1, the mask EPOLLIN | EPOLLHUP" "117" "$(mark 387)"
+run "$T/a26w.cyr" ep158
+check "no reader left: the write end is 1, the mask EPOLLOUT | EPOLLERR" "112" "$(mark 388)"
+check "the console's fd stays -9 on this kernel: its SET is refused, and there is no #21" "-9 20 3 0 1" "$(mark 390) $(watch 389)"
+run "$T/a26k.cyr" ep158
+check "EP_KEYS is a target of #20 op 3, 0x20000; no key within the 300 ms is 0" "10 3 131072 1 / 0 0" \
+    "$(after 391 20) / $(mark 392) $(mark 393)"
+check "  a key ends the wait, its record EPOLLIN and the target; it is no fd, so fd_wait_ready is -9" "1 1131072 -9" \
+    "$(mark 394) $(mark 395) $(mark 396)"
+run "$T/a26k.cyr" epsim
+check "a kernel before 1.58.0 watches neither: EP_KEYS is -1 there" "-1" "$(mark 392)"
+run "$T/a26.cyr" epsim
+check "  and a pipe -9 for either end, 1 at once to async_await_readable_ms" "-9 1 -9 -9" \
+    "$(mark 381) $(mark 383) $(mark 385) $(mark 386)"
+
+# ── axis 27 — file_append_locked: AO_APPEND where the kernel honours it (agnos 1.58.0; 6.8.1) ─────
+# Measured on the released kernels in qemu, 4 CPUs, four writers of 100 records each: four threads on
+# 1.58.2 lost 126 of the 400 to the seek and lose none now. tests/tcyr/crossos/file_append_many_writers.tcyr
+# is that program; here the calls are pinned, for no agnos host runs in the release gate.
+echo "axis 27 — file_append_locked opens AO_APPEND, and seeks only on a kernel that ignores it (6.8.1):"
+# files <tag>: the file calls between marker <tag> and the next: `open <flags>`, `read <fd>`, `lock <op>`,
+# `seek <fd> <offset> <whence>`, `write <fd> <count>`, `close <fd>`.
+files() { awk -v t="$1" '$1 == "sc" && $2 == 999 { if (on) exit; if ($3 == t) { on = 1; next } }
+    !on || $1 != "sc" { next }
+    $2 == 7 { printf "%sopen %d", s, $5 % 65536 } $2 == 5 { printf "%sread %s", s, $3 } $2 == 59 { printf "%slock %s", s, $4 }
+    $2 == 58 { printf "%sseek %s %s %s", s, $3, $4, $5 } $2 == 1 { printf "%swrite %s %s", s, $3, $5 } $2 == 6 { printf "%sclose %s", s, $3 }
+    $2 == 7 || $2 == 5 || $2 == 59 || $2 == 58 || $2 == 1 || $2 == 6 { s = " / " }' "$T/run.log"; }
+cat > "$T/a27.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+syscall(999, 400, 0);
+syscall(999, 401, file_append_locked("/mnt/logf", "abcd", 4));
+sys_exit(0);
+EOF
+run "$T/a27.cyr" k158
+check "agnos 1.58.0 appends the record itself: AO_APPEND (0x400) in the open, a lock, one write, no seek" \
+    "open 17665 / lock 2 / write 5 4 / lock 8 / close 5; 4" "$(files 400); $(mark 401)"
+run "$T/a27.cyr" k1720
+# Its SEEK_END is the size the file had at the open, so the fd it writes through is opened under the lock:
+# of 400 records from four processes, 176 were lost on agnos 1.57.20 through the fd that waited.
+check "an older kernel is sought to the end, through an fd opened under the lock" \
+    "open 0 / seek 5 0 2 / close 5 / open 16641 / lock 2 / seek 5 0 2 / open 1 / seek 7 0 2 / write 7 4 / close 7 / lock 8 / close 5; 4" \
+    "$(files 400); $(mark 401)"
+# A FAT file does not seek there, and its write fd holds 4096 bytes that replace the file at the close.
+cat > "$T/a27v.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+var b[4096];
+syscall(999, 402, 0);
+syscall(999, 403, file_append_locked("/mnt/logv", "abcd", 4));
+syscall(999, 404, file_append_locked("/mnt/logv", &b, 4094));
+syscall(999, 405, file_append_locked("/mnt/logv", &b, 4093));
+syscall(999, 409, file_append_locked("/mnt/logv", &b, 0));
+sys_exit(0);
+EOF
+run "$T/a27v.cyr" k1720
+check "  a FAT file there does not seek: the append writes back what it has first" \
+    "open 0 / seek 8 0 2 / read 8 / close 8 / open 16641 / lock 2 / write 8 3 / write 8 4 / lock 8 / close 8; 4" \
+    "$(files 402); $(mark 403)"
+check "  an append past the 4096 bytes such a file's fd holds is -27, and opens nothing for writing" \
+    "open 0 / seek 8 0 2 / read 8 / close 8; -27 4093" "$(files 403); $(mark 404) $(mark 405)"
+# A read that fills the 4096 is all there is, or the start of more: on agnos 1.57.20 an append of 0 bytes cut
+# a 10000-byte FAT file to its first 4096, and answered 0.
+check "  an append of 0 bytes to it is 0, and opens nothing for writing" "open 0 / seek 8 0 2 / close 8; 0" \
+    "$(files 405); $(mark 409)"
+# agnos 1.58.0 stores a FAT file's bytes at the close, and can refuse them there. The tracer's always does.
+cat > "$T/a27c.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+syscall(999, 406, file_write_all("/mnt/logv", "abcd", 4));
+var t, v = file_write_all_r("/mnt/logv", "abcd", 4);
+syscall(999, 407, is_ok(t));
+syscall(999, 408, file_write_all("/mnt/logf", "abcd", 4));
+sys_exit(0);
+EOF
+run "$T/a27v.cyr" k158
+check "  agnos 1.58.0 appends to a FAT file itself; a close that fails is the answer, not the length" \
+    "open 17665 / lock 2 / write 8 4 / lock 8 / close 8; -1" "$(files 402); $(mark 403)"
+run "$T/a27c.cyr" k158
+check "  file_write_all and file_write_all_r answer it too; a close that works leaves the length" "-1 0 4" \
+    "$(mark 406) $(mark 407) $(mark 408)"
 
 echo ""
 if [ "$fails" = "0" ]; then

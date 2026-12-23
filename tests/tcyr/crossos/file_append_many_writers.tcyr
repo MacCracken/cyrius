@@ -1,0 +1,148 @@
+# file_append_many_writers.tcyr — 6.8.1: file_append_locked loses no record and tears none, whoever else is
+# appending to the file: other processes, or other threads of this one.
+#
+# ⛔ THE DEFECT (issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md). On agnos the append was a
+# seek to the end and a write, under a lock. The lock there belongs to the PROCESS, so four threads of one
+# program (agnos 1.58.0 has them) were not held back and wrote over each other: 126 of 400 records lost,
+# measured on agnos 1.58.2 with 4 CPUs. The open is now O_APPEND on every target, and that kernel
+# puts each write at the end itself.
+#
+# Four writers append 100 records each, one letter a writer. Then: the file is 400 records long, each
+# record is whole, each writer's 100 are there, and every call answered the record's length. Where threads
+# run one after the other (an agnos before 1.58.0) the thread rows pass without a contest; cx has none.
+# No cross-OS host runs agnos: axis 27 of tests/gates/platform/agnos_peer_fake_kernel.sh pins its calls.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/thread.cyr"
+include "lib/assert.cyr"
+
+const FAM_WRITERS = 4;
+const FAM_EACH = 100;
+const FAM_REC = 64;
+
+var _fam_path = 0;
+var _fam_refused = 0;
+
+# Append writer `id`'s records: 63 of its letter and a newline. Returns how many calls did not answer 64.
+fn _fam_append(id): i64 {
+    var rec[64];
+    memset(&rec, 65 + id, FAM_REC - 1);
+    store8(&rec + FAM_REC - 1, 10);
+    var bad = 0;
+    for (var i = 0; i < FAM_EACH; i += 1) {
+        if (file_append_locked(_fam_path, &rec, FAM_REC) != FAM_REC) { bad += 1; }
+    }
+    return bad;
+}
+
+fn _fam_thread(id): i64 {
+    atomic_fetch_add(&_fam_refused, _fam_append(id));
+    return 0;
+}
+
+# Read the file back and check it, then remove it. `who` names the row's writers.
+fn _fam_check(who): i64 {
+    var want = FAM_WRITERS * FAM_EACH * FAM_REC;
+    var buf = alloc(want + 1);
+    var n = file_read_all(_fam_path, buf, want + 1);
+    assert_eq(n, want, who);
+    var torn = 0;
+    var seen: i64[FAM_WRITERS];
+    for (var w = 0; w < FAM_WRITERS; w += 1) { seen[w] = 0; }
+    for (var at = 0; at + FAM_REC <= n; at += FAM_REC) {
+        var c = load8(buf + at);
+        var whole = 1;
+        for (var j = 0; j < FAM_REC - 1; j += 1) {
+            if (load8(buf + at + j) != c) { whole = 0; }
+        }
+        if (load8(buf + at + FAM_REC - 1) != 10) { whole = 0; }
+        if (c < 65 || c >= 65 + FAM_WRITERS) { whole = 0; }
+        if (whole == 1) { seen[c - 65] += 1; } else { torn += 1; }
+    }
+    assert_eq(torn, 0, "  no record is torn");
+    for (var v = 0; v < FAM_WRITERS; v += 1) {
+        assert_eq(seen[v], FAM_EACH, "  each writer's records are all there");
+    }
+    xunlink(_fam_path);
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_CX
+# Child `pid`'s exit status, or 255 when a signal ended it or it cannot be waited for.
+fn _fam_wait(pid): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    var st = sys_waitpid_block(pid);
+    if (st < 0) { return 255; }
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    var st = 0;
+    if (sys_waitpid(pid, &st, 0) != pid) { return 255; }
+    #endif
+    if (WIFEXITED(st) == 0) { return 255; }
+    return WEXITSTATUS(st);
+}
+
+fn _fam_processes(): i64 {
+    test_group("four processes append to one file");
+    _fam_path = test_scratch("append_procs.tmp");
+    xunlink(_fam_path);
+    var pid: i64[FAM_WRITERS];
+    for (var i = 0; i < FAM_WRITERS; i += 1) {
+        pid[i] = sys_fork();
+        if (pid[i] == 0) { sys_exit(_fam_append(i)); }
+    }
+    for (var j = 0; j < FAM_WRITERS; j += 1) {
+        assert_eq(_fam_wait(pid[j]), 0, "every append of a child answered 64");
+    }
+    return _fam_check("400 records of 64 bytes: none is lost between processes");
+}
+#endif
+#endif
+
+#ifndef CYRIUS_TARGET_CX
+fn _fam_threads(): i64 {
+    test_group("four threads append to one file");
+    _fam_path = test_scratch("append_threads.tmp");
+    xunlink(_fam_path);
+    var h: i64[FAM_WRITERS];
+    for (var i = 0; i < FAM_WRITERS; i += 1) {
+        h[i] = thread_create(&_fam_thread, i);
+        assert(h[i] != 0, "a writer starts");
+    }
+    for (var j = 0; j < FAM_WRITERS; j += 1) { thread_join(h[j]); }
+    assert_eq(_fam_refused, 0, "every append of a thread answered 64");
+    return _fam_check("400 records of 64 bytes: none is lost between threads");
+}
+#endif
+
+fn _fam_alone(): i64 {
+    test_group("an append creates the file, then adds to it");
+    _fam_path = test_scratch("append_alone.tmp");
+    xunlink(_fam_path);
+    assert_eq(file_append_locked(_fam_path, "one\n", 4), 4, "the first append creates the file");
+    assert_eq(file_append_locked(_fam_path, "two\n", 4), 4, "the second adds to it");
+    assert_eq(file_append_locked(_fam_path, "", 0), 0, "an empty record is 0");
+    var b[16];
+    memset(&b, 0, 16);
+    assert_eq(file_read_all(_fam_path, &b, 15), 8, "8 bytes");
+    assert_eq(streq(&b, "one\ntwo\n"), 1, "in the order they were written");
+    xunlink(_fam_path);
+    return 0;
+}
+
+alloc_init();
+_fam_alone();
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_CX
+_fam_processes();
+#endif
+#endif
+#ifndef CYRIUS_TARGET_CX
+_fam_threads();
+#endif
+var r = assert_summary();
+sys_exit(r);

@@ -19,6 +19,8 @@
 # A cx guest on a WINDOWS host's cxvm has no flock route (its PE peer is a stub, so cxvm answers
 # every xflock -38): there the lock rows are named as not run instead of failing, 6.7.16's D28 shape
 # (they failed 38 of 42 on wine's cxvm.exe). CHANGELOG [6.7.17]
+# On agnos a lock belongs to the PROCESS, not to the open file (flock#59), so two handles of one
+# process never contend, from two threads either: the rows are named as not run there too.
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -127,6 +129,14 @@ if (xflock(a, XF_UN) == 0 - 38) {
     var xf_sk = "  not run: this host has no flock route: the lock rows (cxvm answers xflock -38)\n";
     sys_write(1, xf_sk, strlen(xf_sk));
 }
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+assert_eq(xflock(a, XF_EX), 0, "agnos: A: LOCK_EX -> 0");
+assert_eq(xflock(b, XF_EX | XF_NB), 0, "agnos: B: LOCK_EX|LOCK_NB -> 0, the lock is this process's (the premise)");
+xflock(a, XF_UN);
+xf_route = 0;
+var xf_ag = "  not run: agnos keys a lock on the process: the two-handle rows\n";
+sys_write(1, xf_ag, strlen(xf_ag));
 #endif
 
 if (xf_route == 1) {

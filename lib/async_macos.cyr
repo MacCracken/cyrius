@@ -35,6 +35,7 @@ include "lib/fnptr.cyr"
 include "lib/chrono.cyr"
 # `proc_kill_tree` — async_run_process's deadline ends the child's whole tree and reaps it.
 include "lib/process.cyr"
+include "lib/freelist.cyr"   # fork_safe (async_timeout)
 
 # Task states (mirror lib/async.cyr).
 var TASK_READY = 0;
@@ -963,7 +964,8 @@ fn async_timeout(fp, arg, ms): i64 {
     var wfd = load32(&pipefd + 4);
     var kq = sys_kqueue();
     if (kq < 0) { sys_close(rfd); sys_close(wfd); return 0 - 1; }
-    var pid = sys_fork();
+    # fork_safe: the body may allocate, and another thread may hold an allocator lock now. CHANGELOG [6.8.1]
+    var pid = fork_safe();
     if (pid < 0) { sys_close(rfd); sys_close(wfd); sys_close(kq); return 0 - 1; }
     if (pid == 0) {
         sys_close(rfd);

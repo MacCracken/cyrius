@@ -117,7 +117,6 @@ include "lib/fmt.cyr"
 include "lib/io.cyr"
 fn show(label, v) { sys_write(1, label, strlen(label)); fmt_int(v); sys_write(1, "\n", 1); return 0; }
 fn main() {
-    _agnos_conn_init();
     show("_agnos_is_sock_fd(-1)       = ", _agnos_is_sock_fd(0 - 1));
     show("_agnos_is_sock_fd(-9)       = ", _agnos_is_sock_fd(0 - 9));
     store64(&_agnos_conn_tbl + 7 * 8, 5);            # slot 7 holds conn #4 (stored +1)
@@ -167,7 +166,6 @@ include "lib/tagged.cyr"
 include "lib/net.cyr"
 fn show(label, v) { sys_write(1, label, strlen(label)); fmt_int(v); sys_write(1, "\n", 1); return 0; }
 fn main() {
-    _agnos_conn_init();
     var b_t, b = sock_bind(0 - 1, INADDR_ANY(), 8080);
     show("sock_bind(-1, 0.0.0.0, 8080) is_err       = ", is_err_result(b_t));
     show("slot 7 listen port after it               = ", load64(&_agnos_listen_port + 7 * 8));
@@ -197,7 +195,6 @@ include "lib/tagged.cyr"
 include "lib/net.cyr"
 fn show(v) { fmt_int(v); sys_write(1, "\n", 1); return 0; }
 fn main() {
-    _agnos_conn_init();
     var b1_t, b1 = sock_bind(0 - 1, INADDR_ANY(), 8080);
     show(err_code_of(b1_t, b1));
     var b2_t, b2 = sock_bind(1, INADDR_ANY(), 8080);
@@ -240,7 +237,6 @@ include "lib/tagged.cyr"
 include "lib/net.cyr"
 fn show(v) { fmt_int(v); sys_write(1, "\n", 1); return 0; }
 fn main() {
-    _agnos_conn_init();
     var t, fd = tcp_socket();
     show(sock_get_recv_timeout(fd));
     show(sock_get_send_timeout(fd));

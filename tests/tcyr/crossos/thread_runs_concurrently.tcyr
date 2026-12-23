@@ -17,7 +17,7 @@
 # ⚠ GUARDED BY CAPABILITY, NOT BY TARGET NAME AND NOT BY ERRNO (the v6.5.36 lesson).
 # `THREADS_CONCURRENT` is published by each backend: 1 for Linux clone threads, macOS threads
 # (arm64 libSystem pthreads; x86 raw bsdthread since 6.6.19) and Windows CreateThread threads,
-# 0 for the serial peer agnos (and cx, which has no second thread). Guarding on the
+# 0 for the serial peer of an agnos before 1.58.0 (and cx, which has no second thread). Guarding on the
 # capability means this file starts asserting automatically the day another peer becomes real,
 # instead of needing someone to remember to un-guard it.
 #
@@ -76,9 +76,9 @@ fn main(): i64 {
 
         assert_eq(load64(&_rv_cell + 16), 0, "the worker did not exhaust its spin");
         assert_eq(load64(&_rv_cell + 8), 1,
-                  "the worker observed a flag set AFTER thread_create — it ran CONCURRENTLY");
+          "the worker observed a flag set AFTER thread_create — it ran CONCURRENTLY");
     } else {
-        # A serial peer (agnos, cx) has no second thread to rendezvous with: a named SKIP there,
+        # A serial peer (cx, agnos before 1.58.0) has no second thread to rendezvous with: a named SKIP there,
         # never a pass, and the file still exits 0.
         assert_skip("THREADS_CONCURRENT is 0 on this target: no second thread to rendezvous with");
     }
@@ -87,4 +87,4 @@ fn main(): i64 {
     return r;
 }
 var ec = main();
-syscall(60, ec);
+sys_exit(ec);

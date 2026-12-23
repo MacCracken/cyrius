@@ -28,7 +28,7 @@
 #     child's tree is ended with kill_tree(9) AT ONCE — SIGTERM has no default action on agnos, so
 #     the POSIX TERM -> grace -> KILL sequence would end nothing — reaped, COUNTED (the shared
 #     regression_deadline_kills / regression_last_deadline_ms) and reported as -2.
-#   * THE WAIT POLLS #4: WAIT_BLOCK has no timeout and takes only pids 0..15.
+#   * THE WAIT POLLS #4: WAIT_BLOCK has no timeout.
 # Differences from the POSIX verbs, stated: argv[0] must be an ABSOLUTE path on the ext2 root (no
 # PATH search, no shell); an EMPTY envp runs the child with the kernel's default environment
 # (agnos cannot say "no environment"); a death by a ring-3 fault reads as exit code 128 + vector
@@ -373,17 +373,21 @@ fn regression_exec_with_arg_capture_status(bin_path, arg, buf, buflen, envp, sta
     return _rga_run_capture(bin_path, arg, buf, buflen, envp, status_out, 0);
 }
 
+# The records regression_terminate_children reads: the process table's slots, 48 since agnos 1.58.0 (16 before).
+const _RGA_PROCS = 48;
+
 # End every child of this process, and its tree: each direct child that is still RUNNING (read
 # from proclist#99 — agnos has no /proc) is ended with kill_tree(9) at once, then everything is
 # reaped. Returns how many direct children were running when it started. `grace_ms` is not used:
 # SIGTERM has no default action on agnos, so there is nothing a grace period would let finish —
 # only SIGKILL ends a process there. An agnos without #99 (< 1.56.47) reaps what has ended and
-# returns 0, as the POSIX verb does off Linux.
+# returns 0, as the POSIX verb does off Linux. A child the kill does not end is waited for 5 s, on the
+# peer's clock: 5000 sleeps of "1 ms" were 50 s, one 10 ms tick each. CHANGELOG [6.8.1]
 fn regression_terminate_children(grace_ms): i64 {
     regression_reap_orphans();
     var me = sys_getpid();
-    var recs[1024];                                 # 16 records of 64 bytes: the whole table
-    var n = sys_proclist(&recs, 16);
+    var recs[_RGA_PROCS * 64];                      # 64-byte records: the whole table
+    var n = sys_proclist(&recs, _RGA_PROCS);
     var live = 0;
     var i = 0;
     while (i < n) {
@@ -397,11 +401,15 @@ fn regression_terminate_children(grace_ms): i64 {
         }
         i = i + 1;
     }
-    var rounds = 0;
-    while (rounds < 5000) {                         # ~5 s: a SIGKILLed child is reaped at once
+    var dl[32];
+    _agnos_dl_start(&dl, 5000 * 1000);
+    while (1 == 1) {
         var w = sys_waitpid(0 - 1);
         if (w == 0 - 1) { return live; }            # no children left
-        if (w == 0 - 2) { sys_sleep_ms(1); rounds = rounds + 1; }
+        if (w == 0 - 2) {
+            if (_agnos_dl_over(&dl) == 1) { return live; }
+            sys_sleep_ms(1);
+        }
     }
     return live;
 }

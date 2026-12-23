@@ -116,7 +116,7 @@ fn _at_run(fp): i64 {
 
 # 1 where thread_create starts no thread and runs nothing: THREADS_CONCURRENT 0 and a refused
 # handle (cx: one guest thread, lib/thread.cyr). There is no race to test, so the rows are named
-# skips, never a FAIL or a pass. A serial peer that runs the body inline (agnos) gets a handle and
+# skips, never a FAIL or a pass. A serial peer that runs the body inline (agnos before 1.58.0) gets a handle and
 # runs the rows; a refused thread_create where threads are real is a failure the rows report (its
 # blocks read 0). CHANGELOG [6.8.0]
 fn _at_no_threads(refused): i64 {
@@ -216,4 +216,4 @@ fn main() {
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+sys_exit(exit_code);

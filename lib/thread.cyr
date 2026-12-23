@@ -19,7 +19,8 @@
 #                       full. On cx a wait that only another thread could end spins for
 #                       ever, as it always has (6.6.16).
 #     THREADS_CONCURRENT and CHAN_BLOCKING, equal on every backend:
-#                     Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · agnos 0 · cx 0
+#                     Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · cx 0 · agnos: the KERNEL'S
+#                     answer, read when the program starts: 1 from agnos 1.58.0, 0 before (6.8.1)
 #                     (x86 macOS was 0 until 6.6.19 started real bsdthread threads there)
 #   chan_try_send / chan_try_recv / chan_close / chan_free keep one contract on every target. A pool of
 #   workers that loop on chan_recv needs CHAN_BLOCKING == 1. CHANGELOG [6.6.16]
@@ -38,7 +39,7 @@
 # warnings — and if the two impls ever drifted, link order silently picked the
 # winner. Delegating here makes sync the single owner: sync's own #ifdef routing
 # selects the backend (Linux futex / Windows WaitOnAddress (6.7.21; an SRWLOCK before) /
-# macOS __ulock lock / agnos and cx one-thread cell) and include-once dedup collapses the
+# macOS __ulock lock / agnos futex#119 / cx one-thread cell) and include-once dedup collapses the
 # both-included case to one definition.
 # The channel code below (and in thread_win/thread_agnos) uses these symbols;
 # sync.cyr includes its own definers (6.6.9); so does this file — the syscall peer, alloc and
@@ -63,13 +64,9 @@ include "lib/freelist.cyr"
 include "lib/thread_win.cyr"
 #endif
 
-# v6.2.3: AGNOS has no clone/futex in its frozen syscall surface (the
-# cooperative-iron single-core model — true threads wait on the 1.46.x
-# kstacks), so route to a single-threaded SERIAL fallback, exactly as the
-# Windows path routes to thread_win.cyr. thread_agnos.cyr runs thread bodies
-# inline, and lib/sync.cyr's agnos arm gives it a mutex that never waits, its
-# cell recording the hold (CHANGELOG [6.7.21]) — correct (if unparallelized)
-# for the spawn-workers-then-join throughput model sigil's crypto batch uses.
+# AGNOS has its own thread calls since agnos 1.58.0 (#117 - #120) and none before, and one binary meets
+# both kernels: lib/thread_agnos.cyr starts real threads on the first and runs bodies inline on the
+# second (6.8.1; inline everywhere since v6.2.3). The channel is this file's own there, below.
 #ifdef CYRIUS_TARGET_AGNOS
 include "lib/thread_agnos.cyr"
 #endif
@@ -97,6 +94,7 @@ include "lib/thread_agnos.cyr"
 include "lib/thread_macos.cyr"
 #endif
 
+# The agnos guard ends with gettid(): the channel below serves agnos too.
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
 #ifndef CYRIUS_TARGET_MACOS
@@ -177,8 +175,7 @@ fn mmap_stack(size): i64 {
     var base = syscall(SYS_MMAP, 0, size + THREAD_GUARD_SIZE, prot, flags, 0 - 1, 0);
     if (base < 0) { return base; }
     # mprotect the bottom page to PROT_NONE (portable wrapper: syscall 10,
-    # ESYSXLAT-renumbered on aarch64; no-op on agnos, which never reaches
-    # this path — it uses the serial fallback).
+    # ESYSXLAT-renumbered on aarch64).
     cyr_mprotect(base, THREAD_GUARD_SIZE, PROT_NONE);
     return base + THREAD_GUARD_SIZE;
 }
@@ -594,7 +591,12 @@ fn gettid(): i64 {
     #endif
     return syscall(SYS_GETTID);
 }
+#endif
+#endif
+#endif
 
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_MACOS
 # Mutex: MUTEX_SIZE + mutex_new/lock/unlock now come from lib/sync.cyr (included
 # at the top of this file — see the v6.3.44 note there). The Linux futex mutex
 # that used to live here is byte-for-byte the same as sync.cyr's Linux backend;
@@ -636,6 +638,10 @@ fn gettid(): i64 {
 #   The seq words wrap at 32 bits because FUTEX_WAIT compares 32 bits.
 #   With nobody registered there is no syscall, so an uncontended send or receive never
 #   enters the kernel. (Until 6.6.15 every send and every receive made a FUTEX_WAKE.)
+# agnos (6.8.1): the same ring and protocol over futex#119, on a kernel that has it. On an older one
+# threads run inline, so nothing may wait: chan_send and chan_recv answer at once there
+# (lib/thread_agnos.cyr's _chan_send_serial / _chan_recv_serial), no waiter ever registers, and the rest
+# is this code.
 # cx: no futex (the _CX_NO_FUTEX note at the top of this file). The park and the wake compile no
 # futex call there, so a wait that only another thread could end spins, as it always has, and
 # tests/gates/toolchain/stdlib_modules_self_sufficient.sh axis 7 pins that (CHAN_BLOCKING = 0).
@@ -671,16 +677,26 @@ fn _chan_signal(wb, seqoff, cntoff): i64 {
 
 # Park on `word` while it still holds `seq`; returns at once if it does not.
 fn _chan_park(word, seq): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    sys_futex(word, FUTEX_WAIT, seq, 0 - 1);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     #ifndef CYRIUS_TARGET_CX
     syscall(SYS_FUTEX, word, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, seq, 0, 0, 0);
+    #endif
     #endif
     return 0;
 }
 
 # Wake up to `n` threads parked on `word`.
 fn _chan_wake(word, n): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    sys_futex(word, FUTEX_WAKE, n, 0);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     #ifndef CYRIUS_TARGET_CX
     syscall(SYS_FUTEX, word, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, n, 0, 0, 0);
+    #endif
     #endif
     return 0;
 }
@@ -757,6 +773,9 @@ fn chan_free(ch): i64 {
 # closed. `closed` is tested first and again after every wait, so a sender parked on a full
 # ring returns -1 when the channel is closed under it.
 fn chan_send(ch, val): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_agnos_threads() == 0) { return _chan_send_serial(ch, val); }
+    #endif
     var mtx = load64(ch + 40);
     var wb = _chan_wb(ch);
     var waited = 0;
@@ -821,6 +840,9 @@ fn chan_try_send(ch, val): i64 {
 # Receive a value. Blocks while the ring is empty and open. Returns the oldest value, or 0 once
 # the channel is closed AND empty: a closed channel still drains what was queued before close.
 fn chan_recv(ch): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_agnos_threads() == 0) { return _chan_recv_serial(ch); }
+    #endif
     var mtx = load64(ch + 40);
     var wb = _chan_wb(ch);
     var waited = 0;
@@ -882,6 +904,5 @@ fn chan_try_recv(ch): i64 {
     return v;
 }
 
-#endif
 #endif
 #endif

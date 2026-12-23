@@ -564,6 +564,8 @@ fn xlseek(fd, off, whence): i64 {
 # the same number on both Macs — so the per-target dispatch is centralized here and a caller
 # using xflock can never hand-roll a Linux #73 that traps off-Linux (the agnos-ABI footgun
 # this wrapper set exists to end). Windows has no flock: its arm is _xflock_win below.
+# agnos: the lock belongs to the PROCESS (the kernel keys #59 on the pid), so two handles of one process never
+# contend, from two of its threads either; order threads with a mutex. CHANGELOG [6.8.1]
 fn xflock(fd, op): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return sys_flock(fd, op);                  # agnos kernel #59 (inode-keyed advisory)
@@ -813,16 +815,25 @@ fn _io_write_full(fd, buf, len): i64 {
     return len;
 }
 
+# Close `fd` after a write that answered `n`. Returns `n`, or the close's error when only the close failed:
+# a filesystem that stores the bytes at the close says there that it could not (NFS, a full quota; agnos's
+# FAT, whose second writer past the 4096 bytes is refused at #6). The writers dropped that answer and
+# returned `len` for bytes that were gone. CHANGELOG [6.8.1]
+fn _io_close_written(fd, n): i64 {
+    var c = file_close(fd);
+    if (n >= 0 && c < 0) { return c; }
+    return n;
+}
+
 # Write buffer to file. Returns `len` on success, or a negative errno — a SHORT write is an
-# error, never a partial success (see _io_write_full). NOT crash-safe: O_TRUNC empties the
-# target at open, so a failure leaves it truncated — use file_write_atomic /
-# file_replace_atomic for a file someone else owns. CHANGELOG [6.6.6]
+# error, never a partial success (see _io_write_full), and so is a failed close
+# (_io_close_written). NOT crash-safe: O_TRUNC empties the target at open, so a failure leaves
+# it truncated — use file_write_atomic / file_replace_atomic for a file someone else owns.
+# CHANGELOG [6.6.6]
 fn file_write_all(path, buf, len): i64 {
     var fd = file_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0x1A4);
     if (fd < 0) { return fd; }
-    var written = _io_write_full(fd, buf, len);
-    file_close(fd);
-    return written;
+    return _io_close_written(fd, _io_write_full(fd, buf, len));
 }
 
 # Read the WHOLE file into a fresh heap buffer, NUL-terminated. Returns the buffer and writes
@@ -1668,12 +1679,10 @@ fn _io_name_exists(path): i64 {
 # ud2/SIGILL stubs on agnos + macOS, AND wrong-numbered on aarch64-Linux. That
 # trapped descent's persist_init at boot on agnos (libro FileStore →
 # file_append_locked). Routing through xflock fixes all four targets at once.
-# NOTE on agnos: flock there is advisory + NON-blocking (a contended LOCK_EX
-# returns -1, no kernel wait); single-process consumers see no contention, and a
-# blocking poll-spin is the caller's job if it ever runs multi-process.
-# (issue 2026-06-21-agnos-io-flock-helpers.md.)
+# NOTE on agnos: a contended lock waits there since agnos 1.57.7; an older kernel answers -1 at once.
+# Whose the lock is: xflock above. (issue 2026-06-21-agnos-io-flock-helpers.md.) CHANGELOG [6.8.1]
 
-# Exclusive file lock (blocking on Linux, macOS and Windows; non-blocking on agnos — see note).
+# Exclusive file lock: waits until it has it.
 fn file_lock(fd): i64 {
     return xflock(fd, LOCK_EX);
 }
@@ -1694,30 +1703,68 @@ fn file_lock_shared(fd): i64 {
     return xflock(fd, LOCK_SH);
 }
 
-# Append data to a file under an exclusive lock. Linux/macOS use kernel-atomic
-# O_APPEND (robust even against non-cooperating writers); agnos's kernel does NOT
-# honor AO_APPEND yet (agnos syscall.cyr:614 "AO_APPEND TODO"), so there the
-# LOCK_EX hold makes an explicit SEEK_END (xlseek #58) + write atomic instead.
+# Append data to a file under an exclusive lock. Returns `len`, or a negative errno. The open is O_APPEND
+# on every target, so the kernel puts each write at the end the file has at that moment, whoever else is
+# appending: a program that takes no lock, or on agnos a second thread, which the lock does not hold back
+# (it is the process's). A kernel before agnos 1.58.0 ignores AO_APPEND: _io_append_seek. CHANGELOG [6.8.1]
 fn file_append_locked(path, buf, len): i64 {
-    var flags = O_WRONLY | O_CREAT;
-    #ifndef CYRIUS_TARGET_AGNOS
-    flags |= O_APPEND;
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_agnos_threads() == 0) { return _io_append_seek(path, buf, len); }
     #endif
-    var fd = file_open(path, flags, 0x1A4);
+    var fd = file_open(path, O_WRONLY | O_CREAT | O_APPEND, 0x1A4);
     if (fd < 0) { return fd; }
     file_lock(fd);
-    #ifdef CYRIUS_TARGET_AGNOS
-    xlseek(fd, 0, 2);                  # SEEK_END — agnos AO_APPEND is a kernel TODO
-    #endif
     # v6.6.6: loops until the whole record lands — one write could append a PREFIX of the
     # record and return that count as success, so a caller testing `< 0` logged a torn line
     # and called it written. The lock is held across the loop, so the record stays contiguous.
     # CHANGELOG [6.6.6]
     var n = _io_write_full(fd, buf, len);
     file_unlock(fd);
-    file_close(fd);
-    return n;
+    return _io_close_written(fd, n);
 }
+
+#ifdef CYRIUS_TARGET_AGNOS
+# file_append_locked on a kernel before agnos 1.58.0, which writes an AO_APPEND open from the start: a seek
+# to the end, under the lock. ⛔ On an fd opened AFTER the lock was taken: that kernel's SEEK_END answers the
+# size the file had at the open, so of two processes each wrote over the records the other had added while
+# it waited (176 of 400 lost, agnos 1.57.20). ⛔ And a FAT / exFAT file does not seek there: a write fd holds
+# at most 4096 bytes, which REPLACE the file at its close. So what the file has is written first, and an
+# append that would pass the 4096 is -27 (EFBIG) with the file as it was. ⚠ Such a file has no lock there
+# either (flock#59 is -1 off ext2), so only ONE process may append to it at a time: of four, each close
+# replaces what the others wrote, and every call answers `len`. CHANGELOG [6.8.1]
+fn _io_append_seek(path, buf, len): i64 {
+    var old[4096];
+    var k = 0;
+    var rd = file_open(path, O_RDONLY, 0);
+    if (rd >= 0) {
+        if (xlseek(rd, 0, 2) < 0) {
+            # Nothing to add: never open it for writing, for the close would replace a longer file by its first
+            # 4096 bytes, which the test below takes for the whole of it.
+            if (len <= 0) { file_close(rd); return len; }
+            k = file_read(rd, &old, 4096);
+            if (k + len > 4096) { k = 0 - 27; }
+        }
+        file_close(rd);
+        if (k < 0) { return k; }
+    }
+    var fd = file_open(path, O_WRONLY | O_CREAT, 0x1A4);
+    if (fd < 0) { return fd; }
+    file_lock(fd);
+    var w = fd;
+    if (k == 0) {
+        if (xlseek(fd, 0, 2) >= 0) { w = file_open(path, O_WRONLY, 0); }
+    }
+    var n = w;
+    if (w >= 0) {
+        if (w != fd) { xlseek(w, 0, 2); }
+        n = _io_write_full(w, &old, k);
+        if (n >= 0) { n = _io_write_full(w, buf, len); }
+        if (w != fd) { n = _io_close_written(w, n); }
+    }
+    file_unlock(fd);
+    return _io_close_written(fd, n);
+}
+#endif
 
 # Check if file exists (try to open read-only). A DIRECTORY exists too, on every target (6.7.21's a13,
 # the agent's default, 6.7.16's D95 shape): Windows opens a directory only with
@@ -1831,15 +1878,14 @@ fn file_read_all_r(path, buf, maxlen): Result {
 
 # Result variant of file_write_all. Opens with O_WRONLY|O_CREAT|
 # O_TRUNC, writes ALL `len` bytes, closes. Open failure → Err; write
-# failure → Err with errno mapping. v6.6.6: a short write is an Err,
+# failure or failed close → Err with errno mapping. v6.6.6: a short write is an Err,
 # not Ok(partial) — it used to make ONE sys_write and return its count
 # as Ok, so `ulimit -f 2` gave Ok(1024) for a 4096-byte write over a
 # file it had already truncated. CHANGELOG [6.6.6]
 fn file_write_all_r(path, buf, len): Result {
     var fd = file_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0x1A4);   # via the agnos bridge
     if (fd < 0) { return Err(_io_errno_to_iorr(0 - fd)); }
-    var n = _io_write_full(fd, buf, len);
-    sys_close(fd);
+    var n = _io_close_written(fd, _io_write_full(fd, buf, len));
     if (n < 0) { return Err(_io_errno_to_iorr(0 - n)); }
     return Ok(n);
 }

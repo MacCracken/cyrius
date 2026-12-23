@@ -18,8 +18,9 @@
 # own value into both and waits until every worker has written. Then it reads both back. Main
 # writes its own values before the rounds and checks them after. The contract is asserted, not
 # the mechanism. It holds for clone + CLONE_SETTLS (Linux), for TlsAlloc (Windows), for the gs
-# header (x86 macOS) and for the serial peer (agnos: each body runs inline, so it is not held live,
-# but its slots must still be its own).
+# header (x86 macOS), for the FS base thread_create#117 takes (agnos 1.58.0) and for the serial peer (an older
+# agnos: each body runs inline, so it is not held live, but its slots must still be its own). agnos
+# has 48 slots for every process and thread of the machine, so it holds ML_N = 32 there.
 #
 # RED ON THE PARENT (6.7.17's registry, arm64 macOS; reasoned from the code, the release gate runs
 # this row on ecb). The barrier keeps all ML_N = 150 threads live, so exactly 64 bind and 86 find
@@ -37,8 +38,13 @@ include "lib/chrono.cyr"
 include "lib/thread.cyr"
 include "lib/thread_local.cyr"
 
+#ifdef CYRIUS_TARGET_AGNOS
+const ML_N = 32;           # the machine has 48 slots, and other processes hold some
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+const ML_N = 150;          # threads live at once: past 64, into the registry's third chunk
+#endif
 enum ManyLive {
-    ML_N = 150;            # threads live at once: past 64, into the registry's third chunk
     ML_REC = 48;           # per-worker record, bytes (see _ml_body)
     ML_LOW = 7;            # a frozen-range slot (0..15): apps that hard-code a slot use these
     ML_DEADLINE = 60000;   # ms; a barrier that never opens FAILS, it does not hang the leg
@@ -145,4 +151,4 @@ fn main(): i64 {
     return r;
 }
 var ec = main();
-syscall(60, ec);
+sys_exit(ec);

@@ -4238,8 +4238,8 @@ overwrites the other. Only whether a fn was entered is stable from run to run, a
 
 **Per target.** The dump opens its file through the routes every target already has — no new OS
 call: `O_WRONLY | O_CREAT | O_APPEND` on Linux, Windows and cx, the Darwin flags (0x209) on macOS, and
-on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a seek to the end (its kernel does not honour
-`AO_APPEND` yet). cx takes no `#naked`, so such a fn is an ordinary counted one there.
+on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a seek to the end (a kernel before 1.58.0 ignores
+`AO_APPEND`). cx takes no `#naked`, so such a fn is an ordinary counted one there.
 `cyrius coverage --exec` runs host binaries only, so it never runs cx bytecode.
 
 **The compiler itself.** `cyrius coverage` measures what a project's programs enter, never the compiler.
@@ -11507,10 +11507,11 @@ anywhere else is not run on the other hosts).
 wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
 `sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), `sys_power_source` (#114) and
 `sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97), `sys_open_mode` (#7),
-`sys_epoll_set` (#20) and `sys_sock_connect_dl` (#47) (6.7.22), and `sys_boot_kernel` (#116) (6.7.23).
+`sys_epoll_set` (#20; its `EP_KEYS` target 6.8.1) and `sys_sock_connect_dl` (#47) (6.7.22), and
+`sys_boot_kernel` (#116) (6.7.23).
 No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
 `CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos file.
-Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23 and 25, which run
+Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23, 25 and 26, which run
 each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
 answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
 a real machine's power word, a terminal's stored size and its SIGWINCH, a created file's mode, a byte off
@@ -13076,14 +13077,26 @@ before 1.57.18 both answer -38, as `sys_chdir` always did through 6.7.21; `sys_f
 `sys_epoll_wait(epfd, events, max, timeout)` takes Linux's four arguments and waits in the kernel
 (through 6.7.21 the agnos wrapper took three and only polled; a kernel before 1.57.18 is still polled,
 asleep in between). A watch is made with `sys_epoll_set(epfd, target, events)`: `target` is a signalfd,
-timerfd or channel fd, or `EP_TCP | id` for a TCP conn or listener — a kernel id, not the tagged fd
-`tcp_socket` gives — and 0 events deletes it. Three things differ from Linux: a record's `data` is the
-target, not a value of the caller's; `sys_epoll_ctl`'s op 2 clears every watch; and the kernel never
-frees an instance's watch list, so keep one instance per process and make a new one after `sys_fork`.
+timerfd or channel fd, a pipe end (agnos 1.58.0), `EP_TCP | id` for a TCP conn or listener — a kernel id,
+not the tagged fd `tcp_socket` gives — or `EP_KEYS` for the keyboard (6.8.1; agnos 1.58.0); 0 events
+deletes it. Three things differ from Linux: a record's `data` is the target, not a value of the caller's;
+`sys_epoll_ctl`'s op 2 clears every watch; and a kernel before 1.57.20 never frees an instance's watch
+list, so keep one instance per process and make a new one after `sys_fork`.
 For one fd, `fd_wait_ready(fd, want_write, ms)` does all of that and takes the tagged fd: it works on
-agnos since v6.7.22 on sockets, channel ends, signalfds and timerfds, answers -9 for a pipe, a file or
-the console (their reads block), and -38 on a kernel before 1.57.18. `net_connect_nb` and
-`ws_recv_frame_timeout` wait through the same call, so both keep their bound there.
+agnos since v6.7.22 on sockets, channel ends, signalfds and timerfds, and from kernel 1.58.0 on pipe
+ends. It answers -9 for a file, the console and an older kernel's pipe (their reads block), and -38 on a
+kernel before 1.57.18. `net_connect_nb` and `ws_recv_frame_timeout` wait through the same call, so both
+keep their bound there.
+
+The console's fd cannot be watched, because its line is put together by the read that asks for it. Watch
+`EP_KEYS` instead: `EPOLLIN` says a scancode is waiting. A game then calls `sys_kbscan`; a program that
+wants whole lines beside its other events calls the non-blocking read and gets -2 or -3 until the line is
+complete:
+```
+sys_epoll_set(ep, EP_KEYS, EPOLLIN);            # -1 on a kernel before 1.58.0
+var n = sys_epoll_wait(ep, &recs, 8, 0 - 1);    # a record's target (load64 at +4) is EP_KEYS for a key
+var got = sys_read_nb(0, &line, 128);           # the line's length once Enter was pressed
+```
 
 **Installing a kernel** (agnos 1.57.20; peer since v6.7.23): `sys_boot_kernel(BKO_INSTALL, fd)` writes the
 kernel in the open regular file `fd` to the boot partition the running kernel was started from, reads it
@@ -13106,7 +13119,7 @@ AO_WRONLY = 0x1
 AO_RDWR = 0x2
 AO_CREAT = 0x100
 AO_TRUNC = 0x200
-AO_APPEND = 0x400
+AO_APPEND = 0x400     (every write goes to the end of the file; agnos 1.58.0, ignored before it)
 AO_DIRECTORY = 0x800
 AO_NOFOLLOW = 0x1000  (refuse a final symlink)
 AO_EXCL = 0x2000      (with AO_CREAT: refuse a name that exists)
@@ -13117,6 +13130,14 @@ A create takes its mode through `sys_open_mode(name, namelen, flags, mode)` (6.7
 `file_open(path, O_CREAT | …, mode)`, which dropped it on agnos through 6.7.21: a file created at 0600
 was 0644. agnos has no umask, so the mode is stored as given. ext2 and ZFS keep it; FAT and exFAT have
 none to keep, and a kernel before 1.57.18 ignores it (0644).
+
+An append takes `file_append_locked(path, buf, len)`, on every target: on agnos it opens `AO_APPEND` on a
+kernel that has it, so the threads of one program lose none of each other's records (6.8.1), and seeks to
+the end under the lock on an older one. A FAT or exFAT file does not seek on that older kernel and holds at
+most 4096 bytes from one open: an append there writes back what the file has first, and one that would pass
+the 4096 answers -27 and changes nothing. Such a file has no lock on that kernel either, so only one process
+may append to it at a time: the others' records are lost and no call says so. A raw `AO_APPEND` open on a
+kernel before 1.58.0 writes from the start of the file and answers the full count.
 
 **4-argument convention** (for `rename`, `link`): argument 4 rides in r10 (not on
 the stack), following the FASTCALL variant of the SysV ABI. The compiler handles
@@ -13438,6 +13459,11 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
   or channel on agnos 1.57.8+ — the kernel reads a4 = r10 as O_NONBLOCK, and it used to be left
   undefined; `sys_read_nb` / `sys_write_nb` are the non-blocking forms
 - Blocking waits and a real wait status (v6.6.7, agnos 1.57.7): `sys_waitpid_block`, W* per ABI §4.9
+- Threads (6.8.1, agnos 1.58.0): `lib/thread.cyr`, `lib/sync.cyr`, the blocking channel and
+  `lib/thread_local.cyr` as on Linux. The same binary runs on an older kernel, where a thread's body
+  runs inline and nothing blocks: ask `THREADS_CONCURRENT` / `CHAN_BLOCKING`, which hold the kernel's
+  answer. The machine has 48 slots for processes and threads together, a stack is 512 KB
+  (`THREAD_STACK_SIZE`), and `sys_exit` in any thread ends the process
 - Socket reads bounded by a real clock: a timeout is -11 (EAGAIN), per-socket via
   `sock_set_recv_timeout`; a server bound to 127.0.0.1 listens on loopback only (CYRIUS-2026-0008 —
   it refuses to start on agnos < 1.57.7 rather than listen on the network)
@@ -13460,7 +13486,6 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 - `getppid` (no getppid in the surface; returns 0)
 - `getuid` (always 0 / root)
 - `chmod` (no permission model; `sys_chmod` is a no-op stub returning 0)
-- Thread-local storage (not modeled in agnos ring-3)
 - Dynamic linking (`dlopen`, auxv machinery), only static binaries
 - Socket options: `sys_setsockopt` is a -38 decline stub (6.6.16), and `sock_set_nodelay`
   declines -38 (6.7.9: agnos has no TCP options); deadlines go through
@@ -13474,7 +13499,7 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 - The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
   run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
 
-The agnos syscall surface is **append-only, currently #0–#104 + #106–#116 (#109–#111 since agnos 1.57.13, #112–#115 since 1.57.18, #116 since 1.57.20; #105 withdrawn)**. The
+The agnos syscall surface is **append-only, currently #0–#104 + #106–#120 (#109–#111 since agnos 1.57.13, #112–#115 since 1.57.18, #116 since 1.57.20, #117–#120 since 1.58.0; #105 withdrawn)**. The
 re-freeze rule (§5) names the agnos **kernel dispatch** — `agnos/kernel/core/syscall.cyr` —
 as canonical: any number / signature / struct-layout change there must land in this guide and
 `lib/syscalls_x86_64_agnos.cyr` in the same change. `agnos/docs/development/agnos-userland-abi.md`

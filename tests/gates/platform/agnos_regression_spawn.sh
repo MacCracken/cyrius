@@ -32,6 +32,10 @@
 #   M6 the output pipes read with the BLOCKING sys_read             -> axis 1 "O_NONBLOCK" row
 #   M7 _agnos_blob_ptrs drops its SPAWN_ARGC_MAX refusal            -> axis 6 "17 entries" row
 #   M8 _rga_deliver ignores the output file's write result          -> axis 4 rgwfail + rgwshort rows
+# 6.8.1: a child past the 16th process record (agnos 1.58.0 has 48 slots). Re-runnable
+# (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_regression_spawn.sh`):
+# mutant: sixteen_records lib/regression_agnos.cyr regression_terminate_children "sys_proclist(&recs, _RGA_PROCS)" => "sys_proclist(&recs, 16)" -> "a child past the 16th record"
+# mutant: wait_by_count lib/regression_agnos.cyr regression_terminate_children "5000 * 1000" => "50000 * 1000" -> "waited for 5 s by the clock"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_regression_spawn: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -222,6 +226,12 @@ check "one running direct child: counted (not the zombie, not the grandchild)" "
 check "  …ended with kill_tree(9) at once — no SIGTERM (it has no default action on agnos)" "2:265" \
     "$(args12 tree rgtree 16)"
 check "  …and the loop ends when WAIT-ANY answers -1 (no children left): 4 polls" "4" "$(nsc tree rgtree 4)"
+trace tree rgfull
+check "a child past the 16th record of proclist#99 is ended too (pid 40 of 40; the table has 48 slots since 1.58.0)" \
+    "1 0 0 | 40:265" "$(mark tree rgfull 1) | $(args12 tree rgfull 16)"
+trace tree rgstuck
+check "a child the kill does not end is waited for 5 s by the clock (the 20th quarter second ends it: 19 sleeps), not 5000 sleeps" \
+    "1 0 0 | 19" "$(mark tree rgstuck 1) | $(nsc tree rgstuck 41)"
 probe reap 'syscall(999, 1, regression_reap_orphans(), 0, 0);'
 trace reap rg
 check "reap_orphans with nothing ended: 0, one WAIT-ANY poll, no sleep" "0 0 0 | 1 0" \
