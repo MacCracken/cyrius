@@ -108,6 +108,7 @@ fn _gk_take1(S, b, k, s, n): i64 {
     var u = 0 - 1;
     var c0 = _gk_c0;
     if (k >= c0) {
+        if (b == 0) { return 0; }   # the syntax read's recovery ran past the file, into the copies' tokens
         k = k - c0;
         if (k > _gk_len(b)) { return 0; }   # recovery ran past the copy
         if (k == _gk_len(b)) { k = k - 1; }
@@ -469,7 +470,7 @@ fn _gk_run(S): i64 {
             _ew_mute = 1;
             _gk_open();
             _unp_probe(S, r);
-            _gk_take(S, GTCNT(S), 0);
+            _gk_take(S, tc, 0);
             _ew_mute = 0;
             _ew_say = 0;
             _unp_names = 0;

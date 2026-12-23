@@ -64,6 +64,7 @@
 # mutant: M-GK35 src/frontend/parse/fn/stub_copy.cyr _gk_stmt1 "    if (t == 107) { return _gk_asrt(S, b); }" => "" -> "TT13 "
 # mutant: M-GK36 src/frontend/parse/fn/stub_copy.cyr _gk_asrt "    _gk_num(b, 1, x - 1);" => "    _gk_toks(S, b, i + 1, x);" -> "V10 "
 # mutant: M-GK37 src/frontend/parse/fn/stub_copy.cyr _gk_stmt0 "    if (af == 1) { _gk_after(S, d, st); }" => "" -> "TT15 "
+# mutant: M-GK38 src/frontend/parse/fn/stub_check.cyr _gk_run "            _gk_take(S, tc, 0);" => "            _gk_take(S, GTCNT(S), 0);" -> "E10 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -525,6 +526,15 @@ ${E}6:63: fn 'i2' is defined inside fn 'g'; define it at top level
 ${E}6: $W"
 ok E5 "--syntax-only judges no type" "${DH}fn g<T>(x: T): i64 { x.a = GL.nope; GL.nope = 1; var b: bool = 5; tp(3); return 1; }
 $MN" 3 --syntax-only
+
+no E10 "a body left open: the file's end, and nothing of the check's own tokens after it" "${DH}fn g<T>(x: T, n: i64): i64 {
+    match x.a { 1 => n = 2; }
+    return x.a;
+}
+$MN" "${E}7:22: expected '{', got identifier 'n'
+${E}8:5: unexpected return
+${E}10:1: unexpected fn
+${E}11:20: expected '=', got ';'"
 
 echo "=== V: what an instance may satisfy compiles ==="
 VH='include "lib/syscalls.cyr"
