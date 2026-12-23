@@ -17,7 +17,15 @@
 #       the outer l is read, 13 (12 before).
 #   X   no outer binding: `undefined variable 'l'` at the use, one error, no binary: X1-X11 the struct and enum forms in
 #       a fn and X12 a loop's (each compiled before, or was refused as a mistyped argument); X13-X15 the copy, the
-#       untyped word and the literal (regression rows).
+#       untyped word and the literal (regression rows). X16-X23 the vector and dyn forms, whose destinations refused the
+#       undefined name by its shape ("a value-form vector argument to 'vb' is ..", "cannot form dyn Sh from this
+#       expression") or said both.
+#   U   (6.8.1, met beside X) any name that is nothing, where a vector or a dyn is taken: U1-U13 is its one error at the
+#       name — an argument (wrapped, `&zz`, `zz + 1`, `zz.v`, a `#inline` fn's), `*zz` assigned, stored, returned and
+#       passed, `nofn<i64>(1)`, a dyn assigned and passed (`_undef_lead_said`, `_vrcv_dsaid`). UK1-UK3 a source that IS
+#       something keeps its refusal (a number, a local const, an enum member; regression rows).
+#   S   (6.8.1) under --syntax-only (cyrius lint's pre-pass) a name of another file has no type here: `*zz`, `*(zz + 1)`,
+#       `*zz.v` and `*gp()` at every vector destination were refused falsely (`_lead_unseen`). SK1 a number still is.
 #   K   K1 the name IS bound after its initialiser (a use in the next statement), and declaring it twice in one block is
 #       still one duplicate error (K2), whatever the initialiser reads.
 #
@@ -27,6 +35,16 @@
 # mutant: M-OI1 src/frontend/parse/decl/var.cyr _var_srcv "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "R0 "
 # mutant: M-OI2 src/frontend/parse/decl/var.cyr _var_srcv "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "X1 "
 # mutant: M-OI3 src/frontend/parse/decl/vector.cyr _vrcv_decl "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "T "
+# mutant: M-OU1 src/frontend/parse/fn/call_kind.cyr _sar_none "_undef_lead_said(S, ti) == 0" => "ti >= 0" -> "X16 "
+# mutant: M-OU2 src/frontend/parse/fn/call_args.cyr _sarg_pe_vform "_undef_lead_said(S, ti) == 0" => "ti >= 0" -> "X16 "
+# mutant: M-OU3 src/frontend/parse/types/dyn.cyr _dyn_f5 "    if (_undef_lead_said(S, a) == 1) { return 2; }" => "" -> "X21 "
+# mutant: M-OU4 src/frontend/parse/decl/vector.cyr _vrcv_demit "        if (_vrcv_dsaid == 1) { return 0; }" => "" -> "X19 "
+# mutant: M-OU5 src/frontend/parse/deref_store.cyr _dvec_deref "        if (_vrcv_dsaid == 1) { return 0; }" => "" -> "U6 "
+# mutant: M-OU6 src/frontend/parse/fn/call_agg.cyr _ret_vderef "elif (vd != 0 || _vrcv_dsaid == 0)" => "elif (vd >= 0)" -> "U13 "
+# mutant: M-OU7 src/frontend/parse/expr/undef.cyr _undef_lead "    if (_cst_named(S, n) == 1) { return 0 - 1; }\n" => "" -> "UK2 "
+# mutant: M-OU8 src/frontend/parse/expr/undef.cyr _undef_lead "    if (_ugc_open(S, a + 1) >= 0) { _undef_gc = 1; }\n" => "" -> "U11 "
+# mutant: M-OU9 src/frontend/parse/decl/vector.cyr _vrcv_dparse "    if (_lead_unseen(S, a) == 1) { _vrcv_dsaid = 1; }\n" => "" -> "S1 "
+# mutant: M-OU10 src/frontend/parse/fn/call_kind.cyr _sar_dsrc "    if (_lead_unseen(S, a + 1) == 1) { he = 2; }" => "" -> "S3 "
 # mutant: M-OI4 src/frontend/parse/decl/struct_copy.cyr _sci_anon "    if (existing >= 0) { if (GLDEP(S, existing) == GSDEP(S)) { ERRDUPVAR(S); } }\n" => "" -> "K2 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -203,6 +221,8 @@ unset CYRIUS_ASYNC
 echo "=== X: no outer binding ==="
 cat > "$T/xpre" <<'EOR'
 include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/simd.cyr"
 struct P3 { x; y; z; }
 struct P2 { x; y; }
 fn mk2(a: P3): P3 { return a; }
@@ -215,6 +235,13 @@ fn imk2(a: P3): P3 { return a; }
 fn ad(a: i64): i64 { return a; }
 enum E: union { A(); B(P3); C(i64); }
 fn eid(e: E): E { return e; }
+trait Sh { fn area(self): i64; }
+impl Sh for P3 { fn area(self): i64 { return self.x; } }
+fn did(d: dyn Sh): dyn Sh { return d; }
+fn tk(d: dyn Sh): i64 { return d.area(); }
+fn vb(a: f64v2): f64v2 { return a; }
+#inline
+fn iv(a: f64v2): i64 { return load64(&a); }
 EOR
 XL=$(($(wc -l < "$T/xpre") + 2))
 # x <id> <the declaration, the name l used in it once before its last `;`>: undefined at the use's own column
@@ -222,7 +249,7 @@ x() {
     { cat "$T/xpre"; printf 'fn main(): i64 {\n    %s\n    return 0;\n}\nsyscall(60, main());\n' "$2"; } > "$T/$1.cyr"
     c=$(printf '%s' "$2" | sed 's/^.*var l[^=]*=//')
     h=${c%%l[);.,]*}
-    # a callee ending in l has none here: every name before the use is mk*, m2*, idv, imk2, ad, eid, C, P3
+    # a callee ending in l has none here: every name before the use is mk*, m2*, idv, imk2, ad, eid, C, P3, vb, did, callptr
     refused "$1" "error:<source>:$XL:$((5 + ${#2} - ${#c} + ${#h})): undefined variable 'l'" "$2"
 }
 x X1 'var l: P3 = mk2(l);'
@@ -240,6 +267,66 @@ x X12 'while (1) { var l: P3 = mk2(l); }'
 x X13 'var l: P3 = l;'
 x X14 'var l = ad(l);'
 x X15 'var l: P3 = P3 { l.x, 0, 0 };'
+x X16 'var l: f64v2 = vb(l);'
+x X17 'var l = vb(l);'
+x X18 'var l: f64v2 = callptr(&vb, l);'
+x X19 'var l: f64v2 = *l;'
+x X20 'var l: f64v2 = (vb((l)));'
+x X21 'var l: dyn Sh = did(l);'
+x X22 'var l: dyn Sh = l;'
+x X23 'var l: dyn Sh = &l;'
+
+echo "=== U: a name that is nothing, where a vector or a dyn is taken ==="
+# u <id> <statement> [<what it is>]: one error at the first zz / nofn of the statement; `v`, `pv`, `q`, `d`, K are declared
+usrc() {
+    { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 { var v: f64v2 = f64v2_make(1, 2); var pv: *f64v2 = &v; var q: P3 = mk1(1); var d: dyn Sh = &q; const K = 4;' \
+      "    $2" '    return 0;' '}' 'syscall(60, main());'; } > "$T/$1.cyr"
+}
+u() {
+    usrc "$1" "$2"
+    h=${2%%${3:-zz}*}
+    if [ -n "${3:-}" ]; then w=function; else w=variable; fi
+    refused "$1" "error:<source>:$XL:$((5 + ${#h})): undefined $w '${3:-zz}'" "$2"
+}
+u U1 'v = vb(zz);'
+u U2 'vb((zz));'
+u U3 'v = vb(zz + 1);'
+u U4 'v = vb(&zz);'
+u U5 'v = vb(zz.v);'
+u U6 '*pv = *zz;'
+u U7 'v = *(zz + 1);'
+u U8 'v = vb(*zz);'
+u U9 'iv(zz);'
+u U10 'd = zz;'
+u U11 'v = vb(nofn<i64>(1));' nofn
+u U12 'tk(&zz);'
+{ cat "$T/xpre"; printf '%s\n' 'fn main(): i64 { return 0; }' '    fn rv(): f64v2 { return *zz; }' 'syscall(60, main());'; } > "$T/U13.cyr"
+refused U13 "error:<source>:$XL:30: undefined variable 'zz'" "return *zz; from a vector fn"
+VA="a value-form vector argument to 'vb' is a local of its type"
+usrc UK1 'v = vb(5);';   refused UK1 "error:<source>:$XL:12: $VA" "v = vb(5); (a regression row)"
+usrc UK2 'v = vb(K);';   refused UK2 "error:<source>:$XL:12: $VA" "v = vb(K); K a local const (a regression row)"
+usrc UK3 'v = vb(E.C);'; refused UK3 "error:<source>:$XL:12: $VA" "v = vb(E.C); (a regression row)"
+
+echo "=== S: --syntax-only, a name of another file ==="
+# so <id> <return type> <body> [<want>]: x86_64's --syntax-only exits 0 with no error (<want> 1: refused)
+so() {
+    rows=$((rows + 1))
+    { cat "$T/xpre"; printf 'fn f(): %s { %s }\nfn main(): i64 { return 0; }\nsyscall(60, main());\n' "$2" "$3"; } > "$T/$1.cyr"
+    r=0
+    timeout 60 "$CC" --syntax-only < "$T/$1.cyr" > /dev/null 2> "$T/$1.err" || r=$?
+    n=$(grep -c '^error' "$T/$1.err" || true)
+    if [ "${4:-0}" -eq 0 ] && [ "$r" -eq 0 ] && [ "$n" -eq 0 ]; then ok "$1 $3: quiet"
+    elif [ "${4:-0}" -eq 1 ] && [ "$r" -ne 0 ] && [ "$n" -eq 1 ]; then ok "$1 $3: refused"
+    else bad "$1 $3: rc $r, $n error(s): $(grep '^error' "$T/$1.err" | head -1 | cut -c1-120)"; fi
+}
+so S1 i64 'var v: f64v2 = *zz; return load64(&v);'
+so S2 i64 'var v: f64v2; v = *(zz + 1); return load64(&v);'
+so S3 i64 'var v: f64v2 = vb(*zz); return load64(&v);'
+so S4 i64 'var v: f64v2 = vb(*zz.v); return load64(&v);'
+so S5 f64v2 'return *zz;'
+so S6 i64 'var v: f64v2; var p: *f64v2 = &v; *p = *gp(); return 0;'
+so S7 i64 'var v: f64v2 = vb(*gp()); return load64(&v);'
+so SK1 i64 'var v: f64v2 = vb(5); return load64(&v);' 1
 
 echo "=== K: the binding itself ==="
 { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 { var l: P3 = mk1(4); var k: P3 = mk1(l.x + 1); var m: P2 = m21(l.x); return l.x * 10 + k.x + m.y; }' 'syscall(60, main());'; } > "$T/K1.cyr"
@@ -247,7 +334,7 @@ runs K1 49 "a use after the declaration reads it"
 { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 {' '    var l: P3 = mk1(4);' '    var l: P3 = mk2(l);' '    return l.x;' '}' 'syscall(60, main());'; } > "$T/K2.cyr"
 refused K2 "error:<source>:$((XL + 1)):" "a second l in one block is a duplicate"
 
-if [ "$rows" -lt 28 ]; then bad "only $rows rows ran (floor 28)"; fi
+if [ "$rows" -lt 60 ]; then bad "only $rows rows ran (floor 60)"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails failed, $rows rows)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G ($rows rows on every leg)"

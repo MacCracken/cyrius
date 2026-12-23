@@ -719,7 +719,7 @@ fn _sarg_pe_vform(S, fi, argc, tail): i64 {
         STI(S, ti);
     }
     if (_vrcv_nofnw(S, ti, _arg_next(S, ti)) == 1) { return 0; }   # 6.7.14: the value push, as `_sar_none`
-    _sar_err(S, ti, fi);
+    if (_undef_lead_said(S, ti) == 0) { _sar_err(S, ti, fi); }   # 6.8.1: as `_sar_none`
     return _spv_skip(S, ti);
 }
 # The source at the cursor, unwrapped, as `_sar_one` takes it: a local — checked by the class rule in SysV's words

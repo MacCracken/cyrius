@@ -226,7 +226,10 @@ fn _dvec_deref(S, vt, h, nm, nb): i64 {
     var ti = GTI(S);
     var a = ti + _vrcv_k + 1;
     var vd = _vrcv_dparse(S);
-    if (vd == 0) { return _vrcv_err(S, ti, "assigned", 0); }
+    if (vd == 0) {
+        if (_vrcv_dsaid == 1) { return 0; }   # 6.8.1: q's own error comes alone
+        return _vrcv_err(S, ti, "assigned", 0);
+    }
     if (0 - vd != vt) { return _vrcv_dbad(S, ti, vt, vd, nm, _hl_lastnm(S, a, _vrcv_dpe, TOKVAL(S, a))); }
     _agc_copy_bytes(S, _dh_li(h), _dh_gv(h), _dh_li(_vrcv_dh), _dh_gv(_vrcv_dh), nb);
     return 0;

@@ -176,7 +176,8 @@
 #      (D40's words), `lanes(5)` (no 'expected ;'), pw.cyr's word local ("must be a 16-byte vector"; PE compiled it: 5)
 #   VZw1 / VZw2 on PE, each one line: `lanes(G)` of a vector global and `lanes(nosuch)` — `_sarg_pe_vword`'s refusal skips
 #      the argument as SysV's `_sar_src` does (the value parse added "vector global 'G' is read and written through its
-#      address .." / "undefined variable 'nosuch'": two lines, where x86_64 / aarch64 / cx and the base PE print one)
+#      address .." / "undefined variable 'nosuch'": two lines, where x86_64 / aarch64 / cx and the base PE print one;
+#      6.8.1: `lanes(nosuch)`'s one line is the undefined variable, own_initialiser_reads_outer.sh U1-U13)
 #   T3 tests/tcyr/crossos/vector_param_forward_call.tcyr (FLOOR3 29): by name, an explicit instance, fncall2 / callptr
 #      (&f), a method; f64v4 / f32v4 / i32v4 / f32v8; between integers, two calls, a local and a call, after six
 #      integers, a method's parameter, the inline replay, nested
@@ -1041,8 +1042,9 @@ done
 if [ "$WINE" = 1 ]; then
     refused VZw1 "VZw1 pe: lanes(G) of a vector global, one line (skipped: no 'vector global' second line)" \
         "${VCH}var G: f64v2 = 0;\nfn main(): i64 { store64(&G, 4); store64(&G + 8, 2); return lanes(G); }\n${E}" pe "$VZ3F"
-    refused VZw2 "VZw2 pe: lanes(nosuch), one line (skipped: no 'undefined variable' second line)" \
-        "${VCH}fn main(): i64 { return lanes(nosuch); }\n${E}" pe "$VZ3F"
+    # 6.8.1: a name that is nothing is that one error (`_undef_lead_said`), not a refused vector argument
+    refused VZw2 "VZw2 pe: lanes(nosuch), one line, the undefined variable" \
+        "${VCH}fn main(): i64 { return lanes(nosuch); }\n${E}" pe "undefined variable 'nosuch'"
 fi
 
 # ⛔ 6.7.14 — ON WIN64 A VALUE-FORM VECTOR PARAMETER TAKES WHAT SYSV'S `_sar_src` TAKES (`_sarg_pe_vform`): the struct

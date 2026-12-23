@@ -427,6 +427,63 @@ fn _ugc_nothing(S, noff): i64 {
     if (FINDFN(S, noff) >= 0) { return 0; }
     return 1;
 }
+# ⛔ 6.8.1 (met beside D3) — WHERE A VECTOR OR A `dyn` IS TAKEN, A SOURCE THAT IS A NAME WHICH IS NOTHING IS THAT ONE
+# ERROR. `vb(zz)` into a value-form vector parameter was refused by its shape ("a value-form vector argument to 'vb' is
+# a local of its type, .. - got `zz`") and `var d: dyn Sh = zz;` as "cannot form dyn Sh from this expression", neither
+# naming what is wrong; `var v: f64v2 = *zz;` said its receive's refusal beside the undefined variable. Under
+# --syntax-only, where zz may be another file's `*f64v2`, the `*zz` refusals were false. CHANGELOG [6.8.1]
+# The first token of the source at `a` past its `(`, `&` and `*`.
+fn _undef_skip(S, a): i64 {
+    var t = TOKTYP(S, a);
+    while (t == 10 || t == 27 || t == 8) {
+        a = a + 1;
+        t = TOKTYP(S, a);
+    }
+    return a;
+}
+# ... the token of the name the source at `a` starts with, when that is nothing in any scope (`_ugc_nothing`, and no
+# const, enum or struct) and is read as a value, or (`_undef_gc` 1) called with explicit type arguments; else -1. A
+# plain call's callee is the undefined-function path's (`_vrcv_nofn`).
+var _undef_gc = 0;
+fn _undef_lead(S, a): i64 {
+    a = _undef_skip(S, a);
+    _undef_gc = 0;
+    if (TOKTYP(S, a) != 2) { return 0 - 1; }
+    var nx = TOKTYP(S, a + 1);
+    if (nx == 10 || nx == 13 || nx == 49) { return 0 - 1; }
+    var n = TOKVAL(S, a);
+    if (_ugc_nothing(S, n) == 0) { return 0 - 1; }
+    if (_cst_named(S, n) == 1) { return 0 - 1; }
+    if (_is_enum_name(S, n) == 1) { return 0 - 1; }
+    if (FINDSTRUCT(S, n) > 0) { return 0 - 1; }
+    if (_ugc_open(S, a + 1) >= 0) { _undef_gc = 1; }
+    return a;
+}
+# ... reported at it (once per token), as the factor's read of it is: 1; 0 = the source's own refusal stands. Nothing is
+# parsed: the caller skips the source.
+fn _undef_lead_said(S, a): i64 {
+    if (_syntax_only == 1 && _unp_names == 0) { return 0; }
+    var u = _undef_lead(S, a);
+    if (u < 0) { return 0; }
+    var he = _had_error;
+    var en = _err_n;
+    if (_undef_gc == 0) { _undef_var_report(S, u, TOKVAL(S, u), " (missing include or enum?)"); }
+    else {
+        var sv = GTI(S);
+        STI(S, u);
+        _err_in_sync(S, "undefined function ", TOKVAL(S, u), 0);
+        STI(S, sv);
+    }
+    return _own_err(en, he);
+}
+# 1 = the operand at `a` starts with a call to a fn that is nothing here (the undefined-function path names it), or —
+# --syntax-only — with a variable that is: another file's, its type unknown. A refusal of its type says nothing true.
+fn _lead_unseen(S, a): i64 {
+    if (_vrcv_nofn(S, _undef_skip(S, a)) == 1) { return 1; }
+    if (_syntax_only == 0) { return 0; }
+    if (_undef_lead(S, a) >= 0) { return 1; }
+    return 0;
+}
 # 1 = the name at token `ti` sits at its statement's own level: walking back to the statement's start (a `;`, or a
 # block's `{`, `_ugc_block`) meets no unclosed `(`, `[` or `{` — no comma there parts two expressions.
 fn _ugc_bare(S, ti): i64 {
