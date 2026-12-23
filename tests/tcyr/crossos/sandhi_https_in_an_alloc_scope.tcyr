@@ -1,0 +1,162 @@
+# sandhi_https_in_an_alloc_scope.tcyr — a first https:// request inside the guide's step loop (6.8.1).
+#
+# ⛔ WHY. `alloc_push(step)` routes every alloc() to `step`, and the step loop of docs/guides/cyrius-guide.md
+# (*Allocation scopes*) resets that Allocator at each step. Through sandhi 1.14.10 (cyrius 6.7.19 to 6.8.0) the
+# memory of a TLS connection, and what lib/tls.cyr caches on its first connect (the system roots among it), came
+# from the step the first https:// request ran in: a later step had it back while sandhi went on using it. sandhi
+# 1.14.11 takes both from outside the scope, and the guide says so by name; this file holds the guide to it.
+#
+# THE ROWS, each of four steps, and nothing of sandhi has run before step 0:
+#   - a request under the default trust, which loads the system roots, ends as the certificate deserves: refused
+#     (SANDHI_ERR_TLS, self-signed), not a crash, a hang (SANDHI_ERR_TIMEOUT) or an accept
+#   - a request that trusts the server's own certificate answers 200 and its body
+#   - the block the program takes first in the step (what the step before held) keeps every byte
+#
+# The server is a forked child, not a thread: once a thread has started no scope routes at all. So the rows are
+# Linux's and macOS's. PE has no fork, and nothing runs this file on agnos or cx: there one row asserts a premise.
+#
+# MEASURED BEFORE (lib/sandhi.cyr 1.14.10, x86_64): step 0 passes, step 1 spins at full CPU and never returns.
+# CHANGELOG [6.8.1]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/tls.cyr"
+include "lib/sandhi.cyr"
+
+const _SH_PLANT = 4000000;       # past all that a step's requests hold
+
+# sandhi's programs/_tls_fixtures: a self-signed Ed25519 pair for the address 127.0.0.1, valid to 2036-06-16.
+var _sh_cert_pem = "-----BEGIN CERTIFICATE-----\nMIIBTjCCAQCgAwIBAgIUBwNycHHNbBBuY2Sr2BEYbS4ylBswBQYDK2VwMBQxEjAQ\nBgNVBAMMCTEyNy4wLjAuMTAeFw0yNjA2MTkwNDMwNDJaFw0zNjA2MTYwNDMwNDJa\nMBQxEjAQBgNVBAMMCTEyNy4wLjAuMTAqMAUGAytlcAMhAFscybMq5S1xuy9kxAVn\nNN26eoC3NLgOgnHq3SJbYyR1o2QwYjAdBgNVHQ4EFgQUbxiSIJm8VH5TXKF+iI8r\nY9y/lTEwHwYDVR0jBBgwFoAUbxiSIJm8VH5TXKF+iI8rY9y/lTEwDwYDVR0TAQH/\nBAUwAwEB/zAPBgNVHREECDAGhwR/AAABMAUGAytlcANBAA39yAsM0PEluu6pj19j\nH5kEopH6C1+kU1kFeMmREoqXvU6wu2cgt5GzvUN/XmhDlDWEJpatL3Mox8PYhvgu\n1Qs=\n-----END CERTIFICATE-----\n";
+var _sh_cert_der = "3082014e30820100a00302010202140703727071cd6c106e6364abd811186d2e32941b300506032b657030143112301006035504030c093132372e302e302e31301e170d3236303631393034333034325a170d3336303631363034333034325a30143112301006035504030c093132372e302e302e31302a300506032b65700321005b1cc9b32ae52d71bb2f64c4056734ddba7a80b734b80e8271eadd225b632475a3643062301d0603551d0e041604146f18922099bc547e535ca17e888f2b63dcbf9531301f0603551d230418301680146f18922099bc547e535ca17e888f2b63dcbf9531300f0603551d130101ff040530030101ff300f0603551d110408300687047f000001300506032b65700341000dfdc80b0cd0f125baeea98f5f631f9904a291fa0b5fa453590578c991128a97bd4eb0bb6720b791b3bd437f5e68439435842696ad2f7328c7c3d886f82ed50b";     # the same, in hex: the server loads DER
+var _sh_key_pem = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIF9hYMAshmr0uVjkEwbUDDfvqHUudcylbDe/b1tjc86Q\n-----END PRIVATE KEY-----\n";
+var _sh_answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi";
+
+# The child: answers each request that completes a handshake. It ends when the test kills it.
+fn _sh_serve(lfd): i64 {
+    var cl = strlen(_sh_cert_der) / 2;
+    var cert = hex_decode(_sh_cert_der, cl * 2);
+    var buf = alloc(8192);
+    loop {
+        var at, c = sock_accept(lfd);
+        if (is_err_result(at) == 0) {
+            var t = tls_accept(c, cert, cl, _sh_key_pem, strlen(_sh_key_pem));
+            if (t != 0) {
+                tls_read(t, buf, 8192);
+                tls_write(t, _sh_answer, strlen(_sh_answer));
+                tls_close(t);
+            }
+            sock_close(c);
+        }
+    }
+    return 0;
+}
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _sh_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# One step's rows, inside the scope. `ca` = the server's certificate as a file.
+fn _sh_step(url, ca): i64 {
+    var p = alloc(_SH_PLANT);
+    memset(p, 0x55, _SH_PLANT);
+
+    var o = sandhi_http_options_new();
+    sandhi_http_options_total_ms(o, 20000);
+    var r = sandhi_http_get_opts(url, 0, o);
+    assert_eq(sandhi_http_err_kind(r), SANDHI_ERR_TLS, "the default trust refuses the self-signed server");
+
+    var o2 = sandhi_http_options_new();
+    sandhi_http_options_total_ms(o2, 20000);
+    sandhi_http_options_tls_policy(o2, sandhi_tls_policy_new_trust_store(ca));
+    var r2 = sandhi_http_get_opts(url, 0, o2);
+    assert_eq(sandhi_http_err_kind(r2), 0, "a request that trusts the server's certificate: no error");
+    assert_eq(sandhi_http_status(r2), 200, "...status 200");
+    assert_eq(sandhi_http_body_len(r2), 2, "...the body's 2 bytes");
+
+    var hurt = 0;
+    var i = 0;
+    while (i < _SH_PLANT) {
+        if (load8(p + i) != 0x55) { hurt = hurt + 1; }
+        i = i + 1;
+    }
+    assert_eq(hurt, 0, "the program's block keeps its bytes");
+    return 0;
+}
+
+fn _sh_rows(): i64 {
+    var cl = strlen(_sh_cert_pem);
+    var ca = test_scratch("sandhi_scope_ca.pem");
+    assert_eq(file_write_all(ca, _sh_cert_pem, cl), cl, "the certificate as a file");
+
+    var lt, lfd = tcp_socket();
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 8);
+    assert_eq(is_err_result(bt) + is_err_result(st), 0, "a loopback listener");
+    var port = _sh_port(lfd);
+    var url = alloc(64);
+    memcpy(url, "https://127.0.0.1:", 18);
+    var n = 18;
+    var d = 10000;
+    while (d > 0) {
+        if (port >= d || d == 1) { store8(url + n, 48 + (port / d) % 10); n = n + 1; }
+        d = d / 10;
+    }
+    memcpy(url + n, "/x", 3);
+
+    var pid = sys_fork();
+    if (pid == 0) { _sh_serve(lfd); }
+    sock_close(lfd);
+    assert(pid > 0, "the server is a child process");
+    if (pid > 0) {
+        var step = arena_allocator_growable(65536);
+        var s = 0;
+        while (s < 4) {
+            reset_via(step);
+            var pushed = alloc_push(step);
+            assert_eq(pushed, 0, "the step's scope opens");
+            _sh_step(url, ca);
+            alloc_pop();
+            s = s + 1;
+        }
+        sys_kill(pid, 9);
+        var ws[8];
+        sys_waitpid(pid, &ws, 0);
+    }
+    xunlink(ca);
+    return 0;
+}
+#endif
+#endif
+#endif
+
+alloc_init();
+test_group("an https:// request first run inside an allocation scope, four steps");
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+_sh_rows();
+#endif
+#endif
+#endif
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (-ENOSYS), and with a server thread no scope routes");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+assert_eq(alloc_push(0), 0 - 1, "agnos: the https rows are not run here");
+#endif
+#ifdef CYRIUS_TARGET_CX
+assert_eq(alloc_push(0), 0 - 1, "cx: the https rows are not run here");
+#endif
+
+var r = assert_summary();

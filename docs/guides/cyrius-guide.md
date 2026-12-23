@@ -11726,8 +11726,10 @@ its reset:
   `vec_push_a(a, ..)`, draws from `a`);
 - an arena made before the push that grows a chunk inside it keeps that chunk in the scope;
 - library state created lazily on its first call (a table, a cache) is the scope's if that first
-  call happens inside one. To allocate something that must outlive the scope from inside it, push
-  `default_alloc()` (the global heap) around that allocation.
+  call happens inside one. The folded sankoch, sandhi, niyama and yantra keep their own such state
+  outside your scope (sankoch, sandhi and yantra since 6.8.1), so `crc32()` or an `https://` request
+  through sandhi may first run inside a step. To allocate something that must outlive the scope from
+  inside it, push `default_alloc()` (the global heap) around that allocation.
 
 `alloc_used()` does not count what a scope served (`alloc_scope_used()` does); it counts the
 scope allocator's own chunks. `poison_alloc`'s blocks always come from the global heap (they stay
