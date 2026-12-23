@@ -2112,6 +2112,16 @@ fn _istr_gzdx(S, dgv): i64 {
 # The copy-init destination: `nslots` INLINE slots for `noff` (filler slots, sentinel name -1, then
 # the named slot, SLTYPE = the declared type), after the duplicate-name check. Returns the named slot.
 fn _sci_slots(S, noff, pscale, nslots): i64 {
+    var named = _sci_anon(S, noff, pscale, nslots);
+    SLNAME(S, named, noff);
+    return named;
+}
+# ⛔ 6.8.1 (D3, the user's decision, 2026-12-22) — A USE OF THE DECLARED NAME INSIDE ITS OWN INITIALISER READS THE OUTER
+# BINDING. The same block, its last slot left ANONYMOUS: a receive that writes THROUGH the block parses the initialiser
+# after reserving it (`_var_srcv`, `_vrcv_decl`), and names the slot (SLNAME) once that is done. Named at once, `var l:
+# P3 = mk2(l);` passed the new l, whose bytes nothing had written, silently — every other initialiser form reads the
+# outer one. With no outer binding the name is undefined there. CHANGELOG [6.8.1]
+fn _sci_anon(S, noff, pscale, nslots): i64 {
     var existing = FINDLOCAL(S, noff);
     if (existing >= 0) { if (GLDEP(S, existing) == GSDEP(S)) { ERRDUPVAR(S); } }
     # Reserve filler slots (sentinel name -1), then the named slot (SLTYPE = -sid).
@@ -2125,7 +2135,7 @@ fn _sci_slots(S, noff, pscale, nslots): i64 {
         k = k + 1;
     }
     var named = GFLC(S);
-    SLNAME(S, named, noff);
+    SLNAME(S, named, 0 - 1);
     SLDEP(S, named, GSDEP(S));
     SLAGG(S, named, nslots);   # 6.6.5: copy-init allocates the destination INLINE
     # Keep the declared type verbatim: for a struct that is `0 - sid` (== pscale), for a vector

@@ -1,0 +1,218 @@
+# own_initialiser_reads_outer.tcyr — 6.8.1 (D3, the user's decision, 2026-12-22): a use of the declared name inside its
+# own initialiser reads the OUTER binding, whatever the initialiser is.
+# (issues/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md)
+#
+# `var l: P3 = mk2(l);` in an inner block passed the NEW l, whose slot nothing had written: the receives that let a
+# call write straight into the local (a struct result over 8 bytes, a vector result, an inline enum's, a `dyn`'s)
+# reserved AND named it before the call's arguments were read, where a copy, a method, an operator, a literal and an
+# untyped word named it after. The filed `mk2(l)` gave 10 for 11, `idv(l)` 0 for 1, a vector's lane was garbage and a
+# `dyn`'s call crashed; with an outer WORD, `var l: P3 = mk1(l);` was refused as the struct it declares.
+#
+# Each row's inner declaration shadows an outer one (a local, a parameter, a global, a closure's capture) and is
+# checked for the value it took; the outer one is read back after the block. In this directory so the release gate runs
+# it on ecb / ach / cass / pi: the destination path is each backend's (the hidden result pointer, the register pair,
+# the vector registers). The refusals with no outer binding: tests/gates/frontend/own_initialiser_reads_outer.sh.
+# CHANGELOG [6.8.1]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/simd.cyr"
+include "lib/assert.cyr"
+
+struct P3 { x; y; z; }
+struct P2 { x; y; }
+struct Box<T> { v: T; w; k; }
+fn mk2(a: P3): P3 { var r: P3 = P3 { a.x + 10, a.y, a.z }; return r; }
+fn mkp(a: *P3): P3 { var r: P3 = P3 { a.x + 10, a.y, a.z }; return r; }
+fn mk1(a: i64): P3 { var r: P3 = P3 { a, a + 1, a + 2 }; return r; }
+fn m2(a: P2): P2 { var r: P2 = P2 { a.x + 10, a.y }; return r; }
+fn m21(a: i64): P2 { var r: P2 = P2 { a, a + 1 }; return r; }
+fn idv<U>(u: U): U { return u; }
+fn bx<T>(b: Box<T>): Box<T> { var r: Box<T> = Box<T> { b.v, b.w + 10, b.k }; return r; }
+#inline
+fn imk2(a: P3): P3 { var r: P3 = P3 { a.x + 10, a.y, a.z }; return r; }
+#inline
+fn im2(a: P2): P2 { var r: P2 = P2 { a.x + 10, a.y }; return r; }
+fn P3_add(a: P3, b: P3): P3 { var r: P3 = P3 { a.x + b.x, a.y + b.y, a.z + b.z }; return r; }
+impl P3 { fn dup(self): P3 { var r: P3 = P3 { self.x + 10, self.y, self.z }; return r; } }
+fn d3(p: *P3): i64 { return (p.x * 10 + p.y) * 10 + p.z; }
+
+# ── over 16 bytes (the hidden result pointer) ──
+fn s_typed(c): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    var r = 0;
+    if (c) { var l: P3 = mk2(l); r = d3(&l); l.x = 9; }
+    return r * 1000 + d3(&l);
+}
+fn s_untyped(c): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    var r = 0;
+    if (c) { var l = mk2(l); r = d3(&l); l.x = 9; }
+    return r * 1000 + d3(&l);
+}
+fn s_generic(c): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    var r = 0;
+    if (c) { var l: P3 = idv(l); r = d3(&l); l.x = 9; }
+    return r * 1000 + d3(&l);
+}
+fn s_instance(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = idv<P3>(l); return d3(&l); } return 0; }
+fn s_inline(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = imk2(l); return d3(&l); } return 0; }
+fn s_nested(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = mk2(mk2(l)); return d3(&l); } return 0; }
+fn s_named(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = mk2(a: l); return d3(&l); } return 0; }
+fn s_addr(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = mkp(&l); return d3(&l); } return 0; }
+fn s_opd(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = mk2(l + l); return d3(&l); } return 0; }
+fn s_method(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = mk2(l).dup(); return d3(&l); } return 0; }
+fn s_op(c): i64 { var l: P3 = P3 { 1, 2, 3 }; if (c) { var l: P3 = mk2(l) + l; return d3(&l); } return 0; }
+fn s_fields(c): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    if (c) { var l: P3 = mk1(l.x + l.y + l.z); return d3(&l); }
+    return 0;
+}
+fn s_word(c): i64 { var l = 5; var r = 0; if (c) { var l: P3 = mk1(l); r = d3(&l); } return r * 10 + l; }
+fn s_box(c): i64 {
+    var l: Box<i64> = Box<i64> { 1, 2, 3 };
+    if (c) { var l: Box<i64> = bx<i64>(l); return l.v * 100 + l.w * 10 + l.k; }
+    return 0;
+}
+
+# ── 9-16 bytes (two registers) ──
+fn p_typed(c): i64 {
+    var l: P2 = P2 { 1, 2 };
+    var r = 0;
+    if (c) { var l: P2 = m2(l); r = l.x * 10 + l.y; l.x = 9; }
+    return r * 100 + l.x * 10 + l.y;
+}
+fn p_untyped(c): i64 { var l: P2 = P2 { 1, 2 }; if (c) { var l = m2(l); return l.x * 10 + l.y; } return 0; }
+fn p_generic(c): i64 { var l: P2 = P2 { 1, 2 }; if (c) { var l: P2 = idv(l); return l.x * 10 + l.y; } return 0; }
+fn p_inline(c): i64 { var l: P2 = P2 { 1, 2 }; if (c) { var l: P2 = im2(l); return l.x * 10 + l.y; } return 0; }
+fn p_word(c): i64 { var l = 5; if (c) { var l: P2 = m21(l); return l.x * 10 + l.y; } return 0; }
+
+# ── what the outer binding can be, and where the declaration can stand ──
+var GP: P3 = P3 { 1, 2, 3 };
+fn o_global(): i64 { var GP: P3 = mk2(GP); return d3(&GP); }
+fn o_param(l: P3, c): i64 { var r = 0; if (c) { var l: P3 = mk2(l); r = d3(&l); } return r * 1000 + d3(&l); }
+fn o_capture(): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    var g = |k| { var l: P3 = mk2(l); return d3(&l) + k; };
+    return callptr(g, 0);
+}
+fn o_capword(): i64 { var l = 5; var g = |k| { var l: P3 = mk1(l); return d3(&l) + k; }; return callptr(g, 0); }
+fn o_closure_arg(c): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    if (c) { var l: P3 = mk1(callptr(|k| k + l.x, 1)); return d3(&l); }
+    return 0;
+}
+fn o_for(): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    var s = 0;
+    for (var l: P3 = mk2(l); l.x < 14; l.x = l.x + 1) { s = s * 100 + l.x; }
+    return s * 1000 + d3(&l);
+}
+# every pass reads the outer l, never the last pass's
+fn o_loop(): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    var s = 0;
+    var i = 0;
+    while (i < 3) { var l: P3 = mk2(l); s = s * 100 + l.x; l.x = 50; i = i + 1; }
+    return s;
+}
+fn o_twice(c): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    if (c) { var l: P3 = mk2(l); if (c) { var l: P3 = mk2(l); return d3(&l); } }
+    return 0;
+}
+# the declared name is the callee's: the call names the fn, as the untyped `var ad = ad(l);` does
+fn o_callee(): i64 { var l: P3 = P3 { 1, 2, 3 }; var mk2: P3 = mk2(l); return d3(&mk2); }
+
+# ── a vector result, an inline enum's, a `dyn`'s ──
+fn vadd(a: f64v2): f64v2 { var r: f64v2; store64(&r, load64(&a) + 10); store64(&r + 8, load64(&a + 8)); return r; }
+fn vmk(a: i64): f64v2 { var r: f64v2; store64(&r, a); store64(&r + 8, a + 1); return r; }
+fn vadd4(a: f64v4): f64v4 { var r: f64v4 = a; store64(&r + 24, load64(&a + 24) + 10); return r; }
+fn vl(p): i64 { return load64(p) * 10 + load64(p + 8); }
+fn v_typed(c): i64 {
+    var v: f64v2 = vmk(1);
+    var r = 0;
+    if (c) { var v: f64v2 = vadd(v); r = vl(&v); store64(&v, 7); }
+    return r * 100 + vl(&v);
+}
+fn v_untyped(c): i64 { var v: f64v2 = vmk(1); if (c) { var v = vadd(v); return vl(&v); } return 0; }
+fn v_wrapped(c): i64 { var v: f64v2 = vmk(1); if (c) { var v: f64v2 = (vadd(v)); return vl(&v); } return 0; }
+fn v_ptr(c): i64 { var v: f64v2 = vmk(1); if (c) { var v: f64v2 = callptr(&vadd, v); return vl(&v); } return 0; }
+fn v_word(c): i64 { var v = 5; if (c) { var v: f64v2 = vmk(v); return vl(&v); } return 0; }
+fn v_deref(c): i64 {
+    var v: f64v2 = vmk(1);
+    var p: *f64v2 = &v;
+    if (c) { var p: f64v2 = *p; return vl(&p); }
+    return 0;
+}
+fn v_wide(c): i64 {
+    var v: f64v4;
+    store64(&v, 1);
+    store64(&v + 8, 0);
+    store64(&v + 16, 0);
+    store64(&v + 24, 2);
+    if (c) { var v: f64v4 = vadd4(v); return load64(&v) * 100 + load64(&v + 24); }
+    return 0;
+}
+
+enum E: union { A(); B(P3); C(i64); }
+fn eid(e: E): E { return e; }
+fn emk(n: i64): E { var r: E = C(n + 10); return r; }
+fn ev(e: E): i64 { match (e) { E.C(n) => { return n; } _ => { return 99; } } }
+fn e_call(c): i64 { var e: E = C(2); if (c) { var e: E = eid(e); return ev(e); } return 0; }
+fn e_word(c): i64 { var e = 5; if (c) { var e: E = emk(e); return ev(e); } return 0; }
+fn e_ctor(c): i64 { var e = 5; if (c) { var e: E = C(e); return ev(e); } return 0; }
+
+struct Sq { s; t; u; }
+trait Sh { fn area(self): i64; }
+impl Sh for Sq { fn area(self): i64 { return self.s; } }
+fn did(d: dyn Sh): dyn Sh { return d; }
+fn d_call(c): i64 {
+    var q: Sq = Sq { 7, 8, 9 };
+    var d: dyn Sh = &q;
+    if (c) { var d: dyn Sh = did(d); return d.area(); }
+    return 0;
+}
+
+alloc_init();
+assert_eq(s_typed(1), 1123123, "24 B: var l: P3 = mk2(l); reads the outer l (the filed repro) and leaves it");
+assert_eq(s_untyped(1), 1123123, "24 B: var l = mk2(l);");
+assert_eq(s_generic(1), 123123, "24 B: var l: P3 = idv(l); a generic");
+assert_eq(s_instance(1), 123, "24 B: idv<P3>(l), an explicit instance");
+assert_eq(s_inline(1), 1123, "24 B: an #inline callee");
+assert_eq(s_nested(1), 2123, "24 B: mk2(mk2(l))");
+assert_eq(s_named(1), 1123, "24 B: a named argument, mk2(a: l)");
+assert_eq(s_addr(1), 1123, "24 B: mkp(&l), the outer l's address");
+assert_eq(s_opd(1), 1246, "24 B: mk2(l + l)");
+assert_eq(s_method(1), 2123, "24 B: mk2(l).dup()");
+assert_eq(s_op(1), 1246, "24 B: mk2(l) + l");
+assert_eq(s_fields(1), 678, "24 B: mk1(l.x + l.y + l.z)");
+assert_eq(s_word(1), 5675, "24 B: an outer word, var l: P3 = mk1(l);");
+assert_eq(s_box(1), 223, "24 B: a generic struct's, bx<i64>(l)");
+assert_eq(p_typed(1), 11212, "16 B: var l: P2 = m2(l); reads the outer l and leaves it");
+assert_eq(p_untyped(1), 112, "16 B: var l = m2(l);");
+assert_eq(p_generic(1), 12, "16 B: idv(l)");
+assert_eq(p_inline(1), 112, "16 B: an #inline callee");
+assert_eq(p_word(1), 56, "16 B: an outer word");
+assert_eq(o_global(), 1123, "a global of the name");
+assert_eq(o_param(GP, 1), 1123123, "a by-value parameter of the name");
+assert_eq(o_capture(), 1123, "a closure's captured struct of the name");
+assert_eq(o_capword(), 567, "a closure's captured word of the name");
+assert_eq(o_closure_arg(1), 234, "a closure literal among the call's arguments captures the outer one");
+assert_eq(o_for(), 111213123, "a for header's declaration");
+assert_eq(o_loop(), 111111, "in a loop, every pass reads the outer one");
+assert_eq(o_twice(1), 2123, "a redeclaration inside a redeclaration reads the nearest");
+assert_eq(o_callee(), 1123, "a local named as the fn it is initialised by");
+assert_eq(v_typed(1), 11212, "f64v2: var v: f64v2 = vadd(v); reads the outer v and leaves it");
+assert_eq(v_untyped(1), 112, "f64v2: var v = vadd(v);");
+assert_eq(v_wrapped(1), 112, "f64v2: (vadd(v))");
+assert_eq(v_ptr(1), 112, "f64v2: callptr(&vadd, v)");
+assert_eq(v_word(1), 56, "f64v2: an outer word");
+assert_eq(v_deref(1), 12, "f64v2: var p: f64v2 = *p; p the outer pointer");
+assert_eq(v_wide(1), 112, "f64v4: vadd4(v)");
+assert_eq(e_call(1), 2, "an inline enum's call, eid(e)");
+assert_eq(e_word(1), 15, "an inline enum's call on an outer word");
+assert_eq(e_ctor(1), 5, "an inline enum's constructor, C(e)");
+assert_eq(d_call(1), 7, "a dyn's call, did(d)");
+var r = assert_summary();

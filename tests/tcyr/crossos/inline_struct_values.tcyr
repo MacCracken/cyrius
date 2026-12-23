@@ -642,25 +642,41 @@ fn inplace(): i64 {
     d.a = 1; d.b = 2; d.c = 3;
     d = ip_d3(d, e);
     assert_eq(sum3(d), 0 - 91827, "in place: the destination is the first argument");
-    # a declaration in a loop reads the previous pass's struct as its argument (a3: today's value kept)
+    # 6.8.1 (D3): a declaration in a loop reads the dd AROUND it on every pass (it read its own slot, the last pass's)
+    var dd: I3; dd.a = 3; dd.b = 1; dd.c = 2;
     var s = 0;
     var i = 0;
     while (i < 4) {
         var dd: I3 = ip_rot(e, dd);
-        if (i == 0) { dd.a = 3; dd.b = 1; dd.c = 2; }
         s = s * 7 + dd.a + dd.b * 2 + dd.c * 3;
+        dd.a = 0;
         i = i + 1;
     }
     var s2 = 0;
     i = 0;
     while (i < 4) {
-        var de: I3 = np_rot(e, de);
-        if (i == 0) { de.a = 3; de.b = 1; de.c = 2; }
-        s2 = s2 * 7 + de.a + de.b * 2 + de.c * 3;
+        var dd: I3 = np_rot(e, dd);
+        s2 = s2 * 7 + dd.a + dd.b * 2 + dd.c * 3;
+        dd.a = 0;
         i = i + 1;
     }
     assert_eq(s, s2, "in place: `var d: I3 = rot(e, d);` in a loop (twin)");
-    assert_eq(s, 101473, "in place: `var d: I3 = rot(e, d);` in a loop");
+    assert_eq(s, 94400, "in place: `var d: I3 = rot(e, d);` in a loop reads the outer d");
+    # the previous pass's struct, by assignment
+    var dn: I3 = dd;
+    var dm: I3 = dd;
+    s = 0;
+    s2 = 0;
+    i = 0;
+    while (i < 4) {
+        dn = ip_rot(e, dn);
+        dm = np_rot(e, dm);
+        s = s * 7 + dn.a + dn.b * 2 + dn.c * 3;
+        s2 = s2 * 7 + dm.a + dm.b * 2 + dm.c * 3;
+        i = i + 1;
+    }
+    assert_eq(s, s2, "in place: `d = rot(e, d);` in a loop (twin)");
+    assert_eq(s, 1805604, "in place: `d = rot(e, d);` in a loop");
     var f: I3; f.a = 3; f.b = 1; f.c = 2;
     var q: *I3 = &f;
     s = 0;

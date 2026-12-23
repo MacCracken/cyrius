@@ -1208,6 +1208,10 @@ _chk_gate "$ROOT/tests/gates/frontend/closure_field_names_not_captured.sh"
 # right-hand side stay reads (controls with a same-named global); host, cx and aarch64-qemu legs.
 _chk_gate "$ROOT/tests/gates/frontend/closure_declared_names_not_captured.sh"
 
+# 6.8.1: `var l: P3 = mk2(l);` read the new, unwritten l. A use of the declared name inside its own initialiser reads
+# the outer binding, undefined with none (the user's decision D3); x86_64, aarch64-qemu, cx and PE legs.
+_chk_gate "$ROOT/tests/gates/frontend/own_initialiser_reads_outer.sh"
+
 # 6.7.11: inside a closure, `s.len` / `s.ptr` of a captured slice was "undefined variable 's'"
 # while `slice_len(&s)` read the copy. The fields read the captured copy (the user's decision (a),
 # 2026-10-13); a store into it is refused by name; host, cx and aarch64-qemu legs, and an async

@@ -2099,10 +2099,11 @@ fn _vrcv_decl(S, noff, pscale, ann): i64 {
         return 0;
     }
     _vec_desc(S, pscale);
-    var named = _sci_slots(S, noff, pscale, GVEC_NSLOTS(S));
+    var named = _sci_anon(S, noff, pscale, GVEC_NSLOTS(S));   # 6.8.1 (D3): the initialiser reads an outer `noff`
     STI(S, GTI(S) + 1);   # `=`
     if (k == 4) { _vrcv_demit(S, named, pscale, "initialised", noff); }   # 6.7.13 (D34): `*p`
     else { _vrcv_emit(S, named, pscale, k); }
+    SLNAME(S, named, noff);
     _expect_step(S, 5);
     return 1;
 }

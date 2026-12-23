@@ -265,6 +265,25 @@ slots[3] = 7;          # Subscript: an element-typed array, a *T or a slice (see
 x = x + 1;             # Reassignment
 ```
 
+**A `var` in a fn binds its name after its initializer.** A use of the declared name inside its own initializer
+reads the binding around it — an enclosing block's local, a parameter, a global, a closure's capture — whatever the
+initializer is: a word, a copy, a literal, an operator, a method, a call, a destructure's right-hand side.
+
+```
+fn f(c: i64): i64 {
+    var l: P3 = P3 { 1, 2, 3 };
+    if (c) { var l: P3 = mk2(l); return l.x; }    # mk2 is passed the outer l; the return reads the new one
+    return l.x;
+}
+```
+
+With no binding around it the use is refused, *undefined variable 'l'*. A declaration in a loop's body is a new one on
+each pass, so `while (..) { var l: P3 = step(l); .. }` steps the outer `l` every time, never the last pass's: to carry
+a value from pass to pass, declare it before the loop and assign it (`l = step(l);`). (6.8.1, the user's decision D3,
+2026-12-22. Through 6.8.0 one form read the NEW, not yet written variable, silently: a call whose result is written
+straight into it — a struct over 8 bytes, a vector, an inline enum, a `dyn` — typed or not. Pinned by
+`tests/gates/frontend/own_initialiser_reads_outer.sh`.)
+
 ### Type names (6.6.16)
 
 Every place that names a type — a `var` annotation (local or global), `*T`, `[T]` /

@@ -2557,11 +2557,10 @@ syscall(60, main());
 ' one
 done
 # SWAO (6.8.0, met beside a36) — A NAME INSIDE A `var` THAT DECLARES IT AGAIN IS THE ONE AROUND IT, as the parser binds
-# a copy's, a method's, an operator's, a literal's and an untyped initialiser (a typed struct declaration initialised by
-# a free call reads its own new name in the parser: a filed defect, see `_tok_name_decl`): the token scans stopped at
-# the declaration being written, so `var l: P3 = l;` in an inner block, and `var o: P3 = o.s;`, were typed by
-# themselves and l's first word went to the T = i64 instance. RED (the generic halves) with the walk as it was; SWAOK
-# the same at T = P3 and a word's own redeclaration.
+# every initialiser (6.8.1, D3: a free call's too, `var l: P3 = mk2(l);` — own_initialiser_reads_outer.sh): the token
+# scans stopped at the declaration being written, so `var l: P3 = l;` in an inner block, and `var o: P3 = o.s;`, were
+# typed by themselves and l's first word went to the T = i64 instance. RED (the generic halves) with the walk as it was;
+# SWAOK the same at T = P3 and a word's own redeclaration.
 while IFS= read -r e; do swa "SWAO $e" "$e"; done <<'EOF'
 var l: P3 = GL; if (c) { var l: P3 = l; return l; } return 0;
 var l = GL; if (c) { var l = l; return l; } return 0;
@@ -2777,13 +2776,14 @@ syscall(60, main());
 set -f   # the returns hold `*`
 swa "SWAR1 a for-in l first" 'var l: P3 = GL; for l in 0..3 { if (c) { return l; } } return l;' 'T *T **T' "$SWQP"
 swa "SWAR2 a closure's l first" 'var l: P3 = GL; var f = |l| { return l; }; return l;' 'T *T **T' "$SWQP"
-swa "SWAR3 a use in its own initialiser first" 'var l: P3 = mk1(fncall0(|| { var z = 1; return l; })); return l;' 'T *T **T' "$SWQP"
+# (6.8.1, D3: a use inside its own initialiser reads the outer name, so these two have one, a word)
+swa "SWAR3 a use in its own initialiser first" 'var l = 2; if (c) { var l: P3 = mk1(fncall0(|| { var z = 1; return l; })); return l; } return 0;' 'T *T **T' "$SWQP"
 while IFS= read -r e; do swa "SWAR $e" "$e" 'T *T **T' "$SWQP"; done <<'EOF'
 var l: P3 = GL; for l in 0..3 { if (c) { return l; } } var m: P3 = l; return m;
 var l: P3 = GL; for l in 0..3 { if (c) { return l; } } return *(&l);
 var l: P3 = GL; var f = |l| { return l; }; return *(&l);
 var l: P3 = GL; var f = |l| { return l; }; var m = l; return m;
-var l = mk1(fncall0(|| { var z = 1; return l; })); return l;
+var l = 2; if (c) { var l = mk1(fncall0(|| { var z = 1; return l; })); return l; } return 0;
 EOF
 set +f
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
