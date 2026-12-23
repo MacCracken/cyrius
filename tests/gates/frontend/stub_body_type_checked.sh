@@ -56,6 +56,7 @@
 # mutant: M-GK26 src/frontend/parse/fn/stub_copy.cyr _gk_dstr "{ _gk_many(S, b, x + 1); }" => "{ _gk_num(b, 0, x + 1); }" -> "V5 "
 # mutant: M-GK27 src/frontend/parse/fn/stub_copy.cyr _gk_match "        en = _gk_menum(S, _gk_i + 1);" => "" -> "V6 "
 # mutant: M-GK28 src/frontend/parse/fn/stub_copy.cyr _gk_arm "if (r == 2) { _gk_num(b, 0, i); } else { _gk_cat(b, d); }" => "_gk_cat(b, d);" -> "V6 "
+# mutant: M-GK30 src/frontend/parse/fn/stub_copy.cyr _gk_for "if (k == 2) { _gk_put(d, 2, _gk_nm(S, 0), i + 3); }" => "if (k == 2) { _gk_num(d, 0, i + 3); }" -> "V7 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -209,6 +210,8 @@ fn Bx_g<U>(self: Bx<U>, k: i64): U { return self.v; }
 fn idv<U>(x: U): U { return x; }
 fn rr(n): i64 { if (n == 1) { return N(1); } return K(n); }
 fn sh(s: Sh): i64 { return 1; }
+fn vec_len(v): i64 { return 0; }
+fn vec_get(v, i): i64 { return 0; }
 var GA: i64[4] = { 1, 2, 3, 4 };
 const KK = 9;
 "
@@ -236,6 +239,7 @@ tt TT5 'match x.e { Sh.Sq(c) => { c.nope = 1; } Ci(d) => { d = GL; } }'
 tt TT6 'match (x.e) { Sq(c, d) => { n = c.x; } Zz(d) => { two(d); } Ci() => { n = 1; } }'
 tt TT7 'match x.a { two(1) => { n = 1; } _ => { continue; } }'
 tt TT8 'match n { x.a + two(1) => { two(1); } _ => { zz = 2; } }'
+tt TT9 'for v in x.o { var v = 1; var v = 2; n = GL; } for v in x.o { v = GL; two(v); if (n) { continue; } }'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -519,7 +523,7 @@ ok V1 "statements over a T" "${VH}fn g<T: Show>(x: T, p: *T, b: Bx<T>, q: *Bx<T>
     if (x) { n = 1; } elif (x.a > 3 && n < 4) { n = 2; } else { n = 3; }
     while (x.a < n || !x.ok) { n -= 1; if (n < 0) { break; } continue; }
     for (var i: i64 = 0; i < x.n; i += x.step) { n += x.a[i]; }
-    for v in x { n += v.a; } for v in x.a..x.b { n += v; }
+    for v in x { n += v; } for v in x.a..x.b { n += v; }
     switch (x.k) { case 1: n = 1; default: n = 3; }
     match x { Ci(c) => { n = c; } _ => { n = 1; } }
     var l: P3 = P3 { x.a, 2, 3 }; var f: F = F { u: x.f, w: x.b, n: x, s: x.s };
@@ -554,6 +558,9 @@ ok V6 "a variant, qualified or not, in a match over a T's value binds its payloa
 fn a2<T>(x: T): i64 { match x { Sq(c) => { c.x = 1; return c.y; } Ci => { return 1; } } match x.e { Sq(_) => { return 2; } _ => { } } return x.a; }
 fn a3<T>(x: T, n): i64 { match x.a { 1 => { n = 2; } two(x.b, 1) => { n = 3; } x.b => { n = 4; } P3_x => { n = 5; } _ => { while (n) { break; } break; } } match x.e.tag { Ci => { n = 1; } Sq => { n = 2; } } return n; }
 var P3_x = 5;
+$MN" 3
+
+ok V7 "a walk of a T's vec whose body declares its variable's name again" "${VH}fn a1<T>(x: T, n): i64 { for v in x.o { var v = 1; n = v; } for v in x.o { var v = v; n = v; if (n) { continue; } break; } return n; }
 $MN" 3
 
 echo "=== L: nothing of the check is left ==="

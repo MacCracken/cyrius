@@ -1034,7 +1034,7 @@ fn _gk_clos(S, b): i64 {
     var nl = _gk_nolit;
     _gk_cl = 1;
     _gk_nolit = 0;
-    if (_gk_t(S, i) == 13) { _gk_block(S, b, 0, 0); }
+    if (_gk_t(S, i) == 13) { _gk_block(S, b, 0); }
     else {
         var pr = _gk_pre;
         _gk_pre = _gk_buf();
@@ -1170,15 +1170,14 @@ fn _gk_hdr(S, b, t, v): i64 {
     _gk_i = _gk_i + 1;
     return 0;
 }
-# `{ .. }`, its own scope; `d`'s tokens, when there are any, and the binding `nm` (a loop's or an arm's variable of T, 0:
-# none) written right after the `{`.
-fn _gk_block(S, b, d, nm): i64 {
+# `{ .. }`, its own scope; `d`'s tokens, when there are any, written right after the `{`.
+fn _gk_block(S, b, d): i64 {
     if (_gk_t(S, _gk_i) != 13) { _gk_bad = 1; return 0; }
     var mk = vec_len(_gk_env);
     var at = _gk_i;
     _gk_tok(S, b, at);
     _gk_i = at + 1;
-    if (nm != 0) { _gk_dcl0(S, b, nm); }
+
     if (d != 0) { _gk_cat(b, d); }
     _gk_stmts(S, b);
     if (_gk_t(S, _gk_i) == 14) { _gk_tok(S, b, _gk_i); _gk_i = _gk_i + 1; }
@@ -1291,14 +1290,14 @@ fn _gk_stmt1(S, b): i64 {
     var i = _gk_i;
     var t = _gk_t(S, i);
     if (t == 3) { return _gk_var(S, b); }
-    if (t == 13) { return _gk_block(S, b, 0, 0); }
+    if (t == 13) { return _gk_block(S, b, 0); }
     if (t == 15) { return _gk_if(S, b); }
     if (t == 33) { return _gk_ret(S, b); }
     if (t == 16) {
         _gk_tok(S, b, i);
         _gk_i = i + 1;
         _gk_hdr(S, b, 169, 0);
-        return _gk_block(S, b, 0, 0);
+        return _gk_block(S, b, 0);
     }
     if (t == 55) { return _gk_for(S, b); }
     if (t == 57) { return _gk_sw(S, b); }
@@ -1306,7 +1305,7 @@ fn _gk_stmt1(S, b): i64 {
     if (t == 172) {   # do { .. } while (c);
         _gk_tok(S, b, i);
         _gk_i = i + 1;
-        _gk_block(S, b, 0, 0);
+        _gk_block(S, b, 0);
         if (_gk_t(S, _gk_i) != 16) { _gk_bad = 1; return 0; }
         _gk_tok(S, b, _gk_i);
         _gk_i = _gk_i + 1;
@@ -1316,7 +1315,7 @@ fn _gk_stmt1(S, b): i64 {
     if (t == 106 || t == 123 || _TOK_IS_LOOP(S, i) == 1) {   # defer, @unsafe, loop
         _gk_tok(S, b, i);
         _gk_i = i + 1;
-        return _gk_block(S, b, 0, 0);
+        return _gk_block(S, b, 0);
     }
     if (t == 168) { return _gk_const(S, b); }
     if (t == 108) {   # secret var
@@ -1357,7 +1356,7 @@ fn _gk_if(S, b): i64 {
         _gk_i = _gk_i + 1;
         if (t != 23) { _gk_hdr(S, b, 169, 0); }
         if (_gk_bad == 1) { return 0; }
-        _gk_block(S, b, 0, 0);
+        _gk_block(S, b, 0);
         if (_gk_bad == 1) { return 0; }
         if (t == 23) { return 0; }
         t = _gk_t(S, _gk_i);
@@ -1655,11 +1654,11 @@ fn _gk_for(S, b): i64 {
         _gk_nolit = 0;
         if (_gk_t(S, _gk_i) != 13) { _gk_bad = 1; }
         if (_gk_bad == 1) { return 0; }
-        if (k == 2) { return _gk_once(S, b, i, i + 1); }
         _gk_toks(S, b, i, i + 3);
+        if (k == 2) { _gk_put(d, 2, _gk_nm(S, 0), i + 3); }   # a walk of a T's vec: its variable is a word whatever T is
         _gk_cat(b, d);
         _gk_add(TOKVAL(S, i + 1), 0, 0);
-        _gk_block(S, b, 0, 0);
+        _gk_block(S, b, 0);
         vec_truncate(_gk_env, mk);
         return 0;
     }
@@ -1687,7 +1686,7 @@ fn _gk_for(S, b): i64 {
     if (_gk_bad == 1) { return 0; }
     _gk_tok(S, b, he);
     _gk_i = he + 1;
-    _gk_block(S, b, h, 0);
+    _gk_block(S, b, h);
     vec_truncate(_gk_env, mk);
     return 0;
 }
@@ -1697,15 +1696,7 @@ fn _gk_nop(S, b, at): i64 {
     _gk_put(b, 4, 0, at);
     return _gk_num(b, 0, at);
 }
-# The block at the token read as a loop of its own (`break` and `continue` mean what they did), the name at token nt a
-# value of T in it (0: none): `while (true) { var v = 0; .. }`.
-fn _gk_once(S, b, at, nt): i64 {
-    _gk_put(b, 16, 0, at);
-    _gk_put(b, 10, 0, at);
-    _gk_true(b, at);
-    _gk_put(b, 11, 0, at);
-    return _gk_block(S, b, 0, nt);
-}
+
 fn _gk_sw(S, b): i64 {
     var i = _gk_i;
     var mk = vec_len(_gk_env);
@@ -1792,7 +1783,7 @@ fn _gk_arm(S, b): i64 {
     _gk_toks(S, b, i, e);
     if (nt != 0) { _gk_add(TOKVAL(S, nt), 0, 0); }
     _gk_i = e;
-    _gk_block(S, b, 0, 0);
+    _gk_block(S, b, 0);
     vec_truncate(_gk_env, mk);
     return 0;
 }
