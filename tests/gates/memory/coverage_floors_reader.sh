@@ -34,6 +34,7 @@
 # mutant: rc_dropped tests/gates/memory/coverage_floors.inc _cf_judge "if [ \"${CF_RC:-1}\" != 0 ]; then" => "if false; then" -> "V9 a report that failed"
 # mutant: fold_counted tests/gates/memory/coverage_floors.inc _cf_measure "if (m in F) next" => "" -> "T1 the figures"
 # mutant: suffix_is_peer tests/gates/memory/coverage_floors.inc _cf_measure "if (target(m) != \"\" && N[m] == 0) { peer" => "if (target(m) != \"\") { peer" -> "T1 the figures"
+# mutant: riscv64_is_core tests/gates/memory/coverage_floors.inc _cf_measure "            if (p ~ /_riscv64_linux\\.cyr$/) return \"riscv64\"\n" => "" -> "T1 the figures"
 # mutant: base_name tests/gates/memory/coverage_floors.inc _cf_measure "if (b in P) print \"twice \" b" => "" -> "V8 two files of one base name"
 # mutant: windows_arm tests/gates/memory/coverage_floors.inc _cf_arms "\"CYRIUS_TARGET_CX\"" => "\"CYRIUS_TARGET_WIN\"" -> "T1 the figures"
 # Under scripts/stub-sweep.sh's stubs the CLI does not build: RED.
@@ -58,7 +59,7 @@ mkdir -p "$FX/lib" "$FX/docs"
 printf '| Lib | Folded at |\n|---|---|\n| `lib/fold.cyr` | v1 |\n' > "$FX/docs/ecosystem.md"
 printf 'fn f_one(): i64 { return 1; }\n' > "$FX/lib/fold.cyr"
 printf 'fn a_one(): i64 { return 1; }\nfn a_two(): i64 { return 2; }\nfn a_three(): i64 { return 3; }\nfn _a_own(): i64 { return 4; }\n' > "$FX/lib/a.cyr"
-for f in p p_macos p_agnos; do printf 'fn open_it(): i64 { return 1; }\nfn close_it(): i64 { return 2; }\n' > "$FX/lib/$f.cyr"; done
+for f in p p_macos p_agnos p_riscv64_linux; do printf 'fn open_it(): i64 { return 1; }\nfn close_it(): i64 { return 2; }\n' > "$FX/lib/$f.cyr"; done
 printf 'fn q_only(): i64 { return 1; }\n' > "$FX/lib/q_win.cyr"
 cat > "$FX/lib/arm.cyr" <<'CYR'
 #ifdef CYRIUS_TARGET_LINUX
@@ -118,6 +119,7 @@ miss lib/arm.cyr lock
 miss lib/arm.cyr win_only
 peer lib/p_agnos.cyr 2 agnos
 peer lib/p_macos.cyr 2 macOS
+peer lib/p_riscv64_linux.cyr 2 riscv64
 TAB
 if [ "$CF_RC" = 0 ] && cmp -s "$W/want" "$W/base/table"; then ok "T1 the figures"
 else bad "T1 the figures: rc $CF_RC; $(diff "$W/want" "$W/base/table" | grep '^[<>]' | tr '\n' ';') $(head -1 "$W/base/err")"; fi

@@ -54,6 +54,7 @@ CFEOF
             if (p ~ /_macos\.cyr$/) return "macOS"
             if (p ~ /_(win|windows)\.cyr$/) return "Windows"
             if (p ~ /_aarch64_linux\.cyr$/) return "aarch64"
+            if (p ~ /_riscv64_linux\.cyr$/) return "riscv64"
             return ""
         }
         BEGIN {
