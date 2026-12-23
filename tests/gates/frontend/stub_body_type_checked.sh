@@ -61,6 +61,8 @@
 # mutant: M-GK32 src/frontend/parse/fn/stub_copy.cyr _gk_const "    var k = _gk_ck(S, x + 1, e);" => "    var k = _gk_uses(S, x + 1, e);" -> "TT10 "
 # mutant: M-GK33 src/frontend/parse/fn/stub_copy.cyr _gk_const "{ _gk_cnames(S, x + 1, e); _gk_num(b, 1, x); }" => "{ _gk_num(b, 1, x); }" -> "TT11 "
 # mutant: M-GK34 src/frontend/parse/fn/stub_copy.cyr _gk_asg "if (k == 2 && o == i + 1) {" => "if (1 == 0) {" -> "TT12 "
+# mutant: M-GK35 src/frontend/parse/fn/stub_copy.cyr _gk_stmt1 "    if (t == 107) { return _gk_asrt(S, b); }" => "" -> "TT13 "
+# mutant: M-GK36 src/frontend/parse/fn/stub_copy.cyr _gk_asrt "    _gk_num(b, 1, x - 1);" => "    _gk_toks(S, b, i + 1, x);" -> "V10 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -248,6 +250,21 @@ tt TT9 'for v in x.o { var v = 1; var v = 2; n = GL; } for v in x.o { v = GL; tw
 tt TT10 'const K = x.a; const M = n + x.a;'
 tt TT11 'const K = sizeof(@T) + zz; const M = sizeof(@T) + GL; const O = offsetof(@T, a) + offsetof(P3, nope);'
 tt TT12 'const K = sizeof(@T); K = 5; const K = 2; const M = K + zz; const O = if (sizeof(@T) == 8) { 1 } else { GL };'
+tt TT13 '#assert sizeof(P3) == 23, "no"
+n = x.a + two(1);
+#assert sizeof(P3) == 24
+if (x.a) { two(1); }
+two(2);
+#assert x.a == 1
+x.a = two(1);
+if (x.a) { #assert 1 == 2 }
+n = GL;'
+tt TT14 '#assert sizeof(@T) == zz
+x.a = two(1);
+#assert sizeof(@T) > 0 && 1 == 1 + Col.ZZ, "m"
+two(1);
+#assert sizeof(P3) == 24 junk
+x.a = two(1);'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -592,6 +609,16 @@ $MN" 3
 ok V9 "a const whose value follows T" "${VH}fn a1<T>(x: T, n: i64): i64 {
     const Q = sizeof(T); var a: i64[Q]; a[0] = Q; const R = Q * 2 + offsetof(T, a); n = R;
     const O = if (sizeof(T) == 8) { 1 } else { 2 }; const D = 100 / (sizeof(T) - 8); n = O + D;
+    return n;
+}
+$MN" 3
+ok V10 "an #assert without a ';', and one of a size that follows T" "${VH}fn a1<T>(x: T, n: i64): i64 {
+#assert sizeof(T) == 3, \"m\"
+    x.a = 1;
+    #assert sizeof(P3) == 24
+    if (x.a) { n = 1; }
+    #assert 100 / (sizeof(T) - 8) > 1 \"m\"
+    #assert offsetof(T, a) == 0; x.b = 2;
     return n;
 }
 $MN" 3

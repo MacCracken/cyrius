@@ -1332,7 +1332,8 @@ fn _gk_stmt1(S, b): i64 {
         if (_gk_t(S, e) == 5) { if (t == 48) { _gk_semi(S, b); } }
         return 0;
     }
-    if (t == 51 || t == 52 || t == 107 || t == 110 || t == 111) {   # break, continue, #assert, #pe_import, stack var
+    if (t == 107) { return _gk_asrt(S, b); }
+    if (t == 51 || t == 52 || t == 110 || t == 111) {   # break, continue, #pe_import, stack var
         while (_gk_t(S, _gk_i) != 5) {
             if (_gk_t(S, _gk_i) == 12 || _gk_t(S, _gk_i) == 14) { _gk_bad = 1; return 0; }
             _gk_i = _gk_i + 1;
@@ -1669,6 +1670,25 @@ fn _gk_cnames(S, a, e): i64 {
     }
     _gk_put(_gk_pre, 11, 0, e);
     return _gk_put(_gk_pre, 5, 0, e);
+}
+# `#assert E[, "m"]`, to its `;`, or its line's end when it has none (`_assert_tail`).
+fn _gk_asrt(S, b): i64 {
+    var i = _gk_i;
+    var x = _ce_extent(S, i + 1);
+    var sv = GTI(S);
+    var im = _asrt_impl;
+    _asrt_impl = 1;   # in a body
+    STI(S, i);
+    _tl_assert(S, 0);
+    _gk_i = GTI(S);
+    STI(S, sv);
+    _asrt_impl = im;
+    if (_gk_i > _gk_e || x > _gk_i) { _gk_bad = 1; return 0; }
+    if (_gk_ck(S, i, x) != 1) { return _gk_toks(S, b, i, _gk_i); }
+    _gk_cnames(S, i + 1, x);
+    _gk_tok(S, b, i);
+    _gk_num(b, 1, x - 1);
+    return _gk_toks(S, b, x, _gk_i);
 }
 # `for v in E {`, `for v in a..b {`, `for (init; cond; step) {`.
 fn _gk_for(S, b): i64 {
