@@ -12,7 +12,7 @@ ids only CVE Numbering Authorities assign. cyrius is not one and requests none. 
 own finds and repairs**, kept in good form; nothing here was reported through a public forum, so nothing needs a
 public write-up. The detail of each entry lives in the audit file named below (`docs/audit/`), under its new id.
 
-**Next id: `CYRIUS-2026-0061`.**
+**Next id: `CYRIUS-2026-0062`.**
 
 ## The 2026-10-08 withdrawal and renumbering
 
