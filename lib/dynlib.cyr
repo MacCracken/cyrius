@@ -101,6 +101,8 @@ enum ElfDyn {
     DT_GNU_HASH = 0x6FFFFEF5;  # GNU hash table
     DT_INIT_ARRAY   = 25;      # Init function array address
     DT_INIT_ARRAYSZ = 27;      # Init function array size
+    DT_RELRSZ   = 35;          # Size of .relr.dyn
+    DT_RELR     = 36;          # Address of .relr.dyn (packed relative relocations)
 }
 
 # Relocation types (x86_64)
@@ -238,9 +240,10 @@ fn _phdr_memsz(p) : i64 { return load64(p + 40); }
 #   +24: gnuhash_vaddr   +32: rela_vaddr     +40: rela_size
 #   +48: jmprel_vaddr    +56: jmprel_size    +64: init_vaddr
 #   +72: init_array_vaddr +80: init_array_size
+#   +88: relr_vaddr      +96: relr_size
 # 6.8.1: it was a 160-byte heap block every open left behind, with room for 8 DT_NEEDED;
 # _dynlib_open_needed reads those from the section. CHANGELOG [6.8.1]
-const _DYNLIB_DINFO = 88;
+const _DYNLIB_DINFO = 104;
 fn _parse_dynamic(result, base, dyn_offset, dyn_size): i64 {
     memset(result, 0, _DYNLIB_DINFO);
     var pos = base + dyn_offset;
@@ -262,6 +265,8 @@ fn _parse_dynamic(result, base, dyn_offset, dyn_size): i64 {
         elif (d_tag == DT_INIT)     { store64(result + 64, d_val); }
         elif (d_tag == DT_INIT_ARRAY)   { store64(result + 72, d_val); }
         elif (d_tag == DT_INIT_ARRAYSZ) { store64(result + 80, d_val); }
+        elif (d_tag == DT_RELR)     { store64(result + 88, d_val); }
+        elif (d_tag == DT_RELRSZ)   { store64(result + 96, d_val); }
 
         pos = pos + DYN_SIZE;
     }
@@ -513,6 +518,39 @@ fn _dynlib_find_path(name, buf, bufsz): i64 {
 # ================================================================
 # Relocation processing
 # ================================================================
+
+# Add the load bias to the word at offset `at` of the library mapped at `bias`, `span` bytes long.
+fn _dynlib_rebase(bias, span, at): i64 {
+    if (at + 8 <= span) { store64(bias + at, load64(bias + at) + bias); }
+    return 0;
+}
+
+# Process RELR relocations: the packed form of RELATIVE, which a library linked with
+# -z pack-relative-relocs has (glibc's own since 2.36, and most of Arch Linux). An even entry is the
+# offset of one word to rebase; an odd one is a bitmap of the 63 words after the last entry's.
+# 6.8.1: the table was not read, so each address such a library keeps in its data — tables of
+# functions, tables of strings, its list of initialisers — stayed an offset from 0: libz's zError()
+# answered 0x131cb, and dynlib_init ran no initialiser. CHANGELOG [6.8.1]
+fn _dynlib_process_relr(bias, span, relr, relr_size): i64 {
+    var at = 0;
+    var i = 0;
+    while (i + 8 <= relr_size) {
+        var e = load64(relr + i);
+        if ((e & 1) == 0) {
+            _dynlib_rebase(bias, span, e);
+            at = e + 8;
+        } else {
+            var k = 0;
+            while (k < 63) {
+                if (((e >> (k + 1)) & 1) == 1) { _dynlib_rebase(bias, span, at + k * 8); }
+                k = k + 1;
+            }
+            at = at + 504;
+        }
+        i = i + 8;
+    }
+    return 0;
+}
 
 # Process RELA relocations for a loaded library.
 # Phase 1: RELATIVE (no symbol lookup, just base adjustment)
@@ -941,7 +979,10 @@ fn dynlib_open(path): i64 {
 
     _dynlib_open_needed(bias + dyn_offset, dyn_size, dynstr, strtab_size);
 
-    # Process relocations (RELA + JMPREL)
+    # Process relocations (RELR + RELA + JMPREL)
+    if (load64(dinfo + 88) != 0) {
+        _dynlib_process_relr(bias, span, bias + load64(dinfo + 88), load64(dinfo + 96));
+    }
     var rela_vaddr = load64(dinfo + 32);
     var rela_size  = load64(dinfo + 40);
     if (rela_vaddr != 0 && rela_size != 0) {
