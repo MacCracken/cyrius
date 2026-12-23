@@ -32,7 +32,7 @@ var _gk_s0 = 0;
 var _gk_ft = 0;      # the fn's `fn`
 var _gk_cln = 0;     # those with no part of T, copied whole
 var _gk_mal = 0;     # ... and those of its malformed ones: the syntax read says what is wrong with them
-
+var _gk_ift = 0;     # the `if` of each if value with a branch of T's beside another (`_gk_ifx`)
 var _gk_uid = 0;     # the statements written so far (`_gk_unit`)
 var _gk_nms = 0;     # the names `$`, `$1`, `$2` .. (offsets), made at the first use of each
 var _gk_nh = 0;      # those this body has used
@@ -247,7 +247,7 @@ fn _gk_c0k(S, b, n0, k): i64 {
 # enum's pair). One token is its own check (the syntax read says an undefined name).
 var _gk_hr = 0;   # 1: a `return`'s value, where `rs(3) + 1` of a `: stack` pair is its tag's; a `var` binds no pair
 fn _gk_hoist(S, d, s, e): i64 {
-    while (_gk_wrap(d, s, e) == 1) { s = s + 1; e = e - 1; }
+    while (_gk_wrap(S, d, s, e) == 1) { s = s + 1; e = e - 1; }
     if (e - s < 2) { return 0; }
     if (_gk_bt(d, s) == 10) { if (_gk_htup(S, d, s, e) == 1) { return 0; } }
     var at = _gk_at(d, s);
@@ -282,7 +282,7 @@ fn _gk_htup(S, d, s, e): i64 {
     }
     i = s + 1;
     while (s < e - 1) {
-        s = s + 1;
+        s = _gk_tl(S, d, s + 1);
         t = _gk_bt(d, s);
         if (t == 31 && dp == 1 || s == e - 1) { _gk_hoist(S, d, i, s); i = s + 1; }
         if (t == 35 && s == i) { while (s < e - 1 && _gk_bt(d, s + 1) != 35) { s = s + 1; } }   # a closure's names
@@ -292,11 +292,19 @@ fn _gk_htup(S, d, s, e): i64 {
     return 1;
 }
 fn _gk_bt(d, k): i64 { return load64(load64(d) + k * 24); }
+# Token i of `d`, or the `(` after the type arguments it opens (`pick<P3, i64>(a, b)`): their `,` parts no values.
+fn _gk_tl(S, d, i): i64 {
+    if (_gk_bt(d, i) != 19) { return i; }
+    if (_gk_targs(S, _gk_at(d, i) + 1) < 0) { return i; }
+    while (_gk_bt(d, i) != 10) { i = i + 1; }
+    return i;
+}
 # 1 = tokens [s, e) of `d` are one value in parentheses.
-fn _gk_wrap(d, s, e): i64 {
+fn _gk_wrap(S, d, s, e): i64 {
     if (e - s < 3 || _gk_bt(d, s) != 10) { return 0; }
     var dp = 0;
     while (s < e) {
+        s = _gk_tl(S, d, s);
         var t = _gk_bt(d, s);
         if (t == 10 || t == 28 || t == 13) { dp = dp + 1; }
         if (t == 11 || t == 29 || t == 14) { dp = dp - 1; if (dp == 0) { if (s < e - 1) { return 0; } } }
@@ -1151,6 +1159,7 @@ fn _gk_ifx(S, b, n0): i64 {
     _gk_uk = 0;
     _gk_ca = 0 - 1;
     if (cs < 0) { return _gk_c2(S, b, n0, 3); }
+    _gk_ift = _unp_mark(_gk_ift, i);
     return 3;
 }
 # A closure. An expression body with something to check in front of it, or a value of T, is written as a block.
@@ -1602,7 +1611,7 @@ fn _gk_asg(S, b, cl): i64 {
 fn _gk_rhs(S, r, o): i64 {
     var s = 0;
     var e = _gk_len(r);
-    while (_gk_wrap(r, s, e) == 1) { s = s + 1; e = e - 1; }
+    while (_gk_wrap(S, r, s, e) == 1) { s = s + 1; e = e - 1; }
     var w = 0;
     if (_gk_bt(r, s) == 2 && _gk_bt(r, e - 1) == 14) { w = 1; }
     if (_gk_iscall(S, r, s, e) == 1) { w = _callee_returns_pair_at(S, _gk_at(r, s)); }
@@ -1770,6 +1779,10 @@ fn _gk_istup(S, a, z): i64 {
     var r = 0;
     while (a < z) {
         var t = TOKTYP(S, a);
+        if (t == 19) {
+            var c = _gk_targs(S, a + 1);
+            if (c > a) { a = c; }
+        }
         if (t == 10 || t == 13 || t == 28) { d = d + 1; }
         elif (t == 11 || t == 14 || t == 29) { d = d - 1; if (d == 0) { if (a < z - 1) { return 0; } } }
         elif (t == 31 && d == 1) { r = 1; }
@@ -2197,7 +2210,7 @@ fn _gk_copy(S, ft, op, bt, slf): i64 {
     _gk_uid = 1;   # a latched one's is written negative, and -1 is the syntax read's
     _gk_cln = 0;
     _gk_mal = 0;
-
+    _gk_ift = 0;
     _gk_nh = 0;
     _gk_cu = 0;
     _gk_cl = 0;

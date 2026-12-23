@@ -103,6 +103,10 @@
 # mutant: M-GK74 src/frontend/parse/fn/stub_copy.cyr _gk_steps "                if (k != 2) { _gk_ixbad(S, b, n0, pl, i); }" => "" -> "TT36 "
 # mutant: M-GK75 src/frontend/parse/fn/stub_copy.cyr _gk_ixbad "    if (_gk_len(b) != n0 + 1) { if (_gk_none(S, b, n0) == 1) { _gk_cut(_gk_pre, pl); } }" => "" -> "TT36 "
 # mutant: M-GK76 src/frontend/parse/fn/stub_check.cyr _gk_wmang " || load8(p) == 60" => "" -> "V16 "
+# mutant: M-GK77 src/frontend/parse/types/ptr_ann.cyr _pa_ie "    if (_gk_on == 1) { if (_gk_ifv(b) == 1) { return 0; } }" => "" -> "V17 "
+# mutant: M-GK78 src/frontend/parse/fn/stub_copy.cyr _gk_htup "s = _gk_tl(S, d, s + 1);" => "s = s + 1;" -> "V17 "
+# mutant: M-GK79 src/frontend/parse/fn/stub_copy.cyr _gk_wrap "        s = _gk_tl(S, d, s);" => "" -> "TT37 "
+# mutant: M-GK80 src/frontend/parse/fn/stub_copy.cyr _gk_istup "if (c > a) { a = c; }" => "" -> "TT37 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -259,6 +263,8 @@ fn rr(n): i64 { if (n == 1) { return N(1); } return K(n); }
 fn mkb<U>(x: U, n: i64): Bx<U> { var b: Bx<U>; b.v = x; b.n = n; return b; }
 fn nz<U>(x: U, n: i64 = 1): i64 { return n; }
 fn sh(s: Sh): i64 { return 1; }
+fn rr2<A, B>(a: A, k: B) { return K(1); }
+fn pk2<A, B>(a: A, k: B): A { return a; }
 fn fncall2(f, a, b): i64 { return callptr(f, a, b); }
 fn vec_len(v): i64 { return 0; }
 fn vec_get(v, i): i64 { return 0; }
@@ -389,6 +395,8 @@ zx.a[two(1) x.a] = 1;
 GL[1 2] = x.a;
 n = b[1 2] + x.a;
 n = two(1)[1 2] + x.a;'
+tt TT37 'x.o = (rr2<P3, i64>(GL, n));
+var y = 1; var y: @T = (pk2<@T, i64>(x, 1));'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -810,6 +818,24 @@ fn g<T>(x: T, p: *T, q: P3, n: i64): i64 {
     var r = mp(x, 1); var s: Pr<i64, T> = mp(1, x); r.a = x; s.b = x; n = r.b + s.a + r.c + pa(r) + pa(mp(x, 2)) + q.gm(x, 1) + q.gm<T, i64>(x, 1);
     return n;
 }
+fn main(): i64 { return 3; }
+syscall(60, main());
+' 3
+ok V17 "an if value of a T's pointer and another's into a struct or pointer parameter; a call with two type arguments in parentheses" 'struct P3 { x; y; z; }
+struct P2 { x; y; }
+struct Bx<U> { v: U; n; }
+var GL: P3 = P3 { 1, 2, 3 };
+fn tp(p: P3): i64 { return p.x; }
+fn tpp(p: *P3): i64 { return p.x; }
+fn pick<A, B>(a: A, b: B): A { return a; }
+fn g<T>(x: T, p: *T, q: *P2, b: Bx<i64>, n: i64): i64 {
+    n = tp(if (n) { p } else { q }) + tp(if (n) { q } else { p }) + tpp(if (n) { x.o } else { q }) + tpp((if (n) { q } else { x.o }));
+    n = tp(if (n) { if (n) { q } else { p } } else { q }) + tpp(if (n) { q } elif (n == 2) { q } else { p });
+    x.f = (pick<P3, i64>(GL, 1)); x.f = (pick<P3, i64>(GL, 1), 2); x = (pick<P3, i64>(GL, 1)); *p = ((pick<P3, i64>(GL, 1)));
+    var y: T = (pick<P3, i64>(GL, 1)); x.g = (n < 2, n > (3)); x.f = (pick<P3, Bx<i64>>(GL, b), 2);
+    return y.x;
+}
+fn h<T>(x: T): T { x.y = 1; return (pick<P3, i64>(GL, 1)); }
 fn main(): i64 { return 3; }
 syscall(60, main());
 ' 3

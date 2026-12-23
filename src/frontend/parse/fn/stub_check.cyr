@@ -378,7 +378,6 @@ fn _gk_dup(v, k, u, nq): i64 {
             return 0;
         } }
     var i = 0;
-
     var hd = 0;   # the syntax read's error at a token the check read too: it is no plain fn's when the check has another
     if (_gk_ran == 1 && u == 0 - 1 && k >= _gk_s0 && k < _gk_e) { if (_unp_in(_gk_mal, s) == 0) { hd = load8(_gk_hd + k - _gk_s0); } }
     while (i < vec_len(v)) {
@@ -572,6 +571,12 @@ fn _gk_span(S, a, e): i64 {
         a = a + 1;
     }
     return 1;
+}
+# 1 = the `if` at token ti opens an if value with a branch of T's, another branch standing for it (`_gk_ifx`).
+fn _gk_ifv(ti): i64 {
+    ti = ti - _gk_c0;
+    if (ti < 0 || ti >= _gk_len(_gk_cb)) { return 0; }
+    return _unp_in(_gk_ift, _gk_at(_gk_cb, ti));
 }
 # 1 = the call at the cursor is `callptr($)`, one of T's.
 fn _gk_manyc(S): i64 {
