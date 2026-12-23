@@ -54,6 +54,8 @@ the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
 - **`param_load`'s index counts parameters, not frame slots.** Code that added one to get past the hidden pointer of a struct-returning fn,
   or past a vector parameter's other slots, has to take that out again. Nothing changes in a fn that has neither,
   except in a coroutine, where no index reached a parameter.
+- **A `var` or `const` of a `defer` body ends at the body's `}`.** Code after the block that named it now gets the outer variable, or *undefined
+  variable*; it was reading a value nothing had written yet.
 - aarch64 Linux: `syscall(7, fds, n, ms)` (and `SYS_POLL`) takes `ms` as an int, as x86_64 does: a value over INT_MAX gives its low 32 bits.
   `fd_wait_ready` clamps and is unaffected.
 - A program built for aarch64 with a condition over more than 1 MiB of code has to be built again.
