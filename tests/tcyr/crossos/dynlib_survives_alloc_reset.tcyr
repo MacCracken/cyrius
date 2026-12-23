@@ -24,6 +24,10 @@
 #   C2  open - close - another library, whose import is looked up in the list                 (SIGSEGV)
 #   C3  two opens, one close: the second handle works; the second close unmaps the library
 #   C4  a library another one was bound to, or was loaded for, outlives its own closes
+#   C5  a close too many changes nothing                                                       (SIGSEGV)
+#   L1  two names with one hash are two libraries          (the second open answered the first library)
+#   L2  the seventeenth library is found like the others: opened again it is the same one, and the
+#       next one's import is bound to it                                      (a second copy; left at 0)
 #   N   refused memory (ALLOC_MAX) is dynlib_open's 0, nothing stays mapped, and it opens later
 #   S   the system's libc, libm and libz: the filed libraries, a failing libc call, getenv
 # CHANGELOG [6.8.1]
@@ -131,6 +135,8 @@ var _dsr_a[64];                       # word_a 0xA1, slot_a
 var _dsr_b[64];                       # word_b 0xB2, slot_b = word_a, no DT_NEEDED: an earlier library's
 var _dsr_c[64];                       # word_c 0xC3, slot_c = word_a, needs _dsr_a
 var _dsr_e[64];                       # __environ and environ
+var _dsr_az[64];                      # two names whose 32-bit hashes (h * 33 + c) are one:
+var _dsr_bY[64];                      # 'a' * 33 + 'z' == 'b' * 33 + 'Y'
 
 fn _dsr_name(at, base): i64 {
     var n = test_scratch(base);
@@ -318,6 +324,37 @@ fn _dsr_needed(): i64 {
     return 0;
 }
 
+fn _dsr_closed_twice(): i64 {
+    var h = dynlib_open(&_dsr_a);
+    dynlib_close(h);
+    _dsr_put(0, dynlib_close(h));
+    _dsr_put(1, _dsr_word(dynlib_open(&_dsr_a), "word_a"));
+    return 0;
+}
+
+fn _dsr_one_hash(): i64 {
+    _dsr_put(0, _dsr_word(dynlib_open(&_dsr_az), "word_az"));
+    _dsr_put(1, _dsr_word(dynlib_open(&_dsr_bY), "word_bY"));
+    return 0;
+}
+
+fn _dsr_seventeenth(): i64 {
+    var name[128];
+    var loaded = 0;
+    for (var i = 1; i <= 16; i += 1) {              # ./x, ././x, ...: sixteen names
+        for (var k = 0; k < i; k += 1) { memcpy(&name + k * 2, "./", 2); }
+        memcpy(&name + i * 2, &_dsr_e, strlen(&_dsr_e) + 1);
+        if (dynlib_open(&name) != 0) { loaded += 1; }
+    }
+    _dsr_put(0, loaded);
+    var ha = dynlib_open(&_dsr_a);
+    _dsr_put(1, _dsr_word(ha, "word_a"));
+    _dsr_put(2, dynlib_open(&_dsr_a) == ha);
+    var hb = dynlib_open(&_dsr_b);
+    _dsr_put(3, _dsr_word(hb, "slot_b") == dynlib_sym(ha, "word_a"));
+    return 0;
+}
+
 fn _dsr_refused(): i64 {
     var max = ALLOC_MAX;
     ALLOC_MAX = 0;
@@ -404,14 +441,18 @@ fn _dsr_rows(): i64 {
     _dsr_name(&_dsr_b, "dsr_b.so");
     _dsr_name(&_dsr_c, "dsr_c.so");
     _dsr_name(&_dsr_e, "dsr_e.so");
+    _dsr_name(&_dsr_az, "dsr_az.so");
+    _dsr_name(&_dsr_bY, "dsr_bY.so");
     var made = _dso_write(&_dsr_a, "word_a", 0xA1, "slot_a", 0, 0);
     made += _dso_write(&_dsr_b, "word_b", 0xB2, "slot_b", "word_a", 0);
     made += _dso_write(&_dsr_c, "word_c", 0xC3, "slot_c", "word_a", &_dsr_a);
     made += _dso_write(&_dsr_e, "__environ", 1, "environ", 0, 0);
+    made += _dso_write(&_dsr_az, "word_az", 0xAF, "slot_az", 0, 0);
+    made += _dso_write(&_dsr_bY, "word_bY", 0xBF, "slot_bY", 0, 0);
     _dsr_r = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
-    assert_eq(made, 4, "the test libraries are written");
+    assert_eq(made, 6, "the test libraries are written");
     assert_gt(_dsr_r, 0, "the page the children answer in is mapped");
-    if (made != 4 || _dsr_r <= 0) { return 0; }
+    if (made != 6 || _dsr_r <= 0) { return 0; }
 
     test_group("R1: a library, a reset, the same library again");
     _dsr_run(&_dsr_same);
@@ -476,6 +517,23 @@ fn _dsr_rows(): i64 {
     assert_eq(_dsr_got(0), 1, "C4 a dependency stays mapped when a program closes its own handle to it");
     assert_eq(_dsr_got(1), 0xA1, "C4 and the library that needed it still reads the word");
 
+    test_group("C5: one close too many");
+    _dsr_run(&_dsr_closed_twice);
+    assert_eq(_dsr_got(0), 0, "C5 closing a closed library answers 0");
+    assert_eq(_dsr_got(1), 0xA1, "C5 and it opens again");
+
+    test_group("L1: two names with one hash");
+    _dsr_run(&_dsr_one_hash);
+    assert_eq(_dsr_got(0), 0xAF, "L1 the first library finds its word");
+    assert_eq(_dsr_got(1), 0xBF, "L1 the second is a library of its own");
+
+    test_group("L2: more than sixteen libraries");
+    _dsr_run(&_dsr_seventeenth);
+    assert_eq(_dsr_got(0), 16, "L2 sixteen are loaded");
+    assert_eq(_dsr_got(1), 0xA1, "L2 the seventeenth finds its word");
+    assert_eq(_dsr_got(2), 1, "L2 opened again it is the same library");
+    assert_eq(_dsr_got(3), 1, "L2 and the next one's import is bound to it");
+
     test_group("N: refused memory");
     _dsr_run(&_dsr_refused);
     assert_eq(_dsr_got(0), 0, "N dynlib_open answers 0");
@@ -488,6 +546,8 @@ fn _dsr_rows(): i64 {
     xunlink(&_dsr_b);
     xunlink(&_dsr_c);
     xunlink(&_dsr_e);
+    xunlink(&_dsr_az);
+    xunlink(&_dsr_bY);
     return 0;
 }
 #endif

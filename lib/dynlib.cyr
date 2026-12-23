@@ -44,7 +44,7 @@ enum DynlibError {
 # first open, unless another loaded library uses it.
 # The list of loaded libraries has no lock: one thread at a time opens and closes.
 #
-# DynLib struct layout (_DYNLIB_HANDLE bytes, a private mapping of its own):
+# DynLib struct layout (a private mapping of its own):
 #   +0:  base            — mmap'd base address
 #   +8:  size            — mmap'd total span
 #   +16: dynsym          — pointer to .dynsym section
@@ -62,6 +62,8 @@ enum DynlibError {
 #   +112: jmprel_size    — bytes
 #   +120: opens          — dynlib_open calls that returned it, not closed yet
 #   +128: bound          — 1 once a relocation of another library points into this one
+#   +136: next           — the handle of the library loaded after this one, 0 for the last
+#   +144: path           — what dynlib_open was asked for, NUL-terminated
 
 # ================================================================
 # ELF64 constants
@@ -148,14 +150,15 @@ var _dynlib_ifunc_safe = 0;
 # ================================================================
 
 # ⛔ 6.8.1 — WHAT THE LOADER KEEPS IS NEVER alloc() MEMORY. The handles, the block behind %fs and
-# libc's empty environ came from alloc(), while the registry, the thread register and libc went on
+# libc's empty environ came from alloc(), while the loader's list, the thread register and libc went on
 # pointing at them. After alloc_reset(), or the reset of the alloc_push scope the call ran in,
 # dynlib_open answered a handle that found nothing, or another library's; the next library's
 # imports were looked up through the dead ones (19 left at 0, or a SIGSEGV); and libc wrote errno
 # into the program's data. CHANGELOG [6.8.1]
-const _DYNLIB_HANDLE = 136;
 const _DYNLIB_OPENS = 120;
 const _DYNLIB_BOUND = 128;
+const _DYNLIB_NEXT = 136;
+const _DYNLIB_PATH = 144;
 
 # `n` zeroed bytes the loader keeps: a private anonymous mapping, 0 when refused. The heap's
 # single-allocation bound, ALLOC_MAX, still applies. CHANGELOG [6.8.1]
@@ -418,82 +421,66 @@ fn _estimate_nsyms(symtab_vaddr, strtab_vaddr): i64 {
 }
 
 # ================================================================
-# Loaded-library registry (up to _DYNLIB_MAX = 16 libs)
+# The loaded libraries
 # ================================================================
-# Tracks all loaded libraries by name hash to avoid duplicates and
-# enable cross-library symbol resolution during relocation.
+# The handles themselves are the list, in the order they were loaded: imports are looked up in that
+# order. 6.8.1: it was a table of 16 pairs, a 32-bit hash of the name and the handle. Two names with
+# one hash were one library (`libaz.so` answered for `libbY.so`), and the seventeenth library was not
+# in it: no later library's import, nor its own, was found there, and opening it again loaded a second
+# copy. CHANGELOG [6.8.1]
+var _dynlib_first = 0;
 
-# 6.7.9: was a bare top-level `var _dynlib_registry[256]` — 256 SLOTS (2,048 B) for 256 B.
-const _DYNLIB_MAX = 16;
-var _dynlib_registry: i64[_DYNLIB_MAX * 2];  # _DYNLIB_MAX entries × 16 bytes (hash + handle)
-var _dynlib_reg_count = 0;
-
-# Simple hash of a library basename for dedup
-fn _dynlib_namehash(name): i64 {
-    var h = 5381;
-    var i = 0;
-    while (load8(name + i) != 0) {
-        h = ((h << 5) + h) + load8(name + i);
-        h = h & 0xFFFFFFFF;
-        i = i + 1;
-    }
-    return h;
-}
-
-# Check if library is already loaded, return handle or 0
+# The handle of the library loaded as `name`, or 0.
 fn _dynlib_find_loaded(name): i64 {
-    var h = _dynlib_namehash(name);
-    var i = 0;
-    while (i < _dynlib_reg_count) {
-        if (load64(&_dynlib_registry + i * 16) == h) {
-            return load64(&_dynlib_registry + i * 16 + 8);
-        }
-        i = i + 1;
+    var h = _dynlib_first;
+    while (h != 0) {
+        if (streq(h + _DYNLIB_PATH, name) == 1) { return h; }
+        h = load64(h + _DYNLIB_NEXT);
     }
     return 0;
 }
 
-# Register a loaded library
-fn _dynlib_register(name, handle): i64 {
-    if (_dynlib_reg_count >= _DYNLIB_MAX) { return 0; }
-    var h = _dynlib_namehash(name);
-    store64(&_dynlib_registry + _dynlib_reg_count * 16, h);
-    store64(&_dynlib_registry + _dynlib_reg_count * 16 + 8, handle);
-    _dynlib_reg_count = _dynlib_reg_count + 1;
+# Put a new library at the end of the list.
+fn _dynlib_register(handle): i64 {
+    if (_dynlib_first == 0) { _dynlib_first = handle; return 0; }
+    var h = _dynlib_first;
+    while (load64(h + _DYNLIB_NEXT) != 0) { h = load64(h + _DYNLIB_NEXT); }
+    store64(h + _DYNLIB_NEXT, handle);
     return 0;
 }
 
-# Take a library's entry out of the registry; the others keep their order, which is the order
-# imports are looked up in. dynlib_close left the entry, so the next dynlib_open of that library
-# answered the handle of an unmapped one. CHANGELOG [6.8.1]
+# 1 when `handle` is a loaded library's. It reads the list, never the handle.
+fn _dynlib_is_loaded(handle): i64 {
+    var h = _dynlib_first;
+    while (h != 0) {
+        if (h == handle) { return 1; }
+        h = load64(h + _DYNLIB_NEXT);
+    }
+    return 0;
+}
+
+# Take a loaded library out of the list. dynlib_close left it there, so the next dynlib_open of that
+# library answered the handle of an unmapped one. CHANGELOG [6.8.1]
 fn _dynlib_unregister(handle): i64 {
-    var n = 0;
-    var i = 0;
-    while (i < _dynlib_reg_count) {
-        var e = &_dynlib_registry + i * 16;
-        if (load64(e + 8) != handle) {
-            store64(&_dynlib_registry + n * 16, load64(e));
-            store64(&_dynlib_registry + n * 16 + 8, load64(e + 8));
-            n = n + 1;
-        }
-        i = i + 1;
-    }
-    _dynlib_reg_count = n;
+    var next = load64(handle + _DYNLIB_NEXT);
+    if (_dynlib_first == handle) { _dynlib_first = next; return 0; }
+    var h = _dynlib_first;
+    while (load64(h + _DYNLIB_NEXT) != handle) { h = load64(h + _DYNLIB_NEXT); }
+    store64(h + _DYNLIB_NEXT, next);
     return 0;
 }
 
 # The address the loaded libraries give `name`, first loaded first, for an import of library `user`
 # (0: for no library). A library that answers another's import is marked: dynlib_close keeps it.
 fn _dynlib_bind(user, name): i64 {
-    var i = 0;
-    while (i < _dynlib_reg_count) {
-        var h = load64(&_dynlib_registry + i * 16 + 8);
+    var h = _dynlib_first;
+    while (h != 0) {
         var addr = dynlib_sym(h, name);
         if (addr != 0) {
             if (user != 0 && user != h) { store64(h + _DYNLIB_BOUND, 1); }
             return addr;
         }
-        i = i + 1;
+        h = load64(h + _DYNLIB_NEXT);
     }
     return 0;
 }
@@ -894,9 +881,11 @@ fn dynlib_open(path): i64 {
     if (gnuhash_vaddr != 0) { gnuhash = bias + gnuhash_vaddr; }
     var nsyms = _estimate_nsyms(symtab_vaddr, strtab_vaddr);
 
-    # The handle: a mapping of its own, the registry keeps it (see _dynlib_map)
-    var h = _dynlib_map(_DYNLIB_HANDLE);
+    # The handle: a mapping of its own, the list keeps it (see _dynlib_map)
+    var plen = strlen(path);
+    var h = _dynlib_map(_DYNLIB_PATH + plen + 1);
     if (h == 0) { cyr_munmap(base, span); return 0; }
+    memcpy(h + _DYNLIB_PATH, path, plen);      # its NUL is the mapping's
     store64(h + _DYNLIB_OPENS, 1);
     store64(h, base);
     store64(h + 8, span);
@@ -923,7 +912,7 @@ fn dynlib_open(path): i64 {
     store64(h + 112, _jr_s);
 
     # Register before loading deps (prevents circular loading)
-    _dynlib_register(path, h);
+    _dynlib_register(h);
 
     # Load dependencies (DT_NEEDED). Nothing closes these opens: a dependency stays loaded.
     var needed_count = load64(dinfo + 152);
@@ -1309,7 +1298,8 @@ fn dynlib_sym(handle, name): i64 {
     return _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, bias, name);
 }
 
-# Close a loaded library: undo one dynlib_open. Always 0.
+# Close a loaded library: undo one dynlib_open. Always 0; a handle that is no loaded library's (closed
+# for good already) changes nothing.
 #
 # The library is unmapped by the close that matches its first open; its handle and every address
 # dynlib_sym gave for it are dead from then on, and opening it again loads it afresh. Until then a
@@ -1318,17 +1308,17 @@ fn dynlib_sym(handle, name): i64 {
 # dependency, and one that another's relocations point into. It is found again by the next
 # dynlib_open. The dependencies of a closed library stay loaded too.
 #
-# It used to unmap at once and leave the registry entry: open, close and open again answered the dead
+# It used to unmap at once and leave the library listed: open, close and open again answered the dead
 # handle (dynlib_sym crashed), as did the next library's search for its imports. CHANGELOG [6.8.1]
 fn dynlib_close(handle): i64 {
-    if (handle == 0) { return 0; }
+    if (_dynlib_is_loaded(handle) == 0) { return 0; }
     var opens = load64(handle + _DYNLIB_OPENS);
     if (opens > 0) { opens = opens - 1; }
     store64(handle + _DYNLIB_OPENS, opens);
     if (opens > 0 || load64(handle + _DYNLIB_BOUND) == 1) { return 0; }
     _dynlib_unregister(handle);
     cyr_munmap(_dynlib_base(handle), _dynlib_size(handle));
-    cyr_munmap(handle, _DYNLIB_HANDLE);
+    cyr_munmap(handle, _DYNLIB_PATH + strlen(handle + _DYNLIB_PATH) + 1);
     return 0;
 }
 

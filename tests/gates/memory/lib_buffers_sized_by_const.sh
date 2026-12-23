@@ -18,7 +18,7 @@
 # two split tables and their guards (`_RE_MAX_SPLITS`; since 6.7.22 the tables are gone and the bound
 # sizes nothing), two top-level arrays declared 8x their
 # size (a bare top-level `var x[N]` is N SLOTS: `_fl_heads[72]` was 576 B for 9 heads,
-# `_dynlib_registry[256]` 2,048 B for 256 B), the async kill-task ctx words hard-coded after the
+# `_dynlib_registry[256]` 2,048 B for 256 B; 6.8.1's list replaced it), the async kill-task ctx words hard-coded after the
 # 40-byte kill state (now named from `_PROC_KILL_STATE`), and — axis 6 — the 6.7.6 split's own
 # hazard: the public var a const twin initialises still DROVE loops, caps, strides and allocations
 # over the const-sized storage (`TLOCAL_MAX_SLOTS`, `TLS_REG_MAX`, `SPAWN_ARGV_MAX`, `KEV_SIZE`),
@@ -66,7 +66,7 @@
 #   regression_agnos.cyr one env blob back to `var e[1024]`                    -> axes 1 + 7
 #   regex.cyr the second guard back to `sn2 >= 64`                             -> axis 1
 #   freelist.cyr back to `var _fl_heads[72];`                                  -> axis 1
-#   dynlib.cyr the cap back to `>= 16`                                         -> axis 1
+#   dynlib.cyr a closed handle unmapped at 4096, whatever its path's length      -> axis 1 (6.8.1)
 #   async.cyr `_proc_kill_finish(ctx, ctx + 40)`                               -> axis 7
 #   async_macos.cyr `alloc_via(load64(rt + 32), 72)`                           -> axes 1 + 7
 #   syscalls_x86_64_agnos.cyr sys_spawn_argv's check back to `> SPAWN_ARGV_MAX`  -> axis 6
@@ -152,8 +152,8 @@ need lib/freelist.cyr 1 '^var _fl_heads: i64\[_FL_NCLASSES\];' "one head per siz
 need lib/freelist.cyr 1 'while \(i < _FL_NCLASSES\)' "the head reset walks the classes it sized"
 need lib/freelist.cyr 1 '^var _fl_big: i64\[_FL_BIG_PAGES \+ 1\];' "the large-block cache: one head per mapping length (6.7.22)"
 need lib/freelist.cyr 1 'var i = _FL_BIG_PAGES;' "its eviction walks the lengths it sized"
-need lib/dynlib.cyr 1 '^var _dynlib_registry: i64\[_DYNLIB_MAX \* 2\];' "the loaded-library registry, 2 words an entry (was [256] = 256 slots)"
-need lib/dynlib.cyr 1 '_dynlib_reg_count >= _DYNLIB_MAX' "the registry refuses at the size it holds"
+need lib/dynlib.cyr 1 '_dynlib_map\(_DYNLIB_PATH \+ plen \+ 1\);' "a loaded library's handle holds its path and the NUL (6.8.1; the table of 16 is gone)"
+need lib/dynlib.cyr 1 'cyr_munmap\(handle, _DYNLIB_PATH \+ strlen\(handle \+ _DYNLIB_PATH\) \+ 1\);' "...and is unmapped at the size it was mapped"
 need lib/async.cyr 7 '^const _AK_[A-Z]+ = _PROC_KILL_STATE( \+ [0-9]+)?;' "the epoll kill task's ctx words, named from the kill state's size"
 need lib/async.cyr 1 'alloc_via\(a, _AK_SIZE\)' "the epoll kill ctx is allocated at the size it names"
 need lib/async_macos.cyr 4 '^const _AKM_[A-Z]+ = _PROC_KILL_STATE( \+ [0-9]+)?;' "the kqueue kill task's ctx words, named from the kill state's size"
@@ -194,7 +194,7 @@ echo "axis 2 — each private bound is a const:"
 for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process.cyr:_PROC_KILL_STATE" \
            "lib/thread_win.cyr:_chan_wp_cap" "lib/process_win.cyr:_WIN_JOB_SLOTS" "lib/async_macos.cyr:_KEV_BATCH" \
            "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_FRAMES" "lib/freelist.cyr:_FL_NCLASSES" "lib/freelist.cyr:_FL_BIG_PAGES" \
-           "lib/dynlib.cyr:_DYNLIB_MAX" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
+           "lib/dynlib.cyr:_DYNLIB_PATH" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
            "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \
            "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_ST_SIZE" \
