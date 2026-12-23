@@ -144,6 +144,8 @@
 # mutant: end_of_a_stale_open lib/io.cyr _io_append_seek "if (xlseek(fd, 0, 2) >= 0) { w = file_open(path, O_WRONLY, 0); }" => "xlseek(fd, 0, 2);" -> "an older kernel is sought to the end"
 # mutant: fat_file_replaced lib/io.cyr _io_append_seek "k = file_read(rd, &old, 4096);" => "k = 0;" -> "writes back what it has first"
 # mutant: fat_file_overrun lib/io.cyr _io_append_seek "if (k + len > 4096) { k = 0 - 27; }" => "" -> "an append past the 4096 bytes"
+# mutant: close_answer_dropped lib/io.cyr _io_close_written "if (n >= 0 && c < 0) { return c; }" => "" -> "file_write_all and file_write_all_r answer it too"
+# mutant: append_close_dropped lib/io.cyr file_append_locked "return _io_close_written(fd, n);" => "file_close(fd);\n    return n;" -> "a close that fails is the answer"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -2034,9 +2036,23 @@ check "  a FAT file there does not seek: the append writes back what it has firs
     "$(files 402); $(mark 403)"
 check "  an append past the 4096 bytes such a file's fd holds is -27, and opens nothing for writing" \
     "open 0 / seek 8 0 2 / read 8 / close 8; -27 4093" "$(files 403); $(mark 404) $(mark 405)"
+# agnos 1.58.0 stores a FAT file's bytes at the close, and can refuse them there. The tracer's always does.
+cat > "$T/a27c.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+syscall(999, 406, file_write_all("/mnt/logv", "abcd", 4));
+var t, v = file_write_all_r("/mnt/logv", "abcd", 4);
+syscall(999, 407, is_ok(t));
+syscall(999, 408, file_write_all("/tmp/logf", "abcd", 4));
+sys_exit(0);
+EOF
 run "$T/a27v.cyr" k158
-check "  agnos 1.58.0 appends to a FAT file itself" "open 17665 / lock 2 / write 8 4 / lock 8 / close 8; 4" \
-    "$(files 402); $(mark 403)"
+check "  agnos 1.58.0 appends to a FAT file itself; a close that fails is the answer, not the length" \
+    "open 17665 / lock 2 / write 8 4 / lock 8 / close 8; -1" "$(files 402); $(mark 403)"
+run "$T/a27c.cyr" k158
+check "  file_write_all and file_write_all_r answer it too; a close that works leaves the length" "-1 0 4" \
+    "$(mark 406) $(mark 407) $(mark 408)"
 
 echo ""
 if [ "$fails" = "0" ]; then

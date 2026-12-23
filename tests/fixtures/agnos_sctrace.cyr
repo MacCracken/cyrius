@@ -139,7 +139,8 @@
 #           fd is -1, as is any other op.
 #   k158  — agnos 1.58.0 (6.8.1): k1720 with thread_self#120 (7), the kernel that appends an AO_APPEND open.
 #   In every k* mode an open answers fd 5, or 7 while 5 is open. A name ending `v` is a FAT file, fd 8 (6.8.1):
-#   it holds 3 bytes and does not seek (#58 is -1).
+#   it holds 3 bytes and does not seek (#58 is -1), and in k158 the close of one written to is -1: agnos
+#   1.58.0 stores the bytes there, and refuses a second writer past 4096.
 #   k1717 — agnos 1.57.17: none of #112 - #115, and readlink#70 refuses a target longer than its
 #           buffer.
 #   k1652 — agnos 1.56.52: k1717 with no lstat#102 either (-1).
@@ -695,6 +696,7 @@ var _k_cm = 0;               # console_mode#110's flags
 var _k_boot = 16;            # boot_kernel#116's state word
 var _k_fd5 = 0;              # 1 while fd 5 is open
 var _k_fat_left = 0;         # what #5 has not read of the FAT file, fd 8
+var _k_fat_wrote = 0;        # 1 once fd 8 was written to
 
 # 1 iff the `n` bytes of the child's memory at `addr` are the NUL-terminated `want`.
 fn _st_name_is(pid, addr, n, want): i64 {
@@ -745,6 +747,7 @@ fn _st_k_stat(pid, buf, m): i64 {
 fn _st_k_open(pid, mode, addr, n, flags): i64 {
     if (n > 0 && _st_name_is(pid, addr + n - 1, 1, "v") == 1) {
         _k_fat_left = 3;
+        _k_fat_wrote = 0;
         return 8;
     }
     var fd = _st_k_open1(pid, mode, addr, n, flags);
@@ -787,6 +790,8 @@ fn _st_k_answer(pid, mode, nr, k, regs): i64 {
     if (nr == 27) { return _st_cli_mmap(pid, regs, a1); }
     if (nr == 7) { return _st_k_open(pid, mode, a1, a2, a3); }
     if (nr == 6 && a1 == 5) { _k_fd5 = 0; }
+    if (nr == 1 && a1 == 8) { _k_fat_wrote = 1; }
+    if (nr == 6 && a1 == 8 && _k_fat_wrote == 1 && _st_mode_is(mode, "k158") == 1) { return 0 - 1; }
     if (nr == 58 && a1 == 8) { return 0 - 1; }
     if (nr == 5 && a1 == 8) {
         var got = _k_fat_left;
