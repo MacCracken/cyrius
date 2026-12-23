@@ -3007,6 +3007,7 @@ patra::patra_result_read_text/5
 patra::patra_rollback/1
 patra::patra_rows_affected/1
 patra::patra_set_sync_mode/2
+patra::patra_thread_release/0
 patra::patra_unlock/1
 patra::pc_register/3
 patra::pc_unregister/1

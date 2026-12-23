@@ -18,6 +18,10 @@
 #   B0  the FILED repro's shape: BRE `a+b` (a literal +) in "xxaaab" -> -1 before and after
 #   B   BRE `a*b` -> 2        R  re2 `a+b` -> 2        P  pcre `a+b` -> 2
 #   F   fuzzy `aaab` -> 2     V  vim `a\+b` -> 2
+#   PR  pcre `(?:q(?<n>x)|(?P>n))` in "xx" -> 0, a recursion at offset 0 (6.8.1). Its registers are heap
+#       memory on cx and agnos: until niyama 1.2.4 they came back zeroed after the reset, where -1 means
+#       none is open, so on cxvm the first search, right after an alloc_reset(), answered 1 (the native
+#       targets were right)
 #   Y   yantra: a registered session is counted; after alloc_reset() and the plant the registry is
 #       empty (0) and a new registration counts 1, with no planted byte changed (cx refuses
 #       yantra's sigil by name, so Y is not built for cx; agnos builds it)
@@ -140,6 +144,14 @@ assert_eq(_ny_before, 2, "P  the search's answer before the reset");
 assert_eq(_ny_planted, 1, "P  the 4 MiB plant is allocated after alloc_reset()");
 assert_eq(_ny_after, 2, "P  the search's answer after the reset and the plant");
 assert_eq(_ny_hit, 0, "P  planted bytes changed by the compile and search");
+
+test_group("PR pcre recursion (?:q(?<n>x)|(?P>n)) in xx: 0");
+ny_row(3, "(?:q(?<n>x)|(?P>n))", "xx");
+assert_eq(_ny_built, 2, "PR the pattern compiles before and after the reset");
+assert_eq(_ny_before, 0, "PR the search's answer before the reset");
+assert_eq(_ny_planted, 1, "PR the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(_ny_after, 0, "PR the search's answer after the reset and the plant");
+assert_eq(_ny_hit, 0, "PR planted bytes changed by the compile and search");
 
 test_group("F  fuzzy aaab in xxaaab: 2");
 ny_row(4, "aaab", "xxaaab");
