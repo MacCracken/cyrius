@@ -121,7 +121,8 @@ the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
 - **On agnos 1.58.0 threads run at the same time.** A program that shares data between threads without a lock worked by accident, because each
   thread ran to its end inside `thread_create`; it races now. `THREADS_CONCURRENT` and `CHAN_BLOCKING` are variables there: test them
   at run time.
-- The machine has 48 slots for all processes and threads: `thread_create` answers 0 when none is free. A pool with a large default
+- The machine has 48 slots for all processes and threads: `thread_create` answers 0 when none is free. A detached thread keeps its slot until
+  its tid word reads 0, some time after its body returned. A pool with a large default
   (sandhi's is 128 workers) should set `max_conns`. A thread's stack is 512 KB with no guard page; set `THREAD_STACK_SIZE` before the first
   thread if one needs more.
 - `async_await_readable_ms(pipe, ms)` answers 0 when the time passes; it answered 1 at once and left the wait to the read. `EP_KEYS` is a new
