@@ -235,7 +235,7 @@ about.
 ## Open queue
 
 Regenerate from the files (title = first heading, group = `**Placement:**`); never hand-count. The
-release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
+order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12-23).
 
 **6.7.9 — repair batch: the quick fixes + the critical / high (user, 2026-10-11)** (0)
 

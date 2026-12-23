@@ -1,7 +1,7 @@
 # The stdlib review: the inventory (S0)
 
 The review of the non-folded standard library, one family at a time over the v6.8.x releases
-([roadmap_6.md](roadmap_6.md), "the stdlib review arc"). This is its phase S0: what each module is, who calls it, what
+([roadmap.md](roadmap.md), "the stdlib review arc"). This is its phase S0: what each module is, who calls it, what
 tests it, and where S1 (hardening) should look first. No `lib/` file changes in S0.
 
 The scope is every file of `lib/` and `lib/unicode/` that is not a fold (the folds are the table of

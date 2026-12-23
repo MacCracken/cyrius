@@ -2,7 +2,7 @@
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED — scoped, not started.**
-**Placement:** [roadmap_6.md](../roadmap_6.md) § *The line after 6.8.1*, item 2: inside v6.8.x, after 6.8.2 makes rv64
+**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 2: inside v6.8.x, after 6.8.2 makes rv64
 whole (the user, 2026-12-23: "yes; we have hw but doen't need to support agnos on rv64 in 6.8"). 6.8.1's agent default
 a9 left the kernel image mode out. Never 7.x.
 **Out of scope, by the user's word:** agnos on rv64. Also out: more than one hart, paging helpers, interrupt

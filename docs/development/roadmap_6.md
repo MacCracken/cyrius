@@ -1,13 +1,13 @@
-# Cyrius Development Roadmap — after v6.7.x
+# Cyrius Development Roadmap — the placed arcs of 6.x
 
-**Scope — FORWARD ONLY**: the work placed after the active minor (v6.7.x): the DCE compaction arc and the net
-migration, a seed-rotation minor (only if a new seed is ever needed), v6.8.x RISC-V rv64, and the shape of
-what follows v6.x. Not a record of shipped work and not a spec
-for the active minor.
+**Scope — FORWARD ONLY**: the arcs placed in the 6.x line outside the active minor's own plan (the DCE compaction arc, the
+net migration, the library arcs), a seed-rotation minor (only if a new seed is ever needed), and the shape of what
+follows v6.x. When each arc runs is [roadmap.md](roadmap.md) § *The line after 6.8.1*; what each one is, is
+here. Not a record of shipped work and not a spec for the active minor.
 
 | You want | Go to |
 |---|---|
-| The **active minor** (v6.7.x) | [roadmap.md](roadmap.md) — the single authority; do not copy its spec here |
+| The **active minor** (v6.8.x) | [roadmap.md](roadmap.md) — the single authority, the order of the arcs below included; do not copy its spec here |
 | What a **closed** minor shipped | [`CHANGELOG.md`](../../CHANGELOG.md) (source of truth) · [completed-phases.md](completed-phases.md) |
 | **Unpinned / speculative** items | [roadmap-future.md](roadmap-future.md) |
 | Durable process rules | [cycle-discipline.md](cycle-discipline.md) · [`CLAUDE.md`](../../CLAUDE.md) |
@@ -40,56 +40,11 @@ as a planning aid, never a cap (user, 2026-06-10: "no worries about patch size, 
 
 ---
 
-## The line after 6.8.1 — the order (the user, 2026-12-23)
-
-Set in one planning round after a review of the language (the user, 2026-12-23, while 6.8.1 closed). Arcs in sequence:
-where a minor ends is the user's, each arc's size is stated by the user at its open, and dense minors are fine ("I
-don't have a problem with dense minors"). This section holds placements and links; an item's text is its proposal or
-its section below.
-
-**Inside v6.8.x**
-
-1. **6.8.2**, as § *v6.8.x — Platform: RISC-V rv64* has it. Beside it, when a `src/` lane is free: `#inline` on the
-   compiler's hot accessors and the stale `CYRIUS_PROF` buckets
-   ([the rung proposal](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) § B0; it
-   needs no rung).
-2. **rv64 finished as a platform**: shipped natively (a tarball, the installer, a CI arm; 6.8.1's a3), and
-   [a bare-metal riscv64 target](proposals/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
-   doen't need to support agnos on rv64 in 6.8").
-3. **One pass over the fixed-width backends, aarch64 and riscv64 together**: the compaction repair model (§ *The DCE
-   compaction arc*, written once for both), then the coroutine frame (an `async fn` that suspends in its body is
-   x86-only: refused for aarch64, cx and riscv64). Then PE and x86 Mach-O compaction. The stdlib review's S2 beside it.
-4. **Dead-code elimination as the default build**, once every target compacts: a decision of the user's
-   ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
-5. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
-
-**After it** (the same minor or the next: the user's boundary)
-
-6. [The stage-1 rung](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) (the
-   compiler written in full cyrius; the user: "yes - full cyrius - second rung if benifetial"), then
-   [one value record and one type reader for expressions](proposals/2026-12-23-one-value-record-and-one-type-reader-for-expressions.md)
-   (the user: "Yes, scope it"), then the value features that wait on it: § *u128 as a value type*, tuple element types,
-   typed fn pointers, [the enum proposal](proposals/archived/2026-12-02-data-carrying-enum-variants.md)'s stage 3, and
-   a Future that carries more than one word.
-7. **The placed library arcs**, where lanes are free: § *The native-TLS capability arc*, § *`lib/net.cyr` AF_UNIX*,
-   § *The syscall families still unnamed by the stdlib* (with riscv64 arms from the start), § *The public-constants
-   `const` migration*, the TypeScript arc ([roadmap.md](roadmap.md) § *Placed arcs*) and § *The test-suite pass's long
-   tail*. The next full security audit (the last was 6.7.18's).
-8. **Later, each needing a call from the user first**: IR passes and register allocation for aarch64 and riscv64,
-   line-level debug info and rv32 bare metal ([roadmap-future.md](roadmap-future.md)); § *A seed-rotation minor* only
-   on its own trigger.
-
-**A docs bite owed at 6.8.1's close.** [roadmap.md](roadmap.md) is still v6.7.x's file. It becomes v6.8.x's: this
-section and the two v6.8.x sections below move there, v6.7.x's shipped plan is archived, and
-[doc-health.md](../doc-health.md)'s three roadmap rows are re-dated. Not done on 2026-12-23: 6.8.1's branch had
-rewritten the v6.8.x release outline in place, and moving it under that edit would have conflicted.
-
----
-
 ## Placed arcs — the DCE compaction arc, the net migration and the library arcs (placed 2026-10-02; sequenced 2026-12-23)
 
-Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opened with the platform work (the user, 2026-12-19,
-below); where these arcs sit around it was set on 2026-12-23: § *The line after 6.8.1*, items 3, 6 and 7.
+Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opened with the platform work (the user, 2026-12-19);
+where these arcs sit around it was set on 2026-12-23: [roadmap.md](roadmap.md) § *The line after 6.8.1*, items 3, 6 and
+7.
 
 **Placed at 6.8.0** (the first release after v6.7.x) — ✅ shipped 2026-12-21 ([CHANGELOG [6.8.0]](../../CHANGELOG.md): these six, kana's two filings and every find its sixteen lanes met, 23 issues): [inlined struct returns and float locals in registers](issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 (6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md)
@@ -103,9 +58,9 @@ says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19
 ### The DCE compaction arc
 
 Order: **aarch64 and riscv64 first, one repair model for both** (riscv64 exists since 6.8.1 and fills with no-ops as
-aarch64 does, so the model is written once: § *The line after 6.8.1*, item 3; cheaper after 6.6.18's ESYSXLAT fold),
-then PE / x86 Mach-O (no consumer today). Every target is correct today — the unsupported ones only skip the shrink,
-and since 6.6.18 each names itself and its reason in the "compaction declined: <why>" note.
+aarch64 does, so the model is written once: [roadmap.md](roadmap.md) § *The line after 6.8.1*, item 3; cheaper after
+6.6.18's ESYSXLAT fold), then PE / x86 Mach-O (no consumer today). Every target is correct today — the unsupported ones
+only skip the shrink, and since 6.6.18 each names itself and its reason in the "compaction declined: <why>" note.
 
 - ⚠ **aarch64 compaction must repair the resolved `bl <ESYSXLAT stub>` sites** (6.6.18 XLAT-2): a variable syscall
   number calls a shared per-class stub through a `bl` with no fixup-table entry and no position registry, and
@@ -148,7 +103,7 @@ a migration — written up in [ecosystem-migration.md](ecosystem-migration.md) w
 x86_64 numbers **by design** ("the stdlib rule is the x86 number plus an `ESYSXLAT` row"), a gate holds both aarch64
 rows per number (`tests/gates/platform/net_esysxlat_coupling.sh`), and 6.8.1's agent default a1 gives riscv64 the same
 rule (a raw number under 1000 is x86_64's and is translated). If that rule stands, this entry is retired, not
-scheduled: the user's call. It is not in § *The line after 6.8.1* for that reason.
+scheduled: the user's call. It is not in [roadmap.md](roadmap.md) § *The line after 6.8.1* for that reason.
 
 ### `lib/net.cyr` AF_UNIX
 
@@ -174,15 +129,17 @@ every name is the user's call at the arc's open, with a per-name collision surve
 u128 parameters, returns and struct fields carried as a 16-byte value — a call / return ABI change on five backends,
 after 6.7.7's aarch64 pair-register fix. 6.7.13 closes the bug half (the capture miscompile; the other shapes refused by
 name — [issue](issues/archived/2026-10-08-u128-params-returns-fields-captures.md)); this is the carriage half.
-With riscv64 it is six backends since 6.8.1. Sequenced 2026-12-23 behind the value-record arc (§ *The line after
-6.8.1*, item 6), where a 16-byte value kind is one row of the judge instead of a path in each position.
+With riscv64 it is six backends since 6.8.1. Sequenced 2026-12-23 behind the value-record arc ([roadmap.md](roadmap.md)
+§ *The line after 6.8.1*, item 6), where a 16-byte value kind is one row of the judge instead of a path in each
+position.
 
 ### The test-suite pass's long tail (placed 2026-12-12)
 
-What 6.7.21 – 6.7.22's test-suite pass ([roadmap.md](roadmap.md) § 6.7.20 – 6.7.23) leaves by design: the 496 prose
-mutation ledgers in gate headers become re-runnable mutants under its ratchet (the prose-only count can only fall; a
-gate converts when it is next touched), and line / branch coverage joins phase E's executed-fn coverage. Acceptance:
-the prose-only count at 0, and a branch-coverage figure per core `lib/` module recorded with a ratchet floor.
+What 6.7.21 – 6.7.22's test-suite pass ([its archived plan](archive/2026-12-23-roadmap-v6.7.x.md)) leaves by design: the
+496 prose mutation ledgers in gate headers become re-runnable mutants under its ratchet (the prose-only count can only
+fall; a gate converts when it is next touched), and line / branch coverage joins phase E's executed-fn coverage.
+Acceptance: the prose-only count at 0, and a branch-coverage figure per core `lib/` module recorded with a ratchet
+floor.
 
 ### The syscall families still unnamed by the stdlib
 
@@ -242,87 +199,6 @@ done once:
 5. **cybs work that needs more than the old headroom** rides with it — filed:
    [per-construct refusals and `file:line`](issues/2026-10-13-cybs-per-construct-refusal-and-file-line.md), the part
    of the bare-`syntax error` fix that did not fit (the user's option A, 2026-10-13, shipped the rest in 6.7.11).
-
----
-
-## v6.8.x — Platform: RISC-V rv64
-
-**Confirmed for v6.8.x (the user, 2026-12-19):** "RISC is goal of 6.8.x arc", with "repairs and found issues later since being
-apart of the work after initial platform work". So after 6.8.0's two placed issues the minor is the platform
-bring-up, and its repair releases follow. A couple of repairs may ride along with the platform work where they do not
-conflict with it (the user, 2026-12-19: "a couple of repairs can be included, shouldn't conflict with primary platform
-work"): one that changes a backend the port is being written against waits for the repair releases.
-
-**Re-homed 2026-10-01 (user)** behind the v6.7.x language minor — the third deferral of the same shape (v6.2.x → v6.6.x
-→ v6.7/6.8 → v6.8/6.9), each a deferral of worry, not intent. **The hardware**: an Orange Pi RV2 with 8 GB (8 cores, RVA22 + vector, Ubuntu 24.04), chosen
-by the user on 2026-12-20 and on its way; the user's ESP32 boards are 32-bit or Xtensa and cannot serve. Wire it into the SSH
-verification fleet beside pi / ecb / ach / cass when it arrives. Gates 1 – 3 below run under qemu and do not wait for it; gate 4 does.
-
-The 4th platform peer after x86_64 / aarch64 / PE-x86_64. Substrate already landed: the typed-SIMD ABI, the real type
-system and the struct-byval ABI (v5.10.x), the parser-to-emit named-op refactor (v5.11.x), and the v6.2.0
-growable-region foundation (the new backend inherits the vec-backed pattern — no fixed-cap re-duplication).
-
-**Scope**: `src/backend/riscv64/{emit,jump,fixup}.cyr`; `lib/syscalls_riscv64_linux.cyr`; `src/main_riscv64.cyr`;
-`qemu-riscv64-static` for the bring-up probes + the rv64 hardware over SSH for the self-host verify; a CI matrix arm.
-
-**Acceptance gates**:
-1. `build/cycc_riscv64` emits valid rv64 ELF that `file(1)` identifies.
-2. A single-syscall "exit 42" probe runs under `qemu-riscv64-static`.
-3. Hello-world via `sys_write` + `sys_exit` runs under QEMU.
-4. Self-host byte-identical on the **real rv64 hardware** over SSH — the non-negotiable cross-OS self-host gate.
-5. `[release].cross_bins` in `cyrius.cyml` gains `cycc_riscv64`.
-
-Premise-check the rv64 substrate at the arc's entry (CLAUDE.md *Planning & slots*); only the user re-orders it.
-
-**The release outline** (the 6.8.0 open's scoping, 2026-12-20, refuted once; the plan and its evidence are in
-`~/.cache/c6/680_rv64_partial.json`). 6.8.0 carries none of it: its performance issue changes the call / return paths and
-the register picker the rv64 emitters are written against, so the port starts after it.
-- **6.8.1** — ✅ the riscv64 compiler self-hosts, under qemu and on the Orange Pi RV2, from ONE driver
-  (`src/main_riscv64.cyr`): the compiler x86_64 builds, the one it builds and the one that builds are the same bytes. Gates
-  1 – 4 hold, and the board is the release gate's fifth host (`ssh rv`, the user's D2; gate 4 moved into it from 6.8.3).
-  Beside it the shared seams, the 18 open repairs, the twelve folds' refold and S0. Record: CHANGELOG [6.8.1].
-  The baseline is **RV64GC** (the user's D1): no vector code, no compressed emission. A raw syscall number under 1000 is
-  x86_64's and is translated (agent default).
-- **6.8.2** — rv64 whole and shipped as a cross compiler (gate 5). What 6.8.1 measured is its worklist: of 966 `.tcyr`,
-  538 compile for riscv64 (on the board 533 pass, none fails, 5 skip by name), 332 stop at an emitter that is not written
-  (each refuses by its name: scalar float, SIMD — per-lane scalar under RV64GC — u128, a fn that returns a struct over 8
-  bytes or a `dyn`) and 96 at sakshi, which has no riscv64 arm.
-  - the emitters, then cxvm on riscv64 (it needs the floats), the CLI and install plumbing, the corpus column, the full
-    corpus on the board, DCE compaction for riscv64 (its model is not written; `CYRIUS_DCE=1` fills with no-ops there);
-  - [five folds leave a third architecture out of 38 ladders](issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md):
-    sakshi, sigil, bayan, sankoch and vani, each fixed at its source, released and refolded. First: the 96 wait for it;
-  - as a lane, [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
-    (a NEON direct value-form emitter; rv64's SIMD answers the same `_try_vec_direct` target question);
-  - its ONE decision round, four questions, each a program that changes meaning or stops or starts compiling:
-    [an enum member beats a later `const` of its name](issues/2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md),
-    [a destructure may declare a name its scope already has](issues/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md),
-    [a function-like macro's argument is split inside a literal](issues/2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md),
-    [a struct passed to a scalar parameter of a generic compiles](issues/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md);
-  - the stdlib review's S1 (below).
-
-## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
-
-The user, 2026-12-20: "also wanted to include in the 6.8.x arc was review of non folded stdlibs and making sure we go
-through a do refactors / hardening / optimization passes. since we already did the compiler in 6.7". **Placement (the
-user, 2026-12-20): beside RISC-V, as lanes** — each RISC-V release from 6.8.1 carries one phase of it as lanes of its own,
-as 6.7.20 – 6.7.22 carried the stdlib and test-suite passes; the library's per-architecture code is hardened once, for x86,
-aarch64 and rv64 together. Speed timings are taken in quiet moments between lanes, pinned to anshan's fast cores.
-
-**Scope**: the non-folded stdlib, 111 files under `lib/` and `lib/unicode/` (about 74,000 lines at 6.8.0's open; the twelve
-folds are their own repos, each released and refolded under its own discipline). 6.7.x's stdlib pass (P0 – P6,
-[roadmap.md](roadmap.md)) measured speed and growth paths, and the test-suite pass (A – F) coverage; neither reviewed the
-modules one by one for hardening or their API.
-
-| Phase | Scope | Acceptance |
-|---|---|---|
-| S0 inventory | every module: lines, public fns, callers in lib / cbt / programs, `.tcyr` rows and executed-fn coverage (6.7.22's phase E), fuzz harness, bench rows; grouped into families (memory; strings, text, Unicode; collections; files, processes, syscalls; network, HTTP, WebSocket, TLS; encodings; time; threads and async; math and SIMD; test and bench support) | the table recorded; a family per lane; no `lib/` diff |
-| S1 hardening | per family: lengths and sizes a caller or peer controls (overflow in size math, truncation), allocation failure paths, ignored error returns, per-architecture ladders that fail closed on a third architecture (absorbs the RISC-V plan's fail-closed sweep: the locks in alloc / freelist / poison, the 12 own-lib fences, `atomic_load_acquire` / `atomic_store_release`, dynlib / fdlopen declining off x86_64), parsers of outside input fuzzed, secrets cleared | every finding fixed in its release with its row (at most five filings a release); a census gate that fails on an architecture ladder with no arm or `#else` for a third architecture, mutation-proven; each parser has a fuzz harness |
-| S2 refactor | duplicate helpers dissolved (the P6 kind), one error convention per family where they differ, DCE-dead fns checked against external API before removal, the public API read against `docs/api-surface.snapshot` | the differential corpus identical; `removed_symbol_census.sh` accounts for every removal (each one the user's call); `docs/retired-symbols.allow` updated |
-| S3 optimization | P0's bench rows re-run pinned on anshan as the new baseline (no comparison with archaemenid's figures), rows for the modules 6.7.x did not bench, the hot paths S0 finds | outputs identical; interleaved A/B, min of five, load stated; no row slower beyond its spread |
-| S4 docs | `docs/stdlib-reference.md` covers every public module, vidya's stdlib entries | `doc --check` green; the coverage count derived, not quoted |
-
-S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)); the phases after it ride the following RISC-V releases in order, sized at each
-release's open against what the port's lanes touch (a family the port is editing that release waits for the next).
 
 ---
 

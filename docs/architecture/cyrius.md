@@ -286,7 +286,7 @@ All 9 items complete:
 ### Phase 11 — Full Sovereignty
 - AGNOS builds entirely with Cyrius on x86_64 + aarch64 + RISC-V
 - Full cross-bootstrap (x86_64 ↔ aarch64 ↔ rv64) — the riscv64 compiler self-hosts since 6.8.1; the rest of
-  the target is v6.8.x work ([`roadmap_6.md`](../development/roadmap_6.md))
+  the target is v6.8.x work ([`roadmap.md`](../development/roadmap.md))
 - Bare-metal target — **shipped**: the `--target=<arch>-bare-metal-elf` triple and the kernel
   deliverables (v6.2.27 – v6.3.4), the forbidden-module check (v6.5.24)
 - Pure-cyrius TLS stack — **shipped**: native TLS 1.2 + 1.3 (`lib/tls_native.cyr`, v6.0.x), the

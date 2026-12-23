@@ -72,13 +72,14 @@ per-minor max heading, not carried over from the deleted text.
 | **v6.4.x** | Staging minor → long reactive minor | **v6.4.86** | 86 releases. Closeout cut at **.85**; **.86** was the post-closeout sandhi fold. The SIMD compute arc and the other v6.4.x sections below cover it in more detail. |
 | **v6.5.x** | Performance quality / generated-code, then a long reactive + repair minor | **v6.5.73** | Ran as lettered BANDS rather than one arc — A–E substrate / IR, F cross-BB regalloc, G–I repair and consumer filings, **J** macOS concurrency, **K** a mid-minor closeout (`.45`–`.47`) — then a long reactive + repair tail to the `.73` closeout (no `.74`: cut in error and re-cut as v6.6.0). Bands below; per release, the CHANGELOG. |
 | **v6.6.x** | Value-form `Result`, then repair; the tooling tail (manifest, distlib, `[embed]`) | **v6.6.20** | One line per release below. |
-| **v6.7.x** | The language minor — traits, trait-bounded generics, the missing common features, `const fn` | active | Opened 2026-10-07; one line per release below. |
+| **v6.7.x** | The language minor — traits, trait-bounded generics, the missing common features, `const fn` | **v6.7.24** | Opened 2026-10-07, closed 2026-12-19; one line per release below, its plan [archived](archive/2026-12-23-roadmap-v6.7.x.md). |
+| **v6.8.x** | Platform — RISC-V rv64, with the stdlib review beside it | active | Opened 2026-12-21; one line per release below, the plan in [roadmap.md](roadmap.md). |
 
 ---
 
 ## v6.8.x — one line per release (active)
 
-The RISC-V minor (roadmap_6.md). Each release's spec and the user's decisions are in its CHANGELOG entry.
+The RISC-V minor ([roadmap.md](roadmap.md)). Each release's spec and the user's decisions are in its CHANGELOG entry.
 
 | Release | Shipped | What it was |
 |---|---|---|

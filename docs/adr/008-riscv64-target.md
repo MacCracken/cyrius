@@ -7,7 +7,7 @@
 
 ## Context
 
-v6.8.x is the RISC-V minor (roadmap_6.md, *v6.8.x — Platform: RISC-V rv64*): a fourth instruction set after x86_64,
+v6.8.x is the RISC-V minor (roadmap.md, *v6.8.x — Platform: RISC-V rv64*): a fourth instruction set after x86_64,
 aarch64 and cx bytecode, accepted only when the compiler reproduces itself on real hardware. The hardware is an Orange
 Pi RV2. Its cores have the vector extension; many 64-bit RISC-V Linux machines have not.
 

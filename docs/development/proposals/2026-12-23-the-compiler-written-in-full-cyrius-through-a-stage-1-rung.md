@@ -2,7 +2,7 @@
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED — scoped, not started.** B0 and the rung were each tried on a scratch copy.
-**Placement:** [roadmap_6.md](../roadmap_6.md) § *The line after 6.8.1*: B0 at item 1 (v6.8.x; it needs no rung), B1 at
+**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: B0 at item 1 (v6.8.x; it needs no rung), B1 at
 item 6, ahead of [the value-record arc](2026-12-23-one-value-record-and-one-type-reader-for-expressions.md), which is
 its first user. Never 7.x.
 **Decision (the user, 2026-12-23):** "yes - full cyrius - second rung if benifetial".
