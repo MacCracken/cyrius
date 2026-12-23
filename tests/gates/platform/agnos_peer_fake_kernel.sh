@@ -318,12 +318,16 @@ syscall(999, 64, load64(&sb));
 syscall(999, 65, sys_getsockname(fd, &sa, &alen));
 syscall(999, 66, sys_getpeername(1, &sa, &alen));
 syscall(999, 67, SIGXCPU * 1000 + FLOCK_E_TABLE_FULL * 100 + PROCLIST_ZOMBIE);
+syscall(999, 68, sys_waitpid_block(256));
+sys_waitpid_block(47);
 sys_exit(0);
 EOF
 run "$T/a3.cyr" plain
 check "sys_waitpid_block(-1) is refused — 0x100|-1 is the reaping wait-any POLL" "-1 0" "$(mark 50) $(between 50 4)"
 check "sys_waitpid_block(255) is refused — it would become 0x1FF (any child)" "-1" "$(mark 51)"
 check "sys_waitpid_block(3) is #4(0x103)" "259" "$(after 52 4 | awk '{ print $1 }')"
+check "sys_waitpid_block(47) is #4(0x12F) — pids run to 47 since agnos 1.58.0" "303" "$(after 68 4 | awk '{ print $1 }')"
+check "sys_waitpid_block(256) is refused — it would wait for pid 0" "-1 0" "$(mark 68) $(between 67 4)"
 check "sys_waitpid_any_block is #4(0x1FF)" "511" "$(after 53 4 | awk '{ print $1 }')"
 check "sys_kill_tree(5, 9) is #16(5, 0x109)" "5 265" "$(after 54 16 | cut -d' ' -f1-2)"
 check "sys_kill_tree with a sig above 63 is refused" "-1" "$(mark 55)"

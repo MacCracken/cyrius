@@ -760,7 +760,7 @@ enum AgnosSpawnFlag {
 # the child's wait status); spawn#3 returns -1.
 enum AgnosSpawnErr {
     SPAWN_E_OTHER  = 1;   # reserved — -1 still means "anything else"
-    SPAWN_E_NOPROC = 2;   # the 16-slot process table is full: back off and retry once a child is reaped
+    SPAWN_E_NOPROC = 2;   # no free slot (48 since 1.58.0, processes and threads; 16 before): retry once one ends
     SPAWN_E_NOMEM  = 3;   # out of pages, or a CLEANFD child got no private fd table (back-pressure)
     SPAWN_E_NOENT  = 4;   # missing, not a regular file, unreadable, or no ext2 root
     SPAWN_E_NOEXEC = 5;   # not an ELF64 this kernel loads
@@ -1323,14 +1323,16 @@ fn sys_waitpid(pid): i64 { return syscall(SYS_WAITPID, pid); }
 var AGNOS_WAIT_BLOCK = 0x100;
 var AGNOS_WAIT_ANY = 0x1FF;
 
-# Block until child `pid` (0..15) exits; returns its wait status, or -1.
+# Block until child `pid` exits; returns its wait status, or -1.
 # ⛔ `pid` IS RANGE-CHECKED HERE and a negative one is REFUSED: `0x100 | -1` is -1, which the
 # kernel reads as the NON-blocking WAIT-ANY poll — it would REAP WHICHEVER CHILD HAD EXITED,
-# not the one asked for, and hand back its status. pid 255 would likewise become 0x1FF (any).
-# Use sys_waitpid_any_block to wait for any child. CHANGELOG [6.6.7]
+# not the one asked for, and hand back its status. pid 255 would likewise become 0x1FF (any),
+# and 256 pid 0. Every pid the 8-bit field can name is asked: a pid is a slot of the process table, which
+# had 16 until agnos 1.58.0 and has 48 since, and 16 and up were refused here until 6.8.1.
+# Use sys_waitpid_any_block to wait for any child. CHANGELOG [6.6.7] [6.8.1]
 fn sys_waitpid_block(pid): i64 {
     if (pid < 0) { return 0 - 1; }
-    if (pid > 15) { return 0 - 1; }
+    if (pid > 254) { return 0 - 1; }
     return syscall(SYS_WAITPID, AGNOS_WAIT_BLOCK | pid);
 }
 
@@ -1461,8 +1463,8 @@ fn _agnos_blob_ptrs(b, off, cap, ptrs, from, need_eq): i64 {
 
 # Poll child `pid` (#4, NON-blocking) until it exits. Returns its wait status (>= 0), -1 when it is
 # not ours, or -2 when `bounded` is 1 and the deadline in `dl` (_agnos_dl_start) passed first. A
-# wait with a deadline cannot use WAIT_BLOCK (it has no timeout, and takes only pids 0..15), so
-# this polls, sleeping 1 ms between polls (#41 blocks only the caller).
+# wait with a deadline cannot use WAIT_BLOCK (it has no timeout), so this polls, sleeping 1 ms between
+# polls (#41 blocks only the caller).
 fn _agnos_wait_poll(pid, dl, bounded): i64 {
     while (1 == 1) {
         var st = sys_waitpid(pid);

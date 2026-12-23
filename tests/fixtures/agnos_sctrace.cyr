@@ -90,6 +90,10 @@
 #             records — {pid 2, RUNNING, ppid 1}, {pid 3, ZOMBIE, ppid 1}, {pid 4, RUNNING, ppid 2}
 #             (a grandchild) — and answers 3; #4 WAIT-ANY answers 0 (a reaped zombie) on its first
 #             call and -2 after it until a #16 has been seen, then 265 once and -1 after it.
+#   rgfull  — rgtree on a table of 40 live processes (agnos 1.58.0 has 48 slots, 16 before it): proclist#99
+#             writes the first min(a2, 40) records, pids 1..40, and only the last, {pid 40, RUNNING, ppid 1},
+#             is a child of ours.
+#   rgstuck — rgtree where the kill ends nothing (#4 WAIT-ANY stays -2) and #95 is a clock.
 #   as      — fork#96 answers 5 (the PARENT side of async_timeout): read#5 on the result pipe
 #             (fd 3) answers 8 bytes holding the u64 4242 once, then 0; #4 on pid 5 answers 0.
 #   aschild — fork#96 answers 0 (the CHILD side): the body runs, and every write#1 on a fd >= 3 is
@@ -421,7 +425,7 @@ fn _st_rg_clock(mode): i64 {
     if (_st_mode_is(mode, "rgold") == 1) { return 1; }
     if (_st_mode_is(mode, "rgbig") == 1) { return 1; }
     if (_st_mode_is(mode, "asslow") == 1) { return 1; }
-    return 0;
+    return _st_mode_is(mode, "rgstuck");
 }
 
 # 1 iff the rg/as mode's #4 answers -2 until a #16 (a child that never ends by itself).
@@ -521,11 +525,17 @@ fn _st_rg_pipe_read(pid, mode, fd, buf, len, k): i64 {
 }
 
 # The answer to waitpid#4 with `a1`.
+# 1 iff `mode` is one of terminate_children's: rgtree, rgfull, rgstuck.
+fn _st_rg_tree(mode): i64 {
+    if (_st_mode_is(mode, "rgtree") == 1 || _st_mode_is(mode, "rgfull") == 1) { return 1; }
+    return _st_mode_is(mode, "rgstuck");
+}
+
 fn _st_rg_wait(mode, a1): i64 {
-    if (_st_mode_is(mode, "rgtree") == 1) {
+    if (_st_rg_tree(mode) == 1) {
         if (a1 != 0 - 1) { return 0 - 1; }
         _rg_anyn = _rg_anyn + 1;
-        if (_rg_killed == 0) {
+        if (_rg_killed == 0 || _st_mode_is(mode, "rgstuck") == 1) {
             if (_rg_anyn == 1) { return 0; }
             return 0 - 2;
         }
@@ -562,7 +572,7 @@ fn _st_rg_answer(pid, mode, nr, k, regs): i64 {
     if (nr == 109) { return 0 - 1; }       # no sock_send_dl#109 (a kernel before 1.57.13)
     if (nr >= 112 && nr <= 120) { return 0 - 1; }   # nor #112 - #120 (before 1.57.18 / 1.57.20 / 1.58.0)
     if (nr == 2) {
-        if (_st_mode_is(mode, "rgtree") == 1) { return 1; }
+        if (_st_rg_tree(mode) == 1) { return 1; }
         return 0;
     }
     if (nr == 25) {
@@ -634,7 +644,17 @@ fn _st_rg_answer(pid, mode, nr, k, regs): i64 {
     }
     if (nr == 4) { return _st_rg_wait(mode, a1); }
     if (nr == 99) {
-        if (_st_mode_is(mode, "rgtree") == 0) { return 0 - 1; }
+        if (_st_mode_is(mode, "rgfull") == 1) {
+            var fi = 0;
+            while (fi < 40 && fi < a2) {
+                _st_poke(pid, a1 + fi * 64, fi + 1);
+                _st_poke(pid, a1 + fi * 64 + 8, 2);
+                _st_poke(pid, a1 + fi * 64 + 16, (fi == 39));
+                fi = fi + 1;
+            }
+            return fi;
+        }
+        if (_st_rg_tree(mode) == 0) { return 0 - 1; }
         _st_poke(pid, a1, 2);        _st_poke(pid, a1 + 8, 2);   _st_poke(pid, a1 + 16, 1);
         _st_poke(pid, a1 + 64, 3);   _st_poke(pid, a1 + 72, 7); _st_poke(pid, a1 + 80, 1);
         _st_poke(pid, a1 + 128, 4);  _st_poke(pid, a1 + 136, 2); _st_poke(pid, a1 + 144, 2);
