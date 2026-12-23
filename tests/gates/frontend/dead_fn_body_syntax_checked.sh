@@ -36,6 +36,7 @@
 # mutant: M-NS3 src/frontend/parse/stmt.cyr _PARSE_BREAK "        _unp_syn = 1;" => "" -> "NS7 "
 # mutant: M-NS4 src/frontend/parse/fn/def.cyr _unp_local "    if (ix < _unp_np) { return 0; }" => "" -> "NSK1 "
 # mutant: M-NS5 src/frontend/parse/fn/call_named.cyr _pd_eo "    if (_unp_syn_say(S) == 1) { return 0; }" => "" -> "NS13 "
+# mutant: M-NS6 src/frontend/parse/decl/receive.cyr _dt_rhs_check_t "        if (_unp_on == 1) { if (_dt_mlist_m(S, term) == 1) { return 0; } }" => "" -> "NSK3 "
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -410,6 +411,17 @@ error:<source>:1:60: break outside a loop or switch"
 npok NSK1 "a *T parameter's subscript is no refusal in the read (untyped there)" "${NSH2}fn gg<T>(h: *T): i64 { var y = h[0]; h[1] = 2; var p: *T = h; var z = p[0]; var w: T[4]; w[0] = 1; var f = || h[0]; var g = |a| { var c: *i64 = a; return c[0]; }; return h.a; }
 $MN" 3
 npok NSK2 "a loop's break / continue, an if with an else, a destructure of a call, an untyped closure" "${NSH2}fn ff<T>(x: T): i64 { var q = x.a; var e = 1; while (e) { e = 0; break; } for (var i = 0; i < 2; i = i + 1) { continue; } e = if (e) { 1 } else { 2 }; var a, b = two(); var k = |m| m; return q; }
+$MN" 3
+# NSK3 (6.8.1, met beside D4): `var a, b = p.mm<T>(t);` in a never-called stub was "multi-value destructure needs a call on
+# the right-hand side" (6.8.0's NS11 / NS12 said it in the read, where no parameter has a type, so `p.mm<..>(` was no
+# generic method's call), while the same body called compiles. Every spelling: a destructure, an assignment, a for step,
+# parentheses, a method on a field; the read says nothing about a right-hand side ending in `.m<..>(..)`
+# (`_dt_mlist_m`). Measured: e88d88b2a -> RED 3 (x86_64, PE, Mach-O; the a64 / cx compilers build from this tree);
+# `# mutant: M-NS6`.
+npok NSK3 "a destructure of a generic method's explicit call" "struct Mx { q; }
+fn Mx_mm<T>(self: Mx, t: T): (i64, i64) { return (1, 2); }
+struct Mw { p: Mx; }
+fn gg<T>(p: Mx, w: Mw, t: T): i64 { var q = t.a; var a, b = p.mm<T>(t); a, b = p.mm<i64>(1); var c, d = ((w.p.mm<T>(t))); for (var i = 0; i < 1; a, b = p.mm<T>(t)) { break; } return q + a + b + c + d; }
 $MN" 3
 
 if [ "$fail" != 0 ]; then

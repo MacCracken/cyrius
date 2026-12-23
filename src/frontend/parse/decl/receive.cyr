@@ -541,6 +541,7 @@ fn _dt_rhs_check_t(S, term): i64 {
     if (sc < 0) {
         if (_dt_chain_m(S, term) == 1) { return _dt_dfr_push(S); }   # 6.7.17: the chain's own error first
         if (_dt_tlist_m(S, term) == 1) { return _dt_dfr_push(S); }   # 6.7.20: `g<u8>(a)`, the list's own error
+        if (_unp_on == 1) { if (_dt_mlist_m(S, term) == 1) { return 0; } }   # 6.8.1: no receiver's type is known there
         _unp_syn = 1;   # 6.8.0: a never-parsed body's read says it too
         ERR_MSG(S, "multi-value destructure needs a call on the right-hand side", 59);
         _unp_syn_off();
@@ -629,6 +630,28 @@ fn _dt_tlist_m(S, term): i64 {
     }
     if (TOKTYP(S, k) != term) { return 0; }
     return 1;
+}
+# ⛔ 6.8.1 — A VALID GENERIC NOTHING CALLS WAS REFUSED: `fn g<T>(p: MxP, t: T): i64 { .. var a, b = p.mm<T>(t); .. }` is
+# "multi-value destructure needs a call on the right-hand side" in 6.8.0 when `g` is a stub, and compiles once called.
+# The call lookahead takes `x.m<..>(` by m being x's generic method, and the read of a never-parsed body types no
+# parameter. 1 = the right-hand side ends, at `term`, in `.m<..>(..)`: that read says nothing about it. CHANGELOG [6.8.1]
+fn _dt_mlist_m(S, term): i64 {
+    var i = GTI(S);
+    var n = GTCNT(S);
+    while (i < n) {
+        var t = TOKTYP(S, i);
+        if (t == term || t == 5 || t == 12 || t == 13 || t == 14) { return 0; }
+        if (t == 41) { if (TOKTYP(S, i + 1) == 2) { if (TOKTYP(S, i + 2) == 19) {
+                    var e = _tok_targs_close(S, i + 3);
+                    if (e > 0) { if (TOKTYP(S, e + 1) == 10) {
+                            e = _call_close(S, e + 1) + 1;
+                            while (TOKTYP(S, e) == 11 && term != 11) { e = e + 1; }
+                            if (TOKTYP(S, e) == term) { return 1; }
+                        } }
+                } } }
+        i = i + 1;
+    }
+    return 0;
 }
 fn _dt_dfr_push(S): i64 {
     if (_panic == 1) { return ERR_MSG(S, "multi-value destructure needs a call on the right-hand side", 59); }
