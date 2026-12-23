@@ -1,8 +1,7 @@
 # The native TLS system root set does not survive `alloc_reset()`: the next `tls_connect` reads it out of reused memory
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux (exit 139 on the third connect).
-**Placement:** 6.8.1 — a `lib/` defect, fixed at high priority (CLAUDE.md, *Ecosystem & stdlib*); the agent's default,
-2026-12-22 — never 7.x.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by the independent check of sandhi 1.14.11 (the 6.8.0 fold wave).
 **Severity:** High — a crash in any program that reclaims memory between `https://` requests and uses the default trust;
 the memory read as trust anchors is the program's own data by then.

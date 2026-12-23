@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on 6.8.0 (`0a08e05ed`, sigil 3.14.10), x86_64 Linux: one row added to
 `tls_native_refusal_log.tcyr` fails. The same with the unreleased sigil 3.16.0 in `lib/`.
-**Placement:** unpinned — 6.x-line backlog, never 7.x.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T5 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check
 **Severity:** Low — a misleading log message. The refusal and its error code are right, and the log is off by default.
 **Affects:** `lib/tls_native_hs12.cyr` (`_tn_why_link`) 6.7.23 – 6.8.0. Shown for a client; a server that verifies client

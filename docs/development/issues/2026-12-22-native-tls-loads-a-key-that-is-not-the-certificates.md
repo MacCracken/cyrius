@@ -3,8 +3,7 @@
 **Status:** 🟡 **OPEN** — run 2026-12-22 on 6.8.0 (0a08e05ed), x86_64 Linux: `tls_native_server_load_creds` and
 `tls_accept_alloc` succeed for a P-256 certificate with another P-256 key, a P-384 key or an Ed25519 key. Found by reading;
 no consumer has reported it.
-**Placement:** unpinned — 6.x-line backlog, never 7.x. It waits for nothing: the sigil functions a check needs are in
-`lib/sigil.cyr` already. The maintainer has one choice to make, under *Proposed fix*.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T3 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check
 **Severity:** Low — a misconfiguration that is hard to diagnose. It is not a security defect: in every run the peer refused
 the pair.

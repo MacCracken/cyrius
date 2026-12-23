@@ -1,7 +1,7 @@
 # sibci renders `${{ github.workspace }}` as empty, so a fold's CI step that uses it fails here and passes on GitHub
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on main 027a18af4 (6.8.0).
-**Placement:** 6.8.1 — a tooling bite beside adjacent work; the agent's default, 2026-12-22 — never 7.x.
+**Placement:** 6.8.1 — tool lane, wave 1, unit L2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by sakshi 2.7.2 (the 6.8.0 fold wave).
 **Severity:** Low — a dev tool's false FAIL; no fold's release is wrong.
 **Affects:** `programs/folds/ci_steps.cyr`, `_ci_drop_exprs` and `_ci_env_apply`.

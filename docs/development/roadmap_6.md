@@ -245,9 +245,12 @@ the register picker the rv64 emitters are written against, so the port starts af
   it, as a lane: [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
   (a NEON direct value-form emitter; rv64's SIMD answers the same `_try_vec_direct` target question — placed by the
   6.8.0 integration, 2026-12-21).
-- **6.8.3** — the board (gate 4), whenever it arrives; its probes run in whatever release is open when it does.
-- Its four questions are asked at 6.8.1's open: the baseline ISA, what a raw syscall number means on rv64, what ships
-  before the board, and what follows if the board is late.
+- **Answered at 6.8.1's open** (the user, 2026-12-22): the baseline is **RV64GC**; the Orange Pi RV2 (`ssh rv`), up since
+  2026-12-21, **joins as a fifth verification host in 6.8.1** (gate 4 moves into it from 6.8.3; the full corpus joins it in
+  6.8.2). A raw syscall number under 1000 is x86_64's and is translated, the guide's rule (an agent default). The two
+  binding questions: a use inside its own declaration's initialiser reads the outer binding, and an uncalled generic's
+  body reports every type error. 6.8.1 also carries every open issue that is a repair: 18, the nine sigil's 3.16.0 release
+  check filed among them ([issues/README.md](issues/README.md)).
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 

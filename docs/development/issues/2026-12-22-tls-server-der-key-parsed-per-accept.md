@@ -2,9 +2,7 @@
 
 **Status:** 🟡 **OPEN** — measured 2026-12-22 on 6.8.0: the parse is 0.2–0.6 µs of a 1.4–5.7 ms accept, so there is
 nothing to repair today. It is on file for the condition below.
-**Placement:** unpinned — 6.x-line backlog, never 7.x. Due in the same bite as whichever comes first: a sigil fold whose
-DER key parsers derive the public key, or a check in `lib/tls` that a server's key belongs to its certificate. Neither
-is decided. If both are declined, decline this too.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T3 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check
 **Severity:** Low
 **Affects:** `lib/tls_native_hs13.cyr`, measured on 6.8.0 (0a08e05ed) with its own sigil 3.14.10; the same with sigil

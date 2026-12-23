@@ -2,8 +2,8 @@
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-21 on main 5d558852d and on 6.8.0's integration tip, x86_64; the released
 6.7.24 refuses both repros.
-**Placement:** 6.8.1 — its decision goes in 6.8.1's open round (the 6.8.0 integration's placement, 2026-12-21, the agent's
-default for 6.8.0: keep D1's stub as shipped, no wrong code runs) — never 7.x.
+**Placement:** 6.8.1 — bind lane, wave 1, unit B2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
+**Decision (user, 2026-12-22, at the 6.8.1 open):** D4 — an uncalled generic's body reports every type error a plain fn's would.
 **Discovered:** 2026-12-21, by the review of 6.8.0's lane dstub (AGENT DEFAULT a36), which makes more generics stubs.
 Older than 6.8.0: since 6.7.16's D1 a generic with no scalar instance is a stub and its base body is not parsed (6.7.24
 compiles `fn g<T>(x: T): T { var l: P3 = GL; l += GL; var y: T = mkp(); return y; }` uncalled). 6.8.0's typing lane

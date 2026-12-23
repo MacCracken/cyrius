@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-12-21). agnos has assigned and built the numbers in its 1.58.0 cut, where they
 are gated (`scripts/smoke/thread-ring3-smoke.sh`). Do not mint them here before agnos's `1.58.0` tag.
-**Placement:** 6.8.1 (the user, 2026-12-21: after 6.8.0, which is almost done)
+**Placement:** 6.8.1 — agnos lane, wave 1, unit A1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Where:** `lib/syscalls_x86_64_agnos.cyr` (the `SysNrAgnos` constants after `SYS_BOOT_KERNEL`, and the wrappers);
 `lib/thread_agnos.cyr`, `lib/thread_local.cyr` and `lib/sync.cyr` (the agnos arms).
 **Affects:** cyrius **6.7.24** (agnos's pin). The calls exist from agnos **1.58.0**.

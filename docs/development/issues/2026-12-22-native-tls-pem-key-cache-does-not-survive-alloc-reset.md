@@ -1,9 +1,7 @@
 # The native TLS cache of PEM private keys does not survive `alloc_reset()`: a later accept crashes, or never returns
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux: SIGSEGV in two cases, an endless loop in a third.
-**Placement:** proposed for 6.8.1, in the same bite as
-[the system root set](2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md), whose fix already asks for the other caches of
-`lib/tls*` to be read. The same mistake, in another cache.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, from sigil, while the DER-key issue
 ([`2026-12-22-tls-server-der-key-parsed-per-accept.md`](2026-12-22-tls-server-der-key-parsed-per-accept.md)) was being checked.
 **Severity:** Medium — a TLS server with a PEM key crashes or hangs once it reclaims memory between connections; a DER key avoids it, and no

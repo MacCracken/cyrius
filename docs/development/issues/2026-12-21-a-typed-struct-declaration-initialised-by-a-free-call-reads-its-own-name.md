@@ -1,8 +1,8 @@
 # A typed struct declaration initialised by a free call reads its own, not-yet-written name: `var l: P3 = mk2(l);` reads the new l
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-21 on main 5d558852d and on the dstub lane's tip (identical), x86_64.
-**Placement:** 6.8.1 — its decision goes in 6.8.1's open round (the 6.8.0 integration's placement, 2026-12-21: a
-binding rule is the user's call, CLAUDE.md, and 6.8.0's one decision round was at its open) — never 7.x.
+**Placement:** 6.8.1 — bind lane, wave 1, unit B1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
+**Decision (user, 2026-12-22, at the 6.8.1 open):** D3 — it reads the outer `l`, as every other form does; with no outer `l` it is refused, `undefined variable 'l'`.
 **Discovered:** 2026-12-21, by the review of 6.8.0's lane dstub (AGENT DEFAULT a36), checking the claim of commit
 2a0e3e3fb that a use inside a `var` redeclaring the name reads the outer one "as the parser does". Older than 6.8.0.
 **Severity:** Medium (a silent wrong value: the uninitialised new slot is read).

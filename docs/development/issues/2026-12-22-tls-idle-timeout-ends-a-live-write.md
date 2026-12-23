@@ -1,8 +1,7 @@
 # `tls_set_idle_timeout` ends a TLS write whose peer is reading steadily (Linux)
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
-**Placement:** 6.8.1 — a `lib/` defect, fixed at high priority (CLAUDE.md, *Ecosystem & stdlib*); the agent's default,
-2026-12-22 — never 7.x.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T4 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by sandhi 1.14.11 adopting the 6.7.22 idle timeout (the 6.8.0 fold wave).
 **Severity:** Medium — a healthy upload fails with `TLS_ERR_TIMEOUT` when the idle timeout is shorter than the time the
 peer takes to free a third of the send buffer.

@@ -1,9 +1,7 @@
 # The process-tree snapshot does not survive `alloc_reset()`: the next time limit overwrites the program's memory and can kill an unrelated process
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
-**Placement:** proposed for 6.8.1, with
-[the system root set](2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md) and
-[the PEM key cache](2026-12-22-native-tls-pem-key-cache-does-not-survive-alloc-reset.md): the same mistake in another module.
+**Placement:** 6.8.1 — proc lane, wave 1, unit P1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, from sigil, by a search for further caches of that shape.
 **Severity:** High, to judge at triage. The archived issues of this shape were Medium, because only a program that reclaims memory between two of
 these calls meets them. That holds here, we know of no such program, and there is a workaround. It is put higher because the effect leaves the

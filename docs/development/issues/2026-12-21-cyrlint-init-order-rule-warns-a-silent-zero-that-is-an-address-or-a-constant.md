@@ -2,9 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-21 with the released 6.7.24 cyrlint and on main fa6df5420 (6.8.0 in flight),
 x86_64.
-**Placement:** 6.8.1 — a tooling bite beside the seams (the 6.8.0 integration's placement, 2026-12-21, the agent's
-default: a false warning, no wrong code; CLAUDE.md folds tooling fixes into adjacent work rather than giving them a slot)
-— never 7.x.
+**Placement:** 6.8.1 — tool lane, wave 1, unit L1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-21, by the 6.8.0 fval lane (unit V1, its Blocked line); widened at the integration (the
 constant-initializer half). Older than the lane: the rule has read every later name as a zero since it shipped.
 **Severity:** Low (a false warning; no program changes). It costs trust in a rule whose true warning is a real silent zero:

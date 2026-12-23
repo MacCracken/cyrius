@@ -1,7 +1,7 @@
 # agnos 1.58.0: `fd_wait_ready` can wait on a pipe and on the keys, and `AO_APPEND` appends
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-12-21). The kernel side is in agnos's 1.58.0 cut and gated there. No number is new.
-**Placement:** 6.8.1 (the user, 2026-12-21: after 6.8.0, which is almost done)
+**Placement:** 6.8.1 — agnos lane, wave 1, unit A2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Where:** `lib/syscalls_x86_64_agnos.cyr` (`fd_wait_ready`, the epoll target constants), `lib/io.cyr` (`file_append_locked`).
 **Affects:** cyrius **6.7.24** (agnos's pin).
 **Severity:** **low.** Everything works today by polling and by seeking.

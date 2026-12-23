@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on `0a08e05ed` (6.8.0, sigil 3.14.10), x86_64 Linux: `tls_connect` accepts a
 server certificate that OpenSSL 4.1.1, Python's `ssl` (OpenSSL 3.5.10) and cyrius's own libssl backend refuse.
-**Placement:** unpinned — 6.x-line backlog, never 7.x. It waits for nothing: no sigil version checked closes it.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T5 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check
 **Severity:** Low — a CA the program trusts, with no name constraints, must have signed the malformed extension, and such a
 CA can sign the name itself. Filed as a bug; whether it is a ledger entry is triage's to judge (*Who can cause it*).

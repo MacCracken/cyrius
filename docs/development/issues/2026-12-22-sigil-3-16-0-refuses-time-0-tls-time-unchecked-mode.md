@@ -2,8 +2,7 @@
 
 **Status:** 🟡 **OPEN** — nothing is broken in 6.8.0, which folds sigil 3.14.10. Measured 2026-12-22 on a copy of `0a08e05ed`
 (6.8.0) with the unreleased sigil 3.16.0 bundle in `lib/`, x86_64 Linux: 67 rows of two test files fail.
-**Placement:** with the refold that takes sigil 3.16.0 or later, in the same commit: the constant it needs is not in 3.14.10.
-Which release that is, is not decided here — never 7.x.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by sigil's 3.16.0 release check, which runs cyrius's own tests on the new bundle.
 **Severity:** Medium — if the refold ships without it, a program that asked for unchecked dates by name cannot connect to or
 authenticate anyone. It fails closed. None of the 20 consumer repositories sigil's check covers uses the mode.

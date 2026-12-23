@@ -1,8 +1,7 @@
 # `lib/dynlib.cyr` keeps its library handles in `alloc()` memory: after `alloc_reset()`, `dynlib_open` returns a dead handle or another library's
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
-**Placement:** proposed for 6.8.1, with
-[the process-tree snapshot](2026-12-22-process-tree-snapshot-does-not-survive-alloc-reset.md): the same mistake in another module.
+**Placement:** 6.8.1 — proc lane, wave 1, unit P2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, from sigil, by a search for further caches of that shape.
 **Severity:** Medium — a crash, a missing symbol or the wrong library's function in a program that loads libraries through `lib/dynlib.cyr` and reclaims
 memory. There is a workaround, and we know of no program that does both.

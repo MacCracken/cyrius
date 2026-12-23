@@ -2,8 +2,7 @@
 
 **Status:** 🟡 **OPEN** — nothing is broken in 6.8.0, which folds sigil 3.14.10. Measured 2026-12-22 on a copy of `0a08e05ed`
 (6.8.0) with the unreleased sigil 3.16.0 bundle in `lib/`, x86_64 Linux. No existing test row notices it.
-**Placement:** unpinned — 6.x-line backlog, at the latest in the commit that refolds sigil 3.16.0 or later; never 7.x. The
-first remedy below also works on today's fold, so it need not wait.
+**Placement:** 6.8.1 — tls lane, wave 1, unit T1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check
 **Severity:** Low — a valid chain is refused where 6.8.0 accepts it, but only when the peer lists two or three over-limit CAs
 of the right name before the right one. It fails closed. The heaviest live public TLS CA sigil's survey found weighs

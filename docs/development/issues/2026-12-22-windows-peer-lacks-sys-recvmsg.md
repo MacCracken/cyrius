@@ -1,7 +1,7 @@
 # `sys_recvmsg` is undefined in a Windows build; its twin `sys_sendmsg` is defined there
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0.
-**Placement:** 6.8.1 — a `lib/` gap; the agent's default, 2026-12-22 — never 7.x.
+**Placement:** 6.8.1 — proc lane, wave 1, unit P3 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by mabda 4.5.5 (the 6.8.0 fold wave; mabda's roadmap row M10).
 **Severity:** Low — a warning, and exit 1 from a raw `cycc` compile; no wrong value.
 **Affects:** `lib/syscalls_windows.cyr` – 6.8.0. CHANGELOG [6.6.18] gave it to samvada to carry; the wrapper is the
