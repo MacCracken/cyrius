@@ -157,7 +157,8 @@ fn SYSX_ROWS(S): i64 {
     # 6.6.8's namespaces, root, capabilities, cross-process memory, mknodat. ORDER: chroot below getsockname (51),
     # pivot_root below socket (41), mknodat below dup2 (33).
     # THE TRADE, on aarch64: native kcmp (272), sethostname (161), getpgid (155) and sched_get_priority_max / min
-    # (125 / 126) are out of a raw number's reach. A wrapper for one of them spells its x86 number, with a row below these.
+    # (125 / 126) are out of a raw number's reach. A wrapper for one of them spells its x86 number, with a row below
+    # these.
     SYSX_ROW(S, 272, 97, SXR_RENUM);          # unshare
     SYSX_ROW(S, 161, 51, SXR_RENUM);          # chroot
     SYSX_ROW(S, 155, 41, SXR_RENUM);          # pivot_root
