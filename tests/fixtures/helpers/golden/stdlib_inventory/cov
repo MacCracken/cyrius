@@ -3,23 +3,24 @@ rc=0
 ## totals
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| core | 2 | 1 | 83 | 8 | 5/8 | - | 4/8 | 1 |
-| rest | 4 | - | 18 | 10 | 1/8 | 2 | - | 6 |
-| all | 6 | 1 | 101 | 18 | 6/16 | 2 | 4/8 | 7 |
+| core | 3 | 2 | 156 | 16 | 5/10 | 6 | 10/16 | 2 |
+| rest | 4 | 1 | 27 | 14 | 1/12 | 2 | - | 8 |
+| all | 7 | 3 | 183 | 30 | 6/22 | 8 | 10/16 | 10 |
 
 ## core
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `alpha` * | 81 | 8 | 5/8 | 1 | 1 | - | 1 | 1 | 2 | alpha_fill | 5 | 4/8 | 1 + peer, file |
+| `alpha` * | 110 | 10 | 5/10 | 1 | 1 | - | 2 | 1 | 2 | alpha_fill | 5 | 6/12 | 1 + peer, file |
+| `zeta` * | 44 | 6 | - | - | - | - | 1 | - | - | - | - | 4/4 | 1 |
 | `unicode/gamma` | 2 | - | - | - | 1 | - | - | - | - | - | - | - | - |
 
 ## rest
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `beta` | 14 | 8 | 1/8 | - | - | 1 | - | - | 2 | alpha_other | 2 | - | 5 |
-| `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 2 | - | 2 | - | 1 + kernel |
+| `beta` | 18 | 12 | 1/12 | - | - | 1 | - | - | 2 | alpha_other | 3 | - | 7 |
+| `beta_win` | 7 | 2 | - | - | - | 1 | - | - | 2 | beta_win_read | 2 | - | 1 + kernel |
 | `epsilon` | 1 | - | - | - | - | - | - | - | - | - | - | - | - |
-| `unicode/_delta` | 1 | - | - | 1 | - | - | - | - | 1 | - | - | - | - |
+| `unicode/_delta` * | 1 | - | - | 1 | - | - | - | 1 | 1 | - | - | - | - |
 
 ## ladders
 | at | fn | names | a third architecture compiles | then |
@@ -32,6 +33,14 @@ rc=0
 | `lib/alpha.cyr:62` | `alpha_two` | x86 | **nothing** | `return a;` |
 | `lib/alpha.cyr:68` | - | x86 | **nothing** | `fn alpha_end(a): i64 {` |
 | `lib/alpha.cyr:76` | `alpha_end` | aarch64 | **nothing** | `return a;` |
+| `lib/alpha.cyr:84` | `alpha_jump` | x86 | its own arm, at the fn's other ladder | `a = a * 2;` |
+| `lib/alpha.cyr:88` | `alpha_jump` | x86, aarch64 | its own arm | `}` |
+| `lib/alpha.cyr:100` | `alpha_near` | x86 | **nothing** | `return a;` |
+| `lib/alpha.cyr:105` | `alpha_near` | aarch64 | **nothing** | `return a;` |
+| `lib/zeta.cyr:2` | `zeta_pick` | x86, aarch64 | **nothing** | `return x \| 4;          # the table keeps the first sixty cha` |
+| `lib/zeta.cyr:15` | `zeta_tab` | x86 | **nothing** | `return x;` |
+| `lib/zeta.cyr:28` | `zeta_away` | x86 | **nothing** | `return x;` |
+| `lib/zeta.cyr:36` | `alpha_width` | x86 | **nothing** | `return 0;` |
 
-stdlib_inventory: 6 modules in 2 families, 5 bench rows read
+stdlib_inventory: 7 modules in 2 families, 6 bench rows read
 --- stderr
