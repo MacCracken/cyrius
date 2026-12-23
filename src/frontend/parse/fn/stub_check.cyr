@@ -408,12 +408,12 @@ fn _gk_loud(p, n): i64 {
     }
     return 0;
 }
-# 1 = v has record i of `a`: one at its token k, of the same words when the statement is malformed or that one is a call's
-# count (refused at the token after it, which may be wrong itself: `two(1) + x.a;`).
+# 1 = v has record i of `a`: one at its token k, of the same words when that one is a call's count (refused at the token
+# after it, which may be wrong itself: `two(1) + x.a;`).
 fn _gk_has_it(v, k, a, i): i64 {
     var j = _gk_rec_at(v, k);
     if (j < 0) { return 0; }
-    if (_unp_in(_gk_mal, _gk_stof(k)) == 0 && _gk_ran == 1) { if (_gk_loud(vec_get(v, j + 2), vec_get(v, j + 3)) == 0) { return 1; } }
+    if (_gk_loud(vec_get(v, j + 2), vec_get(v, j + 3)) == 0) { return 1; }
     var n = vec_get(a, i + 3);
     while (j < vec_len(v)) {
         if (vec_get(v, j) == k) { if (vec_get(v, j + 3) == n) {

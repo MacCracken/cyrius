@@ -34,7 +34,7 @@
 # mutant: M-GK3 src/frontend/parse/fn/stub_check.cyr _gk_dup "if (nq == 0) { if (vec_get(v, i + 1) < 0 - 1) { return 1; } }" => "if (vec_get(v, i + 1) < 0 - 1) { return 1; }" -> "E3 "
 # mutant: M-GK4 src/frontend/parse/stmt.cyr PARSE_STMT "if (_gk_on == 1) { _gk_latch(S, before); }" => "" -> "E3 "
 # mutant: M-GK5 src/frontend/parse/fn/stub_check.cyr _gk_tpat "    if (c == 87) { return _gk_tp0; }" => "" -> "E4 "
-# mutant: M-GK6 src/frontend/parse/fn/stub_check.cyr _gk_has_it "if (_unp_in(_gk_mal, _gk_stof(k)) == 0 && _gk_ran == 1) { return 1; }" => "return 1;" -> "E6 "
+# mutant: M-GK6 src/frontend/parse/fn/stub_check.cyr _gk_has_it "    if (_gk_loud(vec_get(v, j + 2), vec_get(v, j + 3)) == 0) { return 1; }" => "    if (_unp_in(_gk_mal, _gk_stof(k)) == 0 && _gk_ran == 1) { if (_gk_loud(vec_get(v, j + 2), vec_get(v, j + 3)) == 0) { return 1; } }" -> "TT38 "
 # mutant: M-GK7 src/frontend/parse/fn/stub_copy.cyr _gk_list "if (_gk_bad == 1) { _gk_hlist(S, d, v); }" => "" -> "E6 "
 # mutant: M-GK8 src/frontend/parse/fn/stub_copy.cyr _gk_wlist "if (k == 3) { k = 0; _gk_cu = 1; }" => "" -> "C2 "
 # mutant: M-GK9 src/frontend/parse/fn/stub_copy.cyr _gk_lit "if (_gk_lit_gen(S, d, v, i) == 0) { _gk_hlist(S, d, v); return 2; }" => "_gk_hlist(S, d, v);\n        return 2;" -> "C3 "
@@ -297,7 +297,7 @@ tt TT6 'match (x.e) { Sq(c, d) => { n = c.x; } Zz(d) => { two(d); } Ci() => { n 
 tt TT7 'match x.a { two(1) => { n = 1; } _ => { continue; } }'
 tt TT8 'match n { x.a + two(1) => { two(1); } _ => { zz = 2; } }'
 tt TT9 'for v in x.o { var v = 1; var v = 2; n = GL; } for v in x.o { v = GL; two(v); if (n) { continue; } }'
-tt TT10 'const K = x.a; const M = n + x.a;'
+tt TT10 'const K = x.a; const M = n + x.a; const O = 1 / 0 + x.a;'
 tt TT11 'const K = sizeof(@T) + zz; const M = sizeof(@T) + GL; const O = offsetof(@T, a) + offsetof(P3, nope);'
 tt TT12 'const K = sizeof(@T); K = 5; const K = 2; const M = K + zz; const O = if (sizeof(@T) == 8) { 1 } else { GL };'
 tt TT13 '#assert sizeof(P3) == 23, "no"
@@ -397,6 +397,9 @@ n = b[1 2] + x.a;
 n = two(1)[1 2] + x.a;'
 tt TT37 'x.o = (rr2<P3, i64>(GL, n));
 var y = 1; var y: @T = (pk2<@T, i64>(x, 1));'
+tt TT38 'n = GL.nope x.a;
+b.nope x.a;
+return GL.nope x.a;'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
