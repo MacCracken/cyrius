@@ -8,7 +8,7 @@
 # image, baked), a global with a run-time element (stored at startup), a redeclared one, and one after the first
 # statement read alike; a u8 declared right after each narrow one is kept.
 # The refusals (a short literal, one too many, the named form, a wrong element) are tests/gates/frontend/
-# array_field_refused.sh. Mutation: `_spc_arr`'s stride (src/frontend/parse/decl/gvar_init.cyr) at 8 - the baked rows
+# array_field_refused.sh. Mutation: `_spc_arr`'s stride (src/frontend/parse/decl/const_lit.cyr) at 8 - the baked rows
 # are red; `_spi_arr`'s `_sfw_fk` dropped - the f32 rows are red.
 include "lib/assert.cyr"
 

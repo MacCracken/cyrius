@@ -1,3 +1,4 @@
+fn ceq_g(): i64 { return 1; }
 var ceq_buf[8];  # sized to hold ceq_x = CEQ_LATER words
-var CEQ_LATER = 1;
+var CEQ_LATER = ceq_g();
 syscall(60, 0);

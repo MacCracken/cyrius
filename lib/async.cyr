@@ -1321,6 +1321,9 @@ fn _async_process_end(rt, pctx): i64 {
 # combinator). 6.6.11: the kill moved into async_with_timeout's retire of the handle (a kill
 # task, no longer a blocking proc_kill_tree here), which is also what ends the child of a
 # plain async_with_timeout on an async_spawn_process handle. CHANGELOG [6.6.11]
+# On Linux the child stays in the caller's process group, so it keeps the terminal (Ctrl-C, /dev/tty). What
+# it starts while the TERM is ending it, and leaves behind by exiting first, is then not found and lives on;
+# under lib/process.cyr's time limit (proc_set_timeout_ms) a command leads its own group and that is ended too.
 fn async_run_process(rt, path, argv, envp, ms): i64 {
     var h = async_spawn_process(rt, path, argv, envp);
     if (h == 0) { return 0 - 1; }

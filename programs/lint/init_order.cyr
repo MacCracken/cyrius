@@ -1,0 +1,2118 @@
+# cyrlint — the init-order rule's judgement: is a reference to a global declared LATER really a silent zero?
+# ================================================================
+# WHY. The rule (programs/cyrlint.cyr, lint_globals_init_order) reads bytes: it finds `var X = ... Y ...` with `var
+# Y` further down, and it warned at every one. Two of them are no silent zero. (1) Y is EMITTED AS DATA: a constant
+# initializer is in the image, so X reads its value (`var B = A; var A = 1;` exits 1). (2) X takes Y's ADDRESS —
+# `&Y`, or the name of an inline struct in a `*S` slot (D17) — which does not depend on when Y's initializer runs.
+#
+# "EMITTED AS DATA" IS THE COMPILER'S OWN CODE, NOT A COPY. The four files below are the ones
+# src/frontend/parse/parse.cyr compiles into cycc (the integer folder, the float forms, the literal walk); this file
+# supplies the accessors they call (TOKTYP, _findvar_at, GETFTYPE, ...) over token, name and type tables of its own.
+# An operand the folder learns to take is taken here by the next build; a new callee there does not build here until
+# it is supplied. The gate also compares the verdicts with the compiler's own report (a kernel build names every
+# initializer it did not bake). Gate: tests/gates/toolchain/cyrlint_init_order_data_and_address.sh. CHANGELOG [6.8.1]
+#
+# Built only for a file the byte scan found a forward reference in: its tokens, then those of the files it includes (a
+# constant is often declared there), found from the directory cyrlint runs in, then beside the linted file. A name no
+# file declares is judged as one the compiler cannot fold: the reference is reported.
+
+# ── The compiler's state that the shared code reads ─────────────────────────────────────────────────────────────────
+var _gai_ok = 0;
+var _spc_ti = 0;
+var _spc_ok = 0;
+var _spc_cl = 14;
+var _ce_b32 = 0;
+var _vecv_base = 0;   # per entry: a constant's value, or a float constant's binary64 bits
+var _cst_tab = 0;     # the entry table itself: 64 bytes each, the entry's own index at +24
+var F64_TYID = 1;
+var F32_TYID = 2;
+include "src/frontend/parse/decl/const_fold.cyr"
+include "src/frontend/parse/decl/const_flit.cyr"
+include "src/frontend/parse/decl/const_float.cyr"
+include "src/frontend/parse/decl/const_lit.cyr"
+
+# ── Tables ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Each grows by doubling and is reused by the next file (nothing is ever freed). Indexes, never addresses, are kept.
+# A token (32 bytes): type | arm << 32 · value · offset | (enclosing opener + 1) << 32 · commas before it in that
+# group | its mate << 32 (an opener's closer). An opener's value counts its group's commas.
+var _iu_tk = 0;
+var _iu_tn = 0;
+var _iu_tc = 0;
+var _iu_mn = 0;       # the linted file's own tokens are [0, _iu_mn)
+var _iu_open = 0;     # the innermost open bracket + 1
+# A name (72 bytes): pool offset · length · hash chain · word code · newest entry · newest struct · newest fn · flags
+# (1 = a file read, 2 = an enum, 4 = a fn of the linted file, 8 = a `mod`, 16 = `S_T` of an `impl T for S`) · newest
+# macro definition. Links are index + 1.
+var _iu_nm = 0;
+var _iu_nn = 0;
+var _iu_nc = 0;
+var _iu_np = 0;       # the name bytes, NUL-terminated
+var _iu_npn = 0;
+var _iu_npc = 0;
+var _iu_hb = 0;       # 65,536 hash heads
+# An entry (64 bytes): name · kind (1 var, 2 enum constant, 3 const, 4 destructured var) · name token · own index ·
+# judged (0 no, 1 being judged, 2 yes; an enum constant: 1 = its enum's first) · a const's kind (0 int, 1 f64, 2 string,
+# 3 bool, 5 f32), a var's verdict or an enum constant's value token (0 none) · enum name · older entry of the name.
+var _iu_en = 0;
+var _iu_ec = 0;
+var _iu_vc = 0;
+# A struct (80 bytes): name · `{` token (0 unknown) · first field · field count (-1 not read) · flags (1 never baked,
+# 2 a tuple type, 4 a tuple literal) · bindings · no size (0 not asked, 1 no, 2 yes) · `<` token · base index · older
+# one.
+var _iu_st = 0;
+var _iu_sn = 0;
+var _iu_sc = 0;
+var _iu_fd = 0;       # a field (32 bytes): name · type code · float kind · pointee name (-1 any, 0 no pointer)
+var _iu_fn = 0;
+var _iu_fc = 0;
+var _iu_ar = 0;       # an array field's type (24 bytes): element type · count · float kind
+var _iu_an = 0;
+var _iu_ac = 0;
+var _iu_fs = 0;       # a fn (24 bytes): `(` token · `<` token, 0, or -1 for a `: union` constructor · older one of it
+var _iu_fsn = 0;
+var _iu_fsc = 0;
+var _iu_am = 0;       # a preprocessor arm (24 bytes): parent · group · the open bracket at its `#if`
+var _iu_amn = 0;
+var _iu_amc = 0;
+var _iu_arm = 0;
+var _iu_grp = 0;
+var _iu_deep = 0;     # levels of `#if` past the 200 that are told apart
+var _iu_ic = 0;       # an include (16 bytes): path name · arm
+var _iu_icn = 0;
+var _iu_icc = 0;
+var _iu_fl = 0;       # a float literal's bits
+var _iu_fln = 0;
+var _iu_flc = 0;
+var _iu_md = 0;       # a macro definition (24 bytes): its text `(a, b) body`, a name · arm · older one of the name
+var _iu_mdn = 0;
+var _iu_mdc = 0;
+var _iu_xb = 0;       # _iu_expand's 64 KiB, one for every call: an expansion is not expanded again
+var _iu_defs = 0;     # 1 = every definition is known (_iu_build)
+var _iu_rb[2];        # the include reader's { ptr, cap }
+var _iu_ready = 0;    # 1 = the tables hold the file being linted
+var _iu_path = 0;     # its path
+var _iu_gti = 0;
+var _iu_ty = 0;       # GVTYPE of the global being judged
+var _iu_dep = 0;      # the recursion bound every descent shares
+var _iu_work = 0;     # steps spent on this file's references (_iu_silent)
+var _iu_lsid = 0;     # _iu_lit_open: the literal's struct
+var _iu_cap: i64 = 0;
+
+fn _iu_fit(base, n, cap, st): i64 {
+    var c = load64(cap);
+    if (n < c) { return base; }
+    var nc = c * 2;
+    if (nc < 1024) { nc = 1024; }
+    var b = alloc(nc * st);
+    if (b == 0) { return _dp_oom(); }
+    if (n > 0) { memcpy(b, base, n * st); }
+    store64(cap, nc);
+    return b;
+}
+
+# ── Names ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+var _iu_hs = 0;       # the hash head _iu_seek read
+fn _iu_seek(p, n): i64 {
+    var h = 0xcbf29ce484222325;
+    var i = 0;
+    while (i < n) { h = (h ^ load8(p + i)) * 0x100000001b3; i = i + 1; }
+    _iu_hs = _iu_hb + ((h ^ (h >> 32)) & 65535) * 8;
+    var e = load64(_iu_hs);
+    while (e != 0) {
+        var r = _iu_nm + (e - 1) * 72;
+        if (load64(r + 8) == n) { if (memeq(_iu_np + load64(r), p, n) == 1) { return e; } }
+        e = load64(r + 16);
+    }
+    return 0;
+}
+fn _iu_name(p, n): i64 {
+    var e = _iu_seek(p, n);
+    if (e != 0) { return e; }
+    var b = _iu_hs;
+    while (_iu_npn + n + 1 >= _iu_npc) {
+        var nc = _iu_npc * 2;
+        if (nc < 65536) { nc = 65536; }
+        var np = alloc(nc);
+        if (np == 0) { return _dp_oom(); }
+        if (_iu_npn > 0) { memcpy(np, _iu_np, _iu_npn); }
+        _iu_np = np;
+        _iu_npc = nc;
+    }
+    memcpy(_iu_np + _iu_npn, p, n);
+    store8(_iu_np + _iu_npn + n, 0);
+    _iu_nm = _iu_fit(_iu_nm, _iu_nn, &_iu_nc, 72);
+    var q = _iu_nm + _iu_nn * 72;
+    memset(q, 0, 72);
+    store64(q, _iu_npn);
+    store64(q + 8, n);
+    store64(q + 16, load64(b));
+    _iu_npn = _iu_npn + n + 1;
+    _iu_nn = _iu_nn + 1;
+    store64(b, _iu_nn);
+    return _iu_nn;   # a name is its index + 1, so 0 is no name
+}
+fn _iu_nf(nm, at): i64 { return load64(_iu_nm + (nm - 1) * 72 + at); }
+fn _iu_nset(nm, at, v): i64 { store64(_iu_nm + (nm - 1) * 72 + at, v); return 0; }
+fn _iu_word(s: cstring, code): i64 { return _iu_nset(_iu_name(s, strlen(s)), 24, code); }
+fn _iu_nis(nm, s: cstring): i64 {
+    if (nm <= 0) { return 0; }
+    return streq(_iu_np + _iu_nf(nm, 0), s);
+}
+
+# The lexer's token of a word (below 200), or a builtin type's class (200 and up; the token stays an identifier).
+fn _iu_words(): i64 {
+    _iu_word("var", 3);
+    _iu_word("if", 15);
+    _iu_word("elif", 50);
+    _iu_word("else", 23);
+    _iu_word("fn", 32);
+    _iu_word("load8", 25);
+    _iu_word("load16", 42);
+    _iu_word("load32", 43);
+    _iu_word("load64", 44);
+    _iu_word("struct", 40);
+    _iu_word("union", 101);
+    _iu_word("enum", 60);
+    _iu_word("const", 168);
+    _iu_word("impl", 77);
+    _iu_word("trait", 167);
+    _iu_word("mod", 72);
+    _iu_word("true", 169);
+    _iu_word("false", 170);
+    _iu_word("u128", 105);
+    _iu_word("i8", 201);
+    _iu_word("u8", 201);
+    _iu_word("i16", 202);
+    _iu_word("u16", 202);
+    _iu_word("i32", 204);
+    _iu_word("u32", 204);
+    _iu_word("i64", 208);
+    _iu_word("u64", 208);
+    _iu_word("cstring", 209);
+    _iu_word("bool", 210);
+    _iu_word("f64", 211);
+    _iu_word("f32", 212);
+    _iu_word("Vec", 213);
+    _iu_word("Str", 214);
+    _iu_word("Result", 215);
+    _iu_word("Option", 215);
+    _iu_word("Tagged", 215);
+    _iu_word("f64_add", 221);   # a builtin whose result is an f64 (the others' is an integer)
+    _iu_word("f64_sub", 221);
+    _iu_word("f64_mul", 221);
+    _iu_word("f64_div", 221);
+    _iu_word("f64_from", 221);
+    _iu_word("f64_neg", 221);
+    _iu_word("f64_abs", 221);
+    _iu_word("f64_floor", 221);
+    _iu_word("f64_ceil", 221);
+    _iu_word("f64_trunc", 221);
+    return 0;
+}
+
+# ── Tokens ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+fn TOKTYP(S, i): i64 {
+    if (i < 0 || i >= _iu_tn) { return 12; }
+    return load64(_iu_tk + i * 32) & 0xFFFFFFFF;
+}
+fn TOKVAL(S, i): i64 {
+    if (i < 0 || i >= _iu_tn) { return 0; }
+    return load64(_iu_tk + i * 32 + 8);
+}
+fn GTCNT(S): i64 { return _iu_tn; }
+fn GTI(S): i64 { return _iu_gti; }
+fn STI(S, i): i64 { _iu_gti = i; return 0; }
+fn L64(a): i64 { return load64(a); }
+fn _iu_t(i): i64 { return TOKTYP(0, i); }
+fn _iu_arm_of(i): i64 { return load64(_iu_tk + i * 32) >> 32; }
+fn _iu_off(i): i64 { return load64(_iu_tk + i * 32 + 16) & 0xFFFFFFFF; }
+fn _iu_up(i): i64 {
+    if (i < 0 || i >= _iu_tn) { return 0; }
+    return load64(_iu_tk + i * 32 + 16) >> 32;
+}
+fn _iu_ord(i): i64 { return load64(_iu_tk + i * 32 + 24) & 0xFFFFFFFF; }
+fn _iu_mate(i): i64 { return load64(_iu_tk + i * 32 + 24) >> 32; }
+
+# Close the innermost open bracket of token type `want`; a `}` also closes what a missing `)` left open inside it.
+fn _iu_close(want): i64 {
+    if (_iu_open == 0) { return 0; }
+    if (want != 13) { if (_iu_t(_iu_open - 1) != want) { return 0; } }
+    while (_iu_open != 0) {
+        var o = _iu_open - 1;
+        _iu_open = _iu_up(o);
+        if (_iu_t(o) == want) {
+            store64(_iu_tk + o * 32 + 24, _iu_ord(o) | (_iu_tn << 32));
+            return 0;
+        }
+    }
+    return 0;
+}
+fn _iu_tok(t, v, off): i64 {
+    if (t == 11) { _iu_close(10); }
+    if (t == 29) { _iu_close(28); }
+    if (t == 14) { _iu_close(13); }
+    _iu_tk = _iu_fit(_iu_tk, _iu_tn, &_iu_tc, 32);
+    var ord = 0;
+    if (_iu_open != 0) {
+        var ov = _iu_tk + (_iu_open - 1) * 32 + 8;
+        ord = load64(ov);
+        if (t == 31) { store64(ov, ord + 1); }
+    }
+    var r = _iu_tk + _iu_tn * 32;
+    store64(r, t | (_iu_arm << 32));
+    store64(r + 8, v);
+    store64(r + 16, off | (_iu_open << 32));
+    store64(r + 24, ord);
+    _iu_tn = _iu_tn + 1;
+    if (t == 10 || t == 28 || t == 13) { _iu_open = _iu_tn; }
+    return 0;
+}
+
+# The lexer's one-byte tokens (src/frontend/lex/lex.cyr LEX); 999 = one no initializer folds over.
+fn _iu_punct(c): i64 {
+    if (c == 61) { return 4; }
+    if (c == 59) { return 5; }
+    if (c == 43) { return 6; }
+    if (c == 45) { return 7; }
+    if (c == 42) { return 8; }
+    if (c == 47) { return 9; }
+    if (c == 40) { return 10; }
+    if (c == 41) { return 11; }
+    if (c == 123) { return 13; }
+    if (c == 125) { return 14; }
+    if (c == 60) { return 19; }
+    if (c == 62) { return 20; }
+    if (c == 38) { return 27; }
+    if (c == 91) { return 28; }
+    if (c == 93) { return 29; }
+    if (c == 44) { return 31; }
+    if (c == 37) { return 34; }
+    if (c == 124) { return 35; }
+    if (c == 94) { return 36; }
+    if (c == 46) { return 41; }
+    if (c == 58) { return 49; }
+    if (c == 33) { return 171; }
+    if (c == 126) { return 37; }
+    return 999;
+}
+# The two-byte token at `p` (its type), or 0. `>>>` is the caller's.
+fn _iu_punct2(c, d): i64 {
+    if (d == 61) {
+        if (c == 61) { return 17; }
+        if (c == 33) { return 18; }
+        if (c == 60) { return 21; }
+        if (c == 62) { return 22; }
+        return 0;
+    }
+    if (c == d) {
+        if (c == 60) { return 38; }
+        if (c == 62) { return 39; }
+        if (c == 38) { return 53; }
+        if (c == 124) { return 54; }
+        return 0;
+    }
+    if (d == 37) {   # the wrapping `+%` `-%` `*%`
+        if (c == 43) { return 113; }
+        if (c == 45) { return 116; }
+        if (c == 42) { return 119; }
+    }
+    if (c == 43 || c == 45 || c == 42) { if (d == 124 || d == 63) { return 999; } }   # `+|` `+?` ..: a call
+    return 0;
+}
+
+# A number at `p`: its token; returns the offset past it. A float's value is close, not exact: only a zero, an
+# infinity and a NaN decide anything here (`0.0 / 0.0` is left to the startup code, `1.0 / 0.0` is not).
+fn _iu_num(buf, p, n, off): i64 {
+    var v = 0;
+    var c = load8(buf + p);
+    var base = 10;
+    if (c == 48 && p + 1 < n) {
+        var x = load8(buf + p + 1);
+        if (x == 120) { base = 16; p = p + 2; }
+        elif (x == 111) { base = 8; p = p + 2; }
+    }
+    var fv = f64_from(0);
+    var ten = f64_from(10);
+    while (p < n) {
+        c = load8(buf + p);
+        if (c != 95) {
+            var d = _ov_hexval(c);
+            if (d < 0 || d >= base) { break; }
+            v = v * base + d;
+            fv = f64_add(f64_mul(fv, ten), f64_from(d));
+        }
+        p = p + 1;
+    }
+    if (base != 10 || p + 1 >= n) { _iu_tok(1, v, off); return p; }
+    if (load8(buf + p) != 46 || _is_digit(load8(buf + p + 1)) == 0) { _iu_tok(1, v, off); return p; }
+    p = p + 1;
+    var sc = f64_from(1);
+    var k = 0;
+    while (p < n) {
+        c = load8(buf + p);
+        if (_is_digit(c) == 0) { break; }
+        if (k < 300) {
+            fv = f64_add(f64_mul(fv, ten), f64_from(c - 48));
+            sc = f64_mul(sc, ten);
+        }
+        k = k + 1;
+        p = p + 1;
+    }
+    _iu_fl = _iu_fit(_iu_fl, _iu_fln, &_iu_flc, 8);
+    store64(_iu_fl + _iu_fln * 8, f64_div(fv, sc));
+    _iu_tok(61, _iu_fln, off);
+    _iu_fln = _iu_fln + 1;
+    return p;
+}
+
+fn _iu_charval(buf, p, q): i64 {
+    if (q < p + 3) { return 0; }
+    var c = load8(buf + p + 1);
+    if (c != 92) { return c; }
+    c = load8(buf + p + 2);
+    if (c == 48) { return 0; }
+    if (c == 110) { return 10; }
+    if (c == 114) { return 13; }
+    if (c == 116) { return 9; }
+    return c;
+}
+
+# ── The preprocessor, as far as a declaration's meaning needs it ──────────────────────────────────────────────────
+# Which arm it is in, an include, a macro with parameters (a plain `#define N 5` is a flag to the compiler: no
+# initializer can name it).
+fn _iu_arm_new(parent, grp, op): i64 {
+    _iu_am = _iu_fit(_iu_am, _iu_amn, &_iu_amc, 24);
+    var r = _iu_am + _iu_amn * 24;
+    store64(r, parent);
+    store64(r + 8, grp);
+    store64(r + 16, op);
+    _iu_amn = _iu_amn + 1;
+    return _iu_amn - 1;
+}
+# 1 = the directive word `w` at buf[p] (past its `#`), ending on a boundary.
+fn _iu_dir(buf, p, n, w: cstring): i64 {
+    var l = strlen(w);
+    if (p + l > n) { return 0; }
+    if (memeq(buf + p, w, l) == 0) { return 0; }
+    if (p + l == n) { return 1; }
+    return 1 - _is_id_cont(load8(buf + p + l));
+}
+fn _iu_directive(buf, p, n, eol, lv): i64 {
+    if (_iu_dir(buf, p, n, "define") == 1) { return _iu_define(buf, p + 6, eol); }
+    var k = 0;
+    if (_iu_dir(buf, p, n, "if") == 1 || _iu_dir(buf, p, n, "ifdef") == 1) { k = 1; }
+    elif (_iu_dir(buf, p, n, "ifndef") == 1 || _iu_dir(buf, p, n, "ifplat") == 1) { k = 1; }
+    elif (_iu_dir(buf, p, n, "else") == 1 || _iu_dir(buf, p, n, "elif") == 1) { k = 2; }
+    elif (_iu_dir(buf, p, n, "endif") == 1 || _iu_dir(buf, p, n, "endplat") == 1) { k = 3; }
+    if (k == 1) {
+        if (load64(lv) >= 200) { _iu_deep = _iu_deep + 1; return 0; }
+        _iu_grp = _iu_grp + 1;
+        _iu_arm = _iu_arm_new(_iu_arm, _iu_grp, _iu_open);
+        store64(lv, load64(lv) + 1);
+        return 0;
+    }
+    if (k == 0 || load64(lv) == 0) { return 0; }
+    if (_iu_deep > 0) {
+        if (k == 3) { _iu_deep = _iu_deep - 1; }
+        return 0;
+    }
+    var r = _iu_am + _iu_arm * 24;
+    var parent = load64(r);
+    if (k == 3) {
+        _iu_arm = parent;
+        store64(lv, load64(lv) - 1);
+        return 0;
+    }
+    var op = load64(r + 16);
+    _iu_arm = _iu_arm_new(parent, load64(r + 8), op);
+    _iu_open = op;   # the arms' brackets are alternatives, not a nest
+    return 0;
+}
+# `#define NAME(a, b) body`. The compiler expands a name that begins with A .. Z only (PP_MACRO_START); a call of any
+# other is a fn's.
+fn _iu_define(buf, p, eol): i64 {
+    while (p < eol) { if (_dp_ws(load8(buf + p)) == 0) { break; } p = p + 1; }
+    if (p >= eol || _iu_defs == 1) { return 0; }
+    if (load8(buf + p) < 65 || load8(buf + p) > 90) { return 0; }
+    var e = _scan_id_end(buf, p, eol);
+    if (e >= eol) { return 0; }
+    if (load8(buf + e) != 40) { return 0; }
+    var nm = _iu_name(buf + p, e - p);
+    _iu_md = _iu_fit(_iu_md, _iu_mdn, &_iu_mdc, 24);
+    var r = _iu_md + _iu_mdn * 24;
+    store64(r, _iu_name(buf + e, eol - e));
+    store64(r + 8, _iu_arm);
+    store64(r + 16, _iu_nf(nm, 64));
+    _iu_mdn = _iu_mdn + 1;
+    return _iu_nset(nm, 64, _iu_mdn);
+}
+# The text a call of `nm` at the current arm expands to, 0 when it is no macro's: a definition compiled whenever the
+# call is, else the only one that can be compiled with it. Two that can, or a fn of the name beside a definition under
+# an `#if`: which one it is cannot be told, so it stays a call.
+fn _iu_macro(nm): i64 {
+    var m = _iu_nf(nm, 64);
+    var hit = 0;
+    var n = 0;
+    while (m != 0 && _iu_work <= 50000000) {   # the bound _iu_silent has
+        var r = _iu_md + (m - 1) * 24;
+        _iu_work = _iu_work + 1;
+        if (_iu_in(load64(r + 8), _iu_arm) == 1) { return load64(r); }
+        if (_iu_apart(load64(r + 8), _iu_arm) == 0) { hit = load64(r); n = n + 1; }
+        m = load64(r + 16);
+    }
+    if (n > 1 || (_iu_nf(nm, 56) & 4) != 0) { return 0; }
+    return hit;
+}
+# The end of the bracketed group opening at buf[p] (past its closer), or -1.
+fn _iu_group(buf, p, n): i64 {
+    var d = 0;
+    while (p < n) {
+        var q = _lx_skip(buf, p, n);
+        if (q != p) { p = q; continue; }
+        var c = load8(buf + p);
+        if (c == 40) { d = d + 1; }
+        if (c == 41) {
+            d = d - 1;
+            if (d == 0) { return p + 1; }
+        }
+        p = p + 1;
+    }
+    return 0 - 1;
+}
+# The start of argument `k` of the list in buf[p, e) (past its `(`, before its `)`), or -1; its end in *endp.
+fn _iu_marg(buf, p, e, k, endp): i64 {
+    var a = p;
+    var d = 0;
+    while (p < e) {
+        var q = _lx_skip(buf, p, e);
+        if (q != p) { p = q; continue; }
+        var c = load8(buf + p);
+        if (c == 40) { d = d + 1; }
+        if (c == 41) { d = d - 1; }
+        if (c == 44 && d == 0) {
+            if (k == 0) { store64(endp, p); return a; }
+            k = k - 1;
+            a = p + 1;
+        }
+        p = p + 1;
+    }
+    store64(endp, e);
+    if (k == 0) { return a; }
+    return 0 - 1;
+}
+# Which parameter of the macro text buf[0, pe) = `(a, b)` is the word at buf[i, i + l), or -1.
+fn _iu_mparam(txt, pe, i, l): i64 {
+    var ae: i64 = 0;
+    var k = 0;
+    var a = _iu_marg(txt, 1, pe - 1, 0, &ae);
+    while (a >= 0) {
+        while (a < ae) { if (_dp_ws(load8(txt + a)) == 0) { break; } a = a + 1; }
+        if (a < ae) { if (_eq_substr(txt, i, l, a, _scan_id_end(txt, a, ae) - a) == 1) { return k; } }
+        k = k + 1;
+        a = _iu_marg(txt, 1, pe - 1, k, &ae);
+    }
+    return 0 - 1;
+}
+# A macro call: `mt` its text `(a, b) body`, `p` the `(` of its arguments. Its expansion's tokens all sit at `off`,
+# and a macro named in it is not expanded again (PP_EXPAND). Returns the offset past the call, or -1 when it is not
+# one (or its text passes 64 KiB): the caller takes the name as a name.
+fn _iu_expand(buf, p, n, mt, off): i64 {
+    var q = _iu_group(buf, p, n);
+    if (q < 0) { return 0 - 1; }
+    var ml = _iu_nf(mt, 8);
+    var txt = _iu_np + _iu_nf(mt, 0);
+    if (_iu_xb == 0) {
+        _iu_xb = alloc(65536);
+        if (_iu_xb == 0) { return _dp_oom(); }
+    }
+    var out = _iu_xb;
+    var on = 0;
+    var pe = _iu_group(txt, 0, ml);
+    if (pe < 0) { return 0 - 1; }
+    var i = pe;
+    var ae: i64 = 0;
+    while (i < ml) {
+        var src = txt + i;
+        var l = 1;
+        var j = i + 1;
+        if (_is_id_start(load8(src)) == 1) {
+            j = _scan_id_end(txt, i, ml);
+            l = j - i;
+            var k = _iu_mparam(txt, pe, i, l);
+            if (k >= 0) {
+                var b = _iu_marg(buf, p + 1, q - 1, k, &ae);
+                if (b >= 0) { src = buf + b; l = ae - b; }
+            }
+        }
+        if (on + l > 65535) { return 0 - 1; }
+        memcpy(out + on, src, l);
+        on = on + l;
+        i = j;
+    }
+    _iu_lex(out, on, off);
+    return q;
+}
+
+# The word at buf[p, e): an include of a file (at the start of its line), a macro call, or its token. Returns the
+# offset past what it took. `fix` as _iu_lex's.
+fn _iu_id(buf, p, n, bol, fix): i64 {
+    var e = _scan_id_end(buf, p, n);
+    var off = p;
+    if (fix >= 0) { off = fix; }
+    if (bol == 1 && fix < 0) { if (_iu_dir(buf, p, n, "include") == 1) {
+            var a = e;
+            while (a < n) { if (_dp_ws(load8(buf + a)) == 0) { break; } a = a + 1; }
+            if (a < n) { if (load8(buf + a) == 34) {
+                    var z = _lx_skip_str(buf, a + 1, n);
+                    if (z < 0) { return n; }
+                    _iu_ic = _iu_fit(_iu_ic, _iu_icn, &_iu_icc, 16);
+                    store64(_iu_ic + _iu_icn * 16, _iu_name(buf + a + 1, z - a - 2));
+                    store64(_iu_ic + _iu_icn * 16 + 8, _iu_arm);
+                    _iu_icn = _iu_icn + 1;
+                    return z;
+                } }
+        } }
+    var nm = _iu_name(buf + p, e - p);
+    if (_iu_t(_iu_tn - 1) == 32) { _iu_nset(nm, 56, _iu_nf(nm, 56) | 4); }
+    if (fix < 0 && _iu_defs == 1 && e < n && _iu_nf(nm, 64) != 0) { if (load8(buf + e) == 40) {
+            var mt = _iu_macro(nm);
+            var x = 0 - 1;
+            if (mt != 0) { x = _iu_expand(buf, e, n, mt, off); }
+            if (x >= 0) { return x; }
+        } }
+    var w = _iu_nf(nm, 24);
+    if (w > 0 && w < 200) { _iu_tok(w, nm, off); } else { _iu_tok(2, nm, off); }
+    return e;
+}
+# Tokenize buf[0, n). `fix` >= 0: a macro's expansion, every token at that offset.
+fn _iu_lex(buf, n, fix): i64 {
+    var p = 0;
+    var bol = 1;
+    var lv: i64 = 0;   # the `#if` levels this text has open
+    while (p < n) {
+        var c = load8(buf + p);
+        if (c == 10) { bol = 1; p = p + 1; continue; }
+        if (_dp_ws(c) == 1) { p = p + 1; continue; }
+        var off = p;
+        if (fix >= 0) { off = fix; }
+        if (c == 35) {
+            var al = _lx_attr_len(buf, p, n);
+            if (al == 0) {
+                var eol = _find_eol(buf, p, n);
+                if (bol == 1 && fix < 0) { _iu_directive(buf, p + 1, n, eol, &lv); }
+                al = eol - p;
+            }
+            p = p + al;
+        }
+        elif (c == 34) { p = _lx_skip(buf, p, n); _iu_tok(30, 0, off); }
+        elif (c == 39) {
+            var q = _lx_skip_char(buf, p, n);
+            _iu_tok(1, _iu_charval(buf, p, q), off);
+            p = q;
+        }
+        elif (_is_digit(c) == 1) {
+            if (_iu_t(_iu_tn - 1) == 41 && _iu_tupdot() == 1) { p = _iu_id(buf, p, n, 0, fix); }   # `t.0`
+            else { p = _iu_num(buf, p, n, off); }
+        }
+        elif (_is_id_start(c) == 1) { p = _iu_id(buf, p, n, bol, fix); }
+        else {
+            var t = 0;
+            if (p + 1 < n) { t = _iu_punct2(c, load8(buf + p + 1)); }
+            if (t == 0) { _iu_tok(_iu_punct(c), 0, off); p = p + 1; }
+            elif (t == 39 && p + 2 < n && load8(buf + p + 2) == 62) { _iu_tok(152, 0, off); p = p + 3; }
+            else { _iu_tok(t, 0, off); p = p + 2; }
+        }
+        bol = 0;
+    }
+    return 0;
+}
+# The `.` just stored follows a value (a name, `)`, `]`), so digits after it are a tuple element's name (`_lex_dot`).
+fn _iu_tupdot(): i64 {
+    var t = _iu_t(_iu_tn - 2);
+    if (t == 2 || t == 11 || t == 29) { return 1; }
+    return 0;
+}
+
+# ── Files ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Read the include named `nm` as cyrlint can find it: from the directory it runs in, then beside the linted file. Its
+# length, or -1.
+fn _iu_read(nm): i64 {
+    var path = _iu_np + _iu_nf(nm, 0);
+    var n = file_read_whole_into(&_iu_rb, path, _MAX_FILE);
+    if (n >= 0) { return n; }
+    var d = strlen(_iu_path);
+    while (d > 0) { if (load8(_iu_path + d - 1) == 47) { break; } d = d - 1; }
+    if (d == 0 || load8(path) == 47) { return 0 - 1; }
+    var l = _iu_nf(nm, 8);
+    var full = alloc(d + l + 1);
+    if (full == 0) { return _dp_oom(); }
+    memcpy(full, _iu_path, d);
+    memcpy(full + d, path, l + 1);
+    n = file_read_whole_into(&_iu_rb, full, _MAX_FILE);
+    if (n < 0) { return 0 - 1; }
+    return n;
+}
+# The includes [a, b) of the text just read, each once, depth first: what a file declares is above what its includer
+# does.
+fn _iu_includes(a, b): i64 {
+    if (_iu_dep > 100) { return 0; }
+    _iu_dep = _iu_dep + 1;
+    while (a < b) {
+        var nm = load64(_iu_ic + a * 16);
+        if ((_iu_nf(nm, 56) & 1) == 0) {
+            _iu_nset(nm, 56, _iu_nf(nm, 56) | 1);
+            var n = _iu_read(nm);
+            if (n >= 0) {
+                var t0 = _iu_tn;
+                var i0 = _iu_icn;
+                _iu_arm = load64(_iu_ic + a * 16 + 8);
+                _iu_open = 0;
+                _iu_deep = 0;
+                _iu_lex(load64(&_iu_rb), n, 0 - 1);
+                _iu_tok(5, 0, 0);   # nothing runs on into the next file
+                var t1 = _iu_tn;
+                _iu_includes(i0, _iu_icn);
+                _iu_index(t0, t1);
+            }
+        }
+        a = a + 1;
+    }
+    _iu_dep = _iu_dep - 1;
+    return 0;
+}
+# The linted file's tokens. Read twice when it defines a macro, a call expanded the second time only: the compiler reads
+# every definition before it expands one, so a macro defined below its use expands there. The second reading numbers the
+# arms as the first did, so a definition's arm holds.
+fn _iu_main(buf, total): i64 {
+    _iu_tn = 0;
+    _iu_amn = 0;
+    _iu_icn = 0;
+    _iu_fln = 0;
+    _iu_grp = 0;
+    _iu_deep = 0;
+    _iu_open = 0;
+    _iu_arm = _iu_arm_new(0, 0, 0);
+    return _iu_lex(buf, total, 0 - 1);
+}
+fn _iu_build(buf, total): i64 {
+    if (_iu_hb == 0) {
+        _iu_hb = alloc(524288);
+        if (_iu_hb == 0) { return _dp_oom(); }
+    }
+    memset(_iu_hb, 0, 524288);
+    _iu_nn = 0;
+    _iu_npn = 0;
+    _iu_sn = 0;
+    _iu_fn = 0;
+    _iu_an = 0;
+    _iu_fsn = 0;
+    _iu_ec = 0;
+    _iu_dep = 0;
+    _iu_work = 0;
+    _iu_ready = 1;
+    _iu_words();
+    _iu_str();
+    _iu_mdn = 0;
+    _iu_defs = 0;
+    _iu_main(buf, total);
+    _iu_defs = 1;   # an included file cannot define one (the compiler refuses it by name)
+    if (_iu_mdn > 0) { _iu_main(buf, total); }
+    _iu_mn = _iu_tn;
+    _iu_tok(5, 0, 0);
+    _iu_includes(0, _iu_icn);
+    _iu_index(0, _iu_mn);
+    return _iu_enum_vals();
+}
+
+# ── Declarations ────────────────────────────────────────────────────────────────────────────────────────────────────
+fn _iu_ent(kind, nt, en): i64 {
+    _iu_en = _iu_fit(_iu_en, _iu_ec, &_iu_cap, 64);
+    _cst_tab = _iu_en;
+    _vecv_base = _iu_fit(_vecv_base, _iu_ec, &_iu_vc, 8);
+    var nm = TOKVAL(0, nt);
+    var r = _iu_en + _iu_ec * 64;
+    store64(r, nm);
+    store64(r + 8, kind);
+    store64(r + 16, nt);
+    store64(r + 24, _iu_ec);
+    store64(r + 32, 0);
+    store64(r + 40, 0);
+    store64(r + 48, en);
+    store64(r + 56, _iu_nf(nm, 32));
+    store64(_vecv_base + _iu_ec * 8, 0);
+    _iu_ec = _iu_ec + 1;
+    return _iu_nset(nm, 32, _iu_ec);
+}
+# A struct record; 1 + its index. Past the compiler's own cap of 1024 structs (REGSTRUCT) a program does not build,
+# so the table stops well above it and a later one is an unknown type.
+fn _iu_struct(nm, br, fl, env, lt): i64 {
+    _iu_st = _iu_fit(_iu_st, _iu_sn, &_iu_sc, 80);
+    var r = _iu_st + _iu_sn * 80;
+    store64(r, nm);
+    store64(r + 8, br);
+    store64(r + 16, 0);
+    store64(r + 24, 0 - 1);
+    store64(r + 32, fl);
+    store64(r + 40, env);
+    store64(r + 48, 0);
+    store64(r + 56, lt);
+    store64(r + 64, _iu_sn);
+    store64(r + 72, 0);
+    _iu_sn = _iu_sn + 1;
+    return _iu_sn;
+}
+fn _iu_sf(sid, at): i64 { return load64(_iu_st + (sid - 1) * 80 + at); }
+fn _iu_sset(sid, at, v): i64 { store64(_iu_st + (sid - 1) * 80 + at, v); return 0; }
+# Struct 1 is `Str`: an 8-byte handle as a field, a parameter or an annotation, never a constant.
+fn _iu_str(): i64 { return _iu_struct(_iu_name("Str", 3), 0, 1, 0, 0); }
+
+# The declarations of the tokens [a, b): every top-level var, const, enum, struct and union, every fn at any depth.
+fn _iu_index(a, b): i64 {
+    var k = a;
+    while (k < b) {
+        var t = _iu_t(k);
+        if (t == 32) { _iu_ix_fn(k); }
+        elif (_iu_up(k) == 0) {
+            if (t == 3) { _iu_ix_var(k); }
+            elif (t == 168) { if (_iu_t(k + 1) == 2) { _iu_ent(3, k + 1, 0); } }
+            elif (t == 60) { _iu_ix_enum(k, b); }
+            elif (t == 40 || t == 101) { _iu_ix_struct(k); }
+            elif (t == 72 && _iu_t(k + 1) == 2) { _iu_nset(TOKVAL(0, k + 1), 56, _iu_nf(TOKVAL(0, k + 1), 56) | 8); }
+            elif (t == 77) { _iu_ix_impl(k); }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+fn _iu_ix_var(k): i64 {
+    if (_iu_t(k + 1) != 2) { return 0; }
+    if (_iu_t(k + 2) != 31) { return _iu_ent(1, k + 1, 0); }
+    k = k + 1;
+    while (_iu_t(k) == 2) {
+        _iu_ent(4, k, 0);
+        if (_iu_t(k + 1) != 31) { return 0; }
+        k = k + 2;
+    }
+    return 0;
+}
+# The type token of `impl S`, `impl T for S`, `impl T<i64> for S`: S's.
+fn _iu_impl_of(k): i64 {
+    var j = k + 2;
+    if (_iu_t(j) == 19) { j = _iu_gt(j); }
+    if (_iu_t(j) == 2) { if (_iu_nis(TOKVAL(0, j), "for") == 1) { return j + 1; } }
+    return k + 1;
+}
+# `a_b`, spelled in _iu_jb: its length, 0 when it does not fit.
+var _iu_jb[64];
+fn _iu_join(a, b): i64 {
+    if (a <= 0 || b <= 0) { return 0; }
+    var n = _iu_nf(a, 8);
+    var m = _iu_nf(b, 8);
+    if (n + m >= 512) { return 0; }
+    memcpy(&_iu_jb, _iu_np + _iu_nf(a, 0), n);
+    store8(&_iu_jb + n, 95);
+    memcpy(&_iu_jb + n + 1, _iu_np + _iu_nf(b, 0), m);
+    return n + 1 + m;
+}
+fn _iu_ix_impl(k): i64 {
+    var j = _iu_impl_of(k);
+    if (j == k + 1 || _iu_t(j) != 2 || _iu_t(k + 1) != 2) { return 0; }
+    var n = _iu_join(TOKVAL(0, j), TOKVAL(0, k + 1));
+    if (n == 0) { return 0; }
+    var nm = _iu_name(&_iu_jb, n);
+    return _iu_nset(nm, 56, _iu_nf(nm, 56) | 16);
+}
+fn _iu_ix_fn(k): i64 {
+    if (_iu_t(k + 1) != 2) { return 0; }
+    var p = k + 2;
+    var lt = 0;
+    if (_iu_t(p) == 19) { lt = p; p = _iu_gt(p); }
+    if (_iu_t(p) != 10) { return 0; }
+    return _iu_fnrec(TOKVAL(0, k + 1), p, lt);
+}
+fn _iu_fnrec(nm, p, lt): i64 {
+    _iu_fs = _iu_fit(_iu_fs, _iu_fsn, &_iu_fsc, 24);
+    var r = _iu_fs + _iu_fsn * 24;
+    store64(r, p);
+    store64(r + 8, lt);
+    store64(r + 16, _iu_nf(nm, 48));
+    _iu_fsn = _iu_fsn + 1;
+    return _iu_nset(nm, 48, _iu_fsn);
+}
+fn _iu_ix_struct(k): i64 {
+    if (_iu_t(k + 1) != 2 || _iu_sn >= 4096) { return 0; }
+    var o = k + 2;
+    var lt = 0;
+    if (_iu_t(o) == 19) { lt = o; o = _iu_gt(o); }
+    if (_iu_t(o) != 13) { return 0; }
+    var fl = 0;
+    if (_iu_t(k) == 101) { fl = 1; }
+    return _iu_slink(TOKVAL(0, k + 1), _iu_struct(TOKVAL(0, k + 1), o, fl, 0, lt));
+}
+fn _iu_slink(nm, sid): i64 {
+    _iu_sset(sid, 72, _iu_nf(nm, 40));
+    return _iu_nset(nm, 40, sid);
+}
+# The token past the `>` that closes the list opening at `lt`; `lt` + 1 when none does before a `;`, a brace or the
+# end.
+fn _iu_gt(lt): i64 {
+    var d = 0;
+    var k = lt;
+    while (k < lt + 512) {
+        var t = _iu_t(k);
+        if (t == 19) { d = d + 1; }
+        if (t == 20) { d = d - 1; }
+        if (t == 39) { d = d - 2; }
+        if (t == 152) { d = d - 3; }
+        if (d <= 0) { return k + 1; }
+        if (t == 5 || t == 12 || t == 13 || t == 14) { return lt + 1; }
+        k = k + 1;
+    }
+    return lt + 1;
+}
+# `enum E { A; B = 5; C(v) = 7 }`: each variant is a constant, its bare name the tag, payload or not (`C(3)` is a call,
+# which no folder takes). An `enum E: union` is a struct besides.
+fn _iu_ix_enum(k, b): i64 {
+    if (_iu_t(k + 1) != 2) { return 0; }
+    var en = TOKVAL(0, k + 1);
+    var o = k + 2;
+    var un = 0;
+    while (_iu_t(o) != 13) {
+        if (o >= b || _iu_t(o) == 5) { return 0; }
+        if (_iu_t(o) == 101) { un = 1; }
+        o = o + 1;
+    }
+    var end = _iu_mate(o);
+    if (un == 1) { if (_iu_sn < 4096) { _iu_slink(en, _iu_struct(en, 0, 1, 0, 0)); } }
+    else { _iu_nset(en, 56, _iu_nf(en, 56) | 2); }
+    var first = 1;
+    var i = o + 1;
+    while (i < end) {
+        if (_iu_t(i) == 2) {
+            if (un == 1 && _iu_t(i + 1) == 10) { _iu_fnrec(TOKVAL(0, i), i + 1, 0 - 1); }
+            _iu_ent(2, i, en);
+            var eq = i + 1;
+            if (_iu_t(eq) == 10) { if (_iu_mate(eq) > eq) { eq = _iu_mate(eq) + 1; } }
+            var r = _iu_en + (_iu_ec - 1) * 64;
+            store64(r + 32, first);
+            if (_iu_t(eq) == 4) { store64(r + 40, eq + 1); }
+            first = 0;
+        }
+        i = _iu_next(i, o);
+    }
+    return 0;
+}
+# The enum constants' values, once every const is known (one may name a const declared below it): `= N`, else the one
+# before it + 1.
+fn _iu_enum_vals(): i64 {
+    var prev = 0;
+    var o: i64[3];
+    var i = 0;
+    while (i < _iu_ec) {
+        var r = _iu_en + i * 64;
+        if (load64(r + 8) == 2) {
+            prev = prev + 1;
+            if (load64(r + 32) == 1) { prev = 0; }
+            var e = load64(r + 40);
+            if (e != 0) { if (_iu_safe(e) == 1) {
+                    var v = _ce_top_quiet(0, e, &o);
+                    if (load64(&o + 8) == 0) { prev = v; }
+                } }
+            store64(_vecv_base + i * 8, prev);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 when the initializer at `i` nests shallowly enough for the shared folders, which recurse per level (the compiler
+# bounds its own expression depth before they run).
+fn _iu_safe(i): i64 {
+    var d = 0;
+    var run = 0;
+    while (i < _iu_tn) {
+        var t = _iu_t(i);
+        if (t == 5 && d <= 0) { return 1; }
+        if (t == 10 || t == 13 || t == 28) { d = d + 1; }
+        if (t == 11 || t == 14 || t == 29) { d = d - 1; }
+        if (d < 0) { return 1; }
+        if (t == 7 || t == 37 || t == 171) { run = run + 1; } else { run = 0; }
+        if (d + run > 500) { return 0; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 = arm `a` holds arm `b`: whenever `b` is compiled, so is `a`.
+fn _iu_in(a, b): i64 {
+    while (b != 0) {
+        if (a == b) { return 1; }
+        b = load64(_iu_am + b * 24);
+        _iu_work = _iu_work + 1;
+    }
+    if (a == 0) { return 1; }
+    return 0;
+}
+# 1 = arms `a` and `b` are two sides of one `#if`: never compiled together.
+fn _iu_apart(a, b): i64 {
+    while (a != 0) {
+        var c = b;
+        while (c != 0) {
+            if (a != c) { if (load64(_iu_am + a * 24 + 8) == load64(_iu_am + c * 24 + 8)) { return 1; } }
+            c = load64(_iu_am + c * 24);
+            _iu_work = _iu_work + 1;
+        }
+        a = load64(_iu_am + a * 24);
+    }
+    return 0;
+}
+
+# ── The accessors of the shared folders: names and constants ────────────────────────────────────────────────────────
+# The entry a name at token `ti` resolves to, as the startup code reads it: the last one declared (of the arms
+# compiled with it), or -1.
+fn _findvar_at(S, noff, ti): i64 {
+    if (noff <= 0) { return 0 - 1; }
+    var e = _iu_nf(noff, 32);
+    while (e != 0) {
+        var r = _iu_en + (e - 1) * 64;
+        if (_iu_apart(_iu_arm_of(load64(r + 16)), _iu_arm_of(ti)) == 0) { return e - 1; }
+        e = load64(r + 56);
+    }
+    return 0 - 1;
+}
+fn _enum_variant_in(S, en, vn): i64 {
+    var e = _iu_nf(vn, 32);
+    while (e != 0) {
+        var r = _iu_en + (e - 1) * 64;
+        if (load64(r + 8) == 2) { if (load64(r + 48) == en) { return e - 1; } }
+        e = load64(r + 56);
+    }
+    return 0 - 1;
+}
+# 1 = the entry is a constant with an integer value (an enum constant, an integer or bool const).
+fn GVECP(S, vi): i64 {
+    if (vi < 0) { return 0; }
+    var k = load64(_iu_en + vi * 64 + 8);
+    if (k == 2) { return 1; }
+    if (k != 3) { return 0; }
+    k = _cst_kind_peek(S, vi);
+    if (k == 0 || k == 3) { return 1; }
+    return 0;
+}
+fn GVENUMID(S, vi): i64 { return load64(_iu_en + vi * 64 + 48); }
+fn _GDEP_WARN(S, vi, noff, ti): i64 { return 0; }
+fn STREQTOK(S, a, b): i64 { return a == b; }
+fn _gvk_name_ok(S, k): i64 { return 1; }   # another file's `private` name is an error, not an order
+fn _ce_is_var(S, noff): i64 { return _iu_nf(noff, 32) != 0; }
+fn _cst_find_at(S, noff, ti): i64 {
+    var vi = _findvar_at(S, noff, ti);
+    if (vi < 0) { return 0 - 1; }
+    if (load64(_iu_en + vi * 64 + 8) != 3) { return 0 - 1; }
+    return vi;
+}
+fn _cst_kind_peek(S, ci): i64 {
+    if (load64(_iu_en + ci * 64 + 32) == 0) { _iu_cst(ci); }
+    return load64(_iu_en + ci * 64 + 40);
+}
+# Const `ci`'s kind and value.
+fn _iu_cst(ci): i64 {
+    store64(_iu_en + ci * 64 + 32, 1);
+    store64(_vecv_base + ci * 8, _IU_GUESS);
+    if (_iu_dep > 100) { return 0; }
+    _iu_dep = _iu_dep + 1;
+    var j = load64(_iu_en + ci * 64 + 16) + 1;
+    var k = 0 - 1;
+    if (_iu_t(j) == 49) { k = _iu_ann_kind(j + 1); j = _iut_end; }
+    if (_iu_t(j) == 4) { if (_iu_safe(j + 1) == 1) {
+            var o: i64[3];
+            var v = _ce_top_quiet(0, j + 1, &o);
+            if (load64(&o + 8) != 0) { v = _iu_guess(load64(&o)); }
+            if (k < 0) { k = load64(&o); }
+            store64(_vecv_base + ci * 8, v);
+        } }
+    if (k < 0) { k = 0; }
+    store64(_iu_en + ci * 64 + 40, k);
+    store64(_iu_en + ci * 64 + 32, 2);
+    _iu_dep = _iu_dep - 1;
+    return 0;
+}
+# The const kind the annotation at token `t` names.
+fn _iu_ann_kind(t): i64 {
+    _iu_type(t, 0, 1 << 40);
+    if (_iut_fk == 1) { return 1; }
+    if (_iut_fk == 2) { return 5; }
+    if (_iut_ft == 1) { return 2; }
+    if (_iu_t(t) == 2) {
+        if (_iu_nf(TOKVAL(0, t), 24) == 209) { return 2; }
+        if (_iu_nf(TOKVAL(0, t), 24) == 210) { return 3; }
+    }
+    return 0;
+}
+
+# ── Constant expressions ───────────────────────────────────────────────────────────────────────────────────────────
+# The value and the kind (a const's: 0 int, 1 f64, 2 string, 3 bool, 5 f32) of the expression at a token, as the
+# compiler's evaluator gives them (`_ce_expr`, parse/fn/const_eval.cyr): its precedence, the LEFT operand's kind picking
+# the arithmetic, a comparison and `!` a bool, an if-expression its taken arm. Not its own code, which runs const fns:
+# a call is a value of its fn's type and `sizeof` an integer, each a number no expression makes 0 (_iu_guess) - only a
+# zero, as a divisor, or a NaN would decide otherwise. An f32 is held as a binary64.
+var _iu_fk = 0;
+var _iu_ferr = 0;    # 1 = refused: a division by 0, a NaN, no expression
+var _iu_skip = 0;    # > 0 in an operand or an arm that is not taken: parsed, not computed
+var _IU_GUESS = 0x7FFFFFFF;    # 2^31 - 1, a prime
+fn FLIT_NUM(i): i64 { return load64(_iu_fl + i * 8); }
+fn FLIT_F32(i): i64 { return FLIT_NUM(i); }   # every walk here is check-only: a leaf's bits are never stored
+fn GVTYPE(S, vi): i64 { return _iu_ty; }
+fn _ce_slot(v, k, want, b32): i64 { return v; }
+fn _ce_top_quiet(S, ti, o): i64 {
+    var s_ti = _iu_gti;
+    var s_err = _iu_ferr;
+    var s_skip = _iu_skip;
+    _iu_gti = ti;
+    _iu_ferr = 0;
+    _iu_skip = 0;
+    var v = _iu_ev(1);
+    store64(o, _iu_fk);
+    store64(o + 8, _iu_ferr);
+    store64(o + 16, _iu_gti);
+    _iu_gti = s_ti;
+    _iu_ferr = s_err;
+    _iu_skip = s_skip;
+    return v;
+}
+fn _iu_guess(k): i64 {
+    _iu_fk = k;
+    if (k == 1 || k == 5) { return f64_div(f64_from(12345679), f64_from(10000019)); }
+    if (k == 3) { return 1; }
+    return _IU_GUESS;
+}
+# How tightly the operator token `t` binds its operands; 0 = no binary operator.
+fn _iu_prec(t): i64 {
+    if (t == 54) { return 1; }
+    if (t == 53) { return 2; }
+    if (t >= 17 && t <= 22) { return 3; }
+    if (t == 6 || t == 7 || t == 27 || t == 35 || t == 36 || t == 113 || t == 116) { return 4; }
+    if (t == 8 || t == 9 || t == 34 || t == 38 || t == 39 || t == 119 || t == 152) { return 5; }
+    return 0;
+}
+# The expression at the cursor, its operators binding at `p` or tighter.
+fn _iu_ev(p): i64 {
+    var v = _iu_unary_ev();
+    while (_iu_ferr == 0) {
+        var t = _iu_t(_iu_gti);
+        var q = _iu_prec(t);
+        if (q < p) { return v; }
+        var k = _iu_fk;
+        var off = 0;
+        if (t == 54 && v != 0) { off = 1; }
+        if (t == 53 && v == 0) { off = 1; }
+        _iu_gti = _iu_gti + 1;
+        _iu_skip = _iu_skip + off;
+        var b = _iu_ev(q + 1);
+        _iu_skip = _iu_skip - off;
+        v = _iu_binop(t, k, v, b);
+    }
+    return v;
+}
+fn _iu_binop(t, k, a, b): i64 {
+    var q = _iu_prec(t);
+    if (k == 2 || _iu_fk == 2) { _iu_ferr = 1; return 0; }
+    _iu_fk = 3;
+    if (q == 1) { return (a != 0) | (b != 0); }
+    if (q == 2) { return (a != 0) & (b != 0); }
+    var fl = k == 1 || k == 5;
+    if (q == 3) { if (fl == 1) { return _iu_fcmp(t, a, b); } return _iu_icmp(t, a, b); }
+    if (t == 27 || t == 34 || t == 35 || t == 36 || t == 38 || t == 39 || t == 152) { fl = 0; }
+    if (fl == 0) { _iu_fk = 0; return _iu_ibin(t, a, b); }
+    _iu_fk = k;
+    if (t == 6 || t == 113) { a = f64_add(a, b); }
+    elif (t == 7 || t == 116) { a = f64_sub(a, b); }
+    elif (t == 9) { a = f64_div(a, b); }
+    else { a = f64_mul(a, b); }
+    if ((a & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return _iu_nov(); }   # a NaN
+    return a;
+}
+fn _iu_nov(): i64 { if (_iu_skip == 0) { _iu_ferr = 1; } return 0; }
+fn _iu_ibin(t, a, b): i64 {
+    if (t == 6 || t == 113) { return a + b; }
+    if (t == 7 || t == 116) { return a - b; }
+    if (t == 27) { return a & b; }
+    if (t == 35) { return a | b; }
+    if (t == 36) { return a ^ b; }
+    if (t == 38) { return a << (b & 63); }
+    if (t == 39) { return a >> (b & 63); }
+    if (t == 152) { return _CF_ASR(a, b); }
+    if (t == 8 || t == 119) { return a * b; }
+    if (b == 0) { return _iu_nov(); }
+    if (t == 9) { if (b == 0 - 1) { return 0 - a; } return a / b; }   # INT_MIN / -1 traps
+    if (b == 0 - 1) { return 0; }
+    return a % b;
+}
+fn _iu_icmp(t, a, b): i64 {
+    if (t == 17) { return a == b; }
+    if (t == 18) { return a != b; }
+    if (t == 19) { return a < b; }
+    if (t == 20) { return a > b; }
+    if (t == 21) { return a <= b; }
+    return a >= b;
+}
+fn _iu_fcmp(t, a, b): i64 {
+    if (t == 17) { return f64_eq(a, b); }
+    if (t == 18) { return f64_eq(a, b) == 0; }
+    if (t == 19) { return f64_lt(a, b); }
+    if (t == 20) { return f64_gt(a, b); }
+    if (t == 21) { return f64_gt(a, b) == 0; }
+    return f64_lt(a, b) == 0;
+}
+fn _iu_unary_ev(): i64 {
+    var t = _iu_t(_iu_gti);
+    if (t != 7 && t != 37 && t != 171) { return _iu_operand(); }
+    _iu_gti = _iu_gti + 1;
+    var v = _iu_unary_ev();
+    if (_iu_fk == 2) { _iu_ferr = 1; }
+    if (t == 7) {
+        if (_iu_fk == 1 || _iu_fk == 5) { return v ^ (1 << 63); }
+        _iu_fk = 0;
+        return 0 - v;
+    }
+    _iu_fk = 0;
+    if (t == 37) { return v ^ (0 - 1); }
+    _iu_fk = 3;
+    return v == 0;
+}
+fn _iu_operand(): i64 {
+    var t = _iu_t(_iu_gti);
+    var v = TOKVAL(0, _iu_gti);
+    if (t == 2) { return _iu_named(v); }
+    if (t == 15) { return _iu_ifx(); }
+    _iu_gti = _iu_gti + 1;
+    if (t == 10) {
+        v = _iu_ev(1);
+        _iu_want(11);
+        return v;
+    }
+    _iu_fk = 1;
+    if (t == 61) { return FLIT_NUM(v); }
+    _iu_fk = 2;
+    if (t == 30) { return _IU_GUESS; }
+    _iu_fk = 3;
+    if (t == 169) { return 1; }
+    if (t == 170) { return 0; }
+    _iu_fk = 0;
+    if (t != 1) { _iu_ferr = 1; }
+    return v;
+}
+fn _iu_want(t): i64 {
+    if (_iu_t(_iu_gti) != t) { _iu_ferr = 1; }
+    _iu_gti = _iu_gti + 1;
+    return 0;
+}
+# A name: a call, `E.A`, a const or an enum constant. One no followed file declares is an integer.
+fn _iu_named(nm): i64 {
+    var i = _iu_gti;
+    if (_iu_t(i + 1) == 10) {
+        _iu_gti = _iu_mate(i + 1) + 1;
+        if (_iu_gti == 1) { _iu_ferr = 1; }
+        return _iu_guess(_iu_ret_kind(nm));
+    }
+    var vi = 0 - 1;
+    if (_iu_t(i + 1) == 41) {
+        _iu_gti = i + 3;
+        vi = _enum_variant_in(0, nm, TOKVAL(0, i + 2));
+    } else {
+        _iu_gti = i + 1;
+        vi = _findvar_at(0, nm, i);
+    }
+    if (vi < 0) { return _iu_guess(0); }
+    var k = 0;
+    if (load64(_iu_en + vi * 64 + 8) == 3) { k = _cst_kind_peek(0, vi); }
+    elif (load64(_iu_en + vi * 64 + 8) != 2) { return _iu_guess(0); }
+    _iu_fk = k;
+    return load64(_vecv_base + vi * 8);
+}
+# The kind of what a call of `nm` returns: an f64 builtin's, or its fn's return type.
+fn _iu_ret_kind(nm): i64 {
+    if (_iu_nf(nm, 24) == 221) { return 1; }
+    var f = _iu_nf(nm, 48);
+    while (f != 0) {   # a method's name is not the bare one
+        if (_iu_home(f) == 0) { break; }
+        f = load64(_iu_fs + (f - 1) * 24 + 16);
+    }
+    if (f == 0) { return 0; }
+    var m = _iu_mate(load64(_iu_fs + (f - 1) * 24));
+    if (m == 0 || _iu_t(m + 1) != 49) { return 0; }
+    return _iu_ann_kind(m + 2);
+}
+# `if (c) { a } elif (c) { b } else { d }`: a bool when every arm is one.
+fn _iu_ifx(): i64 {
+    var res = 0;
+    var rk = 3;
+    var done = 0;
+    var t = 15;
+    while (t != 23 && _iu_ferr == 0) {
+        t = _iu_t(_iu_gti);
+        if (t != 15 && t != 50 && t != 23) { _iu_ferr = 1; return 0; }
+        _iu_gti = _iu_gti + 1;
+        var c = 1;
+        _iu_skip = _iu_skip + done;
+        if (t != 23) { c = _iu_operand(); }
+        var off = 0;
+        if (c == 0) { off = 1; }
+        _iu_skip = _iu_skip + off;
+        _iu_want(13);
+        var v = _iu_ev(1);
+        _iu_want(14);
+        _iu_skip = _iu_skip - off - done;
+        if (_iu_fk != 3) { rk = _iu_fk; }
+        if (done == 0 && off == 0) { res = v; done = 1; }
+    }
+    _iu_fk = rk;
+    return res;
+}
+
+# ── Types ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+# A field type code, as the compiler's: > 0 a struct (1 = Str), 0 an 8-byte scalar or pointer, -1 .. -8 a narrow
+# width, -16 u128, a Vec below that; an array at 0 - (1 << 40) - its index.
+var _iut_ft = 0;
+var _iut_fk = 0;     # 1 f64, 2 f32
+var _iut_ps = 0;     # `*S`: S's name; -1 = a type parameter not bound here (any S); 0 = no pointer to a struct
+var _iut_end = 0;    # the token past the type
+var _iut_half = 0;   # `_iut_end` is a `>>` whose first `>` closed the inner list
+
+# Bindings: a count, then per type parameter its name, type code, float kind and pointee. The list opens at `lt`; the
+# arguments' list at `at` (0: none bound).
+fn _iu_env(lt, at, env, above): i64 {
+    var n = 0;
+    var k = lt + 1;
+    var e = _iu_gt(lt) - 1;
+    while (k < e) {
+        if (_iu_t(k) == 2) { if (_iu_t(k - 1) == 19 || _iu_t(k - 1) == 31) { n = n + 1; } }
+        k = k + 1;
+    }
+    var b = alloc(8 + n * 32);
+    if (b == 0) { return _dp_oom(); }
+    store64(b, 0);
+    k = lt + 1;
+    var i = 0;
+    var a = at + 1;
+    while (k < e) {
+        if (_iu_t(k) == 2) { if (_iu_t(k - 1) == 19 || _iu_t(k - 1) == 31) {
+                var r = b + 8 + i * 32;
+                store64(r, TOKVAL(0, k));
+                store64(r + 8, 0);
+                store64(r + 16, 0);
+                store64(r + 24, 0 - 1);
+                if (at != 0 && a != 0) {
+                    _iu_type(a, env, above);
+                    store64(r + 8, _iut_ft);
+                    store64(r + 16, _iut_fk);
+                    store64(r + 24, 0);
+                    if (_iut_ft > 0) { store64(r + 24, _iu_sf(_iut_ft, 0)); }
+                    a = 0;
+                    if (_iut_half == 0 && _iu_t(_iut_end) == 31) { a = _iut_end + 1; }
+                }
+                i = i + 1;
+            } }
+        k = k + 1;
+    }
+    store64(b, n);
+    return b;
+}
+fn _iu_bound(env, nm): i64 {
+    if (env == 0) { return 0; }
+    var i = load64(env);
+    while (i > 0) {
+        i = i - 1;
+        if (load64(env + 8 + i * 32) == nm) { return env + 8 + i * 32; }
+    }
+    return 0;
+}
+# The type at token `t`, its parameters bound by `env`, its structs declared before struct `above` (a field's type
+# is).
+fn _iu_type(t, env, above): i64 {
+    _iut_ft = 0;
+    _iut_fk = 0;
+    _iut_ps = 0;
+    _iut_half = 0;
+    _iut_end = t + 1;
+    if (_iu_dep > 100) { return 0; }
+    _iu_dep = _iu_dep + 1;
+    var k = _iu_t(t);
+    if (k == 8) { _iu_type_ptr(t); if (_iut_ps > 0) { _iu_ps_bind(env); } }
+    elif (k == 105) { _iut_ft = 0 - 16; }
+    elif (k == 10) {
+        _iut_ft = _iu_struct(0, t, 2, env, 0);
+        if (_iu_mate(t) > t) { _iut_end = _iu_mate(t) + 1; }
+    }
+    elif (k == 28) { _iut_ft = 0 - 0x50000; if (_iu_mate(t) > t) { _iut_end = _iu_mate(t) + 1; } }
+    elif (k == 2) { _iu_type_name(t, env, above); }
+    else { _iut_ft = _iu_struct(0, 0, 1, 0, 0); }
+    if (_iut_half == 0 && _iu_t(_iut_end) == 28) { _iu_type_arr(_iut_end); }
+    _iu_dep = _iu_dep - 1;
+    return 0;
+}
+# `*S`, `*Box<P3>`, `**S` (whose value is no struct's address).
+fn _iu_type_ptr(t): i64 {
+    var u = t + 1;
+    while (_iu_t(u) == 8) { u = u + 1; }
+    _iut_end = u + 1;
+    if (_iu_t(u) != 2) { return 0; }
+    if (u == t + 1) { _iut_ps = TOKVAL(0, u); }
+    if (_iu_t(u + 1) == 19) {
+        var e = _iu_gt(u + 1);
+        if (_iu_t(e - 1) == 39) { if (_iu_gtodd(u + 1, e) == 1) { _iut_half = 1; e = e - 1; } }
+        _iut_end = e;
+    }
+    return 0;
+}
+fn _iu_ps_bind(env): i64 {
+    var b = _iu_bound(env, _iut_ps);
+    if (b != 0) { _iut_ps = load64(b + 24); }
+    return 0;
+}
+fn _iu_type_name(t, env, above): i64 {
+    var nm = TOKVAL(0, t);
+    var b = _iu_bound(env, nm);
+    if (b != 0) {
+        _iut_ft = load64(b + 8);
+        _iut_fk = load64(b + 16);
+        return 0;
+    }
+    var w = _iu_nf(nm, 24);
+    if (w >= 201 && w <= 204) { _iut_ft = 200 - w; return 0; }
+    if (w >= 208 && w <= 210) { return 0; }
+    if (w == 211) { _iut_fk = 1; return 0; }
+    if (w == 212) { _iut_fk = 2; _iut_ft = 0 - 4; return 0; }
+    if (w == 214) { _iut_ft = 1; return 0; }
+    if (w == 213 || w == 215) {
+        if (w == 213) { _iut_ft = 0 - 0x50000; }
+        if (_iu_t(t + 1) == 19) { _iut_end = _iu_gt(t + 1); }
+        return 0;
+    }
+    if (_iu_nf(nm, 40) == 0) { if ((_iu_nf(nm, 56) & 2) != 0) { return 0; } }   # an enum: 8 bytes
+    _iut_ft = _iu_sref(t, env, above);
+    return 0;
+}
+fn _iu_type_arr(o): i64 {
+    var m = _iu_mate(o);
+    if (m <= o) { return 0; }
+    var e_ft = _iut_ft;
+    var e_fk = _iut_fk;
+    var n = 0;
+    if (_iu_safe(o + 1) == 1) {
+        var out: i64[3];
+        n = _ce_top_quiet(0, o + 1, &out);
+        if (load64(&out + 8) != 0) { e_ft = _iu_struct(0, 0, 1, 0, 0); n = 1; }
+    }
+    _iu_ar = _iu_fit(_iu_ar, _iu_an, &_iu_ac, 24);
+    var r = _iu_ar + _iu_an * 24;
+    store64(r, e_ft);
+    store64(r + 8, n);
+    store64(r + 16, e_fk);
+    _iut_ft = 0 - (1 << 40) - _iu_an;
+    _iut_fk = 0;
+    _iut_ps = 0;
+    _iut_half = 0;
+    _iut_end = m + 1;
+    _iu_an = _iu_an + 1;
+    return 0;
+}
+# The struct the name at token `t` is (with its `<..>` when it is generic), `_iut_end` past it: the FIRST definition
+# before struct `above`, as FINDSTRUCT. One no file declares gets a record of its name alone, whose literal is never
+# judged data.
+fn _iu_sref(t, env, above): i64 {
+    var nm = TOKVAL(0, t);
+    var s = _iu_nf(nm, 40);
+    var hit = 0;
+    while (s != 0) {
+        if (s - 1 < above) { if (_iu_apart(_iu_sarm(s), _iu_arm_of(t)) == 0) { hit = s; } }
+        s = _iu_sf(s, 72);
+    }
+    _iut_end = t + 1;
+    var lt = 0;
+    if (_iu_t(t + 1) == 19) { lt = t + 1; _iut_end = _iu_gt(lt); }
+    if (hit == 0) { return _iu_struct(nm, 0, 1, 0, 0); }
+    if (lt == 0 || _iu_sf(hit, 56) == 0) { return hit; }
+    var half = 0;
+    if (_iu_t(_iut_end - 1) == 39) { half = 1; }
+    var e = _iut_end;
+    var b = _iu_env(_iu_sf(hit, 56), lt, env, above);
+    var r = _iu_struct(nm, _iu_sf(hit, 8), _iu_sf(hit, 32), b, _iu_sf(hit, 56));
+    _iu_sset(r, 64, hit - 1);
+    _iut_end = e;
+    _iut_half = 0;
+    if (half == 1) { if (_iu_gtodd(lt, e) == 1) { _iut_half = 1; _iut_end = e - 1; } }
+    return r;
+}
+# 1 = the list opening at `lt` ends at the first `>` of the `>>` before token `e`.
+fn _iu_gtodd(lt, e): i64 {
+    var d = 0;
+    while (lt < e - 1) {
+        if (_iu_t(lt) == 19) { d = d + 1; }
+        if (_iu_t(lt) == 20) { d = d - 1; }
+        if (_iu_t(lt) == 39) { d = d - 2; }
+        lt = lt + 1;
+    }
+    return d == 1;
+}
+fn _iu_sarm(s): i64 {
+    if (_iu_sf(s, 8) == 0) { return 0; }
+    return _iu_arm_of(_iu_sf(s, 8));
+}
+# Read struct `s`'s fields, once: `name;` / `name: T;`, a tuple type's elements, or a tuple literal's (each an i64: a
+# float element needs the type declared).
+fn _iu_fields(s): i64 {
+    if (_iu_sf(s, 24) >= 0) { return 0; }
+    _iu_sset(s, 24, 0);
+    _iu_sset(s, 16, _iu_fn);
+    var o = _iu_sf(s, 8);
+    if (o == 0) { return 0; }
+    var env = _iu_sf(s, 40);
+    var fl = _iu_sf(s, 32);
+    if (env == 0 && _iu_sf(s, 56) != 0) { env = _iu_env(_iu_sf(s, 56), 0, 0, 0); }
+    var above = _iu_sf(s, 64);
+    var end = _iu_mate(o);
+    var n = 0;
+    var i = o + 1;
+    while (i < end && n < 256) {   # a struct holds at most 256 (`_fset_add`'s 32 bytes)
+        var nm = 0;
+        var ok = 1;
+        _iut_ft = 0;
+        _iut_fk = 0;
+        _iut_ps = 0;
+        if ((fl & 2) != 0) { _iu_type(i, env, above); }
+        elif ((fl & 4) == 0) {
+            if (_iu_t(i) == 2) {
+                nm = TOKVAL(0, i);
+                if (_iu_t(i + 1) == 49) { _iu_type(i + 2, env, above); }
+            } else { ok = 0; }
+        }
+        if (ok == 1) {
+            _iu_fd = _iu_fit(_iu_fd, _iu_fn, &_iu_fc, 32);
+            var r = _iu_fd + _iu_fn * 32;
+            store64(r, nm);
+            store64(r + 8, _iut_ft);
+            store64(r + 16, _iut_fk);
+            store64(r + 24, _iu_pslot());
+            _iu_fn = _iu_fn + 1;
+            n = n + 1;
+        }
+        i = _iu_next(i, o);
+    }
+    _iu_sset(s, 24, n);
+    return 0;
+}
+# The token past the next `,` or `;` of the group opening at `o`, from token `k` in it; its closer when there is none.
+fn _iu_next(k, o): i64 {
+    var e = _iu_mate(o);
+    while (k < e) {
+        var t = _iu_t(k);
+        if (_iu_up(k) == o + 1) { if (t == 31 || t == 5) { return k + 1; } }
+        if (t == 10 || t == 13 || t == 28) { if (_iu_mate(k) > k) { k = _iu_mate(k); } }
+        k = k + 1;
+    }
+    return e;
+}
+# The struct whose address the type just read takes: `*S`'s S, `Str` for the handle, else 0.
+fn _iu_pslot(): i64 {
+    if (_iut_ps != 0) { return _iut_ps; }
+    if (_iut_ft == 1) { return _iu_sf(1, 0); }
+    return 0;
+}
+
+# ── The accessors of the literal walk ───────────────────────────────────────────────────────────────────────────────
+fn GETFCOUNT(S, si): i64 { _iu_fields(si + 1); return _iu_sf(si + 1, 24); }
+fn ISUNION(S, si): i64 { return _iu_sf(si + 1, 32) & 1; }
+fn _iu_fa(si, fi, at): i64 {
+    _iu_fields(si + 1);
+    return load64(_iu_fd + (_iu_sf(si + 1, 16) + fi) * 32 + at);
+}
+fn GETFNAME(S, si, fi): i64 { return _iu_fa(si, fi, 0); }
+fn GETFTYPE(S, si, fi): i64 { return _iu_fa(si, fi, 8); }
+fn GFFK(S, si, fi): i64 { return _iu_fa(si, fi, 16); }
+fn FIELDOFF(S, si, fi): i64 { return 0; }
+fn FIELDSZ(S, ft): i64 { return 8; }
+fn STRUCTSZ(S, si): i64 { return 1 - _fld_zsz(S, si + 1); }
+fn IS_ARR_FIELD(ft): i64 { return ft <= 0 - (1 << 40); }
+fn _iu_arec(ft): i64 { return _iu_ar + (0 - (1 << 40) - ft) * 24; }
+fn ARR_SID(ft): i64 {
+    var e = load64(_iu_arec(ft));
+    if (e > 0) { return e; }
+    return 0;
+}
+fn ARR_ED(ft): i64 { return load64(_iu_arec(ft) + 16); }
+fn ARR_N(ft): i64 { return load64(_iu_arec(ft) + 8); }
+fn _ek_w(ed): i64 { return 8; }
+fn _ek_fk(ed): i64 { return ed; }
+fn _spi_is_nested(S, ft): i64 { return ft > 1; }
+fn _dyn_is(S, sid): i64 { return 0; }
+fn _eu_is(S, sid): i64 { return _iu_sf(sid, 32) & 1; }   # an inline enum, a union, a type no file declares
+fn _gai_put(d, w, v): i64 { return 0; }
+fn _fld_zsz(S, ft): i64 {
+    if (ft <= 0) {
+        if (IS_ARR_FIELD(ft) == 0) { return 0; }
+        if (ARR_N(ft) == 0) { return 1; }
+        if (ARR_SID(ft) == 0) { return 0; }
+        return _fld_zsz(S, ARR_SID(ft));
+    }
+    if (ft == 1 || _eu_is(S, ft) == 1) { return 0; }
+    if (_iu_sf(ft, 48) != 0) { return _iu_sf(ft, 48) - 1; }
+    _iu_sset(ft, 48, 1);
+    var n = GETFCOUNT(S, ft - 1);
+    var i = 0;
+    while (i < n) {
+        if (_fld_zsz(S, GETFTYPE(S, ft - 1, i)) == 0) { return 0; }
+        i = i + 1;
+    }
+    _iu_sset(ft, 48, 2);
+    return 1;
+}
+# The fields a named literal has given, a bit each (32 bytes at `b`).
+fn _fset_clear(b): i64 { memset(b, 0, 32); return 0; }
+fn _fset_has(b, k): i64 { return (load8(b + (k >> 3)) >> (k & 7)) & 1; }
+fn _fset_add(b, k): i64 {
+    if (_fset_has(b, k) == 1) { return 1; }
+    store8(b + (k >> 3), load8(b + (k >> 3)) | (1 << (k & 7)));
+    return 0;
+}
+
+# ── Is the global emitted as data? ──────────────────────────────────────────────────────────────────────────────────
+# The global named at token `nt`: 1 when its value is in the image from program start (or it is zero, which an
+# unwritten slot already reads as): an array (its list is always baked), a folded constant, a literal of constants.
+fn _iu_data(nt): i64 {
+    if (_iu_t(nt - 1) != 3 || _iu_t(nt + 1) == 31) { return 0; }   # a destructure is a call
+    var j = nt + 1;
+    var plain = 1;
+    var sid = 0;
+    _iu_ty = 0;
+    if (_iu_t(j) == 28) { return 1; }
+    if (_iu_t(j) == 49) {
+        _iu_type(j + 1, 0, 1 << 40);
+        j = _iut_end;
+        if (IS_ARR_FIELD(_iut_ft) == 1) { return 1; }
+        _iu_ty = _iut_fk;
+        if (_iut_ft > 0) { sid = _iut_ft; plain = 0; }
+        if (_iut_ft == 0 - 16) { plain = 0; }
+    }
+    if (_iu_t(j) == 5) { return 1; }
+    if (_iu_t(j) != 4 || _iu_safe(j + 1) == 0) { return 0; }
+    _cf_enum = 0;
+    _CF_TRY(0, j + 1, 5);
+    if (_cf_ok == 1) { return 1; }
+    var at = _iu_lit_open(j + 1, sid);
+    if (at != 0) {
+        _iu_gti = at;
+        var ok = _spc_walk(0, _iu_lsid, 0);
+        _spc_cl = 14;
+        return ok;
+    }
+    if (plain == 0) { return 0; }
+    _gvk_flt(0, nt - 1, 0, j + 1);
+    if (_gai_ok == 1) { return 1; }
+    _cf_enum = 1;
+    _CF_TRY(0, j + 1, 5);
+    _cf_enum = 0;
+    return _cf_ok;
+}
+# The first element of the struct or tuple literal that is the whole initializer at `i` (as `_gvs_open1`: any wrap, a
+# generic's `<..>`), 0 when there is none; `_iu_lsid` its struct, the slot's own when the annotation `sid` names it.
+fn _iu_lit_open(i, sid): i64 {
+    var end = 5;
+    while (_iu_t(i) == 10) {
+        var m = _iu_mate(i);
+        if (m <= i || _iu_t(m + 1) != end) { return 0; }
+        if (TOKVAL(0, i) > 0) {
+            _spc_cl = 11;
+            _iu_lsid = sid;
+            if (sid == 0 || (_iu_sf(sid, 32) & 2) == 0) { _iu_lsid = _iu_struct(0, i, 4, 0, 0); }
+            return i + 1;
+        }
+        end = 11;
+        i = i + 1;
+    }
+    if (_iu_t(i) != 2) { return 0; }
+    _iu_lsid = _iu_sref(i, 0, 1 << 40);
+    var o = _iut_end;
+    if (_iu_t(o) != 13 || _iu_mate(o) <= o) { return 0; }
+    if (_iu_t(_iu_mate(o) + 1) != end) { return 0; }
+    if (sid != 0) { if (_iu_sf(sid, 0) == _iu_sf(_iu_lsid, 0) && _iu_sf(sid, 8) != 0) { _iu_lsid = sid; } }
+    _spc_cl = 14;
+    return o + 1;
+}
+# _iu_data of entry `vi`, asked once.
+fn _iu_baked(vi): i64 {
+    if (load64(_iu_en + vi * 64 + 32) == 0) {
+        store64(_iu_en + vi * 64 + 32, 2);
+        store64(_iu_en + vi * 64 + 40, _iu_data(load64(_iu_en + vi * 64 + 16)));
+    }
+    return load64(_iu_en + vi * 64 + 40);
+}
+
+# ── Is the reference an address? ────────────────────────────────────────────────────────────────────────────────────
+# The inline struct the global named at token `nt` is (its slot IS the bytes, so its name in a `*S` slot is its
+# address), or 0: a literal, or an annotated copy of one (`var B: S = A;`, `= *p;`).
+fn _iu_inline(nt): i64 {
+    if (_iu_t(nt - 1) != 3 || _iu_t(nt + 1) == 31 || _iu_dep > 100) { return 0; }
+    var j = nt + 1;
+    var sid = 0;
+    if (_iu_t(j) == 49) {
+        _iu_type(j + 1, 0, 1 << 40);
+        if (_iut_ft <= 0) { return 0; }
+        sid = _iut_ft;
+        j = _iut_end;
+    }
+    if (_iu_t(j) == 5) { return sid; }
+    if (_iu_t(j) != 4) { return 0; }
+    j = j + 1;
+    while (_iu_t(j) == 10) { j = j + 1; }
+    if (_iu_t(j) == 8) { return sid; }
+    if (_iu_t(j) != 2) { return 0; }
+    var s = _iu_sref(j, 0, 1 << 40);
+    if (_iu_t(_iut_end) == 13) { if (sid != 0) { return sid; } return s; }
+    if (sid == 0) { return 0; }
+    _iu_dep = _iu_dep + 1;
+    s = _iu_vsid(j);
+    _iu_dep = _iu_dep - 1;
+    if (s == 0) { return 0; }
+    if (_iu_t(_iu_ve) != 5) { return 0; }
+    return sid;
+}
+# The inline struct the value starting at token `a` is — a global's name, a field chain through inline structs,
+# either in parentheses — or 0; `_iu_ve` the token past it.
+var _iu_ve = 0;
+fn _iu_vsid(a): i64 {
+    var w = 0;
+    while (_iu_t(a) == 10) { a = a + 1; w = w + 1; }
+    if (_iu_t(a) != 2) { return 0; }
+    var vi = _findvar_at(0, TOKVAL(0, a), a);
+    if (vi < 0) { return 0; }
+    if (load64(_iu_en + vi * 64 + 8) != 1) { return 0; }
+    var s = _iu_inline(load64(_iu_en + vi * 64 + 16));
+    a = a + 1;
+    while (s != 0) {
+        if (_iu_t(a) == 41) {
+            s = _iu_fsid(s, TOKVAL(0, a + 1));
+            a = a + 2;
+        }
+        elif (_iu_t(a) == 11 && w > 0) { a = a + 1; w = w - 1; }
+        else {
+            _iu_ve = a;
+            if (w > 0) { return 0; }
+            return s;
+        }
+    }
+    return 0;
+}
+# Field `nm` of struct `s`: its index, or -1.
+fn _iu_fix(s, nm): i64 {
+    var n = GETFCOUNT(0, s - 1);
+    var i = 0;
+    while (i < n) {
+        if (GETFNAME(0, s - 1, i) == nm) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+# The inline struct that field is, or 0.
+fn _iu_fsid(s, nm): i64 {
+    var i = _iu_fix(s, nm);
+    if (i < 0) { return 0; }
+    var ft = GETFTYPE(0, s - 1, i);
+    if (ft > 1) { return ft; }
+    return 0;
+}
+# 1 = the operator at token `p` is a prefix: nothing before it is a value it could join.
+fn _iu_unary(p): i64 {
+    var t = _iu_t(p - 1);
+    if (t == 1 || t == 2 || t == 11 || t == 29 || t == 30 || t == 61 || t == 169 || t == 170) { return 0; }
+    return 1;
+}
+# `&Y` at token `p`: 1 = it stays an address. `*&Y`, `*(&Y)` and `load64(&Y + 8)` read the bytes there and then.
+fn _iu_amp(p): i64 {
+    var lv = 0;
+    while (p > 0 && lv < 100) {
+        if (_iu_t(p - 1) == 8) { if (_iu_unary(p - 1) == 1) { return 0; } }
+        var o = _iu_up(p) - 1;
+        if (o < 0) { return 1; }
+        if (_iu_t(o) != 10) { return 1; }
+        var h = _iu_t(o - 1);
+        if (h == 25 || (h >= 42 && h <= 44)) { return _iu_ord(p) != 0; }
+        if (h == 2 || h == 20 || h == 11 || h == 29) { return 1; }   # a call's argument
+        p = o;
+        lv = lv + 1;
+    }
+    return 1;
+}
+# 1 = reference `r` to the global named at `y`, in the initializer of the one named at `x`, is its address.
+fn _iu_addr(r, y, x): i64 {
+    if (_iu_t(r - 1) == 27) { if (_iu_unary(r - 1) == 1) { return _iu_amp(r - 1); } }
+    var s = _iu_inline(y);
+    var a = r;
+    var e = r + 1;
+    var go = 1;
+    while (go == 1) {
+        if (s == 0) { return 0; }
+        go = 0;
+        if (_iu_t(e) == 41) {
+            var o = e + 2;
+            if (_iu_t(o) == 19) { o = _iu_gt(o); }
+            if (_iu_t(o) == 10) { if (_iu_fix(s, TOKVAL(0, e + 1)) < 0) {   # the receiver of a method
+                    return _iu_slot_arg(e + 1, o, 0, 0 - 1, _iu_sf(s, 0));
+                } }
+            s = _iu_fsid(s, TOKVAL(0, e + 1));
+            e = e + 2;
+            go = 1;
+        }
+        elif (_iu_t(a - 1) == 10 && _iu_t(e) == 11 && _iu_callee(a - 1) == 0) {
+            a = a - 1;
+            e = e + 1;
+            go = 1;
+        }
+    }
+    return _iu_slot(a, e, x, _iu_sf(s, 0));
+}
+# 1 = the `(` at token `o` opens a call's arguments, not a group.
+fn _iu_callee(o): i64 {
+    var t = _iu_t(o - 1);
+    if (t == 2 || t == 11 || t == 29) { return 1; }
+    if (t == 25 || (t >= 42 && t <= 44)) { return 1; }
+    if (t == 20 || t == 39) { return _iu_head(o - 1) != 0; }
+    return 0;
+}
+# The name before the `<..>` whose `>` is token `g`, or 0.
+fn _iu_head(g): i64 {
+    var d = 0;
+    var k = g;
+    while (k > 0 && k > g - 512) {
+        var t = _iu_t(k);
+        if (t == 20) { d = d + 1; }
+        if (t == 39) { d = d + 2; }
+        if (t == 19) { d = d - 1; }
+        if (t == 4 || t == 5 || t == 13 || t == 14) { return 0; }
+        if (d <= 0) {
+            if (_iu_t(k - 1) == 2) { return k - 1; }
+            return 0;
+        }
+        k = k - 1;
+    }
+    return 0;
+}
+# 1 = the value in tokens [a, e), an inline struct named `want`, fills a slot that takes its address: the `*S` (or
+# Str) annotation of the global `x`, a literal's element, a fn's argument.
+fn _iu_slot(a, e, x, want): i64 {
+    var o = _iu_up(a) - 1;
+    if (o < 0) {
+        if (_iu_t(a - 1) != 4 || _iu_t(e) != 5 || _iu_t(x + 1) != 49) { return 0; }
+        _iu_type(x + 2, 0, 1 << 40);
+        return _iu_takes(_iu_pslot(), want);
+    }
+    var t = _iu_t(e);
+    if (t != 31 && e != _iu_mate(o)) { return 0; }
+    var lab = 0;
+    var b = a - 1;
+    if (_iu_t(b) == 49) { lab = TOKVAL(0, b - 1); b = b - 2; }
+    if (b != o && _iu_t(b) != 31) { return 0; }
+    var h = o - 1;
+    if (_iu_t(h) == 20 || _iu_t(h) == 39) { h = _iu_head(h); }
+    if (_iu_t(h) != 2) { return 0; }
+    if (_iu_t(o) == 13) { return _iu_slot_lit(h, o, lab, a, want); }
+    if (_iu_t(o) == 10) { return _iu_slot_arg(h, o, lab, _iu_ord(a), want); }
+    return 0;
+}
+fn _iu_takes(ps, want): i64 {
+    if (ps == 0) { return 0; }
+    if (ps == want || ps < 0) { return 1; }
+    return 0;
+}
+# An element of the literal `h { .. }` opening at `o`: by its field's name, or in order over the leaves (a nested
+# struct field's are elements of the same list; one element that is that whole struct fills the field: a copy, a
+# value use).
+var _iu_cur = 0;
+fn _iu_slot_lit(h, o, lab, a, want): i64 {
+    var s = _iu_sref(h, 0, 1 << 40);
+    if (lab != 0) {
+        var i = _iu_fix(s, lab);
+        if (i < 0) { return 0; }
+        return _iu_takes(_iu_fa(s - 1, i, 24), want);
+    }
+    _iu_cur = o + 1;
+    var ps = _iu_leaf(s, o, a);
+    if (ps == 0 - 2) { return 0; }
+    return _iu_takes(ps, want);
+}
+# Step the elements over struct `s`'s leaves to the one at token `a`: its field's pointee; -2 = `a` is past this
+# struct.
+fn _iu_leaf(s, o, a): i64 {
+    if (_eu_is(0, s) == 1 || _iu_dep > 100) { _iu_cur = _iu_mate(o); return 0; }
+    _iu_dep = _iu_dep + 1;
+    var n = GETFCOUNT(0, s - 1);
+    var i = 0;
+    var r = 0 - 2;
+    while (i < n && r == 0 - 2 && _iu_cur < _iu_mate(o)) {
+        var ft = GETFTYPE(0, s - 1, i);
+        var c = 1;
+        if (IS_ARR_FIELD(ft) == 1) { c = ARR_N(ft); ft = ARR_SID(ft); }
+        if (ft > 1) { if (_fld_zsz(0, ft) == 1) { c = 0; } }
+        while (c > 0 && r == 0 - 2 && _iu_cur < _iu_mate(o)) {
+            if (ft > 1 && _iu_whole(ft) == 0) { r = _iu_leaf(ft, o, a); }
+            else {
+                if (_iu_cur == a) {
+                    r = 0;
+                    if (ft <= 1) { r = _iu_fa(s - 1, i, 24); }
+                }
+                _iu_cur = _iu_next(_iu_cur, o);
+            }
+            c = c - 1;
+        }
+        i = i + 1;
+    }
+    _iu_dep = _iu_dep - 1;
+    return r;
+}
+# 1 = the element at the cursor is itself a value of struct `ft`.
+fn _iu_whole(ft): i64 {
+    var s = _iu_vsid(_iu_cur);
+    if (s == 0) { return 0; }
+    if (_iu_sf(s, 0) != _iu_sf(ft, 0)) { return 0; }
+    var t = _iu_t(_iu_ve);
+    if (t == 31 || t == 14) { return 1; }
+    return 0;
+}
+# An argument of the call `h(..)` opening at `o`: the parameter `lab`, or the `k`-th (after the receiver, -1, in
+# `x.h(..)`), of every fn it can name takes the address.
+fn _iu_slot_arg(h, o, lab, k, want): i64 {
+    var nm = TOKVAL(0, h);
+    _iu_any = 0;
+    if (_iu_t(h - 1) == 41) {
+        var s = _iu_recv(h);
+        if (_iu_every(nm, s, h, lab, k + 1, want) == 0) { return 0; }
+        var n = 0;
+        if (s != 0) { n = _iu_join(s, nm); }
+        if (n != 0) { n = _iu_seek(&_iu_jb, n); }
+        if (n != 0) { if (_iu_every(n, 0 - 1, h, lab, k + 1, want) == 0) { return 0; } }
+        return _iu_any;
+    }
+    if (_iu_icall(nm) == 1) {   # `callptr(&f, ..)`, `fncall2(&f, ..)`: f's own parameters
+        var a = o + 1;
+        while (_iu_t(a) == 10) { a = a + 1; }
+        if (k < 1 || _iu_t(a) != 27 || _iu_t(a + 1) != 2) { return 0; }
+        var e = a + 2;
+        while (_iu_t(e) == 11) { e = e + 1; }
+        if (_iu_t(e) != 31) { return 0; }
+        nm = TOKVAL(0, a + 1);
+        k = k - 1;
+    }
+    if (_iu_every_full(nm, h, lab, k, want) == 0) { return 0; }
+    return _iu_any;
+}
+fn _iu_icall(nm): i64 {
+    if (_iu_nis(nm, "callptr") == 1) { return 1; }
+    if (_iu_nf(nm, 8) != 7) { return 0; }
+    var p = _iu_np + _iu_nf(nm, 0);
+    if (load8(p + 6) < 48 || load8(p + 6) > 56) { return 0; }
+    return memeq(p, "fncall", 6);
+}
+# The name of the struct whose method `x.h(..)` calls, 0 when it is not told here: x is a global, a field of one, or a
+# `*S` global.
+fn _iu_recv(h): i64 {
+    var a = h - 2;
+    var w = 0;
+    while (_iu_t(a) == 11 || (_iu_t(a) == 2 && _iu_t(a - 1) == 41)) {
+        if (_iu_t(a) == 11) { a = a - 1; w = w + 1; } else { a = a - 2; }
+    }
+    if (_iu_t(a) != 2) { return 0; }
+    var b = a;
+    while (w > 0) {
+        b = b - 1;
+        if (_iu_t(b) != 10 || _iu_callee(b) == 1) { return 0; }
+        w = w - 1;
+    }
+    var vi = _findvar_at(0, TOKVAL(0, a), a);
+    if (vi < 0) { return 0; }
+    if (load64(_iu_en + vi * 64 + 8) != 1) { return 0; }
+    var y = load64(_iu_en + vi * 64 + 16);
+    var s = _iu_inline(y);
+    var ps = 0;
+    if (s == 0 && _iu_t(y + 1) == 49) {
+        _iu_type(y + 2, 0, 1 << 40);
+        ps = _iu_pslot();
+        if (ps <= 0) { return 0; }
+    }
+    b = a + 1;
+    while (b < h - 1) {
+        if (_iu_t(b) == 41) {
+            if (s == 0) { return 0; }
+            s = _iu_fsid(s, TOKVAL(0, b + 1));
+            b = b + 1;
+        }
+        b = b + 1;
+    }
+    if (s != 0) { return _iu_sf(s, 0); }
+    return ps;
+}
+# Every fn written `m` that is `s`'s (its method, or below `mod s;`; 0 = any type's method, -1 = a plain fn) takes the
+# address in that slot; _iu_any = there is one.
+var _iu_any = 0;
+fn _iu_every(m, s, h, lab, k, want): i64 {
+    var f = _iu_nf(m, 48);
+    while (f != 0) {
+        _iu_work = _iu_work + 8;
+        if (_iu_work > 50000000) { return 0; }   # the bound _iu_silent has
+        var mine = 0;
+        if (s > 0) { mine = _iu_of(f, s); }
+        elif (_iu_home(f) == 0) { mine = s != 0; }
+        else { mine = s == 0; }
+        if (mine == 1) {
+            var r = _iu_fn_takes(f, h, lab, k, want);
+            if (r == 0) { return 0; }
+            if (r == 1) { _iu_any = 1; }
+        }
+        f = load64(_iu_fs + (f - 1) * 24 + 16);
+    }
+    return 1;
+}
+# The same for a call by the full name: a plain fn's, or `S_m`, split at each `_`.
+fn _iu_every_full(nm, h, lab, k, want): i64 {
+    if (_iu_every(nm, 0 - 1, h, lab, k, want) == 0) { return 0; }
+    var p = _iu_np + _iu_nf(nm, 0);
+    var n = _iu_nf(nm, 8);
+    if (n >= 512) { return 1; }
+    var i = 1;
+    while (i < n - 1) {
+        if (load8(p + i) == 95) {
+            var s = _iu_seek(p, i);
+            var m = _iu_seek(p + i + 1, n - i - 1);
+            if (s != 0 && m != 0) { if (_iu_every(m, s, h, lab, k, want) == 0) { return 0; } }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+# The `impl` or `trait` token of the block fn `f` is declared in, 0 for a plain fn.
+fn _iu_home(f): i64 {
+    var r = _iu_fs + (f - 1) * 24;
+    var k = load64(r);
+    if (load64(r + 8) > 0) { k = load64(r + 8); }
+    var b = _iu_up(k - 1) - 1;
+    while (b > 0) {
+        b = b - 1;
+        var t = _iu_t(b);
+        if (t == 77 || t == 167) { return b; }
+        if (t == 5 || t == 13 || t == 14) { return 0; }
+    }
+    return 0;
+}
+# 1 = `s_m` can name fn `f`, written `m`: s's method (`S_T_m` too when it is trait T's), a default body of a trait s has
+# an impl of, or a fn below `mod s;`.
+fn _iu_of(f, s): i64 {
+    var h = _iu_home(f);
+    if (h == 0) { return (_iu_nf(s, 56) & 8) != 0; }
+    var t = TOKVAL(0, h + 1);
+    var y = _iu_impl_of(h);
+    if (y != h + 1) { if (TOKVAL(0, y) == s) { return 1; } }
+    elif (_iu_t(h) == 77) { return t == s; }
+    else {
+        var n = _iu_join(s, t);
+        if (n != 0) { n = _iu_seek(&_iu_jb, n); }
+        if (n != 0) { if ((_iu_nf(n, 56) & 16) != 0) { return 1; } }
+    }
+    if ((_iu_nf(s, 56) & 16) == 0) { return 0; }   # `S_T`
+    var d = _iu_nf(s, 8) - _iu_nf(t, 8);
+    if (d < 2) { return 0; }
+    if (load8(_iu_np + _iu_nf(s, 0) + d - 1) != 95) { return 0; }
+    return memeq(_iu_np + _iu_nf(s, 0) + d, _iu_np + _iu_nf(t, 0), _iu_nf(t, 8));
+}
+# 1 = the parameter `lab`, or the `k`-th, of fn `f` takes the address, 0 = it does not, 2 = `f` is never compiled with
+# the call at `h`.
+fn _iu_fn_takes(f, h, lab, k, want): i64 {
+    var r = _iu_fs + (f - 1) * 24;
+    var p = load64(r);
+    if (_iu_apart(_iu_arm_of(p), _iu_arm_of(h)) == 1) { return 2; }
+    var env = 0;
+    var q = p + 1;
+    if (load64(r + 8) < 0) { if (k != 0 || lab != 0) { return 0; } }   # `A(*P3)`: a type, no parameter
+    else {
+        var hit = 0;
+        while (q < _iu_mate(p) && hit == 0) {
+            if (lab == 0) { hit = k == 0; } else { hit = TOKVAL(0, q) == lab; }
+            if (hit == 0) { q = _iu_next(q, p); }
+            k = k - 1;
+        }
+        if (hit == 0 || _iu_t(q) != 2 || _iu_t(q + 1) != 49) { return 0; }
+        q = q + 2;
+        if (load64(r + 8) != 0) { env = _iu_env(load64(r + 8), 0, 0, 0); }
+    }
+    _iu_type(q, env, 1 << 40);
+    return _iu_takes(_iu_pslot(), want);
+}
+
+# ── The verdict ─────────────────────────────────────────────────────────────────────────────────────────────────────
+# The linted file's token at byte `off`, or -1.
+fn _iu_find(off): i64 {
+    var lo = 0;
+    var hi = _iu_mn;
+    while (lo < hi) {
+        var m = (lo + hi) / 2;
+        if (_iu_off(m) < off) { lo = m + 1; } else { hi = m; }
+    }
+    if (lo >= _iu_mn) { return 0 - 1; }
+    if (_iu_off(lo) != off || _iu_t(lo) != 2) { return 0 - 1; }
+    return lo;
+}
+# 1 = the word at token `r` spells the global's name and is no use of it: a member (`x.Y`), a field or parameter label
+# (`Y: v`), a literal's struct, a fn being called, the field in `offsetof(S, Y)`.
+fn _iu_noref(r): i64 {
+    var p = _iu_t(r - 1);
+    var n = _iu_t(r + 1);
+    if (p == 41) { return _iu_t(r - 2) != 41; }   # not the end of a range `a..Y`
+    if (n == 49 && _iu_up(r) != 0) { if (p == 10 || p == 13 || p == 31) { return 1; } }
+    if (n == 13) { return 1; }
+    if (n == 10 || n == 19) { if (_iu_nf(TOKVAL(0, r), 48) != 0) { return 1; } }
+    if (n == 19) { if (_iu_nf(TOKVAL(0, r), 40) != 0) { return 1; } }
+    if (p == 31 && _iu_ord(r) == 1) { return _iu_nis(TOKVAL(0, _iu_up(r) - 2), "offsetof"); }
+    return 0;
+}
+# 1 = the initializer of the global named at `x` is a closure: its body runs when it is called.
+fn _iu_closure(x): i64 {
+    var k = x + 1;
+    while (_iu_t(k) != 4) {
+        if (_iu_t(k) == 5 || _iu_t(k) == 12) { return 0; }
+        if (_iu_t(k) == 10 || _iu_t(k) == 28) { if (_iu_mate(k) > k) { k = _iu_mate(k); } }
+        k = k + 1;
+    }
+    return _iu_t(k + 1) == 35 || _iu_t(k + 1) == 54;
+}
+# 1 = a declaration of that name, compiled whenever arm `c` or `d` is, already gives the slot a value where `x` is
+# initialized: it runs before `x`, or it is emitted as data (every constant redeclaration is the value from program
+# start).
+fn _iu_covered(nm, x, c, d): i64 {
+    var e = _iu_nf(nm, 32);
+    while (e != 0) {
+        var r = _iu_en + (e - 1) * 64;
+        var k = load64(r + 8);
+        var nt = load64(r + 16);
+        var next = load64(r + 56);
+        _iu_work = _iu_work + 1;
+        if (k == 1 || k == 4) { if (_iu_in(_iu_arm_of(nt), c) == 1 || _iu_in(_iu_arm_of(nt), d) == 1) {
+                if (nt < x || nt >= _iu_mn) { return 1; }
+                if (k == 1) { if (_iu_baked(e - 1) == 1) { return 1; } }
+            } }
+        e = next;
+    }
+    return 0;
+}
+# The reference at byte `at`, in the initializer of the global named at byte `x_off`, to the one declared later at
+# byte `y_off`: 1 = no silent zero. The bytes the scan found a name at and the tokens agree; were one missing, it is
+# reported. So is every reference left once 50 million steps are spent on one file: a name declared thousands of times
+# and read as often is quadratic here, and no file written to be compiled comes near it.
+fn _iu_silent(buf, total, at, x_off, y_off): i64 {
+    if (_iu_ready == 0) { _iu_build(buf, total); }
+    if (_iu_work > 50000000) { return 0; }
+    _iu_work = _iu_work + 16;
+    var r = _iu_find(at);
+    var x = _iu_find(x_off);
+    var y = _iu_find(y_off);
+    if (r < 0 || x < 0 || y < 0) { return 0; }
+    if (_iu_apart(_iu_arm_of(r), _iu_arm_of(y)) == 1) { return 1; }
+    if (_iu_noref(r) == 1 || _iu_closure(x) == 1) { return 1; }
+    if (_iu_covered(TOKVAL(0, r), x, _iu_arm_of(r), _iu_arm_of(y)) == 1) { return 1; }
+    return _iu_addr(r, y, x);
+}

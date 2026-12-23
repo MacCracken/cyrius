@@ -572,6 +572,7 @@ fn _masg_bools(S, t0, n, fi): i64 {
     return 0;
 }
 fn _masg_ebool(S, fi, k): i64 {
+    if (_gk_on == 1) { if (_gk_manyc(S) == 1) { return 1; } }   # 6.8.1 (D4): a call of T's, whose values may be bool
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
     if ((GFLG(S, fi) & (8192 << k)) == 0) { return 0; }
@@ -793,7 +794,11 @@ fn PARSE_STMT(S): i64 {
     _agc_ovr = ov;
     _rd_exit();
     _xd_check(S, _xd0, "statement");
-    if (_panic == 1) { _stmt_resync(S, before); }   # 6.7.11: an in-sync pair refusal resyncs here
+    if (_gk_on == 1) { S64(S + 0x19E000, 0); }   # 6.8.1: a checked copy, whose code is dropped, has jumps no instance has: no cap on them
+    if (_panic == 1) {
+        if (_gk_on == 1) { _gk_latch(S, before); }   # 6.8.1: in a never-called generic's checked copy
+        _stmt_resync(S, before);   # 6.7.11: an in-sync pair refusal resyncs here
+    }
     if (GTI(S) == before) {
         if (GTI(S) < GTCNT(S)) { STI(S, GTI(S) + 1); }
     }

@@ -158,12 +158,13 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 1. `lib/protobuf.cyr` `pb_read_bytes` (233): the length is the peer's varint and only `dp + len > end` guards it.
    Reproduced: the 11 bytes `0A F5 FF FF FF FF FF FF FF FF 01` give a length of -11 and a next position of 0, so a decode
    loop over `pb_skip` never ends; a length of 2^63 - 1 is handed out as valid. Compare `len < 0 || len > end - dp`.
+   **Fixed in 6.8.1** (CYRIUS-2026-0061).
 2. `pb_read_varint`: a tenth byte keeps only its lowest bit, and the rest are dropped without a word. Reproduced: nine
    `80` then `7E` reads as 0.
 3. `pb_write_bytes`: a negative length writes its ten-byte varint and no data. Reproduced: 11 bytes for a length of -3.
 4. `protobuf` has no fuzz harness and one test file.
 5. `lib/ct.cyr` `ct_eq_bytes`: a negative `n` compares nothing and answers 1, equal. Reproduced. A comparison of secrets
-   should fail closed. No test passes a negative length.
+   should fail closed. No test passes a negative length. **Fixed in 6.8.1**: a negative length is not equal.
 6. `lib/sha1.cyr` and `lib/keccak.cyr` leave the message's last block and the state on the stack. Decide with `secret var`
    whether they are used on key material.
 

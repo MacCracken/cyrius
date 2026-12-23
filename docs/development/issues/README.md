@@ -303,9 +303,13 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [A TLS server parses a DER private key on every accept, a PEM key once — under a microsecond today](2026-12-22-tls-server-der-key-parsed-per-accept.md)
 - [`sys_recvmsg` is undefined in a Windows build; its twin `sys_sendmsg` is defined there](2026-12-22-windows-peer-lacks-sys-recvmsg.md)
 
-**6.8.2** (1)
+**6.8.2** (5)
 
 - [aarch64 compiles an f32v4 / f64v2 value form to a 4-lane kernel loop, so the f32v4 column product costs more than the scalar one — open (performance)](2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
+- [`enum E { ZQ = 3; }` then `const ZQ = 7;` gives 3, under a warning that says the last definition wins](2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md)
+- [A destructure, or a `stack` array, may declare a name its own scope already has](2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md)
+- [A function-like macro's argument is split at a comma, and its call ended at a `)`, inside a string or char literal](2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md)
+- [A struct passed to a scalar parameter of a GENERIC fn compiles; the same call of a plain fn is refused](2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md)
 
 **Open by design — placed arcs, not bugs** (6)
 

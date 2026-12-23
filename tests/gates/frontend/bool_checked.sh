@@ -22,6 +22,10 @@
 # A6 A7 A10; `_bx_falloff_fi` a no-op -> A13 A14 (exit 77 / 66); the undefined-name guard in
 # `_bx_refuse` removed -> W58 two errors. 6.7.13 (D13): the tree before `_scv_rec_ann` (7c29f2e1) -> W13m W13o refused
 # as "not a bool".
+# W60-W65, 6.8.1: a refused `return` names its fn as the source spells it (`P.g`, `g<P>`); it printed the table's names
+# (`P_g`, `g$P`). The tree before (e88d88b2a) -> RED 6, W60-W65.
+# mutant: M-BN2 src/frontend/parse/expr/stamp.cyr _bx_tc_ret "_cur_fn_src(S)" => "_bx_fname(S, _cur_fn_ix)" -> "W64: a method's tail call"
+# mutant: M-BN1 src/frontend/parse/expr/stamp.cyr _bx_pcmpe_ret "bool from bool fn \", _cur_fn_src(S), 0" => "bool from bool fn \", _bx_fname(S, _cur_fn_ix), 0" -> "W60: a method's return"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -127,6 +131,14 @@ refused w55 "$SL" "W55: a global var G: bool = P { 7, true }" 'struct P { a; on:
 refused w56 "to bool parameter 'b' of 'P.add'" "W56: an operator's operand into its fn's bool parameter (p + 5)" 'struct P { a; }\nimpl P { fn add(self, b: bool): i64 { return b; } }\nfn main(): i64 { var p: P; p.a = 1; return p + 5; }\nsyscall(60, main());\n'
 refused w57 "$RT" "W57: a tuple return (5, 1) from a single-value bool fn" 'fn g(): bool { return (5, 1); }\nfn main(): i64 { return g(); }\nsyscall(60, main());\n'
 refused w58 "undefined variable 'zz'" "W58: an undefined name in the value is reported once (no bool cascade)" "$M var b: bool = false; b = zz; return b; }$E"
+PB='struct P { a; b; }\n'
+PM='fn main(): i64 { var p: P; p.a = 1; return p.g(); }\nsyscall(60, main());\n'
+refused w60 "not a bool from bool fn 'P.g'" "W60: a method's return names it P.g" "${PB}impl P { fn g(self): bool { return 5; } }\n$PM"
+refused w61 "in bool fn 'P.g' returns 0" "W61: a method's bare return;" "${PB}impl P { fn g(self): bool { return; } }\n$PM"
+refused w62 "as a bool element of 'P.g'" "W62: a method's multi-value bool element" "${PB}impl P { fn g(self): (bool, i64) { return (5, 1); } }\nsyscall(60, 0);\n"
+refused w63 "not a bool from bool fn 'g<P>'" "W63: a generic's instance is g<P>" "${PB}fn g<T>(x: T): bool { return x.a; }\nfn main(): i64 { var p: P; p.a = 1; return g(p); }\nsyscall(60, main());\n"
+refused w64 "cannot return 'h' (not a bool fn) from bool fn 'P.g'" "W64: a method's tail call" "${PB}fn h(): i64 { return 5; }\nimpl P { fn g(self): bool { return h(); } }\n$PM"
+refused w65 "not a bool from bool fn 'P.g'" "W65: a method's tuple return from a single-value bool fn" "${PB}impl P { fn g(self): bool { return (5, 1); } }\n$PM"
 # W59 (a bool[N] element `1 < 2` refused as not a constant) is A16 since 6.7.4: a list element is a const context
 # D9 — 6.7.14 (the user's decision D9 (a), 2026-10-16): bool-ness is part of a global's type, so a redeclaration
 # that changes it is refused as a type change (issues/archived/2026-10-08-redeclared-global-bool-reads-own-stamp.md). The

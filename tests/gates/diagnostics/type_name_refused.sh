@@ -98,7 +98,7 @@
 #   type-argument leaf takes it                  6.7.16's D9 lost (6.7.23's D20 decided the other way: ret_f32 runs)
 #   the slot-open compiler (dfa5614ea)        -> RED targ_u32 / targ_bool (the vocabulary said `f64` alone)
 # mutant: M-SZV src/frontend/parse/types/slice_type.cyr _sizeof_type "if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); }" => "" -> "sz_value_plus: error lines"
-# mutant: M-SZS src/frontend/parse/types/slice_type.cyr _sizeof_said "    if (_syntax_only == 1) { return 0; }" => "" -> "sz_value_stub: exits 1"
+# mutant: M-SZS src/frontend/parse/types/slice_type.cyr _sizeof_said "    if (_syntax_only == 1) { return 0; }" => "" -> "sz_value_stub under --syntax-only"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }
@@ -304,7 +304,8 @@ refused sz_known_plus  "${FN}    return sizeof(i64 + 1);\n}\nsyscall(60, f());\n
 # lint`'s pre-pass) and the read of a never-called stub's body (`_unp_run`, which runs as it) refuse no name, so the
 # skip erased the operand's only error: a never-called stub's `sizeof(h + h)` compiled (rc 0, base said "expected
 # ')'"), and --syntax-only passed `sizeof(h + h)` / `sizeof(Foo + 1)` / `sizeof(p.x)`. Both RED on 2861ae799.
-refused sz_value_stub  "struct H { z: i64; }\nfn gg<T>(h: T): i64 { var k = sizeof(h + h); return h.z + k; }\nfn main(): i64 { return 42; }\nsyscall(60, main());\n" "expected ')', got '+'"
+# 6.8.1 (D4): the stub's body is checked, so without --syntax-only it says a plain fn's words.
+refused sz_value_stub  "struct H { z: i64; }\nfn gg<T>(h: T): i64 { var k = sizeof(h + h); return h.z + k; }\nfn main(): i64 { return 42; }\nsyscall(60, main());\n" "unknown type 'h' in sizeof"
 for sx in sz_value_plus:+ sz_value_field:. sz_value_stub:+; do
     rows=$((rows + 1))
     r=${sx%%:*}

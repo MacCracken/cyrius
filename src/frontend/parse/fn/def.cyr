@@ -1834,6 +1834,8 @@ fn _dl_pw_say(S, k): i64 {
 # instance minted, MUTED (`_ew_mute`) — only a syntax error is said (ERR's `unexpected ..`, ERR_EXPECT's `expected ..`:
 # `_unp_say`), never a refusal about an instance that does not exist. One said refuses the build: the image dropped
 # (its length 0), `_had_error` set. CHANGELOG [6.7.17]
+# 6.8.1 (the user's D4): and checked for the errors every instance has (`_gk_run`, parse/fn/stub_check.cyr), which says
+# both, in source order.
 var _unp_fx = 0 - 1;   # the fn entry a read's body is parsed as (`$unp`, never defined)
 fn _unp_rec(S, kind, fi, op, bt, ft): i64 {
     if (_unp_on == 1) { return 0; }
@@ -1861,11 +1863,13 @@ fn _unp_in(v, x): i64 {
     return 0;
 }
 # 1 = recorded body `i` was never parsed and is not an earlier entry's (an inherited generic default records its base
-# once per impl).
+# once per impl). Asked of each in turn: a body past every earlier one's token is no repeat (`_unp_hi`).
+var _unp_hi = 0 - 1;
 fn _unp_due(i): i64 {
     var b = i * 5;
     var bt = vec_get(_unp_v, b + 3);
     var j = 0;
+    if (bt > _unp_hi) { j = i; _unp_hi = bt; }
     while (j < i) {
         if (vec_get(_unp_v, j * 5 + 3) == bt) { return 0; }
         j = j + 1;
@@ -1876,39 +1880,20 @@ fn _unp_due(i): i64 {
 fn _unp_run(S): i64 {
     _eb_end();   # 6.7.17: the parse window ended by now (`_dl_pw_fin`); every fork calls this after its parse
     if (_unp_v == 0) { return 0; }
-    var ol = L64(S + 0x1903F8);
-    var he = _had_error;
-    var so = _syntax_only;
-    var gv = GVCNT(S);
-    _unp_names = 1 - so;   # 6.7.17 (D110): an undefined name too, as a never-called plain fn's
-    _syntax_only = 1;
-    _ir_enabled = 0;
-    _ew_mute = 1;
-    var n = vec_len(_unp_v) / 5;
-    var i = 0;
-    while (i < n) {
-        if (_unp_due(i) == 1) { _unp_probe(S, i * 5); }
-        i = i + 1;
-    }
-    _ew_mute = 0;
-    _ew_say = 0;
-    _unp_names = 0;
-    _syntax_only = so;
-    SVCNT(S, gv);
-    _had_error = he;
-    S64(S + 0x1903F8, ol);
-    if (_unp_said > 0) {
-        _had_error = 1;
-        S64(S + 0x1903F8, 0);
-    }
-    return 0;
+    return _gk_run(S);
 }
 fn _unp_probe(S, b): i64 {
     var fi = vec_get(_unp_v, b + 1);
     var st = _fnst_save(S);
     _cur_fn_ix = _unp_fn(S);
     _tp_clear(S);
-    if (fi >= 0) { _bind_generic_call(S, fi, 0 - 8, 0 - 8); }
+    if (fi >= 0) {   # its own type parameters' names (6.8.1: not a later definition's)
+        var lt = vec_get(_unp_v, b + 4) + 2;
+        var u = _gs_gtp(S, lt, 0);
+        if (u >= 0) { _tp_bind(S, 0, u, 0 - 8); }
+        u = _gs_gtp(S, lt, 1);
+        if (u >= 0) { _tp_bind(S, 1, u, 0 - 8); }
+    }
     _unp_params(S, vec_get(_unp_v, b + 2));
     _unp_np = GFLC(S);   # 6.8.0: the parameters' slots (`_unp_local`)
     S64(S + 0x19E000, 0);   # the jump-target count, as at a fn's start
@@ -1916,7 +1901,9 @@ fn _unp_probe(S, b): i64 {
     _xdepth = 0;
     _unp_on = 1;
     STI(S, vec_get(_unp_v, b + 3));
+    _rdepth = _rdepth + 1;   # the `fn` statement's level (`_rd_enter`)
     PARSE_PROG(S);
+    _rdepth = _rdepth - 1;
     _unp_on = 0;
     _tp_clear(S);
     _fnst_restore(S, st);
@@ -4680,7 +4667,9 @@ fn _fn_coro_open(S): i64 {
 # A generic base fn's body that no i64 instance compiles: walked, not parsed, and a dead `rax = 0` stub emitted. Out
 # of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
 fn _fn_b3_stub(S, fi, _defstart_ti): i64 {
-    _unp_rec(S, 0, fi, _gen_def_open(S, fi), GTI(S), _defstart_ti);   # 6.7.17: read when no instance parses it
+    # 6.7.17: read when no instance parses it. 6.8.1: its own `(`, not the last definition's: the first of two with
+    # different parameter names was read with the second's (*undefined variable 'p'*).
+    _unp_rec(S, 0, fi, _gen_open_at(S, _defstart_ti), GTI(S), _defstart_ti);
     var _b3_bd = 1;
     _rbs_begin(S, fi);   # 6.7.17 (D1): a rebound T-typed name's `x.f` / `x.m(` here, refused as a plain fn's
     while (_b3_bd > 0) {
@@ -4885,6 +4874,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # (flag 2048) — pass 1 left the LAST definition's start, so an instance minted between the
     # definitions is minted from the one that wins, not from the body in hand.
     if (_gtp != 0) { if ((GFLG(S, fi) & 2048) == 0) { SFDS(S, fi, _defstart_ti + 1); } }
+    if (_gk_on == 1) { SFDS(S, fi, _defstart_ti + 1); }   # 6.8.1 (D4): a checked copy: no prescan read it
     if (_gtp != 0) { if (_inst_name == 0) { _bnd_fn_record(S, fi, _gtp, _gen_def_open(S, fi)); } }   # 6.7.1 (C3): once (pass 1 did)
     # v6.5.0 Phase 1 (public/private): stamp this fn's ORIGIN FILE, derived from the
     # line of its `fn` keyword via the file map the preprocessor already builds for
@@ -5652,9 +5642,11 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # read four times, so the two per-byte walks below do not gain a second global load.
     # CHANGELOG [6.6.5] [6.8.1]
     var bp_x86 = _BACKEND_X86_CODE;
-    if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
-    _fn_lase(S, fn_start, bp_x86);
-    _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
+    if (_gk_on == 0) {   # 6.8.1 (D4): a checked copy's code is dropped (parse/fn/stub_check.cyr)
+        if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
+        _fn_lase(S, fn_start, bp_x86);
+        _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
+    }
     # 6.8.0 — Win64: the float class's callee saves, in a save area below the locals (parse/fn/body_pass.cyr
     # `_fr_saves_fix`): the frame grows by their bytes. CHANGELOG [6.8.0]
     var fr_save = _fr_saves_fix(S, _fn_frame_bytes(S));
@@ -5716,10 +5708,10 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
 fn _gs_uvar(S, fi, ni): i64 {
     var k = _gs_vkind(S, fi, ni + 2, 0);
     _gvm_put(ni + 2, k);
-    if (k == 1) { _gsn_add(TOKVAL(S, ni)); }
+    if (k == 1) { _gsn_add(ni); }
     if (k == 2) {
-        if (_gvk_at >= 0) { _gcr_note(S, fi, TOKVAL(S, ni), _gvk_at, 0); }
-        else { _gs_vc_slots(S, fi, _gvk_call, TOKVAL(S, ni), 0); }
+        if (_gvk_at >= 0) { _gcr_note(S, fi, ni, _gvk_at, 0); }
+        else { _gs_vc_slots(S, fi, _gvk_call, ni, 0); }
     }
     return 0;
 }
@@ -5728,9 +5720,9 @@ fn _gs_uvar(S, fi, ni): i64 {
 # arguments (`_gs_cbind`), which only ask for 1. Each instance types a chain of untyped copies and nested calls of any
 # length, so neither is cut short: an 8-level budget the two shared left `var y10 = y9;` (a 10-copy chain), `id(..)` 9
 # deep or a mixed chain of 9 untyped at the i64 base — "no struct type in scope" at the definition where T = Q runs it.
-# Following a declaration is a loop, not a level: it goes to a statement ending before the use, so the walk ends, and
-# a declaration whose own initializer holds the use (`var y = y;`, `var y = id(y);`) is no T value. Nested calls stop
-# at the parser's own 256 levels (`_tok_gen_tp_dep`'s bound). CHANGELOG [6.7.16]
+# Following a declaration is a loop, not a level: it goes to a statement ending before the use, so the walk ends (`var
+# y = y;`, `var y = id(y);` go to the y around them, `_tok_name_decl`; `e > u` stops a walk that would not). Nested
+# calls stop at the parser's own 256 levels (`_tok_gen_tp_dep`'s bound). CHANGELOG [6.7.16]
 fn _gs_vkind(S, fi, j, dep): i64 {
     if (dep > 256) { return 0; }
     var u = 0 - 1;   # the use the last declaration came from
@@ -5844,8 +5836,8 @@ fn _gs_vcall(S, fi, ni, dep): i64 {
     return 2;
 }
 # The slots of the `: G<..>` return of the generic called at token ni whose whole type argument is a type parameter U
-# of the callee bound to a value of fi's (`_gs_cbind`): their count; each is noted as a carrier entry of `y` (a name
-# offset), unless y is 0.
+# of the callee bound to a value of fi's (`_gs_cbind`): their count; each is noted as a carrier entry of `y` (the token
+# of a declared name), unless y is 0.
 fn _gs_vc_slots(S, fi, ni, y, dep): i64 {
     var g = FINDFN(S, TOKVAL(S, ni));
     if (g < 0) { return 0; }
@@ -6009,7 +6001,7 @@ fn _gs_cb_carr(S, fi, g, o, f): i64 {
     if (TOKTYP(S, a) != 2) { return 0; }
     var nt = TOKTYP(S, a + 1);
     if (nt != 31 && nt != 11) { return 0; }
-    if (_gcr_slot(TOKVAL(S, a), gn, (f >> 8) & 1) == 0) { return 0; }
+    if (_gcr_slot(S, a, gn, (f >> 8) & 1) == 0) { return 0; }
     _gvk_tp = 0;
     var dc = _tok_name_decl(S, _gs_open, a, TOKVAL(S, a));
     var sh = dc;
@@ -6132,13 +6124,13 @@ fn _gs_cl_body_end(S, e): i64 {
     return _tok_expr_end(S, e + 1);
 }
 # ⛔ 6.7.17 (the user's D1, 2026-10-22) — THE NAME TABLES HONOUR THE SAME REBINDINGS. `_gsn` (the T-typed names), `_gcr`
-# (the carriers) and `_bnr_tab` (the bounded receivers) are keyed by name, and `_gs_tdep` / `_gs_dst_tp` /
-# `_gs_dsr_dep` / `_bnd_fsite` / `_gs_recv_sid` read `_tok_name_decl` alone, so in `fn g<T: Show>(x: T)` the `x` of a
-# closure's `|x|`, of `for x in 0..2` and of `var q, x = two();` was g's `x: T`: `x.show()` there was a bounded site
-# calling the bound's impl on the word (SIGSEGV at T = Pt; `g(7)` ran the closure's 5 through `impl Show for i64`), and
-# `x.b`, `x = mkp();`, a forward of x, or `|p| p.pick(t)` on a struct `p` made the generic a stub (compiled never
-# called). The new name is its own, untyped, as a plain fn reads it: each use is refused at the definition ("no struct
-# type in scope for 'x'"). CHANGELOG [6.7.17]
+# (the carriers) and `_bnr_tab` (the bounded receivers) were keyed by name (6.8.1: by declaration), and `_gs_tdep` /
+# `_gs_dst_tp` / `_gs_dsr_dep` / `_bnd_fsite` / `_gs_recv_sid` read `_tok_name_decl` alone, so in `fn g<T: Show>(x: T)`
+# the `x` of a closure's `|x|`, of `for x in 0..2` and of `var q, x = two();` was g's `x: T`: `x.show()` there was a
+# bounded site calling the bound's impl on the word (SIGSEGV at T = Pt; `g(7)` ran the closure's 5 through `impl Show
+# for i64`), and `x.b`, `x = mkp();`, a forward of x, or `|p| p.pick(t)` on a struct `p` made the generic a stub
+# (compiled never called). The new name is its own, untyped, as a plain fn reads it: each use is refused at the
+# definition ("no struct type in scope for 'x'"). CHANGELOG [6.7.17]
 # 1 = the name at token ni is rebound where it sits (`_gs_rebound`), in the fn whose parameter list opens at token o.
 fn _gs_rebound_at(S, o, ni): i64 {
     var noff = TOKVAL(S, ni);
@@ -6157,8 +6149,7 @@ var _rbn_cap = 0;
 var _rbn_o = 0 - 1;
 var _rbn_tc = 0;   # the token count `_rbn_o` was read under
 fn _rbn_has(S, o, noff): i64 {
-    if (o != _rbn_o) { _rbn_scan(S, o); }
-    elif (GTCNT(S) != _rbn_tc) { _rbn_scan(S, o); }
+    _rbn_sync(S, o);
     var i = 0;
     while (i < _rbn_n) {
         if (STREQ(S, L64(_rbn + i * 8), noff) == 1) { return 1; }
@@ -6166,27 +6157,54 @@ fn _rbn_has(S, o, noff): i64 {
     }
     return 0;
 }
+fn _rbn_sync(S, o): i64 {
+    if (o != _rbn_o) { _rbn_scan(S, o); }
+    elif (GTCNT(S) != _rbn_tc) { _rbn_scan(S, o); }
+    return 0;
+}
 fn _rbn_scan(S, o): i64 {
     _rbn_o = o;
     _rbn_tc = GTCNT(S);
     _rbn_n = 0;
+    _rdn_new();   # 6.8.1: the fn's own declarations (`_gsd_of`)
     var n = GTCNT(S);
     var t = _gs_body_open(S, o + 1);
     if (t < 0) { return 0; }
     var dp = 1;
+    _rdn_open(1);
+    _rdn_params(S, o, t - 1);
     var le = 0 - 1;   # the last literal's closing bar (`_gs_rebound`'s)
     while (t < n) {
         var tt = TOKTYP(S, t);
         if (tt == 12) { return 0; }
-        if (tt == 13) { dp = dp + 1; }
+        if (tt == 13) { dp = dp + 1; _rdn_open(dp); }
         if (tt == 14) { dp = dp - 1; if (dp == 0) { return 0; } }
         if (tt == 35) { le = _rbn_lit(S, t, le); }
         elif (tt == 55) {
             if (TOKTYP(S, t + 1) == 2) { if (TOKTYP(S, t + 2) == 76) { _rbn_add(S, TOKVAL(S, t + 1)); } }
         }
-        elif (tt == 3) { _rbn_mvar(S, t); }
-        elif (tt == 2) { var ax = _em_pat(S, t); if (ax > 0) { _rbn_add(S, TOKVAL(S, ax)); } }
+        elif (tt == 3) {
+            _rbn_mvar(S, t);
+            if (TOKTYP(S, t + 1) == 2) { _rdn_decl(S, t + 1, dp); t = t + 1; }
+        }
+        elif (tt == 2) { _rbn_name(S, t, dp); }
         t = t + 1;
+    }
+    return 0;
+}
+# ... the name at token t: a match arm's binder (`_em_pat`), or a use of a declared name (`_rdn_use`).
+fn _rbn_name(S, t, dp): i64 {
+    var ax = _em_pat(S, t);
+    if (ax > 0) { _rbn_add(S, TOKVAL(S, ax)); }
+    if (TOKTYP(S, t - 1) != 41) { _rdn_use(S, t, dp); }
+    return 0;
+}
+# The parameters of the list opening at token o, the body's `{` at token b (`_tok_is_decl`'s: `(NAME`, `, NAME`).
+fn _rdn_params(S, o, b): i64 {
+    var i = o + 1;
+    while (i < b) {
+        if (TOKTYP(S, i) == 2) { if (_tok_is_decl(S, i, b) == 1) { _rdn_decl(S, i, 1); } }
+        i = i + 1;
     }
     return 0;
 }
@@ -6231,15 +6249,128 @@ fn _rbn_add(S, noff): i64 {
 }
 # 1 = the name at token ni is one of the scan's T-typed names (`_gsn`) where it sits.
 fn _gsn_live(S, ni): i64 {
-    if (_gsn_has(TOKVAL(S, ni)) == 0) { return 0; }
+    if (_gsn_has(S, TOKVAL(S, ni)) == 0) { return 0; }
     if (_gs_rebound_at(S, _gs_open, ni) == 1) { return 0; }
-    return 1;
+    var u = _gsd_of(S, ni);
+    if (u == 0 - 1) { return 1; }
+    return _gsn_at(u);
 }
 # 1 = the name at token ni is one of the scan's struct carriers (`_gcr`) where it sits.
 fn _gcr_live(S, ni): i64 {
-    if (_gcr_has(TOKVAL(S, ni)) == 0) { return 0; }
+    if (_gcr_has(S, TOKVAL(S, ni)) == 0) { return 0; }
     if (_gs_rebound_at(S, _gs_open, ni) == 1) { return 0; }
-    return 1;
+    var u = _gsd_of(S, ni);
+    if (u == 0 - 1) { return 1; }
+    var e = 0;
+    while (e < _gcr_n) {
+        if (load64(_gcr + e * 24) == u) { return 1; }
+        e = e + 1;
+    }
+    return 0;
+}
+# The declaration the use at token ni reads (`_tok_name_decl`), -2 when none of the fn's; -1 without a walk when it can
+# only be its name's one declaration (`_rdn_walk`), so a body that declares each name once costs no walk per use
+# (tests/gates/frontend/hot_path_call_counts.sh row D). CHANGELOG [6.8.1]
+fn _gsd_of(S, ni): i64 {
+    if (_rdn_walk(S, _gs_open, TOKVAL(S, ni)) == 0) { return 0 - 1; }
+    var d = _tok_name_decl(S, _gs_open, ni, TOKVAL(S, ni));
+    if (d < 0) { return 0 - 2; }
+    return d;
+}
+# `_gsd_of`'s filter, read with `_rbn`'s by the one walk of the fn's body (`_rbn_scan`): each name the fn declares by a
+# parameter or a `var NAME`, and 1 = a use of it may read another binding — it is declared twice, or used in its own
+# initialiser or after its block (the global, or nothing). A hash table of 48 B entries: the name, the walk's
+# generation (another's is a free slot), the 1, then the declaration's block (its depth, its serial in `_rdn_sc`) and
+# its initialiser's last token. CHANGELOG [6.8.1]
+var _rdn = 0;
+var _rdn_cap = 0;   # a power of two
+var _rdn_n = 0;
+var _rdn_gen = 0;
+var _rdn_sc = 0;    # the serial of the block open at each depth
+var _rdn_scc = 0;
+var _rdn_scn = 0;
+fn _rdn_walk(S, o, noff): i64 {
+    _rbn_sync(S, o);
+    var p = _rdn_at(noff);
+    if (L64(p + 8) != _rdn_gen) { return 0; }
+    return L64(p + 16);
+}
+# The entry of `noff`, or the free slot where it goes.
+fn _rdn_at(noff): i64 {
+    var m = _rdn_cap - 1;
+    var h = ((noff * 40503) >> 8) & m;
+    while (L64(_rdn + h * 48 + 8) == _rdn_gen) {
+        if (L64(_rdn + h * 48) == noff) { break; }
+        h = (h + 1) & m;
+    }
+    return _rdn + h * 48;
+}
+# A new walk's empty table.
+fn _rdn_new(): i64 {
+    _rdn_gen = _rdn_gen + 1;
+    _rdn_n = 0;
+    _rdn_scn = 0;
+    if (_rdn == 0) { _rdn_size(256); }
+    if (_rdn_sc == 0) { _rdn_sc = alloc(64 * 8); _rdn_scc = 64; }
+    return 0;
+}
+fn _rdn_size(cap): i64 {
+    _rdn = alloc(cap * 48);
+    _rdn_cap = cap;
+    var z = 0;
+    while (z < cap) { S64(_rdn + z * 48 + 8, 0); z = z + 1; }
+    return 0;
+}
+# ... twice the size, this walk's entries moved.
+fn _rdn_grow(): i64 {
+    var o = _rdn;
+    var c = _rdn_cap;
+    _rdn_size(c * 2);
+    var i = 0;
+    while (i < c) {
+        if (L64(o + i * 48 + 8) == _rdn_gen) { _tab_copy(_rdn_at(L64(o + i * 48)), o + i * 48, 6); }
+        i = i + 1;
+    }
+    return 0;
+}
+# A block opened: the serial of the one at depth dp.
+fn _rdn_open(dp): i64 {
+    if (dp >= _rdn_scc) { _rdn_sc = _tab_grow(_rdn_sc, _rdn_scc); _rdn_scc = _rdn_scc * 2; }
+    _rdn_scn = _rdn_scn + 1;
+    S64(_rdn_sc + dp * 8, _rdn_scn);
+    return 0;
+}
+# The declaration at token d, in the block at depth dp.
+fn _rdn_decl(S, d, dp): i64 {
+    if (_rdn_n * 2 >= _rdn_cap) { _rdn_grow(); }
+    var p = _rdn_at(TOKVAL(S, d));
+    if (L64(p + 8) == _rdn_gen) { S64(p + 16, 1); return 0; }
+    S64(p, TOKVAL(S, d));
+    S64(p + 8, _rdn_gen);
+    S64(p + 16, 0);
+    if (_tok_for_end(S, d) != 0) { S64(p + 16, 1); }   # a `for`'s header: the loop is its block
+    S64(p + 24, dp);
+    S64(p + 32, L64(_rdn_sc + dp * 8));
+    S64(p + 40, _rdn_init_end(S, d));
+    _rdn_n = _rdn_n + 1;
+    return 0;
+}
+# The token the initialiser of the `var` whose name is token d ends at; d for one with none, and for a parameter.
+fn _rdn_init_end(S, d): i64 {
+    if (TOKTYP(S, d - 1) != 3) { return d; }
+    var j = d + 1;
+    if (TOKTYP(S, j) == 49) { j = _asa_end(S, j + 1); }
+    if (TOKTYP(S, j) != 4) { return d; }
+    return _gs_expr_end(S, j + 1);
+}
+# The name at token t, in the block at depth dp: a use inside its declaration's own initialiser, or past its block.
+fn _rdn_use(S, t, dp): i64 {
+    var p = _rdn_at(TOKVAL(S, t));
+    if (L64(p + 8) != _rdn_gen) { return 0; }
+    if (t <= L64(p + 40)) { S64(p + 16, 1); }
+    if (dp < L64(p + 24)) { S64(p + 16, 1); return 0; }
+    if (L64(_rdn_sc + L64(p + 24) * 8) != L64(p + 32)) { S64(p + 16, 1); }
+    return 0;
 }
 # ⛔ 6.7.17 — A CARRIER'S T FIELD, WHOLE, IS A VALUE OF T (beside the user's D2, 2026-10-22). Since D2 each instance
 # binds a struct-typed field (`rdb(b.v)` with `b: Box<P>` calls `rdb$P`, as `rdb(y)` with `var y: T = b.v;` does), but
@@ -6269,9 +6400,10 @@ fn _gs_cfv(S, a, byval): i64 {
     if (nt != 31 && nt != 11) { return 0; }
     if (_gcr_live(S, a) == 0) { return 0; }
     _gcv_n = a;
+    var u = _gsd_of(S, a);
     var e = 0;
     while (e < _gcr_n) {
-        if (load64(_gcr + e * 24) == TOKVAL(S, a)) {
+        if (_gcr_is(S, e, TOKVAL(S, a), u) == 1) {
             var sl = load64(_gcr + e * 24 + 16);
             if (sl < 256) {   # a `**G<..>` carrier has no fields (`_gs_cfield`)
                 var ft = _gs_cfv_ft(S, load64(_gcr + e * 24 + 8), sl, TOKVAL(S, d1 + 1), byval);
@@ -6419,7 +6551,7 @@ fn _gs_dref_at(S, a0): i64 {
 var _rbs_r = 0 - 1;   # the report token, -1 = none
 var _rbs_nm = 0;      # the rebound name
 var _rbs_kd = 0;      # 1 a field read, 2 a field store, 3 a method call, 4 (6.8.0) a field after `(*x)`
-var _rbs_lo = 0;      # 6.8.0: the use's first token and its statement's last (`_unp_hush`)
+var _rbs_lo = 0;      # 6.8.0: the use's first token and its statement's last (`_unp_hv_add`)
 var _rbs_hi = 0;
 fn _rbs_begin(S, fi): i64 {
     _rbs_r = 0 - 1;
@@ -6443,6 +6575,17 @@ fn _rbs_begin(S, fi): i64 {
     _bbf_swap();
     return 0;
 }
+# 1 = the nearest binding of noff at token ni is a match arm's payload: it has its variant's type, so `x.f` on it is no
+# rebound word's, as in a plain fn. CHANGELOG [6.8.1]
+fn _rbs_arm(S, o, ni, noff): i64 {
+    var t = _tok_name_decl(S, o, ni, noff);
+    if (t < 0) { t = o; }
+    while (t < ni) {
+        if (TOKTYP(S, t) == 2) { if (_gs_arm_holds(S, t, ni, noff) == 1) { return 1; } }
+        t = t + 1;
+    }
+    return 0;
+}
 # ... the use at token t, when it is `x.f` / `x.m(` on a T-typed name or a carrier (`_gsn`, `_gcr`) rebound where it
 # sits: its report token and kind recorded, 1. 6.8.0 (a12): read through a wrap — `|x| (x).f`, `((x)).f`, `(x).m()`,
 # `(*x).f` compiled in a never-called stub where the instance refuses them (`_gw_read`) — `(*x)` in the paren-value's
@@ -6453,12 +6596,13 @@ fn _rbs_use(S, o, t): i64 {
     if (nx != 41) { if (nx != 11) { return 0; } }
     if (TOKTYP(S, t - 1) == 41) { return 0; }   # a field's name, not a receiver
     var noff = TOKVAL(S, t);
-    if (_gsn_has(noff) == 0) { if (_gcr_has(noff) == 0) { return 0; } }
+    if (_gsn_has(S, noff) == 0) { if (_gcr_has(S, noff) == 0) { return 0; } }
     var d1 = _gw_read(S, t);
     if (d1 < 0) { return 0; }
     var ft = TOKTYP(S, d1 + 1);
     if (ft != 2 && ft != 1) { return 0; }
     if (_gs_rebound_at(S, o, t) == 0) { return 0; }
+    if (_rbs_arm(S, o, t, noff) == 1) { return 0; }
     if (_rbs_pdst(S, t) == 1) { return 0; }
     _rbs_lo = t;
     _rbs_hi = _rbs_end(S, t);
@@ -6554,14 +6698,16 @@ fn _rbs_tok(S): i64 {
         ERR_IDENT(S, m, _rbs_nm, "; a '.field' assignment needs its struct declaration (missing include?)", 0 - 1);
     } else { ERR_IDENT(S, m, _rbs_nm, "; a '.field' access needs its struct declaration (missing include?)", 0 - 1); }
     _panic = pv;   # the skip steps on; nothing after the base is latched by it
-    _unp_hv_add(_rbs_lo, _rbs_hi);   # 6.8.0: the body's read after the image says nothing more there (`_unp_hush`)
+    _unp_hv_add(_rbs_lo, _rbs_hi);   # 6.8.0: the body's read after the image says nothing more there (`_gk_dup`)
     return 0;
 }
-# 1 = the carrier `noff` has an entry for the struct named `gn` at `slot` (a `**G` one's 256 + slot too).
-fn _gcr_slot(noff, gn, slot): i64 {
+# 1 = the carrier the name at token a reads has an entry for the struct named `gn` at `slot` (a `**G` one's 256 + slot
+# too).
+fn _gcr_slot(S, a, gn, slot): i64 {
+    var u = _gsd_of(S, a);
     var e = 0;
     while (e < _gcr_n) {
-        if (load64(_gcr + e * 24) == noff) {
+        if (_gcr_is(S, e, TOKVAL(S, a), u) == 1) {
             var es = load64(_gcr + e * 24 + 16) & 255;
             if (es == slot) { if (load64(_gcr + e * 24 + 8) == gn) { return 1; } }
         }
@@ -6582,7 +6728,7 @@ fn _bnr_uvar(S, fi, tp, blk, i): i64 {
     if (_gvk_tp == ((tp >> 32) & 0xFFFFFFFF) - 1) { if (_bnd_slot_on(blk, 1) == 1) { slot = 1; } }
     if (_gvk_tp == 0) { slot = 0 - 1; }
     if (slot < 0) { return 0; }
-    _bnr_add(S, TOKVAL(S, i), slot, 0);
+    _bnr_add(i, slot, 0);
     return 1;
 }
 
@@ -6933,7 +7079,7 @@ fn _tpl_err(S, k): i64 {
 # put back.
 var _tpl_sv = 0;
 fn _tpl_beg(S, k): i64 {
-    if (_inst_name != 0) { return 0; }
+    if (_inst_name != 0) { if (_gk_on == 0) { return 0; } }   # 6.8.1 (D4): a checked copy has no base's report
     if (_panic == 1) { return 0; }
     _err_n = _err_n + 1;
     if (_tn_once(S, k) == 0) { return 0; }

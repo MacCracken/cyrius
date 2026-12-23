@@ -435,6 +435,7 @@ fn _icall_fld_err(S, beg): i64 {
         PRSTR("': its callee is a value, not `&f`, so the result is a word\n");
         _err_excerpt(S);
         _had_error = 1;
+        _refuse_in_sync(S);   # 6.8.1
         _panic = 1;
     }
     _mchain_skip(S);

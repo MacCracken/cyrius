@@ -304,12 +304,16 @@ fn _tok_name_sid(S, a, k, noff): i64 {
 # the same unit, name and header end, tokens unchanged — so it ends where that one did. Only the tokens since
 # that use are read. (tests/gates/frontend/hot_path_call_counts.sh row D.) CHANGELOG [6.7.18]
 # 6.8.0 (met beside AGENT DEFAULT a36): A USE INSIDE A `var NAME = ..` THAT DECLARES THE SAME NAME READS THE ONE AROUND
-# IT: `if (c) { var l: P3 = l; return l; }`, `var o: P3 = o.s;`. The parser binds the name after a copy's, a method's,
-# an operator's, a literal's and an untyped initialiser; a typed struct declaration whose initialiser is a free call
-# (`var l: P3 = mk2(l);`) reads its own new name there — a defect, filed by the 6.8.0 dstub review
-# (2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name). The walk stopped at the
+# IT: `if (c) { var l: P3 = l; return l; }`, `var o: P3 = o.s;`, as the parser binds the name after every initialiser
+# (6.8.1, D3: a free struct or vector call's too — `var l: P3 = mk2(l);`, `_sci_anon`). The walk stopped at the
 # declaration being written, so the scans typed the initialiser by itself. Such a use is one with no `;` between the
 # declaration and it (`own`); an answer past one is not reused (`_tnd_own`). CHANGELOG [6.8.0]
+# 6.8.1 (met beside D3): a `;` inside a block the walk leaves by its `{` ends a statement of that block, not the
+# declaration around it — a closure's in the initialiser, `var l: P3 = mk1(callptr(|k| { var z = k; return l.x + z; },
+# 1));` — so `own` starts again there. And a `for (var NAME = ..; ..) { .. }` that closed before k declares nothing at
+# k, as the parser scopes it: `var l: P3 = mk1(3); for (var l = 0; ..) { } return l;` read the loop's word, so the T =
+# i64 instance returned l's first word in silence (`_tnd_fe`: an answer in such a header holds as far as the loop).
+# CHANGELOG [6.8.1]
 var _tnd_a = 0 - 1;   # the last walk: its unit start, name, header end, use token, answer, token count
 var _tnd_noff = 0;
 var _tnd_b = 0;
@@ -317,23 +321,25 @@ var _tnd_k = 0;
 var _tnd_d = 0;
 var _tnd_tc = 0 - 1;
 var _tnd_own = 0;
+var _tnd_fe = 0;   # 0, or the last token of the `for` whose header holds the answer
 fn _tok_name_decl(S, a, k, noff): i64 {
     var b = _tok_hdr_end(S, a, k);
     var stop = a;   # the walk's floor (exclusive), or the last walk's start when it can be reused
     var reuse = 0;
     if (a == _tnd_a && noff == _tnd_noff && b == _tnd_b && k >= _tnd_k && GTCNT(S) == _tnd_tc && _tnd_own == 0) {
-        if (_tnd_k - 1 > a) { stop = _tnd_k - 1; reuse = 1; }
+        if (_tnd_fe == 0 || k < _tnd_fe) { if (_tnd_k - 1 > a) { stop = _tnd_k - 1; reuse = 1; } }
     }
     var cd = 0;
     var own = 1;
     _tnd_own = 0;
+    var fe = 0;
     var i = k - 1;
     var r = 0 - 1;
     var done = 0;
     while (done == 0) {
         if (i <= stop) {
             if (reuse == 1) {
-                if (cd == 0) { r = _tnd_d; done = 1; }
+                if (cd == 0) { r = _tnd_d; fe = _tnd_fe; done = 1; }
                 else { stop = a; reuse = 0; }   # a block left open here: the rest is walked as before
             }
             if (i <= a) { done = 1; }
@@ -341,13 +347,14 @@ fn _tok_name_decl(S, a, k, noff): i64 {
         if (done == 0) {
             var t = TOKTYP(S, i);
             if (t == 14) { cd = cd + 1; }
-            elif (t == 13) { if (cd > 0) { cd = cd - 1; } }
+            elif (t == 13) { if (cd > 0) { cd = cd - 1; } else { own = 1; } }
             elif (cd == 0) {
                 if (t == 5) { own = 0; }
                 elif (t == 2) {
                     if (STREQ(S, TOKVAL(S, i), noff) == 1) {
                         if (_tok_is_decl(S, i, b) == 1) {
-                            if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }
+                            if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; }
+                            else { fe = _tok_for_end(S, i); if (fe == 0 || k < fe) { r = i; done = 1; } }
                         }
                     }
                 }
@@ -361,7 +368,20 @@ fn _tok_name_decl(S, a, k, noff): i64 {
     _tnd_k = k;
     _tnd_d = r;
     _tnd_tc = GTCNT(S);
+    if (r < 0) { fe = 0; }
+    _tnd_fe = fe;
     return r;
+}
+# The last token of the `for (var NAME ..; ..) { .. }` whose header declares the name at token i; 0: no such header.
+fn _tok_for_end(S, i): i64 {
+    if (i < 3) { return 0; }
+    if (TOKTYP(S, i - 1) != 3) { return 0; }
+    if (TOKTYP(S, i - 2) != 10) { return 0; }
+    if (TOKTYP(S, i - 3) != 55) { return 0; }
+    var c = _tok_close_paren(S, i - 2);
+    if (c < 0) { return 0; }
+    if (TOKTYP(S, c + 1) != 13) { return 0; }
+    return _tok_skip_block(S, c + 1, GTCNT(S));
 }
 # The unit's body `{` (its params lie before it), or k when none precedes k.
 fn _tok_hdr_end(S, a, k): i64 {

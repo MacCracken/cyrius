@@ -1,0 +1,122 @@
+# folds_outlive_alloc_reset.tcyr — 6.8.1
+#
+# patra, yukti and mabda each took memory with alloc() once and kept its address in a global for the
+# life of the process. alloc_reset() gave that memory to the program, and the fold's next call went on
+# using it: patra read its mutexes and pages out of the program's bytes and never returned, yukti wrote
+# a udev listing over 314,624 of them, mabda an error message over 23. Fixed at the folds' sources and
+# refolded byte-identical: patra 1.17.6, yukti 2.5.3, mabda 4.5.6. niyama's and yantra's rows of the
+# same class are in niyama_survives_alloc_reset.tcyr, sankoch's and sandhi's in
+# sankoch_outlives_an_alloc_scope.tcyr and sandhi_https_in_an_alloc_scope.tcyr.
+#
+# THE ROWS — each fold is used on a fresh heap (alloc_reset() first, so what it takes lies where the
+# plant lands), the heap is reset, 4 MiB of 0x55 are planted at its start, the fold is used again. Its
+# answers are the same and no planted byte changed. On yukti 2.5.2 and mabda 4.5.5, Y and M each fail
+# their last row, by the filed 314,624 and 23 bytes. ⚠ On patra 1.17.5 group P fails no row: it hangs
+# (or dies of SIGSEGV), so the runner's time limit is what reads RED.
+# Not for cx: patra_init is PATRA_ERR_IO there, and the VM's heap is smaller than what this file takes.
+#   P  patra: a database made, 40 rows in, a sum, the table dropped, closed; twice more after a reset
+#   Y  yukti: list_devices("block") answers a list, and the same number of devices
+#   M  mabda: an error recorded; the last error's text is the second one's
+# CHANGELOG [6.8.1]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/hashmap.cyr"
+include "lib/io.cyr"
+include "lib/fnptr.cyr"
+include "lib/math.cyr"
+include "lib/thread.cyr"
+include "lib/freelist.cyr"
+include "lib/chrono.cyr"
+include "lib/sakshi.cyr"
+include "lib/patra.cyr"
+include "lib/yukti.cyr"
+include "lib/mabda.cyr"
+include "lib/assert.cyr"
+
+var PLANT = 4194304;
+var _fo_plant = 0;
+
+fn fo_plant(): i64 {
+    alloc_reset();
+    _fo_plant = alloc(PLANT);
+    if (_fo_plant == 0) { return 0; }
+    memset(_fo_plant, 0x55, PLANT);
+    return 1;
+}
+
+fn fo_changed(): i64 {
+    var hit = 0;
+    for (var i = 0; i < PLANT; i += 1) { if (load8(_fo_plant + i) != 0x55) { hit += 1; } }
+    return hit;
+}
+
+var FO_DB: cstring = "folds_outlive_alloc_reset.db";
+
+fn fo_rm(): i64 {
+    xunlink(FO_DB);
+    xunlink("folds_outlive_alloc_reset.db.wal");
+    xunlink("folds_outlive_alloc_reset.db-wal");
+    return 0;
+}
+
+# A whole life of one database file; the sum read back, or a negative step number.
+fn fo_patra(): i64 {
+    fo_rm();
+    if (patra_init() != 0) { return 0 - 1; }
+    var db = patra_open(FO_DB);
+    if (db == 0) { return 0 - 2; }
+    if (patra_exec(db, "CREATE TABLE t (id INT, name TEXT)") != 0) { return 0 - 3; }
+    for (var i = 0; i < 40; i += 1) {
+        if (patra_exec(db, "INSERT INTO t VALUES (7, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')") != 0) { return 0 - 4; }
+    }
+    var rs = patra_query(db, "SELECT SUM(id) FROM t");
+    if (rs == 0) { return 0 - 5; }
+    var v = patra_result_get_int(rs, 0, 0);
+    patra_result_free(rs);
+    if (patra_exec(db, "DROP TABLE t") != 0) { return 0 - 6; }
+    patra_close(db);
+    fo_rm();
+    return v;
+}
+
+fn main(): i64 {
+    alloc_init();
+
+    test_group("P patra");
+    assert_eq(fo_patra(), 280, "P the sum before a reset");
+    assert_eq(fo_plant(), 1, "P the plant is there");
+    assert_eq(fo_patra(), 280, "P the sum after a reset");
+    assert_eq(fo_changed(), 0, "P no byte of the program's changed");
+    assert_eq(fo_plant(), 1, "P the second plant is there");
+    assert_eq(fo_patra(), 280, "P the sum after a second reset");
+    assert_eq(fo_changed(), 0, "P no byte of the program's changed the second time");
+
+    test_group("Y yukti");
+    alloc_reset();
+    var a = list_devices(str_from("block"));
+    assert(a != 0, "Y a list before a reset");
+    var n = vec_len(a);
+    assert_eq(fo_plant(), 1, "Y the plant is there");
+    var b = list_devices(str_from("block"));
+    assert(b != 0, "Y a list after a reset");
+    assert_eq(vec_len(b), n, "Y as many devices after a reset");
+    assert_eq(fo_changed(), 0, "Y no byte of the program's changed");
+
+    test_group("M mabda");
+    alloc_reset();
+    _gpu_err_record(1, "a first error message", 1);
+    assert_eq(streq(gpu_last_error_message(), "a first error message"), 1, "M the first error's text");
+    assert_eq(fo_plant(), 1, "M the plant is there");
+    _gpu_err_record(1, "a second error message", 1);
+    assert_eq(streq(gpu_last_error_message(), "a second error message"), 1, "M the second error's text");
+    assert_eq(fo_changed(), 0, "M no byte of the program's changed");
+
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);

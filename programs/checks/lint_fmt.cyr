@@ -243,8 +243,12 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/array_field.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/struct_lit.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/tuple_lit.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/const_fold.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/const_flit.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/static_init.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/gvar.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/const_float.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/const_lit.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/gvar_init.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/struct_copy.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/vector.cyr"));
@@ -280,6 +284,8 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/body_pass.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/sig.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/def.cyr"));   # 6.7.15: split from parse/fn.cyr
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/stub_copy.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/stub_check.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/type.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/tuple.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/dyn.cyr"));

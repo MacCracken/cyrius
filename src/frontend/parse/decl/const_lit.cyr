@@ -1,0 +1,140 @@
+# PARSER — decl: the walk of a struct / tuple literal of constants (`_spc_walk` .. `_spc_val`), a contiguous run of
+# gvar_init.cyr moved unchanged and included in its old place.
+# ================================================================
+# SHARED WITH CYRLINT. The init-order rule (programs/lint/init_order.cyr) asks this code, over tables of its own,
+# whether a global is emitted as data, so its verdict is the compiler's and no copy that can drift. It may call only
+# what that file also supplies: a new callee here is one more accessor there, or cyrlint does not build.
+# CHANGELOG [6.8.1]
+
+# One walk (`d` = 0: check only); 1 = every leaf folded and the list ends at its `}`.
+fn _spc_walk(S, sid, d): i64 {
+    _spc_ti = GTI(S);
+    _spc_ok = 1;
+    if (_spc_named(S) == 1) { _spc_nfields(S, sid - 1, d); }
+    else { _spc_fields(S, sid - 1, 0, d); }
+    if (_spc_ok == 0) { return 0; }
+    if (TOKTYP(S, _spc_ti) != _spc_cl) { return 0; }
+    return 1;
+}
+# A named-field list (`name: value`, any order — _STRUCT_INIT_BODY's test): each leaf at its field's FIELDOFF, as the
+# replay stores it. Not baked: a nested struct field (the replay refuses it in this form), an unknown or repeated name,
+# a field left out — the replay reports those. A `kernel;` build's named literal was left to the late replay, so its
+# program read zeros where the positional form read the values. CHANGELOG [6.7.14]
+fn _spc_named(S): i64 {
+    if (TOKTYP(S, _spc_ti) != 2) { return 0; }
+    if (TOKTYP(S, _spc_ti + 1) != 49) { return 0; }
+    return 1;
+}
+fn _spc_nfields(S, si, d): i64 {
+    if (ISUNION(S, si) == 1) { _spc_ok = 0; return 0; }
+    var fc = GETFCOUNT(S, si);
+    var seen[32];   # 6.7.22: a bit for each field (parse/decl/struct_lit.cyr `_fset_add`)
+    _fset_clear(&seen);
+    while (_spc_named(S) == 1) {
+        var fi = _spc_fidx(S, si, fc, TOKVAL(S, _spc_ti));
+        if (fi < 0) { _spc_ok = 0; return 0; }
+        if (_fset_add(&seen, fi) == 1) { _spc_ok = 0; return 0; }
+        if (_spi_is_nested(S, GETFTYPE(S, si, fi)) == 1) { _spc_ok = 0; return 0; }
+        _spc_ti = _spc_ti + 2;
+        _spc_leaf(S, si, fi, FIELDOFF(S, si, fi), d);
+        if (_spc_ok == 0) { return 0; }
+    }
+    var k = 0;
+    while (k < fc) {   # 6.7.22: one of no size may be left out (`_sl_named_left`)
+        if (_fset_has(&seen, k) == 0) { if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; } }
+        k = k + 1;
+    }
+    return 0;
+}
+# The field of struct `si` named by the string at `noff`, or -1.
+fn _spc_fidx(S, si, fc, noff): i64 {
+    var fi = 0;
+    while (fi < fc) {
+        if (STREQTOK(S, GETFNAME(S, si, fi), noff) == 1) { return fi; }
+        fi = fi + 1;
+    }
+    return 0 - 1;
+}
+# ⛔ 6.7.22 — A FIELD OF NO SIZE IS STEPPED, AS THE REPLAY STEPS IT (`_spi_zskip`). An empty struct's field, `e: E` or `e:
+# E[3]`, left the whole literal to the replay, which an x86 `kernel;` build runs after its program: `S { 5, 6 }` read 0
+# there. A value of E's own given for it (`S { 5, e0, 6 }`) is a name, no constant, and is the replay's as before.
+# CHANGELOG [6.7.22]
+fn _spc_fields(S, si, base, d): i64 {
+    if (ISUNION(S, si) == 1) { _spc_ok = 0; return 0; }
+    var fc = GETFCOUNT(S, si);
+    var fi = 0;
+    while (fi < fc) {
+        if (_spc_ok == 0) { return 0; }
+        var ft = GETFTYPE(S, si, fi);
+        var off = base + FIELDOFF(S, si, fi);
+        if (_spi_is_nested(S, ft) == 1) {
+            if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }   # 6.7.22: no bytes and no element (below)
+            if (_dyn_is(S, ft) == 1) { _spc_ok = 0; return 0; }   # 6.7.8 (V8): never baked; the replay refuses it
+            if (_eu_is(S, ft) == 1) { _spc_ok = 0; return 0; }    # 6.7.23: an inline enum's fields, the same
+            _spc_fields(S, ft - 1, off, d);
+        } elif (IS_ARR_FIELD(ft) == 1) { _spc_arr(S, ft, off, d); }   # 6.7.22
+        else { _spc_leaf(S, si, fi, off, d); }
+        fi = fi + 1;
+    }
+    return 0;
+}
+fn _spc_leaf(S, si, fi, off, d): i64 {
+    var ft = GETFTYPE(S, si, fi);
+    if (ft > 0 || ft < 0 - 8) { _spc_ok = 0; return 0; }   # Str (> 0), u128 / Vec (< -8), a named array (6.7.22)
+    var tm = 31;   # 6.7.7: a tuple literal's last element ends at its `)`
+    if (_spc_cl == 11) { if (fi == GETFCOUNT(S, si) - 1) { tm = 11; } }
+    var v = _spc_val(S, GFFK(S, si, fi), tm);
+    if (_spc_ok == 1) { if (d != 0) { _gai_put(d + off, FIELDSZ(S, ft), v); } }
+    return 0;
+}
+# An array field's N elements at `off`, at its stride (6.7.22): a struct's as a nested struct field's.
+fn _spc_arr(S, ft, off, d): i64 {
+    if (ARR_SID(ft) > 0) { return _spc_arr_s(S, ft, off, d); }
+    var w = _ek_w(ARR_ED(ft));
+    var k = _ek_fk(ARR_ED(ft)) & 15;
+    var n = ARR_N(ft);
+    var i = 0;
+    while (i < n) {
+        var v = _spc_val(S, k, 31);
+        if (_spc_ok == 0) { return 0; }
+        if (d != 0) { _gai_put(d + off + i * w, w, v); }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _spc_arr_s(S, ft, off, d): i64 {
+    var es = ARR_SID(ft);
+    var w = STRUCTSZ(S, es - 1);
+    var n = ARR_N(ft);
+    var i = 0;
+    if (w == 0) { return 0; }   # no bytes and no element, whatever N is
+    while (i < n) {
+        _spc_fields(S, es - 1, off + i * w, d);
+        if (_spc_ok == 0) { return 0; }
+        i = i + 1;
+    }
+    return 0;
+}
+# The constant at `_spc_ti` for a leaf of float kind `k` (0 an integer or a bool), ended by a `,`, the literal's `}` or
+# token `tm`; its separator stepped. `_spc_ok` 0 when it is none.
+fn _spc_val(S, k, tm): i64 {
+    var ti = _spc_ti;
+    var v = 0;
+    _gai_ok = 0;
+    # An f32 field holds binary32 bits (the replayed store rounds, _f32_init_round): an x86
+    # kernel runs that store after its program, so it read 1.5's binary64 bits (0.0). CHANGELOG [6.7.10]
+    if (k != 0) { v = _gai_flit(S, ti, k); }
+    if (_gai_ok == 1) {
+        ti = ti + 1;
+        if (TOKTYP(S, ti - 1) == 7) { ti = ti + 1; }
+    } else {
+        _cf_enum = 1;
+        v = _CF_TRY(S, ti, tm);
+        _cf_enum = 0;
+        if (_cf_ok == 0) { _spc_ok = 0; return 0; }
+        ti = _cf_ti;
+    }
+    if (TOKTYP(S, ti) == 31) { ti = ti + 1; }
+    _spc_ti = ti;
+    return v;
+}

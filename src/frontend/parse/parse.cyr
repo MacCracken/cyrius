@@ -179,6 +179,8 @@ include "src/frontend/parse/fn/sig.cyr"
 # 6.7.15: the top-level scans and PARSE_FN_DEF, split from parse/fn.cyr (its fmt / lint read cap); 6.7.18: moved
 # from parse/fn_def.cyr into the folder, still last.
 include "src/frontend/parse/fn/def.cyr"
+include "src/frontend/parse/fn/stub_copy.cyr"
+include "src/frontend/parse/fn/stub_check.cyr"
 
 
 # ASM_MNEMONIC, ASM_KW_IN and helpers are in arch-specific emit files:

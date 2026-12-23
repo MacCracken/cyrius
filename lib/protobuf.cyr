@@ -234,7 +234,9 @@ fn pb_read_bytes(buf, pos, end, ptr_out, len_out): i64 {
     var len = 0;
     var dp = pb_read_varint(buf, pos, end, &len);
     if (dp < 0) { return 0 - 1; }
-    if (dp + len > end) { return 0 - 1; }
+    # The length is the sender's: a negative one (a varint of 2^63 and up) passed `dp + len > end` and sent
+    # the caller's position backwards, and 2^63 - 1 wrapped the sum. CHANGELOG [6.8.1], CYRIUS-2026-0061
+    if (len < 0 || len > end - dp) { return 0 - 1; }
     store64(ptr_out, buf + dp);
     store64(len_out, len);
     return dp + len;

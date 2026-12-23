@@ -1,13 +1,15 @@
+# Each flag is set by a CALL at startup, so COMPUTED reads all three as 0 (a constant `= 0x1` is in the image from
+# program start and draws no warning: cyrlint_init_order_data_and_address.sh).
+fn flag(x): i64 { return x; }
+
 var COMPUTED = FLAG_A | FLAG_B | FLAG_C;
 
-fn dummy() { return 0; }
-
-var FLAG_A = 0x1;
-var FLAG_B = 0x2;
-var FLAG_C = 0x4;
+var FLAG_A = flag(0x1);
+var FLAG_B = flag(0x2);
+var FLAG_C = flag(0x4);
 
 var SAFE_REF = FLAG_A;
 
-fn main() { return 0; }
+fn main() { return COMPUTED * 10 + SAFE_REF; }
 var r = main();
 syscall(60, r);

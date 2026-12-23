@@ -49,7 +49,7 @@
 # mutant: arm_is_assignment src/frontend/parse/decl/array_field.cyr _fld_tmp_asg "if (_cpf_st != beg) { return 0; }" => "" -> "T12"
 # mutant: advises_subscript src/frontend/parse/decl/array_field.cyr _afd_store "if (ARR_SID(ft) > 0) { adv = " => "if (0 == 1) { adv = " -> "P13"
 # mutant: zero_size_walked src/frontend/parse/decl/array_field.cyr _spi_arr_s "if (_spi_zskip(S, es) == 1) { return 0; }" => "" -> "L13"
-# mutant: zero_size_baked src/frontend/parse/decl/gvar_init.cyr _spc_arr_s "if (w == 0) { return 0; }" => "" -> "L14"
+# mutant: zero_size_baked src/frontend/parse/decl/const_lit.cyr _spc_arr_s "if (w == 0) { return 0; }" => "" -> "L14"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
 # mutant: struct_elem_loads src/frontend/parse/decl/array_field.cyr _afd_word "if (ARR_SID(ft) > 0) { return _ps_word(8, 0); }" => "if (ARR_SID(ft) > 0) { return _ps_word(8, 8); }" -> "P1"
 # mutant: self_array src/frontend/parse/decl/array_field.cyr _sfa_sid "if (fsid == si + 1) {" => "if (0 == 1) {" -> "E2"

@@ -28,7 +28,9 @@
 #   names, with RUSTUP_HOME and CARGO_HOME (the caller's, else $HOME/.rustup and $HOME/.cargo,
 #   each that is a directory) passed to the steps (_rust_shim, 6.7.20).
 # Outputs:
-#   stdout: one summary line, `<fold> @ <commit> (pin <v>): rc=N ok=N fail=N skip=N`;
+#   stdout: one summary line, `<fold> @ <commit> (pin <v>): rc=N ok=N fail=N skip=N`, and after it,
+#   when some of the N skipped steps need a program this box does not have, ` (N need a program not
+#   on this box: make, xxd)`;
 #   <workdir>/<fold>/ci.log: the step log (the OK / FAIL / SKIP lines, CI_VERBOSE tails);
 #   <workdir>/<fold>/ is left for inspection and wiped at the next run of the same fold.
 #   Exit 2 when <fold> is a path, when no pin is read, or when the fold's pin is not installed in
@@ -289,6 +291,13 @@ fn main(): i64 {
     hc_sbi(sb, _count(log, "FAIL"));
     hc_sbc(sb, " skip=");
     hc_sbi(sb, _count(log, "SKIP"));
+    if (ci_absent_n > 0) {
+        hc_sbc(sb, " (");
+        hc_sbi(sb, ci_absent_n);
+        hc_sbc(sb, " need a program not on this box: ");
+        hc_sba(sb, hc_join(ci_absent, ", "));
+        hc_sbc(sb, ")");
+    }
     hc_sbc(sb, "\n");
     hc_out(hc_sbend(sb));
     return 0;

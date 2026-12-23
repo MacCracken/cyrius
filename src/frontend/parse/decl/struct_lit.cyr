@@ -181,7 +181,8 @@ fn _spi_fields(S, tidx, li, si, base): i64 {
     while (fi < fc) {
         var ft = GETFTYPE(S, si, fi);
         var off = base + FIELDOFF(S, si, fi);
-        if (_spi_is_nested(S, ft) == 1) { _spi_nested(S, tidx, li, ft, GETFNAME(S, si, fi), off); }
+        if (_spi_pk == 0 && _gk_elt(S) != 0) { _gk_elt_take(S); }   # 6.8.1 (D4)
+        elif (_spi_is_nested(S, ft) == 1) { _spi_nested(S, tidx, li, ft, GETFNAME(S, si, fi), off); }
         elif (IS_ARR_FIELD(ft) == 1) { _spi_arr(S, tidx, li, si, fi, off); }   # 6.7.22
         else { _spi_leaf(S, tidx, si, fi, off); }
         fi = fi + 1;
@@ -842,7 +843,7 @@ fn _STRUCT_INIT_BODY(S, target_idx, sid): i64 {
             if (found < 0) { ERR_MSG(S, "unknown struct field in initializer", 35); }
             var ft = GETFTYPE(S, si, found);
             if (IS_ARR_FIELD(ft) == 1) { ERR_MSG(S, "named init not supported for array fields — use positional", 60); }   # 6.7.22
-            if (_sl_named_nest(S, ft) == 1) { ERR_MSG(S, "named init not supported for nested struct fields — use positional", 68); }
+            if (_sl_named_nest(S, ft) == 1 && _gk_elt(S) != 2) { ERR_MSG(S, "named init not supported for nested struct fields — use positional", 68); }
             if (_fset_add(&given, found) == 1) { ERR_MSG(S, "struct field initialized twice", 30); }
             var boff = FIELDOFF(S, si, found);
             # v5.9.36: width-correct store. Pre-fix this always
@@ -852,8 +853,11 @@ fn _STRUCT_INIT_BODY(S, target_idx, sid): i64 {
             # broke for the LAST narrow field at end-of-struct
             # (which would overflow the struct's allocation).
             var nf_w = FIELDSZ(S, ft);
-            if (found >= 0) { _sfw_set(S, si, found); }
-            EMIT_STRUCT_FIELD_W(S, target_idx, boff, nf_w);
+            if (_gk_elt(S) != 0) { _gk_elt_take(S); }   # 6.8.1 (D4)
+            else {
+                if (found >= 0) { _sfw_set(S, si, found); }
+                EMIT_STRUCT_FIELD_W(S, target_idx, boff, nf_w);
+            }
         }
         # Require every field to be set — no implicit zero defaults (yet). 6.7.22: but one that takes no bytes (`_fld_zsz`).
         var fi2 = 0;

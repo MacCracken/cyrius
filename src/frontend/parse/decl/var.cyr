@@ -13,18 +13,19 @@ fn _var_stmt(S): i64 {
 # ⛔ v5.5.36 Phase 2b / v5.10.45 — A STRUCT-VALUED CALL INTO A STRUCT LOCAL: `var got: Point = make(args);` (or the
 # inferred `var got = make(args);`) for a struct over 8 bytes that is no Str, PARSE_VAR's lookahead deciding (asv_try:
 # over 16 bytes; asv_pair: 9-16). Cursor on the `=`, `pscale` 0 - the struct's sid, `rfi` the callee the lookahead
-# resolved (6.6.10: a generic's instance; -1 none). The local takes ceil(sz/8) inline slots named last (`_sci_slots`),
-# then `= IDENT [<typeargs>] (args);` is `_struct_call_emit`'s call, which picks the ABI from the callee: the hidden
-# result pointer `&got` (> 16 bytes: int arg 0 on x86 / cx — SysV RDI, Win64 RCX, pushed before the user args so
-# ECALLPOPS reverse-pops it into the first arg register — and X8 on aarch64), or rax:rdx stored into the slots (9-16
-# bytes, the callee's pair-return branch). 6.7.20: one receive — the asv_try and asv_pair blocks were the same code but
-# for asv_try's 8-byte floor, which changes the slot count only of a 0-byte annotation, refused by the struct-id check
-# either way. CHANGELOG [6.7.20]
+# resolved (6.6.10: a generic's instance; -1 none). The local takes ceil(sz/8) inline slots, named once the call is
+# read (`_sci_anon`), then `= IDENT [<typeargs>] (args);` is `_struct_call_emit`'s call, which picks the ABI from the
+# callee: the hidden result pointer `&got` (> 16 bytes: int arg 0 on x86 / cx — SysV RDI, Win64 RCX, pushed before the
+# user args so ECALLPOPS reverse-pops it into the first arg register — and X8 on aarch64), or rax:rdx stored into the
+# slots (9-16 bytes, the callee's pair-return branch). 6.7.20: one receive — the asv_try and asv_pair blocks were the
+# same code but for asv_try's 8-byte floor, which changes the slot count only of a 0-byte annotation, refused by the
+# struct-id check either way. CHANGELOG [6.7.20]
 fn _var_srcv(S, noff, pscale, rfi): i64 {
     var sid = 0 - pscale;
     var sz = STRUCTSZ(S, sid - 1);
     if (sz < 8) { sz = 8; }
-    var named = _sci_slots(S, noff, pscale, ((sz + 7) & (0 - 8)) / 8);   # 6.6.5: the call writes THROUGH / INTO them
+    # 6.6.5: the call writes THROUGH / INTO them; 6.8.1 (D3): anonymous until its arguments are read
+    var named = _sci_anon(S, noff, pscale, ((sz + 7) & (0 - 8)) / 8);
     STI(S, GTI(S) + 1);                         # consume '='
     if (PEEKT(S) != 2) {
         ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
@@ -59,6 +60,7 @@ fn _var_srcv(S, noff, pscale, rfi): i64 {
     # 6.6.6: the whole call is `_struct_call_emit`, shared with every other call site that needs a destination for
     # a struct result (PARSE_FNCALL's temp, struct-param args, assignment, `return f()`), which had none. CHANGELOG [6.6.6]
     _struct_call_emit(S, fi, fnoff, named);
+    SLNAME(S, named, noff);
     _expect_step(S, 5);                         # consume ';'
     return 0;
 }

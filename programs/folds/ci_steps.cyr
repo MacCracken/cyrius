@@ -4,36 +4,46 @@
 #
 # The workflows: <copy>/.github/workflows/*.yml and *.yaml, in name order (hidden files skipped),
 # read by indentation — no YAML library: a job is a key under `jobs:`, a step a `- ` item under a
-# job's `steps:`, and a step's `name:`, `uses:`, `shell:`, `continue-on-error:`, `env:`,
-# `working-directory:` and `run:` are read, with the job's and the workflow's `env:` and
-# `defaults.run` (`shell`, `working-directory`). The values are read as YAML reads them (6.7.17;
-# run-ci.py kept a quoted value's quotes and a plain one's ` #comment`, ran a dash-form `|-`
-# header as the script's first line, read `>` as `|`, and ignored env: and working-directory):
-# a quoted scalar's quotes and escapes, a plain one's trailing comment, and a block scalar (`|` or
-# `>`, a chomping indicator, an indentation digit, a header comment) folded or kept by YAML's
-# rules with its indentation found from its first line. A nested mapping under a step (`with:`)
-# stays its own. `if:` is NOT evaluated: every step runs.
+# job's `steps:`, and a step's `name:`, `id:`, `uses:`, `shell:`, `continue-on-error:`, `env:`,
+# `working-directory:` and `run:` are read, with the job's `outputs:`, and the job's and the
+# workflow's `env:` and `defaults.run` (`shell`, `working-directory`). The values are read as YAML
+# reads them (6.7.17; run-ci.py kept a quoted value's quotes and a plain one's ` #comment`, ran a
+# dash-form `|-` header as the script's first line, read `>` as `|`, and ignored env: and
+# working-directory): a quoted scalar's quotes and escapes, a plain one's trailing comment, and a
+# block scalar (`|` or `>`, a chomping indicator, an indentation digit, a header comment) folded or
+# kept by YAML's rules with its indentation found from its first line. A nested mapping under a step
+# (`with:`) stays its own. A block scalar is read under `run:` and in `env:` and `outputs:` (6.8.1:
+# there its header was the value). `if:` is NOT evaluated: every step runs.
 #
 # Shell selection follows GitHub on ubuntu: a step's own `shell:`, else the job's
 # `defaults.run.shell`, else the workflow's; `bash` means `bash --noprofile --norc -eo pipefail`,
 # an unspecified shell means `bash -e` (NO pipefail), `sh` means `sh -e`.
-# Steps are skipped only when they cannot run here: `uses:` actions (no run:), and the steps whose
+# Steps are left out only when they cannot run here: `uses:` actions (no run:), and the steps whose
 # NAME starts with the toolchain install / checkout / upload / cache prefixes (the caller provides
 # a throwaway CYRIUS_HOME instead). Release workflows (a file name holding `release`) are skipped
 # unless include_release.
 #
-# Output (to `out_fd`): one line per step, OK / FAIL (SKIP only for a step that fails because sudo
-# cannot run here — it needs a password, or it is not setuid root inside a user namespace (6.8.0):
-# a runner package install; named, never counted as a pass), `[workflow] [job] [shell] name | last
-# output line`; a failing continue-on-error step is a NON-GATING FAIL line. With list_only, the
-# steps and shells and nothing run. ci_run answers 1 when any gating step failed, else 0.
+# Output (to `out_fd`): one line per step, OK / FAIL / SKIP, `[workflow] [job] [shell] name | last
+# output line`; a failing continue-on-error step is a NON-GATING FAIL line. A SKIP is a step that
+# failed because it cannot run here, named and never counted as a pass: sudo cannot run (it needs a
+# password, or it is not setuid root inside a user namespace, 6.8.0), a runner package install; or
+# (6.8.1) the step ended 127 on a command its own shell did not find, and that program is neither on
+# the box nor one the workflow builds or installs. A FAIL line says what explains it here and not on
+# GitHub (6.8.1): an earlier step of the job that was skipped and sets variables through $GITHUB_ENV
+# or installs the program not found, and each `${{ }}` rendered empty. With list_only, the steps and
+# shells and nothing run. ci_run answers 1 when any gating step failed, else 0; ci_absent and
+# ci_absent_n say which programs were missing, and how many steps that skipped.
 #
-# The environment each step gets is `env` (the caller's) with RUNNER_TEMP set and GITHUB_ENV /
-# GITHUB_PATH / GITHUB_OUTPUT / GITHUB_STEP_SUMMARY defaulted into it, then the workflow's, the
-# job's and the step's `env:` (each over the one before); it runs in the copy, or in its
-# working-directory (the step's, else the job's default, else the workflow's). `${{
-# github.event.repository.name }}` is REPO_NAME (default: the copy's name) and any other `${{ … }}`
-# renders empty, as on GitHub. Read from `env`: REPO_NAME, RUNNER_TEMP (default
+# The environment each step gets is `env` (the caller's), then the workflow's `env:`, the job's, what
+# the job's earlier steps wrote to $GITHUB_ENV and the step's `env:` (each over the one before), then
+# RUNNER_TEMP, GITHUB_WORKSPACE (the copy), GITHUB_JOB and the step's own GITHUB_ENV / GITHUB_PATH /
+# GITHUB_OUTPUT / GITHUB_STEP_SUMMARY files under RUNNER_TEMP, with the directories earlier steps
+# wrote to $GITHUB_PATH in front of PATH (until 6.8.1 nothing read those files); it runs in the copy,
+# or in its working-directory (the step's, else the job's default, else the workflow's). In those
+# values, the script and the working-directory `${{ }}` is rendered: github.workspace,
+# github.event.repository.name (REPO_NAME, default the copy's name), github.job, runner.temp,
+# env.<name>, steps.<id>.outputs.<name> and needs.<job>.outputs.<name>; any other expression renders
+# empty (programs/folds/ci_context.cyr). Read from `env`: REPO_NAME, RUNNER_TEMP (default
 # <copy>/../runner_tmp), CI_TIMEOUT (each step's seconds, default 1500; the step alone is killed
 # at it), CI_JOB (run only that job), CI_VERBOSE (set: the last 40 output lines of each failing
 # step).
@@ -43,6 +53,7 @@
 # goldens are a PyYAML oracle's). CHANGELOG [6.7.17]
 
 include "programs/dev/helper_common.cyr"
+include "programs/folds/ci_context.cyr"
 
 # 1 when a step's output says sudo cannot run here: it needs a password (a plain unprivileged run), or
 # it is not setuid root (inside `unshare --user`, where /usr/bin/sudo and /etc/sudo.conf read as owned
@@ -121,7 +132,7 @@ fn _ci_match(l, out): i64 {
 }
 
 # A step: [name, run (vec of the script's lines), shell (0 or Str), uses, coe, env (vec of
-# [name, value]), working-directory (0 or Str)]
+# [name, value]), working-directory (0 or Str), id (0 or Str)]
 fn _ci_step_new(name, uses): i64 {
     var st = vec_new();
     vec_push(st, name);
@@ -131,9 +142,11 @@ fn _ci_step_new(name, uses): i64 {
     vec_push(st, 0);
     vec_push(st, vec_new());
     vec_push(st, 0);
+    vec_push(st, 0);
     return st;
 }
-# A job: [name, shell (0 or Str), steps (vec), env (vec of [name, value]), working-directory]
+# A job: [name, shell (0 or Str), steps (vec), env (vec of [name, value]), working-directory,
+# outputs (vec of [name, value])]
 fn _ci_job_new(name): i64 {
     var j = vec_new();
     vec_push(j, name);
@@ -141,6 +154,7 @@ fn _ci_job_new(name): i64 {
     vec_push(j, vec_new());
     vec_push(j, vec_new());
     vec_push(j, 0);
+    vec_push(j, vec_new());
     return j;
 }
 
@@ -331,6 +345,19 @@ fn _ci_block_value(lines, style, chomp): i64 {
     return hc_split(val, 10);
 }
 
+# 1 when a key's value opens a block scalar, its header at out[0..2] (_ci_block_header).
+fn _ci_opens_block(val, out): i64 {
+    if (hc_n(val) == 0 || hc_at(val, 0) == 34 || hc_at(val, 0) == 39) { return 0; }
+    return _ci_block_header(_ci_scalar(val), out);
+}
+
+# A block scalar's whole value from _ci_block_value's lines, the final newline it dropped put back.
+fn _ci_block_text(lines, chomp): i64 {
+    var t = hc_join(lines, "\n");
+    if (vec_len(lines) == 0 || chomp == 1) { return t; }
+    return hc_catc(t, "\n");
+}
+
 # A flow mapping `{A: 1, B: "x"}` into `env` (a vec of [name, value]); 1 when it was one.
 fn _ci_flow_env(v, env): i64 {
     if (hc_n(v) < 2 || hc_at(v, 0) != 123 || hc_at(v, hc_n(v) - 1) != 125) { return 0; }
@@ -378,6 +405,7 @@ fn _ci_parse(pathc): i64 {
     var ctx = vec_new();
     var env_to = 0;      # the env an `env:` block fills
     var blk = 0;         # in a block scalar
+    var blk_key = 0;     # its name in env_to, or 0: the step's run:
     var blk_lines = 0;
     var blk_parent = 0;  # the content must be indented more than this
     var blk_ind = 0;     # its indentation (0 until the first content line)
@@ -407,7 +435,9 @@ fn _ci_parse(pathc): i64 {
             if (take == 1) { continue; }
             # the block ends: trailing empty lines belong to it (its chomping decides), the line
             # that ended it is read below
-            vec_set(step, 1, _ci_block_value(blk_lines, hdr[0], hdr[1]));
+            var bv = _ci_block_value(blk_lines, hdr[0], hdr[1]);
+            if (blk_key != 0) { _ci_env_put(env_to, blk_key, _ci_block_text(bv, hdr[1])); }
+            else { vec_set(step, 1, bv); }
             blk = 0;
         }
         if (l == 0) { break; }
@@ -422,7 +452,19 @@ fn _ci_parse(pathc): i64 {
         var dash = mt[0];
         var key = mt[1];
         var val = mt[2];
-        if (_ci_top_is(ctx, "env") == 1 && dash == 0) { _ci_env_put(env_to, key, _ci_scalar(val)); continue; }
+        if (_ci_top_is(ctx, "env") == 1 && dash == 0) {
+            if (_ci_opens_block(val, &hdr) == 1) {
+                blk = 1;
+                blk_key = key;
+                blk_lines = vec_new();
+                blk_parent = ind;
+                blk_ind = 0;
+                if (hdr[2] > 0) { blk_ind = ind + hdr[2]; }
+            } else {
+                _ci_env_put(env_to, key, _ci_scalar(val));
+            }
+            continue;
+        }
         if (hc_eqc(key, "jobs") == 1 && ind == 0) { vec_push(ctx, _ci_pair(ind, "jobs")); continue; }
         if (hc_eqc(key, "env") == 1 && ind == 0) {
             if (_ci_flow_env(val, _ci_wf_env) == 0) { env_to = _ci_wf_env; vec_push(ctx, _ci_pair(ind, "env")); }
@@ -434,12 +476,17 @@ fn _ci_parse(pathc): i64 {
             vec_push(ctx, _ci_pair(ind, "job"));
             continue;
         }
-        if (_ci_keys_are(ctx, "jobs", "job", 0, 0) == 1 && dash == 0 && hc_eqc(key, "env") == 1) {
-            if (_ci_flow_env(val, vec_get(job, 3)) == 0) {
-                env_to = vec_get(job, 3);
-                vec_push(ctx, _ci_pair(ind, "env"));
+        if (_ci_keys_are(ctx, "jobs", "job", 0, 0) == 1 && dash == 0) {
+            var jmap = 0 - 1;   # a mapping of names to values: the job's env: or its outputs:
+            if (hc_eqc(key, "env") == 1) { jmap = 3; }
+            if (hc_eqc(key, "outputs") == 1) { jmap = 5; }
+            if (jmap >= 0) {
+                if (_ci_flow_env(val, vec_get(job, jmap)) == 0) {
+                    env_to = vec_get(job, jmap);
+                    vec_push(ctx, _ci_pair(ind, "env"));
+                }
+                continue;
             }
-            continue;
         }
         if (_ci_keys_are(ctx, "defaults", "run", 0, 0) == 1) {
             if (hc_eqc(key, "shell") == 1) { _ci_wf_shell = _ci_scalar(val); continue; }
@@ -463,6 +510,7 @@ fn _ci_parse(pathc): i64 {
         if (in_step == 1) {
             if (hc_eqc(key, "name") == 1) { vec_set(step, 0, _ci_scalar(val)); }
             elif (hc_eqc(key, "uses") == 1) { vec_set(step, 3, 1); }
+            elif (hc_eqc(key, "id") == 1) { vec_set(step, 7, _ci_scalar(val)); }
             elif (hc_eqc(key, "shell") == 1) { vec_set(step, 2, _ci_scalar(val)); }
             elif (hc_eqc(key, "working-directory") == 1) { vec_set(step, 6, _ci_scalar(val)); }
             elif (hc_eqc(key, "continue-on-error") == 1) {
@@ -477,16 +525,16 @@ fn _ci_parse(pathc): i64 {
                 }
             }
             elif (hc_eqc(key, "run") == 1) {
-                var hv = _ci_scalar(val);
-                if (hc_n(val) > 0 && hc_at(val, 0) != 34 && hc_at(val, 0) != 39 && _ci_block_header(hv, &hdr) == 1) {
+                if (_ci_opens_block(val, &hdr) == 1) {
                     blk = 1;
+                    blk_key = 0;
                     blk_lines = vec_new();
                     blk_parent = pind;
                     blk_ind = 0;
                     if (hdr[2] > 0) { blk_ind = pind + hdr[2]; }
                 } else {
                     var rv = vec_new();
-                    vec_push(rv, hv);
+                    vec_push(rv, _ci_scalar(val));
                     vec_set(step, 1, rv);
                 }
             }
@@ -509,55 +557,91 @@ fn _ci_parse(pathc): i64 {
     return jobs;
 }
 
-# Python str.lower() for ASCII (the one compare it feeds is against "true").
-fn _ci_lower(s): i64 {
-    var sb = hc_sb();
-    var i = 0;
-    while (i < hc_n(s)) {
-        var c = hc_at(s, i);
-        if (c >= 65 && c <= 90) { c = c + 32; }
-        hc_sbb(sb, c);
-        i = i + 1;
-    }
-    return hc_sbend(sb);
-}
-
-# re.sub(r'\$\{\{[^}]*\}\}', '', s)
-fn _ci_drop_exprs(s): i64 {
-    var sb = hc_sb();
-    var pos = 0;
-    var at = 0;
-    loop {
-        var k = hc_findc(s, "${{", at);
-        if (k < 0) { break; }
-        var j = k + 3;
-        while (j < hc_n(s) && hc_at(s, j) != 125) { j = j + 1; }
-        if (j + 1 < hc_n(s) && hc_at(s, j + 1) == 125) {
-            hc_sba(sb, hc_sub(s, pos, k));
-            pos = j + 2;
-            at = pos;
-        } else {
-            at = k + 1;
-        }
-    }
-    hc_sba(sb, hc_sub(s, pos, hc_n(s)));
-    return hc_sbend(sb);
-}
-
 fn _ci_put(fd, s): i64 { return hc_wr(fd, hc_d(s), hc_n(s)); }
 
-# Set each [name, value] of `pairs` in the environment vec `senv`, the value's `${{ }}`
-# expressions rendered as the step script's are.
-fn _ci_env_apply(senv, pairs, repo_name): i64 {
+# Add each [name, value] of `pairs` to the env context, its `${{ }}` rendered as a script's are.
+fn _ci_env_render(cx: *CiCtx, pairs): i64 {
     var i = 0;
     while (i < vec_len(pairs)) {
         var p = vec_get(pairs, i);
-        var v = hc_replace(vec_get(p, 1), hc_s("${{ github.event.repository.name }}"), repo_name);
-        hc_env_set(senv, hc_cstr(vec_get(p, 0)), _ci_drop_exprs(v));
+        _ci_env_put(cx.env, vec_get(p, 0), ci_render(cx, vec_get(p, 1)));
         i = i + 1;
     }
     return 0;
 }
+
+# Start the env context of `job` afresh: the workflow's `env:`, the job's, then what its steps set
+# through $GITHUB_ENV (each over the one before).
+fn _ci_job_env(cx: *CiCtx, job): i64 {
+    cx.env = vec_new();
+    cx.lost = vec_new();
+    _ci_env_render(cx, _ci_wf_env);
+    _ci_env_render(cx, vec_get(job, 3));
+    var i = 0;
+    while (i < vec_len(cx.set)) {
+        _ci_env_put(cx.env, vec_get(vec_get(cx.set, i), 0), vec_get(vec_get(cx.set, i), 1));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The environment step `st` of `job` gets: the caller's `env`, then _ci_job_env's, then the step's
+# `env:`, then the names GitHub sets itself, which none of those overrides, and in front of PATH what
+# the job's steps added through $GITHUB_PATH, the newest first. cx.env is left holding the `env`
+# context the step's `${{ env.X }}` reads.
+fn _ci_step_env(cx: *CiCtx, env, job, st): i64 {
+    _ci_job_env(cx, job);
+    _ci_env_render(cx, vec_get(st, 5));
+    var senv = vec_new();
+    var i = 0;
+    while (i < vec_len(env)) { vec_push(senv, vec_get(env, i)); i = i + 1; }
+    i = 0;
+    while (i < vec_len(cx.env)) {
+        var p = vec_get(cx.env, i);
+        hc_env_set(senv, hc_cstr(vec_get(p, 0)), vec_get(p, 1));
+        i = i + 1;
+    }
+    hc_env_set(senv, "RUNNER_TEMP", cx.temp);
+    hc_env_set(senv, "GITHUB_WORKSPACE", cx.repo);
+    hc_env_set(senv, "GITHUB_JOB", cx.job);
+    hc_env_set(senv, "GITHUB_ENV", hc_joinc(cx.temp, "github_env"));
+    hc_env_set(senv, "GITHUB_PATH", hc_joinc(cx.temp, "github_path"));
+    hc_env_set(senv, "GITHUB_OUTPUT", hc_joinc(cx.temp, "github_output"));
+    hc_env_set(senv, "GITHUB_STEP_SUMMARY", hc_joinc(cx.temp, "github_summary"));
+    i = 0;
+    while (i < vec_len(cx.paths)) {
+        var was = hc_env_get(senv, "PATH");
+        if (was == 0) { was = hc_s(""); }
+        hc_env_set(senv, "PATH", hc_cat3(vec_get(cx.paths, i), hc_s(":"), was));
+        i = i + 1;
+    }
+    return senv;
+}
+
+# The directory a step starts in: its `working-directory:` (else the job's or the workflow's
+# default), rendered; a relative one is under the copy, and with none it is the copy.
+fn _ci_step_dir(cx: *CiCtx, job, st): i64 {
+    var wd = vec_get(st, 6);
+    if (wd == 0) { wd = vec_get(job, 4); }
+    if (wd == 0) { wd = _ci_wf_wd; }
+    if (wd == 0) { return cx.repo; }
+    return hc_normpath(hc_join2(cx.repo, ci_render(cx, wd)));
+}
+
+# [name, script, by_name] of a step that did not run, for the FAIL lines after it (ci_fail_notes).
+fn _ci_skip_note(skipped, name, run, by_name): i64 {
+    var s = vec_new();
+    vec_push(s, name);
+    vec_push(s, run);
+    vec_push(s, by_name);
+    vec_push(skipped, s);
+    return 0;
+}
+
+# The programs the last ci_run's steps could not find on this box (each once), and the steps it
+# skipped for one.
+var ci_absent = 0;
+var ci_absent_n = 0;
 
 var _ci_skip = 0;
 fn _ci_skipped(name): i64 {
@@ -617,6 +701,10 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
     var verbose = hc_env_get(env, "CI_VERBOSE");
     if (verbose != 0) { if (hc_n(verbose) == 0) { verbose = 0; } }
     var fails = 0;
+    ci_absent = vec_new();
+    ci_absent_n = 0;
+    var cx = CiCtx { repo: repo, repo_name: repo_name, temp: rt, job: 0, env: 0, set: 0, paths: 0, steps: 0,
+        needs: 0, lost: 0 };
     var wfs = vec_new();
     var a = hc_glob_names(".github/workflows", ".yml");
     var b = hc_glob_names(".github/workflows", ".yaml");
@@ -632,12 +720,18 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
         if (hc_has(base, "release") == 1 && incl_release == 0) { continue; }
         var jobs = _ci_parse(hc_cstr(hc_ccat(".github/workflows/", base)));
         var wf_shell = _ci_wf_shell;
+        cx.needs = vec_new();
         var j = 0;
         while (j < vec_len(jobs)) {
             var job = vec_get(jobs, j);
             j = j + 1;
             var jobn = vec_get(job, 0);
             if (ci_job != 0) { if (hc_eq(jobn, ci_job) == 0) { continue; } }
+            cx.job = jobn;
+            cx.set = vec_new();
+            cx.paths = vec_new();
+            cx.steps = vec_new();
+            var skipped = vec_new();
             var steps = vec_get(job, 2);
             var k = 0;
             while (k < vec_len(steps)) {
@@ -645,7 +739,8 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                 k = k + 1;
                 var name = vec_get(st, 0);
                 var run = vec_get(st, 1);
-                if (vec_len(run) == 0 || _ci_skipped(name) == 1) { continue; }
+                if (vec_len(run) == 0) { continue; }
+                if (_ci_skipped(name) == 1) { _ci_skip_note(skipped, name, run, 1); continue; }
                 var sh = vec_get(st, 2);
                 if (sh == 0) { sh = vec_get(job, 1); }
                 if (sh != 0) { if (hc_n(sh) == 0) { sh = 0; } }
@@ -679,38 +774,23 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                     _ci_put(out_fd, hc_sbend(lb));
                     continue;
                 }
-                var script = hc_join(run, "\n");
-                script = hc_replace(script, hc_s("${{ github.event.repository.name }}"), repo_name);
-                script = _ci_drop_exprs(script);
-                vec_push(argv, hc_cstr(script));
-                var senv = vec_new();
-                var e = 0;
-                while (e < vec_len(env)) { vec_push(senv, vec_get(env, e)); e = e + 1; }
-                hc_env_set(senv, "RUNNER_TEMP", rt);
-                hc_env_default(senv, "GITHUB_ENV", hc_joinc(rt, "github_env"));
-                hc_env_default(senv, "GITHUB_PATH", hc_joinc(rt, "github_path"));
-                hc_env_default(senv, "GITHUB_OUTPUT", hc_joinc(rt, "github_output"));
-                hc_env_default(senv, "GITHUB_STEP_SUMMARY", hc_joinc(rt, "github_summary"));
-                # the workflow's, the job's and the step's env: (each over the one before)
-                _ci_env_apply(senv, _ci_wf_env, repo_name);
-                _ci_env_apply(senv, vec_get(job, 3), repo_name);
-                _ci_env_apply(senv, vec_get(st, 5), repo_name);
-                var wd = vec_get(st, 6);
-                if (wd == 0) { wd = vec_get(job, 4); }
-                if (wd == 0) { wd = _ci_wf_wd; }
-                var cwd = 0;
-                if (wd != 0) {
-                    if (hc_n(wd) > 0 && hc_at(wd, 0) == 47) { cwd = hc_cstr(wd); }
-                    else { cwd = hc_cstr(hc_join2(repo, wd)); }
-                }
-                var so = hc_capture_full(argv, senv, cwd, 0, 2, tmo * 1000);
+                var senv = _ci_step_env(&cx, env, job, st);
+                vec_push(argv, hc_cstr(ci_render(&cx, hc_join(run, "\n"))));
+                vec_push(argv, CI_SH0);
+                var dir = _ci_step_dir(&cx, job, st);
+                hc_env_set(senv, "PWD", dir);
+                ci_files_clear(&cx);
+                var so = hc_capture_full(argv, senv, hc_cstr(dir), 0, 2, tmo * 1000);
                 var rc = hc_last_rc;
+                var refused = ci_files_take(&cx, vec_get(st, 7));
                 var out = hc_s("");
                 var tail = hc_s("");
                 var timed = 0;
                 if (rc == 0 - 2) {
                     timed = 1;
                     tail = hc_s("timeout");
+                } elif (rc == 127 && hc_is_dir(hc_cstr(dir)) == 0) {
+                    tail = hc_ccat("no such working-directory: ", dir);
                 } else {
                     out = hc_strip(hc_univ_nl(hc_cat(so, hc_cap_err)));
                     if (hc_n(out) > 0) {
@@ -720,12 +800,42 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                 }
                 var ok = 0;
                 if (timed == 0 && rc == 0) { ok = 1; }
+                if (ok == 1 && refused != 0) { ok = 0; tail = refused; }
+                if (ok == 1) { ci_step_passed(&cx, vec_get(st, 7)); }
                 var lsb = hc_sb();
                 if (ok == 0 && _ci_sudo_refused(out) == 1) {
                     _ci_head(lsb, "SKIP", base, jobn, shk, name);
                     hc_sbc(lsb, "needs sudo (a CI-runner package install) — cannot run here\n");
                     _ci_put(out_fd, hc_sbend(lsb));
+                    _ci_skip_note(skipped, name, run, 0);
                     continue;
+                }
+                var x = 0;
+                if (rc == 127) {
+                    x = _ci_not_found(hc_cap_err);
+                    if (x == 0) { x = _ci_not_found(so); }
+                    if (x != 0) { if (_ci_argument(run, x) == 1) { x = 0; } }
+                }
+                if (x != 0) {
+                    if (hc_which(hc_cstr(x)) == 0 && hc_which_in(hc_cstr(x), senv) == 0) {
+                        if (_ci_own_program(&cx, jobs, senv, x) == 0) {
+                            _ci_head(lsb, "SKIP", base, jobn, shk, name);
+                            hc_sbc(lsb, "needs ");
+                            hc_sba(lsb, x);
+                            hc_sbc(lsb, ", which is not on this box — cannot run here\n");
+                            _ci_put(out_fd, hc_sbend(lsb));
+                            _ci_skip_note(skipped, name, run, 0);
+                            _ci_push_once(ci_absent, x);
+                            ci_absent_n = ci_absent_n + 1;
+                            continue;
+                        }
+                    }
+                }
+                if (ok == 0) {
+                    var nsb = hc_sb();
+                    hc_sba(nsb, tail);
+                    ci_fail_notes(nsb, &cx, skipped, senv, x);
+                    tail = hc_sbend(nsb);
                 }
                 if (ok == 0 && vec_get(st, 4) == 1) {
                     _ci_head(lsb, "FAIL", base, jobn, shk, name);
@@ -757,6 +867,8 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                     _ci_put(out_fd, hc_sbend(vb));
                 }
             }
+            _ci_job_env(&cx, job);
+            ci_job_ended(&cx, vec_get(job, 5));
         }
     }
     if (fails > 0) { return 1; }

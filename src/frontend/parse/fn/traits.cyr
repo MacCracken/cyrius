@@ -1390,6 +1390,7 @@ fn _bnd_impl(S, tx, conc): i64 {
 # The first bound of `blk`'s slot `slot` that `conc` does not satisfy, -1 when all are.
 fn _bnd_fail(S, blk, slot, conc): i64 {
     if (blk == 0) { return 0 - 1; }
+    if (_gk_on == 1) { if (_gk_witness(conc) == 1) { return 0 - 1; } }   # 6.8.1 (D4): any type the bounds admit
     var n = L64(blk + slot * 9 * 8);
     var k = 0;
     while (k < n) {
@@ -1504,41 +1505,40 @@ var _bbf_dep = 0;    # the judgement's recursion depth
 var _bbf_t = 0;      # the scan tables the judgement scans with, swapped with the stub scan's (`_bbf_swap`)
 
 # ── the contract, at the definition (pass 1) ────────────────────────────────────────────────
-fn _bnr_add(S, name, slot, isptr): i64 {
+# The bounded receiver declared at token d: its slot, 1 = a `*T` (6.8.1: by its declaration, as `_gsn_add`).
+fn _bnr_add(d, slot, isptr): i64 {
     if (_bnr_tab == 0) { _bnr_tab = alloc(64 * 24); _bnr_cap = 64; }
-    var i = 0;
-    while (i < _bnr_n) {
-        if (STREQ(S, L64(_bnr_tab + i * 24), name) == 1) {
-            S64(_bnr_tab + i * 24 + 8, slot);
-            S64(_bnr_tab + i * 24 + 16, isptr);
-            return 0;
-        }
-        i = i + 1;
-    }
     if (_bnr_n >= _bnr_cap) { _bnr_tab = _tab_grow(_bnr_tab, _bnr_cap * 3); _bnr_cap = _bnr_cap * 2; }   # 6.7.14 (`_gsn_add`)
-    S64(_bnr_tab + _bnr_n * 24, name);
+    S64(_bnr_tab + _bnr_n * 24, d);
     S64(_bnr_tab + _bnr_n * 24 + 8, slot);
     S64(_bnr_tab + _bnr_n * 24 + 16, isptr);
     _bnr_n = _bnr_n + 1;
     return 0;
 }
-fn _bnr_find(S, name): i64 {
+# The entry of the receiver the name at token ni reads (`_gsd_of`), -1 when it reads none.
+fn _bnr_find(S, ni): i64 {
+    var noff = TOKVAL(S, ni);
     var i = 0;
     while (i < _bnr_n) {
-        if (L64(_bnr_tab + i * 24 + 8) >= 0) { if (STREQ(S, L64(_bnr_tab + i * 24), name) == 1) { return i; } }
+        if (TOKVAL(S, L64(_bnr_tab + i * 24)) == noff) { break; }
+        i = i + 1;
+    }
+    if (i == _bnr_n) { return 0 - 1; }
+    var u = _gsd_of(S, ni);
+    if (u == 0 - 1) { return i; }
+    i = 0;
+    while (i < _bnr_n) {
+        if (L64(_bnr_tab + i * 24) == u) { return i; }
         i = i + 1;
     }
     return 0 - 1;
 }
-# `name: [*]TN` at token i (a parameter, or the name of a `var`): its bounded slot, recorded; a name
-# re-declared with another type stops being a receiver (slot -1).
+# `name: [*]TN` at token i (a parameter, or the name of a `var`): its bounded slot, recorded. A name declared again
+# with another type is no receiver where that declaration is read, and stays one elsewhere — its own initialiser, `var l
+# = l.show();`, and past its block (6.8.1; it stopped being one for the rest of the body). CHANGELOG [6.8.1]
 fn _bnr_decl(S, fi, tp, blk, i): i64 {
     if (TOKTYP(S, i + 1) == 4) { if (_bnr_uvar(S, fi, tp, blk, i) == 1) { return 0; } }   # 6.7.16 (D102)
-    if (TOKTYP(S, i + 1) != 49) {
-        var r0 = _bnr_find(S, TOKVAL(S, i));
-        if (r0 >= 0) { S64(_bnr_tab + r0 * 24 + 8, 0 - 1); }
-        return 0;
-    }
+    if (TOKTYP(S, i + 1) != 49) { return 0; }
     var ti = i + 2;
     var isptr = 0;
     if (TOKTYP(S, ti) == 8) { ti = ti + 1; isptr = 1; }
@@ -1548,9 +1548,7 @@ fn _bnr_decl(S, fi, tp, blk, i): i64 {
         if (tn == (tp & 0xFFFFFFFF) - 1) { if (_bnd_slot_on(blk, 0) == 1) { slot = 0; } }
         if (tn == ((tp >> 32) & 0xFFFFFFFF) - 1) { if (_bnd_slot_on(blk, 1) == 1) { slot = 1; } }
     }
-    if (slot >= 0) { _bnr_add(S, TOKVAL(S, i), slot, isptr); return 0; }
-    var r = _bnr_find(S, TOKVAL(S, i));
-    if (r >= 0) { S64(_bnr_tab + r * 24 + 8, 0 - 1); }
+    if (slot >= 0) { _bnr_add(i, slot, isptr); }
     return 0;
 }
 fn _bs_add(S, ti, tx, tpn, isptr): i64 {
@@ -1681,7 +1679,7 @@ fn _bnd_sites(S, fi, open): i64 {
             var d2 = _gw_d2;
             if (d1 >= 0) { if (TOKTYP(S, d1 + 1) == 2) { if (_bnd_mopen(S, fi, d1 + 2) == 1) {
                         if (TOKTYP(S, i - 1) != 41) {
-                            var r = _bnr_find(S, TOKVAL(S, i));
+                            var r = _bnr_find(S, i);
                             if (r >= 0) { if (_gs_rebound_at(S, open, i) == 0) { _bnd_site(S, tp, blk, i, r, d1 + 1); } }   # 6.7.17 (D1)
                         }
                     } } }

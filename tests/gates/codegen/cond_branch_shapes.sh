@@ -48,7 +48,8 @@ CC=${CYCC:-"$R/build/cycc"}
 "$CC" < src/main.cyr > "$T/cc" 2> "$T/cc.err" && [ -s "$T/cc" ] \
     || { echo "FAIL: cond_branch_shapes: the compiler does not build from src/"; sed -n 1,3p "$T/cc.err"; exit 1; }
 chmod +x "$T/cc"
-LINKV_CEIL=29   # 6.7.20: 29, every one a parenthesized `&&` / `||` group inside a condition (a value there)
+LINKV_CEIL=31   # 6.7.20: 29, every one a parenthesized `&&` / `||` group inside a condition (a value there).
+              # 6.8.1: 28 before the generic stub's check, whose `_gk_list` holds three (`t != cl && (cl != 14 || ..)`)
 fails=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }

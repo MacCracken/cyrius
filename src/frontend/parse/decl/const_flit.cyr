@@ -1,0 +1,25 @@
+# PARSER — decl: a float literal leaf (`_gai_flit`, `_flit_k`), moved from static_init.cyr unchanged and included in
+# its old place.
+# ================================================================
+# SHARED WITH CYRLINT. The init-order rule (programs/lint/init_order.cyr) asks this code, over tables of its own,
+# whether a global is emitted as data, so its verdict is the compiler's and no copy that can drift. It may call only
+# what that file also supplies: a new callee here is one more accessor there, or cyrlint does not build.
+# CHANGELOG [6.8.1]
+
+# `-`? FLOAT, then the element's end: the literal's bits for a leaf of float kind `k` (1 binary64, 2 binary32, rounded
+# once from its digits: 6.7.23, D3), the sign bit flipped for `-` (the struct-literal baker's float leaf, _spc_leaf).
+fn _gai_flit(S, ti, k): i64 {
+    var neg = 0;
+    if (TOKTYP(S, ti) == 7) { neg = 1; ti = ti + 1; }
+    _gai_ok = 0;
+    if (TOKTYP(S, ti) != 61) { return 0; }
+    var e = TOKTYP(S, ti + 1);
+    if (e != 31) { if (e != 14) { if (e != _spc_cl) { return 0; } } }   # 6.7.7: a tuple's `)`
+    _gai_ok = 1;
+    return _flit_k(TOKVAL(S, ti), neg, k);
+}
+# The bits of float literal `fx` at float kind `k` (1 binary64, 2 binary32), negated when `neg` is 1. CHANGELOG [6.7.23]
+fn _flit_k(fx, neg, k): i64 {
+    if (k == 2) { return FLIT_F32(fx) ^ (neg << 31); }
+    return FLIT_NUM(fx) ^ (neg << 63);
+}
