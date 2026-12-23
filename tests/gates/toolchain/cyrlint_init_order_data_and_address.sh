@@ -56,6 +56,10 @@
 # mutant: include_beside programs/lint/init_order.cyr _iu_read "    n = file_read_whole_into(&_iu_rb, full, _MAX_FILE);" => "    n = 0 - 1;" -> "axis 4 beside"
 # mutant: deep_nest programs/lint/init_order.cyr _iu_safe "if (d + run > 500) { return 0; }" => "" -> "axis 6 parens"
 # mutant: per_file programs/cyrlint.cyr lint_globals_init_order "    _iu_ready = 0;" => "" -> "axis 4 two files"
+# mutant: capped programs/cyrlint.cyr _gio_name "    _gio_tab = _iu_fit(" => "    if (_gio_n >= 256) { return 0; }\n    _gio_tab = _iu_fit(" -> "axis 5b past 256"
+# mutant: buckets_kept programs/cyrlint.cyr lint_globals_init_order "        store64(_gio_hb + load64(_gio_tab + _gio_n * 40 + 32) * 16, 0);\n" => "" -> "axis 4 two files"
+# mutant: chain_lost programs/cyrlint.cyr _gio_name "    else { store64(_gio_tab + (load64(b + 8) - 1) * 40 + 24, _gio_n); }\n" => "" -> "axis 5b first later"
+# mutant: unbounded programs/lint/init_order.cyr _iu_silent "    if (_iu_work > 50000000) { return 0; }\n" => "" -> "axis 6 one name"
 # CHANGELOG [6.8.1]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -558,6 +562,20 @@ check "axis 5: every file was linted" "0 $(wc -l < "$T/files" | tr -d ' ')" "$sr
 check "axis 5: the warnings" "ZBX frc_computed" \
     "$(sed -n "s/.*global var init refs '\([A-Za-z_0-9]*\)'.*/\1/p" "$T/se" | LC_ALL=C sort | paste -sd' ' -)"
 
+echo "axis 5b — every global of the file, however many (the table held 256 and the rule was silent past them)"
+{ echo 'fn f(): i64 { return 5; }'; awk 'BEGIN { for (i = 0; i < 3000; i++) printf "var g%d = %d;\n", i, i }'
+  echo 'var A = B + g2999;'; echo 'var B = f();'; echo 'syscall(60, A - 2999);'; } > "$T/many.cyr"
+run "$T/many.cyr"
+check "axis 5b past 256: the program exits 0 (B read as 0)" 0 "$RC"
+lint "$T/many.cyr"
+check "axis 5b past 256: the read after 3,000 globals" "3002:B:3003" "$W"
+printf 'fn f(): i64 { return 5; }\nvar b = f();\nvar a = c;\n#ifdef CYRIUS_NO_SUCH_FLAG\nvar c = f();\n#else\nvar c = f() + 1;\n#endif\n' > "$T/first.cyr"
+lint "$T/first.cyr"
+check "axis 5b first later: the first later declaration is the one named" "3:c:5" "$W"
+printf 'fn f(): i64 { return 5; }\n#ifdef CYRIUS_NO_SUCH_FLAG\nvar a = c;\n#else\nvar c = f();\n#endif\nvar c = f() + 1;\n' > "$T/first.cyr"
+lint "$T/first.cyr"
+check "axis 5b first later: one the reader never meets is passed over for the next" "3:c:7" "$W"
+
 echo "axis 6 — input that does not compile neither crashes nor hangs it"
 rep() { awk -v s="$1" -v n="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%s", s }'; }
 { echo 'var a = b;'; printf 'var b = '; rep '(' 300000; printf 1; rep ')' 300000; echo ';'; } > "$T/h.cyr"
@@ -570,6 +588,12 @@ lint "$T/h.cyr"; check "axis 6 structs: 2^59 leaves, one inside itself" "62:b:63
 { printf 'var a = b'; rep ' + b' 20000; echo ';'; rep 'var b = f();
 ' 200; } > "$T/h.cyr"
 lint "$T/h.cyr"; check "axis 6 refs: 20,001 references" 20001 "$(printf '%s\n' "$W" | tr '|' '\n' | grep -c ':b:2$')"
+awk 'BEGIN { for (i = 0; i < 20000; i++) print "var b = b + b;" }' > "$T/h.cyr"
+lint "$T/h.cyr"; check "axis 6 one name: declared and read 20,000 times" "1:b:2" "${W%%|*}"
+{ echo '#ifdef X'; rep 'var a = b;
+' 20000; echo '#else'; rep 'var b = f();
+' 20000; echo '#endif'; } > "$T/h.cyr"
+lint "$T/h.cyr"; check "axis 6 two arms: 20,000 reads, 20,000 declarations" finished "$(case "$W" in HARD*) echo "$W" ;; *) echo finished ;; esac)"
 for s in 'var b' 'var b =' 'var b: ' 'var b: B<' 'var b = "abc' "var b = 'a" 'var b = P {' 'var b = (1, ' '#define M(
 var b = M(1' 'enum E { A = ' 'struct S { a: *' 'fn b(x: ' 'include "' '#if X
 #else

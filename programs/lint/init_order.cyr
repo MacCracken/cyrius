@@ -88,6 +88,7 @@ var _iu_path = 0;     # its path
 var _iu_gti = 0;
 var _iu_ty = 0;       # GVTYPE of the global being judged
 var _iu_dep = 0;      # the recursion bound every descent shares
+var _iu_work = 0;     # steps spent on this file's references (_iu_silent)
 var _iu_lsid = 0;     # _iu_lit_open: the literal's struct
 var _iu_cap: i64 = 0;
 
@@ -640,6 +641,7 @@ fn _iu_build(buf, total): i64 {
     _iu_deep = 0;
     _iu_open = 0;
     _iu_dep = 0;
+    _iu_work = 0;
     _iu_ready = 1;
     _iu_words();
     _iu_arm = _iu_arm_new(0, 0, 0);
@@ -833,6 +835,7 @@ fn _iu_in(a, b): i64 {
     while (b != 0) {
         if (a == b) { return 1; }
         b = load64(_iu_am + b * 24);
+        _iu_work = _iu_work + 1;
     }
     if (a == 0) { return 1; }
     return 0;
@@ -844,6 +847,7 @@ fn _iu_apart(a, b): i64 {
         while (c != 0) {
             if (a != c) { if (load64(_iu_am + a * 24 + 8) == load64(_iu_am + c * 24 + 8)) { return 1; } }
             c = load64(_iu_am + c * 24);
+            _iu_work = _iu_work + 1;
         }
         a = load64(_iu_am + a * 24);
     }
@@ -1738,6 +1742,7 @@ fn _iu_covered(nm, x, c, d): i64 {
         var k = load64(r + 8);
         var nt = load64(r + 16);
         var next = load64(r + 56);
+        _iu_work = _iu_work + 1;
         if (k == 1 || k == 4) { if (_iu_in(_iu_arm_of(nt), c) == 1 || _iu_in(_iu_arm_of(nt), d) == 1) {
                 if (nt < x || nt >= _iu_mn) { return 1; }
                 if (k == 1) { if (_iu_baked(e - 1) == 1) { return 1; } }
@@ -1748,9 +1753,12 @@ fn _iu_covered(nm, x, c, d): i64 {
 }
 # The reference at byte `at`, in the initializer of the global named at byte `x_off`, to the one declared later at
 # byte `y_off`: 1 = no silent zero. The bytes the scan found a name at and the tokens agree; were one missing, it is
-# reported.
+# reported. So is every reference left once 50 million steps are spent on one file: a name declared thousands of times
+# and read as often is quadratic here, and no file written to be compiled comes near it.
 fn _iu_silent(buf, total, at, x_off, y_off): i64 {
     if (_iu_ready == 0) { _iu_build(buf, total); }
+    if (_iu_work > 50000000) { return 0; }
+    _iu_work = _iu_work + 16;
     var r = _iu_find(at);
     var x = _iu_find(x_off);
     var y = _iu_find(y_off);

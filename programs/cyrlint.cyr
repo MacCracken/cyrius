@@ -2479,9 +2479,8 @@ fn lint_file(buf, total): i64 {
 # emit time; enum values are compile-time constants; structs are
 # types, not values), so they don't need tracking.
 #
-# Capacity: 256 top-level vars × 32-byte names. Sized for stdlib
-# (lib/math.cyr alone has ~25 top-level constants); typical
-# consumer code is well under.
+# No cap on the number of top-level vars: the table was 256 long and
+# the rule fell silent past it. CHANGELOG [6.8.1]
 fn _is_id_start(c): i64 {
     if (c >= 65) { if (c <= 90) { return 1; } }    # A-Z
     if (c >= 97) { if (c <= 122) { return 1; } }   # a-z
@@ -2518,11 +2517,14 @@ fn _skip_vis(buf, p, eol): i64 {
     return p;
 }
 
-# The table of top-level vars (pass 1). Cap 256; allocated once for the whole run.
-var _gio_off = 0;
-var _gio_len = 0;
-var _gio_line = 0;
+# The table of top-level vars (pass 1), reused by the next file.
+# A declaration (40 bytes): offset · length · line · the next one of its bucket (index + 1) · its bucket. A bucket (16
+# bytes: first, last) is in file order, and so is pass 2's walk: a declaration behind the one it examines is dropped
+# from its bucket for good, so the lookups stay linear on a file that declares one name many times.
+var _gio_tab = 0;
+var _gio_cap: i64 = 0;
 var _gio_n = 0;
+var _gio_hb = 0;      # 65,536 buckets
 # Where the last header / initializer walk STOPPED (per pass). Every walk ends where
 # the next declaration can begin, so no two walks cover the same bytes and a keyword
 # behind this mark sits inside a statement already walked: the rule stays linear on a
@@ -2654,10 +2656,35 @@ fn _gio_header(buf, p, total): i64 {
     return 0 - 1;
 }
 
+fn _gio_bucket(p, n): i64 {
+    var h = 0xcbf29ce484222325;
+    var i = 0;
+    while (i < n) { h = (h ^ load8(p + i)) * 0x100000001b3; i = i + 1; }
+    return (h ^ (h >> 32)) & 65535;
+}
+
+# Record a top-level name (pass 1). The table grows: it held 256, and the rule said nothing about a global past them.
+fn _gio_name(buf, off, len, lineno): i64 {
+    _gio_tab = _iu_fit(_gio_tab, _gio_n, &_gio_cap, 40);
+    var r = _gio_tab + _gio_n * 40;
+    var k = _gio_bucket(buf + off, len);
+    var b = _gio_hb + k * 16;
+    store64(r, off);
+    store64(r + 8, len);
+    store64(r + 16, lineno);
+    store64(r + 24, 0);
+    store64(r + 32, k);
+    _gio_n = _gio_n + 1;
+    if (load64(b) == 0) { store64(b, _gio_n); }
+    else { store64(_gio_tab + (load64(b + 8) - 1) * 40 + 24, _gio_n); }
+    store64(b + 8, _gio_n);
+    return 0;
+}
+
 # Report a reference from the declaration at `lineno` to table entry i.
 fn _gio_warn(buf, lineno, i): i64 {
-    var v_off = load64(_gio_off + i * 8);
-    var v_len = load64(_gio_len + i * 8);
+    var v_off = load64(_gio_tab + i * 40);
+    var v_len = load64(_gio_tab + i * 40 + 8);
     syscall(1, 2, "  warn line ", 12);
     var nb[24];
     var nl = fmt_int_buf(lineno, &nb);
@@ -2666,7 +2693,7 @@ fn _gio_warn(buf, lineno, i): i64 {
     syscall(1, 2, buf + v_off, v_len);
     syscall(1, 2, "' declared at line ", 19);
     var nb2[24];
-    var nl2 = fmt_int_buf(load64(_gio_line + i * 8), &nb2);
+    var nl2 = fmt_int_buf(load64(_gio_tab + i * 40 + 16), &nb2);
     syscall(1, 2, &nb2, nl2);
     syscall(1, 2, " (silent zero at init)\n", 23);
     _warnings += 1;
@@ -2739,17 +2766,22 @@ fn _gio_scan_init(buf, p, total, lineno, self_off, do_warn): i64 {
 # OFFSET, not line — `var A = 1 + B; var B = g();` on ONE line reads B as 0 (measured:
 # exit 1) and a line compare saw two equal lines and stayed silent.
 fn _gio_check_ref(buf, total, at, len, lineno, self_off): i64 {
-    var i = 0;
-    while (i < _gio_n) {
-        if (load64(_gio_off + i * 8) > self_off) {
-            if (_eq_substr(buf, load64(_gio_off + i * 8), load64(_gio_len + i * 8), at, len) == 1) {
-                if (_iu_silent(buf, total, at, self_off, load64(_gio_off + i * 8)) == 0) {
-                    _gio_warn(buf, lineno, i);
-                    return 1;   # one warn per reference
-                }
+    var b = _gio_hb + _gio_bucket(buf + at, len) * 16;
+    var e = load64(b);
+    while (e != 0) {
+        if (load64(_gio_tab + (e - 1) * 40) > self_off) { break; }
+        e = load64(_gio_tab + (e - 1) * 40 + 24);
+    }
+    store64(b, e);
+    while (e != 0) {
+        var r = _gio_tab + (e - 1) * 40;
+        if (_eq_substr(buf, load64(r), load64(r + 8), at, len) == 1) {
+            if (_iu_silent(buf, total, at, self_off, load64(r)) == 0) {
+                _gio_warn(buf, lineno, e - 1);
+                return 1;   # one warn per reference
             }
         }
-        i = i + 1;
+        e = load64(r + 24);
     }
     return 0;
 }
@@ -2775,12 +2807,7 @@ fn _gio_line_decls(buf, pos, eol, total, lineno, pass): i64 {
         if (decl < 0) { return 0; }
         var id_end = _scan_id_end(buf, decl, total);
         if (pass == 1) {
-            if (_gio_n < 256) {
-                store64(_gio_off  + _gio_n * 8, decl);
-                store64(_gio_len  + _gio_n * 8, id_end - decl);
-                store64(_gio_line + _gio_n * 8, lineno);
-                _gio_n = _gio_n + 1;
-            }
+            _gio_name(buf, decl, id_end - decl, lineno);
         }
         var semi = 0 - 1;
         var eq = _gio_header(buf, id_end, total);
@@ -2827,13 +2854,15 @@ fn _gio_brace_decls(buf, pos, eol, total, lineno, pass, d, in_str): i64 {
 }
 
 fn lint_globals_init_order(buf, total, path): i64 {
-    if (_gio_off == 0) {
-        _gio_off  = alloc(2048);   # 256 × 8B
-        _gio_len  = alloc(2048);
-        _gio_line = alloc(2048);
-        if (_gio_off == 0 || _gio_len == 0 || _gio_line == 0) { return _dp_oom(); }
+    if (_gio_hb == 0) {
+        _gio_hb = alloc(1048576);
+        if (_gio_hb == 0) { return _dp_oom(); }
+        memset(_gio_hb, 0, 1048576);
     }
-    _gio_n = 0;
+    while (_gio_n > 0) {   # the last file's buckets
+        _gio_n = _gio_n - 1;
+        store64(_gio_hb + load64(_gio_tab + _gio_n * 40 + 32) * 16, 0);
+    }
     _iu_ready = 0;   # its tokens and tables are built at the file's first forward reference
     _iu_path = path;
     # Pass 1 collects every top-level `var IDENT` (name, line); pass 2 scans each
