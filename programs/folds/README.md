@@ -109,6 +109,8 @@ status is 0 and the summary line is the verdict.
   jobs, where Appium installs, write `/tmp/appium.log` and `/tmp/ios-ci.tcyr` and bind 4723.
   Never run two yantra runs at once (the `xargs -P` form included), and remove those names
   afterwards.
+  Nor two runs of any one fold, whatever their workdirs: sakshi's tests write `/tmp/sakshi_*`, and two
+  runs at once fail its trace and thread tests.
 
 ## Known local-vs-GitHub differences
 
