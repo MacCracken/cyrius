@@ -227,8 +227,9 @@ the register picker the rv64 emitters are written against, so the port starts af
   The baseline is **RV64GC** (the user's D1): no vector code, no compressed emission. A raw syscall number under 1000 is
   x86_64's and is translated (agent default).
 - **6.8.2** — rv64 whole and shipped as a cross compiler (gate 5). What 6.8.1 measured is its worklist: of 963 `.tcyr`,
-  535 compile for riscv64 and pass on the board, 332 stop at an emitter that is not written (each refuses by its name:
-  scalar float, SIMD — per-lane scalar under RV64GC — u128, structs by value) and 96 at sakshi, which has no riscv64 arm.
+  535 compile for riscv64 (on the board 530 pass, none fails, 5 skip by name), 332 stop at an emitter that is not written
+  (each refuses by its name: scalar float, SIMD — per-lane scalar under RV64GC — u128, a fn that returns a struct over 8
+  bytes or a `dyn`) and 96 at sakshi, which has no riscv64 arm.
   - the emitters, then cxvm on riscv64 (it needs the floats), the CLI and install plumbing, the corpus column, the full
     corpus on the board, DCE compaction for riscv64 (its model is not written; `CYRIUS_DCE=1` fills with no-ops there);
   - [five folds leave a third architecture out of 38 ladders](issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md):
