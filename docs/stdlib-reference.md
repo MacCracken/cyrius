@@ -1307,8 +1307,10 @@ the count; the storage is sized by a `const`, so writing the var changes nothing
 block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on aarch64, `tp` on
 riscv64) and each worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
 per thread); macOS owns its thread-pointer register, so each real thread's block is found through
-a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos and cx,
-both single-threaded, keep one process-global array. Includes: syscalls, alloc, atomic, mmap.
+a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos keeps
+the first thread's slots in one array and gives every later thread a block through `%fs` (6.8.1; before agnos
+1.58.0 threads run one after another and all use the array); cx, single-threaded, keeps one array.
+Includes: syscalls, alloc, atomic, mmap.
 The Linux block `thread_local_init` installs and the Windows blocks are private mappings, never the
 bump heap, so a slot keeps its value across `alloc_reset()` (6.7.19; until then a reset handed the
 block to the program's next allocation).
@@ -1346,12 +1348,13 @@ Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-mod
 ### sync.cyr (v6.1.16)
 
 Portable process-internal mutex with acquire/release memory ordering. Linux
-x86_64/aarch64 use a **three-state** futex lock (v6.5.9 — Drepper "Futexes Are
+x86_64, aarch64 and riscv64 use a **three-state** futex lock (v6.5.9 — Drepper "Futexes Are
 Tricky", Mutex Take 3: `0` free / `1` held-no-waiters / `2` held-waiters-may-be-parked);
 macOS runs the same three-state lock parked on Darwin's `__ulock` (`lib/sync_macos.cyr`, v6.5.44 —
 a busy-wait spinlock before that); Windows runs it parked on kernelbase's `WaitOnAddress`
 (`lib/sync_windows.cyr`, 6.7.21 — an SRWLOCK before, which could not wait with a deadline); agnos
-and cx, single-threaded, never wait: the cell records the hold. Includes: atomic, alloc, syscalls,
+runs it on `futex#119` from agnos 1.58.0 (6.8.1). An older agnos, whose threads run one after another, and cx,
+single-threaded, never wait: the cell records the hold. Includes: atomic, alloc, syscalls,
 chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
 
 | Function | Signature | Description |

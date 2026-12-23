@@ -31,7 +31,7 @@
 #   pointer (heap cell); callers may null-check it. A zeroed cell is a free lock.
 #
 # BACKENDS (one active per build — selected like alloc.cyr, no #else in cyrius):
-#   Linux x86_64 / aarch64 : SYS_FUTEX 3-state lock (below, v6.5.9), BLOCKS on
+#   Linux (every arch)     : SYS_FUTEX 3-state lock (below, v6.5.9), BLOCKS on
 #                            contention; the uncontended path makes no syscall.
 #   macOS                  : the same 3-state lock parked on Darwin `__ulock` —
 #                            lib/sync_macos.cyr (v6.5.44; it was an atomic_cas
