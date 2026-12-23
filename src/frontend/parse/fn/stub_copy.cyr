@@ -1732,7 +1732,9 @@ fn _gk_sw(S, b): i64 {
     _gk_i = _gk_i + 1;
     return 0;
 }
-# `match E { P => { .. } V(x) => { .. } _ => { .. } }`. Of a value of T, each arm's block stands alone, its variable T's.
+# `match E { P => { .. } V(x) => { .. } _ => { .. } }`. Of a value of T it is one of `$`, a word, whose arms are the
+# source's; when an arm binds an inline enum's payload (`V(x)`, `E.V(x)`) the value is one of that enum's in every
+# instance that compiles, so it is one of a variable declared so, and x has its variant's type.
 fn _gk_match(S, b): i64 {
     var i = _gk_i;
     var d = _gk_buf();
@@ -1742,33 +1744,97 @@ fn _gk_match(S, b): i64 {
     _gk_nolit = 0;
     if (_gk_t(S, _gk_i) != 13) { _gk_bad = 1; }
     if (_gk_bad == 1) { return 0; }
-    if (k == 0) {
-        _gk_tok(S, b, i);
-        _gk_cat(b, d);
-        _gk_tok(S, b, _gk_i);
+    var en = 0 - 1;
+    if (k == 2) {
+        en = _gk_menum(S, _gk_i + 1);
+        _gk_cut(d, 0);
+        if (en < 0) { _gk_put(d, 2, _gk_nm(S, 0), i + 1); }
+        else {
+            _gk_nh = _gk_nh + 1;
+            _gk_put(_gk_pre, 3, 0, i);
+            _gk_put(_gk_pre, 2, _gk_nm(S, _gk_nh), i);
+            _gk_put(_gk_pre, 49, 0, i);
+            _gk_put(_gk_pre, 2, en, i);
+            _gk_put(_gk_pre, 5, 0, i);
+            _gk_put(d, 2, _gk_nm(S, _gk_nh), i + 1);
+        }
     }
+    _gk_tok(S, b, i);
+    _gk_cat(b, d);
+    _gk_tok(S, b, _gk_i);
     _gk_i = _gk_i + 1;
     while (_gk_t(S, _gk_i) != 14) {
-        i = _gk_i;
-        while (_gk_t(S, _gk_i) != 13) {
-            if (_gk_t(S, _gk_i) == 12 || _gk_t(S, _gk_i) == 5) { _gk_bad = 1; return 0; }
-            _gk_i = _gk_i + 1;
-        }
-        var nt = 0;   # `V(x)`: its variable
-        if (_gk_t(S, i) == 2 && _gk_t(S, i + 1) == 10 && _gk_t(S, i + 2) == 2 && _gk_t(S, i + 3) == 11) { nt = i + 2; }
-        if (k == 2) { _gk_once(S, b, i, nt); }
-        else {
-            var mk = vec_len(_gk_env);
-            _gk_toks(S, b, i, _gk_i);
-            if (nt != 0) { _gk_add(TOKVAL(S, nt), 0, 0); }
-            _gk_block(S, b, 0, 0);
-            vec_truncate(_gk_env, mk);
-        }
+        _gk_arm(S, b);
         if (_gk_bad == 1) { return 0; }
     }
-    if (k == 0) { _gk_tok(S, b, _gk_i); }
+    _gk_tok(S, b, _gk_i);
     _gk_i = _gk_i + 1;
     return 0;
+}
+# One arm: as it stands, but a pattern of T is a 0.
+fn _gk_arm(S, b): i64 {
+    var i = _gk_i;
+    var e = i;
+    while (_gk_t(S, e) != 13) {
+        if (_gk_t(S, e) == 12 || _gk_t(S, e) == 5) { _gk_bad = 1; return 0; }
+        e = e + 1;
+    }
+    var nt = 0;   # the variable it binds, `x` of `V(x)`
+    if (_gk_pvar(S, i) == 1) { if (_mva_c == _mva_o + 2) { if (TOKTYP(S, _mva_o + 1) == 2) { nt = _mva_o + 1; } } }
+    var mk = vec_len(_gk_env);
+    if (nt == 0) { if (_gk_uses(S, i, e) == 1) {
+            var d = _gk_buf();
+            var r = _gk_expr(S, d);
+            if (_gk_bad == 1 || _gk_t(S, _gk_i) != 4) { _gk_bad = 1; return 0; }
+            if (r == 2) { _gk_num(b, 0, i); } else { _gk_cat(b, d); }
+            i = _gk_i;
+        } }
+    _gk_toks(S, b, i, e);
+    if (nt != 0) { _gk_add(TOKVAL(S, nt), 0, 0); }
+    _gk_i = e;
+    _gk_block(S, b, 0, 0);
+    vec_truncate(_gk_env, mk);
+    return 0;
+}
+# 1 = the arm at token i is `V(..)` / `E.V(..)` (V a variant, not a fn that is called), read into `_mva_*`.
+fn _gk_pvar(S, i): i64 {
+    var sv = GTI(S);
+    STI(S, i);
+    var r = _mva_shape(S);
+    STI(S, sv);
+    if (r == 0 || _mva_o == 0) { return 0; }
+    if (_mva_q == _mva_v) { if (_gk_venum(S, TOKVAL(S, _mva_v)) < 0) { return 0; } }
+    return 1;
+}
+# The inline enum one of whose variants is `vn` (its name; two that build one alike are a duplicate fn), else -1.
+fn _gk_venum(S, vn): i64 {
+    var e = _fvh_head(S, vn);
+    while (e != 0) {
+        if (_var_ctor_get(e - 1) > 8) { return GENUMNM(S, GVENUMID(S, e - 1) - 1); }
+        e = _fvh_next(e - 1);
+    }
+    return 0 - 1;
+}
+# The inline enum the arms from token i on say the subject is of (its name), else -1.
+fn _gk_menum(S, i): i64 {
+    while (i < _gk_e) {
+        if (_gk_t(S, i) == 14) { return 0 - 1; }
+        if (_gk_pvar(S, i) == 1) {
+            var n = 0 - 1;
+            if (_mva_q == _mva_v) { n = _gk_venum(S, TOKVAL(S, _mva_v)); }
+            elif (_gk_find(S, TOKVAL(S, _mva_q)) < 0) {
+                n = TOKVAL(S, _mva_q);
+                if (_eu_is(S, FINDSTRUCT(S, n)) == 0) { n = 0 - 1; }
+            }
+            if (n >= 0) { return n; }
+        }
+        while (_gk_t(S, i) != 13) {
+            if (_gk_t(S, i) == 12 || _gk_t(S, i) == 5) { return 0 - 1; }
+            i = i + 1;
+        }
+        i = _tok_skip_block(S, i, _gk_e) + 1;
+    }
+    return 0 - 1;
 }
 
 # The head [ft, bt) as it stands, but a returned tuple's elements that name T: an integer each, as `_gk_rtup` writes them.

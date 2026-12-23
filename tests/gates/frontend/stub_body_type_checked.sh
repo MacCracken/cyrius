@@ -54,6 +54,9 @@
 # mutant: M-GK24 src/frontend/parse/fn/stub_check.cyr _gk_seed "        _gk_dn = _unp_mark(_gk_dn, kw);" => "" -> "E9 "
 # mutant: M-GK25 src/frontend/parse/fn/stub_check.cyr _gk_seed "if (TOKTYP(S, kw - 1) == 134) { _gk_dn = _unp_mark(_gk_dn, kw - 1); }" => "" -> "E9 "
 # mutant: M-GK26 src/frontend/parse/fn/stub_copy.cyr _gk_dstr "{ _gk_many(S, b, x + 1); }" => "{ _gk_num(b, 0, x + 1); }" -> "V5 "
+# mutant: M-GK27 src/frontend/parse/fn/stub_copy.cyr _gk_match "        en = _gk_menum(S, _gk_i + 1);" => "" -> "V6 "
+# mutant: M-GK28 src/frontend/parse/fn/stub_copy.cyr _gk_arm "if (r == 2) { _gk_num(b, 0, i); } else { _gk_cat(b, d); }" => "_gk_cat(b, d);" -> "V6 "
+# mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
@@ -227,6 +230,12 @@ tt() {
 }
 tt TT1 'var c, d = x.prr(); var c = 1;'
 tt TT2 'const M = 2; var M, z = x.prr(); var s: f64, t = x.prr();'
+tt TT3 'match x.c { Col.ZZ => { n = 1; } _ => { n = GL; } } if (x.c == Col.ZZ) { n = 1; }'
+tt TT4 'match x.e { Sh.Zz(c) => { n = 1; } _ => { n = two(1); } }'
+tt TT5 'match x.e { Sh.Sq(c) => { c.nope = 1; } Ci(d) => { d = GL; } }'
+tt TT6 'match (x.e) { Sq(c, d) => { n = c.x; } Zz(d) => { two(d); } Ci() => { n = 1; } }'
+tt TT7 'match x.a { two(1) => { n = 1; } _ => { continue; } }'
+tt TT8 'match n { x.a + two(1) => { two(1); } _ => { zz = 2; } }'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -539,6 +548,12 @@ $MN" 3
 
 ok V5 "a destructure of a T's call names a variable of its block again" "${VH}fn a1<T: Show>(x: T): i64 { var q, r = x.pair(); var q, s = x.pair(); var _, v = x.pair(); var _, w = x.pair(); return q + r + s + v + w; }
 fn a2<T: Show>(x: T): i64 { var q = 1; var q, s = x.pair(); var err = x.a; var v, err = x.pair(); var a1, a1 = x.pair(); var x, e = x.pair(); return q + s + e + x; }
+$MN" 3
+
+ok V6 "a variant, qualified or not, in a match over a T's value binds its payload; the arms' other forms" "${VH}fn a1<T>(x: T, e: Sh): i64 { match (x.e) { Sh.Ci(c) => { return c; } Sh.Sq(s) => { s.x = 1; return s.y + tp(*s); } } match e { Sh.Ci(c) => { return c + x.a; } _ => { } } return x.a; }
+fn a2<T>(x: T): i64 { match x { Sq(c) => { c.x = 1; return c.y; } Ci => { return 1; } } match x.e { Sq(_) => { return 2; } _ => { } } return x.a; }
+fn a3<T>(x: T, n): i64 { match x.a { 1 => { n = 2; } two(x.b, 1) => { n = 3; } x.b => { n = 4; } P3_x => { n = 5; } _ => { while (n) { break; } break; } } match x.e.tag { Ci => { n = 1; } Sq => { n = 2; } } return n; }
+var P3_x = 5;
 $MN" 3
 
 echo "=== L: nothing of the check is left ==="
