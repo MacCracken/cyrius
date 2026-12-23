@@ -102,6 +102,7 @@
 # mutant: M-GK73 src/frontend/parse/fn/stub_copy.cyr _gk_stmt1 "    if (_gk_nost(t) == 1) { _gk_bad = 1; return 0; }" => "" -> "TT35 "
 # mutant: M-GK74 src/frontend/parse/fn/stub_copy.cyr _gk_steps "                if (k != 2) { _gk_ixbad(S, b, n0, pl, i); }" => "" -> "TT36 "
 # mutant: M-GK75 src/frontend/parse/fn/stub_copy.cyr _gk_ixbad "    if (_gk_len(b) != n0 + 1) { if (_gk_none(S, b, n0) == 1) { _gk_cut(_gk_pre, pl); } }" => "" -> "TT36 "
+# mutant: M-GK76 src/frontend/parse/fn/stub_check.cyr _gk_wmang " || load8(p) == 60" => "" -> "V16 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -796,6 +797,22 @@ ok V15 "an if value beside T's, a tuple, a builtin's and a pointer's call, an in
     return x.o(1).z(3) + load64(p + n);
 }
 $MN" 3
+ok V16 "calls of generics with two type parameters, one of them T: the callee's body is an instance's" 'struct P3 { x; y; z; }
+struct Pr<A, B> { a: A; b: B; c; }
+fn ay<A, B>(a: A, n: B): i64 { return a.y + n; }
+fn by<A, B>(n: A, b: B): i64 { return b.y + n; }
+fn ab<A, B>(p: *A, b: B): i64 { return p.z + b.y; }
+fn mp<A, B>(a: A, b: B): Pr<A, B> { var r: Pr<A, B>; r.a = a; r.b = b; r.c = 1; return r; }
+fn pa<A, B>(p: Pr<A, B>): i64 { return p.a.y + p.c; }
+impl P3 { fn gm<A, B>(self, a: A, b: B): i64 { return a.y + b + self.x; } }
+fn g<T>(x: T, p: *T, q: P3, n: i64): i64 {
+    n = ay(x, 1) + ay(x, n) + ay<T, i64>(x, 2) + by(1, x) + by(n, x) + ab(p, x) + ab(p, q) + ab(&q, x) + ay(x.o, 1) + by(1, x.o);
+    var r = mp(x, 1); var s: Pr<i64, T> = mp(1, x); r.a = x; s.b = x; n = r.b + s.a + r.c + pa(r) + pa(mp(x, 2)) + q.gm(x, 1) + q.gm<T, i64>(x, 1);
+    return n;
+}
+fn main(): i64 { return 3; }
+syscall(60, main());
+' 3
 
 echo "=== L: nothing of the check is left ==="
 # The two sources differ in the never-called bodies alone, which emit nothing: the images and the notes are equal.

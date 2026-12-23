@@ -619,12 +619,13 @@ fn _gk_sig(S, fi, ft, mn): i64 {
     _tn_grow(c0 + n + 3);
     return c0;
 }
-# 1 = an instance's name spells one of them (`f$$W`: `$$` is in no other), 2 = it spells `$U`: a type that is not known.
+# 1 = an instance's name spells one of them (`f$$W`, and of two parameters `f$<$W>$i64`: no other has `$$` or `<$`), 2 = it
+# spells `$U`: a type that is not known.
 fn _gk_wmang(S, n): i64 {
     var p = S + 0xEC00000 + n;
     var r = 0;
     while (load8(p) != 0) {
-        if (load8(p) == 36) { if (load8(p + 1) == 36) { r = 1; if (load8(p + 2) == 85) { return 2; } } }
+        if (load8(p) == 36 || load8(p) == 60) { if (load8(p + 1) == 36) { r = 1; if (load8(p + 2) == 85) { return 2; } } }
         p = p + 1;
     }
     return r;
