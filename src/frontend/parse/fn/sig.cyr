@@ -506,7 +506,9 @@ fn _bvcp_note(S, m, smask, pc, inst): i64 {
 # previous definition's `fn NAME`. Pass 2 hands a pending `#naked` to the NEXT PARSE_FN_DEF wherever
 # it was armed (even inside the previous fn's body), so this is a superset of pass 2's answer — the
 # safe direction for `_pm_copies`. A `#naked` fn has no frame to copy into.
+# cx arms no `#naked` (`_tl_arm`): its fn has a frame and copies, declared above the caller or below. CHANGELOG [6.8.1]
 fn _prescan_maybe_naked(S, ti): i64 {
+    if (_TARGET_CX == 1) { return 0; }
     var j = ti - 1;
     while (j >= 0) {
         var t = TOKTYP(S, j);
