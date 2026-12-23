@@ -32,7 +32,7 @@ if (boot_rc != 0) {
     # getter is missing, 3 = the getter returned null — 2 and 3 mean the loader WAS found
     # and the bootstrap is broken, so only 1 is an honest skip. CHANGELOG [6.6.10]
     assert_eq(boot_rc, 1, "declined because the loader was not opened (2/3 = found but broken)");
-    #ifndef CYRIUS_ARCH_AARCH64
+    #ifdef CYRIUS_ARCH_X86
     # x86_64: a decline is honest only when the loader really is absent. (aarch64 declines
     # by design — dynlib_open is x86_64-only — whether or not a foreign loader is on disk,
     # e.g. the host's under qemu-user, so this half is x86-only.)

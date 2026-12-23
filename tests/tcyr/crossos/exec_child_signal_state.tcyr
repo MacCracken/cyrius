@@ -47,9 +47,14 @@ fn _disp(sig): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_X86
     r = syscall(13, sig, 0, &old, 8);
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     r = syscall(134, sig, 0, &old, 8);
+    #else
+    #ifdef CYRIUS_ARCH_RISCV64
+    r = syscall(1134, sig, 0, &old, 8);
+    #endif
+    #endif
     #endif
     #endif
     #ifdef CYRIUS_TARGET_MACOS

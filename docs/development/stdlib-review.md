@@ -9,24 +9,25 @@ The scope is every file of `lib/` and `lib/unicode/` that is not a fold (the fol
 roadmap says 111, at 6.8.0's).
 
 The families stand in the order S1 should take them: the most exposed first. The tables are written by a program; the
-text around them is judgment, dated 2026-12-22, on commit `f5eb74a3b`.
+text around them is judgment, dated 2026-12-22, on commit `f5eb74a3b`. The figures are of that commit too, but for the
+ladders, which are 6.8.1's after its sweep.
 
 ## The figures
 
 <!-- inventory: totals -->
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| network | 13 | - | 17469 | 257 | 252/257 | - | 9/9 | 97 |
+| network | 13 | - | 17469 | 257 | 252/257 | - | 0/9 | 97 |
 | encodings | 4 | - | 734 | 27 | 25/27 | - | - | 8 |
-| system | 34 | 2 | 24212 | 857 | 544/602 | 247 | 22/27 | 202 |
-| threads | 13 | 1 | 8315 | 218 | 146/167 | 41 | 15/17 | 30 |
-| memory | 11 | 4 | 4512 | 99 | 88/91 | 8 | 3/5 | 27 |
-| strings | 16 | - | 5999 | 173 | 155/173 | - | 3/5 | 40 |
-| time | 2 | - | 2074 | 62 | 60/62 | - | 1/1 | 12 |
+| system | 34 | 2 | 24212 | 857 | 544/602 | 247 | 3/39 | 202 |
+| threads | 13 | 1 | 8315 | 218 | 146/167 | 41 | 0/17 | 30 |
+| memory | 11 | 4 | 4512 | 99 | 88/91 | 8 | 0/3 | 27 |
+| strings | 16 | - | 5999 | 173 | 155/173 | - | 0/5 | 40 |
+| time | 2 | - | 2074 | 62 | 60/62 | - | 0/1 | 12 |
 | collections | 10 | 1 | 3900 | 146 | 129/146 | - | 0/1 | 17 |
-| math | 4 | - | 3512 | 270 | 247/270 | - | 7/8 | 3 |
-| testing | 5 | - | 3734 | 98 | 68/77 | 21 | 1/1 | 24 |
-| all | 112 | 8 | 74461 | 2207 | 1714/1872 | 317 | 61/74 | 460 |
+| math | 4 | - | 3512 | 270 | 247/270 | - | 0/8 | 3 |
+| testing | 5 | - | 3734 | 98 | 68/77 | 21 | 0/1 | 24 |
+| all | 112 | 8 | 74461 | 2207 | 1714/1872 | 317 | 3/84 | 460 |
 <!-- /inventory -->
 
 `programs/dev/stdlib_inventory.cyr` writes every table here, from the tree. Its opening comment defines each column:
@@ -38,7 +39,7 @@ text around them is judgment, dated 2026-12-22, on commit `f5eb74a3b`.
 | entered | of those, the ones the `.tcyr` corpus enters when it runs, over the ones counted; `-` is not measured |
 | lib, folds, cbt, programs, src | files there that call one of them. Peers that declare the same name share the count. A module with no public fn: files that call a private one of its, or, where none does, that `include` it |
 | tests, fuzz, bench | `.tcyr` files that call one, the fuzz harnesses, the bench rows whose timed fn calls one |
-| ladders | `#ifdef CYRIUS_ARCH_*` ladders where a third architecture on Linux compiles nothing, over those it reaches |
+| ladders | `#ifdef CYRIUS_ARCH_*` ladders a third architecture on Linux falls through (nothing for it, or x86's arm), over those it reaches |
 | lengths | public fns that take a length, then who else chooses one: `peer` (a network peer), `file` (a file's bytes), `env` (the environment or argv), `child` (a child process's output), `kernel` (a count the kernel hands back) |
 
 Seven modules are counted by their includes, since nothing calls a fn of theirs by name: `tls_native` (its includes and
@@ -117,13 +118,13 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `http` | 448 | 6 | 6/6 | - | - | - | - | - | 7 | http_response | - | - | peer |
 | `net` | 2293 | 51 | 47/51 | 4 | 2 | - | - | - | 56 | dns_answer | - | - | 9 + peer, file |
-| `tls` | 2195 | 42 | 42/42 | - | 1 | - | - | - | 26 | - | - | 6/6 | 9 + peer, file |
+| `tls` | 2195 | 42 | 42/42 | - | 1 | - | - | - | 26 | - | - | 0/6 | 9 + peer, file |
 | `tls_hostid` | 204 | - | - | 5 | - | - | - | - | 4 | - | - | - | peer |
 | `tls_native` | 327 | - | - | 1 | - | - | - | - | 34 | - | - | - | - |
 | `tls_native_conn` | 2047 | 20 | 20/20 | 1 | - | - | - | - | 37 | - | - | - | 5 + peer |
 | `tls_native_ctx` | 457 | 6 | 6/6 | 3 | - | - | - | - | 38 | - | - | - | 3 |
 | `tls_native_hs12` | 4182 | 39 | 39/39 | 3 | - | - | - | - | 39 | - | - | - | 26 + peer, file |
-| `tls_native_hs13` | 3257 | 29 | 29/29 | 3 | - | - | - | - | 40 | tls_client_hello | - | 3/3 | 22 + peer, file |
+| `tls_native_hs13` | 3257 | 29 | 29/29 | 3 | - | - | - | - | 40 | tls_client_hello | - | 0/3 | 22 + peer, file |
 | `tls_native_keysched` | 661 | 24 | 23/24 | 2 | - | - | - | - | 7 | - | - | - | 9 |
 | `tls_native_lowlevel` | 336 | 14 | 14/14 | 4 | - | - | - | - | 14 | - | - | - | 7 + peer |
 | `ws` | 563 | 11 | 11/11 | - | 1 | - | - | - | 7 | ws_client_frames | - | - | 1 + peer |
@@ -142,7 +143,6 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
    success. `Content-Length` is never compared, so `http_get_r` answers `Ok` for a body cut short (read).
 6. `lib/net.cyr`: `_net_conf_scan_fam` (`/etc/hosts`, `resolv.conf`) and `_net_parse_ipv6_n` have no harness; only the DNS
    answer does.
-7. The three fences of `lib/tls_native_hs13.cyr`'s key cache (1486, 1512, 1525) are written for aarch64 alone.
 
 ## encodings
 
@@ -180,11 +180,11 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `callback` | 129 | 8 | 8/8 | - | - | - | - | - | 1 | - | - | - | - |
 | `cffi` | 179 | 18 | 14/18 | - | - | - | - | - | 1 | - | - | - | 3 |
 | `dxgi` | 104 | 2 | 0/2 | - | - | - | - | - | - | - | - | - | kernel |
-| `dynlib` | 1282 | 13 | 12/13 | 1 | - | - | 1 | - | 7 | - | - | 3/4 | 2 + file |
+| `dynlib` | 1282 | 13 | 12/13 | 1 | - | - | 1 | - | 7 | - | - | 0/7 | 2 + file |
 | `fatal` * | 38 | - | - | 8 | - | - | - | - | - | - | - | - | - |
-| `fdlopen` | 1058 | 21 | 19/21 | 1 | - | - | - | - | 6 | - | - | 7/11 | file |
+| `fdlopen` | 1058 | 21 | 19/21 | 1 | - | - | - | - | 6 | - | - | 0/11 | file |
 | `flags` | 572 | 18 | 18/18 | - | - | - | - | - | 1 | - | - | - | 1 + env |
-| `fnptr` * | 1008 | 9 | 9/9 | 23 | 6 | 2 | 4 | - | 127 | - | - | 9/9 | - |
+| `fnptr` * | 1008 | 9 | 9/9 | 23 | 6 | 2 | 4 | - | 127 | - | - | 0/18 | - |
 | `fs` | 771 | 17 | 16/16 | 1 | 1 | 29 | 16 | - | 13 | - | 1 | - | 1 + file, kernel |
 | `fs_win` | 305 | 2 | 2/2 | - | 1 | 27 | 5 | - | 9 | - | - | - | kernel |
 | `grp` | 364 | 10 | 8/10 | - | - | - | - | - | 4 | - | - | - | 6 + file |
@@ -215,21 +215,15 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 2. The same three read at most 128 KiB and treat what came as the whole file. Reproduced: an `/etc/group` cut inside
    `sudo:x:27:alice` gave user `ali` group 27, and `alice` none. A file past the ceiling should be an error.
 3. `lib/shadow.cyr` `shadow_invalidate_cache` clears the length and leaves the password hashes in memory.
-4. `lib/dynlib.cyr` `dynlib_open` (641, 188 lines of code): declines aarch64 alone, so a third architecture runs the x86-64
-   loader as far as its test of the file's machine. In the loader, `p_filesz > p_memsz` is not refused before a
-   `MAP_FIXED`, both segment maps' results are dropped, the relocations' `r_offset < span` is signed, and an unresolved
+4. `lib/dynlib.cyr` `dynlib_open` (641, 188 lines of code): in the loader, `p_filesz > p_memsz` is not refused before
+   a `MAP_FIXED`, both segment maps' results are dropped, the relocations' `r_offset < span` is signed, and an unresolved
    symbol stays unrelocated without a word (read).
 5. `lib/fdlopen.cyr` `_fdlopen_mmap_elf_v` (526): the program headers are never compared with the file's size, the
-   `mprotect` at 650 is dropped, and a refused header leaves the file mapped (read). Off x86-64 `fdlopen_init*` refuse, and on
-   aarch64 the two checks before them answer 0. On a third architecture `fdlopen_helper_available` (467) can still answer
-   "available", and `_fdlopen_verify_trusted` (971), the check that the helper is root's, reads the mode and owner where
-   x86-64 keeps them.
-6. `lib/fnptr.cyr` `fncall0` to `fncall8`: on a third architecture they call nothing and return 0. Every callback, allocator
-   and comparator goes through them, so this is the first ladder to fail closed.
-7. `lib/flags.cyr` `_flags_parse_int` (308): no overflow test. Reproduced: `--num=18446744073709551617` is accepted as 1.
-8. No test enters the wrappers for `setuid`, `setgid`, `setgroups`, `setresuid`, `umount2` and the three Landlock calls. A
+   `mprotect` at 650 is dropped, and a refused header leaves the file mapped (read).
+6. `lib/flags.cyr` `_flags_parse_int` (308): no overflow test. Reproduced: `--num=18446744073709551617` is accepted as 1.
+7. No test enters the wrappers for `setuid`, `setgid`, `setgroups`, `setresuid`, `umount2` and the three Landlock calls. A
    wrong number there is a privilege that was never dropped.
-9. `lib/security.cyr` (the constants of the Landlock calls): no file of `lib/`, `cbt/`, `programs/`, `src/` or `tests/`
+8. `lib/security.cyr` (the constants of the Landlock calls): no file of `lib/`, `cbt/`, `programs/`, `src/` or `tests/`
    includes it. One check of `check.sh` compiles a program that does and compares six of its values
    (`_syscall_surface_v5735_gate`); no ruleset is ever built. The rights stop at Linux 5.13's: `TRUNCATE`, for one, is
    absent, so a ruleset made from them leaves truncation open (read).
@@ -243,31 +237,22 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `async_agnos` | 493 | 29 | - | - | 1 | - | - | - | 19 | - | - | - | 6 + child |
 | `async_macos` | 999 | 29 | 23/29 | - | 1 | - | - | - | 19 | - | - | - | 6 + child |
 | `async_win` | 1425 | 29 | 26/29 | - | 1 | - | - | - | 19 | - | - | - | 6 + peer, child |
-| `atomic` * | 257 | 7 | 7/7 | 14 | 7 | - | - | - | 23 | - | - | 3/5 | - |
-| `sync` | 307 | 15 | 5/5 | 2 | 3 | - | - | - | 10 | - | - | 5/5 | - |
+| `atomic` * | 257 | 7 | 7/7 | 14 | 7 | - | - | - | 23 | - | - | 0/5 | - |
+| `sync` | 307 | 15 | 5/5 | 2 | 3 | - | - | - | 10 | - | - | 0/5 | - |
 | `sync_macos` | 148 | 5 | 5/5 | 2 | 3 | - | - | - | 10 | - | - | - | - |
 | `sync_windows` | 141 | 5 | 5/5 | 2 | 3 | - | - | - | 10 | - | - | - | - |
-| `thread` | 887 | 14 | 14/14 | - | 2 | - | - | - | 51 | - | - | 2/2 | 3 |
+| `thread` | 887 | 14 | 14/14 | - | 2 | - | - | - | 51 | - | - | 0/2 | 3 |
 | `thread_agnos` | 211 | 12 | - | - | 2 | - | - | - | 51 | - | - | - | 1 |
-| `thread_local` | 763 | 8 | 8/8 | 1 | 3 | - | - | - | 12 | - | - | 5/5 | - |
+| `thread_local` | 763 | 8 | 8/8 | 1 | 3 | - | - | - | 12 | - | - | 0/5 | - |
 | `thread_macos` | 517 | 13 | 13/13 | - | 2 | - | - | - | 51 | - | - | - | 1 |
 | `thread_win` | 475 | 12 | 12/12 | - | 2 | - | - | - | 51 | - | - | - | 1 |
 <!-- /inventory -->
 
-1. `lib/atomic.cyr` `atomic_cas` (130), `atomic_fetch_add` (201), `atomic_fence` (246): nothing for a third architecture.
-   Every lock above them spins for ever, or is no lock.
-2. `atomic_load_acquire` (91) and `atomic_store_release` (110) take x86's plain load and store. On a weakly ordered machine
-   that is wrong without a sign: no test on one core shows it.
-3. `lib/thread.cyr` `_thread_spawn` (217) and `_thread_spawn_detached` (321): `ret` stays 0, so `thread_create` returns a
-   handle for a thread that never ran.
-4. `lib/sync.cyr`: the five fences of the mutex are written for aarch64 alone.
-5. `lib/thread_local.cyr` `thread_local_get` (611), `thread_local_set` (648), `_tlocal_install` (554, 558): a get answers 0
-   and a set stores nothing.
-6. `lib/async.cyr` `async_timeout`: one `epoll_wait` whose answer is read as "timed out". Reproduced: a stop and continue of
+1. `lib/async.cyr` `async_timeout`: one `epoll_wait` whose answer is read as "timed out". Reproduced: a stop and continue of
    the process ends a 5 s wait at once with -1 and kills the body, and a deadline of 2^32 + 5 ms expires in 5 ms.
    `fd_wait_ready` already handles both.
-7. `lib/thread.cyr` `mmap_stack`: the guard page's `mprotect` result is dropped, so a thread can run with no guard.
-8. No test enters the rwlock, future, join and select fns of `lib/async.cyr` (11 of them), or its `cancel_token_check`.
+2. `lib/thread.cyr` `mmap_stack`: the guard page's `mprotect` result is dropped, so a thread can run with no guard.
+3. No test enters the rwlock, future, join and select fns of `lib/async.cyr` (11 of them), or its `cancel_token_check`.
 
 ## memory
 
@@ -282,9 +267,9 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `alloc_windows` * | 245 | 4 | 4/4 | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
 | `bounds` | 78 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | 5 |
 | `boxed` | 100 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | - |
-| `freelist` | 1069 | 18 | 18/18 | 4 | 5 | - | - | - | 30 | freelist | 6 | 1/1 | 4 |
+| `freelist` | 1069 | 18 | 18/18 | 4 | 5 | - | - | - | 30 | freelist | 6 | - | 4 |
 | `mmap` | 135 | 6 | 4/6 | 8 | 3 | - | - | - | 12 | - | - | - | 6 |
-| `poison` | 906 | 11 | 11/11 | 7 | 1 | - | - | - | 23 | - | - | 2/2 | 1 |
+| `poison` | 906 | 11 | 11/11 | 7 | 1 | - | - | - | 23 | - | - | 0/1 | 1 |
 <!-- /inventory -->
 
 1. `lib/freelist.cyr` `_fl_lock_acquire` (162) and `lib/poison.cyr` `_poison_lock_acquire` (164): with neither architecture
@@ -292,12 +277,10 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 2. `lib/alloc.cyr` `alloc_reset`: nothing tells a module that keeps an `alloc()` pointer in a global. The dynlib handles, the
    native TLS key cache and system roots and the process-tree buffers have an issue each; system 1 names more. Make the
    class visible: a reset count on every target (agnos and cx have one), or a gate over such globals.
-3. `lib/alloc.cyr`'s lock (135, 145) takes aarch64's arm on a third architecture, which is right only once `atomic_fence`
-   has code.
-4. `lib/mmap.cyr`: `cyr_mprotect` answers 0 on agnos, where it does nothing, so a caller believes in a guard it does not
+3. `lib/mmap.cyr`: `cyr_mprotect` answers 0 on agnos, where it does nothing, so a caller believes in a guard it does not
    have. No test enters `mmap_file_ro` or `mmap_file_rw`.
-5. `lib/freelist.cyr` `fl_alloc`: `size` plus its header wraps near 2^63. It answers 0 today (probed); pin that with a row.
-6. The five `alloc` files each carry `alloc`, `alloc_reset` and the arena hooks. S2's first merge, once S1 has a row per
+4. `lib/freelist.cyr` `fl_alloc`: `size` plus its header wraps near 2^63. It answers 0 today (probed); pin that with a row.
+5. The five `alloc` files each carry `alloc`, `alloc_reset` and the arena hooks. S2's first merge, once S1 has a row per
    target for a refused chunk.
 
 ## strings
@@ -309,7 +292,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `fmt` | 583 | 14 | 9/14 | 9 | 7 | 24 | 15 | - | 41 | - | 6 | - | 9 |
 | `regex` | 1278 | 14 | 13/14 | - | - | - | - | - | 13 | - | 6 | - | 5 + peer |
 | `str` | 1065 | 76 | 64/76 | 14 | 6 | 42 | 28 | - | 161 | str_coerce | 24 | - | 14 + peer |
-| `string` | 779 | 17 | 17/17 | 46 | 11 | 47 | 46 | - | 358 | string, string_memmove | 35 | 3/5 | 7 |
+| `string` | 779 | 17 | 17/17 | 46 | 11 | 47 | 46 | - | 358 | string, string_memmove | 35 | 0/5 | 7 |
 | `unicode/_cased_data` | 18 | - | - | 2 | 1 | - | - | - | - | - | - | - | - |
 | `unicode/_casefold_data` | 31 | - | - | 1 | 1 | - | - | - | - | - | - | - | - |
 | `unicode/_categories_data` | 16 | - | - | 1 | 1 | - | - | - | - | - | - | - | - |
@@ -323,15 +306,13 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `unicode/utf8` | 28 | 2 | 2/2 | - | - | - | - | - | 1 | - | - | - | 2 + peer |
 <!-- /inventory -->
 
-1. `lib/string.cyr` `streq` (55), `memeq` (128), `memcpy` (336), `memmove` (393, 435): a third architecture compiles the
-   path that loads words unaligned. RV64GC lets a machine trap those, so the port must choose the aligned path or measure.
-2. `lib/regex.cyr` `_re_run` and `_re_quantify_braces` have no fuzz harness. The pattern is the caller's, the
+1. `lib/regex.cyr` `_re_run` and `_re_quantify_braces` have no fuzz harness. The pattern is the caller's, the
    text usually is not.
-3. `lib/unicode/normalize.cyr`, `utf8.cyr` and `casefold.cyr` read a peer's text with no harness.
-4. `lib/str.cyr` `str_json_unescape`: a parser of outside text with no harness.
-5. `str_to_int` skips every byte that is not a digit (`1a2` is 12), `str_to_hex` counts one as 0, and neither reports
+2. `lib/unicode/normalize.cyr`, `utf8.cyr` and `casefold.cyr` read a peer's text with no harness.
+3. `lib/str.cyr` `str_json_unescape`: a parser of outside text with no harness.
+4. `str_to_int` skips every byte that is not a digit (`1a2` is 12), `str_to_hex` counts one as 0, and neither reports
    overflow (read). What they should answer is the user's call.
-6. `lib/fmt.cyr` drops the result of every write: a full disk or a closed pipe loses output without a word. No test enters
+5. `lib/fmt.cyr` drops the result of every write: a full disk or a closed pipe loses output without a word. No test enters
    `fmt_printf`, `fmt_hex`, `fmt_byte`, `fmt_bool` or `efmt_int`.
 
 ## time
@@ -339,7 +320,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: time -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `chrono` | 1027 | 50 | 48/50 | 14 | 6 | - | 4 | - | 74 | - | 2 | 1/1 | 8 + peer |
+| `chrono` | 1027 | 50 | 48/50 | 14 | 6 | - | 4 | - | 74 | - | 2 | 0/1 | 8 + peer |
 | `chrono_tz` | 1047 | 12 | 12/12 | - | - | - | - | - | 2 | chrono_tz | - | - | 4 + file, env |
 <!-- /inventory -->
 
@@ -348,7 +329,6 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 2. `dt_strptime` and `rfc3339_parse` have no fuzz harness; only `chrono_tz` has one.
 3. `dt_from_epoch_secs`, `dur_days` and the rest multiply without a check. Reproduced: `dur_days(200000000000000)` is a
    negative duration.
-4. `_chrono_init_mdays` (268): the fence that publishes the table is written for aarch64 alone.
 
 ## collections
 
@@ -380,10 +360,10 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: math -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `cpuid` | 120 | - | - | 2 | - | - | - | - | 3 | - | - | 2/2 | - |
+| `cpuid` | 120 | - | - | 2 | - | - | - | - | 3 | - | - | 0/2 | - |
 | `math` | 2242 | 61 | 61/61 | - | 1 | - | - | - | 11 | f64_fmod | 5 | 0/1 | 3 + peer |
 | `overflow` | 118 | - | - | - | - | - | - | - | 7 | - | - | - | - |
-| `simd` | 1032 | 209 | 186/209 | - | - | - | - | - | 42 | - | - | 5/5 | - |
+| `simd` | 1032 | 209 | 186/209 | - | - | - | - | - | 42 | - | - | 0/5 | - |
 <!-- /inventory -->
 
 1. `lib/math.cyr` `_f64_parse_n` (2051): the number parser. Check the exponent's digits and the length it is given.
@@ -401,7 +381,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `assert` | 286 | 16 | 15/16 | - | - | - | 3 | - | 944 | - | - | - | 1 |
 | `bench` | 1161 | 29 | 28/29 | - | - | - | - | - | 4 | - | - | - | 5 |
-| `regression` | 1732 | 31 | 24/31 | - | - | - | 7 | - | 9 | - | - | 1/1 | 10 + child, env |
+| `regression` | 1732 | 31 | 24/31 | - | - | - | 7 | - | 9 | - | - | 0/1 | 10 + child, env |
 | `regression_agnos` | 490 | 21 | - | - | - | - | 7 | - | 8 | - | - | - | 8 + child |
 | `test` | 65 | 1 | 1/1 | - | - | - | - | - | 3 | - | - | - | - |
 <!-- /inventory -->
@@ -415,99 +395,115 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 
 ## The architecture ladders
 
-The second column is the fn whose body the ladder is in; `-` stands between fns.
+The second column is the fn whose body the ladder is in; `-` stands between fns. In the third, `another` is riscv64, the
+only other architecture a ladder names.
 
 <!-- inventory: ladders -->
 | at | fn | names | a third architecture compiles | then |
 |---|---|---|---|---|
-| `lib/alloc.cyr:135` | `_alloc_lock_acquire` | x86 | aarch64's arm | `return 0;` |
-| `lib/alloc.cyr:145` | `_alloc_lock_release` | x86 | aarch64's arm | `atomic_store(&_alloc_lock, 0);` |
-| `lib/atomic.cyr:91` | `atomic_load_acquire` | aarch64 | x86's arm | `return ret;` |
-| `lib/atomic.cyr:110` | `atomic_store_release` | aarch64 | x86's arm | `return 0;` |
-| `lib/atomic.cyr:130` | `atomic_cas` | x86, aarch64 | **nothing** | `return ret;` |
-| `lib/atomic.cyr:201` | `atomic_fetch_add` | x86, aarch64 | **nothing** | `return ret;` |
-| `lib/atomic.cyr:246` | `atomic_fence` | x86, aarch64 | **nothing** | `return 0;` |
-| `lib/chrono.cyr:268` | `_chrono_init_mdays` | aarch64 | **nothing** | `_chrono_mdays = t;    # publish only once the table is compl` |
-| `lib/cpuid.cyr:23` | `_simd_cpuid_probe` | x86 | **nothing** | `return 0;` |
-| `lib/cpuid.cyr:56` | `_simd_xcr0_probe` | x86 | **nothing** | `return 0;` |
-| `lib/dynlib.cyr:649` | `dynlib_open` | aarch64 | **nothing** | `var existing = _dynlib_find_loaded(path);` |
-| `lib/dynlib.cyr:929` | `dynlib_bootstrap_tls` | aarch64 | **nothing** | `var tls = alloc(4096);` |
-| `lib/dynlib.cyr:964` | `dynlib_bootstrap_tls` | x86 | **nothing** | `}` |
-| `lib/dynlib.cyr:970` | `dynlib_bootstrap_tls` | x86 | aarch64's arm | `}` |
-| `lib/fdlopen.cyr:224` | `dl_setjmp` | x86, aarch64 | its own arm, at the fn's other ladder | `}` |
-| `lib/fdlopen.cyr:277` | `dl_setjmp` | x86, aarch64 | its own arm | `}` |
-| `lib/fdlopen.cyr:290` | `dl_longjmp` | x86, aarch64 | its own arm, at the fn's other ladder | `}` |
-| `lib/fdlopen.cyr:333` | `dl_longjmp` | x86, aarch64 | its own arm | `}` |
-| `lib/fdlopen.cyr:467` | `fdlopen_helper_available` | aarch64 | **nothing** | `if (_fdlopen_must_trust() == 1) { return _fdlopen_verify_tru` |
-| `lib/fdlopen.cyr:530` | `_fdlopen_mmap_elf_v` | aarch64 | **nothing** | `var oflags = 0;                    # O_RDONLY` |
-| `lib/fdlopen.cyr:812` | `_fdlopen_enter_ldso` | x86 | **nothing** | `return 0;  # unreachable` |
-| `lib/fdlopen.cyr:896` | `fdlopen_init` | x86 | **nothing** | `store64(state + FDL_STATUS, 0 - 6);` |
-| `lib/fdlopen.cyr:933` | `fdlopen_init_full` | x86 | **nothing** | `store64(state + FDL_STATUS, 0 - 6);` |
-| `lib/fdlopen.cyr:971` | `_fdlopen_verify_trusted` | aarch64 | **nothing** | `var st[144];` |
-| `lib/fdlopen.cyr:1006` | `fdlopen_init_trusted` | x86 | **nothing** | `if (state != 0) { store64(state + FDL_STATUS, 0 - 6); }` |
-| `lib/fnptr.cyr:115` | `fncall0` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:188` | `fncall1` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:261` | `fncall2` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:340` | `fncall3` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:425` | `fncall4` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:516` | `fncall5` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:616` | `fncall6` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:741` | `fncall7` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/fnptr.cyr:875` | `fncall8` | x86, aarch64 | **nothing** | `return result;` |
-| `lib/freelist.cyr:162` | `_fl_lock_acquire` | x86, aarch64 | **nothing** | `return 0;` |
+| `lib/alloc.cyr:136` | `_alloc_lock_acquire` | x86 | aarch64's arm | `return 0;` |
+| `lib/alloc.cyr:146` | `_alloc_lock_release` | x86 | aarch64's arm | `atomic_store(&_alloc_lock, 0);` |
+| `lib/atomic.cyr:100` | `atomic_load_acquire` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/atomic.cyr:136` | `atomic_store_release` | x86, aarch64, another | an error that names the fn | `return 0;` |
+| `lib/atomic.cyr:173` | `atomic_cas` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/atomic.cyr:266` | `atomic_fetch_add` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/atomic.cyr:326` | `atomic_fence` | x86, aarch64, another | an error that names the fn | `return 0;` |
+| `lib/chrono.cyr:269` | `_chrono_init_mdays` | x86 | aarch64's arm | `_chrono_mdays = t;    # publish only once the table is compl` |
+| `lib/cpuid.cyr:23` | `_simd_cpuid_probe` | x86 | nothing, and says why | `return 0;` |
+| `lib/cpuid.cyr:58` | `_simd_xcr0_probe` | x86 | nothing, and says why | `return 0;` |
+| `lib/dynlib.cyr:580` | `_dynlib_tls_own` | x86 | nothing, and says why | `return 0;` |
+| `lib/dynlib.cyr:596` | - | x86 | nothing, and says why | `fn _dynlib_tls_reloc(h, rtype, rsym, addend, slot): i64 {` |
+| `lib/dynlib.cyr:641` | `_dynlib_tls_reloc` | x86 | nothing, and says why | `return 0;` |
+| `lib/dynlib.cyr:932` | `dynlib_open` | x86 | aarch64's arm | `var existing = _dynlib_find_loaded(path);` |
+| `lib/dynlib.cyr:1228` | `dynlib_bootstrap_tls` | x86 | aarch64's arm | `var block = _dynlib_map(_DYNLIB_TLS_BLOCK);` |
+| `lib/dynlib.cyr:1263` | `dynlib_bootstrap_tls` | x86 | nothing, and says why | `}` |
+| `lib/dynlib.cyr:1282` | `dynlib_bootstrap_tls` | x86 | aarch64's arm | `}` |
+| `lib/fdlopen.cyr:228` | `dl_setjmp` | x86, aarch64, another | nothing: the fn answers at its other ladder | `}` |
+| `lib/fdlopen.cyr:303` | `dl_setjmp` | x86, aarch64, another | an error that names the fn | `}` |
+| `lib/fdlopen.cyr:322` | `dl_longjmp` | x86, aarch64, another | nothing: the fn answers at its other ladder | `}` |
+| `lib/fdlopen.cyr:386` | `dl_longjmp` | x86, aarch64, another | an error that names the fn | `}` |
+| `lib/fdlopen.cyr:526` | `fdlopen_helper_available` | x86 | aarch64's arm | `if (_fdlopen_must_trust() == 1) { return _fdlopen_verify_tru` |
+| `lib/fdlopen.cyr:589` | `_fdlopen_mmap_elf_v` | x86 | aarch64's arm | `var oflags = 0;                    # O_RDONLY` |
+| `lib/fdlopen.cyr:871` | `_fdlopen_enter_ldso` | x86 | nothing, and says why | `return 0;  # unreachable` |
+| `lib/fdlopen.cyr:957` | `fdlopen_init` | x86 | nothing, and says why | `store64(state + FDL_STATUS, 0 - 6);` |
+| `lib/fdlopen.cyr:996` | `fdlopen_init_full` | x86 | nothing, and says why | `store64(state + FDL_STATUS, 0 - 6);` |
+| `lib/fdlopen.cyr:1036` | `_fdlopen_verify_trusted` | x86 | aarch64's arm | `var st[144];` |
+| `lib/fdlopen.cyr:1071` | `fdlopen_init_trusted` | x86 | nothing, and says why | `if (state != 0) { store64(state + FDL_STATUS, 0 - 6); }` |
+| `lib/fnptr.cyr:119` | `fncall0` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:182` | `fncall0` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:194` | `fncall1` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:257` | `fncall1` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:269` | `fncall2` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:338` | `fncall2` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:350` | `fncall3` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:425` | `fncall3` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:437` | `fncall4` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:518` | `fncall4` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:530` | `fncall5` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:620` | `fncall5` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:632` | `fncall6` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:729` | `fncall6` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:759` | `fncall7` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:876` | `fncall7` | x86, aarch64 | its own arm | `return result;` |
+| `lib/fnptr.cyr:895` | `fncall8` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
+| `lib/fnptr.cyr:1024` | `fncall8` | x86, aarch64 | its own arm | `return result;` |
 | `lib/hashmap_fast.cyr:68` | `_fhm_probe16` | x86 | aarch64's arm | `return result;` |
 | `lib/math.cyr:1180` | `f64_fma` | x86, aarch64 | its own arm | `if (f64_is_nan(r) == 1) { return _F64M_DNAN; }` |
-| `lib/poison.cyr:164` | `_poison_lock_acquire` | x86, aarch64 | **nothing** | `return 0;` |
-| `lib/poison.cyr:175` | `_poison_lock_release` | aarch64 | **nothing** | `atomic_store(&_poison_lock, 0);` |
-| `lib/regression.cyr:931` | `_regression_sigpipe_hold` | x86, aarch64 | **nothing** | `if (rc != 0) { return 0; }` |
-| `lib/simd.cyr:53` | - | x86 | **nothing** | `fn f64v2_splat(x_bits): f64v2 {` |
-| `lib/simd.cyr:152` | - | x86 | **nothing** | `fn f64v4_splat(x_bits): f64v4 {` |
-| `lib/simd.cyr:282` | - | x86 | **nothing** | `fn f32v4_splat(x_bits): f32v4 {` |
-| `lib/simd.cyr:516` | - | x86 | **nothing** | `fn i32v4_splat(x): i32v4 {` |
-| `lib/simd.cyr:566` | - | x86 | **nothing** | `fn i64v2_splat(x): i64v2 {` |
-| `lib/string.cyr:55` | `streq` | aarch64 | x86's arm | `}` |
-| `lib/string.cyr:128` | `memeq` | aarch64 | x86's arm | `}` |
-| `lib/string.cyr:336` | `memcpy` | aarch64 | **nothing** | `if ((dst & 7) != 0) {` |
-| `lib/string.cyr:393` | `memmove` | aarch64 | **nothing** | `if (((dst + n) & 7) != 0) {` |
-| `lib/string.cyr:435` | `memmove` | aarch64 | **nothing** | `if ((dst & 7) != 0) {` |
-| `lib/sync.cyr:145` | `mutex_lock` | aarch64 | **nothing** | `return 0;` |
-| `lib/sync.cyr:157` | `mutex_trylock` | aarch64 | **nothing** | `return 1;` |
-| `lib/sync.cyr:169` | `mutex_timedlock` | aarch64 | **nothing** | `return 1;` |
-| `lib/sync.cyr:212` | `_mutex_wait` | aarch64 | **nothing** | `return 1;` |
-| `lib/sync.cyr:220` | `mutex_unlock` | aarch64 | **nothing** | `if (atomic_cas(m, 1, 0) == 1) { return 0; }` |
+| `lib/poison.cyr:171` | `_poison_lock_release` | x86 | aarch64's arm | `atomic_store(&_poison_lock, 0);` |
+| `lib/regression.cyr:1029` | `_regression_sigpipe_hold` | x86, aarch64, another | an error that names the fn | `if (rc != 0) { return 0; }` |
+| `lib/simd.cyr:53` | - | x86 | no arm has code | `fn f64v2_splat(x_bits): f64v2 {` |
+| `lib/simd.cyr:152` | - | x86 | no arm has code | `fn f64v4_splat(x_bits): f64v4 {` |
+| `lib/simd.cyr:282` | - | x86 | no arm has code | `fn f32v4_splat(x_bits): f32v4 {` |
+| `lib/simd.cyr:516` | - | x86 | no arm has code | `fn i32v4_splat(x): i32v4 {` |
+| `lib/simd.cyr:566` | - | x86 | no arm has code | `fn i64v2_splat(x): i64v2 {` |
+| `lib/string.cyr:61` | `streq` | x86, aarch64, another | aarch64's arm | `}` |
+| `lib/string.cyr:139` | `memeq` | x86, aarch64, another | aarch64's arm | `}` |
+| `lib/string.cyr:352` | `memcpy` | x86 | aarch64's arm | `if ((dst & 7) != 0) {` |
+| `lib/string.cyr:411` | `memmove` | x86 | aarch64's arm | `if (((dst + n) & 7) != 0) {` |
+| `lib/string.cyr:455` | `memmove` | x86 | aarch64's arm | `if ((dst & 7) != 0) {` |
+| `lib/sync.cyr:147` | `mutex_lock` | x86 | aarch64's arm | `return 0;` |
+| `lib/sync.cyr:159` | `mutex_trylock` | x86 | aarch64's arm | `return 1;` |
+| `lib/sync.cyr:171` | `mutex_timedlock` | x86 | aarch64's arm | `return 1;` |
+| `lib/sync.cyr:214` | `_mutex_wait` | x86 | aarch64's arm | `return 1;` |
+| `lib/sync.cyr:222` | `mutex_unlock` | x86 | aarch64's arm | `if (atomic_cas(m, 1, 0) == 1) { return 0; }` |
 | `lib/syscalls.cyr:39` | - | x86, aarch64 | **nothing** | `fn sys_clock_monotonic_ns(): i64 {` |
 | `lib/syscalls.cyr:222` | `signal_ignore` | x86, aarch64 | **nothing** | `}` |
 | `lib/syscalls.cyr:279` | `signal_default` | x86, aarch64 | **nothing** | `}` |
-| `lib/thread.cyr:217` | `_thread_spawn` | x86, aarch64 | **nothing** | `return ret;` |
-| `lib/thread.cyr:321` | `_thread_spawn_detached` | x86, aarch64 | **nothing** | `return ret;` |
-| `lib/thread_local.cyr:164` | - | x86 | **nothing** | `var _tlocal_foreign = 0;    # set by thread_local_use_foreig` |
-| `lib/thread_local.cyr:554` | `_tlocal_install` | x86 | **nothing** | `}` |
-| `lib/thread_local.cyr:558` | `_tlocal_install` | aarch64 | **nothing** | `}` |
-| `lib/thread_local.cyr:611` | `thread_local_get` | x86, aarch64 | **nothing** | `return ret;` |
-| `lib/thread_local.cyr:648` | `thread_local_set` | x86, aarch64 | **nothing** | `return 0;` |
-| `lib/tls.cyr:237` | `_tls_libssl_thread_ok` | x86 | **nothing** | `return true;` |
-| `lib/tls.cyr:490` | `_tls_init_resolve` | aarch64 | **nothing** | `_tls_ok = 1;` |
-| `lib/tls.cyr:885` | `_tls_resolve_introspect_syms` | aarch64 | **nothing** | `_tls_introspect_resolved = 1;` |
-| `lib/tls.cyr:1717` | `_tls_ssl_sock_timed_out` | x86 | **nothing** | `return 0;` |
-| `lib/tls.cyr:1787` | `_tls_sigpipe_hold` | x86 | **nothing** | `return 0;` |
-| `lib/tls.cyr:1809` | `_tls_sigpipe_release` | x86 | **nothing** | `return 0;` |
-| `lib/tls_native_hs13.cyr:1486` | `_tn_pk_find` | aarch64 | **nothing** | `while (e != 0) {` |
-| `lib/tls_native_hs13.cyr:1512` | `_tn_pk_new` | aarch64 | **nothing** | `atomic_store(&_tn_pk_head, e);` |
-| `lib/tls_native_hs13.cyr:1525` | `_tn_pk_add` | aarch64 | **nothing** | `atomic_store(&_tn_pk_claim, 0);` |
+| `lib/thread.cyr:214` | `_thread_spawn` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/thread.cyr:353` | `_thread_spawn_detached` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/thread_local.cyr:164` | - | x86 | nothing, and says why | `var _tlocal_foreign = 0;    # set by thread_local_use_foreig` |
+| `lib/thread_local.cyr:593` | `_tlocal_install` | x86 | nothing: the fn answers at its other ladder | `}` |
+| `lib/thread_local.cyr:597` | `_tlocal_install` | x86, aarch64, another | an error that names the fn | `}` |
+| `lib/thread_local.cyr:670` | `thread_local_get` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/thread_local.cyr:725` | `thread_local_set` | x86, aarch64, another | an error that names the fn | `return 0;` |
+| `lib/tls.cyr:239` | `_tls_libssl_thread_ok` | x86 | nothing, and says why | `return true;` |
+| `lib/tls.cyr:502` | `_tls_init_resolve` | x86 | aarch64's arm | `_tls_ok = 1;` |
+| `lib/tls.cyr:927` | `_tls_resolve_introspect_syms` | x86 | aarch64's arm | `_tls_introspect_resolved = 1;` |
+| `lib/tls.cyr:1767` | `_tls_ssl_sock_timed_out` | x86 | nothing, and says why | `return 0;` |
+| `lib/tls.cyr:1839` | `_tls_sigpipe_hold` | x86 | nothing, and says why | `return 0;` |
+| `lib/tls.cyr:1863` | `_tls_sigpipe_release` | x86 | nothing, and says why | `return 0;` |
+| `lib/tls_native_hs13.cyr:1507` | `_tn_pk_find` | x86 | aarch64's arm | `while (e != 0) {` |
+| `lib/tls_native_hs13.cyr:1616` | `_tn_pk_new` | x86 | aarch64's arm | `atomic_store(&_tn_pk_head, e);` |
+| `lib/tls_native_hs13.cyr:1629` | `_tn_pk_add` | x86 | aarch64's arm | `atomic_store(&_tn_pk_claim, 0);` |
 <!-- /inventory -->
 
-The next wave's sweep gives every row with "nothing" an arm or an `#else`. They are not equal:
+6.8.1's sweep left no ladder that a third architecture falls through. Before it, 63 of 77 were: with exit code 0 the locks
+of `alloc`, `freelist` and `poison` were empty, `atomic_cas` answered 0 for ever, `atomic_load_acquire` was a plain load,
+`fncall0` to `fncall8` called nothing, and `dynlib_open` ran x86-64's loader. "A third" is one no ladder names, so an arm
+for riscv64 answers riscv64 alone, and the port after it is told as this one was.
 
-| Reading | Ladders |
-|---|---|
-| answers as if it had worked | `atomic_cas`, `atomic_fetch_add`, `atomic_fence`, `fncall0` to `fncall8`, `_fl_lock_acquire`, `_poison_lock_acquire`, `_thread_spawn`, `_thread_spawn_detached`, `thread_local_get`, `thread_local_set` |
-| runs x86-64's code | `dynlib_open`, `fdlopen_helper_available`, `_fdlopen_verify_trusted`; `_fdlopen_mmap_elf_v`, whose only caller is x86-64's |
-| falls off the end of a fn that must answer | `signal_ignore`, `signal_default`, `_tlocal_install` (both ladders) |
-| skips the call; its caller goes on without it | `_regression_sigpipe_hold` |
-| leaves every wrapper undefined (the compiler says so) | `lib/syscalls.cyr` (39) |
-| a missing fence | `_chrono_init_mdays`, the five of `lib/sync.cyr`, `_poison_lock_release`, `_tn_pk_find`, `_tn_pk_new`, `_tn_pk_add` |
-| an unaligned load | `memcpy`, `memmove` (two); and `streq`, `memeq`, which take x86's arm |
-| already declines, or cannot matter | `lib/cpuid.cyr` (two), `lib/simd.cyr` (five: only the `#inline` hint), `_fdlopen_enter_ldso`, `fdlopen_init`, `fdlopen_init_full`, `fdlopen_init_trusted`, `dynlib_bootstrap_tls` (964, answered at 970), `dynlib_bootstrap_tls` (929, the same), `lib/thread_local.cyr` (164: `_tlocal_pool_take` and `_tlocal_pool_give`, which only the Windows and x86-64 macOS threads use), and `lib/tls.cyr`'s six: its libssl backend needs `fdlopen_init_full`, which refuses off x86-64 |
+The three of `lib/syscalls.cyr` still say nothing: its table and its two `sigaction` numbers come with the riscv64 peer.
 
-`atomic_load_acquire` and `atomic_store_release` compile x86's arm, so no count of empty ladders finds them: the sweep's
-gate has to ask for an arm that names the architecture, not only for code.
+| The fourth column | What it means | Where |
+|---|---|---|
+| aarch64's arm | the ladder says "not x86": a fence, an aligned load, a decline of x86-64's loader | `alloc`, `poison`, `sync`, `chrono`, `string`, `tls`, `tls_native_hs13`, `dynlib`, `fdlopen` |
+| its own arm | an answer that needs no instruction of its own: `callptr`, the soft multiply-add | `fnptr`, `math` |
+| an error that names the fn | `#assert 0`: the build fails until the architecture has its arm | `atomic`, `thread`, `thread_local`, `fdlopen`'s setjmp pair, `regression` |
+| nothing: the fn answers at its other ladder | one of the two rows above, further down | `fnptr`, `fdlopen`, `thread_local` |
+| nothing, and says why | the fn, or its caller, has declined before it, and the `#else` says so | `cpuid`, `dynlib`, `fdlopen`, `thread_local`, `tls` |
+| no arm has code | the `#inline` hint | `simd` |
+
+`tests/gates/platform/arch_ladders_fail_closed.sh` keeps it so (`stdlib_inventory.cyr --gaps`), and builds and runs the
+library for an architecture that does not exist. The reader also names an `#else` that holds machine code, which is some
+other architecture's, and it takes an `#elif` for no answer: that directive reads a number. A plain load where an acquire
+is meant is code, and no reader of ladders can call it wrong: that gate lists the fns that must refuse by name.

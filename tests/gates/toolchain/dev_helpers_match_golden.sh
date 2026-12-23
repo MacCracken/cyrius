@@ -61,7 +61,7 @@
 #                      format string, difflib's diff), the refusals
 #   stdlib_inventory   (6.8.1, replaced no script: the goldens are its own output, each figure of the small tree
 #                      counted by hand) the printed blocks, --write (the prose kept, a second run changes
-#                      nothing), --cov before the floors file, and the refusals: a module in no family, in
+#                      nothing), --cov before the floors file, --gaps, and the refusals: a module in no family, in
 #                      two, unknown, a fold, a block no key or no end closes
 #   no Python          `find scripts -name '*.py'` is empty, and no file under scripts/ has a
 #                      python #! line (the issue's acceptance: scripts/ holds no Python); and no
@@ -139,18 +139,43 @@
 # mutant: default_is_a_param programs/dev/stdlib_inventory.cyr _si_takes_len "            want = 0;\n" => "" -> "stdlib_inventory/print differs"
 # mutant: nested_comma programs/dev/stdlib_inventory.cyr _si_takes_len "c == 44 && dep == 1" => "c == 44" -> "stdlib_inventory/print differs"
 # mutant: first_param_dropped programs/dev/stdlib_inventory.cyr _si_takes_len "var want = 1;" => "var want = 0;" -> "stdlib_inventory/print differs"
-# mutant: third_is_not_named programs/dev/stdlib_inventory.cyr _si_arch "{ return SI_THIRD; }" => "{ return 0; }" -> "stdlib_inventory/print differs"
+# mutant: third_is_not_named programs/dev/stdlib_inventory.cyr _si_arch "{ return SI_NAMED; }" => "{ return 0; }" -> "stdlib_inventory/print differs"
 # mutant: ifplat_dropped programs/dev/stdlib_inventory.cyr _si_arch " || hc_eqc(name, \"x86\") == 1" => "" -> "stdlib_inventory/print differs"
 # mutant: not_linux_reached programs/dev/stdlib_inventory.cyr _si_cond "{ c.linux_alt = 0; }" => "{ }" -> "stdlib_inventory/print differs"
 # mutant: other_target_reached programs/dev/stdlib_inventory.cyr _si_cond "        c.linux = 0;\n" => "" -> "stdlib_inventory/print differs"
 # mutant: dash_d_arm_is_own programs/dev/stdlib_inventory.cyr _si_cond "    else { c.own = 0; }" => "" -> "stdlib_inventory/print differs"
 # mutant: if_arm_dropped programs/dev/stdlib_inventory.cyr _si_cond "if (hc_eqc(kw, \"#if\") == 1) { return c; }" => "" -> "stdlib_inventory/print differs"
-# mutant: tab_after_directive programs/dev/stdlib_inventory.cyr _si_cond "hc_split(hc_replace(l, hc_s(\"\\t\"), hc_s(\" \")), 32)" => "hc_split(l, 32)" -> "stdlib_inventory/print differs"
-# mutant: else_ignored programs/dev/stdlib_inventory.cyr _si_scan "if (vec_len(st) > 0) { _si_flip(vec_get(st, vec_len(st) - 1)); }" => "" -> "stdlib_inventory/print differs"
+# mutant: tab_after_directive programs/dev/stdlib_inventory.cyr _si_split "hc_split(hc_replace(l, hc_s(\"\\t\"), hc_s(\" \")), 32)" => "hc_split(l, 32)" -> "stdlib_inventory/print differs"
+# mutant: refusal_is_nothing programs/dev/stdlib_inventory.cyr _si_arm "if (g.refused == 1) { return 5; }" => "" -> "stdlib_inventory/print differs"
+# mutant: reason_is_nothing programs/dev/stdlib_inventory.cyr _si_arm "if ((g.says & (own | arm)) != 0) { return 6; }" => "" -> "stdlib_inventory/print differs"
+# mutant: reason_x86_shares programs/dev/stdlib_inventory.cyr _si_scan "top.said = 1 << ans;" => "top.said = 1 << SI_THIRD;" -> "stdlib_inventory/print differs"
+# mutant: reason_for_another_arm programs/dev/stdlib_inventory.cyr _si_arm_ends " && c.more == 0" => "" -> "stdlib_inventory/print differs"
+# mutant: bytecode_answers_linux programs/dev/stdlib_inventory.cyr _si_scan "            if (last != 0 && linux == 1) {\n" => "            if (last != 0) {\n" -> "stdlib_inventory/print differs"
+# mutant: second_arm_unseen programs/dev/stdlib_inventory.cyr _si_arm " && (g.ret & arm) == 0" => "" -> "stdlib_inventory/print differs"
+# mutant: second_arm_always programs/dev/stdlib_inventory.cyr _si_arm "(g.ret & arm) == 0" => "g.ret == 0" -> "stdlib_inventory/print differs"
+# mutant: half_an_answer programs/dev/stdlib_inventory.cyr _si_third "if (o.refused == 0 && (o.ret & _si_sets(0, SI_X86 | SI_ARM)) == 0) { continue; }" => "" -> "stdlib_inventory/print differs"
+# mutant: other_names_fewer programs/dev/stdlib_inventory.cyr _si_third " || (o.tested & g.tested) != g.tested" => "" -> "stdlib_inventory/print differs"
+# mutant: riscv64_is_every_port programs/dev/stdlib_inventory.cyr _si_arch "{ return SI_NAMED; }" => "{ return SI_THIRD; }" -> "stdlib_inventory/print differs"
+# mutant: hint_is_code programs/dev/stdlib_inventory.cyr _si_scan " || hc_eqc(t, \"#inline\") == 1" => "" -> "stdlib_inventory/print differs"
+# mutant: include_is_no_code programs/dev/stdlib_inventory.cyr _si_scan "{ t = l; named" => "{ named" -> "stdlib_inventory/print differs"
+# mutant: x86_arm_is_an_answer programs/dev/stdlib_inventory.cyr _si_gap "t <= 1" => "t < 1" -> "stdlib_inventory/print differs"
+# mutant: asm_is_an_answer programs/dev/stdlib_inventory.cyr _si_arm "    if ((g.named & (own | arm)) != 0 && ((g.seen | g.says) & (own | arm)) != 0) { return 8; }\n" => "" -> "stdlib_inventory/print differs"
+# mutant: asm_is_no_gap programs/dev/stdlib_inventory.cyr _si_gap " || t == 8" => "" -> "stdlib_inventory/print differs"
+# mutant: asm_body_unseen programs/dev/stdlib_inventory.cyr _si_asm "    var r = open >> 1;" => "    var r = 0;" -> "stdlib_inventory/print differs"
+# mutant: asm_never_ends programs/dev/stdlib_inventory.cyr _si_asm "{ open = 0; }" => "{ }" -> "stdlib_inventory/print differs"
+# mutant: asm_brace_below programs/dev/stdlib_inventory.cyr _si_asm "{ open = 2; r = 1; }" => "{ if (hc_has(t, \"{\") == 1) { open = 2; } r = 1; }" -> "stdlib_inventory/print differs"
+# mutant: peer_is_an_answer programs/dev/stdlib_inventory.cyr _si_scan "named = _si_is_arch_peer(l);" => "" -> "stdlib_inventory/print differs"
+# mutant: elif_is_else programs/dev/stdlib_inventory.cyr _si_next_arm "if (hc_pre(l, \"#elif\") == 0) {" => "if (1 == 1) {" -> "stdlib_inventory/print differs"
+# mutant: elif_is_an_answer programs/dev/stdlib_inventory.cyr _si_scan "        if (some == 1) { ans = 0; }\n" => "" -> "stdlib_inventory/print differs"
+# mutant: elif_takes_the_else programs/dev/stdlib_inventory.cyr _si_next_arm "    c.some = 0;\n" => "" -> "stdlib_inventory/print differs"
+# mutant: elif_asm_unseen programs/dev/stdlib_inventory.cyr _si_next_arm "    c.now = c.alt;\n" => "" -> "stdlib_inventory/print differs"
+# mutant: elif_target_kept programs/dev/stdlib_inventory.cyr _si_next_arm "    c.linux = c.linux_alt;\n" => "" -> "stdlib_inventory/print differs"
+# mutant: elif_names_dropped programs/dev/stdlib_inventory.cyr _si_next_arm "last.tested | _si_arch(vec_get(ws, 1))" => "last.tested" -> "stdlib_inventory/print differs"
+# mutant: gaps_exit_0 programs/dev/stdlib_inventory.cyr _si_gaps "if (bad > 0) { return 1; }" => "" -> "stdlib_inventory/gaps differs"
+# mutant: else_ignored programs/dev/stdlib_inventory.cyr _si_scan "if (top != 0) { _si_next_arm(top, l, last); }" => "" -> "stdlib_inventory/print differs"
 # mutant: ladder_never_ends programs/dev/stdlib_inventory.cyr _si_scan "        last = 0;\n" => "" -> "stdlib_inventory/print differs"
 # mutant: then_from_another_target programs/dev/stdlib_inventory.cyr _si_scan "        if (linux == 0) { continue; }\n" => "" -> "stdlib_inventory/print differs"
 # mutant: other_fns_arm programs/dev/stdlib_inventory.cyr _si_third " && hc_eq(o.fun, g.fun) == 1" => "" -> "stdlib_inventory/print differs"
-# mutant: other_targets_arm programs/dev/stdlib_inventory.cyr _si_third "o.linux == 0 || " => "" -> "stdlib_inventory/print differs"
 # mutant: other_files_arm programs/dev/stdlib_inventory.cyr _si_third "hc_eq(o.path, g.path) == 1 && " => "" -> "stdlib_inventory/print differs"
 # mutant: compiler_includes_of_includes programs/dev/stdlib_inventory.cyr _si_compilers "{ vec_push(todo, hc_dup(vec_get(inc, j))); j = j + 1; }" => "{ map_set(seen, hc_dup(vec_get(inc, j)), 1); j = j + 1; }" -> "stdlib_inventory/print differs"
 # mutant: any_src_is_a_compiler programs/dev/stdlib_inventory.cyr _si_compilers "hc_pre(vec_get(ns, i), \"main\") == 1" => "1 == 1" -> "stdlib_inventory/print differs"
@@ -312,6 +337,7 @@ R="$T/si"
 _si_tree "$R"
 _si_run print
 _si_run cov --cov "$R/cov.txt"
+_si_run gaps --gaps
 _si_run write --write
 cp "$R/$SID" "$T/si_once"
 _si_run write --write
@@ -330,7 +356,7 @@ _si_bad fold 's/^| rest | /&`foldy`, /'
 _si_bad no_block '/inventory: rest/,/\/inventory/d'
 _si_bad bad_key 's/inventory: ladders/inventory: steps/'
 _si_bad unclosed '/inventory: ladders/,$s/^<!-- .inventory -->$//'
-_axis_end "stdlib_inventory: the figures of a small checkout, --write (twice the same), --cov, and seven refusals that write nothing"
+_axis_end "stdlib_inventory: the figures of a small checkout, --write (twice the same), --cov, --gaps, and seven refusals that write nothing"
 
 # ── probe ────────────────────────────────────────────────────────────────────────────────
 PR="$T/probe_repo"

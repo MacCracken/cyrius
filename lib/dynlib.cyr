@@ -585,6 +585,8 @@ fn _dynlib_tls_own(): i64 {
         if (tp == load64(&fs)) { return tp; }
         tp = load64(tp + _DYNLIB_TLS_NEXT);
     }
+    #else
+    # dynlib_bootstrap_tls declines, so there is no block.
     #endif
     #endif
     return 0;
@@ -601,6 +603,8 @@ fn _dynlib_tlsdesc(): i64 {
         0xC3;                      # ret
     }
 }
+#else
+# dynlib_open declines, so there is no TLSDESC pair to point here.
 #endif
 #endif
 
@@ -639,6 +643,8 @@ fn _dynlib_tls_reloc(h, rtype, rsym, addend, slot): i64 {
         store64(slot, &_dynlib_tlsdesc);
         store64(slot + 8, at - off);
     }
+    #else
+    # dynlib_open declines, so there is no library to relocate.
     #endif
     #endif
     return 0;
@@ -923,9 +929,10 @@ fn dynlib_open(path): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 0;
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     # v6.6.4: an x86_64-only loader (R_X86_64_* reloc types, ld-linux-x86-64.so.2) —
-    # declined BY DECISION. ⚠ Land this WITH the ESYSXLAT 5→80 row, never the row alone:
+    # declined BY DECISION, on everything but x86_64 (6.8.1; it named aarch64 alone).
+    # ⚠ Land this WITH the ESYSXLAT 5→80 row, never the row alone:
     # with the row alone this fn turned fail-closed (raw fstat(5) ran as setxattr → EFAULT)
     # into fail-OPEN — it mmap'd an aarch64 .so, walked its relocs against x86 constants and
     # handed back a handle (measured under qemu). CHANGELOG [6.6.4]
@@ -1218,13 +1225,13 @@ fn dynlib_bootstrap_tls(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 0;
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     # v6.6.4: arch_prctl(ARCH_SET_FS) is x86-only; the raw 158 reached aarch64 as
     # getgroups(0x1002, tls), which SUCCEEDS (rc = ngroups) and fills the buffer with gids
     # — so a process with zero supplementary groups got rc == 0 and a bogus "TLS installed"
     # pointer back. Declined because the surrounding loader is x86_64-only, not because an
     # aarch64 TLS install is impossible: lib/thread_local.cyr's _tlocal_install already does
-    # `msr TPIDR_EL0` for the native path. CHANGELOG [6.6.4]
+    # `msr TPIDR_EL0` for the native path. CHANGELOG [6.6.4], [6.8.1]
     return 0;
     #endif
     # v6.6.8: x86-macOS declines too. Darwin has no arch_prctl — its raw 158 reached Darwin
@@ -1246,8 +1253,8 @@ fn dynlib_bootstrap_tls(): i64 {
     store64(tls, tls);            # tcb->self
     store64(tls + 8, tls + _DYNLIB_TLS_DTV);
     store64(tls + 16, tls);       # NPTL self-pointer
-    # arch_prctl(ARCH_SET_FS=0x1002, tls) — x86_64 syscall 158, and x86-only: the aarch64
-    # arm declined above, and this guard keeps the raw number out of arch-neutral code (the
+    # arch_prctl(ARCH_SET_FS=0x1002, tls) — x86_64 syscall 158, and x86-only: every other
+    # architecture declined above, and this guard keeps the raw number out of arch-neutral code (the
     # raw_syscall_literals_routed gate).
     # ⚠ The #ifndef MACOS is what keeps the NUMBER out of a macOS build; the early return
     # above alone would leave an unreachable-but-compiled 158 warning on every x86-macOS build
@@ -1268,6 +1275,8 @@ fn dynlib_bootstrap_tls(): i64 {
         store64(tls + _DYNLIB_TLS_NEXT, first);
     }
     return tls;
+    #else
+    # Declined at the top; the `return 0` below only ends the fn.
     #endif
     #endif
     #ifndef CYRIUS_ARCH_X86

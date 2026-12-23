@@ -18,7 +18,7 @@ Memory and string operations on null-terminated C strings.
 |----------|-----------|-------------|
 | `strlen` | `strlen(s) → len` | Length of null-terminated string. Reads whole 8-aligned words, the one holding `s` first (its bytes before `s` masked), so the cost does not depend on `s`'s offset mod 8; every word read holds a byte of the string, so it never crosses a page (6.7.21) |
 | `streq` | `streq(a, b) → 0/1` | Compare two strings for equality. One pass, eight bytes a step, stopping at the first difference or NUL (6.7.21; was strlen twice then memeq); no read crosses into a page past either string |
-| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). The first bytes alone, then eight bytes a compare (6.7.21); like the byte loop it replaced it reads no page beyond the first differing byte's: `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe (aarch64: aligned loads only, so it runs with the MMU off) |
+| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). The first bytes alone, then eight bytes a compare (6.7.21); like the byte loop it replaced it reads no page beyond the first differing byte's: `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe (aarch64 and riscv64: aligned loads only, so it runs with aarch64's MMU off) |
 | `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |
 | `memmove` | `memmove(dst, src, n) → dst` | Copy n bytes, correct for any overlap (6.7.19) |
 | `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
@@ -378,7 +378,7 @@ CLI argument parsing. On Linux `args_init()` copies the arguments from the proce
 
 ### fnptr.cyr
 
-Indirect function calls — an inline-assembly body per native target, `callptr` on cx.
+Indirect function calls — an inline-assembly body on x86_64 and aarch64, `callptr` on riscv64 and cx.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -883,7 +883,7 @@ instead of overflowing the request buffer (CYRIUS-2026-0010).
 
 ### dynlib.cyr
 
-Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, agnos and Windows
+Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, riscv64, agnos and Windows
 `dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall — on Windows the loader's body is compiled out,
 so a PE build that links the file warns at nothing (6.7.20).
 
@@ -1306,11 +1306,13 @@ last-definition-wins silently replace the MPMC channel on agnos only.
 
 Per-thread slot storage (TLS): **128 slots × 8 bytes** per thread. The public `TLOCAL_MAX_SLOTS` reports
 the count; the storage is sized by a `const`, so writing the var changes nothing (6.7.9). On Linux the
-block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on aarch64) and each
-worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
+block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on aarch64, `tp` on
+riscv64) and each worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
 per thread); macOS owns its thread-pointer register, so each real thread's block is found through
-a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos and cx,
-both single-threaded, keep one process-global array. Includes: syscalls, alloc, atomic, mmap.
+a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos keeps
+the first thread's slots in one array and gives every later thread a block through `%fs` (6.8.1; before agnos
+1.58.0 threads run one after another and all use the array); cx, single-threaded, keeps one array.
+Includes: syscalls, alloc, atomic, mmap.
 The Linux block `thread_local_init` installs and the Windows blocks are private mappings, never the
 bump heap, so a slot keeps its value across `alloc_reset()` (6.7.19; until then a reset handed the
 block to the program's next allocation).
@@ -1333,27 +1335,28 @@ Slots 0–15 are reserved for applications that pick a fixed slot; a library tak
 
 ### atomic.cyr
 
-Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops, `ldar` / `stlr` and `dmb ish` on aarch64; plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
+Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops, `ldar` / `stlr` and `dmb ish` on aarch64; an `lr.d` / `sc.d` loop, `amoadd.d` and fences on riscv64 (6.8.1); plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on both arches); no ordering |
+| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on every architecture); no ordering |
 | `atomic_store` | `atomic_store(ptr, val) → 0` | Atomic 8-byte store; no ordering |
-| `atomic_load_acquire` | `atomic_load_acquire(ptr) → i64` | Load-acquire: no later access of this thread is performed before it — the reader's half of a flag publish (6.7.20). aarch64 `ldar`; a plain load on x86_64 (TSO) and cx. `ptr` must be 8-aligned |
-| `atomic_store_release` | `atomic_store_release(ptr, val) → 0` | Store-release: every earlier access of this thread is performed before it — the writer's half (6.7.20). aarch64 `stlr`; a plain store on x86_64 and cx. `ptr` must be 8-aligned |
-| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not. Acquire-release on aarch64 (`ldaxr` / `stlxr`), a full barrier on x86 (`lock cmpxchg`); bracket with `atomic_fence()` for a full barrier everywhere |
-| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add). Acquire-release on aarch64, a full barrier on x86 (`lock xadd`) |
-| `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64) |
+| `atomic_load_acquire` | `atomic_load_acquire(ptr) → i64` | Load-acquire: no later access of this thread is performed before it — the reader's half of a flag publish (6.7.20). aarch64 `ldar`; riscv64 `ld` and `fence r, rw`; a plain load on x86_64 (TSO) and cx. `ptr` must be 8-aligned |
+| `atomic_store_release` | `atomic_store_release(ptr, val) → 0` | Store-release: every earlier access of this thread is performed before it — the writer's half (6.7.20). aarch64 `stlr`; riscv64 `fence rw, w` and `sd`; a plain store on x86_64 and cx. `ptr` must be 8-aligned |
+| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not. Acquire-release on aarch64 (`ldaxr` / `stlxr`) and riscv64 (`lr.d.aq` / `sc.d.rl`), a full barrier on x86 (`lock cmpxchg`); bracket with `atomic_fence()` for a full barrier everywhere |
+| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add). Acquire-release on aarch64 and riscv64 (`amoadd.d.aqrl`), a full barrier on x86 (`lock xadd`) |
+| `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64; `fence rw, rw` on riscv64) |
 
 ### sync.cyr (v6.1.16)
 
 Portable process-internal mutex with acquire/release memory ordering. Linux
-x86_64/aarch64 use a **three-state** futex lock (v6.5.9 — Drepper "Futexes Are
+x86_64, aarch64 and riscv64 use a **three-state** futex lock (v6.5.9 — Drepper "Futexes Are
 Tricky", Mutex Take 3: `0` free / `1` held-no-waiters / `2` held-waiters-may-be-parked);
 macOS runs the same three-state lock parked on Darwin's `__ulock` (`lib/sync_macos.cyr`, v6.5.44 —
 a busy-wait spinlock before that); Windows runs it parked on kernelbase's `WaitOnAddress`
 (`lib/sync_windows.cyr`, 6.7.21 — an SRWLOCK before, which could not wait with a deadline); agnos
-and cx, single-threaded, never wait: the cell records the hold. Includes: atomic, alloc, syscalls,
+runs it on `futex#119` from agnos 1.58.0 (6.8.1). An older agnos, whose threads run one after another, and cx,
+single-threaded, never wait: the cell records the hold. Includes: atomic, alloc, syscalls,
 chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
 
 | Function | Signature | Description |
@@ -1369,7 +1372,7 @@ an uncontended lock/unlock pair went **392 ns → 48 ns** (against ~7 ns for a b
 `atomic_cas`), and that tax compounded through every lock-guarded structure in
 the stdlib. On x86_64 the `lock cmpxchg` is the barrier and no `mfence` stands beside
 it (Windows since 6.7.21, Linux and macOS since 6.8.0): **44 ns → 8 ns** on a Ryzen 7
-5800H. aarch64 keeps its explicit fences.
+5800H. Every other architecture (aarch64, riscv64) keeps its explicit fences.
 
 ### async.cyr
 
@@ -2433,7 +2436,7 @@ A secure exec (the kernel's AT_SECURE, or a real / effective uid or gid that dif
 | `fdlopen_init` | `fdlopen_init(state) → -1/-6/-8` | Probe helper; use fdlopen_init_full for full orchestration |
 | `fdlopen_init_full` | `fdlopen_init_full(state) → 0 or negative` | Complete ld.so-entry dance; populates fn pointers on success |
 | `fdlopen_helper_available` | `fdlopen_helper_available() → 0/1` | Check if ~/.cyrius/dlopen-helper exists |
-| `dl_setjmp` | `dl_setjmp(buf) → 0/nonzero` | Capture x86_64 callee-saved state (128-byte jmp_buf) |
+| `dl_setjmp` | `dl_setjmp(buf) → 0/nonzero` | Capture the callee-saved registers, sp and the return address into a 128-byte jmp_buf (x86_64, aarch64 and riscv64; not the float registers). Windows and cx: a stub that answers 0 |
 | `dl_longjmp` | `dl_longjmp(buf, val)` | Restore state and jump (does not return) |
 | `fdlopen_slot` | `fdlopen_slot(state, offset) → fn*` | Get fn pointer at offset in state (0 if uninit) |
 | `fdlopen_dlopen` | `fdlopen_dlopen(state) → fn*` | Get real glibc dlopen |

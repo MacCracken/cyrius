@@ -43,16 +43,23 @@ fn strlen(s: cstring): i64 {
 # flag in byte 7 shifts out and the mask is all ones). A word is read only while every byte before it
 # compared equal and none was a NUL, so no read passes either string's end by more than its own
 # word. x86, cx and PE load unaligned words while a + i and b + i are both 8 or more bytes from the end
-# of their 4 KiB pages, else a byte step — no load crosses into a page the strings do not reach.
-# aarch64 loads only aligned words (the MMU-off rule): when a and b are equal mod 8, the aligned words
-# holding them, the bytes before a and b forced to 0xFF in both first words (equal, and no NUL); when
-# they are not, one byte loop. CHANGELOG [6.7.21]
+# of their 4 KiB pages, else a byte step — no load crosses into a page the strings do not reach. Every
+# architecture but x86 and cx loads only aligned words (aarch64's MMU-off rule): when a and b are equal
+# mod 8, the aligned words holding them, the bytes before a and b forced to 0xFF in both first words
+# (equal, and no NUL); when they are not, one byte loop. CHANGELOG [6.7.21]
+#
+# ⛔ ALIGNED LOADS ARE THE RULE, unaligned ones the exception x86 and cx are named for. Here, in memeq,
+# memcpy and memmove the aligned arm is every other architecture's, so one this file does not name never
+# loads an unaligned word (it did through 6.8.0, where only aarch64 was named). The unaligned arm of
+# streq and memeq is guarded against aarch64 and riscv64 by name: past the aligned arm's `return` it is dead
+# code for a new architecture, until its name joins that guard. CHANGELOG [6.8.1]
 fn streq(a: cstring, b: cstring): i64 {
     var lo = 0x0101010101010101;
     var hi = 0x8080808080808080;
     var va = 0;
     var vb = 0;
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_TARGET_CX
     if (((a ^ b) & 7) == 0) {
         var k = a & 7;
         var m0 = (1 << (k << 3)) - 1;
@@ -79,7 +86,10 @@ fn streq(a: cstring, b: cstring): i64 {
         c = load8(a + t);
     }
     return 0;
-    #else
+    #endif
+    #endif
+    #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     var i = 0;
     while (1) {
         if (((a + i) & 4095) <= 4088 && ((b + i) & 4095) <= 4088) {
@@ -101,6 +111,7 @@ fn streq(a: cstring, b: cstring): i64 {
     }
     return 0;
     #endif
+    #endif
 }
 
 # Compare first n bytes. Returns 1 if equal, 0 if not; n <= 0 compares nothing (1).
@@ -116,16 +127,17 @@ fn streq(a: cstring, b: cstring): i64 {
 # their 4 KiB pages (page sizes are multiples of 4 KiB), a byte at a time across a page end, then ONE
 # word at n - 8 overlapping the last; n 4..7: two overlapping 4-byte loads when both ranges lie inside
 # one page; else bytes.
-# aarch64 loads only aligned words, so it runs with the MMU off (memcpy's rule, CHANGELOG [6.7.19]):
-# when a and b are equal mod 8, the aligned word holding a (its bytes before a shifted out), aligned
-# words, and the last aligned word masked to the bytes below n; otherwise, from 16 bytes up, bytes to
-# an 8-aligned a, then each 8 bytes of b merged by shifts from the two aligned words they straddle
-# (_mem_fwd_mis's shape) — the upper word read only after the chunk's bytes in the lower one compared
-# equal when it starts a 4 KiB page — then bytes (under 16: bytes). CHANGELOG [6.7.21]
+# Every architecture but x86 and cx loads only aligned words, so it runs with aarch64's MMU off (memcpy's
+# rule, CHANGELOG [6.7.19]): when a and b are equal mod 8, the aligned word holding a (its bytes before a
+# shifted out), aligned words, and the last aligned word masked to the bytes below n; otherwise, from 16
+# bytes up, bytes to an 8-aligned a, then each 8 bytes of b merged by shifts from the two aligned words
+# they straddle (_mem_fwd_mis's shape) — the upper word read only after the chunk's bytes in the lower one
+# compared equal when it starts a 4 KiB page — then bytes (under 16: bytes). CHANGELOG [6.7.21]
 fn memeq(a, b, n): i64 {
     if (n <= 0) { return 1; }
     if (load8(a) != load8(b)) { return 0; }
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_TARGET_CX
     var i = 0;
     if (((a ^ b) & 7) == 0) {
         var k = a & 7;
@@ -185,7 +197,10 @@ fn memeq(a, b, n): i64 {
         i = i + 1;
     }
     return 1;
-    #else
+    #endif
+    #endif
+    #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     if (n < 8) {
         if (n >= 4) {
             if (((a & 4095) + n) <= 4096 && ((b & 4095) + n) <= 4096) {
@@ -233,13 +248,14 @@ fn memeq(a, b, n): i64 {
     }
     return 1;
     #endif
+    #endif
 }
 
-# The forward copy memcpy and memmove take on aarch64 when src and dst differ mod 8 (it is right
-# for any n, and for co-aligned ones too): bytes to an 8-aligned dst, then each 8-byte chunk merged
-# from the two aligned source words it straddles ((lo >> 8k) | (hi << (64 - 8k)), k = the source's
-# offset in its word), then a byte tail. Every access is aligned, so it runs with the MMU off;
-# each word read holds a byte of src[0..n), so it stays on the source's pages. A store reaches no
+# The forward copy memcpy and memmove take on every architecture but x86 and cx when src and dst differ
+# mod 8 (it is right for any n, and for co-aligned ones too): bytes to an 8-aligned dst, then each 8-byte
+# chunk merged from the two aligned source words it straddles ((lo >> 8k) | (hi << (64 - 8k)), k = the
+# source's offset in its word), then a byte tail. Every access is aligned, so it runs with aarch64's MMU
+# off; each word read holds a byte of src[0..n), so it stays on the source's pages. A store reaches no
 # source byte the pass still reads, so it is memmove's forward pass, and it gives memcpy the
 # forward byte loop's bytes for every dst <= src or dst >= src + 8. CHANGELOG [6.7.19]
 fn _mem_fwd_mis(dst, src, n): i64 {
@@ -277,9 +293,9 @@ fn _mem_fwd_mis(dst, src, n): i64 {
     return dst;
 }
 
-# memmove's backward pass on aarch64 when src and dst differ mod 8 (dst inside (src, src + n)):
-# _mem_fwd_mis's mirror, from the end — bytes down to an 8-aligned dst + i, merged 8-byte chunks,
-# a byte head. Each store lands above every source byte still to be read. CHANGELOG [6.7.19]
+# memmove's backward pass on every architecture but x86 and cx when src and dst differ mod 8 (dst inside
+# (src, src + n)): _mem_fwd_mis's mirror, from the end — bytes down to an 8-aligned dst + i, merged 8-byte
+# chunks, a byte head. Each store lands above every source byte still to be read. CHANGELOG [6.7.19]
 fn _mem_bwd_mis(dst, src, n): i64 {
     var i = n;
     while (i > 0 && ((dst + i) & 7) != 0) {
@@ -320,9 +336,9 @@ fn _mem_bwd_mis(dst, src, n): i64 {
 # Forward: a 1-, a 2- and a 4-byte step, each only if needed, to an 8-aligned dst, then 8-byte
 # chunks, then a 4-, a 2- and a 1-byte step for what is left; under 8 bytes only the byte loop
 # runs, so a tiny copy pays one compare for the chunks. Every store is aligned to its width, and
-# every load too when src and dst are equal mod 8. When they differ mod 8, aarch64 copies through
-# _mem_fwd_mis (aligned loads only): with the MMU off or on a Device mapping an unaligned access
-# faults there. x86 and cx never fault on alignment and keep the unaligned chunks (faster).
+# every load too when src and dst are equal mod 8. When they differ mod 8, every architecture but x86
+# and cx copies through _mem_fwd_mis (aligned loads only): with aarch64's MMU off, or on a Device
+# mapping, an unaligned access faults. x86 and cx never do and keep the unaligned chunks (faster).
 # Pure cyrius, no asm: a per-target asm block (the old x86 `rep movsb`) was emitted unchanged by
 # the aarch64 backend and misaligned every instruction after it. A forward chunked copy leaves
 # the same bytes as a forward byte loop for every input, overlaps included, except when dst lies
@@ -333,9 +349,11 @@ fn memcpy(dst, src, n): i64 {
     if (n >= 8) {
         var gap = dst - src;
         if (gap <= 0 || gap >= 8) {
-            #ifdef CYRIUS_ARCH_AARCH64
+            #ifndef CYRIUS_ARCH_X86
+            #ifndef CYRIUS_TARGET_CX
             # src and dst differ mod 8: the chunks below would load src unaligned (a fault there).
             if ((gap & 7) != 0) { return _mem_fwd_mis(dst, src, n); }
+            #endif
             #endif
             if ((dst & 7) != 0) {
                 if ((dst & 1) != 0) {
@@ -382,17 +400,19 @@ fn memcpy(dst, src, n): i64 {
 # 2- and a 1-byte step for what is left. Each piece is loaded whole before it is stored, and
 # every store lands on bytes the pass has already read (above the next load going down, below it
 # going up), so any distance is safe. Accesses are aligned as memcpy's, by the same rule: when src
-# and dst differ mod 8, aarch64 copies through _mem_bwd_mis / _mem_fwd_mis (aligned loads only).
-# Pure cyrius, as memcpy. CHANGELOG [6.7.19]
+# and dst differ mod 8, every architecture but x86 and cx copies through _mem_bwd_mis / _mem_fwd_mis
+# (aligned loads only). Pure cyrius, as memcpy. CHANGELOG [6.7.19]
 fn memmove(dst, src, n): i64 {
     if (n <= 0) { return dst; }
     if (dst > src) {
         if (dst < src + n) {
             var i = n;
             if (n >= 8) {
-                #ifdef CYRIUS_ARCH_AARCH64
+                #ifndef CYRIUS_ARCH_X86
+                #ifndef CYRIUS_TARGET_CX
                 # src and dst differ mod 8: the chunks would load src unaligned (memcpy's rule).
                 if (((dst - src) & 7) != 0) { return _mem_bwd_mis(dst, src, n); }
+                #endif
                 #endif
                 if (((dst + n) & 7) != 0) {
                     if (((dst + n) & 1) != 0) {
@@ -432,9 +452,11 @@ fn memmove(dst, src, n): i64 {
     }
     var j = 0;
     if (n >= 8) {
-        #ifdef CYRIUS_ARCH_AARCH64
+        #ifndef CYRIUS_ARCH_X86
+        #ifndef CYRIUS_TARGET_CX
         # src and dst differ mod 8: the chunks would load src unaligned (memcpy's rule).
         if (((dst - src) & 7) != 0) { return _mem_fwd_mis(dst, src, n); }
+        #endif
         #endif
         if ((dst & 7) != 0) {
             if ((dst & 1) != 0) {

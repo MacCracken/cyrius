@@ -43,6 +43,9 @@ fn _hsr_nr_getrandom(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     return 278;
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return 278;
+    #endif
     #ifdef CYRIUS_ARCH_X86
     return 318;
     #endif

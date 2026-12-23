@@ -30,8 +30,13 @@ fn _lb_fence(): i64 {
 #ifdef CYRIUS_ARCH_AARCH64
     asm { dmb }
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+    asm { fence }
+#endif
 #ifndef CYRIUS_ARCH_AARCH64
+#ifndef CYRIUS_ARCH_RISCV64
     asm { mfence }
+#endif
 #endif
     return 0;
 }

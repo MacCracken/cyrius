@@ -70,7 +70,10 @@ fn _at_early(arg): i64 { sys_exit(3); return 7; }
 #ifdef CYRIUS_ARCH_AARCH64
 var _AT_PRLIMIT = 261;
 #endif
-#ifndef CYRIUS_ARCH_AARCH64
+#ifdef CYRIUS_ARCH_RISCV64
+var _AT_PRLIMIT = 1261;
+#endif
+#ifdef CYRIUS_ARCH_X86
 var _AT_PRLIMIT = 302;
 #endif
 var _AT_RLIMIT_NPROC = 6;

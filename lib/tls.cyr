@@ -238,6 +238,8 @@ fn _tls_libssl_thread_ok(): bool {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_X86
     if (syscall(SYS_GETTID) != syscall(SYS_GETPID)) { return false; }
+    #else
+    # No libssl here: fdlopen_init_full declines off x86_64.
     #endif
     #endif
     return true;
@@ -492,12 +494,12 @@ fn _tls_init_resolve(): i64 {
     # v6.5.39 — release fence before the readiness publish, same class as
     # lib/chrono.cyr's `_chrono_mdays`. `_tls_ok` gates every consumer (:594/:654/:806 and
     # `tls_available()`), and the ~40 `_fn_*` function pointers resolved above it must be
-    # visible to any thread that observes it set. aarch64 only — see the chrono comment for
+    # visible to any thread that observes it set. Not on x86 (TSO) — see the chrono comment for
     # why this copies `lib/freelist.cyr` and not `lib/alloc.cyr`.
     # (6.6.14: the attempt latch the lazy-init proposal named is now `_tls_init_state`, a
     # 0 -> 1 -> 2 claim; its publish happens after this one, through atomic_store.)
     # atomic.cyr is included at the top of this file (6.6.14; it used to arrive transitively).
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();
     #endif
     _tls_ok = 1;
@@ -885,7 +887,7 @@ var _tls_introspect_state        = 0;   # 0 / 1 resolving / 2 done (6.6.14)
 
 # Resolve the introspection symbols once: a 0 -> 1 -> 2 claim (6.6.14 — it was a check-then-set
 # flag); `_tls_introspect_resolved` stays the published readiness
-# flag (fenced on aarch64) the fast path reads. Callers are the main-thread libssl arms, so — as in
+# flag (fenced, but for x86) the fast path reads. Callers are the main-thread libssl arms, so — as in
 # _tls_init — a claim held by someone else can only be one inherited through fork(): the caller does
 # not wait for it, and each arm's own null-pointer checks refuse whatever was left unresolved.
 # 1 when the introspection latch is ORPHANED: claimed (state 1) and never published, seen from the
@@ -921,8 +923,8 @@ fn _tls_resolve_introspect_syms(): i64 {
     _fn_EVP_PKEY_free_v          = tls_dlsym("EVP_PKEY_free");
     # v6.5.39 — same publish shape, and the proposal missed this one entirely: the
     # `_fn_*_v` introspection pointers resolved above must be visible to any thread that
-    # observes the flag. aarch64 only.
-    #ifdef CYRIUS_ARCH_AARCH64
+    # observes the flag. Not on x86 (TSO).
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();
     #endif
     _tls_introspect_resolved = 1;
@@ -1779,6 +1781,8 @@ fn _tls_ssl_sock_timed_out(fd, e, err): i64 {
     if (syscall(55, fd, 1, opt, &tv, &tl) != 0) { return 0; }   # getsockopt(SOL_SOCKET, opt)
     if (load64(&tv) == 0 && load64(&tv + 8) == 0) { return 0; }  # no timeout armed
     return 1;
+    #else
+    # No libssl here: fdlopen_init_full declines off x86_64.
     #endif
     #endif
     return 0;
@@ -1844,6 +1848,8 @@ fn _tls_sigpipe_hold(sp): i64 {
         if ((load64(&pend) & _TLS_SIGPIPE_BIT) != 0) { fl |= 2; }
     }
     store64(sp + 8, fl);
+    #else
+    # No libssl here: fdlopen_init_full declines off x86_64.
     #endif
     #endif
     return 0;
@@ -1871,6 +1877,8 @@ fn _tls_sigpipe_release(sp): i64 {
         }
     }
     syscall(SYS_RT_SIGPROCMASK, 2, sp, 0, 8);                            # SIG_SETMASK
+    #else
+    # No libssl here: fdlopen_init_full declines off x86_64.
     #endif
     #endif
     return 0;

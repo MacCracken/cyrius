@@ -59,6 +59,9 @@ fn _check_audit_arch(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     assert_eq(AUDIT_ARCH_NATIVE, 0xC00000B7, "AUDIT_ARCH_NATIVE is AUDIT_ARCH_AARCH64");
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    assert_eq(AUDIT_ARCH_NATIVE, 0xC00000F3, "AUDIT_ARCH_NATIVE is AUDIT_ARCH_RISCV64");
+    #endif
     return 0;
 }
 

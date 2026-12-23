@@ -60,6 +60,9 @@ fn _se_connect(port): i64 {
 #ifdef CYRIUS_ARCH_AARCH64
 var _SE_NR_GETSOCKOPT = 209;
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+var _SE_NR_GETSOCKOPT = 209;
+#endif
 #ifdef CYRIUS_ARCH_X86
 var _SE_NR_GETSOCKOPT = 55;
 #endif

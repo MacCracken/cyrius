@@ -21,6 +21,10 @@ fn _pipe_rt(fds): i64 {
     _pn = SYS_PIPE2;
     return syscall(_pn, fds, 0);
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    _pn = SYS_PIPE2;
+    return syscall(_pn, fds, 0);
+    #endif
     #ifdef CYRIUS_ARCH_X86
     _pn = SYS_PIPE;
     return syscall(_pn, fds);

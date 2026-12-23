@@ -11,6 +11,8 @@
 #   --cov FILE     entered-fn figures that go before tests/data/coverage_floors.txt's; repeatable. A line is
 #                  `core lib/x.cyr <entered> <public>` (a table of tests/gates/memory/coverage_floors.inc's
 #                  _cf_measure) or `lib/x.cyr <entered>/<public>` (a floors file); any other is not read
+#   --gaps         only the ladders a third architecture falls through, one a line, and how many ladders it reaches;
+#                  exit 1 when there is one. The document is not read (tests/gates/platform/arch_ladders_fail_closed.sh)
 #   --repo DIR     the checkout (default: $CYRIUS_REPO, or the one around the cwd)
 #
 # WHAT THE DOCUMENT GIVES IT. The rows of the first table under `## Families`: `| <family> | `mod`, `mod` (peer), .. |`.
@@ -35,14 +37,20 @@
 #   fuzz       the harnesses in fuzz/ whose opening comment names the module's file; one that names none counts
 #              for the module its own name starts with (the longest that fits)
 #   bench      the rows of benches/*.bcyr whose timed fn calls one, itself or through the file's own fns
-#   ladders    `#ifdef CYRIUS_ARCH_*` / `#ifplat` ladders that leave a third architecture on Linux with no arm, over
-#              those one could reach. A ladder is the arms with no code between them
+#   ladders    `#ifdef CYRIUS_ARCH_*` / `#ifplat` ladders a third architecture on Linux falls through, over those one
+#              reaches. "A third" is one no ladder names, so riscv64's arm answers riscv64 alone and the next port is
+#              still told. A ladder is the arms with no code between them. A third falls through one that gives it
+#              nothing, x86's arm, or code of a named architecture: an `asm` block, or an included file with that name
+#              in its own. An `#elif` answers none: it reads a number, not the architecture. A third does not fall
+#              through where its arm is "not x86" or its own; where an `#assert 0` refuses it by name; where its arm is
+#              a comment alone (why nothing is right); where the fn answers it at another ladder, one that names the
+#              same architectures and returns or refuses; or where no arm has code (the `#inline` hint is none)
 #   lengths    its public fns that take a length, then the document's words. A parameter is one by its name: it ends in
 #              len, length, size, sz, cap, capacity, cnt, count, max or bytes; it is, or ends in a `_` and, n, num,
 #              total, argc, nfds, nevents, maxevents or nchanges; or it starts with `n_`
 #
-# Exit: 0 · 1 a document or module the figures cannot be placed in · 2 usage / setup. Linux only. Its row:
-# tests/gates/toolchain/dev_helpers_match_golden.sh. CHANGELOG [6.8.1]
+# Exit: 0 · 1 a document or module the figures cannot be placed in, or a ladder --gaps names · 2 usage / setup. Linux
+# only. Its row: tests/gates/toolchain/dev_helpers_match_golden.sh. CHANGELOG [6.8.1]
 
 include "programs/dev/helper_common.cyr"
 include "lib/hashmap.cyr"
@@ -63,7 +71,7 @@ struct Mod {
     cov;        # `n/m`, or 0
     fuzz;       # harness names, a vec
     bench;
-    gaps;       # ladders with no arm for a third architecture ...
+    gaps;       # ladders a third architecture falls through ...
     lads;       # ... of those one reaches
     comp;       # 1 when a compiler holds it
 }
@@ -81,8 +89,12 @@ struct Ladder {
     path;
     line;
     fun;        # the fn whose body it is in, or 0 (it stands between fns)
-    seen;       # one bit per set of architectures some line of it is compiled for
-    tested;     # the architectures it names: SI_X86 | SI_ARM | SI_THIRD
+    seen;       # one bit per set of architectures some line of it is compiled for on Linux ..
+    ret;        # .. of those, the sets with a `return` ..
+    says;       # .. and those of an arm that is a comment alone
+    named;      # .. and those that may compile a named architecture's code: an `asm` line, a file of its name
+    refused;    # 1 when an `#assert 0` refuses a third architecture
+    tested;     # the architectures it names: SI_X86 | SI_ARM | SI_NAMED
     linux;      # 1 when Linux compiles it
     at;         # where the block it stands in opens (0: none)
     then;       # the next line a third architecture compiles after it, or 0
@@ -90,8 +102,9 @@ struct Ladder {
 
 var SI_X86 = 1;
 var SI_ARM = 2;
-var SI_THIRD = 4;
-var SI_ANY = 7;
+var SI_NAMED = 4;       # any other a ladder names (riscv64)
+var SI_THIRD = 8;       # one no ladder names: "a third architecture", also once a real third has its arms
+var SI_ANY = 15;
 
 # One open conditional: what its arm in force, and its other one, are compiled for.
 struct Cond {
@@ -103,6 +116,9 @@ struct Cond {
     linux_alt;
     own;        # ... and whether a compiler's build does: no agnos, cx or -D arm
     own_alt;
+    some;       # 1 in the `#elif` arm of one that tests an architecture
+    said;       # the arm in force has a comment: the bit of the set it is compiled for on Linux ..
+    more;       # .. and more than comments: a line of code, or a conditional
 }
 
 # The names a file declares itself. A variable hides no call: `f(1)` calls the fn below a `var f` too.
@@ -344,8 +360,20 @@ fn _si_fns(i, code): i64 {
 fn _si_arch(name): i64 {
     if (hc_eqc(name, "CYRIUS_ARCH_X86") == 1 || hc_eqc(name, "x86") == 1) { return SI_X86; }
     if (hc_eqc(name, "CYRIUS_ARCH_AARCH64") == 1 || hc_eqc(name, "aarch64") == 1) { return SI_ARM; }
-    if (hc_pre(name, "CYRIUS_ARCH_") == 1 || hc_eqc(name, "riscv64") == 1) { return SI_THIRD; }
+    if (hc_pre(name, "CYRIUS_ARCH_") == 1 || hc_eqc(name, "riscv64") == 1) { return SI_NAMED; }
     return 0;
+}
+
+# The words of the directive line `l`.
+fn _si_split(l): i64 {
+    var ws = vec_new();
+    var all = hc_split(hc_replace(l, hc_s("\t"), hc_s(" ")), 32);
+    var i = 0;
+    while (i < vec_len(all)) {
+        if (hc_n(vec_get(all, i)) > 0) { vec_push(ws, vec_get(all, i)); }
+        i = i + 1;
+    }
+    return ws;
 }
 
 # The conditional the directive line `l` opens.
@@ -359,13 +387,7 @@ fn _si_cond(l, line): *Cond {
     c.linux_alt = 1;
     c.own = 1;
     c.own_alt = 1;
-    var ws = vec_new();
-    var all = hc_split(hc_replace(l, hc_s("\t"), hc_s(" ")), 32);
-    var i = 0;
-    while (i < vec_len(all)) {
-        if (hc_n(vec_get(all, i)) > 0) { vec_push(ws, vec_get(all, i)); }
-        i = i + 1;
-    }
+    var ws = _si_split(l);
     if (vec_len(ws) < 2) { return c; }
     var kw = vec_get(ws, 0);
     var name = vec_get(ws, 1);
@@ -392,6 +414,48 @@ fn _si_flip(c: *Cond): i64 {
     t = c.own;
     c.own = c.own_alt;
     c.own_alt = t;
+    return 0;
+}
+
+# `c` goes on to the arm the line `l` opens, an `#else` or an `#elif`. An `#elif`'s is part of what is left: `alt` stays
+# for the arm after it, and the ladder names what its operand does.
+fn _si_next_arm(c: *Cond, l, last: *Ladder): i64 {
+    c.some = 0;
+    if (hc_pre(l, "#elif") == 0) { return _si_flip(c); }
+    c.now = c.alt;
+    c.linux = c.linux_alt;
+    c.own = c.own_alt;
+    if (c.arch == 0) { return 0; }
+    c.some = 1;
+    var ws = _si_split(l);
+    if (last != 0 && vec_len(ws) > 1) { last.tested = last.tested | _si_arch(vec_get(ws, 1)); }
+    return 0;
+}
+
+# 1 when the line `t` of code has some of an `asm { .. }` body, + 2 when the body goes on below it; `open` is 2 when one
+# goes on from above.
+fn _si_asm(t, open): i64 {
+    var b = hc_d(t);
+    var n = hc_n(t);
+    var r = open >> 1;
+    var p = 0;
+    while (p < n) {
+        if (open == 2) {
+            if (load8(b + p) == 125) { open = 0; }
+            p = p + 1;
+            continue;
+        }
+        if (_src_ident_char(load8(b + p)) == 0) { p = p + 1; continue; }
+        var e = _src_ident_end(b, p, n);
+        if (e - p == 3 && memeq(b + p, "asm", 3) == 1) { open = 2; r = 1; }
+        p = e;
+    }
+    return r | open;
+}
+
+# 1 when the `include` line `l` takes the file of an architecture ladders name.
+fn _si_is_arch_peer(l): i64 {
+    if (hc_has(l, "x86") == 1 || hc_has(l, "aarch64") == 1 || hc_has(l, "riscv64") == 1) { return 1; }
     return 0;
 }
 
@@ -462,6 +526,14 @@ fn _si_fn_at(decls, line): i64 {
     return r;
 }
 
+# The arm in force of `c` ends: a comment alone in it is what the ladder says of the architectures it is compiled for.
+fn _si_arm_ends(c: *Cond, last: *Ladder): i64 {
+    if (last != 0 && c.more == 0) { last.says = last.says | c.said; }
+    c.said = 0;
+    c.more = 0;
+    return 0;
+}
+
 # Read the conditional lines of the file `raw` (`code` its blanked copy). Its `#ifdef CYRIUS_ARCH_*` ladders join
 # _si_lads (`lads` 1); answers the files it includes in an arm a compiler's build takes.
 fn _si_scan(path, raw, code, lads): i64 {
@@ -470,6 +542,7 @@ fn _si_scan(path, raw, code, lads): i64 {
     var wait = vec_new();       # ladders whose next line a third architecture compiles is not met yet
     var last: *Ladder = 0;      # the ladder closed last, with no code after it
     var decls = 0;
+    var raws = 0;               # what _si_asm said of the line before
     var peer = _si_is_peer(path);
     var ls = hc_split(raw, 10);
     var cs = hc_split(code, 10);
@@ -479,9 +552,12 @@ fn _si_scan(path, raw, code, lads): i64 {
         i = i + 1;
         var k = SRC_COND_NONE;
         if (hc_pre(l, "#") == 1) { k = _src_cond_kind(hc_d(l), 0, hc_n(l)); }
+        var top: *Cond = 0;
+        if (vec_len(st) > 0) { top = vec_get(st, vec_len(st) - 1); }
+        if (top != 0 && (k == SRC_COND_END || k == SRC_COND_ELSE)) { _si_arm_ends(top, last); }
         if (k == SRC_COND_END) { if (vec_len(st) > 0) { vec_pop(st); } continue; }
         if (k == SRC_COND_ELSE) {
-            if (vec_len(st) > 0) { _si_flip(vec_get(st, vec_len(st) - 1)); }
+            if (top != 0) { _si_next_arm(top, l, last); }
             continue;
         }
         # what the open arms are compiled for
@@ -489,6 +565,7 @@ fn _si_scan(path, raw, code, lads): i64 {
         var linux = 1 - peer;
         var own = 1;
         var arch = 0;
+        var some = 0;
         var at = 0;
         var j = 0;
         while (j < vec_len(st)) {
@@ -497,11 +574,13 @@ fn _si_scan(path, raw, code, lads): i64 {
             linux = linux & c.linux;
             own = own & c.own;
             if (c.arch != 0) { arch = 1; }
+            some = some | c.some;
             if (arch == 0) { at = c.line; }
             j = j + 1;
         }
         if (k == SRC_COND_IF) {
             var o: *Cond = _si_cond(l, i);
+            if (top != 0) { top.more = 1; }
             vec_push(st, o);
             if (o.arch == 0 || lads == 0) { continue; }
             if (arch == 0) {
@@ -528,9 +607,28 @@ fn _si_scan(path, raw, code, lads): i64 {
             var e = hc_findb(l, 34, 9);
             if (e > 0) { vec_push(incs, hc_sub(l, 9, e)); }
         }
-        if (hc_n(hc_strip(vec_get(cs, i - 1))) == 0) { continue; }
+        # what Linux compiles in a ladder: another target's arm answers no Linux, and an `#elif`'s no architecture
+        var ans = set;
+        if (some == 1) { ans = 0; }
+        if (arch == 1 && last != 0 && linux == 1) {
+            if (hc_pre(l, "# ") == 1) { top.said = 1 << ans; }
+            if ((ans & (SI_THIRD | SI_X86)) == SI_THIRD && hc_pre(l, "#assert 0") == 1) { last.refused = 1; }
+        }
+        var t = hc_strip(vec_get(cs, i - 1));
+        raws = _si_asm(t, raws & 2);
+        var named = raws & 1;
+        if (arch == 1 && hc_pre(l, "include \"") == 1) { t = l; named = _si_is_arch_peer(l); }     # blanked in `code`
+        if (hc_n(t) == 0 || hc_eqc(t, "#inline") == 1) { continue; }       # a hint: it changes no answer
         # a line of code
-        if (arch == 1) { if (last != 0) { last.seen = last.seen | (1 << set); } continue; }
+        if (top != 0) { top.more = 1; }
+        if (arch == 1) {
+            if (last != 0 && linux == 1) {
+                last.seen = last.seen | (1 << ans);
+                if (hc_has(t, "return") == 1) { last.ret = last.ret | (1 << ans); }
+                if (named == 1) { last.named = last.named | (1 << set); }
+            }
+            continue;
+        }
         last = 0;
         if (linux == 0) { continue; }
         j = 0;
@@ -544,15 +642,36 @@ fn _si_scan(path, raw, code, lads): i64 {
     return incs;
 }
 
-# What a third architecture compiles of a ladder: 0 nothing, 1 x86's arm, 2 aarch64's, 3 its own ..
+# One bit per set of architectures that holds a third one and all of `with`, and none of `out`.
+fn _si_sets(with, out): i64 {
+    var r = 0;
+    var s = SI_THIRD;
+    while (s <= SI_ANY) {
+        if ((s & with) == with && (s & out) == 0) { r = r | (1 << s); }
+        s = s + 1;
+    }
+    return r;
+}
+
+# What a third architecture compiles of a ladder: 0 nothing, 1 x86's arm, 2 aarch64's, 3 its own, 5 an error that
+# names the fn, 6 nothing and a comment that says why, 7 nothing, as every architecture does, 8 code of an architecture
+# the ladder names, in the arm that answers it or in an `#elif`'s beside it ..
 fn _si_arm(g: *Ladder): i64 {
-    if ((g.seen & (1 << SI_THIRD)) != 0) { return 3; }
-    if ((g.seen & (1 << (SI_THIRD | SI_ARM))) != 0) { return 2; }
-    if ((g.seen & (1 << (SI_THIRD | SI_X86))) != 0) { return 1; }
+    var own = _si_sets(0, SI_X86 | SI_ARM);
+    var arm = _si_sets(SI_ARM, 0);              # `#ifndef CYRIUS_ARCH_X86`
+    if (g.refused == 1) { return 5; }
+    if (g.seen == 0) { return 7; }
+    if ((g.named & (own | arm)) != 0 && ((g.seen | g.says) & (own | arm)) != 0) { return 8; }
+    if ((g.seen & own) != 0) { return 3; }
+    # x86's arm (`#ifndef CYRIUS_ARCH_AARCH64`) follows the "not x86" one: that one has to return before it
+    if ((g.seen & _si_sets(SI_X86, SI_ARM)) != 0 && (g.ret & arm) == 0) { return 1; }
+    if ((g.seen & arm) != 0) { return 2; }
+    if ((g.says & (own | arm)) != 0) { return 6; }
     return 0;
 }
 
-# .. or 4, nothing here and an arm of its own at another ladder of the same fn (lib/fdlopen.cyr's dl_setjmp).
+# .. or 4, nothing here and an answer at another ladder of the same fn (lib/fdlopen.cyr's dl_setjmp): one that names
+# every architecture this one does, and whose arm for the third returns or refuses.
 fn _si_third(g: *Ladder): i64 {
     var a = _si_arm(g);
     if (a != 0 || g.fun == 0) { return a; }
@@ -560,9 +679,63 @@ fn _si_third(g: *Ladder): i64 {
     while (i < vec_len(_si_lads)) {
         var o: *Ladder = _si_lad(_si_lads, i);
         i = i + 1;
-        if (o.linux == 0 || o.fun == 0) { continue; }
-        if (hc_eq(o.path, g.path) == 1 && hc_eq(o.fun, g.fun) == 1 && _si_arm(o) == 3) { return 4; }
+        if (o.fun == 0 || (o.tested & g.tested) != g.tested) { continue; }
+        if (o.refused == 0 && (o.ret & _si_sets(0, SI_X86 | SI_ARM)) == 0) { continue; }
+        if (hc_eq(o.path, g.path) == 1 && hc_eq(o.fun, g.fun) == 1) { return 4; }
     }
+    return 0;
+}
+
+# 1 when a third architecture falls through the ladder: nothing for it, x86's arm, or a named architecture's code.
+fn _si_gap(g: *Ladder): i64 {
+    var t = _si_third(g);
+    if (t <= 1 || t == 8) { return 1; }
+    return 0;
+}
+
+# What `_si_third` answered, in the words of the table.
+fn _si_words(t): i64 {
+    if (t == 0) { return hc_s("**nothing**"); }
+    if (t == 1) { return hc_s("**x86's arm**"); }
+    if (t == 2) { return hc_s("aarch64's arm"); }
+    if (t == 3) { return hc_s("its own arm"); }
+    if (t == 4) { return hc_s("nothing: the fn answers at its other ladder"); }
+    if (t == 5) { return hc_s("an error that names the fn"); }
+    if (t == 7) { return hc_s("no arm has code"); }
+    if (t == 8) { return hc_s("**another architecture's code**"); }
+    return hc_s("nothing, and says why");
+}
+
+# --gaps: a line for each ladder a third architecture falls through, then the count. 1 when there is one.
+fn _si_gaps(): i64 {
+    var n = 0;
+    var bad = 0;
+    var i = 0;
+    while (i < vec_len(_si_lads)) {
+        var g: *Ladder = _si_lad(_si_lads, i);
+        i = i + 1;
+        if (g.linux == 0) { continue; }
+        n = n + 1;
+        if (_si_gap(g) == 0) { continue; }
+        bad = bad + 1;
+        var sb = hc_sb();
+        hc_sba(sb, g.path);
+        hc_sbc(sb, ":");
+        hc_sbi(sb, g.line);
+        hc_sbc(sb, " ");
+        if (g.fun != 0) { hc_sba(sb, g.fun); } else { hc_sbc(sb, "-"); }
+        hc_sbc(sb, ": ");
+        hc_sba(sb, hc_replace(_si_words(_si_third(g)), hc_s("**"), hc_s("")));
+        hc_outln(hc_sbend(sb));
+    }
+    var e = hc_sb();
+    hc_sbc(e, "stdlib_inventory: ");
+    hc_sbi(e, n);
+    hc_sbc(e, " ladders a third architecture reaches, ");
+    hc_sbi(e, bad);
+    hc_sbc(e, " it falls through");
+    hc_outln(hc_sbend(e));
+    if (bad > 0) { return 1; }
     return 0;
 }
 
@@ -577,7 +750,7 @@ fn _si_count_ladders(): i64 {
             var m: *Mod = _si_mod(j);
             if (hc_eq(m.path, g.path) == 1) {
                 m.lads = m.lads + 1;
-                if (_si_third(g) == 0) { m.gaps = m.gaps + 1; }
+                m.gaps = m.gaps + _si_gap(g);
             }
             j = j + 1;
         }
@@ -981,14 +1154,9 @@ fn _si_ladders_block(): i64 {
         var ns = vec_new();
         if ((g.tested & SI_X86) != 0) { vec_push(ns, hc_s("x86")); }
         if ((g.tested & SI_ARM) != 0) { vec_push(ns, hc_s("aarch64")); }
-        if ((g.tested & SI_THIRD) != 0) { vec_push(ns, hc_s("a third")); }
+        if ((g.tested & SI_NAMED) != 0) { vec_push(ns, hc_s("another")); }
         _si_cell(sb, hc_join(ns, ", "));
-        var t = _si_third(g);
-        if (t == 0) { _si_cell(sb, hc_s("**nothing**")); }
-        elif (t == 1) { _si_cell(sb, hc_s("x86's arm")); }
-        elif (t == 2) { _si_cell(sb, hc_s("aarch64's arm")); }
-        elif (t == 3) { _si_cell(sb, hc_s("its own arm")); }
-        else { _si_cell(sb, hc_s("its own arm, at the fn's other ladder")); }
+        _si_cell(sb, _si_words(_si_third(g)));
         if (g.then == 0) { _si_cell(sb, hc_s("-")); }
         else {
             hc_sbc(sb, "`");
@@ -1076,20 +1244,22 @@ fn main(): i64 {
     hc_opt("write", 0);
     hc_opt("doc", 1);
     hc_opt("cov", 2);
+    hc_opt("gaps", 0);
     hc_opt("repo", 1);
-    hc_parse(PROG, "stdlib_inventory [--write] [--doc FILE] [--cov FILE]... [--repo DIR]", 0);
+    hc_parse(PROG, "stdlib_inventory [--write | --gaps] [--doc FILE] [--cov FILE]... [--repo DIR]", 0);
     _si_root = hc_repo_root(hc_optv("repo"));
     if (_si_root == 0) { _si_die(hc_s("no cyrius checkout here (run it from the checkout, or give --repo)"), 2); }
-    var docp = _si_at(hc_s("docs/development/stdlib-review.md"));
-    if (hc_optv("doc") != 0) { docp = hc_cstr(hc_optv("doc")); }
-    var doc = hc_read(docp);
-    if (doc == 0) { _si_die(hc_ccat("cannot read ", hc_s(docp)), 2); }
     _si_mods = vec_new();
     _si_names = map_new_str();
     _si_lads = vec_new();
     var folds = _si_folds();
     _si_modules_in("lib", "", folds);
     _si_modules_in("lib/unicode", "unicode/", folds);
+    if (hc_optv("gaps") != 0) { _si_read_modules(); return _si_gaps(); }
+    var docp = _si_at(hc_s("docs/development/stdlib-review.md"));
+    if (hc_optv("doc") != 0) { docp = hc_cstr(hc_optv("doc")); }
+    var doc = hc_read(docp);
+    if (doc == 0) { _si_die(hc_ccat("cannot read ", hc_s(docp)), 2); }
     _si_families(doc);
     _si_read_modules();
     _si_count_ladders();

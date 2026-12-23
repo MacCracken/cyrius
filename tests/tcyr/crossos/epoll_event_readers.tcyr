@@ -66,9 +66,15 @@ fn main(): i64 {
     assert_eq(EPOLL_EVENT_SIZE, 16, "EPOLL_EVENT_SIZE is 16 on aarch64 (unpacked: data @8)");
     assert_eq(load64(ev + 8), 0x1122334455667788, "the data is at +8, where the aarch64 kernel reads it");
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    assert_eq(EPOLL_EVENT_SIZE, 16, "EPOLL_EVENT_SIZE is 16 on riscv64 (unpacked: data @8)");
+    assert_eq(load64(ev + 8), 0x1122334455667788, "the data is at +8, where the riscv64 kernel reads it");
+    #endif
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     assert_eq(EPOLL_EVENT_SIZE, 12, "EPOLL_EVENT_SIZE is 12 on x86_64 (EPOLL_PACKED: data @4)");
     assert_eq(load64(ev + 4), 0x1122334455667788, "the data is at +4, where the x86_64 kernel reads it");
+    #endif
     #endif
 
     test_group("epoll_event_set fills a caller-owned (stack) buffer in the peer's layout");
@@ -82,8 +88,13 @@ fn main(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     assert_eq(load64(&sev + 8), 0x1122334455667788, "the data is at +8 on aarch64, as epoll_event_new puts it");
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    assert_eq(load64(&sev + 8), 0x1122334455667788, "the data is at +8 on riscv64, as epoll_event_new puts it");
+    #endif
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
     assert_eq(load64(&sev + 4), 0x1122334455667788, "the data is at +4 on x86_64, as epoll_event_new puts it");
+    #endif
     #endif
     var sev2[16];
     epoll_event_set(&sev2, EPOLLOUT, 0 - 2);

@@ -193,11 +193,14 @@ var _fdlopen_state_global = 0;
 #   +48  caller sp (via x9)          +56  x30 (return address)
 #   +64/+72 x25,x26  +80/+88 x27,x28  +96 x29 (caller fp)
 #
+# riscv64 / lp64d (6.8.1), 112 B of 128, +48 and +56 the same two again:
+#   +0..+40 s1..s6   +48 caller sp   +56 ra   +64..+96 s7..s11   +104 s0 (caller fp)
+#
 # Return value: 0 on direct call, non-zero on return-via-longjmp. If
 # longjmp was called with val==0, returns 1 (POSIX convention).
 #
 # v6.2.x: #naked so there is NO prologue — at entry the arg is in the first
-# arg register (rdi / x0) and the live sp + return address ARE the caller's. On
+# arg register (rdi / x0 / a0) and the live sp + return address ARE the caller's. On
 # aarch64 the caller's sp is `x29 + frame_size` (not x86's fixed `rbp+16`), so a
 # framed version can't capture it by a constant offset; #naked sidesteps that
 # entirely. Buffer offsets the test relies on: +48 = caller sp, +56 = return addr.
@@ -210,16 +213,17 @@ fn dl_setjmp(buf): i64 {
     # it is correct on EVERY target sharing the ABI it was written against:
     #   x86 arm     -> SysV AMD64  (Linux, macOS/Darwin, agnos)
     #   aarch64 arm -> AAPCS64     (Linux, macOS/Darwin)
+    #   riscv64 arm -> lp64d       (Linux)
     # Darwin-arm64 specifics hold: x18 (reserved) is never touched, the temp is
     # the caller-saved x9, and SP stays 16-byte aligned across mov x9,sp /
     # mov sp,x9. Neither OS has a red zone and nothing is written below SP.
     # Win64 is the ONE genuinely different ABI (arg1 = rcx not rdi, callee-saved
     # adds rdi/rsi/xmm6-15, 32-byte shadow space) so it keeps the stub below.
     # KNOWN GAP, deliberate and identical to the Linux behaviour this replaces:
-    # the FP callee-saved state (aarch64 d8-d15, x86 x87/MXCSR control words) is
-    # NOT saved. glibc setjmp does save it. Do not "fix" that here without a
-    # matching buf-size review — the buffer is 128 B and the aarch64 arm already
-    # uses 104 of it.
+    # the FP callee-saved state (aarch64 d8-d15, riscv64 fs0-fs11, x86 x87/MXCSR control
+    # words) is NOT saved. glibc setjmp does save it. Do not "fix" that here without a
+    # matching buf-size review — the buffer is 128 B, of which the aarch64 arm already
+    # uses 104 and the riscv64 arm 112.
     #ifndef CYRIUS_TARGET_WIN
     #ifdef CYRIUS_ARCH_X86
     asm {
@@ -253,6 +257,26 @@ fn dl_setjmp(buf): i64 {
         0xC0; 0x03; 0x5F; 0xD6;    # ret
     }
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x23; 0x30; 0x95; 0x00;    # sd s1, 0(a0)
+        0x23; 0x34; 0x25; 0x01;    # sd s2, 8(a0)
+        0x23; 0x38; 0x35; 0x01;    # sd s3, 16(a0)
+        0x23; 0x3C; 0x45; 0x01;    # sd s4, 24(a0)
+        0x23; 0x30; 0x55; 0x03;    # sd s5, 32(a0)
+        0x23; 0x34; 0x65; 0x03;    # sd s6, 40(a0)
+        0x23; 0x38; 0x25; 0x02;    # sd sp, 48(a0)      ; caller sp
+        0x23; 0x3C; 0x15; 0x02;    # sd ra, 56(a0)      ; return addr
+        0x23; 0x30; 0x75; 0x05;    # sd s7, 64(a0)
+        0x23; 0x34; 0x85; 0x05;    # sd s8, 72(a0)
+        0x23; 0x38; 0x95; 0x05;    # sd s9, 80(a0)
+        0x23; 0x3C; 0xA5; 0x05;    # sd s10, 88(a0)
+        0x23; 0x30; 0xB5; 0x07;    # sd s11, 96(a0)
+        0x23; 0x34; 0x85; 0x06;    # sd s0, 104(a0)     ; caller fp
+        0x13; 0x05; 0x00; 0x00;    # li a0, 0
+        0x67; 0x80; 0x00; 0x00;    # ret
+    }
+    #endif
     #endif
     # --- STUBBED TARGETS ------------------------------------------------
     # Windows/PE — Win64 is a genuinely different ABI (see above), so the SysV
@@ -265,8 +289,8 @@ fn dl_setjmp(buf): i64 {
     #ifdef CYRIUS_TARGET_WIN
     asm { 0x31; 0xC0; 0xC3; }      # xor eax,eax; ret
     #endif
-    # cyrius-x bytecode — main_cx.cyr predefines NEITHER CYRIUS_ARCH_X86 nor
-    # CYRIUS_ARCH_AARCH64, so both arms above vanish. setjmp is not expressible
+    # cyrius-x bytecode — main_cx.cyr predefines no CYRIUS_ARCH_*, so every arm
+    # above vanishes. setjmp is not expressible
     # on a bytecode VM: cxvm owns no machine registers, no native return address
     # on a stack it controls, and no sp to restore, and it would decode the raw
     # machine bytes above as opcodes. PERMANENTLY stubbed here — and #naked must
@@ -274,9 +298,17 @@ fn dl_setjmp(buf): i64 {
     # into the next fn. Kept as ordinary cyrius code so it gets a real framed
     # epilogue and a deterministic 0 (rather than the previous empty body, which
     # returned whatever happened to be in the return register).
+    # A machine of another architecture HAS registers to save, so it is refused by name, not given
+    # the bytecode's stub: a setjmp that saves nothing and a longjmp that returns. CHANGELOG [6.8.1]
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
+    #ifdef CYRIUS_TARGET_CX
     return 0;
+    #else
+    #assert 0 == 1, "dl_setjmp has no arm for this architecture";
+    #endif
+    #endif
     #endif
     #endif
 }
@@ -323,6 +355,27 @@ fn dl_longjmp(buf, val): i64 {
         0xC0; 0x03; 0x5F; 0xD6;    # ret
     }
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        0x13; 0xB6; 0x15; 0x00;    # seqz a2, a1        ; 1 when val == 0
+        0x83; 0x34; 0x05; 0x00;    # ld s1, 0(a0)
+        0x03; 0x39; 0x85; 0x00;    # ld s2, 8(a0)
+        0x83; 0x39; 0x05; 0x01;    # ld s3, 16(a0)
+        0x03; 0x3A; 0x85; 0x01;    # ld s4, 24(a0)
+        0x83; 0x3A; 0x05; 0x02;    # ld s5, 32(a0)
+        0x03; 0x3B; 0x85; 0x02;    # ld s6, 40(a0)
+        0x03; 0x31; 0x05; 0x03;    # ld sp, 48(a0)      ; caller sp
+        0x83; 0x30; 0x85; 0x03;    # ld ra, 56(a0)      ; return addr
+        0x83; 0x3B; 0x05; 0x04;    # ld s7, 64(a0)
+        0x03; 0x3C; 0x85; 0x04;    # ld s8, 72(a0)
+        0x83; 0x3C; 0x05; 0x05;    # ld s9, 80(a0)
+        0x03; 0x3D; 0x85; 0x05;    # ld s10, 88(a0)
+        0x83; 0x3D; 0x05; 0x06;    # ld s11, 96(a0)
+        0x03; 0x34; 0x85; 0x06;    # ld s0, 104(a0)     ; caller fp
+        0x33; 0x85; 0xC5; 0x00;    # add a0, a1, a2     ; val, or 1 for 0
+        0x67; 0x80; 0x00; 0x00;    # ret
+    }
+    #endif
     #endif
     # --- STUBBED TARGETS: Windows/PE + cyrius-x. See dl_setjmp for the full
     # reasoning and the exact stub contract. dl_longjmp RETURNS NORMALLY here
@@ -332,7 +385,13 @@ fn dl_longjmp(buf, val): i64 {
     #endif
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_RISCV64
+    #ifdef CYRIUS_TARGET_CX
     return 0;
+    #else
+    #assert 0 == 1, "dl_longjmp has no arm for this architecture";
+    #endif
+    #endif
     #endif
     #endif
 }
@@ -464,7 +523,7 @@ fn fdlopen_helper_available(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 0;
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     # v6.6.4: fdlopen_init* already return -6 off x86-Linux; the availability gate must
     # agree, or a consumer (lib/tls.cyr:218) sees "available" and then fails to init.
     return 0;
@@ -527,7 +586,7 @@ fn _fdlopen_mmap_elf_v(path, out_info, verify): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 0 - 1;   # Linux-host-only (raw open/fstat/mmap mis-dispatch on agnos)
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     # v6.6.4: an x86_64-Linux facility (ld-linux-x86-64.so.2 + the x86 asm trampoline in
     # _fdlopen_enter_ldso) — declined BY DECISION, not accidentally dead. Its raw fstat(5)
     # reached aarch64 as setxattr and failed closed; now that 5→80 is routed the load would
@@ -816,6 +875,8 @@ fn _fdlopen_enter_ldso(ldso_entry, new_rsp): i64 {
         0x31; 0xD2;                    # xor edx, edx       (no atexit fn)
         0xFF; 0xE0;                    # jmp rax
     }
+    #else
+    # Never called: _fdlopen_run_loader's only caller, fdlopen_init_full, answers -6 here.
     #endif
     #endif
     return 0;  # unreachable
@@ -902,6 +963,8 @@ fn fdlopen_init(state): i64 {
     # opt in via fdlopen_init_full.
     store64(state + FDL_STATUS, 0 - 8);
     return 0 - 8;
+    #else
+    # Declined below: -6, FDL_ERR_ARCH_UNSUPPORTED.
     #endif
     #endif
     store64(state + FDL_STATUS, 0 - 6);
@@ -943,6 +1006,8 @@ fn fdlopen_init_full(state): i64 {
     }
     store64(state + FDL_STATUS, 1);
     return 0;
+    #else
+    # Declined below: -6, FDL_ERR_ARCH_UNSUPPORTED.
     #endif
     #endif
     store64(state + FDL_STATUS, 0 - 6);
@@ -968,8 +1033,8 @@ fn _fdlopen_verify_trusted(path): i64 {
     # decline rather than port the offsets.
     return 0;
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
-    # v6.6.4: same reasoning as the macOS arm. aarch64-Linux struct stat puts st_mode @16
+    #ifndef CYRIUS_ARCH_X86
+    # v6.6.4: same reasoning as the macOS arm, for every Linux but x86_64. aarch64-Linux struct stat puts st_mode @16
     # and st_uid @24, so the @24/@28 reads below would be st_uid/st_gid; and the raw
     # lstat(6) that used to reach the kernel as lsetxattr (fail-closed) is now routed to
     # fstatat(AT_SYMLINK_NOFOLLOW), so without this the check would SUCCEED and misread.
@@ -1012,6 +1077,8 @@ fn fdlopen_init_trusted(state): i64 {
     var rc = fdlopen_init_full(state);
     _fdl_trusted_mode = 0;
     return rc;
+    #else
+    # Declined below: -6, FDL_ERR_ARCH_UNSUPPORTED.
     #endif
     #endif
     # Non-x86-Linux: foreign-dlopen is glibc-shaped; unsupported here.

@@ -1502,9 +1502,9 @@ var _TN_PK_HDR = 176;
 # The published entry for the key at `key`, or 0.
 fn _tn_pk_find(key, key_len): i64 {
     var e = atomic_load(&_tn_pk_head);
-    # Acquire half (aarch64): no field or byte of an entry may be read before the head load that
+    # Acquire half: no field or byte of an entry may be read before the head load that
     # published it. x86 (TSO) never reorders loads.
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();
     #endif
     while (e != 0) {
@@ -1612,8 +1612,8 @@ fn _tn_pk_new(key, key_len): i64 {
     memcpy(e + _TN_PK_HDR, key, key_len);
     store64(e, _tn_pk_head);
     _tn_pk_count = _tn_pk_count + 1;
-    # Release half (aarch64): the whole entry before the head that publishes it.
-    #ifdef CYRIUS_ARCH_AARCH64
+    # Release half: the whole entry before the head that publishes it (x86's stores keep their order).
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();
     #endif
     atomic_store(&_tn_pk_head, e);
@@ -1626,7 +1626,7 @@ fn _tn_pk_add(key, key_len): i64 {
     if (atomic_cas(&_tn_pk_claim, 0, 1) == 0) { return 0; }
     var e = _tn_pk_find(key, key_len);
     if (e == 0) { e = _tn_pk_new(key, key_len); }
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();
     #endif
     atomic_store(&_tn_pk_claim, 0);

@@ -21,7 +21,7 @@
 
 include "lib/assert.cyr"
 
-# v6.2.29: the ISR terminator is arch-specific (x86 iretq / aarch64 eret). The
+# v6.2.29: the ISR terminator is arch-specific (x86 iretq / aarch64 eret / riscv64 sret). The
 # .28 test hardcoded iretq → it failed to compile on aarch64 (caught by the new
 # VR-01 arm-native tcyr gate). Arch-conditional so it exercises #naked on BOTH forks.
 #ifdef CYRIUS_ARCH_AARCH64
@@ -31,12 +31,21 @@ include "lib/assert.cyr"
     }
 }
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+#naked fn isr_probe() {
+    asm {
+        0x73; 0x00; 0x20; 0x10;         # sret
+    }
+}
+#endif
 #ifndef CYRIUS_ARCH_AARCH64
+#ifndef CYRIUS_ARCH_RISCV64
 #naked fn isr_probe() {
     asm {
         iretq
     }
 }
+#endif
 #endif
 
 fn main(): i64 {

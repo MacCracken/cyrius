@@ -23,7 +23,7 @@
 # `syscall(57)`, which writes only rax (the auditor's probe got there through a `% 2`); arm64-macOS
 # `syscall(220, 17, 1, ...)` puts 1 in x1 (the clone row is Darwin's raw fork, which ignores its
 # arguments — sys_fork itself goes through libSystem since 6.6.13, so only this raw spelling
-# reaches the fixup). Linux aarch64 clone takes x1 as the child's stack, so there it stays 0.
+# reaches the fixup). Linux aarch64 and riscv64 clone take x1 / a1 as the child's stack, so there it stays 0.
 #
 # The probe never asserts; its verdict is its exit code, decoded by the parent:
 #   40 refused with -EAGAIN (correct)            41 the refused fork came back 0 (the defect)
@@ -74,7 +74,7 @@ fn _raw_fork_primed(rt): i64 {
     }
     _rdx_one();
     r = syscall(57);
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     _fnr = 220;
     #ifdef CYRIUS_TARGET_MACOS
@@ -84,6 +84,13 @@ fn _raw_fork_primed(rt): i64 {
     #ifndef CYRIUS_TARGET_MACOS
     if (rt == 1) { r = syscall(_fnr, 17, 0, 0, 0, 0); return r; }
     r = syscall(220, 17, 0, 0, 0, 0);
+    #endif
+    #else
+    #ifdef CYRIUS_ARCH_RISCV64
+    _fnr = 1220;                     # clone, as 1000 + riscv64's own number
+    if (rt == 1) { r = syscall(_fnr, 17, 0, 0, 0, 0); return r; }
+    r = syscall(1220, 17, 0, 0, 0, 0);
+    #endif
     #endif
     #endif
     return r;
@@ -97,9 +104,14 @@ fn _probe(rt): i64 {
     var sr = 0 - 1;
     #ifdef CYRIUS_ARCH_X86
     sr = syscall(160, 6, &rl);
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     sr = syscall(164, 6, &rl);
+    #else
+    #ifdef CYRIUS_ARCH_RISCV64
+    sr = syscall(1164, 6, &rl);
+    #endif
+    #endif
     #endif
     if (sr != 0) { return 44; }
     if (sys_getrlimit(6, &rl) != 0) { return 43; }

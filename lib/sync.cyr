@@ -23,14 +23,15 @@
 #     and the pair that stood here took the uncontended lock / unlock from 8 to 44 ns
 #     on a Ryzen 7 5800H and from 16 to 68 ns on a Ryzen AI 9 HX PRO 370.
 #   - aarch64 (Linux, macOS): atomic_cas is ldaxr / stlxr, and every acquire and
-#     release here adds an explicit atomic_fence (`dmb ish`) under
-#     #ifdef CYRIUS_ARCH_AARCH64.
+#     release here adds an explicit atomic_fence (`dmb ish`).
+#   - The fences stand under `#ifndef CYRIUS_ARCH_X86`, not under aarch64's name: x86_64's
+#     TSO is what makes them needless, so every other architecture has them. CHANGELOG [6.8.1]
 #   sync_mutex_three_state.sh axis 8 holds both halves. CHANGELOG [6.8.0]
 #   A mutex is one 8-byte cell (MUTEX_SIZE). mutex_new() returns a non-zero
 #   pointer (heap cell); callers may null-check it. A zeroed cell is a free lock.
 #
-# BACKENDS (one active per build — selected like alloc.cyr, no #else in cyrius):
-#   Linux x86_64 / aarch64 : SYS_FUTEX 3-state lock (below, v6.5.9), BLOCKS on
+# BACKENDS (one active per build — selected like alloc.cyr):
+#   Linux (every arch)     : SYS_FUTEX 3-state lock (below, v6.5.9), BLOCKS on
 #                            contention; the uncontended path makes no syscall.
 #   macOS                  : the same 3-state lock parked on Darwin `__ulock` —
 #                            lib/sync_macos.cyr (v6.5.44; it was an atomic_cas
@@ -128,9 +129,9 @@ include "lib/sync_macos.cyr"
 # the cell. Two independent loads is the shape that made `thread_join` deadlock at v6.5.8;
 # a constant cannot go stale between the test and the syscall.
 #
-# SYS_FUTEX + FUTEX_* are the per-arch constants from
-# lib/syscalls_{x86_64,aarch64}_linux.cyr (x86 202 / aarch64 98); compile-time literals,
-# so this lowers correctly on both arches.
+# SYS_FUTEX + FUTEX_* are the constants of each architecture's syscall peer, the
+# lib/syscalls_<arch>_linux.cyr that lib/syscalls.cyr includes: compile-time literals, so the
+# lock below is one text for every architecture that has a peer.
 fn mutex_new(): i64 {
     alloc_init();
     var m = alloc(MUTEX_SIZE);
@@ -143,7 +144,7 @@ fn mutex_new(): i64 {
 fn mutex_lock(m): i64 {
     # Fast path — free → held-without-waiters.
     if (atomic_cas(m, 0, 1) == 1) {
-        #ifdef CYRIUS_ARCH_AARCH64
+        #ifndef CYRIUS_ARCH_X86
         atomic_fence();   # acquire barrier
         #endif
         return 0;
@@ -155,7 +156,7 @@ fn mutex_lock(m): i64 {
 # Non-blocking acquire: 1 when it took the lock, 0 when it is held. One CAS, never a syscall.
 fn mutex_trylock(m): i64 {
     if (atomic_cas(m, 0, 1) == 1) {
-        #ifdef CYRIUS_ARCH_AARCH64
+        #ifndef CYRIUS_ARCH_X86
         atomic_fence();   # acquire barrier
         #endif
         return 1;
@@ -167,7 +168,7 @@ fn mutex_trylock(m): i64 {
 # first. Uncontended it is mutex_trylock's one CAS.
 fn mutex_timedlock(m, deadline_ns): i64 {
     if (atomic_cas(m, 0, 1) == 1) {
-        #ifdef CYRIUS_ARCH_AARCH64
+        #ifndef CYRIUS_ARCH_X86
         atomic_fence();   # acquire barrier
         #endif
         return 1;
@@ -210,7 +211,7 @@ fn _mutex_wait(m, timed, deadline): i64 {
         atomic_cas(m, 1, 2);
         if (expired == 1 && atomic_load(m) == 2) { return 0; }
     }
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();   # acquire barrier
     #endif
     return 1;
@@ -218,7 +219,7 @@ fn _mutex_wait(m, timed, deadline): i64 {
 
 # Release. Syscalls ONLY when the cell says a waiter may be parked.
 fn mutex_unlock(m): i64 {
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();   # release barrier
     #endif
     # A successful 1→0 proves the pre-value was 1: held, and nobody announced themselves.

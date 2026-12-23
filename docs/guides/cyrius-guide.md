@@ -6895,6 +6895,31 @@ skipped and an `#else` arm is taken. For an OS, use `#ifdef CYRIUS_TARGET_*`.
 `#ifplat` works in the main source and in included files. (Before v6.6.20 it was not
 evaluated in an included file, where both arms compiled.)
 
+**End an architecture ladder.** An arm for `CYRIUS_ARCH_X86` beside one for
+`CYRIUS_ARCH_AARCH64` gives every other architecture nothing, and the build succeeds: a lock
+that locks nothing, a fn that answers 0. Write `#ifndef CYRIUS_ARCH_X86` where the arm means
+"not x86" (a fence, an aligned load), or end the ladder with an `#else` that refuses by name:
+
+```
+fn cpu_relax(): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0xF3; 0x90; }                    # pause
+    #else
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0x3F; 0x20; 0x03; 0xD5; }        # yield
+    #else
+    #ifndef CYRIUS_TARGET_CX               # cx bytecode defines neither architecture
+    #assert 0 == 1, "cpu_relax has no arm for this architecture";
+    #endif
+    #endif
+    #endif
+    return 0;
+}
+```
+
+The standard library does so (6.8.1): `atomic_*`, the thread starts, `thread_local_get` / `_set`
+and `dl_setjmp` / `dl_longjmp` stop the build of a target they have no arm for.
+
 `#bounds` (6.7.8) — a line of its own in the entry file's leading block (blank lines, `#` comments
 and `include "…"` lines may precede it) — switches the
 [bounds-checked mode](#the-bounds-checked-mode-678) on for the whole program, and the compiler then

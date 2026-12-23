@@ -6,7 +6,7 @@
 # valid, non-faulting instruction, not just that it assembles. Arch-conditional
 # because ASM_MNEMONIC is per-backend: x86 emits mfence/lfence/sfence
 # (0F AE F0 / E8 / F8), aarch64 its native barrier trio dmb/dsb/isb (shipped
-# pre-.28). The aarch64-native CI gate runs this on real arm64, so a missed or
+# pre-.28), riscv64 fence / fence.i (6.8.1). The aarch64-native CI gate runs this on real arm64, so a missed or
 # garbled encoding faults there rather than passing silently.
 
 include "lib/assert.cyr"
@@ -19,12 +19,20 @@ fn barrier_probe(): i64 {
         isb
     }
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        fence
+        fence.i
+    }
+#endif
 #ifndef CYRIUS_ARCH_AARCH64
+#ifndef CYRIUS_ARCH_RISCV64
     asm {
         mfence
         lfence
         sfence
     }
+#endif
 #endif
     return 42;
 }
