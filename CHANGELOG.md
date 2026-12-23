@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [6.8.1] — 2026-12-23
 
 **cycc has a riscv64 backend that compiles itself, and every open issue that is a repair is repaired** (the user, 2026-12-22: "lets start
 6.8.1; include repair of open issues as one of the lanes along with the others"). `cycc_riscv64` builds integer programs for 64-bit RISC-V
