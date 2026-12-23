@@ -11507,10 +11507,11 @@ anywhere else is not run on the other hosts).
 wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
 `sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), `sys_power_source` (#114) and
 `sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97), `sys_open_mode` (#7),
-`sys_epoll_set` (#20) and `sys_sock_connect_dl` (#47) (6.7.22), and `sys_boot_kernel` (#116) (6.7.23).
+`sys_epoll_set` (#20; its `EP_KEYS` target 6.8.1) and `sys_sock_connect_dl` (#47) (6.7.22), and
+`sys_boot_kernel` (#116) (6.7.23).
 No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
 `CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos file.
-Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23 and 25, which run
+Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23, 25 and 26, which run
 each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
 answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
 a real machine's power word, a terminal's stored size and its SIGWINCH, a created file's mode, a byte off
@@ -13076,14 +13077,26 @@ before 1.57.18 both answer -38, as `sys_chdir` always did through 6.7.21; `sys_f
 `sys_epoll_wait(epfd, events, max, timeout)` takes Linux's four arguments and waits in the kernel
 (through 6.7.21 the agnos wrapper took three and only polled; a kernel before 1.57.18 is still polled,
 asleep in between). A watch is made with `sys_epoll_set(epfd, target, events)`: `target` is a signalfd,
-timerfd or channel fd, or `EP_TCP | id` for a TCP conn or listener — a kernel id, not the tagged fd
-`tcp_socket` gives — and 0 events deletes it. Three things differ from Linux: a record's `data` is the
-target, not a value of the caller's; `sys_epoll_ctl`'s op 2 clears every watch; and the kernel never
-frees an instance's watch list, so keep one instance per process and make a new one after `sys_fork`.
+timerfd or channel fd, a pipe end (agnos 1.58.0), `EP_TCP | id` for a TCP conn or listener — a kernel id,
+not the tagged fd `tcp_socket` gives — or `EP_KEYS` for the keyboard (6.8.1; agnos 1.58.0); 0 events
+deletes it. Three things differ from Linux: a record's `data` is the target, not a value of the caller's;
+`sys_epoll_ctl`'s op 2 clears every watch; and a kernel before 1.57.20 never frees an instance's watch
+list, so keep one instance per process and make a new one after `sys_fork`.
 For one fd, `fd_wait_ready(fd, want_write, ms)` does all of that and takes the tagged fd: it works on
-agnos since v6.7.22 on sockets, channel ends, signalfds and timerfds, answers -9 for a pipe, a file or
-the console (their reads block), and -38 on a kernel before 1.57.18. `net_connect_nb` and
-`ws_recv_frame_timeout` wait through the same call, so both keep their bound there.
+agnos since v6.7.22 on sockets, channel ends, signalfds and timerfds, and from kernel 1.58.0 on pipe
+ends. It answers -9 for a file, the console and an older kernel's pipe (their reads block), and -38 on a
+kernel before 1.57.18. `net_connect_nb` and `ws_recv_frame_timeout` wait through the same call, so both
+keep their bound there.
+
+The console's fd cannot be watched, because its line is put together by the read that asks for it. Watch
+`EP_KEYS` instead: `EPOLLIN` says a scancode is waiting. A game then calls `sys_kbscan`; a program that
+wants whole lines beside its other events calls the non-blocking read and gets -2 or -3 until the line is
+complete:
+```
+sys_epoll_set(ep, EP_KEYS, EPOLLIN);            # -1 on a kernel before 1.58.0
+var n = sys_epoll_wait(ep, &recs, 8, 0 - 1);    # a record's target (load64 at +4) is EP_KEYS for a key
+var got = sys_read_nb(0, &line, 128);           # the line's length once Enter was pressed
+```
 
 **Installing a kernel** (agnos 1.57.20; peer since v6.7.23): `sys_boot_kernel(BKO_INSTALL, fd)` writes the
 kernel in the open regular file `fd` to the boot partition the running kernel was started from, reads it

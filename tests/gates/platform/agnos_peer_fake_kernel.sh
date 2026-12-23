@@ -133,6 +133,11 @@
 # 6.7.23: axis 25 boot_kernel#116 (issues/archived/2026-12-11-agnos-sys-boot-kernel-116-peer.md). Re-runnable
 # (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_peer_fake_kernel.sh`):
 # mutant: bootk_zeros lib/syscalls_x86_64_agnos.cyr sys_boot_kernel "op, fd, 0, 0)" => "op, fd)" -> "is one #116(1, 9, 0, 0) after a 7-argument call"
+# 6.8.1: axis 26 a pipe end and the keys (issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
+# Re-runnable, as axis 25's above:
+# mutant: keys_value lib/syscalls_x86_64_agnos.cyr - "var EP_KEYS = 0x20000;" => "var EP_KEYS = 0x10007;" -> "EP_KEYS is a target of #20 op 3"
+# mutant: hangup_is_no_answer lib/syscalls_x86_64_agnos.cyr fd_wait_ready "if (m > 0) { return 1; }" => "if (m == EPOLLIN || m == EPOLLOUT) { return 1; }" -> "no writer left: 1"
+# mutant: watch_kept lib/syscalls_x86_64_agnos.cyr _agnos_fd_wait "    if (sys_epoll_set(ep, tg, 0) != 0) { sys_epoll_ctl(ep, 2, 0); }" => "" -> "an empty pipe: SET"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1907,6 +1912,76 @@ run "$T/a25r.cyr" k1720
 check "K1 the filed repro exits 0 on a 1.57.20 kernel" "exit 0" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
 run "$T/a25r.cyr" k1718
 check "K1   and 1 (its own \"before 1.57.20\") on an older one" "exit 1" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
+
+# ── axis 26 — a pipe end and the keys can be waited for (agnos 1.58.0; 6.8.1) ────────────────────
+# The released 1.58.0 and 1.58.2 kernels ran the same shapes in qemu when this was written: the mask and
+# the time of each pipe row, and a key press on a USB keyboard ending the wait on EP_KEYS. No agnos host
+# runs in the release gate, so here the tracer's pipe and clock stand in for them.
+echo "axis 26 — fd_wait_ready waits on a pipe end; EP_KEYS is the keys (6.8.1):"
+cat > "$T/a26.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/async.cyr"
+var p[16];
+var b[64];
+sys_pipe(&p);
+var rd = load64(&p);
+var wr = load64(&p + 8);
+syscall(999, 380, 0);
+syscall(999, 381, fd_wait_ready(rd, 0, 300));
+syscall(999, 382, fd_wait_ready(wr, 1, 300) * 100 + _agnos_fd_wait(wr, 1, 300));
+syscall(999, 383, async_await_readable_ms(rd, 300));
+sys_write(wr, &b, 3569);
+syscall(999, 384, fd_wait_ready(rd, 0, 300) * 100 + _agnos_fd_wait(rd, 0, 300));
+syscall(999, 385, fd_wait_ready(wr, 1, 0));
+sys_read(rd, &b, 1);
+syscall(999, 386, fd_wait_ready(wr, 1, 0));
+sys_read(rd, &b, 4080);
+sys_close(wr);
+syscall(999, 387, fd_wait_ready(rd, 0, 0 - 1) * 100 + _agnos_fd_wait(rd, 0, 0 - 1));
+sys_exit(0);
+EOF
+cat > "$T/a26w.cyr" <<'EOF'
+var p[16];
+sys_pipe(&p);
+sys_close(load64(&p));
+syscall(999, 388, fd_wait_ready(load64(&p + 8), 1, 0 - 1) * 100 + _agnos_fd_wait(load64(&p + 8), 1, 0 - 1));
+syscall(999, 389, 0);
+syscall(999, 390, fd_wait_ready(0, 0, 300));
+sys_exit(0);
+EOF
+cat > "$T/a26k.cyr" <<'EOF'
+var b[16];
+var ep = sys_epoll_create();
+syscall(999, 391, 0);
+syscall(999, 392, sys_epoll_set(ep, EP_KEYS, EPOLLIN));
+syscall(999, 393, sys_epoll_wait(ep, &b, 1, 300));
+syscall(999, 394, sys_epoll_wait(ep, &b, 1, 0 - 1));
+syscall(999, 395, load32(&b) * 1000000 + load64(&b + 4));
+syscall(999, 396, fd_wait_ready(EP_KEYS, 0, 300));
+sys_exit(0);
+EOF
+run "$T/a26.cyr" ep158
+check "an empty pipe: SET, one #21 with the deadline, the delete; 0 when it passes" \
+    "20 3 3 1 / 21 4294967297 300 / 20 3 3 0; 0" "$(watch 380); $(mark 381)"
+check "  its write end is ready at once (EPOLLOUT)" "104" "$(mark 382)"
+check "  async_await_readable_ms keeps its bound there: one #21, and 0" "0 4294967297 300" \
+    "$(mark 383) $(after 382 21 | cut -d' ' -f3-4)"
+check "bytes in it: 1, the mask EPOLLIN" "101" "$(mark 384)"
+check "the write end with 511 bytes free is not ready, with 512 it is (AGNOS_PIPE_BUF)" "0 1" "$(mark 385) $(mark 386)"
+check "no writer left: 1, the mask EPOLLIN | EPOLLHUP" "117" "$(mark 387)"
+run "$T/a26w.cyr" ep158
+check "no reader left: the write end is 1, the mask EPOLLOUT | EPOLLERR" "112" "$(mark 388)"
+check "the console's fd stays -9 on this kernel: its SET is refused, and there is no #21" "-9 20 3 0 1" "$(mark 390) $(watch 389)"
+run "$T/a26k.cyr" ep158
+check "EP_KEYS is a target of #20 op 3, 0x20000; no key within the 300 ms is 0" "10 3 131072 1 / 0 0" \
+    "$(after 391 20) / $(mark 392) $(mark 393)"
+check "  a key ends the wait, its record EPOLLIN and the target; it is no fd, so fd_wait_ready is -9" "1 1131072 -9" \
+    "$(mark 394) $(mark 395) $(mark 396)"
+run "$T/a26k.cyr" epsim
+check "a kernel before 1.58.0 watches neither: EP_KEYS is -1 there" "-1" "$(mark 392)"
+run "$T/a26.cyr" epsim
+check "  and a pipe -9 for either end, 1 at once to async_await_readable_ms" "-9 1 -9 -9" \
+    "$(mark 381) $(mark 383) $(mark 385) $(mark 386)"
 
 echo ""
 if [ "$fails" = "0" ]; then

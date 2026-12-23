@@ -82,7 +82,7 @@ enum SysNrAgnos {
     SYS_KILL = 16;                 # kill(pid, sig [| AGNOS_KILL_TREE]) → 0 / -1 / -2 (tree STOP skipped one)
     SYS_SIGPROCMASK = 17;          # sigprocmask(how, set_ptr, oldset_ptr) → 0 / -1
     SYS_SIGNALFD = 18;             # signalfd(fd, mask_ptr, flags) → fd / -1
-    SYS_EPOLL_CREATE = 19;         # epoll_create() → fd / -1; its watch list is never freed
+    SYS_EPOLL_CREATE = 19;         # epoll_create() → fd / -1; a kernel before 1.57.20 never frees its watch list
     SYS_EPOLL_CTL = 20;            # epoll_ctl(epfd, op, target, events=a4) → 0 / -1 (op: 1=ADD for input,
     #   2=clear ALL, 3=SET the target's events, 0 deletes it: agnos 1.57.17, the one op that reads a4)
     SYS_EPOLL_WAIT = 21;           # epoll_wait(epfd, events_ptr, max[, timeout_ms=a4 under EPW_TIMED])
@@ -215,15 +215,24 @@ var EPW_TIMED = 0x100000000;
 # An epoll target that is no fd: EP_TCP | a kernel TCP conn or listen id 0..7 the caller owns
 # (agnos 1.57.17). A tagged socket fd names an id, never a kernel fd. CHANGELOG [6.7.22]
 var EP_TCP = 0x10000;
+# The other target that is no fd: the raw keys (agnos 1.58.0), for sys_epoll_set. EPOLLIN means sys_kbscan
+# would return a scancode, a key release's too. ⚠ Two programs that watch the keys both wake, and the first
+# to read has them. The console's FD cannot be watched: its line is put together by the read that asks for
+# it. For lines beside other events watch EP_KEYS, and on each event call sys_read_nb(0, buf, n): -2 or -3
+# until the line is whole. CHANGELOG [6.8.1]
+var EP_KEYS = 0x20000;
 # epoll_ctl#20's SET and the event bits. EPOLLIN / OUT / ERR / HUP are the Linux and macOS peers'
 # values; ERR and HUP are always reported. There is no EPOLL_CTL_DEL here: Linux's 2 clears EVERY
 # watch on agnos, and one is deleted by SET with no events. CHANGELOG [6.7.22]
 enum AgnosEpoll {
     EPOLL_CTL_SET = 3;
-    EPOLLIN = 0x001;      # conn: bytes or EOF · listener: sock_accept#57 would return a conn
-    EPOLLOUT = 0x004;     # conn: no segment waits for its ACK, so the next send goes out at once
-    EPOLLERR = 0x008;     # with EPOLLIN and EPOLLHUP: the conn died (a reset, or its retries ran out)
-    EPOLLHUP = 0x010;
+    EPOLLIN = 0x001;      # conn: bytes or EOF · listener: sock_accept#57 would return a conn · pipe:
+    #   bytes, or no writer left
+    EPOLLOUT = 0x004;     # conn: no segment waits for its ACK, so the next send goes out at once · pipe: a
+    #   write of AGNOS_PIPE_BUF bytes lands whole, or no reader is left
+    EPOLLERR = 0x008;     # with EPOLLIN and EPOLLHUP: the conn died (a reset, or its retries ran out);
+    #   with EPOLLOUT: the pipe has no reader left
+    EPOLLHUP = 0x010;     # with EPOLLIN alone: the pipe has no writer left
     EPOLLRDHUP = 0x2000;  # conn: the peer's FIN
 }
 
@@ -629,7 +638,8 @@ enum AgnosOpenFlag {
     AO_RDWR = 0x2;
     AO_CREAT = 0x100;     # create if absent (subsumes `touch`)
     AO_TRUNC = 0x200;     # truncate to zero on open
-    AO_APPEND = 0x400;    # seek to end on each write
+    AO_APPEND = 0x400;    # every write goes to the end of the file, whoever else writes it (1.58.0; an
+    #   older kernel ignores the bit and writes from the start: seek there first)
     AO_DIRECTORY = 0x800; # must be a directory (for getdents)
     # v6.6.4: the two bits the kernel added at 1.56.53 / 1.56.56 and the ABI doc (§3.3) had
     # listed as "the cyrius peer is still owed". Both return -1 (never -errno) on refusal.
@@ -1110,10 +1120,11 @@ fn fd_restore_flags(fd, saved): i64 { return 0 - 38; }
 # Wait until `fd` is readable (`want_write` == 0) or writable, at most `timeout_ms` (0 one look, < 0 no
 # limit), taking nothing from it: every peer's contract, on epoll_wait#21 (agnos 1.57.18). 1 ready (an
 # error or a hang-up included: the next call reports it), 0 the time passed, -4 a signal came first,
-# -9 an fd agnos cannot watch — it watches sockets, channel ends, signalfds and timerfds; a pipe, a
-# file and the console it does not, and their reads block — or -12, no epoll instance. ⛔ On an older
-# kernel -38, never -9: "no wait here" is what makes a caller bound the next call by the socket's own
-# timeout instead (lib/http.cyr). CHANGELOG [6.7.22]
+# -9 an fd agnos cannot watch, or -12, no epoll instance. It watches sockets, channel ends, signalfds,
+# timerfds and, from 1.58.0, pipe ends (writable: a write of AGNOS_PIPE_BUF bytes lands whole). A file,
+# the console and an older kernel's pipe are the -9, and their reads block. ⛔ On a kernel before 1.57.18
+# -38, never -9: "no wait here" is what makes a caller bound the next call by the socket's own
+# timeout instead (lib/http.cyr). CHANGELOG [6.7.22] [6.8.1]
 fn fd_wait_ready(fd, want_write, timeout_ms): i64 {
     var m = _agnos_fd_wait(fd, want_write, timeout_ms);
     if (m > 0) { return 1; }
@@ -2199,7 +2210,8 @@ fn sys_fbinfo(buf, len): i64 { return syscall(SYS_FBINFO, buf, len); }
 # Copy a w×h 32bpp block from `src` to the framebuffer at `dstxy` (4-arg, a4=r10).
 fn sys_blit(src, w, h, dstxy): i64 { return syscall(SYS_BLIT, src, w, h, dstxy); }
 
-# Non-blocking drain of raw keyboard scancodes into `buf` (`max` cap); returns the count.
+# Non-blocking drain of raw keyboard scancodes into `buf` (`max` cap); returns the count. To wait for
+# keys instead of asking again and again: sys_epoll_set(ep, EP_KEYS, EPOLLIN) (agnos 1.58.0).
 fn sys_kbscan(buf, max): i64 { return syscall(SYS_KBSCAN, buf, max); }
 
 # Non-blocking from-disk spawn of the LINE `path` ("PATH arg arg", split on spaces, ≤
@@ -2323,7 +2335,8 @@ fn sys_thread_self(op, val): i64 { return syscall(SYS_THREAD_SELF, op, val, 0, 0
 # lib/thread.cyr, lib/sync.cyr and lib/thread_local.cyr each have on agnos: concurrent, and the serial
 # one of 6.8.0. Asked of #120 once per process: an older kernel answers -1, its answer to an unknown
 # number, and op 0 never fails on one that has it. Cached with one store, so two threads may both ask
-# and both store the same answer. CHANGELOG [6.8.1]
+# and both store the same answer. It is the version too: AO_APPEND appends where it is 1 (lib/io.cyr's
+# file_append_locked). CHANGELOG [6.8.1]
 var _agnos_kthr = 0;    # 0 = not asked yet, 1 = this kernel has threads, 2 = an older kernel
 fn _agnos_threads(): i64 {
     if (_agnos_kthr == 0) {
@@ -2384,9 +2397,9 @@ fn sys_sigprocmask(how, set_ptr, oldset_ptr): i64 { return syscall(SYS_SIGPROCMA
 # Allocate a signalfd watching `mask_ptr`. Returns a fd, or -1.
 fn sys_signalfd(fd, mask_ptr, flags): i64 { return syscall(SYS_SIGNALFD, fd, mask_ptr, flags); }
 
-# Create an epoll instance (128 watches; 8 before agnos 1.57.17). Returns a fd, or -1. ⚠ agnos
-# never frees an instance's watch list, whoever closes the fd: keep one per process, never one per
-# wait. A forked or spawned child that inherits the fd shares the SAME list: make its own.
+# Create an epoll instance (128 watches; 8 before agnos 1.57.17). Returns a fd, or -1. ⚠ A kernel
+# before 1.57.20 never frees an instance's watch list, whoever closes the fd: keep one per process, not
+# one per wait. A forked or spawned child that inherits the fd shares the SAME list: make its own.
 fn sys_epoll_create(): i64 { return syscall(SYS_EPOLL_CREATE); }
 
 # Control epoll watches, agnos's own form: `op` 1 watches `fd` for input, 2 clears EVERY watch of the
@@ -2395,9 +2408,11 @@ fn sys_epoll_ctl(epfd, op, fd): i64 { return syscall(SYS_EPOLL_CTL, epfd, op, fd
 
 # Watch `target` for `events` (EPOLLIN / EPOLLOUT / EPOLLRDHUP), replacing what it was watched for;
 # 0 events deletes the watch. `target` is a signalfd, a timerfd or a kernel socket's fd 0..31 — a
-# channel's since agnos 1.57.18 — or EP_TCP | id for a TCP conn or listener the caller owns. Returns 0,
-# or -1: a target the kernel cannot watch, a delete with nothing to delete, or agnos before 1.57.17.
-# A record's data is the target as given here (agnos keeps no user data). CHANGELOG [6.7.22]
+# channel's since agnos 1.57.18, a pipe end's since 1.58.0 — or EP_TCP | id for a TCP conn or listener
+# the caller owns, or EP_KEYS (1.58.0) for the keys. Returns 0, or -1: a target the kernel cannot watch,
+# a delete with nothing to delete, or agnos before 1.57.17. A watch names the fd, not the pipe behind it:
+# delete it before closing the fd, or it answers for the next thing opened there.
+# A record's data is the target as given here (agnos keeps no user data). CHANGELOG [6.7.22] [6.8.1]
 fn sys_epoll_set(epfd, target, events): i64 {
     return syscall(SYS_EPOLL_CTL, epfd, EPOLL_CTL_SET, target, events);
 }
@@ -2693,9 +2708,9 @@ fn _agnos_stash_ready(fd): i64 {
 
 # The epoll instances of single-fd waits, one for each wait IN PROGRESS. A wait takes an idle one, or
 # makes one, and gives it back; a program with one thread has one instance for good. ⛔ Not one per
-# wait: agnos never frees a watch list, so each would cost 128 bytes of kernel heap. ⛔ Nor one per
-# process, as until 6.8.1: two threads waiting on it at once each woke on the other's watch, and the
-# first to leave could clear both, the other then sleeping for ever. An entry is one word,
+# wait: a kernel before 1.57.20 never frees a watch list, so each would cost 128 bytes of its heap.
+# ⛔ Nor one per process, as until 6.8.1: two threads waiting on it at once each woke on the other's
+# watch, and the first to leave could clear both, the other then sleeping for ever. An entry is one word,
 # pid << 32 | (fd + 1) << 1 | taken, and 0 is an empty one. The pid is there because a child of fork#96
 # makes its own: the copied fd names the parent's list. CHANGELOG [6.7.22] [6.8.1]
 const _AGNOS_EP_N = 32;                 # a process has 32 fds, so there are never more instances
@@ -2776,10 +2791,11 @@ fn _agnos_ep_target(fd): i64 {
 
 # Wait until ONE fd is readable (`want_write` == 0) or writable, at most `timeout_ms` (0 one look,
 # < 0 no limit, above INT_MAX clamped to it), taking nothing from it. Returns the event mask (> 0;
-# EPOLLERR / EPOLLHUP: the conn died), 0 when the time passed, or -4 (EINTR), -9 (the kernel cannot
-# watch this fd: a pipe, a file, the console, a bad fd), -12 (no epoll instance), -38 (a kernel before
-# agnos 1.57.18). ⛔ The stash is asked FIRST: a conn or a byte the probe took is gone from the kernel,
-# and a wait would sleep through it. CHANGELOG [6.7.22]
+# EPOLLERR / EPOLLHUP: the conn died, or the pipe's other end is closed), 0 when the time passed, or -4
+# (EINTR), -9 (the kernel cannot watch this fd: a file, the console, a bad fd, a pipe before agnos
+# 1.58.0), -12 (no epoll instance), -38 (a kernel before agnos 1.57.18). ⛔ The stash is asked FIRST: a
+# conn or a byte the probe took is gone from the kernel, and a wait would sleep through it.
+# CHANGELOG [6.7.22] [6.8.1]
 fn _agnos_fd_wait(fd, want_write, timeout_ms): i64 {
     if (_agnos_has_1718() == 0) { return 0 - 38; }
     var ev = EPOLLIN;

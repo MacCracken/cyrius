@@ -172,10 +172,15 @@
 #   epnoref — epnone, and the peer refuses as in epref.
 #   epstale — a #20 op 3 with no events answers -1 and deletes nothing.
 #   epold   — agnos 1.57.17: #114 answers -1; the tracer polls for every #21, whatever its a3.
+#   ep158   — agnos 1.58.0 (6.8.1): epsim with thread_self#120, and op 3 takes the two targets that kernel
+#     added. One pipe: pipe#25 hands out 3 (read) and 4 (write), its ring 4080 bytes. The read end shows
+#     EPOLLIN while it holds bytes, and with EPOLLHUP once 4 is closed; the write end EPOLLOUT while 512
+#     bytes fit, and with EPOLLERR once 3 is closed. EP_KEYS (0x20000): a key at 1.5 s.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths; and #116
-# answers -1 in every mode but k1720, a kernel before 1.57.20. #117 - #120 answer -1 in EVERY mode: a
-# program traced here has one thread. A kernel with threads is tests/fixtures/agnos_threads_kernel.cyr.
+# answers -1 in every mode but k1720, a kernel before 1.57.20. #117 - #119 answer -1 in EVERY mode: a
+# program traced here has one thread. #120 answers in ep158 alone: a kernel of 1.58.0 or later.
+# A kernel with threads is tests/fixtures/agnos_threads_kernel.cyr.
 # CHANGELOG [6.8.1]
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
 # sock_connect#47 / sock_listen#56 answer id 0, sock_peer#106 answers 127.0.0.1:8080 packed
@@ -823,6 +828,8 @@ var _ep_inbox = 0;           # records waiting at channel end 6
 var _ep_forked = 0;          # 1 once a #96 was answered
 var _ep_intr = 0;            # epintr: 1 once its -4 was answered
 var _ep_dead = 0;            # bit n: close#6 was given fd n (10..31) and no #19 answered n since
+var _ep_ring = 0;            # ep158: the bytes in the pipe's ring, and bit n: its end n (3, 4) is closed
+var _ep_ends = 0;
 
 # When the watch next shows something, in µs (a time already past: now; -1: never), and the mask it
 # shows then, through `mp`.
@@ -832,7 +839,17 @@ fn _st_ep_next(mode, mp): i64 {
         if ((_ep_ev & 1) != 0 && _ep_inbox > 0) { store64(mp, 1); return 0; }
         return 0 - 1;
     }
-    if (_ep_tg == 0x10001) {
+    if (_ep_tg == 3 || _ep_tg == 4) {
+        var other = _ep_ends & (1 << (7 - _ep_tg));          # the far end's bit: closed
+        var m = 0;
+        if (_ep_tg == 3 && (_ep_ring > 0 || other != 0)) { m = _ep_ev & 1; }
+        if (_ep_tg == 4 && (_ep_ring <= 4080 - 512 || other != 0)) { m = _ep_ev & 4; }
+        if (other != 0) { m = m | (8 * (5 - _ep_tg)); }      # 3: EPOLLHUP 16, 4: EPOLLERR 8
+        if (m == 0) { return 0 - 1; }
+        store64(mp, m);
+        return 0;
+    }
+    if (_ep_tg == 0x10001 || _ep_tg == 0x20000) {
         if ((_ep_ev & 1) != 0) { store64(mp, 1); return 1500000; }
         return 0 - 1;
     }
@@ -888,6 +905,17 @@ fn _st_ep_answer(pid, mode, nr, k, regs): i64 {
         return 10 + k;
     }
     if (nr == 6 && a1 >= 10 && a1 <= 31) { _ep_dead = _ep_dead | (1 << a1); return 0; }
+    if (_st_mode_is(mode, "ep158") == 1) {
+        if (nr == 120) { return 100 + _ep_forked; }
+        if (nr == 25) { _st_poke(pid, a1, 3); _st_poke(pid, a1 + 8, 4); return 0; }
+        if (nr == 6 && (a1 == 3 || a1 == 4)) { _ep_ends = _ep_ends | (1 << a1); return 0; }
+        if (nr == 1 && a1 == 4) { _ep_ring = _ep_ring + a3; return a3; }
+        if (nr == 5 && a1 == 3) {
+            if (a3 > _ep_ring) { a3 = _ep_ring; }
+            _ep_ring = _ep_ring - a3;
+            return a3;
+        }
+    }
     if ((nr == 20 || nr == 21) && a1 >= 0 && a1 <= 31 && (_ep_dead & (1 << a1)) != 0) { return 0 - 1; }
     if (nr == 20) {
         if (a2 == 2) { _ep_tg = 0 - 1; return 0; }
@@ -897,7 +925,13 @@ fn _st_ep_answer(pid, mode, nr, k, regs): i64 {
             _ep_tg = 0 - 1;
             return 0;
         }
-        if (a3 != 6 && a3 != 0x10001 && a3 != 0x10003) { return 0 - 1; }
+        var ok = 0;
+        if (a3 == 6 || a3 == 0x10001 || a3 == 0x10003) { ok = 1; }
+        if (_st_mode_is(mode, "ep158") == 1) {
+            if (a3 == 0x20000) { ok = 1; }
+            if ((a3 == 3 || a3 == 4) && (_ep_ends & (1 << a3)) == 0) { ok = 1; }
+        }
+        if (ok == 0) { return 0 - 1; }
         _ep_tg = a3;
         _ep_ev = a4;
         return 0;

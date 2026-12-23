@@ -12,8 +12,9 @@
 #   * aarch64-Linux — ESYSXLAT turns 7 into ppoll(73) and the int ms into a timespec;
 #   * macOS (arm64 and Intel) — 7 becomes BSD poll(230);
 #   * Windows — ws2_32!WSAPoll (0xF04A) over a WSAPOLLFD with POLLRDNORM / POLLWRNORM;
-#   * agnos — epoll#19 - #21 on one instance (agnos 1.57.18); an older kernel declines with -38. No
-#     cross-OS host runs agnos: axis 23 of tests/gates/platform/agnos_peer_fake_kernel.sh runs both.
+#   * agnos — epoll#19 - #21 on one instance (agnos 1.57.18, a pipe end since 1.58.0); an older kernel
+#     declines with -38. No cross-OS host runs agnos: axes 23 and 26 of
+#     tests/gates/platform/agnos_peer_fake_kernel.sh run both.
 # So only running it on each host proves it: a compile on five targets is not a wrapper that RUNS.
 #
 # ROWS: an empty socket times out (0, after about the timeout, not at once and not for ever);
@@ -166,23 +167,56 @@ fn _fw_win_wsa_rows(): i64 {
 }
 #endif
 
+#endif
+
 #ifndef CYRIUS_TARGET_WIN
-# POSIX: the wait is not socket-only — a pipe works the same way.
-fn _fw_pipe_rows(): i64 {
-    test_group("6.6.13 — fd_wait_ready on a pipe (POSIX: any fd poll(2) accepts)");
+# The wait is not socket-only: a pipe works the same way (POSIX: any fd poll(2) accepts; agnos: since
+# 1.58.0, an older kernel answers -9 or -38 for one).
+
+# A pipe: its read end at out[0], its write end at out[8]. Returns sys_pipe's answer.
+fn _fw_pipe(out): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_pipe(out);                    # two u64
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     var fds[8];
-    assert_eq(sys_pipe(&fds), 0, "pipe created");
-    var rfd = load32(&fds);
-    var wfd = load32(&fds + 4);
+    var r = sys_pipe(&fds);
+    store64(out, load32(&fds));
+    store64(out + 8, load32(&fds + 4));
+    return r;
+    #endif
+}
+
+fn _fw_pipe_rows(): i64 {
+    test_group("6.6.13 — fd_wait_ready on a pipe");
+    var p[16];
+    assert_eq(_fw_pipe(&p), 0, "pipe created");
+    var rfd = load64(&p);
+    var wfd = load64(&p + 8);
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_agnos_threads() == 0) {
+        assert(fd_wait_ready(rfd, 0, 0 - 1) < 0, "agnos before 1.58.0: a pipe cannot be watched, and it returns");
+        sys_close(wfd);
+        sys_close(rfd);
+        return 0;
+    }
+    #endif
     assert_eq(fd_wait_ready(rfd, 0, 50), 0, "an empty pipe: 0");
     assert_eq(fd_wait_ready(wfd, 1, 50), 1, "the write end is writable: 1");
     assert_eq(sys_write(wfd, "x", 1), 1, "one byte written");
     assert_eq(fd_wait_ready(rfd, 0, 50), 1, "the read end is readable: 1");
+    var b[8];
+    assert_eq(sys_read(rfd, &b, 8), 1, "the byte is still there: the wait took nothing");
     sys_close(wfd);
+    assert_eq(fd_wait_ready(rfd, 0, 5000), 1, "the last writer closed: 1, a hang-up is ready");
+    assert_eq(sys_read(rfd, &b, 8), 0, "…and the read is the end of file");
     sys_close(rfd);
+    assert_eq(_fw_pipe(&p), 0, "another pipe created");
+    sys_close(load64(&p));
+    assert_eq(fd_wait_ready(load64(&p + 8), 1, 5000), 1, "no reader left: the write end is 1, the write reports it");
+    sys_close(load64(&p + 8));
     return 0;
 }
-#endif
 #endif
 
 fn main(): i64 {
@@ -190,6 +224,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     test_group("6.7.22 — agnos: a negative fd is an error on every kernel (-9, or -38 before 1.57.18)");
     assert(fd_wait_ready(0 - 1, 0, 0 - 1) < 0, "fd -1, indefinite timeout: negative, and it returns");
+    _fw_pipe_rows();
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     _fw_socket_rows();
