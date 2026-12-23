@@ -530,6 +530,51 @@ jobs:
           path: /tmp/a64_out/
           retention-days: 7
 
+  # ── riscv64 ──
+  # Under qemu only: GitHub has no riscv64 runner. scripts/cross-os-selfhost.sh runs the compiler on the board.
+  # The three gates are check.sh's own, and each exits 77 where it cannot run: a red step here.
+  riscv64:
+    name: riscv64 Cross
+    needs: [build]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned 2026-10-07, latest stable)
+      - name: Install qemu-user
+        timeout-minutes: 8   # a dead mirror is a red step, never the 6h default
+        # HTTPS mirrors only, bounded: see scripts/ci-apt-install.sh.
+        run: sh scripts/ci-apt-install.sh qemu-user
+      - name: Setup compilers
+        run: |
+          chmod +x build/cycc
+          ./build/cycc < src/main_riscv64.cyr > ./build/cycc_riscv64
+          chmod +x ./build/cycc_riscv64
+          echo "cycc_riscv64: $(wc -c < ./build/cycc_riscv64) bytes"
+          qemu-riscv64 --version
+      - name: riscv64 tests
+        run: |
+          # The aarch64 job's one-line programs, read from its step above: one list, two backends.
+          awk '/- name: aarch64 tests/ { s = 1 } s && /^ *"[a-z0-9_]*:.*:[0-9]+"/ { print; n++ } s && n && /^ *do$/ { exit }' \
+            .github/workflows/ci.yml | sed 's/^ *"//; s/"[^"]*$//; s/\\"/"/g' > /tmp/rv_list
+          pass=0; fail=0
+          while IFS= read -r test; do
+            name=${test%%:*}; expected=${test##*:}; code=${test#*:}; code=${code%:*}
+            result="no image"
+            if echo "$code" | ./build/cycc_riscv64 > /tmp/rv_t && [ -s /tmp/rv_t ]; then
+              chmod +x /tmp/rv_t; result=0
+              timeout 5 qemu-riscv64 /tmp/rv_t > /dev/null 2>&1 < /dev/null || result=$?
+            fi
+            if [ "$result" = "$expected" ]; then pass=$((pass+1)); else echo "FAIL: $name: $result, want $expected"; fail=$((fail+1)); fi
+          done < /tmp/rv_list
+          echo "$pass passed, $fail failed"
+          test $fail -eq 0
+          test $pass -ge 26
+      - name: riscv64 core gate
+        run: sh tests/gates/platform/riscv64_core.sh
+      - name: riscv64 integer gate
+        run: sh tests/gates/platform/riscv64_integer.sh
+      - name: riscv64 compiler reproduces itself under qemu
+        run: sh tests/gates/platform/riscv64_selfhost_qemu.sh
+
   # ── Linux aarch64 — native self-host on REAL ARM (v6.0.45) ──
   # release.yml previously SKIPPED this, citing a "subtle QEMU codegen
   # difference" — but it was a REAL bug on REAL silicon. v6.0.68 made this an
