@@ -41,7 +41,8 @@ var _iu_tc = 0;
 var _iu_mn = 0;       # the linted file's own tokens are [0, _iu_mn)
 var _iu_open = 0;     # the innermost open bracket + 1
 # A name (72 bytes): pool offset · length · hash chain · word code · newest entry · newest struct · newest fn · flags
-# (1 = a file read, 2 = an enum, 4 = a fn of the linted file) · newest macro definition. Links are index + 1.
+# (1 = a file read, 2 = an enum, 4 = a fn of the linted file, 8 = a `mod`, 16 = `S_T` of an `impl T for S`) · newest
+# macro definition. Links are index + 1.
 var _iu_nm = 0;
 var _iu_nn = 0;
 var _iu_nc = 0;
@@ -67,7 +68,7 @@ var _iu_fc = 0;
 var _iu_ar = 0;       # an array field's type (24 bytes): element type · count · float kind
 var _iu_an = 0;
 var _iu_ac = 0;
-var _iu_fs = 0;       # a fn (24 bytes): `(` token · `<` token or 0 · older fn of the name
+var _iu_fs = 0;       # a fn (24 bytes): `(` token · `<` token, 0, or -1 for a `: union` constructor · older one of it
 var _iu_fsn = 0;
 var _iu_fsc = 0;
 var _iu_am = 0;       # a preprocessor arm (24 bytes): parent · group · the open bracket at its `#if`
@@ -110,17 +111,24 @@ fn _iu_fit(base, n, cap, st): i64 {
 }
 
 # ── Names ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-fn _iu_name(p, n): i64 {
+var _iu_hs = 0;       # the hash head _iu_seek read
+fn _iu_seek(p, n): i64 {
     var h = 0xcbf29ce484222325;
     var i = 0;
     while (i < n) { h = (h ^ load8(p + i)) * 0x100000001b3; i = i + 1; }
-    var b = _iu_hb + ((h ^ (h >> 32)) & 65535) * 8;
-    var e = load64(b);
+    _iu_hs = _iu_hb + ((h ^ (h >> 32)) & 65535) * 8;
+    var e = load64(_iu_hs);
     while (e != 0) {
         var r = _iu_nm + (e - 1) * 72;
         if (load64(r + 8) == n) { if (memeq(_iu_np + load64(r), p, n) == 1) { return e; } }
         e = load64(r + 16);
     }
+    return 0;
+}
+fn _iu_name(p, n): i64 {
+    var e = _iu_seek(p, n);
+    if (e != 0) { return e; }
+    var b = _iu_hs;
     while (_iu_npn + n + 1 >= _iu_npc) {
         var nc = _iu_npc * 2;
         if (nc < 65536) { nc = 65536; }
@@ -166,6 +174,9 @@ fn _iu_words(): i64 {
     _iu_word("union", 101);
     _iu_word("enum", 60);
     _iu_word("const", 168);
+    _iu_word("impl", 77);
+    _iu_word("trait", 167);
+    _iu_word("mod", 72);
     _iu_word("true", 169);
     _iu_word("false", 170);
     _iu_word("u128", 105);
@@ -766,6 +777,8 @@ fn _iu_index(a, b): i64 {
             elif (t == 168) { if (_iu_t(k + 1) == 2) { _iu_ent(3, k + 1, 0); } }
             elif (t == 60) { _iu_ix_enum(k, b); }
             elif (t == 40 || t == 101) { _iu_ix_struct(k); }
+            elif (t == 72 && _iu_t(k + 1) == 2) { _iu_nset(TOKVAL(0, k + 1), 56, _iu_nf(TOKVAL(0, k + 1), 56) | 8); }
+            elif (t == 77) { _iu_ix_impl(k); }
         }
         k = k + 1;
     }
@@ -782,14 +795,43 @@ fn _iu_ix_var(k): i64 {
     }
     return 0;
 }
+# The type token of `impl S`, `impl T for S`, `impl T<i64> for S`: S's.
+fn _iu_impl_of(k): i64 {
+    var j = k + 2;
+    if (_iu_t(j) == 19) { j = _iu_gt(j); }
+    if (_iu_t(j) == 2) { if (_iu_nis(TOKVAL(0, j), "for") == 1) { return j + 1; } }
+    return k + 1;
+}
+# `a_b`, spelled in _iu_jb: its length, 0 when it does not fit.
+var _iu_jb[64];
+fn _iu_join(a, b): i64 {
+    if (a <= 0 || b <= 0) { return 0; }
+    var n = _iu_nf(a, 8);
+    var m = _iu_nf(b, 8);
+    if (n + m >= 512) { return 0; }
+    memcpy(&_iu_jb, _iu_np + _iu_nf(a, 0), n);
+    store8(&_iu_jb + n, 95);
+    memcpy(&_iu_jb + n + 1, _iu_np + _iu_nf(b, 0), m);
+    return n + 1 + m;
+}
+fn _iu_ix_impl(k): i64 {
+    var j = _iu_impl_of(k);
+    if (j == k + 1 || _iu_t(j) != 2 || _iu_t(k + 1) != 2) { return 0; }
+    var n = _iu_join(TOKVAL(0, j), TOKVAL(0, k + 1));
+    if (n == 0) { return 0; }
+    var nm = _iu_name(&_iu_jb, n);
+    return _iu_nset(nm, 56, _iu_nf(nm, 56) | 16);
+}
 fn _iu_ix_fn(k): i64 {
     if (_iu_t(k + 1) != 2) { return 0; }
     var p = k + 2;
     var lt = 0;
     if (_iu_t(p) == 19) { lt = p; p = _iu_gt(p); }
     if (_iu_t(p) != 10) { return 0; }
+    return _iu_fnrec(TOKVAL(0, k + 1), p, lt);
+}
+fn _iu_fnrec(nm, p, lt): i64 {
     _iu_fs = _iu_fit(_iu_fs, _iu_fsn, &_iu_fsc, 24);
-    var nm = TOKVAL(0, k + 1);
     var r = _iu_fs + _iu_fsn * 24;
     store64(r, p);
     store64(r + 8, lt);
@@ -847,6 +889,7 @@ fn _iu_ix_enum(k, b): i64 {
     var i = o + 1;
     while (i < end) {
         if (_iu_t(i) == 2) {
+            if (un == 1 && _iu_t(i + 1) == 10) { _iu_fnrec(TOKVAL(0, i), i + 1, 0 - 1); }
             _iu_ent(2, i, en);
             var eq = i + 1;
             if (_iu_t(eq) == 10) { if (_iu_mate(eq) > eq) { eq = _iu_mate(eq) + 1; } }
@@ -1189,6 +1232,10 @@ fn _iu_named(nm): i64 {
 fn _iu_ret_kind(nm): i64 {
     if (_iu_nf(nm, 24) == 221) { return 1; }
     var f = _iu_nf(nm, 48);
+    while (f != 0) {   # a method's name is not the bare one
+        if (_iu_home(f) == 0) { break; }
+        f = load64(_iu_fs + (f - 1) * 24 + 16);
+    }
     if (f == 0) { return 0; }
     var m = _iu_mate(load64(_iu_fs + (f - 1) * 24));
     if (m == 0 || _iu_t(m + 1) != 49) { return 0; }
@@ -1705,6 +1752,11 @@ fn _iu_addr(r, y, x): i64 {
         if (s == 0) { return 0; }
         go = 0;
         if (_iu_t(e) == 41) {
+            var o = e + 2;
+            if (_iu_t(o) == 19) { o = _iu_gt(o); }
+            if (_iu_t(o) == 10) { if (_iu_fix(s, TOKVAL(0, e + 1)) < 0) {   # the receiver of a method
+                    return _iu_slot_arg(e + 1, o, 0, 0 - 1, _iu_sf(s, 0));
+                } }
             s = _iu_fsid(s, TOKVAL(0, e + 1));
             e = e + 2;
             go = 1;
@@ -1824,34 +1876,172 @@ fn _iu_whole(ft): i64 {
     if (t == 31 || t == 14) { return 1; }
     return 0;
 }
-# An argument of the call `h(..)` opening at `o`: the parameter `lab`, or the `k`-th (after `self` in `x.h(..)`), of
-# every fn of that name (an impl's methods share one) takes the address.
+# An argument of the call `h(..)` opening at `o`: the parameter `lab`, or the `k`-th (after the receiver, -1, in
+# `x.h(..)`), of every fn it can name takes the address.
 fn _iu_slot_arg(h, o, lab, k, want): i64 {
-    var f = _iu_nf(TOKVAL(0, h), 48);
-    var any = 0;
+    var nm = TOKVAL(0, h);
+    _iu_any = 0;
+    if (_iu_t(h - 1) == 41) {
+        var s = _iu_recv(h);
+        if (_iu_every(nm, s, h, lab, k + 1, want) == 0) { return 0; }
+        var n = 0;
+        if (s != 0) { n = _iu_join(s, nm); }
+        if (n != 0) { n = _iu_seek(&_iu_jb, n); }
+        if (n != 0) { if (_iu_every(n, 0 - 1, h, lab, k + 1, want) == 0) { return 0; } }
+        return _iu_any;
+    }
+    if (_iu_icall(nm) == 1) {   # `callptr(&f, ..)`, `fncall2(&f, ..)`: f's own parameters
+        var a = o + 1;
+        while (_iu_t(a) == 10) { a = a + 1; }
+        if (k < 1 || _iu_t(a) != 27 || _iu_t(a + 1) != 2) { return 0; }
+        var e = a + 2;
+        while (_iu_t(e) == 11) { e = e + 1; }
+        if (_iu_t(e) != 31) { return 0; }
+        nm = TOKVAL(0, a + 1);
+        k = k - 1;
+    }
+    if (_iu_every_full(nm, h, lab, k, want) == 0) { return 0; }
+    return _iu_any;
+}
+fn _iu_icall(nm): i64 {
+    if (_iu_nis(nm, "callptr") == 1) { return 1; }
+    if (_iu_nf(nm, 8) != 7) { return 0; }
+    var p = _iu_np + _iu_nf(nm, 0);
+    if (load8(p + 6) < 48 || load8(p + 6) > 56) { return 0; }
+    return memeq(p, "fncall", 6);
+}
+# The name of the struct whose method `x.h(..)` calls, 0 when it is not told here: x is a global, a field of one, or a
+# `*S` global.
+fn _iu_recv(h): i64 {
+    var a = h - 2;
+    var w = 0;
+    while (_iu_t(a) == 11 || (_iu_t(a) == 2 && _iu_t(a - 1) == 41)) {
+        if (_iu_t(a) == 11) { a = a - 1; w = w + 1; } else { a = a - 2; }
+    }
+    if (_iu_t(a) != 2) { return 0; }
+    var b = a;
+    while (w > 0) {
+        b = b - 1;
+        if (_iu_t(b) != 10 || _iu_callee(b) == 1) { return 0; }
+        w = w - 1;
+    }
+    var vi = _findvar_at(0, TOKVAL(0, a), a);
+    if (vi < 0) { return 0; }
+    if (load64(_iu_en + vi * 64 + 8) != 1) { return 0; }
+    var y = load64(_iu_en + vi * 64 + 16);
+    var s = _iu_inline(y);
+    var ps = 0;
+    if (s == 0 && _iu_t(y + 1) == 49) {
+        _iu_type(y + 2, 0, 1 << 40);
+        ps = _iu_pslot();
+        if (ps <= 0) { return 0; }
+    }
+    b = a + 1;
+    while (b < h - 1) {
+        if (_iu_t(b) == 41) {
+            if (s == 0) { return 0; }
+            s = _iu_fsid(s, TOKVAL(0, b + 1));
+            b = b + 1;
+        }
+        b = b + 1;
+    }
+    if (s != 0) { return _iu_sf(s, 0); }
+    return ps;
+}
+# Every fn written `m` that is `s`'s (its method, or below `mod s;`; 0 = any type's method, -1 = a plain fn) takes the
+# address in that slot; _iu_any = there is one.
+var _iu_any = 0;
+fn _iu_every(m, s, h, lab, k, want): i64 {
+    var f = _iu_nf(m, 48);
     while (f != 0) {
-        var r = _iu_fs + (f - 1) * 24;
-        var p = load64(r);
-        if (_iu_apart(_iu_arm_of(p), _iu_arm_of(h)) == 0) {
-            var i = k;
-            if (_iu_t(h - 1) == 41) { if (_iu_nis(TOKVAL(0, p + 1), "self") == 1) { i = i + 1; } }
-            var q = p + 1;
-            var hit = 0;
-            while (q < _iu_mate(p) && hit == 0) {
-                if (lab == 0) { hit = i == 0; } else { hit = TOKVAL(0, q) == lab; }
-                if (hit == 0) { q = _iu_next(q, p); }
-                i = i - 1;
-            }
-            if (hit == 0 || _iu_t(q) != 2 || _iu_t(q + 1) != 49) { return 0; }
-            var env = 0;
-            if (load64(r + 8) != 0) { env = _iu_env(load64(r + 8), 0, 0, 0); }
-            _iu_type(q + 2, env, 1 << 40);
-            if (_iu_takes(_iu_pslot(), want) == 0) { return 0; }
-            any = 1;
+        _iu_work = _iu_work + 8;
+        if (_iu_work > 50000000) { return 0; }   # the bound _iu_silent has
+        var mine = 0;
+        if (s > 0) { mine = _iu_of(f, s); }
+        elif (_iu_home(f) == 0) { mine = s != 0; }
+        else { mine = s == 0; }
+        if (mine == 1) {
+            var r = _iu_fn_takes(f, h, lab, k, want);
+            if (r == 0) { return 0; }
+            if (r == 1) { _iu_any = 1; }
         }
         f = load64(_iu_fs + (f - 1) * 24 + 16);
     }
-    return any;
+    return 1;
+}
+# The same for a call by the full name: a plain fn's, or `S_m`, split at each `_`.
+fn _iu_every_full(nm, h, lab, k, want): i64 {
+    if (_iu_every(nm, 0 - 1, h, lab, k, want) == 0) { return 0; }
+    var p = _iu_np + _iu_nf(nm, 0);
+    var n = _iu_nf(nm, 8);
+    if (n >= 512) { return 1; }
+    var i = 1;
+    while (i < n - 1) {
+        if (load8(p + i) == 95) {
+            var s = _iu_seek(p, i);
+            var m = _iu_seek(p + i + 1, n - i - 1);
+            if (s != 0 && m != 0) { if (_iu_every(m, s, h, lab, k, want) == 0) { return 0; } }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+# The `impl` or `trait` token of the block fn `f` is declared in, 0 for a plain fn.
+fn _iu_home(f): i64 {
+    var r = _iu_fs + (f - 1) * 24;
+    var k = load64(r);
+    if (load64(r + 8) > 0) { k = load64(r + 8); }
+    var b = _iu_up(k - 1) - 1;
+    while (b > 0) {
+        b = b - 1;
+        var t = _iu_t(b);
+        if (t == 77 || t == 167) { return b; }
+        if (t == 5 || t == 13 || t == 14) { return 0; }
+    }
+    return 0;
+}
+# 1 = `s_m` can name fn `f`, written `m`: s's method (`S_T_m` too when it is trait T's), a default body of a trait s has
+# an impl of, or a fn below `mod s;`.
+fn _iu_of(f, s): i64 {
+    var h = _iu_home(f);
+    if (h == 0) { return (_iu_nf(s, 56) & 8) != 0; }
+    var t = TOKVAL(0, h + 1);
+    var y = _iu_impl_of(h);
+    if (y != h + 1) { if (TOKVAL(0, y) == s) { return 1; } }
+    elif (_iu_t(h) == 77) { return t == s; }
+    else {
+        var n = _iu_join(s, t);
+        if (n != 0) { n = _iu_seek(&_iu_jb, n); }
+        if (n != 0) { if ((_iu_nf(n, 56) & 16) != 0) { return 1; } }
+    }
+    if ((_iu_nf(s, 56) & 16) == 0) { return 0; }   # `S_T`
+    var d = _iu_nf(s, 8) - _iu_nf(t, 8);
+    if (d < 2) { return 0; }
+    if (load8(_iu_np + _iu_nf(s, 0) + d - 1) != 95) { return 0; }
+    return memeq(_iu_np + _iu_nf(s, 0) + d, _iu_np + _iu_nf(t, 0), _iu_nf(t, 8));
+}
+# 1 = the parameter `lab`, or the `k`-th, of fn `f` takes the address, 0 = it does not, 2 = `f` is never compiled with
+# the call at `h`.
+fn _iu_fn_takes(f, h, lab, k, want): i64 {
+    var r = _iu_fs + (f - 1) * 24;
+    var p = load64(r);
+    if (_iu_apart(_iu_arm_of(p), _iu_arm_of(h)) == 1) { return 2; }
+    var env = 0;
+    var q = p + 1;
+    if (load64(r + 8) < 0) { if (k != 0 || lab != 0) { return 0; } }   # `A(*P3)`: a type, no parameter
+    else {
+        var hit = 0;
+        while (q < _iu_mate(p) && hit == 0) {
+            if (lab == 0) { hit = k == 0; } else { hit = TOKVAL(0, q) == lab; }
+            if (hit == 0) { q = _iu_next(q, p); }
+            k = k - 1;
+        }
+        if (hit == 0 || _iu_t(q) != 2 || _iu_t(q + 1) != 49) { return 0; }
+        q = q + 2;
+        if (load64(r + 8) != 0) { env = _iu_env(load64(r + 8), 0, 0, 0); }
+    }
+    _iu_type(q, env, 1 << 40);
+    return _iu_takes(_iu_pslot(), want);
 }
 
 # ── The verdict ─────────────────────────────────────────────────────────────────────────────────────────────────────

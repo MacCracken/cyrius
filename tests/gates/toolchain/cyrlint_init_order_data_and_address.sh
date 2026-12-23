@@ -35,6 +35,7 @@
 # mutant: const_if programs/lint/init_order.cyr _iu_ifx "if (_iu_fk != 3) { rk = _iu_fk; }" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: const_if_bool programs/lint/init_order.cyr _iu_ifx "if (_iu_fk != 3) { rk = _iu_fk; }" => "rk = 0;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: const_call programs/lint/init_order.cyr _iu_ret_kind "return _iu_ann_kind(m + 2);" => "return 0;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: const_call_bare programs/lint/init_order.cyr _iu_ret_kind "if (_iu_home(f) == 0) { break; }" => "break;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: const_builtin programs/lint/init_order.cyr _iu_ret_kind "    if (_iu_nf(nm, 24) == 221) { return 1; }\n" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: const_not programs/lint/init_order.cyr _iu_unary_ev "return v == 0;" => "return 1;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: const_inverted programs/lint/init_order.cyr _iu_unary_ev "return v ^ (0 - 1);" => "return v;" -> "axis 3: cyrlint and the compiler agree"
@@ -61,8 +62,22 @@
 # mutant: lit_nested programs/lint/init_order.cyr _iu_leaf "if (ft > 1 && _iu_whole(ft) == 0) { r = _iu_leaf(ft, o, a); }" => "if (ft < 0 - 99) { r = 0; }" -> "axis 2: the warned names"
 # mutant: lit_whole programs/lint/init_order.cyr _iu_leaf "_iu_whole(ft) == 0" => "1 == 1" -> "axis 2: the warned names"
 # mutant: arg_slot programs/lint/init_order.cyr _iu_slot "return _iu_slot_arg(h, o, lab, _iu_ord(a), want);" => "return 0;" -> "axis 2: the warned names"
-# mutant: arg_any programs/lint/init_order.cyr _iu_slot_arg "if (_iu_takes(_iu_pslot(), want) == 0) { return 0; }" => "" -> "axis 2: the warned names"
-# mutant: arg_self programs/lint/init_order.cyr _iu_slot_arg "i = i + 1;" => "" -> "axis 2: the warned names"
+# mutant: arg_any programs/lint/init_order.cyr _iu_every "if (r == 0) { return 0; }" => "" -> "axis 2 calls: the warned names"
+# mutant: arg_self programs/lint/init_order.cyr _iu_slot_arg "if (_iu_every(nm, s, h, lab, k + 1, want) == 0)" => "if (_iu_every(nm, s, h, lab, k, want) == 0)" -> "axis 2: the warned names"
+# mutant: call_full programs/lint/init_order.cyr _iu_every_full "if (s != 0 && m != 0) {" => "if (s != 0 && m == 0) {" -> "axis 2 calls: the warned names"
+# mutant: call_first_split programs/lint/init_order.cyr _iu_every_full "if (_iu_every(m, s, h, lab, k, want) == 0) { return 0; }" => "return _iu_every(m, s, h, lab, k, want);" -> "axis 2 calls: the warned names"
+# mutant: call_whose programs/lint/init_order.cyr _iu_of "return t == s;" => "return 1;" -> "axis 2 calls: the warned names"
+# mutant: call_trait_default programs/lint/init_order.cyr _iu_of "if ((_iu_nf(n, 56) & 16) != 0) { return 1; }" => "" -> "axis 2 calls: the warned names"
+# mutant: call_trait_name programs/lint/init_order.cyr _iu_of "return memeq(_iu_np + _iu_nf(s, 0) + d, _iu_np + _iu_nf(t, 0), _iu_nf(t, 8));" => "return 0;" -> "axis 2 calls: the warned names"
+# mutant: call_mod programs/lint/init_order.cyr _iu_of "return (_iu_nf(s, 56) & 8) != 0;" => "return 0;" -> "axis 2 calls: the warned names"
+# mutant: call_bare programs/lint/init_order.cyr _iu_every "else { mine = s == 0; }" => "else { mine = 1; }" -> "axis 2 calls: the warned names"
+# mutant: call_by_hand programs/lint/init_order.cyr _iu_slot_arg "if (s != 0) { n = _iu_join(s, nm); }" => "" -> "axis 2 calls: the warned names"
+# mutant: call_receiver_type programs/lint/init_order.cyr _iu_slot_arg "var s = _iu_recv(h);" => "var s = 0;" -> "axis 2 calls: the warned names"
+# mutant: call_receiver_field programs/lint/init_order.cyr _iu_recv "s = _iu_fsid(s, TOKVAL(0, b + 1));" => "" -> "axis 2 calls: the warned names"
+# mutant: call_receiver programs/lint/init_order.cyr _iu_addr "return _iu_slot_arg(e + 1, o, 0, 0 - 1, _iu_sf(s, 0));" => "return 0;" -> "axis 2 calls: the warned names"
+# mutant: call_through_pointer programs/lint/init_order.cyr _iu_icall "return memeq(p, \"fncall\", 6);" => "return 0;" -> "axis 2 calls: the warned names"
+# mutant: call_callptr programs/lint/init_order.cyr _iu_icall "if (_iu_nis(nm, \"callptr\") == 1) { return 1; }" => "" -> "axis 2 calls: the warned names"
+# mutant: call_ctor programs/lint/init_order.cyr _iu_ix_enum "if (un == 1 && _iu_t(i + 1) == 10) {" => "if (un == 2) {" -> "axis 2 calls: the warned names"
 # mutant: slot_type programs/lint/init_order.cyr _iu_takes "if (ps == want || ps < 0) { return 1; }" => "return 1;" -> "axis 2b"
 # mutant: not_inline programs/lint/init_order.cyr _iu_inline "    if (sid == 0) { return 0; }\n    _iu_dep = _iu_dep + 1;" => "    if (sid != 0) { return sid; }\n    _iu_dep = _iu_dep + 1;" -> "axis 2: the warned names"
 # mutant: copy_inline programs/lint/init_order.cyr _iu_inline "if (_iu_t(_iu_ve) != 5) { return 0; }" => "return 0;" -> "axis 2: the warned names"
@@ -305,16 +320,152 @@ say("v13", 3, v13, 1);
 say("v14", 3, v14.s.y, 8);
 syscall(60, 0);
 EOF
-VALUES="v01 v02 v03 v04 v05 v06 v07 v08 v09 v10 v11 v12 v13 v14"
-run "$T/slots.cyr"
-check "axis 2: the program runs" 0 "$RC"
-check "axis 2: the slots that did not get the address, at run time" "$VALUES" "$(paste -sd' ' "$T/run.out")"
-lint "$T/slots.cyr"
-# each warned line's declared name
-warned=$(printf '%s\n' "$W" | tr '|' '\n' | while IFS=: read -r l _; do
-    [ -z "$l" ] || case "$l" in *[!0-9]*) echo "$W" ;; *) sed -n "${l}s/^var \([a-z0-9]*\).*/\1/p" "$T/slots.cyr" ;; esac
-done | paste -sd' ' -)
-check "axis 2: the warned names are exactly those" "$VALUES" "$warned"
+# slots LABEL FILE NAMES: the names FILE prints at run time, and those of its warned lines, are both NAMES.
+slots() {
+    run "$2"
+    check "$1: the program runs" 0 "$RC"
+    check "$1: the slots that did not get the address, at run time" "$3" "$(paste -sd' ' "$T/run.out")"
+    lint "$2"
+    # each warned line's declared name
+    warned=$(printf '%s\n' "$W" | tr '|' '\n' | while IFS=: read -r l _; do
+        [ -z "$l" ] || case "$l" in *[!0-9]*) echo "$W" ;; *) sed -n "${l}s/^var \([a-z0-9]*\).*/\1/p" "$2" ;; esac
+    done | paste -sd' ' -)
+    check "$1: the warned names are exactly those" "$3" "$warned"
+}
+slots "axis 2" "$T/slots.cyr" "v01 v02 v03 v04 v05 v06 v07 v08 v09 v10 v11 v12 v13 v14"
+# Which fn a call names: `S_m` is a method of S's, a trait's for S (`S_T_m` too), a trait's default body, one written by
+# hand, or a fn below `mod S;`; `x.m(..)` is the one of x's struct; `callptr(&f, ..)` and `fncallN(&f, ..)` pass on to
+# f; `A(..)` makes a `: union` enum's variant. The receiver is an argument too.
+cat > "$T/calls.cyr" <<'EOF'
+include "lib/fnptr.cyr"
+struct P3 { x; y; z; }
+struct Q_a { x; y; z; }
+struct O { s: P3; k; }
+struct Bx<T> { v: T; n; }
+enum E: union { AP(*P3); AV(P3); AN(i64); }
+fn f(): i64 { return 9; }
+fn id2(n, p: *P3): i64 { return p; }
+fn idv(p: P3): i64 { return p.y; }
+trait T { fn sh(self, o: *P3): i64 { return o; } fn sv(self, o: P3): i64 { return o.y; } }
+trait T2 { fn sh2(self, o: *P3): i64; fn sv2(self, o: P3): i64; }
+impl T for P3 { }
+impl T2 for P3 { fn sh2(self, o: *P3): i64 { return o; } fn sv2(self, o: P3): i64 { return o.y; } }
+impl P3 {
+    fn mp(self, o: *P3): i64 { return o; }
+    fn mv(self, o: P3): i64 { return o.y; }
+    fn mt<U>(self, o: *U): i64 { return o; }
+    fn both(self, o: *P3): i64 { return o; }
+    fn a_m(self, o: *P3): i64 { return o; }
+}
+impl Q_a {
+    fn m_p(self, o: *P3): i64 { return o; }
+    fn mp(self, o: P3): i64 { return o.y; }
+    fn both(self, o: P3): i64 { return o.y; }
+}
+impl Bx { fn mb(self, o: *P3): i64 { return o; } }
+fn P3_hp(p: *P3, o: *P3): i64 { return o; }
+fn P3_hv(p: P3, o: P3): i64 { return o.y; }
+fn P3_hr(p: *P3): i64 { return p; }
+fn mv(o: *P3): i64 { return o; }
+fn a_m_p(Q): i64 { return Q; }   # `Q_a_m_p` is no `Q`'s
+fn pkq(): *Q_a { return &EQ; }
+mod net;
+pub fn blob(o: *P3): i64 { return o; }
+pub fn blobv(o: P3): i64 { return o.y; }
+mod app;
+fn held(e: E): i64 { match e { AP(p) => { return p; } AV(p) => { return p.y; } AN(n) => { return n; } } return 0; }
+fn say(name, len, h, addr): i64 {
+    if (h != addr) { syscall(1, 1, name, len); syscall(1, 1, "\n", 1); }
+    return 0;
+}
+var EB: P3 = P3 { 1, 2, 3 };
+var EQ: Q_a = Q_a { 1, 2, 3 };
+var EO: O = O { 1, 2, 3, 4 };
+var EX: Bx<i64> = Bx<i64> { 1, 2 };
+var EP: *P3 = &EB;
+var a01 = P3_mp(EB, GB);
+var a02 = P3_mp(o: GB, self: EB);
+var a03 = P3_sh2(EB, GB);
+var a04 = P3_T2_sh2(EB, GB);
+var a05 = P3_sh(EB, GB);
+var a06 = P3_T_sh(EB, GB);
+var a07 = P3_mt<P3>(EB, GB);
+var a08 = Q_a_m_p(EQ, GB);
+var a09 = P3_hp(&EB, GO.s);
+var a10 = net_blob(GB);
+var a11 = EB.both(GB);
+var a12 = EO.s.both(GB);
+var a13 = (EO.s).both(GB);
+var a14 = EP.both(GB);
+var a15 = EB.hp(GB);
+var a16 = EB.sh(GB);
+var a17 = GB.hr();
+var a18 = GO.s.hr();
+var a19 = callptr(&P3_mp, &EB, GB);
+var a20 = fncall2((&id2), 1, GB);
+var a21 = mv(GB);
+var a22 = P3_a_m(EB, GB);
+var a23 = Bx_mb(EX, GB);
+var a24 = AP(GB);
+var v01 = P3_mv(EB, GB);
+var v02 = P3_sv2(EB, GB);
+var v03 = P3_T2_sv2(EB, GB);
+var v04 = P3_sv(EB, GB);
+var v05 = P3_T_sv(EB, GB);
+var v06 = Q_a_mp(EQ, GB);
+var v07 = P3_hv(EB, GB);
+var v08 = net_blobv(GB);
+var v09 = EQ.both(GB);
+var v10 = EB.hv(GB);
+var v11 = GB.hv(EB);
+var v12 = callptr(&P3_mv, &EB, GB);
+var v13 = fncall1(&idv, GB);
+var v14: E = AV(GB);
+var v15 = pkq().both(GB);
+var GB: P3 = P3 { f(), 8, 7 };
+var GO: O = O { f(), 8, 7, 6 };
+say("a01", 3, a01, &GB);
+say("a02", 3, a02, &GB);
+say("a03", 3, a03, &GB);
+say("a04", 3, a04, &GB);
+say("a05", 3, a05, &GB);
+say("a06", 3, a06, &GB);
+say("a07", 3, a07, &GB);
+say("a08", 3, a08, &GB);
+say("a09", 3, a09, &GO);
+say("a10", 3, a10, &GB);
+say("a11", 3, a11, &GB);
+say("a12", 3, a12, &GB);
+say("a13", 3, a13, &GB);
+say("a14", 3, a14, &GB);
+say("a15", 3, a15, &GB);
+say("a16", 3, a16, &GB);
+say("a17", 3, a17, &GB);
+say("a18", 3, a18, &GO);
+say("a19", 3, a19, &GB);
+say("a20", 3, a20, &GB);
+say("a21", 3, a21, &GB);
+say("a22", 3, a22, &GB);
+say("a23", 3, a23, &GB);
+say("a24", 3, held(a24), &GB);
+say("v01", 3, v01, &GB);
+say("v02", 3, v02, &GB);
+say("v03", 3, v03, &GB);
+say("v04", 3, v04, &GB);
+say("v05", 3, v05, &GB);
+say("v06", 3, v06, &GB);
+say("v07", 3, v07, &GB);
+say("v08", 3, v08, &GB);
+say("v09", 3, v09, &GB);
+say("v10", 3, v10, &GB);
+say("v11", 3, v11, &GB);
+say("v12", 3, v12, &GB);
+say("v13", 3, v13, &GB);
+say("v14", 3, held(v14), &GB);
+say("v15", 3, v15, &GB);
+syscall(60, 0);
+EOF
+slots "axis 2 calls" "$T/calls.cyr" "v01 v02 v03 v04 v05 v06 v07 v08 v09 v10 v11 v12 v13 v14 v15"
 row "axis 2 Str (a handle's slot takes the address of an inline Str)" 7 "6:LS:7" <<'EOF'
 include "lib/str.cyr"
 fn len_of(s: Str): i64 { return s.len; }
@@ -481,6 +632,7 @@ const CIB = if (CI > 9) { true } elif (CI > 1) { false } else { CT };
 const CSC = 0 && 1 / CZ;
 const CEQ = CF == 2.5;
 const fn cbf(x): bool { return x > 1; }
+impl P1 { fn cbf(self): i64 { return 0; } }
 const fn csq(x) { return x * x; }
 const fn cfn(x: f64): f64 { return x; }
 fn f(a) { return a; }
