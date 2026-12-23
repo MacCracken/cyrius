@@ -21,7 +21,7 @@
 # ⚠ The scan is lexical and so approximate. It can only err toward MORE stubs, and a stub is
 # refused loudly at every scalar call — never the other way round, which was the silent bug.
 # CHANGELOG [6.6.10]
-var _gsn = 0;           # the T-typed names of the fn being scanned (params, then `var x: T`)
+var _gsn = 0;           # the T-typed names of the fn being scanned (params, then `var x: T`), by declaration
 var _gsn_n = 0;
 var _gs_at = 0;         # _gs_params: the token just past the parameter list
 var _gs_open = 0;       # _gs_params: its `(` (a struct carrier records G's name as an offset from it)
@@ -42,44 +42,68 @@ fn _tab_grow(tab, words): i64 {
     _tab_copy(t, tab, words);
     return t;
 }
-fn _gsn_add(noff): i64 {
+# ⛔ 6.8.1 (met beside D3) — AN ENTRY IS A DECLARATION, NOT A NAME. The three tables held names for the whole fn, so a
+# name declared again in a block was still the T value there: `fn g<T>(l: T, c): i64 { if (c) { var l: P3 = mk1(1);
+# return l.x; } .. }` was a stub ("generic 'g' has no i64 (or other scalar) instance") where `var m: P3 = ..; return
+# m.x;` runs; and a bounded receiver declared again was one nowhere after it, its own initialiser included (`var l =
+# l.show();`). Each entry is now the token of the declaration's name (`_gsn_add`, `_gcr_note`, `_bnr_add`), and a use
+# is live when the declaration it reads (`_tok_name_decl`) is one: `_gsd_of`. CHANGELOG [6.8.1]
+# The declaration of the T-typed name at token d.
+fn _gsn_add(d): i64 {
     if (_gsn == 0) { _gsn = alloc(64 * 8); _gsn_cap = 64; }
     if (_gsn_n >= _gsn_cap) { _gsn = _tab_grow(_gsn, _gsn_cap); _gsn_cap = _gsn_cap * 2; }
-    store64(_gsn + _gsn_n * 8, noff);
+    store64(_gsn + _gsn_n * 8, d);
     _gsn_n = _gsn_n + 1;
     return 0;
 }
-fn _gsn_has(noff): i64 {
+# 1 = one of them declares `noff`, wherever it is read (`_gsn_live` where it sits).
+fn _gsn_has(S, noff): i64 {
     var i = 0;
     while (i < _gsn_n) {
-        if (load64(_gsn + i * 8) == noff) { return 1; }
+        if (TOKVAL(S, load64(_gsn + i * 8)) == noff) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 = the declaration at token d is one of them.
+fn _gsn_at(d): i64 {
+    var i = 0;
+    while (i < _gsn_n) {
+        if (load64(_gsn + i * 8) == d) { return 1; }
         i = i + 1;
     }
     return 0;
 }
 # ⛔ 6.7.11 — THE STRUCT CARRIERS of the fn being scanned: a parameter or a `var x` typed `G<.., T, ..>` /
 # `*G<.., T, ..>` (T one of the fn's type parameters, a WHOLE argument at depth 1), one entry per slot
-# T takes: (name, G's name, slot). `fn gy<T>(b: Box<T>) { return b.v.y; }` reads `b.v` — Box's `v: T` —
+# T takes: (its declaration, G's name, slot). `fn gy<T>(b: Box<T>) { return b.v.y; }` reads `b.v` — Box's `v: T` —
 # as a struct, so it has no i64 instance; the scan saw only T-typed NAMES, so its base was parsed with
 # `b.v` an i64 and the definition failed ("expected ';', got '.'"), called or not (`_gs_cfield`).
 var _gcr = 0;
 var _gcr_n = 0;
-fn _gcr_add(noff, gnoff, slot): i64 {
+fn _gcr_add(d, gnoff, slot): i64 {
     if (_gcr == 0) { _gcr = alloc(64 * 24); _gcr_cap = 64; }
     if (_gcr_n >= _gcr_cap) { _gcr = _tab_grow(_gcr, _gcr_cap * 3); _gcr_cap = _gcr_cap * 2; }
-    store64(_gcr + _gcr_n * 24, noff);
+    store64(_gcr + _gcr_n * 24, d);
     store64(_gcr + _gcr_n * 24 + 8, gnoff);
     store64(_gcr + _gcr_n * 24 + 16, slot);
     _gcr_n = _gcr_n + 1;
     return 0;
 }
-# 1 = `noff` is a struct carrier of the fn being scanned.
-fn _gcr_has(noff): i64 {
+# 1 = `noff` is declared as a struct carrier in the fn being scanned, wherever it is read (`_gcr_live` where it sits).
+fn _gcr_has(S, noff): i64 {
     var e = 0;
     while (e < _gcr_n) {
-        if (load64(_gcr + e * 24) == noff) { return 1; }
+        if (TOKVAL(S, load64(_gcr + e * 24)) == noff) { return 1; }
         e = e + 1;
     }
+    return 0;
+}
+# 1 = entry e is of the carrier `noff` a use reading declaration u reads (`_gsd_of`; -1: its name's only one).
+fn _gcr_is(S, e, noff, u): i64 {
+    var d = load64(_gcr + e * 24);
+    if (u != 0 - 1) { if (d == u) { return 1; } return 0; }
+    if (TOKVAL(S, d) == noff) { return 1; }
     return 0;
 }
 # 6.7.14: `_bbs_fwd_bad`'s scan of fi (mode 2) runs on its own tables, swapped in and back out, so a scan
@@ -107,9 +131,9 @@ fn _bbf_swap(): i64 {
     a = _gs_at; _gs_at = L64(_bbf_t + 56); S64(_bbf_t + 56, a);
     return 0;
 }
-# A carrier `name: [*]G<..>` (token ti on G's name): its entries, one per slot a type parameter of fi
+# A carrier `name: [*]G<..>` (its name at token nd, G's at ti): its entries, one per slot a type parameter of fi
 # takes whole. `pp` 256 for a `**G<..>` (6.7.16): its slot entries are 256 + slot, which `_gs_cfield` skips.
-fn _gcr_note(S, fi, noff, ti, pp): i64 {
+fn _gcr_note(S, fi, nd, ti, pp): i64 {
     var j = ti + 2;
     var slot = 0;
     var d = 1;
@@ -118,7 +142,7 @@ fn _gcr_note(S, fi, noff, ti, pp): i64 {
         var t = TOKTYP(S, j);
         if (t == 12 || t == 10 || t == 11 || t == 13 || t == 5) { return 0; }
         if (d == 1) { if (_gs_targ_whole(S, j) == 1) { if (_is_tparam_of(S, fi, TOKVAL(S, j)) == 1) {
-                    _gcr_add(noff, TOKVAL(S, ti), slot + pp);
+                    _gcr_add(nd, TOKVAL(S, ti), slot + pp);
                 } } }
         if (t == 31) { if (d == 1) { slot = slot + 1; } }
         if (t == 19) { d = d + 1; }
@@ -138,9 +162,10 @@ fn _gs_cfield(S, i, d1, d2): i64 {
     if (TOKTYP(S, d2 + 1) != 2) { return 0; }
     if (_gcr_live(S, i) == 0) { return 0; }   # 6.7.17 (D1): a carrier's name rebound where it sits is not one
     var noff = TOKVAL(S, i);
+    var u = _gsd_of(S, i);
     var e = 0;
     while (e < _gcr_n) {
-        if (load64(_gcr + e * 24) == noff) {
+        if (_gcr_is(S, e, noff, u) == 1) {
             if (load64(_gcr + e * 24 + 16) < 256) {   # 6.7.16: a `**G<..>` carrier has no fields (`_gs_pparam`)
                 if (_gs_gfield_tp(S, load64(_gcr + e * 24 + 8), load64(_gcr + e * 24 + 16), TOKVAL(S, d1 + 1)) == 1) { return 1; }
             }
@@ -315,15 +340,15 @@ fn _gs_param(S, fi, i, pc, pk): i64 {
     var tp = GFTP(S, fi);
     var tn = TOKVAL(S, ti);
     if (tn == (tp & 0xFFFFFFFF) - 1) {
-        _gsn_add(TOKVAL(S, i));
+        _gsn_add(i);
         if ((pk & 0xFF00) == 0) { pk = pk | ((pc + 1) << 8); }
     }
     if (tn == ((tp >> 32) & 0xFFFFFFFF) - 1) {
-        _gsn_add(TOKVAL(S, i));
+        _gsn_add(i);
         if ((pk & 0xFF0000) == 0) { pk = pk | ((pc + 1) << 16); }
     }
     if (TOKTYP(S, ti + 1) == 19) {
-        _gcr_note(S, fi, TOKVAL(S, i), ti, 0);   # 6.7.11: `b.v.y` (`_gs_cfield`)
+        _gcr_note(S, fi, i, ti, 0);   # 6.7.11: `b.v.y` (`_gs_cfield`)
         pk = _gs_carrier(S, fi, ti, pc, pk, 0);   # 6.7.8: `G<..T..>`
     }
     return pk;
@@ -340,7 +365,7 @@ fn _gs_pparam(S, fi, i, ti, pc, pk): i64 {
     if (TOKTYP(S, ti) != 2) { return pk; }
     if (TOKTYP(S, ti + 1) != 19) { return pk; }
     if (pc > 254) { return pk; }
-    _gcr_note(S, fi, TOKVAL(S, i), ti, 256);
+    _gcr_note(S, fi, i, ti, 256);
     return _gs_carrier(S, fi, ti, pc, pk, 512);
 }
 # ⛔ 6.7.8 — A STRUCT CARRIER. `fn gx<T>(b: Box<T>)` gave T no carrying parameter, so
@@ -428,15 +453,15 @@ fn _gs_var(S, fi, i): i64 {
     if (TOKTYP(S, ti) == 8) { ti = ti + 1; }
     if (TOKTYP(S, ti) == 8) { return _gs_ppvar(S, fi, i + 1, ti); }
     if (TOKTYP(S, ti) != 2) { return 0; }
-    if (_is_tparam_of(S, fi, TOKVAL(S, ti)) == 1) { _gsn_add(TOKVAL(S, i + 1)); }
-    if (TOKTYP(S, ti + 1) == 19) { _gcr_note(S, fi, TOKVAL(S, i + 1), ti, 0); }
+    if (_is_tparam_of(S, fi, TOKVAL(S, ti)) == 1) { _gsn_add(i + 1); }
+    if (TOKTYP(S, ti + 1) == 19) { _gcr_note(S, fi, i + 1, ti, 0); }
     return 0;
 }
 # ... `var x: **G<..T..>` (x at token ni, ti on the second `*`). CHANGELOG [6.7.16]
 fn _gs_ppvar(S, fi, ni, ti): i64 {
     while (TOKTYP(S, ti) == 8) { ti = ti + 1; }
     if (TOKTYP(S, ti) != 2) { return 0; }
-    if (TOKTYP(S, ti + 1) == 19) { _gcr_note(S, fi, TOKVAL(S, ni), ti, 256); }
+    if (TOKTYP(S, ti + 1) == 19) { _gcr_note(S, fi, ni, ti, 256); }
     return 0;
 }
 # ⛔ 6.7.16 (the user's D102, 2026-10-20) — AN UNTYPED `var y = x;` FROM A VALUE OF T IS TYPED BY T. Each instance
@@ -858,7 +883,7 @@ fn _gs_use(S, fi, i, mode): i64 {
 # Mode 0 at the name at token i, a `.` or a wrap's `)` after it: 1 = a struct use of T — a T-typed name's field or
 # method (`h.z`, `(h).z`), or a carrier's T field's (`b.v.y`, `(b.v).y`, `_gs_cfield`); a bounded site is a trait use.
 fn _gs_fuse(S, i): i64 {
-    if (_gsn_has(TOKVAL(S, i)) == 0) { if (_gcr_has(TOKVAL(S, i)) == 0) { return 0; } }   # neither: no use of T
+    if (_gsn_has(S, TOKVAL(S, i)) == 0) { if (_gcr_has(S, TOKVAL(S, i)) == 0) { return 0; } }   # neither: no use of T
     var d1 = _gw_read(S, i);
     if (d1 < 0) { return 0; }
     var d2 = _gw_d2;
@@ -1597,15 +1622,15 @@ fn _gtd_load(S, fi): i64 {
     var b = _gs_body_open(S, _gs_at);
     if (b >= 0) { _gtd_walk(S, fi, b); }
     var i = 0;
-    while (i < _gsn_n) { vec_push(_gtd_v, load64(_gsn + i * 8)); i = i + 1; }
+    while (i < _gsn_n) { vec_push(_gtd_v, TOKVAL(S, load64(_gsn + i * 8))); i = i + 1; }
     i = 0;
     while (i < _gsn_n) {
-        var v = load64(_gsn + i * 8);
+        var v = TOKVAL(S, load64(_gsn + i * 8));
         if (_gtd_ptr(S, v, o) == 1) { vec_push(_gtd_pv, v); }
         i = i + 1;
     }
     i = 0;
-    while (i < _gcr_n) { vec_push(_gtd_v, load64(_gcr + i * 24)); i = i + 1; }
+    while (i < _gcr_n) { vec_push(_gtd_v, TOKVAL(S, load64(_gcr + i * 24))); i = i + 1; }
     _bbf_swap();
     _gsw_ti = wt;
     _gsw_k = wk;

@@ -5729,10 +5729,10 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
 fn _gs_uvar(S, fi, ni): i64 {
     var k = _gs_vkind(S, fi, ni + 2, 0);
     _gvm_put(ni + 2, k);
-    if (k == 1) { _gsn_add(TOKVAL(S, ni)); }
+    if (k == 1) { _gsn_add(ni); }
     if (k == 2) {
-        if (_gvk_at >= 0) { _gcr_note(S, fi, TOKVAL(S, ni), _gvk_at, 0); }
-        else { _gs_vc_slots(S, fi, _gvk_call, TOKVAL(S, ni), 0); }
+        if (_gvk_at >= 0) { _gcr_note(S, fi, ni, _gvk_at, 0); }
+        else { _gs_vc_slots(S, fi, _gvk_call, ni, 0); }
     }
     return 0;
 }
@@ -5741,9 +5741,9 @@ fn _gs_uvar(S, fi, ni): i64 {
 # arguments (`_gs_cbind`), which only ask for 1. Each instance types a chain of untyped copies and nested calls of any
 # length, so neither is cut short: an 8-level budget the two shared left `var y10 = y9;` (a 10-copy chain), `id(..)` 9
 # deep or a mixed chain of 9 untyped at the i64 base — "no struct type in scope" at the definition where T = Q runs it.
-# Following a declaration is a loop, not a level: it goes to a statement ending before the use, so the walk ends, and
-# a declaration whose own initializer holds the use (`var y = y;`, `var y = id(y);`) is no T value. Nested calls stop
-# at the parser's own 256 levels (`_tok_gen_tp_dep`'s bound). CHANGELOG [6.7.16]
+# Following a declaration is a loop, not a level: it goes to a statement ending before the use, so the walk ends (`var
+# y = y;`, `var y = id(y);` go to the y around them, `_tok_name_decl`; `e > u` stops a walk that would not). Nested
+# calls stop at the parser's own 256 levels (`_tok_gen_tp_dep`'s bound). CHANGELOG [6.7.16]
 fn _gs_vkind(S, fi, j, dep): i64 {
     if (dep > 256) { return 0; }
     var u = 0 - 1;   # the use the last declaration came from
@@ -5857,8 +5857,8 @@ fn _gs_vcall(S, fi, ni, dep): i64 {
     return 2;
 }
 # The slots of the `: G<..>` return of the generic called at token ni whose whole type argument is a type parameter U
-# of the callee bound to a value of fi's (`_gs_cbind`): their count; each is noted as a carrier entry of `y` (a name
-# offset), unless y is 0.
+# of the callee bound to a value of fi's (`_gs_cbind`): their count; each is noted as a carrier entry of `y` (the token
+# of a declared name), unless y is 0.
 fn _gs_vc_slots(S, fi, ni, y, dep): i64 {
     var g = FINDFN(S, TOKVAL(S, ni));
     if (g < 0) { return 0; }
@@ -6022,7 +6022,7 @@ fn _gs_cb_carr(S, fi, g, o, f): i64 {
     if (TOKTYP(S, a) != 2) { return 0; }
     var nt = TOKTYP(S, a + 1);
     if (nt != 31 && nt != 11) { return 0; }
-    if (_gcr_slot(TOKVAL(S, a), gn, (f >> 8) & 1) == 0) { return 0; }
+    if (_gcr_slot(S, a, gn, (f >> 8) & 1) == 0) { return 0; }
     _gvk_tp = 0;
     var dc = _tok_name_decl(S, _gs_open, a, TOKVAL(S, a));
     var sh = dc;
@@ -6145,13 +6145,13 @@ fn _gs_cl_body_end(S, e): i64 {
     return _tok_expr_end(S, e + 1);
 }
 # ⛔ 6.7.17 (the user's D1, 2026-10-22) — THE NAME TABLES HONOUR THE SAME REBINDINGS. `_gsn` (the T-typed names), `_gcr`
-# (the carriers) and `_bnr_tab` (the bounded receivers) are keyed by name, and `_gs_tdep` / `_gs_dst_tp` /
-# `_gs_dsr_dep` / `_bnd_fsite` / `_gs_recv_sid` read `_tok_name_decl` alone, so in `fn g<T: Show>(x: T)` the `x` of a
-# closure's `|x|`, of `for x in 0..2` and of `var q, x = two();` was g's `x: T`: `x.show()` there was a bounded site
-# calling the bound's impl on the word (SIGSEGV at T = Pt; `g(7)` ran the closure's 5 through `impl Show for i64`), and
-# `x.b`, `x = mkp();`, a forward of x, or `|p| p.pick(t)` on a struct `p` made the generic a stub (compiled never
-# called). The new name is its own, untyped, as a plain fn reads it: each use is refused at the definition ("no struct
-# type in scope for 'x'"). CHANGELOG [6.7.17]
+# (the carriers) and `_bnr_tab` (the bounded receivers) were keyed by name (6.8.1: by declaration), and `_gs_tdep` /
+# `_gs_dst_tp` / `_gs_dsr_dep` / `_bnd_fsite` / `_gs_recv_sid` read `_tok_name_decl` alone, so in `fn g<T: Show>(x: T)`
+# the `x` of a closure's `|x|`, of `for x in 0..2` and of `var q, x = two();` was g's `x: T`: `x.show()` there was a
+# bounded site calling the bound's impl on the word (SIGSEGV at T = Pt; `g(7)` ran the closure's 5 through `impl Show
+# for i64`), and `x.b`, `x = mkp();`, a forward of x, or `|p| p.pick(t)` on a struct `p` made the generic a stub
+# (compiled never called). The new name is its own, untyped, as a plain fn reads it: each use is refused at the
+# definition ("no struct type in scope for 'x'"). CHANGELOG [6.7.17]
 # 1 = the name at token ni is rebound where it sits (`_gs_rebound`), in the fn whose parameter list opens at token o.
 fn _gs_rebound_at(S, o, ni): i64 {
     var noff = TOKVAL(S, ni);
@@ -6170,8 +6170,7 @@ var _rbn_cap = 0;
 var _rbn_o = 0 - 1;
 var _rbn_tc = 0;   # the token count `_rbn_o` was read under
 fn _rbn_has(S, o, noff): i64 {
-    if (o != _rbn_o) { _rbn_scan(S, o); }
-    elif (GTCNT(S) != _rbn_tc) { _rbn_scan(S, o); }
+    _rbn_sync(S, o);
     var i = 0;
     while (i < _rbn_n) {
         if (STREQ(S, L64(_rbn + i * 8), noff) == 1) { return 1; }
@@ -6179,27 +6178,54 @@ fn _rbn_has(S, o, noff): i64 {
     }
     return 0;
 }
+fn _rbn_sync(S, o): i64 {
+    if (o != _rbn_o) { _rbn_scan(S, o); }
+    elif (GTCNT(S) != _rbn_tc) { _rbn_scan(S, o); }
+    return 0;
+}
 fn _rbn_scan(S, o): i64 {
     _rbn_o = o;
     _rbn_tc = GTCNT(S);
     _rbn_n = 0;
+    _rdn_new();   # 6.8.1: the fn's own declarations (`_gsd_of`)
     var n = GTCNT(S);
     var t = _gs_body_open(S, o + 1);
     if (t < 0) { return 0; }
     var dp = 1;
+    _rdn_open(1);
+    _rdn_params(S, o, t - 1);
     var le = 0 - 1;   # the last literal's closing bar (`_gs_rebound`'s)
     while (t < n) {
         var tt = TOKTYP(S, t);
         if (tt == 12) { return 0; }
-        if (tt == 13) { dp = dp + 1; }
+        if (tt == 13) { dp = dp + 1; _rdn_open(dp); }
         if (tt == 14) { dp = dp - 1; if (dp == 0) { return 0; } }
         if (tt == 35) { le = _rbn_lit(S, t, le); }
         elif (tt == 55) {
             if (TOKTYP(S, t + 1) == 2) { if (TOKTYP(S, t + 2) == 76) { _rbn_add(S, TOKVAL(S, t + 1)); } }
         }
-        elif (tt == 3) { _rbn_mvar(S, t); }
-        elif (tt == 2) { var ax = _em_pat(S, t); if (ax > 0) { _rbn_add(S, TOKVAL(S, ax)); } }
+        elif (tt == 3) {
+            _rbn_mvar(S, t);
+            if (TOKTYP(S, t + 1) == 2) { _rdn_decl(S, t + 1, dp); t = t + 1; }
+        }
+        elif (tt == 2) { _rbn_name(S, t, dp); }
         t = t + 1;
+    }
+    return 0;
+}
+# ... the name at token t: a match arm's binder (`_em_pat`), or a use of a declared name (`_rdn_use`).
+fn _rbn_name(S, t, dp): i64 {
+    var ax = _em_pat(S, t);
+    if (ax > 0) { _rbn_add(S, TOKVAL(S, ax)); }
+    if (TOKTYP(S, t - 1) != 41) { _rdn_use(S, t, dp); }
+    return 0;
+}
+# The parameters of the list opening at token o, the body's `{` at token b (`_tok_is_decl`'s: `(NAME`, `, NAME`).
+fn _rdn_params(S, o, b): i64 {
+    var i = o + 1;
+    while (i < b) {
+        if (TOKTYP(S, i) == 2) { if (_tok_is_decl(S, i, b) == 1) { _rdn_decl(S, i, 1); } }
+        i = i + 1;
     }
     return 0;
 }
@@ -6244,15 +6270,128 @@ fn _rbn_add(S, noff): i64 {
 }
 # 1 = the name at token ni is one of the scan's T-typed names (`_gsn`) where it sits.
 fn _gsn_live(S, ni): i64 {
-    if (_gsn_has(TOKVAL(S, ni)) == 0) { return 0; }
+    if (_gsn_has(S, TOKVAL(S, ni)) == 0) { return 0; }
     if (_gs_rebound_at(S, _gs_open, ni) == 1) { return 0; }
-    return 1;
+    var u = _gsd_of(S, ni);
+    if (u == 0 - 1) { return 1; }
+    return _gsn_at(u);
 }
 # 1 = the name at token ni is one of the scan's struct carriers (`_gcr`) where it sits.
 fn _gcr_live(S, ni): i64 {
-    if (_gcr_has(TOKVAL(S, ni)) == 0) { return 0; }
+    if (_gcr_has(S, TOKVAL(S, ni)) == 0) { return 0; }
     if (_gs_rebound_at(S, _gs_open, ni) == 1) { return 0; }
-    return 1;
+    var u = _gsd_of(S, ni);
+    if (u == 0 - 1) { return 1; }
+    var e = 0;
+    while (e < _gcr_n) {
+        if (load64(_gcr + e * 24) == u) { return 1; }
+        e = e + 1;
+    }
+    return 0;
+}
+# The declaration the use at token ni reads (`_tok_name_decl`), -2 when none of the fn's; -1 without a walk when it can
+# only be its name's one declaration (`_rdn_walk`), so a body that declares each name once costs no walk per use
+# (tests/gates/frontend/hot_path_call_counts.sh row D). CHANGELOG [6.8.1]
+fn _gsd_of(S, ni): i64 {
+    if (_rdn_walk(S, _gs_open, TOKVAL(S, ni)) == 0) { return 0 - 1; }
+    var d = _tok_name_decl(S, _gs_open, ni, TOKVAL(S, ni));
+    if (d < 0) { return 0 - 2; }
+    return d;
+}
+# `_gsd_of`'s filter, read with `_rbn`'s by the one walk of the fn's body (`_rbn_scan`): each name the fn declares by a
+# parameter or a `var NAME`, and 1 = a use of it may read another binding — it is declared twice, or used in its own
+# initialiser or after its block (the global, or nothing). A hash table of 48 B entries: the name, the walk's
+# generation (another's is a free slot), the 1, then the declaration's block (its depth, its serial in `_rdn_sc`) and
+# its initialiser's last token. CHANGELOG [6.8.1]
+var _rdn = 0;
+var _rdn_cap = 0;   # a power of two
+var _rdn_n = 0;
+var _rdn_gen = 0;
+var _rdn_sc = 0;    # the serial of the block open at each depth
+var _rdn_scc = 0;
+var _rdn_scn = 0;
+fn _rdn_walk(S, o, noff): i64 {
+    _rbn_sync(S, o);
+    var p = _rdn_at(noff);
+    if (L64(p + 8) != _rdn_gen) { return 0; }
+    return L64(p + 16);
+}
+# The entry of `noff`, or the free slot where it goes.
+fn _rdn_at(noff): i64 {
+    var m = _rdn_cap - 1;
+    var h = ((noff * 40503) >> 8) & m;
+    while (L64(_rdn + h * 48 + 8) == _rdn_gen) {
+        if (L64(_rdn + h * 48) == noff) { break; }
+        h = (h + 1) & m;
+    }
+    return _rdn + h * 48;
+}
+# A new walk's empty table.
+fn _rdn_new(): i64 {
+    _rdn_gen = _rdn_gen + 1;
+    _rdn_n = 0;
+    _rdn_scn = 0;
+    if (_rdn == 0) { _rdn_size(256); }
+    if (_rdn_sc == 0) { _rdn_sc = alloc(64 * 8); _rdn_scc = 64; }
+    return 0;
+}
+fn _rdn_size(cap): i64 {
+    _rdn = alloc(cap * 48);
+    _rdn_cap = cap;
+    var z = 0;
+    while (z < cap) { S64(_rdn + z * 48 + 8, 0); z = z + 1; }
+    return 0;
+}
+# ... twice the size, this walk's entries moved.
+fn _rdn_grow(): i64 {
+    var o = _rdn;
+    var c = _rdn_cap;
+    _rdn_size(c * 2);
+    var i = 0;
+    while (i < c) {
+        if (L64(o + i * 48 + 8) == _rdn_gen) { _tab_copy(_rdn_at(L64(o + i * 48)), o + i * 48, 6); }
+        i = i + 1;
+    }
+    return 0;
+}
+# A block opened: the serial of the one at depth dp.
+fn _rdn_open(dp): i64 {
+    if (dp >= _rdn_scc) { _rdn_sc = _tab_grow(_rdn_sc, _rdn_scc); _rdn_scc = _rdn_scc * 2; }
+    _rdn_scn = _rdn_scn + 1;
+    S64(_rdn_sc + dp * 8, _rdn_scn);
+    return 0;
+}
+# The declaration at token d, in the block at depth dp.
+fn _rdn_decl(S, d, dp): i64 {
+    if (_rdn_n * 2 >= _rdn_cap) { _rdn_grow(); }
+    var p = _rdn_at(TOKVAL(S, d));
+    if (L64(p + 8) == _rdn_gen) { S64(p + 16, 1); return 0; }
+    S64(p, TOKVAL(S, d));
+    S64(p + 8, _rdn_gen);
+    S64(p + 16, 0);
+    if (_tok_for_end(S, d) != 0) { S64(p + 16, 1); }   # a `for`'s header: the loop is its block
+    S64(p + 24, dp);
+    S64(p + 32, L64(_rdn_sc + dp * 8));
+    S64(p + 40, _rdn_init_end(S, d));
+    _rdn_n = _rdn_n + 1;
+    return 0;
+}
+# The token the initialiser of the `var` whose name is token d ends at; d for one with none, and for a parameter.
+fn _rdn_init_end(S, d): i64 {
+    if (TOKTYP(S, d - 1) != 3) { return d; }
+    var j = d + 1;
+    if (TOKTYP(S, j) == 49) { j = _asa_end(S, j + 1); }
+    if (TOKTYP(S, j) != 4) { return d; }
+    return _gs_expr_end(S, j + 1);
+}
+# The name at token t, in the block at depth dp: a use inside its declaration's own initialiser, or past its block.
+fn _rdn_use(S, t, dp): i64 {
+    var p = _rdn_at(TOKVAL(S, t));
+    if (L64(p + 8) != _rdn_gen) { return 0; }
+    if (t <= L64(p + 40)) { S64(p + 16, 1); }
+    if (dp < L64(p + 24)) { S64(p + 16, 1); return 0; }
+    if (L64(_rdn_sc + L64(p + 24) * 8) != L64(p + 32)) { S64(p + 16, 1); }
+    return 0;
 }
 # ⛔ 6.7.17 — A CARRIER'S T FIELD, WHOLE, IS A VALUE OF T (beside the user's D2, 2026-10-22). Since D2 each instance
 # binds a struct-typed field (`rdb(b.v)` with `b: Box<P>` calls `rdb$P`, as `rdb(y)` with `var y: T = b.v;` does), but
@@ -6282,9 +6421,10 @@ fn _gs_cfv(S, a, byval): i64 {
     if (nt != 31 && nt != 11) { return 0; }
     if (_gcr_live(S, a) == 0) { return 0; }
     _gcv_n = a;
+    var u = _gsd_of(S, a);
     var e = 0;
     while (e < _gcr_n) {
-        if (load64(_gcr + e * 24) == TOKVAL(S, a)) {
+        if (_gcr_is(S, e, TOKVAL(S, a), u) == 1) {
             var sl = load64(_gcr + e * 24 + 16);
             if (sl < 256) {   # a `**G<..>` carrier has no fields (`_gs_cfield`)
                 var ft = _gs_cfv_ft(S, load64(_gcr + e * 24 + 8), sl, TOKVAL(S, d1 + 1), byval);
@@ -6466,7 +6606,7 @@ fn _rbs_use(S, o, t): i64 {
     if (nx != 41) { if (nx != 11) { return 0; } }
     if (TOKTYP(S, t - 1) == 41) { return 0; }   # a field's name, not a receiver
     var noff = TOKVAL(S, t);
-    if (_gsn_has(noff) == 0) { if (_gcr_has(noff) == 0) { return 0; } }
+    if (_gsn_has(S, noff) == 0) { if (_gcr_has(S, noff) == 0) { return 0; } }
     var d1 = _gw_read(S, t);
     if (d1 < 0) { return 0; }
     var ft = TOKTYP(S, d1 + 1);
@@ -6570,11 +6710,13 @@ fn _rbs_tok(S): i64 {
     _unp_hv_add(_rbs_lo, _rbs_hi);   # 6.8.0: the body's read after the image says nothing more there (`_unp_hush`)
     return 0;
 }
-# 1 = the carrier `noff` has an entry for the struct named `gn` at `slot` (a `**G` one's 256 + slot too).
-fn _gcr_slot(noff, gn, slot): i64 {
+# 1 = the carrier the name at token a reads has an entry for the struct named `gn` at `slot` (a `**G` one's 256 + slot
+# too).
+fn _gcr_slot(S, a, gn, slot): i64 {
+    var u = _gsd_of(S, a);
     var e = 0;
     while (e < _gcr_n) {
-        if (load64(_gcr + e * 24) == noff) {
+        if (_gcr_is(S, e, TOKVAL(S, a), u) == 1) {
             var es = load64(_gcr + e * 24 + 16) & 255;
             if (es == slot) { if (load64(_gcr + e * 24 + 8) == gn) { return 1; } }
         }
@@ -6595,7 +6737,7 @@ fn _bnr_uvar(S, fi, tp, blk, i): i64 {
     if (_gvk_tp == ((tp >> 32) & 0xFFFFFFFF) - 1) { if (_bnd_slot_on(blk, 1) == 1) { slot = 1; } }
     if (_gvk_tp == 0) { slot = 0 - 1; }
     if (slot < 0) { return 0; }
-    _bnr_add(S, TOKVAL(S, i), slot, 0);
+    _bnr_add(i, slot, 0);
     return 1;
 }
 

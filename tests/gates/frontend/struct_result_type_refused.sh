@@ -283,7 +283,7 @@
 # mutant: M-SWA21 src/frontend/parse/fn/generic.cyr _gs_top_op "t == 2 || t == 1 || t == 137" => "t == 2 || t == 1" -> "SWAT return callptr(&mk);"
 # mutant: M-SWA22 src/frontend/parse/fn/generic.cyr _gs_top_op "            if (prev == 0) { if (t != 8) { return 0 - 1; } }" => "            if (prev == 0) { return 0 - 1; }" -> "SWAT return *p + *p;"
 # mutant: M-SWA23 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    return _gs_dx_sid(S, fi, lo, op, 0);" => "    return 0;" -> "SWAT return **pp + GL;"
-# mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; } else { r = i; done = 1; }" => "r = i; done = 1;" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
+# mutant: M-SWAO1 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (own == 1 && TOKTYP(S, i - 1) == 3) { _tnd_own = 1; }" => "if (own == 2) { _tnd_own = 1; }" -> "SWAO var l: P3 = GL; if (c) { var l: P3 = l;"
 # SWAX / SWAQ / SWAR (6.8.0, the dstub review, 2026-12-21): their blocks, after SWV.
 # mutant: M-SWAX1 src/frontend/parse/fn/generic.cyr _gs_expr_end "            if (t == 19) { j = _gs_targs_end(S, j); }\n" => "" -> "SWAX1 var l: P3 = pick<P3, i64>(GL, 1); return l;"
 # mutant: M-SWAQ1 src/frontend/parse/fn/generic.cyr _gs_grp_close "        if (t == 5) { if (b <= 0) { return n; } }" => "        if (t == 5) { return n; }" -> "SWAQ1 var l: P3 = mk1(fncall0(|| { return 1; })); return l;"
@@ -293,7 +293,8 @@
 # mutant: M-SWAQ5 src/frontend/parse/fn/generic.cyr _gs_open_back "        elif (t == 5) { if (b == 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "SWAQ return mk1(fncall0(|| { var z = 1; return z; })).dup();"
 # mutant: M-SWAR1 src/frontend/parse/decl/handle.cyr _gs_sval_sid "    if (_gsv_ud == nm) { return r; }\n" => "" -> "SWAR2 a closure's l first"
 # mutant: M-SWAR2 src/frontend/parse/decl/handle.cyr _gs_sval_hop "(_gs_rebound(S, d, nm, noff) == 1) { _gsv_ud = nm; return 0; }" => "(_gs_rebound(S, d, nm, noff) == 1) { return 0; }" -> "SWAR1 a for-in l first"
-# mutant: M-SWAR3 src/frontend/parse/decl/handle.cyr _gs_sval_hop "if (nm < e) { _gsv_ud = nm; return 0; }" => "if (nm < e) { return 0; }" -> "SWAR3 a use in its own initialiser first"
+# (SWAR3's own arm in `_gs_sval_hop` is met no more: since 6.8.1 the walk never answers with the declaration being
+# written, a closure's statements in its initialiser included — own_initialiser_reads_outer.sh M-GN9.)
 # mutant: M-SWB1 src/frontend/parse/fn/generic.cyr _gs_opd_sid "    if (ps > 0) { if (_dx_plain(S, ps) == 1) { return 0; } }" => "" -> "SWBK1 a pointer"
 # mutant: M-SWB2 src/frontend/parse/decl/handle.cyr _gs_sfld_sid "    if (_gs_top_op(S, a, pe) != 0) { return 0; }" => "" -> "SWBK2 a field"
 # mutant: M-SWV1 src/frontend/parse/decl/handle.cyr _hl_pchain "if (t > 0) { p = 1; } else { t = _gen_call_vsid(S, b, o, fi); }" => "p = 1;" -> "SWV return gmk(1); [plain i64]"

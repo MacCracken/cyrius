@@ -35,6 +35,24 @@
 # mutant: M-OI1 src/frontend/parse/decl/var.cyr _var_srcv "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "R0 "
 # mutant: M-OI2 src/frontend/parse/decl/var.cyr _var_srcv "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "X1 "
 # mutant: M-OI3 src/frontend/parse/decl/vector.cyr _vrcv_decl "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "T "
+#   N   (6.8.1, met beside D3) the generic scans reach the declaration the parser does: their tables (`_gsn`, `_gcr`,
+#       `_bnr_tab`) held names for the whole fn. N tests/tcyr/crossos/generic_redeclared_names.tcyr (45 values). N1 / N2
+#       a field of the T value past, or in, the block that declares its name again has no scalar instance still. N3 the
+#       bound is the contract past that block too: `l.dup()` there compiled and called the instance's own method. N4 /
+#       N5 the names' table (`_rdn`). N6 a `for (var l = 0; ..)` declares l for its loop alone: `return l;` past it is
+#       the struct around it, which a T = i64 instance returned the first word of.
+# mutant: M-GN1 src/frontend/parse/fn/def.cyr _gsn_live "    return _gsn_at(u);" => "    return 1;" -> "N "
+# mutant: M-GN2 src/frontend/parse/fn/def.cyr _gsn_live "    return _gsn_at(u);" => "    return 0;" -> "N1 "
+# mutant: M-GN3 src/frontend/parse/fn/def.cyr _gcr_live "        if (load64(_gcr + e * 24) == u) { return 1; }" => "        return 1;" -> "N "
+# mutant: M-GN4 src/frontend/parse/fn/traits.cyr _bnr_find "    if (u == 0 - 1) { return i; }" => "    return i;" -> "N "
+# mutant: M-GN5 src/frontend/parse/fn/def.cyr _rdn_use "    if (t <= L64(p + 40)) { S64(p + 16, 1); }\n" => "" -> "N "
+# mutant: M-GN6 src/frontend/parse/fn/def.cyr _rdn_use "    if (L64(_rdn_sc + L64(p + 24) * 8) != L64(p + 32)) { S64(p + 16, 1); }\n" => "" -> "N4 "
+# mutant: M-GN7 src/frontend/parse/fn/def.cyr _rdn_use "    if (dp < L64(p + 24)) { S64(p + 16, 1); return 0; }" => "    if (dp < L64(p + 24)) { return 0; }" -> "N "
+# mutant: M-GN8 src/frontend/parse/fn/def.cyr _rdn_grow "{ _tab_copy(_rdn_at(L64(o + i * 48)), o + i * 48, 6); }" => "{ i = i; }" -> "N5 "
+# mutant: M-GN9 src/frontend/parse/pair_scan.cyr _tok_name_decl " else { own = 1; } }" => " }" -> "N "
+# mutant: M-GN10 src/frontend/parse/pair_scan.cyr _tok_for_end "    return _tok_skip_block(S, c + 1, GTCNT(S));" => "    return 0;" -> "N6 "
+# mutant: M-GN11 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (_tnd_fe == 0 || k < _tnd_fe)" => "if (_tnd_fe >= 0)" -> "N "
+# mutant: M-GN12 src/frontend/parse/fn/def.cyr _rdn_decl "    if (_tok_for_end(S, d) != 0) { S64(p + 16, 1); }" => "" -> "N "
 # mutant: M-OU1 src/frontend/parse/fn/call_kind.cyr _sar_none "_undef_lead_said(S, ti) == 0" => "ti >= 0" -> "X16 "
 # mutant: M-OU2 src/frontend/parse/fn/call_args.cyr _sarg_pe_vform "_undef_lead_said(S, ti) == 0" => "ti >= 0" -> "X16 "
 # mutant: M-OU3 src/frontend/parse/types/dyn.cyr _dyn_f5 "    if (_undef_lead_said(S, a) == 1) { return 2; }" => "" -> "X21 "
@@ -328,13 +346,44 @@ so S6 i64 'var v: f64v2; var p: *f64v2 = &v; *p = *gp(); return 0;'
 so S7 i64 'var v: f64v2 = vb(*gp()); return load64(&v);'
 so SK1 i64 'var v: f64v2 = vb(5); return load64(&v);' 1
 
+echo "=== N: the generic scans and a name declared again ==="
+tcyr N tests/tcyr/crossos/generic_redeclared_names.tcyr
+cat > "$T/npre" <<'EOR'
+struct P3 { x; y; z; }
+trait Sh { fn area(self): i64; }
+impl Sh for P3 { fn area(self): i64 { return self.x; } }
+impl Sh for i64 { fn area(self): i64 { return self + 100; } }
+impl P3 { fn dup(self): i64 { return self.y; } }
+fn mk1(a: i64): P3 { var r: P3 = P3 { a, 0, 0 }; return r; }
+var gl: P3 = P3 { 5, 6, 7 };
+EOR
+NL=$(($(wc -l < "$T/npre") + 1))
+nsrc() { { cat "$T/npre"; printf '%s\n' "$2" "fn main(): i64 { return $3; }" 'syscall(60, main());'; } > "$T/$1.cyr"; }
+nsrc N1 'fn g<T>(l: T, c: i64): i64 { if (c) { var l: P3 = mk1(9); c = l.x; } return l.x; }' 'g(3, 1)'
+refused N1 "error:<source>:$((NL + 1)):27: generic 'g' has no i64 (or other scalar) instance" "l.x past the block that declared l again"
+nsrc N2 'fn g<T>(x: T, c: i64): i64 { var l: P3 = mk1(9); if (c) { var l: T = x; return l.x; } return l.x; }' 'g(3, 1)'
+refused N2 "error:<source>:$((NL + 1)):27: generic 'g' has no i64 (or other scalar) instance" "l.x of the inner var l: T"
+nsrc N3 'fn g<T: Sh>(l: T, c: i64): i64 { if (c) { var l = 9; c = l; } return l.dup(); }' 'g(mk1(3), 1)'
+refused N3 "error:<source>:$NL:72: method 'dup' is not in the bound on type parameter 'T'" "l.dup() past the block"
+nsrc N4 'fn g<T>(x: T, c: i64): i64 { if (c) { var gl: T = x; c = 0; } if (1) { return gl.x; } return 0; }' 'g(3, 1)'
+runs N4 5 "gl.x in a block after the one that declared a local gl"
+# 300 names declared once, then the ones declared again: the names' table grows (256 slots, at half full)
+{ cat "$T/npre"
+  printf 'fn g<T>(l: T, c: i64): i64 {\n'
+  i=0; while [ "$i" -lt 300 ]; do echo "    var v$i = c;"; i=$((i + 1)); done
+  printf '    if (v299) { var l: P3 = mk1(1); return l.x + v0 + v150; }\n    return 0;\n}\nfn main(): i64 { return g(5, 1); }\nsyscall(60, main());\n'
+} > "$T/N5.cyr"
+runs N5 3 "a body of 300 other names"
+nsrc N6 'fn g<T>(x: T): T { var l: P3 = mk1(3); for (var l = 0; l < 2; l = l + 1) { } return l; }' 'g(5)'
+refused N6 "error:<source>:$((NL + 1)):27: generic 'g' has no i64 (or other scalar) instance" "return l; past a for (var l = 0; ..)"
+
 echo "=== K: the binding itself ==="
 { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 { var l: P3 = mk1(4); var k: P3 = mk1(l.x + 1); var m: P2 = m21(l.x); return l.x * 10 + k.x + m.y; }' 'syscall(60, main());'; } > "$T/K1.cyr"
 runs K1 49 "a use after the declaration reads it"
 { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 {' '    var l: P3 = mk1(4);' '    var l: P3 = mk2(l);' '    return l.x;' '}' 'syscall(60, main());'; } > "$T/K2.cyr"
 refused K2 "error:<source>:$((XL + 1)):" "a second l in one block is a duplicate"
 
-if [ "$rows" -lt 60 ]; then bad "only $rows rows ran (floor 60)"; fi
+if [ "$rows" -lt 67 ]; then bad "only $rows rows ran (floor 67)"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails failed, $rows rows)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G ($rows rows on every leg)"
