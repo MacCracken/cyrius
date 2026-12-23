@@ -126,6 +126,17 @@ RFC 9525 §6.3):
   fails and `tls_connect_complete` returns 0. `tls_connect` /
   `tls_connect_with_ctx_hook` return 0 on both.
 - **A mismatch fails the handshake** (`tls_connect_complete` returns 0).
+- **A malformed subjectAltName names no host** (6.8.1). The certificate then matches
+  nothing, not even a name that stands whole in front of the damage, on both
+  backends. Until 6.8.1 native checked each length against the end of the
+  certificate, so a list that claimed to be longer than its extension was read on
+  into the next one, and a name there matched. Malformed means: a list longer than its
+  extension; an entry that does not fit the list, or is no GeneralName; a length
+  inside a directoryName or an otherName that does not fit; and around the list
+  anything DER does not allow, a second subjectAltName included. Bytes after a
+  whole list, inside its extension, are ignored, as OpenSSL ignores them. ⚠ What a name of
+  another form says is not read on native, so a directoryName whose lengths fit and
+  whose types are wrong does not spoil the list there; OpenSSL refuses the certificate.
 - **A hook that relaxes verification owns the consequence.** After
   `tls_set_verify(handle, 0, 0)` no identity is checked on either backend, and
   `host == 0` connects. On libssl, a hook that keeps `SSL_VERIFY_PEER` but

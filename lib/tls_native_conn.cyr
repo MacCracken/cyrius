@@ -141,99 +141,126 @@ fn _tn_host_match(dns, dns_len, host, host_len): i64 {
 # parsers under it) lives in lib/tls_hostid.cyr, which lib/tls_native.cyr includes
 # before this file: the libssl backend classifies with the same code. CHANGELOG [6.6.13]
 
-# Walk a cert DER to its SubjectAltName extension and match `host` against it.
+# Where the DER certificate der[0..der_len) holds the value of its SubjectAltName (2.5.29.17): the
+# contents of the extension's OCTET STRING, their offset at `pvp` and length at `pvl`. 1; 0 when it has
+# none, two of them (RFC 5280 §4.2), or the DER around them is malformed: each length is read against the
+# end of the element it sits in, and nothing may follow the value in its Extension, or the list in [3].
+fn _tn_cert_san(der, der_len, pvp, pvl): i64 {
+    var cp = 0;
+    var cl = 0;
+    if (_tn_der_hdr(der, der_len, 0, &cp, &cl) != 0x30) { return 0; }       # Certificate
+    var pos = 0;
+    var tl = 0;
+    if (_tn_der_hdr(der, cp + cl, cp, &pos, &tl) != 0x30) { return 0; }     # tbsCertificate
+    var tbs_end = pos + tl;
+    var xp = 0;
+    var xl = 0;
+    var tag = 0;
+    while (tag != 0xA3) {                                                   # its [3] extensions
+        tag = _tn_der_hdr(der, tbs_end, pos, &xp, &xl);
+        if (tag < 0) { return 0; }                                          # none
+        pos = xp + xl;
+    }
+    var ep = 0;
+    var el = 0;
+    if (_tn_der_hdr(der, pos, xp, &ep, &el) != 0x30) { return 0; }          # SEQUENCE OF Extension
+    var ext_end = ep + el;
+    if (ext_end != pos) { return 0; }
+    var found = 0;
+    while (ep < ext_end) {
+        if (_tn_der_hdr(der, ext_end, ep, &xp, &xl) != 0x30) { return 0; }
+        ep = xp + xl;
+        var op = 0;
+        var ol = 0;
+        if (_tn_der_hdr(der, ep, xp, &op, &ol) != 0x06) { return 0; }       # extnID
+        if (ol == 3) {
+            if (memeq(der + op, "\x55\x1d\x11", 3) == 1) {
+                if (found == 1) { return 0; }
+                found = 1;
+                tag = _tn_der_hdr(der, ep, op + ol, pvp, pvl);
+                if (tag == 0x01) {                                          # critical BOOLEAN
+                    tag = _tn_der_hdr(der, ep, load64(pvp) + load64(pvl), pvp, pvl);
+                }
+                if (tag != 0x04) { return 0; }                              # extnValue
+                if (load64(pvp) + load64(pvl) != ep) { return 0; }
+            }
+        }
+    }
+    return found;
+}
+
+# How deep _tn_der_framed follows constructed elements; past it they count as malformed. OpenSSL's
+# limit (ASN1_MAX_CONSTRUCTED_NEST) is 30, and a Kerberos principal, the deepest name in use, takes 8.
+const _TN_DER_DEPTH = 30;
+
+# 1 when der[pos..end) is a run of whole TLVs, and so is the content of each constructed one, `depth`
+# levels down at most; else 0. It says that every length in there fits the element it sits in, not what the
+# elements are.
+fn _tn_der_framed(der, pos, end, depth): i64 {
+    if (depth <= 0) { return 0; }
+    while (pos < end) {
+        var cp = 0;
+        var cl = 0;
+        var tag = _tn_der_hdr(der, end, pos, &cp, &cl);
+        if (tag < 0) { return 0; }
+        pos = cp + cl;
+        if ((tag & 0x20) != 0) {
+            if (_tn_der_framed(der, cp, pos, depth - 1) == 0) { return 0; }
+        }
+    }
+    return 1;
+}
+
+# 1 when `host` (`host_len` bytes) is one of the names in the SubjectAltName of the DER certificate
+# der[0..der_len), else 0.
 # The host is classified ONCE, up front (RFC 9525 §6.3, RFC 6125 §6.2.1): a DNS
 # name is compared with the dNSName entries only (exact or single-label
 # wildcard), an IP literal with the iPAddress entries only (CYRIUS-2026-0003, octet for
 # octet), and a ':'-bearing non-literal with nothing — so neither DNS:127.0.0.1
 # nor DNS:*.0.0.1 verifies 127.0.0.1. CHANGELOG [6.6.13] (CYRIUS-2026-0018).
-# Returns 1 on a match, 0 otherwise.
+# A malformed list names no host: every entry is read, and the answer given, only after the last one.
+# An entry is a GeneralName as sigil reads one (_x509_gn_tlv: its tag, its length inside the list), and
+# every length within one that holds elements of its own fits too (_tn_der_framed); what a name of
+# another form says is not looked at. Bytes after the whole list in the extension are not part of it, as for OpenSSL.
+# ⛔ 6.8.1 — WHY. Each length was read against the end of the certificate, so a list that claimed to be
+# longer than its extension went on into the next one, and a name written there verified a host the
+# certificate does not name; and the first match answered before the rest of the list was read. Issue
+# 2026-12-22-native-tls-hostname-check-reads-past-a-malformed-subjectaltname; CHANGELOG [6.8.1]
 fn _tn_cert_san_match(der, der_len, host, host_len): i64 {
     var ipb[16];                                 # 16 BYTES (local-array rule)
     var iplen = _tn_parse_ip_literal(host, host_len, &ipb);
     if (iplen < 0) { return 0; }
-    var cp = 0;
-    var cl = 0;
-    if (_tn_der_hdr(der, der_len, 0, &cp, &cl) != 0x30) { return 0; }   # Certificate
-    var tp = 0;
-    var tl = 0;
-    if (_tn_der_hdr(der, der_len, cp, &tp, &tl) != 0x30) { return 0; }  # tbsCertificate
-    # Find the [3] extensions wrapper among the TBS elements.
-    var pos = tp;
-    var tbs_end = tp + tl;
-    var ext_cp = 0;
-    var found = 0;
-    while (pos < tbs_end) {
-        var ecp = 0;
-        var ecl = 0;
-        var tag = _tn_der_hdr(der, der_len, pos, &ecp, &ecl);
-        if (tag < 0) { return 0; }
-        if (tag == 0xA3) { ext_cp = ecp; found = 1; pos = tbs_end; }
-        else { pos = ecp + ecl; }
-    }
-    if (found == 0) { return 0; }
-    var sp = 0;
-    var sl = 0;
-    if (_tn_der_hdr(der, der_len, ext_cp, &sp, &sl) != 0x30) { return 0; }  # SEQ OF Extension
-    var ep = sp;
-    var ext_end = sp + sl;
-    while (ep < ext_end) {
-        var xcp = 0;
-        var xcl = 0;
-        if (_tn_der_hdr(der, der_len, ep, &xcp, &xcl) != 0x30) { return 0; }
-        var ext_next = xcp + xcl;
-        var op = 0;
-        var ol = 0;
-        if (_tn_der_hdr(der, der_len, xcp, &op, &ol) == 0x06) {
-            if (ol == 3) {
-                if ((load8(der + op) & 0xFF) == 0x55) {
-                    if ((load8(der + op + 1) & 0xFF) == 0x1D) {
-                        if ((load8(der + op + 2) & 0xFF) == 0x11) {
-                            # SAN: skip optional critical BOOLEAN → OCTET STRING.
-                            var vp = op + ol;
-                            var vcp = 0;
-                            var vcl = 0;
-                            var vtag = _tn_der_hdr(der, der_len, vp, &vcp, &vcl);
-                            if (vtag == 0x01) {
-                                vp = vcp + vcl;
-                                vtag = _tn_der_hdr(der, der_len, vp, &vcp, &vcl);
-                            }
-                            if (vtag != 0x04) { return 0; }
-                            var gp = 0;
-                            var gl = 0;
-                            if (_tn_der_hdr(der, der_len, vcp, &gp, &gl) != 0x30) { return 0; }
-                            var np = gp;
-                            var gn_end = gp + gl;
-                            while (np < gn_end) {
-                                var ncp = 0;
-                                var ncl = 0;
-                                var ntag = _tn_der_hdr(der, der_len, np, &ncp, &ncl);
-                                if (ntag < 0) { return 0; }
-                                if (ntag == 0x82) {
-                                    # dNSName: a DNS-ID only — never an IP literal.
-                                    if (iplen == 0) {
-                                        if (_tn_host_match(der + ncp, ncl, host, host_len) == 1) { return 1; }
-                                    }
-                                }
-                                if (ntag == 0x87) {
-                                    # iPAddress (CYRIUS-2026-0003): the raw 4/16 octets, IP-ID only.
-                                    if (iplen > 0) {
-                                        if (ncl == iplen) {
-                                            if (_tn_ct_eq(der + ncp, &ipb, iplen) == 1) { return 1; }
-                                        }
-                                    }
-                                }
-                                np = ncp + ncl;
-                            }
-                            return 0;
-                        }
-                    }
+    var vp = 0;
+    var vl = 0;
+    if (_tn_cert_san(der, der_len, &vp, &vl) == 0) { return 0; }
+    var np = 0;
+    var nl = 0;
+    if (_tn_der_hdr(der, vp + vl, vp, &np, &nl) != 0x30) { return 0; }      # GeneralNames
+    var end = np + nl;
+    var hit = 0;
+    while (np < end) {
+        var gp = 0;
+        var gl = _x509_gn_tlv(der, end, np, &gp);
+        if (gl < 0) { return 0; }
+        var tag = load8(der + np) & 0xFF;
+        if ((tag & 0x20) != 0) {                 # a name of a form not compared here: its lengths
+            if (_tn_der_framed(der, gp, gp + gl, _TN_DER_DEPTH) == 0) { return 0; }
+        }
+        if (tag == 0x82) {                       # dNSName: a DNS-ID only, never an IP literal
+            if (iplen == 0) {
+                if (_tn_host_match(der + gp, gl, host, host_len) == 1) { hit = 1; }
+            }
+        }
+        if (tag == 0x87) {                       # iPAddress (CYRIUS-2026-0003): the raw 4/16 octets, IP-ID only
+            if (iplen > 0) {
+                if (gl == iplen) {
+                    if (_tn_ct_eq(der + gp, &ipb, iplen) == 1) { hit = 1; }
                 }
             }
         }
-        ep = ext_next;
+        np = gp + gl;
     }
-    return 0;
+    return hit;
 }
 
 # Client: verify the SNI host against the server cert's SubjectAltName
@@ -2067,13 +2094,13 @@ fn tls_native_get_peer_cert_der(ctx, buf, bufmax): i64 {
 # returns SPKI length, 0 on no cert / parse failure, or TLS_ERR_BUFFER_FULL.
 # The SPKI is the TLV immediately after the subject in the TBSCertificate;
 # sigil's parsed x509 struct stores the subject span at `+64`/`+72`, and we
-# walk one SEQUENCE past it with sigil's der_walk.
+# walk one SEQUENCE past it with sigil's der_walk, inside the TBSCertificate.
 fn tls_native_get_peer_spki_der(ctx, buf, bufmax): i64 {
     if (ctx == 0) { return 0; }
     var leaf = _tn_peer_leaf(ctx);
     if (leaf == 0) { return 0; }
     var der = load64(leaf);
-    var der_len = load64(leaf + 8);
+    var tbs_end = load64(leaf + 16) + load64(leaf + 24);
     var subj_off = load64(leaf + 64);
     var subj_len = load64(leaf + 72);
     if (der == 0) { return 0; }
@@ -2081,7 +2108,7 @@ fn tls_native_get_peer_spki_der(ctx, buf, bufmax): i64 {
     var spki_start = subj_off + subj_len;
     var spki_cp = 0;
     var spki_np = 0;
-    if (der_walk(der, der_len, spki_start, DER_TAG_SEQUENCE, &spki_cp, &spki_np) < 0) { return 0; }
+    if (der_walk(der, tbs_end, spki_start, DER_TAG_SEQUENCE, &spki_cp, &spki_np) < 0) { return 0; }
     var spki_len = spki_np - spki_start;
     if (spki_len <= 0) { return 0; }
     if (spki_len > bufmax) { return TLS_ERR_BUFFER_FULL; }

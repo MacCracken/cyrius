@@ -1,0 +1,23 @@
+# tls_san.txt — 6.8.1: native TLS's readers of a certificate's DER keep to the element they read in: the subjectAltName walk of
+# the hostname check (one mutant per length it bounds and per rule it reads a list by), the pinned public key and the one a
+# Windows distrust list names, and the purposes of an extendedKeyUsage.
+# ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+san_list_past_extension lib/tls_native_conn.cyr _tn_cert_san_match "_tn_der_hdr(der, vp + vl, vp, &np, &nl)" => "_tn_der_hdr(der, der_len, vp, &np, &nl)" -> crossos/tls_hostname_verdicts.tcyr "the name is in the next extension: no match"
+san_entry_past_list lib/tls_native_conn.cyr _tn_cert_san_match "_x509_gn_tlv(der, end, np, &gp)" => "_x509_gn_tlv(der, vp + vl, np, &gp)" -> crossos/tls_hostname_verdicts.tcyr "the last entry starts in the list and ends in the extension: its name"
+san_first_match_answers lib/tls_native_conn.cyr _tn_cert_san_match "host, host_len) == 1) { hit = 1; }" => "host, host_len) == 1) { return 1; }" -> crossos/tls_hostname_verdicts.tcyr "the last entry is cut short: the name before it does not match"
+san_bad_entry_ends_walk lib/tls_native_conn.cyr _tn_cert_san_match "if (gl < 0) { return 0; }" => "if (gl < 0) { return hit; }" -> crossos/tls_hostname_verdicts.tcyr "a SEQUENCE in the list"
+san_other_forms_unread lib/tls_native_conn.cyr _tn_cert_san_match "if ((tag & 0x20) != 0) {" => "if (tag == 0) {" -> crossos/tls_hostname_verdicts.tcyr "its Name is one byte longer than the entry"
+san_other_forms_one_level lib/tls_native_conn.cyr _tn_der_framed "if ((tag & 0x20) != 0) {" => "if (tag == 0) {" -> crossos/tls_hostname_verdicts.tcyr "its CN is, four elements down"
+san_depth_short lib/tls_native_conn.cyr - "const _TN_DER_DEPTH = 30;" => "const _TN_DER_DEPTH = 29;" -> crossos/tls_hostname_verdicts.tcyr "control: an otherName 30 elements deep matches"
+san_depth_long lib/tls_native_conn.cyr - "const _TN_DER_DEPTH = 30;" => "const _TN_DER_DEPTH = 31;" -> crossos/tls_hostname_verdicts.tcyr "one deeper is not followed: no match (OpenSSL does not read an otherName's value)"
+san_value_past_extension lib/tls_native_conn.cyr _tn_cert_san "tag = _tn_der_hdr(der, ep, op + ol, pvp, pvl);" => "tag = _tn_der_hdr(der, der_len, op + ol, pvp, pvl); ep = load64(pvp) + load64(pvl);" -> crossos/tls_hostname_verdicts.tcyr "a value longer than its Extension"
+san_bytes_after_value lib/tls_native_conn.cyr _tn_cert_san "                if (load64(pvp) + load64(pvl) != ep) { return 0; }\n" => "" -> crossos/tls_hostname_verdicts.tcyr "bytes after the value in its Extension"
+san_extension_past_list lib/tls_native_conn.cyr _tn_cert_san "_tn_der_hdr(der, ext_end, ep, &xp, &xl)" => "_tn_der_hdr(der, der_len, ep, &xp, &xl)" -> crossos/tls_hostname_verdicts.tcyr "an Extension longer than the list of them"
+san_bytes_after_extensions lib/tls_native_conn.cyr _tn_cert_san "    if (ext_end != pos) { return 0; }\n" => "" -> crossos/tls_hostname_verdicts.tcyr "bytes after the Extensions in [3]"
+san_twice lib/tls_native_conn.cyr _tn_cert_san "if (found == 1) { return 0; }" => "" -> crossos/tls_hostname_verdicts.tcyr "  a name of the second"
+spki_past_tbs lib/tls_native_conn.cyr tls_native_get_peer_spki_der "der_walk(der, tbs_end," => "der_walk(der, load64(leaf + 8)," -> crossos/tls_hostname_verdicts.tcyr "one that claims to end after the TBSCertificate: none"
+distrust_key_past_certificate lib/tls_native_hs12.cyr _tn_spki_md5 "_tn_der_hdr(der, cp + cl, cp, &tp, &tl)" => "_tn_der_hdr(der, dlen, cp, &tp, &tl)" -> crossos/tls_hostname_verdicts.tcyr "a TBSCertificate longer than its certificate: no key"
+eku_server_for_client lib/tls_native_hs12.cyr _tn_eku_purpose_ok "want = X509_EKU_CLIENT_AUTH;" => "want = X509_EKU_SERVER_AUTH;" -> crypto/tls_native_ca_eku.tcyr "serverAuth, client purpose: 0"
+eku_any_refused lib/tls_native_hs12.cyr _tn_eku_purpose_ok "(want | X509_EKU_ANY)" => "want" -> crypto/tls_native_ca_eku.tcyr "anyExtendedKeyUsage, client purpose: 1"

@@ -19,6 +19,13 @@
 # libssl is reachable (Linux x86_64 with libssl.so.3 and the dlopen-helper) every row ALSO asks
 # OpenSSL itself, so the column is OpenSSL's live answer, not a transcription: a row where the two
 # backends disagree fails on one side or the other.
+#
+# 6.8.1: MALFORMED LISTS (issue 2026-12-22-native-tls-hostname-check-reads-past-a-malformed-subjectaltname).
+# The native walk checked every length against the end of the certificate, not of the element it sits in, and
+# answered at the first match. So a list longer than its extension was read on into the next one, and a name
+# written there verified a host that OpenSSL, which refuses the list, does not take. Now a malformed list names no host.
+# Those rows build the certificate too, sign it with the key of a CA built here (private key 1, whose
+# public key is the curve's base point), and run the client's chain and host checks on it.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -51,9 +58,43 @@ fn _hv_tlv(out, tag, content, clen): i64 {
     return h + clen;
 }
 
+# The bytes `hex` spells, at `out`; returns their count.
+fn _hv_hex(out, hex): i64 {
+    var n = strlen(hex);
+    memcpy(out, hex_decode(hex, n), n / 2);
+    return n / 2;
+}
+
+# Build the certificate whose [3] holds c[0..cl), in _hv_der: a v3 certificate of CN=t issued by CN=t, serial 1,
+# valid 2026 .. 2036, on the P-256 key whose private half is 1, and signed with that key.
+fn _hv_cert(c, cl): i64 {
+    var t1 = alloc(cl + 512);
+    var t2 = alloc(cl + 512);
+    var hl = _hv_hex(t1, "a003020102020101300a06082a8648ce3d040302300c310a300806035504030c0174301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01743059301306072a8648ce3d020106082a8648ce3d030107034200046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
+    hl = hl + _hv_tlv(t1 + hl, 0xA3, c, cl);                            # [3] EXPLICIT
+    var n = _hv_tlv(t2, 0x30, t1, hl);                                  # TBSCertificate
+    var d[32];
+    memset(&d, 0, 32);
+    store8(&d + 31, 1);
+    var sig[80];
+    store8(&sig, 0);                                                    # the BIT STRING's unused bits
+    var sl = ecdsa_p256_sign_der(&d, t2, n, &sig + 1, 72);
+    assert_gt(sl, 0, "the certificate is signed");
+    n = n + _hv_hex(t2 + n, "300a06082a8648ce3d040302");                # ecdsa-with-SHA256
+    n = n + _hv_tlv(t2 + n, 0x03, &sig, sl + 1);
+    _hv_len = _hv_tlv(_hv_der, 0x30, t2, n);                            # Certificate
+    return _hv_len;
+}
+
+# _hv_cert with the Extensions `hex` spells as its list.
+fn _hv_exts(hex): i64 {
+    var x = alloc(4096);
+    var c = alloc(4096);
+    return _hv_cert(c, _hv_tlv(c, 0x30, x, _hv_hex(x, hex)));
+}
+
 # Build a certificate whose SubjectAltName holds the entries in `spec`: "D:<name>" a dNSName,
 # "I:<hex octets>" an iPAddress, separated by '|'; spec "" builds a SAN with one empty dNSName.
-# The signature is a placeholder: X509_check_host and the native SAN walk read names, not trust.
 fn _hv_build(spec): i64 {
     var gn = alloc(2048);
     var gl = 0;
@@ -76,25 +117,17 @@ fn _hv_build(spec): i64 {
         i = j + 1;
     }
     var t1 = alloc(4096);
-    var t2 = alloc(4096);
-    var n = _hv_tlv(t1, 0x30, gn, gl);                                  # GeneralNames
-    var on = _hv_tlv(t2, 0x04, t1, n);                                  # extnValue OCTET STRING
-    memcpy(t1, hex_decode("0603551d11", 10), 5);                        # subjectAltName OID
-    memcpy(t1 + 5, t2, on);
-    n = _hv_tlv(t2, 0x30, t1, 5 + on);                                  # Extension
-    on = _hv_tlv(t1, 0x30, t2, n);                                      # Extensions
-    var exts = alloc(4096);
-    var el = _hv_tlv(exts, 0xA3, t1, on);                               # [3] EXPLICIT
-    # version v3, serial 1, ecdsa-with-SHA256, issuer CN=t, 2026..2036, subject CN=t, P-256 key G
-    var head = hex_decode("a003020102020101300a06082a8648ce3d040302300c310a300806035504030c0174301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01743059301306072a8648ce3d020106082a8648ce3d030107034200046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5", 342);
-    var hl = 171;
-    memcpy(t1, head, hl);
-    memcpy(t1 + hl, exts, el);
-    n = _hv_tlv(t2, 0x30, t1, hl + el);                                 # TBSCertificate
-    var tail = hex_decode("300a06082a8648ce3d0403020309003006020101020101", 46);
-    memcpy(t2 + n, tail, 23);
-    _hv_len = _hv_tlv(_hv_der, 0x30, t2, n + 23);                       # Certificate
-    return _hv_len;
+    return _hv_san(t1, _hv_tlv(t1, 0x30, gn, gl));                      # GeneralNames
+}
+
+# Build a certificate whose SubjectAltName extension holds v[0..n), whatever that is.
+fn _hv_san(v, n): i64 {
+    var t1 = alloc(n + 64);
+    var t2 = alloc(n + 64);
+    var on = _hv_hex(t1, "0603551d11");                                 # subjectAltName OID
+    on = on + _hv_tlv(t1 + on, 0x04, v, n);                             # extnValue OCTET STRING
+    n = _hv_tlv(t2, 0x30, t1, on);                                      # Extension
+    return _hv_cert(t1, _hv_tlv(t1, 0x30, t2, n));                      # Extensions
 }
 
 # OpenSSL's verdict through the binder's routing (lib/tls.cyr _tls_libssl_bind_host): 1 / 0.
@@ -130,14 +163,42 @@ fn _hv_openssl_raw(host): i64 {
 # One row: certificate `spec`, `host`, the verdict `want` (1 match / 0 none).
 fn _hv_row(spec, host, want, label): i64 {
     _hv_build(spec);
+    return _hv_host(host, want, want, label);
+}
+
+# One row on the certificate built last: native's verdict on `host` and OpenSSL's (-1: it does not
+# parse the certificate at all).
+fn _hv_host(host, want, owant, label): i64 {
     var nv = _tn_cert_san_match(_hv_der, _hv_len, host, strlen(host));
     assert_eq(nv, want, label);
     _hv_rows = _hv_rows + 1;
     if (_hv_libssl == 1) {
-        assert_eq(_hv_openssl(host), want, "  OpenSSL (X509_check_host / _ip_asc) agrees");
+        assert_eq(_hv_openssl(host), owant, "  OpenSSL's own answer (X509_check_host / _ip_asc)");
         _hv_lrows = _hv_lrows + 1;
     }
     return 0;
+}
+
+# What a client of `host` that trusts the CA `ca` (_hv_ca, _hv_ca_nc) makes of the certificate built
+# last: `chain` and `name` are its two checks' answers.
+fn _hv_client(ca, host, chain, name, label): i64 {
+    var leaf = x509_cert_alloc();
+    assert_eq(x509_parse(_hv_der, _hv_len, leaf), 1, "sigil parses the certificate");
+    var c = tls_native_new_client(host, strlen(host));
+    tls_native_set_ca_bundle(c, load64(ca), load64(ca + 8), 1);
+    store64(c + TLS_CTX_OFF_SERVER_CERT, leaf);
+    assert_eq(tls_native_client_verify_chain(c, 1893456000), chain, "  its chain");     # 2030-01-01
+    return assert_eq(tls_native_client_verify_hostname(c), name, label);
+}
+
+# The certificate built last, kept as a CA: {der, length}.
+fn _hv_keep(): i64 {
+    var ca = alloc(16);
+    var der = alloc(_hv_len);
+    memcpy(der, _hv_der, _hv_len);
+    store64(ca, der);
+    store64(ca + 8, _hv_len);
+    return ca;
 }
 
 fn test_wildcards(): i64 {
@@ -197,6 +258,157 @@ fn test_literals(): i64 {
     return 0;
 }
 
+# The filed certificate and its table. In every one the list holds www.good.test first, and what is wrong comes
+# after it. A name in an element the list does not hold is victim.test's (or 127.0.0.1's).
+fn test_malformed_lists(): i64 {
+    var bad = TLS_ERR_CERT_HOSTNAME_MISMATCH;
+    var cai = TLS_ERR_CERT_INVALID;
+    var good = "www.good.test";
+    var vic = "victim.test";
+    _hv_exts("300f0603551d130101ff040530030101ff");                     # basicConstraints CA:TRUE
+    var ca = _hv_keep();
+    _hv_exts("300f0603551d130101ff040530030101ff" +
+      "301b0603551d1e0101ff0411300fa00d300b8209676f6f642e74657374");    # + permitted;DNS:good.test
+    var ca_nc = _hv_keep();
+
+    test_group("a list longer than its extension (the filed certificate)");
+    _hv_exts("301a0603551d1104133027820d7777772e676f6f642e746573748609" +    # 39 bytes claimed, 17 there
+      "301406032a0304040d820b76696374696d2e74657374");                  # 1.2.3.4: a dNSName's bytes
+    _hv_host(vic, 0, 0, "the name is in the next extension: no match");
+    _hv_host(good, 0, 0, "the name is in the list: no match either");
+    _hv_host("other.test", 0, 0, "a name that is nowhere");
+    _hv_client(ca, vic, TLS_OK, bad, "a client of victim.test refuses it");
+    _hv_client(ca, good, TLS_OK, bad, "a client of www.good.test too");
+    _hv_client(ca_nc, good, cai, bad, "under a CA constrained to good.test: no chain, and no name");
+    _hv_exts("301a0603551d1104133020820d7777772e676f6f642e746573748609" +
+      "300d06032a0304040687047f000001");                                # 1.2.3.4: an iPAddress's bytes
+    _hv_host("127.0.0.1", 0, 0, "its iPAddress twin");
+    _hv_client(ca, "127.0.0.1", TLS_OK, bad, "a client of 127.0.0.1 refuses it");
+    _hv_exts("301d0603551d110101ff04133027820d7777772e676f6f642e746573748609" +
+      "301406032a0304040d820b76696374696d2e74657374");
+    _hv_host(vic, 0, 0, "the filed list in a critical extension");
+    assert_eq(x509_parse(_hv_der, _hv_len, x509_cert_alloc()), 0, "  which sigil does not parse at all");
+
+    test_group("a list that runs on past the signed part, and past the certificate");
+    var v = alloc(256);
+    var end = 0;
+    var n = _hv_hex(v, "3031820d7777772e676f6f642e746573748615");       # 21 bytes of URI, then 11 + 2
+    _hv_san(v, n);
+    end = _hv_sig_at();
+    memcpy(_hv_der + end + 21, hex_decode("820b76696374696d2e74657374", 26), 13);
+    _hv_host(vic, 0, 0, "the name was written into the signature afterwards");
+    _hv_client(ca, vic, cai, bad, "  no chain, and no name");
+    n = _hv_hex(v, "307e820d7777772e676f6f642e746573748662");           # 98 bytes of URI: past the longest signature
+    _hv_san(v, n);
+    end = _hv_sig_at() + 98;
+    memset(_hv_der + _hv_len, 0, end - _hv_len);
+    memcpy(_hv_der + end, hex_decode("820b76696374696d2e74657374", 26), 13);
+    _hv_len = end + 13;
+    _hv_host(vic, 0, 0, "the name was appended to the certificate");
+    _hv_client(ca, vic, TLS_OK, bad, "  a good chain, and no name");
+
+    test_group("an entry that does not fit the list");
+    _hv_exts("301c0603551d1104153013820d7777772e676f6f642e7465737482056162");
+    _hv_host(good, 0, 0, "the last entry is cut short: the name before it does not match");
+    _hv_client(ca, good, TLS_OK, bad, "  nor for a client");
+    _hv_exts("30250603551d11041e3011820d7777772e676f6f642e74657374820b76696374696d2e74657374");
+    _hv_host(vic, 0, 0, "the last entry starts in the list and ends in the extension: its name");
+    _hv_host(good, 0, 0, "  the name before it");
+    _hv_exts("30190603551d1104123010820d7777772e676f6f642e7465737482");
+    _hv_host(good, 0, 0, "one byte after the last entry");
+    _hv_exts("301c0603551d1104153013820d7777772e676f6f642e7465737482800000");
+    _hv_host(good, 0, 0, "an entry of indefinite length");
+
+    test_group("an entry that is no GeneralName, or is malformed inside");
+    _hv_exts("301c0603551d1104153013820d7777772e676f6f642e7465737430020500");
+    _hv_host(good, 0, 0, "a SEQUENCE in the list");
+    _hv_exts("301b0603551d1104143012820d7777772e676f6f642e74657374890100");
+    _hv_host(good, 0, 0, "a tenth form, [9]");
+    _hv_exts("30290603551d1104223020820d7777772e676f6f642e74657374a40f300d310b300906035504030c027879");
+    _hv_host(good, 1, 1, "control: a directoryName CN=xy beside it matches");
+    _hv_exts("30290603551d1104223020820d7777772e676f6f642e74657374a40f300e310b300906035504030c027879");
+    _hv_host(good, 0, 0, "its Name is one byte longer than the entry");
+    _hv_exts("30290603551d1104223020820d7777772e676f6f642e74657374a40f300d310b300906035504030c037879");
+    _hv_host(good, 0, 0, "its CN is, four elements down");
+    _hv_nested(28);
+    _hv_host(good, 1, 1, "control: an otherName 30 elements deep matches");
+    _hv_nested(29);
+    _hv_host(good, 0, 1, "one deeper is not followed: no match (OpenSSL does not read an otherName's value)");
+
+    test_group("the extension around the list");
+    _hv_exts("301a0603551d1104293027820d7777772e676f6f642e746573748609" +
+      "301406032a0304040d820b76696374696d2e74657374");
+    _hv_host(vic, 0, 0 - 1, "a value longer than its Extension");
+    _hv_exts("301a0603551d110413300f820d7777772e676f6f642e74657374");
+    _hv_host(good, 0, 0 - 1, "an Extension longer than the list of them");
+    _hv_exts("301a0603551d110411300f820d7777772e676f6f642e746573740500");
+    _hv_host(good, 0, 0 - 1, "bytes after the value in its Extension");
+    n = _hv_hex(v, "301a30180603551d110411300f820d7777772e676f6f642e746573740500");
+    _hv_cert(v, n);
+    _hv_host(good, 0, 0 - 1, "bytes after the Extensions in [3]");
+    _hv_exts("30180603551d110411300f820d7777772e676f6f642e74657374" +
+      "30160603551d11040f300d820b76696374696d2e74657374");
+    _hv_host(good, 0, 0, "two subjectAltNames: a name of the first");
+    _hv_host(vic, 0, 0, "  a name of the second");
+
+    test_group("what stays accepted: bytes after a whole list in its extension, as for OpenSSL");
+    _hv_exts("30250603551d11041e300f820d7777772e676f6f642e74657374820b76696374696d2e74657374");
+    _hv_host(good, 1, 1, "a name in the list matches");
+    _hv_host(vic, 0, 0, "a name after it does not");
+    _hv_client(ca, good, TLS_OK, TLS_OK, "a client of www.good.test takes it");
+    _hv_client(ca, vic, TLS_OK, bad, "a client of victim.test does not");
+    _hv_client(ca_nc, good, cai, TLS_OK, "under a CA constrained to good.test sigil refuses the chain");
+    return 0;
+}
+
+# Where the signatureAlgorithm of the certificate built last starts: the TBSCertificate's end.
+fn _hv_sig_at(): i64 {
+    var c = x509_cert_alloc();
+    assert_eq(x509_parse(_hv_der, _hv_len, c), 1, "sigil parses the certificate");
+    return x509_cert_tbs(c) + x509_cert_tbs_len(c) - _hv_der;
+}
+
+# A certificate for www.good.test that also has an otherName whose value is a NULL in `k` constructed elements.
+fn _hv_nested(k): i64 {
+    var a = alloc(512);
+    var b = alloc(512);
+    var n = _hv_hex(a, "0500");
+    while (k > 0) {
+        n = _hv_tlv(b, 0xA0, a, n);
+        memcpy(a, b, n);
+        k = k - 1;
+    }
+    var m = _hv_hex(b, "06022a03");                                     # type-id 1.2.3, then [0] value
+    m = m + _hv_tlv(b + m, 0xA0, a, n);
+    var l = _hv_hex(a, "820d7777772e676f6f642e74657374");
+    l = l + _hv_tlv(a + l, 0xA0, b, m);
+    return _hv_san(b, _hv_tlv(b, 0x30, a, l));
+}
+
+# The other readers of a certificate's DER in native TLS: the public key a program pins, and the one a
+# Windows distrust list is compared with. Each keeps to the element it reads in.
+fn test_other_readers(): i64 {
+    test_group("the public key's readers stop at the TBSCertificate and at the certificate");
+    _hv_build("D:www.good.test");
+    var c = tls_native_new_client("www.good.test", 13);
+    var leaf = x509_cert_alloc();
+    x509_parse(_hv_der, _hv_len, leaf);
+    store64(c + TLS_CTX_OFF_SERVER_CERT, leaf);
+    var out = alloc(512);
+    var h[16];
+    assert_eq(tls_native_get_peer_spki_der(c, out, 512), 91, "a P-256 SubjectPublicKeyInfo is 91 bytes");
+    assert_eq(_tn_spki_md5(_hv_der, _hv_len, &h), 1, "and its key is found");
+    var at = load64(leaf + 64) + load64(leaf + 72) + 1;
+    store8(_hv_der + at, 0x7F);                                          # past [3], into the signature
+    assert_eq(tls_native_get_peer_spki_der(c, out, 512), 0, "one that claims to end after the TBSCertificate: none");
+    store8(_hv_der + at, 0x59);
+    var tl = x509_cert_tbs_len(leaf) - 1;                                # 30 82 hi lo: the certificate's own length
+    store8(_hv_der + 2, tl >> 8);
+    store8(_hv_der + 3, tl & 0xFF);
+    assert_eq(_tn_spki_md5(_hv_der, _hv_len, &h), 0, "a TBSCertificate longer than its certificate: no key");
+    return 0;
+}
+
 # Where libssl answers: the row the classifier exists for, measured against raw OpenSSL.
 fn test_openssl_subdomain_reading(): i64 {
     if (_hv_libssl == 0) { return 0; }
@@ -232,7 +444,9 @@ if (_hv_libssl == 1) {
 }
 test_wildcards();
 test_literals();
+test_malformed_lists();
+test_other_readers();
 test_openssl_subdomain_reading();
-assert_gte(_hv_rows, 47, "every row ran (anti-vacuity)");
+assert_gte(_hv_rows, 74, "every row ran (anti-vacuity)");
 if (_hv_libssl == 1) { assert_eq(_hv_lrows, _hv_rows, "and OpenSSL answered every one"); }
 var r = assert_summary();

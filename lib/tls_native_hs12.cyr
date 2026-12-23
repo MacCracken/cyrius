@@ -3313,91 +3313,21 @@ enum TlsChainPurpose {
     _TN_PURPOSE_CLIENT = 1;
 }
 
-# 1 if the DER cert's extendedKeyUsage lists id-kp-clientAuth (1.3.6.1.5.5.7.3.2) or
-# anyExtendedKeyUsage (2.5.29.37.0), else 0 (an absent extension included: the caller asks only
-# when sigil reported one). sigil records the serverAuth bit only, so the client purpose reads
-# the extension itself. CHANGELOG [6.6.14]
-fn _tn_cert_eku_client_auth(der, der_len): i64 {
-    var cp = 0;
-    var cl = 0;
-    if (_tn_der_hdr(der, der_len, 0, &cp, &cl) != 0x30) { return 0; }      # Certificate
-    var tp = 0;
-    var tl = 0;
-    if (_tn_der_hdr(der, der_len, cp, &tp, &tl) != 0x30) { return 0; }     # tbsCertificate
-    var pos = tp;
-    var tbs_end = tp + tl;
-    var ext_cp = 0 - 1;
-    while (pos < tbs_end) {
-        var ecp = 0;
-        var ecl = 0;
-        var tag = _tn_der_hdr(der, der_len, pos, &ecp, &ecl);
-        if (tag < 0) { return 0; }
-        if (tag == 0xA3) { ext_cp = ecp; pos = tbs_end; }
-        else { pos = ecp + ecl; }
-    }
-    if (ext_cp < 0) { return 0; }
-    var sp = 0;
-    var sl = 0;
-    if (_tn_der_hdr(der, der_len, ext_cp, &sp, &sl) != 0x30) { return 0; }  # SEQUENCE OF Extension
-    var ep = sp;
-    var ext_end = sp + sl;
-    while (ep < ext_end) {
-        var xcp = 0;
-        var xcl = 0;
-        if (_tn_der_hdr(der, der_len, ep, &xcp, &xcl) != 0x30) { return 0; }
-        var op = 0;
-        var ol = 0;
-        if (_tn_der_hdr(der, der_len, xcp, &op, &ol) == 0x06) {
-            if (ol == 3) {
-                if (memeq(der + op, "\x55\x1d\x25", 3) == 1) {                 # 2.5.29.37
-                    var vp = op + ol;
-                    var vcp = 0;
-                    var vcl = 0;
-                    var vtag = _tn_der_hdr(der, der_len, vp, &vcp, &vcl);
-                    if (vtag == 0x01) {                                     # critical BOOLEAN
-                        vp = vcp + vcl;
-                        vtag = _tn_der_hdr(der, der_len, vp, &vcp, &vcl);
-                    }
-                    if (vtag != 0x04) { return 0; }
-                    var qp = 0;
-                    var ql = 0;
-                    if (_tn_der_hdr(der, der_len, vcp, &qp, &ql) != 0x30) { return 0; }
-                    var kp = qp;
-                    var kend = qp + ql;
-                    while (kp < kend) {
-                        var kcp = 0;
-                        var kcl = 0;
-                        if (_tn_der_hdr(der, der_len, kp, &kcp, &kcl) != 0x06) { return 0; }
-                        if (kcl == 8) {
-                            if (memeq(der + kcp, "\x2b\x06\x01\x05\x05\x07\x03\x02", 8) == 1) { return 1; }
-                        }
-                        if (kcl == 4) {
-                            if (memeq(der + kcp, "\x55\x1d\x25\x00", 4) == 1) { return 1; }
-                        }
-                        kp = kcp + kcl;
-                    }
-                    return 0;
-                }
-            }
-        }
-        ep = xcp + xcl;
-    }
-    return 0;
-}
-
 # 1 if `cert`'s extendedKeyUsage permits `purpose` (see TlsChainPurpose), else 0 — the ONE EKU
 # rule, applied at every depth: the leaf (_tn_leaf_purpose_ok) and every CA, intermediate or trust
 # anchor (_tn_ca_signer_ok). An absent extension imposes no restriction (RFC 5280 §4.2.1.12).
 # anyExtendedKeyUsage satisfies either purpose at every depth, as RFC 5280 reads it and as the leaf
 # rule always did; OpenSSL 3.6.5 honours it at NO depth (measured) — going strict is this one
-# function, and it moves the leaf rule too. `cert`'s DER (load64(cert)) must be live: sigil
-# records the serverAuth bit only, so the client purpose reads the extension from the DER.
-# CHANGELOG [6.6.16]
+# function, and it moves the leaf rule too. CHANGELOG [6.6.16]
+# 6.8.1: both purposes are sigil's reading (3.16.0 records every one); until then the client's was
+# read here a second time, with lengths checked against the certificate's end. CHANGELOG [6.8.1]
 fn _tn_eku_purpose_ok(cert, purpose): i64 {
-    var eku = x509_cert_eku(cert);
+    var eku = x509_cert_eku_purposes(cert);
     if (eku == 0) { return 1; }
-    if (purpose == _TN_PURPOSE_SERVER) { return eku & 0x01; }
-    return _tn_cert_eku_client_auth(load64(cert), load64(cert + 8));
+    var want = X509_EKU_SERVER_AUTH;
+    if (purpose == _TN_PURPOSE_CLIENT) { want = X509_EKU_CLIENT_AUTH; }
+    if ((eku & (want | X509_EKU_ANY)) != 0) { return 1; }
+    return 0;
 }
 
 # 1 if `leaf`'s keyUsage and extendedKeyUsage permit `purpose` (see TlsChainPurpose), else 0.
@@ -3727,7 +3657,7 @@ fn _tn_spki_md5(der, dlen, out): i64 {
     if (_tn_der_hdr(der, dlen, 0, &cp, &cl) != 0x30) { return 0; }      # Certificate
     var tp = 0;
     var tl = 0;
-    if (_tn_der_hdr(der, dlen, cp, &tp, &tl) != 0x30) { return 0; }     # tbsCertificate
+    if (_tn_der_hdr(der, cp + cl, cp, &tp, &tl) != 0x30) { return 0; }  # tbsCertificate
     var end = tp + tl;
     var pos = tp;
     var xp = 0;
