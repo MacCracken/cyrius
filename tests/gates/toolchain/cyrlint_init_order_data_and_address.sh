@@ -43,7 +43,12 @@
 # mutant: guess_one programs/lint/init_order.cyr - "var _IU_GUESS = 0x7FFFFFFF;" => "var _IU_GUESS = 1;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: float_compare programs/lint/init_order.cyr _iu_fcmp "return f64_eq(a, b);" => "return 1;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: generic_unbound programs/lint/init_order.cyr _iu_env "store64(r + 8, _iut_ft);" => "" -> "axis 3: cyrlint and the compiler agree"
-# mutant: macro_call programs/lint/init_order.cyr _iu_id "if (mt != 0 && fix < 0 && e < n) {" => "if (mt == 0 - 1) {" -> "axis 3: cyrlint and the compiler agree"
+# mutant: macro_call programs/lint/init_order.cyr _iu_id "if (mt != 0) { x = _iu_expand(buf, e, n, mt, off); }" => "" -> "axis 3: cyrlint and the compiler agree"
+# mutant: macro_in_order programs/lint/init_order.cyr _iu_build "    _iu_defs = 1;   # an included file cannot define one (the compiler refuses it by name)\n    if (_iu_mdn > 0) { _iu_main(buf, total); }" => "    _iu_mdn = 0;" -> "axis 4 macro below"
+# mutant: macro_any_name programs/lint/init_order.cyr _iu_define "    if (load8(buf + p) < 65 || load8(buf + p) > 90) { return 0; }\n" => "    if (_is_id_start(load8(buf + p)) == 0) { return 0; }\n" -> "axis 4 macro name"
+# mutant: macro_any_arm programs/lint/init_order.cyr _iu_macro "if (_iu_in(load64(r + 8), _iu_arm) == 1) { return load64(r); }" => "return load64(r);" -> "axis 4 macro in two arms"
+# mutant: macro_ambiguous programs/lint/init_order.cyr _iu_macro "n > 1 || " => "" -> "axis 4 macro in either arm"
+# mutant: macro_or_fn programs/lint/init_order.cyr _iu_macro "n > 1 || (_iu_nf(nm, 56) & 4) != 0" => "n > 1" -> "axis 4 macro or fn"
 # mutant: amp_value programs/lint/init_order.cyr _iu_addr "return _iu_amp(r - 1);" => "return 0;" -> "axis 2: the warned names"
 # mutant: amp_read programs/lint/init_order.cyr _iu_amp "if (_iu_unary(p - 1) == 1) { return 0; }" => "" -> "axis 2: the warned names"
 # mutant: load_read programs/lint/init_order.cyr _iu_amp "return _iu_ord(p) != 0;" => "return 1;" -> "axis 2: the warned names"
@@ -504,6 +509,60 @@ row "axis 4 payload tag (a payload variant's bare name is a constant)" 5 "" <<'E
 var rd = yy;
 enum E: union { A(i64) = 0; B(i64) = 5; }
 var yy = B;
+syscall(60, rd);
+EOF
+row "axis 4 macro below (every definition is read before a call expands)" 7 "" <<'EOF'
+var rd = yy;
+var yy = ADD(3, 4);
+#define ADD(a, b) ((a) + (b))
+syscall(60, rd);
+EOF
+row "axis 4 macro name (one that begins with no capital never expands: a fn's call)" 0 "4:yy:5|6:zz:7" <<'EOF'
+#define add(a, b) ((a) + (b))
+fn add(a, b) { return a + b; }
+fn _K(x) { return x; }
+var rd = yy;
+var yy = add(3, 4);
+var rz = zz;
+var zz = _K(3);
+#define _K(x) (x)
+syscall(60, rd + rz);
+EOF
+row "axis 4 macro in two arms (a call expands as the arm it is in defines it)" 3 "6:za:7" <<'EOF'
+fn f(x): i64 { return x; }
+#ifndef CYRIUS_NO_SUCH_FLAG
+var rd = yy;
+var yy = K(3);
+#define K(x) (x)
+var ra = za;
+var za = K(f(4));
+#else
+#define K(x) f(x)
+var rd = yy;
+var yy = 1;
+var ra = 0;
+#endif
+syscall(60, rd + ra);
+EOF
+row "axis 4 macro in either arm (which one is compiled is not known here)" 0 "7:yy:8" <<'EOF'
+fn f(x): i64 { return x; }
+#ifdef CYRIUS_NO_SUCH_FLAG
+#define K(x) (x)
+#else
+#define K(x) f(x)
+#endif
+var rd = yy;
+var yy = K(3);
+syscall(60, rd);
+EOF
+row "axis 4 macro or fn (a definition under an #if, a fn of the name beside it)" 0 "6:yy:7" <<'EOF'
+fn f(x): i64 { return x; }
+#ifdef CYRIUS_NO_SUCH_FLAG
+#define K(x) (x)
+#endif
+fn K(x) { return f(x) + 1; }
+var rd = yy;
+var yy = K(3);
 syscall(60, rd);
 EOF
 row "axis 4 label and field label" 24 "" <<'EOF'

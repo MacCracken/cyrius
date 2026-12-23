@@ -41,7 +41,7 @@ var _iu_tc = 0;
 var _iu_mn = 0;       # the linted file's own tokens are [0, _iu_mn)
 var _iu_open = 0;     # the innermost open bracket + 1
 # A name (72 bytes): pool offset · length · hash chain · word code · newest entry · newest struct · newest fn · flags
-# (1 = a file read, 2 = an enum) · macro text (a name). Links are index + 1.
+# (1 = a file read, 2 = an enum, 4 = a fn of the linted file) · newest macro definition. Links are index + 1.
 var _iu_nm = 0;
 var _iu_nn = 0;
 var _iu_nc = 0;
@@ -82,6 +82,10 @@ var _iu_icc = 0;
 var _iu_fl = 0;       # a float literal's bits
 var _iu_fln = 0;
 var _iu_flc = 0;
+var _iu_md = 0;       # a macro definition (24 bytes): its text `(a, b) body`, a name · arm · older one of the name
+var _iu_mdn = 0;
+var _iu_mdc = 0;
+var _iu_defs = 0;     # 1 = every definition is known (_iu_build)
 var _iu_rb[2];        # the include reader's { ptr, cap }
 var _iu_ready = 0;    # 1 = the tables hold the file being linted
 var _iu_path = 0;     # its path
@@ -412,16 +416,40 @@ fn _iu_directive(buf, p, n, eol, lv): i64 {
     _iu_open = op;   # the arms' brackets are alternatives, not a nest
     return 0;
 }
+# `#define NAME(a, b) body`. The compiler expands a name that begins with A .. Z only (PP_MACRO_START); a call of any
+# other is a fn's.
 fn _iu_define(buf, p, eol): i64 {
     while (p < eol) { if (_dp_ws(load8(buf + p)) == 0) { break; } p = p + 1; }
-    if (p >= eol) { return 0; }
-    if (_is_id_start(load8(buf + p)) == 0) { return 0; }
+    if (p >= eol || _iu_defs == 1) { return 0; }
+    if (load8(buf + p) < 65 || load8(buf + p) > 90) { return 0; }
     var e = _scan_id_end(buf, p, eol);
     if (e >= eol) { return 0; }
     if (load8(buf + e) != 40) { return 0; }
     var nm = _iu_name(buf + p, e - p);
-    var body = _iu_name(buf + e, eol - e);
-    return _iu_nset(nm, 64, body);
+    _iu_md = _iu_fit(_iu_md, _iu_mdn, &_iu_mdc, 24);
+    var r = _iu_md + _iu_mdn * 24;
+    store64(r, _iu_name(buf + e, eol - e));
+    store64(r + 8, _iu_arm);
+    store64(r + 16, _iu_nf(nm, 64));
+    _iu_mdn = _iu_mdn + 1;
+    return _iu_nset(nm, 64, _iu_mdn);
+}
+# The text a call of `nm` at the current arm expands to, 0 when it is no macro's: a definition compiled whenever the
+# call is, else the only one that can be compiled with it. Two that can, or a fn of the name beside a definition under
+# an `#if`: which one it is cannot be told, so it stays a call.
+fn _iu_macro(nm): i64 {
+    var m = _iu_nf(nm, 64);
+    var hit = 0;
+    var n = 0;
+    while (m != 0 && _iu_work <= 50000000) {   # the bound _iu_silent has
+        var r = _iu_md + (m - 1) * 24;
+        _iu_work = _iu_work + 1;
+        if (_iu_in(load64(r + 8), _iu_arm) == 1) { return load64(r); }
+        if (_iu_apart(load64(r + 8), _iu_arm) == 0) { hit = load64(r); n = n + 1; }
+        m = load64(r + 16);
+    }
+    if (n > 1 || (_iu_nf(nm, 56) & 4) != 0) { return 0; }
+    return hit;
 }
 # The end of the bracketed group opening at buf[p] (past its closer), or -1.
 fn _iu_group(buf, p, n): i64 {
@@ -531,9 +559,11 @@ fn _iu_id(buf, p, n, bol, fix): i64 {
                 } }
         } }
     var nm = _iu_name(buf + p, e - p);
-    var mt = _iu_nf(nm, 64);
-    if (mt != 0 && fix < 0 && e < n) { if (load8(buf + e) == 40) {
-            var x = _iu_expand(buf, e, n, mt, off);
+    if (_iu_t(_iu_tn - 1) == 32) { _iu_nset(nm, 56, _iu_nf(nm, 56) | 4); }
+    if (fix < 0 && _iu_defs == 1 && e < n && _iu_nf(nm, 64) != 0) { if (load8(buf + e) == 40) {
+            var mt = _iu_macro(nm);
+            var x = 0 - 1;
+            if (mt != 0) { x = _iu_expand(buf, e, n, mt, off); }
             if (x >= 0) { return x; }
         } }
     var w = _iu_nf(nm, 24);
@@ -636,33 +666,43 @@ fn _iu_includes(a, b): i64 {
     _iu_dep = _iu_dep - 1;
     return 0;
 }
+# The linted file's tokens. Read twice when it defines a macro, a call expanded the second time only: the compiler reads
+# every definition before it expands one, so a macro defined below its use expands there. The second reading numbers the
+# arms as the first did, so a definition's arm holds.
+fn _iu_main(buf, total): i64 {
+    _iu_tn = 0;
+    _iu_amn = 0;
+    _iu_icn = 0;
+    _iu_fln = 0;
+    _iu_grp = 0;
+    _iu_deep = 0;
+    _iu_open = 0;
+    _iu_arm = _iu_arm_new(0, 0, 0);
+    return _iu_lex(buf, total, 0 - 1);
+}
 fn _iu_build(buf, total): i64 {
     if (_iu_hb == 0) {
         _iu_hb = alloc(524288);
         if (_iu_hb == 0) { return _dp_oom(); }
     }
     memset(_iu_hb, 0, 524288);
-    _iu_tn = 0;
     _iu_nn = 0;
     _iu_npn = 0;
     _iu_sn = 0;
     _iu_fn = 0;
     _iu_an = 0;
     _iu_fsn = 0;
-    _iu_amn = 0;
-    _iu_icn = 0;
-    _iu_fln = 0;
     _iu_ec = 0;
-    _iu_grp = 0;
-    _iu_deep = 0;
-    _iu_open = 0;
     _iu_dep = 0;
     _iu_work = 0;
     _iu_ready = 1;
     _iu_words();
-    _iu_arm = _iu_arm_new(0, 0, 0);
     _iu_str();
-    _iu_lex(buf, total, 0 - 1);
+    _iu_mdn = 0;
+    _iu_defs = 0;
+    _iu_main(buf, total);
+    _iu_defs = 1;   # an included file cannot define one (the compiler refuses it by name)
+    if (_iu_mdn > 0) { _iu_main(buf, total); }
     _iu_mn = _iu_tn;
     _iu_tok(5, 0, 0);
     _iu_includes(0, _iu_icn);
