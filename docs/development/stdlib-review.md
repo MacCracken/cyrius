@@ -16,17 +16,17 @@ text around them is judgment, dated 2026-12-22, on commit `f5eb74a3b`.
 <!-- inventory: totals -->
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| network | 13 | - | 17469 | 257 | 252/257 | - | 9/9 | 88 |
+| network | 13 | - | 17469 | 257 | 252/257 | - | 9/9 | 97 |
 | encodings | 4 | - | 734 | 27 | 25/27 | - | - | 8 |
-| system | 34 | 2 | 24212 | 857 | 544/602 | 247 | 22/27 | 156 |
+| system | 34 | 2 | 24212 | 857 | 544/602 | 247 | 22/27 | 202 |
 | threads | 13 | 1 | 8315 | 218 | 146/167 | 41 | 15/17 | 30 |
-| memory | 11 | 4 | 4512 | 99 | 88/91 | 8 | 3/5 | 19 |
-| strings | 16 | - | 5999 | 173 | 155/173 | - | 3/5 | 39 |
+| memory | 11 | 4 | 4512 | 99 | 88/91 | 8 | 3/5 | 27 |
+| strings | 16 | - | 5999 | 173 | 155/173 | - | 3/5 | 40 |
 | time | 2 | - | 2074 | 62 | 60/62 | - | 1/1 | 12 |
-| collections | 10 | 1 | 3900 | 146 | 129/146 | - | 0/1 | 15 |
+| collections | 10 | 1 | 3900 | 146 | 129/146 | - | 0/1 | 17 |
 | math | 4 | - | 3512 | 270 | 247/270 | - | 7/8 | 3 |
 | testing | 5 | - | 3734 | 98 | 68/77 | 21 | 1/1 | 24 |
-| all | 112 | 8 | 74461 | 2207 | 1714/1872 | 317 | 61/74 | 394 |
+| all | 112 | 8 | 74461 | 2207 | 1714/1872 | 317 | 61/74 | 460 |
 <!-- /inventory -->
 
 `programs/dev/stdlib_inventory.cyr` writes every table here, from the tree. Its opening comment defines each column:
@@ -112,15 +112,15 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `http` | 448 | 6 | 6/6 | - | - | - | - | - | 7 | http_response | - | - | peer |
 | `net` | 2293 | 51 | 47/51 | 4 | 2 | - | - | - | 56 | dns_answer | - | - | 9 + peer, file |
-| `tls` | 2195 | 42 | 42/42 | - | 1 | - | - | - | 26 | - | - | 6/6 | 7 + peer, file |
+| `tls` | 2195 | 42 | 42/42 | - | 1 | - | - | - | 26 | - | - | 6/6 | 9 + peer, file |
 | `tls_hostid` | 204 | - | - | 5 | - | - | - | - | 4 | - | - | - | peer |
 | `tls_native` | 327 | - | - | - | - | - | - | - | - | - | - | - | - |
-| `tls_native_conn` | 2047 | 20 | 20/20 | 1 | - | - | - | - | 37 | - | - | - | 2 + peer |
+| `tls_native_conn` | 2047 | 20 | 20/20 | 1 | - | - | - | - | 37 | - | - | - | 5 + peer |
 | `tls_native_ctx` | 457 | 6 | 6/6 | 3 | - | - | - | - | 38 | - | - | - | 3 |
-| `tls_native_hs12` | 4182 | 39 | 39/39 | 3 | - | - | - | - | 39 | - | - | - | 25 + peer, file |
+| `tls_native_hs12` | 4182 | 39 | 39/39 | 3 | - | - | - | - | 39 | - | - | - | 26 + peer, file |
 | `tls_native_hs13` | 3257 | 29 | 29/29 | 3 | - | - | - | - | 40 | tls_client_hello | - | 3/3 | 22 + peer, file |
-| `tls_native_keysched` | 661 | 24 | 23/24 | 2 | - | - | - | - | 7 | - | - | - | 8 |
-| `tls_native_lowlevel` | 336 | 14 | 14/14 | 4 | - | - | - | - | 14 | - | - | - | 5 + peer |
+| `tls_native_keysched` | 661 | 24 | 23/24 | 2 | - | - | - | - | 7 | - | - | - | 9 |
+| `tls_native_lowlevel` | 336 | 14 | 14/14 | 4 | - | - | - | - | 14 | - | - | - | 7 + peer |
 | `ws` | 563 | 11 | 11/11 | - | 1 | - | - | - | 7 | ws_client_frames | - | - | 1 + peer |
 | `ws_server` | 499 | 15 | 15/15 | - | - | - | - | - | 11 | ws_server_frames, ws_server_handshake | - | - | 6 + peer |
 <!-- /inventory -->
@@ -175,32 +175,32 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `callback` | 129 | 8 | 8/8 | - | - | - | - | - | 1 | - | - | - | - |
 | `cffi` | 179 | 18 | 14/18 | - | - | - | - | - | 1 | - | - | - | 3 |
 | `dxgi` | 104 | 2 | 0/2 | - | - | - | - | - | - | - | - | - | kernel |
-| `dynlib` | 1282 | 13 | 12/13 | 1 | - | - | 1 | - | 7 | - | - | 3/4 | 1 + file |
+| `dynlib` | 1282 | 13 | 12/13 | 1 | - | - | 1 | - | 7 | - | - | 3/4 | 2 + file |
 | `fatal` * | 38 | - | - | 8 | - | - | - | - | - | - | - | - | - |
 | `fdlopen` | 1058 | 21 | 19/21 | 1 | - | - | - | - | 6 | - | - | 7/11 | file |
-| `flags` | 572 | 18 | 18/18 | - | - | - | - | - | 1 | - | - | - | env |
+| `flags` | 572 | 18 | 18/18 | - | - | - | - | - | 1 | - | - | - | 1 + env |
 | `fnptr` * | 1008 | 9 | 9/9 | 23 | 6 | 2 | 4 | - | 127 | - | - | 9/9 | - |
 | `fs` | 771 | 17 | 16/16 | 1 | 1 | 29 | 16 | - | 13 | - | 1 | - | 1 + file, kernel |
 | `fs_win` | 305 | 2 | 2/2 | - | 1 | 27 | 5 | - | 9 | - | - | - | kernel |
-| `grp` | 364 | 10 | 8/10 | - | - | - | - | - | 4 | - | - | - | 2 + file |
-| `io` | 2241 | 43 | 40/43 | 12 | 6 | 43 | 35 | - | 111 | - | 4 | - | 17 + file, env |
+| `grp` | 364 | 10 | 8/10 | - | - | - | - | - | 4 | - | - | - | 6 + file |
+| `io` | 2241 | 43 | 40/43 | 12 | 6 | 43 | 35 | - | 111 | - | 4 | - | 18 + file, env |
 | `log` | 185 | 12 | 12/12 | - | - | - | - | - | 1 | - | - | - | - |
 | `pam` | 243 | 3 | 3/3 | - | - | - | - | - | 3 | - | - | - | peer |
 | `process` | 1714 | 21 | 21/21 | 3 | 1 | 2 | 6 | - | 42 | - | - | - | 5 + env, child |
 | `process_agnos` | 568 | 17 | - | 3 | 1 | 1 | 6 | - | 42 | - | - | - | 5 + child |
 | `process_win` | 1088 | 18 | 17/18 | 1 | 1 | 2 | 6 | - | 42 | - | - | - | 5 + env, child |
-| `pwd` | 326 | 12 | 12/12 | - | - | - | - | - | 5 | - | - | - | file |
+| `pwd` | 326 | 12 | 12/12 | - | - | - | - | - | 5 | - | - | - | 4 + file |
 | `random` | 54 | 1 | 1/1 | - | 2 | - | - | - | 2 | - | - | - | 1 + kernel |
 | `security` | 55 | - | - | - | - | - | - | - | - | - | - | - | - |
-| `shadow` | 213 | 6 | 6/6 | - | - | - | - | - | 3 | - | - | - | file |
+| `shadow` | 213 | 6 | 6/6 | - | - | - | - | - | 3 | - | - | - | 2 + file |
 | `sys` | 580 | 20 | 13/16 | - | 1 | - | - | - | 5 | - | - | - | 1 + kernel |
 | `syscalls` | 469 | 4 | 4/4 | 4 | 2 | 2 | 1 | - | 21 | - | - | 3/3 | - |
-| `syscalls_aarch64_linux` | 1106 | 41 | 36/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | kernel |
-| `syscalls_linux_common` | 1561 | 118 | 103/118 | 36 | 9 | 39 | 39 | - | 217 | - | - | - | 24 + kernel |
-| `syscalls_macos` | 814 | 41 | 39/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | kernel |
-| `syscalls_windows` | 1835 | 101 | 96/101 | 37 | 9 | 40 | 43 | - | 221 | - | - | - | 20 + kernel |
-| `syscalls_x86_64_agnos` | 3349 | 227 | - | 41 | 9 | 40 | 44 | - | 219 | - | - | - | 65 + kernel |
-| `syscalls_x86_64_linux` | 703 | 34 | 23/34 | 16 | 6 | 30 | 32 | - | 134 | - | - | - | kernel |
+| `syscalls_aarch64_linux` | 1106 | 41 | 36/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | 4 + kernel |
+| `syscalls_linux_common` | 1561 | 118 | 103/118 | 36 | 9 | 39 | 39 | - | 217 | - | - | - | 30 + kernel |
+| `syscalls_macos` | 814 | 41 | 39/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | 4 + kernel |
+| `syscalls_windows` | 1835 | 101 | 96/101 | 37 | 9 | 40 | 43 | - | 221 | - | - | - | 28 + kernel |
+| `syscalls_x86_64_agnos` | 3349 | 227 | - | 41 | 9 | 40 | 44 | - | 219 | - | - | - | 74 + kernel |
+| `syscalls_x86_64_linux` | 703 | 34 | 23/34 | 16 | 6 | 30 | 32 | - | 134 | - | - | - | 2 + kernel |
 <!-- /inventory -->
 
 1. `lib/pwd.cyr`, `lib/grp.cyr`, `lib/shadow.cyr`: the file is kept in an `alloc()` block that `alloc_reset()` hands out
@@ -264,7 +264,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: memory -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `alloc` * | 1405 | 38 | 37/38 | 58 | 11 | 36 | 49 | 62 | 674 | - | 4 | 0/2 | 5 |
+| `alloc` * | 1405 | 38 | 37/38 | 58 | 11 | 36 | 49 | 62 | 674 | - | 4 | 0/2 | 7 |
 | `alloc_agnos` | 149 | 4 | - | 50 | 10 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
 | `alloc_cx` | 168 | 4 | - | 50 | 10 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
 | `alloc_macos` * | 229 | 4 | 4/4 | 50 | 10 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
@@ -273,7 +273,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `bounds` | 78 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | 5 |
 | `boxed` | 100 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | - |
 | `freelist` | 1069 | 18 | 18/18 | 4 | 5 | - | - | - | 30 | freelist | 6 | 1/1 | 4 |
-| `mmap` | 135 | 6 | 4/6 | 8 | 3 | - | - | - | 12 | - | - | - | - |
+| `mmap` | 135 | 6 | 4/6 | 8 | 3 | - | - | - | 12 | - | - | - | 6 |
 | `poison` | 906 | 11 | 11/11 | 7 | 1 | - | - | - | 23 | - | - | 2/2 | 1 |
 <!-- /inventory -->
 
@@ -296,7 +296,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `float_text` | 825 | 32 | 32/32 | - | - | - | - | - | 4 | - | - | - | - |
-| `fmt` | 583 | 14 | 9/14 | 9 | 7 | 24 | 15 | - | 41 | - | 6 | - | 8 |
+| `fmt` | 583 | 14 | 9/14 | 9 | 7 | 24 | 15 | - | 41 | - | 6 | - | 9 |
 | `regex` | 1278 | 14 | 13/14 | - | - | - | - | - | 13 | - | 6 | - | 5 + peer |
 | `str` | 1065 | 76 | 64/76 | 14 | 6 | 42 | 28 | - | 161 | str_coerce | 24 | - | 14 + peer |
 | `string` | 779 | 17 | 17/17 | 46 | 11 | 47 | 46 | - | 358 | string, string_memmove | 34 | 3/5 | 7 |
@@ -348,7 +348,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `hashmap` | 938 | 33 | 29/33 | - | 4 | - | 3 | - | 16 | hashmap | 5 | - | - |
 | `hashmap_fast` | 520 | 12 | 12/12 | - | - | - | - | - | 4 | - | 5 | 0/1 | - |
 | `hashseed` | 130 | 1 | 1/1 | 2 | - | - | - | - | 2 | - | - | - | - |
-| `heap` | 585 | 21 | 21/21 | - | - | - | - | - | 2 | heap | - | - | 2 |
+| `heap` | 585 | 21 | 21/21 | - | - | - | - | - | 2 | heap | - | - | 4 |
 | `result` | 142 | 8 | 7/8 | 3 | 7 | - | - | - | 77 | - | 5 | - | - |
 | `slice` | 331 | 21 | 15/21 | 5 | 3 | - | - | - | 24 | - | - | - | 3 |
 | `sort` | 365 | 5 | 5/5 | - | - | - | - | - | 2 | sort_stable | - | - | 3 |

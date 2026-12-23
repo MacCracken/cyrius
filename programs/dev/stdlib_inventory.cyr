@@ -35,8 +35,9 @@
 #   bench      the rows of benches/*.bcyr whose timed fn calls one, itself or through the file's own fns
 #   ladders    `#ifdef CYRIUS_ARCH_*` / `#ifplat` ladders that leave a third architecture on Linux with no arm, over
 #              those one could reach. A ladder is the arms with no code between them
-#   lengths    its public fns that take a length (a parameter named n, len, size, cap, count, max, .. or ending in
-#              one), then the document's words
+#   lengths    its public fns that take a length, then the document's words. A parameter is one by its name: it ends in
+#              len, length, size, sz, cap, capacity, cnt, count, max or bytes; it is, or ends in a `_` and, n, num,
+#              total, argc, nfds, nevents, maxevents or nchanges; or it starts with `n_`
 #
 # Exit: 0 · 1 a document or module the figures cannot be placed in · 2 usage / setup. Linux only. Its row:
 # tests/gates/toolchain/dev_helpers_match_golden.sh. CHANGELOG [6.8.1]
@@ -254,18 +255,26 @@ fn _si_families(doc): i64 {
 
 # ── a module's public fns ────────────────────────────────────────────────────────────────
 
-# 1 when the parameter named p[0, n) is a length.
+# 1 when the parameter named p[0, n) is a length. The words of the first list are whole names or stand after a `_`:
+# more names end in them that are none (`signum`). The second list's end a name of a length whatever is before them
+# (`buflen`, `strbufsz`, `riovcnt`), and `n_offers` counts the offers.
 fn _si_is_len(p, n): i64 {
-    var w = hc_split(hc_s("n len size sz cap count cnt num max total nbytes bytes"), 32);
     var s = hc_mk(p, n);
+    if (hc_pre(s, "n_") == 1) { return 1; }
+    var w = hc_split(hc_s("n num total argc nfds nevents maxevents nchanges"), 32);
     var i = 0;
     while (i < vec_len(w)) {
         var x = vec_get(w, i);
-        if (hc_eq(s, x) == 1) { return 1; }
-        if (hc_suf_s(s, hc_ccat("_", x)) == 1) { return 1; }
+        if (hc_eq(s, x) == 1 || hc_suf_s(s, hc_ccat("_", x)) == 1) { return 1; }
         i = i + 1;
     }
-    return hc_suf(s, "len");
+    w = hc_split(hc_s("len length size sz cap capacity cnt count max bytes"), 32);
+    i = 0;
+    while (i < vec_len(w)) {
+        if (hc_suf_s(s, vec_get(w, i)) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
 }
 
 # 1 when the fn whose name ends at `e` in the blanked text takes a length: the first name after its `(`

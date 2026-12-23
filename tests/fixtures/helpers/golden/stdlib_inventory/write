@@ -9,8 +9,8 @@ stdlib_inventory: 4 modules in 2 families, 3 bench rows read
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
 | core | 2 | 1 | 56 | 5 | 2/5 | - | 1/5 | 1 |
-| rest | 2 | - | 10 | 4 | 1/2 | 2 | - | 1 |
-| all | 4 | 1 | 66 | 9 | 3/7 | 2 | 1/5 | 2 |
+| rest | 2 | - | 16 | 10 | 1/8 | 2 | - | 6 |
+| all | 4 | 1 | 72 | 15 | 3/13 | 2 | 1/5 | 7 |
 <!-- /inventory -->
 
 ## Families
@@ -31,7 +31,7 @@ Prose between the blocks stays.
 <!-- inventory: rest -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `beta` | 8 | 2 | 1/2 | - | - | 1 | - | - | 1 | alpha_other | 1 | - | - |
+| `beta` | 14 | 8 | 1/8 | - | - | 1 | - | - | 1 | alpha_other | 1 | - | 5 |
 | `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 1 | - | 1 | - | 1 + kernel |
 <!-- /inventory -->
 <!-- inventory: ladders -->

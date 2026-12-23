@@ -102,6 +102,12 @@ include "lib/beta_win.cyr"
 fn beta_open(path): i64 { return alpha_one(path); }
 #endif
 fn beta_cb(): i64 { return &alpha_load; }
+fn beta_map(addr, length): i64 { return addr; }
+fn beta_name(id, strbufsz): i64 { return id; }
+fn beta_pick(offers, n_offers): i64 { return offers; }
+fn beta_text(buf, buflen): i64 { return buf; }
+fn beta_wait(fds, nfds): i64 { return fds; }
+fn beta_signal(signum): i64 { return signum; }
 == lib/beta_win.cyr
 fn beta_open(path): i64 { return 0 - 1; }
 fn beta_read(fd, buf, size): i64 { return size; }
@@ -124,7 +130,7 @@ fn t(): i64 { return alpha_one(1); }
 # floors
 core 50.0
 lib/alpha.cyr 2/5
-lib/beta.cyr 1/2
+lib/beta.cyr 1/8
 == cov.txt
 core lib/alpha.cyr 5 5
 peer lib/beta_win.cyr 2 Windows
