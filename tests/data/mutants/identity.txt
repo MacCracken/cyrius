@@ -1,0 +1,7 @@
+# identity.txt — 6.8.1: the text lib/pwd.cyr, lib/grp.cyr and lib/shadow.cyr keep is in a mapping of its own, never
+# in alloc() memory, which alloc_reset() gives to the program. Format and runner: lib_sample.txt,
+# programs/dev/mutate.cyr.
+passwd_text_on_the_heap lib/pwd.cyr _pwd_load "_io_keep(PWD_BUF_MAX)" => "alloc(PWD_BUF_MAX)" -> crossos/identity_files_survive_alloc_reset.tcyr "P with root's own uid"
+group_text_on_the_heap lib/grp.cyr _grp_load "_io_keep(GRP_BUF_MAX)" => "alloc(GRP_BUF_MAX)" -> crossos/identity_files_survive_alloc_reset.tcyr "G with the group's own name"
+shadow_text_on_the_heap lib/shadow.cyr _shadow_load "_io_keep(SHADOW_BUF_MAX)" => "alloc(SHADOW_BUF_MAX)" -> crossos/identity_files_survive_alloc_reset.tcyr "H with kim's own hash"
+kept_block_on_the_heap lib/io.cyr _io_keep "return mmap_anon(n);" => "return alloc(n);" -> crossos/identity_files_survive_alloc_reset.tcyr "P no byte of the program's megabyte changed"

@@ -11564,7 +11564,9 @@ bytes named. A handle taken before a reset can be joined after it. A program `re
 returned is the caller's heap and dies with the reset like any other allocation, with the
 buffers its matches work in: `lib/regex.cyr` keeps nothing for the process (6.7.22). A library
 `dynlib_open` loaded stays loaded, and its handle good (6.8.1): what `lib/dynlib.cyr` keeps is in
-mappings of its own.
+mappings of its own. So does the text of `/etc/passwd`, `/etc/group` and `/etc/shadow` that
+`lib/pwd.cyr`, `lib/grp.cyr` and `lib/shadow.cyr` read once and keep (6.8.1; cx and agnos read the
+file again after a reset): it was heap, so a lookup parsed whatever the program had stored there.
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
