@@ -16,9 +16,10 @@
 # THE RULES ENFORCED over every tests/tcyr/**/*.tcyr (recursive, with the corpus floor):
 #   A  a file that defines `fn main(` and calls `main(` in a TOP-LEVEL statement
 #      (column 0: `main(...)` or `var NAME = main(...)`) must have a top-level exit —
-#      `syscall(60|SYS_EXIT, ...)` or `sys_exit(...)` — on that line or a later one.
+#      `syscall(60|SYS_EXIT, ...)`, `sys_exit(...)` or `sys_exit_group(...)` (6.8.1: a test whose thread may hang ends every
+#      thread with it) — on that line or a later one.
 #      (`syscall(60, main());` is itself the exit, and has no bare top-level call.)
-#   B  no TOP-LEVEL `syscall(60|SYS_EXIT, 0)` / `sys_exit(0)` after a line calling
+#   B  no TOP-LEVEL `syscall(60|SYS_EXIT, 0)` / `sys_exit(0)` / `sys_exit_group(0)` after a line calling
 #      `assert_summary(`. Top level only: an indented `sys_exit(0)` in a forked child's
 #      block (crypto/tls_native_freestanding.tcyr) is the child's own exit, not the test's.
 # The auto-call of main is NOT changed (it is a documented contract for programs); the lint
@@ -58,9 +59,9 @@ LINT_AWK='
 FNR == 1 { if (NR > 1) flush(); f = FILENAME; hasmain = 0; call = 0; callln = 0; exited = 0; summ = 0 }
 /^fn main\(/ { hasmain = 1 }
 /^(var[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*)?main\(/ { if (!call) { call = 1; callln = FNR } }
-call && /(^|;[ \t]*)(syscall\((60|SYS_EXIT),|sys_exit\()/ { exited = 1 } # RULE-A-EXIT
+call && /(^|;[ \t]*)(syscall\((60|SYS_EXIT),|sys_exit(_group)?\()/ { exited = 1 } # RULE-A-EXIT
 /assert_summary\(/ { summ = 1 }
-summ && /^(syscall\((60|SYS_EXIT),[ \t]*0[ \t]*\)|sys_exit\([ \t]*0[ \t]*\))/ { print f ":" FNR ": rule B — exits a literal 0 after assert_summary(); exit with the summary instead" } # RULE-B
+summ && /^(syscall\((60|SYS_EXIT),[ \t]*0[ \t]*\)|sys_exit(_group)?\([ \t]*0[ \t]*\))/ { print f ":" FNR ": rule B — exits a literal 0 after assert_summary(); exit with the summary instead" } # RULE-B
 function flush() {
     if (hasmain && call && !exited) print f ":" callln ": rule A — calls main() at top level with no exit after it; the epilogue auto-calls a defined main AGAIN and exits with its value"
 }
@@ -90,11 +91,13 @@ printf 'include "lib/assert.cyr"\nfn main() {\n    assert(1, "x");\n    return 0
 printf 'include "lib/assert.cyr"\nfn main() {\n    assert(1, "x");\n    return assert_summary();\n}\nvar ec = main();\n' > "$D/fx/bad_twice_var.tcyr"
 printf 'include "lib/assert.cyr"\nassert(1, "x");\nvar r = assert_summary();\nsyscall(60, 0);\n' > "$D/fx/bad_exit0.tcyr"
 printf 'include "lib/assert.cyr"\nassert(1, "x");\nvar r = assert_summary();\nsys_exit(0);\n' > "$D/fx/bad_sysexit0.tcyr"
+printf 'include "lib/assert.cyr"\nassert(1, "x");\nvar r = assert_summary();\nsys_exit_group(0);\n' > "$D/fx/bad_group0.tcyr"
 # Good shapes (every one of these spellings is in the corpus).
 printf 'include "lib/assert.cyr"\nfn main() {\n    assert(1, "x");\n    return assert_summary();\n}\nsyscall(60, main());\n' > "$D/fx/good_exit_main.tcyr"
 printf 'include "lib/assert.cyr"\nfn main() {\n    assert(1, "x");\n    return assert_summary();\n}\nvar ec = main();\nsyscall(SYS_EXIT, ec);\n' > "$D/fx/good_var_exit.tcyr"
 printf 'include "lib/assert.cyr"\nfn main() {\n    return assert_summary();\n}\nvar rc = main(); syscall(SYS_EXIT, rc);\n' > "$D/fx/good_same_line.tcyr"
 printf 'include "lib/assert.cyr"\nfn main() {\n    return assert_summary();\n}\nvar exit_code = main();\nsys_exit(exit_code);\n' > "$D/fx/good_sys_exit.tcyr"
+printf 'include "lib/assert.cyr"\nfn main() {\n    return assert_summary();\n}\nvar exit_code = main();\nsys_exit_group(exit_code);\n' > "$D/fx/good_exit_group.tcyr"
 printf 'include "lib/assert.cyr"\nfn main() {\n    assert(1, "x");\n    return assert_summary();\n}\n' > "$D/fx/good_auto_main.tcyr"
 printf 'include "lib/assert.cyr"\nassert(1, "x");\nif (0) {\n    sys_exit(0);\n}\nvar r = assert_summary();\nif (1) {\n    sys_exit(0);\n}\nsyscall(60, r);\n' > "$D/fx/good_child_exit.tcyr"
 lint "$D"/fx/*.tcyr > "$D/fx.out" || _fail "axis 2: the lint failed to run on the fixtures"
@@ -103,6 +106,7 @@ _want bad_twice A
 _want bad_twice_var A
 _want bad_exit0 B
 _want bad_sysexit0 B
+_want bad_group0 B
 if grep '/good_' "$D/fx.out" > "$D/fx.good"; then
     _fail "axis 2: a correct epilogue was refused:"; sed 's/^/      /' "$D/fx.good"
 fi
@@ -138,5 +142,5 @@ if [ "$NFAIL" -gt 0 ]; then
     echo "FAIL: $NAME: $NFAIL problem(s)"
     exit 1
 fi
-echo "PASS: $NAME ($NF .tcyr, floor $FL; 4 bad shapes refused, 6 good accepted, 2 mutants proven, 2 live shapes confirmed dangerous)"
+echo "PASS: $NAME ($NF .tcyr, floor $FL; 5 bad shapes refused, 7 good accepted, 2 mutants proven, 2 live shapes confirmed dangerous)"
 exit 0
