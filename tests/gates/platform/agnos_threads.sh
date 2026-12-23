@@ -20,7 +20,7 @@
 #   3  the same binaries on a kernel without: green, no thread made
 #   4  what only agnos has: the machine's slot table running out, the detached exit that unmaps its own
 #      stack, the overrun words, a thread_create nobody primed (a raw thread's slots), a forked child
-#      that got its dead grandparent's pid back
+#      that got its dead grandparent's pid back, and one forked while the lists' lock was held
 #
 # mutant: never_asks lib/syscalls_x86_64_agnos.cyr _agnos_threads "        if (sys_thread_self(THS_TID, 0) >= 0) { v = 1; }" => "" -> "threads made"
 # mutant: rsp_at_top lib/thread_agnos.cyr _thr_start "    store64(&d + 8, slots - 8);" => "    store64(&d + 8, slots);" -> "contract"
@@ -30,6 +30,8 @@
 # mutant: refused_slot_kept lib/thread_agnos.cyr _thr_start "        store64(r, 0);\n        store64(r + _THR_STATE" => "        store64(r, 1);\n        store64(r + _THR_STATE" -> "a refused thread_create costs no stack"
 # mutant: shared_slots lib/thread_agnos.cyr _thr_start "    store64(&d + 24, slots);" => "    store64(&d + 24, &_tlocal_agnos);" -> "threads"
 # mutant: fork_unmarked lib/syscalls_x86_64_agnos.cyr sys_fork "if (pid == 0) { _agnos_forks = _agnos_forks + 1; }" => "" -> "a forked child with a pid the lists know"
+# mutant: fork_exit_locks lib/thread_agnos.cyr _thr_entry "== _THR_DETACHED && _thr_pid == _thr_me()) {" => "== _THR_DETACHED) {" -> "a forked child leaves a detached body"
+# mutant: fork_join_locks lib/thread_agnos.cyr thread_join "    if (_thr_pid != _thr_me()) { return 0; }\n" => "" -> "a forked child joins a thread that had ended"
 # mutant: futex_no_wake lib/sync.cyr mutex_unlock "        sys_futex(m, FUTEX_WAKE, 1, 0);" => "        sys_sched_yield();" -> "threads"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -251,6 +253,46 @@ SRC
 agnos again "$T/again.cyr"
 run again 48
 check "a forked child with a pid the lists know starts afresh (124 = its first thread_create hung)" 7 "$rc"
+# A fork copies one thread, and the lock as whoever else was in thread_create or thread_join held it. On agnos
+# 1.58.2, 4 CPUs, two threads creating and joining beside the forks: 20 of 41 such children never ended.
+{ cat "$T/prelude"; cat <<'SRC'; } > "$T/kidend.cyr"
+var pid = 0;
+fn forks(a): i64 {
+    while (atomic_load(&go) == 0) { sleep_ms(1); }
+    var p = sys_fork();
+    if (p == 0) { return 0; }
+    atomic_store(&pid, p);
+    return 0;
+}
+must(thread_create_detached(&forks, 0) == 1, 1);
+mutex_lock(&_thr_mtx);
+atomic_store(&go, 1);
+while (atomic_load(&pid) == 0) { sleep_ms(1); }
+mutex_unlock(&_thr_mtx);
+var s = sys_waitpid(pid);
+while (s == 0 - 2) { sleep_ms(10); s = sys_waitpid(pid); }
+sys_exit(WEXITSTATUS(s));
+SRC
+agnos kidend "$T/kidend.cyr"
+run kidend 48
+check "a forked child leaves a detached body, the lists' lock held at the fork (124 = it hung)" 0 "$rc"
+{ cat "$T/prelude"; cat <<'SRC'; } > "$T/kidjoin.cyr"
+var h = thread_create(&quick, 0);
+while (thread_is_done(h) == 0) { sleep_ms(1); }
+mutex_lock(&_thr_mtx);
+var p = sys_fork();
+if (p == 0) {
+    thread_join(h);
+    must(thread_join(thread_create(&quick, 0)) == 0 && n == 2, 3);
+    sys_exit(7);
+}
+var s = sys_waitpid(p);
+while (s == 0 - 2) { sleep_ms(10); s = sys_waitpid(p); }
+sys_exit(WEXITSTATUS(s));
+SRC
+agnos kidjoin "$T/kidjoin.cyr"
+run kidjoin 48
+check "a forked child joins a thread that had ended, that lock held, and starts one (124 = it hung)" 7 "$rc"
 
 echo ""
 if [ "$fails" = 0 ]; then

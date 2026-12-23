@@ -142,6 +142,13 @@ var _thr_pid = 0;                     # the process the lists below belong to: _
 var _thr_list = 0;
 var _thr_units = 0;
 
+# This process, as `_thr_pid` holds it. ⛔ `_thr_mtx` and the lists belong to the process that _thr_pid names. A
+# child of fork#96 copies them as they stood, held if another thread was in here, and whoever held the lock is
+# not in the child: a mutex_lock there never returns. So each of the three that take it asks this first:
+# _thr_start then starts afresh, and _thr_entry and thread_join leave it alone, for in the child there is
+# nothing to give back. CHANGELOG [6.8.1]
+fn _thr_me(): i64 { return (_agnos_forks << 32) | sys_getpid(); }
+
 # Under the lock: take back the stack of every thread that has ended, free the record of each that nobody
 # will join, and unmap every empty unit but one. `mine` is the calling thread's own unit when it is about
 # to unmap that itself, else 0. Returns how many other empty units stay mapped, 0 or 1.
@@ -252,7 +259,7 @@ fn _thr_entry(r): i64 {
         _tlocal_say("thread: a thread's stack overran its THREAD_STACK_SIZE bytes; the program's memory is damaged\n");
         sys_exit(70);
     }
-    if (load64(r + _THR_STATE) == _THR_DETACHED) {
+    if (load64(r + _THR_STATE) == _THR_DETACHED && _thr_pid == _thr_me()) {
         # Nobody comes after a detached thread, so it looks for ended ones itself. When its unit holds no
         # other stack, and another empty one is mapped already, it takes the unit with it.
         mutex_lock(&_thr_mtx);
@@ -279,7 +286,7 @@ fn _thr_start(fp, arg, state): i64 {
     # A child of fork#96 has copies of its parent's records, but not the threads, and maybe the lock as
     # some other thread held it. Its first thread_create runs while it still has one thread: start afresh.
     # The copied stacks stay mapped; the child may be running on one.
-    var me = (_agnos_forks << 32) | sys_getpid();
+    var me = _thr_me();
     if (_thr_pid != me) {
         _thr_list = 0;
         _thr_units = 0;
@@ -357,6 +364,8 @@ fn thread_join(t): i64 {
         sys_futex(t, FUTEX_WAIT, tid, 0 - 1);
         tid = load32(t);
     }
+    # In a forked child the handle, the lists and the lock are copies of its parent's (_thr_me).
+    if (_thr_pid != _thr_me()) { return 0; }
     mutex_lock(&_thr_mtx);
     store64(t + _THR_STATE, _THR_DETACHED);
     _thr_reap(0);
