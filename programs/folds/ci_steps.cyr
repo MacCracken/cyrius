@@ -4,15 +4,15 @@
 #
 # The workflows: <copy>/.github/workflows/*.yml and *.yaml, in name order (hidden files skipped),
 # read by indentation — no YAML library: a job is a key under `jobs:`, a step a `- ` item under a
-# job's `steps:`, and a step's `name:`, `uses:`, `shell:`, `continue-on-error:`, `env:`,
-# `working-directory:` and `run:` are read, with the job's and the workflow's `env:` and
-# `defaults.run` (`shell`, `working-directory`). The values are read as YAML reads them (6.7.17;
-# run-ci.py kept a quoted value's quotes and a plain one's ` #comment`, ran a dash-form `|-`
-# header as the script's first line, read `>` as `|`, and ignored env: and working-directory):
-# a quoted scalar's quotes and escapes, a plain one's trailing comment, and a block scalar (`|` or
-# `>`, a chomping indicator, an indentation digit, a header comment) folded or kept by YAML's
-# rules with its indentation found from its first line. A nested mapping under a step (`with:`)
-# stays its own. `if:` is NOT evaluated: every step runs.
+# job's `steps:`, and a step's `name:`, `id:`, `uses:`, `shell:`, `continue-on-error:`, `env:`,
+# `working-directory:` and `run:` are read, with the job's `outputs:`, and the job's and the
+# workflow's `env:` and `defaults.run` (`shell`, `working-directory`). The values are read as YAML
+# reads them (6.7.17; run-ci.py kept a quoted value's quotes and a plain one's ` #comment`, ran a
+# dash-form `|-` header as the script's first line, read `>` as `|`, and ignored env: and
+# working-directory): a quoted scalar's quotes and escapes, a plain one's trailing comment, and a
+# block scalar (`|` or `>`, a chomping indicator, an indentation digit, a header comment) folded or
+# kept by YAML's rules with its indentation found from its first line. A nested mapping under a step
+# (`with:`) stays its own. `if:` is NOT evaluated: every step runs.
 #
 # Shell selection follows GitHub on ubuntu: a step's own `shell:`, else the job's
 # `defaults.run.shell`, else the workflow's; `bash` means `bash --noprofile --norc -eo pipefail`,
@@ -33,14 +33,16 @@
 # shells and nothing run. ci_run answers 1 when any gating step failed, else 0; ci_absent and
 # ci_absent_n say which programs were missing, and how many steps that skipped.
 #
-# The environment each step gets is `env` (the caller's) with GITHUB_ENV / GITHUB_PATH /
-# GITHUB_OUTPUT / GITHUB_STEP_SUMMARY defaulted into it, then the workflow's, the job's and the
-# step's `env:` (each over the one before), then RUNNER_TEMP, GITHUB_WORKSPACE (the copy) and
-# GITHUB_JOB; it runs in the copy, or in its working-directory (the step's, else the job's default,
-# else the workflow's). In those values, the script and the working-directory `${{ }}` is rendered:
-# github.workspace, github.event.repository.name (REPO_NAME, default the copy's name), github.job,
-# runner.temp and env.<name>; any other expression renders empty
-# (programs/folds/ci_context.cyr). Read from `env`: REPO_NAME, RUNNER_TEMP (default
+# The environment each step gets is `env` (the caller's), then the workflow's `env:`, the job's, what
+# the job's earlier steps wrote to $GITHUB_ENV and the step's `env:` (each over the one before), then
+# RUNNER_TEMP, GITHUB_WORKSPACE (the copy), GITHUB_JOB and the step's own GITHUB_ENV / GITHUB_PATH /
+# GITHUB_OUTPUT / GITHUB_STEP_SUMMARY files under RUNNER_TEMP, with the directories earlier steps
+# wrote to $GITHUB_PATH in front of PATH (until 6.8.1 nothing read those files); it runs in the copy,
+# or in its working-directory (the step's, else the job's default, else the workflow's). In those
+# values, the script and the working-directory `${{ }}` is rendered: github.workspace,
+# github.event.repository.name (REPO_NAME, default the copy's name), github.job, runner.temp,
+# env.<name>, steps.<id>.outputs.<name> and needs.<job>.outputs.<name>; any other expression renders
+# empty (programs/folds/ci_context.cyr). Read from `env`: REPO_NAME, RUNNER_TEMP (default
 # <copy>/../runner_tmp), CI_TIMEOUT (each step's seconds, default 1500; the step alone is killed
 # at it), CI_JOB (run only that job), CI_VERBOSE (set: the last 40 output lines of each failing
 # step).
@@ -129,7 +131,7 @@ fn _ci_match(l, out): i64 {
 }
 
 # A step: [name, run (vec of the script's lines), shell (0 or Str), uses, coe, env (vec of
-# [name, value]), working-directory (0 or Str)]
+# [name, value]), working-directory (0 or Str), id (0 or Str)]
 fn _ci_step_new(name, uses): i64 {
     var st = vec_new();
     vec_push(st, name);
@@ -139,9 +141,11 @@ fn _ci_step_new(name, uses): i64 {
     vec_push(st, 0);
     vec_push(st, vec_new());
     vec_push(st, 0);
+    vec_push(st, 0);
     return st;
 }
-# A job: [name, shell (0 or Str), steps (vec), env (vec of [name, value]), working-directory]
+# A job: [name, shell (0 or Str), steps (vec), env (vec of [name, value]), working-directory,
+# outputs (vec of [name, value])]
 fn _ci_job_new(name): i64 {
     var j = vec_new();
     vec_push(j, name);
@@ -149,6 +153,7 @@ fn _ci_job_new(name): i64 {
     vec_push(j, vec_new());
     vec_push(j, vec_new());
     vec_push(j, 0);
+    vec_push(j, vec_new());
     return j;
 }
 
@@ -442,12 +447,17 @@ fn _ci_parse(pathc): i64 {
             vec_push(ctx, _ci_pair(ind, "job"));
             continue;
         }
-        if (_ci_keys_are(ctx, "jobs", "job", 0, 0) == 1 && dash == 0 && hc_eqc(key, "env") == 1) {
-            if (_ci_flow_env(val, vec_get(job, 3)) == 0) {
-                env_to = vec_get(job, 3);
-                vec_push(ctx, _ci_pair(ind, "env"));
+        if (_ci_keys_are(ctx, "jobs", "job", 0, 0) == 1 && dash == 0) {
+            var jmap = 0 - 1;   # a mapping of names to values: the job's env: or its outputs:
+            if (hc_eqc(key, "env") == 1) { jmap = 3; }
+            if (hc_eqc(key, "outputs") == 1) { jmap = 5; }
+            if (jmap >= 0) {
+                if (_ci_flow_env(val, vec_get(job, jmap)) == 0) {
+                    env_to = vec_get(job, jmap);
+                    vec_push(ctx, _ci_pair(ind, "env"));
+                }
+                continue;
             }
-            continue;
         }
         if (_ci_keys_are(ctx, "defaults", "run", 0, 0) == 1) {
             if (hc_eqc(key, "shell") == 1) { _ci_wf_shell = _ci_scalar(val); continue; }
@@ -471,6 +481,7 @@ fn _ci_parse(pathc): i64 {
         if (in_step == 1) {
             if (hc_eqc(key, "name") == 1) { vec_set(step, 0, _ci_scalar(val)); }
             elif (hc_eqc(key, "uses") == 1) { vec_set(step, 3, 1); }
+            elif (hc_eqc(key, "id") == 1) { vec_set(step, 7, _ci_scalar(val)); }
             elif (hc_eqc(key, "shell") == 1) { vec_set(step, 2, _ci_scalar(val)); }
             elif (hc_eqc(key, "working-directory") == 1) { vec_set(step, 6, _ci_scalar(val)); }
             elif (hc_eqc(key, "continue-on-error") == 1) {
@@ -530,22 +541,31 @@ fn _ci_env_render(cx: *CiCtx, pairs): i64 {
     return 0;
 }
 
-# The environment step `st` of `job` gets: the caller's `env`, then the workflow's, the job's and the
-# step's `env:` (each over the one before), then the names GitHub sets itself, which no `env:`
-# overrides. cx.env is left holding the `env` context the step's `${{ env.X }}` reads.
-fn _ci_step_env(cx: *CiCtx, env, job, st): i64 {
+# Start the env context of `job` afresh: the workflow's `env:`, the job's, then what its steps set
+# through $GITHUB_ENV (each over the one before).
+fn _ci_job_env(cx: *CiCtx, job): i64 {
     cx.env = vec_new();
     cx.lost = vec_new();
     _ci_env_render(cx, _ci_wf_env);
     _ci_env_render(cx, vec_get(job, 3));
+    var i = 0;
+    while (i < vec_len(cx.set)) {
+        _ci_env_put(cx.env, vec_get(vec_get(cx.set, i), 0), vec_get(vec_get(cx.set, i), 1));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The environment step `st` of `job` gets: the caller's `env`, then _ci_job_env's, then the step's
+# `env:`, then the names GitHub sets itself, which none of those overrides, and in front of PATH what
+# the job's steps added through $GITHUB_PATH, the newest first. cx.env is left holding the `env`
+# context the step's `${{ env.X }}` reads.
+fn _ci_step_env(cx: *CiCtx, env, job, st): i64 {
+    _ci_job_env(cx, job);
     _ci_env_render(cx, vec_get(st, 5));
     var senv = vec_new();
     var i = 0;
     while (i < vec_len(env)) { vec_push(senv, vec_get(env, i)); i = i + 1; }
-    hc_env_default(senv, "GITHUB_ENV", hc_joinc(cx.temp, "github_env"));
-    hc_env_default(senv, "GITHUB_PATH", hc_joinc(cx.temp, "github_path"));
-    hc_env_default(senv, "GITHUB_OUTPUT", hc_joinc(cx.temp, "github_output"));
-    hc_env_default(senv, "GITHUB_STEP_SUMMARY", hc_joinc(cx.temp, "github_summary"));
     i = 0;
     while (i < vec_len(cx.env)) {
         var p = vec_get(cx.env, i);
@@ -555,6 +575,17 @@ fn _ci_step_env(cx: *CiCtx, env, job, st): i64 {
     hc_env_set(senv, "RUNNER_TEMP", cx.temp);
     hc_env_set(senv, "GITHUB_WORKSPACE", cx.repo);
     hc_env_set(senv, "GITHUB_JOB", cx.job);
+    hc_env_set(senv, "GITHUB_ENV", hc_joinc(cx.temp, "github_env"));
+    hc_env_set(senv, "GITHUB_PATH", hc_joinc(cx.temp, "github_path"));
+    hc_env_set(senv, "GITHUB_OUTPUT", hc_joinc(cx.temp, "github_output"));
+    hc_env_set(senv, "GITHUB_STEP_SUMMARY", hc_joinc(cx.temp, "github_summary"));
+    i = 0;
+    while (i < vec_len(cx.paths)) {
+        var was = hc_env_get(senv, "PATH");
+        if (was == 0) { was = hc_s(""); }
+        hc_env_set(senv, "PATH", hc_cat3(vec_get(cx.paths, i), hc_s(":"), was));
+        i = i + 1;
+    }
     return senv;
 }
 
@@ -643,7 +674,8 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
     var fails = 0;
     ci_absent = vec_new();
     ci_absent_n = 0;
-    var cx = CiCtx { repo: repo, repo_name: repo_name, temp: rt, job: 0, env: 0, lost: 0 };
+    var cx = CiCtx { repo: repo, repo_name: repo_name, temp: rt, job: 0, env: 0, set: 0, paths: 0, steps: 0,
+        needs: 0, lost: 0 };
     var wfs = vec_new();
     var a = hc_glob_names(".github/workflows", ".yml");
     var b = hc_glob_names(".github/workflows", ".yaml");
@@ -659,6 +691,7 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
         if (hc_has(base, "release") == 1 && incl_release == 0) { continue; }
         var jobs = _ci_parse(hc_cstr(hc_ccat(".github/workflows/", base)));
         var wf_shell = _ci_wf_shell;
+        cx.needs = vec_new();
         var j = 0;
         while (j < vec_len(jobs)) {
             var job = vec_get(jobs, j);
@@ -666,6 +699,9 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
             var jobn = vec_get(job, 0);
             if (ci_job != 0) { if (hc_eq(jobn, ci_job) == 0) { continue; } }
             cx.job = jobn;
+            cx.set = vec_new();
+            cx.paths = vec_new();
+            cx.steps = vec_new();
             var skipped = vec_new();
             var steps = vec_get(job, 2);
             var k = 0;
@@ -714,8 +750,10 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                 vec_push(argv, CI_SH0);
                 var dir = _ci_step_dir(&cx, job, st);
                 hc_env_set(senv, "PWD", dir);
+                ci_files_clear(&cx);
                 var so = hc_capture_full(argv, senv, hc_cstr(dir), 0, 2, tmo * 1000);
                 var rc = hc_last_rc;
+                var refused = ci_files_take(&cx, vec_get(st, 7));
                 var out = hc_s("");
                 var tail = hc_s("");
                 var timed = 0;
@@ -733,6 +771,8 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                 }
                 var ok = 0;
                 if (timed == 0 && rc == 0) { ok = 1; }
+                if (ok == 1 && refused != 0) { ok = 0; tail = refused; }
+                if (ok == 1) { ci_step_passed(&cx, vec_get(st, 7)); }
                 var lsb = hc_sb();
                 if (ok == 0 && _ci_sudo_refused(out) == 1) {
                     _ci_head(lsb, "SKIP", base, jobn, shk, name);
@@ -797,6 +837,8 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                     _ci_put(out_fd, hc_sbend(vb));
                 }
             }
+            _ci_job_env(&cx, job);
+            ci_job_ended(&cx, vec_get(job, 5));
         }
     }
     if (fails > 0) { return 1; }

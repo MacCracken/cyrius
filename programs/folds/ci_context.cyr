@@ -1,6 +1,7 @@
 # programs/folds/ci_context.cyr — what a workflow step reads that is not in its script (the `${{ }}`
-# values), and why a step could not run on this box (a program it does not have, a skipped step it
-# needed). ci_steps.cyr's other half; not a program.
+# values, what the steps before it wrote to $GITHUB_ENV, $GITHUB_PATH and $GITHUB_OUTPUT), and why a
+# step could not run on this box (a program it does not have, a skipped step it needed).
+# ci_steps.cyr's other half; not a program.
 #
 # WHY. GitHub always sets some values, and until 6.8.1 the runner rendered every `${{ }}` but the
 # repository's name as nothing: a step that read `${{ github.workspace }}` failed here and passed
@@ -14,7 +15,11 @@ struct CiCtx {
     repo_name;   # github.event.repository.name
     temp;        # runner.temp
     job;         # the running job's id: github.job
-    env;         # the `env` context, a vec of [name, value]: the workflow's, the job's, the step's
+    env;         # the `env` context, a vec of [name, value]: the workflow's, the job's, `set`, the step's
+    set;         # what the job's steps set through $GITHUB_ENV, a vec of [name, value]
+    paths;       # what they added through $GITHUB_PATH, oldest first
+    steps;       # the job's steps with an `id:` that ran: a vec of [id, outputs, 1 when it passed]
+    needs;       # the workflow's jobs that ended: a vec of [id, outputs], an unknown output 0
     lost;        # the expressions ci_render had no value for (each once) since the caller emptied it
 }
 
@@ -109,8 +114,136 @@ fn _ci_value(cx: *CiCtx, e): i64 {
     if (hc_eqc(path, "github.event.repository.name") == 1) { return cx.repo_name; }
     if (hc_eqc(path, "github.job") == 1) { return cx.job; }
     if (hc_eqc(path, "runner.temp") == 1) { return cx.temp; }
+    if (n != 4) { return 0; }
+    if (hc_eqc(_ci_lower(vec_get(p, 2)), "outputs") == 0) { return 0; }
+    var name = _ci_lower(vec_get(p, 3));
+    if (hc_eqc(c, "needs") == 1) {
+        var job = _ci_get(cx.needs, _ci_lower(vec_get(p, 1)));
+        if (job == 0) { return 0; }
+        return _ci_get(job, name);
+    }
+    if (hc_eqc(c, "steps") == 1) { return _ci_step_output(cx, _ci_lower(vec_get(p, 1)), name); }
     return 0;
 }
+
+# An output of a step of this job: what it wrote; empty when it passed and wrote none; 0 (not known)
+# when it did not run here, or did not pass.
+fn _ci_step_output(cx: *CiCtx, id, name): i64 {
+    var i = 0;
+    while (i < vec_len(cx.steps)) {
+        var s = vec_get(cx.steps, i);
+        i = i + 1;
+        if (hc_eq(vec_get(s, 0), id) == 0) { continue; }
+        var v = _ci_get(vec_get(s, 1), name);
+        if (v == 0 && vec_get(s, 2) == 1) { return hc_s(""); }
+        return v;
+    }
+    return 0;
+}
+
+# ── the file commands ($GITHUB_ENV, $GITHUB_PATH, $GITHUB_OUTPUT) ────────────────────────────
+
+# Give the next step empty files, as GitHub does each step.
+fn ci_files_clear(cx: *CiCtx): i64 {
+    hc_write_new(hc_cstr(hc_joinc(cx.temp, "github_env")), hc_s(""));
+    hc_write_new(hc_cstr(hc_joinc(cx.temp, "github_path")), hc_s(""));
+    hc_write_new(hc_cstr(hc_joinc(cx.temp, "github_output")), hc_s(""));
+    hc_write_new(hc_cstr(hc_joinc(cx.temp, "github_summary")), hc_s(""));
+    return 0;
+}
+
+# The lines of one of them, without the empty line after the last newline.
+fn _ci_file_lines(cx: *CiCtx, namec): i64 {
+    var t = hc_read_text(hc_cstr(hc_joinc(cx.temp, namec)));
+    if (t == 0) { return vec_new(); }
+    var v = hc_split(t, 10);
+    if (hc_n(vec_get(v, vec_len(v) - 1)) == 0) { vec_pop(v); }
+    return v;
+}
+
+# Read `NAME=value` lines and `NAME<<DELIMITER` … `DELIMITER` blocks into `pairs` (the names lowered
+# when `low`): 0, or what is wrong with them in GitHub's words. A line that is neither fails the step
+# there.
+fn _ci_read_pairs(lines, pairs, low): i64 {
+    var i = 0;
+    while (i < vec_len(lines)) {
+        var l = vec_get(lines, i);
+        i = i + 1;
+        if (hc_n(l) == 0) { continue; }
+        var eq = hc_findb(l, 61, 0);
+        var here = hc_findc(l, "<<", 0);
+        var cut = eq;
+        var v = 0;
+        if (here >= 0 && (eq < 0 || here < eq)) {
+            cut = here;
+            var delim = hc_sub(l, here + 2, hc_n(l));
+            if (hc_n(delim) == 0) { cut = 0; }
+            var body = vec_new();
+            while (i < vec_len(lines)) {
+                if (hc_eq(vec_get(lines, i), delim) == 1) { v = hc_join(body, "\n"); i = i + 1; break; }
+                vec_push(body, vec_get(lines, i));
+                i = i + 1;
+            }
+            if (v == 0 && cut > 0) {
+                return hc_catc(hc_ccat("Invalid value. Matching delimiter not found '", delim), "'");
+            }
+        } elif (eq >= 0) {
+            v = hc_sub(l, eq + 1, hc_n(l));
+        }
+        if (cut <= 0) { return hc_catc(hc_ccat("Invalid format '", l), "'"); }
+        var name = hc_sub(l, 0, cut);
+        if (low == 1) { name = _ci_lower(name); }
+        _ci_env_put(pairs, name, v);
+    }
+    return 0;
+}
+
+# Take what the step that just ended wrote: its variables and directories for the job's later steps,
+# its outputs under its `id` (0: none), marked as not passed. 0, or the message of a file GitHub refuses.
+fn ci_files_take(cx: *CiCtx, id): i64 {
+    var bad = _ci_read_pairs(_ci_file_lines(cx, "github_env"), cx.set, 0);
+    if (bad != 0) { return hc_ccat("Unable to process file command 'env' successfully. ", bad); }
+    var p = _ci_file_lines(cx, "github_path");
+    var i = 0;
+    while (i < vec_len(p)) {
+        if (hc_n(vec_get(p, i)) > 0) { vec_push(cx.paths, vec_get(p, i)); }
+        i = i + 1;
+    }
+    var outs = vec_new();
+    bad = _ci_read_pairs(_ci_file_lines(cx, "github_output"), outs, 1);
+    if (id != 0) {
+        var s = vec_new();
+        vec_push(s, _ci_lower(id));
+        vec_push(s, outs);
+        vec_push(s, 0);
+        vec_push(cx.steps, s);
+    }
+    if (bad != 0) { return hc_ccat("Unable to process file command 'output' successfully. ", bad); }
+    return 0;
+}
+
+# The step whose files were just taken passed: an output it did not write is empty, not unknown.
+fn ci_step_passed(cx: *CiCtx, id): i64 {
+    if (id != 0) { vec_set(vec_get(cx.steps, vec_len(cx.steps) - 1), 2, 1); }
+    return 0;
+}
+
+# The job ended: its `outputs:` (a vec of [name, value]) rendered for the jobs that need it.
+fn ci_job_ended(cx: *CiCtx, outputs): i64 {
+    var outs = vec_new();
+    var i = 0;
+    while (i < vec_len(outputs)) {
+        cx.lost = vec_new();
+        var v = ci_render(cx, vec_get(vec_get(outputs, i), 1));
+        if (vec_len(cx.lost) > 0) { v = 0; }
+        _ci_env_put(outs, _ci_lower(vec_get(vec_get(outputs, i), 0)), v);
+        i = i + 1;
+    }
+    _ci_env_put(cx.needs, _ci_lower(cx.job), outs);
+    return 0;
+}
+
+# ── rendering ────────────────────────────────────────────────────────────────────────────
 
 # Where the expression whose text starts at `i` ends (its `}}`), or -1. A `}}` inside a '…' literal
 # is text: `format('{{{0}}}', …)`.
@@ -306,15 +439,18 @@ fn _ci_env_sets(run): i64 {
     return hc_join(names, ", ");
 }
 
-# 1 when every variable of `sets` (_ci_env_sets' answer) is set in the step's environment: the
-# caller supplied what the step skipped by name would have.
-fn _ci_all_set(sets, senv): i64 {
+# 1 when every variable of `sets` (_ci_env_sets' answer) is there without the skipped step: set by
+# the caller's environment for one skipped by its name (`by_name`), written before it stopped for one
+# that ran in part.
+fn _ci_all_set(cx: *CiCtx, sets, senv, by_name): i64 {
     if (hc_eqc(sets, "variables") == 1) { return 0; }
     var v = hc_split(sets, 44);
     var i = 0;
     while (i < vec_len(v)) {
-        if (hc_env_get(senv, hc_cstr(hc_strip(vec_get(v, i)))) == 0) { return 0; }
+        var name = hc_strip(vec_get(v, i));
         i = i + 1;
+        if (_ci_get(cx.set, name) != 0) { continue; }
+        if (by_name == 0 || hc_env_get(senv, hc_cstr(name)) == 0) { return 0; }
     }
     return 1;
 }
@@ -330,7 +466,7 @@ fn ci_fail_notes(sb, cx: *CiCtx, skipped, senv, x): i64 {
         var s = vec_get(skipped, i);
         i = i + 1;
         var sets = _ci_env_sets(vec_get(s, 1));
-        if (sets != 0 && vec_get(s, 2) == 1) { if (_ci_all_set(sets, senv) == 1) { sets = 0; } }
+        if (sets != 0) { if (_ci_all_set(cx, sets, senv, vec_get(s, 2)) == 1) { sets = 0; } }
         var gives = 0;
         if (x != 0) { gives = _ci_provides(vec_get(s, 1), x); }
         if (sets == 0 && gives == 0) { continue; }

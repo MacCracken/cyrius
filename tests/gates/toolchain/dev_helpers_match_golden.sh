@@ -57,6 +57,9 @@
 #                      SKIP naming it, counted in the summary line; every other 127 stays a FAIL
 #   sibci skipped      (6.8.1) a skipped step that sets a variable through $GITHUB_ENV, or installs the
 #                      program a step did not find, is named in the job's later FAIL lines
+#   sibci files        (6.8.1) what a step writes to $GITHUB_ENV, $GITHUB_PATH and $GITHUB_OUTPUT reaches
+#                      the job's later steps and no other job's, outputs through `steps.` and `needs.`;
+#                      a line GitHub refuses fails the step
 #   cymlcheck          116 TOML cases in [[entries]] blocks (every tomllib error class, mutated
 #                      documents, nesting either side of Python's recursion limit), CR LF, the
 #                      `---` terminator, and the git-tracked content/**.cyml walk
@@ -130,6 +133,14 @@
 # mutant: absent_uncounted programs/folds/ci_steps.cyr ci_run "ci_absent_n = ci_absent_n + 1;" => "" -> "sibci absent: the summary"
 # mutant: sudo_setter_unnamed programs/folds/ci_steps.cyr ci_run "_ci_put(out_fd, hc_sbend(lsb));\n                    _ci_skip_note(skipped, name, run, 0);" => "_ci_put(out_fd, hc_sbend(lsb));" -> "sibci skipped: 'after the sudo step'"
 # mutant: supplied_still_named programs/folds/ci_context.cyr _ci_all_set "return 1;" => "return 0;" -> "sibci skipped: 'before the sudo step'"
+# mutant: env_file_unread programs/folds/ci_context.cyr ci_files_take "_ci_file_lines(cx, \"github_env\")" => "vec_new()" -> "sibci files: 'a variable'"
+# mutant: env_file_kept programs/folds/ci_context.cyr ci_files_clear "    hc_write_new(hc_cstr(hc_joinc(cx.temp, \"github_env\")), hc_s(\"\"));\n" => "" -> "sibci files: 'each step's own files'"
+# mutant: path_oldest_first programs/folds/ci_steps.cyr _ci_step_env "vec_get(cx.paths, i), hc_s" => "vec_get(cx.paths, vec_len(cx.paths) - 1 - i), hc_s" -> "sibci files: 'a directory'"
+# mutant: env_crosses_jobs programs/folds/ci_steps.cyr ci_run "            cx.set = vec_new();\n" => "            if (cx.set == 0) { cx.set = vec_new(); }\n" -> "sibci files: 'not in another job'"
+# mutant: refused_passes programs/folds/ci_steps.cyr ci_run "ok = 0; tail = refused;" => "" -> "sibci files: 'a refused line'"
+# mutant: needs_unknown programs/folds/ci_steps.cyr ci_run "            ci_job_ended(&cx, vec_get(job, 5));\n" => "" -> "sibci files: 'an output of another job'"
+# mutant: skipped_output_empty programs/folds/ci_context.cyr _ci_step_output "v == 0 && vec_get(s, 2) == 1" => "v == 0" -> "sibci files: 'an output of a skipped step'"
+# mutant: written_still_named programs/folds/ci_context.cyr _ci_all_set "if (_ci_get(cx.set, name) != 0) { continue; }" => "" -> "sibci files: 'what a skipped step did write'"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -907,6 +918,90 @@ _cirow "sibci skipped" "passing after it" "OK   fine"
 _cirow "sibci skipped" "after both, not gating" "FAIL NON-GATING (continue-on-error: true) — tail — after the skipped step $_sudo sets variables through \$GITHUB_ENV, and 'Setup the display', which sets ZZ_DISPLAY, ZZ_AUTH through \$GITHUB_ENV"
 _cirow "sibci skipped" "another job" "FAIL "
 _axis_end "sibci: a skipped step that sets a variable or installs the missing program is named in the job's later FAIL lines, and in no other"
+
+_axis_begin
+mkdir -p "$T/files_src/dot-github/workflows" "$T/files_src/one" "$T/files_src/two"
+printf '[package]\nname = "files"\ncyrius = "9.9.9"\n' > "$T/files_src/cyrius.cyml"
+for d in one two; do
+    printf '#!/bin/sh\necho from-%s\n' "$d" > "$T/files_src/$d/zz-which"
+    chmod +x "$T/files_src/$d/zz-which"
+done
+cat > "$T/files_src/dot-github/workflows/ci.yml" <<'YML'
+name: CI
+on: [push]
+env:
+  OVER: workflow
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    env:
+      OVER_JOB: job
+    outputs:
+      version: v${{ steps.pin.outputs.version }}
+      unknown: ${{ steps.nosuch.outputs.version }}
+    steps:
+      - name: Write them all
+        id: pin
+        run: |
+          [ -f "$GITHUB_ENV" ] && [ -f "$GITHUB_PATH" ] && [ -f "$GITHUB_OUTPUT" ] && [ -f "$GITHUB_STEP_SUMMARY" ]
+          echo "PLAIN=a=b c" >> "$GITHUB_ENV"
+          echo "OVER=file" >> "$GITHUB_ENV"
+          echo "OVER_JOB=file" >> "$GITHUB_ENV"
+          { echo "LINES<<EOF_1"; echo "x=1"; echo; echo "y"; echo "EOF_1"; echo "LAST=z"; } >> "$GITHUB_ENV"
+          echo "$PWD/one" >> "$GITHUB_PATH"
+          echo "$PWD/two" >> "$GITHUB_PATH"
+          echo "version=1.2" >> "$GITHUB_OUTPUT"
+          [ -z "${PLAIN:-}" ]
+          echo ok
+      - name: a variable
+        run: '[ "$PLAIN|$LAST" = "a=b c|z" ] && [ "${{ env.PLAIN }}" = "$PLAIN" ] && echo ok'
+      - name: a block of lines
+        run: '[ "$LINES" = "$(printf "x=1\n\ny")" ] && echo ok'
+      - name: over the env of the job, under the step's
+        env:
+          PLAIN: step
+        run: '[ "$OVER|$OVER_JOB|$PLAIN" = "file|file|step" ] && echo ok'
+      - name: a directory
+        run: '[ "$(zz-which)" = from-two ] && echo ok'
+      - name: an output
+        run: '[ "${{ steps.pin.outputs.version }}|${{ steps.PIN.outputs.Version }}|${{ steps.pin.outputs.none }}" = "1.2|1.2|" ] && echo ok'
+      - name: each step's own files
+        run: '[ ! -s "$GITHUB_ENV" ] && [ ! -s "$GITHUB_PATH" ] && [ ! -s "$GITHUB_OUTPUT" ] && echo ok'
+      - name: a refused line
+        run: echo "no value" >> "$GITHUB_ENV"
+      - name: a block with no end
+        run: echo "A<<EOF" >> "$GITHUB_OUTPUT"
+      - name: Stopped halfway
+        id: half
+        run: |
+          echo "ZZ_EARLY=1" >> "$GITHUB_ENV"
+          echo "sudo: a password is required" >&2; exit 1
+      - name: what a skipped step did write
+        run: '[ "$ZZ_EARLY" = 1 ] && exit 1'
+      - name: an output of a skipped step
+        run: 'echo "[${{ steps.half.outputs.x }}]"; exit 1'
+  use:
+    needs: setup
+    steps:
+      - name: not in another job
+        run: '[ -z "${PLAIN:-}" ] && [ "$OVER" = workflow ] && ! command -v zz-which && echo ok'
+      - name: an output of another job
+        run: '[ "${{ needs.setup.outputs.version }}" = v1.2 ] && echo ok'
+      - name: an unknown output of another job
+        run: 'echo "[${{ needs.setup.outputs.unknown }}]"; exit 1'
+YML
+_mkfold files "$T/files_src"
+_cirun files
+for r in "Write them all" "a variable" "a block of lines" "over the env of the job, under the step's" "a directory" \
+    "an output" "each step's own files" "not in another job" "an output of another job"; do
+    _cirow "sibci files" "$r" "OK   ok"
+done
+_cirow "sibci files" "a refused line" "FAIL Unable to process file command 'env' successfully. Invalid format 'no value'"
+_cirow "sibci files" "a block with no end" "FAIL Unable to process file command 'output' successfully. Invalid value. Matching delimiter not found 'EOF'"
+_cirow "sibci files" "what a skipped step did write" "FAIL "
+_cirow "sibci files" "an output of a skipped step" "FAIL [] — rendered empty here: \${{ steps.half.outputs.x }}"
+_cirow "sibci files" "an unknown output of another job" "FAIL [] — rendered empty here: \${{ needs.setup.outputs.unknown }}"
+_axis_end "sibci: what a step writes to \$GITHUB_ENV, \$GITHUB_PATH and \$GITHUB_OUTPUT reaches the job's later steps, and its outputs the jobs after it; a line GitHub refuses fails the step"
 
 # ── run_ci's YAML (6.7.17's repair of what run-ci.py misread) ─────────────────────────────
 # Block scalar headers (`|-` / `|+` / `>` / `>-` / an indentation digit / a header comment) and

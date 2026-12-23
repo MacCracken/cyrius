@@ -83,13 +83,20 @@ status is 0 and the summary line is the verdict.
   6.7.17; run-ci.py misread each). `if:` is **not** evaluated: every step runs. `--list`'s
   `(N lines)` is a step's own script lines: run-ci.py also counted the blank line before the next
   key, so a block step on a real fold reads one lower than it did.
+- **What a step hands to the next ones** (6.8.1; until then it was written and never read): each step
+  gets empty `$GITHUB_ENV`, `$GITHUB_PATH` and `$GITHUB_OUTPUT` files, and what it wrote reaches the
+  job's later steps — the variables (`NAME=value` and `NAME<<EOF` blocks), the directories in front of
+  `PATH`, the outputs as `${{ steps.<id>.outputs.<name> }}` and, through the job's `outputs:`, as
+  `${{ needs.<job>.outputs.<name> }}` in the jobs after it. A line that is neither form fails the step,
+  as on GitHub.
 - **`${{ }}`** is rendered in the `env:` values, the scripts and `working-directory` (6.8.1; until then
   everything but the repository's name rendered empty): `github.workspace` is the copy,
   `github.event.repository.name` the fold, `github.job` the job's id, `runner.temp` the run's own
-  directory, `env.X` what the workflow's, job's and step's `env:` set. `GITHUB_WORKSPACE`,
-  `GITHUB_JOB` and `RUNNER_TEMP` say the same to every step. **Any other expression renders empty**
-  (`github.ref`, `matrix.*`, `secrets.*`, a function or an operator), which on GitHub it may not be:
-  a step that fails after reading one names it — `— rendered empty here: ${{ github.ref }}`.
+  directory, `env.X` what the workflow's, job's and step's `env:` and `$GITHUB_ENV` set.
+  `GITHUB_WORKSPACE`, `GITHUB_JOB` and `RUNNER_TEMP` say the same to every step. **Any other
+  expression renders empty** (`github.ref`, `matrix.*`, `secrets.*`, a function or an operator), which
+  on GitHub it may not be: a step that fails after reading one names it —
+  `— rendered empty here: ${{ github.ref }}`.
 - **Not isolated:** `/tmp`, network ports, background processes and the caller's other
   environment variables (an exported `CYRIUS_BOUNDS` / `CYRIUS_POISON` / `CYRIUS_COVERAGE`
   reaches every step's compile, which GitHub never sees). The caller's Rust homes are passed on
