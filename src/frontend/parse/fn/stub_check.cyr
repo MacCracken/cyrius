@@ -10,8 +10,10 @@
 # taken back. CHANGELOG [6.8.1]
 var _gk_w = 0;       # the sids of `$W` (0: not made yet) and `$X`, a second type parameter's ...
 var _gk_x = 0;
-var _gk_v = 0;       # ... and of `$V`
-var _gk_wn = 0;      # the name `$W`
+var _gk_v = 0;       # ... of `$V`, and of `$U`
+var _gk_u = 0;
+var _gk_wn = 0;      # the name `$W`, and `$U`, no type at all
+var _gk_unn = 0;
 var _gk_rs = 0;      # a parse's error records: (source token, unit, text, its length) quadruples (`_gk_take`)
 var _gk_dn = 0;      # the source tokens reported already
 var _gk_out = 0;     # the errors said, all bodies
@@ -19,6 +21,10 @@ var _gk_out = 0;     # the errors said, all bodies
 fn _gk_wnm(S): i64 {
     if (_gk_w == 0) { _gk_mk(S); }
     return _gk_wn;
+}
+fn _gk_unm(S): i64 {
+    _gk_wnm(S);
+    return _gk_unn;
 }
 fn _gk_name2(S, c): i64 {
     NPOS_GUARD(S, 8);
@@ -46,6 +52,8 @@ fn _gk_mk(S): i64 {
     _gk_w = _gk_mk1(S, _gk_wn, 3);
     _gk_x = _gk_mk1(S, _gk_name2(S, 88), 3);
     _gk_v = _gk_mk1(S, _gk_name2(S, 86), 1);
+    _gk_unn = _gk_name2(S, 85);
+    _gk_u = _gk_mk1(S, _gk_unn, 3);
     return 0;
 }
 fn _gk_mk1(S, nm, n): i64 {
@@ -207,8 +215,8 @@ fn _gk_rec_at(v, k): i64 {
 
 # ── the parse ─────────────────────────────────────────────────────────────────────────────────────────────────────
 # Copy `b` appended to the token stream (never at a place an earlier copy had: a report is said once per token), then
-# parsed as `base`'s instance at type `c`. 0 = no room.
-fn _gk_parse(S, base, b, c): i64 {
+# parsed as `base`'s instance at type `c` (`c1`: its second parameter's). 0 = no room.
+fn _gk_parse(S, base, b, c, c1): i64 {
     var c0 = GTCNT(S);
     var n = _gk_len(b);
     var i = 0;
@@ -232,8 +240,7 @@ fn _gk_parse(S, base, b, c): i64 {
     }
     STCNT(S, c0 + m + 1);
     _tn_grow(c0 + m + 1);
-    var c1 = 0;
-    if (_gk_tp1 >= 0) { c1 = c; if (c == _gk_w) { c1 = _gk_x; } }
+    if (_gk_tp1 < 0) { c1 = 0; }
     var st = _fnst_save(S);
     _gk_mn = _mint_generic_name(S, L64(_fnt_names + base * 8), c, c1);
     S64(S + 0x19E000, 0);
@@ -275,7 +282,7 @@ fn _gk_check(S, r): i64 {
     _gk_cfn = TOKVAL(S, ft + 1);
     if (fi >= 0) { _gk_cfn = _fsn_keep(S, _fn_src_name(S, fi, L64(_fnt_names + fi * 8))); }
     else { fi = _unp_fn(S); }
-    if (_gk_parse(S, fi, b, _gk_w) == 0) { return 0; }
+    if (_gk_parse(S, fi, b, _gk_w, _gk_x) == 0) { return 0; }
     _gk_ran = 1;
     var v = _gk_rs;
     var w = 0;
@@ -285,10 +292,44 @@ fn _gk_check(S, r): i64 {
             var c = 0 - 8;
             if (w == 1) { c = 0 - 9; }
             if (w == 2) { c = _gk_v; }
-            if (_gk_parse(S, fi, b, c) == 1) { v = _gk_both(v, _gk_rs); }
+            if (_gk_parse(S, fi, b, c, c) == 1) { v = _gk_both(v, _gk_rs); }
             w = w + 1;
         }
     }
+    _gk_rs = v;
+    if (_gk_cu == 1) { _gk_cand(S, fi, b); }
+    return 0;
+}
+# `b = GB;` of a `b: Bx<T>` and a `GB: Bx<P3>` is wrong at every T but P3: with a carrier in the copy, an error left is
+# one at each type the program's generic structs are used at too.
+fn _gk_cand(S, fi, b): i64 {
+    var n = GSTC(S);
+    var c = 1;
+    var tr = vec_new();   # the pairs parsed at
+    while (c <= n && vec_len(_gk_rs) > 0) {
+        if (_sinst_base(c) > 0) {
+            var a0 = L64(_sinst + (c - 1) * 24 + 8);
+            var a1 = L64(_sinst + (c - 1) * 24 + 16);
+            if (a1 == 0) { a1 = a0; }
+            _gk_cand1(S, fi, b, a0, a1, tr);
+            if (_gk_tp1 >= 0 && a0 != a1) { _gk_cand1(S, fi, b, a1, a0, tr); }
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+fn _gk_cand1(S, fi, b, a0, a1, tr): i64 {
+    if (_gk_tp1 < 0) { a1 = a0; }
+    if (a0 == 0 || _gk_witness(a0) == 1 || _gk_witness(a1) == 1) { return 0; }
+    var i = 0;
+    while (i < vec_len(tr)) {
+        if (vec_get(tr, i) == a0 && vec_get(tr, i + 1) == a1) { return 0; }
+        i = i + 2;
+    }
+    vec_push(tr, a0);
+    vec_push(tr, a1);
+    var v = _gk_rs;
+    if (_gk_parse(S, fi, b, a0, a1) == 1) { v = _gk_both(v, _gk_rs); }
     _gk_rs = v;
     return 0;
 }
@@ -504,18 +545,62 @@ fn _gk_arg(S, st): i64 {
     store64(st, load64(st) + 1);
     return 1;
 }
+# The element at the cursor is a value of T (1, `$`) or a field's whose type follows T (2, `$W`): a struct literal's field
+# takes it whole, whatever the field is.
+fn _gk_elt(S): i64 {
+    if (_gk_on == 0) { return 0; }
+    if (PEEKT(S) != 2) { return 0; }
+    if (PEEKV(S) == _gk_nm(S, 0)) { return 1; }
+    if (PEEKV(S) == _gk_wn) { return 2; }
+    return 0;
+}
+# ... stepped, with its `,`.
+fn _gk_elt_take(S): i64 {
+    STI(S, GTI(S) + 1);
+    _slit_sep(S);
+    return 0;
+}
 # 1 = type `c` is the check's own, whose bounds hold.
 fn _gk_witness(c): i64 {
     if (c <= 0) { return 0; }
-    if (c == _gk_w || c == _gk_x || c == _gk_v) { return 1; }
+    if (c == _gk_w || c == _gk_x || c == _gk_v || c == _gk_u) { return 1; }
     return 0;
 }
-# 1 = an instance's name spells one of them (`f$$W`): `$$` is in no other.
+# The `fn` token generic `fi`'s instance named `mn` is parsed from, `ft` when no type of the check's is in it. At one that
+# is, it has its head and an empty body, whose errors are none's: a copy after the token stream (-1: no room). At `$U`
+# there is no instance (-1), and the call's value has no type to judge.
+fn _gk_sig(S, fi, ft, mn): i64 {
+    var w = _gk_wmang(S, mn);
+    if (w == 0) { return ft; }
+    if (w == 2) { return 0 - 1; }
+    var a = _call_close(S, _gen_def_open(S, fi)) + 1;
+    while (TOKTYP(S, a) != 13 && TOKTYP(S, a) != 12) { a = a + 1; }
+    var c0 = GTCNT(S);
+    var n = a - ft;
+    if (c0 + n + 3 >= 4194304) { return 0 - 1; }
+    var i = 0;
+    while (i < n + 3) {
+        var k = ft + i;
+        if (i > n) { k = a; }
+        var t = TOKTYP(S, k);
+        if (i == n + 1) { t = 14; }
+        if (i == n + 2) { t = 12; }
+        S64(S + 0x8C00000 + (c0 + i) * 8, t);
+        S64(S + 0xAC00000 + (c0 + i) * 8, TOKVAL(S, k));
+        S64(S + 0xCC00000 + (c0 + i) * 8, L64(S + 0xCC00000 + k * 8));
+        i = i + 1;
+    }
+    STCNT(S, c0 + n + 3);
+    _tn_grow(c0 + n + 3);
+    return c0;
+}
+# 1 = an instance's name spells one of them (`f$$W`: `$$` is in no other), 2 = it spells `$U`: a type that is not known.
 fn _gk_wmang(S, n): i64 {
     var p = S + 0xEC00000 + n;
+    var r = 0;
     while (load8(p) != 0) {
-        if (load8(p) == 36) { if (load8(p + 1) == 36) { return 1; } }
+        if (load8(p) == 36) { if (load8(p + 1) == 36) { r = 1; if (load8(p + 2) == 85) { return 2; } } }
         p = p + 1;
     }
-    return 0;
+    return r;
 }

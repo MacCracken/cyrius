@@ -23,17 +23,19 @@ var _gk_pre = 0;     # what goes in front of the statement being written
 var _gk_bad = 0;     # 1: the statement being read is malformed (the syntax read reports it): only `_gk_pre` stays
 var _gk_nolit = 0;   # 1: a `{` after a name opens the statement's block, not a literal (`for v in n {`, `match n {`)
 var _gk_cl = 0;      # 1: inside a closure's body (its `return` is the closure's)
-var _gk_rd = 0;      # 1: the fn's declared return type names T; 2: it is a tuple one of whose elements does ...
-var _gk_rt = 0;      # ... the tuple's `(`
-var _gk_env = 0;     # the names in scope: (name, kind, a carrier's annotation token) triples
+var _gk_rd = 0;      # 1: the fn's declared return type names T; 2: in one of a tuple's elements; 3: it is a carrier
+var _gk_rt = 0;      # ... its first token
+var _gk_env = 0;     # the names in scope: (name, kind, the token of a carrier's annotation or a `: T`'s; -2 a const)
 var _gk_sid = 0;     # the statement being read, numbered from 1 ...
 var _gk_sm = 0;      # ... and the one each token of the body is in, from token `_gk_s0`
 var _gk_s0 = 0;
+var _gk_ft = 0;      # the fn's `fn`
 var _gk_cln = 0;     # those with no part of T, copied whole
 var _gk_mal = 0;     # ... and those of its malformed ones: the syntax read says what is wrong with them
 var _gk_uid = 0;     # the statements written so far (`_gk_unit`)
 var _gk_nms = 0;     # the names `$`, `$1`, `$2` .. (offsets), made at the first use of each
 var _gk_nh = 0;      # those this body has used
+var _gk_cu = 0;      # 1: a carrier stands in it as the source has it (`_gk_cand`)
 
 # A buffer of tokens: (words, tokens, room), 24 bytes a token — its type, its value, the source token it stands at (the
 # low 32 bits) and the statement of the copy it is in (`_gk_unit`; 0: not given yet).
@@ -226,6 +228,15 @@ fn _gk_cfld(S, a, fnoff): i64 {
     _gk_ca = a;
     return 3;
 }
+# The value of kind k copied from entry n0 of b, in a place that takes a struct: a carrier (`b`) stands as the source has
+# it, its type known but for T (its kind there is 0); one whose own arguments are not known (`mkb(x.a)`, `_gk_uk`) is T's.
+var _gk_uk = 0;
+fn _gk_c0k(S, b, n0, k): i64 {
+    if (k != 3) { return k; }
+    if (_gk_uk == 1) { return _gk_c2(S, b, n0, k); }
+    _gk_cu = 1;
+    return 0;
+}
 
 # ── what stands in for a value ────────────────────────────────────────────────────────────────────────────────────
 # Tokens [s, e) of `d`, an expression with no part of T, checked in front of the statement: `var $n = ..;`, or as a
@@ -359,6 +370,7 @@ fn _gk_list(S, d, v, cl): i64 {
             var s = _gk_len(d);
             var k = _gk_exprc(S, d);
             if (_gk_bad == 1) { _gk_cut(d, s); k = 2; }
+            if (_gk_uk == 1) { k = _gk_c0k(S, d, s, k); }
             vec_push(v, s);
             vec_push(v, _gk_len(d));
             vec_push(v, k);
@@ -367,30 +379,35 @@ fn _gk_list(S, d, v, cl): i64 {
             if (k != 0) { any = 1; }
             t = _gk_t(S, _gk_i);
             if (t == 31) { _gk_i = _gk_i + 1; }
-            elif (t != cl) { _gk_bad = 1; }
+            elif (t != cl && (cl != 14 || t == 11 || t == 29 || t == 5)) { _gk_bad = 1; }   # a literal's missing `,` is its parse's to refuse
         }
     }
     if (_gk_bad == 1) { _gk_hlist(S, d, v); }   # malformed: the elements before that are checked alone
     _gk_nolit = nl;
     return any;
 }
-# The list written again, `$` for an element of T; `op` its opening bracket.
+# The list written again, `$` for an element of T (`$W` for one whose field's type follows T, kind 4); `op` its opening
+# bracket.
 fn _gk_wlist(S, b, d, v, op, at): i64 {
     _gk_put(b, op, 0, at);
     at = at + 1;
     var i = 0;
     var n = vec_len(v);
     while (i < n) {
-        if (i > 0) { _gk_put(b, 31, 0, at); }
+        if (i > 0) { if (op != 13 || TOKTYP(S, at) == 31) { _gk_put(b, 31, 0, at); at = at + 1; } }
         var lb = vec_get(v, i + 3);
         if (lb != 0) {
             _gk_tok(S, b, lb);
             _gk_tok(S, b, lb + 1);
+            at = lb + 2;
         }
+        var fs = at + 1;   # past its first token, where a literal's is refused; an argument's last one
         at = vec_get(v, i + 4);
+        if (op != 13) { fs = at; }
         var k = vec_get(v, i + 2);
-        if (k == 3) { _gk_hoist(S, d, vec_get(v, i), vec_get(v, i + 1)); }
-        if (k != 0) { _gk_put(b, 2, _gk_nm(S, 0), at - 1); }
+        if (k == 3) { k = 0; _gk_cu = 1; }
+        if (k == 4) { _gk_put(b, 2, _gk_wnm(S), fs - 1); }
+        elif (k != 0) { _gk_put(b, 2, _gk_nm(S, 0), fs - 1); }
         else { _gk_app(b, d, vec_get(v, i), vec_get(v, i + 1)); }
         i = i + 5;
     }
@@ -436,30 +453,6 @@ fn _gk_ovl(S, fi, v): i64 {
     if (o > 0) { if (_OV_ARITY_OK(S, o - 1, vec_len(v) / 5) == 1) { return 1; } }
     return 0;
 }
-# A carrier given to a parameter of `fi` declared a scalar stands: no struct is one, whatever T is.
-fn _gk_cargs(S, fi, v): i64 {
-    if (GFDS(S, fi) == 0) { return 0; }
-    var q = _gen_def_open(S, fi) + 1;
-    var i = 0;
-    while (i < vec_len(v) && q > 0) {
-        if (TOKTYP(S, q) != 2) { return 0; }
-        if (vec_get(v, i + 2) == 3 && vec_get(v, i + 3) == 0) { if (TOKTYP(S, q + 1) == 49) {
-                if (_gk_scal(S, q + 2) == 1) { vec_set(v, i + 2, 0); }
-            } }
-        q = _pl_next(S, q);
-        if (TOKTYP(S, q) != 31) { return 0; }
-        q = q + 1;
-        i = i + 5;
-    }
-    return 0;
-}
-# 1 = the type annotation at token a is a scalar's name.
-fn _gk_scal(S, a): i64 {
-    if (TOKTYP(S, a) != 2) { return 0; }
-    if (_tn_scalar(L64(S + 0xEC00000 + TOKVAL(S, a))) == 0) { return 0; }
-    if (_noff_is(S, TOKVAL(S, a), "Vec", 3) == 1) { return 0; }
-    return 1;
-}
 # ... a struct carrier (`: Bx<U>`): its annotation, else -1.
 fn _gk_rcarr(S, op): i64 {
     var a = _call_close(S, op) + 2;
@@ -486,7 +479,6 @@ fn _gk_call(S, b, i, j, tc): i64 {
         if (fi >= 0) { if (_gk_ovl(S, fi, v) == 1) { fi = 0 - 1; } }
         if (fi < 0) { _gk_hlist(S, d, v); return 2; }
     }
-    if (any == 1) { _gk_cargs(S, fi, v); }
     var sb = 0 - 1;
     if (any == 1 && TOKTYP(S, j + 1) == 27) { if (vec_get(v, 2) != 0) { sb = _fnc_ptr_sib(S, noff); } }   # `v_add(&x, ..)`
     if (sb >= 0) { _gk_put(b, 2, L64(_fnt_names + sb * 8), i); } else { _gk_toks(S, b, i, j); }
@@ -494,16 +486,17 @@ fn _gk_call(S, b, i, j, tc): i64 {
     return 0;
 }
 # ... of generic fi (`sf` 1: a method, its receiver's copy from entry `_gk_qn` of b). Bound to T (an explicit argument
-# names it, or a `: U` parameter takes a value of it), it is called with its type arguments written — the witness for one
-# it inferred — and its `: U` arguments checked alone: its count and its other arguments are the same for every T. Its
-# value is T's when its return names a type parameter, a carrier when that is one's argument (`: Bx<U>`).
+# names it, or a `: U` parameter takes a value of it), it is called with its type arguments written (`_gk_inf`) and its
+# `: U` arguments checked alone: its count and its other arguments are the same for every T. Its value is T's when its
+# return names a type parameter, a carrier when that is one's argument (`: Bx<U>`).
 var _gk_qi = 0;   # the call: the first token of its name (a method's `.`) ...
 var _gk_qj = 0;   # ... its `(` ...
 var _gk_qt = 0;   # ... the `>` of its type arguments (-1: none) ...
 var _gk_qd = 0;   # ... its arguments' copies, their list (`_gk_list`) ...
 var _gk_qv = 0;
 var _gk_qn = 0;
-var _gk_qr = 0;   # ... 1: a method's, its receiver a carrier
+var _gk_qr = 0;   # ... 1: a method's, its receiver a carrier ...
+var _gk_qc = 0;   # ... whose annotation this is (0: none in this fn)
 # The parameter argument k is for: the one it names, else its place.
 fn _gk_pix(S, op, v, k, sf): i64 {
     var lb = vec_get(v, k * 5 + 3);
@@ -527,13 +520,11 @@ fn _gk_gcall(S, b, fi, sf): i64 {
     var u1 = _gk_u1;
     var op = _gen_def_open(S, fi);
     var dp = 0;
-    var lb = 0;
     var k = 0;
     var n = vec_len(v) / 5;
     if (_gk_qt >= 0) { dp = _gk_dep(S, _gk_qi + sf + 2, _gk_qt); }
     elif (_gk_qr == 1) { dp = 1; }
     while (k < n) {
-        if (vec_get(v, k * 5 + 3) != 0) { lb = 1; }
         if (vec_get(v, k * 5 + 2) != 0) { if (_gk_qt < 0) { if (_gk_pdep(S, op, _gk_pix(S, op, v, k, sf), u0, u1) == 1) { dp = 1; } } }
         k = k + 1;
     }
@@ -541,37 +532,103 @@ fn _gk_gcall(S, b, fi, sf): i64 {
         _gk_toks(S, b, _gk_qi, _gk_qj);
         return _gk_wlist(S, b, d, v, 10, _gk_qj);
     }
-    if (lb == 1) { _gk_hlist(S, d, v); return 2; }
     k = 0;
     while (k < n) {
-        if (_gk_pdep(S, op, k + sf, u0, u1) == 1) {
+        if (_gk_pdep(S, op, _gk_pix(S, op, v, k, sf), u0, u1) == 1) {
             if (vec_get(v, k * 5 + 2) != 2) { _gk_hoist(S, d, vec_get(v, k * 5), vec_get(v, k * 5 + 1)); }
             vec_set(v, k * 5 + 2, 2);
         }
         k = k + 1;
     }
     var r = 2 * _gk_rdep(S, op, u0, u1);
+    var uk = 0;
     var ca = 0 - 1;
     if (r == 2) { ca = _gk_rcarr(S, op); if (ca >= 0) { r = 3; } }
     var o = b;
     if (r == 2) { o = _gk_pre; if (sf == 1) { _gk_app(o, b, _gk_qn, _gk_len(b)); } }
     _gk_toks(S, o, _gk_qi, _gk_qj);
     if (_gk_qt < 0) {
-        _gk_put(o, 19, 0, _gk_qi);
-        _gk_put(o, 2, _gk_wnm(S), _gk_qi);
+        _gk_put(o, 19, 0, _gk_qj);
+        uk = _gk_inf(S, o, op, v, sf, u0);
         if (u1 >= 0) {
-            _gk_put(o, 31, 0, _gk_qi);
-            _gk_put(o, 2, _gk_wnm(S), _gk_qi);
+            _gk_put(o, 31, 0, _gk_qj);
+            uk = uk | _gk_inf(S, o, op, v, sf, u1);
         }
-        _gk_put(o, 20, 0, _gk_qi);
+        _gk_put(o, 20, 0, _gk_qj);
     }
     _gk_wlist(S, o, d, v, 10, _gk_qj);
     if (r == 2) { _gk_put(o, 5, 0, _gk_qi); }
     _gk_ca = ca;
+    _gk_uk = uk;
     return r;
+}
+# The type parameter u of the generic called, as its argument for a `: u`, or for a `: Bx<u>`, has it: the type a name of
+# this fn is declared with, else (1) `$U`, no type in particular (`_gk_sig`).
+fn _gk_inf(S, o, op, v, sf, u): i64 {
+    var q = op + 1;
+    var p = 0;
+    while (TOKTYP(S, q) == 2) {
+        var z = _pl_next(S, q);
+        var a = _gk_qc;
+        if (p >= sf) { a = _gk_atyp(S, op, v, p, sf); }
+        if (a > 0 && TOKTYP(S, q + 1) == 49) {
+            var e = a + 1;
+            if (TOKTYP(S, e) == 19) { e = _tok_targs_close(S, a + 2) + 1; }
+            if (_gk_one(S, q + 2, z, u) == 1) { return _gk_atoks(S, o, a, e, 0); }
+            if (e > a + 1 && TOKTYP(S, q + 3) == 19) { if (STREQ(S, TOKVAL(S, q + 2), TOKVAL(S, a)) == 1) {
+                    var s = 0;
+                    while (s < 2) {
+                        var f = _gk_targ(S, q + 3, s);
+                        if (f >= 0) { if (_gk_one(S, f, _gk_tae, u) == 1) {
+                                f = _gk_targ(S, a + 1, s);
+                                if (f >= 0) { return _gk_atoks(S, o, f, _gk_tae, _gk_tax); }
+                            } }
+                        s = s + 1;
+                    }
+                } }
+        }
+        q = z;
+        if (TOKTYP(S, q) != 31) { break; }
+        q = q + 1;
+        p = p + 1;
+    }
+    _gk_put(o, 2, _gk_unm(S), _gk_qj);
+    return 1;
+}
+fn _gk_one(S, a, e, u): i64 {
+    if (e != a + 1) { return 0; }
+    return _gk_is(S, TOKVAL(S, a), u, 0 - 1);
+}
+fn _gk_atoks(S, o, a, e, tx): i64 {
+    while (a < e) { _gk_put(o, TOKTYP(S, a), TOKVAL(S, a), _gk_qj); a = a + 1; }
+    while (tx > 0) { _gk_put(o, 20, 0, _gk_qj); tx = tx - 1; }
+    return 0;
+}
+# The annotation in this fn of the name that is the whole of parameter p's argument: `T`, `Bx<T>` (no pointer's), 0 when
+# there is none.
+fn _gk_atyp(S, op, v, p, sf): i64 {
+    var k = 0;
+    while (k * 5 < vec_len(v)) {
+        if (_gk_pix(S, op, v, k, sf) == p) { break; }
+        k = k + 1;
+    }
+    if (k * 5 >= vec_len(v)) { return 0; }
+    var s = _gk_qj + 1;
+    if (k > 0) { s = vec_get(v, k * 5 - 1) + 1; }
+    if (vec_get(v, k * 5 + 3) != 0) { s = vec_get(v, k * 5 + 3) + 2; }
+    if (TOKTYP(S, s) != 2 || vec_get(v, k * 5 + 4) != s + 1) { return 0; }
+    var x = _gk_find(S, TOKVAL(S, s));
+    if (x < 0) { return 0; }
+    return _gk_own_ann(S, vec_get(_gk_env, x + 2));
+}
+fn _gk_own_ann(S, a): i64 {
+    if (a < _gk_ft || a >= _gk_e) { return 0; }   # a generic struct's own words
+    if (TOKTYP(S, a - 1) == 8) { return 0; }
+    return a;
 }
 fn _gk_qset(i, j, tc, d, v, n): i64 {
     _gk_qr = 0;
+    _gk_qc = 0;
     _gk_qi = i;
     _gk_qj = j;
     _gk_qt = tc;
@@ -607,26 +664,19 @@ fn _gk_slen(S, noff): i64 {
 }
 
 # ── a literal ─────────────────────────────────────────────────────────────────────────────────────────────────────
-# `Name { .. }` / `Name<..> { .. }`: the name token i, its `{` token j. With an element of T, a literal of plain fields
-# keeps its shape, that element its field's zero; any other is a declared value of the type, its elements checked alone.
+# `Name { .. }` / `Name<..> { .. }`: the name token i, its `{` token j. With an element of T it stands, `$` for that one
+# (it is the whole of the field it is at, `_gk_elt`), when it can be read no other way (`_gk_whole`); else it is a
+# declared value of the type, its elements checked alone.
 fn _gk_lit(S, b, i, j): i64 {
     var d = _gk_buf();
     var v = vec_new();
     _gk_i = j;
     var any = _gk_list(S, d, v, 14);
     if (_gk_bad == 1) { return 0; }
-    if (_gk_dep(S, i, j) == 1) {
-        if (_gk_lit_gen(S, d, v, i, j) == 0) { _gk_hlist(S, d, v); return 2; }
-        _gk_toks(S, b, i, j);
-        _gk_wlist(S, b, d, v, 13, j);
-        _gk_ca = i;
-        return 3;
-    }
-    if (any == 1) {
-        var r = 0;
-        if (j == i + 1) { r = _gk_lit_zero(S, d, v, FINDSTRUCT(S, TOKVAL(S, i)) - 1); }
-        if (r == 0) {
+    var r = _gk_dep(S, i, j) * 3;
+    if (any + r != 0) { if (_gk_whole(S, v, FINDSTRUCT(S, TOKVAL(S, i)) - 1, j - i - 1) == 0) {
             _gk_hlist(S, d, v);
+            if (r == 3) { return 2; }
             _gk_nh = _gk_nh + 1;
             _gk_put(_gk_pre, 3, 0, i);
             _gk_put(_gk_pre, 2, _gk_nm(S, _gk_nh), i);
@@ -634,15 +684,36 @@ fn _gk_lit(S, b, i, j): i64 {
             _gk_toks(S, _gk_pre, i, j);
             _gk_put(_gk_pre, 5, 0, i);
             return _gk_put(b, 2, _gk_nm(S, _gk_nh), i);
-        }
+        } }
+    if (r == 3) {
+        if (_gk_lit_gen(S, d, v, i) == 0) { _gk_hlist(S, d, v); return 2; }
+        _gk_ca = i;
+        _gk_uk = 0;
     }
     _gk_toks(S, b, i, j);
-    return _gk_wlist(S, b, d, v, 13, j);
+    _gk_wlist(S, b, d, v, 13, j);
+    return r;
 }
-# The elements of a literal `Bx<T> { .. }` (its name token i, its `{` token j): one for a field whose type follows T is
-# checked alone and given as a variable of that type, one of T for any other as the field's zero. 1,
-# or 0 (nothing done) when the struct is no generic one.
-fn _gk_lit_gen(S, d, v, i, j): i64 {
+# 1 = the elements `v` of a literal of struct si are its fields' one for one: labelled, no more than its fields (an
+# element may be a nested struct's first leaf, the next ones its others: a literal so read has more), or of a struct with
+# no struct or array in it (`g` 1: a generic one, whose fields' types are not read here).
+fn _gk_whole(S, v, si, g): i64 {
+    if (vec_len(v) > 0) { if (vec_get(v, 3) != 0) { return 1; } }
+    var fc = GETFCOUNT(S, si);
+    if (vec_len(v) <= fc * 5) { g = 0; }
+    var f = 0;
+    while (f < fc) {
+        var t = GETFTYPE(S, si, f);
+        if (_fld_zsz(S, t) == 1) { return 0; }
+        if (vec_len(v) > fc * 5) { if (t > 0 || IS_ARR_FIELD(t) == 1) { if (IS_STR_FIELD(S, t) == 0) { return 0; } } }
+        f = f + 1;
+    }
+    if (g > 0) { return 0; }
+    return 1;
+}
+# The elements of a literal `Bx<T> { .. }` (its name token i): one for a field whose type follows T is checked alone. 0
+# (nothing done) when the struct is no generic one.
+fn _gk_lit_gen(S, d, v, i): i64 {
     var lt = _gs_gdef(S, TOKVAL(S, i));
     var si = FINDSTRUCT(S, TOKVAL(S, i)) - 1;
     if (lt < 0 || si < 0 || TOKTYP(S, i + 1) != 19) { return 0; }
@@ -652,35 +723,12 @@ fn _gk_lit_gen(S, d, v, i, j): i64 {
         var f = 0 - 1;
         if (lb != 0) { f = _gs_gfield_tok(S, lt, TOKVAL(S, lb)); }
         elif (k / 5 < GETFCOUNT(S, si)) { f = _gs_gfield_tok(S, lt, GETFNAME(S, si, k / 5)); }
-        var at = vec_get(v, k + 4) - 1;
         var e = f;
         while (f >= 0 && TOKTYP(S, e) != 5 && TOKTYP(S, e) != 14 && TOKTYP(S, e) != 12) { e = e + 1; }
-        var gp = 0;
-        if (f >= 0) { gp = _gk_fdep(S, f, e, lt, i + 1); }
-        if (gp == 1 || vec_get(v, k + 2) != 0) {
-            if (vec_get(v, k + 2) != 2) { _gk_hoist(S, d, vec_get(v, k), vec_get(v, k + 1)); }
-            var s = _gk_len(d);
-            var bare = gp;
-            if (f >= 0) { if (_gk_zbare(S, f) == 1) { bare = 1; } }
-            if (bare == 1) {
-                _gk_nh = _gk_nh + 1;
-                _gk_put(_gk_pre, 3, 0, at);
-                _gk_put(_gk_pre, 2, _gk_nm(S, _gk_nh), at);
-                _gk_put(_gk_pre, 49, 0, at);
-                _gk_subst(S, f, e, lt, i + 1);
-                if (TOKTYP(S, f) == 8) { _gk_put(_gk_pre, 4, 0, at); _gk_num(_gk_pre, 0, at); _gk_put(_gk_pre, 5, 0, at); }
-                else { _gk_zview(_gk_pre, at); }
-                _gk_put(d, 2, _gk_nm(S, _gk_nh), at);
-            } else {
-                var sl = 0 - 1;
-                if (f >= 0) { sl = _gk_slot(S, lt, f); }
-                if (sl >= 0) { f = _gk_targ(S, i + 1, sl); }
-                _gk_zval(S, d, f, at);
-            }
-            vec_set(v, k, s);
-            vec_set(v, k + 1, _gk_len(d));
-            vec_set(v, k + 2, 0);
-        }
+        if (f >= 0) { if (_gk_fdep(S, f, e, lt, i + 1) == 1) {
+                if (vec_get(v, k + 2) != 2) { _gk_hoist(S, d, vec_get(v, k), vec_get(v, k + 1)); }
+                vec_set(v, k + 2, 4);
+            } }
         k = k + 5;
     }
     return 1;
@@ -732,52 +780,6 @@ fn _gk_fdep(S, f, e, lt, a): i64 {
     }
     return 0;
 }
-# The annotation [f, e) in front of the statement, each slot written as its argument.
-fn _gk_subst(S, f, e, lt, a): i64 {
-    while (f < e) {
-        var p = _gk_slot(S, lt, f);
-        var q = 0 - 1;
-        if (p >= 0) { q = _gk_targ(S, a, p); }
-        if (q < 0) { _gk_put(_gk_pre, TOKTYP(S, f), TOKVAL(S, f), a); }
-        else {
-            while (q < _gk_tae) { _gk_put(_gk_pre, TOKTYP(S, q), TOKVAL(S, q), a); q = q + 1; }
-            while (_gk_tax > 0) { _gk_put(_gk_pre, 20, 0, a); _gk_tax = _gk_tax - 1; }
-        }
-        f = f + 1;
-    }
-    return 0;
-}
-# The elements of T in a literal of struct si replaced by their fields' zeros: 1, or 0 (nothing done) when a field is a
-# struct or an array, whose element is not told from its leaves.
-fn _gk_lit_zero(S, d, v, si): i64 {
-    var fc = GETFCOUNT(S, si);
-    var f = 0;
-    while (f < fc) {
-        if (GETFTYPE(S, si, f) > 0 || IS_ARR_FIELD(GETFTYPE(S, si, f)) == 1) { return 0; }
-        f = f + 1;
-    }
-    var k = 0;
-    while (k < vec_len(v)) {
-        if (vec_get(v, k + 2) != 0) {
-            var lb = vec_get(v, k + 3);
-            var at = _gk_i;
-            f = k / 5;
-            if (lb != 0) { f = FINDFIELD(S, si, TOKVAL(S, lb)); at = lb; }
-            var s = _gk_len(d);
-            var t = 1;
-            if (f >= 0) { if (f < fc) {
-                    if (GFFK(S, si, f) != 0) { t = 61; }
-                    if (GFBOOL(S, si, f) != 0) { t = 170; }
-                } }
-            _gk_put(d, t, 0, at);
-            vec_set(v, k, s);
-            vec_set(v, k + 1, s + 1);
-            vec_set(v, k + 2, 0);
-        }
-        k = k + 5;
-    }
-    return 1;
-}
 
 # ── an operand ────────────────────────────────────────────────────────────────────────────────────────────────────
 # The value starting at a name.
@@ -801,6 +803,8 @@ fn _gk_name(S, b): i64 {
         if (k != 2) { _gk_tok(S, b, i); }
         _gk_ca = vec_get(_gk_env, ev + 2);
         if (k == 1) { return 0; }
+        _gk_uk = 0;
+        if (k == 5) { _gk_uk = 1; return 3; }
         return k;
     }
     var j = i + 1;
@@ -903,12 +907,14 @@ fn _gk_dot(S, b, n0, k): i64 {
     var d = _gk_buf();
     var v = vec_new();
     _gk_i = j;
+    var rc = _gk_ca;
     var any = _gk_list(S, d, v, 11);
     if (k == 3) {
         var mg = _gk_mgen(S, TOKVAL(S, f));
         if (mg >= 0) {
             _gk_qset(i, j, tc, d, v, n0);
             _gk_qr = 1;
+            _gk_qc = _gk_own_ann(S, rc);
             return _gk_gcall(S, b, mg, 1);
         }
         _gk_hoist(S, b, n0, _gk_len(b));
@@ -1177,7 +1183,6 @@ fn _gk_block(S, b, d): i64 {
     var at = _gk_i;
     _gk_tok(S, b, at);
     _gk_i = at + 1;
-
     if (d != 0) { _gk_cat(b, d); }
     _gk_stmts(S, b);
     if (_gk_t(S, _gk_i) == 14) { _gk_tok(S, b, _gk_i); _gk_i = _gk_i + 1; }
@@ -1386,10 +1391,13 @@ fn _gk_asg(S, b, cl): i64 {
     var t = _gk_t(S, _gk_i);
     if (_gk_bad == 1) { return 0; }
     var o = _gk_i;   # the operator
-    if (k == 2 && o == i + 1) { if (vec_get(_gk_env, _gk_find(S, TOKVAL(S, i)) + 2) == 0 - 1) { k = 0; _gk_tok(S, d, i); } }   # a const that follows T
+    if (k == 3 && _gk_uk == 1 && t == 4) { k = 2; }
+    if (k == 2 && o == i + 1) { if (vec_get(_gk_env, _gk_find(S, TOKVAL(S, i)) + 2) == 0 - 2) { k = 0; _gk_tok(S, d, i); } }   # a const that follows T
     if (t == 4) {
         _gk_i = o + 1;
-        var kr = _gk_expr(S, r);
+        var kr = _gk_exprc(S, r);
+        kr = _gk_c0k(S, r, 0, kr);
+        if (k == 3 && kr == 0) { k = 0; _gk_cu = 1; }
         if (k != 0) { if (kr == 0) { _gk_hoist_all(S, r); } }
         else {
             _gk_cat(b, d);
@@ -1398,7 +1406,8 @@ fn _gk_asg(S, b, cl): i64 {
         }
     } elif (_is_cop_tok(t) == 1 && _gk_t(S, _gk_i + 1) == 4) {
         _gk_i = o + 2;
-        if (_gk_expr(S, r) == 2) { _gk_num(r, 1, o); }
+        var kc = _gk_exprc(S, r);
+        if (_gk_c0k(S, r, 0, kc) == 2) { _gk_num(r, 1, o); }
         elif (k == 2) { _gk_hoist_all(S, r); }
         if (k == 3) { k = 0; }   # no struct has a compound assignment
         if (k == 0) {
@@ -1453,9 +1462,12 @@ fn _gk_ret(S, b): i64 {
     var d = _gk_buf();
     var k = _gk_exprc(S, d);
     if (_gk_t(S, _gk_i) != 5) { _gk_bad = 1; return 0; }
-    if (k == 3 && _gk_cl == 0 && _gk_rd == 0 && TOKTYP(S, _gk_rt - 1) == 49) { if (_gk_scal(S, _gk_rt) == 1) { k = 0; } }
+    var rd = _gk_rd;
+    if (_gk_cl == 1) { rd = 0; }
+    if (rd == 3) { _gk_cu = 1; rd = 0; }
+    if (rd == 0) { k = _gk_c0k(S, d, 0, k); }
     k = _gk_c2(S, d, 0, k);
-    if (_gk_cl == 0 && _gk_rd != 0) {
+    if (rd != 0) {
         if (k != 2) {
             _gk_hr = 1;
             _gk_hoist_all(S, d);
@@ -1565,20 +1577,16 @@ fn _gk_var(S, b): i64 {
     if (_gk_bad == 1) { return 0; }
     var kd = 0;
     var ca = 0;
-    if (k == 3) {
-        if (a == 0) { kd = 3; ca = _gk_ca; k = 0; }
-        elif (dp == 0 && x == e && _gk_scal(S, a) == 1) { k = 0; }   # no struct is a scalar
-        else { k = _gk_c2(S, d, 0, k); }
-    }
+    if (k == 3 && a == 0) { kd = 3 + 2 * _gk_uk; ca = _gk_ca; k = 0; }
+    k = _gk_c0k(S, d, 0, k);
     if (a == 0 && k == 2) {
         _gk_i = _gk_i + 1;
         return _gk_dcl0(S, b, nt);
     }
     if (dp == 1) {
-        if (k == 0) { _gk_hoist_all(S, d); }
-        k = 2;
         kd = 2;
-        if (x == e) { ca = _gk_carr(S, a, e); if (ca >= 0) { kd = 3; } }
+        if (x == e) { ca = _gk_carr(S, a, e); if (ca >= 0) { kd = 3; _gk_cu = 1; } elif (e == a + 1) { ca = a; } }
+        if (k == 0 && kd == 2) { _gk_hoist_all(S, d); k = 2; }
     }
     if (a > 0) { if (TOKTYP(S, a) == 173) { if (k == 2) {   # a dyn is declared with its value
                 _gk_i = _gk_i + 1;
@@ -1646,18 +1654,18 @@ fn _gk_const(S, b): i64 {
     else { _gk_toks(S, b, x + 1, e); }
     _gk_i = e;
     _gk_semi(S, b);
-    if (k != 0) { return _gk_add(TOKVAL(S, i + 1), 2, 0 - 1); }
+    if (k != 0) { return _gk_add(TOKVAL(S, i + 1), 2, 0 - 2); }
     return _gk_add(TOKVAL(S, i + 1), 0, 0);
 }
 # What the const expression [a, e) has of T: 2 a value of it (a variable is no constant, whatever T is), 1 its size or a
-# const that follows it (an entry whose annotation is -1), 0 nothing.
+# const that follows it, 0 nothing.
 fn _gk_ck(S, a, e): i64 {
     var r = 0;
     while (a < e) {
         if (TOKTYP(S, a) == 2) {
             if (_gk_istp(S, TOKVAL(S, a)) == 1) { r = 1; }
             var v = _gk_find(S, TOKVAL(S, a));
-            if (v >= 0) { if (vec_get(_gk_env, v + 1) != 0) { if (vec_get(_gk_env, v + 2) != 0 - 1) { return 2; } r = 1; } }
+            if (v >= 0) { if (vec_get(_gk_env, v + 1) != 0) { if (vec_get(_gk_env, v + 2) != 0 - 2) { return 2; } r = 1; } }
         }
         a = a + 1;
     }
@@ -1897,6 +1905,7 @@ fn _gk_menum(S, i): i64 {
 fn _gk_head(S, b, ft, op, bt): i64 {
     _gk_rd = _gk_rdep(S, op, _gk_tp0, _gk_tp1);
     _gk_rt = _call_close(S, op) + 2;
+    if (_gk_rd == 1) { if (_gk_carr(S, _gk_rt, bt - 1) >= 0) { _gk_rd = 3; } }
     if (_gk_rd == 0 || TOKTYP(S, _gk_rt) != 10) { return _gk_toks(S, b, ft, bt); }
     _gk_rd = 2;
     var e = _call_close(S, _gk_rt);
@@ -1924,6 +1933,7 @@ fn _gk_copy(S, ft, op, bt, slf): i64 {
     _gk_tp1 = _gk_u1;
     _gk_e = e;
     _gk_s0 = bt;
+    _gk_ft = ft;
     _gk_sm = alloc((e - bt + 1) * 8);
     var i = 0;
     while (i <= e - bt) { store64(_gk_sm + i * 8, 0); i = i + 1; }
@@ -1932,6 +1942,7 @@ fn _gk_copy(S, ft, op, bt, slf): i64 {
     _gk_cln = 0;
     _gk_mal = 0;
     _gk_nh = 0;
+    _gk_cu = 0;
     _gk_cl = 0;
     _gk_nolit = 0;
     _gk_dp = 0;
@@ -1949,6 +1960,7 @@ fn _gk_copy(S, ft, op, bt, slf): i64 {
                 k = 2;
                 ca = _gk_carr(S, q + 2, ae);
                 if (ca >= 0) { k = 3; }
+                elif (ae == q + 3) { ca = q + 2; }
             }
         } elif (slf == 1 && q == op + 1) { k = 2; }
         _gk_add(TOKVAL(S, q), k, ca);

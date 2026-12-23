@@ -36,14 +36,20 @@
 # mutant: M-GK5 src/frontend/parse/fn/stub_check.cyr _gk_tpat "    if (c == 87) { return _gk_tp0; }" => "" -> "E4 "
 # mutant: M-GK6 src/frontend/parse/fn/stub_check.cyr _gk_has_it "if (_unp_in(_gk_mal, _gk_stof(k)) == 0 && _gk_ran == 1) { return 1; }" => "return 1;" -> "E6 "
 # mutant: M-GK7 src/frontend/parse/fn/stub_copy.cyr _gk_list "if (_gk_bad == 1) { _gk_hlist(S, d, v); }" => "" -> "E6 "
-# mutant: M-GK8 src/frontend/parse/fn/stub_copy.cyr _gk_cargs "if (_gk_scal(S, q + 2) == 1) { vec_set(v, i + 2, 0); }" => "" -> "C2 "
-# mutant: M-GK9 src/frontend/parse/fn/stub_copy.cyr _gk_lit "if (_gk_lit_gen(S, d, v, i, j) == 0) { _gk_hlist(S, d, v); return 2; }" => "_gk_hlist(S, d, v);\n        return 2;" -> "C3 "
+# mutant: M-GK8 src/frontend/parse/fn/stub_copy.cyr _gk_wlist "if (k == 3) { k = 0; _gk_cu = 1; }" => "" -> "C2 "
+# mutant: M-GK9 src/frontend/parse/fn/stub_copy.cyr _gk_lit "if (_gk_lit_gen(S, d, v, i) == 0) { _gk_hlist(S, d, v); return 2; }" => "_gk_hlist(S, d, v);\n        return 2;" -> "C3 "
 # mutant: M-GK10 src/frontend/parse/builtin.cyr _RSV_INTRINSIC_DECL "if (_gk_on == 0) { return 0; }" => "return 0;" -> "TW33 "
 # mutant: M-GK11 src/frontend/parse/fn/ret.cyr _mret_fn "if (_inst_base_fi == _unp_fx) { return _cur_fn_ix; }" => "" -> "M2 "
 # mutant: M-GK12 src/frontend/parse/fn/call_kind.cyr _call_arg_one "if (_gk_on == 1) { if (_gk_arg(S, st) == 1) { return 0; } }" => "" -> "V2 "
 # mutant: M-GK13 src/frontend/parse/fn/inline.cyr _inl_can "if (_gk_on == 1) { return 0; }" => "" -> "V2 "
 # mutant: M-GK14 src/frontend/parse/fn/traits.cyr _bnd_fail "if (_gk_on == 1) { if (_gk_witness(conc) == 1) { return 0 - 1; } }" => "" -> "V3 "
-# mutant: M-GK15 src/frontend/parse/fn/generic.cyr _instantiate_generic_fn "if (_gk_on == 1) { if (_gk_wmang(S, mangled) == 1) { return 0 - 4; } }" => "" -> "C2 "
+# mutant: M-GK15 src/frontend/parse/fn/generic.cyr _instantiate_generic_fn "if (_gk_on == 1) { defstart = _gk_sig(S, base_fi, defstart, mangled); }" => "if (_gk_on == 1) { return 0 - 4; }" -> "TT19 "
+# mutant: M-GK40 src/frontend/parse/fn/stub_copy.cyr _gk_lit "== 0) {\n            _gk_hlist(S, d, v);" => "== 0 || 1 == 1) {\n            _gk_hlist(S, d, v);" -> "TT18 "
+# mutant: M-GK41 src/frontend/parse/decl/struct_lit.cyr _spi_fields "if (_spi_pk == 0 && _gk_elt(S) != 0) { _gk_elt_take(S); }   # 6.8.1 (D4)\n        elif" => "if" -> "V13 "
+# mutant: M-GK42 src/frontend/parse/fn/stub_check.cyr _gk_check "    if (_gk_cu == 1) { _gk_cand(S, fi, b); }" => "" -> "V14 "
+# mutant: M-GK43 src/frontend/parse/fn/stub_check.cyr _gk_sig "    if (w == 2) { return 0 - 1; }" => "" -> "TT19 "
+# mutant: M-GK45 src/frontend/parse/fn/stub_copy.cyr _gk_wlist "if (lb != 0) {" => "if (1 == 0) {" -> "TT20 "
+# mutant: M-GK44 src/frontend/parse/fn/stub_copy.cyr _gk_c0k "    if (_gk_uk == 1) { return _gk_c2(S, b, n0, k); }" => "" -> "V14 "
 # mutant: M-GK16 src/frontend/parse/fn/call_args.cyr _cur_fn_src "if (_gk_on == 1) { if (STREQ(S, nm, _gk_mn) == 1) { return _gk_cfn; } }" => "" -> "E4 "
 # mutant: M-GK17 src/frontend/parse/types/type.cyr _tn_grow "if (_tn_seen == 0 || n <= _tn_seen_n) { return 0; }" => "return 0;" -> "E7 "
 # mutant: M-GK18 src/frontend/parse/fn/stub_check.cyr _gk_run "            _bnd_memo_n = _gk_bm;" => "" -> "E8 "
@@ -219,6 +225,8 @@ impl TT { fn m(self): i64 { return self.a; } fn prr(self): (i64, i64) { return (
 fn Bx_g<U>(self: Bx<U>, k: i64): U { return self.v; }
 fn idv<U>(x: U): U { return x; }
 fn rr(n): i64 { if (n == 1) { return N(1); } return K(n); }
+fn mkb<U>(x: U, n: i64): Bx<U> { var b: Bx<U>; b.v = x; b.n = n; return b; }
+fn nz<U>(x: U, n: i64 = 1): i64 { return n; }
 fn sh(s: Sh): i64 { return 1; }
 fn vec_len(v): i64 { return 0; }
 fn vec_get(v, i): i64 { return 0; }
@@ -271,6 +279,24 @@ x.a = two(1);'
 tt TT15 'break; x.a = two(1); two(1, 2, 3);'
 tt TT16 'if (n) { continue; if (x.a) { two(1); } two(1); } n = GL; if (x.a) { break; } two(1);'
 tt TT17 'switch (x.a) { case 1: continue; two(1); case 2: x.a; two(1); }'
+tt TT18 'var a: F = F { x.f, 5, x.a }; var c: F = F { u: x.f, w: 5, n: GL };
+var d: Nest = Nest { GL, P2 { 1, 2 }, x.a };
+var h: Nest = Nest { x.p, GL, 1 };
+var i: Nest = Nest { k: x.a, zz: 1 };
+var j: P3 = P3 { x.a, 1, 2, 3 }; var k: P3 = P3 { x.a, 1 }; var l: P2 = P3 { x.a, 1, 2 };
+var m: Bx<i64> = Bx<i64> { x.a, GL }; var o = Bx<@T> { x, GL };
+var r = Bx<@T> { x }; var s: P3 = P3 { b, 1, 2 };
+var u: P3 = P3 { x.a, zz, two(1) }; tp(P3 { x.a, 1, 2 }); var v: P3 = P3 { x.a 1, 2 };'
+tt TT19 'var a: Bx<@T> = GL; var c: Bx<@T> = mk();
+var d: *Bx<@T> = GL; b = GL; b = mk();
+tp(b); var e: P3 = b; var f: P3; f = b;
+var h: Bx<@T> = 5; var i: f64 = b;
+var k: bool = b; q.x = b; GL = b;
+n += b; n = mkb(x, 1); var l: P3 = mkb(x, 1);
+var m: P2 = b;
+n = mkb(b, 1).nope; n = mkb(x.a, 1).nope;'
+tt TT20 'nz(n: 1, zz: x); nz(x: x, x: x); nz(n: two(1), x: x);
+nz(x: x, n: 1, 2); nz(x: b, n: 1, n: 2); n = nz(x: x, n: 1).zz; nz(n: x.a, x: 1, n: 1);'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -385,7 +411,7 @@ ${E}14:14: cannot subscript 'b': it is not a typed array, a *T or a slice local 
 ${E}15:13: cannot dereference 'b': it is an inline struct value (struct 'Bx<T>'), not a pointer - use 'b' itself, or '&b' for its address
 ${E}16:9: a struct value cannot be passed to an integer parameter - 'b' is the struct 'Bx<T>', passed to parameter 'a' of 'two'
 ${E}17: $W
-${E}18:20: unknown field 'nope' on struct 'Bx'
+${E}18:20: unknown field 'nope' on struct 'Bx<T>'
 ${E}19:12: a struct value cannot be returned as i64 - 'b' is the struct 'Bx<T>'"
 no C3 "a literal's elements for the fields declared without T" "${CH}fn g<T>(x: T): i64 {
     var a = Bx<T> { x, GL };
@@ -411,9 +437,9 @@ no G1 "its count and its other arguments" "${GH}fn g<T>(x: T): i64 {
     idv(two(1));
     return 1;
 }
-$MN" "${E}13: 'idv' expects 1 argument, got 2
-${E}14: 'idv' expects 1 argument, got 2
-${E}15: 'mkb' expects 2 arguments, got 1
+$MN" "${E}13: 'idv<T>' expects 1 argument, got 2
+${E}14: 'idv<T>' expects 1 argument, got 2
+${E}15: 'mkb<T>' expects 2 arguments, got 1
 ${E}16: $W
 ${E}17: $W"
 
@@ -596,7 +622,7 @@ fn a4<T>(x: *T): i64 { var a: T; var r: f64v2 = f64v2_add(&a, &a); return x.f; }
 fn a5<T>(x: T): i64 { x.f = 1; var s: T = x; w(s); return w(x); }
 $MN" 3
 ok V3 "a comparison is no type list, a named argument is its parameter's, a bound may hold" "${VH}fn nm<U: Show>(x: U, n = 1): i64 { return n; }
-fn a1<T: Show>(v: T, b: Bx<T>, a, c): i64 { return two(v.y < a, c > (1)) + nm(n: 1, x: v) + nm(b); }
+fn a1<T: Show>(v: T, b: Bx<T>, a, c): i64 { nm(v.y); return two(v.y < a, c > (1)) + nm(n: 1, x: v) + nm(v); }
 $MN" 3
 ok V4 "a rule about T itself is no error of the body: a scalar's *T, a struct's arithmetic" "${VH}fn a1<T>(x: T, p: *T): i64 { var a: T[2]; var y = a[1]; x.f = 1; return *p + x * 2 + (x >> 1); }
 fn a2<T>(p: *T, q: *T): i64 { p.f = 1; var i: i32 = *p; if (*p) { return p[1] - 1; } return p - q; }
@@ -647,6 +673,28 @@ FL='fn g<T>(x: T, n: i64): i64 {
 ok V11 "a local declared '*fn(..)' is no nested fn" "${DH}${FL}$MN" 3
 ok V12 "... in a generic called at a struct alone" "${DH}${FL}syscall(60, g(GL, 1));
 " 12
+ok V13 "a literal whose elements are values of T, whole or a nested struct's leaves" "${VH}struct P2 { x; y; }
+struct Nest { i: P3; j: P2; k; }
+fn a1<T>(x: T, b: Bx<T>): i64 {
+    var a: Nest = Nest { x.p, x.q, x.k }; var c: Nest = Nest { x.p, 4, 5, 1 }; var d: Nest = Nest { 1, 2, 3, x.a, 5, x.k };
+    var f: Nest = Nest { x.a, x.b, x.c, x.q, x.k };
+    var i: F = F { x.f, x.w, x.a, x.s }; var j: F = F { s: x.s, n: x.a, w: x.w, u: x.f }; var k: P3 = P3 { x.a, x.b, 5 };
+    var l: Bx<P2> = Bx<P2> { x.a, x.b, 5 }; var m = Bx<T> { x, 5 }; var o = Pr<T, i64> { x, 1, 2, b }; var r = Bx<T> { n: 1, v: x };
+    return a.k + c.k + d.k + f.k + i.n + j.n + k.z + l.n + m.n + o.c + r.n;
+}
+$MN" 3
+ok V14 "a carrier beside a value of the same generic struct at a type of the program" "${VH}struct Hb { b: Bx<P3>; n; }
+var GB: Bx<P3> = Bx<P3> { GL, 1 };
+fn tb(b: Bx<P3>): i64 { return b.n; }
+fn a1<T>(x: T, b: Bx<T>, n: i64): Bx<T> {
+    x.x = 1; var a: Bx<T> = GB; a = GB; b = mkb(GL, 1); GB = b; tb(b); tb(mkb(x, 1)); tb(mkb(x.dup(), 1));
+    var c: *Bx<T> = &GB; var d = mkb(x, 1); d = GB; tb(d); var e = mkb(x.p, 1); e.v.x = x.x; e = mkb(GL, x.x); tb(e);
+    var f: Bx<Bx<T>> = mkb(GB, 1); f = mkb(b, 1); f.v = GB; f.v.v.x = 1; var h: Hb = Hb { b, 1 }; h.b = b; b = h.b;
+    if (n) { return GB; }
+    return b;
+}
+fn a2<T, U>(x: T, y: U, p: Pr<T, U>): i64 { x.x = 1; var a: Pr<P3, i64> = p; p = a; p.inn = GB; tb(p.inn); return a.c; }
+$MN" 3
 
 echo "=== L: nothing of the check is left ==="
 # The two sources differ in the never-called bodies alone, which emit nothing: the images and the notes are equal.
