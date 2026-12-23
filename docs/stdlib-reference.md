@@ -522,7 +522,7 @@ Functional patterns via function pointers. Includes: fnptr, vec, syscalls.
 | `vec_any` | `vec_any(vec, &fn) → 0/1` | True if any fn(item)==1 |
 | `vec_all` | `vec_all(vec, &fn) → 0/1` | True if all fn(item)==1 |
 | `vec_find_by` | `vec_find_by(vec, &fn) → item` | First match (0 if none) |
-| `fork_with_pre_exec` | `fork_with_pre_exec(cmd, argv, envp, &cb, data) → pid` | Fork + callback + exec |
+| `fork_with_pre_exec` | `fork_with_pre_exec(cmd, argv, envp, &cb, data) → pid` | Fork + callback + exec; the callback may allocate, with other threads running (6.8.1) |
 
 ### bench.cyr
 
@@ -1272,7 +1272,8 @@ status 70. `sys_exit` ends the process from any thread; to end one thread, retur
 `sys_fork()`. fork copies only the calling thread: an allocator lock another thread holds at
 that moment stays held in the child, and the child's first allocation spins for ever. A child
 that only `execve`s without allocating is unaffected (`process.cyr`'s `run` / `spawn` build
-their argv on the stack).
+their argv on the stack). `async_timeout` and `fork_with_pre_exec`, whose child runs your code, fork with it since
+6.8.1.
 
 ⚠ `chan_*` here is the **in-process MPMC thread channel**. agnos's kernel
 channel syscalls (`#97 chan_op`, minted v6.5.8) are deliberately named
@@ -1364,7 +1365,7 @@ Cooperative async runtime with epoll event loop. Tasks are function pointers sch
 | `async_read` | `async_read(fd, buf, len) → n` | Non-blocking read via fcntl O_NONBLOCK |
 | `async_await_readable_ms` | `async_await_readable_ms(fd, ms) → 1/0` | v6.5.6 — wait at most `ms` (< 0: no limit) for fd to be readable (data, a hang-up, or a pending connection on a listener); 1 = readable (a regular file is always readable), 0 = timeout / EINTR / not open (at once, never a hang); an `ms` above INT_MAX is clamped to it. One `fd_wait_ready` on every host target: poll(2) on Linux (since 6.6.20 — the epoll body it replaced read a regular file as a timeout and hung for ever on a closed fd), BSD poll on macOS and WSAPoll on Windows (sockets only; another HANDLE answers 0 at once) since 6.6.19; on agnos one `epoll_wait`#21 that takes nothing, for a socket, a channel end, a signalfd or a timerfd (6.7.22, agnos 1.57.18 — an older kernel has the socket adapter's readiness probe, which pre-accepts / peeks one byte into a stash the next accept / read delivers first), and an fd it cannot watch (a pipe, a file) answers 1 at once (its read blocks) |
 | `async_await_readable` | `async_await_readable(fd) → 0` | Block without limit until fd is readable: `async_await_readable_ms(fd, -1)`. On macOS, Windows and agnos a no-op that returned at once until 6.6.19 |
-| `async_timeout` | `async_timeout(fp, arg, ms) → result/-1` | Run function with timeout (ms); uses fork/pipe/epoll |
+| `async_timeout` | `async_timeout(fp, arg, ms) → result/-1` | Run function with timeout (ms); it runs in a forked child, and may allocate with other threads running (6.8.1) |
 | `cancel_token_new` | `cancel_token_new() → tok` | Create cancellation token (0 = live) |
 | `cancel_token_signal` | `cancel_token_signal(tok) → 0/-1` | Signal cancellation (atomic_store) |
 | `cancel_token_check` | `cancel_token_check(tok) → 1/0` | Check if cancelled (atomic_load; 1 = cancelled) |

@@ -52,6 +52,7 @@ include "lib/slice.cyr"
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_MACOS
 include "lib/process.cyr"
+include "lib/freelist.cyr"   # fork_safe (async_timeout)
 # A park's deadline (async_wait_fd_ms) is read on chrono's monotonic clock. CHANGELOG [6.7.21]
 include "lib/chrono.cyr"
 #endif
@@ -1422,7 +1423,8 @@ fn async_timeout(fp, arg, ms): i64 {
     if (sys_pipe(&pipefd) < 0) { return 0 - 1; }      # no fd was made: close none
     var rfd = load32(&pipefd);
     var wfd = load32(&pipefd + 4);
-    var pid = sys_fork();
+    # fork_safe: the body may allocate, and another thread may hold an allocator lock now. CHANGELOG [6.8.1]
+    var pid = fork_safe();
     if (pid < 0) {
         syscall(SYS_CLOSE, rfd);
         syscall(SYS_CLOSE, wfd);

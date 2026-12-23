@@ -30,6 +30,7 @@ include "lib/fnptr.cyr"
 #ifdef CYRIUS_TARGET_AGNOS
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/freelist.cyr"   # fork_safe (async_timeout)
 # 6.6.19: async_await_readable_ms's deadline reads chrono's monotonic clock (#95 first, latched
 # fallback to #40 — agnos_monotonic_clock_rdtsc.sh).
 include "lib/chrono.cyr"
@@ -458,7 +459,8 @@ fn async_timeout(fp, arg, ms): i64 {
     if (sys_pipe(&fds) < 0) { return 0 - 1; }
     var rfd = load64(&fds);
     var wfd = load64(&fds + 8);
-    var pid = sys_fork();
+    # fork_safe: the body may allocate, and another thread may hold an allocator lock now. CHANGELOG [6.8.1]
+    var pid = fork_safe();
     if (pid < 0) { sys_close(rfd); sys_close(wfd); return 0 - 1; }
     if (pid == 0) {
         sys_close(rfd);
