@@ -8943,7 +8943,9 @@ switch's jump table, and code holding an instruction the decoder does not know (
 The note and the elimination belong to a build that succeeds: a compile that reported an error writes
 no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
 only caller the error had cut, as in `fn m( { return d(); }`). The refusal of a reachable call to an
-undefined fn is such an error (6.7.21; the note printed above it).
+undefined fn is such an error (6.7.21; the note printed above it). The bytes the note counts are the ones
+`CYRIUS_DCE=1` takes, each counted once (6.8.1; until then a dead `#naked` fn behind another dead fn was
+counted and then kept, and a dead generic instance was counted again in the dead fn it was emitted in).
 
 An `&f` reaches `f` from the fn whose body holds it, as a call does — a closure literal, a dyn's
 vtable fill and an `async fn`'s Future (its `f$impl`) the same — and one outside every fn (top-level

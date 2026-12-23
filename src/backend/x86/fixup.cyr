@@ -920,8 +920,11 @@ fn _fx_walk_ok_map(S, fnc): i64 {
 # future codegen outside the decoder's subset — and an overshoot means the "fn" spills past its
 # end (v4.4.5, src/backend/x86/decode.cyr; 6.7.20: the shared walk, which steps over the body's
 # switch tables).
+# 6.8.1: every body is judged before one is filled. What makes one safe may be the RET before it, a dead body's own:
+# filled first, it left a #naked fn or one that ends in no `leave; ret` behind it in the image, though the note without
+# the flag had counted it. No bitmap (no memory for one): nothing is filled. CHANGELOG [6.8.1]
 fn _fx_dce_sweep(S, live, fnc, dce_enabled, rmb): i64 {
-    var nbytes = 0;
+    if (rmb == 0) { return 0; }
     var fi = 0;
     while (fi < fnc) {
         var dfoff = L64(_fnt_offsets + fi * 8);
@@ -930,14 +933,6 @@ fn _fx_dce_sweep(S, live, fnc, dce_enabled, rmb): i64 {
                 var dfend = GFNE(S, fi);
                 if (_fx_dead_safe(dfoff, dfend) == 1) {
                     if (DECODE_WALK_OK(_codebuf_base, dfoff, dfend) == 1) {
-                        nbytes = nbytes + (dfend - dfoff);
-                        if (dce_enabled == 1) {
-                            var nop_i = dfoff;
-                            while (nop_i < dfend) {
-                                store8(_codebuf_base + nop_i, 0x90);
-                                nop_i = nop_i + 1;
-                            }
-                        }
                         # v6.5.72: hand the fill to the whole-program compactor so the bytes are
                         # REMOVED rather than overwritten (code shifting keeps cycc==cycc, measured
                         # at v6.5.68). 6.6.18: the run is recorded whether or not the flag is set.
@@ -952,7 +947,20 @@ fn _fx_dce_sweep(S, live, fnc, dce_enabled, rmb): i64 {
         }
         fi = fi + 1;
     }
-    return nbytes;
+    if (dce_enabled == 1) { _fx_dce_fill(S, fnc, rmb); }
+    return _dce_swept_bytes(S, rmb, fnc);
+}
+fn _fx_dce_fill(S, fnc, rmb): i64 {
+    var fi = 0;
+    while (fi < fnc) {
+        if ((load8(rmb + (fi >> 3)) & (1 << (fi & 7))) != 0) {
+            var at = L64(_fnt_offsets + fi * 8);
+            var end = GFNE(S, fi);
+            while (at < end) { store8(_codebuf_base + at, 0x90); at = at + 1; }
+        }
+        fi = fi + 1;
+    }
+    return 0;
 }
 # 1 when no execution reaches any byte of the dead body [dfoff, dfend). Three independent checks,
 # ANY of which is sufficient (v4.4.4 — adds the third, epilogue-ends check, which is the

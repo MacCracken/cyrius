@@ -977,6 +977,19 @@ fn _dce_swept_build(S, sw, fnc): i64 {
     _dce_sw_base = b;
     return 1;
 }
+# The bytes the bodies in `sw` cover, each byte once: a dead generic instance lies inside the dead fn it was emitted in.
+# It is the number the unreachable-fns note gives, the same with CYRIUS_DCE=1 and without. CHANGELOG [6.8.1]
+fn _dce_swept_bytes(S, sw, fnc): i64 {
+    if (_dce_swept_build(S, sw, fnc) == 0) { return 0; }
+    var n = 0;
+    var k = 0;
+    while (k < _dce_sw_n) {
+        var r = L64(_dce_sw_base + k * 8);
+        n = n + (r & 0xFFFFFFFF) - (r >> 32);
+        k = k + 1;
+    }
+    return n;
+}
 # 1 when code offset coff lies in a removed body (`_dce_swept_build` must have succeeded); a negative one never does.
 fn _dce_in_swept(coff): i64 {
     if (coff < 0) { return 0; }

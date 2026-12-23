@@ -111,24 +111,34 @@ fn _dce_word_walk(S, live, fnc, cp, acp, dbg): i64 {
 
 # THE SWEEP: the dead bodies it covers, in the bitmap `sw`, and with `fill` (CYRIUS_DCE=1) each word of them a `nop`.
 # A body is covered when nothing runs into it: the word before it, or its own last, is a `ret`. With words of one size
-# there is no decoder to ask first, as x86 has. Returns the bytes covered.
+# there is no decoder to ask first, as x86 has. Every body is judged before one is filled: the `ret` before it may be a
+# dead body's own (x86/fixup.cyr _fx_dce_sweep). Returns the bytes covered, 0 without a bitmap (no memory for one).
 fn _dce_word_sweep(S, live, fnc, sw, fill, ret, nop): i64 {
-    var bytes = 0;
+    if (sw == 0) { return 0; }
     _dce_live_starts(S, live, fnc);   # 6.7.14: for `_dce_holds_live` (runtime.cyr)
     var fi = 0;
     while (fi < fnc) {
         if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
             var lo = L64(_fnt_offsets + fi * 8);
             var hi = GFNE(S, fi);
-            if (_dce_word_safe(lo, hi, ret) == 1) {
-                bytes = bytes + (hi - lo);
-                _bm_set(sw, fi);
-                while (fill == 1 && lo + 4 <= hi) { store32(_codebuf_base + lo, nop); lo = lo + 4; }
-            }
+            if (_dce_word_safe(lo, hi, ret) == 1) { _bm_set(sw, fi); }
         }
         fi = fi + 1;
     }
-    return bytes;
+    if (fill == 1) { _dce_word_fill(S, fnc, sw, nop); }
+    return _dce_swept_bytes(S, sw, fnc);
+}
+fn _dce_word_fill(S, fnc, sw, nop): i64 {
+    var fi = 0;
+    while (fi < fnc) {
+        if ((load8(sw + (fi >> 3)) & (1 << (fi & 7))) != 0) {
+            var at = L64(_fnt_offsets + fi * 8);
+            var hi = GFNE(S, fi);
+            while (at + 4 <= hi) { store32(_codebuf_base + at, nop); at = at + 4; }
+        }
+        fi = fi + 1;
+    }
+    return 0;
 }
 # 1 when the dead body [lo, hi) can go. 6.7.14: a live fn inside it (an inline generic instance) keeps it whole.
 fn _dce_word_safe(lo, hi, ret): i64 {
