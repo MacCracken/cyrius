@@ -244,6 +244,11 @@
 #       regex_empty_iteration.tcyr (3,411 native, 2,084 cx).
 #   R68 (6.8.1; the sankoch 2.10.3 refold) tests/tcyr/crossos/sankoch_outlives_an_alloc_scope.tcyr — the folded
 #       sankoch keeps its tables and its contexts' blocks out of a caller's alloc_push scope: 45 on each leg.
+#   R69 (6.8.1) tests/tcyr/crossos/tailcall_struct_ptr_params.tcyr — 157 on each leg; a by-value callee declared BELOW its
+#       caller under a `#naked` cost a tail call on cx alone, whose `#naked` fn copies as any other does.
+#   R70 - R74 (6.8.1) five files that state what cxvm declines, on the cx leg alone: async_timeout_result (2),
+#       exec_child_signal_state (2), fork_refused_stays_negative (1), net_connect_nb_so_error (3), process_exec_str (2).
+# mutant: cx_maybe_naked src/frontend/parse/fn/sig.cyr - "    if (_TARGET_CX == 1) { return 0; }\n    var j = ti - 1;" => "    var j = ti - 1;" -> "R69 tests/tcyr/crossos/tailcall_struct_ptr_params.tcyr cxvm"
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source (R55's, R60's, R61's and R64's - R68's are
 #   written: their assertions come from a table or a loop), and each
@@ -1166,7 +1171,23 @@ wrote_pair R67 tests/tcyr/crossos/regex_empty_iteration.tcyr 3411 2084
 echo "R68 — sankoch_outlives_an_alloc_scope.tcyr (the sankoch fold in an alloc_push step loop; 6.8.1):"
 wrote_pair R68 tests/tcyr/crossos/sankoch_outlives_an_alloc_scope.tcyr 45 45
 
-WANT=159
+# ── R69 - R74 — six files that compiled for cx and failed on cxvm, where nothing ran them (6.8.1) ──
+# cxonly LABEL SRC N — the cx leg alone: the corpus runs the native one, whose count depends on who runs it.
+cxonly() {
+    if "$CX" < "$2" > "$T/co.cyx" 2> "$T/coe"; then
+        dirleg cx "$T/co.cyx" "$T/coo"; summary "$1 $2 cxvm" "$T/coo" "$RC" "$3"
+    else bad "$1 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/coe")"; fi
+}
+echo "R69 — tailcall_struct_ptr_params.tcyr (a tail call past an address-passed parameter, 100,000 levels on cx; a \`#naked\` fn is an ordinary one there):"
+wrote_pair R69 tests/tcyr/crossos/tailcall_struct_ptr_params.tcyr 157 157
+echo "R70 - R74 — what cxvm declines, stated by the file: no pipe, no exec, no signal state, no resource limits, no bind:"
+cxonly R70 tests/tcyr/concurrency/async_timeout_result.tcyr 2
+cxonly R71 tests/tcyr/crossos/exec_child_signal_state.tcyr 2
+cxonly R72 tests/tcyr/crossos/fork_refused_stays_negative.tcyr 1
+cxonly R73 tests/tcyr/crossos/net_connect_nb_so_error.tcyr 3
+cxonly R74 tests/tcyr/platform/process_exec_str.tcyr 2
+
+WANT=166
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
 echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block set up inside an alloc_push scope survives the scope's reset and a regex search takes nothing from it on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37), and the one-pass regex search gives 6.7.21's answers on cxvm as natively (R38), and a regex program shared by two workers is only read, REGEX_UNICODE matches code points and fmt_int_buf writes every length edge on cxvm as natively (R39-R41), and the integer vectors' and / or / xor, shifts and 16-byte lookup answer on cxvm as natively (R42-R44), and an inline array field is laid out, subscripted, copied, initialised and derived on cxvm as natively (R45-R51), and cxvm answers the CPU-time clocks with CPU time and refuses an id that names no clock, as natively (R52 / R53), and file_write_atomic keeps the old file when its flush fails and writes when it is refused, on cxvm as natively (R54), and a repeated group keeps its number and a named struct literal may leave out a field of no size on cxvm as natively (R55 / R56), and f64_fma's integer path gives glibc's bits on cxvm as natively (R57), and fmt_float_buf prints the exact value's digits on cxvm as natively (R58), and the sankoch fold keeps its own blocks out of a caller's alloc_push scope on cxvm as natively (R68)"

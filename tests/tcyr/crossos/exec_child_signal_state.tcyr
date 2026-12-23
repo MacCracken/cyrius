@@ -223,8 +223,20 @@ fn main(): i64 {
     if (argc() > 1) { return _child(argv(1)); }
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
     _parent();
     #endif
+    #endif
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    # The premise, asserted: these go red the day cxvm keeps a guest's signal state or runs a program for it.
+    test_group("cx: no signal state of the guest's own, and no exec to hand one to");
+    var cset[8];
+    store64(&cset, 2);
+    assert_eq(sys_sigprocmask(SIG_BLOCK, &cset, 0), 0 - 38, "sys_sigprocmask is declined (-38)");
+    var cav = vec_new();
+    vec_push(cav, "/bin/sh");
+    assert_eq(exec_vec(cav), 127, "exec_vec: the execve is declined and the child ends with 127");
     #endif
     #ifdef CYRIUS_TARGET_WIN
     test_group("Windows: no fork, no POSIX signal state to inherit (process_win.cyr)");

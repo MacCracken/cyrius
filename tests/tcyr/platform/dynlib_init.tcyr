@@ -33,10 +33,12 @@ if (boot_rc != 0) {
     # and the bootstrap is broken, so only 1 is an honest skip. CHANGELOG [6.6.10]
     assert_eq(boot_rc, 1, "declined because the loader was not opened (2/3 = found but broken)");
     #ifdef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_TARGET_WIN       # it declines by design there, and wine shows the Linux host's loader. CHANGELOG [6.8.1]
     # x86_64: a decline is honest only when the loader really is absent. (aarch64 declines
     # by design — dynlib_open is x86_64-only — whether or not a foreign loader is on disk,
     # e.g. the host's under qemu-user, so this half is x86-only.)
     assert_neq(sys_access("/lib64/ld-linux-x86-64.so.2", 0), 0, "the x86-64 glibc loader is absent on this host");
+    #endif
     #endif
     # exit WITH the failure count — `syscall(60, 0)` scored a failed SKIP as a pass
     var _r = assert_summary();

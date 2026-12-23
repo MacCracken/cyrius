@@ -391,8 +391,16 @@ fn main(): i64 {
     assert_eq(async_timeout(&_at_mark, 7, 1000), 0 - 1, "Windows: async_timeout is refused (-1; no fork to bound)");
     assert_eq(_at_ran, 0, "  ... and the body never ran");
     #endif
+    #ifdef CYRIUS_TARGET_CX
+    # The premise, asserted: this row goes red the day cxvm makes a pipe.
+    var cpfd[16];
+    assert_eq(sys_pipe(&cpfd), 0 - 38, "premise: cxvm makes no pipe, so no body can hand its result back");
+    assert_eq(async_timeout(&_at_ok, 2, 1000), 0 - 1, "cx: async_timeout is -1, never a fabricated result");
+    #endif
     #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(async_timeout(&_at_ok, 2, 1000), 42, "a forked body returning 42 gives 42");
+    #endif
     #endif
     #endif
     return assert_summary();
