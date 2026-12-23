@@ -43,6 +43,7 @@
 # mutant: guess_denormal programs/lint/init_order.cyr _iu_guess "return f64_div(f64_from(12345679), f64_from(10000019));" => "return 1;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: guess_one programs/lint/init_order.cyr - "var _IU_GUESS = 0x7FFFFFFF;" => "var _IU_GUESS = 1;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: float_compare programs/lint/init_order.cyr _iu_fcmp "return f64_eq(a, b);" => "return 1;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: pointer_two_lists programs/lint/init_order.cyr _iu_type_ptr "if (_iu_gtodd(u + 1, e) == 1) { _iut_half = 1; e = e - 1; }" => "_iut_half = 1; e = e - 1;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: generic_unbound programs/lint/init_order.cyr _iu_env "store64(r + 8, _iut_ft);" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: macro_call programs/lint/init_order.cyr _iu_id "if (mt != 0) { x = _iu_expand(buf, e, n, mt, off); }" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: macro_in_order programs/lint/init_order.cyr _iu_build "    _iu_defs = 1;   # an included file cannot define one (the compiler refuses it by name)\n    if (_iu_mdn > 0) { _iu_main(buf, total); }" => "    _iu_mdn = 0;" -> "axis 4 macro below"
@@ -545,6 +546,8 @@ var d58 = K.KB;
 var d59 = UB;
 var d60 = P3 { U.UB, SOME, KA };
 var d61 = 8 / UD;
+var d62: *BX<BX<P1>> = 0;
+var d63: Vec<BX<BX<P1>>> = 5;
 var r01 = f(1);
 var r02 = "abc";
 var r03 = &d01;
@@ -640,7 +643,7 @@ fn alloc(n) { return 0; }
 EOF
 NAMES=$(sed -n 's/^var \([a-z0-9]*\).*/\1/p' "$T/shapes")
 LATE=$(printf '%s\n' "$NAMES" | grep '^r' | paste -sd' ' -)
-check "axis 3: the table holds its shapes (floor)" yes "$([ "$(printf '%s\n' "$NAMES" | wc -l)" -ge 106 ] && echo yes || echo no)"
+check "axis 3: the table holds its shapes (floor)" yes "$([ "$(printf '%s\n' "$NAMES" | wc -l)" -ge 108 ] && echo yes || echo no)"
 { sed -n '1p' "$T/pre"; for v in $NAMES; do echo "var rd_$v = $v;"; done; sed '1d' "$T/pre"; cat "$T/shapes"
   echo 'const LATE_C = 4;'; } > "$T/shapes.cyr"
 lint "$T/shapes.cyr"

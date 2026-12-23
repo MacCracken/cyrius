@@ -1358,7 +1358,7 @@ fn _iu_type_ptr(t): i64 {
     if (u == t + 1) { _iut_ps = TOKVAL(0, u); }
     if (_iu_t(u + 1) == 19) {
         var e = _iu_gt(u + 1);
-        if (_iu_t(e - 1) == 39) { _iut_half = 1; e = e - 1; }
+        if (_iu_t(e - 1) == 39) { if (_iu_gtodd(u + 1, e) == 1) { _iut_half = 1; e = e - 1; } }
         _iut_end = e;
     }
     return 0;
