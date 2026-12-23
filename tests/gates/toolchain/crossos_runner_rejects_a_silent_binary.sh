@@ -61,6 +61,18 @@
 # counted as a pass -> "1 0 0"; the K field ignored (the `_nk=` read deleted) -> "0 1 0". THE CASS
 # LEG: scripts/cross-os-selfhost.sh's own copy of the rule (`_co_tcyr_grade`, extracted) over the
 # same shapes, CRLF output included, and its two mutant readers.
+#
+# 6.8.1 — RV RUNS A LIST. riscv64's compiler has no float, SIMD, u128 or by-value emitter yet, so its leg runs the files
+# that compile. LT_LIST names them to the runner; a list it cannot read, or a path in it that is not there, must give no
+# summary (rows L1 - L3), which the leg refuses. scripts/cross-os-selfhost.sh's `_co_rv_select` derives the list, and rows
+# R1 - R7 run it, extracted, over a stand-in compiler: a file refused for an unwritten emitter or for sakshi's missing arm
+# waits, and one refused for anything else beside those, a compiler that writes nothing at exit 0, no file that compiles,
+# and a whole-corpus list under the floor each fail the leg. CHANGELOG [6.8.1]
+# mutant: list_ignored scripts/cross-os-libtest-runner.sh - "if [ -n \"${LT_LIST:-}\" ]; then" => "if false; then" -> "row L1"
+# mutant: listed_file_missing scripts/cross-os-libtest-runner.sh - "[ -f \"$t\" ] || { echo \"__LIBTEST_NOFILE__ $t\"; exit 3; }" => ":" -> "row L2"
+# mutant: any_refusal_waits scripts/cross-os-selfhost.sh - "      else v=bad; fi\n    fi" => "      else v=emitter; fi\n    fi" -> "row R3"
+# mutant: empty_output_ok scripts/cross-os-selfhost.sh - "if [ \"$rc\" = 0 ] && [ -s \"$OUT/$k.bin\" ]; then v=ok" => "if [ \"$rc\" = 0 ]; then v=ok" -> "row R4"
+# mutant: floor_unread scripts/cross-os-selfhost.sh - "[ \"$_ro\" -lt \"$CO_RV_FLOOR\" ]" => "false" -> "row R6"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -162,6 +174,65 @@ _row H gh 1 0 "$RUNNER" "skipmix:SKIPMIX"
 _real H gh/skipmix.tcyr 1
 # I — 6.7.21: every row a skip, but the process exits 3 -> a failure, never a SKIP.
 _row I gi 0 1 "$RUNNER" "skipexit3:SKIPEXIT3"
+
+# L — 6.8.1: LT_LIST runs what it names and nothing else; what it cannot run it never sums up.
+printf 'tests/tcyr/gl/good.tcyr\n' > "$D/_cyaud/lt_one"
+printf 'tests/tcyr/gl/good.tcyr\ntests/tcyr/gl/gone.tcyr\n' > "$D/_cyaud/lt_gone"
+: > "$D/_cyaud/lt_empty"
+export LT_LIST=lt_one
+_row L1 gl 1 0 "$RUNNER" "good:REAL" "bad:FAILING"
+unset LT_LIST
+printf '%s\n' "$_ROW_OUT" | grep -q '^TCYR_REAL fixturehost gl/bad' && bad "row L1: a file the list does not name ran"
+_nolist() {   # $1 = id, $2 = the list, $3 = what the runner must say
+    NROWS=$((NROWS + 1))
+    set +e
+    _out=$(cd "$D/_cyaud" && HOME="$D" LT_LIST="$2" sh "$RUNNER" './cc' 0 gl . fixturehost 2>&1); _lrc=$?
+    set -e
+    [ "$_lrc" != 0 ] || bad "row $1: exit 0"
+    printf '%s\n' "$_out" | grep -q '__LIBTEST_SUMMARY__' && bad "row $1: a summary for a list it could not run"
+    printf '%s\n' "$_out" | grep -qxF "$3" || bad "row $1: want '$3', got '$(printf '%s' "$_out" | head -2 | tr '\n' ' ')'"
+    return 0
+}
+_nolist L2 lt_gone "__LIBTEST_NOFILE__ tests/tcyr/gl/gone.tcyr"
+_nolist L3 lt_empty "__LIBTEST_NOLIST__ lt_empty"
+
+# R — 6.8.1: scripts/cross-os-selfhost.sh's `_co_rv_select`, extracted, over a stand-in compiler whose answer is the
+# file's own first word.
+S="$D/rvsel"; mkdir -p "$S/t"
+awk '/^CO_RV_FLOOR=/ { on = 1 } on { print } on && /^}$/ { exit }' "$ROOT/scripts/cross-os-selfhost.sh" > "$S/fn.sh"
+grep -q '^_co_rv_select() {$' "$S/fn.sh" || bad "row R1: _co_rv_select could not be read out of cross-os-selfhost.sh"
+cat > "$S/cc" <<'CCEOF'
+#!/bin/sh
+E='the riscv64 backend cannot compile this yet: EI2F is not written'
+K="undefined variable '_SK_SYS_WRITE' (missing include or enum?)"
+read -r w
+case $w in
+  ok) echo image ;;
+  emitter) echo "error:a.cyr:1:1: $E" >&2; exit 1 ;;
+  sakshi) echo "error:lib/sakshi.cyr:1:1: $K" >&2; exit 1 ;;
+  mixed) echo "error:a.cyr:1:1: $E" >&2; echo "error:a.cyr:2:1: undefined variable 'zq'" >&2; exit 1 ;;
+  silent) exit 0 ;;
+esac
+CCEOF
+chmod +x "$S/cc"
+for _w in ok emitter sakshi mixed silent; do echo $_w > "$S/t/$_w.tcyr"; done
+_sel() {   # $1 = id, $2 = CYRIUS_CROSS_OS_FULL, $3 = the floor, $4 = want rc, $5 = a line it must print, $6... = the files
+    NROWS=$((NROWS + 1))
+    _sid=$1; _sfull=$2; _sfl=$3; _swr=$4; _swl=$5; shift 5
+    _sf=$(for _w in "$@"; do echo "$S/t/$_w.tcyr"; done)
+    _src=0
+    _so=$( . "$S/fn.sh"; CO_RV_FLOOR=$_sfl; CYRIUS_CROSS_OS_FULL=$_sfull; _co_rv_select "$S/cc" "$_sf" "$S/out") || _src=1
+    [ "$_src" = "$_swr" ] || bad "row $_sid: exit $_src, want $_swr: $(printf '%s' "$_so" | tail -1)"
+    printf '%s\n' "$_so" | grep -qF "$_swl" || bad "row $_sid: want '$_swl', got '$(printf '%s' "$_so" | tail -1)'"
+}
+_sel R1 0 9 0 "corpus: 1 of 3 tcyr, every one riscv64 compiles today; 1 wait for an emitter and 1 for sakshi" ok emitter sakshi
+[ "$(cat "$S/out/ok" 2>/dev/null)" = "$S/t/ok.tcyr" ] || bad "row R2: the list is not exactly the file that compiles"
+NROWS=$((NROWS + 1))
+_sel R3 0 1 1 "1 .tcyr refused for a reason other than" ok mixed
+_sel R4 0 1 1 "silent.tcyr: no output and no error" ok silent
+_sel R5 0 0 1 "riscv64 compiles none of the 1 selected" emitter
+_sel R6 1 2 1 "riscv64 compiles 1 of 2 .tcyr, under the floor of 2" ok emitter
+_sel R7 1 1 0 "corpus: 1 of 2 tcyr" ok emitter
 
 # ── mutant: the runner with the summary check deleted. Row B must then read "1 0".
 MUT="$D/runner_mut.sh"

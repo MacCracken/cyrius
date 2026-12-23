@@ -23,6 +23,8 @@
 # the same fixed-name collision the caller just removed — two runs on one host shared it.
 # The caller already cd's into its per-run dir before invoking this, so "." is the default.
 # CHANGELOG [6.6.6]
+# 6.8.1: LT_LIST names a file of .tcyr paths, one a line, to run in place of the walk (rv: what riscv64 compiles yet). A
+# list that cannot be read, or a path in it that is not there, ends the run with no summary, which the caller refuses.
 CC_CMD="$1"; DO_SIGN="$2"; SUBDIR="$3"; RUNDIR="${4:-.}"; LT_HOST="${5:-host}"
 cd "$RUNDIR" || exit 2
 
@@ -72,7 +74,13 @@ ROOT="tests/tcyr"
 [ -n "$SUBDIR" ] && ROOT="tests/tcyr/$SUBDIR"
 if [ ! -d "$ROOT" ]; then echo "__LIBTEST_NODIR__ $ROOT"; exit 3; fi
 p=0; f=0; sk=0; hung=0; bad=""; skipped=""
-for t in $(find "$ROOT" -name '*.tcyr' | sort); do
+if [ -n "${LT_LIST:-}" ]; then
+    LT_FILES=$(cat "$LT_LIST") && [ -n "$LT_FILES" ] || { echo "__LIBTEST_NOLIST__ $LT_LIST"; exit 3; }
+    for t in $LT_FILES; do [ -f "$t" ] || { echo "__LIBTEST_NOFILE__ $t"; exit 3; }; done
+else
+    LT_FILES=$(find "$ROOT" -name '*.tcyr' | sort)
+fi
+for t in $LT_FILES; do
     [ -e "$t" ] || continue
     b=${t#tests/tcyr/}
     rel=$b

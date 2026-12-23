@@ -3,7 +3,7 @@
 # (6.6.20, CLN-05).
 #
 # THE DEFECT. scripts/release-gate.sh step 4 runs `cross-os-selfhost.sh "$H" "crossos"` for
-# ecb ach cass pi — the self-host AND the platform libtest (tests/tcyr/crossos/ on the native
+# ecb ach cass pi (and rv, 6.8.1) — the self-host AND the platform libtest (tests/tcyr/crossos/ on the native
 # compiler). The CLI's cross-OS verb (`_cross_os_selfhost`, cbt/commands/audit.cyr) passed `crossos`
 # to ach ONLY: pi and cass ran a bare self-host, and ecb an inline self-host + exit-42 sequence
 # with no libtest — while the ach comment said the libtest ran "matching ecb/cass/pi". So the verb
@@ -18,7 +18,7 @@
 #
 # AXES
 #   0  the expected calls are DERIVED from scripts/release-gate.sh — its `for H in …` host list
-#      (floor: 4 hosts) and the selector it passes — never written down here
+#      (floor: 5 hosts, since 6.8.1) and the selector it passes — never written down here
 #   1  the verb hands every one of those hosts to cross-os-selfhost.sh with that selector, once,
 #      and makes no other cross-os-selfhost.sh call
 #   2  it reports a PASS line per host naming the crossos libtest, and exits 0 over a green run
@@ -44,7 +44,7 @@ echo "axis 0 — release-gate step 4, derived from scripts/release-gate.sh:"
 HOSTS=$(sed -n 's/^for H in \(.*\); do$/\1/p' "$ROOT/scripts/release-gate.sh" | head -1)
 SEL=$(sed -n 's/.*cross-os-selfhost\.sh "\$H" "\([^"]*\)".*/\1/p' "$ROOT/scripts/release-gate.sh" | head -1)
 nh=$(echo $HOSTS | wc -w | tr -d ' ')
-check "the step-4 loop names at least 4 hosts ($HOSTS)" "yes" "$([ "$nh" -ge 4 ] && echo yes || echo no)"
+check "the step-4 loop names at least 5 hosts ($HOSTS)" "yes" "$([ "$nh" -ge 5 ] && echo yes || echo no)"
 check "it passes a libtest selector ($SEL)" "yes" "$([ -n "$SEL" ] && echo yes || echo no)"
 EXPECT=$(for h in $HOSTS; do echo "$h $SEL"; done | sort)
 

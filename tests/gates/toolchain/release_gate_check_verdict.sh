@@ -143,7 +143,7 @@ grep -qF "sed 's/^DSKIP /    (driver row) /'" "$ROOT/scripts/check.sh" || fail "
 grep -qF "sed 's/^SKIP /    /'" "$ROOT/scripts/check.sh" || fail "axis 9: check.sh's shell-gate SKIP line changed"
 
 # ── axis 10: step 3 itself goes through the verdict, the real allowlist is EMPTY (6.7.16),
-# the fixture list is read by --check-verdict alone, and the header names all four cross-OS
+# the fixture list is read by --check-verdict alone, and the header names every cross-OS
 # hosts ─────────────────────────────────────────────────────────────────────────────────
 grep -q '^_rg_check_verdict "\$T/check.out" "\$rc" || fail' "$RG" || fail "axis 10: step 3 does not use _rg_check_verdict"
 _top=$(grep -c '^RG_SKIP_ALLOW=' "$RG" || true)
@@ -164,6 +164,7 @@ _fx=$(awk '
 [ -z "$_fx" ] || fail "axis 10: RG_SKIP_ALLOW is set, or RG_SKIP_ALLOW_FIXTURE read, outside --check-verdict:
 $_fx"
 grep -q '^#   4\. cross-OS self-host .*ach' "$RG" || fail "axis 10: the header's step 4 does not name ach"
+sed -n '/^#   4\. cross-OS self-host/,/^#   5\./p' "$RG" | grep -q 'rv (riscv64)' || fail "axis 10: the header's step 4 does not name rv"
 
 # ── axis 11 (6.7.7): a RED run names the driver's failing rows, and fail() keeps check.sh's
 # output — the first 6.7.7 gate run was RED on "the cyrius check binary" with no file named and

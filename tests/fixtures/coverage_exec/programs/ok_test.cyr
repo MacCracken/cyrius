@@ -1,5 +1,5 @@
 # Exits 0 by `syscall(SYS_EXIT, 0)` inside a fn. Enters sh_a, sh_b, the #inline sh_inl (a replay,
-# no call) and sh_gen<f64>; names sh_d only in a branch it never takes. Its OWN fns are `<source>`
+# no call) and an instance of sh_gen; names sh_d only in a branch it never takes. Its OWN fns are `<source>`
 # records, never src/ surface: `shapes_local`, and a `shapes` that shadows src/shapes.cyr's (the
 # compiler warns: the last definition wins) — neither may mark src's `shapes` executed.
 include "src/shapes.cyr"
@@ -10,7 +10,12 @@ fn shapes(): i64 { return 2; }
 
 fn run(): i64 {
     var n = sh_a(1) + sh_b(2) + sh_inl(3);
+    #ifdef CYRIUS_ARCH_RISCV64
+    var g: i32 = sh_gen<i32>(1);     # an instance with no float in it: riscv64 has no float emitter before 6.8.2
+    #endif
+    #ifndef CYRIUS_ARCH_RISCV64
     var g: f64 = sh_gen<f64>(1.5);
+    #endif
     if (n == 0 - 99) { n = sh_d(n); }
     n = n + shapes_local() + shapes();
     if (n != 19) { return 1; }

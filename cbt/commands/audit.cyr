@@ -6,13 +6,14 @@
 # self-host is covered by check.sh; this verifies cycc reproduces itself
 # BYTE-IDENTICAL on EVERY target it claims to support, on REAL hardware —
 # the gap that let the macOS/Windows/aarch64 ports rot behind green
-# hello-world CI jobs. Four hosts, each FAIL-LOUD (an unreachable host, a
+# hello-world CI jobs. Five hosts, each FAIL-LOUD (an unreachable host, a
 # compile failure, or a non-identical fixpoint is a FAILURE — "not
 # available" is never an excuse, that placebo IS the rot):
 #   ecb  macOS arm64 (Apple Silicon)   — self-hosts
 #   ach  macOS x86_64 (Intel)          — self-hosts
 #   pi   Linux aarch64 (real ARM)      — native self-host (NOT cross-compiler)
 #   cass Windows x86_64 (PE32+)        — PE self-host
+#   rv   Linux riscv64 (6.8.1)         — native self-host
 # Each per-host sequence lives in scripts/cross-os-selfhost.sh and runs via
 # _co_run_sh (real environment so ssh/scp have HOME + agent). The install-path
 # pillars (ecb, ach, cass) stay inline here — they are not part of the release gate.
@@ -22,7 +23,7 @@
 # ach alone: pi and cass got a bare self-host, and ecb an inline self-host + exit-42 sequence that
 # predated the script's (no cx guards, no CLI-env check, no libtest) — while the ach comment said
 # the libtest ran "matching ecb/cass/pi". scripts/release-gate.sh runs
-# `cross-os-selfhost.sh "$H" crossos` for ecb ach cass pi; _co_selfhost_leg is that call, once per
+# `cross-os-selfhost.sh "$H" crossos` for ecb ach cass pi rv; _co_selfhost_leg is that call, once per
 # host, so this verb can no longer be weaker than the gate it mirrors.
 # Gate: tests/gates/toolchain/audit_platform_check_matches_release_gate.sh. CHANGELOG [6.6.20]
 fn _co_selfhost_leg(host, label): i64 {
@@ -126,6 +127,10 @@ fn _cross_os_selfhost(): i64 {
     # _TARGET_MACHO global during its own compile). Gated for real now.
     fails = fails + _co_selfhost_leg("pi", "pi (Linux aarch64)");
 
+    # rv (Linux riscv64, an Orange Pi RV2) — the fifth host, 6.8.1: one compiler source for both hosts, so the
+    # x86_64-built r0 and the board's r1 and r2 are the same bytes.
+    fails = fails + _co_selfhost_leg("rv", "rv (Linux riscv64)");
+
     # cass (Windows x86_64, PE32+) — added v6.0.45, replacing the v6.0.34
     # TODO no-op print (a silent skip is exactly the rot vector). Self-host
     # via cmd.exe (the default ssh shell is PowerShell, which lacks `<`).
@@ -153,7 +158,7 @@ fn _cross_os_selfhost(): i64 {
 
 # v6.2.12: split. `cyrius audit` (default) runs the LOCAL item suite — check.sh's
 # fmt/lint walk + format + the full .tcyr suite + every gate ("all items like
-# fmt/lint/doc/…"). The cross-OS REAL-hardware self-host (ecb/ach/pi/cass +
+# fmt/lint/doc/…"). The cross-OS REAL-hardware self-host (ecb/ach/pi/cass/rv +
 # install gates) is the heavier maintainer/release verification — it needs the
 # wired SSH verification hosts — so it now lives behind
 # `cyrius audit --internal=platform-check`, which is the full gate this command

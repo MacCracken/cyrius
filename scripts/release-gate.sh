@@ -31,7 +31,7 @@
 #                           still turns its named row red (programs/dev/mutate.cyr, in scratch
 #                           copies). Beside 3b, judged after it. Skipped under --quick.
 #   4. cross-OS self-host   ecb (macOS-arm64) + ach (Intel-Mac) + cass (Windows) + pi
-#                           (aarch64), REAL hardware; then the UNION: every .tcyr that calls
+#                           (aarch64) + rv (riscv64), REAL hardware; then the UNION: every .tcyr that calls
 #                           assert_summary( ran a real assertion on some leg (6.7.21)
 #   5. bench                record self_compile + cycc size              (non-blocking)
 #
@@ -130,13 +130,13 @@ _rg_check_verdict() {
 # apart from the passes, and every .tcyr reader grades a file whose every row is a skip SKIP —
 # never PASS. A file that skips on EVERY leg asserted nothing anywhere, and no single leg can see
 # that, so the legs each print one `TCYR_REAL <leg> <relpath> <N>` line per file (N = its real
-# passes): check.sh's driver (`linux`), cross-os-libtest-runner.sh on ecb / ach / pi and the cass leg.
+# passes): check.sh's driver (`linux`), cross-os-libtest-runner.sh on ecb / ach / pi / rv and the cass leg.
 # Every .tcyr under <$1> whose SOURCE calls assert_summary( (the readers' own source-derived rule,
-# so frontend/struct_sid_20_21_field.tcyr is exempt) needs max N >= 1 over linux, ecb, ach, cass
-# and pi; a leg that did not run the file counts 0 there (CYRIUS_CROSS_OS_FULL=0 fails closed). A
+# so frontend/struct_sid_20_21_field.tcyr is exempt) needs max N >= 1 over linux, ecb, ach, cass,
+# pi and rv; a leg that did not run the file counts 0 there (CYRIUS_CROSS_OS_FULL=0 fails closed). A
 # leg that reported no line at all is named as blind. $2... are the files holding the lines.
 # Returns 1 with the reason in _RG_WHY. CHANGELOG [6.7.21]
-RG_UNION_LEGS="linux ecb ach cass pi"
+RG_UNION_LEGS="linux ecb ach cass pi rv"
 _rg_union_verdict() {
     _RG_WHY=""
     _rg_ur=$1; shift
@@ -177,7 +177,7 @@ _rg_union_verdict() {
         printf '%s\n' "$_rg_ub" | head -40
         _rg_ubn=$(printf '%s\n' "$_rg_ub" | grep -c . || true)
         [ "$_rg_ubn" -le 40 ] || echo "  ... and $((_rg_ubn - 40)) more"
-        _RG_WHY="the four-host union: $_rg_ubn problem(s) above — a .tcyr that asserted nothing on every leg is not a pass (make one leg run a real row, or the file is dead)"
+        _RG_WHY="the union of the legs: $_rg_ubn problem(s) above — a .tcyr that asserted nothing on every leg is not a pass (make one leg run a real row, or the file is dead)"
         return 1
     fi
     return 0
@@ -390,7 +390,7 @@ fi
 echo "  OK: build/cycc is machine-derivable from the seed"
 
 # 3. check.sh -----------------------------------------------------------------
-# 6.7.0 — THE FOUR CROSS-OS LEGS RUN ALONGSIDE check.sh. They were walked one by one AFTER it, so
+# 6.7.0 — THE CROSS-OS LEGS RUN ALONGSIDE check.sh. They were walked one by one AFTER it, so
 # the gate took ~46 minutes: check.sh, then ecb, ach, cass and pi in turn. cross-os-selfhost.sh has
 # been safe to run concurrently since 6.6.6 (private local + remote staging per run) and its work
 # is mostly on the remote host, so the legs start here and are WAITED FOR, in host order, at step
@@ -399,12 +399,12 @@ _RG_PAR=1
 if [ "${CYRIUS_GATE_SERIAL:-0}" = "1" ]; then _RG_PAR=0; fi
 _RG_LEG_PIDS=""
 if [ "$QUICK" != "1" ] && [ "$_RG_PAR" = "1" ]; then
-    for H in ecb ach cass pi; do
+    for H in ecb ach cass pi rv; do
         sh scripts/cross-os-selfhost.sh "$H" "crossos" > "$T/co.$H.out" 2>&1 &
         eval "_RG_PID_$H=\$!"
         _RG_LEG_PIDS="$_RG_LEG_PIDS $!"
     done
-    echo "  (the cross-OS legs ecb ach cass pi started in the background — step 4 waits for them)"
+    echo "  (the cross-OS legs ecb ach cass pi rv started in the background — step 4 waits for them)"
 fi
 
 step "3/5" "check.sh (full gate suite)"
@@ -510,13 +510,13 @@ fi
 # prefix "vr01_"). A directory is checked for existence and cannot silently under-match;
 # cross-os-selfhost.sh additionally cross-checks the remote's ran-count against the count
 # selected locally, closing the "LIBTEST_OK: <host> (0 tests)" green-over-nothing path.
-step "4/5" "cross-OS self-host + cross-host platform tcyr: ecb (macOS-arm64) + ach (Intel-Mac x86-macho) + cass (Windows) + pi (aarch64) — REAL hardware"
+step "4/5" "cross-OS self-host + cross-host platform tcyr: ecb (macOS-arm64) + ach (Intel-Mac x86-macho) + cass (Windows) + pi (aarch64) + rv (riscv64) — REAL hardware"
 # v6.4.59: ach (Intel Mac, x86_64 Mach-O) added — its compiler self-hosts + the
 # usable toolchain works (wrapper argv/env/arch via r15). Without it in this
 # ONE mandated pre-tag gate, x86-macho could rot green behind a CI check exactly
 # like macOS-arm64 did for ~9 minors (the found-by-ports incident). The ach recipe
 # has the exit-42 rot-guard + the crossos subdir fires its platform libtest.
-for H in ecb ach cass pi; do
+for H in ecb ach cass pi rv; do
     echo "  --- $H ---"
     if [ "$_RG_PAR" = "1" ]; then
         eval "_rg_p=\$_RG_PID_$H"
@@ -533,6 +533,9 @@ for H in ecb ach cass pi; do
     # here, not the crossos subset — the leg's own `corpus:` line says which. CHANGELOG [6.7.12]
     _rg_corp="tests/tcyr/crossos"
     if grep -q "^  corpus: ALL " "$T/co.out"; then _rg_corp="the full tcyr corpus"; fi
+    # rv (6.8.1): the files riscv64 can compile yet, a derived list with a floor (_co_rv_select).
+    _rg_rv=$(sed -n 's/^  corpus: \([0-9]* of [0-9]*\) tcyr, every one riscv64 compiles today;.*/\1/p' "$T/co.out" | head -1)
+    if [ -n "$_rg_rv" ]; then _rg_corp="$_rg_rv tcyr, what riscv64 compiles yet"; fi
     if ! grep -q "LIBTEST_OK: $H" "$T/co.out"; then
         # What each failing test said (cass prints them as `    <test>: <line>`, 6.8.0): the tail
         # alone dropped them, and $T goes with the gate. CHANGELOG [6.8.0]
@@ -542,10 +545,10 @@ for H in ecb ach cass pi; do
     fi
     echo "  OK: $H SELFHOST_OK + LIBTEST_OK ($_rg_corp)"
 done
-# 6.7.21: the union of the five legs' per-file real-assertion counts — a .tcyr whose every row is
+# 6.7.21: the union of the legs' per-file real-assertion counts — a .tcyr whose every row is
 # an assert_skip on every leg asserted nothing anywhere (see `_rg_union_verdict`). CHANGELOG [6.7.21]
-echo "  --- the union (check.sh linux + ecb ach cass pi): every .tcyr asserts for real on some leg ---"
-_rg_union_verdict tests/tcyr "$T/check.out" "$T/co.ecb.out" "$T/co.ach.out" "$T/co.cass.out" "$T/co.pi.out" || fail "$_RG_WHY"
+echo "  --- the union (check.sh linux + ecb ach cass pi rv): every .tcyr asserts for real on some leg ---"
+_rg_union_verdict tests/tcyr "$T/check.out" "$T/co.ecb.out" "$T/co.ach.out" "$T/co.cass.out" "$T/co.pi.out" "$T/co.rv.out" || fail "$_RG_WHY"
 echo "  OK: every .tcyr that calls assert_summary( ran a real assertion on at least one leg"
 
 if [ -n "$_RG_SWEEP_PID" ]; then

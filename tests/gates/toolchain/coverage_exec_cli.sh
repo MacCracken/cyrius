@@ -475,7 +475,7 @@ for h in $HOSTS; do
     fi
     nh=$((nh + 1))
 done
-[ "$nh" -ge 4 ] || fail "XH: only $nh host leg(s) read from release-gate.sh's step 4 ($HOSTS) — expected at least ecb ach cass pi"
+[ "$nh" -ge 5 ] || fail "XH: only $nh host leg(s) read from release-gate.sh's step 4 ($HOSTS) — expected at least ecb ach cass pi rv"
 cofn _co_cov_posix | grep -qF -- "' --exec=programs/ok_test.cyr -v" || fail "XH: _co_cov_posix does not run X1 (--exec=programs/ok_test.cyr -v)"
 CK=$(cofn _co_cov_check)
 printf '%s\n' "$CK" | grep -qF '[ "$_COV_RC1" = 0 ]' && printf '%s\n' "$CK" | grep -qF '[ "$_COV_RC2" = 1 ]' || fail "XH: _co_cov_check no longer grades X1's exit 0 and X2's exit 1"
