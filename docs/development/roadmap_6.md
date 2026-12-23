@@ -220,37 +220,27 @@ Premise-check the rv64 substrate at the arc's entry (CLAUDE.md *Planning & slots
 **The release outline** (the 6.8.0 open's scoping, 2026-12-20, refuted once; the plan and its evidence are in
 `~/.cache/c6/680_rv64_partial.json`). 6.8.0 carries none of it: its performance issue changes the call / return paths and
 the register picker the rv64 emitters are written against, so the port starts after it.
-- **6.8.1** — the rv64 compiler self-hosts under qemu. First the shared seams, each with every existing compiler's OUTPUT
-  byte-identical (their own bytes change): the 95 PE stubs aarch64 and cx each carry move into one shared file; the 26
-  `_AARCH64_BACKEND` lines in 15 shared files become named target questions (16 mean "not x86"; 8 place the hidden result
-  pointer, where rv64 takes x86's answer, a0); runtime.cyr's `a64` flag becomes a target id; the fork-list gates read one
-  driver list derived from `src/main*.cyr`, with a census. Then one `src/main_riscv64.cyr` for both hosts (shown for aarch64
-  under qemu), `src/backend/riscv64/`, the syscall peer and map, the 70 self-host emitters, the DCE scan. Gates 1 – 3, and
-  a qemu rehearsal of gate 4 (r1 == r2 under qemu-riscv64). Beside the seams, a tooling bite:
-  [cyrlint's init-order rule warns a "silent zero" that is an address or a constant](issues/archived/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
-  (placed by the 6.8.0 integration, 2026-12-21). Two decisions for 6.8.1's open round, from the 6.8.0 dstub review:
-  [a typed struct declaration initialised by a free call reads its own name](issues/archived/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md)
-  and [a D1 stub's body is read for its syntax only](issues/archived/2026-12-21-a-generic-stub-s-body-is-never-checked.md). And
-  agnos's two filings (the user, 2026-12-21: "added issues by agnos will
-  go into 6.8.1 work"), both waiting on agnos's `1.58.0` tag, which assigns the numbers:
-  [the `thread_create` #117 – `thread_self` #120 peers, and `lib/thread_agnos.cyr` made concurrent](issues/archived/2026-12-21-agnos-sys-thread-117-120-peers.md)
-  and [`fd_wait_ready` on a pipe and on the keys, and `AO_APPEND`](issues/archived/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
-  And four finds of the 6.8.0 fold wave (2026-12-22, the agent's placement), three in `lib/` and one in sibci:
-  [the native TLS system roots do not survive `alloc_reset()`](issues/archived/2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md),
-  [`tls_set_idle_timeout` ends a live write](issues/archived/2026-12-22-tls-idle-timeout-ends-a-live-write.md),
-  [the Windows peer has no `sys_recvmsg`](issues/archived/2026-12-22-windows-peer-lacks-sys-recvmsg.md) and
-  [sibci renders `github.workspace` as empty](issues/archived/2026-12-22-sibci-renders-github-workspace-empty.md).
-- **6.8.2** — rv64 whole under qemu and shipped as a cross compiler (gate 5): scalar float, SIMD (per-lane scalar under
-  RV64GC), u128, struct pairs, the remaining emitters, the CLI and install plumbing, a CI arm, the corpus column. Beside
-  it, as a lane: [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
-  (a NEON direct value-form emitter; rv64's SIMD answers the same `_try_vec_direct` target question — placed by the
-  6.8.0 integration, 2026-12-21).
-- **Answered at 6.8.1's open** (the user, 2026-12-22): the baseline is **RV64GC**; the Orange Pi RV2 (`ssh rv`), up since
-  2026-12-21, **joins as a fifth verification host in 6.8.1** (gate 4 moves into it from 6.8.3; the full corpus joins it in
-  6.8.2). A raw syscall number under 1000 is x86_64's and is translated, the guide's rule (an agent default). The two
-  binding questions: a use inside its own declaration's initialiser reads the outer binding, and an uncalled generic's
-  body reports every type error. 6.8.1 also carries every open issue that is a repair: 18, the nine sigil's 3.16.0 release
-  check filed among them ([issues/README.md](issues/README.md)).
+- **6.8.1** — ✅ the riscv64 compiler self-hosts, under qemu and on the Orange Pi RV2, from ONE driver
+  (`src/main_riscv64.cyr`): the compiler x86_64 builds, the one it builds and the one that builds are the same bytes. Gates
+  1 – 4 hold, and the board is the release gate's fifth host (`ssh rv`, the user's D2; gate 4 moved into it from 6.8.3).
+  Beside it the shared seams, the 18 open repairs, the twelve folds' refold and S0. Record: CHANGELOG [6.8.1].
+  The baseline is **RV64GC** (the user's D1): no vector code, no compressed emission. A raw syscall number under 1000 is
+  x86_64's and is translated (agent default).
+- **6.8.2** — rv64 whole and shipped as a cross compiler (gate 5). What 6.8.1 measured is its worklist: of 963 `.tcyr`,
+  535 compile for riscv64 and pass on the board, 332 stop at an emitter that is not written (each refuses by its name:
+  scalar float, SIMD — per-lane scalar under RV64GC — u128, structs by value) and 96 at sakshi, which has no riscv64 arm.
+  - the emitters, then cxvm on riscv64 (it needs the floats), the CLI and install plumbing, the corpus column, the full
+    corpus on the board, DCE compaction for riscv64 (its model is not written; `CYRIUS_DCE=1` fills with no-ops there);
+  - [five folds leave a third architecture out of 38 ladders](issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md):
+    sakshi, sigil, bayan, sankoch and vani, each fixed at its source, released and refolded. First: the 96 wait for it;
+  - as a lane, [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
+    (a NEON direct value-form emitter; rv64's SIMD answers the same `_try_vec_direct` target question);
+  - its ONE decision round, four questions, each a program that changes meaning or stops or starts compiling:
+    [an enum member beats a later `const` of its name](issues/2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md),
+    [a destructure may declare a name its scope already has](issues/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md),
+    [a function-like macro's argument is split inside a literal](issues/2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md),
+    [a struct passed to a scalar parameter of a generic compiles](issues/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md);
+  - the stdlib review's S1 (below).
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 
@@ -273,7 +263,7 @@ modules one by one for hardening or their API.
 | S3 optimization | P0's bench rows re-run pinned on anshan as the new baseline (no comparison with archaemenid's figures), rows for the modules 6.7.x did not bench, the hot paths S0 finds | outputs identical; interleaved A/B, min of five, load stated; no row slower beyond its spread |
 | S4 docs | `docs/stdlib-reference.md` covers every public module, vidya's stdlib entries | `doc --check` green; the coverage count derived, not quoted |
 
-S0 opens at 6.8.1 beside the seams; the phases after it ride the following RISC-V releases in order, sized at each
+S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)); the phases after it ride the following RISC-V releases in order, sized at each
 release's open against what the port's lanes touch (a family the port is editing that release waits for the next).
 
 ---

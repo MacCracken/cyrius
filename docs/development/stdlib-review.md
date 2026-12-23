@@ -214,6 +214,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
    again. Reproduced: after a reset, `pwd_getpwnam("root")` answered uid 7777 from the program's next buffer. The same class
    as the `alloc_reset` issues of 2026-12-22, which do not name these three. `lib/process_win.cyr` `_win_sysdir_s` (the path
    of `cmd.exe`) has it too (read).
+   **Fixed in 6.8.1**, all four: a mapping of its own.
 2. The same three read at most 128 KiB and treat what came as the whole file. Reproduced: an `/etc/group` cut inside
    `sudo:x:27:alice` gave user `ali` group 27, and `alice` none. A file past the ceiling should be an error.
 3. `lib/shadow.cyr` `shadow_invalidate_cache` clears the length and leaves the password hashes in memory.
