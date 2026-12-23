@@ -1209,8 +1209,18 @@ fn _gk_stmt(S, b): i64 {
     _gk_dp = _gk_dp - 1;
     return 0;
 }
+# A `break` or `continue` outside a loop is refused at the token after it: `_gk_af` 1 gives the next statement's first
+# token its place in the source (one that writes nothing is a `$ = 0;`).
+var _gk_af = 0;
+fn _gk_after(S, d, st): i64 {
+    if (_gk_len(_gk_pre) != 0) { d = _gk_pre; }
+    if (_gk_len(d) == 0) { _gk_nop(S, d, st); _gk_put(d, 5, 0, st); }
+    return store64(load64(d) + 16, st);
+}
 fn _gk_stmt0(S, b): i64 {
     var st = _gk_i;
+    var af = _gk_af;
+    _gk_af = 0;
     var pr = _gk_pre;
     _gk_pre = _gk_buf();
     var d = _gk_buf();
@@ -1233,11 +1243,10 @@ fn _gk_stmt0(S, b): i64 {
         _gk_cut(_gk_pre, 0);
         _gk_cut(d, 0);
         _gk_toks(S, d, st, _gk_i);
-        if (TOKTYP(S, st) == 51 || TOKTYP(S, st) == 52) {   # refused at the token after it: an empty block keeps the source's
-            _gk_put(d, 13, 0, _gk_i);
-            _gk_put(d, 14, 0, _gk_i);
-        }
     }
+    if (af == 1) { _gk_after(S, d, st); }
+    _gk_af = 0;
+    if (TOKTYP(S, st) == 51 || TOKTYP(S, st) == 52) { _gk_af = 1; }
     _gk_unit(_gk_pre);
     _gk_unit(d);
     _gk_cat(b, _gk_pre);

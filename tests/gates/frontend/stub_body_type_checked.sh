@@ -63,6 +63,7 @@
 # mutant: M-GK34 src/frontend/parse/fn/stub_copy.cyr _gk_asg "if (k == 2 && o == i + 1) {" => "if (1 == 0) {" -> "TT12 "
 # mutant: M-GK35 src/frontend/parse/fn/stub_copy.cyr _gk_stmt1 "    if (t == 107) { return _gk_asrt(S, b); }" => "" -> "TT13 "
 # mutant: M-GK36 src/frontend/parse/fn/stub_copy.cyr _gk_asrt "    _gk_num(b, 1, x - 1);" => "    _gk_toks(S, b, i + 1, x);" -> "V10 "
+# mutant: M-GK37 src/frontend/parse/fn/stub_copy.cyr _gk_stmt0 "    if (af == 1) { _gk_after(S, d, st); }" => "" -> "TT15 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -265,6 +266,9 @@ x.a = two(1);
 two(1);
 #assert sizeof(P3) == 24 junk
 x.a = two(1);'
+tt TT15 'break; x.a = two(1); two(1, 2, 3);'
+tt TT16 'if (n) { continue; if (x.a) { two(1); } two(1); } n = GL; if (x.a) { break; } two(1);'
+tt TT17 'switch (x.a) { case 1: continue; two(1); case 2: x.a; two(1); }'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
