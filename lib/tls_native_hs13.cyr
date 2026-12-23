@@ -1460,6 +1460,12 @@ fn tls_native_new_server(cert_chain, cert_len, key, key_len): i64 {
 # and cost under a microsecond, so 6.6.16 let it be. A load that does elliptic-curve work per key cannot.
 # Issue 2026-12-22-tls-server-der-key-parsed-per-accept; CHANGELOG [6.8.1]
 #
+# 6.8.1 — AND THE KEY'S PUBLIC KEY IS DERIVED ONCE, IN THE SAME RECORD. Every load compares it with the
+# certificate's (_tn_pair_check), and deriving it costs what a signature does. What is remembered is the
+# public key, not "this pair fits": the comparison itself is a memeq, made anew against whatever
+# certificate the ctx holds, so a renewed certificate over the same key costs nothing and no verdict can be
+# served for another pair. Issue 2026-12-22-native-tls-loads-a-key-that-is-not-the-certificates.
+#
 # ⛔ 6.8.1 — THE RECORD WAS alloc()'s. alloc_reset(), or the reset of an alloc_push scope the first load ran
 # in, issued the record's memory again while `_tn_pk_head` still pointed at it: the next load followed
 # whatever was there as a list, or, once the same key was decoded into the same address, a ring, and
@@ -1486,10 +1492,15 @@ var _TN_PK_CACHE_MAX = 32;
 var _tn_pk_head  = 0;    # the newest entry, or 0; every entry is immutable once published
 var _tn_pk_count = 0;    # entries published; written by the claim holder only
 var _tn_pk_claim = 0;    # 0 free · 1 one thread is adding an entry
-# Entry (freelist, never freed): +0 next (older) · +8 the key's length · +16 sigil's answer (32 / 48
+var _tn_pk_derived = 0;  # public keys derived so far (_tn_pk_public): one per distinct key, whatever is accepted
+# The key material of one private key, in an entry and in a ctx (TLS_CTX_OFF_KEY_MAT) alike: +0 the scalar or
+# seed (48 B) · +48 its public key as x509_cert_pubkey has one (96 B): X || Y, or Ed25519's 32 bytes.
+var _TN_KEY_OFF_PUB = 48;
+var _TN_KEY_MAT_LEN = 144;
+# Entry (freelist, never freed): +0 next (older) · +8 the key's length · +16 the decode's answer (32 / 48
 # key-material bytes, or its negative refusal) · +24 SIG_PRIVKEY_*, the parser that took it · +32 key
-# material (48 B) · +80 the key's bytes as the caller gave them, PEM or DER.
-var _TN_PK_HDR = 80;
+# material (_TN_KEY_MAT_LEN) · +176 the key's bytes as the caller gave them, PEM or DER.
+var _TN_PK_HDR = 176;
 
 # The published entry for the key at `key`, or 0.
 fn _tn_pk_find(key, key_len): i64 {
@@ -1527,29 +1538,75 @@ fn _tn_der_privkey(key, key_len, kmat, out_algo): i64 {
     return 0 - 1;
 }
 
-# Decode the private key at `key` into `kmat` (48 B): PEM text (first byte 0x2D) through sigil's
-# pem_decode_privkey, anything else as DER. The bytes of key material, with SIG_PRIVKEY_* in *out_algo; the
-# decoder's negative refusal; or TLS_ERR_OOM for the -1 of a PEM decode that had no memory: its scratch is
+# The public key of the `algo` private key at `kmat`, into `pk_out` in the form of x509_cert_pubkey: X || Y (64 /
+# 96 B) for ECDSA P-256 / P-384, the 32 bytes of Ed25519. Constant-time in the key. Returns TLS_OK;
+# TLS_ERR_KEY_UNSUPPORTED for a scalar that is 0 or not below the curve's order, no key at all; or
+# TLS_ERR_INTERNAL when sigil cannot build its Ed25519 tables.
+# sigil has no public "public key of this scalar", and its ECDH keygen is one: from the 40 / 56 bytes c it is given
+# it makes the scalar (c mod (n - 1)) + 1 and that scalar's public key, both documented. So c = d - 1 gives d
+# back, and a d outside [1, n - 1] gives another scalar.
+fn _tn_pk_public(algo, kmat, pk_out): i64 {
+    secret var s[64];                                # Ed25519's seed || pk, or c and then the scalar of it
+    atomic_fetch_add(&_tn_pk_derived, 1);
+    if (algo == SIG_PRIVKEY_ED25519) {
+        if (ed25519_keypair(kmat, &s, pk_out) != 0) { return TLS_ERR_INTERNAL; }
+        return TLS_OK;
+    }
+    var n = 32;
+    if (algo == SIG_PRIVKEY_ECDSA_P384) { n = 48; }
+    memset(&s, 0, 8);                                # keygen takes 8 bytes more than the scalar has
+    var borrow = 1;
+    var i = n - 1;
+    while (i >= 0) {
+        var v = (load8(kmat + i) & 0xFF) - borrow;
+        store8(&s + 8 + i, v & 0xFF);
+        borrow = (v >> 63) & 1;
+        i = i - 1;
+    }
+    var pt[97];                                      # 0x04 || X || Y
+    var rc = 0;
+    if (n == 48) { rc = ecdh_p384_keygen(&s, 56, &s, &pt); }
+    else { rc = ecdh_p256_keygen(&s, 40, &s, &pt); }
+    if (rc != 0) { return TLS_ERR_KEY_UNSUPPORTED; }
+    if (_tn_ct_eq(&s, kmat, n) != 1) { return TLS_ERR_KEY_UNSUPPORTED; }
+    memcpy(pk_out, &pt + 1, 2 * n);
+    return TLS_OK;
+}
+
+# Decode the private key at `key` into `kmat` (_TN_KEY_MAT_LEN): PEM text (first byte 0x2D) through sigil's
+# pem_decode_privkey, anything else as DER, and derive its public key. The bytes of private key material, with
+# SIG_PRIVKEY_* in *out_algo; a negative refusal of the key; or what says nothing about the key: TLS_ERR_INTERNAL
+# (_tn_pk_public's), and TLS_ERR_OOM for the -1 of a PEM decode that had no memory: its scratch is
 # alloc(key_len), so the heap that refused it is asked again. Only a -1 pays for the question.
 fn _tn_pk_decode(key, key_len, kmat, out_algo): i64 {
-    if ((load8(key) & 0xFF) != 0x2D) { return _tn_der_privkey(key, key_len, kmat, out_algo); }
-    var n = pem_decode_privkey(key, key_len, kmat, 48, out_algo);
-    if (n == 0 - 1) {
-        if (alloc(key_len) == 0) { return TLS_ERR_OOM; }
+    var n = 0;
+    if ((load8(key) & 0xFF) != 0x2D) {
+        n = _tn_der_privkey(key, key_len, kmat, out_algo);
+    } else {
+        n = pem_decode_privkey(key, key_len, kmat, 48, out_algo);
+        if (n == 0 - 1) {
+            if (alloc(key_len) == 0) { return TLS_ERR_OOM; }
+        }
+    }
+    if (n <= 0) { return n; }
+    var rc = _tn_pk_public(load64(out_algo), kmat, kmat + _TN_KEY_OFF_PUB);
+    if (rc != TLS_OK) {
+        memset(kmat, 0, 48);
+        return rc;
     }
     return n;
 }
 
 # Claim holder only: decode `key` once into a new entry and publish it. The entry, or 0 when the
-# cache is full or out of memory (the decode's scratch included: nothing is published then).
+# cache is full, or the decode could not judge the key (no memory, no tables): nothing is published then.
 fn _tn_pk_new(key, key_len): i64 {
     if (_tn_pk_count >= _TN_PK_CACHE_MAX) { return 0; }
     var e = fl_alloc(_TN_PK_HDR + key_len);
     if (e == 0) { return 0; }
     var ao = 0;
     var n = _tn_pk_decode(key, key_len, e + 32, &ao);
-    if (n == TLS_ERR_OOM) {
-        fl_free(e);                 # no key material in it: the decoder never started
+    if (n == TLS_ERR_OOM || n == TLS_ERR_INTERNAL) {
+        fl_free(e);                 # no key material in it: never written, or wiped
         return 0;
     }
     store64(e + 16, n);
@@ -1579,34 +1636,33 @@ fn _tn_pk_add(key, key_len): i64 {
     return e;
 }
 
-# _tn_pk_decode(key, key_len, kmat, out_algo), answered from the cache above: 32 / 48 key-material
-# bytes written to `kmat`, the decoder's negative refusal, or TLS_ERR_OOM.
+# _tn_pk_decode(key, key_len, kmat, out_algo), answered from the cache above.
 fn _tn_privkey(key, key_len, kmat, out_algo): i64 {
     var e = _tn_pk_find(key, key_len);
     if (e == 0) { e = _tn_pk_add(key, key_len); }
     if (e == 0) { return _tn_pk_decode(key, key_len, kmat, out_algo); }
     var n = load64(e + 16);
     store64(out_algo, load64(e + 24));
-    if (n > 0) { memcpy(kmat, e + 32, n); }
+    if (n > 0) { memcpy(kmat, e + 32, _TN_KEY_MAT_LEN); }
     return n;
 }
 
 # Detect + parse the private key into ctx (KEY_ALGO / KEY_MAT / KEY_MAT_LEN), PEM or DER, through the
 # decode-once cache above. Returns TLS_OK, TLS_ERR_KEY_UNSUPPORTED (RSA — sigil's `0 - SIG_PRIVKEY_RSA` for a
-# PEM one — or undecodable), TLS_ERR_OOM, or TLS_ERR_INVALID_PARAM.
+# PEM one — or undecodable, or no scalar of its curve), TLS_ERR_OOM, TLS_ERR_INTERNAL, or
+# TLS_ERR_INVALID_PARAM. The three slots change on TLS_OK only, and a key they held is wiped first.
 fn _tn_load_privkey(ctx): i64 {
     var key = load64(ctx + TLS_CTX_OFF_KEY);
     var key_len = load64(ctx + TLS_CTX_OFF_KEY_LEN);
     if (key == 0) { return TLS_ERR_INVALID_PARAM; }
     if (key_len <= 0) { return TLS_ERR_INVALID_PARAM; }
-    var kmat = _tn_alloc(ctx, 48);
+    var kmat = _tn_alloc(ctx, _TN_KEY_MAT_LEN);
     if (kmat == 0) { return TLS_ERR_OOM; }
     var algo = SIG_PRIVKEY_UNKNOWN;
     var klen = _tn_privkey(key, key_len, kmat, &algo);
-    if (klen == TLS_ERR_OOM) { return TLS_ERR_OOM; }
-    if (klen < 0) { return TLS_ERR_KEY_UNSUPPORTED; }
-    if (algo == SIG_PRIVKEY_RSA) { return TLS_ERR_KEY_UNSUPPORTED; }
-    if (algo == SIG_PRIVKEY_UNKNOWN) { return TLS_ERR_KEY_UNSUPPORTED; }
+    if (klen == TLS_ERR_OOM || klen == TLS_ERR_INTERNAL) { return klen; }
+    if (klen <= 0) { return TLS_ERR_KEY_UNSUPPORTED; }
+    _tn_wipe_slot(ctx, TLS_CTX_OFF_KEY_MAT, 48);
     store64(ctx + TLS_CTX_OFF_KEY_ALGO,    algo);
     store64(ctx + TLS_CTX_OFF_KEY_MAT,     kmat);
     store64(ctx + TLS_CTX_OFF_KEY_MAT_LEN, klen);
@@ -1632,21 +1688,61 @@ fn _tn_load_cert(ctx): i64 {
     return TLS_OK;
 }
 
-# Load + parse the server's cert chain and private key (the refs
-# stored by new_server). The eventual accept() driver calls this at
-# handshake start; it's a public entry so a caller can fail-fast on
-# bad creds before accepting a connection. On failure the ctx is
-# driven to ERROR (`_tn_ctx_fail`) and the negative TLS_ERR_* returned;
-# on success CREDS_LOADED is set and the ctx state is unchanged.
+# 0 when the ctx's private key is the key of its certificate, else why it is not (a sentence for the log). Both
+# halves are loaded. The kind is compared first: sigil numbers the kinds of private keys (SIG_PRIVKEY_*)
+# and of certificate keys (X509_CURVE_*) differently, so never number with number. An RSA
+# certificate therefore fits no key this stack signs with. Then the whole public key, with the one derived from
+# the private key when it was first decoded: no elliptic-curve work here.
+# ⛔ 6.8.1 — WHY. A server given another certificate's key loaded it and answered TLS_OK, accepted
+# connections, and failed every handshake with nothing in its own log: only its clients said why. A
+# client with the wrong key read "connected" over TLS 1.3, and the refusal came at its first read.
+# Issue 2026-12-22-native-tls-loads-a-key-that-is-not-the-certificates; CHANGELOG [6.8.1]
+fn _tn_pair_why(ctx): i64 {
+    var leaf = load64(ctx + TLS_CTX_OFF_LEAF_CERT);
+    var algo = load64(ctx + TLS_CTX_OFF_KEY_ALGO);
+    var curve = X509_CURVE_P256;
+    var n = 64;
+    if (algo == SIG_PRIVKEY_ECDSA_P384) { curve = X509_CURVE_P384; n = 96; }
+    if (algo == SIG_PRIVKEY_ED25519) { curve = X509_CURVE_ED25519; n = 32; }
+    if (x509_cert_curve(leaf) != curve) { return "the private key and the certificate are of different kinds"; }
+    var mine = load64(ctx + TLS_CTX_OFF_KEY_MAT) + _TN_KEY_OFF_PUB;
+    if (memeq(mine, x509_cert_pubkey(leaf), n) == 1) { return 0; }
+    return "the private key is not the certificate's";
+}
+
+# Take the loaded private key out of the ctx, its copy zeroised. Returns 0.
+fn _tn_key_drop(ctx): i64 {
+    _tn_wipe_slot(ctx, TLS_CTX_OFF_KEY_MAT, 48);
+    store64(ctx + TLS_CTX_OFF_KEY_MAT_LEN, 0);
+    store64(ctx + TLS_CTX_OFF_KEY_ALGO, SIG_PRIVKEY_UNKNOWN);
+    store64(ctx + TLS_CTX_OFF_CREDS_LOADED, 0);
+    return 0;
+}
+
+# Load + parse the server's cert chain and private key (the refs stored by new_server), and check that they
+# belong together. The accept() driver calls this at handshake start; it's a public entry so a caller can
+# fail-fast on bad creds before accepting a connection, or once before it listens. On failure the ctx keeps
+# no copy of the key, is driven to ERROR (`_tn_ctx_fail`) and the negative TLS_ERR_* returned:
+# TLS_ERR_KEY_MISMATCH, with one WARN in sigil's log, for a key that is not the certificate's (6.8.1). On success
+# CREDS_LOADED is set and the ctx state is unchanged.
 fn tls_native_server_load_creds(ctx): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     if (load64(ctx + TLS_CTX_OFF_ROLE) != TLS_ROLE_SERVER) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var kr = _tn_load_privkey(ctx);
-    if (kr != TLS_OK) { return _tn_ctx_fail(ctx, kr); }
-    var cr = _tn_load_cert(ctx);
-    if (cr != TLS_OK) { return _tn_ctx_fail(ctx, cr); }
+    var rc = _tn_load_privkey(ctx);
+    if (rc == TLS_OK) { rc = _tn_load_cert(ctx); }
+    if (rc == TLS_OK) {
+        var why = _tn_pair_why(ctx);
+        if (why != 0) {
+            _sigil_log_warn("tls_native server credentials", why, 0);
+            rc = TLS_ERR_KEY_MISMATCH;
+        }
+    }
+    if (rc != TLS_OK) {
+        _tn_key_drop(ctx);
+        return _tn_ctx_fail(ctx, rc);
+    }
     store64(ctx + TLS_CTX_OFF_CREDS_LOADED, 1);
     return TLS_OK;
 }
@@ -2171,7 +2267,7 @@ fn _tn_wipe_secrets(ctx): i64 {
     _tn_wipe_slot(ctx, TLS_CTX_OFF_SRV_HS_IV, iv13);
     _tn_wipe_slot(ctx, TLS_CTX_OFF_CLI_HS_IV, iv13);
     _tn_wipe_slot(ctx, TLS_CTX_OFF_MASTER12, TLS12_MASTER_SECRET_LEN);
-    _tn_wipe_slot(ctx, TLS_CTX_OFF_KEY_MAT, 48);         # _tn_load_privkey's allocation
+    _tn_wipe_slot(ctx, TLS_CTX_OFF_KEY_MAT, 48);         # the private half of _tn_load_privkey's allocation
     _tn_wipe_slot(ctx, TLS_CTX_OFF_STEK, 32);            # _tn_ctx_stek's
     _tn_wipe_ephemeral(ctx);
     _tn_ks_wipe(load64(ctx + TLS_CTX_OFF_KEYSCHED));

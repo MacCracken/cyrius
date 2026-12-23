@@ -1,0 +1,159 @@
+# tls_libssl_key_pair.tcyr — 6.8.1: the LIBSSL backend refuses a private key that is not the certificate's when the two
+# are loaded, the twin of tests/tcyr/crossos/tls_native_key_pair.tcyr.
+#
+# ⛔ THE DEFECT (issue 2026-12-22-native-tls-loads-a-key-that-is-not-the-certificates, measured on 6.8.0). libssl keeps
+# one certificate and one key per KIND of key, so SSL_CTX_use_PrivateKey takes an Ed25519 key beside a P-256
+# certificate: tls_accept_alloc gave a ctx whose every handshake failed. For a client,
+# SSL_CTX_use_certificate_file over a key it does not fit drops the key and answers 1.
+#
+# ROWS: S server credentials, C the two client verbs in both orders and over a complete pair.
+# libssl is a Linux x86_64 fdlopen bridge: a named SKIP elsewhere, or without libssl.so.3 / the helper.
+# MUTATIONS measured RED: the check dropped from tls_accept_alloc (S3; libssl refuses S2 itself), dropped from
+# _tls_libssl_use_file (C2, C3), and made there whatever the ctx held before (C1 - C4). They are not in
+# tests/data/mutants: its driver runs a test without the helper. 6.8.0's lib fails 6 of the 32: S3, C2, C3.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/tls.cyr"
+
+var _lp_ran = 0;
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+# The credentials, DER, each in a file of its own. openssl 4.1, self-signed, 2025 .. 2049; keys PKCS#8.
+enum LpFile { LP_P256 = 0; LP_RSA = 1; LP_KEY = 2; LP_KEY_OTHER = 3; LP_KEY_384 = 4; LP_KEY_ED = 5; LP_KEY_RSA = 6; LP_FILES = 7; }
+var _lp_der: i64[7];
+var _lp_n: i64[7];
+var _lp_path: i64[7];
+
+fn _lp_fixture(k, name, der, n): i64 {
+    _lp_der[k] = der;
+    _lp_n[k] = n;
+    _lp_path[k] = test_scratch(name);
+    return assert_eq(file_write_all(_lp_path[k], der, n), n, name);
+}
+
+# 1 when tls_accept_alloc gives a ctx for certificate `c` and key `k`.
+fn _lp_accept(c, k): i64 {
+    var creds: i64[4];
+    store64(&creds, _lp_der[c]);
+    store64(&creds + 8, _lp_n[c]);
+    store64(&creds + 16, _lp_der[k]);
+    store64(&creds + 24, _lp_n[k]);
+    var st, fd = tcp_socket();
+    var ctx = tls_accept_alloc(fd, &creds, 0, 0);
+    var got = 0;
+    if (ctx != 0) {
+        got = 1;
+        tls_close(ctx);
+    }
+    sock_close(fd);
+    return got;
+}
+
+# The client verb for file `f` on `handle`: its answer.
+fn _lp_use(handle, f): i64 {
+    if (f <= LP_RSA) { return tls_ctx_use_certificate_file(handle, _lp_path[f], 2); }
+    return tls_ctx_use_private_key_file(handle, _lp_path[f], 2);
+}
+
+var _lp_step: i64[4];       # the files the hook loads, in order; -1 for none
+var _lp_ans: i64[4];        # what each load answered; -9 for none
+var _lp_whole = 0;          # 1 when the ctx then holds a key that is its certificate's
+
+fn _lp_hook(hctx, handle): i64 {
+    var i = 0;
+    while (i < 4) {
+        _lp_ans[i] = 0 - 9;
+        if (_lp_step[i] >= 0) { _lp_ans[i] = _lp_use(handle, _lp_step[i]); }
+        i = i + 1;
+    }
+    _lp_whole = fncall1(_fn_SSL_CTX_check_private_key, handle);
+    return 0;
+}
+
+# A client ctx whose hook loads these files in turn: the four answers as digits, 9 where there was no file.
+fn _lp_client(a, b, c, d): i64 {
+    _lp_step[0] = a;
+    _lp_step[1] = b;
+    _lp_step[2] = c;
+    _lp_step[3] = d;
+    var st, fd = tcp_socket();
+    var ctx = tls_connect_alloc(fd, "localhost", &_lp_hook, 0);
+    if (ctx == 0) { return 0 - 1; }
+    tls_close(ctx);
+    sock_close(fd);
+    var v = 0;
+    var i = 0;
+    while (i < 4) {
+        var x = _lp_ans[i];
+        if (x < 0) { x = 0 - x; }
+        v = v * 10 + x;
+        i = i + 1;
+    }
+    return v;
+}
+
+fn _lp_rows(): i64 {
+    var none = 0 - 1;
+    test_group("a server's private key and certificate");
+    assert_eq(_lp_accept(LP_P256, LP_KEY), 1, "S1 a P-256 certificate and its key: a ctx");
+    assert_eq(_lp_accept(LP_RSA, LP_KEY_RSA), 1, "S1 an RSA certificate and its key: a ctx");
+    assert_eq(_lp_accept(LP_P256, LP_KEY_OTHER), 0, "S2 another P-256 key: none");
+    assert_eq(_lp_accept(LP_P256, LP_KEY_384), 0, "S2 a P-384 key: none");
+    assert_eq(_lp_accept(LP_P256, LP_KEY_ED), 0, "S3 an Ed25519 key: none (it gave one)");
+    assert_eq(_lp_accept(LP_P256, LP_KEY_RSA), 0, "S3 an RSA key: none (it gave one)");
+    assert_eq(_lp_accept(LP_RSA, LP_KEY), 0, "S3 an RSA certificate and a P-256 key: none (it gave one)");
+
+    test_group("a client's private key and certificate");
+    assert_eq(_lp_client(LP_P256, LP_KEY, none, none), 1199, "C1 the certificate, then its key: 1 and 1");
+    assert_eq(_lp_whole, 1, "  the ctx holds the pair");
+    assert_eq(_lp_client(LP_KEY, LP_P256, none, none), 1199, "C1 the key, then its certificate: 1 and 1");
+    assert_eq(_lp_whole, 1, "  the ctx holds the pair");
+    assert_eq(_lp_client(LP_P256, none, none, none), 1999, "C1 a certificate alone: 1");
+    assert_eq(_lp_client(LP_KEY, none, none, none), 1999, "C1 a key alone: 1");
+    assert_eq(_lp_client(LP_P256, LP_KEY_OTHER, none, none), 1099, "C2 the certificate, then another P-256 key: 0");
+    assert_eq(_lp_whole, 0, "  the ctx holds no pair");
+    assert_eq(_lp_client(LP_KEY_OTHER, LP_P256, none, none), 1099, "C2 the other way round: 0 (it answered 1)");
+    assert_eq(_lp_whole, 0, "  the ctx holds no pair");
+    assert_eq(_lp_client(LP_P256, LP_KEY_ED, none, none), 1099, "C3 the certificate, then an Ed25519 key: 0 (it answered 1)");
+    assert_eq(_lp_whole, 0, "  the ctx holds no pair");
+    assert_eq(_lp_client(LP_KEY_ED, LP_P256, none, none), 1099, "C3 the other way round: 0 (it answered 1)");
+    assert_eq(_lp_whole, 0, "  the ctx holds no pair");
+    assert_eq(_lp_client(LP_P256, LP_KEY, LP_RSA, LP_KEY_RSA), 1111, "C4 a pair, then another pair over it: 1 four times");
+    assert_eq(_lp_whole, 1, "  the ctx holds a pair");
+    assert_eq(_lp_client(LP_P256, LP_KEY, LP_KEY_RSA, LP_RSA), 1111, "C4 the second one's key first: the same");
+    assert_eq(_lp_whole, 1, "  the ctx holds a pair");
+    return 0;
+}
+#endif
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+tls_set_backend(TLS_BACKEND_LIBSSL);
+if (tls_available() == 1) {
+    _lp_ran = 1;
+    test_group("fixtures, one file each");
+    _lp_fixture(LP_P256, "lp_p256.crt", hex_decode("308201563081fea003020102021452891fab9d87d771a5be67ac5c0066754ddd4e91300a06082a8648ce3d04030230123110300e06035504030c076b702061323536301e170d3235303130313030303030305a170d3439313233313030303030305a30123110300e06035504030c076b7020613235363059301306072a8648ce3d020106082a8648ce3d030107034200043e7ffe30bdd839bc2879fd524c0ca3d0b31c2c3650a33602d3ba539210a2010492cc750f6043bdf2e0e897302853268a73cdcbf7645123dafb8fae3a66693138a3323030301d0603551d0e04160414dd414659e18265c2273b0baf5df9ce28bfa534c6300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203470030440220682f2eb1fbc94881ac7a6811e5059ca2dee08b84f7bea0ba222eacc101fb8fa1022039fe5c7e08744ac9fffd9e179f6bf83311ef410f72a168897135dfe433106494", 692), 346);
+    _lp_fixture(LP_RSA, "lp_rsa.crt", hex_decode("308202e2308201caa00302010202143b572c22f8a4a43e4d850ae9b604849c81896abf300d06092a864886f70d01010b05003011310f300d06035504030c066b7020727361301e170d3235303130313030303030305a170d3439313233313030303030305a3011310f300d06035504030c066b702072736130820122300d06092a864886f70d01010105000382010f003082010a0282010100a35e1ba8f3297b99a8a5b2849ea9621c80ed43d6250a9b3c105a48e638f9f6f790e6b8ec2d3de35755a33d8bd3c0304be09f601e55527a4ee444d686ea0c591414e186c9caa71dd85bda4ab341596774c9005ee6a30b6d3f4593fa89f8078072890b937e1fe567dc096f510140fa27df6f9411d9852f7e3bec36b6663754b1f4d93f6000a7fe4016a23dc11b54cb32ae1286e33bdc555b8fedcf466807a236853106eb1c6068d2e85603bd26d81256bcc6b0d9149c9d6b617c16786725dbb3afa478fd81f5d56a192ac950f135bd7930a78abc7064b12a36c827edb35c42cb058335c2e4810e6f0b7e556517d16c92ea7a2c7083e3f4ad34cc522cc40ad458d90203010001a3323030301d0603551d0e04160414e08361d235d79d63c366ae9cfbfc2d5dd080e712300f0603551d130101ff040530030101ff300d06092a864886f70d01010b0500038201010071d329f489a20d70bb9b3d3c7d4ce00706baec49873518c9f621c1996c59a9f5f606df7d8f62deb57e47e092288b46fa70a700697fd95a2e705b5ed3bf36da8d7f136516593ff6aa4ce03c7365e54c570ada06a39e56cf822f16cb990a4f582a6c8689b30f8fb4c163b290eed0458fe4aadea56173cfdf0003999783484431d5be002feb9de9d7a6a54490f34d24b1e0dae58976a6ee8b2193164724229d257f71de6648017cf9783148db48302d6634edc7c3b4549df5ceaa0af7ade198dc1f4d55d146c3027d16a7f3ee0097029375d4640f8a35a06e68e33610865981511f7cfe8f393b7612b10b52799760debbafa31d172b2991ec21e5c96fc6722656be", 1484), 742);
+    _lp_fixture(LP_KEY, "lp_p256.key", hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104204b8375f30d70acea3768ccdd8de6f1de5b50490f41739a8e754aade2824b1d54a144034200043e7ffe30bdd839bc2879fd524c0ca3d0b31c2c3650a33602d3ba539210a2010492cc750f6043bdf2e0e897302853268a73cdcbf7645123dafb8fae3a66693138", 276), 138);
+    _lp_fixture(LP_KEY_OTHER, "lp_other.key", hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420dc9130d33aa3e4cd1f1ca604efb4e51aa468fc541dcc2bdb405c9173fba03e67a144034200041e560871c4be95ca73eff1f09763781ed0a2f5e832a0e912346c8a0dac9e19bd7e21f5942bdb4ede1f441b32e9188e364951765bd800859dcef077072fc71766", 276), 138);
+    _lp_fixture(LP_KEY_384, "lp_p384.key", hex_decode("3081b6020100301006072a8648ce3d020106052b8104002204819e30819b0201010430ca23c313cc7b1bae1917ea5ff74ef69202c99e762376249a131e4a119bfea086e6410c1356398cb2d24fc208958e8110a16403620004437d7806af8234be7db86aa185004acb5e0d6e93551c2b28d0b3e982c068f734a055684e6928999970eb71ff05ec8b37b7c20cf08d610bbf6c83fde851bf417ff2eb7cecc07ab095fb1222316347f4b9c602c21fa926c6383f89e455e82fa380", 370), 185);
+    _lp_fixture(LP_KEY_ED, "lp_ed.key", hex_decode("302e020100300506032b6570042204205aeb36603eba2deb5612f71ddd162ccac04e1d4bffc0638de9b379049a3cc714", 96), 48);
+    _lp_fixture(LP_KEY_RSA, "lp_rsa.key", hex_decode("308204bc020100300d06092a864886f70d0101010500048204a6308204a20201000282010100a35e1ba8f3297b99a8a5b2849ea9621c80ed43d6250a9b3c105a48e638f9f6f790e6b8ec2d3de35755a33d8bd3c0304be09f601e55527a4ee444d686ea0c591414e186c9caa71dd85bda4ab341596774c9005ee6a30b6d3f4593fa89f8078072890b937e1fe567dc096f510140fa27df6f9411d9852f7e3bec36b6663754b1f4d93f6000a7fe4016a23dc11b54cb32ae1286e33bdc555b8fedcf466807a236853106eb1c6068d2e85603bd26d81256bcc6b0d9149c9d6b617c16786725dbb3afa478fd81f5d56a192ac950f135bd7930a78abc7064b12a36c827edb35c42cb058335c2e4810e6f0b7e556517d16c92ea7a2c7083e3f4ad34cc522cc40ad458d902030100010282010006f840ddd861f0b0018df02bd04911b27d9da1c345194abe294470cfc1a6886ecf73c877eb0634e8c8f289f1a93b0dd46ee4ddc8ed82f34ce2583d7ecc0572d7747c9aaf8941cff827130d14d0b8ebbd03c64c4632b68e16a0f54b3f0fa1e24d00a3c9cb1bb941d11565f662c34ee8dc937a11b8e201c0b4f5c2efcd34971c70705122a64381daf02285fa876154b19696afaafd19b3846f7e1aa41fdcc4f209014a15af851bc0033aca076b4e857687f655d76b5be2668eadd68bab08e3e87409f1630bff1cecd65273a13f70537af4a56c6a969107c08fadcf8618d5f50bacc7d199a397cf167398d17a0ab8540cf5bdb34b4653c9732eea60290e2c22b73102818100cd42ee3c88c9eb700cfda2393f8a4e1387957815d328b8fe2ae8eae5953af2f5b3f0fe62d0f60dc6d186dc569209702961487030169e33b31d0311e3a5e7867ffa363cb1aed6b7c1ee7e24e5a9f912f6b0e6ef877dc20bb3ba732a9399ad8a1ec5aece70316e85b52753472c93ae91810c65ad52f68da4e5f5d18cbeb810e2fb02818100cbc01c1f1e1845d1aa4c79f3acde795c9f9caa123222eacf0e84007414f0589faa37589e33f4ae8482e8598cb54cecabdace10273e0da4b896ff7c57ddceb280625900c74a34e7839d88ba3b034273663e533a24447a828bfe07e814c49bb2448b2278ec4dea0cfb947017acc3880cf7a6d08fc4f92478b59b9f70edc669cb3b0281803c8c35c25d87528fe7051a4950d8f7570373afcca0512ee0aabfb22aaeee88a4b9c3a90675255fc2fa2391f36778a9414b9516a2d8c929eef7ebe3e7071558b37f976827f1af1cdd740079d9d55dc79e456899d799dd179e98ad482de9f32aff10c913d43c80a1a862454a8577bad2e902432bf181111f47464fddf8944b46e90281806e89cbf7e9d8db5013672826561be095aa9651024c26fb62d80a2f40caf755ed5168737068d98f309ee0b56c8c13aeb6d19f47ce32712e7362a03af26488b5f8c6e26874b6429b73a12cc3742ea1877fe9c23761e3b0df5059c22a5bd20a721d93aa61163a7307161a02f2252d738b2d7457e417c5dece8a2062d0de7eed786f0281801e7e1457d51729b27a7838c8682be81e67864da5376a1de1605ac6c87c1d9da5254c61451748772432bba19e59bdcabad4310899bb35b46816c4e998c9670eeae066841efcfc1486bbed0d100f9031fb2b1456d0c1789c4819ae55f31061075cb70bf9f5c917c91b30a5ce0c480c9180ae06bc1c4a6ac5fd61f03b0f981ba315", 2432), 1216);
+    _lp_rows();
+    var i = 0;
+    while (i < LP_FILES) {
+        xunlink(_lp_path[i]);
+        i = i + 1;
+    }
+}
+#endif
+#endif
+if (_lp_ran == 0) {
+    assert_skip("libssl.so.3 or the fdlopen helper is not available (libssl runs on Linux x86_64 only)");
+}
+var r = assert_summary();

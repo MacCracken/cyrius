@@ -1,7 +1,22 @@
-# tls_key_pair.txt — 6.8.1: a private key given to native TLS, PEM or DER, is decoded once per process.
+# tls_key_pair.txt — 6.8.1: a private key given to native TLS, PEM or DER, is decoded, and its public key derived, once per
+# process, and a load refuses a key that is not its certificate's.
 # ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
 # anchor in the same change: the driver reads a stale anchor as RED.
 # Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
 der_not_cached lib/tls_native_hs13.cyr _tn_privkey "    if (e == 0) { e = _tn_pk_add(key, key_len); }\n" => "    if (e == 0) {\n        if (load8(key) == 0x2D) { e = _tn_pk_add(key, key_len); }\n    }\n" -> crossos/tls_native_pem_key_once.tcyr "  the cache holds it, with the parser that took it"
 der_parser_lost lib/tls_native_hs13.cyr _tn_pk_new "store64(e + 24, ao);" => "store64(e + 24, SIG_PRIVKEY_ED25519);" -> crossos/tls_native_pem_key_once.tcyr "  the ctx holds the key's algorithm and key material"
 key_found_by_length lib/tls_native_hs13.cyr _tn_pk_find "if (memeq(e + _TN_PK_HDR, key, key_len) == 1) { return e; }" => "return e;" -> crossos/tls_native_pem_key_once.tcyr "  refilled with DER key 6, key 6"
+server_unchecked lib/tls_native_hs13.cyr tls_native_server_load_creds "        if (why != 0) {\n" => "        if (why == 0 - 1) {\n" -> crossos/tls_native_key_pair.tcyr "another key of the certificate's kind is refused"
+kind_by_number lib/tls_native_hs13.cyr _tn_pair_why "if (x509_cert_curve(leaf) != curve) {" => "if (x509_cert_curve(leaf) != algo) {" -> crossos/tls_native_key_pair.tcyr "P-256, P-384 and Ed25519 load and accept with their own certificates"
+kind_unchecked lib/tls_native_hs13.cyr _tn_pair_why "if (x509_cert_curve(leaf) != curve) {" => "if (curve == 0) {" -> crossos/tls_native_key_pair.tcyr "a key of any other kind is refused, and any key with an RSA certificate"
+x_only lib/tls_native_hs13.cyr _tn_pair_why "    var n = 64;\n" => "    var n = 32;\n" -> crossos/tls_native_key_pair.tcyr "n - d is refused: its public point has the certificate's X, not its Y"
+scalar_range lib/tls_native_hs13.cyr _tn_pk_public "    if (_tn_ct_eq(&s, kmat, n) != 1) { return TLS_ERR_KEY_UNSUPPORTED; }\n" => "" -> crossos/tls_native_key_pair.tcyr "0 is no key"
+derived_every_load lib/tls_native_hs13.cyr _tn_privkey "    if (e == 0) { return _tn_pk_decode(" => "    if (e != 0 - 1) { return _tn_pk_decode(" -> crossos/tls_native_key_pair.tcyr "40 accepts, P-256: once"
+refused_key_left lib/tls_native_hs13.cyr _tn_key_drop "_tn_wipe_slot(ctx, TLS_CTX_OFF_KEY_MAT, 48);" => "store64(ctx + TLS_CTX_OFF_KEY_MAT, 0);" -> crossos/tls_native_key_pair.tcyr "  its copy of the key zeroised"
+second_load_leaves_first lib/tls_native_hs13.cyr _tn_load_privkey "    _tn_wipe_slot(ctx, TLS_CTX_OFF_KEY_MAT, 48);\n" => "" -> crossos/tls_native_key_pair.tcyr "  the ctx's first copy of it is zeroised"
+client_unreported lib/tls_native_hs12.cyr _tn_client_pair "if (first == 0) { return TLS_OK; }" => "if (first <= 1) { return TLS_OK; }" -> crossos/tls_native_key_pair.tcyr "the certificate, then a key that is not its own: TLS_ERR_KEY_MISMATCH"
+client_certificate_left_in lib/tls_native_hs12.cyr _tn_client_pair "if (first == 1 || is_key == 1) {" => "if (first == 0 && is_key == 1) {" -> crossos/tls_native_key_pair.tcyr "  and both halves leave the ctx"
+client_key_left_in lib/tls_native_hs12.cyr _tn_client_pair "if (first == 1 || is_key == 0) {" => "if (first == 0 && is_key == 0) {" -> crossos/tls_native_key_pair.tcyr "  and both halves leave the ctx"
+client_replacement_refused lib/tls_native_hs12.cyr _tn_client_pair "if (load64(ctx + TLS_CTX_OFF_CREDS_LOADED) == 1) { first = 0; }" => "" -> crossos/tls_native_key_pair.tcyr "the next pair's certificate"
+client_bad_certificate_kept lib/tls_native_hs12.cyr tls_native_set_client_cert "        store64(ctx + TLS_CTX_OFF_CERT_CHAIN, old);\n" => "" -> crossos/tls_native_key_pair.tcyr "  are not kept as one"
+client_bad_key_kept lib/tls_native_hs12.cyr tls_native_set_client_key "        store64(ctx + TLS_CTX_OFF_KEY, old);\n" => "" -> crossos/tls_native_key_pair.tcyr "  the pair is as it was"

@@ -74,7 +74,8 @@ assert_eq(TLS_ERR_KEY_UNSUPPORTED, 0 - 21, "TLS_ERR_KEY_UNSUPPORTED = -21");
 assert_eq(TLS_ERR_TIMEOUT, 0 - 22, "TLS_ERR_TIMEOUT = -22");
 assert_eq(TLS_ERR_WRONG_THREAD, 0 - 23, "TLS_ERR_WRONG_THREAD = -23 (6.6.14, the libssl backend off main)");
 assert_eq(TLS_ERR_CLOCK, 0 - 24, "TLS_ERR_CLOCK = -24 (6.7.22, the wall clock cannot be read)");
-var _errs: i64[24];
+assert_eq(TLS_ERR_KEY_MISMATCH, 0 - 25, "TLS_ERR_KEY_MISMATCH = -25 (6.8.1, a key that is not the certificate's)");
+var _errs: i64[25];
 _errs[0] = TLS_ERR_NOT_IMPLEMENTED;  _errs[1] = TLS_ERR_HANDSHAKE_FAILED;
 _errs[2] = TLS_ERR_BAD_RECORD;       _errs[3] = TLS_ERR_BAD_HANDSHAKE;
 _errs[4] = TLS_ERR_CIPHER_NOT_SUPPORTED; _errs[5] = TLS_ERR_CERT_INVALID;
@@ -87,17 +88,18 @@ _errs[16] = TLS_ERR_ALERT;           _errs[17] = TLS_ERR_BUFFER_FULL;
 _errs[18] = TLS_ERR_PROTOCOL;        _errs[19] = TLS_ERR_TIMEOUT;
 _errs[20] = TLS_ERR_KEY_UNSUPPORTED; _errs[21] = TLS_ERR_RECORD_OVERFLOW;
 _errs[22] = TLS_ERR_WRONG_THREAD;    _errs[23] = TLS_ERR_CLOCK;
+_errs[24] = TLS_ERR_KEY_MISMATCH;
 var _dup = 0;
 var _ei = 0;
-while (_ei < 24) {
+while (_ei < 25) {
     var _ej = _ei + 1;
-    while (_ej < 24) {
+    while (_ej < 25) {
         if (_errs[_ei] == _errs[_ej]) { _dup = _dup + 1; }
         _ej = _ej + 1;
     }
     _ei = _ei + 1;
 }
-assert_eq(_dup, 0, "the 24 TLS_ERR_* codes are pairwise distinct");
+assert_eq(_dup, 0, "the 25 TLS_ERR_* codes are pairwise distinct");
 
 # Record-layer wire values per RFC 8446 §5.1
 assert_eq(TLS_CT_CHANGE_CIPHER_SPEC, 20, "ContentType change_cipher_spec wire = 20");
@@ -696,27 +698,31 @@ assert_eq(tls_native_server_transition(0, TLS_EV_START), TLS_ERR_INVALID_PARAM, 
 test_group("v6.0.16 server cred loading");
 
 # Real vectors reused from sigil's privkey + x509 test suites.
-# P-256 leaf cert DER (413 B); Ed25519 PKCS#8 DER (48 B); P-256
+# P-256 leaf cert DER (413 B), a peer's; Ed25519 PKCS#8 DER (48 B); P-256
 # PKCS#8 DER (138 B).
 var leaf_cert = hex_decode("308201993082013fa00302010202143a4b051073c53e3a443145eb11485caef9f09adc300a06082a8648ce3d040302301d311b301906035504030c12536967696c205465737420526f6f74204341301e170d3236303532323030333730365a170d3237303532323030333730365a301a3118301606035504030c0f536967696c2054657374204c6561663059301306072a8648ce3d020106082a8648ce3d03010703420004665d76a0781a7263dab8c5d88d2f7d2ed1028eaa116020b7602a71d9957a182f0513bbfdaca9bda7df5571dc08a24a6d974f71962bfd7b979509a4c48044dbaca360305e300c0603551d130101ff04023000300e0603551d0f0101ff040403020780301d0603551d0e04160414c0bd5bc3cf47d2b8869ab999263e9b5aae0b7842301f0603551d23041830168014c97b20ae5ba585c6752e0a9ba7200be5a658d768300a06082a8648ce3d040302034800304502202ee70f3665b4dd8c6cb9aadea0082dca0442c5304e72a08469248d5506e7bf45022100d0691fa7bcd1782f60d50346fc8a3730a200298dcd28319eff454205e593e728", 826);
 var ed_key = hex_decode("302e020100300506032b657004220420399843cd6b8ea5ba0309fe5b38fe4dd271ee65f20f39a48efc7d7503c0775f12", 96);
 var p256_key = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b020101042057f0ea4e28fdc366606bbe091d7bba5d96f953ce0a16d9127676021989b4f3bca14403420004a065ea9bf5dbfec0421c2d494efa12a696c1bc3fcbb222d5cf118caeaaaaaf9b95f556a870683712899ddda5a65150e14f6f8544003e204cb2e6a0fc8a322db9", 276);
+# The certificates of those two keys (openssl, self-signed, 2025 .. 2049): a server refuses a key that is not its
+# certificate's (6.8.1).
+var ed_cert = hex_decode("308201293081dca003020102021455bb1e90c8d63e9205fafaa25fc111e667049dc1300506032b6570301b3119301706035504030c1073636166666f6c642065643235353139301e170d3235303130313030303030305a170d3439313233313030303030305a301b3119301706035504030c1073636166666f6c642065643235353139302a300506032b6570032100b62e4a8bb7677708c1ef533bfb822d019cf682b6df7b996c49137bd79c0e8f40a3323030301d0603551d0e04160414e18c1312f59a32f8a0745e8411c025edbd44b26a300f0603551d130101ff040530030101ff300506032b65700341009e283b99b0aaf681c7385af1b17dde476b02b4dc19baad44c4ced3853ae38ccbc06494487af440af6d9ad700502fa917d45182321cc10a3d03458fbe1d2ff402", 602);
+var p256_cert = hex_decode("308201633082010aa0030201020214420e183d95fdcfec0e3a263d7a0c76141c049387300a06082a8648ce3d04030230183116301406035504030c0d73636166666f6c642070323536301e170d3235303130313030303030305a170d3439313233313030303030305a30183116301406035504030c0d73636166666f6c6420703235363059301306072a8648ce3d020106082a8648ce3d03010703420004a065ea9bf5dbfec0421c2d494efa12a696c1bc3fcbb222d5cf118caeaaaaaf9b95f556a870683712899ddda5a65150e14f6f8544003e204cb2e6a0fc8a322db9a3323030301d0603551d0e04160414a150f38f739befec30d2365b385a7b43d36beab8300f0603551d130101ff040530030101ff300a06082a8648ce3d040302034700304402204fb8dcf642ecb5a97d58ba36e3423e9c6c83022a67806e1f13a6c9e4d685f412022020541d245c59c73d795a65e18c49b9eb95690d76273d1f5075da39a72cea169f", 718);
 
-# Ed25519 private key (DER) + P-256 leaf cert → load OK, algo detected.
-var s_ed = tls_native_new_server(leaf_cert, 413, ed_key, 48);
-assert_nonnull(s_ed, "new_server (ed25519 key + p256 cert)");
+# Ed25519 private key (DER) + its cert → load OK, algo detected.
+var s_ed = tls_native_new_server(ed_cert, 301, ed_key, 48);
+assert_nonnull(s_ed, "new_server (ed25519 key + its cert)");
 assert_eq(tls_native_server_load_creds(s_ed), TLS_OK, "load_creds ed25519 OK");
 assert_eq(tls_native_get_key_algo(s_ed), SIG_PRIVKEY_ED25519, "key algo detected = Ed25519");
 assert_eq(tls_native_get_state(s_ed), TLS_STATE_INIT, "ctx still INIT after successful load");
 
-# P-256 private key (DER) + same cert → algo P-256.
-var s_p256 = tls_native_new_server(leaf_cert, 413, p256_key, 138);
+# P-256 private key (DER) + its cert → algo P-256.
+var s_p256 = tls_native_new_server(p256_cert, 359, p256_key, 138);
 assert_eq(tls_native_server_load_creds(s_p256), TLS_OK, "load_creds p256 OK");
 assert_eq(tls_native_get_key_algo(s_p256), SIG_PRIVKEY_ECDSA_P256, "key algo detected = ECDSA P-256");
 
 # PEM key path (0x2D dispatch → sigil pem_decode_privkey) — Ed25519.
 var ed_pem = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIDmYQ81rjqW6Awn+Wzj+TdJx7mXyDzmkjvx9dQPAd18S\n-----END PRIVATE KEY-----\n";
-var s_pem = tls_native_new_server(leaf_cert, 413, ed_pem, strlen(ed_pem));
+var s_pem = tls_native_new_server(ed_cert, 301, ed_pem, strlen(ed_pem));
 assert_eq(tls_native_server_load_creds(s_pem), TLS_OK, "load_creds PEM ed25519 OK");
 assert_eq(tls_native_get_key_algo(s_pem), SIG_PRIVKEY_ED25519, "PEM key algo = Ed25519");
 
@@ -776,7 +782,7 @@ var body_len = q - bp;
 tls_native_handshake_write_header(&ch, TLS_HS_CLIENT_HELLO, body_len);
 var ch_total = 4 + body_len;
 
-var s_ch = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var s_ch = tls_native_new_server(ed_cert, 301, ed_key, 48);
 var sh[256];
 var shn = tls_native_server_respond_hello(s_ch, &ch, ch_total, &sh, 256);
 assert_gt(shn, 0, "respond_hello → ServerHello length > 0");
@@ -821,7 +827,7 @@ _tn_be16_w(r2, TLS_GROUP_X25519); r2 = r2 + 2;
 var body2 = r2 - bp2;
 tls_native_handshake_write_header(&ch2, TLS_HS_CLIENT_HELLO, body2);
 
-var s_hrr = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var s_hrr = tls_native_new_server(ed_cert, 301, ed_key, 48);
 var sh2[128];
 var hrrn = tls_native_server_respond_hello(s_hrr, &ch2, 4 + body2, &sh2, 128);
 assert_gt(hrrn, 0, "HRR length > 0");
@@ -830,7 +836,7 @@ assert_streq(hex_encode(&sh2 + 6, 32), "cf21ad74e59a6111be1d8c021e65b891c2a21116
 
 # --- Negatives ---
 assert_eq(tls_native_server_respond_hello(0, &ch, ch_total, &sh, 256), TLS_ERR_INVALID_PARAM, "respond_hello(null) → INVALID_PARAM");
-var s_wt = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var s_wt = tls_native_new_server(ed_cert, 301, ed_key, 48);
 var badch[8];
 tls_native_handshake_write_header(&badch, TLS_HS_SERVER_HELLO, 100);
 assert_eq(tls_native_server_respond_hello(s_wt, &badch, 8, &sh, 256), TLS_ERR_BAD_HANDSHAKE, "non-ClientHello → BAD_HANDSHAKE");
@@ -841,10 +847,10 @@ assert_eq(tls_native_get_state(s_wt), TLS_STATE_ERROR, "bad input → ctx ERROR"
 # ================================================================
 test_group("v6.0.18 server flight 2");
 
-# Ed25519 key (so CertificateVerify is Ed25519) + the P-256 leaf cert
+# Ed25519 key (so CertificateVerify is Ed25519) + its cert
 # (carried in the Certificate message). Reuses the .17 happy-path
 # ClientHello (ch / ch_total / cpriv).
-var s18 = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var s18 = tls_native_new_server(ed_cert, 301, ed_key, 48);
 assert_eq(tls_native_server_load_creds(s18), TLS_OK, "load creds (Ed25519 key)");
 assert_eq(tls_native_get_key_algo(s18), SIG_PRIVKEY_ED25519, "signing key = Ed25519");
 var sh18[256];
@@ -868,9 +874,9 @@ var cert_off = ee_total;
 tls_native_handshake_read_header(&flight + cert_off, fl - cert_off, &et, &el);
 assert_eq(et, TLS_HS_CERTIFICATE, "msg2 = Certificate");
 var cert_total = 4 + el;
-# Certificate carries the leaf DER: context(1)=0, list_len(3), cert_len(3)=413.
+# Certificate carries the leaf DER: context(1)=0, list_len(3), cert_len(3)=301.
 assert_eq(load8(&flight + cert_off + 4), 0, "cert request context empty");
-assert_eq(_tn_be24_r(&flight + cert_off + 4 + 1 + 3), 413, "cert_data length = 413");
+assert_eq(_tn_be24_r(&flight + cert_off + 4 + 1 + 3), 301, "cert_data length = 301");
 var cv_off = cert_off + cert_total;
 tls_native_handshake_read_header(&flight + cv_off, fl - cv_off, &et, &el);
 assert_eq(et, TLS_HS_CERTIFICATE_VERIFY, "msg3 = CertificateVerify");
@@ -925,7 +931,7 @@ test_group("v6.0.19 client auth");
 
 # --- CertificateRequest emission gated on verify mode. ---
 # No client auth (verify NONE): flight is EE, Certificate, ...
-var sN = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var sN = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(sN);
 var shN[256];
 tls_native_server_respond_hello(sN, &ch, ch_total, &shN, 256);
@@ -939,7 +945,7 @@ tls_native_handshake_read_header(&fN + offN, flN - offN, &t, &l);
 assert_eq(t, TLS_HS_CERTIFICATE, "no-auth flight msg2 = Certificate (no CertReq)");
 
 # Client auth requested (verify PEER): CertificateRequest after EE.
-var sP = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var sP = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(sP);
 tls_native_set_verify(sP, TLS_VERIFY_PEER);
 var shP[256];
@@ -975,7 +981,7 @@ assert_eq(tls_native_server_recv_client_finished(sN, &finN, 4 + hlN), TLS_OK, "c
 assert_eq(tls_native_get_state(sN), TLS_STATE_CONNECTED, "no-auth handshake → CONNECTED");
 
 # A wrong client Finished is rejected (fresh server).
-var sW = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var sW = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(sW);
 var shW[256];
 tls_native_server_respond_hello(sW, &ch, ch_total, &shW, 256);
@@ -1014,11 +1020,11 @@ fn _sc_cert_msg(out, der, der_len): i64 {           # a 1.3 Certificate message 
 tls_native_set_transport(0, 0, &_sc_now);
 var ccert[512];
 var cmsg_n = _sc_cert_msg(&ccert, leaf_cert, 413);
-var sQ = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var sQ = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_set_verify(sQ, TLS_VERIFY_PEER);
 assert_eq(tls_native_server_recv_client_certificate(sQ, &ccert, cmsg_n), TLS_ERR_CERT_INVALID,
   "client Certificate with NO trust roots on the server: CERT_INVALID (fail closed)");
-var sQ2 = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var sQ2 = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_set_verify(sQ2, TLS_VERIFY_PEER);
 tls_native_set_ca_bundle(sQ2, cca, 385, 1);
 assert_eq(tls_native_server_recv_client_certificate(sQ2, &ccert, cmsg_n), TLS_ERR_CERT_INVALID,
@@ -1041,7 +1047,7 @@ assert_eq(tls_native_get_peer_cert_der(sP, &gp, 512), 0,
 # (1), the 1.2 CertificateRequest's ecdsa_sign gate (1) and its fill check (1), the 1.2 server's
 # Certificate fill check (2) and CertificateVerify length (1).
 fn _sc_auth_srv(): i64 {                            # a 1.3 server waiting for the client's flight
-    var s = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+    var s = tls_native_new_server(ed_cert, 301, ed_key, 48);
     tls_native_server_load_creds(s);
     tls_native_set_verify(s, TLS_VERIFY_PEER);
     tls_native_set_ca_bundle(s, cca, 385, 1);
@@ -1081,7 +1087,7 @@ assert_eq(tls_native_server_recv_client_certverify(fx3, &fxv, 4 + 4 + 64 + 1), T
 # The TLS 1.2 client's CertificateRequest parse (_tn_12_parse_cert_request): every field inside
 # the body and filling it, and a certificate answered only when the request admits ecdsa_sign.
 var crc = tls_native_new_client("localhost", 9);
-tls_native_set_client_cert(crc, leaf_cert, 413, 1);
+tls_native_set_client_cert(crc, ed_cert, 301, 1);
 tls_native_set_client_key(crc, ed_key, 48);         # an Ed25519 key: our scheme is ed25519
 var crb[16];
 store8(&crb, 1);
@@ -1108,7 +1114,7 @@ fn _sc_12_cert_msg(out, der, der_len): i64 {        # a 1.2 Certificate message 
     memcpy(out + 10, der, der_len);
     return 10 + der_len;
 }
-var f12 = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var f12 = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_set_verify(f12, TLS_VERIFY_PEER);
 tls_native_set_ca_bundle(f12, cca, 385, 1);
 var f12m[512];
@@ -1118,7 +1124,7 @@ tls_native_handshake_write_header(&f12m, TLS_HS_CERTIFICATE, f12m_n - 4 + 2);
 assert_eq(_tn_12_srv_client_cert(f12, 0 - 1, &f12m, f12m_n + 2), TLS_ERR_BAD_HANDSHAKE,
   "1.2 server: a client Certificate with bytes after its certificate_list: BAD_HANDSHAKE");
 assert_eq(load64(f12 + TLS_CTX_OFF_CLIENT_CERT), 0, "  …and no client identity is kept");
-var f12b = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var f12b = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_set_verify(f12b, TLS_VERIFY_PEER);
 tls_native_set_ca_bundle(f12b, cca, 385, 1);
 f12m_n = _sc_12_cert_msg(&f12m, cca, 385);
@@ -1234,7 +1240,7 @@ var dct3 = 0;
 assert_eq(tls_native_record_open(TLS_AES_256_GCM_SHA384, &rkey, &riv, &seqC, &rec, recn, &dec3, 128, &dct3), TLS_ERR_DECRYPT, "tampered record → DECRYPT");
 
 # --- ctx-installed handshake keys + server seal round-trip. ---
-var s21 = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var s21 = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(s21);
 var sh21[256];
 tls_native_server_respond_hello(s21, &ch, ch_total, &sh21, 256);
@@ -1383,7 +1389,7 @@ if (pid == 0) {
 
 # ---- PARENT: server ----
 sys_close(fd1);
-var s22 = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var s22 = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(s22);
 var ar = tls_native_accept(s22, fd0);
 assert_eq(ar, TLS_OK, "server accept() handshake completed over socket");
@@ -1510,7 +1516,7 @@ assert_eq(cht24, TLS_HS_CLIENT_HELLO, "message type = ClientHello");
 assert_eq(load64(c24 + TLS_CTX_OFF_CH_LEN), chn24, "ClientHello buffered for transcript");
 
 # Interop cross-check: our own server parses our ClientHello + responds.
-var srv24 = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var srv24 = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(srv24);
 var sh24[256];
 var sh24n = tls_native_server_respond_hello(srv24, &chbuf24, chn24, &sh24, 256);
@@ -1530,7 +1536,7 @@ test_group("v6.0.25 ServerHello parse + client keys");
 var cl25 = tls_native_new_client("localhost", 9);
 var ch25[512];
 var chn25 = tls_native_client_build_hello(cl25, &ch25, 512);
-var srv25 = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+var srv25 = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(srv25);
 var sh25[256];
 var sh25n = tls_native_server_respond_hello(srv25, &ch25, chn25, &sh25, 256);
@@ -1605,8 +1611,13 @@ assert_gt(load64(cl26 + TLS_CTX_OFF_SRV_FIN_LEN), 0, "server Finished stashed fo
 
 # Negative: server with a MISMATCHED cert/key (P-256 cert + Ed25519
 # key) — the client's CertVerify check against the cert fails → AUTHN.
+# Such a pair does not load (6.8.1), so the other certificate goes in behind the server's back.
 var srvBad = tls_native_new_server(leaf_cert, 413, ed_key, 48);
+assert_eq(tls_native_server_load_creds(srvBad), TLS_ERR_KEY_MISMATCH, "mismatched cert/key → the server refuses it");
+srvBad = tls_native_new_server(ed_cert, 301, ed_key, 48);
 tls_native_server_load_creds(srvBad);
+store64(srvBad + TLS_CTX_OFF_CERT_CHAIN, leaf_cert);
+store64(srvBad + TLS_CTX_OFF_CERT_LEN, 413);
 var clBad = tls_native_new_client("localhost", 9);
 var chB[512];
 var chBn = tls_native_client_build_hello(clBad, &chB, 512);

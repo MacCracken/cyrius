@@ -99,6 +99,8 @@ var TLS_ERR_TIMEOUT = 0 - 22;
 var TLS_ERR_WRONG_THREAD = 0 - 23;
 # Native only — libssl reads the clock itself; defined so a program naming it builds either way (6.7.22).
 var TLS_ERR_CLOCK = 0 - 24;
+# Native only — a libssl pair that does not belong together is the 0 of the verb that completed it (6.8.1).
+var TLS_ERR_KEY_MISMATCH = 0 - 25;
 #endif
 
 var TLS_BACKEND_LIBSSL = 0;
@@ -272,6 +274,11 @@ var _fn_SSL_CTX_set_alpn_protos = 0;
 var _fn_SSL_CTX_load_verify_locations = 0;
 var _fn_SSL_CTX_use_certificate_file = 0;
 var _fn_SSL_CTX_use_PrivateKey_file = 0;
+# 6.8.1 — whether a ctx's key is its certificate's. libssl keeps one slot per kind of key, so a P-256
+# certificate and an Ed25519 key sit side by side and both SSL_CTX_use_* calls answer 1.
+var _fn_SSL_CTX_check_private_key = 0;
+var _fn_SSL_CTX_get0_certificate = 0;
+var _fn_SSL_CTX_get0_privatekey = 0;
 # v6.2.24: libssl SERVER-side symbols for the tls_accept wrapper (in-memory DER
 # creds — the form the native backend takes — so the wrapper signature is
 # backend-uniform). Soft-resolved (server-irrelevant on a client-only libssl).
@@ -410,6 +417,9 @@ fn _tls_init_resolve(): i64 {
     _fn_SSL_CTX_load_verify_locations    = fncall2(fn_dlsym, h, "SSL_CTX_load_verify_locations");
     _fn_SSL_CTX_use_certificate_file     = fncall2(fn_dlsym, h, "SSL_CTX_use_certificate_file");
     _fn_SSL_CTX_use_PrivateKey_file      = fncall2(fn_dlsym, h, "SSL_CTX_use_PrivateKey_file");
+    _fn_SSL_CTX_check_private_key        = fncall2(fn_dlsym, h, "SSL_CTX_check_private_key");
+    _fn_SSL_CTX_get0_certificate         = fncall2(fn_dlsym, h, "SSL_CTX_get0_certificate");
+    _fn_SSL_CTX_get0_privatekey          = fncall2(fn_dlsym, h, "SSL_CTX_get0_privatekey");
     _fn_SSL_new                          = fncall2(fn_dlsym, h, "SSL_new");
     _fn_SSL_free                         = fncall2(fn_dlsym, h, "SSL_free");
     _fn_SSL_set_fd                       = fncall2(fn_dlsym, h, "SSL_set_fd");
@@ -781,8 +791,32 @@ fn tls_ctx_set_verify_paths(handle): i64 {
 # backend. A leaf plus its chain is a few KB; a larger file is refused (0), never cut short.
 var TLS_CREDFILE_MAX = 1048576;
 
+# The libssl arm of the two verbs below: SSL_CTX_use_certificate_file or SSL_CTX_use_PrivateKey_file
+# (`use_fn`, `is_key` = 1 for the key), and 0 for the half that completes a pair which does not belong together. A half
+# put over a complete pair is not checked: it opens the next one. Returns 1/0/-1.
+# ⛔ 6.8.1 — WHY. A key of another kind than the certificate's took a slot of its own and both verbs answered 1;
+# a certificate put over a key it does not fit dropped the key and answered 1. libssl then presents no
+# certificate at all, whatever the caller does with the 0.
+# Issue 2026-12-22-native-tls-loads-a-key-that-is-not-the-certificates; CHANGELOG [6.8.1]
+fn _tls_libssl_use_file(handle, use_fn, path, type, is_key): i64 {
+    if (use_fn == 0 || _fn_SSL_CTX_check_private_key == 0) { return 0 - 1; }
+    if (_fn_SSL_CTX_get0_certificate == 0 || _fn_SSL_CTX_get0_privatekey == 0) { return 0 - 1; }
+    if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }
+    var crt = fncall1(_fn_SSL_CTX_get0_certificate, handle);
+    var key = fncall1(_fn_SSL_CTX_get0_privatekey, handle);
+    var rc = fncall3(use_fn, handle, path, type);
+    if (rc != 1) { return rc; }
+    var completes = 0;
+    if (is_key == 1 && crt != 0 && key == 0) { completes = 1; }
+    if (is_key == 0 && crt == 0 && key != 0) { completes = 1; }
+    if (completes == 0) { return 1; }
+    if (fncall1(_fn_SSL_CTX_check_private_key, handle) != 1) { return 0; }
+    return 1;
+}
+
 # mTLS: present the client's own certificate. `type` = SSL_FILETYPE_PEM(1) /
-# SSL_FILETYPE_ASN1(2 = DER). Pair with tls_ctx_use_private_key_file. Returns 1/0/-1.
+# SSL_FILETYPE_ASN1(2 = DER). Pair with tls_ctx_use_private_key_file, in either order: the second of the two
+# answers 0 when the key is not the certificate's, and the ctx then presents neither (6.8.1). Returns 1/0/-1.
 # Native: client contexts only (0 on a server ctx, before anything is read); the file (at most
 # TLS_CREDFILE_MAX bytes) is read into a buffer of exactly its size from the ctx's allocator.
 # ⛔ 6.6.14 — WHY. Both file verbs took alloc(65536) from the global heap per call and kept it,
@@ -803,13 +837,12 @@ fn tls_ctx_use_certificate_file(handle, path, type): i64 {
         return 0;
     }
     #endif
-    if (_fn_SSL_CTX_use_certificate_file == 0) { return 0 - 1; }
-    if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }
-    return fncall3(_fn_SSL_CTX_use_certificate_file, handle, path, type);
+    return _tls_libssl_use_file(handle, _fn_SSL_CTX_use_certificate_file, path, type, 0);
 }
 
 # mTLS: install the client's own private key. `type` as above (native auto-
-# detects PEM vs DER by content). Returns 1/0/-1. Native: as tls_ctx_use_certificate_file — a
+# detects PEM vs DER by content); 0 for a key that is not the certificate's, as there. Returns 1/0/-1.
+# Native: as tls_ctx_use_certificate_file — a
 # client ctx only, the file read exactly from the ctx's allocator, at most TLS_CREDFILE_MAX bytes
 # (the key stays referenced from that buffer). CHANGELOG [6.6.14]
 fn tls_ctx_use_private_key_file(handle, path, type): i64 {
@@ -823,9 +856,7 @@ fn tls_ctx_use_private_key_file(handle, path, type): i64 {
         return 0;
     }
     #endif
-    if (_fn_SSL_CTX_use_PrivateKey_file == 0) { return 0 - 1; }
-    if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }
-    return fncall3(_fn_SSL_CTX_use_PrivateKey_file, handle, path, type);
+    return _tls_libssl_use_file(handle, _fn_SSL_CTX_use_PrivateKey_file, path, type, 1);
 }
 
 # ---- Typed peer-introspection verbs (.82, Mini-arc E) ----
@@ -1436,7 +1467,8 @@ fn _tls_native_accept_complete(ctx): i64 {
 }
 #endif
 
-# Phase 1: build a server ctx from DER cert/key (+ optional config hook), return
+# Phase 1: build a server ctx from DER cert/key (+ optional config hook; the native backend takes a PEM key
+# too), check that the key is the certificate's (6.8.1: 0 when it is not, on both backends), return
 # the standard backend shim (40B native [nctx,0,sock,NATIVE] / 48B libssl
 # [ssl_ctx,ssl,sock,deadline,sticky error,idle timeout]) or 0. Configure ALPN/verify in the hook, then drive the
 # handshake with tls_accept_complete.
@@ -1473,6 +1505,10 @@ fn tls_accept_alloc(sock, creds, hook_fp, hook_ctx): i64 {
     # accepted connection (matches the tls_get_peer_spki_der convention).
     if (_fn_EVP_PKEY_free_v != 0) { fncall1(_fn_EVP_PKEY_free_v, pkey); }
     if (pk_rc != 1) { fncall1(_fn_SSL_CTX_free, ssl_ctx); return 0; }
+    # 6.8.1: a key of another kind than the certificate's passed (a slot of its own). CHANGELOG [6.8.1]
+    var fits = 0;
+    if (_fn_SSL_CTX_check_private_key != 0) { fits = fncall1(_fn_SSL_CTX_check_private_key, ssl_ctx); }
+    if (fits != 1) { fncall1(_fn_SSL_CTX_free, ssl_ctx); return 0; }
     # Hook on the bare SSL_CTX (ALPN / verify / extra chain), mirroring client.
     if (hook_fp != 0) {
         if (fncall2(hook_fp, hook_ctx, ssl_ctx) != 0) { fncall1(_fn_SSL_CTX_free, ssl_ctx); return 0; }

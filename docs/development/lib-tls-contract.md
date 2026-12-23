@@ -308,13 +308,25 @@ The symmetric mirror of the client trio, so a TLS server rides the same backend-
 contract. `creds` is one pointer to a 4-slot struct `[cert@0, cert_len@8, key@16, key_len@24]` —
 the DER certificate and the DER private key. Native also takes the key as PEM
 (`-----BEGIN PRIVATE KEY-----` PKCS#8, or `-----BEGIN EC PRIVATE KEY-----` SEC1; Ed25519, P-256,
-P-384), decoded once per process per key text (6.6.16; see "Memory: where a connection lives").
-libssl takes DER only. The buffers are referenced, not copied, until the
+P-384). A key is decoded, and its public key derived, once per process (see "Memory: where a
+connection lives"). libssl takes DER only. The buffers are referenced, not copied, until the
 handshake: the caller keeps them alive through `tls_accept_complete`.
+
+**The key must be the certificate's (6.8.1).** Until then the native backend took any key it could
+read, and libssl one of another kind than the certificate's: every accept gave a ctx, and every
+handshake failed, with nothing in the server's own log. Now each accept compares the two and
+returns 0 when they do not belong together, on both backends. On native the public half of the key is
+compared whole with the certificate's, and a mismatch is one WARN in sigil's log once
+`sigil_observability_enable()` has been called: `tls_native server credentials: the private key is not the
+certificate's`, or `… are of different kinds` (a P-384 key with a P-256 certificate; any key with an RSA
+certificate, which native does not sign for). A server that wants to know before it listens calls
+`tls_native_server_load_creds(tls_native_new_server(cert, cert_len, key, key_len))` once, which answers
+`TLS_ERR_KEY_MISMATCH`. That call also derives the public key (about the work of one signature) ahead of
+the first accept: a server that forks per connection makes it before it forks, or every child derives it again.
 
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
-| `tls_accept_alloc(sock, creds, hook_fp, hook_ctx)` | (i64, i64, fnptr, i64) → i64 | ctx-pre-handshake or 0 | Builds a server ctx from `creds` and loads them (a bad certificate or key fails here, not in the handshake), then runs the hook (ALPN, client-certificate request). libssl: `TLS_server_method`, the DER certificate via `SSL_CTX_use_certificate_ASN1`, the key via `d2i_AutoPrivateKey` (RSA / EC / Ed25519 detected); a client-only libssl returns 0. The a == 0 form of `tls_accept_alloc_in`. |
+| `tls_accept_alloc(sock, creds, hook_fp, hook_ctx)` | (i64, i64, fnptr, i64) → i64 | ctx-pre-handshake or 0 | Builds a server ctx from `creds` and loads them (a bad certificate or key, or a key that is not the certificate's, fails here, not in the handshake), then runs the hook (ALPN, client-certificate request). libssl: `TLS_server_method`, the DER certificate via `SSL_CTX_use_certificate_ASN1`, the key via `d2i_AutoPrivateKey` (RSA / EC / Ed25519 detected), the pair via `SSL_CTX_check_private_key` (6.8.1); a client-only libssl returns 0. The a == 0 form of `tls_accept_alloc_in`. |
 | `tls_accept_alloc_in(a, sock, creds, hook_fp, hook_ctx)` | (i64, i64, i64, fnptr, i64) → i64 | ctx-pre-handshake or 0 | `tls_accept_alloc` with an Allocator: native draws the ctx, the whole handshake and record footprint and the shim from `a`, so a server loop `reset_via(a)`s each connection and keeps a flat RSS. libssl: `a` does not apply (routes to `tls_accept_alloc`). |
 | `tls_accept_complete(ctx)` | (i64) → i64 | 1 / 0 | Runs the server handshake (native: TLS 1.3, or the TLS 1.2 driver for a 1.2 ClientHello or a 1.2-pinned ctx). 1 on success; 0 on failure — final on both backends, as for `tls_connect_complete` — and the caller `tls_close`s the ctx. |
 | `tls_accept(sock, cert, cert_len, key, key_len)` | (i64, i64, i64, i64, i64) → i64 | ctx or 0 | Convenience: `tls_accept_alloc` (no hook) + `tls_accept_complete`; on a failed handshake it closes the ctx itself and returns 0. |
@@ -422,6 +434,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_WOULD_BLOCK` | -9 | A non-blocking socket had nothing ready (`WANT_READ` / `WANT_WRITE`) and no deadline or idle timeout is set: call again. A blocking socket answers it only for a would-block that is not its own timeout expiring — a signal (`EINTR`) interrupting the wait; the expiry is `TLS_ERR_TIMEOUT` (6.7.21). Read and write only — a `*_complete` that would block FAILS, finally (`TLS_ERR_HANDSHAKE_FAILED` below). The native backend needs a BLOCKING socket — there `EAGAIN` reads as `TLS_ERR_IO` and fails the connection; bound a native read with `tls_set_deadline` or `tls_set_idle_timeout` instead. `sock_accept` satisfies the blocking requirement on every target, whatever the listener's mode (6.6.16: before it, Windows and macOS handed the accepted socket the listener's non-blocking mode — `FIONBIO` / `O_NONBLOCK` — so a server with a non-blocking listener and no deadline failed every native handshake `TLS_ERR_IO` there, and only there). | libssl |
 | `TLS_ERR_HANDSHAKE_FAILED` | -2 | The connection's handshake failed and libssl named no terminal error — a `*_complete` that would have blocked (a non-blocking socket, no deadline or idle timeout) among them (6.6.16, see "Failure"). Every later read returns it. | libssl (native: under "other") |
 | `TLS_ERR_OOM` | -11 | The ctx's record buffer could not be allocated (the first read or write, from an exhausted arena). From `tls_native_server_load_creds` / `tls_native_set_client_key`: a PEM key's decode had no memory (6.8.1: it read as `TLS_ERR_KEY_UNSUPPORTED`). | native |
+| `TLS_ERR_KEY_MISMATCH` | -25 | 6.8.1: the private key is not the key of the certificate. From `tls_native_server_load_creds`, and from whichever of `tls_native_set_client_cert` / `tls_native_set_client_key` completes the pair. `tls_accept*` returns 0 for it and the two `tls_ctx_use_*_file` verbs 0; sigil's log has the reason. Never from a read or a write. | native |
 | `TLS_ERR_INVALID_PARAM` | -10 | `tls_read` with `maxlen <= 0` (does not fail the ctx). | native |
 | `TLS_ERR_RECORD_OVERFLOW` | -20 | An authenticated record whose plaintext exceeds 2^14 bytes (RFC 8446 §5.4; `lib/tls_native_lowlevel.cyr`). | native |
 | other `TLS_ERR_*` | | Passed through from the record layer. Every `TLS_ERR_*` value is distinct (pinned by `tests/tcyr/crypto/tls_native_scaffold.tcyr`). | native |
@@ -441,8 +454,8 @@ error). Until 6.6.14 a SECOND libssl read after a fatal alert returned 0 — Ope
 end. Either way: `tls_close`. A libssl-only build
 (`-D CYRIUS_TLS_LIBSSL`) defines only the codes its backend returns — `TLS_ERR_NOT_IMPLEMENTED`,
 `_HANDSHAKE_FAILED` (6.6.16), `_WOULD_BLOCK`, `_INVALID_PARAM`, `_IO`, `_ALERT`, `_PROTOCOL`,
-`_TIMEOUT`, `_WRONG_THREAD`, and `_CLOCK` (native only, defined so a program naming it builds either
-way; 6.7.22) — with the same values;
+`_TIMEOUT`, `_WRONG_THREAD`, and `_CLOCK` (6.7.22) and `_KEY_MISMATCH` (6.8.1), native only and defined so
+a program naming them builds either way — with the same values;
 a consumer naming any other code compiles against the default build only.
 
 #### ChangeCipherSpec (native, 6.6.13)
@@ -532,6 +545,13 @@ failure, -1 = null handle or an unresolved libssl symbol.
 | `tls_ctx_set_verify_paths(handle)` | (i64) → i64 | 1 / 0 / -1 | Trust the OS default store: `SSL_CTX_set_default_verify_paths`, or native's shared system root set — on Windows the CurrentUser `ROOT` store since 6.6.14 (0 where there is no store). |
 | `tls_ctx_use_certificate_file(handle, path, type)` | (i64, cstr, i64) → i64 | 1 / 0 / -1 | mTLS: the certificate the CLIENT presents when a server asks. `type` 1 = PEM, 2 = DER (`SSL_FILETYPE_*`). Native: client contexts only (0 on a server ctx, before anything is read); the file (at most 1 MiB, `TLS_CREDFILE_MAX`) is read into a buffer of exactly its size from the ctx's allocator, so an arena-backed ctx returns it on `reset_via`; a larger file is refused (0), never cut short. Before 6.6.14 each call kept a 64 KiB global-heap buffer and a longer file was parsed truncated. |
 | `tls_ctx_use_private_key_file(handle, path, type)` | (i64, cstr, i64) → i64 | 1 / 0 / -1 | mTLS: the client's private key. Native auto-detects PEM or DER (`type` ignored); client contexts only, and the same read as above (the key stays referenced from that buffer). |
+
+**A client's pair (6.8.1).** The two verbs come in either order, and the one that completes the pair answers 0
+when the key is not the certificate's. The ctx then holds neither, so a hook that ignores the 0 connects with no
+certificate; until then native took any two, connected over TLS 1.3 and met the server's refusal at its
+first read, and libssl answered 1 for a key of another kind. To replace a pair on the same handle, call both
+again: a half put over a complete pair opens the next one, and the old half it does not fit leaves. A file native
+refuses for itself changes nothing (until then the bytes of a bad certificate stayed in the ctx).
 
 ### Hook-time configuration (typed wrappers)
 
@@ -639,10 +659,13 @@ libssl's session-cache state machine; this is acknowledged technical debt, not a
   out of memory that had been issued again). A first load that is refused memory answers
   `TLS_ERR_OOM` and is not remembered: the next one tries again.
 - **A private key** (a server's in `creds`, or a native client's own key) is decoded once
-  per process per distinct key: a PEM key since 6.6.16, a DER key since 6.8.1. The decode and a copy of the
+  per process per distinct key: a PEM key since 6.6.16, a DER key since 6.8.1. Its public key, which every load
+  compares with the certificate's (6.8.1), is derived then too. The decode, the public key and a copy of the
   key's bytes stay on the freelist for the life of the process, never in `a`: neither `reset_via(a)`, `alloc_reset()`
-  nor `tls_close` clears them, so a key a server has loaded is in its memory until it exits. Every later load of the
-  same bytes costs 0 B. At most 32 keys are kept; a further one is decoded on every load, a PEM one onto the
+  nor `tls_close` clears them, so a key a server has loaded is in its memory until it exits, a key that was refused
+  as another certificate's included. Every later load of the
+  same bytes costs 0 B and no elliptic-curve work, with whatever certificate. At most 32 keys are kept; a further
+  one is decoded and its public key derived on every load (about the work of one signature), a PEM one onto the
   global heap, as every PEM key was until 6.6.16 (120 B per accept for a 119-byte Ed25519
   key).
 - **libssl** — OpenSSL's own heap: `tls_close` frees the `SSL` and the `SSL_CTX`; `a` does not

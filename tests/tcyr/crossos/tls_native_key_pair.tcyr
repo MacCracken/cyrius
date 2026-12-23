@@ -1,0 +1,361 @@
+# tls_native_key_pair.tcyr — 6.8.1: native TLS refuses a private key that is not its certificate's when the two are
+# loaded, on a server and on a client, on every host target.
+#
+# ⛔ THE DEFECT (issue 2026-12-22-native-tls-loads-a-key-that-is-not-the-certificates, measured on 6.8.0). A server
+# given another certificate's key loaded it, answered TLS_OK, accepted connections and failed every handshake with
+# nothing in its own log; only its clients said why. A client with a wrong key read "connected" over TLS 1.3 and met the
+# refusal at its first read. Neither side looked even at the kind of the key.
+#
+# ROWS
+#   - server: each kind of key with its own certificate; another key of that kind, a key of every other kind, and an
+#     RSA certificate, all TLS_ERR_KEY_MISMATCH with one event in the server's log; the P-256 key n - d, whose
+#     public point has the certificate's X and another Y; the scalars 0 and n, no keys at all;
+#   - the cost: the public key of a private key is derived once per process (`_tn_pk_derived` counts), whatever is
+#     accepted, renewed or refused afterwards and across alloc_reset(); a full cache, and one another thread is
+#     adding to, derive on every load and give the same verdicts;
+#   - client: both orders of the two verbs; a refused pair leaves nothing of itself in the ctx; a pair put over a
+#     complete one; a half that is refused for itself changes nothing.
+# The handshakes are in tls_native_client_auth.tcyr and tls_native_pem_key_once.tcyr, the libssl backend in
+# tests/tcyr/crypto/tls_libssl_key_pair.tcyr. MUTATIONS: tests/data/mutants/tls_key_pair.txt.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/tls.cyr"
+
+enum KpKind { KP_P256 = 0; KP_P384 = 1; KP_ED = 2; KP_RSA = 3; }
+var KP_ACCEPTS = 40;
+
+# openssl 4.1, self-signed, 2025 .. 2049. By kind: a certificate, its private key (PKCS#8 DER), and another key.
+var _kp_crt: i64[4];
+var _kp_crt_n: i64[4];
+var _kp_key: i64[3];
+var _kp_other: i64[3];
+var _kp_key_n: i64[3];
+var _kp_new = 0;            # a second certificate for the P-256 key
+
+fn _kp_fixtures(): i64 {
+    _kp_crt[0] = hex_decode("308201563081fea003020102021452891fab9d87d771a5be67ac5c0066754ddd4e91300a06082a8648ce3d04030230123110300e06035504030c076b702061323536301e170d3235303130313030303030305a170d3439313233313030303030305a30123110300e06035504030c076b7020613235363059301306072a8648ce3d020106082a8648ce3d030107034200043e7ffe30bdd839bc2879fd524c0ca3d0b31c2c3650a33602d3ba539210a2010492cc750f6043bdf2e0e897302853268a73cdcbf7645123dafb8fae3a66693138a3323030301d0603551d0e04160414dd414659e18265c2273b0baf5df9ce28bfa534c6300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203470030440220682f2eb1fbc94881ac7a6811e5059ca2dee08b84f7bea0ba222eacc101fb8fa1022039fe5c7e08744ac9fffd9e179f6bf83311ef410f72a168897135dfe433106494", 692);
+    _kp_crt_n[0] = 346;
+    _kp_key[0] = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104204b8375f30d70acea3768ccdd8de6f1de5b50490f41739a8e754aade2824b1d54a144034200043e7ffe30bdd839bc2879fd524c0ca3d0b31c2c3650a33602d3ba539210a2010492cc750f6043bdf2e0e897302853268a73cdcbf7645123dafb8fae3a66693138", 276);
+    _kp_other[0] = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420dc9130d33aa3e4cd1f1ca604efb4e51aa468fc541dcc2bdb405c9173fba03e67a144034200041e560871c4be95ca73eff1f09763781ed0a2f5e832a0e912346c8a0dac9e19bd7e21f5942bdb4ede1f441b32e9188e364951765bd800859dcef077072fc71766", 276);
+    _kp_key_n[0] = 138;
+    _kp_crt[1] = hex_decode("308201953082011ba00302010202146b5a752046e0ca620fe75b9c5463681810fd1280300a06082a8648ce3d04030230123110300e06035504030c076b702061333834301e170d3235303130313030303030305a170d3439313233313030303030305a30123110300e06035504030c076b7020613338343076301006072a8648ce3d020106052b8104002203620004437d7806af8234be7db86aa185004acb5e0d6e93551c2b28d0b3e982c068f734a055684e6928999970eb71ff05ec8b37b7c20cf08d610bbf6c83fde851bf417ff2eb7cecc07ab095fb1222316347f4b9c602c21fa926c6383f89e455e82fa380a3323030301d0603551d0e04160414afae9cc7a8ac67a0b5fae9cb871146d805d43401300f0603551d130101ff040530030101ff300a06082a8648ce3d040302036800306502301966be67834d03b1f53f740922e6e27e7e2728a8b13c1616b42c45541a63604ff86cb49e74610bb0b7e700382e85e7b7023100a68353eb934cec811ed3d794634386e2aa40cad83934e6cd8758163e36d22951df1b5cc4df8db6e1208d743c689e57d6", 818);
+    _kp_crt_n[1] = 409;
+    _kp_key[1] = hex_decode("3081b6020100301006072a8648ce3d020106052b8104002204819e30819b0201010430ca23c313cc7b1bae1917ea5ff74ef69202c99e762376249a131e4a119bfea086e6410c1356398cb2d24fc208958e8110a16403620004437d7806af8234be7db86aa185004acb5e0d6e93551c2b28d0b3e982c068f734a055684e6928999970eb71ff05ec8b37b7c20cf08d610bbf6c83fde851bf417ff2eb7cecc07ab095fb1222316347f4b9c602c21fa926c6383f89e455e82fa380", 370);
+    _kp_other[1] = hex_decode("3081b6020100301006072a8648ce3d020106052b8104002204819e30819b02010104306e3a8266565824f229a9956763c834fba6c7659472d42388a6ce8e06f233a5170b05f4057914b1b962368c5a4360a8aca16403620004bfaf22ef07f36df08c97ee6141818892d0d9c7c2c279cd16234acb0b7da31df89b26af4377c48e7fb602e8891b180a32c1400c2abf67800e95495fd2ef4fed53ae3fa4d178f453f5f839c30c92e8fa3df542a921cdf004c3f944d0994a1527cb", 370);
+    _kp_key_n[1] = 185;
+    _kp_crt[2] = hex_decode("308201153081c8a00302010202145b4d15736d2edbb4f1181e050ece193580b95c45300506032b65703011310f300d06035504030c066b7020616564301e170d3235303130313030303030305a170d3439313233313030303030305a3011310f300d06035504030c066b7020616564302a300506032b657003210065a44552a696f8137fe39a6ea808202058985150d5f222e79c2700e87ad965baa3323030301d0603551d0e0416041411c9ea2f67d85cbe12f93f54f2ddb453c32b33ba300f0603551d130101ff040530030101ff300506032b65700341000fe65716276021a3ed2b47b299847b9bc7cf21dac0a7fae8d74b59085a7b7e00cc8fcb6bd0024e49ea66eabd775c1485b7fa57bd54be7ace4a42b069bd801d09", 562);
+    _kp_crt_n[2] = 281;
+    _kp_key[2] = hex_decode("302e020100300506032b6570042204205aeb36603eba2deb5612f71ddd162ccac04e1d4bffc0638de9b379049a3cc714", 96);
+    _kp_other[2] = hex_decode("302e020100300506032b657004220420f63479ae630f3d7616b0029c8bee1283f644f16854eb407e253872dfff564e5c", 96);
+    _kp_key_n[2] = 48;
+    _kp_crt[3] = hex_decode("308202e2308201caa00302010202143b572c22f8a4a43e4d850ae9b604849c81896abf300d06092a864886f70d01010b05003011310f300d06035504030c066b7020727361301e170d3235303130313030303030305a170d3439313233313030303030305a3011310f300d06035504030c066b702072736130820122300d06092a864886f70d01010105000382010f003082010a0282010100a35e1ba8f3297b99a8a5b2849ea9621c80ed43d6250a9b3c105a48e638f9f6f790e6b8ec2d3de35755a33d8bd3c0304be09f601e55527a4ee444d686ea0c591414e186c9caa71dd85bda4ab341596774c9005ee6a30b6d3f4593fa89f8078072890b937e1fe567dc096f510140fa27df6f9411d9852f7e3bec36b6663754b1f4d93f6000a7fe4016a23dc11b54cb32ae1286e33bdc555b8fedcf466807a236853106eb1c6068d2e85603bd26d81256bcc6b0d9149c9d6b617c16786725dbb3afa478fd81f5d56a192ac950f135bd7930a78abc7064b12a36c827edb35c42cb058335c2e4810e6f0b7e556517d16c92ea7a2c7083e3f4ad34cc522cc40ad458d90203010001a3323030301d0603551d0e04160414e08361d235d79d63c366ae9cfbfc2d5dd080e712300f0603551d130101ff040530030101ff300d06092a864886f70d01010b0500038201010071d329f489a20d70bb9b3d3c7d4ce00706baec49873518c9f621c1996c59a9f5f606df7d8f62deb57e47e092288b46fa70a700697fd95a2e705b5ed3bf36da8d7f136516593ff6aa4ce03c7365e54c570ada06a39e56cf822f16cb990a4f582a6c8689b30f8fb4c163b290eed0458fe4aadea56173cfdf0003999783484431d5be002feb9de9d7a6a54490f34d24b1e0dae58976a6ee8b2193164724229d257f71de6648017cf9783148db48302d6634edc7c3b4549df5ceaa0af7ade198dc1f4d55d146c3027d16a7f3ee0097029375d4640f8a35a06e68e33610865981511f7cfe8f393b7612b10b52799760debbafa31d172b2991ec21e5c96fc6722656be", 1484);
+    _kp_crt_n[3] = 742;
+    _kp_new = hex_decode("3082015e30820104a00302010202142e1de9a20f1b6993927cb3da7dbd26ff3f2db366300a06082a8648ce3d04030230153113301106035504030c0a6b702072656e65776564301e170d3235303130313030303030305a170d3439313233313030303030305a30153113301106035504030c0a6b702072656e657765643059301306072a8648ce3d020106082a8648ce3d030107034200043e7ffe30bdd839bc2879fd524c0ca3d0b31c2c3650a33602d3ba539210a2010492cc750f6043bdf2e0e897302853268a73cdcbf7645123dafb8fae3a66693138a3323030301d0603551d0e04160414dd414659e18265c2273b0baf5df9ce28bfa534c6300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203480030450220115f6f1caee708df4842309e33545cf2004802a71fbb579455097d09553ea64c022100e6d0789dbb4a5e0e4b169688f5c906a618a21fefcaf5c55cf28f298e14c028f1", 708);
+    return 0;
+}
+
+# ---- sigil's log, as a program that turned it on sees it ----
+var _kp_ev_n = 0;
+var _kp_ev_lv = 0;
+var _kp_ev_tx[256];
+
+fn _kp_ev_hook(ts, level, cat, msg, len, sixth): i64 {
+    _kp_ev_n = _kp_ev_n + 1;
+    _kp_ev_lv = level;
+    var n = len;
+    if (n > 255) { n = 255; }
+    memcpy(&_kp_ev_tx, msg, n);
+    store8(&_kp_ev_tx + n, 0);
+    return 0;
+}
+
+# ---- the server ----
+var _kp_arena = 0;
+var _kp_s = 0;              # the last server ctx
+
+# A server's credentials as every accept loads them.
+fn _kp_load(crt, crt_n, key, key_n): i64 {
+    reset_via(_kp_arena);
+    _kp_ev_n = 0;
+    _kp_s = tls_native_new_server_in(_kp_arena, crt, crt_n, key, key_n);
+    return tls_native_server_load_creds(_kp_s);
+}
+
+# lib/tls.cyr's accept on the same credentials: 1 when it gives a ctx. Handle 1 is never read.
+fn _kp_accept(crt, crt_n, key, key_n): i64 {
+    reset_via(_kp_arena);
+    var creds: i64[4];
+    store64(&creds, crt);
+    store64(&creds + 8, crt_n);
+    store64(&creds + 16, key);
+    store64(&creds + 24, key_n);
+    if (tls_accept_alloc_in(_kp_arena, 1, &creds, 0, 0) == 0) { return 0; }
+    return 1;
+}
+
+# 1 when a load of these is refused as the pair it is not: the code, the ctx failed with it and without the key, one
+# WARN in the log that says `why`, and no ctx from the accept.
+fn _kp_refused(crt, crt_n, key, key_n, why): i64 {
+    if (_kp_load(crt, crt_n, key, key_n) != TLS_ERR_KEY_MISMATCH) { return 0; }
+    if (tls_native_get_last_error(_kp_s) != TLS_ERR_KEY_MISMATCH) { return 0; }
+    if (tls_native_get_state(_kp_s) != TLS_STATE_ERROR) { return 0; }
+    if (load64(_kp_s + TLS_CTX_OFF_KEY_MAT) != 0) { return 0; }
+    if (load64(_kp_s + TLS_CTX_OFF_CREDS_LOADED) != 0) { return 0; }
+    if (tls_native_get_key_algo(_kp_s) != SIG_PRIVKEY_UNKNOWN) { return 0; }
+    if (_kp_ev_n != 1 || _kp_ev_lv != SK_WARN) { return 0; }
+    if (streq(&_kp_ev_tx, why) != 1) { return 0; }
+    if (_kp_accept(crt, crt_n, key, key_n) != 0) { return 0; }
+    return 1;
+}
+
+var _kp_why_key = "tls_native server credentials: the private key is not the certificate's";
+var _kp_why_kind = "tls_native server credentials: the private key and the certificate are of different kinds";
+
+fn test_server(): i64 {
+    test_group("a server's private key and certificate");
+    var own = 0;
+    var other = 0;
+    var quiet = 0;
+    var k = 0;
+    while (k < 3) {
+        if (_kp_load(_kp_crt[k], _kp_crt_n[k], _kp_key[k], _kp_key_n[k]) == TLS_OK) { own = own + 1; }
+        quiet = quiet + _kp_ev_n;
+        own = own + _kp_accept(_kp_crt[k], _kp_crt_n[k], _kp_key[k], _kp_key_n[k]);
+        other = other + _kp_refused(_kp_crt[k], _kp_crt_n[k], _kp_other[k], _kp_key_n[k], _kp_why_key);
+        k = k + 1;
+    }
+    assert_eq(own, 6, "P-256, P-384 and Ed25519 load and accept with their own certificates");
+    assert_eq(quiet, 0, "  and log nothing");
+    assert_eq(other, 3, "another key of the certificate's kind is refused");
+    var kinds = 0;
+    var c = 0;
+    while (c < 4) {
+        k = 0;
+        while (k < 3) {
+            if (c != k) {
+                kinds = kinds + _kp_refused(_kp_crt[c], _kp_crt_n[c], _kp_key[k], _kp_key_n[k], _kp_why_kind);
+                kinds = kinds + _kp_refused(_kp_crt[c], _kp_crt_n[c], _kp_other[k], _kp_key_n[k], _kp_why_kind);
+            }
+            k = k + 1;
+        }
+        c = c + 1;
+    }
+    assert_eq(kinds, 18, "a key of any other kind is refused, and any key with an RSA certificate");
+    return 0;
+}
+
+# The P-256 key with the scalar `hex` (64 digits) in place of its own.
+fn _kp_scalar(hex): i64 {
+    var der = alloc(144);
+    memcpy(der, _kp_key[KP_P256], 138);
+    memcpy(der + 36, hex_decode(hex, 64), 32);
+    return der;
+}
+
+fn test_scalars(): i64 {
+    test_group("a P-256 scalar next to the certificate's own");
+    var neg = _kp_scalar("b47c8a0bf28f5316c897332272190e216196b19e65a403f67e6f1ce07a1807fd");
+    assert_eq(_kp_refused(_kp_crt[KP_P256], _kp_crt_n[KP_P256], neg, 138, _kp_why_key), 1,
+      "n - d is refused: its public point has the certificate's X, not its Y");
+    var zero = _kp_scalar("0000000000000000000000000000000000000000000000000000000000000000");
+    assert_eq(_kp_load(_kp_crt[KP_P256], _kp_crt_n[KP_P256], zero, 138), TLS_ERR_KEY_UNSUPPORTED, "0 is no key");
+    var n = _kp_scalar("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+    assert_eq(_kp_load(_kp_crt[KP_P256], _kp_crt_n[KP_P256], n, 138), TLS_ERR_KEY_UNSUPPORTED, "nor is n");
+    assert_eq(load64(_kp_s + TLS_CTX_OFF_KEY_MAT), 0, "  and nothing of it is kept");
+    var big = _kp_scalar("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632552");
+    assert_eq(_kp_load(_kp_crt[KP_P256], _kp_crt_n[KP_P256], big, 138), TLS_ERR_KEY_UNSUPPORTED,
+      "nor is n + 1, which is 1 modulo n");
+    return 0;
+}
+
+# ---- the cost: public keys derived ----
+
+# How many public keys KP_ACCEPTS accepts of this pair derive, each of them expected to answer `want`; -1 when one
+# does not.
+fn _kp_derives(crt, crt_n, key, key_n, want): i64 {
+    var d0 = _tn_pk_derived;
+    var i = 0;
+    while (i < KP_ACCEPTS) {
+        if (_kp_accept(crt, crt_n, key, key_n) != want) { return 0 - 1; }
+        i = i + 1;
+    }
+    return _tn_pk_derived - d0;
+}
+
+# Test-only: an empty cache.
+fn _kp_forget(): i64 {
+    _tn_pk_head = 0;
+    _tn_pk_count = 0;
+    return 0;
+}
+
+fn test_cost(): i64 {
+    test_group("the public key of a private key is derived once per process");
+    _kp_forget();
+    assert_eq(_kp_derives(_kp_crt[KP_P256], _kp_crt_n[KP_P256], _kp_key[KP_P256], 138, 1), 1, "40 accepts, P-256: once");
+    assert_eq(_kp_derives(_kp_crt[KP_P384], _kp_crt_n[KP_P384], _kp_key[KP_P384], 185, 1), 1, "P-384: once");
+    assert_eq(_kp_derives(_kp_crt[KP_ED], _kp_crt_n[KP_ED], _kp_key[KP_ED], 48, 1), 1, "Ed25519: once");
+    assert_eq(_kp_derives(_kp_new, 354, _kp_key[KP_P256], 138, 1), 0, "a renewed certificate for the P-256 key: not again");
+    assert_eq(_kp_derives(_kp_crt[KP_ED], _kp_crt_n[KP_ED], _kp_key[KP_P256], 138, 0), 0,
+      "a certificate the key does not fit: not again");
+    assert_eq(_kp_derives(_kp_crt[KP_P256], _kp_crt_n[KP_P256], _kp_other[KP_P256], 138, 0), 1,
+      "a key that is refused: once");
+
+    alloc_reset();
+    _kp_fixtures();
+    _kp_arena = arena_allocator(1048576);
+    assert_eq(_kp_derives(_kp_crt[KP_P384], _kp_crt_n[KP_P384], _kp_key[KP_P384], 185, 1), 0, "after alloc_reset(): not again");
+
+    test_group("a load the cache cannot take");
+    _kp_forget();
+    _tn_pk_count = _TN_PK_CACHE_MAX;
+    assert_eq(_kp_derives(_kp_crt[KP_P256], _kp_crt_n[KP_P256], _kp_key[KP_P256], 138, 1), KP_ACCEPTS,
+      "the cache is full: the pair loads, its key derived on every accept");
+    assert_eq(_kp_refused(_kp_crt[KP_P256], _kp_crt_n[KP_P256], _kp_other[KP_P256], 138, _kp_why_key), 1,
+      "  and another key is refused");
+    _kp_forget();
+    _tn_pk_claim = 1;
+    assert_eq(_kp_derives(_kp_crt[KP_ED], _kp_crt_n[KP_ED], _kp_key[KP_ED], 48, 1), KP_ACCEPTS,
+      "another thread is adding a key: the same");
+    assert_eq(_kp_refused(_kp_crt[KP_ED], _kp_crt_n[KP_ED], _kp_other[KP_ED], 48, _kp_why_key), 1,
+      "  and another key is refused");
+    _tn_pk_claim = 0;
+    assert_eq(_tn_pk_count, 0, "  nothing was cached");
+    return 0;
+}
+
+# ---- the client ----
+
+fn _kp_cl(): i64 { return tls_native_new_client("pair.test", 9); }
+fn _kp_set_crt(c, k): i64 { return tls_native_set_client_cert(c, _kp_crt[k], _kp_crt_n[k], 1); }
+fn _kp_set_key(c, k): i64 { return tls_native_set_client_key(c, _kp_key[k], _kp_key_n[k]); }
+
+# 1 when the ctx holds certificate `k` and its key, complete.
+fn _kp_has(c, k): i64 {
+    if (load64(c + TLS_CTX_OFF_CREDS_LOADED) != 1) { return 0; }
+    if (load64(c + TLS_CTX_OFF_CERT_CHAIN) != _kp_crt[k]) { return 0; }
+    if (load64(c + TLS_CTX_OFF_CERT_LEN) != _kp_crt_n[k]) { return 0; }
+    if (load64(c + TLS_CTX_OFF_KEY) != _kp_key[k]) { return 0; }
+    if (load64(c + TLS_CTX_OFF_KEY_LEN) != _kp_key_n[k]) { return 0; }
+    var want: i64[18];
+    var algo = 0;
+    var n = _tn_der_privkey(_kp_key[k], _kp_key_n[k], &want, &algo);
+    if (tls_native_get_key_algo(c) != algo) { return 0; }
+    if (load64(c + TLS_CTX_OFF_KEY_MAT_LEN) != n) { return 0; }
+    return memeq(load64(c + TLS_CTX_OFF_KEY_MAT), &want, n);
+}
+
+# 1 when the ctx holds neither half of a pair.
+fn _kp_empty(c): i64 {
+    var any = load64(c + TLS_CTX_OFF_CERT_CHAIN) | load64(c + TLS_CTX_OFF_CERT_LEN) | load64(c + TLS_CTX_OFF_LEAF_CERT);
+    any = any | load64(c + TLS_CTX_OFF_KEY) | load64(c + TLS_CTX_OFF_KEY_LEN) | load64(c + TLS_CTX_OFF_KEY_ALGO);
+    any = any | load64(c + TLS_CTX_OFF_KEY_MAT) | load64(c + TLS_CTX_OFF_KEY_MAT_LEN) | load64(c + TLS_CTX_OFF_CREDS_LOADED);
+    if (any != 0) { return 0; }
+    return 1;
+}
+
+fn test_client(): i64 {
+    test_group("a client's private key and certificate, in either order");
+    var ok = 0;
+    var k = 0;
+    while (k < 3) {
+        var a = _kp_cl();
+        if (_kp_set_crt(a, k) == TLS_OK && _kp_set_key(a, k) == TLS_OK) { ok = ok + _kp_has(a, k); }
+        var b = _kp_cl();
+        if (_kp_set_key(b, k) == TLS_OK && _kp_set_crt(b, k) == TLS_OK) { ok = ok + _kp_has(b, k); }
+        k = k + 1;
+    }
+    assert_eq(ok, 6, "each kind of key and its certificate make a pair");
+
+    var c = _kp_cl();
+    _kp_set_crt(c, KP_P256);
+    _kp_ev_n = 0;
+    assert_eq(tls_native_set_client_key(c, _kp_other[KP_P256], 138), TLS_ERR_KEY_MISMATCH,
+      "the certificate, then a key that is not its own: TLS_ERR_KEY_MISMATCH");
+    assert_eq(_kp_empty(c), 1, "  and both halves leave the ctx");
+    assert_eq(_kp_ev_n, 1, "  one event in the log");
+    assert_streq(&_kp_ev_tx, "tls_native client credentials: the private key is not the certificate's: pair.test",
+      "  that names the host");
+    assert_eq(tls_native_get_state(c), TLS_STATE_INIT, "  the ctx has not failed");
+    assert(_kp_set_key(c, KP_P256) == TLS_OK && _kp_set_crt(c, KP_P256) == TLS_OK, "  the right pair still goes in");
+    assert_eq(_kp_has(c, KP_P256), 1, "  and is complete");
+
+    c = _kp_cl();
+    tls_native_set_client_key(c, _kp_other[KP_P256], 138);
+    var m = load64(c + TLS_CTX_OFF_KEY_MAT);
+    _kp_ev_n = 0;
+    assert_eq(_kp_set_crt(c, KP_P256), TLS_ERR_KEY_MISMATCH, "the key, then a certificate it does not fit: the same");
+    assert_eq(_kp_empty(c), 1, "  and both halves leave the ctx");
+    assert_eq(load64(m) | load64(m + 8) | load64(m + 16) | load64(m + 24), 0, "  its copy of the key zeroised");
+    assert_eq(_kp_ev_n, 1, "  one event in the log");
+
+    c = _kp_cl();
+    _kp_set_crt(c, KP_RSA);
+    assert_eq(_kp_set_key(c, KP_P256), TLS_ERR_KEY_MISMATCH, "an RSA certificate and a P-256 key: the same");
+    assert_eq(_kp_empty(c), 1, "  and both halves leave the ctx");
+    return 0;
+}
+
+fn test_client_replaced(): i64 {
+    test_group("a client's pair, put over a complete one");
+    var c = _kp_cl();
+    _kp_set_crt(c, KP_P256);
+    _kp_set_key(c, KP_P256);
+    var m = load64(c + TLS_CTX_OFF_KEY_MAT);
+    _kp_ev_n = 0;
+    assert_eq(_kp_set_crt(c, KP_P384), TLS_OK, "the next pair's certificate");
+    assert_eq(load64(c + TLS_CTX_OFF_CREDS_LOADED), 0, "  is not a pair with the last one's key");
+    assert_eq(load64(c + TLS_CTX_OFF_KEY_MAT), 0, "  which leaves the ctx");
+    assert_eq(load64(m) | load64(m + 8) | load64(m + 16) | load64(m + 24), 0, "  zeroised");
+    assert_eq(_kp_set_key(c, KP_P384), TLS_OK, "  its key completes it");
+    assert_eq(_kp_has(c, KP_P384), 1, "  the ctx holds the new pair");
+    assert_eq(_kp_set_key(c, KP_ED), TLS_OK, "and the other way round: the next pair's key");
+    assert_eq(load64(c + TLS_CTX_OFF_CERT_CHAIN) | load64(c + TLS_CTX_OFF_LEAF_CERT), 0, "  the last certificate leaves");
+    assert_eq(_kp_set_crt(c, KP_ED), TLS_OK, "  its certificate completes it");
+    assert_eq(_kp_has(c, KP_ED), 1, "  the ctx holds the new pair");
+    assert_eq(_kp_ev_n, 0, "  nothing was refused, and nothing logged");
+    _kp_set_crt(c, KP_P256);
+    assert_eq(_kp_set_key(c, KP_ED), TLS_ERR_KEY_MISMATCH, "a certificate over a pair, then the old key again: refused");
+    assert_eq(_kp_empty(c), 1, "  and both halves leave the ctx");
+    _kp_set_crt(c, KP_P256);
+    _kp_set_key(c, KP_P256);
+    assert_eq(tls_native_set_client_cert(c, _kp_new, 354, 1), TLS_OK, "a renewed certificate over a pair");
+    assert_eq(load64(c + TLS_CTX_OFF_CREDS_LOADED), 1, "  leaves it complete");
+
+    test_group("a half that is refused for itself changes nothing");
+    c = _kp_cl();
+    _kp_set_key(c, KP_P256);
+    assert_eq(tls_native_set_client_cert(c, _kp_key[KP_ED], 48, 1), TLS_ERR_CERT_INVALID, "bytes that are no certificate");
+    assert_eq(load64(c + TLS_CTX_OFF_CERT_CHAIN) | load64(c + TLS_CTX_OFF_CERT_LEN), 0, "  are not kept as one");
+    assert_eq(_kp_set_crt(c, KP_P256), TLS_OK, "  and the certificate completes the pair");
+    assert_eq(tls_native_set_client_cert(c, _kp_key[KP_ED], 48, 1), TLS_ERR_CERT_INVALID, "the same over the pair");
+    assert_eq(tls_native_set_client_key(c, _kp_crt[KP_ED], _kp_crt_n[KP_ED]), TLS_ERR_KEY_UNSUPPORTED,
+      "bytes that are no key");
+    assert_eq(_kp_has(c, KP_P256), 1, "  the pair is as it was");
+    m = load64(c + TLS_CTX_OFF_KEY_MAT);
+    assert_eq(_kp_set_key(c, KP_P256), TLS_OK, "the same key once more");
+    assert_eq(load64(m) | load64(m + 8) | load64(m + 16) | load64(m + 24), 0, "  the ctx's first copy of it is zeroised");
+    assert_eq(_kp_has(c, KP_P256), 1, "  the pair is as it was");
+    return 0;
+}
+
+fn _kp_all(): i64 {
+    alloc_init();
+    _kp_fixtures();
+    _kp_arena = arena_allocator(1048576);
+    sakshi_set_emit_hook(&_kp_ev_hook);
+    sigil_observability_enable();
+    test_server();
+    test_scalars();
+    test_client();
+    test_client_replaced();
+    test_cost();
+    sigil_observability_disable();
+    sakshi_clear_emit_hook();
+    return 0;
+}
+
+_kp_all();
+var r = assert_summary();

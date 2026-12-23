@@ -2174,7 +2174,9 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 **Why a peer was refused (6.7.23).** After `sigil_observability_enable()` (off until then) each refused certificate, host
 name or handshake signature is one WARN event in sakshi's log with its reason, a client's naming the host it was given:
 `tls_native server certificate: a CA of its chain has expired or is not valid yet: example.com`. A failure of the machine (the
-clock, memory) is an ERROR. The `TLS_ERR_*` codes are the same either way; the libssl backend logs nothing.
+clock, memory) is an ERROR. One's own private key and certificate that do not belong together are a WARN too (6.8.1):
+`tls_native server credentials: the private key is not the certificate's`. The `TLS_ERR_*` codes are the same either way; the
+libssl backend logs nothing.
 
 **Record layer:**
 
@@ -2285,7 +2287,7 @@ clock, memory) is an ERROR. The `TLS_ERR_*` codes are the same either way; the l
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_server_load_creds` | `tls_native_server_load_creds(ctx) → TLS_OK/err` | Validate certificate chain + private key before accepting |
+| `tls_native_server_load_creds` | `tls_native_server_load_creds(ctx) → TLS_OK/err` | Load the certificate and the private key before accepting, and check that they belong together: `TLS_ERR_KEY_MISMATCH` when the key is not the certificate's (6.8.1). Call it once before listening to learn that at start |
 | `tls_native_server_respond_hello` | `tls_native_server_respond_hello(ctx, ch_msg, ch_len, out, out_max) → len/err` | Build ServerHello (or ONE HelloRetryRequest; call again with the second ClientHello) in response to ClientHello — x25519 / secp256r1 / secp384r1 (6.6.15); the ClientHello's extension block fills the rest of the message, a byte after it is decode_error (6.7.15); so is a 1-3 byte tail after the block's last whole extension or an empty legacy_compression_methods, and an extension type named twice or a legacy_compression_methods other than the single null method is illegal_parameter (6.7.16; until then all four were answered) |
 | `tls_native_server_sent_hrr` | `tls_native_server_sent_hrr(ctx) → 0/1` | Check if last respond_hello was HelloRetryRequest (vs ServerHello) |
 | `tls_native_server_derive_handshake` | `tls_native_server_derive_handshake(ctx) → TLS_OK/err` | Derive handshake secrets from ECDHE + CH..SH transcript |

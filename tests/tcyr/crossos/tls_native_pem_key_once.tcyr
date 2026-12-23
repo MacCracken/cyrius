@@ -16,7 +16,8 @@
 #   - each key form loads the same algorithm and key material as its DER, and an accept after
 #     the first costs 0 B: Ed25519 PKCS#8, and P-256 / P-384 in PKCS#8 and SEC1, as PEM and DER;
 #     and a client's own key (tls_native_set_client_key, mTLS), which the same code loads. PEM or DER, the
-#     key is in the cache after its first load, with the parser that took it, and in one place (6.8.1);
+#     key is in the cache after its first load, with the parser that took it, and in one place, and the public
+#     key a load compares with the certificate's is derived for the first accept only (6.8.1);
 #   - refusals keep the error the accept path gave (TLS_ERR_KEY_UNSUPPORTED from
 #     tls_native_server_load_creds, so tls_accept_alloc_in answers 0), every time, and cost 0 B
 #     from the second on: RSA (PKCS#1 and PKCS#8 PEM, DER), bad base64, no END line, a truncated
@@ -28,7 +29,8 @@
 #     tls_native_connect, over the replay transport of tls_native_client_auth.tcyr (one thread,
 #     so it runs on every host): each key form in TLS 1.3 and one PEM per algorithm in TLS 1.2,
 #     "ping" / "pong" both ways, and 0 B of global heap per server run; a server whose key is
-#     not its certificate's fails at the client (TLS_ERR_AUTHN), so the rows have teeth;
+#     not its certificate's (one that lies: ours refuses such a pair, 6.8.1) fails at the client
+#     (TLS_ERR_AUTHN), so the rows have teeth;
 #   - threads: 8 loaders take one new key and one key each at once. Every load gets its key, and
 #     afterwards every one of them is served from the cache;
 #   - past the cache's capacity a new key still loads correctly, and a key cached before it
@@ -178,6 +180,22 @@ fn _pk_ed_seed_of(k): i64 {
     return der + 16;
 }
 
+# A certificate for key `k`: _pk_ed_crt with k's public key in the place of its own. Its self-signature does not
+# verify, which nobody asks of a server's own certificate.
+fn _pk_ed_crt_of(k): i64 {
+    var crt = alloc(328);
+    memcpy(crt, _pk_ed_crt, 322);
+    var sk[64];
+    var mine[32];
+    ed25519_keypair(_pk_ed_seed, &sk, &mine);
+    var i = 0;
+    while (i + 32 <= 322) {
+        if (memeq(crt + i, &mine, 32) == 1) { ed25519_keypair(_pk_ed_seed_of(k), &sk, crt + i); }
+        i = i + 1;
+    }
+    return crt;
+}
+
 # ---- one accept's credential load ----
 var _pk_arena = 0;          # the server's Allocator, rewound before every accept
 
@@ -295,6 +313,7 @@ fn _pk_forget(): i64 {
 fn _pk_form(label, cert, cert_n, key, key_n, algo, want, n): i64 {
     println(label);
     _pk_forget();
+    var d0 = _tn_pk_derived;
     var s = _pk_accept(cert, cert_n, key, key_n);
     assert(s != 0, "  tls_accept_alloc_in accepts the credentials");
     assert_eq(_pk_holds(s, algo, want, n), 1, "  the ctx holds the key's algorithm and key material");
@@ -303,6 +322,7 @@ fn _pk_form(label, cert, cert_n, key, key_n, algo, want, n): i64 {
     assert_eq(_pk_growth(cert, cert_n, key, key_n), 0, "  0 B of global heap per accept");
     assert_eq(_pk_cached(key, key_n, algo, want, n), 1, "  the cache holds it, with the parser that took it");
     assert_eq(_tn_pk_count, 1, "  in one place, 42 accepts later");
+    assert_eq(_tn_pk_derived - d0, 1, "  its public key was derived for the first of them only");
     return 0;
 }
 
@@ -399,19 +419,21 @@ fn test_keyed_on_text(): i64 {
     var b = _pk_ed_pem_of(2);
     var sa = _pk_ed_seed_of(1);
     var sb = _pk_ed_seed_of(2);
+    var ca = _pk_ed_crt_of(1);
+    var cb = _pk_ed_crt_of(2);
     var ok = 0;
     var i = 0;
     while (i < 10) {
-        ok = ok + _pk_holds(_pk_accept(_pk_ed_crt, 322, a, 119), SIG_PRIVKEY_ED25519, sa, 32);
-        ok = ok + _pk_holds(_pk_accept(_pk_ed_crt, 322, b, 119), SIG_PRIVKEY_ED25519, sb, 32);
+        ok = ok + _pk_holds(_pk_accept(ca, 322, a, 119), SIG_PRIVKEY_ED25519, sa, 32);
+        ok = ok + _pk_holds(_pk_accept(cb, 322, b, 119), SIG_PRIVKEY_ED25519, sb, 32);
         i = i + 1;
     }
     assert_eq(ok, 20, "  every load holds its own key");
     var u0 = alloc_used();
     i = 0;
     while (i < 10) {
-        _pk_accept(_pk_ed_crt, 322, a, 119);
-        _pk_accept(_pk_ed_crt, 322, b, 119);
+        _pk_accept(ca, 322, a, 119);
+        _pk_accept(cb, 322, b, 119);
         i = i + 1;
     }
     assert_eq(alloc_used() - u0, 0, "  0 B of global heap once both are cached");
@@ -421,21 +443,22 @@ fn test_keyed_on_text(): i64 {
     memcpy(buf, _pk_ed_pem_of(3), 119);
     var s3 = _pk_ed_seed_of(3);
     var s4 = _pk_ed_seed_of(4);
-    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 119), SIG_PRIVKEY_ED25519, s3, 32), 1,
+    var c3 = _pk_ed_crt_of(3);
+    assert_eq(_pk_holds(_pk_accept(c3, 322, buf, 119), SIG_PRIVKEY_ED25519, s3, 32), 1,
       "  key 3 loads key 3");
     memcpy(buf, _pk_ed_pem_of(4), 119);
-    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 119), SIG_PRIVKEY_ED25519, s4, 32), 1,
+    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt_of(4), 322, buf, 119), SIG_PRIVKEY_ED25519, s4, 32), 1,
       "  the buffer refilled with key 4 loads key 4, not the cached key 3");
     memcpy(buf, _pk_ed_pem_of(3), 119);
-    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 119), SIG_PRIVKEY_ED25519, s3, 32), 1,
+    assert_eq(_pk_holds(_pk_accept(c3, 322, buf, 119), SIG_PRIVKEY_ED25519, s3, 32), 1,
       "  …and refilled with key 3 again, key 3");
 
     println("  the same buffer, refilled with DER keys of one length");
     _pk_ed_make(5, buf);
-    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 48), SIG_PRIVKEY_ED25519, _pk_ed_seed_of(5), 32), 1,
+    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt_of(5), 322, buf, 48), SIG_PRIVKEY_ED25519, _pk_ed_seed_of(5), 32), 1,
       "  DER key 5 loads key 5");
     _pk_ed_make(6, buf);
-    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 48), SIG_PRIVKEY_ED25519, _pk_ed_seed_of(6), 32), 1,
+    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt_of(6), 322, buf, 48), SIG_PRIVKEY_ED25519, _pk_ed_seed_of(6), 32), 1,
       "  refilled with DER key 6, key 6");
     return 0;
 }
@@ -545,6 +568,14 @@ fn _pk_client_run(v12): i64 {
     return 0;
 }
 
+# A server that lies: this stack refuses a key that is not the certificate's (6.8.1), so the other seed goes in
+# behind its back, in the hook that runs after the credentials were loaded.
+var _pk_liar_seed = 0;
+fn _pk_liar(h, nctx): i64 {
+    if (_pk_liar_seed != 0) { memcpy(load64(nctx + TLS_CTX_OFF_KEY_MAT), _pk_liar_seed, 32); }
+    return 0;
+}
+
 # One server run: an accept through lib/tls.cyr. Returns the global-heap bytes it added.
 fn _pk_server_run(cert, cert_n, key, key_n): i64 {
     var u0 = alloc_used();
@@ -558,7 +589,7 @@ fn _pk_server_run(cert, cert_n, key, key_n): i64 {
     store64(&creds + 8, cert_n);
     store64(&creds + 16, key);
     store64(&creds + 24, key_n);
-    var sh = tls_accept_alloc_in(_pk_arena, PK_SERVER, &creds, 0, 0);
+    var sh = tls_accept_alloc_in(_pk_arena, PK_SERVER, &creds, &_pk_liar, 0);
     _pk_obs[2] = 0 - 999;
     _pk_obs[3] = 0 - 99;
     if (sh != 0) {
@@ -653,9 +684,11 @@ fn test_handshakes(): i64 {
     _pk_hs("  P-384 PKCS#8 PEM, TLS 1.2", 1, _pk_p384_crt, 448, _pk_p384_p8_pem, 306);
 
     println("  a key that is not the certificate's (an Ed25519 certificate, another Ed25519 key)");
-    var other = _pk_ed_pem_of(1);
-    _pk_row(0, _pk_ed_crt, 322, other, 119);
+    _pk_liar_seed = _pk_ed_seed_of(1);
+    _pk_row(0, _pk_ed_crt, 322, _pk_ed_pem, 119);
+    _pk_liar_seed = 0;
     assert_eq(_pk_obs[0], TLS_ERR_AUTHN, "  the client refuses the server's CertificateVerify");
+    assert_eq(_pk_accept(_pk_ed_crt, 322, _pk_ed_pem_of(1), 119), 0, "  a server given that pair refuses it (6.8.1)");
     return 0;
 }
 
@@ -665,7 +698,9 @@ var _pk_done = 0;
 var _pk_bad = 0;
 var _pk_shared = 0;         # the key every racer loads
 var _pk_shared_seed = 0;
+var _pk_shared_crt = 0;
 var _pk_own: i64[8];        # each racer's own key
+var _pk_own_crt: i64[8];
 var _pk_own_seed: i64[8];
 var _pk_racer_arena: i64[8];
 
@@ -677,11 +712,12 @@ fn _pk_racer(i): i64 {
     var a = _pk_racer_arena[i];
     var own = _pk_own[i];
     var own_seed = _pk_own_seed[i];
+    var own_crt = _pk_own_crt[i];
     var k = 0;
     while (k < PK_RACE_LOADS) {
-        var s = _pk_accept_in(a, _pk_ed_crt, 322, _pk_shared, 119);
+        var s = _pk_accept_in(a, _pk_shared_crt, 322, _pk_shared, 119);
         if (_pk_holds(s, SIG_PRIVKEY_ED25519, _pk_shared_seed, 32) != 1) { atomic_fetch_add(&_pk_bad, 1); }
-        s = _pk_accept_in(a, _pk_ed_crt, 322, own, 119);
+        s = _pk_accept_in(a, own_crt, 322, own, 119);
         if (_pk_holds(s, SIG_PRIVKEY_ED25519, own_seed, 32) != 1) { atomic_fetch_add(&_pk_bad, 1); }
         k = k + 1;
     }
@@ -696,10 +732,12 @@ fn test_threads(): i64 {
     _pk_forget();
     _pk_shared = _pk_ed_pem_of(10);
     _pk_shared_seed = _pk_ed_seed_of(10);
+    _pk_shared_crt = _pk_ed_crt_of(10);
     var i = 0;
     while (i < PK_RACERS) {
         _pk_own[i] = _pk_ed_pem_of(11 + i);
         _pk_own_seed[i] = _pk_ed_seed_of(11 + i);
+        _pk_own_crt[i] = _pk_ed_crt_of(11 + i);
         _pk_racer_arena[i] = arena_allocator(1048576);
         i = i + 1;
     }
@@ -730,17 +768,17 @@ fn test_threads(): i64 {
     }
     assert_eq(atomic_load(&_pk_bad), 0, "every one of 400 loads held its own key");
     # One load each from here: a key whose every racing load found the claim taken is cached now.
-    _pk_accept(_pk_ed_crt, 322, _pk_shared, 119);
+    _pk_accept(_pk_shared_crt, 322, _pk_shared, 119);
     i = 0;
     while (i < PK_RACERS) {
-        _pk_accept(_pk_ed_crt, 322, _pk_own[i], 119);
+        _pk_accept(_pk_own_crt[i], 322, _pk_own[i], 119);
         i = i + 1;
     }
     var u0 = alloc_used();
-    var ok = _pk_holds(_pk_accept(_pk_ed_crt, 322, _pk_shared, 119), SIG_PRIVKEY_ED25519, _pk_shared_seed, 32);
+    var ok = _pk_holds(_pk_accept(_pk_shared_crt, 322, _pk_shared, 119), SIG_PRIVKEY_ED25519, _pk_shared_seed, 32);
     i = 0;
     while (i < PK_RACERS) {
-        ok = ok + _pk_holds(_pk_accept(_pk_ed_crt, 322, _pk_own[i], 119), SIG_PRIVKEY_ED25519, _pk_own_seed[i], 32);
+        ok = ok + _pk_holds(_pk_accept(_pk_own_crt[i], 322, _pk_own[i], 119), SIG_PRIVKEY_ED25519, _pk_own_seed[i], 32);
         i = i + 1;
     }
     assert_eq(alloc_used() - u0, 0, "afterwards all nine keys are served from the cache: 0 B");
@@ -755,16 +793,17 @@ fn test_capacity(): i64 {
     var ok = 0;
     var k = 100;
     while (k < 140) {
-        var sk = _pk_accept(_pk_ed_crt, 322, _pk_ed_pem_of(k), 119);
+        var sk = _pk_accept(_pk_ed_crt_of(k), 322, _pk_ed_pem_of(k), 119);
         ok = ok + _pk_holds(sk, SIG_PRIVKEY_ED25519, _pk_ed_seed_of(k), 32);
         k = k + 1;
     }
     assert_eq(ok, 40, "40 more distinct keys each load their own key");
+    var first_crt = _pk_ed_crt_of(100);
     var u0 = alloc_used();
-    var s = _pk_accept(_pk_ed_crt, 322, first, 119);
+    var s = _pk_accept(first_crt, 322, first, 119);
     assert_eq(alloc_used() - u0, 0, "the first of them, cached before the cache filled, still costs 0 B");
     assert_eq(_pk_holds(s, SIG_PRIVKEY_ED25519, _pk_ed_seed_of(100), 32), 1, "…and holds its key");
-    var last = _pk_accept(_pk_ed_crt, 322, _pk_ed_pem_of(139), 119);
+    var last = _pk_accept(_pk_ed_crt_of(139), 322, _pk_ed_pem_of(139), 119);
     assert_eq(_pk_holds(last, SIG_PRIVKEY_ED25519, _pk_ed_seed_of(139), 32), 1,
       "the last, past the capacity, loads its key again");
     return 0;
