@@ -1958,13 +1958,16 @@ fn _tls_ssl_io(ctx, op, buf, n): i64 {
                             fresh = 0;
                             last = 0;
                         }
-                        var ms = (lim - clock_now_ns() + 999999) / 1000000;
-                        if (ms < 0) { ms = 0; }
-                        if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
-                        var w = fd_wait_ready(sock, ww, ms);
-                        if (w < 0) {
-                            if (w != 0 - 4) { res = TLS_ERR_IO; more = 0; }
+                        # A signal that ends the wait (-EINTR) waits again, never calls SSL: an SSL_write in the
+                        # middle of a period fills the queue again, and a peer that reads then looks silent.
+                        var w = 0 - 4;
+                        while (w == 0 - 4) {
+                            var ms = (lim - clock_now_ns() + 999999) / 1000000;
+                            if (ms < 0) { ms = 0; }
+                            if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
+                            w = fd_wait_ready(sock, ww, ms);
                         }
+                        if (w < 0) { res = TLS_ERR_IO; more = 0; }
                         if (w == 1 && idle != 0) { fresh = 1; }     # bytes to move: idle starts again
                         # The idle period ended (the deadline is judged above).
                         if (w == 0 && idle != 0 && clock_now_ns() >= lim) {

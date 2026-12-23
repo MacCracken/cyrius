@@ -13,12 +13,14 @@
 # (issues/archived/2026-12-22-tls-idle-timeout-ends-a-live-write.md) L7 one tls_write to a server that reads slowly
 # but steadily is not cut, nor one into a queue that moves while the kernel takes no byte (TCP_NOTSENT_LOWAT); L8 the
 # deadline still ends that write; L9 a wait after a long SSL call ends at the deadline; L10 (last: it cannot be undone)
-# under a seccomp filter that refuses ioctl, which hides the queue, one more call still finds the room.
+# under a seccomp filter that refuses ioctl, which hides the queue, one more call still finds the room; L11 (before L10)
+# a signal every 20 ms, caught without SA_RESTART, neither cuts L7's write nor keeps a silent peer's handshake waiting.
 # libssl is a Linux x86_64 fdlopen bridge: a named SKIP elsewhere, or without libssl.so.3 / the helper.
 # MUTATIONS measured RED: _tls_ssl_bound ignoring the idle timeout (L1 - L5), _tls_ssl_bounded reading the
 # deadline alone (L1, L4, L5), the re-arm in _tls_ssl_io dropped (L3); _tls_ssl_queue_moved answering 0 (L7) or 1
 # (L5: the write never ends); `lim` (L3, L7) or `mark` (L5) not taken again once bytes moved; a new period that ignores
-# the deadline (L4, L8); the wait's time taken before the SSL call (L9); no last call (L10), or one after another (L5).
+# the deadline (L4, L8); the wait's time taken before the SSL call (L9); no last call (L10), or one after another (L5);
+# SSL called again when a signal ends the wait (L11: the write), or the time left not taken again (L11: it never ends).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -26,6 +28,7 @@ include "lib/io.cyr"
 include "lib/net.cyr"
 include "lib/chrono.cyr"
 include "lib/tls.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
 
 var _st_ran = 0;
 #ifdef CYRIUS_TARGET_LINUX
@@ -364,6 +367,42 @@ fn _st_long_call_row(): i64 {
     return 0;
 }
 
+# SIGALRM to this process every `ms` milliseconds; 0 stops it. setitimer(ITIMER_REAL): x86_64 #38.
+fn _st_ticks(ms): i64 {
+    var it[32];                                          # struct itimerval { it_interval, it_value }
+    store64(&it, 0);
+    store64(&it + 8, ms * 1000);
+    store64(&it + 16, 0);
+    store64(&it + 24, ms * 1000);
+    return syscall(38, 0, &it, 0);
+}
+
+fn _st_signal_rows(): i64 {
+    var n = 1048576;
+    var big = alloc(n);
+    memset(big, 0x41, n);
+    var c = _st_sip_client(64, 40, n);
+    if (c == 0) { return 0; }
+    tls_set_idle_timeout(c, 250);
+    assert_eq(_si_catch(14), 0, "L11 SIGALRM caught without SA_RESTART");
+    _si_hits = 0;
+    assert_eq(_st_ticks(20), 0, "L11 one every 20 ms");
+    var t0 = clock_now_ns();
+    var w = tls_write(c, big, n);
+    var ms = _st_ms_since(t0);
+    _st_ticks(0);
+    assert_eq(w, n, "L11 1 MiB to a peer that reads slowly, idle 250 ms: all of it written");
+    assert(ms >= 500, "L11 …though it took longer than two idle timeouts");
+    assert(_si_hits >= 10, "L11 …and signals came all the while");
+    tls_close(c);
+    sock_close(_st_sfd);
+    assert_eq(_st_sip_code(), 0, "L11 the server read every byte");
+    _st_ticks(20);
+    _st_silent(200, 0, 150, 5000, "L11 a silent peer, idle 200 ms, the same signals");
+    _st_ticks(0);
+    return 0;
+}
+
 fn _st_no_ioctl_row(): i64 {
     var c = _st_sip_client(16, 60, 40 * 16384);
     if (c == 0) { return 0; }
@@ -450,6 +489,7 @@ if (tls_available() == 1) {
     _st_steady_rows();
     _st_steady_deadline_row();
     _st_long_call_row();
+    _st_signal_rows();
     _st_no_ioctl_row();
 }
 #endif
