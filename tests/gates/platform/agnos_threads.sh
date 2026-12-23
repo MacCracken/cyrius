@@ -24,6 +24,12 @@
 #      that got its dead grandparent's pid back, and one forked while the lists' lock was held
 #   5  the stand-in kernel itself: what it must not call broken, what it must, and its own table
 #
+# EVERY WAIT IS FOR THE THING ITSELF, never for a while. 5 of 24 runs on two contended CPUs were red before
+# 6.8.1 shipped, for four reasons, and the library was none of them: a thread's body has counted long before
+# the thread is gone (`alive` below waits for that), a thread in mutex_lock uses its stack for one more turn
+# before it sleeps (`stand` uses none), and the stand-in took a thread that had unmapped its stack for one
+# that stood on it, and kept the entries of ended threads.
+#
 # mutant: never_asks lib/syscalls_x86_64_agnos.cyr _agnos_threads "        if (sys_thread_self(THS_TID, 0) >= 0) { v = 1; }" => "" -> "threads made"
 # mutant: rsp_at_top lib/thread_agnos.cyr _thr_start "    store64(&d + 8, slots - 8);" => "    store64(&d + 8, slots);" -> "contract"
 # mutant: free_at_detach lib/thread_agnos.cyr _thr_reap "if (load64(r + _THR_STATE) != _THR_FREE && load32(r) == 0) {" => "if (load64(r + _THR_STATE) != _THR_FREE && (load32(r) == 0 || load64(r + _THR_STATE) == _THR_DETACHED)) {" -> "threads"
@@ -145,6 +151,13 @@ fn hold(a): i64 { atomic_fetch_add(&n, 1); while (atomic_load(&go) == 0) { sleep
 fn quick(a): i64 { atomic_fetch_add(&n, 1); return 0; }
 fn wait_n(want): i64 { while (atomic_load(&n) < want) { sleep_ms(1); } return 0; }
 fn must(ok, code): i64 { if (ok == 0) { sys_exit(code); } return 0; }
+# The library's threads that are not over: a body that has counted in `n` is, its thread may not be.
+fn alive(): i64 {
+    var k = 0;
+    var r = _thr_list;
+    while (r != 0) { if (load32(r) != 0) { k += 1; } r = load64(r + _THR_NEXT); }
+    return k;
+}
 # A thread's body: writes 1 at `p`, then sleeps on it for good. From that write on it uses no stack.
 fn stand(p): i64 {
     asm {
@@ -184,15 +197,22 @@ check "the refusals are the kernel's -11" 6 "$(rep full refused)"
 check "never more live than the kernel has slots for, however late a new thread is seen (6.8.1)" 9 "$(rep full peak)"
 check "a refused thread_create costs no stack: the heap, the free lists, two of stacks and the empty one kept" 5 \
     "$(sed -n 's,.*maps [0-9]*/\([0-9]*\) .*,\1,p' "$T/full.rep")"
-# Twelve at once are three mappings of four stacks; then they all end.
+# Four stacks are one mapping, and the fifth is alone in another. The four are over first, so the fifth finds an
+# empty mapping kept already and takes its own along.
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/burst.cyr"
+var last = 0;
+fn until(p): i64 { atomic_fetch_add(&n, 1); while (atomic_load(p) == 0) { sleep_ms(1); } return 0; }
 for (var r = 0; r < 5; r += 1) {
     atomic_store(&n, 0);
     atomic_store(&go, 0);
-    for (var i = 0; i < 12; i += 1) { must(thread_create_detached(&hold, i) == 1, 1); }
-    wait_n(12);
+    atomic_store(&last, 0);
+    for (var i = 0; i < 4; i += 1) { must(thread_create_detached(&until, &go) == 1, 1); }
+    must(thread_create_detached(&until, &last) == 1, 1);
+    wait_n(5);
     atomic_store(&go, 1);
-    sleep_ms(60);
+    while (alive() > 1) { sleep_ms(1); }
+    atomic_store(&last, 1);
+    while (alive() > 0) { sleep_ms(1); }
 }
 sys_exit(0);
 SRC
@@ -200,7 +220,7 @@ agnos burst "$T/burst.cyr"
 run burst 48
 ends burst 0 "detached bursts run to their end"
 check "and break no contract" 0 "$(rep burst bad)"
-least "a detached burst gives its mappings back: threads that unmapped their own stack" 1 "$(rep burst gone)"
+check "a detached burst gives its mappings back: one thread of each unmapped its own stack" 5 "$(rep burst gone)"
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/over.cyr"
 fn deep(k): i64 {
     var pad[4096];
@@ -210,10 +230,9 @@ fn deep(k): i64 {
     return deep(k - 1) + load64(&pad) - k;
 }
 fn body(k): i64 { deep(k); atomic_fetch_add(&n, 1); return 0; }
-fn park(m): i64 { mutex_lock(m); return 0; }
-var held = mutex_new();
-mutex_lock(held);
-var below = thread_create(&park, held);    # the stack below: the overrun meets mapped memory, and nobody uses it
+var here = 0;
+var below = thread_create(&stand, &here);  # the stack below: the overrun meets mapped memory, and nobody uses it
+while (atomic_load(&here) == 0) { sleep_ms(1); }
 var h = thread_create(&body, 100);         # 400 KB of 512
 thread_join(h);
 must(n == 1, 1);
