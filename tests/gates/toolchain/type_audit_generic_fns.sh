@@ -21,11 +21,12 @@
 #
 #   3  (6.7.22) a file that cannot be read (a link to nothing, so root sees it too) is named, rc 1, and the
 #      other files are still counted; it was skipped, rc 0
-#   4  (6.7.22) the tool builds for Windows too: it sized a file by `sys_fstat`, which PE has not, and at
-#      Linux's st_size offset, so an Intel Mac audited every file as empty ("total public fns: 0", rc 0)
+#   4  (6.7.22) the tool builds for Windows too: it sized a file by `sys_fstat`, which PE had not
+#      (it declines there since 6.8.1), and at Linux's st_size offset, so an Intel Mac audited every file
+#      as empty ("total public fns: 0", rc 0)
 #
 # mutant: silent programs/cyrius_type_audit.cyr _audit_file "        UNLISTED = UNLISTED + 1;" => "" -> "3: rc 0"
-# mutant: by_fstat programs/cyrius_type_audit.cyr _audit_file "    var len = 0;" => "    var len = 0;\n    var st[144];\n    sys_fstat(0, &st);" -> "4: the Windows build"
+# mutant: by_readlink programs/cyrius_type_audit.cyr _audit_file "    var len = 0;" => "    var len = 0;\n    var lk[144];\n    sys_readlink(\"x\", &lk, 144);" -> "4: the Windows build"
 #
 # MUTATION LEDGER (6.7.12) — each a scratch copy of the tree (git archive + the mutant):
 #   M1  the 6.7.11 _match_fn_decl (`(` required right after the name)        RED 1, 2

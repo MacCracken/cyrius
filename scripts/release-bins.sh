@@ -23,9 +23,9 @@
 #   cycc        the builder's own line: the target's own driver (src/main_aarch64_macho.cyr,
 #               src/main_x86_macho.cyr, src/main_win.cyr), not a programs/ source.
 #   cyrius      the builder's own line: cbt/cyrius.cyr, not a programs/ source.
-#   cyrius-lsp  windows only: cycc_win refuses it ("refusing to emit binary with 2 reachable
-#               undefined function(s)": sys_fstat and sys_readlink have no PE wrapper), and it
-#               forks a compiler child through pipes, which PE stubs as -1.
+#   cyrius-lsp  windows only: cycc_win refuses it ("refusing to emit binary with 1 reachable
+#               undefined function(s)": sys_readlink has no PE wrapper), and it forks a compiler
+#               child through pipes, which decline on PE.
 set -e
 TARGET="${1:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows> <stage-bin-dir> <compiler>}"
 DEST="${2:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows> <stage-bin-dir> <compiler>}"

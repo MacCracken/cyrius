@@ -39,8 +39,9 @@ include "lib/io.cyr"      # file_read_all (6.6.9 — it was called, never includ
 
 var SHADOW_BUF_MAX = 0x20000;
 
-var _shadow_buf = 0;
+var _shadow_buf = 0;           # kept for the life of the process: `_io_keep`, never alloc() (lib/pwd.cyr, 6.8.1)
 var _shadow_buf_len = 0;
+var _shadow_resets = 0;        # `_io_keep_resets` when the buffer was last known good
 
 # Force a re-read of /etc/shadow on the next lookup. Use after
 # password changes (e.g. passwd(1) updates). NSS cache-invalidation
@@ -56,11 +57,14 @@ fn shadow_invalidate_cache(): i64 {
 # build has no database: shadow_getspnam answers -1, as an unreadable /etc/shadow does on Linux
 # (lib/pwd.cyr's `_pwd_load`). CHANGELOG [6.7.20]
 fn _shadow_load(): i64 {
+    # cx and agnos: a reset took the block back. CHANGELOG [6.8.1]
+    var resets = _io_keep_resets();
+    if (_shadow_resets != resets) { _shadow_buf = 0; _shadow_buf_len = 0; _shadow_resets = resets; }
     if (_shadow_buf_len > 0) { return _shadow_buf; }
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #else
-    if (_shadow_buf == 0) { _shadow_buf = alloc(SHADOW_BUF_MAX); }
+    if (_shadow_buf == 0) { _shadow_buf = _io_keep(SHADOW_BUF_MAX); }
     if (_shadow_buf == 0) { return 0; }
     var n = file_read_all("/etc/shadow", _shadow_buf, SHADOW_BUF_MAX);
     if (n <= 0) { return 0; }

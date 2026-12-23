@@ -1,0 +1,202 @@
+# identity_files_survive_alloc_reset.tcyr — 6.8.1
+#
+# lib/pwd.cyr, lib/grp.cyr and lib/shadow.cyr read /etc/passwd, /etc/group and /etc/shadow once and keep the
+# text for the life of the process. They kept it in alloc() memory, so after alloc_reset(), or the reset of
+# the alloc_push scope the first lookup ran in, a lookup parsed whatever the program had stored there: root
+# was not found, or was the user a line of the program's data named; and the next read of the file was
+# written over that data. The text is in a mapping of its own now; cx and agnos have none, so there it is
+# read again after a reset.
+#
+# THE ROWS (every target; the megabyte the program takes where the heap restarts is full of lines a lookup
+# would take for an answer)
+#   P, G  a lookup, alloc_reset(), the megabyte, the same lookup: the same answer (uid 4242, group "planted");
+#         then the file is read anew, and no byte of the megabyte changes        (the file's length did)
+#   PS    the same with an alloc_push scope for each step and no alloc_reset()
+#   H     lib/shadow.cyr. /etc/shadow is root's alone, so its text is one this file puts in the module's
+#         buffer: found with its own hash after the reset (cx and agnos: read again, so not found), never
+#         with the megabyte's
+#   A     a refused buffer (ALLOC_MAX = 0) is the lookup's -1, and it works again later
+# Windows has no such file: each answer is -1 before and after. CHANGELOG [6.8.1]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/fnptr.cyr"
+include "lib/pwd.cyr"
+include "lib/grp.cyr"
+include "lib/shadow.cyr"
+
+const IFS_PLANT = 1048576;            # over any buffer there: each module's is 131,072 bytes
+const IFS_STR = 4096;
+
+# Static: a reset gives every alloc() pointer away.
+var _ifs_r1[64];
+var _ifs_r2[64];
+var _ifs_s1[4096];
+var _ifs_s2[4096];
+
+# The megabyte, filled with `line` over and over.
+fn _ifs_plant(line): i64 {
+    var p = alloc(IFS_PLANT);
+    if (p == 0) { return 0; }
+    var n = strlen(line);
+    for (var i = 0; i < IFS_PLANT; i += 1) { store8(p + i, load8(line + i % n)); }
+    return p;
+}
+
+# The bytes of the megabyte at `p` that are no longer what was planted (-1: no plant).
+fn _ifs_changed(p, line): i64 {
+    if (p == 0) { return 0 - 1; }
+    var n = strlen(line);
+    var c = 0;
+    for (var i = 0; i < IFS_PLANT; i += 1) { if (load8(p + i) != load8(line + i % n)) { c += 1; } }
+    return c;
+}
+
+fn _ifs_root(rec, sb): i64 { return pwd_getpwnam("root", rec, sb, IFS_STR); }
+fn _ifs_gid0(rec, sb): i64 { return grp_getgrgid(0, rec, sb, IFS_STR); }
+
+# What a lookup that finds something answers on this target.
+fn _ifs_found(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 1;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return 1;
+    #endif
+}
+
+var _ifs_passwd = "root:x:4242:4242:planted:/planted:/planted\n";
+var _ifs_group = "planted:x:0:planted\n";
+var _ifs_shadow = "kim:planted:1:::::::\n";
+
+fn _ifs_passwd_rows(): i64 {
+    test_group("P: lib/pwd.cyr, a lookup on each side of alloc_reset()");
+    var first = _ifs_root(&_ifs_r1, &_ifs_s1);
+    alloc_reset();
+    var p = _ifs_plant(_ifs_passwd);
+    var second = _ifs_root(&_ifs_r2, &_ifs_s2);
+    # a cx guest reads the host's own file: on a Windows host's cxvm there is none
+    #ifndef CYRIUS_TARGET_CX
+    assert_eq(first, _ifs_found(), "P root is found (the premise; Windows has no database)");
+    #endif
+    assert_eq(second, first, "P the lookup after the reset answers the same");
+    if (first == 1 && second == 1) {
+        assert_eq(pwd_uid(&_ifs_r2), pwd_uid(&_ifs_r1), "P with root's own uid");
+        assert_streq(pwd_dir(&_ifs_r2), pwd_dir(&_ifs_r1), "P and root's own home");
+    }
+    pwd_invalidate_cache();
+    assert_eq(_ifs_root(&_ifs_r2, &_ifs_s2), first, "P read anew, the file answers the same");
+    assert_eq(_ifs_changed(p, _ifs_passwd), 0, "P no byte of the program's megabyte changed");
+    return 0;
+}
+
+fn _ifs_group_rows(): i64 {
+    test_group("G: lib/grp.cyr, a lookup on each side of alloc_reset()");
+    alloc_reset();                    # so what the lookup takes from the heap is where the megabyte goes
+    var first = _ifs_gid0(&_ifs_r1, &_ifs_s1);
+    alloc_reset();
+    var p = _ifs_plant(_ifs_group);
+    var second = _ifs_gid0(&_ifs_r2, &_ifs_s2);
+    #ifndef CYRIUS_TARGET_CX
+    assert_eq(first, _ifs_found(), "G the group of gid 0 is found (the premise; Windows has no database)");
+    #endif
+    assert_eq(second, first, "G the lookup after the reset answers the same");
+    if (first == 1 && second == 1) {
+        assert_streq(grp_name(&_ifs_r2), grp_name(&_ifs_r1), "G with the group's own name");
+    }
+    grp_invalidate_cache();
+    assert_eq(_ifs_gid0(&_ifs_r2, &_ifs_s2), first, "G read anew, the file answers the same");
+    assert_eq(_ifs_changed(p, _ifs_group), 0, "G no byte of the program's megabyte changed");
+    return 0;
+}
+
+fn _ifs_scope_rows(): i64 {
+    test_group("PS: lib/pwd.cyr, a scope for each step, no alloc_reset()");
+    _pwd_buf = 0;                     # as in a program whose first lookup is the one in the scope
+    _pwd_buf_len = 0;
+    var al = arena_allocator(4194304);
+    alloc_push(al);
+    var first = _ifs_root(&_ifs_r1, &_ifs_s1);
+    alloc_pop();
+    reset_via(al);
+    alloc_push(al);
+    var p = _ifs_plant(_ifs_passwd);
+    var second = _ifs_root(&_ifs_r2, &_ifs_s2);
+    alloc_pop();
+    assert_eq(second, first, "PS the second scope's lookup answers the same");
+    if (first == 1 && second == 1) {
+        assert_eq(pwd_uid(&_ifs_r2), pwd_uid(&_ifs_r1), "PS with root's own uid");
+    }
+    pwd_invalidate_cache();
+    _ifs_root(&_ifs_r2, &_ifs_s2);
+    assert_eq(_ifs_changed(p, _ifs_passwd), 0, "PS no byte of the scope's megabyte changed");
+    return 0;
+}
+
+fn _ifs_shadow_rows(): i64 {
+    test_group("H: lib/shadow.cyr, a lookup on each side of alloc_reset()");
+    var own = "kim:$6$salt$hash:19800:0:99999:7:::\n";
+    alloc_reset();
+    shadow_getspnam("kim", &_ifs_r1, &_ifs_s1, IFS_STR);           # makes the buffer, readable file or not
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(_shadow_buf, 0, "H Windows has no database, so no buffer");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    assert_neq(_shadow_buf, 0, "H the module has its buffer (the premise)");
+    if (_shadow_buf == 0) { return 0; }
+    memcpy(_shadow_buf, own, strlen(own));
+    _shadow_buf_len = strlen(own);
+    #endif
+    var first = shadow_getspnam("kim", &_ifs_r1, &_ifs_s1, IFS_STR);
+    assert_eq(first, _ifs_found(), "H kim is found (the premise; Windows has no database)");
+    alloc_reset();
+    var p = _ifs_plant(_ifs_shadow);
+    var second = shadow_getspnam("kim", &_ifs_r2, &_ifs_s2, IFS_STR);
+    var kept = 1;                     # 0 where a reset takes the text back
+    #ifdef CYRIUS_TARGET_CX
+    kept = 0;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    kept = 0;
+    #endif
+    if (kept == 1) { assert_eq(second, first, "H the lookup after the reset answers the same"); }
+    else { assert_neq(second, 1, "H the megabyte's kim is nobody"); }
+    if (first == 1 && second == 1) {
+        assert_streq(shadow_hash(&_ifs_r2), "$6$salt$hash", "H with kim's own hash");
+    }
+    shadow_invalidate_cache();
+    shadow_getspnam("kim", &_ifs_r2, &_ifs_s2, IFS_STR);
+    assert_eq(_ifs_changed(p, _ifs_shadow), 0, "H no byte of the program's megabyte changed");
+    return 0;
+}
+
+fn _ifs_refused_rows(): i64 {
+    test_group("A: a refused buffer");
+    _pwd_buf = 0;
+    _pwd_buf_len = 0;
+    _grp_buf = 0;
+    _grp_buf_len = 0;
+    var max = ALLOC_MAX;
+    ALLOC_MAX = 0;
+    var u = _ifs_root(&_ifs_r1, &_ifs_s1);
+    var g = _ifs_gid0(&_ifs_r1, &_ifs_s1);
+    ALLOC_MAX = max;
+    assert_eq(u, 0 - 1, "A pwd_getpwnam answers -1");
+    assert_eq(g, 0 - 1, "A grp_getgrgid answers -1");
+    #ifndef CYRIUS_TARGET_CX
+    assert_eq(_ifs_root(&_ifs_r1, &_ifs_s1), _ifs_found(), "A with memory again, root is found");
+    assert_eq(_ifs_gid0(&_ifs_r1, &_ifs_s1), _ifs_found(), "A and the group of gid 0");
+    #endif
+    return 0;
+}
+
+alloc_init();
+_ifs_passwd_rows();
+_ifs_group_rows();
+_ifs_scope_rows();
+_ifs_shadow_rows();
+_ifs_refused_rows();
+var r = assert_summary();
+sys_exit(r);

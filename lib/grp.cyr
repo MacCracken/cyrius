@@ -34,8 +34,9 @@ include "lib/io.cyr"      # file_read_all (6.6.9 — it was called, never includ
 
 var GRP_BUF_MAX = 0x20000;
 
-var _grp_buf = 0;
+var _grp_buf = 0;           # kept for the life of the process: `_io_keep`, never alloc() (lib/pwd.cyr, 6.8.1)
 var _grp_buf_len = 0;
+var _grp_resets = 0;        # `_io_keep_resets` when the buffer was last known good
 
 # Force a re-read of /etc/group on the next lookup. Use after
 # editing the file (e.g. `groupadd` from cyrius tooling).
@@ -54,11 +55,14 @@ fn grp_invalidate_cache(): i64 {
 # local user may create C:\etc: a PE build has no database, so every lookup answers -1, as a missing
 # /etc/group does on Linux (lib/pwd.cyr's `_pwd_load`). CHANGELOG [6.7.20]
 fn _grp_load(): i64 {
+    # cx and agnos: a reset took the block back. CHANGELOG [6.8.1]
+    var resets = _io_keep_resets();
+    if (_grp_resets != resets) { _grp_buf = 0; _grp_buf_len = 0; _grp_resets = resets; }
     if (_grp_buf_len > 0) { return _grp_buf; }
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #else
-    if (_grp_buf == 0) { _grp_buf = alloc(GRP_BUF_MAX); }
+    if (_grp_buf == 0) { _grp_buf = _io_keep(GRP_BUF_MAX); }
     if (_grp_buf == 0) { return 0; }
     var n = file_read_all("/etc/group", _grp_buf, GRP_BUF_MAX);
     if (n <= 0) { return 0; }

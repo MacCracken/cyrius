@@ -1,0 +1,144 @@
+# peer_wrappers_every_target.tcyr — CROSS-HOST, 6.8.1: a wrapper every Linux and macOS build has is
+# there on Windows too, and what it answers is a refusal or the real thing, never a made-up success.
+#
+# ⛔ WHY. lib/syscalls_windows.cyr is standalone: it includes no other peer, so a wrapper the others
+# grew was undefined on Windows until a program met it. `sys_recvmsg` was the filed one: its twin
+# sys_sendmsg declined with -38 there and it did not exist, so a program that merely reached it was
+# refused ("1 reachable undefined function(s)"; issues/archived/2026-12-22-windows-peer-lacks-sys-
+# recvmsg.md). 46 more `sys_*` names were missing the same way. tests/gates/platform/
+# peer_wrapper_census.sh compares the lists; this file runs what was added, on the real host.
+#
+#   Windows   each wrapper with no route answers -38 (-ENOSYS) and writes to none of the buffers it is
+#             given. Never 0: a uid of 0 is root, and a 0 from fchmod, sigprocmask or seccomp says a
+#             protection is in place that is not. The one with a route (sys_clock_gettime) is measured
+#             in sys_clock_monotonic.tcyr. sys_readlink stays undefined there, on purpose
+#             (cyrius_init_builds_for_pe.sh), so this file does not name it.
+#   Linux, macOS   the same names are the real calls: a bad descriptor is -9, and the ids are the
+#             process's own.
+#   agnos, cx   the ones their kernel has no call for decline with -38 too. CHANGELOG [6.8.1]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+var _pw_buf[256];       # every out-buffer, filled with a pattern no call may change
+fn _pw_fill(): i64 {
+    for (var i = 0; i < 256; i += 8) { store64(&_pw_buf + i, 0x5A5A5A5A5A5A5A5A); }
+    return 0;
+}
+# 1 when the pattern is whole.
+fn _pw_whole(): i64 {
+    for (var i = 0; i < 256; i += 8) {
+        if (load64(&_pw_buf + i) != 0x5A5A5A5A5A5A5A5A) { return 0; }
+    }
+    return 1;
+}
+
+var _armed = 0;
+_pw_fill();
+var b = &_pw_buf;
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("Windows: the filed call, and its neighbours on a socket");
+assert_eq(sys_recvmsg(3, 0, 0), 0 - 38, "sys_recvmsg(3, 0, 0) is -38 (the filed repro did not compile)");
+assert_eq(sys_recvmsg(3, b, 0), 0 - 38, "sys_recvmsg with a msghdr is -38, as sys_sendmsg");
+assert_eq(sys_accept4(3, b, b + 64, 0), 0 - 38, "sys_accept4 is -38");
+
+test_group("Windows: files");
+assert_eq(sys_stat("C:\\", b), 0 - 38, "sys_stat is -38");
+assert_eq(sys_lstat("C:\\", b), 0 - 38, "sys_lstat is -38");
+assert_eq(sys_fstat(1, b), 0 - 38, "sys_fstat is -38");
+assert_eq(sys_link("cyr_pw_none", "cyr_pw_link"), 0 - 38, "sys_link is -38");
+assert_eq(sys_fchmod(1, 384), 0 - 38, "sys_fchmod is -38, not a 0 that says the mode was set");
+assert_eq(sys_sync(), 0 - 38, "sys_sync is -38, not a 0 that says the disk has it");
+assert_eq(sys_getdents64(3, b, 256), 0 - 38, "sys_getdents64 is -38");
+assert_eq(sys_openat(AT_FDCWD, "C:\\", O_RDONLY, 0), 0 - 38, "sys_openat is -38");
+assert_eq(sys_mkdirat(AT_FDCWD, "cyr_pw_dir", 448), 0 - 38, "sys_mkdirat is -38");
+assert_eq(sys_access("cyr_pw_dir", 0), 0 - 2, "  …and made no directory");
+assert_eq(sys_unlinkat(AT_FDCWD, "cyr_pw_none", AT_REMOVEDIR), 0 - 38, "sys_unlinkat is -38");
+assert_eq(sys_linkat(AT_FDCWD, "a", AT_FDCWD, "b", 1024), 0 - 38, "sys_linkat is -38");
+assert_eq(sys_renameat(AT_FDCWD, "a", AT_FDCWD, "b"), 0 - 38, "sys_renameat is -38");
+assert_eq(sys_fchmodat(AT_FDCWD, "a", 384, AT_SYMLINK_NOFOLLOW), 0 - 38, "sys_fchmodat is -38");
+assert_eq(sys_utimensat(AT_FDCWD, "a", 0, AT_SYMLINK_NOFOLLOW), 0 - 38, "sys_utimensat is -38");
+assert_eq(sys_execveat(AT_FDCWD, "a", 0, 0, 4096), 0 - 38, "sys_execveat is -38");
+
+test_group("Windows: identity — never 0, which is root");
+assert_eq(sys_getuid(), 0 - 38, "sys_getuid is -38");
+assert_eq(sys_geteuid(), 0 - 38, "sys_geteuid is -38");
+assert_eq(sys_getgid(), 0 - 38, "sys_getgid is -38");
+assert_eq(sys_getegid(), 0 - 38, "sys_getegid is -38");
+assert_eq(sys_setuid(1000), 0 - 38, "sys_setuid is -38");
+assert_eq(sys_setgid(1000), 0 - 38, "sys_setgid is -38");
+assert_eq(sys_setgroups(0, 0), 0 - 38, "sys_setgroups is -38");
+assert_eq(sys_setresuid(1000, 1000, 1000), 0 - 38, "sys_setresuid is -38");
+assert_eq(sys_setresgid(1000, 1000, 1000), 0 - 38, "sys_setresgid is -38");
+
+test_group("Windows: processes and the sandbox");
+assert_eq(sys_setsid(), 0 - 38, "sys_setsid is -38");
+assert_eq(sys_pidfd_open(sys_getpid(), 0), 0 - 38, "sys_pidfd_open is -38");
+assert_eq(sys_prctl(38, 1, 0, 0, 0), 0 - 38, "sys_prctl(PR_SET_NO_NEW_PRIVS) is -38");
+assert_eq(sys_seccomp(1, 0, b), 0 - 38, "sys_seccomp is -38");
+assert_eq(sys_landlock_create_ruleset(b, 8, 0), 0 - 38, "sys_landlock_create_ruleset is -38");
+assert_eq(sys_landlock_add_rule(3, 1, b, 0), 0 - 38, "sys_landlock_add_rule is -38");
+assert_eq(sys_landlock_restrict_self(3, 0), 0 - 38, "sys_landlock_restrict_self is -38");
+assert_eq(sys_reboot(0), 0 - 38, "sys_reboot is -38");
+
+test_group("Windows: signals, readiness, timers, watches");
+assert_eq(sys_sigprocmask(0, b, b + 8), 0 - 38, "sys_sigprocmask is -38");
+assert_eq(sys_signalfd(0 - 1, b, 524288), 0 - 38, "sys_signalfd is -38");
+assert_eq(sys_pause(), 0 - 38, "sys_pause is -38, at once");
+assert_eq(sys_epoll_create(), 0 - 38, "sys_epoll_create is -38");
+assert_eq(sys_epoll_ctl(3, 1, 4, b), 0 - 38, "sys_epoll_ctl is -38");
+assert_eq(sys_epoll_wait(3, b, 8, 0 - 1), 0 - 38, "sys_epoll_wait is -38, at once whatever the timeout");
+assert_eq(sys_timerfd_create(1, 524288), 0 - 38, "sys_timerfd_create is -38");
+assert_eq(sys_timerfd_settime(3, 0, b, b + 64), 0 - 38, "sys_timerfd_settime is -38");
+assert_eq(sys_inotify_init(), 0 - 38, "sys_inotify_init is -38");
+assert_eq(sys_inotify_add_watch(3, "C:\\", 258), 0 - 38, "sys_inotify_add_watch is -38");
+assert_eq(sys_inotify_rm_watch(3, 1), 0 - 38, "sys_inotify_rm_watch is -38");
+
+assert_eq(_pw_whole(), 1, "no call wrote to a buffer it was given");
+_armed = 1;
+#endif
+
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("agnos: the calls it has no surface for");
+assert_eq(sys_recvmsg(3, b, 0), 0 - 38, "sys_recvmsg is -38");
+assert_eq(sys_fstat(1, b), 0 - 38, "sys_fstat is -38");
+assert_eq(_pw_whole(), 1, "neither wrote to its buffer");
+_armed = 1;
+#endif
+
+#ifdef CYRIUS_TARGET_CX
+test_group("cx: the filed call is not in the guest contract (-38)");
+assert_eq(sys_recvmsg(3, 0, 0), 0 - 38, "sys_recvmsg is -38");
+_armed = 1;
+#endif
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+test_group("Linux, macOS: the same names are the real calls");
+# A msghdr of one 16-byte buffer: qemu-user answers 0 for one with no buffer, whatever the descriptor.
+var iov[16];
+store64(&iov, b);
+store64(&iov + 8, 16);
+var msg[64];
+for (var mi = 0; mi < 64; mi += 8) { store64(&msg + mi, 0); }
+store64(&msg + 16, &iov);
+store64(&msg + 24, 1);
+assert_eq(sys_recvmsg(0 - 1, &msg, 0), 0 - 9, "sys_recvmsg on a bad descriptor is -EBADF");
+assert_eq(sys_accept4(0 - 1, 0, 0, 0), 0 - 9, "sys_accept4 on a bad descriptor is -EBADF");
+assert_eq(sys_fstat(0 - 1, b), 0 - 9, "sys_fstat on a bad descriptor is -EBADF");
+assert_eq(sys_fchmod(0 - 1, 384), 0 - 9, "sys_fchmod on a bad descriptor is -EBADF");
+assert_eq(_pw_whole(), 1, "  …and a refused call leaves the buffer as it was");
+assert(sys_getuid() >= 0, "sys_getuid is the process's own");
+assert_eq(sys_getuid(), sys_geteuid(), "  …and the effective one, as nothing here is setuid");
+assert_eq(sys_getgid(), sys_getegid(), "sys_getgid and sys_getegid agree");
+_armed = 1;
+#endif
+#endif
+#endif
+
+assert_eq(_armed, 1, "a target's own rows ran");
+var r = assert_summary();

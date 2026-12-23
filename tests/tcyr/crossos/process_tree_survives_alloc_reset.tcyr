@@ -1,0 +1,449 @@
+# process_tree_survives_alloc_reset.tcyr — 6.8.1
+#
+# To end a command with everything it started, lib/process.cyr lists the processes below it. The list
+# was one block from alloc(), kept for the life of the process, so alloc_reset() — or the reset of the
+# alloc_push scope the first kill ran in — gave it to the program while the next kill still wrote pids
+# there and read back from there what to signal: the program's data was overwritten, and a pid another
+# thread had stored was SIGKILLed. And one list served every thread: of two threads whose time limits
+# ran out together, one lost its list and left what its command had started running. lib/regression.cyr's
+# twin had both faults, the CLI's adoption window the first
+# (issues/2026-12-22-process-tree-snapshot-does-not-survive-alloc-reset.md).
+# Every kill maps a list of its own now.
+#
+# THE ROWS (Linux; those marked * on macOS too, which ends a process group and has no list; Windows and
+# agnos have no fork / no list here, and assert that much; X is Windows')
+#   H * proc_kill_tree takes nothing from the heap                          (took 102,400 bytes, once)
+#   R1* the filed repro's case 1: a time limit, alloc_reset(), 1 MB of the program's, a time limit: no
+#       word of the megabyte changes                                                     (~13 words did)
+#   R2* case 2, no alloc_reset(): a scope for each step                                         (the same)
+#   R3* the same for lib/regression.cyr's regression_run_with_timeout, R4 for its
+#       regression_terminate_children, R5* for lib/async.cyr's async_run_process
+#   V   case 4, without its thread: the megabyte is filled with an unrelated process's pid while a kill
+#       is under way. That process lives and the command's own children end               (the reverse)
+#   W   the adoption window: a reset inside it, and a second window after one: the child it must spare
+#       lives, the orphan it adopted is ended                                      (the child was ended)
+#   T * two threads whose kills run together, PTS_ROUNDS times, for each module: every process below
+#       both ends                                                                   (18 of 36 lived on)
+#   U   a kill's list is unmapped when the kill is over
+#   B * a number past 0x7FFFFFFF is no pid: kill(2) takes its low 32 bits. Asked with 2^32 + the pid of a
+#       child made for it. ⛔ NEVER ask with a number whose low half is 0xFFFFFFFF or 0: they reach
+#       every process of this user, and this process's own group.
+#   A   a refused list (ALLOC_MAX = 0): the kill still ends the child itself
+#   X   (Windows) a command, a reset and the megabyte, a command: both run, and no word of it changes. The
+#       system directory's name was kept in alloc() memory, and every command line starts with it
+#                                  (the second answered -1, or ran the program the planted text named)
+# ⛔ Every pid signalled here is one this file forked. A run against a deliberately broken module belongs in a
+# pid namespace: `unshare --user --map-current-user --pid --fork --mount-proc`. CHANGELOG [6.8.1]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/atomic.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/thread.cyr"
+include "lib/process.cyr"
+include "lib/regression.cyr"
+include "lib/async.cyr"
+
+enum TreeSurvive {
+    PTS_PLANT = 1048576;     # bytes the program takes where the heap restarts: over any list there
+    PTS_KIDS = 3;            # processes below each command
+    PTS_ROUNDS = 6;
+    PTS_WAIT = 1000;         # 5 ms naps before a wait is a FAIL
+}
+# The planted word. Its low half is a number no kernel gives a process: read as a pid it is nobody.
+const PTS_WORD = 0x5555555555555555;
+
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+fn _pts_plant(n): i64 {
+    var p = alloc(n);
+    if (p == 0) { return 0; }
+    for (var i = 0; i < n; i += 8) { store64(p + i, PTS_WORD); }
+    return p;
+}
+
+# The words of the `n` bytes at `p` that are no longer what was planted (-1: no plant).
+fn _pts_changed(p, n): i64 {
+    if (p == 0) { return 0 - 1; }
+    var c = 0;
+    for (var i = 0; i < n; i += 8) { if (load64(p + i) != PTS_WORD) { c += 1; } }
+    return c;
+}
+
+#ifdef CYRIUS_TARGET_WIN
+fn _pts_command_row(): i64 {
+    test_group("X: a command, alloc_reset(), 1 MB of the program's, a command");
+    assert_eq(exec_cmd("exit 5"), 5, "X the first command runs (the premise)");
+    alloc_reset();
+    var p = _pts_plant(PTS_PLANT);
+    assert_eq(exec_cmd("exit 6"), 6, "X the second one runs too");
+    assert_eq(_pts_changed(p, PTS_PLANT), 0, "X no word of the program's megabyte changed");
+    return 0;
+}
+#endif
+
+#ifndef CYRIUS_TARGET_WIN
+
+# A process of this file's that waits to be ended, and ends by itself after 20 s if nobody does.
+fn _pts_nap(): i64 {
+    syscall(7, 0, 0, 20000);
+    sys_exit(9);
+}
+
+fn _pts_child(): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { _pts_nap(); }
+    return pid;
+}
+
+# A "command": a child that leads a process group (as under a time limit) with PTS_KIDS children of
+# its own. Returns its pid once all of them run, their pids in pids[0..PTS_KIDS); 0 on a refusal.
+fn _pts_tree(pids): i64 {
+    var pfd[8];
+    if (sys_pipe(&pfd) < 0) { return 0; }
+    var rd = load32(&pfd);
+    var wr = load32(&pfd + 4);
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_setsid();
+        for (var k = 0; k < PTS_KIDS; k += 1) {
+            if (sys_fork() == 0) {
+                var me[8];
+                store64(&me, sys_getpid());
+                sys_write(wr, &me, 8);
+                _pts_nap();
+            }
+        }
+        _pts_nap();
+    }
+    sys_close(wr);
+    var got = 0;
+    while (got < PTS_KIDS * 8) {
+        var r = sys_read(rd, pids + got, PTS_KIDS * 8 - got);
+        if (r <= 0) { break; }
+        got += r;
+    }
+    sys_close(rd);
+    if (pid <= 1 || got < PTS_KIDS * 8) { return 0; }
+    return pid;
+}
+
+# 1 once `p` has ended: gone, or a zombie its new parent has not reaped yet.
+fn _pts_ended(p): i64 {
+    if (sys_kill(p, 0) != 0) { return 1; }
+    return _proc_zombie(p);
+}
+
+# How many of the `n` pids are still running once they have had their time to go; those are ended here.
+# A 0 (no such process was started) counts as running.
+fn _pts_left(pids, n): i64 {
+    var left = 0;
+    for (var i = 0; i < n; i += 1) {
+        var p = load64(pids + i * 8);
+        if (p <= 1) { left += 1; }
+        else {
+            var k = 0;
+            while (_pts_ended(p) == 0 && left == 0 && k < PTS_WAIT) { syscall(7, 0, 0, 5); k += 1; }
+            if (_pts_ended(p) == 0) { left += 1; sys_kill(p, 9); }
+        }
+    }
+    return left;
+}
+
+# End and reap child `p` of this file's own.
+fn _pts_reap(p): i64 {
+    var st[8];
+    if (p <= 1) { return 0; }
+    sys_kill(p, 9);
+    return sys_waitpid(p, &st, 0);
+}
+
+# 1 when child `p` still runs 100 ms from now — a signal takes a moment to end one — else 0 (reaped).
+fn _pts_runs(p): i64 {
+    var st[8];
+    if (p <= 1) { return 0; }
+    for (var k = 0; k < 20; k += 1) {
+        if (sys_waitpid(p, &st, 1) != 0) { return 0; }
+        syscall(7, 0, 0, 5);
+    }
+    return 1;
+}
+
+var _pts_pids: i64[64];
+var _pts_envp: i64[1];
+var _pts_av: i64[4];
+const _PTS_CMD = "sleep 9 & sleep 9";
+
+# The filed repro's `cut`: a command its time limit ends, with a process of its own. -2.
+fn _pts_cut(): i64 {
+    var v = vec_new();
+    vec_push(v, "/bin/sh");
+    vec_push(v, "-c");
+    vec_push(v, _PTS_CMD);
+    var prev = proc_set_timeout_ms(200);
+    var rc = exec_vec(v);
+    proc_set_timeout_ms(prev);
+    return rc;
+}
+
+fn _pts_heap_row(): i64 {
+    test_group("H: a kill takes nothing from the heap");
+    var st[8];
+    var pid = _pts_tree(&_pts_pids);
+    assert_gt(pid, 1, "H a command and its three children run (the premise)");
+    if (pid <= 1) { return 0; }
+    var u0 = alloc_used();
+    assert_eq(proc_kill_tree(pid, &st), 0, "H proc_kill_tree ends it");
+    assert_eq(alloc_used() - u0, 0, "H proc_kill_tree took 0 heap bytes");
+    assert_eq(_pts_left(&_pts_pids, PTS_KIDS), 0, "H nothing it started is left");
+    return 0;
+}
+
+fn _pts_reset_rows(): i64 {
+    test_group("R1: a time limit, alloc_reset(), the program's megabyte, a time limit");
+    assert_eq(_pts_cut(), 0 - 2, "R1 the first command is ended at its limit (the premise)");
+    alloc_reset();
+    var p = _pts_plant(PTS_PLANT);
+    assert_eq(_pts_cut(), 0 - 2, "R1 and the second");
+    assert_eq(_pts_changed(p, PTS_PLANT), 0, "R1 no word of the program's megabyte changed");
+
+    test_group("R2: no alloc_reset(), one scope per step");
+    alloc_reset();
+    var al = arena_allocator(2 * PTS_PLANT);
+    assert_eq(alloc_push(al), 0, "R2 a scope opens (the premise)");
+    assert_eq(_pts_cut(), 0 - 2, "R2 a command is ended inside it");
+    alloc_pop();
+    reset_via(al);
+    alloc_push(al);
+    var q = _pts_plant(PTS_PLANT);
+    assert_eq(_pts_cut(), 0 - 2, "R2 and another in the next scope");
+    assert_eq(_pts_changed(q, PTS_PLANT), 0, "R2 no word of the scope's megabyte changed");
+    alloc_pop();
+
+    test_group("R3: lib/regression.cyr's regression_run_with_timeout");
+    alloc_reset();
+    var rc = regression_run_with_timeout("/usr/bin/yes", 200, &_pts_envp);
+    assert_eq(rc, 0 - 2, "R3 a program is ended at its limit (the premise)");
+    alloc_reset();
+    p = _pts_plant(PTS_PLANT);
+    rc = regression_run_with_timeout("/usr/bin/yes", 200, &_pts_envp);
+    assert_eq(rc, 0 - 2, "R3 and again after a reset");
+    assert_eq(_pts_changed(p, PTS_PLANT), 0, "R3 no word of the program's megabyte changed");
+
+    #ifdef CYRIUS_TARGET_LINUX
+    test_group("R4: lib/regression.cyr's regression_terminate_children");
+    alloc_reset();
+    var c = _pts_child();
+    assert_gt(c, 1, "R4 a child runs (the premise)");
+    assert_eq(regression_terminate_children(5000), 1, "R4 it is counted and ended");
+    alloc_reset();
+    p = _pts_plant(PTS_PLANT);
+    c = _pts_child();
+    assert_eq(regression_terminate_children(5000), 1, "R4 and another after a reset");
+    assert_eq(_pts_runs(c), 0, "R4 which is gone");
+    assert_eq(_pts_changed(p, PTS_PLANT), 0, "R4 no word of the program's megabyte changed");
+    #endif
+
+    test_group("R5: lib/async.cyr's async_run_process");
+    alloc_reset();
+    _pts_av[0] = "/bin/sh";
+    _pts_av[1] = "-c";
+    _pts_av[2] = _PTS_CMD;
+    rc = async_run_process(async_new(), "/bin/sh", &_pts_av, &_pts_envp, 200);
+    assert_eq(rc, 0 - 2, "R5 a command is ended at its limit (the premise)");
+    alloc_reset();
+    p = _pts_plant(PTS_PLANT);
+    rc = async_run_process(async_new(), "/bin/sh", &_pts_av, &_pts_envp, 200);
+    assert_eq(rc, 0 - 2, "R5 and again after a reset");
+    assert_eq(_pts_changed(p, PTS_PLANT), 0, "R5 no word of the program's megabyte changed");
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+fn _pts_victim_row(): i64 {
+    test_group("V: an unrelated process's pid, all over the program's memory while a kill is under way");
+    alloc_reset();
+    var p = _pts_plant(PTS_PLANT);
+    var other = _pts_child();
+    var pid = _pts_tree(&_pts_pids);
+    assert_gt(pid, 1, "V a command and its three children run (the premise)");
+    if (p == 0 || pid <= 1 || other <= 1) { return 0; }
+    var ks[_PROC_KILL_STATE];
+    var st[8];
+    _proc_kill_begin(&ks, pid, 0);
+    var snap = load64(&ks + 32);
+    assert_neq(snap, 0, "V the kill has a list (the premise)");
+    for (var i = 0; i < PTS_PLANT; i += 8) { store64(p + i, other); }
+    _proc_kill_wait(&ks, &st, 0);
+    assert_eq(_pts_runs(other), 1, "V the unrelated process still runs");
+    assert_eq(_pts_left(&_pts_pids, PTS_KIDS), 0, "V the command's own children are ended");
+    _pts_reap(other);
+
+    test_group("U: a kill's list goes back when the kill is over");
+    var pfd[8];
+    sys_pipe(&pfd);
+    var w = sys_write(load32(&pfd + 4), snap, 1);
+    assert_eq(w, 0 - 14, "U the list is no longer mapped (a write from it is EFAULT)");
+    sys_close(load32(&pfd));
+    sys_close(load32(&pfd + 4));
+    return 0;
+}
+
+# An adoption window around a child that exits and leaves a process behind: returns what `end` found.
+# `reset` 1: alloc_reset() and a megabyte of the program's, at `plant`, inside the window.
+fn _pts_window(reset, plant): i64 {
+    assert_eq(_proc_subreap_begin(), 0, "W the window opens (the premise)");
+    if (reset == 1) { alloc_reset(); store64(plant, _pts_plant(PTS_PLANT)); }
+    var c = sys_fork();
+    if (c == 0) {
+        _pts_child();
+        sys_exit(0);
+    }
+    var st[8];
+    if (c > 1) { sys_waitpid(c, &st, 0); }
+    return _proc_subreap_end();
+}
+
+fn _pts_window_rows(): i64 {
+    test_group("W: the adoption window (cyrius test's), across a reset");
+    alloc_reset();
+    _pts_plant(PTS_PLANT / 2);                    # a list from the heap would not sit where an earlier one did
+    var spare = _pts_child();                     # ours before the window opens: to be left alone
+    assert_gt(spare, 1, "W a child from before the window runs (the premise)");
+    var pl[8];
+    store64(&pl, 0);
+    assert_eq(_pts_window(1, &pl), 1, "W a reset inside the window: only the orphan it adopted is ended");
+    assert_eq(_pts_runs(spare), 1, "W and the child from before it still runs");
+    assert_eq(_pts_changed(load64(&pl), PTS_PLANT), 0, "W no word of the program's megabyte changed");
+    alloc_reset();
+    var p = _pts_plant(PTS_PLANT);
+    assert_eq(_pts_window(0, 0), 1, "W a second window after a reset ends its orphan too");
+    assert_eq(_pts_runs(spare), 1, "W and spares the same child");
+    assert_eq(_pts_changed(p, PTS_PLANT), 0, "W no word of the program's megabyte changed by it");
+    _pts_reap(spare);
+    return 0;
+}
+#endif
+
+var _pts_which = 0;          # 0: lib/process.cyr's kill, 1: lib/regression.cyr's
+var _pts_at = 0;             # arrivals at the start line, both threads'
+
+fn _pts_killer(t): i64 {
+    for (var r = 0; r < PTS_ROUNDS; r += 1) {
+        var pid = _pts_tree(&_pts_pids + (r * 2 + t) * PTS_KIDS * 8);
+        atomic_fetch_add(&_pts_at, 1);
+        var k = 0;
+        while (atomic_load(&_pts_at) < (r + 1) * 2 && k < 20000) { syscall(7, 0, 0, 1); k += 1; }
+        var st[8];
+        if (pid > 1) {
+            if (_pts_which == 0) { proc_kill_tree(pid, &st); }
+            else { _regression_kill_tree(pid, &st); }
+        }
+    }
+    return 0;
+}
+
+# Both threads' rounds with module `which`: how many of the processes below their commands live on.
+fn _pts_two(which): i64 {
+    _pts_which = which;
+    _pts_at = 0;
+    for (var i = 0; i < 64; i += 1) { _pts_pids[i] = 0; }
+    var a = thread_create(&_pts_killer, 0);
+    var b = thread_create(&_pts_killer, 1);
+    assert_neq(a, 0, "T a thread starts (the premise)");
+    assert_neq(b, 0, "T and a second");
+    thread_join(a);
+    thread_join(b);
+    return _pts_left(&_pts_pids, PTS_ROUNDS * 2 * PTS_KIDS);
+}
+
+fn _pts_thread_rows(): i64 {
+    test_group("T: two threads whose time limits run out together");
+    assert_eq(_pts_two(0), 0, "T lib/process.cyr: nothing either command started is left");
+    assert_eq(_pts_two(1), 0, "T lib/regression.cyr: nothing either command started is left");
+    return 0;
+}
+
+fn _pts_bound_rows(): i64 {
+    test_group("B: a number past 0x7FFFFFFF is no pid (kill would read its low 32 bits)");
+    var c = _pts_child();
+    assert_gt(c, 1, "B a child runs (the premise)");
+    if (c <= 1) { return 0; }
+    var far = c + 0x100000000;                    # its low 32 bits name c: never -1, never 0
+    var list[8];
+    store64(&list, far);
+    assert_eq(_proc_snap_sweep(&list, 1, 0), 0, "B in a kill's list it is nobody");
+    store64(&list, 0 - far);
+    _proc_snap_sweep(&list, 1, 9);
+    assert_eq(_pts_runs(c), 1, "B and nobody is killed for it");
+    store64(&list, far);
+    assert_eq(_regression_tree_sweep(&list, 1, 1), 0, "B lib/regression.cyr: in a kill's list it is nobody");
+    _regression_tree_kill_all(&list, 1);
+    assert_eq(_pts_runs(c), 1, "B lib/regression.cyr: and nobody is killed for it");
+    var st[8];
+    store64(&st, 77);
+    assert_eq(proc_kill_tree(far, &st), 0 - 1, "B proc_kill_tree refuses it");
+    assert_eq(load64(&st), 77, "B its status buffer untouched");
+    assert_eq(_pts_runs(c), 1, "B and signals nobody");
+    _pts_reap(c);
+    return 0;
+}
+
+fn _pts_refused_row(): i64 {
+    test_group("A: no memory for the list");
+    var c = _pts_child();
+    assert_gt(c, 1, "A a child runs (the premise)");
+    if (c <= 1) { return 0; }
+    var st[8];
+    var max0 = ALLOC_MAX;
+    ALLOC_MAX = 0;
+    var r = proc_kill_tree(c, &st);
+    ALLOC_MAX = max0;
+    assert_eq(r, 0, "A proc_kill_tree returns 0");
+    assert_eq(_pts_ended(c), 1, "A and the child itself is ended");
+    return 0;
+}
+#endif
+#endif
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_WIN
+test_group("Windows ends a command through its job");
+assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (-ENOSYS), and no list of processes to keep");
+_pts_command_row();
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+var _pts_st = 0;
+test_group("agnos ends a tree with one kernel call");
+assert_eq(proc_kill_tree(0, &_pts_st), 0 - 1, "premise: proc_kill_tree is its peer's (0 is no child), with no list");
+#endif
+#ifdef CYRIUS_TARGET_CX
+test_group("a cx guest has no list");
+assert_eq(_proc_tree_new(), 0, "premise: there is no /proc walk on cx, so no list");
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+test_group("macOS ends a process group");
+assert_eq(_proc_tree_new(), 0, "premise: there is no /proc on macOS, so no list");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+_pts_heap_row();
+_pts_reset_rows();
+#ifdef CYRIUS_TARGET_LINUX
+_pts_victim_row();
+_pts_window_rows();
+#endif
+_pts_bound_rows();
+_pts_refused_row();
+_pts_thread_rows();
+#endif
+#endif
+#endif
+var r = assert_summary();

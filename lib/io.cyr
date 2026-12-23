@@ -1932,23 +1932,48 @@ var _env_len = 0 - 1;  # cached length; -1 = not loaded, 0 = loaded-but-empty/un
 var _env_resets = 0;   # cx: the heap's alloc_reset() count when the block was read
 #endif
 
-# `n` bytes for the environment block: a private anonymous mapping, which alloc_reset() never
-# rewinds; 0 when refused (each caller's failure path leaves the cache unset, so a later call
-# retries). The heap's single-allocation bound, ALLOC_MAX, still applies, as it did when the
-# block was alloc()'d — and so does lowering it to refuse every allocation (io_refused_alloc.tcyr).
-# cx answers from the heap: cyr_mmap refuses there, and `_env_load` re-reads the block after a
-# reset instead. On cx it is the GLOBAL heap (`_alloc_unscoped`): a first getenv inside an
-# alloc_push scope put the block in the scope, whose reset no `_cx_heap_resets` count sees, and
-# getenv then read the scope's next owner's bytes. CHANGELOG [6.7.19]
-fn _env_map(n): i64 {
+# `n` bytes a module keeps for the life of the process (the environment block; the files lib/pwd.cyr,
+# grp.cyr and shadow.cyr read): a private anonymous mapping, which alloc_reset() never rewinds; 0
+# when refused (each caller's failure path leaves its cache unset, so a later call retries). The
+# heap's single-allocation bound, ALLOC_MAX, still applies, as it did when the block was
+# alloc()'d — and so does lowering it to refuse every allocation (io_refused_alloc.tcyr).
+# cx and agnos answer from the heap: cyr_mmap refuses there, and the module takes the block again
+# once `_io_keep_resets` has moved. It is the GLOBAL heap (`_alloc_unscoped`): a first getenv inside
+# an alloc_push scope put the block in the scope, whose reset no count sees, and getenv then read
+# the scope's next owner's bytes. CHANGELOG [6.7.19] [6.8.1]
+fn _io_keep(n): i64 {
     #ifdef CYRIUS_TARGET_CX
     return _alloc_unscoped(n);
     #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _alloc_unscoped(n);
+    #endif
     #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_AGNOS
     if (n > ALLOC_MAX) { return 0; }
     return mmap_anon(n);
     #endif
+    #endif
 }
+
+# How many times alloc_reset() has taken back what `_io_keep` answered: cx's and agnos's count, and 0
+# where the blocks are mappings. CHANGELOG [6.8.1]
+fn _io_keep_resets(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return _cx_heap_resets;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _agnos_heap_resets;
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+    #endif
+}
+
+# `n` bytes for the environment block.
+fn _env_map(n): i64 { return _io_keep(n); }
 
 # Give back a block `_env_map(n)` answered (the growth path's outgrown buffer, a failed load's).
 # On cx it is heap, which the bump allocator never frees one block of. CHANGELOG [6.7.19]

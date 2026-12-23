@@ -146,8 +146,8 @@ skip = ["bootstrap/cybs.cyr", "src/main_aarch64_native.cyr"]
 `cyrius-lsp` is one of the release binaries, so a Linux or macOS install
 already put it in `~/.cyrius/bin/`. Confirm with `which cyrius-lsp`. (Until
 6.7.16 the macOS tarballs built a hand list without it.) The Windows install
-has none: cycc_win refuses the server (`sys_fstat` and `sys_readlink` have no
-PE wrapper, and it runs its compiler through fork and pipes). To rebuild it
+has none: cycc_win refuses the server (`sys_readlink` has no PE wrapper, and it
+runs its compiler through fork and pipes). To rebuild it
 from a cyrius checkout:
 
 ```sh

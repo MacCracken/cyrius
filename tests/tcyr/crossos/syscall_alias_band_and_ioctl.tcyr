@@ -23,11 +23,12 @@
 # ⛔ AND THIS FILE IS TARGET-GUARDED FOR A REASON THAT IS ITSELF THE LESSON. A first version
 # asserted the Linux shapes unconditionally and went RED on ecb, ach and cass — because
 # **Darwin and Windows have no signalfd at all** (`macho_route_parity.sh` allow-lists
-# SYS_SIGNALFD4 as "Darwin has no signalfd; the BSD equivalent is kqueue EVFILT_SIGNAL"), so
-# `sys_signalfd` is deliberately UNROUTED there and calling it emits an unclassed number that
-# SIGSYS-kills the process. A cross-host test that calls a capability the host does not have is
-# not testing portability, it is asserting a Linux fact on a Mac. Guard by capability, and say
-# out loud where a capability is absent rather than quietly asserting nothing.
+# SYS_SIGNALFD4 as "Darwin has no signalfd; the BSD equivalent is kqueue EVFILT_SIGNAL"), so the
+# number is deliberately UNROUTED there and issuing it unclassed SIGSYS-kills the process (the
+# wrapper itself declines since: -78 on macOS, -38 on Windows). A cross-host test that calls a
+# capability the host does not have is not testing portability, it is asserting a Linux fact on a
+# Mac. Guard by capability, and say out loud where a capability is absent rather than quietly
+# asserting nothing.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -36,9 +37,17 @@ include "lib/assert.cyr"
 alloc_init();
 
 # ─────────────────────────────────────────────────────────────────────────────
-# signalfd4 — LINUX ONLY. Darwin and Windows have no signalfd; the wrapper is
-# deliberately unrouted there, so this must not even be CALLED off Linux.
+# signalfd4 — LINUX ONLY: Darwin and Windows have no signalfd. On Windows the wrapper declines
+# (-38, since 6.8.1; it was undefined), which is a row below.
 # ─────────────────────────────────────────────────────────────────────────────
+#ifdef CYRIUS_TARGET_WIN
+test_group("Windows: sys_signalfd declines");
+fn sfd_probe_win(): i64 {
+    var mask = 1 << 16;
+    return sys_signalfd(0 - 1, &mask, 0);
+}
+assert_eq(sfd_probe_win(), 0 - 38, "sys_signalfd is -38");
+#endif
 #ifndef CYRIUS_TARGET_MACOS
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
@@ -263,7 +272,7 @@ test_group("macOS: signalfd SKIPPED — Darwin has no signalfd (kqueue EVFILT_SI
 test_group("Windows: signalfd + ioctl SKIPPED — PE has neither; the reroute layer covers neither capability");
 # 6.6.11: the skip ASSERTS its premise, so the summary reports >= 1 assertion on PE (every .tcyr
 # reader requires it when the source calls assert_summary) and this goes red if PE ever grows an
-# ioctl — the signal to un-skip the rows above. signalfd is not called: it is unrouted on PE.
+# ioctl — the signal to un-skip the rows above. signalfd's refusal is the row at the top.
 assert_eq(sys_ioctl(0, 0, 0), 0 - 38, "premise: PE has no ioctl surface — sys_ioctl declines with -ENOSYS");
 # 6.7.20: neither fchdir nor dup has a PE route; both decline with -ENOSYS.
 assert_eq(sys_fchdir(0), 0 - 38, "PE: sys_fchdir declines with -ENOSYS (no route)");

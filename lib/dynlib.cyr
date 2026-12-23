@@ -8,6 +8,7 @@
 # 6.7.21: the auxv reader (dynlib_read_auxv / dynlib_auxv_get) is syscalls.cyr's. CHANGELOG [6.7.21]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/atomic.cyr"
 include "lib/string.cyr"
 include "lib/mmap.cyr"
 include "lib/fnptr.cyr"
@@ -38,7 +39,14 @@ enum DynlibError {
 #   dynlib_sym(handle, name)  → function pointer (address) or 0 if not found
 #   dynlib_close(handle)      → 0
 #
-# DynLib struct layout (120 bytes):
+# A handle is good from dynlib_open to the dynlib_close that ends it, whatever happens to the
+# program's heap in between: nothing the loader keeps is in alloc() memory (6.8.1). Opening a
+# library again gives the same handle and counts; it is unmapped by the close that matches the
+# first open, unless another loaded library uses it.
+# The list of loaded libraries has no lock: one thread at a time opens and closes, and no other calls
+# dynlib_bootstrap_tls meanwhile.
+#
+# DynLib struct layout (a private mapping of its own):
 #   +0:  base            — mmap'd base address
 #   +8:  size            — mmap'd total span
 #   +16: dynsym          — pointer to .dynsym section
@@ -54,6 +62,15 @@ enum DynlibError {
 #   +96: rela_size       — bytes
 #   +104: jmprel_addr    — absolute address of .rela.plt
 #   +112: jmprel_size    — bytes
+#   +120: opens          — dynlib_open calls that returned it, not closed yet
+#   +128: bound          — 1 once a relocation of another library points into this one
+#   +136: next           — the handle of the library loaded after this one, 0 for the last
+#   +144: tls_off        — its thread-local block starts this far below %fs; 0: none, or no room
+#   +152: tls_size       — bytes of that block
+#   +160: tls_image      — address of what the block starts out as (the rest of it is zero)
+#   +168: tls_image_size — bytes
+#   +176: tls_module     — its number in a thread's dtv, from 1
+#   +184: path           — what dynlib_open was asked for, NUL-terminated
 
 # ================================================================
 # ELF64 constants
@@ -74,6 +91,7 @@ enum ElfType {
 enum ElfPhdr {
     PT_LOAD     = 1;
     PT_DYNAMIC  = 2;
+    PT_TLS      = 7;           # what a thread's copy of the thread-local variables starts out as
 }
 
 # Dynamic section tag types
@@ -91,6 +109,8 @@ enum ElfDyn {
     DT_GNU_HASH = 0x6FFFFEF5;  # GNU hash table
     DT_INIT_ARRAY   = 25;      # Init function array address
     DT_INIT_ARRAYSZ = 27;      # Init function array size
+    DT_RELRSZ   = 35;          # Size of .relr.dyn
+    DT_RELR     = 36;          # Address of .relr.dyn (packed relative relocations)
 }
 
 # Relocation types (x86_64)
@@ -99,6 +119,10 @@ enum ElfReloc {
     R_X86_64_GLOB_DAT  = 6;    # S
     R_X86_64_JUMP_SLOT = 7;    # S (same as GLOB_DAT for eager binding)
     R_X86_64_RELATIVE  = 8;    # B + A
+    R_X86_64_DTPMOD64  = 16;   # the module number of a thread-local symbol's library
+    R_X86_64_DTPOFF64  = 17;   # its offset in that library's block
+    R_X86_64_TPOFF64   = 18;   # its offset from %fs
+    R_X86_64_TLSDESC   = 36;   # a function that answers its offset from %fs, and the function's word
     R_X86_64_IRELATIVE = 37;   # indirect — call(B + A), write result
 }
 
@@ -112,6 +136,7 @@ enum ElfStBind {
 enum ElfStType {
     STT_FUNC    = 2;
     STT_OBJECT  = 1;
+    STT_TLS     = 6;           # a thread-local variable: st_value is its offset in the block
     STT_GNU_IFUNC = 10;        # GNU IFUNC — st_value points at a resolver
 }
 
@@ -134,6 +159,37 @@ enum ElfSizes {
 # calling the resolver; callers see the concrete implementation
 # pointer rather than the resolver address.
 var _dynlib_ifunc_safe = 0;
+
+# ================================================================
+# What the loader keeps
+# ================================================================
+
+# ⛔ 6.8.1 — WHAT THE LOADER KEEPS IS NEVER alloc() MEMORY. The handles, the block behind %fs and
+# libc's empty environ came from alloc(), while the loader's list, the thread register and libc went on
+# pointing at them. After alloc_reset(), or the reset of the alloc_push scope the call ran in,
+# dynlib_open answered a handle that found nothing, or another library's; the next library's
+# imports were looked up through the dead ones (19 left at 0, or a SIGSEGV); and libc wrote errno
+# into the program's data. CHANGELOG [6.8.1]
+const _DYNLIB_OPENS = 120;
+const _DYNLIB_BOUND = 128;
+const _DYNLIB_NEXT = 136;
+const _DYNLIB_TLS_OFF = 144;
+const _DYNLIB_TLS_SIZE = 152;
+const _DYNLIB_TLS_IMAGE = 160;
+const _DYNLIB_TLS_IMAGE_SIZE = 168;
+const _DYNLIB_TLS_MODULE = 176;
+const _DYNLIB_PATH = 184;
+
+# An empty argv or environ for libc: a NULL, and one word of slack — libc sometimes reads one past.
+# Never written: libc keeps its address for good. CHANGELOG [6.8.1]
+var _dynlib_no_strings: i64[2];
+
+# `n` zeroed bytes the loader keeps: a private anonymous mapping, 0 when refused. The heap's
+# single-allocation bound, ALLOC_MAX, still applies. CHANGELOG [6.8.1]
+fn _dynlib_map(n): i64 {
+    if (n > ALLOC_MAX) { return 0; }
+    return mmap_anon(n);
+}
 
 # ================================================================
 # DynLib struct accessors
@@ -192,25 +248,25 @@ fn _phdr_filesz(p) : i64 { return load64(p + 32); }
 # p_memsz at +40 (u64)
 fn _phdr_memsz(p) : i64 { return load64(p + 40); }
 
+# p_align at +48 (u64)
+fn _phdr_align(p) : i64 { return load64(p + 48); }
+
 # ================================================================
 # Dynamic section parsing
 # ================================================================
 
-# Walk PT_DYNAMIC entries to extract linking metadata.
-# Returns a scratch struct (128 bytes):
+# Walk PT_DYNAMIC entries to extract linking metadata into `result` (_DYNLIB_DINFO bytes; an absent
+# tag is 0):
 #   +0:  symtab_vaddr    +8:  strtab_vaddr   +16: strtab_size
 #   +24: gnuhash_vaddr   +32: rela_vaddr     +40: rela_size
 #   +48: jmprel_vaddr    +56: jmprel_size    +64: init_vaddr
 #   +72: init_array_vaddr +80: init_array_size
-#   +88: needed[8] (up to 8 DT_NEEDED strtab offsets)
-#   +88+0..63: needed offsets   +88+64: needed_count
-fn _parse_dynamic(base, dyn_offset, dyn_size): i64 {
-    var result = alloc(160);
-    if (result == 0) { return 0; }
-    var ri = 0;
-    while (ri < 160) { store8(result + ri, 0); ri = ri + 1; }
-
-    var needed_count = 0;
+#   +88: relr_vaddr      +96: relr_size
+# 6.8.1: it was a 160-byte heap block every open left behind, with room for 8 DT_NEEDED;
+# _dynlib_open_needed reads those from the section. CHANGELOG [6.8.1]
+const _DYNLIB_DINFO = 104;
+fn _parse_dynamic(result, base, dyn_offset, dyn_size): i64 {
+    memset(result, 0, _DYNLIB_DINFO);
     var pos = base + dyn_offset;
     var end = pos + dyn_size;
 
@@ -230,17 +286,12 @@ fn _parse_dynamic(base, dyn_offset, dyn_size): i64 {
         elif (d_tag == DT_INIT)     { store64(result + 64, d_val); }
         elif (d_tag == DT_INIT_ARRAY)   { store64(result + 72, d_val); }
         elif (d_tag == DT_INIT_ARRAYSZ) { store64(result + 80, d_val); }
-        elif (d_tag == DT_NEEDED) {
-            if (needed_count < 8) {
-                store64(result + 88 + needed_count * 8, d_val);
-                needed_count = needed_count + 1;
-            }
-        }
+        elif (d_tag == DT_RELR)     { store64(result + 88, d_val); }
+        elif (d_tag == DT_RELRSZ)   { store64(result + 96, d_val); }
 
         pos = pos + DYN_SIZE;
     }
-    store64(result + 152, needed_count);
-    return result;
+    return 0;
 }
 
 # ================================================================
@@ -262,6 +313,13 @@ fn _gnu_hash(name): i64 {
     return h;
 }
 
+# 1 when the .dynsym entry `sym` is a definition. A thread-local variable's value is an offset, and 0
+# is one; any other symbol with the value 0 names nothing a caller could use.
+fn _dynlib_sym_defined(sym): i64 {
+    if ((load8(sym + 4) & 0xF) == STT_TLS) { return load16(sym + 6) != 0; }   # st_shndx
+    return load64(sym + 8) != 0;
+}
+
 # GNU hash table layout:
 #   +0:  nbuckets (u32)
 #   +4:  symoffset (u32) — first symbol index in hash chains
@@ -271,7 +329,8 @@ fn _gnu_hash(name): i64 {
 #   +16+bloom_size*8: buckets[nbuckets] (u32 each)
 #   after buckets: chains[] (u32 each, one per symbol starting from symoffset)
 
-fn _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, bias, name): i64 {
+# The .dynsym entry of the symbol `name` the library defines, or 0.
+fn _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, name): i64 {
     var nbuckets    = load32(gnuhash);
     var symoffset   = load32(gnuhash + 4);
     var bloom_size  = load32(gnuhash + 8);
@@ -312,20 +371,8 @@ fn _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, bias, name): i64 {
             if (strsz > 0 && st_name_off >= strsz) { return 0; }
             var sym_name = dynstr + st_name_off;
             if (streq(sym_name, name) == 1) {
-                # Found it — return address. For STT_GNU_IFUNC symbols
-                # the address points at a resolver; call it to get the
-                # concrete impl, but only after `_dynlib_ifunc_safe`
-                # is set (cpu_features bootstrap has run). Otherwise
-                # return the resolver address — matches pre-v5.3.11
-                # behaviour for consumers that aren't bootstrapping.
-                var st_value = load64(sym_entry + 8);
-                if (st_value == 0) { return 0; }
-                var st_info = load8(sym_entry + 4);
-                var addr = bias + st_value;
-                if ((st_info & 0xF) == STT_GNU_IFUNC) {
-                    if (_dynlib_ifunc_safe == 1) { addr = fncall0(addr); }
-                }
-                return addr;
+                if (_dynlib_sym_defined(sym_entry) == 1) { return sym_entry; }
+                return 0;
             }
         }
 
@@ -341,16 +388,15 @@ fn _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, bias, name): i64 {
 # Linear symbol search fallback (no GNU hash)
 # ================================================================
 
-fn _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, bias, name): i64 {
+fn _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, name): i64 {
     # Skip symbol 0 (null entry)
     for (var i = 1; i < nsyms; i = i + 1) {
         var sym = dynsym + i * SYM_SIZE;
         var st_name_off = load32(sym);           # st_name (u32)
         var st_info     = load8(sym + 4);        # st_info (u8)
-        var st_value    = load64(sym + 8);       # st_value (u64)
 
         # Skip undefined symbols
-        if (st_value == 0) { continue; }
+        if (_dynlib_sym_defined(sym) == 0) { continue; }
 
         # Validate string table offset
         if (strsz > 0 && st_name_off >= strsz) { continue; }
@@ -363,13 +409,7 @@ fn _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, bias, name): i64 {
 
         # Compare name
         var sym_name = dynstr + st_name_off;
-        if (streq(sym_name, name) == 1) {
-            var addr = bias + st_value;
-            if ((st_info & 0xF) == STT_GNU_IFUNC) {
-                if (_dynlib_ifunc_safe == 1) { addr = fncall0(addr); }
-            }
-            return addr;
-        }
+        if (streq(sym_name, name) == 1) { return sym; }
     }
     return 0;
 }
@@ -389,60 +429,218 @@ fn _estimate_nsyms(symtab_vaddr, strtab_vaddr): i64 {
 }
 
 # ================================================================
-# Loaded-library registry (up to _DYNLIB_MAX = 16 libs)
+# The loaded libraries
 # ================================================================
-# Tracks all loaded libraries by name hash to avoid duplicates and
-# enable cross-library symbol resolution during relocation.
+# The handles themselves are the list, in the order they were loaded: imports are looked up in that
+# order. 6.8.1: it was a table of 16 pairs, a 32-bit hash of the name and the handle. Two names with
+# one hash were one library (`libaz.so` answered for `libbY.so`), and the seventeenth library was not
+# in it: no later library's import, nor its own, was found there, and opening it again loaded a second
+# copy. CHANGELOG [6.8.1]
+var _dynlib_first = 0;
 
-# 6.7.9: was a bare top-level `var _dynlib_registry[256]` — 256 SLOTS (2,048 B) for 256 B.
-const _DYNLIB_MAX = 16;
-var _dynlib_registry: i64[_DYNLIB_MAX * 2];  # _DYNLIB_MAX entries × 16 bytes (hash + handle)
-var _dynlib_reg_count = 0;
-
-# Simple hash of a library basename for dedup
-fn _dynlib_namehash(name): i64 {
-    var h = 5381;
-    var i = 0;
-    while (load8(name + i) != 0) {
-        h = ((h << 5) + h) + load8(name + i);
-        h = h & 0xFFFFFFFF;
-        i = i + 1;
-    }
-    return h;
-}
-
-# Check if library is already loaded, return handle or 0
+# The handle of the library loaded as `name`, or 0.
 fn _dynlib_find_loaded(name): i64 {
-    var h = _dynlib_namehash(name);
-    var i = 0;
-    while (i < _dynlib_reg_count) {
-        if (load64(&_dynlib_registry + i * 16) == h) {
-            return load64(&_dynlib_registry + i * 16 + 8);
-        }
-        i = i + 1;
+    var h = _dynlib_first;
+    while (h != 0) {
+        if (streq(h + _DYNLIB_PATH, name) == 1) { return h; }
+        h = load64(h + _DYNLIB_NEXT);
     }
     return 0;
 }
 
-# Register a loaded library
-fn _dynlib_register(name, handle): i64 {
-    if (_dynlib_reg_count >= _DYNLIB_MAX) { return 0; }
-    var h = _dynlib_namehash(name);
-    store64(&_dynlib_registry + _dynlib_reg_count * 16, h);
-    store64(&_dynlib_registry + _dynlib_reg_count * 16 + 8, handle);
-    _dynlib_reg_count = _dynlib_reg_count + 1;
+# Put a new library at the end of the list.
+fn _dynlib_register(handle): i64 {
+    if (_dynlib_first == 0) { _dynlib_first = handle; return 0; }
+    var h = _dynlib_first;
+    while (load64(h + _DYNLIB_NEXT) != 0) { h = load64(h + _DYNLIB_NEXT); }
+    store64(h + _DYNLIB_NEXT, handle);
+    return 0;
+}
+
+# 1 when `handle` is a loaded library's. It reads the list, never the handle.
+fn _dynlib_is_loaded(handle): i64 {
+    var h = _dynlib_first;
+    while (h != 0) {
+        if (h == handle) { return 1; }
+        h = load64(h + _DYNLIB_NEXT);
+    }
+    return 0;
+}
+
+# Take a loaded library out of the list. dynlib_close left it there, so the next dynlib_open of that
+# library answered the handle of an unmapped one. CHANGELOG [6.8.1]
+fn _dynlib_unregister(handle): i64 {
+    var next = load64(handle + _DYNLIB_NEXT);
+    if (_dynlib_first == handle) { _dynlib_first = next; return 0; }
+    var h = _dynlib_first;
+    while (load64(h + _DYNLIB_NEXT) != handle) { h = load64(h + _DYNLIB_NEXT); }
+    store64(h + _DYNLIB_NEXT, next);
+    return 0;
+}
+
+# The address the loaded libraries give `name`, first loaded first, for an import of library `user`
+# (0: for no library). A library that answers another's import is marked: dynlib_close keeps it.
+fn _dynlib_bind(user, name): i64 {
+    var h = _dynlib_first;
+    while (h != 0) {
+        var addr = dynlib_sym(h, name);
+        if (addr != 0) {
+            if (user != 0 && user != h) { store64(h + _DYNLIB_BOUND, 1); }
+            return addr;
+        }
+        h = load64(h + _DYNLIB_NEXT);
+    }
     return 0;
 }
 
 # Resolve a symbol across ALL loaded libraries
 fn _dynlib_resolve_global(name): i64 {
-    var i = 0;
-    while (i < _dynlib_reg_count) {
-        var h = load64(&_dynlib_registry + i * 16 + 8);
-        var addr = dynlib_sym(h, name);
-        if (addr != 0) { return addr; }
-        i = i + 1;
+    return _dynlib_bind(0, name);
+}
+
+# ================================================================
+# Thread-local variables
+# ================================================================
+# 6.8.1 — A LIBRARY'S THREAD-LOCAL VARIABLES HAVE A PLACE. The loader skipped every relocation that
+# names one, so each of libc's (errno is one) was the word at %fs:0, which holds the
+# thread block's own address: a libc call that failed wrote errno over it, and the next one that asked
+# where errno is got that ruin and crashed. Now each loaded library with a PT_TLS segment gets a range
+# below the thread pointer, the same in every thread, as a dynamic linker lays out its static block,
+# and each block dynlib_bootstrap_tls made has a copy of the library's image there. CHANGELOG [6.8.1]
+#
+# One block's mapping: _DYNLIB_TLS_ROOM bytes for the libraries, growing down; then %fs points at the
+# 4,096-byte thread control block; then the dtv, 256 pairs: pair m is library m's range, pair 0 the
+# generation __tls_get_addr compares (0), pair 255 the next block of the loader's list.
+const _DYNLIB_TLS_ROOM = 65536;
+const _DYNLIB_TLS_DTV = 4096;
+const _DYNLIB_TLS_NEXT = 8176;
+const _DYNLIB_TLS_MODULES = 254;
+const _DYNLIB_TLS_BLOCK = _DYNLIB_TLS_ROOM + 8192;
+var _dynlib_tls_first = 0;             # the %fs of the block made last
+
+# Give thread block `tp` library `h`'s variables as they start out.
+fn _dynlib_tls_fill(tp, h): i64 {
+    var off = load64(h + _DYNLIB_TLS_OFF);
+    if (off == 0) { return 0; }
+    memset(tp - off, 0, load64(h + _DYNLIB_TLS_SIZE));
+    memcpy(tp - off, load64(h + _DYNLIB_TLS_IMAGE), load64(h + _DYNLIB_TLS_IMAGE_SIZE));
+    store64(tp + _DYNLIB_TLS_DTV + load64(h + _DYNLIB_TLS_MODULE) * 16, tp - off);
+    return 0;
+}
+
+# Give every thread block library `h`'s variables.
+fn _dynlib_tls_fill_all(h): i64 {
+    var tp = _dynlib_tls_first;
+    while (tp != 0) {
+        _dynlib_tls_fill(tp, h);
+        tp = load64(tp + _DYNLIB_TLS_NEXT);
     }
+    return 0;
+}
+
+# The smallest offset of at least `least` that puts a block's start at `vaddr` modulo `align`.
+fn _dynlib_tls_round(least, vaddr, align): i64 {
+    var first = (0 - vaddr) & (align - 1);
+    return ((least - first + align - 1) & (0 - align)) + first;
+}
+
+# Find library `h` a range below the thread pointer and a module number that no loaded library has.
+# With no room, or an alignment past a page, it keeps none and its relocations are skipped.
+fn _dynlib_tls_place(h, vaddr, align): i64 {
+    var size = load64(h + _DYNLIB_TLS_SIZE);
+    var image = load64(h + _DYNLIB_TLS_IMAGE_SIZE);
+    if (align < 1) { align = 1; }
+    if (size <= 0 || size > _DYNLIB_TLS_ROOM || align > 4096) { return 0; }
+    if (image < 0 || image > size) { return 0; }
+    var off = _dynlib_tls_round(size, vaddr, align);
+    var module = 1;
+    var l = _dynlib_first;
+    while (l != 0) {
+        var loff = load64(l + _DYNLIB_TLS_OFF);
+        if (loff != 0) {
+            var clash = 0;
+            if (off - size < loff && loff - load64(l + _DYNLIB_TLS_SIZE) < off) {
+                off = _dynlib_tls_round(loff + size, vaddr, align);
+                clash = 1;
+            }
+            if (load64(l + _DYNLIB_TLS_MODULE) == module) { module = module + 1; clash = 1; }
+            if (clash == 1) { l = _dynlib_first; continue; }
+        }
+        l = load64(l + _DYNLIB_NEXT);
+    }
+    if (off > _DYNLIB_TLS_ROOM || module > _DYNLIB_TLS_MODULES) { return 0; }
+    store64(h + _DYNLIB_TLS_MODULE, module);
+    store64(h + _DYNLIB_TLS_OFF, off);
+    return 0;
+}
+
+# The %fs of the calling thread when it is one of dynlib_bootstrap_tls's blocks, else 0.
+fn _dynlib_tls_own(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_X86
+    var fs[8];
+    if (syscall(158, 0x1003, &fs) != 0) { return 0; }        # arch_prctl(ARCH_GET_FS)
+    var tp = _dynlib_tls_first;
+    while (tp != 0) {
+        if (tp == load64(&fs)) { return tp; }
+        tp = load64(tp + _DYNLIB_TLS_NEXT);
+    }
+    #endif
+    #endif
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+# What an R_X86_64_TLSDESC pair's first word calls, with rax = the pair's address: the variable's
+# offset from %fs, the pair's second word, in rax, every other register as it was.
+#naked
+fn _dynlib_tlsdesc(): i64 {
+    asm {
+        0x48; 0x8B; 0x40; 0x08;    # mov rax, [rax+8]
+        0xC3;                      # ret
+    }
+}
+#endif
+#endif
+
+# Apply relocation `rtype` of library `h`, for its symbol `rsym` (0: the library's own block) plus
+# `addend`, to the word at `slot`. A symbol the library does not define is looked up in the loaded
+# ones, first loaded first, as _dynlib_bind does.
+fn _dynlib_tls_reloc(h, rtype, rsym, addend, slot): i64 {
+    var owner = h;
+    var at = addend;
+    if (rsym != 0) {
+        var sym = _dynlib_dynsym(h) + rsym * SYM_SIZE;
+        if (load16(sym + 6) == 0) {
+            var name_off = load32(sym);
+            if (_dynlib_strsz(h) > 0 && name_off >= _dynlib_strsz(h)) { return 0; }
+            var name = _dynlib_dynstr(h) + name_off;
+            sym = 0;
+            owner = _dynlib_first;
+            while (owner != 0) {
+                sym = _dynlib_lookup(owner, name);
+                if (sym != 0) { break; }
+                owner = load64(owner + _DYNLIB_NEXT);
+            }
+            if (sym == 0) { return 0; }
+            store64(owner + _DYNLIB_BOUND, 1);
+        }
+        at = at + load64(sym + 8);
+    }
+    var off = load64(owner + _DYNLIB_TLS_OFF);
+    if (off == 0) { return 0; }
+    if (rtype == R_X86_64_DTPMOD64) { store64(slot, load64(owner + _DYNLIB_TLS_MODULE)); }
+    if (rtype == R_X86_64_DTPOFF64) { store64(slot, at); }
+    if (rtype == R_X86_64_TPOFF64)  { store64(slot, at - off); }
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_X86
+    if (rtype == R_X86_64_TLSDESC) {
+        store64(slot, &_dynlib_tlsdesc);
+        store64(slot + 8, at - off);
+    }
+    #endif
+    #endif
     return 0;
 }
 
@@ -477,16 +675,58 @@ fn _dynlib_find_path(name, buf, bufsz): i64 {
 # Relocation processing
 # ================================================================
 
+# 1 when the word at `at`, an address as the file of library `h` gives it (before the load bias), is in
+# the library's mapping. A library's addresses need not start at 0 (ld --image-base, a prelinked one), so
+# `at` itself says nothing against the mapping's size: compared with it, no relocation of such a library
+# was applied, and the open still answered a handle. CHANGELOG [6.8.1]
+fn _dynlib_word_in_span(h, at): i64 {
+    var p = _dynlib_bias(h) + at;
+    return p >= _dynlib_base(h) && p - _dynlib_base(h) <= _dynlib_size(h) - 8;
+}
+
+# Add the load bias to the word at `at` of library `h`.
+fn _dynlib_rebase(h, at): i64 {
+    var bias = _dynlib_bias(h);
+    if (_dynlib_word_in_span(h, at) == 1) { store64(bias + at, load64(bias + at) + bias); }
+    return 0;
+}
+
+# Process RELR relocations: the packed form of RELATIVE, which a library linked with
+# -z pack-relative-relocs has (glibc's own since 2.36, and most of Arch Linux). An even entry is the
+# address of one word to rebase; an odd one is a bitmap of the 63 words after the last entry's.
+# 6.8.1: the table was not read, so each address such a library keeps in its data — tables of
+# functions, tables of strings, its list of initialisers — stayed an offset from 0: libz's zError()
+# answered 0x131cb, and dynlib_init ran no initialiser. CHANGELOG [6.8.1]
+fn _dynlib_process_relr(h, relr, relr_size): i64 {
+    var at = 0;
+    var i = 0;
+    while (i + 8 <= relr_size) {
+        var e = load64(relr + i);
+        if ((e & 1) == 0) {
+            _dynlib_rebase(h, e);
+            at = e + 8;
+        } else {
+            var k = 0;
+            while (k < 63) {
+                if (((e >> (k + 1)) & 1) == 1) { _dynlib_rebase(h, at + k * 8); }
+                k = k + 1;
+            }
+            at = at + 504;
+        }
+        i = i + 8;
+    }
+    return 0;
+}
+
 # Process RELA relocations for a loaded library.
 # Phase 1: RELATIVE (no symbol lookup, just base adjustment)
-# Phase 2: GLOB_DAT, JUMP_SLOT, 64 (symbol lookup)
+# Phase 2: GLOB_DAT, JUMP_SLOT, 64 (symbol lookup), and the thread-local ones
 # Phase 3: IRELATIVE (calls resolver functions — must run last)
 fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
     if (rela_addr == 0 || rela_size == 0) { return 0; }
 
     var dynsym = load64(handle + 16);
     var dynstr = load64(handle + 24);
-    var span   = load64(handle + 8);
     var strsz  = load64(handle + 56);
 
     # Phase 1: RELATIVE
@@ -496,7 +736,7 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
         var rtype = load64(pos + 8) & 0xFFFFFFFF;
         if (rtype == R_X86_64_RELATIVE) {
             var r_offset = load64(pos);
-            if (r_offset < span) {
+            if (_dynlib_word_in_span(handle, r_offset) == 1) {
                 var r_addend = load64(pos + 16);
                 store64(bias + r_offset, bias + r_addend);
             }
@@ -504,11 +744,16 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
         pos += 24;
     }
 
-    # Phase 2: GLOB_DAT, JUMP_SLOT, 64
+    # Phase 2: GLOB_DAT, JUMP_SLOT, 64, and the thread-local ones
     pos = rela_addr;
     while (pos < end) {
         var r_info = load64(pos + 8);
         var rtype = r_info & 0xFFFFFFFF;
+        if ((rtype >= R_X86_64_DTPMOD64 && rtype <= R_X86_64_TPOFF64) || rtype == R_X86_64_TLSDESC) {
+            if (_dynlib_word_in_span(handle, load64(pos)) == 1) {
+                _dynlib_tls_reloc(handle, rtype, r_info >> 32, load64(pos + 16), bias + load64(pos));
+            }
+        }
         if (rtype == R_X86_64_GLOB_DAT || rtype == R_X86_64_JUMP_SLOT || rtype == R_X86_64_64) {
             var rsym = r_info >> 32;
             if (rsym > 0) {
@@ -520,10 +765,10 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
                     continue;
                 }
                 var sym_name = dynstr + st_name_off;
-                var addr = _dynlib_resolve_global(sym_name);
+                var addr = _dynlib_bind(handle, sym_name);
                 if (addr != 0) {
                     var r_offset = load64(pos);
-                    if (r_offset < span) {
+                    if (_dynlib_word_in_span(handle, r_offset) == 1) {
                         var target = bias + r_offset;
                         if (rtype == R_X86_64_64) {
                             store64(target, addr + load64(pos + 16));
@@ -561,7 +806,6 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
 fn _dynlib_apply_irelative(handle, bias, rela_addr, rela_size): i64 {
     if (rela_addr == 0 || rela_size == 0) { return 0; }
     if (_dynlib_ifunc_safe == 0) { return 0; }
-    var span = load64(handle + 8);
     var pos = rela_addr;
     var end = pos + rela_size;
     while (pos < end) {
@@ -569,7 +813,7 @@ fn _dynlib_apply_irelative(handle, bias, rela_addr, rela_size): i64 {
         var rtype = r_info & 0xFFFFFFFF;
         if (rtype == R_X86_64_IRELATIVE) {
             var r_offset = load64(pos);
-            if (r_offset < span) {
+            if (_dynlib_word_in_span(handle, r_offset) == 1) {
                 var r_addend = load64(pos + 16);
                 var resolver = bias + r_addend;
                 # Resolver must live inside the mapped library. A
@@ -602,6 +846,20 @@ fn _dynlib_fp_in_span(handle, fp): i64 {
     return 1;
 }
 
+# Call one of a library's initialisers as a dynamic linker does: with this process's argc, argv and
+# envp, which libc's own reads (`__init_misc` takes the program's name from argv[0]). It was called
+# with none, so libc read whatever the registers held. Where no landing kept the initial stack
+# (`_args_sp0`, lib/syscalls_linux_common.cyr) it is told of no arguments. CHANGELOG [6.8.1]
+fn _dynlib_call_init(fp): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    if (_args_sp0 != 0) {
+        var argc = load64(_args_sp0);
+        return fncall3(fp, argc, _args_sp0 + 8, _args_sp0 + 8 + (argc + 1) * 8);
+    }
+    #endif
+    return fncall3(fp, 0, &_dynlib_no_strings, &_dynlib_no_strings);
+}
+
 # Run DT_INIT (single init func) and DT_INIT_ARRAY (array of init funcs).
 # Must run AFTER _dynlib_process_rela for both RELA and JMPREL so that
 # any libc-internal pointers the init functions reach through are fixed.
@@ -615,7 +873,7 @@ fn _dynlib_fp_in_span(handle, fp): i64 {
 fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): i64 {
     if (init_vaddr != 0) {
         var ifp = bias + init_vaddr;
-        if (_dynlib_fp_in_span(handle, ifp) == 1) { fncall0(ifp); }
+        if (_dynlib_fp_in_span(handle, ifp) == 1) { _dynlib_call_init(ifp); }
     }
     if (init_array_vaddr != 0 && init_array_sz > 0) {
         var n_inits = init_array_sz / 8;
@@ -623,10 +881,27 @@ fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): 
         while (ii < n_inits) {
             var fp = load64(bias + init_array_vaddr + ii * 8);
             if (fp != 0 && _dynlib_fp_in_span(handle, fp) == 1) {
-                fncall0(fp);
+                _dynlib_call_init(fp);
             }
             ii = ii + 1;
         }
+    }
+    return 0;
+}
+
+# Load the libraries a dynamic section names (DT_NEEDED), in its order. Nothing closes these opens: a
+# dependency stays loaded. All of them: only the first 8 were loaded, and the imports the others
+# define stayed 0 with the open answering a handle. CHANGELOG [6.8.1]
+fn _dynlib_open_needed(sect, sect_size, dynstr, strsz): i64 {
+    var pos = sect;
+    while (pos < sect + sect_size && load64(pos) != DT_NULL) {
+        var name_off = load64(pos + 8);
+        # A name outside the string table is skipped
+        if (load64(pos) == DT_NEEDED && (strsz == 0 || name_off < strsz)) {
+            # Skip ld-linux (already loaded by kernel)
+            if (memeq(dynstr + name_off, "ld-linux", 8) == 0) { dynlib_open(dynstr + name_off); }
+        }
+        pos = pos + DYN_SIZE;
     }
     return 0;
 }
@@ -636,8 +911,10 @@ fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): 
 # ================================================================
 
 # Open a shared library (.so file) with full dynamic linking.
-# Loads dependencies recursively, processes relocations, runs init.
-# Returns handle pointer or 0 on failure.
+# Loads dependencies recursively, processes relocations. (Its initialisers are dynlib_init's.)
+# Returns handle pointer or 0 on failure. The handle stays good across alloc_reset() and the end of
+# an alloc_push scope. A library that is already loaded is not loaded again: the same handle, one
+# more open for dynlib_close to match.
 fn dynlib_open(path): i64 {
     # v6.2.43: agnos is static-only — no dynamic linking, no ELF .so loader. The
     # raw Linux syscalls below (mmap/open/read/…) mis-dispatch on agnos, so fail
@@ -662,7 +939,10 @@ fn dynlib_open(path): i64 {
     #else
     # Check if already loaded
     var existing = _dynlib_find_loaded(path);
-    if (existing != 0) { return existing; }
+    if (existing != 0) {
+        store64(existing + _DYNLIB_OPENS, load64(existing + _DYNLIB_OPENS) + 1);
+        return existing;
+    }
 
     # Open the file
     var fd = syscall(2, path, 0, 0);  # open(path, O_RDONLY, 0)
@@ -727,10 +1007,15 @@ fn dynlib_open(path): i64 {
         return 0;
     }
 
-    var lo_vaddr = 0xFFFFFFFFFFFFFFFF;
+    # The highest i64, since `<` is signed: 0xFFFFFFFFFFFFFFFF is -1, below every address, so each
+    # library was mapped one page past the start of its reservation, and an object with nothing to
+    # load passed the test below and crashed. CHANGELOG [6.8.1]
+    var lo_vaddr = 0x7FFFFFFFFFFFFFFF;
     var hi_vaddr = 0;
     var dyn_offset = 0;
     var dyn_size = 0;
+    var tls_ph[PHDR_SIZE];             # a copy of the PT_TLS header; its p_type stays 0 with none
+    memset(&tls_ph, 0, PHDR_SIZE);
 
     for (var i = 0; i < phnum; i = i + 1) {
         var ph = hdr + phoff + i * phentsz;
@@ -745,6 +1030,7 @@ fn dynlib_open(path): i64 {
             dyn_offset = _phdr_vaddr(ph);
             dyn_size = _phdr_filesz(ph);
         }
+        elif (ptype == PT_TLS) { memcpy(&tls_ph, ph, PHDR_SIZE); }
     }
 
     if (dyn_offset == 0 || lo_vaddr >= hi_vaddr) {
@@ -814,8 +1100,9 @@ fn dynlib_open(path): i64 {
     syscall(3, fd);
 
     # Parse dynamic section from the properly loaded segments
-    var dinfo = _parse_dynamic(bias, dyn_offset, dyn_size);
-    if (dinfo == 0) { cyr_munmap(base, span); return 0; }
+    var dinfo_b[_DYNLIB_DINFO];
+    var dinfo = &dinfo_b;
+    _parse_dynamic(dinfo, bias, dyn_offset, dyn_size);
     var symtab_vaddr  = load64(dinfo);
     var strtab_vaddr  = load64(dinfo + 8);
     var gnuhash_vaddr = load64(dinfo + 24);
@@ -832,9 +1119,12 @@ fn dynlib_open(path): i64 {
     if (gnuhash_vaddr != 0) { gnuhash = bias + gnuhash_vaddr; }
     var nsyms = _estimate_nsyms(symtab_vaddr, strtab_vaddr);
 
-    # Allocate handle
-    var h = alloc(120);
+    # The handle: a mapping of its own, the list keeps it (see _dynlib_map)
+    var plen = strlen(path);
+    var h = _dynlib_map(_DYNLIB_PATH + plen + 1);
     if (h == 0) { cyr_munmap(base, span); return 0; }
+    memcpy(h + _DYNLIB_PATH, path, plen);      # its NUL is the mapping's
+    store64(h + _DYNLIB_OPENS, 1);
     store64(h, base);
     store64(h + 8, span);
     store64(h + 16, dynsym);
@@ -859,28 +1149,23 @@ fn dynlib_open(path): i64 {
     store64(h + 104, _jmprel);
     store64(h + 112, _jr_s);
 
-    # Register before loading deps (prevents circular loading)
-    _dynlib_register(path, h);
-
-    # Load dependencies (DT_NEEDED)
-    var needed_count = load64(dinfo + 152);
-    var ni = 0;
-    while (ni < needed_count) {
-        var name_off = load64(dinfo + 88 + ni * 8);
-        # Validate name offset is within string table
-        if (strtab_size > 0 && name_off >= strtab_size) {
-            ni += 1;
-            continue;
-        }
-        var dep_name = dynstr + name_off;
-        # Skip ld-linux (already loaded by kernel)
-        if (memeq(dep_name, "ld-linux", 8) == 0) {
-            dynlib_open(dep_name);
-        }
-        ni += 1;
+    # Its thread-local variables' place, before it is in the list the place is searched by
+    if (_phdr_type(&tls_ph) == PT_TLS) {
+        store64(h + _DYNLIB_TLS_SIZE, _phdr_memsz(&tls_ph));
+        store64(h + _DYNLIB_TLS_IMAGE, bias + _phdr_vaddr(&tls_ph));
+        store64(h + _DYNLIB_TLS_IMAGE_SIZE, _phdr_filesz(&tls_ph));
+        _dynlib_tls_place(h, _phdr_vaddr(&tls_ph), _phdr_align(&tls_ph));
     }
 
-    # Process relocations (RELA + JMPREL)
+    # Register before loading deps (prevents circular loading)
+    _dynlib_register(h);
+
+    _dynlib_open_needed(bias + dyn_offset, dyn_size, dynstr, strtab_size);
+
+    # Process relocations (RELR + RELA + JMPREL)
+    if (load64(dinfo + 88) != 0) {
+        _dynlib_process_relr(h, bias + load64(dinfo + 88), load64(dinfo + 96));
+    }
     var rela_vaddr = load64(dinfo + 32);
     var rela_size  = load64(dinfo + 40);
     if (rela_vaddr != 0 && rela_size != 0) {
@@ -891,6 +1176,7 @@ fn dynlib_open(path): i64 {
     if (jmprel_vaddr != 0 && jmprel_size != 0) {
         _dynlib_process_rela(h, bias, bias + jmprel_vaddr, jmprel_size);
     }
+    _dynlib_tls_fill_all(h);           # after the relocations: the image may hold addresses
 
     # Run DT_INIT + DT_INIT_ARRAY only when the caller opted in. These
     # initialise locale, malloc state, NSS module tables, stdio buffers,
@@ -910,16 +1196,22 @@ fn dynlib_open(path): i64 {
 # `__libc_start_main`; a statically-linked Cyrius binary has to do
 # it by hand.
 #
-# Layout: 4KB zero-filled buffer with two NPTL-compatible anchors —
+# Layout: a private mapping (above _dynlib_tls_first) whose zero-filled 4KB control block has three
+# NPTL-compatible anchors —
 #   offset  0: tcb->self  (pointer to the block itself)
+#   offset  8: dtv        (the libraries' thread-local ranges, for __tls_get_addr)
 #   offset 16: self       (NPTL requires this for __pthread_self())
+# and below it each loaded library's thread-local variables; a library loaded later adds its own.
 # Then `arch_prctl(ARCH_SET_FS, tls)` installs the base. After this
 # call, `mov %fs:0, rax` reads the self-pointer and most libc
 # internals that touch `%fs:N` for small `N` see zeroed slots
 # instead of segfaulting.
 #
+# Each call maps a block of its own: %fs belongs to the calling thread, and a block another thread
+# still runs on cannot be reused. It outlives alloc_reset(). CHANGELOG [6.8.1]
+#
 # Returns the TLS block pointer (caller can keep it for debugging)
-# or 0 if the syscall failed.
+# or 0 if the mapping or the syscall was refused.
 fn dynlib_bootstrap_tls(): i64 {
     # v6.2.43: agnos static-only — no glibc TLS bootstrap (raw syscalls
     # mis-dispatch). Fail closed. (agnos-portability-sweep-residuals, part 2.)
@@ -948,11 +1240,11 @@ fn dynlib_bootstrap_tls(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #else
-    var tls = alloc(4096);
-    if (tls == 0) { return 0; }
-    var i = 0;
-    while (i < 4096) { store8(tls + i, 0); i = i + 1; }
+    var block = _dynlib_map(_DYNLIB_TLS_BLOCK);
+    if (block == 0) { return 0; }
+    var tls = block + _DYNLIB_TLS_ROOM;
     store64(tls, tls);            # tcb->self
+    store64(tls + 8, tls + _DYNLIB_TLS_DTV);
     store64(tls + 16, tls);       # NPTL self-pointer
     # arch_prctl(ARCH_SET_FS=0x1002, tls) — x86_64 syscall 158, and x86-only: the aarch64
     # arm declined above, and this guard keeps the raw number out of arch-neutral code (the
@@ -963,7 +1255,18 @@ fn dynlib_bootstrap_tls(): i64 {
     #ifndef CYRIUS_TARGET_MACOS
     #ifdef CYRIUS_ARCH_X86
     var rc = syscall(158, 0x1002, tls);
-    if (rc != 0) { return 0; }
+    if (rc != 0) { cyr_munmap(block, _DYNLIB_TLS_BLOCK); return 0; }
+    var h = _dynlib_first;
+    while (h != 0) {
+        _dynlib_tls_fill(tls, h);
+        h = load64(h + _DYNLIB_NEXT);
+    }
+    var first = _dynlib_tls_first;
+    store64(tls + _DYNLIB_TLS_NEXT, first);
+    while (atomic_cas(&_dynlib_tls_first, first, tls) == 0) {
+        first = _dynlib_tls_first;
+        store64(tls + _DYNLIB_TLS_NEXT, first);
+    }
     return tls;
     #endif
     #endif
@@ -1096,7 +1399,7 @@ fn dynlib_bootstrap_locale(hc): i64 {
 #   0  — both symbols located and initialised
 #   1  — hc is null
 #   2  — neither `__environ` nor `environ` symbol exported
-#   3  — alloc failed
+# (3 was "alloc failed"; nothing is allocated since 6.8.1.)
 #
 # Usage (after the other bootstraps):
 #   dynlib_bootstrap_cpu_features();
@@ -1118,12 +1421,8 @@ fn dynlib_bootstrap_environ(hc): i64 {
     if (fp_env == 0) {
         if (fp_env2 == 0) { return 2; }
     }
-    var empty = alloc(16);
-    if (empty == 0) { return 3; }
-    store64(empty, 0);       # env[0] = NULL (terminator)
-    store64(empty + 8, 0);   # slack — libc sometimes reads one past
-    if (fp_env  != 0) { store64(fp_env,  empty); }
-    if (fp_env2 != 0) { store64(fp_env2, empty); }
+    if (fp_env  != 0) { store64(fp_env,  &_dynlib_no_strings); }
+    if (fp_env2 != 0) { store64(fp_env2, &_dynlib_no_strings); }
     return 0;
 }
 
@@ -1225,31 +1524,66 @@ fn dynlib_init(handle): i64 {
     return 0;
 }
 
-# Look up a symbol by name in a loaded library
-# Returns the symbol's absolute address (function pointer) or 0
-fn dynlib_sym(handle, name): i64 {
-    if (handle == 0) { return 0; }
-
+# The .dynsym entry of the symbol `name` that library `handle` defines, or 0.
+fn _dynlib_lookup(handle, name): i64 {
     var dynsym  = _dynlib_dynsym(handle);
     var dynstr  = _dynlib_dynstr(handle);
     var nsyms   = _dynlib_nsyms(handle);
-    var bias    = _dynlib_bias(handle);
     var gnuhash = _dynlib_gnuhash(handle);
     var strsz   = _dynlib_strsz(handle);
 
     # Use GNU hash if available (fast O(1) average), else linear scan
     if (gnuhash != 0) {
-        return _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, bias, name);
+        return _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, name);
     }
-    return _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, bias, name);
+    return _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, name);
 }
 
-# Close a loaded library (unmap)
-fn dynlib_close(handle): i64 {
+# Look up a symbol by name in a loaded library
+# Returns the symbol's absolute address (function pointer) or 0
+#
+# An STT_GNU_IFUNC symbol's address is a resolver's: it is called for the concrete implementation once
+# `_dynlib_ifunc_safe` is set (the cpu_features bootstrap has run), and is the answer itself before
+# that. A thread-local variable's address is the calling thread's copy, 0 when the thread has no block
+# from dynlib_bootstrap_tls. (It was the variable's offset added to the library's address: some other
+# byte of the library.) CHANGELOG [6.8.1]
+fn dynlib_sym(handle, name): i64 {
     if (handle == 0) { return 0; }
-    var base = _dynlib_base(handle);
-    var size = _dynlib_size(handle);
-    cyr_munmap(base, size);
+    var sym = _dynlib_lookup(handle, name);
+    if (sym == 0) { return 0; }
+    var kind = load8(sym + 4) & 0xF;
+    if (kind == STT_TLS) {
+        var tp = _dynlib_tls_own();
+        var off = load64(handle + _DYNLIB_TLS_OFF);
+        if (tp == 0 || off == 0) { return 0; }
+        return tp - off + load64(sym + 8);
+    }
+    var addr = _dynlib_bias(handle) + load64(sym + 8);
+    if (kind == STT_GNU_IFUNC && _dynlib_ifunc_safe == 1) { addr = fncall0(addr); }
+    return addr;
+}
+
+# Close a loaded library: undo one dynlib_open. Always 0; a handle that is no loaded library's (closed
+# for good already) changes nothing.
+#
+# The library is unmapped by the close that matches its first open; its handle and every address
+# dynlib_sym gave for it are dead from then on, and opening it again loads it afresh. Until then a
+# second handle to it (dynlib_open answers the same one) keeps working. A library another loaded one
+# uses stays for the life of the process, however often it is closed: one that was loaded as a
+# dependency, and one that another's relocations point into. It is found again by the next
+# dynlib_open. The dependencies of a closed library stay loaded too.
+#
+# It used to unmap at once and leave the library listed: open, close and open again answered the dead
+# handle (dynlib_sym crashed), as did the next library's search for its imports. CHANGELOG [6.8.1]
+fn dynlib_close(handle): i64 {
+    if (_dynlib_is_loaded(handle) == 0) { return 0; }
+    var opens = load64(handle + _DYNLIB_OPENS);
+    if (opens > 0) { opens = opens - 1; }
+    store64(handle + _DYNLIB_OPENS, opens);
+    if (opens > 0 || load64(handle + _DYNLIB_BOUND) == 1) { return 0; }
+    _dynlib_unregister(handle);
+    cyr_munmap(_dynlib_base(handle), _dynlib_size(handle));
+    cyr_munmap(handle, _DYNLIB_PATH + strlen(handle + _DYNLIB_PATH) + 1);
     return 0;
 }
 

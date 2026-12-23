@@ -2329,6 +2329,12 @@ _chk_gate "$ROOT/tests/gates/platform/io_eintr_retried.sh"
 # as an address on Windows / macOS). Static; target_peers_return_i64.tcyr runs it on the hosts.
 _chk_gate "$ROOT/tests/gates/platform/target_peer_return_types_agree.sh"
 
+# 6.8.1 (issues/archived/2026-12-22-windows-peer-lacks-sys-recvmsg.md) — every public fn that
+# lib/syscalls.cyr gives one target it gives all seven, or a row of the gate says why not, with one
+# parameter count (agnos aside); every shared call builds for Linux, macOS and Windows, no warning.
+# Until 6.8.1 the standalone Windows peer lacked 47 sys_* that Linux and macOS have (sys_recvmsg, sys_fstat).
+_chk_gate "$ROOT/tests/gates/platform/peer_wrapper_census.sh"
+
 # 6.6.7 — a REFUSED MAPPING is 0 from fl_alloc (never a store through -ENOMEM), and PE
 # alloc_init aborts loudly on a refused VirtualAlloc like its Linux/macOS peers. Axis 2 is the
 # arena refill under `ulimit -v`, which the crossos .tcyr cannot reach portably.

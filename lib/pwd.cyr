@@ -31,8 +31,8 @@
 #    -1  — /etc/passwd not readable (always on Windows: no database there, 6.7.20)
 #    -2  — strbuf too small for this record
 #
-# Module-internal: we buffer /etc/passwd into a scratch heap
-# region so repeated calls in a loop don't re-read the file. Most
+# Module-internal: we buffer /etc/passwd into a block of the module's
+# own so repeated calls in a loop don't re-read the file. Most
 # consumers (shakti, sysadmin tools) call once; the cache is a
 # nice-to-have, not a correctness requirement.
 
@@ -46,10 +46,15 @@ include "lib/io.cyr"      # file_read_all (6.6.9 — it was called, never includ
 # wouldn't be using `files` NSS anyway.
 var PWD_BUF_MAX = 0x20000;
 
-# Cached buffer (lazy alloc on first call). _pwd_buf_len is the
+# Cached buffer (made on the first call). _pwd_buf_len is the
 # bytes-read count; 0 means "not loaded yet or read failed".
+# ⛔ 6.8.1 — `_io_keep`, never alloc(): the buffer is kept for the life of the process, so after
+# alloc_reset(), or the reset of the scope the first lookup ran in, every lookup parsed the program's
+# own data as /etc/passwd (a line of it could be root's), and the next read of the file was written
+# over that data. The same in lib/grp.cyr and lib/shadow.cyr. CHANGELOG [6.8.1]
 var _pwd_buf = 0;
 var _pwd_buf_len = 0;
+var _pwd_resets = 0;       # `_io_keep_resets` when the buffer was last known good
 
 # Force a re-read of /etc/passwd on the next call. Caller can
 # invoke this after they know the file changed (useshell edits
@@ -67,11 +72,14 @@ fn pwd_invalidate_cache(): i64 {
 # on cass: pwd_getpwnam("root") answered the plant's home). A PE build has no database: 0 here, -1 from
 # every lookup — what a missing /etc/passwd answers on Linux. Accounts there are SIDs. CHANGELOG [6.7.20]
 fn _pwd_load(): i64 {
+    # cx and agnos: a reset took the block back. CHANGELOG [6.8.1]
+    var resets = _io_keep_resets();
+    if (_pwd_resets != resets) { _pwd_buf = 0; _pwd_buf_len = 0; _pwd_resets = resets; }
     if (_pwd_buf_len > 0) { return _pwd_buf; }
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #else
-    if (_pwd_buf == 0) { _pwd_buf = alloc(PWD_BUF_MAX); }
+    if (_pwd_buf == 0) { _pwd_buf = _io_keep(PWD_BUF_MAX); }
     if (_pwd_buf == 0) { return 0; }
     var n = file_read_all("/etc/passwd", _pwd_buf, PWD_BUF_MAX);
     if (n <= 0) { return 0; }

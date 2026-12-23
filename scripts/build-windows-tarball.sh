@@ -72,8 +72,8 @@ cat cbt/cyrius.cyr   | "$WORK/cc_win" > "$WORK/$STAGE/bin/cyrius.exe"
 # whose source went missing shipped nothing, silently. Every cyrius.cyml [release] bins entry is now
 # read from the manifest and built, and arch-checked, by scripts/release-bins.sh; an entry with no
 # source fails the step by name. cyrius-lsp is the one entry that helper names and does not build here
-# (cycc_win refuses it: sys_fstat and sys_readlink have no PE wrapper, and it forks a compiler child
-# through pipes). tests/gates/toolchain/cli_args_never_dropped.sh axis 15 holds this builder to the
+# (cycc_win refuses it: sys_readlink has no PE wrapper, and it forks a compiler child through
+# pipes). tests/gates/toolchain/cli_args_never_dropped.sh axis 15 holds this builder to the
 # manifest. CHANGELOG [6.7.16]
 sh scripts/release-bins.sh windows "$WORK/$STAGE/bin" "$WORK/cc_win"
 # cycc_cx source is src/main_cx.cyr (a fork), not programs/ — own line.

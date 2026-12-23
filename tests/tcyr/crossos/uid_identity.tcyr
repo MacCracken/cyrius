@@ -23,25 +23,30 @@ include "lib/syscalls.cyr"
 include "lib/sys.cyr"
 
 fn main(): i64 {
-    # ⚠ WINDOWS: the PE peer (lib/syscalls_windows.cyr) defines NO credential syscalls at
-    # all — there is no getuid/geteuid on Win32, identity comes from OpenProcessToken. Without
-    # this guard the file does not COMPILE for PE and the release gate's cass leg goes RED,
-    # which is exactly what happened on the first run of this test. Say the skip out loud
-    # rather than reporting a silent pass.
+    # ⚠ WINDOWS: there is no getuid/geteuid on Win32 — identity comes from OpenProcessToken — so
+    # the four wrappers decline with -38 there (since 6.8.1; until then they were undefined and this
+    # file did not compile for PE without its guard). What matters is that none answers 0: that is
+    # root. CHANGELOG [6.8.1]
     var _armed = 0;
-#ifdef CYRIUS_TARGET_WIN
-    println("SKIP: windows peer defines no getuid/geteuid (identity is OpenProcessToken)");
+    #ifdef CYRIUS_TARGET_WIN
+    alloc_init();
+    test_group("Windows: no user or group id, and no answer that reads as root");
+    assert_eq(sys_getuid(), 0 - 38, "sys_getuid declines (-38)");
+    assert_eq(sys_geteuid(), 0 - 38, "sys_geteuid declines (-38)");
+    assert_eq(sys_getgid(), 0 - 38, "sys_getgid declines (-38)");
+    assert_eq(sys_getegid(), 0 - 38, "sys_getegid declines (-38)");
+    assert_eq(is_root(), 0, "is_root() is 0");
     _armed = 1;
-#endif
-#ifdef CYRIUS_TARGET_AGNOS
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
     # 6.6.10: the corpus cross-compile ratchet (tests/gates/toolchain/tcyr_corpus_cross_compiles.sh).
     # agnos has no file ownership (its stat carries no st_uid) and every process is uid/gid 0, so
     # neither half of this test has anything to compare. CHANGELOG [6.6.10]
     println("SKIP (agnos): no file ownership, every process is uid 0 / gid 0");
     _armed = 1;
-#endif
-#ifndef CYRIUS_TARGET_WIN
-#ifndef CYRIUS_TARGET_AGNOS
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
     alloc_init();
 
     test_group("credential wrappers return a self-consistent identity");
@@ -75,7 +80,7 @@ fn main(): i64 {
     # aarch64 peer's stat64, 28 on x86-Linux — so this also exercises that sys_fstat
     # itself is routed to the variant matching the peer's layout. On macOS-arm64 it was
     # not: SYS_FSTAT=80 was unrouted until this release.)
-#ifdef CYRIUS_TARGET_CX
+    #ifdef CYRIUS_TARGET_CX
     # 6.7.12 (D13): cxvm does not translate fstat's buffer, so sys_fstat refuses with -ENOSYS on cx
     # — and no probe file is made (it was, and an -EFAULT unlink left it in the cwd). unlink's path
     # is translated since 6.7.15, so sys_unlink reaches the host: -ENOENT for a name never made
@@ -84,8 +89,8 @@ fn main(): i64 {
     var cst[160];
     assert_eq(sys_fstat(1, &cst), 0 - 38, "cx: sys_fstat refuses with -ENOSYS");
     assert_eq(sys_unlink("_uid_identity_cx_never_made"), 0 - 2, "cx: sys_unlink reaches the host (-ENOENT)");
-#endif
-#ifndef CYRIUS_TARGET_CX
+    #endif
+    #ifndef CYRIUS_TARGET_CX
     # v6.6.6: PID-suffixed (test_scratch) — the name was fixed and the check driver's cwd is
     # the REPO ROOT, so concurrent runs raced over it. CHANGELOG [6.6.6]
     var probe = test_scratch("_uid_identity_probe.bin");
@@ -99,7 +104,7 @@ fn main(): i64 {
     assert_eq(owner, euid, "the file we just created is owned by sys_geteuid()");
     sys_close(fd);
     sys_unlink(probe);
-#endif
+    #endif
 
     test_group("is_root() is derived from the euid, not hardcoded");
     # lib/sys.cyr's macOS arm was `return 0` — correct-looking on an unprivileged box and
@@ -110,8 +115,8 @@ fn main(): i64 {
     assert_eq(is_root(), expect_root, "is_root() matches (sys_geteuid() == 0)");
 
     _armed = 1;
-#endif
-#endif
+    #endif
+    #endif
 
     # ⚠ ANTI-VACUOUS GUARD. Every assertion above sits inside a #ifdef, so on a target none
     # of them match this compiles to an empty main and exits 0 — a PASS for a test that

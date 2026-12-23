@@ -41,9 +41,10 @@
 # and that claim was half wrong and cost a release of coverage:
 #   * pi (aarch64 LINUX) runs it — epoll exists there. **23/23 on real hardware.** It was
 #     never run only because nobody built it for aarch64 and pushed it. Pure omission.
-#   * cass (Windows/PE) cannot COMPILE it: the Windows peer has no `sys_pipe` (Windows makes
-#     pipes via CreatePipe/0xF004), and async_win.cyr's readiness parks (AFD poll, 6.7.21) take
+#   * cass (Windows/PE) skips it by name: `sys_pipe` declines there (Windows makes pipes via
+#     CreatePipe/0xF004), and async_win.cyr's readiness parks (AFD poll, 6.7.21) take
 #     SOCKETS only — two waiters on one socket there are async_wait_fd_deadline.tcyr's D9.
+#   * cx skips it by name too: cxvm serves epoll and no pipe (-38), and every axis waits on a pipe.
 #   * ecb / ach (macOS) RUN it as of v6.5.27, on a real kqueue reactor
 #     (`lib/async_macos.cyr` + `sys_kqueue`/`sys_kevent`, private-alias band 1362/1363 →
 #     BSD 362/363). Before that macOS had NO reactor: it fell into the epoll body on a
@@ -172,7 +173,13 @@ fn main(): i64 {
     var wfds[16];
     assert_eq(sys_pipe(&wfds), 0 - 38, "premise: PE has no anonymous pipe (sys_pipe declines with -ENOSYS), so there is no readiness fd to wait on");
     #endif
+    #ifdef CYRIUS_TARGET_CX
+    println("    SKIP: cxvm has no sys_pipe, and every axis waits on a pipe");
+    var cfds[16];
+    assert_eq(sys_pipe(&cfds), 0 - 38, "premise: cxvm has no pipe (-ENOSYS), so there is no readiness fd to wait on");
+    #endif
     #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_CX
 
     # --- axis 1: TWO waiters on the SAME fd both wake ---
     # The core of the fix. Pre-fix: one is silently dropped.
@@ -241,6 +248,7 @@ fn main(): i64 {
     sys_close(load32(&_fds_a)); sys_close(load32(&_fds_a + 4));
     sys_close(load32(&_fds_b)); sys_close(load32(&_fds_b + 4));
 
+    #endif
     #endif
 
     var r = assert_summary();

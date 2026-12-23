@@ -117,10 +117,9 @@ assert_eq(sm_null, DynlibNotFound, "payload = DynlibNotFound");
 
 # ---- pwd ----
 # 6.6.10: the pwd / grp / shadow / pam groups read the POSIX account databases (/etc/passwd,
-# /etc/group, /etc/shadow, unix_chkpwd) and need sys_getuid, which the PE peer does not define —
-# so the file did not COMPILE for PE (the corpus cross-compile ratchet,
-# tests/gates/toolchain/tcyr_corpus_cross_compiles.sh). On PE they are compiled out with a named
-# SKIP; the Result groups above run everywhere. CHANGELOG [6.6.10]
+# /etc/group, /etc/shadow, unix_chkpwd) and need a real sys_getuid, which Windows has not (it
+# declines there since 6.8.1; undefined until then, so the file did not COMPILE for PE). On PE they
+# are compiled out with a named SKIP; the Result groups above run everywhere. CHANGELOG [6.6.10]
 #ifdef CYRIUS_TARGET_WIN
 var _skw = "  SKIP: pwd/grp/shadow/pam read POSIX account databases — not on Windows\n";
 sys_write(1, _skw, strlen(_skw));

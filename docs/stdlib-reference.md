@@ -736,6 +736,18 @@ Process management with Result returns.
   input, nor writes stderr that is kept, nor exits, is ended with its tree: `st[0]` = -2. agnos has no deadline, and
   needs kernel 1.57.9.
 
+**Ending a command with everything it started (6.8.1).** A time limit (`proc_set_timeout_ms`) and
+`proc_kill_tree(pid, stbuf)` first list the processes below the child (Linux, from `/proc`). Each kill keeps its list in a
+mapping of its own, so it takes nothing from the heap, `alloc_reset()` and the end of an `alloc_push` scope between two
+kills are safe, and so are two threads whose limits run out together. Through 6.8.0 one heap block served every kill.
+What the command and the processes below it start after the SIGTERM is listed before the SIGKILL and ended with them. A
+process whose parent has exited is on no such list. Under a time limit the command leads a process group of its own, and
+whoever is still in it gets the SIGKILL, so a process the command left behind, before the SIGTERM or in its trap, is ended
+as well (on Linux without a SIGTERM of its own). There two kinds stay out of reach once their parent has exited: a
+process that called `setsid()` itself, and one left by a command that leads no group — the children of
+`async_run_process` and of `lib/regression.cyr`'s verbs, and a `pid` you forked without `setsid()`. A `pid` of 1 or
+below, or past 0x7FFFFFFF, is no child: `proc_kill_tree` returns -1 and signals nothing.
+
 **`path_which` — a bare name looked up on `$PATH` (6.7.20).** `execve(2)` does no PATH lookup, so a program that runs
 a tool by name without a shell asks `path_which` for its path first. Its rules, on every target:
 - **Only absolute entries are searched.** An empty entry, `.` and any relative entry are skipped — what they name is
@@ -877,11 +889,17 @@ so a PE build that links the file warns at nothing (6.7.20).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate |
+| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open |
 | `dynlib_open_r` | `dynlib_open_r(path) → Result<handle, DynlibError>` | Result variant (v5.8.31) — distinguishes `DynlibNotFound` (open failed) from `DynlibBadElf` (open ok, parse failed) |
 | `dynlib_sym` | `dynlib_sym(handle, name) → addr/0` | Symbol lookup (GNU hash if available, else linear scan) |
 | `dynlib_sym_r` | `dynlib_sym_r(handle, name) → Result<addr, DynlibError>` | Result variant; null handle → `Err(DynlibNotFound)`, missing symbol → `Err(DynlibSymMissing)` |
-| `dynlib_close` | `dynlib_close(handle) → 0` | Unmap |
+| `dynlib_close` | `dynlib_close(handle) → 0` | Undo one open; the last one unmaps the library, unless another loaded library uses it (6.8.1: the first close unmapped it, and opening it again gave the dead handle) |
+
+Nothing the loader keeps is in `alloc()` memory: a handle, the block `dynlib_bootstrap_tls` puts behind `%fs` (one a call) and
+the empty environment `dynlib_bootstrap_environ` gives libc outlive `alloc_reset()` and an `alloc_push` scope (6.8.1). A
+library's thread-local variables (libc's `errno` among them) live in that block, whichever came first, and `dynlib_sym` answers
+the calling thread's copy of one, or 0 in a thread without a block (6.8.1: they were all one word, the block's own address).
+The list of loaded libraries has no lock: open and close from one thread at a time.
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 
@@ -979,9 +997,11 @@ Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sy
 
 Links by directory fd, the working directory, and chmod with flags (6.7.22): `sys_symlinkat(target, dirfd, linkpath) → 0/-errno` and `sys_readlinkat(dirfd, path, buf, bufsize) → bytes/-errno` (no NUL; a longer text is cut at `bufsize`) resolve their name under `dirfd`, which `sys_symlink` / `sys_readlink` cannot. `sys_getcwd(buf, size) → length with the NUL/-errno` answers -34 (ERANGE) when the path does not fit. `sys_fchmodat2(dirfd, path, mode, flags) → 0/-errno` is Linux 6.6's chmod that reads `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`; an older kernel answers -38. macOS has all but `sys_fchmodat2` (-78); Windows and cx decline the four with -38, as agnos does the three by-fd ones.
 
-Monotonic clock (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target — `CLOCK_MONOTONIC` on Linux and cx, Darwin's `CLOCK_MONOTONIC_RAW` (arm64) or mach time (x86) on macOS, `QueryPerformanceCounter` on Windows, `uptime_us` (#95) with `uptime_ms` (#40) behind it on agnos. Only a difference of two reads means anything. It is `chrono`'s `clock_now_ns`, in the leaf every program already includes: a library that needs one deadline need not carry `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22). On cx the CPU-time clocks (2, 3) are cxvm's own CPU time, the interpreter's included, where its host has one (Linux, arm64 macOS) and -22 elsewhere.
+Monotonic clock (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target — `CLOCK_MONOTONIC` on Linux and cx, Darwin's `CLOCK_MONOTONIC_RAW` (arm64) or mach time (x86) on macOS, `QueryPerformanceCounter` on Windows, `uptime_us` (#95) with `uptime_ms` (#40) behind it on agnos. Only a difference of two reads means anything. It is `chrono`'s `clock_now_ns`, in the leaf every program already includes: a library that needs one deadline need not carry `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx; Windows since 6.8.1) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS and Windows ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22). On cx the CPU-time clocks (2, 3) are cxvm's own CPU time, the interpreter's included, where its host has one (Linux, arm64 macOS) and -22 elsewhere.
 
 Helper functions: `sigset_new`, `sigset_add`, `sigset_has`, `epoll_event_new`, `epoll_event_set` (6.7.14), `timerspec_new`, `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED`, `WTERMSIG`, `is_err`, `err_code`.
+
+On Windows (6.8.1): every `sys_*` wrapper Linux and macOS have is defined there, except `sys_readlink`. One Windows has no call for answers -38 (`-ENOSYS`) and writes nothing: the credentials, `sys_stat` / `sys_fstat` / `sys_lstat`, `sys_recvmsg`, `sys_accept4`, the `*at` family with `AT_FDCWD` too, epoll, inotify, timerfd, signalfd, `sys_sigprocmask`, `sys_pause` (at once, so test it in a loop), prctl, seccomp and landlock. Of the helper functions above only the `W*` ones are defined there.
 
 epoll_event readers (6.7.12): `epoll_event_events(ev)` and `epoll_event_data(ev)` read one element of a `sys_epoll_wait` array (or an `epoll_event_new` result) in the peer's layout, and `const EPOLL_EVENT_SIZE` is the array stride — 12 on x86_64 Linux and x86-macOS (packed, data @4), 16 on aarch64 (unpacked, data @8). Step through the array by `EPOLL_EVENT_SIZE` instead of hand-gating `+4` / `+8` per arch.
 

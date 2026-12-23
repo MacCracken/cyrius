@@ -1,0 +1,897 @@
+# dynlib_survives_alloc_reset.tcyr — 6.8.1
+#
+# lib/dynlib.cyr kept its library handles, the block behind %fs and libc's empty environ in alloc()
+# memory, while its list of loaded libraries, the thread register and libc went on pointing at them.
+# After alloc_reset(), or the reset of the alloc_push scope the call ran in, dynlib_open answered a
+# handle that found nothing, or another library's; the next library's imports were looked up through
+# the dead ones; and libc wrote errno into the program's data. dynlib_close had a fault of its own: it
+# left the closed library listed, so the next dynlib_open answered a dead handle, with no reset at all
+# (issues/2026-12-22-dynlib-handles-do-not-survive-alloc-reset.md).
+#
+# THE ROWS (x86_64 Linux, the one target the loader serves; every other one asserts its refusals).
+# Each group runs in a child of its own, so a crash is that group's red rows and the loader starts
+# empty every time. The libraries are ELF objects of 4,096 bytes this file writes: one word and one
+# slot exported, one import. Only S uses the system's.
+#   R1  the filed repro: a library, alloc_reset(), 1 MB of the program's, the same library again: the
+#       same handle, it finds its word, and no word of the megabyte changes    (NOT found, or SIGSEGV)
+#   R2  another library after the reset: a handle of its own, its import bound to the first library's
+#       word                                                       (the first one's handle, or SIGSEGV)
+#   R3  no alloc_reset(): an alloc_push scope for each step                                   (SIGSEGV)
+#   T   the %fs block: a reset and the megabyte leave it whole, and what libc would write there
+#       changes no word of the program's; each call has a block of its own
+#   V   thread-local variables: each library has a range of its own below %fs, in a block made before
+#       it was loaded and in one made after, started from its image; each of the four relocations finds
+#       it there; dynlib_sym answers this thread's copy; a closed library's range is used again
+#                       (every variable was the word at %fs:0, the block's own address)
+#   E   the empty environ: still empty after a reset                    (getenv read the program's data)
+#   C1  open - close - open: a live handle                                                    (SIGSEGV)
+#   C2  open - close - another library, whose import is looked up in the list                 (SIGSEGV)
+#   C3  two opens, one close: the second handle works; the second close unmaps the library
+#   C4  a library another one was bound to, or was loaded for, outlives its own closes
+#   C5  a close too many changes nothing                                                       (SIGSEGV)
+#   L1  two names with one hash are two libraries          (the second open answered the first library)
+#   L2  the seventeenth library is found like the others: opened again it is the same one, and the
+#       next one's import is bound to it                                      (a second copy; left at 0)
+#   L3  the ninth library a library needs is loaded too, and the open takes nothing from the heap
+#                                                                          (left at 0; 160 bytes an open)
+#   I   dynlib_init calls an initialiser with this process's argc, argv and envp (whatever was in the
+#       registers: glibc's own reads argv[0], and crashed)
+#   P   packed relative relocations (DT_RELR) rebase the words they name, and no other   (none of them)
+#   H   a library whose addresses start at 0x200000: each relocation reaches its word, the four kinds of
+#       DT_RELA and the packed one        (6.8.0 did; none did once the lowest address was read right)
+#   M   an object with a dynamic section and no segment to load is refused                    (SIGSEGV),
+#       and a library starts where its mapping does                                        (a page later)
+#   N   refused memory (ALLOC_MAX) is dynlib_open's 0, nothing stays mapped, and it opens later
+#   S   the system's libc, libm and libz: the filed libraries, a failing libc call and its errno, getenv
+# CHANGELOG [6.8.1]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/dynlib.cyr"
+
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+const DSR_PLANT = 1048576;            # bytes the program takes where the heap restarts
+const DSR_WORD = 0x5555555555555555;  # each word of it: as an address, a non-canonical one
+const DSR_UNSET = 0 - 7777;           # a result the child never wrote: it crashed before that
+
+# ---- a tiny shared object ----
+
+const DSO_SIZE = 4096;
+const DSO_SYMS = 232;                 # the ELF header and three program headers end here
+const DSO_STRS = 328;                 # four symbols later: the loader counts them from this gap
+const DSO_DYN = 1536;
+const DSO_RELA = 1792;
+const DSO_WORD = 1824;                # what `word` names
+const DSO_SLOT = 1832;                # what `slot` names; the import's address is stored here
+const DSO_MORE = 2048;                # what _dso_more adds, to the end
+const DSO_HIGH = 0x200000;            # where _dso_high's addresses start
+
+var _dso_strs = 0;                    # bytes of the string table in use
+var _dso_more = 0;                    # a fn(b, d) that adds to the object b from its dynamic entry d on
+var _dso_first = 0;                   # a library named eight times before `need` (0: not at all)
+
+fn _dso_str(b, s): i64 {
+    var at = _dso_strs;
+    memcpy(b + DSO_STRS + at, s, strlen(s) + 1);
+    _dso_strs = at + strlen(s) + 1;
+    return at;
+}
+
+fn _dso_sym(b, i, name, at): i64 {
+    var y = b + DSO_SYMS + i * 24;
+    store32(y, _dso_str(b, name));
+    store8(y + 4, 0x11);              # STB_GLOBAL, STT_OBJECT
+    if (at != 0) { store16(y + 6, 1); }
+    store64(y + 8, at);
+    return 0;
+}
+
+fn _dso_dyn(b, i, tag, v): i64 {
+    store64(b + DSO_DYN + i * 16, tag);
+    store64(b + DSO_DYN + i * 16 + 8, v);
+    return i + 1;
+}
+
+# Write `path`: a library that exports the 8-byte `word` holding `value` and the 8-byte `slot`, whose
+# slot is filled with the address of `want` (0: no import) and which needs the library `need` (0: none).
+fn _dso_write(path, word, value, slot, want, need): i64 {
+    var b[DSO_SIZE];
+    memset(&b, 0, DSO_SIZE);
+    _dso_strs = 1;
+    store32(&b, 0x464C457F);          # \x7FELF
+    store32(&b + 4, 0x00010102);      # 64-bit, little-endian, version 1
+    store16(&b + 16, 3);              # ET_DYN
+    store16(&b + 18, 62);             # EM_X86_64
+    store32(&b + 20, 1);
+    store64(&b + 32, 64);             # e_phoff
+    store16(&b + 52, 64);
+    store16(&b + 54, 56);
+    store16(&b + 56, 2);
+    store32(&b + 64, 1);              # PT_LOAD: the whole file, all of read, write and execute
+    store32(&b + 68, 7);
+    store64(&b + 96, DSO_SIZE);
+    store64(&b + 104, DSO_SIZE);
+    store64(&b + 112, 4096);
+    store32(&b + 120, 2);             # PT_DYNAMIC
+    store32(&b + 124, 6);
+    store64(&b + 128, DSO_DYN);
+    store64(&b + 136, DSO_DYN);
+    store64(&b + 152, 256);
+    store64(&b + 160, 256);
+    _dso_sym(&b, 1, word, DSO_WORD);
+    _dso_sym(&b, 2, slot, DSO_SLOT);
+    if (want != 0) { _dso_sym(&b, 3, want, 0); }
+    var d = 0;
+    if (_dso_first != 0) {
+        var first = _dso_str(&b, _dso_first);
+        while (d < 8) { d = _dso_dyn(&b, d, 1, first); }
+    }
+    if (need != 0) { d = _dso_dyn(&b, d, 1, _dso_str(&b, need)); }     # DT_NEEDED
+    d = _dso_dyn(&b, d, 5, DSO_STRS);
+    d = _dso_dyn(&b, d, 6, DSO_SYMS);
+    d = _dso_dyn(&b, d, 10, _dso_strs);
+    if (want != 0) {
+        d = _dso_dyn(&b, d, 7, DSO_RELA);
+        d = _dso_dyn(&b, d, 8, 24);
+        store64(&b + DSO_RELA, DSO_SLOT);
+        store64(&b + DSO_RELA + 8, (3 << 32) | 6);                      # symbol 3, R_X86_64_GLOB_DAT
+    }
+    if (_dso_more != 0) { fncall2(_dso_more, &b, d); }
+    store64(&b + DSO_WORD, value);
+    var fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC, 420);
+    if (fd < 0) { return 0; }
+    var n = sys_write(fd, &b, DSO_SIZE);
+    sys_close(fd);
+    return n == DSO_SIZE;
+}
+
+# An initialiser (DT_INIT) that keeps its first three arguments in the words at DSO_MORE + 256.
+fn _dso_init(b, d): i64 {
+    _dso_dyn(b, d, 12, DSO_MORE);
+    memcpy(b + DSO_MORE, "\x48\x89\x3d\xf9\x00\x00\x00", 7);       # mov [rip + 249], rdi
+    memcpy(b + DSO_MORE + 7, "\x48\x89\x35\xfa\x00\x00\x00", 7);   # mov [rip + 250], rsi
+    memcpy(b + DSO_MORE + 14, "\x48\x89\x15\xfb\x00\x00\x00", 7);  # mov [rip + 251], rdx
+    store8(b + DSO_MORE + 21, 0xC3);                                # ret
+    return 0;
+}
+
+# 128 words at DSO_MORE + 512, each its own offset, and packed relative relocations (DT_RELR) for
+# eight of them: word 0; a bitmap of words 1 to 63 (1, 3 and 63 set); one of words 64 to 126 (64 and
+# 70 set); word 100; a bitmap of words 101 to 163 (102 set).
+fn _dso_relr(b, d): i64 {
+    d = _dso_dyn(b, d, 36, DSO_MORE);
+    _dso_dyn(b, d, 35, 40);
+    var w = DSO_MORE + 512;
+    for (var i = 0; i < 128; i += 1) { store64(b + w + i * 8, w + i * 8); }
+    store64(b + DSO_MORE, w);
+    store64(b + DSO_MORE + 8, 1 | (1 << 1) | (1 << 3) | (1 << 63));
+    store64(b + DSO_MORE + 16, 1 | (1 << 1) | (1 << 7));
+    store64(b + DSO_MORE + 24, w + 800);
+    store64(b + DSO_MORE + 32, 1 | (1 << 2));
+    return 0;
+}
+
+# Entry `i` of the DT_RELA table at DSO_MORE.
+fn _dso_rela(b, i, at, info, addend): i64 {
+    store64(b + DSO_MORE + i * 24, at);
+    store64(b + DSO_MORE + i * 24 + 8, info);
+    return store64(b + DSO_MORE + i * 24 + 16, addend);
+}
+
+# A third program header, PT_TLS: 40 bytes aligned to 32, starting at 8 modulo 32, that begin as 0x7A,
+# 0x7B. The library's addresses start at `from`.
+fn _dso_tls_segment(b, from): i64 {
+    var ph = b + 176;
+    store16(b + 56, 3);
+    store32(ph, 7);
+    store32(ph + 4, 4);
+    store64(ph + 8, DSO_MORE + 1032);
+    store64(ph + 16, from + DSO_MORE + 1032);
+    store64(ph + 32, 16);
+    store64(ph + 40, 40);
+    store64(ph + 48, 32);
+    store64(b + DSO_MORE + 1032, 0x7A);
+    return store64(b + DSO_MORE + 1040, 0x7B);
+}
+
+# The library's addresses start at DSO_HIGH, as `ld --image-base` leaves them. From DSO_MORE + 512, one
+# word for each kind of relocation: +0 RELATIVE and +8 a symbol's address, both word_h's; +16 the same
+# through DT_RELR; +24 IRELATIVE, whose resolver at DSO_MORE + 640 answers its own address; +32 the
+# second thread-local variable's offset from %fs.
+fn _dso_high(b, d): i64 {
+    var w = DSO_HIGH + DSO_MORE + 512;
+    store64(b + 80, DSO_HIGH);                                 # the PT_LOAD's and the PT_DYNAMIC's p_vaddr
+    store64(b + 136, DSO_HIGH + DSO_DYN);
+    store64(b + DSO_DYN + 8, DSO_HIGH + DSO_STRS);             # DT_STRTAB and DT_SYMTAB, the first two
+    store64(b + DSO_DYN + 24, DSO_HIGH + DSO_SYMS);
+    store64(b + DSO_SYMS + 32, DSO_HIGH + DSO_WORD);
+    store64(b + DSO_SYMS + 56, DSO_HIGH + DSO_SLOT);
+    d = _dso_dyn(b, d, 7, DSO_HIGH + DSO_MORE);
+    d = _dso_dyn(b, d, 8, 96);
+    d = _dso_dyn(b, d, 36, DSO_HIGH + DSO_MORE + 96);
+    _dso_dyn(b, d, 35, 8);
+    _dso_rela(b, 0, w, 8, DSO_HIGH + DSO_WORD);                # R_X86_64_RELATIVE
+    _dso_rela(b, 1, w + 8, (1 << 32) | 1, 0);                  # symbol 1, R_X86_64_64
+    _dso_rela(b, 2, w + 24, 37, DSO_HIGH + DSO_MORE + 640);    # R_X86_64_IRELATIVE
+    _dso_rela(b, 3, w + 32, 18, 8);                            # R_X86_64_TPOFF64
+    store64(b + DSO_MORE + 96, w + 16);
+    store64(b + DSO_MORE + 528, DSO_HIGH + DSO_WORD);
+    memcpy(b + DSO_MORE + 640, "\x48\x8d\x05\xf9\xff\xff\xff\xc3", 8);   # lea rax, [rip - 7]; ret
+    return _dso_tls_segment(b, DSO_HIGH);
+}
+
+# Nothing to load: the PT_LOAD header is PT_NULL.
+fn _dso_unloadable(b, d): i64 { return store32(b + 64, 0); }
+
+# Thread-local variables (_dso_tls_segment); `slot` is the second one. From DSO_MORE + 512, filled by
+# relocations for that one:
+#   +0 its offset from %fs   +8, +16 module and offset, a __tls_get_addr argument   +24, +32 a TLSDESC pair
+# and at DSO_MORE + 640 a function that answers its address through the TLSDESC pair.
+fn _dso_tls(b, d): i64 {
+    d = _dso_dyn(b, d, 7, DSO_MORE);
+    _dso_dyn(b, d, 8, 96);
+    var kinds: i64[4];
+    kinds[0] = 18;                    # R_X86_64_TPOFF64
+    kinds[1] = 16;                    # R_X86_64_DTPMOD64
+    kinds[2] = 17;                    # R_X86_64_DTPOFF64
+    kinds[3] = 36;                    # R_X86_64_TLSDESC
+    for (var i = 0; i < 4; i += 1) { _dso_rela(b, i, DSO_MORE + 512 + i * 8, kinds[i], 8); }
+    memcpy(b + DSO_MORE + 640, "\x48\x8d\x05\x91\xff\xff\xff", 7);             # lea rax, [rip - 111]
+    memcpy(b + DSO_MORE + 647, "\xff\x10", 2);                                 # call [rax]
+    memcpy(b + DSO_MORE + 649, "\x64\x48\x03\x04\x25\x00\x00\x00\x00\xc3", 10);  # add rax, fs:[0]; ret
+    _dso_tls_segment(b, 0);
+    var y = b + DSO_SYMS + 48;
+    store8(y + 4, 0x16);              # STB_GLOBAL, STT_TLS
+    store64(y + 8, 8);
+    return 0;
+}
+
+# The import is a thread-local one: its offset from %fs.
+fn _dso_tls_import(b, d): i64 { return store64(b + DSO_RELA + 8, (3 << 32) | 18); }
+
+# ---- the rows' helpers ----
+
+# The fixtures' names, cwd-relative. Static: the children end every alloc() pointer.
+var _dsr_a[64];                       # word_a 0xA1, slot_a
+var _dsr_b[64];                       # word_b 0xB2, slot_b = word_a, no DT_NEEDED: an earlier library's
+var _dsr_c[64];                       # word_c 0xC3, slot_c = word_a, needs _dsr_a
+var _dsr_e[64];                       # __environ and environ
+var _dsr_n[64];                       # word_n 0xD4, slot_n = word_a; needs _dsr_e eight times, then _dsr_a
+var _dsr_i[64];                       # word_i 0xE5, and _dso_init
+var _dsr_p[64];                       # word_p 0xF6, and _dso_relr
+var _dsr_t[64];                       # word_t 0x17, slot_t thread-local, and _dso_tls
+var _dsr_v[64];                       # word_v 0x28, slot_v = where slot_t is from %fs
+var _dsr_u[64];                       # word_u, and _dso_unloadable
+var _dsr_h[64];                       # word_h 0x39, and _dso_high
+var _dsr_az[64];                      # two names whose 32-bit hashes (h * 33 + c) are one:
+var _dsr_bY[64];                      # 'a' * 33 + 'z' == 'b' * 33 + 'Y'
+
+fn _dsr_name(at, base): i64 {
+    var n = test_scratch(base);
+    if (strlen(n) > 63) { panic("a fixture's name does not fit"); }
+    return memcpy(at, n, strlen(n) + 1);
+}
+
+var _dsr_r = 0;                       # i64[16] shared with the children: each group's results
+
+# Run `f` in a child of its own, its results in _dsr_r. A row it never reached reads DSR_UNSET.
+fn _dsr_run(f): i64 {
+    var i = 0;
+    while (i < 16) { store64(_dsr_r + i * 8, DSR_UNSET); i += 1; }
+    var pid = sys_fork();
+    if (pid == 0) { fncall0(f); sys_exit(0); }
+    var st[8];
+    if (pid > 0) { sys_waitpid(pid, &st, 0); }
+    return 0;
+}
+
+fn _dsr_put(i, v): i64 { return store64(_dsr_r + i * 8, v); }
+fn _dsr_got(i): i64 { return load64(_dsr_r + i * 8); }
+
+fn _dsr_plant(): i64 {
+    var p = alloc(DSR_PLANT);
+    if (p == 0) { return 0; }
+    for (var i = 0; i < DSR_PLANT; i += 8) { store64(p + i, DSR_WORD); }
+    return p;
+}
+
+# The words of the megabyte at `p` that are no longer what was planted (-1: no plant).
+fn _dsr_changed(p): i64 {
+    if (p == 0) { return 0 - 1; }
+    var c = 0;
+    for (var i = 0; i < DSR_PLANT; i += 8) { if (load64(p + i) != DSR_WORD) { c += 1; } }
+    return c;
+}
+
+# The word `name` names in library `h`; -1 when it does not know the name.
+fn _dsr_word(h, name): i64 {
+    var a = dynlib_sym(h, name);
+    if (a == 0) { return 0 - 1; }
+    return load64(a);
+}
+
+# Where library `h` is: the address its offsets count from.
+fn _dsr_at(h): i64 { return load64(h + 40); }
+
+# 1 when a file whose name holds `name` is mapped, 0 when not, -1 when the list cannot be read whole.
+fn _dsr_mapped(name): i64 {
+    var fd = sys_open("/proc/self/maps", O_RDONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var b = mmap_anon(262144);
+    var n = 0;
+    while (n < 262143) {
+        var r = sys_read(fd, b + n, 262143 - n);
+        if (r <= 0) { break; }
+        n += r;
+    }
+    sys_close(fd);
+    var at = strstr(b, name);
+    cyr_munmap(b, 262144);
+    if (n == 0 || n == 262143) { return 0 - 1; }
+    return at >= 0;
+}
+
+# ---- the groups, each in its child ----
+
+fn _dsr_same(): i64 {
+    var h = dynlib_open(&_dsr_a);
+    _dsr_put(0, _dsr_word(h, "word_a"));
+    alloc_reset();
+    var p = _dsr_plant();
+    var h2 = dynlib_open(&_dsr_a);
+    _dsr_put(1, h2 == h);
+    _dsr_put(2, _dsr_changed(p));
+    _dsr_put(3, _dsr_word(h2, "word_a"));
+    return 0;
+}
+
+fn _dsr_other(): i64 {
+    var ha = dynlib_open(&_dsr_a);
+    var wa = dynlib_sym(ha, "word_a");
+    alloc_reset();
+    var p = _dsr_plant();
+    var hb = dynlib_open(&_dsr_b);
+    _dsr_put(0, hb != 0 && hb != ha);
+    _dsr_put(1, _dsr_changed(p));
+    _dsr_put(2, _dsr_word(hb, "word_b"));
+    _dsr_put(3, dynlib_sym(hb, "word_a"));
+    _dsr_put(4, wa != 0 && _dsr_word(hb, "slot_b") == wa);
+    return 0;
+}
+
+fn _dsr_scope(): i64 {
+    var al = arena_allocator(4000000);
+    alloc_push(al);
+    _dsr_put(0, _dsr_word(dynlib_open(&_dsr_a), "word_a"));
+    alloc_pop();
+    reset_via(al);
+    alloc_push(al);
+    var p = _dsr_plant();
+    var h = dynlib_open(&_dsr_a);
+    _dsr_put(1, _dsr_changed(p));
+    _dsr_put(2, _dsr_word(h, "word_a"));
+    alloc_pop();
+    return 0;
+}
+
+fn _dsr_fs(): i64 {
+    var t1 = dynlib_bootstrap_tls();
+    var t = dynlib_bootstrap_tls();
+    _dsr_put(0, t1 != 0 && t != 0 && t != t1);
+    alloc_reset();
+    var p = _dsr_plant();
+    _dsr_put(1, load64(t) == t && load64(t + 16) == t && load64(t1) == t1);
+    store64(t + 40, 9);               # as libc writes to its thread's block, on both sides of %fs
+    store64(t1 - 8, 9);
+    _dsr_put(2, _dsr_changed(p));
+    return 0;
+}
+
+# 1 when thread block `tp` holds library `h`'s variables as they start out, a multiple of 32 plus 8.
+fn _dsr_fresh(tp, h): i64 {
+    var v = tp + load64(_dsr_at(h) + DSO_MORE + 512) - 8;
+    if (v >= tp || v % 32 != 8) { return 0; }
+    return load64(v) == 0x7A && load64(v + 8) == 0x7B && load64(v + 16) == 0 && load64(v + 32) == 0;
+}
+
+fn _dsr_thread_local(): i64 {
+    var t1 = dynlib_bootstrap_tls();
+    var h = dynlib_open(&_dsr_t);
+    _dsr_put(0, _dsr_fresh(t1, h));
+    var other[128];
+    memcpy(&other, "./", 2);
+    memcpy(&other + 2, &_dsr_t, strlen(&_dsr_t) + 1);
+    var h2 = dynlib_open(&other);
+    var got = _dsr_at(h) + DSO_MORE + 512;
+    var apart = load64(got) - load64(_dsr_at(h2) + DSO_MORE + 512);
+    _dsr_put(1, _dsr_fresh(t1, h2) && (apart >= 40 || apart <= 0 - 40));
+    store64(t1 + load64(got), 5);
+    var t = dynlib_bootstrap_tls();   # the calling thread's from here on
+    _dsr_put(2, _dsr_fresh(t, h) && _dsr_fresh(t, h2));
+    _dsr_put(3, load64(t) == t && load64(t1) == t1 && load64(t1 + load64(got)) == 5);
+    var here = t + load64(got);
+    _dsr_put(4, load64(load64(t + 8) + load64(got + 8) * 16) + load64(got + 16) == here);
+    _dsr_put(5, fncall0(_dsr_at(h) + DSO_MORE + 640) == here);
+    _dsr_put(6, dynlib_sym(h, "slot_t") == here);
+    var hv = dynlib_open(&_dsr_v);
+    _dsr_put(7, _dsr_word(hv, "slot_v") == load64(got));
+    var placed = 0;
+    for (var i = 0; i < 2000; i += 1) {              # 2,000 * 40 bytes are more than the room
+        dynlib_close(h2);
+        h2 = dynlib_open(&other);
+        placed += _dsr_fresh(t, h2);
+    }
+    _dsr_put(8, placed);
+    return 0;
+}
+
+fn _dsr_environ(): i64 {
+    var h = dynlib_open(&_dsr_e);
+    _dsr_put(0, dynlib_bootstrap_environ(h));
+    alloc_reset();
+    var p = _dsr_plant();
+    var env = _dsr_word(h, "environ");
+    _dsr_put(1, env != 0 && env == _dsr_word(h, "__environ"));
+    _dsr_put(2, load64(env));
+    _dsr_put(3, load64(env + 8));
+    return 0;
+}
+
+fn _dsr_reopen(): i64 {
+    var h = dynlib_open(&_dsr_a);
+    store64(dynlib_sym(h, "word_a"), 5);
+    _dsr_put(0, dynlib_close(h));
+    _dsr_put(1, _dsr_mapped(&_dsr_a));
+    h = dynlib_open(&_dsr_a);
+    _dsr_put(2, h != 0);
+    _dsr_put(3, _dsr_word(h, "word_a"));
+    return 0;
+}
+
+fn _dsr_close_other(): i64 {
+    var hb = dynlib_open(&_dsr_b);
+    _dsr_put(0, _dsr_word(hb, "slot_b"));
+    dynlib_close(hb);
+    var ha = dynlib_open(&_dsr_a);
+    hb = dynlib_open(&_dsr_b);
+    _dsr_put(1, _dsr_word(hb, "word_b"));
+    _dsr_put(2, ha != 0 && _dsr_word(hb, "slot_b") == dynlib_sym(ha, "word_a"));
+    return 0;
+}
+
+fn _dsr_twice(): i64 {
+    var h = dynlib_open(&_dsr_a);
+    var h2 = dynlib_open(&_dsr_a);
+    dynlib_close(h);
+    _dsr_put(0, _dsr_mapped(&_dsr_a));
+    _dsr_put(1, _dsr_word(h2, "word_a"));
+    dynlib_close(h2);
+    _dsr_put(2, _dsr_mapped(&_dsr_a));
+    return 0;
+}
+
+fn _dsr_kept(): i64 {
+    var ha = dynlib_open(&_dsr_a);
+    var hb = dynlib_open(&_dsr_b);    # bound to word_a, though it does not name _dsr_a
+    dynlib_close(ha);
+    dynlib_close(ha);
+    _dsr_put(0, _dsr_mapped(&_dsr_a));
+    _dsr_put(1, load64(_dsr_word(hb, "slot_b")));
+    ha = dynlib_open(&_dsr_a);
+    _dsr_put(2, dynlib_sym(ha, "word_a") == _dsr_word(hb, "slot_b"));
+    dynlib_close(hb);
+    _dsr_put(3, _dsr_mapped(&_dsr_b));
+    return 0;
+}
+
+fn _dsr_needed(): i64 {
+    var hc = dynlib_open(&_dsr_c);    # loads _dsr_a
+    var ha = dynlib_open(&_dsr_a);
+    dynlib_close(ha);
+    _dsr_put(0, _dsr_mapped(&_dsr_a));
+    _dsr_put(1, load64(_dsr_word(hc, "slot_c")));
+    return 0;
+}
+
+fn _dsr_closed_twice(): i64 {
+    var h = dynlib_open(&_dsr_a);
+    dynlib_close(h);
+    _dsr_put(0, dynlib_close(h));
+    _dsr_put(1, _dsr_word(dynlib_open(&_dsr_a), "word_a"));
+    return 0;
+}
+
+fn _dsr_one_hash(): i64 {
+    _dsr_put(0, _dsr_word(dynlib_open(&_dsr_az), "word_az"));
+    _dsr_put(1, _dsr_word(dynlib_open(&_dsr_bY), "word_bY"));
+    return 0;
+}
+
+fn _dsr_seventeenth(): i64 {
+    var name[128];
+    var loaded = 0;
+    for (var i = 1; i <= 16; i += 1) {              # ./x, ././x, ...: sixteen names
+        for (var k = 0; k < i; k += 1) { memcpy(&name + k * 2, "./", 2); }
+        memcpy(&name + i * 2, &_dsr_e, strlen(&_dsr_e) + 1);
+        if (dynlib_open(&name) != 0) { loaded += 1; }
+    }
+    _dsr_put(0, loaded);
+    var ha = dynlib_open(&_dsr_a);
+    _dsr_put(1, _dsr_word(ha, "word_a"));
+    _dsr_put(2, dynlib_open(&_dsr_a) == ha);
+    var hb = dynlib_open(&_dsr_b);
+    _dsr_put(3, _dsr_word(hb, "slot_b") == dynlib_sym(ha, "word_a"));
+    return 0;
+}
+
+fn _dsr_ninth_need(): i64 {
+    var used = alloc_used();
+    var h = dynlib_open(&_dsr_n);
+    _dsr_put(0, _dsr_word(h, "word_n"));
+    var ha = dynlib_open(&_dsr_a);
+    _dsr_put(1, ha != 0 && _dsr_word(h, "slot_n") == dynlib_sym(ha, "word_a"));
+    _dsr_put(2, alloc_used() - used);
+    return 0;
+}
+
+fn _dsr_initialiser(): i64 {
+    _dynlib_ifunc_safe = 1;           # as after dynlib_bootstrap_cpu_features: this object has no IFUNC
+    var h = dynlib_open(&_dsr_i);
+    _dsr_put(0, dynlib_init(h));
+    var got = _dsr_at(h) + DSO_MORE + 256;
+    _dsr_put(1, load64(got) == load64(_args_sp0));
+    _dsr_put(2, load64(got + 8) == _args_sp0 + 8);
+    _dsr_put(3, load64(got + 16) == _args_sp0 + 16 + load64(_args_sp0) * 8);
+    return 0;
+}
+
+fn _dsr_packed(): i64 {
+    var h = dynlib_open(&_dsr_p);
+    var w = DSO_MORE + 512;
+    var rebased = 0;
+    var kept = 0;
+    for (var i = 0; i < 128; i += 1) {
+        var v = load64(_dsr_at(h) + w + i * 8) - i * 8 - w;
+        if (i == 0 || i == 1 || i == 3 || i == 63 || i == 64 || i == 70 || i == 100 || i == 102) {
+            if (v == _dsr_at(h)) { rebased += 1; }
+        } elif (v == 0) { kept += 1; }
+    }
+    _dsr_put(0, rebased);
+    _dsr_put(1, kept);
+    return 0;
+}
+
+fn _dsr_high(): i64 {
+    var t = dynlib_bootstrap_tls();
+    _dynlib_ifunc_safe = 1;           # as after dynlib_bootstrap_cpu_features: this object's resolver is its own
+    var h = dynlib_open(&_dsr_h);
+    var from = load64(h);             # where the file's first byte is
+    var w = from + DSO_MORE + 512;
+    _dsr_put(0, _dsr_word(h, "word_h"));
+    _dsr_put(1, _dsr_at(h) == from - DSO_HIGH);
+    _dsr_put(2, load64(w) == from + DSO_WORD);
+    _dsr_put(3, load64(w + 8) == from + DSO_WORD);
+    _dsr_put(4, load64(w + 16) == from + DSO_WORD);
+    _dsr_put(5, load64(t + load64(w + 32)));
+    dynlib_init(h);
+    _dsr_put(6, load64(w + 24) == from + DSO_MORE + 640);
+    return 0;
+}
+
+fn _dsr_extent(): i64 {
+    var h = dynlib_open(&_dsr_a);
+    _dsr_put(1, h != 0 && load64(h) == _dsr_at(h) && load64(h + 8) == DSO_SIZE);
+    _dsr_put(0, dynlib_open(&_dsr_u));
+    return 0;
+}
+
+fn _dsr_refused(): i64 {
+    var max = ALLOC_MAX;
+    ALLOC_MAX = 0;
+    _dsr_put(0, dynlib_open(&_dsr_a));
+    _dsr_put(1, dynlib_bootstrap_tls());
+    ALLOC_MAX = max;
+    _dsr_put(2, _dsr_mapped(&_dsr_a));
+    _dsr_put(3, _dsr_word(dynlib_open(&_dsr_a), "word_a"));
+    return 0;
+}
+
+# ---- the system's libraries ----
+
+# How many R_X86_64_GLOB_DAT / JUMP_SLOT imports of library `h` are still 0.
+fn _dsr_unbound(h): i64 {
+    var c = 0;
+    for (var t = 88; t <= 104; t += 16) {
+        var r = load64(h + t);
+        for (var o = 0; r != 0 && o < load64(h + t + 8); o += 24) {
+            var k = load64(r + o + 8) & 0xFFFFFFFF;
+            if ((k == 6 || k == 7) && load64(_dsr_at(h) + load64(r + o)) == 0) { c += 1; }
+        }
+    }
+    return c;
+}
+
+fn _dsr_system(reset): i64 {
+    if (dynlib_bootstrap_cpu_features() != 0) { _dsr_put(0, 0 - 1); return 0; }
+    dynlib_bootstrap_tls();
+    dynlib_bootstrap_stack_end(0);
+    var hc = dynlib_open("libc.so.6");
+    var hm = dynlib_open("libm.so.6");
+    dynlib_init(hc);
+    dynlib_bootstrap_environ(hc);
+    var p = 0;
+    if (reset == 1) { alloc_reset(); p = _dsr_plant(); }
+    _dsr_put(0, hc != 0 && hm != 0);
+    _dsr_put(1, dynlib_open("libm.so.6") == hm && dynlib_sym(hm, "cos") != 0);
+    var hz = dynlib_open("libz.so.1");
+    _dsr_put(2, hz);
+    if (hz != 0) {
+        _dsr_put(3, _dsr_unbound(hz));
+        _dsr_put(4, fncall3(dynlib_sym(hz, "crc32"), 0, "123456789", 9));
+        _dsr_put(5, dynlib_sym(hz, "cos"));
+        var why = fncall1(dynlib_sym(hz, "zError"), 0 - 3);
+        _dsr_put(9, why - _dsr_at(hz) > 0 && why - _dsr_at(hz) < load64(hz + 8));
+    }
+    _dsr_put(6, fncall1(dynlib_sym(hc, "dup"), 0 - 1) & 0xFFFFFFFF);
+    _dsr_put(7, fncall1(dynlib_sym(hc, "getenv"), "UUUUUUU"));
+    var err = fncall0(dynlib_sym(hc, "__errno_location"));
+    _dsr_put(10, load32(err));
+    var ht = dynlib_open(&_dsr_t);
+    var own = fncall1(dynlib_sym(dynlib_open("/lib64/ld-linux-x86-64.so.2"), "__tls_get_addr"),
+      _dsr_at(ht) + DSO_MORE + 520);
+    _dsr_put(11, own == dynlib_sym(ht, "slot_t") && load64(own) == 0x7B);
+    if (reset == 1) { _dsr_put(8, _dsr_changed(p)); }
+    return 0;
+}
+fn _dsr_system_plain(): i64 { return _dsr_system(0); }
+fn _dsr_system_reset(): i64 { return _dsr_system(1); }
+
+fn _dsr_system_rows(): i64 {
+    test_group("S: the system's libc, libm and libz");
+    if (sys_access("/lib64/ld-linux-x86-64.so.2", 0) != 0) {
+        assert_skip("S needs glibc's loader, /lib64/ld-linux-x86-64.so.2: not on this host");
+        return 0;
+    }
+    _dsr_run(&_dsr_system_plain);
+    if (_dsr_got(0) == 0 - 1) {
+        assert_skip("S needs a loader that exports _dl_x86_get_cpu_features (glibc 2.33): not on this host");
+        return 0;
+    }
+    if (_dsr_got(0) == 0) {
+        assert_skip("S needs libc.so.6 and libm.so.6 in the loader's directories: not on this host");
+        return 0;
+    }
+    var hz = _dsr_got(2);
+    var unbound = _dsr_got(3);
+    _dsr_run(&_dsr_system_reset);
+    assert_eq(_dsr_got(1), 1, "S after a reset libm.so.6 is the library that was open, and finds cos");
+    assert_eq(_dsr_got(6), 0xFFFFFFFF, "S a failing libc call answers -1");
+    assert_eq(_dsr_got(10), 9, "S and errno is EBADF");
+    assert_eq(_dsr_got(11), 1, "S glibc's __tls_get_addr finds a library's thread-local variable");
+    assert_eq(_dsr_got(7), 0, "S libc's getenv finds nothing in the empty environ");
+    assert_eq(_dsr_got(8), 0, "S neither writes to the program's megabyte");
+    if (hz == 0) {
+        assert_skip("S needs libz.so.1: not on this host");
+        return 0;
+    }
+    assert_eq(_dsr_got(4), 0xCBF43926, "S libz.so.1, opened after the reset, computes a CRC-32");
+    assert_eq(_dsr_got(5), 0, "S and does not answer for libm's cos");
+    assert_eq(_dsr_got(9), 1, "S and zError() answers a text in it, through its table of addresses");
+    assert_eq(_dsr_got(3), unbound, "S and leaves no more imports unbound than without a reset");
+    return 0;
+}
+
+fn _dsr_rows(): i64 {
+    _dsr_name(&_dsr_a, "dsr_a.so");
+    _dsr_name(&_dsr_b, "dsr_b.so");
+    _dsr_name(&_dsr_c, "dsr_c.so");
+    _dsr_name(&_dsr_e, "dsr_e.so");
+    _dsr_name(&_dsr_n, "dsr_n.so");
+    _dsr_name(&_dsr_i, "dsr_i.so");
+    _dsr_name(&_dsr_p, "dsr_p.so");
+    _dsr_name(&_dsr_t, "dsr_t.so");
+    _dsr_name(&_dsr_v, "dsr_v.so");
+    _dsr_name(&_dsr_u, "dsr_u.so");
+    _dsr_name(&_dsr_h, "dsr_h.so");
+    _dsr_name(&_dsr_az, "dsr_az.so");
+    _dsr_name(&_dsr_bY, "dsr_bY.so");
+    var made = _dso_write(&_dsr_a, "word_a", 0xA1, "slot_a", 0, 0);
+    made += _dso_write(&_dsr_b, "word_b", 0xB2, "slot_b", "word_a", 0);
+    made += _dso_write(&_dsr_c, "word_c", 0xC3, "slot_c", "word_a", &_dsr_a);
+    made += _dso_write(&_dsr_e, "__environ", 1, "environ", 0, 0);
+    _dso_first = &_dsr_e;
+    made += _dso_write(&_dsr_n, "word_n", 0xD4, "slot_n", "word_a", &_dsr_a);
+    _dso_first = 0;
+    _dso_more = &_dso_init;
+    made += _dso_write(&_dsr_i, "word_i", 0xE5, "slot_i", 0, 0);
+    _dso_more = &_dso_relr;
+    made += _dso_write(&_dsr_p, "word_p", 0xF6, "slot_p", 0, 0);
+    _dso_more = &_dso_tls;
+    made += _dso_write(&_dsr_t, "word_t", 0x17, "slot_t", 0, 0);
+    _dso_more = &_dso_tls_import;
+    made += _dso_write(&_dsr_v, "word_v", 0x28, "slot_v", "slot_t", 0);
+    _dso_more = &_dso_unloadable;
+    made += _dso_write(&_dsr_u, "word_u", 1, "slot_u", 0, 0);
+    _dso_more = &_dso_high;
+    made += _dso_write(&_dsr_h, "word_h", 0x39, "slot_h", 0, 0);
+    _dso_more = 0;
+    made += _dso_write(&_dsr_az, "word_az", 0xAF, "slot_az", 0, 0);
+    made += _dso_write(&_dsr_bY, "word_bY", 0xBF, "slot_bY", 0, 0);
+    _dsr_r = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
+    assert_eq(made, 13, "the test libraries are written");
+    assert_gt(_dsr_r, 0, "the page the children answer in is mapped");
+    if (made != 13 || _dsr_r <= 0) { return 0; }
+
+    test_group("R1: a library, a reset, the same library again");
+    _dsr_run(&_dsr_same);
+    assert_eq(_dsr_got(0), 0xA1, "R1 the library is loaded and finds its word");
+    assert_eq(_dsr_got(1), 1, "R1 the second open answers the same handle");
+    assert_eq(_dsr_got(2), 0, "R1 no word of the program's megabyte changed");
+    assert_eq(_dsr_got(3), 0xA1, "R1 the handle still finds the word");
+
+    test_group("R2: a library, a reset, another library");
+    _dsr_run(&_dsr_other);
+    assert_eq(_dsr_got(0), 1, "R2 the other library has a handle of its own");
+    assert_eq(_dsr_got(1), 0, "R2 no word of the program's megabyte changed");
+    assert_eq(_dsr_got(2), 0xB2, "R2 it finds its own word");
+    assert_eq(_dsr_got(3), 0, "R2 it does not know the first library's");
+    assert_eq(_dsr_got(4), 1, "R2 its import is the first library's word");
+
+    test_group("R3: a scope for each step, no alloc_reset()");
+    _dsr_run(&_dsr_scope);
+    assert_eq(_dsr_got(0), 0xA1, "R3 the first scope loads the library");
+    assert_eq(_dsr_got(1), 0, "R3 no word of the second scope's megabyte changed");
+    assert_eq(_dsr_got(2), 0xA1, "R3 the second scope's handle finds the word");
+
+    test_group("T: the block behind %fs");
+    _dsr_run(&_dsr_fs);
+    assert_eq(_dsr_got(0), 1, "T each call gives a block of its own");
+    assert_eq(_dsr_got(1), 1, "T after a reset both still name themselves");
+    assert_eq(_dsr_got(2), 0, "T a write to them changes no word of the program's megabyte");
+
+    test_group("V: thread-local variables");
+    _dsr_run(&_dsr_thread_local);
+    assert_eq(_dsr_got(0), 1, "V a library loaded after the block was made has its variables in it");
+    assert_eq(_dsr_got(1), 1, "V a second library's are apart from them");
+    assert_eq(_dsr_got(2), 1, "V a block made after both has them as they start out");
+    assert_eq(_dsr_got(3), 1, "V a write to one thread's copy is that thread's alone, and no block lost its address");
+    assert_eq(_dsr_got(4), 1, "V module and offset lead to the variable, as __tls_get_addr reads them");
+    assert_eq(_dsr_got(5), 1, "V so does a TLSDESC call");
+    assert_eq(_dsr_got(6), 1, "V dynlib_sym answers the calling thread's copy");
+    assert_eq(_dsr_got(7), 1, "V another library's import of the variable is the same offset");
+    assert_eq(_dsr_got(8), 2000, "V a closed library's range is used again");
+
+    test_group("E: libc's empty environ");
+    _dsr_run(&_dsr_environ);
+    assert_eq(_dsr_got(0), 0, "E dynlib_bootstrap_environ answers 0");
+    assert_eq(_dsr_got(1), 1, "E environ and __environ name one array");
+    assert_eq(_dsr_got(2), 0, "E after a reset it is still empty");
+    assert_eq(_dsr_got(3), 0, "E and so is the word after its end");
+
+    test_group("C1: open, close, open");
+    _dsr_run(&_dsr_reopen);
+    assert_eq(_dsr_got(0), 0, "C1 dynlib_close answers 0");
+    assert_eq(_dsr_got(1), 0, "C1 the library is unmapped");
+    assert_eq(_dsr_got(2), 1, "C1 it opens again");
+    assert_eq(_dsr_got(3), 0xA1, "C1 loaded afresh, and its handle finds the word");
+
+    test_group("C2: a closed library is not searched");
+    _dsr_run(&_dsr_close_other);
+    assert_eq(_dsr_got(0), 0, "C2 with no other library loaded the import stays 0");
+    assert_eq(_dsr_got(1), 0xB2, "C2 opened again beside another one, it finds its word");
+    assert_eq(_dsr_got(2), 1, "C2 and its import is bound now");
+
+    test_group("C3: two opens, one close");
+    _dsr_run(&_dsr_twice);
+    assert_eq(_dsr_got(0), 1, "C3 after one close the library is still mapped");
+    assert_eq(_dsr_got(1), 0xA1, "C3 the second handle finds the word");
+    assert_eq(_dsr_got(2), 0, "C3 the second close unmaps it");
+
+    test_group("C4: a library another one uses");
+    _dsr_run(&_dsr_kept);
+    assert_eq(_dsr_got(0), 1, "C4 closed by its opener, it stays mapped for the one bound to it");
+    assert_eq(_dsr_got(1), 0xA1, "C4 whose import still reads the word");
+    assert_eq(_dsr_got(2), 1, "C4 and opening it again finds the same one");
+    assert_eq(_dsr_got(3), 0, "C4 the one nobody uses is unmapped by its close");
+    _dsr_run(&_dsr_needed);
+    assert_eq(_dsr_got(0), 1, "C4 a dependency stays mapped when a program closes its own handle to it");
+    assert_eq(_dsr_got(1), 0xA1, "C4 and the library that needed it still reads the word");
+
+    test_group("C5: one close too many");
+    _dsr_run(&_dsr_closed_twice);
+    assert_eq(_dsr_got(0), 0, "C5 closing a closed library answers 0");
+    assert_eq(_dsr_got(1), 0xA1, "C5 and it opens again");
+
+    test_group("L1: two names with one hash");
+    _dsr_run(&_dsr_one_hash);
+    assert_eq(_dsr_got(0), 0xAF, "L1 the first library finds its word");
+    assert_eq(_dsr_got(1), 0xBF, "L1 the second is a library of its own");
+
+    test_group("L2: more than sixteen libraries");
+    _dsr_run(&_dsr_seventeenth);
+    assert_eq(_dsr_got(0), 16, "L2 sixteen are loaded");
+    assert_eq(_dsr_got(1), 0xA1, "L2 the seventeenth finds its word");
+    assert_eq(_dsr_got(2), 1, "L2 opened again it is the same library");
+    assert_eq(_dsr_got(3), 1, "L2 and the next one's import is bound to it");
+
+    test_group("L3: a library that needs nine");
+    _dsr_run(&_dsr_ninth_need);
+    assert_eq(_dsr_got(0), 0xD4, "L3 it finds its word");
+    assert_eq(_dsr_got(1), 1, "L3 its import is bound to the ninth");
+    assert_eq(_dsr_got(2), 0, "L3 the loads took nothing from the heap");
+
+    test_group("I: a library's initialiser");
+    _dsr_run(&_dsr_initialiser);
+    assert_eq(_dsr_got(0), 0, "I dynlib_init answers 0");
+    assert_eq(_dsr_got(1), 1, "I the initialiser is given argc");
+    assert_eq(_dsr_got(2), 1, "I and argv");
+    assert_eq(_dsr_got(3), 1, "I and envp");
+
+    test_group("P: packed relative relocations");
+    _dsr_run(&_dsr_packed);
+    assert_eq(_dsr_got(0), 8, "P each word the table names is an address now");
+    assert_eq(_dsr_got(1), 120, "P and no other word changed");
+
+    test_group("H: a library whose addresses start at 0x200000");
+    _dsr_run(&_dsr_high);
+    assert_eq(_dsr_got(0), 0x39, "H it is loaded and finds its word");
+    assert_eq(_dsr_got(1), 1, "H its first byte is at the first address (the premise)");
+    assert_eq(_dsr_got(2), 1, "H a relative relocation reaches its word");
+    assert_eq(_dsr_got(3), 1, "H so does one that names a symbol");
+    assert_eq(_dsr_got(4), 1, "H and a packed one");
+    assert_eq(_dsr_got(5), 0x7B, "H and a thread-local one");
+    assert_eq(_dsr_got(6), 1, "H and dynlib_init stores what the resolver answered");
+
+    test_group("M: what a library occupies");
+    _dsr_run(&_dsr_extent);
+    assert_eq(_dsr_got(0), 0, "M an object with no segment to load is refused");
+    assert_eq(_dsr_got(1), 1, "M a library's mapping is its segments' span, from its first page");
+
+    test_group("N: refused memory");
+    _dsr_run(&_dsr_refused);
+    assert_eq(_dsr_got(0), 0, "N dynlib_open answers 0");
+    assert_eq(_dsr_got(1), 0, "N dynlib_bootstrap_tls answers 0");
+    assert_eq(_dsr_got(2), 0, "N nothing of the library stays mapped");
+    assert_eq(_dsr_got(3), 0xA1, "N with memory again, the library opens");
+
+    _dsr_system_rows();
+    xunlink(&_dsr_a);
+    xunlink(&_dsr_b);
+    xunlink(&_dsr_c);
+    xunlink(&_dsr_e);
+    xunlink(&_dsr_n);
+    xunlink(&_dsr_i);
+    xunlink(&_dsr_p);
+    xunlink(&_dsr_t);
+    xunlink(&_dsr_v);
+    xunlink(&_dsr_u);
+    xunlink(&_dsr_h);
+    xunlink(&_dsr_az);
+    xunlink(&_dsr_bY);
+    return 0;
+}
+#endif
+#endif
+
+var _dsr_served = 0;                  # 1 where the loader has something to load
+alloc_init();
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+_dsr_served = 1;
+_dsr_rows();
+#endif
+#endif
+if (_dsr_served == 0) {
+    test_group("no row of the loader's here: it serves x86_64 Linux only, and refuses by value elsewhere");
+    assert_eq(dynlib_open("libc.so.6"), 0, "dynlib_open answers 0");
+    assert_eq(dynlib_bootstrap_tls(), 0, "dynlib_bootstrap_tls answers 0");
+}
+assert_eq(dynlib_bootstrap_environ(0), 1, "dynlib_bootstrap_environ(0) is 1: no library");
+assert_eq(dynlib_close(0), 0, "dynlib_close(0) is 0");
+var r = assert_summary();
+sys_exit(r);
