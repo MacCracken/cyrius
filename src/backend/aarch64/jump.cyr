@@ -82,11 +82,28 @@ fn EPATCH(S, off): i64 {
     if ((insn >> 24) == 0x54) {
         # B.cond: imm19 at bits [23:5]
         var cond = insn & 0xF;
+        if (delta > 0x3FFFF) { return _a64_patch_far_cond(S, off, cond); }
         patched = 0x54000000 | ((delta & 0x7FFFF) << 5) | cond;
     } else {
         # B: imm26 at bits [25:0]
         patched = 0x14000000 | (delta & 0x3FFFFFF);
     }
     S64(addr, (L64(addr) >> 32 << 32) | (patched & 0xFFFFFFFF));
+    return 0;
+}
+
+# The B.cond at `off` to land here, over more than the 1 MiB its imm19 reaches: the count was cut to the field, so an
+# `if` or a `while` over such a body ran it when its condition was false, or jumped out of the code. B reaches 128 MiB,
+# past the 64 MiB the code may be, so the branch becomes a B to three words here, which what falls through steps over:
+#   b over; b.cond over; b off + 4; over:
+# A B leaves the flags alone, so the condition is the one its compare set. A label taken before this call still lands
+# right: on the first word. CHANGELOG [6.8.1]
+fn _a64_patch_far_cond(S, off, cond): i64 {
+    var cp = GCP(S);
+    EW(S, 0x14000003);                                        # b over
+    EW(S, 0x54000040 | cond);                                 # b.cond over
+    EW(S, 0x14000000 | (((off + 4 - (cp + 8)) / 4) & 0x3FFFFFF));   # b off + 4
+    store32(_codebuf_base + off, 0x14000000 | ((cp + 4 - off) / 4));
+    _fx_lbl = GCP(S);
     return 0;
 }
