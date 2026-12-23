@@ -891,8 +891,10 @@ so a PE build that links the file warns at nothing (6.7.20).
 | `dynlib_close` | `dynlib_close(handle) → 0` | Undo one open; the last one unmaps the library, unless another loaded library uses it (6.8.1: the first close unmapped it, and opening it again gave the dead handle) |
 
 Nothing the loader keeps is in `alloc()` memory: a handle, the block `dynlib_bootstrap_tls` puts behind `%fs` (one a call) and
-the empty environment `dynlib_bootstrap_environ` gives libc outlive `alloc_reset()` and an `alloc_push` scope (6.8.1). The
-list of loaded libraries has no lock: open and close from one thread at a time.
+the empty environment `dynlib_bootstrap_environ` gives libc outlive `alloc_reset()` and an `alloc_push` scope (6.8.1). A
+library's thread-local variables (libc's `errno` among them) live in that block, whichever came first, and `dynlib_sym` answers
+the calling thread's copy of one, or 0 in a thread without a block (6.8.1: they were all one word, the block's own address).
+The list of loaded libraries has no lock: open and close from one thread at a time.
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 

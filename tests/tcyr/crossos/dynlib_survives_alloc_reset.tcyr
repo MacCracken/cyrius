@@ -19,6 +19,10 @@
 #   R3  no alloc_reset(): an alloc_push scope for each step                                   (SIGSEGV)
 #   T   the %fs block: a reset and the megabyte leave it whole, and what libc would write there
 #       changes no word of the program's; each call has a block of its own
+#   V   thread-local variables: each library has a range of its own below %fs, in a block made before
+#       it was loaded and in one made after, started from its image; each of the four relocations finds
+#       it there; dynlib_sym answers this thread's copy; a closed library's range is used again
+#                       (every variable was the word at %fs:0, the block's own address)
 #   E   the empty environ: still empty after a reset                    (getenv read the program's data)
 #   C1  open - close - open: a live handle                                                    (SIGSEGV)
 #   C2  open - close - another library, whose import is looked up in the list                 (SIGSEGV)
@@ -36,7 +40,7 @@
 #   M   an object with a dynamic section and no segment to load is refused                    (SIGSEGV),
 #       and a library starts where its mapping does                                        (a page later)
 #   N   refused memory (ALLOC_MAX) is dynlib_open's 0, nothing stays mapped, and it opens later
-#   S   the system's libc, libm and libz: the filed libraries, a failing libc call, getenv
+#   S   the system's libc, libm and libz: the filed libraries, a failing libc call and its errno, getenv
 # CHANGELOG [6.8.1]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -172,6 +176,46 @@ fn _dso_relr(b, d): i64 {
 # Nothing to load: the PT_LOAD header is PT_NULL.
 fn _dso_unloadable(b, d): i64 { return store32(b + 64, 0); }
 
+# Thread-local variables: 40 bytes aligned to 32, starting at 8 modulo 32, that begin as 0x7A, 0x7B;
+# `slot` is the second one. From DSO_MORE + 512, filled by relocations for that one:
+#   +0 its offset from %fs   +8, +16 module and offset, a __tls_get_addr argument   +24, +32 a TLSDESC pair
+# and at DSO_MORE + 640 a function that answers its address through the TLSDESC pair.
+fn _dso_tls(b, d): i64 {
+    d = _dso_dyn(b, d, 7, DSO_MORE);
+    _dso_dyn(b, d, 8, 96);
+    var kinds: i64[4];
+    kinds[0] = 18;                    # R_X86_64_TPOFF64
+    kinds[1] = 16;                    # R_X86_64_DTPMOD64
+    kinds[2] = 17;                    # R_X86_64_DTPOFF64
+    kinds[3] = 36;                    # R_X86_64_TLSDESC
+    for (var i = 0; i < 4; i += 1) {
+        store64(b + DSO_MORE + i * 24, DSO_MORE + 512 + i * 8);
+        store64(b + DSO_MORE + i * 24 + 8, kinds[i]);
+        store64(b + DSO_MORE + i * 24 + 16, 8);
+    }
+    memcpy(b + DSO_MORE + 640, "\x48\x8d\x05\x91\xff\xff\xff", 7);             # lea rax, [rip - 111]
+    memcpy(b + DSO_MORE + 647, "\xff\x10", 2);                                 # call [rax]
+    memcpy(b + DSO_MORE + 649, "\x64\x48\x03\x04\x25\x00\x00\x00\x00\xc3", 10);  # add rax, fs:[0]; ret
+    var ph = b + 176;
+    store16(b + 56, 3);
+    store32(ph, 7);                   # PT_TLS
+    store32(ph + 4, 4);
+    store64(ph + 8, DSO_MORE + 1032);
+    store64(ph + 16, DSO_MORE + 1032);
+    store64(ph + 32, 16);
+    store64(ph + 40, 40);
+    store64(ph + 48, 32);
+    store64(b + DSO_MORE + 1032, 0x7A);
+    store64(b + DSO_MORE + 1040, 0x7B);
+    var y = b + DSO_SYMS + 48;
+    store8(y + 4, 0x16);              # STB_GLOBAL, STT_TLS
+    store64(y + 8, 8);
+    return 0;
+}
+
+# The import is a thread-local one: its offset from %fs.
+fn _dso_tls_import(b, d): i64 { return store64(b + DSO_RELA + 8, (3 << 32) | 18); }
+
 # ---- the rows' helpers ----
 
 # The fixtures' names, cwd-relative. Static: the children end every alloc() pointer.
@@ -182,6 +226,8 @@ var _dsr_e[64];                       # __environ and environ
 var _dsr_n[64];                       # word_n 0xD4, slot_n = word_a; needs _dsr_e eight times, then _dsr_a
 var _dsr_i[64];                       # word_i 0xE5, and _dso_init
 var _dsr_p[64];                       # word_p 0xF6, and _dso_relr
+var _dsr_t[64];                       # word_t 0x17, slot_t thread-local, and _dso_tls
+var _dsr_v[64];                       # word_v 0x28, slot_v = where slot_t is from %fs
 var _dsr_u[64];                       # word_u, and _dso_unloadable
 var _dsr_az[64];                      # two names whose 32-bit hashes (h * 33 + c) are one:
 var _dsr_bY[64];                      # 'a' * 33 + 'z' == 'b' * 33 + 'Y'
@@ -301,9 +347,47 @@ fn _dsr_fs(): i64 {
     alloc_reset();
     var p = _dsr_plant();
     _dsr_put(1, load64(t) == t && load64(t + 16) == t && load64(t1) == t1);
-    store64(t + 8, 9);                # as libc writes to its thread's block
-    store64(t1 + 8, 9);
+    store64(t + 40, 9);               # as libc writes to its thread's block, on both sides of %fs
+    store64(t1 - 8, 9);
     _dsr_put(2, _dsr_changed(p));
+    return 0;
+}
+
+# 1 when thread block `tp` holds library `h`'s variables as they start out, a multiple of 32 plus 8.
+fn _dsr_fresh(tp, h): i64 {
+    var v = tp + load64(_dsr_at(h) + DSO_MORE + 512) - 8;
+    if (v >= tp || v % 32 != 8) { return 0; }
+    return load64(v) == 0x7A && load64(v + 8) == 0x7B && load64(v + 16) == 0 && load64(v + 32) == 0;
+}
+
+fn _dsr_thread_local(): i64 {
+    var t1 = dynlib_bootstrap_tls();
+    var h = dynlib_open(&_dsr_t);
+    _dsr_put(0, _dsr_fresh(t1, h));
+    var other[128];
+    memcpy(&other, "./", 2);
+    memcpy(&other + 2, &_dsr_t, strlen(&_dsr_t) + 1);
+    var h2 = dynlib_open(&other);
+    var got = _dsr_at(h) + DSO_MORE + 512;
+    var apart = load64(got) - load64(_dsr_at(h2) + DSO_MORE + 512);
+    _dsr_put(1, _dsr_fresh(t1, h2) && (apart >= 40 || apart <= 0 - 40));
+    store64(t1 + load64(got), 5);
+    var t = dynlib_bootstrap_tls();   # the calling thread's from here on
+    _dsr_put(2, _dsr_fresh(t, h) && _dsr_fresh(t, h2));
+    _dsr_put(3, load64(t) == t && load64(t1) == t1 && load64(t1 + load64(got)) == 5);
+    var here = t + load64(got);
+    _dsr_put(4, load64(load64(t + 8) + load64(got + 8) * 16) + load64(got + 16) == here);
+    _dsr_put(5, fncall0(_dsr_at(h) + DSO_MORE + 640) == here);
+    _dsr_put(6, dynlib_sym(h, "slot_t") == here);
+    var hv = dynlib_open(&_dsr_v);
+    _dsr_put(7, _dsr_word(hv, "slot_v") == load64(got));
+    var placed = 0;
+    for (var i = 0; i < 2000; i += 1) {              # 2,000 * 40 bytes are more than the room
+        dynlib_close(h2);
+        h2 = dynlib_open(&other);
+        placed += _dsr_fresh(t, h2);
+    }
+    _dsr_put(8, placed);
     return 0;
 }
 
@@ -499,6 +583,12 @@ fn _dsr_system(reset): i64 {
     }
     _dsr_put(6, fncall1(dynlib_sym(hc, "dup"), 0 - 1) & 0xFFFFFFFF);
     _dsr_put(7, fncall1(dynlib_sym(hc, "getenv"), "UUUUUUU"));
+    var err = fncall0(dynlib_sym(hc, "__errno_location"));
+    _dsr_put(10, load32(err));
+    var ht = dynlib_open(&_dsr_t);
+    var own = fncall1(dynlib_sym(dynlib_open("/lib64/ld-linux-x86-64.so.2"), "__tls_get_addr"),
+      _dsr_at(ht) + DSO_MORE + 520);
+    _dsr_put(11, own == dynlib_sym(ht, "slot_t") && load64(own) == 0x7B);
     if (reset == 1) { _dsr_put(8, _dsr_changed(p)); }
     return 0;
 }
@@ -525,6 +615,8 @@ fn _dsr_system_rows(): i64 {
     _dsr_run(&_dsr_system_reset);
     assert_eq(_dsr_got(1), 1, "S after a reset libm.so.6 is the library that was open, and finds cos");
     assert_eq(_dsr_got(6), 0xFFFFFFFF, "S a failing libc call answers -1");
+    assert_eq(_dsr_got(10), 9, "S and errno is EBADF");
+    assert_eq(_dsr_got(11), 1, "S glibc's __tls_get_addr finds a library's thread-local variable");
     assert_eq(_dsr_got(7), 0, "S libc's getenv finds nothing in the empty environ");
     assert_eq(_dsr_got(8), 0, "S neither writes to the program's megabyte");
     if (hz == 0) {
@@ -546,6 +638,8 @@ fn _dsr_rows(): i64 {
     _dsr_name(&_dsr_n, "dsr_n.so");
     _dsr_name(&_dsr_i, "dsr_i.so");
     _dsr_name(&_dsr_p, "dsr_p.so");
+    _dsr_name(&_dsr_t, "dsr_t.so");
+    _dsr_name(&_dsr_v, "dsr_v.so");
     _dsr_name(&_dsr_u, "dsr_u.so");
     _dsr_name(&_dsr_az, "dsr_az.so");
     _dsr_name(&_dsr_bY, "dsr_bY.so");
@@ -560,15 +654,19 @@ fn _dsr_rows(): i64 {
     made += _dso_write(&_dsr_i, "word_i", 0xE5, "slot_i", 0, 0);
     _dso_more = &_dso_relr;
     made += _dso_write(&_dsr_p, "word_p", 0xF6, "slot_p", 0, 0);
+    _dso_more = &_dso_tls;
+    made += _dso_write(&_dsr_t, "word_t", 0x17, "slot_t", 0, 0);
+    _dso_more = &_dso_tls_import;
+    made += _dso_write(&_dsr_v, "word_v", 0x28, "slot_v", "slot_t", 0);
     _dso_more = &_dso_unloadable;
     made += _dso_write(&_dsr_u, "word_u", 1, "slot_u", 0, 0);
     _dso_more = 0;
     made += _dso_write(&_dsr_az, "word_az", 0xAF, "slot_az", 0, 0);
     made += _dso_write(&_dsr_bY, "word_bY", 0xBF, "slot_bY", 0, 0);
     _dsr_r = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
-    assert_eq(made, 10, "the test libraries are written");
+    assert_eq(made, 12, "the test libraries are written");
     assert_gt(_dsr_r, 0, "the page the children answer in is mapped");
-    if (made != 10 || _dsr_r <= 0) { return 0; }
+    if (made != 12 || _dsr_r <= 0) { return 0; }
 
     test_group("R1: a library, a reset, the same library again");
     _dsr_run(&_dsr_same);
@@ -596,6 +694,18 @@ fn _dsr_rows(): i64 {
     assert_eq(_dsr_got(0), 1, "T each call gives a block of its own");
     assert_eq(_dsr_got(1), 1, "T after a reset both still name themselves");
     assert_eq(_dsr_got(2), 0, "T a write to them changes no word of the program's megabyte");
+
+    test_group("V: thread-local variables");
+    _dsr_run(&_dsr_thread_local);
+    assert_eq(_dsr_got(0), 1, "V a library loaded after the block was made has its variables in it");
+    assert_eq(_dsr_got(1), 1, "V a second library's are apart from them");
+    assert_eq(_dsr_got(2), 1, "V a block made after both has them as they start out");
+    assert_eq(_dsr_got(3), 1, "V a write to one thread's copy is that thread's alone, and no block lost its address");
+    assert_eq(_dsr_got(4), 1, "V module and offset lead to the variable, as __tls_get_addr reads them");
+    assert_eq(_dsr_got(5), 1, "V so does a TLSDESC call");
+    assert_eq(_dsr_got(6), 1, "V dynlib_sym answers the calling thread's copy");
+    assert_eq(_dsr_got(7), 1, "V another library's import of the variable is the same offset");
+    assert_eq(_dsr_got(8), 2000, "V a closed library's range is used again");
 
     test_group("E: libc's empty environ");
     _dsr_run(&_dsr_environ);
@@ -688,6 +798,8 @@ fn _dsr_rows(): i64 {
     xunlink(&_dsr_n);
     xunlink(&_dsr_i);
     xunlink(&_dsr_p);
+    xunlink(&_dsr_t);
+    xunlink(&_dsr_v);
     xunlink(&_dsr_u);
     xunlink(&_dsr_az);
     xunlink(&_dsr_bY);

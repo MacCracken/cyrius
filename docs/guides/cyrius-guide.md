@@ -11562,7 +11562,9 @@ workers running handed them to the program: a worker's slots read the program's 
 wrote into the program's memory, and a join after the reset could unmap a range the program's
 bytes named. A handle taken before a reset can be joined after it. A program `regex_compile`
 returned is the caller's heap and dies with the reset like any other allocation, with the
-buffers its matches work in: `lib/regex.cyr` keeps nothing for the process (6.7.22).
+buffers its matches work in: `lib/regex.cyr` keeps nothing for the process (6.7.22). A library
+`dynlib_open` loaded stays loaded, and its handle good (6.8.1): what `lib/dynlib.cyr` keeps is in
+mappings of its own.
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
