@@ -49,6 +49,14 @@
 #   sibci Rust         (6.7.20, no golden: sibci.sh hid them) the caller's cargo / rustc / rustup
 #                      reach a step from its PATH, else $HOME/.cargo/bin, with RUSTUP_HOME and
 #                      CARGO_HOME the caller's, else $HOME/.rustup and $HOME/.cargo
+#   sibci values       (6.8.1, no golden: run-ci.py rendered every value but the repository's name
+#                      empty) github.workspace in every spelling and place, GITHUB_WORKSPACE, the env
+#                      context, runner.temp, github.job; an expression rendered empty is named in the
+#                      FAIL line of the step that read it
+#   sibci absent       (6.8.1) a step whose own shell did not find a program the box does not have is a
+#                      SKIP naming it, counted in the summary line; every other 127 stays a FAIL
+#   sibci skipped      (6.8.1) a skipped step that sets a variable through $GITHUB_ENV, or installs the
+#                      program a step did not find, is named in the job's later FAIL lines
 #   cymlcheck          116 TOML cases in [[entries]] blocks (every tomllib error class, mutated
 #                      documents, nesting either side of Python's recursion limit), CR LF, the
 #                      `---` terminator, and the git-tracked content/**.cyml walk
@@ -104,6 +112,24 @@
 # mutant: inner_dropped programs/release/place.cyr _sub_place_units "        hc_sba(sb, inner);" => "" -> "place/run differs"
 # mutant: last_unit_wins programs/release/place.cyr _place_unit "vec_push(vec_get(e, 2), u); return 0; }" => "vec_set(e, 2, vec_new()); vec_push(vec_get(e, 2), u); return 0; }" -> "place/run differs"
 # mutant: rerun_appended programs/release/place.cyr _sub_place_units "hc_n(inner) > 0 && hc_find(inner, opened, 0) < 0" => "hc_n(inner) > 0" -> "place/run differs"
+# 6.8.1's, run by programs/dev/mutate.cyr:
+# mutant: workspace_empty programs/folds/ci_context.cyr _ci_value "return cx.repo; }" => "return 0; }" -> "sibci on the filed workflow"
+# mutant: workspace_env_unset programs/folds/ci_steps.cyr _ci_step_env "    hc_env_set(senv, \"GITHUB_WORKSPACE\", cx.repo);\n" => "" -> "sibci values: 'workspace in the script'"
+# mutant: workdir_unrendered programs/folds/ci_steps.cyr _ci_step_dir "ci_render(cx, wd)" => "wd" -> "sibci values: 'workspace in working-directory'"
+# mutant: env_context_dropped programs/folds/ci_context.cyr _ci_value "return v;" => "return 0;" -> "sibci values: 'env context'"
+# mutant: literal_brace_ends programs/folds/ci_context.cyr _ci_expr_end "q = 1 - q;" => "q = 0;" -> "sibci values: 'rendered empty'"
+# mutant: lost_unnamed programs/folds/ci_context.cyr ci_render "_ci_push_once(cx.lost, " => "_ci_push_once(vec_new(), " -> "sibci values: 'rendered empty'"
+# mutant: absent_is_fail programs/folds/ci_steps.cyr ci_run "if (rc == 127) {" => "if (rc == 1270) {" -> "sibci absent: 'plain'"
+# mutant: absent_any_shell programs/folds/ci_context.cyr _ci_not_found " || hc_eqc(vec_get(f, 0), CI_SH0) == 0" => "" -> "sibci absent: 'a nested shell'"
+# mutant: absent_stderr_only programs/folds/ci_steps.cyr ci_run "x = _ci_not_found(so);" => "" -> "sibci absent: 'in a pipe'"
+# mutant: own_never programs/folds/ci_steps.cyr ci_run "_ci_own_program(&cx, jobs, senv, x) == 0" => "1 == 1" -> "sibci absent: 'installed by the workflow'"
+# mutant: own_source_unread programs/folds/ci_context.cyr _ci_own_program "return _ci_holds(cx.repo, x, 0);" => "return 0;" -> "sibci absent: 'source in the repo'"
+# mutant: absent_on_caller_path programs/folds/ci_steps.cyr ci_run "hc_which(hc_cstr(x)) == 0 && " => "" -> "sibci absent: 'on the caller's PATH'"
+# mutant: path_note_always programs/folds/ci_context.cyr ci_fail_notes " && hc_which_in(hc_cstr(x), senv) == 0" => "" -> "sibci absent: 'a PATH of its own'"
+# mutant: lost_on_two_lines programs/folds/ci_context.cyr ci_render "hc_replace(hc_sub(s, k, e + 2), hc_s(\"\\n\"), hc_s(\" \"))" => "hc_sub(s, k, e + 2)" -> "sibci values: 'rendered empty over two lines'"
+# mutant: absent_uncounted programs/folds/ci_steps.cyr ci_run "ci_absent_n = ci_absent_n + 1;" => "" -> "sibci absent: the summary"
+# mutant: sudo_setter_unnamed programs/folds/ci_steps.cyr ci_run "_ci_put(out_fd, hc_sbend(lsb));\n                    _ci_skip_note(skipped, name, run, 0);" => "_ci_put(out_fd, hc_sbend(lsb));" -> "sibci skipped: 'after the sudo step'"
+# mutant: supplied_still_named programs/folds/ci_context.cyr _ci_all_set "return 1;" => "return 0;" -> "sibci skipped: 'before the sudo step'"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -640,6 +666,247 @@ else
     _rustrun home home "$RH/.rustup" "$RH/.cargo" PATH="$FB:/usr/local/bin:/usr/bin:/bin" HOME="$RH"
 fi
 _axis_end "sibci Rust: the caller's cargo / rustc / rustup reach a step (its PATH, else \$HOME/.cargo/bin), with its RUSTUP_HOME and CARGO_HOME"
+
+# ── sibci: GitHub's values, a program not on the box, a skipped step (6.8.1; no golden) ─────────
+# _cirow <label> <step name> <want>: the step's line in $CILOG, read as `<TAG> <text after the |>`.
+_cirow() {
+    _got=$(sed -e "s|$T|@T@|g" "$CILOG" | sed -n "s/^\(....\) \[.*\] $2  *| /\1 /p" || true)
+    [ "$_got" = "$3" ] || _fail "$1: '$2' reads '$_got', want '$3'"
+}
+# _cirun <fold>: sibci on $FOLDS/<fold>; its summary to $CISUM, its step log to $CILOG
+_cirun() {
+    (cd "$T" && PATH="$T/callerbin:$FB:$PATH" CYRIUS_FOLDS_ROOT="$FOLDS" CYRIUS_STORE="$STORE" CI_TIMEOUT=20 \
+        "$BIN/sibci" "$1" v1 "$T/siv" > "$T/o" 2> "$T/e") || true
+    CISUM=$(cat "$T/o")
+    CILOG="$T/siv/$1/ci.log"
+}
+mkdir -p "$T/callerbin"
+printf '#!/bin/sh\necho caller\n' > "$T/callerbin/zz-caller-tool"
+chmod +x "$T/callerbin/zz-caller-tool"
+
+_axis_begin
+# the filed workflow, as filed (its pin is the stand-in store's)
+mkdir -p "$T/demo_src/dot-github/workflows"
+printf '[package]\nname = "demo"\nversion = "0.1.0"\ncyrius = "9.9.9"\n' > "$T/demo_src/cyrius.cyml"
+cat > "$T/demo_src/dot-github/workflows/ci.yml" <<'YML'
+name: CI
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PREFIX: ${{ github.workspace }}/.prefix
+    steps:
+      - name: The workspace path is the checkout
+        run: |
+          echo "PREFIX=$PREFIX"
+          [ "$PREFIX" = "$PWD/.prefix" ]
+YML
+_mkfold demo "$T/demo_src"
+_cirun demo
+[ "$CISUM" = "demo @ v1 (pin 9.9.9): rc=0 ok=1 fail=0 skip=0" ] || _fail "sibci on the filed workflow: '$CISUM', want rc=0 ok=1 fail=0 skip=0"
+mkdir -p "$T/values_src/dot-github/workflows" "$T/values_src/sub"
+: > "$T/values_src/sub/here.txt"
+printf '[package]\nname = "values"\ncyrius = "9.9.9"\n' > "$T/values_src/cyrius.cyml"
+cat > "$T/values_src/dot-github/workflows/ci.yml" <<'YML'
+name: CI
+on: [push]
+env:
+  WF: ${{ github.workspace }}/wf
+jobs:
+  values:
+    runs-on: ubuntu-latest
+    env: {JOB: "${{github.workspace}}/job"}
+    steps:
+      - name: workspace in the script
+        run: '[ "${{ github.workspace }}" = "$PWD" ] && [ "$GITHUB_WORKSPACE" = "$PWD" ] && echo ok'
+      - name: workspace in every env
+        env:
+          STEP: ${{ github['workspace'] }}/step
+          CASE: ${{  GitHub.Workspace  }}
+        run: '[ "$WF $JOB $STEP $CASE" = "$PWD/wf $PWD/job $PWD/step $PWD" ] && echo ok'
+      - name: workspace in working-directory
+        working-directory: ${{ github.workspace }}/sub
+        run: '[ -f here.txt ] && [ "$PWD" = "$GITHUB_WORKSPACE/sub" ] && echo ok'
+      - name: no env overrides it
+        env:
+          GITHUB_WORKSPACE: /elsewhere
+        run: '[ "$GITHUB_WORKSPACE" = "$PWD" ] && echo ok'
+      - name: env context
+        env:
+          OWN: own
+        run: '[ "${{ env.JOB }}|${{ env.OWN }}|${{ env.NOT_SET }}|" = "$PWD/job|own||" ] && echo ok'
+      - name: runner and job
+        run: '[ "${{ runner.temp }}|${{ github.job }}" = "$RUNNER_TEMP|values" ] && [ "$GITHUB_JOB" = values ] && echo ok'
+      - name: rendered empty
+        env:
+          REF: ${{ github.ref }}
+        run: echo "[$REF][${{ github.ref }}][${{ format('{{{0}}}', github.workspace) }}]"; exit 1
+      - name: rendered empty over two lines
+        run: |
+          exit ${{ github.run_id ||
+            1 }}1
+      - name: rendered empty and passing
+        run: echo "[${{ secrets.TOKEN }}]"
+      - name: no such directory
+        working-directory: ${{ github.workspace }}/nowhere
+        run: echo ran
+  default_dir:
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}/sub
+    steps:
+      - name: workspace in a default
+        run: '[ -f here.txt ] && echo ok'
+YML
+_mkfold values "$T/values_src"
+_cirun values
+for r in "workspace in the script" "workspace in every env" "workspace in working-directory" \
+    "no env overrides it" "env context" "runner and job" "workspace in a default"; do
+    _cirow "sibci values" "$r" "OK   ok"
+done
+_cirow "sibci values" "rendered empty" "FAIL [][][] — rendered empty here: \${{ github.ref }}, \${{ format('{{{0}}}', github.workspace) }}"
+_cirow "sibci values" "rendered empty over two lines" "FAIL  — rendered empty here: \${{ github.run_id ||   1 }}"
+_cirow "sibci values" "rendered empty and passing" "OK   []"
+_cirow "sibci values" "no such directory" "FAIL no such working-directory: @T@/siv/values/copy/nowhere"
+_axis_end "sibci: the filed workflow passes; github.workspace, GITHUB_WORKSPACE, the env context, runner.temp and github.job read as on GitHub, and a value it does not know is named in the FAIL line"
+
+_axis_begin
+mkdir -p "$T/absent_src/dot-github/workflows" "$T/absent_src/tools"
+printf '[package]\nname = "absent"\ncyrius = "9.9.9"\n' > "$T/absent_src/cyrius.cyml"
+: > "$T/absent_src/tools/zz-source.cyr"
+printf 'zz-nested --x\n' > "$T/absent_src/tools/nested.sh"
+cat > "$T/absent_src/dot-github/workflows/ci.yml" <<'YML'
+name: CI
+on: [push]
+jobs:
+  absent:
+    runs-on: ubuntu-latest
+    steps:
+      - name: plain
+        run: |
+          echo before
+          zz-plain test
+      - name: again
+        run: zz-plain another
+      - name: exec
+        run: exec zz-exec
+      - name: under sh
+        shell: sh
+        run: zz-sh
+      - name: in a pipe
+        shell: bash
+        run: zz-pipe 2>&1 | cat
+      - name: under continue-on-error
+        continue-on-error: true
+        run: zz-coe
+      - name: dash's message
+        run: |
+          echo "$0: 1: zz-dash: not found" >&2
+          exit 127
+      - name: a nested shell
+        run: sh -c zz-inner
+      - name: a script of the repo
+        run: sh tools/nested.sh
+      - name: a file the step names
+        run: ./zz-file
+      - name: exit 127
+        run: exit 127
+      - name: a toolchain program
+        run: cyrius-zz
+      - name: the repo's own program
+        run: absent --version
+      - name: installed by the workflow
+        run: zz-pkg --version
+      - name: built by the workflow
+        run: zz-built
+      - name: source in the repo
+        run: zz-source
+      - name: installed under HOME
+        run: mkdir -p "$HOME/.local/bin" && touch "$HOME/.local/bin/zz-home" && zz-home
+      - name: on the caller's PATH
+        run: zz-caller-tool
+      - name: a PATH of its own
+        run: PATH=/nonexistent; cat x
+      - name: not the last word
+        run: zz-early || { echo "zz-early failed" >&2; exit 127; }
+  other:
+    steps:
+      - name: Set up the package
+        run: |
+          pkg install -y zz-pkg@2
+          cc -o out/zz-built x.c
+YML
+_mkfold absent "$T/absent_src"
+_cirun absent
+for r in "plain:zz-plain" "again:zz-plain" "exec:zz-exec" "under sh:zz-sh" "in a pipe:zz-pipe" \
+    "under continue-on-error:zz-coe" "dash's message:zz-dash"; do
+    _cirow "sibci absent" "${r%%:*}" "SKIP needs ${r#*:}, which is not on this box — cannot run here"
+done
+_cifail() {  # <step name>...: each is a FAIL, whatever its text
+    for r; do
+        grep -q "^FAIL \[ci.yml\] \[absent\] \[[a-z -]*\] $r  *| " "$CILOG" || _fail "sibci absent: '$r' is not a FAIL: $(grep -F "] $r " "$CILOG" || echo 'no line')"
+    done
+}
+_cifail "a nested shell" "a script of the repo" "a file the step names" "exit 127" "a toolchain program" \
+    "the repo's own program" "installed by the workflow" "built by the workflow" "source in the repo" \
+    "installed under HOME" "not the last word"
+_cirow "sibci absent" "on the caller's PATH" "FAIL ci-step: line 1: zz-caller-tool: command not found — the caller has @T@/callerbin/zz-caller-tool, which the steps' PATH does not reach"
+_cirow "sibci absent" "a PATH of its own" "FAIL ci-step: line 1: cat: command not found"
+[ "$CISUM" = "absent @ v1 (pin 9.9.9): rc=1 ok=0 fail=13 skip=7 (7 need a program not on this box: zz-plain, zz-exec, zz-sh, zz-pipe, zz-coe, zz-dash)" ] \
+    || _fail "sibci absent: the summary reads '$CISUM'"
+_axis_end "sibci: a program the step's own shell did not find and the box does not have is a SKIP by name, counted in the summary; every other 127 is a FAIL"
+
+_axis_begin
+mkdir -p "$T/skipped_src/dot-github/workflows"
+printf '[package]\nname = "skipped"\ncyrius = "9.9.9"\n' > "$T/skipped_src/cyrius.cyml"
+cat > "$T/skipped_src/dot-github/workflows/ci.yml" <<'YML'
+name: CI
+on: [push]
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Cyrius toolchain
+        run: echo "CYRIUS_HOME=$HOME/.cyrius" >> "$GITHUB_ENV"
+      - name: before the sudo step
+        run: exit 1
+      - name: Install a runner
+        run: |
+          echo "sudo: a password is required" >&2; exit 1
+          sudo apt-get install -y zz-runner
+          for arch in a b; do
+            echo "RUN_$(echo "$arch" | tr a-z A-Z)=1" >> "$GITHUB_ENV"
+          done
+      - name: after the sudo step
+        run: '[ -n "$RUN_A" ]'
+      - name: the program it installs
+        run: zz-runner x
+      - name: passing after it
+        run: echo fine
+      - name: Setup the display
+        run: |
+          # GITHUB_ENV > a comment is no write
+          echo "ZZ_DISPLAY=:9" >> $GITHUB_ENV
+          printf 'ZZ_AUTH=%s\n' x | tee -a "$GITHUB_ENV"
+      - name: after both, not gating
+        continue-on-error: true
+        run: echo tail; exit 1
+  two:
+    steps:
+      - name: another job
+        run: exit 1
+YML
+_mkfold skipped "$T/skipped_src"
+_cirun skipped
+_sudo="'Install a runner', which"
+_cirow "sibci skipped" "before the sudo step" "FAIL "
+_cirow "sibci skipped" "after the sudo step" "FAIL  — after the skipped step $_sudo sets variables through \$GITHUB_ENV"
+_cirow "sibci skipped" "the program it installs" "FAIL ci-step: line 1: zz-runner: command not found — after the skipped step $_sudo installs zz-runner and sets variables through \$GITHUB_ENV"
+_cirow "sibci skipped" "passing after it" "OK   fine"
+_cirow "sibci skipped" "after both, not gating" "FAIL NON-GATING (continue-on-error: true) — tail — after the skipped step $_sudo sets variables through \$GITHUB_ENV, and 'Setup the display', which sets ZZ_DISPLAY, ZZ_AUTH through \$GITHUB_ENV"
+_cirow "sibci skipped" "another job" "FAIL "
+_axis_end "sibci: a skipped step that sets a variable or installs the missing program is named in the job's later FAIL lines, and in no other"
 
 # ── run_ci's YAML (6.7.17's repair of what run-ci.py misread) ─────────────────────────────
 # Block scalar headers (`|-` / `|+` / `>` / `>-` / an indentation digit / a header comment) and

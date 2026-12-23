@@ -1,0 +1,358 @@
+# programs/folds/ci_context.cyr — what a workflow step reads that is not in its script (the `${{ }}`
+# values), and why a step could not run on this box (a program it does not have, a skipped step it
+# needed). ci_steps.cyr's other half; not a program.
+#
+# WHY. GitHub always sets some values, and until 6.8.1 the runner rendered every `${{ }}` but the
+# repository's name as nothing: a step that read `${{ github.workspace }}` failed here and passed
+# there. A value the runner knows is given; one it does not know renders empty, and if the step then
+# fails, its FAIL line names the expression. CHANGELOG [6.8.1]
+
+include "programs/dev/helper_common.cyr"
+
+struct CiCtx {
+    repo;        # the copy, an absolute path: github.workspace
+    repo_name;   # github.event.repository.name
+    temp;        # runner.temp
+    job;         # the running job's id: github.job
+    env;         # the `env` context, a vec of [name, value]: the workflow's, the job's, the step's
+    lost;        # the expressions ci_render had no value for (each once) since the caller emptied it
+}
+
+# ── `${{ }}` ─────────────────────────────────────────────────────────────────────────────
+
+fn _ci_id_byte(c, first): i64 {
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95) { return 1; }
+    if (first == 0 && ((c >= 48 && c <= 57) || c == 45)) { return 1; }
+    return 0;
+}
+
+fn _ci_blanks(e, i): i64 {
+    while (i < hc_n(e)) {
+        var c = hc_at(e, i);
+        if (c != 32 && c != 9 && c != 10) { break; }
+        i = i + 1;
+    }
+    return i;
+}
+
+# The parts of a context reference — `a.b.c`, `a['b'].c`, blanks allowed around each part — or 0
+# when the expression is anything else (an operator, a call, a literal).
+fn _ci_ref(e): i64 {
+    var parts = vec_new();
+    var i = _ci_blanks(e, 0);
+    var want = 1;        # an identifier must come next
+    while (i < hc_n(e) || want == 1) {
+        if (want == 1) {
+            var s = i;
+            while (i < hc_n(e) && _ci_id_byte(hc_at(e, i), i == s) == 1) { i = i + 1; }
+            if (i == s) { return 0; }
+            vec_push(parts, hc_sub(e, s, i));
+            want = 0;
+        } elif (hc_at(e, i) == 46) {
+            i = i + 1;
+            want = 1;
+        } elif (hc_at(e, i) == 91) {
+            i = _ci_blanks(e, i + 1);
+            if (i >= hc_n(e) || hc_at(e, i) != 39) { return 0; }
+            var q = hc_findb(e, 39, i + 1);
+            if (q < 0) { return 0; }
+            vec_push(parts, hc_sub(e, i + 1, q));
+            i = _ci_blanks(e, q + 1);
+            if (i >= hc_n(e) || hc_at(e, i) != 93) { return 0; }
+            i = i + 1;
+        } else {
+            return 0;
+        }
+        i = _ci_blanks(e, i);
+    }
+    return parts;
+}
+
+# Python str.lower() for ASCII.
+fn _ci_lower(s): i64 {
+    var sb = hc_sb();
+    var i = 0;
+    while (i < hc_n(s)) {
+        var c = hc_at(s, i);
+        if (c >= 65 && c <= 90) { c = c + 32; }
+        hc_sbb(sb, c);
+        i = i + 1;
+    }
+    return hc_sbend(sb);
+}
+
+# The value of NAME in a vec of [name, value], or 0.
+fn _ci_get(pairs, name): i64 {
+    var i = 0;
+    while (i < vec_len(pairs)) {
+        if (hc_eq(vec_get(vec_get(pairs, i), 0), name) == 1) { return vec_get(vec_get(pairs, i), 1); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# What an expression is worth here, or 0 when the runner does not know. GitHub reads a context's and
+# a property's name in any case, an environment variable's as written; a variable nothing set is
+# empty there too.
+fn _ci_value(cx: *CiCtx, e): i64 {
+    var p = _ci_ref(e);
+    if (p == 0) { return 0; }
+    var n = vec_len(p);
+    var c = _ci_lower(vec_get(p, 0));
+    if (n == 2 && hc_eqc(c, "env") == 1) {
+        var v = _ci_get(cx.env, vec_get(p, 1));
+        if (v == 0) { return hc_s(""); }
+        return v;
+    }
+    var path = _ci_lower(hc_join(p, "."));
+    if (hc_eqc(path, "github.workspace") == 1) { return cx.repo; }
+    if (hc_eqc(path, "github.event.repository.name") == 1) { return cx.repo_name; }
+    if (hc_eqc(path, "github.job") == 1) { return cx.job; }
+    if (hc_eqc(path, "runner.temp") == 1) { return cx.temp; }
+    return 0;
+}
+
+# Where the expression whose text starts at `i` ends (its `}}`), or -1. A `}}` inside a '…' literal
+# is text: `format('{{{0}}}', …)`.
+fn _ci_expr_end(s, i): i64 {
+    var q = 0;
+    var j = i;
+    while (j + 1 < hc_n(s)) {
+        var c = hc_at(s, j);
+        if (c == 39) { q = 1 - q; }
+        if (q == 0 && c == 125 && hc_at(s, j + 1) == 125) { return j; }
+        j = j + 1;
+    }
+    return hc_findc(s, "}}", i);
+}
+
+# `s` with each `${{ … }}` replaced by its value; one the runner has no value for is dropped and
+# added to cx.lost, on one line.
+fn ci_render(cx: *CiCtx, s): i64 {
+    var sb = hc_sb();
+    var pos = 0;
+    loop {
+        var k = hc_findc(s, "${{", pos);
+        if (k < 0) { break; }
+        var e = _ci_expr_end(s, k + 3);
+        if (e < 0) { break; }
+        hc_sba(sb, hc_sub(s, pos, k));
+        var v = _ci_value(cx, hc_sub(s, k + 3, e));
+        if (v != 0) { hc_sba(sb, v); }
+        else { _ci_push_once(cx.lost, hc_replace(hc_sub(s, k, e + 2), hc_s("\n"), hc_s(" "))); }
+        pos = e + 2;
+    }
+    hc_sba(sb, hc_sub(s, pos, hc_n(s)));
+    return hc_sbend(sb);
+}
+
+fn _ci_push_once(v, s): i64 {
+    var i = 0;
+    while (i < vec_len(v)) {
+        if (hc_eq(vec_get(v, i), s) == 1) { return 0; }
+        i = i + 1;
+    }
+    vec_push(v, s);
+    return 0;
+}
+
+# ── a program that is not on the box ─────────────────────────────────────────────────────────
+
+# The $0 each step's shell gets, so a message of its own (`ci-step: line 3: make: command not
+# found`) is told from a script's or a program's.
+var CI_SH0 = "ci-step";
+
+# The name in the shell's own not-found message when that is the last line of `out`, else 0. bash
+# writes `ci-step: line 3: make: command not found`, dash `ci-step: 3: make: not found`, both
+# `exec: ` before the name of an `exec`. A name with a `/` is a file the step names: not this.
+fn _ci_not_found(out): i64 {
+    var l = hc_strip(hc_univ_nl(out));
+    l = hc_sub(l, hc_rfind(l, hc_s("\n"), hc_n(l)) + 1, hc_n(l));
+    var f = hc_split(l, 58);
+    if (vec_len(f) < 4 || hc_eqc(vec_get(f, 0), CI_SH0) == 0) { return 0; }
+    var x = hc_strip(vec_get(f, 2));
+    if (hc_eqc(x, "exec") == 1) { x = hc_strip(vec_get(f, 3)); }
+    if (hc_n(x) == 0 || hc_findb(x, 47, 0) >= 0) { return 0; }
+    return x;
+}
+
+# 1 when a script installs or writes a program named `x`: `… install … x` (x@2, x=1.0), `-o x`,
+# `> x`, or a path ending in /x that is neither a system directory's nor a NAME=value. Read by word,
+# to one command: quotes dropped, a comment skipped.
+fn _ci_provides(run, x): i64 {
+    var t = hc_catc(hc_replace(hc_join(run, "\n"), hc_s("\\\n"), hc_s(" ")), "\n");
+    var w = hc_sb();
+    var prev = hc_s("");
+    var inst = 0;
+    var i = 0;
+    while (i < hc_n(t)) {
+        var c = hc_at(t, i);
+        i = i + 1;
+        if (c == 34 || c == 39) { continue; }
+        if (c == 35 && hc_sblen(w) == 0) {
+            while (hc_at(t, i) != 10) { i = i + 1; }
+            continue;
+        }
+        var ends = c == 59 || c == 38 || c == 124 || c == 10 || c == 40 || c == 41;
+        if (ends == 0 && c != 32 && c != 9 && c != 62) { hc_sbb(w, c); continue; }
+        if (hc_sblen(w) > 0) {
+            var word = hc_sbend(w);
+            w = hc_sb();
+            if (_ci_word_provides(word, prev, inst, x) == 1) { return 1; }
+            if (hc_eqc(word, "install") == 1 || hc_eqc(word, "add") == 1) { inst = 1; }
+            if (hc_eqc(word, "i") == 1 && hc_suf(prev, "npm") == 1) { inst = 1; }
+            prev = word;
+        }
+        if (c == 62) { prev = hc_s(">"); }
+        if (ends == 1) { prev = hc_s(""); inst = 0; }
+    }
+    return 0;
+}
+
+fn _ci_word_provides(word, prev, inst, x): i64 {
+    if (hc_eq(hc_basename(word), x) == 1) {
+        if (inst == 1) { return 1; }
+        if (hc_eqc(prev, "-o") == 1 || hc_eqc(prev, "--output") == 1 || hc_eqc(prev, ">") == 1) { return 1; }
+        if (hc_findb(word, 47, 0) < 0 || hc_findb(word, 61, 0) >= 0) { return 0; }
+        var d = hc_dirname(word);
+        if (hc_eqc(d, "/usr/bin") == 1 || hc_eqc(d, "/bin") == 1) { return 0; }
+        return 1;
+    }
+    if (inst == 0) { return 0; }
+    if (hc_pre_s(word, hc_catc(x, "@")) == 1 || hc_pre_s(word, hc_catc(x, "=")) == 1) { return 1; }
+    return 0;
+}
+
+# 1 when the tree at `dir` holds a file `x`, or its source (x.cyr, .sh, .py, .c, .rs): the repo's
+# own program. `.git` and the copy's `lib/` (the resolved deps) are not read, a link not followed.
+fn _ci_holds(dir, x, depth): i64 {
+    var v = hc_listdir(hc_cstr(dir));
+    if (v == 0) { return 0; }
+    var i = 0;
+    while (i < vec_len(v)) {
+        var e = vec_get(v, i);
+        i = i + 1;
+        if (hc_eqc(e, ".git") == 1 || (depth == 0 && hc_eqc(e, "lib") == 1)) { continue; }
+        var p = hc_join2(dir, e);
+        var st[256];
+        if (sys_lstat(hc_cstr(p), &st) != 0) { continue; }
+        if ((load32(&st + STAT_MODE) & 0xF000) == 0x4000) {
+            if (_ci_holds(p, x, depth + 1) == 1) { return 1; }
+            continue;
+        }
+        if (hc_pre_s(e, x) == 0) { continue; }
+        var ext = hc_sub(e, hc_n(x), hc_n(e));
+        if (hc_n(ext) == 0 || hc_eqc(ext, ".cyr") == 1 || hc_eqc(ext, ".sh") == 1) { return 1; }
+        if (hc_eqc(ext, ".py") == 1 || hc_eqc(ext, ".c") == 1 || hc_eqc(ext, ".rs") == 1) { return 1; }
+    }
+    return 0;
+}
+
+# 1 when `x` is a program the workflow itself builds or installs, so its absence is the step's
+# failure and not the box's: one of the toolchain's (its install step is the caller's slot), one a
+# script of the workflow installs or writes, one the copy holds, or one an install left under HOME.
+# In doubt it is the workflow's: a FAIL is read, a wrong SKIP hides a defect.
+fn _ci_own_program(cx: *CiCtx, jobs, senv, x): i64 {
+    if (hc_pre(x, "cy") == 1 || hc_eqc(x, "cxvm") == 1 || hc_eqc(x, "ark") == 1) { return 1; }
+    if (hc_eq(x, cx.repo_name) == 1) { return 1; }
+    var j = 0;
+    while (j < vec_len(jobs)) {
+        var steps = vec_get(vec_get(jobs, j), 2);
+        var k = 0;
+        while (k < vec_len(steps)) {
+            if (_ci_provides(vec_get(vec_get(steps, k), 1), x) == 1) { return 1; }
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    var home = hc_env_get(senv, "HOME");
+    if (home != 0) {
+        var in_home = hc_split(hc_s(".local/bin bin .cargo/bin go/bin"), 32);
+        var h = 0;
+        while (h < vec_len(in_home)) {
+            if (hc_exists(hc_cstr(hc_join2(hc_join2(home, vec_get(in_home, h)), x))) == 1) { return 1; }
+            h = h + 1;
+        }
+    }
+    return _ci_holds(cx.repo, x, 0);
+}
+
+# ── the steps that did not run ───────────────────────────────────────────────────────────────
+
+# The variables a script writes to $GITHUB_ENV, as `A, B`; "variables" when a name is not in plain
+# sight (built at run time, or not written by its line's own echo / printf); 0 when it writes none.
+fn _ci_env_sets(run): i64 {
+    var names = vec_new();
+    var hit = 0;
+    var i = 0;
+    while (i < vec_len(run)) {
+        var l = hc_strip(vec_get(run, i));
+        i = i + 1;
+        var at = hc_rfind(l, hc_s("GITHUB_ENV"), hc_n(l));
+        if (at < 0 || hc_pre(l, "#") == 1) { continue; }
+        var to = hc_sub(l, 0, at);
+        if (hc_findb(to, 62, 0) < 0 && hc_has(to, "tee ") == 0) { continue; }
+        hit = 1;
+        if (hc_has(to, "GITHUB_ENV") == 1) { return hc_s("variables"); }
+        if (hc_pre(l, "echo ") == 0 && hc_pre(l, "printf ") == 0) { return hc_s("variables"); }
+        var s = _ci_blanks(l, hc_findb(l, 32, 0));
+        while (s < hc_n(l) && (hc_at(l, s) == 34 || hc_at(l, s) == 39)) { s = s + 1; }
+        var e = s;
+        while (e < hc_n(l) && _ci_id_byte(hc_at(l, e), e == s) == 1) { e = e + 1; }
+        if (e == s || e >= hc_n(l) || (hc_at(l, e) != 61 && hc_at(l, e) != 60)) { return hc_s("variables"); }
+        _ci_push_once(names, hc_sub(l, s, e));
+    }
+    if (hit == 0) { return 0; }
+    return hc_join(names, ", ");
+}
+
+# 1 when every variable of `sets` (_ci_env_sets' answer) is set in the step's environment: the
+# caller supplied what the step skipped by name would have.
+fn _ci_all_set(sets, senv): i64 {
+    if (hc_eqc(sets, "variables") == 1) { return 0; }
+    var v = hc_split(sets, 44);
+    var i = 0;
+    while (i < vec_len(v)) {
+        if (hc_env_get(senv, hc_cstr(hc_strip(vec_get(v, i)))) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Append to a FAIL line what explains it here and not on GitHub: each earlier step of the job that
+# was skipped (`skipped`, a vec of [name, script, 1 when skipped by its name]) and sets variables
+# through $GITHUB_ENV or installs the program `x` the step's shell did not find (0: none), where the
+# caller has that program when only the steps' PATH misses it, and each expression rendered empty.
+fn ci_fail_notes(sb, cx: *CiCtx, skipped, senv, x): i64 {
+    var lead = " — after the skipped step '";
+    var i = 0;
+    while (i < vec_len(skipped)) {
+        var s = vec_get(skipped, i);
+        i = i + 1;
+        var sets = _ci_env_sets(vec_get(s, 1));
+        if (sets != 0 && vec_get(s, 2) == 1) { if (_ci_all_set(sets, senv) == 1) { sets = 0; } }
+        var gives = 0;
+        if (x != 0) { gives = _ci_provides(vec_get(s, 1), x); }
+        if (sets == 0 && gives == 0) { continue; }
+        hc_sbc(sb, lead);
+        lead = ", and '";
+        hc_sba(sb, vec_get(s, 0));
+        hc_sbc(sb, "', which ");
+        if (gives == 1) { hc_sbc(sb, "installs "); hc_sba(sb, x); }
+        if (gives == 1 && sets != 0) { hc_sbc(sb, " and "); }
+        if (sets != 0) { hc_sbc(sb, "sets "); hc_sba(sb, sets); hc_sbc(sb, " through $GITHUB_ENV"); }
+    }
+    if (x != 0) {
+        var at = hc_which(hc_cstr(x));
+        if (at != 0 && hc_which_in(hc_cstr(x), senv) == 0) {
+            hc_sbc(sb, " — the caller has ");
+            hc_sbc(sb, at);
+            hc_sbc(sb, ", which the steps' PATH does not reach");
+        }
+    }
+    if (vec_len(cx.lost) > 0) {
+        hc_sbc(sb, " — rendered empty here: ");
+        hc_sba(sb, hc_join(cx.lost, ", "));
+    }
+    return 0;
+}
