@@ -455,6 +455,7 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 | `state.md` | 2026-10-08 | ✅ Fresh | 6.7.6 SHIPPED (tag `722bba93`); the consumer census rows are gone (CLAUDE.md top rule) — a Consumers row says where consumer state lives instead. |
 | `roadmap.md` | 2026-10-08 | ✅ Fresh (rewritten) | The landed 6.7.x specs, W2 and Break 1 are gone (their record is the CHANGELOG + completed-phases); the consumer follow-ups were MOVED into each consumer's own roadmap; the backlog re-triaged against the 6.7.6 open's premise-check (the shipped bullets struck, among them the pass-1 DRY that 6.6.17 shipped); a silent pair-assignment bug filed. |
 | `roadmap_6.md` | 2026-10-08 | ✅ Fresh | v6.7.x is the active minor (it still said v6.6.x); `net.cyr` §4, AF_UNIX and the syscall-family detail moved in from the roadmap backlog. |
+| `stdlib-review.md` | 2026-12-22 | ✅ Fresh (new) | The stdlib review's inventory (6.8.1, phase S0). Its tables are `programs/dev/stdlib_inventory.cyr --write`'s; each phase of the arc writes them again at its open and its close. |
 | `roadmap-future.md` | 2026-10-08 | ✅ Fresh | Shipped rows deleted rather than struck; `#phf` added from the archived const-eval proposal. |
 | `completed-phases.md` | 2026-10-08 | ✅ Fresh | v6.7.x section (6.7.0–6.7.6); the v6.5.x close corrected to .73; v6.6.x / v6.7.x rows in the per-minor table. |
 | `cycle-discipline.md` | 2026-10-08 | ✅ Fresh | The closeout checklist + ledger. |

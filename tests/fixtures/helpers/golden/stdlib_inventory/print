@@ -1,0 +1,32 @@
+rc=0
+--- stdout
+## totals
+| family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| core | 2 | 1 | 56 | 5 | 2/5 | - | 1/5 | 1 |
+| rest | 2 | - | 10 | 4 | 1/2 | 2 | - | 1 |
+| all | 4 | 1 | 66 | 9 | 3/7 | 2 | 1/5 | 2 |
+
+## core
+| module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
+| `alpha` * | 55 | 5 | 2/5 | 1 | 1 | - | 1 | 1 | 1 | alpha_fill | 3 | 1/5 | 1 + peer, file |
+| `unicode/gamma` | 1 | - | - | - | 1 | - | - | - | - | - | - | - | - |
+
+## rest
+| module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
+| `beta` | 8 | 2 | 1/2 | - | - | 1 | - | - | 1 | alpha_other | 1 | - | - |
+| `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 1 | - | 1 | - | 1 + kernel |
+
+## ladders
+| at | fn | names | a third architecture compiles | then |
+|---|---|---|---|---|
+| `lib/alpha.cyr:3` | `alpha_one` | x86, aarch64 | **nothing** | `return x;` |
+| `lib/alpha.cyr:13` | `alpha_fill` | x86 | aarch64's arm | `return len;` |
+| `lib/alpha.cyr:25` | `alpha_load` | aarch64 | x86's arm | `}` |
+| `lib/alpha.cyr:34` | `alpha_kind` | x86 | aarch64's arm | `}` |
+| `lib/alpha.cyr:42` | `alpha_width` | x86, aarch64 | its own arm | `}` |
+
+stdlib_inventory: 4 modules in 2 families, 3 bench rows read
+--- stderr

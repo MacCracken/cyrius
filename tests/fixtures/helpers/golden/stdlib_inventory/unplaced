@@ -1,0 +1,4 @@
+rc=1
+--- stdout
+--- stderr
+stdlib_inventory: `beta_win` is in no family (the document's `## Families` table)

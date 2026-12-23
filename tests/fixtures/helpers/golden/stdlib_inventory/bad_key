@@ -1,0 +1,4 @@
+rc=1
+--- stdout
+--- stderr
+stdlib_inventory: the document asks for a block that is no family, totals or ladders: steps

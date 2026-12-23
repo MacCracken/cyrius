@@ -1,0 +1,147 @@
+== cyrius.cyml
+[package]
+name = "cyrius"
+version = "0.1.0"
+== src/main.cyr
+include "lib/alpha.cyr"
+#ifdef CYRIUS_TARGET_AGNOS
+include "lib/beta.cyr"
+#endif
+fn main(): i64 { return alpha_one(1); }
+== docs/ecosystem.md
+# Folds
+
+| File | Repo |
+|---|---|
+| `lib/foldy.cyr` | foldy |
+== docs/development/stdlib-review.md
+# A review
+
+<!-- inventory: totals -->
+stale
+<!-- /inventory -->
+
+## Families
+
+| Family | Modules |
+|---|---|
+| core | `alpha` (peer, file), `unicode/gamma` |
+| rest | `beta`, `beta_win` (kernel) |
+
+Prose between the blocks stays.
+
+<!-- inventory: core -->
+<!-- /inventory -->
+<!-- inventory: rest -->
+<!-- /inventory -->
+<!-- inventory: ladders -->
+<!-- /inventory -->
+the end
+== lib/alpha.cyr
+# lib/alpha.cyr: a ladder of every class. alpha_one( in a comment is no call.
+fn alpha_one(x): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    x = x + 1;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    x = x + 2;
+    #endif
+    return x;
+}
+
+fn alpha_fill(buf, len): i64 {
+    #ifndef CYRIUS_ARCH_X86
+    store8(buf, 0);
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    #ifdef CYRIUS_ARCH_X86
+    store8(buf, 1);
+    #endif
+    #endif
+    return len;
+}
+
+fn alpha_load(p): i64 {
+    #ifdef CYRIUS_ARCH_AARCH64
+    return load64(p) + 1;
+    #endif
+    #ifndef CYRIUS_ARCH_AARCH64
+    return load64(p);
+    #endif
+}
+
+fn alpha_kind(): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    return 1;
+    #else
+    return 0;
+    #endif
+}
+
+fn alpha_width(): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    return 1;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    return 2;
+    #endif
+    #ifndef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_ARCH_AARCH64
+    return 3;
+    #endif
+    #endif
+}
+
+fn _alpha_own(n): i64 { return n; }
+== lib/beta.cyr
+include "lib/alpha.cyr"
+#ifdef CYRIUS_TARGET_WIN
+include "lib/beta_win.cyr"
+#endif
+#ifndef CYRIUS_TARGET_WIN
+fn beta_open(path): i64 { return alpha_one(path); }
+#endif
+fn beta_cb(): i64 { return &alpha_load; }
+== lib/beta_win.cyr
+fn beta_open(path): i64 { return 0 - 1; }
+fn beta_read(fd, buf, size): i64 { return size; }
+== lib/unicode/gamma.cyr
+fn _gamma_table(i): i64 { return i; }
+== lib/foldy.cyr
+include "lib/alpha.cyr"
+fn foldy(): i64 { return alpha_kind() + _gamma_table(1); }
+== cbt/tool.cyr
+fn tool(): i64 { return beta_open("x"); }
+== programs/p.cyr
+# beta_open("a comment is no caller")
+fn p(): i64 { var s = "alpha_one(1)"; return alpha_fill(s, 1); }
+== tests/tcyr/core/a.tcyr
+fn t(): i64 { return alpha_one(1) + beta_open("y"); }
+== tests/tcyr/core/own.tcyr
+fn alpha_one(x): i64 { return x; }
+fn t(): i64 { return alpha_one(1); }
+== tests/data/coverage_floors.txt
+# floors
+core 50.0
+lib/alpha.cyr 2/5
+lib/beta.cyr 1/2
+== cov.txt
+core lib/alpha.cyr 5 5
+peer lib/beta_win.cyr 2 Windows
+miss lib/beta.cyr beta_cb
+== fuzz/alpha_fill.fcyr
+# Fuzz: named by its own stem.
+fn f(): i64 { return alpha_fill(0, 0); }
+== fuzz/alpha_other.fcyr
+# Fuzz: lib/beta.cyr, which its opening comment names.
+fn f(): i64 { return beta_open(0); }
+== benches/b.bcyr
+fn bw_one(): i64 { return alpha_one(1); }
+fn bw_two(): i64 { return bw_one() + beta_open(0); }
+fn main(): i64 {
+    bc_row(all, "one", &bw_one, 10);
+    bc_row(all, "two", &bw_two, 10);
+    var b = bench_new("three");
+    bench_run(b, &bw_one, 10);
+    return 0;
+}
