@@ -454,8 +454,9 @@ fn _pf_syscall(S): i64 {
         #
         # Reusing EPE_SYSCALL_DYNAMIC rather than minting a new emitter is deliberate:
         # it already ends in `_pe_dyn_nomatch` (drop args, `mov rax, -38`), and a NEW
-        # cross-fork symbol called from parse/expr/ would need return-0 stubs in the
-        # aarch64 AND cx forks — a miss only real cass/cycc_cx catches. A known-unrouted
+        # cross-fork symbol called from parse/expr/ would need its shim in
+        # src/backend/common/foreign_shims.cyr (tests/gates/platform/foreign_shims_once.sh
+        # builds every driver and names a missing one). A known-unrouted
         # literal cannot match any comparison in the emitted switch, so it lands on that
         # -38 tail by construction; the dead compares cost bytes on a path that is by
         # definition dead on Windows.
