@@ -1,0 +1,141 @@
+# ================================================================
+# Foreign-target shims — the PE and Mach-O emitters a backend does not have, once for every backend.
+# ================================================================
+# parse/ is shared by every fork and names each target's emitters behind a runtime test (`_TARGET_PE == 1`,
+# `_TARGET_MACHO == 1 / 2`). In a backend that cannot write that target the test never holds, but the name must
+# still resolve: a reachable undefined fn refuses the build. These answer without emitting. None is ever a partial
+# implementation: a shim that runs is a routing bug somewhere else.
+#
+# Each driver (src/main*.cyr) includes this file right AFTER its backend's files, whose markers say what that
+# backend is (a `#define` is in force in every file included after it):
+#   BACKEND_NOT_X86          takes the Win64 / PE shims and the x86 Mach-O ones, whose emitters are real in
+#                            x86/emit.cyr (`_pe_user_import`: pe/emit.cyr). The marker is on the others, not on x86,
+#                            because cybs registers no `#define` and it compiles src/main.cyr's files: for cybs
+#                            this section has to be out where nothing is defined.
+#   BACKEND_HAS_MACHO_ARM64  has the arm64 Mach-O emitters (aarch64/emit.cyr); every other backend takes the shims.
+# A new backend defines BACKEND_NOT_X86 and writes no shim; without the marker its driver does not build
+# (undefined function). A shim beside a real emitter is a `duplicate fn` warning, which
+# tests/gates/platform/foreign_shims_once.sh refuses, as it refuses a shim written anywhere else. A new reroute
+# adds its shim HERE, one line. CHANGELOG [6.8.1]
+
+#ifdef BACKEND_NOT_X86
+# ── Windows PE: the syscall reroutes `_pe_route_lit` (parse/expr/callee.cyr) names, and four more ───────────────
+fn EPE_SYSCALL_DYNAMIC(S, argc): i64 { return 0; }   # a run-time syscall number: the PE dispatch
+fn ECALLPTR_PE(S, n): i64 { return 0; }              # a stack callee, called through a forced 16-byte alignment
+fn ESTOREPARM_SIMD_WIN64(S, pidx, named_idx, nbytes): i64 { return 0; }   # MS x64 passes a vector by pointer
+fn _pe_user_import(S, dti, sti): i64 { return 0; }   # `#pe_import`: a no-op where the output is no PE
+# files and directories
+fn EREAD_PE(S): i64 { return 0; }             # ReadFile
+fn EWRITE_PE(S): i64 { return 0; }            # WriteFile
+fn EOPEN_PE(S): i64 { return 0; }             # CreateFileW
+fn ECLOSE_PE(S): i64 { return 0; }            # CloseHandle
+fn ELSEEK_PE(S): i64 { return 0; }            # SetFilePointerEx
+fn EFLUSHFB_PE(S): i64 { return 0; }          # FlushFileBuffers (fsync, fdatasync)
+fn ESETEOF_PE(S): i64 { return 0; }           # SetEndOfFile
+fn ELOCKFILEEX_PE(S): i64 { return 0; }       # LockFileEx
+fn EUNLOCKFILEEX_PE(S): i64 { return 0; }     # UnlockFileEx
+fn EGETFINFO_PE(S): i64 { return 0; }         # GetFileInformationByHandleEx
+fn EGETFINALPATH_PE(S): i64 { return 0; }     # GetFinalPathNameByHandleW
+fn EGETFATTR_PE(S): i64 { return 0; }         # GetFileAttributesW
+fn EMOVEFILEEX_PE(S): i64 { return 0; }       # MoveFileExW
+fn ERENAMEH_PE(S): i64 { return 0; }          # SetFileInformationByHandle (a rename by handle)
+fn ESYMLINKW_PE(S): i64 { return 0; }         # CreateSymbolicLinkW
+fn EDELETEF_PE(S): i64 { return 0; }          # DeleteFileW
+fn ECREATEDIR_PE(S): i64 { return 0; }        # CreateDirectoryW
+fn EREMOVEDIRW_PE(S): i64 { return 0; }       # RemoveDirectoryW
+fn EFINDFIRST_PE(S): i64 { return 0; }        # FindFirstFileW
+fn EFINDNEXT_PE(S): i64 { return 0; }         # FindNextFileW
+fn EFINDCLOSE_PE(S): i64 { return 0; }        # FindClose
+# memory, modules, the environment and the command line
+fn EMMAP_PE(S): i64 { return 0; }             # VirtualAlloc
+fn EMUNMAP_PE(S): i64 { return 0; }           # VirtualFree
+fn ELOCALFREE_PE(S): i64 { return 0; }        # LocalFree
+fn EGETMODH_PE(S): i64 { return 0; }          # GetModuleHandleA
+fn EGETPROC_PE(S): i64 { return 0; }          # GetProcAddress
+fn EGETMODFILENAME_PE(S): i64 { return 0; }   # GetModuleFileNameW
+fn ECREATEDXGI_PE(S): i64 { return 0; }       # dxgi!CreateDXGIFactory1
+fn EGETENV_PE(S): i64 { return 0; }           # GetEnvironmentVariableA
+fn EGETENVW_PE(S): i64 { return 0; }          # GetEnvironmentVariableW
+fn EGETCMDLINE_PE(S): i64 { return 0; }       # GetCommandLineW
+fn ECMDTOARGV_PE(S): i64 { return 0; }        # shell32!CommandLineToArgvW
+# time, randomness and the last error
+fn EGETTICKS_PE(S): i64 { return 0; }         # GetTickCount64
+fn EGETSYSTIME_PE(S): i64 { return 0; }       # GetSystemTimeAsFileTime
+fn EQPC_PE(S): i64 { return 0; }              # QueryPerformanceCounter
+fn EQPF_PE(S): i64 { return 0; }              # QueryPerformanceFrequency
+fn ENANOSLEEP_PE(S): i64 { return 0; }        # Sleep, from a timespec
+fn ESLEEP_PE(S): i64 { return 0; }            # Sleep, in milliseconds
+fn EPROCPRNG_PE(S): i64 { return 0; }         # ProcessPrng
+fn EGETLASTERR_PE(S): i64 { return 0; }       # GetLastError
+fn ELASTERRNO_PE(S): i64 { return 0; }        # GetLastError as -errno
+# processes, job objects, threads and thread-local storage
+fn ECREATEPROC_PE(S): i64 { return 0; }       # CreateProcessW
+fn ECREATEPIPE_PE(S): i64 { return 0; }       # CreatePipe
+fn ESETHANDLE_PE(S): i64 { return 0; }        # SetHandleInformation
+fn EWAIT_PE(S): i64 { return 0; }             # WaitForSingleObject
+fn EGETEXIT_PE(S): i64 { return 0; }          # GetExitCodeProcess
+fn ETERMINATE_PE(S): i64 { return 0; }        # TerminateProcess
+fn EGETCURPID_PE(S): i64 { return 0; }        # GetCurrentProcessId
+fn ECREATEJOB_PE(S): i64 { return 0; }        # CreateJobObjectW
+fn EASSIGNJOB_PE(S): i64 { return 0; }        # AssignProcessToJobObject
+fn ESETJOBINFO_PE(S): i64 { return 0; }       # SetInformationJobObject
+fn ETERMJOB_PE(S): i64 { return 0; }          # TerminateJobObject
+fn ECREATETHREAD_PE(S): i64 { return 0; }     # CreateThread
+fn ERESUMETHREAD_PE(S): i64 { return 0; }     # ResumeThread
+fn EGETCURTID_PE(S): i64 { return 0; }        # GetCurrentThreadId
+fn EINITSRW_PE(S): i64 { return 0; }          # InitializeSRWLock
+fn EACQSRW_PE(S): i64 { return 0; }           # AcquireSRWLockExclusive
+fn ERELSRW_PE(S): i64 { return 0; }           # ReleaseSRWLockExclusive
+fn ETLSALLOC_PE(S): i64 { return 0; }         # TlsAlloc
+fn ETLSGET_PE(S): i64 { return 0; }           # TlsGetValue
+fn ETLSSET_PE(S): i64 { return 0; }           # TlsSetValue
+# completion ports, waits and timers
+fn ECREATEIOCP_PE(S): i64 { return 0; }       # CreateIoCompletionPort
+fn EGETQCS_PE(S): i64 { return 0; }           # GetQueuedCompletionStatus
+fn EPOSTQCS_PE(S): i64 { return 0; }          # PostQueuedCompletionStatus
+fn EREGWAIT_PE(S): i64 { return 0; }          # RegisterWaitForSingleObject
+fn EUNREGWAIT_PE(S): i64 { return 0; }        # UnregisterWaitEx
+fn ECREATETIMER_PE(S): i64 { return 0; }      # CreateWaitableTimerW
+fn ESETTIMER_PE(S): i64 { return 0; }         # SetWaitableTimer
+fn ECANCELIO_PE(S): i64 { return 0; }         # CancelIoEx
+# sockets (ws2_32)
+fn EWSASTARTUP_PE(S): i64 { return 0; }       # WSAStartup
+fn EWSALASTERR_PE(S): i64 { return 0; }       # WSAGetLastError
+fn EWSASOCKET_PE(S): i64 { return 0; }        # WSASocketW
+fn ECLOSESOCKET_PE(S): i64 { return 0; }      # closesocket
+fn EBIND_PE(S): i64 { return 0; }             # bind
+fn ELISTEN_PE(S): i64 { return 0; }           # listen
+fn EACCEPT_PE(S): i64 { return 0; }           # accept
+fn ECONNECT_PE(S): i64 { return 0; }          # connect
+fn ESHUTDOWN_PE(S): i64 { return 0; }         # shutdown
+fn ESEND_PE(S): i64 { return 0; }             # send
+fn ERECV_PE(S): i64 { return 0; }             # recv
+fn EWSASEND_PE(S): i64 { return 0; }          # WSASend
+fn EWSARECV_PE(S): i64 { return 0; }          # WSARecv
+fn EWSAPOLL_PE(S): i64 { return 0; }          # WSAPoll
+fn EIOCTLSOCK_PE(S): i64 { return 0; }        # ioctlsocket
+fn EWSAIOCTL_PE(S): i64 { return 0; }         # WSAIoctl (the ConnectEx fetch)
+fn EGETSOCKOPT_PE(S): i64 { return 0; }       # getsockopt
+fn ESETSOCKOPT_PE(S): i64 { return 0; }       # setsockopt
+fn EGETSOCKNAME_PE(S): i64 { return 0; }      # getsockname
+fn EGETPEERNAME_PE(S): i64 { return 0; }      # getpeername
+fn EGETADDRINFO_PE(S): i64 { return 0; }      # getaddrinfo
+fn EFREEADDRINFO_PE(S): i64 { return 0; }     # freeaddrinfo
+
+# ── x86_64 Mach-O: its two parse-time reroutes, and the "is this number routed" query ───────────────────────────
+fn EMACHO_CLOCK_X86(S): i64 { return 0; }
+fn EMACHO_NANOSLEEP_X86(S): i64 { return 0; }
+fn _macho_x86_routes(n): i64 { return 1; }    # 1 is "routed": the unrouted-number warning stays silent
+#endif
+
+#ifndef BACKEND_HAS_MACHO_ARM64
+# ── arm64 Mach-O: the libSystem reroutes through __got, and the same query ──────────────────────────────────────
+fn EMACHO_EXIT_ARM(S): i64 { return 0; }
+fn EMACHO_WRITE_ARM(S): i64 { return 0; }
+fn EMACHO_READ_ARM(S): i64 { return 0; }
+fn EMACHO_CLOCK_ARM(S): i64 { return 0; }
+fn EMACHO_FORK_ARM(S): i64 { return 0; }
+fn EMACHO_PTHREAD_CREATE_ARM(S): i64 { return 0; }
+fn EMACHO_PTHREAD_DETACH_ARM(S): i64 { return 0; }
+fn _macho_arm_routes(n): i64 { return 0; }
+#endif

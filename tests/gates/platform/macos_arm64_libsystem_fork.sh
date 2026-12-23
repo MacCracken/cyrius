@@ -24,8 +24,9 @@
 #           undef's strx is the strtab offset of the name bound at the same slot (a one-byte
 #           drift is a dyld "Symbol not found" at load); the indirect table maps __got[i] to
 #           symtab[2+i]; BIND_SIZE / STRTAB_SIZE hold their contents, 8-aligned, with < 8 B slack
-#   axis 4  return-0 stubs in every other backend (parse_expr references the emitter in every
-#           fork — the v6.4.26 trap: a missing stub links only on the fork nobody builds locally)
+#   axis 4  the return-0 shim every other backend takes (parse_expr references the emitter in every
+#           fork): one, in src/backend/common/foreign_shims.cyr since 6.8.1; that every driver includes
+#           and builds with it is foreign_shims_once.sh's
 #   axis 5  _macho_arm_routes claims 1701, or every sys_fork would warn "syscall not routed"
 #   axis 6  sys_fork's macOS arm spells 1701 and its other arm still spells SYS_CLONE (real
 #           aarch64 Linux stays on clone); the x86-macOS peer never spells 1701 (its static
@@ -39,13 +40,13 @@
 # out. CHANGELOG [6.7.22]
 #
 # MUTATION (programs/dev/mutate.cyr runs these), one per axis: the reroute at another arity; the fork call through
-# the slot below; a bind commented out, an nlist name one byte off; the cx stub gone; 1701 unclaimed; sys_fork
+# the slot below; a bind commented out, an nlist name one byte off; a shim that emits; 1701 unclaimed; sys_fork
 # back on clone, either of its returns commented out; the sxtw commented out.
 # mutant: arity src/frontend/parse/expr/callee.cyr _macho_route_lit "if (n == 1701) { if (a == 1)" => "if (n == 1701) { if (a == 2)" -> "the 1701 row does not fire EMACHO_FORK_ARM at argc 1"
 # mutant: slot src/backend/aarch64/emit.cyr EMACHO_FORK_ARM "_EMACHO_BLR_GOT(S, 7);" => "_EMACHO_BLR_GOT(S, 6);" -> "calls __got[6] for fork but _fork is bound at __got[7]"
 # mutant: bind_off src/backend/macho/emit_arm64.cyr EMITMACHO_ARM64 "    o = _macho_wbindsym(O, o, \"_pthread_detach\");" => "    # o = _macho_wbindsym(O, o, \"_pthread_detach\");" -> "GOT_SIZE 80 is not 9 slots"
 # mutant: strx_off src/backend/macho/emit_arm64.cyr EMITMACHO_ARM64 "_macho_wsymundef(O, o, 101);" => "_macho_wsymundef(O, o, 102);" -> "dyld would bind the wrong name"
-# mutant: cx_stub_gone src/backend/cx/emit.cyr - "fn EMACHO_FORK_ARM(S): i64 { return 0; }" => "" -> "has no return-0 EMACHO_FORK_ARM stub"
+# mutant: shim_emits src/backend/common/foreign_shims.cyr - "fn EMACHO_FORK_ARM(S): i64 { return 0; }" => "fn EMACHO_FORK_ARM(S): i64 { EB(S, 0x90); return 0; }" -> "has no return-0 EMACHO_FORK_ARM shim"
 # mutant: unclaimed src/backend/aarch64/emit.cyr _macho_arm_routes "    if (n == 1701) { return 1; }" => "" -> "_macho_arm_routes does not claim 1701"
 # mutant: raw_fork lib/syscalls_aarch64_linux.cyr sys_fork "return syscall(1701);" => "return syscall(SYS_CLONE, SIGCHLD, 0, 0, 0, 0);" -> "sys_fork must be"
 # mutant: fork_return_off lib/syscalls_aarch64_linux.cyr sys_fork "return syscall(1701);" => "# return syscall(1701);" -> "sys_fork must be"
@@ -59,10 +60,11 @@ AE="$ROOT/src/backend/aarch64/emit.cyr"
 ME="$ROOT/src/backend/macho/emit_arm64.cyr"
 SA="$ROOT/lib/syscalls_aarch64_linux.cyr"
 SM="$ROOT/lib/syscalls_macos.cyr"
+FS="$ROOT/src/backend/common/foreign_shims.cyr"
 fail() { echo "FAIL macos_arm64_libsystem_fork: $1" >&2; exit 1; }
 # ⚠ Piped matches use `grep -c … >/dev/null`, never `grep -q`: -q exits at the first match, the
 # producer then dies of SIGPIPE, and under `bash -o pipefail` that reads as NO match.
-for f in "$PE" "$PC" "$AE" "$ME" "$SA" "$SM"; do [ -f "$f" ] || fail "missing $f"; done
+for f in "$PE" "$PC" "$AE" "$ME" "$SA" "$SM" "$FS"; do [ -f "$f" ] || fail "missing $f"; done
 
 # fn body (from `fn NAME(` to the first line that is exactly `}`)
 _body() { awk -v n="fn $2(" 'index($0, n) == 1 {s = 1} s {print} s && /^}/ {exit}' "$1"; }
@@ -153,11 +155,9 @@ INDV=$(printf '%s\n' "$MW" | awk '/# indirect symtab/ {s = 1; next} /Pad to FILE
 WANT=$(i=0; while [ "$i" -lt "$NB" ]; do printf '%s ' "$((i + 2))"; i=$((i + 1)); done)
 [ "$INDV" = "$WANT" ] || fail "the indirect symtab is '$INDV', expected '$WANT' (__got[i] → symtab[2+i])"
 
-# ── axis 4: return-0 stubs in every other backend ─────────────────────────────────────────────
-for f in src/backend/x86/emit.cyr src/backend/cx/emit.cyr; do
-    grep -qE '^fn EMACHO_FORK_ARM\(S\): i64 \{ return 0; \}' "$ROOT/$f" \
-        || fail "$f has no return-0 EMACHO_FORK_ARM stub — the non-aarch64 forks will not link"
-done
+# ── axis 4: the return-0 shim of every other backend ──────────────────────────────────────────
+grep -qE '^fn EMACHO_FORK_ARM\(S\): i64 \{ return 0; \}' "$FS" \
+    || fail "src/backend/common/foreign_shims.cyr has no return-0 EMACHO_FORK_ARM shim — the non-aarch64 forks will not link"
 
 # ── axis 5: 1701 is registered as routed ──────────────────────────────────────────────────────
 _code "$AE" _macho_arm_routes | grep -c 'if (n == 1701) { return 1; }' >/dev/null \

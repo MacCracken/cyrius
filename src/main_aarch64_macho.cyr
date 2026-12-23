@@ -40,6 +40,7 @@ include "src/backend/common/tokens.cyr"
 include "src/backend/common/runtime.cyr"
 include "src/backend/aarch64/emit.cyr"
 include "src/backend/aarch64/jump.cyr"
+include "src/backend/common/foreign_shims.cyr"
 # v5.6.40: parse/*.cyr references `IR_RAW_EMIT` unconditionally
 # since the v5.6.12 O3a instrumentation markers landed, so the
 # Mach-O aarch64 cross-compiler needs the IR opcode enum

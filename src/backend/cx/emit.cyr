@@ -1042,7 +1042,6 @@ fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 {
     }
     return 0;
 }
-fn ESTOREPARM_SIMD_WIN64(S, pidx, named_idx, nbytes): i64 { return 0; }  # v6.4.31 PE-only; stub off-PE
 fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
     var base = _CX_VEC_BASE + simd_ord * 2;
     _cx_fpaddr(S, _cx_ldisp(named_idx));     # 6.6.17: runs after the caller's pops (_cx_fpaddr)
@@ -2078,108 +2077,12 @@ fn ESTOREREGPARM(S, pidx, disp): i64 {
 # A `return 0` stub until 6.6.10, which returned b. CHANGELOG [6.6.10]
 fn EMULH(S): i64 { CX_EMIT(S, 109, 0, 1, 0); return 0; }       # 0x6D mulhu r0, r1, r0
 
-# ============================================================================
-# v6.3.2: cross-arch emit stubs. The cyrius-x (cx) bytecode target shares the
-# frontend/dispatch with the x86/PE + Mach-O backends, which reference these
-# *_PE (Windows) / *_ARM (Mach-O) emitters. They are DEAD on cx (it emits
-# bytecode, never PE/Mach-O) but reachable-per-DCE, so the v6.3.2 default
-# undefined-fn hard error needs them defined. No-op (return 0); the aarch64
-# fork stubs the *_PE family the same way (see src/backend/aarch64/emit.cyr).
-# ============================================================================
-fn EACQSRW_PE(S): i64 { return 0; }
-fn ECALLPTR_PE(S, n): i64 { return 0; }
-fn ECLOSE_PE(S): i64 { return 0; }
-fn ECMDTOARGV_PE(S): i64 { return 0; }
-fn ECREATEDIR_PE(S): i64 { return 0; }
-fn ECREATEDXGI_PE(S): i64 { return 0; }
-fn ECREATEPIPE_PE(S): i64 { return 0; }
-fn ECREATEPROC_PE(S): i64 { return 0; }
-fn ECREATETHREAD_PE(S): i64 { return 0; }
-fn EDELETEF_PE(S): i64 { return 0; }
-fn EFINDCLOSE_PE(S): i64 { return 0; }
-fn EFINDFIRST_PE(S): i64 { return 0; }
-fn EFINDNEXT_PE(S): i64 { return 0; }
-fn EFLADDR_X8(S, lli): i64 { return 0; }
-fn EGETCMDLINE_PE(S): i64 { return 0; }
-fn EGETCURTID_PE(S): i64 { return 0; }
-fn EGETCURPID_PE(S): i64 { return 0; }
-fn ETERMINATE_PE(S): i64 { return 0; }   # v6.4.26 TerminateProcess (x86-only real impl; stub here)
-fn EWSASTARTUP_PE(S): i64 { return 0; }  # v6.4.43 ws2_32!WSAStartup (x86-only real impl; stub here)
-fn ECREATEIOCP_PE(S): i64 { return 0; }  # v6.4.43 IOCP core CreateIoCompletionPort (x86-only)
-fn EGETQCS_PE(S): i64 { return 0; }      # v6.4.43 IOCP core GetQueuedCompletionStatus (x86-only)
-fn EPOSTQCS_PE(S): i64 { return 0; }     # v6.4.43 IOCP core PostQueuedCompletionStatus (x86-only)
-fn EWSASOCKET_PE(S): i64 { return 0; }   # v6.4.43 ws2_32!WSASocketW (x86-only)
-fn ECLOSESOCKET_PE(S): i64 { return 0; } # v6.4.43 ws2_32!closesocket (x86-only)
-fn EWSALASTERR_PE(S): i64 { return 0; }  # v6.4.43 ws2_32!WSAGetLastError (x86-only)
-fn EBIND_PE(S): i64 { return 0; }        # v6.4.43 ws2_32!bind (x86-only)
-fn EGETPEERNAME_PE(S): i64 { return 0; } # v6.4.66 ws2_32!getpeername (x86-only)
-fn EGETSOCKNAME_PE(S): i64 { return 0; } # v6.4.66 ws2_32!getsockname (x86-only)
-fn ELISTEN_PE(S): i64 { return 0; }      # v6.4.44 ws2_32!listen (x86-only)
-fn EMOVEFILEEX_PE(S): i64 { return 0; }  # v6.4.57 kernel32!MoveFileExW (x86-only)
-fn EREMOVEDIRW_PE(S): i64 { return 0; }  # v6.6.6 kernel32!RemoveDirectoryW (x86-only)
-fn EGETSOCKOPT_PE(S): i64 { return 0; }  # v6.4.43 ws2_32!getsockopt (x86-only)
-fn EWSAIOCTL_PE(S): i64 { return 0; }    # v6.4.43 ws2_32!WSAIoctl / ConnectEx fetch (x86-only)
-fn ECONNECT_PE(S): i64 { return 0; }     # v6.4.43 ws2_32!connect (x86-only)
-fn EWSARECV_PE(S): i64 { return 0; }     # v6.4.43 ws2_32!WSARecv (x86-only)
-fn EWSASEND_PE(S): i64 { return 0; }     # v6.4.43 ws2_32!WSASend (x86-only)
-fn EGETADDRINFO_PE(S): i64 { return 0; }  # v6.4.43 ws2_32!getaddrinfo (x86-only)
-fn EFREEADDRINFO_PE(S): i64 { return 0; } # v6.4.43 ws2_32!freeaddrinfo (x86-only)
-fn EREGWAIT_PE(S): i64 { return 0; }      # v6.4.43 R2 kernel32!RegisterWaitForSingleObject (x86-only)
-fn ECREATETIMER_PE(S): i64 { return 0; }  # v6.4.43 R2 kernel32!CreateWaitableTimerW (x86-only)
-fn ESETTIMER_PE(S): i64 { return 0; }     # v6.4.43 R2 kernel32!SetWaitableTimer (x86-only)
-fn EUNREGWAIT_PE(S): i64 { return 0; }    # v6.4.43 R2 kernel32!UnregisterWaitEx (x86-only)
-fn ECANCELIO_PE(S): i64 { return 0; }     # v6.4.43 R2 kernel32!CancelIoEx (x86-only)
-fn ESETSOCKOPT_PE(S): i64 { return 0; }   # v6.4.43 R2 ws2_32!setsockopt (x86-only)
-fn EGETENV_PE(S): i64 { return 0; }
-fn EGETEXIT_PE(S): i64 { return 0; }
-fn EGETFATTR_PE(S): i64 { return 0; }
-fn EGETMODH_PE(S): i64 { return 0; }
-fn EGETPROC_PE(S): i64 { return 0; }
-fn EGETSYSTIME_PE(S): i64 { return 0; }
-fn EGETTICKS_PE(S): i64 { return 0; }
-fn EQPC_PE(S): i64 { return 0; }          # v6.6.5 kernel32!QueryPerformanceCounter
-fn EQPF_PE(S): i64 { return 0; }          # v6.6.5 kernel32!QueryPerformanceFrequency
-fn EGETMODFILENAME_PE(S): i64 { return 0; }   # v6.6.6 kernel32!GetModuleFileNameW
-fn EFLUSHFB_PE(S): i64 { return 0; }      # v6.6.7 kernel32!FlushFileBuffers (fsync/fdatasync 74/75)
-fn EGETFINFO_PE(S): i64 { return 0; }     # 6.6.9 kernel32!GetFileInformationByHandleEx (0xF03D)
-fn ESYMLINKW_PE(S): i64 { return 0; }     # 6.6.9 kernel32!CreateSymbolicLinkW (0xF03E)
-fn ESETEOF_PE(S): i64 { return 0; }       # 6.6.9 kernel32!SetEndOfFile (0xF03F)
-fn ECREATEJOB_PE(S): i64 { return 0; }    # 6.6.10 kernel32!CreateJobObjectW (0xF040)
-fn EASSIGNJOB_PE(S): i64 { return 0; }    # 6.6.10 kernel32!AssignProcessToJobObject (0xF041)
-fn ETERMJOB_PE(S): i64 { return 0; }      # 6.6.10 kernel32!TerminateJobObject (0xF042)
-fn ERESUMETHREAD_PE(S): i64 { return 0; } # 6.6.10 kernel32!ResumeThread (0xF043)
-fn ESETJOBINFO_PE(S): i64 { return 0; }   # 6.6.10 kernel32!SetInformationJobObject (0xF044)
-fn EACCEPT_PE(S): i64 { return 0; }      # 6.6.11 ws2_32!accept (0xF045)
-fn ESHUTDOWN_PE(S): i64 { return 0; }    # 6.6.11 ws2_32!shutdown (0xF046)
-fn ESEND_PE(S): i64 { return 0; }        # 6.6.11 ws2_32!send (0xF047)
-fn ERECV_PE(S): i64 { return 0; }        # 6.6.11 ws2_32!recv (0xF048)
-fn EIOCTLSOCK_PE(S): i64 { return 0; }   # 6.6.11 ws2_32!ioctlsocket (0xF049)
-fn EWSAPOLL_PE(S): i64 { return 0; }     # 6.6.11 ws2_32!WSAPoll (0xF04A)
-fn EGETLASTERR_PE(S): i64 { return 0; }  # 6.6.12 kernel32!GetLastError (0xF04B)
-fn ELOCKFILEEX_PE(S): i64 { return 0; }   # 6.7.12 kernel32!LockFileEx (0xF04C)
-fn EUNLOCKFILEEX_PE(S): i64 { return 0; } # 6.7.12 kernel32!UnlockFileEx (0xF04D)
-fn EGETFINALPATH_PE(S): i64 { return 0; } # 6.7.12 kernel32!GetFinalPathNameByHandleW (0xF04E)
-fn ELASTERRNO_PE(S): i64 { return 0; }    # 6.7.17 the last error as -errno (0xF04F)
-fn EGETENVW_PE(S): i64 { return 0; }      # 6.7.19 kernel32!GetEnvironmentVariableW (0xF050)
-fn ERENAMEH_PE(S): i64 { return 0; }      # 6.7.21 rename by handle, SetFileInformationByHandle (0xF051)
-fn EINITSRW_PE(S): i64 { return 0; }
-fn ELOCALFREE_PE(S): i64 { return 0; }
-fn ELSEEK_PE(S): i64 { return 0; }
-fn EMACHO_CLOCK_ARM(S): i64 { return 0; }
-fn EMACHO_CLOCK_X86(S): i64 { return 0; }      # v6.5.16 — see the aarch64 stub
-fn EMACHO_NANOSLEEP_X86(S): i64 { return 0; }  # v6.5.16 — see the aarch64 stub
-fn EMACHO_EXIT_ARM(S): i64 { return 0; }
-fn EMACHO_READ_ARM(S): i64 { return 0; }
-fn EMACHO_WRITE_ARM(S): i64 { return 0; }
-fn EMMAP_PE(S): i64 { return 0; }
-fn EMUNMAP_PE(S): i64 { return 0; }   # 6.6.20 VirtualFree munmap reroute (x86-only real impl)
-fn ENANOSLEEP_PE(S): i64 { return 0; }
-fn EOPEN_PE(S): i64 { return 0; }
-fn EPE_SYSCALL_DYNAMIC(S, argc): i64 { return 0; }
-fn EPROCPRNG_PE(S): i64 { return 0; }
-fn EREAD_PE(S): i64 { return 0; }
-fn ERELSRW_PE(S): i64 { return 0; }
-fn ESETHANDLE_PE(S): i64 { return 0; }
+# The PE and Mach-O emitters parse/ names and this backend does not have: src/backend/common/foreign_shims.cyr,
+# which main_cx.cyr includes after this file.
+#define BACKEND_NOT_X86
+
+fn EFLADDR_X8(S, lli): i64 { return 0; }   # aarch64's x8, the hidden struct-return pointer: never asked here
+
 # v6.6.4: was a return-0 STUB, so the power-of-two multiply strength reduction
 # (`x * 2` -> `shl`) emitted NOTHING on cx and `x * 2` returned x. r2 is the
 # immediate scratch (EADDIMM_X1 uses it the same way); r1 may hold the RHS.
@@ -2188,33 +2091,20 @@ fn ESHLIMM(S, n): i64 {
     CX_EMIT(S, 35, 0, 0, 2);   # shl r0, r0, r2
     return 0;
 }
-fn ESLEEP_PE(S): i64 { return 0; }
-fn ETLSALLOC_PE(S): i64 { return 0; }
-fn ETLSGET_PE(S): i64 { return 0; }
-fn ETLSSET_PE(S): i64 { return 0; }
-fn EWAIT_PE(S): i64 { return 0; }
-fn EWRITE_PE(S): i64 { return 0; }
-fn _macho_x86_routes(n): i64 { return 1; }   # v6.5.43: not the x86 Mach-O backend — never warn from here.
-fn EMACHO_PTHREAD_CREATE_ARM(S): i64 { return 0; }   # v6.5.44: arm64-macOS only; parse_expr references it in every fork.
-fn EMACHO_FORK_ARM(S): i64 { return 0; }   # 6.6.13: arm64-macOS only (libSystem fork); same reason.
-fn EMACHO_PTHREAD_DETACH_ARM(S): i64 { return 0; }   # 6.7.22: arm64-macOS only (libSystem pthread_detach); same reason.
-fn _macho_arm_routes(n): i64 { return 0; }
 
 # v6.5.51 — the ELF-aarch64 raw-syscall-number diagnostic is aarch64-only; these stubs
 # keep the shared parse/expr/callee.cyr call site defined without pulling the generated table
-# (src/common/syscall_xlat.cyr) into this fork. Mirrors `_macho_arm_routes` above.
+# (src/common/syscall_xlat.cyr) into this fork.
 fn _SYSX_MEANT(n): i64 { return 0; }
 fn _SYSX_USE(n): i64 { return 0; }
 fn _SYSX_ACTUALLY(n): i64 { return 0; }
-fn _pe_user_import(S, dti, sti): i64 { return 0; }
 
 # v6.5.35 — stub. `RA_SCAN_LOOPS` really lives in src/backend/x86/decode.cyr, which this
 # fork does not include; `parse/fn/def.cyr` is shared by every fork and calls it. Returning -1
 # means "no loop information", which the caller must already handle by falling back to the
 # conservative whole-function interval extent — so the picker behaves exactly as it did
 # before v6.5.35 here. (The x86 regalloc post-pass does not run on these targets anyway;
-# this exists so the shared frontend RESOLVES, the same reason the E*_PE reroutes carry
-# return-0 stubs in these two files.)
+# this exists so the shared frontend RESOLVES, as the shims in backend/common/foreign_shims.cyr do.)
 fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; }
 # 6.8.0 — and its count of the x86 picker's plain moves (`_ra_count_walk`, parse/fn/body_pass.cyr): never asked here.
 var _rasl_mode = 0;

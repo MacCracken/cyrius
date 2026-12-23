@@ -1740,9 +1740,6 @@ fn EMACHO_SYSXLAT(S): i64 {
 # chain above and reaches Darwin UNCLASSED, which is a SIGSYS at runtime — so parse_expr warns on
 # it, exactly as it has warned on the ARM side since v5.5.15. Until this release the x86 half had
 # NO such diagnostic: `ioctl` sat unrouted here and was found only at v6.5.36, by inspection.
-fn EMACHO_PTHREAD_CREATE_ARM(S): i64 { return 0; }   # v6.5.44: arm64-macOS only; parse_expr references it in every fork.
-fn EMACHO_FORK_ARM(S): i64 { return 0; }   # 6.6.13: arm64-macOS only (libSystem fork); same reason.
-fn EMACHO_PTHREAD_DETACH_ARM(S): i64 { return 0; }   # 6.7.22: arm64-macOS only (libSystem pthread_detach); same reason.
 fn _macho_x86_routes(n): i64 {
     if (n < 0) { return 1; }
     # Rerouted in parse_expr BEFORE the number ever reaches this chain, so they are routed
@@ -1852,34 +1849,6 @@ fn _msx_stubs_drained(): i64 {
         PRSTR(" — this driver never called EMACHO_SYSX_STUBS\n");
         _die(1);
     }
-    return 0;
-}
-
-# v5.5.13 x86 stub: the `_TARGET_MACHO == 2` branch in parse.cyr that
-# calls EMACHO_EXIT_ARM is unreachable on the x86 compiler — fixup.cyr
-# hard-errors on CYRIUS_MACHO_ARM=1 against cycc before the parser gets
-# here. This stub exists purely to resolve the symbol at link time so
-# parse.cyr can be built for both backends. If this ever emits bytes,
-# something routed a Mach-O arm64 build through the x86 backend.
-fn EMACHO_EXIT_ARM(S): i64 {
-    return 0;
-}
-
-# v5.5.14 x86 stubs for EMACHO_WRITE_ARM / EMACHO_READ_ARM. Same story
-# as EMACHO_EXIT_ARM — unreachable on x86 but must link on both backends
-# so shared parse.cyr stays arch-portable.
-fn EMACHO_WRITE_ARM(S): i64 {
-    return 0;
-}
-
-fn EMACHO_READ_ARM(S): i64 {
-    return 0;
-}
-
-# v5.6.6 x86 stub for EMACHO_CLOCK_ARM. Statically dead on x86 (the
-# _TARGET_MACHO == 2 branch in parse/expr/factor.cyr is arm64-only). Must
-# link to keep shared parse.cyr arch-portable.
-fn EMACHO_CLOCK_ARM(S): i64 {
     return 0;
 }
 
@@ -3575,15 +3544,9 @@ fn EGETMODFILENAME_PE(S): i64 {
     return 0;
 }
 
-# v6.0.65: stub for the macho-ARM syscall-routed query (real impl in
-# src/backend/aarch64/emit.cyr next to ESYSXLAT). parse/expr/callee.cyr references it
-# for the _TARGET_MACHO==2 whitelist warning; that path is dead on x86, so this
-# never runs — it exists only for symbol resolution on the x86/PE/x86-macho closures.
-fn _macho_arm_routes(n): i64 { return 0; }
-
 # v6.5.51 — the ELF-aarch64 raw-syscall-number diagnostic is aarch64-only; these stubs
 # keep the shared parse/expr/callee.cyr call site defined without pulling the generated table
-# (src/common/syscall_xlat.cyr) into this fork. Mirrors `_macho_arm_routes` above.
+# (src/common/syscall_xlat.cyr) into this fork.
 fn _SYSX_MEANT(n): i64 { return 0; }
 fn _SYSX_USE(n): i64 { return 0; }
 fn _SYSX_ACTUALLY(n): i64 { return 0; }

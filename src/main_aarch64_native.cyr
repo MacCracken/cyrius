@@ -30,6 +30,7 @@ include "src/backend/common/tokens.cyr"
 include "src/backend/common/runtime.cyr"
 include "src/backend/aarch64/emit.cyr"
 include "src/backend/aarch64/jump.cyr"
+include "src/backend/common/foreign_shims.cyr"
 # v5.6.32: parse/*.cyr references `IR_RAW_EMIT` unconditionally
 # since the v5.6.12 O3a instrumentation markers landed, so aarch64
 # native needs the IR opcode enum available too. main_aarch64.cyr
@@ -62,7 +63,7 @@ include "src/backend/aarch64/fixup.cyr"
 # resolves the symbol (silences the cross-build "undefined function"
 # warning; a reachable one is FATAL by default since v6.3.2) without pulling
 # in the Mach-O emitter.
-# Same dead-branch justification as aarch64/emit.cyr's _PE stub cohort.
+# Same dead-branch justification as src/backend/common/foreign_shims.cyr's.
 # See CHANGELOG [6.2.44].
 fn EMITMACHO_ARM64(S): i64 { return 0; }
 

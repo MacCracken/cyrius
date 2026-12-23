@@ -19,12 +19,17 @@
 # actually be bound to _pthread_create. If someone reorders the GOT symbol list, this emitter
 # silently calls whatever now sits in slot 5 — _fopen, say — with a thread's arguments. Nothing
 # else in the tree couples those two facts.
+#
+# MUTATION of axes 4 and 8 (6.8.1; programs/dev/mutate.cyr runs these): a shim that emits.
+# mutant: create_shim_emits src/backend/common/foreign_shims.cyr - "fn EMACHO_PTHREAD_CREATE_ARM(S): i64 { return 0; }" => "fn EMACHO_PTHREAD_CREATE_ARM(S): i64 { EB(S, 0x90); return 0; }" -> "has no return-0 EMACHO_PTHREAD_CREATE_ARM shim"
+# mutant: detach_shim_emits src/backend/common/foreign_shims.cyr - "fn EMACHO_PTHREAD_DETACH_ARM(S): i64 { return 0; }" => "fn EMACHO_PTHREAD_DETACH_ARM(S): i64 { EB(S, 0x90); return 0; }" -> "has no return-0 EMACHO_PTHREAD_DETACH_ARM shim"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PE="$ROOT/src/frontend/parse/expr/factor.cyr"   # 6.7.18: parse/expr.cyr split by seam
 PC="$ROOT/src/frontend/parse/expr/callee.cyr"   # 6.7.20: the Mach-O reroute table, `_macho_route_lit`
 AE="$ROOT/src/backend/aarch64/emit.cyr"
 ME="$ROOT/src/backend/macho/emit_arm64.cyr"
+FS="$ROOT/src/backend/common/foreign_shims.cyr"
 fail() { echo "FAIL macos_arm64_real_threads: $1" >&2; exit 1; }
 # A line / slot number read with grep ends in `|| true`: under bash -eo pipefail a search that finds
 # nothing ended the gate there, before the check below it could name what is missing.
@@ -60,13 +65,12 @@ ACTUAL=$((IDX - 1))
 [ "$SLOT" = "$ACTUAL" ] \
     || fail "EMACHO_PTHREAD_CREATE_ARM calls __got[$SLOT] but _pthread_create is bound at __got[$ACTUAL] — the emitter would call the wrong libSystem function with a thread's arguments"
 
-# ── axis 4: return-0 stubs in EVERY other backend (the v6.4.26 trap) ──────────────────
-# parse_expr references EMACHO_PTHREAD_CREATE_ARM in ALL forks; a missing stub links only on
-# the fork nobody builds locally, and historically only cass's cycc_cx caught the miss.
-for f in src/backend/x86/emit.cyr src/backend/cx/emit.cyr; do
-    grep -q 'fn EMACHO_PTHREAD_CREATE_ARM' "$ROOT/$f" \
-        || fail "$f has no EMACHO_PTHREAD_CREATE_ARM stub — the non-aarch64 forks will not link"
-done
+# ── axis 4: the return-0 shim every other backend takes (the v6.4.26 trap) ────────────
+# parse_expr references EMACHO_PTHREAD_CREATE_ARM in ALL forks; the shim is written once, in
+# src/backend/common/foreign_shims.cyr since 6.8.1 (every driver includes and builds with it:
+# foreign_shims_once.sh). Axis 8 reads EMACHO_PTHREAD_DETACH_ARM's the same way.
+[ "$(grep -cE '^fn EMACHO_PTHREAD_CREATE_ARM\(S\): i64 \{ return 0; \}' "$FS")" = 1 ] \
+    || fail "src/backend/common/foreign_shims.cyr has no return-0 EMACHO_PTHREAD_CREATE_ARM shim — the non-aarch64 forks will not link"
 
 # ── axis 5: 1700 is registered as routed, or the v6.5.43 diagnostic false-positives ───
 grep -q 'n == 1700' "$AE" || fail "_macho_arm_routes does not claim 1700 — every thread_create would warn 'syscall not routed'"
@@ -206,10 +210,8 @@ DIDX=$(grep -n '_macho_wbindsym(O, o, "' "$ME" | grep -n '"_pthread_detach"' | c
 [ -n "$DIDX" ] || fail "no _pthread_detach bind found in the Mach-O writer"
 [ "$DSLOT" = "$((DIDX - 1))" ] \
     || fail "EMACHO_PTHREAD_DETACH_ARM calls __got[$DSLOT] but _pthread_detach is bound at __got[$((DIDX - 1))]"
-for f in src/backend/x86/emit.cyr src/backend/cx/emit.cyr; do
-    [ "$(grep -cE '^fn EMACHO_PTHREAD_DETACH_ARM\(S\): i64 \{ return 0; \}' "$ROOT/$f")" = 1 ] \
-        || fail "$f has no return-0 EMACHO_PTHREAD_DETACH_ARM stub — the non-aarch64 forks will not link"
-done
+[ "$(grep -cE '^fn EMACHO_PTHREAD_DETACH_ARM\(S\): i64 \{ return 0; \}' "$FS")" = 1 ] \
+    || fail "src/backend/common/foreign_shims.cyr has no return-0 EMACHO_PTHREAD_DETACH_ARM shim — the non-aarch64 forks will not link"
 grep -q 'if (n == 1702) { return 1; }' "$AE" || fail "_macho_arm_routes does not claim 1702 — every thread_create would warn 'syscall not routed'"
 cat > "$T/d.cyr" <<'PROBE'
 var _p_r1 = syscall(1702, 0);

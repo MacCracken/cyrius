@@ -46,190 +46,10 @@ var _last_movca_popr_cp = 0 - 1;
 # they're declared once for both backends (the aarch64 values are all 0;
 # the PE / kernel / agnos / EFI branches are statically-dead shims here).
 
-# No-op shim for the PE import helper, same reasoning: `parse/stmt.cyr`
-# calls `_pe_user_import` from the `#pe_import` directive handler
-# unconditionally so the compile-time name resolves. aarch64-backed
-# `main_*.cyr` entry points don't include `src/backend/pe/emit.cyr`, so
-# the real helper isn't available — this stub is. Harmless: `#pe_import`
-# on aarch64 outputs is a no-op because Windows PE is x86_64 only.
-fn _pe_user_import(S, dti, sti): i64 {
-    return 0;
-}
-
-# No-op shim for the Win64 `syscall(1)` rerouting helper (v5.4.7).
-# Same rationale as the `_pe_user_import` shim above: parse.cyr
-# calls `EWRITE_PE` unconditionally inside its `_TARGET_PE == 1`
-# branch, so the compile-time symbol must resolve when the aarch64
-# backend builds. The branch is statically dead at runtime because
-# `_TARGET_PE` is always 0 on aarch64 targets.
-fn EWRITE_PE(S): i64 {
-    return 0;
-}
-
-# v5.6.6 aarch64 stub for the CYRIUS_PROF GetTickCount64 reroute in
-# parse/expr/factor.cyr's `_TARGET_PE == 1 && sc_num == 228` branch. Same
-# rationale as EWRITE_PE above — statically dead on aarch64 but
-# must resolve at link time.
-fn EGETTICKS_PE(S): i64 {
-    return 0;
-}
-
-# v5.8.54 — completing the PE-shim cohort. Same justification as
-# EWRITE_PE / EGETTICKS_PE above: parse/expr/factor.cyr
-# emits these unconditionally inside its `if (_TARGET_PE == 1)`
-# branch — Win64 syscall reroutes for read/open/close/lseek/mmap.
-# `_TARGET_PE` is always 0 on aarch64 so the branch is statically
-# dead at runtime, but cycc's symbol resolution still requires the
-# fns to exist at compile time. Pre-v5.8.54 only EWRITE_PE +
-# EGETTICKS_PE had stubs here — the others (read/open/close/lseek/
-# mmap) were defined ONLY in `src/backend/x86/emit.cyr`, surfacing
-# as five "undefined function ... (will crash at runtime)" cycc
-# warnings on every aarch64 cross-build. Latent issue (dead branches
-# never executed) but exactly the kind of half-fix the user has
-# called out — landing the cohort closes the symmetry gap.
-fn EREAD_PE(S)   { return 0; }
-fn EOPEN_PE(S)   { return 0; }
-fn ECLOSE_PE(S)  { return 0; }
-fn ELSEEK_PE(S)  { return 0; }
-fn EMMAP_PE(S)   { return 0; }
-fn EMUNMAP_PE(S): i64 { return 0; }   # 6.6.20 VirtualFree munmap reroute (x86-only real impl)
-fn EWAIT_PE(S)       { return 0; }   # v6.0.51 Win32 process-creation reroutes
-fn EGETEXIT_PE(S)    { return 0; }   # (x86-only real impl; aarch64 stubs for
-fn ESETHANDLE_PE(S)  { return 0; }   #  parse/expr/factor.cyr symbol resolution — these
-fn ECREATEPIPE_PE(S) { return 0; }   #  branches are dead under the aarch64 backend)
-fn ECREATEPROC_PE(S) { return 0; }
-fn EGETCMDLINE_PE(S) { return 0; }   # v6.0.54 GetCommandLineW reroute (x86-only real impl)
-fn ECREATETHREAD_PE(S) { return 0; } # v6.0.61 real Windows threading reroutes
-fn EINITSRW_PE(S) { return 0; }      # (x86-only real impl; aarch64 stubs for
-fn EACQSRW_PE(S) { return 0; }       #  parse/expr/factor.cyr symbol resolution)
-fn ERELSRW_PE(S) { return 0; }
-fn EGETCURTID_PE(S) { return 0; }    # v6.0.61 Stage 2 thread-local storage
-fn EGETCURPID_PE(S) { return 0; }    # v6.3.44 getpid()→GetCurrentProcessId (x86-only real impl)
-fn ETERMINATE_PE(S) { return 0; }    # v6.4.26 TerminateProcess (x86-only real impl; stub here)
-fn EWSASTARTUP_PE(S) { return 0; }   # v6.4.43 ws2_32!WSAStartup (x86-only real impl; stub here)
-fn ECREATEIOCP_PE(S) { return 0; }   # v6.4.43 IOCP core CreateIoCompletionPort (x86-only)
-fn EGETQCS_PE(S) { return 0; }       # v6.4.43 IOCP core GetQueuedCompletionStatus (x86-only)
-fn EPOSTQCS_PE(S) { return 0; }      # v6.4.43 IOCP core PostQueuedCompletionStatus (x86-only)
-fn EWSASOCKET_PE(S) { return 0; }    # v6.4.43 ws2_32!WSASocketW (x86-only)
-fn ECLOSESOCKET_PE(S) { return 0; }  # v6.4.43 ws2_32!closesocket (x86-only)
-fn EWSALASTERR_PE(S) { return 0; }   # v6.4.43 ws2_32!WSAGetLastError (x86-only)
-fn EBIND_PE(S) { return 0; }         # v6.4.43 ws2_32!bind (x86-only)
-fn EGETPEERNAME_PE(S) { return 0; }  # v6.4.66 ws2_32!getpeername (x86-only)
-fn EGETSOCKNAME_PE(S) { return 0; }  # v6.4.66 ws2_32!getsockname (x86-only)
-fn ELISTEN_PE(S) { return 0; }       # v6.4.44 ws2_32!listen (x86-only)
-fn EMOVEFILEEX_PE(S) { return 0; }   # v6.4.57 kernel32!MoveFileExW (x86-only)
-fn EREMOVEDIRW_PE(S) { return 0; }   # v6.6.6 kernel32!RemoveDirectoryW (x86-only)
-fn EGETSOCKOPT_PE(S) { return 0; }   # v6.4.43 ws2_32!getsockopt (x86-only)
-fn EWSAIOCTL_PE(S) { return 0; }     # v6.4.43 ws2_32!WSAIoctl / ConnectEx fetch (x86-only)
-fn ECONNECT_PE(S) { return 0; }      # v6.4.43 ws2_32!connect (x86-only)
-fn EWSARECV_PE(S) { return 0; }      # v6.4.43 ws2_32!WSARecv (x86-only)
-fn EWSASEND_PE(S) { return 0; }      # v6.4.43 ws2_32!WSASend (x86-only)
-fn EGETADDRINFO_PE(S) { return 0; }  # v6.4.43 ws2_32!getaddrinfo (x86-only)
-fn EFREEADDRINFO_PE(S) { return 0; } # v6.4.43 ws2_32!freeaddrinfo (x86-only)
-fn EREGWAIT_PE(S) { return 0; }      # v6.4.43 R2 kernel32!RegisterWaitForSingleObject (x86-only)
-fn ECREATETIMER_PE(S) { return 0; }  # v6.4.43 R2 kernel32!CreateWaitableTimerW (x86-only)
-fn ESETTIMER_PE(S) { return 0; }     # v6.4.43 R2 kernel32!SetWaitableTimer (x86-only)
-fn EUNREGWAIT_PE(S) { return 0; }    # v6.4.43 R2 kernel32!UnregisterWaitEx (x86-only)
-fn ECANCELIO_PE(S) { return 0; }     # v6.4.43 R2 kernel32!CancelIoEx (x86-only)
-fn ESETSOCKOPT_PE(S) { return 0; }   # v6.4.43 R2 ws2_32!setsockopt (x86-only)
-fn ETLSALLOC_PE(S) { return 0; }     #  reroutes (x86-only real impl; aarch64
-fn ETLSGET_PE(S) { return 0; }       #  stubs for parse/expr/factor.cyr symbol
-fn ETLSSET_PE(S) { return 0; }       #  resolution)
-fn ESLEEP_PE(S) { return 0; }        # v6.0.65 Sleep reroute (x86-only real impl)
-fn ECMDTOARGV_PE(S) { return 0; }    # v6.0.69 §3 shell32!CommandLineToArgvW reroute
-fn ELOCALFREE_PE(S) { return 0; }    #  + kernel32!LocalFree (x86-only real impl;
-#  aarch64 stubs for parse/expr/factor.cyr symbol resolution)
-fn ECREATEDXGI_PE(S) { return 0; }   # v6.0.70 §0 dxgi!CreateDXGIFactory1 (x86-only)
-fn EGETMODH_PE(S) { return 0; }      # v6.0.71 kernel32!GetModuleHandleA (x86-only)
-fn EGETPROC_PE(S) { return 0; }      # v6.0.71 kernel32!GetProcAddress (x86-only)
-fn EGETENV_PE(S) { return 0; }       # v6.0.85 kernel32!GetEnvironmentVariableA (x86-only)
-fn ECALLPTR_PE(S, n) { return 0; }       # v6.0.86 stack-callee PE callptr (x86-only;
-# aarch64 callptr uses ECALLPOPS+ECALLIND directly)
-fn EPE_SYSCALL_DYNAMIC(S, argc): i64 { return 0; }  # v6.1.16 runtime PE syscall
-# dispatch for var-number syscalls (x86-only
-# real impl; aarch64 stub for parse/expr/factor.cyr
-# symbol resolution — dead under _TARGET_PE==0)
-fn ENANOSLEEP_PE(S): i64 { return 0; }  # v6.1.17 nanosleep(35)→Sleep reroute
-# (x86-only real impl; aarch64 stub for
-# parse/expr/factor.cyr symbol resolution)
-fn EFINDFIRST_PE(S) { return 0; }    # v6.1.18 FindFirstFileW/FindNextFileW/
-fn EFINDNEXT_PE(S)  { return 0; }    # FindClose/GetFileAttributesW dir-listing
-fn EFINDCLOSE_PE(S) { return 0; }    # reroutes (x86-only real impl; aarch64
-fn EGETFATTR_PE(S)  { return 0; }    # stubs for parse/expr/factor.cyr symbol resolution)
-# v6.2.44: close the .12/.13 stub gap. EPROCPRNG_PE (ProcessPrng CSPRNG,
-# v6.2.12) + EGETSYSTIME_PE (GetSystemTimeAsFileTime, v6.2.13) shipped
-# x86-only and never got aarch64 stubs — dead PE branches in parse/expr/factor.cyr
-# that fired "undefined function" warnings on every aarch64 cross-build
-# (and would be FATAL now: a reachable undefined fn is a hard error by default
-# since v6.3.2, as the cohort below notes). Same
-# dead-branch justification as the cohorts above + below. See CHANGELOG [6.2.44].
-fn EPROCPRNG_PE(S)   { return 0; }
-fn EGETSYSTIME_PE(S) { return 0; }
-# v6.6.5: EQPC_PE / EQPF_PE (QueryPerformanceCounter/Frequency, the Windows monotonic
-# clock) — x86/PE-only real impl, stubbed here for the same reason as the cohort above:
-# parse/expr/factor.cyr's PE reroute chain is shared by all seven forks, so an aarch64 build
-# must still RESOLVE the symbol even though the branch is dead. Shipping the route
-# without these stubs is the v6.4.26 trap. See CHANGELOG [6.6.5].
-fn EQPC_PE(S)        { return 0; }
-fn EQPF_PE(S)        { return 0; }
-# v6.6.6: EGETMODFILENAME_PE (kernel32!GetModuleFileNameW — the Windows
-# readlink("/proc/self/exe")) — same x86/PE-only cohort, same stub reason.
-# See CHANGELOG [6.6.6].
-fn EGETMODFILENAME_PE(S) { return 0; }
-# v6.6.7: EFLUSHFB_PE (kernel32!FlushFileBuffers — Linux fsync/fdatasync, 74/75 on PE)
-# — same x86/PE-only cohort, same stub reason. See CHANGELOG [6.6.7].
-fn EFLUSHFB_PE(S) { return 0; }
-# 6.6.9: EGETFINFO_PE / ESYMLINKW_PE / ESETEOF_PE (kernel32 GetFileInformationByHandleEx /
-# CreateSymbolicLinkW / SetEndOfFile, reroutes 0xF03D-0xF03F — POSIX open semantics on PE)
-# — same x86/PE-only cohort, same stub reason. See CHANGELOG [6.6.9].
-fn EGETFINFO_PE(S) { return 0; }
-fn ESYMLINKW_PE(S) { return 0; }
-fn ESETEOF_PE(S) { return 0; }
-# 6.6.10: ECREATEJOB_PE / EASSIGNJOB_PE / ETERMJOB_PE / ERESUMETHREAD_PE / ESETJOBINFO_PE
-# (kernel32 Job objects + ResumeThread, reroutes 0xF040-0xF044 — process trees on PE) — same
-# x86/PE-only cohort, same stub reason. See CHANGELOG [6.6.10].
-fn ECREATEJOB_PE(S) { return 0; }
-fn EASSIGNJOB_PE(S) { return 0; }
-fn ETERMJOB_PE(S) { return 0; }
-fn ERESUMETHREAD_PE(S) { return 0; }
-fn ESETJOBINFO_PE(S) { return 0; }
-# 6.6.11: EACCEPT_PE / ESHUTDOWN_PE / ESEND_PE / ERECV_PE / EIOCTLSOCK_PE / EWSAPOLL_PE
-# (ws2_32 blocking socket verbs, reroutes 0xF045-0xF04A — lib/net.cyr's PE arms) — same
-# x86/PE-only cohort, same stub reason. See CHANGELOG [6.6.11].
-fn EACCEPT_PE(S) { return 0; }
-fn ESHUTDOWN_PE(S) { return 0; }
-fn ESEND_PE(S) { return 0; }
-fn ERECV_PE(S) { return 0; }
-fn EIOCTLSOCK_PE(S) { return 0; }
-fn EWSAPOLL_PE(S) { return 0; }
-# 6.6.12: EGETLASTERR_PE (kernel32!GetLastError, reroute 0xF04B — lib/fs_win.cyr's
-# FindNextFileW end check) — same x86/PE-only cohort, same stub reason. CHANGELOG [6.6.12].
-fn EGETLASTERR_PE(S) { return 0; }
-# 6.7.12: ELOCKFILEEX_PE / EUNLOCKFILEEX_PE (kernel32!LockFileEx / UnlockFileEx, reroutes
-# 0xF04C-0xF04D — xflock's Windows arm) — same x86/PE-only cohort, same stub reason.
-# CHANGELOG [6.7.12].
-fn ELOCKFILEEX_PE(S) { return 0; }
-fn EUNLOCKFILEEX_PE(S) { return 0; }
-# 6.7.12: EGETFINALPATH_PE (kernel32!GetFinalPathNameByHandleW, reroute 0xF04E — cbt's [embed]
-# open on Windows) — same x86/PE-only cohort, same stub reason. CHANGELOG [6.7.12].
-fn EGETFINALPATH_PE(S) { return 0; }
-# 6.7.17: ELASTERRNO_PE (the last error as -errno, reroute 0xF04F — xflock's Windows arm) — same
-# x86/PE-only cohort, same stub reason. CHANGELOG [6.7.17].
-fn ELASTERRNO_PE(S) { return 0; }
-# 6.7.19: EGETENVW_PE (kernel32!GetEnvironmentVariableW, reroute 0xF050 — getenv's Windows arm) —
-# same x86/PE-only cohort, same stub reason. CHANGELOG [6.7.19].
-fn EGETENVW_PE(S) { return 0; }
-# 6.7.21: ERENAMEH_PE (a rename by handle, SetFileInformationByHandle's FileRenameInfoEx, reroute
-# 0xF051 — `_win_rename`'s retry onto a held file) — same x86/PE-only cohort, same stub reason.
-# CHANGELOG [6.7.21].
-fn ERENAMEH_PE(S) { return 0; }
-# v6.0.54: close the .23 stub gap. ECREATEDIR_PE (mkdir/83) +
-# EDELETEF_PE (unlink/87) shipped x86-only at v5.11.22-23 and never
-# got aarch64 stubs — they fired "undefined function" warnings on
-# every aarch64 cross-build (fatal by default since v6.3.2). Same dead-branch
-# justification as the cohort above. See CHANGELOG [5.11.23] / [6.0.54].
-fn ECREATEDIR_PE(S)  { return 0; }
-fn EDELETEF_PE(S)    { return 0; }
+# The PE and x86 Mach-O emitters parse/ names and this backend does not have: src/backend/common/foreign_shims.cyr,
+# which every driver includes after this file. The arm64 Mach-O ones are real, below (EMACHO_*_ARM).
+#define BACKEND_NOT_X86
+#define BACKEND_HAS_MACHO_ARM64
 
 # Marker that the aarch64 backend is present in this compiler binary.
 # Checked by EMITMACHO_ARM64 to refuse Mach-O ARM output when accidentally
@@ -1936,11 +1756,10 @@ fn ESYSXLAT(S): i64 {
 # moved to the x86 number 263, and source 35 in the macho branch is now the
 # EMACHO_NANOSLEEP_ARM poll reroute, so raw x86 nanosleep sleeps here like it does on PE,
 # x86-macOS and ELF-aarch64. lib/chrono.cyr's sleep_ms (poll) stays the portable spelling.
-fn _macho_x86_routes(n): i64 { return 1; }   # v6.5.43: not the x86 Mach-O backend — never warn from here.
 # v6.5.51 — the generated x86_64 <-> aarch64 syscall correspondence, used by the
 # raw-literal diagnostic in parse/expr/callee.cyr. Included HERE rather than in the shared
 # frontend so the ~225 rows cost nothing on the x86/PE/cx forks, which carry
-# `return 0;` stubs instead — the same shape as `_macho_arm_routes` right below.
+# `return 0;` stubs instead.
 include "src/common/syscall_xlat.cyr"
 
 fn _macho_arm_routes(n): i64 {
@@ -2722,26 +2541,6 @@ fn EMACHO_READ_ARM(S): i64 {
     return 0;
 }
 
-# v5.6.6 Mach-O arm64 syscall(228, clock_id, _) →
-# libSystem._clock_gettime_nsec_np(clock_id). Only x0 matters; the
-# 2nd cyrius-side arg is a Linux-shape placeholder (it was
-# `&timespec` on Linux; macOS returns ns directly in x0 so no
-# buffer is needed). Returns u64 ns in x0.
-# Stack top-down (argc==3): [arg2][arg1=clock_id][sc_num=228].
-# v6.5.16 aarch64 stub for EMACHO_CLOCK_X86. Statically dead here (the
-# `_TARGET_MACHO == 1` branch in parse/expr/factor.cyr is x86-macho only), but the
-# shared parse/expr/ is compiled for BOTH backends, so the symbol must
-# resolve or the aarch64 build fails to link. Same story as x86's
-# EMACHO_CLOCK_ARM / EMACHO_EXIT_ARM stubs in the other direction.
-fn EMACHO_CLOCK_X86(S): i64 {
-    return 0;
-}
-
-# v6.5.16 aarch64 stub for EMACHO_NANOSLEEP_X86 — same link-only reason as above.
-fn EMACHO_NANOSLEEP_X86(S): i64 {
-    return 0;
-}
-
 # v6.5.44 (band J phase 2) — arm64-macOS `syscall(1700, &tid, attr, &start, arg)` →
 # libSystem `pthread_create` through __got[5].
 #
@@ -2826,6 +2625,12 @@ fn EMACHO_FORK_ARM(S): i64 {
     return 0;
 }
 
+# v5.6.6 Mach-O arm64 syscall(228, clock_id, _) →
+# libSystem._clock_gettime_nsec_np(clock_id). Only x0 matters; the
+# 2nd cyrius-side arg is a Linux-shape placeholder (it was
+# `&timespec` on Linux; macOS returns ns directly in x0 so no
+# buffer is needed). Returns u64 ns in x0.
+# Stack top-down (argc==3): [arg2][arg1=clock_id][sc_num=228].
 fn EMACHO_CLOCK_ARM(S): i64 {
     EW(S, 0x910043FF);             # add sp, sp, #16 — drop arg2 (placeholder)
     EPOPARG(S, 0);                 # ldr x0, [sp], #16 — clock_id
@@ -3654,12 +3459,6 @@ fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 {
     EW(S, 0x3D800520 | ((simd_ord + 1) & 0x1F));
     return 0;
 }
-
-# v6.4.31 — Win64-only value-form SIMD param store (MS x64 by-pointer ABI).
-# Never reached off-PE (_TARGET_PE==0 on aarch64); stub so the shared
-# parse/fn/def.cyr reference resolves in the aarch64 forks. [[project_v6426]]
-# ETERMINATE_PE cross-fork-stub lesson.
-fn ESTOREPARM_SIMD_WIN64(S, pidx, named_idx, nbytes): i64 { return 0; }
 
 # v5.10.38 — aarch64 caller-side SIMD-arg LOAD into V-register.
 # Mirror of x86 ELOAD_F64V2_TO_XMM. Encoding: ldur q<N> base
@@ -5037,8 +4836,7 @@ fn _VKA_F64_AXPY_BODY(S, vbase, kind, opw): i64 {
 # means "no loop information", which the caller must already handle by falling back to the
 # conservative whole-function interval extent — so the picker behaves exactly as it did
 # before v6.5.35 here. (The x86 regalloc post-pass does not run on these targets anyway;
-# this exists so the shared frontend RESOLVES, the same reason the E*_PE reroutes carry
-# return-0 stubs in these two files.)
+# this exists so the shared frontend RESOLVES, as the shims in backend/common/foreign_shims.cyr do.)
 fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; }
 # 6.8.0 — and its count of the x86 picker's plain moves (`_ra_count_walk`, parse/fn/body_pass.cyr): never asked here.
 var _rasl_mode = 0;
