@@ -1,0 +1,78 @@
+# riscv64_integer.sh: what a call carries and gives back: up to twenty parameters, direct and through an address, one
+# call inside another's arguments, closures, two and three values, narrow parameters, recursion, and `defer` and a
+# `secret var` around a return. Eight bytes a value; exits 42. CHANGELOG [6.8.1]
+include "lib/alloc.cyr"
+var o = 0;
+fn say(v): i64 { o = v; syscall(1, 1, &o, 8); return 0; }
+fn none(): i64 { return 5; }
+fn six(a, b, c, d, e, f): i64 { return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
+fn seven(a, b, c, d, e, f, g): i64 { return six(a, b, c, d, e, f) + g * 1000000; }
+fn eight(a, b, c, d, e, f, g, h): i64 { return seven(a, b, c, d, e, f, g) - h; }
+fn twenty(a, b, c, d, e, f, g, h, i, j, k, l, m, n, p, q, r, s, t, u): i64 {
+    return ((((a - b) * c + d) ^ e) + f - g * h + i) * 3 + j - k * l + m * n - p + q * r - s * t + u;
+}
+fn narrow(a: i8, b: u8, c: i16, d: u16, e: i32, f: u32, g: i8, h: u16): i64 {
+    say(a); say(b); say(c); say(d); say(e); say(f); say(g); say(h);
+    return a + b + c + d + e + f + g + h;
+}
+fn fact(n): i64 { if (n < 2) { return 1; } return n * fact(n - 1); }
+fn fib(n): i64 { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+fn two(a, b): (i64, i64) { return (a / b, a % b); }
+fn three(a, b): (i64, i64, i64) { return (a - b, a % b, a / b); }
+fn pick(k): i64 { if (k == 0) { return &six; } return &eight; }
+fn apply(f, x): i64 { return callptr(f, x); }
+fn twice(x): i64 { return x * 2; }
+
+fn order(k): i64 {
+    defer { say(1000 + k); }
+    defer { say(2000 + k); }
+    if (k == 1) { return fact(k + 4); }
+    defer { say(3000 + k); six(9, 9, 9, 9, 9, 9); }
+    return k * 7;
+}
+fn order_three(k): (i64, i64, i64) {
+    defer { say(three_sum(k)); }
+    secret var key[24];
+    store64(&key, k);
+    return (k, load64(&key) * 2, k * 3);
+}
+fn three_sum(k): i64 { var a, b, c = three(k, 3); return a * 100 + b * 10 + c; }
+fn counter(n): i64 {
+    var base = n * 10;
+    var add = |x| x + base;
+    var plain = |x| x * 3;
+    say(callptr(add, 1)); say(callptr(plain, 5)); say(apply(add, 7)); say(apply(plain, 7)); say(apply(&twice, 7));
+    base = base + 1;
+    say(callptr(add, 1));
+    return callptr(add, callptr(plain, 2));
+}
+fn all(): i64 {
+    say(none()); say(six(1, 2, 3, 4, 5, 6)); say(seven(1, 2, 3, 4, 5, 6, 7)); say(eight(1, 2, 3, 4, 5, 6, 7, 8));
+    say(twenty(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20));
+    say(eight(none(), six(1, 1, 1, 1, 1, 1), 3, seven(1, 2, 3, 4, 5, 6, 7), 5, none(), 7,
+        eight(8, 7, 6, 5, 4, 3, 2, 1)));
+    say(narrow(0x1FF, 0x1FF, 0x18000, 0x18001, 0x1FFFFFFFF, 0x1FFFFFFFF, 0x80, 0x1FFFF));
+    say(fact(20)); say(fib(18));
+    var q, r = two(1000, 0 - 7);
+    say(q); say(r);
+    var x, y, z = three(1000, 7);
+    say(x); say(y); say(z);
+    say(callptr(pick(0), 1, 2, 3, 4, 5, 6)); say(callptr(pick(1), 1, 2, 3, 4, 5, 6, 7, 8));
+    var t = &twenty;
+    say(callptr(t, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20));
+    say(order(1)); say(order(2));
+    x, y, z = order_three(11);
+    say(x); say(y); say(z);
+    say(counter(4));
+    return 0;
+}
+alloc_init();
+all();
+# At top level there is no frame: an indirect call opens one.
+var f = &eight;
+say(callptr(f, 8, 7, 6, 5, 4, 3, 2, 1));
+var c = |v| v * v;
+say(callptr(c, 12));
+var g, i, j = three(50, 8);
+say(g); say(i); say(j);
+syscall(60, 42);

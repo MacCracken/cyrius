@@ -1,8 +1,8 @@
 #!/bin/sh
 # riscv64_core.sh — 6.8.1
 #
-# WHAT THE RISCV64 BACKEND WRITES FOR A CONSTANT, AN ADDRESS, A LOAD, A STORE, A FRAME, A CALL AND A JUMP IS THE RIGHT
-# INSTRUCTION, AND WHERE ONE DOES NOT REACH ANOTHER DOES, OR THE COMPILE STOPS.
+# WHAT THE RISCV64 BACKEND WRITES FOR A CONSTANT, AN ADDRESS, A LOAD, A STORE, AN OPERATION, A FRAME, A CALL AND A JUMP IS
+# THE RIGHT INSTRUCTION, AND WHERE ONE DOES NOT REACH ANOTHER DOES, OR THE COMPILE STOPS.
 #
 # WHY. No RISC-V instruction holds more than twelve bits of an offset, and a branch reaches 4 KiB. A value cut to its
 # field is a program that runs and reads the wrong slot, or jumps into the middle of another fn: only at a distance no
@@ -38,6 +38,12 @@
 # mutant: far_condition_cut src/backend/riscv64/jump.cyr _rv_patch_cond "_rv_far_pair(_codebuf_base + off, 0, cp + 4 - off);" => "" -> "words: je a0, 0 lands +0x100004"
 # mutant: far_condition_not_stepped_over src/backend/riscv64/jump.cyr _rv_patch_cond "EW(S, _rv_j(0, 16));" => "EW(S, _rv_j(0, 4));" -> "run: far"
 # mutant: far_pair_dropped src/backend/riscv64/jump.cyr _rv_pcrel_far "    _had_error = 1;\n" => "" -> "refused: data out of reach"
+# mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr EIDIV "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "words: EIDIV"
+# mutant: compare_fused_over_a_label src/backend/riscv64/jump.cyr EPATCH "_setcc_end = 0 - 1;" => "" -> "words: a comparison a jump lands behind"
+# mutant: compare_fused_from_afar src/backend/riscv64/jump.cyr ESETCC_FUSE " || GCP(S) != _setcc_end" => "" -> "words: a comparison with more behind it"
+# mutant: compare_fused_unread src/backend/riscv64/jump.cyr ESETCC_FUSE "{ if (load32(_codebuf_base + at + 4) != _rv_set2(op)) { return 0; } }" => "{ }" -> "words: a comparison written over"
+# mutant: le_is_lt src/backend/riscv64/jump.cyr _rv_set2 "if (op == 21 || op == 22) { return 0x00154513; }" => "" -> "words: ESETCC <="
+# mutant: defer_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x00013023);   # sd zero, 0(sp)\n" => "" -> "words: EDEFER_RESTORE"
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
 # mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "_rv_names_undefined(S) == 1" => "_rv_names_undefined(S) == 2" -> "refused: a call of an undefined fn"
 # CHANGELOG [6.8.1]
@@ -99,7 +105,7 @@ awk -F' [|] ' 'NR == FNR { w[$1] = $2; a[$1] = $3; o[++n] = $1; next }
        s[$1] = 1 }
      END { for (i = 1; i <= n; i++) if (!(o[i] in s)) print o[i] ": the harness has no such row" }' "$T/table" "$T/got" > "$T/diff"
 while IFS= read -r l; do bad "words: $l"; done < "$T/diff"
-[ "$NR_" -ge 180 ] || bad "words: only $NR_ rows in $TABLE (floor 180)"
+[ "$NR_" -ge 230 ] || bad "words: only $NR_ rows in $TABLE (floor 230)"
 [ "$GATE_FAILS" = "$r0" ] && ok "words: $NR_ rows, each the table's"
 if command -v llvm-mc > /dev/null 2>&1; then
     { echo '.option norelax'; cut -d'|' -f3 "$T/table" | sed 's/^ //' | grep -vx -- '-' | tr ';' '\n' | sed 's/^ *//'; } > "$T/t.s"
@@ -108,7 +114,7 @@ if command -v llvm-mc > /dev/null 2>&1; then
     # `# encoding: [0x13,0x05,0x00,0x00]`, the low byte first; `.word 0` is data and has none.
     sed -n 's/.*encoding: \[0x\(..\),0x\(..\),0x\(..\),0x\(..\)\].*/\4\3\2\1/p; s/^[[:space:]]*\.word[[:space:]]*0$/00000000/p' "$T/t.enc" | tr 'a-f' 'A-F' > "$T/t.got"
     NW=$(wc -l < "$T/t.want" | tr -d ' ')
-    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 350 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
+    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 440 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
     else bad "words: the table's words are not its assembly's: llvm-mc rc $rc, $(diff "$T/t.want" "$T/t.got" | sed -n 2p) $(head -1 "$T/t.err")"; fi
 else
     echo "  note: no llvm-mc, so the table's words were not assembled again"
@@ -132,6 +138,7 @@ no i 1 "an instruction between a compare and its branch" "at code offset 4 with 
 no j 1 "a label between a compare and its branch" "at code offset 8 with no compare right before it"
 no k 1 "a condition with no branch" "riscv64 has no branch for the condition 135"
 no l 1 "a frame past 2 GiB" "2147483664 does not fit the 2 GiB a frame may take"
+no n 1 "a comparison that is none" "23 does not fit a comparison's operator, 17 to 22"
 rc=0; printf m | "$T/words" > /dev/null 2>&1 || rc=$?
 [ "$rc" = 4 ] && ok "refused: a redefined fn's old entry with no room for the jump" || bad "refused: a redefined fn's old entry with no room: exit $rc, want 4"
 

@@ -66,6 +66,44 @@ var _rv_cmp_rs2 = 0;      # what a0 is compared with: a1, or x0
 fn ECMPR(S): i64 { _rv_cmp_cp = GCP(S); _rv_cmp_rs2 = 11; return 0; }
 fn ETESTAZ(S): i64 { _rv_cmp_cp = GCP(S); _rv_cmp_rs2 = 0; return 0; }
 
+# A comparison as a value: a0 = 1 or 0 for a0 <op> a1, signed. op: 17 ==, 18 !=, 19 <, 20 >, 21 <=, 22 >=. One
+# instruction or two, named by `_rv_set1` and `_rv_set2` (0: there is no second).
+fn _rv_set1(op): i64 {
+    if (op == 19 || op == 22) { return 0x00B52533; }   # slt a0, a0, a1
+    if (op == 20 || op == 21) { return 0x00A5A533; }   # slt a0, a1, a0
+    return 0x40B50533;                                 # sub a0, a0, a1
+}
+fn _rv_set2(op): i64 {
+    if (op == 17) { return 0x00153513; }               # seqz a0, a0
+    if (op == 18) { return 0x00A03533; }               # snez a0, a0
+    if (op == 21 || op == 22) { return 0x00154513; }   # xori a0, a0, 1
+    return 0;
+}
+fn ESETCC(S, op): i64 {
+    if (op < 17 || op > 22) { _rv_field(op, 0, "a comparison's operator, 17 to 22"); }
+    EW(S, _rv_set1(op));
+    if (_rv_set2(op) != 0) { EW(S, _rv_set2(op)); }
+    _setcc_end = GCP(S);
+    _setcc_op = op;
+    return 0;
+}
+# A condition that ends in a comparison branches on it: ESETCC's instructions are taken back while they are the last
+# written and nothing lands behind them (EPATCH and a loop's top forget `_setcc_end`), a0 and a1 are what they were, and
+# the comparison is left to the branch. Its operator, or 0: the condition's value is to be tested. No caller reads a0
+# after the branch (x86/emit.cyr's has the why). CHANGELOG [6.7.20] [6.8.1]
+fn ESETCC_FUSE(S): i64 {
+    if (_setcc_end < 0 || GCP(S) != _setcc_end) { return 0; }
+    var op = _setcc_op;
+    var at = _setcc_end - 4;
+    if (_rv_set2(op) != 0) { at = at - 4; }
+    if (load32(_codebuf_base + at) != _rv_set1(op)) { return 0; }
+    if (_rv_set2(op) != 0) { if (load32(_codebuf_base + at + 4) != _rv_set2(op)) { return 0; } }
+    SCP(S, at);
+    _setcc_end = 0 - 1;
+    ECMPR(S);
+    return op;
+}
+
 # The conditional jump to patch, `cc` as x86 numbers the conditions: its offset. Written as the branch on the opposite
 # condition over a jal; EPATCH turns it round where the branch alone reaches.
 fn EJCC(S, cc): i64 {
@@ -101,6 +139,7 @@ fn EJCC(S, cc): i64 {
 fn EPATCH(S, off): i64 {
     _kfold_reset();
     _rv_cmp_cp = 0 - 1;
+    _setcc_end = 0 - 1;
     var cp = GCP(S);
     _fx_lbl = cp;
     if (_rv_uw != 0) { return 0; }   # an emitter was not written: `off` may be no jump, and there will be no image

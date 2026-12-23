@@ -90,6 +90,39 @@ EADDRA_IMM 0x12345 | 000122B7 3452829B 00550533 | lui t0, 18; addiw t0, t0, 837;
 EADDIMM_X1 2047 | 7FF58593 | addi a1, a1, 2047
 EADDIMM_X1 2048 | 000012B7 8002829B 005585B3 | lui t0, 1; addiw t0, t0, -2048; add a1, a1, t0
 EADDIMM_X1 4096 | 000012B7 005585B3 | lui t0, 1; add a1, a1, t0
+EADDR | 00B50533 | add a0, a0, a1
+ESUBR | 40B50533 | sub a0, a0, a1
+EIMUL | 02B50533 | mul a0, a0, a1
+EMULH | 02A5B533 | mulhu a0, a1, a0
+ECQO | 00050613 | mv a2, a0
+EIDIV | 02B54533 00059463 00000513 | div a0, a0, a1; bnez a1, 8; li a0, 0
+EMOVDR | 02B50533 40A60533 | mul a0, a0, a1; sub a0, a2, a0
+EANDR | 00B57533 | and a0, a0, a1
+EORR | 00B56533 | or a0, a0, a1
+EXORR | 00B54533 | xor a0, a0, a1
+ENOTR | FFF54513 | not a0, a0
+ESHLCL | 00B51533 | sll a0, a0, a1
+ESHRCL | 00B55533 | srl a0, a0, a1
+EASHRCL | 40B55533 | sra a0, a0, a1
+ESHLIMM 0 | 00051513 | slli a0, a0, 0
+ESHLIMM 3 | 00351513 | slli a0, a0, 3
+ESHLIMM 63 | 03F51513 | slli a0, a0, 63
+ESHLIMM 64 | 00051513 | slli a0, a0, 0
+ESETCC == | 40B50533 00153513 | sub a0, a0, a1; seqz a0, a0
+ESETCC != | 40B50533 00A03533 | sub a0, a0, a1; snez a0, a0
+ESETCC < | 00B52533 | slt a0, a0, a1
+ESETCC > | 00A5A533 | slt a0, a1, a0
+ESETCC <= | 00A5A533 00154513 | slt a0, a1, a0; xori a0, a0, 1
+ESETCC >= | 00B52533 00154513 | slt a0, a0, a1; xori a0, a0, 1
+not ==, past the body | 00B50463 0000006F | beq a0, a1, 8; j 0
+not !=, past the body | 00B51463 0000006F | bne a0, a1, 8; j 0
+not <, past the body | 00B54463 0000006F | blt a0, a1, 8; j 0
+not >, past the body | 00A5C463 0000006F | blt a1, a0, 8; j 0
+not <=, past the body | 00A5D463 0000006F | bge a1, a0, 8; j 0
+not >=, past the body | 00B55463 0000006F | bge a0, a1, 8; j 0
+a comparison a jump lands behind | 0100006F 00000013 00A5A533 00154513 00000513 | j 16; nop; slt a0, a1, a0; xori a0, a0, 1; li a0, 0
+a comparison with more behind it | 00A5A533 00154513 00050593 00000513 | slt a0, a1, a0; xori a0, a0, 1; mv a1, a0; li a0, 0
+a comparison written over | 00A5A533 00000013 00000513 | slt a0, a1, a0; nop; li a0, 0
 EFLLOAD slot 0 | FF843503 | ld a0, -8(s0)
 EFLLOAD slot 255 | 80043503 | ld a0, -2048(s0)
 EFLLOAD slot 256 | FFFFF2B7 005402B3 7F82B503 | lui t0, 1048575; add t0, s0, t0; ld a0, 2040(t0)
@@ -144,6 +177,14 @@ ECALLPOPS 8 | 02013783 03013703 04013683 05013603 06013583 07013503 01013303 066
 ECALLCLEAN 6 | - | -
 ECALLCLEAN 7 | 01010113 | addi sp, sp, 16
 ECALLCLEAN 134 | 000012B7 8002829B 00510133 | lui t0, 1; addiw t0, t0, -2048; add sp, sp, t0
+ECALLIND slot 0 | FF843303 000300E7 | ld t1, -8(s0); jalr t1
+ECALLIND slot 256 | FFFFF2B7 005402B3 7F82B303 000300E7 | lui t0, 1048575; add t0, s0, t0; ld t1, 2040(t0); jalr t1
+ECALLIND slot 0, a struct's pointer below it | FF043303 000300E7 | ld t1, -16(s0); jalr t1
+ECLTAG | FFF00293 03F29293 00556533 | li t0, -1; slli t0, t0, 63; or a0, a0, t0
+ECLENV | 00151513 00155513 | slli a0, a0, 1; srli a0, a0, 1
+ECLNORM | 00055863 00151293 0012D293 0002B503 | bgez a0, 16; slli t0, a0, 1; srli t0, t0, 1; ld a0, 0(t0)
+EDEFER_SAVE | FE010113 00A13023 00B13423 00C13823 00D13C23 | addi sp, sp, -32; sd a0, 0(sp); sd a1, 8(sp); sd a2, 16(sp); sd a3, 24(sp)
+EDEFER_RESTORE | 00013503 00813583 01013603 01813683 00013023 00013423 00013823 00013C23 02010113 | ld a0, 0(sp); ld a1, 8(sp); ld a2, 16(sp); ld a3, 24(sp); sd zero, 0(sp); sd zero, 8(sp); sd zero, 16(sp); sd zero, 24(sp); addi sp, sp, 32
 ECALLFIX | 00000097 000080E7 | auipc ra, 0; jalr ra
 ETAILJMP | 00040113 00013403 00813083 01010113 00000317 00030067 | mv sp, s0; ld s0, 0(sp); ld ra, 8(sp); addi sp, sp, 16; auipc t1, 0; jr t1
 ELOAD_FN_ADDR | 00000517 00050513 | auipc a0, 0; mv a0, a0

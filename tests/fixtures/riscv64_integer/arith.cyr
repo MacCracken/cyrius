@@ -1,0 +1,82 @@
+# riscv64_integer.sh: every integer operator over pairs of edge values, as a value and as a condition. The operands come
+# in as arguments, so nothing here is a constant the compiler folds. A division x86_64 traps on (by zero, and the least
+# i64 by -1) is divzero.cyr's. Prints eight bytes a value; exits 42. CHANGELOG [6.8.1]
+var buf: i64[4096];
+var used = 0;
+fn flush(): i64 { syscall(1, 1, &buf, used * 8); used = 0; return 0; }
+fn say(v): i64 {
+    buf[used] = v;
+    used = used + 1;
+    if (used == 4096) { flush(); }
+    return 0;
+}
+fn values(a, b): i64 {
+    say(a + b); say(a - b); say(a * b); say(mulh64(a, b));
+    say(a & b); say(a | b); say(a ^ b); say(~a); say(0 - b); say(!a);
+    say(a << b); say(a >> b); say(a >>> b);
+    say(a == b); say(a != b); say(a < b); say(a > b); say(a <= b); say(a >= b);
+    say((a < b) + (a > b) * 2 + (a == b) * 4);
+    say(a && b); say(a || b); say(a < b && b < 0); say(a > b || b == 0);
+    if (a < b < 1) { say(1); }
+    return 0;
+}
+fn divide(a, b): i64 {
+    if (b == 0) { return 0; }
+    if (b == 0 - 1 && a == 0x8000000000000000) { return 0; }
+    say(a / b); say(a % b); say(a / b * b + a % b - a);
+    return a / b - a % b;
+}
+# The same six as the condition of an `if`, an `if` with an `else`, a `while` and a link of `&&` and `||`.
+fn conditions(a, b): i64 {
+    var m = 0;
+    if (a == b) { m = m | 1; }
+    if (a != b) { m = m | 2; }
+    if (a < b) { m = m | 4; } else { m = m | 8; }
+    if (a > b) { m = m | 16; } else { m = m | 32; }
+    if (a <= b) { m = m | 64; }
+    if (a >= b) { m = m | 128; }
+    if (a < b && a != 0) { m = m | 256; }
+    if (a > b || a == 1) { m = m | 512; }
+    if ((a >= b && b > 0) || (a <= b && b < 0)) { m = m | 1024; }
+    if (!(a < b)) { m = m | 2048; }
+    if (a) { m = m | 4096; }
+    if (a - b) { m = m | 8192; }
+    while (a < b) { m = m | 16384; b = a; }
+    while (a != b) { m = m | 32768; b = a; }
+    var c = a < b;
+    if (c) { m = m | 65536; }
+    say(if (a == b) { m } else { 0 - m });
+    return m;
+}
+fn compound(a, b): i64 {
+    var x = a;
+    x += b; say(x); x -= 3; say(x); x *= b; say(x); x &= 0xFFFFFFFF; say(x); x |= 1; say(x); x ^= b; say(x);
+    x <<= 5; say(x); x >>= 3; say(x);
+    x /= 7; say(x); x %= 1000; say(x);
+    return x;
+}
+var edge: i64[14];
+edge[0] = 0; edge[1] = 1; edge[2] = 0 - 1; edge[3] = 2; edge[4] = 63; edge[5] = 64; edge[6] = 65;
+edge[7] = 0x7FFFFFFFFFFFFFFF; edge[8] = 0x8000000000000000; edge[9] = 0x80000000; edge[10] = 0 - 0x80000000;
+edge[11] = 0x123456789ABCDEF; edge[12] = 0 - 7; edge[13] = 2047;
+fn all(): i64 {
+    for (var i = 0; i < 14; i = i + 1) {
+        for (var j = 0; j < 14; j = j + 1) {
+            var a = edge[i];
+            var b = edge[j];
+            values(a, b);
+            say(divide(a, b));
+            say(conditions(a, b));
+            say(compound(a, b));
+        }
+    }
+    return 0;
+}
+all();
+# At top level the operands are globals.
+var g = 1000;
+var h = 0 - 7;
+say(g / h); say(g % h); say(g * h); say(g - h); say(h >>> 1); say(h >> 60); say(g < h);
+if (g >= h) { say(77); }
+flush();
+syscall(60, 42);

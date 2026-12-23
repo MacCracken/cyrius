@@ -653,9 +653,10 @@ var _RELOADELIM_OK = 1;
 var _efl_store_cp = 0 - 1;
 var _efl_store_idx = 0 - 1;
 # 6.7.20 compare-and-branch tracker (shared home for the same reason): the CP just past an integer
-# ESETCC's `setCC al; movzx rax, al` and its op. Only x86 ESETCC sets it; ESETCC_FUSE (x86/emit.cyr)
-# takes those 7 bytes back when they are still the last emit, so a condition branches on the cmp's
-# flags. Every landing clears it (EPATCH, `_cg_landing_reset`), the per-fn compactor too.
+# ESETCC's `setCC al; movzx rax, al` (riscv64: its slt, or a sub or slt and what follows) and its op. Only
+# x86's and riscv64's ESETCC set it; their ESETCC_FUSE takes the code back while it is still the last emit,
+# so a condition branches on the comparison itself. Every landing clears it (EPATCH, `_cg_landing_reset`),
+# the per-fn compactor too.
 var _setcc_end = 0 - 1;
 var _setcc_op = 0;
 # 6.7.20 constant-right-operand trackers (shared home for the same reason): `_kmv_st` / `_kmv_v`, the CP

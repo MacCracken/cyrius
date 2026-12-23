@@ -122,7 +122,6 @@ _SYSX_USE             the same
 _SYSX_ACTUALLY        the same
 EMOVQ_X0_A            a float is a bit pattern in a0
 EMOVQ_A_X0            the same
-ESETCC_FUSE           no flags register to branch on
 EREGALLOC_SAVE        no register allocation
 EREGALLOC_RESTORE     the same
 EFREG_NREG            no float register given out

@@ -1,0 +1,104 @@
+# riscv64_integer.sh: loops, switches, matches and conditions that end in a comparison, with a label where the
+# comparison ends; globals and fields of every width through arithmetic; a buffer past 2,048 bytes of frame indexed by a
+# variable. Eight bytes a value; exits 42. CHANGELOG [6.8.1]
+var o = 0;
+fn say(v): i64 { o = v; syscall(1, 1, &o, 8); return 0; }
+enum Color { RED; GREEN = 7; BLUE; }
+fn dense(v): i64 {
+    switch (v) {
+        case 0: return 10;
+        case 1: return 11;
+        case 2: { say(222); return 12; }
+        case 3: return 13;
+        case 4: return 14;
+        case 5: return 15;
+        case 6: return 16;
+        case 7: return 17;
+        default: return 0 - v;
+    }
+    return 0;
+}
+fn sparse(v): i64 {
+    var r = 0;
+    switch (v) {
+        case 0 - 5: r = 1;
+        case 100000: r = 2;
+        case 0x7000000000000000: r = 3;
+        case BLUE: r = 4;
+    }
+    return r;
+}
+fn loops(n): i64 {
+    var sum = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        if (i % 3 == 0) { continue; }
+        if (i > 20) { break; }
+        sum = sum + i;
+        var k = i;
+        while (k > 0) { k = k - 2; if (k == 3) { break; } sum = sum + 1; }
+        do { k = k + 5; sum = sum ^ k; } while (k < 9);
+    }
+    return sum;
+}
+# The value of `a < b` is a jump's landing here: the branch may not take the comparison for its own.
+fn joined(p, a, b): i64 {
+    var v = if (p) { a == b } else { a < b };
+    if (if (p) { a > b } else { a <= b }) { v = v + 2; }
+    if ((p && a < b) == 0) { v = v + 4; }
+    while ((p || a > b) != 0) { v = v + 8; p = 0; a = b; }
+    return v;
+}
+var g8: i8 = 0 - 5;
+var u8_: u8 = 250;
+var g16: i16 = 0 - 300;
+var u16_: u16 = 65000;
+var g32: i32 = 0 - 70000;
+var u32_: u32 = 4000000000;
+var words_: u16[300];
+fn widths(n): i64 {
+    g8 = g8 - n; say(g8); u8_ = u8_ + n; say(u8_); g16 = g16 * n; say(g16); u16_ = u16_ + n; say(u16_);
+    g32 = g32 * n; say(g32); u32_ = u32_ + n * 100000000; say(u32_);
+    g8 += 1; g16 -= 2; g32 *= 3; say(g8); say(g16); say(g32);
+    for (var i = 0; i < 300; i = i + 1) { words_[i] = i * i * n; }
+    var t = 0;
+    for (var i = 0; i < 300; i = i + 1) { t = t + words_[i]; }
+    return t;
+}
+struct Rec { a: i8; b: u16; c: i32; d: i64; e: u8; }
+fn fields(n): i64 {
+    var r: Rec;
+    r.a = n; r.b = n * 1000; r.c = 0 - n; r.d = n << 40; r.e = n;
+    r.a += 100; r.b -= 1; r.c *= 5; r.d /= 3; r.e ^= 255;
+    var p: *Rec = &r;
+    p.d = p.d + p.c;
+    say(r.a); say(r.b); say(r.c); say(r.d); say(p.e);
+    return sizeof(Rec);
+}
+fn big(n): i64 {
+    var before = 1;
+    var b: i64[700];
+    var bytes[5000];
+    var after = 2;
+    for (var i = 0; i < 700; i = i + 1) { b[i] = i * n; }
+    for (var i = 0; i < 5000; i = i + 1) { store8(&bytes + i, i * n); }
+    var t = 0;
+    for (var i = 699; i >= 0; i = i - 1) { t = t * 3 + b[i]; }
+    for (var i = 0; i < 5000; i = i + 7) { t = t + load8(&bytes + i); }
+    say(before); say(after);
+    return t;
+}
+fn all(): i64 {
+    for (var i = 0 - 1; i < 9; i = i + 1) { say(dense(i)); }
+    say(sparse(0 - 5)); say(sparse(100000)); say(sparse(0x7000000000000000)); say(sparse(8)); say(sparse(7));
+    say(loops(0)); say(loops(7)); say(loops(100));
+    for (var p = 0; p < 2; p = p + 1) {
+        say(joined(p, 1, 2)); say(joined(p, 2, 1)); say(joined(p, 3, 3)); say(joined(p, 0 - 1, 1));
+    }
+    say(widths(3)); say(widths(100)); say(fields(77)); say(fields(200)); say(big(13));
+    return 0;
+}
+all();
+for (var i = 0; i < 5; i = i + 1) { if (i % 2 == 1) { say(i * i); } else { say(i - 9); } }
+var n = 3;
+while (n > 0) { say(dense(n)); n = n - 1; }
+syscall(60, 42);

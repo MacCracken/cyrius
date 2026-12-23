@@ -1271,6 +1271,12 @@ written out or computed (a const and a folded literal too): `3 << 64` is 3,
 it loads as. The integer vectors' `iv_shl` / `iv_shr` wrap at the LANE width
 instead (see *Packed-op builtins*).
 
+`/` truncates toward zero and `%` takes the dividend's sign: `-7 / 2` is -3, `-7 % 2` is -1. A
+division by zero and the least i64 divided by -1, with operands known only at run time, **stop the
+program on x86_64 and cx** (SIGFPE, exit 136; on Windows the divide exception), while on **aarch64 and
+riscv64 it goes on**: `a / 0` is 0, `a % 0` is `a`, the least i64 `/ -1` is itself and `% -1` is 0.
+Test a divisor that can be zero: a program that relies on either answer is not portable.
+
 `~x` is the bitwise complement (all 64 bits flipped) on every target. ⚠ **Before
 6.7.6, on the cx bytecode target `~x` was `x`** — the emitter XORed with a register
 nothing ever set — so `var x = 6; return ~x + 10;` gave 16 there (3 everywhere else),

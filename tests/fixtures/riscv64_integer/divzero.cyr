@@ -1,0 +1,20 @@
+# riscv64_integer.sh: a division by zero, and the least i64 by -1, with the operands known only at run time, in a fn and
+# at top level. x86_64 and cx stop on these; aarch64 and riscv64 give the same answers. Eight bytes a value; exits 42.
+# CHANGELOG [6.8.1]
+var o = 0;
+fn say(v): i64 { o = v; syscall(1, 1, &o, 8); return 0; }
+fn d(a, b): i64 { return a / b; }
+fn m(a, b): i64 { return a % b; }
+var zero = 0;
+var least = 0x8000000000000000;
+var minus = 0 - 1;
+say(d(7, zero)); say(m(7, zero)); say(d(0 - 7, zero)); say(m(0 - 7, zero)); say(d(0, zero)); say(m(0, zero));
+say(d(least, zero)); say(m(least, zero)); say(d(least, minus)); say(m(least, minus));
+say(9 / zero); say(9 % zero); say(least / minus); say(least % minus);
+var x = 9;
+x /= zero;
+say(x);
+x = 9;
+x %= zero;
+say(x);
+syscall(60, 42);

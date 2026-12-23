@@ -28,7 +28,14 @@ fn out(s): i64 {
     _write_out_all(s, n);
     return 0;
 }
-fn at(cp): i64 { SCP(S, cp); SFCNT(S, 0); _cur_fn_ret_stash = 0; _rv_cmp_cp = 0 - 1; return 0; }
+fn at(cp): i64 {
+    SCP(S, cp);
+    SFCNT(S, 0);
+    _cur_fn_ret_stash = 0;
+    _rv_cmp_cp = 0 - 1;
+    _setcc_end = 0 - 1;
+    return 0;
+}
 # What the emitters wrote from the start of the buffer, then a clean one.
 fn r(name): i64 { w(name, 0, GCP(S)); return at(0); }
 
@@ -77,6 +84,18 @@ fn redir(name, from, to, n): i64 {
     w(name, from, from + n);
     return at(0);
 }
+# ── a comparison as a value; branched on, past the body when it is false; and one the branch may not take ──
+fn cmp_(name, op): i64 { ESETCC(S, op); return r(name); }
+fn fuse(name, op): i64 { ESETCC(S, op); ECONDOP(S, ESETCC_FUSE(S)); return r(name); }
+fn kept(name, how): i64 {
+    if (how == 1) { EJMP0(S); }
+    ESETCC(S, 21);
+    if (how == 1) { EPATCH(S, 0); }
+    if (how == 2) { EMOVCA(S); }
+    if (how == 3) { store32(_codebuf_base + 4, 0x13); }
+    EMOVI(S, ESETCC_FUSE(S));
+    return r(name);
+}
 
 fn words(): i64 {
     at(0); k("EMOVI 0", 0); k("EMOVI 1", 1); k("EMOVI -1", 0 - 1); k("EMOVI 2047", 2047); k("EMOVI 2048", 2048);
@@ -112,6 +131,17 @@ fn words(): i64 {
     EADDRA_IMM(S, 0x12345); r("EADDRA_IMM 0x12345"); EADDIMM_X1(S, 2047); r("EADDIMM_X1 2047");
     EADDIMM_X1(S, 2048); r("EADDIMM_X1 2048"); EADDIMM_X1(S, 4096); r("EADDIMM_X1 4096");
 
+    EADDR(S); r("EADDR"); ESUBR(S); r("ESUBR"); EIMUL(S); r("EIMUL"); EMULH(S); r("EMULH"); ECQO(S); r("ECQO");
+    EIDIV(S); r("EIDIV"); EMOVDR(S); r("EMOVDR"); EANDR(S); r("EANDR"); EORR(S); r("EORR"); EXORR(S); r("EXORR");
+    ENOTR(S); r("ENOTR"); ESHLCL(S); r("ESHLCL"); ESHRCL(S); r("ESHRCL"); EASHRCL(S); r("EASHRCL");
+    ESHLIMM(S, 0); r("ESHLIMM 0"); ESHLIMM(S, 3); r("ESHLIMM 3"); ESHLIMM(S, 63); r("ESHLIMM 63");
+    ESHLIMM(S, 64); r("ESHLIMM 64"); cmp_("ESETCC ==", 17); cmp_("ESETCC !=", 18); cmp_("ESETCC <", 19);
+    cmp_("ESETCC >", 20); cmp_("ESETCC <=", 21); cmp_("ESETCC >=", 22); fuse("not ==, past the body", 17);
+    fuse("not !=, past the body", 18); fuse("not <, past the body", 19); fuse("not >, past the body", 20);
+    fuse("not <=, past the body", 21); fuse("not >=, past the body", 22);
+    kept("a comparison a jump lands behind", 1); kept("a comparison with more behind it", 2);
+    kept("a comparison written over", 3);
+
     EFLLOAD(S, 0); r("EFLLOAD slot 0"); EFLLOAD(S, 255); r("EFLLOAD slot 255");
     EFLLOAD(S, 256); r("EFLLOAD slot 256"); EFLLOAD(S, 511); r("EFLLOAD slot 511");
     EFLLOAD(S, 767); r("EFLLOAD slot 767"); EFLLOAD(S, 768); r("EFLLOAD slot 768");
@@ -139,6 +169,10 @@ fn words(): i64 {
     ECALLPOPS(S, 8); r("ECALLPOPS 8"); ECALLCLEAN(S, 6); r("ECALLCLEAN 6"); ECALLCLEAN(S, 7); r("ECALLCLEAN 7");
     ECALLCLEAN(S, 134); r("ECALLCLEAN 134");
 
+    ECALLIND(S, 0); r("ECALLIND slot 0"); ECALLIND(S, 256); r("ECALLIND slot 256");
+    _cur_fn_ret_stash = 8; ECALLIND(S, 0); r("ECALLIND slot 0, a struct's pointer below it");
+    ECLTAG(S); r("ECLTAG"); ECLENV(S); r("ECLENV"); ECLNORM(S, 0); r("ECLNORM"); EDEFER_SAVE(S); r("EDEFER_SAVE");
+    EDEFER_RESTORE(S); r("EDEFER_RESTORE");
     ECALLFIX(S, 0); r("ECALLFIX"); ETAILJMP(S, 0); r("ETAILJMP");
     ELOAD_FN_ADDR(S, _fixup_base, 0, 0); r("ELOAD_FN_ADDR"); pair("a call fixed +8", 1, 8);
     pair("a call fixed +0x100000", 1, 0x100000); pair("a call fixed +0x100004", 1, 0x100004);
@@ -184,6 +218,7 @@ fn refuse(c): i64 {
     if (c == 'j') { EJMP0(S); ETESTAZ(S); EPATCH(S, 0); EJCC(S, 0x84); }
     if (c == 'k') { ECMPR(S); EJCC(S, 0x87); }
     if (c == 'l') { frame("", 0x80000010); }
+    if (c == 'n') { ESETCC(S, 23); }
     if (c == 'm') { if (EFNREDIRECT(S, 0, 4, 0x100000) == 1) { syscall(SYS_EXIT, 4); } }
     if (_had_error == 1) { syscall(SYS_EXIT, 3); }
     return 0;

@@ -279,6 +279,76 @@ fn EMOVR3RAX(S): i64 { return _rv_mv(S, 13, 10); }
 fn EMOVRA_R3(S): i64 { return _rv_mv(S, 10, 13); }
 
 # ================================================================
+# Integer arithmetic: a0 = a0 <op> a1
+# ================================================================
+fn EADDR(S): i64 {
+    EW(S, 0x00B50533);   # add a0, a0, a1
+    return 0;
+}
+fn ESUBR(S): i64 {
+    EW(S, 0x40B50533);   # sub a0, a0, a1
+    return 0;
+}
+fn EIMUL(S): i64 {
+    EW(S, 0x02B50533);   # mul a0, a0, a1
+    return 0;
+}
+# The high 64 bits of the unsigned product.
+fn EMULH(S): i64 {
+    EW(S, 0x02A5B533);   # mulhu a0, a1, a0
+    return 0;
+}
+# A division is ECQO, EIDIV and, for `%`, EMOVDR: the dividend is kept in a2, and the remainder is what the quotient
+# leaves of it. RISC-V's `div` never traps. By zero it answers -1, which no other target does: the quotient is made
+# aarch64's 0 here, so the remainder is the dividend on both. (x86_64 and cx trap.) The least i64 by -1 is itself, with
+# remainder 0, as on aarch64. CHANGELOG [6.8.1]
+fn ECQO(S): i64 {
+    EW(S, 0x00050613);   # mv a2, a0
+    return 0;
+}
+fn EIDIV(S): i64 {
+    EW(S, 0x02B54533);   # div a0, a0, a1
+    EW(S, 0x00059463);   # bnez a1, 8
+    EW(S, 0x00000513);   # li a0, 0
+    return 0;
+}
+fn EMOVDR(S): i64 {
+    EW(S, 0x02B50533);   # mul a0, a0, a1
+    EW(S, 0x40A60533);   # sub a0, a2, a0
+    return 0;
+}
+fn EANDR(S): i64 {
+    EW(S, 0x00B57533);   # and a0, a0, a1
+    return 0;
+}
+fn EORR(S): i64 {
+    EW(S, 0x00B56533);   # or a0, a0, a1
+    return 0;
+}
+fn EXORR(S): i64 {
+    EW(S, 0x00B54533);   # xor a0, a0, a1
+    return 0;
+}
+fn ENOTR(S): i64 {
+    EW(S, 0xFFF54513);   # not a0, a0
+    return 0;
+}
+# The count is a1's low six bits, so it wraps at 64 as the language says it does.
+fn ESHLCL(S): i64 {
+    EW(S, 0x00B51533);   # sll a0, a0, a1
+    return 0;
+}
+fn ESHRCL(S): i64 {
+    EW(S, 0x00B55533);   # srl a0, a0, a1
+    return 0;
+}
+fn EASHRCL(S): i64 {     # `>>>`
+    EW(S, 0x40B55533);   # sra a0, a0, a1
+    return 0;
+}
+fn ESHLIMM(S, n): i64 { return EW(S, _rv_i(0x13, 1, 10, 10, n & 63)); }   # slli a0, a0, n
+
+# ================================================================
 # Through an address in a register
 # ================================================================
 # Loaded from [a0].
@@ -414,6 +484,30 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
     EPATCHFRAME(S, patch, (nslots * 8 + 15) & (0 - 16));
     return _rv_leave(S);
 }
+# What a fn returns, kept over its `defer` blocks, which are ordinary code: a0 and a1, and the second and third value of
+# a multi-value return, a2 and a3. No value comes back in a float register yet (`_BACKEND_F64_IN_FP` 0): one that does
+# belongs here too. The area is cleared before it is released, for the wipe of a `secret var` is one of the blocks
+# (aarch64/emit.cyr keeps the why).
+fn EDEFER_SAVE(S): i64 {
+    EW(S, 0xFE010113);   # addi sp, sp, -32
+    EW(S, 0x00A13023);   # sd a0, 0(sp)
+    EW(S, 0x00B13423);   # sd a1, 8(sp)
+    EW(S, 0x00C13823);   # sd a2, 16(sp)
+    EW(S, 0x00D13C23);   # sd a3, 24(sp)
+    return 0;
+}
+fn EDEFER_RESTORE(S): i64 {
+    EW(S, 0x00013503);   # ld a0, 0(sp)
+    EW(S, 0x00813583);   # ld a1, 8(sp)
+    EW(S, 0x01013603);   # ld a2, 16(sp)
+    EW(S, 0x01813683);   # ld a3, 24(sp)
+    EW(S, 0x00013023);   # sd zero, 0(sp)
+    EW(S, 0x00013423);   # sd zero, 8(sp)
+    EW(S, 0x00013823);   # sd zero, 16(sp)
+    EW(S, 0x00013C23);   # sd zero, 24(sp)
+    EW(S, 0x02010113);   # addi sp, sp, 32
+    return 0;
+}
 
 # ================================================================
 # Parameters and calls
@@ -470,6 +564,34 @@ fn ETAILJMP(S, fnidx): i64 {
 }
 # a0 = the address of fn `fni`. The caller hands the fixup table's next entry (`fnaddr`, `fc`), which RECFIX fills.
 fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 { RECFIX(S, (3 << 56) | fni); return _rv_la(S, 10); }
+# The fn whose address is in slot `idx`. In t1: a0-a5 hold the arguments, and a jump through t0 would tell the core's
+# return-address stack that this is a return.
+fn ECALLIND(S, idx): i64 {
+    _rv_ld(S, 6, 8, _rv_slot(idx));
+    EW(S, 0x000300E7);   # jalr ra, 0(t1)
+    return 0;
+}
+# A capturing closure is its environment's address with bit 63 set (x86/emit.cyr keeps the why): ECLTAG sets it, ECLENV
+# takes it off (a fn's address, which has it clear, is left as it is), and ECLNORM makes the code address of either, a
+# closure's from its environment's first word. A fn's address is never read through.
+fn ECLTAG(S): i64 {
+    EW(S, 0xFFF00293);   # li t0, -1
+    EW(S, 0x03F29293);   # slli t0, t0, 63
+    EW(S, 0x00556533);   # or a0, a0, t0
+    return 0;
+}
+fn ECLENV(S): i64 {
+    EW(S, 0x00151513);   # slli a0, a0, 1
+    EW(S, 0x00155513);   # srli a0, a0, 1
+    return 0;
+}
+fn ECLNORM(S, idx): i64 {
+    EW(S, 0x00055863);   # bgez a0, 16
+    EW(S, 0x00151293);   # slli t0, a0, 1
+    EW(S, 0x0012D293);   # srli t0, t0, 1
+    EW(S, 0x0002B503);   # ld a0, 0(t0)
+    return 0;
+}
 # A redefined fn: its earlier body's entry becomes a jump to the new one, so what was compiled against that entry
 # reaches the last definition (`_fn_redirect`, parse/fn/def.cyr). 1, with nothing written, when the body has no room.
 fn EFNREDIRECT(S, old_off, old_end, new_off): i64 {
@@ -569,8 +691,6 @@ fn _SYSX_ACTUALLY(n): i64 { return 0; }
 # A float is a bit pattern in a0 between operations (`_BACKEND_F64_IN_FP` 0), so x86's moves to and from xmm0 are none.
 fn EMOVQ_X0_A(S): i64 { return 0; }
 fn EMOVQ_A_X0(S): i64 { return 0; }
-# There are no flags to branch on: a condition is its 0 / 1 (`_cond_op`, parse/ctrl.cyr).
-fn ESETCC_FUSE(S): i64 { return 0; }
 # No register allocation (`_BACKEND_REGALLOC` 0): nothing is saved, no loop is scanned, no float register is given out.
 fn EREGALLOC_SAVE(S, n): i64 { return 0; }
 fn EREGALLOC_RESTORE(S, n): i64 { return 0; }
@@ -606,30 +726,6 @@ fn EDROPI64(S): i64 { return _rv_declined("EDROPI64"); }
 # ================================================================
 # Not written yet, each stopping the compile by name (`_rv_unwritten`)
 # ================================================================
-# Integer arithmetic, shifts and compares.
-fn EADDR(S): i64 { return _rv_unwritten(S, "EADDR"); }
-fn ESUBR(S): i64 { return _rv_unwritten(S, "ESUBR"); }
-fn EIMUL(S): i64 { return _rv_unwritten(S, "EIMUL"); }
-fn EMULH(S): i64 { return _rv_unwritten(S, "EMULH"); }
-fn EIDIV(S): i64 { return _rv_unwritten(S, "EIDIV"); }
-fn ECQO(S): i64 { return _rv_unwritten(S, "ECQO"); }
-fn EMOVDR(S): i64 { return _rv_unwritten(S, "EMOVDR"); }
-fn EANDR(S): i64 { return _rv_unwritten(S, "EANDR"); }
-fn EORR(S): i64 { return _rv_unwritten(S, "EORR"); }
-fn EXORR(S): i64 { return _rv_unwritten(S, "EXORR"); }
-fn ENOTR(S): i64 { return _rv_unwritten(S, "ENOTR"); }
-fn ESHLCL(S): i64 { return _rv_unwritten(S, "ESHLCL"); }
-fn ESHRCL(S): i64 { return _rv_unwritten(S, "ESHRCL"); }
-fn EASHRCL(S): i64 { return _rv_unwritten(S, "EASHRCL"); }
-fn ESHLIMM(S, n): i64 { return _rv_unwritten(S, "ESHLIMM"); }
-fn ESETCC(S, op): i64 { return _rv_unwritten(S, "ESETCC"); }
-# An indirect call, a closure, and what a defer's block must not lose.
-fn ECALLIND(S, idx): i64 { return _rv_unwritten(S, "ECALLIND"); }
-fn EDEFER_SAVE(S): i64 { return _rv_unwritten(S, "EDEFER_SAVE"); }
-fn EDEFER_RESTORE(S): i64 { return _rv_unwritten(S, "EDEFER_RESTORE"); }
-fn ECLENV(S): i64 { return _rv_unwritten(S, "ECLENV"); }
-fn ECLNORM(S, idx): i64 { return _rv_unwritten(S, "ECLNORM"); }
-fn ECLTAG(S): i64 { return _rv_unwritten(S, "ECLTAG"); }
 # Struct pairs.
 fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_STRUCT_INT_PAIR"); }
 fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_STRUCT_INT_PAIR"); }
