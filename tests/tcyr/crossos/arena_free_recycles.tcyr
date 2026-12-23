@@ -290,7 +290,12 @@ fn rows_race(): i64 {
     var taken = 0;
     var r = 0;
     while (r < 256) {
+        # agnos: mmap_anon declines there, and its mapping call takes the length alone (2 MB a time).
+        #ifdef CYRIUS_TARGET_AGNOS
+        var pg = syscall(SYS_MMAP, 4096);
+        #else
         var pg = mmap_anon(4096);
+        #endif
         store64(_arena_spare_list(0), pg);
         _go(&_w_take);
         var n = 0;

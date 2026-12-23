@@ -69,7 +69,12 @@ include "lib/thread.cyr"
 include "lib/freelist.cyr"
 
 var _FLR_THREADS = 4;
+# agnos maps 2 MB at a time, whatever is asked: 256 rounds of both axes are 1 GB, and a machine with that much ran out.
+#ifdef CYRIUS_TARGET_AGNOS
+var _FLR_ROUNDS = 64;
+#else
 var _FLR_ROUNDS = 256;
+#endif
 var _FLR_ITER = 50000;
 
 var _flr_bar = 0;
