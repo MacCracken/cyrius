@@ -43,6 +43,7 @@
 # mutant: arm_release_fence_gone lib/sync.cyr mutex_unlock "    #ifdef CYRIUS_ARCH_AARCH64\n    atomic_fence();   # release barrier\n    #endif\n" => "" -> "LNX: all five acquire / release points fence on aarch64"
 # mutant: x86_unlock_fence_mac lib/sync_macos.cyr mutex_unlock "    #ifdef CYRIUS_ARCH_AARCH64\n    atomic_fence();   # release barrier\n    #endif\n" => "    atomic_fence();   # release barrier\n" -> "MAC: every atomic_fence is aarch64's alone"
 # mutant: win_fence lib/sync_windows.cyr mutex_unlock "    if (atomic_cas(m, 1, 0) == 1) { return 0; }" => "    atomic_fence();\n    if (atomic_cas(m, 1, 0) == 1) { return 0; }" -> "WIN: no atomic_fence at all"
+# mutant: agnos_no_upgrade lib/sync.cyr _mutex_wait "        atomic_cas(m, 1, 2);\n        if (expired == 1 && atomic_load(m) == 2) { return 0; }\n    }\n    return 1;" => "        if (expired == 1 && atomic_load(m) == 2) { return 0; }\n    }\n    return 1;" -> "AGN: a woken waiter UPGRADES"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -91,18 +92,25 @@ check "no load()/re-read in the FUTEX_WAIT argument" 0 \
 # wait with a deadline) are the same three-state lock, so the axes that cannot be seen at runtime
 # hold on each of them too. This axis read "the other backends are untouched" and checked only that
 # lib/sync_macos.cyr existed. CHANGELOG [6.7.21]
+# 6.8.1 — and the agnos arm is one too, on a kernel that has futex#119. CHANGELOG [6.8.1]
+AGN=$(awk '/^#ifdef CYRIUS_TARGET_AGNOS/,/^#endif/' lib/sync.cyr)
 MAC=$(cat lib/sync_macos.cyr)
 WIN=$(cat lib/sync_windows.cyr)
-echo "axis 4 — the macOS and Windows arms are the same three-state lock:"
-for arm in MAC WIN; do
+echo "axis 4 — the macOS, Windows and agnos arms are the same three-state lock:"
+for arm in MAC WIN AGN; do
     eval "A=\$$arm"
     check "$arm: lock announces waiters by taking the cell to 2" 1 \
         "$(printf '%s\n' "$A" | grep -c 'atomic_cas(m, 0, 2)' || true)"
     check "$arm: a woken waiter UPGRADES a held cell 1->2 before re-parking" 1 \
         "$(printf '%s\n' "$A" | grep -c 'atomic_cas(m, 1, 2)' || true)"
-    check "$arm: unlock returns early on a successful 1->0" 1 \
-        "$(printf '%s\n' "$A" | grep -c 'if (atomic_cas(m, 1, 0) == 1) { return 0; }' || true)"
+    # The agnos arm says it the other way round: only a cell that was NOT 1 is stored and woken.
+    fast='if (atomic_cas(m, 1, 0) == 1) { return 0; }'
+    [ "$arm" = AGN ] && fast='if (atomic_cas(m, 1, 0) == 0) {'
+    check "$arm: unlock makes no call after a successful 1->0" 1 \
+        "$(printf '%s\n' "$A" | grep -cF "$fast" || true)"
 done
+check "AGN: parks on the literal 2 (futex#119)" 1 \
+    "$(printf '%s\n' "$AGN" | grep -c 'sys_futex(m, FUTEX_WAIT, 2, ms);' || true)"
 check "MAC: parks on the literal 2 (__ulock_wait)" 1 \
     "$(printf '%s\n' "$MAC" | grep -c 'sys_ulock_wait(1, m, 2, ' || true)"
 check "WIN: parks on the literal 2 (WaitOnAddress's compare value)" 1 \
@@ -186,7 +194,7 @@ fi
 # reroute (axis 4); the macOS __ulock_wait value re-read from the cell (axis 4).
 echo "axis 7 — a timed waiter gives up without stranding a waiter (6.7.21):"
 LNX=$BODY
-for arm in LNX MAC WIN; do
+for arm in LNX MAC WIN AGN; do
     eval "A=\$$arm"
     check "$arm: a waiter that never parked answers 0 at once (no wake taken)" 1 \
         "$(printf '%s\n' "$A" | grep -c 'if (parked == 0) { return 0; }' || true)"
@@ -208,8 +216,11 @@ for arm in LNX MAC; do
     check "$arm: all five acquire / release points fence on aarch64" 5 "$gated"
     check "$arm: every atomic_fence is aarch64's alone" 0 "$((total - gated))"
 done
-check "WIN: no atomic_fence at all (PE is x86_64 only)" 0 \
-    "$(printf '%s\n' "$WIN" | grep -cE '^ *atomic_fence\(\);' || true)"
+for arm in WIN AGN; do
+    eval "A=\$$arm"
+    check "$arm: no atomic_fence at all (the target is x86_64 only)" 0 \
+        "$(printf '%s\n' "$A" | grep -cE '^ *atomic_fence\(\);' || true)"
+done
 
 echo ""
 if [ "$fails" = "0" ]; then

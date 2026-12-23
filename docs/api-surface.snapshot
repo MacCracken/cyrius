@@ -5880,6 +5880,7 @@ syscalls_x86_64_agnos::sys_fstatat/4
 syscalls_x86_64_agnos::sys_fstatfs/2
 syscalls_x86_64_agnos::sys_fsync/1
 syscalls_x86_64_agnos::sys_ftruncate/2
+syscalls_x86_64_agnos::sys_futex/4
 syscalls_x86_64_agnos::sys_getcwd/2
 syscalls_x86_64_agnos::sys_getdents/3
 syscalls_x86_64_agnos::sys_getegid/0
@@ -6009,6 +6010,9 @@ syscalls_x86_64_agnos::sys_statx/5
 syscalls_x86_64_agnos::sys_symlink/4
 syscalls_x86_64_agnos::sys_symlinkat/3
 syscalls_x86_64_agnos::sys_sync/0
+syscalls_x86_64_agnos::sys_thread_create/1
+syscalls_x86_64_agnos::sys_thread_exit/0
+syscalls_x86_64_agnos::sys_thread_self/2
 syscalls_x86_64_agnos::sys_time_unix/0
 syscalls_x86_64_agnos::sys_timerfd_create/0
 syscalls_x86_64_agnos::sys_timerfd_settime/3
@@ -6085,13 +6089,6 @@ thread::thread_create/2
 thread::thread_create_detached/2
 thread::thread_is_done/1
 thread::thread_join/1
-thread_agnos::chan_close/1
-thread_agnos::chan_free/1
-thread_agnos::chan_new/1
-thread_agnos::chan_recv/1
-thread_agnos::chan_send/2
-thread_agnos::chan_try_recv/1
-thread_agnos::chan_try_send/2
 thread_agnos::gettid/0
 thread_agnos::thread_create/2
 thread_agnos::thread_create_detached/2

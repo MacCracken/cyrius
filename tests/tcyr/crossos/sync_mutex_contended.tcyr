@@ -73,6 +73,7 @@ fn _cm_worker(arg): i64 {
 #             kernelbase's WakeByAddressSingle (lib/sync_windows.cyr; an SRWLOCK before). That
 #             call is NOT the reference: with nobody parked it stays in user mode — measured
 #             34 ns on cass against WaitForSingleObject's 451 — so it would collapse the bound.
+#   agnos  — futex#119's WAKE, as Linux, on a kernel that has it (1.58.0)      → 0 woken
 # Any other target has no arm and fails the precondition assertion closed.
 fn _cm_ref_syscall(cell): i64 {
     #ifdef CYRIUS_TARGET_LINUX
@@ -83,6 +84,9 @@ fn _cm_ref_syscall(cell): i64 {
     #endif
     #ifdef CYRIUS_TARGET_WIN
     return syscall(61441, 0 - 1, 0);   # 0xF001 WaitForSingleObject(GetCurrentProcess(), 0)
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_futex(cell, FUTEX_WAKE, 1, 0);
     #endif
     return 0 - 38;
 }

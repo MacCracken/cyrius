@@ -1,7 +1,7 @@
 # fork_then_thread.tcyr — CROSS-HOST: a child made by `sys_fork()` can create and join a thread.
 # Runs on ecb (macOS arm64) + ach (Intel Mac) + pi (aarch64) + Linux x86_64 through the release
-# gate's cross-OS leg; on Windows it asserts its premise (no fork) and on agnos the body is
-# skipped.
+# gate's cross-OS leg; on Windows it asserts its premise (no fork). On agnos the rows run too:
+# with a second thread on a kernel that has them (1.58.0), with the body inline on an older one.
 #
 # ⛔ WHY (6.6.13). On arm64 macOS the stdlib's sys_fork was the aarch64 peer's
 # `clone(SIGCHLD, ...)`, which the Mach-O syscall translation turns into Darwin's RAW BSD fork.
@@ -31,7 +31,6 @@ fn _ftt_body(arg): i64 {
 }
 
 #ifndef CYRIUS_TARGET_WIN
-#ifndef CYRIUS_TARGET_AGNOS
 # The child's side. Exits 7 for the control; otherwise 0 only if thread_create returned a
 # handle (5 if not), the join succeeded (6 if not), and the body really ran (4 if not).
 fn _ftt_child(which): i64 {
@@ -52,11 +51,16 @@ fn _ftt_case(which): i64 {
     if (pid < 0) { return 99; }
     if (pid == 0) { _ftt_child(which); }
     var st = 0;
+    #ifdef CYRIUS_TARGET_AGNOS
+    st = sys_waitpid_block(pid);       # agnos answers with the status itself
+    if (st < 0) { return 98; }
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     if (sys_waitpid(pid, &st, 0) != pid) { return 98; }
+    #endif
     if (WIFSIGNALED(st) == 1) { return 100 + WTERMSIG(st); }
     return WEXITSTATUS(st);
 }
-#endif
 #endif
 
 fn main(): i64 {
@@ -67,11 +71,7 @@ fn main(): i64 {
     # signal to un-skip the body below.
     assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (sys_fork declines with -ENOSYS), so there is no child to test");
     #endif
-    #ifdef CYRIUS_TARGET_AGNOS
-    assert_eq(THREADS_CONCURRENT, 0, "agnos: thread bodies run inline, so a fork child never reaches a thread library");
-    #endif
     #ifndef CYRIUS_TARGET_WIN
-    #ifndef CYRIUS_TARGET_AGNOS
     assert_eq(_ftt_case(0), 7, "control: a child that only exits reports 7 (fork itself works)");
     assert_eq(_ftt_case(1), 0, "the child creates and joins a thread, and the body runs (111 = killed by SIGSEGV)");
 
@@ -83,7 +83,6 @@ fn main(): i64 {
     assert_eq(_ftt_word, 3, "the parent's body ran");
     assert_eq(_ftt_case(2), 0, "a child forked after that creates and joins a thread too");
     assert_eq(_ftt_word, 3, "the child's thread wrote the child's copy, not the parent's");
-    #endif
     #endif
     var r = assert_summary();
     return r;

@@ -2616,6 +2616,11 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_regression_spawn.sh"
 # kernel as* modes (fork answered as the parent OR the child — one side per trace).
 _chk_gate "$ROOT/tests/gates/platform/agnos_async_process.sh"
 
+# 6.8.1 — lib/thread_agnos.cyr is concurrent on a kernel with threads (agnos 1.58.0, #117 - #120) and
+# serial on an older one: the shared thread corpus on both, run by a ptrace kernel that makes real
+# threads (tests/fixtures/agnos_threads_kernel.cyr) and holds the program to the kernel's contract.
+_chk_gate "$ROOT/tests/gates/platform/agnos_threads.sh"
+
 # 6.6.8 (bite 9) — `cyrius header` had NO gate. It matched only a column-0 `pub fn `, so a bare
 # `fn` and `public fn` (the same token) never got a prototype, it ignored the file-scope
 # `private` rule, and it read a fixed 64 KiB (every fn past the cut silently dropped, rc=0).

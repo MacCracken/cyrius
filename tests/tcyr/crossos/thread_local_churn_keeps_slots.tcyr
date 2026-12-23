@@ -16,6 +16,8 @@
 # so creates race exits for the whole run and no stack is left unjoined. Finally it reads its
 # value back. Main's own value must survive the run. Where thread_create runs the body inline
 # (THREADS_CONCURRENT = 0, the serial peer) a chain nests, so it is kept short and joins nothing.
+# agnos has 48 slots for every process and thread of the machine, so a chain there waits for one: a
+# refusal is retried, and only the deadline counts it (RC_CHAINS threads wait at most, so slots come free).
 #
 # RED ON THE PARENT (arm64 macOS; the release gate runs this row on ecb). The parent's registry
 # and thread_create were extracted verbatim and run this workload on Linux threads, with gettid
@@ -50,12 +52,21 @@ var _rc_back_bad = 0;
 var _rc_refused = 0;
 var _rc_late = 0;
 
+fn _rc_create(n): i64 {
+    var h = thread_create(&_rc_step, n);
+    #ifdef CYRIUS_TARGET_AGNOS
+    var t0 = clock_now_ms();
+    while (h == 0 && clock_now_ms() - t0 < RC_DEADLINE) { sleep_ms(1); h = thread_create(&_rc_step, n); }
+    #endif
+    return h;
+}
+
 fn _rc_step(n): i64 {
     var i = n % _rc_steps;
     if (thread_local_get(_rc_slot) != 0) { atomic_fetch_add(&_rc_fresh_bad, 1); }
     thread_local_set(_rc_slot, 0x100000 + n);
     if (i + 1 < _rc_steps) {
-        var h = thread_create(&_rc_step, n + 1);
+        var h = _rc_create(n + 1);
         if (h == 0) {
             atomic_fetch_add(&_rc_refused, 1);
             atomic_fetch_add(&_rc_done, 1);
@@ -93,7 +104,7 @@ fn main(): i64 {
 
     var c = 0;
     while (c < RC_CHAINS) {
-        var h = thread_create(&_rc_step, c * _rc_steps);
+        var h = _rc_create(c * _rc_steps);
         if (h == 0) {
             atomic_fetch_add(&_rc_refused, 1);
             atomic_fetch_add(&_rc_done, 1);

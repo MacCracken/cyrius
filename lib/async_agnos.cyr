@@ -6,8 +6,9 @@
 #
 # AGNOS has no fcntl / clone / wait4, and its epoll (#19 - #21) watches sockets, channels,
 # signalfds and timerfds but no pipe or file, so the Linux loop's machinery does not carry over.
-# This peer runs tasks SERIALLY, to completion, mirroring the v6.2.3 thread.cyr → thread_agnos.cyr
-# fallback: one fd is waited for (async_await_readable_ms), a task is never parked. What agnos DOES
+# This peer runs tasks SERIALLY, to completion, in the thread that runs the loop, on a kernel with
+# threads (lib/thread_agnos.cyr) too: one fd is waited for (async_await_readable_ms), a task is
+# never parked. What agnos DOES
 # have is used where the Linux verbs need a second process (6.6.10): async_timeout forks the
 # body (fork#96, 1.56.55) and bounds it with a deadline and kill_tree; async_run_process spawns
 # from disk (#43, 1.57.6) under a deadline; async_spawn_process is a serial task around that.

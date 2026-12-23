@@ -33,8 +33,8 @@
 # Linux -errno).
 #
 # ⚠ #96 / #97 (agnos, assigned by operator ruling 2026-08-05). Both are MINTED. The highest number
-# here is #116 (boot_kernel, agnos 1.57.20; #112 - #115 came with 1.57.18, #111 fd_kind with 1.57.13),
-# so a new number is agnos's to assign past it.
+# here is #120 (thread_self; #117 - #120 came with agnos 1.58.0, #116 boot_kernel with 1.57.20, #112 -
+# #115 with 1.57.18, #111 fd_kind with 1.57.13), so a new number is agnos's to assign past it.
 #   #97 = chan_op — MINTED at cyrius 6.5.8. The kernel arm shipped in agnos 1.56.40
 #                   (`kernel/core/syscall.cyr`, `if (num == 97)`), with all five
 #                   ops CAPS/MINT/SEND/RECV/CLOSE dispatching and `CH_OP_SUPPORTED`
@@ -50,6 +50,10 @@
 #                   same consumer looks healthy either way. Gated by
 #                   tests/gates/platform/syscall_wrapper_pass.sh axis 5. (This block read
 #                   "#96 STILL NOT MINTED; next free = #98" until 6.6.10 — CHANGELOG [6.6.10].)
+
+# The socket adapter's tables below are one per process, and a process may run threads (agnos 1.58.0): a
+# slot is claimed with atomic_cas. atomic.cyr includes nothing. CHANGELOG [6.8.1]
+include "lib/atomic.cyr"
 
 # ================================================================
 # Syscall numbers — §2 FROZEN (0-28) + §3 (29-33)
@@ -110,6 +114,14 @@ enum SysNrAgnos {
     #   sys_fsync; SYS_SYNC = 12 is the whole system. CHANGELOG [6.7.22]
     SYS_BOOT_KERNEL = 116;         # boot_kernel(op, fd) → op 0: a state word (≥ 0) / op 1: 0 or -1..-8
     #   (agnos 1.57.20) — see BootKernelOp and sys_boot_kernel. CHANGELOG [6.7.23]
+    # The thread band (agnos 1.58.0): threads of one process share its memory, fds, sockets and children.
+    # lib/thread.cyr is built on it (lib/thread_agnos.cyr). CHANGELOG [6.8.1]
+    SYS_THREAD_CREATE = 117;       # thread_create(desc, 40) → tid (≥ 1) / -1 / -11 no free slot — see
+    #   sys_thread_create for the descriptor
+    SYS_THREAD_EXIT = 118;         # thread_exit() — ends the calling thread, no return; #0 ends them all
+    SYS_FUTEX = 119;               # futex(uaddr, op, val, timeout_ms=a4) → WAIT: 0 / -11 / -110 / -1 · WAKE: count
+    #   not Linux's argument order, nor its flags — see sys_futex
+    SYS_THREAD_SELF = 120;         # thread_self(op, val) → op 0: tid · op 1: set the FS base, 0 / -1 · op 2: read it
     SYS_STATFS = 103;              # statfs(path, pathlen, buf) → 0 / -1; fills a FROZEN 32-byte record (1.56.56/.57)
     SYS_MOUNTLIST = 104;           # mountlist(buf, max) → record count / -1; 80-byte records (1.56.59)
     # ⛔ SYS_BLKSTATS = 105 WAS HERE AND IS WITHDRAWN (v6.5.45). agnos minted it in the
@@ -290,6 +302,21 @@ enum BootKernelErr {
     BKE_IO = 6;          # a read, a write or the comparison failed
     BKE_BUSY = 7;        # another install is running, or there is no memory
     BKE_LOADER = 8;      # the gnoboot that started this boot does no trials (0.9.0 or older)
+}
+
+# futex#119's operations and WAIT's two refusals (SYS_FUTEX above; agnos 1.58.0). The operations have
+# Linux's values. There is no FUTEX_PRIVATE_FLAG here: every agnos futex is private to its process, and
+# an operation with a flag in it is -1. CHANGELOG [6.8.1]
+enum AgnosFutex {
+    FUTEX_WAIT = 0;
+    FUTEX_WAKE = 1;
+}
+
+# thread_self#120's operations (SYS_THREAD_SELF above; agnos 1.58.0). CHANGELOG [6.8.1]
+enum AgnosThreadSelf {
+    THS_TID = 0;       # the caller's thread id; the first thread's is the pid
+    THS_SET_FS = 1;    # set the caller's FS base to `val` (a user address or 0)
+    THS_GET_FS = 2;    # read it; the first thread starts with 0
 }
 
 # ── Pointer band (agnos 1.56.42, `#98 ptrscan`) ─────────────────────
@@ -807,10 +834,15 @@ enum AgnosSfdFlag {
 # Slot value: 0 = free, -1 = reserved-but-unconnected, conn_id+1 = live.
 # The tag bit (1<<30) is far above any real agnos fd (stdio 0..2 +
 # small open() fds), so untagged reads/writes/closes are unaffected.
+# THREADS (agnos 1.58.0): the fds are the process's, so these tables are too. A slot has one owner from the
+# CAS in _agnos_sock_open until sys_close stores the 0 that frees it, its last store on the slot, and
+# every other word is per slot or per kernel conn id, so two threads on two sockets never touch the
+# same one. One socket used by two threads is ordered as Linux orders it: by the program.
+# (Every fn here used to zero the tables on first use; they start zero, and a second thread's first use
+# wiped the slot the first thread had just opened.) CHANGELOG [6.8.1]
 # ----------------------------------------------------------------
 var AGNOS_SOCK_TAG = 0x40000000;
 var _agnos_conn_tbl: i64[8];
-var _agnos_conn_ready = 0;
 # v6.2.22: server-socket adapter (sock_listen#56 / sock_accept#57). A LISTEN
 # socket reuses the SAME fd-slot allocator + tag as a client conn, but its slot
 # holds a kernel listen_id in _agnos_listen_tbl (listen_id+1; 0 = not a listen
@@ -861,6 +893,8 @@ var _agnos_accept_from: i64[8];
 #                       _agnos_sock_recv_block, which every tagged read goes through — sys_read
 #                       AND tls_native's _tn_agnos_read_full, which reads by conn id — and cleared
 #                       whenever that conn id is closed or handed out again.
+# Two threads may probe or take at once: a probe holds its word at -1 while it asks the kernel, and
+# every take is a CAS, so an item is stashed once and delivered once. CHANGELOG [6.8.1]
 # ⚠ A consumer reading a conn through RAW sys_sock_recv(conn_id) would miss a peeked byte;
 # nothing in lib/ does. A pre-accepted conn holds one of the kernel's 8 conn slots until it is
 # accepted or its listener closes. CHANGELOG [6.6.19]
@@ -1185,7 +1219,7 @@ fn sys_read_nb(fd, buf, count): i64 {
 # conn (#50) and frees the table slot (even if never connected).
 # A negative fd (a failed open's -1) is -1 here, agnos's own answer for an fd that does not
 # exist, and touches no socket slot. CHANGELOG [6.7.11]
-# The fd of the one-fd waits' epoll instance (_agnos_ep_inst) may be closed too, as a daemon closes
+# The fd of a one-fd wait's epoll instance (_agnos_ep_take) may be closed too, as a daemon closes
 # 3..31: the next wait makes a new one, where it waited on a closed fd, or on whatever the program
 # opened at that number. CHANGELOG [6.7.22]
 fn sys_close(fd): i64 {
@@ -1204,20 +1238,19 @@ fn sys_close(fd): i64 {
         store64(&_agnos_listen_port + slot * 8, 0);
         store64(&_agnos_listen_cls + slot * 8, 0);       # v6.6.7: a recycled slot must not
         store64(&_agnos_listen_ip + slot * 8, 0);        # inherit a LOOPBACK class either
-        store64(&_agnos_conn_tbl + slot * 8, 0);
         store64(&_agnos_sock_rcvto_us + slot * 8, 0);    # v6.6.7: per-socket deadlines
         store64(&_agnos_sock_sndto_us + slot * 8, 0);
         # 6.6.19: a conn the readiness probe pre-accepted for this listener and nobody accepted
         # is OURS now, not the listener's child — close it, or its kernel slot leaks.
-        var pend = load64(&_agnos_listen_pend + slot * 8);
-        store64(&_agnos_listen_pend + slot * 8, 0);
+        var pend = _agnos_stash_take(&_agnos_listen_pend + slot * 8);
         if (pend > 0) { sys_sock_close(pend - 1); }
         if (v > 0) { _agnos_peek_clear(v - 1); }
+        atomic_store_release(&_agnos_conn_tbl + slot * 8, 0);   # LAST: from here another thread may own the slot
         if (lv > 0) { return syscall(SYS_SOCK_CLOSE, lv - 1); }   # LISTEN: reaps children (1.45.6)
         if (v > 0) { return syscall(SYS_SOCK_CLOSE, v - 1); }     # client/accepted conn: FIN
         return 0;
     }
-    if (fd == _agnos_ep_fd - 1) { _agnos_ep_fd = 0; }
+    _agnos_ep_closed(fd);
     return syscall(SYS_CLOSE, fd);
 }
 
@@ -1616,7 +1649,6 @@ fn sys_lstat(path, pathlen, statbuf): i64 { return syscall(SYS_LSTAT, path, path
 # (whether an FDK_CHAN endpoint counts as a terminal is the caller's call). CHANGELOG [6.7.11]
 fn sys_fd_kind(fd): i64 {
     if (_agnos_is_sock_fd(fd) == 1) {
-        _agnos_conn_init();
         var slot = fd & 7;
         if (load64(&_agnos_conn_tbl + slot * 8) != 0) { return FDK_SOCKET; }
         if (load64(&_agnos_listen_tbl + slot * 8) != 0) { return FDK_SOCKET; }
@@ -2235,6 +2267,65 @@ fn sys_sched_yield(): i64 { return syscall(SYS_SCHED_YIELD); }
 # kernel and -1 before (an unknown number). CHANGELOG [6.6.7]
 fn sys_sched_yield_to(pid): i64 { return syscall(SYS_SCHED_YIELD_TO, pid); }
 
+# ── Threads (agnos 1.58.0, #117 - #120). A program wants lib/thread.cyr (thread_create / thread_join, the
+# channel), lib/sync.cyr (the mutex) and lib/thread_local.cyr, which are built on these four and still
+# run on an older kernel. CHANGELOG [6.8.1]
+
+# Start another thread of this process. `desc` is 40 bytes, five u64:
+#   +0 the entry, a `&fn` · +8 the stack top · +16 the entry's argument · +24 its FS base (0 = none) ·
+#   +32 the address of its 4-aligned u32 TID WORD (0 = none).
+# Returns its thread id (≥ 1), -1 (a bad descriptor, or the process is ending; an older kernel) or -11:
+# no free slot. The slots are the MACHINE'S, 48 for every process and thread together, so -11 is an
+# answer to handle and not a fault.
+# ⛔ The thread starts AT the entry with rsp = the stack top exactly and no return address. A cyrius fn
+# wants what a `call` leaves, rsp 8 past a multiple of 16: pass `top - 8` for a 16-aligned top. And
+# the entry must never return: it ends in sys_thread_exit() (or sys_exit, which ends the process).
+# JOIN: the kernel stores the id in the tid word before the thread can run; at its exit it stores 0 there,
+# wakes every sys_futex waiter on it, and then touches none of the thread's memory:
+#   var t = load32(w); while (t != 0) { sys_futex(w, FUTEX_WAIT, t, 0 - 1); t = load32(w); }
+# ⚠ One load feeds the test and the wait. Loading again for the wait can hand it the 0 it is waiting
+# for, after the one wake has gone by: it then sleeps for ever (lib/thread.cyr's thread_join, 6.5.8).
+# ⚠ A program that starts threads with this, and not with thread_create, owes the stdlib two things
+# before the first one: alloc_init(), and `_threads_active = 1` (the allocator's locks are off without
+# it). For thread-local slots see thread_local_init().
+fn sys_thread_create(desc): i64 { return syscall(SYS_THREAD_CREATE, desc, 40, 0, 0); }
+
+# End the calling thread only; no return. Descriptors, sockets, locks and children are the process's
+# and stay. The last thread's exit ends the process with status 0. On a kernel before agnos 1.58.0 it
+# comes back, with -1.
+fn sys_thread_exit(): i64 { return syscall(SYS_THREAD_EXIT, 0, 0, 0, 0); }
+
+# Wait on, or wake, the 4-aligned u32 at `uaddr`; private to this process.
+#   FUTEX_WAIT  sleeps while the word is `val`, at most `timeout_ms` (< 0: no limit, 0: only check).
+#               0 woken, which may be spurious: test the word again · -11 the word was not `val` ·
+#               -110 the time ran out · -1 a bad address or operation, or an older kernel.
+#   FUTEX_WAKE  wakes at most `val` waiters, the longest-waiting first; returns how many.
+# ⚠ Not Linux's shape: the timeout is a count of ms and not a timespec, there is no FUTEX_PRIVATE_FLAG,
+# and the kernel always reads it, so there is no 3-argument form.
+fn sys_futex(uaddr, op, val, timeout_ms): i64 { return syscall(SYS_FUTEX, uaddr, op, val, timeout_ms); }
+
+# Who am I, and the thread pointer, by `op`: THS_TID the caller's thread id (the first thread's is the
+# pid, and sys_getpid() answers the pid in every thread) · THS_SET_FS set the FS base to `val`: 0, or -1
+# for no user address · THS_GET_FS read it. -1 on a kernel before agnos 1.58.0. A thread id is not a
+# pid: sys_kill, sys_waitpid and sys_sched_yield_to refuse another process's.
+fn sys_thread_self(op, val): i64 { return syscall(SYS_THREAD_SELF, op, val, 0, 0); }
+
+# 1 iff this kernel has threads, #117 - #120 (agnos 1.58.0), else 0. THE switch between the two bodies
+# lib/thread.cyr, lib/sync.cyr and lib/thread_local.cyr each have on agnos: concurrent, and the serial
+# one of 6.8.0. Asked of #120 once per process: an older kernel answers -1, its answer to an unknown
+# number, and op 0 never fails on one that has it. Cached with one store, so two threads may both ask
+# and both store the same answer. CHANGELOG [6.8.1]
+var _agnos_kthr = 0;    # 0 = not asked yet, 1 = this kernel has threads, 2 = an older kernel
+fn _agnos_threads(): i64 {
+    if (_agnos_kthr == 0) {
+        var v = 2;
+        if (sys_thread_self(THS_TID, 0) >= 0) { v = 1; }
+        _agnos_kthr = v;
+    }
+    if (_agnos_kthr == 1) { return 1; }
+    return 0;
+}
+
 # Arm a one-shot fd redirect for the caller's NEXT child (#43 or #37, not #3): the child's
 # `src_fd` routes to `dst_fd`'s backend — capture a child's stdout/stderr. This is op 0, which
 # REPLACES the caller's whole redirect set with this one pair; sys_exec_redirect_add adds more.
@@ -2472,7 +2563,6 @@ fn sys_getpeername(fd, addr, addrlen): i64 {
 # invent one. Same sockaddr_in / addrlen contract as sys_getpeername. CHANGELOG [6.6.7]
 fn sys_getsockname(fd, addr, addrlen): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 38; }
-    _agnos_conn_init();
     var slot = fd & 7;
     var port = load64(&_agnos_listen_port + slot * 8);
     if (port <= 0) { return 0 - 38; }
@@ -2528,11 +2618,9 @@ var SOCK_LISTEN_LOOPBACK = 0x100000000;
 fn sys_sock_accept(listen_id): i64 {
     var slot = _agnos_listen_slot_of(listen_id);
     if (slot >= 0) {
-        var pend = load64(&_agnos_listen_pend + slot * 8);
-        if (pend > 0) {
-            store64(&_agnos_listen_pend + slot * 8, 0);
-            return pend - 1;
-        }
+        var pw = &_agnos_listen_pend + slot * 8;
+        var pend = load64(pw);
+        if (pend > 0) { if (atomic_cas(pw, pend, 0) == 1) { return pend - 1; } }
     }
     var c = syscall(SYS_SOCK_ACCEPT, listen_id);
     if (c >= 0) {
@@ -2551,9 +2639,11 @@ fn _agnos_fd_ready(fd): i64 {
     if (_agnos_stash_ready(fd) == 1) { return 1; }
     var lid = _agnos_fd_listen(fd);
     if (lid >= 0) {
+        var pw = &_agnos_listen_pend + (fd & 7) * 8;
+        if (atomic_cas(pw, 0, 0 - 1) == 0) { return _agnos_stash_ready(fd); }   # another thread's probe
         var c = sys_sock_accept(lid);                 # #57: non-blocking; marks the conn
-        if (c < 0) { return 0; }
-        store64(&_agnos_listen_pend + (fd & 7) * 8, c + 1);
+        if (c < 0) { atomic_cas(pw, 0 - 1, 0); return 0; }
+        if (atomic_cas(pw, 0 - 1, c + 1) == 0) { sys_sock_close(c); }   # the listener was closed meanwhile
         return 1;
     }
     var cid = _agnos_fd_conn(fd);
@@ -2561,10 +2651,22 @@ fn _agnos_fd_ready(fd): i64 {
     if (cid > 7) { return 0 - 1; }
     var b[8];
     store64(&b, 0);
+    var pk = &_agnos_peek + cid * 8;
+    if (atomic_cas(pk, 0, 0 - 1) == 0) { return _agnos_stash_ready(fd); }       # another thread's probe
     var r = syscall(SYS_SOCK_RECV, cid, &b, 1);      # #49: non-blocking, at most ONE byte
-    if (r > 0) { store64(&_agnos_peek + cid * 8, 0x100 | (load8(&b) & 0xFF)); return 1; }
-    if (r < 0) { store64(&_agnos_peek + cid * 8, 0x200); return 1; }   # EOF: ready, read says 0
-    return 0;
+    if (r == 0) { atomic_cas(pk, 0 - 1, 0); return 0; }
+    var got = 0x200;                                 # EOF: ready, read says 0
+    if (r > 0) { got = 0x100 | (load8(&b) & 0xFF); }
+    atomic_cas(pk, 0 - 1, got);                      # refused: the conn was closed meanwhile
+    return 1;
+}
+
+# Take what the stash word `w` holds and leave 0 there, a probe's -1 included: its CAS then finds the
+# socket gone. For the closes.
+fn _agnos_stash_take(w): i64 {
+    var v = load64(w);
+    while (atomic_cas(w, v, 0) == 0) { v = load64(w); }
+    return v;
 }
 
 # 1 iff the probe above left tagged socket `fd` a conn, a byte or an EOF that nobody has taken yet,
@@ -2576,26 +2678,78 @@ fn _agnos_stash_ready(fd): i64 {
     }
     var cid = _agnos_fd_conn(fd);
     if (cid < 0 || cid > 7) { return 0; }
-    if (load64(&_agnos_peek + cid * 8) != 0) { return 1; }
+    if (load64(&_agnos_peek + cid * 8) > 0) { return 1; }
     return 0;
 }
 
-# The process's one epoll instance for single-fd waits: its fd + 1 (0 = none yet, or sys_close closed
-# it) and the pid that made it. CHANGELOG [6.7.22]
-var _agnos_ep_fd = 0;
-var _agnos_ep_pid = 0;
+# The epoll instances of single-fd waits, one for each wait IN PROGRESS. A wait takes an idle one, or
+# makes one, and gives it back; a program with one thread has one instance for good. ⛔ Not one per
+# wait: agnos never frees a watch list, so each would cost 128 bytes of kernel heap. ⛔ Nor one per
+# process, as until 6.8.1: two threads waiting on it at once each woke on the other's watch, and the
+# first to leave could clear both, the other then sleeping for ever. An entry is one word,
+# pid << 32 | (fd + 1) << 1 | taken, and 0 is an empty one. The pid is there because a child of fork#96
+# makes its own: the copied fd names the parent's list. CHANGELOG [6.7.22] [6.8.1]
+const _AGNOS_EP_N = 32;                 # a process has 32 fds, so there are never more instances
+var _agnos_ep_tbl: i64[_AGNOS_EP_N];
 
-# That instance, made on first use, or -1 (no free fd). ⛔ Not one per wait: agnos never frees a watch
-# list, so each would cost 128 bytes of kernel heap for good. A child of fork#96 makes its own: the
-# copied fd names the parent's list, and each would wait on the other's watches.
-fn _agnos_ep_inst(): i64 {
-    var me = sys_getpid();
-    if (_agnos_ep_fd > 0 && _agnos_ep_pid == me) { return _agnos_ep_fd - 1; }
-    var ep = sys_epoll_create();
-    if (ep < 0) { return 0 - 1; }
-    _agnos_ep_fd = ep + 1;
-    _agnos_ep_pid = me;
-    return ep;
+# Take an instance: its entry's address, or 0 when there is none to take and none can be made (no free fd).
+fn _agnos_ep_take(): i64 {
+    var me = sys_getpid() << 32;
+    var i = 0;
+    while (i < _AGNOS_EP_N) {                                       # an idle one of ours
+        var p = &_agnos_ep_tbl + i * 8;
+        var w = load64(p);
+        if (w > me && w < me + 0x100000000 && (w & 1) == 0) {
+            if (atomic_cas(p, w, w | 1) == 1) { return p; }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < _AGNOS_EP_N) {                                       # an empty entry, or our parent's
+        var q = &_agnos_ep_tbl + i * 8;
+        var x = load64(q);
+        if (x < me || x > me + 0x100000000) {
+            if (atomic_cas(q, x, me | 1) == 1) {
+                var ep = sys_epoll_create();
+                if (ep < 0) { atomic_store(q, 0); return 0; }
+                atomic_store(q, me | ((ep + 1) << 1) | 1);
+                return q;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The fd of the instance taken at entry `p`.
+fn _agnos_ep_fdof(p): i64 { return ((load64(p) & 0xFFFFFFFF) >> 1) - 1; }
+
+# Give back the instance `ep` taken at entry `p`, unless sys_close emptied the entry during the wait.
+fn _agnos_ep_give(p, ep): i64 {
+    var w = load64(p);
+    if (((w & 0xFFFFFFFF) >> 1) == ep + 1) { atomic_cas(p, w, w & (~1)); }
+    return 0;
+}
+
+# sys_close is closing `fd`: an instance at that number is gone.
+fn _agnos_ep_closed(fd): i64 {
+    var i = 0;
+    while (i < _AGNOS_EP_N) {
+        var p = &_agnos_ep_tbl + i * 8;
+        var w = load64(p);
+        if (w != 0 && ((w & 0xFFFFFFFF) >> 1) == fd + 1) { atomic_cas(p, w, 0); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 iff a single-fd wait could have an instance now, else 0: for a caller that must know before it
+# starts something it will have to wait for.
+fn _agnos_ep_can(): i64 {
+    var p = _agnos_ep_take();
+    if (p == 0) { return 0; }
+    _agnos_ep_give(p, _agnos_ep_fdof(p));
+    return 1;
 }
 
 # The epoll target `fd` names: EP_TCP | its conn or listen id for a tagged socket fd, itself for a
@@ -2624,9 +2778,10 @@ fn _agnos_fd_wait(fd, want_write, timeout_ms): i64 {
     elif (_agnos_stash_ready(fd) == 1) { return EPOLLIN; }
     var tg = _agnos_ep_target(fd);
     if (tg < 0) { return 0 - 9; }
-    var ep = _agnos_ep_inst();
-    if (ep < 0) { return 0 - 12; }
-    if (sys_epoll_set(ep, tg, ev) != 0) { return 0 - 9; }
+    var en = _agnos_ep_take();
+    if (en == 0) { return 0 - 12; }
+    var ep = _agnos_ep_fdof(en);
+    if (sys_epoll_set(ep, tg, ev) != 0) { _agnos_ep_give(en, ep); return 0 - 9; }
     var ms = timeout_ms;
     if (ms < 0) { ms = 0 - 1; }
     if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
@@ -2635,6 +2790,7 @@ fn _agnos_fd_wait(fd, want_write, timeout_ms): i64 {
     # No watch stays between waits: a left one would answer for the next fd. Its delete fails for a
     # channel whose claim went inert during the wait; then every watch is cleared.
     if (sys_epoll_set(ep, tg, 0) != 0) { sys_epoll_ctl(ep, 2, 0); }
+    _agnos_ep_give(en, ep);
     if (r <= 0) { return r; }
     return load32(&rec);
 }
@@ -2643,7 +2799,7 @@ fn _agnos_fd_wait(fd, want_write, timeout_ms): i64 {
 fn _agnos_peek_clear(conn_id): i64 {
     if (conn_id < 0) { return 0; }
     if (conn_id > 7) { return 0; }
-    store64(&_agnos_peek + conn_id * 8, 0);
+    _agnos_stash_take(&_agnos_peek + conn_id * 8);
     return 0;
 }
 
@@ -2711,7 +2867,6 @@ fn sys_bind(fd, sockaddr, addrlen): i64 {
 # agnos older than 1.57.7, which fails closed rather than listening on the network).
 fn sys_listen(fd, backlog): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 88; }
-    _agnos_conn_init();
     if (load64(&_agnos_listen_port + (fd & 7) * 8) <= 0) { return 0 - 22; }
     if (_agnos_listen_start(fd) < 0) { return 0 - 98; }
     return 0;
@@ -2912,29 +3067,6 @@ fn sys_net_tx_bytes(): i64 { return syscall(SYS_NET_CONFIG, 10); }
 # Total length of the received frames, in bytes.
 fn sys_net_rx_bytes(): i64 { return syscall(SYS_NET_CONFIG, 11); }
 
-# Lazily zero the conn table (defensive — globals are zero-init, but the
-# explicit pass mirrors lib/chrono.cyr's _chrono_init_mdays idiom and is
-# robust to the array landing in a non-zeroed region).
-fn _agnos_conn_init(): i64 {
-    if (_agnos_conn_ready != 0) { return 0; }
-    var i = 0;
-    while (i < 8) {
-        store64(&_agnos_conn_tbl + i * 8, 0);
-        store64(&_agnos_listen_tbl + i * 8, 0);   # v6.2.22: server-socket tables
-        store64(&_agnos_listen_port + i * 8, 0);
-        store64(&_agnos_listen_cls + i * 8, 0);
-        store64(&_agnos_listen_ip + i * 8, 0);
-        store64(&_agnos_sock_rcvto_us + i * 8, 0);
-        store64(&_agnos_sock_sndto_us + i * 8, 0);
-        store64(&_agnos_accept_from + i * 8, 0);
-        store64(&_agnos_listen_pend + i * 8, 0);  # 6.6.19: the readiness stash
-        store64(&_agnos_peek + i * 8, 0);
-        i = i + 1;
-    }
-    _agnos_conn_ready = 1;
-    return 0;
-}
-
 # True (1) if `fd` is a tagged agnos socket fd (not a real file/stdio fd): exactly the values
 # _agnos_sock_open hands out, AGNOS_SOCK_TAG + 0..7. A bit test took every NEGATIVE fd (the -1 of
 # a failed open) for slot `fd & 7`, so sys_write(-1, …) sent to slot 7's peer and sys_close(-1)
@@ -2946,14 +3078,13 @@ fn _agnos_is_sock_fd(fd): i64 {
 
 # Reserve a free conn slot; return a tagged fd, or -1 if the 8-slot
 # table is full. The slot is marked -1 (reserved, pre-connect); sock_connect
-# fills the real conn_id, sys_close frees it.
+# fills the real conn_id, sys_close frees it. The CAS gives a slot to ONE of two threads opening at once.
 fn _agnos_sock_open(): i64 {
-    _agnos_conn_init();
     var i = 0;
     while (i < 8) {
         if (load64(&_agnos_conn_tbl + i * 8) == 0) {
-            store64(&_agnos_conn_tbl + i * 8, 0 - 1);   # reserved, unconnected
-            return AGNOS_SOCK_TAG | i;
+            # -1: reserved, unconnected
+            if (atomic_cas(&_agnos_conn_tbl + i * 8, 0, 0 - 1) == 1) { return AGNOS_SOCK_TAG | i; }
         }
         i = i + 1;
     }
@@ -2969,7 +3100,6 @@ fn _agnos_sock_open(): i64 {
 # `fd & 7` whatever `fd` was: a -1 overwrote, and leaked, slot 7's conn). CHANGELOG [6.7.12]
 fn _agnos_sock_bind(fd, conn_id): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 1; }
-    _agnos_conn_init();
     var slot = fd & 7;
     store64(&_agnos_conn_tbl + slot * 8, conn_id + 1);
     if (conn_id < 0) { return 0; }
@@ -3005,7 +3135,6 @@ fn _agnos_sock_unbind(fd): i64 {
 fn _agnos_accept_mark(conn_id, v): i64 {
     if (conn_id < 0) { return 0; }
     if (conn_id > 7) { return 0; }
-    _agnos_conn_init();
     store64(&_agnos_accept_from + conn_id * 8, v);
     return 0;
 }
@@ -3014,7 +3143,6 @@ fn _agnos_accept_mark(conn_id, v): i64 {
 # caller's listener, whose timeouts this adapter never saw).
 fn _agnos_listen_slot_of(lid): i64 {
     if (lid < 0) { return 0 - 1; }                     # lid + 1 would match a FREE slot's 0
-    _agnos_conn_init();
     var i = 0;
     while (i < 8) {
         if (load64(&_agnos_listen_tbl + i * 8) == lid + 1) { return i; }
@@ -3028,7 +3156,6 @@ fn _agnos_listen_slot_of(lid): i64 {
 # the table by `fd & 7` whatever `fd` was: -1 resolved to slot 7's conn). CHANGELOG [6.7.11]
 fn _agnos_fd_conn(fd): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 1; }
-    _agnos_conn_init();
     var slot = fd & 7;
     var v = load64(&_agnos_conn_tbl + slot * 8);
     if (v <= 0) { return 0 - 1; }
@@ -3067,7 +3194,6 @@ fn _agnos_listen_stash(fd, port, cls, ip): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 1; }
     if (port < 1) { return 0 - 1; }
     if (port > 65535) { return 0 - 1; }
-    _agnos_conn_init();
     var slot = fd & 7;
     store64(&_agnos_listen_port + slot * 8, port);
     store64(&_agnos_listen_cls + slot * 8, cls);
@@ -3085,7 +3211,6 @@ fn _agnos_listen_stash(fd, port, cls, ip): i64 {
 # fd that is not a tagged socket fd (a -1 listened on slot 7's stash). CHANGELOG [6.7.12]
 fn _agnos_listen_start(fd): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 1; }
-    _agnos_conn_init();
     var slot = fd & 7;
     var port = load64(&_agnos_listen_port + slot * 8);
     if (port <= 0) { return 0 - 1; }
@@ -3100,7 +3225,6 @@ fn _agnos_listen_start(fd): i64 {
 # tagged socket fd (a -1 resolved to slot 7's listener). CHANGELOG [6.7.12]
 fn _agnos_fd_listen(fd): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 1; }
-    _agnos_conn_init();
     var slot = fd & 7;
     var v = load64(&_agnos_listen_tbl + slot * 8);
     if (v <= 0) { return 0 - 1; }
@@ -3126,9 +3250,10 @@ fn _agnos_sock_recv_block(conn_id, buf, n, tmo_us): i64 {
     if (n > 0) {
         if (conn_id >= 0) {
             if (conn_id <= 7) {
-                var pk = load64(&_agnos_peek + conn_id * 8);
-                if (pk != 0) {
-                    store64(&_agnos_peek + conn_id * 8, 0);
+                var pw = &_agnos_peek + conn_id * 8;
+                var pk = load64(pw);
+                while (pk == 0 - 1) { sys_pause(); pk = load64(pw); }   # another thread's probe: its byte is first
+                if (pk > 0 && atomic_cas(pw, pk, 0) == 1) {
                     if (pk == 0x200) { return 0; }            # the probe saw EOF
                     store8(buf, pk & 0xFF);
                     if (n == 1) { return 1; }
@@ -3252,7 +3377,6 @@ fn _agnos_sock_send_left(conn_id, buf, len, left): i64 {
 
 # The per-socket timeout (µs) for tagged `fd` from `tbl`, or the AGNOS_SOCK_RECV_TIMEOUT_S default.
 fn _agnos_sock_tmo(tbl, fd): i64 {
-    _agnos_conn_init();
     var t = load64(tbl + (fd & 7) * 8);
     if (t > 0) { return t; }
     return AGNOS_SOCK_RECV_TIMEOUT_S * 1000000;
@@ -3263,7 +3387,6 @@ fn _agnos_sock_tmo(tbl, fd): i64 {
 fn _agnos_sock_set_tmo(tbl, fd, us): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 1; }
     if (us < 0) { return 0 - 1; }
-    _agnos_conn_init();
     store64(tbl + (fd & 7) * 8, us);
     return 0;
 }

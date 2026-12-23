@@ -1,8 +1,8 @@
 #!/bin/sh
 # Gate: the serial thread peers' TLS save-window covers the FULL slot range (v6.5.39).
 #
-# THE DEFECT. A serial peer (agnos today; x86 macOS until 6.6.19) has no real thread path, so
-# `thread_create` runs the body INLINE and emulates thread-local isolation by hand: snapshot the caller's slots, zero them
+# THE DEFECT. A serial peer (agnos on a kernel before 1.58.0, lib/thread_agnos.cyr's _thr_serial; all of
+# agnos until 6.8.1, x86 macOS until 6.6.19) has no real thread path, so `thread_create` runs the body INLINE and emulates thread-local isolation by hand: snapshot the caller's slots, zero them
 # for the body, restore afterwards. Both peers snapshotted only the first **16** slots while
 # `TLOCAL_MAX_SLOTS` is **128** — so a body's write to any slot >= 16 leaked straight back
 # into the caller, which is precisely what that code exists to prevent. Slots 16-127 are the

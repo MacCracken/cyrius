@@ -421,12 +421,48 @@ fn _tlocal_base(): i64 {
 #endif
 #endif
 
-# v6.2.3: AGNOS is single-threaded (thread_agnos.cyr runs bodies inline; no
-# %fs/TPIDR thread-pointer install at ring 3 in the frozen ABI). Like the
-# macOS path, a process-global slot array is race-free — there is only one
-# thread. Mirrors sigil's crypto-bank contract (slot 0, fresh slot reads 0).
+# AGNOS: this array holds the FIRST thread's slots, on every kernel. Until a second thread is about to exist
+# get and set index it directly, so a program with one thread needs no thread_local_init() and makes no
+# system call here; on a kernel before agnos 1.58.0, whose threads run inline (lib/thread_agnos.cyr), that
+# is always. From 1.58.0 each thread has an FS base of its own (thread_self#120), so the slots are read
+# through %fs as on Linux once `_tlocal_fs` is set: the first thread then points its FS base at this same
+# array, which keeps what it had stored, and thread_create gives each thread it starts a zeroed block.
+# CHANGELOG [6.8.1]
 #ifdef CYRIUS_TARGET_AGNOS
+include "lib/freelist.cyr"
 var _tlocal_agnos[_TLOCAL_MAX_SLOTS];     # i64 slots (top-level var[N] = N*8 bytes), zero-init
+var _tlocal_fs = 0;                       # 1 = every thread's slots are at its FS base
+
+# Make %fs the way to the slots, before a second thread exists: thread_create's part, and
+# thread_local_init's. Only for the first thread, whose FS base this sets. Returns 0, or -1 when the
+# kernel refuses. Once armed it stays so, a fork's child included: it keeps its creator's FS base.
+fn _tlocal_arm(): i64 {
+    if (_tlocal_fs == 1) { return 0; }
+    if (sys_thread_self(THS_SET_FS, &_tlocal_agnos) != 0) { return 0 - 1; }
+    _tlocal_fs = 1;
+    return 0;
+}
+
+# thread_local_init on a kernel with threads. A thread that has slots keeps them: the first thread, and
+# each of thread_create's, so a library that calls this lazily wipes nothing. A thread the program made
+# with sys_thread_create and an FS base of 0 gets a zeroed block here, provided the first thread has
+# been through this (or thread_create) before: only the first thread can point its own FS base at its
+# slots, and without that the two would share them. 0 says so.
+fn _tlocal_agnos_init(): i64 {
+    if (_tlocal_fs == 0) {
+        if (sys_thread_self(THS_TID, 0) != sys_getpid()) { return 0; }
+        if (_tlocal_arm() < 0) { return 0; }
+        return 1;
+    }
+    if (sys_thread_self(THS_GET_FS, 0) != 0) { return 1; }
+    # Never alloc(), which alloc_reset() issues again; and a mapping of its own would be 2 MB here. The
+    # block is not given back when the thread ends: nothing here learns of that.
+    var tls = fl_alloc(_TLOCAL_MAX_SLOTS * 8);
+    if (tls == 0) { return 0; }
+    _tlocal_zero(tls, _TLOCAL_MAX_SLOTS * 8);
+    if (sys_thread_self(THS_SET_FS, tls) != 0) { return 0; }
+    return 1;
+}
 #endif
 
 # Foreign-host coexistence (v6.3.26). When cyrius code runs INSIDE a
@@ -579,7 +615,8 @@ fn thread_local_init(): i64 {
     return 1;     # cx is a single-threaded VM: the process-global fallback IS its TLS (6.6.9)
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
-    return 1;     # process-global _tlocal_agnos is zero-init; nothing to install
+    if (_agnos_threads() == 0) { return 1; }     # serial threads: _tlocal_agnos is every thread's
+    return _tlocal_agnos_init();
     #endif
     # Foreign host (glibc) owns %fs — do NOT arch_prctl-clobber it; the
     # fallback array is zero-init and ready. See thread_local_use_foreign_tls.
@@ -601,13 +638,15 @@ fn thread_local_get(slot): i64 {
     return load64(_tlocal_base() + slot * 8);
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
-    return load64(&_tlocal_agnos + slot * 8);
+    if (_tlocal_fs == 0) { return load64(&_tlocal_agnos + slot * 8); }
     #endif
     #ifdef CYRIUS_TARGET_CX
     return load64(&_tlocal_fallback + slot * 8);   # single-threaded VM (6.6.9)
     #endif
     # Foreign host: %fs belongs to glibc — read from the declaring thread's array (6.7.18).
+    #ifndef CYRIUS_TARGET_AGNOS
     if (_tlocal_foreign == 1) { return load64(_tlocal_foreign_base() + slot * 8); }
+    #endif
     #ifdef CYRIUS_ARCH_X86
     asm {
         # Frame: [rbp-8]=slot, [rbp-16]=ret
@@ -636,15 +675,16 @@ fn thread_local_set(slot, val): i64 {
     return 0;
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
-    store64(&_tlocal_agnos + slot * 8, val);
-    return 0;
+    if (_tlocal_fs == 0) { store64(&_tlocal_agnos + slot * 8, val); return 0; }
     #endif
     #ifdef CYRIUS_TARGET_CX
     store64(&_tlocal_fallback + slot * 8, val);    # single-threaded VM (6.6.9)
     return 0;
     #endif
     # Foreign host: %fs belongs to glibc — write to the declaring thread's array (6.7.18).
+    #ifndef CYRIUS_TARGET_AGNOS
     if (_tlocal_foreign == 1) { store64(_tlocal_foreign_base() + slot * 8, val); return 0; }
+    #endif
     #ifdef CYRIUS_ARCH_X86
     asm {
         # Frame: [rbp-8]=slot, [rbp-16]=val

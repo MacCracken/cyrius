@@ -13438,6 +13438,11 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
   or channel on agnos 1.57.8+ — the kernel reads a4 = r10 as O_NONBLOCK, and it used to be left
   undefined; `sys_read_nb` / `sys_write_nb` are the non-blocking forms
 - Blocking waits and a real wait status (v6.6.7, agnos 1.57.7): `sys_waitpid_block`, W* per ABI §4.9
+- Threads (6.8.1, agnos 1.58.0): `lib/thread.cyr`, `lib/sync.cyr`, the blocking channel and
+  `lib/thread_local.cyr` as on Linux. The same binary runs on an older kernel, where a thread's body
+  runs inline and nothing blocks: ask `THREADS_CONCURRENT` / `CHAN_BLOCKING`, which hold the kernel's
+  answer. The machine has 48 slots for processes and threads together, a stack is 512 KB
+  (`THREAD_STACK_SIZE`), and `sys_exit` in any thread ends the process
 - Socket reads bounded by a real clock: a timeout is -11 (EAGAIN), per-socket via
   `sock_set_recv_timeout`; a server bound to 127.0.0.1 listens on loopback only (CYRIUS-2026-0008 —
   it refuses to start on agnos < 1.57.7 rather than listen on the network)
@@ -13460,7 +13465,6 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 - `getppid` (no getppid in the surface; returns 0)
 - `getuid` (always 0 / root)
 - `chmod` (no permission model; `sys_chmod` is a no-op stub returning 0)
-- Thread-local storage (not modeled in agnos ring-3)
 - Dynamic linking (`dlopen`, auxv machinery), only static binaries
 - Socket options: `sys_setsockopt` is a -38 decline stub (6.6.16), and `sock_set_nodelay`
   declines -38 (6.7.9: agnos has no TCP options); deadlines go through
@@ -13474,7 +13478,7 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 - The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
   run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
 
-The agnos syscall surface is **append-only, currently #0–#104 + #106–#116 (#109–#111 since agnos 1.57.13, #112–#115 since 1.57.18, #116 since 1.57.20; #105 withdrawn)**. The
+The agnos syscall surface is **append-only, currently #0–#104 + #106–#120 (#109–#111 since agnos 1.57.13, #112–#115 since 1.57.18, #116 since 1.57.20, #117–#120 since 1.58.0; #105 withdrawn)**. The
 re-freeze rule (§5) names the agnos **kernel dispatch** — `agnos/kernel/core/syscall.cyr` —
 as canonical: any number / signature / struct-layout change there must land in this guide and
 `lib/syscalls_x86_64_agnos.cyr` in the same change. `agnos/docs/development/agnos-userland-abi.md`

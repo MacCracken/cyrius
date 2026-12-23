@@ -1037,6 +1037,9 @@ peer is standalone, so these exist on no other target:
 | `sys_chan_winsz_set` | `sys_chan_winsz_set(fd, cols, rows, xpix, ypix) → 0/-CH_E_*` | 6.7.22 (agnos 1.57.17) — the emulator's end sizes the terminal it endowed, or is about to; pixels 0 = unknown. A field outside 0..65535 is -6 before the kernel call (the four share one word), cols or rows 0 the kernel's -6. A changed size raises SIGWINCH in the terminal's watchers |
 | `sys_chan_winsz` / `sys_chan_winsz_px` | `(fd) → word/-1` | 6.7.22 (agnos 1.57.17) — the size of the terminal channel `fd`: `(cols << 16) \| rows`, or `(xpix << 16) \| ypix`. -1 is "not a terminal, or never sized", so it also tells a terminal channel from a display channel. Probe: `sys_chan_caps` bits 6 and 7 |
 | `sys_waitpid_block` / `sys_waitpid_any_block` | `(pid) → status` · `() → status` | v6.6.7 (1.57.7 `WAIT_BLOCK`) — block in the kernel until the child exits. pid < 0 and > 15 are refused: `0x100 \| -1` is the NON-blocking wait-any poll, which reaps whichever child exited. Decode with `WIFEXITED`/`WEXITSTATUS`/`WIFSIGNALED`/`WTERMSIG` (ABI §4.9; SIGKILL = 265) |
+| `sys_thread_create` · `sys_thread_exit` | `(desc) → tid/-1/-11` · no return | 6.8.1 (agnos 1.58.0, #117 / #118) — start a thread from a 40-byte descriptor `{ entry, stack top, argument, FS base, address of a u32 tid word }` / end the calling one. The entry must not return, and the stack top is 8 past a multiple of 16. -11: none of the machine's 48 slots is free. The kernel stores 0 in the tid word and wakes it once the thread's stack may be freed. `thread_create` (thread.cyr) does all of it |
+| `sys_futex` | `sys_futex(uaddr, op, val, timeout_ms) → 0/-11/-110/-1 · count` | 6.8.1 (agnos 1.58.0, #119) — `FUTEX_WAIT` (0) sleeps while the u32 at `uaddr` is `val`, at most `timeout_ms` (< 0: no limit): 0 woken, -11 it was not `val`, -110 the time ran out. `FUTEX_WAKE` (1) wakes at most `val` waiters and answers how many |
+| `sys_thread_self` | `sys_thread_self(op, val) → tid / 0 / value / -1` | 6.8.1 (agnos 1.58.0, #120) — `THS_TID` (0) the caller's thread id (the first thread's is the pid), `THS_SET_FS` (1) / `THS_GET_FS` (2) its FS base, which `thread_local.cyr` owns. -1 on an older kernel |
 | `sys_kill_tree` · `sys_spawn_limits` · `sys_sock_peer` · `sys_sched_yield_to` | | v6.6.7 — `kill`#16 with `KILL_TREE`; #107 one-shot caps for the next child (`(0, 0)` probes AND disarms); #106 the packed remote address of a conn; #108 the directed yield |
 | `sys_read_nb` / `sys_write_nb` | `(fd, buf, n)` | v6.6.7 — the O_NONBLOCK forms (a4 = 1): read → -2 "nothing yet", write → 0 when a full pipe takes nothing. `sys_read` / `sys_write` pass a4 = 0 and BLOCK on pipes and channels (agnos 1.57.8 / 1.57.9) |
 | `sys_getcwd` | `sys_getcwd(buf, size) → n/-1/-38` | 6.7.22 (agnos 1.57.18, #113) — the working directory and its NUL into `buf`; the length does NOT count the NUL (Linux's getcwd(2) counts it). -1 when it does not fit, with nothing written; -38 on an older kernel. `sys_chdir` (#112) answers 0 / -1 there since the same release, where it was -38 |
@@ -1074,7 +1077,7 @@ Linux-shaped buffers (v6.5.16), so every accessor works unchanged there; Windows
 | `sysinfo_blk_read` / `sysinfo_blk_write` | `(buf, tag) → sectors/-1` | agnos only: cumulative sectors per block-device tag |
 | `sys_sched_kicks` | `sys_sched_kicks() → n/-1/-errno` | agnos: reschedule IPIs sent since boot (-1 from a kernel older than 1.57.9); -ENOSYS elsewhere: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Linux, Windows and cx |
 | `system_uptime` / `system_total_memory` / `system_free_memory` | `() → n/-errno` | One-call forms of the accessors |
-| `sys_gettid` | `sys_gettid() → tid/-errno` | Thread id: Linux `gettid`, agnos its pid; -ENOSYS where it is not wired: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Windows and cx |
+| `sys_gettid` | `sys_gettid() → tid/-errno` | Thread id: Linux `gettid`, agnos `thread_self`#120 (its pid on a kernel before 1.58.0); -ENOSYS where it is not wired: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Windows and cx |
 | `is_root` | `is_root() → 0/1` | Effective uid 0 (Linux, macOS), uid 0 (agnos); always 0 on Windows |
 
 ## Identity & Authentication
@@ -1227,7 +1230,7 @@ OS threads, atomics, async runtime, and portable locks.
 
 ### thread.cyr
 
-OS thread creation and synchronization: clone + futex on Linux, where each thread gets its own mmap'd stack and a TLS block installed at clone time. The other targets route to a peer with the same public surface — `thread_win` (Win32 threads), `thread_macos` (libSystem `pthread_create` on arm64 since v6.5.44, raw `bsdthread_*` on x86 since 6.6.19, joins and channels parked on `__ulock`) and `thread_agnos` (bodies run inline; see the capabilities below).
+OS thread creation and synchronization: clone + futex on Linux, where each thread gets its own mmap'd stack and a TLS block installed at clone time. The other targets route to a peer with the same public surface — `thread_win` (Win32 threads), `thread_macos` (libSystem `pthread_create` on arm64 since v6.5.44, raw `bsdthread_*` on x86 since 6.6.19, joins and channels parked on `__ulock`) and `thread_agnos` (6.8.1: `thread_create`#117 and `futex`#119 on an agnos kernel that has them, 1.58.0 or later; on an older one bodies run inline. See the capabilities and the agnos note below).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1255,9 +1258,15 @@ Two capabilities, exported by every thread peer, say what a target can do — as
 test a target name: `THREADS_CONCURRENT` (1 = `thread_create` starts a second thread; 0 = the
 body runs inline at create) and `CHAN_BLOCKING` (1 = `chan_recv` / `chan_send` block and any
 number of producer and consumer threads may share the ring; 0 = no second thread exists to end
-a wait). Both capabilities: Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · agnos 0 · cx 0
-(6.6.16; x86 macOS was 0 until 6.6.19 started real bsdthread threads there). A pool of workers
-that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
+a wait). Both capabilities: Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · cx 0 · agnos the
+kernel's own answer, read when the program starts: 1 from agnos 1.58.0, 0 before (6.8.1; 0 on every
+kernel until then). A pool of workers that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
+
+**agnos (6.8.1).** Processes and threads share 48 slots, the whole machine's, so `thread_create` answers
+0 far sooner than on Linux: a pool must run with the threads it got. A stack is `THREAD_STACK_SIZE` =
+512 KB (a public var there: set it before starting a thread that needs another size, 32 KB at least) and
+has no guard page: an overrun is found when the thread's body returns, and ends the program with
+status 70. `sys_exit` ends the process from any thread; to end one thread, return from its body.
 
 ⚠ **Fork from a threaded program with `fork_safe()`** (`freelist.cyr`, 6.7.19), not a bare
 `sys_fork()`. fork copies only the calling thread: an allocator lock another thread holds at
@@ -1328,8 +1337,8 @@ chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
 |----------|-----------|-------------|
 | `mutex_new` | `mutex_new() → ptr` | Create mutex (8-byte cell = `MUTEX_SIZE`, 0=unlocked) |
 | `mutex_lock` | `mutex_lock(m) → 0` | Acquire (blocking; acquire barrier). Uncontended = one CAS, no syscall |
-| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. agnos / cx: 0 for a held cell — held by the caller's own thread, or on agnos by the thread whose inline `thread_create` is running the caller |
-| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. agnos / cx: trylock's answer at once — the holder (the caller's own thread, or on agnos the thread whose inline `thread_create` is running the caller) cannot release before the caller returns |
+| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. cx, and an agnos kernel before 1.58.0: 0 for a held cell — held by the caller's own thread, or on agnos by the thread whose inline `thread_create` is running the caller |
+| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. cx, and an agnos kernel before 1.58.0: trylock's answer at once — the holder (the caller's own thread, or on agnos the thread whose inline `thread_create` is running the caller) cannot release before the caller returns |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release (release barrier). Syscalls **only** when the cell says a waiter may be parked |
 
 The third state is what removes the syscall from the uncontended release path:

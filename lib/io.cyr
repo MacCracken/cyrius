@@ -564,6 +564,8 @@ fn xlseek(fd, off, whence): i64 {
 # the same number on both Macs — so the per-target dispatch is centralized here and a caller
 # using xflock can never hand-roll a Linux #73 that traps off-Linux (the agnos-ABI footgun
 # this wrapper set exists to end). Windows has no flock: its arm is _xflock_win below.
+# agnos: the lock belongs to the PROCESS (the kernel keys #59 on the pid), so two handles of one process never
+# contend, from two of its threads either; order threads with a mutex. CHANGELOG [6.8.1]
 fn xflock(fd, op): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return sys_flock(fd, op);                  # agnos kernel #59 (inode-keyed advisory)

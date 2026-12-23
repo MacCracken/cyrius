@@ -170,7 +170,9 @@
 #   epold   — agnos 1.57.17: #114 answers -1; the tracer polls for every #21, whatever its a3.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths; and #116
-# answers -1 in every mode but k1720, a kernel before 1.57.20.
+# answers -1 in every mode but k1720, a kernel before 1.57.20. #117 - #120 answer -1 in EVERY mode: a
+# program traced here has one thread. A kernel with threads is tests/fixtures/agnos_threads_kernel.cyr.
+# CHANGELOG [6.8.1]
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
 # sock_connect#47 / sock_listen#56 answer id 0, sock_peer#106 answers 127.0.0.1:8080 packed
 # ((0x7F000001 << 16) | 8080) and net_config#61 field 0 (net_ip) answers 10.0.2.15.
@@ -218,7 +220,7 @@ fn _st_mode_is(mode, want): i64 {
 
 # The answer table. `k` counts calls of this number so far (0-based); `a1`/`a3` are its args.
 fn _st_answer(mode, nr, k, a1, a3): i64 {
-    if (nr >= 112 && nr <= 116) { return 0 - 1; }         # a kernel before 1.57.18 (#116: 1.57.20)
+    if (nr >= 112 && nr <= 120) { return 0 - 1; }         # a kernel before 1.57.18 (#116: 1.57.20, #117 on: 1.58.0)
     if (nr == 106) { return (0x7F000001 << 16) | 8080; }
     if (nr == 110) { return 1; }
     if (nr == 111) {
@@ -558,7 +560,7 @@ fn _st_rg_answer(pid, mode, nr, k, regs): i64 {
     }
     if (nr == 46) { return 0; }
     if (nr == 109) { return 0 - 1; }       # no sock_send_dl#109 (a kernel before 1.57.13)
-    if (nr >= 112 && nr <= 116) { return 0 - 1; }   # nor #112 - #116 (before 1.57.18 / 1.57.20)
+    if (nr >= 112 && nr <= 120) { return 0 - 1; }   # nor #112 - #120 (before 1.57.18 / 1.57.20 / 1.58.0)
     if (nr == 2) {
         if (_st_mode_is(mode, "rgtree") == 1) { return 1; }
         return 0;

@@ -33,8 +33,8 @@
 # straight back, free) — 57,467 and 62,937 mismatches out of 200,000 against the
 # pre-fix code, 0 after.
 #
-# ⭐ THE BARRIER IS THE PART THAT IS NOT PORTABLE, NOT THE TEST. `thread_create` on agnos
-# (lib/thread_agnos.cyr) runs the thread body INLINE via fncall1 and returns only once it
+# ⭐ THE BARRIER IS THE PART THAT IS NOT PORTABLE, NOT THE TEST. On an agnos kernel before 1.58.0
+# `thread_create` (lib/thread_agnos.cyr) runs the thread body INLINE via fncall1 and returns only once it
 # has finished, so a worker that waits on a flag main sets AFTER thread_create returns can
 # never terminate — a barrier there does not fail, it HANGS. `_flr_spawn_join` therefore
 # opens the gate BEFORE the first spawn where THREADS_CONCURRENT is 0. The bodies still run
@@ -47,8 +47,8 @@
 # the gate first there, so until 6.7.22 the two interleavings were not pinned on either Mac.
 # The choice reads the backend's own THREADS_CONCURRENT now, never a target name.
 #
-# What is NOT claimed on agnos: the two pinned INTERLEAVINGS cannot occur where the bodies
-# run one after another, so there the file proves correctness and liveness only. Linux, pi,
+# What is NOT claimed there: the two pinned INTERLEAVINGS cannot occur where the bodies
+# run one after another, so the file proves correctness and liveness only. Linux, pi,
 # ecb, ach and cass (CreateThread) prove the races are actually closed.
 #
 # ⚠ Do not assert on a crash. Consecutive anonymous mmaps land adjacent (measured 64
@@ -78,7 +78,7 @@ var _flr_armed = 0;      # anti-vacuous: rounds that actually executed
 var _flr_mism = 0;
 var _flr_work = 0;       # anti-vacuous: alloc/stamp/read/free iterations really performed
 
-# 0 where thread_create runs the body INLINE (agnos) — see the header. This selects the
+# 0 where thread_create runs the body INLINE (agnos before 1.58.0) — see the header. This selects the
 # BARRIER STRATEGY only; every axis runs on every target.
 fn _flr_real_threads(): i64 { return THREADS_CONCURRENT; }
 
@@ -181,6 +181,10 @@ fn test_freelist_pop_is_indivisible() {
     println("    NOTE: CYRIUS_POISON — this axis runs with the fl poison mode off (its armed block is plain)");
     fl_poison_disable();
     #endif
+    # One unarmed round first: agnos's thread_create takes each new thread's record from fl_alloc, in
+    # this very class, and keeps it for the next thread. The first round of all would arm a block and
+    # see it become a record. CHANGELOG [6.8.1]
+    _flr_spawn_join(&_flr_pop_worker);
     var handed_twice = 0;
     var never_handed = 0;
     var r = 0;

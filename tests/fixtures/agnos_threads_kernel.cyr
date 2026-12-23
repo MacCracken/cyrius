@@ -1,0 +1,427 @@
+# agnos_threads_kernel.cyr — agnos 1.58.0's threads on a Linux host, for gates (v6.8.1).
+#
+# Runs an agnos-target static ELF under ptrace and answers its system calls with the Linux call that does
+# the same: thread_create#117 becomes a clone(2) on the program's own stack, thread_exit#118 an exit(2)
+# whose clear_child_tid is the tid word, futex#119 a futex(2), thread_self#120 gettid / arch_prctl. So the
+# program's threads are REAL threads, they interleave, and its memory is mapped and unmapped for real: a
+# touch of a stack that is gone faults. tests/fixtures/agnos_sctrace.cyr, the scripted kernel, answers a
+# single thread from a table and cannot show any of that. What runs here still has not met agnos's own
+# scheduler; the release's proof on the real kernel is agnos-qemu.
+#
+# usage: agnos_threads_kernel <slots> <agnos-elf> [report-file]
+#   slots  how many threads and processes may live at once, the first thread included: thread_create past
+#          it answers -11, fork -1. 0 is a kernel before 1.58.0: #117 - #120 answer -1.
+# The program's output is this program's own. Exit status: the agnos program's (128 + signal when one
+# killed it), or 99 when the program broke the kernel's contract. The report, one line, on the report file
+# or on fd 2:
+#   threads <created> refused <n> peak <live at once> gone <n> maps <now>/<most> bad <n>
+# `gone` counts the threads that unmapped the stack they stood on before they ended. `bad` counts broken
+# contracts, each named on fd 2 when it happens:
+#   desc    a thread_create whose a2 is not 40, whose stack top is not 8 past a multiple of 16, or whose
+#           tid word is not 4-aligned
+#   stack   a munmap of the stack a live thread stands on (its own too, unless thread_exit comes next)
+#   after   a system call other than thread_exit by a thread whose stack is gone
+# Numbers it does not know answer -1, as an agnos that lacks them does. Linux x86_64 only.
+# CHANGELOG [6.8.1]
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/args.cyr"
+include "lib/fmt.cyr"
+
+#ifdef CYRIUS_ARCH_X86
+# struct user_regs_struct
+const R_R13 = 16;
+const R_R12 = 24;
+const R_R10 = 56;
+const R_R9 = 64;
+const R_R8 = 72;
+const R_RAX = 80;
+const R_RDX = 96;
+const R_RSI = 104;
+const R_RDI = 112;
+const R_ORIG = 120;
+const R_RIP = 128;
+const R_RSP = 152;
+const R_NB = 216;
+
+# One traced thread.
+const T_TID = 0;           # 0 = the entry is free
+const T_KIND = 8;          # what the pending call was: a K_* below
+const T_ANS = 16;          # its answer, when Linux is not asked
+const T_TOP = 24;          # the stack top thread_create gave it (0 = the first thread, or a fork's)
+const T_WORD = 32;         # its tid word
+const T_GONE = 40;         # its stack is unmapped: only thread_exit may follow
+const T_REGS = 48;         # its registers when the pending call began
+const T_NB = 264;
+const T_MAX = 128;
+
+const K_LINUX = 0;         # Linux's result is the answer (an error is -1)
+const K_ANSWER = 1;        # T_ANS is
+const K_FUTEX = 2;         # Linux's result, -EAGAIN and -ETIMEDOUT kept
+const K_MMAP = 3;          # the address, or 0
+const K_WAIT = 4;          # wait4: the status word is in the red zone
+const K_CREATE = 5;        # clone
+const K_FORK = 6;
+
+var _k_t[33792];           # T_MAX entries of T_NB bytes
+var _k_slots = 0;
+var _k_live = 0;
+var _k_created = 0;
+var _k_refused = 0;
+var _k_peak = 0;
+var _k_gone = 0;
+var _k_maps = 0;
+var _k_maps_most = 0;
+var _k_bad = 0;
+
+fn _k_say(fd, s): i64 { return syscall(1, fd, s, strlen(s)); }
+fn _k_num(fd, v): i64 {
+    var b[32];
+    var l = fmt_int_buf(v, &b);
+    return syscall(1, fd, &b, l);
+}
+fn _k_broke(what, tid): i64 {
+    _k_bad = _k_bad + 1;
+    _k_say(2, "agnos_threads_kernel: broken contract: ");
+    _k_say(2, what);
+    _k_say(2, " (thread ");
+    _k_num(2, tid);
+    _k_say(2, ")\n");
+    return 0;
+}
+
+fn _k_find(tid): i64 {
+    var i = 0;
+    while (i < T_MAX) {
+        if (load64(&_k_t + i * T_NB) == tid) { return &_k_t + i * T_NB; }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _k_add(tid): i64 {
+    var t = _k_find(0);
+    if (t == 0) { _k_say(2, "agnos_threads_kernel: too many threads\n"); syscall(231, 98); }
+    memset(t, 0, T_NB);
+    store64(t, tid);
+    _k_live = _k_live + 1;
+    if (_k_live > _k_peak) { _k_peak = _k_live; }
+    return t;
+}
+
+# Copy `n` bytes from (put = 0) or to (put = 1) the program's memory. Returns 1, or 0 when it could not.
+fn _k_copy(pid, addr, here, n, put): i64 {
+    var lv[16];
+    store64(&lv, here);
+    store64(&lv + 8, n);
+    var rv[16];
+    store64(&rv, addr);
+    store64(&rv + 8, n);
+    if (syscall(310 + put, pid, &lv, 1, &rv, 1, 0) != n) { return 0; }
+    return 1;
+}
+
+# The machine's monotonic clock in microseconds.
+fn _k_us(): i64 {
+    var ts[16];
+    syscall(228, 1, &ts);
+    return load64(&ts) * 1000000 + load64(&ts + 8) / 1000;
+}
+
+# A struct timespec of `ms` milliseconds in the caller's red zone; returns its address there.
+fn _k_timespec(tid, regs, ms): i64 {
+    var ts[16];
+    store64(&ts, ms / 1000);
+    store64(&ts + 8, (ms % 1000) * 1000000);
+    var at = load64(regs + R_RSP) - 512;
+    if (_k_copy(tid, at, &ts, 16, 1) == 0) { return 0; }
+    return at;
+}
+
+# Does [a, a + n) hold the stack of a live thread? A thread is live while its tid word names it.
+fn _k_stack_in(tid, a, n): i64 {
+    var hit = 0;
+    var i = 0;
+    while (i < T_MAX) {
+        var t = &_k_t + i * T_NB;
+        var top = load64(t + T_TOP);
+        if (load64(t) != 0 && top > a && top <= a + n) {
+            if (load64(t) == tid) { store64(t + T_GONE, 1); }
+            else {
+                var w = 0;
+                if (_k_copy(tid, load64(t + T_WORD), &w, 4, 0) == 1 && w == load64(t)) { hit = 1; }
+            }
+        }
+        i = i + 1;
+    }
+    return hit;
+}
+
+# A system call begins: turn it into Linux's. `regs` are the thread's registers, changed in place.
+fn _k_enter(t, regs): i64 {
+    var tid = load64(t);
+    var nr = load64(regs + R_ORIG);
+    var a1 = load64(regs + R_RDI);
+    var a2 = load64(regs + R_RSI);
+    var a3 = load64(regs + R_RDX);
+    var a4 = load64(regs + R_R10);
+    if (load64(t + T_GONE) == 1 && nr != 118) { _k_broke("after: a system call on a stack that is gone", tid); }
+    store64(t + T_KIND, K_LINUX);
+    if (nr == 0) { store64(regs + R_ORIG, 231); return 0; }            # exit_group
+    if (nr == 1) { return 0; }                                         # write, the same number
+    if (nr == 2) { store64(regs + R_ORIG, 39); return 0; }             # getpid
+    if (nr == 44) { store64(regs + R_ORIG, 24); return 0; }            # sched_yield
+    if (nr == 45) { store64(regs + R_ORIG, 318); return 0; }           # getrandom
+    if (nr == 41) {                                                    # sleep_ms: nanosleep
+        store64(regs + R_ORIG, 35);
+        store64(regs + R_RDI, _k_timespec(tid, regs, a1));
+        store64(regs + R_RSI, 0);
+        return 0;
+    }
+    if (nr == 27) {                                                    # mmap(length)
+        store64(t + T_KIND, K_MMAP);
+        store64(regs + R_ORIG, 9);
+        store64(regs + R_RDI, 0);
+        store64(regs + R_RSI, a1);
+        store64(regs + R_RDX, 3);
+        store64(regs + R_R10, 0x22);
+        store64(regs + R_R8, 0 - 1);
+        store64(regs + R_R9, 0);
+        return 0;
+    }
+    if (nr == 28) {                                                    # munmap
+        if (_k_stack_in(tid, a1, a2) == 1) { _k_broke("stack: a munmap under a live thread", tid); }
+        if (load64(t + T_GONE) == 1) { _k_gone = _k_gone + 1; }
+        _k_maps = _k_maps - 1;
+        store64(regs + R_ORIG, 11);
+        return 0;
+    }
+    if (nr == 96) {                                                    # fork
+        if (_k_slots != 0 && _k_live >= _k_slots) { store64(t + T_KIND, K_ANSWER); store64(t + T_ANS, 0 - 1); }
+        else { store64(t + T_KIND, K_FORK); store64(regs + R_ORIG, 57); return 0; }
+    }
+    if (nr == 4) {                                                     # waitpid: wait4
+        store64(t + T_KIND, K_WAIT);
+        store64(regs + R_ORIG, 61);
+        store64(regs + R_RDI, a1);
+        store64(regs + R_RDX, 1);                                      # WNOHANG: the poll
+        if (a1 >= 256) {
+            store64(regs + R_RDX, 0);
+            store64(regs + R_RDI, a1 & 0xFFFFFF);
+        }
+        store64(regs + R_RSI, load64(regs + R_RSP) - 512);
+        store64(regs + R_R10, 0);
+        return 0;
+    }
+    if (_k_slots != 0) {
+        if (nr == 117) {
+            var d[40];
+            if (a2 != 40 || _k_copy(tid, a1, &d, 40, 0) == 0) { _k_broke("desc: a2, or it cannot be read", tid); }
+            var top = load64(&d + 8);
+            var word = load64(&d + 32);
+            if ((top & 15) != 8) { _k_broke("desc: the stack top is not 8 past a multiple of 16", tid); }
+            if (word == 0 || (word & 3) != 0) { _k_broke("desc: the tid word", tid); }
+            if (_k_live >= _k_slots) {
+                _k_refused = _k_refused + 1;
+                store64(t + T_KIND, K_ANSWER);
+                store64(t + T_ANS, 0 - 11);
+            } else {
+                store64(t + T_KIND, K_CREATE);
+                store64(regs + R_ORIG, 56);                            # clone(flags, stack, ptid, ctid, tls)
+                # VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | SETTLS | PARENT_SETTID | CHILD_CLEARTID
+                store64(regs + R_RDI, 0x3D0F00);
+                store64(regs + R_RSI, top);
+                store64(regs + R_RDX, word);
+                store64(regs + R_R10, word);
+                store64(regs + R_R8, load64(&d + 24));
+                store64(regs + R_R12, load64(&d));                     # the new thread's copy tells the
+                store64(regs + R_R13, load64(&d + 16));                # tracer where it starts
+                return 0;
+            }
+        }
+        if (nr == 118) { store64(regs + R_ORIG, 60); store64(regs + R_RDI, 0); return 0; }
+        if (nr == 119) {
+            store64(t + T_KIND, K_FUTEX);
+            store64(regs + R_ORIG, 202);
+            store64(regs + R_R10, 0);
+            if (a2 == 0 && a4 >= 0) { store64(regs + R_R10, _k_timespec(tid, regs, a4)); }
+            return 0;
+        }
+        if (nr == 120) {
+            if (a1 == 0) { store64(regs + R_ORIG, 186); return 0; }    # gettid
+            if (a1 == 1) {
+                store64(regs + R_ORIG, 158);                           # arch_prctl(ARCH_SET_FS, val)
+                store64(regs + R_RDI, 0x1002);
+                return 0;
+            }
+        }
+    }
+    store64(regs + R_ORIG, 0 - 1);                                     # Linux is not asked
+    if (load64(t + T_KIND) == K_ANSWER) { return 0; }
+    store64(t + T_KIND, K_ANSWER);
+    var ans = 0 - 1;
+    if (nr == 95) { ans = _k_us(); }
+    if (nr == 40) { ans = _k_us() / 1000; }
+    if (nr == 46) { var s = 0; syscall(201, &s); ans = s; }
+    if (nr == 120 && a1 == 2 && _k_slots != 0) { ans = load64(regs + 168); }    # fs_base
+    if (nr == 6) { ans = 0; }
+    store64(t + T_ANS, ans);
+    return 0;
+}
+
+# The pending system call is over: put the thread's registers back, with agnos's answer in rax.
+fn _k_leave(t, regs): i64 {
+    var got = load64(regs + R_RAX);
+    var kind = load64(t + T_KIND);
+    var fs = load64(regs + 168);
+    memcpy(regs, t + T_REGS, R_NB);
+    store64(regs + 168, fs);                       # arch_prctl changed it
+    if (kind == K_ANSWER) { got = load64(t + T_ANS); }
+    elif (kind == K_FUTEX) { if (got < 0 && got != 0 - 11 && got != 0 - 110) { got = 0 - 1; } }
+    elif (kind == K_MMAP) {
+        if (got < 0) { got = 0; }
+        else {
+            _k_maps = _k_maps + 1;
+            if (_k_maps > _k_maps_most) { _k_maps_most = _k_maps; }
+        }
+    }
+    elif (kind == K_WAIT) {
+        if (got == 0) { got = 0 - 2; }
+        elif (got > 0) {
+            var st = 0;
+            _k_copy(load64(t), load64(regs + R_RSP) - 512, &st, 4, 0);
+            got = (st >> 8) & 0xFF;
+            if ((st & 0x7F) != 0) { got = 0x100 | (st & 0x7F); }
+        } else { got = 0 - 1; }
+    }
+    elif (got < 0) { got = 0 - 1; }
+    store64(regs + R_RAX, got);
+    return 0;
+}
+
+# The first stop of a thread this program was not told of yet: a clone's starts where its descriptor says,
+# with the argument in rdi and every other register 0; a fork's goes on after the call, with 0.
+fn _k_born(tid): i64 {
+    var t = _k_add(tid);
+    var regs[R_NB];
+    syscall(101, 12, tid, 0, &regs);               # PTRACE_GETREGS
+    if (load64(&regs + R_ORIG) != 56) { return 0; }
+    var top = load64(&regs + R_RSP);
+    store64(t + T_TOP, top);
+    store64(t + T_WORD, load64(&regs + R_R10));
+    var entry = load64(&regs + R_R12);
+    var arg = load64(&regs + R_R13);
+    var i = 0;
+    while (i < 15) { store64(&regs + i * 8, 0); i = i + 1; }
+    store64(&regs + R_ORIG, 0 - 1);
+    store64(&regs + R_RDI, arg);
+    store64(&regs + R_RIP, entry);
+    _k_created = _k_created + 1;
+    syscall(101, 13, tid, 0, &regs);               # PTRACE_SETREGS
+    return 0;
+}
+
+fn _k_report(fd): i64 {
+    _k_say(fd, "threads ");
+    _k_num(fd, _k_created);
+    _k_say(fd, " refused ");
+    _k_num(fd, _k_refused);
+    _k_say(fd, " peak ");
+    _k_num(fd, _k_peak);
+    _k_say(fd, " gone ");
+    _k_num(fd, _k_gone);
+    _k_say(fd, " maps ");
+    _k_num(fd, _k_maps);
+    _k_say(fd, "/");
+    _k_num(fd, _k_maps_most);
+    _k_say(fd, " bad ");
+    _k_num(fd, _k_bad);
+    _k_say(fd, "\n");
+    return 0;
+}
+
+fn _k_main(): i64 {
+    args_init();
+    if (argc() < 3) {
+        _k_say(2, "usage: agnos_threads_kernel <slots> <agnos-elf> [report-file]\n");
+        return 2;
+    }
+    _k_slots = 0;
+    var s = argv(1);
+    while (load8(s) != 0) { _k_slots = _k_slots * 10 + load8(s) - 48; s = s + 1; }
+    var path = argv(2);
+    var rfd = 2;
+    if (argc() > 3) { rfd = syscall(2, argv(3), 577, 420); }           # O_WRONLY | O_CREAT | O_TRUNC
+    var av: i64[2];
+    av[0] = path;
+    av[1] = 0;
+    var ev: i64[1];
+    ev[0] = 0;
+    var first = syscall(57);
+    if (first == 0) {
+        syscall(101, 0, 0, 0, 0);                  # PTRACE_TRACEME
+        syscall(59, path, &av, &ev);
+        syscall(60, 127);
+    }
+    var st = 0;
+    syscall(61, first, &st, 0, 0);
+    # PTRACE_SETOPTIONS: EXITKILL | TRACECLONE | TRACEFORK | TRACESYSGOOD
+    if (syscall(101, 0x4200, first, 0, 0x10000B) != 0) {
+        _k_say(2, "agnos_threads_kernel: no ptrace on this host\n");
+        return 98;
+    }
+    _k_add(first);
+    syscall(101, 24, first, 0, 0);                 # PTRACE_SYSCALL: run to the next system call
+    var code = 98;
+    var regs[R_NB];
+    var info[88];                                  # struct ptrace_syscall_info
+    while (1 == 1) {
+        st = 0;
+        var tid = syscall(61, 0 - 1, &st, 0x40000000, 0);              # wait4(-1, __WALL)
+        if (tid < 0) { break; }
+        st = st & 0xFFFFFFFF;
+        var t = _k_find(tid);
+        if ((st & 0xFF) != 0x7F) {                 # it is gone
+            if (t != 0) { store64(t, 0); _k_live = _k_live - 1; }
+            if (tid == first) {
+                code = (st >> 8) & 0xFF;
+                if ((st & 0x7F) != 0) { code = 128 + (st & 0x7F); }
+            }
+            continue;
+        }
+        var sig = (st >> 8) & 0xFF;
+        var pass = 0;
+        if (t == 0) { _k_born(tid); }              # its SIGSTOP
+        elif (sig == 0x85) {                       # SIGTRAP | 0x80: a system call begins or ends
+            store64(&info, 0);
+            syscall(101, 0x420E, tid, 88, &info);  # PTRACE_GET_SYSCALL_INFO
+            if (syscall(101, 12, tid, 0, &regs) == 0) {
+                if (load8(&info) == 1) { memcpy(t + T_REGS, &regs, R_NB); _k_enter(t, &regs); }
+                else { _k_leave(t, &regs); }
+                syscall(101, 13, tid, 0, &regs);
+            }
+        }
+        elif (sig != 5) {                          # not an event stop: a fault, or a signal from outside
+            pass = sig;
+        }
+        if (pass != 0 && pass != 17) {              # SIGCHLD ends nothing
+            _k_say(2, "agnos_threads_kernel: signal ");
+            _k_num(2, sig);
+            _k_say(2, " in thread ");
+            _k_num(2, tid);
+            _k_say(2, "\n");
+        }
+        syscall(101, 24, tid, 0, pass);
+    }
+    _k_report(rfd);
+    if (_k_bad != 0) { return 99; }
+    return code;
+}
+#endif
+#ifndef CYRIUS_ARCH_X86
+fn _k_main(): i64 { return 2; }
+#endif
+
+var r = _k_main();
+syscall(60, r);
