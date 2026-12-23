@@ -19,6 +19,9 @@
 # mutant: data_unasked programs/lint/init_order.cyr _iu_covered "if (_iu_baked(e - 1) == 1) { return 1; }" => "" -> "axis 1 c"
 # mutant: data_always programs/lint/init_order.cyr _iu_baked "_iu_data(load64(_iu_en + vi * 64 + 16))" => "1" -> "axis 1 d"
 # mutant: no_float programs/lint/init_order.cyr _iu_data "if (_gai_ok == 1) { return 1; }" => "" -> "axis 3: cyrlint and the compiler agree"
+# mutant: payload_no_const programs/lint/init_order.cyr _iu_ix_enum "            _iu_ent(2, i, en);\n" => "            _iu_ent(2 + (_iu_t(i + 1) == 10) * 3, i, en);\n" -> "axis 3: cyrlint and the compiler agree"
+# mutant: payload_value programs/lint/init_order.cyr _iu_ix_enum "{ eq = _iu_mate(eq) + 1; }" => "{ eq = 0; }" -> "axis 3: cyrlint and the compiler agree"
+# mutant: enum_values programs/lint/init_order.cyr _iu_build "return _iu_enum_vals();" => "return 0;" -> "axis 3: cyrlint and the compiler agree"
 # mutant: no_enum_fold programs/lint/init_order.cyr _iu_data "    _cf_enum = 1;" => "" -> "axis 3: cyrlint and the compiler agree"
 # mutant: no_literal programs/lint/init_order.cyr _iu_data "if (at != 0) {" => "if (at == 0 - 1) {" -> "axis 3: cyrlint and the compiler agree"
 # mutant: no_array programs/lint/init_order.cyr _iu_data "if (IS_ARR_FIELD(_iut_ft) == 1) { return 1; }" => "" -> "axis 3: cyrlint and the compiler agree"
@@ -377,6 +380,14 @@ var d50 = 8 / CNZ;
 var d51 = CT + CTT;
 var d52 = AT { 1, 2, 3 };
 var d53 = 8 / (CSQ - 1);
+var d54 = SOME;
+var d55 = M.SOME + 1;
+var d56 = 1.5 * M.NEXT;
+var d57 = KC;
+var d58 = K.KB;
+var d59 = UB;
+var d60 = P3 { U.UB, SOME, KA };
+var d61 = 8 / UD;
 var r01 = f(1);
 var r02 = "abc";
 var r03 = &d01;
@@ -419,6 +430,9 @@ var r39 = 8 / CNOT;
 var r40 = 8 / CIZ;
 var r41 = 8 / CSC;
 var r42 = 8 / CEQ;
+var r43 = SOME(3);
+var r44 = 8 / UE;
+var r45 = 8 / M.LATE0;
 EOF
 cat > "$T/pre" <<'EOF'
 #define SQ(x) ((x) * (x))
@@ -435,7 +449,11 @@ struct AT { a: i32[3 & ~1]; k; }
 struct BU { b: bool; k; }
 union UU { a; b; }
 enum E { EA; EB = 5; }
-enum M { SOME(v); PLAIN; }
+enum M { SOME(v); PLAIN; EIGHT(v, w) = 8; NEXT; LATE0 = CVIA; }
+enum K: stack { KA(v); KB(); KC(v) = 9; }
+enum U: union { UA(i64) = 3; UB(P3) = 5; UC(); UD(); UE(i64) = 0; }
+const CVIA = CZERO;
+const CZERO = 0;
 const CI = 5;
 const CZ = CI - 5;
 const CF = 1.5;
@@ -464,7 +482,7 @@ fn alloc(n) { return 0; }
 EOF
 NAMES=$(sed -n 's/^var \([a-z0-9]*\).*/\1/p' "$T/shapes")
 LATE=$(printf '%s\n' "$NAMES" | grep '^r' | paste -sd' ' -)
-check "axis 3: the table holds its shapes (floor)" yes "$([ "$(printf '%s\n' "$NAMES" | wc -l)" -ge 95 ] && echo yes || echo no)"
+check "axis 3: the table holds its shapes (floor)" yes "$([ "$(printf '%s\n' "$NAMES" | wc -l)" -ge 106 ] && echo yes || echo no)"
 { sed -n '1p' "$T/pre"; for v in $NAMES; do echo "var rd_$v = $v;"; done; sed '1d' "$T/pre"; cat "$T/shapes"
   echo 'const LATE_C = 4;'; } > "$T/shapes.cyr"
 lint "$T/shapes.cyr"
@@ -482,6 +500,12 @@ else
 fi
 
 echo "axis 4 — names that are no read, redeclarations, #if arms, files"
+row "axis 4 payload tag (a payload variant's bare name is a constant)" 5 "" <<'EOF'
+var rd = yy;
+enum E: union { A(i64) = 0; B(i64) = 5; }
+var yy = B;
+syscall(60, rd);
+EOF
 row "axis 4 label and field label" 24 "" <<'EOF'
 struct S { n; k; }
 fn g(x: i64, y: i64): i64 { return x * 10 + y; }

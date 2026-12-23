@@ -49,9 +49,9 @@ var _iu_np = 0;       # the name bytes, NUL-terminated
 var _iu_npn = 0;
 var _iu_npc = 0;
 var _iu_hb = 0;       # 65,536 hash heads
-# An entry (64 bytes): name · kind (1 var, 2 enum constant, 3 const, 4 destructured var, 5 a payload variant) · name
-# token · own index · judged (0 no, 1 being judged, 2 yes) · a const's kind (0 int, 1 f64, 2 string, 3 bool, 5 f32)
-# or a var's verdict · enum name · older entry of the name.
+# An entry (64 bytes): name · kind (1 var, 2 enum constant, 3 const, 4 destructured var) · name token · own index ·
+# judged (0 no, 1 being judged, 2 yes; an enum constant: 1 = its enum's first) · a const's kind (0 int, 1 f64, 2 string,
+# 3 bool, 5 f32), a var's verdict or an enum constant's value token (0 none) · enum name · older entry of the name.
 var _iu_en = 0;
 var _iu_ec = 0;
 var _iu_vc = 0;
@@ -667,7 +667,7 @@ fn _iu_build(buf, total): i64 {
     _iu_tok(5, 0, 0);
     _iu_includes(0, _iu_icn);
     _iu_index(0, _iu_mn);
-    return 0;
+    return _iu_enum_vals();
 }
 
 # ── Declarations ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -785,44 +785,54 @@ fn _iu_gt(lt): i64 {
     }
     return lt + 1;
 }
-# `enum E { A; B = 5; C(v) }`: each variant an entry of its value. A payload variant, and every one of an `enum E:
-# union` (a struct), is no constant.
+# `enum E { A; B = 5; C(v) = 7 }`: each variant is a constant, its bare name the tag, payload or not (`C(3)` is a call,
+# which no folder takes). An `enum E: union` is a struct besides.
 fn _iu_ix_enum(k, b): i64 {
     if (_iu_t(k + 1) != 2) { return 0; }
     var en = TOKVAL(0, k + 1);
     var o = k + 2;
-    var kind = 2;
+    var un = 0;
     while (_iu_t(o) != 13) {
         if (o >= b || _iu_t(o) == 5) { return 0; }
-        if (_iu_t(o) == 101) { kind = 5; }
+        if (_iu_t(o) == 101) { un = 1; }
         o = o + 1;
     }
     var end = _iu_mate(o);
-    if (kind == 5) { if (_iu_sn < 4096) { _iu_slink(en, _iu_struct(en, 0, 1, 0, 0)); } }
+    if (un == 1) { if (_iu_sn < 4096) { _iu_slink(en, _iu_struct(en, 0, 1, 0, 0)); } }
     else { _iu_nset(en, 56, _iu_nf(en, 56) | 2); }
-    var prev = 0 - 1;
-    var fresh = 1;
+    var first = 1;
     var i = o + 1;
     while (i < end) {
-        var t = _iu_t(i);
-        if (_iu_up(i) == o + 1) {
-            if (t == 5 || t == 31) { fresh = 1; }
-            elif (t == 2 && fresh == 1) {
-                fresh = 0;
-                var vk = kind;
-                if (_iu_t(i + 1) == 10) { vk = 5; }
-                prev = prev + 1;
-                if (_iu_t(i + 1) == 4) { if (_iu_safe(i + 2) == 1) {
-                        _cf_ok = 1;
-                        _cf_ti = i + 2;
-                        _cf_enum = 1;
-                        var v = _CF_EXPR(0);
-                        _cf_enum = 0;
-                        if (_cf_ok == 1) { prev = v; }
-                    } }
-                _iu_ent(vk, i, en);
-                store64(_vecv_base + (_iu_ec - 1) * 8, prev);
-            }
+        if (_iu_t(i) == 2) {
+            _iu_ent(2, i, en);
+            var eq = i + 1;
+            if (_iu_t(eq) == 10) { if (_iu_mate(eq) > eq) { eq = _iu_mate(eq) + 1; } }
+            var r = _iu_en + (_iu_ec - 1) * 64;
+            store64(r + 32, first);
+            if (_iu_t(eq) == 4) { store64(r + 40, eq + 1); }
+            first = 0;
+        }
+        i = _iu_next(i, o);
+    }
+    return 0;
+}
+# The enum constants' values, once every const is known (one may name a const declared below it): `= N`, else the one
+# before it + 1.
+fn _iu_enum_vals(): i64 {
+    var prev = 0;
+    var o: i64[3];
+    var i = 0;
+    while (i < _iu_ec) {
+        var r = _iu_en + i * 64;
+        if (load64(r + 8) == 2) {
+            prev = prev + 1;
+            if (load64(r + 32) == 1) { prev = 0; }
+            var e = load64(r + 40);
+            if (e != 0) { if (_iu_safe(e) == 1) {
+                    var v = _ce_top_quiet(0, e, &o);
+                    if (load64(&o + 8) == 0) { prev = v; }
+                } }
+            store64(_vecv_base + i * 8, prev);
         }
         i = i + 1;
     }
