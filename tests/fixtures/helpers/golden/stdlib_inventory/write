@@ -1,6 +1,6 @@
 rc=0
 --- stdout
-stdlib_inventory: 4 modules in 2 families, 5 bench rows read
+stdlib_inventory: 6 modules in 2 families, 5 bench rows read
 --- stderr
 --- stdlib-review.md
 # A review
@@ -8,9 +8,9 @@ stdlib_inventory: 4 modules in 2 families, 5 bench rows read
 <!-- inventory: totals -->
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| core | 2 | 1 | 82 | 8 | 2/8 | - | 4/8 | 1 |
-| rest | 2 | - | 16 | 10 | 1/8 | 2 | - | 6 |
-| all | 4 | 1 | 98 | 18 | 3/16 | 2 | 4/8 | 7 |
+| core | 2 | 1 | 83 | 8 | 2/8 | - | 4/8 | 1 |
+| rest | 4 | - | 18 | 10 | 1/8 | 2 | - | 6 |
+| all | 6 | 1 | 101 | 18 | 3/16 | 2 | 4/8 | 7 |
 <!-- /inventory -->
 
 ## Families
@@ -18,7 +18,7 @@ stdlib_inventory: 4 modules in 2 families, 5 bench rows read
 | Family | Modules |
 |---|---|
 | core | `alpha` (peer, file), `unicode/gamma` |
-| rest | `beta`, `beta_win` (kernel) |
+| rest | `beta`, `beta_win` (kernel), `epsilon`, `unicode/_delta` |
 
 Prose between the blocks stays.
 
@@ -26,13 +26,15 @@ Prose between the blocks stays.
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `alpha` * | 81 | 8 | 2/8 | 1 | 1 | - | 1 | 1 | 2 | alpha_fill | 5 | 4/8 | 1 + peer, file |
-| `unicode/gamma` | 1 | - | - | - | 1 | - | - | - | - | - | - | - | - |
+| `unicode/gamma` | 2 | - | - | - | 1 | - | - | - | - | - | - | - | - |
 <!-- /inventory -->
 <!-- inventory: rest -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `beta` | 14 | 8 | 1/8 | - | - | 1 | - | - | 2 | alpha_other | 2 | - | 5 |
 | `beta_win` | 2 | 2 | - | - | - | 1 | - | - | 2 | - | 2 | - | 1 + kernel |
+| `epsilon` | 1 | - | - | - | - | - | - | - | - | - | - | - | - |
+| `unicode/_delta` | 1 | - | - | 1 | - | - | - | - | 1 | - | - | - | - |
 <!-- /inventory -->
 <!-- inventory: ladders -->
 | at | fn | names | a third architecture compiles | then |

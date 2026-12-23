@@ -26,7 +26,7 @@ stale
 | Family | Modules |
 |---|---|
 | core | `alpha` (peer, file), `unicode/gamma` |
-| rest | `beta`, `beta_win` (kernel) |
+| rest | `beta`, `beta_win` (kernel), `epsilon`, `unicode/_delta` |
 
 Prose between the blocks stays.
 
@@ -137,7 +137,12 @@ fn beta_signal(signum): i64 { return signum; }
 == lib/beta_win.cyr
 fn beta_open(path): i64 { return 0 - 1; }
 fn beta_read(fd, buf, size): i64 { return size; }
+== lib/epsilon.cyr
+var EPSILON_ON = 1;
+== lib/unicode/_delta.cyr
+var _delta_table = 1;
 == lib/unicode/gamma.cyr
+include "lib/unicode/_delta.cyr"
 fn _gamma_table(i): i64 { return i; }
 == lib/foldy.cyr
 include "lib/alpha.cyr"
@@ -148,6 +153,13 @@ fn tool(): i64 { return beta_open("x"); }
 # beta_open("a comment is no caller")
 fn p(): i64 { var s = "alpha_one(1)"; return alpha_fill(s, 1); }
 == tests/tcyr/core/a.tcyr
+include "lib/unicode/gamma.cyr"
+#ifdef CYRIUS_TARGET_WIN
+include "lib/unicode/_delta.cyr"
+#else
+include "lib/unicode/_delta.cyr"
+#endif
+# include "lib/epsilon.cyr"
 fn t(): i64 { return alpha_one(1) + beta_open("y"); }
 == tests/tcyr/core/own.tcyr
 fn alpha_one(x): i64 { return x; }

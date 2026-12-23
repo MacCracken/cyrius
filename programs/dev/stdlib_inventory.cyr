@@ -27,8 +27,10 @@
 #   entered    of those, the ones the .tcyr corpus enters, over the ones counted for it
 #   lib folds cbt programs src     FILES there that call one of them: its name before a `(`, in a file that declares no
 #              fn of that name, or behind a `&`, in one that declares no variable of it either. Of a module with no
-#              public fn, any fn of its. A name two peers declare counts for both: one text calls whichever the
-#              target compiles. A fold is a file docs/ecosystem.md's table names
+#              public fn, any fn of its; where nothing calls those either (the module is data, constants or includes,
+#              or the compiler calls it for an operator), the files there that `include` it. A name two peers declare
+#              counts for both: one text calls whichever the target compiles. A fold is a file docs/ecosystem.md's
+#              table names
 #   tests      .tcyr files that call one
 #   fuzz       the harnesses in fuzz/ whose opening comment names the module's file; one that names none counts
 #              for the module its own name starts with (the longest that fits)
@@ -57,7 +59,7 @@ struct Mod {
     lines;
     fns;
     lens;       # its public fns with a length parameter
-    by: i64[6]; # the files that call it, by where they are (SI_LIB ..)
+    by: i64[12];    # the files that call it, by where they are (SI_LIB ..), then those that include it (from SI_INC on)
     cov;        # `n/m`, or 0
     fuzz;       # harness names, a vec
     bench;
@@ -72,6 +74,7 @@ var SI_CBT = 2;
 var SI_PROGRAMS = 3;
 var SI_SRC = 4;
 var SI_TESTS = 5;
+var SI_INC = 6;
 
 # An `#ifdef CYRIUS_ARCH_*` ladder.
 struct Ladder {
@@ -320,6 +323,7 @@ fn _si_name(nm, i): i64 {
 
 fn _si_fns(i, code): i64 {
     var m: *Mod = _si_mod(i);
+    _si_name(m.path, i);                    # for _si_includes: no fn's name has a `/`
     var b = hc_d(code);
     var n = hc_n(code);
     var w: *SrcWalk = _src_walk(b, n);
@@ -674,9 +678,35 @@ fn _si_declared(code): *Own {
     return own;
 }
 
-fn _si_file(code, place, self): i64 {
-    _si_nfile = _si_nfile + 1;
+# Mark the modules an `include "lib/x.cyr"` line of the file `raw` names, in any arm.
+fn _si_includes(raw, id, add, self): i64 {
+    var p = hc_findc(raw, "include \"", 0);
+    while (p >= 0) {
+        var e = hc_findb(raw, 34, p + 9);
+        if (e < 0) { return 0; }
+        if (_src_include_line(hc_d(raw), p, hc_n(raw)) == 1) {
+            var v = map_get(_si_names, hc_sub(raw, p + 9, e));
+            if (v != 0) { _si_count(v, id, add, self); }
+        }
+        p = hc_findc(raw, "include \"", e);
+    }
+    return 0;
+}
+
+fn _si_file(raw, code, place, self): i64 {
+    _si_nfile = _si_nfile + 2;
+    _si_includes(raw, _si_nfile - 1, place + SI_INC, self);
     return _si_uses(hc_d(code), 0, hc_n(code), _si_declared(code), _si_nfile, place, self);
+}
+
+# The files at the place `k` that use the module: that call it or, where nothing anywhere calls it, include it.
+fn _si_by(m: *Mod, k): i64 {
+    var i = 0;
+    while (i < SI_INC) {
+        if (m.fns > 0 || m.by[i] > 0) { return m.by[k]; }
+        i = i + 1;
+    }
+    return m.by[SI_INC + k];
 }
 
 # Every file under the directory `dirc` that ends in `ext`.
@@ -693,7 +723,7 @@ fn _si_tree(dirc, ext, place): i64 {
         if (hc_suf(f, ext) == 0) { continue; }
         var s = hc_read(hc_cstr(f));
         if (s == 0) { _si_die(hc_ccat("cannot read ", f), 2); }
-        _si_file(_si_code(s), place, 0 - 1);
+        _si_file(s, _si_code(s), place, 0 - 1);
     }
     return 0;
 }
@@ -877,7 +907,7 @@ fn _si_family_block(fam): i64 {
         _si_celln(sb, m.fns);
         if (m.cov != 0) { _si_cell(sb, m.cov); } else { _si_cell(sb, hc_s("-")); }
         var k = 0;
-        while (k < 6) { _si_celln(sb, m.by[k]); k = k + 1; }
+        while (k < 6) { _si_celln(sb, _si_by(m, k)); k = k + 1; }
         if (vec_len(m.fuzz) == 0) { _si_cell(sb, hc_s("-")); } else { _si_cell(sb, hc_join(m.fuzz, ", ")); }
         _si_celln(sb, m.bench);
         _si_ratio(sb, m.gaps, m.lads);
@@ -1014,12 +1044,14 @@ fn _si_doc(doc, print): i64 {
 
 fn _si_read_modules(): i64 {
     var i = 0;
+    var raws = vec_new();
     var codes = vec_new();
     while (i < vec_len(_si_mods)) {
         var m: *Mod = _si_mod(i);
         var raw = _si_read(m.path);
         if (raw == 0) { _si_die(hc_ccat("cannot read ", m.path), 2); }
         var code = _si_code(raw);
+        vec_push(raws, raw);
         vec_push(codes, code);
         m.lines = hc_countc(raw, "\n");
         if (m.fold == 0) {
@@ -1033,8 +1065,9 @@ fn _si_read_modules(): i64 {
     i = 0;
     while (i < vec_len(_si_mods)) {
         var m2: *Mod = _si_mod(i);
-        if (m2.fold == 1) { _si_file(vec_get(codes, i), SI_FOLDS, i); }
-        else { _si_file(vec_get(codes, i), SI_LIB, i); }
+        var place = SI_LIB;
+        if (m2.fold == 1) { place = SI_FOLDS; }
+        _si_file(vec_get(raws, i), vec_get(codes, i), place, i);
         i = i + 1;
     }
     return 0;

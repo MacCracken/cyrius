@@ -36,10 +36,14 @@ text around them is judgment, dated 2026-12-22, on commit `f5eb74a3b`.
 | `*` after the name | a compiler's own image holds the module: a change moves the compiler's bytes (fixpoint and seed) |
 | fns | public fns, every target's arm |
 | entered | of those, the ones the `.tcyr` corpus enters when it runs, over the ones counted; `-` is not measured |
-| lib, folds, cbt, programs, src | files there that call one of them. Peers that declare the same name share the count |
+| lib, folds, cbt, programs, src | files there that call one of them. Peers that declare the same name share the count. A module with no public fn: files that call a private one of its, or, where none does, that `include` it |
 | tests, fuzz, bench | `.tcyr` files that call one, the fuzz harnesses, the bench rows whose timed fn calls one |
 | ladders | `#ifdef CYRIUS_ARCH_*` ladders where a third architecture on Linux compiles nothing, over those it reaches |
 | lengths | public fns that take a length, then who else chooses one: `peer` (a network peer), `file` (a file's bytes), `env` (the environment or argv), `child` (a child process's output), `kernel` (a count the kernel hands back) |
+
+Seven modules are counted by their includes, since nothing calls a fn of theirs by name: `tls_native` (its includes and
+error codes), `alloc_scope` (variables), four of the `unicode/_*_data` tables, and `overflow`, whose fns the compiler
+calls for the saturating and checked operators. `security` is the one module nothing includes.
 
 To write them again at the start and the end of a phase:
 
@@ -114,7 +118,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `net` | 2293 | 51 | 47/51 | 4 | 2 | - | - | - | 56 | dns_answer | - | - | 9 + peer, file |
 | `tls` | 2195 | 42 | 42/42 | - | 1 | - | - | - | 26 | - | - | 6/6 | 9 + peer, file |
 | `tls_hostid` | 204 | - | - | 5 | - | - | - | - | 4 | - | - | - | peer |
-| `tls_native` | 327 | - | - | - | - | - | - | - | - | - | - | - | - |
+| `tls_native` | 327 | - | - | 1 | - | - | - | - | 34 | - | - | - | - |
 | `tls_native_conn` | 2047 | 20 | 20/20 | 1 | - | - | - | - | 37 | - | - | - | 5 + peer |
 | `tls_native_ctx` | 457 | 6 | 6/6 | 3 | - | - | - | - | 38 | - | - | - | 3 |
 | `tls_native_hs12` | 4182 | 39 | 39/39 | 3 | - | - | - | - | 39 | - | - | - | 26 + peer, file |
@@ -223,6 +227,10 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 7. `lib/flags.cyr` `_flags_parse_int` (308): no overflow test. Reproduced: `--num=18446744073709551617` is accepted as 1.
 8. No test enters the wrappers for `setuid`, `setgid`, `setgroups`, `setresuid`, `umount2` and the three Landlock calls. A
    wrong number there is a privilege that was never dropped.
+9. `lib/security.cyr` (the constants of the Landlock calls): no file of `lib/`, `cbt/`, `programs/`, `src/` or `tests/`
+   includes it. One check of `check.sh` compiles a program that does and compares six of its values
+   (`_syscall_surface_v5735_gate`); no ruleset is ever built. The rights stop at Linux 5.13's: `TRUNCATE`, for one, is
+   absent, so a ruleset made from them leaves truncation open (read).
 
 ## threads
 
@@ -268,7 +276,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `alloc_agnos` | 149 | 4 | - | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
 | `alloc_cx` | 168 | 4 | - | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
 | `alloc_macos` * | 229 | 4 | 4/4 | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
-| `alloc_scope` * | 28 | - | - | - | - | - | - | - | - | - | - | - | - |
+| `alloc_scope` * | 28 | - | - | 5 | - | - | - | - | - | - | - | - | - |
 | `alloc_windows` * | 245 | 4 | 4/4 | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
 | `bounds` | 78 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | 5 |
 | `boxed` | 100 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | - |
@@ -300,12 +308,12 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `regex` | 1278 | 14 | 13/14 | - | - | - | - | - | 13 | - | 6 | - | 5 + peer |
 | `str` | 1065 | 76 | 64/76 | 14 | 6 | 42 | 28 | - | 161 | str_coerce | 24 | - | 14 + peer |
 | `string` | 779 | 17 | 17/17 | 46 | 11 | 47 | 46 | - | 358 | string, string_memmove | 35 | 3/5 | 7 |
-| `unicode/_cased_data` | 18 | - | - | - | - | - | - | - | - | - | - | - | - |
-| `unicode/_casefold_data` | 31 | - | - | - | - | - | - | - | - | - | - | - | - |
-| `unicode/_categories_data` | 16 | - | - | - | - | - | - | - | - | - | - | - | - |
+| `unicode/_cased_data` | 18 | - | - | 2 | 1 | - | - | - | - | - | - | - | - |
+| `unicode/_casefold_data` | 31 | - | - | 1 | 1 | - | - | - | - | - | - | - | - |
+| `unicode/_categories_data` | 16 | - | - | 1 | 1 | - | - | - | - | - | - | - | - |
 | `unicode/_decode` | 239 | - | - | 6 | 1 | - | - | - | 4 | - | - | - | peer |
 | `unicode/_normalize_data` | 111 | - | - | 1 | - | - | - | - | 1 | - | - | - | - |
-| `unicode/_properties_data` | 23 | - | - | - | - | - | - | - | - | - | - | - | - |
+| `unicode/_properties_data` | 23 | - | - | 1 | 1 | - | - | - | - | - | - | - | - |
 | `unicode/casefold` | 233 | 6 | 6/6 | - | 1 | - | 1 | - | 6 | - | 3 | - | 1 + peer |
 | `unicode/categories` | 71 | 1 | 1/1 | - | 1 | - | 4 | - | 2 | - | 1 | - | - |
 | `unicode/normalize` | 650 | 6 | 6/6 | - | 1 | - | - | - | 6 | - | 4 | - | 2 + peer |
@@ -371,7 +379,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `cpuid` | 120 | - | - | 2 | - | - | - | - | 3 | - | - | 2/2 | - |
 | `math` | 2242 | 61 | 61/61 | - | 1 | - | - | - | 11 | f64_fmod | 5 | 0/1 | 3 + peer |
-| `overflow` | 118 | - | - | - | - | - | - | - | - | - | - | - | - |
+| `overflow` | 118 | - | - | - | - | - | - | - | 7 | - | - | - | - |
 | `simd` | 1032 | 209 | 186/209 | - | - | - | - | - | 42 | - | - | 5/5 | - |
 <!-- /inventory -->
 

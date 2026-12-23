@@ -121,6 +121,8 @@
 # mutant: fn_never_ends programs/dev/stdlib_inventory.cyr _si_fn_at " && line <= vec_get(decls, i + 1)" => "" -> "stdlib_inventory/print differs"
 # mutant: arm_of_another_fn programs/dev/stdlib_inventory.cyr _si_fn_lines "else { off = 1; }" => "" -> "stdlib_inventory/print differs"
 # mutant: first_arm_ends_it programs/dev/stdlib_inventory.cyr _si_fn_lines "shut = 1; if (vec_len(at) == 0) { return r; }" => "return r;" -> "stdlib_inventory/print differs"
+# mutant: includes_dropped programs/dev/stdlib_inventory.cyr _si_by "return m.by[SI_INC + k];" => "return 0;" -> "stdlib_inventory/print differs"
+# mutant: includes_for_calls programs/dev/stdlib_inventory.cyr _si_by "m.fns > 0 || m.by[i] > 0" => "m.fns > 0" -> "stdlib_inventory/print differs"
 # mutant: len_suffix_dropped programs/dev/stdlib_inventory.cyr _si_is_len "if (hc_suf_s(s, vec_get(w, i)) == 1) { return 1; }" => "if (hc_eq(s, vec_get(w, i)) == 1) { return 1; }" -> "stdlib_inventory/print differs"
 # mutant: len_n_prefix_dropped programs/dev/stdlib_inventory.cyr _si_is_len "if (hc_pre(s, \"n_\") == 1) { return 1; }" => "" -> "stdlib_inventory/print differs"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
