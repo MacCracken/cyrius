@@ -81,12 +81,12 @@ assert_agnos_elf "$W/_agnos_gate.out"
 echo "PASS: CYRIUS_TARGET_AGNOS probe (args + getenv envp) -> valid agnos ELF"
 
 # 1b. Net / entropy / wall-clock / TLS peer (v6.2.3). Guards the agnos syscall
-#     peer (#45-#55), the socket fd<->conn_id adapter in net.cyr, the threading
-#     serial-fallback (tls_native pulls sigil -> thread.cyr; agnos has no clone),
-#     and the chrono/tls_native wall-clock wiring. tls_native_connect exercises
-#     the full TLS-over-agnos-TCP path (entropy #45, send/recv via the tagged
-#     #48/#49 route, cert window via time_unix #46). Compile-only here — real
-#     socket behavior is validated on agnos hardware, not in this gate.
+#     peer (#45-#55), the socket fd<->conn_id adapter in net.cyr, the thread
+#     peer (tls_native pulls sigil -> thread.cyr: threads from agnos 1.58.0, the
+#     serial body before it), and the chrono/tls_native wall-clock wiring.
+#     tls_native_connect exercises the full TLS-over-agnos-TCP path (entropy #45,
+#     send/recv via the tagged #48/#49 route, cert window via time_unix #46).
+#     Compile-only here — real socket behavior is validated on agnos hardware.
 cat > "$W/_agnos_net_gate.cyr" <<'CYR'
 include "lib/net.cyr"
 include "lib/http.cyr"
@@ -252,7 +252,7 @@ include "lib/atomic.cyr"
 include "lib/alloc.cyr"
 include "lib/sync.cyr"
 fn main(): i64 {
-    var m = mutex_new();              # sync.cyr agnos no-op mutex (was undefined pre-6.2.35)
+    var m = mutex_new();              # sync.cyr's agnos mutex (was undefined pre-6.2.35)
     mutex_lock(m);
     mutex_unlock(m);
     var a = sys_access("/dev/tpmrm0", 0);  # agnos sys_access stub (declines -38)
@@ -267,7 +267,7 @@ if grep -q "undefined function 'mutex_\|undefined function 'sys_access" "$W/_agn
     exit 1
 fi
 assert_agnos_elf "$W/_agnos_sync_gate.out"
-echo "PASS: CYRIUS_TARGET_AGNOS sync.cyr no-op mutex + sys_access stub -> defined (no ud2 stub) + valid agnos ELF"
+echo "PASS: CYRIUS_TARGET_AGNOS sync.cyr's agnos mutex + sys_access stub -> defined (no ud2 stub) + valid agnos ELF"
 
 # 1g. io.cyr file-lock helpers (v6.2.36). Same silent-undefined class as 1f:
 #     file_lock/file_unlock/file_trylock/file_lock_shared/file_append_locked were
