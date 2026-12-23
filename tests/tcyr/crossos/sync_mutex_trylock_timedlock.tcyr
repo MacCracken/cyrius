@@ -9,7 +9,7 @@
 #                                   absolute on lib/chrono's monotonic clock_now_ns, and one already
 #                                   past is a trylock
 # Linux parks on the futex, macOS on __ulock and Windows on WaitOnAddress (the SRWLOCK is gone);
-# agnos and cx have one thread, so the cell records the hold and both answer from it at once.
+# cx and agnos before 1.58.0 have one thread, so the cell records the hold and both answer from it at once.
 #
 # THE ROWS
 #   T1  trylock on a free lock answers 1 and the cell reads held (1); on a held lock 0, the cell
@@ -28,7 +28,7 @@
 #       (68 – 251 give-ups a run, measured on x86_64), beside untimed waiters parked on the same
 #       cell. The one give-up shape no run can force (a waiter that took a wake, then found the
 #       cell barged) is pinned by tests/gates/concurrency/sync_mutex_three_state.sh.
-#   agnos and cx run T1, T2 and T5; T3, T4 and T6 need a second thread (THREADS_CONCURRENT) and are
+#   cx, and agnos before 1.58.0, run T1, T2 and T5; T3, T4 and T6 need a second thread (THREADS_CONCURRENT) and are
 #   skipped there by name.
 #
 # MEASURED BEFORE (the 6.7.20 lib): the file does not compile on any target — neither verb exists.
