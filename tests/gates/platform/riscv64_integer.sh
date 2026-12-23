@@ -16,9 +16,8 @@
 #            control.cyr (loops, switches, a comparison with a label behind it, every width) print what the same source
 #            prints on x86_64: as built, with --pie, and with CYRIUS_WX=0
 #   divzero  a division by zero gives 0 and its remainder the dividend, the least i64 by -1 itself and 0, as on aarch64
-#   corpus   the .tcyr files of tests/fixtures/riscv64_integer/corpus.txt pass. An emitter no one has written yet is a
-#            trap in a copy of the compiler made for this row, not the end of the compile: the corpus's own library has
-#            float code in it that these tests never reach
+#   corpus   the .tcyr files of tests/fixtures/riscv64_integer/corpus.txt pass. The library they include has float code,
+#            which riscv64 has no emitters for yet, in fns these tests never reach
 #
 # mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr EIDIV "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "divzero"
 # mutant: remainder_of_the_quotient src/backend/riscv64/emit.cyr ECQO "EW(S, 0x00050613);   # mv a2, a0" => "EW(S, 0x00050693);   # mv a3, a0" -> "run: arith"
@@ -151,29 +150,17 @@ else
 fi
 
 # ── corpus ──
-sed 's/^    while (i < 4) { EB(S, 0); i = i + 1; }.*$/    EB(S, 0x73); EB(S, 0); EB(S, 0x10); EB(S, 0);   # ebreak/; s/^    if (_rv_uw == 0) { _rv_uw = vec_new(); }$/    return at;/' src/backend/riscv64/emit.cyr > "$T/emit.cyr"
-rc=0
-if grep -q '_rv_unwritten(S, "' src/backend/riscv64/emit.cyr; then
-    n=$(diff src/backend/riscv64/emit.cyr "$T/emit.cyr" | grep -c '^>' || true)
-    [ "$n" = 2 ] || bad "corpus: the copy that goes on past an unwritten emitter is not made: $n of the 2 lines of _rv_unwritten were found"
-    mkdir "$T/t" && cp -R src "$T/t/src" && cp "$T/emit.cyr" "$T/t/src/backend/riscv64/emit.cyr" && ln -s "$ROOT/lib" "$T/t/lib" || { echo "FAIL: $G: cannot copy src/"; exit 1; }
-    ( cd "$T/t" && "$CC" < src/main_riscv64.cyr ) > "$T/rvc" 2> "$T/rv.err" || rc=$?
-else
-    cp "$T/rv" "$T/rvc"
-fi
-[ "$rc" = 0 ] || bad "corpus: the copy does not build: $(grep -m1 '^error' "$T/rv.err" || true)"
-chmod +x "$T/rvc"
 n=0; r0=$GATE_FAILS
 grep -v '^#' $F/corpus.txt > "$T/list" || true
 while IFS= read -r f; do
     n=$((n + 1))
-    rc=0; "$T/rvc" < "tests/tcyr/$f" > "$T/c" 2> "$T/c.err" || rc=$?
+    rc=0; "$T/rv" < "tests/tcyr/$f" > "$T/c" 2> "$T/c.err" || rc=$?
     if [ "$rc" != 0 ] || [ ! -s "$T/c" ]; then bad "corpus: $f does not compile, rc $rc: $(grep -m1 '^error' "$T/c.err" || true)"; continue; fi
     chmod +x "$T/c"
     rc=0; timeout 60 qemu-riscv64 "$T/c" < /dev/null > "$T/c.out" 2>&1 || rc=$?
     case $rc in
         0) ;;
-        133) bad "corpus: $f reaches an emitter riscv64 does not have yet (exit 133)" ;;
+        132) bad "corpus: $f runs into an emitter that is not written, in a fn the dead-code pass called dead (exit 132)" ;;
         *) bad "corpus: $f exits $rc: $(grep -am1 FAIL "$T/c.out" || true)" ;;
     esac
 done < "$T/list"

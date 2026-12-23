@@ -1,6 +1,6 @@
 #!/bin/sh
 # dce_propagation_closure.sh — 6.7.18 (optimize). FIXUP's dead-code reachability reaches EVERY fn a live fn calls,
-# however deep the chain, on the x86 and the aarch64 backend.
+# however deep the chain, on the x86, the aarch64 and the riscv64 backend.
 #
 # THE DEFECT. The propagation was a fixpoint: each round scanned the body of every live fn for calls (E8 / E9 on
 # x86, BL / B on aarch64) and marked their targets, and rounds repeated until one marked nothing — capped at 512
@@ -10,7 +10,7 @@
 # fns (187 for this 700-deep chain), and CYRIUS_DCE=1 NOP-filled them: the program died of SIGILL (exit 132),
 # where it exits 188. Every
 # round also re-walked every live body — a self-compile walked ~28 M bytes in 10 rounds.
-# Now a worklist (`_dce_x86_prop`, `_dce_a64_prop`): each live body is scanned once, a fn its scan marks joins
+# Now a worklist (`_dce_x86_prop`; `_dce_word_prop`, aarch64's and riscv64's): each live body is scanned once, a fn its scan marks joins
 # the list, and there is no cap. Reachability has one closure, so every program the cap did not cut gets the
 # same live set — cycc's own output and the whole tests/tcyr corpus are byte-identical.
 #
@@ -19,6 +19,7 @@
 #       exactly 3 unreachable fns; with CYRIUS_DCE=1 the binary exits 700 & 255 = 188 (the default build too).
 #   C2  aarch64 (the cross compiler from src/main_aarch64.cyr): the same note; the CYRIUS_DCE=1 binary exits 188
 #       under qemu-aarch64 — a loud SKIP by name when it is not installed (the note is still checked).
+#   C3  riscv64 (6.8.1; src/main_riscv64.cyr): the same, under qemu-riscv64.
 #
 # MUTATION PROOF (6.7.18): the parent's compiler (the 512-round fixpoint) -> RED on C1 (note 190, the DCE binary
 # dies of SIGILL, exit 132) and C2 (note 190); the cap lowered to 64 rounds in a scratch copy of the parent -> RED
@@ -29,6 +30,7 @@ G=dce_propagation_closure
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
+. "$ROOT/tests/gates/drivers.inc"
 unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_DCE CYRIUS_COVERAGE
 FAIL=0
 
@@ -69,6 +71,22 @@ else
         if [ "$q" -ne 188 ]; then echo "FAIL: $G [C2]: aarch64 — the CYRIUS_DCE=1 binary exits $q under qemu-aarch64 (want 188)"; FAIL=1
         else echo "  ok [C2] aarch64: 3 unreachable fns noted, the CYRIUS_DCE=1 chain exits 188 under qemu-aarch64"; fi
     else echo "  ok [C2] aarch64: 3 unreachable fns noted — SKIP the run: qemu-aarch64 is not installed"; fi
+fi
+
+# ── C3: riscv64 ────────────────────────────────────────────────────────────────────────────────────────────
+mkdir "$D/cc"
+if ! drv_cc main_riscv64 "$D/cc"; then echo "FAIL: $G [C3]: $DRV_WHY"; FAIL=1
+else
+    rrc1=0; "$D/cc/main_riscv64" < "$D/chain.cyr" > "$D/r" 2> "$D/r.err" || rrc1=$?
+    rrc2=0; CYRIUS_DCE=1 "$D/cc/main_riscv64" < "$D/chain.cyr" > "$D/rd" 2> "$D/rd.err" || rrc2=$?
+    n3=$(note "$D/r.err")
+    if [ "$rrc1" -ne 0 ] || [ "$rrc2" -ne 0 ]; then echo "FAIL: $G [C3]: the riscv64 compile failed (rc $rrc1 / DCE $rrc2)"; sed -n 1,3p "$D/r.err"; FAIL=1
+    elif [ "$n3" != 3 ]; then echo "FAIL: $G [C3]: riscv64 — note $n3 unreachable fns (want 3)"; FAIL=1
+    elif drv_runs main_riscv64; then
+        chmod +x "$D/rd"; q=0; "$(drv main_riscv64 runs)" "$D/rd" || q=$?
+        if [ "$q" -ne 188 ]; then echo "FAIL: $G [C3]: riscv64 — the CYRIUS_DCE=1 binary exits $q (want 188)"; FAIL=1
+        else echo "  ok [C3] riscv64: 3 unreachable fns noted, the CYRIUS_DCE=1 chain exits 188"; fi
+    else echo "  ok [C3] riscv64: 3 unreachable fns noted — SKIP the run: $DRV_WHY"; fi
 fi
 
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

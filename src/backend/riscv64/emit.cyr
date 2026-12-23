@@ -50,45 +50,73 @@ var _INLINE_OK = 0;              # no automatic inlining (CYRIUS_INLINE is x86's
 # Every emitter shared code can call is defined here, and one that is not written stops the compile BY NAME: it calls
 # `_rv_unwritten`, never `return 0`, which would drop an instruction from a program that then runs. The parse goes on
 # and no error is counted, so the program's own errors are reported as every backend reports them; FIXUP then names what
-# is missing, each emitter once, at its first use: exit 1, no image (`_rv_unwritten_say`). A program with errors of its
-# own prints those alone. In the code buffer a zero word, which no RISC-V core executes, stands for the instructions:
-# shared code tells what an expression emitted by the code position. CHANGELOG [6.8.1]
-var _rv_uw = 0;                  # vec: an emitter's name, then the token of its first use
-# Returns the zero word's position, what an emitter with a place to patch returns.
+# is missing, each emitter once, at its first use that can be reached: exit 1, no image (`_rv_unwritten_say`). A program
+# with errors of its own prints those alone. In the code buffer a zero word, which no RISC-V core executes, stands for
+# the instructions: shared code tells what an expression emitted by the code position. A use in a fn nothing can reach
+# is no more an error than a call of an undefined fn there is (`_dce_undef_check`, runtime.cyr), and its trap stays in
+# the image: lib/ has float code beside its integer code, and a program may use only the second. CHANGELOG [6.8.1]
+var _rv_uw = 0;                  # vec: every use, as the emitter's name, the token and the code offset
+var _rv_uw_need = 0;             # 1: the program can reach one, so there is no image
+# Returns the zero word's position.
 fn _rv_unwritten(S, name): i64 {
     var at = GCP(S);
     var i = 0;
     while (i < 4) { EB(S, 0); i = i + 1; }   # no EW: a block's raw bytes may have left the 4-byte grid
     if (_rv_uw == 0) { _rv_uw = vec_new(); }
-    var n = vec_len(_rv_uw);
-    i = 0;
-    while (i < n) {
-        if (vec_get(_rv_uw, i) == name) { return at; }   # one literal, one address
-        i = i + 2;
+    # A use at or past this offset was taken back.
+    while (vec_len(_rv_uw) > 0 && vec_get(_rv_uw, vec_len(_rv_uw) - 1) >= at) {
+        vec_pop(_rv_uw);
+        vec_pop(_rv_uw);
+        vec_pop(_rv_uw);
     }
     vec_push(_rv_uw, name);
     vec_push(_rv_uw, GTI(S));
+    vec_push(_rv_uw, at);
     return at;
 }
-# 1 when the program needs an emitter that is not written, each named (not beside the program's own errors, and not
-# under --syntax-only, which asks about the source alone and gets no image). CHANGELOG [6.8.1]
-fn _rv_unwritten_say(S): i64 {
+# 1 when the program can reach an emitter that is not written (`live` is FIXUP's bitmap), each named, but not beside the
+# program's own errors, and not under --syntax-only, which asks about the source alone and gets no image. The use is
+# judged by the innermost fn that holds its offset; one outside every fn is reached. A use shared code took back (a
+# global's constant initializer goes into the file, not into code) is over: its zero word is gone. CHANGELOG [6.8.1]
+fn _rv_unwritten_say(S, live): i64 {
     if (_rv_uw == 0) { return 0; }
-    if (_had_error == 1 || _syntax_only == 1) { return 1; }
-    var n = vec_len(_rv_uw);
+    var said = vec_new();
     var i = 0;
-    while (i < n) {
-        var ti = vec_get(_rv_uw, i + 1);
-        _ew("error:", 6);
-        _err_head_at(S, ti);
-        _ew(": the riscv64 backend cannot compile this yet: ", 47);
-        PRSTR(vec_get(_rv_uw, i));
-        _ew(" is not written\n", 16);
-        _err_excerpt_at(S, ti);
-        i = i + 2;
+    while (i < vec_len(_rv_uw)) {
+        var name = vec_get(_rv_uw, i);
+        if (_rv_uw_live(S, vec_get(_rv_uw, i + 2), live) == 1 && _rv_uw_seen(said, name) == 0) {
+            vec_push(said, name);
+            _rv_uw_need = 1;
+            if (_had_error == 0 && _syntax_only == 0) { _rv_uw_name(S, name, vec_get(_rv_uw, i + 1)); }
+        }
+        i = i + 3;
     }
-    _had_error = 1;
-    return 1;
+    if (_rv_uw_need == 1 && _syntax_only == 0) { _had_error = 1; }
+    return _rv_uw_need;
+}
+fn _rv_uw_live(S, at, live): i64 {
+    if (at + 4 > GCP(S) || load32(_codebuf_base + at) != 0) { return 0; }
+    var host = _dce_inner_host(at);
+    if (host < 0) { return 1; }
+    if ((load8(live + (host >> 3)) & (1 << (host & 7))) != 0) { return 1; }
+    return 0;
+}
+fn _rv_uw_seen(said, name): i64 {
+    var i = 0;
+    while (i < vec_len(said)) {
+        if (vec_get(said, i) == name) { return 1; }   # one literal, one address
+        i = i + 1;
+    }
+    return 0;
+}
+fn _rv_uw_name(S, name, ti): i64 {
+    _ew("error:", 6);
+    _err_head_at(S, ti);
+    _ew(": the riscv64 backend cannot compile this yet: ", 47);
+    PRSTR(name);
+    _ew(" is not written\n", 16);
+    _err_excerpt_at(S, ti);
+    return 0;
 }
 # An emitter whose question this backend answers no (`_BACKEND_VEC_IN_PLACE` ..): shared code does not call it, and a
 # call is a fault of the compiler. CHANGELOG [6.8.1]

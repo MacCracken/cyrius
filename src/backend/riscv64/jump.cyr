@@ -142,7 +142,6 @@ fn EPATCH(S, off): i64 {
     _setcc_end = 0 - 1;
     var cp = GCP(S);
     _fx_lbl = cp;
-    if (_rv_uw != 0) { return 0; }   # an emitter was not written: `off` may be no jump, and there will be no image
     var rel = cp - off;
     var a = _codebuf_base + off;
     var w = load32(a);

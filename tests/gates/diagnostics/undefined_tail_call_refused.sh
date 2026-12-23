@@ -31,6 +31,7 @@
 # marked reported, the pre-pass gone from a fork that runs here and from one that does not), --allow-undef ignored, a
 # dead caller counted reachable, and cx's refusal gone.
 # mutant: a64_tail_unread src/backend/aarch64/fixup.cyr _backend_ft_fn "if (ft >= 2 && ft <= 4) { return 1; }" => "if (ft == 2 || ft == 3) { return 1; }" -> "a64 tail: rc 0"
+# mutant: rv64_tail_unread src/backend/riscv64/fixup.cyr _backend_ft_fn "if (ft >= 2 && ft <= 4) { return 1; }" => "if (ft == 2 || ft == 3) { return 1; }" -> "rv64 tail: refused without naming it"
 # mutant: dead_marks_reported src/backend/common/runtime.cyr _dce_undef_site "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }" => "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { S64(_fnt_offsets + idx * 8, 0 - 2); return 0; }" -> "x86 deadfirst: rc 0"
 # mutant: a64_no_prepass src/main_aarch64.cyr - "\n_warn_undefined_prepass(S);" => "" -> "a64 deadtail: no pre-pass"
 # mutant: macho_no_prepass src/main_aarch64_macho.cyr - "\n_warn_undefined_prepass(S);" => "" -> "src/main_aarch64_macho.cyr never calls"
@@ -132,7 +133,7 @@ for c in $HERE; do
 done
 
 # ── --allow-undef still downgrades (the refusal is not unconditional) ──────────────────────
-for c in x86 a64; do
+for c in x86 a64 rv64; do
   rc=0; "$T/$c" --allow-undef < "$T/tail.cyr" > "$T/o" 2>"$T/e" || rc=$?
   if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$c --allow-undef tail: rc $rc, expected a binary"; else pass=$((pass + 1)); fi
 done

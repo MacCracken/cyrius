@@ -64,13 +64,13 @@
 #       of > 500 records (through src/main.cyr's own `syscall(SYS_EXIT, _had_error);`)
 #   L1-L6 aarch64 (qemu), the main_aarch64_native fork (qemu), PE through main.cyr and through the
 #       main_win fork (wine), cx (cxvm; H1 there since 6.7.11, when cx gained the `main` auto-call),
-#       riscv64 (qemu, 6.8.1: NOT YET by name until its backend has the emitters the dump needs)
+#       riscv64 (qemu, 6.8.1)
 #
 # GROUP E — EVERY EXIT ROUTE (P5B-3). A program that leaves through an exit syscall never reaches
 # `_cov_tail`, so the syscall builtin hooks every exit whose NUMBER is a compile-time constant
 # (parse/cov.cyr `_sc_args_done`, the 1-for-1 swap for `_macho_warn_unrouted` in
 # `_PARSE_FACTOR_IMPL`; `_cov_is_exit` per target: x86 ELF / x86 Mach-O / cx {60, 231}, aarch64 {60,
-# 93, 94}, PE {60}, agnos {0}), after the arguments are pushed and before every target lowering.
+# 93, 94}, PE {60}, agnos {0}, riscv64 {60, 1093, 1094}), after the arguments are pushed and before every target lowering.
 # Each row holds the exit to the plain build's and to its stated value, and the program's own
 # records and the BLOCK count exactly:
 #   E1a `sys_exit(code())` three frames deep -> 5; code / deep2 / deep1 counted
@@ -78,7 +78,7 @@
 #   E2  top-level `syscall(60, main())` -> `main` counted
 #   E3a `syscall(SYS_EXIT, 3)` in a fn (aarch64's 93); E3b `sys_exit_group(4)` (x86 231, aarch64 94,
 #       PE's wrapper issues 60)
-#   E4  `syscall(231, 23); syscall(60, 9)`: x86 / cx exit 23, aarch64 (munlockall) and PE (-38) exit 9
+#   E4  `syscall(231, 23); syscall(60, 9)`: x86 / cx exit 23, aarch64 (munlockall), PE and riscv64 (-38) exit 9
 #       — ONE block each
 #   E5a PE: raw 231 is -38 and the program goes on to exit 78 — ONE block; E5b PE: E4's shape
 #   E6  a CYRIUS_BOUNDS=1 violation -> 134 (the checker's own `syscall(60, 134)`), the violating fn
@@ -645,9 +645,11 @@ if [ -x "$T/cc_cx" ]; then
 else bad "L5 cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 # riscv64 (6.8.1): the mode's switch is fork_flag_parity.sh's rows; these are the counters and the dump.
 mkdir "$T/cc"
+HAVE_RV=0
 if ! drv_cc main_riscv64 "$T/cc"; then bad "L6 riscv64: $DRV_WHY"
-elif ! drv_runs main_riscv64; then echo "  SKIP (named): L6 riscv64: $DRV_WHY"
+elif ! drv_runs main_riscv64; then echo "  SKIP (named): L6 and the E and F legs on riscv64: $DRV_WHY"
 else
+    HAVE_RV=1
     hx "L6 riscv64 (qemu): H1" "$T/h1.cyr" "$T" rv "$T/h1.want" "$T/cc/main_riscv64"
     hx "L6 riscv64 (qemu): H2" "$T/h2.cyr" "$T" rv "$T/h2.want" "$T/cc/main_riscv64"
     hx "L6 riscv64 (qemu): H3" "$T/h3.cyr" "$T" rv "$T/h3.want" "$T/cc/main_riscv64"
@@ -784,6 +786,9 @@ eproc() {
     nb=$(tr -d '\r' < "$D" 2>/dev/null | grep -vcE '^[0-9]+ [^ ]+:[0-9]+ [^ ]+$|^- [^ ]+:[0-9]+ [^ ]+$|^# cyrius-coverage 1$' || true)
     if [ -f "$D" ] && [ "${nb:-0}" = 0 ]; then ok "E8' $leg: every line of the two blocks is a header or a whole record"
     else bad "E8' $leg: ${nb:-?} malformed line(s) in the fork's dump: $(tr '\n' '|' < "$D" 2>/dev/null | cut -c1-300)"; fi
+    if [ "$runr" = rv ] && ! grep -q CYRIUS_ARCH_RISCV64 lib/thread.cyr; then
+        DRV_WHY="lib/thread.cyr starts no thread on riscv64 yet"; drv_notyet_row "E9 $leg"; return
+    fi
     ex_ "E9 $leg: 4 lib/thread workers (their raw-asm exits do not dump; the process exit does, once)" "$T/e9.cyr" "$runr" "$T/e9.want" 11 "$comp"
 }
 
@@ -862,6 +867,12 @@ if [ "$HAVE_QEMU" = 1 ]; then
         ex_ "E4 the native aarch64 fork (qemu): exit 9, ONE block" "$T/e4.cyr" qemu "$T/e4.want" 9 "qemu-aarch64 $T/cc_a64n"
         emain "the native aarch64 fork (qemu)" qemu "qemu-aarch64 $T/cc_a64n"
     else bad "E src/main_aarch64_native.cyr did not build"; fi
+fi
+if [ "$HAVE_RV" = 1 ]; then
+    eleg "riscv64 (qemu)" rv "$T/cc/main_riscv64"
+    ex_ "E4 riscv64 (qemu): raw 231 has no riscv64 call (-38), syscall(60, 9) exits 9 with ONE block" "$T/e4.cyr" rv "$T/e4.want" 9 "$T/cc/main_riscv64"
+    emain "riscv64 (qemu)" rv "$T/cc/main_riscv64"
+    eproc "riscv64 (qemu)" rv "$T/cc/main_riscv64"
 fi
 if [ "$HAVE_WINE" = 1 ]; then
     eleg "PE through main.cyr (wine)" pe "$CC" CYRIUS_TARGET_WIN=1
@@ -1024,6 +1035,7 @@ if [ "$HAVE_QEMU" = 1 ]; then
     if [ -x "$T/cc_a64n" ]; then fleg "the native aarch64 fork (qemu)" qemu "qemu-aarch64 $T/cc_a64n"
     else bad "F src/main_aarch64_native.cyr did not build"; fi
 fi
+if [ "$HAVE_RV" = 1 ]; then fleg "riscv64 (qemu)" rv "$T/cc/main_riscv64"; fi
 if [ "$HAVE_WINE" = 1 ]; then
     fleg "PE through main.cyr (wine)" pe "$CC" CYRIUS_TARGET_WIN=1
     ax "F5 PE through main.cyr (wine; CYRIUS_ASYNC=1)" "$T/f5.cyr" pe "$T/f5.want" "$CC" CYRIUS_TARGET_WIN=1 CYRIUS_ASYNC=1

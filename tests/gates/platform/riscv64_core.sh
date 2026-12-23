@@ -45,7 +45,7 @@
 # mutant: le_is_lt src/backend/riscv64/jump.cyr _rv_set2 "if (op == 21 || op == 22) { return 0x00154513; }" => "" -> "words: ESETCC <="
 # mutant: defer_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x00013023);   # sd zero, 0(sp)\n" => "" -> "words: EDEFER_RESTORE"
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
-# mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "_rv_names_undefined(S) == 1" => "_rv_names_undefined(S) == 2" -> "refused: a call of an undefined fn"
+# mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "    _dce_undef_check(S, &live, fcnt_pre, fnc);\n" => "" -> "refused: a call of an undefined fn"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no qemu-riscv64, no file(1)), named.
@@ -153,7 +153,7 @@ said() {   # said <row> <compiler> <source> <text>: refused once by that text, e
     else bad "refused: $1: exit $rc, $(wc -c < "$T/s.out" | tr -d ' ') bytes, $n errors, want exit 1, no image and '$4': $(grep -m1 '^error' "$T/s.err" || true)"; fi
 }
 printf 'fn f(): i64 { return nosuch(1); }\nsyscall(60, f());\n' > "$T/u.cyr"
-said "a call of an undefined fn" "$T/rv" "$T/u.cyr" "the dead-code pass, for a call of an undefined fn"
+said "a call of an undefined fn" "$T/rv" "$T/u.cyr" "refusing to emit binary with 1 reachable undefined function(s)"
 # 2 GiB of image is past every capacity, so the limit is moved in a copy: 512 KiB, and data 2 MiB from the code.
 mkdir "$T/t" && cp -R src "$T/t/src" && ln -s "$ROOT/lib" "$T/t/lib" || { echo "FAIL: $G: cannot copy src/"; exit 1; }
 sed 's/^    if (hi >= 0 - 524288 \&\& hi <= 524287) { return 0; }$/    if (hi >= 0 - 128 \&\& hi <= 127) { return 0; }/' src/backend/riscv64/jump.cyr > "$T/t/src/backend/riscv64/jump.cyr"

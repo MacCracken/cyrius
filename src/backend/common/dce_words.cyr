@@ -1,0 +1,138 @@
+# ================================================================
+# THE DEAD-CODE PASS OF A BACKEND WHOSE EVERY INSTRUCTION IS ONE 4-BYTE WORD
+# ================================================================
+# aarch64's and riscv64's FIXUP include it. What can be reached is found by reading the code: a call outside every fn is
+# a root, and a live fn makes live what it calls (and what it takes the address of: runtime.cyr's `_dce_t3_*`). The two
+# architectures differ in one question, `_backend_jump_at` (target.cyr), and in two words, their return and their nop;
+# aarch64's fixup.cyr had the pass to itself through 6.8.0. x86 walks bytes through its length decoder (x86/fixup.cyr).
+# `live` is FIXUP's bitmap, a bit a fn; `acp` bounds a target. CHANGELOG [6.8.1]
+
+# Marks the fn that starts at code offset `tgt` live; its index when it was not live before, else -1.
+fn _dce_word_mark(S, live, tgt, acp): i64 {
+    if (tgt < 0 || tgt >= acp) { return 0 - 1; }
+    var fi = _dce_hash_lookup(S, tgt);
+    if (fi < 0) { return 0 - 1; }
+    if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) != 0) { return 0 - 1; }
+    _dce_live_set(live, fi);
+    return fi;
+}
+
+# THE SEED: every direct jump or call to a fn's start, from code outside every fn, marks it. As on x86, a jump that only
+# happens to land on a fn's start counts: too much is kept, never too little. 6.7.20 — only the gaps between the merged
+# fn ranges are read, up to the code's end `cp` (x86/fixup.cyr _fx_dce_seed): it read every word of [0, acp), and under
+# W^X aarch64's acp is the 2 MB-aligned data base; without the merged ranges every word of [0, cp) is read and asked.
+# CHANGELOG [6.7.20]
+fn _dce_word_seed(S, live, fnc, cp, acp): i64 {
+    _dce_seed_read = 0;
+    if (_dce_cv_base == 0) { return _dce_word_scan(S, live, fnc, 0, cp, acp, 1); }
+    var lo = 0;
+    var k = 0;
+    while (k <= _dce_cv_n) {
+        var hi = _dce_gap_end(k, cp);
+        if (lo < hi) { _dce_word_scan(S, live, fnc, lo, hi, acp, 0); }
+        lo = _dce_gap_next(k, lo);
+        k = k + 1;
+    }
+    return 0;
+}
+# The seed over the words that start in [lo, hi) on the 4-byte grid; `acp` bounds the read too. `ask` = 1: whether a fn
+# holds each site is asked (no merged ranges); 0: none does. A site in a redefined fn's losing body is no root
+# (6.7.14, runtime.cyr _dce_in_loser).
+fn _dce_word_scan(S, live, fnc, lo, hi, acp, ask): i64 {
+    var at = (lo + 3) & (0 - 4);
+    if (hi > at) { _dce_seed_read = _dce_seed_read + (hi - at); }
+    while (at < hi && at + 4 <= acp) {
+        var tgt = _backend_jump_at(at, acp);
+        if (tgt >= 0) {
+            var root = 1;
+            if (ask == 1) { root = 1 - _dce_in_any_fn(S, at, fnc); }
+            if (root == 1) { root = 1 - _dce_in_loser(at); }
+            if (root == 1) { _dce_word_mark(S, live, tgt, acp); }
+        }
+        at = at + 4;
+    }
+    return 0;
+}
+
+# THE PROPAGATION, the x86 backend's `_dce_x86_prop` for words: every live fn's body is scanned once, and a fn its scan
+# marks live joins the worklist, as does a fn it takes the address of (`_dce_t3_push`, 6.7.21). It was a fixpoint over
+# every live body per round (capped at 512 rounds); the live set is the same. Returns how many bodies it read.
+# CHANGELOG [6.7.18]
+fn _dce_word_prop(S, live, fnc, acp): i64 {
+    var wl = alloc(fnc * 8 + 8);
+    var wn = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) != 0) { store64(wl + wn * 8, fi); wn = wn + 1; }
+        fi = fi + 1;
+    }
+    var wk = 0;
+    while (wk < wn) {
+        fi = load64(wl + wk * 8);
+        wk = wk + 1;
+        wn = _dce_t3_push(live, fi, wl, wn, fnc);   # 6.7.21: the fns it takes the address of (runtime.cyr)
+        var at = L64(_fnt_offsets + fi * 8);
+        var end = GFNE(S, fi);
+        while (at >= 0 && at + 4 <= end) {
+            var tgt = _backend_jump_at(at, end);
+            if (tgt >= 0) {
+                var hit = _dce_word_mark(S, live, tgt, acp);
+                if (hit >= 0) { store64(wl + wn * 8, hit); wn = wn + 1; }
+            }
+            at = at + 4;
+        }
+    }
+    return wk;
+}
+
+# Seed and propagation, with CYRIUS_DEBUG_PHASES=1's progress lines (`dbg`), which say where a build that hangs is.
+fn _dce_word_walk(S, live, fnc, cp, acp, dbg): i64 {
+    if (dbg == 1) {
+        PRSTR(_backend_msg("[dce] ", " seed begin fnc="));
+        PRNUM(fnc);
+        PRSTR(" acp=");
+        PRNUM(acp);
+        PRSTR("\n");
+    }
+    _dce_word_seed(S, live, fnc, cp, acp);
+    if (dbg == 1) {
+        PRSTR(_backend_msg("[dce] ", " seed done read="));
+        PRNUM(_dce_seed_read);
+        PRSTR("\n");
+    }
+    var scanned = _dce_word_prop(S, live, fnc, acp);
+    if (dbg == 1) {
+        PRSTR(_backend_msg("[dce] ", " prop done scanned="));
+        PRNUM(scanned);
+        PRSTR("\n");
+    }
+    return scanned;
+}
+
+# THE SWEEP: the dead bodies it covers, in the bitmap `sw`, and with `fill` (CYRIUS_DCE=1) each word of them a `nop`.
+# A body is covered when nothing runs into it: the word before it, or its own last, is a `ret`. With words of one size
+# there is no decoder to ask first, as x86 has. Returns the bytes covered.
+fn _dce_word_sweep(S, live, fnc, sw, fill, ret, nop): i64 {
+    var bytes = 0;
+    _dce_live_starts(S, live, fnc);   # 6.7.14: for `_dce_holds_live` (runtime.cyr)
+    var fi = 0;
+    while (fi < fnc) {
+        if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
+            var lo = L64(_fnt_offsets + fi * 8);
+            var hi = GFNE(S, fi);
+            if (_dce_word_safe(lo, hi, ret) == 1) {
+                bytes = bytes + (hi - lo);
+                _bm_set(sw, fi);
+                while (fill == 1 && lo + 4 <= hi) { store32(_codebuf_base + lo, nop); lo = lo + 4; }
+            }
+        }
+        fi = fi + 1;
+    }
+    return bytes;
+}
+# 1 when the dead body [lo, hi) can go. 6.7.14: a live fn inside it (an inline generic instance) keeps it whole.
+fn _dce_word_safe(lo, hi, ret): i64 {
+    if (lo < 4 || hi <= lo) { return 0; }
+    if (load32(_codebuf_base + lo - 4) != ret && load32(_codebuf_base + hi - 4) != ret) { return 0; }
+    return 1 - _dce_holds_live(lo, hi);
+}

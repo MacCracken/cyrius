@@ -48,7 +48,7 @@
 #       `bash -eo pipefail` child (DCE_SEED_GATE_P0=<dir>) that runs the helpers alone against
 #       stub compilers whose first run is the fastest (fixup=1 then 9; no wait, then 0.2 s) and
 #       asks sym for a symbol an empty table lacks; the child must print its line and exit 0.
-#   E   exactness, x86 and aarch64: a call after a generic instance emitted INSIDE a dead fn
+#   E   exactness, x86, aarch64 and riscv64: a call after a generic instance emitted INSIDE a dead fn
 #       (`_instantiate_generic_fn` nests the instance's range in its host's; CYRIUS_SYMS shows
 #       gid$i8 starting inside outer(), or the row proves nothing) lies inside the host, so its
 #       callee is no root — `only_y` and the instance itself are listed dead — and the call from
@@ -232,7 +232,15 @@ else
   erow aarch64 "$D/cc_a64"
   echo "  SKIP: E aarch64 run — qemu-aarch64 not installed (the dead-list rows ran)"
 fi
-[ "$NFAIL" -eq 0 ] && echo "  ok: E only_y and gid\$i8 dead after the instance nested in outer(), main live (x86, aarch64)"
+# riscv64 (6.8.1): the seed is aarch64's own (backend/common/dce_words.cyr), so L2 times both.
+if ! "$D/stage1" < "$ROOT/src/main_riscv64.cyr" > "$D/cc_rv64" 2> /dev/null; then fail "E riscv64: cannot build src/main_riscv64.cyr"
+elif chmod +x "$D/cc_rv64" && command -v qemu-riscv64 > /dev/null 2>&1; then
+  erow riscv64 "$D/cc_rv64" timeout 20 qemu-riscv64
+else
+  erow riscv64 "$D/cc_rv64"
+  echo "  SKIP: E riscv64 run — qemu-riscv64 not installed (the dead-list rows ran)"
+fi
+[ "$NFAIL" -eq 0 ] && echo "  ok: E only_y and gid\$i8 dead after the instance nested in outer(), main live (x86, aarch64, riscv64)"
 
 if [ "$NFAIL" -gt 0 ]; then
   echo "FAIL: dce_seed_pass_linear: $NFAIL rows"

@@ -8949,9 +8949,9 @@ An `&f` reaches `f` from the fn whose body holds it, as a call does — a closur
 vtable fill and an `async fn`'s Future (its `f$impl`) the same — and one outside every fn (top-level
 code) is a root. The fn is the innermost one: a generic instance emitted inside a dead fn can still be
 live. So a closure formed only in a dead fn is counted unreachable too (its `__clNNNNN` name in the
-`CYRIUS_DCE_VERBOSE=1` list). This holds on x86 and aarch64, ELF, PE and Mach-O (6.7.21; until then
-every `&f` was a root wherever it sat, so an `&f` in a fn nothing calls kept `f` and everything `f`
-calls). A call to a fn nothing defines is judged by the same innermost fn: one in a live instance
+`CYRIUS_DCE_VERBOSE=1` list). This holds on x86, aarch64 and riscv64 (6.8.1), ELF, PE and Mach-O
+(6.7.21; until then every `&f` was a root wherever it sat, so an `&f` in a fn nothing calls kept `f` and
+everything `f` calls). A call to a fn nothing defines is judged by the same innermost fn: one in a live instance
 nested in a dead fn is refused as reachable (6.7.21; the dead outer fn judged it, and the build
 succeeded with the call left as a `ud2`).
 
@@ -8959,6 +8959,12 @@ A `shared;` object's exports — every fn with a body whose name does not start 
 not private, the fns its `.dynsym` lists — are roots: a host reaches them by name, not through the
 object's calls (6.7.21; until then the note counted every export unreachable, and `CYRIUS_DCE=1`
 NOP-filled them: a host's call into one returned garbage).
+
+On riscv64 (6.8.1) `CYRIUS_DCE=1` fills a dead body with `nop`s, as on aarch64, and does not remove it; the
+note says so. The backend still lacks its float, vector, 128-bit and struct-by-value instructions, and what
+needs one is judged as an undefined fn is: in code that can be reached it is refused, once for each kind
+(`the riscv64 backend cannot compile this yet: EI2F is not written`), and `--allow-undef` does not change
+that; in a fn nothing calls it stops nothing.
 
 **A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
@@ -8976,7 +8982,8 @@ every address of them is patched again. With the flag unset nothing is dropped, 
 (`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`); with it set the
 advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory, a PE's
 `SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
-`CYRIUS_WX=0` too), PE and Mach-O; `object;` and cx have no dead-code pass. Until 6.7.21 every global
+`CYRIUS_WX=0` too), PE and Mach-O, and on riscv64 ELF (6.8.1: `--pie` and `CYRIUS_WX=0` too); `object;` and
+cx have no dead-code pass. Until 6.7.21 every global
 was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
 
 **A literal goes with the last code that reads it** (6.7.21). Under `CYRIUS_DCE=1` the image keeps only

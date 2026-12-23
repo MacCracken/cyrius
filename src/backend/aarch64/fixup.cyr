@@ -96,50 +96,17 @@ fn _a64_x86_format_refused(win, efi, macho, agnos, who): i64 {
 # backends together: the defect is in the shared shape, not in one target's emitter.
 var _wx_dbase_frozen = 0;
 
-# THE PROPAGATION, the x86 backend's `_dce_x86_prop` for BL / B: every live fn's body is scanned once,
-# and a fn its scan marks live joins the worklist, as does a fn it takes the address of (`_dce_t3_push`,
-# 6.7.21). It was a fixpoint over every live body per round (capped at 512 rounds); the live set is the
-# same. `lv` is FIXUP's live bitmap. CHANGELOG [6.7.18]
-fn _dce_a64_prop(S, lv, b_base, fnc, acp): i64 {
-    var wl = alloc(fnc * 8 + 8);
-    var wn = 0;
-    var fi = 0;
-    while (fi < fnc) {
-        if ((load8(lv + (fi >> 3)) & (1 << (fi & 7))) != 0) { store64(wl + wn * 8, fi); wn = wn + 1; }
-        fi = fi + 1;
-    }
-    var wk = 0;
-    while (wk < wn) {
-        fi = load64(wl + wk * 8);
-        wk = wk + 1;
-        wn = _dce_t3_push(lv, fi, wl, wn, fnc);   # 6.7.21: the fns it takes the address of (runtime.cyr)
-        var pfs = L64(_fnt_offsets + fi * 8);
-        var pfe = GFNE(S, fi);
-        if (pfs >= 0 && pfe > pfs) {
-            var pscn = pfs;
-            while (pscn + 4 <= pfe) {
-                var pinsn = load32(b_base + pscn);
-                var p_op_hi = (pinsn >> 24) & 0xFF;
-                if ((p_op_hi & 0xFC) == 0x94 || (p_op_hi & 0xFC) == 0x14) {
-                    var pimm26 = pinsn & 0x3FFFFFF;
-                    if (pimm26 >= 0x2000000) { pimm26 = pimm26 - 0x4000000; }
-                    var ptgt = pscn + pimm26 * 4;
-                    if (ptgt >= 0 && ptgt < acp) {
-                        # v6.1.5: fn_start -> fi by hash (_dce_hash_lookup).
-                        var phit = _dce_hash_lookup(S, ptgt);
-                        if (phit >= 0) {
-                            if ((load8(lv + (phit >> 3)) & (1 << (phit & 7))) == 0) {
-                                store8(lv + (phit >> 3), load8(lv + (phit >> 3)) | (1 << (phit & 7)));
-                                if (phit < fnc) { store64(wl + wn * 8, phit); wn = wn + 1; }
-                            }
-                        }
-                    }
-                }
-                pscn = pscn + 4;
-            }
-        }
-    }
-    return wk;
+# The dead-code pass, shared with riscv64's FIXUP.
+include "src/backend/common/dce_words.cyr"
+# The code offset the BL (a call) or B (a jump) at `coff` goes to, -1 when the word there is neither: the six top bits
+# 100101 and 000101, and a signed distance in words. One word each, so `end` is not asked. A conditional branch stays in
+# its fn. CHANGELOG [6.8.1]
+fn _backend_jump_at(coff, end): i64 {
+    var insn = load32(_codebuf_base + coff);
+    if ((insn & 0x7C000000) != 0x14000000) { return 0 - 1; }
+    var rel = insn & 0x3FFFFFF;
+    if (rel >= 0x2000000) { rel = rel - 0x4000000; }
+    return coff + rel * 4;
 }
 
 # The 16 KB pages an arm64 Mach-O __TEXT's content (code + __cstring) spans, at least 1. FIXUP's __got and
@@ -284,23 +251,9 @@ fn FIXUP(S): i64 {
         fi = fi + 1;
     }
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 reloc-loop done\n", 32); }
-    # ================================================================
-    # v5.11.59: DCE-aware reachability pass (cross-arch parity with
-    # x86 fixup.cyr _fx_dce). Mirrors the x86 mark-and-sweep
-    # algorithm: build live[] bitmap by byte-scanning BL/B control
-    # transfers, BFS-propagate from entry roots, then optionally
-    # NOP-fill dead bodies gated on CYRIUS_DCE=1.
-    #
-    # aarch64 specifics vs x86:
-    #   - 4-byte fixed instruction width (no length decoder needed).
-    #   - BL (call):  top 6 bits 100101 → b3 mask `& 0xFC == 0x94`.
-    #   - B  (jump):  top 6 bits 000101 → b3 mask `& 0xFC == 0x14`.
-    #   - rel26 sign-extend + shift-left-2 for byte offset.
-    #   - Target byte = scn + rel (vs x86's scn + 5 + rel32).
-    #   - RET = 0xD65F03C0 (safety sentinel for sweep — must precede
-    #     dead-fn slot OR be the dead-fn's own last instruction).
-    #   - NOP = 0xD503201F (fill word).
-    # ================================================================
+    # v5.11.59: the reachability pass, as the x86 FIXUP's (x86/fixup.cyr _fx_dce): a call outside every fn is a root, a
+    # live fn makes live what it calls, and a dead body is NOP-filled with CYRIUS_DCE=1. The walk and the sweep are
+    # backend/common/dce_words.cyr's, shared with riscv64 since 6.8.1. CHANGELOG [5.11.59]
     # v6.0.4: fn count is GFNC (0x18DA00), NOT GFCNT (fixup count,
     # 0x18FCA8). This pass walks the fn_start table (0x9CA000) and
     # builds an 8192-slot hash; feeding the larger fixup count made
@@ -311,10 +264,6 @@ fn FIXUP(S): i64 {
     # used GFNC here. See CHANGELOG [6.0.4].
     var fnc = GFNC(S);
     var dce_verbose = _env_var_is_1("CYRIUS_DCE_VERBOSE");
-    # v6.0.4: CYRIUS_DEBUG_PHASES=1 emits DCE-pass progress markers to
-    # stderr to localize the kybernet aarch64 hang (issue 2026-05-20).
-    # Env-gated → self-host byte-identical (unset during verify). Read once, at entry (6.7.20).
-    var dce_dbg = fx_dbg;
     # live[i] = 1 iff fn i is reachable from entry. v6.4.75: clear all 4096 bytes
     # (× 8 = 32768-fn cap, matching _fnt_grow's ceiling and the `t3idx < 32768`
     # root-seed bound). Array was already live[4096] since v6.0.4, but the clear
@@ -335,81 +284,16 @@ fn FIXUP(S): i64 {
     _dce_hash_build(fnc);   # fn start -> fn, shared with the x86 FIXUP (runtime.cyr)
     _dce_host_build(S, fnc);   # 6.7.21: the innermost fn holding a code offset (runtime.cyr)
     _dce_t3_roots(&live, fcnt_pre);   # `&f`: a root outside every fn, an edge from its host (runtime.cyr)
-    # Seed pass: scan the code outside every fn for BL/B (_a64_dce_seed).
-    var b_base = _codebuf_base;
     _dce_cover_build(S, fnc);   # 6.7.15: "inside any fn" by binary search (runtime.cyr)
-    if (dce_dbg == 1) {
-        syscall(SYS_WRITE, 2, "[dce] aarch64 seed begin fnc=", 29);
-        PRNUM(fnc);
-        syscall(SYS_WRITE, 2, " acp=", 5);
-        PRNUM(acp);
-        syscall(SYS_WRITE, 2, "\n", 1);
-    }
-    _a64_dce_seed(S, &live, fnc, cp, acp);
-    if (dce_dbg == 1) {
-        syscall(SYS_WRITE, 2, "[dce] aarch64 seed done read=", 29);
-        PRNUM(_dce_seed_read);
-        syscall(SYS_WRITE, 2, "\n", 1);
-    }
-    # Propagate: each live fn's body is scanned for its calls once (`_dce_a64_prop`). CHANGELOG [6.7.18]
-    var scanned = _dce_a64_prop(S, &live, b_base, fnc, acp);
-    if (dce_dbg == 1) {
-        syscall(SYS_WRITE, 2, "[dce] aarch64 prop done scanned=", 32);
-        PRNUM(scanned);
-        syscall(SYS_WRITE, 2, "\n", 1);
-    }
+    _dce_word_walk(S, &live, fnc, cp, acp, fx_dbg);
     # v5.11.59: the reachability-filtered undefined-fn verdict (moved from before the patch loop),
     # the same as x86's — with this backend's tail call `B rel26` (ftype 4) among the sites; a
     # reachable undefined call exits 1 on both backends (runtime.cyr). 6.7.21: before the sweep and
     # its note, as on x86 — a refused build prints no dead-code note. CHANGELOG [6.7.21]
     _dce_undef_check(S, &live, fcnt_pre, fnc);
-    # Sweep: count dead fns + optionally NOP-fill bodies.
-    # Safety check for NOP-fill: the dead-fn body must end with RET
-    # (0xD65F03C0) AND the instruction preceding the fn body must
-    # also be RET (so control can't fall through). aarch64's fixed
-    # 4-byte width removes the x86 decoder-validation step.
-    var dce_bytes = 0;
-    _dce_live_starts(S, &live, fnc);   # 6.7.14: for `_dce_holds_live` below (runtime.cyr)
+    # The sweep; RET is 0xD65F03C0, NOP 0xD503201F.
     var asw = _bm_new(fnc);   # 6.7.21: the bodies it fills, or would fill unset (_a64_data)
-    var dwi = 0;
-    while (dwi < fnc) {
-        var dfoff = L64(_fnt_offsets + dwi * 8);
-        if (dfoff >= 0) {
-            var is_live = load8(&live + (dwi >> 3)) & (1 << (dwi & 7));
-            if (is_live == 0) {
-                var dfend = GFNE(S, dwi);
-                if (dfend > dfoff && dfoff >= 4) {
-                    var safe = 0;
-                    # (a) Preceding instruction is RET — no fallthrough.
-                    if (load32(_codebuf_base + dfoff - 4) == 0xD65F03C0) { safe = 1; }
-                    # (b) Body ends with RET — combined with the byte-
-                    #     scan confirming no callers, no byte executes.
-                    if (safe == 0 && dfend >= 4) {
-                        if (load32(_codebuf_base + dfend - 4) == 0xD65F03C0) { safe = 1; }
-                    }
-                    # 6.7.14: a live fn inside the range (an inline generic instance) keeps the
-                    # whole body unfilled. runtime.cyr _dce_holds_live
-                    if (safe == 1) { safe = 1 - _dce_holds_live(dfoff, dfend); }
-                    if (safe == 1) {
-                        dce_bytes = dce_bytes + (dfend - dfoff);
-                        _bm_set(asw, dwi);
-                        if (dce_enabled == 1) {
-                            var nop_i = dfoff;
-                            while (nop_i + 4 <= dfend) {
-                                # Write NOP (0xD503201F) little-endian.
-                                store8(_codebuf_base + nop_i + 0, 0x1F);
-                                store8(_codebuf_base + nop_i + 1, 0x20);
-                                store8(_codebuf_base + nop_i + 2, 0x03);
-                                store8(_codebuf_base + nop_i + 3, 0xD5);
-                                nop_i = nop_i + 4;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        dwi = dwi + 1;
-    }
+    var dce_bytes = _dce_word_sweep(S, &live, fnc, asw, dce_enabled, 0xD65F03C0, 0xD503201F);
     # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
     # (runtime.cyr, shared with the x86 FIXUP's _fx_data). Before the note: a refused image prints none.
     totvar = _a64_data(S, asw, fnc, dce_enabled, entry, acp, preamble, totvar);
@@ -504,59 +388,6 @@ fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, preamble, totvar): i64 {
         fi = fi + 1;
     }
     return totvar;
-}
-
-# The seed pass: every BL / B (4-byte stride) whose target is a fn start, from code outside every fn,
-# marks its target live. Like x86, this over-approximates (intra-fn B jumps that happen to target a
-# fn_start are kept alive — safe for DCE). 6.7.20 — only the gaps between the merged fn ranges are
-# read, up to the code's end `cp`, as on x86 (x86/fixup.cyr _fx_dce_seed): it read every word of
-# [0, acp), and under W^X acp is the 2 MB-aligned data base; without the merged ranges every word of
-# [0, cp) is read and asked. CHANGELOG [6.7.20]
-fn _a64_dce_seed(S, live, fnc, cp, acp): i64 {
-    _dce_seed_read = 0;
-    if (_dce_cv_base == 0) { return _a64_seed_scan(S, live, fnc, 0, cp, acp, 1); }
-    var lo = 0;
-    var k = 0;
-    while (k <= _dce_cv_n) {
-        var hi = _dce_gap_end(k, cp);
-        if (lo < hi) { _a64_seed_scan(S, live, fnc, lo, hi, acp, 0); }
-        lo = _dce_gap_next(k, lo);
-        k = k + 1;
-    }
-    return 0;
-}
-# The seed over the words that start in [lo, hi) on the 4-byte grid; `acp` bounds the read and the
-# target. `ask` = 1: whether a fn holds each site is asked (no merged ranges); 0: none does.
-fn _a64_seed_scan(S, live, fnc, lo, hi, acp, ask): i64 {
-    var scn = (lo + 3) & (0 - 4);
-    if (hi > scn) { _dce_seed_read = _dce_seed_read + (hi - scn); }
-    while (scn < hi && scn + 4 <= acp) {
-        var insn = load32(_codebuf_base + scn);
-        var op_hi = (insn >> 24) & 0xFF;
-        # BL (call): top 6 bits 100101; B (jump): 000101.
-        if ((op_hi & 0xFC) == 0x94 || (op_hi & 0xFC) == 0x14) {
-            var imm26 = insn & 0x3FFFFFF;
-            if (imm26 >= 0x2000000) { imm26 = imm26 - 0x4000000; }
-            var tgt = scn + imm26 * 4;
-            if (tgt >= 0 && tgt < acp) {
-                # v6.1.5: probe hoisted to common/runtime.cyr (_dce_hash_lookup), shared
-                # with the x86 backend (arch delta is only the BL/B scan above).
-                var fnhit = _dce_hash_lookup(S, tgt);
-                if (fnhit >= 0) {
-                    # Inside some fn: no root. Outside every fn → entry = ROOT — unless scn lies
-                    # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser).
-                    var host = 0 - 1;
-                    if (ask == 1) { if (_dce_in_any_fn(S, scn, fnc) == 1) { host = 0; } }
-                    if (host == 0 - 1) { host = 0 - 1 - _dce_in_loser(scn); }
-                    if (host == 0 - 1) {
-                        store8(live + (fnhit >> 3), load8(live + (fnhit >> 3)) | (1 << (fnhit & 7)));
-                    }
-                }
-            }
-        }
-        scn = scn + 4;
-    }
-    return 0;
 }
 
 # PIE-safe ADRP+ADD patch (Mach-O ARM). Pair at coff:

@@ -46,6 +46,8 @@ ulimit -c 0
 chmod +x "$T/x86"
 "$T/x86" < src/main_aarch64.cyr > "$T/aarch64" 2> "$T/eb" || { echo "FAIL dead_static_hint_every_backend: could not build src/main_aarch64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/aarch64"
+"$T/x86" < src/main_riscv64.cyr > "$T/riscv64" 2> "$T/eb" || { echo "FAIL dead_static_hint_every_backend: could not build src/main_riscv64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
+chmod +x "$T/riscv64"   # 6.8.1: riscv64 ELF has every row aarch64 ELF has
 fail=0
 pass=0
 _bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
@@ -85,7 +87,7 @@ comp() {
 }
 
 HINT='  hint: 200000 bytes in 1 global(s) no reachable code uses — CYRIUS_DCE=1 drops them'
-for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO=1 x86" "aarch64-ELF - aarch64" "arm64-Mach-O CYRIUS_MACHO_ARM=1 aarch64"; do
+for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO=1 x86" "aarch64-ELF - aarch64" "arm64-Mach-O CYRIUS_MACHO_ARM=1 aarch64" "riscv64-ELF - riscv64"; do
   set -- $cfg
   for fx in dead top; do
     comp "$2" "$3" $fx
@@ -107,7 +109,7 @@ for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO
   else pass=$((pass + 1)); fi
 done
 
-for cfg in "x86 - x86" "PE CYRIUS_TARGET_WIN=1 x86" "aarch64 - aarch64"; do
+for cfg in "x86 - x86" "PE CYRIUS_TARGET_WIN=1 x86" "aarch64 - aarch64" "riscv64 - riscv64"; do
   set -- $cfg
   comp "$2" "$3" undef
   if ! grep -q 'refusing to emit binary with 1 reachable undefined' "$T/e"; then _bad "$1 undef: the reachable-undefined refusal did not fire (anti-vacuous)"
@@ -117,5 +119,5 @@ for cfg in "x86 - x86" "PE CYRIUS_TARGET_WIN=1 x86" "aarch64 - aarch64"; do
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL dead_static_hint_every_backend: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS dead_static_hint_every_backend: $pass rows — the hint names the globals CYRIUS_DCE=1 drops (a dead fn's static, a top-level buffer only a dead fn uses) on x86 ELF/PE/x86 Mach-O/aarch64 ELF/arm64 Mach-O, and with the flag set they leave the advisory (a reachable twin's stays, with no hint); the reachable-undefined line reads '(reachable call site)'"
+echo "PASS dead_static_hint_every_backend: $pass rows — the hint names the globals CYRIUS_DCE=1 drops (a dead fn's static, a top-level buffer only a dead fn uses) on x86 ELF/PE/x86 Mach-O/aarch64 ELF/arm64 Mach-O/riscv64 ELF, and with the flag set they leave the advisory (a reachable twin's stays, with no hint); the reachable-undefined line reads '(reachable call site)'"
 exit 0

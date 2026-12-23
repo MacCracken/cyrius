@@ -29,6 +29,7 @@
 # loop per backend, the address-taken bound), and the next raise — the enforced ceiling doubled, nothing else swept.
 # mutant: clear_loop_x86 src/backend/x86/fixup.cyr - "while (ci < 16384) { store8(&live + ci, 0);" => "while (ci < 4096) { store8(&live + ci, 0);" -> "src/backend/x86/fixup.cyr: the clear loop zeroes 4096 of 16384 bytes"
 # mutant: clear_loop_a64 src/backend/aarch64/fixup.cyr - "while (ci < 16384) { store8(&live + ci, 0);" => "while (ci < 4096) { store8(&live + ci, 0);" -> "src/backend/aarch64/fixup.cyr: the clear loop zeroes 4096 of 16384 bytes"
+# mutant: clear_loop_rv64 src/backend/riscv64/fixup.cyr - "while (ci < 16384) { store8(&live + ci, 0);" => "while (ci < 4096) { store8(&live + ci, 0);" -> "src/backend/riscv64/fixup.cyr: the clear loop zeroes 4096 of 16384 bytes"
 # mutant: address_taken_bound src/backend/common/runtime.cyr _dce_t3_idx "if (t3idx < 131072) {" => "if (t3idx < 32768) {" -> "the address-taken root bound is 32768"
 # mutant: ceiling_raised_alone src/common/util.cyr - "if (GFNC(S) * 100 / 131072 >= 85) {" => "if (GFNC(S) * 100 / 262144 >= 85) {" -> "live[] is 16384 bytes but the ceiling is 262144 fns"
 set -e
@@ -65,7 +66,7 @@ for f in $(cd "$ROOT" && ls src/backend/*/fixup.cyr); do
     grep -qE '^    _dce_t3_roots\(&live, fcnt_pre\);' "$ROOT/$f" \
         || fail "$f: the FIXUP does not seed the address-taken roots into its live[] (_dce_t3_roots)"
 done
-[ "$NF" -ge 2 ] || fail "only $NF src/backend/*/fixup.cyr with a reachability bitmap (floor 2): the gate is reading nothing"
+[ "$NF" -ge 3 ] || fail "only $NF src/backend/*/fixup.cyr with a reachability bitmap (floor 3): the gate is reading nothing"
 
 # ⚠ Same anchoring discipline: the IDENTIFIER `t3idx` contains a 3, so taking every number
 # out of the matched statement yields "3 131072". Extract the comparison only.

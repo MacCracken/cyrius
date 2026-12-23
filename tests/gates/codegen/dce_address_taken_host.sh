@@ -48,6 +48,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 ulimit -c 0 2>/dev/null || true
 unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_COVERAGE CYRIUS_PIE CYRIUS_WX CYRIUS_IR \
@@ -113,6 +114,10 @@ r2() {  # r2 <label> <compiler> <env assignment>
 r2 "PE" "$CC" CYRIUS_TARGET_WIN=1
 r2 "x86 Mach-O" "$CC" CYRIUS_MACHO=1
 [ -n "$A64" ] && r2 "arm64 Mach-O" "$A64" CYRIUS_MACHO_ARM=1
+mkdir "$D/cc"
+RV="$D/cc/main_riscv64"
+drv_cc main_riscv64 "$D/cc" || { bad "R2: $DRV_WHY"; RV=; }
+[ -n "$RV" ] && r2 "riscv64 ELF" "$RV" CYRIUS_X=0
 
 # ── R3: soundness ────────────────────────────────────────────────────────────────────────────────────────────
 cat > "$D/s1.cyr" <<'EOF'
@@ -187,14 +192,17 @@ QEMU=0; command -v qemu-aarch64 > /dev/null 2>&1 && QEMU=1
 WINE=0; command -v wine > /dev/null 2>&1 && WINE=1
 [ "$QEMU" = 1 ] || SKIP="$SKIP aarch64-run(qemu-aarch64 absent)"
 [ "$WINE" = 1 ] || SKIP="$SKIP PE-run(wine absent)"
+RVQ=0; drv_runs main_riscv64 && RVQ=1
+[ "$RVQ" = 1 ] || SKIP="$SKIP riscv64-run($DRV_WHY)"
 for row in $ROWS3; do
     r=${row%%:*}; rest=${row#*:}; want=${rest%%:*}; rest=${rest#*:}; dn=${rest%%:*}; ln=${rest#*:}
     src="$D/$(echo "$r" | tr 'S' 's').cyr"
-    for t in x86 wx0 a64 pe; do
+    for t in x86 wx0 a64 rv64 pe; do
         case $t in
             x86) c="$CC"; e=CYRIUS_X=0; o="$D/$r.x86" ;;
             wx0) c="$CC"; e=CYRIUS_WX=0; o="$D/$r.wx0" ;;
             a64) [ -n "$A64" ] || continue; c="$A64"; e=CYRIUS_X=0; o="$D/$r.a64" ;;
+            rv64) [ -n "$RV" ] || continue; c="$RV"; e=CYRIUS_X=0; o="$D/$r.rv64" ;;
             pe) c="$CC"; e=CYRIUS_TARGET_WIN=1; o="$D/$r.exe" ;;
         esac
         rc=0; env "$e" CYRIUS_ASYNC=1 CYRIUS_DCE=1 CYRIUS_DCE_VERBOSE=1 "$c" < "$src" > "$o" 2> "$o.err" || rc=$?
@@ -205,6 +213,8 @@ for row in $ROWS3; do
         case $t in
             a64) [ "$QEMU" = 1 ] || { ok "R3 $r $t: the note (run SKIPPED: no qemu-aarch64)"; continue; }
                  cpu_run 60 180 qemu-aarch64 "$o" > /dev/null 2>&1 || x=$? ;;
+            rv64) [ "$RVQ" = 1 ] || { ok "R3 $r $t: the note (run SKIPPED: $DRV_WHY)"; continue; }
+                 cpu_run 60 180 "$(drv main_riscv64 runs)" "$o" > /dev/null 2>&1 || x=$? ;;
             pe) [ "$WINE" = 1 ] || { ok "R3 $r $t: the note (run SKIPPED: no wine)"; continue; }
                 mkdir -p "$WHM"
                 (cd "$D" && cpu_run 120 600 env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
@@ -263,8 +273,9 @@ r5 "PE" "$CC" CYRIUS_TARGET_WIN=1
 r5 "x86 Mach-O" "$CC" CYRIUS_MACHO=1
 [ -n "$A64" ] && r5 "aarch64 ELF" "$A64" CYRIUS_X=0
 [ -n "$A64" ] && r5 "arm64 Mach-O" "$A64" CYRIUS_MACHO_ARM=1
+[ -n "$RV" ] && r5 "riscv64 ELF" "$RV" CYRIUS_X=0
 
 [ -n "$SKIP" ] && echo "  SKIP:$SKIP"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
-echo "PASS: $G (an &f in a dead fn keeps nothing; a live one, a top-level one, a closure, a dyn, a nested instance and an async Future run on x86 / WX=0 / aarch64 / PE)"
+echo "PASS: $G (an &f in a dead fn keeps nothing; a live one, a top-level one, a closure, a dyn, a nested instance and an async Future run on x86 / WX=0 / aarch64 / riscv64 / PE)"
 exit 0

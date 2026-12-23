@@ -37,54 +37,10 @@ _IR_REC1 a64 a64m a64n cx rv64
 _arg_is_strict win
 _asm_is_param_load cx
 _asm_param_slot cx
-_backend_ft_var rv64
-_bm_new rv64
-_bm_set rv64
 _cg_in rv64
 _cg_stamps_void rv64
 _codebuf_grow cx
-_dce_compact_why rv64
-_dce_cover_build rv64
-_dce_cover_merge rv64
-_dce_data_drops rv64
-_dce_data_stash rv64
-_dce_dead_count rv64
-_dce_dead_note rv64
 _dce_drift_check a64 a64m a64n rv64
-_dce_gap_end rv64
-_dce_gap_next rv64
-_dce_hash_build rv64
-_dce_hash_lookup rv64
-_dce_hint_tail rv64
-_dce_holds_live rv64
-_dce_host_build rv64
-_dce_host_fn rv64
-_dce_host_nest rv64
-_dce_ih_end rv64
-_dce_in_any_fn rv64
-_dce_in_loser rv64
-_dce_in_swept rv64
-_dce_inner_host rv64
-_dce_inner_scan rv64
-_dce_live_set rv64
-_dce_live_starts rv64
-_dce_ls_sort rv64
-_dce_nop_tail rv64
-_dce_str_compact rv64
-_dce_swept_build rv64
-_dce_sx_bytes rv64
-_dce_sx_in rv64
-_dce_sx_move rv64
-_dce_sx_owners rv64
-_dce_sx_starts rv64
-_dce_t3_all rv64
-_dce_t3_host rv64
-_dce_t3_idx rv64
-_dce_t3_push rv64
-_dce_t3_roots rv64
-_dce_target_word rv64
-_dce_undef_check rv64
-_dce_undef_site rv64
 _eb_fault a64m win x86m
 _find_gvar_by_name a64m cx
 _fx_fixed rv64
@@ -126,7 +82,6 @@ _wp_dead_xfer a64 a64m a64n cx rv64
 _wp_fnr_shift a64 a64m a64n cx rv64
 _wp_inside a64 a64m a64n cx rv64
 _wp_pad_to a64 a64m a64n cx rv64
-_wp_registry_why rv64
 _wp_removed_at a64 a64m a64n cx rv64
 _wp_shift a64 a64m a64n cx rv64
 _wp_sort_prefix a64 a64m a64n cx rv64

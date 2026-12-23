@@ -1,6 +1,6 @@
 #!/bin/sh
 # DX-01 (v6.3.23) rot-guard: the CYRIUS_SYMS function-symbol dump must emit on
-# BOTH x86 and aarch64. The dump was x86-ELF-only for many minors and the aarch64
+# x86, aarch64 AND riscv64 (6.8.1). The dump was x86-ELF-only for many minors and the aarch64
 # path silently emitted nothing — exactly the "found by ports" rot CLAUDE.md warns
 # about. v6.3.23 hoisted the emit into the shared _emit_sym_dump(S, base) called
 # from both backends; this gate proves the parity holds so it can't rot again.
@@ -34,6 +34,22 @@ if ! grep -Eq '^[0-9a-f]{16} dx01_helper$' "$TMP/a64.syms"; then
     echo "FAIL: aarch64 CYRIUS_SYMS did not emit a 'VA dx01_helper' line (parity regression)"
     exit 1
 fi
+
+# ── riscv64 (the same; 6.8.1): each address starts a fn, whose first word opens a frame (addi sp, sp, -n) ──
+"$CYCC" < "$ROOT/src/main_riscv64.cyr" > "$TMP/cc_rv64"
+chmod +x "$TMP/cc_rv64"
+for e in CYRIUS_WX=1 CYRIUS_WX=0 CYRIUS_PIE=1 CYRIUS_DCE=1; do
+    env $e CYRIUS_SYMS="$TMP/rv.syms" "$TMP/cc_rv64" < "$TMP/p.cyr" > "$TMP/rv.bin"
+    va=$(sed -n 's/^\([0-9a-f]\{16\}\) dx01_helper$/\1/p' "$TMP/rv.syms")
+    # shellcheck disable=SC2046 # the first segment's offset and address
+    set -- $(od -An -tu8 -v -j 72 -N 16 "$TMP/rv.bin")
+    w=; [ -n "$va" ] && w=$(od -An -tx4 -j $((0x$va - $2 + $1)) -N 4 "$TMP/rv.bin" | tr -d ' ')
+    case $w in
+        ????0113) [ $((0x$w >> 31)) = 1 ] || w= ;;
+        *) w= ;;
+    esac
+    [ -n "$w" ] || { echo "FAIL: riscv64 CYRIUS_SYMS ($e) puts dx01_helper at '${va:-nothing}', where no frame is opened"; exit 1; }
+done
 
 # ── 6.7.14: under CYRIUS_DCE=1 the map describes the COMPACTED image ──
 # The dump ran before the dead-code sweep and compaction, so the filed sy.cyr's map named the
@@ -91,5 +107,5 @@ for WX in 1 0; do
     done
 done
 
-echo "PASS: CYRIUS_SYMS symbol dump emits on x86 + aarch64 (DX-01 parity, v6.3.23); under CYRIUS_DCE=1 it maps the compacted image (W^X and CYRIUS_WX=0)"
+echo "PASS: CYRIUS_SYMS symbol dump emits on x86 + aarch64 + riscv64 (DX-01 parity, v6.3.23); under CYRIUS_DCE=1 it maps the compacted image (W^X and CYRIUS_WX=0)"
 exit 0

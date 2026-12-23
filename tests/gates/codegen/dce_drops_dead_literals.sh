@@ -30,9 +30,10 @@
 #       under wine in a private prefix, and tests/tcyr/crossos/pe_import_dll_honoured.tcyr — its `#pe_import` DLL
 #       names are read through pointers into the pool); x86 Mach-O and arm64 Mach-O (L2 twins byte-identical: arm64
 #       Mach-O's __got and __DATA move down with the strings); aarch64 ELF (L2 twins, sound + nul under
-#       qemu-aarch64); `kernel;` (twins byte-identical, the image boots under qemu-system-x86_64 and prints its live
+#       qemu-aarch64); riscv64 ELF (6.8.1: the same as built, with --pie and with CYRIUS_WX=0, under qemu-riscv64);
+#       `kernel;` (twins byte-identical, the image boots under qemu-system-x86_64 and prints its live
 #       string); `shared;` (twins byte-identical, a dlopen host reads a live literal through an export: 42).
-# A runner that is absent (qemu-aarch64, wine, qemu-system-x86_64) is a SKIP named on the last line, never a pass.
+# A runner that is absent (qemu-aarch64, qemu-riscv64, wine, qemu-system-x86_64) is a SKIP named on the last line, never a pass.
 #
 # MUTATION PROOF (6.7.21, each a scratch copy of src/ rebuilt with the one change, run through this gate with CYCC=
 # and CYCC_AARCH64=):
@@ -53,6 +54,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 ulimit -c 0 2>/dev/null || true
 unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_DCE CYRIUS_DCE_VERBOSE CYRIUS_COVERAGE CYRIUS_PIE CYRIUS_WX CYRIUS_IR \
@@ -169,6 +171,8 @@ runs() {
         native) cpu_run 20 60 "$_o" > /dev/null 2>&1 || _x=$? ;;
         qemu) [ "$QEMU" = 1 ] || { SKIP="$SKIP $_l(qemu-aarch64 absent)"; return 0; }
               cpu_run 60 180 qemu-aarch64 "$_o" > /dev/null 2>&1 || _x=$? ;;
+        rv64) drv_runs main_riscv64 || { SKIP="$SKIP $_l($DRV_WHY)"; return 0; }
+              cpu_run 60 180 "$(drv main_riscv64 runs)" "$_o" > /dev/null 2>&1 || _x=$? ;;
         wine) [ "$WINE" = 1 ] || { SKIP="$SKIP $_l(wine absent)"; return 0; }
               mkdir -p "$WHM"; cp "$_o" "$_o.exe"
               (cd "$D" && cpu_run 120 600 env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
@@ -235,6 +239,17 @@ if [ -n "$A64" ]; then
     twins "L6 arm64 Mach-O" CYRIUS_MACHO_ARM=1
     BCC=$CC
 fi
+mkdir "$D/cc"
+if drv_cc main_riscv64 "$D/cc"; then
+    BCC="$D/cc/main_riscv64"
+    for v in "ELF:CYRIUS_X=0" "--pie:CYRIUS_PIE=1" "CYRIUS_WX=0:CYRIUS_WX=0"; do
+        l=${v%%:*}; e=${v#*:}
+        twins "L6 riscv64 $l" "$e"
+        runs "L6 riscv64 $l" sound 42 rv64 "$e"
+        runs "L6 riscv64 $l" nul 43 rv64 "$e"
+    done
+    BCC=$CC
+else bad "L6 riscv64: $DRV_WHY"; fi
 
 # ── L6 `shared;`: a dead literal leaves the .so byte-identical to its one-byte twin; a dlopen host reads a live one ─
 # _dead_lit before _tail: the last global declared is the init's return value (the exit-value load every program's top
@@ -383,5 +398,5 @@ fi
 
 [ -n "$SKIP" ] && echo "  SKIP:$SKIP"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
-echo "PASS: $G (a literal only dead code reads is not in the image under CYRIUS_DCE=1 — x86 ELF / --pie / WX=0 / IR=3 / kernel; / shared; / PE / x86 Mach-O / aarch64 ELF / arm64 Mach-O — and every live literal reads right, equal ones one copy)"
+echo "PASS: $G (a literal only dead code reads is not in the image under CYRIUS_DCE=1 — x86 ELF / --pie / WX=0 / IR=3 / kernel; / shared; / PE / x86 Mach-O / aarch64 ELF / arm64 Mach-O / riscv64 ELF — and every live literal reads right, equal ones one copy)"
 exit 0

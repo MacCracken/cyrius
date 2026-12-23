@@ -104,58 +104,122 @@ fn _rv_patch_fn(coff, ft, idx): i64 {
     if (ft == 4) { return _rv_pair(a, 0, target - coff); }
     return _rv_pair(a, 1, target - coff);
 }
-# 1 when the code names a fn that has no body. Whether that is an error depends on what can be reached, which the
-# dead-code pass says; it is not written yet, so such a program is refused by name.
-fn _rv_names_undefined(S): i64 {
-    var n = GFCNT(S);
-    var i = 0;
-    while (i < n) {
-        var raw = L64(_fixup_base + i * 16 + 8);
-        if (_backend_ft_fn(raw >> 56) == 1) {
-            if (L64(_fnt_offsets + (raw & 0x00FFFFFFFFFFFFFF) * 8) < 0) { return 1; }
+# The dead-code pass, shared with aarch64's FIXUP.
+include "src/backend/common/dce_words.cyr"
+# The code offset the direct jump or call at `coff` goes to, -1 when there is none there: a `jal`, or the far pair
+# `auipc t; jalr rd, lo(t)`, which counts at its first word. An auipc with an addi, a load or a store after it makes an
+# address, a jalr by itself goes through a value, and a conditional branch stays in its fn. No word at or past `end` is
+# read. CHANGELOG [6.8.1]
+fn _backend_jump_at(coff, end): i64 {
+    var w = load32(_codebuf_base + coff);
+    if ((w & 0x7F) == 0x6F) { return coff + _rv_j_rel(w); }
+    if ((w & 0x7F) != 0x17 || coff + 8 > end) { return 0 - 1; }
+    var j = load32(_codebuf_base + coff + 4);
+    if ((j & 0x707F) != 0x67 || ((j >> 15) & 31) != ((w >> 7) & 31)) { return 0 - 1; }
+    return coff + _rv_sext(w & 0xFFFFF000, 32) + _rv_sext(j >> 20, 12);
+}
+# The low `n` bits of v as a signed number, and the distance a jal's word holds (`_rv_j` writes it).
+fn _rv_sext(v, n): i64 { return (v << (64 - n)) >>> (64 - n); }
+fn _rv_j_rel(w): i64 {
+    var hi = (((w >> 31) & 1) << 20) | (((w >> 12) & 0xFF) << 12);
+    var lo = (((w >> 20) & 1) << 11) | (((w >> 21) & 0x3FF) << 1);
+    return _rv_sext(hi | lo, 21);
+}
+
+# The data laid out: the globals that are kept (`_gv_drop`) and the strings, `data` bytes past the first instruction.
+# Its size, which FIXUP stores.
+fn _rv_layout(S, data): i64 {
+    var totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0);
+    _check_mem_cap(S, data + _gv_zend, 0);
+    return totvar;
+}
+# The references to fns, patched: distances inside the code, which does not move after this. A failed compile's table
+# may hold an entry of no type (a caller that failed a lookup records -1); every other is patched then too, for the
+# dead-code pass reads the calls out of the code and reports what the program's own errors did not.
+fn _rv_patch_fns(S, fcnt): i64 {
+    var fi = 0;
+    while (fi < fcnt) {
+        var raw = L64(_fixup_base + fi * 16 + 8);
+        var ft = raw >> 56;
+        if (_backend_ft_fn(ft) == 1) { _rv_patch_fn(L64(_fixup_base + fi * 16), ft, raw & 0x00FFFFFFFFFFFFFF); }
+        elif (ft > 1 && _had_error == 0) {
+            _ew("error: internal: a riscv64 fixup of type ", 41);
+            PRNUM(ft);
+            _ew(", which nothing here records\n", 29);
+            _die(1);
         }
-        i = i + 1;
+        fi = fi + 1;
+    }
+    return 0;
+}
+# The references to globals and strings, patched once the layout is final. `swept` 1: not in the bodies the dead-code
+# pass filled, whose globals may have no place.
+fn _rv_patch_data(S, fcnt, data, swept): i64 {
+    var fi = 0;
+    while (fi < fcnt) {
+        var coff = L64(_fixup_base + fi * 16);
+        var raw = L64(_fixup_base + fi * 16 + 8);
+        var ft = raw >> 56;
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        fi = fi + 1;
+        if (ft > 1) { continue; }
+        if (swept == 1) { if (_dce_in_swept(coff) == 1) { continue; } }
+        if (ft == 0) { _rv_patch_la(coff, data + GVOFF(S, idx) - coff); }
+        else { _rv_patch_la(coff, data + _gv_isz + idx - coff); }
     }
     return 0;
 }
 
+# The code is final when FIXUP starts, so its own references are patched first and the dead-code pass reads them. What
+# the data is depends on that pass: with CYRIUS_DCE=1 the globals and the strings only filled bodies name are dropped
+# (runtime.cyr _dce_data_drops, _dce_str_compact). So the data's addresses are patched last, once, with the memory cap
+# counting what is kept; an auipc pair would not reach over globals that are about to go. Without the flag the drops
+# are only the advisory's hint. aarch64/fixup.cyr's FIXUP keeps the why of each step both take. CHANGELOG [6.8.1]
 fn FIXUP(S): i64 {
     # `kernel;` / `shared;` / `object;`, refused by name (runtime.cyr).
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
     _rvs_stubs_drained();   # the driver wrote the stub every variable-number syscall calls (syscalls.cyr)
-    if (_rv_names_undefined(S) == 1) { _rv_unwritten(S, "FIXUP (the dead-code pass, for a call of an undefined fn)"); }
-    if (_rv_unwritten_say(S) == 1) { return 0; }
-    # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back.
+    # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back. The word
+    # added is written: what stood there was code taken back, and the dead-code pass reads up to the end.
+    if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop
     var cp = (GCP(S) + 7) & (0 - 8);
     SCP(S, cp);
     var entry = _entry_base(S);
     var dbase = _rv_dbase(S, cp);
     _wx_dbase_frozen = dbase;   # EMITELF writes the segment at the address patched here, never a re-derived one
     var data = dbase - entry;   # the data area, as the code offsets count
-    var totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0);
-    _check_mem_cap(S, data + _gv_zend, 0);
+    var dce_enabled = _env_var_is_1("CYRIUS_DCE");
+    var totvar = 0;
+    if (dce_enabled == 0) { totvar = _rv_layout(S, data); }
     _emit_sym_dump(S, entry, 0);
-    var fcnt = GFCNT(S);
-    var fi = 0;
-    while (fi < fcnt) {
-        var coff = L64(_fixup_base + fi * 16);
-        var raw = L64(_fixup_base + fi * 16 + 8);
-        var ftype = raw >> 56;
-        var idx = raw & 0x00FFFFFFFFFFFFFF;
-        fi = fi + 1;
-        # A failed compile's table may hold an entry of no type (a caller that failed a lookup records -1), and there
-        # is no image to patch: aarch64/fixup.cyr keeps the case.
-        if (_had_error == 1) { continue; }
-        if (ftype == 0) { _rv_patch_la(coff, data + GVOFF(S, idx) - coff); }
-        elif (ftype == 1) { _rv_patch_la(coff, data + _gv_isz + idx - coff); }
-        elif (_backend_ft_fn(ftype) == 1) { _rv_patch_fn(coff, ftype, idx); }
-        else {
-            _ew("error: internal: a riscv64 fixup of type ", 41);
-            PRNUM(ftype);
-            _ew(", which nothing here records\n", 29);
-            _die(1);
-        }
+    var fcnt_pre = GFCNT(S);
+    _rv_patch_fns(S, fcnt_pre);
+    # What can be reached.
+    var fnc = GFNC(S);
+    var live[16384];   # a bit a fn, for the 131072 the table holds
+    var ci = 0;
+    while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
+    _dce_hash_build(fnc);
+    _dce_host_build(S, fnc);
+    _dce_t3_roots(&live, fcnt_pre);
+    _dce_cover_build(S, fnc);
+    _dce_word_walk(S, &live, fnc, cp, cp, _env_var_is_1("CYRIUS_DEBUG_PHASES"));
+    # Reachable code that calls an undefined fn, or that needs an emitter no one has written, ends the compile.
+    _dce_undef_check(S, &live, fcnt_pre, fnc);
+    if (_rv_unwritten_say(S, &live) == 1) { return 0; }
+    # The dead bodies, and what only they name. `ret` is 0x00008067, `nop` 0x00000013.
+    var sw = _bm_new(fnc);
+    var dce_bytes = _dce_word_sweep(S, &live, fnc, sw, dce_enabled, 0x00008067, 0x00000013);
+    var drops = 0;
+    if (_had_error == 0) { drops = _dce_data_drops(S, sw, fnc); }
+    _dce_data_stash(S, drops, dce_enabled);
+    if (dce_enabled == 1) {
+        _gv_drop = drops;
+        if (_had_error == 0) { _dce_str_compact(S); }
+        totvar = _rv_layout(S, data);
     }
+    if (_had_error == 0) { _rv_patch_data(S, fcnt_pre, data, dce_enabled); }
+    _dce_dead_note(S, _dce_compact_why(S), dce_bytes, dce_enabled, _env_var_is_1("CYRIUS_DCE_VERBOSE"), &live, fnc);
     S64(S + 0x18FCD0, totvar);
     return 0;
 }
@@ -175,9 +239,9 @@ fn _rv_phdr(O, op, flags, foff, va, fsz, msz): i64 {
     return op + 56;
 }
 # The image into _output_base, its length into S + 0x1903F8: 0 for a failed compile, and for a --syntax-only one of a
-# program with an emitter missing.
+# program that needs an emitter no one has written.
 fn EMITELF(S): i64 {
-    if (_had_error == 1 || _rv_uw != 0) { S64(S + 0x1903F8, 0); return 0; }
+    if (_had_error == 1 || _rv_uw_need == 1) { S64(S + 0x1903F8, 0); return 0; }
     _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
     var cp = GCP(S);
     var wx = _wx_active(S);

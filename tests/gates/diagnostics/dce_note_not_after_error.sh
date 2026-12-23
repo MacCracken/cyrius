@@ -8,8 +8,8 @@
 # on to eliminate the dead code and say "note: N bytes of dead code eliminated" too. Both are skipped on a failed
 # compile now (runtime.cyr _dce_dead_note, shared by the x86 and aarch64 FIXUPs; x86/fixup.cyr _fx_dce).
 #
-# ROWS, each on x86 ELF, PE (CYRIUS_TARGET_WIN=1), x86 Mach-O (CYRIUS_MACHO=1), aarch64 ELF and arm64 Mach-O
-# (CYRIUS_MACHO_ARM=1), with CYRIUS_DCE unset and =1:
+# ROWS, each on x86 ELF, PE (CYRIUS_TARGET_WIN=1), x86 Mach-O (CYRIUS_MACHO=1), aarch64 ELF, arm64 Mach-O
+# (CYRIUS_MACHO_ARM=1) and riscv64 ELF (6.8.1), with CYRIUS_DCE unset and =1:
 #   E  the error fixture exits 1, writes nothing, prints its error and no line of a dead-code note.
 #   T  the twin without the error (anti-vacuous): it builds, and its one dead fn is noted.
 #   U  (6.7.21) a reachable call to an undefined fn — the refusal FIXUP makes itself ("refusing to emit binary"):
@@ -33,6 +33,8 @@ ulimit -c 0
 chmod +x "$T/x86"
 "$T/x86" < src/main_aarch64.cyr > "$T/aarch64" 2> "$T/eb" || { echo "FAIL dce_note_not_after_error: could not build src/main_aarch64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/aarch64"
+"$T/x86" < src/main_riscv64.cyr > "$T/riscv64" 2> "$T/eb" || { echo "FAIL dce_note_not_after_error: could not build src/main_riscv64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
+chmod +x "$T/riscv64"
 fail=0
 pass=0
 _bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
@@ -50,7 +52,7 @@ comp() {
 }
 
 for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO=1 x86" "aarch64-ELF - aarch64" \
-           "arm64-Mach-O CYRIUS_MACHO_ARM=1 aarch64"; do
+           "arm64-Mach-O CYRIUS_MACHO_ARM=1 aarch64" "riscv64-ELF - riscv64"; do
   set -- $cfg
   for dce in 0 1; do
     comp "$2" "$3" "$dce" err
@@ -81,5 +83,5 @@ for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL dce_note_not_after_error: $fail of $((fail + pass)) rows"; exit 1; fi
-[ "$pass" -eq 40 ] || { echo "FAIL dce_note_not_after_error: $pass rows ran, want 40"; exit 1; }
-echo "PASS dce_note_not_after_error: $pass rows — a failed compile prints its error and no dead-code note, a refused reachable undefined call too (x86 ELF, PE, x86 Mach-O, aarch64 ELF, arm64 Mach-O; CYRIUS_DCE unset and 1); the twins and --allow-undef note their dead fn"
+[ "$pass" -eq 48 ] || { echo "FAIL dce_note_not_after_error: $pass rows ran, want 48"; exit 1; }
+echo "PASS dce_note_not_after_error: $pass rows — a failed compile prints its error and no dead-code note, a refused reachable undefined call too (x86 ELF, PE, x86 Mach-O, aarch64 ELF, arm64 Mach-O, riscv64 ELF; CYRIUS_DCE unset and 1); the twins and --allow-undef note their dead fn"

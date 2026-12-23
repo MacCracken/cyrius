@@ -18,16 +18,21 @@
 #             one that is not written, or that this backend declines, names itself and not a neighbour
 #   named     a compiler with one emitter taken away: a program that needs it more than once is refused once, at the first use,
 #             with no image; a program with an error of its own prints that alone; --syntax-only asks about the source,
-#             so it says nothing; a program that does not need it still compiles
+#             so it says nothing; a program that does not need it still compiles, and so does one that names it only
+#             in a fn nothing calls, or in code that is taken back; called from live code that fn is refused, and the
+#             use named is the first one that can be reached
 #
 # mutant: wrong_flags src/backend/riscv64/fixup.cyr EMITELF "S64(O + 48, 0x0038004000000004);" => "S64(O + 48, 0x0038004000000005);" -> "image: e_flags"
 # mutant: wrong_word src/backend/riscv64/emit.cyr ESECURE_STD_FDS "EW(S, 0x02051863);   # bnez a0, next" => "EW(S, 0x02050863);   # bnez a0, next" -> "words: src/backend/riscv64/emit.cyr ESECURE_STD_FDS: word 30 is 0x02050863"
 # mutant: silent_emitter src/backend/riscv64/emit.cyr - "{ return _rv_declined(\"ESWITCH_DISPATCH_TABLE\"); }" => "{ return 0; }" -> "nothing: ESWITCH_DISPATCH_TABLE writes nothing"
 # mutant: names_a_neighbour src/backend/riscv64/emit.cyr - "{ return _rv_declined(\"EVLANES_ST\"); }" => "{ return _rv_declined(\"EVLANES\"); }" -> "nothing: EVLANES_ST calls itself EVLANES"
-# mutant: said_and_passed src/backend/riscv64/emit.cyr _rv_unwritten_say "    _had_error = 1;\n    return 1;" => "    return 1;" -> "named: rc 0"
-# mutant: said_twice src/backend/riscv64/emit.cyr _rv_unwritten "if (vec_get(_rv_uw, i) == name) { return at; }" => "" -> "errors for several uses of one emitter"
-# mutant: beside_the_errors src/backend/riscv64/emit.cyr _rv_unwritten_say "if (_had_error == 1 || _syntax_only == 1)" => "if (_syntax_only == 1)" -> "named: a program with an error of its own"
-# mutant: under_syntax_only src/backend/riscv64/emit.cyr _rv_unwritten_say "if (_had_error == 1 || _syntax_only == 1)" => "if (_had_error == 1)" -> "named: --syntax-only"
+# mutant: said_and_passed src/backend/riscv64/emit.cyr _rv_unwritten_say "    if (_rv_uw_need == 1 && _syntax_only == 0) { _had_error = 1; }\n" => "" -> "named: rc 0"
+# mutant: said_twice src/backend/riscv64/emit.cyr _rv_unwritten_say " && _rv_uw_seen(said, name) == 0" => "" -> "errors for several uses of one emitter"
+# mutant: beside_the_errors src/backend/riscv64/emit.cyr _rv_unwritten_say "if (_had_error == 0 && _syntax_only == 0)" => "if (_syntax_only == 0)" -> "named: a program with an error of its own"
+# mutant: under_syntax_only src/backend/riscv64/emit.cyr _rv_unwritten_say "if (_had_error == 0 && _syntax_only == 0)" => "if (_had_error == 0)" -> "named: --syntax-only"
+# mutant: dead_use_refused src/backend/riscv64/emit.cyr _rv_uw_live "    return 0;\n}" => "    return 1;\n}" -> "named: a use in a fn nothing calls"
+# mutant: live_use_passed src/backend/riscv64/emit.cyr _rv_uw_live "!= 0) { return 1; }" => "!= 0) { return 0; }" -> "named: a use in a fn live code calls"
+# mutant: taken_back_refused src/backend/riscv64/emit.cyr _rv_uw_live "at + 4 > GCP(S) || load32(_codebuf_base + at) != 0" => "at + 4 > GCP(S)" -> "named: a use that is taken back"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no llvm-mc, no qemu-riscv64), named.
@@ -175,6 +180,27 @@ else bad "named: a program with an error of its own: rc $rc, $ne errors: $(grep 
 printf 'syscall(60, 7);\n' > "$T/u.cyr"
 run
 [ "$rc" = 0 ] && [ "$sz" -gt 0 ] && ok "named: a program that does not need it compiles" || bad "named: a program that does not need EVLOAD: rc $rc, $sz bytes"
+# A global's constant literal is emitted, read, and its code taken back. EMOVI is taken away for one value.
+sed 's/^fn EMOVI(S, v): i64 {/& if (v == 7777) { return _rv_unwritten(S, "EMOVI"); }/' $B/emit.cyr > "$T/t/$B/emit.cyr"
+[ "$(diff $B/emit.cyr "$T/t/$B/emit.cyr" | grep -c '^>' || true)" = 1 ] || bad "named: EMOVI was not taken away (its definition is no longer one line of emit.cyr)"
+rc=0; ( cd "$T/t" && "$CC" < src/main_riscv64.cyr ) > "$T/cu" 2> "$T/cu.err" || rc=$?
+[ "$rc" = 0 ] || bad "named: the second copy does not build: $(grep -m1 '^error' "$T/cu.err" || true)"
+printf 'syscall(60, 7777);\n' > "$T/u.cyr"
+run
+[ "$rc" = 1 ] && [ "$ne" = 1 ] || bad "named: EMOVI(7777) is not taken away: rc $rc, $ne errors"
+# Its zero word stays in the image, and nothing runs it.
+printf 'fn d(): i64 { return 7777; }\nsyscall(60, 7);\n' > "$T/u.cyr"
+run
+[ "$rc" = 0 ] && [ "$sz" -gt 0 ] && [ "$ne" = 0 ] && ok "named: a use in a fn nothing calls does not stop the compile" \
+    || bad "named: a use in a fn nothing calls: rc $rc, $sz bytes: $(grep -m1 '^error' "$T/u.err" || true)"
+printf 'fn d(): i64 { return 7777; }\nfn e(): i64 { return\n    7777; }\nsyscall(60, e());\nsyscall(60, 7777);\n' > "$T/u.cyr"
+run
+if [ "$rc" = 1 ] && [ "$sz" = 0 ] && [ "$ne" = 1 ] && grep -q '^error:<source>:3:.*: EMOVI is not written$' "$T/u.err"; then ok "named: a use in a fn live code calls, at the first one that is reached"
+else bad "named: a use in a fn live code calls: rc $rc, $sz bytes, $ne errors, want one, at line 3: $(grep '^error' "$T/u.err" | tr '\n' '|')"; fi
+printf 'struct P { a; b; }\nenum E { GA = 3; }\nvar g = P { 7777, GA };\nsyscall(60, g.b);\n' > "$T/u.cyr"
+run
+[ "$rc" = 0 ] && [ "$sz" -gt 0 ] && [ "$ne" = 0 ] && ok "named: a use that is taken back does not stop the compile" \
+    || bad "named: a use that is taken back: rc $rc, $sz bytes: $(grep -m1 '^error' "$T/u.err" || true)"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 if [ -n "$SKIPS" ]; then echo "SKIP: $G: not found:$SKIPS; the other $GATE_ROWS rows are green (exit 77: a SKIP, not a PASS)"; exit 77; fi

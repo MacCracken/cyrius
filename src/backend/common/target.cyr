@@ -30,6 +30,8 @@
 #   _backend_elf_mode(km)  1: this backend's ELF writer has `kernel;` (1), `shared;` (2), `object;` (3)
 #   _backend_ft_fn(ft)     1: a fixup of type `ft` is a call or an address of a fn
 #   _backend_ft_var(ft)    1: .. names a global
+#   _backend_jump_at(coff, end)  the code offset the direct jump or call at `coff` goes to, -1: there is none; no word
+#                          at or past `end` is read. Only dce_words.cyr asks, so x86 is not asked: it walks bytes
 #
 # tests/gates/platform/backend_questions_answered.sh. CHANGELOG [6.8.1]
 

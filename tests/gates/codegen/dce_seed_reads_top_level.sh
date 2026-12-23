@@ -1,7 +1,7 @@
 #!/bin/sh
 # dce_seed_reads_top_level.sh — 6.7.20 (refactor dce-seed-gaps). FIXUP's dead-code SEED pass reads only the code
-# outside every fn — the gaps between the merged fn ranges, up to the code's end — on x86 and aarch64, and still
-# finds every root there.
+# outside every fn — the gaps between the merged fn ranges, up to the code's end — on x86, aarch64 and riscv64, and
+# still finds every root there.
 #
 # WHY. The seed looks for calls from top-level code: a call outside every fn marks its target live. It read every
 # byte (x86) / word (aarch64) of [0, acp) and asked each E8 / E9 / BL / B whether a fn held it. Under W^X acp is the
@@ -12,7 +12,8 @@
 # byte-identical to the reading of [0, acp)). The count is CYRIUS_DEBUG_PHASES=1's `[dce] <arch> seed done read=N`:
 # deterministic — no timing.
 #
-# ROWS, each on x86 and on the aarch64 cross (src/main_aarch64.cyr built by the tree's compiler):
+# ROWS, each on x86, on the aarch64 cross (src/main_aarch64.cyr built by the tree's compiler) and on the riscv64 one
+# (6.8.1: there acp is the code's end, so R's first half has no pad to leave out and holds the count alone):
 #   R  read: 400 one-line fns and a 3-statement top level — the seed reads under 4,096 bytes while acp (the W^X data
 #      base) is over 1,000,000; and the same fns with 400 top-level calls read more than 400 x 5 bytes (the count is
 #      the top level's, anti-vacuous).
@@ -36,6 +37,8 @@ ulimit -c 0
 chmod +x "$T/x86"
 "$T/x86" < src/main_aarch64.cyr > "$T/aarch64" 2> "$T/eb" || { echo "FAIL dce_seed_reads_top_level: could not build src/main_aarch64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/aarch64"
+"$T/x86" < src/main_riscv64.cyr > "$T/riscv64" 2> "$T/eb" || { echo "FAIL dce_seed_reads_top_level: could not build src/main_riscv64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
+chmod +x "$T/riscv64"
 fail=0
 pass=0
 _bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
@@ -68,13 +71,14 @@ seed() {
   [ "$r" = 0 ] || RD=
 }
 
-for a in x86 aarch64; do
+for a in x86 aarch64 riscv64; do
+  pad=1000000; [ "$a" = riscv64 ] && pad=10000
   seed "$a" few
   RF=$RD; AF=$AC
   seed "$a" many
   RM=$RD
   if [ -z "$RF" ] || [ -z "$AF" ] || [ -z "$RM" ]; then _bad "$a R: no '[dce] .. seed done read=' / 'acp=' line ($(grep -m1 'dce\|error' "$T/e" || echo 'nothing'))"
-  elif [ "$AF" -le 1000000 ]; then _bad "$a R: acp is $AF — the fixture no longer has the W^X pad this row is about (anti-vacuous)"
+  elif [ "$AF" -le "$pad" ]; then _bad "$a R: acp is $AF, want over $pad — the fixture no longer has what this row leaves unread (anti-vacuous)"
   elif [ "$RF" -ge 4096 ]; then _bad "$a R: the seed read $RF bytes of a program with a 3-statement top level (acp $AF) — it is reading inside the fns or past the code's end again"
   elif [ "$RM" -le 2000 ]; then _bad "$a R: 400 top-level calls, and the seed read only $RM bytes — it is not reading the top level"
   else pass=$((pass + 1)); echo "  ok: $a R — read $RF bytes (acp $AF) for 3 top-level statements, $RM for 400 calls"; fi
@@ -87,5 +91,5 @@ for a in x86 aarch64; do
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL dce_seed_reads_top_level: $fail of $((fail + pass)) rows"; exit 1; fi
-[ "$pass" -eq 4 ] || { echo "FAIL dce_seed_reads_top_level: $pass rows ran, want 4"; exit 1; }
-echo "PASS dce_seed_reads_top_level: 4 rows — the seed reads the top-level code only, and finds its roots in every gap, on x86 and aarch64"
+[ "$pass" -eq 6 ] || { echo "FAIL dce_seed_reads_top_level: $pass rows ran, want 6"; exit 1; }
+echo "PASS dce_seed_reads_top_level: 6 rows — the seed reads the top-level code only, and finds its roots in every gap, on x86, aarch64 and riscv64"
