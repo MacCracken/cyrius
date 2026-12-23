@@ -291,12 +291,15 @@ fn _gk_check(S, r): i64 {
     _gk_rs = v;
     return 0;
 }
-# The errors of `a` that `b` has too, and those of a statement with no part of T: whatever T is, it is that text.
+# The errors of `a` that `b` has too, and those of a statement with no part of T: whatever T is, it is that text. One
+# outside the body is an instance's the body minted at types of its own, parsed that once (one at a type of the check's
+# has no body, `_gk_wmang`).
 fn _gk_both(a, b): i64 {
     var v = vec_new();
     var i = 0;
     while (i < vec_len(a)) {
-        if (_gk_rec_at(b, vec_get(a, i)) >= 0 || _unp_in(_gk_cln, _gk_stof(vec_get(a, i))) == 1) { _gk_copy4(v, a, i); }
+        var k = vec_get(a, i);
+        if (_gk_rec_at(b, k) >= 0 || _unp_in(_gk_cln, _gk_stof(k)) == 1 || k < _gk_s0 || k >= _gk_e) { _gk_copy4(v, a, i); }
         i = i + 4;
     }
     return v;

@@ -29,7 +29,8 @@
 # said it) and E5, controls as the V and L rows are; each mutant below reddens its row.
 #
 # mutant: M-GK1 src/frontend/parse/fn/stub_check.cyr _gk_run "            _gk_check(S, r);" => "            _gk_rs = vec_new();" -> "S1 "
-# mutant: M-GK2 src/frontend/parse/fn/stub_check.cyr _gk_both "if (_gk_rec_at(b, vec_get(a, i)) >= 0 ||" => "if (1 == 1 ||" -> "V1 "
+# mutant: M-GK2 src/frontend/parse/fn/stub_check.cyr _gk_both "if (_gk_rec_at(b, k) >= 0 ||" => "if (1 == 1 ||" -> "V1 "
+# mutant: M-GK31 src/frontend/parse/fn/stub_check.cyr _gk_both " || k < _gk_s0 || k >= _gk_e)" => ")" -> "G2 "
 # mutant: M-GK3 src/frontend/parse/fn/stub_check.cyr _gk_dup "if (nq == 0) { if (vec_get(v, i + 1) < 0 - 1) { return 1; } }" => "if (vec_get(v, i + 1) < 0 - 1) { return 1; }" -> "E3 "
 # mutant: M-GK4 src/frontend/parse/stmt.cyr PARSE_STMT "if (_gk_on == 1) { _gk_latch(S, before); }" => "" -> "E3 "
 # mutant: M-GK5 src/frontend/parse/fn/stub_check.cyr _gk_tpat "    if (c == 87) { return _gk_tp0; }" => "" -> "E4 "
@@ -385,6 +386,18 @@ ${E}14: 'idv' expects 1 argument, got 2
 ${E}15: 'mkb' expects 2 arguments, got 1
 ${E}16: $W
 ${E}17: $W"
+
+G2="${DH}fn bad<U>(x: U): i64 { var q: U = x; return two(q, 1); }
+fn via<U>(x: U): i64 { return bad(x); }
+"
+GE="${E}6:49: a struct value cannot be passed to an integer parameter - 'q' is the struct 'P3', passed to parameter 'a' of 'two'"
+no G2 "an instance it alone mints at a type of its own: the instance's error" "${G2}fn g<T>(p: *P3): T { bad(GL); return *p; }
+$MN" "$GE"
+no G3 "through a chain, from two stubs, beside a value of T: once" "${G2}fn g<T>(p: *P3): T { via(GL); return *p; }
+fn h<T>(p: *P3): T { bad(GL); return *p; }
+fn k<T>(x: T): i64 { x.a = bad(GL); bad(x); two(1); return bad(x.a); }
+$MN" "$GE
+${E}10: $W"
 
 echo "=== M: a generic method, an un-inherited trait default ==="
 no M1 "a generic method nothing calls" "${DH}impl Mx {
