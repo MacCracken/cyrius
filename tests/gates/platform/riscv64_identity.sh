@@ -19,8 +19,9 @@
 #   named     a compiler with one emitter taken away: a program that needs it more than once is refused once, at the first use,
 #             with no image; a program with an error of its own prints that alone; --syntax-only asks about the source,
 #             so it says nothing; a program that does not need it still compiles, and so does one that names it only
-#             in a fn nothing calls, or in code that is taken back; called from live code that fn is refused, and the
-#             use named is the first one that can be reached
+#             in a fn nothing calls, or in code that is taken back, whatever is written there after it (--allow-undef's trap
+#             for an undefined fn, a block's own zero bytes); called from live code that fn is refused, and the use named
+#             is the first one that can be reached
 #
 # mutant: wrong_flags src/backend/riscv64/fixup.cyr EMITELF "S64(O + 48, 0x0038004000000004);" => "S64(O + 48, 0x0038004000000005);" -> "image: e_flags"
 # mutant: wrong_word src/backend/riscv64/emit.cyr ESECURE_STD_FDS "EW(S, 0x02051863);   # bnez a0, next" => "EW(S, 0x02050863);   # bnez a0, next" -> "words: src/backend/riscv64/emit.cyr ESECURE_STD_FDS: word 30 is 0x02050863"
@@ -32,7 +33,9 @@
 # mutant: under_syntax_only src/backend/riscv64/emit.cyr _rv_unwritten_say "if (_had_error == 0 && _syntax_only == 0)" => "if (_had_error == 0)" -> "named: --syntax-only"
 # mutant: dead_use_refused src/backend/riscv64/emit.cyr _rv_uw_live "    return 0;\n}" => "    return 1;\n}" -> "named: a use in a fn nothing calls"
 # mutant: live_use_passed src/backend/riscv64/emit.cyr _rv_uw_live "!= 0) { return 1; }" => "!= 0) { return 0; }" -> "named: a use in a fn live code calls"
-# mutant: taken_back_refused src/backend/riscv64/emit.cyr _rv_uw_live "at + 4 > GCP(S) || load32(_codebuf_base + at) != 0" => "at + 4 > GCP(S)" -> "named: a use that is taken back"
+# mutant: taken_back_refused src/backend/riscv64/emit.cyr _rv_uw_settle "at + 4 > GCP(S) || load32(_codebuf_base + at) != 0" => "at + 4 > GCP(S)" -> "named: a use that is taken back"
+# mutant: judged_after_the_patch src/backend/riscv64/fixup.cyr FIXUP "    _rv_uw_settle(S);\n    _rv_patch_fns(S, fcnt_pre);\n" => "    _rv_patch_fns(S, fcnt_pre);\n    _rv_uw_settle(S);\n" -> "named: a use that is taken back, and the call of an undefined fn there"
+# mutant: zeros_of_a_block src/backend/riscv64/emit.cyr EB "    if (cp <= _rv_uw_at) { _rv_uw_back(cp); }\n" => "" -> "named: a use that is taken back, and a block's own zero bytes there"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no llvm-mc, no qemu-riscv64), named.
@@ -201,6 +204,18 @@ printf 'struct P { a; b; }\nenum E { GA = 3; }\nvar g = P { 7777, GA };\nsyscall
 run
 [ "$rc" = 0 ] && [ "$sz" -gt 0 ] && [ "$ne" = 0 ] && ok "named: a use that is taken back does not stop the compile" \
     || bad "named: a use that is taken back: rc $rc, $sz bytes: $(grep -m1 '^error' "$T/u.err" || true)"
+# What is written there next can be zeros too, and is no use of the emitter.
+back() {   # back <what> <the statement behind the global>
+    printf 'struct P { a; b; }\nenum E { GA = 3; }\nvar g = P { 7777, GA };\n%s\nsyscall(60, g.b);\n' "$2" > "$T/u.cyr"
+    run --allow-undef
+    [ "$rc" = 0 ] && [ "$sz" -gt 0 ] && [ "$ne" = 0 ] && ok "named: a use that is taken back, and $1 there" \
+        || bad "named: a use that is taken back, and $1 there: rc $rc, $sz bytes: $(grep -m1 '^error' "$T/u.err" || true)"
+}
+back "the call of an undefined fn" 'nope();'
+back "a block's own zero bytes" 'asm { 0x00; 0x00; 0x00; 0x00; }'
+printf 'nope();\nsyscall(60, 7777);\n' > "$T/u.cyr"
+run --allow-undef
+[ "$rc" = 1 ] && [ "$sz" = 0 ] && [ "$ne" = 1 ] && ok "named: --allow-undef is not for an emitter" || bad "named: --allow-undef: rc $rc, $sz bytes, $ne errors, want one error and no image"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 if [ -n "$SKIPS" ]; then echo "SKIP: $G: not found:$SKIPS; the other $GATE_ROWS rows are green (exit 77: a SKIP, not a PASS)"; exit 77; fi
