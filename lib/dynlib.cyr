@@ -38,7 +38,13 @@ enum DynlibError {
 #   dynlib_sym(handle, name)  → function pointer (address) or 0 if not found
 #   dynlib_close(handle)      → 0
 #
-# DynLib struct layout (120 bytes):
+# A handle is good from dynlib_open to the dynlib_close that ends it, whatever happens to the
+# program's heap in between: nothing the loader keeps is in alloc() memory (6.8.1). Opening a
+# library again gives the same handle and counts; it is unmapped by the close that matches the
+# first open, unless another loaded library uses it.
+# The list of loaded libraries has no lock: one thread at a time opens and closes.
+#
+# DynLib struct layout (_DYNLIB_HANDLE bytes, a private mapping of its own):
 #   +0:  base            — mmap'd base address
 #   +8:  size            — mmap'd total span
 #   +16: dynsym          — pointer to .dynsym section
@@ -54,6 +60,8 @@ enum DynlibError {
 #   +96: rela_size       — bytes
 #   +104: jmprel_addr    — absolute address of .rela.plt
 #   +112: jmprel_size    — bytes
+#   +120: opens          — dynlib_open calls that returned it, not closed yet
+#   +128: bound          — 1 once a relocation of another library points into this one
 
 # ================================================================
 # ELF64 constants
@@ -134,6 +142,27 @@ enum ElfSizes {
 # calling the resolver; callers see the concrete implementation
 # pointer rather than the resolver address.
 var _dynlib_ifunc_safe = 0;
+
+# ================================================================
+# What the loader keeps
+# ================================================================
+
+# ⛔ 6.8.1 — WHAT THE LOADER KEEPS IS NEVER alloc() MEMORY. The handles, the block behind %fs and
+# libc's empty environ came from alloc(), while the registry, the thread register and libc went on
+# pointing at them. After alloc_reset(), or the reset of the alloc_push scope the call ran in,
+# dynlib_open answered a handle that found nothing, or another library's; the next library's
+# imports were looked up through the dead ones (19 left at 0, or a SIGSEGV); and libc wrote errno
+# into the program's data. CHANGELOG [6.8.1]
+const _DYNLIB_HANDLE = 136;
+const _DYNLIB_OPENS = 120;
+const _DYNLIB_BOUND = 128;
+
+# `n` zeroed bytes the loader keeps: a private anonymous mapping, 0 when refused. The heap's
+# single-allocation bound, ALLOC_MAX, still applies. CHANGELOG [6.8.1]
+fn _dynlib_map(n): i64 {
+    if (n > ALLOC_MAX) { return 0; }
+    return mmap_anon(n);
+}
 
 # ================================================================
 # DynLib struct accessors
@@ -434,16 +463,44 @@ fn _dynlib_register(name, handle): i64 {
     return 0;
 }
 
-# Resolve a symbol across ALL loaded libraries
-fn _dynlib_resolve_global(name): i64 {
+# Take a library's entry out of the registry; the others keep their order, which is the order
+# imports are looked up in. dynlib_close left the entry, so the next dynlib_open of that library
+# answered the handle of an unmapped one. CHANGELOG [6.8.1]
+fn _dynlib_unregister(handle): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < _dynlib_reg_count) {
+        var e = &_dynlib_registry + i * 16;
+        if (load64(e + 8) != handle) {
+            store64(&_dynlib_registry + n * 16, load64(e));
+            store64(&_dynlib_registry + n * 16 + 8, load64(e + 8));
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    _dynlib_reg_count = n;
+    return 0;
+}
+
+# The address the loaded libraries give `name`, first loaded first, for an import of library `user`
+# (0: for no library). A library that answers another's import is marked: dynlib_close keeps it.
+fn _dynlib_bind(user, name): i64 {
     var i = 0;
     while (i < _dynlib_reg_count) {
         var h = load64(&_dynlib_registry + i * 16 + 8);
         var addr = dynlib_sym(h, name);
-        if (addr != 0) { return addr; }
+        if (addr != 0) {
+            if (user != 0 && user != h) { store64(h + _DYNLIB_BOUND, 1); }
+            return addr;
+        }
         i = i + 1;
     }
     return 0;
+}
+
+# Resolve a symbol across ALL loaded libraries
+fn _dynlib_resolve_global(name): i64 {
+    return _dynlib_bind(0, name);
 }
 
 # Try to find a .so file on common search paths
@@ -520,7 +577,7 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
                     continue;
                 }
                 var sym_name = dynstr + st_name_off;
-                var addr = _dynlib_resolve_global(sym_name);
+                var addr = _dynlib_bind(handle, sym_name);
                 if (addr != 0) {
                     var r_offset = load64(pos);
                     if (r_offset < span) {
@@ -636,8 +693,10 @@ fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): 
 # ================================================================
 
 # Open a shared library (.so file) with full dynamic linking.
-# Loads dependencies recursively, processes relocations, runs init.
-# Returns handle pointer or 0 on failure.
+# Loads dependencies recursively, processes relocations. (Its initialisers are dynlib_init's.)
+# Returns handle pointer or 0 on failure. The handle stays good across alloc_reset() and the end of
+# an alloc_push scope. A library that is already loaded is not loaded again: the same handle, one
+# more open for dynlib_close to match.
 fn dynlib_open(path): i64 {
     # v6.2.43: agnos is static-only — no dynamic linking, no ELF .so loader. The
     # raw Linux syscalls below (mmap/open/read/…) mis-dispatch on agnos, so fail
@@ -662,7 +721,10 @@ fn dynlib_open(path): i64 {
     #else
     # Check if already loaded
     var existing = _dynlib_find_loaded(path);
-    if (existing != 0) { return existing; }
+    if (existing != 0) {
+        store64(existing + _DYNLIB_OPENS, load64(existing + _DYNLIB_OPENS) + 1);
+        return existing;
+    }
 
     # Open the file
     var fd = syscall(2, path, 0, 0);  # open(path, O_RDONLY, 0)
@@ -832,9 +894,10 @@ fn dynlib_open(path): i64 {
     if (gnuhash_vaddr != 0) { gnuhash = bias + gnuhash_vaddr; }
     var nsyms = _estimate_nsyms(symtab_vaddr, strtab_vaddr);
 
-    # Allocate handle
-    var h = alloc(120);
+    # The handle: a mapping of its own, the registry keeps it (see _dynlib_map)
+    var h = _dynlib_map(_DYNLIB_HANDLE);
     if (h == 0) { cyr_munmap(base, span); return 0; }
+    store64(h + _DYNLIB_OPENS, 1);
     store64(h, base);
     store64(h + 8, span);
     store64(h + 16, dynsym);
@@ -862,7 +925,7 @@ fn dynlib_open(path): i64 {
     # Register before loading deps (prevents circular loading)
     _dynlib_register(path, h);
 
-    # Load dependencies (DT_NEEDED)
+    # Load dependencies (DT_NEEDED). Nothing closes these opens: a dependency stays loaded.
     var needed_count = load64(dinfo + 152);
     var ni = 0;
     while (ni < needed_count) {
@@ -910,7 +973,7 @@ fn dynlib_open(path): i64 {
 # `__libc_start_main`; a statically-linked Cyrius binary has to do
 # it by hand.
 #
-# Layout: 4KB zero-filled buffer with two NPTL-compatible anchors —
+# Layout: 4KB zero-filled private mapping with two NPTL-compatible anchors —
 #   offset  0: tcb->self  (pointer to the block itself)
 #   offset 16: self       (NPTL requires this for __pthread_self())
 # Then `arch_prctl(ARCH_SET_FS, tls)` installs the base. After this
@@ -918,8 +981,11 @@ fn dynlib_open(path): i64 {
 # internals that touch `%fs:N` for small `N` see zeroed slots
 # instead of segfaulting.
 #
+# Each call maps a block of its own: %fs belongs to the calling thread, and a block another thread
+# still runs on cannot be reused. It outlives alloc_reset(). CHANGELOG [6.8.1]
+#
 # Returns the TLS block pointer (caller can keep it for debugging)
-# or 0 if the syscall failed.
+# or 0 if the mapping or the syscall was refused.
 fn dynlib_bootstrap_tls(): i64 {
     # v6.2.43: agnos static-only — no glibc TLS bootstrap (raw syscalls
     # mis-dispatch). Fail closed. (agnos-portability-sweep-residuals, part 2.)
@@ -948,10 +1014,8 @@ fn dynlib_bootstrap_tls(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #else
-    var tls = alloc(4096);
+    var tls = _dynlib_map(4096);
     if (tls == 0) { return 0; }
-    var i = 0;
-    while (i < 4096) { store8(tls + i, 0); i = i + 1; }
     store64(tls, tls);            # tcb->self
     store64(tls + 16, tls);       # NPTL self-pointer
     # arch_prctl(ARCH_SET_FS=0x1002, tls) — x86_64 syscall 158, and x86-only: the aarch64
@@ -963,7 +1027,7 @@ fn dynlib_bootstrap_tls(): i64 {
     #ifndef CYRIUS_TARGET_MACOS
     #ifdef CYRIUS_ARCH_X86
     var rc = syscall(158, 0x1002, tls);
-    if (rc != 0) { return 0; }
+    if (rc != 0) { cyr_munmap(tls, 4096); return 0; }
     return tls;
     #endif
     #endif
@@ -1082,6 +1146,11 @@ fn dynlib_bootstrap_locale(hc): i64 {
     return 0;
 }
 
+# The empty environment dynlib_bootstrap_environ gives libc: env[0] = NULL, and one word of slack —
+# libc sometimes reads one past. Static, and never written: libc keeps its address for good (it was
+# 16 bytes from alloc(); after an alloc_reset() getenv read the program's data). CHANGELOG [6.8.1]
+var _dynlib_empty_env: i64[2];
+
 # Populate glibc's `__environ` / `environ` globals with a valid
 # empty-but-terminated env array so getenv() doesn't dereference
 # null. `__libc_start_main` normally sets these from argv's envp;
@@ -1096,7 +1165,7 @@ fn dynlib_bootstrap_locale(hc): i64 {
 #   0  — both symbols located and initialised
 #   1  — hc is null
 #   2  — neither `__environ` nor `environ` symbol exported
-#   3  — alloc failed
+# (3 was "alloc failed"; nothing is allocated since 6.8.1.)
 #
 # Usage (after the other bootstraps):
 #   dynlib_bootstrap_cpu_features();
@@ -1118,12 +1187,8 @@ fn dynlib_bootstrap_environ(hc): i64 {
     if (fp_env == 0) {
         if (fp_env2 == 0) { return 2; }
     }
-    var empty = alloc(16);
-    if (empty == 0) { return 3; }
-    store64(empty, 0);       # env[0] = NULL (terminator)
-    store64(empty + 8, 0);   # slack — libc sometimes reads one past
-    if (fp_env  != 0) { store64(fp_env,  empty); }
-    if (fp_env2 != 0) { store64(fp_env2, empty); }
+    if (fp_env  != 0) { store64(fp_env,  &_dynlib_empty_env); }
+    if (fp_env2 != 0) { store64(fp_env2, &_dynlib_empty_env); }
     return 0;
 }
 
@@ -1244,12 +1309,26 @@ fn dynlib_sym(handle, name): i64 {
     return _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, bias, name);
 }
 
-# Close a loaded library (unmap)
+# Close a loaded library: undo one dynlib_open. Always 0.
+#
+# The library is unmapped by the close that matches its first open; its handle and every address
+# dynlib_sym gave for it are dead from then on, and opening it again loads it afresh. Until then a
+# second handle to it (dynlib_open answers the same one) keeps working. A library another loaded one
+# uses stays for the life of the process, however often it is closed: one that was loaded as a
+# dependency, and one that another's relocations point into. It is found again by the next
+# dynlib_open. The dependencies of a closed library stay loaded too.
+#
+# It used to unmap at once and leave the registry entry: open, close and open again answered the dead
+# handle (dynlib_sym crashed), as did the next library's search for its imports. CHANGELOG [6.8.1]
 fn dynlib_close(handle): i64 {
     if (handle == 0) { return 0; }
-    var base = _dynlib_base(handle);
-    var size = _dynlib_size(handle);
-    cyr_munmap(base, size);
+    var opens = load64(handle + _DYNLIB_OPENS);
+    if (opens > 0) { opens = opens - 1; }
+    store64(handle + _DYNLIB_OPENS, opens);
+    if (opens > 0 || load64(handle + _DYNLIB_BOUND) == 1) { return 0; }
+    _dynlib_unregister(handle);
+    cyr_munmap(_dynlib_base(handle), _dynlib_size(handle));
+    cyr_munmap(handle, _DYNLIB_HANDLE);
     return 0;
 }
 

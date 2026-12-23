@@ -1,0 +1,10 @@
+# dynlib.txt — 6.8.1: what lib/dynlib.cyr keeps is in mappings of its own, never in alloc() memory, and
+# dynlib_close undoes one open (issues/archived/2026-12-22-dynlib-handles-do-not-survive-alloc-reset.md).
+# The killer's groups run in forked children, so a mutant that crashes the loader is that group's red row.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+dynlib_kept_on_the_heap lib/dynlib.cyr _dynlib_map "return mmap_anon(n);" => "return alloc(n);" -> crossos/dynlib_survives_alloc_reset.tcyr "R1 the handle still finds the word"
+dynlib_fs_block_on_the_heap lib/dynlib.cyr dynlib_bootstrap_tls "_dynlib_map(4096)" => "alloc(4096)" -> crossos/dynlib_survives_alloc_reset.tcyr "T a write to them changes no word of the program's megabyte"
+dynlib_environ_on_the_heap lib/dynlib.cyr dynlib_bootstrap_environ "if (fp_env2 != 0) { store64(fp_env2, &_dynlib_empty_env); }" => "if (fp_env2 != 0) { store64(fp_env2, alloc(16)); }" -> crossos/dynlib_survives_alloc_reset.tcyr "E environ and __environ name one array"
+dynlib_close_leaves_the_entry lib/dynlib.cyr dynlib_close "    _dynlib_unregister(handle);\n" => "" -> crossos/dynlib_survives_alloc_reset.tcyr "C1 loaded afresh, and its handle finds the word"
+dynlib_close_ignores_the_opens lib/dynlib.cyr dynlib_close "if (opens > 0 || " => "if (" -> crossos/dynlib_survives_alloc_reset.tcyr "C3 the second handle finds the word"
+dynlib_close_of_a_used_library lib/dynlib.cyr dynlib_close " || load64(handle + _DYNLIB_BOUND) == 1" => "" -> crossos/dynlib_survives_alloc_reset.tcyr "C4 whose import still reads the word"

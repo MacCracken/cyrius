@@ -884,11 +884,15 @@ so a PE build that links the file warns at nothing (6.7.20).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate |
+| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open |
 | `dynlib_open_r` | `dynlib_open_r(path) → Result<handle, DynlibError>` | Result variant (v5.8.31) — distinguishes `DynlibNotFound` (open failed) from `DynlibBadElf` (open ok, parse failed) |
 | `dynlib_sym` | `dynlib_sym(handle, name) → addr/0` | Symbol lookup (GNU hash if available, else linear scan) |
 | `dynlib_sym_r` | `dynlib_sym_r(handle, name) → Result<addr, DynlibError>` | Result variant; null handle → `Err(DynlibNotFound)`, missing symbol → `Err(DynlibSymMissing)` |
-| `dynlib_close` | `dynlib_close(handle) → 0` | Unmap |
+| `dynlib_close` | `dynlib_close(handle) → 0` | Undo one open; the last one unmaps the library, unless another loaded library uses it (6.8.1: the first close unmapped it, and opening it again gave the dead handle) |
+
+Nothing the loader keeps is in `alloc()` memory: a handle, the block `dynlib_bootstrap_tls` puts behind `%fs` (one a call) and
+the empty environment `dynlib_bootstrap_environ` gives libc outlive `alloc_reset()` and an `alloc_push` scope (6.8.1). The
+list of loaded libraries has no lock: open and close from one thread at a time.
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 
