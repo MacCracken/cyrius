@@ -563,6 +563,13 @@ $MN" 3
 ok V7 "a walk of a T's vec whose body declares its variable's name again" "${VH}fn a1<T>(x: T, n): i64 { for v in x.o { var v = 1; n = v; } for v in x.o { var v = v; n = v; if (n) { continue; } break; } return n; }
 $MN" 3
 
+RP=$(awk 'BEGIN { for (i = 0; i < 130; i++) print "match x.a { 1 => { x.b = 3; } 2 => { x.a = 2; } 3 => { x.c = 2; } _ => { x.b = 1; } }"; for (i = 0; i < 1100; i++) print "x.ar[n] = 1;" }')
+ok V8 "a body with fewer jumps than x86's table holds, whatever its copy has" "struct TT { a; b; c; ar: i64[4]; }
+fn g<T>(x: T, n: i64): i64 {
+$RP
+return x.a; }
+$MN" 3
+
 echo "=== L: nothing of the check is left ==="
 # The two sources differ in the never-called bodies alone, which emit nothing: the images and the notes are equal.
 LT="fn main(): i64 { var a = P3 { 1, 2, 0 }; return tp(a) + two(1, 1); }

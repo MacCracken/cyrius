@@ -793,6 +793,7 @@ fn PARSE_STMT(S): i64 {
     _agc_ovr = ov;
     _rd_exit();
     _xd_check(S, _xd0, "statement");
+    if (_gk_on == 1) { S64(S + 0x19E000, 0); }   # 6.8.1: a checked copy, whose code is dropped, has jumps no instance has: no cap on them
     if (_panic == 1) {
         if (_gk_on == 1) { _gk_latch(S, before); }   # 6.8.1: in a never-called generic's checked copy
         _stmt_resync(S, before);   # 6.7.11: an in-sync pair refusal resyncs here
