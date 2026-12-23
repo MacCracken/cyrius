@@ -395,18 +395,19 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 
 ## The architecture ladders
 
-The second column is the fn whose body the ladder is in; `-` stands between fns.
+The second column is the fn whose body the ladder is in; `-` stands between fns. In the third, `another` is riscv64, the
+only other architecture a ladder names.
 
 <!-- inventory: ladders -->
 | at | fn | names | a third architecture compiles | then |
 |---|---|---|---|---|
 | `lib/alloc.cyr:136` | `_alloc_lock_acquire` | x86 | aarch64's arm | `return 0;` |
 | `lib/alloc.cyr:146` | `_alloc_lock_release` | x86 | aarch64's arm | `atomic_store(&_alloc_lock, 0);` |
-| `lib/atomic.cyr:94` | `atomic_load_acquire` | x86, aarch64 | an error that names the fn | `return ret;` |
-| `lib/atomic.cyr:120` | `atomic_store_release` | x86, aarch64 | an error that names the fn | `return 0;` |
-| `lib/atomic.cyr:147` | `atomic_cas` | x86, aarch64 | an error that names the fn | `return ret;` |
-| `lib/atomic.cyr:222` | `atomic_fetch_add` | x86, aarch64 | an error that names the fn | `return ret;` |
-| `lib/atomic.cyr:271` | `atomic_fence` | x86, aarch64 | an error that names the fn | `return 0;` |
+| `lib/atomic.cyr:100` | `atomic_load_acquire` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/atomic.cyr:136` | `atomic_store_release` | x86, aarch64, another | an error that names the fn | `return 0;` |
+| `lib/atomic.cyr:173` | `atomic_cas` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/atomic.cyr:266` | `atomic_fetch_add` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/atomic.cyr:326` | `atomic_fence` | x86, aarch64, another | an error that names the fn | `return 0;` |
 | `lib/chrono.cyr:269` | `_chrono_init_mdays` | x86 | aarch64's arm | `_chrono_mdays = t;    # publish only once the table is compl` |
 | `lib/cpuid.cyr:23` | `_simd_cpuid_probe` | x86 | nothing, and says why | `return 0;` |
 | `lib/cpuid.cyr:58` | `_simd_xcr0_probe` | x86 | nothing, and says why | `return 0;` |
@@ -417,17 +418,17 @@ The second column is the fn whose body the ladder is in; `-` stands between fns.
 | `lib/dynlib.cyr:1228` | `dynlib_bootstrap_tls` | x86 | aarch64's arm | `var block = _dynlib_map(_DYNLIB_TLS_BLOCK);` |
 | `lib/dynlib.cyr:1263` | `dynlib_bootstrap_tls` | x86 | nothing, and says why | `}` |
 | `lib/dynlib.cyr:1282` | `dynlib_bootstrap_tls` | x86 | aarch64's arm | `}` |
-| `lib/fdlopen.cyr:224` | `dl_setjmp` | x86, aarch64 | nothing: the fn answers at its other ladder | `}` |
-| `lib/fdlopen.cyr:279` | `dl_setjmp` | x86, aarch64 | an error that names the fn | `}` |
-| `lib/fdlopen.cyr:296` | `dl_longjmp` | x86, aarch64 | nothing: the fn answers at its other ladder | `}` |
-| `lib/fdlopen.cyr:339` | `dl_longjmp` | x86, aarch64 | an error that names the fn | `}` |
-| `lib/fdlopen.cyr:477` | `fdlopen_helper_available` | x86 | aarch64's arm | `if (_fdlopen_must_trust() == 1) { return _fdlopen_verify_tru` |
-| `lib/fdlopen.cyr:540` | `_fdlopen_mmap_elf_v` | x86 | aarch64's arm | `var oflags = 0;                    # O_RDONLY` |
-| `lib/fdlopen.cyr:822` | `_fdlopen_enter_ldso` | x86 | nothing, and says why | `return 0;  # unreachable` |
-| `lib/fdlopen.cyr:908` | `fdlopen_init` | x86 | nothing, and says why | `store64(state + FDL_STATUS, 0 - 6);` |
-| `lib/fdlopen.cyr:947` | `fdlopen_init_full` | x86 | nothing, and says why | `store64(state + FDL_STATUS, 0 - 6);` |
-| `lib/fdlopen.cyr:987` | `_fdlopen_verify_trusted` | x86 | aarch64's arm | `var st[144];` |
-| `lib/fdlopen.cyr:1022` | `fdlopen_init_trusted` | x86 | nothing, and says why | `if (state != 0) { store64(state + FDL_STATUS, 0 - 6); }` |
+| `lib/fdlopen.cyr:228` | `dl_setjmp` | x86, aarch64, another | nothing: the fn answers at its other ladder | `}` |
+| `lib/fdlopen.cyr:303` | `dl_setjmp` | x86, aarch64, another | an error that names the fn | `}` |
+| `lib/fdlopen.cyr:322` | `dl_longjmp` | x86, aarch64, another | nothing: the fn answers at its other ladder | `}` |
+| `lib/fdlopen.cyr:386` | `dl_longjmp` | x86, aarch64, another | an error that names the fn | `}` |
+| `lib/fdlopen.cyr:526` | `fdlopen_helper_available` | x86 | aarch64's arm | `if (_fdlopen_must_trust() == 1) { return _fdlopen_verify_tru` |
+| `lib/fdlopen.cyr:589` | `_fdlopen_mmap_elf_v` | x86 | aarch64's arm | `var oflags = 0;                    # O_RDONLY` |
+| `lib/fdlopen.cyr:871` | `_fdlopen_enter_ldso` | x86 | nothing, and says why | `return 0;  # unreachable` |
+| `lib/fdlopen.cyr:957` | `fdlopen_init` | x86 | nothing, and says why | `store64(state + FDL_STATUS, 0 - 6);` |
+| `lib/fdlopen.cyr:996` | `fdlopen_init_full` | x86 | nothing, and says why | `store64(state + FDL_STATUS, 0 - 6);` |
+| `lib/fdlopen.cyr:1036` | `_fdlopen_verify_trusted` | x86 | aarch64's arm | `var st[144];` |
+| `lib/fdlopen.cyr:1071` | `fdlopen_init_trusted` | x86 | nothing, and says why | `if (state != 0) { store64(state + FDL_STATUS, 0 - 6); }` |
 | `lib/fnptr.cyr:119` | `fncall0` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
 | `lib/fnptr.cyr:182` | `fncall0` | x86, aarch64 | its own arm | `return result;` |
 | `lib/fnptr.cyr:194` | `fncall1` | x86, aarch64 | nothing: the fn answers at its other ladder | `return result;` |
@@ -449,17 +450,17 @@ The second column is the fn whose body the ladder is in; `-` stands between fns.
 | `lib/hashmap_fast.cyr:68` | `_fhm_probe16` | x86 | aarch64's arm | `return result;` |
 | `lib/math.cyr:1180` | `f64_fma` | x86, aarch64 | its own arm | `if (f64_is_nan(r) == 1) { return _F64M_DNAN; }` |
 | `lib/poison.cyr:171` | `_poison_lock_release` | x86 | aarch64's arm | `atomic_store(&_poison_lock, 0);` |
-| `lib/regression.cyr:1028` | `_regression_sigpipe_hold` | x86, aarch64 | an error that names the fn | `if (rc != 0) { return 0; }` |
+| `lib/regression.cyr:1029` | `_regression_sigpipe_hold` | x86, aarch64, another | an error that names the fn | `if (rc != 0) { return 0; }` |
 | `lib/simd.cyr:53` | - | x86 | no arm has code | `fn f64v2_splat(x_bits): f64v2 {` |
 | `lib/simd.cyr:152` | - | x86 | no arm has code | `fn f64v4_splat(x_bits): f64v4 {` |
 | `lib/simd.cyr:282` | - | x86 | no arm has code | `fn f32v4_splat(x_bits): f32v4 {` |
 | `lib/simd.cyr:516` | - | x86 | no arm has code | `fn i32v4_splat(x): i32v4 {` |
 | `lib/simd.cyr:566` | - | x86 | no arm has code | `fn i64v2_splat(x): i64v2 {` |
-| `lib/string.cyr:61` | `streq` | x86, aarch64 | aarch64's arm | `}` |
-| `lib/string.cyr:137` | `memeq` | x86, aarch64 | aarch64's arm | `}` |
-| `lib/string.cyr:348` | `memcpy` | x86 | aarch64's arm | `if ((dst & 7) != 0) {` |
-| `lib/string.cyr:407` | `memmove` | x86 | aarch64's arm | `if (((dst + n) & 7) != 0) {` |
-| `lib/string.cyr:451` | `memmove` | x86 | aarch64's arm | `if ((dst & 7) != 0) {` |
+| `lib/string.cyr:61` | `streq` | x86, aarch64, another | aarch64's arm | `}` |
+| `lib/string.cyr:139` | `memeq` | x86, aarch64, another | aarch64's arm | `}` |
+| `lib/string.cyr:352` | `memcpy` | x86 | aarch64's arm | `if ((dst & 7) != 0) {` |
+| `lib/string.cyr:411` | `memmove` | x86 | aarch64's arm | `if (((dst + n) & 7) != 0) {` |
+| `lib/string.cyr:455` | `memmove` | x86 | aarch64's arm | `if ((dst & 7) != 0) {` |
 | `lib/sync.cyr:147` | `mutex_lock` | x86 | aarch64's arm | `return 0;` |
 | `lib/sync.cyr:159` | `mutex_trylock` | x86 | aarch64's arm | `return 1;` |
 | `lib/sync.cyr:171` | `mutex_timedlock` | x86 | aarch64's arm | `return 1;` |
@@ -468,13 +469,13 @@ The second column is the fn whose body the ladder is in; `-` stands between fns.
 | `lib/syscalls.cyr:39` | - | x86, aarch64 | **nothing** | `fn sys_clock_monotonic_ns(): i64 {` |
 | `lib/syscalls.cyr:222` | `signal_ignore` | x86, aarch64 | **nothing** | `}` |
 | `lib/syscalls.cyr:279` | `signal_default` | x86, aarch64 | **nothing** | `}` |
-| `lib/thread.cyr:214` | `_thread_spawn` | x86, aarch64 | an error that names the fn | `return ret;` |
-| `lib/thread.cyr:325` | `_thread_spawn_detached` | x86, aarch64 | an error that names the fn | `return ret;` |
+| `lib/thread.cyr:214` | `_thread_spawn` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/thread.cyr:353` | `_thread_spawn_detached` | x86, aarch64, another | an error that names the fn | `return ret;` |
 | `lib/thread_local.cyr:164` | - | x86 | nothing, and says why | `var _tlocal_foreign = 0;    # set by thread_local_use_foreig` |
-| `lib/thread_local.cyr:592` | `_tlocal_install` | x86 | nothing: the fn answers at its other ladder | `}` |
-| `lib/thread_local.cyr:596` | `_tlocal_install` | x86, aarch64 | an error that names the fn | `}` |
-| `lib/thread_local.cyr:660` | `thread_local_get` | x86, aarch64 | an error that names the fn | `return ret;` |
-| `lib/thread_local.cyr:704` | `thread_local_set` | x86, aarch64 | an error that names the fn | `return 0;` |
+| `lib/thread_local.cyr:593` | `_tlocal_install` | x86 | nothing: the fn answers at its other ladder | `}` |
+| `lib/thread_local.cyr:597` | `_tlocal_install` | x86, aarch64, another | an error that names the fn | `}` |
+| `lib/thread_local.cyr:670` | `thread_local_get` | x86, aarch64, another | an error that names the fn | `return ret;` |
+| `lib/thread_local.cyr:725` | `thread_local_set` | x86, aarch64, another | an error that names the fn | `return 0;` |
 | `lib/tls.cyr:239` | `_tls_libssl_thread_ok` | x86 | nothing, and says why | `return true;` |
 | `lib/tls.cyr:502` | `_tls_init_resolve` | x86 | aarch64's arm | `_tls_ok = 1;` |
 | `lib/tls.cyr:927` | `_tls_resolve_introspect_syms` | x86 | aarch64's arm | `_tls_introspect_resolved = 1;` |
