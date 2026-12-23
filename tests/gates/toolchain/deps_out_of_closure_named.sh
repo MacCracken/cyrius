@@ -98,9 +98,10 @@ named() { grep '^  lib/' "$1" | sed 's/^  //' | tr '\n' ' ' | sed 's/ $//'; }   
 
 # ── R1: the filed repro ──────────────────────────────────────────────────────────────────────
 # The counts are alloc's closure, N files with syscalls: 6.7.19 added lib/alloc_scope.cyr to it (alloc.cyr includes it on
-# every target — the scoped allocators, alloc_push / alloc_pop), and 6.8.0 lib/fatal.cyr (the arena's abort), so N is 17:
-# R1 verifies N + 1 (vec kept), R1b and R2 N. CHANGELOG [6.7.19] [6.8.0]
-N=17
+# every target — the scoped allocators, alloc_push / alloc_pop), 6.8.0 lib/fatal.cyr (the arena's abort) and 6.8.1
+# lib/syscalls_riscv64_linux.cyr (syscalls.cyr's riscv64 arm), so N is 18: R1 verifies N + 1 (vec kept), R1b and R2 N.
+# CHANGELOG [6.7.19] [6.8.0] [6.8.1]
+N=18
 _mkp '"syscalls", "alloc", "vec"'
 _cy deps > "$W/r1a.out" 2>&1 || bad "R1 setup: the first deps failed: $(tail -2 "$W/r1a.out")"
 grep -q "$NOTE" "$W/r1a.out" && bad "R1 setup: the first resolve already named a file: $(named "$W/r1a.out")"
