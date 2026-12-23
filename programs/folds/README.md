@@ -116,12 +116,15 @@ status is 0 and the summary line is the verdict.
 
 **A program the box does not have** (`make`, `xxd`) makes a step a `SKIP` that names it, and the
 summary line counts them (6.8.1). It is decided from the step's own shell alone: the step ended 127,
-and the last thing it printed is that shell's not-found message. It stays a `FAIL` when the message is
-another shell's or program's (a script the step runs, `env`, a `make` recipe), when the step names a
-file (`./x`), and when the program is one the workflow should have provided: the toolchain's, one a
-script of the workflow installs (`… install … x`) or writes (`-o x`, `> x`, a path ending in `/x`), one
-whose source the repo holds, one an install left under the throwaway `HOME`. So a missing program is
-never an excuse for a step whose own build or install did not work.
+and the last thing it printed is that shell's not-found message (`make: command not found`). It stays a
+`FAIL` when the message is another shell's or program's (a script the step runs, `env`, a `make`
+recipe), when it says something else (an unset variable: `V: not set`, `V: unbound variable`), when the
+step names a file (`./x`), when what the shell looked for is no program's name or is the word after an
+empty variable or `${{ }}` (`$CC -o x`, `${{ matrix.cc }} build`), and when the program is one the
+workflow should have provided: the toolchain's, one a script of the workflow installs (`… install … x`)
+or writes (`-o x`, `> x`, a path ending in `/x`), one whose source the repo holds, one an install left
+under the throwaway `HOME`. So a missing program is never an excuse for a step whose own build or
+install did not work.
 
 **A skipped step can take a later one down with it.** When a step skipped for `sudo`, for a missing
 program or by its name sets a variable through `$GITHUB_ENV`, or installs the program a later step

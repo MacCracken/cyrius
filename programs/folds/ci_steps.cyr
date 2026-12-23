@@ -814,6 +814,7 @@ fn ci_run(repo, incl_release, list_only, env, out_fd): i64 {
                 if (rc == 127) {
                     x = _ci_not_found(hc_cap_err);
                     if (x == 0) { x = _ci_not_found(so); }
+                    if (x != 0) { if (_ci_argument(run, x) == 1) { x = 0; } }
                 }
                 if (x != 0) {
                     if (hc_which(hc_cstr(x)) == 0 && hc_which_in(hc_cstr(x), senv) == 0) {

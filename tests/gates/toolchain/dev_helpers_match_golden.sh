@@ -55,7 +55,8 @@
 #                      context, runner.temp, github.job; an expression rendered empty is named in the
 #                      FAIL line of the step that read it
 #   sibci absent       (6.8.1) a step whose own shell did not find a program the box does not have is a
-#                      SKIP naming it, counted in the summary line; every other 127 stays a FAIL
+#                      SKIP naming it, counted in the summary line; every other 127 stays a FAIL (an
+#                      unset variable, an option or an argument where an empty one left it first)
 #   sibci skipped      (6.8.1) a skipped step that sets a variable through $GITHUB_ENV, or installs the
 #                      program a step did not find, is named in the job's later FAIL lines
 #   sibci files        (6.8.1) what a step writes to $GITHUB_ENV, $GITHUB_PATH and $GITHUB_OUTPUT reaches
@@ -126,6 +127,9 @@
 # mutant: absent_is_fail programs/folds/ci_steps.cyr ci_run "if (rc == 127) {" => "if (rc == 1270) {" -> "sibci absent: 'plain'"
 # mutant: absent_any_shell programs/folds/ci_context.cyr _ci_not_found " || hc_eqc(vec_get(f, 0), CI_SH0) == 0" => "" -> "sibci absent: 'a nested shell'"
 # mutant: absent_stderr_only programs/folds/ci_steps.cyr ci_run "x = _ci_not_found(so);" => "" -> "sibci absent: 'in a pipe'"
+# mutant: absent_any_words programs/folds/ci_context.cyr _ci_not_found "    if (hc_eqc(vec_get(f, k + 1), said) == 0) { return 0; }\n" => "" -> "sibci absent: 'an unset variable'"
+# mutant: absent_any_name programs/folds/ci_context.cyr _ci_not_found "    if (_ci_prog_name(x) == 0) { return 0; }\n" => "" -> "sibci absent: 'a name with a blank'"
+# mutant: absent_argument programs/folds/ci_steps.cyr ci_run "if (_ci_argument(run, x) == 1) { x = 0; }" => "" -> "sibci absent: 'an empty variable before a word'"
 # mutant: own_never programs/folds/ci_steps.cyr ci_run "_ci_own_program(&cx, jobs, senv, x) == 0" => "1 == 1" -> "sibci absent: 'installed by the workflow'"
 # mutant: own_source_unread programs/folds/ci_context.cyr _ci_own_program "return _ci_holds(cx.repo, x, 0);" => "return 0;" -> "sibci absent: 'source in the repo'"
 # mutant: absent_on_caller_path programs/folds/ci_steps.cyr ci_run "hc_which(hc_cstr(x)) == 0 && " => "" -> "sibci absent: 'on the caller's PATH'"
@@ -818,6 +822,12 @@ jobs:
         run: |
           echo "$0: 1: zz-dash: not found" >&2
           exit 127
+      - name: dash's eval
+        run: |
+          echo "$0: 1: eval: zz-eval: not found" >&2
+          exit 127
+      - name: after an assignment, a name with a dot
+        run: ZZ_A=1 zz-c++3.x_y
       - name: a nested shell
         run: sh -c zz-inner
       - name: a script of the repo
@@ -844,6 +854,36 @@ jobs:
         run: PATH=/nonexistent; cat x
       - name: not the last word
         run: zz-early || { echo "zz-early failed" >&2; exit 127; }
+      - name: an unset variable
+        run: |
+          set +e
+          echo "${ZZ_UNSET:?not set}"
+      - name: an unset variable under set -u
+        run: |
+          set +e -u
+          echo $ZZ_UNSET
+      - name: a wait for no child
+        run: set +e; wait 999999999
+      - name: an option first
+        run: $ZZ_UNSET --version
+      - name: a name with a blank
+        run: ZZ="printf x y"; "$ZZ"
+      - name: a blank and a name
+        run: >-
+          "$ZZ_UNSET zz-word"
+      - name: a tag alone
+        run: ${ZZ_UNSET}:latest
+      - name: an empty expression before an option
+        run: ${{ matrix.cc }} -o out x.c
+      - name: an empty expression before a word
+        run: |
+          echo building
+          if ${{ matrix.cc }}$ZZ_UNSET zz-word x.c; then echo built; fi
+          ZZ_A=1 ${{ matrix.cc }} zz-word x.c
+      - name: an empty variable before a word
+        run: ${ZZ_UNSET}$ZZ_UNSET zz-word x
+      - name: an empty command before a word
+        run: $(command -v zz-one || (command -v zz-two) || true) zz-word x
   other:
     steps:
       - name: Set up the package
@@ -854,7 +894,8 @@ YML
 _mkfold absent "$T/absent_src"
 _cirun absent
 for r in "plain:zz-plain" "again:zz-plain" "exec:zz-exec" "under sh:zz-sh" "in a pipe:zz-pipe" \
-    "under continue-on-error:zz-coe" "dash's message:zz-dash"; do
+    "under continue-on-error:zz-coe" "dash's message:zz-dash" "dash's eval:zz-eval" \
+    "after an assignment, a name with a dot:zz-c++3.x_y"; do
     _cirow "sibci absent" "${r%%:*}" "SKIP needs ${r#*:}, which is not on this box — cannot run here"
 done
 _cifail() {  # <step name>...: each is a FAIL, whatever its text
@@ -865,9 +906,16 @@ _cifail() {  # <step name>...: each is a FAIL, whatever its text
 _cifail "a nested shell" "a script of the repo" "a file the step names" "exit 127" "a toolchain program" \
     "the repo's own program" "installed by the workflow" "built by the workflow" "source in the repo" \
     "installed under HOME" "not the last word"
+# The step's own failure on GitHub too: its shell ends 127 on more than a missing program, and an empty first word
+# leaves an argument in the program's place.
+_cifail "an unset variable" "an unset variable under set -u" "a wait for no child" "an option first" \
+    "a name with a blank" "a blank and a name" "a tag alone" "an empty variable before a word" \
+    "an empty command before a word"
+_cirow "sibci absent" "an empty expression before an option" "FAIL ci-step: line 1: -o: command not found — rendered empty here: \${{ matrix.cc }}"
+_cirow "sibci absent" "an empty expression before a word" "FAIL ci-step: line 3: zz-word: command not found — rendered empty here: \${{ matrix.cc }}"
 _cirow "sibci absent" "on the caller's PATH" "FAIL ci-step: line 1: zz-caller-tool: command not found — the caller has @T@/callerbin/zz-caller-tool, which the steps' PATH does not reach"
 _cirow "sibci absent" "a PATH of its own" "FAIL ci-step: line 1: cat: command not found"
-[ "$CISUM" = "absent @ v1 (pin 9.9.9): rc=1 ok=0 fail=13 skip=7 (7 need a program not on this box: zz-plain, zz-exec, zz-sh, zz-pipe, zz-coe, zz-dash)" ] \
+[ "$CISUM" = "absent @ v1 (pin 9.9.9): rc=1 ok=0 fail=24 skip=9 (9 need a program not on this box: zz-plain, zz-exec, zz-sh, zz-pipe, zz-coe, zz-dash, zz-eval, zz-c++3.x_y)" ] \
     || _fail "sibci absent: the summary reads '$CISUM'"
 _axis_end "sibci: a program the step's own shell did not find and the box does not have is a SKIP by name, counted in the summary; every other 127 is a FAIL"
 

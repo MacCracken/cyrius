@@ -296,27 +296,52 @@ fn _ci_push_once(v, s): i64 {
 var CI_SH0 = "ci-step";
 
 # The name in the shell's own not-found message when that is the last line of `out`, else 0. bash
-# writes `ci-step: line 3: make: command not found`, dash `ci-step: 3: make: not found`, both
-# `exec: ` before the name of an `exec`. A name with a `/` is a file the step names: not this.
+# writes `ci-step: line 3: make: command not found`, dash `ci-step: 3: make: not found`; bash's
+# `exec` and dash's `exec` and `eval` put their name before the program's, and end `not found`. The
+# wording decides: bash also ends 127 on `${V:?…}` and on an unset variable under `set -u` once
+# `set +e` is on (`ci-step: line 2: V: unbound variable`), and on a `wait` for no child of its own.
 fn _ci_not_found(out): i64 {
     var l = hc_strip(hc_univ_nl(out));
     l = hc_sub(l, hc_rfind(l, hc_s("\n"), hc_n(l)) + 1, hc_n(l));
     var f = hc_split(l, 58);
     if (vec_len(f) < 4 || hc_eqc(vec_get(f, 0), CI_SH0) == 0) { return 0; }
-    var x = hc_strip(vec_get(f, 2));
-    if (hc_eqc(x, "exec") == 1) { x = hc_strip(vec_get(f, 3)); }
-    if (hc_n(x) == 0 || hc_findb(x, 47, 0) >= 0) { return 0; }
+    var k = 2;
+    if (hc_eqc(vec_get(f, 2), " exec") == 1 || hc_eqc(vec_get(f, 2), " eval") == 1) { k = 3; }
+    if (vec_len(f) != k + 2) { return 0; }
+    var said = " not found";
+    if (k == 2 && hc_pre(vec_get(f, 1), " line ") == 1) { said = " command not found"; }
+    if (hc_eqc(vec_get(f, k + 1), said) == 0) { return 0; }
+    var x = hc_sub(vec_get(f, k), 1, hc_n(vec_get(f, k)));
+    if (_ci_prog_name(x) == 0) { return 0; }
     return x;
 }
 
-# 1 when a script installs or writes a program named `x`: `… install … x` (x@2, x=1.0), `-o x`,
-# `> x`, or a path ending in /x that is neither a system directory's nor a NAME=value. Read by word,
-# to one command: quotes dropped, a comment skipped.
-fn _ci_provides(run, x): i64 {
-    var t = hc_catc(hc_replace(hc_join(run, "\n"), hc_s("\\\n"), hc_s(" ")), "\n");
+# 1 when `x` could be a program's name: letters, digits, `_`, and `.`, `+`, `-` past the first byte,
+# a letter among them. What the shell looked for is anything else (`-o`, `:latest`, `=5`, `.sh`, `a b`,
+# nothing) when a variable or a `${{ }}` before it was empty, or a quote is misplaced; a name with a
+# `/` is a file the step names. None of them is the box's lack.
+fn _ci_prog_name(x): i64 {
+    var letter = 0;
+    var i = 0;
+    while (i < hc_n(x)) {
+        var c = hc_at(x, i);
+        if (_ci_id_byte(c, 1) == 1) { letter = 1; }
+        elif (c < 48 || c > 57) {
+            if (i == 0 || (c != 43 && c != 45 && c != 46)) { return 0; }
+        }
+        i = i + 1;
+    }
+    return letter;
+}
+
+fn _ci_ends(c): i64 { return c == 59 || c == 38 || c == 124 || c == 10 || c == 40 || c == 41; }
+
+# The words of a script, quotes and comments dropped. What ends a command (`;`, `&`, `|`, a newline, a
+# parenthesis) is a word of its own, and so is `>`.
+fn _ci_words(t): i64 {
+    t = hc_catc(hc_replace(t, hc_s("\\\n"), hc_s(" ")), "\n");
+    var v = vec_new();
     var w = hc_sb();
-    var prev = hc_s("");
-    var inst = 0;
     var i = 0;
     while (i < hc_n(t)) {
         var c = hc_at(t, i);
@@ -326,18 +351,114 @@ fn _ci_provides(run, x): i64 {
             while (hc_at(t, i) != 10) { i = i + 1; }
             continue;
         }
-        var ends = c == 59 || c == 38 || c == 124 || c == 10 || c == 40 || c == 41;
-        if (ends == 0 && c != 32 && c != 9 && c != 62) { hc_sbb(w, c); continue; }
-        if (hc_sblen(w) > 0) {
-            var word = hc_sbend(w);
-            w = hc_sb();
-            if (_ci_word_provides(word, prev, inst, x) == 1) { return 1; }
-            if (hc_eqc(word, "install") == 1 || hc_eqc(word, "add") == 1) { inst = 1; }
-            if (hc_eqc(word, "i") == 1 && hc_suf(prev, "npm") == 1) { inst = 1; }
-            prev = word;
+        var alone = _ci_ends(c) == 1 || c == 62;
+        if (alone == 0 && c != 32 && c != 9) { hc_sbb(w, c); continue; }
+        if (hc_sblen(w) > 0) { vec_push(v, hc_sbend(w)); w = hc_sb(); }
+        if (alone == 1) { vec_push(v, hc_sub(t, i - 1, i)); }
+    }
+    return v;
+}
+
+# 1 when the script gives a command's name by an expansion (`$CC`, `${CC}`, `${{ matrix.cc }}`,
+# `$(…)`) and `x` is the word after it: the shell looked for `x` because the expansion was empty.
+fn _ci_argument(run, x): i64 {
+    var sb = hc_sb();
+    var s = hc_join(run, "\n");
+    var pos = 0;
+    loop {
+        var a = hc_findc(s, "${{", pos);
+        if (a < 0) { break; }
+        var e = _ci_expr_end(s, a + 3);
+        if (e < 0) { break; }
+        hc_sba(sb, hc_sub(s, pos, a));
+        hc_sbc(sb, "$E");
+        pos = e + 2;
+    }
+    hc_sba(sb, hc_sub(s, pos, hc_n(s)));
+    var v = _ci_words(hc_sbend(sb));
+    var at = 0;          # 0 a command's start, 1 after an expansion there, 2 past its name
+    var i = 0;
+    while (i < vec_len(v)) {
+        var w = vec_get(v, i);
+        i = i + 1;
+        if (_ci_ends(hc_at(w, 0)) == 1) { at = 0; continue; }
+        if (at == 2) { continue; }
+        if (hc_at(w, 0) == 36) {
+            if (_ci_expansion(w) == 0) { at = 2; continue; }
+            if (hc_at(w, hc_n(w) - 1) == 36) { i = _ci_past_paren(v, i); }
+            at = 1;
+            continue;
         }
-        if (c == 62) { prev = hc_s(">"); }
-        if (ends == 1) { prev = hc_s(""); inst = 0; }
+        if (at == 1) {
+            if (hc_eq(w, x) == 1) { return 1; }
+            at = 2;
+        } elif (_ci_before_name(w) == 0) { at = 2; }
+    }
+    return 0;
+}
+
+# 1 when the word `w` is expansions and nothing else: `$NAME`, `${…}`, several in a row, a last `$`
+# whose `(` is the next word.
+fn _ci_expansion(w): i64 {
+    var i = 0;
+    while (i < hc_n(w)) {
+        if (hc_at(w, i) != 36) { return 0; }
+        i = i + 1;
+        if (i == hc_n(w)) { return 1; }
+        if (hc_at(w, i) == 123) {
+            i = hc_findb(w, 125, i) + 1;
+            if (i == 0) { return 0; }
+            continue;
+        }
+        var s = i;
+        while (i < hc_n(w) && _ci_id_byte(hc_at(w, i), i == s) == 1 && hc_at(w, i) != 45) { i = i + 1; }
+        if (i == s) { return 0; }
+    }
+    return 1;
+}
+
+# The word past the `)` that closes the `(` at word `i`.
+fn _ci_past_paren(v, i): i64 {
+    var d = 0;
+    while (i < vec_len(v)) {
+        var c = hc_at(vec_get(v, i), 0);
+        i = i + 1;
+        if (c == 40) { d = d + 1; }
+        if (c == 41) { d = d - 1; }
+        if (d <= 0) { break; }
+    }
+    return i;
+}
+
+# 1 when a command's name can follow the word `w` that opens it: a keyword, or a NAME=value.
+fn _ci_before_name(w): i64 {
+    var words = hc_split(hc_s("if then elif else while until do ! { time exec eval command"), 32);
+    var i = 0;
+    while (i < vec_len(words)) {
+        if (hc_eq(vec_get(words, i), w) == 1) { return 1; }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < hc_n(w) && _ci_id_byte(hc_at(w, i), i == 0) == 1) { i = i + 1; }
+    return i > 0 && i < hc_n(w) && hc_at(w, i) == 61;
+}
+
+# 1 when a script installs or writes a program named `x`: `… install … x` (x@2, x=1.0), `-o x`,
+# `> x`, or a path ending in /x that is neither a system directory's nor a NAME=value. Read by word
+# (_ci_words), one command at a time.
+fn _ci_provides(run, x): i64 {
+    var v = _ci_words(hc_join(run, "\n"));
+    var prev = hc_s("");
+    var inst = 0;
+    var i = 0;
+    while (i < vec_len(v)) {
+        var word = vec_get(v, i);
+        i = i + 1;
+        if (_ci_ends(hc_at(word, 0)) == 1) { inst = 0; }
+        elif (_ci_word_provides(word, prev, inst, x) == 1) { return 1; }
+        elif (hc_eqc(word, "install") == 1 || hc_eqc(word, "add") == 1) { inst = 1; }
+        elif (hc_eqc(word, "i") == 1 && hc_suf(prev, "npm") == 1) { inst = 1; }
+        prev = word;
     }
     return 0;
 }
