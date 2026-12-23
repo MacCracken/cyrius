@@ -12,7 +12,8 @@
 # working-directory): a quoted scalar's quotes and escapes, a plain one's trailing comment, and a
 # block scalar (`|` or `>`, a chomping indicator, an indentation digit, a header comment) folded or
 # kept by YAML's rules with its indentation found from its first line. A nested mapping under a step
-# (`with:`) stays its own. `if:` is NOT evaluated: every step runs.
+# (`with:`) stays its own. A block scalar is read under `run:` and in `env:` and `outputs:` (6.8.1:
+# there its header was the value). `if:` is NOT evaluated: every step runs.
 #
 # Shell selection follows GitHub on ubuntu: a step's own `shell:`, else the job's
 # `defaults.run.shell`, else the workflow's; `bash` means `bash --noprofile --norc -eo pipefail`,
@@ -344,6 +345,19 @@ fn _ci_block_value(lines, style, chomp): i64 {
     return hc_split(val, 10);
 }
 
+# 1 when a key's value opens a block scalar, its header at out[0..2] (_ci_block_header).
+fn _ci_opens_block(val, out): i64 {
+    if (hc_n(val) == 0 || hc_at(val, 0) == 34 || hc_at(val, 0) == 39) { return 0; }
+    return _ci_block_header(_ci_scalar(val), out);
+}
+
+# A block scalar's whole value from _ci_block_value's lines, the final newline it dropped put back.
+fn _ci_block_text(lines, chomp): i64 {
+    var t = hc_join(lines, "\n");
+    if (vec_len(lines) == 0 || chomp == 1) { return t; }
+    return hc_catc(t, "\n");
+}
+
 # A flow mapping `{A: 1, B: "x"}` into `env` (a vec of [name, value]); 1 when it was one.
 fn _ci_flow_env(v, env): i64 {
     if (hc_n(v) < 2 || hc_at(v, 0) != 123 || hc_at(v, hc_n(v) - 1) != 125) { return 0; }
@@ -391,6 +405,7 @@ fn _ci_parse(pathc): i64 {
     var ctx = vec_new();
     var env_to = 0;      # the env an `env:` block fills
     var blk = 0;         # in a block scalar
+    var blk_key = 0;     # its name in env_to, or 0: the step's run:
     var blk_lines = 0;
     var blk_parent = 0;  # the content must be indented more than this
     var blk_ind = 0;     # its indentation (0 until the first content line)
@@ -420,7 +435,9 @@ fn _ci_parse(pathc): i64 {
             if (take == 1) { continue; }
             # the block ends: trailing empty lines belong to it (its chomping decides), the line
             # that ended it is read below
-            vec_set(step, 1, _ci_block_value(blk_lines, hdr[0], hdr[1]));
+            var bv = _ci_block_value(blk_lines, hdr[0], hdr[1]);
+            if (blk_key != 0) { _ci_env_put(env_to, blk_key, _ci_block_text(bv, hdr[1])); }
+            else { vec_set(step, 1, bv); }
             blk = 0;
         }
         if (l == 0) { break; }
@@ -435,7 +452,19 @@ fn _ci_parse(pathc): i64 {
         var dash = mt[0];
         var key = mt[1];
         var val = mt[2];
-        if (_ci_top_is(ctx, "env") == 1 && dash == 0) { _ci_env_put(env_to, key, _ci_scalar(val)); continue; }
+        if (_ci_top_is(ctx, "env") == 1 && dash == 0) {
+            if (_ci_opens_block(val, &hdr) == 1) {
+                blk = 1;
+                blk_key = key;
+                blk_lines = vec_new();
+                blk_parent = ind;
+                blk_ind = 0;
+                if (hdr[2] > 0) { blk_ind = ind + hdr[2]; }
+            } else {
+                _ci_env_put(env_to, key, _ci_scalar(val));
+            }
+            continue;
+        }
         if (hc_eqc(key, "jobs") == 1 && ind == 0) { vec_push(ctx, _ci_pair(ind, "jobs")); continue; }
         if (hc_eqc(key, "env") == 1 && ind == 0) {
             if (_ci_flow_env(val, _ci_wf_env) == 0) { env_to = _ci_wf_env; vec_push(ctx, _ci_pair(ind, "env")); }
@@ -496,16 +525,16 @@ fn _ci_parse(pathc): i64 {
                 }
             }
             elif (hc_eqc(key, "run") == 1) {
-                var hv = _ci_scalar(val);
-                if (hc_n(val) > 0 && hc_at(val, 0) != 34 && hc_at(val, 0) != 39 && _ci_block_header(hv, &hdr) == 1) {
+                if (_ci_opens_block(val, &hdr) == 1) {
                     blk = 1;
+                    blk_key = 0;
                     blk_lines = vec_new();
                     blk_parent = pind;
                     blk_ind = 0;
                     if (hdr[2] > 0) { blk_ind = pind + hdr[2]; }
                 } else {
                     var rv = vec_new();
-                    vec_push(rv, hv);
+                    vec_push(rv, _ci_scalar(val));
                     vec_set(step, 1, rv);
                 }
             }

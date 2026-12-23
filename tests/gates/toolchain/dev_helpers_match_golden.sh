@@ -42,7 +42,8 @@
 #   run_ci             the step list (with and without --include-release), a run of every step
 #                      shape, and a run of one job (CI_JOB)
 #   run_ci (YAML)      the YAML shapes run-ci.py misread — the 6.7.17 repair, whose goldens are a
-#                      PyYAML oracle's output, not the old script's
+#                      PyYAML oracle's output, not the old script's; and (6.8.1) a block scalar in an
+#                      env:, whose expected values are PyYAML's too
 #   sibci              an isolated run of a stand-in fold against a stand-in store slot (the summary,
 #                      the step log, the path-commented manifest, the throwaway home's links) and the
 #                      refusals (a path, no pin, a pin not in the store, a missing argument)
@@ -140,6 +141,8 @@
 # mutant: refused_passes programs/folds/ci_steps.cyr ci_run "ok = 0; tail = refused;" => "" -> "sibci files: 'a refused line'"
 # mutant: needs_unknown programs/folds/ci_steps.cyr ci_run "            ci_job_ended(&cx, vec_get(job, 5));\n" => "" -> "sibci files: 'an output of another job'"
 # mutant: skipped_output_empty programs/folds/ci_context.cyr _ci_step_output "v == 0 && vec_get(s, 2) == 1" => "v == 0" -> "sibci files: 'an output of a skipped step'"
+# mutant: env_block_header programs/folds/ci_steps.cyr _ci_opens_block "return _ci_block_header(_ci_scalar(val), out);" => "return 0;" -> "run_ci env block: 'values'"
+# mutant: env_block_newline programs/folds/ci_steps.cyr _ci_block_text " || chomp == 1" => " || chomp >= 0" -> "run_ci env block: 'values'"
 # mutant: written_still_named programs/folds/ci_context.cyr _ci_all_set "if (_ci_get(cx.set, name) != 0) { continue; }" => "" -> "sibci files: 'what a skipped step did write'"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
 set -u
@@ -1020,6 +1023,44 @@ _golden "run_ci_yaml/list" "$T/rep"
 (cd "$T" && RUNNER_TEMP="$T/yc_rt" "$BIN/run_ci" "$YC" > "$T/o" 2> "$T/e") && rc=0 || rc=$?
 _rep "$T/rep" "$rc" "$T/o" "$T/e"
 _golden "run_ci_yaml/run" "$T/rep"
+# a block scalar as an env: value (6.8.1), at the three levels, each header; the key after one is read
+YB="$T/yb"
+mkdir -p "$YB/.github/workflows"
+cat > "$YB/.github/workflows/env.yml" <<'YML'
+env:
+  FOLD: >-
+    one
+    two
+jobs:
+  block:
+    env:
+      CLIP: |
+        line1
+          line2: x
+
+      KEEP: |+
+        k
+
+      AFTER: after
+    steps:
+      - name: values
+        env:
+          STRIP: |-
+            s1
+
+            s2
+          DIGIT: >2
+              d
+          LAST: "|"
+        run: |
+          printf '%s;' "$FOLD" "$CLIP" "$KEEP" "$AFTER" "$STRIP" "$DIGIT" "$LAST" | tr '\n' '/'
+      - name: next
+        run: echo next
+YML
+(cd "$T" && RUNNER_TEMP="$T/yb_rt" "$BIN/run_ci" "$YB" > "$T/yb.log" 2>&1) || true
+CILOG="$T/yb.log"
+_cirow "run_ci env block" "values" "OK   one two;line1/  line2: x/;k//;after;s1//s2;  d/;|;"
+_cirow "run_ci env block" "next" "OK   next"
 _axis_end "run_ci: the YAML shapes run-ci.py misread now read as YAML reads them (a PyYAML oracle's output)"
 
 # ── cymlcheck (scripts/folds/cymlcheck.py until 6.7.17) ────────────────────────────────────
