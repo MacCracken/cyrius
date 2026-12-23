@@ -579,15 +579,17 @@ echo "axis 6 — this tree's own surface (floors; the snapshot itself is gated b
 t_ok=""
 [ "$(grep -c '^yukti::' "$T/tree.snap")" -ge 300 ] || t_ok="$t_ok yukti-pub-fn"
 grep -qx 'sandhi::sandhi_h2_request_send/8' "$T/tree.snap" || t_ok="$t_ok wrapped-signature"
-# The tree's derived fns: since sigil 3.14.0 (folded 6.7.19) no lib/ file carries a
-# `#derive(Serialize)` — `ima_status_from_json` / `_from_json_str` are gone and
-# `ima_status_to_json` is hand-written (sigil CHANGELOG [3.14.0]) — so the tree's derived probe
-# is sigil's `#derive(accessors) struct certpin_info`: a getter and a setter no `fn` spells. The
-# derive codecs stay covered by the fixture axes above. CHANGELOG [6.7.19]
+# The tree's derived fns, both of sigil's `struct certpin_info`: `#derive(accessors)` (a getter and a
+# setter) and, since sigil 3.15.0 (folded 6.8.1), `#derive(Serialize, writer)` (the two writers, no
+# decoder) — names no `fn` in lib/ spells. The other codecs stay covered by the fixture axes above.
+# CHANGELOG [6.7.19] [6.8.1]
 grep -qx 'sigil::certpin_info_subject/1' "$T/tree.snap" || t_ok="$t_ok derived-getter"
 grep -qx 'sigil::certpin_info_set_subject/2' "$T/tree.snap" || t_ok="$t_ok derived-setter"
-grep -qE '^[[:space:]]*fn certpin_info_(set_)?subject[[:space:]]*\(' "$ROOT/lib/sigil.cyr" && t_ok="$t_ok accessor-hand-written"
-check "yukti's pub fns, sandhi_h2_request_send/8, sigil's derived certpin_info_subject/1 + _set_subject/2 all listed" "" "$t_ok"
+grep -qx 'sigil::certpin_info_to_json/2' "$T/tree.snap" || t_ok="$t_ok derived-writer"
+grep -qx 'sigil::certpin_info_to_json_a/3' "$T/tree.snap" || t_ok="$t_ok derived-writer-a"
+grep -q '^sigil::certpin_info_from_json' "$T/tree.snap" && t_ok="$t_ok a-writer-struct-has-a-decoder"
+grep -qE '^[[:space:]]*fn certpin_info_((set_)?subject|to_json(_a)?)[[:space:]]*\(' "$ROOT/lib/sigil.cyr" && t_ok="$t_ok derived-fn-hand-written"
+check "yukti's pub fns, sandhi_h2_request_send/8, sigil's derived certpin_info_subject/1 + _set_subject/2 + _to_json/2 + _to_json_a/3 all listed" "" "$t_ok"
 
 echo ""
 if [ "$fails" -gt 0 ]; then

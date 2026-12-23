@@ -1,0 +1,16 @@
+# tls_idle_write.txt — 6.8.1: a native TLS write under an idle timeout ends when nothing leaves the send queue for
+# that long: what counts as movement, the new period after it, the one more write, and the deadline over all of it.
+# The killers' Linux rows are what tells them apart here; Windows needs the queue for a plain slow reader.
+# ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+idle_write_unwritable_is_silence lib/tls_native_conn.cyr _tn_nb_write_all "if (dl != 0 && clock_now_ns() >= dl) {" => "if (clock_now_ns() >= lim) {" -> crossos/tls_native_idle_write.tcyr "a paced reader, idle 250 ms: all of it written"
+idle_write_queue_not_read lib/tls_native_conn.cyr _tn_nb_write_all "if (_tn_queue_moved(mark, now, idle) == 1) {" => "if (0 == 1) {" -> crossos/tls_native_idle_write.tcyr "  64 KiB more, idle 250 ms: all written"
+idle_write_always_moved lib/tls_native_conn.cyr _tn_nb_write_all "if (_tn_queue_moved(mark, now, idle) == 1) {" => "if (1 == 1) {" -> crossos/tls_native_idle_write.tcyr "  …nor long after two of them"
+idle_write_no_last_write lib/tls_native_conn.cyr _tn_nb_write_all "} else { last = 1; }" => "} else { res = TLS_ERR_TIMEOUT; more = 0; }" -> crossos/tls_native_idle_write.tcyr "  under a seccomp filter that refuses ioctl: all written"
+idle_write_last_write_for_ever lib/tls_native_conn.cyr _tn_nb_write_all "elif (again == 1 && last == 1) { res = TLS_ERR_TIMEOUT; more = 0; }" => "" -> crossos/tls_native_idle_write.tcyr "  …nor long after two of them"
+idle_write_period_not_renewed lib/tls_native_conn.cyr _tn_nb_write_all "                            lim = _tn_bound(dl, idle);\n" => "" -> crossos/tls_native_idle_write.tcyr "  64 KiB more, idle 250 ms: all written"
+idle_write_deadline_lost lib/tls_native_conn.cyr _tn_nb_write_all "                            lim = _tn_bound(dl, idle);\n" => "                            lim = _tn_bound(0, idle);\n" -> crossos/tls_native_idle_write.tcyr "  …nor a period after it"
+idle_write_probes_count lib/tls_native_conn.cyr _tn_queue_moved "64 + idle / 60000000000" => "1" -> crossos/tls_native_idle_write.tcyr "63: window probes, not a reader"
+idle_write_unknown_mark_counts lib/tls_native_conn.cyr _tn_queue_moved "if (from < 0 || to < 0) { return 0; }" => "" -> crossos/tls_native_idle_write.tcyr "an unknown first mark: no movement seen"
+idle_write_pipe_not_read lib/tls_native_conn.cyr _tn_sent_mark "if (sys_ioctl(fd, 0x541B, &v) < 0) { return 0 - 1; }" => "return 0 - 1;" -> crossos/tls_native_idle_write.tcyr "a pipe, 256 bytes per 20 ms, idle 200 ms: all written"

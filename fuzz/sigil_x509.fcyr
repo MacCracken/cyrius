@@ -17,6 +17,10 @@
 # 6.7.18: sigil 3.13.14's fuzz/fuzz_x509.fcyr (release commit 050ff1b), run against the vendored
 # lib/sigil.cyr; its includes and its seed loading differ (sigil's own reads its src/ modules and
 # the .hex fixtures from its tests/data/).
+# 6.8.1: native TLS's own readers of a certificate's DER too (_drive_tls): the subjectAltName walk of its
+# hostname check, which read past a list that claims to be longer than its extension (a seed here), and
+# the public key and signature algorithm readers. Issue
+# 2026-12-22-native-tls-hostname-check-reads-past-a-malformed-subjectaltname; CHANGELOG [6.8.1]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/freelist.cyr"
@@ -25,7 +29,7 @@ include "lib/vec.cyr"
 include "lib/io.cyr"
 include "lib/fmt.cyr"
 include "lib/syscalls.cyr"
-include "lib/sigil.cyr"
+include "lib/tls_native.cyr"
 
 var _rng_state = 0;
 
@@ -129,6 +133,60 @@ fn _mutate(src, n, dst): i64 {
 var _parsed = 0;
 var _refused = 0;
 var _nc_checks = 0;
+var _san_spans = 0;    # certificates whose subjectAltName both walks found
+var _san_differ = 0;   # ... or did not agree on
+var _hits = 0;         # hosts that matched
+var _bad_hits = 0;     # ... in a list that is malformed or longer than its extension
+
+# 1 when buf[p .. end) starts with a list of GeneralNames, each whole inside it, by sigil's walkers alone.
+fn _list_whole(buf, p, end): i64 {
+    var q = 0;
+    var np = 0;
+    if (der_walk(buf, end, p, DER_TAG_SEQUENCE, &q, &np) < 0) { return 0; }
+    while (q < np) {
+        var gp = 0;
+        var gl = _x509_gn_tlv(buf, np, q, &gp);
+        if (gl < 0) { return 0; }
+        q = gp + gl;
+    }
+    return 1;
+}
+
+# Native TLS's readers on one exactly-sized buffer; `c` is sigil's reading of it, 0 when it does not
+# parse. sigil records where the subjectAltName is, and native TLS must find it in the same place.
+fn _drive_tls(buf, n, c): i64 {
+    var vp = 0;
+    var vl = 0;
+    var found = _tn_cert_san(buf, n, &vp, &vl);
+    if (c != 0) {
+        var at = load64(c + 288);
+        if (found != (at != 0)) { _san_differ = _san_differ + 1; }
+        if (found == 1) {
+            _san_spans = _san_spans + 1;
+            if (vp != at || vl != load64(c + 296)) { _san_differ = _san_differ + 1; }
+        }
+    }
+    var hosts: i64[4];
+    hosts[0] = "www.allowed.test";
+    hosts[1] = "www.good.test";
+    hosts[2] = "victim.test";
+    hosts[3] = "10.9.1.1";
+    var i = 0;
+    while (i < 4) {
+        if (_tn_cert_san_match(buf, n, hosts[i], strlen(hosts[i])) == 1) {
+            _hits = _hits + 1;
+            if (i == 2 || found == 0 || _list_whole(buf, vp, vp + vl) == 0) { _bad_hits = _bad_hits + 1; }
+        }
+        i = i + 1;
+    }
+    var h[16];
+    var tp = 0;
+    var tn = 0;
+    _tn_spki_md5(buf, n, &h);
+    _tn_tbs_sigalg(buf, n, &tp, &tn);
+    _tn_der_tbs(buf, n, &tp);
+    return 0;
+}
 
 # Every parser on one exactly-sized buffer.
 fn _drive(buf, n, ca, leaf, arena): i64 {
@@ -148,8 +206,10 @@ fn _drive(buf, n, ca, leaf, arena): i64 {
         x509_name_constraints_check(ca, c);         # the mutant as the subordinate
         x509_name_constraints_check(c, c);
         _nc_checks = _nc_checks + 3;
+        _drive_tls(buf, n, c);
     } else {
         _refused = _refused + 1;
+        _drive_tls(buf, n, 0);
     }
     # the DER walker and the time parser at arbitrary positions
     var cp = 0;
@@ -180,6 +240,8 @@ fn main(): i64 {
     _seed_lens = vec_new();
 
     _add_fixtures();
+    # the certificate of the 6.8.1 issue: a list that claims 39 bytes and has 17, victim.test in the next extension
+    _add_hex("308201393081e1a003020102020101300a06082a8648ce3d040302300c310a300806035504030c0174301e170d3236303130313030303030305a170d3336303130313030303030305a300c310a300806035504030c01743059301306072a8648ce3d020106082a8648ce3d030107034200046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5a3343032301a0603551d1104133027820d7777772e676f6f642e746573748609301406032a0304040d820b76696374696d2e74657374300a06082a8648ce3d040302034700304402204f1f77f50db905a990a1ff0f7758e479fee1657f39c687fe3f57a674a30c347f022034bef5e5df6e44c947211c19c1150b95855d2bf267671f7df41a1a3895691cc6");
     _add_seed(hex_decode("30023000", 8), 4);                       # Finding 20
     _add_seed(hex_decode("30073005a003020102", 18), 9);
     _add_seed(hex_decode("300c300aa0030201020201013000", 28), 14);
@@ -227,6 +289,10 @@ fn main(): i64 {
     assert(_parsed > 0, "some mutants still parse (the harness reaches the extension readers)");
     assert(_refused > 0, "some mutants are refused");
     assert(_nc_checks > 0, "the nameConstraints checks ran");
+    assert(_san_spans > 0, "native TLS found subjectAltNames");
+    assert_eq(_san_differ, 0, "it finds each where sigil does");
+    assert(_hits > 0, "some hosts still match");
+    assert_eq(_bad_hits, 0, "none in a malformed list, and none written outside it");
     return assert_summary();
 }
 

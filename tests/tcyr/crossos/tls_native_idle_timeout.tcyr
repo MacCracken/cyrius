@@ -16,8 +16,9 @@
 #       alone, mid-record, in a server's handshake; a nearer deadline wins; 0 clears it; a huge one never wraps
 #   D   a record dripped one byte per 100 ms by a second process: idle 400 ms lets it complete (it takes
 #       longer than that), a nearer deadline or an idle timeout shorter than the gap cuts it
-#   W   64 MiB to a peer that never reads: cut, the fd's mode restored; to one that reads slowly (POSIX):
-#       completes, though it takes longer than the idle timeout
+#   W   64 MiB to a peer that never reads: cut, the fd's mode restored; to one that reads slowly: completes,
+#       though it takes longer than the idle timeout (on Windows since 6.8.1, which reads the queue; more such
+#       peers in tls_native_idle_write.tcyr)
 #   T   a custom transport and a file: bounded between calls, like the deadline
 #   P   pending over a real handshake, TLS 1.3 and 1.2, through lib/tls.cyr
 #   A   parameters
@@ -298,6 +299,16 @@ fn _id_drip_rows(): i64 {
     return 0;
 }
 
+# 1 under wine: its ntdll exports wine_get_version, which no Windows ntdll has.
+fn _id_wine(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var nt = syscall(0xF013, "ntdll.dll");               # GetModuleHandleA
+    if (nt == 0) { return 0; }
+    if (syscall(0xF014, nt, "wine_get_version") != 0) { return 1; }
+    #endif
+    return 0;
+}
+
 fn _id_write_rows(): i64 {
     test_group("6.7.22 — W: an idle timeout bounds a write");
     var n = 64 * 1048576;
@@ -331,10 +342,10 @@ fn _id_write_rows(): i64 {
         #endif
         _id_unpair();
     }
-    #ifdef CYRIUS_TARGET_WIN
-    println("  not run: windows: a slow reader (AFD takes a 16 MiB send whole, so the writer sees no byte move)");
-    #endif
-    #ifndef CYRIUS_TARGET_WIN
+    if (_id_wine() == 1) {
+        println("  not run: wine: a slow reader (a 16 MiB send is taken whole; no SIO_TCP_INFO to see it drain)");
+        return 0;
+    }
     var fd = _id_start("sip");
     if (fd >= 0) {
         var d = _id_client(500, 0);
@@ -345,7 +356,6 @@ fn _id_write_rows(): i64 {
         assert_eq(_id_child_code(), 0, "  and the child read every byte");
         sock_close(fd);
     }
-    #endif
     return 0;
 }
 

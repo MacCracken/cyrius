@@ -1,0 +1,19 @@
+# tls_certificate_message.txt — 6.8.1: a peer's Certificate message frames exactly: the list fills the message, the entries fill the
+# list, a certificate fills its entry, and a TLS 1.3 entry has an extension block with nothing in it that was not asked for.
+# ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+cert13_after_list lib/tls_native_hs13.cyr tls_native_client_recv_flight "if (4 + _tn_be24_r(cbody + 1) != ml)" => "if (4 + _tn_be24_r(cbody + 1) > ml)" -> crypto/tls13_ee_cv_conformance.tcyr "C1: an entry after the list"
+cert13_context lib/tls_native_hs13.cyr tls_native_client_recv_flight "if ((load8(cbody) & 0xFF) != 0)" => "if ((load8(cbody) & 0xFF) > 1)" -> crypto/tls13_ee_cv_conformance.tcyr "C12: a request context of one byte that is not there"
+cert13_empty_entry lib/tls_native_hs13.cyr tls_native_client_recv_flight "if (cert_len == 0 || cp + 2 > ml)" => "if (cp + 2 > ml)" -> crypto/tls13_ee_cv_conformance.tcyr "C6: a second certificate of no bytes"
+cert13_extensions_unread lib/tls_native_hs13.cyr tls_native_client_recv_flight "        if (xw != TLS_OK) { return xw; }\n" => "" -> crypto/tls13_ee_cv_conformance.tcyr "C9: status_request, which the client did not send"
+cert13_client_extensions lib/tls_native_hs13.cyr _tn_server_take_client_chain "if (xl != 0) {" => "if (xl < 0) {" -> crypto/tls13_ee_cv_conformance.tcyr "W2: the server refuses a client's entry with an extension"
+cert13_client_alert lib/tls_native_conn.cyr _tn_client_auth_alert "        desc = load64(ctx + TLS_CTX_OFF_HS_ALERT);\n" => "" -> crypto/tls13_ee_cv_conformance.tcyr "W2: and sends unsupported_extension"
+cert12_after_list lib/tls_native_hs12.cyr _tn_parse_certificate_12 "if (3 + list_len != blen)" => "if (3 + list_len > blen)" -> crypto/tls12_handshake_msgs.tcyr "a byte after the certificate_list is refused"
+cert12_no_alert lib/tls_native_hs12.cyr _tn_parse_certificate_12 "if (3 + list_len != blen) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }" => "if (3 + list_len != blen) { return TLS_ERR_BAD_HANDSHAKE; }" -> crypto/tls12_handshake_msgs.tcyr "  as decode_error"
+cert13_byte_after_leaf lib/tls_native_hs13.cyr tls_native_client_recv_flight "if (load64(leaf + 8) != cert_len)" => "if (load64(leaf + 8) > cert_len)" -> crypto/tls13_ee_cv_conformance.tcyr "C13: a byte after the certificate, inside its entry"
+cert13_byte_after_second lib/tls_native_hs13.cyr tls_native_client_recv_flight "if (load64(icert + 8) != cert_len)" => "if (load64(icert + 8) > cert_len)" -> crypto/tls13_ee_cv_conformance.tcyr "C14: a byte after a second certificate, inside its entry"
+cert13_byte_after_clients lib/tls_native_hs13.cyr _tn_server_take_client_chain "if (load64(leaf + 8) != cl)" => "if (load64(leaf + 8) > cl)" -> crypto/tls13_ee_cv_conformance.tcyr "S1: a byte after it, inside its entry"
+cert13_byte_after_clients_second lib/tls_native_hs13.cyr _tn_server_take_client_chain "if (load64(ic + 8) != cl)" => "if (load64(ic + 8) > cl)" -> crypto/tls13_ee_cv_conformance.tcyr "S2: a byte after the second, inside its entry"
+cert12_byte_after_leaf lib/tls_native_hs12.cyr _tn_parse_certificate_12 "if (load64(leaf + 8) != cert_len)" => "if (load64(leaf + 8) > cert_len)" -> crypto/tls12_handshake_msgs.tcyr "a byte after the certificate, inside its entry, is refused"
+cert12_byte_after_second lib/tls_native_hs12.cyr _tn_parse_certificate_12 "if (load64(ic + 8) != il)" => "if (load64(ic + 8) > il)" -> crypto/tls12_handshake_msgs.tcyr "  and after a second one"

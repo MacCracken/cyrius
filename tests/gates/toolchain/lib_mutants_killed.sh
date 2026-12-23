@@ -38,8 +38,11 @@
 #       inline enum's match, lib/unicode's UTF-8 reader, tables, properties and full lowercase, lib/regex.cyr's empty
 #       iterations, the native TLS refusal log, fmt_float's exact digits and proc_kill_tree, and since 6.8.0
 #       pam_unix_authenticate's nonull mode (pam.txt), the arena's fatal exit (fatal.txt) and the allocator lock's CAS
-#       (alloc_lock.txt)) and the `# mutant:` line of net_parsers_read_through_slices.sh, every one killed, at least
-#       FLOOR of them read
+#       (alloc_lock.txt), and since 6.8.1 the native TLS certificate path search (tls_chain_search.txt)
+#       and where native TLS keeps its process-long caches (tls_caches_reset.txt), and the private key it is given
+#       (tls_key_pair.txt), what a TLS write's idle timeout counts (tls_idle_write.txt), how native TLS reads a
+#       certificate's DER (tls_san.txt) and the message it comes in (tls_certificate_message.txt)) and the `# mutant:` line
+#       of net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
 # MUTATION: the lines below, each a defect in the driver that this gate's S rows must name
 # (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/lib_mutants_killed.sh`).

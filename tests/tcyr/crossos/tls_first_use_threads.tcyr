@@ -90,11 +90,21 @@ fn _ft_init_on_worker(rec): i64 {
     return 0;
 }
 
-# One cold load, measured INSIDE a fresh worker. Record: +0 the bytes it allocated.
+# Freelist allocations since _ft_count_on(): what a bundle load is made of since 6.8.1 (it takes nothing from the
+# global heap). fl_fail_after's own counter, with a limit no test reaches. It is a plain global, so two loads at
+# once could lose a count, never enough of the hundred and more to read as one load.
+fn _ft_count_on(): i64 { return fl_fail_after(1 << 40); }
+
+fn _ft_count(): i64 { return _fl_fail_n; }
+
+# One cold load, measured INSIDE a fresh worker. Record: +0 its freelist allocations · +8 the bytes it took from
+# the global heap.
 fn _ft_ca_load_measured(rec): i64 {
     var a0 = alloc_used();
+    var c0 = _ft_count();
     _tn_ca_load();
-    store64(rec, alloc_used() - a0);
+    store64(rec, _ft_count() - c0);
+    store64(rec + 8, alloc_used() - a0);
     return 0;
 }
 
@@ -179,9 +189,9 @@ fn test_bundle_loaded_once(recs): i64 {
     # Round A: cache forced cold, K workers race. Round B: the same, cache warm. Everything
     # else is warm by now, so the difference between the rounds is the bundle loads alone.
     _ft_ca_forget();
-    var a0 = alloc_used();
+    _ft_count_on();
     _ft_round(&_ft_ca_only, recs);
-    var cold = alloc_used() - a0;
+    var cold = _ft_count();
     var rc0 = load64(recs);
     var i = 0;
     while (i < FT_K) {
@@ -191,22 +201,25 @@ fn test_bundle_loaded_once(recs): i64 {
     }
     assert_eq(_ft_rc_ok(rc0), 1, "racing callers: TLS_OK, or TLS_ERR_IO where the host has no bundle");
     assert_eq(atomic_load(&_tn_ca_state), 2, "the cache is published (state 2) after the race");
-    var b0 = alloc_used();
+    _ft_count_on();
     _ft_round(&_ft_ca_only, recs);
-    var warm = alloc_used() - b0;
+    var warm = _ft_count();
     # The cost of ONE load, measured alone — on a FRESH worker, the racing loader's conditions.
     # ⚠ Not on this thread (6.6.14): a load parses the roots, and on Windows a thread's first
     # crypto call allocated its 1024-byte thread-local block from the heap (lib/thread_local.cyr),
     # so the main thread, whose block existed, measured 1024 B short of the same load on a worker.
     # Before 6.6.14 Windows had no store and a load parsed nothing, so the two agreed. Since 6.7.19
     # the block comes from a private mapping, not the heap, so the two agree again; the measurement
-    # stays on a fresh worker, the racing loader's conditions.
+    # stays on a fresh worker, the racing loader's conditions. Since 6.8.1 a load is counted in freelist
+    # allocations: it takes 0 B of the global heap, which alloc_reset() would have issued again.
     _ft_ca_forget();
     memset(recs, 0, FT_REC);
     var lt = thread_create(&_ft_ca_load_measured, recs);
     thread_join(lt);
+    fl_fail_after(0 - 1);
     var one = load64(recs);
     assert_gt(one, 0, "a cold load allocates its buffer");
+    assert_eq(load64(recs + 8), 0, "and takes nothing from the global heap");
     assert_eq(cold - warm, one, "the racing round cost exactly one bundle load more than the warm round");
     return 0;
 }

@@ -136,11 +136,27 @@ fn test_server_ctx(ppath, kpath): i64 {
     return 0;
 }
 
+fn test_pair(cpath, kpath, opath): i64 {
+    test_group("6.8.1 — a key that is not the certificate's: 0 from the verb that completes the pair");
+    var c = tls_native_new_client("localhost", 9);
+    assert_eq(tls_ctx_use_certificate_file(c, cpath, 2), 1, "the certificate");
+    assert_eq(tls_ctx_use_private_key_file(c, opath, 2), 0, "  then another P-256 key: 0");
+    var d = tls_native_new_client("localhost", 9);
+    assert_eq(tls_ctx_use_private_key_file(d, opath, 2), 1, "that key first");
+    assert_eq(tls_ctx_use_certificate_file(d, cpath, 2), 0, "  then the certificate: 0");
+    var e = tls_native_new_client("localhost", 9);
+    assert_eq(tls_ctx_use_private_key_file(e, kpath, 2), 1, "the certificate's own key first");
+    assert_eq(tls_ctx_use_certificate_file(e, cpath, 2), 1, "  then the certificate: 1");
+    return 0;
+}
+
 alloc_init();
 _cf_cert = hex_decode("3082019230820139a003020102021437416048df98b49fd5b278db00ebd0e1f87b6d40300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236303130313030303030305a170d3336303130313030303030305a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d030107034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5a3693067301d0603551d0e041604143bdd6c2d487f854851f408356e66880375bd6743301f0603551d230418301680143bdd6c2d487f854851f408356e66880375bd6743300f0603551d130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d04030203470030440220365bd112f9b8faec50c9b4a2cf7ec487cc424901870b8156b349dba15e1cde8102200c1ec7f6eefec5bc9976f55a70608b07d669c78183fa08e9a863370d17e39df3", 812);
 _cf_key = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420666340f5e33734c31438ae0abd2370b72da193b44565625051bbc79a344535dda144034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5", 276);
 var cpath = test_scratch("tls_cred_cert.der");
 var kpath = test_scratch("tls_cred_key.der");
+var opath = test_scratch("tls_cred_other.der");
+assert_eq(file_write_all(opath, hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420dc9130d33aa3e4cd1f1ca604efb4e51aa468fc541dcc2bdb405c9173fba03e67a144034200041e560871c4be95ca73eff1f09763781ed0a2f5e832a0e912346c8a0dac9e19bd7e21f5942bdb4ede1f441b32e9188e364951765bd800859dcef077072fc71766", 276), 138), 138, "fixture: another P-256 key");
 var ppath = test_scratch("tls_cred_cert.pem");
 var farpath = test_scratch("tls_cred_far.pem");
 var bigpath = test_scratch("tls_cred_big.pem");
@@ -164,6 +180,8 @@ test_retained(cpath, kpath);
 test_arena(cpath, kpath);
 test_whole_file(ppath, farpath, bigpath);
 test_server_ctx(ppath, kpath);
+test_pair(cpath, kpath, opath);
+xunlink(opath);
 xunlink(cpath);
 xunlink(kpath);
 xunlink(ppath);

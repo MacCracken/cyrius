@@ -92,6 +92,37 @@ assert_neq(load64(cl2 + TLS_CTX_OFF_SERVER_CERT), 0, "client stored the parsed l
 var emptycert[8];
 store8(&emptycert, 0); store8(&emptycert + 1, 0); store8(&emptycert + 2, 0);
 assert_eq(_tn_parse_certificate_12(cl2, &emptycert, 3), TLS_ERR_CERT_INVALID, "empty cert_list rejected");
+# 6.8.1: the list fills the message; bytes after it were ignored. What does not frame records decode_error.
+store64(cl2 + TLS_CTX_OFF_HS_ALERT, 0);
+store8(&certmsg + certn, 0);
+assert_eq(_tn_parse_certificate_12(cl2, &certmsg + 4, certn - 4 + 1), TLS_ERR_BAD_HANDSHAKE,
+  "a byte after the certificate_list is refused");
+assert_eq(load64(cl2 + TLS_CTX_OFF_HS_ALERT), TLS_AD_DECODE_ERROR, "  as decode_error");
+store64(cl2 + TLS_CTX_OFF_HS_ALERT, 0);
+assert_eq(_tn_parse_certificate_12(cl2, &certmsg + 4, certn - 4 - 1), TLS_ERR_BAD_HANDSHAKE,
+  "a certificate_list longer than the message is refused");
+assert_eq(load64(cl2 + TLS_CTX_OFF_HS_ALERT), TLS_AD_DECODE_ERROR, "  as decode_error too");
+store64(cl2 + TLS_CTX_OFF_HS_ALERT, 0);
+# ... and a certificate its entry: 385 bytes of DER, twice, with one byte after the first, then after the second.
+var twocerts[800];
+memset(&twocerts, 0, 800);
+_tn_be24_w(&twocerts, 2 * 388 + 1);
+_tn_be24_w(&twocerts + 3, 386);
+memcpy(&twocerts + 6, &certmsg + 10, 385);
+_tn_be24_w(&twocerts + 6 + 386, 385);
+memcpy(&twocerts + 6 + 386 + 3, &certmsg + 10, 385);
+assert_eq(_tn_parse_certificate_12(cl2, &twocerts, 3 + 2 * 388 + 1), TLS_ERR_BAD_HANDSHAKE,
+  "a byte after the certificate, inside its entry, is refused");
+_tn_be24_w(&twocerts + 3, 385);
+_tn_be24_w(&twocerts + 6 + 385, 386);
+memcpy(&twocerts + 6 + 385 + 3, &certmsg + 10, 385);
+store8(&twocerts + 6 + 385 + 3 + 385, 0);
+assert_eq(_tn_parse_certificate_12(cl2, &twocerts, 3 + 2 * 388 + 1), TLS_ERR_BAD_HANDSHAKE,
+  "  and after a second one");
+_tn_be24_w(&twocerts, 2 * 388);
+_tn_be24_w(&twocerts + 6 + 385, 385);
+assert_eq(_tn_parse_certificate_12(cl2, &twocerts, 3 + 2 * 388), TLS_OK, "  the two as they are parse");
+store64(cl2 + TLS_CTX_OFF_HS_ALERT, 0);
 
 # ---------------- ServerKeyExchange sign -> verify ----------------
 store64(srv + TLS_CTX_OFF_CLIENT_RANDOM, &cr);

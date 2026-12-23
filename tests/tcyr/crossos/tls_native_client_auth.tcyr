@@ -320,6 +320,7 @@ var _mx_h_root_n = 0;
 var _mx_h_unchecked = 0; # 1: the server accepts certificates with their dates unchecked (6.7.22)
 var _mx_c_verify = 0;    # 1: the client verifies the server ("localhost", under _mx_ca)
 var _mx_c_unchecked = 0; # 1: so does the client
+var _mx_c_liar = 0;      # 1: the client signs with _mx_self_key, whatever certificate it presents
 # Observations: [0] client tls_native_connect, [1] client read after "ping" (-99 when not run),
 # [2] server accept (TLS_OK or its LAST_ERR), [3] server read (-99), [4] tls_native_get_peer_cert_der
 # on the server, [5] tls_get_peer_spki_der on the server's shim, [6] rounds to the fixed point (0 =
@@ -433,6 +434,10 @@ fn _mx_client_run(v12, ccert, cclen, ckey, cklen): i64 {
     if (ccert != 0) {
         tls_native_set_client_cert(c, ccert, cclen, 1);
         tls_native_set_client_key(c, ckey, cklen);
+        # A client that lies: this stack refuses the pair (6.8.1), so the other key goes in behind its back.
+        if (_mx_c_liar == 1) {
+            ecdsa_p256_privkey_from_der(_mx_self_key, _mx_self_key_n, load64(c + TLS_CTX_OFF_KEY_MAT));
+        }
     }
     var rc = tls_native_connect(c, MX_CLIENT);
     _mx_obs[0] = rc;
@@ -671,10 +676,21 @@ fn test_matrix(v12): i64 {
     _mx_refused(v12, TLS_ERR_CERT_INVALID,
       "tls_native client certificate: its keyUsage or extendedKeyUsage does not allow this use",
       "a leaf whose keyUsage is keyEncipherment only: CERT_INVALID");
-    _mx_row(v12, _mx_cli, _mx_cli_n, _mx_self_key, _mx_self_key_n, PEER, _mx_ca, _mx_ca_n);
+    _mx_c_liar = 1;
+    _mx_row(v12, _mx_cli, _mx_cli_n, _mx_cli_key, _mx_cli_key_n, PEER, _mx_ca, _mx_ca_n);
+    _mx_c_liar = 0;
     _mx_refused(v12, TLS_ERR_AUTHN,
       "tls_native client handshake: the signature does not verify under the certificate's key",
       "the trusted leaf with ANOTHER key's CertificateVerify: AUTHN");
+    # 6.8.1: a client given that pair refuses it itself, and one that ignores the refusal has no certificate.
+    _mx_row(v12, _mx_cli, _mx_cli_n, _mx_self_key, _mx_self_key_n, PEER, _mx_ca, _mx_ca_n);
+    assert_eq(_mx_obs[2], TLS_OK, "a client given the trusted leaf and another key: the handshake completes");
+    assert_eq(_mx_obs[4], 0, "  with no certificate: the server names nobody");
+    _mx_log(_mx_sl_n, 0, 0, 0, 0, "  the server logs nothing");
+    _mx_log(_mx_cl_n, _mx_cl_lv, &_mx_cl_tx, SK_WARN,
+      "tls_native client credentials: the private key is not the certificate's", "  the client logs one event");
+    _mx_row(v12, _mx_cli, _mx_cli_n, _mx_self_key, _mx_self_key_n, fail_mode, _mx_ca, _mx_ca_n);
+    assert_eq(_mx_obs[2], TLS_ERR_CERT_INVALID, "  and a server that requires one refuses it");
     _mx_row(v12, _mx_cli, _mx_cli_n, _mx_cli_key, _mx_cli_key_n, PEER, 0, 0);
     _mx_refused(v12, TLS_ERR_CERT_INVALID,
       "tls_native client certificate: no trust roots are loaded",

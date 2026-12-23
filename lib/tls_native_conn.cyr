@@ -141,99 +141,126 @@ fn _tn_host_match(dns, dns_len, host, host_len): i64 {
 # parsers under it) lives in lib/tls_hostid.cyr, which lib/tls_native.cyr includes
 # before this file: the libssl backend classifies with the same code. CHANGELOG [6.6.13]
 
-# Walk a cert DER to its SubjectAltName extension and match `host` against it.
+# Where the DER certificate der[0..der_len) holds the value of its SubjectAltName (2.5.29.17): the
+# contents of the extension's OCTET STRING, their offset at `pvp` and length at `pvl`. 1; 0 when it has
+# none, two of them (RFC 5280 §4.2), or the DER around them is malformed: each length is read against the
+# end of the element it sits in, and nothing may follow the value in its Extension, or the list in [3].
+fn _tn_cert_san(der, der_len, pvp, pvl): i64 {
+    var cp = 0;
+    var cl = 0;
+    if (_tn_der_hdr(der, der_len, 0, &cp, &cl) != 0x30) { return 0; }       # Certificate
+    var pos = 0;
+    var tl = 0;
+    if (_tn_der_hdr(der, cp + cl, cp, &pos, &tl) != 0x30) { return 0; }     # tbsCertificate
+    var tbs_end = pos + tl;
+    var xp = 0;
+    var xl = 0;
+    var tag = 0;
+    while (tag != 0xA3) {                                                   # its [3] extensions
+        tag = _tn_der_hdr(der, tbs_end, pos, &xp, &xl);
+        if (tag < 0) { return 0; }                                          # none
+        pos = xp + xl;
+    }
+    var ep = 0;
+    var el = 0;
+    if (_tn_der_hdr(der, pos, xp, &ep, &el) != 0x30) { return 0; }          # SEQUENCE OF Extension
+    var ext_end = ep + el;
+    if (ext_end != pos) { return 0; }
+    var found = 0;
+    while (ep < ext_end) {
+        if (_tn_der_hdr(der, ext_end, ep, &xp, &xl) != 0x30) { return 0; }
+        ep = xp + xl;
+        var op = 0;
+        var ol = 0;
+        if (_tn_der_hdr(der, ep, xp, &op, &ol) != 0x06) { return 0; }       # extnID
+        if (ol == 3) {
+            if (memeq(der + op, "\x55\x1d\x11", 3) == 1) {
+                if (found == 1) { return 0; }
+                found = 1;
+                tag = _tn_der_hdr(der, ep, op + ol, pvp, pvl);
+                if (tag == 0x01) {                                          # critical BOOLEAN
+                    tag = _tn_der_hdr(der, ep, load64(pvp) + load64(pvl), pvp, pvl);
+                }
+                if (tag != 0x04) { return 0; }                              # extnValue
+                if (load64(pvp) + load64(pvl) != ep) { return 0; }
+            }
+        }
+    }
+    return found;
+}
+
+# How deep _tn_der_framed follows constructed elements; past it they count as malformed. OpenSSL's
+# limit (ASN1_MAX_CONSTRUCTED_NEST) is 30, and a Kerberos principal, the deepest name in use, takes 8.
+const _TN_DER_DEPTH = 30;
+
+# 1 when der[pos..end) is a run of whole TLVs, and so is the content of each constructed one, `depth`
+# levels down at most; else 0. It says that every length in there fits the element it sits in, not what the
+# elements are.
+fn _tn_der_framed(der, pos, end, depth): i64 {
+    if (depth <= 0) { return 0; }
+    while (pos < end) {
+        var cp = 0;
+        var cl = 0;
+        var tag = _tn_der_hdr(der, end, pos, &cp, &cl);
+        if (tag < 0) { return 0; }
+        pos = cp + cl;
+        if ((tag & 0x20) != 0) {
+            if (_tn_der_framed(der, cp, pos, depth - 1) == 0) { return 0; }
+        }
+    }
+    return 1;
+}
+
+# 1 when `host` (`host_len` bytes) is one of the names in the SubjectAltName of the DER certificate
+# der[0..der_len), else 0.
 # The host is classified ONCE, up front (RFC 9525 §6.3, RFC 6125 §6.2.1): a DNS
 # name is compared with the dNSName entries only (exact or single-label
 # wildcard), an IP literal with the iPAddress entries only (CYRIUS-2026-0003, octet for
 # octet), and a ':'-bearing non-literal with nothing — so neither DNS:127.0.0.1
 # nor DNS:*.0.0.1 verifies 127.0.0.1. CHANGELOG [6.6.13] (CYRIUS-2026-0018).
-# Returns 1 on a match, 0 otherwise.
+# A malformed list names no host: every entry is read, and the answer given, only after the last one.
+# An entry is a GeneralName as sigil reads one (_x509_gn_tlv: its tag, its length inside the list), and
+# every length within one that holds elements of its own fits too (_tn_der_framed); what a name of
+# another form says is not looked at. Bytes after the whole list in the extension are not part of it, as for OpenSSL.
+# ⛔ 6.8.1 — WHY. Each length was read against the end of the certificate, so a list that claimed to be
+# longer than its extension went on into the next one, and a name written there verified a host the
+# certificate does not name; and the first match answered before the rest of the list was read. Issue
+# 2026-12-22-native-tls-hostname-check-reads-past-a-malformed-subjectaltname; CHANGELOG [6.8.1]
 fn _tn_cert_san_match(der, der_len, host, host_len): i64 {
     var ipb[16];                                 # 16 BYTES (local-array rule)
     var iplen = _tn_parse_ip_literal(host, host_len, &ipb);
     if (iplen < 0) { return 0; }
-    var cp = 0;
-    var cl = 0;
-    if (_tn_der_hdr(der, der_len, 0, &cp, &cl) != 0x30) { return 0; }   # Certificate
-    var tp = 0;
-    var tl = 0;
-    if (_tn_der_hdr(der, der_len, cp, &tp, &tl) != 0x30) { return 0; }  # tbsCertificate
-    # Find the [3] extensions wrapper among the TBS elements.
-    var pos = tp;
-    var tbs_end = tp + tl;
-    var ext_cp = 0;
-    var found = 0;
-    while (pos < tbs_end) {
-        var ecp = 0;
-        var ecl = 0;
-        var tag = _tn_der_hdr(der, der_len, pos, &ecp, &ecl);
-        if (tag < 0) { return 0; }
-        if (tag == 0xA3) { ext_cp = ecp; found = 1; pos = tbs_end; }
-        else { pos = ecp + ecl; }
-    }
-    if (found == 0) { return 0; }
-    var sp = 0;
-    var sl = 0;
-    if (_tn_der_hdr(der, der_len, ext_cp, &sp, &sl) != 0x30) { return 0; }  # SEQ OF Extension
-    var ep = sp;
-    var ext_end = sp + sl;
-    while (ep < ext_end) {
-        var xcp = 0;
-        var xcl = 0;
-        if (_tn_der_hdr(der, der_len, ep, &xcp, &xcl) != 0x30) { return 0; }
-        var ext_next = xcp + xcl;
-        var op = 0;
-        var ol = 0;
-        if (_tn_der_hdr(der, der_len, xcp, &op, &ol) == 0x06) {
-            if (ol == 3) {
-                if ((load8(der + op) & 0xFF) == 0x55) {
-                    if ((load8(der + op + 1) & 0xFF) == 0x1D) {
-                        if ((load8(der + op + 2) & 0xFF) == 0x11) {
-                            # SAN: skip optional critical BOOLEAN → OCTET STRING.
-                            var vp = op + ol;
-                            var vcp = 0;
-                            var vcl = 0;
-                            var vtag = _tn_der_hdr(der, der_len, vp, &vcp, &vcl);
-                            if (vtag == 0x01) {
-                                vp = vcp + vcl;
-                                vtag = _tn_der_hdr(der, der_len, vp, &vcp, &vcl);
-                            }
-                            if (vtag != 0x04) { return 0; }
-                            var gp = 0;
-                            var gl = 0;
-                            if (_tn_der_hdr(der, der_len, vcp, &gp, &gl) != 0x30) { return 0; }
-                            var np = gp;
-                            var gn_end = gp + gl;
-                            while (np < gn_end) {
-                                var ncp = 0;
-                                var ncl = 0;
-                                var ntag = _tn_der_hdr(der, der_len, np, &ncp, &ncl);
-                                if (ntag < 0) { return 0; }
-                                if (ntag == 0x82) {
-                                    # dNSName: a DNS-ID only — never an IP literal.
-                                    if (iplen == 0) {
-                                        if (_tn_host_match(der + ncp, ncl, host, host_len) == 1) { return 1; }
-                                    }
-                                }
-                                if (ntag == 0x87) {
-                                    # iPAddress (CYRIUS-2026-0003): the raw 4/16 octets, IP-ID only.
-                                    if (iplen > 0) {
-                                        if (ncl == iplen) {
-                                            if (_tn_ct_eq(der + ncp, &ipb, iplen) == 1) { return 1; }
-                                        }
-                                    }
-                                }
-                                np = ncp + ncl;
-                            }
-                            return 0;
-                        }
-                    }
+    var vp = 0;
+    var vl = 0;
+    if (_tn_cert_san(der, der_len, &vp, &vl) == 0) { return 0; }
+    var np = 0;
+    var nl = 0;
+    if (_tn_der_hdr(der, vp + vl, vp, &np, &nl) != 0x30) { return 0; }      # GeneralNames
+    var end = np + nl;
+    var hit = 0;
+    while (np < end) {
+        var gp = 0;
+        var gl = _x509_gn_tlv(der, end, np, &gp);
+        if (gl < 0) { return 0; }
+        var tag = load8(der + np) & 0xFF;
+        if ((tag & 0x20) != 0) {                 # a name of a form not compared here: its lengths
+            if (_tn_der_framed(der, gp, gp + gl, _TN_DER_DEPTH) == 0) { return 0; }
+        }
+        if (tag == 0x82) {                       # dNSName: a DNS-ID only, never an IP literal
+            if (iplen == 0) {
+                if (_tn_host_match(der + gp, gl, host, host_len) == 1) { hit = 1; }
+            }
+        }
+        if (tag == 0x87) {                       # iPAddress (CYRIUS-2026-0003): the raw 4/16 octets, IP-ID only
+            if (iplen > 0) {
+                if (gl == iplen) {
+                    if (_tn_ct_eq(der + gp, &ipb, iplen) == 1) { hit = 1; }
                 }
             }
         }
-        ep = ext_next;
+        np = gp + gl;
     }
-    return 0;
+    return hit;
 }
 
 # Client: verify the SNI host against the server cert's SubjectAltName
@@ -365,8 +392,8 @@ fn tls_native_set_entropy(rand_fn): i64 {
 # custom transport's now() (if installed) takes precedence — the freestanding-TLS
 # clock hook.
 # The time, always > 0, or 0 when the clock cannot be read: a source that answers 0 or less, a failed
-# clock_gettime. ⚠ 0 must never reach the chain verifier as a time — to sigil's _x509_in_window it
-# means "do not check the dates" — so the callers go through _tn_verify_now, which refuses it.
+# clock_gettime. ⚠ 0 must never reach the chain verifier as a time — to _tn_chain_search it means
+# "do not check the dates" — so the callers go through _tn_verify_now, which refuses it.
 fn _tn_now_unix(): i64 {
     var t = _tn_clock_unix();
     if (t <= 0) { return 0; }
@@ -419,8 +446,9 @@ fn tls_native_set_time_unchecked(ctx, on): i64 {
 }
 
 # The time a handshake of `ctx` judges the peer's certificates at, for _tn_verify_chain: the wall clock;
-# 0 — the verifier's "do not check the dates" — only when the ctx asked for exactly that; or
-# TLS_ERR_CLOCK, the ctx failed with it, when the clock cannot be read.
+# 0 — the verifier's "do not check the dates", which _tn_chain_search gives sigil as X509_TIME_UNCHECKED —
+# only when the ctx asked for exactly that; or TLS_ERR_CLOCK, the ctx failed with it, when the clock
+# cannot be read.
 # ⛔ 6.7.22 — WHY. An unreadable clock answered 0 and went to the verifier as it was, so a host with a
 # dead RTC, or a now_fn that returns 0, accepted EXPIRED certificates from a trusted CA without a word
 # — one value for "unchecked on purpose" and "the clock failed". A code of its own, so a dead RTC does
@@ -716,10 +744,15 @@ fn tls_native_set_deadline(ctx, abs_ns): i64 {
 # waits `ms` milliseconds with no byte moving fails with TLS_ERR_TIMEOUT and the ctx fails with it, as
 # at the deadline. It starts at each call and again whenever bytes move, so a slow but live transfer
 # goes on. 0 (the default) clears it. It works beside the deadline — whichever comes first ends the
-# call — or alone, and may be changed between reads. It bounds by transport as the deadline does
-# (tls_native_set_deadline): a custom transport, and a Windows HANDLE that is not a socket, only
-# between calls; on agnos a tagged socket's write re-arms at the end of a window in which bytes moved,
-# so a stall there ends within two of them. While it or a deadline is set, the socket's own
+# call — or alone, and may be changed between reads.
+#   - A READ counts the bytes that arrive.
+#   - A WRITE counts the bytes that leave: the kernel took some of it, or its send queue shrank because the
+#     peer's side took some (_tn_sent_mark). That is judged when the period ends, so a peer that stops reading
+#     ends the write one to two periods after the last byte moved. TCP opens a receiver's window in steps, not
+#     per read (a segment, up to a large part of the peer's receive buffer): a peer so slow that one step takes
+#     longer than `ms` cannot be told from a silent one.
+# It bounds by transport as the deadline does (tls_native_set_deadline): a custom transport, and a Windows
+# HANDLE that is not a socket, only between calls. While it or a deadline is set, the socket's own
 # SO_RCVTIMEO / SO_SNDTIMEO do not apply. Returns TLS_OK, or TLS_ERR_INVALID_PARAM for ctx 0 or ms < 0.
 # ⛔ 6.7.22 — WHY. The deadline was the only bound, and it switched the socket's own timeouts off: a
 # client under a request deadline could not say "give up after 5 s of silence" — a peer that stopped
@@ -1145,13 +1178,65 @@ fn _tn_nb_off(fd, saved): i64 {
     #endif
 }
 
+# How much of what was written to `fd` the peer's side has taken, as a number that only rises: of two marks with
+# no write between them, the later is the greater by the bytes that left the send queue. -1 where the system
+# does not say (wine; an fd that has no queue), always on agnos, whose write does not come here.
+#   Linux    SIOCOUTQ (the TIOCOUTQ number), the bytes not acknowledged yet; a pipe has only FIONREAD, the bytes
+#            its reader has not read
+#   macOS    SO_NWRITE (SOL_SOCKET 0xFFFF, 0x1024), the bytes in the send buffer
+#   Windows  SIO_TCP_INFO, version 0 (88 bytes): BytesOut - BytesInFlight - BytesRetrans. BytesOut alone rises
+#            with every retransmission to a peer that is gone
+# CHANGELOG [6.8.1]
+fn _tn_sent_mark(fd): i64 {
+    var v[8];
+    store64(&v, 0);
+    #ifdef CYRIUS_TARGET_LINUX
+    if (sys_ioctl(fd, 0x5411, &v) < 0) {
+        if (sys_ioctl(fd, 0x541B, &v) < 0) { return 0 - 1; }
+    }
+    return 0x100000000 - (load32(&v) & 0xFFFFFFFF);
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    var vl[8];
+    store64(&vl, 4);
+    if (syscall(55, fd, 0xFFFF, 0x1024, &v, &vl) < 0) { return 0 - 1; }      # getsockopt
+    return 0x100000000 - (load32(&v) & 0xFFFFFFFF);
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    if (_win_fd_aliases(fd) == 1) { return 0 - 1; }                          # never a descriptor (6.7.16)
+    var ti[88];
+    var tl[8];
+    store64(&tl, 0);
+    if ((syscall(0xF027, fd, 0xD8000027, &v, 4, &ti, 88, &tl, 0, 0) & 0xFFFFFFFF) != 0) { return 0 - 1; }   # WSAIoctl
+    if ((load64(&tl) & 0xFFFFFFFF) < 88) { return 0 - 1; }
+    return load64(&ti + 48) - (load32(&ti + 28) & 0xFFFFFFFF) - (load32(&ti + 68) & 0xFFFFFFFF);
+    #endif
+    return 0 - 1;
+}
+
+# 1 when the queue moved between the marks `from` and `to` (_tn_sent_mark) over an idle period of `idle` ns, else
+# 0, as where either is unknown. A sender whose peer's window is closed probes it with one byte, at most once a
+# minute after the first few, and a Windows peer's kernel TAKES that byte though nobody reads: so the least
+# that counts is 64 bytes and one more for each minute. A window that really opens moves a segment. CHANGELOG [6.8.1]
+fn _tn_queue_moved(from, to, idle): i64 {
+    if (from < 0 || to < 0) { return 0; }
+    if (to - from < 64 + idle / 60000000000) { return 0; }
+    return 1;
+}
+
 # The default transport's bounded write (Linux, macOS, Windows), under the deadline `dl` and the idle
 # timeout `idle` (ns), either 0 for none: the fd is non-blocking
 # for the duration — a write either moves bytes or answers would-block, which waits for
 # writability with the time left — and it is restored on every exit (_tn_nb_off). The clock is
 # re-checked after each partial write too, so a peer that reads a trickle cannot stretch the call
-# past the deadline; each one starts the idle timeout again. _TN_NB_NOT_SOCK for a Windows HANDLE that
-# is not a socket.
+# past the deadline; each one starts the idle timeout again. An idle period that ends without the fd becoming
+# writable is a timeout only when nothing left the send queue in it (_tn_queue_moved) and one more
+# write finds no room either. _TN_NB_NOT_SOCK for a Windows HANDLE that is not a socket.
+# ⛔ 6.8.1 — WHY. "Not writable for `idle`" was taken for "no byte moved for `idle`". Linux calls a socket writable
+# only once a third of its send buffer is free (a Unix socket: three quarters), and Windows once a whole earlier send
+# is gone, so an upload to a peer that read all the time failed TLS_ERR_TIMEOUT when that took longer than the
+# timeout. One more write is not enough: Windows takes none until then, nor Linux under TCP_NOTSENT_LOWAT.
+# Issue 2026-12-22-tls-idle-timeout-ends-a-live-write; CHANGELOG [6.8.1]
 fn _tn_nb_write_all(fd, buf, len, dl, idle): i64 {
     var saved = _tn_nb_on(fd);
     if (saved < 0) {
@@ -1162,22 +1247,37 @@ fn _tn_nb_write_all(fd, buf, len, dl, idle): i64 {
     var sent = 0;
     var more = 1;
     var lim = _tn_bound(dl, idle);
+    var mark = 0 - 1;                                # the send queue at this idle period's first would-block
+    var last = 0;                                    # 1: the period ended and nothing left the queue
     while (more == 1) {
         var w = _tn_os_write(fd, buf + sent, len - sent);
         if (w > 0) {
             sent = sent + w;
+            mark = 0 - 1;
+            last = 0;
             if (idle != 0 && sent < len) { lim = _tn_bound(dl, idle); }
             if (sent >= len) { more = 0; }
             elif (clock_now_ns() >= lim) { res = TLS_ERR_TIMEOUT; more = 0; }
         } else {
             var again = 0;
             if (w == 0 - _tn_eagain()) { again = 1; }
-            if (w == 0 - 4) { again = 1; }                   # EINTR
+            if (w == 0 - 4) { again = 2; }                   # EINTR: no answer about room
             if (again == 0) { res = TLS_ERR_IO; more = 0; }
+            elif (again == 1 && last == 1) { res = TLS_ERR_TIMEOUT; more = 0; }
             else {
+                if (idle != 0 && mark < 0) { mark = _tn_sent_mark(fd); }
                 var wr = _tn_wait(fd, 1, lim);
-                if (wr == 0) { res = TLS_ERR_TIMEOUT; more = 0; }
-                elif (wr < 0) { res = TLS_ERR_IO; more = 0; }
+                if (wr < 0) { res = TLS_ERR_IO; more = 0; }
+                elif (wr == 0) {
+                    if (dl != 0 && clock_now_ns() >= dl) { res = TLS_ERR_TIMEOUT; more = 0; }
+                    else {
+                        var now = _tn_sent_mark(fd);
+                        if (_tn_queue_moved(mark, now, idle) == 1) {
+                            mark = now;
+                            lim = _tn_bound(dl, idle);
+                        } else { last = 1; }
+                    }
+                }
             }
         }
     }
@@ -1393,7 +1493,7 @@ fn _tn_send_hs_alert(ctx, fd): i64 {
 # certificate_required in TLS 1.3 (`is13`, RFC 8446 §4.4.2.4), handshake_failure in 1.2 (RFC 5246
 # §7.4.6). Otherwise by `rc`: a chain that does not verify is bad_certificate, a malformed
 # message decode_error, a signature that does not verify decrypt_error, a scheme we did not offer
-# illegal_parameter.
+# illegal_parameter; an alert the refusal recorded itself (_tn_hs_refuse) goes before all of these.
 fn _tn_client_auth_alert(ctx, fd, rc, empty, is13): i64 {
     var desc = TLS_AD_INTERNAL_ERROR;
     if (rc == TLS_ERR_CERT_INVALID) { desc = TLS_AD_BAD_CERTIFICATE; }
@@ -1404,6 +1504,10 @@ fn _tn_client_auth_alert(ctx, fd, rc, empty, is13): i64 {
     if (empty == 1) {
         desc = TLS_AD_HANDSHAKE_FAILURE;
         if (is13 == 1) { desc = TLS_AD_CERTIFICATE_REQUIRED; }
+    }
+    if (load64(ctx + TLS_CTX_OFF_HS_ALERT) != 0) {
+        desc = load64(ctx + TLS_CTX_OFF_HS_ALERT);
+        store64(ctx + TLS_CTX_OFF_HS_ALERT, 0);
     }
     _tn_send_fatal_alert(ctx, fd, desc);
     return _tn_ctx_fail(ctx, rc);
@@ -1994,13 +2098,13 @@ fn tls_native_get_peer_cert_der(ctx, buf, bufmax): i64 {
 # returns SPKI length, 0 on no cert / parse failure, or TLS_ERR_BUFFER_FULL.
 # The SPKI is the TLV immediately after the subject in the TBSCertificate;
 # sigil's parsed x509 struct stores the subject span at `+64`/`+72`, and we
-# walk one SEQUENCE past it with sigil's der_walk.
+# walk one SEQUENCE past it with sigil's der_walk, inside the TBSCertificate.
 fn tls_native_get_peer_spki_der(ctx, buf, bufmax): i64 {
     if (ctx == 0) { return 0; }
     var leaf = _tn_peer_leaf(ctx);
     if (leaf == 0) { return 0; }
     var der = load64(leaf);
-    var der_len = load64(leaf + 8);
+    var tbs_end = load64(leaf + 16) + load64(leaf + 24);
     var subj_off = load64(leaf + 64);
     var subj_len = load64(leaf + 72);
     if (der == 0) { return 0; }
@@ -2008,7 +2112,7 @@ fn tls_native_get_peer_spki_der(ctx, buf, bufmax): i64 {
     var spki_start = subj_off + subj_len;
     var spki_cp = 0;
     var spki_np = 0;
-    if (der_walk(der, der_len, spki_start, DER_TAG_SEQUENCE, &spki_cp, &spki_np) < 0) { return 0; }
+    if (der_walk(der, tbs_end, spki_start, DER_TAG_SEQUENCE, &spki_cp, &spki_np) < 0) { return 0; }
     var spki_len = spki_np - spki_start;
     if (spki_len <= 0) { return 0; }
     if (spki_len > bufmax) { return TLS_ERR_BUFFER_FULL; }
