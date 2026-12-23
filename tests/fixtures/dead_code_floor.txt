@@ -36,7 +36,6 @@ _IR_REC a64 a64m a64n cx rv64
 _IR_REC1 a64 a64m a64n cx rv64
 _arg_is_strict win
 _asm_is_param_load cx rv64
-_backend_ft_fn rv64
 _backend_ft_var rv64
 _bm_new rv64
 _bm_set rv64

@@ -1,15 +1,14 @@
 # ================================================================
 # RISC-V 64 JUMP / PATCH HELPERS
 # ================================================================
-# A conditional branch reaches 4 KiB and `jal` 1 MiB; a fn body has no such bound, so a jump whose distance is not
-# known when it is written is the far pair, `auipc t1, hi; jalr x0, lo(t1)`, 2 GiB either way. Whatever is patched is
-# checked against its reach and refused by name past it, never truncated to a branch that lands somewhere else.
-# CHANGELOG [6.8.1]
+# A conditional branch reaches 4 KiB, `jal` 1 MiB, and the pair `auipc; jalr` 2 GiB, either way. A jump whose distance
+# is known takes the shortest that reaches; one that is patched later has room for two instructions. A distance is
+# never cut to a field: what does not reach is refused by name, not sent somewhere else. CHANGELOG [6.8.1]
 
 # The halves of a pc-relative distance: auipc adds hi << 12 to its own address and the second instruction's immediate is
 # signed, so hi is rounded and lo is what is left, in [-2048, 2047].
 fn _rv_pcrel_hi(rel): i64 { return (rel + 2048) >>> 12; }
-fn _rv_pcrel_lo(rel): i64 { return rel & 0xFFF; }
+fn _rv_pcrel_lo(rel): i64 { return rel - (_rv_pcrel_hi(rel) << 12); }
 # 1 when an auipc pair does not reach `rel`; said by name.
 fn _rv_pcrel_far(rel): i64 {
     var hi = _rv_pcrel_hi(rel);
@@ -21,7 +20,37 @@ fn _rv_pcrel_far(rel): i64 {
     return 1;
 }
 
-# An unconditional jump to patch: its offset. The register is t1, which no emitter keeps a value in across a jump.
+# At address `a` of the code buffer: a jump over `rel` bytes that keeps the return address in `rd` (x0: none), as the
+# far pair. Its scratch is rd itself, or t1, which no emitter keeps a value in across a jump.
+fn _rv_far_pair(a, rd, rel): i64 {
+    if (_rv_pcrel_far(rel) == 1) { return 0; }
+    var t = rd;
+    if (rd == 0) { t = 6; }
+    store32(a, _rv_u(0x17, t, _rv_pcrel_hi(rel)));                 # auipc t, hi
+    store32(a + 4, _rv_i(0x67, 0, rd, t, _rv_pcrel_lo(rel)));      # jalr rd, lo(t)
+    return 0;
+}
+# The same in one instruction where a jal reaches from the second word: the first is a nop then, so a call's return
+# address is past both either way.
+fn _rv_pair(a, rd, rel): i64 {
+    if (_rv_near(rel - 4, _RV_JAL_REACH) == 0) { return _rv_far_pair(a, rd, rel); }
+    store32(a, 0x00000013);                                        # nop
+    store32(a + 4, _rv_j(rd, rel - 4));                            # jal rd, rel - 4
+    return 0;
+}
+
+# A jump to the code offset `target`, known now: a loop's top, a fn already compiled.
+fn _rv_jump(S, rd, target): i64 {
+    var rel = target - GCP(S);
+    if (_rv_near(rel, _RV_JAL_REACH) == 1) { return EW(S, _rv_j(rd, rel)); }
+    var at = GCP(S);
+    EW(S, 0x00000013);   # nop
+    EW(S, 0x00000013);   # nop
+    return _rv_far_pair(_codebuf_base + at, rd, rel);
+}
+fn EJMP(S, target): i64 { return _rv_jump(S, 0, target); }
+
+# An unconditional jump to patch: its offset.
 fn EJMP0(S): i64 {
     var patch = GCP(S);
     EW(S, 0x00000317);   # auipc t1, 0
@@ -29,20 +58,85 @@ fn EJMP0(S): i64 {
     return patch;
 }
 
-# Patch the jump at `off` to land here. A `break`'s placeholder has the chain's link in its first word (PARSE_BREAK,
-# parse/stmt.cyr), so both words are written whole.
+# There is no flags register: a compare writes nothing and is remembered, and the branch right after it makes it. Only
+# that one may: at any other code position the registers may hold something else, and a label between the two
+# (EPATCH) is another way to the branch, one that did not compare. CHANGELOG [6.8.1]
+var _rv_cmp_cp = 0 - 1;   # the code position of the compare
+var _rv_cmp_rs2 = 0;      # what a0 is compared with: a1, or x0
+fn ECMPR(S): i64 { _rv_cmp_cp = GCP(S); _rv_cmp_rs2 = 11; return 0; }
+fn ETESTAZ(S): i64 { _rv_cmp_cp = GCP(S); _rv_cmp_rs2 = 0; return 0; }
+
+# The conditional jump to patch, `cc` as x86 numbers the conditions: its offset. Written as the branch on the opposite
+# condition over a jal; EPATCH turns it round where the branch alone reaches.
+fn EJCC(S, cc): i64 {
+    var patch = GCP(S);
+    if (_rv_cmp_cp != patch) {
+        _ew("error: internal: a riscv64 conditional jump at code offset ", 59);
+        PRNUM(patch);
+        _ew(" with no compare right before it\n", 33);
+        _die(1);
+    }
+    var a = 10;
+    var b = _rv_cmp_rs2;
+    if (cc == 0x8E || cc == 0x8F) { a = b; b = 10; }   # a0 <= b is b >= a0, a0 > b is b < a0
+    var f3 = 0 - 1;
+    if (cc == 0x84) { f3 = 0; }                  # beq
+    if (cc == 0x85) { f3 = 1; }                  # bne
+    if (cc == 0x8C || cc == 0x8F) { f3 = 4; }    # blt
+    if (cc == 0x8D || cc == 0x8E) { f3 = 5; }    # bge
+    if (f3 < 0) {
+        _ew("error: internal: riscv64 has no branch for the condition ", 57);
+        PRNUM(cc);
+        _ew("\n", 1);
+        _die(1);
+    }
+    EW(S, _rv_b(f3 ^ 1, a, b, 8));
+    EW(S, 0x0000006F);   # j .
+    return patch;
+}
+
+# Patch the jump at `off` to land here. EJCC's is told by its opcode; the other is EJMP0's, whose first word may hold a
+# chain's link by now (`_PARSE_BREAK`, parse/stmt.cyr), a code offset: its low two bits are 00, an instruction's are 11.
+# Both words are written whole.
 fn EPATCH(S, off): i64 {
     _kfold_reset();
+    _rv_cmp_cp = 0 - 1;
     var cp = GCP(S);
     _fx_lbl = cp;
     if (_rv_uw != 0) { return 0; }   # an emitter was not written: `off` may be no jump, and there will be no image
     var rel = cp - off;
-    if (_rv_pcrel_far(rel) == 1) { return 0; }
     var a = _codebuf_base + off;
-    store32(a, _rv_u(0x17, 6, _rv_pcrel_hi(rel)));
-    store32(a + 4, _rv_i(0x67, 0, 0, 6, _rv_pcrel_lo(rel)));
+    var w = load32(a);
+    if ((w & 0x7F) == 0x63) { return _rv_patch_cond(S, off, w, rel); }
+    if (_rv_near(rel, _RV_JAL_REACH) == 0) { return _rv_far_pair(a, 0, rel); }
+    store32(a, _rv_j(0, rel));       # jal x0, rel
+    store32(a + 4, 0x00000013);      # nop, never reached
     return 0;
 }
-
-fn EJMP(S, target): i64 { return _rv_unwritten(S, "EJMP"); }
-fn EJCC(S, cc): i64 { return _rv_unwritten(S, "EJCC"); }
+# `w`, at `off`, branches over the jal behind it. Within 4 KiB it becomes the branch itself; past that the jal takes
+# the distance. Past a jal's 1 MiB the two words become a far jump to a copy of the condition here, which what falls
+# through steps over:
+#   j over; b<c> over; far jump back to off + 8; over:
+# A label taken before this call still lands right: on the first word. The far jump's scratch, t1, is no operand of a
+# condition. CHANGELOG [6.8.1]
+fn _rv_patch_cond(S, off, w, rel): i64 {
+    var a = _codebuf_base + off;
+    var f3 = ((w >> 12) & 7) ^ 1;    # the condition itself: `w` holds its inverse
+    var rs1 = (w >> 15) & 31;
+    var rs2 = (w >> 20) & 31;
+    if (_rv_near(rel, _RV_BRANCH_REACH) == 1) {
+        store32(a, _rv_b(f3, rs1, rs2, rel));
+        store32(a + 4, 0x00000013);  # nop
+        return 0;
+    }
+    if (_rv_near(rel - 4, _RV_JAL_REACH) == 1) { store32(a + 4, _rv_j(0, rel - 4)); return 0; }
+    var cp = GCP(S);
+    EW(S, _rv_j(0, 16));
+    EW(S, _rv_b(f3, rs1, rs2, 12));
+    EW(S, 0x00000013);   # nop
+    EW(S, 0x00000013);   # nop
+    _rv_far_pair(_codebuf_base + cp + 8, 0, off - cp);
+    _rv_far_pair(_codebuf_base + off, 0, cp + 4 - off);
+    _fx_lbl = GCP(S);
+    return 0;
+}

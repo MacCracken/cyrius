@@ -5,9 +5,14 @@
 # compressed instruction is written, so every instruction is one 4-byte word. CHANGELOG [6.8.1]
 #
 # Registers: a0 = the accumulator (x86's rax, aarch64's x0), a1 = the second operand and the address of a load or a
-# store (rcx, x1); a0-a5 a system call's arguments and a7 its number; t1 a far jump's scratch; s0 the frame pointer,
-# ra the return address. tp and gp are never written: they are the loader's (thread-local storage) and the linker's.
-# sp stays 16-aligned, so a push is 16 bytes. There is no flags register.
+# store (rcx, x1), a2 and a3 the second and third value of a multi-value return; a0-a5 a call's first six arguments, a
+# system call's too, and a7 its number; t0 what an address or a constant too wide for an instruction is made in, t1 a
+# far jump's scratch; s0 the frame pointer, ra the return address. No emitter leaves a value in t0 or t1 for the next.
+# tp and gp are never written: they are the loader's (thread-local storage) and the linker's. sp stays 16-aligned, so a
+# push is 16 bytes. There is no flags register: a compare is remembered, and its branch makes it (jump.cyr).
+#
+# A frame: s0 points at the caller's s0 (0(s0)) and the return address (8(s0)); slot k, a fn's parameters first and then
+# its locals, is at -8(k + 1)(s0). The `asm { }` blocks of lib/ are written against exactly this.
 
 # The PE and Mach-O emitters parse/ names: src/backend/common/foreign_shims.cyr, included by the driver after this file.
 #define BACKEND_NOT_X86
@@ -121,21 +126,61 @@ fn EW(S, w): i64 {
     return 0;
 }
 
-# The instruction formats. A 12-bit immediate is signed and is the caller's to keep in [-2048, 2047].
-# I: op rd, rs1, imm (addi, ld, jalr).
+# The instruction formats. No immediate is cut to its field: one that does not fit is a fault of the compiler, named
+# here and not by a program that reads the wrong slot. What can be out of reach has a form for it below.
+#
+# How far a conditional branch and a jal go, either way.
+var _RV_BRANCH_REACH = 4096;
+var _RV_JAL_REACH = 1048576;
+# 1 when `rel` is a distance such an instruction can hold: in [-reach, reach), and on the 4-byte grid.
+fn _rv_near(rel, reach): i64 {
+    if (rel >= 0 - reach && rel < reach && (rel & 3) == 0) { return 1; }
+    return 0;
+}
+# 1 when v fits an instruction's signed 12-bit immediate.
+fn _rv_imm12(v): i64 {
+    if (v >= 0 - 2048 && v <= 2047) { return 1; }
+    return 0;
+}
+fn _rv_field(v, ok, what): i64 {
+    if (ok == 1) { return v; }
+    _ew("error: internal: riscv64: ", 26);
+    PRNUM(v);
+    _ew(" does not fit ", 14);
+    PRSTR(what);
+    _ew("\n", 1);
+    _die(1);
+    return 0;
+}
+# I: op rd, rs1, imm (addi, a load, jalr).
 fn _rv_i(op, f3, rd, rs1, imm): i64 {
+    _rv_field(imm, _rv_imm12(imm), "an instruction's 12-bit immediate");
     return ((imm & 0xFFF) << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | op;
 }
 # S: a store of rs2 at rs1 + imm.
 fn _rv_s(f3, rs2, rs1, imm): i64 {
+    _rv_field(imm, _rv_imm12(imm), "a store's 12-bit offset");
     return (((imm >> 5) & 0x7F) << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | ((imm & 0x1F) << 7) | 0x23;
 }
 # U: op rd, imm20 (lui 0x37, auipc 0x17).
 fn _rv_u(op, rd, imm20): i64 { return ((imm20 & 0xFFFFF) << 12) | (rd << 7) | op; }
+# B: a branch on rs1 and rs2 to `rel` bytes from itself: beq 0, bne 1, blt 4, bge 5, each the inverse of its neighbour.
+fn _rv_b(f3, rs1, rs2, rel): i64 {
+    _rv_field(rel, _rv_near(rel, _RV_BRANCH_REACH), "a conditional branch");
+    var hi = (((rel >> 12) & 1) << 31) | (((rel >> 5) & 0x3F) << 25);
+    var lo = (((rel >> 1) & 0xF) << 8) | (((rel >> 11) & 1) << 7);
+    return hi | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | lo | 0x63;
+}
+# J: `jal rd` to `rel` bytes from itself.
+fn _rv_j(rd, rel): i64 {
+    _rv_field(rel, _rv_near(rel, _RV_JAL_REACH), "a jal");
+    var hi = (((rel >> 20) & 1) << 31) | (((rel >> 1) & 0x3FF) << 21);
+    var lo = (((rel >> 11) & 1) << 20) | (((rel >> 12) & 0xFF) << 12);
+    return hi | lo | (rd << 7) | 0x6F;
+}
 
 fn _rv_addi(S, rd, rs1, imm): i64 { return EW(S, _rv_i(0x13, 0, rd, rs1, imm)); }
-fn _rv_ld(S, rd, rs1, imm): i64 { return EW(S, _rv_i(0x03, 3, rd, rs1, imm)); }
-fn _rv_sd(S, rs2, rs1, imm): i64 { return EW(S, _rv_s(3, rs2, rs1, imm)); }
+fn _rv_mv(S, rd, rs1): i64 { return _rv_addi(S, rd, rs1, 0); }
 
 # ================================================================
 # Constants
@@ -145,7 +190,7 @@ fn _rv_sd(S, rs2, rs1, imm): i64 { return EW(S, _rv_s(3, rs2, rs1, imm)); }
 # their lui is 0x80000, a negative number), and a wider one is what is above its low twelve bits, shifted into place
 # past its zeros, and those bits added. 8 instructions at most. `>>>` is the arithmetic shift. CHANGELOG [6.8.1]
 fn _rv_li(S, rd, v): i64 {
-    if (v >= 0 - 2048 && v <= 2047) { return _rv_addi(S, rd, 0, v); }
+    if (_rv_imm12(v) == 1) { return _rv_addi(S, rd, 0, v); }
     var lo = v & 0xFFF;
     if (lo >= 2048) { lo = lo - 4096; }
     if (v >= 0 - 2147483648 && v <= 2147483647) {
@@ -164,24 +209,279 @@ fn _rv_li(S, rd, v): i64 {
     return 0;
 }
 fn EMOVI(S, v): i64 { return _rv_li(S, 10, v); }
+fn EXORAA(S): i64 { return _rv_li(S, 10, 0); }
 
 # ================================================================
-# The stack
+# An address: a register and an offset of any size
+# ================================================================
+# rd = rs + v. One past the 12-bit immediate is made in t0.
+fn _rv_add(S, rd, rs, v): i64 {
+    if (_rv_imm12(v) == 1) { return _rv_addi(S, rd, rs, v); }
+    _rv_li(S, 5, v);
+    return EW(S, (5 << 20) | (rs << 15) | (rd << 7) | 0x33);   # add rd, rs, t0
+}
+# A load or a store takes an offset of 12 bits. Past it t0 is the base plus the offset rounded to 4 KiB, and what is
+# left, signed, is the instruction's: this returns that and leaves the base to use in `_rv_ab`. CHANGELOG [6.8.1]
+var _rv_ab = 0;
+fn _rv_at(S, base, off): i64 {
+    _rv_ab = base;
+    if (_rv_imm12(off) == 1) { return off; }
+    var hi = (off + 2048) & (0 - 4096);
+    _rv_add(S, 5, base, hi);
+    _rv_ab = 5;
+    return off - hi;
+}
+# rd = what is at base + off, and rs2 stored there. f3 is the width: `_rv_width` and `_rv_swidth` name them.
+fn _rv_load(S, f3, rd, base, off): i64 {
+    var lo = _rv_at(S, base, off);
+    return EW(S, _rv_i(0x03, f3, rd, _rv_ab, lo));
+}
+fn _rv_store(S, f3, rs2, base, off): i64 {
+    var lo = _rv_at(S, base, off);
+    return EW(S, _rv_s(f3, rs2, _rv_ab, lo));
+}
+fn _rv_ld(S, rd, base, off): i64 { return _rv_load(S, 3, rd, base, off); }
+fn _rv_sd(S, rs2, base, off): i64 { return _rv_store(S, 3, rs2, base, off); }
+# A load of `width` bytes: zero-extended, sign-extended for a negative width (a signed type), and eight bytes for any
+# width with no load of its own, as on the other backends.
+fn _rv_width(width): i64 {
+    if (width == 1) { return 4; }        # lbu
+    if (width == 2) { return 5; }        # lhu
+    if (width == 4) { return 6; }        # lwu
+    if (width == 0 - 1) { return 0; }    # lb
+    if (width == 0 - 2) { return 1; }    # lh
+    if (width == 0 - 4) { return 2; }    # lw
+    return 3;                            # ld
+}
+# A store of `width` bytes: sb, sh, sw, and sd for any other.
+fn _rv_swidth(width): i64 {
+    if (width == 1) { return 0; }
+    if (width == 2) { return 1; }
+    if (width == 4) { return 2; }
+    return 3;
+}
+
+# ================================================================
+# The stack, and moves
 # ================================================================
 # addi sp, sp, -16; sd a0, 0(sp)
 fn EPUSHR(S): i64 { _rv_addi(S, 2, 2, 0 - 16); return _rv_sd(S, 10, 2, 0); }
 # ld a0, 0(sp); addi sp, sp, 16
 fn EPOPR(S): i64 { _rv_ld(S, 10, 2, 0); return _rv_addi(S, 2, 2, 16); }
+fn EPOPC(S): i64 { _rv_ld(S, 11, 2, 0); return _rv_addi(S, 2, 2, 16); }     # into a1
+fn ESPILL(S): i64 { return EPUSHR(S); }
+fn EUNSPILL(S): i64 { return EPOPR(S); }
+fn EMOVCA(S): i64 { return _rv_mv(S, 11, 10); }       # a1 = a0
+# The second and the third value of a multi-value return: a2 and a3, for a0:a1 is a 16-byte struct's pair.
+fn EMOVRDXRAX(S): i64 { return _rv_mv(S, 12, 10); }
+fn EMOVRA_RDX(S): i64 { return _rv_mv(S, 10, 12); }
+fn EMOVR3RAX(S): i64 { return _rv_mv(S, 13, 10); }
+fn EMOVRA_R3(S): i64 { return _rv_mv(S, 10, 13); }
+
+# ================================================================
+# Through an address in a register
+# ================================================================
+# Loaded from [a0].
+fn ELOAD8(S): i64 { return _rv_load(S, 4, 10, 10, 0); }
+fn ELOAD16(S): i64 { return _rv_load(S, 5, 10, 10, 0); }
+fn ELOAD32(S): i64 { return _rv_load(S, 6, 10, 10, 0); }
+fn ELOAD64(S): i64 { return _rv_load(S, 3, 10, 10, 0); }
+# Stored at [a1], or loaded from it.
+fn ESTORE8(S): i64 { return _rv_store(S, 0, 10, 11, 0); }
+fn ESTORE16(S): i64 { return _rv_store(S, 1, 10, 11, 0); }
+fn ESTORE32(S): i64 { return _rv_store(S, 2, 10, 11, 0); }
+fn ESTORE64(S): i64 { return _rv_store(S, 3, 10, 11, 0); }
+fn ELODC(S): i64 { return _rv_load(S, 3, 10, 11, 0); }
+fn ESTOC(S): i64 { return _rv_store(S, 3, 10, 11, 0); }
+fn EFIELD_LOAD_W(S, width): i64 { return _rv_load(S, _rv_width(width), 10, 11, 0); }
+fn EADDRA_IMM(S, n): i64 { return _rv_add(S, 10, 10, n); }
+fn EADDIMM_X1(S, val): i64 { return _rv_add(S, 11, 11, val); }
 
 # ================================================================
 # Addresses, and the globals
 # ================================================================
 # rd = an address FIXUP fills in: `auipc rd, hi; addi rd, rd, lo`, relative to the auipc, so the same code runs at any
-# load address (--pie). The fixup is recorded at the auipc, before the pair.
+# load address (--pie). The fixup is recorded at the auipc, before the pair, and the pair's second instruction may be a
+# load or a store, which has the same twelve bits: a global read or written whole is two instructions, not three.
 fn _rv_la(S, rd): i64 { EW(S, _rv_u(0x17, rd, 0)); return _rv_addi(S, rd, rd, 0); }
-fn EVLOAD(S, idx): i64 { RECFIX(S, idx); _rv_la(S, 11); return _rv_ld(S, 10, 11, 0); }    # a1 = &g; ld a0, 0(a1)
-fn EVSTORE(S, idx): i64 { RECFIX(S, idx); _rv_la(S, 11); return _rv_sd(S, 10, 11, 0); }   # a1 = &g; sd a0, 0(a1)
+fn _rv_gload(S, idx, f3): i64 { RECFIX(S, idx); EW(S, _rv_u(0x17, 11, 0)); return _rv_load(S, f3, 10, 11, 0); }
+fn _rv_gstore(S, idx, f3): i64 { RECFIX(S, idx); EW(S, _rv_u(0x17, 11, 0)); return _rv_store(S, f3, 10, 11, 0); }
+fn EVLOAD(S, idx): i64 { return _rv_gload(S, idx, 3); }
+fn EVSTORE(S, idx): i64 { return _rv_gstore(S, idx, 3); }
+fn EVLOAD_W(S, idx, width): i64 { return _rv_gload(S, idx, _rv_width(width)); }
+fn EVADDR(S, idx): i64 { RECFIX(S, idx); return _rv_la(S, 10); }
+fn EVADDR_X1(S, idx): i64 { RECFIX(S, idx); return _rv_la(S, 11); }
 fn ESADDR(S, soff): i64 { RECFIX(S, (1 << 56) | soff); return _rv_la(S, 10); }
+fn EVSTORE_W(S, idx, width): i64 {
+    if (width > 0 && width < 8 && width != 1 && width != 2 && width != 4) {
+        EVADDR_X1(S, idx);
+        return _rv_store_odd(S, width);
+    }
+    return _rv_gstore(S, idx, _rv_swidth(width));
+}
+# The low `w` bytes of a0 to [a1], for a width of 3, 5, 6 or 7: a packed struct global is exactly its size, and what
+# follows it is another global's. Pieces of 4, 2 and 1 at rising offsets, a later one shifted down into t0. a0 and a1
+# are kept. CHANGELOG [6.7.7] [6.8.1]
+fn _rv_store_odd(S, w): i64 {
+    var off = 0;
+    var c = 4;
+    while (c > 0) {
+        if ((w & c) != 0) {
+            var rs = 10;
+            if (off > 0) { rs = 5; EW(S, _rv_i(0x13, 5, 5, 10, 8 * off)); }   # srli t0, a0, 8 * off
+            _rv_store(S, _rv_swidth(c), rs, 11, off);
+            off = off + c;
+        }
+        c = c / 2;
+    }
+    return 0;
+}
+
+# ================================================================
+# Locals
+# ================================================================
+# Slot `idx`, from s0. A fn that returns a struct through a pointer keeps that pointer in the first slots
+# (`_cur_fn_ret_stash` bytes).
+fn _rv_slot(idx): i64 {
+    var disp = 0 - (idx + 1) * 8;
+    if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
+    return disp;
+}
+fn EFLLOAD(S, idx): i64 { return _rv_ld(S, 10, 8, _rv_slot(idx)); }
+fn EFLSTORE(S, idx): i64 { return _rv_sd(S, 10, 8, _rv_slot(idx)); }
+fn EFLLOAD_W(S, idx, width): i64 { return _rv_load(S, _rv_width(width), 10, 8, _rv_slot(idx)); }
+fn EFLSTORE_W(S, idx, width): i64 { return _rv_store(S, _rv_swidth(width), 10, 8, _rv_slot(idx)); }
+fn EFLADDR(S, lli): i64 { return _rv_add(S, 10, 8, _rv_slot(lli)); }
+fn EFLADDR_X1(S, lli): i64 { return _rv_add(S, 11, 8, _rv_slot(lli)); }
+fn ELOAD_LOCAL_ADDR(S, adisp): i64 { return _rv_add(S, 10, 8, adisp); }   # by its distance from s0
+
+# ================================================================
+# Frames
+# ================================================================
+fn EFNPRO(S): i64 {
+    EW(S, 0xFF010113);   # addi sp, sp, -16
+    EW(S, 0x00113423);   # sd ra, 8(sp)
+    EW(S, 0x00813023);   # sd s0, 0(sp)
+    EW(S, 0x00010413);   # mv s0, sp
+    return 0;
+}
+# The caller's frame back. sp goes up last: a signal handler's frame is written straight below it.
+fn _rv_leave(S): i64 {
+    EW(S, 0x00040113);   # mv sp, s0
+    EW(S, 0x00013403);   # ld s0, 0(sp)
+    EW(S, 0x00813083);   # ld ra, 8(sp)
+    EW(S, 0x01010113);   # addi sp, sp, 16
+    return 0;
+}
+fn EFNEPI(S): i64 {
+    _rv_leave(S);
+    EW(S, 0x00008067);   # ret
+    return 0;
+}
+# Room for the locals: two instructions to patch once their size is known. Returns their place.
+fn ESUBRSP(S): i64 {
+    var patch = GCP(S);
+    EW(S, 0x00010113);   # mv sp, sp
+    EW(S, 0x00010113);   # mv sp, sp
+    return patch;
+}
+# `size` bytes, a multiple of 16. Up to 4096 exactly, by one `addi` or two; more is rounded up to 4 KiB, which `lui`
+# holds alone, so no frame needs a third instruction (a fn leaves by s0, whatever it took). CHANGELOG [6.8.1]
+fn EPATCHFRAME(S, patch, size): i64 {
+    var w1 = 0;
+    var w2 = 0x00000013;                                     # nop
+    if (size <= 2048) { w1 = _rv_i(0x13, 0, 2, 2, 0 - size); }
+    elif (size <= 4096) {
+        w1 = _rv_i(0x13, 0, 2, 2, 0 - 2048);
+        w2 = _rv_i(0x13, 0, 2, 2, 2048 - size);
+    } else {
+        var pages = (size + 4095) >> 12;
+        _rv_field(size, _rv_page20(pages), "the 2 GiB a frame may take");
+        w1 = _rv_u(0x37, 5, 0 - pages);                      # lui t0, -pages
+        w2 = 0x00510133;                                     # add sp, sp, t0
+    }
+    store32(_codebuf_base + patch, w1);
+    store32(_codebuf_base + patch + 4, w2);
+    return 0;
+}
+fn _rv_page20(pages): i64 {
+    if (pages <= 0x80000) { return 1; }
+    return 0;
+}
+# The small frame round an indirect call at top level, which has none of its own (x86/emit.cyr keeps the why).
+fn ETLFRAME_OPEN(S): i64 { EFNPRO(S); return ESUBRSP(S); }
+fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
+    EPATCHFRAME(S, patch, (nslots * 8 + 15) & (0 - 16));
+    return _rv_leave(S);
+}
+
+# ================================================================
+# Parameters and calls
+# ================================================================
+# Six arguments travel in a0-a5. The rest are on the stack, 16 bytes each as they were pushed, the last one lowest: past
+# the callee's saved s0 and ra, from 16(s0).
+fn ESTOREREGPARM(S, pidx, disp): i64 { return _rv_sd(S, 10 + pidx, 8, disp); }
+fn ESTOREPARM(S, pidx, lidx, pc): i64 {
+    if (pidx < 6) { return ESTOREREGPARM(S, pidx, _rv_slot(lidx)); }
+    _rv_ld(S, 6, 8, 16 + (pc - 1 - pidx) * 16);
+    return _rv_sd(S, 6, 8, _rv_slot(lidx));
+}
+# The `n` pushed arguments, the last at sp, into their registers. Past six, the first six are read out from under the
+# others and those move up over the room they leave, from the highest down, so none is overwritten before it is read.
+fn ECALLPOPS(S, n): i64 {
+    if (n == 0) { return 0; }
+    var regs = n;
+    if (n > 6) { regs = 6; }
+    var k = regs - 1;
+    while (k >= 0) { _rv_ld(S, 10 + k, 2, (n - 1 - k) * 16); k = k - 1; }
+    var i = n - 7;
+    while (i >= 0) {
+        _rv_ld(S, 6, 2, i * 16);
+        _rv_sd(S, 6, 2, 96 + i * 16);
+        i = i - 1;
+    }
+    return _rv_add(S, 2, 2, regs * 16);
+}
+# The arguments the caller left on the stack.
+fn ECALLCLEAN(S, n): i64 {
+    if (n <= 6) { return 0; }
+    return _rv_add(S, 2, 2, (n - 6) * 16);
+}
+# A call of a fn already compiled, and of one that may not be: FIXUP knows where it starts. ra is the far pair's
+# register: the pair writes it in any case.
+fn ECALLTO(S, target): i64 { return _rv_jump(S, 1, target); }
+fn ECALLFIX(S, fnidx): i64 {
+    if (fnidx < 0) {   # a failed lookup that reached the emitter must not become a fixup. CHANGELOG [6.6.9]
+        if (_had_error == 0) { ERR_MSG(S, "internal: a call was emitted for an unresolved function (index < 0)", 67); }
+        return 0;
+    }
+    RECFIX(S, (2 << 56) | fnidx);
+    EW(S, 0x00000097);   # auipc ra, 0
+    EW(S, 0x000080E7);   # jalr ra, 0(ra)
+    return 0;
+}
+# `return f(..);`: this fn's frame goes, and f returns to its caller.
+fn ETAILJMP(S, fnidx): i64 {
+    _rv_leave(S);
+    RECFIX(S, (4 << 56) | fnidx);
+    EW(S, 0x00000317);   # auipc t1, 0
+    EW(S, 0x00030067);   # jalr x0, 0(t1)
+    return 0;
+}
+# a0 = the address of fn `fni`. The caller hands the fixup table's next entry (`fnaddr`, `fc`), which RECFIX fills.
+fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 { RECFIX(S, (3 << 56) | fni); return _rv_la(S, 10); }
+# A redefined fn: its earlier body's entry becomes a jump to the new one, so what was compiled against that entry
+# reaches the last definition (`_fn_redirect`, parse/fn/def.cyr). 1, with nothing written, when the body has no room.
+fn EFNREDIRECT(S, old_off, old_end, new_off): i64 {
+    var rel = new_off - old_off;
+    var need = 8;
+    if (_rv_near(rel, _RV_JAL_REACH) == 1) { need = 4; }
+    if (old_end > old_off && old_end - old_off < need) { return 1; }
+    var a = _codebuf_base + old_off;
+    if (need == 4) { store32(a, _rv_j(0, rel)); }
+    else { _rv_far_pair(a, 0, rel); }
+    return 0;
+}
 
 # ================================================================
 # System calls, and a Linux program's start and end
@@ -332,19 +632,6 @@ fn EDROPI64(S): i64 { return _rv_declined("EDROPI64"); }
 # ================================================================
 # Not written yet, each stopping the compile by name (`_rv_unwritten`)
 # ================================================================
-# Moves, and the operand on the stack.
-fn EMOVCA(S): i64 { return _rv_unwritten(S, "EMOVCA"); }
-fn EPOPC(S): i64 { return _rv_unwritten(S, "EPOPC"); }
-fn EMOVDR(S): i64 { return _rv_unwritten(S, "EMOVDR"); }
-fn EMOVRDXRAX(S): i64 { return _rv_unwritten(S, "EMOVRDXRAX"); }
-fn EMOVRA_RDX(S): i64 { return _rv_unwritten(S, "EMOVRA_RDX"); }
-fn EMOVR3RAX(S): i64 { return _rv_unwritten(S, "EMOVR3RAX"); }
-fn EMOVRA_R3(S): i64 { return _rv_unwritten(S, "EMOVRA_R3"); }
-fn EXORAA(S): i64 { return _rv_unwritten(S, "EXORAA"); }
-fn ESPILL(S): i64 { return _rv_unwritten(S, "ESPILL"); }
-fn EUNSPILL(S): i64 { return _rv_unwritten(S, "EUNSPILL"); }
-fn ELODC(S): i64 { return _rv_unwritten(S, "ELODC"); }
-fn ESTOC(S): i64 { return _rv_unwritten(S, "ESTOC"); }
 # Integer arithmetic, shifts and compares.
 fn EADDR(S): i64 { return _rv_unwritten(S, "EADDR"); }
 fn ESUBR(S): i64 { return _rv_unwritten(S, "ESUBR"); }
@@ -352,6 +639,7 @@ fn EIMUL(S): i64 { return _rv_unwritten(S, "EIMUL"); }
 fn EMULH(S): i64 { return _rv_unwritten(S, "EMULH"); }
 fn EIDIV(S): i64 { return _rv_unwritten(S, "EIDIV"); }
 fn ECQO(S): i64 { return _rv_unwritten(S, "ECQO"); }
+fn EMOVDR(S): i64 { return _rv_unwritten(S, "EMOVDR"); }
 fn EANDR(S): i64 { return _rv_unwritten(S, "EANDR"); }
 fn EORR(S): i64 { return _rv_unwritten(S, "EORR"); }
 fn EXORR(S): i64 { return _rv_unwritten(S, "EXORR"); }
@@ -360,56 +648,9 @@ fn ESHLCL(S): i64 { return _rv_unwritten(S, "ESHLCL"); }
 fn ESHRCL(S): i64 { return _rv_unwritten(S, "ESHRCL"); }
 fn EASHRCL(S): i64 { return _rv_unwritten(S, "EASHRCL"); }
 fn ESHLIMM(S, n): i64 { return _rv_unwritten(S, "ESHLIMM"); }
-fn EADDIMM_X1(S, val): i64 { return _rv_unwritten(S, "EADDIMM_X1"); }
-fn EADDRA_IMM(S, n): i64 { return _rv_unwritten(S, "EADDRA_IMM"); }
-fn ECMPR(S): i64 { return _rv_unwritten(S, "ECMPR"); }
-fn ETESTAZ(S): i64 { return _rv_unwritten(S, "ETESTAZ"); }
 fn ESETCC(S, op): i64 { return _rv_unwritten(S, "ESETCC"); }
-# Loads and stores through an address.
-fn ELOAD8(S): i64 { return _rv_unwritten(S, "ELOAD8"); }
-fn ELOAD16(S): i64 { return _rv_unwritten(S, "ELOAD16"); }
-fn ELOAD32(S): i64 { return _rv_unwritten(S, "ELOAD32"); }
-fn ELOAD64(S): i64 { return _rv_unwritten(S, "ELOAD64"); }
-fn ESTORE8(S): i64 { return _rv_unwritten(S, "ESTORE8"); }
-fn ESTORE16(S): i64 { return _rv_unwritten(S, "ESTORE16"); }
-fn ESTORE32(S): i64 { return _rv_unwritten(S, "ESTORE32"); }
-fn ESTORE64(S): i64 { return _rv_unwritten(S, "ESTORE64"); }
-fn EFIELD_LOAD_W(S, width): i64 { return _rv_unwritten(S, "EFIELD_LOAD_W"); }
-# Globals and locals.
-fn EVADDR(S, idx): i64 { return _rv_unwritten(S, "EVADDR"); }
-fn EVADDR_X1(S, idx): i64 { return _rv_unwritten(S, "EVADDR_X1"); }
-fn EVLOAD_W(S, idx, width): i64 { return _rv_unwritten(S, "EVLOAD_W"); }
-fn EVSTORE_W(S, idx, width): i64 { return _rv_unwritten(S, "EVSTORE_W"); }
-fn EFLADDR(S, lli): i64 { return _rv_unwritten(S, "EFLADDR"); }
-fn EFLADDR_X1(S, lli): i64 { return _rv_unwritten(S, "EFLADDR_X1"); }
-fn EFLLOAD(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD"); }
-fn EFLLOAD_W(S, idx, width): i64 { return _rv_unwritten(S, "EFLLOAD_W"); }
-fn EFLSTORE(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE"); }
-fn EFLSTORE_W(S, idx, width): i64 { return _rv_unwritten(S, "EFLSTORE_W"); }
-fn ELOAD_LOCAL_ADDR(S, adisp): i64 { return _rv_unwritten(S, "ELOAD_LOCAL_ADDR"); }
-# Frames, parameters and calls.
-fn EFNPRO(S): i64 { return _rv_unwritten(S, "EFNPRO"); }
-fn ESUBRSP(S): i64 { return _rv_unwritten(S, "ESUBRSP"); }
-fn EPATCHFRAME(S, patch, size): i64 { return _rv_unwritten(S, "EPATCHFRAME"); }
-fn EFNEPI(S): i64 { return _rv_unwritten(S, "EFNEPI"); }
-fn EFNREDIRECT(S, old_off, old_end, new_off): i64 { _rv_unwritten(S, "EFNREDIRECT"); return 0; }   # 1 = no room for it
-fn ESTOREPARM(S, pidx, lidx, pc): i64 { return _rv_unwritten(S, "ESTOREPARM"); }
-fn ESTOREREGPARM(S, pidx, disp): i64 { return _rv_unwritten(S, "ESTOREREGPARM"); }
-fn ECALLTO(S, target): i64 { return _rv_unwritten(S, "ECALLTO"); }
-fn ECALLFIX(S, fnidx): i64 {
-    if (fnidx < 0) {   # a failed lookup that reached the emitter must not become a fixup. CHANGELOG [6.6.9]
-        if (_had_error == 0) { ERR_MSG(S, "internal: a call was emitted for an unresolved function (index < 0)", 67); }
-        return 0;
-    }
-    return _rv_unwritten(S, "ECALLFIX");
-}
-fn ECALLPOPS(S, n): i64 { return _rv_unwritten(S, "ECALLPOPS"); }
-fn ECALLCLEAN(S, n): i64 { return _rv_unwritten(S, "ECALLCLEAN"); }
+# An indirect call, a closure, and what a defer's block must not lose.
 fn ECALLIND(S, idx): i64 { return _rv_unwritten(S, "ECALLIND"); }
-fn ETAILJMP(S, fnidx): i64 { return _rv_unwritten(S, "ETAILJMP"); }
-fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 { return _rv_unwritten(S, "ELOAD_FN_ADDR"); }
-fn ETLFRAME_OPEN(S): i64 { return _rv_unwritten(S, "ETLFRAME_OPEN"); }
-fn ETLFRAME_CLOSE(S, patch, nslots): i64 { return _rv_unwritten(S, "ETLFRAME_CLOSE"); }
 fn EDEFER_SAVE(S): i64 { return _rv_unwritten(S, "EDEFER_SAVE"); }
 fn EDEFER_RESTORE(S): i64 { return _rv_unwritten(S, "EDEFER_RESTORE"); }
 fn ECLENV(S): i64 { return _rv_unwritten(S, "ECLENV"); }

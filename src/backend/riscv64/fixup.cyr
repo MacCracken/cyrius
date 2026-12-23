@@ -1,9 +1,10 @@
 # ================================================================
 # RISC-V 64 FIXUP + ELF EMISSION
 # ================================================================
-# Every address in the code is an `auipc; addi` pair (`_rv_la`, emit.cyr), patched here from the distance to its target,
-# so no address is absolute and `--pie` moves the image as it is. Writes a riscv64 ELF64 executable (e_machine 0xF3 =
-# 243, e_flags 4: the double-float ABI, no compressed instructions). CHANGELOG [6.8.1]
+# Every address and every call in the code is a pc-relative pair that begins with an auipc (`_rv_la`, `_rv_gload`,
+# ECALLFIX, emit.cyr), patched here from the distance to its target, so no address is absolute and `--pie` moves the
+# image as it is. Writes a riscv64 ELF64 executable (e_machine 0xF3 = 243, e_flags 4: the double-float ABI, no
+# compressed instructions). CHANGELOG [6.8.1]
 
 # What the shared half (runtime.cyr) asks of this FIXUP; the questions are in backend/common/target.cyr. Fixup types:
 # 0 a global, 1 a string, 2 a call, 3 a fn's address, 4 a tail call.
@@ -76,18 +77,52 @@ fn _rv_dbase(S, cp): i64 {
 # ================================================================
 # FIXUP
 # ================================================================
-# The `auipc; addi` at code offset `coff` made to reach the address `rel` bytes from it; each keeps its register.
+# The pair at code offset `coff`, an auipc and an addi, a load or a store, made to reach the address `rel` bytes from
+# it. Each keeps its registers and its width; a store holds its offset in two pieces.
 fn _rv_patch_la(coff, rel): i64 {
     if (_rv_pcrel_far(rel) == 1) { return 0; }
     var a = _codebuf_base + coff;
+    var w = load32(a + 4);
+    var lo = _rv_pcrel_lo(rel);
     store32(a, (load32(a) & 0xFFF) | ((_rv_pcrel_hi(rel) & 0xFFFFF) << 12));
-    store32(a + 4, (load32(a + 4) & 0xFFFFF) | (_rv_pcrel_lo(rel) << 20));
+    if ((w & 0x7F) == 0x23) { store32(a + 4, _rv_s((w >> 12) & 7, (w >> 20) & 31, (w >> 15) & 31, lo)); }
+    else { store32(a + 4, _rv_i(w & 0x7F, (w >> 12) & 7, (w >> 7) & 31, (w >> 15) & 31, lo)); }
+    return 0;
+}
+# The reference at `coff` to fn `idx`: a call (`ft` 2), a tail call (4) or its address (3). A fn that has no body
+# (--allow-undef) is a trap where it is called, two words no core executes, and address 0 where it is named.
+fn _rv_patch_fn(coff, ft, idx): i64 {
+    var a = _codebuf_base + coff;
+    var target = L64(_fnt_offsets + idx * 8);
+    if (target < 0) {
+        store32(a, 0);
+        store32(a + 4, 0);
+        if (ft == 3) { store32(a, 0x00000013); store32(a + 4, 0x00000513); }   # nop; li a0, 0
+        return 0;
+    }
+    if (ft == 3) { return _rv_patch_la(coff, target - coff); }
+    if (ft == 4) { return _rv_pair(a, 0, target - coff); }
+    return _rv_pair(a, 1, target - coff);
+}
+# 1 when the code names a fn that has no body. Whether that is an error depends on what can be reached, which the
+# dead-code pass says; it is not written yet, so such a program is refused by name.
+fn _rv_names_undefined(S): i64 {
+    var n = GFCNT(S);
+    var i = 0;
+    while (i < n) {
+        var raw = L64(_fixup_base + i * 16 + 8);
+        if (_backend_ft_fn(raw >> 56) == 1) {
+            if (L64(_fnt_offsets + (raw & 0x00FFFFFFFFFFFFFF) * 8) < 0) { return 1; }
+        }
+        i = i + 1;
+    }
     return 0;
 }
 
 fn FIXUP(S): i64 {
     # `kernel;` / `shared;` / `object;`, refused by name (runtime.cyr).
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
+    if (_rv_names_undefined(S) == 1) { _rv_unwritten(S, "FIXUP (the dead-code pass, for a call of an undefined fn)"); }
     if (_rv_unwritten_say(S) == 1) { return 0; }
     # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back.
     var cp = (GCP(S) + 7) & (0 - 8);
@@ -112,6 +147,7 @@ fn FIXUP(S): i64 {
         if (_had_error == 1) { continue; }
         if (ftype == 0) { _rv_patch_la(coff, data + GVOFF(S, idx) - coff); }
         elif (ftype == 1) { _rv_patch_la(coff, data + _gv_isz + idx - coff); }
+        elif (_backend_ft_fn(ftype) == 1) { _rv_patch_fn(coff, ftype, idx); }
         else {
             _ew("error: internal: a riscv64 fixup of type ", 41);
             PRNUM(ftype);

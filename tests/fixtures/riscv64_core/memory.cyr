@@ -1,0 +1,75 @@
+# riscv64_core.sh: every width of a load and a store, signed and unsigned, through a global, a local and a field, and
+# constants at the edges of what one instruction holds: eight bytes each. Then struct globals of 3, 5, 6 and 7 bytes
+# stored whole, each between two bytes that are not its own. CHANGELOG [6.8.1]
+struct T { a: i64; b: i8; c: i16; d: i32; e: u8; f: u16; g: u32; h: i64; }
+struct O { a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; g: i64; h: i64; }
+struct P3 { a: u8; b: u16; }
+struct P5 { a: u8; b: u32; }
+struct P6 { a: u16; b: u32; }
+struct P7 { a: u8; b: u16; c: u32; }
+var z0: u8 = 0x5A;
+var p3: P3 = P3 { 0, 0 };
+var z1: u8 = 0x5A;
+var p5: P5 = P5 { 0, 0 };
+var z2: u8 = 0x5A;
+var p6: P6 = P6 { 0, 0 };
+var z3: u8 = 0x5A;
+var p7: P7 = P7 { 0, 0, 0 };
+var z4: u8 = 0x5A;
+var o: O = O { 0, 0, 0, 0, 0, 0, 0, 0 };
+var t: T = T { 0, 0, 0, 0, 0, 0, 0, 0 };
+var g8: i8 = 0;
+var g16: i16 = 0;
+var g32: i32 = 0;
+var h8: u8 = 0;
+var h16: u16 = 0;
+var h32: u32 = 0;
+fn out(a, b, c, d): i64 {
+    o.a = a; o.b = b; o.c = c; o.d = d;
+    syscall(1, 1, &o, 32);
+    return 0;
+}
+fn locals(v): i64 {
+    var a: i8 = v;
+    var b: i16 = v;
+    var c: i32 = v;
+    var d: u8 = v;
+    var e: u16 = v;
+    var f: u32 = v;
+    out(a, b, c, d);
+    out(e, f, v, 0);
+    return 0;
+}
+fn globals(v): i64 {
+    g8 = v; g16 = v; g32 = v; h8 = v; h16 = v; h32 = v;
+    out(g8, g16, g32, h8);
+    out(h16, h32, v, 0);
+    return 0;
+}
+fn fields(v): i64 {
+    t.a = v; t.b = v; t.c = v; t.d = v; t.e = v; t.f = v; t.g = v; t.h = v;
+    out(t.a, t.b, t.c, t.d);
+    out(t.e, t.f, t.g, t.h);
+    return 0;
+}
+fn odd(): i64 {
+    var a: P3 = P3 { 0x11, 0x2233 };
+    var b: P5 = P5 { 0x11, 0x22334455 };
+    var c: P6 = P6 { 0x1122, 0x33445566 };
+    var d: P7 = P7 { 0x11, 0x2233, 0x44556677 };
+    p3 = a; p5 = b; p6 = c; p7 = d;
+    out(z0, z1, z2, z3);
+    out(z4, p3.a, p3.b, p5.a);
+    out(p5.b, p6.a, p6.b, p7.a);
+    out(p7.b, p7.c, 0, 0);
+    return 0;
+}
+locals(0x8182838485868788); globals(0x8182838485868788); fields(0x8182838485868788);
+locals(0x7172737475767778); globals(0x7172737475767778); fields(0x7172737475767778);
+out(0, 1, 0xFFFFFFFFFFFFFFFF, 2047);
+out(2048, 4095, 4096, 0x7FFFF7FF);
+out(0x7FFFF800, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF);
+out(0x100000000, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0x123456789ABCDEF0);
+out(0xFFFFFFFFFFFFF800, 0xFFFFFFFFFFFFF7FF, 0xFFFFFFFF80000000, 0xFFFFFFFF7FFFFFFF);
+odd();
+syscall(60, 0);

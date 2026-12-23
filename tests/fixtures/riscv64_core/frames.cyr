@@ -1,0 +1,218 @@
+# riscv64_core.sh: frames at the edges of what one instruction holds (2048 and 4096 bytes of locals, then tens of
+# kilobytes), each with its first and its last slot kept across calls; nought to twenty parameters; a second and a third
+# value returned; a fn called before it is compiled, after, by a tail call, and defined twice. Prints what each read,
+# eight bytes a value. CHANGELOG [6.8.1]
+var o = 0;
+fn say(v): i64 { o = v; syscall(1, 1, &o, 8); return 0; }
+fn dirty(a, b, c, d, e, f, g, h): i64 {
+    var x: i64[64];
+    store64(&x, 0xFFFFFFFFFFFFFFFF);
+    return h;
+}
+fn k(n): i64 { dirty(n, n, n, n, n, n, n, n); return n; }
+fn first(v): i64 { return later(v); }
+fn f8(v): i64 {
+    var a = v;
+    var x: u8[8];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f2016(v): i64 {
+    var a = v;
+    var x: u8[2016];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f2024(v): i64 {
+    var a = v;
+    var x: u8[2024];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f2032(v): i64 {
+    var a = v;
+    var x: u8[2032];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f2040(v): i64 {
+    var a = v;
+    var x: u8[2040];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f2048(v): i64 {
+    var a = v;
+    var x: u8[2048];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f4064(v): i64 {
+    var a = v;
+    var x: u8[4064];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f4072(v): i64 {
+    var a = v;
+    var x: u8[4072];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f4080(v): i64 {
+    var a = v;
+    var x: u8[4080];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f4088(v): i64 {
+    var a = v;
+    var x: u8[4088];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f4096(v): i64 {
+    var a = v;
+    var x: u8[4096];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f8192(v): i64 {
+    var a = v;
+    var x: u8[8192];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn f70000(v): i64 {
+    var a = v;
+    var x: u8[70000];
+    var b = v;
+    store8(&x, 7);
+    k(1);
+    say(a); say(b); say(v); say(load8(&x));
+    return b;
+}
+fn a0(): i64 {
+    k(3);
+    return 0;
+}
+fn a1(p0): i64 {
+    k(3);
+    say(p0);
+    return 1;
+}
+fn a2(p0, p1): i64 {
+    k(3);
+    say(p0); say(p1);
+    return 2;
+}
+fn a5(p0, p1, p2, p3, p4): i64 {
+    k(3);
+    say(p0); say(p1); say(p2); say(p3); say(p4);
+    return 5;
+}
+fn a6(p0, p1, p2, p3, p4, p5): i64 {
+    k(3);
+    say(p0); say(p1); say(p2); say(p3); say(p4); say(p5);
+    return 6;
+}
+fn a7(p0, p1, p2, p3, p4, p5, p6): i64 {
+    k(3);
+    say(p0); say(p1); say(p2); say(p3); say(p4); say(p5); say(p6);
+    return 7;
+}
+fn a8(p0, p1, p2, p3, p4, p5, p6, p7): i64 {
+    k(3);
+    say(p0); say(p1); say(p2); say(p3); say(p4); say(p5); say(p6); say(p7);
+    return 8;
+}
+fn a9(p0, p1, p2, p3, p4, p5, p6, p7, p8): i64 {
+    k(3);
+    say(p0); say(p1); say(p2); say(p3); say(p4); say(p5); say(p6); say(p7);
+    say(p8);
+    return 9;
+}
+fn a13(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12): i64 {
+    k(3);
+    say(p0); say(p1); say(p2); say(p3); say(p4); say(p5); say(p6); say(p7);
+    say(p8); say(p9); say(p10); say(p11); say(p12);
+    return 13;
+}
+fn a20(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19): i64 {
+    k(3);
+    say(p0); say(p1); say(p2); say(p3); say(p4); say(p5); say(p6); say(p7);
+    say(p8); say(p9); say(p10); say(p11); say(p12); say(p13); say(p14); say(p15);
+    say(p16); say(p17); say(p18); say(p19);
+    return 20;
+}
+say(f8(0x00081111));
+say(f2016(0x07E01111));
+say(f2024(0x07E81111));
+say(f2032(0x07F01111));
+say(f2040(0x07F81111));
+say(f2048(0x08001111));
+say(f4064(0x0FE01111));
+say(f4072(0x0FE81111));
+say(f4080(0x0FF01111));
+say(f4088(0x0FF81111));
+say(f4096(0x10001111));
+say(f8192(0x20001111));
+say(f70000(0x111701111));
+say(a0());
+say(a1(1000));
+say(a2(1000, 1001));
+say(a5(1000, 1001, 1002, 1003, 1004));
+say(a6(1000, 1001, 1002, 1003, 1004, 1005));
+say(a7(1000, 1001, 1002, 1003, 1004, 1005, 1006));
+say(a8(1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007));
+say(a9(1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008));
+say(a13(1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012));
+say(a20(1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014,
+    1015, 1016, 1017, 1018, 1019));
+fn later(v): i64 { return twice(v); }
+fn twice(v): i64 { return v; }
+fn twice(v): i64 { return k(v); }
+say(first(77));
+fn two(v): (i64, i64) { return (v, 0x2222); }
+fn three(v): (i64, i64, i64) { return (v, 0x2222, 0x3333); }
+var a2, b2 = two(0x1111);
+say(a2); say(b2);
+var a3, b3, c3 = three(0x1111);
+say(a3); say(b3); say(c3);
+syscall(60, 42);

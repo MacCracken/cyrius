@@ -1,0 +1,194 @@
+# riscv64_core.sh's word harness: src/main_riscv64.cyr up to its heap, then this. It calls the backend's emitters one
+# row at a time and prints each row's name with every word it wrote. words.txt beside it holds the same rows and the
+# assembly each has to be. Rows that must be refused are picked by the first byte of stdin.
+# CHANGELOG [6.8.1]
+var _w_line: u8[128];
+# `<row> | <word> <word> ..` for the code buffer's words in [lo, hi), `-` for none.
+fn w(name, lo, hi): i64 {
+    out(name);
+    out(" |");
+    if (lo >= hi) { out(" -"); }
+    while (lo < hi) {
+        var v = load32(_codebuf_base + lo);
+        store8(&_w_line, 32);
+        for (var i = 0; i < 8; i = i + 1) {
+            var d = (v >> (28 - 4 * i)) & 15;
+            store8(&_w_line + 1 + i, 48 + d);
+            if (d > 9) { store8(&_w_line + 1 + i, 55 + d); }
+        }
+        _write_out_all(&_w_line, 9);
+        lo = lo + 4;
+    }
+    out("\n");
+    return 0;
+}
+fn out(s): i64 {
+    var n = 0;
+    while (load8(s + n) != 0) { n = n + 1; }
+    _write_out_all(s, n);
+    return 0;
+}
+fn at(cp): i64 { SCP(S, cp); SFCNT(S, 0); _cur_fn_ret_stash = 0; _rv_cmp_cp = 0 - 1; return 0; }
+# What the emitters wrote from the start of the buffer, then a clean one.
+fn r(name): i64 { w(name, 0, GCP(S)); return at(0); }
+
+# ── constants ──
+fn k(name, v): i64 { EMOVI(S, v); return r(name); }
+# ── an address pair patched to reach `rel` ──
+fn la(name, rel): i64 { _rv_la(S, 10); _rv_patch_la(0, rel); return r(name); }
+fn gl(name, rel): i64 { EVLOAD(S, 0); _rv_patch_la(0, rel); return r(name); }
+fn gs(name, rel): i64 { EVSTORE(S, 0); _rv_patch_la(0, rel); return r(name); }
+# ── a jump patched to land `rel` bytes on: its two words ──
+fn jp(name, rel): i64 { EJMP0(S); at(rel); EPATCH(S, 0); w(name, 0, 8); return at(0); }
+fn jc(name, rel): i64 { ETESTAZ(S); EJCC(S, 0x84); at(rel); EPATCH(S, 0); w(name, 0, 8); return at(0); }
+# The same past 1 MiB: the two words, then what stands at the landing.
+fn ji(name, isle, rel): i64 {
+    ETESTAZ(S);
+    EJCC(S, 0x84);
+    at(rel);
+    EPATCH(S, 0);
+    w(name, 0, 8);
+    w(isle, rel, GCP(S));
+    return at(0);
+}
+fn cc(name, c, z): i64 { if (z == 1) { ETESTAZ(S); } else { ECMPR(S); } EJCC(S, c); return r(name); }
+fn near_(name, c, z): i64 {
+    if (z == 1) { ETESTAZ(S); } else { ECMPR(S); }
+    EJCC(S, c);
+    at(64);
+    EPATCH(S, 0);
+    w(name, 0, 8);
+    return at(0);
+}
+# ── a jump or a call from code offset `from` to a known one ──
+fn jt(name, from, to, link): i64 {
+    at(from);
+    if (link == 1) { ECALLTO(S, to); } else { EJMP(S, to); }
+    w(name, from, GCP(S));
+    return at(0);
+}
+fn pair(name, rd, rel): i64 { EW(S, 0); EW(S, 0); _rv_pair(_codebuf_base, rd, rel); return r(name); }
+fn frame(name, size): i64 { var p = ESUBRSP(S); EPATCHFRAME(S, p, size); return r(name); }
+fn redir(name, from, to, n): i64 {
+    at(from);
+    EW(S, 0);
+    EW(S, 0);
+    EFNREDIRECT(S, from, from + 24, to);
+    w(name, from, from + n);
+    return at(0);
+}
+
+fn words(): i64 {
+    at(0); k("EMOVI 0", 0); k("EMOVI 1", 1); k("EMOVI -1", 0 - 1); k("EMOVI 2047", 2047); k("EMOVI 2048", 2048);
+    k("EMOVI -2048", 0 - 2048); k("EMOVI -2049", 0 - 2049); k("EMOVI 4095", 4095); k("EMOVI 4096", 4096);
+    k("EMOVI 0x7FFFF7FF", 0x7FFFF7FF); k("EMOVI 0x7FFFF800", 0x7FFFF800); k("EMOVI 0x7FFFFFFF", 0x7FFFFFFF);
+    k("EMOVI 0x80000000", 0x80000000); k("EMOVI -0x80000000", 0 - 0x80000000); k("EMOVI -0x80000001", 0 - 0x80000001);
+    k("EMOVI 0xFFFFFFFF", 0xFFFFFFFF); k("EMOVI 0x100000000", 0x100000000);
+    k("EMOVI 0x7FFFFFFFFFFFFFFF", 0x7FFFFFFFFFFFFFFF); k("EMOVI 0x8000000000000000", 0x8000000000000000);
+    k("EMOVI 0x123456789ABCDEF0", 0x123456789ABCDEF0); EXORAA(S); r("EXORAA");
+
+    la("address +0", 0); la("address +2047", 2047); la("address +2048", 2048); la("address +4096", 4096);
+    la("address -2048", 0 - 2048); la("address -2049", 0 - 2049); la("address +0x7FFFF7FF", 0x7FFFF7FF);
+    la("address -0x80000800", 0 - 0x80000800); gl("EVLOAD +2047", 2047); gl("EVLOAD +2048", 2048);
+    gl("EVLOAD -1", 0 - 1); gs("EVSTORE +2047", 2047); gs("EVSTORE +2048", 2048); gs("EVSTORE -1", 0 - 1);
+    gs("EVSTORE +31", 31); gs("EVSTORE +32", 32); EVADDR(S, 0); r("EVADDR"); EVADDR_X1(S, 0); r("EVADDR_X1");
+    ESADDR(S, 0); r("ESADDR"); EVLOAD_W(S, 0, 1); r("EVLOAD_W 1"); EVLOAD_W(S, 0, 2); r("EVLOAD_W 2");
+    EVLOAD_W(S, 0, 4); r("EVLOAD_W 4"); EVLOAD_W(S, 0, 8); r("EVLOAD_W 8"); EVLOAD_W(S, 0, 0 - 1); r("EVLOAD_W -1");
+    EVLOAD_W(S, 0, 0 - 2); r("EVLOAD_W -2"); EVLOAD_W(S, 0, 0 - 4); r("EVLOAD_W -4");
+    EVSTORE_W(S, 0, 1); r("EVSTORE_W 1"); EVSTORE_W(S, 0, 2); r("EVSTORE_W 2"); EVSTORE_W(S, 0, 3); r("EVSTORE_W 3");
+    EVSTORE_W(S, 0, 4); r("EVSTORE_W 4"); EVSTORE_W(S, 0, 5); r("EVSTORE_W 5"); EVSTORE_W(S, 0, 6); r("EVSTORE_W 6");
+    EVSTORE_W(S, 0, 7); r("EVSTORE_W 7"); EVSTORE_W(S, 0, 8); r("EVSTORE_W 8");
+
+    EPUSHR(S); r("EPUSHR"); EPOPR(S); r("EPOPR"); EPOPC(S); r("EPOPC"); ESPILL(S); r("ESPILL");
+    EUNSPILL(S); r("EUNSPILL"); EMOVCA(S); r("EMOVCA"); EMOVRDXRAX(S); r("EMOVRDXRAX");
+    EMOVRA_RDX(S); r("EMOVRA_RDX"); EMOVR3RAX(S); r("EMOVR3RAX"); EMOVRA_R3(S); r("EMOVRA_R3");
+    ELOAD8(S); r("ELOAD8"); ELOAD16(S); r("ELOAD16"); ELOAD32(S); r("ELOAD32"); ELOAD64(S); r("ELOAD64");
+    ELODC(S); r("ELODC"); ESTORE8(S); r("ESTORE8"); ESTORE16(S); r("ESTORE16"); ESTORE32(S); r("ESTORE32");
+    ESTORE64(S); r("ESTORE64"); ESTOC(S); r("ESTOC"); EFIELD_LOAD_W(S, 1); r("EFIELD_LOAD_W 1");
+    EFIELD_LOAD_W(S, 2); r("EFIELD_LOAD_W 2"); EFIELD_LOAD_W(S, 4); r("EFIELD_LOAD_W 4");
+    EFIELD_LOAD_W(S, 8); r("EFIELD_LOAD_W 8"); EFIELD_LOAD_W(S, 0 - 1); r("EFIELD_LOAD_W -1");
+    EFIELD_LOAD_W(S, 0 - 2); r("EFIELD_LOAD_W -2"); EFIELD_LOAD_W(S, 0 - 4); r("EFIELD_LOAD_W -4");
+    EADDRA_IMM(S, 2047); r("EADDRA_IMM 2047"); EADDRA_IMM(S, 2048); r("EADDRA_IMM 2048");
+    EADDRA_IMM(S, 0x12345); r("EADDRA_IMM 0x12345"); EADDIMM_X1(S, 2047); r("EADDIMM_X1 2047");
+    EADDIMM_X1(S, 2048); r("EADDIMM_X1 2048"); EADDIMM_X1(S, 4096); r("EADDIMM_X1 4096");
+
+    EFLLOAD(S, 0); r("EFLLOAD slot 0"); EFLLOAD(S, 255); r("EFLLOAD slot 255");
+    EFLLOAD(S, 256); r("EFLLOAD slot 256"); EFLLOAD(S, 511); r("EFLLOAD slot 511");
+    EFLLOAD(S, 767); r("EFLLOAD slot 767"); EFLLOAD(S, 768); r("EFLLOAD slot 768");
+    _cur_fn_ret_stash = 8; EFLLOAD(S, 0); r("EFLLOAD slot 0, a struct's pointer below it");
+    EFLSTORE(S, 0); r("EFLSTORE slot 0"); EFLSTORE(S, 256); r("EFLSTORE slot 256");
+    EFLSTORE(S, 767); r("EFLSTORE slot 767"); EFLLOAD_W(S, 1, 1); r("EFLLOAD_W 1");
+    EFLLOAD_W(S, 1, 2); r("EFLLOAD_W 2"); EFLLOAD_W(S, 1, 4); r("EFLLOAD_W 4"); EFLLOAD_W(S, 1, 8); r("EFLLOAD_W 8");
+    EFLLOAD_W(S, 1, 0 - 1); r("EFLLOAD_W -1"); EFLLOAD_W(S, 1, 0 - 2); r("EFLLOAD_W -2");
+    EFLLOAD_W(S, 1, 0 - 4); r("EFLLOAD_W -4"); EFLLOAD_W(S, 300, 0 - 4); r("EFLLOAD_W -4, slot 300");
+    EFLSTORE_W(S, 1, 1); r("EFLSTORE_W 1"); EFLSTORE_W(S, 1, 2); r("EFLSTORE_W 2");
+    EFLSTORE_W(S, 1, 4); r("EFLSTORE_W 4"); EFLSTORE_W(S, 1, 8); r("EFLSTORE_W 8");
+    EFLSTORE_W(S, 300, 2); r("EFLSTORE_W 2, slot 300"); EFLADDR(S, 0); r("EFLADDR slot 0");
+    EFLADDR(S, 256); r("EFLADDR slot 256"); EFLADDR_X1(S, 0); r("EFLADDR_X1 slot 0");
+    EFLADDR_X1(S, 8999); r("EFLADDR_X1 slot 8999"); ELOAD_LOCAL_ADDR(S, 0 - 2048); r("ELOAD_LOCAL_ADDR -2048");
+    ELOAD_LOCAL_ADDR(S, 0 - 2056); r("ELOAD_LOCAL_ADDR -2056");
+
+    EFNPRO(S); r("EFNPRO"); EFNEPI(S); r("EFNEPI"); frame("frame 0", 0); frame("frame 16", 16);
+    frame("frame 2048", 2048); frame("frame 2064", 2064); frame("frame 4096", 4096); frame("frame 4112", 4112);
+    frame("frame 8192", 8192); frame("frame 72000", 72000);
+    ETLFRAME_CLOSE(S, ETLFRAME_OPEN(S), 3); r("ETLFRAME, 3 slots"); ESTOREPARM(S, 0, 0, 8); r("ESTOREPARM 0");
+    ESTOREPARM(S, 5, 5, 8); r("ESTOREPARM 5"); ESTOREPARM(S, 6, 6, 8); r("ESTOREPARM 6 of 8");
+    ESTOREPARM(S, 7, 7, 8); r("ESTOREPARM 7 of 8"); ESTOREPARM(S, 6, 300, 140); r("ESTOREPARM 6 of 140, slot 300");
+    ESTOREREGPARM(S, 0, 0 - 8); r("ESTOREREGPARM 0"); ECALLPOPS(S, 0); r("ECALLPOPS 0");
+    ECALLPOPS(S, 1); r("ECALLPOPS 1"); ECALLPOPS(S, 3); r("ECALLPOPS 3"); ECALLPOPS(S, 6); r("ECALLPOPS 6");
+    ECALLPOPS(S, 8); r("ECALLPOPS 8"); ECALLCLEAN(S, 6); r("ECALLCLEAN 6"); ECALLCLEAN(S, 7); r("ECALLCLEAN 7");
+    ECALLCLEAN(S, 134); r("ECALLCLEAN 134");
+
+    ECALLFIX(S, 0); r("ECALLFIX"); ETAILJMP(S, 0); r("ETAILJMP");
+    ELOAD_FN_ADDR(S, _fixup_base, 0, 0); r("ELOAD_FN_ADDR"); pair("a call fixed +8", 1, 8);
+    pair("a call fixed +0x100000", 1, 0x100000); pair("a call fixed +0x100004", 1, 0x100004);
+    pair("a call fixed -0xFFFFC", 1, 0 - 0xFFFFC); pair("a call fixed -0x100000", 1, 0 - 0x100000);
+    pair("a call fixed +0x7FFFF7FC", 1, 0x7FFFF7FC); pair("a tail call fixed +8", 0, 8);
+    pair("a tail call fixed +0x100004", 0, 0x100004);
+    S64(_fnt_offsets, 0 - 1); ECALLFIX(S, 0); _rv_patch_fn(0, 2, 0); r("a call of a fn with no body");
+    ETAILJMP(S, 0); _rv_patch_fn(16, 4, 0); r("a tail call of a fn with no body");
+    ELOAD_FN_ADDR(S, _fixup_base, 0, 0); _rv_patch_fn(0, 3, 0); r("the address of a fn with no body");
+    jt("ECALLTO, itself", 0, 0, 1); jt("ECALLTO -0x100000", 0x100000, 0, 1); jt("ECALLTO -0x100004", 0x100004, 0, 1);
+    jt("EJMP -4", 4, 0, 0); jt("EJMP -0x100000", 0x100000, 0, 0); jt("EJMP -0x100800", 0x100800, 0, 0);
+    jt("EJMP +0xFFFFC", 0, 0xFFFFC, 0); redir("EFNREDIRECT +0x100", 0, 0x100, 4);
+    redir("EFNREDIRECT +0x100000", 0, 0x100000, 8);
+
+    EJMP0(S); r("EJMP0"); jp("EJMP0 lands +8", 8); jp("EJMP0 lands +0xFFFFC", 0xFFFFC);
+    jp("EJMP0 lands +0x100000", 0x100000); jp("EJMP0 lands +0x100800", 0x100800);
+    EJMP0(S); store32(_codebuf_base, 0x1230); at(16);
+    EPATCH(S, 0); w("EJMP0 with a chain's link lands +16", 0, 8); at(0); cc("je a0, a1", 0x84, 0);
+    cc("jne a0, a1", 0x85, 0); cc("jl a0, a1", 0x8C, 0); cc("jge a0, a1", 0x8D, 0); cc("jle a0, a1", 0x8E, 0);
+    cc("jg a0, a1", 0x8F, 0); cc("je a0, 0", 0x84, 1); cc("jne a0, 0", 0x85, 1); cc("jl a0, 0", 0x8C, 1);
+    cc("jge a0, 0", 0x8D, 1); cc("jle a0, 0", 0x8E, 1); cc("jg a0, 0", 0x8F, 1);
+    near_("je a0, a1 lands +64", 0x84, 0); near_("jne a0, a1 lands +64", 0x85, 0);
+    near_("jl a0, a1 lands +64", 0x8C, 0); near_("jge a0, a1 lands +64", 0x8D, 0);
+    near_("jle a0, a1 lands +64", 0x8E, 0); near_("jg a0, a1 lands +64", 0x8F, 0);
+    near_("jg a0, 0 lands +64", 0x8F, 1); jc("je a0, 0 lands +4092", 4092); jc("je a0, 0 lands +4096", 4096);
+    jc("je a0, 0 lands +0x100000", 0x100000);
+    ji("je a0, 0 lands +0x100004", "je a0, 0 lands +0x100004, there", 0x100004);
+    return 0;
+}
+
+# One refusal, by the byte on stdin. Each ends the process, or leaves `_had_error` set and says so with 3.
+fn refuse(c): i64 {
+    at(0);
+    if (c == 'a') { _rv_addi(S, 10, 10, 2048); }
+    if (c == 'b') { EW(S, _rv_s(3, 10, 11, 0 - 2049)); }
+    if (c == 'c') { _rv_b(0, 10, 11, 4096); }
+    if (c == 'd') { _rv_j(0, 0 - 0x100004); }
+    if (c == 'e') { _rv_j(0, 6); }
+    if (c == 'f') { la("", 0x7FFFF800); }
+    if (c == 'g') { pair("", 1, 0 - 0x80000804); }
+    if (c == 'h') { EJCC(S, 0x84); }
+    if (c == 'i') { ECMPR(S); EMOVI(S, 0); EJCC(S, 0x84); }
+    if (c == 'j') { EJMP0(S); ETESTAZ(S); EPATCH(S, 0); EJCC(S, 0x84); }
+    if (c == 'k') { ECMPR(S); EJCC(S, 0x87); }
+    if (c == 'l') { frame("", 0x80000010); }
+    if (c == 'm') { if (EFNREDIRECT(S, 0, 4, 0x100000) == 1) { syscall(SYS_EXIT, 4); } }
+    if (_had_error == 1) { syscall(SYS_EXIT, 3); }
+    return 0;
+}
+var sel = 0;
+if (syscall(SYS_READ, 0, &sel, 1) == 1) { refuse(sel & 255); syscall(SYS_EXIT, 0); }
+words();
+syscall(SYS_EXIT, 0);

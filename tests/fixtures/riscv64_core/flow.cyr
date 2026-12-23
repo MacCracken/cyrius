@@ -1,0 +1,55 @@
+# riscv64_core.sh: both ways of every branch the backend writes so far: a condition true and false, `&&` and `||`,
+# `while` with `break` and `continue`, several of them in one loop, a `switch`, and a tail call that takes no stack: it
+# goes as deep as stdin is long. There is no arithmetic here, so a list of nodes stands in for a counter. Prints what
+# it did, eight bytes a value; exits 42. CHANGELOG [6.8.1]
+var o = 0;
+fn say(v): i64 { o = v; syscall(1, 1, &o, 8); return 0; }
+fn pick(v): i64 {
+    if (v) { return 10; } else { say(9); }
+    return 30;
+}
+fn kind(v): i64 {
+    switch (v) {
+        case 1: return 101;
+        case 3: { say(8); return 103; }
+        case 0x123456789: return 104;
+        default: return 199;
+    }
+    return 0;
+}
+struct N { val: i64; next: i64; }
+var n4: N = N { 4, 0 };
+var n3: N = N { 3, 0 };
+var n2: N = N { 2, 0 };
+var n1: N = N { 1, 0 };
+fn walk(p, quiet, stop): i64 {
+    while (p) {
+        var at: *N = p;
+        p = at.next;
+        say(at.val);
+        if (quiet) { continue; }
+        if (stop) { say(0x66); break; }
+        if (p) { say(0x77); continue; }
+        break;
+    }
+    return 0;
+}
+fn both(a, b): i64 {
+    if (a && b) { say(1); } else { say(2); }
+    if (a || b) { say(3); } else { say(4); }
+    if (a) { if (b) { return 5; } return 6; } elif (b) { return 7; }
+    return 8;
+}
+fn down(p): i64 {
+    if (syscall(0, 0, &o, 1)) { return down(p); }
+    return p;
+}
+n1.next = &n2; n2.next = &n3; n3.next = &n4;
+say(pick(1)); say(pick(0)); say(pick(0x100000000)); say(pick(0x8000000000000000));
+say(kind(1)); say(kind(3)); say(kind(0x123456789)); say(kind(0x23456789)); say(kind(0));
+walk(&n1, 0, 0); walk(&n1, 1, 0); walk(&n1, 0, 1); walk(0, 0, 0);
+say(both(0, 0)); say(both(0, 1)); say(both(1, 0)); say(both(1, 1));
+do { say(0x88); } while (0);
+if (0) { say(0x99); } else { say(0xAA); }
+say(down(0xBB));
+syscall(60, 42);

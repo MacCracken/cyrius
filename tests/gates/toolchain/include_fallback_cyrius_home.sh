@@ -138,11 +138,13 @@ row() {
         _rc=0; ( cd "$_d" && env -i "$@" "$RUN" "$BIN" < "$_m.cyr" > "$T/o" 2> "$T/e" ) || _rc=$?
     fi
     # a target whose backend stops at the fn the file holds (drv_notyet) still tells which slot's file was opened: the
-    # error quotes the fn. The other slot lacks the name an `undef` row calls.
+    # error quotes the fn. The other slot lacks the one name an `undef` row calls, and a backend that stops at an
+    # undefined call says that of it.
     if [ "$_e" != nofile ] && [ "$_rc" -ne 0 ] && drv_notyet "$LBL" "$T/e"; then
         NYET=$((NYET + 1)); _fn=zz_from_chome
         case "$_e $_m" in "ok mh"|"undef mc") _fn=zz_from_home ;; esac
-        if grep -q "^    fn $_fn()" "$T/e"; then _ok; else _bad "[$LBL] $_n: the file it opened does not define $_fn"; fi
+        if grep -q "^    fn $_fn()" "$T/e" || { [ "$_e" = undef ] && grep -q 'for a call of an undefined fn' "$T/e"; }; then _ok
+        else _bad "[$LBL] $_n: the file it opened does not define $_fn"; fi
         return
     fi
     case "$_e" in
