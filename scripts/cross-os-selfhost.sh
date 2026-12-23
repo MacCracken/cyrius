@@ -759,7 +759,7 @@ EOF
 # _co_rv_select <compiler> <files> <dir> — which of <files> riscv64 can compile (6.8.1). Writes <dir>/ok (sorted), prints
 # what waits and for what. Fails, naming the file, when one is refused for another reason, and when a whole-corpus
 # selection is under CO_RV_FLOOR. Raise the floor as emitters land; at 6.8.2 rv joins CO_FULL_HOSTS and this goes.
-CO_RV_FLOOR=535
+CO_RV_FLOOR=538
 _co_rv_select() {
   rm -rf "${3:?}"; mkdir -p "${3:?}" || return 1
   printf '%s\n' "$2" | CC="$1" OUT="$3" xargs -P "${CO_RV_JOBS:-4}" -n 1 sh -c '

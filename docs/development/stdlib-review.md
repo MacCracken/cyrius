@@ -17,17 +17,17 @@ ladders, which are 6.8.1's after its sweep.
 <!-- inventory: totals -->
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| network | 13 | - | 17469 | 257 | 252/257 | - | 0/9 | 97 |
-| encodings | 4 | - | 734 | 27 | 25/27 | - | - | 8 |
-| system | 34 | 2 | 24212 | 857 | 544/602 | 247 | 0/39 | 202 |
-| threads | 13 | 1 | 8315 | 218 | 146/167 | 41 | 0/17 | 30 |
-| memory | 11 | 4 | 4512 | 99 | 88/91 | 8 | 0/3 | 27 |
-| strings | 16 | - | 5999 | 173 | 155/173 | - | 0/5 | 40 |
-| time | 2 | - | 2074 | 62 | 60/62 | - | 0/1 | 12 |
+| network | 13 | - | 17971 | 257 | 252/257 | - | 0/9 | 97 |
+| encodings | 4 | - | 738 | 27 | 25/27 | - | - | 8 |
+| system | 35 | 2 | 25703 | 941 | 544/602 | 285 | 0/39 | 209 |
+| threads | 13 | 1 | 8795 | 211 | 146/167 | 34 | 0/17 | 29 |
+| memory | 11 | 4 | 4511 | 99 | 88/91 | 8 | 0/3 | 27 |
+| strings | 16 | - | 6021 | 173 | 155/173 | - | 0/5 | 40 |
+| time | 2 | - | 2075 | 62 | 60/62 | - | 0/1 | 12 |
 | collections | 10 | 1 | 3900 | 146 | 129/146 | - | 0/1 | 17 |
-| math | 4 | - | 3512 | 270 | 247/270 | - | 0/8 | 3 |
-| testing | 5 | - | 3734 | 98 | 68/77 | 21 | 0/1 | 24 |
-| all | 112 | 8 | 74461 | 2207 | 1714/1872 | 317 | 0/84 | 460 |
+| math | 4 | - | 3516 | 270 | 247/270 | - | 0/8 | 3 |
+| testing | 5 | - | 3847 | 98 | 68/77 | 21 | 0/1 | 24 |
+| all | 113 | 8 | 77077 | 2284 | 1714/1872 | 348 | 0/84 | 466 |
 <!-- /inventory -->
 
 `programs/dev/stdlib_inventory.cyr` writes every table here, from the tree. Its opening comment defines each column:
@@ -117,14 +117,14 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `http` | 448 | 6 | 6/6 | - | - | - | - | - | 7 | http_response | - | - | peer |
-| `net` | 2293 | 51 | 47/51 | 4 | 2 | - | - | - | 56 | dns_answer | - | - | 9 + peer, file |
-| `tls` | 2195 | 42 | 42/42 | - | 1 | - | - | - | 26 | - | - | 0/6 | 9 + peer, file |
+| `net` | 2294 | 51 | 47/51 | 4 | 2 | - | - | - | 59 | dns_answer | - | - | 9 + peer, file |
+| `tls` | 2302 | 42 | 42/42 | - | 1 | - | - | - | 30 | - | - | 0/6 | 9 + peer, file |
 | `tls_hostid` | 204 | - | - | 5 | - | - | - | - | 4 | - | - | - | peer |
-| `tls_native` | 327 | - | - | 1 | - | - | - | - | 34 | - | - | - | - |
-| `tls_native_conn` | 2047 | 20 | 20/20 | 1 | - | - | - | - | 37 | - | - | - | 5 + peer |
-| `tls_native_ctx` | 457 | 6 | 6/6 | 3 | - | - | - | - | 38 | - | - | - | 3 |
-| `tls_native_hs12` | 4182 | 39 | 39/39 | 3 | - | - | - | - | 39 | - | - | - | 26 + peer, file |
-| `tls_native_hs13` | 3257 | 29 | 29/29 | 3 | - | - | - | - | 40 | tls_client_hello | - | 0/3 | 22 + peer, file |
+| `tls_native` | 329 | - | - | 1 | - | - | - | - | 34 | - | - | - | - |
+| `tls_native_conn` | 2151 | 20 | 20/20 | 1 | - | - | - | - | 40 | - | - | - | 5 + peer |
+| `tls_native_ctx` | 457 | 6 | 6/6 | 3 | - | - | - | - | 41 | - | - | - | 3 |
+| `tls_native_hs12` | 4351 | 39 | 39/39 | 3 | - | - | - | - | 42 | - | - | - | 26 + peer, file |
+| `tls_native_hs13` | 3376 | 29 | 29/29 | 3 | - | - | - | - | 42 | tls_client_hello | - | 0/3 | 22 + peer, file |
 | `tls_native_keysched` | 661 | 24 | 23/24 | 2 | - | - | - | - | 7 | - | - | - | 9 |
 | `tls_native_lowlevel` | 336 | 14 | 14/14 | 4 | - | - | - | - | 14 | - | - | - | 7 + peer |
 | `ws` | 563 | 11 | 11/11 | - | 1 | - | - | - | 7 | ws_client_frames | - | - | 1 + peer |
@@ -149,9 +149,9 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: encodings -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `ct` | 78 | 3 | 3/3 | - | 1 | - | - | - | 1 | - | - | - | 2 + peer |
+| `ct` | 80 | 3 | 3/3 | - | 1 | - | - | - | 1 | - | - | - | 2 + peer |
 | `keccak` | 217 | 2 | 2/2 | - | 1 | - | - | - | 1 | - | 4 | - | 2 + peer |
-| `protobuf` | 264 | 21 | 19/21 | - | - | - | - | - | 1 | - | - | - | 3 + peer |
+| `protobuf` | 266 | 21 | 19/21 | - | - | - | - | - | 1 | - | - | - | 3 + peer |
 | `sha1` | 175 | 1 | 1/1 | 1 | - | - | - | - | 2 | - | 1 | - | 1 + peer |
 <!-- /inventory -->
 
@@ -173,41 +173,41 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: system -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `args` | 302 | 6 | 3/3 | - | - | 4 | 27 | - | 38 | - | - | - | 2 + env |
-| `args_agnos` | 96 | 3 | - | - | - | 4 | 27 | - | 38 | - | - | - | 1 + env |
-| `args_macos` | 86 | 3 | 3/3 | - | - | 4 | 27 | - | 38 | - | - | - | 1 + env |
-| `args_win` | 110 | 3 | 3/3 | - | - | 4 | 27 | - | 38 | - | - | - | 1 + env |
+| `args` | 302 | 6 | 3/3 | - | - | 4 | 27 | - | 39 | - | - | - | 2 + env |
+| `args_agnos` | 96 | 3 | - | - | - | 4 | 27 | - | 39 | - | - | - | 1 + env |
+| `args_macos` | 86 | 3 | 3/3 | - | - | 4 | 27 | - | 39 | - | - | - | 1 + env |
+| `args_win` | 110 | 3 | 3/3 | - | - | 4 | 27 | - | 39 | - | - | - | 1 + env |
 | `audit_walk` | 704 | 5 | 3/5 | - | - | 2 | 1 | - | 2 | - | - | - | 1 + file, child |
-| `callback` | 129 | 8 | 8/8 | - | - | - | - | - | 1 | - | - | - | - |
+| `callback` | 134 | 8 | 8/8 | - | - | - | - | - | 2 | - | - | - | - |
 | `cffi` | 179 | 18 | 14/18 | - | - | - | - | - | 1 | - | - | - | 3 |
 | `dxgi` | 104 | 2 | 0/2 | - | - | - | - | - | - | - | - | - | kernel |
-| `dynlib` | 1282 | 13 | 12/13 | 1 | - | - | 1 | - | 7 | - | - | 0/7 | 2 + file |
+| `dynlib` | 1625 | 13 | 12/13 | 1 | - | - | 1 | - | 8 | - | - | 0/7 | 2 + file |
 | `fatal` * | 38 | - | - | 8 | - | - | - | - | - | - | - | - | - |
-| `fdlopen` | 1058 | 21 | 19/21 | 1 | - | - | - | - | 6 | - | - | 0/11 | file |
-| `flags` | 572 | 18 | 18/18 | - | - | - | - | - | 1 | - | - | - | 1 + env |
-| `fnptr` * | 1008 | 9 | 9/9 | 23 | 6 | 2 | 4 | - | 127 | - | - | 0/18 | - |
-| `fs` | 771 | 17 | 16/16 | 1 | 1 | 29 | 16 | - | 13 | - | 1 | - | 1 + file, kernel |
+| `fdlopen` | 1125 | 21 | 19/21 | 1 | - | - | - | - | 6 | - | - | 0/11 | file |
+| `flags` | 573 | 18 | 18/18 | - | - | - | - | - | 1 | - | - | - | 1 + env |
+| `fnptr` * | 1030 | 9 | 9/9 | 23 | 6 | 2 | 4 | - | 130 | - | - | 0/18 | - |
+| `fs` | 771 | 17 | 16/16 | 1 | 1 | 29 | 17 | - | 13 | - | 1 | - | 1 + file, kernel |
 | `fs_win` | 305 | 2 | 2/2 | - | 1 | 27 | 5 | - | 9 | - | - | - | kernel |
-| `grp` | 364 | 10 | 8/10 | - | - | - | - | - | 4 | - | - | - | 6 + file |
-| `io` | 2241 | 43 | 40/43 | 12 | 6 | 43 | 35 | - | 111 | - | 4 | - | 18 + file, env |
+| `grp` | 368 | 10 | 8/10 | - | - | - | - | - | 5 | - | - | - | 6 + file |
+| `io` | 2312 | 43 | 40/43 | 12 | 6 | 43 | 36 | - | 116 | - | 4 | - | 18 + file, env |
 | `log` | 185 | 12 | 12/12 | - | - | - | - | - | 1 | - | - | - | - |
 | `pam` | 243 | 3 | 3/3 | - | - | - | - | - | 3 | - | - | - | peer |
-| `process` | 1714 | 21 | 21/21 | 3 | 1 | 2 | 6 | - | 42 | - | - | - | 5 + env, child |
-| `process_agnos` | 568 | 17 | - | 3 | 1 | 1 | 6 | - | 42 | - | - | - | 5 + child |
-| `process_win` | 1088 | 18 | 17/18 | 1 | 1 | 2 | 6 | - | 42 | - | - | - | 5 + env, child |
-| `pwd` | 326 | 12 | 12/12 | - | - | - | - | - | 5 | - | - | - | 4 + file |
+| `process` | 1806 | 21 | 21/21 | 3 | 1 | 2 | 6 | - | 46 | - | - | - | 5 + env, child |
+| `process_agnos` | 568 | 17 | - | 3 | 1 | 1 | 6 | - | 46 | - | - | - | 5 + child |
+| `process_win` | 1092 | 18 | 17/18 | 1 | 1 | 2 | 6 | - | 45 | - | - | - | 5 + env, child |
+| `pwd` | 334 | 12 | 12/12 | - | - | - | - | - | 6 | - | - | - | 4 + file |
 | `random` | 54 | 1 | 1/1 | - | 2 | - | - | - | 2 | - | - | - | 1 + kernel |
 | `security` | 55 | - | - | - | - | - | - | - | - | - | - | - | - |
-| `shadow` | 213 | 6 | 6/6 | - | - | - | - | - | 3 | - | - | - | 2 + file |
-| `sys` | 580 | 20 | 13/16 | - | 1 | - | - | - | 5 | - | - | - | 1 + kernel |
-| `syscalls` | 469 | 4 | 4/4 | 4 | 2 | 2 | 1 | - | 21 | - | - | 0/3 | - |
-| `syscalls_aarch64_linux` | 1106 | 41 | 36/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | 4 + kernel |
-| `syscalls_linux_common` | 1561 | 118 | 103/118 | 36 | 9 | 39 | 39 | - | 217 | - | - | - | 30 + kernel |
-| `syscalls_macos` | 814 | 41 | 39/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | 4 + kernel |
-| `syscalls_riscv64_linux` | 541 | 34 | - | 15 | 6 | 30 | 32 | - | 142 | - | - | - | 2 + kernel |
-| `syscalls_windows` | 1835 | 101 | 96/101 | 37 | 9 | 40 | 43 | - | 221 | - | - | - | 28 + kernel |
-| `syscalls_x86_64_agnos` | 3349 | 227 | - | 41 | 9 | 40 | 44 | - | 219 | - | - | - | 74 + kernel |
-| `syscalls_x86_64_linux` | 703 | 34 | 23/34 | 16 | 6 | 30 | 32 | - | 134 | - | - | - | 2 + kernel |
+| `shadow` | 217 | 6 | 6/6 | - | - | - | - | - | 4 | - | - | - | 2 + file |
+| `sys` | 581 | 20 | 13/16 | - | 1 | - | - | - | 5 | - | - | - | 1 + kernel |
+| `syscalls` | 496 | 4 | 4/4 | 4 | 2 | 2 | 1 | - | 21 | - | - | 0/3 | - |
+| `syscalls_aarch64_linux` | 1107 | 41 | 36/41 | 17 | 6 | 30 | 33 | - | 144 | - | - | - | 4 + kernel |
+| `syscalls_linux_common` | 1565 | 118 | 103/118 | 37 | 9 | 39 | 39 | - | 234 | - | - | - | 30 + kernel |
+| `syscalls_macos` | 812 | 41 | 39/41 | 17 | 6 | 30 | 33 | - | 144 | - | - | - | 4 + kernel |
+| `syscalls_riscv64_linux` | 541 | 34 | - | 15 | 6 | 30 | 33 | - | 142 | - | - | - | 2 + kernel |
+| `syscalls_windows` | 1987 | 147 | 96/101 | 40 | 9 | 40 | 45 | - | 243 | - | - | - | 33 + kernel |
+| `syscalls_x86_64_agnos` | 3497 | 231 | - | 44 | 9 | 40 | 45 | - | 237 | - | - | - | 74 + kernel |
+| `syscalls_x86_64_linux` | 701 | 34 | 23/34 | 15 | 6 | 30 | 33 | - | 142 | - | - | - | 2 + kernel |
 <!-- /inventory -->
 
 1. `lib/pwd.cyr`, `lib/grp.cyr`, `lib/shadow.cyr`: the file is kept in an `alloc()` block that `alloc_reset()` hands out
@@ -236,19 +236,19 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: threads -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `async` | 1692 | 40 | 28/40 | - | 1 | - | - | - | 19 | dns_answer | - | - | 6 + peer, child |
-| `async_agnos` | 493 | 29 | - | - | 1 | - | - | - | 19 | - | - | - | 6 + child |
-| `async_macos` | 999 | 29 | 23/29 | - | 1 | - | - | - | 19 | - | - | - | 6 + child |
-| `async_win` | 1425 | 29 | 26/29 | - | 1 | - | - | - | 19 | - | - | - | 6 + peer, child |
-| `atomic` * | 257 | 7 | 7/7 | 14 | 7 | - | - | - | 23 | - | - | 0/5 | - |
-| `sync` | 307 | 15 | 5/5 | 2 | 3 | - | - | - | 10 | - | - | 0/5 | - |
-| `sync_macos` | 148 | 5 | 5/5 | 2 | 3 | - | - | - | 10 | - | - | - | - |
-| `sync_windows` | 141 | 5 | 5/5 | 2 | 3 | - | - | - | 10 | - | - | - | - |
-| `thread` | 887 | 14 | 14/14 | - | 2 | - | - | - | 51 | - | - | 0/2 | 3 |
-| `thread_agnos` | 211 | 12 | - | - | 2 | - | - | - | 51 | - | - | - | 1 |
-| `thread_local` | 763 | 8 | 8/8 | 1 | 3 | - | - | - | 12 | - | - | 0/5 | - |
-| `thread_macos` | 517 | 13 | 13/13 | - | 2 | - | - | - | 51 | - | - | - | 1 |
-| `thread_win` | 475 | 12 | 12/12 | - | 2 | - | - | - | 51 | - | - | - | 1 |
+| `async` | 1684 | 40 | 28/40 | - | 1 | - | - | - | 21 | dns_answer | - | - | 6 + peer, child |
+| `async_agnos` | 496 | 29 | - | - | 1 | - | - | - | 21 | - | - | - | 6 + child |
+| `async_macos` | 1001 | 29 | 23/29 | - | 1 | - | - | - | 21 | - | - | - | 6 + child |
+| `async_win` | 1425 | 29 | 26/29 | - | 1 | - | - | - | 21 | - | - | - | 6 + peer, child |
+| `atomic` * | 348 | 7 | 7/7 | 20 | 8 | - | - | - | 27 | - | - | 0/5 | - |
+| `sync` | 344 | 15 | 5/5 | 3 | 3 | - | - | - | 10 | - | - | 0/5 | - |
+| `sync_macos` | 148 | 5 | 5/5 | 3 | 3 | - | - | - | 10 | - | - | - | - |
+| `sync_windows` | 141 | 5 | 5/5 | 3 | 3 | - | - | - | 10 | - | - | - | - |
+| `thread` | 980 | 14 | 14/14 | - | 2 | - | - | - | 56 | - | - | 0/2 | 3 |
+| `thread_agnos` | 380 | 5 | - | - | 2 | - | - | - | 55 | - | - | - | - |
+| `thread_local` | 856 | 8 | 8/8 | 1 | 3 | - | - | - | 12 | - | - | 0/5 | - |
+| `thread_macos` | 517 | 13 | 13/13 | - | 2 | - | - | - | 56 | - | - | - | 1 |
+| `thread_win` | 475 | 12 | 12/12 | - | 2 | - | - | - | 56 | - | - | - | 1 |
 <!-- /inventory -->
 
 1. `lib/async.cyr` `async_timeout`: one `epoll_wait` whose answer is read as "timed out". Reproduced: a stop and continue of
@@ -262,17 +262,17 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: memory -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `alloc` * | 1405 | 38 | 37/38 | 58 | 12 | 36 | 49 | 62 | 674 | - | 4 | 0/2 | 7 |
-| `alloc_agnos` | 149 | 4 | - | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
-| `alloc_cx` | 168 | 4 | - | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
-| `alloc_macos` * | 229 | 4 | 4/4 | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
-| `alloc_scope` * | 28 | - | - | 5 | - | - | - | - | - | - | - | - | - |
-| `alloc_windows` * | 245 | 4 | 4/4 | 50 | 11 | 36 | 49 | 62 | 673 | - | 4 | - | 1 |
+| `alloc` * | 1406 | 38 | 37/38 | 55 | 11 | 36 | 50 | 67 | 694 | - | 4 | 0/2 | 7 |
+| `alloc_agnos` | 149 | 4 | - | 46 | 10 | 36 | 50 | 67 | 693 | - | 4 | - | 1 |
+| `alloc_cx` | 168 | 4 | - | 46 | 10 | 36 | 50 | 67 | 693 | - | 4 | - | 1 |
+| `alloc_macos` * | 229 | 4 | 4/4 | 46 | 10 | 36 | 50 | 67 | 693 | - | 4 | - | 1 |
+| `alloc_scope` * | 32 | - | - | 5 | - | - | - | - | - | - | - | - | - |
+| `alloc_windows` * | 245 | 4 | 4/4 | 46 | 10 | 36 | 50 | 67 | 693 | - | 4 | - | 1 |
 | `bounds` | 78 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | 5 |
 | `boxed` | 100 | 5 | 5/5 | - | - | - | - | - | 2 | - | - | - | - |
-| `freelist` | 1069 | 18 | 18/18 | 4 | 5 | - | - | - | 30 | freelist | 6 | - | 4 |
-| `mmap` | 135 | 6 | 4/6 | 8 | 3 | - | - | - | 12 | - | - | - | 6 |
-| `poison` | 906 | 11 | 11/11 | 7 | 1 | - | - | - | 23 | - | - | 0/1 | 1 |
+| `freelist` | 1067 | 18 | 18/18 | 11 | 5 | - | - | - | 31 | freelist | 6 | - | 4 |
+| `mmap` | 135 | 6 | 4/6 | 10 | 3 | - | - | - | 13 | - | - | - | 6 |
+| `poison` | 902 | 11 | 11/11 | 7 | 1 | - | - | - | 23 | - | - | 0/1 | 1 |
 <!-- /inventory -->
 
 1. `lib/freelist.cyr` `_fl_lock_acquire` (162) and `lib/poison.cyr` `_poison_lock_acquire` (164): with neither architecture
@@ -292,10 +292,10 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `float_text` | 825 | 32 | 32/32 | - | - | - | - | - | 4 | - | - | - | - |
-| `fmt` | 583 | 14 | 9/14 | 9 | 7 | 24 | 15 | - | 41 | - | 6 | - | 9 |
+| `fmt` | 583 | 14 | 9/14 | 9 | 7 | 24 | 15 | - | 42 | - | 6 | - | 9 |
 | `regex` | 1278 | 14 | 13/14 | - | - | - | - | - | 13 | - | 6 | - | 5 + peer |
-| `str` | 1065 | 76 | 64/76 | 14 | 6 | 42 | 28 | - | 161 | str_coerce | 24 | - | 14 + peer |
-| `string` | 779 | 17 | 17/17 | 46 | 11 | 47 | 46 | - | 358 | string, string_memmove | 35 | 0/5 | 7 |
+| `str` | 1065 | 76 | 64/76 | 14 | 6 | 42 | 28 | - | 162 | str_coerce | 24 | - | 14 + peer |
+| `string` | 801 | 17 | 17/17 | 46 | 11 | 47 | 47 | - | 368 | string, string_memmove | 35 | 0/5 | 7 |
 | `unicode/_cased_data` | 18 | - | - | 2 | 1 | - | - | - | - | - | - | - | - |
 | `unicode/_casefold_data` | 31 | - | - | 1 | 1 | - | - | - | - | - | - | - | - |
 | `unicode/_categories_data` | 16 | - | - | 1 | 1 | - | - | - | - | - | - | - | - |
@@ -323,7 +323,7 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: time -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `chrono` | 1027 | 50 | 48/50 | 14 | 6 | - | 4 | - | 74 | - | 2 | 0/1 | 8 + peer |
+| `chrono` | 1028 | 50 | 48/50 | 14 | 6 | - | 4 | - | 77 | - | 2 | 0/1 | 8 + peer |
 | `chrono_tz` | 1047 | 12 | 12/12 | - | - | - | - | - | 2 | chrono_tz | - | - | 4 + file, env |
 <!-- /inventory -->
 
@@ -342,12 +342,12 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `hashmap_fast` | 520 | 12 | 12/12 | - | - | - | - | - | 4 | - | 5 | 0/1 | - |
 | `hashseed` | 130 | 1 | 1/1 | 2 | - | - | - | - | 2 | - | - | - | - |
 | `heap` | 585 | 21 | 21/21 | - | - | - | - | - | 2 | heap | - | - | 4 |
-| `result` | 142 | 8 | 7/8 | 3 | 7 | - | - | - | 77 | - | 5 | - | - |
+| `result` | 142 | 8 | 7/8 | 3 | 7 | - | - | - | 79 | - | 5 | - | - |
 | `slice` | 331 | 21 | 15/21 | 5 | 3 | - | - | - | 24 | - | - | - | 3 |
 | `sort` | 365 | 5 | 5/5 | - | - | - | - | - | 2 | sort_stable | - | - | 3 |
 | `tagged` | 165 | 8 | 7/8 | - | - | - | - | - | 5 | - | 2 | - | - |
 | `trait` | 186 | 14 | 9/14 | - | - | - | - | - | 1 | - | - | - | 1 |
-| `vec` * | 538 | 23 | 23/23 | 14 | 6 | 39 | 46 | 35 | 113 | vec | 9 | - | 6 |
+| `vec` * | 538 | 23 | 23/23 | 14 | 6 | 39 | 47 | 39 | 116 | vec | 9 | - | 6 |
 <!-- /inventory -->
 
 1. `lib/hashmap.cyr`, `lib/hashmap_fast.cyr`: keys are often a peer's, and both maps seed every hash through
@@ -363,10 +363,10 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: math -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `cpuid` | 120 | - | - | 2 | - | - | - | - | 3 | - | - | 0/2 | - |
+| `cpuid` | 124 | - | - | 2 | - | - | - | - | 3 | - | - | 0/2 | - |
 | `math` | 2242 | 61 | 61/61 | - | 1 | - | - | - | 11 | f64_fmod | 5 | 0/1 | 3 + peer |
 | `overflow` | 118 | - | - | - | - | - | - | - | 7 | - | - | - | - |
-| `simd` | 1032 | 209 | 186/209 | - | - | - | - | - | 42 | - | - | 0/5 | - |
+| `simd` | 1032 | 209 | 186/209 | - | - | - | - | - | 43 | - | - | 0/5 | - |
 <!-- /inventory -->
 
 1. `lib/math.cyr` `_f64_parse_n` (2051): the number parser. Check the exponent's digits and the length it is given.
@@ -382,10 +382,10 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 <!-- inventory: testing -->
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
-| `assert` | 286 | 16 | 15/16 | - | - | - | 3 | - | 944 | - | - | - | 1 |
+| `assert` | 286 | 16 | 15/16 | - | - | - | 3 | - | 965 | - | - | - | 1 |
 | `bench` | 1161 | 29 | 28/29 | - | - | - | - | - | 4 | - | - | - | 5 |
-| `regression` | 1732 | 31 | 24/31 | - | - | - | 7 | - | 9 | - | - | 0/1 | 10 + child, env |
-| `regression_agnos` | 490 | 21 | - | - | - | - | 7 | - | 8 | - | - | - | 8 + child |
+| `regression` | 1837 | 31 | 24/31 | - | - | - | 7 | - | 10 | - | - | 0/1 | 10 + child, env |
+| `regression_agnos` | 498 | 21 | - | - | - | - | 7 | - | 9 | - | - | - | 8 + child |
 | `test` | 65 | 1 | 1/1 | - | - | - | - | - | 3 | - | - | - | - |
 <!-- /inventory -->
 

@@ -87,8 +87,8 @@ without asking, which the user can turn.
 ## Consequences
 
 - The compiler's own source needs no emitter that is missing, so the self-host came before floats did. It is
-  4,957,648 bytes at commit `55605fd30`, the same under qemu-riscv64 and on the board.
-- 535 of the 963 `.tcyr` files compile for riscv64 at that commit. On the board 530 pass, none fails, and 5 skip
+  4,957,728 bytes in 6.8.1, the same under qemu-riscv64 and on the board.
+- 538 of the 966 `.tcyr` files compile for riscv64 in 6.8.1. On the board 533 pass, none fails, and 5 skip
   themselves by name: they test macOS or Windows. Of the others, 332 need an emitter that is not written and 96 stop at
   sakshi.
 - A program that includes a library with float code compiles as long as it cannot reach that code.
