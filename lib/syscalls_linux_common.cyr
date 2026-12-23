@@ -667,8 +667,9 @@ fn sys_fsmount(fd, flags, attr_flags): i64 {
 # shakti and mirshi each wrote a number — and on aarch64 every number they could write ran a
 # DIFFERENT call, silently: x86 161 (chroot) was sethostname, 272 (unshare) kcmp, 155
 # (pivot_root) getpgid, 125/126 (capget/capset) sched_get_priority_max/min; the native 51/41
-# were unreachable behind the socket compat rows. Both peers now spell the x86 numbers and
-# ESYSXLAT renumbers them (src/backend/aarch64/emit.cyr).
+# were unreachable behind the socket compat rows. The x86_64 and aarch64 peers spell the x86
+# numbers, which ESYSXLAT renumbers on aarch64 (src/backend/common/syscall_rows.cyr); the
+# riscv64 peer spells 1000 + the native number.
 # ⚠ Darwin has none of these (its chroot is not offered: no consumer needs it on macOS), so
 # each declines with -78 (Darwin ENOSYS) and the number never reaches the Mach-O emit — the
 # sys_memfd_create shape. The PE and agnos peers carry -38 stubs. CHANGELOG [6.6.8]
