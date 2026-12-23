@@ -11,6 +11,8 @@
 # usage: agnos_threads_kernel <slots> <agnos-elf> [report-file]
 #   slots  how many threads and processes may live at once, the first thread included: thread_create past
 #          it answers -11, fork -1. 0 is a kernel before 1.58.0: #117 - #120 answer -1.
+#          A slot is taken where the call is made and given back at thread_exit, never when wait4 happens to
+#          report the new thread or the ended one: on a loaded machine that is any number of calls later.
 # The program's output is this program's own. Exit status: the agnos program's (128 + signal when one
 # killed it), or 99 when the program broke the kernel's contract. The report, one line, on the report file
 # or on fd 2:
@@ -54,7 +56,8 @@ const T_TOP = 24;          # the stack top thread_create gave it (0 = the first 
 const T_WORD = 32;         # its tid word
 const T_GONE = 40;         # its stack is unmapped: only thread_exit may follow
 const T_REGS = 48;         # its registers when the pending call began
-const T_NB = 264;
+const T_LEFT = 264;        # thread_exit gave its slot back
+const T_NB = 272;
 const T_MAX = 128;
 
 const K_LINUX = 0;         # Linux's result is the answer (an error is -1)
@@ -65,7 +68,7 @@ const K_WAIT = 4;          # wait4: the status word is in the red zone
 const K_CREATE = 5;        # clone
 const K_FORK = 6;
 
-var _k_t[33792];           # T_MAX entries of T_NB bytes
+var _k_t[34816];           # T_MAX entries of T_NB bytes
 var _k_slots = 0;
 var _k_live = 0;
 var _k_created = 0;
@@ -105,9 +108,12 @@ fn _k_add(tid): i64 {
     if (t == 0) { _k_say(2, "agnos_threads_kernel: too many threads\n"); syscall(231, 98); }
     memset(t, 0, T_NB);
     store64(t, tid);
+    return t;
+}
+fn _k_slot(): i64 {
     _k_live = _k_live + 1;
     if (_k_live > _k_peak) { _k_peak = _k_live; }
-    return t;
+    return 0;
 }
 
 # Copy `n` bytes from (put = 0) or to (put = 1) the program's memory. Returns 1, or 0 when it could not.
@@ -199,7 +205,7 @@ fn _k_enter(t, regs): i64 {
     }
     if (nr == 96) {                                                    # fork
         if (_k_slots != 0 && _k_live >= _k_slots) { store64(t + T_KIND, K_ANSWER); store64(t + T_ANS, 0 - 1); }
-        else { store64(t + T_KIND, K_FORK); store64(regs + R_ORIG, 57); return 0; }
+        else { _k_slot(); store64(t + T_KIND, K_FORK); store64(regs + R_ORIG, 57); return 0; }
     }
     if (nr == 4) {                                                     # waitpid: wait4
         store64(t + T_KIND, K_WAIT);
@@ -227,6 +233,7 @@ fn _k_enter(t, regs): i64 {
                 store64(t + T_KIND, K_ANSWER);
                 store64(t + T_ANS, 0 - 11);
             } else {
+                _k_slot();
                 store64(t + T_KIND, K_CREATE);
                 store64(regs + R_ORIG, 56);                            # clone(flags, stack, ptid, ctid, tls)
                 # VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | SETTLS | PARENT_SETTID | CHILD_CLEARTID
@@ -240,7 +247,13 @@ fn _k_enter(t, regs): i64 {
                 return 0;
             }
         }
-        if (nr == 118) { store64(regs + R_ORIG, 60); store64(regs + R_RDI, 0); return 0; }
+        if (nr == 118) {
+            store64(t + T_LEFT, 1);
+            _k_live = _k_live - 1;
+            store64(regs + R_ORIG, 60);
+            store64(regs + R_RDI, 0);
+            return 0;
+        }
         if (nr == 119) {
             store64(t + T_KIND, K_FUTEX);
             store64(regs + R_ORIG, 202);
@@ -277,6 +290,7 @@ fn _k_leave(t, regs): i64 {
     var fs = load64(regs + 168);
     memcpy(regs, t + T_REGS, R_NB);
     store64(regs + 168, fs);                       # arch_prctl changed it
+    if (got < 0 && (kind == K_CREATE || kind == K_FORK)) { _k_live = _k_live - 1; }
     if (kind == K_ANSWER) { got = load64(t + T_ANS); }
     elif (kind == K_FUTEX) { if (got < 0 && got != 0 - 11 && got != 0 - 110) { got = 0 - 1; } }
     elif (kind == K_MMAP) {
@@ -372,6 +386,7 @@ fn _k_main(): i64 {
         return 98;
     }
     _k_add(first);
+    _k_slot();
     syscall(101, 24, first, 0, 0);                 # PTRACE_SYSCALL: run to the next system call
     var code = 98;
     var regs[R_NB];
@@ -383,7 +398,10 @@ fn _k_main(): i64 {
         st = st & 0xFFFFFFFF;
         var t = _k_find(tid);
         if ((st & 0xFF) != 0x7F) {                 # it is gone
-            if (t != 0) { store64(t, 0); _k_live = _k_live - 1; }
+            if (t != 0) {
+                store64(t, 0);
+                if (load64(t + T_LEFT) == 0) { _k_live = _k_live - 1; }
+            }
             if (tid == first) {
                 code = (st >> 8) & 0xFF;
                 if ((st & 0x7F) != 0) { code = 128 + (st & 0x7F); }

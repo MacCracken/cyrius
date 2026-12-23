@@ -153,6 +153,7 @@ agnos full "$T/full.cyr"
 run full 9
 check "a refused thread_create answers 0, and one ended thread frees a slot" 0 "$rc"
 check "the refusals are the kernel's -11" 6 "$(rep full refused)"
+check "never more live than the kernel has slots for, however late a new thread is seen (6.8.1)" 9 "$(rep full peak)"
 check "a refused thread_create costs no stack: the heap, the free lists, two of stacks and the empty one kept" 5 \
     "$(sed -n 's,.*maps [0-9]*/\([0-9]*\) .*,\1,p' "$T/full.rep")"
 # Twelve at once are three mappings of four stacks; then they all end.
