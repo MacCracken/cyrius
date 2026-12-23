@@ -38,6 +38,12 @@
 #
 # Mutation-proven: deleting either `_wx_dbase_frozen` guard reddens this gate, and restores
 # the sankhya segfault.
+# ⛔ 6.8.1 — rows 1-4 named the x86 and aarch64 files by hand, so a third backend that re-derives its data base would
+# have gone unread. They read every src/backend/*/fixup.cyr that lays its data out by `_wx_data_vaddr` (two at least,
+# and one that does not is named), and a planted third backend without the freeze must be reported.
+# mutant: two_backends_by_hand tests/gates/codegen/dce_data_vaddr_frozen.sh frozen "for F in \"$1\"/src/backend/*/fixup.cyr; do" => "for F in \"$1/src/backend/x86/fixup.cyr\" \"$1/src/backend/aarch64/fixup.cyr\"; do" -> "a planted third backend that never records its data base"
+# mutant: x86_records_nothing src/backend/x86/fixup.cyr - "_wx_dbase_frozen = dbase;   #" => "#" -> "src/backend/x86/fixup.cyr: FIXUP does not record dbase"
+# mutant: a64_rederives src/backend/aarch64/fixup.cyr - "if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }" => "" -> "src/backend/aarch64/fixup.cyr: EMITELF_USER re-derives dbase"
 #
 # See docs/development/issues/archived/sankhya-dce-bench-segfault.md
 #
@@ -82,35 +88,46 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 fail() { echo "FAIL: dce_data_vaddr_frozen: $1"; exit 1; }
 
-for BE in x86 aarch64; do
-    F="$ROOT/src/backend/$BE/fixup.cyr"
-    [ -f "$F" ] || fail "$BE: src/backend/$BE/fixup.cyr missing"
+WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: dce_data_vaddr_frozen: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$WORK"' EXIT
 
-    # 1. the frozen slot exists
-    grep -q '^var _wx_dbase_frozen = 0;' "$F" \
-        || fail "$BE: no '_wx_dbase_frozen' global — the freeze was removed"
-
-    # 2. FIXUP records the dbase it patched against
-    grep -q '_wx_dbase_frozen = dbase;' "$F" \
-        || fail "$BE: FIXUP does not record dbase into _wx_dbase_frozen"
-
-    # 3. EMITELF_USER prefers the recorded value over a re-derive
-    grep -q 'if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }' "$F" \
-        || fail "$BE: EMITELF_USER re-derives dbase instead of using the frozen one"
-
-    # 4. ANTI-VACUOUS: the recorded assignment must come BEFORE the emitter's override,
-    #    otherwise all three greps could be satisfied by dead or misordered text.
-    REC=$(grep -n '_wx_dbase_frozen = dbase;' "$F" | head -1 | cut -d: -f1)
-    USE=$(grep -n 'if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }' "$F" | head -1 | cut -d: -f1)
-    [ "$REC" -lt "$USE" ] \
-        || fail "$BE: dbase is consumed at line $USE before it is recorded at line $REC"
-done
+# 1-4. frozen <root>: every backend's FIXUP under <root> that lays its data out by _wx_data_vaddr. One line for each
+# thing wrong, `note: ..` for a backend without such a layout, and the number read on the last line.
+frozen() {
+    N=0
+    for F in "$1"/src/backend/*/fixup.cyr; do
+        R=${F#"$1"/}
+        sed 's/#.*//' "$F" > "$WORK/code"
+        grep -q '_wx_data_vaddr(' "$WORK/code" || { echo "note: $R does not lay its data out by _wx_data_vaddr"; continue; }
+        N=$((N + 1))
+        # 1. the frozen slot exists
+        grep -q '^var _wx_dbase_frozen = 0;' "$F" || { echo "$R: no '_wx_dbase_frozen' global — the freeze was removed"; continue; }
+        # 2. FIXUP records the dbase it patched against; 3. EMITELF_USER prefers the recorded value over a re-derive
+        REC=$(awk '/_wx_dbase_frozen = dbase;/ { print NR; exit }' "$WORK/code")
+        USE=$(awk '/if \(_wx_dbase_frozen != 0\) \{ dbase = _wx_dbase_frozen; \}/ { print NR; exit }' "$WORK/code")
+        [ -n "$REC" ] || { echo "$R: FIXUP does not record dbase into _wx_dbase_frozen"; continue; }
+        [ -n "$USE" ] || { echo "$R: EMITELF_USER re-derives dbase instead of using the frozen one"; continue; }
+        # 4. ANTI-VACUOUS: the recorded assignment must come BEFORE the emitter's override, otherwise the greps could
+        #    be satisfied by misordered text.
+        [ "$REC" -lt "$USE" ] || echo "$R: dbase is consumed at line $USE before it is recorded at line $REC"
+    done
+    echo "$N"
+}
+frozen "$ROOT" > "$WORK/fz"
+NB=$(tail -1 "$WORK/fz")
+sed -n 's/^note: /  note: /p' "$WORK/fz"
+E=$(sed '$d' "$WORK/fz" | grep -v '^note: ' | head -1 || true)
+[ -z "$E" ] || fail "$E"
+[ "$NB" -ge 2 ] || fail "only $NB src/backend/*/fixup.cyr with a _wx_data_vaddr layout (floor 2): rows 1-4 read nothing"
+mkdir -p "$WORK/pl/src"; cp -R "$ROOT/src/backend" "$WORK/pl/src/"; mkdir "$WORK/pl/src/backend/zz64"
+sed '/_wx_dbase_frozen = dbase;/d' "$ROOT/src/backend/x86/fixup.cyr" > "$WORK/pl/src/backend/zz64/fixup.cyr"
+frozen "$WORK/pl" > "$WORK/fz"   # a file, not a pipe into grep -q: under pipefail its SIGPIPE would be the verdict
+grep -q '^src/backend/zz64/fixup.cyr: FIXUP does not record dbase' "$WORK/fz" \
+    || fail "a planted third backend that never records its data base (src/backend/zz64/fixup.cyr) is not reported"
 
 # 5. a DCE build still runs — cheap smoke, and it does catch a gross break even though it
 #    cannot catch the bucket-crossing case above.
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || fail "no compiler at $CC"
-WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: dce_data_vaddr_frozen: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$WORK"' EXIT
 cd "$ROOT"
 printf 'include "lib/syscalls.cyr"\nvar gz = 0;\nfn unused_a(): i64 { return 1; }\nfn unused_b(): i64 { return 2; }\nfn main(): i64 { store64(&gz, 7); return load64(&gz) - 7; }\n' > "$WORK/t.cyr"
 CYRIUS_DCE=1 "$CC" < "$WORK/t.cyr" > "$WORK/t.bin" 2>/dev/null || fail "DCE build failed"
@@ -302,4 +319,4 @@ XRC=0
 [ "$XRC" = 42 ] && [ "$(cat "$WORK/x1.out")" = "data-ok" ] \
     || fail "row 10: the compacted 10,500-dead-fn binary exits $XRC with output '$(cat "$WORK/x1.out")' (want 42, 'data-ok')"
 
-echo "PASS: dce_data_vaddr_frozen (both backends record+consume in order; DCE build runs, RW vaddr $VD stable; CYRIUS_WX=0 and kernel; compact and move their data with the code: 16-aligned, padded, no data -> data address; 10,500 dead fns compact across a 2 MB bucket and run)"
+echo "PASS: dce_data_vaddr_frozen ($NB backends record+consume in order; DCE build runs, RW vaddr $VD stable; CYRIUS_WX=0 and kernel; compact and move their data with the code: 16-aligned, padded, no data -> data address; 10,500 dead fns compact across a 2 MB bucket and run)"

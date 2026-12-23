@@ -79,7 +79,8 @@
 #      regalloc frames must be >= 3/4 of that binary's functions and carry >= 1 local disp32 ref
 #      each) and the aggregate is derived from the row table — a hand-set total let the census
 #      halve unnoticed, and a census that stops censusing still reports 0 violations
-#   G  no x86 byte-pattern pass may scan cx bytecode. A SOURCE assertion on purpose: the cx driver
+#   G  no x86 byte-pattern pass may scan cx bytecode, nor any other backend's code: every one but x86 answers
+#      `_BACKEND_X86_CODE` 0, read from the tree (6.8.1: cx and aarch64 were named by hand). A SOURCE assertion on purpose: the cx driver
 #      has a stub `_read_env`, so every runtime knob (picker cap, frametrim, regalloc dump) is
 #      inert there and a check built on one cannot fail. See the axis itself
 #
@@ -111,6 +112,8 @@
 #  M13 one of the four `bp_x86` gates taken off its pass -> G red (3 of 4)
 #  M14 cx answers `_BACKEND_X86_CODE` 1              -> G red
 #  M15 the picker's enable test without `_BACKEND_X86_CODE == 1` -> G red
+# 6.8.1, re-run by programs/dev/mutate.cyr:
+# mutant: two_backends_by_hand tests/gates/codegen/simd_intrinsic_operand_slots.sh x86_code_answers "for F in \"$1\"/src/backend/*/emit.cyr; do" => "for F in \"$1/src/backend/x86/emit.cyr\" \"$1/src/backend/cx/emit.cyr\" \"$1/src/backend/aarch64/emit.cyr\"; do" -> "axis G: a planted third backend that answers"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -633,9 +636,31 @@ NBP=$(grep -c 'bp_x86 == 1' "$GF" || true)
 # 6.8.1: the test is each backend's own answer (src/backend/common/target.cyr)
 grep -q 'var bp_x86 = _BACKEND_X86_CODE;' "$GF" \
     || fail "axis G: \`bp_x86\` in $GF is no longer the backend's \`_BACKEND_X86_CODE\` — the four gates above it may now be true on cx"
-for b in cx aarch64; do
-    grep -q '^var _BACKEND_X86_CODE = 0;' "src/backend/$b/emit.cyr" || fail "axis G: src/backend/$b/emit.cyr no longer answers \`_BACKEND_X86_CODE\` 0 — the x86 byte-pattern passes scan its code"
-done
+# x86_code_answers <root>: every backend under <root> that answers the question; one line for each wrong answer, and
+# the number of backends that are not x86 on the last line.
+x86_code_answers() {
+    N=0
+    for F in "$1"/src/backend/*/emit.cyr; do
+        grep -q '^var _BACKEND_X86_CODE = ' "$F" || continue
+        R=${F#"$1"/}
+        if [ "$R" = src/backend/x86/emit.cyr ]; then
+            grep -q '^var _BACKEND_X86_CODE = 1;' "$F" || echo "$R no longer answers \`_BACKEND_X86_CODE\` 1 — no x86 byte-pattern pass runs"
+        else
+            N=$((N + 1))
+            grep -q '^var _BACKEND_X86_CODE = 0;' "$F" || echo "$R does not answer \`_BACKEND_X86_CODE\` 0 — the x86 byte-pattern passes scan its code"
+        fi
+    done
+    echo "$N"
+}
+x86_code_answers "$ROOT" > "$WORK/xca"
+[ "$(wc -l < "$WORK/xca")" -eq 1 ] || fail "axis G: $(head -1 "$WORK/xca")"
+NOTX86=$(tail -1 "$WORK/xca")
+[ "$NOTX86" -ge 2 ] || fail "axis G: only $NOTX86 backends besides x86 answer \`_BACKEND_X86_CODE\` (floor 2: cx and aarch64) — the axis reads nothing"
+mkdir -p "$WORK/pl/src/backend/zz64"; cp -R src/backend "$WORK/pl/src/"
+sed 's/^var _BACKEND_X86_CODE = 0;/var _BACKEND_X86_CODE = 1;/' src/backend/cx/emit.cyr > "$WORK/pl/src/backend/zz64/emit.cyr"
+x86_code_answers "$WORK/pl" > "$WORK/xca"
+grep -q '^src/backend/zz64/emit.cyr does not answer' "$WORK/xca" \
+    || fail "axis G: a planted third backend that answers \`_BACKEND_X86_CODE\` 1 (src/backend/zz64/emit.cyr) is not reported"
 grep -q '_cur_fn_has_closure == 0 && _BACKEND_X86_CODE == 1' "$GF" \
     || fail "axis G: the register picker's enable test in $GF has lost its \`_BACKEND_X86_CODE == 1\` gate — it is rewriting cx bytecode as if it were x86"
 
@@ -654,4 +679,4 @@ NEFMT=2; case "$ESKIP" in *pe*) NEFMT=$((NEFMT - 1)) ;; esac; case "$ESKIP" in *
 [ -z "$ESKIP" ] || { echo "SKIP (loud): axis E did not run for${ESKIP}"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: simd_intrinsic_operand_slots — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: simd_intrinsic_operand_slots (axes 0-5; A: $NROW rows, $NEXEC executed; B filed repro; C: $NC builds, D: $ND; E: $NEFMT extra formats; F: $CEN_N binaries, $CEN_FNS regalloc fns, $CEN_REFS disp32 local refs, 0 disp8/SIB; G: 4 cx gates)"
+echo "PASS: simd_intrinsic_operand_slots (axes 0-5; A: $NROW rows, $NEXEC executed; B filed repro; C: $NC builds, D: $ND; E: $NEFMT extra formats; F: $CEN_N binaries, $CEN_FNS regalloc fns, $CEN_REFS disp32 local refs, 0 disp8/SIB; G: 4 cx gates, $NOTX86 backends answer 0)"

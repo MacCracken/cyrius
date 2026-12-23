@@ -1099,7 +1099,7 @@ fn _run_regression_gates(): i64 {
     _cve05_guard_gate();
     println("");
 
-    _section("aarch64 DCE fn-count accessor + live[] cap (v6.0.4)");
+    _section("every backend's DCE: its fn-count accessor and its live[] (v6.0.4)");
     _dce_fn_count_gate();
     println("");
 
@@ -1520,6 +1520,13 @@ fn main(): i64 {
         # file the scan names and cannot find fails by name. CHANGELOG [6.7.18]
         if (streq(argv(sel_idx), "--cve05-row") == 1) {
             _cve05_guard_gate();
+            _run_tmp_cleanup();
+            return G_FAIL;
+        }
+        # `--dce-fn-count-row`: the DCE fn-count row alone, over the root — how a gate proves it reads every backend's
+        # fixup.cyr. CHANGELOG [6.8.1]
+        if (streq(argv(sel_idx), "--dce-fn-count-row") == 1) {
+            _dce_fn_count_gate();
             _run_tmp_cleanup();
             return G_FAIL;
         }
