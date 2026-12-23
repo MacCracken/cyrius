@@ -1,0 +1,257 @@
+# PARSER — decl: the module-scope initializer constant folder (`_CF_*`), a contiguous run of static_init.cyr moved
+# unchanged and included in its old place.
+# ================================================================
+# SHARED WITH CYRLINT. The init-order rule (programs/lint/init_order.cyr) asks this code, over tables of its own,
+# whether a global is emitted as data, so its verdict is the compiler's and no copy that can drift. It may call only
+# what that file also supplies: a new callee here is one more accessor there, or cyrlint does not build.
+# CHANGELOG [6.8.1]
+
+# ================================================================
+# Module-scope initializer constant folder (v6.4.74)
+# ================================================================
+# WHY THIS EXISTS. v5.11.64 added a static-init path so a module-scope
+# `var X = <non-zero NUM> ;` is pre-written into the var area at FIXUP time and
+# is therefore correct on FIRST READ. It deliberately recognised ONLY a bare
+# integer literal ("Conservative on purpose"), and everything else — `-5`,
+# `0 - 61`, `512 * 2`, `1 << 4` — fell through to the deferred runtime-store
+# path in EMIT_GVAR_INITS.
+#
+# In kmode (`_init_km == 1`) on the x86_64 forks ONLY (main.cyr, main_win.cyr), the driver emits
+# PARSE_PROG FIRST and EMIT_GVAR_INITS AFTER it (the v5.7.19 multiboot
+# invariant: top-level asm must run before 64-bit gvar inits — agnos depends on
+# this and the filing explicitly asks us NOT to change the order). agnos's
+# top-level program IS the whole boot and ends in `arch_halt()`, so it never
+# returns and that deferred block is DEAD CODE. Result: every computed
+# module-scope initializer read as 0 for the life of the kernel, with no
+# warning and no error — it built clean, formatted clean, and produced a 4/4
+# PASS selftest that was comparing 0 against 0.
+#
+# The fix is to widen what counts as statically-initialisable, so foldable
+# expressions get baked into the image exactly like plain literals. No ordering
+# change, no risk to the multiboot invariant.
+# (issues/archived/2026-07-23-cyrius-module-scope-var-expr-initializer-zero.md)
+#
+# PRECEDENCE IS LOAD-BEARING AND IS *NOT* C's. This folder must agree with
+# PEXPR/PARSE_TERM exactly, or it would bake in a different value than the
+# runtime path computes — the same silent-wrong-value class we are fixing.
+# Verified empirically against the running compiler at 6.4.73:
+#   PARSE_TERM tier (binds tighter): *  /  %  <<  >>  >>>     (8 9 34 38 39 152)
+#   PEXPR tier:                      +  -  &  |  ^            (6 7 27 35 36)
+# so `&`, `|`, `^` sit at the SAME precedence as `+`/`-`, left-associative —
+# NOT C, where they bind looser. Probes: `1 | 2 + 1` == 4 (i.e. `(1|2)+1`, not
+# `1|(2+1)` == 3) and `5 & 3 + 1` == 2. Both tiers are left-associative
+# (`100 - 10 - 5` == 85).
+#
+# Shift semantics mostly come free: this folder is itself written in cyrius and
+# compiled by cycc, so its `<<` / `>>` are the same shifts the emitted code
+# uses, with the same backend count-masking — self-consistent by construction
+# rather than by a second implementation of the rules. The ONE exception is
+# `>>>`, which cybs cannot lex; see _CF_ASR below for why and how.
+#
+# CONSERVATISM: any construct that is not a pure integer-literal expression
+# (an identifier, a call, a string, a float) clears `_cf_ok` and the caller
+# falls straight back to today's runtime-store path. Division/modulo by zero
+# also bails rather than folding, so the runtime keeps whatever trap behaviour
+# it has today. The one exception is a -1 divisor: it FOLDS, as the wrapping
+# negation for `/` and 0 for `%`, so INT_MIN / -1 bakes INT_MIN where a runtime
+# idiv on the same operands would trap (CHANGELOG [6.6.20]). `_CF_TRY`
+# additionally requires the fold to land EXACTLY on the terminating `;`, which
+# makes a partial fold impossible.
+var _cf_ok = 0;
+var _cf_ti = 0;
+var _cf_enum = 0;   # 6.6.16 (C1): 1 = enum constants fold (see _CF_ENUM)
+
+# Arithmetic (sign-propagating) right shift, spelled WITHOUT the `>>>` operator.
+#
+# THE SEED CEILING, NOT A STYLE CHOICE: the first cut of this folder wrote the
+# obvious `v >>> _CF_FACTOR(S)` and self-hosted + fixpointed cleanly on
+# build/cycc — then `seed-derive-cycc.sh` failed at step [3/5] with a bare
+# `syntax error`. **cybs cannot lex `>>>`**: its lexer (bootstrap/cybs.cyr
+# `lexer_shr`) knows only `>` / `>=` / `>>` (token 39) and has no three-char
+# form, so it tokenised `>>` `>` and the parse died. `build/cycc` compiled it
+# happily, which is precisely why the cycc fixpoint does NOT substitute for the
+# seed gate. See CLAUDE.md's Release Gate item 2.
+#
+# Semantics verified empirically against the running compiler rather than taken
+# from the doc: `((0-16) >> 2) >> 56` == 63 (zero-filled ⇒ `>>` is LOGICAL) and
+# `((0-16) >>> 2) >> 56` == 255 (sign-filled ⇒ `>>>` is ARITHMETIC) — the
+# reverse of JS/Java, as CLAUDE.md warns.
+#
+# The `& 63` matches the backend: x86 `sar r64, cl` masks the count to 6 bits,
+# so `v >>> 64` is `v`, not 0/-1. With sh in 1..63, `64 - sh` is 1..63 and the
+# mask shift is always in range.
+fn _CF_ASR(v, n): i64 {
+    var sh = n & 63;
+    if (sh == 0) { return v; }
+    var r = v >> sh;
+    if (v < 0) { r = r | ((0 - 1) << (64 - sh)); }
+    return r;
+}
+
+fn _CF_FACTOR(S): i64 {
+    var t = TOKTYP(S, _cf_ti);
+    if (t == 1) { var v = TOKVAL(S, _cf_ti); _cf_ti = _cf_ti + 1; return v; }
+    if (t == 7) { _cf_ti = _cf_ti + 1; return 0 - _CF_FACTOR(S); }
+    if (t == 169) { _cf_ti = _cf_ti + 1; return 1; }   # true (6.7.3) — `!` is not folded
+    if (t == 170) { _cf_ti = _cf_ti + 1; return 0; }   # false
+    if (t == 10) {
+        _cf_ti = _cf_ti + 1;
+        var pv = _CF_EXPR(S);
+        if (_cf_ok == 0) { return 0; }
+        if (TOKTYP(S, _cf_ti) != 11) { _cf_ok = 0; return 0; }
+        _cf_ti = _cf_ti + 1;
+        return pv;
+    }
+    if (t == 2) { if (_cf_enum == 1) { return _CF_ENUM(S); } }
+    if (t == 15) { if (_cf_enum == 1) { return _CF_IFX(S); } }   # 6.7.4: a constant-condition if-expression
+    _cf_ok = 0;
+    return 0;
+}
+
+# 6.7.4 (B3) — an if-expression, where the folder's enum arm is on (a kernel build's static bake, a
+# baked struct literal): every condition a folder expression with at most one comparison, every arm a
+# folder expression, `else` present — anything else is `_cf_ok = 0`, QUIET, and the runtime store
+# the replay emits stays the value (it runs only the taken arm; the folder walks them all, so an
+# untaken `1 / 0` just declines to fold). CHANGELOG [6.7.4]
+fn _CF_IFX(S): i64 {
+    _cf_ti = _cf_ti + 1;
+    var done = 0;
+    var res = 0;
+    var go = 1;
+    while (go == 1) {
+        if (_CF_TOK(S, 10) == 0) { return 0; }
+        var c = _CF_COND(S);
+        if (_CF_TOK(S, 11) == 0) { return 0; }
+        var v = _CF_ARMV(S);
+        if (_cf_ok == 0) { return 0; }
+        if (done == 0) { if (c != 0) { res = v; done = 1; } }
+        var t = TOKTYP(S, _cf_ti);
+        if (t == 50) { _cf_ti = _cf_ti + 1; }
+        elif (t == 23) {
+            _cf_ti = _cf_ti + 1;
+            var e = _CF_ARMV(S);
+            if (_cf_ok == 0) { return 0; }
+            if (done == 0) { res = e; }
+            return res;
+        } else { _cf_ok = 0; return 0; }
+    }
+    return res;
+}
+fn _CF_TOK(S, t): i64 {
+    if (_cf_ok == 0) { return 0; }
+    if (TOKTYP(S, _cf_ti) != t) { _cf_ok = 0; return 0; }
+    _cf_ti = _cf_ti + 1;
+    return 1;
+}
+fn _CF_ARMV(S): i64 {
+    if (_CF_TOK(S, 13) == 0) { return 0; }
+    var v = _CF_EXPR(S);
+    if (_CF_TOK(S, 14) == 0) { return 0; }
+    return v;
+}
+fn _CF_COND(S): i64 {
+    var a = _CF_EXPR(S);
+    if (_cf_ok == 0) { return 0; }
+    var op = TOKTYP(S, _cf_ti);
+    if (op < 17 || op > 22) { return a; }
+    _cf_ti = _cf_ti + 1;
+    var b = _CF_EXPR(S);
+    if (op == 17) { if (a == b) { return 1; } return 0; }
+    if (op == 18) { if (a != b) { return 1; } return 0; }
+    if (op == 19) { if (a < b) { return 1; } return 0; }
+    if (op == 20) { if (a > b) { return 1; } return 0; }
+    if (op == 21) { if (a <= b) { return 1; } return 0; }
+    if (a >= b) { return 1; }
+    return 0;
+}
+
+# ⛔ 6.6.16 (C1) — THE ENUM ARM, ON ONLY WHERE NAMES RESOLVE AS THE RUNTIME DOES. An enum constant
+# (`A`, `E.A`) folds to its value when `_cf_enum == 1`, which only an evaluation at the REPLAY or
+# after the first top-level statement sets: by then every name is registered, so a forward enum and
+# a later global that shadows the name resolve exactly as a runtime read of them would. Pass 1's
+# call (PARSE_GVAR_REG) leaves it 0 — there it would miss a forward enum and fold 3 where the program
+# reads a shadowing `var A = 9;` as 9. QUIET: no error, no cursor move; a name it cannot fold clears
+# `_cf_ok` and the caller reports (a qualified base that is a variable is a field access). An enum
+# constant carries no `private` stamp (PARSE_ENUM_DEF sets none), so a fold has no visibility to
+# check. The value is the raw i64 (_vecv_base, the presence flag in GVECP). CHANGELOG [6.6.16]
+fn _CF_ENUM(S): i64 {
+    var ti = _cf_ti;
+    var vi = 0 - 1;
+    if (TOKTYP(S, ti + 1) == 41) {
+        if (TOKTYP(S, ti + 2) != 2) { _cf_ok = 0; return 0; }
+        if (_findvar_at(S, TOKVAL(S, ti), ti) >= 0) { _cf_ok = 0; return 0; }
+        vi = _enum_variant_in(S, TOKVAL(S, ti), TOKVAL(S, ti + 2));
+        ti = ti + 2;
+    } else {
+        vi = _findvar_at(S, TOKVAL(S, ti), ti);
+    }
+    if (GVECP(S, vi) != 1) { _cf_ok = 0; return 0; }
+    _GDEP_WARN(S, vi, TOKVAL(S, _cf_ti), _cf_ti);   # 6.7.20: a baked `#deprecated` const is still a use of it
+    _cf_ti = ti + 1;
+    return L64(_vecv_base + vi * 8);
+}
+
+fn _CF_TERM(S): i64 {
+    var v = _CF_FACTOR(S);
+    var go = 1;
+    while (go == 1) {
+        if (_cf_ok == 0) { return 0; }
+        var t = TOKTYP(S, _cf_ti);
+        if (t == 8) { _cf_ti = _cf_ti + 1; v = v * _CF_FACTOR(S); }
+        elif (t == 9) {
+            _cf_ti = _cf_ti + 1;
+            var d = _CF_FACTOR(S);
+            if (d == 0) { _cf_ok = 0; return 0; }
+            # A -1 divisor folds as the wrapping negation: idiv traps (SIGFPE) on INT_MIN / -1 and
+            # took the compiler down; for every other value it is the same quotient. CHANGELOG [6.6.20]
+            if (d == 0 - 1) { v = 0 - v; }
+            else { v = v / d; }
+        }
+        elif (t == 34) {
+            _cf_ti = _cf_ti + 1;
+            var m = _CF_FACTOR(S);
+            if (m == 0) { _cf_ok = 0; return 0; }
+            if (m == 0 - 1) { v = 0; }
+            else { v = v % m; }
+        }
+        elif (t == 38) { _cf_ti = _cf_ti + 1; v = v << _CF_FACTOR(S); }
+        elif (t == 39) { _cf_ti = _cf_ti + 1; v = v >> _CF_FACTOR(S); }
+        elif (t == 152) { _cf_ti = _cf_ti + 1; v = _CF_ASR(v, _CF_FACTOR(S)); }
+        else { go = 0; }
+    }
+    return v;
+}
+
+fn _CF_EXPR(S): i64 {
+    var v = _CF_TERM(S);
+    var go = 1;
+    while (go == 1) {
+        if (_cf_ok == 0) { return 0; }
+        var t = TOKTYP(S, _cf_ti);
+        if (t == 6) { _cf_ti = _cf_ti + 1; v = v + _CF_TERM(S); }
+        elif (t == 7) { _cf_ti = _cf_ti + 1; v = v - _CF_TERM(S); }
+        elif (t == 27) { _cf_ti = _cf_ti + 1; v = v & _CF_TERM(S); }
+        elif (t == 35) { _cf_ti = _cf_ti + 1; v = v | _CF_TERM(S); }
+        elif (t == 36) { _cf_ti = _cf_ti + 1; v = v ^ _CF_TERM(S); }
+        else { go = 0; }
+    }
+    return v;
+}
+
+# Fold the initializer expression starting at token `ti`. On success sets
+# _cf_ok = 1 and returns the value; on ANY doubt sets _cf_ok = 0 and the caller
+# keeps today's behaviour. Requires the expression to end exactly on its
+# terminator so a partially-consumed initializer can never be mistaken for a
+# folded one: `term` 5 is a declaration's `;`, 31 an array element's `,` or `}`
+# (6.6.16). On success `_cf_ti` is the terminator's token.
+fn _CF_TRY(S, ti, term): i64 {
+    _cf_ok = 1;
+    _cf_ti = ti;
+    var v = _CF_EXPR(S);
+    if (_cf_ok == 0) { return 0; }
+    var t = TOKTYP(S, _cf_ti);
+    if (t == term) { return v; }
+    if (term == 31) { if (t == 14) { return v; } }
+    _cf_ok = 0;
+    return 0;
+}

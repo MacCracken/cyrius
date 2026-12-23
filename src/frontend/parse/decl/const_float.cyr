@@ -1,0 +1,113 @@
+# PARSER — decl: a float global's constant initializer (`_gvk_flt` .. `_gvk_fqual`), a contiguous run of
+# gvar_init.cyr moved unchanged and included in its old place.
+# ================================================================
+# SHARED WITH CYRLINT. The init-order rule (programs/lint/init_order.cyr) asks this code, over tables of its own,
+# whether a global is emitted as data, so its verdict is the compiler's and no copy that can drift. It may call only
+# what that file also supplies: a new callee here is one more accessor there, or cyrlint does not build.
+# CHANGELOG [6.8.1]
+
+# A float scalar's float literal, optionally negated, then `;` (`_gai_ok` 1): the bits the replayed store writes —
+# binary64 for an `f64` global or an untyped `var K = 1.5;`, binary32 zero-extended for an `f32` (_f32_init_round
+# rounds, _gai_f32 gives the same bits). The integer folder above refused the literal, so an x86 `kernel;` build left
+# `var G: f64 = 1.5;` to its late replay and the program read 0 (issues/2026-10-08-kernel-float-global-init-not-
+# baked.md). `sti` = the entry's `var`, `ti` its initializer. CHANGELOG [6.7.14]
+fn _gvk_flt(S, sti, vi, ti): i64 {
+    _gai_ok = 0;
+    _gvk_fmix = 0;
+    var t = GVTYPE(S, vi);
+    if (t != F64_TYID) { if (t != F32_TYID) { if (TOKTYP(S, sti + 2) != 4) { return 0; } } }
+    var lt = ti;
+    var neg = 0;
+    if (TOKTYP(S, lt) == 7) { neg = 1; lt = lt + 1; }
+    if (TOKTYP(S, lt) != 61 || TOKTYP(S, lt + 1) != 5) { return _gvk_fx(S, t, ti); }   # 6.7.15
+    _gai_ok = 1;
+    var fk = 1;
+    if (t == F32_TYID) { fk = 2; }
+    return _flit_k(TOKVAL(S, lt), neg, fk);   # 6.7.23 (D3): an f32's rounded once
+}
+# ⛔ 6.7.15 — AND A CONSTANT F64 EXPRESSION (issues/2026-10-16-kernel-float-global-constant-not-a-literal-left-
+# late.md): an f64 const (`var G: f64 = CF;`), a parenthesized literal (`= (1.5)`) and f64 arithmetic of them
+# (`= 1.5 + 1.0`, `= -CF`, `= CF * 2.0`) are constants 6.7.2's const evaluator computes as binary64 bits, but only
+# the bare literal was baked: the rest stayed a replayed store, which an x86 `kernel;` build runs after its program
+# (it read 0, warned "use a constant"). The initializer is evaluated at the TOP context, quietly (_ce_top_quiet),
+# when its tokens to the `;` are only float literals, f64 consts (the names the replay reads as those consts, none
+# another file's private one), `( )`, `+ - * /` and unary `-` (_gvk_fscan) — so a call, a variable, an integer or
+# an enum operand (whose mix the replay warns about) never reach the evaluator. A NaN result (its bits are the
+# target's) is refused by the evaluator, quietly, and left to the replay. Baked as the literal is: binary64, or an
+# `f32` global's binary32 rounding (_gai_f32), and dropped from the replay by _gvk_quiet. CHANGELOG [6.7.15]
+fn _gvk_fx(S, t, ti): i64 {
+    if (_gvk_fscan(S, ti) == 0) { return 0; }
+    var o: i64[3];
+    var v = _ce_top_quiet(S, ti, &o);
+    if (load64(&o + 8) != 0) { return 0; }
+    var k = load64(&o);
+    if (k != 1) { if (k != 5) { return 0; } }   # 6.7.23: 5 an f32
+    if (TOKTYP(S, load64(&o + 16)) != 5) { return 0; }
+    _gai_ok = 1;
+    if (t == F32_TYID) { return _ce_slot(v, k, 5, _ce_b32); }
+    if (t == F64_TYID) { return _ce_slot(v, k, 1, 0 - 1); }
+    return v;
+}
+# ⛔ 6.7.16 — AND AN INTEGER OR ENUM OPERAND (the user's decision D15 (a), 2026-10-19; issues/2026-10-18-kernel-float-
+# global-mixed-int-operand-left-late.md). `var M: f64 = 1.5 + 1;` and `= 1.5 * E.A` were left to the replay, because
+# the scan took float literals and f64 consts only: an x86 `kernel;` build read 0 (and named them late), an earlier
+# initializer's read saw 0 and a call in one that wrote M was reset. The scan now also takes an integer literal, an
+# integer const and an enum constant, bare or qualified (`E.A`: a name, `.`, a member of that enum; `_gvk_fname`),
+# and the evaluator computes the mix as the run-time arithmetic does — the LEFT operand's kind picks f64 and the
+# integer is its raw bits (`_ce_binop`) — so an f64 result is baked. An integer left operand (`1 + 1.5`: integer
+# arithmetic on the float's bits) is no f64 result and stays with the replay, as does a NaN. The replay's warning about
+# the mix is kept: such an entry (`_gvk_mw`) is parsed once more, its code taken back (_gvi_baked). CHANGELOG [6.7.16]
+var _gvk_fmix = 0;   # the scan met an integer operand
+var _gvk_mw = 0;     # per deferred entry: 1 = a baked float with an integer operand (its replay warns)
+fn _gvk_fscan(S, ti): i64 {
+    _gvk_fmix = 0;
+    var k = ti;
+    var n = 0;
+    while (TOKTYP(S, k) != 5) {
+        if (k >= GTCNT(S)) { return 0; }
+        var t = TOKTYP(S, k);
+        if (t == 2) {
+            var w = _gvk_fname(S, k);
+            if (w == 0) { return 0; }
+            n = n + 1;
+            k = k + w - 1;
+        } elif (t == 61) { n = n + 1; }
+        elif (t == 1) { n = n + 1; _gvk_fmix = 1; }   # 6.7.16: an integer literal
+        elif (t < 6 || t > 11) { return 0; }   # + - * / ( )
+        k = k + 1;
+    }
+    return n;
+}
+# The operand at token `k`, as the replay reads it — its token count, 0 = not one the bake takes: an f64 const, or
+# (6.7.16) an integer const (1), a qualified enum constant (`E.A`, 3: _gvk_fqual) or a bare one (1: _gvk_fenum); not
+# another file's private name, not a call, not a field.
+fn _gvk_fname(S, k): i64 {
+    var nt = TOKTYP(S, k + 1);
+    if (nt == 10) { return 0; }   # a call
+    if (nt == 41) { return _gvk_fqual(S, k); }
+    if (_gvk_name_ok(S, k) == 0) { return 0; }
+    var ci = _cst_find_at(S, TOKVAL(S, k), k);
+    if (ci < 0) { return _gvk_fenum(S, k); }
+    var ck = _cst_kind_peek(S, ci);
+    if (ck != 0) { if (ck != 1) { if (ck != 5) { return 0; } } }
+    if (_findvar_at(S, TOKVAL(S, k), k) != L64(_cst_tab + ci * 64 + 24)) { return 0; }
+    if (ck == 0) { _gvk_fmix = 1; }
+    return 1;
+}
+# A bare enum constant: the global the name resolves to (as the replay's read) is one.
+fn _gvk_fenum(S, k): i64 {
+    var vi = _findvar_at(S, TOKVAL(S, k), k);
+    if (vi < 0) { return 0; }
+    if (GVECP(S, vi) != 1) { return 0; }
+    if (GVENUMID(S, vi) <= 0) { return 0; }
+    _gvk_fmix = 1;
+    return 1;
+}
+# `E.A`: E no variable, A a constant of the enum named E (_enum_qual_resolve's first answer, quietly).
+fn _gvk_fqual(S, k): i64 {
+    if (TOKTYP(S, k + 2) != 2) { return 0; }
+    if (_ce_is_var(S, TOKVAL(S, k)) == 1) { return 0; }
+    if (_enum_variant_in(S, TOKVAL(S, k), TOKVAL(S, k + 2)) < 0) { return 0; }
+    _gvk_fmix = 1;
+    return 3;
+}

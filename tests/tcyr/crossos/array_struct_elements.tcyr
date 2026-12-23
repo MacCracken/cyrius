@@ -7,7 +7,7 @@
 # fields' values, a whole variable, field or call, or a value carried in from an outer struct's; a global's literal baked
 # and one stored at startup. `s.pts[i]` is refused by name (tests/gates/frontend/array_field_refused.sh).
 # Mutations: `_ed_w` (src/frontend/parse/types/struct.cyr) answering 8 for a struct - the layout rows are red;
-# `_spc_arr_s`'s stride (parse/decl/gvar_init.cyr) made 0 - the baked rows.
+# `_spc_arr_s`'s stride (parse/decl/const_lit.cyr) made 0 - the baked rows.
 include "lib/assert.cyr"
 
 struct Pt { x: i32; y: i16; }                            # 6 bytes: no element after the first is aligned

@@ -19,7 +19,7 @@
 # mutant: positive_size_refused src/frontend/parse/decl/array.cyr - "if (asz < 0) { ERR_MSG(S, \"array size must not be negative\", 31); }" => "ERR_MSG(S, \"array size must not be negative\", 31);" -> "axis 4 (anti-vacuous)"
 # mutant: tag_in_band src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "S64(_vecv_base + vcnt * 8, val);" => "S64(_vecv_base + vcnt * 8, (1 << 63) | val);" -> "axis 5a:"
 # mutant: mask_on_read src/frontend/parse/types/lookup.cyr - "pval = L64(_vecv_base + pi * 8);" => "pval = L64(_vecv_base + pi * 8) & 0x7FFFFFFFFFFFFFFF;" -> "axis 5b:"
-# mutant: presence_untested src/frontend/parse/decl/static_init.cyr - "    if (GVECP(S, vi) != 1) { _cf_ok = 0; return 0; }\n" => "" -> "axis 5c:"
+# mutant: presence_untested src/frontend/parse/decl/const_fold.cyr - "    if (GVECP(S, vi) != 1) { _cf_ok = 0; return 0; }\n" => "" -> "axis 5c:"
 # mutant: top_bits_lost src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "S64(_vecv_base + vcnt * 8, val);" => "S64(_vecv_base + vcnt * 8, (val << 2) >> 2);" -> "axis 6: member #2"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -8542,17 +8542,38 @@ a name misspelled (or an include left out) in a one-file project lints clean, an
 
 Rules: trailing whitespace, tabs, line length >120 chars, camelCase
 fn names, unclosed braces, **global-init forward-ref** (v5.7.32 —
-warns when a top-level `var X = expr;` references a var declared
-LATER in source order; cyrius initializes globals in declaration
-order so the forward ref silently evaluates to 0 at runtime).
+warns when a top-level `var X = expr;` reads a var declared LATER in
+source order whose initializer runs at startup; cyrius runs those in
+declaration order so the forward ref silently evaluates to 0 at runtime;
+a constant or an address draws none, below).
 `#skip-lint` on a line exempts it from all rules — for a line that is long
 only because of a string literal, split the literal instead
 ([string literals joined by `+`](#string-literals-joined-by--6719), 6.7.19),
 which keeps every other rule on. Brace tracking
 skips strings and comments. Identifier scanning is also string-
 literal-aware as of v5.7.36 — `var MSG = "FLAG_LATER not yet
-defined"; var FLAG_LATER = 1;` does NOT trigger the forward-ref
+defined"; var FLAG_LATER = g();` does NOT trigger the forward-ref
 rule because `FLAG_LATER` is inside a `"..."` literal.
+
+**The forward-ref rule warns only on a zero (6.8.1).** A later global whose initializer the compiler emits as data
+holds its value from program start, and the address of a global is fixed at link time, so neither draws a warning:
+
+```cyrius
+struct P3 { x; y; z; }
+struct W { p: *P3; n; }
+var A = N + 1;           # no warning: N is data, A is 6
+var P: *P3 = GB;         # no warning: an inline struct's name in a `*P3` slot is its address
+var Q = W { n: 2, p: GB };   # no warning: a field, an argument or `&GB` the same
+var Y = GB.y;            # warn: GB is filled at startup, Y is 0
+var B = R;               # warn: B is 0
+var N = 5;
+var GB: P3 = P3 { g(), 2, 3 };
+var R = g();
+```
+
+"Emitted as data" is the compiler's own judgement: cyrlint is built from the files the compiler folds a global's
+initializer with. It reads the constants, enums and structs of the files the linted one includes, found from the current
+directory and then beside the file; an initializer that names something it finds in neither is taken to run at startup.
 
 **Bare-array overruns and write lengths (6.7.11).** A bare `var a[N]` in a function is N
 **bytes**, rounded up to 8 ([Arrays: byte vs slot sizing](#arrays-byte-vs-slot-sizing-v621)),

@@ -3,7 +3,7 @@ var CHR = 'X';
 
 fn dummy() { return 0; }
 
-var FLAG_LATER = 0x1;
+var FLAG_LATER = dummy();
 
 fn main() { return 0; }
 var r = main();
