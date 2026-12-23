@@ -117,7 +117,8 @@ fn _lc_l_rows(): i64 {
     var own = "trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done";
     var left = "(trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done) & exec sleep 20";
     var bye = "trap 'sleep 20 >/dev/null & echo $!; exit 0' TERM; echo up; while :; do sleep 0.1; done";
-    var orphan = "n=$(sleep 20 >/dev/null & echo $!); printf 'up\\n%s\\n' $n; exec sleep 20";
+    # One line, so one write: bash writes at each newline, and the TERM could come between "up" and the number.
+    var orphan = "n=$(sleep 20 >/dev/null & echo $!); echo up $n; exec sleep 20";
     _lc_row(&proc_kill_tree, own, "P L1: the command traps its TERM and starts a process");
     _lc_row(&proc_kill_tree, left, "P L2: a process the command left does");
     _lc_row(&proc_kill_tree, bye, "P L3: the command starts a process in its TERM trap and exits");
