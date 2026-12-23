@@ -21,7 +21,9 @@
 #
 # riscv64 (6.8.1) is the same scan with its own two rules: 1000 + N is the native call N (it must be one: the committed
 # tests/data/syscalls/riscv64.tbl), every number below is x86_64's and needs a row; and the `#else` of an aarch64 guard,
-# which never reaches aarch64, does reach riscv64, as the `#else` of a riscv64 guard reaches aarch64.
+# which never reaches aarch64, does reach riscv64, as the `#else` of a riscv64 guard reaches aarch64. So a site under
+# `#ifdef CYRIUS_ARCH_RISCV64` IS judged: a bare `syscall(13, ..)` there is no native number but x86_64's rt_sigaction,
+# which has no row, and it answered -38 with this gate green until it was (lib/syscalls.cyr's signal_ignore, 6.8.1).
 #
 # ⚠ v6.6.6 (bite 24a) — WHAT THIS GATE DOES **NOT** CLAIM, written down because someone
 # already assumed it did. The question here is exactly "is this number routed on
@@ -47,6 +49,7 @@
 # mutant: neutral_literal lib/hashseed.cyr - "var _hm_seed = 0;" => "fn _mut_time(): i64 { return syscall(201, 0); }\nvar _hm_seed = 0;" -> "aarch64: 1 arch-neutral raw syscall literal(s)"
 # mutant: row_gone src/backend/common/syscall_rows.cyr SYSX_ROWS "    SYSX_ROW(S, 87, 35, SXR_UNLINK_AT);       # unlink -> unlinkat\n" => "" -> "not routed on riscv64"
 # mutant: else_of_an_aarch64_guard tests/fixtures/cx_host_dispatch.cyr - "#ifndef CYRIUS_ARCH_RISCV64\n" => "#ifndef CYRIUS_ARCH_SOMETHING\n" -> "riscv64: 40 arch-neutral raw syscall literal(s)"
+# mutant: x86_number_in_a_riscv64_arm lib/syscalls.cyr signal_ignore "syscall(1134, signum" => "syscall(13, signum" -> "riscv64: 1 arch-neutral raw syscall literal(s)"
 # MUTATION LEDGER, run by hand:
 #   * re-introduce `syscall(201, 0)` in lib/hashseed.cyr                    → 1 unrouted, exit 1
 #   * restore `syscall(53, 1, 1, 0, &sv)` in result_allocator_via.tcyr      → 1 unrouted, exit 1
@@ -103,7 +106,8 @@ function side_table(sym, negated,   ifs, els) {
     ifs = 0; els = 0
     if (sym == "CYRIUS_ARCH_X86" || sym == "CYRIUS_TARGET_AGNOS" || sym == "CYRIUS_TARGET_MACOS" \
         || sym == "CYRIUS_TARGET_WIN") { ifs = 1; els = 0 }
-    else if (sym == "CYRIUS_ARCH_" toupper(arch)) { ifs = 1; els = 1 }   # if: native; else: never this one
+    # its own guard. if: aarch64 writes native numbers there, riscv64 the two spellings it has anywhere; else: never this one
+    else if (sym == "CYRIUS_ARCH_" toupper(arch)) { ifs = (arch == "riscv64") ? 0 : 1; els = 1 }
     else if (sym == "CYRIUS_ARCH_AARCH64" || sym == "CYRIUS_ARCH_RISCV64") { ifs = 1; els = 0 }   # the other one
     else if (sym == "CYRIUS_TARGET_LINUX") { ifs = 0; els = 1 }
     else { ifs = -1; els = -1 }                                   # unrelated symbol: inherit
