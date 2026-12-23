@@ -18,6 +18,7 @@ codegen/sysv_odd_stack_args.tcyr
 codegen/toplevel_bare_array_size.tcyr
 crossos/alloc_grow.tcyr
 crossos/asm_barrier_options.tcyr
+crossos/asm_block_runs_on.tcyr
 crossos/attribute_on_declaration.tcyr
 crossos/attribute_word_boundary.tcyr
 crossos/binop_one_word_operand.tcyr

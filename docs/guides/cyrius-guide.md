@@ -8945,7 +8945,8 @@ On riscv64 (6.8.1) they are `nop`, `ret`, `ecall`, `ebreak`, `wfi`, `fence.i`, `
 and `param_load(reg, idx)`. `fence` takes what has to be done before it and what may only be done
 after it, each some of the letters `iorw` in that order: `fence rw, w`. Alone it is the full one,
 `fence iorw, iorw`. `param_load` takes an integer register by its ABI name (`a0` to `a7`, `t0` to
-`t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register.
+`t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register. A block's raw bytes may be a
+compressed instruction's two, and may end on one: the program runs on past it.
 
 ```
 #ifplat aarch64

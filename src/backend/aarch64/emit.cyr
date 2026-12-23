@@ -56,6 +56,7 @@ var _last_movca_popr_cp = 0 - 1;
 var _BACKEND_NAME = "aarch64";
 var _BACKEND_X86_CODE = 0;
 var _BACKEND_WORD_CODE = 1;
+var _BACKEND_HALF_NOP = 0;
 var _BACKEND_RETPTR_REG = 8;     # x8, outside the argument registers (AAPCS64)
 var _BACKEND_F64_IN_FP = 0;      # x0
 var _BACKEND_VEC_IN_PLACE = 0;

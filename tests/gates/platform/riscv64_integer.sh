@@ -26,6 +26,7 @@
 # mutant: compare_fused_over_a_label src/backend/riscv64/jump.cyr EPATCH "_setcc_end = 0 - 1;" => "" -> "run: control"
 # mutant: closure_bit_kept src/backend/riscv64/emit.cyr ECLENV "    EW(S, 0x00155513);   # srli a0, a0, 1\n" => "" -> "run: calls"
 # mutant: third_value_lost_to_defer src/backend/riscv64/emit.cyr EDEFER_RESTORE "EW(S, 0x01013603);   # ld a2, 16(sp)" => "" -> "run: calls"
+# mutant: block_runs_into_zeros src/backend/riscv64/emit.cyr - "var _BACKEND_HALF_NOP = 0x0001;" => "var _BACKEND_HALF_NOP = 0;" -> "corpus: crossos/asm_block_runs_on.tcyr"
 # mutant: indirect_call_one_slot_off src/backend/riscv64/emit.cyr ECALLIND "_rv_slot(idx)" => "_rv_slot(idx + 1)" -> "run: calls"
 # CHANGELOG [6.8.1]
 #
@@ -160,7 +161,7 @@ while IFS= read -r f; do
     rc=0; timeout 60 qemu-riscv64 "$T/c" < /dev/null > "$T/c.out" 2>&1 || rc=$?
     case $rc in
         0) ;;
-        132) bad "corpus: $f runs into an emitter that is not written, in a fn the dead-code pass called dead (exit 132)" ;;
+        132) bad "corpus: $f runs into an illegal instruction (exit 132): its own, or an emitter's that is not written, in a fn the dead-code pass called dead" ;;
         *) bad "corpus: $f exits $rc: $(grep -am1 FAIL "$T/c.out" || true)" ;;
     esac
 done < "$T/list"

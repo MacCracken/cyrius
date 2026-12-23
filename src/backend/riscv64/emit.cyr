@@ -2,7 +2,8 @@
 # RISC-V 64 CODE EMISSION
 # ================================================================
 # RV64GC with the double-float ABI (lp64d): the base every 64-bit RISC-V Linux board runs. No vector extension, and no
-# compressed instruction is written, so every instruction is one 4-byte word. CHANGELOG [6.8.1]
+# compressed instruction is written, so every instruction is one 4-byte word (an `asm { }` block may hold a user's own
+# compressed one: `_BACKEND_HALF_NOP`). CHANGELOG [6.8.1]
 #
 # Registers: a0 = the accumulator (x86's rax, aarch64's x0), a1 = the second operand and the address of a load or a
 # store (rcx, x1), a2 and a3 the second and third value of a multi-value return; a0-a5 a call's first six arguments, a
@@ -22,6 +23,7 @@
 var _BACKEND_NAME = "riscv64";
 var _BACKEND_X86_CODE = 0;
 var _BACKEND_WORD_CODE = 1;
+var _BACKEND_HALF_NOP = 0x0001;  # c.nop: no instruction written here has 2 bytes, but a block's raw ones may
 var _BACKEND_RETPTR_REG = 0;     # a0: the hidden pointer is integer argument 0 (lp64d), as on x86_64
 var _BACKEND_F64_IN_FP = 0;      # a0
 var _BACKEND_VEC_IN_PLACE = 0;
