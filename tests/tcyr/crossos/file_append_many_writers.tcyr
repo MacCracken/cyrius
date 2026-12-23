@@ -9,7 +9,7 @@
 #
 # Four writers append 100 records each, one letter a writer. Then: the file is 400 records long, each
 # record is whole, each writer's 100 are there, and every call answered the record's length. Where threads
-# run one after the other (x86-macOS, an older agnos) the thread rows pass without a contest; cx has none.
+# run one after the other (an agnos before 1.58.0) the thread rows pass without a contest; cx has none.
 # No cross-OS host runs agnos: axis 27 of tests/gates/platform/agnos_peer_fake_kernel.sh pins its calls.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
