@@ -458,7 +458,11 @@ fn PARSE_SWITCH(S): i64 {
                 var toff = (val - case_min) * 4 + table_cp;
                 var ta = _codebuf_base + toff;
                 var trel = body_cp - table_cp;
-                S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF));
+                # 6.8.1: a case the pre-scan did not count has no entry. Only malformed source has one: an error in
+                # a body leaves the cursor past the switch's `}`, and the next `case` is read here. CHANGELOG [6.8.1]
+                if (val >= case_min && val <= case_max) {
+                    S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF));
+                }
                 # Parse case body
                 var cgo = 1;
                 while (cgo == 1) {
