@@ -160,6 +160,10 @@ const _DYNLIB_BOUND = 128;
 const _DYNLIB_NEXT = 136;
 const _DYNLIB_PATH = 144;
 
+# An empty argv or environ for libc: a NULL, and one word of slack — libc sometimes reads one past.
+# Never written: libc keeps its address for good. CHANGELOG [6.8.1]
+var _dynlib_no_strings: i64[2];
+
 # `n` zeroed bytes the loader keeps: a private anonymous mapping, 0 when refused. The heap's
 # single-allocation bound, ALLOC_MAX, still applies. CHANGELOG [6.8.1]
 fn _dynlib_map(n): i64 {
@@ -635,6 +639,20 @@ fn _dynlib_fp_in_span(handle, fp): i64 {
     return 1;
 }
 
+# Call one of a library's initialisers as a dynamic linker does: with this process's argc, argv and
+# envp, which libc's own reads (`__init_misc` takes the program's name from argv[0]). It was called
+# with none, so libc read whatever the registers held. Where no landing kept the initial stack
+# (`_args_sp0`, lib/syscalls_linux_common.cyr) it is told of no arguments. CHANGELOG [6.8.1]
+fn _dynlib_call_init(fp): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    if (_args_sp0 != 0) {
+        var argc = load64(_args_sp0);
+        return fncall3(fp, argc, _args_sp0 + 8, _args_sp0 + 8 + (argc + 1) * 8);
+    }
+    #endif
+    return fncall3(fp, 0, &_dynlib_no_strings, &_dynlib_no_strings);
+}
+
 # Run DT_INIT (single init func) and DT_INIT_ARRAY (array of init funcs).
 # Must run AFTER _dynlib_process_rela for both RELA and JMPREL so that
 # any libc-internal pointers the init functions reach through are fixed.
@@ -648,7 +666,7 @@ fn _dynlib_fp_in_span(handle, fp): i64 {
 fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): i64 {
     if (init_vaddr != 0) {
         var ifp = bias + init_vaddr;
-        if (_dynlib_fp_in_span(handle, ifp) == 1) { fncall0(ifp); }
+        if (_dynlib_fp_in_span(handle, ifp) == 1) { _dynlib_call_init(ifp); }
     }
     if (init_array_vaddr != 0 && init_array_sz > 0) {
         var n_inits = init_array_sz / 8;
@@ -656,7 +674,7 @@ fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): 
         while (ii < n_inits) {
             var fp = load64(bias + init_array_vaddr + ii * 8);
             if (fp != 0 && _dynlib_fp_in_span(handle, fp) == 1) {
-                fncall0(fp);
+                _dynlib_call_init(fp);
             }
             ii = ii + 1;
         }
@@ -1126,11 +1144,6 @@ fn dynlib_bootstrap_locale(hc): i64 {
     return 0;
 }
 
-# The empty environment dynlib_bootstrap_environ gives libc: env[0] = NULL, and one word of slack —
-# libc sometimes reads one past. Static, and never written: libc keeps its address for good (it was
-# 16 bytes from alloc(); after an alloc_reset() getenv read the program's data). CHANGELOG [6.8.1]
-var _dynlib_empty_env: i64[2];
-
 # Populate glibc's `__environ` / `environ` globals with a valid
 # empty-but-terminated env array so getenv() doesn't dereference
 # null. `__libc_start_main` normally sets these from argv's envp;
@@ -1167,8 +1180,8 @@ fn dynlib_bootstrap_environ(hc): i64 {
     if (fp_env == 0) {
         if (fp_env2 == 0) { return 2; }
     }
-    if (fp_env  != 0) { store64(fp_env,  &_dynlib_empty_env); }
-    if (fp_env2 != 0) { store64(fp_env2, &_dynlib_empty_env); }
+    if (fp_env  != 0) { store64(fp_env,  &_dynlib_no_strings); }
+    if (fp_env2 != 0) { store64(fp_env2, &_dynlib_no_strings); }
     return 0;
 }
 
