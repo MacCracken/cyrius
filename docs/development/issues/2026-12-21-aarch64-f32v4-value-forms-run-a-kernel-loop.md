@@ -25,7 +25,7 @@ instructions a product); it was so before.
 
 ## Reproduction
 
-`/home/macro/.cache/c6/s680/perf/review/rev/p/vm.cyr`:
+`vm.cyr`:
 
 ```cyrius
 include "lib/simd.cyr"
