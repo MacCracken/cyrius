@@ -90,4 +90,20 @@ fn test_defer_retval() {
 var rv = test_defer_retval();
 assert_eq(rv, 42, "retval preserved");
 
+# 6.8.1: a `var` or a `const` of a defer body ends at its `}`, as in every other block. It stayed: the name after the block was
+# the body's slot, which nothing had written yet, and a second declaration of it was a duplicate.
+test_group("a defer body is a scope");
+fn defer_then_var(x): i64 { defer { var y = 3; } var y = 5; return x + y; }
+fn defer_then_const(x): i64 { defer { const c = 4; } const c = 8; return x + c; }
+fn defer_twice(x): i64 { defer { var t = 1; } defer { var t = 2; } return x; }
+fn defer_nested(x): i64 { defer { var x = 9; defer { var x = 3; } } return x; }
+fn defer_writes_outer(p): i64 { defer { var v = load64(p); store64(p, v + 1); } var v = 40; store64(p, v); return v; }
+assert_eq(defer_then_var(1), 6, "a var of the name after it is its own");
+assert_eq(defer_then_const(1), 9, "and a const");
+assert_eq(defer_twice(5), 5, "two bodies may use one name");
+assert_eq(defer_nested(6), 6, "a defer in a defer");
+var dcell = 0;
+assert_eq(defer_writes_outer(&dcell), 40, "the value returned is the outer v's");
+assert_eq(dcell, 41, "and the body ran with its own");
+
 var r = assert_summary();

@@ -124,7 +124,11 @@ fn _PARSE_DEFER(S): i64 {
     _loop_depth = 0;
     _brk_depth = 0;
     _in_defer = 1;
+    # 6.8.1: its `var`s end at its `}`, as in every other block. They stayed: `if (p) { defer { var p = 7; } return p; }`
+    # answered the slot the body had not written yet, and a `var` of that name after it was a duplicate.
+    SCOPE_PUSH(S);
     PARSE_PROG(S);
+    SCOPE_POP(S);
     _loop_depth = sv_ld;
     _brk_depth = sv_bd;
     _in_defer = sv_id;

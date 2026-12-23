@@ -5930,6 +5930,9 @@ compile clean and do something silent instead):
   refused (`return inside a defer body …`), and so is a
   `break`/`continue` that would jump out of it into the loop the `defer` sits in (`break
   cannot leave a defer body`). A loop or switch OPENED inside the defer body is fine.
+- **What a defer body declares ends at its `}`**, as in any other block, so two bodies may use one name, and a name of the
+  function is itself again after the block. (Through 6.8.0 it stayed: the second declaration was *duplicate variable*, and
+  `defer { var p = 7; } return p;` returned the body's variable, which nothing had written yet.)
 - **A defer inside a closure belongs to the closure** — it runs when the closure returns, not
   when the enclosing function does (the same for `secret var`, whose zeroise is a defer).
   (v6.6.7; before, a closure's defer was registered on the ENCLOSING function.)

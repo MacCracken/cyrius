@@ -292,6 +292,9 @@ fn inl_caller(): i64 { var r = inl_defer(5); var s1 = cran; var r2 = inl_defer(6
 fn gen_caller(): i64 { var r = gen_defer(5); return cran; }
 fn simd_caller(): i64 { var q: f64v2 = f64v2_make(1, 2); var r = simd_defer(q); return cran; }
 
+# 6.8.1: the body's names end at its `}` (the shapes that were refused: lang/defer.tcyr).
+fn defer_hides_param(p): i64 { if (p) { defer { var p = 7; } return p; } return 1; }
+
 fn main(): i64 {
     alloc_init();
 
@@ -384,6 +387,8 @@ fn main(): i64 {
     cran = 0; assert_eq(inl_caller(), 12, "#inline fn with a defer: runs at its own return, once per call");
     cran = 0; assert_eq(gen_caller(), 1, "generic fn with a defer: runs before the caller's next statement");
     cran = 0; assert_eq(simd_caller(), 1, "SIMD-param fn with a defer: runs before the caller's next statement");
+
+    assert_eq(defer_hides_param(58), 58, "the parameter is read after a defer body that declares its name");
 
     var r = assert_summary();
     return r;
