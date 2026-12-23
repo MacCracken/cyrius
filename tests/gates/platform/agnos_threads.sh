@@ -22,6 +22,13 @@
 #   4  what only agnos has: the machine's slot table running out, the detached exit that unmaps its own
 #      stack, the overrun words, a thread_create nobody primed (a raw thread's slots), a forked child
 #      that got its dead grandparent's pid back, and one forked while the lists' lock was held
+#   5  the stand-in kernel itself: what it must not call broken, what it must, and its own table
+#
+# EVERY WAIT IS FOR THE THING ITSELF, never for a while. 5 of 24 runs on two contended CPUs were red before
+# 6.8.1 shipped, for four reasons, and the library was none of them: a thread's body has counted long before
+# the thread is gone (`alive` below waits for that), a thread in mutex_lock uses its stack for one more turn
+# before it sleeps (`stand` uses none), and the stand-in took a thread that had unmapped its stack for one
+# that stood on it, and kept the entries of ended threads.
 #
 # mutant: never_asks lib/syscalls_x86_64_agnos.cyr _agnos_threads "        if (sys_thread_self(THS_TID, 0) >= 0) { v = 1; }" => "" -> "threads made"
 # mutant: rsp_at_top lib/thread_agnos.cyr _thr_start "    store64(&d + 8, slots - 8);" => "    store64(&d + 8, slots);" -> "contract"
@@ -33,6 +40,10 @@
 # mutant: fork_unmarked lib/syscalls_x86_64_agnos.cyr sys_fork "if (pid == 0) { _agnos_forks = _agnos_forks + 1; }" => "" -> "a forked child with a pid the lists know"
 # mutant: fork_exit_locks lib/thread_agnos.cyr _thr_entry "== _THR_DETACHED && _thr_pid == _thr_me()) {" => "== _THR_DETACHED) {" -> "a forked child leaves a detached body"
 # mutant: fork_join_locks lib/thread_agnos.cyr thread_join "    if (_thr_pid != _thr_me()) { return 0; }\n" => "" -> "a forked child joins a thread that had ended"
+# mutant: unmaps_in_use lib/thread_agnos.cyr _thr_reap "        if (e != mine && load64(e + _THU_BASE) != 0 && load64(e + _THU_USED) == 0) {" => "        if (e != mine && load64(e + _THU_BASE) != 0) {" -> "the kernel's contract holds"
+# mutant: stands_on_the_gone tests/fixtures/agnos_threads_kernel.cyr _k_stack_in "load64(t + T_GONE) == 0 && " => "" -> "a mapping handed out again after its thread unmapped it"
+# mutant: blind_to_a_live_stack tests/fixtures/agnos_threads_kernel.cyr _k_stack_in "{ hit = 1; }" => "{ hit = 0; }" -> "a munmap under a thread that stands there is still a broken contract"
+# mutant: ended_threads_kept tests/fixtures/agnos_threads_kernel.cyr _k_ended "if (w != load64(t)) {" => "if (w == 1) {" -> "threads that have ended take no room"
 # mutant: futex_no_wake lib/sync.cyr mutex_unlock "        sys_futex(m, FUTEX_WAKE, 1, 0);" => "        sys_sched_yield();" -> "threads"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -59,6 +70,11 @@ tool() {
 }
 tool agnos_sctrace sct
 tool agnos_threads_kernel kern
+# ends <name> <status> <row>: how the last run ended, and when that is wrong, what it said.
+ends() {
+    check "$3" "$2" "$rc"
+    [ "$rc" = "$2" ] || grep -E 'FAIL|agnos_threads_kernel:' "$T/$1.out" | head -4 || true
+}
 # agnos <name> <source>: the source built for agnos.
 agnos() {
     CYRIUS_TARGET_AGNOS=1 "$CC" < "$2" > "$T/$1" 2>"$T/$1.err" || {
@@ -102,9 +118,10 @@ for t in $CORPUS; do
     [ -n "$f" ] || { echo "  FAIL: $t.tcyr is gone from tests/tcyr — the corpus list is stale"; fails=$((fails + 1)); continue; }
     n=$((n + 1))
     agnos "$t" "$f"
-    run "$t" 48
-    check "$t: green with threads" 0 "$rc"
-    [ "$rc" = 0 ] || grep -E 'FAIL|broken|signal' "$T/$t.out" | head -4
+    slots=48
+    [ "$t" != thread_churn_flat ] || slots=41          # its TCF_BATCH threads and the first one: it needs no more
+    run "$t" "$slots"
+    ends "$t" 0 "$t: green with threads"
     check "$t: the kernel's contract holds" 0 "$(rep "$t" bad)"
     least "$t: threads made" 1 "$(rep "$t" threads)"
 done
@@ -115,8 +132,7 @@ for t in thread_runs_concurrently thread_spawn thread_detach chan_blocking_threa
     alloc_thread_safe thread_local_churn_keeps_slots freelist_thread_safe sync_mutex_contended thread_join_single_load \
     threads; do
     run "$t" 0
-    check "$t: green without" 0 "$rc"
-    [ "$rc" = 0 ] || grep -E 'FAIL|broken|signal' "$T/$t.out" | head -4
+    ends "$t" 0 "$t: green without"
     check "$t: no thread made" 0 "$(rep "$t" threads)"
 done
 
@@ -135,6 +151,27 @@ fn hold(a): i64 { atomic_fetch_add(&n, 1); while (atomic_load(&go) == 0) { sleep
 fn quick(a): i64 { atomic_fetch_add(&n, 1); return 0; }
 fn wait_n(want): i64 { while (atomic_load(&n) < want) { sleep_ms(1); } return 0; }
 fn must(ok, code): i64 { if (ok == 0) { sys_exit(code); } return 0; }
+# The library's threads that are not over: a body that has counted in `n` is, its thread may not be.
+fn alive(): i64 {
+    var k = 0;
+    var r = _thr_list;
+    while (r != 0) { if (load32(r) != 0) { k += 1; } r = load64(r + _THR_NEXT); }
+    return k;
+}
+# A thread's body: writes 1 at `p`, then sleeps on it for good. From that write on it uses no stack.
+fn stand(p): i64 {
+    asm {
+        param_load(rdi, 0);
+        0x48; 0xC7; 0x07; 0x01; 0x00; 0x00; 0x00;  # mov qword [rdi], 1
+        0xB8; 0x77; 0x00; 0x00; 0x00;              # mov eax, 119     ; futex(p, FUTEX_WAIT, 1, no limit)
+        0x31; 0xF6;                                # xor esi, esi
+        0xBA; 0x01; 0x00; 0x00; 0x00;              # mov edx, 1
+        0x49; 0xC7; 0xC2; 0xFF; 0xFF; 0xFF; 0xFF;  # mov r10, -1
+        0x0F; 0x05;                                # syscall
+        0xEB; 0xE9;                                # jmp to the mov eax
+    }
+    return 0;
+}
 SRC
 # 9 slots: the first thread and eight more.
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/full.cyr"
@@ -147,7 +184,6 @@ must(thread_create(&quick, 0) == 0, 2);
 must(thread_create_detached(&quick, 0) == 0, 3);
 atomic_store(&go, 1);
 thread_join(hs[0]);
-sleep_ms(20);
 var h = thread_create(&quick, 0);
 must(h != 0, 4);
 thread_join(h);
@@ -156,28 +192,35 @@ sys_exit(0);
 SRC
 agnos full "$T/full.cyr"
 run full 9
-check "a refused thread_create answers 0, and one ended thread frees a slot" 0 "$rc"
+ends full 0 "a refused thread_create answers 0, and one ended thread frees a slot"
 check "the refusals are the kernel's -11" 6 "$(rep full refused)"
 check "never more live than the kernel has slots for, however late a new thread is seen (6.8.1)" 9 "$(rep full peak)"
 check "a refused thread_create costs no stack: the heap, the free lists, two of stacks and the empty one kept" 5 \
     "$(sed -n 's,.*maps [0-9]*/\([0-9]*\) .*,\1,p' "$T/full.rep")"
-# Twelve at once are three mappings of four stacks; then they all end.
+# Four stacks are one mapping, and the fifth is alone in another. The four are over first, so the fifth finds an
+# empty mapping kept already and takes its own along.
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/burst.cyr"
+var last = 0;
+fn until(p): i64 { atomic_fetch_add(&n, 1); while (atomic_load(p) == 0) { sleep_ms(1); } return 0; }
 for (var r = 0; r < 5; r += 1) {
     atomic_store(&n, 0);
     atomic_store(&go, 0);
-    for (var i = 0; i < 12; i += 1) { must(thread_create_detached(&hold, i) == 1, 1); }
-    wait_n(12);
+    atomic_store(&last, 0);
+    for (var i = 0; i < 4; i += 1) { must(thread_create_detached(&until, &go) == 1, 1); }
+    must(thread_create_detached(&until, &last) == 1, 1);
+    wait_n(5);
     atomic_store(&go, 1);
-    sleep_ms(60);
+    while (alive() > 1) { sleep_ms(1); }
+    atomic_store(&last, 1);
+    while (alive() > 0) { sleep_ms(1); }
 }
 sys_exit(0);
 SRC
 agnos burst "$T/burst.cyr"
 run burst 48
-check "detached bursts run to their end" 0 "$rc"
+ends burst 0 "detached bursts run to their end"
 check "and break no contract" 0 "$(rep burst bad)"
-least "a detached burst gives its mappings back: threads that unmapped their own stack" 1 "$(rep burst gone)"
+check "a detached burst gives its mappings back: one thread of each unmapped its own stack" 5 "$(rep burst gone)"
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/over.cyr"
 fn deep(k): i64 {
     var pad[4096];
@@ -187,10 +230,9 @@ fn deep(k): i64 {
     return deep(k - 1) + load64(&pad) - k;
 }
 fn body(k): i64 { deep(k); atomic_fetch_add(&n, 1); return 0; }
-fn park(m): i64 { mutex_lock(m); return 0; }
-var held = mutex_new();
-mutex_lock(held);
-var below = thread_create(&park, held);    # the stack below: the overrun meets mapped memory, and nobody uses it
+var here = 0;
+var below = thread_create(&stand, &here);  # the stack below: the overrun meets mapped memory, and nobody uses it
+while (atomic_load(&here) == 0) { sleep_ms(1); }
 var h = thread_create(&body, 100);         # 400 KB of 512
 thread_join(h);
 must(n == 1, 1);
@@ -200,7 +242,7 @@ sys_exit(2);
 SRC
 agnos over "$T/over.cyr"
 run over 48
-check "a stack overrun ends the program with 70 (400 KB of 512 fit)" 70 "$rc"
+ends over 70 "a stack overrun ends the program with 70 (400 KB of 512 fit)"
 check "and says which limit it broke" 1 "$(grep -c 'overran its THREAD_STACK_SIZE bytes' "$T/over.out" || true)"
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/raw.cyr"
 fn raw(a): i64 {
@@ -235,7 +277,7 @@ sys_exit(0);
 SRC
 agnos raw "$T/raw.cyr"
 run raw 48
-check "a raw thread with no FS base gets slots of its own from thread_local_init" 0 "$rc"
+ends raw 0 "a raw thread with no FS base gets slots of its own from thread_local_init"
 # A pid is a slot of agnos's table and is given out again: after a double fork the grandchild has the pid of
 # the process that started the threads (measured on 1.58.2: 7 and 7). The child writes that pid by hand here.
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/again.cyr"
@@ -255,7 +297,7 @@ sys_exit(WEXITSTATUS(s));
 SRC
 agnos again "$T/again.cyr"
 run again 48
-check "a forked child with a pid the lists know starts afresh (124 = its first thread_create hung)" 7 "$rc"
+ends again 7 "a forked child with a pid the lists know starts afresh (124 = its first thread_create hung)"
 # A fork copies one thread, and the lock as whoever else was in thread_create or thread_join held it. On agnos
 # 1.58.2, 4 CPUs, two threads creating and joining beside the forks: 20 of 41 such children never ended.
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/kidend.cyr"
@@ -278,7 +320,7 @@ sys_exit(WEXITSTATUS(s));
 SRC
 agnos kidend "$T/kidend.cyr"
 run kidend 48
-check "a forked child leaves a detached body, the lists' lock held at the fork (124 = it hung)" 0 "$rc"
+ends kidend 0 "a forked child leaves a detached body, the lists' lock held at the fork (124 = it hung)"
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/kidjoin.cyr"
 var h = thread_create(&quick, 0);
 while (thread_is_done(h) == 0) { sleep_ms(1); }
@@ -295,7 +337,92 @@ sys_exit(WEXITSTATUS(s));
 SRC
 agnos kidjoin "$T/kidjoin.cyr"
 run kidjoin 48
-check "a forked child joins a thread that had ended, that lock held, and starts one (124 = it hung)" 7 "$rc"
+ends kidjoin 7 "a forked child joins a thread that had ended, that lock held, and starts one (124 = it hung)"
+
+echo "axis 5 — the stand-in kernel itself:"
+# `leaves` unmaps the stack it stands on, says so, and is held there, before its thread_exit, for as long as a
+# scheduler could hold it. The next mmap answers the same range (Linux's does; 2 = it did not).
+{ cat "$T/prelude"; cat <<'SRC'; } > "$T/reuse"
+fn leaves(rec): i64 {
+    asm {
+        param_load(rbx, 0);
+        0x48; 0x8B; 0x3B;                                # mov rdi, [rbx]         ; the mapping
+        0x48; 0x8B; 0x73; 0x08;                          # mov rsi, [rbx + 8]     ; its size
+        0xB8; 0x1C; 0x00; 0x00; 0x00;                    # mov eax, 28            ; munmap
+        0x0F; 0x05;                                      # syscall
+        0x48; 0xC7; 0x43; 0x10; 0x01; 0x00; 0x00; 0x00;  # mov qword [rbx + 16], 1
+        0xF3; 0x90;                                      # pause
+        0x48; 0x83; 0x7B; 0x18; 0x00;                    # cmp qword [rbx + 24], 0
+        0x74; 0xF7;                                      # je to the pause
+        0xB8; 0x76; 0x00; 0x00; 0x00;                    # mov eax, 118           ; thread_exit
+        0x0F; 0x05;                                      # syscall
+        0x0F; 0x0B;                                      # ud2
+    }
+    return 0;
+}
+var stk = sys_mmap(2097152);
+var rec: i64[4];
+rec[0] = stk;
+rec[1] = 2097152;
+rec[2] = 0;
+rec[3] = 0;
+var w0 = 0;
+var w1 = 0;
+fn start(entry, arg, word): i64 {
+    var d[40];
+    store64(&d, entry);
+    store64(&d + 8, stk + 524288 - 8);
+    store64(&d + 16, arg);
+    store64(&d + 24, 0);
+    store64(&d + 32, word);
+    return sys_thread_create(&d);
+}
+must(start(&leaves, &rec, &w0) > 0, 1);
+while (atomic_load(&rec + 16) == 0) { sleep_ms(1); }
+must(sys_mmap(2097152) == stk, 2);
+SRC
+{ cat "$T/reuse"; cat <<'SRC'; } > "$T/reused.cyr"
+must(sys_munmap(stk, 2097152) == 0, 3);
+atomic_store(&rec + 24, 1);
+while (atomic_load(&w0) != 0) { sleep_ms(1); }
+sys_exit(0);
+SRC
+agnos reused "$T/reused.cyr"
+run reused 48
+ends reused 0 "a mapping handed out again after its thread unmapped it is its new owner's to unmap, the thread not gone yet"
+{ cat "$T/reuse"; cat <<'SRC'; } > "$T/under.cyr"
+var here = 0;
+must(start(&stand, &here, &w1) > 0, 3);
+while (atomic_load(&here) == 0) { sleep_ms(1); }
+must(sys_munmap(stk, 2097152) == 0, 4);
+sys_exit(0);
+SRC
+agnos under "$T/under.cyr"
+run under 48
+ends under 99 "a munmap under a thread that stands there is still a broken contract, in the same range"
+check "and it is the only one" "1 1" "$(rep under bad) $(grep -c 'a munmap under a live thread' "$T/under.out" || true)"
+# Seventy processes, each a child of the last. The first thread of each starts a second and leaves, and Linux
+# reports it only once the second is over: 70 threads alive, 70 more that have ended and were not reported.
+{ cat "$T/prelude"; cat <<'SRC'; } > "$T/chain.cyr"
+fn link(k): i64 {
+    if (k == 0) { sys_exit(7); }
+    var p = sys_fork();
+    if (p == 0) {
+        must(thread_create_detached(&link, k - 1) == 1, 3);
+        sys_thread_exit();
+    }
+    must(p > 0, 4);
+    var s = sys_waitpid(p);
+    while (s == 0 - 2) { sleep_ms(1); s = sys_waitpid(p); }
+    sys_exit(WEXITSTATUS(s));
+    return 0;
+}
+must(thread_create_detached(&link, 69) == 1, 3);
+sys_thread_exit();
+SRC
+agnos chain "$T/chain.cyr"
+run chain 100
+ends chain 7 "threads that have ended take no room in the stand-in's table, reported or not"
 
 echo ""
 if [ "$fails" = 0 ]; then

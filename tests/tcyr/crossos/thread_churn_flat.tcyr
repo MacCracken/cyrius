@@ -17,6 +17,10 @@
 #      mapping, no address space
 #   D  TCF_N detached threads, the same: at most one new slab mapping (a batch can start while the last
 #      one's threads are still on their way out), and the address space comes back
+#      agnos has 48 slots for every thread and process of the machine, and a thread keeps its own until its
+#      tid word reads 0, which is any time after its body returned: a second batch on top of a first that is
+#      still leaving is up to 80, and thread_create_detached rightly answers 0. So there a thread is started
+#      only while fewer than TCF_BATCH are left (6.8.1; the other targets have no such limit)
 #   F  every one of those threads read 0 from all 128 slots before it wrote them all: a block that is
 #      used again is zeroed, and no two live threads ever held one block
 # Linux keeps a thread's blocks in its own stack mapping and has always passed J and D.
@@ -90,6 +94,33 @@ fn _tcf_await_ran(want): i64 {
     return 1;
 }
 
+# The threads this program started that are not over yet, on agnos: every record of lib/thread_agnos.cyr whose
+# tid word is not 0. Only this thread starts any, so the list does not grow under the walk. Elsewhere 0.
+#ifdef CYRIUS_TARGET_AGNOS
+fn _tcf_left(): i64 {
+    var left = 0;
+    var r = _thr_list;
+    while (r != 0) {
+        if (load32(r) != 0) { left += 1; }
+        r = load64(r + _THR_NEXT);
+    }
+    return left;
+}
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+fn _tcf_left(): i64 { return 0; }
+#endif
+
+fn _tcf_await_left(under): i64 {
+    if (_tcf_left() < under) { return 1; }
+    var t0 = clock_now_ms();
+    while (_tcf_left() >= under) {
+        if (clock_now_ms() - t0 > TCF_WAIT) { _tcf_late += 1; return 0; }
+        sleep_ms(1);
+    }
+    return 1;
+}
+
 fn _tcf_joined(n): i64 {
     var k = 0;
     while (k < n) {
@@ -117,6 +148,7 @@ fn _tcf_detached(n): i64 {
         var want = atomic_load(&_tcf_ran) + TCF_BATCH;
         var b = 0;
         while (b < TCF_BATCH) {
+            _tcf_await_left(TCF_BATCH);
             if (thread_create_detached(&_tcf_body, k + b) == 0) { _tcf_refused += 1; want -= 1; }
             b += 1;
         }
