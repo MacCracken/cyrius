@@ -53,6 +53,10 @@
 #      a word the barrier has no option for is refused by name, rc 1, nothing written: `dmb foo` ('foo'),
 #      `dsb isht` ('isht'), `isb ish` ('ish' — isb has sy only). Until 6.7.15 `dmb ish` was `unknown aarch64
 #      asm mnemonic 'ish'`. On hardware, tests/tcyr/crossos/asm_barrier_options.tcyr executes every option
+#  10  (6.8.1) riscv64's: nop, ret, wfi, ecall, ebreak, fence.i, fence.tso, `fence` bare and with its two sets, and
+#      param_load by a register's ABI name, near and past a load's 2 KiB, each to llvm-mc's word; `fence` on three lines
+#      is three of them; a name that is none, a set that is none, one set alone, `fence.x` and a register that is none
+#      (`a8`, `a0x`, `t7`, `s12`, `x10`) are refused by name, rc 1, nothing written; `in` too
 #
 # Mutations (6.7.14, each in a scratch copy of the tree, the compiler rebuilt):
 #   the asm arm's keyword-76 route dropped                     -> 1 RED (`unexpected in`), 2 RED, 5 RED
@@ -70,6 +74,9 @@
 #                                                                 `dmb dsb isb` refuses 'dsb' as an option)
 # (6.7.16) x86 ASM_PARAM_LOAD reading _asm_x86_reg again      -> 8 RED (param_load(raxx, 0), (r8d, 0) compile)
 #   aarch64 ASM_PARAM_LOAD reading _asm_aarch64_reg again      -> 8 RED (param_load(x0abc, 0), (x31, 0) compile)
+# mutant: rv64_fence_sets_swapped src/backend/riscv64/emit.cyr _asm_rv_fence "(pred << 24) | (succ << 20)" => "(pred << 20) | (succ << 24)" -> "10: riscv64 `asm { fence rw, w }`"
+# mutant: rv64_param_load_far src/backend/riscv64/emit.cyr _asm_rv_param_load "from = rd;" => "" -> "10: riscv64 `asm { param_load(t3, 600) }`"
+# mutant: rv64_register_first_letters src/backend/riscv64/emit.cyr _asm_rv_reg " || ((n >> 24) & 0xFF) != 0" => "" -> "10: `asm { param_load(s10x, 0); }`"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: asm_mnemonics_whole: cannot cd to $ROOT"; exit 1; }
@@ -332,5 +339,81 @@ A9
   refused 9 "$D/cc_a64" 'isb ish;' "isb takes sy, not 'ish'"
 fi
 
+# 10: riscv64's mnemonics (llvm-mc's words, as the bytes of the image)
+"$CC" < src/main_riscv64.cyr > "$D/cc_rv" 2>/dev/null; chmod +x "$D/cc_rv" 2>/dev/null
+if [ ! -s "$D/cc_rv" ]; then bad "10: cannot build src/main_riscv64.cyr with $(basename "$CC")"
+else
+  cat > "$D/r10.txt" <<'R10'
+nop|13 00 00 00
+ret|67 80 00 00
+wfi|73 00 50 10
+ecall|73 00 00 00
+ebreak|73 00 10 00
+fence|0f 00 f0 0f
+fence.i|0f 10 00 00
+fence.tso|0f 00 30 83
+fence iorw, iorw|0f 00 f0 0f
+fence rw, w|0f 00 10 03
+fence r, rw|0f 00 30 02
+fence i, o|0f 00 40 08
+fence iw, or|0f 00 60 09
+fence nop fence.i|0f 00 f0 0f 13 00 00 00 0f 10 00 00
+fence rw, rw; fence; nop;|0f 00 30 03 0f 00 f0 0f 13 00 00 00
+0x01; 0x00; nop; 0x01; 0x00;|01 00 13 00 00 00 01 00
+param_load(a0, 0)|03 35 84 ff
+param_load(a7, 1)|83 38 04 ff
+param_load(ra, 0)|83 30 84 ff
+param_load(sp, 0)|03 31 84 ff
+param_load(gp, 0)|83 31 84 ff
+param_load(tp, 0)|03 32 84 ff
+param_load(t0, 0)|83 32 84 ff
+param_load(t2, 0)|83 33 84 ff
+param_load(fp, 0)|03 34 84 ff
+param_load(s0, 0)|03 34 84 ff
+param_load(s1, 0)|83 34 84 ff
+param_load(s2, 0)|03 39 84 ff
+param_load(s9, 0)|83 3c 84 ff
+param_load(s10, 0)|03 3d 84 ff
+param_load(s11, 0)|83 3d 84 ff
+param_load(t3, 0)|03 3e 84 ff
+param_load(t6, 0)|83 3f 84 ff
+param_load(a0, 255)|03 35 04 80
+param_load(t3, 256)|13 0e 04 80 03 3e 8e ff
+param_load(t3, 600)|13 0e 04 80 13 0e 0e 80 03 3e 8e d3
+R10
+  n10=$(wc -l < "$D/r10.txt" | tr -d ' ')
+  { k=0
+    while IFS='|' read -r x w; do k=$((k + 1))
+      printf 'fn b%s(): i64 {\n    asm { 0xF1; 0xF1; 0xF1; }\n    asm { %s }\n    asm { 0xF1; 0xF1; 0xF1; }\n    return 0;\n}\n' $k "$x"; done < "$D/r10.txt"
+    printf 'fn bt(): i64 {\n    asm { 0xF1; 0xF1; 0xF1; }\n    asm {\n        fence\n        fence\n        fence.i\n    }\n    asm { 0xF1; 0xF1; 0xF1; }\n    return 0;\n}\n'
+    printf 'syscall(60, 0);\n'; } > "$D/r10.cyr"
+  rc=0; "$D/cc_rv" < "$D/r10.cyr" > "$D/r10" 2> "$D/r10.err" || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -s "$D/r10" ]; then bad "10: riscv64's mnemonics do not compile (rc $rc): $(grep -v '^note\|^warning' "$D/r10.err" | head -1)"
+  else
+    # each marker block is padded to 4 bytes (F1 F1 F1 00): drop the leading 00
+    bytes "$D/r10" | sed 's/^00 //' > "$D/r10.hex"
+    k=0; okn=0
+    while IFS='|' read -r x w; do k=$((k + 1))
+      g=$(sed -n "${k}p" "$D/r10.hex")
+      if [ "$g" = "$w" ]; then okn=$((okn + 1)); else bad "10: riscv64 \`asm { $x }\` assembled to [$g], want [$w]"; fi
+    done < "$D/r10.txt"
+    [ "$okn" -eq "$n10" ] && echo "  ok   10: riscv64's mnemonics, all $n10 forms to llvm-mc's words"
+    g=$(sed -n "$((n10 + 1))p" "$D/r10.hex"); w='0f 00 f0 0f 0f 00 f0 0f 0f 10 00 00'
+    [ "$g" = "$w" ] && echo "  ok   10: fence / fence / fence.i on three lines are three" || bad "10: fence / fence / fence.i on three lines assembled to [$g], want [$w]"
+  fi
+  for m in 'nopx;' 'fencex;' 'ecallx;' 'eret;' 'mfence;' 'param_loadx(a0, 0);' 'in al, dx;'; do
+    n=$(printf '%s' "$m" | sed 's/[ (;].*//')
+    refused 10 "$D/cc_rv" "$m" "unknown riscv64 asm mnemonic '$n'"
+  done
+  for m in 'wr, r|wr' 'rx, r|rx' 'rr, r|rr' 'rw, foo|foo' 'rw, 3|3'; do
+    refused 10 "$D/cc_rv" "fence ${m%|*};" "fence takes letters of iorw in that order, before and after it, not '${m#*|}'"
+  done
+  refused 10 "$D/cc_rv" 'fence rw;' "fence takes two sets, \`fence rw, w\`: a comma, not ';'"
+  refused 10 "$D/cc_rv" 'fence.x;' "fence. takes i or tso, not 'x'"
+  for m in a8 a0x a00 t7 s12 s10x x10 ft0 zero; do
+    refused 10 "$D/cc_rv" "param_load($m, 0);" "param_load takes a0 .. a7, t0 .. t6, s0 .. s11, ra, sp, gp or tp, not '$m'"
+  done
+fi
+
 if [ "$fail" -ne 0 ]; then echo "FAIL: asm_mnemonics_whole — $fail row(s) red"; exit 1; fi
-echo "PASS: asm_mnemonics_whole — mnemonics match on their whole names and an unknown one is refused by name (x86, aarch64), in / out encode the accumulator's width, lgdt / lidt / invlpg / mov crN / ltr / int encode the operand they name (program, kernel, PE, Mach-O) and refuse one they cannot take by name, aarch64 barriers take their options (dmb ish) and refuse one they lack by name, the guide's Inline Assembly block and the corpus's spellings keep their bytes (kernel and program), an operand in / out cannot take is refused by name, and aarch64 / cx refuse in by name"
+echo "PASS: asm_mnemonics_whole — mnemonics match on their whole names and an unknown one is refused by name (x86, aarch64, riscv64), in / out encode the accumulator's width, lgdt / lidt / invlpg / mov crN / ltr / int encode the operand they name (program, kernel, PE, Mach-O) and refuse one they cannot take by name, aarch64 barriers take their options (dmb ish) and refuse one they lack by name, the guide's Inline Assembly block and the corpus's spellings keep their bytes (kernel and program), an operand in / out cannot take is refused by name, and aarch64 / cx refuse in by name"

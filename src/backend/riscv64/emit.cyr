@@ -793,12 +793,139 @@ fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 { return _rv_unwritten(S, "EMIT_IVEC
 fn EMIT_IVEC_DP8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_DP8"); }
 fn EMIT_IVEC_TBL8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_TBL8"); }
 
-# An `asm { }` block's mnemonics (its raw bytes are EB's).
+# ================================================================
+# Inline assembly
+# ================================================================
+# An `asm { }` block's mnemonics (its raw bytes are EB's): each matched on its whole name, and one this assembler does
+# not have refused by name (6.7.14's D16). A name is compared as the pool holds it, its first bytes through the NUL.
+# CHANGELOG [6.8.1]
 fn ASM_MNEMONIC(S): i64 {
-    _rv_unwritten(S, "ASM_MNEMONIC");
-    STI(S, GTI(S) + 1);
-    _asm_skip_stmt(S);
+    var ti = GTI(S);
+    var noff = PEEKV(S);
+    STI(S, ti + 1);
+    var w = _asm_rv_word(L64(S + 0xEC00000 + noff));
+    if (w == 0x0FF0000F) { if (_asm_rv_fence(S) == 1) { return 0; } }
+    elif (w != 0) { _asm_rv_put(S, w); }
+    elif (_asm_is_param_load(S, noff) == 1) { if (_asm_rv_param_load(S) == 1) { return 0; } }
+    else { _asm_refuse(S, ti, "unknown riscv64 asm mnemonic "); return 0; }
+    if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
     return 0;
+}
+# The word of a mnemonic, `fence`'s the full one, and 0 for a name that is none.
+fn _asm_rv_word(n): i64 {
+    var m = n & 0xFFFFFFFF;
+    if (m == 0x706F6E) { return 0x00000013; }                      # nop
+    if (m == 0x746572) { return 0x00008067; }                      # ret
+    if (m == 0x696677) { return 0x10500073; }                      # wfi
+    m = n & 0xFFFFFFFFFFFF;
+    if (m == 0x6C6C616365) { return 0x00000073; }                  # ecall
+    if (m == 0x65636E6566) { return 0x0FF0000F; }                  # fence iorw, iorw
+    if ((n & 0xFFFFFFFFFFFFFF) == 0x6B6165726265) { return 0x00100073; }   # ebreak
+    return 0;
+}
+# A block's instruction, byte by byte: raw bytes before it, a compressed instruction's two, may have left the 4-byte
+# grid, where a core with C runs it as well.
+fn _asm_rv_put(S, w): i64 { EB(S, w); EB(S, w >> 8); EB(S, w >> 16); EB(S, w >> 24); return 0; }
+
+# `fence`, past its name. `fence.i` and `fence.tso` are the name, a dot and a name; `fence rw, w` takes what has to be
+# done before it and what may only be done after it, each some of `iorw` in that order; alone it is all of both. Another
+# mnemonic after it is no operand, so two on two lines are two. 1 when refused.
+fn _asm_rv_fence(S): i64 {
+    if (PEEKT(S) == 41) {
+        STI(S, GTI(S) + 1);
+        var x = 0;
+        if (PEEKT(S) == 2) { x = L64(S + 0xEC00000 + PEEKV(S)); }
+        if ((x & 0xFFFF) == 0x69) { x = 0x0000100F; }              # fence.i
+        elif ((x & 0xFFFFFFFF) == 0x6F7374) { x = 0x8330000F; }    # fence.tso
+        else { return _asm_refuse(S, GTI(S), "fence. takes i or tso, not "); }
+        STI(S, GTI(S) + 1);
+        return _asm_rv_put(S, x);
+    }
+    var pred = 15;
+    var succ = 15;
+    if (PEEKT(S) == 2 && _asm_rv_is_mnem(S, PEEKV(S)) == 0) {
+        pred = _asm_rv_set(S);
+        if (pred == 0) { return _asm_rv_no_set(S); }
+        STI(S, GTI(S) + 1);
+        if (PEEKT(S) != 31) { return _asm_refuse(S, GTI(S), "fence takes two sets, `fence rw, w`: a comma, not "); }
+        STI(S, GTI(S) + 1);
+        succ = _asm_rv_set(S);
+        if (succ == 0) { return _asm_rv_no_set(S); }
+        STI(S, GTI(S) + 1);
+    }
+    return _asm_rv_put(S, (pred << 24) | (succ << 20) | 0x0F);
+}
+fn _asm_rv_no_set(S): i64 {
+    return _asm_refuse(S, GTI(S), "fence takes letters of iorw in that order, before and after it, not ");
+}
+fn _asm_rv_is_mnem(S, noff): i64 {
+    if (_asm_rv_word(L64(S + 0xEC00000 + noff)) != 0) { return 1; }
+    return _asm_is_param_load(S, noff);
+}
+# The operand at the cursor as fence's four bits: `i` 8, `o` 4, `r` 2, `w` 1. 0 when it is no such set.
+fn _asm_rv_set(S): i64 {
+    if (PEEKT(S) != 2) { return 0; }
+    var n = L64(S + 0xEC00000 + PEEKV(S));
+    var v = 0;
+    var bit = 8;
+    while (bit != 0) {
+        var c = 'w';
+        if (bit == 8) { c = 'i'; } elif (bit == 4) { c = 'o'; } elif (bit == 2) { c = 'r'; }
+        if ((n & 0xFF) == c) { v = v | bit; n = n >> 8; }
+        bit = bit >> 1;
+    }
+    if ((n & 0xFF) != 0) { return 0; }
+    return v;
+}
+
+# An integer register by its ABI name, whole: ra, sp, gp, tp, fp, a0-a7, t0-t6, s0-s11. -1 for any other name.
+fn _asm_rv_reg(n): i64 {
+    var m = n & 0xFFFFFF;
+    if (m == 0x6172) { return 1; }                                 # ra
+    if (m == 0x7073) { return 2; }                                 # sp
+    if (m == 0x7067) { return 3; }                                 # gp
+    if (m == 0x7074) { return 4; }                                 # tp
+    if (m == 0x7066) { return 8; }                                 # fp, s0's other name
+    var k = ((n >> 8) & 0xFF) - 48;
+    if (k < 0 || k > 9) { return 0 - 1; }
+    if (((n >> 16) & 0xFF) != 0) {
+        var d = ((n >> 16) & 0xFF) - 48;
+        if (k != 1 || d < 0 || d > 1 || ((n >> 24) & 0xFF) != 0) { return 0 - 1; }   # s10, s11
+        k = 10 + d;
+    }
+    var c = n & 0xFF;
+    if (c == 'a' && k <= 7) { return 10 + k; }
+    if (c == 't' && k <= 2) { return 5 + k; }
+    if (c == 't' && k <= 6) { return 25 + k; }
+    if (c == 's' && k <= 1) { return 8 + k; }
+    if (c == 's' && k <= 11) { return 16 + k; }
+    return 0 - 1;
+}
+# `param_load(reg, idx)`, past its name: parameter `idx` from the slot the prologue stored it in. A slot past a load's
+# 2 KiB is reached through the register itself, so no other one is written. 1 when refused.
+fn _asm_rv_param_load(S): i64 {
+    if (PEEKT(S) != 10) { ERR(S); }                                # (
+    STI(S, GTI(S) + 1);
+    var rd = 0 - 1;
+    if (PEEKT(S) == 2) { rd = _asm_rv_reg(L64(S + 0xEC00000 + PEEKV(S))); }
+    if (rd < 0) {
+        return _asm_refuse(S, GTI(S), "param_load takes a0 .. a7, t0 .. t6, s0 .. s11, ra, sp, gp or tp, not ");
+    }
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 31) { ERR(S); }                                # ,
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 1) { ERR(S); }                                 # idx (integer literal)
+    var off = _rv_slot(_asm_param_slot(S, PEEKV(S)));
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 11) { ERR(S); }                                # )
+    STI(S, GTI(S) + 1);
+    var from = 8;
+    while (off < 0 - 2048) {
+        _asm_rv_put(S, _rv_i(0x13, 0, rd, from, 0 - 2048));        # addi rd, from, -2048
+        from = rd;
+        off = off + 2048;
+    }
+    return _asm_rv_put(S, _rv_i(0x03, 3, rd, from, off));          # ld rd, off(from)
 }
 # `in` lexes as the for-in keyword (76), so the asm block hands it here: riscv64 has no port input, and it is refused as
 # any mnemonic the assembler lacks is.

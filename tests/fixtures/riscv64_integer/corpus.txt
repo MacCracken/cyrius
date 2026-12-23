@@ -8,6 +8,7 @@ codegen/gvar_enum_initializer.tcyr
 codegen/gvar_static_init.tcyr
 codegen/inline_asm_frame_any_return_type.tcyr
 codegen/nested_subword_field.tcyr
+codegen/param_load.tcyr
 codegen/signed_global_scalar.tcyr
 codegen/struct_byval_param.tcyr
 codegen/subword_scalar_arith.tcyr

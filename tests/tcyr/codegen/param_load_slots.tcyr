@@ -23,6 +23,9 @@ fn pl_ret_struct(first, v, o1, o2): Quad {
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 1); param_load(x1, 3); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 1); param_load(a1, 3); 0x23; 0xB0; 0xA5; 0x00; }     # sd a0, 0(a1)
+    #endif
     q.a = first; q.b = 2; q.c = 3; q.d = 4;
     return q;
 }
@@ -34,6 +37,9 @@ fn pl_ret_struct_first(v, o1, o2): Quad {
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 0); param_load(x1, 2); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 0); param_load(a1, 2); 0x23; 0xB0; 0xA5; 0x00; }     # sd a0, 0(a1)
+    #endif
     q.a = 1; q.b = 2; q.c = 3; q.d = 4;
     return q;
 }
@@ -44,6 +50,9 @@ fn pl_after_f64v2(w: f64v2, v, o1, o2): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 1); param_load(x1, 3); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 1); param_load(a1, 3); 0x23; 0xB0; 0xA5; 0x00; }     # sd a0, 0(a1)
+    #endif
     return 0;
 }
 fn pl_after_f64v4(first, w: f64v4, v, o1, o2, o3, o4): i64 {
@@ -53,6 +62,9 @@ fn pl_after_f64v4(first, w: f64v4, v, o1, o2, o3, o4): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 2); param_load(x1, 6); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 2); param_load(a1, 6); 0x23; 0xB0; 0xA5; 0x00; }     # sd a0, 0(a1)
+    #endif
     return 0;
 }
 fn pl_ret_f64v4(w: f64v2, v, o1, o2, o3): f64v4 {
@@ -61,6 +73,9 @@ fn pl_ret_f64v4(w: f64v2, v, o1, o2, o3): f64v4 {
     #endif
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 1); param_load(x1, 4); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 1); param_load(a1, 4); 0x23; 0xB0; 0xA5; 0x00; }     # sd a0, 0(a1)
     #endif
     var r: f64v4 = f64v4_make(1, 2, 3, 4);
     return r;
@@ -73,6 +88,9 @@ fn pl_after_struct(s: Quad, v, o1, o2, o3): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 1); param_load(x1, 3); 0x20; 0x00; 0x00; 0xF9; }     # str x0, [x1]
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 1); param_load(a1, 3); 0x23; 0xB0; 0xA5; 0x00; }     # sd a0, 0(a1)
+    #endif
     return s.d;
 }
 # What the parameter itself gives: a struct's address, a vector's first word.
@@ -83,6 +101,9 @@ fn pl_struct(s: Quad): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 0); }
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 0); }
+    #endif
 }
 fn pl_vector(v, w: f64v4): i64 {
     #ifdef CYRIUS_ARCH_X86
@@ -90,6 +111,9 @@ fn pl_vector(v, w: f64v4): i64 {
     #endif
     #ifdef CYRIUS_ARCH_AARCH64
     asm { param_load(x0, 1); }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(a0, 1); }
     #endif
 }
 
