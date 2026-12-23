@@ -111,7 +111,7 @@ echo "axis 2 — the thread corpus on a kernel with threads:"
 CORPUS="thread_runs_concurrently thread_spawn thread_detach thread_churn_flat chan_blocking_threads
     sync_mutex_trylock_timedlock thread_local_many_live_threads thread_local_survives_alloc_reset
     thread_local_churn_keeps_slots alloc_thread_safe thread_safety freelist_thread_safe sync_mutex_contended
-    thread_join_single_load threads thread_local_alloc_bounded_by_storage"
+    thread_join_single_load threads thread_local_alloc_bounded_by_storage sankoch_concurrent_codecs"
 n=0
 for t in $CORPUS; do
     f=$(find tests/tcyr -name "$t.tcyr")

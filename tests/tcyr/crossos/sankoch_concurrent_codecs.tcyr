@@ -1,0 +1,275 @@
+# sankoch_concurrent_codecs.tcyr: several threads in the folded sankoch's codecs at once (6.8.1; sankoch 2.10.4).
+#
+# sankoch's own tests/tcyr/concurrent_codecs.tcyr with its include changed, so the vendored bundle is what runs. Its codecs
+# work in module globals, and one lock lets a single call use them. Through 2.10.3 that lock took no mutex on agnos, "one
+# thread per process"; 6.8.1 runs agnos's threads at the same time, and this file died of a fault, hung or found damaged
+# streams there (tests/gates/platform/agnos_threads.sh runs it on the stand-in kernel).
+#
+# Four threads each compress and decompress their own data, every one starting at another codec. What they make must be the
+# bytes one thread made alone before they started, and must decode to the source. Three cells: warm tables; every table
+# dropped before each round, so the threads meet in the first-use builders; and zlib / gzip contexts, whose blocks come from
+# the pools. Where threads run one after the other (agnos before 1.58.0) the same calls run in turn.
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/thread.cyr"
+include "lib/sankoch.cyr"
+include "lib/assert.cyr"
+include "lib/chrono.cyr"
+
+const CC_THREADS = 4;
+const CC_KINDS = 11;       # nine formats, then a zlib and a gzip context pair
+const CC_N = 6000;
+const CC_CAP = 16384;
+
+var _cc_fmt: i64[9];
+var _cc_name: i64[11];
+var _cc_src: i64[4];
+var _cc_out: i64[4];       # each thread's compressed bytes
+var _cc_back: i64[4];      # and what they decode to
+var _cc_ref: i64[44];      # one thread's compressed bytes: [thread][kind]
+var _cc_refn: i64[44];
+var _cc_crc: i64[4];
+
+var _cc_go = 0;
+var _cc_ready = 0;
+var _cc_first = 0;         # the kinds this cell runs: [_cc_first, _cc_last)
+var _cc_last = 0;
+var _cc_rounds = 0;
+var _cc_done = 0;          # round trips made in this cell, and how many _cc_watch has seen
+var _cc_seen = 0;
+var _cc_bad: i64[11];      # by kind
+var _cc_badcrc = 0;
+
+# Compress thread t's source as `kind` into its own buffer. Returns the length, or <= 0.
+fn _cc_enc(t, kind): i64 {
+    var s = _cc_src[t];
+    var o = _cc_out[t];
+    if (kind < 9) { return compress(_cc_fmt[kind], s, CC_N, o, CC_CAP); }
+    if (kind == 9) {
+        var z = zlib_enc_init(6, o, CC_CAP);
+        if (z == 0) { return 0; }
+        if (zlib_enc_write(z, s, 2500) != 0) { return 0; }
+        if (zlib_enc_write(z, s + 2500, CC_N - 2500) != 0) { return 0; }
+        return zlib_enc_finish(z);
+    }
+    var g = gzip_enc_init(9, o, CC_CAP);
+    if (g == 0) { return 0; }
+    if (gzip_enc_write(g, s, 4000) != 0) { return 0; }
+    if (gzip_enc_write(g, s + 4000, CC_N - 4000) != 0) { return 0; }
+    return gzip_enc_finish(g);
+}
+
+# Decode `len` bytes of `kind` from thread t's buffer into its other one. Returns the length, or < 0.
+fn _cc_dec(t, kind, len): i64 {
+    var o = _cc_out[t];
+    var b = _cc_back[t];
+    if (kind < 9) { return decompress(_cc_fmt[kind], o, len, b, CC_N); }
+    var half = len / 2;
+    if (kind == 9) {
+        var z = zlib_dec_init(b, CC_N);
+        if (z == 0) { return 0 - 1; }
+        if (zlib_dec_write(z, o, half) < 0) { return 0 - 1; }
+        if (zlib_dec_write(z, o + half, len - half) < 0) { return 0 - 1; }
+        return zlib_dec_finish(z);
+    }
+    var g = gzip_dec_init(b, CC_N);
+    if (g == 0) { return 0 - 1; }
+    if (gzip_dec_write(g, o, half) < 0) { return 0 - 1; }
+    if (gzip_dec_write(g, o + half, len - half) < 0) { return 0 - 1; }
+    return gzip_dec_finish(g);
+}
+
+# One round trip: 1 when the bytes are the lone thread's and decode to the source.
+fn _cc_trip(t, kind): i64 {
+    var at = t * CC_KINDS + kind;
+    var n = _cc_enc(t, kind);
+    if (n <= 0 || n != _cc_refn[at]) { return 0; }
+    if (memeq(_cc_out[t], _cc_ref[at], n) != 1) { return 0; }
+    memset(_cc_back[t], 0, CC_N);
+    if (_cc_dec(t, kind, n) != CC_N) { return 0; }
+    return memeq(_cc_back[t], _cc_src[t], CC_N);
+}
+
+fn _cc_worker(t): i64 {
+    atomic_fetch_add(&_cc_ready, 1);
+    while (atomic_load(&_cc_go) == 0) { }
+    var kinds = _cc_last - _cc_first;
+    var r = 0;
+    while (r < _cc_rounds) {
+        var k = 0;
+        while (k < kinds) {
+            var kind = _cc_first + (k + t * 2) % kinds;
+            if (_cc_trip(t, kind) != 1) { atomic_fetch_add(&_cc_bad + kind * 8, 1); }
+            if (crc32(_cc_src[t], CC_N) != _cc_crc[t]) { atomic_fetch_add(&_cc_badcrc, 1); }
+            atomic_fetch_add(&_cc_done, 1);
+            k = k + 1;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+# Wait for `trips` more round trips. Without the lock a codec can loop for ever in tables another thread
+# is writing, so 30 s with not one round trip ends the run as a failure, not as a hang.
+fn _cc_watch(trips): i64 {
+    var want = _cc_seen + trips;
+    var last = _cc_seen;
+    var since = clock_now_ms();
+    while (atomic_load(&_cc_done) < want) {
+        sleep_ms(1);
+        var now = atomic_load(&_cc_done);
+        if (now != last) {
+            last = now;
+            since = clock_now_ms();
+        }
+        if (clock_now_ms() - since > 30000) {
+            assert_eq(now, want, "a call never came back: 30 s without a round trip");
+            assert_summary();
+            sys_exit_group(1);
+        }
+    }
+    _cc_seen = want;
+    return 0;
+}
+
+# Start the four threads, let them go together, wait for them. Returns 1, or 0 when one did not start.
+fn _cc_run(): i64 {
+    var hs: i64[4];
+    atomic_store(&_cc_ready, 0);
+    atomic_store(&_cc_go, 0);
+    if (THREADS_CONCURRENT == 0) { atomic_store(&_cc_go, 1); }   # the body runs inside thread_create
+    var made = 0;
+    while (made < CC_THREADS) {
+        hs[made] = thread_create(&_cc_worker, made);
+        if (hs[made] == 0) { break; }
+        made = made + 1;
+    }
+    while (atomic_load(&_cc_ready) < made) { }                   # all of them are alive before one starts
+    atomic_store(&_cc_go, 1);
+    _cc_watch(made * (_cc_last - _cc_first) * _cc_rounds);
+    var t = 0;
+    while (t < made) { thread_join(hs[t]); t = t + 1; }
+    if (made < CC_THREADS) { return 0; }
+    return 1;
+}
+
+fn _cc_begin(first, last, rounds): i64 {
+    _cc_first = first;
+    _cc_last = last;
+    _cc_rounds = rounds;
+    _cc_done = 0;
+    _cc_seen = 0;
+    _cc_badcrc = 0;
+    var k = 0;
+    while (k < CC_KINDS) { _cc_bad[k] = 0; k = k + 1; }
+    return 0;
+}
+
+fn _cc_judge(trips, cell): i64 {
+    assert_eq(_cc_done, trips, cell);
+    var k = _cc_first;
+    while (k < _cc_last) { assert_eq(_cc_bad[k], 0, _cc_name[k]); k = k + 1; }
+    assert_eq(_cc_badcrc, 0, "crc32() beside the codecs: every value exact");
+    assert_eq(load64(&_sankoch_mtx), 0, "the lock is free once the threads are done");
+    return 0;
+}
+
+fn _cc_setup() {
+    _cc_fmt[0] = FORMAT_LZ4;
+    _cc_fmt[1] = FORMAT_LZ4F;
+    _cc_fmt[2] = FORMAT_DEFLATE;
+    _cc_fmt[3] = FORMAT_ZLIB;
+    _cc_fmt[4] = FORMAT_GZIP;
+    _cc_fmt[5] = FORMAT_XZ;
+    _cc_fmt[6] = FORMAT_BZIP2;
+    _cc_fmt[7] = FORMAT_ZSTD;
+    _cc_fmt[8] = FORMAT_BROTLI;
+    _cc_name[0] = "LZ4: every round trip exact";
+    _cc_name[1] = "LZ4F: every round trip exact";
+    _cc_name[2] = "DEFLATE: every round trip exact";
+    _cc_name[3] = "zlib: every round trip exact";
+    _cc_name[4] = "gzip: every round trip exact";
+    _cc_name[5] = "xz: every round trip exact";
+    _cc_name[6] = "bzip2: every round trip exact";
+    _cc_name[7] = "zstd: every round trip exact";
+    _cc_name[8] = "Brotli: every round trip exact";
+    _cc_name[9] = "zlib contexts: every stream exact";
+    _cc_name[10] = "gzip contexts: every stream exact";
+    var bad = 0;
+    var t = 0;
+    while (t < CC_THREADS) {
+        var s = alloc(CC_N);
+        var i = 0;
+        while (i < CC_N) { store8(s + i, ((i * (t + 3)) ^ (i >> 5)) & 255); i = i + 1; }
+        _cc_src[t] = s;
+        _cc_out[t] = alloc(CC_CAP);
+        _cc_back[t] = alloc(CC_N);
+        _cc_crc[t] = crc32(s, CC_N);
+        var k = 0;
+        while (k < CC_KINDS) {
+            var at = t * CC_KINDS + k;
+            var n = _cc_enc(t, k);
+            if (n > 0) {
+                _cc_ref[at] = alloc(n);
+                memcpy(_cc_ref[at], _cc_out[t], n);
+            }
+            _cc_refn[at] = n;
+            if (_cc_trip(t, k) != 1) { bad = bad + 1; }
+            k = k + 1;
+        }
+        t = t + 1;
+    }
+    assert_eq(bad, 0, "one thread alone: every kind round-trips, and again to the same bytes");
+    return 0;
+}
+
+fn test_four_threads_in_every_codec() {
+    _cc_begin(0, 9, 30);
+    assert_eq(_cc_run(), 1, "warm tables: four threads started");
+    _cc_judge(CC_THREADS * 9 * 30, "warm tables: 1,080 round trips by four threads");
+    return 0;
+}
+
+fn test_four_threads_meet_in_the_table_builders() {
+    _cc_begin(0, 9, 1);
+    var ok = 1;
+    var r = 0;
+    while (r < 5) {
+        store64(_sankoch_canary, 0);      # as alloc_reset() leaves it: the next call drops every table
+        if (_cc_run() != 1) { ok = 0; }
+        r = r + 1;
+    }
+    assert_eq(ok, 1, "cold tables: four threads started each time");
+    _cc_judge(CC_THREADS * 9 * 5, "cold tables: 180 round trips after 5 detected resets");
+    return 0;
+}
+
+fn test_four_threads_with_contexts_of_their_own() {
+    _cc_begin(9, 11, 60);
+    assert_eq(_cc_run(), 1, "contexts: four threads started");
+    _cc_judge(CC_THREADS * 2 * 60, "contexts: 480 zlib and gzip streams by four threads");
+    return 0;
+}
+
+fn main(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    # cxvm has no threads, and its guest's memory (about 8 MB) does not hold the codecs' tables.
+    assert_skip("cx: the codecs' tables do not fit the guest");
+    return assert_summary();
+    #endif
+    alloc_init();
+    _cc_setup();
+    test_four_threads_in_every_codec();
+    test_four_threads_meet_in_the_table_builders();
+    test_four_threads_with_contexts_of_their_own();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code != 0) { exit_code = 1; }   # exit keeps 8 bits: 256 failures would read as 0
+sys_exit_group(exit_code);
