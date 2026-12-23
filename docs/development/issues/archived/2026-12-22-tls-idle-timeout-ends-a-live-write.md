@@ -1,6 +1,8 @@
-# `tls_set_idle_timeout` ends a TLS write whose peer is reading steadily (Linux)
+# `tls_set_idle_timeout` ends a TLS write whose peer is reading steadily (Linux) — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
+> ✅ **RESOLVED in v6.8.1** (lane tls, commits `d34f0b055`, `64656db0f` and `119e5fd25`. A write ends only when nothing left the send queue for the whole timeout, on both backends and on Linux, macOS and Windows. Rows: tests/tcyr/crossos/tls_native_idle_write.tcyr, tests/tcyr/crypto/tls_libssl_idle_timeout.tcyr). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T4 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by sandhi 1.14.11 adopting the 6.7.22 idle timeout (the 6.8.0 fold wave).
 **Severity:** Medium — a healthy upload fails with `TLS_ERR_TIMEOUT` when the idle timeout is shorter than the time the

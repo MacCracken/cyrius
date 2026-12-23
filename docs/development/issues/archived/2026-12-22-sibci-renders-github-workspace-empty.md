@@ -1,6 +1,8 @@
-# sibci renders `${{ github.workspace }}` as empty, so a fold's CI step that uses it fails here and passes on GitHub
+# sibci renders `${{ github.workspace }}` as empty, so a fold's CI step that uses it fails here and passes on GitHub — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on main 027a18af4 (6.8.0).
+> ✅ **RESOLVED in v6.8.1** (lane tool, commit `e26f33407`, and `d96819f66`. A workflow step gets `github.workspace` and the other values its runner knows, and what earlier steps wrote to `$GITHUB_ENV`, `$GITHUB_PATH` and `$GITHUB_OUTPUT`; a program the box does not have is a SKIP by name. Rows: tests/gates/toolchain/dev_helpers_match_golden.sh). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on main 027a18af4 (6.8.0).
 **Placement:** 6.8.1 — tool lane, wave 1, unit L2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by sakshi 2.7.2 (the 6.8.0 fold wave).
 **Severity:** Low — a dev tool's false FAIL; no fold's release is wrong.

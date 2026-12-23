@@ -1,6 +1,8 @@
-# `lib/syscalls_x86_64_agnos.cyr` has no `thread_create`#117 / `thread_exit`#118 / `futex`#119 / `thread_self`#120 peers, and `lib/thread_agnos.cyr` is still serial
+# `lib/syscalls_x86_64_agnos.cyr` has no `thread_create`#117 / `thread_exit`#118 / `futex`#119 / `thread_self`#120 peers, and `lib/thread_agnos.cyr` is still serial — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed by agnos (2026-12-21). agnos has assigned and built the numbers in its 1.58.0 cut, where they
+> ✅ **RESOLVED in v6.8.1** (lane agnos, commits `1cc78866c`, `f463c4246`. `sys_thread_create`, `sys_thread_exit`, `sys_futex` and `sys_thread_self` are in the peer, and threads, the mutex, the blocking channel and thread-local slots run at the same time on agnos 1.58.0 and later; an older kernel keeps the serial body, from one binary (agent default a8). The filed thrx.cyr passes its 30 phases on 1.58.0 and 1.58.2 under qemu, with 4 CPUs and with 1; no physical agnos machine was run. Rows: tests/gates/platform/agnos_threads.sh). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — filed by agnos (2026-12-21). agnos has assigned and built the numbers in its 1.58.0 cut, where they
 are gated (`scripts/smoke/thread-ring3-smoke.sh`). Do not mint them here before agnos's `1.58.0` tag.
 **Placement:** 6.8.1 — agnos lane, wave 1, unit A1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Where:** `lib/syscalls_x86_64_agnos.cyr` (the `SysNrAgnos` constants after `SYS_BOOT_KERNEL`, and the wrappers);

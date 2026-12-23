@@ -1,6 +1,8 @@
-# The native TLS cache of PEM private keys does not survive `alloc_reset()`: a later accept crashes, or never returns
+# The native TLS cache of PEM private keys does not survive `alloc_reset()`: a later accept crashes, or never returns — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux: SIGSEGV in two cases, an endless loop in a third.
+> ✅ **RESOLVED in v6.8.1** (lane tls, commit `139a29607`. The decoded keys live on the freelist, and a decode that was refused memory is not remembered. Rows: tests/tcyr/crossos/tls_native_caches_survive_alloc_reset.tcyr, tests/data/mutants/tls_caches_reset.txt). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux: SIGSEGV in two cases, an endless loop in a third.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, from sigil, while the DER-key issue
 ([`2026-12-22-tls-server-der-key-parsed-per-accept.md`](2026-12-22-tls-server-der-key-parsed-per-accept.md)) was being checked.

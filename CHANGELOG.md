@@ -5184,7 +5184,7 @@ lane.
   "silent zero at init" on an ADDRESS of a later global. Its shapes are `var GP: *P3 = &GB;`, D17's `= GB`, a33's
   `W { GB, 1 }` and a34's `var GH: *P3 = (GB.s);`. The new `struct_field_ptr_slot.tcyr` draws two such warnings by
   design, and no gate lints `.tcyr` files.
-  [2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md](docs/development/issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
+  [2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md](docs/development/issues/archived/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
 
 ### The D1 stub reads every struct value a generic's `: T` / `: *T` / `: **T` return hands back that a plain fn refuses (lane dstub, wave 6)
 
@@ -5571,16 +5571,16 @@ Four issues left open, the only ones this release files for later:
 - [2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md](docs/development/issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md):
   aarch64's `f32v4` / `f64v2` value forms run a kernel loop where x86 emits one SIMD instruction (lane perf's review); a
   NEON direct emitter, placed at 6.8.2 beside rv64's SIMD.
-- [2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md](docs/development/issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md):
+- [2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md](docs/development/issues/archived/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md):
   cyrlint's init-order rule warns "silent zero at init" on every reference to a later global, where only one whose
   initializer runs at init is a zero; an address (`&GB`, D17's `= GB`, a33 / a34's slots) and a constant-initialized
   global already hold their value (lane fval's Blocked line, widened at the integration); a day-plus scanner repair,
   placed at 6.8.1 beside the seams.
-- [2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md](docs/development/issues/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md):
+- [2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md](docs/development/issues/archived/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md):
   `var l: P3 = mk2(l);` hands mk2 the new, unwritten l, where a method, an operator, a literal and an untyped
   initialiser read the outer one (lane dstub's review; older than 6.8.0). Which binding is meant is the user's call:
   placed at 6.8.1's decision round.
-- [2026-12-21-a-generic-stub-s-body-is-never-checked.md](docs/development/issues/2026-12-21-a-generic-stub-s-body-is-never-checked.md):
+- [2026-12-21-a-generic-stub-s-body-is-never-checked.md](docs/development/issues/archived/2026-12-21-a-generic-stub-s-body-is-never-checked.md):
   a D1 stub's body is read for its syntax only, so an uncalled stub with `l += GQ` of a struct local compiles; since
   6.7.16, and sret and a36 make more generics stubs (lane dstub's review). Checking every type rule there is a change to
   D1: placed at 6.8.1's decision round.

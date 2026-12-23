@@ -1,6 +1,8 @@
-# A TLS server parses a DER private key on every accept, a PEM key once — under a microsecond today
+# A TLS server parses a DER private key on every accept, a PEM key once — under a microsecond today — RESOLVED
 
-**Status:** 🟡 **OPEN** — measured 2026-12-22 on 6.8.0: the parse is 0.2–0.6 µs of a 1.4–5.7 ms accept, so there is
+> ✅ **RESOLVED in v6.8.1** (lane tls, commit `a8458e1a1`. A DER key joins the decode-once cache, with the parser that took it recorded, so an accept parses no key. Rows: tests/tcyr/crossos/tls_native_pem_key_once.tcyr). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — measured 2026-12-22 on 6.8.0: the parse is 0.2–0.6 µs of a 1.4–5.7 ms accept, so there is
 nothing to repair today. It is on file for the condition below.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T3 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check

@@ -1,6 +1,8 @@
-# The process-tree snapshot does not survive `alloc_reset()`: the next time limit overwrites the program's memory and can kill an unrelated process
+# The process-tree snapshot does not survive `alloc_reset()`: the next time limit overwrites the program's memory and can kill an unrelated process — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
+> ✅ **RESOLVED in v6.8.1** (lane proc, commit `75682a480`. Every kill lists the processes in a mapping of its own (agent default a7), so two threads whose limits run out together no longer share one list either. Rows: tests/tcyr/crossos/process_tree_survives_alloc_reset.tcyr, tests/data/mutants/process_kill.txt). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
 **Placement:** 6.8.1 — proc lane, wave 1, unit P1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, from sigil, by a search for further caches of that shape.
 **Severity:** High, to judge at triage. The archived issues of this shape were Medium, because only a program that reclaims memory between two of

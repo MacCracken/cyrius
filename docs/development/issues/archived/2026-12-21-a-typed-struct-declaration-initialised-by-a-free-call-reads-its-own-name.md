@@ -1,6 +1,8 @@
-# A typed struct declaration initialised by a free call reads its own, not-yet-written name: `var l: P3 = mk2(l);` reads the new l
+# A typed struct declaration initialised by a free call reads its own, not-yet-written name: `var l: P3 = mk2(l);` reads the new l — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-21 on main 5d558852d and on the dstub lane's tip (identical), x86_64.
+> ✅ **RESOLVED in v6.8.1** (lane bind, commit `0aa2fa107`, by the user's D3. `var l: P3 = mk2(l);` passes the outer `l`: the filed case is 11, where it was 10. So does every call whose result is written straight into the local; with no outer `l` it is *undefined variable 'l'*. Rows: tests/tcyr/crossos/own_initialiser_reads_outer.tcyr and tests/gates/frontend/own_initialiser_reads_outer.sh). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-21 on main 5d558852d and on the dstub lane's tip (identical), x86_64.
 **Placement:** 6.8.1 — bind lane, wave 1, unit B1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Decision (user, 2026-12-22, at the 6.8.1 open):** D3 — it reads the outer `l`, as every other form does; with no outer `l` it is refused, `undefined variable 'l'`.
 **Discovered:** 2026-12-21, by the review of 6.8.0's lane dstub (AGENT DEFAULT a36), checking the claim of commit

@@ -1,6 +1,8 @@
-# `lib/dynlib.cyr` keeps its library handles in `alloc()` memory: after `alloc_reset()`, `dynlib_open` returns a dead handle or another library's
+# `lib/dynlib.cyr` keeps its library handles in `alloc()` memory: after `alloc_reset()`, `dynlib_open` returns a dead handle or another library's — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
+> ✅ **RESOLVED in v6.8.1** (lane proc, commit `188f79e57`. Handles, the block behind `%fs` and libc's empty environ are mappings of their own (agent default a7), and `dynlib_close` undoes one open. Rows: tests/tcyr/crossos/dynlib_survives_alloc_reset.tcyr, tests/data/mutants/dynlib.txt). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux.
 **Placement:** 6.8.1 — proc lane, wave 1, unit P2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, from sigil, by a search for further caches of that shape.
 **Severity:** Medium — a crash, a missing symbol or the wrong library's function in a program that loads libraries through `lib/dynlib.cyr` and reclaims

@@ -1,6 +1,8 @@
-# sigil 3.16.0 refuses a time of 0, so `tls_native_set_time_unchecked` refuses every certificate once it is folded
+# sigil 3.16.0 refuses a time of 0, so `tls_native_set_time_unchecked` refuses every certificate once it is folded — RESOLVED
 
-**Status:** 🟡 **OPEN** — nothing is broken in 6.8.0, which folds sigil 3.14.10. Measured 2026-12-22 on a copy of `0a08e05ed`
+> ✅ **RESOLVED in v6.8.1** (lane tls, commit `449cf6100`, with the refold. cyrius's 0 stays its word for *unchecked* and is given to sigil as `X509_TIME_UNCHECKED` at the one entry of the path search (agent default a5). The filed script: tls_native_client_auth 671 passed, 0 failed; tls_native_refusal_log 220, 0). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — nothing is broken in 6.8.0, which folds sigil 3.14.10. Measured 2026-12-22 on a copy of `0a08e05ed`
 (6.8.0) with the unreleased sigil 3.16.0 bundle in `lib/`, x86_64 Linux: 67 rows of two test files fail.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by sigil's 3.16.0 release check, which runs cyrius's own tests on the new bundle.

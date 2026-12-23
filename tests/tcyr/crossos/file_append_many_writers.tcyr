@@ -1,7 +1,7 @@
 # file_append_many_writers.tcyr — 6.8.1: file_append_locked loses no record and tears none, whoever else is
 # appending to the file: other processes, or other threads of this one.
 #
-# ⛔ THE DEFECT (issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md). On agnos the append was a
+# ⛔ THE DEFECT (issues/archived/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md). On agnos the append was a
 # seek to the end and a write, under a lock. The lock there belongs to the PROCESS, so four threads of one
 # program (agnos 1.58.0 has them) were not held back and wrote over each other: 126 of 400 records lost,
 # measured on agnos 1.58.2 with 4 CPUs. The open is now O_APPEND on every target, and that kernel

@@ -133,7 +133,7 @@
 # 6.7.23: axis 25 boot_kernel#116 (issues/archived/2026-12-11-agnos-sys-boot-kernel-116-peer.md). Re-runnable
 # (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_peer_fake_kernel.sh`):
 # mutant: bootk_zeros lib/syscalls_x86_64_agnos.cyr sys_boot_kernel "op, fd, 0, 0)" => "op, fd)" -> "is one #116(1, 9, 0, 0) after a 7-argument call"
-# 6.8.1: axis 26 a pipe end and the keys (issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
+# 6.8.1: axis 26 a pipe end and the keys (issues/archived/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
 # Re-runnable, as axis 25's above:
 # mutant: keys_value lib/syscalls_x86_64_agnos.cyr - "var EP_KEYS = 0x20000;" => "var EP_KEYS = 0x10007;" -> "EP_KEYS is a target of #20 op 3"
 # mutant: hangup_is_no_answer lib/syscalls_x86_64_agnos.cyr fd_wait_ready "if (m > 0) { return 1; }" => "if (m == EPOLLIN || m == EPOLLOUT) { return 1; }" -> "no writer left: 1"

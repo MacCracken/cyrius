@@ -1,6 +1,8 @@
-# The native TLS backend loads a private key that is not the certificate's: handshakes fail, and only the peer says why
+# The native TLS backend loads a private key that is not the certificate's: handshakes fail, and only the peer says why — RESOLVED
 
-**Status:** 🟡 **OPEN** — run 2026-12-22 on 6.8.0 (0a08e05ed), x86_64 Linux: `tls_native_server_load_creds` and
+> ✅ **RESOLVED in v6.8.1** (lane tls, commits `3320abac8` and `7db3c6816`. The pair is checked inside the load, by a server and by a client (agent default a4): native answers `TLS_ERR_KEY_MISMATCH` (-25) and logs one event, libssl is asked with `SSL_CTX_check_private_key`. Rows: tests/tcyr/crossos/tls_native_key_pair.tcyr (71) and tests/tcyr/crypto/tls_libssl_key_pair.tcyr (32)). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — run 2026-12-22 on 6.8.0 (0a08e05ed), x86_64 Linux: `tls_native_server_load_creds` and
 `tls_accept_alloc` succeed for a P-256 certificate with another P-256 key, a P-384 key or an Ed25519 key. Found by reading;
 no consumer has reported it.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T3 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.

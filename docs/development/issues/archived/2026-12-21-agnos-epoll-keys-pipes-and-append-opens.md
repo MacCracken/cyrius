@@ -1,6 +1,8 @@
-# agnos 1.58.0: `fd_wait_ready` can wait on a pipe and on the keys, and `AO_APPEND` appends
+# agnos 1.58.0: `fd_wait_ready` can wait on a pipe and on the keys, and `AO_APPEND` appends — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed by agnos (2026-12-21). The kernel side is in agnos's 1.58.0 cut and gated there. No number is new.
+> ✅ **RESOLVED in v6.8.1** (lane agnos, commits `cf54bbf79` (pipe waits and `EP_KEYS`) and `02f3dc3a8` (`file_append_locked` opens with O_APPEND). All three asks. Rows: tests/gates/platform/agnos_peer_fake_kernel.sh, tests/tcyr/crossos/fd_wait_ready.tcyr and file_append_many_writers.tcyr). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — filed by agnos (2026-12-21). The kernel side is in agnos's 1.58.0 cut and gated there. No number is new.
 **Placement:** 6.8.1 — agnos lane, wave 1, unit A2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Where:** `lib/syscalls_x86_64_agnos.cyr` (`fd_wait_ready`, the epoll target constants), `lib/io.cyr` (`file_append_locked`).
 **Affects:** cyrius **6.7.24** (agnos's pin).

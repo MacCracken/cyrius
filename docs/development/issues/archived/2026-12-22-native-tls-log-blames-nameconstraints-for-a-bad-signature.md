@@ -1,6 +1,8 @@
-# With sigil's log on, native TLS reports a bad signature as "a name is outside a CA's nameConstraints" when both are wrong
+# With sigil's log on, native TLS reports a bad signature as "a name is outside a CA's nameConstraints" when both are wrong — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on 6.8.0 (`0a08e05ed`, sigil 3.14.10), x86_64 Linux: one row added to
+> ✅ **RESOLVED in v6.8.1** (lane tls, commit `221bc187a`. The log names the bad signature, and the names are not compared a second time for it. Rows: tests/tcyr/crossos/tls_native_refusal_log.tcyr). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on 6.8.0 (`0a08e05ed`, sigil 3.14.10), x86_64 Linux: one row added to
 `tls_native_refusal_log.tcyr` fails. The same with the unreleased sigil 3.16.0 in `lib/`.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T5 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check

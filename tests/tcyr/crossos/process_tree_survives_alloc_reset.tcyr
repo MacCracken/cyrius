@@ -7,7 +7,7 @@
 # thread had stored was SIGKILLed. And one list served every thread: of two threads whose time limits
 # ran out together, one lost its list and left what its command had started running. lib/regression.cyr's
 # twin had both faults, the CLI's adoption window the first
-# (issues/2026-12-22-process-tree-snapshot-does-not-survive-alloc-reset.md).
+# (issues/archived/2026-12-22-process-tree-snapshot-does-not-survive-alloc-reset.md).
 # Every kill maps a list of its own now.
 #
 # THE ROWS (Linux; those marked * on macOS too, which ends a process group and has no list; Windows and

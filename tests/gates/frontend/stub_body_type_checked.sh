@@ -1,5 +1,5 @@
 #!/bin/sh
-# stub_body_type_checked.sh — 6.8.1 (issues/2026-12-21-a-generic-stub-s-body-is-never-checked.md; the user's D4,
+# stub_body_type_checked.sh — 6.8.1 (issues/archived/2026-12-21-a-generic-stub-s-body-is-never-checked.md; the user's D4,
 # 2026-12-22: "an uncalled generic's body reports every type error a plain fn's would"). A generic with no scalar
 # instance (6.7.16's D1 stub) that nothing instantiates, and a trait default no impl inherits, were read for their
 # syntax alone, so a type error in one compiled (rc 0) until something called it at a type that built. Now the body is

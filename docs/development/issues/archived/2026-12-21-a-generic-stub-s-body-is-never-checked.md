@@ -1,6 +1,8 @@
-# A D1 stub's body is read for its syntax only: an uncalled generic with a type error in it compiles
+# A D1 stub's body is read for its syntax only: an uncalled generic with a type error in it compiles — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-21 on main 5d558852d and on 6.8.0's integration tip, x86_64; the released
+> ✅ **RESOLVED in v6.8.1** (lane bind, commit `c54ccd94d`, by the user's D4. The filed program is refused at the definition, in a plain fn's words and place. A generic, a generic method and a trait default nothing calls report every error that holds at every `T`; a use of a `T` value is left to each instance, and so are the four shapes the guide names. Rows: tests/gates/frontend/stub_body_type_checked.sh, 80 mutants. ecb, ach, pi and cass refuse both filed repros). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-21 on main 5d558852d and on 6.8.0's integration tip, x86_64; the released
 6.7.24 refuses both repros.
 **Placement:** 6.8.1 — bind lane, wave 1, unit B2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Decision (user, 2026-12-22, at the 6.8.1 open):** D4 — an uncalled generic's body reports every type error a plain fn's would.

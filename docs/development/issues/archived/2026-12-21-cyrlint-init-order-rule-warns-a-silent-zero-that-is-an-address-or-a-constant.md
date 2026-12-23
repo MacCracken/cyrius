@@ -1,6 +1,8 @@
-# cyrlint's init-order rule warns a "silent zero" where the value is an address or an already-set constant
+# cyrlint's init-order rule warns a "silent zero" where the value is an address or an already-set constant — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-21 with the released 6.7.24 cyrlint and on main fa6df5420 (6.8.0 in flight),
+> ✅ **RESOLVED in v6.8.1** (lane tool, commit `36d69e284`. The rule warns only on a read that is a zero: a later global emitted as data holds its value, and an address does not depend on when it is set. The compiler's own folders decide which is which. Rows: tests/gates/toolchain/cyrlint_init_order_data_and_address.sh, 85 mutants). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-21 with the released 6.7.24 cyrlint and on main fa6df5420 (6.8.0 in flight),
 x86_64.
 **Placement:** 6.8.1 — tool lane, wave 1, unit L1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-21, by the 6.8.0 fval lane (unit V1, its Blocked line); widened at the integration (the

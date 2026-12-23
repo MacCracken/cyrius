@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gate: a use of the declared name inside its own initialiser reads the OUTER binding, and with none it is undefined —
 # 6.8.1 (D3, the user's decision, 2026-12-22;
-# issues/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md).
+# issues/archived/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md).
 #
 # `var l: P3 = mk2(l);` in an inner block passed the NEW l, whose slot nothing had written, silently (the filed repro
 # exited 10, not 11). A receive that lets the call write straight into the local — a struct result over 8 bytes

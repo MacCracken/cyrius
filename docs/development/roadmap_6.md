@@ -227,19 +227,19 @@ the register picker the rv64 emitters are written against, so the port starts af
   driver list derived from `src/main*.cyr`, with a census. Then one `src/main_riscv64.cyr` for both hosts (shown for aarch64
   under qemu), `src/backend/riscv64/`, the syscall peer and map, the 70 self-host emitters, the DCE scan. Gates 1 – 3, and
   a qemu rehearsal of gate 4 (r1 == r2 under qemu-riscv64). Beside the seams, a tooling bite:
-  [cyrlint's init-order rule warns a "silent zero" that is an address or a constant](issues/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
+  [cyrlint's init-order rule warns a "silent zero" that is an address or a constant](issues/archived/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md)
   (placed by the 6.8.0 integration, 2026-12-21). Two decisions for 6.8.1's open round, from the 6.8.0 dstub review:
-  [a typed struct declaration initialised by a free call reads its own name](issues/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md)
-  and [a D1 stub's body is read for its syntax only](issues/2026-12-21-a-generic-stub-s-body-is-never-checked.md). And
+  [a typed struct declaration initialised by a free call reads its own name](issues/archived/2026-12-21-a-typed-struct-declaration-initialised-by-a-free-call-reads-its-own-name.md)
+  and [a D1 stub's body is read for its syntax only](issues/archived/2026-12-21-a-generic-stub-s-body-is-never-checked.md). And
   agnos's two filings (the user, 2026-12-21: "added issues by agnos will
   go into 6.8.1 work"), both waiting on agnos's `1.58.0` tag, which assigns the numbers:
-  [the `thread_create` #117 – `thread_self` #120 peers, and `lib/thread_agnos.cyr` made concurrent](issues/2026-12-21-agnos-sys-thread-117-120-peers.md)
-  and [`fd_wait_ready` on a pipe and on the keys, and `AO_APPEND`](issues/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
+  [the `thread_create` #117 – `thread_self` #120 peers, and `lib/thread_agnos.cyr` made concurrent](issues/archived/2026-12-21-agnos-sys-thread-117-120-peers.md)
+  and [`fd_wait_ready` on a pipe and on the keys, and `AO_APPEND`](issues/archived/2026-12-21-agnos-epoll-keys-pipes-and-append-opens.md).
   And four finds of the 6.8.0 fold wave (2026-12-22, the agent's placement), three in `lib/` and one in sibci:
-  [the native TLS system roots do not survive `alloc_reset()`](issues/2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md),
-  [`tls_set_idle_timeout` ends a live write](issues/2026-12-22-tls-idle-timeout-ends-a-live-write.md),
-  [the Windows peer has no `sys_recvmsg`](issues/2026-12-22-windows-peer-lacks-sys-recvmsg.md) and
-  [sibci renders `github.workspace` as empty](issues/2026-12-22-sibci-renders-github-workspace-empty.md).
+  [the native TLS system roots do not survive `alloc_reset()`](issues/archived/2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md),
+  [`tls_set_idle_timeout` ends a live write](issues/archived/2026-12-22-tls-idle-timeout-ends-a-live-write.md),
+  [the Windows peer has no `sys_recvmsg`](issues/archived/2026-12-22-windows-peer-lacks-sys-recvmsg.md) and
+  [sibci renders `github.workspace` as empty](issues/archived/2026-12-22-sibci-renders-github-workspace-empty.md).
 - **6.8.2** — rv64 whole under qemu and shipped as a cross compiler (gate 5): scalar float, SIMD (per-lane scalar under
   RV64GC), u128, struct pairs, the remaining emitters, the CLI and install plumbing, a CI arm, the corpus column. Beside
   it, as a lane: [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)

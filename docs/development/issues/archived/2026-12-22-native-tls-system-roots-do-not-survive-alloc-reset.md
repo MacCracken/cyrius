@@ -1,6 +1,8 @@
-# The native TLS system root set does not survive `alloc_reset()`: the next `tls_connect` reads it out of reused memory
+# The native TLS system root set does not survive `alloc_reset()`: the next `tls_connect` reads it out of reused memory — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux (exit 139 on the third connect).
+> ✅ **RESOLVED in v6.8.1** (lane tls, commit `7784b8316`. The root sets, their bundle and a Windows store's trust policy live on the freelist, where neither `alloc_reset()` nor a scope reaches. A crash bug, no ledger id (agent default a15). Rows: tests/tcyr/crossos/tls_native_caches_survive_alloc_reset.tcyr and its poisoned twin). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0, x86_64 Linux (exit 139 on the third connect).
 **Placement:** 6.8.1 — tls lane, wave 1, unit T2 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by the independent check of sandhi 1.14.11 (the 6.8.0 fold wave).
 **Severity:** High — a crash in any program that reclaims memory between `https://` requests and uses the default trust;

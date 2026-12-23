@@ -1,6 +1,8 @@
-# With sigil 3.16.0, two nameConstraints checks that sigil refuses to run use up the whole budget of a TLS path search
+# With sigil 3.16.0, two nameConstraints checks that sigil refuses to run use up the whole budget of a TLS path search — RESOLVED
 
-**Status:** 🟡 **OPEN** — nothing is broken in 6.8.0, which folds sigil 3.14.10. Measured 2026-12-22 on a copy of `0a08e05ed`
+> ✅ **RESOLVED in v6.8.1** (lane tls, commit `449cf6100`, with the refold. A check over sigil's limit, which compares no name, is charged nothing (agent default a5). The filed script connects in all eight rows. Rows: `test_budget_over_limit` in tests/tcyr/crossos/tls_native_name_constraints.tcyr and tests/gates/platform/tls_native_name_constraints_openssl.sh). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — nothing is broken in 6.8.0, which folds sigil 3.14.10. Measured 2026-12-22 on a copy of `0a08e05ed`
 (6.8.0) with the unreleased sigil 3.16.0 bundle in `lib/`, x86_64 Linux. No existing test row notices it.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T1 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check

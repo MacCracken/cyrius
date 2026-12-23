@@ -1,6 +1,8 @@
-# The native hostname check reads past a malformed `subjectAltName` into what follows it, and matches a name there
+# The native hostname check reads past a malformed `subjectAltName` into what follows it, and matches a name there — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on `0a08e05ed` (6.8.0, sigil 3.14.10), x86_64 Linux: `tls_connect` accepts a
+> ✅ **RESOLVED in v6.8.1** (lane tls, commit `423d2a303`. A malformed list names no host, not even one before the damage (agent default a6), and native TLS's DER readers keep to the element they read in. A bug, no ledger id: only a CA the program trusts can sign such a certificate. Rows: tests/tcyr/crossos/tls_hostname_verdicts.tcyr, tests/data/mutants/tls_san.txt). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on `0a08e05ed` (6.8.0, sigil 3.14.10), x86_64 Linux: `tls_connect` accepts a
 server certificate that OpenSSL 4.1.1, Python's `ssl` (OpenSSL 3.5.10) and cyrius's own libssl backend refuse.
 **Placement:** 6.8.1 — tls lane, wave 1, unit T5 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22 during sigil's 3.16.0 release check

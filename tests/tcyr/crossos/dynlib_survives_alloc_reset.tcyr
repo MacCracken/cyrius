@@ -6,7 +6,7 @@
 # handle that found nothing, or another library's; the next library's imports were looked up through
 # the dead ones; and libc wrote errno into the program's data. dynlib_close had a fault of its own: it
 # left the closed library listed, so the next dynlib_open answered a dead handle, with no reset at all
-# (issues/2026-12-22-dynlib-handles-do-not-survive-alloc-reset.md).
+# (issues/archived/2026-12-22-dynlib-handles-do-not-survive-alloc-reset.md).
 #
 # THE ROWS (x86_64 Linux, the one target the loader serves; every other one asserts its refusals).
 # Each group runs in a child of its own, so a crash is that group's red rows and the loader starts

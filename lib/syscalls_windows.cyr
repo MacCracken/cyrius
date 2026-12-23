@@ -1288,7 +1288,7 @@ fn sys_fdatasync(fd): i64 { return syscall(75, fd); }
 # ================================================================
 # This peer is STANDALONE, so a wrapper the other peers grew was undefined here until somebody met
 # it: a program that merely reached sys_recvmsg, sys_fstat or sys_getuid was refused with "reachable
-# undefined function(s)" (issues/2026-12-22-windows-peer-lacks-sys-recvmsg.md). Each one below has
+# undefined function(s)" (issues/archived/2026-12-22-windows-peer-lacks-sys-recvmsg.md). Each one below has
 # its twins' arity and return type.
 #   - One is REAL: sys_clock_gettime, over the two clocks the PE backend already routes.
 #   - Every other one declines with -38 (-ENOSYS) and touches no argument. Never 0: a caller must

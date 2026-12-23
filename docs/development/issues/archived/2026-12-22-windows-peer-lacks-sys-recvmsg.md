@@ -1,6 +1,8 @@
-# `sys_recvmsg` is undefined in a Windows build; its twin `sys_sendmsg` is defined there
+# `sys_recvmsg` is undefined in a Windows build; its twin `sys_sendmsg` is defined there — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0.
+> ✅ **RESOLVED in v6.8.1** (lane proc, commit `801b3f343`. `sys_recvmsg` and 45 more wrappers Linux and macOS have are defined on Windows; all but `sys_clock_gettime` answer -38 and write nothing, and `sys_readlink` alone stays undefined, on purpose. Rows: tests/gates/platform/peer_wrapper_census.sh, which compares the peers, and tests/tcyr/crossos/peer_wrappers_every_target.tcyr). CHANGELOG [6.8.1]
+
+**Status:** ✅ **RESOLVED in v6.8.1** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on the released 6.8.0.
 **Placement:** 6.8.1 — proc lane, wave 1, unit P3 (placed at the 6.8.1 open, 2026-12-22) — never 7.x.
 **Discovered:** 2026-12-22, by mabda 4.5.5 (the 6.8.0 fold wave; mabda's roadmap row M10).
 **Severity:** Low — a warning, and exit 1 from a raw `cycc` compile; no wrong value.

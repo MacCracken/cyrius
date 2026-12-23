@@ -5,7 +5,7 @@
 #
 # THE DEFECT. Through 6.8.0 every agnos thread ran inline inside thread_create, mutex_lock was a store, a
 # full channel answered -1 and thread-local slots were one static array. agnos 1.58.0 gave ring 3 threads
-# and none of it could reach them (issues/2026-12-21-agnos-sys-thread-117-120-peers.md).
+# and none of it could reach them (issues/archived/2026-12-21-agnos-sys-thread-117-120-peers.md).
 #
 # HOW IT RUNS WITHOUT AGNOS. tests/fixtures/agnos_threads_kernel.cyr runs the agnos program under ptrace
 # and answers its calls with Linux's own (clone, futex, munmap ...): the threads are real, they interleave,
