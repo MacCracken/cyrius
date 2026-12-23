@@ -22,7 +22,7 @@
 #   4  what only agnos has: the machine's slot table running out, the detached exit that unmaps its own
 #      stack, the overrun words, a thread_create nobody primed (a raw thread's slots), a forked child
 #      that got its dead grandparent's pid back, and one forked while the lists' lock was held
-#   5  the stand-in kernel itself: what it must not call broken, and what it must
+#   5  the stand-in kernel itself: what it must not call broken, what it must, and its own table
 #
 # mutant: never_asks lib/syscalls_x86_64_agnos.cyr _agnos_threads "        if (sys_thread_self(THS_TID, 0) >= 0) { v = 1; }" => "" -> "threads made"
 # mutant: rsp_at_top lib/thread_agnos.cyr _thr_start "    store64(&d + 8, slots - 8);" => "    store64(&d + 8, slots);" -> "contract"
@@ -37,6 +37,7 @@
 # mutant: unmaps_in_use lib/thread_agnos.cyr _thr_reap "        if (e != mine && load64(e + _THU_BASE) != 0 && load64(e + _THU_USED) == 0) {" => "        if (e != mine && load64(e + _THU_BASE) != 0) {" -> "the kernel's contract holds"
 # mutant: stands_on_the_gone tests/fixtures/agnos_threads_kernel.cyr _k_stack_in "load64(t + T_GONE) == 0 && " => "" -> "a mapping handed out again after its thread unmapped it"
 # mutant: blind_to_a_live_stack tests/fixtures/agnos_threads_kernel.cyr _k_stack_in "{ hit = 1; }" => "{ hit = 0; }" -> "a munmap under a thread that stands there is still a broken contract"
+# mutant: ended_threads_kept tests/fixtures/agnos_threads_kernel.cyr _k_ended "if (w != load64(t)) {" => "if (w == 1) {" -> "threads that have ended take no room"
 # mutant: futex_no_wake lib/sync.cyr mutex_unlock "        sys_futex(m, FUTEX_WAKE, 1, 0);" => "        sys_sched_yield();" -> "threads"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -168,7 +169,6 @@ must(thread_create(&quick, 0) == 0, 2);
 must(thread_create_detached(&quick, 0) == 0, 3);
 atomic_store(&go, 1);
 thread_join(hs[0]);
-sleep_ms(20);
 var h = thread_create(&quick, 0);
 must(h != 0, 4);
 thread_join(h);
@@ -380,6 +380,28 @@ agnos under "$T/under.cyr"
 run under 48
 ends under 99 "a munmap under a thread that stands there is still a broken contract, in the same range"
 check "and it is the only one" "1 1" "$(rep under bad) $(grep -c 'a munmap under a live thread' "$T/under.out" || true)"
+# Seventy processes, each a child of the last. The first thread of each starts a second and leaves, and Linux
+# reports it only once the second is over: 70 threads alive, 70 more that have ended and were not reported.
+{ cat "$T/prelude"; cat <<'SRC'; } > "$T/chain.cyr"
+fn link(k): i64 {
+    if (k == 0) { sys_exit(7); }
+    var p = sys_fork();
+    if (p == 0) {
+        must(thread_create_detached(&link, k - 1) == 1, 3);
+        sys_thread_exit();
+    }
+    must(p > 0, 4);
+    var s = sys_waitpid(p);
+    while (s == 0 - 2) { sleep_ms(1); s = sys_waitpid(p); }
+    sys_exit(WEXITSTATUS(s));
+    return 0;
+}
+must(thread_create_detached(&link, 69) == 1, 3);
+sys_thread_exit();
+SRC
+agnos chain "$T/chain.cyr"
+run chain 100
+ends chain 7 "threads that have ended take no room in the stand-in's table, reported or not"
 
 echo ""
 if [ "$fails" = 0 ]; then
