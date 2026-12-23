@@ -453,10 +453,15 @@ fn PARSE_SWITCH(S): i64 {
                 STI(S, GTI(S) + 1);
                 # Patch table entry: table[val - min] = body_cp - table_cp
                 var body_cp = GCP(S);
-                var toff = (val - case_min) * 4 + table_cp;
-                var ta = _codebuf_base + toff;
-                var trel = body_cp - table_cp;
-                S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF));
+                # 6.8.1: only an entry the table has. After an earlier error the two walks can part, and a `case` the
+                # pre-scan never saw wrote past the code buffer: SIGSEGV after the errors, not exit 1.
+                if (val >= case_min && val <= case_max) {
+                    var toff = (val - case_min) * 4 + table_cp;
+                    var ta = _codebuf_base + toff;
+                    var trel = body_cp - table_cp;
+                    S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF));
+                }
+                elif (_had_error == 0) { ERR_MSG(S, "a case the switch's own scan did not see", 40); }
                 # Parse case body
                 var cgo = 1;
                 while (cgo == 1) {

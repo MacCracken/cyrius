@@ -58,6 +58,9 @@
 #     RED (they hang again) ONLY IF the SKIP_GENERICS guard is also removed; with the
 #     guard in place this mutation is green, correctly showing the backstop is defence
 #     in depth and not the primary fix.
+#   * 6.8.1: a `switch` after earlier errors. Its pre-scan and its body can see different `case`s then, and one the
+#     pre-scan never saw wrote its jump-table entry past the code buffer: SIGSEGV after the four errors.
+# mutant: sw_entry_unbounded src/frontend/parse/switch.cyr PARSE_SWITCH "if (val >= case_min && val <= case_max) {" => "if (0 == 0) {" -> "case 140737488355327] — died by SIGNAL"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -149,6 +152,7 @@ struct S<
 struct S<T
 enum E<
 enum E<T
+switch ) { case 9 : { switch ( { case : { match ( { { if ) } } } { } } } case 3 case 4 case 6 } } case 140737488355327
 FRAGS
 
 # ── AXIS 2 — ⭐ ANTI-VACUOUS. Valid programs must still compile AND RUN correctly.
