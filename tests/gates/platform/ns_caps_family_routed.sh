@@ -21,8 +21,7 @@
 # Axes:
 #   A  the ELF-aarch64 chain has exactly one row per x86 number, landing on the aarch64
 #      number the COMMITTED KERNEL TABLE gives for that name (tests/data/syscalls/*.tbl — an
-#      outside fact; the rows are DECODED from the instruction words, never read off a
-#      comment), below every row that compares against its product, above the alias band.
+#      outside fact), below every row that compares against its product, above the alias band.
 #   B  x86_64-linux / aarch64-linux / macOS / Windows peers declare each SYS_* as the x86
 #      number; the agnos peer declares NONE (a Linux number there issues a live agnos call —
 #      that peer's own documented rule); AUDIT_ARCH_NATIVE is the right AUDIT_ARCH_* value.
@@ -37,7 +36,7 @@
 #      ns_rootfs_syscalls.tcyr on pi is; this leg settles WHICH syscall the chain issues.
 #
 # MUTATION LEDGER (each on a scratch copy, gate re-run, discarded):
-#   1. delete the `chroot 161→51` EW row                 -> FAIL A ("NO row for x86 chroot
+#   1. delete the `chroot 161→51` row                    -> FAIL A ("NO row for x86 chroot
 #      (161) … reaches the aarch64 kernel verbatim as `sethostname`") and FAIL D (strace shows
 #      sethostname, no chroot)
 #   2. move the `chroot 161→51` row ABOVE getsockname 51→204 -> FAIL A (row … BELOW it matches
@@ -52,16 +51,17 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 
-ARM=src/backend/aarch64/emit.cyr
+. "$ROOT/tests/gates/syscall_rows.inc"
 KA=tests/data/syscalls/aarch64.tbl
 KX=tests/data/syscalls/x86_64.tbl
 CC=${CYCC:-"$ROOT/build/cycc"}
-for f in "$ARM" "$KA" "$KX" "$CC"; do
+for f in "$KA" "$KX" "$CC"; do
     [ -e "$f" ] || { echo "FAIL: ns_caps_family_routed: missing $f"; exit 1; }
 done
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ns_caps_family_routed: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
+sysx_rows aarch64 > "$D/rows" 2>&1 || { cat "$D/rows"; exit 1; }
 FAIL=0
 bad() { echo "FAIL: ns_caps_family_routed: $1"; FAIL=1; }
 ok()  { echo "  ok: $1"; }
@@ -69,9 +69,9 @@ ok()  { echo "  ok: $1"; }
 CALLS="unshare chroot pivot_root capget capset process_vm_readv process_vm_writev mknodat"
 
 # ── axes A + B + C: static ─────────────────────────────────────────────────────────────
-python3 - "$ARM" "$KA" "$KX" "$ROOT" "$CALLS" <<'PY' || FAIL=1
+python3 - "$D/rows" "$KA" "$KX" "$ROOT" "$CALLS" <<'PY' || FAIL=1
 import re, sys, os
-arm, ka, kx, ROOT, calls = sys.argv[1:6]
+rowsp, ka, kx, ROOT, calls = sys.argv[1:6]
 CALLS = calls.split()
 bad = []
 
@@ -96,40 +96,7 @@ except KeyError as e:
     print(f"FAIL: ns_caps_family_routed: {e} is not in the committed kernel tables")
     sys.exit(1)
 
-# The ELF arm of ESYSXLAT = the function body minus its `_TARGET_MACHO == 2` branch.
-src = open(arm, encoding='utf-8').read()
-i = src.index('fn ESYSXLAT(S): i64 {')
-d, j = 0, i
-while j < len(src):
-    if src[j] == '{': d += 1
-    elif src[j] == '}':
-        d -= 1
-        if d == 0: break
-    j += 1
-body = src[i:j]
-m = body.find('_TARGET_MACHO == 2')
-k = body.index('{', m); d, e = 0, k
-while e < len(body):
-    if body[e] == '{': d += 1
-    elif body[e] == '}':
-        d -= 1
-        if d == 0: break
-    e += 1
-elf = body[:m] + body[e:]
-
-# cmp x8,#imm = 0xF100011F | imm<<10 ; movz x8,#imm = 0xD2800008 | imm<<5. Rn/Rd are in the
-# mask on purpose: dropping them admits the arg-shift movz words (x0..x5) as fake rows.
-words = [int(w, 16) for w in re.findall(r'EW\(S,\s*0x([0-9A-Fa-f]{8})\)', elf)]
-rows, pend = [], None
-for w in words:
-    if (w & 0xFF0003FF) == 0xF100011F:
-        pend = (w >> 10) & 0xFFF
-    elif (w & 0xFFE0001F) == 0xD2800008 and pend is not None:
-        rows.append((pend, (w >> 5) & 0xFFFF)); pend = None
-if len(rows) < 40:
-    print(f"FAIL: ns_caps_family_routed: only {len(rows)} ELF rows decoded (floor 40) — the "
-          f"encoding or the function shape moved and axis A inspects nothing")
-    sys.exit(1)
+rows = [tuple(int(v) for v in ln.split()[:2]) for ln in open(rowsp, encoding='utf-8')]
 first_alias = min((n for n, (a, _) in enumerate(rows) if a >= 1000), default=len(rows))
 
 # ── axis A ─────────────────────────────────────────────────────────────────────────────

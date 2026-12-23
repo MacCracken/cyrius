@@ -374,6 +374,7 @@ for x in src lib cbt bootstrap; do cp -R "$x" "$T/$x" || { echo "FAIL: cannot st
 cp -R tests/data/syscalls "$T/tests/data/syscalls" \
   && cp programs/gen_syscall_xlat.cyr "$T/programs/" \
   && cp cyrius.cyml VERSION "$T/" \
+  && cp tests/gates/syscall_rows.inc "$T/tests/gates/" \
   && cp tests/gates/platform/syscall_xlat_generated.sh "$T/tests/gates/platform/" \
   && cp tests/gates/toolchain/cybs_if_else_rbx.sh "$T/tests/gates/toolchain/" \
   && cp tests/gates/toolchain/audit_scope_covers_suite.sh "$T/tests/gates/toolchain/" \

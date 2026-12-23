@@ -182,8 +182,9 @@ check "the riscv64 compiler builds" yes "$(build "$CC" src/main_riscv64.cyr "$D/
 check "R a program that exits 3, and one that sets no exit value, build for riscv64" "yes yes" \
     "$(build "$D/ccr" "$D/rx3.cyr" "$D/rx3") $(build "$D/ccr" "$D/rx0.cyr" "$D/rx0")"
 rforged() {   # rforged <compiler> <out> <label> <want>: the forged secure start, or the reason there is none yet
-    if drv_notyet main_riscv64 -; then drv_notyet_row "$3"; return; fi
-    check "$3: it builds" yes "$(build "$1" "$T" "$2")"
+    built=$(build "$1" "$T" "$2")
+    if [ "$built" != yes ] && drv_notyet main_riscv64 "$2.err"; then drv_notyet_row "$3"; return; fi
+    check "$3: it builds" yes "$built"
     rc=0; timeout 120 qemu-riscv64 "$2" > "$2.out" 2>&1 || rc=$?
     check "$3" "$4" "$rc $(tail -1 "$2.out")"
 }

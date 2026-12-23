@@ -16,7 +16,7 @@
 #      #ifdefs and lists the public fns (no leading `_`) with their parameter counts. A fixture tree
 #      proves it takes the right arms and joins a header over two lines; every lib/syscalls*.cyr is read
 #      for at least one target (a new peer file needs a row in TARGETS); a floor per target.
-#   2  the census: a fn on any target is on all seven, or a row of ALLOW covers it. A row that no longer
+#   2  the census: a fn on any target is on all eight, or a row of ALLOW covers it. A row that no longer
 #      excuses anything is RED too: it would excuse the next drift under that name.
 #   3  one parameter count per name on Linux, macOS, cx and Windows. agnos is not compared: its kernel
 #      takes a length beside a path (sys_open(name, namelen, flags)), and its peer keeps that shape.
@@ -29,6 +29,7 @@
 # mutant: recvmsg_gone lib/syscalls_windows.cyr - "fn sys_recvmsg(fd, msghdr, flags): i64 { return 0 - 38; }\n" => "" -> "2: sys_recvmsg is not on windows"
 # mutant: one_peer_only lib/syscalls_linux_common.cyr - "fn sys_recvmsg(fd, msghdr, flags): i64 {" => "fn sys_newthing(fd): i64 { return 0 - 38; }\nfn sys_recvmsg(fd, msghdr, flags): i64 {" -> "2: sys_newthing is not on windows"
 # mutant: arity lib/syscalls_windows.cyr - "fn sys_accept4(fd, srcaddr, srcaddrlen, flags)" => "fn sys_accept4(fd, srcaddr, srcaddrlen)" -> "3: sys_accept4 takes"
+# mutant: riscv64_gone lib/syscalls_riscv64_linux.cyr - "fn sys_inotify_init(): i64 { return syscall(SYS_INOTIFY_INIT1, 0); }\n" => "" -> "2: sys_inotify_init is not on linux-riscv64"
 # mutant: stale_row lib/syscalls_windows.cyr - "fn sys_recvmsg(fd, msghdr, flags): i64 { return 0 - 38; }\n" => "fn sys_recvmsg(fd, msghdr, flags): i64 { return 0 - 38; }\nfn sys_readlink(path, buf, n): i64 { return 0 - 38; }\n" -> "2: the row for sys_readlink"
 # CHANGELOG [6.8.1]
 set -u
@@ -45,6 +46,7 @@ trap 'rm -rf "$T"' EXIT INT TERM
 cat > "$T/targets" <<'EOT'
 linux-x86 150 CYRIUS_TARGET_LINUX CYRIUS_ARCH_X86
 linux-arm 150 CYRIUS_TARGET_LINUX CYRIUS_ARCH_AARCH64
+linux-riscv64 150 CYRIUS_TARGET_LINUX CYRIUS_ARCH_RISCV64
 macos-x86 150 CYRIUS_TARGET_MACOS CYRIUS_ARCH_X86
 macos-arm 150 CYRIUS_TARGET_MACOS CYRIUS_ARCH_AARCH64
 cx 150 CYRIUS_TARGET_CX

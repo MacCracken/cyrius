@@ -39,7 +39,7 @@ cd "$ROOT" || exit 1
 unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE CYRIUS_POISON CYRIUS_WX
 ulimit -c 0
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-WINEPREFIX="$T/wp"; export WINEPREFIX
+export WINEPREFIX="$T/wp"
 trap '_wine_down "$WINEPREFIX"; rm -rf "$T"' EXIT
 
 cat > "$T/truth.src" <<'EOF'

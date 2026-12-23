@@ -1294,467 +1294,112 @@ fn ESYSXLAT(S): i64 {
         _esx_arm(S, 73, 131);  # flock 73→131
         return 0;
     }
-    # Emit: compare x8 against known x86 numbers, replace with aarch64
-    # x86:0=read→a64:63, x86:1=write→a64:64, x86:2=open→a64:56
-    # x86:3=close→a64:57, x86:12=brk→a64:214, x86:60=exit→a64:93
-    # x86:228=clock_gettime→a64:113
-    # ⚠ v6.6.5: this list used to claim "x86:59=execve→a64:221, x86:57=fork→a64:220". NO
-    # such rows exist in this arm and `git log -S` finds no sign they ever did — 59 and 57
-    # are sources only in the _TARGET_MACHO branch above. Corrected rather than deleted
-    # because a summary that names rows the chain does not have is how an audit of the
-    # chain gets read off the comment instead of off the code.
-    # Implemented as chained: cmp x8, #N; b.ne +8; movz x8, #M
-    # x86→aarch64 syscall translation (cmp/b.ne/movz chain)
-    # read: 0→63     movz x8,#63  = 0xD28007E8
-    EW(S, 0xF100011F); EW(S, 0x54000041); EW(S, 0xD28007E8);
-    # write: 1→64    movz x8,#64  = 0xD2800808
-    EW(S, 0xF100051F); EW(S, 0x54000041); EW(S, 0xD2800808);
-    # open: 2→56 + arg-shift to openat(AT_FDCWD,path,flags,mode). aarch64-Linux
-    # has NO open(2); the compiler's `enum Sys` uses x86 open=2 (correct for the
-    # x86-hosted cross-compiler, which is ESYSXLAT-free), but the EMITTED native
-    # aarch64 code must call openat(56) with AT_FDCWD inserted as the dirfd.
-    # open(path,flags,mode) in x0/x1/x2 → openat(AT_FDCWD,path,flags,mode) in
-    # x0/x1/x2/x3. Without the shift, `path` sat in the dirfd slot → EFAULT, so
-    # READFILE returned 0 and PREPROCESS expanded ZERO includes — which is why
-    # native aarch64 self-host (never gated until v6.0.45) failed with
-    # 'undefined variable _TARGET_MACHO'. The Mach-O path does the inverse
-    # (openat→open) shift above. cmp x8,#2; b.ne +24 (skip 5); mov x3,x2;
-    # mov x2,x1; mov x1,x0; movn x0,#99(AT_FDCWD=-100); movz x8,#56.
-    EW(S, 0xF100091F); EW(S, 0x540000C1);
-    EW(S, 0xAA0203E3); EW(S, 0xAA0103E2); EW(S, 0xAA0003E1); EW(S, 0x92800C60);
-    EW(S, 0xD2800708);
-    # close: 3→57    movz x8,#57  = 0xD2800728
-    EW(S, 0xF1000D1F); EW(S, 0x54000041); EW(S, 0xD2800728);
-    # brk: 12→214    movz x8,#214 = 0xD2801AC8
-    EW(S, 0xF100311F); EW(S, 0x54000041); EW(S, 0xD2801AC8);
-    # exit: 60→93    movz x8,#93  = 0xD2800BA8
-    EW(S, 0xF100F11F); EW(S, 0x54000041); EW(S, 0xD2800BA8);
-    # clock_gettime: 228→113  movz x8,#113 = 0xD2800E28
-    EW(S, 0xF103911F); EW(S, 0x54000041); EW(S, 0xD2800E28);
-    # mmap: 9→222       cmp x8,#9 = 0xF100251F; movz x8,#222 = 0xD2801BC8
-    EW(S, 0xF100251F); EW(S, 0x54000041); EW(S, 0xD2801BC8);
-    # mprotect: 10→226  cmp x8,#10 = 0xF100291F; movz x8,#226 = 0xD2801C48
-    EW(S, 0xF100291F); EW(S, 0x54000041); EW(S, 0xD2801C48);
-    # munmap: 11→215    cmp x8,#11 = 0xF1002D1F; movz x8,#215 = 0xD2801AE8
-    EW(S, 0xF1002D1F); EW(S, 0x54000041); EW(S, 0xD2801AE8);
-    # getpid: 39→172    cmp x8,#39 = 0xF1009D1F; movz x8,#172 = 0xD2801588
-    EW(S, 0xF1009D1F); EW(S, 0x54000041); EW(S, 0xD2801588);
-    # v6.2.27: pipe 22 → pipe2 59 + flags=0. aarch64-Linux has NO pipe(2)
-    # (22 is epoll_pwait there); only pipe2(fds, flags). Raw `syscall(22, &fds)`
-    # is a sanctioned x86-canonical call (_SC_ARITY n==22 → 1 arg, parse/expr/closure.cyr)
-    # used by tests/tcyr/platform/process.tcyr's fork+pipe group and any consumer issuing a
-    # bare pipe. Untranslated, x8=22 ran epoll_pwait(garbage) → -EINVAL, garbage
-    # rfd/wfd → downstream SIGSEGV/SIGILL. Same self-host-blind class as the v6.2.10
-    # socket + v6.2.24 getdents64 gaps (cycc self-host never issues pipe). pipe(fds)
-    # x0 → pipe2(fds, 0) x0/x1: set flags=0 in x1, then x8=59. cmp x8,#22; b.ne +12
-    # (skip 2); movz x1,#0; movz x8,#59 (pipe2). aarch64-linux-gnu-as verified.
-    EW(S, 0xF100591F); EW(S, 0x54000061); EW(S, 0xD2800001); EW(S, 0xD2800768);
-    # v6.2.10: net.cyr socket surface on aarch64-Linux. lib/net.cyr issues the
-    # x86 socket syscall NUMBERS (SYS_SOCKET=41, SYS_CONNECT=42, ... + raw
-    # fcntl 72 / poll 7) and relies on ESYSXLAT to renumber them — but those
-    # renumbers existed ONLY in the _TARGET_MACHO==2 branch (added v6.0.59 for
-    # macOS), never here. So on native aarch64-Linux EVERY net.cyr INET call hit
-    # the wrong syscall (socket 41 → pivot_root → -EPERM; fcntl 72 → pselect6;
-    # poll 7 → fsetxattr), i.e. ALL of tcp_socket / net_connect_nb / the new v6
-    # surface was silently broken. cycc self-host never exercises net, so it went
-    # unseen until net_v6_connect.tcyr ran on real pi hardware. Pure renumbers
-    # (x86 + aarch64-Linux share the socket/fcntl arg layouts); movz x8. Mirrors
-    # the macho socket block. See 2026-06-15-cyrius-net-v6-darwin.md.
-    EW(S, 0xF100A51F); EW(S, 0x54000041); EW(S, 0xD28018C8);  # socket      41→198
-    EW(S, 0xF100A91F); EW(S, 0x54000041); EW(S, 0xD2801968);  # connect     42→203
-    EW(S, 0xF100AD1F); EW(S, 0x54000041); EW(S, 0xD2801948);  # accept      43→202
-    EW(S, 0xF100C11F); EW(S, 0x54000041); EW(S, 0xD2801A48);  # shutdown    48→210
-    EW(S, 0xF100C51F); EW(S, 0x54000041); EW(S, 0xD2801908);  # bind        49→200
-    EW(S, 0xF100C91F); EW(S, 0x54000041); EW(S, 0xD2801928);  # listen      50→201
-    EW(S, 0xF100CD1F); EW(S, 0x54000041); EW(S, 0xD2801988);  # getsockname 51→204
-    EW(S, 0xF100D91F); EW(S, 0x54000041); EW(S, 0xD2801A08);  # setsockopt  54→208
-    EW(S, 0xF100DD1F); EW(S, 0x54000041); EW(S, 0xD2801A28);  # getsockopt  55→209
-    # v6.2.24: getdents64 — the v6.2.24 fs.cyr SYS_*→FSYS_ dedup made fs.cyr emit
-    # the x86 number 217 (was the peer's a64 61 via the pre-dedup collision), but
-    # this branch (unlike the macho one, which maps both 217→344 + 61→344) never
-    # had a 217→61 renumber — so `cyrius lib sync`'s dir-walk hit syscall 217
-    # (a64: not getdents) and vendored nothing. Same self-host-blind class as the
-    # v6.2.10 socket renumbers; caught by the aarch64 funcgate. cmp x8,#217 =
-    # 0xF103651F; movz x8,#61 = 0xD28007A8.
-    EW(S, 0xF103651F); EW(S, 0x54000041); EW(S, 0xD28007A8);  # getdents64  217→61
-    EW(S, 0xF101211F); EW(S, 0x54000041); EW(S, 0xD2800328);  # fcntl       72→25
-    # v6.2.x: flock 73→32. lib/io.cyr's file_lock/unlock/trylock issue the x86
-    # flock number (73); on aarch64-Linux 73 is ppoll, so the untranslated svc
-    # ran ppoll(fd, LOCK_EX, ...) → deref'd fd as a struct pollfd* → -EFAULT
-    # (io.tcyr "lock acquired"/"trylock ok" → got -14). Pure renumber (flock's
-    # (fd, operation) arg layout is identical on x86 + aarch64). MUST stay BEFORE
-    # the poll→ppoll block below, which sets x8=73 — placing this after it would
-    # re-catch a remapped poll(73) and wrongly turn it into flock(32).
-    # cmp x8,#73 = 0xF101251F; movz x8,#32 = 0xD2800408 (aarch64-as verified).
-    EW(S, 0xF101251F); EW(S, 0x54000041); EW(S, 0xD2800408);  # flock       73→32
-    # poll 7 → ppoll 73 + timespec arg-shift. aarch64-Linux has no poll(2)
-    # (7=fsetxattr); x86 poll(fds,nfds,timeout_ms) →
-    # ppoll(fds,nfds,timespec*,sigmask=0,sigsetsize=0). Convert the int ms in x2
-    # to a {sec,nsec} timespec at [sp,#-16] — scratch BELOW sp: ESYSCALL fires the
-    # svc immediately after ESYSXLAT with nothing touching the stack, so no sp
-    # adjust is owed. ms<0 → NULL tmo_p (infinite). Fixes net_connect_sa_nb's
-    # POLLOUT connect-wait AND chrono.cyr sleep_ms (both issue raw poll(7), which
-    # returned -EFAULT instantly on aarch64 before this — no sleep / failed
-    # connect). Assembled branch offsets baked in — these 18 words MUST stay
-    # contiguous (aarch64-linux-gnu-as verified). See issue above.
-    EW(S, 0xF1001D1F); EW(S, 0x54000221);   # cmp x8,#7;  b.ne poll_end(+0x44, past block)
-    EW(S, 0xF100005F); EW(S, 0x5400016B);   # cmp x2,#0;  b.lt poll_null (ms<0 → NULL)
-    EW(S, 0xD2807D09);                       # movz x9,#1000
-    EW(S, 0x9AC9084A);                       # udiv x10,x2,x9        (tv_sec = ms/1000)
-    EW(S, 0x9B09894B);                       # msub x11,x10,x9,x2    (rem_ms = ms - sec*1000)
-    EW(S, 0xD288480C); EW(S, 0xF2A001EC);   # movz x12,#0x4240; movk x12,#0xf,lsl#16  (=1e6)
-    EW(S, 0x9B0C7D6B);                       # mul x11,x11,x12       (tv_nsec = rem_ms*1e6)
-    EW(S, 0xD10043ED);                       # sub x13,sp,#16
-    EW(S, 0xA9002DAA);                       # stp x10,x11,[x13]     (timespec{sec,nsec})
-    EW(S, 0xAA0D03E2);                       # mov x2,x13            (x2 = timespec*)
-    EW(S, 0x14000002);                       # b poll_sig
-    EW(S, 0xD2800002);                       # poll_null: movz x2,#0 (NULL tmo_p)
-    EW(S, 0xD2800003);                       # poll_sig:  movz x3,#0 (sigmask=NULL)
-    EW(S, 0xD2800004);                       # movz x4,#0            (sigsetsize=0)
-    EW(S, 0xD2800928);                       # movz x8,#73           (ppoll)
-    # v6.0.41: getcwd 79→17. _abs_path issues x86 getcwd(79); on aarch64-
-    # Linux 79 is fstatat, so without this it silently returned a relative
-    # path (degraded dep resolution). cmp x8,#79 = 0xF1013D1F; movz x8,#17
-    # = 0xD2800228.
-    EW(S, 0xF1013D1F); EW(S, 0x54000041); EW(S, 0xD2800228);  # getcwd 79→17
-    # v6.0.68: stat 4 → fstatat 79 + AT_FDCWD arg-shift. aarch64-Linux has NO
-    # stat(2) (79 IS fstatat — see getcwd note above); x86 syscall(4) [used by
-    # _file_size in cbt/deps.cyr] ran as aarch64 io_getevents(4) → garbage →
-    # _file_size returned -1 → the `cyrius deps` include-scan short-circuited
-    # (`if (sz<=0) return 0`) → transitive stdlib deps SILENTLY dropped on
-    # aarch64-Linux (the dispatcher modules' peers — syscalls_aarch64_linux.cyr,
-    # alloc_*, atomic — never copied). §D1, found by the gate not a consumer.
-    # MUST come AFTER getcwd (79→17) so the x8=79 we set isn't re-caught by
-    # cmp x8,#79. stat(path,buf)→fstatat(AT_FDCWD,path,buf,0): shift x1→x2, x0→x1,
-    # x0=AT_FDCWD(-100), x3=0, x8=79. struct stat st_size@48 (same as x86_64).
-    # cmp x8,#4; b.ne +24 (skip 5); movz x3,#0; mov x2,x1; mov x1,x0; movn x0,#99; movz x8,#79
-    EW(S, 0xF100111F); EW(S, 0x540000C1);
-    EW(S, 0xD2800003); EW(S, 0xAA0103E2); EW(S, 0xAA0003E1); EW(S, 0x92800C60);
-    EW(S, 0xD28009E8);
-    # v6.6.4: fstat 5 → 80 and lstat 6 → fstatat 79 + AT_SYMLINK_NOFOLLOW — the two stat
-    # siblings that never got the v6.0.68 treatment. Raw x86 5/6 in arch-neutral lib code
-    # (lib/fdlopen.cyr, lib/dynlib.cyr) reached the aarch64 kernel as setxattr(5) /
-    # lsetxattr(6) — write-class calls aimed at caller data (traced under qemu -strace;
-    # issues/archived/2026-09-12-raw-x86-syscall-numbers-fdlopen-dynlib-aarch64.md). Both fail
-    # closed today (EFAULT/ERANGE), and routing them is ONE HALF of the fix: the other
-    # half is the aarch64 declines in those two files, landed in the same patch, because
-    # with the 5→80 row ALONE dynlib_open turned fail-closed into fail-OPEN — it mmap'd an
-    # aarch64 .so, walked its relocs against R_X86_64_* constants and handed back a handle.
-    # ⚠ struct stat layouts differ: st_size@48 is common, st_mode/st_uid are NOT (aarch64
-    # STAT_MODE=16, STAT_UID=24 — lib/syscalls_aarch64_linux.cyr) — a raw-5/6 consumer must
-    # read fields through the peer's STAT_* offsets. MUST stay after getcwd (79→17) and
-    # after stat (which produces 79 too) so the 79 set here is never re-caught.
-    # fstat: pure renumber (fd, buf). cmp x8,#5 = 0xF100151F; movz x8,#80 = 0xD2800A08.
-    EW(S, 0xF100151F); EW(S, 0x54000041); EW(S, 0xD2800A08);  # fstat 5→80
-    # lstat(path,buf) → fstatat(AT_FDCWD, path, buf, AT_SYMLINK_NOFOLLOW=0x100): the stat
-    # arg-shift plus x3=0x100. cmp x8,#6 = 0xF100191F; b.ne +24 = 0x540000C1;
-    # movz x3,#256 = 0xD2802003; mov x2,x1; mov x1,x0; movn x0,#99 (AT_FDCWD); movz x8,#79.
-    EW(S, 0xF100191F); EW(S, 0x540000C1);
-    EW(S, 0xD2802003); EW(S, 0xAA0103E2); EW(S, 0xAA0003E1); EW(S, 0x92800C60);
-    EW(S, 0xD28009E8);
-    # v6.0.68: rename 82 → renameat 38 + AT_FDCWD arg-shift. Same class as stat:
-    # aarch64-Linux has no rename(2) (82 is fsync there). cbt/build.cyr:185 issues
-    # x86 syscall(82, tmp_out, output) to finalize a build; untranslated it ran as
-    # fsync → the .tmp.<pid> output was NEVER renamed to the final name, so every
-    # `cyrius build` on aarch64-Linux silently produced no binary (the funcgate's
-    # build step). rename(old,new) x0/x1 → renameat(AT_FDCWD,old,AT_FDCWD,new)
-    # x0/x1/x2/x3. cmp x8,#82; b.ne +24 (skip 5); mov x3,x1; mov x1,x0; movn x0,#99; movn x2,#99; movz x8,#38
-    EW(S, 0xF101491F); EW(S, 0x540000C1);
-    EW(S, 0xAA0103E3); EW(S, 0xAA0003E1); EW(S, 0x92800C60); EW(S, 0x92800C62);
-    EW(S, 0xD28004C8);
-    # v6.0.68: symlink 88 → symlinkat 36 + AT_FDCWD arg-shift. aarch64-Linux has no
-    # symlink(2). cbt/pulsar.cyr:270-271 issues x86 syscall(88, target, linkpath)
-    # to create the install bin/lib symlinks; untranslated `cyrius pulsar` left a
-    # native aarch64 install without its symlinks. symlink(target,linkpath) x0/x1 →
-    # symlinkat(target,AT_FDCWD,linkpath) x0/x1/x2.
-    # cmp x8,#88; b.ne +16 (skip 3); mov x2,x1; movn x1,#99; movz x8,#36
-    EW(S, 0xF101611F); EW(S, 0x54000081);
-    EW(S, 0xAA0103E2); EW(S, 0x92800C61);
-    EW(S, 0xD2800488);
-    # v6.1.3: the at-family stat/utimensat collision fix. The aarch64 stdlib
-    # emits the X86 newfstatat(262)/utimensat(280) numbers (not the aarch64-
-    # native 79/88, which collide with the getcwd(79→17)/symlink(88→36)
-    # entries above — cbt issues raw x86 getcwd/symlink). x86 and aarch64
-    # newfstatat/utimensat share arg layouts, so these are PURE renumbers (no
-    # arg-shift). MUST be LAST: they produce x8=79/88, and placing them after
-    # the getcwd/symlink cmp entries prevents re-capture. This restores
-    # sys_stat/lstat/fstatat/utimensat on native aarch64 (silently broken
-    # since v6.0.41). See CHANGELOG [6.1.3].
-    # newfstatat 262→79: cmp x8,#262; b.ne +8; movz x8,#79
-    EW(S, 0xF104191F); EW(S, 0x54000041); EW(S, 0xD28009E8);
-    # utimensat 280→88: cmp x8,#280; b.ne +8; movz x8,#88
-    EW(S, 0xF104611F); EW(S, 0x54000041); EW(S, 0xD2800B08);
-    # v6.2.x: faccessat 269→48. lib/syscalls_aarch64_linux.cyr emits the x86
-    # number (269) — the aarch64-native 48 collides with shutdown(48→210) above
-    # (lib/net.cyr issues raw x86 shutdown(48), v6.2.10), so a stdlib syscall(48)
-    # meant as faccessat was remapped to setsockopt(210) → -EBADF, breaking EVERY
-    # sys_access() on native aarch64. Pure renumber (shared dirfd,path,mode args).
-    # MUST come AFTER the shutdown(48→210) cmp so the x8=48 produced here is not
-    # re-captured — same ordering rule as newfstatat/utimensat above.
-    # cmp x8,#269; b.ne +8; movz x8,#48
-    EW(S, 0xF104351F); EW(S, 0x54000041); EW(S, 0xD2800608);
-    # v6.2.14: fsync/fdatasync. lib/syscalls_aarch64_linux.cyr emits the x86 numbers
-    # (74/75) — the aarch64-native 82/83 collide (82 is x86 rename, remapped 82→128
-    # above). Pure renumbers (both take just fd). MUST be LAST: fsync produces x8=82,
-    # and placing it after the rename(82→38) cmp prevents that re-capture (same
-    # ordering rule as the at-family above). See proposal 2026-05-20.
-    # ⚠ v6.6.5: this comment said "remapped 82→128 above" for four minors. 128 is the
-    # DARWIN renameat number (the _TARGET_MACHO row); the row in THIS arm is 82→38. Same
-    # slip in lib/syscalls_aarch64_linux.cyr's SYS_FSYNC note, corrected together.
-    # v6.6.5: mkdir 83 → mkdirat(AT_FDCWD, path, mode). aarch64-Linux has no bare mkdir(2)
-    # — 83 there is **fdatasync**, so `syscall(83, path, 0755)` silently fsync'd a garbage
-    # fd and created nothing. Roughly 60 ecosystem sites write the bare x86 fs numbers
-    # (mostly test cleanup, which therefore did nothing on ARM); in-tree, fs.tcyr,
-    # defer.tcyr, toml.tcyr and sakshi_full.tcyr all did.
-    # ⚠ ORDERING — THIS ROW MUST STAY ABOVE THE fdatasync 75→83 ROW ON THE NEXT LINE. That
-    # row PRODUCES x8=83, and a mkdir row placed after it would re-capture every fdatasync
-    # and turn it into a mkdirat. Exactly the flock-before-poll / epoll-after-pipe trap,
-    # and tests/gates/platform/esysxlat_row_order.sh now fails on it structurally.
-    # cmp x8,#83; b.ne +20 (skip 4); mov x2,x1; mov x1,x0; movn x0,#99 (AT_FDCWD); movz x8,#34.
-    EW(S, 0xF1014D1F); EW(S, 0x540000A1);
-    EW(S, 0xAA0103E2); EW(S, 0xAA0003E1); EW(S, 0x92800C60); EW(S, 0xD2800448);
-    EW(S, 0xF101291F); EW(S, 0x54000041); EW(S, 0xD2800A48);  # fsync     74→82
-    EW(S, 0xF1012D1F); EW(S, 0x54000041); EW(S, 0xD2800A68);  # fdatasync 75→83
-    # v6.4.42: epoll_wait 232 → epoll_pwait 22 (arg-extend, NULL sigmask). aarch64-Linux
-    # has NO bare epoll_wait; #22 is epoll_pwait, which COLLIDES with the pipe(22→pipe2)
-    # remap above — issuing raw 22 ran pipe2(epfd,0) → -EFAULT, so the async epoll reactor
-    # NEVER worked on aarch64 (async gates run only on x86; found on real pi hardware).
-    # lib/syscalls_aarch64_linux.cyr:sys_epoll_wait now issues the x86 number 232, which
-    # this entry arg-extends: epoll_wait(epfd,events,maxevents,timeout) x0-x3 →
-    # epoll_pwait(...,sigmask=0,sigsetsize=0) x0-x5, x8=22. MUST come AFTER the
-    # pipe(22→pipe2) cmp so the x8=22 produced here is not re-caught (same ordering rule
-    # as the at-family/flock entries). aarch64-linux-gnu-as verified.
-    # cmp x8,#232; b.ne +16 (skip 3); movz x4,#0; movz x5,#0; movz x8,#22.
-    EW(S, 0xF103A11F); EW(S, 0x54000081);
-    EW(S, 0xD2800004); EW(S, 0xD2800005); EW(S, 0xD28002C8);
-    # v6.5.38: ioctl 16 → 29 (x86-compat), closing the darshana filing's first ask.
-    # A consumer that hardcodes `var SYS_IOCTL = 16` — the x86_64 number, and a very common
-    # thing to write — got NO remap on ELF-aarch64 and issued raw 16, which on the
-    # asm-generic table is **fremovexattr**. Silently, with no diagnostic.
-    # ⚠ NOT a live stdlib bug: `lib/syscalls_aarch64_linux.cyr` correctly declares the
-    # NATIVE 29, nothing compares against 29 in this arm, and the v6.5.37 shadow gate reports
-    # it unshadowed — so `sys_ioctl` has always worked through the stdlib. This row is for
-    # source that bypasses the stdlib peer, which is exactly the reported case and the same
-    # reason the getcwd/symlink compat rows above exist ("cbt issues raw x86 getcwd/symlink").
-    # ⚠ SAFE TO ADD, checked in both directions: nothing in this arm does `cmp x8,#16`, no
-    # aarch64 declaration uses 16 as a syscall number, and nothing in the tree calls
-    # fremovexattr — so this claims a number that was genuinely unused. A consumer that really
-    # wants aarch64 fremovexattr now needs the ≥1000 private alias band, which is the
-    # established escape hatch for exactly this trade.
-    # ⚠ ORDERING: produces x8=29, and NO row in this arm compares against 29, so it cannot be
-    # re-captured wherever it sits — but it stays ABOVE the private-alias band, which must
-    # remain last for the reasons the band's own comments give.
-    # cmp x8,#16 = 0xF100411F; movz x8,#29 = 0xD28003A8 (aarch64-linux-gnu-as verified).
-    EW(S, 0xF100411F); EW(S, 0x54000041); EW(S, 0xD28003A8);  # ioctl 16→29
-
-    # ── v6.6.5: the calls that had NO NAME in either Linux peer, so consumers hardcoded
-    # the x86 number and it reached the svc verbatim. Filed from thoth, whose Wayland
-    # window had no pixel buffer on aarch64 Linux for ~20 releases: measured under
-    # `qemu-aarch64 -strace`, raw 319 (memfd_create) was ENOSYS, raw 77 (ftruncate) ran
-    # **tee**, and raw 46 (sendmsg) ran **ftruncate**. A clean build, no warning — the
-    # v6.5.51 raw-literal diagnostic is derived from names declared in BOTH peers, so a
-    # NAMELESS number is structurally invisible to it. The names landed in the same patch;
-    # these rows are what makes writing the x86 number correct rather than merely diagnosed.
-    #
-    # ⚠ THE ORDER OF THIS BLOCK IS LOAD-BEARING — the chain is sequential, so a later row
-    # whose SOURCE equals an earlier row's PRODUCT re-captures it:
-    #   * nanosleep 35→101 must precede EVERYTHING that produces 35 (the unlinkat rows),
-    #   * ftruncate 77→46 must follow sendmsg 46→211,
-    #   * truncate 76→45 must follow recvfrom 45→207,
-    #   * unlinkat 263→35 must follow nanosleep 35→101.
-    # tests/gates/platform/esysxlat_row_order.sh decodes this chain and fails on ANY
-    # source-equals-earlier-product pair, so the constraint is enforced, not just written.
-    #
-    # ⛔ DELIBERATELY NOT ROUTED, each because aarch64's native meaning for that number is
-    # a call the ecosystem legitimately uses:
-    #   24 sched_yield — aarch64 24 IS dup3 (routing it would break every raw dup3);
-    #   53 socketpair  — aarch64 53 is fchmodat, which the peer declares;
-    #   52 getpeername — aarch64 52 is fchmod, which the peer declares (see v6.4.64);
-    #   21 access      — aarch64 21 is epoll_ctl, which the peer declares;
-    #   90 chmod       — kybernet declares NATIVE capget = 90 under CYRIUS_ARCH_AARCH64;
-    #   17 pread64     — aarch64 17 is getcwd, and it is the PRODUCT of the 79→17 row.
-    # Those six stay ambiguous by design; the stdlib name is the answer there.
-    #
-    # All row words assembled with aarch64-linux-gnu-as and disassembled back.
-    # nanosleep 35→101. cmp x8,#35; b.ne +8; movz x8,#101.
-    EW(S, 0xF1008D1F); EW(S, 0x54000041); EW(S, 0xD2800CA8);  # nanosleep 35→101
-    EW(S, 0xF100B91F); EW(S, 0x54000041); EW(S, 0xD2801A68);  # sendmsg   46→211
-    EW(S, 0xF101351F); EW(S, 0x54000041); EW(S, 0xD28005C8);  # ftruncate 77→46  (AFTER 46→211)
-    EW(S, 0xF100B51F); EW(S, 0x54000041); EW(S, 0xD28019E8);  # recvfrom  45→207
-    EW(S, 0xF101311F); EW(S, 0x54000041); EW(S, 0xD28005A8);  # truncate  76→45  (AFTER 45→207)
-    EW(S, 0xF100B11F); EW(S, 0x54000041); EW(S, 0xD28019C8);  # sendto    44→206
-    EW(S, 0xF100BD1F); EW(S, 0x54000041); EW(S, 0xD2801A88);  # recvmsg   47→212
-    EW(S, 0xF104FD1F); EW(S, 0x54000041); EW(S, 0xD28022E8);  # memfd_create 319→279
-    # The bare-name fs calls. aarch64-Linux dropped all of them for the *at family, and the
-    # numbers it reused are live: 84 is sync_file_range, 87 timerfd_gettime, 89 acct,
-    # 33 mknodat. Each row inserts AT_FDCWD and shifts the args up, the same shape the
-    # v6.0.68 stat/rename/symlink rows use.
-    # rmdir 84 → unlinkat(AT_FDCWD, path, AT_REMOVEDIR=0x200).
-    EW(S, 0xF101511F); EW(S, 0x540000A1);
-    EW(S, 0xAA0003E1); EW(S, 0x92800C60); EW(S, 0xD2804002); EW(S, 0xD2800468);
-    # unlink 87 → unlinkat(AT_FDCWD, path, 0).
-    EW(S, 0xF1015D1F); EW(S, 0x540000A1);
-    EW(S, 0xAA0003E1); EW(S, 0x92800C60); EW(S, 0xD2800002); EW(S, 0xD2800468);
-    # readlink 89 → readlinkat(AT_FDCWD, path, buf, bufsiz).
-    EW(S, 0xF101651F); EW(S, 0x540000C1);
-    EW(S, 0xAA0203E3); EW(S, 0xAA0103E2); EW(S, 0xAA0003E1); EW(S, 0x92800C60); EW(S, 0xD28009C8);
-    # dup2 33 → dup3(oldfd, newfd, flags=0).
-    # ⚠ ONE DIVERGENCE, RECORDED RATHER THAN PAPERED OVER (v6.6.5 review): dup2(fd, fd) is
-    # defined to return fd unchanged, while dup3(fd, fd, 0) returns -EINVAL. Every other case
-    # is identical. This is still strictly better than the previous behaviour — untranslated,
-    # aarch64 33 is mknodat, which took the caller's fds as (path, mode) — but a caller that
-    # relies on the self-dup2 idiom (some fd-shuffling loops do, to avoid a branch) gets
-    # -EINVAL here. aarch64-Linux has no dup2 to renumber to, so the alternative is a
-    # compare-and-skip prologue; not worth the words until someone hits it. Documented in
-    # docs/guides/cyrius-guide.md's ESYSXLAT rule list too. CHANGELOG [6.6.5]
-    EW(S, 0xF100851F); EW(S, 0x54000061); EW(S, 0xD2800002); EW(S, 0xD2800308);
-    # x86 unlinkat 263 → native 35. lib/syscalls_aarch64_linux.cyr's SYS_UNLINKAT moved to
-    # 263 in this release precisely because native 35 now means x86 nanosleep above.
-    # ⚠ MUST stay after the 35→101 row: it produces x8=35, which that row compares against.
-    EW(S, 0xF1041D1F); EW(S, 0x54000041); EW(S, 0xD2800468);  # unlinkat  263→35
-
-    # ── v6.6.6: the statfs PAIR. aarch64-Linux's native statfs is 43 and fstatfs is 44, and
-    # BOTH are already x86-compat row SOURCES in this chain (accept 43→202, sendto 44→206) —
-    # the shadow class aarch64_syscall_shadow.sh exists for, one level down from the truncate
-    # pair above. So a native-numbered `syscall(43, path, buf)` was reissued as **accept**:
-    # measured on this tree under `qemu-aarch64 -strace`,
-    #     accept(6293449, 0x7f…, [0]) = -1 errno=14 (Bad address)
-    # yukti <= 2.3.11 declared exactly that number (under #ifdef CYRIUS_ARCH_AARCH64), so
-    # `filesystem_usage` answered "statfs failed: errno 14" on every ARM host from the socket
-    # block at v6.2.10 until yukti 2.3.12 switched to sys_statfs (folded at 6.6.7) — and
-    # statfs had no NAME in either Linux peer, which is why a consumer had to hardcode a
-    # number at all.
-    # Both peers now spell the X86 numbers (137/138) and these rows renumber them: pure
-    # renumbers, since x86_64 and aarch64 agree on the (path|fd, buf) argument layout and on
-    # the 120-byte struct statfs (verified on pi and on the x86 host, byte-identical to libc).
-    # ⚠ ORDER IS LOAD-BEARING IN BOTH DIRECTIONS: these rows PRODUCE 43 and 44, which the
-    # accept and sendto rows compare against, so they must stay BELOW those two — the same
-    # trap the unlinkat 263→35 row above records. esysxlat_row_order.sh pins it, and they
-    # stay ABOVE the private-alias band, which must remain last. CHANGELOG [6.6.6]
-    EW(S, 0xF102251F); EW(S, 0x54000041); EW(S, 0xD2800568);  # statfs    137→43
-    EW(S, 0xF102291F); EW(S, 0x54000041); EW(S, 0xD2800588);  # fstatfs   138→44
-
-    # ── v6.6.8: namespaces, root, capabilities, cross-process memory, mknodat — calls with
-    # NO NAME in either Linux peer until this release, so consumers wrote numbers and every
-    # number they could write was wrong here. Measured under `qemu-aarch64 -strace` on the
-    # 6.6.7 tree: raw x86 161 (chroot) ran **sethostname**, 272 (unshare) ran **kcmp**, 155
-    # (pivot_root) ran **getpgid**, 125/126 (capget/capset) ran **sched_get_priority_max/min**
-    # (shakti's capability drop, silently a no-op on ARM), and 310/311/259 were ENOSYS. The
-    # aarch64-native spellings were no better: chroot 51 and pivot_root 41 are x86-compat row
-    # SOURCES above (getsockname 51→204, socket 41→198), so they were unreachable at all.
-    # The peers now spell the X86 numbers and these rows renumber them — pure renumbers, the
-    # argument layouts are identical on both ABIs. CHANGELOG [6.6.8]
-    # ⚠ ORDER IS LOAD-BEARING: 161→51 must stay BELOW getsockname 51→204, 155→41 below socket
-    # 41→198 and 259→33 below dup2 33→dup3 — each produces the number that row compares
-    # against. No row below compares against 97/90/91/270/271, and no row above produces any
-    # of these sources. esysxlat_row_order.sh pins it; they stay ABOVE the private-alias band.
-    # ⚠ THE TRADE, recorded: native aarch64 kcmp (272), sethostname (161), getpgid (155) and
-    # sched_get_priority_max/min (125/126) are no longer reachable through a raw number. A
-    # future stdlib wrapper for any of them spells its X86 number (170/121/312/146/147) with a
-    # row below these. 310/311/259 are unassigned on aarch64, so those three cost nothing.
-    # Words assembled with aarch64-linux-gnu-as and disassembled back.
-    EW(S, 0xF104411F); EW(S, 0x54000041); EW(S, 0xD2800C28);  # unshare          272→97
-    EW(S, 0xF102851F); EW(S, 0x54000041); EW(S, 0xD2800668);  # chroot           161→51  (BELOW 51→204)
-    EW(S, 0xF1026D1F); EW(S, 0x54000041); EW(S, 0xD2800528);  # pivot_root       155→41  (BELOW 41→198)
-    EW(S, 0xF101F51F); EW(S, 0x54000041); EW(S, 0xD2800B48);  # capget           125→90
-    EW(S, 0xF101F91F); EW(S, 0x54000041); EW(S, 0xD2800B68);  # capset           126→91
-    EW(S, 0xF104D91F); EW(S, 0x54000041); EW(S, 0xD28021C8);  # process_vm_readv  310→270
-    EW(S, 0xF104DD1F); EW(S, 0x54000041); EW(S, 0xD28021E8);  # process_vm_writev 311→271
-    EW(S, 0xF1040D1F); EW(S, 0x54000041); EW(S, 0xD2800428);  # mknodat          259→33  (BELOW 33→dup3)
-
-    # v6.5.7: fchownat via the PRIVATE ALIAS 1054 → native 54. aarch64's real
-    # fchownat number (54) is unreachable from source because the x86-compat shim
-    # above rewrites 54→208 (setsockopt) — load-bearing for 51 ecosystem repos — and
-    # the usual escape hatch (borrow the x86 number, 260) is this peer's own native
-    # SYS_WAIT4. Hence a number no OS mints; see lib/syscalls_aarch64_linux.cyr's
-    # SYS_FCHOWNAT comment. ⚠ THIS ENTRY MUST STAY LAST IN THE CHAIN: it produces
-    # x8=54, and the setsockopt entry compares against 54 — placed above it, every
-    # fchownat would be re-caught and issued as setsockopt. Same ordering rule as
-    # flock-before-poll and epoll_wait-after-pipe.
-    # cmp x8,#1054 = 0xF110791F; movz x8,#54 = 0xD28006C8 (aarch64-linux-gnu-as verified).
-    EW(S, 0xF110791F); EW(S, 0x54000041); EW(S, 0xD28006C8);  # fchownat 1054→54
-    # v6.5.7: chdir via the private alias 1049 → native 49. Second occupant of the band,
-    # and the same trap twice: native 49 is eaten by the x86-compat bind(49→200) entry, and
-    # the x86 number 80 is this peer's own SYS_FSTAT. ⚠ SAME ORDERING RULE — this produces
-    # x8=49 and the bind entry compares against 49, so it must stay below it.
-    # cmp x8,#1049 = 0xF110651F; movz x8,#49 = 0xD2800628 (aarch64-linux-gnu-as verified).
-    EW(S, 0xF110651F); EW(S, 0x54000041); EW(S, 0xD2800628);  # chdir 1049→49
-    # 6.7.20: fchdir via the private alias 1050 → native 50, chdir's twin: native 50 is the
-    # source of the x86-compat listen row (50→201) and the x86 number 81 is native sync (the
-    # product of sync 162→81). ⚠ It produces x8=50, so it stays BELOW listen 50→201.
-    # cmp x8,#1050 = 0xF110691F; movz x8,#50 = 0xD2800648 (aarch64-linux-gnu-as verified).
-    EW(S, 0xF110691F); EW(S, 0x54000041); EW(S, 0xD2800648);  # fchdir 1050→50
-    # v6.5.36: ppoll + signalfd4 via the PRIVATE ALIASES 1073/1074 → native 73/74.
-    # ⛔ THE BUG THESE FIX WAS A TWO-WAY COLLISION THE BAND EXISTS FOR. `lib/syscalls_aarch64_linux.cyr`
-    # declared the NATIVE numbers (73 ppoll, 74 signalfd4) and expected them to pass through
-    # untouched. They did not: the x86-compat rows above rewrite 73 (x86 flock) → 32 and
-    # 74 (x86 fsync) → 82, and a compat row cannot tell a native number from the x86 number it
-    # is matching. So `sys_pause()` issued **flock(2)** and `sys_signalfd()` issued **fsync(2)** —
-    # silently, on every ELF-aarch64 build, with every gate green. Filed by kybernet (PID 1 for
-    # AGNOS), whose entire aarch64 target was non-functional.
-    # ⚠ SAME ORDERING RULE AS THE WHOLE BAND, and it bites harder here than anywhere else: these
-    # produce x8=73 and x8=74, which are EXACTLY the values the flock and fsync compat rows above
-    # compare against. Placed anywhere before them, every ppoll would be reissued as flock and
-    # every signalfd4 as fsync — i.e. the identical bug, reintroduced by a reordering.
-    # cmp x8,#1073 = 0xF110C51F; movz x8,#73 = 0xD2800928 (aarch64-linux-gnu-as verified).
-    EW(S, 0xF110C51F); EW(S, 0x54000041); EW(S, 0xD2800928);  # ppoll     1073→73
-    # cmp x8,#1074 = 0xF110C91F; movz x8,#74 = 0xD2800948 (aarch64-linux-gnu-as verified).
-    EW(S, 0xF110C91F); EW(S, 0x54000041); EW(S, 0xD2800948);  # signalfd4 1074→74
-    # v6.5.37: umount2 + epoll_pwait via the PRIVATE ALIASES 1039/1022 → native 39/22.
-    # ⛔ OCCURRENCES THREE AND FOUR OF EXACTLY THE v6.5.36 CLASS, found by sweeping the whole
-    # table rather than by another filing. `lib/syscalls_aarch64_linux.cyr` declared the
-    # NATIVE numbers and expected them to pass through; the x86-compat rows above rewrite
-    # 39 (x86 getpid) → 172 and 22 (x86 pipe) → 59, and a compat row cannot tell a native
-    # number from the x86 number it matches.
-    # MEASURED under qemu-aarch64 before the fix: `sys_umount2("/nonexistent", 0)` returned
-    # **1179922** — a PID. The call was getpid(2). epoll_pwait was LATENT rather than live
-    # only because nothing calls it: the working epoll path issues x86 232, which the
-    # arg-shift row above extends to epoll_pwait with a NULL sigmask. A future caller of the
-    # declared constant would have got pipe2.
-    # ⚠ SAME ORDERING RULE AS THE WHOLE BAND: these produce x8=39 and x8=22, the exact values
-    # the getpid and pipe compat rows compare against, so they must stay BELOW them — which
-    # here means last in the chain.
-    # ⭐ The sweep that found these also flagged fsync 74, fdatasync 75, newfstatat 262,
-    # faccessat 269 and utimensat 280 as "shadowed". They are NOT: each declares the X86
-    # number and is renumbered to the aarch64 one by design. The discriminator is whether the
-    # declared value is the x86 number for that syscall (intended) or the aarch64 native one
-    # (shadowed) — a raw collision list without that test reports five false positives.
-    # cmp x8,#1039 = 0xF1103D1F; movz x8,#39 = 0xD28004E8.
-    EW(S, 0xF1103D1F); EW(S, 0x54000041); EW(S, 0xD28004E8);  # umount2     1039→39
-    # cmp x8,#1022 = 0xF10FF91F; movz x8,#22 = 0xD28002C8.
-    EW(S, 0xF10FF91F); EW(S, 0x54000041); EW(S, 0xD28002C8);  # epoll_pwait 1022→22
-    # 6.6.12: the xattr family, fchown and statx via the PRIVATE ALIASES 1005..1016 / 1055 /
-    # 1291 → native 5..16 / 55 / 291. ⛔ NINE OF THE FOURTEEN NATIVE NUMBERS ARE COMPAT-ROW
-    # SOURCES ABOVE, so a native spelling never reached the kernel as itself. Measured under
-    # `qemu-aarch64 -strace` on the 6.6.11 tree: raw 5 ran fstat, 6 newfstatat, 7 ppoll, 9 mmap,
-    # 10 mprotect, 11 munmap, 12 brk, 16 ioctl, 55 getsockopt — kriya's aarch64 xattr wrappers
-    # returned -ENOSYS by hand for exactly this reason, and its k_fchown went through fchownat.
-    # 8 / 13 / 14 / 15 / 291 are NOT row sources and would pass through today, but they take the
-    # band too: `programs/gen_syscall_xlat.cyr`'s is_native_a64 drops the raw-literal warning
-    # row for any number the aarch64 peer declares below ALIAS_BASE, so a native
-    # SYS_GETXATTR = 8 would silence the "raw x86 lseek (8)" warning and SYS_STATX = 291 the
-    # "raw x86 epoll_create1 (291)" one. One family, one spelling. getrlimit needs no alias:
-    # its native 163 is neither a row source nor a row product.
-    # ⚠ SAME ORDERING RULE AS THE WHOLE BAND: each produces the value a compat row above
-    # compares against (5, 6, 7, 9, 10, 11, 12, 16, 55), so each stays BELOW it — here, last.
-    # Darwin: macOS-arm64 resolves the aarch64 peer, so 1055 arrives in the Mach-O branch too
-    # (routed →123 there); the xattr/statx wrappers decline under CYRIUS_TARGET_MACOS and never
-    # emit their alias. Words assembled with aarch64-linux-gnu-as. CHANGELOG [6.6.12]
-    EW(S, 0xF10FB51F); EW(S, 0x54000041); EW(S, 0xD28000A8);  # setxattr     1005→5
-    EW(S, 0xF10FB91F); EW(S, 0x54000041); EW(S, 0xD28000C8);  # lsetxattr    1006→6
-    EW(S, 0xF10FBD1F); EW(S, 0x54000041); EW(S, 0xD28000E8);  # fsetxattr    1007→7
-    EW(S, 0xF10FC11F); EW(S, 0x54000041); EW(S, 0xD2800108);  # getxattr     1008→8
-    EW(S, 0xF10FC51F); EW(S, 0x54000041); EW(S, 0xD2800128);  # lgetxattr    1009→9
-    EW(S, 0xF10FC91F); EW(S, 0x54000041); EW(S, 0xD2800148);  # fgetxattr    1010→10
-    EW(S, 0xF10FCD1F); EW(S, 0x54000041); EW(S, 0xD2800168);  # listxattr    1011→11
-    EW(S, 0xF10FD11F); EW(S, 0x54000041); EW(S, 0xD2800188);  # llistxattr   1012→12
-    EW(S, 0xF10FD51F); EW(S, 0x54000041); EW(S, 0xD28001A8);  # flistxattr   1013→13
-    EW(S, 0xF10FD91F); EW(S, 0x54000041); EW(S, 0xD28001C8);  # removexattr  1014→14
-    EW(S, 0xF10FDD1F); EW(S, 0x54000041); EW(S, 0xD28001E8);  # lremovexattr 1015→15
-    EW(S, 0xF10FE11F); EW(S, 0x54000041); EW(S, 0xD2800208);  # fremovexattr 1016→16
-    EW(S, 0xF1107D1F); EW(S, 0x54000041); EW(S, 0xD28006E8);  # fchown       1055→55
-    EW(S, 0xF1142D1F); EW(S, 0x54000041); EW(S, 0xD2802468);  # statx        1291→291
+    # ELF: the rows of src/backend/common/syscall_rows.cyr, one `cmp x8,#src` / `b.ne` / body / `movz x8,#dst` each
+    # (SYSX_ROW, below), in the table's order. A number no row takes reaches the svc as it is, by design.
+    SYSX_ROWS(S);
     return 0;
+}
+
+include "src/backend/common/syscall_rows.cyr"
+
+# One row of the shared table as aarch64 runs it: skip the body unless x8 holds `src`, move the arguments as the shape
+# says, leave the native number in x8. Every word was checked against aarch64-linux-gnu-as. The words are read back by
+# `_esx_fold` at a literal site (its invariant: x8 is written by the last word only, and nothing leaves the body).
+# CHANGELOG [6.8.1]
+fn SYSX_ROW(S, src, dst, shape): i64 {
+    if (shape == SXR_RENAME_AT2) { return 0; }   # riscv64's: aarch64 has renameat (38)
+    if (shape == SXR_RENAMEAT2) { return 0; }
+    EW(S, 0xF100011F | (src << 10));        # cmp x8,#src
+    var skip = GCP(S);
+    EW(S, 0x54000001);                      # b.ne past the body, whose length is known below
+    if (shape != SXR_RENUM) { _esx_row_body(S, shape); }
+    EW(S, 0xD2800008 | (dst << 5));         # movz x8,#dst
+    if (shape == SXR_PPOLL && _esx_site != 0) { _esx_poll_trap(S); }
+    store32(_codebuf_base + skip, 0x54000001 | (((GCP(S) - skip) >> 2) << 5));
+    return 0;
+}
+
+fn _esx_row_body(S, shape): i64 {
+    if (shape == SXR_OPEN_AT || shape == SXR_READLINK_AT) {
+        EW(S, 0xAA0203E3); EW(S, 0xAA0103E2); EW(S, 0xAA0003E1);   # mov x3,x2; mov x2,x1; mov x1,x0
+        EW(S, 0x92800C60);                                         # movn x0,#99 (AT_FDCWD = -100)
+        return 0;
+    }
+    if (shape == SXR_STAT_AT || shape == SXR_LSTAT_AT) {
+        if (shape == SXR_STAT_AT) { EW(S, 0xD2800003); }           # movz x3,#0
+        else { EW(S, 0xD2802003); }                                # movz x3,#256 (AT_SYMLINK_NOFOLLOW)
+        EW(S, 0xAA0103E2); EW(S, 0xAA0003E1); EW(S, 0x92800C60);
+        return 0;
+    }
+    if (shape == SXR_MKDIR_AT) {
+        EW(S, 0xAA0103E2); EW(S, 0xAA0003E1); EW(S, 0x92800C60);
+        return 0;
+    }
+    if (shape == SXR_RMDIR_AT || shape == SXR_UNLINK_AT) {
+        EW(S, 0xAA0003E1); EW(S, 0x92800C60);
+        if (shape == SXR_RMDIR_AT) { EW(S, 0xD2804002); }          # movz x2,#0x200 (AT_REMOVEDIR)
+        else { EW(S, 0xD2800002); }                                # movz x2,#0
+        return 0;
+    }
+    if (shape == SXR_SYMLINK_AT) {
+        EW(S, 0xAA0103E2); EW(S, 0x92800C61);                      # mov x2,x1; movn x1,#99
+        return 0;
+    }
+    if (shape == SXR_RENAME_AT) {
+        EW(S, 0xAA0103E3); EW(S, 0xAA0003E1);                      # mov x3,x1; mov x1,x0
+        EW(S, 0x92800C60); EW(S, 0x92800C62);                      # movn x0,#99; movn x2,#99
+        return 0;
+    }
+    if (shape == SXR_PIPE2) { EW(S, 0xD2800001); return 0; }       # movz x1,#0
+    if (shape == SXR_DUP3) { EW(S, 0xD2800002); return 0; }        # movz x2,#0
+    if (shape == SXR_EPOLL_PWAIT) {
+        EW(S, 0xD2800004); EW(S, 0xD2800005);                      # movz x4,#0; movz x5,#0
+        return 0;
+    }
+    if (shape == SXR_PPOLL) { _esx_ppoll_body(S); return 0; }
+    PRSTR("error: internal: a syscall row shape aarch64 has no words for: ");
+    PRNUM(shape);
+    PRSTR("\n");
+    _die(1);
+    return 0;
+}
+
+# poll's int milliseconds (w2) as a {sec, nsec} timespec in 16 bytes this row takes off sp and whoever traps gives
+# back: `_esx_poll_trap`, or ESCPOPS at a literal site. ms < 0 is a NULL timespec (for ever). ⛔ Never below sp: a
+# signal frame starts there with the interrupted fp and lr, so a handler that ran between the store and the trap made
+# them the timeout, and a poll of 0 ms sat until the next signal. poll's ms are 32 bits. CHANGELOG [6.8.1]
+fn _esx_ppoll_body(S): i64 {
+    EW(S, 0xD10043FF);                      # sub sp,sp,#16
+    EW(S, 0x7100005F); EW(S, 0x5400014B);   # cmp w2,#0;  b.lt poll_null
+    EW(S, 0xD2807D09);                      # movz x9,#1000
+    EW(S, 0x1AC9084A);                      # udiv w10,w2,w9        tv_sec = ms / 1000
+    EW(S, 0x1B09894B);                      # msub w11,w10,w9,w2    ms - sec * 1000
+    EW(S, 0xD288480C); EW(S, 0xF2A001EC);   # movz x12,#0x4240; movk x12,#0xf,lsl#16   1e6
+    EW(S, 0x9B0C7D6B);                      # mul x11,x11,x12       tv_nsec
+    EW(S, 0xA9002FEA);                      # stp x10,x11,[sp]
+    EW(S, 0x910003E2);                      # mov x2,sp
+    EW(S, 0x14000002);                      # b poll_sig
+    EW(S, 0xD2800002);                      # poll_null: movz x2,#0
+    EW(S, 0xD2800003);                      # poll_sig:  movz x3,#0            no signal mask
+    EW(S, 0xD2800004);                      # movz x4,#0            its size
+    return 0;
+}
+
+# Who is running the ELF chain: 0 a literal site (the fold keeps the row's body and ESCPOPS traps), 1 the shared stub,
+# 2 a `#naked` fn's inline chain. Where the number is a run-time value no other call's sp may move, so there the poll
+# row traps itself, gives its 16 bytes back and leaves past the site's own svc: the stub through x30 (its `bl` is right
+# before that svc), the inline chain by a branch ESCPOPS fills in. CHANGELOG [6.8.1]
+var _esx_site = 0;
+var _esx_poll_b = 0 - 1;
+fn _esx_poll_trap(S): i64 {
+    EW(S, 0xD4000001);                      # svc #0
+    EW(S, 0x910043FF);                      # add sp,sp,#16
+    if (_esx_site == 1) {
+        EW(S, 0x910013DE);                  # add x30,x30,#4
+        return EW(S, 0xD65F03C0);           # ret
+    }
+    _esx_poll_b = GCP(S);
+    return EW(S, 0x14000000);               # b past the site's svc
 }
 
 # v6.0.65: SINGLE SOURCE OF TRUTH for "is syscall n safely handled on Mach-O
@@ -1810,8 +1455,7 @@ fn _macho_arm_routes(n): i64 {
 # final `movz x8,#d` sets cur = d; every other row, and every cmp/b.ne, is dropped. Running the
 # chain's own order is what keeps every ordering rule (flock above poll, epoll_wait below pipe,
 # the at-family below getcwd/symlink, 263->35 below 35->101, the alias band last) true by
-# construction, and decode-after-emit leaves the row SOURCE untouched — the ~11 gates that read
-# ESYSXLAT's hex words keep reading the truth.
+# construction, and the one emitter of a row (SYSX_ROW) serves the folded site and the shared stub.
 # ⛔ Relocating a body is only sound under an invariant this fn CHECKS, loudly, on every fold (a
 # violation stops the build — never a silent fallback to the inline chain): rows tile the chain
 # exactly as `cmp x8,#src` / `b.ne +4k` / k-1 body words; x8 is written only by a `movz x8` that
@@ -1820,8 +1464,7 @@ fn _macho_arm_routes(n): i64 {
 # PC-relative to anything outside its body (B / B.cond / CBZ / TBZ must land in the body; ADR,
 # ADRP, LDR-literal, BL and register branches are refused outright, as are FP/SIMD words,
 # system instructions and BC.cond).
-# ⚠ No literal `EW(S, 0xF1…1F)` may appear here: raw_syscall_literals_routed.sh derives its
-# allowlist from exactly those words inside ESYSXLAT. CHANGELOG [6.6.18]
+# CHANGELOG [6.6.18]
 fn _esx_sext(v, bits): i64 {
     if (v >= (1 << (bits - 1))) { return v - (1 << bits); }
     return v;
@@ -2359,7 +2002,7 @@ var _esx_sl = 0;     # alloc()'d list of {code offset, class} pairs, 16 B each
 var _esx_ns = 0;
 var _esx_scap = 0;
 fn _esx_stub_site(S, n): i64 {
-    if (_cur_fn_naked == 1) { ESYSXLAT(S); return 0; }
+    if (_cur_fn_naked == 1) { _esx_site = 2; ESYSXLAT(S); _esx_site = 0; return 0; }
     if (_esx_ns >= _esx_scap) {
         var nc = _esx_scap * 2;
         if (nc < 64) { nc = 64; }
@@ -2391,7 +2034,9 @@ fn ESYSX_STUBS(S): i64 {
                 if (stub < 0) {
                     stub = GCP(S);
                     if (c > 0) { _esx_argc = c; }
+                    _esx_site = 1;
                     ESYSXLAT(S);
+                    _esx_site = 0;
                     _esx_argc = 7;
                     EW(S, 0xD65F03C0);   # ret
                 }
@@ -2466,6 +2111,11 @@ fn ESCPOPS(S, n, lit): i64 {
     _esx_argc = 7;
     ESYSCALL(S);
     _esx_lit_x16 = 0 - 1;
+    if (_esx_poll_b >= 0) {   # a `#naked` fn's poll row comes here, past the svc
+        store32(_codebuf_base + _esx_poll_b, 0x14000000 | (((GCP(S) - _esx_poll_b) >> 2) & 0x3FFFFFF));
+        _esx_poll_b = 0 - 1;
+    }
+    if (lit == 7 && _TARGET_MACHO != 2) { EW(S, 0x910043FF); }   # add sp,sp,#16: poll's timespec
     return 0;
 }
 

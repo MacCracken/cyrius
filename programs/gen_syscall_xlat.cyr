@@ -1,5 +1,5 @@
 # programs/gen_syscall_xlat.cyr — native cyrius codegen for the x86_64 <-> aarch64
-# syscall correspondence table.
+# syscall correspondence table, and (6.8.1) for riscv64's names of the numbers a program can get wrong there.
 #
 # WHY THIS EXISTS. On ELF-aarch64 a raw hardcoded syscall NUMBER is indistinguishable
 # from an intended native one: `ESYSXLAT`'s aarch64 arm passes unmatched numbers through
@@ -31,8 +31,9 @@
 # Run via:
 #   cyrius build programs/gen_syscall_xlat.cyr build/gen_syscall_xlat
 #   ./build/gen_syscall_xlat [OUT]
-# Writes: OUT, default src/common/syscall_xlat.cyr — crash-safe (temp + rename), and a short
-# write is a FAILURE, never a truncated table.
+# Writes: OUT, default src/common/syscall_xlat.cyr, and beside it riscv64's file, the same name with `_riscv64` before
+# its `.cyr` (`gen_rv`) — crash-safe (temp + rename), and a short write is a FAILURE, never a truncated table.
+# Two files, so that a compiler carries only the names its own target reports.
 #
 # ⛔ v6.6.6 — WHY OUT EXISTS. The gate that pins this table used to regenerate it IN PLACE
 # after copying the committed file to mktemp, then copy it back. On a full /tmp (measured at
@@ -215,75 +216,87 @@ fn parse_table(buf, blen, names, nums, pool, pool_pos_p): i64 {
     return n;
 }
 
-# Collect the x86 numbers that ESYSXLAT's ELF-aarch64 arm ALREADY REMAPS, straight out of
-# the emitter source. That arm is written as literal `EW(S, 0x...)` instruction words
-# rather than `_esx_arm(...)` calls, so it must be decoded, not grepped for call rows:
-# `cmp x8, #imm` is 0xF1000000 | (imm << 10) | (8 << 5) | 0x1F, so imm = (w >> 10) & 0xFFF.
+# The rows the two generic-table backends share (src/backend/common/syscall_rows.cyr), read as they are written: one
+# `SYSX_ROW(S, <src>, <dst>, SXR_<shape>);` per line. Collected into `srcs` / `dsts` for the architecture whose
+# SYSX_ROW skips the shapes `skip1` and `skip2`; returns the count, or -1 (saying which line) when a line that calls
+# SYSX_ROW is not spelled that way: a row this reader dropped would be a number the diagnostics get wrong.
 #
-# ⭐ THIS IS THE ROW SET THAT MAKES THE DIAGNOSTIC USABLE. Writing an x86 number that this
-# chain remaps is the SUPPORTED convention on ELF-aarch64 — cycc's own `enum Sys` uses
-# x86 numbers (main_aarch64.cyr: SYS_WRITE = 1) precisely because the chain rewrites them.
-# Warning on those flags the compiler's own correct code: measured 510 warnings on
-# cycc's aarch64 source and 15 on a stdlib hello-world before this exclusion, and 0 after.
-fn collect_routed(buf, blen, out): i64 { return collect_chain_words(buf, blen, out, 0); }
-
-# 6.7.12 — the same decode for the PRODUCTS: every `movz x8, #imm` word (0xD2800008 | imm << 5)
-# in ESYSXLAT's ELF arm is a number a row renumbers TO. With the sources, these are the only
-# numbers a folded literal can start from or end on, which is what `_SYSX_A64` names.
-fn collect_products(buf, blen, out): i64 { return collect_chain_words(buf, blen, out, 1); }
-
-# kind 0: the `cmp x8, #imm` sources; kind 1: the `movz x8, #imm` products.
-fn collect_chain_words(buf, blen, out, kind): i64 {
+# ⭐ THE SOURCES ARE THE ROW SET THAT MAKES THE DIAGNOSTIC USABLE. Writing an x86 number that a row remaps is the
+# SUPPORTED convention on ELF-aarch64 — cycc's own `enum Sys` uses x86 numbers (main_aarch64.cyr: SYS_WRITE = 1)
+# precisely because the chain rewrites them. Warning on those flags the compiler's own correct code: measured 510
+# warnings on cycc's aarch64 source and 15 on a stdlib hello-world before this exclusion, and 0 after. With the
+# products they are the only numbers a folded literal can start from or end on, which is what `_SYSX_A64` names.
+# Through 6.8.0 both were decoded from the `cmp x8` / `movz x8` words of the emitter's source. CHANGELOG [6.8.1]
+fn collect_rows(buf, blen, skip1, skip2, srcs, dsts): i64 {
     var n = 0;
+    var ln = 1;
     var i = 0;
-    # bound the scan to ESYSXLAT so unrelated `cmp` encodings elsewhere cannot over-exclude
-    var start = 0 - 1;
-    var j = 0;
-    while (j + 16 < blen) {
-        if (memeq(buf + j, "fn ESYSXLAT(S)", 14) == 1) { start = j; j = blen; }
-        j = j + 1;
-    }
-    if (start < 0) { return 0; }
-    var stop = blen;
-    j = start + 16;
-    while (j + 4 < blen) {
-        if (load8(buf + j) == 10) {
-            if (memeq(buf + j + 1, "fn ", 3) == 1) { stop = j; j = blen; }
-        }
-        j = j + 1;
-    }
-    i = start;
-    while (i + 14 < stop) {
-        if (memeq(buf + i, "EW(S, 0x", 8) == 1) {
-            var v = 0;
-            var k = 0;
-            var okhex = 1;
-            while (k < 8) {
-                var c = load8(buf + i + 8 + k);
-                var d = 0 - 1;
-                if (c >= 48 && c <= 57) { d = c - 48; }
-                if (c >= 65 && c <= 70) { d = c - 55; }
-                if (c >= 97 && c <= 102) { d = c - 87; }
-                if (d < 0) { okhex = 0; k = 8; }
-                if (d >= 0) { v = v * 16 + d; k = k + 1; }
+    var vp[16];
+    var pre = "    SYSX_ROW(S, ";
+    var plen = strlen(pre);
+    while (i < blen) {
+        var e = i;
+        while (e < blen && load8(buf + e) != 10) { e = e + 1; }
+        if (_row_line(buf, i, e) == 1) {
+            var q = 0 - 1;
+            if (i + plen < e && memeq(buf + i, pre, plen) == 1) {
+                q = _row_num(buf, i + plen, e, &vp);
+                if (q > 0) { q = _row_num(buf, q, e, &vp + 8); }
             }
-            if (okhex == 1) {
-                # cmp x8, #imm  ->  top byte 0xF1
-                if (kind == 0) { if (v / 16777216 == 241) {
-                        var imm = (v / 1024) & 4095;
-                        store64(out + n * 8, imm);
-                        n = n + 1;
-                    } }
-                # movz x8, #imm  ->  (v & 0xFFE0001F) == 0xD2800008
-                if (kind == 1) { if ((v & 0xFFE0001F) == 0xD2800008) {
-                        store64(out + n * 8, (v / 32) & 65535);
-                        n = n + 1;
-                    } }
+            if (q < 0 || memeq(buf + q, "SXR_", 4) == 0) {
+                syscall(SYS_WRITE, 2, "gen_syscall_xlat: src/backend/common/syscall_rows.cyr line ", 59);
+                _err_num(ln);
+                syscall(SYS_WRITE, 2, " is not `SYSX_ROW(S, <src>, <dst>, SXR_<shape>);`\n", 50);
+                return 0 - 1;
+            }
+            var se = q;
+            while (se < e && _is_upper_or_digit_or_us(load8(buf + se)) == 1) { se = se + 1; }
+            if (_same_word(buf + q, se - q, skip1) == 0 && _same_word(buf + q, se - q, skip2) == 0) {
+                if (n >= MAXSYS) { println("gen_syscall_xlat: more rows than MAXSYS"); return 0 - 1; }
+                store64(srcs + n * 8, load64(&vp));
+                store64(dsts + n * 8, load64(&vp + 8));
+                n = n + 1;
             }
         }
-        i = i + 1;
+        i = e + 1;
+        ln = ln + 1;
     }
     return n;
+}
+
+# 1 iff the line [i, e) calls SYSX_ROW (a comment line does not).
+fn _row_line(buf, i, e): i64 {
+    while (i < e && load8(buf + i) == 32) { i = i + 1; }
+    if (i < e && load8(buf + i) == 35) { return 0; }
+    while (i + 9 <= e) {
+        if (memeq(buf + i, "SYSX_ROW(", 9) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The decimal at `i` into *out, then its `, `: the offset past them, or -1.
+fn _row_num(buf, i, e, out): i64 {
+    var v = 0;
+    var k = i;
+    while (k < e && _is_dec_digit(load8(buf + k)) == 1) { v = v * 10 + load8(buf + k) - 48; k = k + 1; }
+    if (k == i || k + 2 > e) { return 0 - 1; }
+    if (load8(buf + k) != 44 || load8(buf + k + 1) != 32) { return 0 - 1; }
+    store64(out, v);
+    return k + 2;
+}
+
+fn _err_num(v): i64 {
+    var b[32];
+    var n = 0;
+    emit_num(&b, &n, v);
+    syscall(SYS_WRITE, 2, &b, n);
+    return 0;
+}
+
+fn _same_word(p, n, want): i64 {
+    if (strlen(want) != n) { return 0; }
+    return memeq(p, want, n);
 }
 
 # Is `v` a REAL aarch64 syscall number? Aliases (>= ALIAS_BASE) are cyrius-private and
@@ -409,6 +422,142 @@ fn emit_num(out, oo_p, v): i64 {
     return 0;
 }
 
+# file_write_atomic: temp + fsync + rename, and it loops until every byte lands — so a full disk returns an error and
+# leaves the file as it was. `file_write_all` + `<= 0` accepted a short write as success and left a truncated table.
+# CHANGELOG [6.6.6]
+fn write_out(path, buf, len): i64 {
+    if (file_write_atomic(path, buf, len) == 0) { return 0; }
+    syscall(SYS_WRITE, 2, "gen_syscall_xlat: write failed: ", 32);
+    syscall(SYS_WRITE, 2, path, strlen(path));
+    syscall(SYS_WRITE, 2, "\n", 1);
+    return 1;
+}
+
+# OUT with `_riscv64` before its `.cyr` (at its end when it has none).
+fn rv_path(outp): i64 {
+    var n = strlen(outp);
+    var p = alloc(n + 16);
+    var k = n;
+    if (n > 4 && memeq(outp + n - 4, ".cyr", 4) == 1) { k = n - 4; }
+    memcpy(p, outp, k);
+    memcpy(p + k, "_riscv64", 8);
+    memcpy(p + k + 8, outp + k, n - k);
+    store8(p + n + 8, 0);
+    return p;
+}
+
+# A kernel table (`<number> <name>` rows) into fresh arrays: its row count, or -1 (saying so) when it is short of
+# `floor`. The pool is `_gk_pool`, the arrays `_gk_n` and `_gk_v`.
+var _gk_pool = 0;
+var _gk_n = 0;
+var _gk_v = 0;
+fn read_kernel_tbl(path, floor): i64 {
+    var b = alloc(262144);
+    var blen = file_read_all(path, b, 262143);
+    var got = 0;
+    _gk_pool = alloc(NAMEPOOL);
+    _gk_n = alloc(MAXSYS * 16);
+    _gk_v = alloc(MAXSYS * 16);
+    var pp = alloc(8);
+    store64(pp, 0);
+    if (blen > 0) { got = parse_kernel_tbl(b, blen, _gk_n, _gk_v, _gk_pool, pp); }
+    if (got >= floor) { return got; }
+    syscall(SYS_WRITE, 2, "gen_syscall_xlat: ", 18);
+    syscall(SYS_WRITE, 2, path, strlen(path));
+    syscall(SYS_WRITE, 2, " is missing, truncated or reformatted\n", 38);
+    return 0 - 1;
+}
+
+# `    if (n == <v>) { return "<str>"; }`
+fn emit_name(out, oo, v, str): i64 {
+    emit(out, oo, "    if (n == ");
+    emit_num(out, oo, v);
+    emit(out, oo, ") { return \"");
+    emit(out, oo, str);
+    return emit(out, oo, "\"; }\n");
+}
+
+# riscv64's file into `out`: what src/backend/riscv64/syscalls.cyr's report names. There a number under 1000 is always
+# x86_64's and 1000 + N is always riscv64's own N, so nothing is in doubt and every unrouted number is listed (aarch64's
+# list leaves out those that are also a native call). `rb` / `rlen` is the shared row table. Returns how many x86_64
+# names it wrote, or -1. CHANGELOG [6.8.1]
+fn gen_rv(out, oo, rb, rlen): i64 {
+    var srcs = alloc(MAXSYS * 8);
+    var dsts = alloc(MAXSYS * 8);
+    var nr = collect_rows(rb, rlen, "SXR_RENAME_AT", "SXR_RENAME_AT", srcs, dsts);
+    if (nr < 0) { return 0 - 1; }
+    var pb = alloc(262144);
+    var plen = file_read_all("lib/syscalls_riscv64_linux.cyr", pb, 262143);
+    var xb = alloc(262144);
+    var xlen = file_read_all("lib/syscalls_x86_64_linux.cyr", xb, 262143);
+    if (plen <= 0 || xlen <= 0) {
+        println("gen_syscall_xlat: cannot read lib/syscalls_riscv64_linux.cyr or lib/syscalls_x86_64_linux.cyr");
+        return 0 - 1;
+    }
+    var pool = alloc(NAMEPOOL);
+    var ppos = alloc(8);
+    store64(ppos, 0);
+    var pn = alloc(MAXSYS * 8); var pv = alloc(MAXSYS * 8);
+    var xn = alloc(MAXSYS * 8); var xv = alloc(MAXSYS * 8);
+    var pc = parse_table(pb, plen, pn, pv, pool, ppos);
+    var xc = parse_table(xb, xlen, xn, xv, pool, ppos);
+    if (pc < 100) {
+        println("gen_syscall_xlat: under 100 SYS_* read from lib/syscalls_riscv64_linux.cyr — truncated or reformatted");
+        return 0 - 1;
+    }
+    emit(out, oo, "# src/common/syscall_xlat_riscv64.cyr — AUTO-GENERATED by programs/gen_syscall_xlat.cyr\n");
+    emit(out, oo, "# DO NOT EDIT. Regenerate with:\n");
+    emit(out, oo, "#     cyrius build programs/gen_syscall_xlat.cyr build/gen_syscall_xlat && ./build/gen_syscall_xlat\n");
+    emit(out, oo, "# From tests/data/syscalls/{x86_64,riscv64}.tbl, the rows of src/backend/common/syscall_rows.cyr and\n");
+    emit(out, oo, "# lib/syscalls_{x86_64,riscv64}_linux.cyr. Read by src/backend/riscv64/syscalls.cyr's report of a number that\n");
+    emit(out, oo, "# runs nothing. Pinned by tests/gates/platform/syscall_xlat_generated.sh (regenerates and diffs).\n\n");
+
+    var kc = read_kernel_tbl("tests/data/syscalls/x86_64.tbl", 340);
+    if (kc < 0) { return 0 - 1; }
+    emit(out, oo, "# x86_64's name for `n`, when no row translates `n` for riscv64; 0 for any other number.\n");
+    emit(out, oo, "fn _SYSX_RV_X86(n): i64 {\n");
+    var rows = 0;
+    var i = 0;
+    while (i < kc) {
+        var v = load64(_gk_v + i * 8);
+        if (v < ALIAS_BASE && is_in(srcs, nr, v) == 0) {
+            emit_name(out, oo, v, name_at(_gk_pool, _gk_n, i));
+            rows = rows + 1;
+        }
+        i = i + 1;
+    }
+    emit(out, oo, "    return 0;\n}\n\n");
+
+    emit(out, oo, "# The stdlib's name for that call, when lib/syscalls_riscv64_linux.cyr declares it.\n");
+    emit(out, oo, "fn _SYSX_RV_USE(n): i64 {\n");
+    i = 0;
+    while (i < xc) {
+        if (is_in(srcs, nr, load64(xv + i * 8)) == 0) {
+            if (find_by_name(pool, pn, pv, pc, name_at(pool, xn, i)) >= 0) {
+                emit_name(out, oo, load64(xv + i * 8), name_at(pool, xn, i));
+            }
+        }
+        i = i + 1;
+    }
+    emit(out, oo, "    return 0;\n}\n\n");
+
+    kc = read_kernel_tbl("tests/data/syscalls/riscv64.tbl", 300);
+    if (kc < 0) { return 0 - 1; }
+    emit(out, oo, "# riscv64's own name for its number `n`; 0 when it has no such call, up to `_SYSX_RV_LAST`, its table's last.\n");
+    emit(out, oo, "fn _SYSX_RV_NAME(n): i64 {\n");
+    i = 0;
+    var last = 0;
+    while (i < kc) {
+        emit_name(out, oo, load64(_gk_v + i * 8), name_at(_gk_pool, _gk_n, i));
+        if (load64(_gk_v + i * 8) > last) { last = load64(_gk_v + i * 8); }
+        i = i + 1;
+    }
+    emit(out, oo, "    return 0;\n}\nfn _SYSX_RV_LAST(): i64 { return ");
+    emit_num(out, oo, last);
+    emit(out, oo, "; }\n");
+    return rows;
+}
+
 fn main(): i64 {
     args_init();
     var outp = "src/common/syscall_xlat.cyr";
@@ -428,20 +577,27 @@ fn main(): i64 {
         println("gen_syscall_xlat: cannot read the stdlib syscall tables (run from the repo root)");
         return 1;
     }
-    var eb = alloc(1048576);
-    var elen = file_read_all("src/backend/aarch64/emit.cyr", eb, 1048575);
+    var eb = alloc(262144);
+    var elen = file_read_all("src/backend/common/syscall_rows.cyr", eb, 262143);
     if (elen <= 0) {
-        println("gen_syscall_xlat: cannot read src/backend/aarch64/emit.cyr");
+        println("gen_syscall_xlat: cannot read src/backend/common/syscall_rows.cyr");
         return 1;
     }
     var routed = alloc(MAXSYS * 8);
-    var routed_n = collect_routed(eb, elen, routed);
+    var prods = alloc(MAXSYS * 8);
+    var routed_n = collect_rows(eb, elen, "SXR_RENAME_AT2", "SXR_RENAMEAT2", routed, prods);
+    if (routed_n < 0) { return 1; }
+    if (routed_n < 75) {
+        println("gen_syscall_xlat: under 75 rows read from src/backend/common/syscall_rows.cyr — truncated or reformatted");
+        return 1;
+    }
+    var prods_n = routed_n;
 
     # The KERNEL facts for the `_SYSX_ACTUALLY` arm. ⛔ HARD FAIL, never a silent skip: an
     # absent or truncated table would emit an EMPTY table that compiles, links and answers 0
     # for everything — the diagnostic would quietly lose its second half again and axis 1
     # would happily diff the emptied file against itself after a regeneration. The floor is
-    # ~90 % of the committed 329 rows.
+    # ~90 % of the committed 327 rows.
     var kb = alloc(262144);
     var klen = file_read_all("tests/data/syscalls/aarch64.tbl", kb, 262143);
     if (klen <= 0) {
@@ -575,12 +731,6 @@ fn main(): i64 {
     # `_SYSX_ACTUALLY` cannot: it is restricted to `_SYSX_MEANT` numbers, which by construction
     # are NOT routed. Restricted the same way to what can reach it — the chain's sources below
     # the private band and its products — so every row is reachable. CHANGELOG [6.7.12]
-    var prods = alloc(MAXSYS * 8);
-    var prods_n = collect_products(eb, elen, prods);
-    if (prods_n < 40) {
-        println("gen_syscall_xlat: under 40 movz-x8 products decoded from ESYSXLAT — the decoder moved");
-        return 1;
-    }
     emit(out, oo, "# The aarch64 kernel name of `n`, for the numbers ESYSXLAT's ELF-aarch64 arm compares against\n");
     emit(out, oo, "# (below the private band) or renumbers to — the two ends of a folded renumber. 0 when the\n");
     emit(out, oo, "# number is unassigned on aarch64. Rows come from tests/data/syscalls/aarch64.tbl.\n");
@@ -606,16 +756,15 @@ fn main(): i64 {
     }
     emit(out, oo, "    return 0;\n}\n");
 
-    # file_write_atomic: temp + fsync + rename, and it loops until every byte lands — so a
-    # full disk returns an error and leaves OUT as it was. `file_write_all` + `<= 0` accepted a
-    # short write as success and left a truncated table. CHANGELOG [6.6.6]
-    var wr = file_write_atomic(outp, out, load64(oo));
-    if (wr != 0) {
-        syscall(SYS_WRITE, 2, "gen_syscall_xlat: write failed: ", 32);
-        syscall(SYS_WRITE, 2, outp, strlen(outp));
-        syscall(SYS_WRITE, 2, "\n", 1);
-        return 1;
-    }
+    # riscv64's file is made before either is written: a missing input leaves both as they were.
+    var rv = alloc(1048576);
+    var rvo = alloc(8);
+    store64(rvo, 0);
+    var rvrows = gen_rv(rv, rvo, eb, elen);
+    if (rvrows < 0) { return 1; }
+    if (write_out(outp, out, load64(oo)) != 0) { return 1; }
+    var rvp = rv_path(outp);
+    if (write_out(rvp, rv, load64(rvo)) != 0) { return 1; }
     syscall(SYS_WRITE, 1, "gen_syscall_xlat: wrote ", 24);
     syscall(SYS_WRITE, 1, outp, strlen(outp));
     syscall(SYS_WRITE, 1, " — x86 names ", 15);
@@ -628,6 +777,10 @@ fn main(): i64 {
     print_num(nact);
     syscall(SYS_WRITE, 1, " of them, renumber ends named ", 30);
     print_num(na64);
+    syscall(SYS_WRITE, 1, "\ngen_syscall_xlat: wrote ", 25);
+    syscall(SYS_WRITE, 1, rvp, strlen(rvp));
+    syscall(SYS_WRITE, 1, " — unrouted x86 names ", 24);
+    print_num(rvrows);
     syscall(SYS_WRITE, 1, "\n", 1);
     return 0;
 }

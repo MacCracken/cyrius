@@ -1178,7 +1178,7 @@ fn _lsp_env_selects(e): i64 {
 #             CYRIUS_TARGET_WIN=1, CYRIUS_TARGET_AGNOS=1, CYRIUS_MACHO=1, CYRIUS_TARGET_EFI=1): the
 #             entry is compiled under it, and the open file gets its list (and the unit's other
 #             open PEERs theirs)
-#   NOTE      reached only on a target this server cannot compile for (aarch64, cx): no compile, one
+#   NOTE      reached only on a target this server cannot compile for (aarch64, riscv64, cx): no compile, one
 #             Information diagnostic saying so
 #   SKIP      named by the manifest's `[lsp] skip`: never compiled
 # A FRAGMENT or PEER whose own list is clean while its unit has errors gets a one-line Information
@@ -1224,9 +1224,9 @@ var _CU_FOLD = 4;
 var _CU_USAGE = 8;
 var _CU_INCLUDED = 16;
 # The targets an #ifdef stack is read for, one bit each: 0 x86_64 Linux, 1 Windows, 2 agnos,
-# 3 x86_64 macOS, 4 EFI, 5 aarch64 Linux, 6 aarch64 macOS, 7 cx.
-var _CU_NCFG = 8;
-var _CU_ALL = 255;
+# 3 x86_64 macOS, 4 EFI, 5 aarch64 Linux, 6 aarch64 macOS, 7 cx, 8 riscv64 Linux.
+var _CU_NCFG = 9;
+var _CU_ALL = 511;
 var _CU_FNV = 1469598103934665603;
 
 var _cu_graphs = 0;   # vec of graphs, one per project root
@@ -1251,6 +1251,7 @@ fn _cu_cfg_name(c): i64 {
     if (c == 4) { return "EFI"; }
     if (c == 5) { return "aarch64 Linux"; }
     if (c == 6) { return "aarch64 macOS"; }
+    if (c == 8) { return "riscv64 Linux"; }
     return "cx";
 }
 
@@ -1277,6 +1278,9 @@ fn _cu_host_cfg(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     return 5;
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return 8;
+    #endif
     return 0;
 }
 
@@ -1298,7 +1302,7 @@ fn _cu_can_select(c): i64 {
 # The targets (bits) an `#ifdef <s[0, n)>` holds on — the predefines each target's cycc sets — or -1
 # for any other name (a project's own flag, CYRIUS_POISON): both of its sides are kept.
 fn _cu_sym_mask(s, n): i64 {
-    if (n == 19 && memeq(s, "CYRIUS_TARGET_LINUX", 19) == 1) { return 33; }
+    if (n == 19 && memeq(s, "CYRIUS_TARGET_LINUX", 19) == 1) { return 289; }
     if (n == 17 && memeq(s, "CYRIUS_TARGET_WIN", 17) == 1) { return 18; }
     if (n == 17 && memeq(s, "CYRIUS_TARGET_EFI", 17) == 1) { return 16; }
     if (n == 19 && memeq(s, "CYRIUS_TARGET_MACOS", 19) == 1) { return 72; }
@@ -1306,7 +1310,8 @@ fn _cu_sym_mask(s, n): i64 {
     if (n == 16 && memeq(s, "CYRIUS_TARGET_CX", 16) == 1) { return 128; }
     if (n == 15 && memeq(s, "CYRIUS_ARCH_X86", 15) == 1) { return 31; }
     if (n == 19 && memeq(s, "CYRIUS_ARCH_AARCH64", 19) == 1) { return 96; }
-    if (n == 26 && memeq(s, "CYRIUS_HAS_VAL_SIMD_PARAMS", 26) == 1) { return 255; }
+    if (n == 19 && memeq(s, "CYRIUS_ARCH_RISCV64", 19) == 1) { return 256; }
+    if (n == 26 && memeq(s, "CYRIUS_HAS_VAL_SIMD_PARAMS", 26) == 1) { return 511; }
     return 0 - 1;
 }
 

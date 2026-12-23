@@ -1,14 +1,17 @@
 # riscv64_core.sh: jumps and calls over more than the 1 MiB a `jal` reaches. The gate writes 27,000 stores in place of
 # the BULK line, 40 bytes of code each: an `else` over them, a loop back over them, `break`, `continue` and `return` out
 # from before them, calls and a tail call both ways, a redefined fn's old entry, the program's first jump, and a
-# condition over them, alone and with `&&` and `||`. Prints what ran, eight bytes a value; exits 42. CHANGELOG [6.8.1]
+# condition over them, alone and with `&&` and `||`, and a syscall whose number is a variable, whose stub is past the
+# program's end. Prints what ran, eight bytes a value; exits 42. CHANGELOG [6.8.1]
 var o = 0;
 var g = 0;
 var stop = 0;
 var skip = 0;
 var ret = 0;
 var more = 0;
+var nr = 1;
 fn say(v): i64 { o = v; syscall(1, 1, &o, 8); return 0; }
+fn by_stub(v): i64 { o = v; syscall(nr, 1, &o, 8); return 0; }
 fn again(): i64 { say(9); var r = more; more = 0; return r; }
 fn before(v): i64 { say(v); return 7; }
 fn twice(v): i64 { return 1; }
@@ -49,5 +52,6 @@ skip = 1; say(far(0));
 stop = 1; say(far(0));
 stop = 0; ret = 1; say(far(0));
 say(early(0x44));
+by_stub(0xE);
 say(over(0, 1, 0)); say(over(1, 0, 0)); say(over(1, 1, 0)); say(over(0, 0, 1));
 syscall(60, 42);

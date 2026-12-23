@@ -105,6 +105,7 @@ fn _dep_find_stdlib_dir(): i64 {
 #
 #   lib/syscalls.cyr → includes lib/syscalls_x86_64_linux.cyr
 #                              + lib/syscalls_aarch64_linux.cyr
+#                              + lib/syscalls_riscv64_linux.cyr
 #                              + lib/syscalls_windows.cyr
 #   lib/alloc.cyr    → includes lib/alloc_macos.cyr
 #                              + lib/alloc_windows.cyr

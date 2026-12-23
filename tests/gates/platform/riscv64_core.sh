@@ -211,7 +211,7 @@ if command -v qemu-riscv64 > /dev/null 2>&1; then
 memory 0 672
 frames 42 1216
 flow 42 312
-far 42 320
+far 42 328
 LIST
 else
     skip qemu-riscv64 "run: no qemu-riscv64, so no program was run"

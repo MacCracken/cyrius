@@ -1,0 +1,200 @@
+# ================================================================
+# The x86_64 -> asm-generic Linux system call rows — ONE table for aarch64 and riscv64
+# ================================================================
+# cyrius source writes the x86_64 number of a system call (the compiler's own `enum Sys` does, and the guide's rule 2
+# asks a program to). aarch64 and riscv64 number their calls by the kernel's generic table and have dropped the calls
+# the *at family replaced, so each backend translates the number, and for some calls the arguments, before it traps.
+# WHAT is translated to WHAT is the same on both and is written once, here; HOW is each backend's own `SYSX_ROW`:
+#
+#   aarch64  emit.cyr ESYSXLAT: a SEQUENTIAL compare chain with no early exit. The value one row leaves is compared by
+#            every row below it, so the ORDER of this table is part of its meaning there (see ORDER).
+#   riscv64  syscalls.cyr: the first row that matches ends the search, so no row can see another's product. There a
+#            number >= 1000 is always 1000 + the native one, taken off without a row: the band below is aarch64's need.
+#
+# A ROW is `SYSX_ROW(S, <x86 number or alias>, <native number>, <shape>);`, one per line. The shape says what happens to
+# the arguments; every `*_AT` shape puts AT_FDCWD in the dirfd slot and moves the caller's arguments up past it:
+#   SXR_RENUM        nothing: the two ABIs agree on the arguments
+#   SXR_OPEN_AT      open(path, flags, mode)       -> openat(AT_FDCWD, path, flags, mode)
+#   SXR_STAT_AT      stat(path, buf)               -> newfstatat(AT_FDCWD, path, buf, 0)
+#   SXR_LSTAT_AT     lstat(path, buf)              -> newfstatat(AT_FDCWD, path, buf, AT_SYMLINK_NOFOLLOW)
+#   SXR_MKDIR_AT     mkdir(path, mode)             -> mkdirat(AT_FDCWD, path, mode)
+#   SXR_RMDIR_AT     rmdir(path)                   -> unlinkat(AT_FDCWD, path, AT_REMOVEDIR)
+#   SXR_UNLINK_AT    unlink(path)                  -> unlinkat(AT_FDCWD, path, 0)
+#   SXR_SYMLINK_AT   symlink(target, linkpath)     -> symlinkat(target, AT_FDCWD, linkpath)
+#   SXR_READLINK_AT  readlink(path, buf, size)     -> readlinkat(AT_FDCWD, path, buf, size)
+#   SXR_RENAME_AT    rename(old, new)              -> renameat(AT_FDCWD, old, AT_FDCWD, new)       aarch64 only
+#   SXR_RENAME_AT2   rename(old, new)              -> renameat2(AT_FDCWD, old, AT_FDCWD, new, 0)   riscv64 only
+#   SXR_RENAMEAT2    renameat(ofd, old, nfd, new)  -> renameat2(ofd, old, nfd, new, 0)             riscv64 only
+#   SXR_PIPE2        pipe(fds)                     -> pipe2(fds, 0)
+#   SXR_DUP3         dup2(old, new)                -> dup3(old, new, 0)
+#   SXR_PPOLL        poll(fds, nfds, ms)           -> ppoll(fds, nfds, &timespec or NULL, NULL, 0)
+#   SXR_EPOLL_PWAIT  epoll_wait(ep, ev, max, ms)   -> epoll_pwait(ep, ev, max, ms, NULL, 0)
+# riscv64 never had renameat (38), only renameat2 (276): a row one backend does not take is not emitted there.
+#
+# ⛔ ORDER, for aarch64: a row whose SOURCE is an earlier row's PRODUCT takes that row's result and renumbers it again
+# (flock below poll would turn every ppoll 73 into flock). tests/gates/platform/esysxlat_row_order.sh fails on any such
+# pair; each block below says which pairs it keeps apart.
+#
+# ⛔ DELIBERATELY NOT ROUTED, because on aarch64 the number is also a call programs make by its native number, and a
+# row cannot tell the two apart: 24 sched_yield (native dup3), 53 socketpair (fchmodat), 52 getpeername (fchmod),
+# 21 access (epoll_ctl), 90 chmod (capget, which kybernet declares), 17 pread64 (getcwd, and the product of 79 -> 17).
+# The stdlib's name is the answer there. riscv64 has no such doubt (a native number is always written 1000 + N), but the
+# two take the same rows, and it reports these by name (`_rvs_report`).
+#
+# Every reader of this file takes its rows through tests/gates/syscall_rows.inc (the gates) or the row reader of
+# programs/gen_syscall_xlat.cyr, both of which want one row per line, spelled as above. CHANGELOG [6.8.1]
+
+enum SysxShape {
+    SXR_RENUM = 0;
+    SXR_OPEN_AT = 1;
+    SXR_STAT_AT = 2;
+    SXR_LSTAT_AT = 3;
+    SXR_MKDIR_AT = 4;
+    SXR_RMDIR_AT = 5;
+    SXR_UNLINK_AT = 6;
+    SXR_SYMLINK_AT = 7;
+    SXR_READLINK_AT = 8;
+    SXR_RENAME_AT = 9;
+    SXR_RENAME_AT2 = 10;
+    SXR_RENAMEAT2 = 11;
+    SXR_PIPE2 = 12;
+    SXR_DUP3 = 13;
+    SXR_PPOLL = 14;
+    SXR_EPOLL_PWAIT = 15;
+}
+
+fn SYSX_ROWS(S): i64 {
+    SYSX_ROW(S, 0, 63, SXR_RENUM);            # read
+    SYSX_ROW(S, 1, 64, SXR_RENUM);            # write
+    # Without the shift `path` sat in the dirfd slot: EFAULT, so READFILE returned 0 and the native aarch64 compiler
+    # expanded no include at all.
+    SYSX_ROW(S, 2, 56, SXR_OPEN_AT);          # open -> openat
+    SYSX_ROW(S, 3, 57, SXR_RENUM);            # close
+    SYSX_ROW(S, 12, 214, SXR_RENUM);          # brk
+    SYSX_ROW(S, 60, 93, SXR_RENUM);           # exit
+    SYSX_ROW(S, 228, 113, SXR_RENUM);         # clock_gettime
+    SYSX_ROW(S, 9, 222, SXR_RENUM);           # mmap
+    SYSX_ROW(S, 10, 226, SXR_RENUM);          # mprotect
+    SYSX_ROW(S, 11, 215, SXR_RENUM);          # munmap
+    SYSX_ROW(S, 39, 172, SXR_RENUM);          # getpid
+    # `syscall(22, &fds)` is a sanctioned x86 call (_SC_ARITY); native 22 is epoll_pwait, which left fds unwritten.
+    SYSX_ROW(S, 22, 59, SXR_PIPE2);           # pipe -> pipe2
+
+    # The socket calls lib/net.cyr issues by their x86 numbers, with its fcntl 72 and poll 7. Unrouted, every INET call
+    # ran something else (socket 41 = pivot_root).
+    SYSX_ROW(S, 41, 198, SXR_RENUM);          # socket
+    SYSX_ROW(S, 42, 203, SXR_RENUM);          # connect
+    SYSX_ROW(S, 43, 202, SXR_RENUM);          # accept
+    SYSX_ROW(S, 48, 210, SXR_RENUM);          # shutdown
+    SYSX_ROW(S, 49, 200, SXR_RENUM);          # bind
+    SYSX_ROW(S, 50, 201, SXR_RENUM);          # listen
+    SYSX_ROW(S, 51, 204, SXR_RENUM);          # getsockname
+    SYSX_ROW(S, 54, 208, SXR_RENUM);          # setsockopt
+    SYSX_ROW(S, 55, 209, SXR_RENUM);          # getsockopt
+    SYSX_ROW(S, 217, 61, SXR_RENUM);          # getdents64 (lib/fs.cyr writes the x86 number)
+    SYSX_ROW(S, 72, 25, SXR_RENUM);           # fcntl
+    # ORDER: flock above poll, which leaves 73.
+    SYSX_ROW(S, 73, 32, SXR_RENUM);           # flock
+    # poll's int milliseconds become a timespec; a negative timeout (for ever) becomes a NULL one.
+    SYSX_ROW(S, 7, 73, SXR_PPOLL);            # poll -> ppoll
+    # ORDER: getcwd above stat, lstat and newfstatat, which leave 79.
+    SYSX_ROW(S, 79, 17, SXR_RENUM);           # getcwd
+    # ⚠ struct stat differs from x86_64's: st_size at 48 is common, st_mode and st_uid are not. Whoever passes a raw 4,
+    # 5 or 6 reads the fields through the peer's STAT_* offsets.
+    SYSX_ROW(S, 4, 79, SXR_STAT_AT);          # stat -> newfstatat
+    # ⚠ fstat routed alone turned lib/dynlib.cyr from fail-closed to fail-open on aarch64 (it mapped an aarch64 .so and
+    # walked its relocations as x86_64's); that file and lib/fdlopen.cyr decline there. Both rows need both halves.
+    SYSX_ROW(S, 5, 80, SXR_RENUM);            # fstat
+    SYSX_ROW(S, 6, 79, SXR_LSTAT_AT);         # lstat -> newfstatat
+    # ORDER: rename above fsync, which leaves 82. Unrouted, 82 ran fsync and every `cyrius build` on aarch64 left its
+    # output under the temporary name.
+    SYSX_ROW(S, 82, 38, SXR_RENAME_AT);       # rename -> renameat    (aarch64)
+    SYSX_ROW(S, 82, 276, SXR_RENAME_AT2);     # rename -> renameat2   (riscv64)
+    SYSX_ROW(S, 264, 276, SXR_RENAMEAT2);     # renameat -> renameat2 (riscv64, whose peer spells SYS_RENAMEAT 264)
+    # ORDER: symlink above utimensat, which leaves 88.
+    SYSX_ROW(S, 88, 36, SXR_SYMLINK_AT);      # symlink -> symlinkat
+    # The aarch64 peer spells these three by their x86 numbers: natively they are 79, 88 and 48, sources above (getcwd,
+    # symlink, shutdown), so they stay below those rows.
+    SYSX_ROW(S, 262, 79, SXR_RENUM);          # newfstatat
+    SYSX_ROW(S, 280, 88, SXR_RENUM);          # utimensat
+    SYSX_ROW(S, 269, 48, SXR_RENUM);          # faccessat
+    # ORDER: mkdir above fdatasync, which leaves 83, and fsync below rename (82).
+    SYSX_ROW(S, 83, 34, SXR_MKDIR_AT);        # mkdir -> mkdirat
+    SYSX_ROW(S, 74, 82, SXR_RENUM);           # fsync
+    SYSX_ROW(S, 75, 83, SXR_RENUM);           # fdatasync
+    # ORDER: below pipe, whose source is the 22 this leaves.
+    SYSX_ROW(S, 232, 22, SXR_EPOLL_PWAIT);    # epoll_wait -> epoll_pwait
+    # For source that bypasses the stdlib and writes 16 itself (native 16 is fremovexattr, alias 1016 below).
+    SYSX_ROW(S, 16, 29, SXR_RENUM);           # ioctl
+
+    # Calls neither Linux peer had a name for until 6.6.5, so programs wrote the x86 number and it reached the kernel as
+    # it was: raw 77 (ftruncate) ran tee, 46 (sendmsg) ran ftruncate, 319 (memfd_create) was ENOSYS.
+    # ORDER: nanosleep above every row that leaves 35 (the unlinkat ones), ftruncate below sendmsg (46), truncate below
+    # recvfrom (45).
+    SYSX_ROW(S, 35, 101, SXR_RENUM);          # nanosleep
+    SYSX_ROW(S, 46, 211, SXR_RENUM);          # sendmsg
+    SYSX_ROW(S, 77, 46, SXR_RENUM);           # ftruncate
+    SYSX_ROW(S, 45, 207, SXR_RENUM);          # recvfrom
+    SYSX_ROW(S, 76, 45, SXR_RENUM);           # truncate
+    SYSX_ROW(S, 44, 206, SXR_RENUM);          # sendto
+    SYSX_ROW(S, 47, 212, SXR_RENUM);          # recvmsg
+    SYSX_ROW(S, 319, 279, SXR_RENUM);         # memfd_create
+    # The bare-name file calls. The generic table reused their numbers: 84 is sync_file_range, 87 timerfd_gettime,
+    # 89 acct, 33 mknodat.
+    SYSX_ROW(S, 84, 35, SXR_RMDIR_AT);        # rmdir -> unlinkat
+    SYSX_ROW(S, 87, 35, SXR_UNLINK_AT);       # unlink -> unlinkat
+    SYSX_ROW(S, 89, 78, SXR_READLINK_AT);     # readlink -> readlinkat
+    # ⚠ dup2(fd, fd) returns fd; dup3(fd, fd, 0) returns -EINVAL. Every other case is the same (the guide says so).
+    SYSX_ROW(S, 33, 24, SXR_DUP3);            # dup2 -> dup3
+    # ORDER: below nanosleep, whose source is the 35 this leaves.
+    SYSX_ROW(S, 263, 35, SXR_RENUM);          # unlinkat
+
+    # 6.6.6's statfs pair. ORDER: below accept (43) and sendto (44), whose sources these leave: written natively, statfs
+    # was reissued as accept.
+    SYSX_ROW(S, 137, 43, SXR_RENUM);          # statfs
+    SYSX_ROW(S, 138, 44, SXR_RENUM);          # fstatfs
+
+    # 6.6.8's namespaces, root, capabilities, cross-process memory, mknodat. ORDER: chroot below getsockname (51),
+    # pivot_root below socket (41), mknodat below dup2 (33).
+    # THE TRADE, on aarch64: native kcmp (272), sethostname (161), getpgid (155) and sched_get_priority_max / min
+    # (125 / 126) are out of a raw number's reach. A wrapper for one of them spells its x86 number, with a row below these.
+    SYSX_ROW(S, 272, 97, SXR_RENUM);          # unshare
+    SYSX_ROW(S, 161, 51, SXR_RENUM);          # chroot
+    SYSX_ROW(S, 155, 41, SXR_RENUM);          # pivot_root
+    SYSX_ROW(S, 125, 90, SXR_RENUM);          # capget
+    SYSX_ROW(S, 126, 91, SXR_RENUM);          # capset
+    SYSX_ROW(S, 310, 270, SXR_RENUM);         # process_vm_readv
+    SYSX_ROW(S, 311, 271, SXR_RENUM);         # process_vm_writev
+    SYSX_ROW(S, 259, 33, SXR_RENUM);          # mknodat
+
+    # ── The private band: 1000 + the native number ──────────────────────────────────────────────────────────────────
+    # A native number that is also a row's source above cannot be written on aarch64 (umount2 39 ran getpid, ppoll 73
+    # ran flock, signalfd4 74 ran fsync), and often its x86 number is taken too. So the peer writes a number no kernel
+    # will mint. ⛔ THE BAND STAYS LAST: each row leaves exactly the number a row above compares against.
+    # The xattr family takes it whole, those of its numbers that are no source included: one family, one spelling, and
+    # a native SYS_GETXATTR = 8 in the peer would silence the "raw syscall 8 is x86_64 lseek" report
+    # (programs/gen_syscall_xlat.cyr is_native_a64). riscv64 needs none of these rows (1000 + N is its rule) and takes
+    # them like the rest: the gates check that its rule and the row agree.
+    SYSX_ROW(S, 1054, 54, SXR_RENUM);         # fchownat
+    SYSX_ROW(S, 1049, 49, SXR_RENUM);         # chdir
+    SYSX_ROW(S, 1050, 50, SXR_RENUM);         # fchdir
+    SYSX_ROW(S, 1073, 73, SXR_RENUM);         # ppoll
+    SYSX_ROW(S, 1074, 74, SXR_RENUM);         # signalfd4
+    SYSX_ROW(S, 1039, 39, SXR_RENUM);         # umount2
+    SYSX_ROW(S, 1022, 22, SXR_RENUM);         # epoll_pwait
+    SYSX_ROW(S, 1005, 5, SXR_RENUM);          # setxattr
+    SYSX_ROW(S, 1006, 6, SXR_RENUM);          # lsetxattr
+    SYSX_ROW(S, 1007, 7, SXR_RENUM);          # fsetxattr
+    SYSX_ROW(S, 1008, 8, SXR_RENUM);          # getxattr
+    SYSX_ROW(S, 1009, 9, SXR_RENUM);          # lgetxattr
+    SYSX_ROW(S, 1010, 10, SXR_RENUM);         # fgetxattr
+    SYSX_ROW(S, 1011, 11, SXR_RENUM);         # listxattr
+    SYSX_ROW(S, 1012, 12, SXR_RENUM);         # llistxattr
+    SYSX_ROW(S, 1013, 13, SXR_RENUM);         # flistxattr
+    SYSX_ROW(S, 1014, 14, SXR_RENUM);         # removexattr
+    SYSX_ROW(S, 1015, 15, SXR_RENUM);         # lremovexattr
+    SYSX_ROW(S, 1016, 16, SXR_RENUM);         # fremovexattr
+    SYSX_ROW(S, 1055, 55, SXR_RENUM);         # fchown
+    SYSX_ROW(S, 1291, 291, SXR_RENUM);        # statx
+    return 0;
+}

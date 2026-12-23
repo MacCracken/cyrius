@@ -1,10 +1,10 @@
 #!/bin/sh
 # Gate: no aarch64 syscall is SHADOWED by an x86-compat ESYSXLAT row (v6.5.37).
 #
-# THE CLASS. `ESYSXLAT` (src/backend/aarch64/emit.cyr) is a sequential cmp/b.ne chain that
-# rewrites x86 syscall numbers into aarch64 ones so x86-authored code runs on ARM. A compat
-# row matches on a NUMBER and cannot tell an x86 number from an aarch64 native number that
-# happens to equal it. So whenever `lib/syscalls_aarch64_linux.cyr` declares a NATIVE number
+# THE CLASS. `ESYSXLAT` (src/backend/aarch64/emit.cyr, its rows in
+# src/backend/common/syscall_rows.cyr) is a sequential cmp/b.ne chain that rewrites x86 syscall
+# numbers into aarch64 ones so x86-authored code runs on ARM. A compat row matches on a NUMBER
+# and cannot tell an x86 number from an aarch64 native number that happens to equal it. So whenever `lib/syscalls_aarch64_linux.cyr` declares a NATIVE number
 # that collides with an x86 number the chain rewrites, the call is silently reissued as a
 # completely different syscall — no diagnostic, every gate green.
 #
@@ -62,55 +62,31 @@
 #      synthetic control, which fails first; with the control bypassed the fixture still does).
 #  13. (6.6.7) drop the #ifdef tracking's negation (treat #ifdef CYRIUS_ARCH_X86 as live) ->
 #      FAIL: the fixture's off-arch SYS_PPOLL = 73 is counted.
+#
+# riscv64 (6.8.1, axis 4). There the rule leaves nothing in doubt: a number under 1000 is x86_64's, 1000 + N is
+# riscv64's own N. So the shadow class is a riscv64-guarded number under 1000 that its writer took from the kernel's
+# riscv64 headers. A SYS_<CALL> under the guard must be 1000 + that call's own number, or x86_64's number for it with a
+# row; a number with no such name must not be under 1000 at all.
+# mutant: riscv64_native_number tests/fixtures/cx_host_dispatch.cyr - "#ifndef CYRIUS_ARCH_RISCV64\n" => "#ifdef CYRIUS_ARCH_RISCV64\nenum MutRv { SYS_FSTATFS = 44; }\n#endif\n#ifndef CYRIUS_ARCH_RISCV64\n" -> "SYS_FSTATFS = 44"
+# mutant: riscv64_raw_number tests/fixtures/cx_host_dispatch.cyr - "#ifndef CYRIUS_ARCH_RISCV64\n" => "#ifdef CYRIUS_ARCH_RISCV64\nfn _mut_rv(): i64 { return syscall(64, 1, 0, 0); }\n#endif\n#ifndef CYRIUS_ARCH_RISCV64\n" -> "syscall(64"
+# mutant: riscv64_wrong_band_number tests/fixtures/cx_host_dispatch.cyr - "#ifndef CYRIUS_ARCH_RISCV64\n" => "#ifdef CYRIUS_ARCH_RISCV64\nenum MutRv { SYS_FSTATFS = 1043; }\n#endif\n#ifndef CYRIUS_ARCH_RISCV64\n" -> "SYS_FSTATFS = 1043"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 fail() { echo "FAIL: aarch64_syscall_shadow: $1"; exit 1; }
-EMIT="$ROOT/src/backend/aarch64/emit.cyr"
+. "$ROOT/tests/gates/syscall_rows.inc"
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: aarch64_syscall_shadow: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$D"' EXIT
+sysx_rows aarch64 > "$D/rows" 2>&1 || { cat "$D/rows"; exit 1; }
+sysx_rows riscv64 > "$D/rvrows" 2>&1 || { cat "$D/rvrows"; exit 1; }
 A64="$ROOT/lib/syscalls_aarch64_linux.cyr"
 X86="$ROOT/lib/syscalls_x86_64_linux.cyr"
-for f in "$EMIT" "$A64" "$X86"; do [ -f "$f" ] || fail "missing $f"; done
+for f in "$A64" "$X86"; do [ -f "$f" ] || fail "missing $f"; done
 
-python3 - "$EMIT" "$A64" "$X86" "$ROOT" <<'PY' || exit 1
+python3 - "$D/rows" "$A64" "$X86" "$ROOT" "$D/rvrows" <<'PY' || exit 1
 import os, re, sys
-emit, a64p, x86p, ROOT = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-src = open(emit, encoding='utf-8').read()
-
-# Isolate ESYSXLAT, then drop the Mach-O block: those rows target BSD numbers and say
-# nothing about the ELF chain under test.
-i = src.index('fn ESYSXLAT(S): i64 {')
-d = 0; j = i
-while j < len(src):
-    if src[j] == '{': d += 1
-    elif src[j] == '}':
-        d -= 1
-        if d == 0: break
-    j += 1
-body = src[i:j]
-m = body.find('_TARGET_MACHO == 2')
-if m > 0:
-    k = body.index('{', m); d = 0; e = k
-    while e < len(body):
-        if body[e] == '{': d += 1
-        elif body[e] == '}':
-            d -= 1
-            if d == 0: break
-        e += 1
-    body = body[:m] + body[e:]
-
-# cmp x8,#imm = 0xF1000000 | imm<<10 | 8<<5 | 0x1F   ;   movz x8,#imm = 0xD2800000 | imm<<5 | 8
-words = [int(w, 16) for w in re.findall(r'EW\(S,\s*0x([0-9A-Fa-f]{8})\)', body)]
-rows = []; pend = None
-for w in words:
-    if (w & 0xFF00001F) == 0xF100001F:
-        pend = (w >> 10) & 0xFFF
-    elif (w & 0xFFE0001F) == 0xD2800008 and pend is not None:
-        rows.append((pend, (w >> 5) & 0xFFFF)); pend = None
-
-if len(rows) < 20:
-    print(f"FAIL: aarch64_syscall_shadow: only {len(rows)} ESYSXLAT rows decoded (expected >= 20) "
-          f"— the encoding or the function shape changed and this gate is not inspecting anything")
-    sys.exit(1)
+rowsp, a64p, x86p, ROOT, rvrowsp = sys.argv[1:6]
+rows = [tuple(int(v) for v in ln.split()[:2]) for ln in open(rowsp, encoding='utf-8')]
 
 froms = {}
 for a, b in rows:
@@ -197,23 +173,23 @@ if first_alias < last_compat:
 # checked against the committed kernel table, which is an outside fact, not another artifact
 # of this repo. That is what distinguishes yukti's SYS_STATFS = 43 (43 -> 202 = accept: WRONG)
 # from the peers' documented SYS_TRUNCATE = 76 (76 -> 45 = truncate: RIGHT).
-KTBL = os.path.join(ROOT, "tests/data/syscalls/aarch64.tbl")
-if not os.path.exists(KTBL):
-    print("FAIL: aarch64_syscall_shadow: axis 2 needs tests/data/syscalls/aarch64.tbl (the")
-    print("      committed kernel facts the row DESTINATIONS are judged against). Absent, this")
-    print("      axis would not be skipped, it would be gone — so it fails instead.")
-    sys.exit(1)
-kern = {}
-for ln in open(KTBL, encoding='utf-8'):
-    ln = ln.strip()
-    if not ln or ln.startswith('#'):
-        continue
-    p = ln.split()
-    if len(p) == 2 and p[0].isdigit():
-        kern[int(p[0])] = p[1]
-if len(kern) < 300:
-    print(f"FAIL: aarch64_syscall_shadow: axis 2 parsed only {len(kern)} kernel rows (floor 300)")
-    sys.exit(1)
+def kernel_table(arch):
+    path = os.path.join(ROOT, f"tests/data/syscalls/{arch}.tbl")
+    if not os.path.exists(path):
+        print(f"FAIL: aarch64_syscall_shadow: axes 2 and 4 need tests/data/syscalls/{arch}.tbl (the")
+        print("      committed kernel facts the row DESTINATIONS are judged against). Absent, an")
+        print("      axis would not be skipped, it would be gone — so it fails instead.")
+        sys.exit(1)
+    t = {}
+    for ln in open(path, encoding='utf-8'):
+        p = ln.split()
+        if len(p) == 2 and p[0].isdigit():
+            t[int(p[0])] = p[1]
+    if len(t) < 300:
+        print(f"FAIL: aarch64_syscall_shadow: only {len(t)} rows parsed from the {arch} kernel table (floor 300)")
+        sys.exit(1)
+    return t
+kern = kernel_table('aarch64')
 
 # ⚠ finditer, not match: a declaration is not always alone on its line. A first cut anchored
 # at line start and a one-line `enum S { SYS_PPOLL = 73; }` probe sailed straight through it —
@@ -221,8 +197,8 @@ if len(kern) < 300:
 # cut at the first `#` so a number quoted in a comment is not a declaration.
 DECL = re.compile(r'\b(SYS_[A-Z0-9_]+)\s*=\s*(\d+)\s*;')
 
-def guarded_lines(text):
-    """(lineno, comment-stripped code) for every line live under #ifdef CYRIUS_ARCH_AARCH64."""
+def guarded_lines(text, arch='AARCH64'):
+    """(lineno, comment-stripped code) for every line live under #ifdef CYRIUS_ARCH_<arch>."""
     out, stack = [], []
     for i, raw in enumerate(text.splitlines(), 1):
         s = raw.strip()
@@ -238,15 +214,15 @@ def guarded_lines(text):
             continue
         if s.startswith('#'):
             continue
-        if not any(sym == 'CYRIUS_ARCH_AARCH64' and not neg and not els for sym, neg, els in stack):
+        if not any(sym == 'CYRIUS_ARCH_' + arch and not neg and not els for sym, neg, els in stack):
             continue
         out.append((i, raw.split('#', 1)[0]))
     return out
 
-def guarded_decls(text):
-    """(name, value, lineno) for every SYS_* declaration live under #ifdef CYRIUS_ARCH_AARCH64."""
+def guarded_decls(text, arch='AARCH64'):
+    """(name, value, lineno) for every SYS_* declaration live under #ifdef CYRIUS_ARCH_<arch>."""
     return [(m.group(1), int(m.group(2)), i)
-            for i, code in guarded_lines(text) for m in DECL.finditer(code)]
+            for i, code in guarded_lines(text, arch) for m in DECL.finditer(code)]
 
 # ══ axis 3 (review round 2): the SAME defect wearing a name the kernel table cannot judge ═
 # ⛔ WHY. Axis 2's regex is `SYS_[A-Z0-9_]+ = <n>;`, so it cannot see EITHER of the two
@@ -357,10 +333,49 @@ if sorted(n for n, _ in ctl_bad) != ["SYS_PPOLL", "SYS_STATFS"] or len(ctl) != 4
 # fold — and with it the walk's only live anchor, which the committed fixture replaces.
 KNOWN = {}
 
-PEERS = {"lib/syscalls_aarch64_linux.cyr", "lib/syscalls_x86_64_linux.cyr",
+# ══ axis 4 (6.8.1): riscv64, where a number under 1000 is x86_64's and 1000 + N is its own N ═
+kx, krv = kernel_table('x86_64'), kernel_table('riscv64')
+rvrow = {int(ln.split()[0]): int(ln.split()[1]) for ln in open(rvrowsp, encoding='utf-8')}
+# x86_64's calls whose row lands on the call that replaced them.
+RV_LIKE = {'renameat': 'renameat2', 'poll': 'ppoll', 'epoll_wait': 'epoll_pwait'}
+
+def judge_rv(name, val):
+    """None when fine, else the reason it is wrong."""
+    call = name[4:].lower()
+    if val >= 1000:
+        if krv.get(val - 1000) == call: return None
+        return f"riscv64's own {val - 1000} is `{krv.get(val - 1000, 'unassigned')}`, not `{call}`"
+    if kx.get(val) == call and krv.get(rvrow.get(val, -1)) == RV_LIKE.get(call, call): return None
+    own = [1000 + n for n, c in krv.items() if c == call]
+    return (f"a number under 1000 is x86_64's (`{kx.get(val, 'unassigned')}`)"
+            + (f"; riscv64's own `{call}` is written {own[0]}" if own else ""))
+
+def nameless_rv(text):
+    out, via_var = [], {m.group(1) for m in A3_FIRSTARG.finditer(text)}
+    for i, code in guarded_lines(text, 'RISCV64'):
+        hits = [(f"syscall({m.group(1)}, …)", int(m.group(1))) for m in A3_RAW.finditer(code)]
+        hits += [(f"{m.group(1)} = {m.group(2)}", int(m.group(2))) for m in A3_ASSIGN.finditer(code)
+                 if not m.group(1).startswith("SYS_") and int(m.group(2)) >= 2 and m.group(1) in via_var]
+        out += [(i, what, f"a number under 1000 is x86_64's (`{kx.get(v, 'unassigned')}`), whatever the guard")
+                for what, v in hits if v < 1000]
+    return out
+
+CONTROL4 = (
+    "#ifdef CYRIUS_ARCH_RISCV64\n"
+    "enum C4 { SYS_STATFS = 43; SYS_READ = 1063; SYS_POLL = 7; SYS_WRITE = 1063; SYS_UNAME = 63; }\n"
+    "var n = 34; var m = 1034; var k = 9;\n"
+    "fn c4(): i64 { syscall(n, 1); syscall(m, 1); return syscall(64, 1) + syscall(1064, 1); }\n"
+    "#else\nenum C4b { SYS_FSYNC = 82; }\n#endif\n")
+c4 = [f"{n} = {v}" for n, v, _ in guarded_decls(CONTROL4, 'RISCV64') if judge_rv(n, v)] + [w for _, w, _ in nameless_rv(CONTROL4)]
+if c4 != ["SYS_STATFS = 43", "SYS_WRITE = 1063", "SYS_UNAME = 63", "n = 34", "syscall(64, …)"]:
+    print(f"FAIL: aarch64_syscall_shadow: axis 4 POSITIVE CONTROL failed — flagged {c4}")
+    sys.exit(1)
+
+PEERS = {"lib/syscalls_riscv64_linux.cyr", "lib/syscalls_aarch64_linux.cyr", "lib/syscalls_x86_64_linux.cyr",
          "lib/syscalls_macos.cyr", "lib/syscalls_windows.cyr", "lib/syscalls_x86_64_agnos.cyr"}
 found, known_hits, nscanned, ndecl = [], [], 0, 0
 a3 = []
+a4, nrv = [], 0
 # ══ the committed corpus floor (6.6.7) ═══════════════════════════════════════════════════
 # A fixture the walk must reach and must judge exactly as listed: three intended/native
 # declarations passed, one shadowed declaration reported, one off-arch declaration unseen.
@@ -405,6 +420,12 @@ for sub in ("lib", "cbt", "programs", "tests", "benches", "fuzz", "src"):
                     found.append((rel, lineno, name, val, why))
             for lineno, what, _v, why in nameless_hits(text):
                 a3.append((rel, lineno, what, why))
+            if 'riscv64' not in text and 'RISCV64' not in text:
+                continue
+            nrv += 1
+            a4 += [(rel, lineno, f"{name} = {val}", judge_rv(name, val))
+                   for name, val, lineno in guarded_decls(text, 'RISCV64') if judge_rv(name, val)]
+            a4 += [(rel, lineno, what, why) for lineno, what, why in nameless_rv(text)]
 
 # ══ axis 2 anti-vacuity (review round 2) ═════════════════════════════════════════════════
 # ⛔ WITHOUT THIS THE AXIS READ GREEN OVER AN EMPTY WALK. Everything above had a synthetic
@@ -487,9 +508,20 @@ if a3:
     print("      spell the stdlib wrapper, or move it to the >= 1000 private alias band.")
     sys.exit(1)
 
+if a4:
+    print("FAIL: aarch64_syscall_shadow: axis 4 — a riscv64-guarded syscall number is not the call it stands for:")
+    for rel, lineno, what, why in a4:
+        print(f"  FAIL {rel}:{lineno}  {what}: {why}")
+    print("      Under the guard write 1000 + riscv64's own number, or the stdlib's SYS_* / wrapper.")
+    sys.exit(1)
+if nrv < 2:
+    print(f"FAIL: aarch64_syscall_shadow: axis 4 saw riscv64 named in only {nrv} files — the walk is not reaching the corpus")
+    sys.exit(1)
+
 print(f"PASS: aarch64_syscall_shadow ({len(rows)} rows, {len(a64)} declarations, "
       f"0 shadowed, {len(intended)} intended x86-number renumbers, alias band last; "
       f"axis 2: {ndecl} arch-guarded declarations over {nscanned} files, "
       f"{len(known_hits)} known / 0 new, fixture floor judged exactly ({len(FIX_EXPECT)} "
-      f"declarations, 1 reported); axis 3: 0 nameless guarded numbers rewritten)")
+      f"declarations, 1 reported); axis 3: 0 nameless guarded numbers rewritten; "
+      f"axis 4: riscv64's rule holds in the {nrv} files that name it)")
 PY

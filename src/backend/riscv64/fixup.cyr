@@ -122,6 +122,7 @@ fn _rv_names_undefined(S): i64 {
 fn FIXUP(S): i64 {
     # `kernel;` / `shared;` / `object;`, refused by name (runtime.cyr).
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
+    _rvs_stubs_drained();   # the driver wrote the stub every variable-number syscall calls (syscalls.cyr)
     if (_rv_names_undefined(S) == 1) { _rv_unwritten(S, "FIXUP (the dead-code pass, for a call of an undefined fn)"); }
     if (_rv_unwritten_say(S) == 1) { return 0; }
     # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back.

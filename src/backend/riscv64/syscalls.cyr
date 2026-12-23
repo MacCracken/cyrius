@@ -1,0 +1,323 @@
+# ================================================================
+# RISC-V 64 SYSTEM CALLS
+# ================================================================
+# `syscall(n, ..)` on riscv64 Linux. ONE rule says what a number means, wherever it is written: a number UNDER 1000 is
+# x86_64's and is translated by the rows aarch64 is translated by (src/backend/common/syscall_rows.cyr); 1000 + N is
+# riscv64's own N, and what lib/syscalls_riscv64_linux.cyr's SYS_* hold. So no number is in doubt here, as many are on
+# aarch64, and no native number is out of reach. A number under 1000 that no row takes answers -ENOSYS (-38) without a
+# trap, and a literal one is reported by name (`_rvs_report`): handed on as it is, it would run some other call.
+#
+# A LITERAL number is resolved here, at compile time: the site carries that row's instructions and nothing else. A
+# number in a VARIABLE calls one stub all such sites share (ESYSX_STUBS). Both load the arguments into a0-a5 and the
+# number into a7; t0, t1 and t2 are written, ra never is, so a `#naked` fn needs nothing special. CHANGELOG [6.8.1]
+#
+# The driver includes this after the backend's emit.cyr and calls ESYSX_STUBS between EEXIT and FIXUP; FIXUP calls
+# `_rvs_stubs_drained`. What it needs of the backend is EW, and EPUSHR's 16-byte slots.
+
+include "src/backend/common/syscall_rows.cyr"
+include "src/common/syscall_xlat_riscv64.cyr"
+
+enum RvsReg { RVS_SP = 2; RVS_T0 = 5; RVS_T1 = 6; RVS_T2 = 7; RVS_A0 = 10; RVS_A1 = 11; RVS_A2 = 12; RVS_A7 = 17; }
+
+fn _rvs_addi(S, rd, rs, imm): i64 { return EW(S, ((imm & 0xFFF) << 20) | (rs << 15) | (rd << 7) | 0x13); }
+fn _rvs_li(S, rd, v): i64 { return _rvs_addi(S, rd, 0, v); }   # v in [-2048, 2047]
+fn _rvs_mv(S, rd, rs): i64 { return _rvs_addi(S, rd, rs, 0); }
+fn _rvs_ld_sp(S, rd, off): i64 { return EW(S, (off << 20) | (RVS_SP << 15) | 0x3003 | (rd << 7)); }
+fn _rvs_ecall(S): i64 { return EW(S, 0x73); }
+
+# ── the rows ──────────────────────────────────────────────────────────────────────────────────────────────────────
+# One walk of the table does two things: with `_rvs_q` >= 0 it looks that number up (its row's native number into
+# `_rvs_dst`, its shape into `_rvs_shape`), without it writes the stub's arm for each row.
+var _rvs_q = 0 - 1;
+var _rvs_dst = 0 - 1;
+var _rvs_shape = 0;
+fn SYSX_ROW(S, src, dst, shape): i64 {
+    if (shape == SXR_RENAME_AT) { return 0; }   # riscv64 never had renameat (38): the next row is its rename
+    if (src >= 1000) { return 0; }              # the private band: here 1000 + N needs no row
+    if (_rvs_q < 0) { return _rvs_arm(S, src, dst, shape); }
+    if (src == _rvs_q && _rvs_dst < 0) { _rvs_dst = dst; _rvs_shape = shape; }
+    return 0;
+}
+# The native number a literal reaches, or -1 when it reaches none; its row's shape is left in `_rvs_shape`.
+fn _rvs_route(S, n): i64 {
+    _rvs_shape = SXR_RENUM;
+    if (n >= 1000) {
+        if (n - 1000 > 2047) { return 0 - 1; }   # past any kernel's table, and past what one addi loads
+        return n - 1000;
+    }
+    _rvs_q = n;
+    _rvs_dst = 0 - 1;
+    SYSX_ROWS(S);
+    _rvs_q = 0 - 1;
+    return _rvs_dst;
+}
+
+# A row's arguments: the registers moved into the native call's order. AT_FDCWD is -100.
+fn _rvs_body(S, shape): i64 {
+    if (shape == SXR_RENUM) { return 0; }
+    if (shape == SXR_OPEN_AT || shape == SXR_READLINK_AT) {
+        _rvs_mv(S, RVS_A0 + 3, RVS_A2); _rvs_mv(S, RVS_A2, RVS_A1); _rvs_mv(S, RVS_A1, RVS_A0);
+        return _rvs_li(S, RVS_A0, 0 - 100);
+    }
+    if (shape == SXR_STAT_AT || shape == SXR_LSTAT_AT) {
+        var flags = 0;
+        if (shape == SXR_LSTAT_AT) { flags = 0x100; }          # AT_SYMLINK_NOFOLLOW
+        _rvs_li(S, RVS_A0 + 3, flags); _rvs_mv(S, RVS_A2, RVS_A1); _rvs_mv(S, RVS_A1, RVS_A0);
+        return _rvs_li(S, RVS_A0, 0 - 100);
+    }
+    if (shape == SXR_MKDIR_AT) {
+        _rvs_mv(S, RVS_A2, RVS_A1); _rvs_mv(S, RVS_A1, RVS_A0);
+        return _rvs_li(S, RVS_A0, 0 - 100);
+    }
+    if (shape == SXR_RMDIR_AT || shape == SXR_UNLINK_AT) {
+        var rm = 0;
+        if (shape == SXR_RMDIR_AT) { rm = 0x200; }             # AT_REMOVEDIR
+        _rvs_mv(S, RVS_A1, RVS_A0); _rvs_li(S, RVS_A0, 0 - 100);
+        return _rvs_li(S, RVS_A2, rm);
+    }
+    if (shape == SXR_SYMLINK_AT) { _rvs_mv(S, RVS_A2, RVS_A1); return _rvs_li(S, RVS_A1, 0 - 100); }
+    if (shape == SXR_RENAME_AT2) {
+        _rvs_mv(S, RVS_A0 + 3, RVS_A1); _rvs_mv(S, RVS_A1, RVS_A0);
+        _rvs_li(S, RVS_A0, 0 - 100); _rvs_li(S, RVS_A2, 0 - 100);
+        return _rvs_li(S, RVS_A0 + 4, 0);
+    }
+    if (shape == SXR_RENAMEAT2) { return _rvs_li(S, RVS_A0 + 4, 0); }
+    if (shape == SXR_PIPE2) { return _rvs_li(S, RVS_A1, 0); }
+    if (shape == SXR_DUP3) { return _rvs_li(S, RVS_A2, 0); }
+    if (shape == SXR_EPOLL_PWAIT) { _rvs_li(S, RVS_A0 + 4, 0); return _rvs_li(S, RVS_A0 + 5, 0); }
+    if (shape == SXR_PPOLL) { return _rvs_ppoll(S); }
+    _ew("error: internal: a syscall row shape riscv64 has no instructions for: ", 70);
+    PRNUM(shape);
+    _ew("\n", 1);
+    _die(1);
+    return 0;
+}
+
+# poll's int milliseconds (a2) as a {sec, nsec} timespec in the 16 bytes AT sp, which the caller reserved: a signal
+# handler's frame is written straight below sp, so nothing below it is ours. A negative timeout, for ever, is a NULL
+# one.
+fn _rvs_ppoll(S): i64 {
+    EW(S, 0x0006061B);   # addiw a2, a2, 0          the kernel's poll reads 32 bits
+    EW(S, 0x02064663);   # bltz a2, forever
+    EW(S, 0x3E800313);   # li t1, 1000
+    EW(S, 0x026653B3);   # divu t2, a2, t1          tv_sec
+    EW(S, 0x02667633);   # remu a2, a2, t1
+    EW(S, 0x000F4337);   # lui t1, 0xF4             1000000
+    EW(S, 0x2403031B);   # addiw t1, t1, 0x240
+    EW(S, 0x02660633);   # mul a2, a2, t1           tv_nsec
+    EW(S, 0x00713023);   # sd t2, 0(sp)
+    EW(S, 0x00C13423);   # sd a2, 8(sp)
+    EW(S, 0x00010613);   # mv a2, sp
+    EW(S, 0x0080006F);   # j rest
+    _rvs_li(S, RVS_A2, 0);                         # forever: NULL
+    _rvs_li(S, RVS_A0 + 3, 0);                     # rest: no signal mask,
+    return _rvs_li(S, RVS_A0 + 4, 0);              # of no size
+}
+
+# ── a call ────────────────────────────────────────────────────────────────────────────────────────────────────────
+# syscall(num, a1 .. a6), `n` values pushed in that order, 16 bytes each: the last at sp, the number at the top.
+# `lit` is the number when it is known at compile time, -1 when it is not. The answer is in a0.
+fn ESCPOPS(S, n, lit): i64 {
+    if (_sc_argc_refuse(S, n) == 1) { return 0; }   # > 6 arguments: no backend can pass them
+    var nr = 0;
+    if (lit >= 0) {
+        nr = _rvs_route(S, lit);
+        _rvs_report(S, lit, nr);
+        if (nr < 0) {
+            _rvs_addi(S, RVS_SP, RVS_SP, n * 16);
+            return _rvs_li(S, RVS_A0, 0 - 38);      # -ENOSYS
+        }
+    }
+    var i = 0;
+    while (i < n - 1) { _rvs_ld_sp(S, RVS_A0 + n - 2 - i, i * 16); i = i + 1; }
+    if (lit < 0) {
+        _rvs_ld_sp(S, RVS_A7, (n - 1) * 16);
+        _rvs_addi(S, RVS_SP, RVS_SP, n * 16);
+        _rvs_stub_site(S);
+        return _rvs_ecall(S);
+    }
+    if (_rvs_shape == SXR_PPOLL) {                  # its timespec takes the number's own slot
+        if (n > 1) { _rvs_addi(S, RVS_SP, RVS_SP, (n - 1) * 16); }
+        _rvs_body(S, SXR_PPOLL);
+        _rvs_li(S, RVS_A7, nr);
+        _rvs_ecall(S);
+        return _rvs_addi(S, RVS_SP, RVS_SP, 16);
+    }
+    _rvs_addi(S, RVS_SP, RVS_SP, n * 16);
+    _rvs_body(S, _rvs_shape);
+    _rvs_li(S, RVS_A7, nr);
+    return _rvs_ecall(S);
+}
+
+# ── the shared stub ───────────────────────────────────────────────────────────────────────────────────────────────
+# A site is `auipc t1, hi; jalr t0, lo(t1)`, written blank here and patched by ESYSX_STUBS, then the ecall; t0 is the
+# standard's second link register, so ra stays the function's own. The stub returns to the ecall (0(t0)), or past it
+# (4(t0)) when it has the answer already.
+# ⛔ The pair has no fixup-table entry: a pass that moves code must repair it, and a driver that never calls ESYSX_STUBS
+# would ship sites that call themselves, so FIXUP asks `_rvs_stubs_drained`.
+var _rvs_sl = 0;     # alloc()'d list of the sites' code offsets, 8 bytes each
+var _rvs_ns = 0;
+var _rvs_scap = 0;
+fn _rvs_stub_site(S): i64 {
+    if (_rvs_ns >= _rvs_scap) {
+        var nc = _rvs_scap * 2;
+        if (nc < 64) { nc = 64; }
+        var nl = alloc(nc * 8);
+        if (nl == 0) { _ew("error: riscv64 syscall stub sites: alloc failed\n", 48); _die(1); }
+        var i = 0;
+        while (i < _rvs_ns) { store64(nl + i * 8, load64(_rvs_sl + i * 8)); i = i + 1; }
+        _rvs_sl = nl;
+        _rvs_scap = nc;
+    }
+    store64(_rvs_sl + _rvs_ns * 8, GCP(S));
+    _rvs_ns = _rvs_ns + 1;
+    EW(S, 0x00000317);          # auipc t1, 0
+    return EW(S, 0x000302E7);   # jalr t0, 0(t1)
+}
+# The stub's arm for one row: `li t1, src; bne a7, t1, next; <the arguments>; li a7, dst; jr t0`.
+fn _rvs_arm(S, src, dst, shape): i64 {
+    _rvs_li(S, RVS_T1, src);
+    var at = GCP(S);
+    EW(S, 0);                                       # the bne: its reach is known below
+    if (shape == SXR_PPOLL) {                       # the stub traps itself: it owns the timespec's slot
+        _rvs_addi(S, RVS_SP, RVS_SP, 0 - 16);
+        _rvs_body(S, shape);
+        _rvs_li(S, RVS_A7, dst);
+        _rvs_ecall(S);
+        _rvs_addi(S, RVS_SP, RVS_SP, 16);
+        EW(S, 0x00428067);                          # jr 4(t0)
+    } else {
+        _rvs_body(S, shape);
+        _rvs_li(S, RVS_A7, dst);
+        EW(S, 0x00028067);                          # jr t0
+    }
+    var d = GCP(S) - at;                            # under 4096, a branch's reach, by the shapes above
+    store32(_codebuf_base + at, (((d >> 5) & 0x3F) << 25) | (RVS_T1 << 20) | (RVS_A7 << 15) | 0x1000 |
+        (((d >> 1) & 0xF) << 8) | (((d >> 11) & 1) << 7) | 0x63);
+    return 0;
+}
+# Called by the driver between EEXIT and FIXUP: outside every function, so nothing falls into the stub.
+fn ESYSX_STUBS(S): i64 {
+    if (_rvs_ns == 0) { return 0; }
+    var stub = GCP(S);
+    _rvs_li(S, RVS_T1, 1000);
+    EW(S, 0x0068C663);                              # blt a7, t1, +12
+    _rvs_addi(S, RVS_A7, RVS_A7, 0 - 1000);
+    EW(S, 0x00028067);                              # jr t0
+    SYSX_ROWS(S);
+    _rvs_li(S, RVS_A0, 0 - 38);                     # no row: -ENOSYS
+    EW(S, 0x00428067);                              # jr 4(t0)
+    var i = 0;
+    while (i < _rvs_ns) {
+        var at = _codebuf_base + load64(_rvs_sl + i * 8);
+        var rel = stub - load64(_rvs_sl + i * 8);
+        if (load32(at) != 0x00000317 || load32(at + 4) != 0x000302E7) {
+            _ew("error: internal: the riscv64 syscall stub site at code offset ", 62);
+            PRNUM(load64(_rvs_sl + i * 8));
+            _ew(" is no longer its blank call (did a pass move code?)\n", 53);
+            _die(1);
+        }
+        if (rel <= 0 || rel + 0x800 >= 0x80000000) {
+            _ew("error: a riscv64 syscall site is ", 33);
+            PRNUM(rel);
+            _ew(" bytes from its stub, past what auipc and jalr reach\n", 53);
+            _die(1);
+        }
+        store32(at, 0x00000317 | ((rel + 0x800) & 0xFFFFF000));
+        store32(at + 4, 0x000302E7 | ((rel & 0xFFF) << 20));
+        i = i + 1;
+    }
+    _rvs_ns = 0;
+    return 0;
+}
+fn _rvs_stubs_drained(): i64 {
+    if (_rvs_ns == 0) { return 0; }
+    _ew("error: internal: ", 17);
+    PRNUM(_rvs_ns);
+    _ew(" variable-number syscall site(s) reached FIXUP unpatched: this driver never called ESYSX_STUBS\n", 95);
+    _die(1);
+    return 0;
+}
+
+# ── what a wrong number is told ───────────────────────────────────────────────────────────────────────────────────
+# The warning for a literal `n` that runs nothing, `nr` its native number (-1: none), once per site. The rule above is
+# the same in every `#ifdef` region, so unlike aarch64's this one asks no region. CHANGELOG [6.8.1]
+fn _rvs_report(S, n, nr): i64 {
+    if (n >= 1000) {
+        if (n - 1000 > _SYSX_RV_LAST() && nr >= 0) { return 0; }   # a call newer than the table: the kernel's to judge
+        if (n - 1000 <= _SYSX_RV_LAST()) { if (_SYSX_RV_NAME(n - 1000) != 0) { return 0; } }
+    } else { if (nr >= 0) { return 0; } }
+    var ti = _sc_site_ti(S);
+    if (_warn_seen(ti, "_rvs_report", n) == 1) { return 0; }
+    _ew("warning:", 8);
+    _err_head_at(S, ti);
+    _ew(": syscall ", 10);
+    PRNUM(n);
+    if (n >= 1000) {
+        _ew(" is riscv64's own number ", 25);
+        PRNUM(n - 1000);
+        _ew(", which is no system call there: the call answers -ENOSYS\n", 58);
+        return 0;
+    }
+    var xn = _SYSX_RV_X86(n);
+    if (xn == 0) {
+        _ew(" is no x86_64 system call, which a number under 1000 is on riscv64 too: ", 72);
+        _ew("the call answers -ENOSYS.", 25);
+    } else {
+        _ew(" is x86_64's `", 14);
+        PRSTR(xn);
+        _ew("`, which is not translated for riscv64: the call answers -ENOSYS.", 65);
+        _rvs_report_use(n, xn);
+    }
+    var here = _SYSX_RV_NAME(n);
+    if (here != 0) {
+        _ew(" (riscv64's own ", 16);
+        PRNUM(n);
+        _ew(", `", 3);
+        PRSTR(here);
+        _ew("`, is written ", 14);
+        PRNUM(1000 + n);
+        _ew(".)", 2);
+    }
+    _ew("\n", 1);
+    return 0;
+}
+# riscv64's own number for the call named `xn`, or -1.
+fn _rvs_own(xn): i64 {
+    var i = 0;
+    while (i <= _SYSX_RV_LAST()) {
+        var nm = _SYSX_RV_NAME(i);
+        if (nm != 0) { if (_rvs_same(nm, xn) == 1) { return i; } }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+fn _rvs_same(a, b): i64 {
+    var i = 0;
+    while (load8(a + i) == load8(b + i)) {
+        if (load8(a + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# What to write for x86_64's call `n`: the stdlib's name, else riscv64's own number, else nothing exists.
+fn _rvs_report_use(n, xn): i64 {
+    var lib = _SYSX_RV_USE(n);
+    var own = _rvs_own(xn);
+    if (lib != 0) {
+        _ew(" Use ", 5);
+        PRSTR(lib);
+        _ew(" from lib/syscalls.cyr.", 23);
+        return 0;
+    }
+    if (own >= 0) {
+        _ew(" Write ", 7);
+        PRNUM(1000 + own);
+        _ew(", riscv64's own `", 17);
+        PRSTR(xn);
+        _ew("`.", 2);
+        return 0;
+    }
+    _ew(" riscv64 has no such call.", 26);
+    return 0;
+}

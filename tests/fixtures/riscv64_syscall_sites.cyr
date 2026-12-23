@@ -1,0 +1,167 @@
+# riscv64_syscall_sites: a host program that runs src/backend/riscv64/syscalls.cyr over a list of `syscall()` calls and
+# writes a riscv64 ELF that performs them, for tests/gates/platform/riscv64_syscall_routes.sh. CHANGELOG [6.8.1]
+#
+# stdin, one call per line: `L <number> <arg>..` a literal number, `V <number> <arg>..` one held in a variable, `#` a
+# comment. stdout: the ELF. stderr: what the compiler tells about a literal that runs nothing.
+#
+# No call reaches a kernel. Where a program would have its ecall this writes `jal t3, capture`, which appends eleven
+# words to a list: a0-a5, a7, sp, the two words at sp, ra. It then answers 291 in a0 and 1445 in a1-a5 and a7, so an
+# argument the site did not set shows. After each call there is one more record with a7 = -1: the answer, and sp. The
+# program ends by writing the list to its stdout.
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+
+# ── the backend the file under test is written against ──
+var _codebuf_base = 0;
+var _cp = 0;
+var _trap = 1;       # 1: an ecall is written as the call of `capture`
+var _cap_at = 0;
+fn GCP(S): i64 { return _cp; }
+fn EW(S, w): i64 {
+    if (w == 0x73 && _trap == 1) {
+        var d = _cap_at - _cp;                       # jal t3, capture: backwards, in 1 MB
+        if (d <= 0 - 1048576) { PRSTR("riscv64_syscall_sites: too many calls for one image\n"); _die(2); }
+        w = (((d >> 20) & 1) << 31) | (((d >> 1) & 0x3FF) << 21) | (((d >> 11) & 1) << 20) |
+        (((d >> 12) & 0xFF) << 12) | (28 << 7) | 0x6F;
+    }
+    store32(_codebuf_base + _cp, w);
+    _cp = _cp + 4;
+    return 0;
+}
+fn _ew(s, n): i64 { return syscall(SYS_WRITE, 2, s, n); }
+fn PRSTR(s): i64 { return _ew(s, strlen(s)); }
+fn PRNUM(v): i64 {
+    var b[24];
+    var n = 24;
+    if (v < 0) { _ew("-", 1); v = 0 - v; }
+    if (v == 0) { return _ew("0", 1); }
+    while (v > 0) { n = n - 1; store8(&b + n, 48 + v % 10); v = v / 10; }
+    return _ew(&b + n, 24 - n);
+}
+fn _die(rc): i64 { syscall(SYS_EXIT, rc); return 0; }
+fn _sc_argc_refuse(S, n): i64 { return 0; }
+fn _sc_site_ti(S): i64 { return 0; }
+fn _warn_seen(ti, tag, a): i64 { return 0; }
+fn _err_head_at(S, ti): i64 { return _ew("site", 4); }
+
+include "src/backend/riscv64/syscalls.cyr"
+
+fn sd(rs2, rs1, off): i64 { return EW(0, ((off >> 5) << 25) | (rs2 << 20) | (rs1 << 15) | 0x3023 | ((off & 31) << 7)); }
+fn addi(rd, rs, imm): i64 { return EW(0, ((imm & 0xFFF) << 20) | (rs << 15) | (rd << 7) | 0x13); }
+fn li(rd, v): i64 {      # under 2^43
+    if (v >= 0 - 2048 && v <= 2047) { return addi(rd, 0, v); }
+    if (v > 2147483647) {
+        li(rd, (v + 0x800) >> 12);
+        EW(0, (12 << 20) | (rd << 15) | 0x1000 | (rd << 7) | 0x13);   # slli rd, rd, 12
+        return addi(rd, rd, v & 0xFFF);
+    }
+    EW(0, ((v + 0x800) & 0xFFFFF000) | (rd << 7) | 0x37);
+    return EW(0, ((v & 0xFFF) << 20) | (rd << 15) | (rd << 7) | 0x1B);
+}
+
+fn capture(): i64 {
+    var i = 0;
+    while (i < 6) { sd(10 + i, 9, i * 8); i = i + 1; }
+    sd(17, 9, 48);
+    sd(2, 9, 56);
+    EW(0, 0x00013E83);   # ld t4, 0(sp)
+    sd(29, 9, 64);
+    EW(0, 0x00813E83);   # ld t4, 8(sp)
+    sd(29, 9, 72);
+    sd(1, 9, 80);
+    addi(9, 9, 88);
+    li(10, 291);
+    i = 1;
+    while (i < 6) { li(10 + i, 1445); i = i + 1; }
+    li(17, 1445);
+    return EW(0, 0x000E0067);   # jr t3
+}
+
+fn _num(p): i64 {        # the decimal at *p, which moves past it and one space
+    var i = load64(p);
+    var neg = 0;
+    var v = 0;
+    if (load8(i) == 45) { neg = 1; i = i + 1; }
+    while (load8(i) >= 48 && load8(i) <= 57) { v = v * 10 + load8(i) - 48; i = i + 1; }
+    if (load8(i) == 32) { i = i + 1; }
+    store64(p, i);
+    if (neg == 1) { return 0 - v; }
+    return v;
+}
+
+fn main(): i64 {
+    alloc_init();
+    var text = alloc(262144);
+    var len = 0;
+    var got = syscall(SYS_READ, 0, text, 262143);
+    while (got > 0) { len = len + got; got = syscall(SYS_READ, 0, text + len, 262143 - len); }
+    store8(text + len, 0);
+    var img = alloc(2097152);
+    memset(img, 0, 2097152);
+    _codebuf_base = img + 120;
+
+    li(9, 0x400000);     # s1: the list
+    li(1, 1911);         # ra, which nothing below may write
+    var a = 11;
+    while (a < 18) { li(a, 1445); a = a + 1; }
+    EW(0, 0);            # j over the capture routine, written below
+    _cap_at = _cp;
+    capture();
+    var d = _cp - (_cap_at - 4);
+    store32(_codebuf_base + _cap_at - 4, ((d >> 1) << 21) | 0x6F);
+
+    var pp[8];
+    store64(&pp, text);
+    while (load8(load64(&pp)) != 0) {
+        var kind = load8(load64(&pp));
+        if (kind == 76 || kind == 86) {
+            store64(&pp, load64(&pp) + 2);
+            var n = 0;
+            var first = 0;
+            while (load8(load64(&pp)) != 10) {
+                var v = _num(&pp);
+                if (n == 0) { first = v; }
+                li(10, v);
+                addi(2, 2, 0 - 16);
+                sd(10, 2, 0);
+                n = n + 1;
+            }
+            if (kind == 76) { ESCPOPS(0, n, first); } else { ESCPOPS(0, n, 0 - 1); }
+            li(17, 0 - 1);
+            EW(0, 0x73);
+        }
+        while (load8(load64(&pp)) != 10) { store64(&pp, load64(&pp) + 1); }
+        store64(&pp, load64(&pp) + 1);
+    }
+    _trap = 0;
+    li(11, 0x400000);
+    EW(0, 0x40B48633);   # sub a2, s1, a1
+    li(10, 1); li(17, 64); EW(0, 0x73);
+    li(10, 0); li(17, 93); EW(0, 0x73);
+    _trap = 1;
+    if (len > 0 && load8(text) != 33) { ESYSX_STUBS(0); }   # `!` first: the driver that forgets the stubs
+    _rvs_stubs_drained();
+
+    # ELF64, riscv64, one RWX segment at 0x10000 that holds the list too.
+    var fsz = 120 + _cp;
+    store64(img, 0x00010102464C457F);
+    store32(img + 16, 0x00F30002); store32(img + 20, 1);
+    store64(img + 24, 0x10078); store64(img + 32, 64);
+    store32(img + 48, 4); store32(img + 52, 0x00380040); store32(img + 56, 1);
+    store32(img + 64, 1); store32(img + 68, 7);
+    store64(img + 80, 0x10000); store64(img + 88, 0x10000);
+    store64(img + 96, fsz); store64(img + 104, 0x500000); store64(img + 112, 0x1000);
+    var w = 0;
+    while (w < fsz) {
+        got = syscall(SYS_WRITE, 1, img + w, fsz - w);
+        if (got <= 0) { return 1; }
+        w = w + got;
+    }
+    return 0;
+}
+
+var r = main();
+syscall(SYS_EXIT, r);

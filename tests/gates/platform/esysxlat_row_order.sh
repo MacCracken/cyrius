@@ -1,8 +1,8 @@
 #!/bin/sh
 # esysxlat_row_order.sh — v6.6.5. No ESYSXLAT row RE-CAPTURES an earlier row's product.
 #
-# ⛔ THE CLASS, WHICH HAS SHIPPED FOUR TIMES. `ESYSXLAT`'s ELF-aarch64 arm
-# (src/backend/aarch64/emit.cyr) is a SEQUENTIAL `cmp x8,#src / b.ne / movz x8,#dst` chain
+# ⛔ THE CLASS, WHICH HAS SHIPPED FOUR TIMES. `ESYSXLAT`'s ELF-aarch64 arm emits the rows of
+# src/backend/common/syscall_rows.cyr as a SEQUENTIAL `cmp x8,#src / b.ne / movz x8,#dst` chain
 # with no early exit: once a row rewrites x8, every row BELOW it still compares against the
 # NEW value. So a row whose SOURCE equals an earlier row's PRODUCT silently re-rewrites a
 # call that was already correct:
@@ -15,8 +15,8 @@
 # Every one of those was found by a human reading the chain, or by a consumer. Each fix
 # wrote the ordering rule into a COMMENT next to its own row. A comment is not a check.
 #
-# ⭐ WHAT THIS ASSERTS IS THE PROPERTY, NOT A ROW LIST. Decode the chain into (src, dst)
-# pairs in EMISSION ORDER and fail if any later row's src equals any earlier row's dst.
+# ⭐ WHAT THIS ASSERTS IS THE PROPERTY, NOT A ROW LIST. Take the rows as (src, dst) pairs in
+# table order (tests/gates/syscall_rows.inc) and fail if any later row's src equals any earlier row's dst.
 # That is the whole invariant, it needs no maintenance when a row is added, and it is the
 # thing the four comments above are each a special case of. v6.6.5 added fourteen rows whose
 # order is load-bearing in three separate places at once (nanosleep 35→101 before the
@@ -27,69 +27,49 @@
 # it compares x8 and writes x16, two different registers — so including it would produce
 # false positives (e.g. rt_sigaction 134→46 "produces" 46, which is a Darwin number).
 #
-# Anti-vacuous: a floor on decoded rows, and a positive control that the decoder really
-# sees a known row. A decoder that returns 0 pairs would otherwise report "0 re-captures".
+# THE TABLE IS THE CHAIN (6.8.1). The rows used to be read out of the emitter's hex words; they are rows of a table
+# now, so the last axis compiles one variable-number call with the aarch64 compiler built from this tree, decodes the
+# shared stub it carries, and requires those rows, in that order, to be the table's: a row this gate judges and the
+# backend does not emit, or the reverse, fails by name.
 #
-# MUTATION LEDGER (each applied to src/backend/aarch64/emit.cyr, gate re-run, then reverted):
-#   1. move the mkdir 83→34 row BELOW fdatasync 75→83   -> FAIL "row 37 (83→34) re-captures"
-#   2. move unlinkat 263→35 ABOVE nanosleep 35→101      -> FAIL (35→101 re-captures 263→35)
-#   3. swap sendmsg 46→211 and ftruncate 77→46          -> FAIL (46→211 re-captures 77→46)
-#   4. delete every EW() row (empty chain)              -> FAIL on the floor, not "0 found"
-#   5. (6.6.12) delete the statx row 1291→291           -> FAIL "MISSING … alias 1291"
-#   6. (6.6.12) move the 1009→9 row ABOVE mmap 9→222    -> FAIL (9→222 re-captures 1009→9)
-#   7. (6.7.20) move fchdir 1050→50 ABOVE listen 50→201 -> FAIL (50→201 re-captures 1050→50)
-#   8. (6.7.20) delete the fchdir row 1050→50            -> FAIL "MISSING … alias 1050"
-# Behaviourally, mutation 3 also fails **12** assertions in
-# tests/tcyr/crossos/syscall_shm_fd_passing.tcyr — MEASURED, not estimated: swap the pair,
-# rebuild the aarch64 fork, run under qemu-aarch64 -> "40 passed, 12 failed", exit 12.
-# (ftruncate + its two oracles, the memfd trio, the SCM_RIGHTS pair, raw 77 + its oracle, and
-# the raw pass-fd pair; every ftruncate returns -EFAULT because 46 is sendmsg.) This line said
-# "6" through review round 1 — a hand-guessed count in the header of a gate whose whole point
-# is that a comment is not a check.
+# riscv64 (6.8.1) leaves its search at the first row that matches, so no order can hurt it; what CAN is two rows with
+# one source, of which only the first ever runs. That is checked for both architectures.
+#
+# Anti-vacuous: the reader's own floor, and the positive controls below.
+#
+# MUTATIONS (programs/dev/mutate.cyr runs these):
+# mutant: mkdir_below_fdatasync src/backend/common/syscall_rows.cyr SYSX_ROWS "    SYSX_ROW(S, 75, 83, SXR_RENUM);           # fdatasync\n" => "    SYSX_ROW(S, 75, 83, SXR_RENUM);           # fdatasync\n    SYSX_ROW(S, 83, 34, SXR_RENUM);           # mkdir\n" -> "re-capture(s) in ESYSXLAT's ELF-aarch64 chain"
+# mutant: unlinkat_above_nanosleep src/backend/common/syscall_rows.cyr SYSX_ROWS "    SYSX_ROW(S, 35, 101, SXR_RENUM);          # nanosleep\n" => "    SYSX_ROW(S, 263, 35, SXR_RENUM);          # unlinkat\n    SYSX_ROW(S, 35, 101, SXR_RENUM);          # nanosleep\n" -> "re-capture(s) in ESYSXLAT's ELF-aarch64 chain"
+# mutant: band_above_a_compat_row src/backend/common/syscall_rows.cyr SYSX_ROWS "    SYSX_ROW(S, 9, 222, SXR_RENUM);           # mmap\n" => "    SYSX_ROW(S, 1288, 288, SXR_RENUM);        # pkey_mprotect\n    SYSX_ROW(S, 9, 222, SXR_RENUM);           # mmap\n" -> "an alias-band row"
+# mutant: statx_row_gone src/backend/common/syscall_rows.cyr SYSX_ROWS "    SYSX_ROW(S, 1291, 291, SXR_RENUM);        # statx\n" => "" -> "alias(es) with no renumber row"
+# mutant: two_rows_one_source src/backend/common/syscall_rows.cyr SYSX_ROWS "    SYSX_ROW(S, 1291, 291, SXR_RENUM);        # statx\n" => "    SYSX_ROW(S, 1291, 291, SXR_RENUM);        # statx\n    SYSX_ROW(S, 1291, 290, SXR_RENUM);        # statx\n" -> "source(s) with two rows"
+# mutant: row_not_emitted src/backend/aarch64/emit.cyr SYSX_ROW "    if (shape == SXR_RENAMEAT2) { return 0; }" => "    if (shape == SXR_RENAMEAT2 || shape == SXR_DUP3) { return 0; }" -> "the chain the compiler emits is not the table"
+# mutant: wrong_destination src/backend/aarch64/emit.cyr SYSX_ROW "(dst << 5)" => "((dst | 1) << 5)" -> "the chain the compiler emits is not the table"
+# mutant: reformatted_row src/backend/common/syscall_rows.cyr SYSX_ROWS "SYSX_ROW(S, 3, 57, SXR_RENUM);" => "SYSX_ROW(S, 3, 57, 0);" -> "sysx_rows: line"
+# Swapping sendmsg 46→211 and ftruncate 77→46 fails this gate and, run under qemu-aarch64, 12 assertions of
+# tests/tcyr/crossos/syscall_shm_fd_passing.tcyr (every ftruncate returns -EFAULT, because 46 is sendmsg).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-EMIT=src/backend/aarch64/emit.cyr
-[ -f "$EMIT" ] || { echo "FAIL: esysxlat_row_order: $EMIT missing"; exit 1; }
+. "$ROOT/tests/gates/syscall_rows.inc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: esysxlat_row_order: no compiler at $CC"; exit 1; }
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: esysxlat_row_order: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$D"' EXIT
 
-# ── decode ──────────────────────────────────────────────────────────────────────────
-# cmp x8,#imm  = 0xF1000000 | imm<<10 | 8<<5 | 0x1F   -> mask 0xFFC003FF == 0xF100011F
-# movz x8,#imm = 0xD2800000 | imm<<5 | 8              -> mask 0xFFE0001F == 0xD2800008
-# The Rn/Rd fields are part of the mask on purpose: dropping them admits ETESTAZ's
-# `cmp x0,#0` and the arg-shift `movz x1/x2/x3,#…` words, which yields plausible-but-wrong
-# numbers — the trap macho_route_parity.sh's header already records from its own decoder.
-# A cmp may be followed by arg-shift instructions before the movz (the stat/rename/unlink
-# rows insert AT_FDCWD), so the pending source is held until the next `movz x8`.
-ROWS=$(awk '
-/^fn ESYSXLAT\(/ { on = 1 }
-on && /^fn / && !/^fn ESYSXLAT\(/ { on = 0 }
-on && /_TARGET_MACHO == 2/ { macho = 1 }
-on && macho && /^        return 0;/ { macho = 0; next }
-on && !macho {
-    line = $0
-    while (match(line, /EW\(S, 0x[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]\)/)) {
-        w = strtonum("0x" substr(line, RSTART + 8, 8))
-        line = substr(line, RSTART + RLENGTH)
-        if (and(w, 0xFFC003FF) == 0xF100011F) { pend = rshift(w - 0xF100011F, 10); havep = 1 }
-        else if (and(w, 0xFFE0001F) == 0xD2800008 && havep) { printf "%d %d\n", pend, and(rshift(w, 5), 0xFFFF); havep = 0 }
-    }
-}
-' "$EMIT")
+# ── the rows ────────────────────────────────────────────────────────────────────────
+# stderr into the log: the reader names the line it could not read
+sysx_rows aarch64 > "$D/a64" 2>&1 || { cat "$D/a64"; exit 1; }
+sysx_rows riscv64 > "$D/rv64" 2>&1 || { cat "$D/rv64"; exit 1; }
+ROWS=$(awk '{ print $1, $2 }' "$D/a64")
 
 nrows=$(printf '%s\n' "$ROWS" | grep -c '^[0-9]' || true)
-# Floor: 58 rows at v6.6.5 (44 before this release). Rows only ever get added, so a drop
-# means the decoder or the emitter shape moved, not that the chain shrank.
-if [ "$nrows" -lt 58 ]; then
-    echo "FAIL: esysxlat_row_order: decoded only $nrows (src,dst) rows from ESYSXLAT's ELF arm (floor 58)."
-    echo "      The decoder or the emitter shape moved — this gate is not inspecting anything."
-    exit 1
-fi
 # Positive control: a row this gate MUST see, chosen because it is one of the four historical
-# ordering fixes. If the decoder silently stops early, this disappears before the floor does.
+# ordering fixes.
 printf '%s\n' "$ROWS" | grep -qx '7 73' \
-  || { echo "FAIL: esysxlat_row_order: the control row (poll 7→73) was not decoded — the decoder is wrong, not the chain"; exit 1; }
+  || { echo "FAIL: esysxlat_row_order: the control row (poll 7→73) was not read — the reader is wrong, not the table"; exit 1; }
 printf '%s\n' "$ROWS" | grep -qx '35 101' \
-  || { echo "FAIL: esysxlat_row_order: the nanosleep row (35→101) is missing from the ELF arm (v6.6.5)"; exit 1; }
+  || { echo "FAIL: esysxlat_row_order: the nanosleep row (35→101) is missing from the table (v6.6.5)"; exit 1; }
 
 # ── the invariant ───────────────────────────────────────────────────────────────────
 report=$(printf '%s\n' "$ROWS" | awk '
@@ -114,11 +94,18 @@ if [ "${bad:-1}" -ne 0 ]; then
     exit 1
 fi
 
+# ── one row per source ──────────────────────────────────────────────────────────────
+for a in a64 rv64; do
+    twice=$(awk '{ print $1 }' "$D/$a" | sort -n | uniq -d | paste -sd' ' -)
+    if [ -n "$twice" ]; then
+        echo "FAIL: esysxlat_row_order: source(s) with two rows on $a: $twice — on riscv64 only the first ever runs, on aarch64 the second never matches"
+        exit 1
+    fi
+done
+
 # ── the alias band stays last ───────────────────────────────────────────────────────
-# Restated here in (src,dst) terms rather than deferred to aarch64_syscall_shadow.sh, because
-# it is the same invariant: an alias row PRODUCES a native number that a compat row above it
-# matches, and the two gates decode the chain differently (this one in sh/awk, that one in
-# python), so agreeing is evidence rather than a shared assumption.
+# The same invariant, restated for the band: an alias row PRODUCES a native number that a compat
+# row above it matches.
 last_compat=$(printf '%s\n' "$ROWS" | awk '$1 < 1000 { last = NR } END { print last + 0 }')
 first_alias=$(printf '%s\n' "$ROWS" | awk '$1 >= 1000 { print NR; exit }')
 if [ -n "${first_alias:-}" ] && [ "$first_alias" -lt "$last_compat" ]; then
@@ -132,7 +119,7 @@ fi
 # only judge rows that EXIST, so they are blind to a missing one. 6.6.12 added fourteen aliases
 # at once (the xattr family 1005..1016, fchown 1055, statx 1291), which is what made the
 # declaration-to-row check worth writing: it reads the peer's `SYS_* = 1NNN;` constants and
-# requires the decoded row `1NNN -> NNN` for each (the band's spelling is 1000 + native).
+# requires the row `1NNN -> NNN` for each (the band's spelling is 1000 + native).
 PEER=lib/syscalls_aarch64_linux.cyr
 [ -f "$PEER" ] || { echo "FAIL: esysxlat_row_order: $PEER missing"; exit 1; }
 # Darwin-only occupants: spelled 1000 + the DARWIN number, issued only under
@@ -167,4 +154,36 @@ if [ "$amiss" -ne 0 ]; then
     exit 1
 fi
 
-echo "PASS esysxlat_row_order: $nrows ESYSXLAT ELF rows, 0 re-captures, alias band last, all $nal peer aliases renumbered (2 Darwin-only)"
+# ── the table is the chain the compiler emits (6.8.1) ───────────────────────────────
+# One variable-number call, so the binary holds the chain exactly once, in its shared stub.
+# cmp x8,#imm  = 0xF1000000 | imm<<10 | 8<<5 | 0x1F   -> mask 0xFFC003FF == 0xF100011F
+# movz x8,#imm = 0xD2800000 | imm<<5 | 8              -> mask 0xFFE0001F == 0xD2800008
+# The Rn / Rd fields are part of the masks on purpose: without them the arg-shift words
+# (movz x1/x2/x3, cmp x2) decode into plausible-but-wrong rows. A row's movz is its LAST word:
+# the one just before the word its b.ne lands on. poll's row goes on for four words: it traps itself and
+# leaves (svc #0; add sp,sp,#16; add x30,x30,#4; ret), esysxlat_fold.sh axis 9.
+rc=0; "$CC" < src/main_aarch64.cyr > "$D/cca" 2> "$D/cca.err" || rc=$?
+[ "$rc" = 0 ] && [ -s "$D/cca" ] || { echo "FAIL: esysxlat_row_order: the aarch64 cross compiler did not build (rc $rc): $(head -2 "$D/cca.err")"; exit 1; }
+chmod +x "$D/cca"
+printf 'var n = 3;\nsyscall(n, 0 - 1);\n' > "$D/v.cyr"
+rc=0; "$D/cca" < "$D/v.cyr" > "$D/v.bin" 2> "$D/v.err" || rc=$?
+[ "$rc" = 0 ] && [ -s "$D/v.bin" ] || { echo "FAIL: esysxlat_row_order: the variable-number probe did not compile (rc $rc): $(head -2 "$D/v.err")"; exit 1; }
+od -An -v -tx4 "$D/v.bin" | tr -s ' ' '\n' | grep -v '^$' | awk '
+{ w[NR] = strtonum("0x" $0) }
+END {
+    for (i = 1; i < NR; i++) {
+        if (and(w[i], 0xFFC003FF) != 0xF100011F || and(w[i + 1], 0xFF00001F) != 0x54000001) continue
+        e = i + 1 + and(rshift(w[i + 1], 5), 0x7FFFF)
+        if (w[e - 4] == 0xD4000001 && w[e - 3] == 0x910043FF && w[e - 2] == 0x910013DE && w[e - 1] == 0xD65F03C0) e -= 4
+        if (and(w[e - 1], 0xFFE0001F) != 0xD2800008) { print and(rshift(w[i], 10), 0xFFF), "no-movz-x8"; continue }
+        print and(rshift(w[i], 10), 0xFFF), and(rshift(w[e - 1], 5), 0xFFFF)
+    }
+}' > "$D/chain"
+printf '%s\n' "$ROWS" > "$D/want"
+if ! cmp -s "$D/chain" "$D/want"; then
+    echo "FAIL: esysxlat_row_order: the chain the compiler emits is not the table ($(wc -l < "$D/chain") rows decoded, $nrows in it; table < > chain):"
+    diff "$D/want" "$D/chain" | head -8 | sed 's/^/      /' || true
+    exit 1
+fi
+
+echo "PASS esysxlat_row_order: $nrows rows on aarch64, 0 re-captures, one row per source on both architectures, alias band last, all $nal peer aliases renumbered (2 Darwin-only), the emitted chain is the table"

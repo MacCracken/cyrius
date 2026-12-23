@@ -12,7 +12,8 @@
 #             compressed code), one R+X and one RW segment, and the program's own exit value, write and exit numbers:
 #             x86_64's under 1000, riscv64's own from 1000 on
 #   builds    cycc compiles src/main_riscv64.cyr without a word: no undefined, no duplicate function
-#   words     each instruction written as a number (`EW(S, 0x..);   # <assembly>`) is what llvm-mc makes of its comment
+#   words     each instruction written as a number (`EW(S, 0x..);   # <assembly>`) is what llvm-mc makes of its comment;
+#             syscalls.cyr's are run instead, every row of them, by riscv64_syscall_routes.sh
 #   nothing   an emitter that writes nothing and says nothing (`{ return 0; }`) is one of the list below, each with why;
 #             one that is not written, or that this backend declines, names itself and not a neighbour
 #   named     a compiler with one emitter taken away: a program that needs it more than once is refused once, at the first use,
@@ -53,7 +54,7 @@ else bad "builds: src/main_riscv64.cyr: rc $rc, $(wc -c < "$T/cc" | tr -d ' ') b
 chmod +x "$T/cc"
 
 # ── image ────────────────────────────────────────────────────────────────────────────────────
-printf 'var msg = "hi";\nsyscall(1, 1, msg, 2);\nsyscall(1064, 1, msg, 2);\nsyscall(231, 42);\n' > "$T/p.cyr"
+printf 'var msg = "hi";\nsyscall(1, 1, msg, 2);\nsyscall(1064, 1, msg, 2);\nsyscall(1094, 42);\n' > "$T/p.cyr"
 rc=0; "$T/cc" < "$T/p.cyr" > "$T/p" 2> "$T/p.err" || rc=$?
 [ "$rc" = 0 ] && [ -s "$T/p" ] && ok "image: two writes and an exit compile" || bad "image: rc $rc: $(grep -m1 '^error' "$T/p.err" || true)"
 u() { od -An -v -tu"$2" -j"$1" -N"$2" "$T/p" | tr -d ' '; }   # u <offset> <size>
@@ -70,7 +71,7 @@ is "the data segment's flags (RW)" 124 4 6
 if command -v qemu-riscv64 > /dev/null 2>&1; then
     chmod +x "$T/p"
     rc=0; timeout 60 qemu-riscv64 "$T/p" > "$T/p.out" 2>&1 || rc=$?
-    [ "$rc $(cat "$T/p.out")" = "42 hihi" ] && ok "image: it writes by 1 and by 1064, and exits 42 by 231" \
+    [ "$rc $(cat "$T/p.out")" = "42 hihi" ] && ok "image: it writes by 1 and by 1064, and exits 42 by 1094" \
         || bad "image: it ran to exit $rc, output '$(head -c 80 "$T/p.out")', want 42 and 'hihi'"
 else
     skip qemu-riscv64 "image: no qemu-riscv64, so the program was not run"
@@ -78,13 +79,14 @@ fi
 
 # ── words ────────────────────────────────────────────────────────────────────────────────────
 # One line for each number: <file> <fn> <word> <assembly, its label first>; what follows two spaces is a remark.
+W=$(ls $B/*.cyr | grep -v '/syscalls.cyr$')
 awk '/^fn / { f = $2; sub(/\(.*/, "", f) }
      /^ *EW\(S, 0x[0-9A-Fa-f]+\);   # / {
         w = $0; sub(/^ *EW\(S, 0x/, "", w); sub(/\).*/, "", w)
         a = $0; sub(/^[^#]*# /, "", a); sub(/   *.*/, "", a)
-        print FILENAME, f, w, a }' $B/*.cyr > "$T/words"
+        print FILENAME, f, w, a }' $W > "$T/words"
 NW=$(wc -l < "$T/words" | tr -d ' ')
-BARE=$(grep -nE '^ *EW\(S, 0x[0-9A-Fa-f]+\);' $B/*.cyr | grep -vcE '0x[0-9A-Fa-f]+\);   # ' || true)
+BARE=$(grep -nE '^ *EW\(S, 0x[0-9A-Fa-f]+\);' $W | grep -vcE '0x[0-9A-Fa-f]+\);   # ' || true)
 [ "$NW" -ge 40 ] && [ "$BARE" = 0 ] && ok "words: $NW numbers read, each with its assembly" \
     || bad "words: $NW numbers with their assembly (floor 40), $BARE without"
 if command -v llvm-mc > /dev/null 2>&1; then
@@ -115,7 +117,6 @@ fi
 # ── nothing ──────────────────────────────────────────────────────────────────────────────────
 cat > "$T/may" <<'LIST'
 _backend_elf_mode     no kernel;, shared; or object; writer: refused by name
-ESYSX_STUBS           arm64 macOS's trap stubs
 _SYSX_MEANT           a number under 1000 is translated, so no raw number is some other call here
 _SYSX_USE             the same
 _SYSX_ACTUALLY        the same
