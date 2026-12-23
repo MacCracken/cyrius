@@ -506,7 +506,19 @@ fn _regression_proc_path(out, pid, tid): i64 {
 }
 
 #ifdef CYRIUS_TARGET_LINUX
-# Append the children of thread `tid` of `pid` to the pids of `tb` from index `n`; new count.
+# 1 when `p` is one of the first `n` pids of `tb` (negated once it has had its SIGTERM).
+fn _regression_tree_has(tb, n, p): i64 {
+    var i = 0;
+    while (i < n) {
+        var e = load64(tb + i * 8);
+        if (e == p || e == 0 - p) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Append the children of thread `tid` of `pid` that are not listed yet to the pids of `tb` from index
+# `n`; new count.
 fn _regression_tree_add_task(tb, pid, tid, n): i64 {
     var path[80];
     _regression_proc_path(&path, pid, tid);
@@ -525,8 +537,7 @@ fn _regression_tree_add_task(tb, pid, tid, n): i64 {
         if (c >= 48 && c <= 57) { v = v * 10 + (c - 48); inn = 1; }
         else {
             if (inn == 1 && n < _REGRESSION_TREE_CAP) {
-                store64(tb + n * 8, v);
-                n = n + 1;
+                if (_regression_tree_has(tb, n, v) == 0) { store64(tb + n * 8, v); n = n + 1; }
             }
             v = 0;
             inn = 0;
@@ -571,8 +582,9 @@ fn _regression_tree_add_children(tb, pid, n): i64 {
 #endif
 
 # Every descendant of `root` (not `root` itself), breadth-first, into the pids of `tb`; returns
-# how many. A snapshot: a process forked after its parent was read is not in it. Linux only
-# (0 elsewhere — there is no /proc to walk).
+# how many. A snapshot: a process forked after its parent was read is not in it
+# (`_regression_tree_late` lists those at the KILL). Linux only (0 elsewhere — there is no /proc to
+# walk).
 fn _regression_tree_collect(tb, root): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     if (tb == 0) { return 0; }                       # no block: nothing can be walked
@@ -587,6 +599,31 @@ fn _regression_tree_collect(tb, root): i64 {
     #ifndef CYRIUS_TARGET_LINUX
     return 0;
     #endif
+}
+
+# Just before the KILL: STOP `root` (0: reaped already) and each of the `n` listed processes, and
+# list the children each has started since the snapshot; the new count. A stopped process forks no
+# more, so none can start behind the walk. lib/process.cyr's `_proc_tree_late` twin: a command that
+# outlived its SIGTERM left running whatever it had started during the grace. CHANGELOG [6.8.1]
+fn _regression_tree_late(tb, root, n): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    if (tb == 0) { return 0; }
+    if (_regression_is_pid(root) == 1) {
+        sys_kill(root, SIGSTOP);
+        n = _regression_tree_add_children(tb, root, n);
+    }
+    var i = 0;
+    while (i < n) {
+        var p = load64(tb + i * 8);
+        if (p < 0) { p = 0 - p; }
+        if (_regression_is_pid(p) == 1) {
+            sys_kill(p, SIGSTOP);
+            n = _regression_tree_add_children(tb, p, n);
+        }
+        i = i + 1;
+    }
+    #endif
+    return n;
 }
 
 # SIGKILL every snapshot entry still listed (entries are blanked once gone).
@@ -658,7 +695,9 @@ fn _regression_tree_sweep(tb, n, term): i64 {
 
 # The deadline's kill: SIGTERM `pid`; once it has gone, one SIGTERM to each descendant it left
 # (from the snapshot taken first); all within the grace period, so EXIT traps run; then
-# SIGKILL the stragglers and reap `pid` into `stbuf`.
+# SIGKILL the stragglers, with what they started meanwhile, and reap `pid` into `stbuf`. An entry
+# is blanked within 10 ms of its end, `pid` gone or not: one that ended while `pid` sat out the
+# grace stayed listed, and the KILL went to whoever had its number by then. CHANGELOG [6.8.1]
 # macOS (6.6.11): there is no /proc snapshot, so the target is `pid`'s PROCESS GROUP when it
 # leads one (`_regression_child_guard` makes it) — the group gets one TERM, the grace, then one
 # KILL: lib/process.cyr's `_proc_kill_group` shape. It signalled `pid` alone before. `kill(-pid,
@@ -684,12 +723,17 @@ fn _regression_kill_tree(pid, stbuf): i64 {
         if (got != 0) {
             if (tgt != pid) { if (sys_kill(tgt, 0) != 0) { go = 0; } }
             elif (_regression_tree_sweep(tb, n, 1) == 0) { go = 0; }
+        } else {
+            _regression_tree_sweep(tb, n, 0);
         }
         if (go == 1) {
             if (waited >= _REGRESSION_GRACE_MS) { go = 0; }
             else { sleep_ms(10); waited = waited + 10; }
         }
     }
+    var root = pid;
+    if (got != 0) { root = 0; }
+    n = _regression_tree_late(tb, root, n);
     _regression_tree_kill_all(tb, n);
     if (tgt != pid) { sys_kill(tgt, 9); }
     if (got == 0) { sys_kill(pid, 9); sys_waitpid(pid, stbuf, 0); }

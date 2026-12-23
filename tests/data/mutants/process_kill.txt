@@ -17,3 +17,11 @@ kill_pid_past_32_bits lib/process.cyr _proc_is_pid "return p > 1 && p <= 0x7FFFF
 window_list_on_the_heap lib/process.cyr _proc_subreap_begin "_proc_sr_pre = _proc_map(_PROC_TREE_CAP * 8);" => "_proc_sr_pre = alloc(_PROC_TREE_CAP * 8);" -> crossos/process_tree_survives_alloc_reset.tcyr "W a reset inside the window: only the orphan it adopted is ended"
 regression_list_on_the_heap lib/regression.cyr _regression_map "return mmap_anon(n);" => "return alloc(n);" -> crossos/process_tree_survives_alloc_reset.tcyr "R3 no word of the program's megabyte changed"
 regression_pid_past_32_bits lib/regression.cyr _regression_is_pid "    if (p > 0x7FFFFFFF) { return 0; }\n" => "" -> crossos/process_tree_survives_alloc_reset.tcyr "B lib/regression.cyr: and nobody is killed for it"
+
+# 6.8.1: what a command starts after its TERM is ended with it, and an entry that ended is off the list
+# while the command still runs. ⛔ NOT declared: lib/regression.cyr's half of the second one. Its kill is one
+# call, so a mutant would KILL a number that has been free for a second; lib/process.cyr's killer blanks the
+# list before the KILL.
+kill_late_child_unlisted lib/process.cyr _proc_kill_finish "_proc_tree_late(snap, root, load64(ks + 24));" => "load64(ks + 24);" -> crossos/deadline_ends_late_child.tcyr "the process it started during the grace is ended too"
+kill_ended_entry_listed lib/process.cyr _proc_kill_step "_proc_snap_sweep(load64(ks + 32), load64(ks + 24), 0); return 0;" => "return 0;" -> crossos/deadline_ends_late_child.tcyr "nothing that ended is still listed for the KILL"
+regression_late_child_unlisted lib/regression.cyr _regression_kill_tree "    n = _regression_tree_late(tb, root, n);\n" => "" -> crossos/deadline_ends_late_child.tcyr "the process it started during the grace is ended too"

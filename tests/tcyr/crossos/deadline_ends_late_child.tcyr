@@ -1,0 +1,216 @@
+# deadline_ends_late_child.tcyr — 6.8.1
+#
+# Ending a command with everything it started: TERM, a grace period, KILL. On Linux the processes below the
+# command are listed from /proc before the TERM, and through 6.8.0 that was the only look. A command that
+# outlives its TERM goes on starting processes for the whole grace (a shell whose trap starts one, the next
+# `sleep` of its loop); none of them was listed, so the KILL left them running. macOS ends the process group,
+# so there the L rows held. And while the command itself sat out the grace the list was not looked at: a
+# process that had ended early stayed on it, and the KILL went to whoever had its number by then.
+#
+# THE ROWS (P: lib/process.cyr's proc_kill_tree, R: lib/regression.cyr's twin; * = red before, on Linux)
+#   L1 * the command itself traps the TERM and starts a process then: it is ended with the command
+#   L2 * the command goes at the TERM, and a process it left traps its own TERM and starts one: the same
+#   E  * (Linux) a listed process that ends during the grace is off the list while the command still runs
+# ⛔ Every pid signalled here is one this file started. A run against a deliberately broken module belongs in a
+# pid namespace: `unshare --user --map-current-user --pid --fork --mount-proc`. CHANGELOG [6.8.1]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/thread.cyr"
+include "lib/process.cyr"
+include "lib/regression.cyr"
+
+enum LateChild {
+    LC_GRACE = 1500;        # the grace in force here, ms: a shell's trap runs well inside it
+    LC_WAIT = 1000;         # 5 ms naps before a wait is a FAIL
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+# Start `/bin/sh -c script` at the head of a process group of its own, its stdout on a pipe, and wait for
+# the "up" it prints. Returns its pid (0: it did not start) with the pipe's read end in `rd_out`.
+fn _lc_start(script, rd_out): i64 {
+    var pfd[8];
+    store64(rd_out, 0 - 1);
+    if (sys_pipe(&pfd) < 0) { return 0; }
+    var rd = load32(&pfd);
+    var wr = load32(&pfd + 4);
+    var av: i64[4];
+    av[0] = "/bin/sh";
+    av[1] = "-c";
+    av[2] = script;
+    av[3] = 0;
+    var ev: i64[2];
+    ev[0] = "PATH=/bin:/usr/bin";
+    ev[1] = 0;
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_setsid();
+        sys_dup2(wr, 1);
+        sys_execve("/bin/sh", &av, &ev);
+        sys_exit(127);
+    }
+    sys_close(wr);
+    store64(rd_out, rd);
+    var b[8];
+    if (pid <= 1 || sys_read(rd, &b, 3) != 3) { return 0; }
+    return pid;
+}
+
+# The number the command printed after its "up" (0: none), and close the pipe.
+fn _lc_number(rd): i64 {
+    var b[32];
+    var n = sys_read(rd, &b, 31);
+    sys_close(rd);
+    var v = 0;
+    for (var i = 0; i < n; i += 1) {
+        var c = load8(&b + i);
+        if (c >= 48 && c <= 57) { v = v * 10 + c - 48; }
+    }
+    return v;
+}
+
+# 1 once `p` has ended: gone, or a zombie its new parent has not reaped yet.
+fn _lc_ended(p): i64 {
+    for (var i = 0; i < LC_WAIT; i += 1) {
+        if (sys_kill(p, 0) != 0 || _proc_zombie(p) == 1) { return 1; }
+        sleep_ms(5);
+    }
+    return 0;
+}
+
+# One L row: end the command `script` starts through `kill` (a proc_kill_tree), and look for the
+# process it started once it had its TERM.
+fn _lc_row(kill, script, what): i64 {
+    test_group(what);
+    var rd: i64 = 0;
+    var st[8];
+    var pid = _lc_start(script, &rd);
+    assert_gt(pid, 1, "the command runs (the premise)");
+    if (pid <= 1) { return 0; }
+    assert_eq(fncall2(kill, pid, &st), 0, "it is ended");
+    var late = _lc_number(rd);
+    assert_gt(late, 1, "and had started a process after its TERM (the premise)");
+    if (late <= 1) { return 0; }
+    var gone = _lc_ended(late);
+    assert_eq(gone, 1, "the process it started during the grace is ended too");
+    if (gone == 0) { sys_kill(late, 9); }
+    return 0;
+}
+
+fn _lc_l_rows(): i64 {
+    var own = "trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done";
+    var left = "(trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done) & exec sleep 20";
+    _lc_row(&proc_kill_tree, own, "P L1: the command traps its TERM and starts a process");
+    _lc_row(&proc_kill_tree, left, "P L2: a process the command left does");
+    _lc_row(&_regression_kill_tree, own, "R L1: the command traps its TERM and starts a process");
+    _lc_row(&_regression_kill_tree, left, "R L2: a process the command left does");
+    return 0;
+}
+#endif
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+# The command of the E rows: it never minds a TERM, and its first child ends half a second in.
+fn _lc_early(rd_out): i64 {
+    var pid = _lc_start("sleep 0.5 & trap '' TERM; echo up; while :; do sleep 0.1; done", rd_out);
+    return pid;
+}
+
+fn _lc_e_process(): i64 {
+    test_group("P E: a listed process ends while the command sits out its grace");
+    var rd: i64 = 0;
+    var st[8];
+    var ks[_PROC_KILL_STATE];
+    var pid = _lc_early(&rd);
+    assert_gt(pid, 1, "the command runs (the premise)");
+    if (pid <= 1) { return 0; }
+    _proc_kill_begin(&ks, pid, 0);
+    var n = load64(&ks + 24);
+    var snap = load64(&ks + 32);
+    assert_gt(n, 0, "its child is listed (the premise)");
+    for (var i = 0; i < LC_GRACE; i += 10) {
+        _proc_kill_step(&ks, &st);
+        sleep_ms(10);
+    }
+    assert_eq(load64(&ks + 16), 0, "the command is still there (the premise)");
+    var listed = 0;
+    for (var i = 0; i < n; i += 1) {
+        if (load64(snap + i * 8) != 0) { listed += 1; }
+        store64(snap + i * 8, 0);              # a FAIL must not KILL whoever has that number now
+    }
+    assert_eq(listed, 0, "nothing that ended is still listed for the KILL");
+    _proc_kill_finish(&ks, &st);
+    sys_close(rd);
+    return 0;
+}
+
+var _lc_rst: i64 = 0;
+fn _lc_e_kill(pid): i64 {
+    _regression_kill_tree(pid, &_lc_rst);
+    return 0;
+}
+
+# The twin's kill is one call, so it runs on a second thread and its list is read from here: the spare block,
+# which the kill takes. Seen empty while the command still runs, it was looked at during the grace.
+fn _lc_e_regression(): i64 {
+    test_group("R E: a listed process ends while the command sits out its grace");
+    var rd: i64 = 0;
+    var tb = _regression_tree_take();
+    _regression_tree_give(tb);
+    assert_neq(tb, 0, "there is a list (the premise)");
+    var pid = _lc_early(&rd);
+    assert_gt(pid, 1, "the command runs (the premise)");
+    if (tb == 0 || pid <= 1) { return 0; }
+    store64(tb, 0);
+    var t = thread_create(&_lc_e_kill, pid);
+    assert_neq(t, 0, "a thread starts (the premise)");
+    var listed = 0;
+    var blank = 0;
+    while (sys_kill(pid, 0) == 0) {
+        var e = atomic_load(tb);
+        if (e != 0) { listed = 1; }
+        elif (listed == 1 && sys_kill(pid, 0) == 0) { blank = 1; }
+        sleep_ms(5);
+    }
+    thread_join(t);
+    sys_close(rd);
+    assert_eq(listed, 1, "its child is listed (the premise)");
+    assert_eq(blank, 1, "once it has ended it is off the list, the command still running");
+    return 0;
+}
+#endif
+
+alloc_init();
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+_PROC_GRACE_MS = LC_GRACE;
+_REGRESSION_GRACE_MS = LC_GRACE;
+_lc_l_rows();
+#endif
+#endif
+#endif
+#ifdef CYRIUS_TARGET_LINUX
+_lc_e_process();
+_lc_e_regression();
+#endif
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (-ENOSYS); a command is ended through its job");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+var _lc_st: i64 = 0;
+assert_eq(proc_kill_tree(0, &_lc_st), 0 - 1, "premise: proc_kill_tree is its peer's, one kernel call and no list");
+#endif
+#ifdef CYRIUS_TARGET_CX
+assert_eq(_proc_tree_new(), 0, "premise: there is no /proc walk on cx, so no list");
+#endif
+var r = assert_summary();
