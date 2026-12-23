@@ -675,30 +675,40 @@ fn _dynlib_find_path(name, buf, bufsz): i64 {
 # Relocation processing
 # ================================================================
 
-# Add the load bias to the word at offset `at` of the library mapped at `bias`, `span` bytes long.
-fn _dynlib_rebase(bias, span, at): i64 {
-    if (at + 8 <= span) { store64(bias + at, load64(bias + at) + bias); }
+# 1 when the word at `at`, an address as the file of library `h` gives it (before the load bias), is in
+# the library's mapping. A library's addresses need not start at 0 (ld --image-base, a prelinked one), so
+# `at` itself says nothing against the mapping's size: compared with it, no relocation of such a library
+# was applied, and the open still answered a handle. CHANGELOG [6.8.1]
+fn _dynlib_word_in_span(h, at): i64 {
+    var p = _dynlib_bias(h) + at;
+    return p >= _dynlib_base(h) && p - _dynlib_base(h) <= _dynlib_size(h) - 8;
+}
+
+# Add the load bias to the word at `at` of library `h`.
+fn _dynlib_rebase(h, at): i64 {
+    var bias = _dynlib_bias(h);
+    if (_dynlib_word_in_span(h, at) == 1) { store64(bias + at, load64(bias + at) + bias); }
     return 0;
 }
 
 # Process RELR relocations: the packed form of RELATIVE, which a library linked with
 # -z pack-relative-relocs has (glibc's own since 2.36, and most of Arch Linux). An even entry is the
-# offset of one word to rebase; an odd one is a bitmap of the 63 words after the last entry's.
+# address of one word to rebase; an odd one is a bitmap of the 63 words after the last entry's.
 # 6.8.1: the table was not read, so each address such a library keeps in its data — tables of
 # functions, tables of strings, its list of initialisers — stayed an offset from 0: libz's zError()
 # answered 0x131cb, and dynlib_init ran no initialiser. CHANGELOG [6.8.1]
-fn _dynlib_process_relr(bias, span, relr, relr_size): i64 {
+fn _dynlib_process_relr(h, relr, relr_size): i64 {
     var at = 0;
     var i = 0;
     while (i + 8 <= relr_size) {
         var e = load64(relr + i);
         if ((e & 1) == 0) {
-            _dynlib_rebase(bias, span, e);
+            _dynlib_rebase(h, e);
             at = e + 8;
         } else {
             var k = 0;
             while (k < 63) {
-                if (((e >> (k + 1)) & 1) == 1) { _dynlib_rebase(bias, span, at + k * 8); }
+                if (((e >> (k + 1)) & 1) == 1) { _dynlib_rebase(h, at + k * 8); }
                 k = k + 1;
             }
             at = at + 504;
@@ -717,7 +727,6 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
 
     var dynsym = load64(handle + 16);
     var dynstr = load64(handle + 24);
-    var span   = load64(handle + 8);
     var strsz  = load64(handle + 56);
 
     # Phase 1: RELATIVE
@@ -727,7 +736,7 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
         var rtype = load64(pos + 8) & 0xFFFFFFFF;
         if (rtype == R_X86_64_RELATIVE) {
             var r_offset = load64(pos);
-            if (r_offset < span) {
+            if (_dynlib_word_in_span(handle, r_offset) == 1) {
                 var r_addend = load64(pos + 16);
                 store64(bias + r_offset, bias + r_addend);
             }
@@ -741,7 +750,7 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
         var r_info = load64(pos + 8);
         var rtype = r_info & 0xFFFFFFFF;
         if ((rtype >= R_X86_64_DTPMOD64 && rtype <= R_X86_64_TPOFF64) || rtype == R_X86_64_TLSDESC) {
-            if (load64(pos) < span) {
+            if (_dynlib_word_in_span(handle, load64(pos)) == 1) {
                 _dynlib_tls_reloc(handle, rtype, r_info >> 32, load64(pos + 16), bias + load64(pos));
             }
         }
@@ -759,7 +768,7 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
                 var addr = _dynlib_bind(handle, sym_name);
                 if (addr != 0) {
                     var r_offset = load64(pos);
-                    if (r_offset < span) {
+                    if (_dynlib_word_in_span(handle, r_offset) == 1) {
                         var target = bias + r_offset;
                         if (rtype == R_X86_64_64) {
                             store64(target, addr + load64(pos + 16));
@@ -797,7 +806,6 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
 fn _dynlib_apply_irelative(handle, bias, rela_addr, rela_size): i64 {
     if (rela_addr == 0 || rela_size == 0) { return 0; }
     if (_dynlib_ifunc_safe == 0) { return 0; }
-    var span = load64(handle + 8);
     var pos = rela_addr;
     var end = pos + rela_size;
     while (pos < end) {
@@ -805,7 +813,7 @@ fn _dynlib_apply_irelative(handle, bias, rela_addr, rela_size): i64 {
         var rtype = r_info & 0xFFFFFFFF;
         if (rtype == R_X86_64_IRELATIVE) {
             var r_offset = load64(pos);
-            if (r_offset < span) {
+            if (_dynlib_word_in_span(handle, r_offset) == 1) {
                 var r_addend = load64(pos + 16);
                 var resolver = bias + r_addend;
                 # Resolver must live inside the mapped library. A
@@ -1156,7 +1164,7 @@ fn dynlib_open(path): i64 {
 
     # Process relocations (RELR + RELA + JMPREL)
     if (load64(dinfo + 88) != 0) {
-        _dynlib_process_relr(bias, span, bias + load64(dinfo + 88), load64(dinfo + 96));
+        _dynlib_process_relr(h, bias + load64(dinfo + 88), load64(dinfo + 96));
     }
     var rela_vaddr = load64(dinfo + 32);
     var rela_size  = load64(dinfo + 40);

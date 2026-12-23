@@ -37,6 +37,8 @@
 #   I   dynlib_init calls an initialiser with this process's argc, argv and envp (whatever was in the
 #       registers: glibc's own reads argv[0], and crashed)
 #   P   packed relative relocations (DT_RELR) rebase the words they name, and no other   (none of them)
+#   H   a library whose addresses start at 0x200000: each relocation reaches its word, the four kinds of
+#       DT_RELA and the packed one        (6.8.0 did; none did once the lowest address was read right)
 #   M   an object with a dynamic section and no segment to load is refused                    (SIGSEGV),
 #       and a library starts where its mapping does                                        (a page later)
 #   N   refused memory (ALLOC_MAX) is dynlib_open's 0, nothing stays mapped, and it opens later
@@ -67,6 +69,7 @@ const DSO_RELA = 1792;
 const DSO_WORD = 1824;                # what `word` names
 const DSO_SLOT = 1832;                # what `slot` names; the import's address is stored here
 const DSO_MORE = 2048;                # what _dso_more adds, to the end
+const DSO_HIGH = 0x200000;            # where _dso_high's addresses start
 
 var _dso_strs = 0;                    # bytes of the string table in use
 var _dso_more = 0;                    # a fn(b, d) that adds to the object b from its dynamic entry d on
@@ -173,11 +176,60 @@ fn _dso_relr(b, d): i64 {
     return 0;
 }
 
+# Entry `i` of the DT_RELA table at DSO_MORE.
+fn _dso_rela(b, i, at, info, addend): i64 {
+    store64(b + DSO_MORE + i * 24, at);
+    store64(b + DSO_MORE + i * 24 + 8, info);
+    return store64(b + DSO_MORE + i * 24 + 16, addend);
+}
+
+# A third program header, PT_TLS: 40 bytes aligned to 32, starting at 8 modulo 32, that begin as 0x7A,
+# 0x7B. The library's addresses start at `from`.
+fn _dso_tls_segment(b, from): i64 {
+    var ph = b + 176;
+    store16(b + 56, 3);
+    store32(ph, 7);
+    store32(ph + 4, 4);
+    store64(ph + 8, DSO_MORE + 1032);
+    store64(ph + 16, from + DSO_MORE + 1032);
+    store64(ph + 32, 16);
+    store64(ph + 40, 40);
+    store64(ph + 48, 32);
+    store64(b + DSO_MORE + 1032, 0x7A);
+    return store64(b + DSO_MORE + 1040, 0x7B);
+}
+
+# The library's addresses start at DSO_HIGH, as `ld --image-base` leaves them. From DSO_MORE + 512, one
+# word for each kind of relocation: +0 RELATIVE and +8 a symbol's address, both word_h's; +16 the same
+# through DT_RELR; +24 IRELATIVE, whose resolver at DSO_MORE + 640 answers its own address; +32 the
+# second thread-local variable's offset from %fs.
+fn _dso_high(b, d): i64 {
+    var w = DSO_HIGH + DSO_MORE + 512;
+    store64(b + 80, DSO_HIGH);                                 # the PT_LOAD's and the PT_DYNAMIC's p_vaddr
+    store64(b + 136, DSO_HIGH + DSO_DYN);
+    store64(b + DSO_DYN + 8, DSO_HIGH + DSO_STRS);             # DT_STRTAB and DT_SYMTAB, the first two
+    store64(b + DSO_DYN + 24, DSO_HIGH + DSO_SYMS);
+    store64(b + DSO_SYMS + 32, DSO_HIGH + DSO_WORD);
+    store64(b + DSO_SYMS + 56, DSO_HIGH + DSO_SLOT);
+    d = _dso_dyn(b, d, 7, DSO_HIGH + DSO_MORE);
+    d = _dso_dyn(b, d, 8, 96);
+    d = _dso_dyn(b, d, 36, DSO_HIGH + DSO_MORE + 96);
+    _dso_dyn(b, d, 35, 8);
+    _dso_rela(b, 0, w, 8, DSO_HIGH + DSO_WORD);                # R_X86_64_RELATIVE
+    _dso_rela(b, 1, w + 8, (1 << 32) | 1, 0);                  # symbol 1, R_X86_64_64
+    _dso_rela(b, 2, w + 24, 37, DSO_HIGH + DSO_MORE + 640);    # R_X86_64_IRELATIVE
+    _dso_rela(b, 3, w + 32, 18, 8);                            # R_X86_64_TPOFF64
+    store64(b + DSO_MORE + 96, w + 16);
+    store64(b + DSO_MORE + 528, DSO_HIGH + DSO_WORD);
+    memcpy(b + DSO_MORE + 640, "\x48\x8d\x05\xf9\xff\xff\xff\xc3", 8);   # lea rax, [rip - 7]; ret
+    return _dso_tls_segment(b, DSO_HIGH);
+}
+
 # Nothing to load: the PT_LOAD header is PT_NULL.
 fn _dso_unloadable(b, d): i64 { return store32(b + 64, 0); }
 
-# Thread-local variables: 40 bytes aligned to 32, starting at 8 modulo 32, that begin as 0x7A, 0x7B;
-# `slot` is the second one. From DSO_MORE + 512, filled by relocations for that one:
+# Thread-local variables (_dso_tls_segment); `slot` is the second one. From DSO_MORE + 512, filled by
+# relocations for that one:
 #   +0 its offset from %fs   +8, +16 module and offset, a __tls_get_addr argument   +24, +32 a TLSDESC pair
 # and at DSO_MORE + 640 a function that answers its address through the TLSDESC pair.
 fn _dso_tls(b, d): i64 {
@@ -188,25 +240,11 @@ fn _dso_tls(b, d): i64 {
     kinds[1] = 16;                    # R_X86_64_DTPMOD64
     kinds[2] = 17;                    # R_X86_64_DTPOFF64
     kinds[3] = 36;                    # R_X86_64_TLSDESC
-    for (var i = 0; i < 4; i += 1) {
-        store64(b + DSO_MORE + i * 24, DSO_MORE + 512 + i * 8);
-        store64(b + DSO_MORE + i * 24 + 8, kinds[i]);
-        store64(b + DSO_MORE + i * 24 + 16, 8);
-    }
+    for (var i = 0; i < 4; i += 1) { _dso_rela(b, i, DSO_MORE + 512 + i * 8, kinds[i], 8); }
     memcpy(b + DSO_MORE + 640, "\x48\x8d\x05\x91\xff\xff\xff", 7);             # lea rax, [rip - 111]
     memcpy(b + DSO_MORE + 647, "\xff\x10", 2);                                 # call [rax]
     memcpy(b + DSO_MORE + 649, "\x64\x48\x03\x04\x25\x00\x00\x00\x00\xc3", 10);  # add rax, fs:[0]; ret
-    var ph = b + 176;
-    store16(b + 56, 3);
-    store32(ph, 7);                   # PT_TLS
-    store32(ph + 4, 4);
-    store64(ph + 8, DSO_MORE + 1032);
-    store64(ph + 16, DSO_MORE + 1032);
-    store64(ph + 32, 16);
-    store64(ph + 40, 40);
-    store64(ph + 48, 32);
-    store64(b + DSO_MORE + 1032, 0x7A);
-    store64(b + DSO_MORE + 1040, 0x7B);
+    _dso_tls_segment(b, 0);
     var y = b + DSO_SYMS + 48;
     store8(y + 4, 0x16);              # STB_GLOBAL, STT_TLS
     store64(y + 8, 8);
@@ -229,6 +267,7 @@ var _dsr_p[64];                       # word_p 0xF6, and _dso_relr
 var _dsr_t[64];                       # word_t 0x17, slot_t thread-local, and _dso_tls
 var _dsr_v[64];                       # word_v 0x28, slot_v = where slot_t is from %fs
 var _dsr_u[64];                       # word_u, and _dso_unloadable
+var _dsr_h[64];                       # word_h 0x39, and _dso_high
 var _dsr_az[64];                      # two names whose 32-bit hashes (h * 33 + c) are one:
 var _dsr_bY[64];                      # 'a' * 33 + 'z' == 'b' * 33 + 'Y'
 
@@ -527,6 +566,23 @@ fn _dsr_packed(): i64 {
     return 0;
 }
 
+fn _dsr_high(): i64 {
+    var t = dynlib_bootstrap_tls();
+    _dynlib_ifunc_safe = 1;           # as after dynlib_bootstrap_cpu_features: this object's resolver is its own
+    var h = dynlib_open(&_dsr_h);
+    var from = load64(h);             # where the file's first byte is
+    var w = from + DSO_MORE + 512;
+    _dsr_put(0, _dsr_word(h, "word_h"));
+    _dsr_put(1, _dsr_at(h) == from - DSO_HIGH);
+    _dsr_put(2, load64(w) == from + DSO_WORD);
+    _dsr_put(3, load64(w + 8) == from + DSO_WORD);
+    _dsr_put(4, load64(w + 16) == from + DSO_WORD);
+    _dsr_put(5, load64(t + load64(w + 32)));
+    dynlib_init(h);
+    _dsr_put(6, load64(w + 24) == from + DSO_MORE + 640);
+    return 0;
+}
+
 fn _dsr_extent(): i64 {
     var h = dynlib_open(&_dsr_a);
     _dsr_put(1, h != 0 && load64(h) == _dsr_at(h) && load64(h + 8) == DSO_SIZE);
@@ -641,6 +697,7 @@ fn _dsr_rows(): i64 {
     _dsr_name(&_dsr_t, "dsr_t.so");
     _dsr_name(&_dsr_v, "dsr_v.so");
     _dsr_name(&_dsr_u, "dsr_u.so");
+    _dsr_name(&_dsr_h, "dsr_h.so");
     _dsr_name(&_dsr_az, "dsr_az.so");
     _dsr_name(&_dsr_bY, "dsr_bY.so");
     var made = _dso_write(&_dsr_a, "word_a", 0xA1, "slot_a", 0, 0);
@@ -660,13 +717,15 @@ fn _dsr_rows(): i64 {
     made += _dso_write(&_dsr_v, "word_v", 0x28, "slot_v", "slot_t", 0);
     _dso_more = &_dso_unloadable;
     made += _dso_write(&_dsr_u, "word_u", 1, "slot_u", 0, 0);
+    _dso_more = &_dso_high;
+    made += _dso_write(&_dsr_h, "word_h", 0x39, "slot_h", 0, 0);
     _dso_more = 0;
     made += _dso_write(&_dsr_az, "word_az", 0xAF, "slot_az", 0, 0);
     made += _dso_write(&_dsr_bY, "word_bY", 0xBF, "slot_bY", 0, 0);
     _dsr_r = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
-    assert_eq(made, 12, "the test libraries are written");
+    assert_eq(made, 13, "the test libraries are written");
     assert_gt(_dsr_r, 0, "the page the children answer in is mapped");
-    if (made != 12 || _dsr_r <= 0) { return 0; }
+    if (made != 13 || _dsr_r <= 0) { return 0; }
 
     test_group("R1: a library, a reset, the same library again");
     _dsr_run(&_dsr_same);
@@ -778,6 +837,16 @@ fn _dsr_rows(): i64 {
     assert_eq(_dsr_got(0), 8, "P each word the table names is an address now");
     assert_eq(_dsr_got(1), 120, "P and no other word changed");
 
+    test_group("H: a library whose addresses start at 0x200000");
+    _dsr_run(&_dsr_high);
+    assert_eq(_dsr_got(0), 0x39, "H it is loaded and finds its word");
+    assert_eq(_dsr_got(1), 1, "H its first byte is at the first address (the premise)");
+    assert_eq(_dsr_got(2), 1, "H a relative relocation reaches its word");
+    assert_eq(_dsr_got(3), 1, "H so does one that names a symbol");
+    assert_eq(_dsr_got(4), 1, "H and a packed one");
+    assert_eq(_dsr_got(5), 0x7B, "H and a thread-local one");
+    assert_eq(_dsr_got(6), 1, "H and dynlib_init stores what the resolver answered");
+
     test_group("M: what a library occupies");
     _dsr_run(&_dsr_extent);
     assert_eq(_dsr_got(0), 0, "M an object with no segment to load is refused");
@@ -801,6 +870,7 @@ fn _dsr_rows(): i64 {
     xunlink(&_dsr_t);
     xunlink(&_dsr_v);
     xunlink(&_dsr_u);
+    xunlink(&_dsr_h);
     xunlink(&_dsr_az);
     xunlink(&_dsr_bY);
     return 0;
