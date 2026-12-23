@@ -13,8 +13,9 @@ direct form is x86-only).
 ## Summary
 
 `var c: f32v4 = f32v4_mul(a, b);` is one `mulps` on x86 (`EMIT_VEC_DIRECT`, src/backend/x86/float.cyr); on aarch64
-the direct form is off (src/frontend/parse/expr/intrin.cyr `_try_vec_direct` opens with `if (_AARCH64_BACKEND != 0) {
-return 0; }`, and src/backend/aarch64/emit.cyr's `EMIT_VEC_DIRECT` / `EMIT_VEC_DIRECT2` are return-0 stubs), so every
+the direct form is off (src/frontend/parse/expr/intrin.cyr `_try_vec_direct` opens with `if (_BACKEND_VEC_IN_PLACE == 0)
+{ return 0; }`, which aarch64 answers 0, and src/backend/aarch64/emit.cyr's `EMIT_VEC_DIRECT` / `EMIT_VEC_DIRECT2` are
+return-0 stubs), so every
 value form becomes the batch kernel (`EMIT_F32V_LOOP` / `EMIT_F64V_LOOP`): the three operands' addresses put in frame slots, a loop of one turn that loads both
 16-byte operands through those pointers, operates and stores the result through a third, then the result loaded back.
 The issue's line "the `f32v4` column product stays at least 2x cheaper than the scalar one" holds on x86_64 (2.68x, now

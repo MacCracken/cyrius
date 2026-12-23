@@ -579,10 +579,9 @@ fn EF64_CMP(S, tok, tk): i64 {
     return 0;
 }
 
-# v5.11.39 path-A stubs — switch-table dispatch. cx takes the
-# chain path (parse/switch.cyr now sets `use_table = 0` for _TARGET_CX
-# == 1, paired guard at the existing aarch64 one). Stubs for
-# include-time symmetry.
+# v5.11.39 path-A stubs — switch-table dispatch. cx takes the chain
+# path (`_BACKEND_JUMP_TABLE` 0, parse/switch.cyr); these ops are defined
+# for include-time symmetry but never invoked at compile time.
 fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
     return 0;

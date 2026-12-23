@@ -5398,8 +5398,8 @@ fn EF64_ATAN(S): i64 {
 # v5.11.39 path-A named ops — switch-table dispatch (closes
 # parse.cyr's pre-arc direct-emit block at lines ~217-243). x86
 # emits a `sub/cmp/ja-default/lea/movsxd/add/jmp/<zero-table>`
-# sequence; aarch64/cx never enter this path because parse.cyr
-# gates `use_table = 0` for both before reaching the dispatch.
+# sequence; aarch64/cx never enter this path: they answer
+# `_BACKEND_JUMP_TABLE` 0, and parse/switch.cyr takes the compares.
 # Closes the parse.cyr exclusion in `_parse_emit_drift_gate`.
 
 # ESWITCH_DISPATCH_PRE — emit the rax-range-check prelude:
