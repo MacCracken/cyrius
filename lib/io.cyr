@@ -1729,7 +1729,9 @@ fn file_append_locked(path, buf, len): i64 {
 # size the file had at the open, so of two processes each wrote over the records the other had added while
 # it waited (176 of 400 lost, agnos 1.57.20). ⛔ And a FAT / exFAT file does not seek there: a write fd holds
 # at most 4096 bytes, which REPLACE the file at its close. So what the file has is written first, and an
-# append that would pass the 4096 is -27 (EFBIG) with the file as it was. CHANGELOG [6.8.1]
+# append that would pass the 4096 is -27 (EFBIG) with the file as it was. ⚠ Such a file has no lock there
+# either (flock#59 is -1 off ext2), so only ONE process may append to it at a time: of four, each close
+# replaces what the others wrote, and every call answers `len`. CHANGELOG [6.8.1]
 fn _io_append_seek(path, buf, len): i64 {
     var old[4096];
     var k = 0;
