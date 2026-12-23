@@ -91,7 +91,8 @@ not control:
 | macOS arm64 Mach-O | ✅ | ✅ | Closed at **v5.6.33** (gate fixture rewrite — no compiler regression existed; `fn main()` fixture never ran main() per cyrius's no-auto-main rule). `cycc` self-hosts byte-identical on real `ecb` since v6.0.45, re-verified by every release gate (step 4); `programs/checks/platform_win_macho.cyr` is the local cross-build gate. |
 | macOS x86_64 Mach-O (Intel) | ✅ | ✅ | Revived at **v6.4.59** (Intel-Mac x86_64 Mach-O revival — wrapper arch/env, cycc `_read_env` un-stub, `_lint_macho_buf` lint, x86 release tarball). The full toolchain self-hosts byte-identical on real Intel hardware (`ach`), now a first-class release-gate host. Apple Intel is EOL upstream so arm64 stays primary, but x86-macho is release-gated, not parity-only. |
 | Windows 11 PE32+ | ✅ | ✅ | Substantially complete as of **v6.1.18** — process creation, threading, env, file I/O, and **directory enumeration** (`lib/fs_win.cyr` + FindFirstFileW/FindNextFileW/FindClose/GetFileAttributesW) all work; `EPE_SYSCALL_DYNAMIC` var-syscall dispatch + portable mutex + `cycc_win` in the release tarball (v6.1.16); `nanosleep(35)`→`Sleep` (v6.1.17). Self-host gate fixture closed at v5.6.36; `cycc` self-hosts byte-identical on real `cass` in every release gate (step 4); `programs/checks/platform_win_macho.cyr` is the local cross-build gate. |
-| cyrius-x portable (`.cyx`) | ✅ | ✅ (runs on all 4 hosts) | Portable bytecode target closed at **v6.4.20** — a single `.cyx` doing I/O runs byte-for-byte on x86_64 Linux, aarch64 (pi), Windows (cass), and macOS (ecb) via the `cxvm` runner. A guest names x86-Linux syscall numbers; `cxvm` translates the pointer arguments of the calls it serves and issues them through its own host build's routing, so no per-host table lives in the bytecode ([platform-status.md](../platform-status.md) § *cyrius-x guest contract*). SIMD lowers to per-lane scalar loops (v6.4.32). |
+| Linux riscv64 (cross and native, one driver) | ✅ | 🟡 | In the tree since **6.8.1**, in no release before 6.8.2. The compiler reproduces itself byte for byte under qemu-riscv64 and on an Orange Pi RV2 (`rv`, the fifth host). Floats, vectors, `u128` and a struct over 8 bytes as a result are refused by name until 6.8.2; what works, and the corpus figures, are in [platform-status.md](../platform-status.md), the decisions in [ADR-008](../adr/008-riscv64-target.md). |
+| cyrius-x portable (`.cyx`) | ✅ | ✅ (runs on `pi`, `cass`, `ecb` and `ach`) | Portable bytecode target closed at **v6.4.20** — a single `.cyx` doing I/O runs byte-for-byte on x86_64 Linux, aarch64 (pi), Windows (cass), and macOS (ecb) via the `cxvm` runner. A guest names x86-Linux syscall numbers; `cxvm` translates the pointer arguments of the calls it serves and issues them through its own host build's routing, so no per-host table lives in the bytecode ([platform-status.md](../platform-status.md) § *cyrius-x guest contract*). SIMD lowers to per-lane scalar loops (v6.4.32). |
 
 The emit-only targets — AGNOS ring-3 userspace, the UEFI application and the bare-metal kernel
 image — are not self-host targets; their status is in [platform-status.md](../platform-status.md).
@@ -124,13 +125,14 @@ broad-scope gates are active. Today the broad scope is proven on real
 hardware by step 4 of `scripts/release-gate.sh`: `ecb`, `ach`, `cass`
 and `pi` each self-host `cycc` byte-identical and run the whole
 `tests/tcyr` corpus before every release (`scripts/cross-os-selfhost.sh`'s
-`CO_FULL_HOSTS`: all four hosts since 6.7.14).
+`CO_FULL_HOSTS`: those four since 6.7.14). `rv`, the riscv64 host, joins in 6.8.1 with the
+self-host and the tests that compile for it, and with the whole corpus in 6.8.2.
 
 ## Source layout
 
 One shared front end, a backend per instruction set or container, and a small driver ("fork")
-per compiler binary. Every fork includes the same `frontend/` files (the TypeScript front end is
-`cycc`'s alone) and the shared `backend/common/` code, and differs in which backends it pulls in —
+per compiler binary. Every fork includes the same `frontend/` files (the TypeScript front end is in
+every one but `cycc_cx`) and the shared `backend/common/` code, and differs in which backends it pulls in —
 shared code is never re-forked into a driver.
 
 | Path | What it is |
@@ -140,17 +142,18 @@ shared code is never re-forked into a driver.
 | `src/main_aarch64_native.cyr` | The native aarch64 compiler, `cycc-native-aarch64` (built by `cycc_aarch64`; runs on ARM) |
 | `src/main_aarch64_macho.cyr` / `src/main_x86_macho.cyr` | The compilers that run on macOS — arm64 (built by `cycc_aarch64` with `CYRIUS_MACHO_ARM=1`) and x86_64 (built by `cycc` with `CYRIUS_MACHO=1`) |
 | `src/main_win.cyr` | `cycc_win`, the compiler that runs on Windows (built by `cycc` with `CYRIUS_TARGET_WIN=1`) |
+| `src/main_riscv64.cyr` | The riscv64 Linux compiler, `cycc_riscv64`: the cross compiler when `cycc` builds it, the native one when `cycc_riscv64` does. In no release before 6.8.2 |
 | `src/main_cx.cyr` | The cyrius-x bytecode compiler, `cycc_cx` (its output runs under `programs/cxvm.cyr`) |
 | `src/version_str.cyr` | The version string — generated from `VERSION` by `scripts/version-bump.sh`, never hand-edited |
-| `src/frontend/` | `lex/` — `lex`, `pp/` (the preprocessor, by seam: `directive`, `include`, `derive`, `serialize`, `matrix`, `tagged`, `debug`, `accessor`, `macro`, `pass`, `preprocess`), `attr` (the `#` attribute words), `derive_line` (the one reader of a `#derive(..)` line, shared with the tools); `parse/` — `parse` (the entry; its own body by seam: `pair_scan`, `pair_check`, `state`, `vis`, `switch`, `builtin`, `assign*`, `deref_store`, `stmt` the statement dispatch, `prog` the program walk) and its `types/` (by seam: `type`, `tuple`, `dyn*`, `ptr*`, `slice_type`, `struct*`, `enum`, `lookup`) / `expr/` (by seam: `closure`, `callee`, `stamp`, `subscript`, `factor`, `term`, `pexpr`, …) / `decl/` (by seam: `field`, `gvar*`, `var`, `vector`, …) / `fn/` (by seam: `def` the definition and the top-level scans, `call*`, `ret*`, `traits`, `generic`, `const_eval`, …) / `ctrl` / `cov` split; `ts/` is the TypeScript front end (x86 `cycc` only) |
+| `src/frontend/` | `lex/` — `lex`, `pp/` (the preprocessor, by seam: `directive`, `include`, `derive`, `serialize`, `matrix`, `tagged`, `debug`, `accessor`, `macro`, `pass`, `preprocess`), `attr` (the `#` attribute words), `derive_line` (the one reader of a `#derive(..)` line, shared with the tools); `parse/` — `parse` (the entry; its own body by seam: `pair_scan`, `pair_check`, `state`, `vis`, `switch`, `builtin`, `assign*`, `deref_store`, `stmt` the statement dispatch, `prog` the program walk) and its `types/` (by seam: `type`, `tuple`, `dyn*`, `ptr*`, `slice_type`, `struct*`, `enum`, `lookup`) / `expr/` (by seam: `closure`, `callee`, `stamp`, `subscript`, `factor`, `term`, `pexpr`, …) / `decl/` (by seam: `field`, `gvar*`, `var`, `vector`, …) / `fn/` (by seam: `def` the definition and the top-level scans, `call*`, `ret*`, `traits`, `generic`, `const_eval`, …) / `ctrl` / `cov` split; `ts/` is the TypeScript front end (every compiler but `cycc_cx`) |
 | `src/backend/x86/` | `emit`, `jump`, `fixup`, `decode`, `float` (SSE / AVX and all SIMD) |
 | `src/backend/aarch64/` | `emit`, `jump`, `fixup` |
-| `src/backend/riscv64/` | `syscalls` (the system call translation) |
+| `src/backend/riscv64/` | `emit`, `jump`, `fixup`, `syscalls` (the system call routing). No float, vector or `u128` emitters before 6.8.2 |
 | `src/backend/macho/` | The Mach-O writers: `emit` (x86_64), `emit_arm64` |
 | `src/backend/pe/` | The PE32+ writer (`emit`) |
 | `src/backend/cx/` | The bytecode emitter |
 | `src/backend/js/` | TS / TSX → JS (`cycc --emit-js`) |
-| `src/backend/common/` | `tokens`, `env`, `target` (what each backend answers about itself) and `foreign_shims` (stand-ins for the PE and Mach-O emitters a backend does not have) in every fork; `runtime` in every native fork (the cx driver keeps its own fixup recording); `syscall_rows` (the one x86_64 → Linux system call table, read by the aarch64 and riscv64 backends) |
+| `src/backend/common/` | `tokens`, `env`, `target` (what each backend answers about itself) and `foreign_shims` (stand-ins for the PE and Mach-O emitters a backend does not have) in every fork; `runtime` in every native fork (the cx driver keeps its own fixup recording); `syscall_rows` (the one x86_64 → Linux system call table) and `dce_words` (the dead-code pass for 4-byte instructions), both read by the aarch64 and riscv64 backends |
 | `src/common/` | `util`, `ir`, `heap_regions` (the heap bases and caps, one copy for the drivers), `syscall_xlat` and `syscall_xlat_riscv64` (generated by `programs/gen_syscall_xlat.cyr` from the Linux syscall peers, the kernel tables in `tests/data/syscalls/` and the shared rows) |
 
 The CLI (`cbt/cyrius.cyr` and its `cbt/*.cyr` modules), the stdlib (`lib/`) and the tools
@@ -282,8 +285,8 @@ All 9 items complete:
 
 ### Phase 11 — Full Sovereignty
 - AGNOS builds entirely with Cyrius on x86_64 + aarch64 + RISC-V
-- Full cross-bootstrap (x86_64 ↔ aarch64 ↔ rv64) — RISC-V is pinned at v6.8.x
-  ([`roadmap_6.md`](../development/roadmap_6.md))
+- Full cross-bootstrap (x86_64 ↔ aarch64 ↔ rv64) — the riscv64 compiler self-hosts since 6.8.1; the rest of
+  the target is v6.8.x work ([`roadmap_6.md`](../development/roadmap_6.md))
 - Bare-metal target — **shipped**: the `--target=<arch>-bare-metal-elf` triple and the kernel
   deliverables (v6.2.27 – v6.3.4), the forbidden-module check (v6.5.24)
 - Pure-cyrius TLS stack — **shipped**: native TLS 1.2 + 1.3 (`lib/tls_native.cyr`, v6.0.x), the

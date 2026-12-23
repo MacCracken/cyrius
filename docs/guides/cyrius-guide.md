@@ -4079,8 +4079,8 @@ modules` file — the line is refused by name: it switches the whole program, so
 be able to. `#bounds <anything>` is refused too; a `#bounds` inside a string is data. The mode is
 refused for a kernel or EFI image (`kernel;`, a bare-metal `--target`, `CYRIUS_TARGET_EFI=1`: a
 violation would have no stderr and no exit) and for a `shared;` / `object;` build (the checker would
-be defined in every object). Every hosted target carries it: x86-64 and aarch64 Linux, macOS
-(arm64, x86-64), Windows, agnos and cx.
+be defined in every object). Every hosted target carries it: x86-64, aarch64 and (6.8.1) riscv64
+Linux, macOS (arm64, x86-64), Windows, agnos and cx.
 
 **What is checked.**
 
@@ -4198,7 +4198,8 @@ CYRIUS_COVERAGE` is an ordinary define and switches nothing. The mode is refused
 or EFI image (`kernel;`, `CYRIUS_KERNEL=1`, `CYRIUS_TARGET_EFI=1`: no process exit to dump at) and for a
 `shared;` / `object;` build (no process exit of its own; the counters and the dump would be defined in
 every object). It combines with the [bounds-checked mode](#the-bounds-checked-mode-678). Every hosted
-target carries it: x86-64 and aarch64 Linux, macOS (arm64, x86-64), Windows, agnos and cx.
+target carries it: x86-64, aarch64 and (6.8.1) riscv64 Linux, macOS (arm64, x86-64), Windows, agnos
+and cx.
 
 **The dump.** Each process that dumps appends one block of whole lines:
 
@@ -4610,9 +4611,9 @@ until a dyn is stored.
 each dyn is formed: no target relocates a word in data (PIE, Mach-O arm64, PE). A method in a vtable
 is address-taken, as `&f` makes a fn: dead-code elimination keeps it when a live site forms the dyn
 (6.7.21; until then it kept every vtable method, a dyn formed only in a dead fn included). The call is
-`call [rbp+disp32]` on x86 (PE included), `blr` on aarch64. Each trait member a dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build
-lists as one undefined symbol (GNU ld links it). [ADR-007](../adr/007-traits.md) records the
-design.
+`call [rbp+disp32]` on x86 (PE included), `blr` on aarch64, `jalr` on riscv64. Each trait member a
+dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build lists as one undefined symbol
+(GNU ld links it). [ADR-007](../adr/007-traits.md) records the design.
 
 `lib/trait.cyr` keeps its run-time vtables as an unchecked library pattern; its `{ vtable, data }`
 order is the reverse of a dyn's, and the two do not interconvert.
@@ -6496,6 +6497,8 @@ The former `simd_f32v4` / `simd_ints` / `simd_f32v8` ARM `XFAIL`s were all
 removed at v6.4.30; the `tests/tcyr/crossos/simd_f32v4_neon.tcyr` /
 `simd_ints_neon.tcyr` / `simd_cx.tcyr` cross-OS fixtures run the real emitters on
 pi (aarch64) and are verified on real hardware. Every vector type is available on every backend.
+That is every backend a release ships: riscv64 has no vector operation before 6.8.2 and refuses one by
+name ([riscv64](#targeting-riscv64-linux-681-from-the-source-tree)).
 The one caveat: aarch64 has no *native 256-bit* path — its `f32v8` emitters
 delegate to the 4-lane NEON emitters (since 6.5.49; they were return-0 stubs
 before), and `lib/simd.cyr` routes `f32v8` through native `f32v4` NEON, so the
@@ -6908,9 +6911,10 @@ the same as `#ifdef CYRIUS_ARCH_<PLAT>`. It closes with `#endplat` or `#endif`:
 ```
 
 Recognized plat tokens: `x86`, `aarch64` and, since 6.8.1, `riscv64`
-(`CYRIUS_ARCH_RISCV64`, which `cycc_riscv64` defines). Any other token (`x86_64`,
-`linux`, `macos`, `windows`, ...) is not an error: it never matches, so the block is
-skipped and an `#else` arm is taken. For an OS, use `#ifdef CYRIUS_TARGET_*`.
+(`CYRIUS_ARCH_RISCV64`, which `cycc_riscv64` defines; no release ships that compiler
+before 6.8.2, see [riscv64](#targeting-riscv64-linux-681-from-the-source-tree)).
+Any other token (`x86_64`, `linux`, `macos`, `windows`, ...) is not an error: it never
+matches, so the block is skipped and an `#else` arm is taken. For an OS, use `#ifdef CYRIUS_TARGET_*`.
 `#ifplat` works in the main source and in included files. (Before v6.6.20 it was not
 evaluated in an included file, where both arms compiled.)
 
@@ -9028,10 +9032,10 @@ object's calls (6.7.21; until then the note counted every export unreachable, an
 NOP-filled them: a host's call into one returned garbage).
 
 On riscv64 (6.8.1) `CYRIUS_DCE=1` fills a dead body with `nop`s, as on aarch64, and does not remove it; the
-note says so. The backend still lacks its float, vector, 128-bit and struct-by-value instructions, and what
-needs one is judged as an undefined fn is: in code that can be reached it is refused, once for each kind
-(`the riscv64 backend cannot compile this yet: EI2F is not written`), and `--allow-undef` does not change
-that; in a fn nothing calls it stops nothing.
+note says so. The backend still lacks its float, vector and 128-bit instructions and those that hand back a
+struct over 8 bytes, and what needs one is judged as an undefined fn is: in code that can be reached it is
+refused, once for each kind (`the riscv64 backend cannot compile this yet: EI2F is not written`), and
+`--allow-undef` does not change that; in a fn nothing calls it stops nothing.
 
 **A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
@@ -9766,7 +9770,7 @@ var fp = &add;                       # Get function address
 
 Call through a pointer with the `callptr` builtin (v6.0.70+) — a
 compiler-emitted indirect call (`IR_CALL_INDIRECT`: x86 `call [rbp-disp]`,
-aarch64 `blr`), no library needed:
+aarch64 `blr`, riscv64 `jalr`), no library needed:
 
 ```
 fn run() {                           # callptr needs a function frame
@@ -9777,7 +9781,7 @@ fn run() {                           # callptr needs a function frame
 
 `callptr(callee, arg1, …, argN)` evaluates the callee, then calls it with
 the given args (any count); the result lands in the usual return register.
-It works on every backend (x86_64, aarch64, Windows PE) and is the basis
+It works on every backend (x86_64, aarch64, riscv64, Windows PE, cx) and is the basis
 for COM-vtable dispatch (`callptr(load64(load64(obj) + slot*8), obj, …)`).
 The callee is spilled to a frame slot; at top level (since 6.6.16) the compiler gives the
 call its own micro-frame, so `callptr` works there too.
@@ -9988,7 +9992,7 @@ capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
 the closure is built. (A non-capturing closure needs neither.)
 
 **Limitations.** A capturing closure takes at most **five** parameters on
-Linux/macOS (x86_64 and aarch64) and **three** on Windows — the hidden
+Linux/macOS (x86_64, aarch64, riscv64) and **three** on Windows — the hidden
 environment argument occupies the next argument register, and it is a compile
 error to declare more. A capturing closure with eight arguments cannot be
 called through `fncall8` (there is no `fncall9` for the environment to ride in);
@@ -11052,7 +11056,7 @@ at its declaration, naming the fn (6.6.10; it used to compile and exit 70 at its
 first force). A coroutine (below) takes any number.
 
 **Coroutines.** An `async fn` that `await`s in its own body is a **coroutine**
-(v6.5.69) — on x86_64 Linux, x86_64 macOS and Windows (PE) only; the aarch64 and
+(v6.5.69) — on x86_64 Linux, x86_64 macOS and Windows (PE) only; the aarch64, riscv64 and
 cx backends refuse it at compile time, naming the backend. It is a stackless
 state machine: its locals live in a heap frame, each force resumes it at the
 `await` where it last stopped and runs to the next `await` (answering 0) or to
@@ -12026,8 +12030,8 @@ qemu-system-x86_64 -kernel build/kernel -serial stdio -display none
 A Linux executable is W^X by default (v6.3.12): the code is one `R E` `PT_LOAD` and the data
 another, `RW `, at a fresh 2 MB-aligned address; `CYRIUS_WX=0` opts out (one `RWE` segment). The
 data segment's file offset is aligned to the target's `p_align`, and the bytes between the end of
-the code and it are zeros outside both segments' file sizes. On x86_64 (`p_align` 4 KB) that is
-under 4 KB: `syscall(60, 7);` builds to 4,520 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
+the code and it are zeros outside both segments' file sizes. On x86_64 and riscv64 (`p_align` 4 KB)
+that is under 4 KB: `syscall(60, 7);` builds to 4,520 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
 executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 752 B with `CYRIUS_WX=0`) and its size
 moves in 64 KB steps — a small code change that crosses a 64 KB boundary adds 64 KB to the file.
 That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels: the loader maps whole pages,
@@ -12139,6 +12143,15 @@ format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI
 its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
 ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
 environment, knobs included) with the line — unset it.
+
+`cycc_riscv64` (6.8.1) writes a riscv64 ELF executable alone and refuses the same knobs before the compile,
+rc 1, no output, naming the first one set, `CYRIUS_MACHO_ARM=1` before the others and `CYRIUS_KERNEL=1` last:
+
+```text
+error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.
+error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.
+error: CYRIUS_KERNEL=1 is not supported for riscv64 ELF output: this backend writes no kernel image
+```
 
 PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
 `CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
@@ -12986,8 +12999,8 @@ to UTF-8 to match the POSIX API exactly. On Linux the same source reads the argu
 process's initial stack (below).
 
 **Linux reads argv and envp from the initial stack (6.7.21).** The kernel lays out `[sp] = argc`,
-`argv[0..argc)`, a NULL, `envp[]` and a NULL at exec. A Linux executable's landing — x86_64 and
-aarch64, the cross and the native compiler alike, static and `--pie` — stores that stack pointer
+`argv[0..argc)`, a NULL, `envp[]` and a NULL at exec. A Linux executable's landing — x86_64, aarch64
+and (6.8.1) riscv64, the cross and the native compiler alike, static and `--pie` — stores that stack pointer
 into the stdlib global `_args_sp0` (`lib/syscalls_linux_common.cyr`) as its first code, before
 any global initializer runs, so a `var r = main();` initializer sees it too. `args_init()` copies
 the arguments from there and `getenv` / `env_block` take the environment from there: no open, no
@@ -13034,9 +13047,10 @@ any global initializer: write-only for 0 and read-only for 1 and 2, as glibc doe
 write still fails with -9 and only the number is taken. If that open fails the program exits 127
 without running. Until 6.7.22 a set-id program run with `2>&-` got fd 2 from its first open, and its
 diagnostics went into that file with its privileges. An ordinary start is unchanged: no syscall, and a
-closed std fd stays closed, as under libc. It needs no stdlib, on x86_64 and aarch64, static, `--pie`
-and cyrld-linked; a `shared;` or `object;` image in a foreign host, and a `kernel;` image, carry none of
-it (the host process owns its fds). The check is Linux's: a set-id program on macOS gets none from cyrius.
+closed std fd stays closed, as under libc. It needs no stdlib, on x86_64, aarch64 and (6.8.1) riscv64,
+static, `--pie` and (x86_64) cyrld-linked; a `shared;` or `object;` image in a foreign host, and a
+`kernel;` image, carry none of it (the host process owns its fds). The check is Linux's: a set-id program
+on macOS gets none from cyrius.
 
 `args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
 bytes `/proc/self/cmdline` holds — (0 on macOS and agnos, which read the entry stack in place),
@@ -13673,14 +13687,43 @@ is a *secondary* reference and where it disagrees with the kernel, the doc is th
 `docs/development/issues/`; the spawn-argv gap's original filing
 ("2026-06-03-agnos-followup-after-boot.md") has since moved to `issues/archived/`.
 
+## Targeting riscv64 Linux (6.8.1, from the source tree)
+
+`src/main_riscv64.cyr` is a compiler for riscv64 Linux. It reproduces itself on real hardware, and it is **not part of
+a release yet**: no archive or install holds `cycc_riscv64`, and `cyrius build` refuses `--riscv64` as an unknown
+option. Both come in 6.8.2. Until then it is built and called by hand, from the root of a cyrius checkout:
+
+```sh
+cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64
+build/cycc_riscv64 < hello.cyr > hello && chmod +x hello
+qemu-riscv64 ./hello          # or copy it to a riscv64 machine
+```
+
+The output is a static executable for RV64GC, the instruction set every 64-bit RISC-V Linux machine runs. It uses no
+vector and no compressed instruction. `--pie` and `CYRIUS_WX=0` work as on x86_64.
+
+| What a program uses | In 6.8.1 |
+|---|---|
+| Integers, memory, structs (passed by value too), closures, `callptr`, `dyn`, `defer`, threads, atomics, `asm { }`, the bounds and coverage modes | works |
+| Floats, vectors, `u128`, a fn that returns a struct over 8 bytes or a `dyn` | refused by name until 6.8.2 |
+| A stdlib module that includes the folded sakshi (`lib/log.cyr`, `lib/tls.cyr`, …) | does not compile: sakshi has no riscv64 arm yet |
+| An `async fn` that awaits in its own body, `kernel;`, `shared;`, `object;` | refused; no release is named for them |
+
+A refusal names the backend's missing piece and the place: `error:<source>:3:26: the riscv64 backend cannot compile this
+yet: EI2F is not written`. Code no call reaches is not refused, so a program may include a library that has float code
+beside the integer code it uses. Where this guide says "on every target", it means the targets a release ships.
+
+For code of your own: an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above), a raw
+system-call number follows rule 8 of the rules above, and a division by zero answers 0, as on aarch64.
+
 ## Position-Independent Executables (PIE) (v6.1.6)
 
 A position-independent executable (PIE) uses RIP-relative code and relocatable
 base addresses, allowing the kernel to load it at a random address under ASLR
-(Address Space Layout Randomization). Cyrius supports PIE on both x86_64 (v6.1.6)
-and aarch64 (v6.1.8), producing ET_DYN binaries with `p_vaddr=0` and
+(Address Space Layout Randomization). Cyrius supports PIE on x86_64 (v6.1.6),
+aarch64 (v6.1.8) and riscv64 (6.8.1), producing ET_DYN binaries with `p_vaddr=0` and
 base-relative entry points. The full tcyr test corpus runs correctly as
-ASLR-loaded PIE binaries on both architectures.
+ASLR-loaded PIE binaries on x86_64 and aarch64.
 
 Enable PIE via the `--pie` flag or `CYRIUS_PIE=1` environment variable (`--pie` sets
 `CYRIUS_PIE=1` in the compiler's environment; ⚠ before v6.6.5 the CLI refused the flag as
@@ -13734,6 +13777,9 @@ ELF PIE uses `_entry_base(S)` (the load-bias-relative instruction VA), making
 the page-aligned base cancel in the adrp page-diff. The result is load-bias
 correct and ASLR-safe on every load.
 
+On **riscv64** the code is the same with and without `--pie`: every address is an `auipc` pair, relative
+to the program counter, so the two files differ in their headers alone.
+
 ### Capabilities & Patterns
 
 PIE binaries safely handle:
@@ -13784,7 +13830,7 @@ base awaits an AGNOS `--pie` harness (AGNOS is not yet pulling on it).
 
 ### Limitations & Non-Support
 
-- PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8)
+- PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8, riscv64 6.8.1)
 - Kernel-PIE is structurally complete but awaits AGNOS boot harness integration
 - Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target: a
   `shared;` object's code is already position-independent (the same RIP-relative codegen)
@@ -13990,14 +14036,14 @@ the 24 MiB source cap. Pinned by `tests/gates/toolchain/emit_js_size_caps.sh`. S
 ### Platform & Build Support
 
 `cycc --lex-ts`, `--parse-ts` and `--emit-js` run the TypeScript front end on **every
-compiler** — x86_64 and aarch64 Linux, both macOS compilers, Windows `cycc.exe`, and the
-`cycc_aarch64` / `cycc_win` cross compilers — with the same exit codes, diagnostics and JS
+compiler** — x86_64 and aarch64 Linux, both macOS compilers, Windows `cycc.exe`, the
+`cycc_aarch64` / `cycc_win` cross compilers and `cycc_riscv64` (6.8.1) — with the same exit codes, diagnostics and JS
 bytes as x86_64 Linux (6.7.15). Each reads stdin, or the file named after the flag
 (`cycc --emit-js app.tsx`; on Windows a quoted path and a non-ASCII name work, the command
 line split as `CommandLineToArgvW` splits it). `ts_test_runner` therefore works on every
 POSIX install. The cx compiler (`cycc_cx`) has no TS front end.
 
-The compilers that run on Linux (`cycc`, `cycc_aarch64`, the aarch64 native `cycc`, the
+The compilers that run on Linux (`cycc`, `cycc_aarch64`, the aarch64 native `cycc`, `cycc_riscv64`, the
 Linux-hosted `cycc_win` and `cycc_cx`) read their flags and that path whole: a command line of up
 to 2,097,151 bytes is read in full, and a longer one is refused by name (`error: the command line
 is longer than 2097151 bytes`, exit 1), never scanned cut. Since 6.7.21 they copy it — and read
@@ -14057,6 +14103,7 @@ bootstrap/asm (29KB seed)
       → cycc_aarch64 (Linux + macOS Mach-O cross-compiler)
       → cycc_win    (Windows PE32+ cross-compiler)
       → cycc_cx     (cyrius-x bytecode; run by programs/cxvm.cyr)
+      → cycc_riscv64 (riscv64 Linux; built from the tree, in no release before 6.8.2)
       → the AGNOS kernel (separate `agnos` repo)
 ```
 

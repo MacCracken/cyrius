@@ -1,0 +1,106 @@
+# ADR-008: The riscv64 Target — RV64GC, One Driver, and a Number Rule Without Clashes
+
+**Status**: Accepted — in the tree and self-hosting since 6.8.1; no release ships it before 6.8.2
+**Date**: 2026-12-23 (cyrius 6.8.1)
+**Related**: [ADR-003](003-fixed-heap-layout.md) (the heap map, shared by every driver),
+[ADR-005](005-two-step-bootstrap.md) (the fixpoint this target is held to as well)
+
+## Context
+
+v6.8.x is the RISC-V minor (roadmap_6.md, *v6.8.x — Platform: RISC-V rv64*): a fourth instruction set after x86_64,
+aarch64 and cx bytecode, accepted only when the compiler reproduces itself on real hardware. The hardware is an Orange
+Pi RV2. Its cores have the vector extension; many 64-bit RISC-V Linux machines have not.
+
+aarch64 had shown what a port costs when a question is left open. A raw system-call number there can be x86_64's or the
+kernel's own, and the compiler cannot always tell which. Its compiler is two source files, one for the cross compiler
+and one for the machine itself, and from v5.6.12 to v5.6.32 the second did not build, because an include had gone into
+the first alone. This ADR records how riscv64 answers those questions.
+
+Each decision below says whose it is. **User** is a decision of the user's; **agent default** is a default the port took
+without asking, which the user can turn.
+
+## Decision
+
+1. **The baseline is RV64GC** (user, 2026-12-22). The output runs on every 64-bit RISC-V Linux machine. Nothing in it
+   needs the vector extension; vector operations will compile to scalar code (6.8.2). A newer instruction may only come
+   later, behind a run-time probe.
+2. **Every instruction is 4 bytes** (user, 2026-12-22, for this minor). No compressed instruction is written, so an
+   image states only the double-float ABI: `e_machine` 243, `e_flags` 4.
+3. **A system-call number says which table it is from** (agent default). Under 1000 it is x86_64's, as everywhere in
+   cyrius source, and the compiler translates it. `1000 + N` is riscv64's own `N`. The stdlib's `SYS_*` for riscv64 are
+   `1000 +` the kernel's number, except three that keep x86_64's because the translation also rearranges their
+   arguments: `SYS_RENAMEAT`, `SYS_POLL` and `SYS_EPOLL_WAIT`. A number that has no translation answers -ENOSYS (-38)
+   and never runs another call; written as a literal, it is reported by name.
+4. **The names** (agent default): `CYRIUS_ARCH_RISCV64`, `#ifplat riscv64` and `cycc_riscv64` today; `--riscv64` and
+   `target = "riscv64"` when the CLI learns the target (6.8.2).
+5. **One driver for both hosts, and no tracked native binary** (agent default). `src/main_riscv64.cyr` is the cross
+   compiler when `cycc` compiles it, and the native compiler when `cycc_riscv64` does. Decision 3 makes that possible:
+   the driver's own raw numbers mean the same on both hosts. The cross-built native compiler and the one it builds of
+   itself are the same bytes, so there is nothing like `build/cycc-native-aarch64` to keep in step.
+6. **`tp` is the thread's slot block, `gp` is nobody's** (agent default). `lib/thread_local.cyr` keeps the address of
+   the thread's slots in `tp`: set for the first thread by the library, for the others by the kernel at `clone`. No
+   emitter writes `tp` or `gp`; only an `asm { }` block can.
+7. **What is missing is refused by name, never dropped** (agent default). An emitter nobody has written stops the
+   compile at its first use a program can reach: `the riscv64 backend cannot compile this yet: EI2F is not written`,
+   exit 1, no image. In a fn nothing calls it stops nothing, as a call of an undefined fn there does not. The table
+   below says what is missing, and until when.
+8. **A division by zero answers as on aarch64** (agent default). `a / 0` is 0 and `a % 0` is `a`; the least i64 divided
+   by -1 is itself, with remainder 0. RISC-V's own `div` answers -1 for `a / 0`, so each division carries two more
+   instructions. x86_64, Windows and cx stop the program instead. The guide said nothing of it before 6.8.1 and now
+   states both.
+9. **The Orange Pi RV2 (`ssh rv`) is the fifth verification host** (user, 2026-12-22), from 6.8.1. `cycc_riscv64` must
+   rebuild itself byte for byte on the board, not only under qemu, and the release gate asks for it. The whole
+   `tests/tcyr` corpus joins on that host in 6.8.2, when floats and SIMD exist.
+
+### What 6.8.1 does not have
+
+| Missing | What happens | Until |
+|---|---|---|
+| Floats, `f32` and `f64`, literals and conversions included | refused by name | 6.8.2 |
+| Vectors and the packed builtins | refused by name | 6.8.2 |
+| `u128` | refused by name | 6.8.2 |
+| A struct over 8 bytes, or a `dyn`, as the result of a fn (passing one by value works) | refused by name | 6.8.2 |
+| `cycc_riscv64` in a release, a `cyrius build` flag, an install | not there: built from the tree by hand | 6.8.2 |
+| `lib/` modules that include the folded sakshi (`log`, `tls`, …) | undefined `_SK_SYS_*` | sakshi has the arm |
+| `kernel;`, `shared;` and `object;` | refused, exit 1 | no release named |
+| An `async fn` that awaits in its own body | refused by name | no release named |
+| Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s; the note says so | no release named |
+| Jump tables, the register allocator, compressed instructions | not used; programs run without | no release named |
+
+## Implementation notes
+
+- `src/backend/riscv64/` has four files: `emit`, `jump`, `fixup` and `syscalls`. The dead-code pass is aarch64's own,
+  moved to `src/backend/common/dce_words.cyr` for any backend whose instructions are all 4 bytes, and the rows of the
+  system-call translation are the ones aarch64 reads, `src/backend/common/syscall_rows.cyr`.
+- What shared code needs to know about a backend it asks by name (`src/backend/common/target.cyr`), and a backend that
+  leaves an answer out does not build. "Not x86" and "aarch64" had been one flag until 6.8.1.
+- `a0` is the accumulator and `a1` the second operand; `a0` to `a5` carry a call's first six arguments and `a7` a system
+  call's number; `s0` is the frame. The hidden pointer to a large struct result is argument 0, as on x86_64. A push is
+  16 bytes, so `sp` stays aligned.
+- Every address and every far call is a pair relative to the program counter that starts with `auipc`, so `--pie` moves
+  the image as it is.
+- A branch reaches 4 KiB, a `jal` 1 MiB and an `auipc` pair 2 GiB. A distance is checked against its field and never cut
+  to it. A condition over more than 1 MiB of code branches to a copy of itself at the far end.
+- Two rules are easy to break. A comparison is only remembered, and the branch right after it writes the instruction, so
+  nothing may be emitted between the two. And a `lui` of `0x80000` is a negative number on rv64.
+
+## Consequences
+
+- The compiler's own source needs no emitter that is missing, so the self-host came before floats did. It is
+  4,957,648 bytes at commit `55605fd30`, the same under qemu-riscv64 and on the board.
+- 535 of the 963 `.tcyr` files compile for riscv64 at that commit. On the board 530 pass, none fails, and 5 skip
+  themselves by name: they test macOS or Windows. Of the others, 332 need an emitter that is not written and 96 stop at
+  sakshi.
+- A program that includes a library with float code compiles as long as it cannot reach that code.
+- A number the kernel itself reads, as a seccomp filter's is, must be written without the 1000: `SYS_IOCTL - 1000`.
+- A float result is set to come back in `a0` (`_BACKEND_F64_IN_FP` is 0). 6.8.2 writes the float emitters and can
+  change it.
+- 6.8.2 owes this ADR an update: the table above, the CLI names of decision 4, and the corpus figures.
+
+## Tests
+
+`tests/gates/platform/riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_integer.sh`, `riscv64_dead_code.sh`,
+`riscv64_syscall_routes.sh`, `riscv64_peer_calls.sh` and `riscv64_asm_arms.sh`; the `rv64` rows of every gate that reads
+`tests/gates/drivers.inc`; `tests/gates/codegen/far_condition_every_target.sh`; on the board,
+`scripts/cross-os-selfhost.sh rv crossos`. How to run them:
+[dev-tools-linux.md](../development/dev-tools-linux.md), *riscv64*.

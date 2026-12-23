@@ -19,11 +19,17 @@ header for the authoritative breakdown):
 | x86_64 SysV (Linux/macOS/agnos) | 1–6 in `rdi, rsi, rdx, rcx, r8, r9` | cyrius's order: the LAST at `[rsp+0]`, then backwards | `rax`  | `rax`             |
 | x86_64 MS-x64 (Windows PE / UEFI) | 1–4 in `rcx, rdx, r8, r9`, +32 B shadow space | `[rsp+0x20+(N-5)*8]` | `rax`  | `rax`             |
 | aarch64 (cyrius subset of AAPCS64) | 1–6 in `x0, x1, x2, x3, x4, x5`   | cyrius's order: the LAST at `[sp+0]`, then backwards, 16 B apart | `x0`   | `x9`              |
+| riscv64 (6.8.1; cyrius subset of the RISC-V calling convention) | 1–6 in `a0, a1, a2, a3, a4, a5` | cyrius's order: the LAST at `[sp+0]`, then backwards, 16 B apart | `a0` | `t1` |
 | cx bytecode | 1–232 in `r3..r234` | the guest stack, in order: 0-based argument k ≥ 232 at `[sp + 8*(k-232)]` | `r0` | `r251` (`callind`) |
 
-On cx `fncallN` has no asm: each body is `return callptr(fp, …);`, the bytecode's own
-indirect call (the register map is the comment above `_CX_ARG_REGS` in
+On cx and riscv64 `fncallN` has no asm: each body is `return callptr(fp, …);`, the backend's own
+indirect call (cx's register map is the comment above `_CX_ARG_REGS` in
 `src/backend/cx/emit.cyr`).
+
+On riscv64 the stack arguments lie as on aarch64, below, and the limit for a C callee is the same
+six: C reads arguments 7 and 8 from `a6` and `a7`. No C code can be linked into a riscv64 program yet
+(`object;` and `shared;` are refused there), and a fn that returns a struct over 8 bytes is refused
+until 6.8.2.
 
 On aarch64 cyrius uses only **6** argument registers (not AAPCS64's
 8) to stay symmetric with x86_64 SysV. Stack args on aarch64 occupy
