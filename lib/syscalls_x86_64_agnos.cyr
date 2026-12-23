@@ -1773,7 +1773,14 @@ fn statfs_frsize(buf): i64 { return statfs_bsize(buf); }
 # ⚠ `waitpid`#4 gained WAIT-ANY in the same cut: `sys_waitpid(-1)` returns a finished child's
 # WAIT STATUS (decode with the W* helpers), -2 while children are still running, -1 when there
 # are none. A fork-per-connection loop wants that, not the single-pid poll.
-fn sys_fork(): i64 { return syscall(SYS_FORK); }
+# The child counts itself in _agnos_forks: a pid is a slot of the process table and is given out again, so
+# "the pid I remember is not mine" does not tell a child from its dead grandparent. CHANGELOG [6.8.1]
+fn sys_fork(): i64 {
+    var pid = syscall(SYS_FORK);
+    if (pid == 0) { _agnos_forks = _agnos_forks + 1; }
+    return pid;
+}
+var _agnos_forks = 0;    # forks between the program's start and this process
 
 # agnos has NO fstat-by-fd syscall — the kernel exposes only the path-based
 # `sys_stat`#33 / `sys_lstat`#102 (no fstat number in its table), and fd→stat

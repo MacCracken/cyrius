@@ -19,7 +19,8 @@
 #   2  the shared thread corpus on a kernel with threads: green, threads made, no contract broken
 #   3  the same binaries on a kernel without: green, no thread made
 #   4  what only agnos has: the machine's slot table running out, the detached exit that unmaps its own
-#      stack, the overrun words, a thread_create nobody primed (a raw thread's slots)
+#      stack, the overrun words, a thread_create nobody primed (a raw thread's slots), a forked child
+#      that got its dead grandparent's pid back
 #
 # mutant: never_asks lib/syscalls_x86_64_agnos.cyr _agnos_threads "        if (sys_thread_self(THS_TID, 0) >= 0) { v = 1; }" => "" -> "threads made"
 # mutant: rsp_at_top lib/thread_agnos.cyr _thr_start "    store64(&d + 8, slots - 8);" => "    store64(&d + 8, slots);" -> "contract"
@@ -28,6 +29,7 @@
 # mutant: no_overrun_test lib/thread_agnos.cyr _thr_entry "if (load64(lo) != _THR_GUARD_WORD || load64(lo + 8) != _THR_GUARD_WORD) {" => "if (load64(lo) == 1) {" -> "a stack overrun ends the program with 70"
 # mutant: refused_slot_kept lib/thread_agnos.cyr _thr_start "        store64(r, 0);\n        store64(r + _THR_STATE" => "        store64(r, 1);\n        store64(r + _THR_STATE" -> "a refused thread_create costs no stack"
 # mutant: shared_slots lib/thread_agnos.cyr _thr_start "    store64(&d + 24, slots);" => "    store64(&d + 24, &_tlocal_agnos);" -> "threads"
+# mutant: fork_unmarked lib/syscalls_x86_64_agnos.cyr sys_fork "if (pid == 0) { _agnos_forks = _agnos_forks + 1; }" => "" -> "a forked child with a pid the lists know"
 # mutant: futex_no_wake lib/sync.cyr mutex_unlock "        sys_futex(m, FUTEX_WAKE, 1, 0);" => "        sys_sched_yield();" -> "threads"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -228,6 +230,26 @@ SRC
 agnos raw "$T/raw.cyr"
 run raw 48
 check "a raw thread with no FS base gets slots of its own from thread_local_init" 0 "$rc"
+# A pid is a slot of agnos's table and is given out again: after a double fork the grandchild has the pid of
+# the process that started the threads (measured on 1.58.2: 7 and 7). The child writes that pid by hand here.
+{ cat "$T/prelude"; cat <<'SRC'; } > "$T/again.cyr"
+thread_join(thread_create(&quick, 0));
+mutex_lock(&_thr_mtx);                     # another thread is inside thread_create at the fork
+var p = sys_fork();
+if (p == 0) {
+    _thr_pid = (_thr_pid & 0xFFFFFFFF00000000) | sys_getpid();
+    var h = thread_create(&quick, 0);
+    must(h != 0, 3);
+    thread_join(h);
+    sys_exit(7);
+}
+var s = sys_waitpid(p);
+while (s == 0 - 2) { sleep_ms(10); s = sys_waitpid(p); }
+sys_exit(WEXITSTATUS(s));
+SRC
+agnos again "$T/again.cyr"
+run again 48
+check "a forked child with a pid the lists know starts afresh (124 = its first thread_create hung)" 7 "$rc"
 
 echo ""
 if [ "$fails" = 0 ]; then

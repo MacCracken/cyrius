@@ -138,7 +138,7 @@ const _THR_GUARD_WORD = 0x5AFE57ACC0DE5AFE;
 var THREAD_STACK_SIZE = 524288;
 
 var _thr_mtx = 0;                     # a lib/sync.cyr mutex cell
-var _thr_pid = 0;                     # the process the lists below belong to
+var _thr_pid = 0;                     # the process the lists below belong to: _agnos_forks << 32 | its pid
 var _thr_list = 0;
 var _thr_units = 0;
 
@@ -279,7 +279,7 @@ fn _thr_start(fp, arg, state): i64 {
     # A child of fork#96 has copies of its parent's records, but not the threads, and maybe the lock as
     # some other thread held it. Its first thread_create runs while it still has one thread: start afresh.
     # The copied stacks stay mapped; the child may be running on one.
-    var me = sys_getpid();
+    var me = (_agnos_forks << 32) | sys_getpid();
     if (_thr_pid != me) {
         _thr_list = 0;
         _thr_units = 0;
