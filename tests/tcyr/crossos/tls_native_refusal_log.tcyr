@@ -227,6 +227,12 @@ fn _rl_rows(): i64 {
       "tls_native server certificate: a name is outside a CA's nameConstraints: rl.test", "leaf <- int_nc, its direct issuer");
     _rl(_rl_chain(_rl_root_nc, _rl_leaf, _rl_int, 0), no, SK_WARN,
       "tls_native server certificate: a name is outside a CA's nameConstraints: rl.test", "leaf <- int <- root_nc, the CA above");
+    # 6.8.1: wrong in both, it was reported as int_nc's to issue and not permitted; int_nc did not sign it (issue
+    # 2026-12-22-native-tls-log-blames-nameconstraints-for-a-bad-signature).
+    _rl(_rl_chain(_rl_root, _rl_bad, _rl_int_nc, 0), no, SK_WARN,
+      "tls_native server certificate: a signature of its chain does not verify: rl.test", "the altered leaf <- int_nc");
+    _rl(_rl_chain(_rl_int_nc, _rl_bad, 0, 0), no, SK_WARN,
+      "tls_native server certificate: a signature of its chain does not verify: rl.test", "the altered leaf <- int_nc as the trust root");
 
     test_group("the limits of one search, and the trust policy of the roots");
     var path: i64[2];
