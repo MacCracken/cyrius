@@ -138,6 +138,7 @@ while read -r t floor defs; do
 done < "$T/targets"
 [ -s "$T/odd" ] && bad "1: $(head -1 "$T/odd")"
 for f in lib/syscalls*.cyr; do
+    grep -qE '^((pub|public) +)?fn ' "$f" || continue   # numbers alone (riscv64's, until its wrappers land): nothing to census
     grep -qxF "$f" "$T/read" || bad "1: $f is read for no target: give its target a row in TARGETS"
 done
 

@@ -48,6 +48,8 @@
 # tests/gates/toolchain/gates_never_write_tree.sh pins it — the write shapes statically across
 # every gate, and this gate by running it under four TMPDIR faults and with a generator that
 # cannot write (which must read "could not write", never STALE). CHANGELOG [6.6.6]
+# mutant: riscv64_table_edited src/common/syscall_xlat_riscv64.cyr - "if (n == 63) { return \"uname\"; }" => "if (n == 63) { return \"read\"; }" -> "syscall_xlat_riscv64.cyr is STALE"
+# mutant: riscv64_peer_loses_a_name lib/syscalls_riscv64_linux.cyr - "    SYS_UNAME = 1160;\n" => "" -> "syscall_xlat_riscv64.cyr is STALE"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -91,13 +93,17 @@ elif ! "$D/gen" "$D/regen.cyr" > "$D/gen.out" 2>&1 || [ ! -s "$D/regen.cyr" ]; t
     echo "FAIL: axis 1: the generator could not write its output under $D:"
     sed 's/^/      /' "$D/gen.out" 2>/dev/null | head -3 || true
     FAIL=1
+elif ! cmp -s "$D/regen_riscv64.cyr" src/common/syscall_xlat_riscv64.cyr; then
+    echo "FAIL: axis 1: src/common/syscall_xlat_riscv64.cyr is STALE — regenerating it changes it: a kernel table, the"
+    echo "      shared rows or a stdlib syscall table moved; regenerate and commit both files (gen_syscall_xlat, below)."
+    FAIL=1
 elif ! cmp -s "$D/regen.cyr" src/common/syscall_xlat.cyr; then
     echo "FAIL: axis 1: src/common/syscall_xlat.cyr is STALE — regenerating it changes it."
     echo "      The stdlib syscall tables or ESYSXLAT moved; regenerate and commit:"
     echo "      cyrius build programs/gen_syscall_xlat.cyr build/gen_syscall_xlat && ./build/gen_syscall_xlat"
     FAIL=1
 else
-    echo "  ok: the committed table re-derives byte-identically from the stdlib peers (regenerated under \$D, tree untouched)"
+    echo "  ok: the committed tables, aarch64's and riscv64's, re-derive byte-identically (regenerated under \$D, tree untouched)"
 fi
 
 # ── axis 1b (6.7.9): one operand, never a flag ─────────────────────────────────────

@@ -120,7 +120,7 @@ the category table is the *initial* fold, not the current pin (see
 | UI / E2E testing | **yantra** (folded v6.2.26; UI + end-to-end test framework) |
 | Compression | **sankoch** (folded v5.8.65) |
 | GPU | **mabda** (folded v6.0.x; opt-in `include "lib/mabda.cyr"`; current pin in [ecosystem.md](ecosystem.md)) |
-| Platform sub-modules (included by their parent, never directly) | alloc_windows / alloc_macos / alloc_agnos / alloc_cx / alloc_scope (alloc) · args_win / args_macos / args_agnos (args) · async_win / async_macos / async_agnos (async) · fs_win (fs) · process_win / process_agnos (process) · regression_agnos (regression) · sync_windows / sync_macos (sync) · syscalls_x86_64_linux / syscalls_aarch64_linux / syscalls_linux_common / syscalls_macos / syscalls_windows / syscalls_x86_64_agnos (syscalls) · thread_win / thread_macos / thread_agnos (thread) |
+| Platform sub-modules (included by their parent, never directly) | alloc_windows / alloc_macos / alloc_agnos / alloc_cx / alloc_scope (alloc) · args_win / args_macos / args_agnos (args) · async_win / async_macos / async_agnos (async) · fs_win (fs) · process_win / process_agnos (process) · regression_agnos (regression) · sync_windows / sync_macos (sync) · syscalls_x86_64_linux / syscalls_aarch64_linux / syscalls_riscv64_linux / syscalls_linux_common / syscalls_macos / syscalls_windows / syscalls_x86_64_agnos (syscalls) · thread_win / thread_macos / thread_agnos (thread) |
 
 ## See also
 

@@ -1,0 +1,166 @@
+# syscalls_riscv64_linux.cyr — Linux riscv64 system call numbers
+# Usage: include "lib/syscalls.cyr", which picks the peer of the target; never this file directly.
+#
+# Numbers: the kernel's generic table as riscv64 takes it (tests/data/syscalls/riscv64.tbl, from Linux's own
+# scripts/syscall.tbl). ⭐ EVERY ONE IS 1000 + THE KERNEL'S. On riscv64 a number under 1000 is x86_64's, as it is
+# everywhere in cyrius source, and the compiler translates it; 1000 + N is riscv64's own N
+# (src/backend/riscv64/syscalls.cyr). So no name here can be taken for another call, which on aarch64 needed a
+# private alias number per clash. A number the KERNEL reads (a seccomp filter's) is the name less 1000.
+#
+# Three names keep x86_64's number, because the call has no like of its own here and the translation reshapes its
+# arguments: SYS_RENAMEAT, SYS_POLL and SYS_EPOLL_WAIT.
+# tests/gates/platform/syscall_peer_kernel_agreement.sh holds each name to the kernel's table. CHANGELOG [6.8.1]
+
+enum SysNr {
+    # Files
+    SYS_READ = 1063;
+    SYS_WRITE = 1064;
+    SYS_CLOSE = 1057;
+    SYS_LSEEK = 1062;
+    SYS_DUP = 1023;
+    SYS_DUP3 = 1024;
+    SYS_FCNTL = 1025;
+    SYS_IOCTL = 1029;
+    SYS_FLOCK = 1032;
+    SYS_FSYNC = 1082;
+    SYS_FDATASYNC = 1083;
+    SYS_TRUNCATE = 1045;
+    SYS_FTRUNCATE = 1046;
+    SYS_GETDENTS64 = 1061;
+    SYS_PIPE2 = 1059;
+
+    # Paths. A call the generic table keeps only in its *at form has no bare name here (open, stat, mkdir, unlink, ..)
+    SYS_OPENAT = 1056;
+    SYS_NEWFSTATAT = 1079;
+    SYS_FSTAT = 1080;
+    SYS_STATX = 1291;
+    SYS_MKDIRAT = 1034;
+    SYS_MKNODAT = 1033;
+    SYS_UNLINKAT = 1035;
+    SYS_SYMLINKAT = 1036;
+    SYS_READLINKAT = 1078;
+    SYS_LINKAT = 1037;
+    SYS_RENAMEAT = 264;   # x86_64's number: riscv64 has renameat2 alone, and gets it with flags 0
+    SYS_RENAMEAT2 = 1276;
+    SYS_FACCESSAT = 1048;
+    SYS_FCHMOD = 1052;
+    SYS_FCHMODAT = 1053;
+    SYS_FCHMODAT2 = 1452;
+    SYS_FCHOWN = 1055;
+    SYS_FCHOWNAT = 1054;
+    SYS_UTIMENSAT = 1088;
+    SYS_GETCWD = 1017;
+    SYS_CHDIR = 1049;
+    SYS_FCHDIR = 1050;
+    SYS_STATFS = 1043;
+    SYS_FSTATFS = 1044;
+
+    # Extended attributes
+    SYS_SETXATTR = 1005;
+    SYS_LSETXATTR = 1006;
+    SYS_FSETXATTR = 1007;
+    SYS_GETXATTR = 1008;
+    SYS_LGETXATTR = 1009;
+    SYS_FGETXATTR = 1010;
+    SYS_LISTXATTR = 1011;
+    SYS_LLISTXATTR = 1012;
+    SYS_FLISTXATTR = 1013;
+    SYS_REMOVEXATTR = 1014;
+    SYS_LREMOVEXATTR = 1015;
+    SYS_FREMOVEXATTR = 1016;
+
+    # Waiting for files
+    SYS_PPOLL = 1073;
+    SYS_POLL = 7;   # x86_64's number: ppoll, the milliseconds made a timespec
+    SYS_SIGNALFD4 = 1074;
+    SYS_EPOLL_CREATE1 = 1020;
+    SYS_EPOLL_CTL = 1021;
+    SYS_EPOLL_PWAIT = 1022;
+    SYS_EPOLL_WAIT = 232;   # x86_64's number: epoll_pwait with no signal mask
+    SYS_TIMERFD_CREATE = 1085;
+    SYS_TIMERFD_SETTIME = 1086;
+    SYS_INOTIFY_INIT1 = 1026;
+    SYS_INOTIFY_ADD_WATCH = 1027;
+    SYS_INOTIFY_RM_WATCH = 1028;
+
+    # Processes, ids and signals
+    SYS_CLONE = 1220;
+    SYS_EXECVE = 1221;
+    SYS_EXECVEAT = 1281;
+    SYS_EXIT = 1093;
+    SYS_EXIT_GROUP = 1094;
+    SYS_WAIT4 = 1260;
+    SYS_WAITID = 1095;
+    SYS_KILL = 1129;
+    SYS_GETPID = 1172;
+    SYS_GETPPID = 1173;
+    SYS_GETTID = 1178;
+    SYS_SETSID = 1157;
+    SYS_SET_TID_ADDRESS = 1096;
+    SYS_PIDFD_OPEN = 1434;
+    SYS_GETUID = 1174;
+    SYS_GETGID = 1176;
+    SYS_GETEUID = 1175;
+    SYS_GETEGID = 1177;
+    SYS_SETUID = 1146;
+    SYS_SETGID = 1144;
+    SYS_SETGROUPS = 1159;
+    SYS_SETRESUID = 1147;
+    SYS_SETRESGID = 1149;
+    SYS_RT_SIGPROCMASK = 1135;
+    SYS_FUTEX = 1098;
+    SYS_SCHED_YIELD = 1124;
+    SYS_PRCTL = 1167;
+    SYS_SECCOMP = 1277;
+    SYS_GETRLIMIT = 1163;
+
+    # Memory
+    SYS_BRK = 1214;
+    SYS_MMAP = 1222;
+    SYS_MUNMAP = 1215;
+    SYS_MEMFD_CREATE = 1279;
+    SYS_PROCESS_VM_READV = 1270;
+    SYS_PROCESS_VM_WRITEV = 1271;
+
+    # Time and randomness
+    SYS_CLOCK_GETTIME = 1113;
+    SYS_GETTIMEOFDAY = 1169;
+    SYS_NANOSLEEP = 1101;
+    SYS_GETRANDOM = 1278;
+
+    # Mounts, namespaces, capabilities, the system
+    SYS_MOUNT = 1040;
+    SYS_UMOUNT2 = 1039;
+    SYS_OPEN_TREE = 1428;
+    SYS_MOVE_MOUNT = 1429;
+    SYS_FSOPEN = 1430;
+    SYS_FSCONFIG = 1431;
+    SYS_FSMOUNT = 1432;
+    SYS_UNSHARE = 1097;
+    SYS_CHROOT = 1051;
+    SYS_PIVOT_ROOT = 1041;
+    SYS_CAPGET = 1090;
+    SYS_CAPSET = 1091;
+    SYS_LANDLOCK_CREATE_RULESET = 1444;
+    SYS_LANDLOCK_ADD_RULE = 1445;
+    SYS_LANDLOCK_RESTRICT_SELF = 1446;
+    SYS_SYNC = 1081;
+    SYS_REBOOT = 1142;
+    SYS_UNAME = 1160;
+    SYS_SYSINFO = 1179;
+
+    # Sockets
+    SYS_SOCKET = 1198;
+    SYS_SOCKETPAIR = 1199;
+    SYS_SETSOCKOPT = 1208;
+    SYS_BIND = 1200;
+    SYS_LISTEN = 1201;
+    SYS_GETSOCKNAME = 1204;
+    SYS_GETPEERNAME = 1205;
+    SYS_CONNECT = 1203;
+    SYS_ACCEPT4 = 1242;
+    SYS_RECVFROM = 1207;
+    SYS_RECVMSG = 1212;
+    SYS_SENDTO = 1206;
+    SYS_SENDMSG = 1211;
+}

@@ -5,11 +5,11 @@
 #
 #   sysx_rows <aarch64|riscv64> [FILE]
 #       print one line per row that architecture takes, in the table's order:  <src> <dst> <shape> <call> <native call>
-#       (the two names are the trailing comment's: "rename -> renameat    (aarch64)" gives `rename renameat`, "read" gives
-#       `read read`). FILE defaults to the tree's table. Fails (1), saying why on stderr and printing nothing, when the file is missing, when a line that
-#       calls SYSX_ROW is not spelled the one way below (a row the reader would drop is a row no gate looks at), or
-#       when fewer than 75 rows come out: 90 % of the 83 aarch64 and 84 riscv64 rows of 6.8.1. A caller writes
-#       `sysx_rows aarch64 > "$D/rows" || exit 1`.
+#       (the two names are the trailing comment's: "rename -> renameat    (aarch64)" gives `rename renameat`, "read"
+#       gives `read read`). FILE defaults to the tree's table. Fails (1), saying why on stderr and printing nothing, when
+#       the file is missing, when a line that calls SYSX_ROW is not spelled the one way below (a row the reader would
+#       drop is a row no gate looks at), or when fewer than 75 rows come out: 90 % of the 83 aarch64 and 84 riscv64 rows
+#       of 6.8.1. A caller writes `sysx_rows aarch64 > "$D/rows" || exit 1`.
 #
 # WHY ONE COPY. Ten gates each decoded `cmp x8,#src` / `movz x8,#dst` words out of ESYSXLAT's source text with a mask
 # of their own; three of those masks had once admitted other registers' words. The rows are written as rows now, and

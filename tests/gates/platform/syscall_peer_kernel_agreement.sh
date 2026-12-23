@@ -45,6 +45,12 @@
 #      SYS_FTRUNCATE = 78, so a silent zero there is not a skip, it is a false green.
 #   6. (6.7.14) drop a64_call's poll pair (every name must land on itself) -> FAIL "SYS_POLL =
 #      7 ... resolves to ppoll, not poll"; map poll -> "pselect6" instead -> FAIL the same row.
+# THE RISCV64 PEER (6.8.1) has one spelling: 1000 + the kernel's own number. Three names are x86_64's number instead,
+# because the call has no like there and its row reshapes the arguments (renameat, poll, epoll_wait); each must land on
+# the call that replaced it, and a fourth is a finding.
+# mutant: riscv64_peer_wrong_call lib/syscalls_riscv64_linux.cyr - "SYS_SENDMSG = 1211;" => "SYS_SENDMSG = 1212;" -> "SYS_SENDMSG = 1212"
+# mutant: riscv64_peer_native_number lib/syscalls_riscv64_linux.cyr - "SYS_FSYNC = 1082;" => "SYS_FSYNC = 82;" -> "SYS_FSYNC = 82"
+# mutant: riscv64_peer_x86_number lib/syscalls_riscv64_linux.cyr - "SYS_FSYNC = 1082;" => "SYS_FSYNC = 74;" -> "SYS_FSYNC = 74"
 # mutant: row_to_another_call src/backend/common/syscall_rows.cyr SYSX_ROWS "SYSX_ROW(S, 88, 36, SXR_SYMLINK_AT);" => "SYSX_ROW(S, 88, 37, SXR_SYMLINK_AT);" -> "row(s) of the shared table that are not the call their comment names"
 # mutant: header_macro_row tests/data/syscalls/aarch64.tbl - "471 rseq_slice_yield\n" => "471 rseq_slice_yield\n472 syscalls\n" -> "is no system call"
 # mutant: riscv64_number_moved tests/data/syscalls/riscv64.tbl - "276 renameat2\n" => "277 renameat2\n" -> "the two generic tables differ"
@@ -57,9 +63,10 @@ KR=tests/data/syscalls/riscv64.tbl
 . "$ROOT/tests/gates/syscall_rows.inc"
 PX=lib/syscalls_x86_64_linux.cyr
 PA=lib/syscalls_aarch64_linux.cyr
+PR=lib/syscalls_riscv64_linux.cyr
 PM=lib/syscalls_macos.cyr
 PW=lib/syscalls_windows.cyr
-for f in "$KX" "$KA" "$KR" "$PX" "$PA" "$PM" "$PW"; do
+for f in "$KX" "$KA" "$KR" "$PX" "$PA" "$PR" "$PM" "$PW"; do
     [ -f "$f" ] || { echo "FAIL: syscall_peer_kernel_agreement: missing $f"; exit 1; }
 done
 
@@ -107,6 +114,23 @@ for a in aarch64 riscv64; do
         "$KX" "tests/data/syscalls/$a.tbl" "$D/rows.$a")
     [ -z "$wrong" ] || { echo "$wrong"; echo "FAIL: syscall_peer_kernel_agreement: $a: row(s) of the shared table that are not the call their comment names"; exit 1; }
 done
+
+# ── the riscv64 peer (6.8.1) ──
+rvrep=$(awk -v q="'" 'FILENAME == ARGV[1] { if ($0 !~ /^#/) kx[$1] = $2; next } FILENAME == ARGV[2] { if ($0 !~ /^#/) kr[$1] = $2; next }
+    FILENAME == ARGV[3] { rt[$1] = $2; next }
+    BEGIN { like["renameat"] = "renameat2"; like["poll"] = "ppoll"; like["epoll_wait"] = "epoll_pwait" }
+    match($0, /^[ \t]*SYS_[A-Z0-9_]+[ \t]*=[ \t]*[0-9]+[ \t]*;/) {
+        l = $0; sub(/;.*$/, "", l); gsub(/[ \t]/, "", l); split(l, p, "="); v = p[2] + 0; k = tolower(substr(p[1], 5)); n++
+        if (v >= 1000) { if (kr[v - 1000] != k) printf "  FAIL  riscv64 peer %s = %d: riscv64%ss own %d is %s\n", p[1], v, q, v - 1000, (v - 1000 in kr) ? kr[v - 1000] : "unassigned" }
+        else if (!(k in like)) printf "  FAIL  riscv64 peer %s = %d: a number under 1000 is x86_64%ss (%s); write 1000 + riscv64%ss own\n", p[1], v, q, (v in kx) ? kx[v] : "unassigned", q
+        else if (kx[v] != k || kr[rt[v]] != like[k]) printf "  FAIL  riscv64 peer %s = %d: no row takes it to %s\n", p[1], v, like[k]
+    }
+    END { print "NRV " n + 0 }' "$KX" "$KR" "$D/rows.riscv64" "$PR")
+if printf '%s\n' "$rvrep" | grep '^  FAIL'; then
+    echo "FAIL: syscall_peer_kernel_agreement: $PR disagrees with the kernel's riscv64 table"; exit 1
+fi
+nrv=$(printf '%s\n' "$rvrep" | sed -n 's/^NRV //p')
+[ "${nrv:-0}" -ge 120 ] || { echo "FAIL: syscall_peer_kernel_agreement: only ${nrv:-0} SYS_* declarations parsed from the riscv64 peer (floor 120)"; exit 1; }
 
 report=$(awk '
 FILENAME == ARGV[1] { if ($0 !~ /^#/ && NF == 2) { kx[$1] = $2; kxn[$2] = $1 } next }
@@ -252,4 +276,4 @@ if [ "${bad:-1}" -ne 0 ]; then
     echo "FAIL: syscall_peer_kernel_agreement: $bad disagreement(s) against the committed kernel tables"
     exit 1
 fi
-echo "PASS syscall_peer_kernel_agreement: 4 peers agree with the kernel ($nkx x86_64 + $nka aarch64 facts, $nrows routed rows, $namb pinned ambiguities, $1/$2/$3/$4 peer declarations)"
+echo "PASS syscall_peer_kernel_agreement: 5 peers agree with the kernel ($nkx x86_64 + $nka aarch64 + $nkr riscv64 facts, $nrows routed rows, $namb pinned ambiguities, $1/$2/$3/$4/$nrv peer declarations)"
