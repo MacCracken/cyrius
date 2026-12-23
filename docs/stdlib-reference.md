@@ -2605,20 +2605,20 @@ documented separately** — their public surface is the parent module's (above):
 - `async.cyr` → `async_win` / `async_macos` / `async_agnos`
 - `regression.cyr` → `regression_agnos`
 - `alloc.cyr` → `alloc_windows` / `alloc_macos` / `alloc_agnos` / `alloc_cx` (the cx bytecode target, v6.6.6); `alloc_scope` (6.7.19: the allocation-scope state every backend's `alloc()` reads)
-- `syscalls.cyr` → `syscalls_{x86_64,aarch64}_linux` / `syscalls_windows` / `syscalls_macos` / `syscalls_x86_64_agnos` / `syscalls_linux_common`
+- `syscalls.cyr` → `syscalls_{x86_64,aarch64,riscv64}_linux` / `syscalls_windows` / `syscalls_macos` / `syscalls_x86_64_agnos` / `syscalls_linux_common`
 - `tls_native.cyr` → `tls_native_{lowlevel,keysched,ctx,hs13,hs12,conn}` (the v6.2.5 split; their public surface is documented under `tls_native.cyr` above)
 
 ---
 
-> **Coverage note** (re-derived at 6.8.0): **67 of the 114 `lib/*.cyr` modules** have their
+> **Coverage note** (re-derived at 6.8.1): **67 of the 115 `lib/*.cyr` modules** have their
 > own section here, plus the five public `lib/unicode/` modules (whose six data / decoder
 > sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
 > into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
-> not `lib/*.cyr` files. The 47 modules without a section are so by design:
+> not `lib/*.cyr` files. The 48 modules without a section are so by design:
 > - **Folded sibling distfiles** — all **12** folds, in 13 files (listed above; bayan has two); the
 >   canonical API for each lives in its own repo.
-> - **Platform sub-modules** — 26 per-OS / per-target peers plus the six `tls_native_*` splits
+> - **Platform sub-modules** — 27 per-OS / per-target peers plus the six `tls_native_*` splits
 >   (listed above); their public surface is the parent module's.
 > - **Two internal leaves**, no public fn of their own — `cpuid` (6.7.23), the CPUID probes `simd` and `math` share;
 >   `fatal` (6.8.0), the one fatal exit (`_fatal_exit(code)`: agnos's exit 0, every other target's 60) that the
