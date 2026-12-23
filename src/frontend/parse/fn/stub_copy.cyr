@@ -1597,19 +1597,23 @@ fn _gk_dstr(S, b): i64 {
     var d = _gk_buf();
     var k = _gk_expr(S, d);
     if (_gk_t(S, _gk_i) != 5) { _gk_bad = 1; return 0; }
-    if (k == 0) {
-        _gk_toks(S, b, i, x + 1);
-        _gk_cat(b, d);
-        _gk_semi(S, b);
-    } else { _gk_i = _gk_i + 1; }
+    _gk_toks(S, b, i, x + 1);
+    if (k == 0) { _gk_cat(b, d); } else { _gk_many(S, b, x + 1); }
+    _gk_semi(S, b);
     var j = i + 1;
     while (j < x) {
-        if (TOKTYP(S, j) == 2) { if (TOKTYP(S, j - 1) == 3 || TOKTYP(S, j - 1) == 31) {
-                if (k == 0) { _gk_add(TOKVAL(S, j), 0, 0); } else { _gk_dcl0(S, b, j); }
-            } }
+        if (TOKTYP(S, j) == 2) { if (TOKTYP(S, j - 1) == 3 || TOKTYP(S, j - 1) == 31) { _gk_add(TOKVAL(S, j), k, 0); } }
         j = j + 1;
     }
     return 0;
+}
+# A call of T's that returns as many values as it is given names, `callptr($)`: which names a destructure may bind, one of
+# its block again among them (`var _, a = x.f(); var _, b = x.f();`), is the parser's rule.
+fn _gk_many(S, b, at): i64 {
+    _gk_put(b, 137, 0, at);
+    _gk_put(b, 10, 0, at);
+    _gk_put(b, 2, _gk_nm(S, 0), at);
+    return _gk_put(b, 11, 0, at);
 }
 fn _gk_const(S, b): i64 {
     var i = _gk_i;

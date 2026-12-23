@@ -11,6 +11,8 @@
 # its exit code.
 #   S1, S2   the two filed repros verbatim, at 6.7.24's positions (3:43, 3:41)
 #   TW*      twins: the same statements in a plain fn and in a stub report the same errors at the same columns
+#   TT*      twins of the same statement on a line of its own, `fn p(x: TT, ..)` against `fn g<T>(x: T, ..)`: the errors
+#            it has beside a value of T are a plain fn's, byte for byte
 #   D*       an error inside a statement that also has a value of T: an argument, a condition, an index, a literal's
 #            element, a loop's header, a closure, a `var y: T`, a `return` of a `: T` fn, a tuple's element
 #   C*       a carrier's fields (`b: Box<T>`): one declared without T is plain, through a nested carrier too
@@ -51,6 +53,7 @@
 # mutant: M-GK23 src/frontend/parse/fn/stub_copy.cyr _gk_targs "if (_bnd_tyname(S, 0 - 1, TOKVAL(S, i)) == 0) { return 0 - 1; }" => "" -> "V3 "
 # mutant: M-GK24 src/frontend/parse/fn/stub_check.cyr _gk_seed "        _gk_dn = _unp_mark(_gk_dn, kw);" => "" -> "E9 "
 # mutant: M-GK25 src/frontend/parse/fn/stub_check.cyr _gk_seed "if (TOKTYP(S, kw - 1) == 134) { _gk_dn = _unp_mark(_gk_dn, kw - 1); }" => "" -> "E9 "
+# mutant: M-GK26 src/frontend/parse/fn/stub_copy.cyr _gk_dstr "{ _gk_many(S, b, x + 1); }" => "{ _gk_num(b, 0, x + 1); }" -> "V5 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
@@ -188,6 +191,42 @@ tw TW31 'mk() = 1; var u = 1 == ;'
 tw TW32 'var s = P3 { 1, nope: 2, 3 };'
 tw TW33 'var mulh64 = 1;'
 tw TW34 'two(GL.nope, GL.nope2); break;'
+
+echo "=== TT: beside a value of T too ==="
+# <id> <statement>, in a fn whose x is a TT or a T, b a carrier of it, q a *P3: the statement is on line N of both.
+TTH="${TH}struct Bx<U> { v: U; n; }
+struct P2 { x; y; }
+struct Nest { i: P3; j: P2; k; }
+enum Sh: union { Ci(i64); Sq(P3); }
+enum E: stack { K(v); N(v); }
+enum Col { RED; GREEN = 5; }
+struct TT { a; b; f: f64; w: bool; e: Sh; c: Col; o; ar: i64[4]; p: P3; }
+impl TT { fn m(self): i64 { return self.a; } fn prr(self): (i64, i64) { return (1, 2); } }
+fn Bx_g<U>(self: Bx<U>, k: i64): U { return self.v; }
+fn idv<U>(x: U): U { return x; }
+fn rr(n): i64 { if (n == 1) { return N(1); } return K(n); }
+fn sh(s: Sh): i64 { return 1; }
+var GA: i64[4] = { 1, 2, 3, 4 };
+const KK = 9;
+"
+tt() {
+    printf '%sfn p(x: TT, b: Bx<TT>, q: *P3, n: i64): i64 {\n%s\nreturn x.a; }\n%s' "$TTH" "$2" "$MN" > "$T/$1p.cyr"
+    printf '%sfn g<T>(x: T, b: Bx<T>, q: *P3, n: i64): i64 {\n%s\nreturn x.a; }\n%s' "$TTH" "$2" "$MN" > "$T/$1g.cyr"
+    for leg in $LEGS; do
+        rows=$((rows + 1))
+        cc "$leg" "$T/$1p.cyr" "$T/$1p_$leg"; r1=$RC
+        cc "$leg" "$T/$1g.cyr" "$T/$1g_$leg"; r2=$RC
+        grep -E '^error' "$T/$1p_$leg.err" > "$T/$1.want" || true
+        grep -E '^error' "$T/$1g_$leg.err" > "$T/$1.got" || true
+        if [ "$r1" -eq 0 ] || [ ! -s "$T/$1.want" ]; then echo "  FAIL: $1 $leg: the plain fn is not refused: $2"; fail=$((fail + 1))
+        elif [ "$r2" -eq 0 ]; then echo "  FAIL: $1 $leg: the stub compiled: $2"; fail=$((fail + 1))
+        elif ! cmp -s "$T/$1.want" "$T/$1.got"; then echo "  FAIL: $1 $leg: $2: got $(tr '\n' '|' < "$T/$1.got"), a plain fn's $(tr '\n' '|' < "$T/$1.want")"; fail=$((fail + 1))
+        elif [ -s "$T/$1g_$leg" ]; then echo "  FAIL: $1 $leg: refused, but an image was written"; fail=$((fail + 1))
+        else echo "  ok: $1 $leg: $2"; fi
+    done
+}
+tt TT1 'var c, d = x.prr(); var c = 1;'
+tt TT2 'const M = 2; var M, z = x.prr(); var s: f64, t = x.prr();'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -496,6 +535,10 @@ fn a1<T: Show>(v: T, b: Bx<T>, a, c): i64 { return two(v.y < a, c > (1)) + nm(n:
 $MN" 3
 ok V4 "a rule about T itself is no error of the body: a scalar's *T, a struct's arithmetic" "${VH}fn a1<T>(x: T, p: *T): i64 { var a: T[2]; var y = a[1]; x.f = 1; return *p + x * 2 + (x >> 1); }
 fn a2<T>(p: *T, q: *T): i64 { p.f = 1; var i: i32 = *p; if (*p) { return p[1] - 1; } return p - q; }
+$MN" 3
+
+ok V5 "a destructure of a T's call names a variable of its block again" "${VH}fn a1<T: Show>(x: T): i64 { var q, r = x.pair(); var q, s = x.pair(); var _, v = x.pair(); var _, w = x.pair(); return q + r + s + v + w; }
+fn a2<T: Show>(x: T): i64 { var q = 1; var q, s = x.pair(); var err = x.a; var v, err = x.pair(); var a1, a1 = x.pair(); var x, e = x.pair(); return q + s + e + x; }
 $MN" 3
 
 echo "=== L: nothing of the check is left ==="
