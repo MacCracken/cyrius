@@ -433,7 +433,7 @@ fn _win_wait_handle(h): i64 {
         _win_end_tree(h, 1);                      # 6.6.10: its job — the whole tree
         wr = syscall(61441, h, 4294967295) & 4294967295;
         killed = 1;
-        _proc_deadline_kills = _proc_deadline_kills + 1;
+        atomic_fetch_add(&_proc_deadline_kills, 1);
     }
     if (killed == 1) { return 0 - 2; }
     if (wr != 0) { return 0 - 1; }                # WAIT_FAILED (or anything but signalled)
@@ -518,7 +518,7 @@ fn _win_watch_end(t, wd): i64 {
         syscall(3, t);
     }
     if (load64(wd + 16) == 1) {
-        _proc_deadline_kills = _proc_deadline_kills + 1;
+        atomic_fetch_add(&_proc_deadline_kills, 1);
         return 1;
     }
     return 0;
@@ -1014,7 +1014,7 @@ fn _win_feed_wait(h, inp, err): i64 {
         if (quiet >= ms) {
             _win_end_tree(h, 1);
             syscall(61441, h, 4294967295);
-            _proc_deadline_kills = _proc_deadline_kills + 1;
+            atomic_fetch_add(&_proc_deadline_kills, 1);
             return 0 - 2;
         }
     }

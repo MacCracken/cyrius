@@ -76,7 +76,7 @@ include "lib/result.cyr"
 include "lib/chrono.cyr"
 include "lib/net.cyr"
 include "lib/mmap.cyr"      # the process-tree lists are private mappings: `_regression_map` (6.8.1)
-include "lib/atomic.cyr"    # `_regression_tree_take` / `_give`
+include "lib/atomic.cyr"    # `_regression_tree_take` / `_give`, the deadline-kill count
 
 # ── Deadlines and the deadline-kill counters — SHARED by every target ──
 # (6.6.10: lifted out of the POSIX-only region so lib/regression_agnos.cyr's verbs honour the
@@ -826,7 +826,7 @@ fn _regression_wait_deadline(pid, stbuf, timeout_ms): i64 {
         if (waited >= 50) { slice = 10; }
         if (waited >= 2000) { slice = 50; }
     }
-    _regression_deadline_kills = _regression_deadline_kills + 1;
+    atomic_fetch_add(&_regression_deadline_kills, 1);
     _regression_last_deadline = timeout_ms;
     _regression_kill_tree(pid, stbuf);   # 6.6.8: the whole tree, TERM -> grace -> KILL
     return 0;

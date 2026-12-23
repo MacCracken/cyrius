@@ -27,6 +27,7 @@
 # (`SPAWN_ARGV_MAX`) and ~25 undefined functions elsewhere. CHANGELOG [6.6.9]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/atomic.cyr"    # the deadline-kill count: `atomic_fetch_add`, here and in process_win.cyr
 include "lib/string.cyr"
 include "lib/result.cyr"
 include "lib/vec.cyr"
@@ -468,7 +469,8 @@ var PROC_ECHILD = 10;
 # at the deadline looked exactly like one that printed less. This count lets an embedder ask
 # "did a deadline fire?" around any call without changing a single return contract (sigil's
 # cryptsetup and deps' git use this module). It counts every child `_proc_wait_deadline`
-# ended AND every capture the idle deadline cut short. CHANGELOG [6.6.8]
+# ended AND every capture the idle deadline cut short. CHANGELOG [6.6.8] Added to atomically: two
+# threads' deadlines can fire at once. CHANGELOG [6.8.1]
 var _proc_deadline_kills = 0;
 
 # How many children this process has ended at a deadline, ever (see above).
@@ -872,7 +874,7 @@ fn _proc_kill_run(pid, stbuf, grp): i64 {
     return 0;
 }
 
-# A capture the deadline cut short (`_proc_read_cut` == 1) whose child had ALREADY exited on its
+# A capture the deadline cut short (`_proc_read_pipe`'s cut of 1) whose child had ALREADY exited on its
 # own: the drain was held open by something the child left running (a `cmd & echo` grandchild on
 # the pipe), and the verb reports the deadline. End what is left of the child's process group —
 # the child called setsid() because a deadline was set, and POSIX does not reuse a pid while a
@@ -1036,7 +1038,7 @@ fn _proc_wait_deadline(pid, stbuf, timeout_ms): i64 {
         if (waited >= 50) { slice = 10; }
         if (waited >= 2000) { slice = 50; }
     }
-    _proc_deadline_kills += 1;
+    atomic_fetch_add(&_proc_deadline_kills, 1);
     # The deadline fired and WE ended it (6.6.8: its whole tree, TERM -> grace -> KILL): 0 is
     # the truth even if an auto-reap leaves nothing to collect.
     proc_kill_tree(pid, stbuf);
@@ -1064,30 +1066,30 @@ fn _proc_poll_in(fd, timeout_ms): i64 {
 # break a long `git` clone and sigil's cryptsetup; a child that produces nothing and does
 # not exit is the hang this exists to stop. The total is bounded regardless because the loop
 # also stops at `buflen`. `timeout_ms <= 0` is the historical unbounded drain.
-# Set by `_proc_read_pipe`: 1 when it stopped because the idle deadline expired, 2 when poll
+# `cut_out` (i64) gets why it stopped: 1 when the idle deadline expired, 2 when poll
 # failed (6.6.8: EINTR is retried, and an error is no longer reported as the deadline), 0 when
-# it reached EOF or filled the buffer. After a cut the child is abandoned
+# it reached EOF or filled the buffer. It is the caller's own word: it was one global, so a thread
+# whose capture ran to its end read another thread's cut, and reported its child, which had exited
+# 0, as ended at the deadline (CHANGELOG [6.8.1]). After a cut the child is abandoned
 # mid-output — it is then killed at the wait deadline, or dies of SIGPIPE on its next write,
 # and either way the capture is incomplete. `exec_capture_status` reports that as the
 # deadline (-2), not as the SIGPIPE "crash" the reader itself caused. CHANGELOG [6.6.7]
 # Each read asks for at most 1 GiB (lib/io.cyr _io_rw_chunk): a `buflen` over INT_MAX was one
 # request Darwin refuses (-EINVAL), so the capture ended empty on macOS. CHANGELOG [6.7.19]
-var _proc_read_cut = 0;
-
-fn _proc_read_pipe(fd, buf, buflen, timeout_ms): i64 {
+fn _proc_read_pipe(fd, buf, buflen, timeout_ms, cut_out): i64 {
     var total = 0;
     var rgo = 1;
-    _proc_read_cut = 0;
+    store64(cut_out, 0);
     while (rgo == 1) {
         if (timeout_ms > 0) {
             # 0 = the idle deadline expired: a CUT (reported as the deadline). A poll ERROR is
             # not a deadline — 6.6.8: EINTR is retried (a signal handler in the embedder must
             # not read as "the tool hung"), and any other error stops the read as a failure
-            # (`_proc_read_cut` = 2, reported as -1), not as a timeout it was not.
+            # (a cut of 2, reported as -1), not as a timeout it was not.
             var pr = _proc_poll_in(fd, timeout_ms);
             while (pr == 0 - 4) { pr = _proc_poll_in(fd, timeout_ms); }
-            if (pr == 0) { rgo = 0; _proc_read_cut = 1; }
-            if (pr < 0) { rgo = 0; _proc_read_cut = 2; }
+            if (pr == 0) { rgo = 0; store64(cut_out, 1); }
+            if (pr < 0) { rgo = 0; store64(cut_out, 2); }
         }
         if (rgo == 1) {
             var n = sys_read(fd, buf + total, _io_rw_chunk(buflen - total));
@@ -1171,12 +1173,12 @@ fn run_capture(cmd, arg1, arg2, buf, buflen): Result {
         _exec3(cmd, arg1, arg2);
     }
     sys_close(write_fd);
-    var total = _proc_read_pipe(read_fd, buf, buflen, proc_timeout_ms());
-    var cut = _proc_read_cut;
+    var cut = 0;
+    var total = _proc_read_pipe(read_fd, buf, buflen, proc_timeout_ms(), &cut);
     sys_close(read_fd);
     var status_buf[4];
     var reaped = _proc_wait_deadline(pid, &status_buf, proc_timeout_ms());
-    if (cut == 1 && reaped == 1) { _proc_deadline_kills += 1; _proc_end_cut_group(pid); }
+    if (cut == 1 && reaped == 1) { atomic_fetch_add(&_proc_deadline_kills, 1); _proc_end_cut_group(pid); }
     return Ok(total);
 }
 
@@ -1329,8 +1331,8 @@ fn _proc_capture(cmd, argv, envp, buf, buflen, status_out): i64 {
         sys_exit(127);
     }
     sys_close(wfd);
-    var total = _proc_read_pipe(rfd, buf, buflen, proc_timeout_ms());
-    var cut = _proc_read_cut;
+    var cut = 0;
+    var total = _proc_read_pipe(rfd, buf, buflen, proc_timeout_ms(), &cut);
     sys_close(rfd);
     var stbuf[4];
     store32(&stbuf, 0 - 1);   # never a stale stack word, even if a path below forgets
@@ -1340,7 +1342,7 @@ fn _proc_capture(cmd, argv, envp, buf, buflen, status_out): i64 {
     # the child's output, reported as -1, never as the deadline. CHANGELOG [6.6.8]
     if (cut == 1 && reaped == 1) {
         reaped = 0;
-        _proc_deadline_kills += 1;
+        atomic_fetch_add(&_proc_deadline_kills, 1);
         _proc_end_cut_group(pid);
     }
     if (cut == 2 && reaped == 1) { reaped = 0 - 1; }
@@ -1653,7 +1655,7 @@ fn _proc_feed_pump(fs, pid, data, n, buf, cap, stbuf): i64 {
         if (w == pid) { _proc_feed_close(fs, buf, cap); return 1; }
         if (w < 0 && w != 0 - 4) { break; }                      # ECHILD: the wait below says so
         if (tmo > 0 && quiet >= tmo) {
-            _proc_deadline_kills += 1;
+            atomic_fetch_add(&_proc_deadline_kills, 1);
             _proc_feed_close(fs, buf, cap);
             proc_kill_tree(pid, stbuf);
             return 0;

@@ -1,0 +1,85 @@
+# process_capture_deadline_per_call.tcyr — 6.8.1
+#
+# A capture whose child says nothing for the whole time limit is cut, and lib/process.cyr's reader told its
+# caller so through one global. With two threads capturing, the cut of one was read by the other: a command
+# that ran to its end and exited 0 was reported as ended at the limit (-2), counted as a second deadline kill,
+# and anything it had left running in its group was ended. The reader answers its own caller now.
+#
+# THE ROW (Linux, macOS). Under one 1.5 s limit, thread A captures a command that says nothing for 9 s, and
+# thread B one that writes every 0.3 s for 2.1 s, so its reader outlives A's cut, and exits 0. A's is ended at
+# the limit (-2). B's is not: exit 0, all it wrote, and one deadline kill in the process, not two.
+# Windows and agnos keep no such global (process_win.cyr, process_agnos.cyr); cx starts no process.
+# CHANGELOG [6.8.1]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/thread.cyr"
+include "lib/process.cyr"
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+var _pcd_args: i64[2];       # each thread's argv vec
+var _pcd_got: i64[2];        # the bytes each captured
+var _pcd_st: i64[4];         # each one's { exit code, signalled }
+var _pcd_out: i64[128];      # 512 bytes of output each
+
+fn _pcd_run(t): i64 {
+    _pcd_got[t] = exec_capture_status(_pcd_args[t], &_pcd_out + t * 512, 512, &_pcd_st + t * 16);
+    return 0;
+}
+
+fn _pcd_sh(script): i64 {
+    var v = vec_new();
+    vec_push(v, "/bin/sh");
+    vec_push(v, "-c");
+    vec_push(v, script);
+    return v;
+}
+
+fn _pcd_row(): i64 {
+    test_group("two captures at once, one of them cut at the time limit");
+    _pcd_args[0] = _pcd_sh("sleep 9");
+    _pcd_args[1] = _pcd_sh("for i in 0 1 2 3 4 5 6; do echo $i; sleep 0.3; done; exit 0");
+    var k0 = proc_deadline_kills();
+    proc_set_timeout_ms(1500);
+    var a = thread_create(&_pcd_run, 0);
+    var b = thread_create(&_pcd_run, 1);
+    assert_neq(a, 0, "a thread starts (the premise)");
+    assert_neq(b, 0, "and a second");
+    thread_join(a);
+    thread_join(b);
+    proc_set_timeout_ms(0);
+    assert_eq(_pcd_st[0], 0 - 2, "the silent command is reported as ended at its limit");
+    assert_eq(_pcd_got[0], 0, "with nothing captured");
+    assert_eq(_pcd_st[2], 0, "the other one's exit code is its own 0, not the limit's -2");
+    assert_eq(_pcd_got[1], 14, "and all it wrote is captured");
+    assert_eq(proc_deadline_kills() - k0, 1, "one deadline kill is counted");
+    return 0;
+}
+#endif
+#endif
+#endif
+
+alloc_init();
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+_pcd_row();
+#endif
+#endif
+#endif
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (-ENOSYS); its captures are lib/process_win.cyr's");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+assert_eq(proc_deadline_kills(), 0, "premise: agnos's verbs have no time limit, so no capture is ever cut");
+#endif
+#ifdef CYRIUS_TARGET_CX
+assert_eq(THREADS_CONCURRENT, 0, "premise: cx has no second thread, so no two captures are ever under way");
+#endif
+var r = assert_summary();
