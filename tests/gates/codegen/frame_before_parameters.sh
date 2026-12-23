@@ -77,7 +77,9 @@ SKIPS=""
 for d in $(drivers backend!=cx); do
     l=$(drv "$d" label)
     b=$(drv "$d" backend)
-    drv_emit "$d" "$T" || { bad "build: $l: $DRV_WHY"; continue; }
+    rc=0; drv_emit "$d" "$T" || rc=$?
+    if [ "$rc" = 77 ]; then SKIPS="$SKIPS $l"; echo "  SKIP: $l: $DRV_WHY"; continue; fi
+    [ "$rc" = 0 ] || { bad "build: $l: $DRV_WHY"; continue; }
     NLEG=$((NLEG + 1))
     rc=0; "$T/$d.emit" < "$T/p.cyr" > "$T/p.$l" 2> "$T/p.err" || rc=$?
     drv_wrote "$d" "$rc" "$T/p.$l" "$T/p.err" "frame: $l" \

@@ -27,6 +27,9 @@
 #       `# driver-names: <reason, three words or more>` on the line, or the line before it, excuses it.
 #   W   a gate that can run a PE through the helper exports a WINEPREFIX of its own and stops its server on EXIT
 #       (gates_never_write_tree.sh axis 9 reads a gate's own text, and `wine` is not in it)
+#   S   a compiler that runs under an emulator is not there on every box, and drv_cc / drv_emit say so by 77: a gate
+#       that builds one in a loop over the table keeps that code and tells it from a failure. S1 the reader on a
+#       fixture of each kind; S2 the gates
 #
 # mutant: row_gone tests/gates/drivers.inc - "main_cx              cx    cx       linux-x86_64    cyx            direct        cxvm          main          -                   yes\n" => "" -> "src/main_cx.cyr is a driver with no row in the table"
 # mutant: planted_driver_unseen tests/gates/drivers.inc - "if ! drv \"$_drv_d\" driver > /dev/null 2>&1; then" => "if false; then" -> "P2 "
@@ -46,6 +49,7 @@
 # mutant: nothing_written_passes tests/gates/drivers.inc drv_wrote "if [ \"$2\" = 0 ]; then [ -s \"$3\" ]; return; fi" => "if [ \"$2\" = 0 ]; then return 0; fi" -> "H8 "
 # mutant: warnings_lost tests/gates/drivers.inc drv_wrote "$0 !~ lib' \"$4\"" => "0' \"$4\"" -> "H8 "
 # mutant: no_teardown tests/gates/codegen/simd_iv_ops_every_target.sh - "trap '_wine_down \"$WP\"; rm -rf \"$T\"' EXIT" => "trap 'rm -rf \"$T\"' EXIT" -> "W tests/gates/codegen/simd_iv_ops_every_target.sh"
+# mutant: missing_emulator_is_red tests/gates/codegen/frame_before_parameters.sh - "    rc=0; drv_emit \"$d\" \"$T\" || rc=$?\n" => "    drv_emit \"$d\" \"$T\" || { bad \"build: $l: $DRV_WHY\"; continue; }\n    rc=0\n" -> "S2 tests/gates/codegen/frame_before_parameters.sh:"
 # CHANGELOG [6.8.1]
 set -u
 G=driver_list_once
@@ -414,6 +418,45 @@ while IFS= read -r g; do
     else bad "W $g runs a PE through tests/gates/drivers.inc and does not export a WINEPREFIX of its own, or has no _wine_down in its EXIT trap"; fi
 done < "$T/users"
 if [ "$nw" -ge 6 ]; then ok "W the $nw gates that can run a PE through the helper were read"; else bad "W only $nw gates that can run a PE through the helper (floor 6)"; fi
+
+# ── S: a missing emulator is no failure ─────────────────────────────────────────────────────────
+# emulated <list of gates>: a line for each drv_cc / drv_emit of a loop's driver, when the loop's selector lets one
+# through that needs an emulator: `ok`, or `<gate>:<line>: <driver>` when its 77 is not kept or not read
+emulated() {
+    while IFS= read -r g; do
+        rd=0; if grep -qE '(= 77 \]|^ *77\))' "$g"; then rd=1; fi   # a test, or a `case` arm
+        sed 's/^[[:space:]]*#.*//' "$g" | awk '
+            /(^|[ ;])for [A-Za-z0-9_]+ in .*\$\((drivers|drv_distinct)/ {
+                v = $0; sub(/.*for /, "", v); sub(/ in .*/, "", v)
+                s = $0; sub(/.* in /, "", s); sub(/; *do.*/, "", s); sel[v] = s }
+            /drv_(cc|emit) "\$[A-Za-z0-9_]+"/ {
+                v = $0; sub(/.*drv_(cc|emit) "\$/, "", v); sub(/".*/, "", v)
+                if (v in sel) print FNR, ($0 ~ /\|\| *[A-Za-z0-9_]+=\$\?/), sel[v] }' > "$T/builds"
+        while read -r at kept s; do
+            for d in $(echo "$s" | grep -oE '\$\((drivers|drv_distinct)[^)]*\)' | sed 's/^\$(//; s/)$//' | while read -r f a; do
+                    # shellcheck disable=SC2086 # the selector's words
+                    case $a in *[!A-Za-z0-9_=!\ -]*) drivers ;; *) $f $a ;; esac; done); do
+                case $(drv "$d" here) in direct | none) continue ;; esac
+                if [ "$kept$rd" = 11 ]; then echo ok; else echo "$g:$at: $d"; fi
+            done
+        done < "$T/builds"
+    done < "$1"
+}
+em=$(drivers here!=direct here!=none | head -1)
+printf 'for d in $(drivers here!=none); do\n    drv_cc "$d" "$T" || { bad "$DRV_WHY"; continue; }\ndone\n[ "$rc" = 77 ]\n' > "$T/s1.sh"
+printf 'for d in $(drivers here=direct); do\n    drv_cc "$d" "$T" || exit 1\ndone\nfor k in $(drivers runs!=none); do\n    rc=0; drv_emit "$k" "$T" || rc=$?\n    if [ "$rc" = 77 ]; then continue; fi\ndone\n' > "$T/s2.sh"
+printf 'for d in $(drivers sample=yes) $(drivers backend=aarch64); do\n    if drv_cc "$d" "$T"; then :; else bad "$DRV_WHY"; fi\ndone\n' > "$T/s3.sh"
+printf '%s\n' "$T/s1.sh" "$T/s2.sh" "$T/s3.sh" > "$T/s.list"
+got=$(emulated "$T/s.list" | tr '\n' ' ')
+if [ "$got" = "$T/s1.sh:2: $em ok $T/s3.sh:2: $em " ]; then ok "S1 a 77 taken for a failure is found, one that is kept and read is not"; else bad "S1 the reader says: $got"; fi
+grep -vx "tests/gates/toolchain/$G.sh" "$T/users" > "$T/others"   # F2 above asks for the emulator itself
+emulated "$T/others" > "$T/em"
+r0=$GATE_FAILS
+grep -vx ok "$T/em" > "$T/em.bad" || true
+while IFS= read -r l; do bad "S2 $l needs an emulator, and the 77 that says there is none is taken for a failure"; done < "$T/em.bad"
+nb=$(wc -l < "$T/em" | tr -d ' ')
+[ "$nb" -ge 8 ] || bad "S2 only $nb builds of a compiler that needs an emulator were read (floor 8)"
+[ "$GATE_FAILS" = "$r0" ] && ok "S2 the $nb builds of a compiler that needs an emulator skip without it"
 
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 if [ "$SKIPS" != 0 ]; then echo "SKIP: $G: $SKIPS leg(s) could not run here (named above); the $GATE_ROWS rows that ran are green (exit 77: a SKIP, not a PASS)"; exit 77; fi
