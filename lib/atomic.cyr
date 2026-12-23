@@ -75,8 +75,8 @@
 # whichever allocator read the other one. See CHANGELOG [6.5.19].
 var _threads_active = 0;
 
-# Atomic 8-byte load. Aligned i64 loads are atomic on both x86_64
-# and aarch64 — no special instruction needed, but expose as API
+# Atomic 8-byte load. Aligned i64 loads are atomic on every
+# architecture — no special instruction needed, but expose as API
 # so callers document intent.
 fn atomic_load(ptr): i64 {
     return load64(ptr);

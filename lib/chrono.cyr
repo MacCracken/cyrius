@@ -6,7 +6,7 @@
 # Includes its own definers (6.6.9): syscalls.cyr (clock_gettime; the agnos uptime/sleep
 # wrappers), alloc.cyr + string.cyr (the formatters), atomic.cyr (the init fence), str.cyr (the
 # string builder rfc3339_fmt appends to, 6.7.22).
-# v6.5.39: atomic.cyr, for the aarch64 release fence on the lazy-init publish below.
+# v6.5.39: atomic.cyr, for the release fence (every architecture but x86) on the lazy-init publish below.
 # ⚠ MEASURED ZERO COST: alloc.cyr already pulls atomic.cyr and includes are once-only, so
 # adding this changed NOTHING — A/B on tests/tcyr/stdlib/chrono.tcyr is byte-identical on
 # x86-linux, PE and the bare-metal kernel fixture. The proposal listed the include cost as

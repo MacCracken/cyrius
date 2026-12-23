@@ -30,7 +30,7 @@
 #   A mutex is one 8-byte cell (MUTEX_SIZE). mutex_new() returns a non-zero
 #   pointer (heap cell); callers may null-check it. A zeroed cell is a free lock.
 #
-# BACKENDS (one active per build — selected like alloc.cyr, no #else in cyrius):
+# BACKENDS (one active per build — selected like alloc.cyr):
 #   Linux (every arch)     : SYS_FUTEX 3-state lock (below, v6.5.9), BLOCKS on
 #                            contention; the uncontended path makes no syscall.
 #   macOS                  : the same 3-state lock parked on Darwin `__ulock` —
@@ -129,9 +129,9 @@ include "lib/sync_macos.cyr"
 # the cell. Two independent loads is the shape that made `thread_join` deadlock at v6.5.8;
 # a constant cannot go stale between the test and the syscall.
 #
-# SYS_FUTEX + FUTEX_* are the per-arch constants from
-# lib/syscalls_{x86_64,aarch64}_linux.cyr (x86 202 / aarch64 98); compile-time literals,
-# so this lowers correctly on both arches.
+# SYS_FUTEX + FUTEX_* are the constants of each architecture's syscall peer, the
+# lib/syscalls_<arch>_linux.cyr that lib/syscalls.cyr includes: compile-time literals, so the
+# lock below is one text for every architecture that has a peer.
 fn mutex_new(): i64 {
     alloc_init();
     var m = alloc(MUTEX_SIZE);
