@@ -36,11 +36,12 @@
 # mutant: M-OI2 src/frontend/parse/decl/var.cyr _var_srcv "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "X1 "
 # mutant: M-OI3 src/frontend/parse/decl/vector.cyr _vrcv_decl "_sci_anon(S, noff" => "_sci_slots(S, noff" -> "T "
 #   N   (6.8.1, met beside D3) the generic scans reach the declaration the parser does: their tables (`_gsn`, `_gcr`,
-#       `_bnr_tab`) held names for the whole fn. N tests/tcyr/crossos/generic_redeclared_names.tcyr (45 values). N1 / N2
+#       `_bnr_tab`) held names for the whole fn. N tests/tcyr/crossos/generic_redeclared_names.tcyr (53 values). N1 / N2
 #       a field of the T value past, or in, the block that declares its name again has no scalar instance still. N3 the
 #       bound is the contract past that block too: `l.dup()` there compiled and called the instance's own method. N4 /
 #       N5 the names' table (`_rdn`). N6 a `for (var l = 0; ..)` declares l for its loop alone: `return l;` past it is
-#       the struct around it, which a T = i64 instance returned the first word of.
+#       the struct around it, which a T = i64 instance returned the first word of. N7 / N8 an arm's payload named as the
+#       T value has its variant's type.
 # mutant: M-GN1 src/frontend/parse/fn/def.cyr _gsn_live "    return _gsn_at(u);" => "    return 1;" -> "N "
 # mutant: M-GN2 src/frontend/parse/fn/def.cyr _gsn_live "    return _gsn_at(u);" => "    return 0;" -> "N1 "
 # mutant: M-GN3 src/frontend/parse/fn/def.cyr _gcr_live "        if (load64(_gcr + e * 24) == u) { return 1; }" => "        return 1;" -> "N "
@@ -53,6 +54,7 @@
 # mutant: M-GN10 src/frontend/parse/pair_scan.cyr _tok_for_end "    return _tok_skip_block(S, c + 1, GTCNT(S));" => "    return 0;" -> "N6 "
 # mutant: M-GN11 src/frontend/parse/pair_scan.cyr _tok_name_decl "if (_tnd_fe == 0 || k < _tnd_fe)" => "if (_tnd_fe >= 0)" -> "N "
 # mutant: M-GN12 src/frontend/parse/fn/def.cyr _rdn_decl "    if (_tok_for_end(S, d) != 0) { S64(p + 16, 1); }" => "" -> "N "
+# mutant: M-GN13 src/frontend/parse/fn/def.cyr _rbs_use "    if (_rbs_arm(S, o, t, noff) == 1) { return 0; }" => "" -> "N "
 # mutant: M-OU1 src/frontend/parse/fn/call_kind.cyr _sar_none "_undef_lead_said(S, ti) == 0" => "ti >= 0" -> "X16 "
 # mutant: M-OU2 src/frontend/parse/fn/call_args.cyr _sarg_pe_vform "_undef_lead_said(S, ti) == 0" => "ti >= 0" -> "X16 "
 # mutant: M-OU3 src/frontend/parse/types/dyn.cyr _dyn_f5 "    if (_undef_lead_said(S, a) == 1) { return 2; }" => "" -> "X21 "
@@ -376,6 +378,12 @@ runs N4 5 "gl.x in a block after the one that declared a local gl"
 runs N5 3 "a body of 300 other names"
 nsrc N6 'fn g<T>(x: T): T { var l: P3 = mk1(3); for (var l = 0; l < 2; l = l + 1) { } return l; }' 'g(5)'
 refused N6 "error:<source>:$((NL + 1)):27: generic 'g' has no i64 (or other scalar) instance" "return l; past a for (var l = 0; ..)"
+EN='enum E: union { Ci(i64); Sq(P3); }
+'
+nsrc N7 "${EN}fn g<T>(x: T, e: E): i64 { match (e) { Sq(x) => { x.nope = 1; } _ => { } } return x.x; }" '3'
+refused N7 "error:<source>:$((NL + 1)):58: unknown field 'nope' on struct 'P3'" "a field its struct has not, on an arm's payload named as the T value; not called"
+nsrc N8 "${EN}fn g<T>(x: T, e: E): i64 { match (e) { E.Sq(x) => { return x.nope; } _ => { } } return 1; }" 'g(5, Ci(1))'
+refused N8 "error:<source>:$((NL + 1)):66: unknown field 'nope' on struct 'P3'" "... read, at T = i64"
 
 echo "=== K: the binding itself ==="
 { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 { var l: P3 = mk1(4); var k: P3 = mk1(l.x + 1); var m: P2 = m21(l.x); return l.x * 10 + k.x + m.y; }' 'syscall(60, main());'; } > "$T/K1.cyr"
@@ -383,7 +391,7 @@ runs K1 49 "a use after the declaration reads it"
 { cat "$T/xpre"; printf '%s\n' 'fn main(): i64 {' '    var l: P3 = mk1(4);' '    var l: P3 = mk2(l);' '    return l.x;' '}' 'syscall(60, main());'; } > "$T/K2.cyr"
 refused K2 "error:<source>:$((XL + 1)):" "a second l in one block is a duplicate"
 
-if [ "$rows" -lt 67 ]; then bad "only $rows rows ran (floor 67)"; fi
+if [ "$rows" -lt 69 ]; then bad "only $rows rows ran (floor 69)"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails failed, $rows rows)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G ($rows rows on every leg)"

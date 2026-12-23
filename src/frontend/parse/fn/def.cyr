@@ -6588,6 +6588,17 @@ fn _rbs_begin(S, fi): i64 {
     _bbf_swap();
     return 0;
 }
+# 1 = the nearest binding of noff at token ni is a match arm's payload: it has its variant's type, so `x.f` on it is no
+# rebound word's, as in a plain fn. CHANGELOG [6.8.1]
+fn _rbs_arm(S, o, ni, noff): i64 {
+    var t = _tok_name_decl(S, o, ni, noff);
+    if (t < 0) { t = o; }
+    while (t < ni) {
+        if (TOKTYP(S, t) == 2) { if (_gs_arm_holds(S, t, ni, noff) == 1) { return 1; } }
+        t = t + 1;
+    }
+    return 0;
+}
 # ... the use at token t, when it is `x.f` / `x.m(` on a T-typed name or a carrier (`_gsn`, `_gcr`) rebound where it
 # sits: its report token and kind recorded, 1. 6.8.0 (a12): read through a wrap — `|x| (x).f`, `((x)).f`, `(x).m()`,
 # `(*x).f` compiled in a never-called stub where the instance refuses them (`_gw_read`) — `(*x)` in the paren-value's
@@ -6604,6 +6615,7 @@ fn _rbs_use(S, o, t): i64 {
     var ft = TOKTYP(S, d1 + 1);
     if (ft != 2 && ft != 1) { return 0; }
     if (_gs_rebound_at(S, o, t) == 0) { return 0; }
+    if (_rbs_arm(S, o, t, noff) == 1) { return 0; }
     if (_rbs_pdst(S, t) == 1) { return 0; }
     _rbs_lo = t;
     _rbs_hi = _rbs_end(S, t);

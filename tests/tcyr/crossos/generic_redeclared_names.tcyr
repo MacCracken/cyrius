@@ -106,6 +106,29 @@ fn k4<T: Show>(l: T): i64 {
     return 0;
 }
 
+# A match arm's payload that takes the T value's name, or a bounded receiver's, or a carrier's, has its variant's type:
+# `x.f` there was "no struct type in scope for 'x'", called or not (6.7.17's rule for a rebound word).
+enum Sh: union { Ci(i64); Sq(P3); }
+impl P3 { fn two(self): (i64, i64) { return (self.x, 2); } }
+fn mkq(a): Sh { var p: P3 = mk1(a); return Sq(p); }
+fn m1<T>(x: T, e: Sh): i64 { match e { Sq(x) => { x.y = x.y + 10; return x.y + x.z; } Ci(x) => { return x; } } return 0; }
+fn m2<T: Show>(x: T, e: Sh): i64 {
+    var r = 0;
+    match e {
+        Sh.Sq(x) => {
+            r = x.show() + x.tell();
+            var q, w = x.two(); r += q + w;
+            x = mk1(7); r += (x).x;
+            for x in 0..3 { r += x; }
+            if (r) { var x = 5; r += x; }
+        }
+        _ => { r = x.show(); }
+    }
+    return r + x.show();
+}
+fn m3<T>(b: Bx<T>, e: Sh): i64 { match e { Sq(b) => { b.z = 4; return b.y * 10 + b.z; } _ => { } } return b.n; }
+fn m4<T>(x: T, e: Sh): i64 { match e { Sq(x) => { return x.y; } _ => { } } return x.a; }   # nothing calls it
+
 fn run(): i64 {
     alloc_init();
     var p: P3 = P3 { 3, 4, 5 };
@@ -160,6 +183,16 @@ fn run(): i64 {
     assert_eq(k2(p), 54, "... at T = P3");
     assert_eq(k3(5), 106, "... in a struct declaration's call");
     assert_eq(k4(5), 117, "... with a block of its own first");
+
+    var sq: Sh = mkq(3);
+    assert_eq(m1(5, sq), 19, "a match arm's payload x shadowing x: T");
+    assert_eq(m1(p, sq), 19, "... at T = P3");
+    assert_eq(m1(5, Ci(8)), 8, "... a word payload");
+    assert_eq(m2(5, sq), 201, "... shadowing a bounded receiver: the payload's own methods");
+    assert_eq(m2(p, sq), 149, "... at T = P3");
+    assert_eq(m2(5, Ci(8)), 210, "... and the receiver in the other arm");
+    assert_eq(m3(q, sq), 44, "... shadowing a carrier b: Bx<T>");
+    assert_eq(m3(w, Ci(1)), 6, "... and the carrier past the match");
     return 0;
 }
 run();
