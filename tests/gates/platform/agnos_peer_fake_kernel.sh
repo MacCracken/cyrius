@@ -2007,7 +2007,7 @@ cat > "$T/a27.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/io.cyr"
 syscall(999, 400, 0);
-syscall(999, 401, file_append_locked("/tmp/logf", "abcd", 4));
+syscall(999, 401, file_append_locked("/mnt/logf", "abcd", 4));
 sys_exit(0);
 EOF
 run "$T/a27.cyr" k158
@@ -2044,7 +2044,7 @@ include "lib/io.cyr"
 syscall(999, 406, file_write_all("/mnt/logv", "abcd", 4));
 var t, v = file_write_all_r("/mnt/logv", "abcd", 4);
 syscall(999, 407, is_ok(t));
-syscall(999, 408, file_write_all("/tmp/logf", "abcd", 4));
+syscall(999, 408, file_write_all("/mnt/logf", "abcd", 4));
 sys_exit(0);
 EOF
 run "$T/a27v.cyr" k158
