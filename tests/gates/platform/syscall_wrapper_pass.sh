@@ -39,6 +39,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_wrapper_pass: mktemp -d f
 WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/syscall_rows.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 fails=0
 
@@ -63,6 +64,11 @@ runhost() {
     echo $?
 }
 
+# _row SRC DST: how many rows aarch64 takes from the shared table for it. _rowat SRC DST: its place in the chain.
+sysx_rows aarch64 > "$D/rows" 2>&1 || { cat "$D/rows"; exit 1; }
+_row() { awk -v s="$1" -v d="$2" '$1 == s && $2 == d { n++ } END { print n + 0 }' "$D/rows"; }
+_rowat() { awk -v s="$1" -v d="$2" '$1 == s && $2 == d { print NR; exit }' "$D/rows"; }
+
 # ── AXIS 1: sys_chdir. It was CALLED at lib/regression.cyr:658 and DEFINED NOWHERE, so
 # that cyrius-deps-shipped stdlib file could not compile for any consumer reaching
 # regression_exec_in_dir3.
@@ -86,10 +92,9 @@ check "defined on all 3 peer families" 3 "$n_def"
 check "aarch64 peer uses the chdir alias" 1 \
     "$(grep -c '^    SYS_CHDIR = 1049;' lib/syscalls_aarch64_linux.cyr)"
 check "aarch64-Linux ESYSXLAT arm 1049→49" 1 \
-    "$(grep -c '0xF110651F); EW(S, 0x54000041); EW(S, 0xD2800628)' src/backend/aarch64/emit.cyr)"
+    "$(_row 1049 49)"
 # v6.5.48: the Mach-O rows are COMPUTED now (`_esx_arm(S, src, dst)`), so match the call rather
-# than three literal words. The aarch64-Linux arm below is still raw hex — it was not part of the
-# consolidation — which is why only the macho checks changed shape.
+# than three literal words. The Linux rows are rows of the shared table (tests/gates/syscall_rows.inc).
 check "macho ESYSXLAT arm 1049→12" 1 \
     "$(grep -c '_esx_arm(S, 1049, 12);' src/backend/aarch64/emit.cyr)"
 # v6.5.48: `_macho_arm_routes` no longer whitelists numbers by hand — it REPLAYS ESYSXLAT in
@@ -101,8 +106,8 @@ check "_macho_arm_routes derives (1049 needs no hand entry)" 1 \
 # untranslated 80 reaches Darwin unclassed and SIGSYSes, exactly as 231 did at v6.5.6.
 check "EMACHO_SYSXLAT maps chdir 80→Darwin 12" 1 \
     "$(grep -c '_msx(S, 80, 0x200000C);' src/backend/x86/emit.cyr)"
-ln_bind=$(grep -n '0xD2801908);  # bind        49→200' src/backend/aarch64/emit.cyr | cut -d: -f1)
-ln_cd=$(grep -n '0xD2800628);  # chdir 1049→49' src/backend/aarch64/emit.cyr | cut -d: -f1)
+ln_bind=$(_rowat 49 200)
+ln_cd=$(_rowat 1049 49)
 if [ -n "$ln_bind" ] && [ -n "$ln_cd" ] && [ "$ln_cd" -gt "$ln_bind" ]; then ord2=after; else ord2=BEFORE; fi
 check "chdir arm sits after bind 49→200 (else re-caught)" after "$ord2"
 
@@ -147,11 +152,11 @@ check "aarch64 peer uses the fchdir alias" 1 \
 check "x86 Linux and macOS peers spell fchdir 81" 2 \
     "$(cat lib/syscalls_x86_64_linux.cyr lib/syscalls_macos.cyr | grep -c '^    SYS_FCHDIR = 81;')"
 check "aarch64-Linux ESYSXLAT arm 1050→50" 1 \
-    "$(grep -c '0xF110691F); EW(S, 0x54000041); EW(S, 0xD2800648)' src/backend/aarch64/emit.cyr)"
+    "$(_row 1050 50)"
 check "macho ESYSXLAT arm 1050→13" 1 "$(grep -c '_esx_arm(S, 1050, 13);' src/backend/aarch64/emit.cyr)"
 check "EMACHO_SYSXLAT maps fchdir 81→Darwin 13" 1 "$(grep -c '_msx(S, 81, 0x200000D);' src/backend/x86/emit.cyr)"
-ln_lis=$(grep -n '0xD2801928);  # listen      50→201' src/backend/aarch64/emit.cyr | cut -d: -f1)
-ln_fcd=$(grep -n '0xD2800648);  # fchdir 1050→50' src/backend/aarch64/emit.cyr | cut -d: -f1)
+ln_lis=$(_rowat 50 201)
+ln_fcd=$(_rowat 1050 50)
 if [ -n "$ln_lis" ] && [ -n "$ln_fcd" ] && [ "$ln_fcd" -gt "$ln_lis" ]; then ord3=after; else ord3=BEFORE; fi
 check "fchdir arm sits after listen 50→201 (else re-caught)" after "$ord3"
 
@@ -209,7 +214,7 @@ check "fchownat(AT_FDCWD, …, -1, -1, NOFOLLOW)" 42 "$(runhost)"
 check "aarch64 peer uses the alias" 1 \
     "$(grep -c '^    SYS_FCHOWNAT = 1054;' lib/syscalls_aarch64_linux.cyr)"
 check "aarch64-Linux ESYSXLAT arm 1054→54" 1 \
-    "$(grep -c '0xF110791F); EW(S, 0x54000041); EW(S, 0xD28006C8)' src/backend/aarch64/emit.cyr)"
+    "$(_row 1054 54)"
 check "macho ESYSXLAT arm 1054→468 (macOS-arm64 resolves this peer)" 1 \
     "$(grep -c '_esx_arm(S, 1054, 468);' src/backend/aarch64/emit.cyr)"
 check "_macho_arm_routes derives (1054 needs no hand entry)" 1 \
@@ -217,8 +222,8 @@ check "_macho_arm_routes derives (1054 needs no hand entry)" 1 \
 # ⚠ ORDERING. The Linux arm emits x8=54 and the setsockopt entry compares against 54, so an
 # arm placed ABOVE it is re-caught and every fchownat is issued as setsockopt — silently, on
 # hardware this suite does not run on. Assert it comes after.
-ln_sock=$(grep -n '0xD2801A08);  # setsockopt  54→208' src/backend/aarch64/emit.cyr | cut -d: -f1)
-ln_own=$(grep -n '0xD28006C8);  # fchownat 1054→54' src/backend/aarch64/emit.cyr | cut -d: -f1)
+ln_sock=$(_rowat 54 208)
+ln_own=$(_rowat 1054 54)
 if [ -n "$ln_sock" ] && [ -n "$ln_own" ] && [ "$ln_own" -gt "$ln_sock" ]; then ord=after; else ord=BEFORE; fi
 check "Linux arm sits after setsockopt 54→208 (else re-caught)" after "$ord"
 

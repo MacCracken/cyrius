@@ -23,8 +23,8 @@
 #           heads among 9 sites. Old code: one head per site. (read 0 / write 1 are NOT used: on
 #           arm64 Mach-O they are parse-time __got reroutes, never an ESCPOPS site.)
 #   axis 4  XLAT-2 (fails on the old code): the twin probe's variable-number sites share ONE
-#           chain — its `cmp x8` count equals ESYSXLAT's ELF row count, derived from the source
-#           (old: one chain per site). Every aarch64 driver calls ESYSX_STUBS between EEXIT and
+#           chain — its `cmp x8` count equals the rows aarch64 takes from the shared table
+#           (tests/gates/syscall_rows.inc; old: one chain per site). Every aarch64 driver calls ESYSX_STUBS between EEXIT and
 #           FIXUP, FIXUP asserts the site list drained, and a driver mutant WITHOUT the call is
 #           refused at FIXUP instead of shipping `bl .` — an infinite loop (critic #8).
 #   axis 5  a `#naked` fn keeps its own inline chain (x30 is its live return address): two
@@ -76,6 +76,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$ROOT/tests/gates/drivers.inc"
+. "$ROOT/tests/gates/syscall_rows.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 fail() { echo "FAIL esysxlat_fold: $1" >&2; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL esysxlat_fold: mktemp -d"; exit 1; }
@@ -139,14 +140,11 @@ rc=0; "$T/cca" < "$T/twin.cyr" > "$T/twin.bin" 2> "$T/twin.err" || rc=$?
 chmod +x "$T/twin.bin"
 
 # ── axis 4: the variable-number sites share ONE chain (XLAT-2) ───────────────────────────────
-# The ELF row count is derived from the emitter source the way raw_syscall_literals_routed.sh
-# derives it (`cmp x8,#N` words inside ESYSXLAT's body), so a new row moves both sides.
-# ESRC: each ELF row's source number, one per line, in emission order (axis 7 reads it too).
-ESRC=$(awk '/^fn ESYSXLAT\(/{on=1} on && /^fn / && !/^fn ESYSXLAT\(/{on=0} on' "$ROOT/src/backend/aarch64/emit.cyr" \
-    | grep -o 'EW(S, 0xF1[0-9A-Fa-f]\{6\})' | sed 's/EW(S, //; s/)//' \
-    | awk '{ w = strtonum($1); if (and(w, 0xFFC003FF) == 0xF100011F) print rshift(and(w, 0x3FFC00), 10) }')
+# The row count is the shared table's, as aarch64 takes it, so a new row moves both sides.
+# ESRC: each row's source number, one per line, in emission order (axis 7 reads it too).
+sysx_rows aarch64 > "$T/rows" 2>&1 || fail "$(cat "$T/rows")"
+ESRC=$(awk '{ print $1 }' "$T/rows")
 NROWS=$(printf '%s\n' "$ESRC" | grep -c . || true)
-[ "$NROWS" -ge 40 ] || fail "decoded only $NROWS ELF rows from ESYSXLAT — the reader or the emitter shape moved"
 N4=$(_ncmp8 "$T/twin.bin")
 [ "$N4" = "$NROWS" ] || fail "$N4 cmp x8,#imm words for $NSITE variable-number sites — want exactly one shared chain ($NROWS rows), not one per site"
 NDRV=0
@@ -244,24 +242,21 @@ echo "  axis 6: Mach-O 4 variable-number sites at 3 arities -> $NH6 class stubs"
 # _esx_fold's `cur = d` update is what lets a literal match a second row after the first one
 # renumbered it. Nothing above reaches it: the shipped chain holds no live re-capture. So build a
 # cross compiler whose ESYSXLAT ends with two synthetic ELF rows, 4000 -> 4001 then 4001 -> 4002,
-# in the chain's own shape (cmp x8,#src / b.ne +8 / movz x8,#dst; cmp takes a 12-bit immediate).
+# as rows of the shared table (a cmp takes a 12-bit immediate).
 # The emitter copy is spliced into a copy of the driver in place of its include, and the build
-# runs from $ROOT, so every other file is the live tree's. Words: _esx_arm's formulas with
-# Rd = x8 for the movz, checked with llvm-mc (cmp x8,#4000 = F13E811F, movz x8,#4001 = D281F428,
-# movz x8,#4002 = D281F448).
+# runs from $ROOT, so every other file is the live tree's. movz x8,#4002 = D281F448 (llvm-mc).
 for s in 4000 4001 4002; do
     if printf '%s\n' "$ESRC" | grep -qx "$s"; then
         fail "a shipped ESYSXLAT row already compares x8 with #$s — axis 7 needs three numbers no row uses"
     fi
 done
-_cmp8w() { printf '0x%08X' $((0xF100011F | ($1 << 10))); }
 _movz8w() { printf '0x%08X' $((0xD2800008 | ($1 << 5))); }
 EMIT="$ROOT/src/backend/aarch64/emit.cyr"
 EE=$(awk '/^fn ESYSXLAT\(/{on=1} on && /^}/{print NR; exit}' "$EMIT")
 [ -n "$EE" ] && [ "$(sed -n "$((EE - 1))p" "$EMIT")" = '    return 0;' ] \
     || fail "ESYSXLAT no longer ends in '    return 0;' then '}' — axis 7 cannot append its rows before the return"
-R1="    EW(S, $(_cmp8w 4000)); EW(S, 0x54000041); EW(S, $(_movz8w 4001));  # axis 7: 4000 -> 4001"
-R2="    EW(S, $(_cmp8w 4001)); EW(S, 0x54000041); EW(S, $(_movz8w 4002));  # axis 7: 4001 -> 4002"
+R1="    SYSX_ROW(S, 4000, 4001, SXR_RENUM);  # axis 7"
+R2="    SYSX_ROW(S, 4001, 4002, SXR_RENUM);  # axis 7"
 awk -v n=$((EE - 1)) -v r1="$R1" -v r2="$R2" 'NR == n { print r1; print r2 } { print }' "$EMIT" > "$T/emit7.cyr"
 awk -v f="$T/emit7.cyr" '$0 == "include \"src/backend/aarch64/emit.cyr\"" { while ((getline l < f) > 0) print l; n++; next }
     { print } END { exit (n != 1) }' "$ROOT/src/main_aarch64.cyr" > "$T/d7.cyr" \

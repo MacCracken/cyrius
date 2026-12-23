@@ -17,10 +17,8 @@
 # Two exclusions were needed, and both are derived rather than assumed:
 #   1. ESYSXLAT's ELF-aarch64 arm already REMAPS 42 x86 numbers, and writing those is the
 #      SUPPORTED convention — cycc's own `enum Sys` uses them (main_aarch64.cyr:
-#      SYS_WRITE = 1) precisely because the chain rewrites them. ⚠ That arm is written as
-#      literal `EW(S, 0x...)` instruction words, NOT `_esx_arm(...)` call rows, so a grep for
-#      call rows finds ZERO and silently under-excludes; the generator DECODES
-#      `cmp x8,#imm` (0xF1000000 | imm<<10 | 8<<5 | 0x1F) instead.
+#      SYS_WRITE = 1) precisely because the chain rewrites them. The generator reads the rows
+#      from the table both generic-table backends share, src/backend/common/syscall_rows.cyr.
 #   2. The 10 ambiguous numbers above, where a literal is plausibly correct.
 # With both, in-tree false positives went 525 -> 0 while the genuinely-broken numbers still
 # warn. ⚠ v6.6.5: this line used to quote that second count ("43 genuinely-broken numbers").
@@ -54,6 +52,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: syscall_xlat_generated: no compiler at $CC"; exit 1; }
+. "$ROOT/tests/gates/syscall_rows.inc"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_xlat_generated: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 FAIL=0
@@ -226,7 +225,7 @@ fi
 # ── axis 9: EVERY routed source number compiles SILENT on the aarch64 fork ────────
 # v6.6.5. Axis 4 pins ONE remapped number (write=1). The set is 58 now and fourteen of them
 # landed in a single release, so pin the PROPERTY: if ESYSXLAT routes it, writing it raw is
-# the supported convention and must not warn. The set is DERIVED from the emitter, and the
+# the supported convention and must not warn. The set is DERIVED from the row table, and the
 # expectation that each one is a real x86_64 syscall comes from the committed KERNEL table
 # (tests/data/syscalls/x86_64.tbl) — a different source from the generated table under test,
 # which is derived from the peers.
@@ -245,18 +244,7 @@ if [ ! -f tests/data/syscalls/x86_64.tbl ]; then
     FAIL=1
 fi
 if [ -x "$D/cc_a64" ] && [ -f tests/data/syscalls/x86_64.tbl ]; then
-    ROUTED=$(awk '
-    /^fn ESYSXLAT\(/ { on = 1 }
-    on && /^fn / && !/^fn ESYSXLAT\(/ { on = 0 }
-    on && /_TARGET_MACHO == 2/ { m = 1 }
-    on && m && /^        return 0;/ { m = 0; next }
-    on && !m {
-        line = $0
-        while (match(line, /EW\(S, 0xF1[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]\)/)) {
-            w = strtonum("0x" substr(line, RSTART + 8, 8)); line = substr(line, RSTART + RLENGTH)
-            if (and(w, 0xFFC003FF) == 0xF100011F) { v = rshift(w - 0xF100011F, 10); if (v < 1000) print v }
-        }
-    }' src/backend/aarch64/emit.cyr | sort -n -u)
+    ROUTED=$(sysx_rows aarch64 2>"$D/rows.err" | awk '$1 < 1000 { print $1 }' | sort -n -u)
     nr=$(echo "$ROUTED" | wc -w)
     # every routed source must be a real x86_64 syscall number — otherwise the row is
     # routing something that cannot be written deliberately, and this axis is vacuous.
@@ -272,7 +260,7 @@ if [ -x "$D/cc_a64" ] && [ -f tests/data/syscalls/x86_64.tbl ]; then
     echo 'var r = main();' >> "$D/allrouted.cyr"
     rc9=0; "$D/cc_a64" < "$D/allrouted.cyr" > "$D/allrouted.bin" 2>"$D/allrouted.err" || rc9=$?
     if [ "$nr" -lt 50 ]; then
-        echo "FAIL: axis 9: only $nr routed source numbers decoded (floor 50) — the decoder moved"; FAIL=1
+        echo "FAIL: axis 9: only $nr routed source numbers read (floor 50): $(cat "$D/rows.err")"; FAIL=1
     elif [ "$rc9" -ne 0 ] || [ ! -s "$D/allrouted.bin" ]; then
         echo "FAIL: axis 9: the routed-number probe did not build for aarch64 (rc=$rc9)"; FAIL=1
     elif [ "$unknown" -ne 0 ]; then
@@ -281,7 +269,7 @@ if [ -x "$D/cc_a64" ] && [ -f tests/data/syscalls/x86_64.tbl ]; then
         echo "FAIL: axis 9: a number ESYSXLAT ROUTES still warns — writing it raw is the supported convention:"
         grep 'raw syscall' "$D/allrouted.err" | head -5 | sed 's/^/      /' || true; FAIL=1
     else
-        echo "  ok: all $nr routed source numbers compile silent on the aarch64 fork (derived from the emitter)"
+        echo "  ok: all $nr routed source numbers compile silent on the aarch64 fork (derived from the row table)"
     fi
 
     # ── axis 10: a newly-NAMED number that is NOT routed gains a diagnostic ───────────

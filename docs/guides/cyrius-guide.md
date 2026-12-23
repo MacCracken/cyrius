@@ -13240,7 +13240,8 @@ branching internally. Avoid platform-specific syscall numbers, flags, or struct 
 
 ⛔ **A RAW SYSCALL NUMBER IS THE SINGLE MOST PORTABLE-LOOKING THING THAT IS NOT PORTABLE, and
 ELF-aarch64 will not tell you.** The aarch64 backend rewrites the x86_64 numbers it knows
-(`ESYSXLAT`, a hand-written chain — derive its row count from the source, never quote it) and passes everything else through to the `svc` verbatim — by design,
+(`ESYSXLAT`; its rows are a table, `src/backend/common/syscall_rows.cyr`, in the order the chain
+runs them) and passes everything else through to the `svc` verbatim — by design,
 because a native aarch64 number must survive. So an unrecognised number is not an error, it is
 a *different, valid syscall*. Measured under `qemu-aarch64 -strace` before v6.6.5: raw 77
 (x86 `ftruncate`) ran **tee**, raw 46 (`sendmsg`) ran **ftruncate**, raw 44 (`sendto`) ran

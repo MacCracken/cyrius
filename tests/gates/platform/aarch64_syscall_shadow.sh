@@ -1,8 +1,8 @@
 #!/bin/sh
 # Gate: no aarch64 syscall is SHADOWED by an x86-compat ESYSXLAT row (v6.5.37).
 #
-# THE CLASS. `ESYSXLAT` (src/backend/aarch64/emit.cyr) is a sequential cmp/b.ne chain that
-# rewrites x86 syscall numbers into aarch64 ones so x86-authored code runs on ARM. A compat
+# THE CLASS. `ESYSXLAT` (src/backend/aarch64/emit.cyr, its rows in
+# src/backend/common/syscall_rows.cyr) is a sequential cmp/b.ne chain that rewrites x86 syscall numbers into aarch64 ones so x86-authored code runs on ARM. A compat
 # row matches on a NUMBER and cannot tell an x86 number from an aarch64 native number that
 # happens to equal it. So whenever `lib/syscalls_aarch64_linux.cyr` declares a NATIVE number
 # that collides with an x86 number the chain rewrites, the call is silently reissued as a
@@ -66,51 +66,18 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 fail() { echo "FAIL: aarch64_syscall_shadow: $1"; exit 1; }
-EMIT="$ROOT/src/backend/aarch64/emit.cyr"
+. "$ROOT/tests/gates/syscall_rows.inc"
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: aarch64_syscall_shadow: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$D"' EXIT
+sysx_rows aarch64 > "$D/rows" 2>&1 || { cat "$D/rows"; exit 1; }
 A64="$ROOT/lib/syscalls_aarch64_linux.cyr"
 X86="$ROOT/lib/syscalls_x86_64_linux.cyr"
-for f in "$EMIT" "$A64" "$X86"; do [ -f "$f" ] || fail "missing $f"; done
+for f in "$A64" "$X86"; do [ -f "$f" ] || fail "missing $f"; done
 
-python3 - "$EMIT" "$A64" "$X86" "$ROOT" <<'PY' || exit 1
+python3 - "$D/rows" "$A64" "$X86" "$ROOT" <<'PY' || exit 1
 import os, re, sys
-emit, a64p, x86p, ROOT = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-src = open(emit, encoding='utf-8').read()
-
-# Isolate ESYSXLAT, then drop the Mach-O block: those rows target BSD numbers and say
-# nothing about the ELF chain under test.
-i = src.index('fn ESYSXLAT(S): i64 {')
-d = 0; j = i
-while j < len(src):
-    if src[j] == '{': d += 1
-    elif src[j] == '}':
-        d -= 1
-        if d == 0: break
-    j += 1
-body = src[i:j]
-m = body.find('_TARGET_MACHO == 2')
-if m > 0:
-    k = body.index('{', m); d = 0; e = k
-    while e < len(body):
-        if body[e] == '{': d += 1
-        elif body[e] == '}':
-            d -= 1
-            if d == 0: break
-        e += 1
-    body = body[:m] + body[e:]
-
-# cmp x8,#imm = 0xF1000000 | imm<<10 | 8<<5 | 0x1F   ;   movz x8,#imm = 0xD2800000 | imm<<5 | 8
-words = [int(w, 16) for w in re.findall(r'EW\(S,\s*0x([0-9A-Fa-f]{8})\)', body)]
-rows = []; pend = None
-for w in words:
-    if (w & 0xFF00001F) == 0xF100001F:
-        pend = (w >> 10) & 0xFFF
-    elif (w & 0xFFE0001F) == 0xD2800008 and pend is not None:
-        rows.append((pend, (w >> 5) & 0xFFFF)); pend = None
-
-if len(rows) < 20:
-    print(f"FAIL: aarch64_syscall_shadow: only {len(rows)} ESYSXLAT rows decoded (expected >= 20) "
-          f"— the encoding or the function shape changed and this gate is not inspecting anything")
-    sys.exit(1)
+rowsp, a64p, x86p, ROOT = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+rows = [tuple(int(v) for v in ln.split()[:2]) for ln in open(rowsp, encoding='utf-8')]
 
 froms = {}
 for a, b in rows:

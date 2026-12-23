@@ -98,19 +98,22 @@ for f in "$ARM" "$X86" "$KA" "$KX" "$CC"; do
     [ -e "$f" ] || { echo "FAIL: statfs_family_routed: missing $f"; exit 1; }
 done
 
+. "$ROOT/tests/gates/syscall_rows.inc"
+
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: statfs_family_routed: mktemp"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
+sysx_rows aarch64 > "$D/rows" 2>&1 || { cat "$D/rows"; exit 1; }
 FAIL=0
 bad() { echo "FAIL: statfs_family_routed: $1"; FAIL=1; }
 ok()  { echo "  ok: $1"; }
 
 # ── axes A + B + C: static ─────────────────────────────────────────────────────────────
 # The EXPECTED numbers are taken from the committed kernel tables (an outside fact) and the
-# ACTUAL ones are decoded out of the emitter's instruction words — two different derivations,
-# never the same file read twice.
-python3 - "$ARM" "$X86" "$KA" "$KX" "$ROOT" <<'PY' || FAIL=1
+# ACTUAL ones from the rows aarch64 takes (src/backend/common/syscall_rows.cyr) — two different
+# derivations, never the same file read twice.
+python3 - "$ARM" "$X86" "$KA" "$KX" "$ROOT" "$D/rows" <<'PY' || FAIL=1
 import re, sys, os
-arm, x86, ka, kx, ROOT = sys.argv[1:6]
+arm, x86, ka, kx, ROOT, rowsp = sys.argv[1:7]
 bad = []
 
 def table(p):
@@ -155,23 +158,10 @@ while e < len(body):
         d -= 1
         if d == 0: break
     e += 1
-macho, elf = body[k:e], body[:m] + body[e:]
+macho = body[k:e]
 
 # ── axis A: the ELF chain ──────────────────────────────────────────────────────────────
-# cmp x8,#imm = 0xF1000000 | imm<<10 | 8<<5 | 0x1F ; movz x8,#imm = 0xD2800000 | imm<<5 | 8.
-# Rn/Rd are inside the mask on purpose — dropping them admits the arg-shift movz words and
-# yields plausible-but-wrong numbers (the trap two sibling gates already record).
-words = [int(w, 16) for w in re.findall(r'EW\(S,\s*0x([0-9A-Fa-f]{8})\)', elf)]
-rows, pend = [], None
-for w in words:
-    if (w & 0xFF00001F) == 0xF100001F:
-        pend = (w >> 10) & 0xFFF
-    elif (w & 0xFFE0001F) == 0xD2800008 and pend is not None:
-        rows.append((pend, (w >> 5) & 0xFFFF)); pend = None
-if len(rows) < 40:
-    print(f"FAIL: statfs_family_routed: only {len(rows)} ELF rows decoded (floor 40) — the "
-          f"encoding or the function shape moved and this axis inspects nothing")
-    sys.exit(1)
+rows = [tuple(int(v) for v in ln.split()[:2]) for ln in open(rowsp, encoding='utf-8')]
 
 for call in ('statfs', 'fstatfs'):
     s, want = SRC[call], DST[call]

@@ -1,6 +1,6 @@
 #!/bin/sh
 # raw_syscall_literals_routed.sh — every raw `syscall(<literal>, …)` in arch-neutral stdlib
-# / CLI code is a number ESYSXLAT routes on ELF-aarch64.
+# / CLI code is a number ESYSXLAT routes on ELF-aarch64, and (6.8.1) one riscv64 Linux routes too.
 #
 # v6.6.4. The v6.5.51 raw-literal DIAGNOSTIC is structurally blind to the most dangerous
 # class: an x86 number that is a valid-but-DIFFERENT aarch64 syscall (its table is derived
@@ -11,13 +11,17 @@
 # lsetxattr / getgroups) and cbt/build.cyr's raw 110 (getppid → timer_settime, which
 # killed every `cyrius run/test` child on native aarch64 since 6.5.19) all shipped.
 #
-# The allowlist is DERIVED, not maintained: `cmp x8,#N` on aarch64 encodes N in bits 10-21
-# of `0xF100001F | N<<10`, so every `EW(S, 0xF1……1F)` word in ESYSXLAT's ELF arm is a routed
-# source number (the ≥1000 private-alias band included). A site is "arch-neutral" unless it
+# The allowlist is DERIVED, not maintained: the sources of the rows aarch64 takes from
+# src/backend/common/syscall_rows.cyr (tests/gates/syscall_rows.inc; the ≥1000 private-alias
+# band included). A site is "arch-neutral" unless it
 # sits inside a `#ifdef` of CYRIUS_ARCH_X86 / CYRIUS_ARCH_AARCH64 / CYRIUS_TARGET_AGNOS /
 # CYRIUS_TARGET_MACOS / CYRIUS_TARGET_WIN (or the non-Linux side of a TARGET_LINUX guard) —
 # a literal under CYRIUS_ARCH_AARCH64 is a NATIVE number by construction and is not judged
 # here. Numbers ≥ 0xF000 (the PE reroute band) are exempt too.
+#
+# riscv64 (6.8.1) is the same scan with its own two rules: 1000 + N is the native call N (it must be one: the committed
+# tests/data/syscalls/riscv64.tbl), every number below is x86_64's and needs a row; and the `#else` of an aarch64 guard,
+# which never reaches aarch64, does reach riscv64, as the `#else` of a riscv64 guard reaches aarch64.
 #
 # ⚠ v6.6.6 (bite 24a) — WHAT THIS GATE DOES **NOT** CLAIM, written down because someone
 # already assumed it did. The question here is exactly "is this number routed on
@@ -40,7 +44,10 @@
 #
 # Anti-vacuous: the derived set must decode ≥ 40 rows, the scan must visit ≥ 500 files and
 # find ≥ 200 literal sites, or the run fails rather than reporting "all routed" over nothing.
-# MUTATION LEDGER:
+# mutant: neutral_literal lib/hashseed.cyr - "var _hm_seed = 0;" => "fn _mut_time(): i64 { return syscall(201, 0); }\nvar _hm_seed = 0;" -> "aarch64: 1 arch-neutral raw syscall literal(s)"
+# mutant: row_gone src/backend/common/syscall_rows.cyr SYSX_ROWS "    SYSX_ROW(S, 87, 35, SXR_UNLINK_AT);       # unlink -> unlinkat\n" => "" -> "not routed on riscv64"
+# mutant: else_of_an_aarch64_guard tests/fixtures/cx_host_dispatch.cyr - "#ifndef CYRIUS_ARCH_RISCV64\n" => "#ifndef CYRIUS_ARCH_SOMETHING\n" -> "riscv64: 40 arch-neutral raw syscall literal(s)"
+# MUTATION LEDGER, run by hand:
 #   * re-introduce `syscall(201, 0)` in lib/hashseed.cyr                    → 1 unrouted, exit 1
 #   * restore `syscall(53, 1, 1, 0, &sv)` in result_allocator_via.tcyr      → 1 unrouted, exit 1
 #   * restore `syscall(24, 0, 0, 0, 0)` in array_local_threadsafe.cyr       → 1 unrouted, exit 1
@@ -48,24 +55,17 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-EMIT=src/backend/aarch64/emit.cyr
-[ -f "$EMIT" ] || { echo "FAIL: raw_syscall_literals_routed: $EMIT missing"; exit 1; }
+. "$ROOT/tests/gates/syscall_rows.inc"
 
-# ── the routed set, decoded from the emitter ────────────────────────────────────────
-# Bounded to ESYSXLAT's own body and to Rn == x8 (bits 5-9 == 8): `cmp x8,#N` is
-# 0xF100011F | N<<10. The first cut decoded every 0xF1 word in the file with Rn unchecked,
-# which admitted ETESTAZ's `cmp x0,#0` and the fork/pipe `cmp x16,#N` words — an unrelated
-# comparison elsewhere in the emitter would have silently admitted a number here.
-ROUTED=$(awk '/^fn ESYSXLAT\(/{on=1} on && /^fn / && !/^fn ESYSXLAT\(/{on=0} on' "$EMIT" \
-  | grep -o 'EW(S, 0xF1[0-9A-Fa-f]\{6\})' | sed 's/EW(S, //; s/)//' \
-  | awk '{ w = strtonum($1); if (and(w, 0xFFC003FF) == 0xF100011F) print rshift(w - 0xF100011F, 10) }' \
-  | sort -n | uniq | tr '\n' ' ')
-nroutes=$(echo "$ROUTED" | wc -w)
-[ "$nroutes" -ge 40 ] || { echo "FAIL: raw_syscall_literals_routed: decoded only $nroutes cmp-x8 rows from ESYSXLAT in $EMIT (want ≥ 40) — the decoder or the emitter shape moved"; exit 1; }
-# a cmp word OUTSIDE ESYSXLAT must not be a row: ETESTAZ's `cmp x0,#0` sits at file scope
-grep -q '^fn ETESTAZ(S): i64 { EW(S, 0xF100001F)' "$EMIT" \
-  || { echo "FAIL: raw_syscall_literals_routed: the out-of-body control word (ETESTAZ cmp x0,#0) moved — re-derive the decoder's negative control"; exit 1; }
-echo "  derived: $nroutes routed source numbers from ESYSXLAT's ELF-aarch64 arm"
+KR=tests/data/syscalls/riscv64.tbl
+[ "$(grep -cE '^[0-9]+ [a-z0-9_]+$' "$KR")" -ge 300 ] || { echo "FAIL: raw_syscall_literals_routed: $KR is missing or short (floor 300 rows)"; exit 1; }
+
+# ── the routed set, off the shared table ────────────────────────────────────────────
+_routed() { _r=$(sysx_rows "$1") || return 1; printf '%s\n' "$_r" | awk '{ print $1 }' | sort -n | uniq | tr '\n' ' '; }
+RA=$(_routed aarch64) || exit 1
+# riscv64 takes 1000 + N for every native call N without a row
+RR=$(_routed riscv64) || exit 1
+RR="$RR$(awk '/^[0-9]/ { print 1000 + $1 }' "$KR" | tr '\n' ' ')"
 
 # ── the scan ────────────────────────────────────────────────────────────────────────
 # The five per-target PEER files and lib/*_win.cyr are excluded BY NAME: each one IS its
@@ -83,10 +83,11 @@ echo "  derived: $nroutes routed source numbers from ESYSXLAT's ELF-aarch64 arm"
 # likely to be wrong is the cheap half of a check.
 files=$(find lib cbt tests programs benches fuzz \
       \( -name '*.cyr' -o -name '*.tcyr' -o -name '*.bcyr' -o -name '*.fcyr' -o -name '*.scyr' -o -name '*.smcyr' \) \
-  | grep -v -E '^lib/syscalls_(x86_64_linux|aarch64_linux|macos|windows|x86_64_agnos)\.cyr$|_win\.cyr$|^tests/win/' | sort)
+  | grep -v -E '^lib/syscalls_(x86_64_linux|aarch64_linux|riscv64_linux|macos|windows|x86_64_agnos)\.cyr$|_win\.cyr$|^tests/win/' | sort)
 nfiles=$(echo "$files" | wc -l)
 [ "$nfiles" -ge 500 ] || { echo "FAIL: raw_syscall_literals_routed: scanned only $nfiles files (want ≥ 500)"; exit 1; }
-report=$(awk -v routed="$ROUTED" '
+_scan() {   # _scan <aarch64|riscv64> <routed numbers>
+awk -v arch="$1" -v routed="$2" '
 BEGIN {
     n = split(routed, r, " "); for (i = 1; i <= n; i++) ok[r[i]] = 1
     sites = 0; bad = 0
@@ -101,8 +102,9 @@ BEGIN {
 function side_table(sym, negated,   ifs, els) {
     ifs = 0; els = 0
     if (sym == "CYRIUS_ARCH_X86" || sym == "CYRIUS_TARGET_AGNOS" || sym == "CYRIUS_TARGET_MACOS" \
-        || sym == "CYRIUS_TARGET_WIN" || sym == "CYRIUS_ARCH_RISCV" || sym == "CYRIUS_TARGET_RISCV") { ifs = 1; els = 0 }
-    else if (sym == "CYRIUS_ARCH_AARCH64") { ifs = 1; els = 1 }   # if: native; else: never aarch64
+        || sym == "CYRIUS_TARGET_WIN") { ifs = 1; els = 0 }
+    else if (sym == "CYRIUS_ARCH_" toupper(arch)) { ifs = 1; els = 1 }   # if: native; else: never this one
+    else if (sym == "CYRIUS_ARCH_AARCH64" || sym == "CYRIUS_ARCH_RISCV64") { ifs = 1; els = 0 }   # the other one
     else if (sym == "CYRIUS_TARGET_LINUX") { ifs = 0; els = 1 }
     else { ifs = -1; els = -1 }                                   # unrelated symbol: inherit
     if (negated) { EXIF = els; EXEL = ifs } else { EXIF = ifs; EXEL = els }
@@ -148,18 +150,29 @@ FNR == 1 { depth = 0 }
         sites++
         if (depth > 0 && ex[depth]) continue
         if (v >= 61440) continue                       # 0xF000+: the PE reroute band
-        if (!(v in ok)) { bad++; printf "    UNROUTED  %s:%d  syscall(%s, …) reaches aarch64-Linux unchanged\n", FILENAME, FNR, num }
+        if (!(v in ok)) { bad++; printf "    UNROUTED  %s:%d  syscall(%s, …) has no route on %s Linux\n", FILENAME, FNR, num, arch }
     }
 }
 END { printf "SITES=%d BAD=%d\n", sites, bad }
-' $files)
-sites=$(echo "$report" | sed -n 's/^SITES=\([0-9]*\) BAD=.*/\1/p')
-bad=$(echo "$report" | sed -n 's/^SITES=[0-9]* BAD=\([0-9]*\)/\1/p')
-[ "${sites:-0}" -ge 200 ] || { echo "FAIL: raw_syscall_literals_routed: found only ${sites:-0} literal sites across $nfiles files (want ≥ 200) — the scan matched nothing"; exit 1; }
-echo "$report" | grep -v '^SITES=' || true
-if [ "${bad:-1}" -ne 0 ]; then
-    echo "FAIL: raw_syscall_literals_routed: $bad arch-neutral raw syscall literal(s) are not routed on ELF-aarch64 ($sites sites scanned)."
-    echo "      Spell the SYS_* name from the peer (both Linux peers declare it, ESYSXLAT renumbers), route the x86 number in ESYSXLAT, or guard the site with #ifdef CYRIUS_ARCH_X86."
+' $files
+}
+tot=0
+for a in aarch64 riscv64; do
+    if [ "$a" = aarch64 ]; then report=$(_scan "$a" "$RA"); else report=$(_scan "$a" "$RR"); fi
+    sites=$(echo "$report" | sed -n 's/^SITES=\([0-9]*\) BAD=.*/\1/p')
+    bad=$(echo "$report" | sed -n 's/^SITES=[0-9]* BAD=\([0-9]*\)/\1/p')
+    [ "${sites:-0}" -ge 200 ] || { echo "FAIL: raw_syscall_literals_routed: found only ${sites:-0} literal sites across $nfiles files (want ≥ 200) — the scan matched nothing"; exit 1; }
+    echo "$report" | grep -v '^SITES=' || true
+    if [ "${bad:-1}" -ne 0 ]; then
+        echo "FAIL: raw_syscall_literals_routed: $a: $bad arch-neutral raw syscall literal(s) are not routed on $a Linux ($sites sites scanned)."
+        tot=1
+    else
+        echo "  ok: $a: $sites sites, all routed"
+    fi
+done
+if [ "$tot" -ne 0 ]; then
+    echo "      Spell the SYS_* name from the peer (every Linux peer declares it), add the x86 number's row to"
+    echo "      src/backend/common/syscall_rows.cyr, or guard the site with #ifdef CYRIUS_ARCH_X86."
     exit 1
 fi
-echo "PASS raw_syscall_literals_routed: $sites raw literal sites across $nfiles source files (lib cbt tests programs benches fuzz), all routed on ELF-aarch64 ($nroutes rows derived)"
+echo "PASS raw_syscall_literals_routed: $sites raw literal sites across $nfiles source files (lib cbt tests programs benches fuzz), all routed on aarch64 ($(echo "$RA" | wc -w) numbers) and riscv64 Linux"

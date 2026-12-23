@@ -33,7 +33,7 @@
 # MUTATION LEDGER (each applied, gate re-run, then reverted):
 #   1. lib/syscalls_aarch64_linux.cyr SYS_SENDMSG = 212  -> FAIL "kernel a64 says recvmsg"
 #   2. point the ESYSXLAT row at 263→36 instead of 263→35 -> FAIL SYS_UNLINKAT (resolves to
-#      symlinkat); deleting the row outright fails on the row floor instead
+#      symlinkat)
 #   2b. move SYS_UNLINKAT back to 35 (native, but 35→101 routes it) -> FAIL as SHADOWED
 #   3. add lib/syscalls_aarch64_linux.cyr SYS_CAPSET = 91 -> FAIL axis B (it would silently
 #      DELETE the fchmod-91 diagnostic row that syscall_xlat_generated.sh axis 3 probes)
@@ -45,6 +45,7 @@
 #      SYS_FTRUNCATE = 78, so a silent zero there is not a skip, it is a false green.
 #   6. (6.7.14) drop a64_call's poll pair (every name must land on itself) -> FAIL "SYS_POLL =
 #      7 ... resolves to ppoll, not poll"; map poll -> "pselect6" instead -> FAIL the same row.
+# mutant: row_to_another_call src/backend/common/syscall_rows.cyr SYSX_ROWS "SYSX_ROW(S, 88, 36, SXR_SYMLINK_AT);" => "SYSX_ROW(S, 88, 37, SXR_SYMLINK_AT);" -> "row(s) of the shared table that are not the call their comment names"
 # mutant: header_macro_row tests/data/syscalls/aarch64.tbl - "471 rseq_slice_yield\n" => "471 rseq_slice_yield\n472 syscalls\n" -> "is no system call"
 # mutant: riscv64_number_moved tests/data/syscalls/riscv64.tbl - "276 renameat2\n" => "277 renameat2\n" -> "the two generic tables differ"
 set -eu
@@ -53,12 +54,12 @@ cd "$ROOT"
 KX=tests/data/syscalls/x86_64.tbl
 KA=tests/data/syscalls/aarch64.tbl
 KR=tests/data/syscalls/riscv64.tbl
-EMIT=src/backend/aarch64/emit.cyr
+. "$ROOT/tests/gates/syscall_rows.inc"
 PX=lib/syscalls_x86_64_linux.cyr
 PA=lib/syscalls_aarch64_linux.cyr
 PM=lib/syscalls_macos.cyr
 PW=lib/syscalls_windows.cyr
-for f in "$KX" "$KA" "$KR" "$EMIT" "$PX" "$PA" "$PM" "$PW"; do
+for f in "$KX" "$KA" "$KR" "$PX" "$PA" "$PM" "$PW"; do
     [ -f "$f" ] || { echo "FAIL: syscall_peer_kernel_agreement: missing $f"; exit 1; }
 done
 
@@ -90,25 +91,22 @@ gdiff=$( { grep -E '^[0-9]' "$KA" | sed 's/^/aarch64 /'; grep -E '^[0-9]' "$KR" 
 [ "$gdiff" = 'aarch64 38 renameat,riscv64 258 riscv_hwprobe,riscv64 259 riscv_flush_icache' ] \
   || { echo "FAIL: syscall_peer_kernel_agreement: the two generic tables differ by more than renameat and riscv's own two calls: $gdiff"; exit 1; }
 
-# ── the routed rows, decoded from the emitter (ELF arm only; see esysxlat_row_order.sh) ──
+# ── the routed rows ──
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_peer_kernel_agreement: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
-awk '
-/^fn ESYSXLAT\(/ { on = 1 }
-on && /^fn / && !/^fn ESYSXLAT\(/ { on = 0 }
-on && /_TARGET_MACHO == 2/ { macho = 1 }
-on && macho && /^        return 0;/ { macho = 0; next }
-on && !macho {
-    line = $0
-    while (match(line, /EW\(S, 0x[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]\)/)) {
-        w = strtonum("0x" substr(line, RSTART + 8, 8))
-        line = substr(line, RSTART + RLENGTH)
-        if (and(w, 0xFFC003FF) == 0xF100011F) { pend = rshift(w - 0xF100011F, 10); havep = 1 }
-        else if (and(w, 0xFFE0001F) == 0xD2800008 && havep) { printf "%d %d\n", pend, and(rshift(w, 5), 0xFFFF); havep = 0 }
-    }
-}
-' "$EMIT" > "$D/rows"
+sysx_rows aarch64 > "$D/rows" 2>&1 || { cat "$D/rows"; exit 1; }
 nrows=$(wc -l < "$D/rows" | tr -d ' ')
-[ "$nrows" -ge 58 ] || { echo "FAIL: syscall_peer_kernel_agreement: decoded only $nrows ESYSXLAT rows (floor 58)"; exit 1; }
+
+# ── every row does what its comment says, by the kernel's own names (6.8.1) ─────────────
+# `SYSX_ROW(S, 2, 56, SXR_OPEN_AT);  # open -> openat`: x86_64's 2 is open and the native 56 openat, on every
+# architecture that takes the row; a band row's source is 1000 + its destination.
+for a in aarch64 riscv64; do
+    sysx_rows $a > "$D/rows.$a" 2>&1 || { cat "$D/rows.$a"; exit 1; }
+    wrong=$(awk 'FILENAME == ARGV[1] { if ($0 !~ /^#/) kx[$1] = $2; next } FILENAME == ARGV[2] { if ($0 !~ /^#/) kn[$1] = $2; next }
+        { from = ($1 >= 1000) ? kn[$1 - 1000] : kx[$1]
+          if (from != $4 || kn[$2] != $5) printf "    %s -> %s says %s -> %s, the kernel %s -> %s\n", $1, $2, $4, $5, (from == "") ? "nothing" : from, (kn[$2] == "") ? "nothing" : kn[$2] }' \
+        "$KX" "tests/data/syscalls/$a.tbl" "$D/rows.$a")
+    [ -z "$wrong" ] || { echo "$wrong"; echo "FAIL: syscall_peer_kernel_agreement: $a: row(s) of the shared table that are not the call their comment names"; exit 1; }
+done
 
 report=$(awk '
 FILENAME == ARGV[1] { if ($0 !~ /^#/ && NF == 2) { kx[$1] = $2; kxn[$2] = $1 } next }
