@@ -45,17 +45,20 @@
 #      SYS_FTRUNCATE = 78, so a silent zero there is not a skip, it is a false green.
 #   6. (6.7.14) drop a64_call's poll pair (every name must land on itself) -> FAIL "SYS_POLL =
 #      7 ... resolves to ppoll, not poll"; map poll -> "pselect6" instead -> FAIL the same row.
+# mutant: header_macro_row tests/data/syscalls/aarch64.tbl - "471 rseq_slice_yield\n" => "471 rseq_slice_yield\n472 syscalls\n" -> "is no system call"
+# mutant: riscv64_number_moved tests/data/syscalls/riscv64.tbl - "276 renameat2\n" => "277 renameat2\n" -> "the two generic tables differ"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 KX=tests/data/syscalls/x86_64.tbl
 KA=tests/data/syscalls/aarch64.tbl
+KR=tests/data/syscalls/riscv64.tbl
 EMIT=src/backend/aarch64/emit.cyr
 PX=lib/syscalls_x86_64_linux.cyr
 PA=lib/syscalls_aarch64_linux.cyr
 PM=lib/syscalls_macos.cyr
 PW=lib/syscalls_windows.cyr
-for f in "$KX" "$KA" "$EMIT" "$PX" "$PA" "$PM" "$PW"; do
+for f in "$KX" "$KA" "$KR" "$EMIT" "$PX" "$PA" "$PM" "$PW"; do
     [ -f "$f" ] || { echo "FAIL: syscall_peer_kernel_agreement: missing $f"; exit 1; }
 done
 
@@ -65,6 +68,8 @@ nkx=$(grep -cE '^[0-9]+ [a-z0-9_]+$' "$KX")
 nka=$(grep -cE '^[0-9]+ [a-z0-9_]+$' "$KA")
 [ "$nkx" -ge 380 ] || { echo "FAIL: syscall_peer_kernel_agreement: $KX has only $nkx rows (floor 380)"; exit 1; }
 [ "$nka" -ge 320 ] || { echo "FAIL: syscall_peer_kernel_agreement: $KA has only $nka rows (floor 320)"; exit 1; }
+nkr=$(grep -cE '^[0-9]+ [a-z0-9_]+$' "$KR")
+[ "$nkr" -ge 320 ] || { echo "FAIL: syscall_peer_kernel_agreement: $KR has only $nkr rows (floor 320)"; exit 1; }
 # Spot-check the tables against three facts this whole release turns on, so a table swapped
 # for the WRONG arch's fails loudly instead of quietly re-blessing the peers.
 awk '$1 == 77 && $2 == "ftruncate" { f = 1 } END { exit !f }' "$KX" \
@@ -73,6 +78,17 @@ awk '$1 == 77 && $2 == "tee" { f = 1 } END { exit !f }' "$KA" \
   || { echo "FAIL: $KA does not say 77 = tee — this is not the aarch64 table"; exit 1; }
 awk '$1 == 46 && $2 == "ftruncate" { f = 1 } END { exit !f }' "$KA" \
   || { echo "FAIL: $KA does not say 46 = ftruncate — this is not the aarch64 table"; exit 1; }
+
+# Every row is a call (6.8.1): the kernel's headers also #define __NR_syscalls (the table's length) and
+# __NR_arch_specific_syscall (the base of a range), and both had been read into aarch64.tbl as calls 472 and 244.
+macros=$(grep -HE '^[0-9]+ (syscalls|arch_specific_syscall)$' "$KX" "$KA" "$KR" || true)
+[ -z "$macros" ] || { echo "FAIL: syscall_peer_kernel_agreement: $(echo "$macros" | paste -sd' ' -) is no system call, a macro of the kernel's header"; exit 1; }
+# aarch64 and riscv64 number their calls by ONE table (scripts/syscall.tbl) and differ by exactly three rows. Two
+# copies made on two days that differ by more are of two kernels, or one of them was edited by hand.
+gdiff=$( { grep -E '^[0-9]' "$KA" | sed 's/^/aarch64 /'; grep -E '^[0-9]' "$KR" | sed 's/^/riscv64 /'; } \
+    | awk '{ k = $2 " " $3; n[k]++; a[k] = $1 } END { for (k in n) if (n[k] == 1) print a[k], k }' | sort | paste -sd, -)
+[ "$gdiff" = 'aarch64 38 renameat,riscv64 258 riscv_hwprobe,riscv64 259 riscv_flush_icache' ] \
+  || { echo "FAIL: syscall_peer_kernel_agreement: the two generic tables differ by more than renameat and riscv's own two calls: $gdiff"; exit 1; }
 
 # ── the routed rows, decoded from the emitter (ELF arm only; see esysxlat_row_order.sh) ──
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_peer_kernel_agreement: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT

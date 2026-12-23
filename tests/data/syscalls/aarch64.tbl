@@ -7,9 +7,14 @@
 # because those are `#define __NR_truncate __NR3264_truncate` — that omission would have
 # made this gate silently skip exactly the two calls this release is about):
 #     printf '#define __ARCH_WANT_RENAMEAT\n#define __ARCH_WANT_NEW_STAT\n#define __ARCH_WANT_SET_GET_RLIMIT\n#define __ARCH_WANT_SYS_CLONE3\n#define __ARCH_WANT_MEMFD_SECRET\n#include <asm-generic/unistd.h>\n' > a64.h
-#     cpp -dM a64.h | grep -oE '^#define __NR_[a-z0-9_]+' | sed 's/#define __NR_//' | sort -u > a64.names
+#     cpp -dM a64.h | grep -oE '^#define __NR_[a-z0-9_]+' | sed 's/#define __NR_//' \
+#       | grep -vxE 'syscalls|arch_specific_syscall' | sort -u > a64.names
 #     { cat a64.h; awk '{ printf "@ %s __NR_%s\n", $1, $1 }' a64.names; } > a64_expand.h
 #     cpp -P a64_expand.h | grep '^@ ' | awk '{ print $3, $2 }' | grep -E '^[0-9]+ ' | sort -n -u
+# The two names left out are no calls: __NR_syscalls is the table's length and __NR_arch_specific_syscall the base of a
+# range each architecture fills itself (aarch64 has nothing there). Until 6.8.1 both were rows, so 472 and 244 read as
+# aarch64 calls. The rows are the ones Linux v7.0's scripts/syscall.tbl gives for the abis arm64 builds from
+# (common, 64, renameat, rlimit, memfd_secret). CHANGELOG [6.8.1]
 #
 # See the x86_64.tbl header for why these are committed rather than read from the host.
 0 io_setup
@@ -256,7 +261,6 @@
 241 perf_event_open
 242 accept4
 243 recvmmsg
-244 arch_specific_syscall
 260 wait4
 261 prlimit64
 262 fanotify_init
@@ -340,4 +344,3 @@
 469 file_setattr
 470 listns
 471 rseq_slice_yield
-472 syscalls
