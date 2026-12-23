@@ -1,0 +1,31 @@
+# tls_native_caches_survive_alloc_reset.tcyr — 6.8.1
+#
+# Native TLS keeps the system root set for the life of the process, with its bundle's bytes and, on Windows, its
+# trust policy and a second set for servers. All of it came from alloc(), so alloc_reset() issued that memory again
+# while the globals still pointed into it, and so did the reset of an alloc_push scope the first load ran in. The
+# next tls_connect under the default trust read its trust anchors out of whatever the program had written there
+# (SIGSEGV as filed). issues/archived/2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset.md. It is all on
+# the freelist now.
+#
+# THE ROWS (the body is tests/fixtures/tls_caches_reset/rows.cyr; the poison twin beside this file runs it again
+# under CYRIUS_POISON, where every byte a reset takes back reads as the fill). Each case first rewinds the heap, so
+# that what a load takes from it lies where the plant lands: 4 MB of 0x55, the program's next cycle.
+#   - a cold tls_init_main() builds every table, the root sets among them, for one certificate struct of heap;
+#   - a bundle of an RSA, a P-256, a P-384 and an Ed25519 root with two bad blocks among them, built the way the
+#     system set is: after the reset every root's DER, key and signature read as before, no word of any root points
+#     into the heap or the stack, and a leaf under each verifies while one under no root of it is refused;
+#   - the same load refused memory at each of its blocks: TLS_ERR_OOM, and no block left behind;
+#   - this host's own system set: across a reset, across the reset of the scope its first load ran in, and refused
+#     memory (nothing is published, the next caller loads the same set). A host with none says so.
+# No thread is started: alloc_push refuses once one was. CHANGELOG [6.8.1]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/tls.cyr"
+include "tests/fixtures/tls_caches_reset/rows.cyr"
+
+alloc_init();
+cr_rows();
+var r = assert_summary();

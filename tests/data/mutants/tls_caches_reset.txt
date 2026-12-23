@@ -1,0 +1,13 @@
+# tls_caches_reset.txt — 6.8.1: what native TLS keeps for the life of the process (the system root set)
+# lies where neither alloc_reset() nor an alloc_push scope's reset reaches, and a load that was refused memory
+# is never remembered.
+# ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+roots_set_on_heap lib/tls_native_hs12.cyr _tn_ca_load_into "_tn_ca_parse_set(0, fl_allocator(), buf" => "_tn_ca_parse_set(0, 0, buf" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "nothing of it is in the memory the reset issued again"
+roots_bundle_on_heap lib/tls_native_hs12.cyr _tn_ca_load_into "var buf = fl_alloc(cap);" => "var buf = alloc(cap);" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "  for one certificate struct of heap"
+roots_cert_on_heap lib/tls_native_hs12.cyr _tn_ca_keep_copy "var k = fl_alloc(n);" => "var k = alloc(n);" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "no root, and no word of one, points into the heap or the stack"
+roots_rsa_left_in_scratch lib/tls_native_hs12.cyr _tn_ca_keep_copy "store64(k + 248, p);" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "no root, and no word of one, points into the heap or the stack"
+roots_sig_left_in_scratch lib/tls_native_hs12.cyr _tn_ca_keep_copy "_x509_set_sig(k, p, slen);" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "no root, and no word of one, points into the heap or the stack"
+roots_refused_published lib/tls_native_hs12.cyr _tn_ca_load_into "if (total == TLS_ERR_OOM || set == TLS_ERR_OOM) {" => "if (total == TLS_ERR_OOM) {" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "a load refused memory answers TLS_ERR_OOM and publishes nothing"
+roots_refused_leaks lib/tls_native_hs12.cyr _tn_ca_fill_set "_tn_ca_drop(alc, load64(set + 8 + stored * 8));" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "  no small block is left behind"

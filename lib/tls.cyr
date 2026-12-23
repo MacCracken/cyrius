@@ -1113,7 +1113,7 @@ fn tls_connect_alloc(sock, host, hook_fp, hook_ctx): i64 {
 # connections; its capacity must cover one connection — the handshake plus the two per-ctx record
 # buffers: 175,208 B for TLS 1.3 and 153,128 B for 1.2 against a one-certificate P-256 server
 # (measured, 6.6.13), more for a longer chain. Reads and writes after the first allocate nothing.
-# The system root set the default verification uses is parsed once per process on the global heap
+# The system root set the default verification uses is parsed once per process on the freelist
 # and shared, never placed in `a`; a hook's own trust store (tls_ctx_load_verify_locations) is
 # drawn from `a`.
 # The libssl backend manages its own memory: `a` does not apply, and the call runs the same libssl

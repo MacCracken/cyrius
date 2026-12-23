@@ -37,12 +37,13 @@
 # the libssl wrapper.
 
 # The definers this stack's OWN code calls (sys_* / fd_* / the agnos socket peers, alloc / alloc_via,
-# memcpy / memeq / strlen, atomic_*, clock_now_ns, file_open, fncall*), then the sigil fold. Since
+# fl_alloc, memcpy / memeq / strlen, atomic_*, clock_now_ns, file_open, fncall*), then the sigil fold. Since
 # 6.6.19 R3 sigil's bundle carries its own compile-verified requires block (bayan, thread,
 # thread_local, sys, chrono, random, ...), so the hand mirror of its sidecar leaves that stood here
 # (CHANGELOG [6.1.25], [6.5.29], [6.0.53], [6.6.7]) is gone: nothing below exists only for sigil.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/freelist.cyr"
 include "lib/string.cyr"
 include "lib/atomic.cyr"
 include "lib/chrono.cyr"

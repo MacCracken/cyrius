@@ -429,7 +429,7 @@ fn tls_native_available(): i64 {
 # connection back with tls_native_close + reset_via(a). A non-zero `a` MUST be an
 # arena_allocator: sigil's X.509 parse takes the raw arena behind it (_tn_arena), as on the
 # server side (tls_native_new_server_in). The system root set (tls_native_set_ca_system) is
-# shared and lives on the global heap, never in `a`. tls_native_new_client is the a == 0 wrapper.
+# shared and lives on the freelist, never in `a`. tls_native_new_client is the a == 0 wrapper.
 # Issue 2026-09-30-tls-client-memory-and-alert-gaps (b); CHANGELOG [6.6.13].
 fn tls_native_new_client_in(a, host, host_len): i64 {
     var ctx = _tn_ctx_new_in(a, TLS_ROLE_CLIENT);

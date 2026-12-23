@@ -2132,19 +2132,27 @@ var TLS_CA_MAX_ROOTS = 300;
 # at the store. It also took a fixed 300-entry chain scratch (a bundle with more blocks failed
 # whole), a global x509_cert_alloc per block (failures included) and pem_decode_certs' global
 # pool. Issue 2026-09-30-tls-client-memory-and-alert-gaps (e); CHANGELOG [6.6.13].
+# The process-wide system set is built with arena 0 and `alc` = fl_allocator(): every byte it keeps is then on the
+# freelist, which neither alloc_reset() nor the reset of an alloc_push scope reaches (_tn_ca_keep_root), and a load
+# that fails gives back what it took. A root whose parse was refused MEMORY fails the whole set (OOM): it was
+# skipped like a malformed one, and the set stayed short of it. CHANGELOG [6.8.1]
 fn _tn_ca_parse_set(arena, alc, pem, len, is_der, out_skipped): i64 {
     store64(out_skipped, 0);
     if (pem == 0) { return TLS_ERR_INVALID_PARAM; }
     if (len <= 0) { return TLS_ERR_INVALID_PARAM; }
+    var spare = 0;                      # a cert struct no root used yet (_tn_ca_root)
     if (is_der != 0) {
-        var root = x509_cert_alloc_into(arena);
-        if (root == 0) { return TLS_ERR_OOM; }
-        if (x509_parse_into(pem, len, root, arena) != 1) {
+        var root = _tn_ca_root(arena, alc, pem, len, &spare);
+        if (root == TLS_ERR_OOM) { return TLS_ERR_OOM; }
+        if (root == 0) {
             store64(out_skipped, 1);
             return TLS_ERR_CERT_INVALID;
         }
         var set1 = _tn_alloc_a(alc, 16);
-        if (set1 == 0) { return TLS_ERR_OOM; }
+        if (set1 == 0) {
+            _tn_ca_drop(alc, root);
+            return TLS_ERR_OOM;
+        }
         store64(set1, 1);
         store64(set1 + 8, root);
         return set1;
@@ -2155,7 +2163,10 @@ fn _tn_ca_parse_set(arena, alc, pem, len, is_der, out_skipped): i64 {
     var chain = _tn_alloc_a(alc, blocks * 16);
     if (chain == 0) { return TLS_ERR_OOM; }
     var pool = _tn_alloc_a(alc, len);   # DER <= 3/4 of its base64; the bundle bounds the pool
-    if (pool == 0) { return TLS_ERR_OOM; }
+    if (pool == 0) {
+        _tn_ca_drop(alc, chain);
+        return TLS_ERR_OOM;
+    }
     # ⛔ 6.6.14 — the LENIENT decode: a malformed block (an unmatched BEGIN, bad base64) is
     # skipped and the rest decode. The strict pem_decode_certs_into failed the whole bundle on
     # one, so one corrupt block in an OS store installed ZERO roots. Sized as above, the decode
@@ -2163,29 +2174,123 @@ fn _tn_ca_parse_set(arena, alc, pem, len, is_der, out_skipped): i64 {
     # not needed (out_skipped 0): decoded + skipped == blocks, so blocks - stored below counts the
     # decode's skips and the parse's together. CHANGELOG [6.6.14] (sigil 3.13.7).
     var n = pem_decode_certs_lenient_into(pem, len, chain, blocks, pool, len, 0);
-    if (n < 1) {
-        store64(out_skipped, blocks);
-        return TLS_ERR_CERT_INVALID;
+    var set = TLS_ERR_CERT_INVALID;
+    var stored = 0;
+    if (n >= 1) {
+        set = _tn_alloc_a(alc, 8 + n * 8);
+        if (set == 0) { set = TLS_ERR_OOM; }
+        if (set > 0) { stored = _tn_ca_fill_set(arena, alc, set, chain, n, &spare); }
     }
-    var set = _tn_alloc_a(alc, 8 + n * 8);
-    if (set == 0) { return TLS_ERR_OOM; }
+    _tn_ca_drop(alc, chain);            # scratch; a root points into the pool, never into this
+    if (stored > 0) {
+        store64(out_skipped, blocks - stored);   # decode-skipped (bad) + parse-skipped (n - stored)
+        return set;
+    }
+    if (set > 0) {
+        _tn_ca_drop(alc, set);
+        set = TLS_ERR_CERT_INVALID;
+        if (stored < 0) { set = TLS_ERR_OOM; }
+    }
+    _tn_ca_drop(alc, pool);
+    if (set == TLS_ERR_CERT_INVALID) { store64(out_skipped, blocks); }
+    return set;
+}
+
+# Parse the `n` decoded certificates of `chain` (16-byte [der ptr][der len] entries) into `set`. How many were
+# usable (they follow the set's count word, which is written), or TLS_ERR_OOM with every root it kept given back.
+fn _tn_ca_fill_set(arena, alc, set, chain, n, spare): i64 {
     var i = 0;
     var stored = 0;
-    var r = 0;                          # the next cert: allocated only after a success used one
     while (i < n) {
-        if (r == 0) { r = x509_cert_alloc_into(arena); }
-        if (r == 0) { return TLS_ERR_OOM; }
-        if (x509_parse_into(load64(chain + i * 16), load64(chain + i * 16 + 8), r, arena) == 1) {
+        var r = _tn_ca_root(arena, alc, load64(chain + i * 16), load64(chain + i * 16 + 8), spare);
+        if (r == TLS_ERR_OOM) {
+            while (stored > 0) {
+                stored = stored - 1;
+                _tn_ca_drop(alc, load64(set + 8 + stored * 8));
+            }
+            return TLS_ERR_OOM;
+        }
+        if (r != 0) {
             store64(set + 8 + stored * 8, r);
             stored = stored + 1;
-            r = 0;
         }
         i = i + 1;
     }
-    store64(out_skipped, blocks - stored);   # decode-skipped (bad) + parse-skipped (n - stored)
-    if (stored < 1) { return TLS_ERR_CERT_INVALID; }
     store64(set, stored);
-    return set;
+    return stored;
+}
+
+# Give `p` back when the set is built on the freelist. An arena's bytes go with its reset, the global heap's stay.
+fn _tn_ca_drop(alc, p): i64 {
+    if (alc != fl_allocator()) { return 0; }
+    fl_free(p);
+    return 0;
+}
+
+# One root from der[0..dlen), which it keeps pointing into: the parsed certificate, 0 when sigil cannot read it, or
+# TLS_ERR_OOM. `spare` is a cell holding the cert struct an unreadable root left unused (0 = none), so a bundle
+# costs one struct per root it can use.
+fn _tn_ca_root(arena, alc, der, dlen, spare): i64 {
+    if (alc == fl_allocator()) { return _tn_ca_keep_root(der, dlen); }
+    var r = load64(spare);
+    if (r == 0) { r = x509_cert_alloc_into(arena); }
+    if (r == 0) { return TLS_ERR_OOM; }
+    store64(spare, r);
+    var st = _x509_parse_st(der, dlen, r, arena);
+    if (st < 0) { return TLS_ERR_OOM; }
+    if (st != 1) { return 0; }
+    store64(spare, 0);
+    return r;
+}
+
+# The side blocks sigil's parse takes beside the cert struct: an RSA key's 544 bytes (x509_cert_rsa_pubkey) and an
+# ECDSA signature's 96, with room for a third.
+enum TnCaKeep { _TN_RSA_BLOCK_LEN = 544; _TN_KEEP_SCRATCH = 1024; }
+
+# _tn_ca_root for a set that lives as long as the process: ONE freelist block holding the cert struct and its side
+# blocks. sigil's parse draws them from a raw arena, or from alloc() when it is given none, and there is no arena
+# over the freelist: so it parses into stack scratch, and the struct is copied with its two pointers out of the DER
+# (the RSA key, an ECDSA signature) moved to the copies.
+# ⚠ A pointer sigil adds to X509Cert must be moved here too: tls_native_caches_survive_alloc_reset.tcyr walks every
+# word of every kept root for one into the global heap or the stack. CHANGELOG [6.8.1]
+fn _tn_ca_keep_root(der, dlen): i64 {
+    var hdr[_AC_ARENA_HDR_BYTES];
+    var scratch[_TN_KEEP_SCRATCH];
+    var c[X509_CERT_SIZE];
+    var ar = _ac_arena_on(&hdr, &scratch, _TN_KEEP_SCRATCH);
+    if (ar == 0) { return TLS_ERR_OOM; }
+    var out = 0;
+    var st = _x509_parse_st(der, dlen, &c, ar);
+    if (st < 0) { out = TLS_ERR_OOM; }
+    if (st == 1) { out = _tn_ca_keep_copy(&c, der, dlen); }
+    arena_reset(ar);                    # CYRIUS_POISON: its blocks are dead before this frame is
+    return out;
+}
+
+# The freelist copy of the parsed certificate `c` and its side blocks (see above), or TLS_ERR_OOM.
+fn _tn_ca_keep_copy(c, der, dlen): i64 {
+    var rsa = x509_cert_rsa_pubkey(c);
+    var sig = load64(c + 200);                  # sigil's sig_off: a pointer, and sig_len after it
+    var slen = load64(c + 208);
+    if (sig >= der) {
+        if (sig < der + dlen) { slen = 0; }     # the signature stays in the DER
+    }
+    var n = X509_CERT_SIZE + slen;
+    if (rsa != 0) { n = n + _TN_RSA_BLOCK_LEN; }
+    var k = fl_alloc(n);
+    if (k == 0) { return TLS_ERR_OOM; }
+    memcpy(k, c, X509_CERT_SIZE);
+    var p = k + X509_CERT_SIZE;
+    if (rsa != 0) {
+        memcpy(p, rsa, _TN_RSA_BLOCK_LEN);
+        store64(k + 248, p);                    # sigil's rsa_pubkey slot; it has no setter
+        p = p + _TN_RSA_BLOCK_LEN;
+    }
+    if (slen > 0) {
+        memcpy(p, sig, slen);
+        _x509_set_sig(k, p, slen);
+    }
+    return k;
 }
 
 # Install the trust-root set from a PEM (or DER, is_der != 0) bundle — see the block above. Parsed
@@ -2262,12 +2367,19 @@ fn tls_native_ca_skipped(ctx): i64 {
 # ⛔ 6.6.13 — ONE ROOT SET PER PROCESS, SHARED BY EVERY CTX (`_tn_ca_sys_set`). The bytes were
 # cached but every ctx re-parsed them: 271,888 B of no-free heap per call on Arch's 121-block
 # store, and _tls_native_alloc made that call on EVERY native connect. The claim holder now parses
-# the bundle ONCE, onto the GLOBAL heap — never through a caller's allocator, because the set must
-# outlive any arena's reset_via — and publishes it with the bytes, under the same 0 -> 1 -> 2
-# state; tls_native_set_ca_system then stores the pointer and allocates nothing. The set is
+# the bundle ONCE, onto the FREELIST — never through a caller's allocator, because the set must
+# outlive any arena's reset_via, and never with alloc() (below) — and publishes it with the bytes,
+# under the same 0 -> 1 -> 2 state; tls_native_set_ca_system then stores the pointer and allocates nothing. The set is
 # IMMUTABLE: verify_chain and sigil's _x509_verify_link only read a root, and a later install
 # (set_ca_bundle, load_verify_locations) replaces the ctx's pointer, never the set it points at.
 # Issue 2026-09-30-tls-client-memory-and-alert-gaps (b); CHANGELOG [6.6.13].
+#
+# ⛔ 6.8.1 — NOTHING PUBLISHED HERE MAY COME FROM alloc(). The bytes, the set and the Windows policy were on the
+# global heap: alloc_reset() (and the reset of an alloc_push scope the first load ran in) handed that memory out
+# again while the state stayed 2, and the next connect under the default trust read the set out of whatever the
+# program had written there. All of it is from fl_alloc now, for both sets. A load that was refused memory at any
+# point, on Windows too, is rolled back and never published: the next caller tries again.
+# Issue 2026-12-22-native-tls-system-roots-do-not-survive-alloc-reset; CHANGELOG [6.8.1].
 var _tn_ca_state = 0;    # 0 = not loaded · 1 = one thread loading · 2 = published
 var _tn_ca_buf = 0;      # cached bundle bytes                              } valid only
 var _tn_ca_len = 0;      # >0 = bytes · -1 = looked, none readable (cached) } at state 2
@@ -2318,7 +2430,7 @@ fn _tn_ca_load_client(): i64 {
 # for `purpose`.
 # ⚠ Nothing between the claim and the publish may `return`: the state would stay 1 and every later
 # connect would spin forever. The build lives in `_tn_ca_read` and `_tn_ca_parse_set`; the only
-# exits here are the two OOM rollbacks, each of which releases the claim itself.
+# exits here are the two OOM rollbacks, each of which gives back what it took and releases the claim.
 fn _tn_ca_load_into(st, pbuf, plen, pset, pskip, pref, ppol, purpose): i64 {
     # Acquire half: every load of the state is an acquire, so once one sees 2 the loads of the
     # bundle cells, the set and the bytes behind them that follow cannot be satisfied before it —
@@ -2329,7 +2441,7 @@ fn _tn_ca_load_into(st, pbuf, plen, pset, pskip, pref, ppol, purpose): i64 {
         if (s == 0) {
             if (atomic_cas(st, 0, 1) == 1) {
                 var cap = 1048576;              # 1 MiB; system bundles are ~250 KB
-                var buf = alloc(cap);
+                var buf = fl_alloc(cap);
                 if (buf == 0) {
                     atomic_store(st, 0);
                     return TLS_ERR_OOM;
@@ -2338,13 +2450,13 @@ fn _tn_ca_load_into(st, pbuf, plen, pset, pskip, pref, ppol, purpose): i64 {
                 var total = _tn_ca_read(buf, cap, pref, &pol, purpose);
                 var set = 0;
                 var skipped = 0;
-                if (total > 0) {
-                    # Global heap (arena 0, allocator 0): the set outlives every ctx that shares it.
-                    set = _tn_ca_parse_set(0, 0, buf, total, 0, &skipped);
-                    if (set == TLS_ERR_OOM) {
-                        atomic_store(st, 0);
-                        return TLS_ERR_OOM;
-                    }
+                # The freelist: the set outlives every ctx that shares it, and every reset.
+                if (total > 0) { set = _tn_ca_parse_set(0, fl_allocator(), buf, total, 0, &skipped); }
+                if (total == TLS_ERR_OOM || set == TLS_ERR_OOM) {
+                    _tn_pol_free(pol);
+                    fl_free(buf);
+                    atomic_store(st, 0);
+                    return TLS_ERR_OOM;
                 }
                 store64(pbuf, buf);
                 store64(plen, total);
@@ -2400,8 +2512,9 @@ fn _tn_ca_install(ctx, len, set, skipped, pol): i64 {
     return TLS_OK;
 }
 
-# Read the first readable system bundle into `buf` (`cap` bytes). Returns the byte count, or -1
-# when no candidate is readable (the caller caches that). Called only by the claim holder. `refused`
+# Read the first readable system bundle into `buf` (`cap` bytes). Returns the byte count, -1
+# when no candidate is readable (the caller caches that), or TLS_ERR_OOM (Windows: the store could not
+# be read for want of memory, which the caller does not cache). Called only by the claim holder. `refused`
 # receives the roots the store refused (Windows; 0 elsewhere), `ppol` the set's trust policy
 # (Windows; 0 elsewhere — a POSIX bundle is a list of roots and nothing more), `purpose` the
 # TlsChainPurpose the roots must be trusted for — a POSIX bundle has no per-root purpose, so it is
@@ -2752,7 +2865,8 @@ fn _tn_w_pem_put(buf, pos, cap, der, dlen): i64 {
 }
 
 # Append to the trust policy `pol` the issuance bound `bound` of the root der[0..dlen) (the DER is
-# copied: the store's context is released by the walk). 1, or 0 on OOM. The bound list grows by
+# copied, to the freelist as all of a policy is: the store's context is released by the walk). 1, or 0
+# on OOM. The bound list grows by
 # doubling from 8 entries — its capacity follows from its count.
 fn _tn_w_bound_add(pol, der, dlen, bound): i64 {
     var n = load64(pol + 32);
@@ -2763,18 +2877,19 @@ fn _tn_w_bound_add(pol, der, dlen, bound): i64 {
         if ((n & (n - 1)) == 0) { grow = n * 2; }
     }
     if (grow > 0) {
-        var nb = alloc(grow * 24);
+        var nb = fl_alloc(grow * 24);
         if (nb == 0) { return 0; }
         if (n > 0) { memcpy(nb, b, n * 24); }
+        store64(pol + 40, nb);
+        fl_free(b);
         b = nb;
     }
-    var cp = alloc(dlen);
+    var cp = fl_alloc(dlen);
     if (cp == 0) { return 0; }
     memcpy(cp, der, dlen);
     store64(b + n * 24, cp);
     store64(b + n * 24 + 8, dlen);
     store64(b + n * 24 + 16, bound);
-    store64(pol + 40, b);
     store64(pol + 32, n + 1);
     return 1;
 }
@@ -2783,13 +2898,15 @@ fn _tn_w_bound_add(pol, der, dlen, bound): i64 {
 # (the Disallowed store) nor the trust policy `pol` (its deny keys and certs; _tn_pol_new) distrusts —
 # into buf[0..cap) as PEM. A root taken with a NotBefore distrust gets its issuance bound appended to
 # `pol` (6.7.12). The byte count (0 when none qualified); the number refused (policy 2, a root whose key
-# cannot be read against the deny keys, a block that did not fit, or a bound that could not be recorded)
-# is stored at `refused`. Takes the store handles and the policy so the rules can be exercised on
+# cannot be read against the deny keys, a block that did not fit, or a bound with no policy to carry it)
+# is stored at `refused`. TLS_ERR_OOM when a bound could not be recorded for want of memory (6.8.1: that
+# root was refused for the life of the process). Takes the store handles and the policy so the rules can be exercised on
 # stores built in memory (tests/tcyr/crossos/tls_system_trust_store.tcyr). CHANGELOG [6.6.14], [6.7.12]
 fn _tn_w_export(fns, root, dis, buf, cap, refused, purpose, pol): i64 {
     var en = load64(fns + 8);
     var total = 0;
     var nref = 0;
+    var oom = 0;                        # the walk goes on: it releases the contexts
     var bd[16];                         # [has a bound][the bound] (_tn_w_policy)
     var c = callptr(en, root, 0);
     while (c != 0) {
@@ -2813,7 +2930,7 @@ fn _tn_w_export(fns, root, dis, buf, cap, refused, purpose, pol): i64 {
                 if (load64(&bd) == 1) {
                     if (pol == 0) { np = 0 - 1; }   # no policy to carry the bound: refused, never unbounded
                     if (np >= 0) {
-                        if (_tn_w_bound_add(pol, der, dlen, load64(&bd + 8)) == 0) { np = 0 - 1; }
+                        if (_tn_w_bound_add(pol, der, dlen, load64(&bd + 8)) == 0) { np = 0 - 1; oom = 1; }
                     }
                 }
             }
@@ -2823,6 +2940,7 @@ fn _tn_w_export(fns, root, dis, buf, cap, refused, purpose, pol): i64 {
         c = callptr(en, root, c);
     }
     store64(refused, nref);
+    if (oom == 1) { return TLS_ERR_OOM; }
     return total;
 }
 
@@ -2843,8 +2961,9 @@ fn _tn_w_widen(s, w, cap): i64 {
 # it has none) with their count at `pn`, and the other signature hashes go into the 64-byte table
 # `sig` — the policy's layout (_TN_POL_LEN): a {count, ptr} pair for each of the 20, 32, 48 and
 # 64-byte entries, in that order (ptr 0 when none). -1 when it is not a list of this kind (its
-# SubjectAlgorithm is not szOID_DISALLOWED_HASH) or a copy cannot be allocated. An entry of any other
-# length is not applied — see the store header. CHANGELOG [6.7.12], [6.7.14], [6.7.15], [6.7.16]
+# SubjectAlgorithm is not szOID_DISALLOWED_HASH), TLS_ERR_OOM when a copy cannot be allocated (the
+# caller frees what `sig` holds). An entry of any other length is not applied — see the store header.
+# CHANGELOG [6.7.12], [6.7.14], [6.7.15], [6.7.16]
 fn _tn_w_ctl_copy(ctl, pn, sig): i64 {
     store64(pn, 0);
     memset(sig, 0, 64);
@@ -2859,7 +2978,7 @@ fn _tn_w_ctl_copy(ctl, pn, sig): i64 {
     var k = 0;
     while (k < 4) {
         var h = _tn_w_ctl_take(ents, ne, _tn_sig_len_at(k), sig + k * 16);
-        if (h < 0) { return 0 - 1; }
+        if (h < 0) { return h; }
         store64(sig + k * 16 + 8, h);
         k = k + 1;
     }
@@ -2867,7 +2986,7 @@ fn _tn_w_ctl_copy(ctl, pn, sig): i64 {
 }
 
 # The `ne` CTL entries at `ents` whose SubjectIdentifier is exactly `len` bytes, copied back to back
-# into one allocation (returned; 0 when there are none) with their count at `pn`; -1 on OOM.
+# into one freelist block (returned; 0 when there are none) with their count at `pn`; TLS_ERR_OOM.
 fn _tn_w_ctl_take(ents, ne, len, pn): i64 {
     store64(pn, 0);
     var m = 0;
@@ -2877,8 +2996,8 @@ fn _tn_w_ctl_take(ents, ne, len, pn): i64 {
         i = i + 1;
     }
     if (m == 0) { return 0; }
-    var out = alloc(m * len);
-    if (out == 0) { return 0 - 1; }
+    var out = fl_alloc(m * len);
+    if (out == 0) { return TLS_ERR_OOM; }
     var k = 0;
     i = 0;
     while (i < ne) {
@@ -2898,7 +3017,8 @@ fn _tn_w_ctl_take(ents, ne, len, pn): i64 {
 # splits them: the copied 16-byte entries (public-key MD5s, and MD2 / MD5 signature hashes, 6.7.16)
 # with their count at `pn`, the other signature hashes in the 64-byte table `sig`. 0 (and no hashes)
 # when the value is absent (none listed — wine has none), -1 when it is present but cannot be read or
-# parsed: the caller then fails the whole store closed. CHANGELOG [6.7.12], [6.7.14], [6.7.15], [6.7.16]
+# parsed: the caller then fails the whole store closed. TLS_ERR_OOM when memory was refused.
+# CHANGELOG [6.7.12], [6.7.14], [6.7.15], [6.7.16]
 fn _tn_w_ctl_keys(pn, sig): i64 {
     store64(pn, 0);
     memset(sig, 0, 64);
@@ -2928,19 +3048,20 @@ fn _tn_w_ctl_keys(pn, sig): i64 {
     if (r != 0) { return 0 - 1; }
     var n = load32(&cb);
     if (n <= 0) { return 0 - 1; }
-    var raw = alloc(n);
-    if (raw == 0) { return 0 - 1; }
+    var raw = fl_alloc(n);                          # scratch: the context has a copy of its own
+    if (raw == 0) { return TLS_ERR_OOM; }
+    var ctl = 0;
     r = callptr(reg, _TN_W_HKLM, &ws, &wv, _TN_W_RRF_BINARY, 0, raw, &cb) & 0xFFFFFFFF;
-    if (r != 0) { return 0 - 1; }
-    var ctl = callptr(mk, _TN_W_ENC, raw, load32(&cb));
+    if (r == 0) { ctl = callptr(mk, _TN_W_ENC, raw, load32(&cb)); }
+    fl_free(raw);
     if (ctl == 0) { return 0 - 1; }
     var keys = _tn_w_ctl_copy(ctl, pn, sig);
     callptr(fr, ctl);
     return keys;
 }
 
-# Every certificate of the store `st`, copied as [der ptr][der len] pairs (16 B each), its count at
-# `pn`; 0 when it holds none, -1 on OOM.
+# Every certificate of the store `st`, copied to the freelist as [der ptr][der len] pairs (16 B each), its
+# count at `pn`; 0 when it holds none, TLS_ERR_OOM with nothing kept.
 fn _tn_w_store_ders(fns, st, pn): i64 {
     store64(pn, 0);
     var en = load64(fns + 8);
@@ -2951,15 +3072,15 @@ fn _tn_w_store_ders(fns, st, pn): i64 {
         c = callptr(en, st, c);
     }
     if (n == 0) { return 0; }
-    var list = alloc(n * 16);
-    if (list == 0) { return 0 - 1; }
+    var list = fl_alloc(n * 16);
+    if (list == 0) { return TLS_ERR_OOM; }
     var k = 0;
     var bad = 0;
     c = callptr(en, st, 0);
     while (c != 0) {
         if (k < n) {
             var l = load32(c + 16);
-            var cp = alloc(l);
+            var cp = fl_alloc(l);
             if (cp == 0) { bad = 1; }
             if (cp != 0) {
                 memcpy(cp, load64(c + 8), l);
@@ -2970,7 +3091,10 @@ fn _tn_w_store_ders(fns, st, pn): i64 {
         }
         c = callptr(en, st, c);
     }
-    if (bad == 1) { return 0 - 1; }
+    if (bad == 1) {
+        _tn_pol_free_ders(list, k, 16);
+        return TLS_ERR_OOM;
+    }
     store64(pn, k);
     return list;
 }
@@ -2978,30 +3102,37 @@ fn _tn_w_store_ders(fns, st, pn): i64 {
 # The trust policy Windows' explicit distrust gives the system set (_tn_pol_new): the disallowed CTL's
 # public-key entries and signature hashes (every length, 6.7.15), and the Disallowed store `dis`'s
 # certificates; bounds are added by the export. 0 when either cannot be read (the store then fails
-# closed).
+# closed), TLS_ERR_OOM when memory was refused.
 fn _tn_w_store_policy(fns, dis): i64 {
-    var nk = 0;
+    var pol = _tn_pol_new(0, 0, 0, 0, 0, 0);
+    if (pol == 0) { return TLS_ERR_OOM; }
     var sig[64];
-    var keys = _tn_w_ctl_keys(&nk, &sig);
-    if (keys < 0) { return 0; }
-    var nc = 0;
-    var certs = _tn_w_store_ders(fns, dis, &nc);
-    if (certs < 0) { return 0; }
-    var pol = _tn_pol_new(nk, keys, nc, certs, 0, 0);
-    if (pol == 0) { return 0; }
+    var keys = _tn_w_ctl_keys(pol, &sig);
     var k = 0;
-    while (k < 4) {
+    while (k < 4) {                                 # a failed read's lists too: the policy frees them
         _tn_pol_set_sighash(pol, _tn_sig_len_at(k), load64(&sig + k * 16), load64(&sig + k * 16 + 8));
         k = k + 1;
     }
-    return pol;
+    var bad = keys;
+    if (keys >= 0) {
+        store64(pol + 8, keys);
+        var certs = _tn_w_store_ders(fns, dis, pol + 16);
+        bad = certs;
+        if (certs >= 0) {
+            store64(pol + 24, certs);
+            return pol;
+        }
+    }
+    _tn_pol_free(pol);
+    if (bad == TLS_ERR_OOM) { return TLS_ERR_OOM; }
+    return 0;
 }
 
 # The Windows system store for _tn_ca_read: every root Windows trusts as an anchor for `purpose`, as
 # a PEM bundle in buf[0..cap), and the set's trust policy at `ppol`. The byte count, or -1 for no
 # store (crypt32 or a store would not open, the disallowed CTL or the Disallowed store could not be
-# read, or no root qualified) — the caller caches that as TLS_ERR_IO. Writes the refused count
-# through `refused`.
+# read, or no root qualified) — the caller caches that as TLS_ERR_IO — or TLS_ERR_OOM, which it does not
+# cache. Writes the refused count through `refused`.
 fn _tn_ca_read_win(buf, cap, refused, ppol, purpose): i64 {
     store64(refused, 0);
     store64(ppol, 0);
@@ -3017,10 +3148,15 @@ fn _tn_ca_read_win(buf, cap, refused, ppol, purpose): i64 {
     }
     var pol = _tn_w_store_policy(&fns, dis);
     var total = 0 - 1;
-    if (pol != 0) { total = _tn_w_export(&fns, root, dis, buf, cap, refused, purpose, pol); }
+    if (pol == TLS_ERR_OOM) { total = TLS_ERR_OOM; }
+    if (pol > 0) { total = _tn_w_export(&fns, root, dis, buf, cap, refused, purpose, pol); }
     callptr(cl, dis, 0);
     callptr(cl, root, 0);
-    if (total <= 0) { return 0 - 1; }
+    if (total <= 0) {
+        if (pol > 0) { _tn_pol_free(pol); }
+        if (total == TLS_ERR_OOM) { return TLS_ERR_OOM; }
+        return 0 - 1;
+    }
     store64(ppol, pol);
     return total;
 }
@@ -3268,9 +3404,9 @@ fn _tn_leaf_purpose_ok(leaf, purpose): i64 {
 var _TN_POL_LEN = 112;
 
 # A policy from its three lists (counts and pointers as in the layout above), with no signature hashes
-# (_tn_pol_set_sighash adds them); 0 on OOM.
+# (_tn_pol_set_sighash adds them); 0 on OOM. On the freelist: the system sets' policies outlive every reset.
 fn _tn_pol_new(nkeys, keys, ncerts, certs, nbounds, bounds): i64 {
-    var p = alloc(_TN_POL_LEN);
+    var p = fl_alloc(_TN_POL_LEN);
     if (p == 0) { return 0; }
     memset(p, 0, _TN_POL_LEN);
     store64(p, nkeys);
@@ -3280,6 +3416,31 @@ fn _tn_pol_new(nkeys, keys, ncerts, certs, nbounds, bounds): i64 {
     store64(p + 32, nbounds);
     store64(p + 40, bounds);
     return p;
+}
+
+# Free a list of `n` entries of `step` bytes, each starting with a pointer to a freelist block.
+fn _tn_pol_free_ders(list, n, step): i64 {
+    while (n > 0) {
+        n = n - 1;
+        fl_free(load64(list + n * step));
+    }
+    fl_free(list);
+    return 0;
+}
+
+# Free a policy whose every list came from the freelist (a system store's that was not published). 0 is allowed.
+fn _tn_pol_free(pol): i64 {
+    if (pol == 0) { return 0; }
+    fl_free(load64(pol + 8));
+    _tn_pol_free_ders(load64(pol + 24), load64(pol + 16), 16);
+    _tn_pol_free_ders(load64(pol + 40), load64(pol + 32), 24);
+    var k = 0;
+    while (k < 4) {
+        fl_free(load64(pol + _tn_pol_sig_off(_tn_sig_len_at(k)) + 8));
+        k = k + 1;
+    }
+    fl_free(pol);
+    return 0;
 }
 
 # The signature-hash lengths the policy keeps, by index: 20, 32, 48, 64.

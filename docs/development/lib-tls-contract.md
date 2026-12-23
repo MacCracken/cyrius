@@ -629,8 +629,15 @@ libssl's session-cache state machine; this is acknowledged technical debt, not a
     connections: measured at 6.6.13 against a one-certificate P-256 server, 175,208 B for a TLS 1.3
     client and 153,128 B for TLS 1.2, more for a longer chain; a server's mTLS-1.3 worst case fits
     131,072 B;
-  - the shared system root set lives on the global heap, never in `a`, so resetting `a` never
-    disturbs another connection's roots.
+  - the shared system root set lives on the freelist (`lib/freelist.cyr`), never in `a`, so resetting
+    `a` never disturbs another connection's roots.
+- **`alloc_reset()` and an `alloc_push` scope** take back every connection whose memory they own,
+  as they do everything else on the heap. What the native stack keeps for the life of the process
+  is out of their reach: the system root sets, with a Windows store's trust policy, are on the
+  freelist, and the crypto tables are static storage (6.8.1; until then the root sets were on the
+  global heap, and the next connect after a reset read them out of memory that had been issued
+  again). A first load that is refused memory answers
+  `TLS_ERR_OOM` and is not remembered: the next one tries again.
 - **A PEM private key** (a server's in `creds`, or a native client's own key) is decoded once
   per process per distinct key text (6.6.16). The decode and a copy of the text stay on the
   global heap for the life of the process, never in `a`. Every later load of the same text

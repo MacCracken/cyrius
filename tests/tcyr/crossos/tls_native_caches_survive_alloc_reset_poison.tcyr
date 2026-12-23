@@ -1,0 +1,16 @@
+# tls_native_caches_survive_alloc_reset_poison.tcyr — 6.8.1: the rows of
+# tls_native_caches_survive_alloc_reset.tcyr (which says what they pin) under CYRIUS_POISON. There an arena's bytes
+# come from the global heap, so a root set kept in an arena over freelist memory passes the plain run and fails this
+# one, and a read of a block that was given back sees the fill.
+#define CYRIUS_POISON
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/tls.cyr"
+include "tests/fixtures/tls_caches_reset/rows.cyr"
+
+alloc_init();
+cr_rows();
+var r = assert_summary();
