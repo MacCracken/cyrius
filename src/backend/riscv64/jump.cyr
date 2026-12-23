@@ -9,13 +9,14 @@
 # signed, so hi is rounded and lo is what is left, in [-2048, 2047].
 fn _rv_pcrel_hi(rel): i64 { return (rel + 2048) >>> 12; }
 fn _rv_pcrel_lo(rel): i64 { return rel - (_rv_pcrel_hi(rel) << 12); }
-# 1 when an auipc pair does not reach `rel`; said by name.
+# 1 when an auipc pair does not reach `rel`; said by name. The low half is signed, so the pair reaches 2 KiB less than
+# 2 GiB forwards and 2 KiB more back.
 fn _rv_pcrel_far(rel): i64 {
     var hi = _rv_pcrel_hi(rel);
     if (hi >= 0 - 524288 && hi <= 524287) { return 0; }
     _ew("error: riscv64: a jump or an address is ", 40);
     PRNUM(rel);
-    _ew(" bytes from its use, past the 2 GiB an auipc pair reaches\n", 58);
+    _ew(" bytes from its use; an auipc pair reaches 2147481599 forwards and 2147485696 back\n", 83);
     _had_error = 1;
     return 1;
 }
