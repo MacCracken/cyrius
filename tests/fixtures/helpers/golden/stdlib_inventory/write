@@ -8,9 +8,9 @@ stdlib_inventory: 7 modules in 2 families, 6 bench rows read
 <!-- inventory: totals -->
 | family | modules | in a compiler | lines | fns | entered | not measured | ladders | fns taking a length |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| core | 3 | 2 | 166 | 17 | 2/10 | 7 | 10/17 | 2 |
+| core | 3 | 2 | 271 | 25 | 2/10 | 15 | 17/28 | 2 |
 | rest | 4 | 1 | 27 | 14 | 1/12 | 2 | - | 8 |
-| all | 7 | 3 | 193 | 31 | 3/22 | 9 | 10/17 | 10 |
+| all | 7 | 3 | 298 | 39 | 3/22 | 17 | 17/28 | 10 |
 <!-- /inventory -->
 
 ## Families
@@ -26,7 +26,7 @@ Prose between the blocks stays.
 | module | lines | fns | entered | lib | folds | cbt | programs | src | tests | fuzz | bench | ladders | lengths |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|--:|---|
 | `alpha` * | 110 | 10 | 2/10 | 1 | 1 | - | 2 | 1 | 2 | alpha_fill | 5 | 6/12 | 1 + peer, file |
-| `zeta` * | 54 | 7 | - | - | - | - | 1 | - | - | - | - | 4/5 | 1 |
+| `zeta` * | 159 | 15 | - | - | - | - | 1 | - | - | - | - | 11/16 | 1 |
 | `unicode/gamma` | 2 | - | - | - | 1 | - | - | - | - | - | - | - | - |
 <!-- /inventory -->
 <!-- inventory: rest -->
@@ -42,13 +42,13 @@ Prose between the blocks stays.
 |---|---|---|---|---|
 | `lib/alpha.cyr:3` | `alpha_one` | x86, aarch64 | **nothing** | `return x;` |
 | `lib/alpha.cyr:13` | `alpha_fill` | x86 | aarch64's arm | `return len;` |
-| `lib/alpha.cyr:25` | `alpha_load` | aarch64 | x86's arm | `}` |
+| `lib/alpha.cyr:25` | `alpha_load` | aarch64 | **x86's arm** | `}` |
 | `lib/alpha.cyr:34` | `alpha_kind` | x86 | aarch64's arm | `}` |
 | `lib/alpha.cyr:42` | `alpha_width` | x86, aarch64 | its own arm | `}` |
 | `lib/alpha.cyr:62` | `alpha_two` | x86 | **nothing** | `return a;` |
-| `lib/alpha.cyr:68` | - | x86 | **nothing** | `fn alpha_end(a): i64 {` |
+| `lib/alpha.cyr:68` | - | x86 | no arm has code | `fn alpha_end(a): i64 {` |
 | `lib/alpha.cyr:76` | `alpha_end` | aarch64 | **nothing** | `return a;` |
-| `lib/alpha.cyr:84` | `alpha_jump` | x86 | its own arm, at the fn's other ladder | `a = a * 2;` |
+| `lib/alpha.cyr:84` | `alpha_jump` | x86 | nothing: the fn answers at its other ladder | `a = a * 2;` |
 | `lib/alpha.cyr:88` | `alpha_jump` | x86, aarch64 | its own arm | `}` |
 | `lib/alpha.cyr:100` | `alpha_near` | x86 | **nothing** | `return a;` |
 | `lib/alpha.cyr:105` | `alpha_near` | aarch64 | **nothing** | `return a;` |
@@ -56,6 +56,17 @@ Prose between the blocks stays.
 | `lib/zeta.cyr:15` | `zeta_tab` | x86 | **nothing** | `return x;` |
 | `lib/zeta.cyr:28` | `zeta_away` | x86 | **nothing** | `return x;` |
 | `lib/zeta.cyr:36` | `alpha_width` | x86 | **nothing** | `return 0;` |
-| `lib/zeta.cyr:43` | `zeta_own` | x86, a third | its own arm | `return x;` |
+| `lib/zeta.cyr:43` | `zeta_own` | x86, another | **nothing** | `return x;` |
+| `lib/zeta.cyr:53` | `zeta_refused` | x86, aarch64, another | an error that names the fn | `return x;` |
+| `lib/zeta.cyr:70` | `zeta_said` | x86 | nothing, and says why | `return x;` |
+| `lib/zeta.cyr:79` | `zeta_said_to_x86` | aarch64 | **nothing** | `return x;` |
+| `lib/zeta.cyr:88` | `zeta_bytecode` | x86 | **nothing** | `return x;` |
+| `lib/zeta.cyr:100` | `zeta_both` | x86, aarch64 | **x86's arm** | `return p;` |
+| `lib/zeta.cyr:110` | `zeta_first` | x86, aarch64 | aarch64's arm | `}` |
+| `lib/zeta.cyr:119` | `zeta_half` | x86, aarch64 | **nothing** | `p = p * 2;` |
+| `lib/zeta.cyr:126` | `zeta_half` | x86, aarch64 | its own arm | `return p;` |
+| `lib/zeta.cyr:137` | `zeta_other` | aarch64 | **nothing** | `p = p * 2;` |
+| `lib/zeta.cyr:141` | `zeta_other` | x86, another | an error that names the fn | `return p;` |
+| `lib/zeta.cyr:153` | - | x86 | **nothing** | `mod zeta;` |
 <!-- /inventory -->
 the end

@@ -1,0 +1,21 @@
+rc=1
+--- stdout
+lib/alpha.cyr:3 alpha_one: nothing
+lib/alpha.cyr:25 alpha_load: x86's arm
+lib/alpha.cyr:62 alpha_two: nothing
+lib/alpha.cyr:76 alpha_end: nothing
+lib/alpha.cyr:100 alpha_near: nothing
+lib/alpha.cyr:105 alpha_near: nothing
+lib/zeta.cyr:2 zeta_pick: nothing
+lib/zeta.cyr:15 zeta_tab: nothing
+lib/zeta.cyr:28 zeta_away: nothing
+lib/zeta.cyr:36 alpha_width: nothing
+lib/zeta.cyr:43 zeta_own: nothing
+lib/zeta.cyr:79 zeta_said_to_x86: nothing
+lib/zeta.cyr:88 zeta_bytecode: nothing
+lib/zeta.cyr:100 zeta_both: x86's arm
+lib/zeta.cyr:119 zeta_half: nothing
+lib/zeta.cyr:137 zeta_other: nothing
+lib/zeta.cyr:153 -: nothing
+stdlib_inventory: 28 ladders a third architecture reaches, 17 it falls through
+--- stderr
