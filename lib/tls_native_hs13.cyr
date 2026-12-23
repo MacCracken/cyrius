@@ -1441,22 +1441,26 @@ fn tls_native_new_server(cert_chain, cert_len, key, key_len): i64 {
 # this is the protocol-layer wiring. Signing with the loaded key is
 # _tn_sign (the CertificateVerify, _tn_build_cert_verify).
 
-# ⛔ 6.6.16 — A PEM PRIVATE KEY IS DECODED ONCE PER PROCESS, NOT ON EVERY ACCEPT.
+# ⛔ 6.6.16 — A PRIVATE KEY IS DECODED ONCE PER PROCESS, NOT ON EVERY ACCEPT.
 # lib/tls.cyr's server accept builds a ctx from the caller's credentials on EVERY connection and
 # loads them (_tls_native_accept_alloc_in -> tls_native_server_load_creds -> here), and a PEM key
 # went through sigil's pem_decode_privkey each time. That decoder takes its DER scratch from the
 # GLOBAL bump heap (`alloc(pem_len)`), never from the allocator the accept was given, so a
 # long-running server kept pem_len bytes (rounded to 8) of heap per connection, each a decoded
 # copy of its private key: 120 B per request for sandhi's 119-byte Ed25519 key, measured on
-# 6.6.15 with every other per-connection byte in a per-connection arena. A DER key costs 0.
+# 6.6.15 with every other per-connection byte in a per-connection arena.
 #
-# The PEM text does not change between accepts, so its decode is cached. The first load of a
-# given text decodes it once and records sigil's answer: the key material, the algorithm, or the
+# The key's bytes do not change between accepts, so its decode is cached. The first load of a
+# given key decodes it once and records sigil's answer: the key material, the algorithm, or the
 # refusal. The record goes on the FREELIST, because it must outlive every arena's reset_via and
-# alloc_reset(). A later load of the same text copies that answer into its ctx and allocates nothing
+# alloc_reset(). A later load of the same bytes copies that answer into its ctx and allocates nothing
 # outside the ctx's allocator. Same error, same point, same key material as before.
 #
-# ⛔ 6.8.1 — IT WAS alloc()'s. alloc_reset(), or the reset of an alloc_push scope the first load ran
+# 6.8.1 — A DER KEY TOO. It went through sigil's parsers on every accept: it left nothing on the heap
+# and cost under a microsecond, so 6.6.16 let it be. A load that does elliptic-curve work per key cannot.
+# Issue 2026-12-22-tls-server-der-key-parsed-per-accept; CHANGELOG [6.8.1]
+#
+# ⛔ 6.8.1 — THE RECORD WAS alloc()'s. alloc_reset(), or the reset of an alloc_push scope the first load ran
 # in, issued the record's memory again while `_tn_pk_head` still pointed at it: the next load followed
 # whatever was there as a list, or, once the same key was decoded into the same address, a ring, and
 # never returned for another key. ⚠ So no reset clears the cached copy of a key any more, as
@@ -1465,7 +1469,7 @@ fn tls_native_new_server(cert_chain, cert_len, key, key_len): i64 {
 # for a bad key, and a kept one would refuse a good key for the life of the process.
 # Issue 2026-12-22-native-tls-pem-key-cache-does-not-survive-alloc-reset; CHANGELOG [6.8.1]
 #
-# KEYED ON THE TEXT, NOT THE POINTER: sandhi packs a fresh creds struct for every accept, and a
+# KEYED ON THE BYTES, NOT THE POINTER: sandhi packs a fresh creds struct for every accept, and a
 # buffer refilled with another key must not be served the old one.
 #
 # THREAD-SAFE WITHOUT A WAIT: a pooled server loads credentials on every worker at once.
@@ -1476,19 +1480,19 @@ fn tls_native_new_server(cert_chain, cert_len, key, key_len): i64 {
 #   tries the claim again on its next load. Nothing can spin on a holder that will never release
 #   (a child forked while a worker held the claim degrades to the 6.6.15 behaviour), at the cost
 #   of a few duplicate decodes during a cold-start race.
-# At most _TN_PK_CACHE_MAX distinct texts are kept. Past that, a new text decodes on every call,
+# At most _TN_PK_CACHE_MAX distinct keys are kept. Past that, a new key decodes on every call,
 # as before. CHANGELOG [6.6.16]
 var _TN_PK_CACHE_MAX = 32;
 var _tn_pk_head  = 0;    # the newest entry, or 0; every entry is immutable once published
 var _tn_pk_count = 0;    # entries published; written by the claim holder only
 var _tn_pk_claim = 0;    # 0 free · 1 one thread is adding an entry
-# Entry (freelist, never freed): +0 next (older) · +8 PEM length · +16 sigil's answer (32 / 48
-# key-material bytes, or its negative refusal) · +24 SIG_PRIVKEY_* · +32 key material (48 B) ·
-# +80 the PEM text.
+# Entry (freelist, never freed): +0 next (older) · +8 the key's length · +16 sigil's answer (32 / 48
+# key-material bytes, or its negative refusal) · +24 SIG_PRIVKEY_*, the parser that took it · +32 key
+# material (48 B) · +80 the key's bytes as the caller gave them, PEM or DER.
 var _TN_PK_HDR = 80;
 
-# The published entry for this PEM text, or 0.
-fn _tn_pk_find(pem, pem_len): i64 {
+# The published entry for the key at `key`, or 0.
+fn _tn_pk_find(key, key_len): i64 {
     var e = atomic_load(&_tn_pk_head);
     # Acquire half (aarch64): no field or byte of an entry may be read before the head load that
     # published it. x86 (TSO) never reorders loads.
@@ -1496,41 +1500,62 @@ fn _tn_pk_find(pem, pem_len): i64 {
     atomic_fence();
     #endif
     while (e != 0) {
-        if (load64(e + 8) == pem_len) {
-            if (memeq(e + _TN_PK_HDR, pem, pem_len) == 1) { return e; }
+        if (load64(e + 8) == key_len) {
+            if (memeq(e + _TN_PK_HDR, key, key_len) == 1) { return e; }
         }
         e = load64(e);
     }
     return 0;
 }
 
-# pem_decode_privkey(pem, pem_len, kmat, 48, out_algo), with TLS_ERR_OOM for the -1 of a decode that
-# had no memory: its scratch is alloc(pem_len), so the heap that refused it is asked again. Only a -1
-# pays for the question.
-fn _tn_pk_decode(pem, pem_len, kmat, out_algo): i64 {
-    var n = pem_decode_privkey(pem, pem_len, kmat, 48, out_algo);
+# A raw DER key through each typed parser of sigil in turn (the wrong-type ones reject): the bytes of key
+# material written to `kmat`, with SIG_PRIVKEY_* in *out_algo, or -1.
+fn _tn_der_privkey(key, key_len, kmat, out_algo): i64 {
+    store64(out_algo, SIG_PRIVKEY_UNKNOWN);
+    if (ed25519_privkey_from_der(key, key_len, kmat) == 0) {
+        store64(out_algo, SIG_PRIVKEY_ED25519);
+        return 32;
+    }
+    if (ecdsa_p256_privkey_from_der(key, key_len, kmat) == 0) {
+        store64(out_algo, SIG_PRIVKEY_ECDSA_P256);
+        return 32;
+    }
+    if (ecdsa_p384_privkey_from_der(key, key_len, kmat) == 0) {
+        store64(out_algo, SIG_PRIVKEY_ECDSA_P384);
+        return 48;
+    }
+    return 0 - 1;
+}
+
+# Decode the private key at `key` into `kmat` (48 B): PEM text (first byte 0x2D) through sigil's
+# pem_decode_privkey, anything else as DER. The bytes of key material, with SIG_PRIVKEY_* in *out_algo; the
+# decoder's negative refusal; or TLS_ERR_OOM for the -1 of a PEM decode that had no memory: its scratch is
+# alloc(key_len), so the heap that refused it is asked again. Only a -1 pays for the question.
+fn _tn_pk_decode(key, key_len, kmat, out_algo): i64 {
+    if ((load8(key) & 0xFF) != 0x2D) { return _tn_der_privkey(key, key_len, kmat, out_algo); }
+    var n = pem_decode_privkey(key, key_len, kmat, 48, out_algo);
     if (n == 0 - 1) {
-        if (alloc(pem_len) == 0) { return TLS_ERR_OOM; }
+        if (alloc(key_len) == 0) { return TLS_ERR_OOM; }
     }
     return n;
 }
 
-# Claim holder only: decode `pem` once into a new entry and publish it. The entry, or 0 when the
+# Claim holder only: decode `key` once into a new entry and publish it. The entry, or 0 when the
 # cache is full or out of memory (the decode's scratch included: nothing is published then).
-fn _tn_pk_new(pem, pem_len): i64 {
+fn _tn_pk_new(key, key_len): i64 {
     if (_tn_pk_count >= _TN_PK_CACHE_MAX) { return 0; }
-    var e = fl_alloc(_TN_PK_HDR + pem_len);
+    var e = fl_alloc(_TN_PK_HDR + key_len);
     if (e == 0) { return 0; }
     var ao = 0;
-    var n = _tn_pk_decode(pem, pem_len, e + 32, &ao);
+    var n = _tn_pk_decode(key, key_len, e + 32, &ao);
     if (n == TLS_ERR_OOM) {
         fl_free(e);                 # no key material in it: the decoder never started
         return 0;
     }
     store64(e + 16, n);
     store64(e + 24, ao);
-    store64(e + 8, pem_len);
-    memcpy(e + _TN_PK_HDR, pem, pem_len);
+    store64(e + 8, key_len);
+    memcpy(e + _TN_PK_HDR, key, key_len);
     store64(e, _tn_pk_head);
     _tn_pk_count = _tn_pk_count + 1;
     # Release half (aarch64): the whole entry before the head that publishes it.
@@ -1541,12 +1566,12 @@ fn _tn_pk_new(pem, pem_len): i64 {
     return e;
 }
 
-# A miss: add the text's entry if the claim is free. The entry (another thread's, if it published
-# the same text first), or 0 when the claim is taken, the cache is full, or memory is out.
-fn _tn_pk_add(pem, pem_len): i64 {
+# A miss: add the key's entry if the claim is free. The entry (another thread's, if it published
+# the same key first), or 0 when the claim is taken, the cache is full, or memory is out.
+fn _tn_pk_add(key, key_len): i64 {
     if (atomic_cas(&_tn_pk_claim, 0, 1) == 0) { return 0; }
-    var e = _tn_pk_find(pem, pem_len);
-    if (e == 0) { e = _tn_pk_new(pem, pem_len); }
+    var e = _tn_pk_find(key, key_len);
+    if (e == 0) { e = _tn_pk_new(key, key_len); }
     #ifdef CYRIUS_ARCH_AARCH64
     atomic_fence();
     #endif
@@ -1554,25 +1579,21 @@ fn _tn_pk_add(pem, pem_len): i64 {
     return e;
 }
 
-# _tn_pk_decode(pem, pem_len, kmat, out_algo), answered from the cache above: 32 / 48 key-material
+# _tn_pk_decode(key, key_len, kmat, out_algo), answered from the cache above: 32 / 48 key-material
 # bytes written to `kmat`, the decoder's negative refusal, or TLS_ERR_OOM.
-fn _tn_pem_privkey(pem, pem_len, kmat, out_algo): i64 {
-    var e = _tn_pk_find(pem, pem_len);
-    if (e == 0) { e = _tn_pk_add(pem, pem_len); }
-    if (e == 0) { return _tn_pk_decode(pem, pem_len, kmat, out_algo); }
+fn _tn_privkey(key, key_len, kmat, out_algo): i64 {
+    var e = _tn_pk_find(key, key_len);
+    if (e == 0) { e = _tn_pk_add(key, key_len); }
+    if (e == 0) { return _tn_pk_decode(key, key_len, kmat, out_algo); }
     var n = load64(e + 16);
     store64(out_algo, load64(e + 24));
     if (n > 0) { memcpy(kmat, e + 32, n); }
     return n;
 }
 
-# Detect + parse the private key into ctx (KEY_ALGO / KEY_MAT /
-# KEY_MAT_LEN). PEM input ("-----BEGIN", first byte 0x2D) routes to
-# sigil's auto-detecting `pem_decode_privkey`, through the decode-once
-# cache above; raw DER (0x30) tries
-# each typed parser (the wrong-type ones reject). Returns TLS_OK,
-# TLS_ERR_KEY_UNSUPPORTED (RSA or undecodable), TLS_ERR_OOM, or
-# TLS_ERR_INVALID_PARAM.
+# Detect + parse the private key into ctx (KEY_ALGO / KEY_MAT / KEY_MAT_LEN), PEM or DER, through the
+# decode-once cache above. Returns TLS_OK, TLS_ERR_KEY_UNSUPPORTED (RSA — sigil's `0 - SIG_PRIVKEY_RSA` for a
+# PEM one — or undecodable), TLS_ERR_OOM, or TLS_ERR_INVALID_PARAM.
 fn _tn_load_privkey(ctx): i64 {
     var key = load64(ctx + TLS_CTX_OFF_KEY);
     var key_len = load64(ctx + TLS_CTX_OFF_KEY_LEN);
@@ -1581,37 +1602,9 @@ fn _tn_load_privkey(ctx): i64 {
     var kmat = _tn_alloc(ctx, 48);
     if (kmat == 0) { return TLS_ERR_OOM; }
     var algo = SIG_PRIVKEY_UNKNOWN;
-    var klen = 0;
-    if ((load8(key) & 0xFF) == 0x2D) {
-        var ao = 0;
-        var n = _tn_pem_privkey(key, key_len, kmat, &ao);
-        if (n == TLS_ERR_OOM) { return TLS_ERR_OOM; }
-        if (n < 0) {
-            # n == 0 - SIG_PRIVKEY_RSA for a recognized RSA key (parser
-            # arrives in a later sigil tag); any other negative is a
-            # decode failure. Both are unusable here.
-            return TLS_ERR_KEY_UNSUPPORTED;
-        }
-        algo = ao;
-        klen = n;
-    } else {
-        if (ed25519_privkey_from_der(key, key_len, kmat) == 0) {
-            algo = SIG_PRIVKEY_ED25519;
-            klen = 32;
-        } else {
-            if (ecdsa_p256_privkey_from_der(key, key_len, kmat) == 0) {
-                algo = SIG_PRIVKEY_ECDSA_P256;
-                klen = 32;
-            } else {
-                if (ecdsa_p384_privkey_from_der(key, key_len, kmat) == 0) {
-                    algo = SIG_PRIVKEY_ECDSA_P384;
-                    klen = 48;
-                } else {
-                    return TLS_ERR_KEY_UNSUPPORTED;
-                }
-            }
-        }
-    }
+    var klen = _tn_privkey(key, key_len, kmat, &algo);
+    if (klen == TLS_ERR_OOM) { return TLS_ERR_OOM; }
+    if (klen < 0) { return TLS_ERR_KEY_UNSUPPORTED; }
     if (algo == SIG_PRIVKEY_RSA) { return TLS_ERR_KEY_UNSUPPORTED; }
     if (algo == SIG_PRIVKEY_UNKNOWN) { return TLS_ERR_KEY_UNSUPPORTED; }
     store64(ctx + TLS_CTX_OFF_KEY_ALGO,    algo);

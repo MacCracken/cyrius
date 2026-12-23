@@ -1,5 +1,5 @@
 # tls_native_pem_key_once.tcyr — 6.6.16: a native TLS server decodes a PEM private key ONCE, not on
-# every accept, on every host target.
+# every accept, on every host target. 6.8.1: a DER key too.
 #
 # ⛔ THE DEFECT (issue 2026-10-04-sandhi-tls-server-pem-key-decoded-per-accept, measured on 6.6.15):
 # lib/tls.cyr's accept builds a server ctx from the caller's credentials on EVERY connection and
@@ -7,21 +7,23 @@
 # its DER scratch from the GLOBAL heap (alloc(pem_len)), never from the arena tls_accept_alloc_in
 # was given, so a server that rewinds a per-connection arena still kept pem_len bytes (rounded to
 # 8) per connection: 120 B per request for a 119-byte Ed25519 key (sandhi 1.10.7's
-# _server_tls_probe [8]). A DER key cost 0.
+# _server_tls_probe [8]). A DER key cost 0, and went through sigil's parsers on every accept until 6.8.1
+# (issue 2026-12-22-tls-server-der-key-parsed-per-accept).
 #
 # ROWS
 #   - the filed shape: 40 accepts of a 119-byte Ed25519 PKCS#8 PEM through tls_accept_alloc_in,
 #     the arena rewound per accept: 0 B of global heap per accept (6.6.15: 120);
 #   - each key form loads the same algorithm and key material as its DER, and an accept after
 #     the first costs 0 B: Ed25519 PKCS#8, and P-256 / P-384 in PKCS#8 and SEC1, as PEM and DER;
-#     and a client's own key (tls_native_set_client_key, mTLS), which the same code loads;
+#     and a client's own key (tls_native_set_client_key, mTLS), which the same code loads. PEM or DER, the
+#     key is in the cache after its first load, with the parser that took it, and in one place (6.8.1);
 #   - refusals keep the error the accept path gave (TLS_ERR_KEY_UNSUPPORTED from
 #     tls_native_server_load_creds, so tls_accept_alloc_in answers 0), every time, and cost 0 B
 #     from the second on: RSA (PKCS#1 and PKCS#8 PEM, DER), bad base64, no END line, a truncated
 #     body, a certificate, a lone dash, and a label that does not match its body (the PKCS#8 label
 #     around a SEC1 key, and the reverse: the decoder's verdict is kept, not a looser re-parse);
-#   - the cache is keyed on the TEXT: two keys of the same length alternate, and one buffer is
-#     refilled with another key, and each load gets its own key;
+#   - the cache is keyed on the BYTES: two keys of the same length alternate, and one buffer is
+#     refilled with another key, PEM and DER, and each load gets its own key;
 #   - real handshakes: lib/tls.cyr's tls_accept_alloc_in + tls_accept_complete against
 #     tls_native_connect, over the replay transport of tls_native_client_auth.tcyr (one thread,
 #     so it runs on every host): each key form in TLS 1.3 and one PEM per algorithm in TLS 1.2,
@@ -33,7 +35,8 @@
 #     filled is still served from it.
 # MEASURED RED: the 6.6.15 lib fails 24 of the 204 assertions, every growth row whose text reaches
 # the decoder's allocation (a text with no key label, or no END line, never did); 40 accepts of
-# the 119-byte key cost it 4800 B, the filed 120 B each. Every other row holds on both.
+# the 119-byte key cost it 4800 B, the filed 120 B each. Every other row holds on both. 6.8.0's fails the two
+# cache rows of each of the five DER forms (6.8.1).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -270,16 +273,36 @@ fn test_global_entries(): i64 {
     return 0;
 }
 
+# 1 when the cache holds the key at `key` as `algo` with the `n` bytes at `want` (the private cells of
+# lib/tls_native_hs13.cyr).
+fn _pk_cached(key, key_n, algo, want, n): i64 {
+    var e = _tn_pk_find(key, key_n);
+    if (e == 0) { return 0; }
+    if (load64(e + 16) != n) { return 0; }
+    if (load64(e + 24) != algo) { return 0; }
+    return memeq(e + 32, want, n);
+}
+
+# Test-only: an empty cache.
+fn _pk_forget(): i64 {
+    _tn_pk_head = 0;
+    _tn_pk_count = 0;
+    return 0;
+}
+
 # One key form: it loads `algo` and the `n` bytes at `want`, twice, and costs 0 B per accept after
 # the first.
 fn _pk_form(label, cert, cert_n, key, key_n, algo, want, n): i64 {
     println(label);
+    _pk_forget();
     var s = _pk_accept(cert, cert_n, key, key_n);
     assert(s != 0, "  tls_accept_alloc_in accepts the credentials");
     assert_eq(_pk_holds(s, algo, want, n), 1, "  the ctx holds the key's algorithm and key material");
     s = _pk_accept(cert, cert_n, key, key_n);
     assert_eq(_pk_holds(s, algo, want, n), 1, "  …and again on the next accept");
     assert_eq(_pk_growth(cert, cert_n, key, key_n), 0, "  0 B of global heap per accept");
+    assert_eq(_pk_cached(key, key_n, algo, want, n), 1, "  the cache holds it, with the parser that took it");
+    assert_eq(_tn_pk_count, 1, "  in one place, 42 accepts later");
     return 0;
 }
 
@@ -332,7 +355,7 @@ fn _pk_refused(label, key, key_n): i64 {
     return 0;
 }
 
-# The same, plus the growth row (PEM texts only: a DER key never took the decoder).
+# The same, plus the growth row (PEM texts only: a DER key's parsers take no heap).
 fn _pk_refused_pem(label, key, key_n): i64 {
     _pk_refused(label, key, key_n);
     assert_eq(_pk_growth(_pk_ed_crt, 322, key, key_n), 0, "  0 B of global heap per refused accept");
@@ -364,7 +387,7 @@ fn test_refusals(): i64 {
 }
 
 fn test_keyed_on_text(): i64 {
-    test_group("6.6.16 — the cache is keyed on the PEM text, not on its address");
+    test_group("6.6.16 — the cache is keyed on the key's bytes, not on their address");
     var a = _pk_ed_pem_of(1);
     assert_eq(memeq(_pk_ed_pem_of(0 - 1), a, 119), 0, "two made-up keys differ");
     # The armour reproduces openssl's text byte for byte, so the made-up keys are real PEM.
@@ -406,6 +429,14 @@ fn test_keyed_on_text(): i64 {
     memcpy(buf, _pk_ed_pem_of(3), 119);
     assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 119), SIG_PRIVKEY_ED25519, s3, 32), 1,
       "  …and refilled with key 3 again, key 3");
+
+    println("  the same buffer, refilled with DER keys of one length");
+    _pk_ed_make(5, buf);
+    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 48), SIG_PRIVKEY_ED25519, _pk_ed_seed_of(5), 32), 1,
+      "  DER key 5 loads key 5");
+    _pk_ed_make(6, buf);
+    assert_eq(_pk_holds(_pk_accept(_pk_ed_crt, 322, buf, 48), SIG_PRIVKEY_ED25519, _pk_ed_seed_of(6), 32), 1,
+      "  refilled with DER key 6, key 6");
     return 0;
 }
 
@@ -662,6 +693,7 @@ fn test_threads(): i64 {
     test_group("6.6.16 — loaders racing on new keys each get their key, and then the cache");
     if (THREADS_CONCURRENT == 1) { println("  (real threads)"); }
     else { println("  (THREADS_CONCURRENT is 0 here: the racers may run in turn; the rows hold either way)"); }
+    _pk_forget();
     _pk_shared = _pk_ed_pem_of(10);
     _pk_shared_seed = _pk_ed_seed_of(10);
     var i = 0;
@@ -718,6 +750,7 @@ fn test_threads(): i64 {
 
 fn test_capacity(): i64 {
     test_group("6.6.16 — past the cache's capacity, keys still load");
+    _pk_forget();
     var first = _pk_ed_pem_of(100);
     var ok = 0;
     var k = 100;

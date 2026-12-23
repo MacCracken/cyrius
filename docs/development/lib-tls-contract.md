@@ -634,17 +634,17 @@ libssl's session-cache state machine; this is acknowledged technical debt, not a
 - **`alloc_reset()` and an `alloc_push` scope** take back every connection whose memory they own,
   as they do everything else on the heap. What the native stack keeps for the life of the process
   is out of their reach: the system root sets, with a Windows store's trust policy, and the decoded
-  PEM keys are on the freelist, and every other table is static storage (6.8.1; until then the root
+  private keys are on the freelist, and every other table is static storage (6.8.1; until then the root
   sets and the keys were on the global heap, and the next connect or accept after a reset read them
   out of memory that had been issued again). A first load that is refused memory answers
   `TLS_ERR_OOM` and is not remembered: the next one tries again.
-- **A PEM private key** (a server's in `creds`, or a native client's own key) is decoded once
-  per process per distinct key text (6.6.16). The decode and a copy of the text stay on the
-  freelist for the life of the process, never in `a`: neither `reset_via(a)` nor `alloc_reset()`
-  clears them, so a key a server has loaded is in its memory until it exits. Every later load of the same text
-  costs 0 B. At most 32 texts are kept; a further text is decoded on every load, onto the
+- **A private key** (a server's in `creds`, or a native client's own key) is decoded once
+  per process per distinct key: a PEM key since 6.6.16, a DER key since 6.8.1. The decode and a copy of the
+  key's bytes stay on the freelist for the life of the process, never in `a`: neither `reset_via(a)`, `alloc_reset()`
+  nor `tls_close` clears them, so a key a server has loaded is in its memory until it exits. Every later load of the
+  same bytes costs 0 B. At most 32 keys are kept; a further one is decoded on every load, a PEM one onto the
   global heap, as every PEM key was until 6.6.16 (120 B per accept for a 119-byte Ed25519
-  key). A DER key never takes the decoder.
+  key).
 - **libssl** — OpenSSL's own heap: `tls_close` frees the `SSL` and the `SSL_CTX`; `a` does not
   apply; the 48-byte shim is on the global heap.
 

@@ -1,0 +1,7 @@
+# tls_key_pair.txt — 6.8.1: a private key given to native TLS, PEM or DER, is decoded once per process.
+# ⚠ An anchor names the module's text as it stands at 6.8.1. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+der_not_cached lib/tls_native_hs13.cyr _tn_privkey "    if (e == 0) { e = _tn_pk_add(key, key_len); }\n" => "    if (e == 0) {\n        if (load8(key) == 0x2D) { e = _tn_pk_add(key, key_len); }\n    }\n" -> crossos/tls_native_pem_key_once.tcyr "  the cache holds it, with the parser that took it"
+der_parser_lost lib/tls_native_hs13.cyr _tn_pk_new "store64(e + 24, ao);" => "store64(e + 24, SIG_PRIVKEY_ED25519);" -> crossos/tls_native_pem_key_once.tcyr "  the ctx holds the key's algorithm and key material"
+key_found_by_length lib/tls_native_hs13.cyr _tn_pk_find "if (memeq(e + _TN_PK_HDR, key, key_len) == 1) { return e; }" => "return e;" -> crossos/tls_native_pem_key_once.tcyr "  refilled with DER key 6, key 6"
