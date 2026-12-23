@@ -58,9 +58,9 @@ fn fo_changed(): i64 {
 var FO_DB: cstring = "folds_outlive_alloc_reset.db";
 
 fn fo_rm(): i64 {
-    sys_unlink(FO_DB);
-    sys_unlink("folds_outlive_alloc_reset.db.wal");
-    sys_unlink("folds_outlive_alloc_reset.db-wal");
+    xunlink(FO_DB);
+    xunlink("folds_outlive_alloc_reset.db.wal");
+    xunlink("folds_outlive_alloc_reset.db-wal");
     return 0;
 }
 
