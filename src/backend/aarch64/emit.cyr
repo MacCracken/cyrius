@@ -1314,6 +1314,7 @@ fn SYSX_ROW(S, src, dst, shape): i64 {
     EW(S, 0x54000001);                      # b.ne past the body, whose length is known below
     if (shape != SXR_RENUM) { _esx_row_body(S, shape); }
     EW(S, 0xD2800008 | (dst << 5));         # movz x8,#dst
+    if (shape == SXR_PPOLL && _esx_site != 0) { _esx_poll_trap(S); }
     store32(_codebuf_base + skip, 0x54000001 | (((GCP(S) - skip) >> 2) << 5));
     return 0;
 }
@@ -1363,23 +1364,42 @@ fn _esx_row_body(S, shape): i64 {
     return 0;
 }
 
-# poll's int milliseconds (x2) as a {sec, nsec} timespec at [sp,#-16], scratch BELOW sp: ESYSCALL traps right after the
-# row with nothing touching the stack, so no sp adjust is owed. ms < 0 is a NULL timespec (for ever).
+# poll's int milliseconds (w2) as a {sec, nsec} timespec in 16 bytes this row takes off sp and whoever traps gives
+# back: `_esx_poll_trap`, or ESCPOPS at a literal site. ms < 0 is a NULL timespec (for ever). ⛔ Never below sp: a
+# signal frame starts there with the interrupted fp and lr, so a handler that ran between the store and the trap made
+# them the timeout, and a poll of 0 ms sat until the next signal. poll's ms are 32 bits. CHANGELOG [6.8.1]
 fn _esx_ppoll_body(S): i64 {
-    EW(S, 0xF100005F); EW(S, 0x5400016B);   # cmp x2,#0;  b.lt poll_null
+    EW(S, 0xD10043FF);                      # sub sp,sp,#16
+    EW(S, 0x7100005F); EW(S, 0x5400014B);   # cmp w2,#0;  b.lt poll_null
     EW(S, 0xD2807D09);                      # movz x9,#1000
-    EW(S, 0x9AC9084A);                      # udiv x10,x2,x9        tv_sec = ms / 1000
-    EW(S, 0x9B09894B);                      # msub x11,x10,x9,x2    ms - sec * 1000
+    EW(S, 0x1AC9084A);                      # udiv w10,w2,w9        tv_sec = ms / 1000
+    EW(S, 0x1B09894B);                      # msub w11,w10,w9,w2    ms - sec * 1000
     EW(S, 0xD288480C); EW(S, 0xF2A001EC);   # movz x12,#0x4240; movk x12,#0xf,lsl#16   1e6
     EW(S, 0x9B0C7D6B);                      # mul x11,x11,x12       tv_nsec
-    EW(S, 0xD10043ED);                      # sub x13,sp,#16
-    EW(S, 0xA9002DAA);                      # stp x10,x11,[x13]
-    EW(S, 0xAA0D03E2);                      # mov x2,x13
+    EW(S, 0xA9002FEA);                      # stp x10,x11,[sp]
+    EW(S, 0x910003E2);                      # mov x2,sp
     EW(S, 0x14000002);                      # b poll_sig
     EW(S, 0xD2800002);                      # poll_null: movz x2,#0
     EW(S, 0xD2800003);                      # poll_sig:  movz x3,#0            no signal mask
     EW(S, 0xD2800004);                      # movz x4,#0            its size
     return 0;
+}
+
+# Who is running the ELF chain: 0 a literal site (the fold keeps the row's body and ESCPOPS traps), 1 the shared stub,
+# 2 a `#naked` fn's inline chain. Where the number is a run-time value no other call's sp may move, so there the poll
+# row traps itself, gives its 16 bytes back and leaves past the site's own svc: the stub through x30 (its `bl` is right
+# before that svc), the inline chain by a branch ESCPOPS fills in. CHANGELOG [6.8.1]
+var _esx_site = 0;
+var _esx_poll_b = 0 - 1;
+fn _esx_poll_trap(S): i64 {
+    EW(S, 0xD4000001);                      # svc #0
+    EW(S, 0x910043FF);                      # add sp,sp,#16
+    if (_esx_site == 1) {
+        EW(S, 0x910013DE);                  # add x30,x30,#4
+        return EW(S, 0xD65F03C0);           # ret
+    }
+    _esx_poll_b = GCP(S);
+    return EW(S, 0x14000000);               # b past the site's svc
 }
 
 # v6.0.65: SINGLE SOURCE OF TRUTH for "is syscall n safely handled on Mach-O
@@ -1982,7 +2002,7 @@ var _esx_sl = 0;     # alloc()'d list of {code offset, class} pairs, 16 B each
 var _esx_ns = 0;
 var _esx_scap = 0;
 fn _esx_stub_site(S, n): i64 {
-    if (_cur_fn_naked == 1) { ESYSXLAT(S); return 0; }
+    if (_cur_fn_naked == 1) { _esx_site = 2; ESYSXLAT(S); _esx_site = 0; return 0; }
     if (_esx_ns >= _esx_scap) {
         var nc = _esx_scap * 2;
         if (nc < 64) { nc = 64; }
@@ -2014,7 +2034,9 @@ fn ESYSX_STUBS(S): i64 {
                 if (stub < 0) {
                     stub = GCP(S);
                     if (c > 0) { _esx_argc = c; }
+                    _esx_site = 1;
                     ESYSXLAT(S);
+                    _esx_site = 0;
                     _esx_argc = 7;
                     EW(S, 0xD65F03C0);   # ret
                 }
@@ -2089,6 +2111,11 @@ fn ESCPOPS(S, n, lit): i64 {
     _esx_argc = 7;
     ESYSCALL(S);
     _esx_lit_x16 = 0 - 1;
+    if (_esx_poll_b >= 0) {   # a `#naked` fn's poll row comes here, past the svc
+        store32(_codebuf_base + _esx_poll_b, 0x14000000 | (((GCP(S) - _esx_poll_b) >> 2) & 0x3FFFFFF));
+        _esx_poll_b = 0 - 1;
+    }
+    if (lit == 7 && _TARGET_MACHO != 2) { EW(S, 0x910043FF); }   # add sp,sp,#16: poll's timespec
     return 0;
 }
 

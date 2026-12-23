@@ -16,6 +16,11 @@
 # is patched through the disp32 registry rather than at the offset it was emitted at. `_nv_busy`
 # issues its variable getpid after such a body; and a fork through a variable takes the run-time
 # fork fixup (the child must see 0). CHANGELOG [6.7.12]
+# 6.8.1 — poll 7, literal and variable. On ELF-aarch64 it is a ppoll whose timespec the row builds on
+# the stack. The row read all 64 bits of the milliseconds, where poll's are an int (2^32 + 20 waited
+# 49 days), and built the timespec below sp, where a signal frame overwrites it (axis 9 of
+# tests/gates/platform/esysxlat_fold.sh reads the code for that). These rows hold values on the stack
+# across the call: a row that kept its 16 bytes would lose them. CHANGELOG [6.8.1]
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -84,6 +89,21 @@ if (_nv_sleep == 1) {
     store64(&_nv_ts + 8, 2000000);
     assert_eq(syscall(_nv_n, &_nv_ts, 0), 0, "argc 3: nanosleep 35 (2 ms) through a variable");
 }
+
+# A wait gone wrong is ended by the runner's timeout.
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+fn _nv_polls(ms): i64 {
+    var a = 1000; var b = 200;
+    var got = a + (b + syscall(SYS_POLL, 0, 0, ms) * 7) + syscall(_nv_n, 0, 0, ms) * 11;
+    return got + a - b;
+}
+_nv_n = SYS_POLL;
+assert_eq(_nv_polls(0), 2000, "poll 0 ms, literal and variable, inside an expression");
+assert_eq(_nv_polls(3), 2000, "poll 3 ms, literal and variable");
+assert_eq(_nv_polls(4294967296 + 20), 2000, "poll's milliseconds are an int: 2^32 + 20 waits 20 ms");
+#endif
+#endif
 
 # x86: fork through a variable — the child must see 0 (the run-time fork fixup), the parent its pid.
 #ifdef CYRIUS_ARCH_X86

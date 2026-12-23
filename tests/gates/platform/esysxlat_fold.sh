@@ -46,6 +46,21 @@
 #           half (one cmp x16,#2, right after its csneg); a pipe2 59 site at argc 2 keeps only the
 #           pipe halves (the stash before its svc, the store right after its csneg). Axis 6's
 #           variable-number sites and a `#naked` inline chain keep both (x16 is a run-time value).
+#   axis 9  poll's timespec (6.8.1, fails on the old code) is AT sp when the kernel is asked, at a
+#           literal site, in the shared stub and in a `#naked` fn's inline chain, and the 16 bytes are
+#           given back right after the svc; the stub returns past its site's own svc and the inline
+#           chain branches past it. The timespec was at [sp,#-16]: a signal frame starts there with the
+#           interrupted fp and lr, so a handler that ran between the store and the svc (the rest of the
+#           chain, for a variable number) made them the timeout. Measured on a Raspberry Pi, 5,000
+#           signals a second for 6 s, polls of 0 ms that took over 120 us: through a variable 476 to 594
+#           before, 48 to 149 after; getpid in poll's place 12 to 52. Under qemu all three forms return,
+#           inside an expression, and the `#naked` fn finds its return address.
+#
+# mutant: poll_below_sp src/backend/aarch64/emit.cyr _esx_ppoll_body "    EW(S, 0xA9002FEA); " => "    EW(S, 0xA93F2FEA); " -> "axis 9"
+# mutant: poll_literal_keeps_the_slot src/backend/aarch64/emit.cyr ESCPOPS "    if (lit == 7 && _TARGET_MACHO != 2) { EW(S, 0x910043FF); }" => "" -> "axis 9"
+# mutant: poll_stub_traps_twice src/backend/aarch64/emit.cyr _esx_poll_trap "        EW(S, 0x910013DE); " => "" -> "axis 9"
+# mutant: poll_naked_as_a_literal src/backend/aarch64/emit.cyr _esx_stub_site "_esx_site = 2; " => "" -> "axis 9"
+# mutant: poll_naked_traps_twice src/backend/aarch64/emit.cyr ESCPOPS "(GCP(S) - _esx_poll_b)" => "(GCP(S) - 4 - _esx_poll_b)" -> "axis 9"
 #
 # MUTATION LEDGER (measured 6.6.18, outside the gate; (c) re-measured 6.7.9):
 #   (a) bypass the fold (ESYSXLAT without _esx_fold for a literal)  -> axis 1 FAILS (1,804 cmp x8 words)
@@ -165,6 +180,48 @@ rc=0; "$T/ccm" < "$T/twin.cyr" > "$T/nostub.bin" 2> "$T/nostub.err" || rc=$?
 [ "$rc" != 0 ] && grep -q 'reached FIXUP unpatched' "$T/nostub.err" \
     || fail "a driver without ESYSX_STUBS compiled variable-number sites (rc $rc) — FIXUP must refuse, or the output loops on 'bl .'"
 echo "  axis 4: $NSITE variable-number sites, one shared chain ($NROWS rows); $NDRV drivers call ESYSX_STUBS; a driver without it is refused at FIXUP"
+
+# ── axis 9: poll's timespec is never below sp ───────────────────────────────────────────────
+# Before axis 2, whose twins differ on some of this axis's mutants too.
+# One line per poll row found (`sub sp,sp,#16; cmp w2,#0`): how it gives control back when its timespec is
+# stored at sp (stp x10,x11,[sp]), passed as sp (mov x2,sp) and popped right after the svc, else BAD.
+_poll9() { _words "$1" | awk '
+    { w[NR] = $0; v[NR] = strtonum("0x" $0) }
+    END {
+        for (i = 1; i < NR; i++) {
+            if (w[i] != "d10043ff" || w[i + 1] != "7100005f") continue
+            st = 0; mv = 0
+            for (e = i + 2; e < NR && w[e] != "d4000001"; e++) { if (w[e] == "a9002fea") st = 1; if (w[e] == "910003e2") mv = st }
+            if (mv != 1 || w[e + 1] != "910043ff") { print "BAD"; continue }
+            if (w[e + 2] == "910013de" && w[e + 3] == "d65f03c0") { print "stub"; continue }
+            t = e + 2 + and(v[e + 2], 0x3FFFFFF)
+            if (and(v[e + 2], 0xFC000000) == 0x14000000 && w[t - 1] == "d4000001") { print "inline"; continue }
+            print "literal"
+        }
+    }' | sort | tr '\n' ' '; }
+printf 'syscall(7, 0, 0, 0);\n' > "$T/p9l.cyr"
+printf 'var n = 7;\nsyscall(n, 0, 0, 0);\n' > "$T/p9v.cyr"
+printf '%s\n' 'var _fn = 7;' 'var _nk = 5;' '#naked' 'fn _nk_poll() {' '    _nk = syscall(_fn, 0, 0, 1);' \
+    '    asm { 0xC0; 0x03; 0x5F; 0xD6; }' '}' 'fn _in(ms): i64 {' '    var a = 40;' \
+    '    return a + (1 + syscall(7, 0, 0, ms)) + (1 + syscall(_fn, 0, 0, ms));' '}' '_nk_poll();' \
+    'if (_nk == 0) { syscall(60, _in(1)); }' 'syscall(60, 7);' > "$T/p9n.cyr"
+_axis9() {   # <probe> <the forms it holds, sorted>
+    rc=0; "$T/cca" < "$T/p9$1.cyr" > "$T/p9$1.bin" 2> "$T/p9.err" || rc=$?
+    [ "$rc" = 0 ] && [ -s "$T/p9$1.bin" ] || fail "axis 9: the poll probe $1 did not compile (rc $rc): $(head -3 "$T/p9.err")"
+    got=$(_poll9 "$T/p9$1.bin")
+    [ "$got" = "$2 " ] || fail "axis 9: poll rows in probe $1: ${got:-none}— want $2 (BAD: the timespec is not at sp at the svc, or its 16 bytes are not given back)"
+}
+_axis9 l "literal"
+_axis9 v "stub"
+_axis9 n "inline literal stub"
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    chmod +x "$T/p9n.bin"
+    rc=0; (cd "$T" && timeout 30 qemu-aarch64 ./p9n.bin > /dev/null 2>&1) || rc=$?
+    [ "$rc" = 42 ] || fail "axis 9: the poll probe exited $rc (want 42; 7 = the #naked poll's answer, 124 = hung)"
+    echo "  axis 9: poll's timespec is at sp at a literal site, in the stub and in a #naked chain, and given back; all three return under qemu"
+else
+    echo "  axis 9: poll's timespec is at sp in all three forms (the qemu run SKIPPED: qemu-aarch64 absent)"; skips=$((skips + 1))
+fi
 
 # ── axis 2: every literal site makes the syscall its runtime-chain twin makes ───────────────
 if command -v qemu-aarch64 >/dev/null 2>&1; then

@@ -160,7 +160,8 @@ fi
 # movz x8,#imm = 0xD2800000 | imm<<5 | 8              -> mask 0xFFE0001F == 0xD2800008
 # The Rn / Rd fields are part of the masks on purpose: without them the arg-shift words
 # (movz x1/x2/x3, cmp x2) decode into plausible-but-wrong rows. A row's movz is its LAST word:
-# the one just before the word its b.ne lands on.
+# the one just before the word its b.ne lands on. poll's row goes on for four words: it traps itself and
+# leaves (svc #0; add sp,sp,#16; add x30,x30,#4; ret), esysxlat_fold.sh axis 9.
 rc=0; "$CC" < src/main_aarch64.cyr > "$D/cca" 2> "$D/cca.err" || rc=$?
 [ "$rc" = 0 ] && [ -s "$D/cca" ] || { echo "FAIL: esysxlat_row_order: the aarch64 cross compiler did not build (rc $rc): $(head -2 "$D/cca.err")"; exit 1; }
 chmod +x "$D/cca"
@@ -173,6 +174,7 @@ END {
     for (i = 1; i < NR; i++) {
         if (and(w[i], 0xFFC003FF) != 0xF100011F || and(w[i + 1], 0xFF00001F) != 0x54000001) continue
         e = i + 1 + and(rshift(w[i + 1], 5), 0x7FFFF)
+        if (w[e - 4] == 0xD4000001 && w[e - 3] == 0x910043FF && w[e - 2] == 0x910013DE && w[e - 1] == 0xD65F03C0) e -= 4
         if (and(w[e - 1], 0xFFE0001F) != 0xD2800008) { print and(rshift(w[i], 10), 0xFFF), "no-movz-x8"; continue }
         print and(rshift(w[i], 10), 0xFFF), and(rshift(w[e - 1], 5), 0xFFFF)
     }
