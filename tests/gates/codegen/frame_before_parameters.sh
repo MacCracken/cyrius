@@ -10,12 +10,13 @@
 # of 40,000,000 closure calls and 161 of 4,000,000 Futures were wrong; none since.
 #
 # The row is the code itself, for a signal cannot be timed to three instructions: in one program with a plain fn, an
-# enum constructor, closures of two and of nine parameters, a capturing one, and an `async fn`, the instruction after
-# each `<frame pointer> = sp` lowers sp. A row for every driver but cx, whose stack no signal reaches; a program that
-# runs here is run too.
+# enum constructor, closures of two and of nine parameters, a capturing one, an `async fn` and a fn with nothing to keep,
+# the instruction after each `<frame pointer> = sp` lowers sp (the last one's by 0). A row for every driver but cx, whose
+# stack no signal reaches; a program that runs here is run too.
 #
 # mutant: closure_params_first src/frontend/parse/expr/factor.cyr _pf_closure "    var cl_frame_patch = ESUBRSP(S);\n" => "    var cl_frame_patch = 0;\n" -> "frame:"
 # mutant: async_params_first src/frontend/parse/fn/def.cyr _async_emit_constructor "    var frame_patch = ESUBRSP(S);\n" => "    var frame_patch = 0;\n" -> "frame:"
+# mutant: empty_frame_unread tests/gates/codegen/frame_before_parameters.sh lowers "00010113" => "00000013" -> "frame: rv64:"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (an emulator is missing), named.
@@ -40,16 +41,17 @@ var pool: i64[64];
 fn alloc(n): i64 { return &pool; }
 enum Shape { Dot; Box(w, h, d); }
 fn direct(a, b, c): i64 { if (a) { return b; } return c; }
+fn empty(): i64 { return 4; }
 async fn later(a, b, c): i64 { return b; }
 var two = |a, b| { return b; };
 var nine = |a, b, c, d, e, f, g, h, i| { return i; };
 fn cap(n): i64 { var f = |a| { return n; }; return 0; }
 var box = Box(1, 2, 3);
 var fut = later(1, 42, 3);
-cap(4);
+cap(empty());
 syscall(60, direct(1, 42, 3));
 EOS
-FNS=9   # alloc, Box, direct, later's body and its constructor, two, nine, cap, and the closure in cap
+FNS=10  # alloc, Box, direct, empty, later's body and its constructor, two, nine, cap, and the closure in cap
 
 # <image> <backend>: the instruction after each one that sets the frame pointer, a line each
 after() {
@@ -61,12 +63,12 @@ after() {
     esac
 }
 # x86_64: sub rsp, imm32 / imm8, or PE's probed `mov eax, imm32`. aarch64: sub sp, sp, #imm. riscv64: addi sp, sp, -imm,
-# the lui of a frame past 4 KiB, or the nop of an empty one
+# the lui of a frame past 4 KiB, or the addi sp, sp, 0 of an empty one
 lowers() {
     case $1 in
         x86) echo '^(4881ec|4883ec|b8)' ;;
         aarch64) echo '^d1[0-7][0-9a-f][0-9a-f][37bf]ff$' ;;
-        riscv64) echo '^([89a-f][0-9a-f][0-9a-f]10113|[0-9a-f]{5}2b7|00000013)$' ;;
+        riscv64) echo '^([89a-f][0-9a-f][0-9a-f]10113|[0-9a-f]{5}2b7|00010113)$' ;;
     esac
 }
 
