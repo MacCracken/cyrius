@@ -17,8 +17,8 @@
 # zz_from_home, CYRIUS_HOME's defines zz_from_chome. `mc.cyr` calls only zz_from_chome and
 # `mh.cyr` only zz_from_home, so a wrong selection fails the compile with the reachable-undefined
 # refusal, and no selection fails it with `cannot open include file`. That lets one matrix cover
-# every Linux-targeted compiler built from this tree: x86, the aarch64 cross, cx, the
-# Linux-hosted PE cross, the native aarch64 fork under qemu-aarch64 (the openat branch), and the
+# every Linux-hosted compiler built from this tree (tests/gates/drivers.inc: x86, the aarch64
+# cross, cx, the PE cross, the native aarch64 fork under qemu-aarch64 — the openat branch) and the
 # seed's gen1 (6.7.21: the one compiler left on the /proc read — the others take the environment
 # off their initial stack, so the read-boundary rows bite on gen1 alone). The x86 and gen1 rows
 # also RUN the binary (exit 22 = CYRIUS_HOME's, 11 = HOME's). The macOS forks and the PE-native
@@ -48,13 +48,14 @@
 #                                                                  knobs: drift_nowarn*, drift_strict_*)
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 G=include_fallback_cyrius_home
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 [ -r /proc/self/environ ] || { echo "SKIP: $G: no /proc/self/environ on this host — the fallback is Linux-only"; exit 77; }
 VER=$(sed -n 's/^var _VERSION_TOOLCHAIN *= *"\(.*\)";.*/\1/p' "$R/src/version_str.cyr")
 [ -n "$VER" ] || { echo "FAIL: $G: could not read _VERSION_TOOLCHAIN from src/version_str.cyr"; exit 1; }
-QEMU=$(command -v qemu-aarch64 2>/dev/null || true)
 
 # ── the compilers: label, binary, runner, whether its output runs here ──────────────────────────
 mkdir -p "$T/cc"
@@ -67,16 +68,18 @@ else
     [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
     cd "$R" || exit 1
     "$CC" < src/main.cyr > "$T/cc/x86" 2> "$T/eb" || { echo "FAIL: $G: could not build src/main.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-    "$CC" < src/main_aarch64.cyr > "$T/cc/aarch64" 2> "$T/eb" || { echo "FAIL: $G: could not build src/main_aarch64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-    "$CC" < src/main_cx.cyr > "$T/cc/cx" 2> "$T/eb" || { echo "FAIL: $G: could not build src/main_cx.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-    "$CC" < src/main_win.cyr > "$T/cc/pe_cross" 2> "$T/eb" || { echo "FAIL: $G: could not build src/main_win.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-    chmod +x "$T/cc/x86" "$T/cc/aarch64" "$T/cc/cx" "$T/cc/pe_cross"
-    {
-        echo "x86 $T/cc/x86 - 1"
-        echo "aarch64 $T/cc/aarch64 - 0"
-        echo "cx $T/cc/cx - 0"
-        echo "pe_cross $T/cc/pe_cross - 0"
-    } >> "$T/compilers"
+    chmod +x "$T/cc/x86"
+    CC="$T/cc/x86"   # it builds the rest
+    drv_legs "$T/cc" here || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
+    while IFS='|' read -r l c d; do
+        n=0; [ "$(drv "$d" runs)" != direct ] || n=1
+        # an emulated one without its script: a shell between `env -i` and the compiler would reorder the environment
+        case $(drv "$d" here) in
+            direct) echo "$l $c - $n" >> "$T/compilers" ;;
+            *) echo "$l $c.bin $(command -v "$(drv "$d" here)") $n" >> "$T/compilers" ;;
+        esac
+    done < "$T/cc/legs"
+    sed 's/^/  SKIP (named): the compiler /' "$T/cc/legs.skip"
     # gen1, the seed's first compiler (bootstrap/asm assembles bootstrap/cybs.cyr, cybs compiles
     # src/main.cyr: scripts/seed-derive-cycc.sh's steps 1 and 3). cybs emits no landing store, so
     # gen1's `_args_sp0` stays 0 and it is the ONE compiler that still reads /proc/self/environ —
@@ -88,14 +91,6 @@ else
         || { echo "FAIL: $G: could not build gen1 (seed -> cybs -> gen1)"; sed -n 1,3p "$T/eb"; exit 1; }
     chmod +x "$T/cc/gen1"
     echo "gen1 $T/cc/gen1 - 1" >> "$T/compilers"
-    if [ -n "$QEMU" ]; then
-        "$T/cc/aarch64" < src/main_aarch64_native.cyr > "$T/cc/aarch64_native" 2> "$T/eb" \
-            || { echo "FAIL: $G: could not build src/main_aarch64_native.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-        chmod +x "$T/cc/aarch64_native"
-        echo "aarch64_native $T/cc/aarch64_native $QEMU 0" >> "$T/compilers"
-    else
-        echo "  SKIP (named): the aarch64-native fork (the openat branch) — qemu-aarch64 is not installed"
-    fi
 fi
 
 # ── the homes ───────────────────────────────────────────────────────────────────────────────────

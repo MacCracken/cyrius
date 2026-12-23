@@ -28,6 +28,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: pp_operand_not_a_name_warns: no compiler at $CC"; exit 1; }
@@ -130,11 +131,11 @@ fi
 
 # F: the forks share the preprocessor
 printf '#define AA\n#ifdef AA;\nsyscall(60, 3);\n#endif\nsyscall(60, 4);\n' > "$D/w/m.cyr"
-for fk in aarch64:src/main_aarch64.cyr cx:src/main_cx.cyr pe:src/main_win.cyr; do
-    nm=${fk%%:*}
-    "$CC" < "${fk#*:}" > "$D/cc_$nm" 2> "$D/cc_$nm.err" && [ -s "$D/cc_$nm" ] || { bad "F $nm: ${fk#*:} does not build"; continue; }
-    chmod +x "$D/cc_$nm"
-    rc=0; ( cd "$D/w" && "$D/cc_$nm" < m.cyr > f.bin 2> f.err ) || rc=$?
+mkdir "$D/cc"
+for d in $(drivers here=direct driver!=main); do
+    nm=$(drv "$d" label)
+    drv_cc "$d" "$D/cc" || { bad "F $nm: $DRV_WHY"; continue; }
+    rc=0; ( cd "$D/w" && "$D/cc/$d" < m.cyr > f.bin 2> f.err ) || rc=$?
     diag=$(grep '^warning:' "$D/w/f.err" || true)
     if [ "$rc" -eq 0 ] && [ -s "$D/w/f.bin" ] && [ "$diag" = "warning:<source>:2:8: #ifdef reads the name 'AA;'$NM" ]; then ok "F $nm warns and compiles"
     else bad "F $nm warns and compiles: rc $rc [$diag]"; fi

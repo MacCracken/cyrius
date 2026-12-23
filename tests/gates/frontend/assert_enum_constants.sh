@@ -58,6 +58,7 @@
 #   `_enum_qual_bad` without its --syntax-only stand-down -> RED EQC3 on every leg
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: assert_enum_constants: no build/cycc"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: assert_enum_constants: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -221,17 +222,16 @@ printf '%s\n%s\n' "$HDR" 'fn f(): i64 { #assert E.EB == 4; var b[E.EB]; return 3
 #assert E.EB == 4;
 var buf[E.EB];
 syscall(60, f());' > "$D/x.cyr"
-for fork in main_aarch64 main_cx; do
-    if "$CC" < "src/$fork.cyr" > "$D/cc_$fork" 2>/dev/null; then
-        chmod +x "$D/cc_$fork"
-        "$D/cc_$fork" < "$D/x.cyr" > "$D/x_$fork" 2> "$D/x_$fork.err" || { bad "$fork: qualified forms refused:"; grep '^error' "$D/x_$fork.err" | head -2; }
+for fork in $(drivers sample=yes); do
+    if drv_cc "$fork" "$D"; then
+        "$D/$fork" < "$D/x.cyr" > "$D/x_$fork" 2> "$D/x_$fork.err" || { bad "$fork: qualified forms refused:"; grep '^error' "$D/x_$fork.err" | head -2; }
         # 6.6.11 (N4): and the wrong-enum form is refused there too
         printf '%s\n%s\n' "$HDR" 'fn f(): i64 { return F.EB; }
 syscall(60, f());' > "$D/xw.cyr"
-        if "$D/cc_$fork" < "$D/xw.cyr" > /dev/null 2> "$D/xw_$fork.err"; then bad "$fork: F.EB compiled, want refused"
+        if "$D/$fork" < "$D/xw.cyr" > /dev/null 2> "$D/xw_$fork.err"; then bad "$fork: F.EB compiled, want refused"
         else grep -q "'EB' is not a variant of 'F'" "$D/xw_$fork.err" || bad "$fork: F.EB refused for another reason: $(head -1 "$D/xw_$fork.err")"; fi
     else
-        bad "$fork: cross-compiler build failed"
+        bad "$fork: $DRV_WHY"
     fi
 done
 

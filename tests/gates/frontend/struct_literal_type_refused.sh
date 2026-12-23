@@ -93,6 +93,7 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: compiler $CC missing"; exit 77; }
@@ -843,18 +844,18 @@ fn run(): i64 { G = P { 5 }; return 0; }
 var r = run();
 syscall(60, G.a);
 '
-for xl in aarch64 cx; do
-    if cat "src/main_$xl.cyr" | "$CC" > "$D/cycc_$xl" 2>/dev/null && [ -s "$D/cycc_$xl" ]; then
-        chmod +x "$D/cycc_$xl"
+for d in $(drivers sample=yes); do
+    xl=${d#main_}
+    if drv_cc "$d" "$D"; then
         printf '%s' "$X1SRC" > "$D/x.cyr"
-        xr=0; cat "$D/x.cyr" | "$D/cycc_$xl" > "$D/x.bin" 2>"$D/x.err" || xr=$?
+        xr=0; cat "$D/x.cyr" | "$D/$d" > "$D/x.bin" 2>"$D/x.err" || xr=$?
         if [ "$xr" != 0 ] && [ "$(grep -E '^(error|warning)' "$D/x.err")" = "error:<source>:3:21: $MS" ]; then
             printf '  ok(one error): X %-30s\n' "$xl"; pass=$((pass+1))
         else
             printf '  FAIL: X %-38s rc %s: %s\n' "$xl" "$xr" "$(grep -E '^(error|warning)' "$D/x.err" | tr '\n' '|')"; fail=$((fail+1))
         fi
     else
-        printf '  FAIL: X %-38s could not build src/main_%s.cyr\n' "$xl" "$xl"; fail=$((fail+1))
+        printf '  FAIL: X %-38s %s\n' "$xl" "$DRV_WHY"; fail=$((fail+1))
     fi
 done
 

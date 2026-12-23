@@ -75,6 +75,7 @@
 #                                                                         fixups (0 and 0, want 4 and 2)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 fail() { echo "FAIL esysxlat_fold: $1" >&2; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL esysxlat_fold: mktemp -d"; exit 1; }
@@ -148,7 +149,9 @@ NROWS=$(printf '%s\n' "$ESRC" | grep -c . || true)
 [ "$NROWS" -ge 40 ] || fail "decoded only $NROWS ELF rows from ESYSXLAT — the reader or the emitter shape moved"
 N4=$(_ncmp8 "$T/twin.bin")
 [ "$N4" = "$NROWS" ] || fail "$N4 cmp x8,#imm words for $NSITE variable-number sites — want exactly one shared chain ($NROWS rows), not one per site"
-for d in main_aarch64 main_aarch64_native main_aarch64_macho; do
+NDRV=0
+for d in $(drivers backend=aarch64); do
+    NDRV=$((NDRV + 1))
     awk '/^EEXIT\(S\);/ {e = NR} /^ESYSX_STUBS\(S\);/ {s = NR} /^FIXUP\(S\);/ {f = NR} END {exit !(e && s && f && e < s && s < f)}' \
         "$ROOT/src/$d.cyr" || fail "src/$d.cyr does not call ESYSX_STUBS(S) between EEXIT(S) and FIXUP(S)"
 done
@@ -163,7 +166,7 @@ chmod +x "$T/ccm"
 rc=0; "$T/ccm" < "$T/twin.cyr" > "$T/nostub.bin" 2> "$T/nostub.err" || rc=$?
 [ "$rc" != 0 ] && grep -q 'reached FIXUP unpatched' "$T/nostub.err" \
     || fail "a driver without ESYSX_STUBS compiled variable-number sites (rc $rc) — FIXUP must refuse, or the output loops on 'bl .'"
-echo "  axis 4: $NSITE variable-number sites, one shared chain ($NROWS rows); 3 drivers call ESYSX_STUBS; a driver without it is refused at FIXUP"
+echo "  axis 4: $NSITE variable-number sites, one shared chain ($NROWS rows); $NDRV drivers call ESYSX_STUBS; a driver without it is refused at FIXUP"
 
 # ── axis 2: every literal site makes the syscall its runtime-chain twin makes ───────────────
 if command -v qemu-aarch64 >/dev/null 2>&1; then

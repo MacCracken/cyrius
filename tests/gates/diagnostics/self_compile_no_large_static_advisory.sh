@@ -12,8 +12,7 @@
 # CHANGELOG [6.7.17] (issues/archived/2026-10-13-self-compile-prints-large-static-advisory.md)
 #
 # Rows (each: rc 0, non-empty output, no `large static data` line on stderr):
-#   host     the x86_64 stage compiler compiles every fork source (main, main_win,
-#            main_x86_macho, main_aarch64, main_aarch64_macho, main_cx)
+#   host     the x86_64 stage compiler compiles every fork source (src/main*.cyr)
 #   selfhost each host's own self-compile shape: the PE cross compiler on main_win (cass),
 #            CYRIUS_MACHO=1 on main_x86_macho (ach), the aarch64 cross compiler on main_aarch64
 #            and main_aarch64_native (pi) and CYRIUS_MACHO_ARM=1 on main_aarch64_macho (ecb)
@@ -24,13 +23,16 @@
 # stale build/ binary. Mach-O and PE output is produced on Linux (it is not run here).
 #
 # Mutation (6.7.17): `var _ts_cst[8192];` restored (the pointer and _ts_cst_buf() reverted) ->
-# 5 rows RED: host main / main_win / main_x86_macho and selfhost-pe / selfhost-x86-macho.
+# 5 rows RED: host main / main_win / main_x86_macho and selfhost-pe / selfhost-x86-macho
+# (the rows selfhost-win / selfhost-x86m since 6.8.1).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: self_compile_no_large_static_advisory: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL self_compile_no_large_static_advisory: no compiler at $CC"; exit 1; }
 cd "$R" || exit 1
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 "$CC" < src/main.cyr > "$T/x86" 2>"$T/eb" || { echo "FAIL self_compile_no_large_static_advisory: stage1 build failed"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/x86"
 
@@ -55,21 +57,19 @@ row() {
   return 0
 }
 
-for f in main main_win main_x86_macho main_aarch64 main_aarch64_macho main_cx; do
-  # the PE and aarch64 cross compilers built here are the next rows' compilers
+for f in $(drivers); do
+  # the cross compilers built here are the next rows' compilers
   row host "$T/x86" "src/$f.cyr" - "$T/bin_$f"
 done
 
 # the self-host shapes: each host's compiler (built above from source) on the source it self-hosts
-if [ -x "$T/bin_main_win" ]; then
-  row selfhost-pe "$T/bin_main_win" src/main_win.cyr -
-else echo "  FAIL: selfhost-pe: no PE cross compiler was built"; fail=$((fail + 1)); fi
-row selfhost-x86-macho "$T/x86" src/main_x86_macho.cyr CYRIUS_MACHO=1
-if [ -x "$T/bin_main_aarch64" ]; then
-  row selfhost-aarch64 "$T/bin_main_aarch64" src/main_aarch64.cyr -
-  row selfhost-aarch64-native "$T/bin_main_aarch64" src/main_aarch64_native.cyr -
-  row selfhost-arm64-macho "$T/bin_main_aarch64" src/main_aarch64_macho.cyr CYRIUS_MACHO_ARM=1
-else echo "  FAIL: selfhost-aarch64: no aarch64 cross compiler was built"; fail=$((fail + 1)); fi
+# — a cross compiler itself, any other driver the one that builds it for its own system (drivers.inc's `by`, under
+# `env`). cx is no self-host: a .cyx is a program for cxvm.
+for f in $(drivers driver!=main target!=cyx); do
+  if [ "$(drv "$f" here)" = direct ]; then by=$f; ev=-; else by=$(drv "$f" by); ev=$(drv "$f" env); fi
+  if [ -x "$T/bin_$by" ]; then row "selfhost-$(drv "$f" label)" "$T/bin_$by" "src/$f.cyr" "$ev"
+  else echo "  FAIL: selfhost-$(drv "$f" label): src/$by.cyr was not built"; fail=$((fail + 1)); fi
+done
 
 # control: the advisory still fires on a program that has the static data
 printf 'var big[20000];\nvar r = 1;\n' > "$T/big.cyr"

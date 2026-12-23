@@ -58,6 +58,8 @@ cd "$R" || { echo "FAIL: float_locals_in_v_registers: cannot cd to $R"; exit 1; 
 G=float_locals_in_v_registers
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 . "$R/tests/gates/gate.inc"
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 trap 'rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null
 command -v llvm-objdump > /dev/null 2>&1 || { echo "FAIL: $G: llvm-objdump is not installed - aarch64 code cannot be read"; exit 1; }
@@ -269,7 +271,8 @@ fi
 # CYRIUS_REGALLOC_PICKER_CAP=0 (the bisection knob: every local in its slot) and CYRIUS_REGALLOC_DUMP=1 reach the
 # aarch64 class as they reach x86's: every aarch64 fork calls `_ra_knobs()` (src/backend/common/runtime.cyr) before
 # PREPROCESS. None did: the class could be neither turned off nor dumped (`PICKER_CAP=0` wrote the default's bytes).
-for f in src/main_aarch64.cyr src/main_aarch64_macho.cyr src/main_aarch64_native.cyr; do
+for d in $(drivers backend=aarch64); do
+    f="src/$d.cyr"
     lk=$(sed 's/#.*//' "$f" | grep -nE '^_ra_knobs\(\);' | head -1 | cut -d: -f1) || true
     lp=$(sed 's/#.*//' "$f" | grep -nE '^PREPROCESS\(S\);' | head -1 | cut -d: -f1) || true
     if [ -n "$lk" ] && [ -n "$lp" ] && [ "$lk" -lt "$lp" ]; then ok "(6) $f reads the register classes' knobs before PREPROCESS"

@@ -17,10 +17,10 @@
 # ROWS
 #   L1-L4  the Linux compiler (unchanged): drifted + STRICT rc 1, the error, nothing written; drifted
 #          rc 0 + the warning; CYRIUS_NO_WARN_PIN_DRIFT=1 silent; a matching pin silent
-#   S1     the PE compiler and the x86_64 / arm64 Mach-O compilers built from this tree carry the
-#          check (its error and warning text); the Mach-O ones cannot run here — ecb and ach ran the
-#          probe by hand (see the CHANGELOG)
-#   S2     each of the three CALLS it: neither `_check_cyml_pin_drift` nor `_env_var_is_1` is in the
+#   S1     every compiler for another host than this box's (tests/gates/drivers.inc: aarch64 Linux, PE,
+#          x86_64 / arm64 Mach-O), built from this tree, carries the check (its error and warning text);
+#          the Mach-O ones cannot run here — ecb and ach ran the probe by hand (see the CHANGELOG)
+#   S2     each of them CALLS it: neither `_check_cyml_pin_drift` nor `_env_var_is_1` is in the
 #          build's CYRIUS_DCE_VERBOSE=1 dead-fn list
 #   W1-W6  (wine, named SKIP without it) cycc.exe: drifted + STRICT rc 1, the exact error, an empty
 #          output; drifted rc 0, the warning, an MZ image; NO_WARN + STRICT rc 0, silent, the same
@@ -37,6 +37,7 @@ G=strict_pin_every_host
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
@@ -77,30 +78,30 @@ if [ "$rc$r2$e2" = "000" ]; then ok "L3/L4 Linux: NO_WARN silences, a matching p
 else bad "L3/L4 Linux: rc $rc / $r2, drift lines $e2"; fi
 
 # ── S: every host's compiler carries the check ──────────────────────────────────────────────
-"$CC" < src/main_win.cyr > "$T/cc_win" 2> /dev/null && chmod +x "$T/cc_win" \
-  && "$T/cc_win" < src/main_win.cyr > "$T/cycc.exe" 2> /dev/null && [ -s "$T/cycc.exe" ] \
-  || { echo "FAIL: $G: the PE compiler does not build"; exit 1; }
-"$CC" < src/main_aarch64.cyr > "$T/cc_x" 2> /dev/null && chmod +x "$T/cc_x" \
-  && CYRIUS_MACHO_ARM=1 "$T/cc_x" < src/main_aarch64_macho.cyr > "$T/cycc_macho_arm" 2> /dev/null && [ -s "$T/cycc_macho_arm" ] \
-  && CYRIUS_MACHO=1 "$CC" < src/main_x86_macho.cyr > "$T/cycc_macho_x86" 2> /dev/null && [ -s "$T/cycc_macho_x86" ] \
-  || { echo "FAIL: $G: a Mach-O compiler does not build"; exit 1; }
 ERRT=" — toolchain drift (CYRIUS_STRICT_PIN)"
 WARNT="set CYRIUS_NO_WARN_PIN_DRIFT=1 to silence"
-got="$(has "$T/cycc.exe" "$ERRT") $(has "$T/cycc.exe" "$WARNT") $(has "$T/cycc_macho_x86" "$ERRT") $(has "$T/cycc_macho_x86" "$WARNT") $(has "$T/cycc_macho_arm" "$ERRT") $(has "$T/cycc_macho_arm" "$WARNT")"
-if [ "$got" = "yes yes yes yes yes yes" ]; then ok "S1 the PE, x86_64 Mach-O and arm64 Mach-O compilers carry the drift check"
-else bad "S1 the check's text in PE / Mach-O x86_64 / Mach-O arm64 (error, warning each): $got"; fi
+# (the x86-64 Linux host's is $CC: rows L)
+mkdir "$T/cc"
+export CYRIUS_DCE_VERBOSE=1   # S2 reads the builds' reports
+for d in $(drivers host!=linux-x86_64); do
+    drv_image "$d" "$T/cc" "$T/$d.img" || { bad "S1 $d: $DRV_WHY"; continue; }
+    got="$(has "$T/$d.img" "$ERRT") $(has "$T/$d.img" "$WARNT")"
+    if [ "$got" = "yes yes" ]; then ok "S1 $d ($(drv "$d" host)) carries the drift check"
+    else bad "S1 $d ($(drv "$d" host)): the check's text (error, warning): $got"; fi
+done
+unset CYRIUS_DCE_VERBOSE
+cp "$T/main_win.img" "$T/cycc.exe" || { echo "FAIL: $G: the PE compiler does not build"; exit 1; }
 # S2 — and CALL it: neither fn is in the compiler's own dead-fn list (6.7.11 listed both, the
 # bodies stubbed and never called). The list is the build's CYRIUS_DCE_VERBOSE=1 report.
 dead() {   # dead STDERR-FILE -> how many of the two fns it lists dead, else "none" for an empty report
     if ! grep -q '^  dead: ' "$1" 2> /dev/null; then echo none; return; fi
     grep -cE '^  dead: (_check_cyml_pin_drift|_env_var_is_1)$' "$1" || true
 }
-CYRIUS_DCE_VERBOSE=1 "$T/cc_win" < src/main_win.cyr > /dev/null 2> "$T/dw"
-CYRIUS_DCE_VERBOSE=1 CYRIUS_MACHO=1 "$CC" < src/main_x86_macho.cyr > /dev/null 2> "$T/dx"
-CYRIUS_DCE_VERBOSE=1 CYRIUS_MACHO_ARM=1 "$T/cc_x" < src/main_aarch64_macho.cyr > /dev/null 2> "$T/da"
-got="$(dead "$T/dw") $(dead "$T/dx") $(dead "$T/da")"
-if [ "$got" = "0 0 0" ]; then ok "S2 each of them calls it (not in its CYRIUS_DCE_VERBOSE dead list)"
-else bad "S2 the two fns listed dead in PE / Mach-O x86_64 / Mach-O arm64: $got"; fi
+for d in $(drivers host!=linux-x86_64); do
+    got=$(dead "$T/$d.img.err")
+    if [ "$got" = 0 ]; then ok "S2 $d calls it (not in its CYRIUS_DCE_VERBOSE dead list)"
+    else bad "S2 $d: of the two fns, listed dead: $got"; fi
+done
 
 # ── W: cycc.exe under wine ──────────────────────────────────────────────────────────────────
 if ! command -v wine > /dev/null 2>&1; then
@@ -139,7 +140,7 @@ else
     else bad "W6 cycc.exe (rc $rc): $(cat "$T/w.err")"; fi
     # W7 — through the Windows CLI: `cyrius build --strict-pin` hands cycc.exe CYRIUS_STRICT_PIN=1 (6.7.8)
     mkdir -p "$T/wb/bin" "$T/wb/ch" && cp "$T/cycc.exe" "$T/wb/bin/cycc.exe" \
-      && "$T/cc_win" < cbt/cyrius.cyr > "$T/wb/bin/cyrius.exe" 2> /dev/null && [ -s "$T/wb/bin/cyrius.exe" ] \
+      && drv_cc main_win "$T/cc" && "$T/cc/main_win" < cbt/cyrius.cyr > "$T/wb/bin/cyrius.exe" 2> /dev/null && [ -s "$T/wb/bin/cyrius.exe" ] \
       || bad "W7 setup: the PE CLI does not build"
     CH=$(winepath -w "$T/wb/ch" 2> /dev/null)
     rm -f "$T/d/o.exe"

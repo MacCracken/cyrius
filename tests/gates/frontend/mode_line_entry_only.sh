@@ -9,7 +9,7 @@
 # the whole program, so a library must not be able to. Agent default a11, 6.7.22.
 #
 # ROWS
-#   R  an included file's line, per mode and per target (x86_64, aarch64, x86_64 and arm64 Mach-O, PE, cx): exit 1, one
+#   R  an included file's line, per mode and per target (each one a driver writes: tests/gates/drivers.inc): exit 1, one
 #      error, at the line, naming the mode. On aarch64 / PE / cx `shared;` and `object;` were refused too, naming no file
 #   N  in a file an included file includes; after a declaration; the next declaration's own error still reported
 #   E  the controls: the entry's own line on line 1, below an include, below a top-level var, and below a `[deps]`
@@ -17,9 +17,9 @@
 #   P  through `cyrius build`: a path dep's bundle, and the first `[deps]` module of a project with a version (it read as
 #      the entry until the file marker's fix); a `[build] modules` file; the entry's own `shared;` beside a module
 #
-# mutant: mode_from_any_file src/frontend/parse/fn/def.cyr _tl_kmode "if (_fm_file(S, GTLINE(S, GTI(S))) != 0) {" => "if (0 == 1) {" -> "R x86_64 shared"
-# mutant: mode_by_file_id src/frontend/parse/fn/def.cyr _tl_kmode "if (_fm_file(S, GTLINE(S, GTI(S))) != 0) {" => "if (FM_FILEID(S, GTLINE(S, GTI(S))) != 0) {" -> "E x86_64 kernel on line 1"
-# mutant: object_by_target src/frontend/parse/fn/def.cyr _tl_objk "if (_fm_file(S, GTLINE(S, GTI(S))) != 0) { return 1; }" => "" -> "R aarch64 object"
+# mutant: mode_from_any_file src/frontend/parse/fn/def.cyr _tl_kmode "if (_fm_file(S, GTLINE(S, GTI(S))) != 0) {" => "if (0 == 1) {" -> "R x86 shared"
+# mutant: mode_by_file_id src/frontend/parse/fn/def.cyr _tl_kmode "if (_fm_file(S, GTLINE(S, GTI(S))) != 0) {" => "if (FM_FILEID(S, GTLINE(S, GTI(S))) != 0) {" -> "E x86 kernel on line 1"
+# mutant: object_by_target src/frontend/parse/fn/def.cyr _tl_objk "if (_fm_file(S, GTLINE(S, GTI(S))) != 0) { return 1; }" => "" -> "R a64 object"
 # mutant: mode_holds_latch src/frontend/parse/fn/def.cyr _tl_kmode "if (p0 == 0) { _panic = 0; }" => "" -> "N the next declaration's own error"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -30,16 +30,17 @@ case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: mode_line_entry_only: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 
-ln -s "$CC" "$T/cc_x86_64"
-for f in aarch64:main_aarch64 pe:main_win cx:main_cx; do
-    if "$CC" < "src/${f#*:}.cyr" > "$T/cc_${f%%:*}" 2> "$T/b.err" && [ -s "$T/cc_${f%%:*}" ]; then chmod +x "$T/cc_${f%%:*}"
-    else bad "src/${f#*:}.cyr does not build: $(grep -m1 error "$T/b.err")"; fi
+# one compiler for each target (tests/gates/drivers.inc), as <label>: the two Mach-O outputs as a cross build writes
+# them (the Mach-O hosted compilers run only there)
+mkdir "$T/cc"
+TARGETS=""; NT=0
+for d in $(drv_distinct target); do
+    l=$(drv "$d" label)
+    if drv_emit "$d" "$T/cc"; then ln -s "$T/cc/$d.emit" "$T/cc_$l"; else bad "$l: $DRV_WHY"; fi
+    TARGETS="$TARGETS $l"; NT=$((NT + 1))
 done
-# the two Mach-O outputs, as a cross build writes them (the Mach-O hosted compilers run only there)
-printf '#!/bin/sh\nCYRIUS_MACHO=1 exec "%s"\n' "$T/cc_x86_64" > "$T/cc_macho_x86"
-printf '#!/bin/sh\nCYRIUS_MACHO_ARM=1 exec "%s"\n' "$T/cc_aarch64" > "$T/cc_macho_arm64"
-chmod +x "$T/cc_macho_x86" "$T/cc_macho_arm64"
 
 # kind <file>: what the output is, from its header: elf32 exec / elf64 exec, shared, relocatable (e_type), else "other"
 kind() {
@@ -67,17 +68,17 @@ builds() {
 for m in kernel shared object; do
     printf '%s;\nfn dep_f(): i64 { return 1; }\n' "$m" > "$T/dep_$m.cyr"
     printf 'include "dep_%s.cyr"\nsyscall(60, 7);\n' "$m" > "$T/m_$m.cyr"
-    for t in x86_64 aarch64 macho_x86 macho_arm64 pe cx; do
+    for t in $TARGETS; do
         refused "R $t $m" "$t" "m_$m.cyr" "error:dep_$m.cyr:1:1: \`$m;\`"
     done
 done
 
 printf 'fn mid_f(): i64 { return 2; }\ninclude "dep_shared.cyr"\n' > "$T/mid.cyr"
 printf 'include "mid.cyr"\nsyscall(60, 7);\n' > "$T/n1.cyr"
-refused "N in a file an included file includes" x86_64 n1.cyr 'error:dep_shared.cyr:1:1: `shared;`'
+refused "N in a file an included file includes" x86 n1.cyr 'error:dep_shared.cyr:1:1: `shared;`'
 printf 'var d = 1;\nstruct Q { a; }\n  object;\n' > "$T/dep_low.cyr"
 printf 'var t = 2;\ninclude "dep_low.cyr"\nsyscall(60, 7);\n' > "$T/n2.cyr"
-refused "N after a declaration" x86_64 n2.cyr 'error:dep_low.cyr:3:3: `object;`'
+refused "N after a declaration" x86 n2.cyr 'error:dep_low.cyr:3:3: `object;`'
 # a struct's error: pass 1 alone reports it, so a latch held past the mode line would lose it
 printf 'kernel;\nstruct Q { a: Foo; }\n' > "$T/dep_two.cyr"
 printf 'include "dep_two.cyr"\nsyscall(60, 7);\n' > "$T/n3.cyr"
@@ -92,13 +93,13 @@ for m in "kernel:elf32 exec" "shared:elf64 shared" "object:elf64 relocatable"; d
     printf 'include "plain.cyr"\n%s;\nsyscall(60, 7);\n' "$w" > "$T/e2.cyr"
     printf 'var t = 1;\n%s;\nsyscall(60, 7);\n' "$w" > "$T/e3.cyr"
     printf '#@incdir src\n#@pkgver 0.1.0\ninclude "plain.cyr"\ninclude "plain.cyr"\n#@srcline\n%s;\nsyscall(60, 7);\n' "$w" > "$T/e4.cyr"
-    builds "E x86_64 $w on line 1" x86_64 e1.cyr "$k"
-    builds "E x86_64 $w below an include" x86_64 e2.cyr "$k"
-    builds "E x86_64 $w below a var" x86_64 e3.cyr "$k"
-    builds "E x86_64 $w below a cbt prelude" x86_64 e4.cyr "$k"
+    builds "E x86 $w on line 1" x86 e1.cyr "$k"
+    builds "E x86 $w below an include" x86 e2.cyr "$k"
+    builds "E x86 $w below a var" x86 e3.cyr "$k"
+    builds "E x86 $w below a cbt prelude" x86 e4.cyr "$k"
 done
 printf 'include "plain.cyr"\nkernel;\nsyscall(60, 7);\n' > "$T/e5.cyr"
-builds "E aarch64 kernel below an include" aarch64 e5.cyr "elf64 exec"
+builds "E a64 kernel below an include" a64 e5.cyr "elf64 exec"
 
 # ── P: through `cyrius build`, with a compiler store of this compiler's own ──────────────────────
 "$CC" < cbt/cyrius.cyr > "$T/cyrius" 2> "$T/b.err" || bad "P cbt/cyrius.cyr does not build: $(grep -m1 error "$T/b.err")"
@@ -132,7 +133,8 @@ proj own.cyr 'modules = ["src/gm.cyr"]\n'
 if [ "$RC" = 0 ] && [ "$OUT" = "elf64 shared" ]; then ok "P the entry's own shared;, beside a module"
 else bad "P the entry's own shared;, beside a module: rc $RC, $OUT: $(grep -m1 error "$T/o.err")"; fi
 
-[ "$GATE_ROWS" -ge 37 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 37"
-if [ "$GATE_FAILS" = 0 ]; then echo "PASS: mode_line_entry_only — $GATE_ROWS rows: an included file's or a module's kernel; / shared; / object; is refused by name on six targets, the entry's own builds"; exit 0; fi
+want=$((19 + 3 * NT))   # the N, E and P rows, and three R rows a target
+[ "$GATE_ROWS" -ge "$want" ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want $want"
+if [ "$GATE_FAILS" = 0 ]; then echo "PASS: mode_line_entry_only — $GATE_ROWS rows: an included file's or a module's kernel; / shared; / object; is refused by name on $NT targets, the entry's own builds"; exit 0; fi
 echo "FAIL: mode_line_entry_only — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows failed"
 exit 1

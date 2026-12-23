@@ -256,6 +256,7 @@ _pinned() {
 }
 # The reader on a fixture per spelling: `<reader>|<the line>`; `none|…` must not be counted.
 FX="$D/pinfx"; mkdir -p "$FX"
+# driver-names: lines of made-up gates, one a spelling of the compiler pin
 cat > "$D/pin.cases" <<'CASES'
 assign|CC="$ROOT/build/cycc"
 assign|CC="$R/build/cycc"

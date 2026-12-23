@@ -49,6 +49,7 @@
 #   M4 the level stack's globals named `_pp_depth` / `_pp_skip` again (d4307e981's src/ and cycc) -> S1, S2 RED
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
@@ -213,19 +214,18 @@ else bad "S2 — top-level vars declared twice in src/frontend + src/common + sr
 F="$D/f"; mkdir -p "$F/bad" "$F/good"
 cp "$R/else2.cyr" "$F/bad/m.cyr"
 { printf '#define LVL 3\nvar r = 0;\n'; printf "$CHAIN"; printf 'syscall(60, r);\n'; } > "$F/good/m.cyr"
-for fk in aarch64:src/main_aarch64.cyr cx:src/main_cx.cyr pe:src/main_win.cyr; do
-    nm=${fk%%:*}; src=${fk#*:}
-    if "$CC" < "$src" > "$D/cc_$nm" 2> "$D/cc_$nm.err" && [ -s "$D/cc_$nm" ]; then
-        chmod +x "$D/cc_$nm"
-        run_cc "$F/bad" m.cyr "$D/cc_$nm"
+for d in $(drivers here=direct driver!=main); do
+    nm=$(drv "$d" label)
+    if drv_cc "$d" "$F"; then
+        run_cc "$F/bad" m.cyr "$F/$d"
         if [ "$rc" -ne 0 ] && [ ! -s "$F/bad/a.bin" ] && [ "$diag" = 'error:<source>:6:1: #else after #else' ]; then
             ok "F $nm fork refuses else2.cyr: $diag"
         else bad "F $nm fork, else2.cyr: rc $rc, diagnostics [$(printf '%s' "$diag" | tr '\n' '|')]"; fi
-        run_cc "$F/good" m.cyr "$D/cc_$nm"
+        run_cc "$F/good" m.cyr "$F/$d"
         if [ "$rc" -eq 0 ] && [ -s "$F/good/a.bin" ] && [ ! -s "$F/good/a.err" ]; then ok "F $nm fork compiles a valid #if / #elif / #else chain silently"
         else bad "F $nm fork, the valid chain: rc $rc, stderr: $(head -1 "$F/good/a.err" | cut -c1-90)"; fi
     else
-        bad "F $nm — $src does not build with $CC: $(grep -m1 error "$D/cc_$nm.err" | cut -c1-90)"
+        bad "F $nm: $DRV_WHY"
     fi
 done
 

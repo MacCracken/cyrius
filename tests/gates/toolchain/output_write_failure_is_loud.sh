@@ -73,6 +73,7 @@
 # mutant: short_write_silent src/common/util.cyr _write_out_all "if (written < len) { _write_out_failed(written, len, eno); }" => "" -> "axis 1 — cycc exited 0"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
 CBT=${CYRIUS_CBT:-"$ROOT/build/cyrius"}
@@ -188,13 +189,12 @@ fi
 #    silently uncovered. The helper's own definition is the one permitted fd-1
 #    write; nothing else in src/ may call write(1) directly.
 raw=$(grep -rn 'syscall(SYS_WRITE, 1,' src/ | grep -cv '^src/common/util.cyr:' || true)
-forks=$(ls src/main.cyr src/main_aarch64.cyr src/main_aarch64_macho.cyr \
-           src/main_aarch64_native.cyr src/main_win.cyr src/main_x86_macho.cyr \
-           src/main_cx.cyr 2>/dev/null | wc -l | tr -d ' ')
-wired=$(grep -l '_write_out_all(' src/main.cyr src/main_aarch64.cyr src/main_aarch64_macho.cyr \
-           src/main_aarch64_native.cyr src/main_win.cyr src/main_x86_macho.cyr \
-           src/main_cx.cyr 2>/dev/null | wc -l | tr -d ' ')
-if [ "$raw" -eq 0 ] && [ "$forks" -eq 7 ] && [ "$wired" -eq "$forks" ]; then
+forks=0; wired=0
+for d in $(drivers); do
+    forks=$((forks + 1))
+    if grep -q '_write_out_all(' "src/$d.cyr"; then wired=$((wired + 1)); fi
+done
+if [ "$raw" -eq 0 ] && [ "$wired" -eq "$forks" ]; then
     printf '  ok: axis 7 — census: 0 raw fd-1 writes outside the helper, %s/%s forks wired\n' "$wired" "$forks"
     pass=$((pass+1))
 else

@@ -34,6 +34,7 @@
 # declared `[32]` (32 bytes under cybs) -> RED C1 / C2 (gen1's bytes differ; exit 80, want 87).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || { echo "FAIL: struct_duplicate_field: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: struct_duplicate_field: no compiler at $CC"; exit 1; }
@@ -45,9 +46,14 @@ fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
 # The compilers under test, from this tree's sources (reverting the fix turns the rows RED, whatever build/cycc is).
 "$CC" < src/main.cyr > "$W/x86" 2> "$W/eb" || { echo "FAIL: struct_duplicate_field: src/main.cyr does not build"; sed -n 1,3p "$W/eb"; exit 1; }
 chmod +x "$W/x86"
-for f in aarch64 win cx; do
-    "$W/x86" < "src/main_$f.cyr" > "$W/$f" 2> "$W/eb" || { echo "FAIL: struct_duplicate_field: src/main_$f.cyr does not build"; sed -n 1,3p "$W/eb"; exit 1; }
-    chmod +x "$W/$f"
+CC="$W/x86"   # it builds the rest
+HERE=""
+mkdir "$W/cc"
+for d in $(drivers here=direct); do
+    l=$(drv "$d" label)
+    drv_cc "$d" "$W/cc" || { echo "FAIL: struct_duplicate_field: $DRV_WHY"; exit 1; }
+    [ "$l" = x86 ] || ln -s "$W/cc/$d" "$W/$l"
+    HERE="$HERE $l"
 done
 
 D="$W/c"; mkdir -p "$D"
@@ -86,7 +92,7 @@ want() {
 WS="— a name reaches the FIRST field"
 ES=": under --strict a field name is declared once (rename one)"
 x=$FAIL
-for C in x86 aarch64 win cx; do
+for C in $HERE; do
     run $C s.cyr -;        want "S1 struct, default"  0 250 "warning:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12) $WS\n"
     run $C s.cyr --strict; want "S2 struct, --strict" 1 -   "error:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12)$ES\n"
     if [ "$RC" = 1 ] && [ -s "$W/o" ]; then fail "S2 [$C]: --strict refused it, but an output was written"; fi
@@ -106,7 +112,7 @@ for C in x86 aarch64 win cx; do
         run $C $n.cyr --strict; want "${n} control, --strict" 0 - ""
     done
 done
-[ "$FAIL" = "$x" ] && echo "  ok axis 1: x86, aarch64, PE and cx warn by default and refuse under --strict, naming the field and both positions; a generic struct once; the controls silent"
+[ "$FAIL" = "$x" ] && echo "  ok axis 1:$HERE warn by default and refuse under --strict, naming the field and both positions; a generic struct once; the controls silent"
 
 # ── axis 2: the filed repro, verbatim ─────────────────────────────────────────────────────
 x=$FAIL

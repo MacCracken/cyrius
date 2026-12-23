@@ -66,25 +66,23 @@ trap 'rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL deprecated_every_call_path: no compiler at $CC"; exit 1; }
 cd "$R" || exit 1
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 
 # ── the compilers, from this tree ──────────────────────────────────────────────────────────────
 "$CC" < src/main.cyr > "$T/x86" 2> "$T/eb" || { echo "FAIL deprecated_every_call_path: could not build src/main.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/x86"
-for f in main_win main_aarch64 main_cx; do
-    "$T/x86" < "src/$f.cyr" > "$T/$f" 2> "$T/eb" || { echo "FAIL deprecated_every_call_path: could not build src/$f.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-    chmod +x "$T/$f"
-done
+CC="$T/x86"   # it builds the rest
 printf '#!/bin/sh\nCYRIUS_TARGET_WIN=1 exec "%s"\n' "$T/x86" > "$T/pe_main"; chmod +x "$T/pe_main"
-COMPILERS="x86 pe_main main_win main_aarch64 main_cx"
-if command -v qemu-aarch64 > /dev/null 2>&1; then
-    "$T/main_aarch64" < src/main_aarch64_native.cyr > "$T/native.bin" 2> "$T/eb" \
-        || { echo "FAIL deprecated_every_call_path: could not build src/main_aarch64_native.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-    chmod +x "$T/native.bin"
-    printf '#!/bin/sh\nexec qemu-aarch64 "%s"\n' "$T/native.bin" > "$T/main_aarch64_native"; chmod +x "$T/main_aarch64_native"
-    COMPILERS="$COMPILERS main_aarch64_native"
-else
-    echo "  SKIP (named): the aarch64-native fork row — qemu-aarch64 is not installed"
-fi
+COMPILERS="x86 pe_main"
+for f in $(drivers here!=none driver!=main); do   # tests/gates/drivers.inc
+    crc=0; drv_cc "$f" "$T" || crc=$?
+    case $crc in
+        0) COMPILERS="$COMPILERS $f" ;;
+        77) echo "  SKIP (named): $f — $DRV_WHY" ;;
+        *) echo "FAIL deprecated_every_call_path: $DRV_WHY"; exit 1 ;;
+    esac
+done
 
 fail=0
 pass=0

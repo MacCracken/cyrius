@@ -112,6 +112,7 @@ EOF
 inherit() { env CYRIUS_POISON=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=cov.out CYRIUS_DCE=1 CYRIUS_PIE=1 "$@"; }
 
 echo "== P: cyrius pulsar =="
+# driver-names: the made-up sources of a scratch project (one MARK line each), not the drivers
 P="$T/p"; mkstub "$P"; mkdir -p "$P/programs" "$P/cbt" "$P/scripts" "$T/home"
 echo '# MARK_main' > "$P/src/main.cyr"
 echo '# MARK_aarch64' > "$P/src/main_aarch64.cyr"

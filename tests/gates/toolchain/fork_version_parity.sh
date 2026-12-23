@@ -20,10 +20,11 @@
 # Rows:
 #   static   — every derived fork writes a _VERSION_STR_* to fd 1 and exits.
 #   runtime  — each fork's BUILT compiler is run where it can run on this host:
-#              x86-Linux directly, aarch64 under qemu-aarch64, PE under wine.
-#              The two Mach-O drivers cannot execute on Linux; they are built
-#              and their output is checked to be a real Mach-O (this is NOT
-#              hardware verification — the release gate's cross-OS leg is).
+#              x86-Linux directly, aarch64 under qemu-aarch64, PE under wine
+#              (tests/gates/drivers.inc: `drv_legs`). The Mach-O drivers cannot
+#              execute on Linux; they are built and their output is checked to be
+#              a real Mach-O (this is NOT hardware verification — the release
+#              gate's cross-OS leg is).
 #   expected — the version is read from the VERSION file, a DIFFERENT source
 #              from the string compiled into the binary (src/version_str.cyr).
 #   negative — --version output must be the version line, not a binary: no ELF
@@ -45,6 +46,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: fork_version_parity: no compiler at $CC"; exit 77; }
 [ -f VERSION ] || { echo "SKIP: VERSION missing"; exit 77; }
@@ -55,11 +57,10 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fork_version_parity: mktemp -d fa
 # A PRIVATE wine prefix under $T, never the user's ~/.wine: its one wineserver is shared by
 # every concurrent check.sh on the box. The EXIT kill is scoped to THIS prefix and also removes
 # its server socket dir (/tmp/.wine-<uid>/server-<dev>-<ino>). CHANGELOG [6.6.16]
-# 6.6.17: wine's own HOME and XDG_CACHE_HOME are under $T too — a fresh prefix writes
-# $HOME/.cache (mesa shader caches) — and `wineserver -k` leaves the server dir behind, so
+# 6.6.17: wine's own HOME and XDG_CACHE_HOME are under $T too (drivers.inc puts them there) — a fresh
+# prefix writes $HOME/.cache (mesa shader caches) — and `wineserver -k` leaves the server dir behind, so
 # _wine_down removes it. CHANGELOG [6.6.17]
 WP="$T/wine"
-WHM="$T/whome"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 
 # ── the derived fork list ────────────────────────────────────────────────
@@ -132,87 +133,38 @@ assert_version() {
     return 0
 }
 
-build_fork() {   # $1 = source, $2 = out, $3.. = env prefix for the compiler
-    src=$1; out=$2; shift 2
-    if ! cat "$src" | env "$@" "$CC" > "$out" 2> "$T/b.err"; then
-        echo "FAIL: build $src failed"
-        head -3 "$T/b.err" || true
-        return 1
+# Every driver this box can run (tests/gates/drivers.inc): the compiler $CC makes of it, and the one it makes
+# of itself for the system it writes for — cycc.exe under wine, the aarch64 cycc_aarch64 under qemu-aarch64.
+mkdir "$T/cc"
+export WINEPREFIX="$WP"
+drv_legs "$T/cc" || { echo "FAIL: build: $DRV_WHY"; exit 1; }
+while IFS='|' read -r l c d; do
+    assert_version "$l (src/$d.cyr)" "$c" || exit 1
+done < "$T/cc/legs"
+sed 's/^/  note: not executed (NOT hardware verification either way): /' "$T/cc/legs.skip"
+# One more on Windows: the cx driver built as a PE.
+if drv_runs main_win; then
+    if ! CYRIUS_TARGET_WIN=1 "$CC" < src/main_cx.cyr > "$T/cc/cx.exe" 2> "$T/b.err"; then
+        echo "FAIL: build src/main_cx.cyr as a PE failed: $(head -1 "$T/b.err")"; exit 1
     fi
-    sz=$(wc -c < "$out" | tr -d ' ')
-    if [ "$sz" -lt 1024 ]; then
-        echo "FAIL: build $src produced $sz bytes (empty/truncated binary)"
-        return 1
-    fi
-    chmod +x "$out"
-    return 0
-}
-
-# main.cyr — the compiler under test, run directly.
-assert_version "x86-linux (main.cyr)" "$CC" || exit 1
-
-# main_cx.cyr — the cx driver is an x86-Linux ELF that emits .cyx.
-build_fork src/main_cx.cyr "$T/cycc_cx" || exit 1
-assert_version "cx (main_cx.cyr)" "$T/cycc_cx" || exit 1
-
-# main_win.cyr — built by $CC it is an x86-Linux host binary that emits
-# PE; built by ITSELF it is the shipped cycc.exe. Exercise both: the host stage
-# natively, the PE stage under wine when wine is installed.
-build_fork src/main_win.cyr "$T/cycc_win" || exit 1
-assert_version "win host stage (main_win.cyr)" "$T/cycc_win" || exit 1
-if ! cat src/main_win.cyr | "$T/cycc_win" > "$T/cycc.exe" 2>/dev/null; then
-    echo "FAIL: build cycc.exe (main_win.cyr through its own host stage) failed"
-    exit 1
-fi
-if command -v wine > /dev/null 2>&1; then
-    export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
-    assert_version "win PE under wine (main_win.cyr)" wine "$T/cycc.exe" || exit 1
-    build_fork src/main_cx.cyr "$T/cx_win.exe" CYRIUS_TARGET_WIN=1 || exit 1
-    assert_version "cx PE under wine (main_cx.cyr)" wine "$T/cx_win.exe" || exit 1
-else
-    echo "  note: wine absent — PE rows not executed (NOT hardware verification either way)"
+    assert_version "cx@wine (src/main_cx.cyr)" drv_run main_win "$T/cc" "$T/cc/cx.exe" || exit 1
 fi
 
-# main_aarch64.cyr — $CC turns it into an x86-Linux HOST cross-compiler
-# (runs here); that cross turns it into the aarch64 binary (qemu-aarch64).
-build_fork src/main_aarch64.cyr "$T/a64x" || exit 1
-assert_version "aarch64 host cross (main_aarch64.cyr)" "$T/a64x" || exit 1
-if ! cat src/main_aarch64.cyr | "$T/a64x" > "$T/a64" 2>/dev/null; then
-    echo "FAIL: build the aarch64 stage of main_aarch64.cyr failed"
-    exit 1
-fi
-chmod +x "$T/a64"
-if ! cat src/main_aarch64_native.cyr | "$T/a64x" > "$T/a64n" 2>/dev/null; then
-    echo "FAIL: build main_aarch64_native.cyr through the aarch64 cross failed"
-    exit 1
-fi
-chmod +x "$T/a64n"
-if command -v qemu-aarch64 > /dev/null 2>&1; then
-    assert_version "aarch64 ELF under qemu (main_aarch64.cyr)" qemu-aarch64 "$T/a64" || exit 1
-    assert_version "aarch64 ELF under qemu (main_aarch64_native.cyr)" qemu-aarch64 "$T/a64n" || exit 1
-else
-    echo "  note: qemu-aarch64 absent — aarch64 rows built but not executed"
-fi
-
-# The two Mach-O drivers. Nothing on Linux can execute a Mach-O, so the runtime
-# proof for these is the release gate's cross-OS leg on ecb/ach. Here: they must
-# BUILD and the output must be a real Mach-O, so a driver that stopped compiling
-# after a --version change is caught.
-build_fork src/main_x86_macho.cyr "$T/macho_x86" CYRIUS_MACHO=1 || exit 1
-# main_aarch64_macho.cyr needs the AARCH64 backend — build it through the host
-# cross above, exactly as .github/workflows/ci.yml does.
-if ! cat src/main_aarch64_macho.cyr | env CYRIUS_MACHO_ARM=1 "$T/a64x" > "$T/macho_arm" 2>/dev/null; then
-    echo "FAIL: build main_aarch64_macho.cyr through the aarch64 cross failed"
-    exit 1
-fi
-for m in "$T/macho_x86" "$T/macho_arm"; do
-    mg=$(od -An -N4 -tx1 "$m" | tr -d ' \n')
-    if [ "$mg" != "cffaedfe" ]; then
-        echo "FAIL: $m is not a Mach-O (magic $mg)"
-        exit 1
-    fi
+# The drivers of another system's own compiler. Nothing here can execute a Mach-O, so the runtime
+# proof for these is the release gate's cross-OS leg on ecb/ach. Here: they must BUILD, as CI builds
+# them, and the output must be a real Mach-O, so a driver that stopped compiling after a --version
+# change is caught.
+nm=0
+for d in $(drivers here=none); do
+    drv_image "$d" "$T/cc" "$T/$d.img" || { echo "FAIL: build: $DRV_WHY"; exit 1; }
+    mg=$(od -An -N4 -tx1 "$T/$d.img" | tr -d ' \n')
+    case $(drv "$d" target) in
+        macho-*) if [ "$mg" != "cffaedfe" ]; then echo "FAIL: src/$d.cyr's image is not a Mach-O (magic $mg)"; exit 1; fi ;;
+        *) echo "FAIL: src/$d.cyr writes $(drv "$d" target), whose magic this gate does not know"; exit 1 ;;
+    esac
+    nm=$((nm + 1))
 done
-echo "  built: 2 Mach-O drivers (executed on ecb/ach by the release gate, not here)"
+echo "  built: $nm drivers of another system (executed there by the release gate, not here)"
 
 echo "PASS: all $NF src/main*.cyr drivers answer --version with $VER"
 exit 0

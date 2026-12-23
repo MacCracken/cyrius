@@ -87,6 +87,7 @@
 #        field form's comment requires. (VP7 aarch64 / cx build their compilers from this tree, as V7 does.)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: struct_field_type_unknown_refused: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: struct_field_type_unknown_refused: mktemp -d failed"; exit 1; }
@@ -340,12 +341,13 @@ if [ "$rc" -ne 0 ] && [ "$n" -eq 1 ] && grep -qF "unknown type 'nosuch' as the V
 else bad "V6: CYRIUS_MONOMORPH=0: rc $rc, $n error(s)"; fi
 # V7: the forks. The aarch64 and cx compilers are built from this tree by $CC; PE is $CC's own target.
 if [ -f "$VR" ]; then
-    for fk in aarch64 cx; do
-        if ( cd "$ROOT" && "$CC" < "src/main_$fk.cyr" > "$T/cc_$fk" 2> /dev/null ) && [ -s "$T/cc_$fk" ]; then
-            chmod +x "$T/cc_$fk"
+    for d in $(drivers sample=yes); do
+        fk=${d#main_}
+        if drv_cc "$d" "$T"; then
+            ln -s "$T/$d" "$T/cc_$fk"
             rc=0; ( cd "$ROOT" && "$T/cc_$fk" < "$VR" > "$T/v7_$fk.bin" 2> "$T/v7_$fk.err" ) || rc=$?
             repro4 "v7_$fk" "V7 $fk: the filed repro through the $fk compiler"
-        else bad "V7 $fk: NOT RUN — src/main_$fk.cyr did not build"; fi
+        else bad "V7 $fk: NOT RUN — $DRV_WHY"; fi
     done
     rc=0; ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "$VR" > "$T/v7_pe.bin" 2> "$T/v7_pe.err" ) || rc=$?
     repro4 v7_pe "V7 PE: the filed repro, CYRIUS_TARGET_WIN=1"

@@ -2,11 +2,10 @@
 # directive_fork_parity.sh — v6.6.3. A directive must be handled by EVERY compiler fork,
 # and must not be INERT on any of them.
 #
-# WHY THIS GATE EXISTS. cyrius has seven per-target forks of the entry point
-# (src/main.cyr + main_aarch64{,_macho,_native}.cyr, main_win.cyr, main_x86_macho.cyr,
-# main_cx.cyr). Each carries its OWN copy of the top-level directive dispatch, in TWO
-# regions: a pass-1 declaration scan that must CONSUME the token, and a pass-2 dispatch
-# that ARMS the pending flag. A new directive needs BOTH halves in ALL forks, and the
+# WHY THIS GATE EXISTS. cyrius has one fork of the entry point per target (src/main*.cyr,
+# listed by tests/gates/drivers.inc). Each carries its OWN copy of the top-level directive
+# dispatch, in TWO regions: a pass-1 declaration scan that must CONSUME the token, and a
+# pass-2 dispatch that ARMS the pending flag. A new directive needs BOTH halves in ALL forks, and the
 # failure modes of missing each half are different and BOTH silent-ish:
 #
 #   missing CONSUME -> the pass-1 scan falls into its catchall else and TERMINATES, so
@@ -75,8 +74,9 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: directive_fork_parity: mktemp -d 
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL directive_fork_parity: no compiler at $CC"; exit 1; }
 cd "$R" || exit 1
-
-FORKS="main.cyr main_aarch64.cyr main_aarch64_macho.cyr main_aarch64_native.cyr main_win.cyr main_x86_macho.cyr main_cx.cyr"
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
+FORKS=$(drivers); NF=$(drivers | wc -l | tr -d ' ')
 
 # ── axis 1 — STRUCTURE: one dispatcher, and nobody else dispatches ──────────────────────
 # The directive tokens: 107 #assert, 109 #regalloc, 122 #must_use, 174 #deprecated (6.7.19; 124 before), 125 #pure,
@@ -86,15 +86,15 @@ FLAGS='_regalloc_pending|_must_use_pending|_deprecated_pending|_deprecated_msg_p
 bad=""
 for f in $FORKS; do
   # 1a — a fork that tests a directive token itself has re-grown its own dispatch
-  hits=$({ grep -nE "PEEKT\(S\) == ($TOKS)\b" "src/$f" || true; } | cut -d: -f1 | tr '\n' ' ')
-  [ -n "$hits" ] && bad="$bad\n    src/$f:$hits tests a directive token (route it through _tl_directive)"
+  hits=$({ grep -nE "PEEKT\(S\) == ($TOKS)\b" "src/$f.cyr" || true; } | cut -d: -f1 | tr '\n' ' ')
+  [ -n "$hits" ] && bad="$bad\n    src/$f.cyr:$hits tests a directive token (route it through _tl_directive)"
   # 1b — ... or arms a pending flag itself
-  hits=$({ grep -nE "($FLAGS) = " "src/$f" || true; } | cut -d: -f1 | tr '\n' ' ')
-  [ -n "$hits" ] && bad="$bad\n    src/$f:$hits arms a directive flag itself"
+  hits=$({ grep -nE "($FLAGS) = " "src/$f.cyr" || true; } | cut -d: -f1 | tr '\n' ' ')
+  [ -n "$hits" ] && bad="$bad\n    src/$f.cyr:$hits arms a directive flag itself"
   # 1c — the fork runs the SHARED scans (6.6.17), which make the consume and the arm call;
   # toplevel_scan_shared.sh pins the rest of that structure
-  n0=$(grep -c '^_tl_pass1(S, [01]);' "src/$f" || true); n1=$(grep -c '^_tl_pass2(S, [01]);' "src/$f" || true)
-  [ "$n0" -eq 1 ] && [ "$n1" -eq 1 ] || bad="$bad\n    src/$f: _tl_pass1 x$n0, _tl_pass2 x$n1 (expected 1 and 1)"
+  n0=$(grep -c '^_tl_pass1(S, [01]);' "src/$f.cyr" || true); n1=$(grep -c '^_tl_pass2(S, [01]);' "src/$f.cyr" || true)
+  [ "$n0" -eq 1 ] && [ "$n1" -eq 1 ] || bad="$bad\n    src/$f.cyr: _tl_pass1 x$n0, _tl_pass2 x$n1 (expected 1 and 1)"
 done
 # 1c' — the shared pass-1 scan consumes (arm=0) and the shared pass-2 scan arms (arm=1), once each
 for pr in "_tl_scan1 0" "_tl_scan2 1"; do
@@ -156,17 +156,17 @@ fn main(): i64 { return sh_helper(1); }
 var e = main();
 EOF
 
-RUNNABLE="main.cyr main_aarch64.cyr main_win.cyr main_cx.cyr"
+RUNNABLE=$(drivers here=direct)
 checked=0
 for f in $RUNNABLE; do
-  "$CC" < "src/$f" > "$T/cc_$f" 2>/dev/null || { echo "FAIL directive_fork_parity axis2: could not build src/$f"; exit 1; }
+  "$CC" < "src/$f.cyr" > "$T/cc_$f" 2>/dev/null || { echo "FAIL directive_fork_parity axis2: could not build src/$f.cyr"; exit 1; }
   chmod +x "$T/cc_$f"
   # 2a — SURVIVAL. #inline followed by a #derive'd struct must still compile. A directive
   # the second region does not consume terminates the pass-1 scan, and the struct after it
   # is never registered: "error: unexpected struct", pointing at an innocent later line.
   "$T/cc_$f" < "$T/shape.cyr" > "$T/o_shape" 2>"$T/e_shape"
   if [ ! -s "$T/o_shape" ]; then
-    echo "FAIL directive_fork_parity axis2a: src/$f cannot compile #inline followed by #derive"
+    echo "FAIL directive_fork_parity axis2a: src/$f.cyr cannot compile #inline followed by #derive"
     sed 's/^/      /' "$T/e_shape" | head -3
     echo "  A directive region is not consuming 163 — the pass-1 scan terminated and every"
     echo "  declaration after the #inline went unregistered."
@@ -175,9 +175,9 @@ for f in $RUNNABLE; do
   # 2b — NON-INERTNESS.
   "$T/cc_$f" < "$T/yes.cyr" > "$T/o_yes" 2>/dev/null
   "$T/cc_$f" < "$T/no.cyr"  > "$T/o_no"  2>/dev/null
-  [ -s "$T/o_yes" ] && [ -s "$T/o_no" ] || { echo "FAIL directive_fork_parity axis2b: src/$f emitted nothing for the fixture"; exit 1; }
+  [ -s "$T/o_yes" ] && [ -s "$T/o_no" ] || { echo "FAIL directive_fork_parity axis2b: src/$f.cyr emitted nothing for the fixture"; exit 1; }
   if cmp -s "$T/o_yes" "$T/o_no"; then
-    echo "FAIL directive_fork_parity axis2b: #inline is INERT in src/$f"
+    echo "FAIL directive_fork_parity axis2b: #inline is INERT in src/$f.cyr"
     echo "  The fixture compiled to a BYTE-IDENTICAL binary with and without the directive."
     echo "  The token is being consumed and ignored — the pass-2 region arms no flag."
     echo "  This is the v6.5.63 defect (a directive that silently does nothing), per-target."
@@ -256,10 +256,10 @@ for f in $RUNNABLE; do
   c="$T/cc_$f"
   for pos in pre post; do
     "$c" < "$T/$pos.cyr" > "$T/o" 2>"$T/e" || true   # judged by the artifact below, not the status
-    [ -s "$T/o" ] || { echo "FAIL directive_fork_parity axis2c: src/$f could not compile the $pos-position attribute fixture"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; }
+    [ -s "$T/o" ] || { echo "FAIL directive_fork_parity axis2c: src/$f.cyr could not compile the $pos-position attribute fixture"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; }
     for w in "$W1" "$W2" "$W3" "$W4"; do
       if ! grep -qF "$w" "$T/e"; then
-        echo "FAIL directive_fork_parity axis2c: src/$f ($pos first statement) does not print: $w"
+        echo "FAIL directive_fork_parity axis2c: src/$f.cyr ($pos first statement) does not print: $w"
         echo "  The attribute is consumed and ARMS NOTHING on this fork — the warning is silent here and"
         echo "  loud on x86. This is the 6.6.9 defect; the fork must route through _tl_directive(S, 1)."
         exit 1
@@ -269,42 +269,42 @@ for f in $RUNNABLE; do
   done
   "$c" < "$T/ctl.cyr" > "$T/o" 2>"$T/e" || true   # judged by the artifact below, not the status
   if [ ! -s "$T/o" ] || grep -qE 'is deprecated|#must_use result|#pure fn calls' "$T/e"; then
-    echo "FAIL directive_fork_parity axis2c: src/$f: the attribute-FREE control failed to build or printed attribute warnings"; exit 1
+    echo "FAIL directive_fork_parity axis2c: src/$f.cyr: the attribute-FREE control failed to build or printed attribute warnings"; exit 1
   fi
   # 2d — #assert is a declaration-phase directive
   "$c" < "$T/assert.cyr" > "$T/o" 2>"$T/e" || true   # judged by the artifact below, not the status
-  if [ ! -s "$T/o" ]; then echo "FAIL directive_fork_parity axis2d: src/$f refuses a struct declared after a top-level #assert"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; fi
+  if [ ! -s "$T/o" ]; then echo "FAIL directive_fork_parity axis2d: src/$f.cyr refuses a struct declared after a top-level #assert"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1; fi
   rc=0; "$c" < "$T/assert_false.cyr" > "$T/o" 2>"$T/e" || rc=$?
-  if [ "$rc" -eq 0 ] || ! grep -q '#assert failed: sz' "$T/e"; then echo "FAIL directive_fork_parity axis2d: src/$f accepted a FALSE top-level #assert (rc $rc)"; exit 1; fi
+  if [ "$rc" -eq 0 ] || ! grep -q '#assert failed: sz' "$T/e"; then echo "FAIL directive_fork_parity axis2d: src/$f.cyr accepted a FALSE top-level #assert (rc $rc)"; exit 1; fi
   rc=0; "$c" < "$T/assert_wrap.cyr" > "$T/o" 2>"$T/e" || rc=$?
   if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then
-    echo "FAIL directive_fork_parity axis2d: src/$f cannot compile a WRAPPED top-level #assert followed by a struct, an enum and a global (rc $rc)"
+    echo "FAIL directive_fork_parity axis2d: src/$f.cyr cannot compile a WRAPPED top-level #assert followed by a struct, an enum and a global (rc $rc)"
     sed 's/^/      /' "$T/e" | grep -v 'routes n=' | grep -E 'error' | head -3
     echo "  Pass 1 (_tl_assert arm=0) stopped somewhere other than where PARSE_STMT's #assert arm"
     echo "  stops; its scan ended there and everything declared below went unregistered."
     exit 1
   fi
-  if [ "$f" = main.cyr ]; then
+  if [ "$f" = main ]; then
     chmod +x "$T/o"; rc=0; "$T/o" || rc=$?
     [ "$rc" -eq 42 ] || { echo "FAIL directive_fork_parity axis2d: the wrapped-#assert fixture built on x86 but ran to $rc, expected 42"; exit 1; }
   fi
   rc=0; "$c" < "$T/assert_wrap_false.cyr" > "$T/o" 2>"$T/e" || rc=$?
-  if [ "$rc" -eq 0 ] || ! grep -q '#assert failed: wrapped mid-comparison' "$T/e"; then echo "FAIL directive_fork_parity axis2d: src/$f accepted a FALSE wrapped #assert (rc $rc)"; exit 1; fi
+  if [ "$rc" -eq 0 ] || ! grep -q '#assert failed: wrapped mid-comparison' "$T/e"; then echo "FAIL directive_fork_parity axis2d: src/$f.cyr accepted a FALSE wrapped #assert (rc $rc)"; exit 1; fi
   # 2e — bare #deprecated refused by name, both positions
   for pos in pre post; do
     rc=0; "$c" < "$T/bare_$pos.cyr" > "$T/o" 2>"$T/e" || rc=$?
     if [ "$rc" -eq 0 ] || ! grep -q '#deprecated needs a message' "$T/e"; then
-      echo "FAIL directive_fork_parity axis2e: src/$f: bare #deprecated ($pos) rc $rc, not refused by name"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1
+      echo "FAIL directive_fork_parity axis2e: src/$f.cyr: bare #deprecated ($pos) rc $rc, not refused by name"; sed 's/^/      /' "$T/e" | grep -v 'routes n=' | head -3; exit 1
     fi
   done
   # 2f — #naked: inert on cx (compiles, framed), armed elsewhere (the framed `return` is refused)
   for pos in pre post; do
     rc=0; "$c" < "$T/naked_$pos.cyr" > "$T/o" 2>"$T/e" || rc=$?
-    if [ "$f" = main_cx.cyr ]; then
+    if [ "$f" = main_cx ]; then
       if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then echo "FAIL directive_fork_parity axis2f: cx armed #naked ($pos) — a naked body falls through into the next fn on a bytecode VM"; sed 's/^/      /' "$T/e" | head -3; exit 1; fi
     else
       if [ "$rc" -eq 0 ] || ! grep -q 'not allowed in a #naked fn' "$T/e"; then
-        echo "FAIL directive_fork_parity axis2f: src/$f did not arm #naked ($pos first statement)"; exit 1
+        echo "FAIL directive_fork_parity axis2f: src/$f.cyr did not arm #naked ($pos first statement)"; exit 1
       fi
     fi
   done
@@ -312,5 +312,5 @@ for f in $RUNNABLE; do
 done
 [ "$rows" -ge 12 ] || { echo "FAIL directive_fork_parity axis2c: only $rows row(s) measured, expected >= 12"; exit 1; }
 
-echo "PASS directive_fork_parity: 7 forks + PARSE_PROG route every directive through _tl_directive · #inline non-inert on $checked forks · #deprecated/#must_use/#pure->#io/#alloc warn before AND after the first statement, control silent · #assert declaration-phase, wrapped or not · bare #deprecated refused · #naked inert on cx only (macho pair structural here, run on ecb/ach)"
+echo "PASS directive_fork_parity: $NF forks + PARSE_PROG route every directive through _tl_directive · #inline non-inert on $checked forks · #deprecated/#must_use/#pure->#io/#alloc warn before AND after the first statement, control silent · #assert declaration-phase, wrapped or not · bare #deprecated refused · #naked inert on cx only (macho pair structural here, run on ecb/ach)"
 exit 0

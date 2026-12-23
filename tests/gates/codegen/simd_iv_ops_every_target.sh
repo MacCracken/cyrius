@@ -14,6 +14,7 @@
 #
 # AXES
 #   R  simd_iv_bitwise_shift / simd_iv_tbl8 / simd_int_wrappers.tcyr: `<N> passed, 0 failed`, N from the source, a leg
+#      for each compiler this box runs (tests/gates/drivers.inc)
 #   P  a count written as a number: 8w - 1 compiles, 8w and -1 are refused, at w = 1 / 2 / 4 / 8; a const or an
 #      expression of the same value compiles (it is computed, and wraps)
 #   X  x86: the exact bytes of each packed op and their mnemonics; no tail loop for a literal n of whole registers
@@ -38,22 +39,20 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 [ -x "$CC" ] || { echo "SKIP: simd_iv_ops_every_target — no compiler at $CC"; exit 77; }
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || { echo "FAIL: simd_iv_ops_every_target — cannot cd to $ROOT"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "SKIP: simd_iv_ops_every_target — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 77; }
 WP="$T/wp"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
-mkdir -p "$T/home"
+export WINEPREFIX="$WP" DRV_TIMEOUT=300
 
-LEGS="x86"
-# cross <leg> <src> <out>: a cross compiler (or cxvm) from this tree
-cross() {
-    if "$CC" < "$2" > "$T/$3" 2> "$T/$3.err" && [ -s "$T/$3" ]; then chmod +x "$T/$3"; return 0; fi
-    bad "$1: $2 did not build: $(grep -m1 '^error' "$T/$3.err")"; return 1
-}
-cross a64 src/main_aarch64.cyr cc_a64 && LEGS="$LEGS a64"
-cross cx src/main_cx.cyr cc_cx && cross cx programs/cxvm.cyr cxvm && LEGS="$LEGS cx"
-cross pe src/main_win.cyr cc_pe && LEGS="$LEGS pe"
-cc_of() { case "$1" in x86) echo "$CC" ;; *) echo "$T/cc_$1" ;; esac; }
+# One leg for each compiler that runs on this box as it is built (tests/gates/drivers.inc), by its label
+mkdir "$T/cc"
+LEGS=""; NLEG=0
+for d in $(drivers here=direct); do
+    l=$(drv "$d" label)
+    if drv_cc "$d" "$T/cc"; then ln -s "$T/cc/$d" "$T/cc_$l"; LEGS="${LEGS:+$LEGS }$l"; NLEG=$((NLEG + 1)); else bad "$l: $DRV_WHY"; fi
+done
 SKIPS=""
 
 echo "R — the three crossos files on $LEGS:"
@@ -62,23 +61,15 @@ for f in simd_iv_bitwise_shift simd_iv_tbl8 simd_int_wrappers; do
     n=$(grep -c '^assert_eq(' "$src")
     case $f in simd_iv_bitwise_shift) floor=23 ;; simd_iv_tbl8) floor=15 ;; *) floor=27 ;; esac
     [ "$n" -ge "$floor" ] || bad "R $f: $n assertions in the source (floor $floor)"
-    for leg in $LEGS; do
+    for d in $(drivers here=direct); do
+        leg=$(drv "$d" label)
+        [ -x "$T/cc_$leg" ] || continue   # it did not build: red above
         b="$T/$f.$leg"
-        if ! "$(cc_of "$leg")" < "$src" > "$b" 2> "$b.err" || [ ! -s "$b" ]; then
+        if ! "$T/cc_$leg" < "$src" > "$b" 2> "$b.err" || [ ! -s "$b" ]; then
             bad "R $f $leg: does not compile: $(grep -m1 '^error' "$b.err")"; continue
         fi
-        chmod +x "$b"; rc=0
-        case $leg in
-            x86) timeout 120 "$b" > "$b.out" 2>&1 || rc=$? ;;
-            cx)  timeout 300 "$T/cxvm" < "$b" > "$b.out" 2>&1 || rc=$? ;;
-            a64) command -v qemu-aarch64 > /dev/null 2>&1 || { SKIPS="$SKIPS $f/a64(no-qemu-aarch64)"; continue; }
-                 timeout 300 qemu-aarch64 "$b" > "$b.out" 2>&1 || rc=$? ;;
-            pe)  command -v wine > /dev/null 2>&1 || { SKIPS="$SKIPS $f/pe(no-wine)"; continue; }
-                 mv "$b" "$b.exe"
-                 (cd "$T" && WINEPREFIX="$WP" HOME="$T/home" XDG_CACHE_HOME="$T/home/.cache" WINEDEBUG=-all \
-                     WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' \
-                     timeout 300 wine "$b.exe" > "$b.out" 2>&1) || rc=$? ;;
-        esac
+        if ! drv_runs "$d"; then SKIPS="$SKIPS $f/$leg($DRV_WHY)"; continue; fi
+        rc=0; drv_run "$d" "$T/cc" "$b" > "$b.out" 2>&1 || rc=$?
         last=$(tail -1 "$b.out" | tr -d '\r')
         case "$last" in
             "$n passed, 0 failed"*) if [ "$rc" = 0 ]; then ok "R $f $leg: $n passed"; else bad "R $f $leg: $n passed, exit $rc"; fi ;;
@@ -197,7 +188,7 @@ ROWS
 esac
 
 [ -z "$SKIPS" ] || echo "  SKIP:$SKIPS"
-ROW_FLOOR=96   # every row, when no leg is skipped
+ROW_FLOOR=$((84 + 3 * NLEG))   # every row, when no leg is skipped
 if [ -z "$SKIPS" ] && [ $((GATE_ROWS + GATE_FAILS)) -lt "$ROW_FLOOR" ]; then bad "only $((GATE_ROWS + GATE_FAILS)) rows ran (floor $ROW_FLOOR)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: simd_iv_ops_every_target — $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 echo "PASS: simd_iv_ops_every_target — $GATE_ROWS rows on $LEGS: the bitwise, shift and lookup kernels give the scalar answer, from vector code"

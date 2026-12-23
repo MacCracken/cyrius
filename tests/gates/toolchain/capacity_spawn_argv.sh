@@ -17,9 +17,8 @@
 #   C2  CYRIUS_HOME holding a quote, a `;` and a `$` (the same unquoted interpolation)
 #   C3  CYRIUS_STATS=0 inherited: the injected CYRIUS_STATS=1 still reaches the compiler
 #   C4  --check over the spaced home: "ok (all caps under 85%)", rc 0
-#   M1-M4  the meter (CYRIUS_STATS=1) on the drivers this host runs: main_aarch64.cyr, main_cx.cyr
-#       (code cap 4 MiB), main_win.cyr, main_aarch64_native.cyr under qemu-aarch64 (a named SKIP
-#       without it). 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
+#   M   the meter (CYRIUS_STATS=1) on every other driver this host runs (tests/gates/drivers.inc; the
+#       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
 #       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
 #       cross-OS legs' CAP rows (ecb, ach; pi for the native aarch64 one).
 #   W1  (wine; a named SKIP without it) cyrius.exe capacity over a spaced CYRIUS_HOME — the PE
@@ -29,12 +28,13 @@
 #   the CLI built from 29899ef7d's cbt/ (the sh -c spawn)       -> C1, C2, C4 RED; C0, C3 GREEN
 #   the argv spawn passing `_envp` (CYRIUS_STATS not injected)   -> C0-C4 RED (no stats block)
 #   `_cc_child_envp(inj, 0)` -> `_cc_child_envp(vec_new(), 0)`   -> the same: C0-C4 RED
-#   src/ at 94fe172dd (the meter inline in main.cyr / main_win.cyr) -> M1, M2, M4 RED; M3 GREEN
+#   src/ at 94fe172dd (the meter inline in main.cyr / main_win.cyr) -> M RED on main_aarch64, _native and cx; GREEN on main_win
 #
 # Exit 77 = could not run (the compiler is missing).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 NAME=capacity_spawn_argv
 
@@ -92,7 +92,7 @@ if [ "$rc" = 0 ] && grep -q 'cyrius capacity --check: ok (all caps under 85%)' "
     ok "C4  --check over the spaced home: ok, rc 0"
 else bad "C4  --check over the spaced home: rc $rc: $(tail -2 "$T/c4.out" | tr '\n' ' ')"; fi
 
-# ── M1-M4: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
+# ── M: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
 # src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
 # printed no meter, so `cyrius capacity` there said "no stats output from compiler"). ──────────
 meter() {  # meter <label> <code cap> <compiler...> — CYRIUS_STATS=1 over m.cyr
@@ -102,20 +102,16 @@ meter() {  # meter <label> <code cap> <compiler...> — CYRIUS_STATS=1 over m.cy
        && grep -q '^  fn_name_hash: ' "$T/m.err"; then ok "$_l: the meter, code_size against $_cap"
     else bad "$_l: no meter under CYRIUS_STATS=1: $(head -3 "$T/m.err" | tr '\n' ' ')"; fi
 }
-mk() { ( cd "$ROOT" && "$CC" < "$1" > "$2" 2> /dev/null ) && chmod +x "$2"; }
-if mk src/main_aarch64.cyr "$T/cc_a64"; then meter "M1  main_aarch64.cyr (the aarch64 cross compiler)" 67108864 "$T/cc_a64"
-else bad "M1  could not build src/main_aarch64.cyr"; fi
-if mk src/main_cx.cyr "$T/cc_cx"; then meter "M2  main_cx.cyr (the cx compiler)" 4194304 "$T/cc_cx"
-else bad "M2  could not build src/main_cx.cyr"; fi
-if mk src/main_win.cyr "$T/cc_wx"; then meter "M3  main_win.cyr (the PE cross compiler)" 67108864 "$T/cc_wx"
-else bad "M3  could not build src/main_win.cyr"; fi
-if command -v qemu-aarch64 > /dev/null 2>&1 && [ -x "$T/cc_a64" ]; then
-    if ( cd "$ROOT" && "$T/cc_a64" < src/main_aarch64_native.cyr > "$T/cc_a64n" 2> /dev/null ) && chmod +x "$T/cc_a64n"; then
-        meter "M4  main_aarch64_native.cyr (qemu-aarch64)" 67108864 qemu-aarch64 "$T/cc_a64n"
-    else bad "M4  could not build src/main_aarch64_native.cyr"; fi
-else
-    echo "  SKIP: M4 — no qemu-aarch64 (the native aarch64 driver's meter is the pi leg's CAP row)"
-fi
+mkdir "$T/cc"
+for d in $(drivers here!=none driver!=main); do
+    case $(drv "$d" backend) in cx) capn=4194304 ;; *) capn=67108864 ;; esac
+    rc=0; drv_cc "$d" "$T/cc" || rc=$?
+    case $rc in
+        0) meter "M   $d.cyr" "$capn" "$T/cc/$d" ;;
+        77) echo "  SKIP: M $d.cyr — $DRV_WHY (its meter is the cross-OS legs' CAP row)" ;;
+        *) bad "M   $DRV_WHY" ;;
+    esac
+done
 
 # ── W1 (wine): the PE arm over a spaced home ─────────────────────────────────────────────────
 if command -v wine > /dev/null 2>&1; then

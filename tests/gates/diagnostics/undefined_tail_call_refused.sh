@@ -30,9 +30,9 @@
 # The mutants (6.7.22): each of the three holes reopened alone (the aarch64 tail fixup unread, a dead reference
 # marked reported, the pre-pass gone from a fork that runs here and from one that does not), --allow-undef ignored, a
 # dead caller counted reachable, and cx's refusal gone.
-# mutant: a64_tail_unread src/backend/aarch64/fixup.cyr _backend_ft_fn "if (ft >= 2 && ft <= 4) { return 1; }" => "if (ft == 2 || ft == 3) { return 1; }" -> "aarch64 tail: rc 0"
+# mutant: a64_tail_unread src/backend/aarch64/fixup.cyr _backend_ft_fn "if (ft >= 2 && ft <= 4) { return 1; }" => "if (ft == 2 || ft == 3) { return 1; }" -> "a64 tail: rc 0"
 # mutant: dead_marks_reported src/backend/common/runtime.cyr _dce_undef_site "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }" => "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { S64(_fnt_offsets + idx * 8, 0 - 2); return 0; }" -> "x86 deadfirst: rc 0"
-# mutant: a64_no_prepass src/main_aarch64.cyr - "\n_warn_undefined_prepass(S);" => "" -> "aarch64 deadtail: no pre-pass"
+# mutant: a64_no_prepass src/main_aarch64.cyr - "\n_warn_undefined_prepass(S);" => "" -> "a64 deadtail: no pre-pass"
 # mutant: macho_no_prepass src/main_aarch64_macho.cyr - "\n_warn_undefined_prepass(S);" => "" -> "src/main_aarch64_macho.cyr never calls"
 # mutant: allow_undef_ignored src/backend/common/runtime.cyr _dce_undef_check "if (_allow_undef == 0 && n > 0) {" => "if (n > 0) {" -> "x86 --allow-undef tail: rc 1"
 # mutant: dead_counts src/backend/common/runtime.cyr _dce_undef_site "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }" => "" -> "x86 deadtail: rc 1"
@@ -43,11 +43,18 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: undefined_tail_call_refused: mkte
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL undefined_tail_call_refused: no compiler at $CC"; exit 1; }
 cd "$R" || exit 1
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 "$CC" < src/main.cyr > "$T/x86" 2>"$T/eb" || { echo "FAIL undefined_tail_call_refused: stage1 build failed"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/x86"
-for f in aarch64 win cx; do
-  "$T/x86" < "src/main_$f.cyr" > "$T/$f" 2>"$T/eb" || { echo "FAIL undefined_tail_call_refused: could not build src/main_$f.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-  chmod +x "$T/$f"
+CC="$T/x86"   # it builds the rest
+HERE=""       # every compiler that runs on this box as it is built, by its label (tests/gates/drivers.inc)
+mkdir "$T/cc"
+for d in $(drivers here=direct); do
+  l=$(drv "$d" label)
+  drv_cc "$d" "$T/cc" || { echo "FAIL undefined_tail_call_refused: $DRV_WHY"; exit 1; }
+  [ "$l" = x86 ] || ln -s "$T/cc/$d" "$T/$l"
+  HERE="$HERE $l"
 done
 fail=0
 pass=0
@@ -98,7 +105,8 @@ refuse() {
   if ! grep -q "$3" "$T/e"; then _bad "$1 $2: refused without naming it ('$3' missing)"; sed 's/^/      /' "$T/e" | head -3; return; fi
   pass=$((pass + 1))
 }
-for c in x86 aarch64 win; do
+for c in $HERE; do
+  [ "$c" != cx ] || continue
   refuse "$c" tail      'refusing to emit binary with 1 reachable undefined function'
   refuse "$c" nontail   'refusing to emit binary with 1 reachable undefined function'
   refuse "$c" deadfirst 'refusing to emit binary with 1 reachable undefined function'
@@ -111,7 +119,7 @@ refuse cx deadfirst 'undefined function(s) called (cx backend)'
 # ── the pre-pass warning: the SAME unsuffixed line on every fork ──────────────────────────
 # (cx has no reachability pass — it refuses every undefined call — so it is checked for the
 # warning line only.)
-for c in x86 aarch64 win cx; do
+for c in $HERE; do
   rc=0; "$T/$c" < "$T/deadtail.cyr" > "$T/o" 2>"$T/e" || rc=$?
   if [ "$c" != cx ]; then
     if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$c deadtail: rc $rc — an undefined call in an UNREACHABLE fn must still build"; continue; fi
@@ -121,7 +129,7 @@ for c in x86 aarch64 win cx; do
 done
 
 # ── --allow-undef still downgrades (the refusal is not unconditional) ──────────────────────
-for c in x86 aarch64; do
+for c in x86 a64; do
   rc=0; "$T/$c" --allow-undef < "$T/tail.cyr" > "$T/o" 2>"$T/e" || rc=$?
   if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$c --allow-undef tail: rc $rc, expected a binary"; else pass=$((pass + 1)); fi
 done
@@ -132,10 +140,10 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
   # ⛔ 6.6.17: compiled from the ROOT like every row above. It used to compile inside $T, where
   # `include "lib/syscalls.cyr"` resolves through cycc's $CYRIUS_HOME / $HOME/.cyrius fallback —
   # the live store's lib, not this tree's — and failed under a store-less HOME. CHANGELOG [6.6.17]
-  rc=0; ( ulimit -c 0 && "$T/aarch64" --allow-undef < "$T/tail.cyr" > "$T/tail_a64" 2>/dev/null && chmod +x "$T/tail_a64" && cd "$T" && sh -c 'qemu-aarch64 ./tail_a64' >/dev/null 2>&1 ) 2>/dev/null || rc=$?
+  rc=0; ( ulimit -c 0 && "$T/a64" --allow-undef < "$T/tail.cyr" > "$T/tail_a64" 2>/dev/null && chmod +x "$T/tail_a64" && cd "$T" && sh -c 'qemu-aarch64 ./tail_a64' >/dev/null 2>&1 ) 2>/dev/null || rc=$?
   if [ "$rc" -eq 132 ] || [ "$rc" -eq 139 ]; then pass=$((pass + 1)); else _bad "aarch64 --allow-undef tail binary exited $rc under qemu, expected the UDF trap (132)"; fi
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL undefined_tail_call_refused: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS undefined_tail_call_refused: $pass rows — tail/non-tail/dead-first refused on x86+aarch64+PE+cx, pre-pass warning on all four, --allow-undef honoured"
+echo "PASS undefined_tail_call_refused: $pass rows — tail/non-tail/dead-first refused on$HERE, pre-pass warning on each, --allow-undef honoured"
 exit 0

@@ -82,6 +82,8 @@
 # ach and cass are the cross-OS legs (scripts/cross-os-selfhost.sh) and ts_flags_every_driver.sh.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 cd "$R" || exit 1
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: emit_js_per_host_fork: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
@@ -319,15 +321,18 @@ mkdir -p "$X5"
 VER=$(cat VERSION 2>/dev/null || true)
 LD="$X5/longpath/$(printf 'd%.0s' $(seq 1 120))/$(printf 'e%.0s' $(seq 1 120))"
 mkdir -p "$LD" && printf 'let x: number = 1;\n' > "$LD/a.ts"
-cp "$CC" "$X5/x86"
-DRV5="x86"
-for b5 in "a64x|src/main_aarch64.cyr" "winx|src/main_win.cyr" "cx|src/main_cx.cyr"; do
-  l5=${b5%%|*}
-  if cat "${b5#*|}" | "$CC" > "$X5/$l5" 2> "$X5/$l5.err" && [ -s "$X5/$l5" ]; then
-    chmod +x "$X5/$l5"; DRV5="$DRV5 $l5"
-  else
-    echo "FAIL axis5: could not build $l5 from ${b5#*|}"; sed -n 1,5p "$X5/$l5.err" | sed 's/^/    /'; fail=1
-  fi
+DRV5=""
+NOTS5=""   # those without the TS front end (axis 1's list of who carries it): cx
+mkdir "$X5/cc"
+for d5 in $(drivers here!=none); do
+  l5=$(drv "$d5" label); r5=0
+  drv_cc "$d5" "$X5/cc" || r5=$?
+  case $r5 in
+    0) ln -s "$X5/cc/$d5" "$X5/$l5"; DRV5="${DRV5:+$DRV5 }$l5"
+       grep -qx "src/$d5.cyr" "$D/carries" || NOTS5="$NOTS5 $l5" ;;
+    77) echo "  axis5: SKIP the $l5 compiler's rows — $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
+    *) echo "FAIL axis5: $DRV_WHY"; fail=1 ;;
+  esac
 done
 # g1 — the seed's first compiler (bootstrap/asm assembles bootstrap/cybs.cyr, cybs compiles
 # src/main.cyr: scripts/seed-derive-cycc.sh's steps 1 and 3). CHANGELOG [6.7.21]
@@ -337,24 +342,12 @@ if { bootstrap/asm < bootstrap/cybs.cyr > "$X5/cybs" 2> "$X5/g1.err" && chmod +x
 else
   echo "FAIL axis5: could not build gen1 (seed -> cybs -> gen1)"; sed -n 1,5p "$X5/g1.err" | sed 's/^/    /'; fail=1
 fi
-if ! command -v qemu-aarch64 >/dev/null 2>&1; then
-  echo "  axis5: SKIP the aarch64 native compiler's rows — qemu-aarch64 not installed."
-  GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
-elif [ -x "$X5/a64x" ] && cat src/main_aarch64_native.cyr | "$X5/a64x" > "$X5/a64n" 2> "$X5/a64n.err" && [ -s "$X5/a64n" ]; then
-  chmod +x "$X5/a64n"; DRV5="$DRV5 a64n"
-else
-  echo "FAIL axis5: could not build the aarch64 native compiler"; sed -n 1,5p "$X5/a64n.err" | sed 's/^/    /'; fail=1
-fi
-# run5 LABEL ARGS... — one driver (a64n through qemu), stdin empty; stdout $X5/o, stderr $X5/e,
+# run5 LABEL ARGS... — one driver (a script that runs qemu for an emulated one), stdin empty; stdout $X5/o, stderr $X5/e,
 # exit status rc5. The stack limit is raised for the 2 MiB rows (Linux's ARG_MAX follows it).
 run5() {
   _l=$1; shift
   rc5=0
-  if [ "$_l" = a64n ]; then
-    ( ulimit -c 0; ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)" 2>/dev/null; qemu-aarch64 "$X5/$_l" "$@" > "$X5/o" 2> "$X5/e" < /dev/null ) || rc5=$?
-  else
-    ( ulimit -c 0; ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)" 2>/dev/null; "$X5/$_l" "$@" > "$X5/o" 2> "$X5/e" < /dev/null ) || rc5=$?
-  fi
+  ( ulimit -c 0; ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)" 2>/dev/null; "$X5/$_l" "$@" > "$X5/o" 2> "$X5/e" < /dev/null ) || rc5=$?
 }
 n5=0
 red5() { echo "FAIL axis5 $1: $2"; echo "    rc $rc5; stdout: $(head -c 80 "$X5/o" | tr -c '[:print:]' '.'); stderr: $(head -c 160 "$X5/e")"; fail=1; }
@@ -364,7 +357,7 @@ is_refused5() { [ "$rc5" = 1 ] && [ ! -s "$X5/o" ] && grep -qF "$REFUSE5" "$X5/e
 # 5a — the filed repro: `--emit-js <a 290-odd-byte path>` prints `let x = 1;` (not cx: it has no
 # TS front end).
 for l5 in $DRV5; do
-  [ "$l5" = cx ] && continue
+  case " $NOTS5 " in *" $l5 "*) continue ;; esac
   n5=$((n5 + 1)); run5 "$l5" --emit-js "$LD/a.ts"
   if [ "$rc5" != 0 ] || [ "$(cat "$X5/o")" != 'let x = 1;' ]; then red5 "5a $l5" "--emit-js of a ${#LD}-byte directory's a.ts did not print 'let x = 1;' and exit 0"; fi
 done
@@ -385,9 +378,11 @@ if [ "$am5" -lt 2400000 ]; then
 else
   p5="$LD/a.ts"
   for l5 in $DRV5; do
-    a0=$((${#X5} + 1 + ${#l5}))
+    p0="$X5/$l5"   # argv[0]: the path run, or the image an emulator is given
+    for d5 in $(drivers here!=direct here!=none); do if [ "$(drv "$d5" label)" = "$l5" ]; then p0="$X5/cc/$d5.bin"; fi; done
+    a0=${#p0}
     for k5 in c d e; do
-      if [ "$k5" = e ] && [ "$l5" = cx ]; then continue; fi
+      case "$k5 $NOTS5 " in "e "*" $l5 "*) continue ;; esac
       # The fillers take r5 bytes: argv[0] and its NUL, then the trailing arguments, make the rest.
       case $k5 in
         c) r5=$((2097151 - (a0 + 1) - 10)) ;;

@@ -20,6 +20,7 @@
 #           (x86 ELFs, their /proc arms), the aarch64 compilers built from main_aarch64.cyr and
 #           main_aarch64_native.cyr (qemu), the PE cycc.exe (wine, a private prefix: its
 #           GetCommandLineW split) — over the TS corpus (tests/fixtures/**/*.ts|tsx, floor 40)
+#           — every one tests/gates/drivers.inc lists that carries the TS modes —
 #           and crafted lex / parse errors: each of --lex-ts / --parse-ts / --emit-js, from
 #           stdin and as `<flag> <file>`, gives x86_64's exit code, stdout bytes and stderr
 #           text; a missing file is `error: cannot open '<file>'`, exit 1.
@@ -54,33 +55,22 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ts_flags_every_driver: mktemp -d 
 WP="$D/wp"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
 pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
-HAVE_QEMU=0; command -v qemu-aarch64 > /dev/null 2>&1 && HAVE_QEMU=1
 HAVE_WINE=0; command -v wine > /dev/null 2>&1 && HAVE_WINE=1
 
 # ── the compilers ────────────────────────────────────────────────────────────────────
-_build() {   # _build OUT ENV COMPILER SOURCE
-    _o=$1; _e=$2; _c=$3; _s=$4
-    rc=0; env $_e "$_c" < "$_s" > "$D/$_o" 2> "$D/$_o.err" || rc=$?
-    if [ "$rc" -ne 0 ] || [ ! -s "$D/$_o" ]; then
-        bad "build: $_s ($_o) did not build (rc $rc)"; sed -n 1,5p "$D/$_o.err" | sed 's/^/      /'
-        return 1
-    fi
-    chmod +x "$D/$_o"
-    return 0
-}
-_build a64x "" "$CC" src/main_aarch64.cyr || { echo "FAIL ts_flags_every_driver"; exit 1; }
-_build winx "" "$CC" src/main_win.cyr || true
-_build a64  "" "$D/a64x" src/main_aarch64.cyr || true
-_build nat  "" "$D/a64x" src/main_aarch64_native.cyr || true
-_build exe  "" "$D/winx" src/main_win.cyr || true
-_build m    "CYRIUS_MACHO_ARM=1" "$D/a64x" src/main_aarch64_macho.cyr || true
-_build mx   "CYRIUS_MACHO=1" "$CC" src/main_x86_macho.cyr || true
+mkdir "$D/cc" "$WHM"
+export WINEPREFIX="$WP"
+drv_legs "$D/cc" || { echo "FAIL ts_flags_every_driver: $DRV_WHY"; exit 1; }
+# hasts DRIVER: it links the TS modes (every driver but main_cx: emit_js_per_host_fork.sh axis 1)
+hasts() { grep -q '^include "src/frontend/ts/driver.cyr"' "src/$1.cyr"; }
+NAT="$D/cc/main_aarch64_native"   # a script that runs it under qemu; absent without one
 
 # ── the corpus: the TS fixtures + crafted errors, flat in $D/c ───────────────────────
 mkdir -p "$D/c"
@@ -98,23 +88,23 @@ printf 'function f( { return 1; }\n' > "$D/c/e_parse2.ts"
 printf 'let a = 1;\n\n\n\nfunction f( { return 1; }\n' > "$D/c/e_parse_line5.ts"
 FILES=$(cd "$D/c" && ls | LC_ALL=C sort)
 
-# _table RUNNER COMPILER OUT — one line per (file, flag, form): rc, stdout cksum, stderr cksum
+# _table COMPILER OUT — one line per (file, flag, form): rc, stdout cksum, stderr cksum
 # (CRs stripped from stderr: cmd / wine may add them). Run from $D/c, so a path is relative.
 _table() {
-    _r=$1; _c=$2; _out=$3
+    _c=$1; _out=$2
     : > "$_out"
     for f in $FILES; do
         for m in --lex-ts --parse-ts --emit-js; do
-            rc=0; ( cd "$D/c" && $_r "$_c" $m < "$f" > "$D/o.out" 2> "$D/o.err" ) || rc=$?
+            rc=0; ( cd "$D/c" && "$_c" $m < "$f" > "$D/o.out" 2> "$D/o.err" ) || rc=$?
             echo "$f $m stdin rc=$rc out=$(cksum < "$D/o.out" | tr -s ' ' | cut -d' ' -f1-2) err=$(tr -d '\r' < "$D/o.err" | cksum | tr -s ' ' | cut -d' ' -f1-2)" >> "$_out"
-            rc=0; ( cd "$D/c" && $_r "$_c" $m "$f" < /dev/null > "$D/o.out" 2> "$D/o.err" ) || rc=$?
+            rc=0; ( cd "$D/c" && "$_c" $m "$f" < /dev/null > "$D/o.out" 2> "$D/o.err" ) || rc=$?
             echo "$f $m path rc=$rc out=$(cksum < "$D/o.out" | tr -s ' ' | cut -d' ' -f1-2) err=$(tr -d '\r' < "$D/o.err" | cksum | tr -s ' ' | cut -d' ' -f1-2)" >> "$_out"
         done
     done
-    rc=0; ( cd "$D/c" && $_r "$_c" --parse-ts no_such_file.ts < /dev/null > "$D/o.out" 2> "$D/o.err" ) || rc=$?
+    rc=0; ( cd "$D/c" && "$_c" --parse-ts no_such_file.ts < /dev/null > "$D/o.out" 2> "$D/o.err" ) || rc=$?
     echo "missing rc=$rc err=$(tr -d '\r' < "$D/o.err")" >> "$_out"
 }
-_table "" "$CC" "$D/t_x86"
+_table "$CC" "$D/t_x86"
 nrows=$(grep -c . "$D/t_x86" || true)
 nfail=$(grep -c 'rc=1' "$D/t_x86" || true)
 if [ "$nrows" -lt 271 ] || [ "$nfail" -lt 20 ]; then
@@ -133,10 +123,9 @@ for _lf in stdin path; do
     else bad "oracle: --parse-ts ($_lf) on an error on line 5: rc $rc, '$(head -1 "$D/l5.err")' (want rc 1, line=5; 6.7.16: line=0)"; fi
 done
 
-_cmp_table() {   # _cmp_table LABEL RUNNER COMPILER
+_cmp_table() {   # _cmp_table LABEL COMPILER
     _l=$1
-    [ -x "$3" ] || { bad "axis 2 $_l: no compiler"; return 0; }
-    _table "$2" "$3" "$D/t_$_l"
+    _table "$2" "$D/t_$_l"
     if cmp -s "$D/t_x86" "$D/t_$_l"; then ok
     else
         bad "axis 2 $_l: $(diff "$D/t_x86" "$D/t_$_l" | grep -c '^>' || true) of $nrows rows differ from x86_64's:"
@@ -146,12 +135,12 @@ _cmp_table() {   # _cmp_table LABEL RUNNER COMPILER
 _wine() { LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all timeout 120 wine "$@"; }
 
 # ── axis 1 — the filed repro, verbatim, on the native aarch64 compiler ────────────────
-if [ "$HAVE_QEMU" -eq 1 ] && [ -x "$D/nat" ]; then
+if [ -x "$NAT" ]; then
     printf 'let x: number = 1;\n' > "$D/a.ts"
-    rc=0; qemu-aarch64 "$D/nat" --parse-ts < "$D/a.ts" > "$D/r1.out" 2> "$D/r1.err" || rc=$?
+    rc=0; "$NAT" --parse-ts < "$D/a.ts" > "$D/r1.out" 2> "$D/r1.err" || rc=$?
     if [ "$rc" -eq 0 ] && [ ! -s "$D/r1.out" ] && [ ! -s "$D/r1.err" ]; then ok
     else bad "axis 1: --parse-ts on 'let x: number = 1;' rc $rc, $(wc -c < "$D/r1.out") B out, stderr '$(head -1 "$D/r1.err")' (want rc 0, nothing; 6.7.14: rc 1, expected '='...)"; fi
-    rc=0; echo 'var x = 42;' | qemu-aarch64 "$D/nat" --parse-ts > "$D/r2.out" 2> "$D/r2.err" || rc=$?
+    rc=0; echo 'var x = 42;' | "$NAT" --parse-ts > "$D/r2.out" 2> "$D/r2.err" || rc=$?
     if [ "$rc" -eq 0 ] && [ ! -s "$D/r2.out" ]; then ok
     else bad "axis 1: 'var x = 42;' --parse-ts rc $rc and $(wc -c < "$D/r2.out") B on stdout (want rc 0 and none; 6.7.14 wrote an ELF)"; fi
 else
@@ -159,20 +148,17 @@ else
 fi
 
 # ── axis 2 — every runnable driver gives x86_64's table ───────────────────────────────
-_cmp_table a64x "" "$D/a64x"
-_cmp_table winx "" "$D/winx"
-if [ "$HAVE_QEMU" -eq 1 ]; then
-    _cmp_table a64 qemu-aarch64 "$D/a64"
-    _cmp_table nat qemu-aarch64 "$D/nat"
-else
-    echo "  SKIP: axis 2 a64 / nat (qemu-aarch64 absent)"; skips=$((skips + 1))
-fi
-if [ "$HAVE_WINE" -eq 1 ] && [ -s "$D/exe" ]; then
-    mkdir -p "$WHM"
-    cp "$D/exe" "$D/cycc.exe"
+ndrv=0
+while IFS='|' read -r l c d; do
+    if [ "$c" = "$D/cc/main" ] || ! hasts "$d"; then continue; fi   # main is the oracle
     # The first wine run creates the prefix and says so on stderr: warm it up off the table.
-    _wine "$D/cycc.exe" --version < /dev/null > /dev/null 2>&1 || true
-    _cmp_table exe _wine "$D/cycc.exe"
+    case $l in *@wine) "$c" --version < /dev/null > /dev/null 2>&1 || true ;; esac
+    ndrv=$((ndrv + 1))
+    _cmp_table "$l" "$c"
+done < "$D/cc/legs"
+while IFS= read -r l; do echo "  SKIP: axis 2 $l"; skips=$((skips + 1)); done < "$D/cc/legs.skip"
+if [ "$HAVE_WINE" -eq 1 ]; then
+    cp "$D/cc/main_win.exe" "$D/cycc.exe"
     # GetCommandLineW is split as CommandLineToArgvW splits it: a quoted path with a space, a
     # path after another flag, a non-ASCII name (UTF-16 -> UTF-8 -> the PE open's widen).
     mkdir -p "$D/c/d sp"
@@ -187,7 +173,7 @@ if [ "$HAVE_WINE" -eq 1 ] && [ -s "$D/exe" ]; then
     else bad "axis 2 exe: --emit-js --allow-undef é中.ts rc $rc, output $(cmp -s "$D/q.want" "$D/q.out" && echo equal || echo differs) (want 0, x86_64's JS)"; fi
     rm -rf "$D/c/d sp" "$D/c/é中.ts"
 else
-    echo "  SKIP: axis 2 exe (wine absent)"; skips=$((skips + 1))
+    echo "  SKIP: axis 2, the quoted and non-ASCII paths of cycc.exe (wine absent)"
 fi
 
 # ── axis 3 — the Mach-O compilers: built, the right arch, the TS modes in them ───────
@@ -199,15 +185,22 @@ _macho() {   # _macho LABEL FILE CPUTYPE-LE-HEX
     if grep -q 'ts parse error: code=' "$_f" && grep -q 'ts lex error before emit' "$_f"; then ok
     else bad "axis 3 $1: the TS modes' diagnostics are not in the binary — the modes are not linked in"; fi
 }
-_macho arm64 "$D/m" 0c000001
-_macho x86_64 "$D/mx" 07000001
+for d in $(drivers here=none); do
+    drv_image "$d" "$D/cc" "$D/$d.img" || { bad "build: $DRV_WHY"; continue; }
+    case $(drv "$d" target) in
+        macho-aarch64) _macho arm64 "$D/$d.img" 0c000001 ;;
+        macho-x86_64)  _macho x86_64 "$D/$d.img" 07000001 ;;
+        *) bad "axis 3 $d: no row for a $(drv "$d" target) image" ;;
+    esac
+done
 
 # ── axis 4 — ts_test_runner in an aarch64 install layout ──────────────────────────────
-if [ "$HAVE_QEMU" -eq 1 ] && [ -x "$D/nat" ]; then
-    if _build ttr "" "$D/a64x" programs/ts_test_runner.cyr; then
+if [ -x "$NAT" ]; then
+    if ! "$D/cc/main_aarch64" < programs/ts_test_runner.cyr > "$D/ttr" 2> "$D/ttr.err" || ! chmod +x "$D/ttr"; then
+        bad "axis 4: programs/ts_test_runner.cyr did not build: $(grep -m1 error "$D/ttr.err")"
+    else
         mkdir -p "$D/h/.cyrius/bin" "$D/tsok" "$D/tsbad"
-        printf '#!/bin/sh\nexec qemu-aarch64 "%s" "$@"\n' "$D/nat" > "$D/h/.cyrius/bin/cycc"
-        chmod +x "$D/h/.cyrius/bin/cycc"
+        cp "$NAT" "$D/h/.cyrius/bin/cycc"
         printf 'let x: number = 1;\n' > "$D/tsok/a.ts"
         printf 'let x: number = ;\n' > "$D/tsbad/a.ts"
         rc=0; ( cd "$D" && HOME="$D/h" timeout 300 qemu-aarch64 "$D/ttr" tsok < /dev/null > "$D/ttr1.out" 2>&1 ) || rc=$?
@@ -223,5 +216,5 @@ fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL ts_flags_every_driver ($fail failed, $pass passed)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: ts_flags_every_driver — $skips leg(s) could not run; every one that ran passed ($pass) (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS ts_flags_every_driver: $pass rows — the filed repro, $nrows-row TS table on 5 drivers (qemu / wine, not hardware), both Mach-O builds, ts_test_runner 1/1 on aarch64"
+echo "PASS ts_flags_every_driver: $pass rows — the filed repro, $nrows-row TS table on $ndrv drivers (qemu / wine, not hardware), both Mach-O builds, ts_test_runner 1/1 on aarch64"
 exit 0

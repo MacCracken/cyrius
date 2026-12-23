@@ -11,9 +11,9 @@
 # for releases), and a helper only the cx fork calls living in shared parse/fn/. None of it was
 # a bug a test could see; all of it was something a reader had to wade through and trust.
 #
-#   axis 1  every unreachable fn DEFINED UNDER src/, in each of the 7 forks, is on that fork's
-#           row of tests/fixtures/dead_code_floor.txt (stdlib fns pulled in from lib/ are
-#           external API surface and are not counted). A fn that newly goes dead is NAMED: delete
+#   axis 1  every unreachable fn DEFINED UNDER src/, in each of the forks (tests/gates/drivers.inc),
+#           is on that fork's row of tests/fixtures/dead_code_floor.txt (stdlib fns pulled in from
+#           lib/ are external API surface and are not counted). A fn that newly goes dead is NAMED: delete
 #           it, move it to the backend/fork that calls it (the 6.6.20 `_gvar_bytes_named` /
 #           emit_arm64.cyr fix), or — only if it is genuinely external surface, or dead here and
 #           live in another fork that compiles the same file — add it to the floor. A floor
@@ -33,8 +33,8 @@
 #           that document an enum / offset band and are intentionally unread.
 #
 # `--write` regenerates the floor from the tree (review the diff — it is the whole point).
-# The fork commands mirror scripts/version-bump.sh; the two aarch64-hosted forks are built by
-# the cross compiler this gate builds first (cycc_aarch64 is an x86 binary).
+# Each fork is compiled for its own host (drv_image): the two aarch64-hosted ones by the cross
+# compiler this gate builds first (cycc_aarch64 is an x86 binary).
 #
 # MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): a fn nothing calls added to src/ and a floor entry for a
 # fn that is live (axis 1, both directions), and a global nothing reads added to src/ (axis 2).
@@ -44,6 +44,8 @@
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL dead_code_floor: cannot cd to $R"; exit 1; }
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL dead_code_floor: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
@@ -57,11 +59,11 @@ grep -rhoE '^[[:space:]]*\}?fn [A-Za-z_][A-Za-z0-9_]*\(' src --include='*.cyr' \
 [ -s "$T/srcfns" ] || { echo "FAIL dead_code_floor: found no fn definitions under src/"; exit 1; }
 : > "$T/actual"
 
-# _fork NAME ENV COMPILER SOURCE  — appends "FN FORK" for each src/-defined dead fn
+# _fork DRIVER — compiled for its own host, appends "FN FORK" for each src/-defined dead fn
 _fork() {
-    _n=$1; _e=$2; _c=$3; _s=$4
-    if ! env $_e CYRIUS_DCE_VERBOSE=1 "$_c" < "$_s" > "$T/$_n.bin" 2> "$T/$_n.err"; then
-        echo "FAIL dead_code_floor axis1: $_n ($_s) did not build"; sed -n 1,5p "$T/$_n.err"
+    _n=$(drv "$1" label)
+    if ! drv_image "$1" "$T/cc" "$T/$_n"; then
+        echo "FAIL dead_code_floor axis1: $_n: $DRV_WHY"
         fails=$((fails + 1)); return 0
     fi
     # `|| true`: a fork with no dead fns prints neither line, and under `bash -eo pipefail` a
@@ -75,21 +77,11 @@ _fork() {
     fi
     comm -12 "$T/srcfns" "$T/$_n.dead" | sed "s/\$/ $_n/" >> "$T/actual"
 }
-_fork x86  ""                    "$CC" src/main.cyr
-_fork a64  ""                    "$CC" src/main_aarch64.cyr
-_fork cx   ""                    "$CC" src/main_cx.cyr
-_fork win  "CYRIUS_TARGET_WIN=1" "$CC" src/main_win.cyr
-_fork x86m "CYRIUS_MACHO=1"      "$CC" src/main_x86_macho.cyr
-if [ -s "$T/a64.bin" ]; then
-    chmod +x "$T/a64.bin"
-    _fork a64n ""                   "$T/a64.bin" src/main_aarch64_native.cyr
-    _fork a64m "CYRIUS_MACHO_ARM=1" "$T/a64.bin" src/main_aarch64_macho.cyr
-else
-    # A cross build that exits 0 with no output would otherwise skip both aarch64-hosted forks
-    # and let the PASS line claim 7 forks after checking 5.
-    echo "FAIL dead_code_floor axis1: the aarch64 cross compiler (a64) produced no binary, so a64n (main_aarch64_native.cyr) and a64m (main_aarch64_macho.cyr) were NOT checked"
-    fails=$((fails + 1))
-fi
+mkdir "$T/cc"
+export CYRIUS_DCE_VERBOSE=1
+nfork=0
+for d in $(drivers); do _fork "$d"; nfork=$((nfork + 1)); done
+unset CYRIUS_DCE_VERBOSE
 sort -u "$T/actual" -o "$T/actual"
 
 if [ "${1:-}" = "--write" ]; then
@@ -97,12 +89,10 @@ if [ "${1:-}" = "--write" ]; then
     {
         echo "# dead_code_floor.txt — the unreachable fns DEFINED UNDER src/ that each compiler fork carries."
         echo "# Read by tests/gates/codegen/dead_code_floor.sh; regenerate with its --write and REVIEW the diff."
-        echo "# One line per fn: NAME FORK... — x86 = cycc (main.cyr), a64 = cycc_aarch64 cross"
-        echo "# (main_aarch64.cyr), cx = cyrius-x (main_cx.cyr), win = PE32+ (main_win.cyr), x86m = x86-macOS"
-        echo "# (main_x86_macho.cyr), a64n = aarch64-native (main_aarch64_native.cyr), a64m = arm64-macOS"
-        echo "# (main_aarch64_macho.cyr). Each is live in another fork that compiles the same file (IR"
-        echo "# passes only the x86 backend drives, PE- or Mach-O-only emitters, ...) — except TS_PEEKLINE,"
-        echo "# which tests/tcyr/frontend/ts_lex_combined.tcyr calls."
+        echo "# One line per fn: NAME FORK..., a fork by its label in tests/gates/drivers.inc:"
+        for d in $(drivers); do echo "#   $(drv "$d" label) = src/$d.cyr"; done
+        echo "# Each is live in another fork that compiles the same file (IR passes only the x86 backend drives, PE- or"
+        echo "# Mach-O-only emitters, ...) — except TS_PEEKLINE, which tests/tcyr/frontend/ts_lex_combined.tcyr calls."
         awk '{ if ($1 != prev) { if (prev != "") print line; line = $1; prev = $1 } line = line " " $2 }
              END { if (prev != "") print line }' "$T/actual"
     } > "$FLOOR"
@@ -179,5 +169,5 @@ if [ -s "$T/noread" ]; then
 fi
 
 if [ "$fails" -ne 0 ]; then exit 1; fi
-echo "PASS dead_code_floor: $(wc -l < "$T/actual" | tr -d ' ') src/ dead-fn entries across 7 forks, all on the floor; no never-read src/ globals"
+echo "PASS dead_code_floor: $(wc -l < "$T/actual" | tr -d ' ') src/ dead-fn entries across $nfork forks, all on the floor; no never-read src/ globals"
 exit 0

@@ -19,9 +19,10 @@
 #             one refused by name). The five /proc drivers each read 255 bytes into their own
 #             buffer, and each cut a TS path past byte 255 (emit_js_per_host_fork.sh axis 5).
 #             No src/main*.cyr names /proc/self/cmdline; each /proc driver calls the reader once.
-# Plus a runtime row, because the lookup swap changes code: on the aarch64 cross and, under
-# qemu-aarch64, the aarch64 and native compilers, a program whose `fn main` follows a
-# `fn mainframe` exits with main's 42, and one with only `fn mai` exits with its last value.
+# Plus runtime rows, because the lookup swap changes code: on every driver this box can run whose
+# output needs no wine, and on the ones compiled by themselves for their own host (qemu), a program
+# whose `fn main` follows a `fn mainframe` exits with main's 42, and one with only `fn mai` exits
+# with its last value.
 #
 # MUTATION LEDGER (6.6.20, scratch copies of src/, never the repo):
 #   real tree                                                     -> GREEN
@@ -32,6 +33,7 @@
 #                                                                    opens /proc/self/cmdline are …"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || { echo "FAIL: fork_shared_blocks_single_copy: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: fork_shared_blocks_single_copy: no compiler at $CC"; exit 1; }
@@ -80,7 +82,9 @@ c=$(code src/main_cx.cyr | grep -c '^fn _cx_cmdline_flags(' || true)
 rows=$((rows + 1))
 pf=$(for f in $(find src -name '*.cyr' | sort); do has "$f" '"/proc/self/cmdline"' && echo "$f"; done; true)   # 6.7.19: the loop's last miss is no `set -e` exit
 [ "$pf" = src/common/util.cyr ] || bad "cmdline: the files whose code opens /proc/self/cmdline are '$(echo $pf)' (want only src/common/util.cyr, _cmdline_read)"
-for f in src/main.cyr src/main_aarch64.cyr src/main_aarch64_native.cyr src/main_win.cyr src/main_cx.cyr; do
+nproc=0
+for d in $(drivers here!=none); do
+    f="src/$d.cyr"; nproc=$((nproc + 1))
     rows=$((rows + 1))
     c=$(code "$f" | grep -c '_cmdline_read()' || true)
     [ "$c" = 1 ] || bad "cmdline: $f calls _cmdline_read() $c time(s) (want 1)"
@@ -89,32 +93,22 @@ done
 # ── runtime: the auto-call still finds exactly `main` ───────────────────────────────────
 printf 'fn mainframe(): i64 { return 7; }\nfn main(): i64 { return 42; }\n' > "$T/mm.cyr"
 printf 'fn mai(): i64 { return 7; }\nvar x = 3;\n' > "$T/nm.cyr"
-if ! cat src/main_aarch64.cyr | "$CC" > "$T/a64x" 2> "$T/b.err"; then
-    echo "FAIL: fork_shared_blocks_single_copy: building the aarch64 cross failed"; exit 1
-fi
-chmod +x "$T/a64x"
-AF="a64_cross|$T/a64x"
-if command -v qemu-aarch64 >/dev/null 2>&1; then
-    cat src/main_aarch64.cyr | "$T/a64x" > "$T/a64" 2>/dev/null && chmod +x "$T/a64" \
-        && cat src/main_aarch64_native.cyr | "$T/a64x" > "$T/a64n" 2>/dev/null && chmod +x "$T/a64n" \
-        || { echo "FAIL: fork_shared_blocks_single_copy: building the aarch64 compilers failed"; exit 1; }
-    AF="$AF
-aarch64_qemu|qemu-aarch64 $T/a64
-native_qemu|qemu-aarch64 $T/a64n"
-    printf '%s\n' "$AF" | while IFS='|' read -r l c; do
-        r1=x; r2=x
-        $c < "$T/mm.cyr" > "$T/mm" 2>/dev/null && chmod +x "$T/mm" && { r1=0; qemu-aarch64 "$T/mm" || r1=$?; }
-        $c < "$T/nm.cyr" > "$T/nm" 2>/dev/null && chmod +x "$T/nm" && { r2=0; qemu-aarch64 "$T/nm" || r2=$?; }
-        [ "$r1" = 42 ] || { echo "  FAIL: fork_shared_blocks_single_copy main $l: fn main after fn mainframe exited $r1 (want 42)"; echo x >> "$T/red"; }
-        [ "$r2" = 3 ]  || { echo "  FAIL: fork_shared_blocks_single_copy main $l: no fn main (only fn mai) exited $r2 (want 3)"; echo x >> "$T/red"; }
-        echo x >> "$T/nrows"; echo x >> "$T/nrows"
-    done
-    [ -f "$T/nrows" ] && rows=$((rows + $(wc -l < "$T/nrows")))
-    [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
-else
-    echo "  SKIP (named): runtime main rows — qemu-aarch64 is not installed"
-fi
+mkdir "$T/cc"
+drv_legs "$T/cc" runs!=wine || { echo "FAIL: fork_shared_blocks_single_copy: $DRV_WHY"; exit 1; }
+# mainrow <label> <compiler> <driver> <program> <want> <what>
+mainrow() {
+    rows=$((rows + 1)); r=x
+    if ! "$2" < "$T/$4.cyr" > "$T/$4" 2> "$T/$4.err" || [ ! -s "$T/$4" ]; then bad "main $1: $6 does not compile: $(head -1 "$T/$4.err")"; return; fi
+    if ! drv_runs "$3"; then echo "  SKIP (named): main $1 — $DRV_WHY"; return; fi
+    r=0; drv_run "$3" "$T/cc" "$T/$4" < /dev/null > /dev/null 2>&1 || r=$?
+    [ "$r" = "$5" ] || bad "main $1: $6 exited $r (want $5)"
+}
+while IFS='|' read -r l c d; do
+    mainrow "$l" "$c" "$d" mm 42 "fn main after fn mainframe"
+    mainrow "$l" "$c" "$d" nm 3 "no fn main (only fn mai)"
+done < "$T/cc/legs"
+sed 's/^/  SKIP (named): runtime main rows — /' "$T/cc/legs.skip"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_shared_blocks_single_copy: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_shared_blocks_single_copy: $rows rows — one heap-region block ($n drivers), one \`main\` lookup ($nmain drivers), one cx cmdline scan, one /proc/self/cmdline reader (5 drivers); aarch64 auto-call finds exactly \`main\`"
+echo "PASS fork_shared_blocks_single_copy: $rows rows — one heap-region block ($n drivers), one \`main\` lookup ($nmain drivers), one cx cmdline scan, one /proc/self/cmdline reader ($nproc drivers); the auto-call finds exactly \`main\`"
 exit 0

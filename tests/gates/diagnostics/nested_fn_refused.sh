@@ -41,7 +41,8 @@
 #      plain return draws no mixed-return warning either.
 #   4. controls — a fn inside a top-level block builds and runs 3; an ordinary program runs 0
 #      (x86 run; aarch64 compile — and run, under qemu-aarch64 when present).
-#   5. the one-liner through the PE cross and the cx compiler built from this tree: one error,
+#   5. the one-liner through every other compiler that runs here (tests/gates/drivers.inc: the PE cross
+#      and cx), built from this tree: one error,
 #      no output (cx printed a second "undefined function(s) called" error before the fix's
 #      main_cx.cyr arm).
 #
@@ -71,6 +72,7 @@
 #        controls)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || exit 2
 G=nested_fn_refused
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -80,17 +82,21 @@ trap 'rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null
 # The compilers under test are BUILT FROM THIS TREE (never read from build/), so reverting the
 # fix in src/ turns this RED whether or not build/cycc was rebuilt.
-_mk() {   # _mk <name> <source>: a compiler built by the tree's own x86 cycc
-  "$T/x86" < "$2" > "$T/$1" 2> "$T/eb" || true
-  [ -s "$T/$1" ] || { echo "FAIL $G: could not build $2"; sed -n 1,3p "$T/eb" || true; exit 1; }
-  chmod +x "$T/$1"
-}
 "$CC" < src/main.cyr > "$T/x86" 2> "$T/eb" && [ -s "$T/x86" ] \
   || { echo "FAIL $G: could not build src/main.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/x86"
-_mk aarch64 src/main_aarch64.cyr
-_mk pe src/main_win.cyr
-_mk cx src/main_cx.cyr
+CC="$T/x86"   # it builds the rest
+mkdir "$T/cc"
+OTHERS=""     # row 5's, by label: every compiler that runs here but the two rows 1-4 go through
+for d in $(drivers here=direct); do
+  l=$(drv "$d" label)
+  drv_cc "$d" "$T/cc" || { echo "FAIL $G: $DRV_WHY"; exit 1; }
+  case $l in
+    x86) ;;
+    a64) ln -s "$T/cc/$d" "$T/aarch64" ;;
+    *) ln -s "$T/cc/$d" "$T/$l"; OTHERS="$OTHERS $l" ;;
+  esac
+done
 fail=0
 pass=0
 _bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
@@ -291,8 +297,8 @@ for c in x86 aarch64; do
   done
 done
 
-# row 5: the one-liner through the PE cross and cx, both built from this tree
-for c in pe cx; do
+# row 5: the one-liner through every other compiler that runs here
+for c in $OTHERS; do
   _refused "$c" one "fn 'outer'" 1
   _refused "$c" clos_top "a closure" 1
   _build "$c" ctl_block
@@ -300,5 +306,5 @@ for c in pe cx; do
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS $G: $pass rows — a nested fn / async fn (fn, if, while, switch case, @unsafe, closure in a fn and at top level, impl method, generic base / stub / instance, #inline, bodiless header) is ONE named error with no cascade and no binary on x86, aarch64, PE and cx; two definitions report twice; the pair scans skip it; a fn in a top-level block still runs 3"
+echo "PASS $G: $pass rows — a nested fn / async fn (fn, if, while, switch case, @unsafe, closure in a fn and at top level, impl method, generic base / stub / instance, #inline, bodiless header) is ONE named error with no cascade and no binary on x86, aarch64 and$OTHERS; two definitions report twice; the pair scans skip it; a fn in a top-level block still runs 3"
 exit 0

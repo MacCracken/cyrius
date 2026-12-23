@@ -8,7 +8,7 @@
 # not there, and cycc died on its first heap store: SIGSEGV, exit 139, not one word. The Mach-O
 # paths already refused by name.
 #
-# Rows: each Linux-runnable fork under `ulimit -v` exits 1 naming the arena (and never 139); x86
+# Rows: each Linux-runnable fork (tests/gates/drivers.inc) under `ulimit -v` exits 1 naming the arena (and never 139); x86
 # under `ulimit -d` too; the native aarch64 fork under qemu-aarch64, swept across limits because
 # qemu itself needs a share of the address space — every limit must end in qemu's own refusal,
 # the named arena refusal or a clean compile, never a guest SIGSEGV, and at least one must reach
@@ -23,13 +23,14 @@
 #   real tree                                       -> GREEN
 #   main.cyr's check deleted (`if (_arena_top < …)` -> `if (0 == 1)`), cycc rebuilt
 #                                                   -> RED "x86 ulimit -v 200000: rc 139" + "x86 ulimit -d"
-#   the native fork's check deleted the same way    -> RED "native_qemu: 5 limit(s) ended in a signal"
+#   the native fork's check deleted the same way    -> RED "a64n: 5 limit(s) ended in a signal"
 #                                                      + "no limit in the sweep reached the named refusal"
 #   main_cx.cyr's agnos arm put back to `var S = syscall(SYS_BRK, 0); syscall(SYS_BRK, S + 0xF600000);`
 #                                                   -> RED "agnos_cx: the agnos build lacks the named refusal"
 #                                                      + "agnos_cx: the arm calls brk / syscall 12"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || { echo "FAIL: compiler_arena_refused: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: compiler_arena_refused: no compiler at $CC"; exit 1; }
@@ -39,15 +40,7 @@ fail=0; rows=0
 bad() { echo "  FAIL: compiler_arena_refused $1"; fail=$((fail + 1)); }
 ulimit -c 0   # the pre-fix shape is a SIGSEGV; never leave a core behind
 
-mk() {   # $1 = out, $2 = source, $3 = compiler
-    if ! cat "$2" | $3 > "$T/$1" 2> "$T/$1.err" || [ "$(wc -c < "$T/$1" | tr -d ' ')" -lt 1024 ]; then
-        echo "FAIL: compiler_arena_refused: building $1 from $2 failed: $(grep -m1 -i error "$T/$1.err")"; exit 1
-    fi
-    chmod +x "$T/$1"
-}
-mk a64x src/main_aarch64.cyr "$CC"
-mk cx   src/main_cx.cyr      "$CC"
-mk xwin src/main_win.cyr     "$CC"
+mkdir "$T/cc"
 printf 'var x = 7;\nsyscall(60, x);\n' > "$T/p.cyr"
 
 # Run "$3"... under `ulimit $1 $2` in a SUBSHELL: the limit binds only the command, and the
@@ -65,30 +58,35 @@ limited() {
         bad "$1 ulimit $2 $3: rc $rc, stderr '$(head -c 160 "$T/e" | tr '\n' ' ')' (want rc 1 naming the compiler arena)"
     fi
 }
-for f in "x86|$CC" "a64_cross|$T/a64x" "cx|$T/cx" "win_host|$T/xwin"; do
-    l=${f%%|*}; c=${f#*|}
+for d in $(drivers here=direct); do
+    l=$(drv "$d" label); c="$T/cc/$d"
+    drv_cc "$d" "$T/cc" || { echo "FAIL: compiler_arena_refused: $DRV_WHY"; exit 1; }
     rows=$((rows + 1)); rc=0
-    $c < "$T/p.cyr" > "$T/o" 2> "$T/e" || rc=$?
+    "$c" < "$T/p.cyr" > "$T/o" 2> "$T/e" || rc=$?
     [ "$rc" = 0 ] && [ -s "$T/o" ] || bad "$l positive control: rc $rc with no limit"
     limited "$l" -v 200000 "$c"
 done
 limited x86 -d 150000 "$CC"
 
-if command -v qemu-aarch64 >/dev/null 2>&1; then
-    mk a64n src/main_aarch64_native.cyr "$T/a64x"
+for d in $(drivers here!=direct here!=none); do   # under an emulator
+    l=$(drv "$d" label); rc=0
+    drv_cc "$d" "$T/cc" || rc=$?
+    case $rc in
+        0) ;;
+        77) echo "  SKIP (named): the $l row — $DRV_WHY"; continue ;;
+        *) echo "FAIL: compiler_arena_refused: $DRV_WHY"; exit 1 ;;
+    esac
     named=0; segv=0
     for v in 300000 350000 400000 450000 500000 600000; do
         rc=0
-        ulrun -v "$v" qemu-aarch64 "$T/a64n" < "$T/p.cyr" > "$T/o" 2> "$T/e" || rc=$?
+        ulrun -v "$v" "$T/cc/$d" < "$T/p.cyr" > "$T/o" 2> "$T/e" || rc=$?
         grep -q 'cannot map the 246 MiB compiler arena' "$T/e" && named=$((named + 1))
-        [ "$rc" -ge 128 ] && [ "$rc" != 255 ] && { segv=$((segv + 1)); echo "    native_qemu ulimit -v $v: rc $rc (a signal)"; }
+        [ "$rc" -ge 128 ] && [ "$rc" != 255 ] && { segv=$((segv + 1)); echo "    $l ulimit -v $v: rc $rc (a signal)"; }
     done
     rows=$((rows + 1))
-    [ "$segv" = 0 ] || bad "native_qemu: $segv limit(s) ended in a signal, not a refusal"
-    [ "$named" -ge 1 ] || bad "native_qemu: no limit in the sweep reached the named arena refusal (the row is vacuous)"
-else
-    echo "  SKIP (named): native aarch64 row — qemu-aarch64 is not installed"
-fi
+    [ "$segv" = 0 ] || bad "$l: $segv limit(s) ended in a signal, not a refusal"
+    [ "$named" -ge 1 ] || bad "$l: no limit in the sweep reached the named arena refusal (the row is vacuous)"
+done
 
 # cycc_cx's agnos arm (read-only rows; see the header).
 AGMSG='cannot map the 246 MiB compiler arena (agnos mmap refused it)'
@@ -100,7 +98,7 @@ elif ! grep -aqF "$AGMSG" "$T/cx_ag"; then
     bad "agnos_cx: the agnos build lacks the named refusal '$AGMSG'"
 fi
 rows=$((rows + 1))
-grep -aqF "$AGMSG" "$T/cx" && bad "agnos_cx: the LINUX cycc_cx carries the agnos refusal (the arm is not #ifdef'd)"
+grep -aqF "$AGMSG" "$T/cc/main_cx" && bad "agnos_cx: the LINUX cycc_cx carries the agnos refusal (the arm is not #ifdef'd)"
 awk '/^#ifdef CYRIUS_TARGET_AGNOS/{b=1; t=""; next} b&&/^#endif/{if (t ~ /var S =/) printf "%s", t; b=0; next} b{t=t $0 "\n"}' \
     src/main_cx.cyr > "$T/agarm"
 rows=$((rows + 1))
@@ -112,5 +110,5 @@ else
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL compiler_arena_refused: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS compiler_arena_refused: $rows rows — x86, the aarch64 cross, cx, the PE host stage and native aarch64 (qemu) refuse an unmappable arena by name; cycc_cx's agnos arm maps with mmap(27) and refuses by name"
+echo "PASS compiler_arena_refused: $rows rows — every compiler that runs here ($(drivers here!=none | tr '\n' ' ')) refuses an unmappable arena by name; cycc_cx's agnos arm maps with mmap(27) and refuses by name"
 exit 0

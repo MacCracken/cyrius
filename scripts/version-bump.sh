@@ -314,14 +314,12 @@ fi
 # Two-step:
 #   (a) `touch` every consumer source of version_str.cyr so
 #       install.sh's `binary -nt source` check fails and triggers
-#       rebuild. Captures all main_*.cyr cross-compilers + cbt/
+#       rebuild. Captures all main*.cyr compilers + cbt/
 #       cyrius.cyr wrapper.
 #   (b) Rebuild cycc explicitly — install.sh skips cycc entirely
 #       per its "seed-bootstrapped" contract (line 158), so the
 #       touch alone wouldn't restore it.
-for _f in src/main.cyr src/main_aarch64.cyr src/main_win.cyr \
-          src/main_cx.cyr src/main_aarch64_native.cyr \
-          src/main_aarch64_macho.cyr cbt/cyrius.cyr; do
+for _f in src/main*.cyr cbt/cyrius.cyr; do
     [ -f "$_f" ] && touch "$_f"
 done
 _VB_CYCC="build/cycc  (NOT rebuilt — there is no executable build/cycc)"

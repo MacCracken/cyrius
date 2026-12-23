@@ -226,6 +226,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 WP="$T/wp"
 WHM="$T/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 cd "$ROOT" || exit 1
@@ -1096,6 +1097,10 @@ if [ "$GD5" = 1 ] && [ "$RC" = 0 ] && [ "$got" = 3 ] && cmp -s "$T/g5.cov" "$T/g
     ok "G5 the guide names a #derive-written fn at its struct's closing \`}\`, and the dump does (P_x / P_set_x at line 5)"
 else bad "G5 the guide's derive clause found $GD5 time(s) (want 1); rc $RC, exit $got (want 3); dump: $(tr '\n' '|' < "$T/g5.cov" 2> /dev/null)"; fi
 
+# Each driver has its own legs above, no two alike (what runs its output, which rows its target has): a new one is
+# named here until it has some. The two Mach-O drivers' are the crosses that write their image (H5, DW); ecb and
+# ach run them.
+drv_seen "$G" main main_aarch64 main_aarch64_native main_win main_cx main_x86_macho main_aarch64_macho || fails=$((fails + 1))
 if [ "$fails" -ne 0 ]; then echo "FAIL $G: $fails of $rows row(s) red"; exit 1; fi
 echo "PASS $G: $rows rows — CYRIUS_COVERAGE 1 / 0 / empty / other refused; CYRIUS_COVERAGE_FILE required (255 B edge); the predefine in the entry and an include; kernel / EFI / shared / object refused; no source spelling; flag-table headroom; mode off byte-identical; the per-fn counters, the map and the exit dump exact on x86 (every codegen mode), aarch64, the native fork, PE (main.cyr and main_win) and cx; every exit route (the constant-numbered exit syscalls per target, panic, the bounds checker, fork, threads; #naked / runtime-variable residuals; agnos and Darwin structural); every fn shape (#inline replays, closures, generics, methods, async bodies, #naked as not instrumented, no __cyrius_ record, defer, tail calls, the top-level micro-frame); the guide's example, quoted texts, reserved names and derive line rule held to the compiler"
 exit 0

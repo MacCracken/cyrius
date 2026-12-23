@@ -44,13 +44,16 @@ cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 trap 'rm -rf "${T:?}"' EXIT
 . "$ROOT/tests/gates/gate.inc"
-LEGS="x86_64 aarch64 cx pe"
-for p in "main_aarch64 cc_aarch64" "main_cx cc_cx"; do
-    set -- $p
-    if ! timeout 120 "$CC" < "src/$1.cyr" > "$T/$2" 2> /dev/null || [ ! -s "$T/$2" ]; then echo "FAIL: $G: src/$1.cyr did not build"; exit 1; fi
+. "$ROOT/tests/gates/drivers.inc"
+LEGS="x86_64"
+for d in $(drivers sample=yes); do   # aarch64 and cx
+    drv_cc "$d" "$T" || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
+    ln -s "$T/$d" "$T/cc_${d#main_}"
+    LEGS="$LEGS ${d#main_}"
 done
+LEGS="$LEGS pe"
 if ! timeout 120 "$CC" < programs/cxvm.cyr > "$T/cxvm" 2> /dev/null || [ ! -s "$T/cxvm" ]; then echo "FAIL: $G: programs/cxvm.cyr did not build"; exit 1; fi
-chmod +x "$T/cc_aarch64" "$T/cc_cx" "$T/cxvm"
+chmod +x "$T/cxvm"
 SKIPS=0
 QEMU=1
 command -v qemu-aarch64 > /dev/null 2>&1 || { QEMU=0; echo "  SKIP: the aarch64 runs (qemu-aarch64 not installed); their programs are compiled"; }

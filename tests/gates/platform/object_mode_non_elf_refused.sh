@@ -31,6 +31,7 @@
 # positive rows and efi_probe go red.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL object_mode_non_elf_refused: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL object_mode_non_elf_refused: mktemp -d failed"; exit 1; }
@@ -40,9 +41,11 @@ ulimit -c 0
 
 "$CC" < src/main.cyr > "$T/x86" 2> "$T/eb" || { echo "FAIL object_mode_non_elf_refused: stage1 build failed"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/x86"
-for f in aarch64 cx; do
-  "$T/x86" < "src/main_$f.cyr" > "$T/$f" 2> "$T/eb" || { echo "FAIL object_mode_non_elf_refused: could not build src/main_$f.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-  chmod +x "$T/$f"
+CC="$T/x86"   # it builds the rest
+mkdir "$T/cc"
+for d in $(drivers sample=yes); do   # aarch64 and cx
+  drv_cc "$d" "$T/cc" || { echo "FAIL object_mode_non_elf_refused: $DRV_WHY"; exit 1; }
+  ln -s "$T/cc/$d" "$T/${d#main_}"
 done
 for m in kernel shared object; do
   printf '%s;\nfn f(): i64 { return 42; }\nvar r = f();\n' "$m" > "$T/$m.cyr"
@@ -95,6 +98,11 @@ refused "arm64 Mach-O" object CYRIUS_MACHO_ARM=1 aarch64 'object'
 refused cx kernel - cx '`kernel;` is not supported by the cx bytecode backend'
 refused cx shared - cx '`shared;` is not supported by the cx bytecode backend'
 refused cx object - cx 'object'
+
+# The rows above are one set for each image a driver writes: the Mach-O and PE drivers' through the cross that
+# writes the same image, main_aarch64_native's with main_aarch64's.
+drv_seen object_mode_non_elf_refused main main_win main_x86_macho main_aarch64 main_aarch64_native main_aarch64_macho main_cx \
+  || fail=$((fail + 1))
 
 # The in-tree `kernel;` UEFI programs still build (check.sh's platform_efi also compiles efi_probe).
 for p in programs/efi_probe.cyr programs/efi_fn_exit_probe.cyr; do

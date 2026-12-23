@@ -63,6 +63,7 @@
 #   from that copy). The slot-open 6.7.12 compiler (no fold) fails axis 1.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 fail() { echo "FAIL emacho_sysxlat_fold: $1" >&2; exit 1; }
 [ -x "$CC" ] || fail "$CC missing"
@@ -200,7 +201,9 @@ awk '/^HEAD /{h[$2] = 1} /^CALL /{c[++n] = $3} END { for (i = 1; i <= n; i++) if
 echo "  axis 4: after a register-allocated loop and after wp_compact ($WPB B under CYRIUS_IR=3) every run-time site still calls a stub head ($NC3 calls)"
 
 # ── axis 5: the drivers, the drain assert, and a driver without the call ────────────────────
-for d in main main_x86_macho main_win; do
+NDRV=0
+for d in $(drivers backend=x86); do
+    NDRV=$((NDRV + 1))
     awk '/^ *EEXIT\(S\);/ {e = NR} /^EMACHO_SYSX_STUBS\(S\);/ {s = NR} /^FIXUP\(S\);/ {f = NR} END {exit !(e && s && f && e < s && s < f)}' \
         "$ROOT/src/$d.cyr" || fail "axis 5: src/$d.cyr does not call EMACHO_SYSX_STUBS(S) between EEXIT(S) and FIXUP(S)"
 done
@@ -214,7 +217,7 @@ chmod +x "$T/ccm"
 rc=0; (cd "$ROOT" && CYRIUS_MACHO=1 "$T/ccm" < "$T/var.cyr" > "$T/nostub.bin" 2> "$T/nostub.err") || rc=$?
 [ "$rc" != 0 ] && grep -q 'reached FIXUP unpatched' "$T/nostub.err" \
     || fail "axis 5: a driver without EMACHO_SYSX_STUBS compiled run-time-number Mach-O sites (rc $rc) — FIXUP must refuse, or the output recurses on 'call .'"
-echo "  axis 5: 3 drivers call EMACHO_SYSX_STUBS between EEXIT and FIXUP; a driver without it is refused at FIXUP"
+echo "  axis 5: $NDRV drivers call EMACHO_SYSX_STUBS between EEXIT and FIXUP; a driver without it is refused at FIXUP"
 
 # ── axis 6: CYRIUS_IR=1 emits what the direct path emits ─────────────────────────────────────
 _mo "$T/var.cyr" "$T/var1.bin" CYRIUS_IR=1 || fail "axis 6: the twin probe did not compile under CYRIUS_IR=1"

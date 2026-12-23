@@ -170,6 +170,7 @@
 # Skips gracefully off Linux/x86_64, or without gcc / a compiler.
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || { echo "FAIL: call_site_stack_alignment: cannot cd to $ROOT"; exit 1; }
 CYCC=${CYCC:-"$ROOT/build/cycc"}
 
@@ -672,7 +673,8 @@ if [ -z "$park" ] || [ "$alg" -lt "$park" ]; then
     echo "      block; aligning first hands argc() a pointer 8 bytes below argc."
     exit 1
 fi
-for f in src/main.cyr src/main_x86_macho.cyr src/main_win.cyr; do
+for d in $(drivers backend=x86); do
+    f="src/$d.cyr"
     n=$(sed 's/#.*//' "$ROOT/$f" 2>/dev/null | grep -c '_x86_landing(S)' || true)
     [ -n "$n" ] || n=0
     if [ "$n" != 1 ]; then

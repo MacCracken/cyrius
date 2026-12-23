@@ -163,7 +163,9 @@
 #              unset off; CYRIUS_COVERAGE=1 + CYRIUS_COVERAGE_FILE on; =0 off; empty off; =1 with no
 #              FILE refused by name; =2 refused by name. The Mach-O drivers' rows run on ecb / ach.
 #
-# MUTATION LEDGER (6.6.20, scratch copies of src/, never the repo):
+# MUTATION LEDGER (6.6.20, scratch copies of src/, never the repo). Since 6.8.1 a live row is named by the driver's
+# label in tests/gates/drivers.inc: `a64` was a64_cross here, `a64@qemu-aarch64` aarch64_qemu, `a64n` native_qemu,
+# `a64m` a64_twin, `win` win_host, `win@wine` cycc.exe_wine, `cx@wine` cx.exe_wine.
 #   real tree                                          -> GREEN
 #   (6.7.19) the `--strict` arm deleted from main_aarch64.cyr
 #                                                      -> RED "strict: src/main_aarch64.cyr" + "strict a64_cross"
@@ -294,6 +296,7 @@ unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POI
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: fork_flag_parity: cannot cd to $ROOT"; exit 1; }
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 ulimit -c 0   # the caps rows run compilers that used to fault
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: fork_flag_parity: no compiler at $CC"; exit 1; }
@@ -335,7 +338,8 @@ sed 's/#.*//' src/common/util.cyr > "$T/util.code"
 if ! grep -qE 'if \(c == 112\) \{ if \(d == 105\) \{ if \(load8\(p \+ 4\) == 101\) \{ return 32; \}' "$T/util.code"; then
     rows=$((rows + 1)); bad "x86knobs: src/common/util.cyr's _ARGV_FLAG_ONE answers no bit 32 for --pie"
 fi
-for f in src/main.cyr src/main_win.cyr src/main_x86_macho.cyr; do
+for d in $(drivers backend=x86); do
+    f="src/$d.cyr"
     rows=$((rows + 1))
     sed 's/#.*//' "$f" > "$T/xk.code"
     miss=""
@@ -366,8 +370,9 @@ done
 # kernel image, each wrote the plain userland Mach-O, rc 0, where the twin refuses `kernel;` for Mach-O
 # (rc 1) and both forks refused a `kernel;` source; the x86 one read no format knob either (a42). The forks
 # run only on a Mac: their rows are the ach / ecb measurements in the kernel and formats sections' notes.
-for pair in "src/main.cyr|src/main_x86_macho.cyr|11|CYRIUS_MACHO" "src/main_aarch64.cyr|src/main_aarch64_macho.cyr|8|CYRIUS_MACHO_ARM"; do
-    twin=${pair%%|*}; rest=${pair#*|}; f=${rest%%|*}; rest=${rest#*|}; floor=${rest%%|*}; own=${rest#*|}
+for d in $(drivers here=none); do
+    f="src/$d.cyr"; twin="src/$(drv "$d" by).cyr"; own=$(drv "$d" env); own=${own%%=*}
+    floor=8; if [ "$(drv "$d" backend)" = x86 ]; then floor=11; fi
     rows=$((rows + 1))
     sed 's/#.*//' "$f" > "$T/mk.code"
     sed 's/#.*//' "$twin" | grep -oE '(_env_var_is_[01]|_read_env|_env_decimal)\("CYRIUS_[A-Z0-9_]+"' \
@@ -437,8 +442,9 @@ le=$(_ln -F 'if (efi == 1) { k = _x86_fmt_name(' "$T/mf.fn")
 # literal's length, cycc_aarch64's tail the decided wording. Every one read none of them and wrote its plain
 # aarch64 image, rc 0, where cycc refuses the mirror knob CYRIUS_MACHO_ARM=1. The live rows are below
 # (a64fmt); the arm64 macOS compiler runs only on a Mac: the formats section's HARDWARE note.
-for pair in "src/main_aarch64.cyr|0" "src/main_aarch64_native.cyr|1" "src/main_aarch64_macho.cyr|2"; do
-    f=${pair%%|*}; who=${pair#*|}
+for d in $(drivers backend=aarch64); do
+    f="src/$d.cyr"
+    case $d in main_aarch64) who=0 ;; main_aarch64_native) who=1 ;; main_aarch64_macho) who=2 ;; *) who="a-number-of-its-own" ;; esac
     rows=$((rows + 1))
     sed 's/#.*//' "$f" > "$T/af.code"
     miss=""
@@ -496,7 +502,8 @@ _kmo() {  # (the fork's code, comments out, stays in kmo.code)
 _kmo src/main.cyr > "$T/kmo.ref"
 grep -q '^_gvk_arm(S);' "$T/kmo.ref" && grep -q '^_gv_zone_top = GVCNT(S);' "$T/kmo.ref" \
     || { rows=$((rows + 1)); bad "kmorder: src/main.cyr's block has no kernel-mode arm (_gv_zone_top / _gvk_arm) — the extraction is stale"; }
-for f in src/main_win.cyr src/main_x86_macho.cyr; do
+for d in $(drivers backend=x86 driver!=main); do
+    f="src/$d.cyr"
     rows=$((rows + 1))
     miss=""
     _kmo "$f" > "$T/kmo.got"
@@ -522,6 +529,7 @@ done
 # the union for every fork), `selector` the knob selecting the fork's own fixed format, `honoured` a knob
 # the fork answers as cycc does without reading it. A row that exempts nothing — its fork reads the knob,
 # no fork reads it, its fork is gone — is RED too, so the table cannot rot.
+# driver-names: each row exempts one fork from one knob; a new fork is exempt from none
 cat > "$T/cs.exempt" <<'XE'
 *|CYRIUS_PROF|-|src/main.cyr's stderr phase timings: no byte of an image
 *|CYRIUS_DEBUG_PHASES|-|src/main_aarch64.cyr's stderr phase line: no byte of an image
@@ -642,35 +650,20 @@ mk() {   # $1 = out, $2 = source, $3 = compiler, $4.. = env
     fi
     chmod +x "$T/$o"
 }
-mk a64x  src/main_aarch64.cyr        "$CC"
-mk cx    src/main_cx.cyr             "$CC"
-mk xwin  src/main_win.cyr            "$CC"
 HAVE_QEMU=0; command -v qemu-aarch64 >/dev/null 2>&1 && HAVE_QEMU=1
 HAVE_WINE=0; command -v wine >/dev/null 2>&1 && HAVE_WINE=1
-if [ "$HAVE_QEMU" = 1 ]; then
-    mk a64  src/main_aarch64.cyr        "$T/a64x"
-    mk a64n src/main_aarch64_native.cyr "$T/a64x"
-else
-    echo "  SKIP (named): aarch64 / native rows — qemu-aarch64 is not installed"
-fi
+# Every fork that runs here, "<label>|<command>|<driver>" (tests/gates/drivers.inc), and one more: cx.exe, the cx
+# compiler built as a PE. wine gets its own HOME, but only for its rows.
+export WINEPREFIX="$WP" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
+mkdir "$T/cc"
+drv_legs "$T/cc" || { echo "FAIL: fork_flag_parity: $DRV_WHY"; exit 1; }
+sed 's/^/  SKIP (named): the rows of /' "$T/cc/legs.skip"
+FORKS=$(cat "$T/cc/legs")
 if [ "$HAVE_WINE" = 1 ]; then
-    mk cycc.exe src/main_win.cyr "$T/xwin"
-    mk cx.exe   src/main_cx.cyr  "$CC" CYRIUS_TARGET_WIN=1
-    export WINEPREFIX="$WP" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
-else
-    echo "  SKIP (named): cycc.exe row — wine is not installed"
+    mk cx.exe src/main_cx.cyr "$CC" CYRIUS_TARGET_WIN=1
+    FORKS="$FORKS
+cx@wine|env HOME=$T/whome XDG_CACHE_HOME=$T/whome/.cache wine $T/cx.exe|main_cx"
 fi
-# Each runnable fork as "<label>|<command>". wine gets its own HOME, but only for that row.
-FORKS="x86|$CC
-a64_cross|$T/a64x
-cx|$T/cx
-win_host|$T/xwin"
-[ "$HAVE_QEMU" = 1 ] && FORKS="$FORKS
-aarch64_qemu|qemu-aarch64 $T/a64
-native_qemu|qemu-aarch64 $T/a64n"
-[ "$HAVE_WINE" = 1 ] && FORKS="$FORKS
-cycc.exe_wine|env HOME=$T/whome XDG_CACHE_HOME=$T/whome/.cache wine $T/cycc.exe
-cx.exe_wine|env HOME=$T/whome XDG_CACHE_HOME=$T/whome/.cache wine $T/cx.exe"
 
 # ── strict: a clean program is untouched; one public fn in two files is refused ──────────
 printf 'fn add(a, b): i64 { return a + b; }\nvar r = add(40, 2);\nsyscall(60, r);\n' > "$T/p.cyr"
@@ -690,7 +683,7 @@ printf 'fn dupf(): i64 { return 7; }\n' > "$T/inck/a2.cyr"
 # 6.7.19 review: a `[build]` module's text is its own file on every fork — cbt's `#@module "<path>" <lines>`
 # prelude (cbt/build.cyr `_mat_module`) by hand: two modules defining dupf are refused under --strict naming both.
 printf '#@module "ma.cyr" 2\nfn dupf(): i64 { return 1; }\n\n#@module "mb.cyr" 2\nfn dupf(): i64 { return 2; }\n\n#@srcline\nsyscall(60, dupf());\n' > "$T/mp.cyr"
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
     a=0; $c < "$T/p.cyr" > "$T/s0" 2> "$T/s0.err" || a=$?
     b=0; $c --strict < "$T/p.cyr" > "$T/s1" 2> "$T/s1.err" || b=$?
     if [ "$a" != 0 ] || [ "$b" != 0 ]; then
@@ -724,7 +717,7 @@ done
 
 # ── syntax: --syntax-only honoured, its absence still resolves ──────────────────────────
 printf 'fn f(): i64 { return not_declared_anywhere; }\nvar r = f();\n' > "$T/u.cyr"
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
     a=0; $c --syntax-only < "$T/u.cyr" > "$T/y1" 2> "$T/y1.err" || a=$?
     b=0; $c < "$T/u.cyr" > "$T/y2" 2> "$T/y2.err" || b=$?
     [ "$a" = 0 ] || { echo "  FAIL: fork_flag_parity syntax $l: --syntax-only rc $a: $(grep -m1 error "$T/y1.err")"; echo x >> "$T/red"; }
@@ -736,11 +729,10 @@ done
 # ── pie / macho: the aarch64 compilers ──────────────────────────────────────────────────
 etype() { od -An -j16 -N2 -tx1 "$1" | tr -d ' \n'; }   # 0200 = ET_EXEC, 0300 = ET_DYN
 printf 'fn main(): i64 { return 42; }\n' > "$T/m.cyr"
-AFORKS="a64_cross|$T/a64x"
-[ "$HAVE_QEMU" = 1 ] && AFORKS="$AFORKS
-aarch64_qemu|qemu-aarch64 $T/a64
-native_qemu|qemu-aarch64 $T/a64n"
-printf '%s\n' "$AFORKS" | while IFS='|' read -r l c; do
+AFORKS=$(printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    if [ "$(drv "$d" backend)" = aarch64 ]; then echo "$l|$c|$d"; fi
+done)
+printf '%s\n' "$AFORKS" | while IFS='|' read -r l c d; do
     for how in none env flag; do
         rc=0
         case $how in
@@ -763,8 +755,8 @@ printf '%s\n' "$AFORKS" | while IFS='|' read -r l c; do
 done
 # The x86 forks (6.7.21's a35): cycc, and the PE host stage and cycc.exe in their ELF mode
 # (CYRIUS_TARGET_WIN=0) — both argv walks of src/main_win.cyr (/proc, GetCommandLineW) read --pie.
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
-    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    [ "$(drv "$d" backend)" = x86 ] || continue
     for how in none env flag; do
         rc=0
         case $how in
@@ -784,16 +776,16 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
     done
 done
 if [ "$HAVE_QEMU" = 1 ]; then
-    rc=0; env CYRIUS_MACHO_ARM=1 qemu-aarch64 "$T/a64n" < "$T/m.cyr" > "$T/mo" 2> "$T/mo.err" || rc=$?
+    rc=0; env CYRIUS_MACHO_ARM=1 "$T/cc/main_aarch64_native" < "$T/m.cyr" > "$T/mo" 2> "$T/mo.err" || rc=$?
     rows=$((rows + 1))
     if [ "$rc" = 0 ] || [ -s "$T/mo" ] || ! grep -q CYRIUS_MACHO_ARM "$T/mo.err"; then
-        bad "macho native_qemu: rc $rc, $(wc -c < "$T/mo" | tr -d ' ') bytes out (want a refusal naming CYRIUS_MACHO_ARM, rc 1, no output)"
+        bad "macho a64n: rc $rc, $(wc -c < "$T/mo" | tr -d ' ') bytes out (want a refusal naming CYRIUS_MACHO_ARM, rc 1, no output)"
     fi
 fi
 # The x86 forks: refused before the compile — this probe's two syscalls warned first.
 printf 'var fd = syscall(257, 0, "x", 0);\nsyscall(60, 0);\n' > "$T/ma.cyr"
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
-    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    [ "$(drv "$d" backend)" = x86 ] || continue
     rc=0; env CYRIUS_MACHO_ARM=1 $c < "$T/ma.cyr" > "$T/mx" 2> "$T/mx.err" || rc=$?
     nw=$(grep -cE '^(warning|note)' "$T/mx.err" || true)
     ne=$(grep -c '^error' "$T/mx.err" || true)
@@ -814,9 +806,10 @@ done
 A64W=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64."
 NATW=" requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux."
 printf 'let x: number = 1;\n' > "$T/af.ts"
+drv_emit main_aarch64_macho "$T/cc" || { echo "FAIL: fork_flag_parity: $DRV_WHY"; exit 1; }
 printf '%s\n' "$AFORKS
-a64_twin|env CYRIUS_MACHO_ARM=1 $T/a64x" | while IFS='|' read -r l c; do
-    tl=$A64W; [ "$l" = native_qemu ] && tl=$NATW
+a64m|$T/cc/main_aarch64_macho.emit|main_aarch64_macho" | while IFS='|' read -r l c d; do
+    tl=$A64W; [ "$d" = main_aarch64_native ] && tl=$NATW
     rc=0; $c < "$T/ma.cyr" > /dev/null 2> "$T/afw.err" || rc=$?
     echo x >> "$T/nrows"
     if [ "$rc" != 0 ] || ! grep -q '^warning.*syscall 257' "$T/afw.err"; then
@@ -855,10 +848,10 @@ XA
 done
 if [ "$HAVE_QEMU" = 1 ]; then
     want="error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)"
-    rc=0; env CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 qemu-aarch64 "$T/a64n" < "$T/ma.cyr" > "$T/af" 2> "$T/af.err" || rc=$?
+    rc=0; env CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 "$T/cc/main_aarch64_native" < "$T/ma.cyr" > "$T/af" 2> "$T/af.err" || rc=$?
     rows=$((rows + 1))
     { [ "$rc" = 1 ] && [ ! -s "$T/af" ] && [ "$(cat "$T/af.err")" = "$want" ]; } \
-        || bad "a64fmt native_qemu CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1: rc $rc — $(head -1 "$T/af.err") (want its CYRIUS_MACHO_ARM refusal alone, first: cycc's order)"
+        || bad "a64fmt a64n CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1: rc $rc — $(head -1 "$T/af.err") (want its CYRIUS_MACHO_ARM refusal alone, first: cycc's order)"
 fi
 
 # ── cxfmt: the cx compiler refuses the seven format / mode knobs before the compile (6.7.21's a44) ──
@@ -878,10 +871,8 @@ printf 'kernel;\nvar x = 1;\n' > "$T/cks.cyr"
 CXT=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx."
 CXP=" select two emit targets (PIE names an ELF output, and a .cyx is none); set one"
 CXK='error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)'
-CXFORKS="cx|$T/cx"
-[ "$HAVE_WINE" = 1 ] && CXFORKS="$CXFORKS
-cx.exe_wine|env HOME=$T/whome XDG_CACHE_HOME=$T/whome/.cache wine $T/cx.exe"
-printf '%s\n' "$CXFORKS" | while IFS='|' read -r l c; do
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    [ "$d" = main_cx ] || continue
     rc=0; $c < "$T/cw.cyr" > "$T/cw0" 2> "$T/cw0.err" || rc=$?
     echo x >> "$T/nrows"
     if [ "$rc" != 0 ] || [ ! -s "$T/cw0" ] || ! grep -q "duplicate fn 'dupf'" "$T/cw0.err"; then
@@ -970,8 +961,8 @@ include "lib/fmt.cyr"
 include "lib/io.cyr"
 print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, 7);
 XC
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
-    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    [ "$(drv "$d" backend)" = x86 ] || continue
     for kv in "CYRIUS_REGALLOC_PICKER_CAP|" "CYRIUS_REGALLOC_AUTO_CAP|" "CYRIUS_DCE_CAP|CYRIUS_IR=3" "CYRIUS_DSE_CAP|CYRIUS_IR=3"; do
         k=${kv%%|*}; ir=${kv#*|}
         r0=0; env $ir $c < "$T/hc.cyr" > "$T/cp0" 2> /dev/null || r0=$?
@@ -1010,7 +1001,7 @@ for f in src/main*.cyr; do
     nfam=$((nfam + 1)); rows=$((rows + 1))
     grep -q '_formats_exclusive(' "$T/fm.code" || bad "formats: $f reads $fams format families' knobs and never refuses two named at once (_formats_exclusive)"
 done
-[ "$nfam" -ge 3 ] || { rows=$((rows + 1)); bad "formats: $nfam fork(s) read two format families (floor 3: src/main.cyr, src/main_win.cyr, src/main_x86_macho.cyr) — the extraction is stale"; }
+[ "$nfam" -ge 3 ] || { rows=$((rows + 1)); bad "formats: $nfam fork(s) read two format families (floor 3: the x86 ones) — the extraction is stale"; }
 # HARDWARE (6.7.21's a42, KN5) — the macOS compilers run only on a Mac. On ach (real Intel macOS) the x86_64
 # one built from this tree (cross == native == native2, 2,228,224 B) gives `CYRIUS_MACHO=1 cycc`'s answer in
 # 38 of 38 compiles, 2 probes (`var x = 1;`, a stdlib program) x 19 environments: CYRIUS_TARGET_WIN=1,
@@ -1058,8 +1049,8 @@ done
 # exactly the one line (the PE named by CYRIUS_TARGET_EFI=1 when it is set). Controls, each fork: the
 # UEFI PE named by both PE knobs is CYRIUS_TARGET_EFI=1's image, and CYRIUS_TARGET_WIN=0 names no
 # format (beside CYRIUS_MACHO=1: the Mach-O).
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
-    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    [ "$(drv "$d" backend)" = x86 ] || continue
     while IFS='|' read -r pair named cnt; do
         [ -n "$pair" ] || continue
         want="error: $named select $cnt emit targets; set one"
@@ -1122,11 +1113,11 @@ done
 [ "$npe" -ge 2 ] || { rows=$((rows + 1)); bad "pepie: $npe fork(s) read PIE and a PE knob (floor 2: src/main.cyr, src/main_win.cyr) — the extraction is stale"; }
 # The x86 forks: rc 1, no output, stderr exactly the one line. ENV|ARGV|THE PE NAMED|THE PIE NAMED|FORKS
 # (all: cycc, the PE host stage, cycc.exe; win: the two whose default is PE).
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
-    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    [ "$(drv "$d" backend)" = x86 ] || continue
     while IFS='|' read -r ev av pen pin forks; do
         [ -n "$pen" ] || continue
-        [ "$forks" = win ] && [ "$l" = x86 ] && continue
+        [ "$forks" = win ] && [ "$d" = main ] && continue
         want="error: $pen and $pin select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one"
         rc=0; env $ev $c $av < "$T/hc.cyr" > "$T/pp" 2> "$T/pp.err" || rc=$?
         echo x >> "$T/nrows"
@@ -1160,7 +1151,7 @@ done
 # ── kernel: CYRIUS_KERNEL / CYRIUS_KERNEL_BASE on the aarch64 compilers ─────────────────
 entry() { od -An -j24 -N8 -tx8 "$1" | tr -d ' \n'; }
 printf 'var x = 1;\n' > "$T/k.cyr"
-printf '%s\n' "$AFORKS" | while IFS='|' read -r l c; do
+printf '%s\n' "$AFORKS" | while IFS='|' read -r l c d; do
     for base in default 0x40200000; do
         rc=0
         if [ "$base" = default ]; then
@@ -1176,7 +1167,7 @@ printf '%s\n' "$AFORKS" | while IFS='|' read -r l c; do
             echo "  FAIL: fork_flag_parity kernel $l $base: rc $rc, entry ${got:-none}, $(wc -c < "$T/kimg" | tr -d ' ') bytes (want rc 0, a kernel image at entry $want)"
             echo x >> "$T/red"; continue
         fi
-        if [ "$l" = a64_cross ]; then cp "$T/kimg" "$T/kref_$base"
+        if [ "$l" = a64 ]; then cp "$T/kimg" "$T/kref_$base"
         elif ! cmp -s "$T/kimg" "$T/kref_$base"; then
             echo "  FAIL: fork_flag_parity kernel $l $base: the image differs from the cross's"; echo x >> "$T/red"
         fi
@@ -1209,10 +1200,11 @@ done
 # CYRIUS_KERNEL=1, rc 1, 0 B, a42's line, as before. Live row at every release gate: cross-os-selfhost.sh's
 # ach leg (KMO_FAIL: the twin's warning and refusal, byte for byte).
 printf 'kernel;\nvar x = 1;\n' > "$T/ks.cyr"
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
-    case $l in
-        x86|win_host|cycc.exe_wine) fmt=CYRIUS_MACHO=1; arch=x86_64; kb=0x200000; e64=CYRIUS_ELF64_KERNEL=1 ;;
-        a64_cross|aarch64_qemu) fmt=CYRIUS_MACHO_ARM=1; arch=arm64; kb=0x40200000; e64= ;;
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
+    [ "$d" != main_aarch64_native ] || continue   # it has no Mach-O emitter: the macho row above
+    case $(drv "$d" backend) in
+        x86) fmt=CYRIUS_MACHO=1; arch=x86_64; kb=0x200000; e64=CYRIUS_ELF64_KERNEL=1 ;;
+        aarch64) fmt=CYRIUS_MACHO_ARM=1; arch=arm64; kb=0x40200000; e64= ;;
         *) continue ;;
     esac
     want="error: \`kernel;\` is not supported for $arch Mach-O output (no emitter for it on this target: x86_64 ELF implements kernel;/shared;/object;, aarch64 ELF kernel;, PE kernel; only)"
@@ -1247,7 +1239,7 @@ done
 # ── bounds: CYRIUS_BOUNDS and `#bounds` on every runnable fork ─────────────────────────
 printf '#ifdef CYRIUS_BOUNDS\nvar r = bounds_mode_marker_xq;\n#endif\nvar x = 1;\n' > "$T/bo.cyr"
 printf '#bounds\n#ifdef CYRIUS_BOUNDS\nvar r = bounds_mode_marker_xq;\n#endif\nvar x = 1;\n' > "$T/bl.cyr"
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
     for how in unset env1 line line_env0 env2; do
         rc=0
         case $how in
@@ -1270,7 +1262,7 @@ done
 
 # ── coverage: CYRIUS_COVERAGE (+ CYRIUS_COVERAGE_FILE) on every runnable fork ───────────────
 printf '#ifdef CYRIUS_COVERAGE\nvar r = cov_mode_marker_xq;\n#endif\nvar x = 1;\n' > "$T/co.cyr"
-printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
     for how in unset env1 env0 empty nofile env2; do
         rc=0
         case $how in

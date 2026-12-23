@@ -125,6 +125,7 @@
 # Nothing is written inside the tree: every probe and binary lives in a mktemp -d.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
 VER=$(cat "$ROOT/VERSION")
@@ -352,12 +353,13 @@ check "A9e env -i A=1: getenv of a longer unset name is 0, argv whole" "args_ini
     "$(cd "$D" && env -i A=1 ./nofd a bb 2>&1)"
 check "A9e env -i ARGVQ=z: getenv of the one entry" "args_init=12 argc=3 last=bb ARGVQ=z" \
     "$(cd "$D" && env -i ARGVQ=z ./nofd a bb 2>&1)"
-for a9 in main_cx:cycc main_win:cycc_win; do
-    a9s=${a9%%:*}; a9n=${a9#*:}
-    rc=0; "$CC" < "src/$a9s.cyr" > "$D/$a9s" 2> "$D/$a9s.err" || rc=$?
-    chmod +x "$D/$a9s"
-    check "A9 the Linux-hosted $a9s compiler builds" 0 "$rc"
-    check "A9 $a9s --version under ulimit -n 3" "$a9n $VER" "$(runin "$D" 3 "$D/$a9s" --version < /dev/null)"
+mkdir "$D/cc"
+for a9 in $(drivers here=direct driver!=main); do
+    rc=0; drv_cc "$a9" "$D/cc" || rc=$?
+    check "A9 the Linux-hosted $a9 compiler builds" 0 "$rc"
+    want=$(runin "$D" "" "$D/cc/$a9" --version < /dev/null)   # with every descriptor
+    case $want in cycc*" $VER") ;; *) want="cycc... $VER, not '$want'" ;; esac
+    check "A9 $a9 --version under ulimit -n 3" "$want" "$(runin "$D" 3 "$D/cc/$a9" --version < /dev/null)"
 done
 
 # A10: the compiler's /proc fallback, through the seed's gen1 (the one compiler built without the

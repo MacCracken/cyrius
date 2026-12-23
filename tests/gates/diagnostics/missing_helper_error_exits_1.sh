@@ -42,11 +42,18 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: missing_helper_error_exits_1: mkt
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL missing_helper_error_exits_1: no compiler at $CC"; exit 1; }
 cd "$R" || exit 1
+ROOT=$R
+. "$ROOT/tests/gates/drivers.inc"
 "$CC" < src/main.cyr > "$T/x86" 2>"$T/eb" || { echo "FAIL missing_helper_error_exits_1: stage1 build failed"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/x86"
-for f in aarch64 win cx; do
-  "$T/x86" < "src/main_$f.cyr" > "$T/$f" 2>"$T/eb" || { echo "FAIL missing_helper_error_exits_1: could not build src/main_$f.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
-  chmod +x "$T/$f"
+CC="$T/x86"   # it builds the rest
+HERE=""       # every compiler that runs on this box as it is built, by its label (tests/gates/drivers.inc)
+mkdir "$T/cc"
+for d in $(drivers here=direct); do
+  l=$(drv "$d" label)
+  drv_cc "$d" "$T/cc" || { echo "FAIL missing_helper_error_exits_1: $DRV_WHY"; exit 1; }
+  [ "$l" = x86 ] || ln -s "$T/cc/$d" "$T/$l"
+  HERE="$HERE $l"
 done
 fail=0
 pass=0
@@ -111,13 +118,13 @@ exits1() {
 
 # aarch64: the seven polyfills (x86/PE have native transcendentals; cx refuses float ops by name)
 for op in sin cos exp2 atan exp ln log2; do
-  exits1 aarch64 "pf_$op" 0 "f64_$op on aarch64 requires include \"lib/math.cyr\""
+  exits1 a64 "pf_$op" 0 "f64_$op on aarch64 requires include \"lib/math.cyr\""
 done
 # every backend: slice, the async gate, and (with the gate open) the missing runtime helpers.
 # cx is an ordinary row since 6.6.10: it compiled against a `return 0` _read_env stub, so
 # CYRIUS_ASYNC=1 never opened the gate there and its rows were special-cased to the gate
 # message — the refusal told the user to set a variable cycc_cx could not read.
-for c in x86 aarch64 win cx; do
+for c in $HERE; do
   exits1 "$c" slice 0 'slice subscript requires include "lib/slice.cyr"'
   exits1 "$c" await 0 'await requires CYRIUS_ASYNC=1'
   exits1 "$c" asyncfn 0 'async fn requires CYRIUS_ASYNC=1'
@@ -126,7 +133,7 @@ for c in x86 aarch64 win cx; do
 done
 
 # multi-error parity: rc 1, the undefined variable AND the undefined-call refusal
-for c in x86 aarch64 win cx; do
+for c in $HERE; do
   rc=0; env -u CYRIUS_ASYNC "$T/$c" < "$T/multi_err.cyr" > "$T/o" 2>"$T/e" || rc=$?
   n=$(grep -c '^error' "$T/e" || true)
   if [ "$rc" -ne 1 ] || [ "$n" -ne 2 ] || ! grep -q "undefined variable 'undefined_var_q'" "$T/e" || ! grep -q '^error.*undefined function' "$T/e"; then
@@ -135,13 +142,14 @@ for c in x86 aarch64 win cx; do
 done
 
 # ── anti-vacuous ────────────────────────────────────────────────────────────────────────────
-rc=0; "$T/aarch64" < "$T/pf_ok.cyr" > "$T/o" 2>"$T/e" || rc=$?
-if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "aarch64 pf_ok: rc $rc — f64_exp WITH lib/math.cyr must build"; else pass=$((pass + 1)); fi
+rc=0; "$T/a64" < "$T/pf_ok.cyr" > "$T/o" 2>"$T/e" || rc=$?
+if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "a64 pf_ok: rc $rc — f64_exp WITH lib/math.cyr must build"; else pass=$((pass + 1)); fi
 rc=0; CYRIUS_ASYNC=1 "$T/x86" < "$T/async_ok.cyr" > "$T/o" 2>"$T/e" || rc=$?
 if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "x86 async_ok: rc $rc — await/async WITH their libs must build"; grep '^error' "$T/e" | head -2; else pass=$((pass + 1)); fi
 
 # ── structural: the two generic backstops stay in place ─────────────────────────────────────
-for f in src/backend/x86/emit.cyr src/backend/aarch64/emit.cyr src/backend/cx/emit.cyr; do
+for d in $(drv_distinct backend); do
+  f="src/backend/$(drv "$d" backend)/emit.cyr"
   if awk '/^fn ECALLFIX\(S, fnidx\)/{f=1;n=0} f{n++; if (/if \(fnidx < 0\)/) {ok=1} if (n>12) f=0} END{exit ok?0:1}' "$f"; then pass=$((pass + 1))
   else _bad "$f: ECALLFIX no longer refuses a negative fn index in its first lines"; fi
 done
@@ -153,5 +161,5 @@ if awk '/^if \(/{last=$0} /^var fcnt = GFCNT\(S\);/{found=1; exit} END{exit (fou
 else _bad "src/main_cx.cyr: the fixup walk is no longer guarded by _had_error"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL missing_helper_error_exits_1: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS missing_helper_error_exits_1: $pass rows — 7 aarch64 polyfills + slice/await/async on x86/aarch64/PE/cx exit 1 with one error, multi-error parity on all four, helpers-present rows build, backstops in place"
+echo "PASS missing_helper_error_exits_1: $pass rows — 7 aarch64 polyfills + slice/await/async on$HERE exit 1 with one error, multi-error parity on each, helpers-present rows build, backstops in place"
 exit 0

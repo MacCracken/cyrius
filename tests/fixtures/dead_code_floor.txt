@@ -1,11 +1,15 @@
 # dead_code_floor.txt — the unreachable fns DEFINED UNDER src/ that each compiler fork carries.
 # Read by tests/gates/codegen/dead_code_floor.sh; regenerate with its --write and REVIEW the diff.
-# One line per fn: NAME FORK... — x86 = cycc (main.cyr), a64 = cycc_aarch64 cross
-# (main_aarch64.cyr), cx = cyrius-x (main_cx.cyr), win = PE32+ (main_win.cyr), x86m = x86-macOS
-# (main_x86_macho.cyr), a64n = aarch64-native (main_aarch64_native.cyr), a64m = arm64-macOS
-# (main_aarch64_macho.cyr). Each is live in another fork that compiles the same file (IR
-# passes only the x86 backend drives, PE- or Mach-O-only emitters, ...) — except TS_PEEKLINE,
-# which tests/tcyr/frontend/ts_lex_combined.tcyr calls.
+# One line per fn: NAME FORK..., a fork by its label in tests/gates/drivers.inc:
+#   x86 = src/main.cyr
+#   a64 = src/main_aarch64.cyr
+#   a64n = src/main_aarch64_native.cyr
+#   win = src/main_win.cyr
+#   x86m = src/main_x86_macho.cyr
+#   a64m = src/main_aarch64_macho.cyr
+#   cx = src/main_cx.cyr
+# Each is live in another fork that compiles the same file (IR passes only the x86 backend drives, PE- or
+# Mach-O-only emitters, ...) — except TS_PEEKLINE, which tests/tcyr/frontend/ts_lex_combined.tcyr calls.
 EADD_RSP_IMM8 x86m
 EMOV_RCX_R14 x86m
 EMOV_RDX_R15 x86m

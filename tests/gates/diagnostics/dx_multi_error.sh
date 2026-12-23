@@ -7,6 +7,7 @@
 # mutant: step_reads_any_token src/frontend/parse/ctrl.cyr _for_step_replay "if (_for_step_noname(S) == 1) { return 0; }" => "" -> "BN11"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT" || { echo "FAIL: dx_multi_error: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
@@ -321,7 +322,7 @@ grep -q '^    _vec_die_hook = &_eb_end;' "$ROOT/src/common/util.cyr" || { echo "
 ZW='var p = zz;\nfn f(): i64 { if (1 { return 0; } return 1; }\nfn main(): i64 { return f(); }\nvar r = main();\n'
 ordered_legs ZO11 1 "$ZW" "error:<source>:1:9: $UV 'zz'" "error:<source>:2:21: expected ')', got '{'"
 KCC=
-for _fk in main main_win main_aarch64 main_aarch64_native main_x86_macho main_aarch64_macho main_cx; do
+for _fk in $(drivers); do
     awk '/^ *(PARSE_PROG|EMIT_GVAR_INITS)\(S\);/ { p = NR } /^ *_eb_end\(\);/ { if (p) e = NR }
          /^(FIXUP\(S\);|if \(_cx_mode_refused)/ { if (!f) f = NR }
          END { exit !(p && e > p && f > e) }' "$ROOT/src/$_fk.cyr" ||

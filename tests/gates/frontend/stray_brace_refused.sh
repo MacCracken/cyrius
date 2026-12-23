@@ -51,6 +51,7 @@
 #   M4  the hint line dropped    -> RED H1h
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 G=stray_brace_refused
@@ -222,22 +223,15 @@ fork_rows() {
     if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/fk_$1.err" && [ -s "$T/fk_$1" ]; then ok "F ($1): the kept file compiles"
     else bad "F ($1): the kept file: rc $rc: $(grep '^error' "$T/fk_$1.err" | head -1)"; fi
 }
-for fk in main_aarch64 main_cx main_win; do
-    if timeout 120 "$CC" < "src/$fk.cyr" > "$T/cc_$fk" 2> "$T/cc_$fk.err" && [ -s "$T/cc_$fk" ]; then
-        chmod +x "$T/cc_$fk"
-        fork_rows "$fk" "$T/cc_$fk"
-    else bad "F ($fk): src/$fk.cyr did not build: $(grep '^error' "$T/cc_$fk.err" | head -1)"; fi
+mkdir "$T/cc"
+for d in $(drivers here!=none driver!=main); do   # the native aarch64 compiler runs under qemu-user
+    rc=0; drv_cc "$d" "$T/cc" || rc=$?
+    case $rc in
+        0) fork_rows "$d" "$T/cc/$d" ;;
+        77) echo "  SKIP F ($d): $DRV_WHY"; skips=$((skips + 1)) ;;
+        *) bad "F ($d): $DRV_WHY" ;;
+    esac
 done
-# The aarch64-HOSTED compiler, built by the cross compiler above and run under qemu-user.
-if ! command -v qemu-aarch64 > /dev/null 2>&1; then
-    echo "  SKIP F (main_aarch64_native): qemu-aarch64 not installed"; skips=$((skips + 1))
-elif [ ! -s "$T/cc_main_aarch64" ]; then bad "F (main_aarch64_native): no aarch64 cross compiler (see F main_aarch64)"
-elif timeout 120 "$T/cc_main_aarch64" < src/main_aarch64_native.cyr > "$T/cc_nat" 2> "$T/cc_nat.err" && [ -s "$T/cc_nat" ]; then
-    chmod +x "$T/cc_nat"
-    printf '#!/bin/sh\nexec qemu-aarch64 "%s" "$@"\n' "$T/cc_nat" > "$T/cc_nat.sh"
-    chmod +x "$T/cc_nat.sh"
-    fork_rows main_aarch64_native "$T/cc_nat.sh"
-else bad "F (main_aarch64_native): src/main_aarch64_native.cyr did not build: $(grep '^error' "$T/cc_nat.err" | head -1)"; fi
 # The PE target through the x86 compiler. (The two Mach-O forks cannot run on Linux — they call the
 # same `_tl_pass1`, which toplevel_scan_shared.sh pins for every fork.)
 refused_f f_pe "<source>:3:1" "F (PE target, CYRIUS_TARGET_WIN=1): a.cyr" "$T/a.cyr" "$CC" "CYRIUS_TARGET_WIN=1"
