@@ -13,8 +13,10 @@
 # `regression_exec_in_dir3_env`, and `regression_pipe_to_bin_capture`'s source buffer.
 #
 # THE FIX. test_scratch PANICS by name (a test has no fixture name to fall back to); bench_new
-# returns 0; the regression verbs return -1 BEFORE any fork — the walk buffers are allocated by
+# returns 0; the regression verbs return -1 BEFORE any fork — the walk's buffers are taken by
 # `_regression_fork` ahead of the child, so a refusal is that verb's ordinary fork failure.
+# (6.8.1: the three buffers are one block, `_regression_tree_take`'s: a mapping ALLOC_MAX still
+# refuses, the spare one or, while another thread's kill holds that, a fresh one.)
 #
 # WHY A GATE AND NOT A crossos .tcyr: the pass condition of the test_scratch row is EXIT 1 with
 # the panic text, which the crossos leg cannot express, and the class has a target that does
@@ -31,11 +33,10 @@
 #      for regression_exec_in_dir3_env; regression_pipe_to_bin_capture returns -1; a refused
 #      `_regression_termed` does not fault regression_terminate_children, which still ends
 #      the child; each served twin runs
-#   3b (x86 Linux) EACH walk buffer alone, one fresh process per case: cbuf (ALLOC_MAX 40000),
-#      pids+cbuf (20000), pids alone and dbuf alone (the other buffers seeded first — by size
-#      alone pids cannot be refused without cbuf, nor dbuf without both, since dbuf is the
-#      smallest and cbuf the largest). Each: -1, no child ran, then the same process with the
-#      cap restored retries the missing buffer and the verb runs
+#   3b (x86 Linux) the walk block's two refusals, one fresh process per case: `size` (ALLOC_MAX one
+#      byte under the block: nothing smaller the verb takes is refused) and `held` (the spare block
+#      is taken, as by another thread's kill, and a second one is refused). Each: -1, no child ran,
+#      then the same process with the cap restored maps one and the verb runs
 # Each cross target is built FRESH from src/ with $CC (a stale build/cycc_aarch64 is exactly
 # what the check-driver half of this bite stops trusting). wine / qemu-aarch64 missing = a
 # named SKIP of that target only.
@@ -47,13 +48,9 @@
 #   * bench_new's `b == 0`              -> row 2: x86 139, aarch64 139, PE 5. cx stays green: its
 #                                           write through 0 is silent and bench_new then returns
 #                                           0 anyway (the cxvm no-bounds-check backlog item)
-#   * `_regression_fork`'s tree init    -> row 3: "a child ran although the walk buffers were refused"
-#   * tree init's `cbuf == 0`           -> row 3b cbuf: "got 0, expected -1" + a child ran (row 3's
-#                                           ALLOC_MAX = 0 refuses all three at once and STAYS GREEN
-#                                           on this mutation — the reason 3b exists)
-#   * tree init's `pids == 0` term      -> row 3b pids: got 0 + a child ran
-#   * tree init's `dbuf == 0` term      -> row 3b dbuf: got 0 + a child ran
-#   * all but pids (the 6.6.9 shape)    -> row 3b cbuf and dbuf
+#   * `_regression_fork`'s `tb == 0` (6.8.1) -> row 3: "a child ran although the walk buffers were
+#                                           refused", row 3b size and held: got 0 + a child ran
+#   * `_regression_map`'s ALLOC_MAX check (6.8.1) -> the same three
 #   * the envp merge's `merged == 0`    -> row 3: rc 139
 #   * `_regression_termed == 0` return  -> row 3: rc 139
 #   * the src_buf check                 -> row 3: "pipe_to_bin_capture ... returns -1 (got 0)"
@@ -228,13 +225,10 @@ CYR
         _fail "row 3: the regression probe did not compile"
     fi
 
-    # row 3b — EACH walk buffer's check, in a fresh process (the buffers persist once served, so
-    # every case is its own program). ALLOC_MAX is a per-call SIZE cap (lib/alloc.cyr), so the
-    # sizes select what is refused: pids 32 KB, dbuf 4 KB, cbuf 64 KB. By size alone only cbuf
-    # (ALLOC_MAX 40000) and pids+cbuf (20000) are refusable; pids alone and dbuf alone are made
-    # refusable by SEEDING the other buffers first (white-box: the probe allocates them into the
-    # module's globals while the cap is open). Each case: the verb returns -1, no child ran, then
-    # with the cap restored the same process retries the missing buffer and the verb runs.
+    # row 3b — the walk block's refusals, each in a fresh process (the spare persists once served, so
+    # every case is its own program). ALLOC_MAX is a per-call SIZE cap (lib/alloc.cyr), which
+    # `_regression_map` applies to its mapping. Each case: the verb returns -1, no child ran, then
+    # with the cap restored the same process maps the block and the verb runs.
     tree_case() {  # $1 label, $2 seed statements, $3 ALLOC_MAX while refused
         c="$W/t_$1"; mkdir -p "$c.d"
         { sed -n '1,12p' "$W/p3.cyr"; cat <<CYR
@@ -247,10 +241,10 @@ fn main(): i64 {
     ALLOC_MAX = $3;
     var r1 = regression_exec_in_dir3(".", "/bin/sh", "-c", "echo x > m1", 0, 0, &envp);
     ALLOC_MAX = saved;
-    assert_eq(r1, 0 - 1, "$1: exec_in_dir3 with that walk buffer refused returns -1");
-    assert_eq(file_exists("m1"), 0, "$1: a child ran although a walk buffer was refused");
+    assert_eq(r1, 0 - 1, "$1: exec_in_dir3 with the walk block refused returns -1");
+    assert_eq(file_exists("m1"), 0, "$1: a child ran although the walk block was refused");
     var r2 = regression_exec_in_dir3(".", "/bin/sh", "-c", "echo x > m2", 0, 0, &envp);
-    assert_eq(r2, 0, "$1: served again, the retry allocates it and exec_in_dir3 runs");
+    assert_eq(r2, 0, "$1: served again, the retry maps it and exec_in_dir3 runs");
     assert_eq(file_exists("m2"), 1, "$1: served again, the child ran");
     var r = assert_summary();
     return r;
@@ -268,11 +262,9 @@ CYR
             _fail "row 3b $1: the probe did not compile"
         fi
     }
-    echo "row 3b: each walk buffer's refusal alone fails the verb before the fork"
-    tree_case cbuf  "" 40000
-    tree_case pids+cbuf "" 20000
-    tree_case pids  "_regression_tree_cbuf = alloc(65536);" 20000
-    tree_case dbuf  "_regression_tree_pids = alloc(_REGRESSION_TREE_CAP * 8); _regression_tree_cbuf = alloc(65536);" 0
+    echo "row 3b: the walk block's refusal fails the verb before the fork, by size and with the spare held"
+    tree_case size "" "_REGRESSION_TREE_SIZE - 1"
+    tree_case held "var held = _regression_tree_take(); assert_neq(held, 0, \"held: the premise, a block is held\");" 0
     ;;
 *) echo "  SKIP: row 3 — x86_64 Linux only (it forks and walks /proc)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
 esac

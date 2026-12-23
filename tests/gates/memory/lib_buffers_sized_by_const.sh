@@ -94,6 +94,8 @@
 # MUTATION LEDGER (6.7.22, the large-block cache, in a scratch copy, each RED naming its site):
 #   freelist.cyr back to `var _fl_big: i64[73];`                                                -> axis 1
 #   freelist.cyr `var _FL_BIG_PAGES = 72;`                                                      -> axis 2
+# MUTATION LEDGER (6.8.1, the process-tree lists, in the tree, RED naming its site):
+#   regression.cyr `var _REGRESSION_TREE_CAP = 4096;`                                            -> axis 2
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -196,7 +198,9 @@ for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
            "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \
            "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_ST_SIZE" \
-           "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
+           "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS" \
+           "lib/process.cyr:_PROC_TREE_CAP" "lib/process.cyr:_PROC_TREE_SIZE" \
+           "lib/regression.cyr:_REGRESSION_TREE_CAP" "lib/regression.cyr:_REGRESSION_TREE_SIZE"; do
     f=${row%%:*}; c=${row#*:}
     if grep -qE "^const $c *= " "$f" && ! grep -qE "^var $c\b" "$f"; then _ok "$f: $c is a const"
     else _fail "$f: $c is not a top-level const (or a var of its name is back) — a var cannot size a buffer, so the buffer and its bound split into two copies again"; fi

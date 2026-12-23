@@ -75,6 +75,8 @@ include "lib/str.cyr"
 include "lib/result.cyr"
 include "lib/chrono.cyr"
 include "lib/net.cyr"
+include "lib/mmap.cyr"      # the process-tree lists are private mappings: `_regression_map` (6.8.1)
+include "lib/atomic.cyr"    # `_regression_tree_take` / `_give`
 
 # ── Deadlines and the deadline-kill counters — SHARED by every target ──
 # (6.6.10: lifted out of the POSIX-only region so lib/regression_agnos.cyr's verbs honour the
@@ -380,30 +382,63 @@ fn _regression_die_with_parent(): i64 {
 # alone is signalled, still TERM first. The twin in lib/process.cyr is `_proc_kill_tree`.
 # CHANGELOG [6.6.8]
 var _REGRESSION_GRACE_MS = 5000;
-var _regression_tree_pids = 0;    # i64[_REGRESSION_TREE_CAP], allocated on first use
-var _REGRESSION_TREE_CAP = 4096;
-var _regression_tree_dbuf = 0;    # getdents64 buffer
-var _regression_tree_cbuf = 0;    # a task's `children` file
 
-# 0 once all THREE walk buffers exist, -1 if any allocation was refused. Each is retried until
-# it succeeds: the idempotence test used to be on the pid list alone, and nothing was checked,
-# so a refused allocation made the deadline's tree walk write through address 0. CHANGELOG [6.6.10]
-fn _regression_tree_init(): i64 {
-    if (_regression_tree_pids == 0) { _regression_tree_pids = alloc(_REGRESSION_TREE_CAP * 8); }
-    if (_regression_tree_dbuf == 0) { _regression_tree_dbuf = alloc(4096); }
-    if (_regression_tree_cbuf == 0) { _regression_tree_cbuf = alloc(65536); }
-    if (_regression_tree_pids == 0 || _regression_tree_dbuf == 0) { return 0 - 1; }
-    if (_regression_tree_cbuf == 0) { return 0 - 1; }
+# A walk's tree block: i64[_REGRESSION_TREE_CAP] pids, getdents64's 4 KiB buffer, then 64 KiB for one
+# task's `children` file. ⛔ 6.8.1 — a mapping, and one per kill. The three buffers came from
+# alloc() once per process, so alloc_reset() (or the reset of an alloc_push scope) gave them to the
+# program while the next deadline still wrote pids there and read back what to signal; and two threads
+# whose deadlines fired together overwrote each other's list. lib/process.cyr's `_proc_tree_new` twin.
+# CHANGELOG [6.8.1]
+const _REGRESSION_TREE_CAP = 4096;
+const _REGRESSION_TREE_DBUF = _REGRESSION_TREE_CAP * 8;
+const _REGRESSION_TREE_CBUF = _REGRESSION_TREE_DBUF + 4096;
+const _REGRESSION_TREE_SIZE = _REGRESSION_TREE_CBUF + 65536;
+var _regression_tree_spare = 0;   # the block no kill is using, kept for the next one (0: none)
+
+# 1 when `p` can name one process: lib/process.cyr's `_proc_is_pid` twin (kill reads the low 32 bits:
+# 4294967295 is every process of this user). CHANGELOG [6.8.1]
+fn _regression_is_pid(p): i64 {
+    if (p <= 1) { return 0; }
+    if (p > 0x7FFFFFFF) { return 0; }
+    return 1;
+}
+
+# `n` zeroed bytes for a list of processes: a private anonymous mapping no alloc_reset() reaches, 0
+# when refused. The heap's single-allocation bound, ALLOC_MAX, still applies. CHANGELOG [6.8.1]
+fn _regression_map(n): i64 {
+    if (n > ALLOC_MAX) { return 0; }
+    return mmap_anon(n);
+}
+
+# A tree block of the caller's own until `_regression_tree_give`: the spare, or a fresh one while
+# another thread's kill holds it. 0 when refused, and off Linux: there is no /proc to walk.
+fn _regression_tree_take(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    var tb = atomic_load(&_regression_tree_spare);
+    if (tb != 0) { if (atomic_cas(&_regression_tree_spare, tb, 0) == 1) { return tb; } }
+    return _regression_map(_REGRESSION_TREE_SIZE);
+    #endif
+    #ifndef CYRIUS_TARGET_LINUX
+    return 0;
+    #endif
+}
+
+# Give a taken block back (0: none was): the spare, unless there is one already.
+fn _regression_tree_give(tb): i64 {
+    if (tb == 0) { return 0; }
+    if (atomic_cas(&_regression_tree_spare, 0, tb) == 0) { cyr_munmap(tb, _REGRESSION_TREE_SIZE); }
     return 0;
 }
 
-# sys_fork for every timed verb here: on Linux the deadline walks the child's tree, so the walk
-# buffers are allocated BEFORE the child exists — a refused allocation is then this verb's
-# ordinary fork failure (-ENOMEM; each caller's `pid < 0` arm cleans up and returns its error)
-# instead of a fault inside the deadline with a child left running. CHANGELOG [6.6.10]
+# sys_fork for every timed verb here: on Linux the deadline walks the child's tree, so the spare
+# tree block is mapped BEFORE the child exists — a refusal is then this verb's ordinary fork
+# failure (-ENOMEM; each caller's `pid < 0` arm cleans up and returns its error) instead of a
+# deadline that cannot see the child's tree. CHANGELOG [6.6.10] [6.8.1]
 fn _regression_fork(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
-    if (_regression_tree_init() < 0) { return 0 - 12; }
+    var tb = _regression_tree_take();
+    if (tb == 0) { return 0 - 12; }
+    _regression_tree_give(tb);
     #endif
     return sys_fork();
 }
@@ -471,13 +506,14 @@ fn _regression_proc_path(out, pid, tid): i64 {
 }
 
 #ifdef CYRIUS_TARGET_LINUX
-# Append the children of thread `tid` of `pid` to the pid list from index `n`; new count.
-fn _regression_tree_add_task(pid, tid, n): i64 {
+# Append the children of thread `tid` of `pid` to the pids of `tb` from index `n`; new count.
+fn _regression_tree_add_task(tb, pid, tid, n): i64 {
     var path[80];
     _regression_proc_path(&path, pid, tid);
     var fd = sys_open(&path, 0, 0);
     if (fd < 0) { return n; }
-    var len = file_read(fd, _regression_tree_cbuf, 65535);
+    var cb = tb + _REGRESSION_TREE_CBUF;
+    var len = file_read(fd, cb, 65535);
     sys_close(fd);
     if (len <= 0) { return n; }
     var i = 0;
@@ -485,11 +521,11 @@ fn _regression_tree_add_task(pid, tid, n): i64 {
     var inn = 0;
     while (i <= len) {
         var c = 32;
-        if (i < len) { c = load8(_regression_tree_cbuf + i); }
+        if (i < len) { c = load8(cb + i); }
         if (c >= 48 && c <= 57) { v = v * 10 + (c - 48); inn = 1; }
         else {
             if (inn == 1 && n < _REGRESSION_TREE_CAP) {
-                store64(_regression_tree_pids + n * 8, v);
+                store64(tb + n * 8, v);
                 n = n + 1;
             }
             v = 0;
@@ -502,18 +538,18 @@ fn _regression_tree_add_task(pid, tid, n): i64 {
 
 # Append the children of EVERY thread of `pid` (a child forked from any thread is listed
 # under that thread only); new count.
-fn _regression_tree_add_children(pid, n): i64 {
+fn _regression_tree_add_children(tb, pid, n): i64 {
     var path[80];
     _regression_proc_path(&path, pid, 0);
     var dfd = sys_open(&path, 0, 0);
     if (dfd < 0) { return n; }
     var more = 1;
     while (more == 1) {
-        var got = sys_getdents64(dfd, _regression_tree_dbuf, 4096);
+        var got = sys_getdents64(dfd, tb + _REGRESSION_TREE_DBUF, 4096);
         if (got <= 0) { more = 0; }
         var off = 0;
         while (off < got) {
-            var rec = _regression_tree_dbuf + off;
+            var rec = tb + _REGRESSION_TREE_DBUF + off;
             var nm = rec + 19;
             var tid = 0;
             var j = 0;
@@ -524,7 +560,7 @@ fn _regression_tree_add_children(pid, n): i64 {
                 else { tid = tid * 10 + (c - 48); }
                 j = j + 1;
             }
-            if (ok == 1 && j > 0) { n = _regression_tree_add_task(pid, tid, n); }
+            if (ok == 1 && j > 0) { n = _regression_tree_add_task(tb, pid, tid, n); }
             off = off + load16(rec + 16);
         }
     }
@@ -534,16 +570,16 @@ fn _regression_tree_add_children(pid, n): i64 {
 
 #endif
 
-# Every descendant of `root` (not `root` itself), breadth-first, into the pid list; returns
+# Every descendant of `root` (not `root` itself), breadth-first, into the pids of `tb`; returns
 # how many. A snapshot: a process forked after its parent was read is not in it. Linux only
 # (0 elsewhere — there is no /proc to walk).
-fn _regression_tree_collect(root): i64 {
+fn _regression_tree_collect(tb, root): i64 {
     #ifdef CYRIUS_TARGET_LINUX
-    if (_regression_tree_init() < 0) { return 0; }   # no buffers: nothing can be walked
-    var n = _regression_tree_add_children(root, 0);
+    if (tb == 0) { return 0; }                       # no block: nothing can be walked
+    var n = _regression_tree_add_children(tb, root, 0);
     var i = 0;
     while (i < n) {
-        n = _regression_tree_add_children(load64(_regression_tree_pids + i * 8), n);
+        n = _regression_tree_add_children(tb, load64(tb + i * 8), n);
         i = i + 1;
     }
     return n;
@@ -554,12 +590,12 @@ fn _regression_tree_collect(root): i64 {
 }
 
 # SIGKILL every snapshot entry still listed (entries are blanked once gone).
-fn _regression_tree_kill_all(n): i64 {
+fn _regression_tree_kill_all(tb, n): i64 {
     var i = 0;
     while (i < n) {
-        var p = load64(_regression_tree_pids + i * 8);
+        var p = load64(tb + i * 8);
         if (p < 0) { p = 0 - p; }
-        if (p > 0) { sys_kill(p, 9); }
+        if (_regression_is_pid(p) == 1) { sys_kill(p, 9); }
         i = i + 1;
     }
     return 0;
@@ -593,25 +629,26 @@ fn _regression_proc_zombie(p): i64 {
 # Walk the first `n` snapshot entries: reap each that is OUR zombie (orphaned onto a subreaper
 # we are), blank each that is gone (so a later SIGKILL cannot reach a recycled pid), and — when
 # `term` is 1 — send each live one that has not had it yet its ONE SIGTERM (an entry is
-# stored negated once signalled). Returns how many are still alive.
-fn _regression_tree_sweep(n, term): i64 {
+# stored negated once signalled). Returns how many are still alive. An entry that is no pid
+# (`_regression_is_pid`) is nobody: never waited for, signalled or counted.
+fn _regression_tree_sweep(tb, n, term): i64 {
     var st[8];
     var alive = 0;
     var i = 0;
     while (i < n) {
-        var e = load64(_regression_tree_pids + i * 8);
+        var e = load64(tb + i * 8);
         var p = e;
         if (p < 0) { p = 0 - p; }
-        if (p > 0) {
+        if (_regression_is_pid(p) == 1) {
             sys_waitpid(p, &st, 1);
             if (sys_kill(p, 0) == 0 && _regression_proc_zombie(p) == 0) {
                 alive = alive + 1;
                 if (term == 1 && e > 0) {
                     sys_kill(p, 15);
-                    store64(_regression_tree_pids + i * 8, 0 - p);
+                    store64(tb + i * 8, 0 - p);
                 }
             } else {
-                store64(_regression_tree_pids + i * 8, 0);
+                store64(tb + i * 8, 0);
             }
         }
         i = i + 1;
@@ -628,7 +665,8 @@ fn _regression_tree_sweep(n, term): i64 {
 # 0)` answers 0 only while a group of that id has a live member, and POSIX does not reuse a pid
 # while its group exists, so the probe cannot reach a stranger's group. CHANGELOG [6.6.11]
 fn _regression_kill_tree(pid, stbuf): i64 {
-    var n = _regression_tree_collect(pid);
+    var tb = _regression_tree_take();     # this kill's own; with none, `pid` alone is ended
+    var n = _regression_tree_collect(tb, pid);
     var tgt = pid;
     #ifdef CYRIUS_TARGET_MACOS
     if (sys_kill(0 - pid, 0) == 0) { tgt = 0 - pid; }
@@ -645,17 +683,18 @@ fn _regression_kill_tree(pid, stbuf): i64 {
         }
         if (got != 0) {
             if (tgt != pid) { if (sys_kill(tgt, 0) != 0) { go = 0; } }
-            elif (_regression_tree_sweep(n, 1) == 0) { go = 0; }
+            elif (_regression_tree_sweep(tb, n, 1) == 0) { go = 0; }
         }
         if (go == 1) {
             if (waited >= _REGRESSION_GRACE_MS) { go = 0; }
             else { sleep_ms(10); waited = waited + 10; }
         }
     }
-    _regression_tree_kill_all(n);
+    _regression_tree_kill_all(tb, n);
     if (tgt != pid) { sys_kill(tgt, 9); }
     if (got == 0) { sys_kill(pid, 9); sys_waitpid(pid, stbuf, 0); }
-    _regression_tree_sweep(n, 0);
+    _regression_tree_sweep(tb, n, 0);
+    _regression_tree_give(tb);
     return 0;
 }
 
@@ -683,27 +722,33 @@ fn regression_reap_orphans(): i64 {
 var _regression_termed = 0;     # i64[_REGRESSION_TREE_CAP] pids already sent their SIGTERM
 var _regression_termed_n = 0;
 
-# SIGTERM each CURRENT direct child that has not had one yet.
-fn _regression_term_children_once(): i64 {
+# List `p` as having had its SIGTERM: 1, or 0 when it is listed already, the list is full or there is
+# no memory for it. The list is mapped once and kept (it was alloc()'d: CHANGELOG [6.8.1]); the caller
+# of a round of TERMs empties it (`_regression_termed_n` = 0).
+fn _regression_termed_add(p): i64 {
+    if (_regression_termed == 0) { _regression_termed = _regression_map(_REGRESSION_TREE_CAP * 8); }
+    if (_regression_termed == 0) { return 0; }                       # CHANGELOG [6.6.10]
+    if (_regression_termed_n >= _REGRESSION_TREE_CAP) { return 0; }
+    var j = 0;
+    while (j < _regression_termed_n) {
+        if (load64(_regression_termed + j * 8) == p) { return 0; }
+        j = j + 1;
+    }
+    store64(_regression_termed + _regression_termed_n * 8, p);
+    _regression_termed_n = _regression_termed_n + 1;
+    return 1;
+}
+
+# SIGTERM each CURRENT direct child that has not had one yet, walking /proc in the tree block `tb`.
+# Returns 0, or -1 with no block.
+fn _regression_term_children_once(tb): i64 {
     #ifdef CYRIUS_TARGET_LINUX
-    if (_regression_termed == 0) { _regression_termed = alloc(_REGRESSION_TREE_CAP * 8); }
-    if (_regression_termed == 0) { return 0 - 1; }                   # CHANGELOG [6.6.10]
-    if (_regression_tree_init() < 0) { return 0 - 1; }
-    var k = _regression_tree_add_children(sys_getpid(), 0);
+    if (tb == 0) { return 0 - 1; }
+    var k = _regression_tree_add_children(tb, sys_getpid(), 0);
     var i = 0;
     while (i < k) {
-        var c = load64(_regression_tree_pids + i * 8);
-        var seen = 0;
-        var j = 0;
-        while (j < _regression_termed_n) {
-            if (load64(_regression_termed + j * 8) == c) { seen = 1; }
-            j = j + 1;
-        }
-        if (seen == 0 && _regression_termed_n < _REGRESSION_TREE_CAP) {
-            sys_kill(c, 15);
-            store64(_regression_termed + _regression_termed_n * 8, c);
-            _regression_termed_n = _regression_termed_n + 1;
-        }
+        var c = load64(tb + i * 8);
+        if (_regression_is_pid(c) == 1) { if (_regression_termed_add(c) == 1) { sys_kill(c, 15); } }
         i = i + 1;
     }
     #endif
@@ -730,23 +775,25 @@ fn regression_terminate_children(grace_ms): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     var me = sys_getpid();
     _regression_reap_ended();
-    var n = _regression_tree_sweep(_regression_tree_collect(me), 0);   # the LIVE ones
+    var tb = _regression_tree_take();
+    var n = _regression_tree_sweep(tb, _regression_tree_collect(tb, me), 0);   # the LIVE ones
     _regression_termed_n = 0;
     var waited = 0;
     var left = _regression_reap_ended();
     while (left >= 0 && waited < grace_ms) {
-        _regression_term_children_once();
+        _regression_term_children_once(tb);
         sleep_ms(10);
         waited = waited + 10;
         left = _regression_reap_ended();
     }
     var rounds = 0;
     while (left >= 0 && rounds < 300) {
-        _regression_tree_kill_all(_regression_tree_collect(me));
+        _regression_tree_kill_all(tb, _regression_tree_collect(tb, me));
         sleep_ms(10);
         rounds = rounds + 1;
         left = _regression_reap_ended();
     }
+    _regression_tree_give(tb);
     return n;
     #endif
 }

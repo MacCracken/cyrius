@@ -76,18 +76,18 @@ fn _rg_out_num(fd, v): i64 {
 # `sleep` outlives the gate and would otherwise hold the whole grace period — measured, 5 s).
 # < 0 once none is left (ECHILD), 0 if some are still running.
 fn _rg_let_children_end(ms, child): i64 {
-    _regression_tree_init();
-    if (_regression_termed == 0) { _regression_termed = alloc(_REGRESSION_TREE_CAP * 8); }
-    store64(_regression_termed, child);                     # listed as signalled: spared
-    _regression_termed_n = 1;
+    var tb = _regression_tree_take();
+    _regression_termed_n = 0;
+    _regression_termed_add(child);                          # listed as signalled: spared
     var waited = 0;
     var left = _regression_reap_ended();
     while (left >= 0 && waited < ms) {
-        _regression_term_children_once();
+        _regression_term_children_once(tb);
         syscall(7, 0, 0, 10);
         waited = waited + 10;
         left = _regression_reap_ended();
     }
+    _regression_tree_give(tb);
     return left;
 }
 

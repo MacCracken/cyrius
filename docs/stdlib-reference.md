@@ -736,6 +736,12 @@ Process management with Result returns.
   input, nor writes stderr that is kept, nor exits, is ended with its tree: `st[0]` = -2. agnos has no deadline, and
   needs kernel 1.57.9.
 
+**Ending a command with everything it started (6.8.1).** A time limit (`proc_set_timeout_ms`) and
+`proc_kill_tree(pid, stbuf)` first list the processes below the child (Linux, from `/proc`). Each kill keeps its list in a
+mapping of its own, so it takes nothing from the heap, `alloc_reset()` and the end of an `alloc_push` scope between two
+kills are safe, and so are two threads whose limits run out together. Through 6.8.0 one heap block served every kill. A
+`pid` of 1 or below, or past 0x7FFFFFFF, is no child: `proc_kill_tree` returns -1 and signals nothing.
+
 **`path_which` — a bare name looked up on `$PATH` (6.7.20).** `execve(2)` does no PATH lookup, so a program that runs
 a tool by name without a shell asks `path_which` for its path first. Its rules, on every target:
 - **Only absolute entries are searched.** An empty entry, `.` and any relative entry are skipped — what they name is

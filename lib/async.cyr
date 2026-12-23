@@ -1303,21 +1303,8 @@ fn _async_process_end(rt, pctx): i64 {
     store64(ctx + _AK_WAITED, 0);
     store64(ctx + _AK_RT, rt);
     store64(ctx + _AK_PARKED, 0);
-    _proc_kill_begin(ctx, pid, 0);
-    # The /proc snapshot lives in process.cyr's one shared buffer, which the next snapshot —
-    # any process verb another task runs during the grace — overwrites. Keep a copy.
-    var n = load64(ctx + 24);                     # the kill state's own n @24 / snap @32
-    var kt = 0;
-    if (n > 0) {
-        var cp = alloc_via(a, n * 8);
-        if (cp != 0) {
-            memcpy(cp, load64(ctx + 32), n * 8);
-            store64(ctx + 32, cp);
-            kt = async_spawn(rt, &_async_kill_task, ctx);
-        }
-    } else {
-        kt = async_spawn(rt, &_async_kill_task, ctx);
-    }
+    _proc_kill_begin(ctx, pid, 0);                # its /proc snapshot is this kill's own (6.8.1)
+    var kt = async_spawn(rt, &_async_kill_task, ctx);
     if (kt == 0) {
         _proc_kill_wait(ctx, ctx + _AK_STATUS, 0);   # no task: finish it here, blocking
         _async_kill_close(ctx);
