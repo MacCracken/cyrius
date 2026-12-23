@@ -37,6 +37,7 @@
 # mutant: M-NS4 src/frontend/parse/fn/def.cyr _unp_local "    if (ix < _unp_np) { return 0; }" => "" -> "NSK1 "
 # mutant: M-NS5 src/frontend/parse/fn/call_named.cyr _pd_eo "    if (_unp_syn_say(S) == 1) { return 0; }" => "" -> "NS13 "
 # mutant: M-NS6 src/frontend/parse/decl/receive.cyr _dt_rhs_check_t "        if (_unp_on == 1) { if (_dt_mlist_m(S, term) == 1) { return 0; } }" => "" -> "NSK3 "
+# mutant: M-NS7 src/common/util.cyr _die "    if (_ew_mute == 1 && _ew_hn > 0) { _ew_mute = 0; _ew(_ew_hp, _ew_hn); }" => "" -> "NS27 "
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -423,6 +424,11 @@ fn Mx_mm<T>(self: Mx, t: T): (i64, i64) { return (1, 2); }
 struct Mw { p: Mx; }
 fn gg<T>(p: Mx, w: Mw, t: T): i64 { var q = t.a; var a, b = p.mm<T>(t); a, b = p.mm<i64>(1); var c, d = ((w.p.mm<T>(t))); for (var i = 0; i < 1; a, b = p.mm<T>(t)) { break; } return q + a + b + c + d; }
 $MN" 3
+# NS27 (6.8.1, met beside D4): a body nested past the 256 levels ended the compile at exit 1 with nothing on stderr: the
+# refusal was written inside the muted read. It is the plain fn's now, at its column. Measured: e88d88b2a -> RED 3;
+# `# mutant: M-NS7`.
+np5 NS27 "a body nested past 256 levels says why" "fn gg<T>(x: T): i64 { var q = x.a; $(awk 'BEGIN { for (i = 0; i < 260; i++) printf "if (1) { " }')$(awk 'BEGIN { for (i = 0; i < 260; i++) printf "} " }') return q; }
+$MN" "error:<source>:1:2308: nesting too deep (over 256 levels — truncated or hostile source)"
 
 if [ "$fail" != 0 ]; then
     echo "FAIL: dead-fn-body-syntax-checked — $fail assertion(s) failed"

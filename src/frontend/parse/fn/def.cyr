@@ -1916,7 +1916,9 @@ fn _unp_probe(S, b): i64 {
     _xdepth = 0;
     _unp_on = 1;
     STI(S, vec_get(_unp_v, b + 3));
+    _rdepth = _rdepth + 1;   # the `fn` statement's level (`_rd_enter`)
     PARSE_PROG(S);
+    _rdepth = _rdepth - 1;
     _unp_on = 0;
     _tp_clear(S);
     _fnst_restore(S, st);
