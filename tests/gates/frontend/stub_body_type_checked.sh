@@ -65,6 +65,7 @@
 # mutant: M-GK36 src/frontend/parse/fn/stub_copy.cyr _gk_asrt "    _gk_num(b, 1, x - 1);" => "    _gk_toks(S, b, i + 1, x);" -> "V10 "
 # mutant: M-GK37 src/frontend/parse/fn/stub_copy.cyr _gk_stmt0 "    if (af == 1) { _gk_after(S, d, st); }" => "" -> "TT15 "
 # mutant: M-GK38 src/frontend/parse/fn/stub_check.cyr _gk_run "            _gk_take(S, tc, 0);" => "            _gk_take(S, GTCNT(S), 0);" -> "E10 "
+# mutant: M-GK39 src/frontend/parse/fn/ret_agg.cyr _b3_skip_tok "if (TOKTYP(S, GTI(S) - 1) == 8) { return 0; }" => "" -> "V11 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -636,6 +637,16 @@ ok V10 "an #assert without a ';', and one of a size that follows T" "${VH}fn a1<
     return n;
 }
 $MN" 3
+FL='fn g<T>(x: T, n: i64): i64 {
+    var f: *fn(i64, i64): i64 = &two;
+    if (n) { var h: *fn(i64, i64): i64 = f; n = callptr(h, 1, 2); }
+    var c = |a| { var q: *fn(i64, i64): i64 = &two; return callptr(q, a, 2); };
+    return x.x + n + callptr(f, 1, 1);
+}
+'
+ok V11 "a local declared '*fn(..)' is no nested fn" "${DH}${FL}$MN" 3
+ok V12 "... in a generic called at a struct alone" "${DH}${FL}syscall(60, g(GL, 1));
+" 12
 
 echo "=== L: nothing of the check is left ==="
 # The two sources differ in the never-called bodies alone, which emit nothing: the images and the notes are equal.

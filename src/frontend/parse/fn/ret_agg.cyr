@@ -398,6 +398,7 @@ fn _ret_amp_stub(S): i64 {
 # a `return &n;` judged from the tokens (`_ret_amp_stub`). 1 = a nested fn was consumed.
 fn _b3_skip_tok(S): i64 {
     if (PEEKT(S) == 33) { _ret_amp_stub(S); }
+    if (PEEKT(S) == 32) { if (TOKTYP(S, GTI(S) - 1) == 8) { return 0; } }   # 6.8.1: `var f: *fn(..)`, a type
     return _refuse_nested_fn(S);
 }
 # 1 while a generic fn's base body is parsed (its type parameters bound to i64), not an instance's.
