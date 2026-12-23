@@ -51,9 +51,6 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 trap 'rm -rf "$T"' EXIT
 
 # ── census ───────────────────────────────────────────────────────────────────────────────────
-# lib/syscalls.cyr: its table and its two sigaction numbers come with the riscv64 peer. A row goes when its ladder
-# has an `#else`; one that matches no gap is red.
-NOT_YET="lib/syscalls.cyr:- lib/syscalls.cyr:signal_ignore lib/syscalls.cyr:signal_default"
 "$CC" < programs/dev/stdlib_inventory.cyr > "$T/inv" 2> "$T/err" || true
 chmod +x "$T/inv"
 "$T/inv" --gaps --repo "$ROOT" > "$T/gaps" 2> "$T/err" || true
@@ -61,16 +58,10 @@ NL=$(sed -n 's/^stdlib_inventory: \([0-9]*\) ladders a third .*/\1/p' "$T/gaps")
 grep '^lib/' "$T/gaps" > "$T/fall" || true
 r0=$GATE_FAILS
 [ "${NL:-0}" -ge 70 ] || bad "census: the reader saw ${NL:-no} ladders, floor 70: $(head -1 "$T/err")"
-: > "$T/hit"
 while IFS= read -r l; do
-    k=$(printf '%s\n' "$l" | sed 's/^\([^:]*\):[0-9]* \([^:]*\):.*/\1:\2/')
-    case " $NOT_YET " in
-        *" $k "*) echo "$k" >> "$T/hit" ;;
-        *) bad "census: $l (give the fn an arm, \`#ifndef CYRIUS_ARCH_X86\`, or an #else that refuses)" ;;
-    esac
+    bad "census: $l (give the fn an arm, \`#ifndef CYRIUS_ARCH_X86\`, or an #else that refuses)"
 done < "$T/fall"
-for k in $NOT_YET; do grep -qxF "$k" "$T/hit" || bad "census: $k is answered now: take its row out of NOT_YET"; done
-[ "$GATE_FAILS" = "$r0" ] && ok "census: $NL ladders, none falls through ($(wc -l < "$T/hit" | tr -d ' ') wait for the riscv64 peer)"
+[ "$GATE_FAILS" = "$r0" ] && ok "census: $NL ladders, none falls through"
 
 # ── the made-up architecture ─────────────────────────────────────────────────────────────────
 sed 's/PP_PREDEFINE(S, "CYRIUS_ARCH_X86")/PP_PREDEFINE(S, "CYRIUS_ARCH_PLANTED")/' src/main.cyr > "$T/main.cyr"
@@ -94,7 +85,7 @@ r0=$GATE_FAILS
 NR=$(wc -l < "$T/ref" | tr -d ' ')
 for fn in atomic_load_acquire atomic_store_release atomic_cas atomic_fetch_add atomic_fence _thread_spawn \
     _thread_spawn_detached _tlocal_install thread_local_get thread_local_set dl_setjmp dl_longjmp \
-    _regression_sigpipe_hold; do
+    _regression_sigpipe_hold lib/syscalls.cyr signal_ignore signal_default; do
     [ "$(awk -v f="$fn" '$3 == f' "$T/ref" | wc -l | tr -d ' ')" = 1 ] \
         || bad "refuses: $fn does not refuse an architecture it has no arm for"
 done

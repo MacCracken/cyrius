@@ -79,7 +79,7 @@ function reach(sym, negated,   ifs, els) {
     # 1 = that side is compiled on T, 0 = it is not, -1 = a symbol T does not fix (either way)
     if (sym == "CYRIUS_TARGET_MACOS") { ifs = 1; els = 0 }
     else if (sym == "CYRIUS_TARGET_LINUX" || sym == "CYRIUS_TARGET_WIN" || sym == "CYRIUS_TARGET_AGNOS" \
-          || sym == "CYRIUS_TARGET_CX" || sym == "CYRIUS_ARCH_RISCV" || sym == "CYRIUS_TARGET_RISCV") { ifs = 0; els = 1 }
+          || sym == "CYRIUS_TARGET_CX" || sym == "CYRIUS_ARCH_RISCV64") { ifs = 0; els = 1 }
     else if (sym == "CYRIUS_ARCH_X86") { if (T == "x86") { ifs = 1; els = 0 } else { ifs = 0; els = 1 } }
     else if (sym == "CYRIUS_ARCH_AARCH64") { if (T == "arm") { ifs = 1; els = 0 } else { ifs = 0; els = 1 } }
     else { ifs = -1; els = -1 }

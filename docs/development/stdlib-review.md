@@ -19,7 +19,7 @@ ladders, which are 6.8.1's after its sweep.
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
 | network | 13 | - | 17469 | 257 | 252/257 | - | 0/9 | 97 |
 | encodings | 4 | - | 734 | 27 | 25/27 | - | - | 8 |
-| system | 34 | 2 | 24212 | 857 | 544/602 | 247 | 3/39 | 202 |
+| system | 34 | 2 | 24212 | 857 | 544/602 | 247 | 0/39 | 202 |
 | threads | 13 | 1 | 8315 | 218 | 146/167 | 41 | 0/17 | 30 |
 | memory | 11 | 4 | 4512 | 99 | 88/91 | 8 | 0/3 | 27 |
 | strings | 16 | - | 5999 | 173 | 155/173 | - | 0/5 | 40 |
@@ -27,7 +27,7 @@ ladders, which are 6.8.1's after its sweep.
 | collections | 10 | 1 | 3900 | 146 | 129/146 | - | 0/1 | 17 |
 | math | 4 | - | 3512 | 270 | 247/270 | - | 0/8 | 3 |
 | testing | 5 | - | 3734 | 98 | 68/77 | 21 | 0/1 | 24 |
-| all | 112 | 8 | 74461 | 2207 | 1714/1872 | 317 | 3/84 | 460 |
+| all | 112 | 8 | 74461 | 2207 | 1714/1872 | 317 | 0/84 | 460 |
 <!-- /inventory -->
 
 `programs/dev/stdlib_inventory.cyr` writes every table here, from the tree. Its opening comment defines each column:
@@ -77,7 +77,7 @@ The compiler puts no counter in a `#naked` fn, so one never reads as entered: th
 |---|---|
 | network | `net` (peer, file), `http` (peer), `ws` (peer), `ws_server` (peer), `tls` (peer, file), `tls_hostid` (peer), `tls_native`, `tls_native_conn` (peer), `tls_native_ctx`, `tls_native_hs12` (peer, file), `tls_native_hs13` (peer, file), `tls_native_keysched`, `tls_native_lowlevel` (peer) |
 | encodings | `protobuf` (peer), `sha1` (peer), `keccak` (peer), `ct` (peer) |
-| system | `syscalls`, `syscalls_aarch64_linux` (kernel), `syscalls_linux_common` (kernel), `syscalls_macos` (kernel), `syscalls_windows` (kernel), `syscalls_x86_64_agnos` (kernel), `syscalls_x86_64_linux` (kernel), `io` (file, env), `fs` (file, kernel), `fs_win` (kernel), `audit_walk` (file, child), `args` (env), `args_agnos` (env), `args_macos` (env), `args_win` (env), `flags` (env), `process` (env, child), `process_agnos` (child), `process_win` (env, child), `sys` (kernel), `fatal`, `security`, `random` (kernel), `log`, `pwd` (file), `grp` (file), `shadow` (file), `pam` (peer), `dynlib` (file), `fdlopen` (file), `cffi`, `fnptr`, `callback`, `dxgi` (kernel) |
+| system | `syscalls`, `syscalls_aarch64_linux` (kernel), `syscalls_riscv64_linux` (kernel), `syscalls_linux_common` (kernel), `syscalls_macos` (kernel), `syscalls_windows` (kernel), `syscalls_x86_64_agnos` (kernel), `syscalls_x86_64_linux` (kernel), `io` (file, env), `fs` (file, kernel), `fs_win` (kernel), `audit_walk` (file, child), `args` (env), `args_agnos` (env), `args_macos` (env), `args_win` (env), `flags` (env), `process` (env, child), `process_agnos` (child), `process_win` (env, child), `sys` (kernel), `fatal`, `security`, `random` (kernel), `log`, `pwd` (file), `grp` (file), `shadow` (file), `pam` (peer), `dynlib` (file), `fdlopen` (file), `cffi`, `fnptr`, `callback`, `dxgi` (kernel) |
 | threads | `atomic`, `thread`, `thread_agnos`, `thread_local`, `thread_macos`, `thread_win`, `sync`, `sync_macos`, `sync_windows`, `async` (peer, child), `async_agnos` (child), `async_macos` (child), `async_win` (peer, child) |
 | memory | `alloc`, `alloc_agnos`, `alloc_cx`, `alloc_macos`, `alloc_scope`, `alloc_windows`, `freelist`, `mmap`, `poison`, `bounds`, `boxed` |
 | strings | `string`, `str` (peer), `fmt`, `float_text`, `regex` (peer), `unicode/_cased_data`, `unicode/_casefold_data`, `unicode/_categories_data`, `unicode/_decode` (peer), `unicode/_normalize_data`, `unicode/_properties_data`, `unicode/casefold` (peer), `unicode/categories`, `unicode/normalize` (peer), `unicode/properties`, `unicode/utf8` (peer) |
@@ -199,10 +199,11 @@ run. The network family's issues already placed at 6.8.1 (`docs/development/issu
 | `security` | 55 | - | - | - | - | - | - | - | - | - | - | - | - |
 | `shadow` | 213 | 6 | 6/6 | - | - | - | - | - | 3 | - | - | - | 2 + file |
 | `sys` | 580 | 20 | 13/16 | - | 1 | - | - | - | 5 | - | - | - | 1 + kernel |
-| `syscalls` | 469 | 4 | 4/4 | 4 | 2 | 2 | 1 | - | 21 | - | - | 3/3 | - |
+| `syscalls` | 469 | 4 | 4/4 | 4 | 2 | 2 | 1 | - | 21 | - | - | 0/3 | - |
 | `syscalls_aarch64_linux` | 1106 | 41 | 36/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | 4 + kernel |
 | `syscalls_linux_common` | 1561 | 118 | 103/118 | 36 | 9 | 39 | 39 | - | 217 | - | - | - | 30 + kernel |
 | `syscalls_macos` | 814 | 41 | 39/41 | 18 | 6 | 30 | 32 | - | 136 | - | - | - | 4 + kernel |
+| `syscalls_riscv64_linux` | 541 | 34 | - | 15 | 6 | 30 | 32 | - | 142 | - | - | - | 2 + kernel |
 | `syscalls_windows` | 1835 | 101 | 96/101 | 37 | 9 | 40 | 43 | - | 221 | - | - | - | 28 + kernel |
 | `syscalls_x86_64_agnos` | 3349 | 227 | - | 41 | 9 | 40 | 44 | - | 219 | - | - | - | 74 + kernel |
 | `syscalls_x86_64_linux` | 703 | 34 | 23/34 | 16 | 6 | 30 | 32 | - | 134 | - | - | - | 2 + kernel |
@@ -466,9 +467,9 @@ only other architecture a ladder names.
 | `lib/sync.cyr:171` | `mutex_timedlock` | x86 | aarch64's arm | `return 1;` |
 | `lib/sync.cyr:214` | `_mutex_wait` | x86 | aarch64's arm | `return 1;` |
 | `lib/sync.cyr:222` | `mutex_unlock` | x86 | aarch64's arm | `if (atomic_cas(m, 1, 0) == 1) { return 0; }` |
-| `lib/syscalls.cyr:39` | - | x86, aarch64 | **nothing** | `fn sys_clock_monotonic_ns(): i64 {` |
-| `lib/syscalls.cyr:222` | `signal_ignore` | x86, aarch64 | **nothing** | `}` |
-| `lib/syscalls.cyr:279` | `signal_default` | x86, aarch64 | **nothing** | `}` |
+| `lib/syscalls.cyr:44` | - | x86, aarch64, another | an error that names the fn | `fn sys_clock_monotonic_ns(): i64 {` |
+| `lib/syscalls.cyr:235` | `signal_ignore` | x86, aarch64, another | an error that names the fn | `}` |
+| `lib/syscalls.cyr:299` | `signal_default` | x86, aarch64, another | an error that names the fn | `}` |
 | `lib/thread.cyr:214` | `_thread_spawn` | x86, aarch64, another | an error that names the fn | `return ret;` |
 | `lib/thread.cyr:353` | `_thread_spawn_detached` | x86, aarch64, another | an error that names the fn | `return ret;` |
 | `lib/thread_local.cyr:164` | - | x86 | nothing, and says why | `var _tlocal_foreign = 0;    # set by thread_local_use_foreig` |
@@ -492,13 +493,11 @@ of `alloc`, `freelist` and `poison` were empty, `atomic_cas` answered 0 for ever
 `fncall0` to `fncall8` called nothing, and `dynlib_open` ran x86-64's loader. "A third" is one no ladder names, so an arm
 for riscv64 answers riscv64 alone, and the port after it is told as this one was.
 
-The three of `lib/syscalls.cyr` still say nothing: its table and its two `sigaction` numbers come with the riscv64 peer.
-
 | The fourth column | What it means | Where |
 |---|---|---|
 | aarch64's arm | the ladder says "not x86": a fence, an aligned load, a decline of x86-64's loader | `alloc`, `poison`, `sync`, `chrono`, `string`, `tls`, `tls_native_hs13`, `dynlib`, `fdlopen` |
 | its own arm | an answer that needs no instruction of its own: `callptr`, the soft multiply-add | `fnptr`, `math` |
-| an error that names the fn | `#assert 0`: the build fails until the architecture has its arm | `atomic`, `thread`, `thread_local`, `fdlopen`'s setjmp pair, `regression` |
+| an error that names the fn | `#assert 0`: the build fails until the architecture has its arm | `atomic`, `thread`, `thread_local`, `fdlopen`'s setjmp pair, `regression`, `syscalls` |
 | nothing: the fn answers at its other ladder | one of the two rows above, further down | `fnptr`, `fdlopen`, `thread_local` |
 | nothing, and says why | the fn, or its caller, has declined before it, and the `#else` says so | `cpuid`, `dynlib`, `fdlopen`, `thread_local`, `tls` |
 | no arm has code | the `#inline` hint | `simd` |
