@@ -47,12 +47,19 @@ fn strlen(s: cstring): i64 {
 # aarch64 loads only aligned words (the MMU-off rule): when a and b are equal mod 8, the aligned words
 # holding them, the bytes before a and b forced to 0xFF in both first words (equal, and no NUL); when
 # they are not, one byte loop. CHANGELOG [6.7.21]
+#
+# ⛔ ALIGNED LOADS ARE THE RULE, unaligned ones the exception x86 and cx are named for. Here, in memeq,
+# memcpy and memmove the aligned arm is every other architecture's, so one this file does not name never
+# loads an unaligned word (it did through 6.8.0, where only aarch64 was named). The unaligned arm of
+# streq and memeq is guarded against aarch64 alone: past the aligned arm's `return` it is dead code for a
+# new architecture, until its name joins that guard. CHANGELOG [6.8.1]
 fn streq(a: cstring, b: cstring): i64 {
     var lo = 0x0101010101010101;
     var hi = 0x8080808080808080;
     var va = 0;
     var vb = 0;
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_TARGET_CX
     if (((a ^ b) & 7) == 0) {
         var k = a & 7;
         var m0 = (1 << (k << 3)) - 1;
@@ -79,7 +86,9 @@ fn streq(a: cstring, b: cstring): i64 {
         c = load8(a + t);
     }
     return 0;
-    #else
+    #endif
+    #endif
+    #ifndef CYRIUS_ARCH_AARCH64
     var i = 0;
     while (1) {
         if (((a + i) & 4095) <= 4088 && ((b + i) & 4095) <= 4088) {
@@ -125,7 +134,8 @@ fn streq(a: cstring, b: cstring): i64 {
 fn memeq(a, b, n): i64 {
     if (n <= 0) { return 1; }
     if (load8(a) != load8(b)) { return 0; }
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_TARGET_CX
     var i = 0;
     if (((a ^ b) & 7) == 0) {
         var k = a & 7;
@@ -185,7 +195,9 @@ fn memeq(a, b, n): i64 {
         i = i + 1;
     }
     return 1;
-    #else
+    #endif
+    #endif
+    #ifndef CYRIUS_ARCH_AARCH64
     if (n < 8) {
         if (n >= 4) {
             if (((a & 4095) + n) <= 4096 && ((b & 4095) + n) <= 4096) {
@@ -333,9 +345,11 @@ fn memcpy(dst, src, n): i64 {
     if (n >= 8) {
         var gap = dst - src;
         if (gap <= 0 || gap >= 8) {
-            #ifdef CYRIUS_ARCH_AARCH64
+            #ifndef CYRIUS_ARCH_X86
+            #ifndef CYRIUS_TARGET_CX
             # src and dst differ mod 8: the chunks below would load src unaligned (a fault there).
             if ((gap & 7) != 0) { return _mem_fwd_mis(dst, src, n); }
+            #endif
             #endif
             if ((dst & 7) != 0) {
                 if ((dst & 1) != 0) {
@@ -390,9 +404,11 @@ fn memmove(dst, src, n): i64 {
         if (dst < src + n) {
             var i = n;
             if (n >= 8) {
-                #ifdef CYRIUS_ARCH_AARCH64
+                #ifndef CYRIUS_ARCH_X86
+                #ifndef CYRIUS_TARGET_CX
                 # src and dst differ mod 8: the chunks would load src unaligned (memcpy's rule).
                 if (((dst - src) & 7) != 0) { return _mem_bwd_mis(dst, src, n); }
+                #endif
                 #endif
                 if (((dst + n) & 7) != 0) {
                     if (((dst + n) & 1) != 0) {
@@ -432,9 +448,11 @@ fn memmove(dst, src, n): i64 {
     }
     var j = 0;
     if (n >= 8) {
-        #ifdef CYRIUS_ARCH_AARCH64
+        #ifndef CYRIUS_ARCH_X86
+        #ifndef CYRIUS_TARGET_CX
         # src and dst differ mod 8: the chunks would load src unaligned (memcpy's rule).
         if (((dst - src) & 7) != 0) { return _mem_fwd_mis(dst, src, n); }
+        #endif
         #endif
         if ((dst & 7) != 0) {
             if ((dst & 1) != 0) {

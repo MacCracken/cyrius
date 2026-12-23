@@ -107,7 +107,8 @@ var _alloc_lock = 0;
 #   The spin and the store stand outside any arch ladder and the fences under
 #   `#ifndef CYRIUS_ARCH_X86`, so a target that is not x86 gets the spin and the store, never an
 #   empty lock, and atomic_fence's arm for it: cx has none (and no threads, so the lock is never
-#   taken); a new architecture needs lib/atomic.cyr's atomic_fence and atomic_cas arms.
+#   taken); a new architecture needs lib/atomic.cyr's atomic_fence and atomic_cas arms, and is
+#   refused by name without them (6.8.1).
 #   tests/gates/concurrency/atomic_acquire_release_lowered.sh axis L holds both halves.
 #
 # READ WITHOUT THE LOCK. Without the release fence a thread's own later LOAD may run before

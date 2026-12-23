@@ -254,7 +254,8 @@ fn _chrono_init_mdays(): i64 {
     # thread can observe `_chrono_mdays` non-null before the twelve `store64`s that filled
     # it — the same month-13 bug, one level down.
     #
-    # ⚠ AARCH64 ONLY, and the precedent matters. The proposal said to copy
+    # ⚠ EVERYWHERE BUT x86 (named for aarch64, it was missing on any other architecture:
+    # CHANGELOG [6.8.1]), and the precedent matters. The proposal said to copy
     # `lib/alloc.cyr:89-98`, which fences on BOTH arches. That is the OLD shape: x86-TSO
     # already orders store-store, so the fence there is pure tax — measured ~22 ns, 83 % of
     # the lock cost — and the project deliberately removed it in `lib/freelist.cyr:128-134`
@@ -263,9 +264,9 @@ fn _chrono_init_mdays(): i64 {
     #
     # ⚠ The reader is safe with a writer-side fence ONLY because it has an address
     # dependency on the published pointer (it loads `_chrono_mdays`, then loads through
-    # it), which aarch64 honours. A flag publish with no such dependency needs an acquire
+    # it), which aarch64 honours (RISC-V too). A flag publish with no such dependency needs an acquire
     # on the reader too.
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     atomic_fence();
     #endif
     _chrono_mdays = t;    # publish only once the table is complete

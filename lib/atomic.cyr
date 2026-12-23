@@ -42,6 +42,9 @@
 #           ARMv8.1-LSE and not available on Pi 4 A72 (ARMv8.0-A), so
 #           the LL-SC form is used.
 # cx:       plain load/compare/store (cxvm is single-threaded; v6.6.8).
+# another:  refused by name when this file is compiled, never an empty body: atomic_cas would answer
+#           0 for ever, atomic_fetch_add would add nothing, and the rest would order nothing, so every
+#           lock and publish built on them would look right and hold nothing. CHANGELOG [6.8.1]
 #
 # >>> include "lib/atomic.cyr"
 
@@ -95,9 +98,16 @@ fn atomic_load_acquire(ptr): i64 {
         0x00; 0xFC; 0xDF; 0xC8;        # ldar x0, [x0]
         0xA0; 0x03; 0x1F; 0xF8;        # stur x0, [x29, #-16]  ; ret
     }
-    #endif
-    #ifndef CYRIUS_ARCH_AARCH64
+    #else
+    #ifdef CYRIUS_ARCH_X86
     ret = load64(ptr);
+    #else
+    #ifdef CYRIUS_TARGET_CX
+    ret = load64(ptr);
+    #else
+    #assert 0 == 1, "atomic_load_acquire has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return ret;
 }
@@ -113,9 +123,16 @@ fn atomic_store_release(ptr, val): i64 {
         param_load(x1, 1);             # val
         0x01; 0xFC; 0x9F; 0xC8;        # stlr x1, [x0]
     }
-    #endif
-    #ifndef CYRIUS_ARCH_AARCH64
+    #else
+    #ifdef CYRIUS_ARCH_X86
     store64(ptr, val);
+    #else
+    #ifdef CYRIUS_TARGET_CX
+    store64(ptr, val);
+    #else
+    #assert 0 == 1, "atomic_store_release has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return 0;
 }
@@ -150,7 +167,7 @@ fn atomic_cas(ptr, expected, new): i64 {
         0x48; 0x0F; 0xB6; 0xC0;        # movzx rax, al
         0x48; 0x89; 0x45; 0xE0;        # mov [rbp-32], rax  ; ret
     }
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     asm {
         # v6.0.67: param_load replaces hand-rolled [x29,#-N] param loads. Frame:
@@ -175,7 +192,7 @@ fn atomic_cas(ptr, expected, new): i64 {
         # done:
         0xA3; 0x03; 0x1E; 0xF8;        # stur x3, [x29, #-32]  ; ret = x3
     }
-    #endif
+    #else
     # cx bytecode: cxvm runs ONE interpreter loop — no threads, no preemption
     # between guest instructions — so a plain compare-then-store IS atomic.
     # ⚠ Without this arm the body was empty on cx and every CAS reported
@@ -189,6 +206,10 @@ fn atomic_cas(ptr, expected, new): i64 {
         store64(ptr, new);
         ret = 1;
     }
+    #else
+    #assert 0 == 1, "atomic_cas has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return ret;
 }
@@ -214,7 +235,7 @@ fn atomic_fetch_add(ptr, delta): i64 {
         #endif
         0x48; 0x89; 0x45; 0xE8;        # mov [rbp-24], rax  ; ret = old
     }
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     asm {
         # v6.0.67: param_load replaces hand-rolled [x29,#-N] param loads. Frame: [x29-24]=ret.
@@ -229,29 +250,38 @@ fn atomic_fetch_add(ptr, delta): i64 {
         0xA5; 0xFF; 0xFF; 0x35;        # cbnz w5, retry (-3 instrs)
         0xA3; 0x83; 0x1E; 0xF8;        # stur x3, [x29, #-24]  ; ret = old
     }
-    #endif
+    #else
     # cx: single-threaded VM, so load-add-store is atomic (see atomic_cas).
     # Without it the body was empty and every fetch_add returned 0 and added
     # nothing. CHANGELOG [6.6.8]
     #ifdef CYRIUS_TARGET_CX
     ret = load64(ptr);
     store64(ptr, ret + delta);
+    #else
+    #assert 0 == 1, "atomic_fetch_add has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return ret;
 }
 
 # Full memory barrier. x86: `mfence`; aarch64: `dmb ish` (full
-# system inner-shareable barrier).
+# system inner-shareable barrier); cx: nothing (one guest thread).
 fn atomic_fence(): i64 {
     #ifdef CYRIUS_ARCH_X86
     asm {
         0x0F; 0xAE; 0xF0;              # mfence
     }
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     asm {
         0xBF; 0x3B; 0x03; 0xD5;        # dmb ish
     }
+    #else
+    #ifndef CYRIUS_TARGET_CX
+    #assert 0 == 1, "atomic_fence has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return 0;
 }

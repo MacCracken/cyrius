@@ -238,7 +238,7 @@ fn _thread_spawn(flags, child_stack, t, tls): i64 {
         # --- parent path: rax already holds child_tid (or -errno) ---
         0x48; 0x89; 0x45; 0xD8;        # mov [rbp-40], rax  ; ret = rax
     }
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     asm {
         # --- pre-syscall: marshal params from cyrius locals ---
@@ -283,6 +283,13 @@ fn _thread_spawn(flags, child_stack, t, tls): i64 {
         # --- parent path: x0 already holds child_tid (or -errno) ---
         0xA0; 0x83; 0x1D; 0xF8;        # stur x0, [x29, #-40]   ; ret = x0
     }
+    #else
+    #ifndef CYRIUS_TARGET_CX
+    # cx: thread_create answers 0 before this. Another architecture: no thread would start, and the
+    # caller would read a thread id of 0. CHANGELOG [6.8.1]
+    #assert 0 == 1, "_thread_spawn has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return ret;
 }
@@ -345,7 +352,7 @@ fn _thread_spawn_detached(flags, child_stack, t, tls): i64 {
         # --- parent path ---
         0x48; 0x89; 0x45; 0xD8;        # mov [rbp-40], rax  ; ret = rax
     }
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     asm {
         param_load(x0, 0);             # flags
@@ -373,6 +380,12 @@ fn _thread_spawn_detached(flags, child_stack, t, tls): i64 {
         # --- parent path ---
         0xA0; 0x83; 0x1D; 0xF8;        # stur x0, [x29, #-40]   ; ret = x0
     }
+    #else
+    #ifndef CYRIUS_TARGET_CX
+    # As in _thread_spawn.
+    #assert 0 == 1, "_thread_spawn_detached has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return ret;
 }

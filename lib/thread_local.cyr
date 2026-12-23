@@ -198,6 +198,8 @@ fn _tlocal_pool_give(p): i64 {
     atomic_store_release(p - 8, 0);
     return 0;
 }
+#else
+# No pool: Windows and x86 macOS alone take from it, and both are x86_64.
 #endif
 
 #ifdef CYRIUS_TARGET_MACOS
@@ -599,6 +601,14 @@ fn _tlocal_install(tls): i64 {
     }
     return 0;
     #endif
+    # No arm: refused by name. The body would end without an answer. CHANGELOG [6.8.1]
+    #ifndef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_TARGET_CX
+    #assert 0 == 1, "_tlocal_install has no arm for this architecture";
+    #endif
+    #endif
+    #endif
 }
 
 # Allocate + install a fresh per-thread TLS block. Call once per
@@ -655,7 +665,7 @@ fn thread_local_get(slot): i64 {
         0x64; 0x48; 0x8B; 0x07;        # mov rax, fs:[rdi]   ; load
         0x48; 0x89; 0x45; 0xF0;        # mov [rbp-16], rax   ; ret = rax
     }
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     asm {
         # Frame: [x29-8]=slot, [x29-16]=ret
@@ -664,6 +674,12 @@ fn thread_local_get(slot): i64 {
         0x22; 0x78; 0x60; 0xF8;        # ldr  x2, [x1, x0, lsl #3]; load slot*8
         0xA2; 0x03; 0x1F; 0xF8;        # stur x2, [x29, #-16]     ; ret = x2
     }
+    #else
+    #ifndef CYRIUS_TARGET_CX
+    # Every slot would read 0. CHANGELOG [6.8.1]
+    #assert 0 == 1, "thread_local_get has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return ret;
 }
@@ -693,7 +709,7 @@ fn thread_local_set(slot, val): i64 {
         0x48; 0xC1; 0xE7; 0x03;        # shl rdi, 3          ; slot*8
         0x64; 0x48; 0x89; 0x07;        # mov fs:[rdi], rax   ; store
     }
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     asm {
         # Frame: [x29-8]=slot, [x29-16]=val
@@ -702,6 +718,12 @@ fn thread_local_set(slot, val): i64 {
         0x41; 0xD0; 0x3B; 0xD5;        # mrs  x1, TPIDR_EL0        ; base
         0x22; 0x78; 0x20; 0xF8;        # str  x2, [x1, x0, lsl #3] ; store slot*8
     }
+    #else
+    #ifndef CYRIUS_TARGET_CX
+    # The value would be dropped. CHANGELOG [6.8.1]
+    #assert 0 == 1, "thread_local_set has no arm for this architecture";
+    #endif
+    #endif
     #endif
     return 0;
 }

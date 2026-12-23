@@ -1027,9 +1027,12 @@ fn _regression_sigpipe_hold(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_X86
     rc = syscall(13, SIGPIPE, 0, &old, 8);
-    #endif
+    #else
     #ifdef CYRIUS_ARCH_AARCH64
     rc = syscall(134, SIGPIPE, 0, &old, 8);
+    #else
+    #assert 0 == 1, "_regression_sigpipe_hold has no arm for this architecture";
+    #endif
     #endif
     #endif
     #ifdef CYRIUS_TARGET_MACOS

@@ -274,9 +274,15 @@ fn dl_setjmp(buf): i64 {
     # into the next fn. Kept as ordinary cyrius code so it gets a real framed
     # epilogue and a deterministic 0 (rather than the previous empty body, which
     # returned whatever happened to be in the return register).
+    # A machine of another architecture HAS registers to save, so it is refused by name, not given
+    # the bytecode's stub: a setjmp that saves nothing and a longjmp that returns. CHANGELOG [6.8.1]
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifdef CYRIUS_TARGET_CX
     return 0;
+    #else
+    #assert 0 == 1, "dl_setjmp has no arm for this architecture";
+    #endif
     #endif
     #endif
 }
@@ -332,7 +338,11 @@ fn dl_longjmp(buf, val): i64 {
     #endif
     #ifndef CYRIUS_ARCH_X86
     #ifndef CYRIUS_ARCH_AARCH64
+    #ifdef CYRIUS_TARGET_CX
     return 0;
+    #else
+    #assert 0 == 1, "dl_longjmp has no arm for this architecture";
+    #endif
     #endif
     #endif
 }
@@ -464,7 +474,7 @@ fn fdlopen_helper_available(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 0;
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     # v6.6.4: fdlopen_init* already return -6 off x86-Linux; the availability gate must
     # agree, or a consumer (lib/tls.cyr:218) sees "available" and then fails to init.
     return 0;
@@ -527,7 +537,7 @@ fn _fdlopen_mmap_elf_v(path, out_info, verify): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return 0 - 1;   # Linux-host-only (raw open/fstat/mmap mis-dispatch on agnos)
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
+    #ifndef CYRIUS_ARCH_X86
     # v6.6.4: an x86_64-Linux facility (ld-linux-x86-64.so.2 + the x86 asm trampoline in
     # _fdlopen_enter_ldso) — declined BY DECISION, not accidentally dead. Its raw fstat(5)
     # reached aarch64 as setxattr and failed closed; now that 5→80 is routed the load would
@@ -816,6 +826,8 @@ fn _fdlopen_enter_ldso(ldso_entry, new_rsp): i64 {
         0x31; 0xD2;                    # xor edx, edx       (no atexit fn)
         0xFF; 0xE0;                    # jmp rax
     }
+    #else
+    # Never called: _fdlopen_run_loader's only caller, fdlopen_init_full, answers -6 here.
     #endif
     #endif
     return 0;  # unreachable
@@ -902,6 +914,8 @@ fn fdlopen_init(state): i64 {
     # opt in via fdlopen_init_full.
     store64(state + FDL_STATUS, 0 - 8);
     return 0 - 8;
+    #else
+    # Declined below: -6, FDL_ERR_ARCH_UNSUPPORTED.
     #endif
     #endif
     store64(state + FDL_STATUS, 0 - 6);
@@ -943,6 +957,8 @@ fn fdlopen_init_full(state): i64 {
     }
     store64(state + FDL_STATUS, 1);
     return 0;
+    #else
+    # Declined below: -6, FDL_ERR_ARCH_UNSUPPORTED.
     #endif
     #endif
     store64(state + FDL_STATUS, 0 - 6);
@@ -968,8 +984,8 @@ fn _fdlopen_verify_trusted(path): i64 {
     # decline rather than port the offsets.
     return 0;
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
-    # v6.6.4: same reasoning as the macOS arm. aarch64-Linux struct stat puts st_mode @16
+    #ifndef CYRIUS_ARCH_X86
+    # v6.6.4: same reasoning as the macOS arm, for every Linux but x86_64. aarch64-Linux struct stat puts st_mode @16
     # and st_uid @24, so the @24/@28 reads below would be st_uid/st_gid; and the raw
     # lstat(6) that used to reach the kernel as lsetxattr (fail-closed) is now routed to
     # fstatat(AT_SYMLINK_NOFOLLOW), so without this the check would SUCCEED and misread.
@@ -1012,6 +1028,8 @@ fn fdlopen_init_trusted(state): i64 {
     var rc = fdlopen_init_full(state);
     _fdl_trusted_mode = 0;
     return rc;
+    #else
+    # Declined below: -6, FDL_ERR_ARCH_UNSUPPORTED.
     #endif
     #endif
     # Non-x86-Linux: foreign-dlopen is glibc-shaped; unsupported here.

@@ -158,13 +158,11 @@ var _fl_lock = 0;
 # 83 % of the cost of the lock. Fenced both sides the alloc/free pair cost 142.6 ns against
 # 25.4 ns unlocked (5.6×); without the redundant fences, 49.3 ns (1.94×). lib/alloc.cyr's lock
 # lost its two x86 fences in 6.8.0 and keeps its aarch64 `dmb ish` pair. CHANGELOG [6.8.0]
+#
+# ⛔ The spin stands outside any arch ladder, as alloc.cyr's does: an arm for x86 and one for aarch64
+# (through 6.8.0) left a lock that locks nothing on every other architecture. CHANGELOG [6.8.1]
 fn _fl_lock_acquire(): i64 {
-    #ifdef CYRIUS_ARCH_X86
     while (atomic_cas(&_fl_lock, 0, 1) == 0) { }
-    #endif
-    #ifdef CYRIUS_ARCH_AARCH64
-    while (atomic_cas(&_fl_lock, 0, 1) == 0) { }
-    #endif
     return 0;
 }
 

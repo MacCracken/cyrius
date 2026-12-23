@@ -33,15 +33,16 @@
 #       cannot see it either; it degrades only CONTENDED throughput, turning parked waiters
 #       into spinners. Measuring contended throughput reliably enough to assert on would
 #       depend on core count and scheduling. Reading the source does not.
-#     · an atomic_fence back on x86_64, or gone on aarch64 (axis 8). The first is correct and
+#     · an atomic_fence back on x86_64, or gone elsewhere (axis 8). The first is correct and
 #       slow — the tripwire sees it only where a syscall is cheap (it went RED on a Ryzen AI 9
 #       HX PRO 370, 68 ns against a bound of 45, and stayed GREEN on a Ryzen 7 5800H, 44
 #       against 178) — and no x86 run can see the second.
 #
 # MUTATION (programs/dev/mutate.cyr runs these). CHANGELOG [6.8.0]
-# mutant: x86_lock_fence lib/sync.cyr mutex_lock "        #ifdef CYRIUS_ARCH_AARCH64\n        atomic_fence();   # acquire barrier\n        #endif\n        return 0;" => "        atomic_fence();   # acquire barrier\n        return 0;" -> "LNX: every atomic_fence is aarch64's alone"
-# mutant: arm_release_fence_gone lib/sync.cyr mutex_unlock "    #ifdef CYRIUS_ARCH_AARCH64\n    atomic_fence();   # release barrier\n    #endif\n" => "" -> "LNX: all five acquire / release points fence on aarch64"
-# mutant: x86_unlock_fence_mac lib/sync_macos.cyr mutex_unlock "    #ifdef CYRIUS_ARCH_AARCH64\n    atomic_fence();   # release barrier\n    #endif\n" => "    atomic_fence();   # release barrier\n" -> "MAC: every atomic_fence is aarch64's alone"
+# mutant: x86_lock_fence lib/sync.cyr mutex_lock "        #ifndef CYRIUS_ARCH_X86\n        atomic_fence();   # acquire barrier\n        #endif\n        return 0;" => "        atomic_fence();   # acquire barrier\n        return 0;" -> "LNX: no atomic_fence on x86"
+# mutant: arm_release_fence_gone lib/sync.cyr mutex_unlock "    #ifndef CYRIUS_ARCH_X86\n    atomic_fence();   # release barrier\n    #endif\n" => "" -> "LNX: all five acquire / release points fence on every architecture but x86"
+# mutant: arm_alone_again lib/sync.cyr mutex_trylock "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "LNX: all five acquire / release points fence on every architecture but x86"
+# mutant: x86_unlock_fence_mac lib/sync_macos.cyr mutex_unlock "    #ifndef CYRIUS_ARCH_X86\n    atomic_fence();   # release barrier\n    #endif\n" => "    atomic_fence();   # release barrier\n" -> "MAC: no atomic_fence on x86"
 # mutant: win_fence lib/sync_windows.cyr mutex_unlock "    if (atomic_cas(m, 1, 0) == 1) { return 0; }" => "    atomic_fence();\n    if (atomic_cas(m, 1, 0) == 1) { return 0; }" -> "WIN: no atomic_fence at all"
 # mutant: agnos_no_upgrade lib/sync.cyr _mutex_wait "        atomic_cas(m, 1, 2);\n        if (expired == 1 && atomic_load(m) == 2) { return 0; }\n    }\n    return 1;" => "        if (expired == 1 && atomic_load(m) == 2) { return 0; }\n    }\n    return 1;" -> "AGN: a woken waiter UPGRADES"
 set -u
@@ -208,13 +209,13 @@ done
 # it swaps or not, so an atomic_fence (an `mfence`) beside it orders nothing more and was 80 % of
 # the uncontended pair; on aarch64 it is ldaxr / stlxr and the `dmb ish` stays. The five points:
 # mutex_lock, mutex_trylock, mutex_timedlock, the end of _mutex_wait, mutex_unlock.
-echo "axis 8 — the fences are aarch64's alone, and all there (6.8.0):"
+echo "axis 8 — no fence on x86, all of them on every other architecture (6.8.0, 6.8.1):"
 for arm in LNX MAC; do
     eval "A=\$$arm"
     total=$(printf '%s\n' "$A" | grep -cE '^ *atomic_fence\(\);' || true)
-    gated=$(printf '%s\n' "$A" | grep -E -B1 '^ *atomic_fence\(\);' | grep -cE '^ *#ifdef CYRIUS_ARCH_AARCH64$' || true)
-    check "$arm: all five acquire / release points fence on aarch64" 5 "$gated"
-    check "$arm: every atomic_fence is aarch64's alone" 0 "$((total - gated))"
+    gated=$(printf '%s\n' "$A" | grep -E -B1 '^ *atomic_fence\(\);' | grep -cE '^ *#ifndef CYRIUS_ARCH_X86$' || true)
+    check "$arm: all five acquire / release points fence on every architecture but x86" 5 "$gated"
+    check "$arm: no atomic_fence on x86" 0 "$((total - gated))"
 done
 for arm in WIN AGN; do
     eval "A=\$$arm"
