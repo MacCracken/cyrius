@@ -1,0 +1,170 @@
+# tests/data/syscalls/riscv64_abi.tbl — KERNEL UAPI FACTS, committed like the number tables beside it.
+#
+# `<NAME> <value> <the C expression>`: what riscv64 Linux calls each constant and struct offset that
+# lib/syscalls_riscv64_linux.cyr and lib/syscalls_linux_common.cyr name. A name in capitals is the stdlib's; a name with
+# a dot is a layout the stdlib builds by hand (`epoll_event.data` is an offset, `sizeof.sigaction` a size).
+#
+# ORIGIN: the board's OWN headers and compiler (Orange Pi RV2, Ubuntu's linux-libc-dev 6.8.0-151.151, gcc 13.3.0), never
+# another peer of this repo: a C program that prints each expression, built and run there.
+#     awk '/^[A-Za-z]/ { e = $0; sub(/^[^ ]+ [^ ]+ /, "", e)
+#          printf "    printf(\"%s %%lld\\n\", (long long)(%s));\n", $1, e }' riscv64_abi.tbl
+# writes its body. The kernel's headers are <asm/{stat,statfs,errno,mman,signal}.h> and <linux/{fcntl,sched,futex,mount,
+# fs,eventpoll,time,timerfd,signalfd,wait,reboot,inotify,audit,stat,poll,mman}.h>; UTIME_* and STD*_FILENO are the C
+# library's (<sys/stat.h>, <unistd.h>), in a program of their own.
+#
+# STAT_BUFSZ and STATFS_BUFSZ are the kernel's sizes here and one size for every target in lib/, never smaller.
+# CHANGELOG [6.8.1]
+AT_EMPTY_PATH 4096 AT_EMPTY_PATH
+AT_FDCWD -100 AT_FDCWD
+AT_NO_AUTOMOUNT 2048 AT_NO_AUTOMOUNT
+AT_REMOVEDIR 512 AT_REMOVEDIR
+AT_SYMLINK_FOLLOW 1024 AT_SYMLINK_FOLLOW
+AT_SYMLINK_NOFOLLOW 256 AT_SYMLINK_NOFOLLOW
+AUDIT_ARCH_NATIVE 3221225715 AUDIT_ARCH_RISCV64
+CLOCK_MONOTONIC 1 CLOCK_MONOTONIC
+CLONE_CHILD_CLEARTID 2097152 CLONE_CHILD_CLEARTID
+CLONE_FILES 1024 CLONE_FILES
+CLONE_FS 512 CLONE_FS
+CLONE_PARENT_SETTID 1048576 CLONE_PARENT_SETTID
+CLONE_SETTLS 524288 CLONE_SETTLS
+CLONE_SIGHAND 2048 CLONE_SIGHAND
+CLONE_SYSVSEM 262144 CLONE_SYSVSEM
+CLONE_THREAD 65536 CLONE_THREAD
+CLONE_VM 256 CLONE_VM
+EACCES 13 EACCES
+EAGAIN 11 EAGAIN
+EBUSY 16 EBUSY
+ECHILD 10 ECHILD
+EEXIST 17 EEXIST
+EINTR 4 EINTR
+EINVAL 22 EINVAL
+EIO 5 EIO
+EISDIR 21 EISDIR
+EMFILE 24 EMFILE
+ENFILE 23 ENFILE
+ENOENT 2 ENOENT
+ENOSPC 28 ENOSPC
+ENOTDIR 20 ENOTDIR
+ENXIO 6 ENXIO
+EPERM 1 EPERM
+EPOLLERR 8 EPOLLERR
+EPOLLHUP 16 EPOLLHUP
+EPOLLIN 1 EPOLLIN
+EPOLLOUT 4 EPOLLOUT
+EPOLL_CLOEXEC 524288 EPOLL_CLOEXEC
+EPOLL_CTL_ADD 1 EPOLL_CTL_ADD
+EPOLL_CTL_DEL 2 EPOLL_CTL_DEL
+EPOLL_CTL_MOD 3 EPOLL_CTL_MOD
+EPOLL_EVENT_SIZE 16 sizeof(struct epoll_event)
+ESRCH 3 ESRCH
+FD_CLOEXEC 1 FD_CLOEXEC
+FSCONFIG_CMD_CREATE 6 FSCONFIG_CMD_CREATE
+FSCONFIG_SET_FLAG 0 FSCONFIG_SET_FLAG
+FSCONFIG_SET_STRING 1 FSCONFIG_SET_STRING
+FSMOUNT_CLOEXEC 1 FSMOUNT_CLOEXEC
+FSOPEN_CLOEXEC 1 FSOPEN_CLOEXEC
+FUTEX_PRIVATE_FLAG 128 FUTEX_PRIVATE_FLAG
+FUTEX_WAIT 0 FUTEX_WAIT
+FUTEX_WAKE 1 FUTEX_WAKE
+F_DUPFD 0 F_DUPFD
+F_GETFD 1 F_GETFD
+F_GETFL 3 F_GETFL
+F_SETFD 2 F_SETFD
+F_SETFL 4 F_SETFL
+IN_CLOSE_WRITE 8 IN_CLOSE_WRITE
+IN_CREATE 256 IN_CREATE
+IN_DELETE 512 IN_DELETE
+IN_MODIFY 2 IN_MODIFY
+IN_MOVED_FROM 64 IN_MOVED_FROM
+IN_MOVED_TO 128 IN_MOVED_TO
+LINUX_REBOOT_MAGIC1 4276215469 LINUX_REBOOT_MAGIC1
+LINUX_REBOOT_MAGIC2 672274793 LINUX_REBOOT_MAGIC2
+MAP_ANONYMOUS 32 MAP_ANONYMOUS
+MAP_PRIVATE 2 MAP_PRIVATE
+MAP_STACK 131072 MAP_STACK
+MOUNT_ATTR_NODEV 4 MOUNT_ATTR_NODEV
+MOUNT_ATTR_NOEXEC 8 MOUNT_ATTR_NOEXEC
+MOUNT_ATTR_NOSUID 2 MOUNT_ATTR_NOSUID
+MOUNT_ATTR_RDONLY 1 MOUNT_ATTR_RDONLY
+MOVE_MOUNT_F_EMPTY_PATH 4 MOVE_MOUNT_F_EMPTY_PATH
+MS_BIND 4096 MS_BIND
+MS_MOVE 8192 MS_MOVE
+MS_NODEV 4 MS_NODEV
+MS_NOEXEC 8 MS_NOEXEC
+MS_NOSUID 2 MS_NOSUID
+MS_RDONLY 1 MS_RDONLY
+MS_REMOUNT 32 MS_REMOUNT
+OPEN_TREE_CLOEXEC 524288 OPEN_TREE_CLOEXEC
+OPEN_TREE_CLONE 1 OPEN_TREE_CLONE
+O_APPEND 1024 O_APPEND
+O_CLOEXEC 524288 O_CLOEXEC
+O_CREAT 64 O_CREAT
+O_DIRECT 16384 O_DIRECT
+O_DIRECTORY 65536 O_DIRECTORY
+O_EXCL 128 O_EXCL
+O_LARGEFILE 32768 O_LARGEFILE
+O_NOFOLLOW 131072 O_NOFOLLOW
+O_NONBLOCK 2048 O_NONBLOCK
+O_RDONLY 0 O_RDONLY
+O_RDWR 2 O_RDWR
+O_TRUNC 512 O_TRUNC
+O_WRONLY 1 O_WRONLY
+PROT_EXEC 4 PROT_EXEC
+PROT_READ 1 PROT_READ
+PROT_WRITE 2 PROT_WRITE
+RB_AUTOBOOT 19088743 LINUX_REBOOT_CMD_RESTART
+RB_HALT_SYSTEM 3454992675 LINUX_REBOOT_CMD_HALT
+RB_POWER_OFF 1126301404 LINUX_REBOOT_CMD_POWER_OFF
+SFD_CLOEXEC 524288 SFD_CLOEXEC
+SFD_NONBLOCK 2048 SFD_NONBLOCK
+SIGCHLD 17 SIGCHLD
+SIGCONT 18 SIGCONT
+SIGHUP 1 SIGHUP
+SIGINT 2 SIGINT
+SIGKILL 9 SIGKILL
+SIGPWR 30 SIGPWR
+SIGQUIT 3 SIGQUIT
+SIGSTOP 19 SIGSTOP
+SIGTERM 15 SIGTERM
+SIGUSR1 10 SIGUSR1
+SIGUSR2 12 SIGUSR2
+SIG_BLOCK 0 SIG_BLOCK
+SIG_SETMASK 2 SIG_SETMASK
+SIG_UNBLOCK 1 SIG_UNBLOCK
+STATFS_BAVAIL 32 offsetof(struct statfs, f_bavail)
+STATFS_BFREE 24 offsetof(struct statfs, f_bfree)
+STATFS_BLOCKS 16 offsetof(struct statfs, f_blocks)
+STATFS_BSIZE 8 offsetof(struct statfs, f_bsize)
+STATFS_BUFSZ 120 sizeof(struct statfs)
+STATFS_FFREE 48 offsetof(struct statfs, f_ffree)
+STATFS_FILES 40 offsetof(struct statfs, f_files)
+STATFS_FRSIZE 72 offsetof(struct statfs, f_frsize)
+STAT_BUFSZ 128 sizeof(struct stat)
+STAT_GID 28 offsetof(struct stat, st_gid)
+STAT_MODE 16 offsetof(struct stat, st_mode)
+STAT_MTIME 88 offsetof(struct stat, st_mtime)
+STAT_MTIME_NSEC 96 offsetof(struct stat, st_mtime_nsec)
+STAT_NLINK 20 offsetof(struct stat, st_nlink)
+STAT_SIZE 48 offsetof(struct stat, st_size)
+STAT_UID 24 offsetof(struct stat, st_uid)
+STDERR_FD 2 STDERR_FILENO
+STDIN_FD 0 STDIN_FILENO
+STDOUT_FD 1 STDOUT_FILENO
+TFD_CLOEXEC 524288 TFD_CLOEXEC
+TFD_NONBLOCK 2048 TFD_NONBLOCK
+UTIME_NOW 1073741823 UTIME_NOW
+UTIME_OMIT 1073741822 UTIME_OMIT
+WNOHANG 1 WNOHANG
+WUNTRACED 2 WUNTRACED
+epoll_event.data 8 offsetof(struct epoll_event, data)
+epoll_event.events 0 offsetof(struct epoll_event, events)
+itimerspec.it_interval 0 offsetof(struct itimerspec, it_interval)
+itimerspec.it_value 16 offsetof(struct itimerspec, it_value)
+pollfd.events 4 offsetof(struct pollfd, events)
+pollfd.revents 6 offsetof(struct pollfd, revents)
+sigaction.sa_flags 8 offsetof(struct sigaction, sa_flags)
+sigaction.sa_handler 0 offsetof(struct sigaction, sa_handler)
+sigaction.sa_mask 16 offsetof(struct sigaction, sa_mask)
+sizeof.itimerspec 32 sizeof(struct itimerspec)
+sizeof.sigaction 24 sizeof(struct sigaction)
+sizeof.sigset_t 8 sizeof(sigset_t)

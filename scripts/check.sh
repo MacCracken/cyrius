@@ -2330,7 +2330,7 @@ _chk_gate "$ROOT/tests/gates/platform/io_eintr_retried.sh"
 _chk_gate "$ROOT/tests/gates/platform/target_peer_return_types_agree.sh"
 
 # 6.8.1 (issues/archived/2026-12-22-windows-peer-lacks-sys-recvmsg.md) — every public fn that
-# lib/syscalls.cyr gives one target it gives all seven, or a row of the gate says why not, with one
+# lib/syscalls.cyr gives one target it gives all eight, or a row of the gate says why not, with one
 # parameter count (agnos aside); every shared call builds for Linux, macOS and Windows, no warning.
 # Until 6.8.1 the standalone Windows peer lacked 47 sys_* that Linux and macOS have (sys_recvmsg, sys_fstat).
 _chk_gate "$ROOT/tests/gates/platform/peer_wrapper_census.sh"

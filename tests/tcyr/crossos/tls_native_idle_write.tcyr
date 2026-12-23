@@ -418,9 +418,13 @@ fn _iw_fork_reader(fd, other, n): i64 {
 
 # prctl: every ioctl(2) of this process answers -EPERM from now on. 0, or -errno (qemu-user has no seccomp).
 fn _iw_no_ioctl(): i64 {
+    var nr = SYS_IOCTL;                                  # the number the KERNEL sees
+    #ifdef CYRIUS_ARCH_RISCV64
+    nr = SYS_IOCTL - 1000;                               # riscv64's names are 1000 + it (6.8.1)
+    #endif
     var prog[40];                                        # struct sock_filter { u16 code; u8 jt, jf; u32 k; }[4]
     store64(&prog, 0x20);                                # A = seccomp_data.nr
-    store64(&prog + 8, 0x01000015 | (SYS_IOCTL << 32));  # A == SYS_IOCTL ? the next : one on
+    store64(&prog + 8, 0x01000015 | (nr << 32));         # A == ioctl ? the next : one on
     store64(&prog + 16, 0x06 | (0x00050001 << 32));      # SECCOMP_RET_ERRNO | EPERM
     store64(&prog + 24, 0x06 | (0x7FFF0000 << 32));      # SECCOMP_RET_ALLOW
     var fp[16];

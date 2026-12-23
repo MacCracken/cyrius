@@ -13445,6 +13445,27 @@ The rules, in order:
    (`len` or -errno) — a bare `sock_send` / `sys_write` can return fewer bytes under
    SO_SNDTIMEO or a signal, past 1 GiB a call, and on Windows past 16 MiB a call (6.7.20:
    Windows copies a send whole into kernel memory and refuses a large one `WSAENOBUFS`).
+8. **On riscv64 Linux a number says which table it is from (6.8.1).** Under 1000 it is x86_64's, and
+   the compiler translates it; `1000 + N` is riscv64's own N. No number means two things, so rule 3's
+   trap does not exist there. Every `SYS_*` of the riscv64 peer is `1000 + the kernel's`, except
+   three that keep x86_64's because the call was replaced by one with other arguments: `SYS_RENAMEAT`
+   (renameat2), `SYS_POLL` (ppoll) and `SYS_EPOLL_WAIT` (epoll_pwait). An x86_64 number riscv64 has no
+   row for (`syscall(13, ..)`, rt_sigaction) answers -38 and, written as a literal, is reported by
+   name: spell it `SYS_*`, or `1134`.
+   ⚠ **Where the KERNEL reads the number, take the 1000 off.** A seccomp filter compares
+   `seccomp_data.nr`, the kernel's own number, so a filter on `SYS_IOCTL` matches nothing there and
+   allows what it was to refuse:
+
+   ```
+   var nr = SYS_IOCTL;
+   #ifdef CYRIUS_ARCH_RISCV64
+   nr = SYS_IOCTL - 1000;
+   #endif
+   ```
+
+   The peer's structs are the generic kernel's: `STAT_*` and `epoll_event` as on aarch64, the `O_*`
+   flags as on x86_64 (aarch64's `O_DIRECTORY` is `O_DIRECT` here), and `struct sigaction` has no
+   restorer, so its mask is the third word, at +16.
 
 Same trap on the other side: `var SYS_FOO = <x86 number>` in your own source SHADOWS the
 stdlib's arch-aware definition (last definition wins), so it is right on x86 and wrong
