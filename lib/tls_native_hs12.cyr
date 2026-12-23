@@ -3944,13 +3944,14 @@ fn _tn_chain_spend(spent, sigs, units): i64 {
 # x509_name_constraints_check for the leaf and x509_name_constraints_check_ca for an intermediate
 # (dNSName and iPAddress subtrees permitted and excluded, directoryName permitted, the LEAF's
 # subject CN as a dNSName when it has none — a CA's CN names the CA, as OpenSSL reads it at depth 0
-# only; any other constrained form refuses a cert carrying it); 0 when they do not; -1 when the
-# search's `spent` cannot pay for a check (_tn_chain_spend). CYRIUS-2026-0042, CHANGELOG [6.7.18]
+# only; any other constrained form refuses a cert carrying it); 0 when they do not, the reason in
+# *why (_tn_why_nc); -1 when the search's `spent` cannot pay for a check (_tn_chain_spend).
+# CYRIUS-2026-0042, CHANGELOG [6.7.18]
 # path[link_k] is the certificate _x509_verify_link has just checked against `ca`, and it is not
 # checked twice: the link checks a CA child as a CA and any other child as the leaf, so the two
 # are one check — except for a CA-flagged leaf, which the link checks as a CA (its commonName
 # unread; nothing at all when it is self-issued) and this checks as the leaf. CHANGELOG [6.7.19]
-fn _tn_nc_below_ok(ca, path, n, link_k, spent): i64 {
+fn _tn_nc_below_ok(ca, path, n, link_k, spent, why): i64 {
     if (x509_cert_has_name_constraints(ca) == 0) { return 1; }
     var k = 0;
     while (k < n) {
@@ -3962,13 +3963,13 @@ fn _tn_nc_below_ok(ca, path, n, link_k, spent): i64 {
             }
             if (linked == 0) {
                 if (_tn_chain_spend(spent, 0, _tn_nc_cost(ca, c)) == 0) { return 0 - 1; }
-                if (x509_name_constraints_check(ca, c) == 0) { return 0; }
+                if (x509_name_constraints_check(ca, c) == 0) { return _tn_why_nc(why, ca, c); }
             }
         } else {
             if (k != link_k) {
                 if (_x509_self_issued(c) == 0) {
                     if (_tn_chain_spend(spent, 0, _tn_nc_cost(ca, c)) == 0) { return 0 - 1; }
-                    if (x509_name_constraints_check_ca(ca, c) == 0) { return 0; }
+                    if (x509_name_constraints_check_ca(ca, c) == 0) { return _tn_why_nc(why, ca, c); }
                 }
             }
         }
@@ -4162,9 +4163,8 @@ fn _tn_chain_try(ca, anchor, path, depth, now_unix, purpose, pol, spent, why): i
             return _sigil_why(why, "the trust policy of the roots distrusts a CA of its chain");
         }
     }
-    var below = _tn_nc_below_ok(ca, path, depth + 1, depth, spent);
+    var below = _tn_nc_below_ok(ca, path, depth + 1, depth, spent, why);
     if (below < 0) { return _tn_why_budget(why); }
-    if (below == 0) { return _sigil_why(why, "a name is outside a CA's nameConstraints"); }
     return below;
 }
 
@@ -4178,9 +4178,22 @@ fn _tn_why_budget(why): i64 {
 # and then `ca`'s own nameConstraints, so the second is asked again here, and only with the log on.
 fn _tn_why_link(why, cur, ca): i64 {
     if (sigil_observability_is_enabled()) {
-        if (_x509_link_nc_ok(cur, ca) == 0) { return _sigil_why(why, "a name is outside a CA's nameConstraints"); }
+        if (_x509_link_nc_ok(cur, ca) == 0) { return _tn_why_nc(why, ca, cur); }
     }
     return _sigil_why(why, "a signature of its chain does not verify");
+}
+
+# Why the nameConstraints of `ca` refused `cert`, in *why; returns 0. sigil answers 0 both for a name
+# outside them and for a check over its limit, which compares none (_tn_nc_cost: 0 there, and at least 1
+# for any it runs), so the two are told apart here, in sigil's own words, and only with the log on.
+# CHANGELOG [6.8.1]
+fn _tn_why_nc(why, ca, cert): i64 {
+    if (sigil_observability_is_enabled()) {
+        if (_tn_nc_cost(ca, cert) == 0) {
+            return _sigil_why(why, "checking a CA's nameConstraints would take too many comparisons");
+        }
+    }
+    return _sigil_why(why, "a name is outside a CA's nameConstraints");
 }
 
 # Client: verify the server's certificate chain — its leaf and the intermediates it sent, as a TLS

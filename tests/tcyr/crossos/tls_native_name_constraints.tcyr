@@ -673,6 +673,24 @@ fn test_budget_over_limit(): i64 {
       "[15 x ovr_over, ovr_max]: the most a peer can send before it: verifies");
     _bud_row(ovr_root, ovr_leaf, _bud_list(ovr_over, 16, 0, 0), TLS_ERR_CERT_INVALID, 16, 0,
       "[16 x ovr_over]: REFUSED — each costs its signature, so none is free");
+
+    test_group("  and with sigil's log on its reason is the limit, not a name (6.8.1)");
+    var path: i64[1];
+    var why = "unsaid";
+    path[0] = ovr_leaf;
+    _bud_spent[0] = 0;
+    _bud_spent[1] = 0;
+    sigil_observability_enable();
+    assert_eq(_tn_chain_try(ovr_over, 0, &path, 0, NC_NOW, _TN_PURPOSE_SERVER, 0, &_bud_spent, &why), 0,
+      "ovr_over as the direct issuer: skipped");
+    assert_streq(why, "checking a CA's nameConstraints would take too many comparisons", "  ...with that reason");
+    why = "unsaid";
+    assert_eq(_tn_nc_below_ok(ovr_over, &path, 1, 0 - 1, &_bud_spent, &why), 0, "ovr_over as a CA further up: refused");
+    assert_streq(why, "checking a CA's nameConstraints would take too many comparisons", "  ...with that reason too");
+    path[0] = _bud_many;
+    assert_eq(_tn_nc_below_ok(_bud_h, &path, 1, 0 - 1, &_bud_spent, &why), 0, "control: bud_h over bud_many, a check that ran");
+    assert_streq(why, "a name is outside a CA's nameConstraints", "  ...names a name");
+    sigil_observability_disable();
     return 0;
 }
 
