@@ -19,7 +19,7 @@
 # raise reintroduced it. A cap raise has to sweep every consumer of the cap, and this gate is
 # what makes the next raise sweep them.
 #
-# PROPERTY: both bounds, on both backends, are DERIVED from the enforced ceiling — never quoted.
+# PROPERTY: both bounds, on every backend, are DERIVED from the enforced ceiling — never quoted.
 # 6.7.20: the root seeding is ONE fn both FIXUPs call (_dce_t3_roots, src/backend/common/runtime.cyr) —
 # it was two copies — so its bound is read there, and each FIXUP must call it with its own live[].
 # 6.7.21: an `&f` inside a fn is an edge from it, not a root; the bound is the one every address-of entry
@@ -43,7 +43,12 @@ CEIL=$(grep -oE 'GFNC\(S\) \* 100 / [0-9]+ >= 85' "$ROOT/src/common/util.cyr" | 
 # live[] must hold one bit per fn.
 WANT_BYTES=$((CEIL / 8))
 
-for f in src/backend/x86/fixup.cyr src/backend/aarch64/fixup.cyr; do
+# Every backend's FIXUP that walks a reachability bitmap (6.8.1: the two were named here by hand, so a third
+# backend's would have gone unread).
+NF=0
+for f in $(cd "$ROOT" && ls src/backend/*/fixup.cyr); do
+    grep -qE 'live\[|&live|_dce_t3_roots' "$ROOT/$f" || { echo "  note: $f keeps no reachability bitmap"; continue; }
+    NF=$((NF + 1))
     DECL=$(grep -oE 'var live\[[0-9]+\];' "$ROOT/$f" | grep -oE '[0-9]+')
     [ -n "$DECL" ] || fail "$f: no 'var live[N];' declaration found"
     [ "$DECL" -ge "$WANT_BYTES" ] \
@@ -60,6 +65,7 @@ for f in src/backend/x86/fixup.cyr src/backend/aarch64/fixup.cyr; do
     grep -qE '^    _dce_t3_roots\(&live, fcnt_pre\);' "$ROOT/$f" \
         || fail "$f: the FIXUP does not seed the address-taken roots into its live[] (_dce_t3_roots)"
 done
+[ "$NF" -ge 2 ] || fail "only $NF src/backend/*/fixup.cyr with a reachability bitmap (floor 2): the gate is reading nothing"
 
 # ⚠ Same anchoring discipline: the IDENTIFIER `t3idx` contains a 3, so taking every number
 # out of the matched statement yields "3 131072". Extract the comparison only.
@@ -71,4 +77,4 @@ ROOTB=$(grep -oE 'if \(t3idx < [0-9]+\) \{' "$ROOT/$RT" | grep -oE '< [0-9]+' | 
 [ "$ROOTB" -ge "$CEIL" ] \
     || fail "$RT: the address-taken root bound is $ROOTB but the ceiling is $CEIL — an address-taken fn above $ROOTB is never seeded as a DCE root, so it is NOP-filled and the program faults"
 
-echo "PASS dce_bounds_match_fn_ceiling (ceiling $CEIL fns; live[] clear and address-taken root bound agree with it on both backends)"
+echo "PASS dce_bounds_match_fn_ceiling (ceiling $CEIL fns; live[] clear and address-taken root bound agree with it on $NF backends)"
