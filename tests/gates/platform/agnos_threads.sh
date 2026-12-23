@@ -38,7 +38,7 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 2
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     echo "SKIP: agnos_threads: the thread kernel is a Linux x86_64 ptrace program and this host is $(uname -s) $(uname -m)"
-    exit 0
+    exit 77
 fi
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_threads: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
