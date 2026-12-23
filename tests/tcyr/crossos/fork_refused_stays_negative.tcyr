@@ -42,6 +42,7 @@ include "lib/args.cyr"
 
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
 fn _nproc_resource(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 7;
@@ -156,6 +157,7 @@ fn _run_probe(rt): i64 {
 }
 #endif
 #endif
+#endif
 
 fn main(): i64 {
     alloc_init();
@@ -168,8 +170,13 @@ fn main(): i64 {
     var arl: i64[2];
     assert_eq(sys_getrlimit(6, &arl), 0 - 38, "premise: agnos has no RLIMIT_NPROC, so nothing refuses a fork this way");
     #endif
+    #ifdef CYRIUS_TARGET_CX
+    var crl: i64[2];
+    assert_eq(sys_getrlimit(6, &crl), 0 - 38, "premise: cxvm has no resource limits, so nothing refuses a fork this way");
+    #endif
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
     if (argc() > 1) {
         var a1 = argv(1);
         if (strlen(a1) == 13) { return _probe(1); }   # "fork-probe-rt"
@@ -194,6 +201,7 @@ fn main(): i64 {
     } else {
         assert_eq(vr, 40, "the same fork through a run-time number came back -EAGAIN too");
     }
+    #endif
     #endif
     #endif
     var r = assert_summary();

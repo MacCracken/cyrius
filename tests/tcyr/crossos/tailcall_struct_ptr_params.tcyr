@@ -54,7 +54,10 @@
 #   - diverted (deeper) after an earlier call that may keep the address: a `*T` parameter, a
 #     `#naked` fn (no frame, so no copy), each declared above and below. 6.6.19 kept both — a `jmp`
 #     that was right only while the callee happened not to keep the pointer.
-# The deep rows run 1,000,000 levels, past any default stack (1 MB on Windows): the real shapes.
+# The deep rows run 1,000,000 levels, past any default stack (1 MB on Windows): the real shapes. On cx 100,000: a list
+# of 1,000,000 nodes is twice the guest's 8 MB, and 100,000 levels of any frame here are past its call stack.
+# cx has no `#naked` (the bytecode has no machine frame to leave out): `nk6` is an ordinary by-value callee there, so an
+# earlier call of it keeps nothing and its two rows are kept, not diverted. CHANGELOG [6.8.1]
 #
 # ⚠ CROSS-HOST because the tail-call epilogue and the address-passing ABI are per backend, and the
 # vector row diverts through this rule only on Win64.
@@ -65,6 +68,11 @@ struct P3 { a; b; c; }
 struct W { x; inner: P3; }
 var G = P3 { 10, 20, 30 };
 var _dmark = 0;
+#ifdef CYRIUS_TARGET_CX
+var DEEP = 100000;
+#else
+var DEEP = 1000000;
+#endif
 
 # Probe callees: each records its own depth. The j* locals overwrite a freed caller frame, so a
 # wrongly kept tail call also reads the wrong value.
@@ -132,6 +140,9 @@ fn nk6(p: P3): i64 {
         0x13; 0x05; 0x60; 0x00;         # li a0, 6
         0x67; 0x80; 0x00; 0x00;         # ret
     }
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    return 6;                            # cx takes no `#naked`: an ordinary fn, which copies `p`
     #endif
 }
 fn _same(m, base): i64 { if (m == base) { return 1; } return 0; }
@@ -336,6 +347,9 @@ fn nk6f(p: P3): i64 {
         0x67; 0x80; 0x00; 0x00;         # ret
     }
     #endif
+    #ifdef CYRIUS_TARGET_CX
+    return 6;                            # cx takes no `#naked`: an ordinary fn, which copies `p`
+    #endif
 }
 
 # --- a `*S` of 8 B OR LESS: address-passed since 6.6.20 (lane s-ptr), at every site above -------
@@ -512,13 +526,21 @@ fn check_struct_ptr_tailcalls(): i64 {
     assert_eq(_deeper(_dmark, baseP), 1, "`sum3p(s)` (a `*T` parameter) before the tail call: diverted");
     r = t_nkd(q, 1);
     assert_eq(r, 13, "`nk6(s)` (a `#naked` fn) before the tail call: value");
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(_deeper(_dmark, baseP), 1, "`nk6(s)` (a `#naked` fn) before the tail call: diverted");
+    #else
+    assert_eq(_same(_dmark, baseP), 1, "`nk6(s)` (a by-value fn on cx) before the tail call: kept");
+    #endif
     r = t_ptrbf(q, 1);
     assert_eq(r, 13, "`sum3f(s)` (a `*T` callee declared below) before the tail call: value");
     assert_eq(_deeper(_dmark, baseP), 1, "`sum3f(s)` (a `*T` callee declared below) before the tail call: diverted");
     r = t_nkdf(q, 1);
     assert_eq(r, 13, "`nk6f(s)` (a `#naked` fn declared below) before the tail call: value");
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(_deeper(_dmark, baseP), 1, "`nk6f(s)` (a `#naked` fn declared below) before the tail call: diverted");
+    #else
+    assert_eq(_same(_dmark, baseP), 1, "`nk6f(s)` (a by-value fn on cx, declared below) before the tail call: kept");
+    #endif
 
     test_group("diverted: the argument is an address in the caller's frame");
     r = t_loc(1);
@@ -658,34 +680,34 @@ fn check_struct_ptr_tailcalls(): i64 {
     test_group("deep: 1,000,000 levels in constant stack");
     var head = 0;
     var i = 0;
-    while (i < 1000000) {
+    while (i < DEEP) {
         var nd = alloc(16);
         store64(nd, 1);
         store64(nd + 8, head);
         head = nd;
         i = i + 1;
     }
-    assert_eq(walk(head, 0), 1000000, "walk(p.next, ..) over a 1,000,000-node list (p: *Node)");
-    assert_eq(walkl(head, 0), 1000000, "`var nx: *Node = p.next; return walkl(nx, ..)`");
-    assert_eq(walkc(head, 0), 1000000, "`return walkc(cur.next, ..)` through a `*Node` local");
-    assert_eq(walkn(head, 0), 1000000, "`return walkn(nxt(p), ..)`: a pointer-returning call");
-    assert_eq(cntq(q, 1000000, 0), 3000000, "a forwarded `q: *T` parameter");
-    assert_eq(cntg(G, 1000000, 0), 20000000, "a global struct into `*T`");
-    assert_eq(cntv(G, 1000000, 0), 30000000, "a global struct into a by-value `T`");
+    assert_eq(walk(head, 0), DEEP, "walk(p.next, ..) over a 1,000,000-node list (p: *Node)");
+    assert_eq(walkl(head, 0), DEEP, "`var nx: *Node = p.next; return walkl(nx, ..)`");
+    assert_eq(walkc(head, 0), DEEP, "`return walkc(cur.next, ..)` through a `*Node` local");
+    assert_eq(walkn(head, 0), DEEP, "`return walkn(nxt(p), ..)`: a pointer-returning call");
+    assert_eq(cntq(q, DEEP, 0), 3 * DEEP, "a forwarded `q: *T` parameter");
+    assert_eq(cntg(G, DEEP, 0), 20 * DEEP, "a global struct into `*T`");
+    assert_eq(cntv(G, DEEP, 0), 30 * DEEP, "a global struct into a by-value `T`");
     var wh = alloc(32);
     store64(wh, 0); store64(wh + 8, 2); store64(wh + 16, 0); store64(wh + 24, 0);
-    assert_eq(stepw(wh, 1000000, 0), 2000000, "`w.inner` through a `*W` parameter (mutual recursion)");
-    assert_eq(loopv(1000000, 0), 6000000, "`var v = sumV(s)` before the self tail call");
-    assert_eq(loopc(1000000, 0), 6000000, "`var v = sumV(mk(..))` before the self tail call");
-    assert_eq(loopf(1000000, 0), 6000000, "`var v = sumV(w.inner)` before the self tail call");
-    assert_eq(loopa(1000000, 0), 6000000, "`return loopa(n - 1, acc + sumV(s))`");
-    assert_eq(loopm(1000000, 0), 6000000, "`var v = s.sumv()` (`self: T`) before the self tail call");
-    assert_eq(loopo(1000000, 0), 7000000, "`var v = s + t` (`a: T, b: T`) before the self tail call");
-    assert_eq(loopw(1000000, 0), 6000000, "`var v = sumF(s)` (declared below) before the self tail call");
-    assert_eq(loopx(1000000, 0), 3000000, "`var x = dVec(v, 0)` (a vector) before the self tail call");
-    assert_eq(loopg(1000000, 0), 6000000, "`var v = sumG(s)` (a generic's instance) before the self tail call");
-    assert_eq(walk1(q1, 1000000, 0), 5000000, "a forwarded `p: *S1` parameter (lane s-ptr alone diverted it)");
-    assert_eq(cnt1g(G1, 1000000, 0), 5000000, "a global S1 into `*S1`");
+    assert_eq(stepw(wh, DEEP, 0), 2 * DEEP, "`w.inner` through a `*W` parameter (mutual recursion)");
+    assert_eq(loopv(DEEP, 0), 6 * DEEP, "`var v = sumV(s)` before the self tail call");
+    assert_eq(loopc(DEEP, 0), 6 * DEEP, "`var v = sumV(mk(..))` before the self tail call");
+    assert_eq(loopf(DEEP, 0), 6 * DEEP, "`var v = sumV(w.inner)` before the self tail call");
+    assert_eq(loopa(DEEP, 0), 6 * DEEP, "`return loopa(n - 1, acc + sumV(s))`");
+    assert_eq(loopm(DEEP, 0), 6 * DEEP, "`var v = s.sumv()` (`self: T`) before the self tail call");
+    assert_eq(loopo(DEEP, 0), 7 * DEEP, "`var v = s + t` (`a: T, b: T`) before the self tail call");
+    assert_eq(loopw(DEEP, 0), 6 * DEEP, "`var v = sumF(s)` (declared below) before the self tail call");
+    assert_eq(loopx(DEEP, 0), 3 * DEEP, "`var x = dVec(v, 0)` (a vector) before the self tail call");
+    assert_eq(loopg(DEEP, 0), 6 * DEEP, "`var v = sumG(s)` (a generic's instance) before the self tail call");
+    assert_eq(walk1(q1, DEEP, 0), 5 * DEEP, "a forwarded `p: *S1` parameter (lane s-ptr alone diverted it)");
+    assert_eq(cnt1g(G1, DEEP, 0), 5 * DEEP, "a global S1 into `*S1`");
     return 0;
 }
 check_struct_ptr_tailcalls();

@@ -102,7 +102,17 @@ fn main(): i64 {
     var skip_a = "  SKIP (agnos): net_connect_sa_nb fails closed on agnos (no fcntl / connect-by-sockaddr)\n";
     sys_write(1, skip_a, strlen(skip_a));
     #endif
+    #ifdef CYRIUS_TARGET_CX
+    # The premise of leaving the rows below out, asserted: it goes red the day cxvm binds a socket.
+    var ct, cfd = tcp_socket();
+    assert_eq(is_err_result(ct), 0, "tcp_socket on cx");
+    var cbt, cbv = sock_bind(cfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(cbt), 1, "premise: cxvm binds no socket, so there is no listener to connect to");
+    assert_neq(_se_connect(9), _NET_CONN_NB_OK, "net_connect_nb on cx never reads as connected");
+    sock_close(cfd);
+    #endif
     #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
     test_group("6.6.20 — control: a listener connects, a closed port does not");
     var lt, lfd = tcp_socket();
     assert_eq(is_err_result(lt), 0, "tcp_socket for the listener");
@@ -135,6 +145,7 @@ fn main(): i64 {
     }
     #endif
     sock_close(lfd);
+    #endif
     #endif
 
     return assert_summary();

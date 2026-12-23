@@ -16,7 +16,15 @@ alloc_init();
 # Skip when /bin/true is missing (BSD-style without coreutils,
 # minimal containers, etc.). The exec_* contract is the artifact
 # under test; the binary is just convenient infrastructure.
+# Decided by the target where the target runs no Linux program, not by whether the path opens: wine shows the Linux host's
+# own files, and cxvm opens them and runs none. CHANGELOG [6.8.1]
 fn _bin_true_present(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0;
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
     var fd = sys_open("/bin/true", 0, 0);
     if (fd < 0) { return 0; }
     sys_close(fd);
@@ -60,7 +68,8 @@ if (_bin_true_present() == 1) {
 }
 
 test_group("exec_capture_str — Str argv capture (v5.10.44)");
-var echo_fd = sys_open("/bin/echo", 0, 0);
+var echo_fd = 0 - 1;
+if (_bin_true_present() == 1) { echo_fd = sys_open("/bin/echo", 0, 0); }
 if (echo_fd >= 0) {
     sys_close(echo_fd);
     var echo_args = vec_new();
@@ -79,6 +88,14 @@ if (echo_fd >= 0) {
 test_group("exec_vec_str — empty vec returns -1");
 var empty = vec_new();
 assert_eq(exec_vec_str(empty), 0 - 1, "empty Str argv returns -1");
+
+#ifdef CYRIUS_TARGET_CX
+# The premise, asserted: this goes red the day cxvm runs a program for its guest.
+test_group("exec_vec_str on cx — the execve is declined");
+var cx_args = vec_new();
+vec_push(cx_args, str_from("/bin/true"));
+assert_eq(exec_vec_str(cx_args), 127, "cxvm runs no program: the child ends with 127");
+#endif
 
 #ifdef CYRIUS_TARGET_LINUX
 # 6.7.18: a pipe exec_capture_str cannot get is -1 with nothing run. Its sys_pipe was unchecked, so
