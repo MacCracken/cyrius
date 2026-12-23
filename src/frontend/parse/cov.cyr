@@ -303,7 +303,8 @@ fn _sc_args_done(S, sc_num, argc): i64 {
 # 1 when syscall number `n` ends the process on this target, measured per backend: raw 231 is
 # munlockall on ELF-aarch64 (and has no arm64 Mach-O row) and is not rerouted on PE (-38, the
 # program goes on — `sys_exit_group` issues 60 there), so it is an exit on x86 ELF / x86 Mach-O /
-# cx only; aarch64's own 93 / 94 and the 60 ESYSXLAT maps; agnos #0 (no exit_group).
+# cx only; aarch64's own 93 / 94 and the 60 ESYSXLAT maps; agnos #0 (no exit_group). The numbers
+# past 60 are each backend's answer (`_backend_exit_nr`, backend/common/target.cyr).
 fn _cov_is_exit(n): i64 {
     if (_TARGET_AGNOS == 1) {
         if (n == 0) { return 1; }
@@ -314,13 +315,7 @@ fn _cov_is_exit(n): i64 {
         return 0;
     }
     if (n == 60) { return 1; }
-    if (_AARCH64_BACKEND == 1) {
-        if (n == 93) { return 1; }
-        if (n == 94) { return 1; }
-        return 0;
-    }
-    if (n == 231) { return 1; }
-    return 0;
+    return _backend_exit_nr(n);
 }
 
 # The map's text, into `d` (0: measured only). Each returns the offset after what it wrote.

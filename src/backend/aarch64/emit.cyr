@@ -51,11 +51,22 @@ var _last_movca_popr_cp = 0 - 1;
 #define BACKEND_NOT_X86
 #define BACKEND_HAS_MACHO_ARM64
 
-# Marker that the aarch64 backend is present in this compiler binary.
-# Checked by EMITMACHO_ARM64 to refuse Mach-O ARM output when accidentally
-# invoked through the x86 backend (which would emit x86 code inside an
-# arm64 Mach-O header — silently broken, SIGILLs on Apple Silicon).
-var _AARCH64_BACKEND = 1;
+# What shared code asks of a backend; each question's meaning is in backend/common/target.cyr (fixup.cyr has three more).
+var _BACKEND_NAME = "aarch64";
+var _BACKEND_X86_CODE = 0;
+var _BACKEND_WORD_CODE = 1;
+var _BACKEND_RETPTR_REG = 8;     # x8, outside the argument registers (AAPCS64)
+var _BACKEND_F64_IN_FP = 0;      # x0
+var _BACKEND_VEC_IN_PLACE = 0;
+var _BACKEND_VEC_BUILD = 1;      # 6.8.0: v0 (and v1), EVLANES below
+var _BACKEND_JUMP_TABLE = 0;
+var _BACKEND_REGALLOC = 0;       # the float class (v16-v31, EFREG_*) alone
+var _BACKEND_CORO = 0;
+var _BACKEND_SC_ARITY = 0;
+fn _backend_exit_nr(n): i64 {    # its own exit and exit_group; x86_64's 231 is munlockall here
+    if (n == 93 || n == 94) { return 1; }
+    return 0;
+}
 
 # Emit one byte to codebuf
 # v5.7.34: cap raised 524288 → 3145728 to match the v5.7.27
@@ -2871,9 +2882,8 @@ fn EF64_ABS(S): i64 {
 }
 
 # v5.11.39 path-A stubs — switch-table dispatch. aarch64 takes
-# the chain path (parse/switch.cyr sets `use_table = 0` for
-# _AARCH64_BACKEND == 1); these ops are defined for include-time
-# symmetry but never invoked at compile time.
+# the chain path (`_BACKEND_JUMP_TABLE` 0, parse/switch.cyr); these ops
+# are defined for include-time symmetry but never invoked at compile time.
 fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
     return 0;
@@ -3692,7 +3702,7 @@ fn _ESTORE_ODD_X1(S, w): i64 {
 # v5.9.40 — sub-byte struct field load (parse/decl/field.cyr).
 # Field-base ptr is in x1 (already advanced to the field start
 # by callers). Emits ldrb/ldrh/ldr w0/ldr x0 by width. Pulled
-# out of an inline `if (_AARCH64_BACKEND == 1)` block into a
+# out of an inline aarch64-only block into a
 # named helper so the cx backend can sit alongside as a peer
 # without parse/decl/field.cyr having to grow another arch arm.
 fn EFIELD_LOAD_W(S, width): i64 {
@@ -3719,6 +3729,11 @@ fn EFIELD_LOAD_W(S, width): i64 {
 #     b.ne loop                          (-3 instructions back)
 #   x0  = ldur [fp + stash_disp]         (reload retptr — x10 is past)
 fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
+    # The retptr is loaded by LDUR, whose offset is 9 bits, signed. The stash is the fn's first slot, so this holds;
+    # until 6.8.1 the check stood in shared code (parse/fn/ret_agg.cyr) and one of this fn's five callers made it.
+    if (stash_disp < 0 - 256) {
+        ERR_MSG(S, "struct return by value: stash_disp out of LDUR imm9 range — increase regalloc-aware fallback", 94);
+    }
     _IR_REC0(S, IR_RAW_EMIT);
     _EFP_ADDR_X9(S, src_disp);
     var off9 = stash_disp & 0x1FF;
@@ -4877,6 +4892,7 @@ var _a64fr_hi = 0;
 fn EFREG_NREG(S): i64 { return 16; }
 fn EFREG_CALLEE_SAVED(S): i64 { return 0; }
 fn EFREG_SAVES(S, k, base): i64 { return 0; }
+fn EFREG_PRNAME(reg): i64 { _ew(" v=", 3); PRNUM(16 + reg); return 0; }   # CYRIUS_REGALLOC_DUMP=1 (`_fr_dump`)
 fn EFREG_VEC(S): i64 { return 0; }   # 6.8.0: no 16-byte vector local in v16-v31 (B8 is x86's)
 # 1 when the slot move at `at` (one EFREG_SCAN counted) is a store: `stur xN|dN, [x29, #o]`.
 fn EFREG_IS_STORE(S, at): i64 {
@@ -5390,7 +5406,7 @@ fn _a64fr_xuse(w, t): i64 {
 }
 
 # v6.5.64 — symbol-resolution stub. The direct 128-bit emitter is an x86 fast path; PARSE_SIMD_EXT
-# gates the whole detection on `_AARCH64_BACKEND == 0 && _TARGET_CX == 0` and never reaches this,
+# gates the whole detection on `_BACKEND_VEC_IN_PLACE` and never reaches this,
 # but an undefined fn has been a HARD ERROR since v6.3.2, so every fork that compiles parse/expr/intrin.cyr
 # needs the symbol. Returning 0 without emitting is correct precisely because it is unreachable —
 # do NOT make this a partial implementation.
@@ -5487,7 +5503,7 @@ fn EVLANES_ST(S, disp, by): i64 {
 
 # The frame displacement of local `idx`'s first byte (EFLLOAD's formula): x86/float.cyr's `_F64V_DISP` for this fork.
 # Since 6.8.0 the lane build reads it (`_lb_stmt`: where a lane's value is put by, a parameter's slot); `_inl_simd_arg`'s
-# reference stays behind its runtime `_AARCH64_BACKEND` / `_TARGET_CX` test. No regalloc term: this fork reserves no
+# reference stays behind its runtime `_BACKEND_VEC_IN_PLACE` test. No regalloc term: this fork reserves no
 # callee-saved slots (see the note above EFLADDR). CHANGELOG [6.8.0]
 fn _F64V_DISP(idx): i64 {
     var d = 0 - ((idx + 1) * 8);

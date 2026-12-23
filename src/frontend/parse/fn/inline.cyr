@@ -360,8 +360,7 @@ fn _ila_sop(S, rec, i, t, un, st): i64 {
 # so nothing is seen between its reads: the arguments may be anything when each is one lane's, in order, or when there is
 # one and it is every lane's, for that one is read once (`_ila_again`). CHANGELOG [6.7.23]
 fn _ila_build(S, fi, rec): i64 {
-    if (_AARCH64_BACKEND != 0) { return 0; }
-    if (_TARGET_CX != 0 || _cur_fn_coro == 1) { return 0; }
+    if (_BACKEND_VEC_IN_PLACE == 0 || _cur_fn_coro == 1) { return 0; }
     var by = 0;
     if (_is_simd128(S, GFRS(S, fi)) == 1) { by = 16; }
     if (_is_simd256(S, GFRS(S, fi)) == 1) { by = 32; }

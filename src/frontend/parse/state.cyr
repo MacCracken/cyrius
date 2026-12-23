@@ -789,7 +789,7 @@ fn _defer_emit_init(S, init_jmp, body_cp): i64 {
 # default build does). Not in a coroutine, or on aarch64 / cx (no jump-target table to vouch
 # for the offset). CHANGELOG [6.7.20]
 fn _rp_retract(S): i64 {
-    if (_AARCH64_BACKEND != 0 || _TARGET_CX != 0) { return 0; }
+    if (_BACKEND_X86_CODE == 0) { return 0; }
     if (_cur_fn_coro == 1) { return 0; }
     var n = vec_len(rp_vec);
     while (n > _rp_base) {

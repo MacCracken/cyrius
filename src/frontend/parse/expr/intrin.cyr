@@ -267,8 +267,7 @@ fn _iv_shift(S, op): i64 {
 # per-backend stubbed emitter CANNOT undo it; the gate has to be on the PARSER. parse/switch.cyr
 # records that exact failure for the switch jump-table path ("a stranded `ja default` in cx output").
 #
-# ⚠ `_AARCH64_BACKEND == 0` IS NOT AN x86 TEST — cx sets it to 0 as well, which is why the
-# byte-pattern passes already run on cx. Both tests are required. PE and Mach-O are x86-64 with
+# The gate is `_BACKEND_VEC_IN_PLACE` (backend/common/target.cyr). PE and Mach-O are x86-64 with
 # the same rbp frame and share x86/float.cyr, so they take this path with no target-specific code.
 # (The body above reads the caller's local in place of the parameter only while nothing can have written that local.)
 # ⛔ 6.7.23 — A VECTOR PARAMETER IS THE VALUE THAT WAS PASSED. Only a store to the parameter's own slot dropped the
@@ -322,8 +321,7 @@ fn _prov_named(S, i): i64 {
     return 1;
 }
 fn _try_vec_direct(S, op, dbl, lanes): i64 {
-    if (_AARCH64_BACKEND != 0) { return 0; }
-    if (_TARGET_CX != 0) { return 0; }
+    if (_BACKEND_VEC_IN_PLACE == 0) { return 0; }
     var d_t = GTI(S);
     if (TOKTYP(S, d_t) != 27) { return 0; }
     if (TOKTYP(S, d_t + 1) != 2) { return 0; }

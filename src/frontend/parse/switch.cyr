@@ -405,14 +405,13 @@ fn PARSE_SWITCH(S): i64 {
     # take the chain path (linear comparison) — aarch64 has no jump-
     # table emitter today, and cx bytecode has no analog of rip-
     # relative LEA + indirect JMP via a packed-i32 table. Without
-    # these guards the named-op layer would still no-op out for both
+    # this guard the named-op layer would still no-op out for both
     # (the stubs in <arch>/emit.cyr are pure IR-record), but the
     # parser would still emit the `EJCC` jump pre-table that has no
     # corresponding back-patch on the no-op path — leaving a stranded
     # `ja default` in cx output. Setting use_table = 0 here keeps the
     # parser on the correctness-preserving chain path.
-    if (_AARCH64_BACKEND == 1) { use_table = 0; }
-    if (_TARGET_CX == 1) { use_table = 0; }
+    if (_BACKEND_JUMP_TABLE == 0) { use_table = 0; }
     if (swh != 0 - 1) { use_table = 0; }   # 6.7.6 (D4): a u128 subject takes the chain (_sw_case_test)
     # Allocate hidden global to hold switch value
     var swidx = _HTEMP(S);

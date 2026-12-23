@@ -26,6 +26,21 @@ fn _kernel_load_base(S): i64 {
     return 0x40000000;
 }
 
+# What the shared half (runtime.cyr) asks of this FIXUP; the questions are in backend/common/target.cyr. Fixup types:
+# 0 a global, 1 a string, 2 a call, 3 a fn's address, 4 a tail call (`B rel26`), 5 a Mach-O __got slot.
+fn _backend_elf_mode(km): i64 {   # EMITELF_KERNEL
+    if (km == 1) { return 1; }
+    return 0;
+}
+fn _backend_ft_fn(ft): i64 {
+    if (ft >= 2 && ft <= 4) { return 1; }
+    return 0;
+}
+fn _backend_ft_var(ft): i64 {
+    if (ft >= 1 && ft <= 5) { return 0; }
+    return 1;
+}
+
 fn _entry_base(S): i64 {
     if (_emit_fmt(S) == 2) { return 0x100004000; }   # Mach-O ARM64: TEXT_BASE + 16384
     # --pie: ET_DYN base=0 (see the FIXUP PIE branch); match the base-0 entry so
@@ -151,7 +166,7 @@ fn FIXUP(S): i64 {
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 FIXUP entry\n", 28); }
     # 6.6.10: `shared;` on ELF and `kernel;`/`shared;` on Mach-O have no emitter here —
     # refused by name (the driver fixed the format before FIXUP). runtime.cyr.
-    if (_mode_unsupported(S, 1) == 1) { syscall(SYS_EXIT, 1); }
+    if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
     var cp = GCP(S);
     # v6.0.64: round the code size to 8 (was 4) so the var-area base
     # (entry + acp for the global-addr fixups; 0x400000 + bss_foff in EMITELF)
@@ -347,7 +362,7 @@ fn FIXUP(S): i64 {
     # the same as x86's — with this backend's tail call `B rel26` (ftype 4) among the sites; a
     # reachable undefined call exits 1 on both backends (runtime.cyr). 6.7.21: before the sweep and
     # its note, as on x86 — a refused build prints no dead-code note. CHANGELOG [6.7.21]
-    _dce_undef_check(S, &live, fcnt_pre, fnc, 1);
+    _dce_undef_check(S, &live, fcnt_pre, fnc);
     # Sweep: count dead fns + optionally NOP-fill bodies.
     # Safety check for NOP-fill: the dead-fn body must end with RET
     # (0xD65F03C0) AND the instruction preceding the fn body must
@@ -400,7 +415,7 @@ fn FIXUP(S): i64 {
     totvar = _a64_data(S, asw, fnc, dce_enabled, entry, acp, preamble, totvar);
     # The note — 6.6.18: aarch64 NOP-fills only (no wp_compact repair model), and says so; one call
     # site for aarch64 ELF, native aarch64 and arm64 Mach-O (runtime.cyr, shared with the x86 FIXUP).
-    _dce_dead_note(S, 1, _dce_compact_why(S, 1), dce_bytes, dce_enabled, dce_verbose, &live, fnc);
+    _dce_dead_note(S, _dce_compact_why(S), dce_bytes, dce_enabled, dce_verbose, &live, fnc);
     S64(S + 0x18FCD0, totvar);
     return 0;
 }
@@ -454,12 +469,12 @@ fn _a64_mem_cap(S, preamble, acp): i64 {
 # advisory's hint. Returns the data size FIXUP stores. CHANGELOG [6.7.21]
 fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, preamble, totvar): i64 {
     var t = 0;
-    if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc, 1); }
+    if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc); }
     _dce_data_stash(S, t, dce_enabled);
     if (dce_enabled == 0) { return totvar; }
     _gv_drop = t;
     var sc = 0;
-    if (_had_error == 0) { sc = _dce_str_compact(S, 1); }
+    if (_had_error == 0) { sc = _dce_str_compact(S); }
     if (t != 0 || sc != 0) {
         if (_TARGET_MACHO == 2) { totvar = _gv_layout(S, 0, 0, 0); }
         else { totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0); }
@@ -481,7 +496,7 @@ fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, preamble, totvar): i64 {
             if (_dce_in_swept(coff) == 0) {
                 if (ftype == 1) { _a64_str_patch(S, coff, idx, dbase, entry, acp); }
                 elif (ftype == 5) { _a64_got_patch(S, coff, idx, m_got); }
-                elif (_dce_var_fixup(ftype, 1) == 1) {
+                elif (_backend_ft_var(ftype) == 1) {
                     if (idx < vcnt) { _a64_var_patch(S, coff, idx, dbase, m_data); }
                 }
             }

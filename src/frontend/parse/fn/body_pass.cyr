@@ -1362,13 +1362,7 @@ fn _fr_pick_alone(S, lo, hi): i64 {
 fn _fr_dump(li, reg, c, f, e): i64 {
     _ew("fr:   lidx=", 11);
     PRNUM(li);
-    if (_AARCH64_BACKEND == 1) {
-        _ew(" v=", 3);
-        PRNUM(16 + reg);
-    } else {
-        _ew(" xmm=", 5);
-        PRNUM(reg);
-    }
+    EFREG_PRNAME(reg);
     _ew(" count=", 7);
     PRNUM(c);
     _ew(" first=", 7);

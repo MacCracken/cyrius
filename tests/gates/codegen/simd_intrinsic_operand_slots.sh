@@ -108,10 +108,9 @@
 #                                                    -> F red both times (the hand-set `>= 200`
 #                                                      total this replaced passed the 2/3 mutant)
 #  M12 the `nonsetter` shape field dropped from its row -> A red ("1 rows carry an explicit shape")
-#  M13 one of the four `bp_x86` gates reverted to `_AARCH64_BACKEND == 0`
-#                                                    -> G red (3 of 4)
-#  M14 `bp_x86` defined without `_TARGET_CX`         -> G red
-#  M15 the picker's enable test without `_TARGET_CX == 0` -> G red
+#  M13 one of the four `bp_x86` gates taken off its pass -> G red (3 of 4)
+#  M14 cx answers `_BACKEND_X86_CODE` 1              -> G red
+#  M15 the picker's enable test without `_BACKEND_X86_CODE == 1` -> G red
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -612,7 +611,7 @@ else
 fi
 
 # ── axis G: no x86 byte-pattern pass may scan cx BYTECODE ───────────────────────────────
-# `_AARCH64_BACKEND == 0` is not an x86 test — the cx backend sets it to 0 too — so until 6.6.5
+# The gate was `_AARCH64_BACKEND == 0`, which cx answered 0 too, so until 6.6.5
 # the register picker, DSE, both LASE loops, the NOP compactor and `_ra_frame_trim` all walked cx
 # bytecode hunting x86 ModRM bytes, and the four NOP-fillers among them WRITE on a match. They
 # never matched (44 of 44 cx-compilable corpus files emit identical bytecode with the gates), so
@@ -631,10 +630,14 @@ fi
 GF="src/frontend/parse/fn/def.cyr"   # 6.7.15: _PARSE_FN_DEF_IMPL split from parse/fn.cyr
 NBP=$(grep -c 'bp_x86 == 1' "$GF" || true)
 [ "$NBP" -eq 4 ] || fail "axis G: $NBP byte-pattern passes in $GF are gated on \`bp_x86\`, expected 4 (DSE, the integer LASE loop, the SIMD SLASE loop, the NOP-compaction block that also carries _ra_frame_trim) — a pass has lost its cx gate and is scanning cx bytecode again"
-grep -q 'if (_AARCH64_BACKEND == 0 && _TARGET_CX == 0) { bp_x86 = 1; }' "$GF" \
-    || fail "axis G: \`bp_x86\` in $GF is no longer defined as \`_AARCH64_BACKEND == 0 && _TARGET_CX == 0\` — the four gates above it may now be true on cx"
-grep -q '_cur_fn_has_closure == 0 && _TARGET_CX == 0' "$GF" \
-    || fail "axis G: the register picker's enable test in $GF has lost its \`_TARGET_CX == 0\` gate — it is rewriting cx bytecode as if it were x86"
+# 6.8.1: the test is each backend's own answer (src/backend/common/target.cyr)
+grep -q 'var bp_x86 = _BACKEND_X86_CODE;' "$GF" \
+    || fail "axis G: \`bp_x86\` in $GF is no longer the backend's \`_BACKEND_X86_CODE\` — the four gates above it may now be true on cx"
+for b in cx aarch64; do
+    grep -q '^var _BACKEND_X86_CODE = 0;' "src/backend/$b/emit.cyr" || fail "axis G: src/backend/$b/emit.cyr no longer answers \`_BACKEND_X86_CODE\` 0 — the x86 byte-pattern passes scan its code"
+done
+grep -q '_cur_fn_has_closure == 0 && _BACKEND_X86_CODE == 1' "$GF" \
+    || fail "axis G: the register picker's enable test in $GF has lost its \`_BACKEND_X86_CODE == 1\` gate — it is rewriting cx bytecode as if it were x86"
 
 # ── floors: every axis ran as often as the table says it must ───────────────────────────
 NE=$((NROW + 1))

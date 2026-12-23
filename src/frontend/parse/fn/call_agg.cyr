@@ -87,8 +87,8 @@ fn _agg_temp_t(S, n, ty): i64 {
     return t;
 }
 
-# The call itself, cursor just past `(`: the retptr (x86/cx: pushed as int arg 0, before the user
-# args; aarch64: X8, after them), every user arg through the callee gates, the call, and for a
+# The call itself, cursor just past `(`: the retptr (`_BACKEND_RETPTR_REG` 0: pushed as int arg 0, before
+# the user args; else in its own register, aarch64's X8, after them), every user arg through the callee gates, the call, and for a
 # rax:rdx return the pair store. The result lands in the aggregate whose field-0 slot is `dst`.
 # Shared by PARSE_VAR's two receives and every call site below that used to have no destination.
 # ⛔ 6.8.0 — OR THE CALLEE'S BODY, REPLAYED HERE, WHEN IT ASKED (`#inline`): every receive of a struct result comes through
@@ -100,13 +100,13 @@ fn _struct_call_emit(S, fi, noff, dst): i64 {
     var cls = _ret_agg_class(S, fi);
     if (_sce_inl(S, fi, noff, dst) == 0) {
         var n0 = 0;
-        if (cls == 2) { if (_AARCH64_BACKEND == 0) {
+        if (cls == 2) { if (_BACKEND_RETPTR_REG == 0) {
                 EFLADDR(S, dst);
                 EPUSHR(S);
                 n0 = 1;
             } }
         var n = _owncall_args(S, fi, noff, n0);
-        if (cls == 2) { if (_AARCH64_BACKEND == 1) { EFLADDR_X8(S, dst); } }
+        if (cls == 2) { if (_BACKEND_RETPTR_REG != 0) { EFLADDR_X8(S, dst); } }
         var tgt = L64(_fnt_offsets + fi * 8);
         if (tgt >= 0) { ECALLTO(S, tgt); }
         else { ECALLFIX(S, fi); }
@@ -346,7 +346,7 @@ fn _sc_pre(S, fi, noff, beg): i64 {
     if (cls == 1) { if (beg != _sc_want) { return 0 - 1; } }
     var t = _agg_temp(S, GFRS(S, fi));
     if (_sc_np == 1) { return t; }   # 6.8.0: the replay's `return` copies into it (`_inl_dst`)
-    if (cls == 2) { if (_AARCH64_BACKEND == 0) {
+    if (cls == 2) { if (_BACKEND_RETPTR_REG == 0) {
             EFLADDR(S, t);
             EPUSHR(S);
             _sc_n0 = 1;
@@ -365,7 +365,7 @@ fn _sc_vret(S): i64 {
 }
 fn _sc_x8(S, fi, t): i64 {
     if (t < 0) { return 0; }
-    if (_AARCH64_BACKEND != 1) { return 0; }
+    if (_BACKEND_RETPTR_REG == 0) { return 0; }
     if (_ret_agg_class(S, fi) == 2) { EFLADDR_X8(S, t); }
     return 0;
 }

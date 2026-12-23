@@ -37,6 +37,7 @@ include "src/version_str.cyr"
 include "src/common/util.cyr"
 # v6.0.8 — shared backend helpers (see src/main.cyr).
 include "src/backend/common/tokens.cyr"
+include "src/backend/common/target.cyr"
 include "src/backend/common/runtime.cyr"
 include "src/backend/aarch64/emit.cyr"
 include "src/backend/aarch64/jump.cyr"

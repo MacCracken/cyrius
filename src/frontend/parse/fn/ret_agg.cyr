@@ -110,26 +110,6 @@ fn _ret_struct_big(S): i64 {
     if (_cur_fn_ret_stash > 0) { srn_src_disp = srn_src_disp - _cur_fn_ret_stash; }
     # Retptr stash disp: [rbp - regalloc*8 - 8]
     var srn_stash_disp = 0 - (_cur_fn_regalloc * 8 + 8);
-    # v5.9.26 Phase 2b-aarch64 (LDRB/STRB byte-copy loop):
-    # cx bytecode still has no struct-return opcode → ERR_MSG;
-    # aarch64 emits the LDRB/STRB analog of x86's `rep movsb`.
-    # Encoding plan (3-instr loop body + setup + tail):
-    #   movz/sub  x9, x29, #|src_disp|         ; via _EFP_ADDR_X9
-    #   ldur      x10, [x29, #stash_disp]      ; retptr
-    #   movz      x11, #aligned_byte_count
-    # loop:
-    #   ldrb      w12, [x9], #1                ; post-inc source
-    #   strb      w12, [x10], #1               ; post-inc dest
-    #   subs      x11, x11, #1
-    #   b.ne      loop                         ; -3 instructions back
-    #   ldur      x0, [x29, #stash_disp]       ; reload retptr
-    # Constraints:
-    #   - aligned size must fit MOVZ imm16 (< 65536). Cyrius
-    #     struct sizes are bounded well below this in practice;
-    #     guard error fires for the implausible large case.
-    #   - stash_disp = -(regalloc*8 + 8). With regalloc cap of
-    #     5, stash_disp in [-48,-8] always fits LDUR's signed
-    #     9-bit immediate (-256..+255). Defensive guard checks.
     # v5.9.40 — struct-by-value return now goes through each
     # backend's `ESTRUCT_BYVAL_COPY` helper. Closes Phase 2c #1
     # (cx was the last remaining ERR_MSG path; aarch64 landed
@@ -140,20 +120,10 @@ fn _ret_struct_big(S): i64 {
     #   cx       — load8/store8 byte-loop with explicit
     #              add r9/r10/r11 + jnz back-jump (cxvm has
     #              no rep/post-incr semantics).
-    # Constraints (apply to all backends in practice; named
-    # at this call site for clarity since they are real
-    # encoding limits, not invariants of the helper):
-    #   - the aligned byte count is any 32-bit one: aarch64 loads
-    #     it with MOVZ + MOVK past 16 bits (6.7.23; it refused
-    #     a struct of 64 KB or more, which every other target returned).
-    #   - stash_disp = -(regalloc*8 + 8) on aarch64 must fit
-    #     LDUR's signed 9-bit immediate (-256..+255). With
-    #     regalloc cap of 5, stash_disp is in [-48,-8] — safe.
-    if (_AARCH64_BACKEND == 1) {
-        if (srn_stash_disp < 0 - 256) {
-            ERR_MSG(S, "struct return by value: stash_disp out of LDUR imm9 range — increase regalloc-aware fallback", 94);
-        }
-    }
+    # The aligned byte count is any 32-bit one: aarch64 loads it with MOVZ + MOVK past
+    # 16 bits (6.7.23; it refused a struct of 64 KB or more, which every other target
+    # returned). How far stash_disp may be from the frame is each helper's own encoding
+    # limit, checked there (aarch64's LDUR; here until 6.8.1).
     ESTRUCT_BYVAL_COPY(S, srn_src_disp, srn_stash_disp, srn_aligned);
     # jmp to epilogue (regular return-patch path)
     var srn_rp = EJMP0(S);

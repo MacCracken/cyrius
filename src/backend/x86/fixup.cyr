@@ -32,6 +32,18 @@ fn _kernel_load_base(S): i64 {
     return 0x100000;
 }
 
+# What the shared half (runtime.cyr) asks of this FIXUP; the questions are in backend/common/target.cyr. Fixup types:
+# 0 a global, 1 a string, 2 a call, 3 a fn's address, 4 a PE import's IAT slot.
+fn _backend_elf_mode(km): i64 { return 1; }   # EMITELF_KERNEL, EMITELF_SHARED, EMITELF_OBJ
+fn _backend_ft_fn(ft): i64 {
+    if (ft == 2 || ft == 3) { return 1; }
+    return 0;
+}
+fn _backend_ft_var(ft): i64 {
+    if (ft >= 1 && ft <= 4) { return 0; }
+    return 1;
+}
+
 fn _entry_base(S): i64 {
     var fmt = _emit_fmt(S);
     if (fmt == 1) { return 0x100001000; }   # Mach-O x86_64: TEXT_BASE + 4096
@@ -340,7 +352,7 @@ fn _dce_spans(e, n, cp): i64 {
 fn FIXUP(S): i64 {
     # 6.6.10: `object;`/`shared;` on PE and all three modes on Mach-O have no emitter —
     # refused by name BEFORE the object early return below (runtime.cyr). CHANGELOG [6.6.10]
-    if (_mode_unsupported(S, 0) == 1) { syscall(SYS_EXIT, 1); }
+    if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
     _msx_stubs_drained();   # 6.7.12: a `call .` placeholder left unpatched would recurse for ever
     _pew_stubs_drained();   # 6.7.14: the PE errno stub sites, the same `call .` placeholder
     var cp = _fx_code_pad(S);
@@ -518,14 +530,14 @@ fn _fx_var_va(dbase, pfx, idx): i64 {
 # only feeds the advisory's hint. Before the note: a refused image prints none. CHANGELOG [6.7.21]
 fn _fx_data(S, sw, fnc, dce_enabled, acp, kmode): i64 {
     var t = 0;
-    if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc, 0); }
+    if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc); }
     _dce_data_stash(S, t, dce_enabled);
     if (dce_enabled == 0) { return 0; }
     _gv_drop = t;
     # 6.7.21: and the string bytes no surviving code reads (runtime.cyr _dce_str_compact) — a PE's `#pe_import` DLL
     # names, which _pe_layout reads through pointers into the pool, are copied out first.
     var sc = 0;
-    if (_had_error == 0) { if (_pe_udll_own() == 1) { sc = _dce_str_compact(S, 0); } }
+    if (_had_error == 0) { if (_pe_udll_own() == 1) { sc = _dce_str_compact(S); } }
     var mv = 0;
     if (t != 0 || sc != 0) { mv = 1; }
     var entry = _entry_base(S);
@@ -737,15 +749,15 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # one whose host fn is dead is not (runtime.cyr). ⚠ 6.7.21: BEFORE the sweep and its note. A
     # refused build writes no image, and the note printed above the refusal ("set CYRIUS_DCE=1 to
     # eliminate") was advice for it — the case 6.7.20 ruled out for every other error. CHANGELOG [6.7.21]
-    _dce_undef_check(S, &live, fcnt_pre, fnc, 0);
+    _dce_undef_check(S, &live, fcnt_pre, fnc);
     var dce_bytes = _fx_dce_sweep(S, &live, fnc, dce_enabled, rmb);
     # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
     # (runtime.cyr _dce_data_drops / _dce_data_stash, shared with the aarch64 FIXUP). CHANGELOG [6.7.21]
     _fx_data(S, rmb, fnc, dce_enabled, acp, kmode);
     # 6.6.18: computed ONCE, before the note — the note and the compaction gate below both read
     # it, so what the note says and what the pass does cannot differ (runtime.cyr).
-    var wp_why = _dce_compact_why(S, 0);
-    _dce_dead_note(S, 0, wp_why, dce_bytes, dce_enabled, dce_verbose, &live, fnc);
+    var wp_why = _dce_compact_why(S);
+    _dce_dead_note(S, wp_why, dce_bytes, dce_enabled, dce_verbose, &live, fnc);
     # ⚠ ELIMINATION RUNS AFTER THE UNDEFINED-CALL VERDICT, DELIBERATELY. "Is this undefined
     # call reachable?" is a property of the program the user WROTE, and answering it must not
     # depend on whether dead code was physically removed. Placed before the check, compaction

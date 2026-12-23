@@ -534,7 +534,7 @@ fn _gv_narrow_sx(S, idx, vt, gvsz): i64 {
 fn _sc_arity_warn(S, sc_num, argc): i64 {
     if (_panic == 1) { return 0; }
     if (sc_num < 0) { return 0; }
-    if (_AARCH64_BACKEND != 0) { return 0; }
+    if (_BACKEND_SC_ARITY == 0) { return 0; }
     var expect = _SC_ARITY(sc_num);
     if (expect < 0) { return 0; }
     var got = argc - 1;

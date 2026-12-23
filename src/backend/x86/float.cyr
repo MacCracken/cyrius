@@ -1580,6 +1580,7 @@ fn EFREG_IS_STORE(S, at): i64 {
 # 1: a 16-byte vector local is a candidate too (6.8.0, B8; `_fr_vec_ok`, parse/fn/body_pass.cyr) — one register of the
 # class holds all 128 bits, and Win64's saves keep all 128 (`EFREG_SAVES`).
 fn EFREG_VEC(S): i64 { return 1; }
+fn EFREG_PRNAME(reg): i64 { _ew(" xmm=", 5); PRNUM(reg); return 0; }   # CYRIUS_REGALLOC_DUMP=1 (`_fr_dump`)
 fn EFREG_CALLEE_SAVED(S): i64 {
     if (_TARGET_PE != 0) { return 1; }
     return 0;

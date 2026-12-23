@@ -62,7 +62,7 @@ fn _inl_simd_arg(S, dst_slot, w, want_t, fi): i64 {
     if (_sar_lcl == 0) { return 0; }   # received into the slot, or refused
     # v6.5.66 — bracket the copy so it can be NOP'd out later if nothing reads the slot.
     #
-    # ⛔ x86 ONLY, AND BOTH HALVES OF THAT GATE MATTER. `_F64V_DISP` lives in
+    # ⛔ x86 ONLY (`_BACKEND_VEC_IN_PLACE`). `_F64V_DISP` lives in
     # backend/x86/float.cyr, which ONLY main.cyr / main_win.cyr / main_x86_macho.cyr include — the
     # three aarch64 forks and main_cx.cyr do not, and an undefined fn has been a hard error since
     # v6.3.2. Recording provenance unconditionally broke the aarch64-Mach-O fork outright
@@ -70,8 +70,7 @@ fn _inl_simd_arg(S, dst_slot, w, want_t, fi): i64 {
     # fork. A stub would be worse than useless here — `_prov_harvest` runs in SHARED code, so a
     # stub returning 0 would have it scanning every non-x86 build for displacement 0 and
     # potentially NOP-filling live bytes. Do not record at all off x86.
-    if (_AARCH64_BACKEND != 0) { return _inl_simd_arg_copy(S, alli, dst_slot, w); }
-    if (_TARGET_CX != 0) { return _inl_simd_arg_copy(S, alli, dst_slot, w); }
+    if (_BACKEND_VEC_IN_PLACE == 0) { return _inl_simd_arg_copy(S, alli, dst_slot, w); }
     var _pcs = GCP(S);
     if (w == 4) {
         EFLLOAD_F64V4_PAIR(S, alli);

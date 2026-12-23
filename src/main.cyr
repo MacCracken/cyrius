@@ -697,6 +697,7 @@ include "src/common/util.cyr"
 # Must precede emit/fixup includes because those call _read_env +
 # RECFIX + PEEKT/V internally.
 include "src/backend/common/tokens.cyr"
+include "src/backend/common/target.cyr"
 include "src/backend/common/runtime.cyr"
 include "src/backend/x86/secure_start.cyr"
 include "src/backend/x86/emit.cyr"

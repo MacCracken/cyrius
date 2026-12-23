@@ -80,7 +80,7 @@ fn _tl_flag_tok(t): i64 {
 }
 
 # Arm the pending flag for a one-token fn attribute. #regalloc is armed on every fork:
-# PARSE_FN_DEF's SFRA gate (`_AARCH64_BACKEND == 0`) and the picker's own cx gate keep it
+# PARSE_FN_DEF's SFRA gate (`_BACKEND_REGALLOC`) and the picker's own (`_BACKEND_X86_CODE`) keep it
 # inert where the x86 picker does not exist — the same arming PARSE_PROG always did.
 # ⚠ #naked is NOT armed on cx, in either position: a bytecode VM has no machine return
 # address to leave unframed, so a naked body falls straight through into the next fn.
@@ -3828,13 +3828,13 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
     #      still hit the stack slot and would diverge from rbx.
     # The `&local` abort (lea [rbp+hot_disp]) also stays in effect.
     #
-    # `_TARGET_CX == 0`: this is an x86 byte-pattern rewriter. cx sets `_AARCH64_BACKEND = 0`, so
+    # `_BACKEND_X86_CODE`: this is an x86 byte-pattern rewriter. cx answers `_BACKEND_REGALLOC` 1, so
     # the auto-enable above fires there too (`_cur_fn_regalloc` = 5, measured) and this pass used
     # to walk cx BYTECODE looking for x86 ModRM bytes. It matched nothing in any cx corpus file
     # (0 of 44 outputs change with the gate), but a classifier reading a byte stream it was not
     # written for is the defect this pass just had, in its purest form. The frame reservation
     # `_cur_fn_regalloc` implies is left alone — changing it would move every cx local. CHANGELOG [6.6.5]
-    if (_cur_fn_regalloc > 0 && _cur_fn_has_closure == 0 && _TARGET_CX == 0) {
+    if (_cur_fn_regalloc > 0 && _cur_fn_has_closure == 0 && _BACKEND_X86_CODE == 1) {
         var ra_flc = _ra_slots(S);
         # 6.8.0: a fn of float parameters alone is the float class's too (`_fr_any`). CHANGELOG [6.8.0]
         if (pc < ra_flc || _fr_any(S, ra_flc) == 1) {
@@ -4084,7 +4084,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
         }
     }
     # 6.8.0 — aarch64 has no general class: the float class runs alone (parse/fn/body_pass.cyr). CHANGELOG [6.8.0]
-    if (_AARCH64_BACKEND == 1) { _fr_pick_alone(S, fn_start, GCP(S)); }
+    if (_BACKEND_REGALLOC == 0) { _fr_pick_alone(S, fn_start, GCP(S)); }
     _frk_clear();   # 6.8.0: this fn's float emitter records are spent (`_frk_note`, parse/fn/body_pass.cyr)
     return 0;
 }
@@ -4099,11 +4099,11 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
     # shifts every jump-target table entry, then compacts bytes
     # in-place by skipping NOP runs.
     #
-    # Gates: x86 only (`bp_x86` — NOT `_AARCH64_BACKEND == 0`, which is true on cx too; see
-    # the DSE/LASE gate above); non-shared/non-object kmode (rip-rel disp32
-    # untracked); no overflow on jump_src_tbl or nop_run_tbl.
+    # Gates: x86 only (`_BACKEND_X86_CODE`, as the DSE/LASE gate above);
+    # non-shared/non-object kmode (rip-rel disp32 untracked); no overflow
+    # on jump_src_tbl or nop_run_tbl.
     #
-    # `bp_x86` is also what keeps `_ra_frame_trim` off cx: its own `_ra_used_n >= _cur_fn_regalloc`
+    # That is also what keeps `_ra_frame_trim` off cx: its own `_ra_used_n >= _cur_fn_regalloc`
     # guard does NOT fire there — the picker never ran, so `_ra_used_n` is 0 — and through 6.7.19 it
     # was an unaligned byte walk whose chance match would have recorded a NOP run the compactor
     # below then deleted from the bytecode. It reads only the x86 emitters' recorded blocks since
@@ -4310,7 +4310,7 @@ fn _fn_body_defer(S): i64 {
 # 1 when `fi` asked to be inlined. Out of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
 fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
     var _auto_enable = 0;
-    if (_AARCH64_BACKEND == 0) {
+    if (_BACKEND_REGALLOC == 1) {
         if (_has_inline_asm == 0) {
             if (_ra_auto_cap < 0) { _auto_enable = 1; }
             elif (_ra_auto_cap > 0) {
@@ -4338,11 +4338,11 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
     if (_TARGET_EFI_APPLICATION == 1) { _ra_cap = 2; }
     if (_regalloc_pending == 1) {
         # CO-03 (v6.1.34): #regalloc is x86-only (the post-body byte-peephole
-        # picker). The AUTO path gates on `_AARCH64_BACKEND == 0` above; the
+        # picker). The AUTO path gates on `_BACKEND_REGALLOC` above; the
         # explicit-`#regalloc` path did NOT — add the gate so an annotated fn on
         # aarch64 doesn't reach the x86 picker (`_cur_fn_regalloc` stays 0 → the
         # picker self-skips).
-        if (_has_inline_asm == 0) { if (_AARCH64_BACKEND == 0) { SFRA(S, fi, _ra_cap); } }
+        if (_has_inline_asm == 0) { if (_BACKEND_REGALLOC == 1) { SFRA(S, fi, _ra_cap); } }
         else {
             _ew("warning:", 8);
             _err_head(S);
@@ -4642,6 +4642,7 @@ fn _fn_ret_ann(S, fi): i64 {
     }
     return 0;
 }
+var _coro_refusal = 0;   # `_fn_coro_open`'s refusal, built once: ERR_MSG tells a repeat by its address
 # An `async fn`'s coroutine setup at its body's top. Out of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm).
 # CHANGELOG [6.7.18]
 fn _fn_coro_open(S): i64 {
@@ -4653,11 +4654,11 @@ fn _fn_coro_open(S): i64 {
     # and a coroutine compiled without them would read a frame destroyed at the last suspend.
     # A hard error is the contract; a quiet stack-frame body is the miscompile.
     if (_pending_coro == 1) {
-        if (_AARCH64_BACKEND != 0) {
-            ERR_MSG(S, "`async fn` mid-body suspend is x86-only so far (aarch64 has no coroutine frame yet)", 83);
-        }
-        if (_TARGET_CX != 0) {
-            ERR_MSG(S, "`async fn` mid-body suspend is x86-only so far (the cx backend has no coroutine frame yet)", 90);
+        if (_BACKEND_CORO == 0) {
+            if (_coro_refusal == 0) {
+                _coro_refusal = _backend_msg("`async fn` mid-body suspend is x86-only so far (", " has no coroutine frame yet)");
+            }
+            ERR_MSG(S, _coro_refusal, _cstr_len(_coro_refusal));
         }
         _cur_fn_coro = 1;
         _coro_base = 0;
@@ -5060,15 +5061,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # The `_cur_fn_regalloc > 0` check on cx is academic — cx
     # never auto-enables regalloc (different scheduling) — but
     # explicit guard hardens against future changes.
-    # v5.10.48 defensive: paired `_AARCH64_BACKEND == 0` guard
-    # (surfaced v5.9.43 closeout, deferred from the original
-    # v5.10.44 defensive bundle into .48). Currently x86-only via
-    # `_TARGET_CX == 0`, but `_TARGET_CX` is false on aarch64
-    # too — without the AARCH64 guard, raw x86 encoding would
-    # leak into aarch64 emit if any future change wires cx==0 on
-    # aarch64. Not a leak in practice (aarch64 doesn't auto-
-    # enable regalloc → `_cur_fn_regalloc >= 1` never fires) but
-    # defensive against future scheduling changes.
     # v5.11.35 path-A: dispatch lives in <backend>/emit.cyr.
     var save_cp = GCP(S);   # 6.7.20: the save block's first byte — frame-trim deletes the dead saves too
     if (_cur_fn_naked == 0) { EREGALLOC_SAVE(S, _cur_fn_regalloc); }   # v6.2.27: #naked has no frame to save rbx into
@@ -5082,11 +5074,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     #   first arg, ECALLPOPS lands it in r3).
     if (_cur_fn_ret_stash > 0) {
         var _rs_stash_disp = 0 - (_cur_fn_regalloc * 8 + 8);
-        if (_AARCH64_BACKEND == 1) {
-            ESTOREREGPARM(S, 8, _rs_stash_disp);   # stur x8, [x29, #disp]
-        } else {
-            ESTOREREGPARM(S, 0, _rs_stash_disp);
-        }
+        ESTOREREGPARM(S, _BACKEND_RETPTR_REG, _rs_stash_disp);
     }
     var fn_start = GCP(S);
     # Parse params
@@ -5409,7 +5397,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 # per SysV's independent-counter convention.
                 var _pp_shift = 0;
                 if (_cur_fn_ret_stash > 0) {
-                    if (_AARCH64_BACKEND == 0) { _pp_shift = 1; }
+                    if (_BACKEND_RETPTR_REG == 0) { _pp_shift = 1; }
                 }
                 # v6.2.x: a #naked fn takes args in registers only — there is no
                 # rbp frame to home them into (the asm body reads x0../rdi.. directly).
@@ -5526,7 +5514,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # stack formula ignores the total; there only the recorded ordinal and slot matter.)
     var _pl_shift = 0;
     if (_cur_fn_ret_stash > 0) {
-        if (_AARCH64_BACKEND == 0) { _pl_shift = 1; }
+        if (_BACKEND_RETPTR_REG == 0) { _pl_shift = 1; }
     }
     # 6.6.6 — the parameter list owns slots 0..GFLC-1 and nothing else has been registered
     # yet, so THIS is the boundary `_local_is_sptr_param` tests. CHANGELOG [6.6.6]
@@ -5649,22 +5637,19 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # CO-03 (v6.1.34): DSE + LASE are x86 byte-pattern passes — they scan codebuf
     # for `48 89 85`/`48 8B 85` windows and NOP-patch. On aarch64 (a 4-byte ISA)
     # those bytes can match instruction words and corrupt them, so gate to x86,
-    # matching the compaction pass below (also `_AARCH64_BACKEND == 0`-gated). The
-    # compiler's own aarch64 code doesn't hit the pattern in-tree, but a consumer's
-    # could (silent miscompile).
+    # matching the compaction pass below. The compiler's own aarch64 code doesn't hit
+    # the pattern in-tree, but a consumer's could (silent miscompile).
     #
-    # ⛔ `_AARCH64_BACKEND == 0` IS NOT AN x86 TEST — cx sets it to 0 as well, so every pass
+    # ⛔ The gate was `_AARCH64_BACKEND == 0`, which is 0 on cx as well, so every pass
     # below this line used to walk cx BYTECODE looking for x86 ModRM bytes, and NOP-fill on a
-    # match. `wp_compact` (common/ir.cyr) and `_try_vec_direct` (parse/expr/intrin.cyr) already carry
-    # both tests and say so; these four did not. The reasoning the CO-03 comment gives for
-    # aarch64 — the compiler's own output never spells the pattern, a consumer's could — holds
-    # verbatim for cx, whose opcode assignment is not a fixed ISA and can change under us.
+    # match. `_BACKEND_X86_CODE` is each backend's own answer (backend/common/target.cyr).
+    # The reasoning the CO-03 comment gives for aarch64 — the compiler's own output never
+    # spells the pattern, a consumer's could — holds verbatim for cx, whose opcode assignment is not a fixed ISA and can change under us.
     # Measured inert today: 44 of 44 cx-compilable corpus files emit identical bytecode with
-    # this gate, the same standing the register picker's own `_TARGET_CX` gate has. One local,
+    # this gate, the same standing the register picker's own has. One local,
     # read four times, so the two per-byte walks below do not gain a second global load.
-    # CHANGELOG [6.6.5]
-    var bp_x86 = 0;
-    if (_AARCH64_BACKEND == 0 && _TARGET_CX == 0) { bp_x86 = 1; }
+    # CHANGELOG [6.6.5] [6.8.1]
+    var bp_x86 = _BACKEND_X86_CODE;
     if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
     _fn_lase(S, fn_start, bp_x86);
     _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);

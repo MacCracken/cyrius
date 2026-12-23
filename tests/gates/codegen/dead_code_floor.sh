@@ -38,9 +38,9 @@
 #
 # MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): a fn nothing calls added to src/ and a floor entry for a
 # fn that is live (axis 1, both directions), and a global nothing reads added to src/ (axis 2).
-# mutant: new_dead_fn src/backend/common/runtime.cyr - "fn _dce_target_word(S, a64): i64 {" => "fn _dce_mut_dead(): i64 { return 0; }\nfn _dce_target_word(S, a64): i64 {" -> "src/ fn(s) newly unreachable"
+# mutant: new_dead_fn src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "fn _dce_mut_dead(): i64 { return 0; }\nfn _dce_target_word(S): i64 {" -> "src/ fn(s) newly unreachable"
 # mutant: live_on_the_floor tests/fixtures/dead_code_floor.txt - "EADD_RSP_IMM8 x86m\n" => "EADD_RSP_IMM8 x86m\n_dce_target_word x86\n" -> "no longer dead"
-# mutant: unread_global src/backend/common/runtime.cyr - "fn _dce_target_word(S, a64): i64 {" => "var _dce_mut_unread = 1;\nfn _dce_target_word(S, a64): i64 {" -> "axis2: top-level globals in src/ that nothing reads"
+# mutant: unread_global src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_unread = 1;\nfn _dce_target_word(S): i64 {" -> "axis2: top-level globals in src/ that nothing reads"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL dead_code_floor: cannot cd to $R"; exit 1; }

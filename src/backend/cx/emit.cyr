@@ -14,13 +14,28 @@
 #
 # Each instruction is 4 bytes: [opcode][ra][rb][rc] (little-endian in output)
 
+# What shared code asks of a backend; each question's meaning is in backend/common/target.cyr.
+var _BACKEND_NAME = "the cx backend";
+var _BACKEND_X86_CODE = 0;
+var _BACKEND_WORD_CODE = 1;      # cxvm finds a call's or jump's target as offset * 4
+var _BACKEND_RETPTR_REG = 0;     # r3, integer argument 0
+var _BACKEND_F64_IN_FP = 0;
+var _BACKEND_VEC_IN_PLACE = 0;
+var _BACKEND_VEC_BUILD = 0;
+var _BACKEND_JUMP_TABLE = 0;
+var _BACKEND_REGALLOC = 1;       # the slots only: nothing fills them, and without them every cx local would move
+var _BACKEND_CORO = 0;
+var _BACKEND_SC_ARITY = 1;
+fn _backend_exit_nr(n): i64 {    # exit_group: cxvm takes x86_64's numbers
+    if (n == 231) { return 1; }
+    return 0;
+}
 # v5.7.11: stubs matching backend/x86/emit.cyr — parse.cyr / parse/expr/
 # / parse/decl/ / parse/fn/ reference these in shared codepaths
-# (`if (_AARCH64_BACKEND == 1)`, `if (_TARGET_MACHO == ...)`, etc.).
-# cx backend is x86-shaped, never aarch64/mach-o/PE — all 0.
+# (`if (_TARGET_MACHO == ...)`, etc.).
+# cx backend is never mach-o/PE — all 0.
 # Drifted out of sync over multiple v5.6.x/v5.7.x minors because no
 # CI gate builds main_cx.cyr; v5.7.11 fixes the drift + adds the gate.
-var _AARCH64_BACKEND = 0;
 var _TARGET_MACHO = 0;
 var _TARGET_PE = 0;
 var _TARGET_ELF64_KERNEL = 0;
@@ -2123,9 +2138,10 @@ fn EFREG_PATCH(S, lo, hi, nslot): i64 { return 0; }
 fn EFREG_SAVES(S, k, base): i64 { return 0; }
 fn EFREG_IS_STORE(S, at): i64 { return 0; }
 fn EFREG_VEC(S): i64 { return 0; }
+fn EFREG_PRNAME(reg): i64 { return 0; }
 
 # v6.5.64 — symbol-resolution stub. The direct 128-bit emitter is an x86 fast path; PARSE_SIMD_EXT
-# gates the whole detection on `_AARCH64_BACKEND == 0 && _TARGET_CX == 0` and never reaches this,
+# gates the whole detection on `_BACKEND_VEC_IN_PLACE` and never reaches this,
 # but an undefined fn has been a HARD ERROR since v6.3.2, so every fork that compiles parse/expr/intrin.cyr
 # needs the symbol. Returning 0 without emitting is correct precisely because it is unreachable —
 # do NOT make this a partial implementation.
@@ -2140,7 +2156,7 @@ fn EVLANES_ST(S, disp, by): i64 { return 0; }
 # v6.5.66 — symbol-resolution stub. `_F64V_DISP` is the x86 frame-displacement helper
 # (backend/x86/float.cyr), which this fork does not include. `_inl_simd_arg` in the SHARED
 # frontend references it, and although that reference is gated behind a runtime
-# `_AARCH64_BACKEND`/`_TARGET_CX` test — so it is never executed here — the CALL SITE still has
+# `_BACKEND_VEC_IN_PLACE` test — so it is never executed here — the CALL SITE still has
 # to resolve: an undefined fn has been a hard error since v6.3.2, and without this the three
 # aarch64 forks and main_cx.cyr fail to build outright (measured rc=256 on main_aarch64_macho).
 # Returning 0 is correct precisely because it is unreachable; do NOT make it a real

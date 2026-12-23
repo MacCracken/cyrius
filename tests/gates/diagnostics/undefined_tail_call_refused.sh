@@ -30,7 +30,7 @@
 # The mutants (6.7.22): each of the three holes reopened alone (the aarch64 tail fixup unread, a dead reference
 # marked reported, the pre-pass gone from a fork that runs here and from one that does not), --allow-undef ignored, a
 # dead caller counted reachable, and cx's refusal gone.
-# mutant: a64_tail_unread src/backend/common/runtime.cyr _dce_undef_check "if (a64 == 1 && ft == 4) { kind = 1; }" => "" -> "aarch64 tail: rc 0"
+# mutant: a64_tail_unread src/backend/aarch64/fixup.cyr _backend_ft_fn "if (ft >= 2 && ft <= 4) { return 1; }" => "if (ft == 2 || ft == 3) { return 1; }" -> "aarch64 tail: rc 0"
 # mutant: dead_marks_reported src/backend/common/runtime.cyr _dce_undef_site "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }" => "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { S64(_fnt_offsets + idx * 8, 0 - 2); return 0; }" -> "x86 deadfirst: rc 0"
 # mutant: a64_no_prepass src/main_aarch64.cyr - "\n_warn_undefined_prepass(S);" => "" -> "aarch64 deadtail: no pre-pass"
 # mutant: macho_no_prepass src/main_aarch64_macho.cyr - "\n_warn_undefined_prepass(S);" => "" -> "src/main_aarch64_macho.cyr never calls"

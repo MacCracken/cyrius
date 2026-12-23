@@ -1,0 +1,51 @@
+# ================================================================
+# What a backend says about itself — the questions shared code asks
+# ================================================================
+# parse/, common/ir.cyr and the two FIXUPs' shared half (runtime.cyr) serve every backend, and through 6.8.0 they asked
+# one thing of it, `_AARCH64_BACKEND`: 0 on x86 AND on cx, so `== 0` was no x86 test (6.6.5 closed five passes that
+# scanned cx bytecode through it), and neither value was right for a third architecture. Now each line asks what it
+# means, and every backend answers each question for itself, in its own emit.cyr. There is no default here on purpose:
+# a backend that leaves one out does not build (undefined variable / undefined function, the question named).
+#
+#   _BACKEND_NAME          what messages call it: "x86_64", "aarch64"; `_backend_msg` writes it into a sentence
+#   _BACKEND_X86_CODE      1: the code buffer holds x86-64 instructions, so the passes that read or rewrite their bytes
+#                          run (DSE, LASE, the register picker, both NOP compactors, a return jmp taken back)
+#   _BACKEND_WORD_CODE     1: every instruction is one 4-byte word, so an `asm { }` block's raw bytes are padded to four
+#   _BACKEND_RETPTR_REG    where a callee finds the hidden pointer to a struct result over 16 bytes, as ESTOREREGPARM's
+#                          register: 0 = it IS integer argument 0 (pushed before the user's arguments, which move up by
+#                          one); another = a register of its own (aarch64's x8: EFLADDR_X8, after the arguments)
+#   _BACKEND_F64_IN_FP     1: a `: f64` result comes back in a float register (0: in the integer result register)
+#   _BACKEND_VEC_IN_PLACE  1: an inlined body reads a vector argument, a lane of it, or the values a vector is built
+#                          from where the caller has them (`_F64V_DISP`, EMIT_VEC_DIRECT*, EVLANE_LD); 0: from its copy
+#   _BACKEND_VEC_BUILD     1: a vector a body builds lane by lane and returns is gathered in registers (EVLANES,
+#                          EVSPLAT); 0: its stores stay
+#   _BACKEND_JUMP_TABLE    1: a dense `switch` may be a jump table (ESWITCH_DISPATCH_PRE / _TABLE); 0: the compares
+#   _BACKEND_REGALLOC      1: a fn's frame reserves the general register class's save slots (what the register picker
+#                          fills, where _BACKEND_X86_CODE lets it run); 0: no general class, the float class is alone
+#   _BACKEND_CORO          1: an `async fn` may suspend in mid-body; 0: refused by name
+#   _BACKEND_SC_ARITY      1: a raw syscall number's argument count is checked against the x86_64 table
+#   _backend_exit_nr(n)    1: raw syscall `n` ends the process here (60 does everywhere and is not asked)
+#
+# and the native ones (runtime.cyr, which cx does not include), in fixup.cyr:
+#   _backend_elf_mode(km)  1: this backend's ELF writer has `kernel;` (1), `shared;` (2), `object;` (3)
+#   _backend_ft_fn(ft)     1: a fixup of type `ft` is a call or an address of a fn
+#   _backend_ft_var(ft)    1: .. names a global
+#
+# tests/gates/platform/backend_questions_answered.sh. CHANGELOG [6.8.1]
+
+# `pre`, this backend's name and `post` in one string of its own (a message built once and kept keeps one address:
+# ERR_MSG tells a repeat by it).
+fn _backend_msg(pre, post): i64 {
+    var n = _cstr_len(_BACKEND_NAME);
+    var a = _cstr_len(pre);
+    var z = _cstr_len(post);
+    var b = alloc(a + n + z + 1);
+    if (b == 0) { return _BACKEND_NAME; }
+    var i = 0;
+    while (i < a) { store8(b + i, load8(pre + i)); i = i + 1; }
+    i = 0;
+    while (i < n) { store8(b + a + i, load8(_BACKEND_NAME + i)); i = i + 1; }
+    i = 0;
+    while (i <= z) { store8(b + a + n + i, load8(post + i)); i = i + 1; }
+    return b;
+}

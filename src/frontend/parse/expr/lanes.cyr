@@ -42,8 +42,7 @@ fn _lane_at(S, i, z): i64 {
 # `typ` is the load's token, the cursor on it. 1 = done. x86; elsewhere, and for any other address, the ordinary load.
 # CHANGELOG [6.7.23]
 fn _lane_ld(S, typ): i64 {
-    if (_AARCH64_BACKEND != 0) { return 0; }
-    if (_TARGET_CX != 0) { return 0; }
+    if (_BACKEND_VEC_IN_PLACE == 0) { return 0; }
     var w = 0;
     if (typ == 25) { w = 1; }
     if (typ == 42) { w = 2; }
@@ -248,7 +247,7 @@ fn _lb_param(S, b): i64 {
 # The statement at the cursor, a `store32` / `store64`: 1 = it was a lane of a build.
 fn _lb_stmt(S, typ): i64 {
     if (typ != 46 && typ != 47) { return 0; }
-    if (_TARGET_CX != 0) { return 0; }
+    if (_BACKEND_VEC_BUILD == 0) { return 0; }
     if (_lb_li < 0 || GTI(S) != _lb_nx) { if (_lb_open(S) == 0) { return 0; } }
     var k = _lb_k;
     var i = GTI(S);

@@ -37,6 +37,7 @@ enum Sys { SYS_READ = 0; SYS_WRITE = 1; SYS_OPEN = 2; SYS_CLOSE = 3; SYS_BRK = 1
 include "src/version_str.cyr"
 include "src/common/util.cyr"
 include "src/backend/common/tokens.cyr"
+include "src/backend/common/target.cyr"
 include "src/backend/common/runtime.cyr"
 include "src/backend/x86/secure_start.cyr"
 include "src/backend/x86/emit.cyr"
