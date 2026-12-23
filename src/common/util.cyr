@@ -4152,7 +4152,17 @@ fn _err_excerpt_ln(lp, len, ci): i64 {
     return 0;
 }
 
+# 6.8.1: made in sync — the declaration is parsed to its `;` — so the next statement keeps its own error, and a `{ .. }`
+# after it stays the fn's: `var y = 1; var y = 2; { n = 1; } n = zz;` said "return outside a fn body". And at that `;`
+# when the cursor is past it (an array of structs: it was said at the next statement). CHANGELOG [6.8.1]
 fn ERRDUPVAR(S): i64 {
+    if (TOKTYP(S, GTI(S) - 1) == 5) {
+        STI(S, GTI(S) - 1);
+        ERRDUPVAR(S);
+        STI(S, GTI(S) + 1);
+        return 0;
+    }
+    _refuse_in_sync(S);
     if (_err_once(S, 5) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat (`_err_dup`)
     _ew("error:", 6);
     _err_head(S);

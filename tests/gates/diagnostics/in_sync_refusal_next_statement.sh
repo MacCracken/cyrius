@@ -30,7 +30,8 @@
 # Every row on the x86_64, aarch64, cx, PE and Mach-O compilers built from this tree: the exact error lines, rc 1,
 # no binary. 6.7.16 (f16) adds the AS (#assert), H (block-head headers), R (a head's missing `{`), U (a top-level
 # `var c: S;`) and BB (a fn signature with no body) rows, each section with its own ledger below, and the corpus floor
-# at the end. 6.7.19 adds the UZ rows (`var c: S;` in the declaration zone: its `&c` uses add nothing).
+# at the end. 6.7.19 adds the UZ rows (`var c: S;` in the declaration zone: its `&c` uses add nothing). 6.8.1 adds the DV
+# rows: a name declared twice in one scope lost the next statement's error, and a `{ .. }` next was no longer the fn's.
 #
 # MUTATION LEDGER (2026-10-19; a scratch copy of the tree with the one change, its 2-stage cycc, this gate run from
 # that copy with CYCC= it, so every leg's compiler carries the mutant):
@@ -41,6 +42,10 @@
 #   `_arr_sub_addr`'s u128 arm without it                   -> RED F1 B7 B9 B10 B11 B12 (30)
 #   `_arr_sub_addr`'s undefined arm without it              -> RED B3 (5)
 #   `_deref_u128_err` without its `_refuse_in_sync`         -> RED F2 B8 (10)
+# mutant: M-DV1 src/common/util.cyr ERRDUPVAR "    _refuse_in_sync(S);" => "" -> "DV1 "
+# mutant: M-DV2 src/common/util.cyr ERRDUPVAR "    if (TOKTYP(S, GTI(S) - 1) == 5) {" => "    if (1 == 2) {" -> "DV3 "
+# mutant: M-DV3 src/frontend/parse/fn/const_eval.cyr _lc_dup_check "        _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV5 "
+# mutant: M-DV4 src/frontend/parse/fn/const_eval.cyr _lc_var_dup "                    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV6 "
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -u
@@ -1091,9 +1096,33 @@ syscall(60, main());
 " "error:<source>:6:7: cannot pass '&q', a '**A', to a 'A' parameter in a call to 's' - a pointer of another depth
 error:<source>:7:7: cannot pass a value that is not a bool to bool parameter 'p' of 't'"
 
+# dv <id> <what> <the two declarations> <the refusal, from its column>: then a `{ .. }` and a statement, each with an error
+# of its own; both are the fn's.
+dv() {
+    row "$1" "$2" "struct A { x: i64; y: i64; }
+fn main(): i64 {
+    var n = 1;
+    $3
+    { n = zz9; }
+    n = zz9;
+    return n;
+}
+syscall(60, main());
+" "error:<source>:4:$4
+error:<source>:5:11: $Z
+error:<source>:6:9: $Z"
+}
+dv DV1 "a local declared twice" 'var y = 1; var y = 2;' '25: duplicate variable'
+dv DV2 "a struct with no value" 'var y: A; var y: A;' '23: duplicate variable'
+dv DV3 "an array of structs" 'var y: A[2]; var y: A[2];' '29: duplicate variable'
+dv DV4 "a tuple" 'var y = 1; var y = (1, 2);' '24: duplicate variable'
+dv DV5 "a const named like a local" 'var y = 1; const y = 2;' "22: 'y' is already declared in this scope"
+dv DV6 "a local named like a const" 'const y = 1; var y = 2;' "22: 'y' is already declared in this scope (a const)"
+dv DV7 "a value that goes on past its end" 'var y = 1; var y = 2 qq1 qq2;' '26: duplicate variable'
+
 # The corpus floor (6.7.16): 89 rows on five legs, 90 with 6.7.17's AS21, 96 with 6.7.19's UZ rows. The gate had none,
-# so a row lost from the list, or a leg that stopped running, read green. 106 with 6.7.23's FA and SA rows.
-FLOOR=530
+# so a row lost from the list, or a leg that stopped running, read green. 127 with 6.8.1's DV rows.
+FLOOR=635
 if [ $((pass + fail)) -lt "$FLOOR" ]; then bad "$G ran $((pass + fail)) row-legs (floor $FLOOR) - rows or legs were lost"; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

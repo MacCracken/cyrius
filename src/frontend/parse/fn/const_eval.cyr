@@ -2368,7 +2368,10 @@ fn _lc_dup_check(S, name, ti): i64 {
         if (L64(e + 8) == GSDEP(S)) { if (L64(e + 16) == GIDEP(S)) { if (STREQ(S, L64(e), name) == 1) { dup = 1; } } }
         i = i - 1;
     }
-    if (dup == 1) { _bnd_err_at(S, ti, "", name, " is already declared in this scope", 0 - 1); }
+    if (dup == 1) {
+        _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`
+        _bnd_err_at(S, ti, "", name, " is already declared in this scope", 0 - 1);
+    }
     return 0;
 }
 # PARSE_VAR's side: a `var` named like a local const of the same scope.
@@ -2378,6 +2381,7 @@ fn _lc_var_dup(S, name): i64 {
     while (i >= _lc_floor) {
         var e = _lc_tab + i * 48;
         if (L64(e + 8) == GSDEP(S)) { if (L64(e + 16) == GIDEP(S)) { if (STREQ(S, L64(e), name) == 1) {
+                    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`
                     ERR_IDENT(S, "", name, " is already declared in this scope (a const)", 0 - 1);
                     return 1;
                 } } }
