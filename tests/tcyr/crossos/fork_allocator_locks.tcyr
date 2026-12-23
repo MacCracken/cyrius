@@ -158,8 +158,9 @@ fn _fal_poll(pid, st): i64 {
     #endif
 }
 
-# End child `pid` and reap it.
+# End child `pid` and reap it. 0 and 1 are no child: kill(0) would signal this program's whole group.
 fn _fal_kill(pid): i64 {
+    if (pid <= 1) { return 0; }
     sys_kill(pid, SIGKILL);
     var st = 0;
     while (_fal_poll(pid, &st) == 0) { sleep_ms(1); }
