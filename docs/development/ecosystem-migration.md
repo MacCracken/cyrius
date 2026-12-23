@@ -32,6 +32,112 @@ does or builds; never a per-repo worklist.*
 
 ## 6.8.x — the RISC-V minor
 
+### 6.8.1
+
+Two things can stop a build, two sets of answers change, and threads become real on agnos. The rest is for one area each. D1 – D4 are
+the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.1]'s head).
+
+**Stops compiling:**
+- **A generic, a generic method or a trait default that nothing calls may be refused (D4, a16).** The error is in its body and is one at
+  every type: fix it as in a plain fn. A capturing closure in such a body needs `include "lib/alloc.cyr"`.
+- **`var x: S = f(x);` passes the `x` AROUND the declaration (D3)**, for a struct over 8 bytes, a vector, an inline enum or a `dyn`, and for `var x =
+  f(x);`. With no `x` around it: *undefined variable 'x'*. In a loop's body it used to read what the last pass left in the slot:
+  declare `x` before the loop and assign it, `x = f(x);`.
+- In a generic, a call past a block that declares its receiver's name again is held to the bound: *method 'm' is not in the bound on
+  type parameter 'T'*. A struct returned through `: T` past a `for (var l = ..)` of the same name has no scalar instance.
+- **Windows: a program that defined its own version of one of the 46 `sys_*` names now in the library** gets a "duplicate fn" warning. Included
+  after `lib/syscalls.cyr`, its own still wins; before it, the library's wins and answers -38. With another parameter count or return
+  type it can stop compiling. Remove the shim or rename it. Code that reached one of these calls on Windows used to be
+  refused: it builds now, so it must test the answer for -38.
+
+**Computes something else:**
+- **`param_load`'s index counts parameters, not frame slots.** Code that added one to get past the hidden pointer of a struct-returning fn,
+  or past a vector parameter's other slots, has to take that out again. Nothing changes in a fn that has neither.
+- aarch64 Linux: `syscall(7, fds, n, ms)` (and `SYS_POLL`) takes `ms` as an int, as x86_64 does: a value over INT_MAX gives its low 32 bits.
+  `fd_wait_ready` clamps and is unaffected.
+- A program built for aarch64 with a condition over more than 1 MiB of code has to be built again.
+- `file_write_all`, `file_write_all_r` and `file_append_locked` can fail at the close (NFS, a quota, agnos's FAT). A caller that tests `< 0` or
+  `Err` needs no change.
+- On Linux a process that a command under a time limit left in its process group no longer outlives the kill.
+- With `CYRIUS_DCE=1` an x86_64 image can be a few bytes smaller, and the unreachable note's byte count lower for a program with generics.
+
+**TLS and certificates:**
+- **A server or client whose key and certificate do not belong together fails at load:** `tls_native_server_load_creds` and
+  `tls_native_set_client_cert` / `_key` answer `TLS_ERR_KEY_MISMATCH`, `tls_accept*` and the second `tls_ctx_use_*_file` answer 0. Such a pair
+  never completed a handshake that used it. A client that met only servers that ask for no certificate worked until now, and its
+  verb answers 0 there too. Call `tls_native_server_load_creds` once before listening to learn it at start. To replace a client's
+  pair on one handle, load the new certificate first and then its key.
+- An ECDSA key of 0, or not below its curve's order, is `TLS_ERR_KEY_UNSUPPORTED`. A key's first load that has no memory is `TLS_ERR_OOM`.
+- Decoded server and client keys, PEM and DER, stay in the process's memory until it exits; `alloc_reset()` no longer clears them.
+- Refused, as OpenSSL refuses them: a server certificate with a malformed subjectAltName (`TLS_ERR_CERT_HOSTNAME_MISMATCH`), a Certificate
+  message that does not frame (`TLS_ERR_BAD_HANDSHAKE`) or carries an extension nobody asked for (`TLS_ERR_HANDSHAKE_FAILED`), and a P-384
+  CertificateVerify that is not DER (`TLS_ERR_AUTHN`).
+- **A certificate with an RSA key under 2,048 bits no longer parses** (it was 1,017): a TLS server that has one fails with
+  `TLS_ERR_CERT_INVALID`, and such a root in a bundle is left out. Re-issue it. Raw keys given to `rsa_*` are not affected.
+- Under `tls_set_idle_timeout` a write to a peer that stopped reading ends one to two timeouts after the last byte moved; it was about
+  one. For a hard limit set `tls_set_deadline` too. The wait also calls `ioctl` on Linux: allow it in a seccomp filter that kills.
+
+**sigil 3.16.0:**
+- **A time of 0, or any below 1, is refused** by `x509_verify_chain`, `cms_verify` and the Authenticode, SGX, TDX and SEV-SNP verifiers, and pins
+  with an expiry answer `CERTPIN_EXPIRED` at it. To skip the dates on purpose pass `X509_TIME_UNCHECKED`. Native TLS keeps its own
+  spelling: `tls_native_set_time_unchecked(ctx, 1)`, or 0 to `tls_native_client_verify_chain`.
+- `rsa_pss_verify_sha256` / `_sha384` take only a salt as long as the hash (OpenSSL: `-sigopt rsa_pss_saltlen:digest`).
+- `tdx_quote_parse` refuses attestation key type 3; `ima_get_status` answers Err to a caller that may not read the measurement count, and its
+  `policy_loaded` 0 means "not known to be loaded".
+- `x509_cert_sig_algo` has two more values, `X509_SIG_ECDSA_SHA512` (10) and `X509_SIG_RSA_PSS_SHA512` (11); `X509_RSA_MIN_N_BYTES` is
+  `X509_RSA_MIN_N_BITS`.
+- Gone, each with its replacement in `docs/retired-symbols.allow`: `agnosys_uname`, `agnosys_read_fd_to_str`, `agnosys_cstr_starts_with`,
+  `agnosys_json_emit_cstr_or_null`, `der_ctx`, `der_int_bytes`, `der_set`, `der_skip`, `mldsa_power2round`, `mldsa_decompose`, `pcr_measurement_new`,
+  `pcr_expected`, `pcr_actual`, `pcr_set_actual`, `attestation_result_new`, `attest_measurements`, `certpin_check_pin_expiry`,
+  `certpin_entry_set_backups`, `dmverity_is_name_char`, `luks_is_name_char`, `sha512_ch` / `_maj` / `_bsig0` / `_bsig1` / `_ssig0` / `_ssig1`,
+  `sigil_err_module_not_loaded`; and the constants `BN_MAX_LIMBS`, `TLS12_PRF_SEED_MAX`, `TDX_AK_SIZE`, `TDX_ECDSA_SIG_SIZE`, `TDX_AK_SIZE_P384`,
+  `TDX_ECDSA_SIG_SIZE_P384`, `TDX_ATT_KEY_TYPE_ECDSA_P384`.
+- sigil's JSON writers are `#derive(Serialize, writer)`: a vendored `lib/str.cyr` older than 6.7.21's warns until `cyrius deps` runs.
+
+**The other folds:**
+- **sandhi:** a short `read_ms` with a long `total_ms` now ends an HTTPS call with `SANDHI_ERR_TIMEOUT` at `read_ms`, as over HTTP: raise `read_ms` to the
+  longest silence you accept. An HTTPS connection the server closed is `SANDHI_ERR_CONNECT` however long the call took. `max_conns` and
+  `max_conns_per_peer` of `sandhi_server_run_async` count live connections; they were per accepted batch. A URL with a control byte or
+  DEL is `SANDHI_ERR_PARSE`; a HEAD stays a HEAD across a 303; a daimon service name is one encoded path segment.
+- **niyama:** a pcre pattern nested deeper than 250 through conditionals is `PCRE_E_TOO_LARGE`; `^(?<x>a){2}(?P>x)$` matches `aaa`, not `aaaa`.
+- **sankoch:** `zip_entry_name` and `zip_find` use a member's Unicode Path name; a tar entry behind a lone zero block is not returned; a malformed
+  PAX record is `TAR_BAD_HEADER`; `tar_open_auto` on broken input that begins "BZh" opens, and `tar_next` reports the error.
+- **yukti:** `read_partition_table` answers `PT_NONE` for a whole-device FAT, exFAT or NTFS volume (it was `PT_MBR`, no entries); a device name
+  with a `/` is `/dev/etherd/e0.0`, id `block:e0.0`.
+- **patra:** if a process was killed inside a write under cyrius 6.7.19 to 6.8.0, rebuild its indexes once: `CREATE INDEX ON t (col)`, or an
+  `ALTER TABLE` that adds or drops a column. A thread that ends calls `patra_thread_release()` last.
+- **mabda:** with `-D MABDA_PNG` / `-D MABDA_JPEG`, `[deps.chitra]` moves to 1.4.2, `[deps.sankoch]` goes, and `sankoch` is in `[deps].stdlib`. A lost
+  wgpu device is `GPU_ERR_DEVICE_LOST` from `gpu_compute_dispatch` (it was `GPU_ERR_VALIDATION`).
+- **bayan:** `bayan_markdown_parse_buf_a` answers 0 for a negative length. **ganita:** a few solves past about 2^3072 are refused (-2, 0 or null).
+  **yantra:** the WebDriver verb after a JS dialog no longer fails once.
+
+**agnos:**
+- **On agnos 1.58.0 threads run at the same time.** A program that shares data between threads without a lock worked by accident, because each
+  thread ran to its end inside `thread_create`; it races now. `THREADS_CONCURRENT` and `CHAN_BLOCKING` are variables there: test them
+  at run time.
+- The machine has 48 slots for all processes and threads: `thread_create` answers 0 when none is free. A pool with a large default
+  (sandhi's is 128 workers) should set `max_conns`. A thread's stack is 512 KB with no guard page; set `THREAD_STACK_SIZE` before the first
+  thread if one needs more.
+- `async_await_readable_ms(pipe, ms)` answers 0 when the time passes; it answered 1 at once and left the wait to the read. `EP_KEYS` is a new
+  global name.
+
+**Libraries loaded at run time:**
+- `dynlib_init` now RUNS the initialisers of a library built with packed relocations (glibc's own since 2.36); they were skipped without a word.
+- A program that opens a library twice and closes it once keeps it mapped; close it as often as it was opened.
+
+**Tools:**
+- **`cyrius deps`:** a project that vendors `syscalls` gains `lib/syscalls_riscv64_linux.cyr`, and its row in `cyrius.lock`. No program changes. On git
+  2.98 or later with a read-only dep cache, 6.8.0 and older refuse a healthy dep (`git could not verify it`): move to 6.8.1, or make
+  the cache writable.
+- **`cyrius lint`** drops the init-order warnings on constants and addresses, and may report a real one it used to miss: past a file's 256th
+  global, or on a destructure's second or third name. Each is a global that reads 0.
+
+**riscv64 (built from the tree; not in the release archives before 6.8.2):**
+- `#ifplat riscv64` was a token no compiler matched. It matches under `cycc_riscv64`, and under every other compiler it still never does.
+- A `SYS_*` is 1000 + the kernel's number there (`SYS_RENAMEAT`, `SYS_POLL` and `SYS_EPOLL_WAIT` excepted). Code that hands one to the KERNEL, as a
+  seccomp filter does, takes 1000 off under `#ifdef CYRIUS_ARCH_RISCV64`: a filter built from the name matches nothing, and so ALLOWS what it
+  was written to refuse.
+
 ### 6.8.0
 
 The first release of the RISC-V minor; no rv64 code lands in it. Most of it changes no program; what follows is what can.
