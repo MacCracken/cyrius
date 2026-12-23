@@ -20,3 +20,5 @@ client_key_left_in lib/tls_native_hs12.cyr _tn_client_pair "if (first == 1 || is
 client_replacement_refused lib/tls_native_hs12.cyr _tn_client_pair "if (load64(ctx + TLS_CTX_OFF_CREDS_LOADED) == 1) { first = 0; }" => "" -> crossos/tls_native_key_pair.tcyr "the next pair's certificate"
 client_bad_certificate_kept lib/tls_native_hs12.cyr tls_native_set_client_cert "        store64(ctx + TLS_CTX_OFF_CERT_CHAIN, old);\n" => "" -> crossos/tls_native_key_pair.tcyr "  are not kept as one"
 client_bad_key_kept lib/tls_native_hs12.cyr tls_native_set_client_key "        store64(ctx + TLS_CTX_OFF_KEY, old);\n" => "" -> crossos/tls_native_key_pair.tcyr "  the pair is as it was"
+discarded_key_left lib/tls.cyr _tls_native_discard "    _tn_wipe_secrets(nctx);\n" => "" -> crossos/tls_native_key_pair.tcyr "  leaves nothing of the key it had loaded"
+bad_certificate_leaves_key lib/tls_native_hs13.cyr tls_native_server_load_creds "        _tn_key_drop(ctx);\n" => "" -> crossos/tls_native_key_pair.tcyr "  leaves nothing of the key"

@@ -668,6 +668,9 @@ libssl's session-cache state machine; this is acknowledged technical debt, not a
   one is decoded and its public key derived on every load (about the work of one signature), a PEM one onto the
   global heap, as every PEM key was until 6.6.16 (120 B per accept for a 119-byte Ed25519
   key).
+- **A native ctx's own copy of the private key** is zeroised by `tls_close`, and when the connection does not
+  come to be: a credential or the pair is refused, the hook answers non-zero, or memory runs out (6.8.1;
+  until then `tls_accept_alloc` and `tls_connect_alloc` returned 0 and left it in memory).
 - **libssl** — OpenSSL's own heap: `tls_close` frees the `SSL` and the `SSL_CTX`; `a` does not
   apply; the 48-byte shim is on the global heap.
 

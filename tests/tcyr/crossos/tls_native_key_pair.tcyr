@@ -14,7 +14,9 @@
 #     accepted, renewed or refused afterwards and across alloc_reset(); a full cache, and one another thread is
 #     adding to, derive on every load and give the same verdicts;
 #   - client: both orders of the two verbs; a refused pair leaves nothing of itself in the ctx; a pair put over a
-#     complete one; a half that is refused for itself changes nothing.
+#     complete one; a half that is refused for itself changes nothing;
+#   - an accept or a connect that answers 0 once the key was loaded (a bad certificate, a hook that refuses, no
+#     memory for the last block) leaves no copy of it: there is nothing for the caller to tls_close.
 # The handshakes are in tls_native_client_auth.tcyr and tls_native_pem_key_once.tcyr, the libssl backend in
 # tests/tcyr/crypto/tls_libssl_key_pair.tcyr. MUTATIONS: tests/data/mutants/tls_key_pair.txt.
 include "lib/assert.cyr"
@@ -341,6 +343,66 @@ fn test_client_replaced(): i64 {
     return 0;
 }
 
+# ---- what a connection that does not come to be leaves behind ----
+var _kp_spied = 0;          # the last block of a ctx's key material that _kp_spy handed out
+var _kp_no_shim = 0;        # 1: the shim, the only 40-byte block, is refused
+
+fn _kp_spy(state, size): i64 {
+    if (size == 40 && _kp_no_shim == 1) { return 0; }
+    var p = arena_alloc(state, size);
+    if (size == _TN_KEY_MAT_LEN) { _kp_spied = p; }
+    return p;
+}
+
+# The bytes of private key left in the last block spied: -1 when there was none.
+fn _kp_left(): i64 {
+    if (_kp_spied == 0) { return 0 - 1; }
+    var n = 0;
+    var i = 0;
+    while (i < 48) {
+        if (load8(_kp_spied + i) != 0) { n = n + 1; }
+        i = i + 1;
+    }
+    _kp_spied = 0;
+    return n;
+}
+
+var _kp_hook_rc = 0;
+fn _kp_srv_hook(h, x): i64 { return _kp_hook_rc; }
+fn _kp_cl_hook(h, x): i64 {
+    _kp_set_crt(x, KP_P384);
+    _kp_set_key(x, KP_P384);
+    return _kp_hook_rc;
+}
+
+fn test_left_behind(): i64 {
+    test_group("a connection that does not come to be leaves no copy of the key");
+    var a = allocator_new(&_kp_spy, &_arena_realloc, &_alloc_free_noop, &arena_reset, allocator_state(_kp_arena));
+    var creds: i64[4];
+    store64(&creds, _kp_crt[KP_P384]);
+    store64(&creds + 8, _kp_crt_n[KP_P384]);
+    store64(&creds + 16, _kp_key[KP_P384]);
+    store64(&creds + 24, 185);
+    assert(tls_accept_alloc_in(a, 1, &creds, &_kp_srv_hook, 0) != 0, "control: the accept gives a ctx");
+    assert(_kp_left() > 40, "  that holds the key");
+    _kp_hook_rc = 1;
+    assert_eq(tls_accept_alloc_in(a, 1, &creds, &_kp_srv_hook, 0), 0, "an accept whose hook refuses");
+    assert_eq(_kp_left(), 0, "  leaves nothing of the key");
+    assert_eq(tls_connect_alloc_in(a, 1, "pair.test", &_kp_cl_hook, 0), 0, "a connect whose hook refuses");
+    assert_eq(_kp_left(), 0, "  leaves nothing of the key it had loaded");
+    _kp_hook_rc = 0;
+    _kp_no_shim = 1;
+    assert_eq(tls_accept_alloc_in(a, 1, &creds, &_kp_srv_hook, 0), 0, "an accept with no memory for its shim");
+    assert_eq(_kp_left(), 0, "  leaves nothing of the key");
+    assert_eq(tls_connect_alloc_in(a, 1, "pair.test", &_kp_cl_hook, 0), 0, "a connect with no memory for its shim");
+    assert_eq(_kp_left(), 0, "  leaves nothing of the key it had loaded");
+    _kp_no_shim = 0;
+    store64(&creds + 8, 40);
+    assert_eq(tls_accept_alloc_in(a, 1, &creds, &_kp_srv_hook, 0), 0, "an accept with a certificate cut short");
+    assert_eq(_kp_left(), 0, "  leaves nothing of the key");
+    return 0;
+}
+
 fn _kp_all(): i64 {
     alloc_init();
     _kp_fixtures();
@@ -351,6 +413,7 @@ fn _kp_all(): i64 {
     test_scalars();
     test_client();
     test_client_replaced();
+    test_left_behind();
     test_cost();
     sigil_observability_disable();
     sakshi_clear_emit_hook();

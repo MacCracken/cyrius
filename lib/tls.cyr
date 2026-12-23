@@ -506,6 +506,14 @@ fn _tls_init_resolve(): i64 {
 
 # Returns 1 if TLS support is available on this system
 #ifndef CYRIUS_TLS_LIBSSL
+# Zeroise the secrets of a native ctx that will not become a connection (the hook refused it, or its shim had
+# no memory). The caller gets a 0 and nothing to tls_close, and the ctx's copy of the private key stayed in
+# memory. Returns 0. CHANGELOG [6.8.1]
+fn _tls_native_discard(nctx): i64 {
+    _tn_wipe_secrets(nctx);
+    return 0;
+}
+
 # ---- Native-backend client path (.80, Mini-arc E bite 4) ----
 # Shim ctx for the native backend: [native_ctx@0, 0@8, sock@16, NATIVE@24] (+32 unused).
 # Mirrors the libssl shim's +0/+8/+16 so the per-ctx ops dispatch uniformly.
@@ -522,10 +530,10 @@ fn _tls_native_alloc_in(a, sock, host, hook_fp, hook_ctx): i64 {
     # The hook fires on the native ctx (opaque handle); it calls the typed
     # tls_set_alpn / tls_set_verify verbs, which route to native below.
     if (hook_fp != 0) {
-        if (fncall2(hook_fp, hook_ctx, nctx) != 0) { return 0; }
+        if (fncall2(hook_fp, hook_ctx, nctx) != 0) { return _tls_native_discard(nctx); }
     }
     var ctx = _tn_alloc_a(a, 40);
-    if (ctx == 0) { return 0; }
+    if (ctx == 0) { return _tls_native_discard(nctx); }
     store64(ctx, nctx);
     store64(ctx + 8, 0);
     store64(ctx + 16, sock);
@@ -1443,13 +1451,13 @@ fn _tls_native_accept_alloc_in(a, sock, creds, hook_fp, hook_ctx): i64 {
     # the home for tls_set_alpn / client-cert-verify config, exactly as the
     # client hook fires on nctx in _tls_native_alloc_in.
     if (hook_fp != 0) {
-        if (fncall2(hook_fp, hook_ctx, nctx) != 0) { return 0; }
+        if (fncall2(hook_fp, hook_ctx, nctx) != 0) { return _tls_native_discard(nctx); }
     }
     # 6.6.20: checked, as the client twin's is — a refused shim was stored through (a SIGSEGV in
     # the stdlib, where the contract promises "ctx-pre-handshake or 0"). Pinned by
     # tests/tcyr/crypto/tls_shim_alloc_refused.tcyr. CHANGELOG [6.6.20]
     var ctx = _tn_alloc_a(a, 40);
-    if (ctx == 0) { return 0; }
+    if (ctx == 0) { return _tls_native_discard(nctx); }
     store64(ctx, nctx);
     store64(ctx + 8, 0);
     store64(ctx + 16, sock);
