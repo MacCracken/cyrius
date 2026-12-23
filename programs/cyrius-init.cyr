@@ -638,8 +638,8 @@ fn _append_whole_fl(path, buf, len, extra): i64 {
 }
 
 # Size of a file, or -1 — open + lseek(SEEK_END), which every peer routes (Windows:
-# SetFilePointerEx). v6.6.6: the first cut used sys_stat, which the Windows peer does not define,
-# and added a third unresolved fn to the filed PE build gap
+# SetFilePointerEx). v6.6.6: the first cut used sys_stat, which the Windows peer has no route for
+# (undefined until 6.8.1, -38 since), and added a third unresolved fn to the filed PE build gap
 # (2026-09-18-cyrius-init-does-not-build-for-windows.md). CHANGELOG [6.6.6]
 fn _file_size_of(path): i64 {
     var fd = file_open(path, O_RDONLY, 0);

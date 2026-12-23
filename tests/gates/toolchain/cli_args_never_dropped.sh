@@ -853,7 +853,7 @@ echo "axis 15b — every cyrius.cyml [release] bins entry ships in the macOS and
 TOOLS=$(grep -ho '_tool_path(_tools_dir, "[^"]*")' $(find cbt -name '*.cyr' | LC_ALL=C sort) | sed 's/.*"\(.*\)")/\1/' | LC_ALL=C sort -u)
 check "tool census found the delegated tools (>= 8)" yes "$([ "$(printf '%s\n' "$TOOLS" | grep -c .)" -ge 8 ] && echo yes || echo no)"
 REL_EXEMPT_cybs='every target: the x86_64 assembly the 29 KB seed assembles (bootstrap/cybs.cyr) — it has no Mach-O or PE form'
-REL_EXEMPT_windows_cyrius_lsp='Windows: cycc_win refuses it (2 reachable undefined fns: sys_fstat and sys_readlink have no PE wrapper), and it forks its compiler child through pipes, which PE stubs as -1'
+REL_EXEMPT_windows_cyrius_lsp='Windows: cycc_win refuses it (a reachable undefined fn: sys_readlink has no PE wrapper), and it forks its compiler child through pipes, which decline on PE'
 TOOL_EXEMPT_macos_x86_64_cycc_aarch64='Intel macOS: no aarch64 cross-compiler ships (the arm64 tarball copies its native cycc to cycc_aarch64) — a packaging scope line'
 TOOL_EXEMPT_windows_cycc_aarch64='Windows: the tarball ships no aarch64 cross-compiler — a packaging scope line'
 RBINS=$(sed -n '/^\[release\]/,/^\[/p' cyrius.cyml | grep -E '^bins[[:space:]]*=' | grep -oE '"[^"]+"' | tr -d '"' | tr '\n' ' ' || true)

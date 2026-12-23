@@ -113,7 +113,7 @@ echo "axis 2 — every tool build-windows-tarball.sh packages actually cross-bui
 # 6.7.16: the builder has no `for tool in` hand loop any more. It builds every cyrius.cyml
 # [release] bins entry through scripts/release-bins.sh (issues/2026-10-19-cyrius-lsp-absent-from-
 # macos-and-reads-proc.md), so the list is the manifest's, less cyrius-lsp, the one entry that helper
-# names as refused for PE (sys_fstat / sys_readlink); the entries with no programs/ source (cybs,
+# names as refused for PE (sys_readlink); the entries with no programs/ source (cybs,
 # cycc, cyrius) are skipped below. tests/gates/toolchain/cli_args_never_dropped.sh axis 15b RUNS the
 # builder and reads the tarball. CHANGELOG [6.7.16]
 check "the builder builds the manifest's bins through release-bins.sh windows" yes \

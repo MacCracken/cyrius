@@ -10,7 +10,9 @@
 # Linux and cx, the 228 reroutes on both Macs (which RETURN ns), QueryPerformanceCounter on Windows,
 # uptime_us with its uptime_ms fallback on agnos. `sys_clock_gettime` is the Linux-shaped call in the
 # peers Linux, macOS and cx share; its macOS arm maps Linux's clock ids to Darwin's (Darwin's
-# CLOCK_MONOTONIC is 6, and its 1 is no clock) and fills the timespec itself.
+# CLOCK_MONOTONIC is 6, and its 1 is no clock) and fills the timespec itself. Windows has it since
+# 6.8.1 (until then this file did not name it there: the peer had no such wrapper), with the same
+# ids: GetSystemTimeAsFileTime for the wall clocks, QueryPerformanceCounter for the others.
 #
 # Mutations, each RED here: sys_clock_gettime's macOS arm returning the raw 228 (ecb: the timespec
 # stays poisoned); the same arm passing `clk` through (ecb: id 1 answers 0 ns); clock_now_ns back on
@@ -86,7 +88,6 @@ fn test_never_goes_back(): i64 {
     return 0;
 }
 
-#ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
 # sys_clock_gettime(clk) as ns, or -1 when it did not answer 0 with a timespec in range.
 fn gettime_ns(clk): i64 {
@@ -144,6 +145,7 @@ fn test_unknown_ids(): i64 {
 }
 
 #ifndef CYRIUS_TARGET_MACOS
+#ifndef CYRIUS_TARGET_WIN
 # Does clock `clk` count CPU time? 0 yes; -22 refused, the timespec untouched; else the sum of 1 a
 # 200 ms sleep added 100 ms or more (it counts elapsed time), 2 a busy loop did not add 1 ms within
 # 20 s, 4 a read failed.
@@ -177,6 +179,7 @@ fn cpu_row_runs(r, name): i64 {
     return 1;
 }
 #endif
+#endif
 
 fn test_cpu_clocks(): i64 {
     test_group("6.7.22 — the CPU-time clocks count CPU time, never the uptime");
@@ -184,7 +187,12 @@ fn test_cpu_clocks(): i64 {
     assert_eq(refusal(2), 0 - 22, "CLOCK_PROCESS_CPUTIME_ID (2): not served on macOS, -EINVAL");
     assert_eq(refusal(3), 0 - 22, "CLOCK_THREAD_CPUTIME_ID (3): not served on macOS, -EINVAL");
     #endif
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(refusal(2), 0 - 22, "CLOCK_PROCESS_CPUTIME_ID (2): not served on Windows, -EINVAL");
+    assert_eq(refusal(3), 0 - 22, "CLOCK_THREAD_CPUTIME_ID (3): not served on Windows, -EINVAL");
+    #endif
     #ifndef CYRIUS_TARGET_MACOS
+    #ifndef CYRIUS_TARGET_WIN
     var p = cpu_clock(2);
     if (cpu_row_runs(p, "CLOCK_PROCESS_CPUTIME_ID (2)") == 1) {
         assert_eq(p, 0, "CLOCK_PROCESS_CPUTIME_ID (2): a sleep adds nothing to it, a busy loop does");
@@ -194,19 +202,17 @@ fn test_cpu_clocks(): i64 {
         assert_eq(t, 0, "CLOCK_THREAD_CPUTIME_ID (3): a sleep adds nothing to it, a busy loop does");
     }
     #endif
+    #endif
     return 0;
 }
-#endif
 #endif
 
 test_advances();
 test_never_goes_back();
-#ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
 test_gettime();
 test_unknown_ids();
 test_cpu_clocks();
-#endif
 #endif
 
 var r = assert_summary();

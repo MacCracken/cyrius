@@ -16,10 +16,11 @@
 #     (would replace the process image). Compile-time reference
 #     via &fn confirms definedness.
 #
-# 6.6.10: these are Linux/Darwin wrappers — the PE and agnos peers define none of the six, so
+# 6.6.10: these are Linux/Darwin wrappers — the PE and agnos peers defined none of the six, so
 # the file did not COMPILE for either (the corpus cross-compile ratchet,
 # tests/gates/toolchain/tcyr_corpus_cross_compiles.sh). The groups are compiled only where the
-# wrappers exist; PE and agnos print a named SKIP. CHANGELOG [6.6.10]
+# wrappers do something. agnos prints a named SKIP; the PE peer declines each with -38 since 6.8.1,
+# and its rows say so. CHANGELOG [6.6.10] [6.8.1]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -67,9 +68,13 @@ fn main(): i64 {
     alloc_init();
 
     #ifdef CYRIUS_TARGET_WIN
-    var skw = "  SKIP: the PE peer has no sandbox wrappers (fchmod/setres*id/prctl/seccomp/execveat)\n";
-    sys_write(1, skw, strlen(skw));
-    assert(sys_getpid() > 0, "SKIP arm ran (getpid) — no sandbox wrappers on PE");
+    test_group("Windows: the sandbox wrappers decline, so no caller reads a protection as in place");
+    assert_eq(sys_fchmod(1, 384), 0 - 38, "sys_fchmod declines (-38)");
+    assert_eq(sys_prctl(38, 1, 0, 0, 0), 0 - 38, "sys_prctl(PR_SET_NO_NEW_PRIVS) declines (-38)");
+    assert_eq(sys_seccomp(1, 0, 0), 0 - 38, "sys_seccomp declines (-38)");
+    assert_eq(sys_setresuid(1000, 1000, 1000), 0 - 38, "sys_setresuid declines (-38)");
+    assert_eq(sys_setresgid(1000, 1000, 1000), 0 - 38, "sys_setresgid declines (-38)");
+    assert_eq(sys_execveat(0 - 100, "a", 0, 0, 0), 0 - 38, "sys_execveat declines (-38)");
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
     var ska = "  SKIP: the agnos peer has no sandbox wrappers (fchmod/setres*id/prctl/seccomp/execveat)\n";

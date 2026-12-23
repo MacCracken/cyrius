@@ -41,8 +41,8 @@
 # and that claim was half wrong and cost a release of coverage:
 #   * pi (aarch64 LINUX) runs it — epoll exists there. **23/23 on real hardware.** It was
 #     never run only because nobody built it for aarch64 and pushed it. Pure omission.
-#   * cass (Windows/PE) cannot COMPILE it: the Windows peer has no `sys_pipe` (Windows makes
-#     pipes via CreatePipe/0xF004), and async_win.cyr's readiness parks (AFD poll, 6.7.21) take
+#   * cass (Windows/PE) skips it by name: `sys_pipe` declines there (Windows makes pipes via
+#     CreatePipe/0xF004), and async_win.cyr's readiness parks (AFD poll, 6.7.21) take
 #     SOCKETS only — two waiters on one socket there are async_wait_fd_deadline.tcyr's D9.
 #   * ecb / ach (macOS) RUN it as of v6.5.27, on a real kqueue reactor
 #     (`lib/async_macos.cyr` + `sys_kqueue`/`sys_kevent`, private-alias band 1362/1363 →

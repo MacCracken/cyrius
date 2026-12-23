@@ -1,8 +1,8 @@
 # sigprocmask_every_target.tcyr — CROSS-HOST: `sys_sigprocmask` blocks, unblocks and sets the
 # calling thread's mask, and reports the old one, on every POSIX target — x86_64 and aarch64
-# Linux, Intel macOS (ach) and Apple-silicon macOS (ecb). Windows has no POSIX signal mask and
-# agnos's sigprocmask takes its own `how` values (0 = BLOCK, 1 = UNBLOCK), so there the file is a
-# named SKIP (assert_skip).
+# Linux, Intel macOS (ach) and Apple-silicon macOS (ecb). Windows has no POSIX signal mask: the
+# wrapper declines there (-38, since 6.8.1; it was undefined). agnos's sigprocmask takes its own `how`
+# values (0 = BLOCK, 1 = UNBLOCK), so there the file is a named SKIP (assert_skip).
 #
 # ⛔ WHY (6.7.12). On macOS sys_sigprocmask returned -78 (no Mach-O route), so the exec family
 # could not empty a mask inherited from a launcher (issues/2026-10-11-macos-exec-child-keeps-
@@ -113,7 +113,13 @@ fn main(): i64 {
     #endif
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    assert_skip("Windows: no POSIX signal mask (no sys_sigprocmask on PE)");
+    test_group("Windows: no POSIX signal mask, and no answer that says one was set");
+    var wset[8];
+    var wold[8];
+    store64(&wset, 16384);
+    store64(&wold, 0 - 1);
+    assert_eq(sys_sigprocmask(0, &wset, &wold), 0 - 38, "sys_sigprocmask declines (-38)");
+    assert_eq(load64(&wold), 0 - 1, "  …and leaves the old-mask buffer as it was");
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
     assert_skip("agnos: sigprocmask takes its own how values (its ABI)");

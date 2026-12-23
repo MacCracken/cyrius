@@ -23,14 +23,19 @@ include "lib/syscalls.cyr"
 include "lib/sys.cyr"
 
 fn main(): i64 {
-    # ⚠ WINDOWS: the PE peer (lib/syscalls_windows.cyr) defines NO credential syscalls at
-    # all — there is no getuid/geteuid on Win32, identity comes from OpenProcessToken. Without
-    # this guard the file does not COMPILE for PE and the release gate's cass leg goes RED,
-    # which is exactly what happened on the first run of this test. Say the skip out loud
-    # rather than reporting a silent pass.
+    # ⚠ WINDOWS: there is no getuid/geteuid on Win32 — identity comes from OpenProcessToken — so
+    # the four wrappers decline with -38 there (since 6.8.1; until then they were undefined and this
+    # file did not compile for PE without its guard). What matters is that none answers 0: that is
+    # root. CHANGELOG [6.8.1]
     var _armed = 0;
 #ifdef CYRIUS_TARGET_WIN
-    println("SKIP: windows peer defines no getuid/geteuid (identity is OpenProcessToken)");
+    alloc_init();
+    test_group("Windows: no user or group id, and no answer that reads as root");
+    assert_eq(sys_getuid(), 0 - 38, "sys_getuid declines (-38)");
+    assert_eq(sys_geteuid(), 0 - 38, "sys_geteuid declines (-38)");
+    assert_eq(sys_getgid(), 0 - 38, "sys_getgid declines (-38)");
+    assert_eq(sys_getegid(), 0 - 38, "sys_getegid declines (-38)");
+    assert_eq(is_root(), 0, "is_root() is 0");
     _armed = 1;
 #endif
 #ifdef CYRIUS_TARGET_AGNOS

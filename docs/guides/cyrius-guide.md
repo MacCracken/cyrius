@@ -12637,6 +12637,16 @@ compile without being routed.
 > (EPERM) through 6.7.19; they answer -38 since 6.7.20 (6.7.20's D17), as the peer's
 > other declines do (`tests/tcyr/crossos/pe_unrouted_stubs_answer_enosys.tcyr`).
 
+Every `sys_*` wrapper that `lib/syscalls.cyr` gives Linux and macOS is there on Windows (6.8.1; 46
+were undefined, so a build that reached `sys_recvmsg`, `sys_fstat` or `sys_getuid` was refused).
+`sys_clock_gettime` is real. Every other one of them answers -38 and writes nothing, never 0:
+`sys_getuid()` is not 0, which is root. The `*at` family declines whole, `AT_FDCWD` included; the
+calls by path (`sys_open`, `sys_mkdir`, `sys_unlink`) are real. `sys_readlink` alone stays undefined,
+because `readlink("/proc/self/exe")` would compile and quietly find nothing. The helpers with no
+`sys_` prefix (`is_err`, `sigset_new`, `epoll_event_new`, ...) and the constants those calls take
+(`SIG_BLOCK`, `EPOLLIN`, ...) are not defined on Windows.
+`tests/gates/platform/peer_wrapper_census.sh` compares the targets' lists.
+
 ### Win64 MS-x64 ABI Details
 
 Cyrius PE code follows the Microsoft x86_64 ABI precisely:
@@ -13381,7 +13391,7 @@ The rules, in order:
    Portable code calls `clock_now_ns()` / `sleep_ms()` / `thread_create()` / `sys_fork()`
    instead — or, for the clock alone, `sys_clock_monotonic_ns()`,
    which `lib/syscalls.cyr` has on every target since 6.7.22 and which `clock_now_ns` is.
-   `sys_clock_gettime(clk, ts)` (Linux, macOS, cx) keeps Linux's contract on both Macs: Linux's
+   `sys_clock_gettime(clk, ts)` (Linux, macOS, cx; Windows since 6.8.1) keeps Linux's contract on both Macs: Linux's
    clock ids (Darwin's `CLOCK_MONOTONIC` is 6, and its 1 is no clock) and a filled timespec.
    ⭐ 6.7.12: `sys_sigprocmask(how, set, oldset)` is real on both Macs (it returned -78, so code
    that relied on that now gets 0). It changes the calling thread's mask, as on Linux: it is
