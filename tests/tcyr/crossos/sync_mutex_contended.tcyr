@@ -94,6 +94,9 @@ fn _cm_ref_syscall(cell): i64 {
 # What the reference returns when it really went through the kernel — from each OS's own
 # contract (futex(2), Darwin's ulock, WaitForSingleObject), not from a measurement.
 fn _cm_ref_expect(): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_agnos_threads() == 0) { return 0 - 1; }     # a kernel before 1.58.0: its answer to an unknown number
+    #endif
     #ifdef CYRIUS_TARGET_LINUX
     return 0;
     #endif
