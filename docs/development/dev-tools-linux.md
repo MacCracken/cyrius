@@ -200,6 +200,8 @@ ulimit -c 0; qemu-riscv64 ./prog
 
 The self-host in two steps: `r0` is the compiler for riscv64 built here, `r1` is what it builds of itself. They are the
 same bytes.
+`tests/gates/platform/riscv64_selfhost_qemu.sh` holds it, on a CPU with RV64GC and nothing more too, and CI's
+`riscv64` job runs it.
 
 ```sh
 cat src/main_riscv64.cyr | build/cycc_riscv64 > r0 && chmod +x r0
