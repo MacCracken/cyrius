@@ -3593,9 +3593,10 @@ var _rdepth = 0;
 # at f64 were refused "over 256 levels" with no level of the source over 2 deep. Each instance's body is counted from 0
 # (`_rd_inst_enter`), and what does bound a chain is the native stack: `_rd_enter` refuses once the parse is more than
 # 6 MB (`_RD_STACK`) below the first frame it saw (`_rd_sp0`) — 2 MB under the 8 MB stack of Linux, macOS and
-# aarch64 and of PE's reserve, the margin for the frames between two checks. An instance level costs ~20 KB, so
-# ~300 links compile. A counter, not this probe, still bounds lexical nesting: hostile source is refused at 256
-# exactly as before. The compiler runs natively on every host (cycc_cx too; only its OUTPUT runs on cxvm), so the
+# aarch64 and of PE's reserve, the margin for the frames between two checks. An instance level costs about 2.7 KB of
+# x86_64 stack (~20 KB at 6.7.16), so about 2,300 links compile (6.8.2: 1,900 with the Windows compiler, 2,900 with
+# the aarch64 and riscv64 ones). A counter, not this probe, still bounds lexical nesting: hostile source is refused at
+# 256 exactly as before. The compiler runs natively on every host (cycc_cx too; only its OUTPUT runs on cxvm), so the
 # stack is the one downward-growing native stack the 6.5.19 note above asked for. CHANGELOG [6.7.16]
 var _rd_sp0 = 0;
 var _rd_inst = 0;   # how many generic instances the parse is inside

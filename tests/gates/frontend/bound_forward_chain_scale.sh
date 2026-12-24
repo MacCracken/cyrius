@@ -33,7 +33,7 @@
 #
 # ROWS: T1 a 1500-deep chain never called (each base is judged at its definition) in source order, T2 defined deepest
 # first (the first judgement walks the whole chain), T3 the filed 3000-deep chain called at f64, whose one error is
-# the instance-nesting refusal (no definition refused) — since 6.7.16 the stack bound's (`_rd_enter`: about 300 links
+# the instance-nesting refusal (no definition refused) — since 6.7.16 the stack bound's (`_rd_enter`: about 2,300 links
 # instantiate before it; trait_bounds_checked.sh F14d-F14g).
 #
 # MUTATION PROOF (2026-10-18, a one-edit scratch copy of src/ each, CYCC= its cycc): `_bbm_get` answering -1 (no memo,

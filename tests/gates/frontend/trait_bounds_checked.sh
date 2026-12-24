@@ -65,7 +65,7 @@
 #      (issues/archived/2026-10-18-generic-forwarding-chain-hits-instance-nesting-cap.md). An instance is parsed nested inside
 #      the call that reaches it, and each link spent two of the parser's 256 levels: the filed 122-link chain was
 #      "nesting too deep (over 256 levels)". An instance's body counts its own levels (`_rd_inst_enter`) and the
-#      stack bounds the chain (`_rd_enter`: 6 MB, ~300 links). On x86 the enclosing fn's jump-target table (1023) held
+#      stack bounds the chain (`_rd_enter`: 6 MB, ~2,300 links). On x86 the enclosing fn's jump-target table (1023) held
 #      every nested instance's targets — ~190 links were "function exceeds 1023 jump targets (x86 LASE cap)" — and an
 #      instance's range is now opaque there instead (`_jt_merge`, `_jir_in`; the sibling shape, many generics
 #      instantiated in one fn, is jump_target_cap.sh). F14d a 3000-deep chain: refused ONCE by the stack bound, naming
@@ -74,6 +74,9 @@
 #      Mutants (2026-10-20, a one-edit scratch copy of src/ each, CYCC= its cycc): no `_rd_inst_enter` reset -> RED
 #      F14d F14e F14f F14g ("over 256 levels"); no stack bound -> RED F14d (rc 139); the 6.3.35 merge back (an
 #      instance's targets into the enclosing table, no opaque range) -> RED F14f F14g ("1023 jump targets").
+#      F14d also counts how many links fit before the refusal, at least 1,800: the figure the guide gives, and what a
+#      longer frame in the parser takes away. Re-run by programs/dev/mutate.cyr. CHANGELOG [6.8.2]
+# mutant: half_the_stack src/common/util.cyr - "var _RD_STACK = 6291456;" => "var _RD_STACK = 3145728;" -> "a link's frames grew"
 #   BC (6.7.14) A BOUNDED CALL ON A STRUCT CARRIER'S T FIELD: `b.v.show()` with `b: Box<T>` (`v: T`), `T: Show`, was
 #      no bounded site (only a name declared `T` / `*T` was), so 6.7.11's carrier rule counted it a struct use: the
 #      base was the stub, and `gs(bi)` with `bi: Box<i64>` was refused although `impl Show for i64` exists. The call
@@ -506,6 +509,8 @@ if [ "$rc" -eq 0 ]; then bad "F14d: a 3000-deep chain at f64: BUILT (the stack b
 elif [ "$rc" -ne 1 ]; then bad "F14d: a 3000-deep chain at f64: rc $rc (a signal? want the refusal, rc 1)"
 elif [ "$(grep -c '^error' "$T/f14d.err")" -ne 1 ] || ! grep -q "nesting too deep ([0-9]* generic instances, each parsed inside the call that reaches it, used over 6 MB of the compiler's stack)" "$T/f14d.err"; then
     bad "F14d: a 3000-deep chain at f64: not the stack bound's refusal alone: $(grep '^error' "$T/f14d.err" | head -2 | tr '\n' '|')"
+elif [ "$(sed -n 's/.*(\([0-9]*\) generic instances.*/\1/p' "$T/f14d.err")" -lt 1800 ]; then
+    bad "F14d: a 3000-deep chain at f64: only $(grep -o '[0-9]* generic instances' "$T/f14d.err") fit in the 6 MB (about 2,300 since 6.8.2, the guide's figure; bound 1800): a link's frames grew"
 else ok "F14d: a 3000-deep chain at f64: the stack bound's refusal alone, $(grep -o '[0-9]* generic instances' "$T/f14d.err") (no definition refused); its time is bound_forward_chain_scale.sh"; fi
 # F14e: the filed repro, verbatim (its generator, n = 122): `describe` bounded, o0 -> describe, main's own return.
 filedchain() { n=$2; { echo 'trait Show { fn show(self): i64; }'
