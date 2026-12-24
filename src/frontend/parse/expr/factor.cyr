@@ -985,7 +985,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
         PCMPE(S);
         if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); }
         var _pfk = _paren_pre(S);
-        STI(S, GTI(S) + 1);
+        _paren_step(S);
         _paren_post(S, _pfk);   # 6.6.10: `(builtin(..))` is still its result; 6.7.3 `(a < b)` a boolean
         _cfo = 0;
         return 0;

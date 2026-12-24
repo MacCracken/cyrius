@@ -96,6 +96,7 @@
 #   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
 #       loop; I4 I5 the controls
 #       C3 C4 (6.8.2): a const's open `(` ran on past every error below
+#   N   6.8.2: an open `(` leaves the statement's `;` and an if's `{`: in another `(` (N1, N2)
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -166,6 +167,8 @@
 # mutant: resync_at_any_union src/common/util.cyr _sync_kw_at "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 1; }" => "return 1;" -> "I5 "
 # mutant: resync_after_semi src/common/util.cyr _sync_kw_at "if (TOKTYP(S, k - 1) == 5) { return 1; }" => "" -> "I6 "
 # mutant: const_paren_deep src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "if (t == 13) { d = d + 1; }" => "if (t == 13 || t == 10) { d = d + 1; }" -> "C3 "
+# mutant: paren_takes_semi src/frontend/parse/expr/wide.cyr _paren_step "if (PEEKT(S) != 11) {" => "if (PEEKT(S) == 0 - 1) {" -> "N1 "
+# mutant: paren_takes_brace src/frontend/parse/expr/wide.cyr _paren_step " || PEEKT(S) == 13" => "" -> "N2 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -1197,8 +1200,27 @@ var b = yy;
 error:<source>:3:9: $UY
 error:<source>:4:22: $UZ"
 
-# The corpus floor: 136 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 545 ] || bad "floor: $((pass + fail)) row-legs ran (floor 545) - rows or legs were lost"
+# ---- N: an open `(` (`_paren_step`, `_tup_unclosed`, src/frontend/parse/expr/wide.cyr)
+row N1 "two open, the next statement an if" 'fn f(): i64 {
+    var p = ((1 + 2;
+    if (p == 3) { return yy; }
+    return xx;
+}
+'"$UG" "error:<source>:2:20: expected ')', got ';'
+error:<source>:3:26: $UY
+error:<source>:4:12: undefined variable 'xx' (missing include or enum?)
+error:<source>:6:22: $UZ"
+row N2 "an if's condition" 'fn f(): i64 {
+    if ((1 == 1 { return yy; }
+    return xx;
+}
+'"$UG" "error:<source>:2:17: expected ')', got '{'
+error:<source>:2:26: $UY
+error:<source>:3:12: undefined variable 'xx' (missing include or enum?)
+error:<source>:5:22: $UZ"
+
+# The corpus floor: 138 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 553 ] || bad "floor: $((pass + fail)) row-legs ran (floor 553) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

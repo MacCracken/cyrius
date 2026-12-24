@@ -41,6 +41,13 @@ fn _paren_pre(S): i64 {
     if (_iel_is(S) == 1) { k = k + 256; }
     return k;
 }
+# The factor's `)`, stepped. Where another token stands there (reported) a recovery point or a `{` is left: `var p = ((1 +
+# 2;` stepped the `;` for the inner `)`, the outer one then the `if` below it, whose `}` ended the fn. CHANGELOG [6.8.2]
+fn _paren_step(S): i64 {
+    if (PEEKT(S) != 11) { if (_sync_stop_at(S) == 1 || PEEKT(S) == 13) { return 0; } }
+    STI(S, GTI(S) + 1);
+    return 0;
+}
 fn _paren_post(S, k): i64 {
     if ((k & 15) != 0) { _fbr_ti = GTI(S); }
     if ((k & 16) != 0) { _bxr_ti = GTI(S); }
