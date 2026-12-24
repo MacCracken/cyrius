@@ -372,7 +372,9 @@ fn _distlib_own_peers(paths, lib, leaf, path): i64 {
     return 0;
 }
 
-# Echo to stderr the lines of a captured compiler stream that contain `error` (at most 8).
+# Echo to stderr the lines of a captured compiler stream that contain `error` (at most 8). Every caller
+# expects undefined fns, so cycc_cx's refusal of them is not one (_distlib_cx_undef_only); the other
+# compilers only warn of them. CHANGELOG [6.8.2]
 fn _distlib_show_errors(buf, n): i64 {
     var shown = 0;
     var p = 0;
@@ -385,7 +387,7 @@ fn _distlib_show_errors(buf, n): i64 {
             if (memeq(buf + q, "error", 5) == 1) { hit = 1; }
             q = q + 1;
         }
-        if (hit == 1) {
+        if (hit == 1 && _distlib_cx_undef_line(buf + p, e - p) == 0) {
             _ew("  ");
             sys_write(STDERR_FD, buf + p, e - p);
             _ew("\n");

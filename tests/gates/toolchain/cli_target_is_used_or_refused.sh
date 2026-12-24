@@ -21,6 +21,8 @@
 #   N  a name that is no target: every name there is, and the option that is meant when it is another word for one
 #   X  a .cyx with another target; fuzz --poison with cx; self and pulsar, which take no target
 #   C  capacity reads the tables of the named target's compile; check --target=js asks the TypeScript front end
+#   D  distlib and publish --target=cx check the bundle with cycc_cx: a fn the consumer supplies is no defect there, as
+#      it is none for any other target; a construct cx refuses is, and so is a name the stdlib retired
 #   W  (wine) cyrius.exe: run and test under cx, js refused
 #
 # The box needs qemu-user and wine for the rows of those programs. Without one its rows are the named refusal, which is
@@ -37,6 +39,9 @@
 # mutant: js_as_cyrius cbt/commands/check.cyr cmd_check "if (_js_target == 1) { r = _emit_js(actual, ck_out); }" => "if (_js_target == 7) { r = _emit_js(actual, ck_out); }" -> "C2"
 # mutant: cyx_any_target cbt/commands/build_run.cyr cmd_run "        if (_cli_cyx_refuses_target(source) == 1) { return 1; }\n" => "" -> "X1"
 # mutant: win_capture cbt/build.cyr _win_run_timed "wbuf = _win_cmdline_cap(path, wcap, by);" => "wbuf = _win_cmdline_cap(path, wcap, 0);" -> "W2"
+# mutant: cx_undef_is_a_defect cbt/commands/distlib/distlib.cyr _distlib_selfcheck "            if (check_r != 0 && _cx_target == 1) { check_r = _distlib_cx_undef_only(dl_errf); }\n" => "" -> "D1"
+# mutant: cx_any_error_passes cbt/commands/distlib/distlib.cyr _distlib_cx_undef_only "if (_distlib_cx_undef_line(b + p, e - p) == 0) { return 1; }" => "" -> "D2"
+# mutant: cx_expected_line_said cbt/commands/distlib/unit.cyr _distlib_show_errors "if (hit == 1 && _distlib_cx_undef_line(buf + p, e - p) == 0) {" => "if (hit == 1) {" -> "D2"
 # mutant: late_tools cbt/cyrius.cyr main "        if (_cx_tools(cmd) != 0) { return 1; }\n" => "" -> "M3"
 set -eu
 
@@ -321,6 +326,30 @@ is "C2 check --target=js of TypeScript" "0 ok: g.ts" "$RC $(cat "$T/out")"
 cy check --target=js b.ts
 is "C2 and of a file that is none" "1 1" "$RC $(errs "error: b.ts (compiler exit 1)")"
 
+echo "D: a bundle checked for cx:"
+mkdir -p "$T/d/src" "$CYRIUS_HOME"
+cp -r "$ROOT/lib" "$CYRIUS_HOME/lib"
+printf '[package]\nname = "dl"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cyr"]\n\n[deps]\nstdlib = ["string", "math"]\n' > "$T/d/cyrius.cyml"
+# dl <the body of src/a.cyr> <verb...>: the CLI in that project; publish finds no repository to tag
+dl() {
+    printf "$1" > "$T/d/src/a.cyr"; shift; rm -rf "$T/d/dist"
+    RC=0; ( cd "$T/d" && GIT_DIR="$T/none.git" timeout 300 "$CLI" "$@" ) > "$T/out" 2> "$T/err" < /dev/null || RC=$?
+}
+HOOK='fn dl_f(): i64 { return consumer_hook(1); }\n'
+for v in distlib publish; do
+    dl "$HOOK" $v
+    c0=$RC
+    dl "$HOOK" $v --target=cx
+    is "D1 $v: a fn the consumer supplies" "0 0 1 0 1" "$c0 $RC $(errs '  consumer_hook (every target)') $(grep -c 'error' "$T/err" || true) $(grep -c '^fn dl_f' "$T/d/dist/dl.cyr" || true)"
+done
+SIN='fn dl_g(x): f64 { return f64_sin(x); }\n'
+dl "$HOOK$SIN" distlib
+c0=$RC
+dl "$HOOK$SIN" distlib --target=cx
+is "D2 a construct cx refuses, beside such a fn: it alone is named" "0 1 1 2" "$c0 $RC $(grep -c 'not yet supported on the cx bytecode target' "$T/err" || true) $(grep -c 'error' "$T/err" || true)"
+dl 'fn dl_f(): i64 { return payload(1); }\n' distlib --target=cx
+is "D3 a name the stdlib retired" "1 1" "$RC $(errs 'error: distlib: the bundle calls a RETIRED stdlib name: dist/dl.cyr')"
+
 if command -v wine > /dev/null 2>&1; then
     echo "W: cyrius.exe:"
     mkdir -p "$T/win"
@@ -342,7 +371,7 @@ else
 fi
 
 [ "$GATE_FAILS" = 0 ] || { echo "FAIL: $G: $GATE_FAILS of $((GATE_FAILS + GATE_ROWS)) rows failed"; exit 1; }
-[ "$GATE_ROWS" -ge 45 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran"; exit 1; }
+[ "$GATE_ROWS" -ge 50 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran"; exit 1; }
 # shellcheck disable=SC2086
 [ -z "$LEFT" ] || LEFT="; this box starts no program of: $(printf '%s\n' $LEFT | LC_ALL=C sort -u | tr '\n' ' ')(each named, by the CLI)"
 echo "PASS: $G: $GATE_ROWS rows$LEFT"
