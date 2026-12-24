@@ -1712,12 +1712,7 @@ fn _dl_inner_fill(S): i64 {
     var i = 0;
     while (i < n) {
         var k = TOKTYP(S, i);
-        if (own == 1) { if (vec_len(stk) == 1) { if (_gv_own_end(S, i, vt) == 1) { vec_pop(stk); } } }
-        if (vec_len(stk) == 0) {
-            own = 0;
-            if (k == 3) { vt = i; }
-            if (k == 13) { if (vt >= 0) { if (_gv_own_brace(S, vt) == i) { own = 1; } } }
-        }
+        if (own == 1) { if (vec_len(stk) == 1) { if (_gv_own_end(S, i, vt) == 1) { vec_pop(stk); own = 0; } } }
         if (k == 10 || k == 28) { pd = pd + 1; }
         elif (k == 11 || k == 29) { if (pd > 0) { pd = pd - 1; } }
         elif (k == 13) {
@@ -1726,9 +1721,14 @@ fn _dl_inner_fill(S): i64 {
             # code holds none in a parameter list. It read as a block. CHANGELOG [6.7.17]
             if (pend == 1) { if (pd >= ppd) { c = 3; pend = 0; } }
             if (pend == 2) { if (pd == ppd) { c = 0; pend = 0; } }
+            if (vt >= 0) { if (vec_len(stk) == 0) {
+                    own = 0;
+                    if (_gv_own_brace(S, vt) == i) { own = 1; } else { vt = 0 - 1; }   # its first top-level `{`, or none
+                } }
             vec_push(stk, c);
         }
         elif (k == 14) { if (vec_len(stk) > 0) { vec_pop(stk); } }
+        elif (k == 3) { if (vec_len(stk) == 0) { vt = i; } }
         elif (k == 5) { if (pd == ppd) { pend = 0; } }
         elif (k == 32) { if (TOKTYP(S, i + 1) == 2) { pend = 1; ppd = pd; } }
         elif (k >= 40) {

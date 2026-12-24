@@ -109,7 +109,7 @@
 # second error at the stray tail); ZB5 ZB6 green.
 #
 # mutant: own_brace_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (_gv_own_brace(S, sti) >= 0) { bd = 0 - 1; }" => "" -> "U2 "
-# mutant: walk_stays_in src/frontend/parse/fn/def.cyr _dl_inner_fill "{ own = 1; }" => "{ }" -> "U1 "
+# mutant: walk_stays_in src/frontend/parse/fn/def.cyr _dl_inner_fill "{ own = 1; } else" => "{ } else" -> "U1 "
 # mutant: walk_no_keyword src/frontend/parse/decl/gvar.cyr _gv_own_end "return _gv_entry_cut(S, sti);" => "return 0;" -> "U9 "
 # mutant: element_said_too src/frontend/parse/decl/static_init.cyr _gai_val "if (et == 5 || et == 12) { _gai_ok = 2; return 0; }" => "" -> "U7 "
 # mutant: wrap_blames_literal src/frontend/parse/expr/undef.cyr _slit_stray "if (_slit_unclosed(S, ti, e) == 0) {" => "if (1 == 1) {" -> "U5 "
