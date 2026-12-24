@@ -2541,9 +2541,9 @@ _chk_gate "$ROOT/tests/gates/platform/darwin_syscall_literals_routed.sh"
 # sys_sched_kicks answered -38 there. Controls + mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/platform/macos_declines_answer_darwin_enosys.sh"
 
-# 6.6.10 (bite 14) — the WHOLE .tcyr corpus compiles for PE, x86 Mach-O, arm64 Mach-O and agnos,
-# or the file is on that leg's allowlist, and the allowlists only SHRINK (an allowlisted file that
-# compiles is a FAIL too). Nothing cross-built tests/tcyr outside crossos/: 9 PE, 1 Mach-O and 37
+# 6.6.10 (bite 14) — the WHOLE .tcyr corpus compiles for PE, x86 Mach-O, arm64 Mach-O, agnos and
+# (6.8.2) riscv64, or the file is on that leg's allowlist, and the allowlists only SHRINK (an
+# allowlisted file that compiles is a FAIL too). Nothing cross-built tests/tcyr outside crossos/: 9 PE, 1 Mach-O and 37
 # agnos files did not compile. Axis 0 (a never-compiles and an always-compiles fixture per leg) and
 # a 350-file floor keep it from reading nothing. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/toolchain/tcyr_corpus_cross_compiles.sh"
