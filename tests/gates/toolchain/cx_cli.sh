@@ -13,7 +13,7 @@
 #       whatever the selector says. It was built by cycc_aarch64, did not start, and stayed in build/.
 # mutant: cxvm_cross cbt/build.cyr _ensure_cxvm "var cc = _cc_default();" => "var cc = current_cc();" -> "run --aarch64 of a .cyx"
 # Re-run by programs/dev/mutate.cyr (6.7.22): (7)'s mutation.
-# mutant: cx_flags_lost cbt/build.cyr _emit_cx "sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0));" => "sys_execve(cc, _run_argv(cc, vec_new(), 0), _envp);" -> "build --target=cx --pie"
+# mutant: cx_flags_lost cbt/build.cyr _emit_cx "sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0))" => "sys_execve(cc, _run_argv(cc, vec_new(), 0), _envp)" -> "build --target=cx --pie"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
