@@ -101,6 +101,9 @@ else echo "  SKIP: H5 (no bash on this host)"; fi
 
 if command -v wineserver > /dev/null 2>&1; then
     mkdir "$D/real"
+    # A server dir is named from the prefix's inode, and a killed run leaves its own behind: at a reused inode its old
+    # socket read as "started", the teardown ran before the server did, and the row was red now and then under load.
+    rm -rf "$(sdir "$D/real")"
     WINEPREFIX="$D/real" HOME="$D" XDG_CACHE_HOME="$D/.cache" wineserver -f -p > /dev/null 2>&1 &
     SRV=$!
     n=0; while [ ! -S "$(sdir "$D/real")/socket" ] && [ "$n" -lt 100 ] && kill -0 "$SRV" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
