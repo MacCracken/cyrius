@@ -72,6 +72,11 @@
 # mutant: floor_unread scripts/cross-os-selfhost.sh _co_corpus_floor "[ \"$1\" -ge \"$_cfl\" ]" => "true" -> "row R1"
 # mutant: floor_not_a_number scripts/cross-os-selfhost.sh _co_corpus_floor "return 1 ;; esac" => "return 0 ;; esac" -> "row R4"
 # mutant: floor_not_asked scripts/cross-os-selfhost.sh - "    _co_corpus_floor \"$SEL_N\" || exit 1\n" => "" -> "row R5"
+# 6.8.2 — A FILE THAT DOES NOT COMPILE IS A FAILURE, BY NAME. The 6.8.1 board leg had two classes of files riscv64 could
+# not build yet, counted apart. Every file compiles there now, so a class for the others would only hide one that stopped.
+# Row J: a file the compiler refuses, beside one that passes, is failed and named, on every host the runner serves.
+# CHANGELOG [6.8.2]
+# mutant: unbuilt_file_passed_over scripts/cross-os-libtest-runner.sh - "    [ -s _lt ] || ok=0\n" => "    [ -s _lt ] || { sk=$((sk + 1)); continue; }\n" -> "row J"
 # mutant: listed_file_missing scripts/cross-os-libtest-runner.sh - "[ -f \"$t\" ] || { echo \"__LIBTEST_NOFILE__ $t\"; exit 3; }" => ":" -> "row L2"
 set -eu
 
@@ -110,6 +115,9 @@ EXIT0='include "lib/assert.cyr"\nvar r1 = assert_eq(2 + 2, 4, "right");\nvar r2 
 SKIPONLY='include "lib/assert.cyr"\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
 SKIPMIX='include "lib/assert.cyr"\nvar r1 = assert_eq(2 + 2, 4, "arithmetic");\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
 SKIPEXIT3='include "lib/assert.cyr"\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, 3);\n'
+
+# 6.8.2: the compiler refuses it.
+BROKEN='include "lib/assert.cyr"\nvar r1 = assert_eq(not_declared_anywhere, 4, "never compiled");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
 
 # _row <id> <dir> <want-pass> <want-fail> <runner> <file-spec>...
 # Each file-spec is "name:BODYVAR". The summary's third field (6.7.21's skip count) must equal
@@ -174,6 +182,10 @@ _row H gh 1 0 "$RUNNER" "skipmix:SKIPMIX"
 _real H gh/skipmix.tcyr 1
 # I — 6.7.21: every row a skip, but the process exits 3 -> a failure, never a SKIP.
 _row I gi 0 1 "$RUNNER" "skipexit3:SKIPEXIT3"
+# J — 6.8.2: a file that does not compile is a failure and named; the one beside it still counts.
+_row J gj 1 1 "$RUNNER" "broken:BROKEN" "good:REAL"
+printf '%s\n' "$_ROW_OUT" | grep -qx '__LIBTEST_FAILED__ gj/broken.tcyr' \
+    || bad "row J: the file that does not compile is not named in __LIBTEST_FAILED__"
 
 # L — 6.8.1: LT_LIST runs what it names and nothing else; what it cannot run it never sums up.
 printf 'tests/tcyr/gl/good.tcyr\n' > "$D/_cyaud/lt_one"
@@ -344,7 +356,7 @@ else
 fi
 
 # Anti-vacuity: the floor is DERIVED from this file's own row calls.
-WANT=$(grep -cE '^_row [A-I] ' "$0")
+WANT=$(grep -cE '^_row [A-J] ' "$0")
 [ "$NROWS" -ge "$WANT" ] || bad "only $NROWS rows ran; this file spells $WANT"
 
 if [ "$NFAIL" -gt 0 ]; then
