@@ -236,7 +236,7 @@ fn _tok_enclosing_fn(S, ti): i64 {
     if (k < 0) { return k; }
     if (_tef_s >= ti) { return k; }   # `ti` in the signature: no `{` `;` `}` between
     if (TOKTYP(S, _tef_s) != 13) { return 0 - 1; }
-    if (_tef_c < 0) { _tef_c = _tef_close(S, _tef_s, n); }
+    if (_tef_c < 0) { _tef_c = _tok_skip_block(S, _tef_s, n); }
     if (_tef_c > ti) { return k; }
     return 0 - 1;
 }
@@ -266,21 +266,6 @@ fn _tef_set(S, k, ti, n): i64 {
         j = j + 1;
     }
     return k;
-}
-# The `}` closing the `{` at token `b`, else the token count `n`.
-fn _tef_close(S, b, n): i64 {
-    var d = 0;
-    var j = b;
-    while (j < n) {
-        var t = TOKTYP(S, j);
-        if (t == 13) { d = d + 1; }
-        if (t == 14) {
-            d = d - 1;
-            if (d == 0) { return j; }
-        }
-        j = j + 1;
-    }
-    return n;
 }
 # Token `i` rewritten in place from type `t` to `v` (`_opp_put`, through `_aft_tok_set`): the memo ends when the
 # rewrite can move what it holds — a fn token or the `*` before one, a `{` or `}`, or a `;` at or before `_tef_s`.

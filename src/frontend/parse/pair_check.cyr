@@ -289,8 +289,10 @@ fn _warn_mixed_pair_returns(S): i64 {
     var i = 0;
     var encl = 0 - 1;     # the top-level fn whose body the walk is in (for a closure's message)
     var ea = 0 - 1;       # ...and its `fn` token, where a closure's names resolve (captures)
+    var br = _br_new();
     while (i < n) {
         var t0 = TOKTYP(S, i);
+        if (br != 0) { if (_br_left(S, i, br) > 0) { d = vec_len(br); } }   # 6.8.2
         if (t0 == 13) {
             # every closure body, at any depth, is its own unit (see `_warn_closure_block`)
             if (_tok_is_closure_body(S, i) == 1) {

@@ -1637,7 +1637,7 @@ fn _bnd_sites(S, fi, open): i64 {
     _bnr_n = 0;
     _gs_params(S, fi, open);   # 6.7.16 (D102): the stub scan's tables for `_bnr_uvar`; `_gen_record` builds them again
     var i = open + 1;
-    var n = GTCNT(S);
+    var n = _blk_n(S, i);
     var d = 0;
     while (i < n) {
         var t = TOKTYP(S, i);
@@ -1930,7 +1930,7 @@ fn _bbm_grow(fi): i64 {
 fn _bbs_struct(S, fi, tp): i64 {
     var i = _gen_def_open(S, fi);
     if (i < 0) { return 0; }
-    var n = GTCNT(S);
+    var n = _blk_n(S, i);
     var d = 0;
     var inb = 0;
     while (i < n) {

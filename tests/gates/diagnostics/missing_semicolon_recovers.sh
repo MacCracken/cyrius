@@ -88,6 +88,8 @@
 #       ... and every walk leaves a literal with no `}` in one place (`_br_left`, src/frontend/parse/pair_scan.cyr): U15 - U20 a
 #       const, a method, a trait and an impl below one; U23 U24 one in a literal and in an assignment, refused there besides
 #       U21 U22 one in a closure initializer (every later error was lost), U25 in a const; U35 the next declaration on its line
+#       U26 - U28, U34, U38 - U47 what a walk of one body or of the program took from below it: a generic no i64 instance
+#       compiles, a pair fn, a `mod` file, a late impl's method, a generic's variables, a closure's fn, an `await`
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -130,6 +132,20 @@
 # mutant: literal_of_var_only src/frontend/parse/pair_scan.cyr _br_lit "if (p == 4 || p == 10 || p == 31 || p == 33) { return 1; }" => "if (p == 4) { if (TOKTYP(S, h - 3) == 3) { return 1; } }" -> "U24 "
 # mutant: const_runs_on src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "                d = vec_len(br);\n" => "" -> "U25 "
 # mutant: same_line_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (bd == 0) { if (t != 5) { return 0; } }" => "" -> "U35 "
+# mutant: stub_runs_on src/frontend/parse/fn/def.cyr _fn_b3_stub "if (GTI(S) == _b3_n - 1) { break; }" => "" -> "U26 "
+# mutant: pair_scan_stays_in src/frontend/parse/pair_scan.cyr _pair_prescan "d = d - _br_left(S, i, br);" => "" -> "U27 "
+# mutant: mod_skip_runs_on src/frontend/parse/fn/def.cyr _dl_skip_at "if (k == 13) {   # 6.8.2" => "if (k == 0 - 1) {   # 6.8.2" -> "U28 "
+# mutant: late_impl_names src/frontend/parse/fn/def.cyr _dl_quiet "d = d - _br_left(S, i, br);" => "" -> "U34 "
+# mutant: generic_pointers src/frontend/parse/fn/generic.cyr _gtd_ptr "_blk_n(S, o)" => "GTCNT(S)" -> "U38 "
+# mutant: generic_pointer_pairs src/frontend/parse/fn/generic.cyr _gtd_pp "_blk_n(S, o)" => "GTCNT(S)" -> "U39 "
+# mutant: generic_vars src/frontend/parse/fn/generic.cyr _gtd_walk "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U40 "
+# mutant: generic_scan src/frontend/parse/fn/def.cyr _gs_scan_w "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U41 "
+# mutant: generic_bounds src/frontend/parse/fn/traits.cyr _bbs_struct "_blk_n(S, i)" => "GTCNT(S)" -> "U42 "
+# mutant: bounded_sites src/frontend/parse/fn/traits.cyr _bnd_sites "_blk_n(S, i)" => "GTCNT(S)" -> "U43 "
+# mutant: generic_rebinds src/frontend/parse/fn/def.cyr _rbn_scan "_blk_n(S, o)" => "GTCNT(S)" -> "U44 "
+# mutant: fn_of_token src/frontend/parse/types/tuple.cyr - "_tok_skip_block(S, _tef_s, n)" => "_slit_close(S, _tef_s)" -> "U45 "
+# mutant: closure_owner src/frontend/parse/pair_check.cyr _warn_mixed_pair_returns "if (_br_left(S, i, br) > 0) { d = vec_len(br); }" => "" -> "U46 "
+# mutant: await_ahead src/frontend/parse/fn/impl.cyr _body_toks "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U47 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -891,10 +907,15 @@ const K = 4;
 fn g(q: *Q): i64 { return q.a + K + zz; }
 syscall(60, 0);
 '
+UH='fn half(x: f64): f64 { return x; }
+'
 UT4='trait T4 { fn n(self): i64; }
 impl T4 for R { fn n(self): i64 { return 1; } }
 fn h<X: T4>(x: X): i64 { return x.n(); }
 fn g(d: dyn T4): i64 { return d.n() + zz; }
+'
+UL='var k = 1;
+k = 2;
 '
 rowa U15 "a const below it" "$UF"'var p = P { 1, 2, 3 ;
 '"$UC" "error:<source>:2:21: expected '}', got ';'
@@ -946,13 +967,113 @@ error:<source>:5:37: $UZ"
 row U25 "a const's" 'const C = P { 1, 2, 3 ;
 '"$UF""$UQ" "error:<source>:1:11: unknown name 'P' in a const context
 error:<source>:5:37: $UZ"
+row U26 "one in a generic no i64 instance compiles: the fns below are not in it" "$UF""$UR"'trait T { fn n(self): i64; }
+impl T for R { fn n(self): i64 { return 1; } }
+fn f<X: T>(x: X): i64 { '"$UB"'
+fn h<X: T>(x: X): i64 { return x.n(); }
+fn g(): i64 { var r = R { 1 }; return h(r) + zz; }
+syscall(60, g());
+' "error:<source>:7:46: $UZ
+error:<source>:5:45: expected '}', got ';'"
+rowa U27 "a pair fn below, called above its definition" 'include "lib/result.cyr"
+'"$UF"'fn f(): i64 { '"$UB"'
+fn qa(x) { var v = qb(x)?; return v; }
+fn qb(x) { var v = mk(x)?; return Ok(v); }
+fn mk(n) { if (n == 0) { return Err(1); } return Ok(n); }
+var z = qa(5);
+syscall(60, z + zz);
+' "error:<source>:3:35: expected '}', got ';'
+warning:<source>:4:28: \`qa\` returns a \`: stack\` pair on another path but a SINGLE value here — the tag is dropped, so the caller reads this value as its TAG. Return a variant of the same enum on this path: \`Err(x)\` for a Result, \`None()\` for an Option.
+error:<source>:7:7: a \`: stack\` enum returns two values — bind both: \`var tag, val = f();\`
+error:<source>:8:17: $UZ"
+row U28 "a file below with a \`mod\` and a const of the same name" "$UF"'fn f(): i64 { '"$UB"'
+include "tests/fixtures/mod_names/them.cyr"
+const K = 2;
+fn helper(): i64 { return zz; }
+syscall(60, helper() + them_go() + K);
+' "error:<source>:2:35: expected '}', got ';'
+error:<source>:5:27: $UZ"
+row U34 "one in a method of an impl after the first statement: its next method is known" "$UF""$UR""$UL"'impl R { fn n(self): i64 { '"$UB"'
+fn n2(self): i64 { return 1; } }
+fn g(): i64 { var r = R { 1 }; return r.n2() + zz; }
+syscall(60, g());
+' "error:<source>:5:1: an \`impl\` declaration must come before the first top-level statement (line 4)
+error:<source>:7:48: $UZ"
 row U35 "the next declaration on its line" "$UF"'var p = P { 1, 2, 3 var b = yy;
 '"$UG" "error:<source>:2:21: expected ',' between struct literal elements
 error:<source>:2:29: $UY
 error:<source>:3:22: $UZ"
+rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'
+fn h(): i64 { var q: i64 = 3; return q; }
+'"$UG" "warning:<source>:3:52: integer arithmetic with an f64 right operand
+error:<source>:3:74: expected '}', got ';'
+error:<source>:5:22: $UZ"
+rowa U39 "a generic's \`**i64\`, a \`**T\` of its name below" "$UF""$UH"'fn f<T>(x: T, pp: **i64): i64 { var s: f64 = **pp + half(1.0); '"$UB"'
+fn h<T>(pp: **T): i64 { return 0; }
+'"$UG" "warning:<source>:3:62: integer arithmetic with an f64 right operand
+error:<source>:3:84: expected '}', got ';'
+error:<source>:5:22: $UZ"
+rowa U40 "a generic's variable, one of its name typed by T below" "$UF""$UH"'fn f<T>(x: T): i64 { var y = 5; var s: f64 = y + half(1.0); '"$UB"'
+fn h<T>(x: T): i64 { var y: T = x; return 0; }
+'"$UG" "warning:<source>:3:59: integer arithmetic with an f64 right operand
+error:<source>:3:81: expected '}', got ';'
+error:<source>:5:22: $UZ"
+row U41 "a generic called with a number, a field read of its parameter's name below" "$UF"'fn f<T>(x: T): i64 { '"$UB"'
+fn h(x: P): i64 { return x.a; }
+fn g(): i64 { return f(1) + zz; }
+syscall(60, g());
+' "error:<source>:2:42: expected '}', got ';'
+error:<source>:4:29: $UZ"
+row U42 "a generic, a bounded struct in a generic below" "$UF""$UR"'trait T { fn n(self): i64; }
+struct BB<X: T> { v: X; n; }
+fn f<X>(x: X): i64 { '"$UB"'
+fn h<X>(x: X): i64 { var b: BB<X>; return 0; }
+fn g(): i64 { return f(1) + zz; }
+syscall(60, g());
+' "error:<source>:5:42: expected '}', got ';'
+error:<source>:7:29: $UZ"
+row U43 "a bounded generic, an unbounded one below" "$UF"'trait T { fn n(self): i64; }
+fn f<X: T>(x: X): i64 { '"$UB"'
+fn h<X>(x: X): i64 { return x.n(); }
+'"$UG" "error:<source>:5:22: $UZ
+error:<source>:3:45: expected '}', got ';'"
+row U44 "a generic that returns a global's field, a closure below with the global's name" "$UF"'struct O { s: P; n; }
+var go = 0;
+var GP: *O = &go;
+fn f<T>(x: T): T { if (1 == 1) { return GP.s; } '"$UB"'
+fn h(o): i64 { var c = |GP| { return GP; }; return 0; }
+fn g(): i64 { return f(1) + zz; }
+syscall(60, g());
+' "error:<source>:7:24: generic 'f' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument
+error:<source>:7:29: $UZ
+error:<source>:5:69: expected '}', got ';'"
+row U45 "a generic, a tuple of its T's name at top level below" "$UF"'fn f<T>(x: T): i64 { '"$UB"'
+var tt: (T, i64) = (1, 2);
+'"$UG" "error:<source>:2:42: expected '}', got ';'
+error:<source>:3:10: unknown type 'T' as a tuple element
+error:<source>:4:22: $UZ"
+rowa U46 "a closure's mixed returns below: the fn it is in" 'include "lib/result.cyr"
+'"$UF"'fn f(): i64 { '"$UB"'
+fn h(n) { var k = |x| { if (x == 0) { return Err(1); } return 5; }; return 5; }
+'"$UG" "error:<source>:3:35: expected '}', got ';'
+warning:<source>:4:56: a closure in \`h\` returns a \`: stack\` pair on another path but a SINGLE value here — the tag is dropped, so the caller reads this value as its TAG. Return a variant of the same enum on this path: \`Err(x)\` for a Result, \`None()\` for an Option.
+error:<source>:5:22: $UZ"
+if [ -n "$A64" ]; then   # x86_64 alone suspends one, so its false refusal is aarch64's
+    L0=$LEGS; LEGS=a64; CYRIUS_ASYNC=1; export CYRIUS_ASYNC
+    row U47 "an async fn, one that awaits below" 'include "lib/alloc.cyr"
+include "lib/async.cyr"
+'"$UF"'async fn f(): i64 { '"$UB"'
+async fn h(): i64 { return 1; }
+async fn g(): i64 { var v = await h(); return v + zz; }
+syscall(60, 0);
+' "error:<source>:4:41: expected '}', got ';'
+error:<source>:6:21: \`async fn\` mid-body suspend is x86-only so far (aarch64 has no coroutine frame yet)
+error:<source>:6:51: $UZ"
+    LEGS=$L0; unset CYRIUS_ASYNC
+fi
 
-# The corpus floor: 105 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 420 ] || bad "floor: $((pass + fail)) row-legs ran (floor 420) - rows or legs were lost"
+# The corpus floor: 118 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 473 ] || bad "floor: $((pass + fail)) row-legs ran (floor 473) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

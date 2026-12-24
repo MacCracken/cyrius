@@ -112,6 +112,16 @@ fn _tok_skip_open(S, k, n): i64 {
     }
     return k;
 }
+# The bound of a walk that counts `{ }` itself over one block, the first `{` at or after token `k`: the stream's end, or with a
+# `{` left open in the program the token past the block's `}`. A generic's stub, for one, was walked on through every fn
+# below it: each was "defined inside" it. CHANGELOG [6.8.2]
+fn _blk_n(S, k): i64 {
+    var n = GTCNT(S);
+    if (_lx_br <= 0) { return n; }
+    var e = _tok_skip_open(S, k, n) + 1;
+    if (e > n) { return n; }
+    return e;
+}
 # A walk that counts `{ }` itself asks here at each token, before it counts it, and takes the answer off its depth: how many
 # literals with no `}` end at token `k`. `br` is the walk's own (`_br_new`), a word per open `{`: 1 a literal's, else 0.
 fn _br_new(): i64 {
@@ -1624,8 +1634,10 @@ fn _pair_prescan(S): i64 {
         _gpb_rnd = _gpb_rnd + 1;
         var d = 0;
         var i = 0;
+        var br = _br_new();
         while (i < n) {
             var t0 = TOKTYP(S, i);
+            if (br != 0) { d = d - _br_left(S, i, br); }   # 6.8.2: a fn below a literal with no `}` is at depth 0 too
             if (t0 == 13) { d = d + 1; }
             elif (t0 == 14) { d = d - 1; }
             elif (t0 == 32) {

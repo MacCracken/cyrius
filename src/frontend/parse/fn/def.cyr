@@ -1524,8 +1524,10 @@ fn _dl_quiet(S, a, e): i64 {
     var isid = 0;
     var d = 0;
     var i = a;
+    var br = _br_new();
     while (i < e) {
         var k = TOKTYP(S, i);
+        if (br != 0) { d = d - _br_left(S, i, br); }
         if (k == 77) { if (d == 0) { isid = _dl_impl_sid(S, i); } }
         if (k == 13) { d = d + 1; }
         if (k == 14) { d = d - 1; if (d <= 0) { isid = 0; } }
@@ -2141,6 +2143,12 @@ fn _dl_skip_at(S, inner): i64 {
     while (PEEKT(S) != 12) {
         var k = PEEKT(S);
         if (inner == 1) { if (k == 14) { if (d == 0) { return 0; } } }
+        if (_lx_br > 0) { if (k == 13) {   # 6.8.2: to its `}`, where every walk finds it
+                STI(S, _tok_skip_block(S, GTI(S), GTCNT(S) - 1));
+                if (PEEKT(S) == 12) { return 0; }
+                d = d + 1;
+                k = 14;
+            } }
         STI(S, GTI(S) + 1);
         if (k == 10 || k == 28 || k == 13) { d = d + 1; }
         if (k == 11 || k == 29 || k == 14) { d = d - 1; }
@@ -4685,10 +4693,12 @@ fn _fn_b3_stub(S, fi, _defstart_ti): i64 {
     # different parameter names was read with the second's (*undefined variable 'p'*).
     _unp_rec(S, 0, fi, _gen_open_at(S, _defstart_ti), GTI(S), _defstart_ti);
     var _b3_bd = 1;
+    var _b3_n = _blk_n(S, GTI(S) - 1);
     _rbs_begin(S, fi);   # 6.7.17 (D1): a rebound T-typed name's `x.f` / `x.m(` here, refused as a plain fn's
     while (_b3_bd > 0) {
         var _b3t = PEEKT(S);
         if (_b3t == 12) { break; }               # EOF guard
+        if (GTI(S) == _b3_n - 1) { break; }      # its `}`, as every walk finds it (6.8.2)
         _rbs_tok(S);
         # 6.6.16: a nested fn is refused here too (consumed whole), whether or not an
         # instance ever re-parses this body. See `_refuse_nested_fn` (parse/stmt.cyr).
@@ -6181,7 +6191,7 @@ fn _rbn_scan(S, o): i64 {
     _rbn_tc = GTCNT(S);
     _rbn_n = 0;
     _rdn_new();   # 6.8.1: the fn's own declarations (`_gsd_of`)
-    var n = GTCNT(S);
+    var n = _blk_n(S, o);
     var t = _gs_body_open(S, o + 1);
     if (t < 0) { return 0; }
     var dp = 1;
@@ -7307,7 +7317,7 @@ fn _gs_params_w(S, fi, open): i64 {
     return pk;
 }
 fn _gs_scan_w(S, fi, i, mode): i64 {
-    var n = GTCNT(S);
+    var n = _blk_n(S, i - 1);
     var d = 1;
     _gsw_k = 0;
     _gsw_cfi = 0 - 1;
