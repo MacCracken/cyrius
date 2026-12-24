@@ -96,7 +96,8 @@ render_md() {
         echo "> magnitude in those rows -- expected, not a perf win, and not comparable across"
         echo "> the boundary. \`compiler/*\` rows are timed by \`bench_cmd\` (the \`phase_*\` ones by the"
         echo "> compiler's \`CYRIUS_PROF\`) and \`size/*\` rows are byte counts: neither touches"
-        echo "> \`lib/bench.cyr\`, so both are unaffected in every regime. See \`docs/development/benchmark-regimes.md\`."
+        echo "> \`lib/bench.cyr\`, so both are unaffected in every regime. \`phase_gvar\` and \`phase_parse\` name other"
+        echo "> work since 6.8.2. See \`docs/development/benchmark-regimes.md\`."
         echo ""
         echo "## Run History"
         echo ""
@@ -386,21 +387,20 @@ bench_cmd "compiler/scale_20k_const_globals" "$CC < $TMPDIR/scale_const.cyr > /d
 bench_cmd "compiler/scale_20k_enum_members" "$CC < $TMPDIR/scale_enum.cyr > /dev/null"
 bench_cmd "compiler/scale_20k_deferred_globals" "$CC < $TMPDIR/scale_defer.cyr > /dev/null"
 
-# v6.3.17 (PF-03): per-phase-resolved self-compile via the v5.10.0 CYRIUS_PROF profiler.
-# Appends compiler/phase_<pp|lex|gvar|parse|fixup|emit|write> rows (ns) so the cycle
-# carries a phase-resolved trend into the v6.5.x perf-refactor "first-step audit" (which
-# needs history already accumulated at its entry). One extra self-compile; the profiler
-# line goes to stderr as: `prof: compile NNN ms (pp=NN lex=NN gvar=NN parse=NN fixup=NN
-# emit=NN write=NN ms)`. Phases are ms-granularity (profiler resolution); recorded as ns.
+# One more self-compile, for its phases: CYRIUS_PROF=1 writes `prof: compile N.NNN ms (pp=N.NNN lex=… scan=…
+# parse=… gvar=… fixup=… emit=… write=N.NNN ms)` to stderr, and each `name=` is a compiler/phase_<name> row, in ns.
+# ⚠ phase_gvar and phase_parse name other work since 6.8.2, and phase_scan is new: through 6.8.1 `gvar` held the
+# declaration scan and every fn body, and `parse` only the top-level statements (docs/development/benchmark-regimes.md).
+# The rows were whole milliseconds then, so a phase under 1 ms read 0. CHANGELOG [6.8.2]
 prof_tmp=$(mktemp) && [ -f "$prof_tmp" ] || { echo "error: mktemp failed" >&2; exit 1; }
 cat "$REPO_ROOT/src/main.cyr" | CYRIUS_PROF=1 $CC > /dev/null 2>"$prof_tmp"
 prof_line=$(grep '^prof:' "$prof_tmp" | head -1)
 rm -f "$prof_tmp"
 if [ -n "$prof_line" ]; then
-    echo "$prof_line" | grep -oE '(pp|lex|gvar|parse|fixup|emit|write)=[0-9]+' | while IFS='=' read -r ph val; do
-        ns=$((val * 1000000))
+    echo "$prof_line" | grep -oE '[a-z]+=[0-9.]+' | while IFS='=' read -r ph val; do
+        ns=$(LC_ALL=C awk -v ms="$val" 'BEGIN { printf "%.0f", ms * 1000000 }')
         echo "${TIMESTAMP},${COMMIT},${BRANCH},compiler/phase_${ph},${ns}" >> "$HISTORY_FILE"
-        printf "  %-35s %dms\n" "compiler/phase_${ph}" "$val"
+        printf "  %-35s %sms\n" "compiler/phase_${ph}" "$val"
     done
 fi
 
