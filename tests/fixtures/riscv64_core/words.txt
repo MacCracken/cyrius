@@ -152,6 +152,16 @@ EFLADDR_X1 slot 0 | FF840593 | addi a1, s0, -8
 EFLADDR_X1 slot 8999 | FFFEE2B7 6C02829B 005405B3 | lui t0, 1048558; addiw t0, t0, 1728; add a1, s0, t0
 ELOAD_LOCAL_ADDR -2048 | 80040513 | addi a0, s0, -2048
 ELOAD_LOCAL_ADDR -2056 | FFFFF2B7 7F82829B 00540533 | lui t0, 1048575; addiw t0, t0, 2040; add a0, s0, t0
+fld, -2048 | 80043587 | fld fa1, -2048(s0)
+fld, -2056 | FFFFF2B7 005402B3 7F82B587 | lui t0, 1048575; add t0, s0, t0; fld fa1, 2040(t0)
+flw, 2047 | 7FF12007 | flw ft0, 2047(sp)
+flw, 2048 | 000012B7 005102B3 8002A007 | lui t0, 1; add t0, sp, t0; flw ft0, -2048(t0)
+fsd, -2048 | 80A43027 | fsd fa0, -2048(s0)
+fsd, -2056 | FFFFF2B7 005402B3 7EA2BC27 | lui t0, 1048575; add t0, s0, t0; fsd fa0, 2040(t0)
+fsw, 2047 | 7FF12FA7 | fsw ft11, 2047(sp)
+fsw, 2048 | 000012B7 005102B3 81F2A027 | lui t0, 1; add t0, sp, t0; fsw ft11, -2048(t0)
+fadd.d | 02C5F553 | fadd.d fa0, fa1, fa2
+fcvt.l.d, toward zero | C2251553 | fcvt.l.d a0, fa0, rtz
 EFNPRO | FF010113 00113423 00813023 00010413 | addi sp, sp, -16; sd ra, 8(sp); sd s0, 0(sp); mv s0, sp
 EFNEPI | 00040113 00013403 00813083 01010113 00008067 | mv sp, s0; ld s0, 0(sp); ld ra, 8(sp); addi sp, sp, 16; ret
 frame 0 | 00010113 00000013 | mv sp, sp; nop

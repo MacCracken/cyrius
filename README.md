@@ -283,7 +283,7 @@ src/
 
   backend/x86/          x86_64 emission (emit/jump/fixup/decode) + float.cyr = SSE/AVX scalar-f64 + ALL SIMD emitters
   backend/aarch64/      aarch64 emission + NEON SIMD emitters (same emit/jump/fixup structure)
-  backend/riscv64/      riscv64 emission (emit/jump/fixup) + system call routing (syscalls); no floats or SIMD before 6.8.2
+  backend/riscv64/      riscv64 emission (emit/jump/fixup) + system call routing (syscalls) + the scalar floats (float) and the vectors, lane by lane (vector), which 6.8.1 refused by name
   backend/pe/           Windows PE/COFF container emission
   backend/macho/        macOS Mach-O container emission (arm64 + x86_64)
   backend/cx/           cyrius-x bytecode emission (scalar VM; SIMD lowers to per-lane loops)

@@ -9,6 +9,9 @@
 # store (rcx, x1), a2 and a3 the second and third value of a multi-value return; a0-a5 a call's first six arguments, a
 # system call's too, and a7 its number; t0 what an address or a constant too wide for an instruction is made in, t1 a
 # far jump's scratch; s0 the frame pointer, ra the return address. No emitter leaves a value in t0 or t1 for the next.
+# A float is its bits in a0 between emitters (`_BACKEND_F64_IN_FP`), an f32's zero-extended, and a parameter or a result
+# of a fn is one too. Inside one: fa1 the left operand, fa2 the right, fa0 the result, and any other of fa0-fa7 and
+# ft0-ft11. All of those are the caller's to keep, so nothing is saved for them; fs0-fs11 are never written.
 # tp is the thread's slot block (lib/thread_local.cyr), written once, at the entry (ESECURE_STD_FDS), and gp, the
 # linker's, never. sp stays 16-aligned, so a push is 16 bytes. There is no flags register: a compare is remembered, and
 # its branch makes it (jump.cyr).
@@ -795,63 +798,6 @@ fn EW128_ACCI(S, op): i64 { return _rv_unwritten(S, "EW128_ACCI"); }
 fn EW128_ACCM(S, op): i64 { return _rv_unwritten(S, "EW128_ACCM"); }
 fn EW128_CMP(S, op): i64 { return _rv_unwritten(S, "EW128_CMP"); }
 fn EW128_TST(S, op): i64 { return _rv_unwritten(S, "EW128_TST"); }
-# Floats.
-fn EFSPILL(S, k): i64 { return _rv_unwritten(S, "EFSPILL"); }
-fn EFARG(S, k): i64 { return _rv_unwritten(S, "EFARG"); }
-fn EFLIT_AT(S, b, e, v, k): i64 { return _rv_unwritten(S, "EFLIT_AT"); }
-fn EMIT_FLOAT_LIT(S, fval): i64 { return _rv_unwritten(S, "EMIT_FLOAT_LIT"); }
-fn EI2F(S): i64 { return _rv_unwritten(S, "EI2F"); }
-fn EF2I(S): i64 { return _rv_unwritten(S, "EF2I"); }
-fn EF32_FROM(S): i64 { return _rv_unwritten(S, "EF32_FROM"); }
-fn EF32_TO(S): i64 { return _rv_unwritten(S, "EF32_TO"); }
-fn EMIT_F64_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F64_BINOP"); }
-fn EMIT_F32_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F32_BINOP"); }
-fn EF64_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF64_CMP"); }
-fn EF32_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF32_CMP"); }
-fn EF64_NEG(S): i64 { return _rv_unwritten(S, "EF64_NEG"); }
-fn EF64_ABS(S): i64 { return _rv_unwritten(S, "EF64_ABS"); }
-fn EF64SQRT(S): i64 { return _rv_unwritten(S, "EF64SQRT"); }
-fn EF64FLOOR(S): i64 { return _rv_unwritten(S, "EF64FLOOR"); }
-fn EF64CEIL(S): i64 { return _rv_unwritten(S, "EF64CEIL"); }
-fn EF64ROUND(S): i64 { return _rv_unwritten(S, "EF64ROUND"); }
-fn EF64TRUNC(S): i64 { return _rv_unwritten(S, "EF64TRUNC"); }
-fn EF64_SIN(S): i64 { return _rv_unwritten(S, "EF64_SIN"); }
-fn EF64_COS(S): i64 { return _rv_unwritten(S, "EF64_COS"); }
-fn EF64_ATAN(S): i64 { return _rv_unwritten(S, "EF64_ATAN"); }
-fn EF64_EXP(S): i64 { return _rv_unwritten(S, "EF64_EXP"); }
-fn EF64_EXP2(S): i64 { return _rv_unwritten(S, "EF64_EXP2"); }
-fn EF64_LN(S): i64 { return _rv_unwritten(S, "EF64_LN"); }
-fn EF64_LOG2(S): i64 { return _rv_unwritten(S, "EF64_LOG2"); }
-# Vectors.
-fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V2_PAIR"); }
-fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V4_PAIR"); }
-fn EFLSTORE_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V2_PAIR"); }
-fn EFLSTORE_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V4_PAIR"); }
-fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V2_TO_XMM"); }
-fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V4_TO_XMM"); }
-fn ESTOREPARM_F64V2(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V2"); }
-fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V4"); }
-fn EMIT_F64V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_LOOP"); }
-fn EMIT_F64V_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_UNARY"); }
-fn EMIT_F64V_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_SCALE"); }
-fn EMIT_F64V_AXPY(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_AXPY"); }
-fn EMIT_F64V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_DOT"); }
-fn EMIT_F64V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_FMADD"); }
-fn EMIT_F64V4_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_LOOP"); }
-fn EMIT_F64V4_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_UNARY"); }
-fn EMIT_F64V4_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_SCALE"); }
-fn EMIT_F64V4_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_DOT"); }
-fn EMIT_F64V4_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_FMADD"); }
-fn EMIT_F32V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_LOOP"); }
-fn EMIT_F32V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_DOT"); }
-fn EMIT_F32V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_FMADD"); }
-fn EMIT_F32V8_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_LOOP"); }
-fn EMIT_F32V8_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_DOT"); }
-fn EMIT_F32V8_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_FMADD"); }
-fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_BINOP"); }
-fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 { return _rv_unwritten(S, "EMIT_IVEC_SHIFT"); }
-fn EMIT_IVEC_DP8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_DP8"); }
-fn EMIT_IVEC_TBL8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_TBL8"); }
 
 # ================================================================
 # Inline assembly

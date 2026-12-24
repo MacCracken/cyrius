@@ -70,7 +70,8 @@ without asking, which the user can turn.
 
 ## Implementation notes
 
-- `src/backend/riscv64/` has four files: `emit`, `jump`, `fixup` and `syscalls`. The dead-code pass is aarch64's own,
+- `src/backend/riscv64/` has six files: `emit`, `jump`, `fixup` and `syscalls`, and since 6.8.2 `float` (the scalar
+  floats) and `vector` (lane by lane: the base has no vector instruction). The dead-code pass is aarch64's own,
   moved to `src/backend/common/dce_words.cyr` for any backend whose instructions are all 4 bytes, and the rows of the
   system-call translation are the ones aarch64 reads, `src/backend/common/syscall_rows.cyr`.
 - What shared code needs to know about a backend it asks by name (`src/backend/common/target.cyr`), and a backend that

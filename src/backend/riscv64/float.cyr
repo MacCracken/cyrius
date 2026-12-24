@@ -1,0 +1,55 @@
+# ================================================================
+# RISC-V 64 FLOATS
+# ================================================================
+# The scalar f64 and f32 emitters, and the instruction formats of the float unit, which vector.cyr uses too. emit.cyr
+# says which registers they may use. CHANGELOG [6.8.2]
+
+# ================================================================
+# Words
+# ================================================================
+# OP-FP: an operation of the float unit, or a move or a conversion between it and the integer registers. `rs2` is the
+# second operand, or a number that says which conversion; `rm` how a result is rounded (7: as fcsr says, which starts at
+# "to nearest, even" and which nothing here writes), or, where nothing is, which instruction of a group it is.
+fn _rv_fop(f7, rs2, rs1, rm, rd): i64 {
+    return (f7 << 25) | (rs2 << 20) | (rs1 << 15) | (rm << 12) | (rd << 7) | 0x53;
+}
+# f register `fd` = what is at base + off, and `fs` stored there: f3 is 3 for eight bytes (fld, fsd) and 2 for four
+# (flw, fsw). They copy bits, whatever these are. A far offset goes through t0, as an integer's does (_rv_at).
+fn _rv_fload(S, f3, fd, base, off): i64 {
+    var lo = _rv_at(S, base, off);
+    return EW(S, _rv_i(0x07, f3, fd, _rv_ab, lo));
+}
+fn _rv_fstore(S, f3, fs, base, off): i64 {
+    var lo = _rv_at(S, base, off);
+    return EW(S, _rv_s(f3, fs, _rv_ab, lo) | 4);   # a store's opcode is 0x23, a float store's 0x27
+}
+
+# ================================================================
+# Not written yet, each stopping the compile by name (`_rv_unwritten`, emit.cyr)
+# ================================================================
+fn EFSPILL(S, k): i64 { return _rv_unwritten(S, "EFSPILL"); }
+fn EFARG(S, k): i64 { return _rv_unwritten(S, "EFARG"); }
+fn EFLIT_AT(S, b, e, v, k): i64 { return _rv_unwritten(S, "EFLIT_AT"); }
+fn EMIT_FLOAT_LIT(S, fval): i64 { return _rv_unwritten(S, "EMIT_FLOAT_LIT"); }
+fn EI2F(S): i64 { return _rv_unwritten(S, "EI2F"); }
+fn EF2I(S): i64 { return _rv_unwritten(S, "EF2I"); }
+fn EF32_FROM(S): i64 { return _rv_unwritten(S, "EF32_FROM"); }
+fn EF32_TO(S): i64 { return _rv_unwritten(S, "EF32_TO"); }
+fn EMIT_F64_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F64_BINOP"); }
+fn EMIT_F32_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F32_BINOP"); }
+fn EF64_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF64_CMP"); }
+fn EF32_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF32_CMP"); }
+fn EF64_NEG(S): i64 { return _rv_unwritten(S, "EF64_NEG"); }
+fn EF64_ABS(S): i64 { return _rv_unwritten(S, "EF64_ABS"); }
+fn EF64SQRT(S): i64 { return _rv_unwritten(S, "EF64SQRT"); }
+fn EF64FLOOR(S): i64 { return _rv_unwritten(S, "EF64FLOOR"); }
+fn EF64CEIL(S): i64 { return _rv_unwritten(S, "EF64CEIL"); }
+fn EF64ROUND(S): i64 { return _rv_unwritten(S, "EF64ROUND"); }
+fn EF64TRUNC(S): i64 { return _rv_unwritten(S, "EF64TRUNC"); }
+fn EF64_SIN(S): i64 { return _rv_unwritten(S, "EF64_SIN"); }
+fn EF64_COS(S): i64 { return _rv_unwritten(S, "EF64_COS"); }
+fn EF64_ATAN(S): i64 { return _rv_unwritten(S, "EF64_ATAN"); }
+fn EF64_EXP(S): i64 { return _rv_unwritten(S, "EF64_EXP"); }
+fn EF64_EXP2(S): i64 { return _rv_unwritten(S, "EF64_EXP2"); }
+fn EF64_LN(S): i64 { return _rv_unwritten(S, "EF64_LN"); }
+fn EF64_LOG2(S): i64 { return _rv_unwritten(S, "EF64_LOG2"); }

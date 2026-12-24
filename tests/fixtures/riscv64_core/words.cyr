@@ -158,6 +158,12 @@ fn words(): i64 {
     EFLADDR_X1(S, 8999); r("EFLADDR_X1 slot 8999"); ELOAD_LOCAL_ADDR(S, 0 - 2048); r("ELOAD_LOCAL_ADDR -2048");
     ELOAD_LOCAL_ADDR(S, 0 - 2056); r("ELOAD_LOCAL_ADDR -2056");
 
+    _rv_fload(S, 3, 11, 8, 0 - 2048); r("fld, -2048"); _rv_fload(S, 3, 11, 8, 0 - 2056); r("fld, -2056");
+    _rv_fload(S, 2, 0, 2, 2047); r("flw, 2047"); _rv_fload(S, 2, 0, 2, 2048); r("flw, 2048");
+    _rv_fstore(S, 3, 10, 8, 0 - 2048); r("fsd, -2048"); _rv_fstore(S, 3, 10, 8, 0 - 2056); r("fsd, -2056");
+    _rv_fstore(S, 2, 31, 2, 2047); r("fsw, 2047"); _rv_fstore(S, 2, 31, 2, 2048); r("fsw, 2048");
+    EW(S, _rv_fop(1, 12, 11, 7, 10)); r("fadd.d"); EW(S, _rv_fop(0x61, 2, 10, 1, 10)); r("fcvt.l.d, toward zero");
+
     EFNPRO(S); r("EFNPRO"); EFNEPI(S); r("EFNEPI"); frame("frame 0", 0); frame("frame 16", 16);
     frame("frame 2048", 2048); frame("frame 2064", 2064); frame("frame 4096", 4096); frame("frame 4112", 4112);
     frame("frame 8192", 8192); frame("frame 72000", 72000);
