@@ -1,6 +1,7 @@
 # threads.txt: 6.8.3. A thread never runs without its guard page (lib/thread.cyr). Format and runner: lib_sample.txt,
-# programs/dev/mutate.cyr. These run on x86_64 Linux. By hand on ach, for this runner reaches none of it: x86 macOS's
-# guard test and its unmapping (lib/thread_macos.cyr _thr_spawn), against the same file.
+# programs/dev/mutate.cyr. These run on x86_64 Linux. By hand on the machine that has the code, for this runner reaches
+# none of it: x86 macOS's guard test and its unmapping (lib/thread_macos.cyr _thr_spawn, on ach) and Windows' thread_join
+# (lib/thread_win.cyr, on cass), against the same file.
 guard_not_required lib/thread.cyr mmap_stack "if (rc < 0) {" => "if (rc > 0) {" -> crossos/thread_guard_required.tcyr "thread_create refuses, and nothing stays mapped (10: it ran unguarded, 11: a mapping stayed)"
 refused_stack_stays_mapped lib/thread.cyr mmap_stack "        syscall(SYS_MUNMAP, base, size + THREAD_GUARD_SIZE);\n" => "" -> crossos/thread_guard_required.tcyr "thread_create_detached refuses, and nothing stays mapped (10, 11: as above)"
 guard_error_not_the_kernels lib/thread.cyr mmap_stack "return rc;" => "return 0 - 1;" -> crossos/thread_guard_required.tcyr "mmap_stack answers mprotect's -ENOMEM, and nothing stays mapped (12: another answer)"

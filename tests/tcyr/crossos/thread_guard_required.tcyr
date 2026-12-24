@@ -1,10 +1,13 @@
-# thread_guard_required.tcyr: a thread never runs without the guard page under its stack (6.8.3).
+# thread_guard_required.tcyr: a thread never runs without the guard page under its stack, and on Windows thread_join
+# answers -1, not 0, for a handle it could not wait on (6.8.3).
 #
 # WHY. mmap_stack (lib/thread.cyr) maps the stack and one page more, then takes all rights from that lowest page: an
 # overrun faults there. Its mprotect's answer was dropped. When it failed, the thread ran above a page like any other,
 # and an overrun wrote into whatever is mapped below. That happens at vm.max_map_count: the split needs one mapping
 # more than the mmap did. x86 macOS's _thr_spawn (lib/thread_macos.cyr) had the same line. Both now give the whole
 # region back and refuse the thread.
+# On Windows thread_join dropped WaitForSingleObject's answer: a join of a handle that cannot be waited on closed it
+# and answered 0, "the thread is done", and the caller then freed what the thread still used.
 #
 # HOW MPROTECT IS MADE TO FAIL
 #   Linux      a forked child installs a seccomp filter that answers mprotect with -ENOMEM and allows the rest.
@@ -211,6 +214,23 @@ fn main(): i64 {
     #endif
     #endif
     if (made == 0) { assert_skip("mprotect refused: this target's threads get no guard page from the library"); }
+
+    #ifdef CYRIUS_TARGET_WIN
+    test_group("Windows: thread_join answers -1 for a handle it cannot wait on, and leaves it open");
+    var h = thread_create(&_gr_body, 42);
+    assert_neq(h, 0, "thread_create answers a handle");
+    assert_eq(thread_join(h), 0, "its join answers 0");
+    assert_eq(atomic_load(&_gr_ran), 42, "... after the thread ran");
+    assert_eq(thread_join(h), 0 - 1, "a second join, of a handle that is closed now, answers -1");
+    # A handle to this very thread that may be asked about but not waited on (no SYNCHRONIZE right).
+    var k32 = syscall(0xF013, "kernel32.dll");
+    var open_thread = syscall(0xF014, k32, "OpenThread");
+    assert_neq(open_thread, 0, "kernel32 has OpenThread (precondition)");
+    var q = callptr(open_thread, 0x0800, 0, gettid());      # THREAD_QUERY_LIMITED_INFORMATION
+    assert_neq(q, 0, "it opens this thread (precondition)");
+    assert_eq(thread_join(q), 0 - 1, "a join of a handle without the right to wait answers -1");
+    assert_eq(sys_close(q), 0, "... and left it open: closing it now works");
+    #endif
 
     return assert_summary();
 }
