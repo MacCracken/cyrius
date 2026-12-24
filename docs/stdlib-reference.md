@@ -634,7 +634,10 @@ compiler checking. It is not the language's `trait` / `impl Trait for Type` (6.7
 dispatch statically ([ADR-007](adr/007-traits.md) §7), nor the language's checked trait objects,
 `dyn` (6.7.8 — the guide's [*Trait objects: `dyn`*](guides/cyrius-guide.md#trait-objects-dyn-678)),
 whose vtable the compiler builds and verifies; this file stays as the unchecked pattern, its
-`{ vtable, data }` order the reverse of a dyn's. Includes: alloc, fmt, fnptr, str.
+`{ vtable, data }` order the reverse of a dyn's. Includes: alloc, fmt, fnptr, str. An object, and a
+vtable `display_vtable` / `default_vtable` / `eq_vtable` / `from_vtable` made, is `alloc()` memory, so
+`alloc_reset()` takes it back; `int_as_display` and `str_as_display` work after one (their vtables are
+static since 6.8.3: the next `display()` called a garbage address before).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -643,8 +646,8 @@ whose vtable the compiler builds and verifies; this file stays as the unchecked 
 | `trait_call1` | `trait_call1(obj, slot, arg) → ret` | Call method (1 extra arg) |
 | `display` | `display(obj)` | Print via Display trait |
 | `to_string` | `to_string(obj) → Str` | String via Display trait |
-| `int_as_display` | `int_as_display(n) → obj` | Wrap int as Display |
-| `str_as_display` | `str_as_display(s) → obj` | Wrap Str as Display |
+| `int_as_display` | `int_as_display(n) → obj/0` | Wrap int as Display (16 bytes of the heap; 0 when refused) |
+| `str_as_display` | `str_as_display(s) → obj/0` | Wrap Str as Display (16 bytes of the heap; 0 when refused) |
 
 ### json.cyr
 

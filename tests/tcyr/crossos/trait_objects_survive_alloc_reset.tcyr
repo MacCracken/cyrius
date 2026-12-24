@@ -1,0 +1,160 @@
+# trait_objects_survive_alloc_reset.tcyr — 6.8.3
+#
+# int_as_display and str_as_display (lib/trait.cyr) made their Display vtable once and kept it in alloc() memory.
+# After alloc_reset(), or the reset of the alloc_push scope the first call ran in, those 16 bytes were the
+# program's: the next `display(int_as_display(n))` called whatever address its data spelled, and died (SIGSEGV
+# on all five hosts). Each of the two vtables is a static array now, filled on every call, as fl_allocator()'s is.
+#
+# THE ROWS (every target)
+#   I   int_as_display on each side of alloc_reset(), 4 KiB of the program's own bytes between: the vtable still holds
+#       its two fns, both methods answer, and no byte of the program's changes
+#   S   the same for str_as_display
+#   PS  int_as_display with an alloc_push scope for each step, and no alloc_reset()
+#   A   a refused object (ALLOC_MAX = 0) is 0, takes nothing, and the next one works
+#   C   one object costs its own 16 bytes, the first one too
+# The words of the vtable are read before a method is called through them, so a kept heap vtable is a FAIL line here,
+# not a crash with no name. CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/trait.cyr"
+
+const TSR_PLANT = 4096;
+
+# The program's own data where the heap restarts: 4 KiB of `A`.
+fn _tsr_plant(): i64 {
+    var p = alloc(TSR_PLANT);
+    if (p != 0) { memset(p, 65, TSR_PLANT); }
+    return p;
+}
+
+# The bytes of it that are no longer `A` (-1: there is none).
+fn _tsr_changed(p): i64 {
+    if (p == 0) { return 0 - 1; }
+    var c = 0;
+    for (var i = 0; i < TSR_PLANT; i += 1) { if (load8(p + i) != 65) { c += 1; } }
+    return c;
+}
+
+# 1 when the Display object `obj` can be called: its vtable holds these two fns.
+fn _tsr_vt_is(obj, print_fn, string_fn): i64 {
+    if (obj == 0) { return 0; }
+    var vt = trait_vtable(obj);
+    if (vt == 0) { return 0; }
+    if (load64(vt) != print_fn || load64(vt + 8) != string_fn) { return 0; }
+    return 1;
+}
+
+# The text of to_string(obj), "" for a refused one: _int_to_string ends its text with a NUL.
+fn _tsr_text(obj): i64 {
+    var s = to_string(obj);
+    if (s == 0) { return ""; }
+    return str_data(s);
+}
+
+# The Str at `s` is the text `t`.
+fn _tsr_str(s, t): i64 {
+    store64(s, t);
+    store64(s + 8, strlen(t));
+    return 0;
+}
+
+fn _tsr_int_rows(): i64 {
+    test_group("I: int_as_display on each side of alloc_reset()");
+    var a = int_as_display(5);
+    assert_eq(_tsr_vt_is(a, &_int_print, &_int_to_string), 1, "I the first object has its two methods (the premise)");
+    alloc_reset();
+    var p = _tsr_plant();
+    var b = int_as_display(0 - 60);
+    var ok = _tsr_vt_is(b, &_int_print, &_int_to_string);
+    assert_eq(ok, 1, "I the vtable is whole after a reset and the program's own data");
+    if (ok == 1) {
+        print("  ", 2);
+        assert_eq(display(b), 0, "I display() prints it");
+        print("\n", 1);
+        assert_streq(_tsr_text(b), "-60", "I to_string() is its decimal text");
+    }
+    assert_eq(_tsr_changed(p), 0, "I no byte of the program's data changed");
+    return 0;
+}
+
+fn _tsr_str_rows(): i64 {
+    test_group("S: str_as_display on each side of alloc_reset()");
+    var s1[16];
+    _tsr_str(&s1, "first");
+    var a = str_as_display(&s1);
+    assert_eq(_tsr_vt_is(a, &_str_print, &_str_to_string), 1, "S the first object has its two methods (the premise)");
+    alloc_reset();
+    var p = _tsr_plant();
+    _tsr_str(&s1, "second");
+    var b = str_as_display(&s1);
+    var ok = _tsr_vt_is(b, &_str_print, &_str_to_string);
+    assert_eq(ok, 1, "S the vtable is whole after a reset and the program's own data");
+    if (ok == 1) {
+        print("  ", 2);
+        assert_eq(display(b), 0, "S display() prints it");
+        print("\n", 1);
+        assert_eq(to_string(b), &s1, "S to_string() is the Str itself");
+    }
+    assert_eq(_tsr_changed(p), 0, "S no byte of the program's data changed");
+    return 0;
+}
+
+fn _tsr_scope_rows(): i64 {
+    test_group("PS: a scope for each step, no alloc_reset()");
+    var al = arena_allocator(65536);
+    alloc_push(al);
+    int_as_display(1);
+    alloc_pop();
+    reset_via(al);
+    alloc_push(al);
+    var p = _tsr_plant();
+    var b = int_as_display(77);
+    var ok = _tsr_vt_is(b, &_int_print, &_int_to_string);
+    assert_eq(ok, 1, "PS the vtable is whole in the second scope");
+    if (ok == 1) { assert_streq(_tsr_text(b), "77", "PS and to_string() answers"); }
+    alloc_pop();
+    assert_eq(_tsr_changed(p), 0, "PS no byte of the scope's data changed");
+    return 0;
+}
+
+fn _tsr_refused_rows(): i64 {
+    test_group("A: a refused object");
+    var max = ALLOC_MAX;
+    var u = alloc_used();
+    ALLOC_MAX = 0;
+    var i = int_as_display(9);
+    var s = str_as_display("x");
+    ALLOC_MAX = max;
+    assert_eq(i, 0, "A int_as_display answers 0");
+    assert_eq(s, 0, "A str_as_display answers 0");
+    assert_eq(alloc_used(), u, "A and nothing was taken");
+    var again = _tsr_vt_is(int_as_display(9), &_int_print, &_int_to_string);
+    assert_eq(again, 1, "A with memory again, the object is whole");
+    return 0;
+}
+
+# Runs first: the vtable was made by the first call.
+fn _tsr_cost_rows(): i64 {
+    test_group("C: what an object costs");
+    var u = alloc_used();
+    int_as_display(1);
+    var first = alloc_used() - u;
+    int_as_display(2);
+    assert_eq(first, 16, "C the first int object takes 16 bytes");
+    assert_eq(alloc_used() - u, 32, "C so does the second");
+    return 0;
+}
+
+alloc_init();
+_tsr_cost_rows();
+_tsr_int_rows();
+_tsr_str_rows();
+_tsr_scope_rows();
+_tsr_refused_rows();
+var r = assert_summary();
+sys_exit(r);
