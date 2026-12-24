@@ -390,8 +390,12 @@ fn _dep_feature_active(dep_name): i64 {
 # no separate macOS target value). An
 # unrecognized target string never matches (a typo skips the dep, doesn't pull it
 # everywhere). Callers only invoke this when dep_target != 0.
+# `--target=cx` is a target of its own (6.8.2): it takes `target = "cx"` and no other, since bytecode is a program of no
+# architecture and no system; it took the deps of the host it was built on.
 fn _dep_target_matches(t): i64 {
     var tl = strlen(t);
+    if (_cx_target == 1) { return streq(t, "cx"); }
+    if (tl == 2 && memeq(t, "cx", 2) == 1) { return 0; }
     var arch = _build_arch();
     if (tl == 7 && memeq(t, "aarch64", 7) == 1) { return arch == ARCH_AARCH64; }
     if (tl == 5 && memeq(t, "arm64", 5) == 1) { return arch == ARCH_AARCH64; }

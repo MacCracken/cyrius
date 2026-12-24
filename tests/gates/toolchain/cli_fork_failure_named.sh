@@ -61,7 +61,7 @@
 # mutant: exec_silent cbt/build.cyr _exec_say "    _err(str_data(str_builder_build(sb)));\n" => "" -> "axis 7: run"
 # mutant: build_cc_unnamed cbt/build.cyr compile "    if (_exec_named() == 1) { status = 0 - 1; }\n" => "" -> "axis 7b: build:"
 # mutant: js_cc_unnamed cbt/build.cyr _emit_js "    if (_exec_named() == 1) { status = 0 - 1; }   # it never ran: no status of its own\n" => "" -> "axis 7b: build --target=js:"
-# mutant: cx_cc_unnamed cbt/build.cyr _emit_cx "    if (_exec_named() == 1) { status = 0 - 1; }\n" => "" -> "axis 7b: build --target=cx:"
+# mutant: cx_cc_unnamed cbt/build.cyr compile "    if (_exec_named() == 1) { status = 0 - 1; }\n" => "" -> "axis 7b: build --target=cx:"
 # mutant: jit_cc_unnamed cbt/build.cyr _cx_jit_build "    if (_exec_named() == 1) { status = 0 - 1; }\n" => "" -> "axis 7b: build --target=cx (the cycc_cx JIT build):"
 # mutant: capacity_cc_unnamed cbt/commands/capacity.cyr cmd_capacity "    if (_exec_named() == 1) { _cbt_scratch_drop(tmperr); return 1; }" => "" -> "axis 7b: capacity:"
 # mutant: self_cc_unnamed cbt/pulsar.cyr _pulsar_raw_compile "    if (_exec_named() == 1) { _cbt_scratch_drop(tmp); _raw_last_how = 7; return 1; }\n" => "" -> "axis 7b: self:"

@@ -38,7 +38,7 @@
 #   2  `cyrius build h.cyr` (h.cyr = `syscall(60, 42);`) with fd 0, 1 or 2 closed -> rc 0 and the
 #      binary exits 42 (control: all open)
 #   3  `cyrius build --target=cx` with fd 0 closed and with fd 1 closed -> rc 0 and the .cyx equals
-#      the control's; `cyrius run h.cyx 0<&-` (run_cx) -> 42
+#      the control's; `cyrius run h.cyx 0<&-` -> 42
 #   4  the cx JIT build (`_cx_jit_build`): a CLI with no cxvm beside it, in a dir holding
 #      programs/cxvm.cyr + lib/, `cyrius run h.cyx` with fd 0 closed and with fd 1 closed -> 42,
 #      and the ./build/cxvm it built equals the gate's own cxvm build
@@ -313,7 +313,7 @@ for m in none 0 1 2; do
     else fail "axis 2: build h.cyr $lab: rc $rc, the binary exits $ex (want rc 0, 42): $(head -c 200 "$W/a2.out")"; fi
 done
 
-# ── axis 3: the cx emit and run_cx ──
+# ── axis 3: the cx compile, and cxvm ──
 rc=0; cli "$B" "$P" build --target=cx h.cyr hc.cyx > "$W/a3.out" 2>&1 || rc=$?
 ex=0; cli "$B" "$P" run hc.cyx > /dev/null 2>&1 || ex=$?
 if [ "$rc" = 0 ] && [ -s "$P/hc.cyx" ] && [ "$ex" = 42 ]; then
@@ -327,8 +327,8 @@ if [ "$rc" = 0 ] && [ -s "$P/hc.cyx" ] && [ "$ex" = 42 ]; then
         else fail "axis 3: build --target=cx with fd $m closed: rc $rc, .cyx $(_size "$P/h$m.cyx") B vs the control's $(_size "$P/hc.cyx"): $(head -c 200 "$W/a3.out")"; fi
     done
     ex=0; cli "$B" "$P" run hc.cyx 0<&- > /dev/null 2>&1 || ex=$?
-    if [ "$ex" = 42 ]; then ok "axis 3: run hc.cyx (run_cx) with fd 0 closed exits 42"
-    else fail "axis 3: run hc.cyx (run_cx) with fd 0 closed exits $ex (want 42)"; fi
+    if [ "$ex" = 42 ]; then ok "axis 3: run hc.cyx with fd 0 closed exits 42"
+    else fail "axis 3: run hc.cyx with fd 0 closed exits $ex (want 42)"; fi
 else
     fail "axis 3: control — build --target=cx rc $rc (.cyx $(_size "$P/hc.cyx") B), run exits $ex (want 0 / 42): $(head -c 200 "$W/a3.out")"
 fi
@@ -481,7 +481,7 @@ for m in none 0 1 2 01 012; do
 done
 
 if [ "$FAIL" = 0 ]; then
-    echo "PASS: $NAME — child redirects in cbt/ and programs/ keep their std fds with the parent's fd 0, 1 or 2 closed (js / native / cx builds, run_cx, the cx JIT build, the check driver's output row, a git dep's deps / update, the programs/dev helpers' runner), and no unguarded sys_dup2 / sys_close pair is left"
+    echo "PASS: $NAME — child redirects in cbt/ and programs/ keep their std fds with the parent's fd 0, 1 or 2 closed (js / native / cx builds, run x.cyx, the cx JIT build, the check driver's output row, a git dep's deps / update, the programs/dev helpers' runner), and no unguarded sys_dup2 / sys_close pair is left"
     exit 0
 fi
 exit 1

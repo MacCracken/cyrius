@@ -3255,7 +3255,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/regression_child_fd_shapes.sh"
 # 6.7.16 — a child the CLI, the check driver or a programs/ tool forks gets the std fds its
 # redirects name with the parent's fd 0, 1 or 2 closed: every redirect goes through a same-fd
 # guard (`_cbt_redirect`, `_regression_redirect`, a twin) and a parent-opened fd is lifted above 2
-# first. Runtime rows: the filed `build --target=js … 1>&-` repro, native / cx builds, run_cx, the
+# first. Runtime rows: the filed `build --target=js … 1>&-` repro, native / cx builds, run x.cyx, the
 # cx JIT build and the driver's output row with each std fd closed; a static census of cbt/ and
 # programs/ (no unguarded sys_dup2 / sys_close pair; fixture, mutant and three live mutants).
 _chk_gate "$ROOT/tests/gates/toolchain/cli_child_redirect_closed_std_fds.sh"

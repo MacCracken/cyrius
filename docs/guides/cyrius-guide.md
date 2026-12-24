@@ -7303,8 +7303,9 @@ a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` 
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
 `target` is an architecture — `x86_64` (or `x86`), `aarch64` (or `arm64`), `riscv64` (6.8.2) — or a system —
-`linux`, `windows`, `agnos`, `bare-metal` — and the dep resolves only for a build of it: the selector's
-(`--riscv64`), else the host's own. Through 6.8.1 a riscv64 build took the `x86_64` deps.
+`linux`, `windows`, `agnos`, `bare-metal` — or `cx` (6.8.2), and the dep resolves only for a build of it: the
+selector's (`--riscv64`), else the host's own. A `--target=cx` build is for no architecture and no system, so it takes the
+`cx` deps alone. Through 6.8.1 a riscv64 build took the `x86_64` deps, and a cx build those of its host.
 `[deps] stdlib` is a leaf name or an array of leaf names; any other value (`5`, `[5]`, `true`, an
 inline table) is refused by name by `cyrius deps`, its dry run, the auto resolve of `build` / `test`
 and `cyrius lib sync`, before anything is written — no named dependency is vendored (6.7.20;
@@ -12217,6 +12218,10 @@ are the running compiler's environment, never the `CYRIUS_TARGET_*` that chose h
 build with the line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused,
 above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, `--dce` (no-op
 on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
+It compiles the program `cyrius build` compiles for this host (6.8.2): includes beside the source file, `-D` and
+`[build] defines`, `[build] modules`, `[embed]`, `CYRIUS_PKG_VERSION` and the `[deps]` includes. Through 6.8.1
+`cycc_cx` got the bare file, so a `-D` was dropped and the rest was undefined. A project whose `[deps] stdlib` names a
+module cx refuses (`tls`, `sigil`, `sandhi`) builds for cx with `--no-deps`, and its source includes what it uses.
 Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
 `tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
 fixed format, or a kernel-image knob where kernel images are refused or ELF64 always.

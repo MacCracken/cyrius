@@ -218,7 +218,7 @@ fn _cx_jit_build(cc, src, out, what): i64 {
     #endif
     #ifndef CYRIUS_TARGET_WIN
     # 6.7.11 — a self-build: the child's environment drops the compile-mode switches
-    # (cbt/core.cyr `_envp_self_build`); `_emit_cx`, the user's own compile, keeps `_envp`.
+    # (cbt/core.cyr `_envp_self_build`); compile(), the user's own, keeps `_envp`.
     # CHANGELOG [6.7.11]
     var self_envp = _envp_self_build();
     var ofd = 0;
@@ -304,7 +304,7 @@ fn _ensure_cc_cx(): i64 {
     }
     sys_mkdir("build", 0x1ED);
     var out = "./build/cycc_cx";
-    # v6.6.6 — PE arm. `.exe` is not cosmetic: `_emit_cx` SPAWNS this binary, and
+    # v6.6.6 — PE arm. `.exe` is not cosmetic: compile() SPAWNS this binary, and
     # CreateProcessW with no application name appends `.exe` to an extensionless program
     # name, so `./build/cycc_cx` would be looked up as `./build/cycc_cx.exe` and never
     # found. Same rule `_cbt_tmpexe` exists for. CHANGELOG [6.6.6].
@@ -316,111 +316,6 @@ fn _ensure_cc_cx(): i64 {
         return 0;
     }
     _err("failed to build the cx compiler (cycc_cx) from src/main_cx.cyr");
-    return 1;
-}
-
-# cx arc: compile <source>.cyr → <output>.cyx via cycc_cx. Unlike _emit_js (which
-# passes the source as a path arg), the cx fork reads .cyr from STDIN and writes
-# .cyx to STDOUT — so the child dup2's BOTH the source onto fd 0 and the temp
-# output onto fd 1. Atomic tmp-then-rename, like _emit_js / compile().
-# 6.7.21: it hands cycc_cx the compiler flags compile() hands cycc, from the same two lists — the
-# environment entries (`_cc_flag_inject`: --bounds / [build] bounds, --dce, --strict-pin, --pie) and the
-# command-line flags (`_cc_flags`: --strict). It passed neither: `--target=cx --bounds` compiled with no
-# bounds mode, `--strict` warned where it refuses, `--pie` built a .cyx where cycc_cx refuses PIE
-# (6.7.21's a44), each rc 0. CHANGELOG [6.7.21]
-fn _emit_cx(source, output): i64 {
-    if (_ensure_cc_cx() != 0) { return 1; }
-    var cc = _cc_cx;
-    var tmp_out = 0;
-    var ofd = 0;
-    # v6.6.6 — PE arm. Keeps the tmp-then-rename: `file_rename` (lib/io.cyr) IS routed
-    # on PE as MoveFileExW/0xF034, so a failed cx emit cannot leave a truncated .cyx over
-    # a previously-good one on Windows either. CHANGELOG [6.6.6].
-    #ifdef CYRIUS_TARGET_WIN
-    tmp_out = _cbt_out_tmp_name(output);   # cmd's redirect is the open (CHANGELOG [6.7.18])
-    # 6.6.20 (SEC-02): the paths are cmd.exe operands — named here, before lib's unnamed refusal.
-    if (_w_cmd_operand_ok(cc, "the cx compiler path") == 0) { return 1; }
-    if (_w_cmd_operand_ok(source, "the source") == 0) { return 1; }
-    if (_w_cmd_operand_ok(tmp_out, "the output") == 0) { return 1; }
-    # compile()'s PE arm: the flags set on this process (cmd.exe inherits them), --strict on the line
-    var winj = vec_new();
-    _cc_flag_inject(winj);
-    var wbad = _cc_win_env_apply(winj);
-    if (wbad != 0) {
-        _covx_win_unset();
-        _err_ctx("could not set the compiler's environment entry", wbad);
-        return 1;
-    }
-    var wrc = _win_compile_spawn_err(cc, source, tmp_out, 0);
-    _covx_win_unset();
-    if (wrc == 0) {
-        if (file_rename(tmp_out, output) == 0) { return 0; }
-        _err_ctx("cx emit: could not rename the temp output onto", output);
-    }
-    xunlink(tmp_out);
-    return 1;
-    #endif
-    # Created exclusively by THIS process, the fd handed to the child (CYRIUS-2026-0046,
-    # `_cbt_out_tmp_open`). CHANGELOG [6.7.18]
-    tmp_out = _cbt_out_tmp_open(output, 0x1ED, &ofd);
-    if (tmp_out == 0) { return _cbt_out_tmp_refused(output, ofd); }
-    # 6.7.20: a `lib/` file cycc_cx reads from the toolchain store is named as compile()'s are —
-    # through a capture of its stderr, relayed whole (`_cc_relay_err`) — only when this run
-    # resolved a project's dependencies; otherwise the child keeps our stderr and `_envp`.
-    var own = 0;
-    if (_cc_store_notes_wanted() == 1) { own = _cc_own_err_begin(); }
-    _exec_begin(cc);
-    var pid = sys_fork();
-    if (pid < 0) {
-        _cbt_fork_failed("the cx compiler (cycc_cx)", pid);   # 6.6.20
-        _cc_own_err_relay(own);
-        sys_close(ofd);
-        sys_unlink(tmp_out);
-        return 1;
-    }
-    if (pid == 0) {
-        var sfd = sys_open(source, O_RDONLY, 0);
-        if (sfd < 0) { sys_exit(1); }
-        _cbt_redirect(sfd, 0);
-        _cbt_redirect(ofd, 1);
-        # compile()'s flags, injected FIRST (`_cc_child_envp`); no target selector: --target=cx is
-        # the CLI's own, and cycc_cx refuses an inherited one by name (6.7.21's a44)
-        var inj = vec_new();
-        _cc_flag_inject(inj);
-        if (own != 0) {
-            # `own` is `_cc_stderr_to` (_cc_own_err_begin set both): compile()'s own capture, created
-            # O_EXCL in the CLI's private temp dir by the parent.
-            var efd = sys_open(_cc_stderr_to, O_WRONLY | O_CREAT | O_TRUNC, 0x1ED);
-            if (efd >= 0) {
-                _cbt_redirect(efd, 2);
-                vec_push(inj, "CYRIUS_NOTE_STORE_INCLUDES=1");
-            }
-        }
-        # [cc, compile()'s flags..., NUL] (`_run_argv`, sized from the list). It was a fixed
-        # [cc, NUL]: `var argv[16]` (CHANGELOG [6.6.5]).
-        _exec_failed(sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0)));
-        sys_exit(127);
-    }
-    sys_close(ofd);
-    var status = _cbt_wait_status(pid, "the cx compiler (cycc_cx)");   # 6.6.20
-    if (_exec_named() == 1) { status = 0 - 1; }
-    _cc_own_err_relay(own);
-    if (status >= 0 && WIFEXITED(status) == 1) {
-        if (WEXITSTATUS(status) == 0) {
-            sys_unlink(output);
-            # v6.6.6 (bite 24a) — `file_rename`, CHECKED; same defect and same fix as
-            # `_emit_js` above, and the PE arm of THIS fn already reads
-            # `if (file_rename(...) == 0)`. CHANGELOG [6.6.6].
-            if (file_rename(tmp_out, output) != 0) {
-                _err_ctx("emit-cx: could not rename the temp output onto", output);
-                sys_unlink(tmp_out);
-                return 1;
-            }
-            sys_chmod(output, 0x1A4);        # 0644 — .cyx is data, not executable
-            return 0;
-        }
-    }
-    sys_unlink(tmp_out);
     return 1;
 }
 
@@ -440,7 +335,7 @@ fn _ensure_cxvm(): i64 {
     sys_mkdir("build", 0x1ED);
     var out = "./build/cxvm";
     # v6.6.6 — PE arm; `.exe` for the same CreateProcessW lookup rule as cycc_cx above
-    # (`_win_run_cx` spawns this one). CHANGELOG [6.6.6].
+    # (`_win_run_timed` spawns this one). CHANGELOG [6.6.6].
     #ifdef CYRIUS_TARGET_WIN
     out = "./build/cxvm.exe";
     #endif
@@ -1299,16 +1194,6 @@ fn _cc_own_err_begin(): i64 {
     return p;
 }
 
-# `_cc_own_err_end` without the undefined-name hints — `_emit_cx`'s capture, whose failure output
-# is otherwise the child's own (6.7.20).
-fn _cc_own_err_relay(own): i64 {
-    if (own == 0) { return 0; }
-    _cc_stderr_to = 0;
-    _cc_relay_err(own);
-    _cbt_scratch_drop(own);
-    return 0;
-}
-
 fn _cc_own_err_end(own, rc): i64 {
     if (own == 0) { return 0; }
     _cc_stderr_to = 0;
@@ -1831,8 +1716,8 @@ fn _cc_flags_cmdline(): i64 {
 # 6.6.20 (SEC-02, the build-output quoting bug) — 1 when `s` can be a quoted `cmd /s /c` operand, else 0 after NAMING
 # why not (`role` says which: "the output", "the source"). The rule is lib/process_win.cyr's
 # `_w_cmd_operand_bad` — a `"`, a `%` or a control byte — and every cmd-line builder in cbt asks it
-# of each path before building: this compile spawn, `_win_run_cx`, `_win_cmdline_cap`,
-# `_win_capacity_spawn` and `_emit_cx`'s PE arm. A manifest's `[build] output` is refused earlier
+# of each path before building: this compile spawn, `_win_cmdline_cap` and `_win_capacity_spawn`.
+# A manifest's `[build] output` is refused earlier
 # and for more (`_cfg_output_refused`); this is the line for every other path that gets here — an
 # argument, an entry, a test file's name. CHANGELOG [6.6.20]
 fn _w_cmd_operand_ok(s, role): i64 {
@@ -1960,6 +1845,12 @@ fn _compile_fail_hint(): i64 {
 
 fn compile(source, output): i64 {
     _cc_last_exit = 0 - 1;
+    # --target=cx: cycc_cx, built here on first use in a cyrius checkout. Everything below is the same for
+    # it: the source and what the manifest puts before it, the flags, the captured messages, the temp and the
+    # rename. It had a spawn of its own, which gave it the bare file: an include beside the source, a -D,
+    # [build] defines / modules, [embed], CYRIUS_PKG_VERSION and the [deps] includes never arrived.
+    # CHANGELOG [6.8.2]
+    if (_cx_target == 1 && _cc_override == 0) { if (_ensure_cc_cx() != 0) { return 1; } }
     var cc = current_cc();
     if (_cc_override != 0) { cc = _cc_override; }   # 6.6.11: the distlib per-target verify
     # v6.2.27: --target=aarch64-bare-metal-elf routes to the aarch64
@@ -2208,7 +2099,8 @@ fn compile(source, output): i64 {
                 return 1;
             }
             _cbt_scratch_untrack(tmp_out);
-            sys_chmod(output, 0x1ED);
+            if (_cx_target == 1) { sys_chmod(output, 0x1A4); }     # 0644: a .cyx is data, cxvm reads it
+            else { sys_chmod(output, 0x1ED); }
             if (_verbose == 1) {
                 # Report binary size. 6.6.9: `_artifact_size`, not a raw `syscall(4)` stat
                 # read at the x86-Linux st_size offset (48) — wrong on macOS (72) and no

@@ -389,7 +389,7 @@ fn _status(msg): i64 {
 # ================================================================
 # The sibling temp a build writes its output through
 # ================================================================
-# compile(), `_emit_js`, `_emit_cx`, `_cx_jit_build` and pulsar's raw compile write `<out>.tmp.<n>`
+# compile(), `_emit_js`, `_cx_jit_build` and pulsar's raw compile write `<out>.tmp.<n>`
 # and rename it over `<out>`. ⛔ CYRIUS-2026-0046: the name was `<out>.tmp.<pid>`, unlinked with
 # the result unchecked and reopened O_CREAT|O_TRUNC — in a sticky or unwritable directory a link
 # another user planted there survived the unlink and the open wrote the build output through it.
@@ -1345,7 +1345,10 @@ fn set_arch(arch): i64 {
     return 0;
 }
 
+# The compiler this run compiles the user's source with: the target selector's. cycc_cx may still have to be built
+# (`_ensure_cc_cx`, which compile() and capacity ask first).
 fn current_cc(): i64 {
+    if (_cx_target == 1) { return _cc_cx; }
     if (_arch == ARCH_AARCH64) { return _cc_arm; }
     if (_arch == ARCH_RISCV64) { return _cc_rv; }
     return _cc;

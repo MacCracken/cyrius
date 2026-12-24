@@ -136,12 +136,10 @@ fn cmd_build(source, output): i64 {
             _ow("\n");
             return 0;
         }
-        # v6.6.6 (bite 24d) — same shape, same fix. `_emit_cx` opens with `_ensure_cc_cx()`,
-        # which can fail by name four ways (no cycc, cycc missing, src/main_cx.cyr missing,
-        # the cx compiler would not build) — all of them spliced into the header below.
-        # Hoisting it means the JIT build of cycc_cx also happens before the line opens.
-        # `_emit_cx` keeps its own call: it is a no-op once `_cc_cx` is set and it must stay
-        # correct for any other caller. CHANGELOG [6.6.6].
+        # v6.6.6 (bite 24d) — same shape, same fix. `_ensure_cc_cx()` can fail by name four ways (no cycc,
+        # cycc missing, src/main_cx.cyr missing, the cx compiler would not build) — all of them spliced
+        # into the header below. Asked here, the build of cycc_cx also happens before the line opens;
+        # compile() asks again for its other callers, a no-op once it is there. CHANGELOG [6.6.6].
         if (_ensure_cc_cx() != 0) { return 1; }
         _ow("emit-cx ");
         sys_write(STDOUT_FD, source, strlen(source));
@@ -149,7 +147,7 @@ fn cmd_build(source, output): i64 {
         sys_write(STDOUT_FD, output, strlen(output));
         _ow(" [cx] ");
         _progress_open = 1;
-        var xr = _emit_cx(source, output);
+        var xr = compile(source, output);
         _progress_open = 0;
         if (xr == 0) { println("OK"); } else { println("FAIL"); }
         return xr;

@@ -40,7 +40,7 @@
 #           shared list — unreachable from the Windows CLI.
 #   axis 8  (6.7.21) `cyrius build --target=cx --strict --strict-pin --bounds` -> the stub, standing in for
 #           cycc_cx.exe, sees `--strict`, CYRIUS_STRICT_PIN=1 and CYRIUS_BOUNDS=1; a plain --target=cx build
-#           none of them. `_emit_cx`'s PE arm spawned it through `_win_compile_spawn` with no flag at all.
+#           none of them. The cx compile had a PE arm of its own, which passed no flag at all; it is compile()'s since 6.8.2.
 #           Mutation: that arm restored -> axis 8 RED (no --strict, strict_pin / bounds unset).
 #   axis 9  (6.7.22) a -D value is checked on cyrius.exe: `-D AA=3` is warned and builds, `-D AA,BB` is
 #           refused by name and the stub never runs.
@@ -195,7 +195,7 @@ p7rc=0; ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_BOUNDS -u CY
 grep -qF 'error: --pie is not available from the Windows CLI: cycc.exe emits PE only' "$W/out" || fail "axis 7b: --pie was not refused by name: $(head -3 "$W/out" | tr '\n' ' ')"
 [ -f "$W/stub.log" ] && fail "axis 7b: the compiler ran for a refused --pie"
 [ "$FAIL" = "$x" ] && echo "  ok axis 7b: --pie is refused by name on cyrius.exe (rc 1) before the compiler runs (6.7.12, D5)"
-# axis 8 (6.7.21): `cyrius build --target=cx` hands cycc_cx.exe the same flags (`_emit_cx`'s PE arm: the
+# axis 8 (6.7.21): `cyrius build --target=cx` hands cycc_cx.exe the same flags (compile()'s PE arm: the
 # `_cc_flag_inject` entries set on the process, `--strict` on the command line through
 # `_win_compile_spawn_err`). It spawned cycc_cx.exe through `_win_compile_spawn` with neither, so
 # `--target=cx --strict --strict-pin --bounds` reached it as a plain build. The stub stands in for

@@ -97,7 +97,7 @@
 #
 # MUTATION PROOF (6.6.6, scratch trees built with `git archive` + the fixed cbt/ overlaid
 # — RED then GREEN; every mutation is SEMANTIC, none is a message):
-#   M1  drop `_emit_cx`'s `#ifdef CYRIUS_TARGET_WIN` arm      axes 1+4 RED (4 assertions:
+#   M1  drop the cx compile's `#ifdef CYRIUS_TARGET_WIN` arm  axes 1+4 RED (4 assertions:
 #                                                             1 UNARMED site; cx emit
 #                                                             fails, no .cyx, wrong code)
 #   M2  `cmd_self`'s arm body -> `return 0;`                  axes 2+3+4 RED (4: silent
