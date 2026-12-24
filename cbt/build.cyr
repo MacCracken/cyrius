@@ -152,6 +152,7 @@ fn _emit_js(source, output): i64 {
     var ofd = 0;
     var tmp_out = _cbt_out_tmp_open(output, 0x1ED, &ofd);
     if (tmp_out == 0) { return _cbt_out_tmp_refused(output, ofd); }
+    _exec_begin(cc);
     var pid = sys_fork();
     if (pid < 0) {
         _cbt_fork_failed("the compiler (--emit-js)", pid);   # 6.6.20
@@ -168,11 +169,11 @@ fn _emit_js(source, output): i64 {
         store64(&argv + 8, "--emit-js");
         store64(&argv + 16, source);
         store64(&argv + 24, 0);
-        sys_execve(cc, &argv, _envp);
-        sys_exit(127);
+        _exec_failed(sys_execve(cc, &argv, _envp));
     }
     sys_close(ofd);
     var status = _cbt_wait_status(pid, "the compiler (--emit-js)");   # 6.6.20
+    if (_exec_named() == 1) { status = 0 - 1; }   # it never ran: no status of its own
     if (status >= 0 && WIFEXITED(status) == 1) {
         if (WEXITSTATUS(status) == 0) {
             sys_unlink(output);
@@ -228,6 +229,7 @@ fn _cx_jit_build(cc, src, out, what): i64 {
     var ofd = 0;
     var tmp = _cbt_out_tmp_open(out, 0x1ED, &ofd);
     if (tmp == 0) { return _cbt_out_tmp_refused(out, ofd); }
+    _exec_begin(cc);
     var pid = sys_fork();
     if (pid < 0) {
         _cbt_fork_failed(what, pid);   # 6.6.20
@@ -243,11 +245,11 @@ fn _cx_jit_build(cc, src, out, what): i64 {
         var argv[16];   # N BYTES: cc + NUL = 2 slots. Was [8] = ONE slot, NUL overflowed (CHANGELOG [6.6.5])
         store64(&argv, cc);
         store64(&argv + 8, 0);
-        sys_execve(cc, &argv, self_envp);
-        sys_exit(127);
+        _exec_failed(sys_execve(cc, &argv, self_envp));
     }
     sys_close(ofd);
     var status = _cbt_wait_status(pid, what);   # 6.6.20
+    if (_exec_named() == 1) { status = 0 - 1; }
     if (status >= 0 && WIFEXITED(status) == 1) {
         if (WEXITSTATUS(status) == 0) { built = 1; }
     }
@@ -371,6 +373,7 @@ fn _emit_cx(source, output): i64 {
     # resolved a project's dependencies; otherwise the child keeps our stderr and `_envp`.
     var own = 0;
     if (_cc_store_notes_wanted() == 1) { own = _cc_own_err_begin(); }
+    _exec_begin(cc);
     var pid = sys_fork();
     if (pid < 0) {
         _cbt_fork_failed("the cx compiler (cycc_cx)", pid);   # 6.6.20
@@ -399,11 +402,11 @@ fn _emit_cx(source, output): i64 {
         }
         # [cc, compile()'s flags..., NUL] (`_run_argv`, sized from the list). It was a fixed
         # [cc, NUL]: `var argv[16]` (CHANGELOG [6.6.5]).
-        sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0));
-        sys_exit(127);
+        _exec_failed(sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0)));
     }
     sys_close(ofd);
     var status = _cbt_wait_status(pid, "the cx compiler (cycc_cx)");   # 6.6.20
+    if (_exec_named() == 1) { status = 0 - 1; }
     _cc_own_err_relay(own);
     if (status >= 0 && WIFEXITED(status) == 1) {
         if (WEXITSTATUS(status) == 0) {
@@ -2140,6 +2143,7 @@ fn compile(source, output): i64 {
     }
     if (_baremetal_target == 1) { _section_base_env_ptr = _sections_base_env(); }
     var own_err = _cc_own_err_begin();
+    _exec_begin(cc);
     var pid = _cbt_fork_tracked(0);   # the kill handler stops it first (6.7.12; no fork-to-track window, 6.7.13)
     if (pid < 0) {
         # 6.6.20 — no child, so no status: say so, and leave nothing behind — the stderr capture
@@ -2189,13 +2193,14 @@ fn compile(source, output): i64 {
                 vec_push(inj, "CYRIUS_NOTE_STORE_INCLUDES=1");
             }
         }
-        sys_execve(cc, cc_argv, _cc_child_envp(inj, strip));
-        sys_exit(127);
+        _exec_failed(sys_execve(cc, cc_argv, _cc_child_envp(inj, strip)));
     }
     sys_close(ofd);
     # 6.6.20: -1 when the wait could not be read (named there) — then this is a failure, and
-    # `_cc_last_exit` stays -1, whatever the child may have written.
+    # `_cc_last_exit` stays -1, whatever the child may have written. 6.8.2: the same when the
+    # compiler did not start (`_exec_named`): no verdict quotes "compiler exit 127" for it.
     var status = _cbt_wait_status(pid, "the compiler");
+    if (_exec_named() == 1) { status = 0 - 1; }
     _cbt_child_untrack(pid);
     var own_rc = 1;
     if (status >= 0 && WIFEXITED(status) == 1) { own_rc = WEXITSTATUS(status); }

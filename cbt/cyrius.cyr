@@ -530,9 +530,10 @@ fn _try_redirect_to_pinned(): i64 {
     store64(nenvp + ev_count * 8, "CYRIUS_RESOLVED=1");
     store64(nenvp + (ev_count + 1) * 8, 0);
 
-    sys_execve(pinned_bin, nargv, nenvp);
-    # execve only returns on failure.
-    _ew("error: cyrius execve to pinned version failed\n");
+    # execve only returns on failure. The path holds the pin, a manifest string: shown escaped.
+    var rrc = sys_execve(pinned_bin, nargv, nenvp);
+    _exec_path = _shown(pinned_bin);
+    _exec_say(0 - rrc);     # it named neither the path nor the error. CHANGELOG [6.8.2]
     _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]
     return 0;
 }

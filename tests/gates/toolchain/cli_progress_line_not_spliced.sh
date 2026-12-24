@@ -119,6 +119,10 @@
 # mutant: run_row_unmarked cbt/build.cyr _run_in_row "    _progress_open = 1;\n" => "" -> "axis13 fuzz h.fcyr"
 # mutant: said_by_the_child cbt/build.cyr _exec_failed "store64(_exec_note, 0 - rc);" => "_exec_say(0 - rc);" -> "axis13 fuzz --poison=ab h.fcyr"
 # mutant: ab_row_unmarked cbt/commands/fuzz.cyr _fuzz_ab_finish "    _progress_open = 1;\n    var ea" => "    var ea" -> "axis13 fuzz --poison=ab h.fcyr"
+# Axis 14: the same for a COMPILER that will not start: build's three headers, fuzz's row, and soak's `[N/M] `, which was
+# not marked open across the self-host steps nor while its tests are listed.
+# mutant: soak_step_unmarked cbt/commands/soak_smoke.cyr cmd_soak "        _progress_open = 1;     # the `[N/M] ` header: what a step names itself starts a line of its own\n" => "" -> "axis14 soak 1"
+# mutant: soak_list_unmarked cbt/commands/soak_smoke.cyr cmd_soak "                _progress_open = 1;\n                tent = " => "                tent = " -> "axis14 soak 1 (tests/tcyr unreadable)"
 # mutant: ab_row_twice cbt/commands/fuzz.cyr _fuzz_ab_finish "    var eb = " => "    _progress_open = 1;\n    var eb = " -> "axis13 fuzz --poison=ab h.fcyr: the two runs"
 #
 # ⚠ qemu-aarch64 is an EMULATOR, not hardware; it is only used to run the aarch64 CLI's
@@ -447,11 +451,35 @@ for v in "fuzz h.fcyr" "fuzz --poison=ab h.fcyr" smoke "soak 1"; do
   fi
 done
 
+# ── axis 14 — a compiler that will not start closes the row first (6.8.2) ──
+mkdir -p "$D/nchome/bin"
+for f in cycc cycc_cx; do echo 'no program' > "$D/nchome/bin/$f"; chmod +x "$D/nchome/bin/$f"; done
+cp "$W/a.cyr" "$W/t.ts" "$D/ns/"
+for v in "build a.cyr o" "build --target=js t.ts o.js" "build --target=cx a.cyr o.cyx" "fuzz h.fcyr" "soak 1"; do
+  case $v in fuzz*) nd='h\.fcyr' ;; soak*) nd='^\[1/1\]' ;; *) nd="^\\($(printf '%s' "$VERBS" | sed 's/|/\\|/g')\\) " ;; esac
+  # shellcheck disable=SC2086 # the verb and its operands
+  ( cd "$D/ns" || exit 1; CYRIUS_RESOLVED=1 CYRIUS_HOME="$D/nchome" "$D/cli" $v >"$D/a14.out" 2>&1 ) || true
+  check_unspliced_pad "axis14 $v" "$D/a14.out" "$nd" || fail=1
+  if ! grep -q "^error: could not start $D/nchome/bin/cycc" "$D/a14.out" || ! grep -q "$nd" "$D/a14.out"; then
+    echo "FAIL axis14 $v: want the header, then the compiler that will not start named on a line of its own"
+    sed 's/^/    /' "$D/a14.out"; fail=1
+  fi
+done
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$D/ns/tests/tcyr"
+  ( cd "$D/ns" || exit 1; CYRIUS_RESOLVED=1 CYRIUS_HOME="$D/nshome" "$D/cli" soak 1 >"$D/a14.out" 2>&1 ) || true
+  chmod 755 "$D/ns/tests/tcyr"
+  check_unspliced_pad "axis14 soak 1 (tests/tcyr unreadable)" "$D/a14.out" '^\[1/1\]' || fail=1
+else
+  echo "  SKIP axis 14's unreadable directory — root reads every directory."
+  GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "FAIL cli_progress_line_not_spliced"
   exit 1
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: cli_progress_line_not_spliced — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS cli_progress_line_not_spliced: 7 named-failure paths (build x4, fuzz, smoke, fail-closed tmpdir), 4 about the run (fuzz, fuzz --poison=ab, smoke, soak) + the fuzz compiler's notes, none spliced into an open header; $pad_with_compile of $pad_total padded headers mark the line open, $tdclose of $tdexits _cbt_tmpdir exits close it; native + js + fuzz results still land ON the header line"
+echo "PASS cli_progress_line_not_spliced: 7 named-failure paths (build x4, fuzz, smoke, fail-closed tmpdir), 4 about the run (fuzz, fuzz --poison=ab, smoke, soak), 6 about a compiler that will not start or tests that cannot be listed + the fuzz compiler's notes, none spliced into an open header; $pad_with_compile of $pad_total padded headers mark the line open, $tdclose of $tdexits _cbt_tmpdir exits close it; native + js + fuzz results still land ON the header line"
 exit 0

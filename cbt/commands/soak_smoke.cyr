@@ -116,6 +116,7 @@ fn cmd_soak(iters): i64 {
         # its exit code is still the verdict ("step 2 exited N"). CHANGELOG [6.6.6].
         var user_envp = _envp;
         _envp = soak_envp;
+        _progress_open = 1;     # the `[N/M] ` header: what a step names itself starts a line of its own
         var s1 = _self_host_step(soak_cc, soak_src, cc5_t);
         if (s1 != 0) {
             _soak_step_failed(1, s1);
@@ -129,6 +130,7 @@ fn cmd_soak(iters): i64 {
             }
         }
         _envp = user_envp;
+        _progress_open = 0;
         # ⚠ Only when step 2 actually ran. A failed spawn has already said why, and a
         # second "output differs" on top of it names the wrong cause.
         if (iter_ok == 1) {
@@ -152,7 +154,9 @@ fn cmd_soak(iters): i64 {
             var _sk_e0 = _err_count;
             var tent = vec_new();
             if (is_dir(str_from("tests/tcyr")) == 1) {
+                _progress_open = 1;
                 tent = _cbt_find_files("tests/tcyr", ".tcyr", "its tests were NOT run");
+                _progress_open = 0;
             }
             if (_err_count > _sk_e0) { iter_ok = 0; }
             var ti = 0;
