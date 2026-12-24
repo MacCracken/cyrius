@@ -99,10 +99,20 @@ fn _wss_header(req_buf, req_len, name, out_len): i64 {
     return vs;
 }
 
-# 1 when the n bytes at p are exactly the NUL-terminated `lit`.
-fn _wss_span_is(p, n, lit): bool {
-    if (n != strlen(lit)) { return false; }
-    return memeq(p, lit, n) == 1;
+# Whether a Connection header of the request req_buf[0, req_len) holds the token `upgrade`, in any
+# case: `keep-alive, Upgrade` does, `keep-alive` and `no-upgrade` do not. Every Connection line is
+# read (a list may be sent as several lines, RFC 9110 §5.3).
+fn _wss_wants_upgrade(req_buf, req_len): bool {
+    var f: i64[4];
+    var at = _hsv_next_nl(req_buf, 0, req_len) + 1;            # past the request line
+    at = _ws_head_line(req_buf, req_len, at, &f);
+    while (at > 0) {
+        if (_ws_is(req_buf + load64(&f), load64(&f + 8), "Connection")) {
+            if (_ws_has_token(req_buf + load64(&f + 16), load64(&f + 24), "upgrade")) { return true; }
+        }
+        at = _ws_head_line(req_buf, req_len, at, &f);
+    }
+    return false;
 }
 
 # Append the NUL-terminated `s` to buf at pos; the new pos.
@@ -118,6 +128,11 @@ fn _wss_put(buf, pos, s): i64 {
 # refuses the handle (nothing is sent then) or the 101 response could not be sent in full (v6.6.8):
 # the peer never saw the upgrade, so there is no WebSocket to hand back.
 #
+# A valid upgrade has `Upgrade: websocket` and a Connection with the token `upgrade`, both in any
+# case, version 13 and a 24-character key (RFC 6455 §4.2.1). ⛔ Until 6.8.3 the Connection header had
+# to be there but its value was not read (`Connection: close` was upgraded), and of Upgrade's
+# spellings only `websocket` and `WebSocket` were taken. CHANGELOG [6.8.3]
+#
 # ⛔ 6.7.19 (bote's filing, issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md):
 # NOTHING BUT THE HANDLE IS ALLOCATED. The four headers were copied to the global heap
 # (sandhi_server_find_header) BEFORE any was judged, so a client's 60 KB Upgrade header was kept
@@ -129,22 +144,16 @@ fn _wss_put(buf, pos, s): i64 {
 # on `a`, taken BEFORE the 101 is sent. CHANGELOG [6.7.19]
 fn ws_server_handshake_a(a, cfd, req_buf, req_len): i64 {
     var ul[8];
-    var cl[8];
     var vl[8];
     var kl[8];
     var us = _wss_header(req_buf, req_len, "Upgrade", &ul);
-    var cs = _wss_header(req_buf, req_len, "Connection", &cl);
     var vs = _wss_header(req_buf, req_len, "Sec-WebSocket-Version", &vl);
     var ks = _wss_header(req_buf, req_len, "Sec-WebSocket-Key", &kl);
 
-    if (us < 0 || cs < 0 || vs < 0 || ks < 0) { return 0; }
-    if (!_wss_span_is(req_buf + vs, load64(&vl), "13")) { return 0; }
-    # Upgrade header may be "websocket" (case-insensitive); accept the common form.
-    # The value keeps its case. Tolerate "websocket" / "WebSocket".
-    var up = req_buf + us;
-    if (!_wss_span_is(up, load64(&ul), "websocket") && !_wss_span_is(up, load64(&ul), "WebSocket")) {
-        return 0;
-    }
+    if (us < 0 || vs < 0 || ks < 0) { return 0; }
+    if (!_ws_is(req_buf + vs, load64(&vl), "13")) { return 0; }
+    if (!_ws_is(req_buf + us, load64(&ul), "websocket")) { return 0; }
+    if (!_wss_wants_upgrade(req_buf, req_len)) { return 0; }
 
     # RFC 6455 §4.1: Sec-WebSocket-Key is the base64 of a 16-byte value
     # — exactly 24 chars including the trailing `=` padding. Reject any

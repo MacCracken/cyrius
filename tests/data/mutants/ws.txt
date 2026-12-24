@@ -2,7 +2,8 @@
 # what the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
 # tests/gates/toolchain/lib_mutants_killed.sh.
 #
-# H1 to H8 each take one thing the client asks of the server's answer away (H8: of its own path and host).
+# H1 to H8 each take one thing the client asks of the server's answer away (H8: of its own path and host); H9 the
+# server's reading of Connection.
 # ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 H1 lib/ws.cyr _ws_handshake_proven "if (proof || vl != 28 || memeq(v, accept, 28) != 1) { return false; }" => "if (proof) { return false; }" -> crossos/ws_client_accept_checked.tcyr "the accept value of another key"
@@ -13,3 +14,4 @@ H5 lib/ws.cyr _ws_handshake_proven "if (!_ws_is(v, vl, \"websocket\")) { return 
 H6 lib/ws.cyr _ws_handshake_proven "if (_ws_has_token(v, vl, \"upgrade\")) { conn = true; }" => "conn = true;" -> crossos/ws_client_accept_checked.tcyr "Connection: keep-alive"
 H7 lib/ws.cyr _ws_handshake_proven "_ws_is(name, nl, \"Sec-WebSocket-Extensions\") || " => "" -> crossos/ws_client_accept_checked.tcyr "an extension we did not offer"
 H8 lib/ws.cyr _ws_connect_key "    if (_ws_target_bad(path) || _ws_target_bad(host)) { return _ws_hs_fail(ws); }\n" => "" -> crossos/ws_client_accept_checked.tcyr "a path with CR LF"
+H9 lib/ws_server.cyr ws_server_handshake_a "    if (!_wss_wants_upgrade(req_buf, req_len)) { return 0; }\n" => "" -> formats/ws_server_handshake.tcyr "Connection: close is refused"

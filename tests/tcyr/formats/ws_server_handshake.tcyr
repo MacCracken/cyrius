@@ -65,19 +65,23 @@ fn _hk_port(fd): i64 {
 }
 
 # The handshake of `key` over a fresh loopback connection: 1 upgraded, 0 refused, -1 no socket.
-fn _hk_try(lfd, key): i64 {
+fn _hk_try(lfd, key): i64 { return _hk_req(lfd, "Upgrade: websocket\r\nConnection: Upgrade\r\n", key); }
+
+# The same, with the request's Upgrade and Connection lines given in `lines`.
+fn _hk_req(lfd, lines, key): i64 {
     var ct, cfd = tcp_socket();
     if (is_err_result(ct) == 1) { return 0 - 1; }
     var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _hk_port(lfd));
     if (is_err_result(kt) == 1) { return 0 - 1; }
     var at, afd = sock_accept(lfd);
     if (is_err_result(at) == 1) { return 0 - 1; }
-    var req = alloc(256);
-    var pre = "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ";
-    var pl = strlen(pre);
-    memcpy(req, pre, pl);
-    memcpy(req + pl, key, strlen(key));
-    memcpy(req + pl + strlen(key), "\r\n\r\n", 5);
+    var b = str_builder_new();
+    str_builder_add_cstr(b, "GET / HTTP/1.1\r\n");
+    str_builder_add_cstr(b, lines);
+    str_builder_add_cstr(b, "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ");
+    str_builder_add_cstr(b, key);
+    str_builder_add_cstr(b, "\r\n\r\n");
+    var req = str_data(str_builder_build(b));
     var ws = ws_server_handshake(afd, req, strlen(req));
     sock_close(afd);
     sock_close(cfd);
@@ -95,6 +99,28 @@ assert_eq(_hk_try(lfd, "dGhlIHNhbXBsZSBub25jZ!=="), 0, "a '!' in the key: refuse
 assert_eq(_hk_try(lfd, "dGhlIHNhbXBsZSBub25jZQAA"), 0, "24 characters with no '==' padding: refused");
 assert_eq(_hk_try(lfd, "dGhlIHNhbXBsZSBub25jZ =="), 0, "a space in the key: refused");
 assert_eq(_hk_try(lfd, "+/+/+/+/+/+/+/+/+/+/+w=="), 1, "'+' and '/' are base64: upgrades");
+
+# 6.8.3: RFC 6455 §4.2.1 wants the token `Upgrade` in Connection. The header had to be there, but its
+# value was not read: `Connection: close` was upgraded. CHANGELOG [6.8.3]
+test_group("Connection holds the token `upgrade`, and Upgrade is `websocket`, in any case (6.8.3)");
+var _k = "dGhlIHNhbXBsZSBub25jZQ==";
+fn _hk_conn(lfd, conn): i64 {
+    var b = str_builder_new();
+    str_builder_add_cstr(b, "Upgrade: websocket\r\n");
+    str_builder_add_cstr(b, conn);
+    return _hk_req(lfd, str_data(str_builder_build(b)), _k);
+}
+assert_eq(_hk_conn(lfd, "Connection: close\r\n"), 0, "Connection: close is refused");
+assert_eq(_hk_conn(lfd, "Connection: keep-alive\r\n"), 0, "Connection: keep-alive is refused");
+assert_eq(_hk_conn(lfd, "Connection: no-upgrade, upgraded\r\n"), 0, "tokens that only contain the word are refused");
+assert_eq(_hk_conn(lfd, "Connection:\r\n"), 0, "an empty Connection is refused");
+assert_eq(_hk_conn(lfd, ""), 0, "no Connection is refused");
+assert_eq(_hk_conn(lfd, "X-Connection: Upgrade\r\n"), 0, "another header with the token is refused");
+assert_eq(_hk_conn(lfd, "Connection: keep-alive, Upgrade\r\n"), 1, "a browser's list upgrades");
+assert_eq(_hk_conn(lfd, "Connection: keep-alive\r\nConnection: Upgrade\r\n"), 1,
+  "the token in a second Connection line upgrades");
+assert_eq(_hk_req(lfd, "UPGRADE: WEBSOCKET\r\nCONNECTION:\tupgrade ,x\r\n", _k), 1, "upper and lower case upgrade");
+assert_eq(_hk_req(lfd, "Upgrade: websocket2\r\nConnection: Upgrade\r\n", _k), 0, "Upgrade: websocket2 is refused");
 sock_close(lfd);
 #endif
 
