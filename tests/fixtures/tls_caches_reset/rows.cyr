@@ -46,14 +46,21 @@ fn _cr_in(p, base, n): i64 {
     return 1;
 }
 
-# 1 when a word of the `n` bytes at `p` points into the planted heap or the 64 KB of stack around this frame.
+# The top of the rows' stack: a local of cr_rows, whose frame lies above every other one here.
+var _cr_top = 0;
+
+# 1 when a word of the `n` bytes at `p` points into the planted heap or the rows' stack: 64 KB below this frame, where
+# the calls before it had theirs, up to _cr_top. It read 64 KB above this frame too, past the stack's end. Windows may
+# map the freelist's first region right there, and a root's own block read as a stack address: 5 runs of 300 on cass.
+# CHANGELOG [6.8.2]
 fn _cr_points_out(p, n, plant): i64 {
     var here = 0;
+    var low = &here - 65536;
     var i = 0;
     while (i < n) {
         var w = load64(p + i);
         if (_cr_in(w, plant, CR_PLANT) == 1) { return 1; }
-        if (_cr_in(w, &here - 65536, 131072) == 1) { return 1; }
+        if (_cr_in(w, low, _cr_top - low) == 1) { return 1; }
         i = i + 8;
     }
     return 0;
@@ -434,7 +441,20 @@ fn _cr_test_warm(): i64 {
     return 0;
 }
 
+fn _cr_test_scan(): i64 {
+    test_group("the scan for a pointer into the stack");
+    var w = 0;
+    w = &w;
+    assert_eq(_cr_points_out(&w, 8, 0), 1, "a word that points at a row's local is one");
+    w = _cr_top + 8;
+    assert_eq(_cr_points_out(&w, 8, 0), 0, "  and one that points above the rows' frames is not");
+    return 0;
+}
+
 fn cr_rows(): i64 {
+    var top = 0;
+    _cr_top = &top;
+    _cr_test_scan();
     _cr_test_warm();
     _cr_test_set();
     _cr_test_set_refused();
