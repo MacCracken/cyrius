@@ -93,6 +93,8 @@
 #       U29 the named form in a fn, U30 two in a row, U36 U37 in parentheses and at the file's end; U48 a return below it; U33
 #       the resync's control
 #       U31 U32 U49 U50 a list with a declaration below it, and that one's own error
+#   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
+#       loop; I4 I5 the controls
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -159,6 +161,9 @@
 # mutant: list_latched src/frontend/parse/decl/static_init.cyr _gai_walk "if (_panic == 0) { _pair_sync_ti = GTI(S) - 1; }" => "" -> "U49 "
 # mutant: list_latched_at_keyword src/frontend/parse/pair_check.cyr _ended_in_sync "if (_lx_br > 0) { return _br_end(S, GTI(S), PEEKT(S)); }" => "" -> "U50 "
 # mutant: list_replayed src/frontend/parse/decl/static_init.cyr _gai_eval "if (_gai_open(S, ti, t) == 1) { return 1; }" => "if (_gai_open(S, ti, t) == 1) { return 0; }" -> "U31 "
+# mutant: resync_at_for src/common/util.cyr _sync_kw_at "if (t == 77 || t == 167 || t == 101) {" => "if (t == 77) {" -> "I2 "
+# mutant: resync_at_any_union src/common/util.cyr _sync_kw_at "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 1; }" => "return 1;" -> "I5 "
+# mutant: resync_after_semi src/common/util.cyr _sync_kw_at "if (TOKTYP(S, k - 1) == 5) { return 1; }" => "" -> "I6 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -1141,8 +1146,43 @@ error:<source>:6:51: $UZ"
     LEGS=$L0; unset CYRIUS_ASYNC
 fi
 
-# The corpus floor: 128 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 513 ] || bad "floor: $((pass + fail)) row-legs ran (floor 513) - rows or legs were lost"
+# ---- I: the resync at a declaration (`_sync_kw_at`, src/common/util.cyr)
+row I1 "an impl after a late statement's error" 'struct R { a; }
+trait T { fn n(self): i64; }
+'"$UL"'var p = 1 + ;
+impl T for R { fn n(self): i64 { return 1; } }
+'"$UG" "error:<source>:5:13: unexpected ';'
+error:<source>:6:1: an \`impl\` declaration must come before the first top-level statement (line 4)
+error:<source>:7:22: $UZ"
+row I2 "a trait" "$UL"'var p = 1 + ;
+trait T { fn n(self): i64; }
+'"$UG" "error:<source>:3:13: unexpected ';'
+error:<source>:4:1: a \`trait\` declaration must come before the first top-level statement (line 2)
+error:<source>:5:22: $UZ"
+row I3 "a union" "$UL"'var p = 1 + ;
+union V { a: i64; }
+'"$UG" "error:<source>:3:13: unexpected ';'
+error:<source>:4:1: a \`union\` declaration must come before the first top-level statement (line 2)
+error:<source>:5:22: $UZ"
+row I5 "control: a union where the statement's \`;\` belongs is one error" 'fn f(): i64 { var a = 5 union; return yy; }
+'"$UG" "error:<source>:1:25: expected ';', got union
+error:<source>:1:39: $UY
+error:<source>:2:22: $UZ"
+row I6 "an impl on the line of the error" 'struct R { a; }
+trait T { fn n(self): i64; }
+'"$UL"'var p = 1 + ; impl T for R { fn n(self): i64 { return 1; } }
+'"$UG" "error:<source>:5:13: unexpected ';'
+error:<source>:5:15: an \`impl\` declaration must come before the first top-level statement (line 4)
+error:<source>:6:22: $UZ"
+row I4 "control: an error in a \`: union\` enum's list, and one in an impl's header" 'enum E: union { A(i64; B; }
+struct R { a; }
+impl R 5 { fn n(self): i64 { return 1; } }
+'"$UG" "error:<source>:1:22: expected ')', got ';'
+error:<source>:3:8: expected '{' (an inherent \`impl Type {\`) or 'for' (\`impl Trait for Type {\`)
+error:<source>:4:22: $UZ"
+
+# The corpus floor: 134 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 537 ] || bad "floor: $((pass + fail)) row-legs ran (floor 537) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
