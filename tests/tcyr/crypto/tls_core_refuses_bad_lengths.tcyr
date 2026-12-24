@@ -13,10 +13,11 @@
 #   - a transcript on the other hash wrote 48 bytes into a 32-byte secret.
 #   - tls_write with a negative length answered that length on native (-22 is TLS_ERR_TIMEOUT). On libssl it, and a
 #     tls_read of 0, negative or 2^32 bytes, ended the connection for good; the C int got the low 32 bits.
+#   - a libssl with no SSL_CTX_set_verify was "available" and connected with nothing verified.
 #
 # HOW IT RUNS EVERYWHERE. No socket and no libssl: the libssl verbs run on a hand-made shim whose SSL_* pointers are
 # cyrius functions that record what they were asked for (tls_libssl_spki_int_return.tcyr's way). The live libssl rows
-# are tls_libssl_read_errors.tcyr's.
+# are tls_libssl_read_errors.tcyr's, the live symbol rows tests/gates/platform/tls_libssl_hostname_binding.sh's [X].
 # MUTANTS: tests/data/mutants/tls_core.txt.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -431,5 +432,24 @@ assert_eq(s_calls, 0, "libssl was asked nothing");
 assert_eq(tls_write_early_data(sh, &x_pt, 9), 9, "tls_write_early_data of 9: 9");
 assert_eq(tls_read_early_data(sh, &x_back, 9), 9, "tls_read_early_data of 9: 9");
 assert_eq(tls_set_alpn(hd, "\x02h2", 3), 0, "tls_set_alpn of 3: 0");
+
+# ---- the symbols libssl must have ----
+# _tls_symbols_ok with every pointer set but the one at `p`.
+fn _cl_without(p): i64 {
+    _fn_TLS_client_method = 1; _fn_SSL_CTX_new = 1; _fn_SSL_CTX_set_verify = 1; _fn_SSL_new = 1;
+    _fn_SSL_set_fd = 1; _fn_SSL_connect = 1; _fn_SSL_write = 1; _fn_SSL_read = 1; _fn_SSL_ctrl = 1;
+    _fn_SSL_get0_param = 1; _fn_SSL_get_verify_mode = 1; _fn_X509_VERIFY_PARAM_set1_host = 1;
+    _fn_X509_VERIFY_PARAM_set_hostflags = 1; _fn_X509_VERIFY_PARAM_set1_ip_asc = 1;
+    if (p != 0) { store64(p, 0); }
+    return _tls_symbols_ok();
+}
+test_group("the symbols libssl must have");
+assert_eq(_cl_without(0), 1, "all of them: usable");
+assert_eq(_cl_without(&_fn_SSL_CTX_set_verify), 0, "no SSL_CTX_set_verify: not usable (it connected unverified)");
+assert_eq(_cl_without(&_fn_SSL_get0_param), 0, "no SSL_get0_param: not usable");
+assert_eq(_cl_without(&_fn_SSL_get_verify_mode), 0, "no SSL_get_verify_mode: not usable");
+assert_eq(_cl_without(&_fn_X509_VERIFY_PARAM_set1_host), 0, "no X509_VERIFY_PARAM_set1_host: not usable");
+assert_eq(_cl_without(&_fn_X509_VERIFY_PARAM_set_hostflags), 0, "no X509_VERIFY_PARAM_set_hostflags: not usable");
+assert_eq(_cl_without(&_fn_X509_VERIFY_PARAM_set1_ip_asc), 0, "no X509_VERIFY_PARAM_set1_ip_asc: not usable");
 
 var r = assert_summary();

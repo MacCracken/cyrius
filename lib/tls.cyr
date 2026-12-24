@@ -376,6 +376,30 @@ fn _tls_init(): i64 {
     return 0;
 }
 
+# 1 when libssl has every symbol the bridge cannot do without, else 0 (tls_available() is then 0): what a connection
+# is made of, and what binds it to its peer.
+# SSL_CTX_set_verify since 6.8.3: it was looked up softly, and a libssl without it connected with nothing verified —
+# an SSL_CTX starts at SSL_VERIFY_NONE, which _tls_libssl_bind_host then read as the caller's own opt-out. OpenSSL has
+# always had it. CHANGELOG [6.8.3]
+fn _tls_symbols_ok(): i64 {
+    if (_fn_TLS_client_method == 0) { return 0; }
+    if (_fn_SSL_CTX_new == 0) { return 0; }
+    if (_fn_SSL_CTX_set_verify == 0) { return 0; }
+    if (_fn_SSL_new == 0) { return 0; }
+    if (_fn_SSL_set_fd == 0) { return 0; }
+    if (_fn_SSL_connect == 0) { return 0; }
+    if (_fn_SSL_write == 0) { return 0; }
+    if (_fn_SSL_read == 0) { return 0; }
+    if (_fn_SSL_ctrl == 0) { return 0; }
+    # 6.6.13 (CYRIUS-2026-0015) — no host binding, no TLS: fail closed.
+    if (_fn_SSL_get0_param == 0) { return 0; }
+    if (_fn_SSL_get_verify_mode == 0) { return 0; }
+    if (_fn_X509_VERIFY_PARAM_set1_host == 0) { return 0; }
+    if (_fn_X509_VERIFY_PARAM_set_hostflags == 0) { return 0; }
+    if (_fn_X509_VERIFY_PARAM_set1_ip_asc == 0) { return 0; }
+    return 1;
+}
+
 # _tls_init's body: load libssl through fdlopen and resolve its symbols; sets _tls_ok = 1 on
 # success. Runs once, under _tls_init's claim. Returns 0.
 fn _tls_init_resolve(): i64 {
@@ -476,21 +500,7 @@ fn _tls_init_resolve(): i64 {
     # call that, so resolve it here too (idempotent) to avoid a silent leak.
     _fn_EVP_PKEY_free_v                  = fncall2(fn_dlsym, h, "EVP_PKEY_free");
 
-    # Minimum viable set — bail if any critical symbol missing
-    if (_fn_TLS_client_method == 0) { return 0; }
-    if (_fn_SSL_CTX_new == 0) { return 0; }
-    if (_fn_SSL_new == 0) { return 0; }
-    if (_fn_SSL_set_fd == 0) { return 0; }
-    if (_fn_SSL_connect == 0) { return 0; }
-    if (_fn_SSL_write == 0) { return 0; }
-    if (_fn_SSL_read == 0) { return 0; }
-    if (_fn_SSL_ctrl == 0) { return 0; }
-    # 6.6.13 (CYRIUS-2026-0015) — no host binding, no TLS: fail closed.
-    if (_fn_SSL_get0_param == 0) { return 0; }
-    if (_fn_SSL_get_verify_mode == 0) { return 0; }
-    if (_fn_X509_VERIFY_PARAM_set1_host == 0) { return 0; }
-    if (_fn_X509_VERIFY_PARAM_set_hostflags == 0) { return 0; }
-    if (_fn_X509_VERIFY_PARAM_set1_ip_asc == 0) { return 0; }
+    if (_tls_symbols_ok() == 0) { return 0; }
 
     # v6.5.39 — release fence before the readiness publish, same class as
     # lib/chrono.cyr's `_chrono_mdays`. `_tls_ok` gates every consumer (:594/:654/:806 and
@@ -1189,10 +1199,8 @@ fn _tls_libssl_connect_alloc(sock, host, hook_fp, hook_ctx): i64 {
         fncall1(_fn_SSL_CTX_set_default_verify_paths, ssl_ctx);
     }
 
-    # Enable peer certificate verification
-    if (_fn_SSL_CTX_set_verify != 0) {
-        fncall3(_fn_SSL_CTX_set_verify, ssl_ctx, SSL_VERIFY_PEER, 0);
-    }
+    # Enable peer certificate verification (the symbol is required: _tls_symbols_ok)
+    fncall3(_fn_SSL_CTX_set_verify, ssl_ctx, SSL_VERIFY_PEER, 0);
 
     # v5.6.40 hook point — runs on the bare SSL_CTX with stdlib
     # defaults already applied. Consumer can override defaults

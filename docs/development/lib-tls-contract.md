@@ -157,9 +157,12 @@ RFC 9525 §6.3):
   carried an IP literal too.
 - **libssl requires the binding symbols** `SSL_get0_param`,
   `SSL_get_verify_mode`, `X509_VERIFY_PARAM_set1_host`,
-  `X509_VERIFY_PARAM_set_hostflags` and `X509_VERIFY_PARAM_set1_ip_asc` (every
-  libssl.so.3 has them). If one is missing, `tls_available()` is 0 and every
-  libssl connect returns 0: the backend fails closed. `SSL_set1_host` is
+  `X509_VERIFY_PARAM_set_hostflags` and `X509_VERIFY_PARAM_set1_ip_asc`, and since
+  6.8.3 `SSL_CTX_set_verify` (every libssl.so.3 has them all).
+  If one is missing, `tls_available()` is 0 and every
+  libssl connect returns 0: the backend fails closed. Until 6.8.3 a libssl without
+  `SSL_CTX_set_verify` connected with nothing verified: its `SSL_CTX` stayed at
+  `SSL_VERIFY_NONE`, which reads as a hook that opted out. `SSL_set1_host` is
   deliberately not used, because from OpenSSL 3.0 it re-parses the name as an
   IP address with OpenSSL's own parser, which would let the libssl version
   decide the classification.
