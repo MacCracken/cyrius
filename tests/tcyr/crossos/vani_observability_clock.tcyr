@@ -1,10 +1,11 @@
 # vani_observability_clock.tcyr — vani_observability_enable follows sakshi's public clock answer (vani 1.3.2,
-# folded 6.7.22)
+# folded 6.7.22; riscv64 since vani 1.3.4, folded 6.8.2)
 #
-# vani sets sakshi's clock up through sakshi_clock_init() and refuses observability (-1) on x86 wherever that
-# leaves the reference clock in force: every event would then read the clock with a syscall on the audio
-# thread. Elsewhere it answers 0. Through 1.3.1 it called two sakshi privates. qemu-x86_64, which has no
-# invariant TSC, is the -1 arm; a native x86 host is the 0 arm. CHANGELOG [6.7.22]
+# vani sets sakshi's clock up through sakshi_clock_init() and refuses observability (-1) on x86 and riscv64
+# wherever that leaves the reference clock in force: every event would then read the clock with a syscall on the
+# audio thread. Elsewhere it answers 0. Through 1.3.1 it called two sakshi privates, and through 1.3.3 riscv64 got
+# 0. qemu-x86_64, which has no invariant TSC, is the -1 arm; a native x86 host is the 0 arm. A riscv64 machine is
+# the -1 arm only where no calibration of its counter succeeds. CHANGELOG [6.7.22] [6.8.2]
 include "lib/vani.cyr"
 include "lib/assert.cyr"
 
@@ -17,8 +18,12 @@ var want = 0;
 if (clock == SK_CLOCK_REFERENCE) { want = 0 - 1; }
 #endif
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+if (clock == SK_CLOCK_REFERENCE) { want = 0 - 1; }
+#endif
 test_group("vani_observability_enable");
-assert_eq(vani_observability_enable(), want, "its answer is the clock's: -1 on x86 at the reference clock, else 0");
+assert_eq(vani_observability_enable(), want,
+    "its answer is the clock's: -1 on x86 and riscv64 at the reference clock, else 0");
 assert_eq(vani_observability_enable(), want, "a second call answers the same");
 assert_eq(sakshi_clock_init(), clock, "and the clock in force is unchanged");
 
