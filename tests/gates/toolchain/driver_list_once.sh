@@ -9,14 +9,16 @@
 # their list from the shared table now, and one that sources it with a driver missing from it fails by name.
 #
 # ROWS
-#   P   the table and the tree, on a scratch tree: the same set is silent; a planted src/main_zz.cyr, and a row
-#       whose driver is gone, each end the gate that sources the file, naming it
+#   P   the table and the tree, on a scratch tree: the same set is silent; a planted src/main_zz.cyr, a row
+#       whose driver is gone, and a manifest that names no cycc each end the gate that sources the file, naming it
 #   F   the table's facts, measured for every driver: F1 the backend it includes, F2 the image it writes, F3 the
 #       image it is itself, F4 what it writes runs here and exits 42 (a SKIP by name without the emulator)
 #   H   the helpers: a selector that means nothing gives a word no driver has, never an empty loop; drv_seen
 #       names what is missing; a PE is not run without the gate's own WINEPREFIX; a missing emulator is 77 / a
-#       skip by name; H7 drv_notyet takes what a target has not got yet, and no other error beside it;
-#       H8 drv_wrote tells an image from that, and leaves the warnings beside it to be read
+#       skip by name; H7 drv_notyet takes what a made-up target has not got yet, and no other error beside it;
+#       H8 drv_wrote tells an image from that, and leaves the warnings beside it to be read; H9 a NOT YET row says
+#       the reason drv_notyet allowed for it, and no other after it; once cyrius.cyml names that target's compiler nothing
+#       waits for it, and nothing does for any backend of the tree: each ships
 #   L   no gate lists drivers by hand: L1 the reader on a fixture per spelling, and on what is no list; L2 the
 #       gates, the check driver and scripts/. A list is two or more drivers in a `for`, in a value or in `set --`,
 #       three in one command or in a here-document, or four of the table's labels in a gate that sources it. A gate
@@ -46,13 +48,19 @@
 # mutant: empty_loop tests/gates/drivers.inc - "echo \"drivers-inc:no-driver-has:$(echo \"$*\" | tr ' ' ,)\"; return 1" => "return 1" -> "H1 "
 # mutant: shared_prefix tests/gates/drivers.inc _drv_wine "[ -n \"\\${WINEPREFIX:-}\" ] ||" => "true ||" -> "H4 "
 # mutant: emulator_assumed tests/gates/drivers.inc drv_cc "DRV_WHY=\"$_drv_h is not installed\"; return 77" => ":" -> "H5 "
-# mutant: own_error_hidden tests/gates/drivers.inc drv_notyet "= \"$_drv_n\" ]; then\n            DRV_WHY" => "!= 0 ]; then\n            DRV_WHY" -> "H7 "
-# mutant: peer_assumed_missing tests/gates/drivers.inc drv_notyet "if [ -f \"$ROOT/$_drv_a\" ]; then return 1; fi" => "" -> "H7 "
+# mutant: own_error_hidden tests/gates/drivers.inc _drv_lacks "= \"$_drv_n\" ]; then\n            DRV_WHY" => "!= 0 ]; then\n            DRV_WHY" -> "H7 "
+# mutant: peer_assumed_missing tests/gates/drivers.inc _drv_lacks "if [ -f \"$ROOT/$_drv_a\" ]; then return 1; fi" => "" -> "H7 "
+# mutant: shipped_still_waits tests/gates/drivers.inc drv_notyet "if _drv_ships \"$_drv_b\"; then" => "if false; then" -> "H9 "
+# mutant: shipped_by_one_name_only tests/gates/drivers.inc _drv_ships "for _drv_s in $(drivers \"backend=$1\"); do" => "for _drv_s in $_drv_d; do" -> "H9 "
+# mutant: manifest_not_read tests/gates/drivers.inc - "if ! _drv_manifest; then" => "if false; then" -> "P4 "
+# mutant: a_reason_of_its_own tests/gates/drivers.inc drv_notyet_row "if [ -z \"$_DRV_WAITS\" ] || [ \"$DRV_WHY\" != \"$_DRV_WAITS\" ]; then" => "if false; then" -> "H9 "
+# mutant: allowed_once_for_all tests/gates/drivers.inc drv_notyet_row "    _DRV_WAITS=\"\" " => "    : " -> "H9 "
+# mutant: any_reason_after_one tests/gates/drivers.inc drv_notyet_row " || [ \"$DRV_WHY\" != \"$_DRV_WAITS\" ]" => "" -> "H9 "
 # mutant: nothing_written_passes tests/gates/drivers.inc drv_wrote "if [ \"$2\" = 0 ]; then [ -s \"$3\" ]; return; fi" => "if [ \"$2\" = 0 ]; then return 0; fi" -> "H8 "
 # mutant: warnings_lost tests/gates/drivers.inc drv_wrote "$0 !~ lib' \"$4\"" => "0' \"$4\"" -> "H8 "
 # mutant: no_teardown tests/gates/codegen/simd_iv_ops_every_target.sh - "trap '_wine_down \"$WP\"; rm -rf \"$T\"' EXIT" => "trap 'rm -rf \"$T\"' EXIT" -> "W tests/gates/codegen/simd_iv_ops_every_target.sh"
 # mutant: driver_not_documented README.md - "  main_riscv64.cyr " => "  the riscv64 one  " -> "D1 README.md"
-# mutant: backend_file_not_documented docs/architecture/cyrius.md - "| `emit`, `jump`, `fixup`, `syscalls` (the system call routing). No float" => "| `syscalls` (the system call routing). No float" -> "D3 docs/architecture/cyrius.md"
+# mutant: backend_file_not_documented docs/architecture/cyrius.md - "`jump`, `fixup`, `syscalls` (the system call routing)" => "`fixup`, `syscalls` (the system call routing)" -> "D3 docs/architecture/cyrius.md"
 # mutant: missing_emulator_is_red tests/gates/codegen/frame_before_parameters.sh - "    rc=0; drv_emit \"$d\" \"$T\" || rc=$?\n" => "    drv_emit \"$d\" \"$T\" || { bad \"build: $l: $DRV_WHY\"; continue; }\n    rc=0\n" -> "S2 tests/gates/codegen/frame_before_parameters.sh:"
 # CHANGELOG [6.8.1]
 set -u
@@ -69,7 +77,7 @@ ulimit -c 0 2> /dev/null || true
 SKIPS=0
 
 # ── P: the table and the tree ───────────────────────────────────────────────────────────────────
-P="$T/p"; mkdir -p "$P/src"
+P="$T/p"; mkdir -p "$P/src"; cp cyrius.cyml "$P/"
 for d in $(drivers); do : > "$P/src/$d.cyr"; done
 sourced() { rc=0; ROOT="$P" sh -c '. "$1"; echo sourced' x "$ROOT/tests/gates/drivers.inc" > "$T/p.out" 2>&1 || rc=$?; }
 sourced
@@ -85,6 +93,14 @@ sourced
 if [ "$rc" = 1 ] && [ "$(cat "$T/p.out")" = "FAIL: tests/gates/drivers.inc: the table's row 'main_win' has no src/main_win.cyr" ]; then
     ok "P3 a row whose driver is gone ends the gate, by name"
 else bad "P3 a row whose driver is gone: rc $rc, $(head -1 "$T/p.out")"; fi
+: > "$P/src/main_win.cyr"
+p4=""
+for m in 's/"cycc", //' '/^bins = /d' 's/^\[release\]$/[made-up]/'; do
+    sed "$m" cyrius.cyml > "$P/cyrius.cyml"
+    sourced
+    [ "$rc" = 1 ] && [ "$(cat "$T/p.out")" = "FAIL: tests/gates/drivers.inc: cyrius.cyml's [release] lists do not name cycc: which compilers ship is not known" ] || p4="$p4 $m: rc $rc, $(head -1 "$T/p.out");"
+done
+if [ -z "$p4" ]; then ok "P4 a manifest whose [release] lists name no cycc ends the gate, by name"; else bad "P4 a manifest without cycc:$p4"; fi
 
 # ── F: the facts, measured ──────────────────────────────────────────────────────────────────────
 hex() { od -An -tx1 -j"$2" -N"$3" "$1" | tr -d ' \n'; }
@@ -163,33 +179,37 @@ want=$(drivers here=direct | wc -l | tr -d ' '); got=$(wc -l < "$T/none/legs" | 
 left=$( { drivers here!=direct here!=none; drivers here=direct runs!=direct runs!=cxvm; } | grep -c '^main' || true)
 if [ "$got" = "$want" ] && [ "$(grep -c 'is not installed$' "$T/none/legs.skip" || true)" = "$left" ]; then ok "H6 drv_legs without an emulator: $got legs, the $left others in legs.skip by name"
 else bad "H6 drv_legs without an emulator: $got legs (want $want), skipped: $(tr '\n' ';' < "$T/none/legs.skip")"; fi
-# H7: what a target does not have yet is told from a failure by what the compiler said, never by the driver's name
-notyet() {   # <driver> <stderr text> -> what drv_notyet makes of it
+# H7: what a target does not have yet is told from a failure by what the compiler said, never by the driver's name. Every
+# backend of the tree ships, so the target is made up: a row more in the table, and a root whose cyrius.cyml leaves its
+# compiler out (H9 puts it in).
+Z="$T/zz"; mkdir -p "$Z/lib"
+keep=$ROOT; table=$_DRV_TABLE
+_DRV_TABLE="${table}main_zz zz zz linux-x86_64 elf-zz direct qemu-zz main - -
+"
+cp cyrius.cyml "$Z/"; ROOT=$Z; _drv_manifest || bad "H7 the made-up root's manifest is not read"
+notyet() {   # <driver> <stderr text> -> what drv_notyet makes of it, and what it printed
     printf "$2" > "$T/h7"
-    if drv_notyet "$1" "$T/h7"; then echo "$DRV_WHY"; else echo no; fi
+    if drv_notyet "$1" "$T/h7" > "$T/h7.out"; then echo "$DRV_WHY$(cat "$T/h7.out")"; else echo "no$(cat "$T/h7.out")"; fi
 }
-be=riscv64; uw="error:a.cyr:1:2: the $be backend cannot compile this yet: EFNPRO is not written\n    fn f() {\n"
-own="error:a.cyr:3:1: undefined variable 'zz'\n"; h7=""
-for d in $(drivers "backend=$be"); do
-    [ "$(notyet "$d" "warning: w\n$uw$uw")" = "the $be backend has not written 2 emitter(s) it needs, EFNPRO first" ] || h7="$h7 $d:unwritten"
-    [ "$(notyet "$d" "$uw$own")" = no ] || h7="$h7 $d:own-error"
-    [ "$(notyet "$d" "")" = no ] || h7="$h7 $d:silent"
-done
-for d in $(drivers "backend!=$be"); do [ "$(notyet "$d" "$uw")" = no ] || h7="$h7 $d:another-backend"; done
-mkdir -p "$T/h7root/lib"; keep=$ROOT; ROOT="$T/h7root"
-for d in $(drivers target=elf-aarch64); do
-    [ "$(notyet "$d" "error:lib/a.cyr:1:1: undefined variable 'X'\n")" = "lib/ has no system calls for it: no lib/syscalls_aarch64_linux.cyr" ] || h7="$h7 $d:no-peer"
-    [ "$(notyet "$d" "error:lib/a.cyr:1:1: undefined variable 'X'\n$own")" = no ] || h7="$h7 $d:no-peer-own-error"
-done
-: > "$T/h7root/lib/syscalls_aarch64_linux.cyr"
-for d in $(drivers target=elf-aarch64); do [ "$(notyet "$d" "error:lib/a.cyr:1:1: undefined variable 'X'\n")" = no ] || h7="$h7 $d:has-peer"; done
-ROOT=$keep
+uw_of() { echo "error:a.cyr:1:2: the $1 backend cannot compile this yet: EFNPRO is not written\n    fn f() {\n"; }
+uw=$(uw_of zz); own="error:a.cyr:3:1: undefined variable 'zz'\n"; peer="error:lib/a.cyr:1:1: undefined variable 'X'\n"
+np="lib/ has no system calls for it: no lib/syscalls_zz_linux.cyr"
+h7=""
+[ "$(notyet main_zz "warning: w\n$uw$uw")" = "the zz backend has not written 2 emitter(s) it needs, EFNPRO first" ] || h7="$h7 unwritten"
+[ "$(notyet zz "$uw")" = "the zz backend has not written 1 emitter(s) it needs, EFNPRO first" ] || h7="$h7 by-label"
+[ "$(notyet main_zz "$uw$own")" = no ] || h7="$h7 own-error"
+[ "$(notyet main_zz "")" = no ] || h7="$h7 silent"
+for d in $(drivers "backend!=zz"); do [ "$(notyet "$d" "$uw")" = no ] || h7="$h7 $d:another-backend"; done
+[ "$(notyet main_zz "$peer")" = "$np" ] || h7="$h7 no-peer"
+[ "$(notyet main_zz "$peer$own")" = no ] || h7="$h7 no-peer-own-error"
+: > "$Z/lib/syscalls_zz_linux.cyr"
+[ "$(notyet main_zz "$peer")" = no ] || h7="$h7 has-peer"
 if [ -z "$h7" ]; then ok "H7 drv_notyet: an unwritten emitter and a missing system-call peer, each alone; any other error is a failure"
 else bad "H7 drv_notyet:$h7"; fi
 # H8: a compile's result, for a gate that goes on with it: an image, or a named NOT YET row and what else was said
 wrote() {   # <rc> <image text> <stderr text> -> <return> <DRV_IMAGE> <NOT YET rows> <the stderr that is left, | for a newline>
     printf "$2" > "$T/h8.img"; printf "$3" > "$T/h8.err"; r=0
-    drv_wrote main_riscv64 "$1" "$T/h8.img" "$T/h8.err" "a row" > "$T/h8.out" || r=$?
+    drv_wrote main_zz "$1" "$T/h8.img" "$T/h8.err" "a row" > "$T/h8.out" || r=$?
     echo "$r $DRV_IMAGE $(grep -c '^  NOT YET: a row: ' "$T/h8.out" || true) $(tr '\n' '|' < "$T/h8.err")"
 }
 h8=""
@@ -199,6 +219,39 @@ h8=""
 [ "$(wrote 1 "" "$uw$own")" = "1 0 0 $(printf "$uw$own" | tr '\n' '|')" ] || h8="$h8 own-error"
 if [ -z "$h8" ]; then ok "H8 drv_wrote: an image, a NOT YET row with the rest of what was said kept, or a failure"
 else bad "H8 drv_wrote:$h8"; fi
+# H9: a compiler that ships lacks nothing, and a row's reason is the one drv_notyet allowed for it. The rows first, while the
+# made-up one is still not in the manifest: a row that was allowed lets no other through
+h9=""
+ended="FAIL: drivers.inc: a NOT YET row that drv_notyet did not allow: a row:"
+allowed="  NOT YET: row 1: the zz backend has not written 1 emitter(s) it needs, EFNPRO first"
+printf "$uw" > "$T/h9.uw"; printf "$own" > "$T/h9.own"; printf "$(uw_of riscv64)" > "$T/h9.rv"
+o=$( DRV_WHY="a reason of its own"; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$ended a reason of its own" ] || h9="$h9 a-row-nothing-allowed"
+o=$( drv_notyet main_zz "$T/h9.uw"; drv_notyet_row "row 1"; drv_notyet main_zz "$T/h9.own" || true
+     DRV_WHY="a reason of its own"; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$allowed
+$ended a reason of its own" ] || h9="$h9 its-own-reason-after-an-allowed-row"
+o=$( drv_notyet main_zz "$T/h9.uw"; drv_notyet main_zz "$T/h9.uw"; drv_notyet_row "row 1"; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$allowed
+$ended ${allowed#*row 1: }" ] || h9="$h9 one-row-for-two-compiles-then-a-second"
+o=$( drv_notyet main_zz "$T/h9.uw"; drv_notyet main_riscv64 "$T/h9.rv" > /dev/null || true; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$ended the riscv64 backend has not written 1 emitter(s) it needs, EFNPRO first" ] || h9="$h9 a-shipped-driver-after-an-allowed-compile"
+# the made-up one is in the manifest now
+sed 's/^\(cross_bins = .*\)\]$/\1, "cycc_zz"]/' cyrius.cyml > "$Z/cyrius.cyml"; _drv_manifest || bad "H9 the made-up root's manifest is not read"
+rm "$Z/lib/syscalls_zz_linux.cyr"
+ships() { echo "no  FAIL: $2; cyrius.cyml ships the $1 compiler, so nothing waits for it"; }
+[ "$(notyet main_zz "$uw")" = "$(ships zz "the zz backend has not written 1 emitter(s) it needs, EFNPRO first")" ] || h9="$h9 unwritten"
+[ "$(notyet main_zz "$peer")" = "$(ships zz "$np")" ] || h9="$h9 no-peer"
+[ "$(notyet main_zz "$uw$own")" = no ] || h9="$h9 own-error"
+[ "$(wrote 1 "" "warning: w\n$uw")" = "1 0 0 $(printf "warning: w\n$uw" | tr '\n' '|')" ] || h9="$h9 drv_wrote"
+ROOT=$keep; _DRV_TABLE=$table; _drv_manifest || bad "H9 cyrius.cyml is not read"
+nd=0
+for d in $(drivers); do   # each spelling of a driver: a native or a Mac's own compiler ships as its backend does
+    nd=$((nd + 1)); b=$(drv "$d" backend)
+    [ "$(notyet "$d" "$(uw_of "$b")")" = "$(ships "$b" "the $b backend has not written 1 emitter(s) it needs, EFNPRO first")" ] || h9="$h9 $d"
+done
+if [ -z "$h9" ]; then ok "H9 nothing waits for a compiler cyrius.cyml ships: the made-up one, and the tree's $nd drivers"
+else bad "H9 a shipped compiler:$h9"; fi
 
 # ── L: no gate lists the drivers by hand ────────────────────────────────────────────────────────
 cat > "$T/lists.awk" <<'AWK'

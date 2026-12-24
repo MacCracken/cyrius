@@ -304,19 +304,21 @@ fn app_main(): i64 { var s: Str = str_from("ab"); return pr(s) * 10 + pr(5); }
     check "object; unit: one relocation against pr_str, other's (was 2)" 1 \
         "$(readelf -r "$D/o.o" 2> /dev/null | grep -c ' pr_str' || true)"
 else
-    echo "  NOT RUN: the object-mode row (readelf not installed)"; fails=$((fails + 1))
+    echo "  SKIP: the object-mode row (readelf is not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # The other forks: the filed repro under --allow-undef on aarch64 (qemu) and PE (wine), each compiler
-# built from this tree by $CC. A fork this box cannot run says so by name and fails the gate.
+# built from this tree by $CC. A fork this box cannot run is a SKIP by name, exit 77.
 printf '%s' "$OVR" > "$D/x.cyr"
-if command -v qemu-aarch64 > /dev/null 2>&1 && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null ) && [ -s "$D/cc_a64" ]; then
+if ! command -v qemu-aarch64 > /dev/null 2>&1; then
+    echo "  SKIP: the aarch64 row (qemu-aarch64 is not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+elif ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null ) && [ -s "$D/cc_a64" ]; then
     chmod +x "$D/cc_a64"
     ( cd "$ROOT" && "$D/cc_a64" --allow-undef < "$D/x.cyr" > "$D/x_a64" 2> /dev/null ) || true
     r=NOEMIT
     if [ -s "$D/x_a64" ]; then chmod +x "$D/x_a64"; r=0; ( ulimit -c 0; qemu-aarch64 "$D/x_a64" ) > /dev/null 2>&1 || r=$?; fi
     check "aarch64 (qemu): filed repro, --allow-undef (was 132)" 11 "$r"
 else
-    echo "  NOT RUN: the aarch64 row (qemu-aarch64 missing, or src/main_aarch64.cyr did not build)"; fails=$((fails + 1))
+    echo "  FAIL: the aarch64 row: src/main_aarch64.cyr did not build"; fails=$((fails + 1))
 fi
 if command -v wine > /dev/null 2>&1; then
     ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" --allow-undef < "$D/x.cyr" > "$D/x_pe.exe" 2> /dev/null ) || true
@@ -328,11 +330,12 @@ if command -v wine > /dev/null 2>&1; then
     fi
     check "PE (wine): filed repro, --allow-undef (was 29, the trap)" 11 "$r"
 else
-    echo "  NOT RUN: the PE row (wine not installed)"; fails=$((fails + 1))
+    echo "  SKIP: the PE row (wine is not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 echo ""
 if [ "$fails" = "0" ]; then
+    if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: overload-arity-dispatch — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: overload-arity-dispatch — arity-aware and consistent across assign / return / nested"
     exit 0
 fi

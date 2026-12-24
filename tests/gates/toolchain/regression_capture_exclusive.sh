@@ -397,8 +397,9 @@ if command -v wine > /dev/null 2>&1 && command -v winepath > /dev/null 2>&1; the
     fi
     [ "$a5b" = 0 ] && echo "  ok: axis 5b (wine): cyrius.exe opens no /proc/self/environ, and with no home refuses by name instead of probing \\root\\.cyrius"
 else
-    echo "  SKIP: axis 5b — wine not found; the PE CLI's opens are checked where wine is installed (axis 5a still holds the source)"
+    echo "  SKIP: axis 5b — wine not found; the PE CLI's opens are checked where wine is installed (axis 5a still holds the source)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: $NAME"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $NAME (lib/regression.cyr's capture verbs create their file O_EXCL|O_NOFOLLOW 0600 under \$TMPDIR: a planted link or file is skipped, every name taken is refused by name, and no lib/ literal names a /tmp path outside the allowlist; the PE CLI reads no drive-relative rooted path)"

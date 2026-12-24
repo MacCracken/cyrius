@@ -15,13 +15,13 @@
 # the declaration replay's `_gv_store` is not it). The release gate's cross-OS leg runs it on ecb /
 # ach / cass / pi; this gate runs it on the legs this box has, compilers built from this tree:
 #   R  the filed repro, verbatim, exits 77 (0 before the fix: the i8 after G was overwritten) on
-#      x86_64, aarch64 (qemu), cx (cxvm) and PE (wine)
+#      x86_64, aarch64 (qemu), riscv64 (qemu, 6.8.2), cx (cxvm) and PE (wine)
 #   R0 6.7.9 — the ZERO-size filing's repro, verbatim (`struct E { }`; G owns no bytes, so N1 starts
 #      AT G): exits 77 on the same legs. EVSTORE_W's width 0 took the 8-byte fallback; the store
 #      helper `_asg_store_slot` (parse/assign.cyr) now stores nothing at width 0. Filed:
 #      docs/development/issues/archived/2026-10-09-zero-size-struct-global-store-overwrites-neighbour.md
-#   T  the values file on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu),
-#      cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file (one row per
+#   T  the values file on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 and riscv64
+#      (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file (one row per
 #      `gs_row(` call or top-level `assert_eq(`; on cx without the `#ifndef CYRIUS_TARGET_CX` blocks)
 #
 # MUTATION LEDGER (2026-10-09; a scratch copy of the tree with the one change, this gate run from
@@ -52,6 +52,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 ulimit -c 0 2>/dev/null
 
@@ -73,13 +74,19 @@ NCX=$(awk '/^[[:space:]]*#ifndef CYRIUS_TARGET_CX/{s=1; next} /^[[:space:]]*#end
 FLOOR=321
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TC (floor $FLOOR) — rows were lost"; exit 1; fi
 
-# The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
+# The legs this box can run: aarch64 and riscv64 under qemu, cx under the tree's own cxvm, PE under wine.
 A64=""; CXCC=""; CXRUN=""; WINE=0
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null && [ -s "$D/cc_a64" ]; then
         chmod +x "$D/cc_a64"; A64="$D/cc_a64"
     else bad "aarch64: src/main_aarch64.cyr did not build"; fi
 else echo "  SKIP: aarch64 legs (qemu-aarch64 not installed)"; skips=$((skips + 1)); fi
+RV=0; rc=0; drv_leg main_riscv64 "$D" || rc=$?
+case $rc in
+    0)  RV=1 ;;
+    77) echo "  SKIP: riscv64 legs ($DRV_WHY)"; skips=$((skips + 1)) ;;
+    *)  bad "riscv64: $DRV_WHY" ;;
+esac
 if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
    && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
     chmod +x "$D/cc_cx" "$D/cxvm"; CXCC="$D/cc_cx"
@@ -95,6 +102,7 @@ run_leg() {
         x86)   "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         x86:*) env "${1#x86:}" "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         a64)   "$A64" < "$2" > "$3" 2> "$3.err" || return 0 ;;
+        rv64)  "$D/main_riscv64" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         cx)    "$CXCC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$3.exe" 2> "$3.err" || return 0 ;;
     esac
@@ -102,6 +110,7 @@ run_leg() {
     case "$1" in
         x86|x86:*) chmod +x "$3"; timeout 60 "$3" > "$3.out" 2>&1 || RC=$? ;;
         a64)  chmod +x "$3"; timeout 300 qemu-aarch64 "$3" > "$3.out" 2>&1 || RC=$? ;;
+        rv64) chmod +x "$3"; timeout 300 "$(drv main_riscv64 runs)" "$3" > "$3.out" 2>&1 || RC=$? ;;
         cx)   timeout 300 "$D/cxvm" < "$3" > "$3.out" 2>&1 || RC=$? ;;
         pe)   (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                 WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$3.exe" > "$3.out" 2> /dev/null) || RC=$? ;;
@@ -110,6 +119,7 @@ run_leg() {
 }
 OTHER=""
 [ -n "$A64" ] && OTHER="$OTHER a64"
+[ "$RV" = 1 ] && OTHER="$OTHER rv64"
 [ -n "$CXCC" ] && OTHER="$OTHER cx"
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 
@@ -141,4 +151,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a whole-struct store into a global writes exactly its bytes: the filed repros (R; R0, zero-size) and every size 0..16 x every store form (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a whole-struct store into a global writes exactly its bytes: the filed repros (R; R0, zero-size) and every size 0..16 x every store form (T) on x86_64 / IR / DCE / aarch64 / riscv64 / cx / PE"

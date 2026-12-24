@@ -65,6 +65,7 @@ cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL fn_local_storage_class: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: fn_local_storage_class: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
+. "$ROOT/tests/gates/drivers.inc"
 
 pass=0; fail=0
 note() { printf '  %s\n' "$1"; }
@@ -269,7 +270,7 @@ echo "axis 6 — secret over the frame budget compiles AND clears its buffer:"
 run_case "secret var big[200000]: readable inside the fn == 7" "$D/a6.cyr"  7
 run_case "the static buffer reads 0 after return"              "$D/a6z.cyr" 0
 
-# ── axis 7 — the recorded-layout legs on aarch64 (qemu) and cx (cxvm) ─────────────────────
+# ── axis 7 — the recorded-layout legs on aarch64 and (6.8.2) riscv64 (qemu) and cx (cxvm) ──
 # ⚠ EMULATORS, NOT HARDWARE. The hardware legs are the crossos .tcyr files, which the release
 # gate runs on ecb/ach/cass/pi. These exist because the cx backend has no host at all and the
 # aarch64 leg catches an emitter divergence before the cross-host run costs a slot.
@@ -287,7 +288,7 @@ if (two_b1() != 43) { r = r + 2; }
 if (rec(3) != 9) { r = r + 4; }
 syscall(60, r);
 EOF
-echo "axis 7 — the same recorded-layout legs on the aarch64 and cx emitters:"
+echo "axis 7 — the same recorded-layout legs on the aarch64, riscv64 and cx emitters:"
 # ⚠ THE x86 ROW IS FREE AND IT WAS MISSING. This axis used to run a7.cyr only under qemu and
 # cxvm, so the host backend — the one every other axis compiles with — never answered these
 # three legs at all. Both of this file's layout mutants (the -1-predecessor guess, and the
@@ -309,6 +310,21 @@ else
     note "SKIP: qemu-aarch64 not installed (aarch64 leg)"
     a64_skipped=1
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+fi
+rv64_skipped=0; g=0
+drv_leg main_riscv64 "$D" || g=$?
+if [ "$g" -eq 77 ]; then
+    note "SKIP: $DRV_WHY (riscv64 leg)"
+    rv64_skipped=1
+    GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+elif [ "$g" -ne 0 ]; then printf '  FAIL: %-52s %s\n' "riscv64 leg" "$DRV_WHY"; fail=$((fail+1))
+else
+    "$D/main_riscv64" < "$D/a7.cyr" > "$D/a7.rv64" 2>/dev/null
+    if [ -s "$D/a7.rv64" ]; then
+        chmod +x "$D/a7.rv64"; timeout 60 "$(drv main_riscv64 runs)" "$D/a7.rv64" >/dev/null 2>&1 || g=$?
+        if [ "$g" -eq 0 ]; then printf '  ok:   %-52s exit=0\n' "riscv64 (qemu-user, NOT hardware)"; pass=$((pass+1));
+        else printf '  FAIL: %-52s exit=%s (1=dead_scope 2=two_b1 4=rec)\n' "riscv64 (qemu-user)" "$g"; fail=$((fail+1)); fi
+    else printf '  FAIL: %-52s empty riscv64 binary\n' "riscv64 leg"; fail=$((fail+1)); fi
 fi
 "$CC" < "$ROOT/src/main_cx.cyr" > "$D/cc_cx" 2>/dev/null
 "$CC" < "$ROOT/programs/cxvm.cyr" > "$D/cxvm" 2>/dev/null
@@ -470,15 +486,15 @@ fi
 # the truth, so three could disappear and the gate still read GREEN. (Its neighbour
 # call_site_stack_alignment.sh, registered a dozen lines away in check.sh, already makes two
 # independent counts agree; this one did not.) The expected count now comes from the SCRIPT'S
-# OWN TEXT — a static grep of the `run_case` call sites plus the SEVEN rows that are not
-# run_case (axis 2's warning-position row, axis 5b's refusal pair, the aarch64 leg, the cx
-# leg, axis 8, axis 9's overflow refusal, axis 10's no-`T_op` refusal) — which is a
-# different computation from the counter the rows increment. The ONLY legitimate subtraction
-# is a genuinely absent qemu-aarch64. CHANGELOG [6.6.5]
+# OWN TEXT — a static grep of the `run_case` call sites plus the EIGHT rows that are not
+# run_case (axis 2's warning-position row, axis 5b's refusal pair, the aarch64 leg, the riscv64
+# leg, the cx leg, axis 8, axis 9's overflow refusal, axis 10's no-`T_op` refusal) — which is a
+# different computation from the counter the rows increment. The ONLY legitimate subtractions
+# are a genuinely absent qemu-aarch64 and qemu-riscv64. CHANGELOG [6.6.5] [6.8.2]
 total=$((pass + fail))
 want_rows=$(grep -cE '^[[:space:]]*(RUNDIR="[^"]*";[[:space:]]*)?run_case ' "$0")
-want_rows=$((want_rows + 7))
-if [ "$a64_skipped" -eq 1 ]; then want_rows=$((want_rows - 1)); fi
+want_rows=$((want_rows + 8))
+want_rows=$((want_rows - a64_skipped - rv64_skipped))
 if [ "$total" -ne "$want_rows" ]; then
     echo "FAIL fn_local_storage_class: $total rows ran, $want_rows expected — a row was lost (or added without updating the derivation)"
     exit 1
@@ -489,4 +505,4 @@ if [ "$fail" -ne 0 ]; then
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: fn_local_storage_class — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS fn_local_storage_class: $pass of $want_rows rows — a fn-local struct literal and an over-budget / opted-out array local are scoped to their fn (two files, private and public, rename-invariant), the first lexed word is not a hidden temporary, secret over the budget still zeroises, and the recorded-layout legs agree on aarch64 (qemu) and cx (cxvm)"
+echo "PASS fn_local_storage_class: $pass of $want_rows rows — a fn-local struct literal and an over-budget / opted-out array local are scoped to their fn (two files, private and public, rename-invariant), the first lexed word is not a hidden temporary, secret over the budget still zeroises, and the recorded-layout legs agree on aarch64 and riscv64 (qemu) and cx (cxvm)"

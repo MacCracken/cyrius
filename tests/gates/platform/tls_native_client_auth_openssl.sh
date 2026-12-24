@@ -517,7 +517,7 @@ NOEMS_SKIP=0
 openssl s_server -no_ems -help > "$T/noems.out" 2>&1 || true
 if grep -q "Unknown option" "$T/noems.out"; then
     NOEMS_SKIP=1
-    echo "  skip: C TLS 1.2, the legacy master secret over secp384r1 — $(openssl version | cut -d' ' -f1-2) has no s_server -no_ems"
+    echo "  SKIP: C TLS 1.2, the legacy master secret over secp384r1 — $(openssl version | cut -d' ' -f1-2) has no s_server -no_ems"
 else
     crow 12 -      -      ok "TLS 1.2, the legacy master secret (no EMS) over secp384r1's 48-byte premaster, SHA-384 PRF" \
         "-groups P-384 -no_ems -cipher ECDHE-ECDSA-AES256-GCM-SHA384" 24 srv384
@@ -629,5 +629,6 @@ FLOOR=$((39 + 9 + 20 - NOEMS_SKIP))
 if [ "$NROWS" -lt "$FLOOR" ]; then
     echo "  FAIL: $G: only $NROWS rows ran (floor $FLOOR)"; FAILS=$((FAILS + 1)); fi
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS failure(s) in $NROWS rows"; exit 1; fi
+if [ "$NOEMS_SKIP" -gt 0 ]; then echo "SKIP: $G — $NOEMS_SKIP leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G: $NROWS rows"
 exit 0

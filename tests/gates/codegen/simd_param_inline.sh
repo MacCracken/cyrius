@@ -146,13 +146,16 @@ ADDR=$({ grep -w chain "$D/d.syms" 2>/dev/null || true; } | awk '{print $1}')
 if [ -z "$ADDR" ]; then
     echo "FAIL: axis 4: could not locate 'chain' in the symbol dump"; FAIL=1
 else
+    if ! command -v llvm-objdump > /dev/null 2>&1; then echo "  SKIP: axis 4: llvm-objdump is not installed, so no call was counted"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
     START=$(printf '0x%s' "$ADDR")
     STOP=$(printf '0x%x' $(( 0x$ADDR + 0x200 )))
     llvm-objdump -d --start-address=$START --stop-address=$STOP --no-show-raw-insn "$D/d.bin" > "$D/d.dis" 2>/dev/null || true
-    N=$(grep -c callq "$D/d.dis" || true)
+    N=$(grep -c callq "$D/d.dis" || true); NI=$(grep -cE '^ *[0-9a-f]+:' "$D/d.dis" || true)
     # 5 before the arc (one per wrapper + the kernels). Anything at or above that means the
     # wrappers stopped being inlined.
-    if [ "$N" -ge 5 ]; then
+    if [ "${GATE_SKIPS:-0}" -gt 0 ]; then :
+    elif [ "$NI" -lt 20 ]; then echo "FAIL: axis 4: llvm-objdump read only $NI instructions at 'chain' (floor 20): nothing was counted"; FAIL=1
+    elif [ "$N" -ge 5 ]; then
         echo "FAIL: axis 4: $N callq in a 2-link value chain (was 5 before inlining) — the"
         echo "        wrappers are no longer inlined, so intermediates cross call boundaries again"
         FAIL=1
@@ -206,4 +209,5 @@ latch_row L1 "$D/l1.cyr" 10:16
 latch_row L2 "$D/l2.cyr" 10:20
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: simd_param_inline"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: simd_param_inline — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS simd_param_inline (SIMD wrappers inline; params keep distinct values; scoping holds; a refused argument's latch survives the replay)"

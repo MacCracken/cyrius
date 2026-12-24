@@ -182,7 +182,7 @@ for s in $SHELLS; do
     check "C6 $s: none compiled from the caller's directory" 0 \
         "$(awk -F, 'NR > 1 && $4 ~ /_elsewhere$/' "$R/bench-history.csv" | wc -l | tr -d ' ')"
 done
-case "$SHELLS" in *bash*) ;; *) echo "  NOTE: bash not installed: the bash -eo pipefail pass did not run" ;; esac
+case "$SHELLS" in *bash*) ;; *) echo "  SKIP: bash not installed: the bash -eo pipefail pass did not run"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;; esac
 
 echo ""
 if [ "$fails" -gt 0 ]; then
@@ -192,5 +192,6 @@ if [ "$fails" -gt 0 ]; then
     echo "FAIL: $G — $fails of $checks checks failed"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $checks checks"
 exit 0

@@ -192,5 +192,6 @@ esac
 ROW_FLOOR=$((84 + 3 * NLEG))   # every row, when no leg is skipped
 if [ -z "$SKIPS" ] && [ $((GATE_ROWS + GATE_FAILS + DRV_NOTYET)) -lt "$ROW_FLOOR" ]; then bad "only $((GATE_ROWS + GATE_FAILS)) rows ran (floor $ROW_FLOOR)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: simd_iv_ops_every_target — $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
+if [ -n "$SKIPS" ]; then echo "SKIP: simd_iv_ops_every_target — the legs named above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: simd_iv_ops_every_target — $GATE_ROWS rows on $LEGS: the bitwise, shift and lookup kernels give the scalar answer, from vector code$DRV_NOTYET_SAID"
 exit 0

@@ -32,12 +32,18 @@
 #   7  6.6.12 (S5): `--tool-path <unknown>` exits 1 AND says so on stderr, naming the tool and
 #      both places it looked (it used to exit 1 with both streams empty); stdout stays empty,
 #      and a KNOWN name in the same root still answers 0 (anti-vacuous)
+#   8  6.8.2: a row that runs `cyrius distlib` takes its CLI from `_tool_distlib()`, which builds the cross compilers that
+#      the verb runs (the list of tests/gates/cli_stage.inc) beside it. The rows took `_tool("cyrius")` and passed because an
+#      earlier row had built them: run first, two of the four were red over a missing compiler.
 #
 # MUTATIONS (each RED, measured when this gate was written):
 #   M1 `_tool_build` returns build/<name> whenever it exists (the old trust)   -> axes 1, 2
 #   M2 the ~/.cyrius/bin fallback restored in `_tool_build`                   -> axis 3
 #   M3 a failed compile returns 0 silently (no FAIL row)                     -> axis 5
 #   M4 the `_tool_path_unknown(tn)` call dropped from the --tool-path arm     -> axis 7
+# Re-run by programs/dev/mutate.cyr (6.8.2):
+# mutant: distlib_row_leans programs/checks/deps_init.cyr _deps_sidecar_gate "_tool_distlib()" => "_tool(\"cyrius\")" -> "axis 8: _deps_sidecar_gate"
+# mutant: distlib_tool_short programs/checks/main.cyr _tool_distlib "    _tool(\"cycc_riscv64\");\n" => "" -> "axis 8: _tool_distlib does not build cycc_riscv64"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -183,6 +189,18 @@ KRC=0
     > "$D/a7k.out" 2> "$D/a7k.err" || KRC=$?
 [ "$KRC" = 0 ] || _fail "axis 7: control --tool-path cyrld exited $KRC"
 [ -s "$D/a7k.err" ] && _fail "axis 7: control --tool-path cyrld wrote stderr: '$(head -2 "$D/a7k.err")'"
+
+echo "axis 8: a row that runs cyrius distlib has every compiler it runs built for it"
+. "$ROOT/tests/gates/cli_stage.inc"
+# one line per fn that hands "distlib" to the CLI: <fn> <1 when its CLI is _tool_distlib()'s>
+awk '/^fn /{ f = $2; sub(/\(.*/, "", f); ok = 0 } /= _tool_distlib\(\);/{ ok = 1 }
+     /_exec_in_dir[0-9]*\(.*"distlib"/{ if (!(f in had)) { had[f] = 1; print f, ok } }' "$ROOT"/programs/checks/*.cyr > "$D/a8"
+[ "$(wc -l < "$D/a8" | tr -d ' ')" -ge 4 ] || _fail "axis 8: only $(wc -l < "$D/a8" | tr -d ' ') rows run cyrius distlib (floor 4) — the scan reads nothing"
+while read -r f ok; do [ "$ok" = 1 ] || _fail "axis 8: $f runs cyrius distlib with a CLI that is not _tool_distlib()'s"; done < "$D/a8"
+for x in $STAGE_CROSS; do
+    sed -n '/^fn _tool_distlib(/,/^}/p' "$ROOT/programs/checks/main.cyr" > "$D/a8f"
+    grep -qF "_tool(\"cycc_$x\");" "$D/a8f" || _fail "axis 8: _tool_distlib does not build cycc_$x"
+done
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

@@ -404,8 +404,8 @@ chkl "MU1 (f(x)?; g<i64>(x)?; g(x)?; s.m(x)?; silent; the bare calls warn)" mu1.
 # ── the five-leg rows (6.7.16) ────────────────────────────────────────────────────────────────────
 # `fw5` compiles a row on x86_64, PE and Mach-O (the env legs of $CC) and on the aarch64 / cx compilers built from this
 # tree, and wants rc 0, a binary, and EXACTLY its typed-pointer warning lines (`L:C` each; no other error or warning
-# line) on each; with an exit it runs on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine). A missing tool is named and
-# fails the gate (a SKIP is not coverage).
+# line) on each; with an exit it runs on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine). Without qemu-aarch64 / wine
+# the runs are a SKIP by name and the gate exits 77.
 F5=0
 F5N=0
 _f5_init() {
@@ -417,8 +417,8 @@ _f5_init() {
   if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
     chmod +x "$D/cc_cx" "$D/cxvm"; F5L="$F5L cx"
   else bad "five-leg rows: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
-  command -v qemu-aarch64 > /dev/null 2>&1 || bad "five-leg rows: qemu-aarch64 is not installed (the aarch64 runs)"
-  command -v wine > /dev/null 2>&1 || bad "five-leg rows: wine is not installed (the PE runs)"
+  HAVE_QEMU=1; command -v qemu-aarch64 > /dev/null 2>&1 || { HAVE_QEMU=0; echo "  SKIP: the aarch64 runs (qemu-aarch64 is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+  HAVE_WINE=1; command -v wine > /dev/null 2>&1 || { HAVE_WINE=0; echo "  SKIP: the PE runs (wine is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 }
 _f5_cc() {   # <leg> <name>: $D/<name>.<leg> (+ .err); rc in $rc
   rc=0
@@ -434,9 +434,11 @@ _f5_run() {   # <leg> <name>: the exit in $got ('-' for a leg that does not run 
   got=0
   case $1 in
     x86_64)  timeout 30 "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
-    aarch64) timeout 60 qemu-aarch64 "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
+    aarch64) if [ "$HAVE_QEMU" = 0 ]; then got=-; return 0; fi
+             timeout 60 qemu-aarch64 "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
     cx)      timeout 60 "$D/cxvm" < "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
-    pe)      mkdir -p "$WHM"; cp "$D/$2.$1" "$D/$2.exe"
+    pe)      if [ "$HAVE_WINE" = 0 ]; then got=-; return 0; fi
+             mkdir -p "$WHM"; cp "$D/$2.$1" "$D/$2.exe"
              (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine "./$2.exe" > /dev/null 2>&1) || got=$? ;;
     *)       got=- ;;
@@ -583,5 +585,6 @@ fw5 "SF3 (controls: an i64 field, wrapped too, and a value its parentheses do no
 [ "$F5N" -ge 20 ] || bad "SF: the five-leg rows ran $F5N row-legs (floor 20)"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL false_warnings_valid_shapes: $fail row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: false_warnings_valid_shapes — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS false_warnings_valid_shapes: fns in top-level blocks are not 'undefined' (a fn defined nowhere still is); a same-typed global / Str method / Str field (nested too) assigned into a typed local is not 'non-pointer' (int, foreign struct, i64 field and i64 method still are); \`*pp\` of a \`**T\` is a \`*T\` (D9 (a)); \`(0)\` wrapped whole is the null literal; a \`: Str\` call into a \`*Str\` is its pointer, and so are a \`: Str\` field, a \`Str\` name, a call's \`Str\` field or method, each wrapped whole (five legs); \`f(x)?;\` / \`g<T>(x)?;\` on a #must_use fn is not 'discarded' (a bare \`f(x);\` still is)"
 exit 0

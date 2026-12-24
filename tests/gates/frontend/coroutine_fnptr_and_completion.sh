@@ -47,9 +47,7 @@
 #   O  `param_load` in a coroutine's inline asm, before its first await and after it: a parameter into
 #      r9 and r12 (as a base it takes a SIB byte), the cell's address into rcx -> 42 43 (was a SIGSEGV:
 #      it read a stack slot, and a coroutine's parameters live in the heap frame)         6.8.1
-#   PE (wine) G H I1 J3 J4 K N1 N2 O, aarch64 (qemu) K, cx (cxvm) K + L + the coroutine refusal (the cx
-#   leg says PENDING while the tree has no src/backend/common/env.cyr — S2 bite 10 — and FAILS if
-#   that file exists and the cx compiler still refuses CYRIUS_ASYNC).
+#   PE (wine) G H I1 J3 J4 K N1 N2 O, aarch64 (qemu) K, cx (cxvm) K + L + the coroutine refusal.
 #
 # Mutations: remove the coroutine branch of ECALLIND -> A, B, C RED (139). Remove
 # `_coro_mark_done` -> D, E, F RED (the tail and the defer re-run). Remove `_coro_done_check` ->
@@ -660,32 +658,23 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
 else echo "  SKIP: aarch64 leg (qemu-aarch64 not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
 # ── cx: the plain-Future memo runs under cxvm, and the 9-parameter and coroutine refusals name
-# themselves. ⚠ Until the cx compiler reads CYRIUS_ASYNC (S2 bite 10 wires cx `_read_env`) every
-# cx compile stops at "requires CYRIUS_ASYNC=1"; the leg says PENDING instead of passing.
+# themselves. (Until 6.6.10 the cx compiler did not read CYRIUS_ASYNC, and the leg said PENDING; it reads it, so a
+# refusal that asks for the variable is red like any other. CHANGELOG [6.8.2])
 if "$CC" < "$ROOT/src/main_cx.cyr" > "$T/cc_cx" 2>/dev/null && chmod +x "$T/cc_cx" \
    && "$CC" < "$ROOT/programs/cxvm.cyr" > "$T/cxvm" 2>/dev/null && chmod +x "$T/cxvm"; then
     rc=0; CYRIUS_ASYNC=1 "$T/cc_cx" < "$T/k.cyr" > "$T/k.cyx" 2> "$T/k.cxerr" || rc=$?
-    # ⛔ PENDING is allowed ONLY while the tree has no src/backend/common/env.cyr — the file S2
-    # bite 10 adds to wire cx `_read_env`. Once it exists the leg must be real: a cx compiler that
-    # still refuses CYRIUS_ASYNC there is a FAIL, not a vacuous pass. CHANGELOG [6.6.10]
-    if grep -q 'requires CYRIUS_ASYNC=1' "$T/k.cxerr" && [ -f "$ROOT/src/backend/common/env.cyr" ]; then
-        bad "cx leg: src/backend/common/env.cyr is present but the cx compiler still refuses CYRIUS_ASYNC=1"
-    elif grep -q 'requires CYRIUS_ASYNC=1' "$T/k.cxerr"; then
-        echo "  PENDING cx leg: the cx compiler cannot read CYRIUS_ASYNC yet (S2 bite 10: no src/backend/common/env.cyr)"
+    if [ "$rc" -ne 0 ]; then bad "cx K: rc $rc: $(grep -m1 '^error' "$T/k.cxerr")"
     else
-        if [ "$rc" -ne 0 ]; then bad "cx K: rc $rc: $(grep -m1 '^error' "$T/k.cxerr")"
-        else
-            got=$( (ulimit -c 0; timeout 60 "$T/cxvm" < "$T/k.cyx") 2>/dev/null)
-            if [ "$got" = '103 103 103 7 7 11' ]; then ok "cx K: a plain Future runs once under cxvm: $got"
-            else bad "cx K: printed '$got', want '103 103 103 7 7 11'"; fi
-        fi
-        rc=0; CYRIUS_ASYNC=1 "$T/cc_cx" < "$T/l.cyr" > /dev/null 2> "$T/l.cxerr" || rc=$?
-        if [ "$rc" -ne 0 ] && grep -q 'async fn `a9` takes 9 parameters' "$T/l.cxerr"; then ok "cx L: a9 refused by name"
-        else bad "cx L: rc $rc, $(grep -m1 '^error' "$T/l.cxerr")"; fi
-        rc=0; CYRIUS_ASYNC=1 "$T/cc_cx" < "$T/g.cyr" > /dev/null 2> "$T/g.cxerr" || rc=$?
-        if [ "$rc" -ne 0 ] && grep -q 'cx backend has no coroutine frame' "$T/g.cxerr"; then ok "cx G: a coroutine is refused, naming the cx backend"
-        else bad "cx G: rc $rc, $(grep -m1 '^error' "$T/g.cxerr")"; fi
+        got=$( (ulimit -c 0; timeout 60 "$T/cxvm" < "$T/k.cyx") 2>/dev/null)
+        if [ "$got" = '103 103 103 7 7 11' ]; then ok "cx K: a plain Future runs once under cxvm: $got"
+        else bad "cx K: printed '$got', want '103 103 103 7 7 11'"; fi
     fi
+    rc=0; CYRIUS_ASYNC=1 "$T/cc_cx" < "$T/l.cyr" > /dev/null 2> "$T/l.cxerr" || rc=$?
+    if [ "$rc" -ne 0 ] && grep -q 'async fn `a9` takes 9 parameters' "$T/l.cxerr"; then ok "cx L: a9 refused by name"
+    else bad "cx L: rc $rc, $(grep -m1 '^error' "$T/l.cxerr")"; fi
+    rc=0; CYRIUS_ASYNC=1 "$T/cc_cx" < "$T/g.cyr" > /dev/null 2> "$T/g.cxerr" || rc=$?
+    if [ "$rc" -ne 0 ] && grep -q 'cx backend has no coroutine frame' "$T/g.cxerr"; then ok "cx G: a coroutine is refused, naming the cx backend"
+    else bad "cx G: rc $rc, $(grep -m1 '^error' "$T/g.cxerr")"; fi
 else bad "cx leg: could not build src/main_cx.cyr / programs/cxvm.cyr"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: coroutine_fnptr_and_completion — $fails axis(es) red"; exit 1; fi

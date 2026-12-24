@@ -34,6 +34,8 @@
 #   C  (6.7.8) the X rows and the values file on cx (cxvm): cx's struct pair is r0:r4, the
 #      multi-value registers themselves, so nothing differs there — the leg pins that it stays so
 #      (it had no 16 B struct pair at all before 6.7.8: issues/archived/2026-10-08-cx-16b-struct-return-refused.md)
+#   V  (6.8.2) the X, D and T rows on riscv64 (qemu): its pair is a0:a1 with the high word in a2 too, as
+#      aarch64's is x0:x1 and x2, so a second word taken from one register alone reads as it did there
 #   D  (6.7.11) a destructure binds a struct callee's REGISTER words only (the user's decision,
 #      2026-10-13; issues/archived/2026-10-09-destructure-of-wide-struct-callee-reads-wrong-second-value.md):
 #      over 16 B (a retptr: `var a, b = mk(5);` read a stale rdx, 50 where 56 is meant, on every
@@ -84,6 +86,7 @@ G=struct_pair_multi_value_crossing
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/drivers.inc"
 cd "$ROOT"
 ulimit -c 0 2>/dev/null
 fails=0
@@ -98,6 +101,13 @@ if [ "$QEMU" -eq 1 ]; then
         bad "src/main_aarch64.cyr did not build: $(grep '^error' "$T/cc_a64.err" | head -1 || true)"; QEMU=0
     else chmod +x "$A64"; fi
 fi
+RV=0; RVC="$T/main_riscv64"; RVR=$(drv main_riscv64 runs)
+rc=0; drv_leg main_riscv64 "$T" || rc=$?
+case $rc in
+    0)  RV=1 ;;
+    77) echo "  SKIP: the riscv64 legs ($DRV_WHY)"; skips=$((skips + 1)) ;;
+    *)  bad "riscv64: $DRV_WHY" ;;
+esac
 CX=0
 CXC="$T/cc_cx"
 if "$CC" < src/main_cx.cyr > "$CXC" 2> "$T/cc_cx.err" && [ -s "$CXC" ] \
@@ -113,7 +123,7 @@ run() {
     if [ -n "$2" ]; then timeout 30 $2 "$T/$3.$4" > /dev/null 2>&1 || got=$?
     else timeout 30 "$T/$3.$4" > /dev/null 2>&1 || got=$?; fi
 }
-# exits <name> <want> <what> <source>: x86_64, aarch64 (qemu), then cx (cxvm)
+# exits <name> <want> <what> <source>: x86_64, aarch64 and riscv64 (qemu), then cx (cxvm)
 exits() {
     printf '%b' "$4" > "$T/$1.cyr"
     run "$CC" "" "$1" x86
@@ -121,6 +131,10 @@ exits() {
     if [ "$QEMU" -eq 1 ]; then
         run "$A64" qemu-aarch64 "$1" a64
         if [ "$got" = "$2" ]; then ok "$3 (aarch64): exit $got"; else bad "$3 (aarch64): $got, want $2"; fi
+    fi
+    if [ "$RV" -eq 1 ]; then
+        run "$RVC" "$RVR" "$1" rv64
+        if [ "$got" = "$2" ]; then ok "$3 (riscv64): exit $got"; else bad "$3 (riscv64): $got, want $2"; fi
     fi
     if [ "$CX" -eq 1 ]; then
         run "$CXC" "$T/cxrun" "$1" cyx
@@ -138,12 +152,13 @@ refused_a64() {
     elif [ "$n" -ne 1 ]; then bad "$3 (aarch64): $n error lines (want 1)"
     else ok "$3 (aarch64): refused once"; fi
 }
-# refused <name> <fragment> <what> <source>: the x86_64, aarch64 (qemu) and cx compilers each refuse it, once
+# refused <name> <fragment> <what> <source>: the x86_64, aarch64, riscv64 and cx compilers each refuse it, once
 refused() {
     printf '%b' "$4" > "$T/$1.cyr"
-    for leg in x86_64 aarch64 cx; do
+    for leg in x86_64 aarch64 riscv64 cx; do
         c="$CC"
         if [ "$leg" = aarch64 ]; then [ "$QEMU" -eq 1 ] || continue; c="$A64"; fi
+        if [ "$leg" = riscv64 ]; then [ "$RV" -eq 1 ] || continue; c="$RVC"; fi
         if [ "$leg" = cx ]; then [ "$CX" -eq 1 ] || continue; c="$CXC"; fi
         rc=0; timeout 60 "$c" < "$T/$1.cyr" > "$T/$1.$leg.bin" 2> "$T/$1.$leg.err" || rc=$?
         n=$(grep -c '^error' "$T/$1.$leg.err" || true)
@@ -208,12 +223,16 @@ tcyr() {   # <what> <compiler> <runner>
 }
 tcyr "T1: the values file (x86_64)" "$CC" ""
 if [ "$QEMU" -eq 1 ]; then tcyr "T2: the values file (aarch64, qemu)" "$A64" qemu-aarch64; fi
+if [ "$RV" -eq 1 ]; then tcyr "T4: the values file (riscv64, qemu)" "$RVC" "$RVR"; fi
 if [ "$CX" -eq 1 ]; then tcyr "T3: the values file (cx, cxvm)" "$CXC" "$T/cxrun"; fi
 
 refused_a64 r1 "cannot capture 'mk' into tuple (i64, i64) - it returns struct 'P', not a tuple" "R1: \`var t: (i64, i64) = mk(5);\` from a \`: P\` fn" "${P}${ML}fn main(): i64 { var t: (i64, i64) = mk(5); return t.0 * 10 + t.1; }\n$E"
 refused_a64 r2 "cannot re-assign from 'mk' - it returns struct 'P', not multiple values" "R2: \`a, b = mk(5);\` from a \`: P\` fn" "${P}${ML}fn main(): i64 { var a = 0; var b = 0; a, b = mk(5); return a * 10 + b; }\n$E"
 
 if [ "$QEMU" -eq 0 ]; then echo "  SKIP: the aarch64 legs (qemu-aarch64 not installed; the crossos tcyr covers pi / ecb)"; skips=$((skips + 1)); fi
+# A new driver is red here until it has a leg or is named. PE's pair registers are main's, and so are the Intel Mac's;
+# ecb runs arm64's.
+drv_seen "$G" main main_aarch64 main_aarch64_native main_riscv64 main_cx main_win main_x86_macho main_aarch64_macho || fails=$((fails + 1))
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
-if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the aarch64 legs could not run; the x86_64 rows passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a 9-16 B struct return read as two values agrees on x86_64, aarch64 (cross + native fork) and cx, rethi() included; a multi-value producer in a struct fn and a destructure past a struct's register words are refused"
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — a 9-16 B struct return read as two values agrees on x86_64, aarch64 (cross + native fork), riscv64 and cx, rethi() included; a multi-value producer in a struct fn and a destructure past a struct's register words are refused"

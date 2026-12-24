@@ -7,21 +7,22 @@
 # host's `#ifdef` arms left undefined: `distlib --check` drifted between a Mac or an ARM box
 # and Linux CI, and a fold published from Linux could be short on Windows. Measured over 60
 # ecosystem bundles: 15 have different undefined sets per target (14 on PE, nous on aarch64).
-# Each round now compiles the unit for all five targets the toolchain ships and classifies
+# Each round now compiles the unit for every target the toolchain ships and classifies
 # the union, so the answer is the same whichever host runs it. That needs a compiler per
 # target, and only an x86_64-Linux CLI has them (cycc emits x86 Linux, PE and Mach-O by
-# environment; cycc_aarch64 emits aarch64 Linux and Mach-O). Any other host REFUSES by name
-# rather than publishing a host-shaped sidecar — the store slots of macOS, Windows and
-# aarch64 hosts carry only native compilers. CHANGELOG [6.6.11]
+# environment; cycc_aarch64 emits aarch64 Linux and Mach-O; cycc_riscv64 emits riscv64
+# Linux). Any other host REFUSES by name rather than publishing a host-shaped sidecar — the
+# store slots of macOS, Windows and aarch64 hosts carry only native compilers. CHANGELOG [6.6.11]
 # ⭐ 6.6.18 (D3) — AND agnos, the SIXTH. 10 of the 12 folds (49 ecosystem bundles) carry
 # `#ifdef CYRIUS_TARGET_AGNOS` arms the verify never compiled: mabda's `O_RDWR` is defined on
 # agnos only by lib/io.cyr's agnos arm, so its sidecar was short there. Target 5 is cycc with
-# CYRIUS_TARGET_AGNOS=1. Its undefined names are attributed like any target's, but a NON-symbol
-# failure on agnos ALONE is a named warning, not a refusal (_distlib_target_collect): the five
-# targets above stay authoritative, so ~62 producers never built for agnos are not refused at
-# their pin bump. CHANGELOG [6.6.18]
-var _DL_TGT_N = 6;
-var _DL_TGT_AGNOS = 5;
+# CYRIUS_TARGET_AGNOS=1. It is CHECKED, NOT REQUIRED (_distlib_tgt_required): its undefined names
+# are attributed like any target's, but a failure there ALONE that names no symbol is a warning
+# (_distlib_target_collect), so ~62 producers never built for agnos are not refused at their pin
+# bump. CHANGELOG [6.6.18]
+# riscv64 Linux is the seventh, checked on the same terms: a leaf that only a riscv64 arm needs was
+# in no sidecar. CHANGELOG [6.8.2]
+var _DL_TGT_N = 7;
 
 fn _distlib_tgt_name(t): i64 {
     if (t == 0) { return "x86_64-linux"; }
@@ -29,7 +30,19 @@ fn _distlib_tgt_name(t): i64 {
     if (t == 2) { return "x86_64-macos"; }
     if (t == 3) { return "aarch64-linux"; }
     if (t == 4) { return "aarch64-macos"; }
-    return "x86_64-agnos";
+    if (t == 5) { return "x86_64-agnos"; }
+    return "riscv64-linux";
+}
+
+# 1 for a target every bundle must compile for; 0 for one that is checked, not required.
+fn _distlib_tgt_required(t): i64 {
+    if (t == 5 || t == 6) { return 0; }
+    return 1;
+}
+
+# "Every target", as bits: all of them but those in `skip`, which reported nothing (_dl_opt_skip).
+fn _distlib_tgt_all(skip): i64 {
+    return (1 << _DL_TGT_N) - 1 - skip;
 }
 
 # The environment entry that selects target `t` for its compiler ("" = the compiler's default).
@@ -43,6 +56,7 @@ fn _distlib_tgt_env(t): i64 {
 
 fn _distlib_tgt_cc(t): i64 {
     if (t == 3 || t == 4) { return _cc_arm; }
+    if (t == 6) { return _cc_rv; }
     return _cc;
 }
 
@@ -56,7 +70,7 @@ fn _distlib_verify_host_ok(out_path): i64 {
     #endif
     #endif
     if (x86lin == 0) {
-        var hm = "distlib: the sidecar verify compiles the bundle for every target (x86_64 Linux, Windows, macOS and agnos; aarch64 Linux and macOS), and only an x86_64 Linux CLI has a compiler for each — regenerate or --check sidecars there. Sidecar NOT written";
+        var hm = "distlib: the sidecar verify compiles the bundle for every target (x86_64 Linux, Windows, macOS and agnos; aarch64 Linux and macOS; riscv64 Linux), and only an x86_64 Linux CLI has a compiler for each — regenerate or --check sidecars there. Sidecar NOT written";
         _distlib_verify_fail(hm, out_path);
         return 0;
     }
@@ -64,14 +78,12 @@ fn _distlib_verify_host_ok(out_path): i64 {
     var t = 0;
     while (t < _DL_TGT_N) {
         var cc = _distlib_tgt_cc(t);
-        if (cc == 0 || file_exists(cc) == 0) {
+        if (file_exists(cc) == 0) {
             var msb = str_builder_new();
             str_builder_add_cstr(msb, "distlib: the sidecar verify compiles for ");
             str_builder_add_cstr(msb, _distlib_tgt_name(t));
-            str_builder_add_cstr(msb, " too, and its compiler is missing (build/cycc_aarch64 comes from `cyrius pulsar`; an installed release ships it) — sidecar NOT written");
-            var cpath = cc;
-            if (cpath == 0) { cpath = "cycc_aarch64"; }
-            _err_ctx(str_data(str_builder_build(msb)), cpath);
+            str_builder_add_cstr(msb, " too, and its compiler is missing (an x86_64 Linux release ships it; in a cyrius checkout `cyrius pulsar` builds it) — sidecar NOT written");
+            _err_ctx(str_data(str_builder_build(msb)), cc);
             return 0;
         }
         t = t + 1;
@@ -97,15 +109,16 @@ fn _distlib_merge_names(names, masks, got, bit): i64 {
     return 0;
 }
 
-# ⚡ The five target compiles of a round run CONCURRENTLY — one forked CLI child per target, each
+# ⚡ The target compiles of a round run CONCURRENTLY — one forked CLI child per target, each
 # running compile() and exiting with its status — and are then read back in target order, so the
 # answer is exactly the sequential one. Sequentially, the union cost 4-5x a host-only verify
 # (agnosai's `guard` profile: 36 s -> 146 s); concurrently it costs about the slowest target.
 # Each child writes its own `dlverifyerr<t>` / `dlverifyout<t>`, and compile()'s own temps carry
 # the child's pid. POSIX only — `_distlib_verify_host_ok` has already refused anywhere else.
 
-var _dl_agnos_warned = 0;   # the agnos-only warning is printed once per verify (reset there)
-var _dl_agnos_skip = 0;     # this round's agnos compile failed without a symbol: it reports nothing
+# The targets that are checked, not required, as bits (1 << t). CHANGELOG [6.8.2]
+var _dl_opt_warned = 0;     # its warning is printed: once per verify (reset there)
+var _dl_opt_skip = 0;       # this round's compile for it failed without a symbol: it reports nothing
 # 1 when the verify failed on a required target's compile that named no symbol (reset per verify): the one
 # failure a profile's base bundle can cure (_distlib_profile_on_base). CHANGELOG [6.8.0]
 var _dl_vnosym = 0;
@@ -159,7 +172,7 @@ fn _distlib_target_spawn(entry, t, vout, verr): i64 {
 fn _distlib_target_collect(out_path, t, pid, verr, names, masks, quiet): i64 {
     # 6.6.20 — a compile that never started (its fork failed, named by _distlib_target_spawn)
     # verified nothing for this target: refused for THAT reason. It used to fall through to
-    # "does not compile, and no symbol is missing" (or, for agnos, a not-required warning).
+    # "does not compile, and no symbol is missing" (or a not-required target's warning).
     if (pid < 0) {
         xunlink(verr);
         _cbt_scratch_untrack(verr);
@@ -186,16 +199,18 @@ fn _distlib_target_collect(out_path, t, pid, verr, names, masks, quiet): i64 {
     _cbt_scratch_untrack(verr);
     var got = vec_new();
     if (ebuf != 0 && elen > 0) { _distlib_collect_undefined(ebuf, elen, got); }
-    if (vec_len(got) == 0 && crc != 0 && t == _DL_TGT_AGNOS && quiet == 0) {
-        # 6.6.18 (D3): agnos is checked, not yet required — see _DL_TGT_N. Named once per run.
-        _dl_agnos_skip = 1;
-        if (_dl_agnos_warned == 0 && _quiet == 0) {
-            _dl_agnos_warned = 1;
+    if (vec_len(got) == 0 && crc != 0 && _distlib_tgt_required(t) == 0 && quiet == 0) {
+        # 6.6.18 (D3): checked, not required — see _DL_TGT_N. Named once per bundle.
+        _dl_opt_skip = _dl_opt_skip | (1 << t);
+        if ((_dl_opt_warned & (1 << t)) == 0 && _quiet == 0) {
+            _dl_opt_warned = _dl_opt_warned | (1 << t);
             if (ebuf != 0 && elen > 0) { _distlib_show_errors(ebuf, elen); }
             var asb = str_builder_new();
             str_builder_add_cstr(asb, "warn: distlib: ");
             str_builder_add_cstr(asb, _distlib_shown_bundle(out_path));
-            str_builder_add_cstr(asb, ": the bundle with its leaves does not compile for x86_64-agnos (above), and no symbol is missing — agnos is checked but not required, so the sidecar does not cover agnos-only needs\n");
+            str_builder_add_cstr(asb, ": the bundle with its leaves does not compile for ");
+            str_builder_add_cstr(asb, _distlib_tgt_name(t));
+            str_builder_add_cstr(asb, " (above), and no symbol is missing — that target is checked, not required: a leaf that only it needs may be missing from the sidecar\n");
             var am = str_data(str_builder_build(asb));
             sys_write(STDERR_FD, am, strlen(am));
         }
@@ -221,7 +236,7 @@ fn _distlib_target_collect(out_path, t, pid, verr, names, masks, quiet): i64 {
 fn _distlib_verify_targets(entry, out_path, names, masks): i64 {
     var pids = vec_new();
     var errs = vec_new();
-    _dl_agnos_skip = 0;
+    _dl_opt_skip = 0;
     var t = 0;
     while (t < _DL_TGT_N) {
         var tsb = str_builder_new();
@@ -241,7 +256,7 @@ fn _distlib_verify_targets(entry, out_path, names, masks): i64 {
     t = 0;
     while (t < _DL_TGT_N) {
         # Every child is reaped even after a failure, so none outlives the verify; only the
-        # first failing target is reported (a broken bundle fails on all five alike).
+        # first failing target is reported (a broken bundle fails on all of them alike).
         var quiet = 0;
         if (rc != 0) { quiet = 1; }
         if (_distlib_target_collect(out_path, t, vec_get(pids, t), vec_get(errs, t), names, masks, quiet) != 0) { rc = 0 - 1; }
@@ -262,7 +277,7 @@ fn _distlib_verify_trace(round, what, nm, mask, leaf): i64 {
     str_builder_add_cstr(sb, " for '");
     str_builder_add_cstr(sb, nm);
     str_builder_add_cstr(sb, "' (");
-    if (mask == (1 << _DL_TGT_N) - 1) { str_builder_add_cstr(sb, "every target"); }
+    if (mask == _distlib_tgt_all(_dl_opt_skip)) { str_builder_add_cstr(sb, "every target"); }
     else { _distlib_add_targets(sb, mask); }
     str_builder_add_cstr(sb, ")\n");
     var line = str_data(str_builder_build(sb));

@@ -393,12 +393,10 @@ ls "$P/build" | grep -q '\.tmp\.' && { fail "axis 13: a JIT-build temp was left 
 # It was written with file_write_all (O_TRUNC), which follows a committed link; a checkout can
 # plant one per pid for a range (a CI container's pids are small and steady). Deterministic here:
 # the shell plants `.distchk$$.cyr` and EXECs the CLI, which keeps that pid. The sidecar verify
-# needs an aarch64 compiler beside the CLI before it reaches the self-check, so one is built.
+# needs its cross compilers beside the CLI before it reaches the self-check, so they are built.
 a=0
-if ! "$CC" < src/main_aarch64.cyr > "$D/bin/cycc_aarch64" 2> "$D/cca64.err" || [ ! -s "$D/bin/cycc_aarch64" ]; then
-    echo "FAIL: project_writes_stay_in_tree: src/main_aarch64.cyr does not build:"; tail -3 "$D/cca64.err"; exit 1
-fi
-chmod +x "$D/bin/cycc_aarch64"
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_compilers "$D/bin"
 P="$D/p14"; mkdir -p "$P/src"
 printf '[package]\nname = "dlp"\nversion = "0.1.0"\ncyrius = "%s"\n\n[lib]\nmodules = ["src/lib.cyr"]\n' "$VER" > "$P/cyrius.cyml"
 echo 'fn dlp_one(): i64 { return 1; }' > "$P/src/lib.cyr"

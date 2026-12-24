@@ -370,7 +370,7 @@ if [ -n "$IA" ] && [ -n "$IO" ]; then
             || { bad "axis 9a: the INSTALLED bin/cyriusly cmdtools list, from a hostile checkout: exit $RC, out '$(head -1 "$W/out")'"; a9=1; }
     fi
 else
-    echo "  skip axis 9a: install.sh has no tarball name for $(uname -m)-$(uname -s)"
+    echo "  SKIP: axis 9a: install.sh has no tarball name for $(uname -m)-$(uname -s)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # 9b / 9c: --refresh-only from a mini repo (untagged, so the released-slot guard proceeds)
 M="$W/m9"; mkdir -p "$M/lib" "$M/scripts"
@@ -428,4 +428,5 @@ done
 [ "$a10" -eq 0 ] && echo "  ok axis 10: the binary's active-uninstall and update hints say 'use <v> --global', help says what each use form does, and update compares CYRIUS_HOME's active version"
 
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME (cyriusly uninstall / install / use refuse a non-version operand by name, in both peers; install, uninstall and cmdtools pass their operands as argv; cmdtools runs only the active install's shell twin, which every writer ships)"

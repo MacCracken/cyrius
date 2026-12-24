@@ -80,9 +80,9 @@ build() {   # build <source> <name>
 build tests/fixtures/fsync_fault.cyr fault
 build "$D/w.cyr" w
 build programs/cyrfmt.cyr cyrfmt
-build cbt/cyrius.cyr cyrius
-build src/main_aarch64.cyr cycc_aarch64     # distlib's verify compiles for both
-cp "$CC" "$D/bin/cycc" && chmod +x "$D/bin/cycc" && ln -s "$ROOT/lib" "$D/home/.cyrius/lib" \
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$D/bin"
+ln -s "$ROOT/lib" "$D/home/.cyrius/lib" \
     || { echo "FAIL: $NAME: cannot stage the toolchain"; exit 1; }
 
 # fault <errno> <count> <program> [arg ...]: run it, rc in $rc, its output in $D/out, its log in $D/log

@@ -363,17 +363,15 @@ else fail "L7: rc $RC"; show; fi
 cy lb build --print-config
 grep -qF '  test.stdlib = ["assert", "bench"]  (manifest: [test] stdlib)' "$W/out" && echo "  ok L8: --print-config shows test.stdlib" || { fail "L8"; show; }
 # L9: the published sidecar — a bundle in a project whose tests declare assert never names it
-# (the distlib verify needs cycc and cycc_aarch64 beside the CLI)
-mkdir -p "$W/tools"; cp "$W/cyrius" "$CC" "$W/tools/" 2>/dev/null
-if ( "$CC" < src/main_aarch64.cyr > "$W/tools/cycc_aarch64" ) 2> /dev/null && chmod +x "$W/tools/cycc_aarch64" "$W/tools/cyrius"; then
-    lproj lh "$PROD" '"assert", "bench"'
-    printf '\n[lib]\nmodules = ["src/lh.cyr"]\n' >> "$W/lh/cyrius.cyml"
-    printf 'fn lh_add(a, b): i64 { return a + b; }\nfn lh_show(s): i64 { println(s); return 0; }\n' > "$W/lh/src/lh.cyr"
-    RC=0; ( cd "$W/lh" && HOME="$W/h" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 "$W/tools/cyrius" distlib ) > "$W/out" 2> "$W/err" < /dev/null || RC=$?
-    if [ "$RC" = 0 ] && [ -f "$W/lh/dist/lh.cyr" ] && ! grep -qx 'assert\|bench' "$W/lh/dist/lh.deps" 2>/dev/null; then
-        echo "  ok L9: cyrius distlib — the sidecar names no [test] stdlib leaf ($(grep -v '^#' "$W/lh/dist/lh.deps" 2>/dev/null | tr '\n' ' '))"
-    else fail "L9: rc $RC"; show; cat "$W/lh/dist/lh.deps" 2>/dev/null | sed 's/^/      /'; fi
-else echo "  skip L9: could not stage cycc_aarch64 beside the CLI"; fi
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$W/tools" "$W/cyrius"
+lproj lh "$PROD" '"assert", "bench"'
+printf '\n[lib]\nmodules = ["src/lh.cyr"]\n' >> "$W/lh/cyrius.cyml"
+printf 'fn lh_add(a, b): i64 { return a + b; }\nfn lh_show(s): i64 { println(s); return 0; }\n' > "$W/lh/src/lh.cyr"
+RC=0; ( cd "$W/lh" && HOME="$W/h" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 "$W/tools/cyrius" distlib ) > "$W/out" 2> "$W/err" < /dev/null || RC=$?
+if [ "$RC" = 0 ] && [ -f "$W/lh/dist/lh.cyr" ] && ! grep -qx 'assert\|bench' "$W/lh/dist/lh.deps" 2>/dev/null; then
+    echo "  ok L9: cyrius distlib — the sidecar names no [test] stdlib leaf ($(grep -v '^#' "$W/lh/dist/lh.deps" 2>/dev/null | tr '\n' ' '))"
+else fail "L9: rc $RC"; show; cat "$W/lh/dist/lh.deps" 2>/dev/null | sed 's/^/      /'; fi
 
 # ── [test.embed]: the [embed] rules, test / bench / fuzz compiles only ─────────────────────
 proj e <<'EOF'

@@ -23,8 +23,6 @@
 # ⚠ UNDEFINED FNS ARE THE ONE EXPECTED FAILURE and are downgraded with --allow-undef (a
 # bundle deliberately ships no stdlib). EVERYTHING else must stay fatal — otherwise this
 # is a green placebo again, just a slower one.
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the self-check's verdict dropped; its entry left in the project; a
 # RETIRED name let through, or looked for in the first 256 KB alone; a live name read as retired; the
@@ -57,16 +55,11 @@ check() {
 }
 
 [ -x "$CY" ] || { echo "  FAIL: build/cyrius missing"; exit 1; }
-# 6.6.11 (K5): the sidecar verify compiles for EVERY target, so the CLI needs cycc AND
-# cycc_aarch64 beside it (it resolves its tools from its own directory). Stage a private tool
-# dir from this tree; a staging failure is a FAIL — the compiler under test did not build what
-# this gate stages (6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
-mkdir -p "$D/tools" && cp "$CY" "$D/tools/cyrius" && cp "$CC" "$D/tools/cycc" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D/tools/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$D/tools/cyrius" "$D/tools/cycc" "$D/tools/cycc_aarch64" \
-    || { echo "FAIL: distlib_bundle_selfcheck: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$D/tools" "$CY"
 CY="$D/tools/cyrius"
 
 mkdir -p "$D/p/src" "$D/p/dist"
@@ -231,7 +224,7 @@ fi
 # vacuous — its first draft did exactly that.)
 echo "axis 8 — a bundle that fails the self-check shows the compiler's own error:"
 mkdir -p "$D/shim" "$D/s/src"
-cp "$D/tools/cyrius" "$D/shim/cyrius" && cp "$CC" "$D/shim/cycc.real" && cp "$D/tools/cycc_aarch64" "$D/shim/cycc_aarch64"
+cp "$D/tools/"* "$D/shim/" && mv "$D/shim/cycc" "$D/shim/cycc.real"
 cat > "$D/shim/cycc" <<'SHIM'
 #!/bin/sh
 D=$(dirname "$0")
@@ -253,7 +246,7 @@ fi
 "$D/cycc.real" "$@" < "$T"; rc=$?
 rm -f "$T"; exit $rc
 SHIM
-chmod +x "$D/shim/cyrius" "$D/shim/cycc" "$D/shim/cycc.real" "$D/shim/cycc_aarch64"
+chmod +x "$D/shim/cycc"
 printf '[package]\nname = "sc"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cyr"]\n' > "$D/s/cyrius.cyml"
 printf 'fn sc_one(): i64 { return 1; }\n' > "$D/s/src/a.cyr"
 SRC=0

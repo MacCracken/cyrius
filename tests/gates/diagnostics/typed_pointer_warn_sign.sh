@@ -439,7 +439,7 @@ tpx SC4 2 0 - "a : Str call that is not the whole value: str_from(..) + 0 into a
 # `tp5` compiles a row on x86_64, PE and Mach-O (the env legs of $CC) and on the aarch64 / cx compilers built from this
 # tree, and wants rc 0, a binary, and EXACTLY its warning lines (`L:C` each, "assigning non-pointer to typed pointer";
 # no other error or warning line) on each; a row with an exit runs on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine).
-# A missing qemu-aarch64 / wine is said by name and fails the gate (a SKIP is not coverage).
+# Without qemu-aarch64 / wine the runs are a SKIP by name and the gate exits 77.
 X5=0
 X5N=0
 _x5_init() {
@@ -451,8 +451,8 @@ _x5_init() {
     if "$CC" < src/main_cx.cyr > "$X/cc_cx" 2> /dev/null && [ -s "$X/cc_cx" ] && "$CC" < programs/cxvm.cyr > "$X/cxvm" 2> /dev/null && [ -s "$X/cxvm" ]; then
         chmod +x "$X/cc_cx" "$X/cxvm"; X5L="$X5L cx"
     else echo "  FAIL five-leg rows: src/main_cx.cyr or programs/cxvm.cyr did not build"; fail=1; fi
-    command -v qemu-aarch64 > /dev/null 2>&1 || { echo "  FAIL five-leg rows: qemu-aarch64 is not installed (the aarch64 runs)"; fail=1; }
-    command -v wine > /dev/null 2>&1 || { echo "  FAIL five-leg rows: wine is not installed (the PE runs)"; fail=1; }
+    HAVE_QEMU=1; command -v qemu-aarch64 > /dev/null 2>&1 || { HAVE_QEMU=0; echo "  SKIP: the aarch64 runs (qemu-aarch64 is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+    HAVE_WINE=1; command -v wine > /dev/null 2>&1 || { HAVE_WINE=0; echo "  SKIP: the PE runs (wine is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 }
 _x5_cc() {   # <leg> <name>: $X/<name>.<leg> (+ .err); rc in $rc
     rc=0
@@ -468,9 +468,11 @@ _x5_run() {   # <leg> <name>: the exit in $got ('-' for a leg that does not run 
     got=0
     case $1 in
         x86_64)  timeout 30 "$X/$2.$1" > /dev/null 2>&1 || got=$? ;;
-        aarch64) timeout 60 qemu-aarch64 "$X/$2.$1" > /dev/null 2>&1 || got=$? ;;
+        aarch64) if [ "$HAVE_QEMU" = 0 ]; then got=-; return 0; fi
+                 timeout 60 qemu-aarch64 "$X/$2.$1" > /dev/null 2>&1 || got=$? ;;
         cx)      timeout 60 "$X/cxvm" < "$X/$2.$1" > /dev/null 2>&1 || got=$? ;;
-        pe)      mkdir -p "$WHM"; cp "$X/$2.$1" "$X/$2.exe"
+        pe)      if [ "$HAVE_WINE" = 0 ]; then got=-; return 0; fi
+                 mkdir -p "$WHM"; cp "$X/$2.$1" "$X/$2.exe"
                  (cd "$X" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                      WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine "./$2.exe" > /dev/null 2>&1) || got=$? ;;
         *)       got=- ;;
@@ -542,4 +544,5 @@ tpx TH2 1 0 - "control: a Str handle global into a *Q1 still warns" 'include "li
 tpx TH3 0 0 - "an untyped top-level global from a : Str call into a *Str is quiet" 'include "lib/syscalls.cyr"\ninclude "lib/str.cyr"\nvar GQ: *Str = 0;\nvar _ai = alloc_init();\nvar bb = str_from("x");\nGQ = bb;\nsyscall(60, 0);\n'
 
 [ "$fail" -eq 0 ] || { echo "FAIL: typed-pointer-warn-sign"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: typed-pointer-warn-sign — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: typed-pointer-warn-sign — warns on typed pointers only, not on width/float-annotated locals; at every *T site (the declaration zone, a *T local / parameter of a scalar T), the literal 0 exempt (D18), a string literal into a byte pointer exempt and a refused &a[i] not warned beside (6.7.14); a string literal into any *T exempt (D59, 6.7.15), plus or minus one integer operand and under parentheses (6.7.15); a : Str call into a *Str, a call into a *T local only of T (6.7.16); a classic-for step warns as the statement does (6.7.16); a Str handle's name (6.7.16)"

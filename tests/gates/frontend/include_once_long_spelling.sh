@@ -47,10 +47,10 @@ ok()  { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fails=$((fails + 1)); }
 HAVE_WINE=0
 if command -v wine > /dev/null 2>&1; then HAVE_WINE=1
-else echo "  SKIP the PE legs' runs — wine not installed"; fi
+else echo "  SKIP the PE legs' runs — wine not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 HAVE_QEMU=0
 if command -v qemu-aarch64 > /dev/null 2>&1; then HAVE_QEMU=1
-else echo "  SKIP the aarch64 leg's runs — qemu-aarch64 not installed"; fi
+else echo "  SKIP the aarch64 leg's runs — qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
 # The cross compilers, built once from this tree by the compiler under test.
 "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> "$T/cc_a64.err" && [ -s "$T/cc_a64" ] && chmod +x "$T/cc_a64" || rm -f "$T/cc_a64"
@@ -145,4 +145,5 @@ for L in $LEGS; do
 done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — include-once keys on the whole spelling (128, 308 and 766 characters included once on x86, aarch64, cx, PE and cycc_win; two spellings sharing 250 characters stay distinct; 256 distinct includes compile, the 257th is refused with the same message)"

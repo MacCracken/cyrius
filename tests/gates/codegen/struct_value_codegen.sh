@@ -3,8 +3,8 @@
 #
 # STRUCT VALUES AND STRUCT FIELDS AS OPERANDS — crashes and silent wrong values on valid code. The
 # runtime half is tests/tcyr/crossos/struct_value_codegen.tcyr, which this gate builds and runs on
-# x86_64 (default pipeline, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and (6.7.11)
-# PE (wine), compilers built from this tree (rows A); the release gate runs it on the four real hosts.
+# x86_64 (default pipeline, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), (6.7.11)
+# PE (wine) and (6.8.2) riscv64 (qemu: rows A8, B8 and C8), compilers built from this tree (rows A); the release gate runs it on the four real hosts.
 #
 #   F  x86: `if (h.m)` / `while (h.m)` on an i8 / i16 / i32 field branched on the flags of the
 #      statement before it (EFIELD_LOAD_W's narrow load never cleared `_flags_reflect_rax`).
@@ -349,6 +349,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 WP="$T/wine"
 WHM="$T/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 cd "$ROOT"
 ulimit -c 0 2>/dev/null
@@ -724,6 +725,18 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
         tcyr "C5: vector_call_result_discarded.tcyr, aarch64 (qemu)" "$T/cc_a64" qemu-aarch64
     else bad "A5 / B5: src/main_aarch64.cyr did not build"; fi
 else echo "  SKIP: aarch64 legs A5 / B5 (qemu-aarch64 not installed)"; skips=$((skips + 1)); fi
+rc=0; drv_leg main_riscv64 "$T" || rc=$?
+case $rc in
+    0)  q=$(drv main_riscv64 runs)
+        TC=$TCA; TN=$NA
+        tcyr "A8: riscv64 (qemu)" "$T/main_riscv64" "$q"
+        TC=$TCB; TN=$NB
+        tcyr "B8: fncall_struct_result.tcyr, riscv64 (qemu): the result pointer is argument 0" "$T/main_riscv64" "$q"
+        TC=$TCC; TN=$NC
+        tcyr "C8: vector_call_result_discarded.tcyr, riscv64 (qemu)" "$T/main_riscv64" "$q" ;;
+    77) echo "  SKIP: riscv64 legs A8 / B8 / C8 ($DRV_WHY)"; skips=$((skips + 1)) ;;
+    *)  bad "A8 / B8 / C8: $DRV_WHY" ;;
+esac
 if "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> "$T/cc_cx.err" && [ -s "$T/cc_cx" ] \
    && "$CC" < programs/cxvm.cyr > "$T/cxvm" 2> "$T/cxvm.err" && [ -s "$T/cxvm" ]; then
     chmod +x "$T/cc_cx" "$T/cxvm"
@@ -758,4 +771,4 @@ else echo "  SKIP: PE legs FPw1 / FPw2 / FPw3 / FPw4 / B7 / A7 / VDw1-VDw3 / C7 
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — struct values and narrow fields as operands, struct results as left operands (L), struct results through fncallN / callptr (FP), a local after an EFLADDR under IR=3 (EV), a field read IR=3 could not see (IW), a float literal IR=3 could not see (IF): values on x86_64 / IR / DCE / aarch64 / cx (A, $NA rows; B) and PE (A7, $NAW rows; B7, $NB rows); a discarded vector result (C, $NC rows, PE's VDw)"
+echo "PASS: $G — struct values and narrow fields as operands, struct results as left operands (L), struct results through fncallN / callptr (FP), a local after an EFLADDR under IR=3 (EV), a field read IR=3 could not see (IW), a float literal IR=3 could not see (IF): values on x86_64 / IR / DCE / aarch64 / riscv64 / cx (A, $NA rows; B) and PE (A7, $NAW rows; B7, $NB rows); a discarded vector result (C, $NC rows, PE's VDw)"

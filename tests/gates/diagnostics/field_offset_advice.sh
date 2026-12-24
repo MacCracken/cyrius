@@ -85,8 +85,8 @@ else bad "src/main_aarch64.cyr did not build"; fi
 if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
   chmod +x "$D/cc_cx" "$D/cxvm"; LEGS="$LEGS cx"
 else bad "src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
-command -v qemu-aarch64 > /dev/null 2>&1 || bad "qemu-aarch64 is not installed (the aarch64 run)"
-command -v wine > /dev/null 2>&1 || bad "wine is not installed (the PE run)"
+HAVE_QEMU=1; command -v qemu-aarch64 > /dev/null 2>&1 || { HAVE_QEMU=0; echo "  SKIP: the aarch64 runs (qemu-aarch64 is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+HAVE_WINE=1; command -v wine > /dev/null 2>&1 || { HAVE_WINE=0; echo "  SKIP: the PE runs (wine is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 
 _cc() {   # <leg> <name>: $D/<name>.<leg> (+ .err); rc in $rc
   rc=0
@@ -97,13 +97,15 @@ _cc() {   # <leg> <name>: $D/<name>.<leg> (+ .err); rc in $rc
     cx)      timeout 60 "$D/cc_cx" < "$D/$2.cyr" > "$D/$2.$1" 2> "$D/$2.$1.err" || rc=$? ;;
   esac
 }
-_run() {   # <leg> <name>: stdout in $D/<name>.<leg>.out, the exit in $got
+_run() {   # <leg> <name>: stdout in $D/<name>.<leg>.out, the exit in $got ('-' where nothing here runs it)
   got=0
   case $1 in
     x86_64)  chmod +x "$D/$2.$1"; timeout 30 "$D/$2.$1" > "$D/$2.$1.out" 2> /dev/null || got=$? ;;
-    aarch64) chmod +x "$D/$2.$1"; timeout 60 qemu-aarch64 "$D/$2.$1" > "$D/$2.$1.out" 2> /dev/null || got=$? ;;
+    aarch64) if [ "$HAVE_QEMU" = 0 ]; then got=-; return 0; fi
+             chmod +x "$D/$2.$1"; timeout 60 qemu-aarch64 "$D/$2.$1" > "$D/$2.$1.out" 2> /dev/null || got=$? ;;
     cx)      timeout 60 "$D/cxvm" < "$D/$2.$1" > "$D/$2.$1.out" 2> /dev/null || got=$? ;;
-    pe)      mkdir -p "$WHM"; cp "$D/$2.$1" "$D/$2.exe"
+    pe)      if [ "$HAVE_WINE" = 0 ]; then got=-; return 0; fi
+             mkdir -p "$WHM"; cp "$D/$2.$1" "$D/$2.exe"
              (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine "./$2.exe" > "$D/$2.$1.out" 2> /dev/null) || got=$? ;;
   esac
@@ -168,6 +170,7 @@ for LEG in $LEGS; do
     bad "R1 ($LEG): stderr is not exactly D18's warning at 18:25: $(grep '^warning' "$D/repro.$LEG.err" | tr '\n' '|')"
   else ok; fi
   _run "$LEG" repro
+  [ "$got" != - ] || continue
   if [ "$got" -ne 0 ] || ! cmp -s "$D/repro.$LEG.out" "$D/repro.want"; then bad "R2 ($LEG): exit $got, output $(tr '\n' '|' < "$D/repro.$LEG.out")"; else ok; fi
 done
 
@@ -286,6 +289,8 @@ refused o23 "9:32: $STUBM" "O23: offsetof(Pair<i64, T>, b.z), T in the second sl
 _kept k07 8 "O24: offsetof(Box<T>, v.z) at g<Q4>() is 8" "${H}${G}fn g<T>(): i64 { return offsetof(Box<T>, v.z); }\nfn main(): i64 { return g<Q4>(); }\nvar r = main();\nsyscall(60, r);\n"
 _kept k08 96 "O25: offsetof(Box<T>, n) and offsetof(Pair<T, Q4>, b.z) keep their i64 instances (8, 16)" "${H}${G}fn g<T>(): i64 { return offsetof(Box<T>, n); }\nfn h<T>(): i64 { return offsetof(Pair<T, Q4>, b.z); }\nfn main(): i64 { return g<i64>() * 10 + h<i64>(); }\nvar r = main();\nsyscall(60, r);\n"
 
-if [ "$rows" -lt 80 ]; then bad "the gate ran $rows rows (floor 80): a row set went missing"; fi
+floor=$((80 - ${GATE_SKIPS:-0}))   # the run of one program on each leg
+if [ "$rows" -lt "$floor" ]; then bad "the gate ran $rows rows (floor $floor): a row set went missing"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $NAME — $fails of $rows row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME — $rows rows: the filed repro verbatim (one warning, the same output, on $LEGS); the refusal's advice per base (a *T parameter / local / global / self, a handle local / global, a nested field, both return paths, a value local / parameter / global, the fallback); warning (i) at every D18 site and spelling, the advice naming the *T operand, none on the correct forms (a literal 0 step, a scalar pointer's step); warning (ii) on a *T, a handle, n + &p, a *i64, none on a value / a distance / an array / a literal 0 step; offsetof's refusals by name in each context, in sync, a stub at i64 (offsetof(T, ..) and a path through G<T>'s T-typed field), the program's own offsetof kept"

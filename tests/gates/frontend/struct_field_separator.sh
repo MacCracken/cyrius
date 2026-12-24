@@ -255,4 +255,5 @@ FLOOR=80
 [ "$N" -ge "$FLOOR" ] || bad "the rows ran $N row-legs (floor $FLOOR) — rows or legs were lost"
 echo "$G: $pass passed, $fail failed, $skips skipped"
 [ "$fail" -eq 0 ] || exit 1
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 exit 0

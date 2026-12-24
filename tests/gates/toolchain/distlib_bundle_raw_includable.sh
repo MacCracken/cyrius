@@ -16,8 +16,8 @@
 #
 # Axes
 #   1  a program that is ONLY `include "dist/rq.cyr"` + a call compiles with 0 undefined on
-#      x86_64 Linux / Windows / macOS / agnos and aarch64 Linux / macOS (old: strlen, vec_new,
-#      unicode_category undefined everywhere)
+#      x86_64 Linux / Windows / macOS / agnos, aarch64 Linux / macOS and riscv64 Linux (old: strlen,
+#      vec_new, unicode_category undefined everywhere)
 #   2  the block's include lines equal the sidecar's leaves, in order, the family expanded
 #   3  a second `distlib --check` exits 0 (the output is deterministic)
 #   4  a leaf-less package's bundle has NO block
@@ -25,9 +25,7 @@
 #      ("predates cyrius 6.6.18's requires block")
 #   6  the header lines are untouched and still first (lib_freshness / the fold detector)
 # MUTATION: the `_distlib_write_requires` call removed -> RED on axes 1 and 2 (measured with the
-# a2c60583 CLI: no block, three names undefined on all six targets).
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+# a2c60583 CLI: no block, three names undefined on every target).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -41,10 +39,9 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: distlib_bundle_raw_includab
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: distlib_bundle_raw_includable: $1"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
-mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "FAIL: distlib_bundle_raw_includable: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/tools" "$CYRIUS"
 CYRIUS="$WORK/tools/cyrius"
 [ -d "$SNAP" ] || { echo "SKIP: distlib_bundle_raw_includable: no stdlib snapshot at $SNAP"; exit 77; }
 [ -d "$SNAP/unicode" ] || fail "premise: the snapshot has no lib/unicode/ family — re-derive the fixture"
@@ -66,10 +63,10 @@ rc=0; OUT=$(run_distlib "$P") || rc=$?
 B="$P/dist/rq.cyr"; SC="$P/dist/rq.deps"
 [ -f "$SC" ] || fail "premise: no sidecar written"
 
-# ── axis 1: raw-includable on six targets ──────────────────────────────────────────────
+# ── axis 1: raw-includable on every target ─────────────────────────────────────────────
 U="$WORK/u"; mkdir -p "$U/dist" && ln -s "$SNAP" "$U/lib" && cp "$B" "$U/dist/rq.cyr"
 printf 'include "dist/rq.cyr"\nvar r = rq_go();\n' > "$U/prog.cyr"
-for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aarch64-macos; do
+for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aarch64-macos riscv64-linux; do
     case $t in
         x86_64-linux)   c="$WORK/tools/cycc";         e=CYRIUS_RAWPROBE=1 ;;
         x86_64-windows) c="$WORK/tools/cycc";         e=CYRIUS_TARGET_WIN=1 ;;
@@ -77,6 +74,7 @@ for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aar
         x86_64-agnos)   c="$WORK/tools/cycc";         e=CYRIUS_TARGET_AGNOS=1 ;;
         aarch64-linux)  c="$WORK/tools/cycc_aarch64"; e=CYRIUS_RAWPROBE=1 ;;
         aarch64-macos)  c="$WORK/tools/cycc_aarch64"; e=CYRIUS_MACHO_ARM=1 ;;
+        riscv64-linux)  c="$WORK/tools/cycc_riscv64"; e=CYRIUS_RAWPROBE=1 ;;
     esac
     crc=0; ( cd "$U" && env "$e" "$c" < prog.cyr > "$WORK/out.$t" 2> "$WORK/err.$t" ) || crc=$?
     und=$(grep -o "undefined [a-z]* '[^']*'" "$WORK/err.$t" | sort -u | sed "s/.*'\(.*\)'/\1/" | tr '\n' ' ' || true)
@@ -125,5 +123,5 @@ run_distlib "$P" >/dev/null 2>&1 || true
     && [ "$(sed -n 4p "$B")" = "# Do not edit -- rebuild with: cyrius distlib" ] \
     || fail "axis 6: the header lines moved: $(sed -n '1,5p' "$B" | tr '\n' '|')"
 
-echo "PASS: distlib_bundle_raw_includable (include \"dist/<pkg>.cyr\" alone compiles on 6 targets; the block is the sidecar, families expanded; deterministic; none without leaves; an old bundle names the cause)"
+echo "PASS: distlib_bundle_raw_includable (include \"dist/<pkg>.cyr\" alone compiles on every target; the block is the sidecar, families expanded; deterministic; none without leaves; an old bundle names the cause)"
 exit 0

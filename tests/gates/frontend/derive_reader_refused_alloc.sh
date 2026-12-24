@@ -480,6 +480,7 @@ done
 echo "$G: $oks passed, $fails failed, $skips skipped"
 [ "$fails" = 0 ] || exit 1
 if [ "$oks" -lt 64 ]; then echo "FAIL: $G: $oks rows ran, the floor is 64 (4 x86 legs x 16)"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — a refused key, Str / cstring copy, nested parse or struct allocation in a #derive reader" \
     "returns 0, and Name_to_json_a returns -1 for a refused grow: the filed repro (R1), the tcyrs (T, W) and the" \
     "staged repro (R3) on x86 / IR / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2), and a" \

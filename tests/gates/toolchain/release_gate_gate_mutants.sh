@@ -113,10 +113,10 @@ if [ -s "$W/deep" ]; then
     u=$(cat "$W/under"); d=$(cat "$W/deep"); LEFT="$LEFT $u $d"
     if [ "$(ps -o pgid= -p "$d" | tr -d ' ')" != "$(ps -o pgid= -p "$top" | tr -d ' ')" ]; then ok "S1 premise: the run under timeout is in another process group"; else bad "S1 premise: the run under timeout is in another process group"; fi
     _rg_stop "$top"
-    i=0; while { kill -0 "$u" 2> /dev/null || kill -0 "$d" 2> /dev/null; } && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-    if kill -0 "$top" 2> /dev/null || kill -0 "$u" 2> /dev/null || kill -0 "$d" 2> /dev/null; then bad "S1 what it started is gone"
+    i=0; while { _pid_runs "$u" || _pid_runs "$d"; } && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    if _pid_runs "$top" || _pid_runs "$u" || _pid_runs "$d"; then bad "S1 what it started is gone"
     else ok "S1 what it started is gone"; LEFT="$other"; fi
-    if kill -0 "$other" 2> /dev/null; then ok "S1 a process it did not start still runs"; else bad "S1 a process it did not start still runs"; fi
+    if _pid_runs "$other"; then ok "S1 a process it did not start still runs"; else bad "S1 a process it did not start still runs"; fi
 else bad "S1 the processes to stop did not start"; fi
 kill "$other" 2> /dev/null || true
 wait "$other" 2> /dev/null || true   # its status is the signal's

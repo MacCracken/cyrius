@@ -687,5 +687,6 @@ fi
 WANT=$((8 - skip))
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: $G — $pass/$WANT rows ($skip named SKIP): a Windows host's cxvm refuses every Linux system root a guest's stdlib opens, or names as a symlink's target, read as Linux reads the path and as Windows resolves it; a Linux host's cxvm opens them"
+if [ "$skip" -gt 0 ]; then echo "SKIP: $G — $skip row(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $pass/$WANT rows: a Windows host's cxvm refuses every Linux system root a guest's stdlib opens, or names as a symlink's target, read as Linux reads the path and as Windows resolves it; a Linux host's cxvm opens them"
 exit 0

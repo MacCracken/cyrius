@@ -12,7 +12,7 @@
 # Measured on 6.6.10 - 6.7.10. Filed: docs/development/issues/archived/2026-10-10-pointer-to-vector-parameter-is-value-form.md
 #
 #   R1 the filed repro (the valid call, refused) verbatim: exits 1 on x86_64, x86_64 CYRIUS_IR=3,
-#      aarch64 (qemu), cx (cxvm) and PE (wine)
+#      aarch64 (qemu), cx (cxvm), PE (wine) and riscv64 (qemu, 6.8.2)
 #   R2 the filed repro `rd(b)` verbatim: compiles and exits 0 on the same legs (139 before)
 #   R3 the decision: `rd(b)` reads b (lane 0 = 42), `rd(&b)` too (exit 84), on the same legs
 #   Y  a vector local of ANOTHER type into a `*V` parameter: exactly one error line, "cannot pass 'f' to a
@@ -21,7 +21,7 @@
 #      a parenthesised argument; Yw the first on PE (the Win64 arm takes the same route)
 #   S  `p[1]` on a `*f64v2` parameter is refused with a `*f64v2` local's text (the element is a vector)
 #   T  tests/tcyr/crossos/simd_pointer_param.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
-#      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
+#      CYRIUS_DCE=1), aarch64 and riscv64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call) — `*f64v2` / `*f64v4` / `*f32v4` / `*i32v4` /
 #      `*i64v2`, `p + 1` stepping 16 / 32, writes, mixed signatures (the XMM / V ordinals count only the
 #      value-form vectors), a stack-passed one, a method, a generic, a tail position, a forward call,
@@ -227,6 +227,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 ulimit -c 0 2>/dev/null
 
@@ -257,13 +258,19 @@ N3=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC3")
 FLOOR3=32   # 6.7.14: + the wrapped-argument rows (W1-W3)
 if [ "$N3" -lt "$FLOOR3" ]; then echo "FAIL: $G: only $N3 rows in $TC3 (floor $FLOOR3) — rows were lost"; exit 1; fi
 
-# The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
+# The legs this box can run: aarch64 and riscv64 under qemu, cx under the tree's own cxvm, PE under wine.
 A64=""; CXCC=""; WINE=0
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null && [ -s "$D/cc_a64" ]; then
         chmod +x "$D/cc_a64"; A64="$D/cc_a64"
     else bad "aarch64: src/main_aarch64.cyr did not build"; fi
 else echo "  SKIP: aarch64 legs (qemu-aarch64 not installed)"; skips=$((skips + 1)); fi
+RV=0; rc=0; drv_leg main_riscv64 "$D" || rc=$?
+case $rc in
+    0)  RV=1 ;;
+    77) echo "  SKIP: riscv64 legs ($DRV_WHY)"; skips=$((skips + 1)) ;;
+    *)  bad "riscv64: $DRV_WHY" ;;
+esac
 if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
    && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
     chmod +x "$D/cc_cx" "$D/cxvm"; CXCC="$D/cc_cx"
@@ -277,6 +284,7 @@ build_leg() {
         x86)   "$CC" < "$2" > "$3" 2> "$3.err" ;;
         x86:*) env "${1#x86:}" "$CC" < "$2" > "$3" 2> "$3.err" ;;
         a64)   "$A64" < "$2" > "$3" 2> "$3.err" ;;
+        rv64)  "$D/main_riscv64" < "$2" > "$3" 2> "$3.err" ;;
         cx)    "$CXCC" < "$2" > "$3" 2> "$3.err" ;;
         pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$3" 2> "$3.err" ;;
     esac
@@ -291,6 +299,7 @@ run_leg() {
     case "$1" in
         x86|x86:*) chmod +x "$3"; timeout 60 "$3" > "$3.out" 2>&1 || RC=$? ;;
         a64)  chmod +x "$3"; timeout 300 qemu-aarch64 "$3" > "$3.out" 2>&1 || RC=$? ;;
+        rv64) chmod +x "$3"; timeout 300 "$(drv main_riscv64 runs)" "$3" > "$3.out" 2>&1 || RC=$? ;;
         cx)   timeout 300 "$D/cxvm" < "$3" > "$3.out" 2>&1 || RC=$? ;;
         pe)   (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                 WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$3.exe" > "$3.out" 2> /dev/null) || RC=$? ;;
@@ -299,7 +308,9 @@ run_leg() {
 }
 OTHER=""
 [ -n "$A64" ] && OTHER="$OTHER a64"
+[ "$RV" = 1 ] && OTHER="$OTHER rv64"
 [ -n "$CXCC" ] && OTHER="$OTHER cx"
+NOPE=$OTHER   # where a vector argument is not passed by address
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 # exit_rows <tag> <src> <want> <what>: on every leg
 exit_rows() {
@@ -330,7 +341,7 @@ syscall(60, rc);
 EOF
 exit_rows R3 "$D/r3.cyr" 84 "42 + 42"
 
-# refused <name> <what> <body> [pe|x86|a64|cx [frag]]: compile fails with exactly one error line holding the
+# refused <name> <what> <body> [pe|x86|a64|rv64|cx [frag]]: compile fails with exactly one error line holding the
 # refusal (`FRAG`, the vector-type one, unless a fragment is given), and no binary
 FRAG="to a parameter of a different vector type in a call to"
 refused() {
@@ -340,6 +351,7 @@ refused() {
     case "${4:-}" in
         pe)  CYRIUS_TARGET_WIN=1 timeout 60 "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
         a64) timeout 60 "$A64" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
+        rv64) timeout 60 "$D/main_riscv64" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
         cx)  timeout 60 "$CXCC" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
         *)   timeout 60 "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
     esac
@@ -406,6 +418,7 @@ refused Y13 "Y13 a top-level rd(mkv(..)) (no frame for the temp)" "$Y13B" x86 "$
 # D40 (the user, 2026-10-15: keep the top-level refusal): the same refusal on aarch64 and cx (6.7.11's
 # aarch64 compiled it to a fault, 139 under qemu; its x86_64 too). CHANGELOG [6.7.13]
 [ -n "$A64" ] && refused Y13a "Y13 on aarch64" "$Y13B" a64 "$Y13F"
+[ "$RV" = 1 ] && refused Y13r "Y13 on riscv64" "$Y13B" rv64 "$Y13F"
 [ -n "$CXCC" ] && refused Y13c "Y13 on cx" "$Y13B" cx "$Y13F"
 if [ "$WINE" = 1 ]; then
     refused Yw2a "Yw2 Y10 on PE" "${H}fn rd(p: *f64v2): i64 { return load64(p); }\nfn mkv4(a): f64v4 { var v: f64v4; return v; }\nfn main(): i64 { return rd(mkv4(1)) + 1; }\n${E}" pe
@@ -425,6 +438,7 @@ GTF="generic type-args must be a scalar (i8/i16/i32/i64/f32/f64) or a struct"
 Y14B="${H}fn g<T>(p: *T): i64 { return load64(p); }\nfn main(): i64 {\n    var b: f64v2 = f64v2_make(42, 7); return g<f64v2>(b);\n}\n${E}"
 refused Y14 "Y14 the filed repro verbatim, g<f64v2>(b) (+ D27 naming g\$i before)" "$Y14B" x86 "$GTF"
 [ -n "$A64" ] && refused Y14a "Y14 on aarch64" "$Y14B" a64 "$GTF"
+[ "$RV" = 1 ] && refused Y14r "Y14 on riscv64" "$Y14B" rv64 "$GTF"
 [ -n "$CXCC" ] && refused Y14c "Y14 on cx" "$Y14B" cx "$GTF"
 refused Y14p "Y14 on PE" "$Y14B" pe "$GTF"
 gty() { refused "$1" "$2" "${GTH}fn main(): i64 {\n    var x = 3; var b: f64v2 = f64v2_make(42, 7); var pb: *f64v2 = &b; return $3;\n}\n${E}" x86 "$4"; }
@@ -467,8 +481,7 @@ printf '%s\nfn main(): i64 { %s }\nsyscall(60, main());\n' "$OKH" 'return ri(mkv
 printf '%s\nfn main(): i64 { %s }\nsyscall(60, main());\n' "$OKH" 'var b: f64v2 = f64v2_make(42, 7); var pb: *f64v2 = &b; return rp(*pb);' > "$D/ok3.src"
 printf '%s\nfn main(): i64 { %s }\nsyscall(60, main());\n' "$OKH" 'var b: f64v2 = f64v2_make(42, 7); var pb: *f64v2 = &b; return ri(*pb);' > "$D/ok4.src"
 printf '%s\nfn main(): i64 { %s }\nsyscall(60, main());\n' "$OKH" 'var b: f64v2 = f64v2_make(42, 7); return bv(b);' > "$D/ok5.src"
-for lg in x86 a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; pe) [ "$WINE" = 1 ] || continue;; esac
+for lg in x86 $OTHER; do
     refused "OK1$lg" "OK1 $lg: rp(mkv(42, 7)) into *Pt" "$(cat "$D/ok1.src")" "$lg" "cannot pass 'mkv' $KFRAG 'rp'"
     refused "OK2$lg" "OK2 $lg: ri(mkv(42, 7)) into *i64" "$(cat "$D/ok2.src")" "$lg" "cannot pass 'mkv' $KFRAG 'ri'"
     refused "OK3$lg" "OK3 $lg: rp(*pb) into *Pt" "$(cat "$D/ok3.src")" "$lg" "cannot pass '*pb' $KFRAG 'rp'"
@@ -578,8 +591,7 @@ okd_msg() {  # $1 row -> the line it must print (the call's name, the argument a
 }
 okd_n() { case "$1" in 11|14) echo 2;; *) echo 1;; esac; }
 echo "OKD. a *V dereference other than \`* NAME\` into *i64 / *u8 / **T / a small by-value struct: refused by name (D31 A)"
-for lg in x86 x86:CYRIUS_IR=3 a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; pe) [ "$WINE" = 1 ] || continue;; esac
+for lg in x86 x86:CYRIUS_IR=3 $OTHER; do
     tg=$(printf '%s' "$lg" | tr -c 'a-zA-Z0-9' '_')
     for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
         fr=$(okd_msg "$k"); want=$(okd_n "$k")
@@ -588,6 +600,7 @@ for lg in x86 x86:CYRIUS_IR=3 a64 cx pe; do
         case "$lg" in
             pe)  CYRIUS_TARGET_WIN=1 timeout 60 "$CC" < "$D/okd$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             a64) timeout 60 "$A64" < "$D/okd$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
+            rv64) timeout 60 "$D/main_riscv64" < "$D/okd$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             cx)  timeout 60 "$CXCC" < "$D/okd$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             x86:*) env "${lg#x86:}" timeout 60 "$CC" < "$D/okd$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             *)   timeout 60 "$CC" < "$D/okd$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
@@ -701,8 +714,7 @@ okn_lines() {  # $1 row -> its refusals, one per line, in order
         8) echo "cannot pass '*gp( pb)' $KFRAG 'ri'" ;;
     esac
 }
-for lg in x86 x86:CYRIUS_IR=3 a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; esac
+for lg in x86 x86:CYRIUS_IR=3 $NOPE pe; do
     tg=$(printf '%s' "$lg" | tr -c 'a-zA-Z0-9' '_')
     for k in 1 2 3 4 5 6 7 8; do
         f="$D/okn${k}_$tg"
@@ -710,6 +722,7 @@ for lg in x86 x86:CYRIUS_IR=3 a64 cx pe; do
         case "$lg" in
             pe)  CYRIUS_TARGET_WIN=1 timeout 60 "$CC" < "$D/okn$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             a64) timeout 60 "$A64" < "$D/okn$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
+            rv64) timeout 60 "$D/main_riscv64" < "$D/okn$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             cx)  timeout 60 "$CXCC" < "$D/okn$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             x86:*) env "${lg#x86:}" timeout 60 "$CC" < "$D/okn$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
             *)   timeout 60 "$CC" < "$D/okn$k.src" > "$f.bin" 2> "$f.err" || rc=$? ;;
@@ -746,8 +759,7 @@ syscall(60, rc);
 EOF
 sed 's/|k| ri(b) + k;       # outside a closure, ri(b) is refused by name (D27)/|k| rp(b) + k;/' "$D/cr1.src" > "$D/cr2.src"
 grep -q '|k| rp(b) + k;' "$D/cr2.src" || bad "CR2: the rp twin was not derived from the filed repro"
-for lg in x86 a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; pe) [ "$WINE" = 1 ] || continue;; esac
+for lg in x86 $OTHER; do
     refused "CR1$lg" "CR1 $lg: the filed repro, |k| ri(b) into *i64" "$(cat "$D/cr1.src")" "$lg" "cannot pass 'b' $KFRAG 'ri' - pass &b for its address"
     refused "CR2$lg" "CR2 $lg: |k| rp(b) into *Pt" "$(cat "$D/cr2.src")" "$lg" "cannot pass 'b' $KFRAG 'rp' - pass &b for its address"
 done
@@ -796,8 +808,7 @@ var rc = main();
 syscall(60, rc);
 EOF2
 SVF="to a parameter that is a pointer to a vector type in a call to 'rd'"
-for lg in x86 a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; pe) [ "$WINE" = 1 ] || continue;; esac
+for lg in x86 $OTHER; do
     refused "SV1$lg" "SV1 $lg: the filed repro, rd(s) with s: Pt" "$(cat "$D/sv1.src")" "$lg" "cannot pass 's' $SVF"
 done
 SVH="${H}include \"lib/fnptr.cyr\"\nstruct Pt { x; y; }\nstruct Q { a; b; c; }\nstruct P1 { x; }\nvar G = Pt { 42, 7 };\nfn rd(p: *f64v2): i64 { return load64(p); }\nfn rd4(p: *f64v4): i64 { return load64(p); }\nfn mkp(): Pt { var s: Pt; s.x = 42; s.y = 7; return s; }\nimpl Pt { fn dup(self): Pt { return self; } }\n"
@@ -860,8 +871,7 @@ refused SM4 "SM4 rq(s.dup()) into *Q2" "${SMH}fn main(): i64 { var s: Pt; return
 refused SM5 "SM5 rd(s.sm()), an 8-byte method result" "${SMH}fn main(): i64 { var s: Pt; return rd(s.sm()); }\n${E}" x86 "cannot pass 'Pt.sm' $SVF"
 refused SM6 "SM6 bq1(s.dup()), a by-value struct of 8 B (the small by-value path)" "${SMH}fn main(): i64 { var s: Pt; return bq1(s.dup()); }\n${E}" x86 "cannot pass 'Pt.dup' to a parameter of a different struct type in a call to 'bq1'"
 refused SMk "SMk a local named Pt_dup keeps its name" "${SMH}fn main(): i64 { var s: Pt; var a = s.dup(); var Pt_dup: Pt; return rd(Pt_dup); }\n${E}" x86 "cannot pass 'Pt_dup' $SVF"
-for lg in a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; pe) [ "$WINE" = 1 ] || continue;; esac
+for lg in $OTHER; do
     refused "SM2$lg" "SM2 $lg" "${SMH}fn main(): i64 { var s: Pt; return rd((s.dup())); }\n${E}" "$lg" "cannot pass 'Pt.dup' $SVF"
     refused "SM6$lg" "SM6 $lg" "${SMH}fn main(): i64 { var s: Pt; return bq1(s.dup()); }\n${E}" "$lg" "cannot pass 'Pt.dup' to a parameter of a different struct type in a call to 'bq1'"
 done
@@ -1032,8 +1042,7 @@ VZ3B="${VCH}fn main(): i64 { return lanes(5); }\n${E}"
 VZ3F="a value-form vector argument to 'lanes' is a local of its type, a call declared to return it"   # 6.7.14 (D32): .. or a dereference (`*p`)
 VZ4B="fn lanes(x: f64v2): i64 { return load64(&x) * 10 + load64(&x + 8); }\nfn run(): i64 {\n    var x = 5;\n    return lanes(x);\n}\nsyscall(60, run());\n"
 VZ4F="value-form SIMD arg must be a 16-byte vector"
-for lg in x86 a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; pe) [ "$WINE" = 1 ] || continue;; esac
+for lg in x86 $OTHER; do
     refused "VZ1$lg" "VZ1 $lg: a call of another vector type (f64v4 into x: f64v2)" "$VZ1B" "$lg"
     refused "VZ2$lg" "VZ2 $lg: a top-level lanes(mkv(..)) (no frame for the temp, D40)" "$VZ2B" "$lg" "$Y13F"
     refused "VZ3$lg" "VZ3 $lg: lanes(5), one line (no 'expected ;' cascade)" "$VZ3B" "$lg" "$VZ3F"
@@ -1206,8 +1215,7 @@ exit_rows VP1 "$D/vp1.cyr" 42 "the filed repro: lanesn((v))"
 exit_rows VP2 "$D/vp2.cyr" 42 "lanesn((mkv(4, 2)))"
 exit_rows VP3 "$D/vp3.cyr" 7 "seven wrapped shapes, one each"
 VPF16="value-form SIMD arg must be a 16-byte vector"
-for lg in x86 a64 cx; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; esac
+for lg in x86 $NOPE; do
     refused "VPY1$lg" "VPY1 $lg: lanesn((e)), an f64v4 local in the parentheses" "$(cat "$D/vpy1.cyr")" "$lg" "$VPF16"
     refused "VPY2$lg" "VPY2 $lg: li(((e))), the inline replay's" "$(cat "$D/vpy2.cyr")" "$lg" "$VPF16"
     refused "VPY3$lg" "VPY3 $lg: lanesn((mk4(..))), a call of another vector type" "$(cat "$D/vpy3.cyr")" "$lg"
@@ -1283,8 +1291,7 @@ printf '%s\n' "$VCCH" 'fn main(): i64 {' '    var w: f64v4 = f64v4_make(5, 0, 0,
 echo "VCc. a closure's captured vector into a value-form parameter: passed as the local is (D31 A)"
 exit_rows VCc1 "$D/vcc1.cyr" 42 "the filed repro: |k| lanes(b)"
 exit_rows VCc2 "$D/vcc2.cyr" 7 "seven captured shapes, one each"
-for lg in x86 a64 cx; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; esac
+for lg in x86 $NOPE; do
     refused "VCcY1$lg" "VCcY1 $lg: an f64v2 capture into v: f32v4" "$(cat "$D/vccy1.cyr")" "$lg" "value-form SIMD arg type mismatch (callee expects f32v4)"
     refused "VCcY2$lg" "VCcY2 $lg: an f64v4 capture into x: f64v2" "$(cat "$D/vccy2.cyr")" "$lg" "value-form SIMD arg must be a 16-byte vector"
 done
@@ -1359,8 +1366,7 @@ vzdy 'ln(*pi)' vzdy3
 echo "VZd. a *V dereference into a value-form parameter: the vector, copied through the pointer (D32 A)"
 exit_rows VZd1 "$D/vzd1.cyr" 42 "the filed repro: lanes(*pb)"
 exit_rows VZd2 "$D/vzd2.cyr" 11 "eleven dereference shapes, one each"
-for lg in x86 a64 cx; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; esac
+for lg in x86 $NOPE; do
     refused "VZdY1$lg" "VZdY1 $lg: an f64v2 *pb into v: f32v4" "$(cat "$D/vzdy1.cyr")" "$lg" "value-form SIMD arg type mismatch (callee expects f32v4)"
     refused "VZdY2$lg" "VZdY2 $lg: an f64v4 *pw into x: f64v2" "$(cat "$D/vzdy2.cyr")" "$lg" "value-form SIMD arg must be a 16-byte vector"
     refused "VZdY3$lg" "VZdY3 $lg: *pi of a *i64, by name" "$(cat "$D/vzdy3.cyr")" "$lg" "or a dereference of a pointer to its type (\`*p\`) - got \`*pi\`"
@@ -1485,8 +1491,7 @@ fn main(): i64 {
 var rc = main(); syscall(60, rc);
 EOF
 echo "VZa. &w into a value-form parameter: refused on every target; f(&a, ..) receives route to f_ptr on Win64 (D33 A)"
-for lg in x86 a64 cx; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; esac
+for lg in x86 $NOPE; do
     refused "VZa1$lg" "VZa1 $lg: lanes(&w), the filed repro" "$(cat "$D/vza1.cyr")" "$lg" "got \`&w\`"
     refused "VZa2$lg" "VZa2 $lg: lanes((&w))" "$(cat "$D/vza2.cyr")" "$lg" "got \`(...)\`"
 done
@@ -1547,6 +1552,7 @@ undef_arg() {
     case "$4" in
         pe)  CYRIUS_TARGET_WIN=1 timeout 60 "$CC" < "$3" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
         a64) timeout 60 "$A64" < "$3" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
+        rv64) timeout 60 "$D/main_riscv64" < "$3" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
         cx)  timeout 60 "$CXCC" < "$3" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
         *)   timeout 60 "$CC" < "$3" > "$D/$1.bin" 2> "$D/$1.err" || rc=$? ;;
     esac
@@ -1559,8 +1565,7 @@ undef_arg() {
     else ok "$2: the undefined-function path alone"; fi
 }
 echo "VU. a call naming no fn into a value-form parameter: the undefined-function path names it (6.7.14)"
-for lg in x86 a64 cx pe; do
-    case "$lg" in a64) [ -n "$A64" ] || continue;; cx) [ -n "$CXCC" ] || continue;; pe) [ "$WINE" = 1 ] || continue;; esac
+for lg in x86 $OTHER; do
     undef_arg "VU1$lg" "VU1 $lg: lanes(f64v2_splat(1.0)), the filed repro" "$D/vu1.cyr" "$lg" f64v2_splat
     undef_arg "VU2$lg" "VU2 $lg: lanes((f64v2_splat(1.0)))" "$D/vu2.cyr" "$lg" f64v2_splat
     undef_arg "VU3$lg" "VU3 $lg: li(f64v2_splat(1.0)), an #inline fn" "$D/vu3.cyr" "$lg" f64v2_splat
@@ -1570,6 +1575,7 @@ for lg in x86 a64 cx pe; do
     case "$lg" in
         pe)  CYRIUS_TARGET_WIN=1 timeout 60 "$CC" < "$D/vuk.cyr" > "$D/vuk$lg.bin" 2> "$D/vuk$lg.err" || rc=$? ;;
         a64) timeout 60 "$A64" < "$D/vuk.cyr" > "$D/vuk$lg.bin" 2> "$D/vuk$lg.err" || rc=$? ;;
+        rv64) timeout 60 "$D/main_riscv64" < "$D/vuk.cyr" > "$D/vuk$lg.bin" 2> "$D/vuk$lg.err" || rc=$? ;;
         cx)  timeout 60 "$CXCC" < "$D/vuk.cyr" > "$D/vuk$lg.bin" 2> "$D/vuk$lg.err" || rc=$? ;;
         *)   timeout 60 "$CC" < "$D/vuk.cyr" > "$D/vuk$lg.bin" 2> "$D/vuk$lg.err" || rc=$? ;;
     esac
@@ -1620,4 +1626,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`*V\` parameter is a pointer: the filed repros (R1 R2 R4 R5) and the decisions (R3, D27) on x86_64 / IR / aarch64 / cx / PE, the refusals each once (Y), the subscript (S), and $N rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE; a value-form f32v8 parameter (V8, VY, $N2 rows T2); a vector call result into a value-form parameter (VC, VZ, $N3 rows T3); an explicit generic call with a refused type argument reported once (Y14-Y22); Win64's value-form parameter takes what SysV's takes (VYw3-VYw5, VZw3-VZw6); parentheses wrapping a whole value-form argument are transparent (VP, VPY); a closure's captured vector passes one (VCc, D31), and a \`*V\` dereference, copied through the pointer (VZd, D32), either as an \`#inline\` fn's argument inside a closure (VCi); \`&w\` refused on Windows too, its receives routed to \`_ptr\` (VZa, D33); a call naming no fn left to the undefined-function path (VU); every \`*V\` dereference into another pointer kind refused (OKD); a method-result argument named as the source spells it (SM); a struct field into a \`*V\` parameter refused (SF, D34)"
+echo "PASS: $G — a \`*V\` parameter is a pointer: the filed repros (R1 R2 R4 R5) and the decisions (R3, D27) on x86_64 / IR / aarch64 / riscv64 / cx / PE, the refusals each once (Y), the subscript (S), and $N rows (T) on x86_64 / IR / DCE / aarch64 / riscv64 / cx / PE; a value-form f32v8 parameter (V8, VY, $N2 rows T2); a vector call result into a value-form parameter (VC, VZ, $N3 rows T3); an explicit generic call with a refused type argument reported once (Y14-Y22); Win64's value-form parameter takes what SysV's takes (VYw3-VYw5, VZw3-VZw6); parentheses wrapping a whole value-form argument are transparent (VP, VPY); a closure's captured vector passes one (VCc, D31), and a \`*V\` dereference, copied through the pointer (VZd, D32), either as an \`#inline\` fn's argument inside a closure (VCi); \`&w\` refused on Windows too, its receives routed to \`_ptr\` (VZa, D33); a call naming no fn left to the undefined-function path (VU); every \`*V\` dereference into another pointer kind refused (OKD); a method-result argument named as the source spells it (SM); a struct field into a \`*V\` parameter refused (SF, D34)"

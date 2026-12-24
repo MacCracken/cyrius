@@ -413,4 +413,5 @@ CENV=CYRIUS_GATE_NOOP=1
 if [ "$N" -lt 130 ]; then bad "corpus floor: $N row-legs (want >= 130)"; fi
 echo "$G: $pass ok, $fail FAIL, $skips SKIP ($N row-legs)"
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — a type-argument list after an enum, Option, Tagged or cstring is refused once at the name; after Result or an enum declaring its own <..> it is read (an unknown name, D7's shape and D5's extra argument refused, a struct declared below a name), silent under --syntax-only; Result<i64, Pt> compiles and runs in every position"

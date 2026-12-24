@@ -151,7 +151,7 @@ if [ -w /dev/full ]; then
         ok "4b: a SKIP whose echo fails is the named FAIL, rc $RC (SKIP, rc 0, with a working stdout)"
     else fail "4b: a skip-only run: rc $RS, '$(grep -E 'SKIP|FAIL' "$W/e4s" | head -1)' with a working stdout; rc $RC, '$(grep -E 'SKIP|FAIL' "$W/e4b" | head -1)' with stdout = /dev/full"; fi
 else
-    echo "  SKIP 4, 4b: no writable /dev/full on this host"
+    echo "  SKIP 4, 4b: no writable /dev/full on this host"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── 5: the qemu-aarch64 branch ───────────────────────────────────────────────────────────
@@ -165,14 +165,14 @@ if [ -x /usr/bin/qemu-aarch64 ]; then
         fail "5: src/main_aarch64.cyr does not build"
     fi
 else
-    echo "  SKIP 5: --aarch64 — no /usr/bin/qemu-aarch64 on this host"
+    echo "  SKIP 5: --aarch64 — no /usr/bin/qemu-aarch64 on this host"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── 6: --win under wine ──────────────────────────────────────────────────────────────────
 if ! command -v wine >/dev/null 2>&1 || ! command -v wineserver >/dev/null 2>&1; then
-    echo "  SKIP 6: --win — wine is not installed (NOT hardware: cass runs the Windows CLI)"
+    echo "  SKIP 6: --win — wine is not installed (NOT hardware: cass runs the Windows CLI)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif [ "$(cat /proc/sys/fs/binfmt_misc/DOSWin 2>/dev/null | head -1)" != enabled ]; then
-    echo "  SKIP 6: --win — no enabled DOSWin binfmt_misc entry, so a PE cannot be exec'd here"
+    echo "  SKIP 6: --win — no enabled DOSWin binfmt_misc entry, so a PE cannot be exec'd here"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     mkdir -p "$WP" "$W/whome"
     export WINEPREFIX="$WP" WINEDEBUG=-all HOME="$W/whome" XDG_CACHE_HOME="$W/whome/.cache"
@@ -190,4 +190,5 @@ else
 fi
 
 if [ "$FAIL" -ne 0 ]; then echo "FAIL: test_capture_tail — $FAIL row(s)"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: test_capture_tail — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: test_capture_tail — a test's whole output is held and echoed, and one that could not be is a named failure"

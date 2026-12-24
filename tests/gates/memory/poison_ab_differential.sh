@@ -177,8 +177,9 @@ if [ -w /dev/full ]; then
     grep -q '^  FAIL: clean\.fcyr (its output could not be echoed whole: a write to stdout failed)$' "$D/e8" \
         || fail "axis 8: stdout = /dev/full — no FAIL naming the lost echo on stderr: $(grep -v '^note' "$D/e8" | head -2)"
 else
-    echo "  SKIP axis 8: no writable /dev/full on this host"
+    echo "  SKIP axis 8: no writable /dev/full on this host"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: poison_ab_differential — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: poison_ab_differential (an overread fails A/B and passes plain --poison; clean passes; a bad mode is refused; a one-leg exit fails; the B define never leaks; the banner states the coverage; the guide's seam idioms and report line hold; a lost echo fails by name)"
 exit 0

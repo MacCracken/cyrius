@@ -291,7 +291,7 @@ for c in x86 aarch64; do
     chmod +x "$T/$c.$fxn"
     if [ "$c" = x86 ]; then RRC=0; "$T/$c.$fxn" > /dev/null 2>&1 || RRC=$?
     elif command -v qemu-aarch64 > /dev/null 2>&1; then RRC=0; qemu-aarch64 "$T/$c.$fxn" > /dev/null 2>&1 || RRC=$?
-    else RRC=$want; fi
+    else echo "  SKIP: $c $fxn: built, not run (qemu-aarch64 is not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); continue; fi
     [ "$RRC" -eq "$want" ] || { _bad "$c $fxn: ran to exit $RRC, expected $want"; continue; }
     pass=$((pass + 1))
   done
@@ -307,5 +307,6 @@ for c in $OTHERS; do
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G: $fail row(s) red, $pass green"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $G: $pass rows — a nested fn / async fn (fn, if, while, switch case, @unsafe, closure in a fn and at top level, impl method, generic base / stub / instance, #inline, bodiless header) is ONE named error with no cascade and no binary on x86, aarch64 and$OTHERS; two definitions report twice; the pair scans skip it; a fn in a top-level block still runs 3$DRV_NOTYET_SAID"
 exit 0

@@ -309,7 +309,7 @@ fn main(): i64 {
 EOF
 KR_BOUND=90; KD=""
 if [ "$HAS_AVX2" -eq 0 ]; then
-  KR="skipped(no-AVX2-on-this-host)"
+  KR="-"; echo "  SKIP: axis 2b: no AVX2 on this CPU to time"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
 build k128; build k256
 for k in k128 k256; do
@@ -362,5 +362,6 @@ EOF
 build c
 "$T/c" || { echo "FAIL simd_valueform_no_avx_transition axis3: f64v4_add value form is numerically wrong"; exit 1; }
 
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: simd_valueform_no_avx_transition — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS simd_valueform_no_avx_transition: value ${S}us/${F}us CPU (${R100}%, round ${RN1}) · _ptr ${PS}us/${PF}us CPU (${P100}%, round ${RN2}) · ymm batch win ${KR}%${KD} · no per-call dispatch · 4 lanes correct"
 exit 0

@@ -657,7 +657,7 @@ if [ "$(uname -m)" = x86_64 ]; then
     said=$(sed -n "s/.*in a kernel build the initializer of '\([a-z0-9]*\)' runs after.*/\1/p" "$T/kernel.err" | paste -sd' ' -)
     check "axis 3: cyrlint and the compiler agree on every shape" "$said" "$judged"
 else
-    echo "  NOT RUN (named): axis 3's comparison with the kernel build's report — only an x86_64 compiler makes one"
+    echo "  NOT RUN (named): axis 3's comparison with the kernel build's report — only an x86_64 compiler makes one"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 echo "axis 4 — names that are no read, redeclarations, #if arms, files"
@@ -915,4 +915,5 @@ done
 
 echo
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails of $checks checks"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $checks checks"

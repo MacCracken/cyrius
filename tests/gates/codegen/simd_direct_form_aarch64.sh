@@ -392,7 +392,7 @@ later() {
     else
         bad "(13) $1: that compiler does not build, or the probe with it: $(grep -m1 '^error' "$T/b.err")"; return 0
     fi
-    [ -n "$Q" ] || { echo "  (13) NOT RUN: $1's values (no qemu-aarch64 here)"; return 0; }
+    [ -n "$Q" ] || { echo "  (13) NOT RUN: $1's values (no qemu-aarch64 here)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); return 0; }
     if "$T/ccb" < "$ROW" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
         chmod +x "$T/row"
         rc=0; out=$(cd "$T" && timeout 120 "$Q" "$T/row" 2>&1) || rc=$?
@@ -421,6 +421,6 @@ if CYRIUS_MACHO_ARM=1 CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_SYMS="$T/vmm.syms" "$T
 else
     bad "(9) vm.cyr does not build for Mach-O arm64: $(grep -m1 '^error' "$T/vmm.err")"
 fi
-if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — a value form is one NEON operation ($GATE_ROWS rows)"; exit 0; fi
-echo "FAIL: $G — $GATE_FAILS check(s) failed"
-exit 1
+if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS check(s) failed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — a value form is one NEON operation ($GATE_ROWS rows)"

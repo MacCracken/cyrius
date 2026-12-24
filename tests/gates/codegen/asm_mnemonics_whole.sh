@@ -79,6 +79,7 @@
 # mutant: rv64_fence_sets_swapped src/backend/riscv64/emit.cyr _asm_rv_fence "(pred << 24) | (succ << 20)" => "(pred << 20) | (succ << 24)" -> "10: riscv64 `asm { fence rw, w }`"
 # mutant: rv64_param_load_far src/backend/riscv64/emit.cyr _asm_rv_param_load "from = rd;" => "" -> "10: riscv64 `asm { param_load(t3, 600) }`"
 # mutant: rv64_half_word_zeros src/frontend/parse/stmt.cyr _stmt_asm "if ((GCP(S) & 3) == 2) { EB(S, _BACKEND_HALF_NOP); EB(S, _BACKEND_HALF_NOP >> 8); }" => "" -> "10: riscv64 `asm { 0x05; 0x05; }`"
+# mutant: rv64_half_word_illegal src/backend/riscv64/emit.cyr - "var _BACKEND_HALF_NOP = 0x0001;" => "var _BACKEND_HALF_NOP = 0;" -> "10: riscv64 `asm { 0x05; 0x05; }`"
 # mutant: rv64_register_first_letters src/backend/riscv64/emit.cyr _asm_rv_reg " || ((n >> 24) & 0xFF) != 0" => "" -> "10: `asm { param_load(s10x, 0); }`"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

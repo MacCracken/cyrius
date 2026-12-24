@@ -244,7 +244,7 @@ if [ -f "$Y/python-old/uv.lock" ] && [ ! -e "$Y/uv.lock" ]; then ok "Y8 uv.lock 
 # the refusal, printed "Moved Rust to rust-old/" and scaffolded around the half-moved tree, rc 0.
 echo "M — a refused move is named and undone:"
 if [ "$(id -u)" = 0 ]; then
-    echo "  skip: M rows (root ignores the directory permission that makes the rename fail)"
+    echo "  SKIP: M rows (root ignores the directory permission that makes the rename fail)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     M="$W/m/mv"; mkdir -p "$M/src" "$M/benches"; printf '[package]\nname = "mv"\n' > "$M/Cargo.toml"
     printf 'fn main() {}\n' > "$M/src/main.rs"; printf 'x\n' > "$M/benches/b.rs"; chmod 555 "$M/benches"
@@ -274,6 +274,6 @@ is "Z2 0 untracked deferrals" 1 "$(grep -cx '0 untracked deferrals' "$W/z.out")"
 
 total=$((pass+fail))
 [ "$total" -ge 90 ] || { echo "FAIL: $G: only $total checks ran (floor 90)"; exit 1; }
-if [ "$fail" -eq 0 ]; then echo "PASS: $G ($pass checks)"; exit 0; fi
-echo "FAIL: $G — $fail of $total checks failed"
-exit 1
+if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail of $total checks failed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G ($pass checks)"

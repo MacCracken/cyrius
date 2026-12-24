@@ -11,6 +11,9 @@
 #   (c) the last argument of a 2..6-argument call, pushed and popped back to back (`str x0, [sp,
 #       #-16]!; ldr xN, [sp], #16`), is `mov xN, x0`.
 #
+# riscv64 has no row: its emitters fold no push with the pop behind it, so there is no such fold to hold (the one it has,
+# a comparison with its branch, is ESETCC_FUSE's).
+#
 #   A1  static, derived here from the encodings: `a - K` for K in $KS is `movz x1, #K; sub x0, x0,
 #       x1`, `b - a` of two parameters is `ldur x1, [x29, #-8]; sub`, and a two-word operand (65536)
 #       keeps the whole shuttle (the fold reads ONE word, never more)

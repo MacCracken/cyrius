@@ -14,7 +14,7 @@
 # struct table), as the return classifier has always read them. `Str` stays a handle by name.
 #
 # LEGS (every compiler built from this tree by $CYCC): x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
-# CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine, a private prefix).
+# CYRIUS_DCE=1), aarch64 and (6.8.2) riscv64 (qemu), cx (cxvm), PE (wine, a private prefix).
 #   R  the filed repro VERBATIM, and its `Option` / `Tagged` spellings: exit 7
 #   C1 a program declaring its own Result / Option / Tagged (16 B and 24 B by-value parameters, a 4 B one,
 #      a `: Result` return) builds BYTE-IDENTICAL to the same program with the three structs renamed
@@ -44,6 +44,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 ulimit -c 0 2>/dev/null
 
@@ -66,6 +67,12 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
         chmod +x "$D/cc_a64"; A64="$D/cc_a64"
     else bad "aarch64: src/main_aarch64.cyr did not build"; fi
 else echo "  SKIP: aarch64 legs (qemu-aarch64 not installed)"; skips=$((skips + 1)); fi
+RV=0; rc=0; drv_leg main_riscv64 "$D" || rc=$?
+case $rc in
+    0)  RV=1 ;;
+    77) echo "  SKIP: riscv64 legs ($DRV_WHY)"; skips=$((skips + 1)) ;;
+    *)  bad "riscv64: $DRV_WHY" ;;
+esac
 if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
    && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
     chmod +x "$D/cc_cx" "$D/cxvm"; CXCC="$D/cc_cx"
@@ -79,6 +86,7 @@ build_leg() {
         x86)   "$CC" < "$2" > "$3" 2> "$3.err" ;;
         x86:*) env "${1#x86:}" "$CC" < "$2" > "$3" 2> "$3.err" ;;
         a64)   "$A64" < "$2" > "$3" 2> "$3.err" ;;
+        rv64)  "$D/main_riscv64" < "$2" > "$3" 2> "$3.err" ;;
         cx)    "$CXCC" < "$2" > "$3" 2> "$3.err" ;;
         pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$3" 2> "$3.err" ;;
     esac
@@ -93,6 +101,7 @@ run_leg() {
     case "$1" in
         x86|x86:*) chmod +x "$3"; timeout 60 "$3" > "$3.out" 2>&1 || RC=$? ;;
         a64)  chmod +x "$3"; timeout 300 qemu-aarch64 "$3" > "$3.out" 2>&1 || RC=$? ;;
+        rv64) chmod +x "$3"; timeout 300 "$(drv main_riscv64 runs)" "$3" > "$3.out" 2>&1 || RC=$? ;;
         cx)   timeout 300 "$D/cxvm" < "$3" > "$3.out" 2>&1 || RC=$? ;;
         pe)   (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                 WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$3.exe" > "$3.out" 2> /dev/null) || RC=$? ;;
@@ -103,6 +112,7 @@ run_leg() {
 errof() { cat "$1.err" "$1.exe.err" 2> /dev/null | grep -m1 'error' || true; }
 OTHER=""
 [ -n "$A64" ] && OTHER="$OTHER a64"
+[ "$RV" = 1 ] && OTHER="$OTHER rv64"
 [ -n "$CXCC" ] && OTHER="$OTHER cx"
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 
@@ -208,4 +218,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a program's own struct Result / Option / Tagged is a plain struct (R, C1) and the stdlib's stay handles byte-identical (C2), $N1 + $N2 rows (T) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — a program's own struct Result / Option / Tagged is a plain struct (R, C1) and the stdlib's stay handles byte-identical (C2), $N1 + $N2 rows (T) on x86_64 / IR / DCE / aarch64 / riscv64 / cx / PE"

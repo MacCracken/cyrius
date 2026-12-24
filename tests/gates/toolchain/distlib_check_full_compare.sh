@@ -28,8 +28,6 @@
 # ⚠ The bundle is built from THREE modules, not one: there is a separate, correct, 1024 KB
 # per-MODULE read cap that fails loudly ("module exceeds 1024KB read cap"), so a single large
 # module cannot produce a large bundle. That cap is not the defect under test.
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the compare stopped at 1 MB; every bundle read as the same; every
 # bundle read as different.
@@ -46,15 +44,10 @@ VER=$(cat "$ROOT/VERSION")
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: distlib_check_full_compare: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: distlib_check_full_compare: $1"; exit 1; }
-# 6.6.11 (K5): the sidecar verify compiles for EVERY target, so the CLI needs cycc AND
-# cycc_aarch64 beside it (it resolves its tools from its own directory). Stage a private tool
-# dir from this tree; a staging failure is a FAIL — the compiler under test did not build what
-# this gate stages (6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
-mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "FAIL: distlib_check_full_compare: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/tools" "$CYRIUS"
 CYRIUS="$WORK/tools/cyrius"
 
 mkdir -p "$WORK/p/src"

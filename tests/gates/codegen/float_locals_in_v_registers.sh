@@ -271,7 +271,7 @@ if CYRIUS_SYMS="$T/shape.syms" "$T/cca" < "$T/shape.cyr" > "$T/shape" 2> "$T/sha
         rc=0; (cd "$T" && timeout 30 "$Q" "$T/shape") || rc=$?
         if [ "$rc" = 132 ]; then ok "(4) the probe exits 132"; else bad "(4) the probe exits $rc, want 132"; fi
     else
-        echo "  (4) NOT RUN: the probe's value (no qemu-aarch64 here; pi and ecb run the probe's twin rows)"
+        echo "  (4) NOT RUN: the probe's value (no qemu-aarch64 here; pi and ecb run the probe's twin rows)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
 else
     bad "(3) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/shape.err")"
@@ -281,7 +281,7 @@ fi
 if CYRIUS_MACHO_ARM=1 "$T/cca" < "$ROW" > "$T/rowm" 2> "$T/rowm.err" && [ -s "$T/rowm" ]; then ok "(5) $ROW builds for Mach-O arm64"
 else bad "(5) $ROW does not build for Mach-O arm64: $(grep -m1 '^error' "$T/rowm.err")"; fi
 if [ -z "$Q" ]; then
-    echo "  (5) NOT RUN: no qemu-aarch64 here (pi and ecb run $ROW)"
+    echo "  (5) NOT RUN: no qemu-aarch64 here (pi and ecb run $ROW)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     if "$T/cca" < "$ROW" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
         chmod +x "$T/row"
@@ -323,7 +323,7 @@ if CYRIUS_REGALLOC_PICKER_CAP=0 "$T/cca" < "$T/shape.cyr" > "$T/shape0" 2> "$T/s
         rc=0; (cd "$T" && timeout 30 "$Q" "$T/shape0") || rc=$?
         if [ "$rc" = 132 ]; then ok "(6) PICKER_CAP=0: the probe exits 132"; else bad "(6) PICKER_CAP=0: the probe exits $rc, want 132"; fi
     else
-        echo "  (6) NOT RUN: the PICKER_CAP=0 probe's value (no qemu-aarch64 here; pi and ecb run the class's rows)"
+        echo "  (6) NOT RUN: the PICKER_CAP=0 probe's value (no qemu-aarch64 here; pi and ecb run the class's rows)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
 else
     bad "(6) the shape probe does not compile for aarch64 under PICKER_CAP=0: $(grep -m1 '^error' "$T/shape0.err")"
@@ -379,7 +379,7 @@ if CYRIUS_SYMS="$T/dd.syms" "$T/cca" < "$T/dd.cyr" > "$T/dd" 2> "$T/dd.err" && [
         rc=0; (cd "$T" && timeout 30 "$Q" "$T/dd") || rc=$?
         if [ "$rc" = 135 ]; then ok "(7) the probe exits 135"; else bad "(7) the probe exits $rc, want 135"; fi
     else
-        echo "  (7) NOT RUN: the probe's value (no qemu-aarch64 here; pi and ecb run tests/tcyr/crossos/float_locals_in_registers.tcyr)"
+        echo "  (7) NOT RUN: the probe's value (no qemu-aarch64 here; pi and ecb run tests/tcyr/crossos/float_locals_in_registers.tcyr)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
 else
     bad "(7) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/dd.err")"
@@ -466,6 +466,6 @@ if [ -s "$T/v" ]; then
     if [ "$nd" -ge 4 ]; then ok "(10) DUMP=1: $nd fr: lines for vpar_r and the wrappers, each naming its v register"
     else bad "(10) DUMP=1: $nd 'fr: lidx=N v=16..31' lines (want >= 4: vpar_r's parameters and its vectors)"; fi
 fi
-if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — aarch64 keeps float locals in v16-v31 ($GATE_ROWS rows)"; exit 0; fi
-echo "FAIL: $G — $GATE_FAILS check(s) failed"
-exit 1
+if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS check(s) failed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — aarch64 keeps float locals in v16-v31 ($GATE_ROWS rows)"

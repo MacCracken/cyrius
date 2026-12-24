@@ -143,7 +143,7 @@ if command -v script > /dev/null 2>&1 && command -v bash > /dev/null 2>&1 && [ "
         echo "  ok axis 6 (terminal): the closing text has colours and no raw escape"
     else bad "axis 6 (terminal): exit $RC, raw escapes on $(grep -cF '\033' "$W/out") line(s)"; fi
 else
-    echo "  skip axis 6 (terminal): no \`script\` (util-linux) or no bash on this host"
+    echo "  SKIP: axis 6 (terminal): no \`script\` (util-linux) or no bash on this host"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── axis 2: the refresh-only path, from a mini checkout ──
@@ -179,7 +179,7 @@ if [ "$OSS" = linux ]; then
         listed "source install" "$W/h3"
     fi
 else
-    echo "  skip axis 3: install.sh's source bootstrap is Linux-only (it refuses on $OSS)"
+    echo "  SKIP: axis 3: install.sh's source bootstrap is Linux-only (it refuses on $OSS)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── axis 4: install.ps1 (static) ──
@@ -215,8 +215,9 @@ EOF
         sh "$ROOT/scripts/ci.sh" 9.9.9 ) > "$W/out" 2>&1 || RC=$?
     shipped "axis 5 (ci.sh)" "$W/h5" && echo "  ok axis 5: scripts/ci.sh ships the templates to versions/<v>/programs"
 else
-    echo "  skip axis 5: no sha256sum (ci.sh verifies the tarball with it or shasum)"
+    echo "  SKIP: axis 5: no sha256sum (ci.sh verifies the tarball with it or shasum)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
+if [ "$fail" -eq 0 ] && [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
 echo "PASS: $NAME (the tarball, refresh-only and source-bootstrap paths of install.sh, install.ps1 and scripts/ci.sh ship programs/cyrius-init-templates; install.sh lists what it installed)"

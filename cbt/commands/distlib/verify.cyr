@@ -40,7 +40,7 @@ var _dl_own_owner = 0;
 # A base leaf is in the unit, so the owner rule skips it as it skips any in-unit declarer, and the profile's
 # sidecar records only what it adds. The converged verify leaves its verdicts on the names still undefined
 # (an unlisted [embed] accessor refused, the unowned warning) to cmd_distlib, which says them for the check
-# that stands: `_dl_vnames` / `_dl_vmasks` hold the last round's names, `_dl_vskip` its _dl_agnos_skip.
+# that stands: `_dl_vnames` / `_dl_vmasks` hold the last round's names, `_dl_vskip` its _dl_opt_skip.
 # CHANGELOG [6.8.0]
 var _dl_vbase = 0;
 var _dl_vbase_leaves = 0;
@@ -256,12 +256,11 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
         if (vt != 0) { return 0 - 1; }
         _dl_vnames = names;
         _dl_vmasks = masks;
-        _dl_vskip = _dl_agnos_skip;
+        _dl_vskip = _dl_opt_skip;
         if (vec_len(names) == 0) { return added_total; }
-        var all_mask = (1 << _DL_TGT_N) - 1;
-        # D3: an agnos compile that failed without a symbol reported nothing, so "every
-        # target" means the five that did — else every name would read as partial.
-        if (_dl_agnos_skip == 1) { all_mask = all_mask - (1 << _DL_TGT_AGNOS); }
+        # D3: a target that is not required and whose compile failed without a symbol reported nothing, so
+        # "every target" means those that did — else every name would read as partial.
+        var all_mask = _distlib_tgt_all(_dl_opt_skip);
         var own = 0;
         var added_here = 0;
         var recorded_here = 0;
@@ -433,8 +432,7 @@ fn _distlib_nd_closure_step(root, nm, q): i64 {
 fn _distlib_report_unowned(out_path, names, masks): i64 {
     var n = vec_len(names);
     if (n == 0 || _quiet == 1) { return 0; }
-    var all_mask = (1 << _DL_TGT_N) - 1;
-    if (_dl_vskip == 1) { all_mask = all_mask - (1 << _DL_TGT_AGNOS); }   # as the verify that left them did
+    var all_mask = _distlib_tgt_all(_dl_vskip);   # as the verify that left them did
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "warn: distlib: ");
     str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));

@@ -193,7 +193,7 @@ for f in $(drivers here!=none driver!=main); do   # tests/gates/drivers.inc
     crc=0; drv_cc "$f" "$T" || crc=$?
     case $crc in
         0) COMPILERS="$COMPILERS $f" ;;
-        77) echo "  SKIP (named): $f — $DRV_WHY" ;;
+        77) echo "  SKIP (named): $f — $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
         *) echo "FAIL attribute_lands_on_its_item: $DRV_WHY"; exit 1 ;;
     esac
 done
@@ -817,5 +817,6 @@ else echo "  FAIL: D9 refused declarations: rc $crc:"; diff "$T/m.got" "$T/fx/re
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL attribute_lands_on_its_item: $fail failed, $pass passed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: attribute_lands_on_its_item — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS attribute_lands_on_its_item: $pass rows — a pending attribute skips a generic instance; impl methods take every directive; #must_use and #pure checks reach the dot call; an attribute no fn takes — before an impl too (D11) — is reported at its token and dropped (D9) on [$COMPILERS]$DRV_NOTYET_SAID"
 exit 0

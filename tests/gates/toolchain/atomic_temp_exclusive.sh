@@ -208,7 +208,7 @@ done
 printf 'fn main(): i64 { return 7; }\nvar r = main();\nsyscall(60, r);\n' > "$W/hello.cyr"
 mkdir -p "$W/home/.cyrius/bin" && cp "$CC" "$W/home/.cyrius/bin/cycc" || exit 1
 if [ "$(id -u)" = 0 ]; then
-    echo "  SKIP: axis 6: needs a non-root user (root writes a 0555 directory, so the planted link is unlinked either way)"
+    echo "  SKIP: axis 6: needs a non-root user (root writes a 0555 directory, so the planted link is unlinked either way)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     B="$W/a6"; mkdir -p "$B/d"
     printf 'precious-victim-bytes\n' > "$B/victim"
@@ -292,4 +292,5 @@ tdead=$(LC_ALL=C sort -u "$W/tsites" | LC_ALL=C comm -13 - "$W/tallow")
 [ "$a8" = 0 ] && echo "  ok: axis 8: every output temp name in cbt/ comes from _cbt_out_tmp_name ($ncb files scanned; detector self-tested)"
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: $NAME"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $NAME (a name planted at a crash-safe replace's temp is never followed or truncated: cyrfmt --write and cyrius deps --lock skip it, refuse by name when every name is taken, and only the exclusive creator builds the name; the build's own output temp is the CLI's, exclusive and unpredictable)"

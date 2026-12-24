@@ -189,7 +189,7 @@ row; cy "$W/f" build --aarch64 src/main.cyr build/unlisted_a64
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     row; xrc=0; qemu-aarch64 "$W/f/build/unlisted_a64" < /dev/null || xrc=$?; [ "$xrc" = 5 ] || bad "[K] the aarch64 binary exits $xrc under qemu (want 5)"
 else
-    echo "  SKIP (named): [K] running the aarch64 binary — qemu-aarch64 is not installed"
+    echo "  SKIP (named): [K] running the aarch64 binary — qemu-aarch64 is not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 row; cy "$W/f" build --target=cx src/main.cyr build/unlisted.cyx
 { [ "$rc" = 0 ] && [ -s "$W/f/build/unlisted.cyx" ] && [ "$(hints)" = 1 ] && grep -q '^hint: include "lib/zz_root.cyr" ' "$W/err" && [ "$(notes)" = 0 ]; } \
@@ -215,5 +215,6 @@ xrc=x; [ "$rc" = 0 ] && { xrc=0; "$P/build/app" < /dev/null || xrc=$?; }
     || bad "[L] CYRIUS_LOCAL=1: rc $rc, exit $xrc, $(hints) hint(s): $(grep -m2 '^hint\|error' "$W/err")"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G: $fail of $rows row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $G: $rows rows — an unlisted stdlib include is named with the leaf to list (build, -v, --locked, local mode, test, --aarch64, --target=cx), never for a listed, vendored or manifest-less one, nor a file a store file includes; raw cycc silent without the switch"
 exit 0

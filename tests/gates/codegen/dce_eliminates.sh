@@ -272,7 +272,7 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
   CYRIUS_DCE=1 "$T/cc_a64" < "$GIB" > "$T/giba" 2>/dev/null || { echo "FAIL dce_eliminates axis7b: the corpus file did not compile for aarch64"; exit 1; }
   chmod +x "$T/giba"; got=0; timeout 60 qemu-aarch64 "$T/giba" > "$T/giba.out" 2>&1 || got=$?; tcyr18 aarch64 "$T/giba.out" "$got"
 else
-  echo "  SKIP dce_eliminates axis7 aarch64 legs: qemu-aarch64 not installed"
+  echo "  SKIP dce_eliminates axis7 aarch64 legs: qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 "$T/stage1" < "$R/src/main_cx.cyr" > "$T/cc_cx" 2>/dev/null && [ -s "$T/cc_cx" ] && \
   "$T/stage1" < "$R/programs/cxvm.cyr" > "$T/cxvm" 2>/dev/null && [ -s "$T/cxvm" ] || { echo "FAIL dce_eliminates axis7: cannot build src/main_cx.cyr / programs/cxvm.cyr"; exit 1; }
@@ -325,7 +325,7 @@ loser8 "x86 W^X" "$T/stage1" x86
 loser8 "x86 CYRIUS_WX=0" "$T/stage1" x86 CYRIUS_WX=0
 loser8 "x86 CYRIUS_IR=3" "$T/stage1" x86 CYRIUS_IR=3
 if command -v qemu-aarch64 > /dev/null 2>&1; then loser8 aarch64 "$T/cc_a64" a64
-else echo "  SKIP dce_eliminates axis8 aarch64 leg: qemu-aarch64 not installed"; fi
+else echo "  SKIP dce_eliminates axis8 aarch64 leg: qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 CYRIUS_IR=3 CYRIUS_DCE=1 "$T/stage1" < "$R/tests/tcyr/crossos/fn_redefinition_last_wins.tcyr" > "$T/rd8" 2> "$T/rd8.err" || {
   echo "FAIL dce_eliminates axis8b: fn_redefinition_last_wins.tcyr did not compile under CYRIUS_IR=3 CYRIUS_DCE=1: $(grep -m1 error "$T/rd8.err")"; exit 1; }
 grep -q 'wp-compact: ' "$T/rd8.err" || { echo "FAIL dce_eliminates axis8b: the IR=3 seam compacted nothing, so the row proves nothing"; exit 1; }
@@ -506,5 +506,6 @@ for row in "a 0" "b 132" "c 77"; do
   [ "$got" = "$2" ] || { echo "FAIL dce_eliminates axis11${1}: the CYRIUS_DCE=1 binary exits $got, want $2"; exit 1; }
 done
 
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: dce_eliminates — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS dce_eliminates: $SAVED B removed (not padded), eliminated cycc reproduces the normal build byte-identically, float path unaffected, default path inert, the pad after compacted code is zero, no 4,096-run cap, a live instance nested in a dead one kept (x86, WX=0, aarch64, cx), a losing body roots nothing (its range moved by the CYRIUS_IR=3 seam too), a #naked redirect past 49,152 sources repaired once, an E8 inside an immediate is no call (a raw asm block and a jump table keep the byte scan), a removed switch table leaves the registry"
 exit 0

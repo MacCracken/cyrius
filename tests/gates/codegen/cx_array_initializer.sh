@@ -270,9 +270,6 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL: cx_array_initializer ($fail checks failed over $rows rows)"
     exit 1
 fi
-if [ -n "$A64" ]; then
-    echo "PASS: cx_array_initializer ($rows rows: host, cx, aarch64 under qemu)"
-else
-    echo "PASS: cx_array_initializer ($rows rows: host, cx; aarch64 not run, no qemu-aarch64)"
-fi
+if [ -z "$A64" ]; then echo "SKIP: cx_array_initializer — the aarch64 leg could not run (no qemu-aarch64); $rows rows passed on the host and on cx (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: cx_array_initializer ($rows rows: host, cx, aarch64 under qemu)"
 exit 0

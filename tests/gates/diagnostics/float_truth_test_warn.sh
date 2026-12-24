@@ -59,8 +59,8 @@ else bad "src/main_aarch64.cyr did not build"; fi
 if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
   chmod +x "$D/cc_cx" "$D/cxvm"; LEGS="$LEGS cx"
 else bad "src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
-command -v qemu-aarch64 > /dev/null 2>&1 || bad "qemu-aarch64 is not installed (the aarch64 runs)"
-command -v wine > /dev/null 2>&1 || bad "wine is not installed (the PE runs)"
+HAVE_QEMU=1; command -v qemu-aarch64 > /dev/null 2>&1 || { HAVE_QEMU=0; echo "  SKIP: the aarch64 runs (qemu-aarch64 is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+HAVE_WINE=1; command -v wine > /dev/null 2>&1 || { HAVE_WINE=0; echo "  SKIP: the PE runs (wine is not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 
 _cc() {   # <leg> <name>: $D/<name>.<leg> (+ .err); rc in $rc
   rc=0
@@ -76,9 +76,11 @@ _run() {   # <leg> <name>: the exit in $got ('-' for a leg that does not run her
   got=0
   case $1 in
     x86_64)  timeout 30 "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
-    aarch64) timeout 60 qemu-aarch64 "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
+    aarch64) if [ "$HAVE_QEMU" = 0 ]; then got=-; return 0; fi
+             timeout 60 qemu-aarch64 "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
     cx)      timeout 60 "$D/cxvm" < "$D/$2.$1" > /dev/null 2>&1 || got=$? ;;
-    pe)      mkdir -p "$WHM"; cp "$D/$2.$1" "$D/$2.exe"
+    pe)      if [ "$HAVE_WINE" = 0 ]; then got=-; return 0; fi
+             mkdir -p "$WHM"; cp "$D/$2.$1" "$D/$2.exe"
              (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine "./$2.exe" > /dev/null 2>&1) || got=$? ;;
     *)       got=- ;;
@@ -236,5 +238,6 @@ else chmod +x "$D/a4.bin"; x=0; "$D/a4.bin" > /dev/null 2>&1 || x=$?; [ "$x" = 1
 
 [ "$rows" -ge 4 ] || bad "only $rows rows ran (floor 4)"
 if [ "$fail" -ne 0 ]; then echo "FAIL $NAME: $fail failure(s)"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $NAME: $rows rows — a float truth test (if / elif / while / do-while / for / if-expression / && / || / !, on f64 and f32 values, expressions, builtin results, fields, globals, calls) warns at its site on $LEGS and keeps its raw-bits value; comparisons, integer / bool / u128 / pointer tests are silent; CYRIUS_TYPE_CHECK=0 silences it"
 exit 0

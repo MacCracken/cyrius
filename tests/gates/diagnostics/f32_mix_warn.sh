@@ -215,14 +215,14 @@ CYRIUS_IR=3 "$CC" < "$D/m.cyr" > "$D/a_ir3" 2> "$D/a_ir3.err" || true
 a_leg ir3 "$D/a_ir3"
 CYRIUS_DCE=1 "$CC" < "$D/m.cyr" > "$D/a_dce" 2> "$D/a_dce.err" || true
 a_leg dce "$D/a_dce"
-NOTRUN=""
+NOTRUN=0   # rows
 QA=$(command -v qemu-aarch64 || command -v qemu-aarch64-static || true)
 if "$CC" < src/main_aarch64.cyr > "$D/cca" 2> /dev/null && [ -s "$D/cca" ]; then
     chmod +x "$D/cca"
     if [ -n "$QA" ]; then
         "$D/cca" < "$D/m.cyr" > "$D/a_aarch64" 2> "$D/a_aarch64.err" || true
         a_leg aarch64 "$QA" "$D/a_aarch64"
-    else NOTRUN="aarch64 (no qemu-aarch64)"; fi
+    else NOTRUN=$(grep -c . "$D/a.want" || true); echo "  SKIP: A aarch64, $NOTRUN rows (no qemu-aarch64)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 else bad "A aarch64: src/main_aarch64.cyr did not build"; fi
 cxrun() { "$D/cxvm" < "$D/a_cx"; }
 if "$CC" < src/main_cx.cyr > "$D/ccx" 2> /dev/null && [ -s "$D/ccx" ] && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
@@ -396,7 +396,7 @@ for p in b m r; do
     [ -s "$D/c_on" ] && cmp -s "$D/c_on" "$D/c_off" || bad "C $p: the warned binary is not the CYRIUS_TYPE_CHECK=0 one"
 done
 
-[ "$rows" -ge 220 ] || bad "only $rows rows ran (220 at 6.7.23)"
-[ -z "$NOTRUN" ] || echo "  NOT RUN: $NOTRUN"
+[ "$rows" -ge $((220 - NOTRUN)) ] || bad "only $rows rows ran (220 at 6.7.23, $NOTRUN of them SKIPPED above)"
 if [ "$fail" != 0 ]; then echo "FAIL: $NAME — $fail red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME — $rows rows: the filed forms on x86_64 (default, IR=3, DCE=1), aarch64 and cx; a float literal beside an f32 is an f32 on either side, an f32 stored into an f64 widens, every other mix names its types; CYRIUS_TYPE_CHECK=0 silences and changes no byte"

@@ -131,8 +131,8 @@ if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
 else bad "UL: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 UL_QEMU=0; command -v qemu-aarch64 > /dev/null 2>&1 && UL_QEMU=1
 UL_WINE=0; command -v wine > /dev/null 2>&1 && UL_WINE=1
-[ "$UL_QEMU" = 1 ] || echo "  SKIP: the UL rows' aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"
-[ "$UL_WINE" = 1 ] || echo "  SKIP: the UL rows' PE RUNS (wine not installed; the compiles still run)"
+[ "$UL_QEMU" = 1 ] || { echo "  SKIP: the UL rows' aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+[ "$UL_WINE" = 1 ] || { echo "  SKIP: the UL rows' PE RUNS (wine not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 ul_comp() {   # <leg> <src> <out>: PRC = the compiler's rc
     PRC=0
     case "$1" in
@@ -257,5 +257,6 @@ if [ "$NFAIL" -ne 0 ]; then
     echo "FAIL: use_alias_table_cap: $NFAIL check(s) failed"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: use_alias_table_cap — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: the use-alias table refuses its 65th entry by name and stores nothing past 64 ($NROWS rows) (6.6.20); a \`use\` is one line, any other shape refused by name ($ULN row-legs on $UL_LEGS) (6.7.17)"
 exit 0

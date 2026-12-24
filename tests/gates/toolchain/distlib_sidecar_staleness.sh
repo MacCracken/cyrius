@@ -29,8 +29,6 @@
 # ⚠ 6.6.18 (D4): the leaf set is what the bundle REFERENCES (compile-verified), not what
 # `[deps] stdlib` declares — so the fixtures call into their leaves rather than declaring them,
 # and "dropped every dependency" means the code that needed them is gone.
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): an emptied sidecar left; --check silent when none is regenerated; a
 # fresh sidecar read as stale.
@@ -47,15 +45,10 @@ VER=$(cat "$ROOT/VERSION")
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: distlib_sidecar_staleness: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: distlib_sidecar_staleness: $1"; exit 1; }
-# 6.6.11 (K5): the sidecar verify compiles for EVERY target, so the CLI needs cycc AND
-# cycc_aarch64 beside it (it resolves its tools from its own directory). Stage a private tool
-# dir from this tree; a staging failure is a FAIL — the compiler under test did not build what
-# this gate stages (6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
-mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "FAIL: distlib_sidecar_staleness: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/tools" "$CYRIUS"
 CYRIUS="$WORK/tools/cyrius"
 # CYRIUS_RESOLVED=1: a fixture pinning another version would re-exec an older binary.
 run() { ( cd "$1" && shift; CYRIUS_RESOLVED=1 "$CYRIUS" "$@" 2>&1 ); }

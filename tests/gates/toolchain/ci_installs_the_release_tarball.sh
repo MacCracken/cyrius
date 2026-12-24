@@ -315,7 +315,7 @@ for sh_ in "sh" "bash -eo pipefail"; do
             || bad "axis 3 [$sh_]: the installed cycc's program exited $RC3, not 42"
         rm -f "$W/p42"
     elif [ "$a2" -eq 0 ]; then
-        echo "  skip axis 3 [$sh_]: the x86_64-linux cycc cannot run on $(uname -s)-$(uname -m)"
+        echo "  SKIP: axis 3 [$sh_]: the x86_64-linux cycc cannot run on $(uname -s)-$(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
     # axis 6: the fresh home's stdlib name — what a manifest with no `cyrius =` pin resolves
     # (`_dep_find_stdlib_dir` fallback (c), cbt/deps/stdlib.cyr)
@@ -337,7 +337,8 @@ for sh_ in "sh" "bash -eo pipefail"; do
         rm -rf "$P"
         [ "$a6" -eq 0 ] && echo "  ok axis 6 [$sh_]: on a fresh home \$CYRIUS_HOME/lib links versions/$V/lib, and the installed cyrius builds a project with no \`cyrius =\` pin from it"
     elif [ "$a6" -eq 0 ]; then
-        echo "  ok axis 6 [$sh_]: on a fresh home \$CYRIUS_HOME/lib links versions/$V/lib (the no-pin build is skipped: the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m))"
+        echo "  ok axis 6 [$sh_]: on a fresh home \$CYRIUS_HOME/lib links versions/$V/lib"
+        echo "  SKIP: axis 6 [$sh_], the no-pin build: the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
     # axis 10: the installed release builds for riscv64 (cycc_riscv64 and the stdlib's riscv64 peers are both in it)
     if [ "$X64" -eq 1 ]; then
@@ -355,11 +356,11 @@ for sh_ in "sh" "bash -eo pipefail"; do
             [ "$RC10" -eq 6 ] && echo "  ok axis 10 [$sh_]: the installed \`cyrius build --riscv64\` writes a RISC-V ELF that exits 6 under qemu-riscv64" \
                 || bad "axis 10 [$sh_]: the riscv64 program exited $RC10 under qemu-riscv64, not 6"
         elif [ "$a10" -eq 0 ]; then
-            echo "  ok axis 10 [$sh_]: the installed \`cyrius build --riscv64\` writes a RISC-V ELF (NOT RUN: no qemu-riscv64 on PATH, package qemu-user)"
+            echo "  SKIP: axis 10 [$sh_]: the installed \`cyrius build --riscv64\` writes a RISC-V ELF, not run: no qemu-riscv64 on PATH (package qemu-user)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
         fi
         rm -rf "$P"
     else
-        echo "  skip axis 10 [$sh_]: the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m)"
+        echo "  SKIP: axis 10 [$sh_]: the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
 done
 
@@ -489,7 +490,7 @@ if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] && [ -x "$H/bin/cyriu
         && echo "  ok axis 8: the installed \`cyrius repl\` runs its shim from \$CYRIUS_HOME/bin and evaluates 6 * 7 = 42" \
         || bad "axis 8: the installed \`cyrius repl\` exit $RC, no '= 42'"
 else
-    echo "  skip axis 8 (repl): the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m), or axis 2 installed none"
+    echo "  SKIP: axis 8 (repl): the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m), or axis 2 installed none"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # the lookup itself, on a fixture checkout: a name in both places ships the shims/ copy, a flat-only
 # name ships, and a listed name in neither place fails the step by name with no tarball
@@ -543,9 +544,9 @@ verify_with() {
         || bad "axis 11: $1 in cycc_riscv64's place: the Verify step exit $RC, without 'ERROR: $2'"
 }
 if [ "$X64" -eq 0 ]; then
-    echo "  skip axis 11: the x86_64-linux compilers cannot run on $(uname -s)-$(uname -m)"
+    echo "  SKIP: axis 11: the x86_64-linux compilers cannot run on $(uname -s)-$(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif ! command -v file > /dev/null 2>&1; then
-    echo "  skip axis 11: no \`file\` on this host, and the Verify step reads every binary with it"
+    echo "  SKIP: axis 11: no \`file\` on this host, and the Verify step reads every binary with it"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     run_step "$CO" "$W/verify.sh"
     { [ "$RC" -eq 0 ] && grep -q '^PASS: cycc_riscv64 ' "$W/out"; } \
@@ -586,8 +587,9 @@ if [ "$X64" -eq 1 ]; then
     [ "${n12:-0}" -ge 10 ] || { echo "FAIL: $NAME — axis 12 read ${n12:-0} binaries from [release]; the reader is blind"; exit 1; }
     [ "$fail" -eq 0 ] && echo "  ok axis 12: with any one of the $n12 binaries missing from build/ the package step fails naming it, and writes no tarball"
 else
-    echo "  skip axis 12: the x86_64-linux compiler cannot run on $(uname -s)-$(uname -m)"
+    echo "  SKIP: axis 12: the x86_64-linux compiler cannot run on $(uname -s)-$(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME (ci.sh installs the tarball release.yml's package step builds — bin/, lib/, the init templates and the shell twin into versions/<v>, linked and runnable — links its stdlib as \$CYRIUS_HOME/lib for a project with no pin, refuses one that is not release-shaped, and re-points an install.sh or plain-bin home without touching its old slot; the step ships every [release] script, scripts/shims/ first, and fails on one it cannot find; every x86_64 cross-bin is built and packed, and the installed release builds for riscv64; a binary that did not build stops the release)"

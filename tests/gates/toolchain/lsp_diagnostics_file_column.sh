@@ -171,7 +171,7 @@ echo went-on" > "$W/r0" 2>&1 || r0=$?
     if [ "$r0" = 0 ] && [ "$(cat "$W/r0")" = went-on ]; then
         ok "R0 under bash -eo pipefail a feeder writing to a server that has gone ends with status 0; the run goes on"
     else fail "R0 under bash -eo pipefail a feeder's write to a gone server ended the run: rc $r0, $(tr '\n' ' ' < "$W/r0")"; fi
-else echo "  note: R0 not run: this shell is not bash (no bash on PATH, or CY_LSP_GATE_INNER=1 under another sh)"; fi
+else echo "  SKIP: R0: this shell is not bash (no bash on PATH, or CY_LSP_GATE_INNER=1 under another sh)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
 # ── R1 / R2 / R3: outside a project (raw cycc) ──────────────────────────────────────────────
 { trap '' PIPE; start; open_msg Open "$W/loose/col.cyr"; open_msg Open "$W/loose/main.cyr"; open_msg Open "$W/loose/t.tcyr"
@@ -379,5 +379,6 @@ if printf '%s' "$P" | grep -qF '"start":{"line":1,"character":8},"end":{"line":1
 else fail "R21 server fd 2 closed: ${P:-none}"; fi
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G"
 exit 0

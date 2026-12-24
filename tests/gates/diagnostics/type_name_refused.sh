@@ -531,9 +531,9 @@ if "$CC" < src/main_win.cyr > "$T/cc_win" 2> /dev/null && [ -s "$T/cc_win" ]; th
 else echo "  FAIL: win - src/main_win.cyr (the PE cross compiler) did not build"; fails=$((fails + 1)); fi
 QEMU=0; WINE=0
 if command -v qemu-aarch64 > /dev/null 2>&1; then QEMU=1
-else echo "  SKIP: the sgc aarch64 run leg (qemu-aarch64 not installed; the compile rows still run)"; fi
+else echo "  SKIP: the sgc aarch64 run leg (qemu-aarch64 not installed; the compile rows still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 if command -v wine > /dev/null 2>&1; then WINE=1
-else echo "  SKIP: the sgc PE run legs (wine not installed; the compile rows still run)"; fi
+else echo "  SKIP: the sgc PE run legs (wine not installed; the compile rows still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 # sgcomp <leg> <src> <out>: compile from the checkout (lib/ resolves); the rc in CRC
 sgcomp() {
     CRC=0
@@ -662,5 +662,6 @@ check "rp_ctl: control - a known *i64 from an untyped value still compiles and w
 
 if [ "$rows" -lt 140 ]; then echo "FAIL: type_name_refused: only $rows rows ran (floor 140)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: type_name_refused: $fails check(s) failed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: type_name_refused — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: type_name_refused ($rows rows)"
 exit 0

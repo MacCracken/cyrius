@@ -20,11 +20,9 @@
 #   2  no member file is ever an owner (no `/`, no `_*_data` leaf)
 #   3  the sidecar's leaves (family expanded, sorted) + the bundle compile with 0 undefined on
 #      every target the toolchain ships: x86_64 Linux / Windows / macOS / agnos, aarch64
-#      Linux / macOS
+#      Linux / macOS, riscv64 Linux
 # MUTATION: `_distlib_snap_cache`'s family arm removed -> RED on axes 1 and 3 (measured: no
-# sidecar written, unicode_category undefined on all six targets).
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+# sidecar written, unicode_category undefined on every target).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -38,10 +36,9 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: distlib_sidecar_family_leaf
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: distlib_sidecar_family_leaf: $1"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
-mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "FAIL: distlib_sidecar_family_leaf: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/tools" "$CYRIUS"
 CYRIUS="$WORK/tools/cyrius"
 [ -d "$SNAP" ] || { echo "SKIP: distlib_sidecar_family_leaf: no stdlib snapshot at $SNAP"; exit 77; }
 [ -d "$SNAP/unicode" ] || fail "premise: the snapshot has no lib/unicode/ family — re-derive the fixture"
@@ -81,7 +78,7 @@ for l in $(grep -v '^#' "$SC"); do
 done
 cat "$P/dist/famprobe.cyr" >> "$E"
 mkdir -p "$WORK/u" && ln -s "$SNAP" "$WORK/u/lib"
-for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aarch64-macos; do
+for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aarch64-macos riscv64-linux; do
     case $t in
         x86_64-linux)   c="$WORK/tools/cycc";         e=CYRIUS_FAMPROBE=1 ;;
         x86_64-windows) c="$WORK/tools/cycc";         e=CYRIUS_TARGET_WIN=1 ;;
@@ -89,6 +86,7 @@ for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aar
         x86_64-agnos)   c="$WORK/tools/cycc";         e=CYRIUS_TARGET_AGNOS=1 ;;
         aarch64-linux)  c="$WORK/tools/cycc_aarch64"; e=CYRIUS_FAMPROBE=1 ;;
         aarch64-macos)  c="$WORK/tools/cycc_aarch64"; e=CYRIUS_MACHO_ARM=1 ;;
+        riscv64-linux)  c="$WORK/tools/cycc_riscv64"; e=CYRIUS_FAMPROBE=1 ;;
     esac
     crc=0; ( cd "$WORK/u" && env "$e" "$c" < "$E" > "$WORK/out.$t" 2> "$WORK/err.$t" ) || crc=$?
     und=$(grep -o "undefined [a-z]* '[^']*'" "$WORK/err.$t" | sort -u | sed "s/.*'\(.*\)'/\1/" | tr '\n' ' ' || true)
@@ -96,5 +94,5 @@ for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aar
     [ "$crc" -eq 0 ] || fail "axis 3: on $t the sidecar's leaves + the bundle do not compile (rc $crc): $(grep -i error "$WORK/err.$t" | head -3)"
 done
 
-echo "PASS: distlib_sidecar_family_leaf (a family symbol is attributed to its family, never a member; the sidecar + bundle compile on 6 targets)"
+echo "PASS: distlib_sidecar_family_leaf (a family symbol is attributed to its family, never a member; the sidecar + bundle compile on 7 targets)"
 exit 0

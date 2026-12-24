@@ -322,7 +322,7 @@ if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
       "$(ran "$D/tailavx_off.bin")" "$(ran "$D/tailavx.bin")"
     check "and the shared answer is the correct one" 43 "$(ran "$D/tailavx_off.bin")"
 else
-    echo "  NOT RUN: an instruction's tail in a fn holding an AVX instruction — no AVX2 on this CPU"
+    echo "  NOT RUN: an instruction's tail in a fn holding an AVX instruction — no AVX2 on this CPU"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # A fn the walk cannot read: more switch jump tables than `_dw_begin` follows (64), so every candidate is barred.
 sw=''
@@ -363,6 +363,7 @@ fi
 
 echo ""
 if [ "$fails" = "0" ]; then
+    if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: regalloc-cross-bb — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: regalloc-cross-bb — intervals time-share, loops stay sound, cycc self-hosts"
     exit 0
 fi

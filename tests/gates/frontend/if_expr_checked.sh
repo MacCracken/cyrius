@@ -247,14 +247,14 @@ if [ "$NI" -lt 17 ]; then bad "D10: only $NI rows in $TI (floor 17) — rows wer
 legs="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
 # A missing qemu-aarch64 is a named SKIP of the leg; the compiler under test failing to build the
 # aarch64 compiler is a FAIL (6.7.21, test-suite pass B: it was the same SKIP line). CHANGELOG [6.7.21]
-if ! command -v qemu-aarch64 > /dev/null 2>&1; then echo "  SKIP D10 aarch64: qemu-aarch64 not installed"
+if ! command -v qemu-aarch64 > /dev/null 2>&1; then echo "  SKIP D10 aarch64: qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> /dev/null && [ -s "$T/cc_a64" ]; then
     chmod +x "$T/cc_a64"; legs="$legs a64"
 else rm -f "$T/cc_a64"; bad "D10 aarch64: src/main_aarch64.cyr did not build with the compiler under test"; fi
 if "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && "$CC" < programs/cxvm.cyr > "$T/cxvm" 2> /dev/null && [ -s "$T/cxvm" ]; then
     chmod +x "$T/cc_cx" "$T/cxvm"; legs="$legs cx"
 else bad "D10 cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
-if command -v wine > /dev/null 2>&1; then legs="$legs pe"; else echo "  SKIP D10 PE: wine not installed"; fi
+if command -v wine > /dev/null 2>&1; then legs="$legs pe"; else echo "  SKIP D10 PE: wine not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 # D9 on the aarch64, cx and PE compilers (the refusal is the shared front end's): refused at each branch, no output.
 printf '%b' "$D9SRC" > "$T/d9x.cyr"
 for xl in a64 cx pe; do
@@ -295,4 +295,5 @@ for leg in $legs; do
 done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: if_expr_checked — $fails row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: if_expr_checked — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: if_expr_checked — the if-expression's refusals (R) and its values (A); a struct dereference branch (D)"

@@ -256,14 +256,14 @@ PYEOF
       chmod +x "$T/shapea"; RC=0; (cd "$T" && timeout 60 "$Q" "$T/shapea") || RC=$?
       [ "$RC" -eq 0 ] || { echo "FAIL simd_lane_build axis5: the fixture's values are wrong on aarch64 (exit $RC)"; FAIL=1; }
     else
-      echo "  axis5 NOT RUN: the fixture's values (no qemu-aarch64 here; pi and ecb run $F)"
+      echo "  axis5 NOT RUN: the fixture's values (no qemu-aarch64 here; pi and ecb run $F)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
   else
     echo "FAIL simd_lane_build axis5: the fixture does not compile for aarch64"; grep -v '^note:' "$T/shapea.err" | head -3; FAIL=1
   fi
   if CYRIUS_MACHO_ARM=1 "$T/cca" < "$F" > "$T/rowm" 2> "$T/rowm.err" && [ -s "$T/rowm" ]; then :
   else echo "FAIL simd_lane_build axis6: $F does not build for Mach-O arm64"; grep -v '^note:' "$T/rowm.err" | head -3; FAIL=1; fi
-  if [ -z "$Q" ]; then echo "  axis6 NOT RUN: no qemu-aarch64 here (pi and ecb run $F)"
+  if [ -z "$Q" ]; then echo "  axis6 NOT RUN: no qemu-aarch64 here (pi and ecb run $F)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
   elif "$T/cca" < "$F" > "$T/rowa" 2> "$T/rowa.err" && [ -s "$T/rowa" ]; then
     chmod +x "$T/rowa"; RC=0; (cd "$T" && timeout 120 "$Q" "$T/rowa" > "$T/rowa.out" 2>&1) || RC=$?
     if [ "$RC" -ne 0 ] || ! grep -q ' passed, 0 failed' "$T/rowa.out"; then
@@ -275,5 +275,6 @@ PYEOF
 fi
 
 [ "$FAIL" -eq 0 ] || exit 1
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: simd_lane_build — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS simd_lane_build: a vector built lane by lane is built in registers, by its shape (x86 and aarch64)"
 exit 0

@@ -119,7 +119,7 @@ if [ -s "$D/fp.exe" ] && objdump -p "$D/fp.exe" > "$D/imp.txt" 2>/dev/null && gr
     if grep -qE '[[:space:]]GetFinalPathNameByHandleW$' "$D/imp.txt"; then ok
     else bad "axis 3: the syscall(0xF04E) build does not import kernel32!GetFinalPathNameByHandleW"; fi
 else
-    echo "  SKIP: axis 3 (no objdump that reads PE)"
+    echo "  SKIP: axis 3 (no objdump that reads PE)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # axis 4: static, over the tree's cbt/manifest.cyr and lib/fs_win.cyr.
@@ -225,12 +225,12 @@ if command -v qemu-aarch64 > /dev/null 2>&1 && [ -s "$D/cc_a64" ]; then
         grade qemu-aarch64 "$D/a.out" "$arc" 25
     fi
 elif [ -s "$D/cc_a64" ]; then
-    echo "  SKIP: axis 6 qemu-aarch64 (qemu-aarch64 absent — pi runs the .tcyr in the release gate)"
+    echo "  SKIP: axis 6 qemu-aarch64 (qemu-aarch64 absent — pi runs the .tcyr in the release gate)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     echo "  SKIP: axis 6 qemu-aarch64 (no aarch64 cross compiler — axis 5 has failed on that)"
 fi
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: axis 6 wine (wine absent — the cass cross-OS leg runs embed_open_under_root.tcyr on real Windows)"
+    echo "  SKIP: axis 6 wine (wine absent — the cass cross-OS leg runs embed_open_under_root.tcyr on real Windows)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     mkdir -p "$D/w"
     ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "$TC" > "$D/w/eo.exe" 2> "$D/eo_w.err" ) || true
@@ -252,4 +252,5 @@ fi
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 6 ] || { echo "FAIL: embed_link_race_pe: only $pass rows ran (floor 6)"; exit 1; }
 if [ "$fail" -ne 0 ]; then echo "FAIL: embed_link_race_pe"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: embed_link_race_pe — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: embed_link_race_pe — 0xF04E routed at its arity, named, imported; the [embed] open refuses a file a directory link leads outside the project on Windows (final-path containment) and walks with a kept dirfd on arm64 macOS"

@@ -10,6 +10,7 @@
 # `_fx_opnds`); aarch64 does the same in d0-d7 (src/backend/aarch64/emit.cyr), where an operation was the push and
 # five instructions, and loads a plain operand into its d register. No operand changes place and nothing is fused, so
 # every result keeps its bits: that half is tests/tcyr/crossos/float_expression_shapes.tcyr's, on every host.
+# riscv64 has no row: its backend holds every float in a0 between two operations, so there is nothing kept to count.
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one).
 #   (1) the instruction count of whole fns, f64 and f32: `a * b + c`, a sum of three products, a nest five deep, a
@@ -271,7 +272,7 @@ WANT
     # ── row 5: the crossos row on aarch64 ──────────────────────────────────────────────────────
     Q=""
     for q in qemu-aarch64 qemu-aarch64-static; do command -v "$q" > /dev/null 2>&1 && { Q=$q; break; }; done
-    if [ -z "$Q" ]; then echo "  (5) NOT RUN: no qemu-aarch64 here - pi and ecb run $src"
+    if [ -z "$Q" ]; then echo "  (5) NOT RUN: no qemu-aarch64 here - pi and ecb run $src"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     elif "$T/cca" < "$src" > "$T/rowa" 2> "$T/row.err" && [ -s "$T/rowa" ]; then
         chmod +x "$T/rowa"
         rc=0; (cd "$T" && timeout 120 "$Q" ./rowa > row.out 2>&1) || rc=$?
@@ -525,7 +526,7 @@ else
     bad "(11a) the UEFI build does not compile: $(grep -m1 '^error' "$T/efi.err")"
 fi
 # (11b) the row itself: a caller's xmm6-xmm15 survive each fn, every value right
-if ! command -v wine > /dev/null 2>&1; then echo "  (11b) NOT RUN: no wine here - cass runs $fnv"
+if ! command -v wine > /dev/null 2>&1; then echo "  (11b) NOT RUN: no wine here - cass runs $fnv"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     for mode in CYRIUS_IR=0 CYRIUS_IR=3; do
         if env "$mode" CYRIUS_TARGET_WIN=1 "$T/cc" < "$fnv" > "$T/nvr.exe" 2> "$T/nvr.err" && [ -s "$T/nvr.exe" ]; then
@@ -613,6 +614,6 @@ else
     bad "(13) $flr does not compile: $(grep -m1 '^error' "$T/vec.err")"
 fi
 
-if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi
-echo "FAIL: float_temporaries_in_xmm — $fails check(s) failed"
-exit 1
+if [ "$fails" != 0 ]; then echo "FAIL: float_temporaries_in_xmm — $fails check(s) failed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: float_temporaries_in_xmm — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"

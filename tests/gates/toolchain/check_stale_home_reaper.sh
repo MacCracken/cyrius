@@ -456,12 +456,13 @@ if _plant_foreign "$X_FOREIGN" && [ -f "$X_FOREIGN" ] && [ ! -O "$X_FOREIGN" ]; 
     if [ -f "$X_FOREIGN" ]; then echo "  ok: axis 22: an old dead-pid capture name owned by uid $X_FUID (not this user) is kept"
     else _fail "axis 22: a capture-shaped file ANOTHER user owns (uid $X_FUID) was reaped"; fi
 else
-    echo "  SKIP: axis 22 (another user's capture-shaped file is kept) — neither sudo -n nor an unprivileged user namespace (unshare --map-auto) can plant a file another uid owns here"
+    echo "  SKIP: axis 22 (another user's capture-shaped file is kept) — neither sudo -n nor an unprivileged user namespace (unshare --map-auto) can plant a file another uid owns here"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 rm -rf "$X_LIVE" "$X_LIVEN" "$X_FOREIGN" $X_LIKE "$X_LNK" "$X_DANG" "$X_DIR" "$W/cap_target"
 
 echo ""
 if [ "$FAILS" = "0" ]; then
+    if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: check_stale_home_reaper — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: stale staged CYRIUS_HOMEs, dead CLIs' empty or scratch-only temp dirs and dead capture verbs' files are reaped; live ones, post-mortems, links and other users' names are not"
     exit 0
 fi

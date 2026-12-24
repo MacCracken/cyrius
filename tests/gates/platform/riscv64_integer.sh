@@ -16,8 +16,9 @@
 #            control.cyr (loops, switches, a comparison with a label behind it, every width) print what the same source
 #            prints on x86_64: as built, with --pie, and with CYRIUS_WX=0
 #   divzero  a division by zero gives 0 and its remainder the dividend, the least i64 by -1 itself and 0, as on aarch64
-#   corpus   the .tcyr files of tests/fixtures/riscv64_integer/corpus.txt pass: integers, calls and control flow
-#            (riscv64_values.sh has the floats, vectors, u128 and struct results)
+# Floats, vectors, u128 and struct results are riscv64_values.sh's. The .tcyr corpus compiles in
+# tests/gates/toolchain/tcyr_corpus_cross_compiles.sh and runs on the board (scripts/cross-os-selfhost.sh rv) and, on
+# this box, by scripts/qemu-corpus.sh riscv64. CHANGELOG [6.8.2]
 #
 # mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr EIDIV "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "divzero"
 # mutant: remainder_of_the_quotient src/backend/riscv64/emit.cyr ECQO "EW(S, 0x00050613);   # mv a2, a0" => "EW(S, 0x00050693);   # mv a3, a0" -> "run: arith"
@@ -26,7 +27,6 @@
 # mutant: compare_fused_over_a_label src/backend/riscv64/jump.cyr EPATCH "_setcc_end = 0 - 1;" => "" -> "run: control"
 # mutant: closure_bit_kept src/backend/riscv64/emit.cyr ECLENV "    EW(S, 0x00155513);   # srli a0, a0, 1\n" => "" -> "run: calls"
 # mutant: third_value_lost_to_defer src/backend/riscv64/emit.cyr EDEFER_RESTORE "EW(S, 0x01013603);   # ld a2, 16(sp)" => "" -> "run: calls"
-# mutant: block_runs_into_zeros src/backend/riscv64/emit.cyr - "var _BACKEND_HALF_NOP = 0x0001;" => "var _BACKEND_HALF_NOP = 0;" -> "corpus: crossos/asm_block_runs_on.tcyr"
 # mutant: indirect_call_one_slot_off src/backend/riscv64/emit.cyr ECALLIND "_rv_slot(idx)" => "_rv_slot(idx + 1)" -> "run: calls"
 # CHANGELOG [6.8.1]
 #
@@ -147,27 +147,10 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     if [ "$rc" = 42 ] && cmp -s "$T/dz.want" "$T/dz.got"; then ok "divzero: aarch64 gives the same sixteen"
     else bad "divzero: aarch64: exit $rc, want 42; $(diff "$T/dz.want" "$T/dz.got" | sed -n '2p;4p' | tr '\n' ' ')"; fi
 else
-    echo "  note: no qemu-aarch64, so its answers were not compared"
+    echo "  SKIP: divzero: no qemu-aarch64, so its answers were not compared"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
-# ── corpus ──
-n=0; r0=$GATE_FAILS
-grep -v '^#' $F/corpus.txt > "$T/list" || true
-while IFS= read -r f; do
-    n=$((n + 1))
-    rc=0; "$T/rv" < "tests/tcyr/$f" > "$T/c" 2> "$T/c.err" || rc=$?
-    if [ "$rc" != 0 ] || [ ! -s "$T/c" ]; then bad "corpus: $f does not compile, rc $rc: $(grep -m1 '^error' "$T/c.err" || true)"; continue; fi
-    chmod +x "$T/c"
-    rc=0; timeout 60 qemu-riscv64 "$T/c" < /dev/null > "$T/c.out" 2>&1 || rc=$?
-    case $rc in
-        0) ;;
-        132) bad "corpus: $f runs into an illegal instruction (exit 132): its own, or an emitter's that is not written, in a fn the dead-code pass called dead" ;;
-        *) bad "corpus: $f exits $rc: $(grep -am1 FAIL "$T/c.out" || true)" ;;
-    esac
-done < "$T/list"
-[ "$n" -ge 130 ] || bad "corpus: only $n files in $F/corpus.txt (floor 130)"
-[ "$GATE_FAILS" = "$r0" ] && ok "corpus: $n .tcyr files pass"
-
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
-echo "PASS: $G: $GATE_ROWS rows: ci.yml's one-line programs, three programs of integers that print what x86_64 prints, a division by zero as aarch64 answers it, and $n .tcyr files"
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G: $GATE_ROWS rows: ci.yml's one-line programs, three programs of integers that print what x86_64 prints, and a division by zero as aarch64 answers it"
 exit 0

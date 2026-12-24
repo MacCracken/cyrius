@@ -79,7 +79,7 @@ for f in $(drivers here!=none driver!=main); do   # tests/gates/drivers.inc
     crc=0; drv_cc "$f" "$T" || crc=$?
     case $crc in
         0) COMPILERS="$COMPILERS $f" ;;
-        77) echo "  SKIP (named): $f — $DRV_WHY" ;;
+        77) echo "  SKIP (named): $f — $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
         *) echo "FAIL deprecated_every_call_path: $DRV_WHY"; exit 1 ;;
     esac
 done
@@ -492,5 +492,6 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL deprecated_every_call_path: $fail failed, $pass passed"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: deprecated_every_call_path — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS deprecated_every_call_path: $pass rows — $NFX fixtures, $NROWS call sites, each warned exactly once on its own line by [$COMPILERS], binaries identical without the attribute; the filed repro verbatim (tail 14:18); the PE vector paths; an async fn; a message's control bytes escaped; bare #deprecated refused$DRV_NOTYET_SAID"
 exit 0

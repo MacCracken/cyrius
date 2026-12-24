@@ -79,10 +79,9 @@ chmod +x "$W/cyrius"
 "$W/cyrius" --version >/dev/null 2>&1 || nohost "the CLI under test does not execute here"
 H="$W/home"; mkdir -p "$H/versions/$V/bin" "$H/versions/$V/lib" "$H/deps"
 cp -r "$ROOT/lib/." "$H/versions/$V/lib/"
-cp "$W/cyrius" "$H/versions/$V/bin/cyrius"; cp "$CC" "$H/versions/$V/bin/cycc"
-# distlib's sidecar verify also compiles for aarch64 (E5): the cross-compiler, built from the tree.
-"$CC" < src/main_aarch64.cyr > "$H/versions/$V/bin/cycc_aarch64" 2>/dev/null || nohost "could not build the aarch64 cross-compiler"
-chmod +x "$H/versions/$V/bin/cyrius" "$H/versions/$V/bin/cycc" "$H/versions/$V/bin/cycc_aarch64"
+# With the compilers distlib's sidecar verify runs (E5) beside it, built from the tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+( stage_cli "$H/versions/$V/bin" "$W/cyrius" ) > "$W/stage" || nohost "$(sed "s/^FAIL: $G: //" "$W/stage")"
 printf '%s\n' "$V" > "$H/current"; ln -s "$H/versions/$V/bin" "$H/bin"; ln -s "$H/versions/$V/lib" "$H/lib"
 CY="$H/versions/$V/bin/cyrius"
 export CYRIUS_HOME="$H"
@@ -215,7 +214,7 @@ EOF6
         ok "E6 a cached git dep re-declared with an OSC sequence in its URL: the origin refusal shows it as \\x1b ... \\x07, rc 1, nothing raw"
     else bad "E6 (first rc=$rc6a, rc=$rc): $(grep -A1 'cache origin' "$P.err" | od -c | head -4)"; fi
 else
-    echo "  skip: E6 (git not found)"; floor=10
+    echo "  SKIP: E6 (git not found)"; floor=10; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # E7: `cyrius distlib` (and --modular) naming a `[lib] modules` entry that holds an OSC sequence.
@@ -268,4 +267,5 @@ else bad "E8 (rc=$rc8a/$rc8b/$rc8c): $(cat "$P.err" "$P.out" | head -4 | od -c |
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 [ "$pass" -ge "$floor" ] || { echo "FAIL: $G: only $pass axes ran (floor $floor)"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — manifest strings in deps / distlib errors and the pin lines are shown escaped, once, by the caller that refused them"

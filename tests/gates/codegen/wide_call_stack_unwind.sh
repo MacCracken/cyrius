@@ -62,6 +62,10 @@
 #      rows — a cx call passes arguments 248+ in the guest stack; the 2100 / 8200 rows are aarch64
 #      thresholds kept off cx) with the count derived from its source (floor 22).
 #
+#   5  (6.8.2) riscv64 (qemu-riscv64; the board runs the crossos twin): the same probes, and two more at its own edge,
+#      where the bytes to take back leave an `addi`'s 12 bits (133 and 134 arguments, 2,032 and 2,048 bytes), and the
+#      frame probe, exit 42. Its words are riscv64_core.sh's.
+#
 # MUTATION LEDGER (each mutant applied to src/backend/aarch64/emit.cyr in a copy of the tree, the
 # gate run there — it cross-builds cycc_aarch64 from that src). M1-M4 were measured against the 12
 # widths 7..2100 (rows red, axis 1 / axis 2); M5-M8 against this gate at 13 widths (without 511 and
@@ -94,6 +98,7 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 CC="${CYCC:-$ROOT/build/cycc}"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL wide_call_stack_unwind: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT INT TERM
+. "$ROOT/tests/gates/drivers.inc"
 ulimit -c 0 2>/dev/null || true
 WIDTHS="7 261 262 263 511 512 518 519 600 2048 2049 2053 2054 2100 8200"
 NW=15
@@ -328,6 +333,25 @@ else
     fi
 fi
 
+# axis 5 — riscv64: every width and the frame probe, run
+NRV=0; NRV_WANT=0; RVSKIP=""
+rc=0; drv_leg main_riscv64 "$T" || rc=$?
+case $rc in
+    0)
+        for n in $WIDTHS 133 134 frame; do
+            NRV_WANT=$((NRV_WANT + 1))
+            src="$T/p$n.cyr"; [ "$n" = frame ] && src="$T/frame.cyr"
+            [ -f "$src" ] || gen "$n" "$src"
+            rc=0; (cd "$ROOT" && "$T/main_riscv64" < "$src" > "$T/r$n" 2> "$T/r$n.err") || rc=$?
+            [ "$rc" = 0 ] && [ -s "$T/r$n" ] || { bad "riscv64 n=$n: the probe did not compile (rc $rc): $(grep -m1 '^error' "$T/r$n.err")"; continue; }
+            chmod +x "$T/r$n"
+            rc=0; timeout -s KILL 30 "$(drv main_riscv64 runs)" "$T/r$n" > /dev/null 2>&1 || rc=$?
+            if [ "$rc" = 42 ]; then NRV=$((NRV + 1)); else bad "riscv64 n=$n: exit $rc, want 42 (3 / 5 sp moved, 4 / 6 a wrong parameter, 7 the loop's sum, 11-14 the frame probe)"; fi
+        done ;;
+    77) RVSKIP=$DRV_WHY ;;
+    *)  bad "riscv64: $DRV_WHY" ;;
+esac
+
 echo "  axis 1: $NSTATIC of $NW aarch64 probes carry the derived \`add sp\` cleanup (+ the x16 forms past 2048 / 2053)"
 if [ "$QEMU" = 1 ]; then
     echo "  axis 2: $NRUN of $NW aarch64 probes exit 42 under $QBIN ${QCPU:-(default cpu)} (sp balanced, six positions right, 600 looped calls)"
@@ -338,11 +362,13 @@ fi
 echo "  axis 3: $NHOST of $NW host probes exit 42"
 echo "  frame:  $NFRAME of $NFRAME_WANT legs (static movk, qemu run) for locals past 64 KiB"
 echo "  axis 4: $NCX of $NCX_WANT cx legs (movhi frame word, cxvm frame probe, the twin's cx rows)"
+echo "  axis 5: ${RVSKIP:-$NRV of $NRV_WANT riscv64 probes exit 42 (qemu)}"
 [ "$NSTATIC" = "$NW" ] && [ "$NHOST" = "$NW" ] && [ "$NFRAME" = "$NFRAME_WANT" ] && [ "$NCX" = "$NCX_WANT" ] || fail=1
 if [ "$fail" != 0 ]; then echo "FAIL wide_call_stack_unwind"; exit 1; fi
+if [ -n "$RVSKIP" ]; then echo "SKIP: wide_call_stack_unwind — $RVSKIP: axis 5 did not run (exit 77: a SKIP, not a PASS)"; exit 77; fi
 if [ "$QEMU" != 1 ]; then
     echo "SKIP: wide_call_stack_unwind — qemu-aarch64 absent: the runtime legs (axis 2 + frame run) did not run (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS wide_call_stack_unwind: calls of 7..8200 arguments unwind sp exactly and read every parameter, and locals past 64 KiB keep their values, on aarch64; frames past 64 KiB lower sp in full on cx"
+echo "PASS wide_call_stack_unwind: calls of 7..8200 arguments unwind sp exactly and read every parameter, and locals past 64 KiB keep their values, on aarch64 and riscv64; frames past 64 KiB lower sp in full on cx"
 exit 0

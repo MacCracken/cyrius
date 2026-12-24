@@ -7,7 +7,7 @@
 # drifted between a Mac or ARM box and Linux CI, and a fold published from Linux could be short
 # on Windows. Measured over 60 ecosystem bundles at 6.6.10: 15 had different undefined sets per
 # target (14 on PE, nous on aarch64). The verify now compiles for x86_64 Linux / Windows / macOS
-# / agnos (6.6.18, D3) and aarch64 Linux / macOS each round and classifies the union.
+# / agnos (6.6.18, D3), aarch64 Linux / macOS and riscv64 Linux (6.8.2) each round and classifies the union.
 #
 # ⚖️ AND THE UNION NEEDS AN OWNER RULE. A symbol undefined on only SOME targets was credited to
 # the first snapshot file declaring it. mihi's EINTR is undefined on PE only (syscalls_windows
@@ -18,8 +18,8 @@
 # whose PEER declares it; else the one non-peer declarer; else a named refusal.
 #
 # Axes (a hermetic CYRIUS_HOME whose snapshot is the tree's lib/ plus fixture leaves, and a
-# private tool dir holding the CLI, cycc and a cycc_aarch64 built from src/ for this run):
-#   1. a leaf whose per-target arms call five different leaves: all five are recorded.
+# private tool dir holding the CLI, cycc and the cross compilers built from src/ for this run):
+#   1. a leaf whose arm for each target calls a leaf of its own: all seven are recorded.
 #   2. the same sidecar with CYRIUS_TARGET_WIN=1 / CYRIUS_MACHO=1 / CYRIUS_MACHO_ARM=1 /
 #      CYRIUS_TARGET_AGNOS=1 in the
 #      environment (the CLI's children inherit it since 6.6.11 B09) — byte-identical. And
@@ -60,15 +60,13 @@
 # the peers (`aaa_mono` before, the rest after), so a creation-order lister and tmpfs list one
 # first there too.
 # Exit 77 when it could not run (no compiler, no CLI).
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the host's target alone; the caller's target variable left in a
 # target's environment; a fold monolith kept as an owner; the first of two owners taken; a peer of a peer, or a
 # shared leaf, given to the wrong owner; the snapshot read in the filesystem's order. No mutant is declared for
 # axis 2's 8 KiB row: cycc reads its whole environment now (src/backend/common/env.cyr), so the selector's place
 # in it is a second layer and no one edit turns the row red.
-# mutant: host_only cbt/commands/distlib/targets.cyr - "var _DL_TGT_N = 6;" => "var _DL_TGT_N = 1;" -> "axis 1: 'tlaa64' missing"
+# mutant: host_only cbt/commands/distlib/targets.cyr - "var _DL_TGT_N = 7;" => "var _DL_TGT_N = 1;" -> "axis 1: 'tlaa64' missing"
 # mutant: target_kept cbt/build.cyr _cc_env_keep "if (strip_tgt == 1 && _cc_env_is_target(e) == 1) { return 0; }" => "" -> "axis 2: "
 # mutant: fold_owns cbt/commands/distlib/verify.cyr _distlib_symbol_owner "_distlib_drop_folds(solo, 0, solo_fold, nonfold);" => "" -> "axis 3: "
 # mutant: first_of_two cbt/commands/distlib/verify.cyr _distlib_symbol_owner "if (vec_len(solo) == 1) {" => "if (vec_len(solo) >= 1) {" -> "axis 5: distlib exited 0 though AMBZ has two possible owners"
@@ -88,12 +86,10 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: distlib_sidecar_host_indepe
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: distlib_sidecar_host_independent: $1"; exit 1; }
 
-# The tool dir: the CLI resolves cycc / cycc_aarch64 beside itself, so this run tests THESE.
-mkdir -p "$WORK/bin" "$WORK/home/versions/$VER"
-cp "$CYRIUS" "$WORK/bin/cyrius"; cp "$CC" "$WORK/bin/cycc"; chmod +x "$WORK/bin/cyrius" "$WORK/bin/cycc"
-( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/bin/cycc_aarch64" 2>/dev/null ) \
-    || { echo "FAIL: distlib_sidecar_host_independent: cycc_aarch64 did not build from src/main_aarch64.cyr — the compiler under test did not build it"; exit 1; }
-chmod +x "$WORK/bin/cycc_aarch64"
+# The tool dir: the CLI finds its compilers beside itself, so this run tests THESE.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/bin" "$CYRIUS"
+mkdir -p "$WORK/home/versions/$VER"
 L="$WORK/home/versions/$VER/lib"
 cp -R "$ROOT/lib" "$L"
 
@@ -108,6 +104,12 @@ fn tgtleaf_do(x): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     r = r + tla_a64_do(x);
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    r = r + tla_rv_do(x);
+    #endif
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    r = r + tla_agnos_do(x);
     #endif
     #ifdef CYRIUS_TARGET_WIN
     r = r + tla_win_do(x);
@@ -123,7 +125,7 @@ fn tgtleaf_do(x): i64 {
     return r;
 }
 EOF
-for a in lin a64 win mac macarm; do
+for a in lin a64 win mac macarm agnos rv; do
     printf 'fn tla_%s_do(x): i64 { return x + 1; }\n' "$a" > "$L/tla$a.cyr"
 done
 # first_listed <leaf>...: which of the leaves the snapshot's OWN order lists first — `ls -f`
@@ -225,7 +227,7 @@ leaves() { grep -v '^#' "$1/dist/hprobe.deps" 2>/dev/null | tr '\n' ' '; }
 P1=$(mkproj p1 'fn hp_a(x): i64 { return tgtleaf_do(x); }' '"tgtleaf"')
 O1=$(run_distlib "$P1" || true)
 [ -f "$P1/dist/hprobe.deps" ] || fail "axis 1: no sidecar written: $(echo "$O1" | grep -i error | head -3)"
-for a in lin a64 win mac macarm; do
+for a in lin a64 win mac macarm agnos rv; do
     grep -qx "tla$a" "$P1/dist/hprobe.deps" \
         || fail "axis 1: 'tla$a' missing from [$(leaves "$P1")] — the sidecar holds only the host's arm, not the union over targets"
 done
@@ -302,4 +304,4 @@ WANT8=$(printf '%s\n' "$TIE_R" $TIES | LC_ALL=C sort | tr '\n' ',' | sed 's/,$//
 echo "$O8" | grep -qF "'TIEZ' is undefined on every target, and more than one stdlib leaf could own it ($WANT8)" \
     || fail "axis 8: the refusal does not list TIEZ's declarers in byte order ($WANT8; first listed: $(first_listed "$TIE_R" $TIES)) — the snapshot was read in the filesystem's order: $(echo "$O8" | grep -i error | head -2)"
 
-echo "PASS: distlib_sidecar_host_independent (the union over six targets, identical under any target env, owner = the recorded/peer definer, a private peer of a peer is its dispatcher, ambiguity refused on some targets or all, independent of the snapshot's listing order)"
+echo "PASS: distlib_sidecar_host_independent (the union over seven targets, identical under any target env, owner = the recorded/peer definer, a private peer of a peer is its dispatcher, ambiguity refused on some targets or all, independent of the snapshot's listing order)"

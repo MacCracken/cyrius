@@ -155,9 +155,10 @@ if command -v wine > /dev/null 2>&1; then
         echo "FAIL: $G: pe_long_chome — the PE CLI does not build from the tree"; FAIL=1
     fi
 else
-    echo "  SKIP (named): pe_long_chome — wine is not installed"
+    echo "  SKIP (named): pe_long_chome — wine is not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 [ "$FAIL" = 0 ] || exit 1
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G"
 exit 0

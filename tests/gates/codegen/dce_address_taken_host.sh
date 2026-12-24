@@ -277,5 +277,6 @@ r5 "x86 Mach-O" "$CC" CYRIUS_MACHO=1
 
 [ -n "$SKIP" ] && echo "  SKIP:$SKIP"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
+if [ -n "$SKIP" ]; then echo "SKIP: $G — the legs named above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G (an &f in a dead fn keeps nothing; a live one, a top-level one, a closure, a dyn, a nested instance and an async Future run on x86 / WX=0 / aarch64 / riscv64 / PE)"
 exit 0

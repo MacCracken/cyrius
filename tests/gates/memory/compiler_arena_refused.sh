@@ -73,7 +73,7 @@ for d in $(drivers here!=direct here!=none); do   # under an emulator
     drv_cc "$d" "$T/cc" || rc=$?
     case $rc in
         0) ;;
-        77) echo "  SKIP (named): the $l row — $DRV_WHY"; continue ;;
+        77) echo "  SKIP (named): the $l row — $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); continue ;;
         *) echo "FAIL: compiler_arena_refused: $DRV_WHY"; exit 1 ;;
     esac
     named=0; segv=0
@@ -110,5 +110,6 @@ else
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL compiler_arena_refused: $fail of $rows row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: compiler_arena_refused — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS compiler_arena_refused: $rows rows — every compiler that runs here ($(drivers here!=none | tr '\n' ' ')) refuses an unmappable arena by name; cycc_cx's agnos arm maps with mmap(27) and refuses by name"
 exit 0

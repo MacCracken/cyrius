@@ -20,9 +20,9 @@
 #      memory: ELF the data LOAD's p_memsz - p_filesz >= 65,536, Mach-O the segment's vmsize - filesize, PE
 #      .rdata's VirtualSize - SizeOfRawData. Targets: x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, CYRIUS_DCE=1,
 #      CYRIUS_WX=0 + CYRIUS_DCE=1 (the code and data move down), aarch64 ELF, aarch64 CYRIUS_WX=0 and --pie, PE,
-#      EFI, x86 Mach-O, arm64 Mach-O, `kernel;` (multiboot1, ELF32), CYRIUS_ELF64_KERNEL=1 (multiboot2), aarch64
+#      EFI, x86 Mach-O, arm64 Mach-O, riscv64 ELF, CYRIUS_WX=0 and --pie (6.8.2), `kernel;` (multiboot1, ELF32), CYRIUS_ELF64_KERNEL=1 (multiboot2), aarch64
 #      `kernel;`, `shared;`.
-#   R  the probe P runs and exits 42 where this host runs the target (x86 ELF x5, aarch64 under qemu-aarch64 x3,
+#   R  the probe P runs and exits 42 where this host runs the target (x86 ELF x5, aarch64 and riscv64 under qemu x3,
 #      PE under wine): its first zero global — right after the strings, so in the file's last page, over the
 #      section table on ELF — reads zero (the loader zeroes the page past p_filesz); a 64 KiB zero global reads
 #      zero and takes a write; globals with a value declared after zero ones keep it; a string reads right.
@@ -38,12 +38,12 @@
 #      whose code and globals reach 2 GiB of memory is refused — two 1.5 GB zero arrays and a zero scalar exit 1
 #      with no output, `error: globals too large (N/2147483647 bytes of memory)` (PE and EFI: `N/1996488704`, their
 #      SizeOfImage limit) and both arrays named, on x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, `shared;`, `object;`, PE,
-#      EFI, x86 Mach-O, both x86 kernels, aarch64 ELF / CYRIUS_WX=0 / --pie, arm64 Mach-O and the aarch64 kernel.
+#      EFI, x86 Mach-O, both x86 kernels, aarch64 and riscv64 ELF / CYRIUS_WX=0 / --pie, arm64 Mach-O and the aarch64 kernel.
 #      Before the bound the --pie image built and crashed (rip-relative disp32 truncated), aarch64 --pie too, and
 #      the PE's .rdata VirtualSize wrapped (4.5 GB -> 205 MB, .reloc on the globals). The same program with a
 #      syntax error prints only its error (a failed compile writes no image).
 #   N  under the bound: two 1.0 GB zero arrays (2,000,000,008 B of globals) build and run, writing both ends and
-#      the scalar (exit 42), where the reach is tightest: x86 ELF, x86 --pie, aarch64 --pie (qemu-aarch64). Run on
+#      the scalar (exit 42), where the reach is tightest: x86 ELF, x86 --pie, aarch64 and riscv64 --pie (qemu). Run on
 #      ecb (arm64 Mach-O), ach (x86 Mach-O) and pi (aarch64 ELF, --pie too) when this was written: 42 each.
 #   W  PE's bound is Windows': a zero global that makes SizeOfImage 0x77000000 builds and runs under wine (exit 42);
 #      one byte more (SizeOfImage 0x77001000) is refused on PE and EFI, naming the limit. Measured on cass (Windows
@@ -51,8 +51,8 @@
 #      5) — and two 1.0 GB arrays (the N program) did not start either, while wine ran it.
 #   G  the guide's examples (the zero-global paragraph), spelled as it spells them: `var a: u8 = 0; var b: u8 = 0;`
 #      puts b at &a + 1, `var c: u8 = 1; var d: u8 = 0;` does not put d next to c — x86 ELF, aarch64
-#      (qemu-aarch64), PE (wine). Its earlier spelling, `var a: u8; var b: u8;`, does not compile.
-# Exit 77 (a SKIP, never a pass) when qemu-aarch64, wine, qemu-system-x86_64 or qemu-system-aarch64 is absent —
+#      and riscv64 (qemu), PE (wine). Its earlier spelling, `var a: u8; var b: u8;`, does not compile.
+# Exit 77 (a SKIP, never a pass) when qemu-aarch64, qemu-riscv64, wine, qemu-system-x86_64 or qemu-system-aarch64 is absent —
 # named; a FAIL instead under CYRIUS_REQUIRE_BOOT=1 for the two boots.
 # MUTATIONS (6.7.20, built and run, a scratch tree each): the cut point's tree and compiler -> 19 of 33 RED (L:
 # "error: output too large"):
@@ -74,6 +74,8 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: zero_globals_memory_only: mktemp 
 WP="$T/wine"
 WHM="$T/whome"
 . "$R/tests/gates/gate.inc"
+ROOT=$R
+. "$R/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: zero_globals_memory_only: no compiler at $CC"; exit 1; }
@@ -89,6 +91,8 @@ _ok() { pass=$((pass + 1)); }
 "$CC" < programs/cyrld.cyr > "$T/cyrld" 2> "$T/eb" && [ -s "$T/cyrld" ] \
   || { echo "FAIL: zero_globals_memory_only: cannot build programs/cyrld.cyr: $(head -3 "$T/eb")"; exit 1; }
 chmod +x "$T/a64" "$T/cyrld"
+drv_cc main_riscv64 "$T" || { echo "FAIL: zero_globals_memory_only: $DRV_WHY"; exit 1; }
+RV="$T/main_riscv64"
 
 # The issue's repro programs, verbatim.
 cat > "$T/nobuf.cyr" <<'EOF'
@@ -188,7 +192,7 @@ srow() {
   elif [ -z "$g" ] || [ "$g" = none ] || [ "$g" -lt 65536 ]; then _bad "S $lbl: the zero bytes are not memory (memory - file = '$g', want >= 65536)"
   else _ok; fi
 }
-# rrow <label> <compiler> <runner: -|qemu|wine> [VAR=val ...] — P builds and exits 42
+# rrow <label> <compiler> <runner: -|qemu|rv|wine> [VAR=val ...] — P builds and exits 42
 rrow() {
   lbl=$1; c=$2; run=$3; shift 3
   if ! comp "$T/p.bin" "$c" "$T/p.cyr" "$@"; then _bad "R $lbl: P did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
@@ -196,6 +200,7 @@ rrow() {
   case $run in
     -) timeout 60 "$T/p.bin" > /dev/null 2>&1 || x=$? ;;
     qemu) timeout 120 qemu-aarch64 "$T/p.bin" > /dev/null 2>&1 || x=$? ;;
+    rv) timeout 120 "$(drv main_riscv64 runs)" "$T/p.bin" > /dev/null 2>&1 || x=$? ;;
     wine) cp "$T/p.bin" "$T/p.exe"; (cd "$T" && env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
             WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 120 wine ./p.exe > /dev/null 2>&1) || x=$? ;;
   esac
@@ -211,6 +216,9 @@ srow x86-ELF-WX0-DCE "$CC" elf - CYRIUS_WX=0 CYRIUS_DCE=1
 srow aarch64-ELF "$T/a64" elf -
 srow aarch64-ELF-WX0 "$T/a64" elf - CYRIUS_WX=0
 srow aarch64-ELF-PIE "$T/a64" elf - CYRIUS_PIE=1
+srow riscv64-ELF "$RV" elf -
+srow riscv64-ELF-WX0 "$RV" elf - CYRIUS_WX=0
+srow riscv64-ELF-PIE "$RV" elf - CYRIUS_PIE=1
 srow PE "$CC" pe - CYRIUS_TARGET_WIN=1
 srow EFI "$CC" pe - CYRIUS_TARGET_EFI=1
 srow x86-Mach-O "$CC" macho:__TEXT - CYRIUS_MACHO=1
@@ -225,6 +233,11 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
   rrow aarch64-ELF-WX0 "$T/a64" qemu CYRIUS_WX=0
   rrow aarch64-ELF-PIE "$T/a64" qemu CYRIUS_PIE=1
 else skip="$skip qemu-aarch64(3 R rows)"; fi
+if drv_runs main_riscv64; then
+  rrow riscv64-ELF "$RV" rv
+  rrow riscv64-ELF-WX0 "$RV" rv CYRIUS_WX=0
+  rrow riscv64-ELF-PIE "$RV" rv CYRIUS_PIE=1
+else skip="$skip qemu-riscv64(3 R rows)"; fi
 if command -v wine > /dev/null 2>&1; then
   mkdir -p "$WP" "$WHM"
   rrow PE "$CC" wine CYRIUS_TARGET_WIN=1
@@ -520,6 +533,9 @@ mrow x86-kernel-mb2 "$CC" "$T/kmode" CYRIUS_ELF64_KERNEL=1
 mrow aarch64-ELF "$T/a64" -
 mrow aarch64-ELF-WX0 "$T/a64" - CYRIUS_WX=0
 mrow aarch64-ELF-PIE "$T/a64" - CYRIUS_PIE=1
+mrow riscv64-ELF "$RV" -
+mrow riscv64-ELF-WX0 "$RV" - CYRIUS_WX=0
+mrow riscv64-ELF-PIE "$RV" - CYRIUS_PIE=1
 mrow arm64-Mach-O "$T/a64" - CYRIUS_MACHO_ARM=1
 mrow aarch64-kernel "$T/a64" "$T/kmode"
 # a failed compile prints its error, not the bound
@@ -528,7 +544,7 @@ comp "$T/merr.bin" "$CC" "$T/merr.cyr" || true
 if [ "$(cat "$T/rc")" != 1 ] || ! grep -q "expected identifier" "$T/e" || grep -q "globals too large" "$T/e"; then
   _bad "M error: want rc 1 and only the syntax error, got rc $(cat "$T/rc"): $(head -c 300 "$T/e")"
 else _ok; fi
-# nrow <label> <compiler> <runner: -|qemu|wine> [VAR=val ...] — near.cyr builds and exits 42
+# nrow <label> <compiler> <runner: -|qemu|rv|wine> [VAR=val ...] — near.cyr builds and exits 42
 nrow() {
   lbl=$1; c=$2; run=$3; shift 3
   if ! comp "$T/n.bin" "$c" "$T/near.cyr" "$@"; then _bad "N $lbl: 2.0 GB of zero globals did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
@@ -536,6 +552,7 @@ nrow() {
   case $run in
     -) timeout 60 "$T/n.bin" > /dev/null 2>&1 || x=$? ;;
     qemu) timeout 120 qemu-aarch64 "$T/n.bin" > /dev/null 2>&1 || x=$? ;;
+    rv) timeout 120 "$(drv main_riscv64 runs)" "$T/n.bin" > /dev/null 2>&1 || x=$? ;;
     wine) cp "$T/n.bin" "$T/n.exe"; (cd "$T" && env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
             WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine ./n.exe > /dev/null 2>&1) || x=$? ;;
   esac
@@ -545,6 +562,8 @@ nrow x86-ELF "$CC" -
 nrow x86-ELF-PIE "$CC" - CYRIUS_PIE=1
 if command -v qemu-aarch64 > /dev/null 2>&1; then nrow aarch64-ELF-PIE "$T/a64" qemu CYRIUS_PIE=1
 else skip="$skip qemu-aarch64(1 N row)"; fi
+if drv_runs main_riscv64; then nrow riscv64-ELF-PIE "$RV" rv CYRIUS_PIE=1
+else skip="$skip qemu-riscv64(1 N row)"; fi
 
 # ---- W: PE's limit is the largest image Windows loads ------------------------------------------------------
 # wprog <N> — one N-byte zero array and a zero scalar, both ends written (exit 42). N = 1996472296 makes the PE's
@@ -578,7 +597,7 @@ done
 
 # ---- G: the guide's adjacency examples --------------------------------------------------------------------
 printf 'var a: u8 = 0;\nvar b: u8 = 0;\nvar c: u8 = 1;\nvar d: u8 = 0;\nvar r = 0;\nif (&b - &a == 1) { r = r + 1; }\nif (&d - &c != 1) { r = r + 2; }\nsyscall(60, r + 40);\n' > "$T/gd.cyr"
-# grow <label> <compiler> <runner: -|qemu|wine> [VAR=val ...] — gd.cyr exits 43 (1: b at &a + 1, 2: d not at &c + 1)
+# grow <label> <compiler> <runner: -|qemu|rv|wine> [VAR=val ...] — gd.cyr exits 43 (1: b at &a + 1, 2: d not at &c + 1)
 grow() {
   lbl=$1; c=$2; run=$3; shift 3
   if ! comp "$T/gd.bin" "$c" "$T/gd.cyr" "$@"; then _bad "G $lbl: the guide's example did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
@@ -586,6 +605,7 @@ grow() {
   case $run in
     -) timeout 60 "$T/gd.bin" > /dev/null 2>&1 || x=$? ;;
     qemu) timeout 120 qemu-aarch64 "$T/gd.bin" > /dev/null 2>&1 || x=$? ;;
+    rv) timeout 120 "$(drv main_riscv64 runs)" "$T/gd.bin" > /dev/null 2>&1 || x=$? ;;
     wine) cp "$T/gd.bin" "$T/gd.exe"; (cd "$T" && env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
             WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 120 wine ./gd.exe > /dev/null 2>&1) || x=$? ;;
   esac
@@ -594,11 +614,13 @@ grow() {
 grow x86-ELF "$CC" -
 if command -v qemu-aarch64 > /dev/null 2>&1; then grow aarch64-ELF "$T/a64" qemu
 else skip="$skip qemu-aarch64(1 G row)"; fi
+if drv_runs main_riscv64; then grow riscv64-ELF "$RV" rv
+else skip="$skip qemu-riscv64(1 G row)"; fi
 if command -v wine > /dev/null 2>&1; then mkdir -p "$WP" "$WHM"; grow PE "$CC" wine CYRIUS_TARGET_WIN=1
 else skip="$skip wine(1 G row)"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL zero_globals_memory_only: $fail of $((fail + pass)) rows"; exit 1; fi
 if [ -n "$skip" ]; then echo "SKIP zero_globals_memory_only: $pass rows green; not run (tool absent):$skip"; exit 77; fi
-[ "$pass" -eq 58 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 58"; exit 1; }
-echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer (PE / EFI: SizeOfImage over 0x77000000), 2.0 GB builds and runs; the guide's adjacency examples hold"
+[ "$pass" -eq 69 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 69"; exit 1; }
+echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 / riscv64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer (PE / EFI: SizeOfImage over 0x77000000), 2.0 GB builds and runs; the guide's adjacency examples hold"
 exit 0

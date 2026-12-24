@@ -272,7 +272,7 @@ fn _smoke_discovery_gate(): i64 {
 
 fn _distlib_large_module_gate(): i64 {
     var label = "cyrius distlib bundles >64KB modules without truncation (mabda-surfaced; v5.7.36)";
-    var cyrius_bin = _tool("cyrius");
+    var cyrius_bin = _tool_distlib();
     if (file_exists(cyrius_bin) != 1) {
         _skip(label, "build/cyrius not built");
         return 0;

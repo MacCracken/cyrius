@@ -7910,11 +7910,13 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 >
 > ⚠ **`distlib` regenerates and `--check`s sidecars on an x86-64 Linux host only** (v6.6.11).
 > The `.deps` sidecar is compile-verified against EVERY target — x86-64 Linux, Windows, macOS
-> and agnos (6.6.18), aarch64 Linux and macOS — and records every leaf any of them needs, so it no
+> and agnos (6.6.18), aarch64 Linux and macOS, riscv64 Linux (6.8.2) — and records every leaf any of them needs, so it no
 > longer depends on the host that ran it (it used to be the host's `#ifdef` arms only, and `--check` drifted between a Mac
 > and Linux CI). Only an x86-64 Linux CLI has a compiler per target (`cycc` by environment, plus
-> `cycc_aarch64`), so on macOS, Windows and aarch64 `distlib` refuses by name instead of
-> publishing a host-shaped sidecar. A verify that does not converge in 6 rounds is a refusal,
+> `cycc_aarch64` and `cycc_riscv64`; a missing one is a refusal that names it), so on any other host
+> `distlib` refuses by name instead of publishing a host-shaped sidecar. agnos and riscv64 are checked, not required:
+> a bundle that does not compile there for a reason other than an undefined name is one warning a bundle, and
+> `distlib` goes on; on any other target it is a refusal. A verify that does not converge in 6 rounds is a refusal,
 > not a "compile-verified" sidecar. `-v` prints each leaf a round adds and why.
 >
 > ⚠ **`cyrius test` / `tests` grade the assert summary, not the exit code alone** (v6.6.11).
@@ -8026,7 +8028,7 @@ The bundle carries the same leaves, in the same order, as a compile-verified **r
 older bundle says `the committed bundle predates cyrius 6.6.18's requires block — run cyrius
 distlib --all`. A name the converged verify could attribute to no leaf, named dep or bundled module
 is printed as a warning with the targets it fails on (a deliberate consumer hook shows up there).
-A non-symbol failure on agnos alone is a warning too.
+A failure on agnos or riscv64 alone that names no symbol is a warning too.
 **A profile on its base bundle** (6.8.0). A consumer lists `dist/<pkg>.cyr` before
 `dist/<pkg>-<P>.cyr` (`[deps.X] modules`), so a `[lib.P]` module may use the base's types, constants
 and fns. Such a profile does not compile alone — an unknown type or an undefined variable stops the

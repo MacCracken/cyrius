@@ -481,8 +481,8 @@ if stat --version 2>/dev/null | grep -q GNU; then
            WANT="" ;;
     esac
 else
-    echo "  note: no GNU coreutils \`stat\` — axis D keeps its structural assertions but has no
-        independent oracle to compare the numbers against on this host"
+    echo "  SKIP: axis D's oracle: no GNU coreutils \`stat\` to compare the numbers with (its structural assertions still run)"
+    GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 run_leg() {   # run_leg <name> <compiler-src-fork> <runner...>

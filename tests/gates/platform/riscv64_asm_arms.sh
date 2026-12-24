@@ -137,7 +137,7 @@ while IFS= read -r l; do bad "slots: $l"; done < "$T/bad"
 
 # ── table ────────────────────────────────────────────────────────────────────────────────────
 if [ "$have_mc" = 0 ]; then
-    echo "  SKIP: table: no llvm-mc on PATH: the table's words are not assembled again"
+    echo "  SKIP: table: no llvm-mc on PATH: the table's words are not assembled again"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif words "$T/tbl" 3 > "$T/w" && [ "$(wc -l < "$T/w")" = "$(wc -l < "$T/tbl")" ]; then
     awk 'NR == FNR { w[NR] = $0; next } $2 != w[FNR] { k = $1; s = $0; sub(/^[^ ]+ [^ ]+ /, "", s); print k ": `" s "` is " w[FNR] ", the table has " $2 }' \
         "$T/w" "$T/tbl" > "$T/bad"
@@ -149,6 +149,7 @@ else
 fi
 
 if [ "$GATE_FAILS" = 0 ]; then
+    if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: $G ($GATE_ROWS rows)"
     exit 0
 fi

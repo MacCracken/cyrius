@@ -80,6 +80,7 @@ else
         esac
     done < "$T/cc/legs"
     sed 's/^/  SKIP (named): the compiler /' "$T/cc/legs.skip"
+    GATE_SKIPS=$((${GATE_SKIPS:-0} + $(grep -c . "$T/cc/legs.skip" || true)))
     # gen1, the seed's first compiler (bootstrap/asm assembles bootstrap/cybs.cyr, cybs compiles
     # src/main.cyr: scripts/seed-derive-cycc.sh's steps 1 and 3). cybs emits no landing store, so
     # gen1's `_args_sp0` stays 0 and it is the ONE compiler that still reads /proc/self/environ —
@@ -276,5 +277,6 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL $G: $fail failed, $pass passed"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $G: $pass rows over $NCOMP compilers [$(cut -d' ' -f1 "$T/compilers" | tr '\n' ' ')] — CYRIUS_HOME's slot before HOME's in both orders, empty = unset, no fall-through, the whole environ read (past 4 KB / 8 KB and across read boundaries), the 1984-B bound never truncated, pin drift once on either branch, its opt-out knobs read past 4 KB too$DRV_NOTYET_SAID"
 exit 0

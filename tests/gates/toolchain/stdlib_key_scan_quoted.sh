@@ -24,8 +24,6 @@
 # `cyrius deps`, the scan that still reads the key (it vendors the declared leaves into ./lib).
 # Axis 4 pins the other half: the published sidecar is byte-identical with and without the key.
 # Axis 3's floor dropped from 3 scan sites to 2 (the distlib union's copy is gone).
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # Re-run by programs/dev/mutate.cyr (6.7.22): the filed byte scan itself (the first 'stdlib' anywhere, then the
 # next '['), `lib sync` reading the key past the one helper, distlib publishing the declared leaves.
@@ -40,13 +38,10 @@ CLI=${CYRIUS_BIN:-"$ROOT/build/cyrius"}
 CC=${CYCC:-"$ROOT/build/cycc"}
 cd "$ROOT"
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: stdlib_key_scan_quoted: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/pkg/src" "$W/pkg/dist" "$W/home/bin"
-# The CLI resolves its tools from its own directory; distlib's verify (axis 4) also needs the
-# aarch64 cross compiler, built from this tree.
-cp "$CC" "$W/home/bin/cycc" && cp "$CLI" "$W/home/bin/cyrius" \
-    && "$CC" < src/main_aarch64.cyr > "$W/home/bin/cycc_aarch64" 2>/dev/null \
-    && chmod +x "$W/home/bin/cycc" "$W/home/bin/cyrius" "$W/home/bin/cycc_aarch64" \
-    || { echo "FAIL: stdlib_key_scan_quoted: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+mkdir -p "$W/pkg/src" "$W/pkg/dist"
+# The CLI with the compilers distlib's verify (axis 4) runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$W/home/bin" "$CLI"
 CLI="$W/home/bin/cyrius"
 cp -R "$ROOT/lib" "$W/home/lib"
 CYRIUS_HOME="$W/home"; export CYRIUS_HOME

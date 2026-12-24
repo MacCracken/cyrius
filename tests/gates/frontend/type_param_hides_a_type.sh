@@ -38,7 +38,7 @@ cat > "$T/one.sh" <<'ONE'
 n=$3/$(printf '%s' "$2" | tr '/' '_')
 ra=0; { echo 'struct zz_T { zq_a: i64; zq_b: i64; }'; cat "$2"; } | timeout 300 "$1" > "$n.a" 2> /dev/null || ra=$?
 rb=0; { echo 'struct T { zq_a: i64; zq_b: i64; }'; cat "$2"; } | timeout 300 "$1" > "$n.b" 2> "$n.e" || rb=$?
-if [ "$ra" -ne 0 ]; then echo "SKIP $2"
+if [ "$ra" -ne 0 ]; then echo "ALONE $2"   # needs what this command line does not give it: no twin to compare
 elif [ "$rb" -ne 0 ]; then echo "BAD $2: rc $rb: $(grep -am1 '^error' "$n.e" | cut -c1-140)"
 elif [ ! -s "$n.a" ] || ! cmp -s "$n.a" "$n.b"; then echo "BAD $2: other bytes"
 else echo "SAME $2"; fi
@@ -49,7 +49,7 @@ xargs -P "$J" -I{} sh "$T/one.sh" "$CC" {} "$T" < "$T/list" > "$T/res" 2>&1 || t
 same=$(grep -c '^SAME ' "$T/res" || true)
 grep -v '^SAME ' "$T/res" > "$T/rest" || true
 while read -r l; do
-    case $l in SKIP*) ;; *) bad "A $l" ;; esac
+    case $l in ALONE*) ;; *) bad "A $l" ;; esac
 done < "$T/rest"
 [ "$same" -ge "$FLOOR" ] || bad "A $same files compile to the same bytes below a struct T, want at least $FLOOR"
 

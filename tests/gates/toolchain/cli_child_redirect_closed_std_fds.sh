@@ -427,7 +427,7 @@ if command -v git > /dev/null 2>&1; then
         else fail "axis 7: update $lab: rc $r3, newer tags listed: $(grep -c 'newer tags: v2' "$W/a7c.out") (want rc 0 and 'newer tags: v2'): $(grep -i 'good\|error' "$W/a7c.out" | tr '\n' '|' | head -c 300)"; fi
     done
 else
-    echo "  SKIP-ROW: axis 7 (git dep with fd 0 closed): git is not installed here — the row did not run"
+    echo "  SKIP: axis 7 (git dep with fd 0 closed): git is not installed here — the row did not run"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── axis 8: the programs/ helpers' child runner (programs/dev/helper_common.cyr) ──
@@ -480,6 +480,7 @@ for m in none 0 1 2 01 012; do
     else fail "axis 8: helper_common's hc_capture_full / hc_run $lab: probe exit $rc (bits: 1 stdin into a capture, 2 split capture, 4 2>&1 capture, 8 hc_run files)"; fi
 done
 
+if [ "$FAIL" = 0 ] && [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 if [ "$FAIL" = 0 ]; then
     echo "PASS: $NAME — child redirects in cbt/ and programs/ keep their std fds with the parent's fd 0, 1 or 2 closed (js / native / cx builds, run_cx, the cx JIT build, the check driver's output row, a git dep's deps / update, the programs/dev helpers' runner), and no unguarded sys_dup2 / sys_close pair is left"
     exit 0

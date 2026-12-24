@@ -58,7 +58,7 @@
 # mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"
 # CHANGELOG [6.8.1]
 #
-# Exit 77 = could not run (no qemu-riscv64, no file(1)), named.
+# Exit 77 = could not run (no qemu-riscv64, no file(1), no llvm-mc), named.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=riscv64_core
@@ -127,7 +127,7 @@ if command -v llvm-mc > /dev/null 2>&1; then
     if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 2770 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
     else bad "words: the table's words are not its assembly's: llvm-mc rc $rc, $(diff "$T/t.want" "$T/t.got" | sed -n 2p) $(head -1 "$T/t.err")"; fi
 else
-    echo "  note: no llvm-mc, so the table's words were not assembled again"
+    skip llvm-mc "words: no llvm-mc, so the table's words were not assembled again"
 fi
 
 # ── refused ──────────────────────────────────────────────────────────────────────────────────

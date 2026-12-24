@@ -23,7 +23,8 @@
 # XMM, ints on an 8-byte stack counted from the total), aarch64 (V-regs, cyrius's 6 int regs,
 # 16-byte stack slots), Win64 (vector by pointer IN an int slot, so it shifts the ints; stack
 # read at a fixed shadow offset that ignores the total), cx (every int arg in r3.., vectors in
-# r16..). x86 runs natively; aarch64 under qemu-user and PE under wine are EMULATION, NOT
+# r16..), riscv64 (6.8.2: a vector in float registers by its ordinal, six int regs, 16-byte slots).
+# x86 runs natively; aarch64 and riscv64 under qemu-user and PE under wine are EMULATION, NOT
 # hardware (SKIP when absent); cx runs on cxvm. The hardware legs are
 # tests/tcyr/crossos/simd_param_int_stack_args.tcyr on ecb / ach / cass / pi.
 #
@@ -98,6 +99,7 @@ WP="$T/wine"
 WHM="$T/whome"
 . "$ROOT/tests/gates/gate.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT INT TERM
+. "$ROOT/tests/gates/drivers.inc"
 ulimit -c 0 2>/dev/null || true
 ROWS_FLOOR=212      # every leg, cx included since 6.7.8
 fail=0
@@ -394,6 +396,15 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
          qa() { timeout 60 qemu-aarch64 "$1"; }; run_leg aarch64-qemu "$T/p.a64" "$(cat "$T/rows")" qa; fi
 else echo "  SKIP: qemu-aarch64 not installed (aarch64 leg — pi/ecb hardware legs still cover it)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
+# ── riscv64 (qemu-user — NOT hardware) ────────────────────────────────────────────────────
+_rc=0; drv_leg main_riscv64 "$T" || _rc=$?
+case $_rc in
+    0) "$T/main_riscv64" < "$T/probe.cyr" > "$T/p.rv" 2> /dev/null || true; chmod +x "$T/p.rv"
+       qr() { timeout 60 "$(drv main_riscv64 runs)" "$1"; }; run_leg riscv64-qemu "$T/p.rv" "$(cat "$T/rows")" qr ;;
+    77) echo "  SKIP: riscv64 leg ($DRV_WHY)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
+    *) echo "  FAIL: [riscv64] $DRV_WHY"; fail=1 ;;
+esac
+
 # ── cx (cxvm) ─────────────────────────────────────────────────────────────────────────────
 "$CC" < "$ROOT/src/main_cx.cyr" > "$T/cc_cx" 2> /dev/null && chmod +x "$T/cc_cx" || true
 "$CC" < "$ROOT/programs/cxvm.cyr" > "$T/cxvm" 2> /dev/null && chmod +x "$T/cxvm" || true
@@ -415,7 +426,7 @@ if command -v wine > /dev/null 2>&1; then
 else echo "  SKIP: wine not installed (Win64 leg — the cass hardware leg still covers it)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
 # ── refusals — every gap is a diagnostic, never a quiet miscompile ───────────────────────
-# Run against EVERY compiler above (x86 native, aarch64, Win64 — whichever built). Each probe
+# Run against EVERY compiler above (x86 native, aarch64, riscv64, Win64 — whichever built). Each probe
 # must be refused (non-zero exit) with the named diagnostic exactly `want` times, so one
 # refused site cannot hide a silent one beside it.
 nrefuse=0
@@ -432,6 +443,7 @@ refuse_on() {   # refuse_on <label> <compiler> <probe> <needle> <want-count>
 refuse_all() {  # refuse_all <label> <probe> <needle> <want-count>
     refuse_on "$1/x86" "$CC" "$2" "$3" "$4"
     refuse_on "$1/aarch64" "$T/cc_a64" "$2" "$3" "$4"
+    refuse_on "$1/riscv64" "$T/main_riscv64" "$2" "$3" "$4"
     refuse_on "$1/win64" "$T/cc_win" "$2" "$3" "$4"
 }
 # 6.6.6 bite 14 review — the four Win64-only own-calls (a 16/32-byte vector returned through a
@@ -638,6 +650,7 @@ accept_on() {   # accept_on <label> <compiler> <probe>
 }
 accept_on pair-return-ok/x86 "$CC" "$T/rpok.cyr"
 accept_on pair-return-ok/aarch64 "$T/cc_a64" "$T/rpok.cyr"
+accept_on pair-return-ok/riscv64 "$T/main_riscv64" "$T/rpok.cyr"
 accept_on pair-return-ok/win64 "$T/cc_win" "$T/rpok.cyr"
 [ "$naccept" -ge 1 ] || { echo "  FAIL: no compiler accepted the legal pair-return shapes"; fail=1; }
 # x86 runs natively here, so its binary must also COMPUTE: 2 + 4 + 8 + 13 = 27, built below from
@@ -713,6 +726,7 @@ syscall(60, e);
 EOF
 accept_on op-arity-ok/x86 "$CC" "$T/rook.cyr"
 accept_on op-arity-ok/aarch64 "$T/cc_a64" "$T/rook.cyr"
+accept_on op-arity-ok/riscv64 "$T/main_riscv64" "$T/rook.cyr"
 accept_on op-arity-ok/win64 "$T/cc_win" "$T/rook.cyr"
 if "$CC" < "$T/rook.cyr" > "$T/rook.bin" 2>/dev/null; then
     chmod +x "$T/rook.bin"
@@ -726,9 +740,9 @@ else echo "  FAIL: [op-arity-ok/x86] a correct 2-parameter operator was refused"
 # could have stopped being written — or a whole leg stopped reaching it — and `nrefuse` would
 # still have cleared 3. The right number is "one per `refuse_all` call site in THIS file, per
 # compiler that actually got built", and both halves are counted here rather than written down,
-# so adding a probe or a target raises the floor in the same edit. x86 always runs; the aarch64
-# and Win64 cross-compilers are built only when qemu / wine are installed, which is why they
-# are tested for rather than assumed.
+# so adding a probe or a target raises the floor in the same edit. x86 always runs, and riscv64's
+# compiler is always built; the aarch64 and Win64 cross-compilers are built only when qemu / wine are
+# installed, which is why they are tested for rather than assumed.
 # ⚠ WHAT IT CANNOT CATCH, stated so nobody trusts it further than it goes: deleting a whole
 # `refuse_all` line removes it from the count AND from the floor, so the floor adapts and stays
 # green — a floor derived from the same file cannot detect its own line being deleted. That
@@ -740,11 +754,15 @@ _rsites=$(grep -c '^refuse_all ' "$SELF")
 [ "$_rsites" -ge 1 ] || { echo "  FAIL: could not derive the refusal floor from $SELF"; fail=1; _rsites=1; }
 _rcc=1
 [ -s "$T/cc_a64" ] && _rcc=$((_rcc + 1))
+[ -s "$T/main_riscv64" ] && _rcc=$((_rcc + 1))
 [ -s "$T/cc_win" ] && _rcc=$((_rcc + 1))
 REFUSE_FLOOR=$(( _rsites * _rcc ))
 if [ "$nrefuse" -lt "$REFUSE_FLOOR" ]; then echo "  FAIL: only $nrefuse refusal cases ran (floor $REFUSE_FLOOR = $_rsites probes x $_rcc compilers)"; fail=1; fi
 echo "  ok:   refusals — $nrefuse compiler x probe cases named their diagnostic"
 
+# A new driver is red here until it has a leg or is named. The two Macs' backends are main's and main_aarch64's, and
+# ecb and ach run them; the native aarch64 compiler's is main_aarch64's.
+drv_seen stack_param_homing_matrix main main_win main_cx main_aarch64 main_riscv64 main_aarch64_native main_x86_macho main_aarch64_macho || fail=1
 if [ "$fail" != 0 ]; then echo "FAIL stack_param_homing_matrix"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: stack_param_homing_matrix — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -217,7 +217,7 @@ grep -q 'mod/absent.cyr' "$D/a3b.out" || { fail "axis 3: the failure does not na
 [ -e "$D/p/outm2" ] && { fail "axis 3: a binary was produced although a declared module was missing"; a3=1; }
 _one_verdict "$D/a3b.out" "missing-module"
 if [ "$(id -u)" = "0" ]; then
-    echo "  note: axis 3: the unreadable-module case is skipped as root (mode bits do not bite)"
+    echo "  SKIP: axis 3: the unreadable-module case, as root (mode bits do not bite)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     _manifest 'mod/m.cyr'
     chmod 000 "$D/p/mod/m.cyr"
@@ -295,4 +295,5 @@ grep -q 'if (cap_source == 0) { return 1; }' cbt/commands/capacity.cyr || { fail
 [ "$a4" = 0 ] && echo "  ok: axis 4: no unchecked temp-source write over $nfile cbt files; $nmw _mat_write + $nmc _mat_copy_fd + $nmm _mat_module + $ndt _dt_write_all sites, 4 named refusals, both callers fail closed (detector self-tested on 4 shapes)"
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: build_temp_source_write_checked"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: build_temp_source_write_checked — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS build_temp_source_write_checked (the preprocessed source is written to completion or the build fails by name: a short write, a missing or unreadable [build].modules entry, and every prepend; no unchecked temp-source write left in cbt/)"

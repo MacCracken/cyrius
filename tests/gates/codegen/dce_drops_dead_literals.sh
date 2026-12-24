@@ -398,5 +398,6 @@ fi
 
 [ -n "$SKIP" ] && echo "  SKIP:$SKIP"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
+if [ -n "$SKIP" ]; then echo "SKIP: $G — the legs named above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G (a literal only dead code reads is not in the image under CYRIUS_DCE=1 — x86 ELF / --pie / WX=0 / IR=3 / kernel; / shared; / PE / x86 Mach-O / aarch64 ELF / arm64 Mach-O / riscv64 ELF — and every live literal reads right, equal ones one copy)"
 exit 0

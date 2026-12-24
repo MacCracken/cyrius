@@ -108,7 +108,7 @@ for d in $(drivers here!=none driver!=main); do
     rc=0; drv_cc "$d" "$T/cc" || rc=$?
     case $rc in
         0) meter "M   $d.cyr" "$capn" "$T/cc/$d" ;;
-        77) echo "  SKIP: M $d.cyr — $DRV_WHY (its meter is the cross-OS legs' CAP row)" ;;
+        77) echo "  SKIP: M $d.cyr — $DRV_WHY (its meter is the cross-OS legs' CAP row)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
         *) bad "M   $DRV_WHY" ;;
     esac
 done
@@ -133,9 +133,10 @@ if command -v wine > /dev/null 2>&1; then
         bad "W1  (wine) could not build the PE toolchain"
     fi
 else
-    echo "  SKIP: W1 — wine not installed (the PE arm of cmd_capacity is not exercised here)"
+    echo "  SKIP: W1 — wine not installed (the PE arm of cmd_capacity is not exercised here)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 [ "$fails" -eq 0 ] || { echo "FAIL: $NAME ($fails row(s))"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME (cyrius capacity execs the compiler by its path — a spaced or quote-bearing home reports the stats; CYRIUS_STATS=1 injected first; every driver here prints the meter)"
 exit 0

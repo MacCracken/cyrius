@@ -483,4 +483,5 @@ refused K3c "2:21: struct-return fn: return must be a local, a global or a field
 FLOOR=35
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a struct-returning fn takes a global's value and a struct-typed field's value and returns a copy, at every size, inline and generic (a35); another struct's value refused by name ($skips legs skipped)"
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $rows rows: a struct-returning fn takes a global's value and a struct-typed field's value and returns a copy, at every size, inline and generic (a35); another struct's value refused by name"
