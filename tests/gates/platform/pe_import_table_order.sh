@@ -16,7 +16,7 @@
 #   A  the enum: `PEI_<X> = <k>;` members, k = 0, 1, 2, … in order, at least FLOOR of them.
 #   B  the table: one `<dll digit><+|-><Name>\0` record per line between `var _pe_imp_tab = "`
 #      and `";`, as many records as members, and record k's Name upper-cased == member k's X.
-#   C  `var _pe_imp_ids[N];` — N == the member count: one imp_idx slot per id.
+#   C  `var _pe_imp_ids: i64[N];` — N == the member count: one imp_idx slot per id.
 #   D  every dll digit is an id `_pe_dll_name` maps (0-4), and the LAST record's mark is `-`:
 #      a `+` there would walk `_pe_ens` past the end of the literal.
 #   E  cybs's constant table holds them: the bootstrap compiler keeps every enum member in a
@@ -38,7 +38,7 @@
 # unit K1); every one RED, every other axis GREEN:
 #   two adjacent records swapped (ReadFile <-> CloseHandle)          B
 #   a member appended without its record                              B, C
-#   `var _pe_imp_ids[93];`                                            C
+#   `var _pe_imp_ids: i64[93];`                                       C
 #   the last record's mark `+`                                        D
 #   a record's dll digit 7                                            D
 #   a 90-member enum appended to src/common/ir.cyr                    E
@@ -116,9 +116,9 @@ else
 fi
 
 # ── C: one imp_idx slot per id ────────────────────────────────────────────────────────────
-ns=$(sed -n 's/^var _pe_imp_ids\[\([0-9]*\)\];.*/\1/p' "$PE")
+ns=$(sed -n 's/^var _pe_imp_ids: i64\[\([0-9]*\)\];.*/\1/p' "$PE")
 if [ -z "$ns" ]; then
-    bad "C: no \`var _pe_imp_ids[N];\` in $PE"
+    bad "C: no \`var _pe_imp_ids: i64[N];\` in $PE"
 elif [ "$ns" != "$nm" ]; then
     bad "C: _pe_imp_ids has $ns slots for $nm ids"
 else

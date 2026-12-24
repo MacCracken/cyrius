@@ -352,7 +352,7 @@ var _aft_p = 0 - 1;    # tokens [0, _aft_p) walked; -1 = no walk
 var _aft_tc = 0;       # the token count it walked under
 var _aft_d = 0;        # `{` open at the cursor
 var _aft_fn = 0 - 1;   # the last fn's `fn` token since the last `{`, else -1
-var _aft_own[256];     # open level L (1..256) at slot L - 1: its nearest enclosing fn's `fn` token, else -1
+var _aft_own: i64[256];     # open level L (1..256) at slot L - 1: its nearest enclosing fn's `fn` token, else -1
 fn _arr_fn_tparam(S, ti, noff): i64 {
     if (GINFN(S) != 1) { return 0; }
     var n = GTCNT(S);

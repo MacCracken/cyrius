@@ -38,10 +38,10 @@ var _js_ind = 0;
 # separator). Set only around the header binding, cleared immediately. See
 # CHANGELOG [6.1.12].
 var _js_omit_semi = 0;
-# JSX pragma (default "h") + whether to emit the standalone h prelude. 32 slots = 256 bytes:
+# JSX pragma (default "h") + whether to emit the standalone h prelude. 256 bytes, under cybs too (6.8.2):
 # CYRIUS_JSX_PRAGMA's whole value (_read_env refuses one over 255 bytes). The copy stopped at
 # 63 bytes, so a longer pragma became a call of a cut name. CHANGELOG [6.7.20]
-var _jsx_pragma[32];
+var _jsx_pragma: u8[256];
 var _jsx_pragma_len = 0;
 var _jsx_prelude = 1;
 # Type-only names (interfaces + type aliases) to prune from `export {}`: one packed name-span

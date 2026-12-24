@@ -600,7 +600,7 @@ fn DECODE_WALK_OK(base, lo, hi): i64 {
 # each instruction start. CHANGELOG [6.7.20]
 var _dw_tbl = 0;
 var _dw_tn = 0;
-var _dw_tb[128];   # up to 64 (start, end) pairs: the tables inside the range being walked
+var _dw_tb: i64[128];   # up to 64 (start, end) pairs: the tables inside the range being walked
 var _dw_n = 0;
 var _dw_ti = 0;
 # Gathers the recorded tables that start inside [lo, hi). Their count, or -1 when the tables are not
