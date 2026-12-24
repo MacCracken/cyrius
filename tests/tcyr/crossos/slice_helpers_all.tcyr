@@ -1,0 +1,186 @@
+# slice_helpers_all.tcyr — 6.8.3
+#
+# Every public fn of lib/slice.cyr, on every host, by its value: the five unchecked getters and sys_read_slice were
+# entered by no test. And the helpers that take a slice's length as a byte count, on a length below 0. slice_set
+# stores what it is given, so such a slice can exist (`end - start` with the two the wrong way round). Through 6.8.2
+# slice_copy_bytes answered -5 for two of -5, slice_eq_bytes said they were equal, and sys_read_slice handed the count
+# on: Windows reads its low 32 bits, so -4294967292 read four bytes into a slice that has none.
+#
+# THE ROWS
+#   F   the field helpers: slice_set / slice_of / slice_ptr / slice_len / slice_zero / slice_copy / slice_eq /
+#       slice_is_empty / slice_is_null / slice_from_cstr / slice_from_buf / vec_as_slice
+#   U   slice_unchecked_get_1 / 2 / 4 / 8 at the first, a middle and the last element, zero-extended; _16 is the address
+#   G   slice_get_be at widths 1, 3 and 8
+#   N   a negative length: slice_copy_bytes copies nothing and answers 0; slice_eq_bytes answers 0, for a slice and
+#       itself too; both with one side negative, either way round; and the bytes stay
+#   Z   a length of 0 is not a negative one: a copy is 0, two empty slices are equal
+#   R   sys_read_slice: up to s.len bytes and no more, the rest at the next call, 0 at the end; a bad fd is negative;
+#       a negative length is -22 (EINVAL), with nothing read and the fd where it was
+# An index into a slice of negative length ends the program: slice_read_trap_edges.tcyr. CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/slice.cyr"
+
+fn _sha_field_rows(): i64 {
+    test_group("F: the field helpers");
+    var b[16];
+    var s: [u8] = 0;
+    var t: [u8] = 0;
+    assert_eq(slice_is_null(&s) + slice_is_empty(&s), 2, "F a fresh slice is null and empty");
+    assert_eq(slice_set(&s, &b, 16), 0, "F slice_set answers 0");
+    assert_eq(slice_ptr(&s), &b, "F slice_ptr");
+    assert_eq(slice_len(&s), 16, "F slice_len");
+    assert_eq(slice_is_null(&s) + slice_is_empty(&s), 0, "F it is neither null nor empty");
+    assert_eq(slice_eq(&s, &t), 0, "F slice_eq of two that differ");
+    assert_eq(slice_copy(&t, &s), 0, "F slice_copy answers 0");
+    assert_eq(slice_eq(&s, &t), 1, "F and the copy is equal");
+    slice_of(&t, &b, 15);
+    assert_eq(slice_len(&t), 15, "F slice_of stores the length");
+    assert_eq(slice_eq(&s, &t), 0, "F slice_eq: one address and two lengths");
+    slice_of(&t, &b + 1, 16);
+    assert_eq(slice_eq(&s, &t), 0, "F slice_eq: one length and two addresses");
+    slice_set(&t, &b, 0);
+    assert_eq(slice_is_empty(&t), 1, "F a length of 0 is empty");
+    assert_eq(slice_is_null(&t), 0, "F and not null");
+    slice_zero(&s);
+    assert_eq(slice_ptr(&s) + slice_len(&s), 0, "F slice_zero clears both");
+    var text = "four";
+    slice_from_cstr(&s, text);
+    assert_eq(slice_ptr(&s), text, "F slice_from_cstr takes the text's address");
+    assert_eq(slice_len(&s), 4, "F and its length without the NUL");
+    slice_from_buf(&s, &b, 7);
+    assert_eq(slice_ptr(&s), &b, "F slice_from_buf takes the address");
+    assert_eq(slice_len(&s), 7, "F and the length");
+    var v = vec_new();
+    vec_push(v, 11);
+    vec_push(v, 22);
+    vec_push(v, 33);
+    var w: [i64] = 0;
+    assert_eq(vec_as_slice(&w, v), 0, "F vec_as_slice answers 0");
+    assert_eq(slice_len(&w), 3, "F it has the vec's length");
+    assert_eq(w[2], 33, "F and its elements");
+    return 0;
+}
+
+fn _sha_unchecked_rows(): i64 {
+    test_group("U G: the getters");
+    var z[32];
+    for (var i = 0; i < 32; i += 1) { store8(&z + i, 0x81 + i); }        # every element's top bit is set
+    var s: [u8] = 0;
+    slice_set(&s, &z, 32);
+    assert_eq(slice_unchecked_get_1(&s, 0), 0x81, "U _1 the first byte, zero-extended");
+    assert_eq(slice_unchecked_get_1(&s, 5), 0x86, "U _1 the sixth");
+    assert_eq(slice_unchecked_get_1(&s, 31), 0xA0, "U _1 the last");
+    slice_set(&s, &z, 16);
+    assert_eq(slice_unchecked_get_2(&s, 0), 0x8281, "U _2 the first pair, zero-extended");
+    assert_eq(slice_unchecked_get_2(&s, 3), 0x8887, "U _2 the fourth");
+    assert_eq(slice_unchecked_get_2(&s, 15), 0xA09F, "U _2 the last");
+    slice_set(&s, &z, 8);
+    assert_eq(slice_unchecked_get_4(&s, 0), 0x84838281, "U _4 the first four, zero-extended");
+    assert_eq(slice_unchecked_get_4(&s, 2), 0x8C8B8A89, "U _4 the third");
+    assert_eq(slice_unchecked_get_4(&s, 7), 0xA09F9E9D, "U _4 the last");
+    slice_set(&s, &z, 4);
+    assert_eq(slice_unchecked_get_8(&s, 0), 0x8887868584838281, "U _8 the first eight");
+    assert_eq(slice_unchecked_get_8(&s, 1), 0x908F8E8D8C8B8A89, "U _8 the second");
+    assert_eq(slice_unchecked_get_8(&s, 3), 0xA09F9E9D9C9B9A99, "U _8 the last");
+    slice_set(&s, &z, 2);
+    assert_eq(slice_unchecked_get_16(&s, 0), &z, "U _16 is the first element's address");
+    assert_eq(slice_unchecked_get_16(&s, 1), &z + 16, "U _16 and the second's");
+    slice_set(&s, &z, 32);
+    assert_eq(slice_get_be(&s, 31, 1), 0xA0, "G one byte, the last");
+    assert_eq(slice_get_be(&s, 1, 3), 0x828384, "G three bytes, the first of them the top one");
+    assert_eq(slice_get_be(&s, 24, 8), 0x999A9B9C9D9E9FA0, "G eight bytes");
+    return 0;
+}
+
+# slice_copy_bytes and slice_eq_bytes over two buffers of eight 7s and eight 9s, with these lengths: what they
+# answered, and how many of the 16 bytes are no longer what they were.
+var _sha_copied = 0;
+var _sha_equal = 0;
+var _sha_changed = 0;
+fn _sha_pair(dn, sn): i64 {
+    var d[8];
+    var f[8];
+    memset(&d, 7, 8);
+    memset(&f, 9, 8);
+    var ds: [u8] = 0;
+    var fs: [u8] = 0;
+    slice_set(&ds, &d, dn);
+    slice_set(&fs, &f, sn);
+    _sha_equal = slice_eq_bytes(&ds, &fs);
+    _sha_copied = slice_copy_bytes(&ds, &fs);
+    _sha_changed = 0;
+    for (var i = 0; i < 8; i += 1) {
+        if (load8(&d + i) != 7) { _sha_changed += 1; }
+        if (load8(&f + i) != 9) { _sha_changed += 1; }
+    }
+    return 0;
+}
+
+fn _sha_negative_rows(): i64 {
+    test_group("N Z: a length below 0, and 0");
+    _sha_pair(0 - 5, 0 - 5);
+    assert_eq(_sha_copied, 0, "N slice_copy_bytes of -5 and -5 answers 0 (-5 before)");
+    assert_eq(_sha_equal, 0, "N slice_eq_bytes of -5 and -5 answers 0 (1 before)");
+    assert_eq(_sha_changed, 0, "N and no byte changed");
+    _sha_pair(8, 0 - 1);
+    assert_eq(_sha_copied, 0, "N slice_copy_bytes from a length of -1 answers 0");
+    assert_eq(_sha_equal, 0, "N slice_eq_bytes of 8 and -1 answers 0");
+    assert_eq(_sha_changed, 0, "N and no byte changed (from -1)");
+    _sha_pair(0 - 1, 8);
+    assert_eq(_sha_copied, 0, "N slice_copy_bytes to a length of -1 answers 0");
+    assert_eq(_sha_changed, 0, "N and no byte changed (to -1)");
+    _sha_pair(1 << 63, 1 << 63);
+    assert_eq(_sha_copied, 0, "N slice_copy_bytes of -2^63 answers 0");
+    assert_eq(_sha_equal, 0, "N slice_eq_bytes of -2^63 answers 0");
+    var b[8];
+    var s: [u8] = 0;
+    slice_set(&s, &b, 0 - 1);
+    assert_eq(slice_eq_bytes(&s, &s), 0, "N a slice of length -1 is not equal to itself");
+    assert_eq(slice_len(&s), 0 - 1, "N slice_set stores the -1 it was given");
+    _sha_pair(0, 0);
+    assert_eq(_sha_copied, 0, "Z two empty slices: nothing to copy");
+    assert_eq(_sha_equal, 1, "Z and they are equal");
+    _sha_pair(8, 3);
+    assert_eq(_sha_copied, 3, "Z a copy still takes the shorter length");
+    assert_eq(_sha_changed, 3, "Z and that many bytes");
+    return 0;
+}
+
+fn _sha_read_rows(): i64 {
+    test_group("R: sys_read_slice");
+    var name = test_scratch("slice_helpers_all");
+    assert_eq(file_write_all(name, "0123456789", 10), 10, "R the file is written (the premise)");
+    var fd = file_open(name, O_RDONLY, 0);
+    var b[16];
+    memset(&b, 46, 16);
+    var s: [u8] = 0;
+    slice_set(&s, &b, 0 - 1);
+    assert_eq(sys_read_slice(fd, &s), 0 - 22, "R a length of -1 is -22");
+    slice_set(&s, &b, 0 - 4294967292);
+    assert_eq(sys_read_slice(fd, &s), 0 - 22, "R a length of 4 - 2^32 is -22 (4 bytes read before on Windows)");
+    assert_eq(memeq(&b, "................", 16), 1, "R and nothing was written");
+    slice_set(&s, &b, 7);
+    assert_eq(sys_read_slice(fd, &s), 7, "R the first seven, from the file's start");
+    assert_eq(memeq(&b, "0123456.........", 16), 1, "R and not one byte past s.len");
+    assert_eq(sys_read_slice(fd, &s), 3, "R then the three that are left");
+    assert_eq(memeq(&b, "7893456.........", 16), 1, "R at the slice's start");
+    assert_eq(sys_read_slice(fd, &s), 0, "R then 0, the end");
+    file_close(fd);
+    assert_lt(sys_read_slice(0 - 1, &s), 0, "R fd -1 is negative");
+    xunlink(name);
+    return 0;
+}
+
+alloc_init();
+_sha_field_rows();
+_sha_unchecked_rows();
+_sha_negative_rows();
+_sha_read_rows();
+var r = assert_summary();
+sys_exit(r);

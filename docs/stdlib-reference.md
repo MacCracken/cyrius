@@ -179,7 +179,7 @@ after the first statement uses the helper API.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place |
+| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place. A negative `len` is stored as given: such a slice has no element, and every index into it ends the program (exit 134) |
 | `slice_of` | `slice_of(&s, ptr, len) → 0` | Builder alias for `slice_set` |
 | `slice_ptr` | `slice_ptr(&s) → ptr` | Read .ptr field |
 | `slice_len` | `slice_len(&s) → len` | Read .len field |
@@ -195,9 +195,9 @@ after the first statement uses the helper API.
 | `_slice_idx_get_W(&s, i)` | width 1/2/4/8/16 | Bounds-checked sized load (used by `s[i]` lowering) |
 | `_slice_idx_addr(&s, i, w)` | width 1/2/4/8 | Bounds-checked element address (used by `s[i] = v`, `s[i] OP= v` and a signed `s[i]`, 6.7.8) |
 | `slice_unchecked_get_W(&s, i)` | width 1/2/4/8/16 | Same as above, no bounds check |
-| `sys_read_slice` | `sys_read_slice(fd, &s) → n` | `sys_read` taking a slice (v5.8.18) |
-| `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with min-length cap (v5.8.18) |
-| `slice_eq_bytes` | `slice_eq_bytes(&a, &b) → 0/1` | Content equality, length-mismatch is unequal (v5.8.18) |
+| `sys_read_slice` | `sys_read_slice(fd, &s) → n/-errno` | `sys_read` taking a slice (v5.8.18); -22 for a negative length (6.8.3) |
+| `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with min-length cap (v5.8.18); 0 and nothing copied for a negative length (6.8.3) |
+| `slice_eq_bytes` | `slice_eq_bytes(&a, &b) → 0/1` | Content equality, length-mismatch is unequal (v5.8.18), and so is a negative length (6.8.3) |
 
 ### vec.cyr
 
