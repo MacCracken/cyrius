@@ -773,7 +773,9 @@ fn async_connect(rt, addr, port): i64 {
 fn _async_accept_task(ctx): i64 {
     if (load64(ctx) == 0) {
         store64(ctx, 1);
-        async_wait_fd(load64(ctx + 8), load64(ctx + 16));   # park on the listen fd (EPOLLIN)
+        # An fd the reactor cannot watch (closed, a file) is no listener. ⛔ The task was then done with the result
+        # 0, which is an fd. CHANGELOG [6.8.3]
+        if (async_wait_fd(load64(ctx + 8), load64(ctx + 16)) < 0) { return 0 - 1; }   # EPOLLIN
         return 0;
     }
     # woken (a connection is pending): accept it. x86 accept=43; aarch64 202 via ESYSXLAT.
@@ -795,13 +797,14 @@ fn async_accept(rt, listen_fd): i64 {
     return async_spawn(rt, &_async_accept_task, ctx);
 }
 
-# Reactor socket recv task: park on the fd's read-readiness, then read once into buf.
+# Reactor socket recv task: park on the fd's read-readiness, then read once into buf. An fd the
+# reactor cannot watch (a regular file, a closed fd) is read at once: the file's bytes, or -EBADF.
+# ⛔ The task was then done with the result 0, "end of file". CHANGELOG [6.8.3]
 # ctx = { step, fd, buf, len, rt }.
 fn _async_recv_task(ctx): i64 {
     if (load64(ctx) == 0) {
         store64(ctx, 1);
-        async_wait_fd(load64(ctx + 32), load64(ctx + 8));      # park on EPOLLIN
-        return 0;
+        if (async_wait_fd(load64(ctx + 32), load64(ctx + 8)) == 0) { return 0; }   # EPOLLIN
     }
     # At most 1 GiB per request (lib/io.cyr's _io_rw_chunk), as every peer: one over INT_MAX is
     # -EINVAL on macOS and a DWORD on Windows. CHANGELOG [6.7.19]
@@ -830,13 +833,13 @@ fn _async_io_spawn(rt, fp, fd, buf, len): i64 {
     return async_spawn(rt, fp, ctx);
 }
 
-# Reactor socket send task: park on the fd's write-readiness, then write once from buf.
+# Reactor socket send task: park on the fd's write-readiness, then write once from buf; at once on an
+# fd the reactor cannot watch, as the recv task.
 # ctx = { step, fd, buf, len, rt }.
 fn _async_send_task(ctx): i64 {
     if (load64(ctx) == 0) {
         store64(ctx, 1);
-        async_wait_writable(load64(ctx + 32), load64(ctx + 8));   # park on EPOLLOUT
-        return 0;
+        if (async_wait_writable(load64(ctx + 32), load64(ctx + 8)) == 0) { return 0; }   # EPOLLOUT
     }
     # Not a raw SYS_WRITE: a reset peer must answer -EPIPE, never a SIGPIPE kill. CHANGELOG [6.6.16]
     # At most 1 GiB per request, as the recv task. CHANGELOG [6.7.19]
@@ -1201,16 +1204,11 @@ fn _async_retire(rt, t): i64 {
     return kt;
 }
 
-# Deadline sentinel for async_with_timeout — a poll task that parks on the deadline
-# timerfd and completes (→ 1) when it fires. ctx = { step, tfd, rt }.
-fn _async_timeout_sentinel(ctx): i64 {
-    if (load64(ctx) == 0) {
-        store64(ctx, 1);
-        async_wait_fd(load64(ctx + 16), load64(ctx + 8));   # park on the timerfd
-        return 0;
-    }
+# Deadline sentinel for async_with_timeout, which parks it on the deadline's timerfd: it runs
+# when that has fired, and completes (→ 1).
+fn _async_timeout_sentinel(tfd): i64 {
     var buf[8];
-    syscall(SYS_READ, load64(ctx + 8), &buf, 8);            # drain the expiration
+    syscall(SYS_READ, tfd, &buf, 8);                        # drain the expiration
     return 1;
 }
 
@@ -1218,9 +1216,10 @@ fn _async_timeout_sentinel(ctx): i64 {
 # Returns 1 if the task completed in time (its result is then available via
 # task_join(rt, handle) or the handle's result slot), 0 if the deadline fired first
 # (the still-pending task is retired — it will not run again; an async_spawn_process
-# handle's child tree is ended and reaped before this returns, 6.6.11), or -1 if the timerfd
-# could not be created. Races the task against a timerfd sentinel on the reactor;
-# does NOT close the runtime. `ms <= 0` is a deadline that has already passed: the handle
+# handle's child tree is ended and reaped before this returns, 6.6.11), or -1 if the deadline
+# could not be armed: no timerfd, no memory, a reactor that cannot watch it. On -1 nothing was run
+# and the handle is as it was: it can be joined, or tried again. Races the task against a timerfd
+# sentinel on the reactor; does NOT close the runtime. `ms <= 0` is a deadline that has already passed: the handle
 # still gets the steps that are READY now, but nothing that parks (6.6.11 — it hung).
 # v6.4.35 (P1 — tokio's `timeout(future, dur)`).
 fn async_with_timeout(rt, handle, ms): i64 {
@@ -1228,15 +1227,21 @@ fn async_with_timeout(rt, handle, ms): i64 {
     if (load64(handle + 16) == TASK_DONE) { return 1; }
     var tfd = _async_timerfd(ms, 0);
     if (tfd < 0) { return 0 - 1; }
-    var sctx = alloc_via(load64(rt + 32), 24);      # rt's allocator (arena-reclaimable)
     # Out of memory: -1, like a failed timerfd. With no sentinel, `_async_pump(rt, handle, 0)`
     # would wait for the handle alone — a deadline that never fires. CHANGELOG [6.6.10]
-    if (sctx == 0) { syscall(SYS_CLOSE, tfd); return 0 - 1; }
-    store64(sctx, 0);
-    store64(sctx + 8, tfd);
-    store64(sctx + 16, rt);
-    var sentinel = async_spawn(rt, &_async_timeout_sentinel, sctx);
+    var sentinel = async_spawn(rt, &_async_timeout_sentinel, tfd);
     if (sentinel == 0) { syscall(SYS_CLOSE, tfd); return 0 - 1; }
+    # It is parked here, before any task runs. ⛔ It parked itself at its first run, and when the reactor
+    # refused, it was done at once: the deadline counted as passed, and the handle was retired. CHANGELOG [6.8.3]
+    var prev = load64(rt + 40);
+    store64(rt + 40, sentinel);
+    var armed = async_wait_fd(rt, tfd);
+    store64(rt + 40, prev);
+    if (armed < 0) {
+        store64(sentinel + 16, TASK_DONE);
+        syscall(SYS_CLOSE, tfd);
+        return 0 - 1;
+    }
     _async_pump(rt, handle, sentinel);
     # snapshot the winner BEFORE retiring (retire marks the loser DONE, which would
     # otherwise make the handle look completed)
@@ -1253,7 +1258,7 @@ fn async_with_timeout(rt, handle, ms): i64 {
 }
 
 # Repeating-timer task for async_interval — parks on an interval timerfd, invokes
-# fp(arg) each tick, and completes when `tok` (a cancel-token cell) is non-zero.
+# fp(arg) each tick, and completes (→ 0) when `tok` (a cancel-token cell) is non-zero.
 # ctx = { step, fp, arg, tfd, rt, tok }.
 fn _async_interval_task(ctx): i64 {
     var tfd = load64(ctx + 24);
@@ -1272,7 +1277,12 @@ fn _async_interval_task(ctx): i64 {
         }
     }
     store64(ctx, 1);
-    async_wait_fd(load64(ctx + 32), tfd);         # park for the next tick
+    # Park for the next tick. A reactor that cannot watch the timer would give none: the interval ends, -1.
+    # ⛔ It ended with 0 and its timer stayed open. CHANGELOG [6.8.3]
+    if (async_wait_fd(load64(ctx + 32), tfd) < 0) {
+        syscall(SYS_CLOSE, tfd);
+        return 0 - 1;
+    }
     return 0;
 }
 
@@ -1309,6 +1319,20 @@ fn async_interval(rt, fp, arg, ms, tok): i64 {
 # reactor via a pidfd (no blocking waitpid); the task result is the exit code.
 # ================================================================
 
+# Reap `pid` (blocking; EINTR retried) and decode: the exit code, or -1 if it did not exit normally
+# or could not be reaped. Only a wait that returned the child's pid wrote the status word: under an
+# inherited SIGCHLD = SIG_IGN the kernel has already reaped it, waitpid fails ECHILD, and the stale
+# stack word decoded as "exit 0" for a child that failed. CHANGELOG [6.6.20]
+fn _async_reap_code(pid): i64 {
+    var sb[8];
+    var w = sys_waitpid(pid, &sb, 0);
+    while (w == 0 - 4) { w = sys_waitpid(pid, &sb, 0); }
+    if (w != pid) { return 0 - 1; }
+    var status = load32(&sb);
+    if (WIFEXITED(status) == 1) { return WEXITSTATUS(status); }
+    return 0 - 1;
+}
+
 # Async subprocess task: on first run fork+exec the child and park on its pidfd
 # (readable when the child exits); on wake reap it and return the exit code as the
 # task result. ctx = { step, path, argv, envp, pid, pidfd, rt }; step 0 = not forked,
@@ -1322,39 +1346,29 @@ fn _async_process_task(ctx): i64 {
             sys_exit(127);                                       # exec failed
         }
         store64(ctx + 32, pid);
+        # With no pidfd (kernel < 5.3, no fd left), or a reactor that cannot watch it, nothing would wake the
+        # task: the child is waited for here, blocking, and the answer is its exit code, as on macOS. ⛔ That
+        # was -1 without a pidfd, and 0 with one nobody watched, the child left unreaped. CHANGELOG [6.8.3]
         var pfd = sys_pidfd_open(pid, 0);
-        if (pfd < 0) {
-            # pidfd_open failed (kernel < 5.3, or the pid raced away). Parking on a
-            # negative fd would deadlock the reactor forever (epoll_wait(-1) on an empty
-            # epfd) and leave the child a zombie — reap it and complete with an error.
-            var rb[8];
-            sys_waitpid(pid, &rb, 0);
-            return 0 - 1;
+        if (pfd < 0) { return _async_reap_code(pid); }
+        if (async_wait_fd(load64(ctx + 48), pfd) < 0) {
+            syscall(SYS_CLOSE, pfd);
+            return _async_reap_code(pid);
         }
         store64(ctx + 40, pfd);
         store64(ctx, 1);
-        async_wait_fd(load64(ctx + 48), pfd);                    # park on the pidfd
         return 0;
     }
-    # wake: the child has exited — reap it (returns at once) and close the pidfd. Only a wait
-    # that returned the child's pid wrote statusbuf: under an inherited SIGCHLD = SIG_IGN the
-    # kernel has already reaped it (the pidfd still wakes us), waitpid fails ECHILD, and the
-    # stale stack word decoded as "exit 0" for a child that failed. Not observed is -1.
-    # CHANGELOG [6.6.20]
-    var cpid = load64(ctx + 32);
-    var statusbuf[8];
-    var w = sys_waitpid(cpid, &statusbuf, 0);
-    while (w == 0 - 4) { w = sys_waitpid(cpid, &statusbuf, 0); }
+    # wake: the child has exited — reap it (returns at once) and close the pidfd.
+    var code = _async_reap_code(load64(ctx + 32));
     syscall(SYS_CLOSE, load64(ctx + 40));
-    if (w != cpid) { return 0 - 1; }
-    var status = load32(&statusbuf);
-    if (WIFEXITED(status) == 1) { return WEXITSTATUS(status); }
-    return 0 - 1;
+    return code;
 }
 
 # Spawn a child process on the reactor: exec `path` with NULL-terminated `argv` and
 # `envp`, non-blocking (the reactor parks on a pidfd until the child exits). Returns
-# a task handle whose result — via task_join(rt, handle) — is the child's exit code.
+# a task handle whose result — via task_join(rt, handle) — is the child's exit code (127
+# when the exec failed), or -1 when it did not exit normally or could not be forked.
 # v6.4.36 (P2 — tokio::process::Command spawn).
 fn async_spawn_process(rt, path, argv, envp): i64 {
     var ctx = alloc_via(load64(rt + 32), 56);       # rt's allocator (arena-reclaimable)
