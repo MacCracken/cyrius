@@ -1241,6 +1241,10 @@ _chk_gate "$ROOT/tests/gates/frontend/closure_capture_narrow_scalar.sh"
 # variable, the note says where to declare it, and no binary is emitted.
 _chk_gate "$ROOT/tests/gates/frontend/toplevel_block_var_scope.sh"
 
+# 6.8.2: a name is its innermost declaration's: a closure's own names and a top-level block's against the consts around
+# them. Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.
+_chk_gate "$ROOT/tests/gates/frontend/one_declaration_per_scope.sh"
+
 # 6.6.6 bite 19f: a function-like `#define` must not change the source every other pass
 # produced. PP_IFDEF_PASS does not copy its filtered output back to input_buf, and
 # PP_MACRO_PASS reads input_buf and writes preprocess_out — so merely HAVING one function-like

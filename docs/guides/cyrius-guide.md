@@ -9911,7 +9911,9 @@ Parameters and any locals declared inside the closure are its own; the
 enclosing function's locals are untouched (so a closure declared after a local
 doesn't clobber it). That holds for every name the body declares: a `var`, a local
 `const`, a `for … in` variable (for the loop only) and each name of a destructure
-`var a, b = f();`. A range's start bound and a collection are read before the loop
+`var a, b = f();`. Each may have the name of a const of the enclosing function (6.8.2: with
+`const y = 7; var g = |y| y + 1;` in an inner block the parameter read 7, a `var y` in the closure
+was "already declared in this scope", and the closure's own `const` stayed declared after it). A range's start bound and a collection are read before the loop
 variable is bound, so `for i in i..5` and `for x in x` read (and capture) the enclosing
 `i` / `x`; a range's end bound reads the loop variable. A `var` binds its name after its
 initializer, and a destructure its names after its right-hand side, so `var a = a + n;`,
@@ -10085,8 +10087,13 @@ fn f(v): i64 {
   above their declaration and in any order (a const defined in terms of itself is refused);
   `pub` / `private` apply as to any declaration, and one top-level name is a const or a global,
   never both. A const and an **enum constant** of one name are allowed, and the last definition wins
-  (§ *Declaring a global twice*, 6.8.2). A local const is visible to the rest of its block like a `var`; a var and a const
-  of one name in one scope are refused, and a closure reads a local const by name.
+  (§ *Declaring a global twice*, 6.8.2).
+- **A local const** is visible to the rest of its block like a `var`, and a closure reads it by name. A const and a
+  variable of one name in one scope are refused, in either order: a `var`, a parameter and, since 6.8.2, a
+  `var` above the const in a top-level block. In an inner block a `var`, a destructure's name
+  or a loop variable hides the const, and so does any name a closure declares; a const context there says *'y' is a
+  variable* (6.8.2: in a top-level block the inner `var` was ignored and `y` read the const, and a `case y:` in a
+  closure, or under a block's `var y`, read the const the variable hides).
 - **Const contexts** take any integer const expression — literals, consts, enum constants,
   `sizeof`, `const fn` calls, arithmetic: a const's value, an array size (top level and in a fn,
   bare or element-typed), `#assert` (any expression since 6.7.2, `&&` / `||` included), a

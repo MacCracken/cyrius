@@ -659,10 +659,10 @@ fn _ce_name(S): i64 {
                 if (_ce_k == 1) { _ce_b32 = FLIT_F32(L64(_lc_tab + lc * 48 + 40)); }
                 return L64(_lc_tab + lc * 48 + 32);
             }
-            if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) {
-                    _ce_badn(S, "", noff, " is a variable - a const context takes only constants");
-                    return 0;
-                } }
+            if (_var_here(S, noff) == 1) {
+                _ce_badn(S, "", noff, " is a variable - a const context takes only constants");
+                return 0;
+            }
         } }
     var ci = _cst_find_at(S, noff, _ce_ti);
     if (ci >= 0) {
@@ -745,7 +745,7 @@ fn _ce_unk(S, noff): i64 {
 var _ce_zpend = 0;   # (token, name) pairs held by the zone scan, a vec made at the first
 # 1 iff `noff` names a variable here (a local, or a global that is not a constant).
 fn _ce_is_var(S, noff): i64 {
-    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 1; } }
+    if (_var_here(S, noff) == 1) { return 1; }
     var vi = _findvar_at(S, noff, _ce_ti);
     if (vi < 0) { return 0; }
     if (GVECP(S, vi) == 1) { return 0; }
@@ -2066,29 +2066,90 @@ fn _cst_vkind(S, vi): i64 {
 }
 
 # ── local consts ──────────────────────────────────────────────────────────────────────────────────
-# `_lc_tab` (6 words): name, scope depth, inline depth, kind, value, float-literal index.
+# `_lc_tab` (6 words): name, scope depth (+ `_lc_enter`'s mark), inline depth, kind, value, float-literal index.
 fn _lc_find(S, name): i64 {
     var i = _lc_n - 1;
     while (i >= _lc_floor) {
         var e = _lc_tab + i * 48;
         if (L64(e + 16) == GIDEP(S)) { if (STREQ(S, L64(e), name) == 1) {
-                # a var of the same name declared at least as deeply hides it
-                if (GINFN(S) == 1) {
-                    var li = FINDLOCAL(S, name);
-                    if (li >= 0) { if (GLDEP(S, li) >= L64(e + 8)) { return 0 - 1; } }
-                }
+                if (_lc_hid(S, i, name) == 1) { return 0 - 1; }
                 return i;
             } }
         i = i - 1;
     }
     return 0 - 1;
 }
+# ⛔ 6.8.2 — A NAME IS THE INNERMOST DECLARATION'S, A LOCAL CONST AMONG THEM. A closure's body counts its scopes from 0
+# again, and the consts of the fn around it stand in the same table, so depths of two bodies were compared: `if (q) {
+# const y = 7; var g = |y| y + 1; .. }` read 7 for the closure's own parameter, a `var y` in the closure was "already
+# declared in this scope", a block in the closure took the const from the rest of the enclosing one (its later `y`
+# undefined, or a global's), and the closure's own consts stayed declared after it. At top level no `var` hid a const at
+# all: `{ const y = 7; { var y = 2; q = y; } }` read 7. `_lc_own` is where this body's consts start; the enclosing fn's,
+# below it, a closure reads by name, unless a variable of its own has the name or one hid the const where the closure
+# starts. CHANGELOG [6.8.2]
+#
+# 1 = a variable hides the const of entry `i`, named `name`.
+fn _lc_hid(S, i, name): i64 {
+    var d = L64(_lc_tab + i * 48 + 8);
+    if (d >= 0x10000000000) { return 1; }
+    if (GINFN(S) != 1) { return _gvs_in(S, name, d); }
+    var li = FINDLOCAL(S, name);
+    if (li < 0) { return 0; }
+    if (i < _lc_own) { return 1; }
+    if (GLDEP(S, li) >= d) { return 1; }   # declared in the const's scope or inside it
+    return 0;
+}
+# A closure's (or a fn instance's) body starts, the enclosing fn's state still in force: each const a variable hides here
+# is marked, the nesting level above bit 40 of its depth word. `r` keeps the two words put back by `_lc_leave`.
+fn _lc_enter(S, r): i64 {
+    store64(r, _lc_own);
+    store64(r + 8, _gvs_lo);
+    _lc_lvl = _lc_lvl + 1;
+    var i = _lc_floor;
+    while (i < _lc_n) {
+        var e = _lc_tab + i * 48;
+        if (L64(e + 8) < 0x10000000000) { if (L64(e + 16) == GIDEP(S)) {
+                if (_lc_hid(S, i, L64(e)) == 1) { S64(e + 8, L64(e + 8) + (_lc_lvl << 40)); }
+            } }
+        i = i + 1;
+    }
+    _lc_own = _lc_n;
+    _gvs_lo = _gvs_lo + GSDEP(S) + 1;
+    return 0;
+}
+fn _lc_leave(r): i64 {
+    _lc_n = _lc_own;   # its consts end with it
+    var i = _lc_floor;
+    while (i < _lc_n) {
+        var e = _lc_tab + i * 48;
+        if ((L64(e + 8) >> 40) == _lc_lvl) { S64(e + 8, L64(e + 8) & 0xFFFFFFFF); }
+        i = i + 1;
+    }
+    _lc_lvl = _lc_lvl - 1;
+    _lc_own = load64(r);
+    _gvs_lo = load64(r + 8);
+    return 0;
+}
+# Where the consts this body declares start.
+fn _lc_base(): i64 {
+    if (_lc_own > _lc_floor) { return _lc_own; }
+    return _lc_floor;
+}
 fn _lc_pop(S, dep): i64 {
-    while (_lc_n > _lc_floor) {
+    while (_lc_n > _lc_base()) {
         if (L64(_lc_tab + (_lc_n - 1) * 48 + 8) < dep) { return 0; }
         _lc_n = _lc_n - 1;
     }
     return 0;
+}
+# 1 = `noff`, read here, is a variable of a fn or a top-level block: a local, one of the fn around a closure (which
+# captures it), a block's. Asked once no local const is the name's (`_lc_find`).
+fn _var_here(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        if (FINDLOCAL(S, noff) >= 0) { return 1; }
+        if (_cl_snap_find(S, noff) >= 0) { return 1; }
+    }
+    return _gvs_in(S, noff, 1);
 }
 # 6.7.14 — the end of an `#inline` / generic body replay (PARSE_FNCALL), whose body ran one scope
 # deeper than the call (`dep` + 1) with no SCOPE_POP: its local consts end with it, as a block's do,
@@ -2180,8 +2241,7 @@ fn _cst_fkind(S, noff): i64 {
         if (lc >= 0) { return _cst_kfk(L64(_lc_tab + lc * 48 + 24)); }
     }
     if (_cst_n == 0) { return 0; }
-    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
-    if (_cl_snap_find(S, noff) >= 0) { return 0; }
+    if (_var_here(S, noff) == 1) { return 0; }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     return _cst_kfk(_cst_vkind(S, vi) - 1);
@@ -2196,7 +2256,7 @@ fn _cst_is_f64(S, noff): i64 { return _cst_fkind(S, noff) == 1; }
 fn _cst_named(S, noff): i64 {
     if (_lc_n > 0) { if (_lc_find(S, noff) >= 0) { return 1; } }
     if (_cst_n == 0) { return 0; }
-    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
+    if (_var_here(S, noff) == 1) { return 0; }
     if (_vcst_ix(S, _findvar_core(S, noff)) >= 0) { return 1; }
     return 0;
 }
@@ -2423,33 +2483,30 @@ fn _lc_dup_check(S, name, ti): i64 {
     if (GINFN(S) == 1) {
         var li = FINDLOCAL(S, name);
         if (li >= 0) { if (GLDEP(S, li) == GSDEP(S)) { dup = 1; } }
-    }
-    var i = _lc_n - 1;
-    while (i >= _lc_floor) {
-        var e = _lc_tab + i * 48;
-        if (L64(e + 8) == GSDEP(S)) { if (L64(e + 16) == GIDEP(S)) { if (STREQ(S, L64(e), name) == 1) { dup = 1; } } }
-        i = i - 1;
-    }
+    } elif (_gvs_in(S, name, GSDEP(S)) == 1) { dup = 1; }   # 6.8.2: and in a top-level block
+    if (_lc_dup_ix(S, name) >= 0) { dup = 1; }
     if (dup == 1) {
         _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`
         _bnd_err_at(S, ti, "", name, " is already declared in this scope", 0 - 1);
     }
     return 0;
 }
-# PARSE_VAR's side: a `var` named like a local const of the same scope.
-fn _lc_var_dup(S, name): i64 {
-    if (_lc_n == 0) { return 0; }
+# The local const `name` of the scope at the cursor: its `_lc_tab` index, or -1. CHANGELOG [6.8.2]
+fn _lc_dup_ix(S, name): i64 {
     var i = _lc_n - 1;
-    while (i >= _lc_floor) {
+    while (i >= _lc_base()) {
         var e = _lc_tab + i * 48;
-        if (L64(e + 8) == GSDEP(S)) { if (L64(e + 16) == GIDEP(S)) { if (STREQ(S, L64(e), name) == 1) {
-                    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`
-                    ERR_IDENT(S, "", name, " is already declared in this scope (a const)", 0 - 1);
-                    return 1;
-                } } }
+        if (L64(e + 8) == GSDEP(S)) { if (L64(e + 16) == GIDEP(S)) { if (STREQ(S, L64(e), name) == 1) { return i; } } }
         i = i - 1;
     }
-    return 0;
+    return 0 - 1;
+}
+# The other side: a `var` named like a local const of the same scope.
+fn _lc_var_dup(S, name): i64 {
+    if (_lc_dup_ix(S, name) < 0) { return 0; }
+    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`
+    ERR_IDENT(S, "", name, " is already declared in this scope (a const)", 0 - 1);
+    return 1;
 }
 
 # ── const contexts the parser reads twice: a `case` label (the switch's pre-scan, then its body
