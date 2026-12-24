@@ -176,14 +176,6 @@ fn _gr_mac(detached): i64 {
 fn main(): i64 {
     alloc_init();
 
-    #ifndef CYRIUS_TARGET_CX
-    test_group("a thread with its guard page runs, and its join answers 0");
-    var t = thread_create(&_gr_body, 41);
-    assert_neq(t, 0, "thread_create starts it");
-    assert_eq(thread_join(t), 0, "thread_join waits for it");
-    assert_eq(atomic_load(&_gr_ran), 41, "it ran");
-    #endif
-
     test_group("a thread whose guard page cannot be set is refused, and nothing stays mapped");
     var made = 0;
     #ifdef CYRIUS_TARGET_LINUX
@@ -214,6 +206,16 @@ fn main(): i64 {
     #endif
     #endif
     if (made == 0) { assert_skip("mprotect refused: this target's threads get no guard page from the library"); }
+
+    # After the refusal rows: on x86 macOS a joined thread's stack is unmapped by the thread itself, a moment
+    # after its join, and _gr_next would see it go.
+    #ifndef CYRIUS_TARGET_CX
+    test_group("a thread with its guard page runs, and its join answers 0");
+    var t = thread_create(&_gr_body, 41);
+    assert_neq(t, 0, "thread_create starts it");
+    assert_eq(thread_join(t), 0, "thread_join waits for it");
+    assert_eq(atomic_load(&_gr_ran), 41, "it ran");
+    #endif
 
     #ifdef CYRIUS_TARGET_WIN
     test_group("Windows: thread_join answers -1 for a handle it cannot wait on, and leaves it open");
