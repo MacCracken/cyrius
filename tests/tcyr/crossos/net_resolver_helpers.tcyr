@@ -16,6 +16,7 @@
 #       against /sys/class/net/<name>/ifindex, the kernel's other answer
 #   F   the four file readers over fixtures: one family, both, CRLF, a line over 1 KiB, no final
 #       newline, comments, zones that name an interface and zones that name none
+#   R   a read that fails is not the end of the file: the half line in hand is no line (6.8.3)
 #   S   the scope is the u32 at +24 (each target's own family bytes before it); -1 is refused
 #   W   a link-local address on this host: a datagram, a connected datagram socket and a TCP connect
 #       reach it WITH its scope; on Linux both connects fail without it (a sendto of one's own
@@ -35,6 +36,7 @@ include "lib/io.cyr"
 include "lib/fs.cyr"
 include "lib/net.cyr"
 include "lib/assert.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
 
 # Pack a.b.c.d the way sock_connect wants it (network byte order in memory).
 fn _rh_ip(a, b, c, d): i64 { return a | (b << 8) | (c << 16) | (d << 24); }
@@ -308,6 +310,43 @@ fn _rh_conf_rows(): i64 {
     return 0;
 }
 
+# R. The file is a FIFO whose writer, a forked child, has written half of a line when the reader's next read fails:
+# SIGALRM ends it with EINTR, the one read error a test can order everywhere. The scan took it for the end of the file
+# and judged "10.4.4.4 half", so a name of which the line holds only the beginning got its address. CHANGELOG [6.8.3]
+fn _rh_read_error_rows(): i64 {
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    test_group("6.8.3 — R: a read that fails drops the half line in hand");
+    assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
+    var path = test_scratch("cy683_fifo");
+    var cut = 1;
+    while (cut >= 0) {
+        xunlink(path);
+        assert_eq(sys_mknodat(AT_FDCWD, path, 4096 | 384, 0), 0, "a FIFO");
+        var kid = sys_fork();
+        if (kid == 0) {
+            var fd = sys_open(path, O_WRONLY, 0);
+            sys_write(fd, "10.4.4.4 half", 13);
+            _si_nap(150);
+            if (cut == 1) { sys_kill(sys_getppid(), 14); _si_nap(150); }
+            sys_exit(0);
+        }
+        assert(kid > 0, "fork");
+        if (kid < 0) { cut = 0; }
+        else {
+            var got = net_hosts_ipv4(path, "half");
+            if (cut == 1) { assert_eq(got, 0 - 1, "R1 a line cut by a failed read is no line"); }
+            else { assert_eq(got, _rh_ip(10, 4, 4, 4), "R2 the same bytes at the end of the file are its last line"); }
+            _si_reap(kid);
+        }
+        cut = cut - 1;
+    }
+    xunlink(path);
+    #endif
+    #endif
+    return 0;
+}
+
 fn _rh_scope_rows(): i64 {
     test_group("6.7.22 — S: sockaddr_in6_scoped");
     var ll[16];
@@ -478,6 +517,7 @@ _rh_parse_rows();
 _rh_index_rows();
 _rh_hosts_rows();
 _rh_conf_rows();
+_rh_read_error_rows();
 _rh_scope_rows();
 #ifdef CYRIUS_TARGET_WIN
 println("  skip: W — Windows: the scoped send and connect rows need a POSIX socket surface");
