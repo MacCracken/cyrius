@@ -38,12 +38,25 @@
 #       turns, and a call counts its fn's instructions (the digest both end in is left out). A column calls nothing: its
 #       splats are inlined.
 #       docs/development/issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md
+#   (9) 6.8.2: 16-byte vectors in the class, x86's (13b) and (13c) of float_temporaries_in_xmm.sh. Each `_r` fn of $ROW's
+#       `vec_row` and `vreg_row` names v16-v31 and moves fewer vectors through the frame than its twin `_m` (the same
+#       code, its vectors' addresses taken). A vector no move reads is stored nowhere (`vunread`), one copied word by word
+#       names no class register (`vcopy`), one whose upper word is read alone keeps its store (`vhi`).
+#  (10) the moves that go. A fn whose vectors all fit moves none through the frame, a batch kernel's `fmla` or lanes put
+#       in one at a time between them (the kernel's own operands do go there). `vprod_r` reads its registers in place (O)
+#       and makes its results there (V). `vchain_r` writes one vector three times a turn and moves nothing into v16-v31
+#       but its two parameters. The knobs: PICKER_CAP=0 names no v16-v31 in the whole of $ROW, DUMP=1 prints a vector's.
 #
 # MUTATION PROOF (programs/dev/mutate.cyr): the landing ignored (S1 across an if-expression's join, 4, 5); a call not
 # recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's
 # target not walked for an operand's deadness (it then proves less, 1); the knobs unread by the cross or native fork (6);
 # a compare's left operand not walked, a tail call's placeholder `b` followed (7); the struct operator's right operand
-# copied in the replay, not read in place (2: the 1.25x line, 109 / 80).
+# copied in the replay, not read in place (2: the 1.25x line, 109 / 80). Vectors (6.8.2): the class off for them, or a
+# whole move not counted as a reference, so none may have a register (9); the upper word's own reference ignored (5); a
+# product's operation bits read as a register's number, so no interval may hold one (9); the v0 a `ret` reads taken for
+# dead, a branch that lands between two words ignored by V or by O, a register written before the word between has read
+# it, a result made in vR though v0 is read after, a store taken for a write of the register it stores (5); V off, the
+# overwritten store kept (10).
 # mutant: landing_ignored src/backend/aarch64/emit.cyr _a64fr_tidy "if (q > lo) { if (_a64fr_landed(q) == 0) {" => "if (q > lo) { if (1 == 1) {" -> "(4) lnd"
 # mutant: call_unrecorded src/backend/aarch64/emit.cyr _a64fr_word "    if ((w & 0xFC000000) == 0x94000000) { vec_push(_frs_calls, p); return 0; }" => "    if ((w & 0xFC000000) == 0x94000000) { return 0; }" -> "(4) rc"
 # mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "            return _a64fr_ref(0 - imm, 1, nslot);" => "            return 0;" -> "(4) ad"
@@ -51,12 +64,25 @@
 # mutant: branch_unwalked src/backend/aarch64/emit.cyr _a64fr_dd "                vec_push(_a64fr_stk, tg);\n" => "                return 0;\n" -> "(1) f64"
 # mutant: op_rhs_copied_a64 src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (TOKTYP(S, rb) != 2) { return 0 - 1; }" => "    return 0 - 1;" -> "(2) opinl / f64"
 # mutant: knobs_unread src/main_aarch64.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) PICKER_CAP=0"
-# mutant: fcmp_left_unwalked src/backend/aarch64/emit.cyr _a64fr_opnd "if ((w & 0x5F203C00) == 0x1E202000 || (w & 31) != x) {" => "if ((w & 31) != x) {" -> "(7) fcc"
+# mutant: fcmp_left_unwalked src/backend/aarch64/emit.cyr _a64fr_opnd "if (_a64fr_rdkeep(w) == 1 || (w & 31) != x) {" => "if ((w & 31) != x) {" -> "(7) fcc"
 # mutant: tail_b_followed src/backend/aarch64/emit.cyr _a64fr_dd "        if (tg == q) { return 0; }\n" => "" -> "(7) ftc"
 # mutant: knobs_unread_native src/main_aarch64_native.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) src/main_aarch64_native.cyr"
 # mutant: vec_direct_off src/backend/aarch64/emit.cyr - "var _BACKEND_VEC_IN_PLACE = 1;" => "var _BACKEND_VEC_IN_PLACE = 0;" -> "(8) the f32v4 column product"
 # mutant: splat_called lib/simd.cyr - "#ifdef CYRIUS_ARCH_AARCH64\n#inline\n#endif\nfn f32v4_splat(" => "fn f32v4_splat(" -> "(8) vprod_r"
-# CHANGELOG [6.8.0]
+# mutant: vec_class_off src/backend/aarch64/emit.cyr EFREG_VEC "fn EFREG_VEC(S): i64 { return 1; }" => "fn EFREG_VEC(S): i64 { return 0; }" -> "(9) vprod_r"
+# mutant: vec_move_uncounted src/backend/aarch64/emit.cyr _a64fr_qref "    _frs_set(3, li, _frs_get(3, li) + 1);\n" => "" -> "(9) vprod_r"
+# mutant: filler_ignored src/frontend/parse/fn/body_pass.cyr _fr_vec_ok "if (_frs_get(3, li - 1) == 0) {" => "if (1 == 1) {" -> "(5) aarch64"
+# mutant: op_bits_a_register src/backend/aarch64/emit.cyr _a64fr_hi16 "    if ((w & 0x9F200400) == 0x0E200400) { return _a64fr_ge16(rd, rn, rm, 0); }" => "" -> "(9) vprod_r"
+# mutant: lanes_a_register src/backend/aarch64/emit.cyr _a64fr_hi16 "    if ((w & 0x9FE08400) == 0x0E000400) { return _a64fr_ge16(rd, rn, 0, 0); }" => "" -> "(10) vlanes_r"
+# mutant: ret_v0_dead src/backend/aarch64/emit.cyr _a64fr_dd "if (x < _a64fr_rv) { return 0; } return 1;" => "return 1;" -> "(5) aarch64"
+# mutant: vec_landing_ignored src/backend/aarch64/emit.cyr _a64fr_vst "if (o <= lo || _a64fr_landed(o) == 1) {" => "if (o <= lo) {" -> "(5) aarch64"
+# mutant: opnd_landing_ignored src/backend/aarch64/emit.cyr _a64fr_opnd "if (o >= hi || _a64fr_landed(o) == 1) {" => "if (o >= hi) {" -> "(5) aarch64"
+# mutant: register_taken_early src/backend/aarch64/emit.cyr _a64fr_vst "if (_a64fr_fuse(w, x) != 0 || _a64fr_fuse(w, r) != 0) {" => "if (_a64fr_fuse(w, x) != 0) {" -> "(5) aarch64"
+# mutant: v0_read_after src/backend/aarch64/emit.cyr _a64fr_vst "            if (_a64fr_ddead(q + 4, x, hi) == 0) { return 0; }\n" => "" -> "(5) aarch64"
+# mutant: store_a_write src/backend/aarch64/emit.cyr _a64fr_rdkeep " || (w & 0x0A000000) == 0x08000000) {" => ") {" -> "(5) aarch64"
+# mutant: result_moved src/backend/aarch64/emit.cyr _a64fr_vmade "if (k == 1 || k == 2) { return 1; }" => "" -> "(10) vprod_r"
+# mutant: overwritten_store_kept src/backend/aarch64/emit.cyr _a64fr_vtidy "    if (_a64fr_ddead(q + 4, d, hi) == 1) { _a64fr_nop(q); }\n" => "" -> "(10) vchain_r"
+# CHANGELOG [6.8.0] [6.8.2]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$R/build/cycc"}
@@ -80,7 +106,7 @@ chmod +x "$T/cca"
 ROW=tests/tcyr/crossos/float_locals_in_registers.tcyr
 [ -f "$ROW" ] || { echo "FAIL: $G: $ROW is missing"; exit 1; }
 N=$(grep -cE '^[[:space:]]*(assert(_[a-z]+)?|eq)\(' "$ROW")
-[ "$N" -ge 60 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 60) - rows were lost"; exit 1; }
+[ "$N" -ge 95 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 95) - rows were lost"; exit 1; }
 
 # fn <name> of <syms>: "<lo> <hi>" (the next symbol's address), or nothing
 span() { awk -v f="$1" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2"; }
@@ -395,6 +421,49 @@ if CYRIUS_SYMS="$T/v.syms" "$T/cca" < "$ROW" > "$T/v" 2> "$T/v.err" && [ -s "$T/
     else bad "(8) cannot count the products (vprod_r '$1', sprod_v '$3')"; fi
 else
     bad "(8) $ROW does not compile for aarch64: $(grep -m1 '^error' "$T/v.err")"
+fi
+# ── rows 9, 10: 16-byte vectors in the class (6.8.2) ───────────────────────────────────────────────
+# vn <fn> <pattern>: how many of its instructions in `$T/v` match
+vn() { fdis "$1" "$T/v" "$T/v.syms" | grep -cE "$2" || true; }
+VV='[vq](1[6-9]|2[0-9]|3[01])([^0-9]|$)'                 # a class register, as a vector
+VF='(ld|st)u?r[ 	]+q[0-9]+, \[x(29|9)[],]'              # a vector's move at a frame slot (x9: a far one's address)
+if [ -s "$T/v" ]; then
+    for f in vprod vacc vpar vcall vbr vint vnan vmany vwide vmix vret vjoin vtake vchain vkern vlanes vhalf vstore; do
+        x=$(vn "${f}_r" "$VV"); mr=$(vn "${f}_r" "$VF"); mm=$(vn "${f}_m" "$VF")
+        if [ "$x" -gt 0 ] && [ "$mr" -lt "$mm" ]; then ok "(9) ${f}_r: $x instructions name v16-v31; $mr frame moves of a vector, its twin $mm"
+        else bad "(9) ${f}_r: $x instructions name v16-v31 (want > 0); $mr frame moves of a vector (want fewer than its twin's $mm)"; fi
+    done
+    st=$(vn vunread 'stu?r[ 	]+q[0-9]+, '); n=$(vn vunread .)
+    if [ "$st" = 0 ] && [ "$n" -gt 0 ]; then ok "(9) vunread: a vector no move reads is stored nowhere"
+    else bad "(9) vunread: $st vector stores in $n instructions (want 0: no move reads them)"; fi
+    x=$(vn vcopy "$VV"); n=$(vn vcopy "$VF")
+    if [ "$x" = 0 ] && [ "$n" -gt 0 ]; then ok "(9) vcopy: a word-by-word copy keeps its vectors in memory"
+    else bad "(9) vcopy: $x instructions name v16-v31 (want 0: its words are moved one at a time), $n frame moves of a vector (want > 0)"; fi
+    st=$(vn vhi 'stu?r[ 	]+q[0-9]+, \[x29')
+    if [ "$st" -ge 1 ]; then ok "(9) vhi: a vector whose upper word is read alone keeps its store"
+    else bad "(9) vhi: no vector store to the frame (want >= 1: its upper word is read there)"; fi
+    for f in vpar vbr vmix vret vjoin vchain vlanes; do
+        n=$(vn "${f}_r" "$VF"); x=$(vn "${f}_r" "$VV")
+        if [ "$n" = 0 ] && [ "$x" -gt 0 ]; then ok "(10) ${f}_r: no vector goes through the frame"
+        else bad "(10) ${f}_r: $n frame moves of a vector (want 0), $x instructions name v16-v31 (want > 0)"; fi
+    done
+    o=$(vn vprod_r 'f(mul|add)[ 	]+v[0-9]+\.4s, (v[0-9]+\.4s, )?v(1[6-9]|2[0-9]|3[01])\.4s')
+    v=$(vn vprod_r '(f(mul|add)|dup)[ 	]+v(1[6-9]|2[0-9]|3[01])\.4s')
+    if [ "$o" -ge 5 ] && [ "$v" -ge 6 ]; then ok "(10) vprod_r: $o operations read a register in place, $v words make their result in one"
+    else bad "(10) vprod_r: $o operations read a register in place (want >= 5), $v words make their result in one (want >= 6)"; fi
+    n=$(vn vchain_r 'mov[ 	]+v(1[6-9]|2[0-9]|3[01])\.16b')
+    if [ "$n" = 2 ]; then ok "(10) vchain_r: its two parameters are moved into v16-v31, and nothing else"
+    else bad "(10) vchain_r: $n moves into v16-v31 (want 2, its parameters: a store the next one writes over is not made)"; fi
+    if CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_SYMS="$T/v0.syms" "$T/cca" < "$ROW" > "$T/v0" 2> "$T/v0.err" && [ -s "$T/v0" ]; then
+        n=$(llvm-objdump -d --no-show-raw-insn "$T/v0" 2> /dev/null | grep -E '^ *[0-9a-f]+:' | grep -cE "$V16") || true
+        if [ "$n" = 0 ]; then ok "(10) PICKER_CAP=0: $(basename "$ROW") names no v16-v31"
+        else bad "(10) PICKER_CAP=0: $(basename "$ROW") names v16-v31 $n times (want 0)"; fi
+    else bad "(10) $ROW does not compile for aarch64 under PICKER_CAP=0: $(grep -m1 '^error' "$T/v0.err")"; fi
+    { echo 'include "lib/simd.cyr"'; sed -n '/^fn vpar_r(/,/^}/p' "$ROW"; echo 'syscall(60, 0);'; } > "$T/vd.cyr"
+    CYRIUS_REGALLOC_DUMP=1 "$T/cca" < "$T/vd.cyr" > /dev/null 2> "$T/vd.err" || true
+    nd=$(grep -cE '^fr: +lidx=[0-9]+ v=(1[6-9]|2[0-9]|3[01]) ' "$T/vd.err") || true
+    if [ "$nd" -ge 4 ]; then ok "(10) DUMP=1: $nd fr: lines for vpar_r and the wrappers, each naming its v register"
+    else bad "(10) DUMP=1: $nd 'fr: lidx=N v=16..31' lines (want >= 4: vpar_r's parameters and its vectors)"; fi
 fi
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — aarch64 keeps float locals in v16-v31 ($GATE_ROWS rows)"; exit 0; fi
 echo "FAIL: $G — $GATE_FAILS check(s) failed"

@@ -8,7 +8,8 @@
 # copied local to local, NaN payloads and zeros' signs, f32 (read as an integer too: its 32 bits, zero-extended), a
 # local read both as an integer and as a float, more float locals than registers, parameters on the stack, a struct
 # result, a switch, and the fns the class leaves alone (a defer, a closure, a tail call, the 7th and 8th vector
-# arguments in xmm6 / xmm7), and (6.8.0, B8, x86) the 16-byte vectors the class holds whole (`vec_row`). Each expected
+# arguments in xmm6 / xmm7), and the 16-byte vectors the class holds whole (`vec_row`, x86 since 6.8.0's B8 and aarch64
+# since 6.8.2; `vreg_row`, the shapes aarch64's rewrite must get right). Each expected
 # value is the same arithmetic one operation at a time through calls (A, S, M, D), whose locals cannot stay in a
 # register across them, or the same code with its vectors' addresses taken, compared as bits.
 #
@@ -16,7 +17,7 @@
 # crossos/float_registers_win64_nonvolatile.tcyr — and, since 6.8.0's B9, aarch64's, v16-v31 on Linux and macOS; cx
 # must give the same bits without it). Which fns the class engages on is tests/gates/codegen/float_temporaries_in_xmm.sh's
 # row (8) (x86) and tests/gates/codegen/float_locals_in_v_registers.sh (aarch64).
-# CHANGELOG [6.8.0]
+# CHANGELOG [6.8.0] [6.8.2]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/fnptr.cyr"
@@ -555,8 +556,9 @@ fn a64_row(): i64 {
 # ── 6.8.0 (B8): a 16-byte vector in the class ─────────────────────────────────────────────────────────────────
 # A slot pair whose every reference is one whole 16-byte move at the vector's base is a 16-byte cell: a vector local
 # or parameter, a replay's own result, each half of a 256-bit vector (body_pass.cyr `_fr_vec_ok`). The class holds it
-# in one of xmm6-xmm15 for its interval (x86 only: EFREG_VEC), an operation reads it in place where its emitter
-# recorded the operand register read once (V1), and one no move reads is stored nowhere. Each `_r` fn against its
+# in one of xmm6-xmm15 for its interval (aarch64 in one of v16-v31 since 6.8.2: EFREG_VEC), an operation reads it in
+# place where its emitter recorded the operand register read once (x86 V1; aarch64 where the code after it shows the
+# operand's own register dead, O), and one no move reads is stored nowhere. Each `_r` fn against its
 # twin `_m`, the same code with each vector's address taken, so its vectors stay in memory: values as bits.
 fn vkeep(p): i64 { return p & 0; }
 fn dg4(v: f32v4): i64 {
@@ -864,6 +866,189 @@ fn vec_row(): i64 {
     eq(vunread(1.5), 4.0, "a vector no move reads");
     return 0;
 }
+# ── 6.8.2: aarch64 keeps a 16-byte vector in v16-v31, and three moves go ─────────────────────────────────────────
+# An operation reads a vector's register in place (O), an operation, a splat or a load whose result only goes to a
+# vector writes that vector's register (V), and a store the next one writes over before anything reads it is not made.
+# None of it may skip a value: a `return` reads v0 (`vret`), two paths meet at one store, each with its value in v0, or
+# each loading it (`vjoin`), a new vector takes the register of one the word between still reads (`vtake`), a chain
+# writes one vector three times a turn and leaves the loop from the top (`vchain`), a batch kernel (`fmla`) or lanes
+# put in one at a time run between a vector's write and its read (`vkern`, `vlanes`), one half of a 256-bit vector has a
+# lane read while the other does not (`vhalf`), and v0, stored to a vector in memory, is the next operation's operand
+# still (`vstore`: a store reads the register it names, it does not write it). Each `_r` fn against its twin `_m`, its
+# vectors in memory.
+fn vret_r(c, a: f64v2, b: f64v2): f64v2 {
+    var r: f64v2 = f64v2_mul(a, b);
+    if (c > 0) { r = f64v2_add(r, b); return r; }
+    return f64v2_sub(r, a);
+}
+fn vret_m(c, a: f64v2, b: f64v2): f64v2 {
+    var r: f64v2 = f64v2_mul(a, b);
+    var k = vkeep(&r) + vkeep(&a) + vkeep(&b);
+    if (c > 0) { r = f64v2_add(r, b); return r; }
+    return f64v2_sub(r, a);
+}
+#inline
+fn vsum(a: f64v2, b: f64v2, c): f64v2 { if (c > 0) { return f64v2_add(a, b); } return f64v2_mul(a, b); }
+#inline
+fn vsel(a: f64v2, b: f64v2, c): f64v2 { if (c > 0) { return a; } return b; }
+fn vjoin_r(c, a: f64v2, b: f64v2): f64v2 {
+    var x: f64v2 = vsum(a, b, c);
+    var y: f64v2 = f64v2_mul(a, a);
+    var z: f64v2 = vsel(x, y, c);
+    var w: f64v2 = f64v2_sub(b, a);
+    var u: f64v2 = f64v2_mul(y, x);
+    return f64v2_add(f64v2_mul(w, z), u);
+}
+fn vjoin_m(c, a: f64v2, b: f64v2): f64v2 {
+    var x: f64v2 = vsum(a, b, c);
+    var y: f64v2 = f64v2_mul(a, a);
+    var z: f64v2 = vsel(x, y, c);
+    var w: f64v2 = f64v2_sub(b, a);
+    var u: f64v2 = f64v2_mul(y, x);
+    var k = vkeep(&a) + vkeep(&b) + vkeep(&x) + vkeep(&y) + vkeep(&z) + vkeep(&w) + vkeep(&u);
+    return f64v2_add(f64v2_mul(w, z), u);
+}
+fn vtake_r(p, a: f64v4, b: f64v4): f64v4 {
+    var x: f64v4; var z: f64v4;
+    var s1: f64 = load64(p); var s2: f64 = load64(p + 8); var s3: f64 = load64(p + 16); var s4: f64 = load64(p + 24);
+    var s5: f64 = load64(p + 32); var s6: f64 = load64(p + 40); var s7: f64 = load64(p + 48);
+    var s8: f64 = load64(p + 56); var s9: f64 = load64(p + 64); var t1: f64 = load64(p + 72);
+    var t2: f64 = load64(p + 80); var t3: f64 = load64(p + 88);
+    x = f64v4_mul(a, b);
+    s3 = s3 * s4;
+    x = f64v4_add(x, a);
+    s4 = s4 + s3;
+    z = f64v4_sub(x, b);
+    s5 = s5 * s6; s6 = s6 - s7; s7 = s7 * s8; s8 = s8 + s9; s9 = s9 * t1; t1 = t1 - t2; t2 = t2 * t3; t3 = t3 + s5;
+    z = f64v4_mul(z, b);
+    return f64v4_add(z, f64v4_mul(a, f64v4_splat(s1 + s2 * s3 + s4 * s5 + s6 * s7 + s8 * s9 + t1 * t2 + t3)));
+}
+fn vtake_m(p, a: f64v4, b: f64v4): f64v4 {
+    var x: f64v4; var z: f64v4;
+    var s1: f64 = load64(p); var s2: f64 = load64(p + 8); var s3: f64 = load64(p + 16); var s4: f64 = load64(p + 24);
+    var s5: f64 = load64(p + 32); var s6: f64 = load64(p + 40); var s7: f64 = load64(p + 48);
+    var s8: f64 = load64(p + 56); var s9: f64 = load64(p + 64); var t1: f64 = load64(p + 72);
+    var t2: f64 = load64(p + 80); var t3: f64 = load64(p + 88);
+    x = f64v4_mul(a, b);
+    s3 = s3 * s4;
+    x = f64v4_add(x, a);
+    s4 = s4 + s3;
+    z = f64v4_sub(x, b);
+    s5 = s5 * s6; s6 = s6 - s7; s7 = s7 * s8; s8 = s8 + s9; s9 = s9 * t1; t1 = t1 - t2; t2 = t2 * t3; t3 = t3 + s5;
+    z = f64v4_mul(z, b);
+    var k = vkeep(&a) + vkeep(&b) + vkeep(&x) + vkeep(&z);
+    return f64v4_add(z, f64v4_mul(a, f64v4_splat(s1 + s2 * s3 + s4 * s5 + s6 * s7 + s8 * s9 + t1 * t2 + t3)));
+}
+fn vchain_r(n, x: f64v2, h: f64v2): f64v2 {
+    var a: f64v2 = f64v2_add(x, h);
+    while (n > 0) {
+        a = f64v2_mul(a, h);
+        a = f64v2_add(a, x);
+        a = f64v2_mul(a, h);
+        if (n == 2) { return f64v2_sub(a, x); }
+        n = n - 1;
+    }
+    return a;
+}
+fn vchain_m(n, x: f64v2, h: f64v2): f64v2 {
+    var a: f64v2 = f64v2_add(x, h);
+    var k = vkeep(&a) + vkeep(&x) + vkeep(&h);
+    while (n > 0) {
+        a = f64v2_mul(a, h);
+        a = f64v2_add(a, x);
+        a = f64v2_mul(a, h);
+        if (n == 2) { return f64v2_sub(a, x); }
+        n = n - 1;
+    }
+    return a;
+}
+fn vkern_r(n, a: f64v2, b: f64v2): f64v2 {
+    var h: f64v2 = f64v2_mul(a, b);
+    var s: f64v2 = f64v2_add(h, a);
+    var t: f64v2 = f64v2_splat(0.0);
+    while (n > 0) { s = f64v2_mul(s, h); f64v_fmadd(&t, &a, &b, &a, 2); s = f64v2_add(s, h); n = n - 1; }
+    return f64v2_add(s, t);
+}
+fn vkern_m(n, a: f64v2, b: f64v2): f64v2 {
+    var h: f64v2 = f64v2_mul(a, b);
+    var s: f64v2 = f64v2_add(h, a);
+    var t: f64v2 = f64v2_splat(0.0);
+    var k = vkeep(&h) + vkeep(&s);
+    while (n > 0) { s = f64v2_mul(s, h); f64v_fmadd(&t, &a, &b, &a, 2); s = f64v2_add(s, h); n = n - 1; }
+    return f64v2_add(s, t);
+}
+fn vlanes_r(n, p, a: f32v4): f32v4 {
+    var h: f32v4 = f32v4_mul(a, a);
+    var s: f32v4 = f32v4_add(h, a);
+    while (n > 0) { s = f32v4_add(s, f32v4_make(p, 0, p, 0x3F800000)); s = f32v4_mul(s, h); n = n - 1; }
+    return s;
+}
+fn vlanes_m(n, p, a: f32v4): f32v4 {
+    var h: f32v4 = f32v4_mul(a, a);
+    var s: f32v4 = f32v4_add(h, a);
+    var k = vkeep(&h) + vkeep(&s) + vkeep(&a);
+    while (n > 0) { s = f32v4_add(s, f32v4_make(p, 0, p, 0x3F800000)); s = f32v4_mul(s, h); n = n - 1; }
+    return s;
+}
+fn vhalf_r(a: f64v4, b: f64v4): f64v4 {
+    var x: f64v4 = f64v4_mul(a, b);
+    var d = load64(&x + 16);
+    var y: f64v4 = f64v4_add(x, f64v4_splat(d));
+    return f64v4_sub(y, x);
+}
+fn vhalf_m(a: f64v4, b: f64v4): f64v4 {
+    var x: f64v4 = f64v4_mul(a, b);
+    var d = load64(&x + 16);
+    var y: f64v4 = f64v4_add(x, f64v4_splat(d));
+    var k = vkeep(&x) + vkeep(&y) + vkeep(&a) + vkeep(&b);
+    return f64v4_sub(y, x);
+}
+#inline
+fn vid(a: f64v2): f64v2 { return a; }
+fn vstore_r(a: f64v2, b: f64v2): f64v2 {
+    var h: f64v2 = f64v2_add(a, b);
+    var m: f64v2 = f64v2_splat(0.0);
+    var g: f64v2 = f64v2_mul(a, b);
+    m = vid(h);
+    m = f64v2_sub(m, g);
+    var d = load64(&m + 8);
+    return f64v2_add(f64v2_mul(m, h), f64v2_splat(d));
+}
+fn vstore_m(a: f64v2, b: f64v2): f64v2 {
+    var h: f64v2 = f64v2_add(a, b);
+    var m: f64v2 = f64v2_splat(0.0);
+    var g: f64v2 = f64v2_mul(a, b);
+    var k = vkeep(&h) + vkeep(&m) + vkeep(&g) + vkeep(&a) + vkeep(&b);
+    m = vid(h);
+    m = f64v2_sub(m, g);
+    var d = load64(&m + 8);
+    return f64v2_add(f64v2_mul(m, h), f64v2_splat(d));
+}
+fn vreg_row(): i64 {
+    test_group("6.8.2: 16-byte vectors in v16-v31");
+    var a: f64v2 = f64v2_make(bits(1.5), bits(-0.75));
+    var b: f64v2 = f64v2_make(bits(0.3), bits(7.0));
+    var c = 0;
+    while (c < 2) {
+        assert_eq(dg2(vret_r(c, a, b)), dg2(vret_m(c, a, b)), "a result returned in the register it was made in");
+        assert_eq(dg2(vjoin_r(c, a, b)), dg2(vjoin_m(c, a, b)), "two paths that meet at one store");
+        c = c + 1;
+    }
+    assert_eq(dg2(vstore_r(a, b)), dg2(vstore_m(a, b)), "a vector stored to memory and read on in v0");
+    var p: f64v4 = f64v4_make(bits(1.5), bits(-0.75), bits(0.1), bits(20.0));
+    var q: f64v4 = f64v4_make(bits(0.3), bits(7.0), bits(-2.5), bits(0.125));
+    var i = 0;
+    while (i < 12) { store64(&VC + 64 + i * 8, bits(f64_from(i) * 0.375 - 2.0)); i = i + 1; }
+    var wt = dg8(vtake_m(&VC + 64, p, q));
+    assert_eq(dg8(vtake_r(&VC + 64, p, q)), wt, "a vector that takes the register of one read beside its write");
+    assert_eq(dg2(vchain_r(1, a, b)), dg2(vchain_m(1, a, b)), "a vector written three times a turn, one turn");
+    assert_eq(dg2(vchain_r(5, a, b)), dg2(vchain_m(5, a, b)), "a vector written three times a turn, left by a return");
+    assert_eq(dg2(vkern_r(3, a, b)), dg2(vkern_m(3, a, b)), "a batch kernel between a vector's write and its read");
+    var s: f32v4 = f32v4_make(f32_from(1.5), f32_from(-2.0), f32_from(0.1), f32_from(0.75));
+    assert_eq(dg4(vlanes_r(3, f32_from(2.5), s)), dg4(vlanes_m(3, f32_from(2.5), s)), "lanes put in between the two");
+    assert_eq(dg8(vhalf_r(p, q)), dg8(vhalf_m(p, q)), "a lane of one half read, the other half in a register");
+    return 0;
+}
 fn struct_row(): i64 {
     var rv: V2 = rot(3.0, 4.0, 0.6, 0.8);
     eq(rv.x, S(M(3.0, 0.6), M(4.0, 0.8)), "a struct result's first field");
@@ -902,6 +1087,7 @@ boxed_row();
 fw_row();
 a64_row();
 vec_row();
+vreg_row();
 var k = 0;
 while (k < 5) {
     var x0: f64 = M(1.25, 2.0);

@@ -6442,6 +6442,11 @@ loop in it, and is 14 now, one `fmul v0.4s` among them. There a statement also f
 it made: `a = f64v2_mul(a, h);` twice loads `a` once, and the 4 x 4 `f32v4` column product runs 2.5 times fewer
 instructions than the scalar one, where it ran more.
 
+A 16-byte vector local or parameter, or each half of a 32-byte one, is held in a register from its first write to its
+last read (xmm6-xmm15 on x86, v16-v31 on aarch64 since 6.8.2) when every use of it is an operation, a copy into a
+parameter or a return. It stays in the frame when its address is taken, a lane of it is read, it is copied word by word
+(`var b: f32v4 = a;`), or a call comes between the two; on aarch64 also when it lies more than 256 bytes into the frame.
+
 ### Runtime capability gating (x86)
 
 AVX2 and FMA are **not** the x86-64 baseline, so the 256-bit path is
@@ -12707,8 +12712,8 @@ on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; no sign is read,
 keeps the uncapped default; through 6.7.20 a byte above `9` — a letter or `:`, after the digits or in
 their place — faulted `cycc`). Since 6.8.0 the aarch64 compilers (`cycc_aarch64`, the arm64 macOS
 and the native ARM compiler) read `CYRIUS_REGALLOC_PICKER_CAP` and `CYRIUS_REGALLOC_DUMP` the same way,
-for their float register class (float locals in v16-v31): `=0` keeps every local in its slot, `DUMP=1`
-prints an `fr:` line per local given a register. The CLI reads its home and `TEMP`, and sets the variables it hands the
+for their float register class (float locals in v16-v31, and 16-byte vectors since 6.8.2): `=0` keeps every
+local in its slot, `DUMP=1` prints an `fr:` line per local given a register. The CLI reads its home and `TEMP`, and sets the variables it hands the
 compiler and a test (`CYRIUS_TEST_DIR`, …), through the same W calls.
 
 > ⚠ Setting one from `cmd.exe`: write `set CYRIUS_STATS=1&& cycc.exe …` with **no

@@ -4563,6 +4563,20 @@ var _rasl_cap = 0;
 # is read off the code that follows, never assumed: x0 on the straight line (`_a64fr_xdead`), an operand's dX on every
 # path (`_a64fr_ddead`: a call or a branch out of the fn reads it, a `ret` only v0 / v1 of a vector result). No code moves:
 # aarch64 has no NOP compactor, so the NOPs stay. CHANGELOG [6.8.0]
+#
+# ⭐ 6.8.2 — A 16-BYTE VECTOR LIVES THERE TOO, all 128 bits of it (EFREG_VEC; which one may: `_fr_vec_ok`, parse/fn/
+# body_pass.cyr). `ldur qN, [s]` and `stur qN, [s]` become a `mov v.16b` from and to vR (`_a64fr_vmove`), and the move
+# stays only where none of these takes it (`_a64fr_vtidy`):
+#   O   `ldur qX, [s] .. op .., vX, ..`   -> `nop .. op .., vR, ..`, and so for a `str qX, [..]` in its place
+#   V   `op vX, ..; stur qX, [s]`         -> `op vR, ..; nop` (vX dead after; the op may be a `dup` or a load)
+#   and a store that another one writes over before anything reads vR is a NOP.
+# So a chain of operations goes from register to register and no operation waits for a store to be read back. A vector
+# further than 256 bytes from x29 takes two words to reach and stays in memory. MEASURED BEFORE IT LANDED (medians of
+# 21 interleaved runs, a Raspberry Pi 4 / an Apple M5 Pro; no instruction is added): the f32v4 column product 186 ->
+# 179 / 19.7 -> 17.9 ms, four products in a chain 320 -> 218 / 72.1 -> 58.2, a sum and a product of f64v4 193 -> 124 /
+# 46.4 -> 27.1. One loop was slower on the Pi, 260 -> 276 ms: two f64 locals of it stay in memory, and the A72 takes
+# longer over their stores and reloads with no vector load beside them (284 with no vector work at all).
+# CHANGELOG [6.8.2]
 var _a64fr_lm = 0;      # the landing map: a byte per instruction of [_a64fr_lo, _a64fr_hi), 1 where a branch lands
 var _a64fr_lmn = 0;     # its bytes (and `_a64fr_vis`'s entries)
 var _a64fr_lo = 0;
@@ -4571,10 +4585,11 @@ fn EFREG_NREG(S): i64 { return 16; }
 fn EFREG_CALLEE_SAVED(S): i64 { return 0; }
 fn EFREG_SAVES(S, k, base): i64 { return 0; }
 fn EFREG_PRNAME(reg): i64 { _ew(" v=", 3); PRNUM(16 + reg); return 0; }   # CYRIUS_REGALLOC_DUMP=1 (`_fr_dump`)
-fn EFREG_VEC(S): i64 { return 0; }   # 6.8.0: no 16-byte vector local in v16-v31 (B8 is x86's)
-# 1 when the slot move at `at` (one EFREG_SCAN counted) is a store: `stur xN|dN, [x29, #o]`.
+fn EFREG_VEC(S): i64 { return 1; }   # 6.8.2: a 16-byte vector local too (`_a64fr_vmove`)
+# 1 when the slot move at `at` (one EFREG_SCAN counted) is a store: `stur xN|dN|qN, [x29, #o]`.
 fn EFREG_IS_STORE(S, at): i64 {
-    if ((load32(_codebuf_base + at) & 0xFBE00C00) == 0xF8000000) { return 1; }
+    var w = load32(_codebuf_base + at);
+    if ((w & 0xFBE00C00) == 0xF8000000 || (w & 0xFFE00C00) == 0x3C800000) { return 1; }
     return 0;
 }
 # The local slot holding the byte at [x29 + o] (EFLLOAD's formula, rounded as x86 `_fr_slot` rounds), or -1 for one
@@ -4598,6 +4613,24 @@ fn _a64fr_plain(w): i64 {
     var m = w & 0xFBE00C00;
     if (m == 0xF8400000 || m == 0xF8000000) { return 1; }
     return 0;
+}
+# 1 for a vector's whole move, `ldur qN, [x29, #o]` / `stur qN, [x29, #o]`, N below 16 (the base is the caller's to
+# check).
+fn _a64fr_qmove(w): i64 {
+    if ((w & 0xFFA00C10) == 0x3C800000) { return 1; }
+    return 0;
+}
+# Count the vector move `w` at `p`, the 16 bytes at [x29 + o]: a reference to the slot they begin at and to no other
+# (what `_fr_vec_ok` reads, parse/fn/body_pass.cyr). 0 when they begin at no slot's first byte: not counted.
+fn _a64fr_qref(p, w, o, nslot): i64 {
+    var li = _a64fr_slot(o, 1);
+    if (li < 1 || li >= nslot) { return 0; }
+    _frs_set(13, li, _frs_get(13, li) + 1);
+    _frs_set(3, li, _frs_get(3, li) + 1);
+    if ((w & 0x400000) != 0) { store8(_frs + 25344 + li, 1); }   # read (`_frv_ld`)
+    if (_frs_get(1, li) < 0) { _frs_set(1, li, p); }
+    _frs_set(2, li, p);
+    return 1;
 }
 # Count a reference to every slot the bytes [x29 + o, x29 + o + nb) touch (field 3).
 fn _a64fr_ref(o, nb, nslot): i64 {
@@ -4665,11 +4698,16 @@ fn _a64fr_ge16(a, b, c, d): i64 {
     if (a >= 16 || b >= 16 || c >= 16 || d >= 16) { return 1; }
     return 0;
 }
-# 1 when the scalar FP / SIMD data-processing word `w` may name v16-v31.
+# 1 when the scalar FP / SIMD data-processing word `w` may name v16-v31. A vector form's bits 14-10 are part of its
+# operation, not a register: read as one, every `fmul v.4s` (23 there) named the class. CHANGELOG [6.8.2]
 fn _a64fr_hi16(w): i64 {
     var rd = w & 31;
     var rn = (w >> 5) & 31;
     var rm = (w >> 16) & 31;
+    if ((w & 0x9F200400) == 0x0E200400) { return _a64fr_ge16(rd, rn, rm, 0); }  # three vectors of one shape
+    if ((w & 0x9FE08400) == 0x0E000400) { return _a64fr_ge16(rd, rn, 0, 0); }   # dup, ins, umov
+    if ((w & 0x9FF80400) == 0x0F000400) { return _a64fr_ge16(rd, 0, 0, 0); }    # movi
+    if ((w & 0x9F3E0C00) == 0x0E200800) { return _a64fr_ge16(rd, rn, 0, 0); }   # one vector: fneg, fsqrt, scvtf
     if ((w & 0x5F20FC00) == 0x1E200000) { return _a64fr_ge16(rd, rn, 0, 0); }   # FP <-> integer
     if ((w & 0x5F207C00) == 0x1E204000) { return _a64fr_ge16(rd, rn, 0, 0); }   # FP 1-source
     if ((w & 0x5F201C00) == 0x1E201000) { return _a64fr_ge16(rd, 0, 0, 0); }    # FP immediate
@@ -4706,6 +4744,7 @@ fn _a64fr_ls(S, p, w, rn, nslot): i64 {
                     return 0;
                 } }
         }
+        if (_a64fr_qmove(w) == 1) { if (_a64fr_qref(p, w, o, nslot) == 1) { return 0; } }
         return _a64fr_ref(o, _a64fr_lsw(w), nslot);
     }
     if ((w & 0x3B000000) == 0x39000000) { return 0; }                     # unsigned offset: at or above x29
@@ -4811,8 +4850,8 @@ fn EFREG_SCAN(S, lo, hi, nslot): i64 {
     return 0;
 }
 
-# The rewrite (see the contract and the shapes above): every whole-word move of a slot given register R becomes a
-# register move, then each is tidied (`_a64fr_tidy`), in code order.
+# The rewrite (see the contract and the shapes above): every whole move of a slot given register R becomes a register
+# move, then each is tidied (`_a64fr_tidy`), in code order.
 fn EFREG_PATCH(S, lo, hi, nslot): i64 {
     _a64fr_rv = 0;
     if (_is_simd128(S, _cur_fn_ret_scalar) == 1) { _a64fr_rv = 1; }
@@ -4820,13 +4859,7 @@ fn EFREG_PATCH(S, lo, hi, nslot): i64 {
     var p = lo;
     while (p < hi) {
         var w = load32(_codebuf_base + p);
-        if ((w & 0x3B200FE0) == 0x380003A0) { if (_a64fr_plain(w) == 1) {
-                var li = _a64fr_slot(_a64fr_imm9(w), 1);
-                if (li >= 0) { if (li < nslot) { if (_frs_get(4, li) >= 0) {
-                            store32(_codebuf_base + p, _a64fr_move(w, 16 + _frs_get(4, li)));
-                            vec_push(_frs_rw, p);
-                        } } }
-            } }
+        if ((w & 0x3B200FE0) == 0x380003A0) { _a64fr_rw(p, w, nslot); }
         p = p + 4;
     }
     var n = vec_len(_frs_rw);
@@ -4836,6 +4869,31 @@ fn EFREG_PATCH(S, lo, hi, nslot): i64 {
         k = k + 1;
     }
     return 0;
+}
+# The move `w` at `p`, rewritten where its slot has a register.
+fn _a64fr_rw(p, w, nslot): i64 {
+    var v = _a64fr_qmove(w);
+    if (v == 0) { if (_a64fr_plain(w) == 0) { return 0; } }
+    var li = _a64fr_slot(_a64fr_imm9(w), 1);
+    if (li < 0 || li >= nslot) { return 0; }
+    var k = _frs_get(4, li);
+    if (k < 0) { return 0; }
+    if (v == 1) { w = _a64fr_vmove(w, k); } else { w = _a64fr_move(w, 16 + k); }
+    store32(_codebuf_base + p, w);
+    vec_push(_frs_rw, p);
+    return 0;
+}
+# The vector move `w` as a move of all 128 bits: `mov vT.16b, vR.16b` (a load), `mov vR.16b, vT.16b` (a store), R 16 +
+# `k`; a store of a vector no move reads (`k` _FR_DEAD) as a NOP. CHANGELOG [6.8.2]
+fn _a64fr_vmove(w, k): i64 {
+    if (k == _FR_DEAD) { return 0xD503201F; }
+    var d = 16 + k;
+    var n = w & 31;
+    if ((w & 0x400000) != 0) {
+        n = d;
+        d = w & 31;
+    }
+    return 0x4EA01C00 | (n << 16) | (n << 5) | d;
 }
 # The slot move `w` as a move to or from v<r>: fmov xT, dR / fmov dT, dR (a load), fmov dR, xT / fmov dR, dT (a store).
 fn _a64fr_move(w, r): i64 {
@@ -4848,13 +4906,67 @@ fn _a64fr_move(w, r): i64 {
     return 0x9E670000 | (t << 5) | r;
 }
 fn _a64fr_nop(q): i64 { store32(_codebuf_base + q, 0xD503201F); return 0; }
-# S1, L and O at the rewritten move at `q`.
+# S1, L, O and V at the rewritten move at `q`.
 fn _a64fr_tidy(q, lo, hi): i64 {
     var w = load32(_codebuf_base + q);
+    if ((w & 0xFFE0FC00) == 0x4EA01C00) { return _a64fr_vtidy(q, w & 31, (w >> 5) & 31, lo, hi); }
     if ((w & 0xFFFFFC00) == 0x9E670000) { if (q > lo) { if (_a64fr_landed(q) == 0) { return _a64fr_st(q, w, hi); } } }
     if ((w & 0xFFFFFC00) == 0x1E604000) {
-        if (((w >> 5) & 31) >= 16) { if ((w & 31) < 16) { return _a64fr_opnd(q, w & 31, (w >> 5) & 31, hi); } }
+        if (((w >> 5) & 31) >= 16) { if ((w & 31) < 16) { return _a64fr_opnd(q, w & 31, (w >> 5) & 31, 0, hi); } }
     }
+    return 0;
+}
+# A vector's rewritten move at `q`, `mov v<d>, v<n>`: O for a load, V for a store, and a store the next one writes over
+# before anything reads it goes (`a = f64v2_mul(a, h);` twice: the second finds the first's result in v0).
+fn _a64fr_vtidy(q, d, n, lo, hi): i64 {
+    if (n >= 16) {
+        if (d < 16) { return _a64fr_opnd(q, d, n, 1, hi); }
+        return 0;
+    }
+    if (d < 16) { return 0; }
+    if (_a64fr_vst(q, n, d, lo, hi) == 1) { return 0; }
+    if (_a64fr_ddead(q + 4, d, hi) == 1) { _a64fr_nop(q); }
+    return 0;
+}
+# V: a store `mov vR, vX` at `q` whose value a word before it made, vX dead after it: that word makes it in vR, the
+# store is a NOP. Nothing between the two reads or writes vX or vR (vR may be the register of a vector whose last read
+# is there), and no branch lands there (that path has another vX). 1 = done.
+fn _a64fr_vst(q, x, r, lo, hi): i64 {
+    var o = q;
+    var k = 0;
+    while (k < 8) {
+        if (o <= lo || _a64fr_landed(o) == 1) { return 0; }
+        o = o - 4;
+        var w = load32(_codebuf_base + o);
+        if (_a64fr_vmade(w, x) == 1) {
+            if (_a64fr_ddead(q + 4, x, hi) == 0) { return 0; }
+            store32(_codebuf_base + o, (w & 0xFFFFFFE0) | r);
+            _a64fr_nop(q);
+            return 1;
+        }
+        if (_a64fr_known(w) == 0) { return 0; }
+        if (_a64fr_fuse(w, x) != 0 || _a64fr_fuse(w, r) != 0) { return 0; }
+        k = k + 1;
+    }
+    return 0;
+}
+# 1 when word `w` makes all 128 bits of v<x> and names it in bits 4:0 for that alone: an operation, a `dup`, a load.
+fn _a64fr_vmade(w, x): i64 {
+    if ((w & 31) != x) { return 0; }
+    var k = _a64fr_vw(w);
+    if (k == 1 || k == 2) { return 1; }
+    if ((w & 0xFFC00000) == 0x3DC00000 || (w & 0xFFE00C00) == 0x3CC00000) { return 1; }   # ldr / ldur q
+    return 0;
+}
+# The vector words the class reads exactly, or 0: 1 = v<d> made of v<n> and v<m> (fadd, fsub, fmul, fdiv of `.4s` or
+# `.2d`; `mov v.16b`, m = n); 2 = v<d> made of a general register or a constant (`dup`, `movi #0`); 3 = one lane of
+# v<d> put in from v<n>, the others kept (`ins`: it reads v<d>). CHANGELOG [6.8.2]
+fn _a64fr_vw(w): i64 {
+    var op = w & 0xFFA0FC00;
+    if (op == 0x4E20D400 || op == 0x4EA0D400 || op == 0x6E20DC00 || op == 0x6E20FC00) { return 1; }
+    if ((w & 0xFFE0FC00) == 0x4EA01C00) { return 1; }
+    if ((w & 0xFFE0FC00) == 0x4E000C00 || (w & 0xFFFFFFE0) == 0x6F00E400) { return 2; }
+    if ((w & 0xFFE08400) == 0x6E000400) { return 3; }
     return 0;
 }
 # A store `fmov dR, xT` at `q`, no branch landing on it: S1 or L with the instruction before it.
@@ -4881,7 +4993,7 @@ fn _a64fr_st(q, w, hi): i64 {
 # dead at once when the operation writes it — an FP 2-source operation whose Rd (bits 4:0) is dX; a compare writes
 # only the flags (its bits 4:0 are opc, 0 for `fcmp`), so its dX is proven dead by the walk like any other: a left
 # operand in d0 skipped it (6.8.0's review). CHANGELOG [6.8.0]
-fn _a64fr_opnd(q, x, r, hi): i64 {
+fn _a64fr_opnd(q, x, r, v, hi): i64 {
     var o = q + 4;
     var k = 0;
     while (k < 16) {
@@ -4890,11 +5002,10 @@ fn _a64fr_opnd(q, x, r, hi): i64 {
         var ux = _a64fr_fuse(w, x);
         if (ux != 0) {
             if (ux != 1) { return 0; }
-            if (_a64fr_fop(w) == 0) { return 0; }
-            if ((w & 0x5F203C00) == 0x1E202000 || (w & 31) != x) { if (_a64fr_ddead(o + 4, x, hi) == 0) { return 0; } }
-            if (((w >> 5) & 31) == x) { w = (w & 0xFFFFFC1F) | (r << 5); }
-            if (((w >> 16) & 31) == x) { w = (w & 0xFFE0FFFF) | (r << 16); }
-            store32(_codebuf_base + o, w);
+            var nw = _a64fr_inpl(w, x, r, v);
+            if (nw == 0) { return 0; }
+            if (_a64fr_rdkeep(w) == 1 || (w & 31) != x) { if (_a64fr_ddead(o + 4, x, hi) == 0) { return 0; } }
+            store32(_codebuf_base + o, nw);
             return _a64fr_nop(q);
         }
         if (_a64fr_fwr(w, r) == 1) { return 0; }
@@ -4904,8 +5015,25 @@ fn _a64fr_opnd(q, x, r, hi): i64 {
     }
     return 0;
 }
-# 1 when word `w` may write v<x>: a load into it, a move or conversion into it, a scalar FP result there, any vector
-# form (which `_a64fr_fuse` does not read).
+# The word `w`, which reads v<x>, with v<r> for it, or 0 when it is no operation O rewrites: `v` 0, a scalar one that
+# read d<x> or s<x>; 1, a vector one that read all of v<x>, or its store.
+fn _a64fr_inpl(w, x, r, v): i64 {
+    if (v == 0) { if (_a64fr_fop(w) == 0) { return 0; } }
+    elif (_a64fr_vw(w) != 1) {
+        if ((w & 0xFFC00000) == 0x3D800000 || (w & 0xFFE00C00) == 0x3C800000) { return (w & 0xFFFFFFE0) | r; }   # str q
+        return 0;
+    }
+    if (((w >> 5) & 31) == x) { w = (w & 0xFFFFFC1F) | (r << 5); }
+    if (((w >> 16) & 31) == x) { w = (w & 0xFFE0FFFF) | (r << 16); }
+    return w;
+}
+# 1 for a word O rewrites whose bits 4:0 name no register it writes: an FP compare, a store.
+fn _a64fr_rdkeep(w): i64 {
+    if ((w & 0x5F203C00) == 0x1E202000 || (w & 0x0A000000) == 0x08000000) { return 1; }
+    return 0;
+}
+# 1 when word `w` may write v<x>: a load into it, a move or conversion into it, a scalar FP or vector result there
+# (`_a64fr_vw`), any other vector form (which `_a64fr_fuse` does not read).
 fn _a64fr_fwr(w, x): i64 {
     var rd = w & 31;
     if (w == 0xD503201F) { return 0; }
@@ -4924,7 +5052,7 @@ fn _a64fr_fwr(w, x): i64 {
         return 0;
     }
     if ((w & 0x5F203C00) == 0x1E202000) { return 0; }                     # a compare writes the flags
-    if (_a64fr_fpw(w) == 1) { if (rd == x) { return 1; } return 0; }
+    if (_a64fr_fpw(w) == 1 || _a64fr_vw(w) != 0) { if (rd == x) { return 1; } return 0; }
     return 1;
 }
 # 1 for the operations O rewrites: an FP 2-source operation, or an FP compare of two registers.
@@ -4933,8 +5061,9 @@ fn _a64fr_fop(w): i64 {
     if ((w & 0x5F203C0F) == 0x1E202000) { return 1; }
     return 0;
 }
-# What scalar FP word `w` does with v<x>: 1 reads it (writing it or not), 2 writes it without reading it, 3 unknown
-# (vector forms, which may name it), 0 neither. A word of no FP form is 0: the caller asks `_a64fr_gp` first.
+# What FP word `w` does with v<x>: 1 reads it (writing it or not), 2 writes it without reading it, 3 unknown (the vector
+# forms `_a64fr_vw` does not read, which may name it), 0 neither. A word of no FP form is 0: the caller asks `_a64fr_gp`
+# first.
 fn _a64fr_fuse(w, x): i64 {
     var rd = w & 31;
     var rn = (w >> 5) & 31;
@@ -4960,7 +5089,13 @@ fn _a64fr_fuse(w, x): i64 {
     if ((w & 0x5F201C00) == 0x1E201000) { if (rd == x) { return 2; } return 0; }
     if ((w & 0x5F203C00) == 0x1E202000) { if (rn == x || rm == x) { return 1; } return 0; }
     if ((w & 0x5F200C00) == 0x1E200800) { if (rn == x || rm == x) { return 1; } if (rd == x) { return 2; } return 0; }
-    return 3;
+    var k = _a64fr_vw(w);
+    if (k == 0) { return 3; }
+    if (k == 1) { if (rm == x) { return 1; } }
+    if (k != 2) { if (rn == x) { return 1; } }
+    if (rd != x) { return 0; }
+    if (k == 3) { return 1; }
+    return 2;
 }
 # 1 for a scalar FP word `_a64fr_fuse` reads exactly (its registers are all it touches).
 fn _a64fr_fpw(w): i64 {
@@ -4969,10 +5104,11 @@ fn _a64fr_fpw(w): i64 {
     if ((w & 0x5F203C00) == 0x1E202000 || (w & 0x5F200C00) == 0x1E200800) { return 1; }
     return 0;
 }
-# 1 for a word whose FP registers `_a64fr_fuse` reads exactly and which does not branch: a scalar FP word, a move
-# between an FP and a general register, a load or store of one FP register or a pair, or a word of none (`_a64fr_gp`).
+# 1 for a word whose FP registers `_a64fr_fuse` reads exactly and which does not branch: a scalar FP word, a vector one
+# of `_a64fr_vw`, a move between an FP and a general register, a load or store of one FP register or a pair, or a word
+# of none (`_a64fr_gp`).
 fn _a64fr_known(w): i64 {
-    if (_a64fr_fpw(w) == 1 || _a64fr_gp(w) == 1) { return 1; }
+    if (_a64fr_fpw(w) == 1 || _a64fr_gp(w) == 1 || _a64fr_vw(w) != 0) { return 1; }
     if ((w & 0x5F20FC00) == 0x1E200000) { return 1; }
     if ((w & 0x0E000000) == 0x0C000000) {                                  # a load or store of an FP register
         if ((w & 0x38000000) == 0x38000000 || (w & 0x3A000000) == 0x28000000) { return 1; }
