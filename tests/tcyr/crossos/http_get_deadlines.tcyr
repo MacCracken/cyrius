@@ -101,7 +101,7 @@ fn _hd_signalled(url, idle, whole, label): i64 {
     var kid = sys_fork();
     if (kid == 0) {
         var t = 0;
-        while (t < 120 && sys_getppid() == me) { _si_nap(50); sys_kill(me, 14); t = t + 1; }
+        while (me > 1 && t < 120 && sys_getppid() == me) { _si_nap(50); sys_kill(me, 14); t = t + 1; }
         sys_exit(0);
     }
     assert(kid > 0, "fork");

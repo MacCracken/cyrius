@@ -336,7 +336,7 @@ fn _rh_read_error_rows(): i64 {
             sys_write(fd, "10.4.4.4 half", 13);
             if (cut == 0) { _si_nap(150); }
             var t = 0;
-            while (cut == 1 && t < 600 && sys_getppid() == me) { _si_nap(50); sys_kill(me, 14); t = t + 1; }
+            while (cut == 1 && me > 1 && t < 600 && sys_getppid() == me) { _si_nap(50); sys_kill(me, 14); t = t + 1; }
             sys_exit(0);
         }
         assert(kid > 0, "fork");
