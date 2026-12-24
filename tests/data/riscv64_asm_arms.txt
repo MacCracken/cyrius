@@ -58,6 +58,8 @@ lib/fdlopen.cyr:dl_longjmp 00c58533 add a0, a1, a2
 lib/fdlopen.cyr:dl_longjmp 00008067 ret
 lib/sakshi.cyr:_sk_now_ticks c0102573 rdtime a0
 lib/sakshi.cyr:_sk_now_ticks fea43c23 sd a0, -8(s0)
+lib/sigil.cyr:_sigil_tp_base 00020513 mv a0, tp
+lib/sigil.cyr:_sigil_tp_base fea43c23 sd a0, -8(s0)
 lib/thread.cyr:_thread_spawn ff843503 param_load(a0, 0)
 lib/thread.cyr:_thread_spawn ff043583 param_load(a1, 1)
 lib/thread.cyr:_thread_spawn fe843603 param_load(a2, 2)
