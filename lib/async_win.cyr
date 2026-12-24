@@ -658,7 +658,8 @@ fn async_join_all(rt, handles, n, results): i64 {
     return n;
 }
 
-# Await the first handle to complete; returns its index, or -1 if idle with none done.
+# Run the loop until one of the handles is done; returns the index of the first in the array that is, or -1
+# if idle with none done. Others may be done too; none is cancelled (lib/async.cyr).
 # Mirror of async.cyr async_select (null-guard + post-idle re-scan). v6.4.37/.42.
 fn async_select(rt, handles, n): i64 {
     while (1 == 1) {
