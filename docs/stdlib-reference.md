@@ -256,8 +256,8 @@ File I/O wrappers around Linux syscalls.
 | `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked`. A failure is a negative errno (`Err` from `_r`), a failed close included (6.8.1: `file_write_all`, `_r` and the append dropped that one) |
 | `file_exists` | `file_exists(path) → 0/1` | Check if file exists: a read-only open, closed again. A directory is 1 on every target — on Windows, whose read-only open of a directory is -13 (only `O_DIRECTORY` opens one), a -13 is asked once more with `O_DIRECTORY` (6.7.21's a13; it answered 0 there, natively and for a cx guest on a Windows host). A name the program may not open reads as absent (0) |
 | `getenv` | `getenv(name) → cstr/0` | Look up an environment variable |
-| `print` | `print(msg, len)` | Write to stdout |
-| `eprint` | `eprint(msg, len)` | Write to stderr |
+| `print` | `print(msg, len) → 0/-errno` | Write all `len` bytes to stdout: 0 when every byte went out, else the errno (-28 on a full disk, -9 on a closed stdout, -22 for a negative `len`), with part of the text perhaps written (6.8.3: one write, and 0 whatever came back) |
+| `eprint` | `eprint(msg, len) → 0/-errno` | `print`, to stderr |
 
 **Portable syscall bridges — the `x*` family.** These exist because the raw
 `sys_*` wrappers do **not** share one signature across targets: agnos's are

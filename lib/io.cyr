@@ -804,7 +804,9 @@ fn file_read_all(path, buf, maxlen): i64 {
 # file_write_all(p, buf, 4096) returned 1024 and left a 1024-byte file. Anything promising
 # "all" loops HERE; the fd-level file_write / file_write_r keep the raw one-shot semantics
 # and say so. CHANGELOG [6.6.6] Each request is at most 1 GiB (_io_rw_chunk). CHANGELOG [6.7.19]
+# A negative `len` is -EINVAL: it was the answer itself, so -1 read as "not permitted". CHANGELOG [6.8.3]
 fn _io_write_full(fd, buf, len): i64 {
+    if (len < 0) { return 0 - 22; }
     var off = 0;
     while (off < len) {
         var w = file_write(fd, buf + off, _io_rw_chunk(len - off));
@@ -1781,15 +1783,21 @@ fn file_exists(path): i64 {
     return 1;
 }
 
-# Write string to stdout
+# Write the `len` bytes at `msg` to stdout, all of them. Returns 0 when every byte went out, else a negative errno:
+# -28 on a full disk, -32 on a pipe nobody reads (SIGPIPE ends the program first unless it ignores it), -9 on a closed
+# stdout, -11 (macOS -35) when a non-blocking one takes no more. Some of the bytes may have gone out before it.
+# ⛔ 6.8.3 — it made one write and answered 0 whatever came back, so output that was lost, or cut short, read as
+# written. CHANGELOG [6.8.3]
 fn print(msg, len): i64 {
-    file_write(STDOUT, msg, len);
+    var n = _io_write_full(STDOUT, msg, len);
+    if (n < 0) { return n; }
     return 0;
 }
 
-# Write string to stderr
+# Write the `len` bytes at `msg` to stderr: `print`'s contract.
 fn eprint(msg, len): i64 {
-    file_write(STDERR, msg, len);
+    var n = _io_write_full(STDERR, msg, len);
+    if (n < 0) { return n; }
     return 0;
 }
 

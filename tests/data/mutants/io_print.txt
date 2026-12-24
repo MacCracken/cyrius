@@ -1,0 +1,6 @@
+# io_print.txt — 6.8.3: lib/io.cyr's print and eprint write all of the text, and answer the errno when it did not go out.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+print_drops_the_errno lib/io.cyr print "if (n < 0) { return n; }" => "" -> crossos/io_print_reports_failure.tcyr "F print to a closed stdout is -9"
+eprint_drops_the_errno lib/io.cyr eprint "if (n < 0) { return n; }" => "" -> crossos/io_print_reports_failure.tcyr "F eprint to a closed stderr is -9"
+print_writes_once lib/io.cyr print "_io_write_full(STDOUT, msg, len)" => "file_write(STDOUT, msg, len)" -> crossos/io_print_reports_failure.tcyr "F print of 200,000 bytes into a pipe that takes no more is its errno"
+write_all_takes_a_negative_length lib/io.cyr _io_write_full "if (len < 0) { return 0 - 22; }" => "" -> crossos/io_print_reports_failure.tcyr "S print of a negative length is -22"

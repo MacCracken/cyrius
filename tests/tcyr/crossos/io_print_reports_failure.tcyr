@@ -1,0 +1,132 @@
+# io_print_reports_failure.tcyr — 6.8.3: lib/io.cyr's print and eprint say when the text did not go out
+#
+# Both made one write and answered 0 whatever came back: onto a full disk, a closed stdout or a pipe that takes no more,
+# a program that checked the answer was told its output was written. They write every byte now, and answer 0 or the
+# negative errno.
+#
+# THE ROWS
+#   S  every target: text that goes out is 0, and so is no text; a negative length is -22
+#   F  Linux and macOS: each case in a child of its own whose stdout or stderr is closed, is /dev/full (Linux), or is a
+#      pipe that takes no more; the child's exit code is the errno
+#      cx has no pipe: those rows are not run there, by name
+#   W  Windows, which has no fork: the test's own stderr, closed last
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+
+const IP_LONG = 200000;               # more than a pipe holds: 65,536 bytes on Linux and macOS
+
+var _ip_text = 0;
+
+# `n` bytes through print (`fd` 1) or eprint (`fd` 2).
+fn _ip_say(fd, n): i64 {
+    if (fd == 1) { return print(_ip_text, n); }
+    return eprint(_ip_text, n);
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+# In a child: `fd` made what `how` says, then the text. Exits with the errno print or eprint answered (0: none).
+fn _ip_child(fd, how, n): i64 {
+    var p: i64[1];
+    if (how == 0) { sys_close(fd); }
+    if (how == 1) {
+        var full = sys_open("/dev/full", O_WRONLY, 0);
+        if (full < 0) { sys_exit(200); }
+        sys_dup2(full, fd);
+    }
+    if (how == 2) {
+        if (sys_pipe(&p) != 0) { sys_exit(201); }
+        fd_set_nonblocking(load32(&p + 4));
+        sys_dup2(load32(&p + 4), fd);
+    }
+    sys_exit(0 - _ip_say(fd, n));
+    return 0;
+}
+
+fn _ip_case(fd, how, n): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { _ip_child(fd, how, n); }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    if ((load32(&st) & 0x7F) != 0) { return 0 - 1; }             # ended by a signal
+    return (load32(&st) >> 8) & 0xFF;
+}
+
+fn _ip_failure_rows(): i64 {
+    test_group("F: text that does not go out is its errno");
+    assert_eq(_ip_case(1, 0, 5), 9, "F print to a closed stdout is -9");
+    assert_eq(_ip_case(2, 0, 5), 9, "F eprint to a closed stderr is -9");
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(_ip_case(1, 1, 5), 28, "F print onto /dev/full is -28");
+    assert_eq(_ip_case(2, 1, 5), 28, "F eprint onto /dev/full is -28");
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    println("  not run: this host has no pipe route: the rows whose stdout is a pipe");
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    var again = 11;                                              # EAGAIN
+    #ifdef CYRIUS_TARGET_MACOS
+    again = 35;
+    #endif
+    assert_eq(_ip_case(1, 2, 5), 0, "F print of 5 bytes into a pipe is 0");
+    assert_eq(_ip_case(1, 2, IP_LONG), again, "F print of 200,000 bytes into a pipe that takes no more is its errno");
+    assert_eq(_ip_case(2, 2, IP_LONG), again, "F eprint: the same");
+    assert_eq(_ip_through_pipe(), IP_LONG, "F print of 200,000 bytes into a pipe that is read: all of them, and 0");
+    return 0;
+    #endif
+}
+
+# 200,000 bytes printed in a child into a pipe this process reads: the bytes that arrived, -1 when print was not 0.
+fn _ip_through_pipe(): i64 {
+    var p: i64[1];
+    if (sys_pipe(&p) != 0) { return 0 - 2; }
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_dup2(load32(&p + 4), 1);
+        sys_exit(0 - print(_ip_text, IP_LONG));
+    }
+    sys_close(load32(&p + 4));
+    var buf[4096];
+    var got = 0;
+    var n = sys_read(load32(&p), &buf, 4096);
+    while (n > 0) {
+        for (var i = 0; i < n; i += 1) { if (load8(&buf + i) == 120) { got += 1; } }
+        n = sys_read(load32(&p), &buf, 4096);
+    }
+    sys_close(load32(&p));
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    if (load32(&st) != 0) { return 0 - 1; }
+    return got;
+}
+#endif
+#endif
+
+alloc_init();
+_ip_text = alloc(IP_LONG);
+memset(_ip_text, 120, IP_LONG);
+test_group("S: text that goes out is 0");
+assert_eq(print("  (print)\n", 10), 0, "S print is 0");
+assert_eq(eprint("  (eprint)\n", 11), 0, "S eprint is 0");
+assert_eq(print(_ip_text, 0), 0, "S no text is 0");
+assert_eq(print(_ip_text, 0 - 1), 0 - 22, "S print of a negative length is -22");
+assert_eq(eprint(_ip_text, 0 - 1), 0 - 22, "S eprint of a negative length is -22");
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+_ip_failure_rows();
+#endif
+#endif
+#ifdef CYRIUS_TARGET_WIN
+test_group("W: a closed stderr");
+sys_close(2);
+assert_eq(eprint(_ip_text, 5), 0 - 9, "W eprint to a closed stderr is -9");
+#endif
+var r = assert_summary();
+sys_exit(r);
