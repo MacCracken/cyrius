@@ -46,8 +46,11 @@ jobs:
 
       - name: Build tools
         run: |
-          # Read tool list from cyrius.cyml [release].bins (v5.4.18) — skip
-          # cycc (already built by bootstrap) and cyrius (special-cased below).
+          # Read tool list from cyrius.cyml [release].bins (v5.4.18) — skip cycc and cybs (already
+          # built by bootstrap) and cyrius (special-cased below). 6.8.2: each compile is a command of
+          # its own, never the left side of an `&&`. `bash -e` does not stop there, so a tool or a cross
+          # compiler that failed to build went into the archive as an empty file. A listed bin with no
+          # source fails by name, as in the aarch64 job. CHANGELOG [6.8.2]
           BINS=$(awk -v k="bins" '
               /^\[release\]/ { in_r = 1; next }
               in_r && /^\[/ { exit }
@@ -57,17 +60,19 @@ jobs:
                   sub(/^ +/, ""); sub(/ +$/, ""); print; exit
               }' cyrius.cyml)
           for tool in $BINS; do
-            if [ "$tool" = "cycc" ] || [ "$tool" = "cyrius" ]; then continue; fi
-            if [ -f "programs/${tool}.cyr" ]; then
-              cat programs/${tool}.cyr | ./build/cycc > ./build/${tool} && chmod +x ./build/${tool}
-            fi
+            case "$tool" in cycc|cybs|cyrius) continue ;; esac
+            [ -f "programs/$tool.cyr" ] || { echo "ERROR: cyrius.cyml [release] bins lists $tool, and programs/$tool.cyr does not exist"; exit 1; }
+            cat "programs/$tool.cyr" | ./build/cycc > "./build/$tool"
+            chmod +x "./build/$tool"
           done
           # cyrius build tool — compiled from Cyrius (auto-include, deps, -v). 6.7.20: DCE-compacted, as
           # install.sh's `_tool_cc` builds the x86_64 Linux CLI (~53 KB of unreached stdlib fns dropped).
-          cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./build/cycc > ./build/cyrius && chmod +x ./build/cyrius
+          cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./build/cycc > ./build/cyrius
+          chmod +x ./build/cyrius
           echo "cyrius tool: $(wc -c < ./build/cyrius) bytes"
           # Cross-compile aarch64 compiler for inclusion in x86_64 tarball
-          cat src/main_aarch64.cyr | ./build/cycc > ./build/cycc_aarch64 && chmod +x ./build/cycc_aarch64
+          cat src/main_aarch64.cyr | ./build/cycc > ./build/cycc_aarch64
+          chmod +x ./build/cycc_aarch64
           # v6.1.16: cross-compile the PE (Windows) compiler for inclusion in
           # the x86_64 tarball too. cycc_win has been in cyrius.cyml cross_bins
           # since v6.0.50 and the LOCAL install.sh source-bootstrap path builds
@@ -78,13 +83,16 @@ jobs:
           # install". Same class of gap as the cycc_aarch64 packaging fix at
           # v5.8.2 below. Build from src/main_win.cyr with CYRIUS_TARGET_WIN=1
           # (the x86 cycc emits a PE32+ cycc, runs on the Linux host, emits PE).
-          cat src/main_win.cyr | CYRIUS_TARGET_WIN=1 ./build/cycc > ./build/cycc_win && chmod +x ./build/cycc_win
+          cat src/main_win.cyr | CYRIUS_TARGET_WIN=1 ./build/cycc > ./build/cycc_win
+          chmod +x ./build/cycc_win
           # The cx compiler too: cycc_cx is in cross_bins and cxvm (its VM) in bins, but only cxvm was
           # ever packed, so a pinned-release install could run cx bytecode and not build it
           # (`cyrius build --target=cx`: no compiler; found by sakshi 2.5.9's cx CI lane). CHANGELOG [6.7.10]
-          cat src/main_cx.cyr | ./build/cycc > ./build/cycc_cx && chmod +x ./build/cycc_cx
+          cat src/main_cx.cyr | ./build/cycc > ./build/cycc_cx
+          chmod +x ./build/cycc_cx
           # The riscv64 Linux compiler, for `cyrius build --riscv64` from an installed release. CHANGELOG [6.8.2]
-          cat src/main_riscv64.cyr | ./build/cycc > ./build/cycc_riscv64 && chmod +x ./build/cycc_riscv64
+          cat src/main_riscv64.cyr | ./build/cycc > ./build/cycc_riscv64
+          chmod +x ./build/cycc_riscv64
 
       - name: Verify x86_64 binary
         run: |
@@ -123,8 +131,10 @@ jobs:
                   gsub(/[",]/, " "); gsub(/ +/, " ")
                   sub(/^ +/, ""); sub(/ +$/, ""); print; exit
               }' cyrius.cyml)
+          # 6.8.2: every copy below is unconditional, so a binary that is not there fails the step. Behind
+          # `[ -f ... ] &&` it was left out of the archive without a word. CHANGELOG [6.8.2]
           for bin in $BINS; do
-            [ -f "build/$bin" ] && cp "build/$bin" "$STAGE/bin/"
+            cp "build/$bin" "$STAGE/bin/"
           done
           # v5.8.2: cycc_aarch64 ships under bin/ alongside cycc. Pre-v5.8.2
           # placed it at $STAGE/ top-level "as a dev tool" — but downstream
@@ -136,15 +146,14 @@ jobs:
           # now matches. Canonical upstream report:
           # yukti/docs/development/issues/2026-04-30-cyrius-cc5-aarch64-packaging.md
           # (in the yukti repo; CHANGELOG [5.8.2]).
-          [ -f "build/cycc_aarch64" ] && cp "build/cycc_aarch64" "$STAGE/bin/"
+          cp "build/cycc_aarch64" "$STAGE/bin/"
           # v6.1.16: ship the PE cross-compiler alongside cycc_aarch64 (built
           # above). Without this, pinned-release installs have no cycc_win and
           # `cyrius build --win` / the sakshi-CI cycc_win guard fail.
-          [ -f "build/cycc_win" ] && cp "build/cycc_win" "$STAGE/bin/"
-          # The cx compiler beside cxvm (built above), copied unconditionally: a missing one fails the
-          # step instead of shipping a tarball without it. CHANGELOG [6.7.10]
+          cp "build/cycc_win" "$STAGE/bin/"
+          # The cx compiler beside cxvm (built above). CHANGELOG [6.7.10]
           cp "build/cycc_cx" "$STAGE/bin/"
-          # The riscv64 Linux compiler, unconditionally too. CHANGELOG [6.8.2]
+          # The riscv64 Linux compiler. CHANGELOG [6.8.2]
           cp "build/cycc_riscv64" "$STAGE/bin/"
           cp bootstrap/asm "$STAGE/bin/"
           cp scripts/ci.sh "$STAGE/bin/" 2>/dev/null || true

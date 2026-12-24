@@ -67,6 +67,11 @@
 #   11 (6.8.2) release.yml's "Verify x86_64 binary" step passes over what its "Build tools" step
 #      built, and fails naming cycc_riscv64 for one that is an empty file, and for an x86-64 compiler
 #      in its place (it runs, and writes x86-64).
+#   12 (6.8.2) nothing that did not build ships: a tool or a cross compiler whose source does not
+#      compile fails the Build tools step, a listed bin with no source fails it by name, and any one
+#      binary missing from build/ fails the package step, naming it, with no tarball. Each compile
+#      stood left of an `&&`, where `bash -e` goes on, and most copies behind `[ -f ] &&`: an archive
+#      could ship with an empty compiler, or without one.
 #
 # MUTATION LEDGER (6.7.7, measured: this gate run from a scratch root carrying a mutated copy)
 #   a. the 6.7.6 ci.sh verbatim                 -> axis 2 RED in both shells (exit 1, "cycc not
@@ -119,10 +124,15 @@
 # The tree -> PASS.
 # (6.8.2: re-run by programs/dev/mutate.cyr)
 # mutant: rv_not_packed .github/workflows/release.yml - "          cp \"build/cycc_riscv64\" \"$STAGE/bin/\"\n" => "" -> "axis 9: cross-bin cycc_riscv64 is MISSING"
-# mutant: rv_not_built .github/workflows/release.yml - "          cat src/main_riscv64.cyr | ./build/cycc > ./build/cycc_riscv64 && chmod +x ./build/cycc_riscv64\n" => "" -> "axis 9: release.yml never builds ./build/cycc_riscv64"
+# mutant: rv_not_built .github/workflows/release.yml - "          cat src/main_riscv64.cyr | ./build/cycc > ./build/cycc_riscv64\n" => "" -> "axis 9: release.yml never builds ./build/cycc_riscv64"
 # mutant: rv_wrong_source .github/workflows/release.yml - "cat src/main_riscv64.cyr | ./build/cycc" => "cat src/main.cyr | ./build/cycc" -> "axis 10"
 # mutant: rv_kind_unchecked .github/workflows/release.yml - "file build/cycc_riscv64 | grep -q \"ELF 64-bit.*x86-64\"" => "true" -> "axis 11: an empty file"
 # mutant: rv_output_unchecked .github/workflows/release.yml - "file build/riscv64_probe | grep -q \"ELF 64-bit.*RISC-V\"" => "true" -> "axis 11: an x86-64 compiler"
+# mutant: tool_failure_passes .github/workflows/release.yml - "> \"./build/$tool\"\n            chmod" => "> \"./build/$tool\" && chmod" -> "axis 12: a programs/cyrld.cyr"
+# mutant: cross_failure_passes .github/workflows/release.yml - "> ./build/cycc_aarch64\n          chmod" => "> ./build/cycc_aarch64 && chmod" -> "axis 12: a src/main_aarch64.cyr"
+# mutant: no_source_skipped .github/workflows/release.yml - "[ -f \"programs/$tool.cyr\" ] || { echo \"ERROR: cyrius.cyml [release] bins lists $tool, and programs/$tool.cyr does not exist\"; exit 1; }" => "[ -f \"programs/$tool.cyr\" ] || continue" -> "axis 12: a listed bin with no source"
+# mutant: missing_tool_skipped .github/workflows/release.yml - "            cp \"build/$bin\" \"$STAGE/bin/\"" => "            [ -f \"build/$bin\" ] && cp \"build/$bin\" \"$STAGE/bin/\"" -> "axis 12: no build/cyrld"
+# mutant: missing_cross_skipped .github/workflows/release.yml - "          cp \"build/cycc_win\" \"$STAGE/bin/\"" => "          [ -f \"build/cycc_win\" ] && cp \"build/cycc_win\" \"$STAGE/bin/\"" -> "axis 12: no build/cycc_win"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=ci_installs_the_release_tarball
@@ -545,5 +555,39 @@ else
     cp "$CC" "$W/other"; verify_with "an x86-64 compiler" "cycc_riscv64 does not write a RISC-V ELF"
 fi
 
+# ── axis 12: a binary that did not build, or is not there, stops the release ──
+if [ "$X64" -eq 1 ]; then
+    C12="$W/co12"
+    cp -R "$CO" "$C12" && rm -rf "$C12/dist" "${C12:?}/$STAGE" || { echo "FAIL: $NAME — cannot copy the axis-12 checkout"; exit 1; }
+    cp "$EXP/bin/cycc_riscv64" "$C12/build/"   # axis 11 left another one there
+    for p in programs/cyrld.cyr src/main_aarch64.cyr; do
+        printf 'fn broken( {\n' > "$C12/$p"
+        run_step "$C12" "$W/buildtools.sh"
+        { [ "$RC" -ne 0 ] && grep -q '^error' "$W/out"; } \
+            && echo "  ok axis 12: a $p that does not compile fails the Build tools step (exit $RC)" \
+            || bad "axis 12: a $p that does not compile: the Build tools step exit $RC"
+        cp "$CO/$p" "$C12/$p"
+    done
+    sed 's/^bins = \[/bins = ["zz_nope_bin", /' "$CO/cyrius.cyml" > "$C12/cyrius.cyml"
+    run_step "$C12" "$W/buildtools.sh"
+    { [ "$RC" -ne 0 ] && grep -q 'zz_nope_bin' "$W/out"; } \
+        && echo "  ok axis 12: a listed bin with no source fails the Build tools step by name (exit $RC)" \
+        || bad "axis 12: a listed bin with no source: the Build tools step exit $RC, $(grep -q 'zz_nope_bin' "$W/out" && echo named || echo 'NOT named')"
+    cp "$CO/cyrius.cyml" "$C12/cyrius.cyml"
+    for b in $(_rel bins) $(_rel cross_bins); do
+        [ "$b" = cycc-native-aarch64 ] && continue   # not in this archive
+        rm -f "$C12/build/$b"
+        run_step "$C12" "$W/package.sh"
+        { [ "$RC" -ne 0 ] && grep -q "build/$b'*:" "$W/out" && [ ! -e "$C12/dist/$TB" ]; } \
+            || bad "axis 12: no build/$b: the package step exit $RC, tarball $([ -e "$C12/dist/$TB" ] && echo BUILT || echo absent)"
+        cp "$CO/build/$b" "$C12/build/$b"; rm -rf "$C12/dist" "${C12:?}/$STAGE"
+        n12=$((${n12:-0} + 1))
+    done
+    [ "${n12:-0}" -ge 10 ] || { echo "FAIL: $NAME — axis 12 read ${n12:-0} binaries from [release]; the reader is blind"; exit 1; }
+    [ "$fail" -eq 0 ] && echo "  ok axis 12: with any one of the $n12 binaries missing from build/ the package step fails naming it, and writes no tarball"
+else
+    echo "  skip axis 12: the x86_64-linux compiler cannot run on $(uname -s)-$(uname -m)"
+fi
+
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
-echo "PASS: $NAME (ci.sh installs the tarball release.yml's package step builds — bin/, lib/, the init templates and the shell twin into versions/<v>, linked and runnable — links its stdlib as \$CYRIUS_HOME/lib for a project with no pin, refuses one that is not release-shaped, and re-points an install.sh or plain-bin home without touching its old slot; the step ships every [release] script, scripts/shims/ first, and fails on one it cannot find; every x86_64 cross-bin is built and packed, and the installed release builds for riscv64)"
+echo "PASS: $NAME (ci.sh installs the tarball release.yml's package step builds — bin/, lib/, the init templates and the shell twin into versions/<v>, linked and runnable — links its stdlib as \$CYRIUS_HOME/lib for a project with no pin, refuses one that is not release-shaped, and re-points an install.sh or plain-bin home without touching its old slot; the step ships every [release] script, scripts/shims/ first, and fails on one it cannot find; every x86_64 cross-bin is built and packed, and the installed release builds for riscv64; a binary that did not build stops the release)"
