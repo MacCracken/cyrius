@@ -27,11 +27,12 @@
 #      parsed here with sed/grep, not the step's awk; floors: 15 bins, 3 scripts): each bin an
 #      executable ELF whose e_machine is AArch64 (read from the bytes, not `file`), bin/cycc
 #      byte-identical to the native compiler, each script byte-identical to its source
-#      (scripts/shims/ first); scripts/cyriusly is the tree's shell twin.
+#      (scripts/shims/ first); scripts/cyriusly is the tree's shell twin. 6.8.2: and cycc_cx, the cx compiler, which
+#      every other archive has: cxvm was here alone, so an aarch64 install had no `--target=cx`.
 #   3  a manifest listing a bin with no source fails the step, naming it, with no tarball.
 #   4  (qemu-aarch64) the packaged aarch64 tools run: bin/cycc compiles `var x = 42;` to a program
 #      exiting 42, bin/cyrius answers `version` with VERSION, bin/cyriusly names the active slot, and
-#      bin/cyrfmt prints a file formatted. Without qemu-aarch64 the axis says so by name and the gate exits 77.
+#      bin/cyrfmt prints a file formatted, and bin/cycc_cx's .cyx runs in bin/cxvm. Without qemu-aarch64 the axis says so by name and the gate exits 77.
 #   Real hardware: pi ran an install of this tarball by hand (6.7.14: recorded in the CHANGELOG).
 #
 # MUTATION LEDGER (measured 6.7.14: this gate run from a scratch root carrying a mutated release.yml)
@@ -45,6 +46,7 @@
 #   e. d with the step's arch check made vacuous    -> RED: axis 2 (bin/cyrius is an x86-64 ELF)
 #   f. programs/cyrld.cyr's raw SYS_OPEN restored  -> RED: axis 1 (cyrld does not compile for
 #                                                     aarch64: its peer has no SYS_OPEN)
+# mutant: no_cx_compiler .github/workflows/release.yml - "          cat src/main_cx.cyr | ./build/cycc_aarch64 > \"$STAGE/bin/cycc_cx\"\n          file \"$STAGE/bin/cycc_cx\" | grep -q \"ARM aarch64\" || { echo \"ERROR: cycc_cx not aarch64\"; file \"$STAGE/bin/cycc_cx\"; exit 1; }\n" => "" -> "axis 2: bin/cycc_cx is MISSING"
 set -u
 NAME=aarch64_tarball_ships_release_bins
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -93,7 +95,7 @@ _rel() { sed -n '/^\[release\]/,/^\[/p' "$1" | grep -E "^$2[[:space:]]*=" | grep
 BINS=$(_rel "$ROOT/cyrius.cyml" bins)
 SCRIPTS=$(_rel "$ROOT/cyrius.cyml" scripts)
 NBALL=$(echo $BINS | wc -w); NS=$(echo $SCRIPTS | wc -w)
-EXPB=""; for b in $BINS; do [ "$b" = cybs ] || EXPB="$EXPB $b"; done
+EXPB="cycc_cx"; for b in $BINS; do [ "$b" = cybs ] || EXPB="$EXPB $b"; done
 NB=$(echo $EXPB | wc -w)
 { [ "$NB" -ge 15 ] && [ "$NS" -ge 3 ]; } || { echo "FAIL: $NAME — read $NB aarch64 bins of $NBALL and $NS scripts from cyrius.cyml (floors 15 / 3): the reader is blind"; exit 1; }
 
@@ -151,7 +153,7 @@ done
 extra=$(ls -A "$X/bin" | while read -r f; do case " $EXPB $SCRIPTS " in *" $f "*) ;; *) printf '%s ' "$f" ;; esac; done)
 [ -z "$extra" ] || { bad "axis 2: bin/ holds what the manifest does not list: $extra"; a2=1; }
 cmp -s "$X/scripts/cyriusly" "$ROOT/scripts/cyriusly" || { bad "axis 2: scripts/cyriusly is not the tree's shell twin"; a2=1; }
-[ "$a2" -eq 0 ] && echo "  ok axis 2: bin/ holds exactly the $NB [release] bins but cybs (each an AArch64 ELF, cycc the native compiler) and the $NS [release] scripts; scripts/cyriusly is the shell twin"
+[ "$a2" -eq 0 ] && echo "  ok axis 2: bin/ holds exactly cycc_cx and the [release] bins but cybs ($NB, each an AArch64 ELF, cycc the native compiler) and the $NS [release] scripts; scripts/cyriusly is the shell twin"
 
 # ── axis 3: a listed bin with no source fails the step by name ──
 CO3="$W/co3"
@@ -188,7 +190,10 @@ elif [ "$a2" -eq 0 ]; then
     printf 'fn f(){\nreturn 1;\n}\n' > "$R/f.cyr"
     o=$(q "$X/bin/cyrfmt" "$R/f.cyr" 2>&1 || true)
     echo "$o" | grep -q '^    return 1;$' || { bad "axis 4: bin/cyrfmt did not indent a body: $(echo "$o" | head -3 | tr '\n' '|')"; a4=1; }
-    [ "$a4" -eq 0 ] && echo "  ok axis 4: under qemu-aarch64 the packaged cycc builds a program exiting 42, and cyrius, cyriusly and cyrfmt run"
+    rc=0; q "$X/bin/cycc_cx" < "$R/p.cyr" > "$R/p.cyx" 2> /dev/null || rc=$?
+    prc=0; q "$X/bin/cxvm" p.cyx || prc=$?
+    { [ "$rc" = 0 ] && [ "$prc" = 42 ]; } || { bad "axis 4: bin/cycc_cx: compile rc $rc, its .cyx in bin/cxvm exits $prc (want 0 / 42)"; a4=1; }
+    [ "$a4" -eq 0 ] && echo "  ok axis 4: under qemu-aarch64 the packaged cycc builds a program exiting 42, cycc_cx one for cxvm, and cyrius, cyriusly and cyrfmt run"
 else
     a4skip="axis 2 failed"
     echo "  SKIP axis 4: axis 2 failed, so there is no complete bin/ to run"
@@ -196,4 +201,4 @@ fi
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: $NAME"; exit 1; fi
 if [ -n "$a4skip" ]; then echo "SKIP: $NAME (axes 1-3 green; axis 4 could not run: $a4skip)"; exit 77; fi
-echo "PASS: $NAME (release.yml's aarch64 step ships the $NB [release] bins but cybs, each built for aarch64, and the $NS [release] scripts; a bin with no source fails it by name; the packaged tools run under qemu-aarch64)"
+echo "PASS: $NAME (release.yml's aarch64 step ships cycc_cx and the [release] bins but cybs ($NB), each built for aarch64, and the $NS [release] scripts; a bin with no source fails it by name; the packaged tools run under qemu-aarch64)"

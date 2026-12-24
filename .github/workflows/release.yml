@@ -258,6 +258,10 @@ jobs:
             esac
             file "$STAGE/bin/$bin" | grep -q "ARM aarch64" || { echo "ERROR: $bin not aarch64"; file "$STAGE/bin/$bin"; exit 1; }
           done
+          # The cx compiler beside cxvm, as every other archive has it: this one shipped the VM alone, so an
+          # aarch64 install refused `--target=cx` for want of a compiler. CHANGELOG [6.8.2]
+          cat src/main_cx.cyr | ./build/cycc_aarch64 > "$STAGE/bin/cycc_cx"
+          file "$STAGE/bin/cycc_cx" | grep -q "ARM aarch64" || { echo "ERROR: cycc_cx not aarch64"; file "$STAGE/bin/cycc_cx"; exit 1; }
           chmod +x "$STAGE/bin"/*
           # 6.7.3 (the cyriusly cmdtools CWD-script bug): the twin at scripts/ too, so every POSIX slot has the one layout
           # scripts/verify-store.sh judges (see the x86_64 job)
