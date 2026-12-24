@@ -954,6 +954,8 @@ answer the groups in the caller's `caps`; every call takes a program of either c
 whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit; the two marks of a
 repeat whose body can match empty are not counted).
 
+Inside `[...]`, `\b` is the backspace character, U+0008 (6.8.3: it was the letter `b`); outside, a word boundary.
+
 A capture group's number is the position of its `(` in the pattern, 1 to 9, however often the group
 is repeated (6.7.22, the user's decision f6, 2026-12-18). In `(a){2}(b)` the `b` is group 2, and the
 copies `{n}`, `{n,}` and `{n,m}` make of a group are one group, which holds the last copy that matched,

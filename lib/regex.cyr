@@ -192,7 +192,7 @@ public fn str_replace_all(s, old, new_str): i64 {
 # ======================================================================
 #
 # Linear-time matching, no backtracking. Supports: literals + escapes
-# (\\ \. \n \r \t \0 \a \b \f \v \X for any other byte), . any-char,
+# (\\ \. \n \r \t \0 \a \f \v, \b in a class, \X for any other byte), . any-char,
 # anchors ^ $, char classes [abc] [^abc] [a-z], predefined classes
 # \d \D \w \W \s \S, quantifiers * + ? {n} {n,} {n,m} (greedy AND
 # lazy via trailing ?), alternation |, grouping (...) capturing and
@@ -493,6 +493,7 @@ fn _re_lit(st: *_ReC): i64 {
     if (e == 116) { return 9; }
     if (e == 48)  { return 0; }
     if (e == 97)  { return 7; }
+    if (e == 98)  { return 8; }      # in a class only: outside one it is a word boundary
     if (e == 102) { return 12; }
     if (e == 118) { return 11; }
     return e;

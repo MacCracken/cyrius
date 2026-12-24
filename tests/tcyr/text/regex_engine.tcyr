@@ -65,6 +65,15 @@ assert_eq(regex_match(rc3, "a"), 1, "[^0-9] / a");
 assert_eq(regex_match(rc3, "5"), 0, "[^0-9] / 5");
 var rc4 = regex_compile("[a-zA-Z0-9_]");
 assert_eq(regex_match(rc4, "_"), 1, "alnum+_ / _");
+# \b in a class is the byte 8, as in PCRE2; it was the letter b until 6.8.3
+var rc5 = regex_compile("[a\\b]\\b");
+assert_eq(regex_match(rc5, "\x08a"), 1, "[a\\b]\\b / backspace, then a word");
+assert_eq(regex_match(rc5, "b"), 0, "[a\\b]\\b / b");
+var rc6 = regex_compile("[\\b-\\n]+");
+assert_eq(regex_search(rc6, "ab\x08\t\nb"), 2, "[\\b-\\n]+ from the backspace");
+assert_eq(regex_group_end(rc6, 0), 5, "[\\b-\\n]+ to the newline");
+var rc7 = regex_compile_a(default_alloc(), "[^\\b]", REGEX_UNICODE);
+assert_eq(regex_search(rc7, "\x08b"), 1, "[^\\b] over code points");
 
 # ── Predefined classes (\d \D \w \W \s \S) ────────────────────────────
 test_group("predefined classes");
