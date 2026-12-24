@@ -404,6 +404,15 @@ fn _ed_import_rows(): i64 {
     _ed_run(&_ed_imports);
     assert_eq(_ed_got(2), 1, "U a thread-local import nobody defines is counted too, once");
     assert_eq(_ed_got(3), 1, "U and is named");
+    el_import = "own";                                # the library's own variable, asked for as an import
+    el_build(&_ed_b);
+    el_import = "absent_fn";
+    _ed_poke(EL_RELA + 24 + 8, 4, 18);
+    _ed_poke(EL_PLT + 8, 4, 18);
+    _ed_save(EL_SIZE);
+    _ed_run(&_ed_imports);
+    assert_eq(_ed_got(2), 0, "U one the library itself defines is found");
+    assert_eq(_ed_got(5), 0 - 1, "U which does not keep it loaded past its close");
     el_export = "absent_fn";
     el_build(&_ed_b);
     el_export = "answer";

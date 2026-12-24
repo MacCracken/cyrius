@@ -743,7 +743,7 @@ fn _dynlib_tls_reloc(h, rtype, rsym, addend, slot): i64 {
                 owner = load64(owner + _DYNLIB_NEXT);
             }
             if (sym == 0) { return _dynlib_unfound(h, wanted); }
-            store64(owner + _DYNLIB_BOUND, 1);
+            if (owner != h) { store64(owner + _DYNLIB_BOUND, 1); }
         }
         at = at + load64(sym + 8);
     }

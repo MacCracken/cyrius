@@ -45,6 +45,7 @@ dynlib_refused_open_left_mapped lib/dynlib.cyr dynlib_open "        _dynlib_unma
 dynlib_unresolved_not_counted lib/dynlib.cyr _dynlib_process_rela "if (addr == 0) { _dynlib_unfound(handle, sym_entry); }" => "" -> platform/elf_load_damaged.tcyr "U dynlib_unresolved counts it, once: two relocations name it"
 dynlib_unresolved_counted_twice lib/dynlib.cyr _dynlib_unfound " || (other & 0x80) != 0" => "" -> platform/elf_load_damaged.tcyr "U dynlib_unresolved counts it, once: two relocations name it"
 dynlib_weak_import_counted lib/dynlib.cyr _dynlib_unfound "(load8(sym + 4) >> 4) == STB_WEAK || " => "" -> platform/elf_load_damaged.tcyr "U a weak import may be missing"
+dynlib_own_import_keeps_it_loaded lib/dynlib.cyr _dynlib_tls_reloc "if (owner != h) { store64(owner + _DYNLIB_BOUND, 1); }" => "store64(owner + _DYNLIB_BOUND, 1);" -> platform/elf_load_damaged.tcyr "U which does not keep it loaded past its close"
 fdlopen_entry_past_the_end lib/fdlopen.cyr _fdlopen_copy_elf "entry >= span || " => "" -> platform/elf_load_damaged.tcyr "D the entry point is past the last segment"
 fdlopen_refusal_leaves_the_file lib/fdlopen.cyr _fdlopen_mmap_elf_v "    cyr_munmap(fmap, fsize);\n" => "" -> platform/elf_load_damaged.tcyr "L   nor after the mapper's"
 fdlopen_refusal_leaves_the_copy lib/fdlopen.cyr _fdlopen_copy_elf "            cyr_munmap(base, span);\n" => "" -> platform/elf_load_damaged.tcyr "S and leaves nothing mapped"
