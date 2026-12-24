@@ -14,7 +14,7 @@
 #            x86_64
 #   fill     with CYRIUS_DCE=1 every word of a dead body is a nop, with --pie and CYRIUS_WX=0 too; without the flag none is.
 #            The note says that nothing is compacted here, and why
-#   same     each .tcyr file of tests/fixtures/riscv64_integer/corpus.txt: the same dead fns as on aarch64, one by one, and
+#   same     each .tcyr file of tests/fixtures/riscv64_dead_code/corpus.txt: the same dead fns as on aarch64, one by one, and
 #            the same data segment once the globals and strings only they name are dropped. lib/ has its own arm for each
 #            architecture, so the riscv64 compiler of this row is a copy that calls itself aarch64 to the program (not
 #            asm_barrier_options, whose assembly only the architecture it names has)
@@ -139,7 +139,7 @@ done
 rc=0; ( cd "$T/t" && "$CC" < src/main_riscv64.cyr ) > "$T/as" 2> "$T/e" || rc=$?
 [ "$rc" = 0 ] || bad "same: the copy does not build: $(grep -m1 '^error' "$T/e" || true)"
 chmod +x "$T/as"
-grep -v '^#' tests/fixtures/riscv64_integer/corpus.txt > "$T/list" || true
+grep -v '^#' tests/fixtures/riscv64_dead_code/corpus.txt > "$T/list" || true
 grep -vx crossos/asm_barrier_options.tcyr "$T/list" > "$T/list1" || true
 n=0; nd=0; r0=$GATE_FAILS
 while IFS= read -r f; do
