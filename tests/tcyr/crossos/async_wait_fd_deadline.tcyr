@@ -46,7 +46,19 @@
 #   D13 twelve sockets ready before their 50 ms deadlines, and one that is quiet, when the thread was
 #       kept past them all: the twelve are woken as ready, timed_out 0 — (a) readable, (b) writable,
 #       (c) either — and the quiet one times out. One wait takes eight fds (one completion on Windows):
-#       through 6.8.1 four of the twelve timed out (eleven on Windows). CHANGELOG [6.8.2]
+#       through 6.8.1 four of the twelve timed out (eleven on Windows). (d) a quiet reader and a writer
+#       with room on ONE socket, twice: each writer is woken as ready (on Windows its poll is issued only
+#       when the reader's cancelled one has been taken, so its packet comes last). CHANGELOG [6.8.2]
+#   D14 a park on a regular file read to its end, with a 100 ms deadline. macOS parks it and it times out,
+#       no sooner (Darwin's poll(2) calls such a file readable, so an expiry that asks poll answered 0 for
+#       ever); Linux's epoll and Windows' AFD take no file, and the park is refused, -1
+#   D15 a 100 ms interval while the thread is held for a second, beside a park whose deadline passes
+#       meanwhile. Windows posts a completion a tick, and each is one call of fp: eight calls are made at
+#       once, before 500 ms (an expiry that merges the ticks it takes makes one, then one a period, the
+#       eighth after 600 ms). Linux's timerfd and macOS's kqueue count the ticks themselves: one call for
+#       them all. Cancelled from inside its call, with ticks still owed on Windows, it makes no more
+#   D16 (macOS) the step that ends a park returns although 2000 intervals of 1 ms refill the kqueue faster
+#       than it is read: an expiry that polls until the kqueue is empty never does
 # agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -649,8 +661,133 @@ fn test_d13(): i64 {
       "D13 (b) ... and the quiet one did");
     _dl_held(5, "D13 (c) thirteen loopback pairs", "D13 (c) of twelve parks for either direction, none timed out",
       "D13 (c) ... and the quiet one did");
+    # (d) twice, on two sockets: a Windows step takes one packet before it looks at the deadlines
+    var c1 = _dl_pair();
+    var s1 = _dl_peer;
+    var c2 = _dl_pair();
+    var s2 = _dl_peer;
+    assert(c1 >= 0 && c2 >= 0, "D13 (d) two loopback pairs");
+    if (c1 < 0 || c2 < 0) { return 0; }
+    var rt = async_new();
+    var w1 = _dl_ctx(rt, s1, 50, 4, 0 - 1, 1);
+    var w2 = _dl_ctx(rt, s2, 50, 4, 0 - 1, 1);
+    var r1 = _dl_ctx(rt, s1, 400, 1, 0 - 1, 2);
+    var r2 = _dl_ctx(rt, s2, 400, 1, 0 - 1, 2);
+    _dl_spawn(rt, w1);
+    _dl_spawn(rt, w2);
+    var h1 = _dl_spawn(rt, r1);                     # newest first: the readers park before the writers
+    var h2 = _dl_spawn(rt, r2);
+    _async_step(rt);
+    sleep_ms(150);
+    assert_eq(_dl_run(rt, h1, h2), 1, "D13 (d) all four finished");
+    assert_eq(load64(w1 + 48) + load64(w2 + 48), 0, "D13 (d) each writer beside a quiet reader is woken as ready");
+    assert_eq(load64(r1 + 48) + load64(r2 + 48), 2, "D13 (d) ... and the readers time out");
+    _dl_close(c1, s1);
+    _dl_close(c2, s2);
     return 0;
 }
+
+fn test_d14(): i64 {
+    test_group("D14 a regular file at its end, parked with a 100 ms deadline");
+    var path = test_scratch("_async_wait_file_at_end");
+    var f = file_open(path, O_RDWR | O_CREAT | O_TRUNC, 0x1A4);
+    assert(f >= 0, "D14 a scratch file");
+    if (f < 0) { return 0; }
+    file_write(f, "hello", 5);                      # the position is the end
+    var rt = async_new();
+    var w = _dl_ctx(rt, f, 100, 1, 0 - 1, 1);
+    var h = _dl_spawn(rt, w);
+    assert_eq(_dl_run(rt, h, 0), 1, "D14 the task finished");
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(load64(w + 48), 1, "D14 macOS: kqueue takes the file, and the quiet park times out");
+    assert(load64(w + 48) == 1 && _dl_ms(w) >= 100, "D14 macOS: ... no sooner than 100 ms");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(load64(w + 48), 0 - 2, "D14 Linux: epoll takes no file, the park is refused");
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(load64(w + 48), 0 - 2, "D14 Windows: AFD takes no file, the park is refused");
+    #endif
+    file_close(f);
+    xunlink(path);
+    return 0;
+}
+
+var _dl_ticks = 0;          # the calls of D15's fp
+var _dl_tick_stop = 0;      # it cancels its interval at this call
+var _dl_tok[8];
+
+fn _dl_tick(arg): i64 {
+    _dl_ticks += 1;
+    if (_dl_ticks == _dl_tick_stop) { store64(&_dl_tok, 1); }
+    return 0;
+}
+
+fn test_d15(): i64 {
+    test_group("D15 an interval's ticks while the thread was held, beside a park that expires");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D15 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    store64(&_dl_tok, 0);
+    _dl_ticks = 0;
+    _dl_tick_stop = 1;
+    #ifdef CYRIUS_TARGET_WIN
+    _dl_tick_stop = 8;
+    #endif
+    var w = _dl_ctx(rt, s, 50, 1, 0 - 1, 1);
+    var hi = async_interval(rt, &_dl_tick, 0, 100, &_dl_tok);
+    _dl_spawn(rt, w);
+    _async_step(rt);                                # both park
+    sleep_ms(1050);                                 # ten ticks, and the park's deadline
+    var t0 = clock_now_ns();
+    _async_step(rt);                                # the reactor looks
+    _async_step(rt);                                # both run
+    assert_eq(load64(w + 48), 1, "D15 the park beside it timed out");
+    assert_eq(_dl_ticks, 1, "D15 one call of fp a step");
+    #ifdef CYRIUS_TARGET_WIN
+    var steps = 0;
+    while (_dl_ticks < 8 && steps < 100) { _async_step(rt); steps += 1; }
+    assert_eq(_dl_ticks, 8, "D15 Windows: eight calls of fp");
+    assert((clock_now_ns() - t0) / MS < 500, "D15 Windows: ... for ticks that were waiting, not new ones");
+    #endif
+    assert_eq(async_with_timeout(rt, hi, 5000), 1, "D15 the interval ends when its call cancels it");
+    async_run(rt);
+    assert_eq(_dl_ticks, _dl_tick_stop, "D15 ... and is called no more");
+    _dl_close(c, s);
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_MACOS
+fn _dl_nop(arg): i64 { return 0; }
+
+fn test_d16(): i64 {
+    test_group("D16 macOS: 2000 intervals of 1 ms do not keep the expiry going");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D16 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    store64(&_dl_tok, 0);
+    var made = 0;
+    for (var i = 0; i < 2000; i += 1) {
+        if (async_interval(rt, &_dl_nop, 0, 1, &_dl_tok) != 0) { made += 1; }
+    }
+    assert_eq(made, 2000, "D16 2000 intervals");
+    var w = _dl_ctx(rt, s, 30, 1, 0 - 1, 1);
+    _dl_spawn(rt, w);
+    _async_step(rt);
+    sleep_ms(100);
+    _async_step(rt);
+    _async_step(rt);
+    assert_eq(load64(w + 48), 1, "D16 the park timed out, and its step returned");
+    store64(&_dl_tok, 1);
+    async_run(rt);
+    _dl_close(c, s);
+    return 0;
+}
+#endif
 #endif
 #endif
 
@@ -678,6 +815,11 @@ test_d10();
 test_d11();
 test_d12();
 test_d13();
+test_d14();
+test_d15();
+#ifdef CYRIUS_TARGET_MACOS
+test_d16();
+#endif
 #endif
 #endif
 var r = assert_summary();

@@ -274,37 +274,35 @@ fn _async_poll_ms(rt): i64 {
     return ms;
 }
 
-# 1 when `fd` is ready now for one of `events` (1 readable, 4 writable), an error or a hang-up
-# included; else 0. Mirror of lib/async.cyr's. 6.8.2.
-fn _async_ready_now(fd, events): i64 {
-    if ((events & 1) != 0) { if (fd_wait_ready(fd, 0, 0) == 1) { return 1; } }
-    if ((events & 4) != 0) { if (fd_wait_ready(fd, 1, 0) == 1) { return 1; } }
-    return 0;
-}
-
 # End every park whose deadline has passed: the task READY with timed_out (@72) = 1, its wait
 # cleared, and each of its read / write filters deleted unless another parked task still waits on
 # it (kqueue keys by (ident, filter): deleting it would drop that waiter too). A filter already
 # delivered (EV_ONESHOT) answers -ENOENT, which is ignored. Returns how many it ended. 6.7.21.
 # CHANGELOG [6.7.21]
-# An fd that is ready all the same woke its task, timed_out 0: one poll collects _KEV_BATCH events, and
-# this one may not have been among them (lib/async.cyr explains). CHANGELOG [6.8.2]
+# ⛔ The events already in the kqueue are collected first: one poll takes _KEV_BATCH, so of twelve sockets
+# ready when another task had kept the thread past the deadlines, four were reported timed out
+# (lib/async.cyr explains). Not by asking poll(2) about the fd, as the epoll arm does: Darwin's poll
+# calls a regular file readable at its end, where its EVFILT_READ waits, and that park never timed out.
+# The loop ends: a poll that answers 1 woke a parked task or used up a one-shot registration, and no task
+# runs here to park again or to add one. An event is given to its owner as a step's own poll gives it: a
+# deadline sentinel, an interval, a child's exit. CHANGELOG [6.8.2]
 fn _async_expire(rt): i64 {
-    var now = 0 - 1;
+    if (_async_poll_ms(rt) != 0) { return 0; }       # no parked deadline has passed
+    var now = clock_now_ns();
+    while (_async_kev_poll(rt, 0) == 1) { continue; }
     var n = 0;
     var t = load64(rt + 8);
     while (t != 0) {
         if (load64(t + 16) == TASK_WAITING) {
             var d = load64(t + 64);
             if (d >= 0) {
-                if (now < 0) { now = clock_now_ns(); }
                 if (now >= d) {
                     var ident = load64(t + 32);
                     var bits = load64(t + 56);
-                    store64(t + 72, 1 - _async_ready_now(ident, bits));
                     store64(t + 32, 0 - 1);
                     store64(t + 56, 0);
                     store64(t + 64, 0 - 1);
+                    store64(t + 72, 1);
                     store64(t + 16, TASK_READY);
                     _async_kev_unregister(rt, ident, bits);
                     n = n + 1;
@@ -333,8 +331,11 @@ fn _async_kev_unregister(rt, ident, bits): i64 {
 # Collect up to _KEV_BATCH events from the runtime's kqueue — blocking until one arrives when `ms` is
 # negative, for at most `ms` milliseconds otherwise (0: return at once; 6.7.21: the soonest parked
 # deadline) — and wake whoever fired. kqueue reports ONE event per (ident, filter), so the
-# directions of one fd, a timer and a pid arrive as distinct events. Returns the number of events
-# taken.
+# directions of one fd, a timer and a pid arrive as distinct events. Returns 1 when one of them woke a
+# task, or was a registration's only one (EV_ONESHOT, which kevent gives back in the event's flags):
+# another poll may find what was queued behind them. Else 0: no event, or only periodic timers that
+# fired again before their tasks have run. Those never stop (2000 intervals of 1 ms refill the kqueue
+# faster than it is read), and they queue behind every event that was there before them.
 fn _async_kev_poll(rt, ms): i64 {
     var evb[_KEV_BATCH * _KEV_SIZE];
     var ts[16];
@@ -345,13 +346,15 @@ fn _async_kev_poll(rt, ms): i64 {
         store64(&ts + 8, (ms % 1000) * 1000000);
     }
     var nr = sys_kevent(load64(rt), 0, 0, &evb, _KEV_BATCH, tsp);
+    var used = 0;
     var ei = 0;
     while (ei < nr) {
         var eo = ei * _KEV_SIZE;
-        _async_kev_wake(rt, load64(&evb + eo), _async_kev_bit(load16(&evb + eo + 8)));
+        var woke = _async_kev_wake(rt, load64(&evb + eo), _async_kev_bit(load16(&evb + eo + 8)));
+        if (woke > 0 || (load16(&evb + eo + 10) & _EV_ONESHOT) != 0) { used = 1; }
         ei = ei + 1;
     }
-    return nr;
+    return used;
 }
 
 # Drive the reactor until either watched handle is DONE, or — both 0 — until idle.

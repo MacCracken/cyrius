@@ -284,7 +284,8 @@ fn _async_ready_now(fd, events): i64 {
 # ended. 6.7.21. CHANGELOG [6.7.21]
 # ⛔ An fd that is ready all the same woke its task: timed_out 0. One wait takes eight fds, so with more
 # ready when another task had kept the thread past the deadlines, every one after the eighth was
-# reported timed out, and a server dropped a connection whose request was there. CHANGELOG [6.8.2]
+# reported timed out, and a task that trusts async_timed_out gave up on a socket that had data.
+# poll(2) is asked: it and epoll read the same readiness of every fd epoll takes. CHANGELOG [6.8.2]
 fn _async_expire(rt): i64 {
     var now = 0 - 1;
     var n = 0;

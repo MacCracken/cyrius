@@ -233,26 +233,56 @@ fn _async_step(rt): i64 {
     return active;
 }
 
+# What `_asw_take` took: nothing, an operation's completion, a poll record's packet, `_asw_drain`'s mark.
+const _ASW_TOOK_NONE = 0;
+const _ASW_TOOK_OP = 1;
+const _ASW_TOOK_POLL = 2;
+const _ASW_TOOK_MARK = 3;
 # Take ONE completion from the runtime's port, waiting at most `wait_ms` (-1: INFINITE), and wake
 # its owner: a poll record's packet goes to `_asw_rec_packet`; an overlapped op's ctx (OVERLAPPED @
-# ctx+0, the task at ctx+32) wakes its task. 1 when a completion was taken, else 0.
+# ctx+0, the task at ctx+32) wakes its task. Returns what was taken (_ASW_TOOK_*).
 fn _asw_take(rt, wait_ms): i64 {
     var bytes[8]; store64(&bytes, 0);
     var key[8]; store64(&key, 0);
     var ovl[8]; store64(&ovl, 0);
     syscall(0xF020, load64(rt), &bytes, &key, &ovl, wait_ms);   # GetQueuedCompletionStatus
     var lpov = load64(&ovl);
-    if (lpov == 0) { return 0; }
-    if (load64(lpov + 32) == _ASW_REC_TAG) { _asw_rec_packet(rt, lpov); return 1; }
+    if (lpov == 0) { return _ASW_TOOK_NONE; }
+    if (lpov == rt) { return _ASW_TOOK_MARK; }
+    if (load64(lpov + 32) == _ASW_REC_TAG) { _asw_rec_packet(rt, lpov); return _ASW_TOOK_POLL; }
     # lpov = ctx (OVERLAPPED @ ctx+0). Recover the task; wake it UNLESS it was
     # retired (a timeout loser whose overlapped was cancelled by CloseHandle still
     # posts a STATUS_CANCELLED completion — skip it, don't resurrect a DONE task).
     var wtask = load64(lpov + 32);           # ctx+32 = task ptr
+    # ⛔ An interval's tick, and its task has not run since the last one: `_asw_drain` takes several
+    # packets before any task runs. The tick is counted, and the task posts it again when it parks: woken
+    # once for them all, it made one call of fp for fifteen ticks. Only an interval posts more than once
+    # for one park, and only its ctx has a count: the task's fn says that this is one. CHANGELOG [6.8.2]
+    if (load64(wtask) == &_async_interval_task && load64(wtask + 16) == TASK_READY) {
+        store64(lpov + 104, load64(lpov + 104) + 1);
+        return _ASW_TOOK_OP;
+    }
     if (load64(wtask + 16) != TASK_DONE) {
         store64(lpov + 8, load64(&bytes));    # ctx+8 (InternalHigh) := bytes transferred
         store64(wtask + 16, TASK_READY);
     }
-    return 1;
+    return _ASW_TOOK_OP;
+}
+
+# Take every completion the port holds now, waking their owners. The runtime's own address is posted
+# behind them as a mark, and taking it ends the loop: a port gives its packets out in the order they
+# came, so intervals that go on posting cannot keep it going. (No mark when the post fails: then until
+# the port is empty.) Returns 1 when a poll's packet was among them: it can have issued its socket's
+# next poll, whose packet, for a socket that is ready, is behind the mark.
+fn _asw_drain(rt): i64 {
+    var polls = 0;
+    syscall(0xF021, load64(rt), 0, 0, rt);           # PostQueuedCompletionStatus(iocp, 0, 0, the mark)
+    while (1 == 1) {
+        var k = _asw_take(rt, 0);
+        if (k == _ASW_TOOK_NONE || k == _ASW_TOOK_MARK) { return polls; }
+        if (k == _ASW_TOOK_POLL) { polls = 1; }
+    }
+    return polls;
 }
 
 # ================================================================
@@ -533,12 +563,13 @@ fn _asw_poll_ms(rt): i64 {
 # record's poll cancelled when no other task waits on it. Returns how many it ended.
 # ⛔ The completions already queued are taken first: a step takes ONE, so with two sockets ready when
 # another task had kept the thread past the deadlines, the second was reported timed out (lib/async.cyr
-# explains). No task runs in that loop, so it ends: a packet wakes a task, or is a cancelled poll's.
+# explains). No task runs in that loop, so it ends: a poll's packet wakes a waiter, or the poll was a
+# cancelled one or for a direction whose waiter has left, and the next one asks for what is left.
 # CHANGELOG [6.8.2]
 fn _asw_expire(rt): i64 {
     if (_asw_poll_ms(rt) != 0) { return 0; }         # no parked deadline has passed
     var now = clock_now_ns();
-    while (_asw_take(rt, 0) == 1) { continue; }
+    while (_asw_drain(rt) == 1) { continue; }
     var n = 0;
     var t = load64(rt + 8);
     while (t != 0) {
@@ -1125,7 +1156,8 @@ fn async_with_timeout(rt, handle, ms): i64 {
 # threadpool wait (RegisterWaitForSingleObject, flags 0 — no WT_EXECUTEONLYONCE) whose
 # callback posts one completion per tick; the task invokes fp(arg) on each wake and re-parks,
 # stopping (and tearing the timer+wait down) when `tok`'s cell is signalled. ctx =
-#   +0 OVERLAPPED(32) +32 task +40 step +48 rt +56 timer +64 fp +72 arg +80 tok +88 wait +96 ms.
+#   +0 OVERLAPPED(32) +32 task +40 step +48 rt +56 timer +64 fp +72 arg +80 tok +88 wait +96 ms
+#   +104 the ticks taken from the port that fp has not been called for (`_asw_take`, 6.8.2).
 fn _async_interval_task(ctx): i64 {
     var tok = load64(ctx + 80);                       # cancel-token CELL (0 = never cancel)
     if (load64(ctx + 40) == 0) {
@@ -1170,6 +1202,15 @@ fn _async_interval_task(ctx): i64 {
     # Re-park THIS task (ctx+32), not _async_win_park's rt+40 "current task": fp() above may
     # have re-entered the reactor and left rt+40 pointing at some other task.
     store64(load64(ctx + 32) + 16, TASK_WAITING);     # re-park for the next tick
+    # A tick already taken goes back into the port, one a call, so the other tasks run between the calls
+    # as they always did. A cancelled interval returned above and posts none. 6.8.2
+    if (load64(ctx + 104) > 0) {
+        # PostQueuedCompletionStatus(iocp, 0, 0, ctx), as the timer's callback does; refused, the count
+        # stays for the next tick's call.
+        if ((syscall(0xF021, load64(load64(ctx + 48)), 0, 0, ctx) & 0xFFFFFFFF) != 0) {
+            store64(ctx + 104, load64(ctx + 104) - 1);
+        }
+    }
     return 0;
 }
 
@@ -1179,7 +1220,7 @@ fn _async_interval_task(ctx): i64 {
 # synchronously each tick — keep it short. Mirror of async.cyr async_interval. v6.4.44 (R2).
 fn async_interval(rt, fp, arg, ms, tok): i64 {
     if (ms <= 0) { return 0; }
-    var ctx = alloc_via(load64(rt + 32), 104);
+    var ctx = alloc_via(load64(rt + 32), 112);
     if (ctx == 0) { return 0; }      # out of memory: no task (async_spawn's own OOM answer). CHANGELOG [6.6.20]
     store64(ctx + 40, 0);
     store64(ctx + 48, rt);
@@ -1189,6 +1230,7 @@ fn async_interval(rt, fp, arg, ms, tok): i64 {
     store64(ctx + 80, tok);
     store64(ctx + 88, 0);
     store64(ctx + 96, ms);
+    store64(ctx + 104, 0);
     return async_spawn(rt, &_async_interval_task, ctx);
 }
 
