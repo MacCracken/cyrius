@@ -1,5 +1,5 @@
 # tls_core.txt — 6.8.3: a TLS core function given a length it cannot use, or refused by the primitive or the allocator under
-# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs13, _ctx and lib/tls.cyr).
+# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs12, _hs13, _ctx and lib/tls.cyr).
 # The symbols libssl must have are also the [X] rows of tests/gates/platform/tls_libssl_hostname_binding.sh, against a real
 # libssl: no killer here, because it needs openssl(1) and the installed dlopen-helper, which the driver's scratch HOME has not.
 # Not declared, because nothing can reach them today: a failed hkdf_extract behind the length checks, a failed key or IV
@@ -15,6 +15,8 @@ master_other_hash lib/tls_native_keysched.cyr tls_native_keysched_derive_master 
 handshake_published_early lib/tls_native_keysched.cyr tls_native_keysched_derive_handshake "    made[0] = hs;\n" => "    made[0] = hs;\n    store64(ks + 32, hs);\n" -> crypto/tls_core_refuses_bad_lengths.tcyr "  no secret of the phase can be read"
 master_published_early lib/tls_native_keysched.cyr tls_native_keysched_derive_master "    made[0] = ms;\n" => "    made[0] = ms;\n    store64(ks + 40, ms);\n" -> crypto/tls_core_refuses_bad_lengths.tcyr "  no secret of the phase can be read"
 unmade_left lib/tls_native_keysched.cyr _tn_ks_unmade "memset(p, 0, hash_len);" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  none is left in a block"
+server_handshake_key_unchecked lib/tls_native_hs12.cyr tls_native_server_install_handshake_keys "    if (ssr != TLS_OK) { return _tn_ctx_fail(ctx, ssr); }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "the handshake keys, each block refused in turn: TLS_ERR_OOM, and the ctx has failed"
+client_handshake_key_unchecked lib/tls_native_hs12.cyr tls_native_server_install_handshake_keys "    if (csr != TLS_OK) { return _tn_ctx_fail(ctx, csr); }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "the handshake keys, each block refused in turn: TLS_ERR_OOM, and the ctx has failed"
 server_secret_left lib/tls_native_hs13.cyr tls_native_install_app_keys "memset(ss, 0, _TLS_MAX_DIGEST_LEN);" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  and after the close no block holds a traffic secret"
 client_secret_left lib/tls_native_hs13.cyr tls_native_install_app_keys "memset(cs, 0, _TLS_MAX_DIGEST_LEN);" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  and after the close no block holds a traffic secret"
 aead_plaintext_length lib/tls_native_keysched.cyr tls_native_aead_encrypt "if (aad_len < 0 || pt_len < 0) {" => "if (aad_len < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "aead_encrypt, a negative plaintext length: TLS_ERR_INVALID_PARAM, nothing written"

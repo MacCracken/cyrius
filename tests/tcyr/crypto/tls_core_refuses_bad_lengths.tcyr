@@ -223,6 +223,37 @@ t_phases(TLS_HASH_SHA256, 32, TLS_HASH_SHA384);
 test_group("the Handshake and Master phases: SHA-384");
 t_phases(TLS_HASH_SHA384, 48, TLS_HASH_SHA256);
 
+# ---- the handshake keys ----
+# The install of the handshake keys on a server ctx: each of its blocks refused in turn.
+fn t_install_hs(cipher, algo): i64 {
+    var ts = _cl_transcript(algo);
+    var ks = tls_native_keysched_new(algo);
+    _cl_step(ks, ts, 0);
+    var errs = 0;
+    var i = 0;
+    while (i <= 4) {
+        _cl_arm(0);
+        var ctx = _tn_ctx_new_in(A, TLS_ROLE_SERVER);
+        store64(ctx + TLS_CTX_OFF_CIPHER, cipher);
+        store64(ctx + TLS_CTX_OFF_KEYSCHED, ks);
+        _cl_arm(i);
+        var rc = tls_native_server_install_handshake_keys(ctx);
+        if (i == 0) {
+            assert_eq(rc, TLS_OK, "nothing refused: the handshake keys are installed");
+            assert_eq(g_req, 4, "  in four requests, a key and an IV for each side");
+        } elif (rc == TLS_ERR_OOM && tls_native_get_last_error(ctx) == TLS_ERR_OOM) {
+            errs = errs + 1;
+        }
+        i = i + 1;
+    }
+    assert_eq(errs, 4, "the handshake keys, each block refused in turn: TLS_ERR_OOM, and the ctx has failed");
+    return 0;
+}
+
+test_group("tls_native_server_install_handshake_keys: AES-256-GCM, then ChaCha20-Poly1305");
+t_install_hs(TLS_AES_256_GCM_SHA384, TLS_HASH_SHA384);
+t_install_hs(TLS_CHACHA20_POLY1305_SHA256, TLS_HASH_SHA256);
+
 # ---- the application keys ----
 # The install of the application keys: each of its blocks refused in turn.
 fn t_install(cipher, algo, hlen): i64 {
