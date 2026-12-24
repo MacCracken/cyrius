@@ -14,7 +14,7 @@ core 89.7
 lib/alloc.cyr 37/38
 lib/args.cyr 3/3
 lib/assert.cyr 15/16
-lib/async.cyr 28/40
+lib/async.cyr 29/40
 lib/atomic.cyr 7/7
 lib/audit_walk.cyr 3/5
 lib/bench.cyr 28/29
@@ -34,7 +34,7 @@ lib/fmt.cyr 9/14
 lib/fnptr.cyr 9/9
 lib/freelist.cyr 18/18
 lib/fs.cyr 16/16
-lib/grp.cyr 7/10
+lib/grp.cyr 9/11
 lib/hashmap.cyr 29/33
 lib/hashmap_fast.cyr 12/12
 lib/hashseed.cyr 1/1
@@ -57,7 +57,7 @@ lib/regression.cyr 24/31
 lib/result.cyr 7/8
 lib/sha1.cyr 1/1
 lib/shadow.cyr 6/6
-lib/simd.cyr 177/209
+lib/simd.cyr 186/209
 lib/slice.cyr 15/21
 lib/sort.cyr 5/5
 lib/str.cyr 64/76

@@ -285,9 +285,8 @@ else
     np=$(grep -c '^peer ' "$T/cf/table" || true); na=$(grep -c '^arm ' "$T/cf/table" || true)
     if [ "$np" -ge 20 ] && [ "$na" -ge 10 ]; then
         ok "E2 not counted: $np peers of another target and $na fns of an agnos / cx arm"
-        # riscv64 moves to the second line when its host has a leg in scripts/cross-os-selfhost.sh (6.8.1)
-        echo "         run by no host here (agnos, cx, riscv64): $(_names '$1 == "peer" && $4 ~ /^(agnos|cx|riscv64)$/ { print $2 }')and the arms of $(_names '$1 == "arm" { print $2 "(" $3 ")" }')"
-        echo "         run by the cross-OS legs: $(_names '$1 == "peer" && $4 !~ /^(agnos|cx|riscv64)$/ { print $2 "(" $4 ")" }')"
+        echo "         run by no host here (agnos, cx): $(_names '$1 == "peer" && $4 ~ /^(agnos|cx)$/ { print $2 }')and the arms of $(_names '$1 == "arm" { print $2 "(" $3 ")" }')"
+        echo "         run by the cross-OS legs: $(_names '$1 == "peer" && $4 !~ /^(agnos|cx)$/ { print $2 "(" $4 ")" }')"
     else bad "E2 $np peer(s) (want >= 20) and $na arm fn(s) (want >= 10): the reader of platform files went blind"; fi
     k=$(grep -n '^tests/tcyr/formats/protobuf\.tcyr$' "$T/list" | cut -d: -f1 || true)
     if [ -z "$k" ] || [ ! -s "$T/u/$k" ]; then bad "E3 formats/protobuf.tcyr left no record: re-derive the row"
