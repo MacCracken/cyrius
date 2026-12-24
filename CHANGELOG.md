@@ -253,7 +253,14 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 
 ### Size, speed and the release gate
 
-@@METRICS@@
+- **cycc is 2,899,712 B** (6.8.1: 2,715,280 B, +184,432 B, +6.8 %); 163,840 B of it is the `#inline` marks. `cycc-native-aarch64` is 3,538,256 B
+  (3,079,392 B), `cycc_riscv64` 2,712,696 B. The note of unreachable fns is 116 fns, 15,477 B: 34 of them are marked fns with no call left.
+- **It compiles itself in 325 ms** on a quiet anshan (346 ms at 6.8.1). Head to head on one core, the least of 15 runs: 6.8.1's own source 345 ms and
+  6.8.2's own 321 ms; on 6.8.1's source the old compiler takes 345 ms and the new one 287.
+- **`release-gate.sh` is GREEN on `fd50d7164`**: the fixpoint, the seed derivation, check.sh 767 of 767 shell gates and the driver's 128
+  rows with 0 SKIPs, the stub sweep, and all 2,922 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+  the compiler to the same bytes on real hardware. The corpus is 979 files: ecb and ach pass 969, cass 962, pi and rv 972, and the rest skip
+  by name. None failed. The commits after it change documents and the version only.
 
 ## [6.8.1] — 2026-12-23
 
