@@ -24,8 +24,14 @@ Memory and string operations on null-terminated C strings.
 | `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
 | `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer. Aligned words from the one holding `s` (6.7.21), each holding a byte below `s + n`: no page past the range is read, but bytes beside it in those words are; c outside 0..255 is -1 without a scan |
 | `strchr` | `strchr(s, c) → idx/-1` | Find byte in string; -1 for c 0 (the NUL is never a match) and c outside 0..255. Aligned words, the NUL and c tested together (6.7.21) |
-| `print_num` | `print_num(n)` | Print decimal integer to stdout |
-| `println` | `println(s)` | Print string + newline to stdout |
+| `print_num` | `print_num(n) → 0/-errno` | Print decimal integer to stdout |
+| `println` | `println(s) → 0/-errno` | Print string + newline to stdout |
+
+**A print helper says when its text did not go out (6.8.3).** `print_num`, `println`, `str_print`, `str_println` and
+every `fmt_*` below that prints write all of their text, however many calls that takes, and answer 0; `fmt_printf` answers
+the length. A failure is a negative errno: -28 on a full disk, -9 on a closed fd, -32 on a pipe nobody reads (SIGPIPE ends
+the program first unless it ignores it: `signal_ignore(SIGPIPE)`), -11 (macOS -35) when a non-blocking fd takes no more.
+Part of the text may be out by then. Through 6.8.2 each made one write and answered 0 whatever came back.
 
 ### alloc.cyr
 
@@ -132,8 +138,8 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 | `str_new` | `str_new(data, len) → Str` | Create from buffer + length |
 | `str_len` | `str_len(s) → len` | Get length (also available as `s.len` on `: Str` typed locals — v5.8.17) |
 | `str_data` | `str_data(s) → ptr` | Get raw data pointer (also available as `s.data` on `: Str` typed locals — v5.8.17) |
-| `str_print` | `str_print(s)` | Print to stdout |
-| `str_println` | `str_println(s)` | Print + newline |
+| `str_print` | `str_print(s) → 0/-errno` | Print to stdout (`println`'s answers, above; -22 for a negative length) |
+| `str_println` | `str_println(s) → 0/-errno` | Print + newline |
 | `str_eq` | `str_eq(a, b) → 0/1` | Compare two Str |
 | `str_cat` | `str_cat(a, b) → Str` | Concatenate (allocates new) |
 | `str_sub` | `str_sub(s, start, len) → Str` | Substring (shares data) |
@@ -316,7 +322,8 @@ int-returning fns (`file_open`, `file_close`, `file_read`,
 
 ### fmt.cyr
 
-Formatting and printing utilities. Includes: string, vec.
+Formatting and printing utilities. Includes: string, vec. The ones that print answer 0 when all of their text went out,
+else a negative errno, as [`println`](#stringcyr) does (6.8.3).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -332,8 +339,8 @@ Formatting and printing utilities. Includes: string, vec.
 | `fmt_hex_buf` | `fmt_hex_buf(n, buf) → len` | Hex to buffer |
 | `fmt_float` | `fmt_float(val, decimals)` | Print an f64 to stdout, `fmt_float_buf`'s text |
 | `fmt_float_buf` | `fmt_float_buf(val, buf, decimals) → len` | An f64 to buffer with `decimals` digits after the point: its exact value rounded half to even (since 6.7.23). Touches at most max(43, decimals + 24) bytes |
-| `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded |
-| `fmt_printf` | `fmt_printf(fmt, args) → len` | Format + print to stdout |
+| `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded. |
+| `fmt_printf` | `fmt_printf(fmt, args) → len/-errno` | Format + print to stdout |
 
 `fmt_float` and `fmt_float_buf` write the digits of C's `%.*f` and Rust's `{:.N}`: 0.15 at 1 decimal is `0.1` (the
 f64 is just below 0.15), 0.45 is `0.5`, 0.125 at 2 is `0.12`. Through 6.7.22 the last digit could be off by one

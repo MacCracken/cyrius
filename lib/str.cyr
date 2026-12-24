@@ -80,13 +80,14 @@ fn str_data(s: Str): i64 {
     return load64(s);
 }
 
-# Print a Str to stdout
+# Print a Str to stdout. Returns 0 when all of it was written, else a negative errno (lib/string.cyr's _out_all
+# names them; it was 0 whatever happened, CHANGELOG [6.8.3])
 fn str_print(s: Str): i64 {
-    syscall(1, 1, load64(s), load64(s + 8));
-    return 0;
+    return _out_all(1, load64(s), load64(s + 8));
 }
 
-# Print Str + newline (lib/string.cyr's _print_line: one write up to 255 bytes, CHANGELOG [6.7.22])
+# Print Str + newline, with str_print's answer (lib/string.cyr's _print_line: one write up to 255 bytes,
+# CHANGELOG [6.7.22])
 fn str_println(s: Str): i64 {
     return _print_line(load64(s), load64(s + 8));
 }

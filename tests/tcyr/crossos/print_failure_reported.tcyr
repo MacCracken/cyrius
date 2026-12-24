@@ -1,0 +1,610 @@
+# print_failure_reported.tcyr — 6.8.3: the print helpers of lib/fmt.cyr, lib/string.cyr and lib/str.cyr write all of
+# their text and say when it did not go out
+#
+# Each made one write (a long line, a wide field: a few) and answered 0 whatever came back, so on a full disk, a closed
+# stdout, or a pipe nobody reads, a program that checked the answer was told its output was written; and a write that
+# took only a part of the text lost the rest. They answer 0 when every byte went out (fmt_printf the length), else a
+# negative errno, as lib/io.cyr's print does.
+#
+# THE ROWS. Every helper is one or more CASES (`_pf_say`), and each case runs in a process of its own: a fork where
+# there is one, else this program again with the case's number (Windows, agnos).
+#   T  every target: the text, byte for byte, and the answer
+#   C  a closed stdout (efmt_int: stderr): -9. Not on agnos, whose fd 1 is the console
+#   P  Linux and macOS: a pipe whose reader is gone, SIGPIPE ignored: -32
+#   D  Linux: /dev/full: -28
+#   L  Linux: a file that may grow to K bytes and no more (RLIMIT_FSIZE): the write that crosses K is SHORT, the next is
+#      -27. So the K bytes are there, and the failure of the second, third or last write of a long text is told too
+#   W  Linux and macOS: 200,000 bytes into a pipe that is read slowly arrive whole, and into one that takes no more are
+#      its errno
+#   S  Linux: the same while signals the program handles come in, each of which ends a write early
+#   N  no text is 0 and a length below 0 is -22, the same on every target
+#   F  every target: fmt_int_fd on an fd that is not open: -9
+#   G  Linux and macOS: more than one write may ask for (macOS refuses 2 GiB in one call)
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+include "lib/mmap.cyr"
+
+const PF_CASES = 28;
+const PF_LONG = 200000;               # more than a pipe holds: 65,536 bytes on Linux and macOS
+
+var _pf_text = 0;                     # PF_LONG times 'x', and a NUL
+
+# 2^100: fmt_float prints it in the exponent form.
+fn _pf_two100(): i64 { return 0x4630000000000000; }
+
+# A Str of the first n bytes of _pf_text.
+fn _pf_str(n): Str { return str_new(_pf_text, n); }
+
+# The last n bytes of _pf_text, a C string (typed: println of an i64 prints a number).
+fn _pf_cstr(n): cstring { return _pf_text + PF_LONG - n; }
+
+# Run case `c`; the helper's answer.
+fn _pf_say(c): i64 {
+    var args = vec_new();
+    if (c == 0) { return fmt_int(0 - 1234); }
+    if (c == 1) { return fmt_int_fd(1, 1 << 63); }
+    if (c == 2) { return efmt_int(77); }
+    if (c == 3) { return fmt_hex(0xBEEF); }
+    if (c == 4) { return fmt_hex0x(255); }
+    if (c == 5) { return fmt_bool(7); }
+    if (c == 6) { return fmt_bool(0); }
+    if (c == 7) { return fmt_byte(0x5A); }
+    if (c == 8) { return fmt_byte(0x1A7); }
+    if (c == 9) { return fmt_pad(100); }
+    if (c == 10) { return fmt_float(0x3FF8000000000000, 2); }
+    if (c == 11) { return fmt_float(0x3FF8000000000000, 25); }
+    if (c == 12) { return fmt_float(_pf_two100(), 300); }
+    if (c == 13) {
+        vec_push(args, 0 - 5);
+        vec_push(args, "five");
+        vec_push(args, 0xF5);
+        return fmt_printf("%d is %s, %x%%\n", args);
+    }
+    if (c == 14) { vec_push(args, _pf_cstr(500)); return fmt_printf("<%s>%%%%%% end\n", args); }
+    if (c == 15) { return println("a line"); }
+    if (c == 16) { return println(_pf_cstr(300)); }
+    if (c == 17) { return println_int(42); }
+    if (c == 18) { return print_num(0 - 42); }
+    if (c == 19) { return str_print(str_sub(str_from("only this, not that"), 0, 9)); }
+    if (c == 20) { return str_println(str_sub(str_from("only this, not that"), 0, 9)); }
+    if (c == 21) { return str_println(_pf_str(300)); }
+    if (c == 22) { return println_str(str_from("a Str")); }
+    var s: Str = str_from("a method");
+    if (c == 23) { return s.print(); }
+    if (c == 24) { return s.println(); }
+    if (c == 25) { return fmt_hex(0 - 1); }
+    if (c == 26) { return fmt_float(0x3FF8000000000000, 300); }
+    return _out_rest(1, "written, the rest", 17, 9);          # lib/string.cyr's own: the first 9 bytes are out
+}
+
+fn _pf_name(c): i64 {
+    if (c == 0) { return "fmt_int"; }
+    if (c == 1) { return "fmt_int_fd"; }
+    if (c == 2) { return "efmt_int"; }
+    if (c == 3) { return "fmt_hex"; }
+    if (c == 4) { return "fmt_hex0x"; }
+    if (c == 5) { return "fmt_bool of 7"; }
+    if (c == 6) { return "fmt_bool of 0"; }
+    if (c == 7) { return "fmt_byte"; }
+    if (c == 8) { return "fmt_byte of 0x1a7, its low byte"; }
+    if (c == 9) { return "fmt_pad of 100"; }
+    if (c == 10) { return "fmt_float"; }
+    if (c == 11) { return "fmt_float at 25 decimals"; }
+    if (c == 12) { return "fmt_float of 2^100 at 300 decimals"; }
+    if (c == 13) { return "fmt_printf"; }
+    if (c == 14) { return "fmt_printf of 510 bytes"; }
+    if (c == 15) { return "println"; }
+    if (c == 16) { return "println of 300 bytes"; }
+    if (c == 17) { return "println_int"; }
+    if (c == 18) { return "print_num"; }
+    if (c == 19) { return "str_print"; }
+    if (c == 20) { return "str_println"; }
+    if (c == 21) { return "str_println of 300 bytes"; }
+    if (c == 22) { return "println_str"; }
+    if (c == 23) { return "s.print()"; }
+    if (c == 24) { return "s.println()"; }
+    if (c == 25) { return "fmt_hex of -1"; }
+    if (c == 26) { return "fmt_float at 300 decimals"; }
+    return "the rest of a short write";
+}
+
+# `s`, or `n` times the byte `b`, at p; the end of it.
+fn _pf_put(p, s): i64 {
+    var n = strlen(s);
+    memcpy(p, s, n);
+    return p + n;
+}
+fn _pf_fill(p, b, n): i64 { memset(p, b, n); return p + n; }
+
+# Case `c`'s text at `p`; its length.
+fn _pf_want(c, p): i64 {
+    var e = p;
+    if (c == 0) { e = _pf_put(p, "-1234"); }
+    if (c == 1) { e = _pf_put(p, "-9223372036854775808"); }
+    if (c == 2) { e = _pf_put(p, "77"); }
+    if (c == 3) { e = _pf_put(p, "beef"); }
+    if (c == 4) { e = _pf_put(p, "0xff"); }
+    if (c == 5) { e = _pf_put(p, "true"); }
+    if (c == 6) { e = _pf_put(p, "false"); }
+    if (c == 7) { e = _pf_put(p, "5a"); }
+    if (c == 8) { e = _pf_put(p, "a7"); }
+    if (c == 9) { e = _pf_fill(p, 32, 100); }
+    if (c == 10) { e = _pf_put(p, "1.50"); }
+    if (c == 11) { e = _pf_fill(_pf_put(p, "1.5"), 48, 24); }
+    if (c == 12) { e = _pf_put(_pf_fill(_pf_put(p, "1.267650600228229401"), 48, 282), "e+30"); }
+    if (c == 13) { e = _pf_put(p, "-5 is five, f5%\n"); }
+    if (c == 14) { e = _pf_put(_pf_fill(_pf_put(p, "<"), 120, 500), ">%%% end\n"); }
+    if (c == 15) { e = _pf_put(p, "a line\n"); }
+    if (c == 16) { e = _pf_put(_pf_fill(p, 120, 300), "\n"); }
+    if (c == 17) { e = _pf_put(p, "42\n"); }
+    if (c == 18) { e = _pf_put(p, "-42"); }
+    if (c == 19) { e = _pf_put(p, "only this"); }
+    if (c == 20) { e = _pf_put(p, "only this\n"); }
+    if (c == 21) { e = _pf_put(_pf_fill(p, 120, 300), "\n"); }
+    if (c == 22) { e = _pf_put(p, "a Str\n"); }
+    if (c == 23) { e = _pf_put(p, "a method"); }
+    if (c == 24) { e = _pf_put(p, "a method\n"); }
+    if (c == 25) { e = _pf_put(p, "ffffffffffffffff"); }
+    if (c == 26) { e = _pf_fill(_pf_put(p, "1.5"), 48, 299); }
+    if (c == 27) { e = _pf_put(p, "the rest"); }
+    return e - p;
+}
+
+# The answer of a case whose text went out: 0, or fmt_printf's length.
+fn _pf_good(c, n): i64 {
+    if (c == 13 || c == 14) { return n; }
+    return 0;
+}
+
+# The fd case `c` prints to.
+fn _pf_fd(c): i64 {
+    if (c == 2) { return 2; }
+    return 1;
+}
+
+# How a child ends: 0 when the helper answered `good`, the errno when it answered one, else 99.
+fn _pf_code(ans, good): i64 {
+    if (ans == good) { return 0; }
+    if (ans < 0 && ans > 0 - 99) { return 0 - ans; }
+    return 99;
+}
+
+var _pf_out = 0;                      # what a T row's child printed, _pf_out_n bytes
+var _pf_out_n = 0;
+const PF_CAP = 4096;
+
+# ── a child of its own ────────────────────────────────────────────────────────────────────────────────────────────
+#ifdef CYRIUS_TARGET_WIN
+#define PF_AGAIN
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+#define PF_AGAIN
+#endif
+
+#ifdef PF_AGAIN
+# This program again, with `what` and the case's number; its exit code. Its stdout (and stderr) is in _pf_out.
+fn _pf_again(what, c): i64 {
+    var num[24];
+    fmt_int_buf(c, &num);
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, what);
+    vec_push(av, &num);
+    var st: i64[2];
+    _pf_out_n = exec_capture_status(av, _pf_out, PF_CAP, &st);
+    return st[0];
+}
+#endif
+
+#ifndef PF_AGAIN
+# The child `pid`'s exit code, or 128 + the signal that ended it.
+fn _pf_wait(pid): i64 {
+    if (pid < 0) { return 0 - 1; }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    var w = load32(&st);
+    if ((w & 0x7F) != 0) { return 128 + (w & 0x7F); }
+    return (w >> 8) & 0xFF;
+}
+
+# Case `c` in a child whose fd is `to`; its exit code.
+fn _pf_onto(c, to, good): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_dup2(to, _pf_fd(c));
+        sys_exit(_pf_code(_pf_say(c), good));
+    }
+    return _pf_wait(pid);
+}
+#endif
+
+fn _pf_text_rows(): i64 {
+    test_group("T: the text, and 0 (fmt_printf: its length)");
+    var want = alloc(PF_CAP);
+    for (var c = 0; c < PF_CASES; c += 1) {
+        var n = _pf_want(c, want);
+        #ifdef PF_AGAIN
+        var code = _pf_again("say", c);
+        #endif
+        #ifndef PF_AGAIN
+        var name = test_scratch("pf_text");
+        var fd = sys_open(name, O_RDWR | O_CREAT | O_TRUNC, 384);
+        var code = _pf_onto(c, fd, _pf_good(c, n));
+        sys_close(fd);
+        _pf_out_n = file_read_all(name, _pf_out, PF_CAP);
+        xunlink(name);
+        #endif
+        assert_eq(_pf_out_n, n, _pf_label("T ", c, ": the length"));
+        assert(_pf_out_n == n && memeq(_pf_out, want, n) == 1, _pf_label("T ", c, ": the text"));
+        assert_eq(code, 0, _pf_label("T ", c, ": the answer"));
+    }
+    return 0;
+}
+
+# "<row><case's name><what>", a fresh C string.
+fn _pf_label(row, c, what): i64 {
+    var nm = _pf_name(c);
+    var p = alloc(strlen(row) + strlen(nm) + strlen(what) + 1);
+    store8(_pf_put(_pf_put(_pf_put(p, row), nm), what), 0);
+    return p;
+}
+
+fn _pf_closed_rows(): i64 {
+    test_group("C: a closed stdout is -9");
+    #ifdef CYRIUS_TARGET_AGNOS
+    println("  not run: fd 1 is the console on agnos, open or not");
+    return 0;
+    #endif
+    for (var c = 0; c < PF_CASES; c += 1) {
+        #ifdef PF_AGAIN
+        var code = _pf_again("closed", c);
+        #endif
+        #ifndef PF_AGAIN
+        var pid = sys_fork();
+        if (pid == 0) {
+            sys_close(_pf_fd(c));
+            sys_exit(_pf_code(_pf_say(c), 0));
+        }
+        var code = _pf_wait(pid);
+        #endif
+        assert_eq(code, 9, _pf_label("C ", c, " to a closed fd is -9"));
+    }
+    return 0;
+}
+
+fn _pf_length_rows(): i64 {
+    test_group("N: no text, and a length below 0");
+    assert_eq(str_print(str_from("")), 0, "N str_print of no text is 0");
+    assert_eq(fmt_pad(0), 0, "N fmt_pad of 0 is 0");
+    assert_eq(fmt_pad(0 - 3), 0, "N fmt_pad of -3 is 0");
+    assert_eq(fmt_printf("", vec_new()), 0, "N fmt_printf of no text is 0");
+    assert_eq(str_print(_pf_str(0 - 5)), 0 - 22, "N str_print of a length of -5 is -22");
+    assert_eq(str_println(_pf_str(0 - 5)), 0 - 22, "N str_println of a length of -5 is -22 (and an empty line)");
+    # Windows takes the low 32 bits of a count: this one is 4 there, and four bytes went out.
+    assert_eq(str_print(_pf_str(4 - 4294967296)), 0 - 22, "N str_print of a length of 4 - 2^32 is -22");
+    test_group("F: an fd that is not open");
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert(fmt_int_fd(77, 5) < 0, "F fmt_int_fd to fd 77 is negative");
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    assert_eq(fmt_int_fd(77, 5), 0 - 9, "F fmt_int_fd to fd 77 is -9");
+    #endif
+    return 0;
+}
+
+# ── pipes ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+#ifndef PF_AGAIN
+#ifndef CYRIUS_TARGET_CX
+fn _pf_no_reader_rows(): i64 {
+    test_group("P: a pipe nobody reads is -32");
+    var p: i64[1];
+    assert_eq(sys_pipe(&p), 0, "P premise: a pipe");
+    sys_close(load32(&p));
+    assert_eq(signal_ignore(SIGPIPE), 0, "P premise: SIGPIPE is ignored");
+    for (var c = 0; c < PF_CASES; c += 1) {
+        assert_eq(_pf_onto(c, load32(&p + 4), 0), 32, _pf_label("P ", c, " into a pipe nobody reads is -32"));
+    }
+    sys_close(load32(&p + 4));
+    return 0;
+}
+
+# PF_LONG times 'x' through helper `k`.
+fn _pf_say_long(k): i64 {
+    if (k == 0) { return println(_pf_text); }
+    if (k == 1) { return str_println(_pf_str(PF_LONG)); }
+    return str_print(_pf_str(PF_LONG));
+}
+
+# The bytes of _pf_say_long(k) that arrive in a pipe this process reads, or -(its child's exit code). With `signals`,
+# that many come to the child, each while it waits on the full pipe.
+fn _pf_through_pipe(k, signals): i64 {
+    var p: i64[1];
+    if (sys_pipe(&p) != 0) { return 0 - 2; }
+    var pid = sys_fork();
+    if (pid < 0) { return 0 - 3; }                               # and no signal to a pid that is none
+    if (pid == 0) {
+        #ifdef CYRIUS_TARGET_LINUX
+        if (signals > 0 && _pf_catch() != 0) { sys_exit(98); }
+        #endif
+        sys_dup2(load32(&p + 4), 1);
+        sys_exit(_pf_code(_pf_say_long(k), 0));
+    }
+    sys_close(load32(&p + 4));
+    var buf[4096];
+    var got = 0;
+    var n = sys_read(load32(&p), &buf, 4096);
+    #ifdef CYRIUS_TARGET_LINUX
+    var ts: i64[2];
+    ts[0] = 0;
+    ts[1] = 40000000;                                            # 40 ms
+    for (var s = 0; s < signals; s += 1) {
+        sys_nanosleep(&ts, 0);
+        sys_kill(pid, 10);
+    }
+    #endif
+    while (n > 0) {
+        got += n;
+        n = sys_read(load32(&p), &buf, 4096);
+    }
+    sys_close(load32(&p));
+    var code = _pf_wait(pid);
+    if (code != 0) { return 0 - code; }
+    return got;
+}
+
+# _pf_say_long(k) into a pipe that takes no more and does not wait; the child's exit code.
+fn _pf_full_pipe(k): i64 {
+    var p: i64[1];
+    if (sys_pipe(&p) != 0) { return 0 - 2; }
+    fd_set_nonblocking(load32(&p + 4));
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_dup2(load32(&p + 4), 1);
+        sys_exit(_pf_code(_pf_say_long(k), PF_LONG));
+    }
+    var code = _pf_wait(pid);
+    sys_close(load32(&p));
+    sys_close(load32(&p + 4));
+    return code;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+# A line of 7 bytes into a pipe that is full from the start, while five signals come: nothing of it is written when
+# they do. The bytes that arrive after the ones that filled the pipe, or -(its child's exit code).
+fn _pf_short_line(): i64 {
+    var p: i64[1];
+    if (sys_pipe(&p) != 0) { return 0 - 2; }
+    var wr = load32(&p + 4);
+    fd_set_nonblocking(wr);
+    var full = 0;
+    var w = sys_write(wr, _pf_text, 4096);
+    while (w > 0) { full += w; w = sys_write(wr, _pf_text, 4096); }
+    sys_fcntl(wr, 4, O_WRONLY);                                  # F_SETFL: a write waits again
+    var pid = sys_fork();
+    if (pid < 0) { return 0 - 3; }
+    if (pid == 0) {
+        if (_pf_catch() != 0) { sys_exit(98); }
+        sys_dup2(wr, 1);
+        sys_exit(_pf_code(println("a line"), 0));
+    }
+    sys_close(wr);
+    var ts: i64[2];
+    ts[0] = 0;
+    ts[1] = 40000000;                                            # 40 ms
+    for (var s = 0; s < 5; s += 1) {
+        sys_nanosleep(&ts, 0);
+        sys_kill(pid, 10);
+    }
+    var buf[4096];
+    var got = 0;
+    var n = sys_read(load32(&p), &buf, 4096);
+    while (n > 0) {
+        got += n;
+        n = sys_read(load32(&p), &buf, 4096);
+    }
+    sys_close(load32(&p));
+    var code = _pf_wait(pid);
+    if (code != 0) { return 0 - code; }
+    return got - full;
+}
+#endif
+
+# The case that prints through _pf_say_long's helper `k`: its name is the row's.
+fn _pf_long_case(k): i64 {
+    if (k == 0) { return 15; }
+    if (k == 1) { return 20; }
+    return 19;
+}
+
+# The newline println and str_println add.
+fn _pf_long_n(k): i64 {
+    if (k < 2) { return PF_LONG + 1; }
+    return PF_LONG;
+}
+
+fn _pf_long_rows(): i64 {
+    test_group("W: 200,000 bytes into a pipe");
+    var again = 11;                                              # EAGAIN
+    #ifdef CYRIUS_TARGET_MACOS
+    again = 35;
+    #endif
+    for (var k = 0; k < 3; k += 1) {
+        var c = _pf_long_case(k);
+        assert_eq(_pf_through_pipe(k, 0), _pf_long_n(k), _pf_label("W ", c, " of 200,000 bytes: all of it arrives"));
+        assert_eq(_pf_full_pipe(k), again, _pf_label("W ", c, " into a pipe that takes no more is its errno"));
+    }
+    test_group("S: a signal the program handles ends no text");
+    #ifdef CYRIUS_TARGET_MACOS
+    println("  not run: a signal handler on macOS needs a trampoline of its own");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    for (var j = 0; j < 3; j += 1) {
+        var lbl = _pf_label("S ", _pf_long_case(j), " of 200,000 bytes: all of it arrives");
+        assert_eq(_pf_through_pipe(j, 5), _pf_long_n(j), lbl);
+    }
+    assert_eq(_pf_short_line(), 7, "S println of a line that waits for a full pipe: it arrives");
+    #endif
+    return 0;
+}
+#endif
+#endif
+
+# ── Linux ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+#ifdef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_CX
+fn _pf_on_signal(sig): i64 { return 0; }
+
+# SIGUSR1 goes to _pf_on_signal, and the call it interrupts is not started again (no SA_RESTART). 0, else an errno.
+fn _pf_catch(): i64 {
+    var act: i64[4];                                             # handler, flags, restorer, mask
+    memset(&act, 0, 32);
+    act[0] = &_pf_on_signal;
+    #ifdef CYRIUS_ARCH_X86
+    var back = mmap_anon(4096);                                  # the handler returns here: rt_sigreturn, in 7 bytes
+    if (back == 0) { return 0 - 12; }
+    store8(back, 0xB8);                                          # mov eax, 15
+    store32(back + 1, 15);
+    store16(back + 5, 0x050F);                                   # syscall
+    if (cyr_mprotect(back, 4096, PROT_READ | PROT_EXEC) != 0) { return 0 - 13; }
+    act[1] = 0x04000000;                                         # SA_RESTORER
+    act[2] = back;
+    return syscall(13, 10, &act, 0, 8);
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    return syscall(134, 10, &act, 0, 8);
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return syscall(1134, 10, &act, 0, 8);
+    #endif
+}
+
+# This process's files may grow to `k` bytes; past that a write is -27, not a signal. 0, else an errno.
+fn _pf_limit(k): i64 {
+    var lim: i64[2];
+    lim[0] = k;
+    lim[1] = k;
+    if (signal_ignore(25) != 0) { return 0 - 1; }                # SIGXFSZ
+    #ifdef CYRIUS_ARCH_X86
+    return syscall(302, 0, 1, &lim, 0);                          # prlimit64(this process, RLIMIT_FSIZE, ..)
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    return syscall(261, 0, 1, &lim, 0);
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return syscall(1261, 0, 1, &lim, 0);
+    #endif
+}
+
+# Case `c` into a file that may hold `k` bytes: 1 when the answer is -27 and the file holds the first `k` of the text.
+fn _pf_cut_at(c, k): i64 {
+    var name = test_scratch("pf_cut");
+    var fd = sys_open(name, O_RDWR | O_CREAT | O_TRUNC, 384);
+    var pid = sys_fork();
+    if (pid == 0) {
+        if (_pf_limit(k) != 0) { sys_exit(98); }
+        sys_dup2(fd, _pf_fd(c));
+        sys_exit(_pf_code(_pf_say(c), 0));
+    }
+    var code = _pf_wait(pid);
+    sys_close(fd);
+    var n = file_read_all(name, _pf_out, PF_CAP);
+    xunlink(name);
+    var want = alloc(PF_CAP);
+    _pf_want(c, want);
+    if (code != 27) { return 0 - code; }
+    if (n != k) { return 1000 + n; }
+    return memeq(_pf_out, want, k);
+}
+
+fn _pf_disk_rows(): i64 {
+    test_group("D: a full disk is -28");
+    var full = sys_open("/dev/full", O_WRONLY, 0);
+    if (full < 0) { println("  not run: this machine has no /dev/full"); }
+    else {
+        for (var c = 0; c < PF_CASES; c += 1) {
+            assert_eq(_pf_onto(c, full, 0), 28, _pf_label("D ", c, " onto a full disk is -28"));
+        }
+        sys_close(full);
+    }
+    test_group("L: a write cut short is finished, or its errno");
+    var want = alloc(PF_CAP);
+    for (var i = 0; i < PF_CASES; i += 1) {
+        var n = _pf_want(i, want);
+        assert_eq(_pf_cut_at(i, n - 1), 1, _pf_label("L ", i, ", its last byte refused"));
+    }
+    assert_eq(_pf_cut_at(9, 70), 1, "L fmt_pad: the second write refused");
+    assert_eq(_pf_cut_at(12, 20), 1, "L fmt_float: the first write of the zeros refused");
+    assert_eq(_pf_cut_at(12, 300), 1, "L fmt_float: the last write of the zeros refused");
+    assert_eq(_pf_cut_at(12, 302), 1, "L fmt_float: the exponent refused");
+    assert_eq(_pf_cut_at(26, 100), 1, "L fmt_float with no exponent: the zeros refused");
+    assert_eq(_pf_cut_at(16, 200), 1, "L println of 300 bytes: the text cut");
+    return 0;
+}
+#endif
+#endif
+
+# 2 GiB and 5 bytes to /dev/null, which reads none of them.
+fn _pf_giant_row(): i64 {
+    #ifndef PF_AGAIN
+    #ifndef CYRIUS_TARGET_CX
+    test_group("G: more than one write may ask for");
+    var at = cyr_mmap(0, 2147487744, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    if (at < 0) { println("  not run: no 2 GiB of address space here"); return 0; }
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_dup2(sys_open("/dev/null", O_WRONLY, 0), 1);
+        sys_exit(_pf_code(str_print(str_new(at, 2147483653)), 0));
+    }
+    assert_eq(_pf_wait(pid), 0, "G str_print of 2 GiB and 5 bytes is 0");
+    #endif
+    #endif
+    return 0;
+}
+
+alloc_init();
+args_init();
+_pf_text = alloc(PF_LONG + 1);
+memset(_pf_text, 120, PF_LONG);
+store8(_pf_text + PF_LONG, 0);
+_pf_out = alloc(PF_CAP);
+if (argc() >= 3) {
+    var c = atoi(argv(2));
+    if (streq(argv(1), "closed") == 1) {
+        sys_close(_pf_fd(c));
+        sys_exit(_pf_code(_pf_say(c), 0));
+    }
+    sys_exit(_pf_code(_pf_say(c), _pf_good(c, _pf_want(c, _pf_out))));
+}
+_pf_text_rows();
+_pf_closed_rows();
+_pf_length_rows();
+#ifdef PF_AGAIN
+println("  not run: this host has no fork: the rows whose stdout is a pipe, a full disk or a file with a limit");
+#endif
+#ifdef CYRIUS_TARGET_CX
+println("  not run: cxvm serves no pipe and no limit: the rows whose stdout is a pipe, a full disk or a file with one");
+#endif
+#ifndef PF_AGAIN
+#ifndef CYRIUS_TARGET_CX
+_pf_no_reader_rows();
+_pf_long_rows();
+#endif
+#endif
+#ifdef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_CX
+_pf_disk_rows();
+#endif
+#endif
+_pf_giant_row();
+var r = assert_summary();
+sys_exit(r);
