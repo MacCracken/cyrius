@@ -1820,6 +1820,15 @@ fields — use positional*), but a `Str` field is one handle slot, not a nested 
 `V { a, 1 }` does, with the same `Str` field checks (6.7.17, the user's decision D21, 2026-10-22; through 6.7.16 it
 was refused as a nested field).
 
+**A literal may stand above its struct (6.8.2).** In the declaration section `var g = Foo { 1, 2, 3 };` may come before
+`struct Foo { a: i64; b: i64; c: i64; }` — in the same file, or in one included further down — as a literal in a fn may.
+`g` is that struct for everything that reads it. So for a struct the literal's type arguments name: `var b = Box<Pt> { 5, 6,
+2 };` may stand above `Box`, `Pt` or both. A type named anywhere else in the declaration section is still declared above
+its use: `var g: Foo = Foo { 1, 2, 3 };` and `var p: *Foo = 0;` above the struct are `type 'Foo' is declared after its use;
+declare it above the first use`, and so is an array of it (`var a: Foo[2];`), in its own words. ⚠ Through 6.8.1 such a
+global was one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed element
+was stored over the globals beside it, and `g.b` was *no struct type in scope for 'g'*.
+
 The elements are separated by commas; a trailing comma is allowed (`Point { 10, 20, }`). A missing
 comma is one error at the second element, in either form and every position (6.7.15, the user's
 decision D1 (a), 2026-10-18): `var q = Point { 10 20 };` and `var q = Point { y: 20 x: 10 };` are

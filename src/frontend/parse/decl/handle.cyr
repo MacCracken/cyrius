@@ -452,6 +452,7 @@ fn _gz_reg(S, gvi, lit, ssid, asid, ti): i64 {
 # (`= G1`, `G1 + G2`), and a handle is never a value, so the walk repeats until nothing changes (a slot
 # only goes 2 -> 1; the cursor is put back).
 fn _gz_sweep(S): i64 {
+    _sll_end(S);    # 6.8.2: a literal whose struct never came
     _gu_sweep(S);   # 6.7.14 (D29): first — a judgment below can read one (`var G: S1 = X;`)
     var sv = GTI(S);
     var ch = 1;

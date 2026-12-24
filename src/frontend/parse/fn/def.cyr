@@ -2205,6 +2205,7 @@ fn _tl_decl1(S, t): i64 {
     elif (t == 40) { PARSE_STRUCT_DEF(S); }
     else { PARSE_UNION_DEF(S); }
     _tl_decl_end(S, p0, ti);
+    _sll_decl(S, ti);   # 6.8.2: the global literals above it that name it
     return 1;
 }
 # ... and a `var`'s, where the refusal is made in sync (`_refuse_in_sync`: the declaration is registered and stepped
