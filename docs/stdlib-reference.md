@@ -907,7 +907,8 @@ Since 6.8.3 the file is checked before it is used. `dynlib_open` answers 0, and 
 names more than the file or the segment has, when a table of the dynamic section is not all inside the library, or when the
 kernel refuses a map or a protection. A single bad symbol, hash link or relocation is skipped, and a symbol whose value is
 outside the library is not found. Once the relocations are made each segment gets the protection its file asks for, so the
-library's code cannot be written to (a cyrius `shared;` object is one segment that asks for all three, and gets them).
+library's code cannot be written to (a cyrius `shared;` object is one segment that asks for all three, and gets them; a
+segment in which `dynlib_init` has an address to store stays writable, which is so in the code of a library with DT_TEXTREL).
 
 An import nobody defines does not refuse the open: `libc.so.6` has some when glibc's loader was not opened before it. A call to
 one ends the program, so one that needs the whole library asks first:

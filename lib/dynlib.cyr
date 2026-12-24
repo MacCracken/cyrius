@@ -1163,6 +1163,23 @@ fn _dynlib_read_tables(h, img, dinfo): i64 {
     return 1;
 }
 
+# 1 when dynlib_init has an address to store in segment `ph` of library `h` (an IRELATIVE relocation is in its
+# pages) and the file does not ask to write to it: a library with DT_TEXTREL.
+fn _dynlib_stored_later(h, ph): i64 {
+    if (_phdr_type(ph) != PT_LOAD || (load32(ph + 4) & 2) != 0) { return 0; }
+    var from = _phdr_vaddr(ph) & (0 - 4096);
+    var to = (_phdr_vaddr(ph) + _phdr_memsz(ph) + 4095) & (0 - 4096);
+    for (var t = 88; t <= 104; t = t + 16) {                 # DT_RELA, then DT_JMPREL
+        var pos = load64(h + t);
+        if (pos == 0) { continue; }
+        for (var end = pos + load64(h + t + 8); pos + 24 <= end; pos = pos + 24) {
+            if ((load64(pos + 8) & 0xFFFFFFFF) != R_X86_64_IRELATIVE) { continue; }
+            if (load64(pos) > from - 8 && load64(pos) < to) { return 1; }
+        }
+    }
+    return 0;
+}
+
 # Make the mapped library `h` one of the loaded ones: its tables, the libraries it needs, its relocations, and
 # then the protection its file asks for. `img` is its file. 0 when its tables, or a protection, are refused;
 # it is in no list then.
@@ -1186,10 +1203,13 @@ fn _dynlib_link(h, img): i64 {
 
     # Last: a relocation may be in the code (DT_TEXTREL), and the resolver of an import may be too. Nothing did
     # this, so the code of every loaded library could be written to for as long as it was open. PT_GNU_RELRO
-    # stays as writable as its segment: dynlib_init stores the addresses the resolvers answer there.
+    # stays as writable as its segment: dynlib_init stores the addresses the resolvers answer there. A segment
+    # that is not writable and has such a word stays as it was mapped, or the store would be a SIGSEGV.
     # CHANGELOG [6.8.3]
     for (var i = 0; i < _elf_phnum(img); i = i + 1) {
-        if (_dynlib_protect(bias, img + _elf_phoff(img) + i * _elf_phentsize(img)) == 0) {
+        var ph = img + _elf_phoff(img) + i * _elf_phentsize(img);
+        if (_dynlib_stored_later(h, ph) == 1) { continue; }
+        if (_dynlib_protect(bias, ph) == 0) {
             _dynlib_unregister(h);
             return 0;
         }

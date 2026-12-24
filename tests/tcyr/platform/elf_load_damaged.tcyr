@@ -11,7 +11,8 @@
 #   D   one field changed at a time: dynlib_open answers 0, the mapper a negative code   (a signal, or taken)
 #   K   what one bad symbol, index or relocation is worth: it is skipped, the library opens   (a signal)
 #   W   after the open no page of the library is both written to and run, its code and tables are read-only,
-#       relocations in the code itself were made all the same; the same of the system's libc
+#       relocations in the code itself were made all the same; the same of the system's libc. A segment that
+#       dynlib_init has a word to store in is left writable                                  (a signal there)
 #   U   dynlib_unresolved counts an import nobody defines, once, and names it; a weak one may be missing
 #   L   a hundred refused opens leave the process mapped as it was                    (the mapper: 200 maps)
 #   S   a kernel that refuses a map or a protection (a seccomp filter): the open answers 0 and leaves nothing
@@ -331,6 +332,34 @@ fn _ed_protection(): i64 {
     return 0;
 }
 
+# A word in the code that dynlib_init fills: it calls the relocation's resolver, here `answer`, and stores the 42 it
+# answers. 0 the open, 1 what dynlib_init answers, 2 the word, 3 what may be done with the tables.
+fn _ed_stored_later(): i64 {
+    _ed_h = dynlib_open(&_ed_a);
+    _ed_put(0, _ed_h != 0);
+    if (_ed_h == 0) { return 0; }
+    _dynlib_ifunc_safe = 1;
+    _ed_put(1, dynlib_init(_ed_h));
+    _ed_put(2, load64(load64(_ed_h) + EL_CODE_AT + 32));
+    _ed_put(3, _ed_allowed(load64(_ed_h)));
+    return 0;
+}
+
+# The library with the relocation at `at` of its file an IRELATIVE one in the code.
+fn _ed_filled_later(at, what): i64 {
+    _ed_poke(EL_PH_CODE + 32, 8, 48);
+    _ed_poke(EL_PH_CODE + 40, 8, 48);
+    _ed_poke(at, 8, EL_CODE_AT + 32);
+    _ed_poke(at + 8, 8, 37);                          # R_X86_64_IRELATIVE
+    _ed_poke(at + 16, 8, EL_CODE_AT);
+    _ed_save(EL_SIZE);
+    assert_eq(_ed_run(&_ed_stored_later), 0, what);
+    assert_eq(_ed_got(1), 0, "W   and answers 0");
+    assert_eq(_ed_got(2), 42, "W   the resolver's answer is in the code");
+    assert_eq(_ed_got(3), 4, "W   the tables are read, and no more");
+    return 0;
+}
+
 fn _ed_system(): i64 {
     _ed_h = dynlib_open("libc.so.6");
     _ed_put(0, _ed_h != 0);
@@ -352,6 +381,8 @@ fn _ed_protection_rows(): i64 {
     assert_eq(_ed_got(5), 6, "W and so are the zeros after it, a page further on");
     assert_eq(_ed_got(7), 0, "W all of which are zeros");
     assert_eq(_ed_got(6), 1, "W a relocation in the code was made before that");
+    _ed_filled_later(EL_RELA, "W dynlib_init on a library with an IRELATIVE relocation in its code");
+    _ed_filled_later(EL_PLT, "W dynlib_init on one that has it in DT_JMPREL");
     _ed_run(&_ed_system);
     if (_ed_got(0) == 1) { assert_eq(_ed_got(1), 0, "W the system's libc: no page is both"); }
     else { assert_skip("W needs libc.so.6 in the loader's directories: not on this host"); }
