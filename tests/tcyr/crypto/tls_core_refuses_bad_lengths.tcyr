@@ -341,6 +341,7 @@ var s_total = 0;           # bytes asked for, over the calls
 var s_bad = 0;             # calls whose C int was not 1 .. 1 GiB, or whose buffer did not follow the last one's
 var s_next = 0;            # where the next write's buffer should start (0 = anywhere)
 var s_fail = 0;            # the call that fails (1-based), 0 = none
+var s_ret = 0xFFFFFFFF;    # what that call returns: the C int -1, as fncall hands it back
 var s_err = 0;             # and SSL_get_error's answer for it
 var s_n = 0;               # the last length
 var s_give = 0;            # bytes SSL_read delivers
@@ -360,7 +361,7 @@ fn _cl_seen(buf, n): i64 {
 }
 fn _cl_SSL_write(ssl, buf, n): i64 {
     var k = _cl_seen(buf, n);
-    if (s_calls == s_fail) { return 0xFFFFFFFF; }            # the C int -1, as fncall hands it back
+    if (s_calls == s_fail) { return s_ret; }
     if (k <= 0) { return 0xFFFFFFFF; }
     s_total = s_total + k;
     s_next = buf + k;
@@ -386,6 +387,7 @@ fn _cl_shim(fail, err): i64 {
     store64(sh + 8, 0x3000);                                 # a non-zero SSL*: nothing dereferences it
     store64(sh + 16, 0 - 1);
     s_calls = 0; s_total = 0; s_bad = 0; s_next = 0; s_fail = fail; s_err = err; s_n = 0; s_give = 5;
+    s_ret = 0xFFFFFFFF;
     _fn_SSL_write = &_cl_SSL_write;
     _fn_SSL_read = &_cl_SSL_read;
     _fn_SSL_get_error = &_cl_SSL_get_error;
@@ -424,6 +426,10 @@ _cl_shim(3, 5);                                              # SSL_ERROR_SYSCALL
 assert_eq(tls_write(sh, &x_pt, 0x100000005), TLS_ERR_IO, "one whose socket fails after 2 GiB went: TLS_ERR_IO");
 assert_eq(_cl_sticky(), TLS_ERR_IO, "  and the connection is over");
 assert_eq(tls_read(sh, &x_back, 0), TLS_ERR_IO, "  a read of 0 bytes says so too");
+_cl_shim(1, 6);                                              # SSL_ERROR_ZERO_RETURN
+s_ret = 0;
+assert_eq(tls_write(sh, &x_pt, 40), TLS_ERR_PROTOCOL,
+  "one SSL_write answers with 0: TLS_ERR_PROTOCOL, not asked again");
 
 test_group("the other libssl verbs that take a length");
 _cl_shim(0, 1);

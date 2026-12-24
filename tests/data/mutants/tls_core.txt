@@ -25,6 +25,7 @@ write_length lib/tls.cyr tls_write "    if (len < 0) { return TLS_ERR_INVALID_PA
 write_whole_length lib/tls.cyr tls_write "        if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl, tls_write of 2^32 + 5: all of it"
 write_blocked_part_lost lib/tls.cyr tls_write "        if (sw == TLS_ERR_WOULD_BLOCK && done > 0) { return done; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "one that would block after 2 GiB went: how much went"
 write_same_bytes_again lib/tls.cyr tls_write "buf + done, ask)" => "buf, ask)" -> crypto/tls_core_refuses_bad_lengths.tcyr "  each of 1 byte to 1 GiB, from where the last one ended"
+write_zero_asked_again lib/tls.cyr tls_write "        if (sw == 0) { sw = TLS_ERR_PROTOCOL; }     # a write never succeeds with 0 bytes: shut down\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "one SSL_write answers with 0: TLS_ERR_PROTOCOL, not asked again"
 read_length lib/tls.cyr tls_read "    if (maxlen <= 0) {" => "    if (maxlen < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl, tls_read of 0: TLS_ERR_INVALID_PARAM"
 read_whole_length lib/tls.cyr tls_read "    if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  asked for 1 GiB"
 early_write_length lib/tls.cyr tls_write_early_data "if (len < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl was asked nothing"
