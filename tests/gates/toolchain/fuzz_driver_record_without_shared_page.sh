@@ -43,6 +43,10 @@
 #       later write fails) and case 6 exits 5 — the child stops at the failed write and the parent
 #       prints `wclose: FAIL case 3 … (exit 0 before the last case, or a write of its record
 #       failed) …`, exit 1; unchecked, the child ran on and case 6's exit was blamed on case 3
+#   G1  fz_edge (6.8.3): the case's input ends at a closed page. The probe reads its input's bytes, and in case 6 one
+#       more: native names case 6 (signal 11). Cases of 1 to 70,000 bytes, so the mapping grows, and each input is
+#       read back whole, with 0xA5 in front of it
+#   G2  the same probe on cx, which closes no page: fz_edge is fz_exact there, and the run ends with its digest line
 #   A1  every fuzz/ harness that includes the driver (a recursive find, floor 4) compiles for agnos
 #       (CYRIUS_TARGET_AGNOS=1): its waitpid takes the pid alone and answers the status, and the
 #       driver called the POSIX three-argument form — "'sys_waitpid' expects 1 argument, got 3"
@@ -66,6 +70,8 @@
 #      before it (83307c726) the same three, W1 as under M8
 #   M8 (6.7.19) _fz_all's record writes unchecked again (`_fz_note();` bare) -> RED 1: W1
 #      (`wclose: FAIL case 3 seed 1520896842 (exit 5)`: case 6's exit blamed on case 3)
+# mutant: edge_page_open fuzz/fz_driver.cyr fz_edge "cyr_mprotect(m + cap, 65536, 0) != 0" => "0 != 0" -> "G1 native"
+# mutant: edge_starts_the_page fuzz/fz_driver.cyr fz_edge "var e = _fz_edge_end - n;" => "var e = _fz_edge_end - _fz_edge_cap;" -> "G1 native"
 #
 # UNDER bash -eo pipefail (GitHub's `run:` shell) every failure path reaches its FAIL verdict: the
 # cx compiler's and cxvm's builds are `|| true` (their `[ -s ]` check names a refusal), the D2 copy's
@@ -83,7 +89,7 @@ CC=$(_abs "${CYCC:-$ROOT/build/cycc}")
 CYCC_CX=$(_abs "${CYCC_CX:-}")
 CXVM=$(_abs "${CXVM:-}")
 G=fuzz_driver_record_without_shared_page
-WANT=14
+WANT=16
 [ -x "$CC" ] || { echo "SKIP: $G — no compiler at $CC (exit 77: a SKIP, not a PASS)"; exit 77; }
 command -v timeout >/dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -186,6 +192,25 @@ var _ec = fz_run("wclose", 10, &_c);
 sys_exit(_ec);
 EOF
 } > "$T/wclose.cyr"
+{ head_src; cat <<'EOF'
+var _src = 0;
+fn _c(k) {
+    var n = 1 + fz_below(300);
+    if (k == 3) { n = 70000; }
+    if (_src == 0) { _src = alloc(70000); }
+    for (var i = 0; i < n; i += 1) { store8(_src + i, (i * 7 + k) & 255); }
+    var e = fz_edge(fz_arena(), _src, n);
+    if (e == 0) { sys_exit(9); }
+    if (memeq(e, _src, n) != 1) { sys_exit(8); }
+    if (fz_edge_closed() == 1 && k > 3 && load8(e - 1) != 0xA5) { sys_exit(7); }
+    fz_mix_bytes(e, n);
+    if (k == 6) { fz_mix(load8(e + n) & 0); }
+    return 0;
+}
+var _ec = fz_run("edge", 10, &_c);
+sys_exit(_ec);
+EOF
+} > "$T/edge.cyr"
 sed 's/fz_run("memmove fuzz", 20000,/fz_run("memmove fuzz", 300,/' fuzz/string_memmove.fcyr > "$T/mm.cyr" || true
 
 # build LEG NAME — compile $T/NAME.cyr for LEG (native / cx) into $T/NAME.<leg>; 1 when it did not build.
@@ -212,7 +237,7 @@ run() {
     fi
 }
 
-for n in dig exit fault mm early; do
+for n in dig exit fault mm early edge; do
     for leg in native cx; do
         build $leg $n || { bad "$n.cyr does not build for $leg: $(sed -n 1,2p "$T/$n.$leg.err" | tr '\n' ' ')"; }
     done
@@ -276,6 +301,19 @@ run cx wclose
 case $OUT in
     "wclose: FAIL case 3 seed "*" (exit 0 before the last case, or a write of its record failed); rerun it alone with FZ_CASE=3") { [ "$RC" = 1 ] && [ -z "$LEFT" ]; } && ok "W1 cx: '$OUT'" || bad "W1 cx: rc $RC '$OUT' (TMPDIR left: '$LEFT')" ;;
     *) bad "W1 cx: rc $RC '$OUT'" ;;
+esac
+
+echo "G1/G2 — an input that ends at a closed page:"
+run native edge
+case $OUT in
+    "edge: FAIL case 6 seed "*" (signal 11); rerun it alone with FZ_CASE=6") [ "$RC" = 1 ] && ok "G1 native: '$OUT'" || bad "G1 native: rc $RC '$OUT'" ;;
+    *) bad "G1 native: rc $RC '$OUT'" ;;
+esac
+run cx edge
+case $OUT in
+    "edge: 10 cases, digest 0"|"") bad "G2 cx: rc $RC '$OUT'" ;;
+    "edge: 10 cases, digest "*) { [ "$RC" = 0 ] && [ -z "$LEFT" ]; } && ok "G2 cx: '$OUT'" || bad "G2 cx: rc $RC '$OUT' (TMPDIR left: '$LEFT')" ;;
+    *) bad "G2 cx: rc $RC '$OUT'" ;;
 esac
 
 echo "A1 — the harnesses compile for agnos:"
