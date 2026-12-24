@@ -12,9 +12,10 @@
 # (docs/development/issues/archived/2026-10-19-dev-helper-scripts-converted-to-cyrius.md). A conversion is
 # only as good as its sameness: each golden under tests/fixtures/helpers/golden/ is the REPLACED
 # script's own output on the fixture input, captured before the script was removed, and each axis
-# runs the cyrius program on the same input and compares byte for byte. Two exceptions are named
-# where they stand: run_ci's YAML axis checks a repair of the old runner against an oracle, and place's
-# goldens are its own 6.8.0 output (below). stdlib_inventory (6.8.1) replaced no script.
+# runs the cyrius program on the same input and compares byte for byte. Three exceptions are named
+# where they stand: run_ci's YAML axis checks a repair of the old runner against an oracle, place's
+# goldens are its own 6.8.0 output (below), and xb's have the riscv64 column the script never had
+# (6.8.2; its figures worked out by hand from the stand-ins). stdlib_inventory (6.8.1) replaced no script.
 #
 # Hermetic: every external the helpers drive is a stand-in from tests/fixtures/helpers/stub/ (a
 # compiler that writes shell scripts, qemu-aarch64, wine, cxvm, curl), the checkouts are scratch
@@ -34,7 +35,7 @@
 #   keepboth           seven conflict files, each plain and --sep (rc, stdout, stderr, the file)
 #   probe split        a `== name` file into probes (stale *.bin removed, other files kept)
 #   probe run          the split probes run: default, OLD_CC before / after, a timeout, the errors
-#   xb                 four programs on the four targets (stand-in compilers and runners)
+#   xb                 four programs on the five targets (stand-in compilers and runners)
 #   envprobe           the line keys (the values are the machine's; a value's continuation line
 #                      is not a key)
 #   ab                 two refs of a scratch repository, times masked: a refusal (rc 4) and a
@@ -121,6 +122,9 @@
 # mutant: inner_dropped programs/release/place.cyr _sub_place_units "        hc_sba(sb, inner);" => "" -> "place/run differs"
 # mutant: last_unit_wins programs/release/place.cyr _place_unit "vec_push(vec_get(e, 2), u); return 0; }" => "vec_set(e, 2, vec_new()); vec_push(vec_get(e, 2), u); return 0; }" -> "place/run differs"
 # mutant: rerun_appended programs/release/place.cyr _sub_place_units "hc_n(inner) > 0 && hc_find(inner, opened, 0) < 0" => "hc_n(inner) > 0" -> "place/run differs"
+# 6.8.2's: xb's riscv64 leg runs its own binary, and its failed compile is said as one
+# mutant: rv_runs_a64 programs/dev/xb.cyr main "hc_argv(\"qemu-riscv64\", bv, " => "hc_argv(\"qemu-riscv64\", ba, " -> "xb/four_programs differs"
+# mutant: rv_build_as_rc programs/dev/xb.cyr main "_put(sb, \"rv\", 0, rv)" => "_put(sb, \"rv\", 1, rv)" -> "xb/four_programs differs"
 # 6.8.1's, run by programs/dev/mutate.cyr too: a ladder with no arm read as x86's, a call in a file that declares the
 # name itself, the Families table read on into the tables --write put after it; then a rule of the figures each
 # mutant: gap_is_an_arm programs/dev/stdlib_inventory.cyr _si_third "var a = _si_arm(g);" => "var a = _si_arm(g); if (a == 0) { a = 1; }" -> "stdlib_inventory/print differs"
@@ -319,9 +323,10 @@ _rep() {
 FB="$T/fakebin"
 mkdir -p "$FB"
 cp "$F/stub/run_sh.sh" "$FB/qemu-aarch64"
+cp "$F/stub/run_sh.sh" "$FB/qemu-riscv64"
 cp "$F/stub/run_sh.sh" "$FB/wine"
 cp "$F/stub/curl.sh" "$FB/curl"
-chmod +x "$FB/qemu-aarch64" "$FB/wine" "$FB/curl"
+chmod +x "$FB/qemu-aarch64" "$FB/qemu-riscv64" "$FB/wine" "$FB/curl"
 
 # ── regen_issue_index ────────────────────────────────────────────────────────────────────
 _axis_begin
@@ -445,6 +450,7 @@ cp "$F/stub/cycc.sh" "$XR/build/cycc"
 chmod +x "$XR/build/cycc"
 cp "$F/stub/main_cx.sh" "$XR/src/main_cx.cyr"
 cp "$F/stub/main_aarch64.sh" "$XR/src/main_aarch64.cyr"
+cp "$F/stub/main_riscv64.sh" "$XR/src/main_riscv64.cyr"
 cp "$F/stub/cxvm.sh" "$XR/programs/cxvm.cyr"
 : > "$XR/src/main.cyr"
 printf '[package]\n' > "$XR/cyrius.cyml"
@@ -454,7 +460,7 @@ for p in p1.prog p2.prog p3.prog p4.prog; do
     (cd "$XR" && PATH="$FB:$PATH" CYRIUS_REPO="$XR" CYRIUS_SCRATCH="$T/xbs" "$BIN/xb" "$F/xb/$p" >> "$T/xb.out" 2> "$T/e") && r=0 || r=$?; echo "rc=$r" >> "$T/xb.out"
 done
 _golden "xb/four_programs" "$T/xb.out"
-_axis_end "xb: four programs' four-target lines match the replaced script"
+_axis_end "xb: four programs' five-target lines match the replaced script's, the riscv64 column added"
 
 # ── envprobe ─────────────────────────────────────────────────────────────────────────────
 # The values are the machine's; the keys — the line heads the script printed, in its order — are

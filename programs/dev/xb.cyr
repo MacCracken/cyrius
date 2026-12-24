@@ -1,4 +1,4 @@
-# programs/dev/xb.cyr — build ONE program for four targets, run each, print the four exit codes.
+# programs/dev/xb.cyr — build ONE program for five targets, run each, print the five exit codes.
 #
 # Usage:  cyrius run programs/dev/xb.cyr <file.cyr|file.tcyr>
 #         XB_REBUILD=1 cyrius run programs/dev/xb.cyr <file>    (rebuild the cross compilers first)
@@ -6,18 +6,19 @@
 # Targets:
 #   x86  build/cycc, run natively
 #   a64  a cross compiler built from the aarch64 fork, run under qemu-aarch64
+#   rv   a cross compiler built from the riscv64 fork, run under qemu-riscv64 (6.8.2)
 #   cx   a cross compiler built from the cx fork, the bytecode run by programs/cxvm.cyr
 #   pe   CYRIUS_TARGET_WIN=1 build/cycc, run under wine (timeout 120 s) with a private WINEPREFIX
 #
 # Input:  the program — a path from the caller's cwd, or from the checkout root; compiled FROM the
 #         root, so its `include "lib/…"` lines resolve there. The checkout's build/cycc, src/ and
 #         programs/cxvm.cyr.
-# Output: one line on stdout, `<name>: x86=<rc> a64=<rc> cx=<rc> pe=<rc>` (`BUILD(<rc>)` where that
+# Output: one line on stdout, `<name>: x86=<rc> a64=<rc> rv=<rc> cx=<rc> pe=<rc>` (`BUILD(<rc>)` where that
 #         target's compile failed). Exit 0 once that line is printed; 2 on a usage / setup error.
 #         Each target's binary and compile stderr stay in the scratch dir for a look:
-#         <scratch>/xb/<repo-key>/<name>.{x,a,cyx,exe} and .{x,a,cx,w}.err.
+#         <scratch>/xb/<repo-key>/<name>.{x,a,rv,cyx,exe} and .{x,a,rv,cx,w}.err.
 #
-# The two cross compilers and cxvm are cached in <scratch>/xb/<repo-key>/ (one cache per checkout:
+# The three cross compilers and cxvm are cached in <scratch>/xb/<repo-key>/ (one cache per checkout:
 # <repo-key> is the POSIX cksum of the checkout's path) and rebuilt — into a temp, then renamed —
 # when one is missing, when any src/**.cyr is newer than the aarch64 compiler, or with
 # XB_REBUILD=1. They are built in the DEFAULT mode: CYRIUS_BOUNDS / CYRIUS_POISON /
@@ -26,11 +27,11 @@
 #
 # Scratch: CYRIUS_SCRATCH, default ${XDG_CACHE_HOME:-$HOME/.cache}/c6 (the wine prefix and its HOME
 # live in <scratch>/xb/wp and <scratch>/xb/wh, shared by every checkout). The checkout:
-# $CYRIUS_REPO, else the one the current directory is in. Needs qemu-aarch64, wine and timeout on
-# PATH.
+# $CYRIUS_REPO, else the one the current directory is in. Needs qemu-aarch64, qemu-riscv64, wine and
+# timeout on PATH.
 #
-# It replaced scripts/dev/xb.sh, with byte-identical output (the golden row in
-# tests/gates/toolchain/dev_helpers_match_golden.sh). CHANGELOG [6.7.17]
+# It replaced scripts/dev/xb.sh, with byte-identical output but for the rv column (the golden row in
+# tests/gates/toolchain/dev_helpers_match_golden.sh). CHANGELOG [6.7.17] [6.8.2]
 
 include "programs/dev/helper_common.cyr"
 
@@ -138,6 +139,28 @@ fn _put(sb, label, built, rc): i64 {
     return 0;
 }
 
+# A program that runs itself as a child (argv(0) / /proc/self/exe) needs a binfmt_misc entry of its
+# architecture under qemu-user: without one the child's execve fails ENOEXEC, the spawn answers
+# 127, and that column reads as a false failure (docs/development/dev-tools-linux.md, Local
+# self-host repro). 6.7.16; for both of qemu's columns since 6.8.2
+fn _xb_spawn_note(n, arch, leg, host): i64 {
+    if (hc_exists(hc_cstr(hc_cat(hc_s("/proc/sys/fs/binfmt_misc/qemu-"), hc_s(arch)))) == 1) { return 0; }
+    hc_errc("xb: note: ");
+    hc_err(n);
+    hc_errc(" spawns itself and this host has no ");
+    hc_errc(arch);
+    hc_errc(" binfmt_misc entry (qemu-user-binfmt): its ");
+    hc_errc(leg);
+    hc_errc(" child cannot exec (127), so ");
+    hc_errc(leg);
+    hc_errc(" may fail where ");
+    hc_errc(host);
+    hc_errc(" passes (a .tcyr of the corpus: sh scripts/qemu-corpus.sh ");
+    hc_errc(arch);
+    hc_errc(" <file>)\n");
+    return 1;
+}
+
 fn main(): i64 {
     args_init();
     if (argc() != 2) { hc_errc("usage: cyrius run programs/dev/xb.cyr <file.cyr|file.tcyr>\n"); return 2; }
@@ -166,19 +189,20 @@ fn main(): i64 {
     if (hc_mkdirs(hc_cstr(w)) != 0) { hc_errc("xb: cannot create "); hc_err(w); hc_errc("\n"); return 2; }
 
     var cc_a64 = hc_joinc(w, "cc_a64");
+    var cc_rv = hc_joinc(w, "cc_rv");
     var cc_cx = hc_joinc(w, "cc_cx");
     var cxvm = hc_joinc(w, "cxvm");
     var rebuild = 0;
     var xr = hc_getenv("XB_REBUILD");
     if (xr != 0) { if (hc_eqc(xr, "1") == 1) { rebuild = 1; } }
     if (hc_access_x(hc_cstr(cc_a64)) == 0 || hc_access_x(hc_cstr(cc_cx)) == 0) { rebuild = 1; }
-    if (hc_access_x(hc_cstr(cxvm)) == 0) { rebuild = 1; }
+    if (hc_access_x(hc_cstr(cxvm)) == 0 || hc_access_x(hc_cstr(cc_rv)) == 0) { rebuild = 1; }
     if (rebuild == 0) {
         if (_newer_cyr(hc_s("src"), hc_mtime_ns(hc_cstr(cc_a64))) == 1) { rebuild = 1; }
     }
     if (rebuild == 1) {
         # cc_a64 is the freshness stamp, so it is built LAST: a failed build leaves it older than
-        # src/ and the next run retries all three.
+        # src/ and the next run retries all four.
         var benv = hc_env_list();
         hc_env_unset(benv, "CYRIUS_BOUNDS");
         hc_env_unset(benv, "CYRIUS_POISON");
@@ -188,6 +212,7 @@ fn main(): i64 {
         hc_env_unset(benv, "CYRIUS_PIE");
         _xb_build(w, benv, cc_cx, "src/main_cx.cyr");
         _xb_build(w, benv, cxvm, "programs/cxvm.cyr");
+        _xb_build(w, benv, cc_rv, "src/main_riscv64.cyr");
         _xb_build(w, benv, cc_a64, "src/main_aarch64.cyr");
     }
 
@@ -195,17 +220,9 @@ fn main(): i64 {
     var b = hc_joinc(w, hc_cstr(n));
     var fs = hc_read(hc_cstr(f));
     if (fs == 0) { fs = hc_s(""); }
-    # A program that runs itself as a child (argv(0) / /proc/self/exe) needs an aarch64
-    # binfmt_misc entry under qemu-user: without one the child's execve fails ENOEXEC, the spawn
-    # answers 127, and a64 reads as a false aarch64 failure (docs/development/dev-tools-linux.md,
-    # Local self-host repro). 6.7.16
-    if (hc_exists("/proc/sys/fs/binfmt_misc/qemu-aarch64") == 0) {
-        if (hc_has(fs, "argv(0)") == 1 || hc_has(fs, "/proc/self/exe") == 1) {
-            hc_errc("xb: note: ");
-            hc_err(n);
-            hc_errc(" spawns itself and this host has no aarch64 binfmt_misc entry (qemu-user-binfmt): ");
-            hc_errc("its a64 child cannot exec (127), so a64 may fail where pi passes\n");
-        }
+    if (hc_has(fs, "argv(0)") == 1 || hc_has(fs, "/proc/self/exe") == 1) {
+        _xb_spawn_note(n, "aarch64", "a64", "pi");
+        _xb_spawn_note(n, "riscv64", "rv", "the board");
     }
     var fc = hc_cstr(f);
     var sb = hc_sb();
@@ -226,6 +243,14 @@ fn main(): i64 {
         sys_chmod(ba, 0x1ED);
         _put(sb, "a64", 1, hc_run(hc_argv("qemu-aarch64", ba, 0, 0, 0, 0), 0, 0, 0, "/dev/null", HC_SAME, 0));
     } else { _put(sb, "a64", 0, ra); }
+    hc_sbc(sb, " ");
+
+    var bv = hc_cstr(hc_catc(b, ".rv"));
+    var rv = hc_run(hc_argv(hc_cstr(cc_rv), 0, 0, 0, 0, 0), 0, 0, fc, bv, hc_cstr(hc_catc(b, ".rv.err")), 0);
+    if (rv == 0) {
+        sys_chmod(bv, 0x1ED);
+        _put(sb, "rv", 1, hc_run(hc_argv("qemu-riscv64", bv, 0, 0, 0, 0), 0, 0, 0, "/dev/null", HC_SAME, 0));
+    } else { _put(sb, "rv", 0, rv); }
     hc_sbc(sb, " ");
 
     var bc = hc_cstr(hc_catc(b, ".cyx"));

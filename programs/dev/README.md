@@ -16,7 +16,7 @@ reads and writes.
 | Helper | Usage |
 |---|---|
 | `regen_issue_index.cyr` | `cyrius run programs/dev/regen_issue_index.cyr` — rewrite `docs/development/issues/README.md` § *Open queue* from each issue's `**Placement:**` |
-| `xb.cyr` | `cyrius run programs/dev/xb.cyr <file.cyr\|file.tcyr>` — build and run one program on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine); prints the four exit codes |
+| `xb.cyr` | `cyrius run programs/dev/xb.cyr <file.cyr\|file.tcyr>` — build and run one program on x86_64, aarch64 (qemu-aarch64), riscv64 (qemu-riscv64), cx (cxvm) and PE (wine); prints the five exit codes |
 | `probe.cyr` | `cyrius run programs/dev/probe.cyr split <dir> <file>` — split a file of `== name` blocks into `<dir>/<name>.cyr` probes |
 | `probe.cyr` | `[OLD_CC=<compiler>] cyrius run programs/dev/probe.cyr run <dir>` — compile and run every `<dir>/*.cyr`; with `OLD_CC`, before / after side by side |
 | `ab.cyr` | `cyrius run programs/dev/ab.cyr <old_ref> <new_ref> [--runs N]` — A/B self-compile timing of two refs' committed compilers (own sources and same input) |
