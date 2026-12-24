@@ -28,8 +28,10 @@
 #           fn itself is dead as soon as every call of it is replayed: 47 marked fns are 273 (fn, fork) pairs, and
 #           a floor that lists them would hide a marked fn that nobody calls any more. So
 #   axis 1b no marked fn is without a use: src/ names each one (comments and string literals taken out) somewhere
-#           besides its own definition; and no fork's build says that it ignored a mark (`#inline ignored`): such a
-#           fn is called as before, and its mark only takes it off axis 1's list. CHANGELOG [6.8.2]
+#           besides its own definition. A name in the fn's own body is no use, and neither is one in a marked fn that
+#           is itself without a use: a marked fn that calls itself, or two that call each other, are dead and axis 1
+#           does not list them. And no fork's build says that it ignored a mark (`#inline ignored`): such a fn is
+#           called as before, and its mark only takes it off axis 1's list. CHANGELOG [6.8.2]
 #   axis 2  no top-level `var` in src/ is never read (comment-stripped occurrences that are
 #           neither its declaration nor an assignment to it). The 6.6.20 pass found
 #           `_LOOPVAR_OK` declared four times (twice in cx/emit.cyr), `_cx_spill_idx` named by
@@ -44,12 +46,15 @@
 #
 # MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): a fn nothing calls added to src/ and a floor entry for a
 # fn that is live (axis 1, both directions), and a global nothing reads added to src/ (axis 2). 6.8.2: the marks not
-# read (axis 1); a marked fn that only a comment and a string name, and a mark the compiler ignores (axis 1b).
+# read (axis 1); a marked fn that only a comment and a string name, one that only it calls, two that only call each
+# other, and a mark the compiler ignores (axis 1b).
 # mutant: new_dead_fn src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "fn _dce_mut_dead(): i64 { return 0; }\nfn _dce_target_word(S): i64 {" -> "src/ fn(s) newly unreachable"
 # mutant: live_on_the_floor tests/fixtures/dead_code_floor.txt - "EADD_RSP_IMM8 x86m\n" => "EADD_RSP_IMM8 x86m\n_dce_target_word x86\n" -> "no longer dead"
 # mutant: unread_global src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_unread = 1;\nfn _dce_target_word(S): i64 {" -> "axis2: top-level globals in src/ that nothing reads"
 # mutant: marks_unread tests/gates/codegen/dead_code_floor.sh _marked "{ p = $0 }" => "{ p = 0 }" -> "src/ fn(s) newly unreachable"
 # mutant: marked_and_unused src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_s = \"_dce_mut_mk\";   # _dce_mut_mk(S)\n#inline\nfn _dce_mut_mk(S): i64 { return S; }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
+# mutant: marked_calls_itself src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "#inline\nfn _dce_mut_rec(S): i64 { if (S == 0) { return 0; } return _dce_mut_rec(S - 1); }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
+# mutant: marked_call_each_other src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "#inline\nfn _dce_mut_a(S): i64 {\n    if (S == 0) { return 0; }\n    return _dce_mut_b(S - 1);\n}\n#inline\nfn _dce_mut_b(S): i64 {\n    if (S == 0) { return 1; }\n    return _dce_mut_a(S - 1);\n}\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
 # mutant: mark_ignored src/frontend/lex/pp/directive.cyr - "fn PP_LEXST_AT(base" => "#inline\nfn PP_LEXST_AT(base" -> "the compiler ignored `#inline`"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -140,21 +145,34 @@ if [ -s "$T/gone" ]; then
 fi
 
 # ── axis 1b — every `#inline` fn of src/ is used ──────────────────────────────────────────────
+# `cur` is the fn a line is in. A name inside a marked fn waits in `by` until that fn is known to be used.
 awk 'FILENAME == ARGV[1] { M[$1] = 1; next }
+FNR == 1 { cur = "" }
 {
     s = $0
     gsub(/\047\\?.\047/, " ", s)               # a char literal: it can hold a quote or a #
     gsub(/"([^"\\]|\\.)*"/, " ", s)
     sub(/#.*/, "", s)
+    opens = match(s, /^[ \t]*\}?fn[ \t]+[A-Za-z_][A-Za-z0-9_]*/)
+    if (opens) { cur = substr(s, RSTART, RLENGTH); sub(/.*[ \t]/, "", cur) }
+    ends = opens ? (s ~ /\}[ \t]*$/) : (s ~ /^\}/)     # a fn on one line, or the brace at column 0
     gsub(/(^|[^A-Za-z0-9_])fn[ \t]+[A-Za-z_][A-Za-z0-9_]*/, " ", s)
     while (match(s, /[A-Za-z_][A-Za-z0-9_]*/)) {
-        delete M[substr(s, RSTART, RLENGTH)]
+        w = substr(s, RSTART, RLENGTH)
+        if (w in M) { if (cur in M) by[cur, w] = 1; else used[w] = 1 }
         s = substr(s, RSTART + RLENGTH)
     }
+    if (ends) cur = ""
 }
-END { for (f in M) print f }' "$T/marked" $(cat "$T/files") | sort > "$T/unused"
+END {
+    do {
+        more = 0
+        for (e in by) { split(e, p, SUBSEP); if ((p[1] in used) && !(p[2] in used)) { used[p[2]] = 1; more = 1 } }
+    } while (more)
+    for (f in M) if (!(f in used)) print f
+}' "$T/marked" $(cat "$T/files") | sort > "$T/unused"
 if [ -s "$T/unused" ]; then
-    echo "FAIL dead_code_floor axis1b: \`#inline\` fn(s) that nothing under src/ names (delete them; the mark keeps them off axis 1's list):"
+    echo "FAIL dead_code_floor axis1b: \`#inline\` fn(s) that nothing under src/ names, but for its own body or another such fn (delete them; the mark keeps them off axis 1's list):"
     sed 's/^/    /' "$T/unused"
     fails=$((fails + 1))
 fi
