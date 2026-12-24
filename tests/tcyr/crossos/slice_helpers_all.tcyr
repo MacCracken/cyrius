@@ -15,7 +15,9 @@
 #       itself too; both with one side negative, either way round; and the bytes stay
 #   Z   a length of 0 is not a negative one: a copy is 0, two empty slices are equal
 #   R   sys_read_slice: up to s.len bytes and no more, the rest at the next call, 0 at the end; a bad fd is negative;
-#       a negative length is -22 (EINVAL), with nothing read and the fd where it was
+#       a negative length is -22 (EINVAL), with nothing read and the fd where it was; a length past 32 bits is never
+#       cut to its low ones, so 2^32 is not 0, the file's end, while the file has bytes. (What it is differs: the ten
+#       bytes, or an error for memory this slice does not have, or for the count itself on macOS.)
 # An index into a slice of negative length ends the program: slice_read_trap_edges.tcyr. CHANGELOG [6.8.3]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -173,6 +175,14 @@ fn _sha_read_rows(): i64 {
     assert_eq(sys_read_slice(fd, &s), 0, "R then 0, the end");
     file_close(fd);
     assert_lt(sys_read_slice(0 - 1, &s), 0, "R fd -1 is negative");
+    fd = file_open(name, O_RDONLY, 0);
+    slice_set(&s, &b, 0x100000000);
+    assert_neq(sys_read_slice(fd, &s), 0, "R a length of 2^32 is not the file's end (0 on Windows before)");
+    file_close(fd);
+    fd = file_open(name, O_RDONLY, 0);
+    slice_set(&s, &b, 0x100000004);
+    assert_neq(sys_read_slice(fd, &s), 4, "R a length of 2^32 + 4 does not read 4 (it did on Windows)");
+    file_close(fd);
     xunlink(name);
     return 0;
 }
