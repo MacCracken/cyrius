@@ -1,0 +1,724 @@
+# Fuzz: the pattern compiler and the matcher of lib/regex.cyr, on patterns and texts a program takes from
+# outside. The pattern is the caller's, or its user's; the text is anybody's.
+#
+# A case is one pattern and four texts. The pattern is a random tree over four characters: literals, `.`,
+# classes, the shorthands, groups, `|`, every repeat, greedy and lazy, `^ $ \b \B`. It is written out as
+# text and compiled as a byte pattern or, one time in two, as a REGEX_UNICODE one. The texts are made of the
+# same four characters, some with bytes that are not UTF-8. One case in four damages the pattern's text first.
+#
+# Properties:
+#   (a) no fault, and no read past a pattern's NUL or a text's length: each ends at a closed page (fz_edge).
+#   (b) a pattern written from a tree compiles, unless it needs more than 64 classes, the module's limit.
+#   (c) the first match at or after an offset, the match anchored at 0, and all ten groups of each, are what a
+#       small backtracking matcher over the tree finds. It shares nothing with the module but the UTF-8 decoder,
+#       which fuzz/unicode_text.fcyr holds to a table. PCRE2's order of preference, and PCRE2's answer to an
+#       iteration that takes nothing.
+#   (d) for a damaged pattern, which has no tree: every offset is -1 or start <= end inside the text, group 0
+#       lies at or after the offset asked for, and a REGEX_UNICODE pattern that is not UTF-8 is refused.
+#   (e) regex_search, regex_search_at, regex_match, regex_search_a and regex_match_a agree.
+#   (f) glob_match is what a recursive matcher finds.
+# The backtracking matcher gives up after 30,000 steps (a repeat inside a repeat); the last case fails when
+# fewer than nine comparisons in ten were made. CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/freelist.cyr"
+include "lib/regex.cyr"
+include "lib/unicode/utf8.cyr"
+include "fuzz/fz_driver.cyr"
+
+const FR_CASES = 60000;
+const FR_NODES = 160;
+const FR_FULL = 100;          # a tree this big takes no more branches
+const FR_ITEMS = 160;
+const FR_PAT = 4096;
+const FR_TEXT = 128;
+const FR_STEPS = 30000;
+
+var fr_name = "regex fuzz";
+var fr_uni = 0;              # 1: this case's pattern is over code points
+var fr_abc: i64[4];          # the case's four characters
+var fr_pat = 0;              # the pattern's text, its length
+var fr_pn = 0;
+var fr_text = 0;
+var fr_tn = 0;
+var fr_whole = 1;            # 0: the pattern was damaged, the tree says nothing
+var fr_asked = 0;            # comparisons wanted, and those the backtracking matcher gave up on
+var fr_gave_up = 0;
+var fr_hits = 0;             # matches found
+
+fn fr_show(p, n): i64 {
+    var hex = "0123456789abcdef";
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c >= 32 && c < 127) { print(p + i, 1); }
+        else {
+            print("\\x", 2);
+            print(hex + (c >> 4), 1);
+            print(hex + (c & 15), 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fr_fail(what): i64 {
+    print(fr_name, strlen(fr_name));
+    print(": ", 2);
+    print(what, strlen(what));
+    print("\n  pattern ", 11);
+    fr_show(fr_pat, fr_pn);
+    if (fr_uni == 1) { print("  (REGEX_UNICODE)", 17); }
+    print("\n  text    ", 11);
+    fr_show(fr_text, fr_tn);
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# ── the tree ───────────────────────────────────────────────────────────────────────────────────────
+
+enum FrKind {
+    FR_NONE; FR_CHAR; FR_ANY; FR_CLASS; FR_CAT; FR_ALT; FR_CAP; FR_GROUP; FR_REP; FR_BOL; FR_EOL; FR_WORD; FR_NWORD;
+}
+
+var fr_k: i64[FR_NODES];     # what a node is
+var fr_a: i64[FR_NODES];     # CHAR its character; CLASS its first item; CAT, ALT the left side; the body of the rest
+var fr_b: i64[FR_NODES];     # CLASS how many items; CAT, ALT the right side; CAP its number; REP 1 for {..}
+var fr_lo: i64[FR_NODES];    # REP its bounds (hi -1: none); CLASS 1 in lo when negated
+var fr_hi: i64[FR_NODES];
+var fr_lazy: i64[FR_NODES];
+var fr_n = 0;
+var fr_caps = 0;
+
+var fr_ilo: i64[FR_ITEMS];   # a class's items: from .. to, or a shorthand's letter with to = -1
+var fr_ihi: i64[FR_ITEMS];
+var fr_in = 0;
+
+fn fr_node(k, a, b): i64 {
+    var i = fr_n;
+    if (i >= FR_NODES) { fr_fail("the harness's tree is too small"); }
+    fr_k[i] = k;
+    fr_a[i] = a;
+    fr_b[i] = b;
+    fr_lo[i] = 0;
+    fr_hi[i] = 0;
+    fr_lazy[i] = 0;
+    fr_n = i + 1;
+    return i;
+}
+
+fn fr_putc(c): i64 {
+    if (fr_pn + 8 > FR_PAT) { fr_fail("the harness's pattern is too long"); }
+    store8(fr_pat + fr_pn, c);
+    fr_pn = fr_pn + 1;
+    return 0;
+}
+
+# Character c into the pattern, as UTF-8 or as one byte.
+fn fr_put(c): i64 {
+    if (fr_uni == 0 || c < 0x80) { return fr_putc(c); }
+    if (c < 0x800) { fr_putc(0xC0 | (c >> 6)); return fr_putc(0x80 | (c & 63)); }
+    if (c < 0x10000) { fr_putc(0xE0 | (c >> 12)); }
+    else { fr_putc(0xF0 | (c >> 18)); fr_putc(0x80 | ((c >> 12) & 63)); }
+    fr_putc(0x80 | ((c >> 6) & 63));
+    return fr_putc(0x80 | (c & 63));
+}
+
+fn fr_puts(s): i64 {
+    while (load8(s) != 0) { fr_putc(load8(s)); s = s + 1; }
+    return 0;
+}
+
+fn fr_putn(v): i64 {
+    var b[24];
+    var n = fmt_int_buf(v, &b);
+    var i = 0;
+    while (i < n) { fr_putc(load8(&b + i)); i = i + 1; }
+    return 0;
+}
+
+# Character c as a pattern writes it, alone or `inside` a class: by itself, or behind a backslash when it
+# must be and now and then when it need not.
+fn fr_put_lit(c, inside): i64 {
+    var named = "\0\a\b\t\n\v\f\r";
+    var letter = "0abtnvfr";
+    var i = 0;
+    while (i < 8) {
+        if (load8(named + i) == c) {
+            # outside a class \b is a word boundary; a pattern is a C string, so \0 has the one spelling
+            if (c != 8 || inside == 1) {
+                if (c == 0 || fz_one_in(2) == 1) { fr_putc(92); return fr_putc(load8(letter + i)); }
+            }
+            return fr_putc(c);
+        }
+        i = i + 1;
+    }
+    var must = 0;
+    if (inside == 1) {
+        if (c == 93 || c == 92 || c == 45 || c == 94) { must = 1; }
+    } else {
+        var m = ".*+?()[]{}|^$\\";
+        while (load8(m) != 0) { if (load8(m) == c) { must = 1; } m = m + 1; }
+    }
+    var word = 0;                                 # \w, \d, \1: not the character
+    if (c >= 48 && c <= 57) { word = 1; }
+    if ((c | 32) >= 97 && (c | 32) <= 122) { word = 1; }
+    if (must == 1 || (word == 0 && fz_one_in(4) == 1)) { fr_putc(92); }
+    return fr_put(c);
+}
+
+# One of the case's characters.
+fn fr_letter(): i64 { return fr_abc[fz_below(4)]; }
+
+# `[...]`, or a shorthand by itself.
+fn fr_gen_class(): i64 {
+    var kinds = "dws";
+    var x = fr_node(FR_CLASS, fr_in, 1);
+    if (fz_one_in(3) == 1) {
+        var s = load8(kinds + fz_below(3));
+        fr_ilo[fr_in] = s;
+        fr_ihi[fr_in] = 0 - 1;
+        fr_in = fr_in + 1;
+        fr_lo[x] = fz_below(2);
+        fr_putc(92);
+        fr_putc(s - 32 * fr_lo[x]);
+        return x;
+    }
+    fr_lo[x] = fz_one_in(3);
+    fr_b[x] = fz_below(4);
+    fr_putc(91);
+    if (fr_lo[x] == 1) { fr_putc(94); }
+    var i = 0;
+    while (i < fr_b[x]) {
+        if (fr_in >= FR_ITEMS) { fr_fail("the harness's items are too few"); }
+        if (fz_one_in(5) == 1) {
+            var t = load8(kinds + fz_below(3));
+            var neg = fz_below(2);
+            fr_ilo[fr_in] = t;
+            fr_ihi[fr_in] = 0 - 1 - neg;          # -1 the shorthand, -2 its negation
+            fr_putc(92);
+            fr_putc(t - 32 * neg);
+        } else {
+            var lo = fr_letter();
+            var hi = lo;
+            fr_put_lit(lo, 1);
+            if (fz_one_in(3) == 1) {
+                hi = fr_letter();                 # below lo it is an empty range
+                fr_putc(45);
+                fr_put_lit(hi, 1);
+            }
+            fr_ilo[fr_in] = lo;
+            fr_ihi[fr_in] = hi;
+        }
+        fr_in = fr_in + 1;
+        i = i + 1;
+    }
+    fr_putc(93);
+    return x;
+}
+
+fn fr_gen_atom(depth): i64 {
+    var r = fz_below(16);
+    if (r < 5 && depth > 0 && fr_n < FR_FULL) {
+        if (r < 3 && fr_caps < 9) {
+            fr_caps = fr_caps + 1;
+            var no = fr_caps;
+            fr_putc(40);
+            var in1 = fr_gen_alt(depth - 1);
+            fr_putc(41);
+            return fr_node(FR_CAP, in1, no);
+        }
+        fr_puts("(?:");
+        var in2 = fr_gen_alt(depth - 1);
+        fr_putc(41);
+        return fr_node(FR_GROUP, in2, 0);
+    }
+    if (r < 7) { return fr_gen_class(); }
+    if (r == 7) { fr_putc(46); return fr_node(FR_ANY, 0, 0); }
+    if (r == 8) {
+        var z = fz_below(4);
+        if (z == 0) { fr_putc(94); return fr_node(FR_BOL, 0, 0); }
+        if (z == 1) { fr_putc(36); return fr_node(FR_EOL, 0, 0); }
+        if (z == 2) { fr_puts("\\b"); return fr_node(FR_WORD, 0, 0); }
+        fr_puts("\\B");
+        return fr_node(FR_NWORD, 0, 0);
+    }
+    var c = fr_letter();
+    fr_put_lit(c, 0);
+    return fr_node(FR_CHAR, c, 0);
+}
+
+fn fr_gen_piece(depth): i64 {
+    var body = fr_gen_atom(depth);
+    if (fz_below(5) > 1) { return body; }
+    var x = fr_node(FR_REP, body, 0);
+    var q = fz_below(6);
+    if (q == 0) { fr_putc(42); fr_hi[x] = 0 - 1; }
+    elif (q == 1) { fr_putc(43); fr_lo[x] = 1; fr_hi[x] = 0 - 1; }
+    elif (q == 2) { fr_putc(63); fr_hi[x] = 1; }
+    else {
+        var lo = fz_below(4);
+        fr_lo[x] = lo;
+        fr_hi[x] = lo;
+        fr_b[x] = 1;
+        fr_putc(123);
+        fr_putn(lo);
+        if (q == 4) { fr_putc(44); fr_hi[x] = 0 - 1; }
+        if (q == 5) { fr_hi[x] = lo + fz_below(3); fr_putc(44); fr_putn(fr_hi[x]); }
+        fr_putc(125);
+    }
+    if (fz_one_in(3) == 1) { fr_putc(63); fr_lazy[x] = 1; }
+    return x;
+}
+
+fn fr_gen_cat(depth): i64 {
+    var n = fz_below(4);
+    if (n == 0 && fz_one_in(3) == 0) { n = 1; }
+    if (n == 0) { return fr_node(FR_NONE, 0, 0); }
+    var x = fr_gen_piece(depth);
+    while (n > 1 && fr_n < FR_FULL) {
+        var y = fr_gen_piece(depth);
+        x = fr_node(FR_CAT, x, y);
+        n = n - 1;
+    }
+    return x;
+}
+
+fn fr_gen_alt(depth): i64 {
+    var x = fr_gen_cat(depth);
+    while (fz_one_in(4) == 1 && fr_n < FR_FULL) {
+        fr_putc(124);
+        var y = fr_gen_cat(depth);
+        x = fr_node(FR_ALT, x, y);
+    }
+    return x;
+}
+
+# How many classes the module counts for node x: one for each copy a {n,m} makes, and for a {0,m} one more, the
+# copy it is read into.
+fn fr_classes(x): i64 {
+    var k = fr_k[x];
+    if (k == FR_CLASS) { return 1; }
+    if (k == FR_CAT || k == FR_ALT) { return fr_classes(fr_a[x]) + fr_classes(fr_b[x]); }
+    if (k == FR_CAP || k == FR_GROUP) { return fr_classes(fr_a[x]); }
+    if (k != FR_REP) { return 0; }
+    if (fr_b[x] == 0) { return fr_classes(fr_a[x]); }
+    var copies = fr_hi[x];
+    if (copies < 0) { copies = fr_lo[x] + 1; }
+    if (fr_lo[x] == 0) { copies = copies + 1; }
+    return copies * fr_classes(fr_a[x]);
+}
+
+# ── the backtracking matcher ───────────────────────────────────────────────────────────────────────
+
+var fr_steps = 0;
+var fr_over = 0;             # 1: it gave up
+var fr_now: i64[20];         # the groups on the way, and at the match
+var fr_got: i64[20];
+# What is still to match after a node: a stack of frames, each naming the one after it (-1: the end).
+#   what >= 0: the node `what`; -1: close group `x`; -2: one more iteration of the REP `x`, `done` made
+#   before it, begun at `from`.
+struct FrThen { what; x; done; from; next; }
+const FR_THENS = 512;
+var fr_then: FrThen[FR_THENS];
+var fr_tt = 0;
+
+fn fr_push(what, x, done, from, next): i64 {
+    if (fr_tt >= FR_THENS) { fr_over = 1; return 0; }
+    var f: *FrThen = &fr_then + fr_tt * sizeof(FrThen);
+    f.what = what;
+    f.x = x;
+    f.done = done;
+    f.from = from;
+    f.next = next;
+    fr_tt = fr_tt + 1;
+    return fr_tt - 1;
+}
+
+# The character at pos: its bytes in the low 3 bits of the answer, the character above them.
+fn fr_char_at(pos): i64 {
+    if (fr_uni == 0) { return (load8(fr_text + pos) << 3) | 1; }
+    var cp = 0;
+    var w = unicode_decode_utf8(fr_text, pos, fr_tn, &cp);
+    if (w < 0) { w = 0 - w; }
+    return (cp << 3) | w;
+}
+
+fn fr_short(kind, c): i64 {
+    if (kind == 100) { return c >= 48 && c <= 57; }
+    if (kind == 115) { return c == 32 || (c >= 9 && c <= 13); }
+    if (c >= 48 && c <= 57) { return 1; }
+    if (c >= 65 && c <= 90) { return 1; }
+    return c == 95 || (c >= 97 && c <= 122);
+}
+
+fn fr_in_class(x, c): i64 {
+    var i = 0;
+    while (i < fr_b[x]) {
+        var lo = fr_ilo[fr_a[x] + i];
+        var hi = fr_ihi[fr_a[x] + i];
+        if (hi == 0 - 1) { if (fr_short(lo, c) == 1) { return 1 - fr_lo[x]; } }
+        elif (hi == 0 - 2) { if (fr_short(lo, c) == 0) { return 1 - fr_lo[x]; } }
+        elif (c >= lo && c <= hi) { return 1 - fr_lo[x]; }
+        i = i + 1;
+    }
+    return fr_lo[x];
+}
+
+fn fr_wordish(pos): i64 {
+    if (pos < 0 || pos >= fr_tn) { return 0; }
+    return fr_short(119, load8(fr_text + pos));
+}
+
+fn fr_here(k, pos): i64 {
+    if (k == FR_BOL) { if (pos == 0) { return 1; } return load8(fr_text + pos - 1) == 10; }
+    if (k == FR_EOL) { if (pos == fr_tn) { return 1; } return load8(fr_text + pos) == 10; }
+    var edge = fr_wordish(pos - 1) != fr_wordish(pos);
+    if (k == FR_WORD) { return edge; }
+    return 1 - edge;
+}
+
+# Do the frames from t on match at pos? 1 with the groups in fr_got. A 1 is also how giving up ends the walk.
+fn fr_rest(t, pos): i64 {
+    if (t < 0) {
+        fr_now[1] = pos;
+        memcpy(&fr_got, &fr_now, 160);
+        return 1;
+    }
+    var f: *FrThen = &fr_then + t * sizeof(FrThen);
+    if (f.what >= 0) { return fr_at(f.what, pos, f.next); }
+    if (f.what == 0 - 1) {
+        var was = fr_now[f.x * 2 + 1];
+        fr_now[f.x * 2 + 1] = pos;
+        if (fr_rest(f.next, pos) == 1) { return 1; }
+        fr_now[f.x * 2 + 1] = was;
+        return 0;
+    }
+    # An iteration without an upper bound that took nothing is the last.
+    if (fr_hi[f.x] < 0 && f.done >= fr_lo[f.x] && pos == f.from) { return fr_rest(f.next, pos); }
+    return fr_again(f.x, f.done, pos, f.next);
+}
+
+# The REP x with `done` iterations made, at pos.
+fn fr_again(x, done, pos, t): i64 {
+    var top = fr_tt;
+    var hi = fr_hi[x];
+    if (done >= fr_lo[x]) {
+        if (hi >= 0 && done >= hi) { return fr_rest(t, pos); }
+        if (fr_lazy[x] == 1) { if (fr_rest(t, pos) == 1) { return 1; } }
+    }
+    var f = fr_push(0 - 2, x, done + 1, pos, t);
+    var r = fr_at(fr_a[x], pos, f);
+    fr_tt = top;
+    if (r == 1) { return 1; }
+    if (done >= fr_lo[x] && fr_lazy[x] == 0) { return fr_rest(t, pos); }
+    return 0;
+}
+
+# Does node x match at pos, with the frames from t on after it?
+fn fr_at(x, pos, t): i64 {
+    fr_steps = fr_steps + 1;
+    if (fr_steps > FR_STEPS) { fr_over = 1; }
+    if (fr_over == 1) { return 1; }
+    var k = fr_k[x];
+    var top = fr_tt;
+    var r = 0;
+    if (k == FR_NONE) { return fr_rest(t, pos); }
+    if (k == FR_CHAR || k == FR_ANY || k == FR_CLASS) {
+        if (pos >= fr_tn) { return 0; }
+        var c = fr_char_at(pos);
+        if (k == FR_CHAR && (c >> 3) != fr_a[x]) { return 0; }
+        if (k == FR_CLASS) { if (fr_in_class(x, c >> 3) == 0) { return 0; } }
+        return fr_rest(t, pos + (c & 7));
+    }
+    if (k == FR_CAT) {
+        r = fr_at(fr_a[x], pos, fr_push(fr_b[x], 0, 0, 0, t));
+        fr_tt = top;
+        return r;
+    }
+    if (k == FR_ALT) {
+        if (fr_at(fr_a[x], pos, t) == 1) { return 1; }
+        return fr_at(fr_b[x], pos, t);
+    }
+    if (k == FR_GROUP) { return fr_at(fr_a[x], pos, t); }
+    if (k == FR_CAP) {
+        var was = fr_now[fr_b[x] * 2];
+        fr_now[fr_b[x] * 2] = pos;
+        r = fr_at(fr_a[x], pos, fr_push(0 - 1, fr_b[x], 0, 0, t));
+        fr_tt = top;
+        if (r == 0) { fr_now[fr_b[x] * 2] = was; }
+        return r;
+    }
+    if (k == FR_REP) { return fr_again(x, 0, pos, t); }
+    if (fr_here(k, pos) == 0) { return 0; }
+    return fr_rest(t, pos);
+}
+
+# The first match of the tree at or after `from` (only at it when `anchored`): 1 with its groups in fr_got, 0, or -1
+# when the matcher gave up.
+fn fr_find(root, from, anchored): i64 {
+    fr_steps = 0;
+    fr_over = 0;
+    var pos = from;
+    while (1) {
+        memset(&fr_now, 255, 160);
+        fr_tt = 0;
+        fr_now[0] = pos;
+        var r = fr_at(root, pos, 0 - 1);
+        if (fr_over == 1) { return 0 - 1; }
+        if (r == 1) { return 1; }
+        if (anchored == 1 || pos >= fr_tn) { return 0; }
+        pos = pos + (fr_char_at(pos) & 7);
+    }
+    return 0;
+}
+
+# ── one text ───────────────────────────────────────────────────────────────────────────────────────
+
+fn fr_put_text(c): i64 {
+    if (fr_uni == 0 || c < 0x80) { store8(fr_text + fr_tn, c); fr_tn = fr_tn + 1; return 0; }
+    # fr_put writes at the end of the pattern: borrow it
+    var was = fr_pn;
+    fr_put(c);
+    memcpy(fr_text + fr_tn, fr_pat + was, fr_pn - was);
+    fr_tn = fr_tn + fr_pn - was;
+    fr_pn = was;
+    return 0;
+}
+
+# Up to 12 characters, mostly the case's own four; in one text of three also bytes that are no character.
+fn fr_gen_text(): i64 {
+    fr_tn = 0;
+    var bad = fz_one_in(3);
+    var n = fz_below(13);
+    while (n > 0) {
+        if (bad == 1 && fz_one_in(3) == 1) {
+            var some = "\x80\xBF\xC3\xE4\xB8\xF0\x9F\x98\xED\xA0\xFF\xC0";
+            store8(fr_text + fr_tn, load8(some + fz_below(12)));
+            fr_tn = fr_tn + 1;
+        } elif (fz_one_in(12) == 1) { fr_put_text(97 + fz_below(26)); }
+        else { fr_put_text(fr_letter()); }
+        n = n - 1;
+    }
+    return 0;
+}
+
+# The module's answer (`ok`, with the ten groups in caps) against the tree's (`want`), or for a damaged pattern
+# against what any answer must be.
+fn fr_check(ok, caps, want, from, what): i64 {
+    var g = 0;
+    if (fr_whole == 1 && want >= 0) {
+        if (ok != want) { fr_fail(what); }
+        if (ok == 1) { if (memeq(caps, &fr_got, 160) != 1) { fr_fail(what); } }
+    }
+    if (ok == 0) { return 0; }
+    fr_hits = fr_hits + 1;
+    if (load64(caps) < from) { fr_fail("a match starts before the offset asked for"); }
+    while (g < 10) {
+        var s = load64(caps + g * 16);
+        var e = load64(caps + g * 16 + 8);
+        fz_mix(s);
+        fz_mix(e);
+        if (s != 0 - 1 || e != 0 - 1) {
+            if (s < 0 || s > e || e > fr_tn) { fr_fail("a group is not inside the text"); }
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+fn fr_own(prog, caps): i64 {
+    var g = 0;
+    while (g < 10) {
+        store64(caps + g * 16, regex_group_start(prog, g));
+        store64(caps + g * 16 + 8, regex_group_end(prog, g));
+        g = g + 1;
+    }
+    return 0;
+}
+
+# `ar` is the case's arena, where the inputs go when no page can be closed; `a` serves the matches.
+fn fr_texts(ar, a, prog, root): i64 {
+    var caps: i64[20];
+    var more: i64[20];
+    var buf = fr_text;
+    var t = 0;
+    while (t < 4) {
+        fr_text = buf;
+        fr_gen_text();
+        var n = fr_tn;
+        # as a C string, which ends at its first NUL
+        store8(fr_text + n, 0);
+        fr_text = fz_edge(ar, buf, n + 1);
+        fr_tn = strlen(fr_text);
+        var want = 0 - 1;
+        if (fr_whole == 1) {
+            want = fr_find(root, 0, 0);
+            fr_asked = fr_asked + 1;
+            if (want < 0) { fr_gave_up = fr_gave_up + 1; }
+        }
+        var at = regex_search(prog, fr_text);
+        fr_own(prog, &caps);
+        fr_check(at >= 0, &caps, want, 0, "regex_search is not the tree's match");
+        if (at >= 0 && at != caps[0]) { fr_fail("regex_search's answer is not where group 0 starts"); }
+        if (fr_whole == 1) { want = fr_find(root, 0, 1); }
+        var ok = regex_match(prog, fr_text);
+        fr_own(prog, &caps);
+        if (ok == 1 && caps[0] != 0) { fr_fail("regex_match's match is not at 0"); }
+        fr_check(ok, &caps, want, 0, "regex_match is not the tree's match at 0");
+        # as a length, any NUL a character: from an offset inside it, from its end, from one before its start
+        fr_text = fz_edge(ar, buf, n);
+        fr_tn = n;
+        var from = fz_below(n + 1);
+        var ask = from;
+        if (fz_one_in(8) == 1) { from = 0; ask = 0 - 1 - fz_below(3); }
+        if (fr_whole == 1) { want = fr_find(root, from, 0); }
+        at = regex_search_a(a, prog, fr_text, n, ask, &caps);
+        if (at < 0 - 1) {
+            if (fr_whole == 1) { fr_fail("regex_search_a had no memory"); }
+            fr_text = buf;
+            return 0;                             # a damaged pattern's {1000} on a small heap
+        }
+        fr_check(at >= 0, &caps, want, from, "regex_search_a is not the tree's match");
+        if (at >= 0 && at != caps[0]) { fr_fail("regex_search_a's answer is not where group 0 starts"); }
+        if (regex_search_at(prog, fr_text, n, ask) != at) { fr_fail("regex_search_at and regex_search_a differ"); }
+        if (at >= 0) {
+            fr_own(prog, &more);
+            if (memeq(&more, &caps, 160) != 1) { fr_fail("regex_search_at's groups are not regex_search_a's"); }
+        }
+        if (regex_search_at(prog, fr_text, n, n + 1) != 0 - 1) { fr_fail("a search past the end found something"); }
+        if (fr_whole == 1) { want = fr_find(root, 0, 1); }
+        ok = regex_match_a(a, prog, fr_text, n, &caps);
+        if (ok < 0) { fr_fail("regex_match_a had no memory"); }
+        if (ok == 1 && caps[0] != 0) { fr_fail("regex_match_a's match is not at 0"); }
+        fr_check(ok, &caps, want, 0, "regex_match_a is not the tree's match at 0");
+        t = t + 1;
+    }
+    fr_text = buf;
+    return 0;
+}
+
+# ── the glob ───────────────────────────────────────────────────────────────────────────────────────
+
+fn fr_glob(p, s): i64 {
+    var c = load8(p);
+    if (c == 0) { return load8(s) == 0; }
+    if (c == 42) {
+        while (1) {
+            if (fr_glob(p + 1, s) == 1) { return 1; }
+            if (load8(s) == 0) { return 0; }
+            s = s + 1;
+        }
+    }
+    if (load8(s) == 0) { return 0; }
+    if (c != 63 && c != load8(s)) { return 0; }
+    return fr_glob(p + 1, s + 1);
+}
+
+fn fr_glob_case(ar): i64 {
+    var i = 0;
+    var letters = "ab*?a*";
+    fr_uni = 0;
+    fr_pn = 0;
+    fr_tn = 0;
+    var n = fz_below(9);
+    while (i < n) { fr_putc(load8(letters + fz_below(6))); i = i + 1; }
+    n = fz_below(12);
+    i = 0;
+    while (i < n) { store8(fr_text + i, load8("abb*?" + fz_below(5))); i = i + 1; }
+    fr_tn = n;
+    store8(fr_text + n, 0);
+    store8(fr_pat + fr_pn, 0);
+    var want = fr_glob(fr_pat, fr_text);
+    var text_ends = glob_match(fr_pat, fz_edge(ar, fr_text, n + 1));
+    var pattern_ends = glob_match(fz_edge(ar, fr_pat, fr_pn + 1), fr_text);
+    if (text_ends != want || pattern_ends != want) { fr_fail("glob_match is not the recursive matcher's answer"); }
+    fz_mix(want);
+    return 0;
+}
+
+# ── a case ─────────────────────────────────────────────────────────────────────────────────────────
+
+# A repeat count written over the pattern's last `{`, or at its end: the sizes the module refuses begin among these.
+fn fr_big_count(): i64 {
+    var i = fr_pn - 1;
+    while (i > 0 && load8(fr_pat + i) != 123) { i = i - 1; }
+    if (i > 0) { fr_pn = i; }
+    var w = fz_below(6);
+    if (w == 0) { return fr_puts("{64}"); }
+    if (w == 1) { return fr_puts("{0,65}"); }
+    if (w == 2) { return fr_puts("{1000}"); }
+    if (w == 3) { return fr_puts("{999,1001}"); }
+    if (w == 4) { return fr_puts("{40,}{18446744073709551617}"); }
+    return fr_puts("{936,1000}?");
+}
+
+# A case's four characters: two that make words, then two of any kind.
+var fr_bytes: i64[14] = { 97, 98, 99, 49, 95, 32, 10, 45, 46, 93, 94, 0, 8, 0xC3 };
+var fr_points: i64[14] = { 97, 98, 49, 95, 32, 10, 45, 0xE9, 0x100, 0x4E2D, 0xFFFD, 0x1F600, 0x10FFFF, 8 };
+
+fn fr_case(k): i64 {
+    var ar = fz_arena();
+    fr_glob_case(ar);
+    # The program and the matches' scratch are freed after the case; cx, which has no freelist, takes the arena.
+    var a = fl_allocator();
+    var some = alloc_via(a, 8);
+    if (some == 0) { a = ar; }
+    free_via(a, some);
+    fr_uni = fz_below(2);
+    fr_n = 0;
+    fr_in = 0;
+    fr_caps = 0;
+    fr_pn = 0;
+    fr_whole = 1;
+    var i = 0;
+    while (i < 4) {
+        var top = 14;
+        if (i < 2) { top = 4; }
+        if (fr_uni == 1) { fr_abc[i] = fr_points[fz_below(top)]; } else { fr_abc[i] = fr_bytes[fz_below(top)]; }
+        i = i + 1;
+    }
+    if (fr_uni == 1 && fz_one_in(2) == 1) { fr_abc[0] = fr_points[7 + fz_below(5)]; }
+    var root = fr_gen_alt(3);
+    if (fz_one_in(4) == 1) {
+        fr_whole = 0;
+        if (fz_one_in(3) == 1) { fr_big_count(); }
+        else { fr_pn = fz_mutate(fr_pat, fr_pn, FR_PAT - 1); }
+    }
+    store8(fr_pat + fr_pn, 0);
+    if (fr_whole == 0) { fr_pn = strlen(fr_pat); }
+    var prog = regex_compile_a(a, fz_edge(ar, fr_pat, fr_pn + 1), fr_uni * REGEX_UNICODE);
+    if (fr_whole == 1) {
+        if (fr_classes(root) > 64) {
+            if (prog != 0) { fr_fail("a pattern of more than 64 classes is not refused"); }
+        } elif (prog == 0) { fr_fail("a pattern written from a tree is refused"); }
+    } elif (fr_uni == 1) {
+        var ok = unicode_utf8_valid(fr_pat, fr_pn);
+        if (prog != 0 && ok == 0) { fr_fail("a pattern that is not UTF-8 is not refused"); }
+    }
+    fz_mix(prog != 0);
+    if (prog != 0) {
+        fr_texts(ar, a, prog, root);
+        free_via(a, prog);
+    }
+    if (k == FR_CASES - 1 && getenv("FZ_CASE") == 0) {
+        if (fr_asked < FR_CASES * 2 || fr_gave_up * 10 > fr_asked) { fr_fail("too few answers were compared"); }
+        if (fr_hits < FR_CASES * 2) { fr_fail("too few matches were found"); }
+    }
+    return 0;
+}
+
+alloc_init();
+fr_pat = alloc(FR_PAT);
+fr_text = alloc(FR_TEXT);
+fz_edge(fz_arena(), "x", 1);
+if (fz_edge_closed() == 0) { println("regex fuzz: this host closes no page: only --poison sees a read past an input"); }
+var _ec = fz_run(fr_name, FR_CASES, &fr_case);
+sys_exit(_ec);
