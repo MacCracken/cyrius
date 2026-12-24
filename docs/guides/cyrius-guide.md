@@ -6353,7 +6353,9 @@ and twice on x86, riscv64 and cx, while `f32v8_fma` rounds once on x86 and riscv
 aarch64 and cx (for one scalar, `lib/math.cyr`'s `f64_fma` rounds once on every target); and a
 float dot sums in its target's order (lane accumulators on x86, aarch64 and riscv64, one
 running sum on cx), so its last bits can differ. riscv64 goes lane by lane and does what x86_64
-does (6.8.2): every builtin leaves the same bits on the two, a NaN's included. (The
+does (6.8.2): every builtin leaves the same bits on the two, a NaN's included, where `dst` is one
+of the sources or lies clear of them. (A `dst` that overlaps a source by part has no promised
+answer on any target: how many lanes are read before the first store is the target's. The
 `lib/simd.cyr` wrappers that ask for AVX2 or FMA take their other path there, as on an x86 without them.)
 
 > The bare `f32v8_*` builtins emit **unconditional AVX2** (they `#UD` on a
