@@ -74,7 +74,7 @@ _ir_uses_rcx a64 a64m a64n cx rv64
 _ir_write_emovi_at a64 a64m a64n cx rv64
 _parse_hex_env rv64
 _prof_clock_ns a64 a64m a64n rv64 win x86m
-_prov_kill a64 a64m a64n cx rv64
+_prov_kill cx rv64
 _simd_tail cx rv64
 _wp_data_end a64 a64m a64n cx rv64
 _wp_data_fix a64 a64m a64n cx rv64

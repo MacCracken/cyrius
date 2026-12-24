@@ -1,5 +1,6 @@
 # ================================================================
-# Foreign-target shims — the PE and Mach-O emitters a backend does not have, once for every backend.
+# Foreign-target shims — the PE and Mach-O emitters a backend does not have, once for every backend; and (6.8.2) the
+# one answer about its own code that a backend may leave out.
 # ================================================================
 # parse/ is shared by every fork and names each target's emitters behind a runtime test (`_TARGET_PE == 1`,
 # `_TARGET_MACHO == 1 / 2`). In a backend that cannot write that target the test never holds, but the name must
@@ -13,6 +14,8 @@
 #                            because cybs registers no `#define` and it compiles src/main.cyr's files: for cybs
 #                            this section has to be out where nothing is defined.
 #   BACKEND_HAS_MACHO_ARM64  has the arm64 Mach-O emitters (aarch64/emit.cyr); every other backend takes the shims.
+#   BACKEND_HAS_PROV_HARVEST has its own EPROV_HARVEST (aarch64/emit.cyr); every other backend takes the shim, which
+#                            keeps the copy (x86 never asks it: `_prov_harvest`, parse/state.cyr). CHANGELOG [6.8.2]
 # A new backend defines BACKEND_NOT_X86 and writes no shim; without the marker its driver does not build
 # (undefined function). A shim beside a real emitter is a `duplicate fn` warning, which
 # tests/gates/platform/foreign_shims_once.sh refuses, as it refuses a shim written anywhere else. A new reroute
@@ -138,4 +141,9 @@ fn EMACHO_FORK_ARM(S): i64 { return 0; }
 fn EMACHO_PTHREAD_CREATE_ARM(S): i64 { return 0; }
 fn EMACHO_PTHREAD_DETACH_ARM(S): i64 { return 0; }
 fn _macho_arm_routes(n): i64 { return 0; }
+#endif
+
+#ifndef BACKEND_HAS_PROV_HARVEST
+# ── an inlined fn's vector parameter that nothing read: its copy stays in the code (right, only slower) ─────────
+fn EPROV_HARVEST(S, win_s, lo): i64 { return 0; }
 #endif

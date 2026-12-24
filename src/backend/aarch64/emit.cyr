@@ -50,6 +50,7 @@ var _last_movca_popr_cp = 0 - 1;
 # which every driver includes after this file. The arm64 Mach-O ones are real, below (EMACHO_*_ARM).
 #define BACKEND_NOT_X86
 #define BACKEND_HAS_MACHO_ARM64
+#define BACKEND_HAS_PROV_HARVEST
 
 # What shared code asks of a backend; each question's meaning is in backend/common/target.cyr (three more are
 # answered in fixup.cyr).
@@ -59,7 +60,7 @@ var _BACKEND_WORD_CODE = 1;
 var _BACKEND_HALF_NOP = 0;
 var _BACKEND_RETPTR_REG = 8;     # x8, outside the argument registers (AAPCS64)
 var _BACKEND_F64_IN_FP = 0;      # x0
-var _BACKEND_VEC_IN_PLACE = 0;
+var _BACKEND_VEC_IN_PLACE = 1;   # 6.8.2: EMIT_VEC_DIRECT / 2, EVLANE_LD, EPROV_HARVEST below
 var _BACKEND_VEC_BUILD = 1;      # 6.8.0: v0 (and v1), EVLANES below
 var _BACKEND_JUMP_TABLE = 0;
 var _BACKEND_REGALLOC = 0;       # the float class (v16-v31, EFREG_*) alone
@@ -2774,6 +2775,7 @@ fn ECALLCLEAN(S, n): i64 {
 # the regular arg-reg sequence.
 #   add x8, x29, #abs_disp     ; or sub if negative
 fn EFLADDR_X8(S, lli): i64 {
+    _prov_read(lli);
     var disp = 0 - ((lli + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     var abs = 0 - disp;
@@ -2908,6 +2910,8 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
 #   Same as LDUR but opc = 10 (128-bit store). Base: 0x3C8003A0.
 fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
     if (_lb_held(S, idx) == 1) { return 0; }   # 6.8.0: built in v0 (v1)
+    _prov_read(idx);   # first: a load left out leaves no word for the harvest to see (`_a64_names`)
+    if (_vr_has(S, idx, 1) == 1) { return 0; }   # 6.8.2: just stored from there
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
         disp_lo = disp_lo - _cur_fn_ret_stash;
@@ -2932,6 +2936,7 @@ fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
 # stack-local (named slot at disp_lo = lo half, filler at
 # disp_lo+8 = hi half). Same layout as v5.10.32's x86 XMM0.
 fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
+    _prov_kill(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
         disp_lo = disp_lo - _cur_fn_ret_stash;
@@ -2940,12 +2945,12 @@ fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
         var off_lo = disp_lo & 0x1FF;
         # stur q0, [x29, #disp_lo] — single 128-bit SIMD store.
         EW(S, 0x3C8003A0 | (off_lo << 12));
-        return 0;
+        return _vr_set(S, idx, 1);
     }
     # v6.4.30: large frame — use x9-relative str q0 (see EFLLOAD_F64V2_PAIR).
     _EFP_ADDR_X9(S, disp_lo);
     EW(S, 0x3D800120);                # str q0, [x9]
-    return 0;
+    return _vr_set(S, idx, 1);
 }
 
 # v5.10.37 — emit f64v4 pair-quad return LOAD (callee-side).
@@ -2961,6 +2966,8 @@ fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
 # ESTRUCT_BYVAL_COPY instead).
 fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
     if (_lb_held(S, idx) == 1) { return 0; }   # 6.8.0: built in v0 (v1)
+    _prov_read(idx);   # first, as above
+    if (_vr_has(S, idx, 2) == 1) { return 0; }   # 6.8.2: just stored from there
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
         disp_lo = disp_lo - _cur_fn_ret_stash;
@@ -2997,6 +3004,7 @@ fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
 #   STR Q0, [x9, #0]  = 0x3D800120
 #   STR Q1, [x9, #16] = 0x3D800521
 fn EFLSTORE_F64V4_PAIR(S, idx): i64 {
+    _prov_kill(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
         disp_lo = disp_lo - _cur_fn_ret_stash;
@@ -3009,14 +3017,14 @@ fn EFLSTORE_F64V4_PAIR(S, idx): i64 {
         EW(S, 0x3C8003A0 | (off_lo << 12));
         # stur q1, [x29, #disp_hi]
         EW(S, 0x3C8003A1 | (off_hi << 12));
-        return 0;
+        return _vr_set(S, idx, 2);
     }
     _EFP_ADDR_X9(S, disp_lo);
     # str q0, [x9, #0]
     EW(S, 0x3D800120);
     # str q1, [x9, #16]
     EW(S, 0x3D800521);
-    return 0;
+    return _vr_set(S, idx, 2);
 }
 
 # v5.10.46 Phase 2 of struct-byval ABI arc — aarch64 AAPCS64
@@ -3036,6 +3044,7 @@ fn EFLSTORE_F64V4_PAIR(S, idx): i64 {
 # ⛔ 6.7.7 — the high word goes to x2 as well (`mov x2, x1`): the multi-value slot that `var a, b =
 # f();` drains and `rethi()` reads, where AAPCS64's pair is x0:x1 (both are rdx on x86). CHANGELOG [6.7.7]
 fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
+    _prov_read(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
     var disp_hi = disp_lo + 8;
@@ -3060,6 +3069,7 @@ fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
 # Receives X0+X1 into the caller's 2-slot stack-local after the
 # callee returns.
 fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 {
+    _prov_kill(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
     var disp_hi = disp_lo + 8;
@@ -3126,6 +3136,7 @@ fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 {
 # Mirror of x86 ELOAD_F64V2_TO_XMM. Encoding: ldur q<N> base
 # 0x3CC003A0 + N; deep-frame fallback ldr q<N> base 0x3DC00120 + N.
 fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
+    _prov_read(named_idx);
     var disp_lo = 0 - ((named_idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
     if (disp_lo >= 0 - 256) {
@@ -3139,6 +3150,7 @@ fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
 }
 
 fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 {
+    _prov_read(named_idx);
     var disp_lo = 0 - ((named_idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
     var disp_hi = disp_lo + 16;
@@ -3159,6 +3171,7 @@ fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 {
 # v5.9.26: account for `_cur_fn_ret_stash` so locals in
 # struct-returning fns don't overlap the X8 retptr stash slot.
 fn EFLLOAD(S, idx): i64 {
+    _prov_read(idx);
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -3174,6 +3187,7 @@ fn EFLLOAD(S, idx): i64 {
 # Local variable store: stur x0, [x29, #-offset]
 # v5.9.26: account for `_cur_fn_ret_stash` (see EFLLOAD note).
 fn EFLSTORE(S, idx): i64 {
+    _prov_kill(idx);
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -3216,6 +3230,7 @@ fn EFLSTORE(S, idx): i64 {
 # coupled set; fixing one without the others silently corrupts
 # locals.
 fn EFLADDR(S, lli): i64 {
+    _prov_read(lli);
     var disp = (lli + 1) * 8;     # positive magnitude — locals below x29
     if (_cur_fn_ret_stash > 0) { disp = disp + _cur_fn_ret_stash; }
     if (disp <= 4095) {
@@ -3233,6 +3248,7 @@ fn EFLADDR(S, lli): i64 {
 }
 
 fn EFLADDR_X1(S, lli): i64 {
+    _prov_read(lli);
     var disp = (lli + 1) * 8;
     if (_cur_fn_ret_stash > 0) { disp = disp + _cur_fn_ret_stash; }
     if (disp <= 4095) {
@@ -3247,6 +3263,7 @@ fn EFLADDR_X1(S, lli): i64 {
 
 # Width-aware local load: ldurb/ldurh/ldur w0/ldur x0 from [x29, #-offset]
 fn EFLLOAD_W(S, idx, width): i64 {
+    _prov_read(idx);
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -3280,6 +3297,7 @@ fn EFLLOAD_W(S, idx, width): i64 {
 
 # Width-aware local store: sturb/sturh/stur w0/stur x0 to [x29, #-offset]
 fn EFLSTORE_W(S, idx, width): i64 {
+    _prov_kill(idx);
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -4729,21 +4747,26 @@ fn _a64fr_imm(S, p, w, rd, rn, nslot): i64 {
 # local past the reach of an unscaled offset, `_EFP_ADDR_X9` and kin) is a reference to the 32 bytes there; any other
 # is -1.
 fn _a64fr_far(S, p, w, nslot): i64 {
+    var k = _a64_far(w, p, _a64fr_lo);
+    if (k < 0) { return 0 - 1; }
+    return _a64fr_ref(0 - k, 32, nslot);
+}
+# The k of `sub xD, x29, xM`, the word `w` at `p`, from the movz / movk right before it (none read below `lo`), or -1:
+# another word, or xM made any other way.
+fn _a64_far(w, p, lo): i64 {
     if ((w & 0xFFE0FFE0) != 0xCB0003A0) { return 0 - 1; }
     var m = (w >> 16) & 31;
-    var q = p - 4;
     var v = 0;
     var k = 0;
     while (k < 4) {
-        if (q < _a64fr_lo) { return 0 - 1; }
-        var x = load32(_codebuf_base + q);
+        p = p - 4;
+        if (p < lo) { return 0 - 1; }
+        var x = load32(_codebuf_base + p);
         if ((x & 31) != m) { return 0 - 1; }
-        var hw = (x >> 21) & 3;
-        var h = ((x >> 5) & 0xFFFF) << (hw * 16);
+        var h = ((x >> 5) & 0xFFFF) << (((x >> 21) & 3) * 16);
         if ((x & 0xFF800000) == 0xF2800000) { v = v | h; }                 # movk
-        elif ((x & 0xFF800000) == 0xD2800000) { return _a64fr_ref(0 - (v | h), 32, nslot); }   # movz
+        elif ((x & 0xFF800000) == 0xD2800000) { return v | h; }            # movz
         else { return 0 - 1; }
-        q = q - 4;
         k = k + 1;
     }
     return 0 - 1;
@@ -5063,15 +5086,214 @@ fn _a64fr_xuse(w, t): i64 {
     return 1;
 }
 
-# v6.5.64 — symbol-resolution stub. The direct 128-bit emitter is an x86 fast path; PARSE_SIMD_EXT
-# gates the whole detection on `_BACKEND_VEC_IN_PLACE` and never reaches this,
-# but an undefined fn has been a HARD ERROR since v6.3.2, so every fork that compiles parse/expr/intrin.cyr
-# needs the symbol. Returning 0 without emitting is correct precisely because it is unreachable —
-# do NOT make this a partial implementation.
-fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
-fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
-# `_lane_ld` (a lane read without the vector's address) is x86's; this stub only resolves it.
-fn EVLANE_LD(S, disp, w): i64 { return 0; }
+# ================================================================
+# ⭐ A VALUE FORM IS ONE NEON OPERATION (6.8.2)
+# ================================================================
+# `f64v_add(&r, &a, &b, 2)` on three vector locals, what every value-form wrapper of lib/simd.cyr is, was the batch
+# kernel here: three addresses put in the frame, a loop of one turn that loads both operands through them, operates and
+# stores through the third, and the result loaded back. `f32v4_mul` in a fn of its own was 43 instructions, and the
+# f32v4 column product cost more than the scalar one. x86 has had the direct form since 6.5.64; what it covers, this
+# covers (`_try_vec_direct`, parse/expr/intrin.cyr): add, sub, mul and div of f64 lanes, add, sub and mul of f32 ones,
+# over 16 bytes and over 32. Every other builtin, count or operand keeps its kernel on both.
+# issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md. CHANGELOG [6.8.2]
+#
+# v0 (v0:v1 where `n` is 2) has just been stored in vector local `li`.
+fn _vr_set(S, li, n): i64 {
+    _vr_cp = GCP(S);
+    _vr_li = li;
+    _vr_n = n;
+    return 0;
+}
+# 1 = v0 (v0:v1 for `n` 2) still holds vector local `li`: nothing was emitted since that store and nothing lands here
+# (`_kfold_reset`). The store's own words are read as well: code taken back and written again can end at the same place.
+fn _vr_has(S, li, n): i64 {
+    var c = GCP(S);
+    if (c != _vr_cp || li != _vr_li || n > _vr_n) { return 0; }
+    var d = _F64V_DISP(li);
+    var q = c - 4 * _vr_n;
+    var w = load32(_codebuf_base + q);
+    if (d >= 0 - 256) {
+        if (w != (0x3C8003A0 | ((d & 0x1FF) << 12))) { return 0; }                       # stur q0, [x29, #d]
+        if (_vr_n == 1) { return 1; }
+        w = load32(_codebuf_base + q + 4);
+        if (w != (0x3C8003A1 | (((d + 16) & 0x1FF) << 12))) { return 0; }                # stur q1, [x29, #d + 16]
+        return 1;
+    }
+    if (w != 0x3D800120) { return 0; }                                                   # str q0, [x9]
+    if (_vr_n == 2) { if (load32(_codebuf_base + q + 4) != 0x3D800521) { return 0; } }   # str q1, [x9, #16]
+    if (_a64_far(load32(_codebuf_base + q - 4), q - 4, 0) != 0 - d) { return 0; }
+    return 1;
+}
+# q<x>, and q<x+1> for the 16 bytes above when `n` is 2, loaded from [x29 + disp] (`ld` 1) or stored there (0).
+fn _vq_mv(S, ld, x, n, disp): i64 {
+    if (disp >= 0 - 256) {
+        EW(S, 0x3C8003A0 | (ld << 22) | ((disp & 0x1FF) << 12) | x);                      # ldur / stur
+        if (n == 2) { EW(S, 0x3C8003A0 | (ld << 22) | (((disp + 16) & 0x1FF) << 12) | (x + 1)); }
+        return 0;
+    }
+    _EFP_ADDR_X9(S, disp);
+    EW(S, 0x3D800120 | (ld << 22) | x);                                                   # ldr / str q<x>, [x9]
+    if (n == 2) { EW(S, 0x3D800520 | (ld << 22) | (x + 1)); }                             # .. q<x+1>, [x9, #16]
+    return 0;
+}
+# v<d> = v<a> OP v<b>, four f32 lanes or (`dbl` 1) two f64 ones; op 0 add, 1 sub, 2 mul, 3 div.
+fn _vq_op(S, op, dbl, d, a, b): i64 {
+    var w = 0x4E20D400;                  # fadd
+    if (op == 1) { w = 0x4EA0D400; }     # fsub
+    if (op == 2) { w = 0x6E20DC00; }     # fmul
+    if (op == 3) { w = 0x6E20FC00; }     # fdiv
+    EW(S, w | (dbl << 22) | (b << 16) | (a << 5) | d);
+    return 0;
+}
+# The two operands loaded, the operation, the result stored, each 16 bytes `n` times. All the loads come before the
+# first store: the destination may be an operand. An operand v0 (v0:v1) holds is not loaded; it is read where it is,
+# never swapped with the other (of two NaNs the first operand's payload is the result's).
+fn _vq_direct(S, op, dst_li, a_li, b_li, dbl, n): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    _prov_read(a_li);
+    _prov_read(b_li);
+    var a = 0;
+    var b = n;
+    if (_vr_has(S, a_li, n) == 0) {
+        if (_vr_has(S, b_li, n) == 1) { a = n; b = 0; }
+        _vq_mv(S, 1, a, n, _F64V_DISP(a_li));
+    }
+    if (b_li == a_li) { b = a; }
+    elif (b != 0) { _vq_mv(S, 1, b, n, _F64V_DISP(b_li)); }
+    _vq_op(S, op, dbl, 0, a, b);
+    if (n == 2) { _vq_op(S, op, dbl, 1, a + 1, b + 1); }
+    _prov_kill(dst_li);
+    _vq_mv(S, 0, 0, n, _F64V_DISP(dst_li));
+    return _vr_set(S, dst_li, n);
+}
+fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return _vq_direct(S, op, dst_li, a_li, b_li, dbl, 1); }
+fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return _vq_direct(S, op, dst_li, a_li, b_li, dbl, 2); }
+# x0 = the `w` bytes at [x29 + disp], zero-extended: a lane of a vector local (`_lane_ld`). CHANGELOG [6.8.2]
+fn EVLANE_LD(S, disp, w): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    var sz = 3;
+    if (w == 4) { sz = 2; }
+    if (w == 2) { sz = 1; }
+    if (w == 1) { sz = 0; }
+    if (disp >= 0 - 256) { EW(S, 0x384003A0 | (sz << 30) | ((disp & 0x1FF) << 12)); return 0; }   # ldurb / h / w0 / x0
+    _EFP_ADDR_X9(S, disp);
+    EW(S, 0x39400120 | (sz << 30));                                                               # ldrb / h / w0 / x0
+    return 0;
+}
+
+# An inlined fn's vector parameter is a copy of the caller's vector, and a body that reads the caller's own
+# (`_prov_src`) leaves the copy dead: a load, a store, and v0 lost between one operation's result and the next one's
+# operand. EPROV_HARVEST(S, win_s, lo) ends the replay whose code began at `win_s` (`lo` its window's first slot): a
+# copy no word of that code names goes. The second parameter's goes first, and what is known of the first is held here:
+# moving code drops the records (`_fx_shift`). The records are spent at the end, for an enclosing replay ends with this
+# one's still set, and the same words taken out twice are live ones the second time.
+fn EPROV_HARVEST(S, win_s, lo): i64 {
+    var s0 = _prov_s0;
+    var l0 = _prov_l0;
+    var p0 = _prov_p0;
+    var e0 = _prov_e0;
+    var d0 = _prov_d0;
+    var w0 = _prov_w0;
+    if (_prov_s1 >= 0) { if (_prov_l1 == 0) { _a64_copy_done(S, win_s, _prov_p1, _prov_e1, _prov_d1, _prov_w1 * 8); } }
+    if (s0 >= 0) { if (l0 == 0) { _a64_copy_done(S, win_s, p0, e0, d0, w0 * 8); } }
+    _prov_reset();
+    return 0;
+}
+# The copy [cs, ce) into the frame's `nb` bytes at `disp` goes when nothing from `win_s` to the cursor names them.
+fn _a64_copy_done(S, win_s, cs, ce, disp, nb): i64 {
+    if (_a64_names(win_s, GCP(S), cs, ce, disp, nb) == 1) { return 0; }
+    return _a64_take_out(S, cs, ce);
+}
+# 1 = a word of the code [q, e), [cs, ce) left out, may name one of the frame's bytes [disp, disp + nb). Each word with
+# x29 in it is read here or counts as one that does, so an emitter written tomorrow cannot be missed (a vector builtin's
+# kernel takes a parameter's address and tells `_prov_read` nothing). What it cannot see is a load left out (`_vr_has`):
+# that reader tells `_prov_read`.
+fn _a64_names(q, e, cs, ce, disp, nb): i64 {
+    while (q < e) {
+        if (q == cs) { q = ce; }
+        if (q < e) { if (_a64_names_w(q, e, disp, nb) == 1) { return 1; } }
+        q = q + 4;
+    }
+    return 0;
+}
+fn _a64_over(o, n, disp, nb): i64 {
+    if (o < disp + nb && o + n > disp) { return 1; }
+    return 0;
+}
+fn _a64_names_w(q, e, disp, nb): i64 {
+    var w = load32(_codebuf_base + q);
+    var rn = (w >> 5) & 31;
+    if ((w & 0x0A000000) == 0x08000000) {                                  # loads and stores
+        if (rn != 29 || (w & 0x3B000000) == 0x18000000) { return 0; }      # another base; a literal's address
+        if ((w & 0x3B000000) == 0x39000000) { return 0; }                  # unsigned offset: at or above x29
+        if ((w & 0x3B200C00) == 0x38000000) { return _a64_over(_a64fr_imm9(w), _a64fr_lsw(w), disp, nb); }
+        return 1;
+    }
+    if ((w & 0x1C000000) == 0x10000000) {                                  # immediates
+        if ((w & 0x1F800000) == 0x12800000 || (w & 0x1F000000) == 0x10000000) { return 0; }   # movz .., adr
+        if (rn != 29 || (w & 0x5F000000) == 0x11000000) { return 0; }      # add: at or above x29
+        if ((w & 0x7FC00000) == 0x51000000) { return _a64_addr_names(q, e, w & 31, 0 - ((w >> 10) & 0xFFF), disp, nb); }
+        return 1;
+    }
+    if ((w & 0x0E000000) != 0x0A000000) { return 0; }                      # registers
+    if (rn != 29 && ((w >> 16) & 31) != 29) { return 0; }
+    var k = _a64_far(w, q, 0);
+    if (k < 0) { return 1; }
+    return _a64_addr_names(q, e, w & 31, 0 - k, disp, nb);
+}
+# The word at `q` puts x29 + `at` in x<d>. In x9, a far slot's scratch (`_EFP_ADDR_X9`), the loads and stores right
+# after it that go through x9 say which bytes; with none, and in every other register, it is the address of what
+# begins there.
+fn _a64_addr_names(q, e, d, at, disp, nb): i64 {
+    var n = 0;
+    q = q + 4;
+    while (d == 9 && q < e) {
+        var w = load32(_codebuf_base + q);
+        if ((w & 0x3B0003E0) == 0x39000120) {
+            var z = _a64fr_lsw(w);
+            if (_a64_over(at + ((w >> 10) & 0xFFF) * z, z, disp, nb) == 1) { return 1; }
+            n = n + 1;
+            q = q + 4;
+        } else { d = 0; }
+    }
+    if (n > 0) { return 0; }
+    return _a64_over(at, 1, disp, nb);
+}
+# The dead copy [cs, ce) goes and the code after it moves down over it; where that code may not move, the copy is NOPs.
+fn _a64_take_out(S, cs, ce): i64 {
+    if (_a64_movable(S, ce) == 0) {
+        while (cs < ce) { _a64fr_nop(cs); cs = cs + 4; }
+        return 0;
+    }
+    _cg_stamps_void(cs, GCP(S));
+    _last_push_cp = _a64_down(_last_push_cp, cs, ce);
+    _last_emovca_cp = _a64_down(_last_emovca_cp, cs, ce);
+    _last_movca_popr_cp = _a64_down(_last_movca_popr_cp, cs, ce);
+    _flags_cp = _a64_down(_flags_cp, cs, ce);
+    _fx_cp = _a64_down(_fx_cp, cs, ce);
+    _vr_cp = _a64_down(_vr_cp, cs, ce);
+    _fx_shift(S, ce, cs - ce);
+    return 0;
+}
+# Where the position `v` is once [cs, ce) is gone; -1 for the end of a word that went (`_vr_cp`: v0 held the parameter).
+fn _a64_down(v, cs, ce): i64 {
+    if (v > ce) { return v - (ce - cs); }
+    if (v > cs) { return 0 - 1; }
+    return v;
+}
+# 1 = the code from `q` to the cursor may move: one straight line. Nothing lands in it (`_fx_lbl`; a loop's top has the
+# branch back to it in here too), no word of it is a branch, a call or a system call, and an address in it has a fixup.
+fn _a64_movable(S, q): i64 {
+    if (_fx_lbl >= q) { return 0; }
+    while (q < GCP(S)) {
+        var w = load32(_codebuf_base + q);
+        if ((w & 0x1C000000) == 0x14000000) { if (w != 0xD503201F) { return 0; } }   # branches, calls, svc; not nop
+        if ((w & 0x1F000000) == 0x10000000) { if (_fx_fixed(S, q) == 0) { return 0; } }   # adr / adrp
+        if ((w & 0x3B000000) == 0x18000000) { return 0; }                             # a literal's address
+        q = q + 4;
+    }
+    return 1;
+}
 
 # ⭐ 6.8.0 — A VECTOR A BODY BUILDS LANE BY LANE IS BUILT IN v0 (AND v1), the aarch64 half of parse/expr/lanes.cyr
 # `_lb_stmt` (which keeps the why). Every `_make` and `_splat` stored its lanes through the vector's address and read
@@ -5160,9 +5382,9 @@ fn EVLANES_ST(S, disp, by): i64 {
 }
 
 # The frame displacement of local `idx`'s first byte (EFLLOAD's formula): x86/float.cyr's `_F64V_DISP` for this fork.
-# Since 6.8.0 the lane build reads it (`_lb_stmt`: where a lane's value is put by, a parameter's slot); `_inl_simd_arg`'s
-# reference stays behind its runtime `_BACKEND_VEC_IN_PLACE` test. No regalloc term: this fork reserves no
-# callee-saved slots (see the note above EFLADDR). CHANGELOG [6.8.0]
+# The lane build (6.8.0, `_lb_stmt`: where a lane's value is put by, a parameter's slot), the direct form, a lane read
+# and the inline replay's copies (6.8.2) read it. No regalloc term: this fork reserves no callee-saved slots (see the
+# note above EFLADDR). CHANGELOG [6.8.0]
 fn _F64V_DISP(idx): i64 {
     var d = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { d = d - _cur_fn_ret_stash; }

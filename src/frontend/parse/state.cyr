@@ -84,6 +84,9 @@ fn _prov_read(idx): i64 {
 # into the range; NOP-filling is the same idiom DSE_PASS uses, and PARSE_FN_DEF's compactor
 # deletes the fill afterwards with full jump/fixup repair — since 6.7.20, when it is noted
 # (`_nopf_note`); before that it stayed in the program and ran.
+# ⛔ 6.8.2 — THAT IS x86's HARVEST: it reads and writes x86 bytes. Every other backend answers EPROV_HARVEST(S, win_s,
+# lo), `lo` the first slot of the replay's window: aarch64 reads its own words and takes a dead copy's code out, for it
+# has no NOP compactor; a backend that writes none keeps the copy (backend/common/foreign_shims.cyr). CHANGELOG [6.8.2]
 # ⛔ THE EMITTER HOOKS ABOVE ARE NOT SUFFICIENT ON THEIR OWN, AND SHIPPING ONLY THEM MISCOMPILED.
 # Enumerating every emitter that READS a local is open-ended: the first cut hooked seven of them
 # and still missed `ELOAD_F64V2_TO_XMM` / `ELOAD_F64V4_TO_XMM` (a vector local passed to a REAL,
@@ -119,7 +122,9 @@ fn _prov_dead(win_s, win_e, cps, cpe, disp, nsl): i64 {
     }
     return 1;
 }
-fn _prov_harvest(win_s, win_e): i64 {
+fn _prov_harvest(S, win_s, lo): i64 {
+    if (_BACKEND_X86_CODE == 0) { return EPROV_HARVEST(S, win_s, lo); }
+    var win_e = GCP(S);
     if (_prov_s0 >= 0) { if (_prov_l0 == 0) {
             if (_prov_dead(win_s, win_e, _prov_p0, _prov_e0, _prov_d0, _prov_w0) == 1) {
                 var h0 = _prov_p0;

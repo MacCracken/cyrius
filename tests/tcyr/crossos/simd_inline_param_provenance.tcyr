@@ -20,11 +20,17 @@
 # 1082130432)" — i.e. 3.0f where 4.0f is correct — and scores 4 passed / 2 failed. Without that
 # demonstration the invalidation would be untested machinery.
 #
-# ⭐ WHY crossos/. The provenance redirect is an x86 fast path (aarch64 and cx keep the copy-and-
-# reload form), so the four hosts run DIFFERENT CODE for the same source and must agree on every
-# answer. That is exactly what this bucket exists to catch, and it is how `.62`'s ymm-on-a-non-AVX2
-# host was found. The controls also pin the thing a redirect could break in the other direction:
-# a callee writing its own parameter must never scribble on the CALLER's variable.
+# ⭐ WHY crossos/. The provenance redirect is x86's and, since 6.8.2, aarch64's (cx and riscv64 keep the
+# copy-and-reload form), each written in its backend's own words, so the hosts run DIFFERENT CODE for the
+# same source and must agree on every answer. That is exactly what this bucket exists to catch, and it is
+# how `.62`'s ymm-on-a-non-AVX2 host was found. The controls also pin the thing a redirect could break in
+# the other direction: a callee writing its own parameter must never scribble on the CALLER's variable.
+#
+# 6.8.2: aarch64 runs a value form as one NEON operation, takes a dead copy's code out (the code after it moves), and
+# loads no vector v0 still holds. The last groups are the places where one of the three could go wrong: a branch or a
+# loop's top between a store and its reload, a copy another word still names, what stands right before or after the code
+# that moved, and a frame past the reach of a short load.
+# issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md. CHANGELOG [6.8.2]
 include "lib/assert.cyr"
 include "lib/simd.cyr"
 include "lib/syscalls.cyr"
@@ -89,6 +95,183 @@ fn bumpv(p): f64v2 { bump(p); return f64v2_make(f64_from(5), f64_from(6)); }
 fn dbl(a: f64v2, z): f64v2 { var r: f64v2; f64v_add(&r, &a, &a, 2); return r; }
 fn addv(a: f64v2, b: f64v2): f64v2 { var r: f64v2; f64v_add(&r, &a, &b, 2); return r; }
 fn lane1(a: f64v2, z): i64 { return load64(&a + 8); }
+
+# 6.8.2 (see the head): the vectors below are made by a fn of this file, `nv(a, b)`, two whole numbers as f64.
+fn nv(a, b): f64v2 { var v: f64v2; store64(&v, f64_from(a)); store64(&v + 8, f64_from(b)); return v; }
+fn bits(n): i64 { return f64_from(n); }
+fn is2(p, a, b): i64 { if (load64(p) == bits(a)) { if (load64(p + 8) == bits(b)) { return 1; } } return 0; }
+
+# a branch or a loop's top between the store of a vector and the next load of it
+fn arm_writes(c, a: f64v2, b: f64v2): f64v2 { var r: f64v2 = b; if (c == 1) { f64v_add(&r, &a, &a, 2); } return r; }
+fn arm_other(c, a: f64v2, b: f64v2): f64v2 {
+    var r: f64v2;
+    f64v_add(&r, &a, &a, 2);
+    if (c == 1) { var q: f64v2; f64v_add(&q, &b, &b, 2); }
+    return r;
+}
+fn arm_operand(c, a: f64v2, b: f64v2): f64v2 {
+    var r: f64v2 = a;
+    if (c == 1) { r = b; }
+    f64v_add(&r, &a, &r, 2);
+    return r;
+}
+fn arm_wide(c, a: f64v4, b: f64v4): f64v4 { var r: f64v4 = b; if (c == 1) { f64v_add(&r, &a, &a, 4); } return r; }
+fn top_loop(n): f64v2 {
+    var one: f64v2 = nv(1, 3);
+    var a: f64v2 = f64v2_add(one, one);
+    var i = 0;
+    loop { a = f64v2_mul(a, a); var u: f64v2 = f64v2_add(one, one); i = i + 1; if (i >= n) { break; } }
+    return a;
+}
+fn top_do(n): f64v2 {
+    var one: f64v2 = nv(1, 3);
+    var a: f64v2 = f64v2_add(one, one);
+    do { a = f64v2_mul(a, a); var u: f64v2 = f64v2_add(one, one); n = n - 1; } while (n > 0);
+    return a;
+}
+
+# a vector of the caller's own written inside an argument
+fn lane_k(a: f64v2, k): i64 { return load64(&a) + k; }
+fn arg_writes(c): i64 {
+    var x: f64v2 = nv(1, 2);
+    var z: f64v2 = nv(0, 0);
+    var k = lane_k(x, if (c == 1) { f64v_add(&z, &x, &x, 2) * 0 + 1 } else { 2 });
+    return is2(&z, 2, 4) * 2 + (k == load64(&x) + 2 - c);
+}
+fn arg_writes_line(): i64 {
+    var x: f64v2 = nv(1, 2);
+    var z: f64v2 = nv(0, 0);
+    var k = lane_k(x, f64v_add(&z, &x, &x, 2) * 0 + 1);
+    return is2(&z, 2, 4) * 2 + (k == load64(&x) + 1);
+}
+
+# bodies that keep a copy, or leave it at one of two ends, or replay another body
+#inline
+fn two_ops(a: f64v2): f64v2 { var t: f64v2; var r: f64v2; f64v_mul(&t, &a, &a, 2); f64v_add(&r, &t, &a, 2); return r; }
+#inline
+fn lane_after(a: f64v2, b: f64v2): f64v2 { var r: f64v2; f64v_add(&r, &a, &b, 2); store64(&r, 5); return r; }
+#inline
+fn word_into(a: f64v2, b: f64v2): f64v2 {
+    var r: f64v2;
+    store64(&a + 8, f64_from(9));
+    f64v_add(&r, &a, &b, 2);
+    return r;
+}
+#inline
+fn early(c, a: f64v2): f64v2 { var r: f64v2; f64v_add(&r, &a, &a, 2); if (c == 1) { return a; } return r; }
+#inline
+fn itself(a: f64v2): f64v2 { return a; }
+#inline
+fn second_of(a: f64v2, b: f64v2): f64v2 { return b; }
+#inline
+fn three(a: f64v2, b: f64v2, c: f64v2): f64v2 {
+    var t: f64v2;
+    f64v_sub(&t, &a, &b, 2);
+    f64v_mul(&t, &t, &c, 2);
+    return t;
+}
+#inline
+fn through(a: f64v2, b: f64v2): f64v2 {
+    var t: f64v2 = f64v2_mul(a, b);
+    var u: f64v2 = f64v2_add(t, a);
+    return f64v2_sub(u, b);
+}
+#inline
+fn scaled(a: f64v2, k): f64v2 { var r: f64v2; f64v_scale(&r, &a, k, 2); return r; }
+#inline
+fn rooted(a: f64v4): f64v4 { var r: f64v4; f64v_sqrt(&r, &a, 4); return r; }
+#inline
+fn real_call(a: f64v2, b: f64v2): i64 { return is2(&b, 3, 4) + kept(a, b); }
+fn kept(a: f64v2, b: f64v2): i64 {
+    var k = 0;
+    while (k < 1) { k = k + 1; }
+    return is2(&a, 1, 2) * 2 + is2(&b, 3, 4) * 4;
+}
+
+# what a replayed lane reader's value is, with the reader's copy gone from in front of it
+fn is_zero(a: f64v2): bool { return load64(&a) == 0; }
+fn is_zero_i(a: f64v2) { return load64(&a) == 0; }
+fn less(a: f64v2, b: f64v2): bool { return load64(&a) < load64(&b); }
+fn lo(a: f64v2): f64 { var r: f64 = load64(&a); return r; }
+fn hi(a: f64v2): f64 { return load64(&a + 8); }
+fn twice_hi(a: f64v2): f64 { var h: f64 = load64(&a + 8); return h + h; }
+fn neg_hi(a: f64v2): f64 { return -hi(a); }
+fn s1(a: f32v4): f32 { return load32(&a + 4); }
+fn b9(a: f64v4): i64 { return load8(&a + 9); }
+fn h26(a: f64v4): i64 { return load16(&a + 26); }
+fn w20(a: f64v4): i64 { return load32(&a + 20); }
+fn readers(): i64 {
+    var v: f64v2 = nv(2, 3);
+    var z: f64v2 = nv(0, 1);
+    var ok = 0;
+    var b: bool = is_zero(v);
+    var c: bool = is_zero(z);
+    if (b == false) { ok = ok | 1; }
+    if (c == true) { ok = ok | 2; }
+    if (is_zero(z) && !is_zero(v)) { ok = ok | 4; }
+    if (is_zero_i(v)) { ok = ok | 0x10000; }
+    if (5 + is_zero_i(z) * 3 == 8) { ok = ok | 8; }
+    var d: f64 = lo(v) * 2.0 + hi(v);
+    if (f64_to(d) == 7) { ok = ok | 16; }
+    var e: f64 = 1.5 * twice_hi(v) - lo(v) / hi(z);
+    if (f64_to(e) == 7) { ok = ok | 32; }
+    if (f64_to(neg_hi(v)) == 0 - 3) { ok = ok | 64; }
+    var w: f32v4 = f32v4_make(0, 0x3FC00000, 0, 0);
+    var t: f32 = 2.0;
+    var h: f32 = s1(w) * t;
+    if (f64_to(f32_to(h)) == 3) { ok = ok | 128; }
+    if (if (less(v, z)) { 5 } else { 6 } == 6) { ok = ok | 256; }
+    if (lo(v) < hi(v)) { ok = ok | 512; }
+    var q: f64v4 = f64v4_make(0x1111, 0x8877665544332211, 0xA1A2A3A4A5A6A7A8, 0xF0F1F2F3F4F5F6F7);
+    if (b9(q) == 0x22) { ok = ok | 1024; }
+    if (h26(q) == 0xF4F5) { ok = ok | 2048; }
+    if (w20(q) == 0xA1A2A3A4) { ok = ok | 4096; }
+    if (b9(q) - h26(q) == 0x22 - 0xF4F5) { ok = ok | 8192; }
+    return ok;
+}
+
+# the same shapes where every local is past 256 bytes from the frame, and past 64 KiB
+fn far(n, a: f64v2, b: f64v2): i64 {
+    var pad: i64[40];
+    store64(&pad + n * 8, 7);
+    var k = 11;
+    var t: f64v2 = through(a, b);
+    var u: f64v2 = word_into(t, a);
+    var q: f64v4 = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    var r: f64v4 = f64v4_add(q, q);
+    r = f64v4_mul(r, q);
+    var g: f64v2 = arm_writes(n & 1, t, u);
+    var s: f64v2 = scaled(t, f64_from(3));
+    var ok = is2(&t, 1, 6) + is2(&u, 2, 11) * 2 + (f64v4_lane0(r) == bits(2)) * 4 + (f64v4_lane3(r) == bits(32)) * 8;
+    ok = ok + is2(&g, 2, 12) * 16 + is2(&s, 3, 18) * 32;
+    return ok + (k == 11) * 64 + (load64(&pad + n * 8) == 7) * 128;
+}
+fn farther(n, a: f64v2, b: f64v2): i64 {
+    var pad[80000];
+    store64(&pad + n * 8, 7);
+    var k = 11;
+    var t: f64v2 = through(a, b);
+    var u: f64v2 = word_into(t, a);
+    var q: f64v4 = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    var r: f64v4 = f64v4_add(q, q);
+    r = f64v4_mul(r, q);
+    var s: f64v2 = scaled(t, f64_from(3));
+    var ok = is2(&t, 1, 6) + is2(&u, 2, 11) * 2 + (f64v4_lane0(r) == bits(2)) * 4 + (f64v4_lane3(r) == bits(32)) * 8;
+    return ok + is2(&s, 3, 18) * 16 + (k == 11) * 32 + (load64(&pad + n * 8) == 7) * 64;
+}
+
+# of two NaNs the first operand's is the result's, whichever of the two was just stored
+fn nan_first(p: f64v2, q: f64v2): i64 {
+    var z: f64v2 = nv(0, 0);
+    var h: f64v2;
+    var r: f64v2;
+    f64v_add(&h, &q, &z, 2);
+    f64v_add(&r, &p, &h, 2);
+    var s: f64v2;
+    f64v_add(&h, &q, &z, 2);
+    f64v_add(&s, &h, &p, 2);
+    return (load64(&r) == load64(&p)) + (load64(&s) == load64(&q)) * 2 + (load64(&r + 8) == load64(&q + 8)) * 4;
+}
 
 fn main(): i64 {
     var x: f32v4 = f32v4_make(0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000);   # 1.0f x4
@@ -164,6 +347,79 @@ fn main(): i64 {
     lv = f64v2_make(f64_from(1), f64_from(2));
     assert_eq(lane1(lv, bump(&lv)), f64_from(2), "a lane read after it is as passed");
     assert_eq(f64v2_hi(lv), f64_from(200), "and the variable itself was written");
+
+    test_group("a branch or a loop's top between a store and the reload");
+    var one: f64v2 = nv(1, 2);
+    var two: f64v2 = nv(3, 4);
+    t = arm_writes(1, one, two);
+    assert_eq(is2(&t, 2, 4), 1, "the arm that writes the result ran");
+    t = arm_writes(0, one, two);
+    assert_eq(is2(&t, 3, 4), 1, "and did not");
+    t = arm_other(1, one, two);
+    assert_eq(is2(&t, 2, 4), 1, "an arm that stores another vector ran");
+    t = arm_other(0, one, two);
+    assert_eq(is2(&t, 2, 4), 1, "and did not");
+    t = arm_operand(1, one, two);
+    assert_eq(is2(&t, 4, 6), 1, "an operand an arm wrote");
+    t = arm_operand(0, one, two);
+    assert_eq(is2(&t, 2, 4), 1, "and did not");
+    tq = arm_wide(1, m, n);
+    assert_eq(f64v4_lane3(tq), f64_from(8), "32 bytes, the arm ran");
+    tq = arm_wide(0, m, n);
+    assert_eq(f64v4_lane3(tq), f64_from(40), "and did not");
+    t = top_loop(3);
+    assert_eq(is2(&t, 256, 1679616), 1, "loop: the accumulator at its top");
+    t = top_do(3);
+    assert_eq(is2(&t, 256, 1679616), 1, "do .. while: the accumulator at its top");
+
+    test_group("a vector of the caller's written inside an argument");
+    assert_eq(arg_writes(1), 3, "in one branch of an if value");
+    assert_eq(arg_writes(0), 1, "not in the other");
+    assert_eq(arg_writes_line(), 3, "on the way");
+
+    test_group("a copy the body still needs, and the code round one it does not");
+    t = two_ops(two);
+    assert_eq(is2(&t, 12, 20), 1, "a * a + a");
+    t = lane_after(one, two);
+    assert_eq(load64(&t), 5, "a lane stored over the result");
+    assert_eq(load64(&t + 8), f64_from(6), "and the lane beside it");
+    t = word_into(one, two);
+    assert_eq(is2(&t, 4, 13), 1, "a lane stored into the parameter");
+    assert_eq(is2(&one, 1, 2), 1, "the caller's vector is not written");
+    t = early(1, two);
+    assert_eq(is2(&t, 3, 4), 1, "the parameter returned early");
+    t = early(0, two);
+    assert_eq(is2(&t, 6, 8), 1, "the result returned late");
+    t = itself(two);
+    assert_eq(is2(&t, 3, 4), 1, "the parameter returned");
+    t = second_of(one, two);
+    assert_eq(is2(&t, 3, 4), 1, "the second returned, the first unread");
+    t = three(two, one, two);
+    assert_eq(is2(&t, 6, 8), 1, "three parameters");
+    t = through(one, two);
+    assert_eq(is2(&t, 1, 6), 1, "bodies replayed inside a body");
+    assert_eq(real_call(one, two), 7, "parameters passed on to a call");
+    t = scaled(two, f64_from(2));
+    assert_eq(is2(&t, 6, 8), 1, "a parameter a kernel reads through its address");
+    tq = rooted(f64v4_mul(m, m));
+    assert_eq(f64v4_lane0(tq), f64_from(1), "32 bytes of one, the first lane");
+    assert_eq(f64v4_lane3(tq), f64_from(4), "and the last");
+
+    test_group("the value of a replayed lane reader");
+    assert_eq(readers(), 16383, "bool, i64, f64, f32 results and every load width");
+
+    test_group("locals past the reach of a short load");
+    assert_eq(far(1, one, two), 255, "past 256 bytes");
+    assert_eq(farther(1, one, two), 127, "past 64 KiB");
+
+    test_group("two NaNs");
+    var na: f64v2;
+    store64(&na, 0x7FF8000000000011);
+    store64(&na + 8, f64_from(1));
+    var nb: f64v2;
+    store64(&nb, 0x7FF8000000000022);
+    store64(&nb + 8, 0x7FF8000000000033);
+    assert_eq(nan_first(na, nb), 7, "the first operand's payload");
 
     var r = assert_summary();
     return r;
