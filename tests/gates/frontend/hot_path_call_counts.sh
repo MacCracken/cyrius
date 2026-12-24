@@ -223,6 +223,15 @@
 #      register picker scans its loops): the parent 12,614 DECODE_LEN calls, every one the ~80-compare chain,
 #      and 10,000 `_cf_jump_target` calls; the tree 602 `_DECODE_LEN_SLOW` and 800 `_cf_jump_target`. Bound:
 #      each under a quarter of DECODE_LEN, the table filled once; the program exits 184.
+#   IN (6.8.2) the 47 accessors with `#inline` (IN_FNS below) are replayed at the call, not called. The counts above
+#      cannot see it: a replay adds one to its fn's counter as a call does, so each count is the same with the marks and
+#      without. The row reads the compiler's own image: every direct call or jump (opcode e8 or e9) whose target is the
+#      first byte of a marked fn. Without the marks 12,219 of them (TOKTYP 2,720, GTI 2,217); the tree 65 (S64 27,
+#      TOKTYP 7: an argument that a replay does not take, or a replay nested too deep). A self-compile went from 6,088 M
+#      instructions to 5,200 M, for 6 % more bytes. Bound: each marked fn under 64 calls, and each fn of the list
+#      marked, since most of them never had 64 call sites. To earn a mark a fn must save over 1 M instructions of a
+#      self-compile and over 900 for each byte of .text that it adds; one that no longer does loses the mark and its
+#      place in the list. PEEKT is kept under that bar: 810 a byte, but 76 M instructions in all.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -281,6 +290,10 @@
 # RED.
 # DL (6.7.20): the parent of its fix -> RED (the table filled 0 times, 10,000 `_cf_jump_target` calls); DECODE_LEN
 # straight to `_DECODE_LEN_SLOW` (the table filled, never read) -> RED (12,614 slow calls).
+# IN (6.8.2), re-run by programs/dev/mutate.cyr: the mark of the most-called fn removed (its calls), and the mark of
+# one with five call sites (the list).
+# mutant: toktyp_called src/backend/common/tokens.cyr - "#inline\nfn TOKTYP(" => "fn TOKTYP(" -> "[IN]: TOKTYP is called"
+# mutant: small_mark_lost src/common/util.cyr - "#inline\nfn _rd_exit(" => "fn _rd_exit(" -> "[IN]: _rd_exit has no `#inline`"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -818,6 +831,48 @@ if run "$D/dl.cyr"; then
     elif [ "$LI" -ne 1 ] || [ "$LS" -ge $((LN / 4)) ] || [ "$LJ" -ge $((LN / 4)) ]; then
         echo "FAIL: $G [DL]: $LN DECODE_LEN calls: $LS reached _DECODE_LEN_SLOW and $LJ asked _cf_jump_target (bound $((LN / 4)) each), the table filled $LI times (bound 1)"; FAIL=1
     else echo "  ok [DL] $LN DECODE_LEN calls: $LS to _DECODE_LEN_SLOW, $LJ to _cf_jump_target (bound $((LN / 4)) each)"; fi
+fi
+
+# ── IN: a marked accessor is replayed, not called ──────────────────────────────────────────────────────────────
+IN_FNS="TOKTYP TOKVAL PEEKT PEEKV S64 L64 GCP SCP GTCNT GTI STI GINFN GNPOS SNPOS SPSC GPSC GLTYPE GBL GFLG GESTYPE
+SESTYPE SESVAR SEXW GFDS GFLC GLPTRP GLSPAN GLW128 GLBOOL GCLINE SCLINE GIDEP GSDEP _rd_exit _W128_IS _w128_lchk _PK_IS
+_pk_word _ps_step _lt_spsc _pm_bit _pd_label_at _pexpr_bit_ps _pexpr_ovf_name _TYPE_CHECK_ENABLED _IS_FN_KW
+PP_LEXST_INSTR"
+(cd "$ROOT" && CYRIUS_SYMS="$D/in.syms" "$CC" < src/main.cyr > "$D/in.img" 2> "$D/in.err") || true
+awk 'p == "#inline" && /^fn / { sub(/^fn /, ""); sub(/\(.*/, ""); print } { p = $0 }' \
+    $(find "$ROOT/src" -name '*.cyr') > "$D/in.marked"
+if [ ! -s "$D/in.img" ] || [ ! -s "$D/in.syms" ]; then
+    echo "FAIL: $G [IN]: src/main.cyr under CYRIUS_SYMS wrote no image or no symbols"; sed -n 1,5p "$D/in.err"; FAIL=1
+else
+    # The image is loaded at 0x400000 from its first byte, so a byte's address is that and its place in the file.
+    od -An -v -t u1 "$D/in.img" | awk -v list="$IN_FNS" '
+        function hex(s,   i, v) { v = 0; for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
+        FILENAME == ARGV[1] { at[hex($1)] = $2; there[$2] = 1; next }
+        FILENAME == ARGV[2] { marked[$1] = 1; want[$1] = 1; next }
+        {
+            for (i = 1; i <= NF; i++) {
+                n++; op = b1; b1 = b2; b2 = b3; b3 = b4; b4 = $i
+                if (op != 232 && op != 233) continue
+                to = b1 + 256 * b2 + 65536 * b3 + 16777216 * b4
+                if (to >= 2147483648) to -= 4294967296
+                to += 4194304 + n
+                if (to in at) { calls[at[to]]++; all++ }
+            }
+        }
+        END {
+            k = split(list, l, /[ \n]+/)
+            for (i = 1; i <= k; i++) {
+                want[l[i]] = 1
+                if (!(l[i] in there)) { print "FAIL", l[i] " is not a fn of the image (IN_FNS names it)"; continue }
+                if (!(l[i] in marked)) print "FAIL", l[i] " has no `#inline` on the line above it"
+            }
+            for (f in want) { sum += calls[f]; fns++; if (calls[f] >= 64) print "FAIL", f " is called at " calls[f] " places (bound 64): its `#inline` is lost or not replayed" }
+            if (all < 10000) print "FAIL", "only " all + 0 " calls between the fns of the image were read: the image or the reader changed"
+            print "SUM", sum + 0, fns, all + 0
+        }' "$D/in.syms" "$D/in.marked" - > "$D/in.out"
+    if grep -q '^FAIL ' "$D/in.out"; then sed -n "s/^FAIL /FAIL: $G [IN]: /p" "$D/in.out" | sort; FAIL=1
+    elif ! grep -q '^SUM ' "$D/in.out"; then echo "FAIL: $G [IN]: the image was not read"; FAIL=1
+    else echo "  ok [IN] $(awk '$1 == "SUM" { print $2 " calls to the " $3 " fns marked #inline, of " $4 " calls in the image" }' "$D/in.out") (bound 64 each)"; fi
 fi
 
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
