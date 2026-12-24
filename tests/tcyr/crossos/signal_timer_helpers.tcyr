@@ -1,0 +1,66 @@
+# signal_timer_helpers.tcyr — CROSS-HOST, 6.8.3: the small helpers beside the signal, timer and errno calls do what they
+# say, and on Linux the kernel takes what they build: a set in sys_signalfd, a timerspec in sys_timerfd_settime.
+# Nothing ran them but the Darwin peers' own test. Windows has none of them, agnos some. CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+#ifndef CYRIUS_TARGET_WIN
+fn _sh_pure_rows(): i64 {
+    test_group("6.8.3 — a signal set and an errno");
+    var set = sigset_new();
+    assert_eq(load64(set), 0, "sigset_new is the empty set");
+    sigset_add(set, 1);
+    sigset_add(set, 10);
+    assert_eq(load64(set), 1 | (1 << 9), "sigset_add sets bit signal - 1, and keeps the others");
+    assert_eq(sigset_has(set, 10), 1, "sigset_has a signal that was added");
+    assert_eq(sigset_has(set, 9), 0, "...and not one that was not");
+    assert_eq(is_err(0 - 2) * 10 + is_err(0), 10, "is_err: a negative answer is one, 0 is none");
+    #ifndef CYRIUS_TARGET_AGNOS
+    assert_eq(err_code(0 - 2), 2, "err_code of -2 is 2");
+    var ts = timerspec_new(3, 5);
+    assert_eq(load64(ts) * 10 + load64(ts + 16), 35, "timerspec_new: the interval's seconds, then the first");
+    assert_eq(load64(ts + 8) + load64(ts + 24), 0, "...and no nanoseconds");
+    assert_eq(timerfd_drain(0 - 1), 0, "timerfd_drain of no descriptor is 0");
+    #endif
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+fn _sh_kernel_rows(): i64 {
+    test_group("6.8.3 — Linux takes them");
+    var set = sigset_new();
+    sigset_add(set, 10);                                    # SIGUSR1
+    assert_eq(sys_sigprocmask(SIG_BLOCK, set, 0), 0, "SIGUSR1 is blocked");
+    var fd = sys_signalfd(0 - 1, set, 0);
+    assert_gte(fd, 0, "a signalfd for the set");
+    assert_eq(sys_kill(sys_getpid(), 10), 0, "SIGUSR1 to this process");
+    var info[128];
+    assert_eq(sys_read(fd, &info, 128), 128, "the signalfd has one signal");
+    assert_eq(load32(&info), 10, "...and it is SIGUSR1");
+    sys_close(fd);
+
+    var t = sys_timerfd_create(1, 0);                       # CLOCK_MONOTONIC
+    assert_gte(t, 0, "a timerfd");
+    # An absolute time that is long past: it fires at once, once for each interval since.
+    assert_eq(sys_timerfd_settime(t, 1, timerspec_new(1, 1), 0), 0, "set to 1 s after boot, every second");
+    assert_gt(timerfd_drain(t), 0, "timerfd_drain answers how often it fired");
+    sys_close(t);
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+assert_skip("Windows has none of these helpers, on purpose (peer_wrapper_census.sh)");
+#else
+_sh_pure_rows();
+#endif
+#ifdef CYRIUS_TARGET_LINUX
+_sh_kernel_rows();
+#endif
+
+var r = assert_summary();
