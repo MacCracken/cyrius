@@ -857,12 +857,20 @@ Minimal HTTP/1.0 client.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `http_get` | `http_get(url) → resp_ptr` | GET request — back-compat shape; failure → resp with `status == HTTP_ERROR` (-1) |
-| `http_get_r` | `http_get_r(url) → Result<resp_ptr, HttpError>` | Result variant (v5.8.31). Bad URL or a request over 2048 bytes → `Err(HttpBadUrl)`; unresolvable host, net failure or a deadline that passed → `Err(HttpNetErr)`; 200-299 → `Ok(resp)`; non-2xx → `Err(HttpNon2xx)` |
+| `http_get` | `http_get(url) → resp_ptr` | GET request — back-compat shape; failure → resp with `status == HTTP_ERROR` (-1), a response cut short or over 64 KiB included (6.8.3) |
+| `http_get_r` | `http_get_r(url) → Result<resp_ptr, HttpError>` | Result variant (v5.8.31). Bad URL or a request over 2048 bytes → `Err(HttpBadUrl)`; unresolvable host, net failure, a deadline that passed or a response cut short (6.8.3) → `Err(HttpNetErr)`; a response over 64 KiB, or memory refused → `Err(HttpOther)`; 200-299 → `Ok(resp)`; non-2xx → `Err(HttpNon2xx)` |
 | `http_get_a` | `http_get_a(a, url) → resp_ptr` | Allocator variant (v5.8.36): the receive buffer and response come from `a` |
 | `http_status` / `http_body` / `http_body_len` | `(resp) → field` | Response accessors |
 
 `enum HttpError { HttpBadUrl; HttpNetErr; HttpNon2xx; HttpOther; }`.
+
+A call answers a whole response or a failure, never the part that had arrived (6.8.3). The read ends at the
+response's `Content-Length`, whether or not the server then closes; with none it ends when the server closes. A
+1xx, a 204 and a 304 have no body, whatever the header says. The failures are `HTTP_ERROR` / `Err(HttpNetErr)`: the
+connection closed or reset before the blank line or before `Content-Length` was met, and a `Content-Length` that is
+no decimal number, or two that differ. The status line, headers and body together are at most 65,536 bytes: a
+longer response is `HTTP_ERROR` / `Err(HttpOther)`; fetch those with sandhi. A response with no `Content-Length` says
+nothing of its size: a server that dies in the middle of one and closes cleanly cannot be told from one that is done.
 
 Deadlines (6.7.18, CYRIUS-2026-0049): `HTTP_IDLE_TIMEOUT_MS` (default 5000) bounds every wait — the
 connect, the request's send, each read for the next bytes — and `HTTP_TIMEOUT_MS` (default 30000)

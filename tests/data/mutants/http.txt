@@ -1,0 +1,27 @@
+# http.txt — WHAT http_get CALLS A WHOLE RESPONSE, AS DECLARED MUTANTS (6.8.3). The syntax and what the driver
+# requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# H1 does not read Content-Length, H2 takes the end of the connection for the end of the headers, H3 and H4 wait for the
+# body a 204 or a 1xx does not have, H5 takes a failed read for the end of the response. H6 and H7 are the byte past the
+# 64 KiB buffer, H8 the length that says at once it will not fit. H9 to H13 are the header's own rules. H14 misses a
+# blank line that two reads split, H15 a signal, H16 counts the bytes sent past Content-Length.
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+H1 lib/http.cyr _http_whole_len "if (clen < 0) { return clen; }" => "if (clen != 0 - 2) { return 0 - 1; }" -> crossos/http_body_whole.tcyr "S1 10 of 100 bytes, then a close"
+H2 lib/http.cyr _http_read_whole "if (hend >= 0 && whole < 0) { return total; }" => "if (whole < 0) { return total; }" -> crossos/http_body_whole.tcyr "S5 closed before the blank line"
+H3 lib/http.cyr _http_whole_len "st == 204 || " => "" -> crossos/http_body_whole.tcyr "W6 204 has no body, whatever Content-Length says"
+H4 lib/http.cyr _http_whole_len "(st >= 100 && st < 200)" => "st == 0 - 1" -> crossos/http_body_whole.tcyr "W8 1xx has no body"
+H5 lib/http.cyr _http_read_whole "if (is_err_result(rd_r_tag) == 1) {" => "if (is_err_result(rd_r_tag) == 1 && rd_r != 4) { rd_r = 0; } elif (is_err_result(rd_r_tag) == 1) {" -> crossos/http_body_whole.tcyr "S4 no Content-Length, and a reset is no end"
+H6 lib/http.cyr _http_read_whole "if (total == _HTTP_RESP_CAP) { return 0 - 3; }" => "" -> crossos/http_body_whole.tcyr "B4 one byte more, by the close"
+H7 lib/http.cyr _http_read_whole "if (room == 0) { at = &past; room = 1; }" => "if (room == 0) { return total; }" -> crossos/http_body_whole.tcyr "B4 one byte more, by the close"
+H8 lib/http.cyr _http_read_whole "if (whole > _HTTP_RESP_CAP) { return 0 - 3; }" => "" -> crossos/http_body_whole.tcyr "L11 2^64 + 5 is not 5"
+H9 lib/http.cyr _http_content_length "digits == 0 || " => "" -> crossos/http_body_whole.tcyr "L6 no value"
+H10 lib/http.cyr _http_content_length "if (p + 1 < len && (r[p + 1] == 32 || r[p + 1] == 9)) { return 0 - 2; }" => "" -> crossos/http_body_whole.tcyr "L10 a value continued on the next line"
+H11 lib/http.cyr _http_content_length "if (found >= 0 && found != v) { return 0 - 2; }" => "" -> crossos/http_body_whole.tcyr "L5 twice, and they differ"
+H12 lib/http.cyr _http_content_length "if (v > 0x10000000000) { v = 0x10000000000; }" => "" -> crossos/http_body_whole.tcyr "L11 2^64 + 5 is not 5"
+H13 lib/http.cyr _http_content_length "if (c >= 65 && c <= 90) { c += 32; }" => "" -> crossos/http_body_whole.tcyr "L1 any case, blanks around the value"
+H14 lib/http.cyr _http_read_whole "var from = total - 3;" => "var from = total;" -> crossos/http_body_whole.tcyr "W11 in pieces of three bytes, the blank line split"
+H15 lib/http.cyr _http_read_whole "if (rd_r == 4) { continue; }" => "" -> crossos/http_body_whole.tcyr "W12 a signal between the two halves of the body"
+H16 lib/http.cyr _http_read_whole "if (whole >= 0 && total >= whole) { return whole; }" => "if (whole >= 0 && total >= whole) { return total; }" -> crossos/http_body_whole.tcyr "W5 more bytes than Content-Length: its length is the answer"
