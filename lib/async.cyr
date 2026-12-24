@@ -146,10 +146,21 @@ var RT_SIZE = 48;
 # arena_allocator / default_alloc). For a long-running batched loop, pass an
 # arena_allocator and reset_via(a) after each async_run to reclaim that batch's
 # runtime + tasks with zero residual leak (the global bump has no free). v6.1.22.
+# 0 when the allocator refuses, or when no epoll set can be made (the process has no fd left).
+# ⛔ Until 6.8.3 the kernel's error was kept as the epoll fd: a runtime that could not park a task, on which
+# a wait ended at once and a failed program's exit code was 0. CHANGELOG [6.8.3]
 fn async_new_in(a): i64 {
     var rt = alloc_via(a, RT_SIZE);
     if (rt == 0) { return 0; }
     var epfd = syscall(SYS_EPOLL_CREATE1, EPOLL_CLOEXEC);   # CLOEXEC: a fork-in-reactor child (v6.4.43)
+    var none = 0;
+    if (epfd < 0) { none = 1; }
+    #ifdef CYRIUS_TARGET_CX
+    # cxvm makes an epoll set on a Linux host only, and watches no fd on any (-ENOSYS): a guest's runtime runs
+    # its tasks, and every park is refused.
+    if (epfd == 0 - 38) { none = 0; }
+    #endif
+    if (none == 1) { free_via(a, rt); return 0; }
     store64(rt, epfd);
     store64(rt + 8, 0);
     store64(rt + 16, 0);
@@ -164,7 +175,7 @@ fn async_new_in(a): i64 {
 # (src/main.cyr) — the cooperative multitasking event loop kybernet sd_notify +
 # bote streaming dispatch both delegate to. NOTE: the global bump has no free,
 # so a loop that recreates the runtime per batch leaks; use
-# async_new_in(arena_allocator(...)) + reset_via for a zero-leak server.
+# async_new_in(arena_allocator(...)) + reset_via for a zero-leak server. 0 as async_new_in.
 fn async_new(): i64 {
     return async_new_in(default_alloc());
 }

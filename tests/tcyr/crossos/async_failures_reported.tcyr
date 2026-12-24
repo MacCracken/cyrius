@@ -1,0 +1,119 @@
+# async_failures_reported.tcyr: what the async runtime could not do is said, not answered 0 (6.8.3).
+#
+# WHY. The runtime's own calls to the kernel failed and nobody looked at the answer:
+#   async_new       with no fd left the runtime held the error where its epoll set (kqueue, port) belongs, and ran on
+#
+# HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
+# answer: such a defect is a failed row, not a test that hangs.
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/chrono.cyr"
+include "lib/async.cyr"
+
+#ifdef CYRIUS_TARGET_LINUX
+#define FR_POSIX
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+#define FR_POSIX
+#endif
+
+#ifdef FR_POSIX
+# What `fp` answers (0 .. 255) in a child of its own; -1 when it is still running after 20 s, -2 when it did not end
+# by itself.
+fn _fr_child(fp): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit_group(fncall0(fp)); }
+    if (pid < 0) { return 0 - 3; }
+    var st: i64[1];
+    st[0] = 0;
+    var tries = 0;
+    var w = sys_waitpid(pid, &st, 1);                       # WNOHANG
+    while (w != pid && tries < 2000) {
+        sleep_ms(10);
+        tries += 1;
+        w = sys_waitpid(pid, &st, 1);
+    }
+    if (w != pid) {
+        sys_kill(pid, 9);
+        sys_waitpid(pid, &st, 0);
+        return 0 - 1;
+    }
+    if (WIFEXITED(st[0]) != 1) { return 0 - 2; }
+    return WEXITSTATUS(st[0]);
+}
+
+# The lowest free fd: one that was left open moves it up.
+fn _fr_low_fd(): i64 {
+    var fd = sys_dup(1);
+    if (fd >= 0) { sys_close(fd); }
+    return fd;
+}
+
+# Leave this process no fd to open. 1 when that is so.
+fn _fr_no_fd_left(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    var lim: i64[2];
+    lim[0] = _fr_low_fd();                                  # every fd below it is taken
+    lim[1] = lim[0];
+    #ifdef CYRIUS_ARCH_X86
+    syscall(302, 0, 7, &lim, 0);                            # prlimit64(this process, RLIMIT_NOFILE, ..)
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    syscall(261, 0, 7, &lim, 0);
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    syscall(1261, 0, 7, &lim, 0);
+    #endif
+    #else
+    for (var i = 0; i < 100000; i += 1) {                   # macOS: 256 is the usual limit
+        if (sys_dup(1) < 0) { break; }
+    }
+    #endif
+    if (sys_dup(1) < 0) { return 1; }
+    return 0;
+}
+
+# An allocator that remembers its last block and what was given back.
+var _fr_got = 0;
+var _fr_back = 0;
+fn _fr_al_alloc(state, size): i64 { _fr_got = alloc(size); return _fr_got; }
+fn _fr_al_realloc(state, p, old, sz): i64 { return 0; }
+fn _fr_al_free(state, p): i64 { _fr_back = p; return 0; }
+fn _fr_al_reset(state): i64 { return 0; }
+
+# 1: refused, the block given back, and a runtime again once an fd is free. 2: a runtime with no reactor.
+# 3: the block was kept. 4: nothing afterwards. 9: an fd could still be opened.
+fn _fr_new_no_fd(): i64 {
+    var al = allocator_new(&_fr_al_alloc, &_fr_al_realloc, &_fr_al_free, &_fr_al_reset, 0);
+    var spare = sys_dup(1);
+    if (_fr_no_fd_left() != 1) { return 9; }
+    if (async_new() != 0) { return 2; }
+    if (async_new_in(al) != 0) { return 2; }
+    if (_fr_got == 0 || _fr_back != _fr_got) { return 3; }
+    sys_close(spare);
+    if (async_new_in(al) == 0) { return 4; }
+    return 1;
+}
+
+fn test_new(): i64 {
+    test_group("async_new with no fd left");
+    assert_eq(_fr_child(&_fr_new_no_fd), 1,
+      "no runtime: 0, and its block given back (2: one without a reactor, 3: the block kept)");
+    return 0;
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    #ifdef FR_POSIX
+    test_new();
+    #endif
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);

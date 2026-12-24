@@ -1387,7 +1387,7 @@ Cooperative async runtime with epoll event loop. Tasks are function pointers sch
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `async_new` | `async_new() → rt` | Create new async runtime (epoll-based) |
+| `async_new` / `async_new_in` | `() → rt/0` / `(a) → rt/0` | Create a runtime: its epoll set (macOS a kqueue, Windows a completion port), with its memory and its tasks' from the bump allocator, or from the Allocator `a`. 0 when the memory is refused, or since 6.8.3 when the process has no fd left for the set (it answered a runtime that could not wait: a failed program read as exit 0 on it). Test it before `async_spawn` |
 | `async_spawn` | `async_spawn(rt, fp, arg) → task` | Schedule task on runtime (function pointer + argument) |
 | `async_run` | `async_run(rt) → 0` | Run all spawned tasks to completion; blocks until done |
 | `async_wait_fd` / `async_wait_writable` / `async_wait_rw` | `(rt, fd) → 0/-1` | From inside a running task: park it until `fd` is readable / writable / either (epoll on Linux, kqueue on macOS, AFD poll on Windows — sockets only there; agnos: a no-op park, its reads block). The task must be poll-structured: it returns after the call and is re-run from the top when woken. 0 when parked; -1 outside a task, or for an fd the reactor refuses (nothing parked: use blocking I/O). On Windows these answered 0 WITHOUT parking until 6.7.21 (6.7.21's a9: the task finished at its first return) |

@@ -90,11 +90,14 @@ var _KEV_PROC = 512;
 var RT_SIZE = 48;
 
 # Create a new async runtime backed by allocator `a`: the runtime and every task come from `a`,
-# and the runtime owns one kqueue. Returns 0 if the allocation is refused.
+# and the runtime owns one kqueue. Returns 0 if the allocation is refused, or no kqueue can be made (the
+# process has no fd left; until 6.8.3 its error was kept as the kqueue). CHANGELOG [6.8.3]
 fn async_new_in(a): i64 {
     var rt = alloc_via(a, RT_SIZE);
     if (rt == 0) { return 0; }
-    store64(rt, sys_kqueue());
+    var kq = sys_kqueue();
+    if (kq < 0) { free_via(a, rt); return 0; }
+    store64(rt, kq);
     store64(rt + 8, 0);
     store64(rt + 16, 0);
     store64(rt + 24, 0);

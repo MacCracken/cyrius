@@ -146,12 +146,15 @@ fn _async_win_retire(rt, t): i64 {
     return 0;
 }
 
-# Create a new async runtime backed by allocator `a`. rt+0 holds a fresh IOCP handle.
+# Create a new async runtime backed by allocator `a`. rt+0 holds a fresh IOCP handle. Returns 0 if the
+# allocation is refused, or no port can be made (until 6.8.3 the runtime then had none). CHANGELOG [6.8.3]
 fn async_new_in(a): i64 {
     _async_win_startup();
     var rt = alloc_via(a, RT_SIZE);
     if (rt == 0) { return 0; }
-    store64(rt, syscall(0xF01F, 0 - 1, 0, 0, 0));   # CreateIoCompletionPort(INVALID, NULL, 0, 0)
+    var port = syscall(0xF01F, 0 - 1, 0, 0, 0);     # CreateIoCompletionPort(INVALID, NULL, 0, 0)
+    if (port == 0) { free_via(a, rt); return 0; }
+    store64(rt, port);
     store64(rt + 8, 0);
     store64(rt + 16, 0);
     store64(rt + 24, 0);
