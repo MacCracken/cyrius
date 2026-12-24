@@ -1,0 +1,5 @@
+# alloc_refused.txt — 6.8.3: the way out of alloc() when the kernel refuses its mapping (Linux's arm). Format and
+# runner: lib_sample.txt, programs/dev/mutate.cyr.
+lock_kept_on_refusal lib/alloc.cyr alloc "if (_linux_new_chunk(size) == 0) { _alloc_lock_release(); return 0; }" => "if (_linux_new_chunk(size) == 0) { return 0; }" -> crossos/alloc_chunk_refused.tcyr "L and the lock is free"
+refused_chunk_counted lib/alloc.cyr alloc "if (_linux_new_chunk(size) == 0) { _alloc_lock_release(); return 0; }" => "if (_linux_new_chunk(size) == 0) { _heap_used = _heap_used + size; _alloc_lock_release(); return 0; }" -> crossos/alloc_chunk_refused.tcyr "C alloc_used() has not moved"
+grain_lowered_by_a_request lib/alloc.cyr _linux_new_chunk "        if (min > g) { return 0; }\n" => "" -> crossos/alloc_chunk_refused.tcyr "G it is what it was before the refusals"
