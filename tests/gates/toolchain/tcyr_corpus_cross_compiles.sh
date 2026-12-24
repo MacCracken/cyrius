@@ -31,8 +31,8 @@
 # stdlib-complete target (96 corpus files fail there, 26 in crossos) and has its own gates
 # (cx_tcyr_runs.sh). CHANGELOG [6.6.10] [6.8.2]
 #
-# riscv64's list starts empty: every emitter is written (6.8.2) and every file compiles, so one that
-# stops at an emitter, or at a library with no riscv64 arm, is a FAIL that quotes the compiler.
+# riscv64's list starts empty: every file compiles (6.8.2), so one that stops at a library with no riscv64
+# arm, or at anything else, is a FAIL that quotes the compiler.
 #
 # MUTATION LEDGER (measured 6.6.10, ~55 s wall): restoring the 6.6.9 net_v6_connect.tcyr and
 # derive_enum_inside_ifdef.tcyr → six FAIL rows ([pe] x2, [mx], [ma], [agnos] x2); adding a file

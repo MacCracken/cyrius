@@ -1,8 +1,11 @@
-# riscv64_dead_code.sh's files, below tests/tcyr/: integers, structs in place, calls and control flow. A part of the
-# corpus is enough there: all of it runs on the board, and tcyr_corpus_cross_compiles.sh compiles it. CHANGELOG [6.8.2]
+# The files riscv64_dead_code.sh runs with their dead bodies filled, below tests/tcyr/: integers, structs in place, calls,
+# control flow, and since 6.8.2 floats, vectors and u128. A part of the corpus is enough there: all of it has its dead fns
+# compared with aarch64's by the same gate, and all of it runs on the board. CHANGELOG [6.8.2]
 codegen/aarch64_byte_literal_over_4096.tcyr
 codegen/aarch64_imm12_frame_field.tcyr
 codegen/callptr.tcyr
+codegen/f64v2_byval_return.tcyr
+codegen/f64v4_byval_return.tcyr
 codegen/gvar_enum_initializer.tcyr
 codegen/gvar_static_init.tcyr
 codegen/inline_asm_frame_any_return_type.tcyr
@@ -45,6 +48,11 @@ crossos/enum_const_namesakes.tcyr
 crossos/enum_ctor_wide_variants.tcyr
 crossos/enum_fold_past_1024.tcyr
 crossos/enum_negative_values.tcyr
+crossos/f64_fma.tcyr
+crossos/f64_log_exp_polyfill.tcyr
+crossos/f64_to_saturation.tcyr
+crossos/float_expression_shapes.tcyr
+crossos/float_nan_and_literal_bits.tcyr
 crossos/fmt_i64_min.tcyr
 crossos/fn_pointer_typed_holders.tcyr
 crossos/forward_read_constant_global.tcyr
@@ -78,6 +86,10 @@ crossos/pp_directive_inside_multiline_string.tcyr
 crossos/question_operand_precedence.tcyr
 crossos/question_statement_call_chain.tcyr
 crossos/return_intrinsic_values.tcyr
+crossos/simd_flat_verbs_exact_n.tcyr
+crossos/simd_inline_param_provenance.tcyr
+crossos/simd_int_wrappers.tcyr
+crossos/simd_lane_build_and_read.tcyr
 crossos/slice_generic_element.tcyr
 crossos/slice_get_be.tcyr
 crossos/slice_pointer_element_stars.tcyr
@@ -97,6 +109,11 @@ crossos/struct_literal_wrapped_initializer.tcyr
 crossos/struct_named_like_stdlib_handle_8b.tcyr
 crossos/struct_operator_controls.tcyr
 crossos/switch_case_exit_routes.tcyr
+crossos/trig_polyfill.tcyr
+crossos/u128_add_sub_carry.tcyr
+crossos/u128_compare_all_bits.tcyr
+crossos/vector_call_accepted_slots.tcyr
+crossos/vector_sum_order_and_nan_bits.tcyr
 frontend/const_chained_multiply_fold.tcyr
 frontend/enum_const_full_i64_range.tcyr
 frontend/expr_in_fn_args.tcyr
@@ -156,3 +173,6 @@ lang/structs.tcyr
 lang/types.tcyr
 lang/v5104_inference.tcyr
 lang/varargs.tcyr
+math/float_f32.tcyr
+simd/simd_f32v4.tcyr
+simd/simd_f32v8.tcyr

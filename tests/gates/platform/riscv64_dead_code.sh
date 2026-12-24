@@ -14,11 +14,13 @@
 #            x86_64
 #   fill     with CYRIUS_DCE=1 every word of a dead body is a nop, with --pie and CYRIUS_WX=0 too; without the flag none is.
 #            The note says that nothing is compacted here, and why
-#   same     each .tcyr file of tests/fixtures/riscv64_dead_code/corpus.txt: the same dead fns as on aarch64, one by one, and
-#            the same data segment once the globals and strings only they name are dropped. lib/ has its own arm for each
-#            architecture, so the riscv64 compiler of this row is a copy that calls itself aarch64 to the program (not
-#            asm_barrier_options, whose assembly only the architecture it names has)
-#   run      the same files, from the compiler itself with CYRIUS_DCE=1, pass
+#   undef    with --allow-undef a call of a fn that has no body is a trap: a program that comes to one stops there, and one
+#            that does not runs past it. The calls stand where the code of a folded float was taken back, and none of it
+#            is left: the image is that of the program without it
+#   same     each .tcyr file: the same dead fns as on aarch64, one by one, and the same data segment once the globals and
+#            strings only they name are dropped. lib/ has its own arm for each architecture, so the riscv64 compiler of this
+#            row is a copy that calls itself aarch64 to the program; four files write assembly of aarch64 alone
+#   run      the files of tests/fixtures/riscv64_dead_code/corpus.txt, from the compiler itself with CYRIUS_DCE=1, pass
 #   itself   the compiler for riscv64, compiled by itself with CYRIUS_DCE=1, writes what the one on this box writes
 #
 # mutant: jal_unread src/backend/riscv64/fixup.cyr _backend_jump_at "return coff + _rv_j_rel(w);" => "return 0 - 1;" -> "calls: "
@@ -29,9 +31,11 @@
 # mutant: not_filled src/backend/common/dce_words.cyr _dce_word_sweep "if (fill == 1) {" => "if (fill == 9) {" -> "fill: "
 # mutant: filled_unasked src/backend/common/dce_words.cyr _dce_word_sweep "if (fill == 1) {" => "if (fill == 1 || fill == 0) {" -> "fill: without the flag"
 # mutant: patched_after_the_fill src/backend/riscv64/fixup.cyr _rv_patch_data "if (_dce_in_swept(coff) == 1) { continue; }" => "" -> "fill: "
+# mutant: trap_runs_on src/backend/riscv64/fixup.cyr _rv_patch_fn "        store32(a, 0);\n        store32(a + 4, 0);\n" => "        store32(a, 0x13);\n        store32(a + 4, 0x13);\n" -> "undef: "
+# mutant: float_left_behind src/backend/riscv64/float.cyr _rv_nan_asks "if (load32(_codebuf_base + at) != 0xC0001073) { return 0; }" => "if (load32(_codebuf_base + at) != 0xC0001073) { return 1; }" -> "undef: "
 # mutant: globals_kept src/backend/riscv64/fixup.cyr FIXUP "        _gv_drop = drops;\n" => "" -> "same: "
 # mutant: strings_kept src/backend/riscv64/fixup.cyr FIXUP "        if (_had_error == 0) { _dce_str_compact(S); }\n" => "" -> "same: "
-# CHANGELOG [6.8.1]
+# CHANGELOG [6.8.1] [6.8.2]
 #
 # Exit 77 = could not run (no qemu-riscv64), named.
 set -u
@@ -122,38 +126,99 @@ grep -q "^$q NOPed; compaction declined on $w)\$" "$T/e" && ok "fill: compaction
 grep -q "^$q — set CYRIUS_DCE=1 to NOP-fill them; no compaction on $w; CYRIUS_DCE_VERBOSE=1 to list)\$" "$T/pe" \
     && ok "fill: and the flag promises none" || bad "fill: without the flag the note says: $(grep '^note' "$T/pe" || true)"
 
+# ── undef ────────────────────────────────────────────────────────────────────────────────────
+# `0.1 + 2 + ..` before the first statement is worked out into the file, and its code, written for the warning alone, is
+# taken back: a check for a NaN every few words. Two dozen calls of a fn nobody defines, each behind a condition, come to
+# stand there.
+undef() {   # undef <the call it comes to> <what g is made of>
+    awk -v stop="$1" -v g="$2" 'BEGIN {
+        printf "var stop = %d;\nvar said = 0;\nvar g: f64 = %s;\n", stop, g
+        for (k = 0; k < 24; k++) printf "if (stop == %d) { nope(); }\nsaid = said + %d;\n", k, k % 3 + 1
+        print "if (g > 0.05 && g < 0.15) { said = said + 40; }\nsyscall(60, said);" }' > "$T/undef.cyr"
+    rc=0; "$RV" --allow-undef < "$T/undef.cyr" > "$T/undef" 2> "$T/e" || rc=$?
+    chmod +x "$T/undef"
+}
+FOLD=$(awk 'BEGIN { printf "0.1"; for (k = 2; k < 26; k++) printf " + %d", k }')
+for m in CYRIUS_DCE=0 CYRIUS_DCE=1; do
+    export "${m?}"
+    undef 99 0.1; mv "$T/undef" "$T/undef.plain"
+    undef 99 "$FOLD"
+    n=$(grep -c "^warning: undefined function 'nope'" "$T/e" || true)
+    [ "$rc" = 0 ] && [ -s "$T/undef" ] && [ "$n" = 1 ] && cmp -s "$T/undef" "$T/undef.plain" \
+        && ok "undef: ($m) a folded float leaves nothing where the calls stand, and the fn is named once" \
+        || bad "undef: ($m) rc $rc, $n warnings for nope, want 0 and 1, and the image of the program without the folded float: $(cmp "$T/undef" "$T/undef.plain" 2>&1 | head -1) $(grep -m1 '^error' "$T/e" || true)"
+    [ "$QEMU" = 1 ] || continue
+    got=
+    for k in 99 0 7 23; do
+        undef "$k" "$FOLD"
+        # in a shell of its own, whose word about the signal goes to the file
+        rc=0; sh -c 'timeout 60 qemu-riscv64 "$1"; exit $?' sh "$T/undef" > "$T/o" 2>&1 || rc=$?
+        got="$got $rc"
+    done
+    [ "$got" = " 88 132 132 132" ] && ok "undef: ($m) a program runs past the calls it does not come to, and stops at the one it does" \
+        || bad "undef: ($m) exits$got, want 88 with no call reached, then 132 (SIGILL) at the first, the eighth and the last"
+done
+unset CYRIUS_DCE
+
 # A compiler that lost a call would run its broken programs for a long time below.
 [ "$GATE_FAILS" -eq 0 ] || { echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green; same, run and itself were not asked"; exit 1; }
 
 # ── same ─────────────────────────────────────────────────────────────────────────────────────
-# The copy: CYRIUS_ARCH_AARCH64 is what it predefines, an `asm` block's x registers are read as a0, and an emitter that
-# is not written stops nothing. Its images are only read.
+# The copy: CYRIUS_ARCH_AARCH64 is what it predefines, and an `asm` block's x registers are read as a0. Its images are
+# only read.
 mkdir "$T/t" && cp -R src "$T/t/src" && ln -s "$ROOT/lib" "$T/t/lib" || { echo "FAIL: $G: cannot copy src/"; exit 1; }
 B=src/backend/riscv64
 sed 's/PP_PREDEFINE(S, "CYRIUS_ARCH_RISCV64");/PP_PREDEFINE(S, "CYRIUS_ARCH_AARCH64");/' src/main_riscv64.cyr > "$T/t/src/main_riscv64.cyr"
 sed 's/^    if (rd < 0) {$/    if (rd < 0) { rd = 10; }\n&/' $B/emit.cyr > "$T/t/$B/emit.cyr"
-sed 's/^    if (_rv_unwritten_say(S, &live) == 1) { return 0; }$/    _rv_uw_need = 0;/' $B/fixup.cyr > "$T/t/$B/fixup.cyr"
-for f in src/main_riscv64.cyr $B/emit.cyr $B/fixup.cyr; do
+for f in src/main_riscv64.cyr $B/emit.cyr; do
     [ "$(diff "$f" "$T/t/$f" | grep -c '^>' || true)" = 1 ] || bad "same: the copy is not made: its line in $f was not found once"
 done
 rc=0; ( cd "$T/t" && "$CC" < src/main_riscv64.cyr ) > "$T/as" 2> "$T/e" || rc=$?
 [ "$rc" = 0 ] || bad "same: the copy does not build: $(grep -m1 '^error' "$T/e" || true)"
 chmod +x "$T/as"
-grep -v '^#' tests/fixtures/riscv64_dead_code/corpus.txt > "$T/list" || true
-grep -vx crossos/asm_barrier_options.tcyr "$T/list" > "$T/list1" || true
-n=0; nd=0; r0=$GATE_FAILS
+# They write aarch64's assembly themselves where CYRIUS_ARCH_AARCH64 is defined. One that compiles is taken off.
+cat > "$T/asm" <<'LIST'
+codegen/inline_asm_fences.tcyr
+codegen/naked_fn_attribute.tcyr
+crossos/asm_barrier_options.tcyr
+crypto/tls_native_freestanding.tcyr
+LIST
 while IFS= read -r f; do
-    n=$((n + 1))
-    for c in as main_aarch64; do
-        rc=0; CYRIUS_DCE=1 CYRIUS_DCE_VERBOSE=1 "$T/$c" < "tests/tcyr/$f" > "$T/$c.o" 2> "$T/$c.e" || rc=$?
-        [ "$rc" = 0 ] && [ -s "$T/$c.o" ] || bad "same: $f ($c) does not compile, rc $rc: $(grep -m1 '^error' "$T/$c.e" || true)"
-        # the second segment's bytes in the file and in memory
-        { dead "$T/$c.e"; echo "data $(u "$T/$c.o" 152 8) $(u "$T/$c.o" 160 8)"; } > "$T/$c.v"
-    done
-    cmp -s "$T/as.v" "$T/main_aarch64.v" || bad "same: $f: $(diff "$T/main_aarch64.v" "$T/as.v" | grep '^[<>]' | head -4 | tr '\n' ' ')(< aarch64, > riscv64)"
-    nd=$((nd + $(wc -l < "$T/as.v") - 1))
-done < "$T/list1"
-[ "$n" -ge 130 ] && [ "$nd" -ge 20000 ] || bad "same: only $n files with $nd dead fns (floors 130 and 20000)"
+    rc=0; "$T/as" < "tests/tcyr/$f" > "$T/o" 2> "$T/e" || rc=$?
+    [ "$rc" = 1 ] && grep -q '^error:<source>:.*: unknown riscv64 asm mnemonic ' "$T/e" || bad "same: $f is listed for its aarch64 assembly, and the copy has no such error in it (rc $rc)"
+done < "$T/asm"
+( cd tests/tcyr && find . -name '*.tcyr' ) | sed 's|^\./||' | LC_ALL=C sort > "$T/corpus"
+grep -vxF -f "$T/asm" "$T/corpus" > "$T/list" || true
+SJ=4
+same_job() {   # same_job <k>: every SJ-th file; what is red and the counts go to $T/same.<k>
+    d="$T/same.$1"; n=0; nd=0
+    awk -v j=$SJ -v k="$1" 'NR % j == k' "$T/list" > "$d/list"
+    while IFS= read -r f; do
+        n=$((n + 1))
+        for c in as main_aarch64; do
+            rc=0; CYRIUS_DCE=1 CYRIUS_DCE_VERBOSE=1 "$T/$c" < "tests/tcyr/$f" > "$d/o" 2> "$d/e" || rc=$?
+            [ "$rc" = 0 ] && [ -s "$d/o" ] || echo "$f ($c) does not compile, rc $rc: $(grep -m1 '^error' "$d/e" || true)" >> "$d/red"
+            # the second segment's bytes in the file and in memory
+            { dead "$d/e"; echo "data $(u "$d/o" 152 8) $(u "$d/o" 160 8)"; } > "$d/$c.v" 2> /dev/null
+        done
+        cmp -s "$d/as.v" "$d/main_aarch64.v" || echo "$f: $(diff "$d/main_aarch64.v" "$d/as.v" | grep '^[<>]' | head -4 | tr '\n' ' ')(< aarch64, > riscv64)" >> "$d/red"
+        nd=$((nd + $(wc -l < "$d/as.v") - 1))
+    done < "$d/list"
+    echo "$n $nd" > "$d/sum"
+}
+r0=$GATE_FAILS
+k=0; while [ "$k" -lt "$SJ" ]; do mkdir "$T/same.$k"; same_job "$k" & k=$((k + 1)); done
+wait
+cat "$T"/same.*/red > "$T/red" 2> /dev/null || true
+while IFS= read -r l; do bad "same: $l"; done < "$T/red"
+n=0; nd=0
+k=0; while [ "$k" -lt "$SJ" ]; do
+    { read -r a b < "$T/same.$k/sum"; } 2> /dev/null || { a=0; b=0; bad "same: job $k did not finish"; }
+    n=$((n + a)); nd=$((nd + b)); k=$((k + 1))
+done
+FLOOR=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)
+[ "$((n + $(wc -l < "$T/asm")))" -ge "${FLOOR:-999999}" ] && [ "$nd" -ge 500000 ] || bad "same: only $n files with $nd dead fns (floors $FLOOR, the four counted in, and 500000)"
+NSAME=$n
 [ "$GATE_FAILS" = "$r0" ] && ok "same: $n .tcyr files, $nd dead fns and the data left, as on aarch64"
 
 # ── run, itself ──────────────────────────────────────────────────────────────────────────────
@@ -162,6 +227,8 @@ if [ "$QEMU" = 0 ]; then
     echo "SKIP: $G: $DRV_WHY, so no program was run; the other $GATE_ROWS rows are green (exit 77: a SKIP, not a PASS)"; exit 77
 fi
 r0=$GATE_FAILS
+grep -v '^#' tests/fixtures/riscv64_dead_code/corpus.txt > "$T/list" || true
+[ "$(wc -l < "$T/list")" -ge 170 ] || bad "run: only $(wc -l < "$T/list" | tr -d ' ') files (floor 170)"
 while IFS= read -r f; do
     rc=0; CYRIUS_DCE=1 "$RV" < "tests/tcyr/$f" > "$T/c" 2> "$T/e" || rc=$?
     if [ "$rc" != 0 ] || [ ! -s "$T/c" ]; then bad "run: $f does not compile, rc $rc: $(grep -m1 '^error' "$T/e" || true)"; continue; fi
@@ -179,5 +246,5 @@ timeout 300 qemu-riscv64 "$T/filled" < src/main_riscv64.cyr > "$T/again" 2> "$T/
     || bad "itself: rc $rc, $(wc -c < "$T/again" | tr -d ' ') bytes, want the $(wc -c < "$T/own" | tr -d ' ') of the one on this box: $(grep -m1 '^error' "$T/e" || true)"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
-echo "PASS: $G: $GATE_ROWS rows: near and far calls are read both ways, a dead body is filled, $n .tcyr files have aarch64's dead fns and data and run filled, and so does the compiler"
+echo "PASS: $G: $GATE_ROWS rows: near and far calls are read both ways, a dead body is filled, $NSAME .tcyr files have aarch64's dead fns and data, and $n of them and the compiler run filled"
 exit 0
