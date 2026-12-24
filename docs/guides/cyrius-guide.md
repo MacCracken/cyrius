@@ -6414,12 +6414,13 @@ fork predefines — the Win64 PE one included (value-form SIMD parameters
 and returns since v6.4.31) — and the overload dispatch routes
 `f32v4_add(&a, &b)` to the pointer form on every target.
 
-**What a value-form vector costs on x86 (6.7.23) and aarch64 (6.8.2).** Three things compile to the instructions they
-name, inside a fn, whoever wrote the code: the compiler looks at its shape, not at a library name.
+**What a value-form vector costs on x86 (6.7.23), aarch64 and riscv64 (6.8.2).** Three things compile to the
+instructions they name, inside a fn, whoever wrote the code: the compiler looks at its shape, not at a library name.
 
 - *An operation on locals.* `f64v_add(&r, &a, &b, 4)`, with `r`, `a` and `b` vector locals of exactly the lanes written
   (2 or 4 for `f64v_*`, 4 or 8 for `f32v_*`; add, sub, mul, and div for `f64v_*`), is one packed operation for each 16
-  bytes: no address and no loop. The destination may be an operand too.
+  bytes: no address and no loop. The destination may be an operand too. riscv64, whose base has no packed operation,
+  has one for each lane, and still no address and no loop.
 - *A lane read.* `load64(&v + 8)`, or a `load8` / `load16` / `load32`, of a vector local at a written offset inside it is
   one load. A lane reader that is inlined (`f64v4_lane1(v)`) makes no copy of `v`.
 - *A vector built and returned.* A body that declares a vector, stores each of its lanes once, in order, with

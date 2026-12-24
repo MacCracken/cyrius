@@ -129,6 +129,13 @@ fn nan_back(name): i64 {
     ENAN_STUBS(S);
     return r(name);
 }
+# Lanes of `lw` bytes gathered for a return, lane i's value `step` bytes after the one before it.
+var _w_d: i64[8];
+fn lanes_(name, lw, n, z, first, step): i64 {
+    for (var i = 0; i < 8; i = i + 1) { _w_d[i] = first + i * step; }
+    EVLANES(S, lw, n, z, &_w_d);
+    return r(name);
+}
 
 fn words(): i64 {
     at(0); k("EMOVI 0", 0); k("EMOVI 1", 1); k("EMOVI -1", 0 - 1); k("EMOVI 2047", 2047); k("EMOVI 2048", 2048);
@@ -287,6 +294,29 @@ fn words(): i64 {
     EMIT_IVEC_SHIFT(S, 1, 4, 256, 0 - 1); r("EMIT_IVEC_SHIFT << a count, 4, slot 256");
     EMIT_IVEC_DP8(S, 1); r("EMIT_IVEC_DP8"); EMIT_IVEC_TBL8(S, 2); r("EMIT_IVEC_TBL8");
 
+    EMIT_VEC_DIRECT(S, 2, 1, 3, 5, 0); r("EMIT_VEC_DIRECT *, 4 lanes");
+    EMIT_VEC_DIRECT(S, 3, 1, 3, 5, 1); r("EMIT_VEC_DIRECT /, 2 lanes");
+    EMIT_VEC_DIRECT(S, 0, 1, 1, 1, 1); r("EMIT_VEC_DIRECT +, one vector");
+    EMIT_VEC_DIRECT(S, 1, 255, 256, 1, 0); r("EMIT_VEC_DIRECT -, slots 255 and 256");
+    EMIT_VEC_DIRECT2(S, 1, 3, 7, 11, 1); r("EMIT_VEC_DIRECT2 -, 4 lanes");
+    EMIT_VEC_DIRECT2(S, 2, 3, 7, 11, 0); r("EMIT_VEC_DIRECT2 *, 8 lanes");
+    EMIT_VEC_DIRECT2(S, 0, 300, 304, 9000, 1); r("EMIT_VEC_DIRECT2 +, slots 300, 304 and 9000");
+    _cur_fn_ret_stash = 8; EMIT_VEC_DIRECT(S, 0, 1, 3, 5, 1); r("EMIT_VEC_DIRECT +, a struct's pointer below it");
+    EVLANE_LD(S, 0 - 15, 1); r("EVLANE_LD 1"); EVLANE_LD(S, 0 - 14, 2); r("EVLANE_LD 2");
+    EVLANE_LD(S, 0 - 12, 4); r("EVLANE_LD 4"); EVLANE_LD(S, 0 - 2056, 8); r("EVLANE_LD 8, slot 256");
+    EVLANE_ST(S, 0 - 12, 4); r("EVLANE_ST 4"); EVLANE_ST(S, 0 - 2056, 8); r("EVLANE_ST 8, slot 256");
+    lanes_("EVLANES 8 x 2", 8, 2, 0, 0 - 8, 0 - 8);
+    lanes_("EVLANES 8 x 4, the first and third 0", 8, 4, 5, 0 - 8, 0 - 8);
+    lanes_("EVLANES 4 x 4", 4, 4, 0, 0 - 8, 0 - 8); lanes_("EVLANES 4 x 4, side by side", 4, 4, 0, 0 - 16, 4);
+    lanes_("EVLANES 4 x 4, the second and third 0", 4, 4, 6, 0 - 16, 4);
+    lanes_("EVLANES 4 x 8, all 0 but the sixth", 4, 8, 0xDF, 0 - 8, 0 - 8);
+    lanes_("EVLANES 4 x 4, slot 256", 4, 4, 0, 0 - 2056, 0 - 8);
+    EVSPLAT(S, 8, 2); r("EVSPLAT 8 x 2"); EVSPLAT(S, 8, 4); r("EVSPLAT 8 x 4"); EVSPLAT(S, 4, 4); r("EVSPLAT 4 x 4");
+    EVSPLAT(S, 4, 8); r("EVSPLAT 4 x 8"); EVLANES_ST(S, 0 - 16, 16); r("EVLANES_ST 16");
+    EVLANES_ST(S, 0 - 2056, 32); r("EVLANES_ST 32, slot 256");
+    _lb_ri = 3; _lb_cp = 0; EFLLOAD_F64V4_PAIR(S, 3); r("EFLLOAD_F64V4_PAIR, just gathered");
+    EFLLOAD_F64V4_PAIR(S, 3); r("EFLLOAD_F64V4_PAIR, gathered once");
+
     EFNPRO(S); r("EFNPRO"); EFNEPI(S); r("EFNEPI"); frame("frame 0", 0); frame("frame 16", 16);
     frame("frame 2048", 2048); frame("frame 2064", 2064); frame("frame 4096", 4096); frame("frame 4112", 4112);
     frame("frame 8192", 8192); frame("frame 72000", 72000);
@@ -350,6 +380,7 @@ fn refuse(c): i64 {
     if (c == 'n') { ESETCC(S, 23); }
     if (c == 'o') { EFLIT_AT(S, 0, 4, 0x4000000000000000, 3); }
     if (c == 'p') { _rv_nan_call(S, 1); _rv_nan_drained(); }
+    if (c == 'q') { _lb_ri = 1; _lb_cp = 0; EMOVI(S, 0); EFLLOAD_F64V2_PAIR(S, 1); }
     if (c == 'm') { if (EFNREDIRECT(S, 0, 4, 0x100000) == 1) { syscall(SYS_EXIT, 4); } }
     if (_had_error == 1) { syscall(SYS_EXIT, 3); }
     return 0;

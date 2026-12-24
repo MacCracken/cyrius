@@ -26,12 +26,24 @@ fn _rv_vput(S, i, idx, n): i64 {
     while (k < n) { _rv_fstore(S, 3, _rv_vreg(i + k), 8, _rv_slot(idx) + 8 * k); k = k + 1; }
     return 0;
 }
-fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_vget(S, 0, idx, 2); }
-fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_vget(S, 0, idx, 4); }
-fn EFLSTORE_F64V2_PAIR(S, idx): i64 { return _rv_vput(S, 0, idx, 2); }
-fn EFLSTORE_F64V4_PAIR(S, idx): i64 { return _rv_vput(S, 0, idx, 4); }
-fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_vget(S, 2 * simd_ord, named_idx, 2); }
-fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_vget(S, 2 * simd_ord, named_idx, 4); }
+fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_vlocal(S, idx, 2); }
+fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_vlocal(S, idx, 4); }
+# A vector the statement before gathered in these registers is not in the frame (_lb_held).
+fn _rv_vlocal(S, idx, n): i64 {
+    _prov_read(idx);
+    if (_lb_held(S, idx) == 1) { return 0; }
+    return _rv_vget(S, 0, idx, n);
+}
+fn EFLSTORE_F64V2_PAIR(S, idx): i64 { _prov_kill(idx); return _rv_vput(S, 0, idx, 2); }
+fn EFLSTORE_F64V4_PAIR(S, idx): i64 { _prov_kill(idx); return _rv_vput(S, 0, idx, 4); }
+fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
+    _prov_read(named_idx);
+    return _rv_vget(S, 2 * simd_ord, named_idx, 2);
+}
+fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 {
+    _prov_read(named_idx);
+    return _rv_vget(S, 2 * simd_ord, named_idx, 4);
+}
 fn ESTOREPARM_F64V2(S, simd_ord, named_idx): i64 { return _rv_vput(S, 2 * simd_ord, named_idx, 2); }
 fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 { return _rv_vput(S, 2 * simd_ord, named_idx, 4); }
 
@@ -85,11 +97,15 @@ fn _rv_vop(S, fop, k, d, a, b): i64 {
 # that: a store before the branch and a second one behind the stub made f64v_scale 23% slower on the board.
 fn _rv_vnan(S, k, nk, d, a, b): i64 {
     var over = _rv_vasks(S, k, d);
+    _rv_vanew(S, k, nk, d, a, b);
+    return _rv_vpast(S, over);
+}
+fn _rv_vanew(S, k, nk, d, a, b): i64 {
     if (a != 11) { _rv_fmv(S, k, 11, a); }
     if (b != 12) { _rv_fmv(S, k, 12, b); }
     _rv_nan_site(S, nk);
     if (d != 10) { _rv_fmv(S, k, d, 10); }
-    return _rv_vpast(S, over);
+    return 0;
 }
 # The branch over what is written for a NaN in `d`: its place, for _rv_vpast.
 fn _rv_vasks(S, k, d): i64 {
@@ -111,6 +127,153 @@ fn _rv_vmuladd(S, k, d, a, b, x, y): i64 {
     _rv_vnan(S, k, k, 10, a, b);
     _rv_vnan(S, k, k, d, x, y);
     return _rv_vpast(S, over);
+}
+
+# ================================================================
+# Vector locals in place
+# ================================================================
+# The operands of `f32v4_mul(a, b)` and its result are vectors in the frame: no address is taken and no loop runs
+# (`_BACKEND_VEC_IN_PLACE`, parse/expr/intrin.cyr `_try_vec_direct`). A lane read from a vector local is one load, and
+# a vector that a fn builds lane by lane and returns is gathered where its result goes (`_BACKEND_VEC_BUILD`,
+# parse/expr/lanes.cyr `_lb_stmt`). CHANGELOG [6.8.2]
+fn _F64V_DISP(idx): i64 { return _rv_slot(idx); }
+fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return _rv_vdirect(S, op, dst_li, a_li, b_li, 2 - dbl, 16); }
+fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return _rv_vdirect(S, op, dst_li, a_li, b_li, 2 - dbl, 32); }
+# `by` bytes of lanes, up to four side by side, so that no instruction waits for the one before it: lane by lane, each
+# with a branch of its own, took 39% longer on the board for f32v8 and 15% for f64v2. `dst` is one of the operands or
+# lies clear of both, so nothing the first four lanes store is loaded for the next four.
+fn _rv_vdirect(S, op, dst_li, a_li, b_li, k, by): i64 {
+    _prov_read(a_li);
+    _prov_read(b_li);
+    _prov_kill(dst_li);
+    var da = _rv_slot(a_li);
+    var ra = _rv_vbase(S, da, 11);
+    if (ra != 8) { da = 0; }
+    var db = _rv_slot(b_li);
+    var rb = 0;
+    if (b_li != a_li) {
+        rb = _rv_vbase(S, db, 12);
+        if (rb != 8) { db = 0; }
+    }
+    var dr = _rv_slot(dst_li);
+    var rr = _rv_vbase(S, dr, 13);
+    if (rr != 8) { dr = 0; }
+    var w = _rv_vsize(k);
+    var g = by / w;
+    if (g > 4) { g = 4; }
+    var o = 0;
+    while (o < by) {
+        var i = 0;
+        while (i < g) { _rv_vfld(S, k, i, ra, da + o + i * w); i = i + 1; }
+        i = 0;
+        while (i < g && rb != 0) { _rv_vfld(S, k, 4 + i, rb, db + o + i * w); i = i + 1; }
+        _rv_vside(S, op, k, g, rb);
+        i = 0;
+        while (i < g) { _rv_fstore(S, 4 - k, 13 + i, rr, dr + o + i * w); i = i + 1; }
+        o = o + g * w;
+    }
+    return 0;
+}
+# The register the vector at `disp` from s0 is reached by: s0, or past an instruction's offset `rd`, which gets its
+# address once.
+fn _rv_vbase(S, disp, rd): i64 {
+    if (_rv_imm12(disp) == 1) { return 8; }
+    _rv_add(S, rd, 8, disp);
+    return rd;
+}
+# fa3 .. = ft0 .. <fop> ft4 .., `g` lanes, or <fop> ft0 .. again when `rb` is 0: one vector is both operands. t2 .. are
+# each result compared with itself. None of these is a register a stub writes, so the one branch over what is written
+# for a NaN asks all lanes at once, and behind it each lane is asked by itself.
+fn _rv_vside(S, fop, k, g, rb): i64 {
+    var b = 4;
+    if (rb == 0) { b = 0; }
+    var i = 0;
+    while (i < g) { EW(S, _rv_fopk(fop * 4, k, b + i, i, 7, 13 + i)); i = i + 1; }
+    i = 0;
+    while (i < g) { EW(S, _rv_fopk(0x50, k, 13 + i, 13 + i, 2, _rv_vtest(i))); i = i + 1; }
+    var l = 7;
+    i = 1;
+    while (i < g) {
+        EW(S, (l << 20) | (_rv_vtest(i) << 15) | (7 << 12) | (6 << 7) | 0x33);   # and t1, t<i + 2>, t2 (then t1)
+        l = 6;
+        i = i + 1;
+    }
+    var past = GCP(S);
+    EW(S, 0);
+    i = 0;
+    while (i < g) {
+        var over = GCP(S);
+        EW(S, 0);
+        _rv_vanew(S, k, k, 13 + i, i, b + i);
+        store32(_codebuf_base + over, _rv_b(1, _rv_vtest(i), 0, GCP(S) - over));   # bnez t<i + 2>, the next lane
+        i = i + 1;
+    }
+    return _rv_vpast(S, past);
+}
+fn _rv_vtest(i): i64 {   # t2, then t3 and up
+    if (i == 0) { return 7; }
+    return 27 + i;
+}
+# a0 = the `w` bytes at `disp` from s0, zero-extended: a lane of a vector local (`_lane_ld`). And back, 8 or 4 of them:
+# a lane's value, put by until every lane's is known.
+fn EVLANE_LD(S, disp, w): i64 { return _rv_load(S, _rv_width(w), 10, 8, disp); }
+fn EVLANE_ST(S, disp, w): i64 { return _rv_store(S, _rv_swidth(w), 10, 8, disp); }
+# fa0 and up = `n` lanes of `w` bytes, as a vector is returned: bit j of `z` says that lane j is 0, else its value is at
+# d[j] from s0. Two lanes of 4 bytes make one register. CHANGELOG [6.8.2]
+fn EVLANES(S, w, n, z, d): i64 {
+    var i = 0;
+    while (i < w * n / 8) {
+        if (w == 4) { _rv_vtwo(S, 10 + i, (z >> (2 * i)) & 3, load64(d + 16 * i), load64(d + 16 * i + 8)); }
+        elif (((z >> i) & 1) == 1) { _rv_vword(S, 10 + i, 0); }
+        else { _rv_fload(S, 3, 10 + i, 8, load64(d + 8 * i)); }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _rv_vword(S, fd, rs): i64 { return EW(S, _rv_fop(0x79, 0, rs, 0, fd)); }   # fmv.d.x
+# f register `fd` = the lane at `lo` and the one at `hi`, above it. Two that were put by side by side are one load.
+fn _rv_vtwo(S, fd, z, lo, hi): i64 {
+    if (z == 0 && hi == lo + 4) { return _rv_fload(S, 3, fd, 8, lo); }
+    var r = 0;
+    if ((z & 1) == 0) { _rv_load(S, 6, 6, 8, lo); r = 6; }   # lwu t1
+    if ((z & 2) == 0) {
+        _rv_load(S, 6, 7, 8, hi);                            # lwu t2
+        EW(S, 0x02039393);   # slli t2, t2, 32
+        if (r == 6) {
+            EW(S, 0x0063E3B3);   # or t2, t2, t1
+        }
+        r = 7;
+    }
+    return _rv_vword(S, fd, r);
+}
+# The same, every lane the low `w` bytes of a0.
+fn EVSPLAT(S, w, n): i64 {
+    var r = 10;
+    if (w == 4) {
+        EW(S, 0x02051313);   # slli t1, a0, 32
+        EW(S, 0x02035393);   # srli t2, t1, 32
+        EW(S, 0x00736333);   # or t1, t1, t2
+        r = 6;
+    }
+    var i = 0;
+    while (i < w * n / 8) { _rv_vword(S, 10 + i, r); i = i + 1; }
+    return 0;
+}
+# `by` bytes of fa0 and up stored at `disp` from s0.
+fn EVLANES_ST(S, disp, by): i64 {
+    var i = 0;
+    while (i < by) { _rv_fstore(S, 3, 10 + i / 8, 8, disp + i); i = i + 8; }
+    return 0;
+}
+# 1: fa0 and up hold vector local `li` already, for the `return` that reads it: its lanes were gathered right before. It
+# is nowhere else, so code between the two would be a wrong value: that is refused (aarch64/emit.cyr's twin).
+fn _lb_held(S, li): i64 {
+    if (_lb_ri < 0 || li != _lb_ri) { return 0; }
+    _lb_ri = 0 - 1;
+    if (_lb_cp != GCP(S) && _had_error == 0) {
+        ERR_MSG(S, "internal: code between a vector's last lane and its return", 58);
+    }
+    return 1;
 }
 
 # ================================================================

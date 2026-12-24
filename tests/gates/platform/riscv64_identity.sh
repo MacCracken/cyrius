@@ -26,7 +26,7 @@
 # mutant: wrong_flags src/backend/riscv64/fixup.cyr EMITELF "S64(O + 48, 0x0038004000000004);" => "S64(O + 48, 0x0038004000000005);" -> "image: e_flags"
 # mutant: wrong_word src/backend/riscv64/emit.cyr ESECURE_STD_FDS "EW(S, 0x02051863);   # bnez a0, next" => "EW(S, 0x02050863);   # bnez a0, next" -> "words: src/backend/riscv64/emit.cyr ESECURE_STD_FDS: word 31 is 0x02050863"
 # mutant: silent_emitter src/backend/riscv64/emit.cyr - "{ return _rv_declined(\"ESWITCH_DISPATCH_TABLE\"); }" => "{ return 0; }" -> "nothing: ESWITCH_DISPATCH_TABLE writes nothing"
-# mutant: names_a_neighbour src/backend/riscv64/emit.cyr - "{ return _rv_declined(\"EVLANES_ST\"); }" => "{ return _rv_declined(\"EVLANES\"); }" -> "nothing: EVLANES_ST calls itself EVLANES"
+# mutant: names_a_neighbour src/backend/riscv64/emit.cyr - "{ return _rv_declined(\"EFREG_SAVES\"); }" => "{ return _rv_declined(\"EFREG_PATCH\"); }" -> "nothing: EFREG_SAVES calls itself EFREG_PATCH"
 # mutant: said_and_passed src/backend/riscv64/emit.cyr _rv_unwritten_say "    if (_rv_uw_need == 1 && _syntax_only == 0) { _had_error = 1; }\n" => "" -> "named: rc 0"
 # mutant: said_twice src/backend/riscv64/emit.cyr _rv_unwritten_say " && _rv_uw_seen(said, name) == 0" => "" -> "errors for several uses of one emitter"
 # mutant: beside_the_errors src/backend/riscv64/emit.cyr _rv_unwritten_say "if (_had_error == 0 && _syntax_only == 0)" => "if (_syntax_only == 0)" -> "named: a program with an error of its own"
@@ -155,7 +155,7 @@ while read -r f _; do grep -qx "$f" "$T/none" || bad "nothing: $f is listed as w
 sed -n 's/^fn \([A-Za-z0-9_]*\)(.*_rv_\(unwritten(S, \|declined(\)"\([A-Za-z0-9_]*\)").*/\1 \3/p' $B/*.cyr > "$T/self"
 NS=$(wc -l < "$T/self" | tr -d ' ')
 while read -r f s; do [ "$f" = "$s" ] || bad "nothing: $f calls itself $s"; done < "$T/self"
-[ "$NS" -ge 10 ] || bad "nothing: only $NS functions that name themselves were read (floor 10)"
+[ "$NS" -ge 8 ] || bad "nothing: only $NS functions that name themselves were read (floor 8)"
 [ "$GATE_FAILS" = "$r0" ] && ok "nothing: $NN functions write nothing, each with its reason; $NS that are not written or declined name themselves"
 
 # ── named ────────────────────────────────────────────────────────────────────────────────────

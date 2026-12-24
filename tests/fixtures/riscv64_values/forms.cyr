@@ -1,0 +1,258 @@
+# riscv64_values.sh: vector locals worked on in place, for each operation of each lane width over 16 and 32 bytes: dst a
+# place of its own, the left operand, the right one, and one vector as both; numbers alone and numbers among NaNs; in
+# slots past what an instruction's offset holds, and beside a struct returned through a pointer. Then an inlined fn that
+# writes its vector parameter and reads it again, lanes of 1, 2, 4 and 8 bytes read through one, and vectors that a fn
+# builds lane by lane: a written 0 in each place, one value in every lane with more above it, values that are
+# expressions, one build inside another, over a `defer`. Prints eight bytes a value; exits 42. CHANGELOG [6.8.2]
+include "lib/syscalls.cyr"
+include "lib/simd.cyr"
+var buf: i64[4096];
+var used = 0;
+fn flush(): i64 { syscall(1, 1, &buf, used * 8); used = 0; return 0; }
+fn say(v): i64 {
+    buf[used] = v;
+    used = used + 1;
+    if (used == 4096) { flush(); }
+    return 0;
+}
+fn say2(p): i64 { say(load64(p)); return say(load64(p + 8)); }
+fn say4(p): i64 { say2(p); return say2(p + 16); }
+var seed = 88172645463325252;
+fn rnd(): i64 { seed = seed ^ (seed << 13); seed = seed ^ (seed >> 7); seed = seed ^ (seed << 17); return seed; }
+
+var edge: i64[16] = { 0, 0x8000000000000000, 0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000123,
+    0xFFF8000000000456, 0x7FF0000000000789, 0xFFF4123460000000, 0x3FF0000000000000, 0xBFF0000000000000, 1,
+    0x800FFFFFFFFFFFFF, 0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF, 0x0010000000000000, 0x4330000000000001 };
+var edge32: i64[16] = { 0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00123, 0xFFC00456, 0x7F800001, 0xFFA00789,
+    0x3F800000, 0xBF800000, 1, 0x807FFFFF, 0x7F7FFFFF, 0xFF7FFFFF, 0x00800000, 0x4B000001 };
+# Two operands of 32 bytes. A lane is a number between 2^-8 and 2^8, or an edge: none of them (`mix` 0), one in four, or
+# every second one.
+var ops: u8[64];
+fn fill(size, mix): i64 {
+    for (var i = 0; i < 64; i = i + size) {
+        var r = rnd();
+        var e = (r >> 50) & 15;
+        var odd = 0;
+        if (mix == 1) { if (((r >> 40) & 3) == 0) { odd = 1; } }
+        if (mix == 2) { if (((r >> 40) & 1) == 0) { odd = 1; } }
+        if (size == 8) {
+            var v = ((0x3F7 + ((r >> 56) & 15)) << 52) | (r & 0x800FFFFFFFFFFFFF);
+            if (odd == 1) { v = edge[e]; }
+            store64(&ops + i, v);
+        } else {
+            var s = ((0x77 + ((r >> 56) & 15)) << 23) | (r & 0x807FFFFF);
+            if (odd == 1) { s = edge32[e]; }
+            store32(&ops + i, s);
+        }
+    }
+    return 0;
+}
+
+# ── one operation, three vector locals ──
+fn d2(): i64 {
+    var a: f64v2; var b: f64v2; var r: f64v2;
+    memcpy_(&a, &ops, 16); memcpy_(&b, &ops + 32, 16);
+    f64v_add(&r, &a, &b, 2); say2(&r);
+    f64v_sub(&r, &a, &b, 2); say2(&r);
+    f64v_mul(&r, &a, &b, 2); say2(&r);
+    f64v_div(&r, &a, &b, 2); say2(&r);
+    f64v_sub(&r, &b, &b, 2); say2(&r);
+    f64v_div(&a, &a, &b, 2); say2(&a);
+    f64v_sub(&b, &a, &b, 2); say2(&b);
+    f64v_mul(&b, &b, &b, 2);
+    return say2(&b);
+}
+fn d4(): i64 {
+    var a: f64v4; var b: f64v4; var r: f64v4;
+    memcpy_(&a, &ops, 32); memcpy_(&b, &ops + 32, 32);
+    f64v_add(&r, &a, &b, 4); say4(&r);
+    f64v_sub(&r, &a, &b, 4); say4(&r);
+    f64v_mul(&r, &a, &b, 4); say4(&r);
+    f64v_div(&r, &a, &b, 4); say4(&r);
+    f64v_sub(&r, &b, &b, 4); say4(&r);
+    f64v_div(&a, &a, &b, 4); say4(&a);
+    f64v_sub(&b, &a, &b, 4); say4(&b);
+    f64v_mul(&b, &b, &b, 4);
+    return say4(&b);
+}
+fn s4(): i64 {
+    var a: f32v4; var b: f32v4; var r: f32v4;
+    memcpy_(&a, &ops, 16); memcpy_(&b, &ops + 32, 16);
+    f32v_add(&r, &a, &b, 4); say2(&r);
+    f32v_sub(&r, &a, &b, 4); say2(&r);
+    f32v_mul(&r, &a, &b, 4); say2(&r);
+    f32v_sub(&r, &b, &b, 4); say2(&r);
+    f32v_mul(&a, &a, &b, 4); say2(&a);
+    f32v_sub(&b, &a, &b, 4); say2(&b);
+    f32v_add(&b, &b, &b, 4);
+    return say2(&b);
+}
+fn s8(): i64 {
+    var a: f32v8; var b: f32v8; var r: f32v8;
+    memcpy_(&a, &ops, 32); memcpy_(&b, &ops + 32, 32);
+    f32v_add(&r, &a, &b, 8); say4(&r);
+    f32v_sub(&r, &a, &b, 8); say4(&r);
+    f32v_mul(&r, &a, &b, 8); say4(&r);
+    f32v_sub(&r, &b, &b, 8); say4(&r);
+    f32v_mul(&a, &a, &b, 8); say4(&a);
+    f32v_sub(&b, &a, &b, 8); say4(&b);
+    f32v_add(&b, &b, &b, 8);
+    return say4(&b);
+}
+fn memcpy_(d, s, n): i64 { for (var i = 0; i < n; i = i + 8) { store64(d + i, load64(s + i)); } return 0; }
+
+# The operands on both sides of 2 KiB from the frame pointer, the result past them; the struct's pointer lies in the
+# first slot.
+struct Six { w: i64[6]; }
+fn far_(k): Six {
+    var a: f32v8;
+    var c: f64v4;
+    memcpy_(&a, &ops, 32);
+    memcpy_(&c, &ops, 32);
+    var room: i64[260];
+    var b: f32v8;
+    var d: f64v4;
+    memcpy_(&b, &ops + 32, 32);
+    memcpy_(&d, &ops + 32, 32);
+    var r: f32v8;
+    var t: f64v4;
+    room[0] = k;
+    room[259] = k + 1;
+    f32v_sub(&r, &a, &b, 8);
+    f64v_sub(&t, &d, &c, 4);
+    say4(&r); say4(&t);
+    f32v_mul(&a, &r, &a, 8);
+    f64v_mul(&d, &d, &d, 4);
+    say4(&a); say4(&d);
+    var p: f32v4 = f32v4_make(load32(&r + 28), k, load32(&a + 4), room[259]);
+    var q: f64v2 = pair_(k + 5, room[0]);
+    say2(&p); say2(&q);
+    var s: Six;
+    s.w[0] = load64(&t + 24);
+    s.w[1] = load32(&r + 20);
+    s.w[2] = load16(&r + 30);
+    s.w[3] = load8(&a + 31);
+    s.w[4] = room[0];
+    s.w[5] = room[259];
+    return s;
+}
+
+# ── a vector parameter of an inlined fn, read in the caller's variable until it is written ──
+#inline
+fn whole(a: f64v2, b: f64v2): f64v2 { var r: f64v2; a = b; f64v_add(&r, &a, &b, 2); return r; }
+#inline
+fn right_(a: f64v4, b: f64v4): f64v4 { var r: f64v4; b = a; f64v_mul(&r, &a, &b, 4); return r; }
+#inline
+fn by_builtin(a: f32v4, b: f32v4): f32v4 { f32v_add(&a, &a, &b, 4); f32v_mul(&a, &a, &b, 4); return a; }
+#inline
+fn unwritten(a: f32v4, b: f32v4): f32v4 { var r: f32v4; f32v_sub(&r, &a, &b, 4); f32v_mul(&r, &r, &a, 4); return r; }
+#inline
+fn lane_after(v: f64v2, w: f64v2): i64 { var x = load64(&v + 8); v = w; return x ^ (load64(&v + 8) << 1); }
+#inline
+fn lanes(v: f64v4): i64 {
+    return load64(&v + 24) ^ (load32(&v + 12) << 9) ^ (load16(&v + 14) << 5) ^ (load8(&v + 7) << 3) ^ load64(&v);
+}
+#inline
+fn lanes32(v: f32v4): i64 { return load32(&v) + load32(&v + 12) * 3 + load16(&v + 6) * 5 + load8(&v + 11) * 7; }
+
+fn params(): i64 {
+    var a: f64v2; var b: f64v2; var c: f64v4; var d: f64v4; var e: f32v4; var f: f32v4;
+    memcpy_(&a, &ops, 16); memcpy_(&b, &ops + 16, 16);
+    memcpy_(&c, &ops, 32); memcpy_(&d, &ops + 32, 32);
+    memcpy_(&e, &ops, 16); memcpy_(&f, &ops + 32, 16);
+    var r: f64v2 = whole(a, b); say2(&r); say2(&a);
+    r = whole(whole(b, a), b); say2(&r); say2(&b);
+    var s: f64v4 = right_(c, d); say4(&s); say4(&d);
+    s = right_(d, right_(d, c)); say4(&s); say4(&c);
+    var t: f32v4 = by_builtin(e, f); say2(&t); say2(&e);
+    t = unwritten(e, by_builtin(f, e)); say2(&t); say2(&f);
+    t = unwritten(e, e); say2(&t);
+    say(lane_after(a, b)); say(lane_after(b, b));
+    say(lanes(c)); say(lanes32(f)); say2(&a);
+    r = f64v2_add(f64v2_mul(a, b), f64v2_sub(b, a)); say2(&r);
+    s = f64v4_sub(f64v4_mul(c, d), c); say4(&s);
+    t = f32v4_mul(f32v4_add(e, f), f32v4_sub(e, f));
+    return say2(&t);
+}
+
+# ── a vector that a fn builds lane by lane ──
+fn pair_(x, y): f64v2 { var v: f64v2; store64(&v, x); store64(&v + 8, y); return v; }
+fn high(x): f64v2 { var v: f64v2; store64(&v, 0); store64(&v + 8, x); return v; }
+fn low(x): f64v2 { var v: f64v2; store64(&v, x); store64(&v + 8, 0); return v; }
+fn none(): f64v4 { var v: f64v4; store64(&v, 0); store64(&v + 8, 0); store64(&v + 16, 0); store64(&v + 24, 0); return v; }
+fn four_(x, y): f64v4 {
+    var v: f64v4;
+    store64(&v, x + y); store64(&v + 8, 0); store64(&v + 16, rnd()); store64(&v + 24, y);
+    return v;
+}
+#inline
+fn quad(x, y, z, w): f32v4 {
+    var v: f32v4;
+    store32(&v, x); store32(&v + 4, y); store32(&v + 8, z); store32(&v + 12, w);
+    return v;
+}
+fn sums(x, y): f32v4 {
+    var v: f32v4;
+    store32(&v, x + y); store32(&v + 4, x * y); store32(&v + 8, rnd()); store32(&v + 12, x - y);
+    return v;
+}
+fn eight_(x, y): f32v8 {
+    var v: f32v8;
+    store32(&v, x); store32(&v + 4, y); store32(&v + 8, 0); store32(&v + 12, x + y);
+    store32(&v + 16, y); store32(&v + 20, 0); store32(&v + 24, 0); store32(&v + 28, 0);
+    return v;
+}
+fn all8(x): f32v8 {
+    var v: f32v8;
+    store32(&v, x); store32(&v + 4, x); store32(&v + 8, x); store32(&v + 12, x);
+    store32(&v + 16, x); store32(&v + 20, x); store32(&v + 24, x); store32(&v + 28, x);
+    return v;
+}
+fn over(x, y): f64v4 {
+    defer { d4(); s8(); }
+    var v: f64v4;
+    store64(&v, y); store64(&v + 8, x + 1); store64(&v + 16, x); store64(&v + 24, y ^ x);
+    return v;
+}
+fn over_all(x): f32v4 {
+    defer { s4(); }
+    var v: f32v4;
+    store32(&v, x); store32(&v + 4, x); store32(&v + 8, x); store32(&v + 12, x);
+    return v;
+}
+fn builds(x, y): i64 {
+    var a: f64v2 = pair_(x, y); say2(&a);
+    a = high(x); say2(&a);
+    a = low(y); say2(&a);
+    a = pair_(load64(&a), load64(&a + 8) + 1); say2(&a);
+    var b: f64v4 = none(); say4(&b);
+    b = four_(x, y); say4(&b);
+    b = over(x, y); say4(&b);
+    b = f64v4_splat(y); say4(&b);
+    b = f64v4_make(0, x, f64v2_hi(pair_(y, x)), 0); say4(&b);
+    a = f64v2_splat(x); say2(&a);
+    var c: f32v4 = quad(x, y, 0, x + y); say2(&c);
+    c = quad(0, x, 0, y); say2(&c);
+    c = quad(x, 0, y, 0); say2(&c);
+    c = quad(0, 0, x, 0); say2(&c);
+    c = quad(0, 0, 0, 0); say2(&c);
+    c = quad(rnd(), rnd(), lanes32(quad(x, y, x, 0)), lanes32(sums(y, x))); say2(&c);
+    c = sums(x, y); say2(&c);
+    c = f32v4_splat(x); say2(&c);
+    c = over_all(y); say2(&c);
+    var d: f32v8 = eight_(x, y); say4(&d);
+    d = all8(y);
+    return say4(&d);
+}
+
+fn main(): i64 {
+    for (var i = 0; i < 180; i = i + 1) {
+        fill(8, i % 3); d2(); d4(); params();
+        fill(4, i % 3); s4(); s8(); params();
+        if (i % 9 == 0) { var t: Six = far_(i); for (var k = 0; k < 6; k = k + 1) { say(t.w[k]); } }
+        builds(rnd(), rnd());
+    }
+    flush();
+    return 42;
+}
+syscall(60, main());

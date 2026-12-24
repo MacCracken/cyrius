@@ -20,7 +20,7 @@
 # 1082130432)" — i.e. 3.0f where 4.0f is correct — and scores 4 passed / 2 failed. Without that
 # demonstration the invalidation would be untested machinery.
 #
-# ⭐ WHY crossos/. The provenance redirect is x86's and, since 6.8.2, aarch64's (cx and riscv64 keep the
+# ⭐ WHY crossos/. The provenance redirect is x86's and, since 6.8.2, aarch64's and riscv64's (cx keeps the
 # copy-and-reload form), each written in its backend's own words, so the hosts run DIFFERENT CODE for the
 # same source and must agree on every answer. That is exactly what this bucket exists to catch, and it is
 # how `.62`'s ymm-on-a-non-AVX2 host was found. The controls also pin the thing a redirect could break in

@@ -123,7 +123,48 @@ fn nans(): i64 {
     return assert_eq(load32(&d + 4), 0x7FC00456, "f32v8_fma, b and c NaNs: b's");
 }
 
+# A value form on vector locals may ask all of its lanes at once whether one is a NaN (riscv64). A NaN in one lane
+# alone, in each lane in turn, is that lane's, quieted, and the others are the numbers they are. On every target.
+fn one_lane(): i64 {
+    var a: f32v8; var b: f32v8; var c: f32v4; var d: f32v4; var e: f64v4; var f: f64v4;
+    var wide = 0;
+    var narrow = 0;
+    var doubled = 0;
+    for (var i = 0; i < 8; i = i + 1) {
+        for (var j = 0; j < 8; j = j + 1) { store32(&a + 4 * j, 0x3F800000); store32(&b + 4 * j, 0x40000000); }
+        for (var j = 0; j < 4; j = j + 1) {
+            store32(&c + 4 * j, 0x40000000);
+            store32(&d + 4 * j, 0x3F800000);
+            store64(&e + 8 * j, 0x4000000000000000);
+            store64(&f + 8 * j, 0x3FF0000000000000);
+        }
+        store32(&b + 4 * i, 0x7F800123);
+        store32(&c + 4 * (i & 3), 0xFF800456);
+        store64(&e + 8 * (i & 3), 0xFFF0000000000789);
+        f32v_add(&a, &a, &b, 8);
+        c = f32v4_sub(c, d);
+        f = f64v4_mul(f, e);
+        for (var j = 0; j < 8; j = j + 1) {
+            if (j == i) { wide = wide + (load32(&a + 4 * j) == 0x7FC00123); }
+            else { wide = wide + (load32(&a + 4 * j) == 0x40400000); }
+        }
+        for (var j = 0; j < 4; j = j + 1) {
+            if (j == (i & 3)) {
+                narrow = narrow + (load32(&c + 4 * j) == 0xFFC00456);
+                doubled = doubled + (load64(&f + 8 * j) == 0xFFF8000000000789);
+            } else {
+                narrow = narrow + (load32(&c + 4 * j) == 0x3F800000);
+                doubled = doubled + (load64(&f + 8 * j) == 0x4000000000000000);
+            }
+        }
+    }
+    assert_eq(wide, 64, "f32v8, a NaN in one lane alone");
+    assert_eq(narrow, 32, "f32v4, a NaN in one lane alone");
+    return assert_eq(doubled, 32, "f64v4, a NaN in one lane alone");
+}
+
 alloc_init();
+one_lane();
 doubles();
 singles();
 roundings();

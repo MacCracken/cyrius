@@ -20,7 +20,12 @@
 #              lanes.cyr   every batch verb, 0 to 17 lanes and a count below 0, dst one of the sources or not (its x86_64
 #                          kernels need a CPU with AVX2 and FMA; without them this program is a SKIP by name)
 #              vectors.cyr vectors as arguments at all eight ordinals and as results, over a `defer` too
-#   base     no instruction of the last two programs is a vector one or a compressed one: every riscv64 Linux runs them
+#              forms.cyr   vector locals worked on in place: an operation on three of them, dst one of the sources or not,
+#                          an inlined fn's vector parameter read before and after a write, single lanes read, and vectors
+#                          built lane by lane
+#   base     no instruction of the last three programs is a vector one or a compressed one: every riscv64 Linux runs them
+#   direct   a turn of two products through value forms runs no loop: 1,000 turns execute at most 105,000 instructions,
+#            two thirds of the 157,506 they took through the batch verbs' loops. qemu counts them
 #   folded   a program whose one float operation the compiler works out itself, and takes the code of back, carries no
 #            stub that makes a NaN
 #
@@ -64,6 +69,16 @@
 # mutant: byte_dot_unsigned src/backend/riscv64/vector.cyr EMIT_IVEC_DP8 "EW(S, 0x0005051B);" => "EW(S, 0x00000013);" -> "run: lanes"
 # mutant: shift_count_unwrapped src/backend/riscv64/vector.cyr EMIT_IVEC_SHIFT "EW(S, _rv_i(0x13, 7, 13, 13, 8 * w - 1));" => "" -> "run: lanes"
 # mutant: a_vector_instruction src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "    _rv_mv(S, 12, 13);\n" => "    _rv_mv(S, 12, 13);\n    EW(S, 0x02A00057);   # vadd.vv v0, v10, v0\n" -> "base:"
+# mutant: written_parameter_read_stale src/backend/riscv64/emit.cyr EFLSTORE "_prov_kill(idx); " => "" -> "run: forms"
+# mutant: second_half_from_the_first src/backend/riscv64/vector.cyr _rv_vdirect "_rv_vfld(S, k, i, ra, da + o + i * w);" => "_rv_vfld(S, k, i, ra, da + i * w);" -> "run: forms"
+# mutant: one_lane_asked_for_a_nan src/backend/riscv64/vector.cyr _rv_vside "EW(S, (l << 20) | (_rv_vtest(i) << 15)" => "EW(S, (l << 20) | (_rv_vtest(0) << 15)" -> "run: forms"
+# mutant: right_nan_of_a_lane_first src/backend/riscv64/vector.cyr _rv_vside "_rv_vanew(S, k, k, 13 + i, i, b + i);" => "_rv_vanew(S, k, k, 13 + i, b + i, i);" -> "run: forms"
+# mutant: far_vector_twice_as_far src/backend/riscv64/vector.cyr _rv_vdirect "    if (ra != 8) { da = 0; }\n" => "" -> "run: forms"
+# mutant: gathered_and_loaded src/backend/riscv64/vector.cyr _lb_held "    return 1;\n}" => "    return 0;\n}" -> "run: forms"
+# mutant: upper_lane_dropped src/backend/riscv64/vector.cyr _rv_vtwo "        r = 7;\n" => "" -> "run: forms"
+# mutant: splat_with_what_is_above src/backend/riscv64/vector.cyr EVSPLAT "    if (w == 4) {" => "    if (w == 5) {" -> "run: forms"
+# mutant: lane_sign_extended src/backend/riscv64/vector.cyr EVLANE_LD "_rv_width(w)" => "_rv_width(0 - w)" -> "run: forms"
+# mutant: kernel_again src/backend/riscv64/emit.cyr - "var _BACKEND_VEC_IN_PLACE = 1;" => "var _BACKEND_VEC_IN_PLACE = 0;" -> "direct:"
 # CHANGELOG [6.8.2]
 #
 # Exit 77 = could not run (no qemu-riscv64, or no AVX2 and FMA for lanes.cyr), named.
@@ -131,15 +146,16 @@ pairs 6008
 scalar 395072
 lanes 1802352 avx2 fma
 vectors 9928
+forms 459200
 LIST
 nf=$(find "$F" -name '*.cyr' | wc -l | tr -d ' ')
 [ "$np" = "$nf" ] || bad "run: $nf programs in $F, and $np of them run here"
 
 # ── base ──
-# The code segment from behind the headers on, word by word: neither program has a string there. A compressed
+# The code segment from behind the headers on, word by word: none of the programs has a string there. A compressed
 # instruction is one whose two low bits are not 11; a vector one has the opcode 57, or a float load's or store's (07,
 # 27) with a width that is neither 4 bytes nor 8.
-for p in lanes vectors; do
+for p in lanes vectors forms; do
     [ -s "$T/$p.plain" ] || continue   # skipped, or red above
     size=$(od -An -v -tu8 -j96 -N8 "$T/$p.plain" | tr -d ' ')
     od -An -v -tx4 -w4 -j176 -N$((size - 176)) "$T/$p.plain" | tr -d ' ' > "$T/i"
@@ -149,6 +165,31 @@ for p in lanes vectors; do
     [ "$a $b" = "0 0" ] && [ "$n" -ge 10000 ] && ok "base: $p: $n instructions, none compressed, none a vector's" \
         || bad "base: $p: of $n instructions (floor 10000) $a are compressed and $b a vector's: $(grep -m1 -E '[^37bf]$|[5d]7$|^.{4}[^23ab].[028a]7$' "$T/i" || true)"
 done
+
+# ── direct ──
+# qemu writes a line for each instruction it runs, one to a block.
+turns() {   # turns <what> <exit> <ceiling>: the program on stdin, for riscv64, runs at most <ceiling> instructions
+    rc=0; "$T/rv" > "$T/turns" 2> "$T/m.err" || rc=$?
+    chmod +x "$T/turns"
+    rq=0; timeout 60 qemu-riscv64 -one-insn-per-tb -d exec,nochain -D "$T/turns.log" "$T/turns" > /dev/null 2>&1 || rq=$?
+    n=$(grep -c '^Trace' "$T/turns.log" || true)
+    if [ "$rc $rq" = "0 $2" ] && [ "$n" -ge 20000 ] && [ "$n" -le "$3" ]; then ok "direct: $1: $n instructions, at most $3"
+    else bad "direct: $1: compile $rc, exit $rq, $n instructions, want exit $2 and at most $3: $(grep -m1 '^error' "$T/m.err" || true)"; fi
+    rm -f "$T/turns.log"
+}
+turns "1,000 turns of two products" 50 105000 <<'CYR'
+include "lib/simd.cyr"
+fn vm(a: f32v4, b: f32v4): f32v4 { var c: f32v4 = f32v4_mul(a, b); return c; }
+fn vd(a: f64v2, b: f64v2): f64v2 { var c: f64v2 = f64v2_mul(a, b); return c; }
+fn main(): i64 {
+    var x: f32v4 = f32v4_splat(0x3F800000);
+    var p: f64v2 = f64v2_make(0x3FF0000000000000, 0x3FF0000000000000);
+    var i = 0;
+    while (i < 1000) { x = vm(x, x); p = vd(p, p); i = i + 1; }
+    return (load32(&x) >> 23) + (load64(&p) >> 52) - 1100;
+}
+syscall(60, main());
+CYR
 
 # ── folded ──
 # A stub is the one place that returns by `jr t0`. The control is the same program with an operation left to run.

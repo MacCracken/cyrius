@@ -115,7 +115,7 @@ awk -F' [|] ' 'NR == FNR { w[$1] = $2; a[$1] = $3; o[++n] = $1; next }
        s[$1] = 1 }
      END { for (i = 1; i <= n; i++) if (!(o[i] in s)) print o[i] ": the harness has no such row" }' "$T/table" "$T/got" > "$T/diff"
 while IFS= read -r l; do bad "words: $l"; done < "$T/diff"
-[ "$NR_" -ge 394 ] || bad "words: only $NR_ rows in $TABLE (floor 394)"
+[ "$NR_" -ge 423 ] || bad "words: only $NR_ rows in $TABLE (floor 423)"
 [ "$GATE_FAILS" = "$r0" ] && ok "words: $NR_ rows, each the table's"
 if command -v llvm-mc > /dev/null 2>&1; then
     { echo '.option norelax'; cut -d'|' -f3 "$T/table" | sed 's/^ //' | grep -vx -- '-' | tr ';' '\n' | sed 's/^ *//'; } > "$T/t.s"
@@ -124,7 +124,7 @@ if command -v llvm-mc > /dev/null 2>&1; then
     # `# encoding: [0x13,0x05,0x00,0x00]`, the low byte first; `.word 0` is data and has none.
     sed -n 's/.*encoding: \[0x\(..\),0x\(..\),0x\(..\),0x\(..\)\].*/\4\3\2\1/p; s/^[[:space:]]*\.word[[:space:]]*0$/00000000/p' "$T/t.enc" | tr 'a-f' 'A-F' > "$T/t.got"
     NW=$(wc -l < "$T/t.want" | tr -d ' ')
-    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 2300 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
+    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 2770 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
     else bad "words: the table's words are not its assembly's: llvm-mc rc $rc, $(diff "$T/t.want" "$T/t.got" | sed -n 2p) $(head -1 "$T/t.err")"; fi
 else
     echo "  note: no llvm-mc, so the table's words were not assembled again"
@@ -150,6 +150,7 @@ no k 1 "a condition with no branch" "riscv64 has no branch for the condition 135
 no l 1 "a frame past 2 GiB" "2147483664 does not fit the 2 GiB a frame may take"
 no n 1 "a comparison that is none" "23 does not fit a comparison's operator, 17 to 22"
 no o 1 "a float literal's reload with no room" "the float literal at code offset 0 has no room for its reload"
+no q 3 "code between a vector's last lane and its return" "internal: code between a vector's last lane and its return"
 no p 1 "a NaN's call nothing patched" "1 call(s) for a NaN reached FIXUP unpatched: this driver never called ENAN_STUBS"
 rc=0; printf m | "$T/words" > /dev/null 2>&1 || rc=$?
 [ "$rc" = 4 ] && ok "refused: a redefined fn's old entry with no room for the jump" || bad "refused: a redefined fn's old entry with no room: exit $rc, want 4"

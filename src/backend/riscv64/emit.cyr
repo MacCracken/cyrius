@@ -31,8 +31,8 @@ var _BACKEND_WORD_CODE = 1;
 var _BACKEND_HALF_NOP = 0x0001;  # c.nop: no instruction written here has 2 bytes, but a block's raw ones may
 var _BACKEND_RETPTR_REG = 0;     # a0: the hidden pointer is integer argument 0 (lp64d), as on x86_64
 var _BACKEND_F64_IN_FP = 0;      # a0
-var _BACKEND_VEC_IN_PLACE = 0;
-var _BACKEND_VEC_BUILD = 0;
+var _BACKEND_VEC_IN_PLACE = 1;
+var _BACKEND_VEC_BUILD = 1;
 var _BACKEND_JUMP_TABLE = 0;
 var _BACKEND_REGALLOC = 0;
 var _BACKEND_CORO = 0;
@@ -564,27 +564,33 @@ fn _rv_store_odd(S, w): i64 {
 # ================================================================
 # Slot `idx`, from s0. A fn that returns a struct through a pointer keeps that pointer in the first slots
 # (`_cur_fn_ret_stash` bytes).
+#
+# An inlined fn reads a vector parameter in the caller's variable for as long as its slot is that vector's copy
+# (parse/state.cyr `_prov_src`), so every store to a slot says so, `_prov_kill`. A load says `_prov_read`, which keeps
+# the copy; here it is always kept (EPROV_HARVEST, backend/common/foreign_shims.cyr). CHANGELOG [6.8.2]
 fn _rv_slot(idx): i64 {
     var disp = 0 - (idx + 1) * 8;
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     return disp;
 }
-fn EFLLOAD(S, idx): i64 { return _rv_ld(S, 10, 8, _rv_slot(idx)); }
-fn EFLSTORE(S, idx): i64 { return _rv_sd(S, 10, 8, _rv_slot(idx)); }
-fn EFLLOAD_W(S, idx, width): i64 { return _rv_load(S, _rv_width(width), 10, 8, _rv_slot(idx)); }
-fn EFLSTORE_W(S, idx, width): i64 { return _rv_store(S, _rv_swidth(width), 10, 8, _rv_slot(idx)); }
-fn EFLADDR(S, lli): i64 { return _rv_add(S, 10, 8, _rv_slot(lli)); }
-fn EFLADDR_X1(S, lli): i64 { return _rv_add(S, 11, 8, _rv_slot(lli)); }
+fn EFLLOAD(S, idx): i64 { _prov_read(idx); return _rv_ld(S, 10, 8, _rv_slot(idx)); }
+fn EFLSTORE(S, idx): i64 { _prov_kill(idx); return _rv_sd(S, 10, 8, _rv_slot(idx)); }
+fn EFLLOAD_W(S, idx, width): i64 { _prov_read(idx); return _rv_load(S, _rv_width(width), 10, 8, _rv_slot(idx)); }
+fn EFLSTORE_W(S, idx, width): i64 { _prov_kill(idx); return _rv_store(S, _rv_swidth(width), 10, 8, _rv_slot(idx)); }
+fn EFLADDR(S, lli): i64 { _prov_read(lli); return _rv_add(S, 10, 8, _rv_slot(lli)); }
+fn EFLADDR_X1(S, lli): i64 { _prov_read(lli); return _rv_add(S, 11, 8, _rv_slot(lli)); }
 fn ELOAD_LOCAL_ADDR(S, adisp): i64 { return _rv_add(S, 10, 8, adisp); }   # by its distance from s0
 # A pair that a fn returns in a0 and a1 (a struct of 9 to 16 bytes, a `Str`, a `dyn`) from slot `idx`, its low word
 # there and its high one at +8, and into it. The high word goes to a2 as well: `var a, b = f();` and `rethi()` read a
 # second value there (EMOVRA_RDX). CHANGELOG [6.8.2]
 fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
+    _prov_read(idx);
     _rv_ld(S, 10, 8, _rv_slot(idx));
     _rv_ld(S, 11, 8, _rv_slot(idx) + 8);
     return _rv_mv(S, 12, 11);
 }
 fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 {
+    _prov_kill(idx);
     _rv_sd(S, 10, 8, _rv_slot(idx));
     return _rv_sd(S, 11, 8, _rv_slot(idx) + 8);
 }
@@ -914,15 +920,6 @@ fn EFREG_PATCH(S, lo, hi, nslot): i64 { return _rv_declined("EFREG_PATCH"); }
 fn EFREG_SAVES(S, k, base): i64 { return _rv_declined("EFREG_SAVES"); }
 fn EFREG_IS_STORE(S, at): i64 { return _rv_declined("EFREG_IS_STORE"); }
 fn EFREG_PRNAME(reg): i64 { return _rv_declined("EFREG_PRNAME"); }
-# `_BACKEND_VEC_IN_PLACE` 0, `_BACKEND_VEC_BUILD` 0.
-fn _F64V_DISP(idx): i64 { return _rv_declined("_F64V_DISP"); }
-fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return _rv_declined("EMIT_VEC_DIRECT"); }
-fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return _rv_declined("EMIT_VEC_DIRECT2"); }
-fn EVLANE_LD(S, disp, w): i64 { return _rv_declined("EVLANE_LD"); }
-fn EVLANE_ST(S, disp, w): i64 { return _rv_declined("EVLANE_ST"); }
-fn EVLANES(S, w, n, z, d): i64 { return _rv_declined("EVLANES"); }
-fn EVLANES_ST(S, disp, by): i64 { return _rv_declined("EVLANES_ST"); }
-fn EVSPLAT(S, w, n): i64 { return _rv_declined("EVSPLAT"); }
 # `_BACKEND_JUMP_TABLE` 0, `_BACKEND_RETPTR_REG` 0, and a Windows exit's argument.
 fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 { return _rv_declined("ESWITCH_DISPATCH_PRE"); }
 fn ESWITCH_DISPATCH_TABLE(S, range): i64 { return _rv_declined("ESWITCH_DISPATCH_TABLE"); }
