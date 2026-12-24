@@ -246,7 +246,7 @@ fn _win_mode_switches_restore(saved): i64 {
 # _cc_cx to a runnable path. Returns 0 on success, 1 on failure.
 fn _ensure_cc_cx(): i64 {
     if (_cc_cx != 0) { if (file_exists(_cc_cx) == 1) { return 0; } }
-    var cc = current_cc();
+    var cc = _cc_default();   # as `_ensure_cxvm`
     if (cc == 0) { _err("cycc not found — cannot build the cx compiler"); return 1; }
     if (file_exists(cc) == 0) { _err_ctx("compiler not found", cc); return 1; }
     if (file_exists("src/main_cx.cyr") == 0) {
@@ -377,7 +377,9 @@ fn _emit_cx(source, output): i64 {
 # with the host cycc if absent (install.sh also ships it via [release].bins).
 fn _ensure_cxvm(): i64 {
     if (_cxvm != 0) { if (file_exists(_cxvm) == 1) { return 0; } }
-    var cc = current_cc();
+    # The host's own compiler, never a selector's: cxvm runs here. `cyrius run --aarch64 x.cyx` with no cxvm yet
+    # built an aarch64 one, could not run it, and left it in build/ for every later run. CHANGELOG [6.8.2]
+    var cc = _cc_default();
     if (cc == 0) { _err("cycc not found — cannot build cxvm"); return 1; }
     if (file_exists(cc) == 0) { _err_ctx("compiler not found", cc); return 1; }
     if (file_exists("programs/cxvm.cyr") == 0) {

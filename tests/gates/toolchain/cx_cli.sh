@@ -9,6 +9,9 @@
 #   (2) a float program hard-errors (the A5 EMIT_FLOAT_LIT footgun guard).
 #   (7) 6.7.21: --pie / --bounds / --strict reach cycc_cx as they reach cycc (`_emit_cx`); mutation: its
 #       POSIX child back to `_envp` and [cc, NUL] -> RED at the --pie row (a 104 B .cyx, rc 0).
+#   (8) 6.8.2: with no cxvm installed, `run --aarch64 x.cyx` builds it with this host's cycc: cxvm runs here,
+#       whatever the selector says. It was built by cycc_aarch64, did not start, and stayed in build/.
+# mutant: cxvm_cross cbt/build.cyr _ensure_cxvm "var cc = _cc_default();" => "var cc = current_cc();" -> "run --aarch64 of a .cyx"
 # Re-run by programs/dev/mutate.cyr (6.7.22): (7)'s mutation.
 # mutant: cx_flags_lost cbt/build.cyr _emit_cx "sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0));" => "sys_execve(cc, _run_argv(cc, vec_new(), 0), _envp);" -> "build --target=cx --pie"
 set -e
@@ -108,4 +111,15 @@ rc=0; ( cd "$T/st" && "$CYR" build --target=cx --strict d.cyr d.cyx ) > "$T/st.o
 rc=0; ( cd "$T/st" && "$CYR" build --target=cx d.cyr d0.cyx ) > "$T/st0.out" 2>&1 || rc=$?
 { [ "$rc" = 0 ] && grep -q "last definition wins" "$T/st0.out"; } || { echo "FAIL: build --target=cx without --strict (the control): rc $rc"; exit 1; }
 
-echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21)"
+# (8) 6.8.2: an install with no cxvm, in a checkout: `cyrius run x.cyx` builds it there first.
+mkdir -p "$T/nox/bin" "$T/jit"
+cp "$T/bin/cycc" "$T/bin/cyrius" "$T/nox/bin/"
+( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$T/nox/bin/cycc_aarch64" 2>/dev/null ) && chmod +x "$T/nox/bin/cycc_aarch64" \
+    || { echo "FAIL: cycc_aarch64 build"; exit 1; }
+ln -s "$ROOT/lib" "$ROOT/src" "$ROOT/programs" "$T/jit/"
+rc=0; ( cd "$T/jit" && CYRIUS_HOME="$T/nox" "$T/nox/bin/cyrius" run --aarch64 "$T/i.cyx" ) > "$T/jit.out" 2>&1 || rc=$?
+m=$(od -An -tx1 -j18 -N2 "$T/jit/build/cxvm" 2>/dev/null | tr -d ' \n') || true
+{ [ "$rc" = 33 ] && [ "$m" = "$(od -An -tx1 -j18 -N2 "$T/bin/cxvm" | tr -d ' \n')" ]; } \
+    || { echo "FAIL: run --aarch64 of a .cyx with no cxvm yet: rc $rc (want 33), a cxvm of e_machine '$m' built (want this host's): $(grep -m1 error "$T/jit.out" || true)"; exit 1; }
+
+echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21); cxvm is built for this host (6.8.2)"
