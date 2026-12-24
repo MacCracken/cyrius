@@ -726,13 +726,17 @@ fn _prescan_impl_body(S): i64 {
 # return 1; }` (or a bare `#deprecated ) )` above a fn) was "unmatched '}' at module scope", the compile stopped,
 # and the real "unexpected ')'" (the directive's own refusal) was never printed. CHANGELOG [6.7.16]
 fn _prescan_skip_stmt(S): i64 {
-    if (PEEKT(S) == 3) { if (_gv_own_brace(S, GTI(S)) >= 0) { _skip_gvar_decl(S, GTI(S)); return 0; } }   # 6.8.2
+    var br = _br_new();
     var dep = 0;
     var go = 1;
     var hasfn = 0;
     while (go == 1) {
         var t = PEEKT(S);
         if (t == 12) { return hasfn; }                              # EOF
+        if (br != 0) { if (_br_left(S, GTI(S), br) > 0) {   # 6.8.2: a literal with no `}`, and the `(`s around it
+                dep = vec_len(br);
+                if (dep == 0) { if (t != 5) { return hasfn; } }
+            } }
         if (_eu_here(S) == 1) { _eu_step(S); continue; }   # 6.7.23: a refused inner enum's constructors
         if (t == 32) {
             hasfn = 1;

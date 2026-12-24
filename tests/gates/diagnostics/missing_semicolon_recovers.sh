@@ -87,6 +87,7 @@
 #       after a wrapped literal; U12 the control, valid initializers over several lines
 #       ... and every walk leaves a literal with no `}` in one place (`_br_left`, src/frontend/parse/pair_scan.cyr): U15 - U20 a
 #       const, a method, a trait and an impl below one; U23 U24 one in a literal and in an assignment, refused there besides
+#       U21 U22 one in a closure initializer (every later error was lost), U25 in a const; U35 the next declaration on its line
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -111,10 +112,10 @@
 # On 5eb78a987 (6.7.17's cut at any attribute, `_gv_attr_heads` answering 1) RED: ZB1-ZB4 ZB7 on every leg (the
 # second error at the stray tail); ZB5 ZB6 green.
 #
-# mutant: own_brace_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (_gv_own_brace(S, sti) >= 0) { bd = 0 - 1; }" => "" -> "U2 "
+# mutant: own_brace_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "                bd = vec_len(br);\n" => "" -> "U2 "
 # mutant: walk_stays_in src/frontend/parse/fn/def.cyr _dl_inner_fill "        if (br != 0) { _dl_left(stk, _br_left(S, i, br)); }\n" => "" -> "U1 "
 # mutant: body_runs_on src/frontend/parse/pair_scan.cyr _tok_skip_block "if (_lx_br > 0) { return _tok_skip_open(S, k, n); }" => "" -> "U13 "
-# mutant: late_runs_on src/frontend/parse/fn/def.cyr _prescan_skip_stmt "_skip_gvar_decl(S, GTI(S)); return 0;" => "" -> "U14 "
+# mutant: late_runs_on src/frontend/parse/fn/def.cyr _prescan_skip_stmt "                dep = vec_len(br);\n" => "" -> "U14 "
 # mutant: walk_no_keyword src/frontend/parse/pair_scan.cyr _br_end "return _gv_cut_tok(S, k);" => "return 0;" -> "U9 "
 # mutant: element_said_too src/frontend/parse/decl/static_init.cyr _gai_val "if (et == 5 || et == 12) { _gai_ok = 2; return 0; }" => "" -> "U7 "
 # mutant: wrap_blames_literal src/frontend/parse/expr/undef.cyr _slit_stray "if (_slit_unclosed(S, ti, e) == 0) {" => "if (1 == 1) {" -> "U5 "
@@ -127,6 +128,8 @@
 # mutant: impl_skip src/frontend/parse/fn/def.cyr _prescan_skip_impl "_tr_brace_end(S, GTI(S))" => "_slit_close(S, GTI(S)) + 1" -> "U17 "
 # mutant: literal_in_literal src/frontend/parse/pair_scan.cyr _br_lit "if (p == 13 || p == 49) { return il; }" => "" -> "U23 "
 # mutant: literal_of_var_only src/frontend/parse/pair_scan.cyr _br_lit "if (p == 4 || p == 10 || p == 31 || p == 33) { return 1; }" => "if (p == 4) { if (TOKTYP(S, h - 3) == 3) { return 1; } }" -> "U24 "
+# mutant: const_runs_on src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "                d = vec_len(br);\n" => "" -> "U25 "
+# mutant: same_line_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (bd == 0) { if (t != 5) { return 0; } }" => "" -> "U35 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -875,6 +878,9 @@ UR='struct R { a; }
 '
 UE='syscall(60, 0);
 '
+UG='fn g(): i64 { return zz; }
+syscall(60, g());
+'
 UC='const K = 5;
 const J = K + 1;
 fn g(): i64 { var a: i64[K]; return a[0] + J + zz; }
@@ -920,6 +926,15 @@ error:<source>:3:49: expected '}', got ';'"
 row U20 "a trait below it, its bound and its dyn" "$UF""$UR"'var p = P { 1, 2, 3 ;
 '"$UT4""$UE" "error:<source>:3:21: expected '}', got ';'
 error:<source>:7:39: $UZ"
+row U21 "one in a closure initializer" "$UF"'var c = |x| { '"$UB"';
+'"$UQ" "error:<source>:2:35: expected '}', got ';'
+error:<source>:5:37: $UZ"
+row U22 "the same over several lines" "$UF"'var c = |x| {
+    var p = P { 1, 2, 3 ;
+    return p.a;
+};
+'"$UQ" "error:<source>:3:25: expected '}', got ';'
+error:<source>:8:37: $UZ"
 row U23 "a literal in a literal, neither closed" "$UF"'struct S { p: P; n; }
 fn f(): i64 { var s = S { P { 1, 2, 3 ; return 0; }
 '"$UQ" "error:<source>:3:27: a struct literal is an initializer: declare \`var t: P = P { .. };\` and assign or pass t
@@ -928,9 +943,16 @@ error:<source>:6:37: $UZ"
 row U24 "a literal assigned, refused where it stands" "$UF"'fn f(): i64 { var p = P { 1, 2, 3 }; p = P { 4, 5, 6 ; return p.a; }
 '"$UQ" "error:<source>:2:42: a struct literal is an initializer: declare \`var t: P = P { .. };\` and assign or pass t
 error:<source>:5:37: $UZ"
+row U25 "a const's" 'const C = P { 1, 2, 3 ;
+'"$UF""$UQ" "error:<source>:1:11: unknown name 'P' in a const context
+error:<source>:5:37: $UZ"
+row U35 "the next declaration on its line" "$UF"'var p = P { 1, 2, 3 var b = yy;
+'"$UG" "error:<source>:2:21: expected ',' between struct literal elements
+error:<source>:2:29: $UY
+error:<source>:3:22: $UZ"
 
-# The corpus floor: 101 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 404 ] || bad "floor: $((pass + fail)) row-legs ran (floor 404) - rows or legs were lost"
+# The corpus floor: 105 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 420 ] || bad "floor: $((pass + fail)) row-legs ran (floor 420) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
