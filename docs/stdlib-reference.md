@@ -2428,11 +2428,11 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `cyr_mmap` | `cyr_mmap(addr, length, prot, flags, fd, offset) → addr/-1` | Map region; prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4; flags: MAP_PRIVATE=2, MAP_SHARED=1, MAP_ANONYMOUS=32, MAP_FIXED=16 |
+| `cyr_mmap` | `cyr_mmap(addr, length, prot, flags, fd, offset) → addr/-errno` | Map region; prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4; flags: MAP_PRIVATE=2, MAP_SHARED=1, MAP_ANONYMOUS=32, MAP_FIXED=16. Windows maps memory alone: without MAP_ANONYMOUS it is -38 (6.8.3; a mapping of zeros before). cx and agnos: -1 |
 | `cyr_munmap` | `cyr_munmap(addr, length) → 0` | Unmap region |
-| `cyr_mprotect` | `cyr_mprotect(addr, length, prot) → 0/-errno` | Change page protection. Windows declines with -38 (6.7.9 — it no longer draws an "unrouted syscall" warning in every PE build); agnos returns 0 and changes nothing |
-| `mmap_file_ro` | `mmap_file_ro(fd, length) → addr/0` | Map file read-only (MAP_PRIVATE) |
-| `mmap_file_rw` | `mmap_file_rw(fd, length) → addr/0` | Map file read-write (MAP_PRIVATE copy) |
+| `cyr_mprotect` | `cyr_mprotect(addr, length, prot) → 0/-errno` | Change page protection. Windows declines with -38 (6.7.9 — it no longer draws an "unrouted syscall" warning in every PE build); agnos too (6.8.3; it answered 0 and changed nothing) |
+| `mmap_file_ro` | `mmap_file_ro(fd, length) → addr/0` | Map a file from its start for reading (MAP_PRIVATE); 0 for a bad fd, a pipe, a length of 0 or less. On Windows the file is read whole into memory at the call, the fd's position is put back, and what is past the file's end is zeros (6.8.3; every byte was 0 before). cx and agnos: 0 |
+| `mmap_file_rw` | `mmap_file_rw(fd, length) → addr/0` | The same for reading and writing: a write stays in the mapping, never in the file |
 | `mmap_anon` | `mmap_anon(length) → addr/0` | Anonymous mapping (page-aligned malloc) |
 
 ### fdlopen.cyr

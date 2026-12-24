@@ -1,0 +1,215 @@
+# mmap_files.tcyr — 6.8.3
+#
+# mmap_file_ro and mmap_file_rw (lib/mmap.cyr) give the file's bytes on every host that maps files. On Windows they
+# gave a mapping of zeros through 6.8.2: syscall 9 is VirtualAlloc there, which takes no file, so the fd was dropped
+# and any fd was accepted (issues/archived/2026-12-23-mmap-file-answers-zeros-on-windows.md). Windows has no route to
+# a file mapping, so the two take memory there and read the file into it, and cyr_mmap refuses a file by name (-38).
+#
+# THE ROWS (cx and agnos map nothing: both fns answer 0 there, by the last group)
+#   V   the issue's program: `cyrius!!`, its first byte is `c`
+#   B   300,007 bytes, no two neighbours alike: every byte, from both fns
+#   W   a write to the rw mapping stays in it: the file and the other mapping keep theirs
+#   P   the fd's position is where it was, at 3 and at the end, after each
+#   E   a length past the file's end: the bytes, then zeros
+#   R   refused with 0: a bad fd, a closed one, one open for writing alone, a pipe; a length of 0 and of -1. The fd's
+#       position is where it was
+#   U   both mappings unmap
+#   M   cyr_mmap itself: a file is -38 on Windows, memory is not; elsewhere it maps the file
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+
+const MF_BIG = 300007;
+
+# lseek(2)'s whence, the same numbers on every target.
+const MF_SET = 0;
+const MF_CUR = 1;
+const MF_END = 2;
+
+# Byte `i` of the big file: a period no page or chunk size shares.
+fn _mf_byte(i): i64 { return (i * 7 + (i >> 8)) & 255; }
+
+# The first index below `n` where p[i] is not the big file's, or -1.
+fn _mf_differs(p, n): i64 {
+    for (var i = 0; i < n; i += 1) { if (load8(p + i) != _mf_byte(i)) { return i; } }
+    return 0 - 1;
+}
+
+# How many of p[from, to) are not 0.
+fn _mf_nonzero(p, from, to): i64 {
+    var c = 0;
+    for (var i = from; i < to; i += 1) { if (load8(p + i) != 0) { c += 1; } }
+    return c;
+}
+
+fn _mf_at(fd): i64 { return xlseek(fd, 0, MF_CUR); }
+
+#ifdef CYRIUS_TARGET_AGNOS
+fn _mf_maps(): i64 { return 0; }
+#endif
+#ifdef CYRIUS_TARGET_CX
+fn _mf_maps(): i64 { return 0; }
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+fn _mf_maps(): i64 { return 1; }
+#endif
+#endif
+
+fn _mf_issue_rows(name): i64 {
+    test_group("V: the issue's program");
+    var fd = file_open(name, O_RDWR | O_CREAT | O_TRUNC, 420);
+    assert_eq(file_write(fd, "cyrius!!", 8), 8, "V the file is written (the premise)");
+    var p = mmap_file_ro(fd, 8);
+    assert_neq(p, 0, "V mmap_file_ro maps it");
+    if (p != 0) {
+        assert_eq(load8(p), 99, "V its first byte is `c` (0 before on Windows)");
+        assert_eq(memeq(p, "cyrius!!", 8), 1, "V and the eight are the file's");
+        assert_eq(cyr_munmap(p, 8), 0, "V it unmaps");
+    }
+    assert_eq(_mf_at(fd), 8, "V the fd stands where the write left it");
+    file_close(fd);
+    return 0;
+}
+
+fn _mf_big_rows(name): i64 {
+    test_group("B W P U: 300,007 bytes");
+    var data = alloc(MF_BIG);
+    for (var i = 0; i < MF_BIG; i += 1) { store8(data + i, _mf_byte(i)); }
+    assert_eq(file_write_all(name, data, MF_BIG), MF_BIG, "B the file is written (the premise)");
+    var fd = file_open(name, O_RDONLY, 0);
+    xlseek(fd, 3, MF_SET);
+    var ro = mmap_file_ro(fd, MF_BIG);
+    assert_eq(_mf_at(fd), 3, "P mmap_file_ro leaves the fd at 3");
+    xlseek(fd, 0, MF_END);
+    var rw = mmap_file_rw(fd, MF_BIG);
+    assert_eq(_mf_at(fd), MF_BIG, "P mmap_file_rw leaves the fd at the end");
+    assert_neq(ro, 0, "B mmap_file_ro maps it");
+    assert_neq(rw, 0, "B mmap_file_rw maps it");
+    if (ro == 0 || rw == 0) { file_close(fd); return 0; }
+    assert_eq(_mf_differs(ro, MF_BIG), 0 - 1, "B every byte of mmap_file_ro's is the file's");
+    assert_eq(_mf_differs(rw, MF_BIG), 0 - 1, "B every byte of mmap_file_rw's is the file's");
+    file_close(fd);
+    assert_eq(_mf_differs(ro, MF_BIG), 0 - 1, "B and with the fd closed");
+    memset(rw, 90, MF_BIG);
+    assert_eq(_mf_differs(ro, MF_BIG), 0 - 1, "W a write to the rw mapping is not in the ro one");
+    memset(data, 0, MF_BIG);
+    assert_eq(file_read_all(name, data, MF_BIG), MF_BIG, "W the file is read again");
+    assert_eq(_mf_differs(data, MF_BIG), 0 - 1, "W and has its own bytes");
+    assert_eq(cyr_munmap(ro, MF_BIG), 0, "U the ro mapping unmaps");
+    assert_eq(cyr_munmap(rw, MF_BIG), 0, "U the rw mapping unmaps");
+    return 0;
+}
+
+fn _mf_past_end_rows(name): i64 {
+    test_group("E: a length past the file's end");
+    file_write_all(name, "short", 5);
+    var fd = file_open(name, O_RDONLY, 0);
+    var a = mmap_file_ro(fd, 4096);
+    var b = mmap_file_rw(fd, 4096);
+    file_close(fd);
+    assert_neq(a, 0, "E mmap_file_ro maps it");
+    assert_neq(b, 0, "E mmap_file_rw maps it");
+    if (a == 0 || b == 0) { return 0; }
+    assert_eq(memeq(a, "short", 5), 1, "E the file's five bytes, ro");
+    assert_eq(memeq(b, "short", 5), 1, "E the file's five bytes, rw");
+    assert_eq(_mf_nonzero(a, 5, 4096) + _mf_nonzero(b, 5, 4096), 0, "E and zeros after them");
+    cyr_munmap(a, 4096);
+    cyr_munmap(b, 4096);
+    return 0;
+}
+
+fn _mf_refused_rows(name): i64 {
+    test_group("R: refused with 0");
+    assert_eq(mmap_file_ro(0 - 1, 10), 0, "R mmap_file_ro of fd -1 (an address before on Windows)");
+    assert_eq(mmap_file_rw(0 - 1, 10), 0, "R mmap_file_rw of fd -1");
+    var fd = file_open(name, O_RDONLY, 0);
+    xlseek(fd, 2, MF_SET);
+    assert_eq(mmap_file_ro(fd, 0), 0, "R mmap_file_ro of 0 bytes");
+    assert_eq(mmap_file_rw(fd, 0), 0, "R mmap_file_rw of 0 bytes");
+    assert_eq(mmap_file_ro(fd, 0 - 1), 0, "R mmap_file_ro of -1 bytes");
+    assert_eq(mmap_file_rw(fd, 0 - 1), 0, "R mmap_file_rw of -1 bytes");
+    assert_eq(_mf_at(fd), 2, "R and the fd stands where it was");
+    file_close(fd);
+    assert_eq(mmap_file_ro(fd, 5), 0, "R mmap_file_ro of a closed fd");
+    var wo = file_open(name, O_WRONLY, 0);
+    xlseek(wo, 1, MF_SET);
+    assert_eq(mmap_file_ro(wo, 5), 0, "R mmap_file_ro of an fd open for writing alone");
+    assert_eq(_mf_at(wo), 1, "R and that fd stands where it was");
+    file_close(wo);
+    return 0;
+}
+
+# A pipe is no file: 0, and nothing is read from it.
+fn _mf_pipe_rows(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var h[16];
+    store64(&h, 0);
+    store64(&h + 8, 0);
+    if (syscall(0xF004, &h, &h + 8, 0, 0) == 0) { assert_skip("R a pipe (CreatePipe refused)"); return 0; }
+    var rd = load64(&h);
+    var wr = load64(&h + 8);
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var h[8];
+    if (sys_pipe(&h) != 0) { assert_skip("R a pipe (none here)"); return 0; }
+    var rd = load32(&h);
+    var wr = load32(&h + 4);
+    #endif
+    file_write(wr, "in the pipe", 11);
+    assert_eq(mmap_file_ro(rd, 11), 0, "R mmap_file_ro of a pipe");
+    var got[16];
+    assert_eq(file_read(rd, &got, 16), 11, "R and its bytes are still in it");
+    file_close(rd);
+    file_close(wr);
+    return 0;
+}
+
+fn _mf_raw_rows(name): i64 {
+    test_group("M: cyr_mmap itself");
+    var fd = file_open(name, O_RDONLY, 0);
+    var f = cyr_mmap(0, 5, PROT_READ, MAP_PRIVATE, fd, 0);
+    var m = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    file_close(fd);
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(f, 0 - 38, "M a file is -38 on Windows (an address of zeros before)");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    assert_gt(f, 0, "M a file is mapped");
+    if (f > 0) { assert_eq(memeq(f, "short", 5), 1, "M with its bytes"); cyr_munmap(f, 5); }
+    #endif
+    assert_gt(m, 0, "M memory is mapped");
+    if (m > 0) {
+        assert_eq(_mf_nonzero(m, 0, 4096), 0, "M and is zeros");
+        store64(m + 4088, 7);
+        assert_eq(load64(m + 4088), 7, "M that can be written");
+        cyr_munmap(m, 4096);
+    }
+    return 0;
+}
+
+alloc_init();
+var name = test_scratch("mmap_files");
+if (_mf_maps() == 1) {
+    _mf_issue_rows(name);
+    _mf_big_rows(name);
+    _mf_past_end_rows(name);
+    _mf_refused_rows(name);
+    _mf_pipe_rows();
+    _mf_raw_rows(name);
+} else {
+    test_group("cx and agnos map nothing");
+    file_write_all(name, "short", 5);
+    var fd = file_open(name, O_RDONLY, 0);
+    assert_eq(mmap_file_ro(fd, 5), 0, "mmap_file_ro answers 0");
+    assert_eq(mmap_file_rw(fd, 5), 0, "mmap_file_rw answers 0");
+    file_close(fd);
+}
+xunlink(name);
+var r = assert_summary();
+sys_exit(r);

@@ -4,7 +4,9 @@
 # peer's sys_fstatat / sys_ioctl / sys_ppoll do. Through 6.7.19 both answered -1, which reads as
 # EPERM ("not permitted") for a call that does not exist there. The filed repro
 # (`var r = sys_fstat(0, &st); syscall(SYS_EXIT, 0 - r);`) exited 1 on agnos; it exits 38 now. A
-# stub writes nothing: the stat buffer keeps what the caller stored. agnos runs only in its VM, so
+# stub writes nothing: the stat buffer keeps what the caller stored. 6.8.3: lib/mmap.cyr's cyr_mprotect joins
+# them. agnos has no page protection, and through 6.8.2 it answered 0 there, "protected", for a page that anyone
+# could still write. agnos runs only in its VM, so
 # tests/gates/platform/agnos_peer_fake_kernel.sh (axis 16) runs this file's agnos build whole
 # under the fake kernel.
 #
@@ -12,9 +14,10 @@
 # access(".") is 0 on every host, and access of an absent path is negative but not -38. fstat of
 # an fd this file opened is 0 on Linux and macOS. On cx sys_fstat declines with -38 (the guest
 # contract: a host's struct stat is not the guest's layout) while sys_access reaches the host.
-# Windows has no sys_fstat wrapper. CHANGELOG [6.7.20]
+# Windows has no sys_fstat wrapper. CHANGELOG [6.7.20] [6.8.3]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/mmap.cyr"
 include "lib/assert.cyr"
 
 alloc_init();
@@ -33,6 +36,8 @@ assert_eq(sys_access("/", 0), 0 - 38, "sys_access(\"/\", F_OK) is -38: no probe 
 assert_eq(sys_access("/", 1), 0 - 38, "sys_access(\"/\", X_OK) is -38: the mode changes nothing");
 assert(sys_access("/dev/tpmrm0", 0) != 0, "a sigil-shaped F_OK probe reads absent (!= 0)");
 assert(sys_access("/dev/tpm0", 0) < 0, "and absent to a `< 0` test");
+assert_eq(cyr_mprotect(&st, 256, 0), 0 - 38, "cyr_mprotect is -38: nothing was protected (was 0)");
+assert_eq(load64(&st), 0x5A5A, "and the page still reads and writes");
 #endif
 
 #ifndef CYRIUS_TARGET_AGNOS

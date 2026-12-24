@@ -1568,6 +1568,9 @@ _chk_gate "$ROOT/tests/gates/platform/sakshi_invariant_tsc_capped_leaf.sh"
 # ReadFile's DWORD count wrapped 2^32 + 16 to 16. fold_io_rw_over_int_max.tcyr's J2, too slow for cass's
 # per-test budget, built with FOLD_IO_RUN_J2 and run under wine (named SKIP without wine).
 _chk_gate "$ROOT/tests/gates/platform/pe_jsonl_read_over_4gib.sh"
+# 6.8.3: mmap_file_ro / mmap_file_rw give the file's bytes on Windows (they gave zeros, for a bad fd too) and
+# cyr_mmap refuses a file there: mmap_files.tcyr's PE build, run under wine (named SKIP without wine).
+_chk_gate "$ROOT/tests/gates/platform/pe_mmap_reads_file.sh"
 
 # v6.5.63: `#inline` must actually inline, must WARN when it cannot, and must not change results.
 # The directive had NO handler anywhere in src/ until now — it lexed as a comment and did nothing,
