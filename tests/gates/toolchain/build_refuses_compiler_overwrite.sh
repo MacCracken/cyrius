@@ -22,8 +22,13 @@
 # its empty output). Each output must now be a non-empty ELF that runs to its main's exit (7 and
 # 9). MUTATION (measured): scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and stub B
 # (refuses all) -> RED; the real compiler -> green. CHANGELOG [6.7.21]
-# Re-run by programs/dev/mutate.cyr (6.7.22): the guard gone.
-# mutant: no_guard cbt/commands/build_run.cyr cmd_build "if (_pb_tail_eq(output, _pb_cc) == 1) {" => "if (0 == 1) {" -> "the compiler binary was OVERWRITTEN"
+# 6.8.2: axis 5. With `--riscv64` / `--aarch64` the compiler a build runs is cycc_riscv64 / cycc_aarch64, and the
+# guard asked about that one alone: in the compiler's own checkout the manifest's build/cycc was written over with a
+# program of the other architecture, `OK`. arm64 macOS had it with no selector (its native compiler is cycc_aarch64).
+# Re-run by programs/dev/mutate.cyr (6.7.22): the guard gone; the host's cycc not asked about; the selector's not.
+# mutant: no_guard cbt/commands/build_run.cyr cmd_build "if (_pb_is_cc(output) == 1) {" => "if (0 == 1) {" -> "the compiler binary was OVERWRITTEN"
+# mutant: host_cc_unasked cbt/commands/build_run.cyr _pb_is_cc "    return _pb_tail_eq(output, _cc);" => "    return 0;" -> "axis 5: build --riscv64 over build/cycc"
+# mutant: selected_cc_unasked cbt/commands/build_run.cyr _pb_is_cc "    if (_pb_tail_eq(output, current_cc()) == 1) { return 1; }\n" => "" -> "axis 5: build --riscv64 over build/cycc_riscv64"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -121,9 +126,34 @@ case "$OUT3" in
   *) echo "  FAIL: the refusal does not name the source it refused"; fails=$((fails + 1)) ;;
 esac
 
+# ── axis 5 (6.8.2): with a target selector the host's own cycc is refused too, and the selector's ─────
+# Copies of the compiler under test stand in for the cross compilers: what they write does not matter, only where.
+cp "$CC" "$D/q/build/cycc_riscv64"
+cp "$CC" "$D/q/build/cycc_aarch64"
+for t in riscv64:cycc aarch64:cycc riscv64:cycc_riscv64; do
+    sel=${t%%:*}; out=build/${t#*:}
+    printf '[package]\nname = "ovw2"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\noutput = "%s"\n' "$out" > cyrius.cyml
+    RC5=0; OUT5=$( "$D/q/build/cyrius" build "--$sel" src/foreign.cyr 2>&1 ) || RC5=$?
+    NOW=$(sha256sum "$D/q/$out" | awk '{print $1}')
+    case "$RC5:$OUT5" in
+      1:*"refusing to overwrite the running compiler"*) said=1 ;;
+      *) said=0 ;;
+    esac
+    if [ "$said" = 1 ] && [ "$NOW" = "$SENTINEL" ]; then echo "  ok: --$sel with $out inherited is REFUSED, the file as it was (5)"
+    else
+        echo "  FAIL: axis 5: build --$sel over $out: rc $RC5, the file $([ "$NOW" = "$SENTINEL" ] && echo kept || echo OVERWRITTEN): $OUT5"
+        fails=$((fails + 1))
+        cp "$CC" "$D/q/$out"
+    fi
+done
+# and a selector's build to any other output still runs (the refusals above are about the output)
+RC5=0; OUT5=$( "$D/q/build/cyrius" build --riscv64 src/foreign.cyr build/elsewhere 2>&1 ) || RC5=$?
+if [ "$RC5" -eq 0 ] && [ -s "$D/q/build/elsewhere" ]; then echo "  ok: --riscv64 to another output builds (5)"
+else echo "  FAIL: axis 5: --riscv64 to another output was refused (rc $RC5): $OUT5"; fails=$((fails + 1)); fi
+
 cd "$ROOT"
 if [ "$fails" -eq 0 ]; then
-    echo "PASS: build_refuses_compiler_overwrite (declared entry builds, explicit output allowed, foreign+inherited refused before writing)"
+    echo "PASS: build_refuses_compiler_overwrite (declared entry builds, explicit output allowed, foreign+inherited refused before writing, with a target selector too)"
     exit 0
 fi
 echo "FAIL: build_refuses_compiler_overwrite — $fails assertion(s) failed"
