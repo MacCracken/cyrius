@@ -3,8 +3,8 @@
 #
 # Each made one write (a long line, a wide field: a few) and answered 0 whatever came back, so on a full disk, a closed
 # stdout, or a pipe nobody reads, a program that checked the answer was told its output was written; and a write that
-# took only a part of the text lost the rest. They answer 0 when every byte went out (fmt_printf the length), else a
-# negative errno, as lib/io.cyr's print does.
+# took only a part of the text lost the rest. fmt_printf cut its text at 511 bytes. They answer 0 when every byte went
+# out (fmt_printf the length), else a negative errno, as lib/io.cyr's print does.
 #
 # THE ROWS. Every helper is one or more CASES (`_pf_say`), and each case runs in a process of its own: a fork where
 # there is one, else this program again with the case's number (Windows, agnos).
@@ -69,7 +69,7 @@ fn _pf_say(c): i64 {
         vec_push(args, 0xF5);
         return fmt_printf("%d is %s, %x%%\n", args);
     }
-    if (c == 14) { vec_push(args, _pf_cstr(500)); return fmt_printf("<%s>%%%%%% end\n", args); }
+    if (c == 14) { vec_push(args, _pf_cstr(1990)); return fmt_printf("<%s>%%%%%% end\n", args); }
     if (c == 15) { return println("a line"); }
     if (c == 16) { return println(_pf_cstr(300)); }
     if (c == 17) { return println_int(42); }
@@ -101,7 +101,7 @@ fn _pf_name(c): i64 {
     if (c == 11) { return "fmt_float at 25 decimals"; }
     if (c == 12) { return "fmt_float of 2^100 at 300 decimals"; }
     if (c == 13) { return "fmt_printf"; }
-    if (c == 14) { return "fmt_printf of 510 bytes"; }
+    if (c == 14) { return "fmt_printf of 2,000 bytes"; }
     if (c == 15) { return "println"; }
     if (c == 16) { return "println of 300 bytes"; }
     if (c == 17) { return "println_int"; }
@@ -142,7 +142,7 @@ fn _pf_want(c, p): i64 {
     if (c == 11) { e = _pf_fill(_pf_put(p, "1.5"), 48, 24); }
     if (c == 12) { e = _pf_put(_pf_fill(_pf_put(p, "1.267650600228229401"), 48, 282), "e+30"); }
     if (c == 13) { e = _pf_put(p, "-5 is five, f5%\n"); }
-    if (c == 14) { e = _pf_put(_pf_fill(_pf_put(p, "<"), 120, 500), ">%%% end\n"); }
+    if (c == 14) { e = _pf_put(_pf_fill(_pf_put(p, "<"), 120, 1990), ">%%% end\n"); }
     if (c == 15) { e = _pf_put(p, "a line\n"); }
     if (c == 16) { e = _pf_put(_pf_fill(p, 120, 300), "\n"); }
     if (c == 17) { e = _pf_put(p, "42\n"); }
@@ -322,7 +322,10 @@ fn _pf_no_reader_rows(): i64 {
 fn _pf_say_long(k): i64 {
     if (k == 0) { return println(_pf_text); }
     if (k == 1) { return str_println(_pf_str(PF_LONG)); }
-    return str_print(_pf_str(PF_LONG));
+    if (k == 2) { return str_print(_pf_str(PF_LONG)); }
+    var args = vec_new();
+    vec_push(args, _pf_text);
+    return fmt_printf("%s", args);
 }
 
 # The bytes of _pf_say_long(k) that arrive in a pipe this process reads, or -(its child's exit code). With `signals`,
@@ -330,6 +333,8 @@ fn _pf_say_long(k): i64 {
 fn _pf_through_pipe(k, signals): i64 {
     var p: i64[1];
     if (sys_pipe(&p) != 0) { return 0 - 2; }
+    var good = 0;
+    if (k == 3) { good = PF_LONG; }
     var pid = sys_fork();
     if (pid < 0) { return 0 - 3; }                               # and no signal to a pid that is none
     if (pid == 0) {
@@ -337,7 +342,7 @@ fn _pf_through_pipe(k, signals): i64 {
         if (signals > 0 && _pf_catch() != 0) { sys_exit(98); }
         #endif
         sys_dup2(load32(&p + 4), 1);
-        sys_exit(_pf_code(_pf_say_long(k), 0));
+        sys_exit(_pf_code(_pf_say_long(k), good));
     }
     sys_close(load32(&p + 4));
     var buf[4096];
@@ -423,7 +428,8 @@ fn _pf_short_line(): i64 {
 fn _pf_long_case(k): i64 {
     if (k == 0) { return 15; }
     if (k == 1) { return 20; }
-    return 19;
+    if (k == 2) { return 19; }
+    return 13;
 }
 
 # The newline println and str_println add.
@@ -438,7 +444,7 @@ fn _pf_long_rows(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     again = 35;
     #endif
-    for (var k = 0; k < 3; k += 1) {
+    for (var k = 0; k < 4; k += 1) {
         var c = _pf_long_case(k);
         assert_eq(_pf_through_pipe(k, 0), _pf_long_n(k), _pf_label("W ", c, " of 200,000 bytes: all of it arrives"));
         assert_eq(_pf_full_pipe(k), again, _pf_label("W ", c, " into a pipe that takes no more is its errno"));
@@ -448,7 +454,7 @@ fn _pf_long_rows(): i64 {
     println("  not run: a signal handler on macOS needs a trampoline of its own");
     #endif
     #ifdef CYRIUS_TARGET_LINUX
-    for (var j = 0; j < 3; j += 1) {
+    for (var j = 0; j < 4; j += 1) {
         var lbl = _pf_label("S ", _pf_long_case(j), " of 200,000 bytes: all of it arrives");
         assert_eq(_pf_through_pipe(j, 5), _pf_long_n(j), lbl);
     }
@@ -547,6 +553,7 @@ fn _pf_disk_rows(): i64 {
     assert_eq(_pf_cut_at(12, 300), 1, "L fmt_float: the last write of the zeros refused");
     assert_eq(_pf_cut_at(12, 302), 1, "L fmt_float: the exponent refused");
     assert_eq(_pf_cut_at(26, 100), 1, "L fmt_float with no exponent: the zeros refused");
+    assert_eq(_pf_cut_at(14, 600), 1, "L fmt_printf: the second buffer refused");
     assert_eq(_pf_cut_at(16, 200), 1, "L println of 300 bytes: the text cut");
     return 0;
 }

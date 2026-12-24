@@ -92,4 +92,54 @@ len = fmt_sprintf(&sbuf, 128, "%d-%s", args);
 assert_streq(&sbuf, "7-ok", "sprintf multi-arg");
 assert_eq(len, 4, "sprintf multi-arg len");
 
+# 6.8.3 — the text is cut at bufsz - 1 bytes wherever that falls, and nothing past the buffer is written; a buffer of
+# no bytes gets none (the NUL went to its first byte, which is the next object's).
+fn _fmt_cut(bufsz, want: cstring, what): i64 {
+    var b[64];
+    memset(&b, 0x55, 64);
+    var a = vec_new();
+    vec_push(a, 0 - 12345);
+    vec_push(a, 0xabcde);
+    vec_push(a, "string");
+    var n = fmt_sprintf(&b + 8, bufsz, "lit%d%%%x<%s>", a);      # "lit-12345%abcde<string>", 23 bytes
+    var ok = 1;
+    if (n != strlen(want) || memeq(&b + 8, want, n + 1) != 1) { ok = 0; }
+    for (var i = 0; i < 64; i += 1) {
+        if (i < 8 || i > 8 + n) { if (load8(&b + i) != 0x55) { ok = 0; } }
+    }
+    return assert(ok, what);
+}
+
+fn _fmt_empty(bufsz, what): i64 {
+    var b[16];
+    memset(&b, 0x55, 16);
+    var a = vec_new();
+    assert_eq(fmt_sprintf(&b + 8, bufsz, "text", a), 0, what);
+    assert(load64(&b) == 0x5555555555555555 && load64(&b + 8) == 0x5555555555555555, "sprintf: and no byte is written");
+    return 0;
+}
+
+fn _fmt_sizes(): i64 {
+    test_group("fmt_sprintf: the buffer's size");
+    _fmt_cut(56, "lit-12345%abcde<string>", "sprintf: room to spare");
+    _fmt_cut(24, "lit-12345%abcde<string>", "sprintf: the text and its NUL, no more");
+    _fmt_cut(23, "lit-12345%abcde<string", "sprintf: cut before the last byte");
+    _fmt_cut(20, "lit-12345%abcde<str", "sprintf: cut inside %s");
+    _fmt_cut(13, "lit-12345%ab", "sprintf: cut inside %x");
+    _fmt_cut(10, "lit-12345", "sprintf: cut before %%");
+    _fmt_cut(6, "lit-1", "sprintf: cut inside %d");
+    _fmt_cut(3, "li", "sprintf: cut inside the text");
+    _fmt_cut(1, "", "sprintf: room for the NUL alone");
+    _fmt_empty(0, "sprintf: a buffer of no bytes is 0");
+    _fmt_empty(0 - 1, "sprintf: a size below 0 is 0");
+    var b[32];
+    assert_eq(fmt_sprintf(&b, 32, "50%", vec_new()), 2, "sprintf: a % that ends the format is no byte");
+    assert_streq(&b, "50", "sprintf: ... nor part of the text");
+    assert_eq(fmt_sprintf(&b, 32, "a%qb", vec_new()), 2, "sprintf: an unknown specifier is no byte");
+    assert_streq(&b, "ab", "sprintf: ... and the text goes on");
+    assert_eq(fmt_sprintf(&b, 32, "", vec_new()), 0, "sprintf: an empty format is 0");
+    return 0;
+}
+_fmt_sizes();
+
 var r = assert_summary();

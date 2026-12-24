@@ -1,5 +1,5 @@
 # print_failure.txt — 6.8.3: the print helpers of lib/string.cyr, lib/fmt.cyr and lib/str.cyr write all of their text and
-# answer the errno when it did not go out.
+# answer the errno when it did not go out; fmt_printf's text has no limit and fmt_sprintf's no byte outside its buffer.
 # Not here, for no Linux run shows them: the 1 GiB a call asks for at most (crossos/print_failure_reported.tcyr's G on
 # macOS) and _OUT_WRITE's number on Apple silicon (its C there). Format and runner: lib_sample.txt,
 # programs/dev/mutate.cyr.
@@ -20,4 +20,9 @@ int_drops_the_answer lib/fmt.cyr fmt_int "return _out_rest(1, p, len, w);" => "r
 int_fd_drops_the_answer lib/fmt.cyr fmt_int_fd "return _out_rest(fd, p, len, w);" => "return 0;" -> crossos/print_failure_reported.tcyr "D efmt_int onto a full disk is -28"
 pad_goes_on lib/fmt.cyr fmt_pad "        if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "L fmt_pad: the second write refused"
 float_drops_the_answer lib/fmt.cyr fmt_float "    if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "L fmt_float with no exponent: the zeros refused"
-printf_drops_the_answer lib/fmt.cyr fmt_printf "    if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "D fmt_printf onto a full disk is -28"
+printf_drops_the_answer lib/fmt.cyr _fmt_pieces "        if (last != 0) { return last; }\n" => "" -> crossos/print_failure_reported.tcyr "D fmt_printf onto a full disk is -28"
+printf_counts_the_last_buffer lib/fmt.cyr _fmt_pieces "                sent = sent + bi;\n" => "" -> crossos/print_failure_reported.tcyr "T fmt_printf of 2,000 bytes: the answer"
+printf_is_cut lib/fmt.cyr _fmt_pieces "if (fd < 0) { break; }" => "break;" -> crossos/print_failure_reported.tcyr "T fmt_printf of 2,000 bytes: the length"
+sprintf_empty_buffer lib/fmt.cyr fmt_sprintf "    if (bufsz <= 0) { return 0; }\n" => "" -> text/fmt.tcyr "sprintf: and no byte is written"
+sprintf_nul_past_the_end lib/fmt.cyr fmt_sprintf "bufsz - 1, format" => "bufsz, format" -> text/fmt.tcyr "sprintf: cut inside %d"
+sprintf_literal_past_the_end lib/fmt.cyr _fmt_pieces "if (c != 37 && bi < cap)" => "if (c != 37)" -> text/fmt.tcyr "sprintf: cut inside the text"
