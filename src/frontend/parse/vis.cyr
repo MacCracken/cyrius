@@ -211,6 +211,7 @@ fn _gdep_take(S, vi): i64 {
     return 0;
 }
 
+#inline
 fn _IS_FN_KW(S): i64 {
     var t = PEEKT(S);
     if (t == 32) { return 1; }

@@ -437,6 +437,7 @@ fn _pmw2(m, pc, code): i64 {
     _pm_row_or(_cur_fn_ix, pc, code << 6);
     return m;
 }
+#inline
 fn _pm_bit(fi, mask, argc, k): i64 {
     if (argc < 62) { return (mask >> argc) & 1; }
     if ((_pm_row_get(fi, argc) & k) != 0) { return 1; }

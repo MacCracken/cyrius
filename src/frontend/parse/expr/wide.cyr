@@ -23,6 +23,7 @@ var _pk_cp = 0;
 var _pk_ti = 0;
 var _pk_w = 0;
 fn _PK_MARK(S, w): i64 { _pk_cp = GCP(S); _pk_ti = GTI(S); _pk_w = w; return 0; }
+#inline
 fn _PK_IS(S): i64 {
     if (_pk_cp == 0) { return 0; }
     if (GCP(S) != _pk_cp) { return 0; }
@@ -82,6 +83,7 @@ fn _W128_MARK(S, k, v): i64 {
     _w128_ti = GTI(S);
     return 0;
 }
+#inline
 fn _W128_IS(S): i64 {
     if (_w128_k == 0) { return 0; }
     if (GCP(S) != _w128_cp) { return 0; }
@@ -228,6 +230,7 @@ fn _w128_opstr(t): i64 {
 }
 # A refused operator `typ` at the cursor with the u128 the stamp names on its LEFT (PEXPR's and
 # PARSE_TERM's loops).
+#inline
 fn _w128_lchk(S, typ): i64 {
     if (_W128_IS(S) == 0) { return 0; }
     if (_w128_refused_op(typ) == 0) { return 0; }

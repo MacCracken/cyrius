@@ -63,6 +63,7 @@ fn _STR_SID(S): i64 {
 # Str → cstring shape mismatches with hint catalog.
 var _type_check_env_resolved = 0;
 var _type_check_enabled = 1;
+#inline
 fn _TYPE_CHECK_ENABLED(): i64 {
     if (_type_check_env_resolved == 1) { return _type_check_enabled; }
     var v = _read_env("CYRIUS_TYPE_CHECK");

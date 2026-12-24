@@ -680,6 +680,7 @@ fn _load_lt(S, li): i64 {
 # local's SLTYPE 8 is — 6.7.8 (C2-3a): that local's step WORD, T's kind included, so a `*i64` /
 # `*f64` / `*bool` local carries its kind as every other typed pointer does (`_ps_word`). One call
 # in _PARSE_FACTOR_IMPL where `SPSC(S, lt)` was (a same-count swap).
+#inline
 fn _lt_spsc(S, li, lt): i64 {
     if (lt == 8) {
         var w = _slot_ptr_word(S, li);

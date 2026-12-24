@@ -186,6 +186,7 @@ fn _pl_has_dflt(S, op): i64 {
 }
 # 1 when token `ti` starts a named argument's label `name:`. Nothing else starts a call argument
 # `IDENT :` — there is no ternary and no `::`, and a struct literal is only a `var` initializer.
+#inline
 fn _pd_label_at(S, ti): i64 {
     if (TOKTYP(S, ti) != 2) { return 0; }
     if (TOKTYP(S, ti + 1) != 49) { return 0; }

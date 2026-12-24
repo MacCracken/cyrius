@@ -30,6 +30,7 @@ fn PEXPR(S): i64 {
 # (_field_load_type, parse/decl/field.cyr). `!` and a u128 comparison always did. `p ± n`, `n + p`,
 # `p - q` and `+| +? -| -?` (the left operand's word) are what they were. Returns the left step
 # the next `+` / `-` takes: 0 after `& | ^` (token `typ`), else `ps`. CHANGELOG [6.7.9]
+#inline
 fn _pexpr_bit_ps(S, typ, ps): i64 {
     if (typ == 27) { _int_resb(S); return 0; }   # 6.7.11: and no struct type (_int_st); 6.7.13: nor an f64 (D12 (a))
     if (typ == 35) { _int_resb(S); return 0; }
@@ -38,6 +39,7 @@ fn _pexpr_bit_ps(S, typ, ps): i64 {
 }
 
 # The lib/overflow.cyr helper `+|` / `+?` / `-|` / `-?` (token `typ`) calls, else 0. CHANGELOG [6.7.20]
+#inline
 fn _pexpr_ovf_name(typ): i64 {
     if (typ == 114) { return "_sat_add_i64"; }
     if (typ == 115) { return "_chk_add_i64"; }

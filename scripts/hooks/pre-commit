@@ -167,12 +167,14 @@ for bin in build/cycc build/cc5 build/cycc-native-aarch64 bootstrap/asm; do
             # (2,509,504 / 2,227,808). The un-folded build ran 1.54x a folded one (2,042,184 / 1,323,392),
             # so it would sit near 1.7x now: 1.25x still refuses it, with room for more x86-only work.
             # CHANGELOG [6.7.20]
+            # 6.8.2: 1.220x (3,538,256 / 2,899,712), folded: `#inline` on the compiler's hot accessors adds a copy of
+            # the body at each call, and aarch64's copies are the longer ones. The ceiling stays. CHANGELOG [6.8.2]
             ref=$(git cat-file -s ":build/cycc" 2>/dev/null || echo 0)
             if [ "$size" -lt 700000 ] || [ "$size" -gt 4000000 ]; then
                 _fail "$bin size ${size}B outside the expected 700K–4M range — likely contaminated/truncated; refusing commit"
                 status=1
             elif [ "$ref" -gt 0 ] && [ "$size" -gt $((ref * 5 / 4)) ]; then
-                _fail "$bin size ${size}B is over 1.25x build/cycc (${ref}B) — a folded ARM compiler runs at most ~1.13x x86 cycc, an un-folded ESYSXLAT build ~1.5x a folded one; refusing commit"
+                _fail "$bin size ${size}B is over 1.25x build/cycc (${ref}B) — a folded ARM compiler runs at most ~1.22x x86 cycc, an un-folded ESYSXLAT build ~1.5x a folded one; refusing commit"
                 status=1
             elif [ "$ref" -le 0 ] && [ "$size" -gt 2000000 ]; then
                 _fail "$bin size ${size}B over 2M with no build/cycc in the index to compare against — refusing commit"
