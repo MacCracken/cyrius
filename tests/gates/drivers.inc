@@ -277,7 +277,7 @@ drv_run() {
                 ( cd "$ROOT" && "$_drv_dir/main" < programs/cxvm.cyr > "$_drv_dir/cxvm.new" 2> "$_drv_dir/cxvm.err" ) || return 1
                 chmod +x "$_drv_dir/cxvm.new" && mv "$_drv_dir/cxvm.new" "$_drv_dir/cxvm"
             fi
-            timeout "${DRV_TIMEOUT:-120}" "$_drv_dir/cxvm" "$@" < "$_drv_p" ;;
+            timeout "${DRV_TIMEOUT:-120}" "$_drv_dir/cxvm" "$_drv_p" "$@" ;;
         wine)
             case $_drv_p in *.exe) ;; *) cp "$_drv_p" "$_drv_p.exe"; _drv_p="$_drv_p.exe" ;; esac
             _drv_wine "$_drv_dir"
