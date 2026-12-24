@@ -4,7 +4,8 @@
 # docs/development/issues/archived/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md).
 #
 # THE DEFECTS. `var y = 7; var a, y = pr();`, `var z, z = pr();` and `const y = 7; stack var y[3];` compiled with no message,
-# the later one read. A closure's own names were compared with the consts of the fn around it as if in one scope: its
+# the later one read. At top level a `var` after the first statement took a const's name, and a destructure or an array
+# an enum constant's. A closure's own names were compared with the consts of the fn around it as if in one scope: its
 # parameter read the const, its own `var` was refused, its own const outlived it. No `var` in a top-level block hid a
 # const of a block around it.
 #
@@ -17,6 +18,7 @@
 #      an #inline fn, a lambda in the right-hand side
 #   N  what follows the refusal keeps its own error, and the refusal gives way to the right-hand side's
 #   Z  the declaration zone, the statements after it, a top-level block
+#   T  a top-level name is a const or a global; an array or a destructure over an enum constant
 #   S  a const and the names of the scopes in and around its own: blocks, closures, top level
 #   O  still allowed: an inner block, a loop variable, a second top-level `var`, the re-assignment
 # Each runs on every target this box can run and is compiled for the two Macs. The values on real hardware:
@@ -35,6 +37,15 @@
 # mutant: stack_unasked src/frontend/parse/stmt.cyr _stmt_stack_var "_lc_var_dup(S, stk_noff);" => "" -> "F3 "
 # mutant: zone_unasked src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "_dt_dup_say(S, _dt_dup(S, noff));" => "" -> "Z1 "
 # mutant: zone_latch_kept src/frontend/parse/fn/def.cyr _tl_var1 "if (_ended_in_sync(S, ti) == 1) { _panic = 0; }" => "" -> "Z7 "
+# mutant: statement_var_over_const src/frontend/parse/decl/var.cyr PARSE_VAR "_cst_var_dup(S, noff);" => "" -> "T3 "
+# mutant: later_names_over_const src/frontend/parse/decl/receive.cyr _dt_scope_has "return _cst_top_has(S, noff);" => "return 0;" -> "T1 "
+# mutant: block_var_over_const src/frontend/parse/fn/const_eval.cyr _cst_top_has " || GSDEP(S) > 0" => "" -> "T9 "
+# mutant: module_const_unasked src/frontend/parse/fn/const_eval.cyr _cst_top_has "_mod_dname(S, noff)" => "noff" -> "T12 "
+# mutant: enum_first_name src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "_gv_enum_chk(S, _dtk1);" => "" -> "T5 "
+# mutant: enum_second_name src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "_gv_enum_chk(S, _dtk2);" => "" -> "T6 "
+# mutant: enum_third_name src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "if (dgn == 3) { _gv_enum_chk(S, _dtk3); }" => "" -> "T7 "
+# mutant: enum_array src/frontend/parse/decl/tuple_lit.cyr PARSE_GVAR_ARR "_gv_enum_chk(S, sti + 1);" => "" -> "T8 "
+# mutant: enum_in_a_module src/frontend/parse/decl/gvar.cyr _gv_enum_chk "if (rn != noff) { _mod_enum_chk(S, noff, rn, 0, 0); }" => "" -> "T13 "
 # mutant: closure_reads_the_const src/frontend/parse/fn/const_eval.cyr _lc_hid "if (i < _lc_own) { return 1; }" => "" -> "S7 "
 # mutant: hidden_at_the_closure src/frontend/parse/fn/const_eval.cyr _lc_enter "S64(e + 8, L64(e + 8) + (_lc_lvl << 40));" => "" -> "S11 "
 # mutant: hidden_for_good src/frontend/parse/fn/const_eval.cyr _lc_leave "S64(e + 8, L64(e + 8) & 0xFFFFFFFF);" => "" -> "S12 "
@@ -186,6 +197,23 @@ row Z7 "two in the zone, and the next declaration's error" no "2:8 dup|3:8 dup|4
 row Z8 "no right-hand side: that is the error" no "error:<source>:1:9: expected '=', got ';'" "var z, z;\nsyscall(60, z);\n"
 row Z9 "after the first statement, the next one's error" no "3:8 dup|4:5 zz" "${P}${Q}var z, z = pr();\nq = zz;\nsyscall(60, z);\n"
 
+echo "T. a const or a global; an enum constant"
+row T1 "a destructure's second name over a const, in the zone" no "3:8 top" "${P}${C}var a, y = pr();\nsyscall(60, y);\n"
+row T2 "... its third, the const below" no "2:11 top" "${P3}var a, b, y = p3();\n${C}syscall(60, y);\n"
+row T3 "a var over a const, after the first statement" no "3:5 top" "${C}${Q}var y = 2;\nsyscall(60, y);\n"
+row T4 "... a destructure, an array, a struct, the const below them, and the next one's error" no "4:8 top|5:5 top|6:5 top|7:5 zz" "struct S { a; b; }\n${P}${Q}var a, y = pr();\nvar y: i64[2];\nvar y = S { 1, 2 };\nq = zz;\n${C}syscall(60, 0);\n"
+row T5 "a destructure over an enum constant, the first name" no "3:5 enum" "${P}${E}var y, a = pr();\nsyscall(60, y);\n"
+row T6 "... the second" no "3:8 enum" "${P}${E}var a, y = pr();\nsyscall(60, y);\n"
+row T7 "... the third" no "3:11 enum" "${P3}${E}var a, b, y = p3();\nsyscall(60, y);\n"
+row T8 "an array over an enum constant" no "2:5 enum" "${E}var y[4];\nsyscall(60, y);\n"
+row T9 "a block's var over a const hides it there" 37 - "${C}${Q}if (q == 2) { var y = 3; q = y; }\nsyscall(60, q * 10 + y);\n"
+row T10 "a fn's below the first statement too" 37 - "${C}${Q}fn f(): i64 { var y = 3; return y; }\nsyscall(60, f() * 10 + y);\n"
+row T11 "an array with a list of values" no "2:5 enum" "${E}var y: u8[4] = { 1, 2 };\nsyscall(60, 0);\n"
+printf 'mod us;\nconst y = 3;\nvar q = 1; q = 2;\nvar y = 4;\n' > mc.cyr
+row T12 "below a mod" no "mc.cyr:4:5 top" 'include "mc.cyr"\nsyscall(60, 0);\n'
+printf 'mod us;\nenum E { y = 3; }\nvar y[4];\n' > me.cyr
+row T13 "an enum constant of the file below a mod" no "me.cyr:3:5 enum" 'include "me.cyr"\nsyscall(60, 0);\n'
+
 echo "S. a const and the scopes in and around it"
 row S1 "a block's const, hidden by a var in a block inside" 27 - "${Q}if (q == 2) { const y = 7; { var y = 2; q = y; } q = q * 10 + y; }\nsyscall(60, q);\n"
 row S2 "... by a destructure's name there" 27 - "${P}${Q}if (q == 2) { const y = 7; { var a, y = pr(); q = y; } q = q * 10 + y; }\nsyscall(60, q);\n"
@@ -222,6 +250,6 @@ row O7 "... in a block, as a second var there" 23 - "${P}${Q}var r = 0;\nif (q =
 row O8 "an #inline fn's names and its caller's" 98 - "${P}#inline\nfn h(x): i64 { var a, y = pr(); return x + y; }\nfn f(): i64 { var y = 7; var a = 1; var r = h(2); r = r + h(3); return r * 10 + y + a; }\n$R"
 row O9 "a generic's names and its caller's" 48 - "${P}fn h<T>(x: T): i64 { var a, y = pr(); return y; }\nfn f(): i64 { var y = 7; var a = 1; var r = h(2); r = r + h(3); return r * 10 + y + a; }\n$R"
 
-if [ "$GATE_ROWS" -lt 540 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 540)"; fi
+if [ "$GATE_ROWS" -lt 600 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 600)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 echo "PASS: $G — $GATE_ROWS rows: a scope declares a name once, and a name is its innermost declaration's$DRV_NOTYET_SAID"

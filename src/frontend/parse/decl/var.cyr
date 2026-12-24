@@ -72,6 +72,7 @@ fn PARSE_VAR(S): i64 {
     var noff = PEEKV(S);
     _RSV_INTRINSIC_DECL(S, noff, GTI(S), 0);   # 6.6.20: `var sizeof` / `var mulh64` / `var fncallN`
     _lc_var_dup(S, noff);                       # 6.7.2: a local const of this name in this scope
+    _cst_var_dup(S, noff);                      # 6.8.2 (a4): a top-level one, outside every block
     STI(S, GTI(S) + 1);
     _dt_ann1(S);   # 6.7.17: `var a: i64, b = f();` refused, its annotation stepped
     # Multi-var destructure: var x, y[, z] = fn()

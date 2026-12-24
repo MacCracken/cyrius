@@ -648,6 +648,7 @@ fn _gvi_tup_cap(S, gi, idx, gps, sti, noff): i64 {
 
 # 6.6.13 (M2): `eb` is the bytes per element (_arr_ebytes), 0 for a bare `var g[N]`.
 fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
+    _gv_enum_chk(S, sti + 1);   # 6.8.2 (a4)
     STI(S, GTI(S) + 1);
     # v5.10.48: top-level array-size NUM-or-enum-const-ident — same
     # rule as the in-fn PARSE_ARRAY above. Closes the var-bracket

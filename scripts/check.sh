@@ -1243,7 +1243,7 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_block_var_scope.sh"
 
 # 6.8.2 (the user's D2): a scope declares a name once - a destructure's names, twice in one list included, and a `stack var`
 # over a const, which compiled - and a name is its innermost declaration's: a closure's own names and a top-level block's
-# against the consts around them.
+# against the consts around them. One top-level name is a const or a global after the first statement too (6.8.2's a4).
 # Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.
 _chk_gate "$ROOT/tests/gates/frontend/one_declaration_per_scope.sh"
 

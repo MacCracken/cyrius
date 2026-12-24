@@ -10096,7 +10096,9 @@ fn f(v): i64 {
 - **Top level and inside fns.** Top-level consts are found by one pre-scan, so they may be used
   above their declaration and in any order (a const defined in terms of itself is refused);
   `pub` / `private` apply as to any declaration, and one top-level name is a const or a global,
-  never both. A const and an **enum constant** of one name are allowed, and the last definition wins
+  never both, on either side of the first top-level statement, for each name of a destructure too, and whichever file
+  has the const, a `private` one included (6.8.2: `const y = 7; q = 2; var y = 2;` compiled, and a `case y:` still
+  matched 7). A const and an **enum constant** of one name are allowed, and the last definition wins
   (§ *Declaring a global twice*, 6.8.2).
 - **A local const** is visible to the rest of its block like a `var`, and a closure reads it by name. A const and a
   variable of one name in one scope are refused, in either order: a `var`, a parameter and, since 6.8.2, a `stack var`,
@@ -11434,7 +11436,8 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
   compared with the last constant declared before it. An earlier *computed* initializer has no value to compare, and
   stays silent.
 - A `var` over an **enum constant** of the same name (only an integer literal is
-  allowed there) is the last definition too: `enum E { K = 5; } var b = K; var K = 7;`
+  allowed there: a computed value, an array and a destructure's name are refused, *variable 'K' shadows an enum
+  constant* — the last two compiled through 6.8.1) is the last definition too: `enum E { K = 5; } var b = K; var K = 7;`
   gives `b == 7`, and every later `K` is the var.
 - An **enum constant** and a top-level **`const`** of one name are the same (6.8.2, the user's decision of
   2026-12-23): the last definition is the name's value for every read — an expression, a `case` label, an array
@@ -11451,7 +11454,7 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
 After the first top-level statement a `var` is a statement, and redeclaring a name
 there starts a **new** variable for the code after it (a fresh buffer of the new
 size, for an array); code before it — including fns defined earlier — keeps the
-earlier one.
+earlier one. A top-level const's name is not free for it (§ *Constants*).
 
 ⚠ Before 6.6.6 the redeclaration was given a second storage slot, and the first
 declaration's value landed in the slot nothing read: `var a = 5; var b = a; var a = 5;`

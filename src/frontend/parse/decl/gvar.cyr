@@ -1234,6 +1234,19 @@ fn _gv_dup_later(S, gpi, has, v): i64 {
     _gvc_add(S, 1, gpi, v, GTI(S));
     return 1;
 }
+# 6.8.2 (6.8.2's a4) — A DESTRUCTURE'S NAME (token `k`) OR AN ARRAY'S OVER AN ENUM CONSTANT is refused as any other
+# computed `var` is: `enum E { y = 7; } var y, a = pr();` and `var y[4];` compiled, and code above that names the constant
+# read the variable. At the name: a list has up to three. CHANGELOG [6.8.2]
+fn _gv_enum_chk(S, k): i64 {
+    var sv = GTI(S);
+    STI(S, k);
+    var noff = TOKVAL(S, k);
+    var rn = _mod_dname(S, noff);
+    CHK_ENUM_SHADOW(S, rn);
+    if (rn != noff) { _mod_enum_chk(S, noff, rn, 0, 0); }
+    STI(S, sv);
+    return 0;
+}
 fn PARSE_GVAR_REG(S): i64 {
     var sti = GTI(S);
     STI(S, GTI(S) + 1);  # consume VAR
@@ -1242,7 +1255,7 @@ fn PARSE_GVAR_REG(S): i64 {
     _RSV_INTRINSIC_DECL(S, noff, GTI(S), 0);   # 6.6.20: a global `var sizeof` / `mulh64` / `fncallN`
     # 6.7.2 (B1): one top-level name is a const OR a global, never both.
     var rn = _mod_dname(S, noff);   # 6.7.23 (D10): what it is registered under, `us_cnt` below `mod us;`
-    if (_cst_n > 0) { if (_cst_find_raw(S, rn) >= 0) { ERR_IDENT(S, "", noff, " is already declared as a top-level const", 0 - 1); } }
+    _cst_var_dup(S, noff);
     STI(S, GTI(S) + 1);
     _dt_ann1(S);   # 6.7.17: `var a: i64, b = f();` refused, its annotation stepped
     # v6.6.0 — TOP-LEVEL DESTRUCTURE, pass 1. `var t, v = f();` is the only correct way to
@@ -1256,7 +1269,10 @@ fn PARSE_GVAR_REG(S): i64 {
         var dgn = _dt_names(S, 1);   # 6.7.20: the later names, as PARSE_VAR reads them
         var dg2 = _dtn2;
         var dg3 = _dtn3;
-        _dt_dup_say(S, _dt_dup(S, noff));   # 6.8.2 (D2): one list naming a variable twice
+        _dt_dup_say(S, _dt_dup(S, noff));   # 6.8.2 (D2): one list naming a variable twice; (a4) a const's name
+        _gv_enum_chk(S, _dtk1);
+        _gv_enum_chk(S, _dtk2);
+        if (dgn == 3) { _gv_enum_chk(S, _dtk3); }
         # v6.6.4: ONE `public` covers EVERY name of the declaration. _GVAR_VIS clears the
         # marker after each stamp, so `public var A, B = f();` exposed A and stamped B
         # (and C) private. Restore it before each later name; the last stamp leaves it

@@ -2509,6 +2509,22 @@ fn _lc_var_dup(S, name): i64 {
     return 1;
 }
 
+# 6.8.2 (6.8.2's a4) — ONE TOP-LEVEL NAME IS A CONST OR A GLOBAL, NEVER BOTH, ON EITHER SIDE OF THE FIRST STATEMENT. The rule
+# was asked of the declaration zone's `var`s alone (6.7.2), and of a destructure's first name: `const y = 7; q = 2; var
+# y = 2;` compiled, `y` read 2 and `case y:` matched 7. A block's `var` is another scope's, and hides the const.
+# 1 = the top-level `var` name `noff`, at the cursor, is a top-level const's too: refused, in sync. CHANGELOG [6.8.2]
+fn _cst_var_dup(S, noff): i64 {
+    if (_cst_top_has(S, noff) == 0) { return 0; }
+    _refuse_in_sync(S);
+    ERR_IDENT(S, "", noff, " is already declared as a top-level const", 0 - 1);
+    return 1;
+}
+fn _cst_top_has(S, noff): i64 {
+    if (_cst_n == 0 || GINFN(S) == 1 || GSDEP(S) > 0) { return 0; }
+    if (_cst_find_raw(S, _mod_dname(S, noff)) < 0) { return 0; }
+    return 1;
+}
+
 # ── const contexts the parser reads twice: a `case` label (the switch's pre-scan, then its body
 # paths) and an enum value (pass 1, then pass 2) — evaluated ONCE, replayed by token index, so a
 # refusal is reported once. `_clm` (3 words): label token, value, the token after it (its `:` /
