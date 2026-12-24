@@ -2,13 +2,15 @@
 #
 # Both made one write and answered 0 whatever came back: onto a full disk, a closed stdout or a pipe that takes no more,
 # a program that checked the answer was told its output was written. They write every byte now, and answer 0 or the
-# negative errno.
+# negative errno. A signal the program handles, coming while the pipe is full, does not end the text.
 #
 # THE ROWS
 #   S  every target: text that goes out is 0, and so is no text; a negative length is -22
 #   F  Linux and macOS: each case in a child of its own whose stdout or stderr is closed, is /dev/full (Linux), or is a
 #      pipe that takes no more; the child's exit code is the errno
 #      cx has no pipe: those rows are not run there, by name
+#   E  Linux: a child prints into a full pipe while signals it handles come in. Not run on macOS, by name: a handler
+#      there needs a trampoline of its own
 #   W  Windows, which has no fork: the test's own stderr, closed last
 # CHANGELOG [6.8.3]
 include "lib/assert.cyr"
@@ -16,6 +18,7 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/syscalls.cyr"
 include "lib/io.cyr"
+include "lib/mmap.cyr"
 
 const IP_LONG = 200000;               # more than a pipe holds: 65,536 bytes on Linux and macOS
 
@@ -77,17 +80,61 @@ fn _ip_failure_rows(): i64 {
     assert_eq(_ip_case(1, 2, 5), 0, "F print of 5 bytes into a pipe is 0");
     assert_eq(_ip_case(1, 2, IP_LONG), again, "F print of 200,000 bytes into a pipe that takes no more is its errno");
     assert_eq(_ip_case(2, 2, IP_LONG), again, "F eprint: the same");
-    assert_eq(_ip_through_pipe(), IP_LONG, "F print of 200,000 bytes into a pipe that is read: all of them, and 0");
+    assert_eq(_ip_through_pipe(0), IP_LONG, "F print of 200,000 bytes into a pipe that is read: all of them, and 0");
+    test_group("E: a signal the program handles does not end the text");
+    #ifdef CYRIUS_TARGET_MACOS
+    println("  not run: a signal handler on macOS needs a trampoline of its own");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(_ip_through_pipe(5), IP_LONG, "E print of 200,000 bytes and five signals on the way: all, and 0");
+    #endif
     return 0;
     #endif
 }
 
+#ifdef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_CX
+fn _ip_on_signal(sig): i64 { return 0; }
+
+# SIGUSR1 goes to `_ip_on_signal`, and the call it interrupts answers -EINTR (no SA_RESTART). 0, else an errno.
+fn _ip_catch(): i64 {
+    var act: i64[4];                                             # handler, flags, restorer, mask
+    memset(&act, 0, 32);
+    act[0] = &_ip_on_signal;
+    #ifdef CYRIUS_ARCH_X86
+    var back = mmap_anon(4096);                                  # the handler returns here: rt_sigreturn, in 7 bytes
+    if (back == 0) { return 0 - 12; }
+    store8(back, 0xB8);                                          # mov eax, 15
+    store32(back + 1, 15);
+    store16(back + 5, 0x050F);                                   # syscall
+    if (cyr_mprotect(back, 4096, PROT_READ | PROT_EXEC) != 0) { return 0 - 13; }
+    act[1] = 0x04000000;                                         # SA_RESTORER
+    act[2] = back;
+    return syscall(13, 10, &act, 0, 8);
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    return syscall(134, 10, &act, 0, 8);
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return syscall(1134, 10, &act, 0, 8);
+    #endif
+}
+#endif
+#endif
+
 # 200,000 bytes printed in a child into a pipe this process reads: the bytes that arrived, -1 when print was not 0.
-fn _ip_through_pipe(): i64 {
+# After the first of them the child is sent `signals` signals, with time to wait on the full pipe before each.
+fn _ip_through_pipe(signals): i64 {
     var p: i64[1];
     if (sys_pipe(&p) != 0) { return 0 - 2; }
     var pid = sys_fork();
+    if (pid < 0) { return 0 - 3; }                               # and no signal to a pid that is none
     if (pid == 0) {
+        #ifdef CYRIUS_TARGET_LINUX
+        #ifndef CYRIUS_TARGET_CX
+        if (signals > 0 && _ip_catch() != 0) { sys_exit(202); }
+        #endif
+        #endif
         sys_dup2(load32(&p + 4), 1);
         sys_exit(0 - print(_ip_text, IP_LONG));
     }
@@ -95,6 +142,15 @@ fn _ip_through_pipe(): i64 {
     var buf[4096];
     var got = 0;
     var n = sys_read(load32(&p), &buf, 4096);
+    #ifdef CYRIUS_TARGET_LINUX
+    var ts: i64[2];
+    ts[0] = 0;
+    ts[1] = 40000000;                                            # 40 ms
+    for (var s = 0; s < signals; s += 1) {
+        sys_nanosleep(&ts, 0);
+        sys_kill(pid, 10);
+    }
+    #endif
     while (n > 0) {
         for (var i = 0; i < n; i += 1) { if (load8(&buf + i) == 120) { got += 1; } }
         n = sys_read(load32(&p), &buf, 4096);

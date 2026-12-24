@@ -806,11 +806,14 @@ fn file_read_all(path, buf, maxlen): i64 {
 # "all" loops HERE; the fd-level file_write / file_write_r keep the raw one-shot semantics
 # and say so. CHANGELOG [6.6.6] Each request is at most 1 GiB (_io_rw_chunk). CHANGELOG [6.7.19]
 # A negative `len` is -EINVAL: it was the answer itself, so -1 read as "not permitted". CHANGELOG [6.8.3]
+# ⛔ 6.8.3 — a write a handled signal interrupts (-EINTR) has written nothing and is made again: the rest of the text
+# was lost to a signal that came while a pipe was full. CHANGELOG [6.8.3]
 fn _io_write_full(fd, buf, len): i64 {
     if (len < 0) { return 0 - 22; }
     var off = 0;
     while (off < len) {
         var w = file_write(fd, buf + off, _io_rw_chunk(len - off));
+        if (w == 0 - 4) { continue; }    # -EINTR: a signal came first; write it again
         if (w < 0) { return w; }         # negative errno from the kernel
         if (w == 0) { return -5; }       # no forward progress → -EIO
         off += w;
@@ -1786,7 +1789,8 @@ fn file_exists(path): i64 {
 
 # Write the `len` bytes at `msg` to stdout, all of them. Returns 0 when every byte went out, else a negative errno:
 # -28 on a full disk, -32 on a pipe nobody reads (SIGPIPE ends the program first unless it ignores it), -9 on a closed
-# stdout, -11 (macOS -35) when a non-blocking one takes no more. Some of the bytes may have gone out before it.
+# stdout, -11 (macOS -35) when a non-blocking one takes no more. Some of the bytes may have gone out before it. A
+# signal the program handles is no failure: the write goes on after it.
 # ⛔ 6.8.3 — it made one write and answered 0 whatever came back, so output that was lost, or cut short, read as
 # written. CHANGELOG [6.8.3]
 fn print(msg, len): i64 {
