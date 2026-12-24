@@ -1285,6 +1285,10 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_forward_read_constant_global.sh"
 # printed nothing and exited 0: a PASS over the preprocessor defect it is named for. The runner
 # now requires the binary's own "N passed" line for any test whose source calls assert_summary.
 _chk_gate "$ROOT/tests/gates/toolchain/crossos_runner_rejects_a_silent_binary.sh"
+# 6.8.2: scripts/qemu-corpus.sh runs the riscv64 and aarch64 .tcyr on this box, a test's own children included (a private
+# binfmt_misc entry, no root). A real failure is red, and so is a name on its list of what qemu cannot do that no longer
+# fails: a list that only hides would make the quick loop before the board say nothing.
+_chk_gate "$ROOT/tests/gates/toolchain/qemu_corpus_runs.sh"
 # 6.6.11 B01: no .tcyr may end in a shape that exits 0 after an assertion failed. A file that
 # defines `fn main` AND calls `main();` at top level without exiting runs the body twice (the
 # epilogue auto-calls a defined main) and exits with the second run's `return 0` —
