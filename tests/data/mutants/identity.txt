@@ -14,11 +14,12 @@ group_list_not_given_back lib/grp.cyr grp_setgroups "cyr_munmap(list, n * 4);" =
 group_list_past_alloc_max lib/grp.cyr grp_setgroups "if (n * 4 > ALLOC_MAX) { return 0 - 12; }" => "" -> crossos/grp_setgroups_packs.tcyr "A a refused allocation is -12"
 # 6.8.3: the three files are read whole or not at all, and text that is dropped is 0. (That an OUTGROWN block is cleared
 # before it is given back shows where blocks are heap, on cx and agnos: no mutant here.)
-kept_ceiling_not_tested lib/io.cyr _io_keep_file "if (total > max) { n = 0 - 27; break; }" => "" -> crossos/identity_files_whole.tcyr "K a file one byte past the ceiling is -27"
-kept_block_stops_at_the_ceiling lib/io.cyr _io_keep_file "_io_grow_cap(total, left, max + 1)" => "_io_grow_cap(total, left, max)" -> crossos/identity_files_whole.tcyr "K a file one byte past the ceiling is -27"
+kept_ceiling_not_tested lib/io.cyr _io_keep_read "if (total > max) { n = 0 - 27; break; }" => "" -> crossos/identity_files_whole.tcyr "K a file one byte past the ceiling is -27"
+kept_block_stops_at_the_ceiling lib/io.cyr _io_keep_read "_io_grow_cap(total, left, max + 1)" => "_io_grow_cap(total, left, max)" -> crossos/identity_files_whole.tcyr "K a file one byte past the ceiling is -27"
 kept_text_not_carried_over lib/io.cyr _io_keep_grow "memcpy(nb, old, n);" => "" -> crossos/identity_files_whole.tcyr "K 131,072 bytes are read whole"
 kept_text_not_cleared lib/io.cyr _io_keep_drop "if (n > 0) { memset(load64(slot), 0, n); }" => "" -> crossos/identity_files_whole.tcyr "D shadow_invalidate_cache leaves no byte of a hash"
-kept_failed_read_not_dropped lib/io.cyr _io_keep_file "if (n < 0) { _io_keep_drop(slot); return n; }" => "if (n < 0) { return n; }" -> crossos/identity_files_whole.tcyr "K ...and no byte of it left in the block"
+kept_failed_read_not_dropped lib/io.cyr _io_keep_read "if (n < 0) { memset(load64(slot), 0, total); return n; }" => "if (n < 0) { return n; }" -> crossos/identity_files_whole.tcyr "K ...and no byte of it left in the block"
+kept_length_of_a_failed_read lib/io.cyr _io_keep_read "if (n < 0) { memset(load64(slot), 0, total); return n; }" => "store64(slot + 16, total); if (n < 0) { memset(load64(slot), 0, total); return n; }" -> crossos/identity_files_whole.tcyr "K ...with no text"
 shadow_length_only_dropped lib/shadow.cyr shadow_invalidate_cache "return _io_keep_drop(&_shadow_slot);" => "store64(&_shadow_slot + 16, 0); return 0;" -> platform/shadow_pam.tcyr "shadow_invalidate_cache leaves no byte of the text, so no hash"
 # 6.8.3: a lookup copies the record it found and no other.
 shadow_copied_before_compared lib/shadow.cyr _shadow_parse_line "if (_io_span_is(f_name_start, f_name_end - f_name_start, name) == 0) { return 0; }" => "var other = _io_span_is(f_name_start, f_name_end - f_name_start, name) == 0; if (other) { memcpy(strbuf, line_start, 1); return 0; }" -> crossos/identity_files_whole.tcyr "R ...and no byte of another user's record is in the caller's buffers"
@@ -34,3 +35,5 @@ gid_low_end_not_checked lib/grp.cyr _grp_id_field "if (v > 2147483648) { return 
 day_range_not_checked lib/shadow.cyr _shadow_day_field "if (v > 2147483647) { return 0 - 1; }" => "" -> crossos/identity_files_whole.tcyr "I 2^32 is unset, not day 0"
 # 6.8.3: a compare stops at the first byte that differs (the mutant looks at the byte the field's length away as well).
 member_compare_runs_on lib/io.cyr _io_span_is "if (c == 0 || c != load8(p + i)) { return 0; }" => "if (c != load8(p + i) && load8(s + n) >= 0) { return 0; }" -> crossos/identity_files_whole.tcyr "M four lookups of a name that ends at a closed page read no byte past it"
+# 6.8.3: one thread at a time reads a file into a slot.
+kept_lock_not_taken lib/io.cyr _io_keep_enter "while (atomic_cas(&_io_keep_lock, 0, 1) == 0) { sys_sched_yield(); }" => "" -> crossos/identity_files_whole.tcyr "T four threads make 1,000 first lookups together: each thread finds root each time"

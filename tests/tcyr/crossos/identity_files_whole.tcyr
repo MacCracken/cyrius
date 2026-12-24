@@ -9,6 +9,7 @@
 # too small" for a long record that was not the one asked for.
 # And a number past the range of an id wrapped: the user of the uid 18446744073709551616 was the answer for uid 0.
 # And grp_getgrouplist compared a member with the user asked for to the member's end, past the end of a shorter name.
+# And threads whose first lookups ran at the same time shared one buffer that each of them was filling.
 #
 # THE ROWS
 #   K  every target: the reader over a scratch file of this test's own: sizes round the first block's, the ceiling and
@@ -19,6 +20,8 @@
 #   I  every target: an id that is no id is a malformed line, and a day that is no day is "unset"
 #   M  Linux and macOS: a name that ends at a closed page is read to its end and no further, in a child of its own.
 #      Windows and cx close no page: not run there, by name
+#   T  Linux and macOS: four threads make a program's first lookup at the same moment, 50 times in each of 20 children:
+#      every lookup finds root. Windows has no database and cx no threads: not run there, by name
 #   N  Linux: the lookups themselves, over long files that a child mounts on /etc/passwd, /etc/group and /etc/shadow
 #      in a user and mount namespace of its own. Where the kernel gives no right to mount there (Ubuntu's AppArmor, a
 #      container, qemu-user) they are not run, by name
@@ -30,12 +33,18 @@ include "lib/syscalls.cyr"
 include "lib/mmap.cyr"
 include "lib/io.cyr"
 include "lib/fnptr.cyr"
+include "lib/atomic.cyr"
 include "lib/pwd.cyr"
 include "lib/grp.cyr"
 include "lib/shadow.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/thread.cyr"
+#endif
 
 const IW_BLOCK = 131072;              # the reader's first block
 const IW_MAX = 200000;                # the ceiling the K rows give the reader
+const IW_PROGRAMS = 20;               # the T row's children
+const IW_ROUNDS = 50;                 # and the first lookups each makes
 
 # Static: a reset gives every alloc() pointer away.
 var _iw_slot: i64[4];
@@ -361,6 +370,88 @@ fn _iw_member_rows(): i64 {
     return 0;
 }
 
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+var _iw_ready = 0;                    # threads that are waiting, counted over all rounds
+var _iw_go = 0;                       # the round whose lookup may start
+var _iw_missed = 0;
+
+# A thread of a child: in each round it waits for the word, then makes one lookup.
+fn _iw_first_lookups(rounds): i64 {
+    var rec[64];
+    var sb[1024];
+    for (var r = 1; r <= rounds; r += 1) {
+        atomic_fetch_add(&_iw_ready, 1);
+        while (atomic_load_acquire(&_iw_go) < r) { sys_sched_yield(); }
+        if (pwd_getpwuid(0, &rec, &sb, 1024) != 1) { atomic_fetch_add(&_iw_missed, 1); }
+    }
+    return 0;
+}
+
+# A child with `n` threads. Each round starts from an empty slot, as a program does, and ends when every thread has its
+# answer. Returns the child's wait status: 0 when each lookup found root.
+fn _iw_program(n, rounds): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        var t: i64[4];
+        for (var i = 0; i < n; i += 1) {
+            t[i] = thread_create(&_iw_first_lookups, rounds);
+            if (t[i] == 0) { sys_exit(9); }
+        }
+        for (var r = 1; r <= rounds; r += 1) {
+            while (atomic_load_acquire(&_iw_ready) < n * r) { sys_sched_yield(); }
+            memset(&_pwd_slot, 0, 32);
+            atomic_store_release(&_iw_go, r);
+        }
+        for (var j = 0; j < n; j += 1) { thread_join(t[j]); }
+        if (_iw_missed != 0) { sys_exit(1); }
+        sys_exit(0);
+    }
+    var st[8];
+    store64(&st, 0);
+    if (sys_waitpid(pid, &st, 0) != pid) { return 0 - 1; }
+    return load32(&st);
+}
+#endif
+#endif
+#endif
+
+fn _iw_thread_rows(): i64 {
+    test_group("T: four threads make a program's first lookup at the same moment");
+    #ifdef CYRIUS_TARGET_CX
+    println("  not run: cx has no threads");
+    return 0;
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    println("  not run: Windows has no /etc/passwd to look in");
+    return 0;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    println("  not run: agnos: a child with threads of its own");
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    if (_iw_program(1, 1) != 0) {
+        println("  not run: one thread alone finds no user of uid 0 in this host's /etc/passwd");
+        return 0;
+    }
+    var bad = 0;
+    var last = 0;
+    for (var i = 0; i < IW_PROGRAMS; i += 1) {
+        var st = _iw_program(4, IW_ROUNDS);
+        if (st != 0) { bad += 1; last = st; }
+    }
+    if (bad != 0) { print("  a wait status: ", 17); print_num(last); print("\n", 1); }
+    assert_eq(bad, 0, "T four threads make 1,000 first lookups together: each thread finds root each time");
+    return 0;
+    #endif
+    #endif
+    #endif
+}
+
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 # Write the C string `s` to `path`. 0 on a full write, else -1.
@@ -510,6 +601,7 @@ _iw_drop_rows();
 _iw_record_rows();
 _iw_number_rows();
 _iw_member_rows();
+_iw_thread_rows();
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 _iw_mounted_rows();

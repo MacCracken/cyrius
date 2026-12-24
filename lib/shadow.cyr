@@ -49,6 +49,7 @@ var _shadow_slot: i64[4];
 # Drop the text: every password hash the module holds becomes 0, and the next lookup reads the file again. Call it
 # after a password change (passwd(1)), and when the program needs no more hashes: until then the whole file stays in
 # its memory. The record a lookup copied into the caller's `strbuf` is the caller's to clear.
+# ⚠ Not while another thread looks something up here: the text it is reading becomes 0 (lib/pwd.cyr).
 # ⛔ 6.8.3 — it set the length to 0 and left every hash readable in the buffer. CHANGELOG [6.8.3]
 fn shadow_invalidate_cache(): i64 { return _io_keep_drop(&_shadow_slot); }
 

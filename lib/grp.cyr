@@ -48,6 +48,7 @@ var _grp_slot: i64[4];
 # consumer is agnos / kavach user-management primitives. Trio
 # stays as a coherent surface; revisit at v6.0.0 dead-code sweep
 # if no claimant. See docs/audit/2026-05-11-zero-call-stdlib.md.
+# ⚠ Not while another thread looks something up here: the text it is reading becomes 0 (lib/pwd.cyr). CHANGELOG [6.8.3]
 fn grp_invalidate_cache(): i64 { return _io_keep_drop(&_grp_slot); }
 
 # The buffered /etc/group, all of it, or 0 when it cannot be read or is over GRP_BUF_MAX bytes.

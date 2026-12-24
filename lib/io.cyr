@@ -19,6 +19,7 @@ include "lib/string.cyr"
 # `_env_load` keeps the environment block in a private anonymous mapping (mmap_anon /
 # cyr_munmap), off the heap alloc_reset() rewinds. CHANGELOG [6.7.19]
 include "lib/mmap.cyr"
+include "lib/atomic.cyr"      # _io_keep_file's lock, and a kept text's length
 # agnos has no /proc/self/environ, so `getenv` below delegates to args_agnos.cyr's
 # `_agnos_getenv` (it reads the r15-parked init stack). That was a bare forward reference —
 # fine when a program happened to include lib/args.cyr, `warning: undefined function
@@ -1991,24 +1992,48 @@ fn _io_keep_resets(): i64 {
 # cut inside a name was another user's. And the bytes a slot no longer holds as text are 0: /etc/shadow's are password
 # hashes. CHANGELOG [6.8.3]
 
-# The length of the text in `slot`, 0 when it has none. Where a reset took the block back (cx, agnos) the memory is the
-# program's again: the slot forgets it.
+# The length of the text in `slot`, 0 when it has none (a reset that took the block back took the text too). It writes
+# nothing and takes no lock. A thread that sees a length sees the block and all of the text: `_io_keep_read` stores the
+# length last.
 fn _io_kept_len(slot): i64 {
+    if (load64(slot + 24) != _io_keep_resets()) { return 0; }
+    return atomic_load_acquire(slot + 16);
+}
+
+# One thread at a time reads a file into a slot, or drops one: 1 while it does. Two first lookups at the same time each
+# took a block, and one cleared and unmapped the block the other was reading into. The wait lasts as long as one read of
+# a file. It is a lock like alloc()'s: no signal handler may take it, nor the child of a fork made while another thread
+# held it. CHANGELOG [6.8.3]
+var _io_keep_lock = 0;
+
+fn _io_keep_enter(): i64 {
+    while (atomic_cas(&_io_keep_lock, 0, 1) == 0) { sys_sched_yield(); }
+    return 0;
+}
+
+fn _io_keep_leave(): i64 { return atomic_store_release(&_io_keep_lock, 0); }
+
+# Where a reset took the block back (cx, agnos) the memory is the program's again: the slot forgets it. The count is
+# stored last: `_io_kept_len` reads the length only once it matches. The caller holds the lock.
+fn _io_keep_forget(slot): i64 {
     var resets = _io_keep_resets();
-    if (load64(slot + 24) != resets) {
-        store64(slot, 0);
-        store64(slot + 8, 0);
-        store64(slot + 16, 0);
-        store64(slot + 24, resets);
-    }
-    return load64(slot + 16);
+    if (load64(slot + 24) == resets) { return 0; }
+    store64(slot, 0);
+    store64(slot + 8, 0);
+    store64(slot + 16, 0);
+    store64(slot + 24, resets);
+    return 0;
 }
 
 # Drop the text: its bytes are 0 and the next `_io_keep_file` reads the file again. The block stays the slot's.
+# ⚠ Not while another thread looks something up in this slot: the text it is reading becomes 0.
 fn _io_keep_drop(slot): i64 {
-    var n = _io_kept_len(slot);
+    _io_keep_enter();
+    _io_keep_forget(slot);
+    var n = load64(slot + 16);
     if (n > 0) { memset(load64(slot), 0, n); }
     store64(slot + 16, 0);
+    _io_keep_leave();
     return 0;
 }
 
@@ -2030,12 +2055,22 @@ fn _io_keep_grow(slot, cap): i64 {
 }
 
 # The whole file at `path`, read into `slot` unless its text is there already. Returns the text's length (0: an empty
-# file), or a negative errno with the slot's text dropped: -27 for a file over `max` bytes, -12 without memory, or the
+# file), or a negative errno with the slot holding no text: -27 for a file over `max` bytes, -12 without memory, or the
 # open's / read's own. The block starts at 128 KiB (`max` + 1 when that is less) and grows to the size the open file
 # reports, so 16 MiB are never asked of a cx heap for a file of 2 KiB. It never passes `max` + 1 bytes: that one byte
-# more is what tells a file of `max` bytes from a longer one. CHANGELOG [6.8.3]
+# more is what tells a file of `max` bytes from a longer one. Threads may call it at the same time: one reads the file,
+# and the others wait and find the text. CHANGELOG [6.8.3]
 fn _io_keep_file(path, slot, max): i64 {
-    var n = _io_kept_len(slot);
+    _io_keep_enter();
+    var n = _io_keep_read(path, slot, max);
+    _io_keep_leave();
+    return n;
+}
+
+# `_io_keep_file`'s work, with the lock held. A failed read's bytes are cleared; its length was never stored.
+fn _io_keep_read(path, slot, max): i64 {
+    _io_keep_forget(slot);
+    var n = load64(slot + 16);
     if (n > 0) { return n; }
     if (load64(slot) == 0) {
         var cap = 131072;
@@ -2059,8 +2094,8 @@ fn _io_keep_file(path, slot, max): i64 {
         total += n;
     }
     file_close(fd);
-    store64(slot + 16, total);
-    if (n < 0) { _io_keep_drop(slot); return n; }
+    if (n < 0) { memset(load64(slot), 0, total); return n; }
+    atomic_store_release(slot + 16, total);                              # last: who sees it may read the text
     return total;
 }
 
