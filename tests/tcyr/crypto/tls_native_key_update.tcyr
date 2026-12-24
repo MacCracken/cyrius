@@ -387,6 +387,13 @@ assert_eq(_ks_between(TLS_CT_ALERT, &_ks_al, 2), TLS_ERR_PROTOCOL, "between: a f
 store8(&_ks_al, TLS_ALERT_WARNING); store8(&_ks_al + 1, TLS_AD_CLOSE_NOTIFY);
 assert_eq(_ks_between(TLS_CT_ALERT, &_ks_al, 2), 0, "between: a close_notify ends the stream");
 assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 0, "between: and it stays ended");
+# A handshake record with nothing in it ends the connection (RFC 8446 §5.4), between messages and inside one.
+assert_eq(_ks_between(TLS_CT_HANDSHAKE, "", 0), TLS_ERR_BAD_RECORD, "empty: inside a split message it is refused");
+assert_eq(_ku_pair(), 0, "empty: the in-memory handshake completes");
+_ku_queue(TLS_CT_HANDSHAKE, "", 0);
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_BAD_RECORD, "empty: between messages it is refused");
+
 # TLS 1.2 lets a peer put application data between the fragments of a handshake message (RFC 5246 §6.2.1). The pair's
 # keys serve its record layer as well: both sides hold the same ones.
 assert_eq(_ku_pair(), 0, "between: a pair whose records are TLS 1.2's");

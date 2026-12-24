@@ -7,6 +7,7 @@
 #   B1-B4  bytes behind a TLS 1.3 ServerHello, HelloRetryRequest or server Finished in its record (RFC 8446 §5.1: the
 #          keys change there, so it ends its record): they were dropped
 #   Q1-Q6  a TLS 1.3 CertificateRequest was passed over unread
+#   E1-E2  a handshake record with nothing in it, in the server's flight (RFC 8446 §5.4): it was passed over
 # The messages are the library's own, changed by hand; no socket. CHANGELOG [6.8.3]
 
 include "lib/assert.cyr"
@@ -160,8 +161,12 @@ test_group("Q, B: the server's flight");
 # ================================================================
 # The server's flight with the body `hex` for its CertificateRequest ("" : none), signed for, and `behind` bytes of 0
 # behind its Finished; the client's answer.
+var _mf_sh = alloc(4096);       # its ServerHello
+var _mf_shn = 0;
 fn _mf_flight(hex, behind): i64 {
     if (_mf_answer(0) < 0) { return 0 - 900; }
+    memcpy(_mf_sh, _mf_m, _mf_n);
+    _mf_shn = _mf_n;
     if (_mf_take() != TLS_OK) { return 0 - 901; }
     if (tls_native_server_derive_handshake(_mf_srv) != TLS_OK) { return 0 - 902; }
     if (tls_native_server_install_handshake_keys(_mf_srv) != TLS_OK) { return 0 - 903; }
@@ -184,8 +189,53 @@ fn _mf_flight(hex, behind): i64 {
     var rn = tls_native_server_seal_handshake(_mf_srv, fl, n + behind, _mf_out, 4096);
     return tls_native_client_recv_flight(_mf_cl, _mf_out, rn);
 }
+# The flight in three records: `at` bytes of it, `empty` (1) one with nothing in it, and the rest. The client reads the
+# second and the third through the transport.
+var _mf_wire = alloc(8192);
+var _mf_wn = 0;
+var _mf_wp = 0;
+fn _mf_read(h, buf, n): i64 {
+    if (n > _mf_wn - _mf_wp) { n = _mf_wn - _mf_wp; }
+    if (n > 0) { memcpy(buf, _mf_wire + _mf_wp, n); _mf_wp = _mf_wp + n; }
+    return n;
+}
+fn _mf_write(h, buf, n): i64 { return n; }
+fn _mf_now(): i64 { return 1893456000; }
+fn _mf_split_flight(at, empty): i64 {
+    if (_mf_flight("", 0) != TLS_OK) { return 0 - 900; }
+    # the same flight again, for a client that has read none of it: the server's messages are in _mf_out, sealed
+    var srv = _mf_srv;
+    var pt = alloc(4096);
+    var ct = 0;
+    var seq[8];
+    store64(&seq, 0);
+    var key = load64(srv + TLS_CTX_OFF_SRV_HS_KEY);
+    var iv = load64(srv + TLS_CTX_OFF_SRV_HS_IV);
+    var cipher = load64(srv + TLS_CTX_OFF_CIPHER);
+    var n = tls_native_record_open(cipher, key, iv, &seq, _mf_out, 5 + _tn_be16_r(_mf_out + 3), pt, 4096, &ct);
+    if (n < 0) { return 0 - 901; }
+    store64(&seq, 0);
+    var first = alloc(4096);
+    var fn1 = tls_native_record_seal(cipher, key, iv, &seq, TLS_CT_HANDSHAKE, pt, at, first, 4096);
+    _mf_wn = 0;
+    _mf_wp = 0;
+    if (empty == 1) { _mf_wn = tls_native_record_seal(cipher, key, iv, &seq, TLS_CT_HANDSHAKE, pt, 0, _mf_wire, 4096); }
+    _mf_wn = _mf_wn + tls_native_record_seal(cipher, key, iv, &seq, TLS_CT_HANDSHAKE, pt + at, n - at, _mf_wire + _mf_wn, 4096);
+    # the client's side of it: its transcript is at the ServerHello again, and it has read no record
+    var ts = tls_native_transcript_init(load64(load64(_mf_cl + TLS_CTX_OFF_TRANSCRIPT)));
+    tls_native_transcript_update(ts, load64(_mf_cl + TLS_CTX_OFF_CH_BUF), load64(_mf_cl + TLS_CTX_OFF_CH_LEN));
+    tls_native_transcript_update(ts, _mf_sh, _mf_shn);
+    store64(_mf_cl + TLS_CTX_OFF_TRANSCRIPT, ts);
+    tls_native_seq_init(_mf_cl + TLS_CTX_OFF_SRV_SEQ);
+    return tls_native_client_recv_flight(_mf_cl, first, fn1);
+}
 fn _mf_asked(): i64 { return load64(_mf_cl + TLS_CTX_OFF_CERT_REQUESTED); }
 
+tls_native_set_transport(&_mf_read, &_mf_write, &_mf_now);
+assert_eq(_mf_split_flight(100, 0), TLS_OK, "E0: a flight in two records is taken");
+assert_eq(_mf_split_flight(100, 1), TLS_ERR_BAD_RECORD, "E1: with an empty one between them, it is refused");
+assert_eq(_mf_split_flight(0, 0), TLS_ERR_BAD_RECORD, "E2: with an empty one in front, it is refused");
+assert_eq(tls_native_get_state(_mf_cl), TLS_STATE_ERROR, "E2: the ctx failed");
 assert_eq(_mf_flight("", 0), TLS_OK, "Q0: a flight with no CertificateRequest is taken");
 assert_eq(_mf_asked(), 0, "Q0: and nothing is asked");
 assert_eq(_mf_flight("00000c000d00080006040305030807", 0), TLS_OK, "Q0: the library's own CertificateRequest is taken");
@@ -214,4 +264,5 @@ assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B4: unexpected_message"
 assert_eq(tls_native_get_state(_mf_cl), TLS_STATE_ERROR, "B4: the ctx failed");
 
 
+tls_native_set_transport(0, 0, 0);
 var rc = assert_summary();
