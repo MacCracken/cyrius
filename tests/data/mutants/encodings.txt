@@ -1,0 +1,13 @@
+# encodings.txt — WHAT lib/protobuf.cyr REFUSES, AS DECLARED MUTANTS (6.8.3). The syntax and what the driver requires
+# are in programs/dev/mutate.cyr's header; the gate that runs this list is tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# P1 drops the test of a varint's tenth byte, P2 and P3 take a negative position, P4 a sum that wraps, P5 a negative
+# length to write.
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+P1 lib/protobuf.cyr pb_read_varint "if (shift == 63 && byte > 1) { return 0 - 1; }" => "if (shift >= 64) { return 0 - 1; }" -> formats/protobuf.tcyr "a tenth byte of 0x7E"
+P2 lib/protobuf.cyr pb_read_varint "if (pos < 0) { return 0 - 1; }" => "" -> formats/protobuf.tcyr "pb_read_tag"
+P3 lib/protobuf.cyr _pb_after "pos < 0 || " => "" -> formats/protobuf.tcyr "pb_skip of 8 bytes"
+P4 lib/protobuf.cyr _pb_after "if (pos < 0 || pos > end || n < 0 || n > end - pos) { return 0 - 1; }" => "if (pos < 0 || n < 0 || pos + n > end) { return 0 - 1; }" -> formats/protobuf.tcyr "a position whose sum with 8 wraps is past the end"
+P5 lib/protobuf.cyr pb_write_bytes "if (len < 0) { return 0 - 1; }" => "" -> formats/protobuf.tcyr "pb_write_bytes of -3 bytes is -1"

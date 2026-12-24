@@ -1964,8 +1964,9 @@ Minimal proto3 wire-format encode / decode — the subset OTLP, gRPC and plain p
 no `.proto` codegen, messages are built and walked by hand. Encoding appends to a `str_builder`;
 decoding is pointer math over a caller's buffer, copying nothing (`pb_read_bytes` hands back a
 pointer into it). Every reader takes `(buf, pos, end, …)` and returns the position after the
-field, or -1 on truncation or a malformed varint. An f64 travels as its bit pattern (`double`);
-`float` narrows and widens internally. Includes: string, str.
+field, or -1 on truncation or a malformed varint, and a reader handed that -1 as its `pos` answers -1
+again (6.8.3), so the reads of one field can be chained and checked once. An f64 travels as its bit
+pattern (`double`); `float` narrows and widens internally. Includes: string, str.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1974,12 +1975,12 @@ field, or -1 on truncation or a malformed varint. An f64 travels as its bit patt
 | `pb_write_int` / `pb_write_bool` / `pb_write_sint` | `(sb, field_no, v) → 0` | Varint field (int32/64, uint, enum, bool); `sint` zigzags first |
 | `pb_write_fixed64` / `pb_write_double` | `(sb, field_no, v) → 0` | Wire-1 field, 8 little-endian bytes (`double`: an f64's bits) |
 | `pb_write_fixed32` / `pb_write_float` | `(sb, field_no, v) → 0` | Wire-5 field, 4 bytes (`float`: pass an f64; narrowed internally) |
-| `pb_write_bytes` | `pb_write_bytes(sb, field_no, ptr, len) → 0` | Length-delimited field |
+| `pb_write_bytes` | `pb_write_bytes(sb, field_no, ptr, len) → 0/-1` | Length-delimited field; -1, and nothing written, for a negative `len` (6.8.3) |
 | `pb_write_string` | `pb_write_string(sb, field_no, cstr) → 0` | Length-delimited field over a NUL-terminated string |
 | `pb_write_message` | `pb_write_message(sb, field_no, msg_sb) → 0` | Embed another builder's encoded message |
 | `pb_zigzag` / `pb_unzigzag` | `(n) → z` · `(z) → n` | The sint mapping |
 | `pb_read_tag` | `pb_read_tag(buf, pos, end, fld_out, wt_out) → pos/-1` | Field number and wire type |
-| `pb_read_varint` | `pb_read_varint(buf, pos, end, out) → pos/-1` | -1 on truncation or an encoding over 10 bytes |
+| `pb_read_varint` | `pb_read_varint(buf, pos, end, out) → pos/-1` | -1 on truncation or a value over 64 bits (a tenth byte over 1; until 6.8.3 only an eleventh byte), `out` left alone |
 | `pb_read_fixed` | `pb_read_fixed(buf, pos, end, nbytes, out) → pos/-1` | 4- or 8-byte little-endian value |
 | `pb_read_double` / `pb_read_float` | `(buf, pos, end, out) → pos/-1` | Into an f64 bit pattern (`float` widened) |
 | `pb_read_bytes` | `pb_read_bytes(buf, pos, end, ptr_out, len_out) → pos/-1` | Length-delimited field: a pointer INTO `buf` and its length |
