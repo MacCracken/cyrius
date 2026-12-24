@@ -38,6 +38,8 @@ enum DynlibError {
 #   dynlib_open(path)         → handle (pointer to DynLib struct) or 0 on failure
 #   dynlib_sym(handle, name)  → function pointer (address) or 0 if not found
 #   dynlib_close(handle)      → 0
+#   dynlib_unresolved(handle) → how many of its imports nobody defines, and
+#   dynlib_unresolved_name(handle) → the first one's name, or 0
 #
 # A handle is good from dynlib_open to the dynlib_close that ends it, whatever happens to the
 # program's heap in between: nothing the loader keeps is in alloc() memory (6.8.1). Opening a
@@ -70,7 +72,9 @@ enum DynlibError {
 #   +160: tls_image      — address of what the block starts out as (the rest of it is zero)
 #   +168: tls_image_size — bytes
 #   +176: tls_module     — its number in a thread's dtv, from 1
-#   +184: path           — what dynlib_open was asked for, NUL-terminated
+#   +184: unresolved     — its imports, but for weak ones, that no library defined at its open
+#   +192: unresolved_name — where in .dynstr the first one's name is
+#   +200: path           — what dynlib_open was asked for, NUL-terminated
 
 # ================================================================
 # ELF64 constants
@@ -178,7 +182,9 @@ const _DYNLIB_TLS_SIZE = 152;
 const _DYNLIB_TLS_IMAGE = 160;
 const _DYNLIB_TLS_IMAGE_SIZE = 168;
 const _DYNLIB_TLS_MODULE = 176;
-const _DYNLIB_PATH = 184;
+const _DYNLIB_UNRESOLVED = 184;
+const _DYNLIB_UNRESOLVED_NAME = 192;
+const _DYNLIB_PATH = 200;
 
 # An empty argv or environ for libc: a NULL, and one word of slack — libc sometimes reads one past.
 # Never written: libc keeps its address for good. CHANGELOG [6.8.1]
@@ -702,6 +708,20 @@ fn _dynlib_tlsdesc(): i64 {
 #endif
 #endif
 
+# Symbol `sym`, which library `h` imports, is defined by no loaded library: count it, unless it is weak (then the
+# library asks before it uses it), and keep the first one's name for dynlib_unresolved_name. Several relocations
+# may name one symbol, so it is marked in the loader's copy of its st_other, whose upper bits x86_64 gives no
+# meaning. It stayed as it was without a word. CHANGELOG [6.8.3]
+fn _dynlib_unfound(h, sym): i64 {
+    var other = load8(sym + 5);
+    if ((load8(sym + 4) >> 4) == STB_WEAK || (other & 0x80) != 0) { return 0; }
+    store8(sym + 5, other | 0x80);
+    var n = load64(h + _DYNLIB_UNRESOLVED);
+    if (n == 0) { store64(h + _DYNLIB_UNRESOLVED_NAME, load32(sym)); }
+    store64(h + _DYNLIB_UNRESOLVED, n + 1);
+    return 0;
+}
+
 # Apply relocation `rtype` of library `h`, for its symbol `rsym` (0: the library's own block) plus
 # `addend`, to the word at `slot`. A symbol the library does not define is looked up in the loaded
 # ones, first loaded first, as _dynlib_bind does.
@@ -714,6 +734,7 @@ fn _dynlib_tls_reloc(h, rtype, rsym, addend, slot): i64 {
         if (load16(sym + 6) == 0) {
             var name = _dynlib_text(h, load32(sym));
             if (name == 0) { return 0; }
+            var wanted = sym;
             sym = 0;
             owner = _dynlib_first;
             while (owner != 0) {
@@ -721,7 +742,7 @@ fn _dynlib_tls_reloc(h, rtype, rsym, addend, slot): i64 {
                 if (sym != 0) { break; }
                 owner = load64(owner + _DYNLIB_NEXT);
             }
-            if (sym == 0) { return 0; }
+            if (sym == 0) { return _dynlib_unfound(h, wanted); }
             store64(owner + _DYNLIB_BOUND, 1);
         }
         at = at + load64(sym + 8);
@@ -858,7 +879,10 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
                 var sym_name = 0;
                 if (sym_entry != 0) { sym_name = _dynlib_text(handle, load32(sym_entry)); }
                 var addr = 0;
-                if (sym_name != 0) { addr = _dynlib_bind(handle, sym_name); }
+                if (sym_name != 0) {
+                    addr = _dynlib_bind(handle, sym_name);
+                    if (addr == 0) { _dynlib_unfound(handle, sym_entry); }
+                }
                 if (addr != 0) {
                     var r_offset = load64(pos);
                     if (_dynlib_word_in_span(handle, r_offset) == 1) {
@@ -1627,6 +1651,23 @@ fn dynlib_sym(handle, name): i64 {
         addr = fncall0(addr);
     }
     return addr;
+}
+
+# How many symbols library `handle` imports that no loaded library defined when it was opened, or -1 when the
+# handle is no loaded library's. The open answers a handle all the same (libc.so.6 imports from glibc's
+# loader, which not every program opens first), and a call to one of them ends the program: a program that
+# needs all of a library asks before it calls it. A weak import may be missing and is not counted; an import
+# of a library this one needs is counted at that one's own handle. CHANGELOG [6.8.3]
+fn dynlib_unresolved(handle): i64 {
+    if (_dynlib_is_loaded(handle) == 0) { return 0 - 1; }
+    return load64(handle + _DYNLIB_UNRESOLVED);
+}
+
+# The name of the first of them, or 0 when dynlib_unresolved counts none. It is the library's own text: good for
+# as long as the library is open. CHANGELOG [6.8.3]
+fn dynlib_unresolved_name(handle): i64 {
+    if (dynlib_unresolved(handle) <= 0) { return 0; }
+    return _dynlib_text(handle, load64(handle + _DYNLIB_UNRESOLVED_NAME));
 }
 
 # Close a loaded library: undo one dynlib_open. Always 0; a handle that is no loaded library's (closed

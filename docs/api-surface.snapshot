@@ -1015,6 +1015,8 @@ dynlib::dynlib_open_r/1
 dynlib::dynlib_read_auxv/2
 dynlib::dynlib_sym/2
 dynlib::dynlib_sym_r/2
+dynlib::dynlib_unresolved/1
+dynlib::dynlib_unresolved_name/1
 fdlopen::dl_longjmp/2
 fdlopen::dl_setjmp/1
 fdlopen::fdlopen_dlclose/1

@@ -3,7 +3,7 @@
 # Neither ELF loader looked at what a file says before using it. A damaged library ended the program:
 # dynlib_open by SIGSEGV or SIGBUS, the fdlopen bridge's mapper by SIGSEGV, or it took half a file for a
 # whole one (docs/development/stdlib-review.md, family system, findings 4 and 5). And a loaded library's
-# code stayed writable.
+# code stayed writable, and an import nobody defines was left at 0 without a word.
 #
 # THE ROWS (x86_64 Linux, the one target the loaders serve; every other one asserts their refusals). The
 # library is tests/fixtures/elf_library.cyr's. Each question is asked in a child of its own, so a crash is
@@ -12,6 +12,7 @@
 #   K   what one bad symbol, index or relocation is worth: it is skipped, the library opens   (a signal)
 #   W   after the open no page of the library is both written to and run, its code and tables are read-only,
 #       relocations in the code itself were made all the same; the same of the system's libc
+#   U   dynlib_unresolved counts an import nobody defines, once, and names it; a weak one may be missing
 #   L   a hundred refused opens leave the process mapped as it was                    (the mapper: 200 maps)
 #   S   a kernel that refuses a map or a protection (a seccomp filter): the open answers 0 and leaves nothing
 #       behind, unless another library holds addresses in it already                       (a dead handle)
@@ -357,6 +358,66 @@ fn _ed_protection_rows(): i64 {
     return 0;
 }
 
+# ---- U: an import nobody defines ----
+
+# The library in _ed_c first, when there is one, then _ed_a: 0 and 1 the first one's count and whether it has a
+# name, 2 and 3 the second's count and whether its name is `absent_fn`, 4 the word `answer` answers,
+# 5 and 6 what a closed handle answers, 7 and 8 what 0 answers.
+fn _ed_imports(): i64 {
+    var hc = dynlib_open(&_ed_c);
+    _ed_put(0, dynlib_unresolved(hc));
+    _ed_put(1, dynlib_unresolved_name(hc) != 0);
+    var h = dynlib_open(&_ed_a);
+    _ed_put(2, dynlib_unresolved(h));
+    var name = dynlib_unresolved_name(h);
+    _ed_put(3, 0);
+    if (name != 0) { _ed_put(3, streq(name, "absent_fn")); }
+    var f = dynlib_sym(h, "answer");
+    if (f != 0) { _ed_put(4, fncall0(f)); }
+    dynlib_close(h);
+    _ed_put(5, dynlib_unresolved(h));
+    _ed_put(6, dynlib_unresolved_name(h));
+    _ed_put(7, dynlib_unresolved(0));
+    _ed_put(8, dynlib_unresolved_name(0));
+    return 0;
+}
+
+fn _ed_import_rows(): i64 {
+    test_group("U: an import nobody defines");
+    _ed_save(EL_SIZE);
+    assert_eq(_ed_run(&_ed_imports), 0, "U a library with one opens");
+    assert_eq(_ed_got(2), 1, "U dynlib_unresolved counts it, once: two relocations name it");
+    assert_eq(_ed_got(3), 1, "U dynlib_unresolved_name names it");
+    assert_eq(_ed_got(4), 42, "U and the rest of the library works");
+    assert_eq(_ed_got(5), 0 - 1, "U a closed handle answers -1");
+    assert_eq(_ed_got(6), 0, "U and no name");
+    assert_eq(_ed_got(7), 0 - 1, "U handle 0 answers -1");
+    assert_eq(_ed_got(8), 0, "U and no name");
+    _ed_poke(EL_SYMS + 24 + 4, 2, 0x22);              # absent_fn is weak
+    _ed_save(EL_SIZE);
+    _ed_run(&_ed_imports);
+    assert_eq(_ed_got(2), 0, "U a weak import may be missing");
+    assert_eq(_ed_got(3), 0, "U then there is no name");
+    _ed_poke(EL_RELA + 24 + 8, 4, 18);                # its offset from %fs (R_X86_64_TPOFF64), and
+    _ed_poke(EL_PLT + 8, 4, 18);                      # that again: a thread-local import, no other kind of one
+    _ed_save(EL_SIZE);
+    _ed_run(&_ed_imports);
+    assert_eq(_ed_got(2), 1, "U a thread-local import nobody defines is counted too, once");
+    assert_eq(_ed_got(3), 1, "U and is named");
+    el_export = "absent_fn";
+    el_build(&_ed_b);
+    el_export = "answer";
+    assert_eq(el_write(&_ed_c, &_ed_b, EL_SIZE), 1, "U a library that defines it is written");
+    el_build(&_ed_b);
+    _ed_save(EL_SIZE);
+    _ed_run(&_ed_imports);
+    assert_eq(_ed_got(0), 0, "U a library that defines what it imports has none");
+    assert_eq(_ed_got(1), 0, "U and no name");
+    assert_eq(_ed_got(2), 0, "U nor has one opened after it");
+    xunlink(&_ed_c);
+    return 0;
+}
+
 # ---- L: refused opens leave nothing ----
 
 # What a hundred refusals by both loaders add to _ed_mapped (0 and 1); 2: how many were refusals.
@@ -597,6 +658,7 @@ fn _ed_rows(): i64 {
     _ed_damaged_rows();
     _ed_skipped_rows();
     _ed_protection_rows();
+    _ed_import_rows();
     _ed_left_rows();
     _ed_denied_rows();
     _ed_good_rows();
@@ -629,6 +691,8 @@ if (_ed_served == 0) {
     assert_eq(el_write(so, &_ed_b, EL_SIZE), 1, "a good x86_64 library is written");
     assert_eq(dynlib_open(so), 0, "dynlib_open answers 0 for it");
     assert_eq(_fdlopen_mmap_elf(so, &info), 0 - 1, "the fdlopen bridge's mapper -1");
+    assert_eq(dynlib_unresolved(0), 0 - 1, "dynlib_unresolved(0) is -1: no library");
+    assert_eq(dynlib_unresolved_name(0), 0, "dynlib_unresolved_name(0) is 0");
     xunlink(so);
 }
 var r = assert_summary();

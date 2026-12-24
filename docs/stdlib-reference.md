@@ -893,6 +893,8 @@ file there) — on Windows the loader's body is compiled out, so a PE build that
 | `dynlib_open_r` | `dynlib_open_r(path) → Result<handle, DynlibError>` | Result variant (v5.8.31) — distinguishes `DynlibNotFound` (open failed) from `DynlibBadElf` (open ok, parse failed) |
 | `dynlib_sym` | `dynlib_sym(handle, name) → addr/0` | Symbol lookup (GNU hash if available, else linear scan) |
 | `dynlib_sym_r` | `dynlib_sym_r(handle, name) → Result<addr, DynlibError>` | Result variant; null handle → `Err(DynlibNotFound)`, missing symbol → `Err(DynlibSymMissing)` |
+| `dynlib_unresolved` | `dynlib_unresolved(handle) → count/-1` | How many symbols the library imports that no loaded library defined when it was opened, weak ones left out; -1: no loaded library's handle (6.8.3) |
+| `dynlib_unresolved_name` | `dynlib_unresolved_name(handle) → cstr/0` | The first of them, in the library's own memory; 0: none (6.8.3) |
 | `dynlib_close` | `dynlib_close(handle) → 0` | Undo one open; the last one unmaps the library, unless another loaded library uses it (6.8.1: the first close unmapped it, and opening it again gave the dead handle) |
 
 Nothing the loader keeps is in `alloc()` memory: a handle, the block `dynlib_bootstrap_tls` puts behind `%fs` (one a call) and
@@ -906,6 +908,14 @@ names more than the file or the segment has, when a table of the dynamic section
 kernel refuses a map or a protection. A single bad symbol, hash link or relocation is skipped, and a symbol whose value is
 outside the library is not found. Once the relocations are made each segment gets the protection its file asks for, so the
 library's code cannot be written to (a cyrius `shared;` object is one segment that asks for all three, and gets them).
+
+An import nobody defines does not refuse the open: `libc.so.6` has some when glibc's loader was not opened before it. A call to
+one ends the program, so one that needs the whole library asks first:
+
+```
+var h = dynlib_open("libfoo.so.1");
+if (h != 0 && dynlib_unresolved(h) > 0) { println(dynlib_unresolved_name(h)); }
+```
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 
