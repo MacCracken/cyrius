@@ -622,7 +622,8 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
 #                       byte 1 — or a TLS 1.2 Finished with no CCS before it (_tn_read_rec; an
 #                       unexpected_message alert is sent first, best effort) (6.6.13); after a 1.3
 #                       handshake, anything but its rest or a close_notify inside a handshake message
-#                       split over records (_tn_hs_split_broken, 6.8.3)
+#                       split over records (_tn_hs_split_broken, 6.8.3); in a 1.3 handshake, a byte
+#                       behind a ServerHello, a HelloRetryRequest or a Finished in its record (6.8.3)
 #   TLS_ERR_DECRYPT     an AEAD tag mismatch (bad_record_mac: a tampered or misdirected record)
 #   TLS_ERR_ALERT       the peer sent an alert: every alert that is not warning-level
 #                       (close_notify included), every description other than close_notify and

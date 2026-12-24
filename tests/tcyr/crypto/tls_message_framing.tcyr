@@ -3,6 +3,8 @@
 # answer with a reader of the messages' framing; each row here is a message the two disagreed on: the parser took it.
 #   H1-H3  a ClientHello whose cipher_suites hold half a suite (both servers), or whose extended_master_secret has
 #          something in it
+#   B1-B4  bytes behind a TLS 1.3 ServerHello, HelloRetryRequest or server Finished in its record (RFC 8446 §5.1: the
+#          keys change there, so it ends its record): they were dropped
 # The messages are the library's own, changed by hand; no socket. CHANGELOG [6.8.3]
 
 include "lib/assert.cyr"
@@ -94,6 +96,88 @@ _h_srv = _mf_server();
 assert_eq(_mf_parse(_h_srv, 0), TLS_ERR_BAD_HANDSHAKE, "H3: an extended_master_secret with a byte in it is refused");
 assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H3: decode_error");
 assert_eq(load64(_h_srv + TLS_CTX_OFF_USE_EMS), 0, "H3: and not taken");
+
+# ================================================================
+test_group("B: the TLS 1.3 client's ServerHello and HelloRetryRequest");
+# ================================================================
+# A client and a server up to the server's first answer, which is then the message: a ServerHello, or with `retry` 1 a
+# HelloRetryRequest (the server takes secp256r1 alone, the client's share is x25519's).
+var _mf_cl = 0;
+var _mf_srv = 0;
+fn _mf_answer(retry): i64 {
+    _mf_srv = _mf_server();
+    tls_native_set_verify(_mf_srv, TLS_VERIFY_PEER);
+    if (retry == 1) {
+        var g: i64[1];
+        store64(&g, TLS_GROUP_SECP256R1);
+        tls_native_set_groups(_mf_srv, &g, 1);
+    }
+    _mf_cl = tls_native_new_client("localhost", 9);
+    var ch[1024];
+    var chn = tls_native_client_build_hello(_mf_cl, &ch, 1024);
+    _mf_n = tls_native_server_respond_hello(_mf_srv, &ch, chn, _mf_m, 4096);
+    return _mf_n;
+}
+fn _mf_take(): i64 { return tls_native_client_parse_server_hello(_mf_cl, _mf_m, _mf_n); }
+var _mf_out = alloc(4096);
+fn _mf_take_hrr(): i64 { return tls_native_client_process_hrr(_mf_cl, _mf_m, _mf_n, _mf_out, 4096); }
+
+_mf_answer(0);
+assert_eq(_mf_take(), TLS_OK, "B0: the ServerHello as the server built it is taken");
+_mf_answer(0);
+store8(_mf_m + _mf_n, 0);
+_mf_n = _mf_n + 1;
+assert_eq(_mf_take(), TLS_ERR_PROTOCOL, "B1: a byte behind the ServerHello is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B1: unexpected_message");
+assert_eq(tls_native_get_state(_mf_cl), TLS_STATE_ERROR, "B1: the ctx failed");
+_mf_answer(0);
+tls_native_handshake_write_header(_mf_m + _mf_n, TLS_HS_ENCRYPTED_EXTENSIONS, 2);
+_tn_be16_w(_mf_m + _mf_n + 4, 0);
+_mf_n = _mf_n + 6;
+assert_eq(_mf_take(), TLS_ERR_PROTOCOL, "B2: a whole message behind the ServerHello, in the clear, is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B2: unexpected_message");
+_mf_answer(1);
+assert_eq(tls_native_server_sent_hrr(_mf_srv), 1, "B3: the server asks for another group");
+assert_gt(_mf_take_hrr(), 0, "B0: the HelloRetryRequest as the server built it is taken");
+_mf_answer(1);
+store8(_mf_m + _mf_n, 0);
+_mf_n = _mf_n + 1;
+assert_eq(_mf_take_hrr(), TLS_ERR_PROTOCOL, "B3: a byte behind the HelloRetryRequest is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B3: unexpected_message");
+
+# ================================================================
+test_group("B: the server's flight");
+# ================================================================
+# The server's flight with the body `hex` for its CertificateRequest ("" : none), signed for, and `behind` bytes of 0
+# behind its Finished; the client's answer.
+fn _mf_flight(hex, behind): i64 {
+    if (_mf_answer(0) < 0) { return 0 - 900; }
+    if (_mf_take() != TLS_OK) { return 0 - 901; }
+    if (tls_native_server_derive_handshake(_mf_srv) != TLS_OK) { return 0 - 902; }
+    if (tls_native_server_install_handshake_keys(_mf_srv) != TLS_OK) { return 0 - 903; }
+    var ts = load64(_mf_srv + TLS_CTX_OFF_TRANSCRIPT);
+    var fl = _mf_m;
+    var n = _tn_build_ee(_mf_srv, fl, 4096);
+    var h = strlen(hex) / 2;
+    if (h > 0) {
+        tls_native_handshake_write_header(fl + n, TLS_HS_CERTIFICATE_REQUEST, h);
+        memcpy(fl + n + 4, hex_decode(hex, 2 * h), h);
+        n = n + 4 + h;
+    }
+    n = n + _tn_build_certificate(_mf_srv, fl + n, 4096 - n);
+    tls_native_transcript_update(ts, fl, n);
+    var cv = _tn_build_cert_verify(_mf_srv, fl + n, 4096 - n, "TLS 1.3, server CertificateVerify", 33);
+    tls_native_transcript_update(ts, fl + n, cv);
+    n = n + cv;
+    n = n + _tn_build_finished(_mf_srv, fl + n, 4096 - n);
+    memset(fl + n, 0, behind);
+    var rn = tls_native_server_seal_handshake(_mf_srv, fl, n + behind, _mf_out, 4096);
+    return tls_native_client_recv_flight(_mf_cl, _mf_out, rn);
+}
+assert_eq(_mf_flight("", 0), TLS_OK, "B0: the server's flight as the server built it is taken");
+assert_eq(_mf_flight("", 4), TLS_ERR_PROTOCOL, "B4: a message behind the server's Finished, in its record, is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B4: unexpected_message");
+assert_eq(tls_native_get_state(_mf_cl), TLS_STATE_ERROR, "B4: the ctx failed");
 
 
 var rc = assert_summary();

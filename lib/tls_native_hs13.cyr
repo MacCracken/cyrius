@@ -151,6 +151,7 @@ fn _tn_sh_is_hrr(msg, len): i64 {
 #   a key_share naming a group we did not list, or the group we already sent a share for, or a
 #   HelloRetryRequest with neither a key_share nor a cookie — one that would not change the
 #   ClientHello (illegal_parameter);
+#   a byte behind it in its record (unexpected_message, TLS_ERR_PROTOCOL, 6.8.3);
 #   anything malformed (decode_error, TLS_ERR_BAD_HANDSHAKE).
 # Accepted: the cipher suite is recorded (the ServerHello must name the same), TLS_CTX_OFF_HRR
 # latches, the transcript becomes message_hash(ClientHello1) + HelloRetryRequest
@@ -175,6 +176,9 @@ fn tls_native_client_process_hrr(ctx, hrr, hrr_len, out, out_max): i64 {
     }
     if (_TLS_HANDSHAKE_HEADER_LEN + blen > hrr_len) {
         return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE);
+    }
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != hrr_len) {      # nothing follows it. CHANGELOG [6.8.3]
+        return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL);
     }
     if (_tn_sh_is_hrr(hrr, hrr_len) != 1) {
         return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_BAD_HANDSHAKE);
@@ -528,7 +532,8 @@ fn _tn_13_scheme_curve_ok(scheme, leaf): i64 {
 # legacy_session_id_echo that is not our empty one, a cipher other than the HelloRetryRequest's, a
 # non-null compression method, a key_share on another group, a refused key, a DOWNGRD random
 # (illegal_parameter); no supported_versions (protocol_version); malformed, a byte after the
-# extension block included (decode_error, 6.7.14); an extension we did not offer
+# extension block included (decode_error, 6.7.14); a byte behind the message in its record
+# (unexpected_message, TLS_ERR_PROTOCOL, 6.8.3); an extension we did not offer
 # (unsupported_extension), one a ServerHello may not carry or one carried twice
 # (illegal_parameter) — every extension is walked (_tn_client_ext_walk, 6.7.12; the repeat, 6.7.14).
 # ⛔ 6.6.15 — WHY. The 1.3 client offered and took x25519 alone and failed every HelloRetryRequest
@@ -551,6 +556,11 @@ fn tls_native_client_parse_server_hello(ctx, sh, sh_len): i64 {
     }
     if (_TLS_HANDSHAKE_HEADER_LEN + blen > sh_len) {
         return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE);
+    }
+    # The keys change behind it, so it ends its record (RFC 8446 §5.1). What stood behind it was dropped.
+    # CHANGELOG [6.8.3]
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != sh_len) {
+        return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL);
     }
     var body = sh + _TLS_HANDSHAKE_HEADER_LEN;
     if (2 + 32 + 1 > blen) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
@@ -766,7 +776,8 @@ fn _tn_flight_complete(buf, len, end_type): i64 {
 # Client: read + process the server's (encrypted) handshake flight —
 # EncryptedExtensions, Certificate, CertificateVerify, Finished — which may
 # span multiple TLS records. Returns TLS_OK on a complete, verified flight,
-# or a negative TLS_ERR_*.
+# or a negative TLS_ERR_*. The Finished ends its record: a byte behind it is
+# unexpected_message, TLS_ERR_PROTOCOL (6.8.3).
 fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     if (load64(ctx + TLS_CTX_OFF_ROLE) != TLS_ROLE_CLIENT) {
@@ -957,6 +968,9 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     }
     if (mt != TLS_HS_FINISHED) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
     var fin_total = _TLS_HANDSHAKE_HEADER_LEN + ml;
+    # The keys change behind it, so it ends its record (RFC 8446 §5.1). What stood behind it was dropped.
+    # CHANGELOG [6.8.3]
+    if (pos + fin_total != plen) { return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL); }
     var finbuf = _tn_alloc(ctx, fin_total);
     if (finbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     memcpy(finbuf, plain + pos, fin_total);
