@@ -436,7 +436,7 @@ assert_eq(tls_set_alpn(hd, "\x02h2", 3), 0, "tls_set_alpn of 3: 0");
 # ---- the symbols libssl must have ----
 # _tls_symbols_ok with every pointer set but the one at `p`.
 fn _cl_without(p): i64 {
-    _fn_TLS_client_method = 1; _fn_SSL_CTX_new = 1; _fn_SSL_CTX_set_verify = 1; _fn_SSL_new = 1;
+    _fn_TLS_client_method = 1; _fn_SSL_CTX_new = 1; _fn_SSL_CTX_free = 1; _fn_SSL_CTX_set_verify = 1; _fn_SSL_new = 1;
     _fn_SSL_set_fd = 1; _fn_SSL_connect = 1; _fn_SSL_write = 1; _fn_SSL_read = 1; _fn_SSL_ctrl = 1;
     _fn_SSL_get0_param = 1; _fn_SSL_get_verify_mode = 1; _fn_X509_VERIFY_PARAM_set1_host = 1;
     _fn_X509_VERIFY_PARAM_set_hostflags = 1; _fn_X509_VERIFY_PARAM_set1_ip_asc = 1;
@@ -446,6 +446,7 @@ fn _cl_without(p): i64 {
 test_group("the symbols libssl must have");
 assert_eq(_cl_without(0), 1, "all of them: usable");
 assert_eq(_cl_without(&_fn_SSL_CTX_set_verify), 0, "no SSL_CTX_set_verify: not usable (it connected unverified)");
+assert_eq(_cl_without(&_fn_SSL_CTX_free), 0, "no SSL_CTX_free: not usable (a refused connect called address 0)");
 assert_eq(_cl_without(&_fn_SSL_get0_param), 0, "no SSL_get0_param: not usable");
 assert_eq(_cl_without(&_fn_SSL_get_verify_mode), 0, "no SSL_get_verify_mode: not usable");
 assert_eq(_cl_without(&_fn_X509_VERIFY_PARAM_set1_host), 0, "no X509_VERIFY_PARAM_set1_host: not usable");

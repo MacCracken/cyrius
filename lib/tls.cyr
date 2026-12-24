@@ -384,6 +384,7 @@ fn _tls_init(): i64 {
 fn _tls_symbols_ok(): i64 {
     if (_fn_TLS_client_method == 0) { return 0; }
     if (_fn_SSL_CTX_new == 0) { return 0; }
+    if (_fn_SSL_CTX_free == 0) { return 0; }      # called on every refusal of a connect or an accept (6.8.3)
     if (_fn_SSL_CTX_set_verify == 0) { return 0; }
     if (_fn_SSL_new == 0) { return 0; }
     if (_fn_SSL_set_fd == 0) { return 0; }

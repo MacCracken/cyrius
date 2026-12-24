@@ -31,3 +31,4 @@ early_write_length lib/tls.cyr tls_write_early_data "if (len < 0) { return 0 - 1
 early_read_length lib/tls.cyr tls_read_early_data "if (maxlen < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl was asked nothing"
 alpn_length lib/tls.cyr tls_set_alpn "if (protos_len < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "tls_set_alpn of -1: -1"
 verify_not_required lib/tls.cyr _tls_symbols_ok "    if (_fn_SSL_CTX_set_verify == 0) { return 0; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "no SSL_CTX_set_verify: not usable (it connected unverified)"
+free_not_required lib/tls.cyr _tls_symbols_ok "if (_fn_SSL_CTX_free == 0) { return 0; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "no SSL_CTX_free: not usable (a refused connect called address 0)"

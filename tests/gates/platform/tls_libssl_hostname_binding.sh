@@ -20,6 +20,7 @@
 # REQUIRED by _tls_init: one missing => tls_available() == 0, every libssl connect returns 0.
 # 6.8.3: SSL_CTX_set_verify is too. It was looked up softly: without it the SSL_CTX stayed at
 # SSL_VERIFY_NONE, the binder read that as the hook's opt-out, and the connect went on unverified.
+# And SSL_CTX_free, which every refused connect calls.
 #
 # LEGS (one probe, compiled twice):
 #   N  default build, native backend               — the reference answers
@@ -437,7 +438,7 @@ serve dns -servername localhost -servername_fatal -cert2 "$T/dns.crt" -key2 "$T/
 srow localhost peer A "localhost's SNI is the host itself"
 stop
 
-# ── X: the binder's symbols and the verify mode's are REQUIRED ──
+# ── X: the binder's symbols, the verify mode's and SSL_CTX_free are REQUIRED ──
 if [ "$LIBSSL" = 1 ]; then
     echo "required symbols (a libssl-only build against a lib/ copy with one dlsym name broken)"
     # lib/ is LINKED entry by entry (8+ MB copied into a busy /tmp flaked under check.sh load);
@@ -458,7 +459,7 @@ if [ "$LIBSSL" = 1 ]; then
     NX=0
     for sym in SSL_get0_param SSL_get_verify_mode X509_VERIFY_PARAM_set1_host \
                X509_VERIFY_PARAM_set_hostflags X509_VERIFY_PARAM_set1_ip_asc \
-               SSL_CTX_set_verify; do
+               SSL_CTX_set_verify SSL_CTX_free; do
         n=$(grep -c "\"$sym\"" "$ROOT/lib/tls.cyr")
         if [ "$n" != 1 ]; then
             echo "  FAIL: [X] lib/tls.cyr names \"$sym\" $n times (want 1) — the mutation would not be the dlsym call"
@@ -487,8 +488,8 @@ echo "rows: $NNAT native, $NLIB libssl"
 [ "$NNAT" -ge 33 ] || { echo "  FAIL: only $NNAT native rows ran (floor 33)"; FAILS=$((FAILS + 1)); }
 if [ "$LIBSSL" = 1 ]; then
     # 28 rows x 2 libssl legs (B, L) + 5 SNI rows x 2 builds + 4 pin rows x 2 builds
-    # + 6 required-symbol legs (6.8.3; 5 before it)
-    [ "$NLIB" -ge 80 ] || { echo "  FAIL: only $NLIB libssl rows ran (floor 80)"; FAILS=$((FAILS + 1)); }
+    # + 7 required-symbol legs (6.8.3; 5 before it)
+    [ "$NLIB" -ge 81 ] || { echo "  FAIL: only $NLIB libssl rows ran (floor 81)"; FAILS=$((FAILS + 1)); }
 fi
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS row(s)"; exit 1; fi
 if [ "$LIBSSL" != 1 ]; then echo "SKIP: $G: the libssl legs could not run ($WHY); native rows PASS"; exit 77; fi
