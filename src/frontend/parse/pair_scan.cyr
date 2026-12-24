@@ -123,7 +123,8 @@ fn _blk_n(S, k): i64 {
     return e;
 }
 # A walk that counts `{ }` itself asks here at each token, before it counts it, and takes the answer off its depth: how many
-# literals with no `}` end at token `k`. `br` is the walk's own (`_br_new`), a word per open `{`: 1 a literal's, else 0.
+# literals with no `}` end at token `k`. `br` is the walk's own (`_br_new`), a word per open `{`: 1 a literal's, 2 an
+# if-expression's branch, else 0.
 fn _br_new(): i64 {
     if (_lx_br <= 0) { return 0; }   # no `{` left open: nothing to ask
     return vec_new();
@@ -132,17 +133,31 @@ fn _br_left(S, k, br): i64 {
     var t = TOKTYP(S, k);
     var l = vec_len(br);
     var n = 0;
-    if (l > 0) { if (vec_get(br, l - 1) == 1) { if (_br_end(S, k, t) == 1) {
-                while (l > 0) {
-                    if (vec_get(br, l - 1) == 0) { break; }
-                    vec_pop(br);
-                    l = l - 1;
-                    n = n + 1;
-                }
-            } } }
+    if (_br_ends(S, k, t, br) == 1) {
+        while (l > 0) {
+            if (vec_get(br, l - 1) == 0) { break; }
+            vec_pop(br);
+            l = l - 1;
+            n = n + 1;
+        }
+    }
     if (t == 13) { vec_push(br, _br_lit(S, k, br)); }
     if (t == 14) { if (l > 0) { vec_pop(br); } }
     return n;
+}
+fn _br_ends(S, k, t, br): i64 {
+    var l = vec_len(br);
+    if (l == 0) { return 0; }
+    if (vec_get(br, l - 1) == 1) { return _br_end(S, k, t); }
+    if (vec_get(br, l - 1) == 2) { return _br_iend(S, k, t); }
+    return 0;
+}
+# ... token `k` directly in an if-expression's branch: not the branch's first (`{ return 1; }` is refused there), nor a `;`
+# with the `}` after it (`{ 3; }`).
+fn _br_iend(S, k, t): i64 {
+    if (TOKTYP(S, k - 1) == 13) { return 0; }
+    if (t == 5) { if (TOKTYP(S, k + 1) == 14) { return 0; } }
+    return _br_end(S, k, t);
 }
 # 1 = token `k`, directly in a literal's `{`, is none of the literal's: a `;`, a `var`, `return`, `while`, `do` or `for`, or a
 # declaration keyword that begins a line (`_gv_cut_tok`). A closure among the elements has a `{` of its own.
@@ -153,14 +168,16 @@ fn _br_end(S, k, t): i64 {
     return _gv_cut_tok(S, k);
 }
 # 1 = the `{` at token `k` opens an array's list (`= {`, `{ {`) or a struct literal: `NAME {` or `NAME<..> {` where a value
-# begins, after `=`, `(`, `,` or `return`, or in a literal after its `{` or a field's `:`.
+# begins, after `=`, `(`, `,` or `return`, or in a literal after its `{` or a field's `:`; or an if-expression's branch
+# (`_br_ifx`), which holds one value and no `;` either.
 fn _br_lit(S, k, br): i64 {
-    var il = 0;   # 1 = directly in a literal
+    var il = 0;   # the kind of the `{` around it
     var l = vec_len(br);
     if (l > 0) { il = vec_get(br, l - 1); }
     var p = TOKTYP(S, k - 1);
     if (p == 4) { return 1; }
-    if (p == 13 || p == 31) { return il; }
+    if (p == 13 || p == 31) { return il & 1; }
+    if (p == 11 || p == 23) { return _br_ifx(S, k - 1, br); }
     var h = k - 1;
     if (_targ_gt_n(p) > 0) {
         if (TOKTYP(S, h - 1) == 4) { return 0; }   # a match arm's `=> {`
@@ -170,8 +187,37 @@ fn _br_lit(S, k, br): i64 {
     if (TOKTYP(S, h) != 2) { return 0; }
     p = TOKTYP(S, h - 1);
     if (p == 4 || p == 10 || p == 31 || p == 33) { return 1; }
-    if (p == 13 || p == 49) { return il; }
+    if (p == 13 || p == 49) { if (il != 0) { return 1; } }
     return 0;
+}
+# ... for the `{` after token `c`, the `)` of an `if (..)` / `elif (..)` or an `else`: 2 = the `if` stands where a value does,
+# after `=`, `(`, `,`, `return` or a binary operator, or first in a literal or in another branch. An `elif` and an `else` are
+# their first branch's.
+fn _br_ifx(S, c, br): i64 {
+    if (TOKTYP(S, c) == 11) {
+        var d = 0;
+        while (c > 0) {
+            if (TOKTYP(S, c) == 11) { d = d + 1; }
+            if (TOKTYP(S, c) == 10) { d = d - 1; if (d == 0) { break; } }
+            c = c - 1;
+        }
+        c = c - 1;
+    }
+    if (c < 2) { return 0; }
+    var q = TOKTYP(S, c - 1);
+    if (TOKTYP(S, c) == 15) {
+        if (q == 4 || q == 10 || q == 31 || q == 33) { return 2; }
+        if (_gtd_lvl(q) >= 0) { return 2; }
+        if (q != 13 && q != 49) { return 0; }
+        if (vec_len(br) == 0) { return 0; }
+        if (vec_get(br, vec_len(br) - 1) != 0) { return 2; }
+        return 0;
+    }
+    if (TOKTYP(S, c) != 50 && TOKTYP(S, c) != 23) { return 0; }
+    if (q != 14) { return 0; }
+    c = _tok_brace_back(S, c - 1);
+    if (c < 1) { return 0; }
+    return _br_lit(S, c, br);
 }
 
 # THE one skip of a nested unit, shared by both pair scans and by the nested-fn refusal: the

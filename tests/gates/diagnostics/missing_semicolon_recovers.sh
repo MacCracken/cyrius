@@ -93,6 +93,7 @@
 #       U29 the named form in a fn, U30 two in a row, U36 U37 in parentheses and at the file's end; U48 a return below it; U33
 #       the resync's control
 #       U31 U32 U49 U50 a list with a declaration below it, and that one's own error
+#       U52 - U54, U56, U57 an if-expression's branch with no `}` ends the same way; U55 U58 the controls
 #   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
 #       loop; I4 I5 the controls
 #       C3 C4 (6.8.2): a const's open `(` ran on past every error below
@@ -137,7 +138,7 @@
 # mutant: brace_end src/frontend/parse/fn/traits.cyr _tr_brace_end "_tok_skip_block(S, p, GTCNT(S)) + 1" => "_slit_close(S, p) + 1" -> "U19 "
 # mutant: impl_scan src/frontend/parse/fn/traits.cyr _tr_scan_impl "p = _tr_brace_end(S, p);" => "p = _slit_close(S, p) + 1;" -> "U18 "
 # mutant: impl_skip src/frontend/parse/fn/def.cyr _prescan_skip_impl "_tr_brace_end(S, GTI(S))" => "_slit_close(S, GTI(S)) + 1" -> "U17 "
-# mutant: literal_in_literal src/frontend/parse/pair_scan.cyr _br_lit "if (p == 13 || p == 49) { return il; }" => "" -> "U23 "
+# mutant: literal_in_literal src/frontend/parse/pair_scan.cyr _br_lit "if (p == 13 || p == 49) { if (il != 0) { return 1; } }" => "" -> "U23 "
 # mutant: literal_of_var_only src/frontend/parse/pair_scan.cyr _br_lit "if (p == 4 || p == 10 || p == 31 || p == 33) { return 1; }" => "if (p == 4) { if (TOKTYP(S, h - 3) == 3) { return 1; } }" -> "U24 "
 # mutant: const_runs_on src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "                d = vec_len(br);\n" => "" -> "U25 "
 # mutant: same_line_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (bd == 0) { if (t != 5) { return 0; } }" => "" -> "U35 "
@@ -155,6 +156,16 @@
 # mutant: fn_of_token src/frontend/parse/types/tuple.cyr - "_tok_skip_block(S, _tef_s, n)" => "_slit_close(S, _tef_s)" -> "U45 "
 # mutant: closure_owner src/frontend/parse/pair_check.cyr _warn_mixed_pair_returns "if (_br_left(S, i, br) > 0) { d = vec_len(br); }" => "" -> "U46 "
 # mutant: await_ahead src/frontend/parse/fn/impl.cyr _body_toks "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U47 "
+# mutant: branch_unknown src/frontend/parse/pair_scan.cyr _br_lit "if (p == 11 || p == 23) { return _br_ifx(S, k - 1, br); }" => "" -> "U52 "
+# mutant: branch_of_else src/frontend/parse/pair_scan.cyr _br_ifx "return _br_lit(S, c, br);" => "return 0;" -> "U53 "
+# mutant: branch_of_operand src/frontend/parse/pair_scan.cyr _br_ifx "if (_gtd_lvl(q) >= 0) { return 2; }" => "" -> "U56 "
+# mutant: branch_in_branch src/frontend/parse/pair_scan.cyr _br_ifx "if (vec_get(br, vec_len(br) - 1) != 0) { return 2; }" => "" -> "U56 "
+# mutant: branch_of_any_if src/frontend/parse/pair_scan.cyr _br_ifx "if (q != 13 && q != 49) { return 0; }" => "if (q != 13 && q != 49) { return 2; }" -> "U58 "
+# mutant: branch_first_token src/frontend/parse/pair_scan.cyr _br_iend "if (TOKTYP(S, k - 1) == 13) { return 0; }" => "" -> "U55 "
+# mutant: branch_closed_after_semi src/frontend/parse/pair_scan.cyr _br_iend "if (t == 5) { if (TOKTYP(S, k + 1) == 14) { return 0; } }" => "" -> "U55 "
+# mutant: branch_skip_runs_on src/frontend/parse/ctrl.cyr _ie_skip_block "if (d == 0) { if (_ie_open(S, GTI(S), t) == 1) { return 0; } }" => "" -> "U52 "
+# mutant: branch_assign_below src/frontend/parse/ctrl.cyr _ie_has_assign "if (d == 0) { if (_ie_open(S, ti, t) == 1) { return 0; } }" => "" -> "U53 "
+# mutant: branch_steps_semi src/frontend/parse/ctrl.cyr _ie_skip_branch "if (PEEKT(S) == 14 || PEEKT(S) == 12) { STI(S, GTI(S) + 1); }" => "STI(S, GTI(S) + 1);" -> "U57 "
 # mutant: named_steps_semi src/frontend/parse/decl/struct_lit.cyr _STRUCT_INIT_BODY "if (_br_end(S, GTI(S), PEEKT(S)) == 1) { break; }" => "" -> "U29 "
 # mutant: close_runs_on src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_br_end(S, GTI(S), t) == 1) { break; }" => "" -> "U30 "
 # mutant: resync_to_brace src/frontend/parse/pair_check.cyr _resync_close "if (br != 0) { d = d - _br_left(S, i, br); }" => "" -> "U33 "
@@ -1096,6 +1107,39 @@ x, y = two();
 '"$UG" "error:<source>:5:37: expected '}', got ';'
 error:<source>:5:46: $UY
 error:<source>:7:22: $UZ"
+row U52 "an if-expression's branch in a fn" 'fn f(): i64 { var x = if (1 == 1) { 3 ; return yy; }
+'"$UQ" "error:<source>:1:39: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:1:48: $UY
+error:<source>:4:37: $UZ"
+row U53 "a zone global's \`else\`, a const below" 'var x = if (1 == 1) { 3 } elif (2 == 1) { 5 } else { 4 ;
+'"$UQ" "error:<source>:1:56: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:4:37: $UZ"
+row U54 "a const's branch" 'const C = if (1 == 1) { 3 ;
+'"$UQ" "error:<source>:1:27: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:4:37: $UZ"
+row U55 "control: refused branches that have their \`}\`, beside a literal with none" "$UF"'fn f(): i64 { var x = if (1 == 1) { return 1; } else { 2 }; var y = if (1 == 1) { 3; } else { 4 }; var p = P { 1, 2, 3 ; return yy; }
+'"$UQ" "error:<source>:2:37: an if expression branch takes one expression, not a statement - an if statement runs statements
+error:<source>:2:84: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:2:120: expected '}', got ';'
+error:<source>:2:129: $UY
+error:<source>:5:37: $UZ"
+row U56 "an operand, a branch in a branch, a var below" 'fn f(): i64 { var x = 1 + if (1 == 1) { if (2 == 2) { 1
+    var y = yy; return 0; }
+'"$UQ" "error:<source>:2:5: an if expression branch holds one expression - this one goes on past it
+error:<source>:2:13: $UY
+error:<source>:5:37: $UZ"
+row U57 "an assignment in one, a var below" 'fn f(): i64 { var x = 0; x = if (1 == 1) { x = 3
+    var y = yy;
+    return 0; }
+'"$UQ" "error:<source>:1:44: an if expression branch holds a value, not an assignment
+error:<source>:2:13: $UY
+error:<source>:6:37: $UZ"
+row U58 "an if statement beside an unclosed literal keeps its statements" "$UF"'var k = 1;
+if (k == 1) { k = 2; k = 3; } elif (k == 2) { k = 4; k = 5; } else { k = 6; k = 7; }
+fn f(x): i64 { switch (x) { case 1: if (x == 1) { x = 8; x = 9; } } var p = P { 1, 2, 3 ; return yy; }
+'"$UG" "error:<source>:4:89: expected '}', got ';'
+error:<source>:4:98: $UY
+error:<source>:5:22: $UZ"
 rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'
 fn h(): i64 { var q: i64 = 3; return q; }
 '"$UG" "warning:<source>:3:52: integer arithmetic with an f64 right operand
@@ -1268,8 +1312,8 @@ fn f(): i64 {
 error:<source>:5:12: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 144 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 577 ] || bad "floor: $((pass + fail)) row-legs ran (floor 577) - rows or legs were lost"
+# The corpus floor: 151 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 605 ] || bad "floor: $((pass + fail)) row-legs ran (floor 605) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
