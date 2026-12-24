@@ -52,9 +52,7 @@ case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 command -v qemu-riscv64 > /dev/null 2>&1 || command -v qemu-riscv64-static > /dev/null 2>&1 \
     || { echo "SKIP: qemu_corpus_runs: qemu-riscv64 is not installed (package qemu-user)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: mktemp"; exit 1; }
-# Where row G's stand-in for qemu is. Each job has a /tmp of its own, which hides this gate's scratch when that is in /tmp.
-QV=$(mktemp -d /var/tmp/qc-old.XXXXXX) && [ -d "$QV" ] || { rm -rf "$T"; echo "FAIL: mktemp in /var/tmp"; exit 1; }
-trap 'rm -rf "$T" "$QV"' EXIT
+trap 'rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 
 R="$T/tree"
@@ -162,7 +160,8 @@ mkdir "$T/stub"
 printf '#!/bin/sh\necho "unshare: unshare failed: Operation not permitted" >&2\nexit 1\n' > "$T/stub/unshare"
 chmod +x "$T/stub/unshare"
 # The host of rows E1, E4 and E5: an `unshare` that refuses, and a binfmt_misc of its own with one entry for riscv64, or
-# with none (whatever this box has).
+# with none (whatever this box has). Row G's has the directory $T/host.qv at /srv: each job has a /tmp of its own, which hides
+# this gate's scratch when that is in /tmp.
 cat > "$T/host" <<'EOF'
 #!/bin/sh
 # host <the entry's flags, or none> <command...>
@@ -170,9 +169,10 @@ f=$1; shift
 exec unshare --user --map-root-user --mount --pid --fork --kill-child --mount-proc sh -c '
     mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || exit 99
     case $1 in *:none) ;; *) printf "%s" "$1" > /proc/sys/fs/binfmt_misc/register || exit 99 ;; esac
+    if [ -d "$0.qv" ]; then mount --bind "$0.qv" /srv || exit 99; fi
     u=$2; g=$3; shift 3
     exec unshare --user --map-user="$u" --map-group="$g" "$@"' \
-    sh ":qemu-riscv64:M:18:\\xf3\\x00::$(command -v qemu-riscv64 || command -v qemu-riscv64-static):$f" "$(id -u)" "$(id -g)" "$@"
+    "$0" ":qemu-riscv64:M:18:\\xf3\\x00::$(command -v qemu-riscv64 || command -v qemu-riscv64-static):$f" "$(id -u)" "$(id -g)" "$@"
 EOF
 STUB="$T/stub:"
 WRAP="sh $T/host none"
@@ -203,13 +203,15 @@ else legs="; row F1 not run: qemu-aarch64 is not installed"; fi
 # ── G ──
 # _old <version>: a qemu-riscv64 that says it is that version. The kernel runs it as the entry's interpreter too.
 _old() {
+    mkdir -p "$T/host.qv"
     { echo '#!/bin/sh'
       echo 'if [ "$1" = --version ]; then echo "qemu-riscv64 version '"$1"' (a stand-in)"; exit 0; fi'
-      echo "exec '$(command -v qemu-riscv64 || command -v qemu-riscv64-static)' \"\$@\""; } > "$QV/qemu-riscv64"
-    chmod +x "$QV/qemu-riscv64"
+      echo "exec '$(command -v qemu-riscv64 || command -v qemu-riscv64-static)' \"\$@\""; } > "$T/host.qv/qemu-riscv64"
+    chmod +x "$T/host.qv/qemu-riscv64"
 }
 _f mount_api_wrappers 'assert_eq(2 + 2, 5, "what an older qemu cannot do");\n'
-STUB="$QV:"
+STUB="/srv:"
+WRAP="sh $T/host none"
 _old 10.2.1
 _run g1 riscv64 pass mount_api_wrappers
 _row G1 "a row for an older qemu holds under one" "$(_t eval '[ "$RC" = 0 ] && _has "known: crossos/mount_api_wrappers.tcyr: qemu-user has no fsopen"')"
@@ -225,7 +227,7 @@ _f mount_api_wrappers 'assert_eq(2 + 2, 5, "what an older qemu cannot do");\n'
 _old 11.1.0
 _run g4 riscv64 pass mount_api_wrappers
 _row G4 "from 11.1 on the same failure is one" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/mount_api_wrappers.tcyr"')"
-STUB=""
+STUB=""; WRAP=""
 
 # ── H ──
 _f slow 'var nap: i64[2];
