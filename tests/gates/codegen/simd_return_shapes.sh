@@ -5265,7 +5265,6 @@ tp_ctl_all host "$CC"
 refuse_t_all host "$CC"
 accept_u_all host "$CC" hostr
 
-echo "cx (cxvm):"
 # leg_rows <leg> <compiler> <runner>: every table on a leg that is not the host's
 leg_rows() {
     refuse_all "$1" "$2"
@@ -5337,6 +5336,7 @@ leg_rows() {
     accept_u_all "$1" "$2" "$3"
 }
 
+echo "cx (cxvm):"
 if cat src/main_cx.cyr | "$CC" > "$W/cycc_cx" 2>/dev/null && [ -s "$W/cycc_cx" ] \
    && cat programs/cxvm.cyr | "$CC" > "$W/cxvm" 2>/dev/null && [ -s "$W/cxvm" ]; then
     chmod +x "$W/cycc_cx" "$W/cxvm"

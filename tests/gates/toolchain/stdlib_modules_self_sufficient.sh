@@ -351,7 +351,7 @@ done
 # R2's log / ws / ws_server add 3 on each strict target (cx unchanged: they stay outside it).
 # 6.7.16: re-measured at the yukti 2.3.18 refold (the bundle compiles alone): linux 88, agnos 89, PE 88,
 # Mach-O 89, aarch64 88 (each +1: yukti) and cx 81 (nine above its floor, which nobody had raised).
-# 6.8.2: riscv64 joined at what it was measured at, the number aarch64 has.
+# 6.8.2: riscv64 joined at 98, as measured; aarch64 measures 98 too, its floor is behind.
 FLOORS="linux:88 agnos:89 pe:88 macho:89 cx:81 aarch64:88 riscv64:98"
 x=0; summary=""
 for tf in $FLOORS; do

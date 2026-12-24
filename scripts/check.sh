@@ -1495,12 +1495,12 @@ _chk_gate "$ROOT/tests/gates/frontend/array_subscript_forms.sh"
 # returned Y UNCHANGED), `return load64(&v);` and a call to a scalar or wrong-width fn. The
 # same shape as bite 16c's 9-16 byte struct pair, one type class over. Two sites: the tail-call
 # path takes `return f(..);` before the vector branch sees it. Legs: host, cx, qemu-aarch64,
-# wine-PE (emulation is NOT hardware — the ecb/ach/cass/pi gate is).
+# qemu-riscv64, wine-PE (emulation is NOT hardware — the cross-OS legs are).
 _chk_gate "$ROOT/tests/gates/codegen/simd_return_shapes.sh"
 # 6.7.11 — a pointer-to-vector parameter (`p: *f64v2`) is a pointer, not a value-form vector: `rd(&b)`
 # compiles, `rd(b)` passes b's address (the user's decision, 2026-10-13: it faulted), a vector of
 # another type is refused by name. The two filed repros, the decision row, 10 refusals and 27 rows,
-# x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/simd_pointer_param.sh"
 # 6.7.14 — a pointer-to-pointer pin holds 16383 pointees (bit 62 + a 14-bit pin in the step word; 6.7.13's
 # per-struct pins hit "max 126" at 127 distinct `**S` structs): the filed generator at 127 and 1024 structs,
@@ -1579,9 +1579,9 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_data_vaddr_frozen.sh"
 _chk_gate "$ROOT/tests/gates/codegen/dce_kept_dead_calls.sh"
 _chk_gate "$ROOT/tests/gates/codegen/dce_kernel_compaction_boots.sh"
 # 6.7.20 (sakshi-filed): a zero-initialised global is memory only on every image writer — ELF p_memsz > p_filesz
-# (x86 / aarch64, W^X off, PIE, DCE, shared;, the three kernels), Mach-O vmsize > filesize, PE VirtualSize >
+# (x86 / aarch64 / riscv64, W^X off, PIE, DCE, shared;, the three kernels), Mach-O vmsize > filesize, PE VirtualSize >
 # SizeOfRawData, object; a NOBITS .bss cyrld links; the issue's zbuf is no larger than nobuf; the probes run,
-# the kernels boot (exit 77 without qemu-aarch64 / wine / qemu-system).
+# the kernels boot (exit 77 without qemu-aarch64 / qemu-riscv64 / wine / qemu-system).
 _chk_gate "$ROOT/tests/gates/codegen/zero_globals_memory_only.sh"
 # 6.7.20 (met): cyrld starts each module's .data 16-aligned — after a 1-byte .data the next module's i64 sat at
 # an odd address.
@@ -2202,7 +2202,7 @@ _chk_gate "$ROOT/tests/gates/codegen/call_site_stack_alignment.sh"
 # total. The old second pass re-derived all three from `pc` (every parameter, any class), so a
 # value-form vector next to 6+ ints — or an x86 retptr — bound later ints to the wrong slots,
 # silently, on every backend. A generated matrix (vector class x position x 5..9 ints, two
-# vectors, struct return) with digit-string expectations, on x86 + aarch64 (qemu) + cx (cxvm)
+# vectors, struct return) with digit-string expectations, on x86 + aarch64 + riscv64 (qemu) + cx (cxvm)
 # + Win64 (wine). Hardware legs: tests/tcyr/crossos/simd_param_int_stack_args.tcyr.
 _chk_gate "$ROOT/tests/gates/codegen/stack_param_homing_matrix.sh"
 
@@ -2253,7 +2253,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/check_driver_bounded.sh"
 # after a callptr / bitset / SIMD temporary — SCOPE_POP writes the same -1 marker the guess
 # read as "inline" — and it was live in a consumer: stiva's fleet.cyr let a 512 MB node pass a
 # 1024 MB memory constraint. The gate below carries the two-file and env-var axes the .tcyr
-# corpus cannot express, plus the aarch64/cx emulator legs; the hardware legs are
+# corpus cannot express, plus the aarch64 / riscv64 / cx emulator legs; the hardware legs are
 # tests/tcyr/crossos/aggregate_storage_class.tcyr + hidden_temp_reentrancy.tcyr.
 _chk_gate "$ROOT/tests/gates/codegen/fn_local_storage_class.sh"
 
@@ -2274,7 +2274,7 @@ _chk_gate "$ROOT/tests/gates/diagnostics/defer_misuse_refused.sh"
 # 6.6.7 (bite 2): a defer / secret runs on EVERY return path (tail-shaped `return f(..)` and
 # `return Ok(x)` included) with the whole return convention intact, and never rides an inline
 # replay. The runtime rows are tests/tcyr/crossos/defer_every_return_path.tcyr; this gate adds
-# what a .tcyr cannot reach — async (CYRIUS_ASYNC), the #inline warning, the aarch64 (qemu) /
+# what a .tcyr cannot reach — async (CYRIUS_ASYNC), the #inline warning, the aarch64 and riscv64 (qemu) /
 # PE (wine) legs of that tcyr, and cx rows — every compiler built from source.
 _chk_gate "$ROOT/tests/gates/codegen/defer_every_return_path.sh"
 
@@ -2788,7 +2788,7 @@ _chk_gate "$ROOT/tests/gates/frontend/stack_enum_closure_return_scope.sh"
 # 6.6.16 (H1) — fncall0..8 and callptr at TRUE TOP LEVEL dispatch an escaped capturing closure:
 # a top-level indirect call opens its own micro-frame (it was never lowered there: SIGSEGV on
 # x86/aarch64, 0xC0000005 on PE, 0 for every callee on cx; callptr was refused). The filed hisab
-# repro and closure_escape_dispatch.tcyr's top-level section on x86, qemu, wine and cxvm.
+# repro and closure_escape_dispatch.tcyr's top-level section on x86, qemu (aarch64, riscv64), wine and cxvm.
 _chk_gate "$ROOT/tests/gates/codegen/toplevel_indirect_call.sh"
 
 # 6.6.16 (C5) — a named `fn` / `async fn` inside a fn body, closure, impl method or generic body
@@ -3401,7 +3401,7 @@ _chk_gate "$ROOT/tests/gates/ir-opt/ir3_dce_corpus.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/selfbuild_poison_scrubbed.sh"
 # 6.7.7 — a 9-16 B struct return and a multi-value return agree on aarch64: the struct pair (x0:x1)
 # and the multi-value slot (x2) were read across each other — `var p: P = f()` of a `return (a, b);`,
-# `var a, b = f()` / `rethi()` of a `return p;` — silently wrong on pi / ecb. x86 + qemu legs.
+# `var a, b = f()` / `rethi()` of a `return p;` — silently wrong on pi / ecb. x86 + qemu legs (aarch64, riscv64).
 _chk_gate "$ROOT/tests/gates/codegen/struct_pair_multi_value_crossing.sh"
 # 6.7.11 (returns) — a multi-value call where a named struct is expected (an argument, a method
 # argument, a declaration, a field, an assignment; every size) is refused by name, R17's wording: its
@@ -3628,16 +3628,16 @@ _chk_gate "$ROOT/tests/gates/frontend/fn_pointer_holders.sh"
 _chk_gate "$ROOT/tests/gates/frontend/pointer_type_positions.sh"
 # 6.7.7 — a whole-struct store into a packed global of 3 / 5 / 6 / 7 bytes wrote 8 (EVSTORE_W stored
 # exactly only 1 / 2 / 4), over the next global: the filed repro and every size 1..16 x every store
-# form, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# form, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/global_struct_store_width.sh"
 # 6.7.10 (B7-1) — the handle line: a struct local of 8 B or less initialised from anything that is not
 # a struct value of its type is a handle, as over 8 B (and `var q: S = *p` copies at every size). The
 # filed repro, 220 rows against their 16 B twins, the compile rows, a 7 B handle ending a mapping and an
-# async body, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# async body, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/small_struct_handle_line.sh"
 # 6.7.14 — a program's own `struct Result` / `Option` / `Tagged` is a plain struct (it was the stdlib's
 # handle by name: its by-value parameter took the first field, SIGSEGV), the stdlib's stay byte-identical:
-# the filed repro, the cmp rows and 29 rows, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
+# the filed repro, the cmp rows and 29 rows, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/struct_named_like_stdlib_handle.sh"
 # 6.7.10 (B7-2) — u8 / u16 / u32 / f32 struct fields are their widths (packed): 199 rows (sizeof /
 # offsets, zero-extension and wrap, the by-value class sweep at every size 1..17 and 20), the
