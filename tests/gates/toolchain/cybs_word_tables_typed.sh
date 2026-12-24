@@ -19,7 +19,8 @@
 #   B2  a PE with 2,160 bytes of `#pe_import` names: the same.
 #   B3  a 200-byte CYRIUS_JSX_PRAGMA: the same JavaScript.
 #   B4  an error in an included file whose path is longer than 512 bytes: the same message.
-# A top-level declaration is one at column 0, where `cyrius fmt` puts it; an array inside a fn is N bytes in both.
+# An array in a top-level BLOCK (`if (..) { var x[N]; }`) is a global too, N * 8 bytes under cycc and N under cybs, so
+# A reads every declaration outside a fn, wherever it stands on its line; an array inside a fn is N bytes in both.
 #
 # Mutants (programs/dev/mutate.cyr runs them). The first four also turn row A red: each array is bare and unlisted.
 # mutant: replay_stack_bare src/frontend/parse/fn/inline.cyr - "var _inl_stk: i64[3];" => "var _inl_stk[3];" -> "B1: gen1"
@@ -29,6 +30,7 @@
 # mutant: word_table_bare src/frontend/parse/stmt.cyr - "var _masg_ix: i64[3];" => "var _masg_ix[3];" -> "A: src/frontend/parse/stmt.cyr: _masg_ix[3]"
 # mutant: listed_too_small src/frontend/lex/pp/derive.cyr - "var _pp_dl[136];" => "var _pp_dl[128];" -> "A: src/frontend/lex/pp/derive.cyr: _pp_dl[128]"
 # mutant: wide_type src/frontend/parse/stmt.cyr - "var _masg_ix: i64[3];" => "var _masg_ix: u128[3];" -> "A3: src/frontend/parse/stmt.cyr: _masg_ix"
+# mutant: block_table_bare src/main.cyr - "            var probe[1];" => "            var probe[1]; if (n > 0) { var probe_w[4]; }" -> "A: src/main.cyr: probe_w[4]"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: cybs_word_tables_typed: cannot resolve ROOT"; exit 1; }
 cd "$ROOT" || { echo "FAIL: cybs_word_tables_typed: cannot cd to $ROOT"; exit 1; }
@@ -48,7 +50,9 @@ bad() { echo "  FAIL: cybs_word_tables_typed $1"; fail=$((fail + 1)); }
 # The bare arrays that hold bytes, or are already sized in bytes: name, the bytes used.
 cat > "$D/list" <<'LIST'
 _cyrius_lib 2048
+_eb 3
 _env_scratch 256
+entry_off 4
 _pe_imp_dll 256
 _pe_pending_imp_dll 256
 _pp_darr 2048
@@ -59,6 +63,9 @@ _pp_incdir 481
 _pp_mod_name 768
 _pp_pkgver 65
 _rf_ov 481
+probe 1
+ver_byte 1
+ztail 8
 LIST
 # The files: src/, then the lib/ files they include, and those files' own, until no new one is found.
 find src -name '*.cyr' | sort > "$D/files"
@@ -69,15 +76,26 @@ while :; do
   mv "$D/files2" "$D/files"
 done
 nf=$(wc -l < "$D/files")
-# One line per top-level array or typed global: `B <file> <name> <N>` bare, `T <file> <name> <type>` typed.
-xargs awk '
-  /^((pub|public|private|secret) +)*var +[A-Za-z_][A-Za-z_0-9]* *(\[|:)/ {
-    s = $0; sub(/^((pub|public|private|secret) +)*var +/, "", s)
-    nm = s; sub(/[^A-Za-z_0-9].*/, "", nm)
-    s = substr(s, length(nm) + 1); sub(/^ +/, "", s)
-    if (substr(s, 1, 1) == "[") { sub(/^\[ */, "", s); sub(/ *\].*/, "", s); print "B", FILENAME, nm, s }
-    else { sub(/^: */, "", s); ar = (s ~ /^[A-Za-z_0-9]+ *\[/) ? "array" : "scalar"; sub(/[^A-Za-z_0-9].*/, "", s); print "T", FILENAME, nm, s, ar }
-  }' < "$D/files" > "$D/decls"
+# One line per global that has an array or a type: `B <file> <name> <N>` bare, `T <file> <name> <type>` typed. A fn
+# starts at column 0 and ends at the next `}` there, or on its own line. Strings and comments are taken out first.
+cat > "$D/walk.awk" <<'AWK'
+function word(s) { sub(/^[ \t]+/, "", s); sub(/[^A-Za-z_0-9].*/, "", s); return s }
+function vars(t,    nm, d, ar) {
+  while (match(t, /(^|[^A-Za-z_0-9])var +[A-Za-z_]/)) {
+    t = substr(t, RSTART + RLENGTH - 1); nm = word(t)
+    if (infn) continue
+    d = substr(t, length(nm) + 1); sub(/^ +/, "", d)
+    if (d ~ /^\[/) { sub(/^\[ */, "", d); sub(/ *\].*/, "", d); print "B", FILENAME, nm, d }
+    else if (d ~ /^:/) { sub(/^: */, "", d); ar = (d ~ /^[A-Za-z_0-9]+ *\[/) ? "array" : "scalar"; print "T", FILENAME, nm, word(d), ar }
+  }
+}
+FNR == 1 { infn = 0 }
+{ l = $0; gsub(/'([^'\\]|\\.)'/, "0", l); gsub(/"([^"\\]|\\.)*"/, "\"\"", l); sub(/#.*/, "", l) }
+l ~ /^((pub|public|private|secret) +)*fn / { infn = 1; vars(l); infn = (l !~ /\}[ \t]*$/); next }
+l ~ /^\}/ { infn = 0 }
+{ vars(l) }
+AWK
+xargs awk -f "$D/walk.awk" < "$D/files" > "$D/decls"
 nb=$(grep -c '^B ' "$D/decls" || true); nt=$(grep -c '^T .* array$' "$D/decls" || true)
 if [ "$nf" -lt 120 ] || [ $((nb + nt)) -lt 40 ]; then
   bad "A: only $nf files and $((nb + nt)) top-level arrays read (floors 120 and 40): the walk missed the source"
