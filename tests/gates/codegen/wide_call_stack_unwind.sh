@@ -26,7 +26,8 @@
 # call); `fncallN` stops at 8 and cannot reach it.
 #
 # AXES (the widths are the measured thresholds: 7 first stack arg, 261 last that fit, 262 first
-# leak, 263, 518 first bit-23 word, 519 first SIGILL everywhere, 600, 2048 last [sp,#imm], 2049
+# leak, 263, 511 last parameter within a `sub`'s immediate of x29, 512 first past it (6.8.2), 518
+# first bit-23 word, 519 first SIGILL everywhere, 600, 2048 last [sp,#imm], 2049
 # first [sp,x16], 2053 last callee [x29,#imm], 2054 first callee [x29,x16], 2100, 8200 — params
 # 8192.. homed and read past 64 KiB, and register-argument offsets past 64 KiB, both `movk` arms):
 #   1  static, every host: the aarch64 binary of each width carries the cleanup the SHELL derives
@@ -34,8 +35,9 @@
 #      words; each register argument's load at the offset derived here — `ldr xR, [sp, #off]` to
 #      32760, `movz x16, #lo [; movk x16, #hi, lsl #16]; ldr xR, [sp, x16]` past it — plus
 #      `str x9, [sp, x16]` past 2048 arguments, `ldr x9, [x29, x16]` past 2053 parameters, and the
-#      LAST parameter's home and read at the displacement derived from n: `movz x10 [; movk x10];
-#      sub x10, x29, x10; str x9, [x10]` and `movz x9 [; movk x9]; sub x9, x29, x9; ldr x0, [x9]`.
+#      LAST parameter's home and read at the displacement derived from n: `sub x10, x29, #d; str x9,
+#      [x10]` and `sub x9, x29, #d; ldr x0, [x9]` to 4095 bytes (6.8.2), past them `movz x10 [; movk
+#      x10]; sub x10, x29, x10; str x9, [x10]` and `movz x9 [; movk x9]; sub x9, x29, x9; ldr x0, [x9]`.
 #      The frame probe carries `movk x9, #1, lsl #16` before both `sub x9, x29, x9` (a local) and
 #      `sub x8, x29, x9` (the struct-result X8 retptr).
 #   2  runtime, qemu-aarch64 (or qemu-aarch64-static) with `-cpu cortex-a72` when it has it — a
@@ -62,7 +64,8 @@
 #
 # MUTATION LEDGER (each mutant applied to src/backend/aarch64/emit.cyr in a copy of the tree, the
 # gate run there — it cross-builds cycc_aarch64 from that src). M1-M4 were measured against the 12
-# widths 7..2100 (rows red, axis 1 / axis 2); M5-M8 against this 13-width + frame-probe gate:
+# widths 7..2100 (rows red, axis 1 / axis 2); M5-M8 against this gate at 13 widths (without 511 and
+# 512) + the frame probe:
 #   M1 ECALLCLEAN back to the single `add sp, sp, #imm12`   -> RED 10 / 10 (262..2100: exit 3 to 518,
 #                                                              SIGILL from 519 — measured on qemu's
 #                                                              default MTE cpu; under cortex-a72,
@@ -71,9 +74,9 @@
 #   M3 ESTORESTACKPARM back to the single [x29, #imm] form   -> RED 2 / 2 (2054, 2100: exit 4)
 #   M4 the split's `add sp, sp, #lo` dropped (LSL #12 only)  -> RED 7 / 7 (263, 519, 600, 2048, 2049,
 #                                                              2053, 2100: exit 3 — sp off by `lo`)
-#   M5 _EFP_ADDR_X9 back to the lone 16-bit `movz x9`       -> RED (8200: last-param read; frame probe)
+#   M5 _EFP_ADDR_X9 (6.8.2: `_EFP_ADDR`, x9) back to the lone 16-bit `movz x9` -> RED (8200: last-param read; frame probe)
 #   M6 EFLADDR_X8's fallback back to the lone `movz x9`     -> RED (frame probe: the retptr row)
-#   M7 ESTORESTACKPARM's x10 arm back to the lone `movz x10` -> RED (8200: last-param home + SIGSEGV)
+#   M7 ESTORESTACKPARM's x10 arm (6.8.2: `_EFP_ADDR`, x10) back to the lone `movz x10` -> RED (8200: last-param home + SIGSEGV)
 #   M8 _EMOV_XN never emits its `movk`                       -> RED (8200 and the frame probe)
 #   M9 cx ESUBRSP without its movhi slot + EPATCHFRAME's bits 16..31 dropped (src/backend/cx/emit.cyr)
 #                                                            -> RED (axis 4: no movhi word, cxvm exit
@@ -84,14 +87,16 @@
 # The crossos twin is red under M1 (old compiler: sp -4096 at 262, SIGILL at 600), M2 + M3 (the 2100
 # rows' values), M4 (sp -16 at 263), M5 (5 rows: 8200 values + the three frame rows), M6 (the
 # retptr row), M7 and M8 (SIGSEGV in the 8200 rows).
+# mutant: far_slot_two_words src/backend/aarch64/emit.cyr _EFP_ADDR "    if (abs <= 4095) { EW(S, 0xD10003A0 | (abs << 10) | rd); return 0; }" => "" -> "n=511: no"
+# mutant: far_slot_imm_wraps src/backend/aarch64/emit.cyr _EFP_ADDR "    if (abs <= 4095) {" => "    if (abs <= 8191) {" -> "n=512: no"
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 CC="${CYCC:-$ROOT/build/cycc}"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL wide_call_stack_unwind: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT INT TERM
 ulimit -c 0 2>/dev/null || true
-WIDTHS="7 261 262 263 518 519 600 2048 2049 2053 2054 2100 8200"
-NW=13
+WIDTHS="7 261 262 263 511 512 518 519 600 2048 2049 2053 2054 2100 8200"
+NW=15
 fail=0
 bad() { echo "  FAIL: $1"; fail=1; }
 
@@ -137,6 +142,11 @@ movx() {
     [ "$_mh" -ne 0 ] && _mw="$_mw $(hx $(( 0xF2A00000 | (_mh << 5) | $1 )))"
     printf '%s' "$_mw"
 }
+# fpaddr R D — the words for xR = x29 - D: `sub xR, x29, #D` to 4095, past it `movx R D; sub xR, x29, xR`
+fpaddr() {
+    if [ "$2" -le 4095 ]; then hx $(( 0xD10003A0 | ($2 << 10) | $1 ))
+    else printf '%s %s' "$(movx "$1" "$2")" "$(hx $(( 0xCB0003A0 | ($1 << 16) | $1 )))"; fi
+}
 # has_seq N "w1 w2 ..." — the words occur consecutively in the width-N binary
 has_seq() { tr '\n' ' ' < "$T/w$1" | grep -q " $2 "; }
 
@@ -181,12 +191,13 @@ for n in $WIDTHS; do
             has_seq "$n" "$w" || bad "n=$n: no \`$f\` ($w) loading argument $((r + 1))"
         done
         # the last parameter, p$n, at x29 - 8n: homed by ESTORESTACKPARM's x10 arm and read back by
-        # the callee's body through _EFP_ADDR_X9 (both a lone movz, plus a movk past 64 KiB) — the
-        # arms every width whose 8n is past the 256-byte `stur`/`ldur` reach takes
+        # the callee's body through _EFP_ADDR_X9 (both `sub`'s own immediate to 4095, a lone movz past
+        # it, plus a movk past 64 KiB) — the arms every width whose 8n is past the 256-byte
+        # `stur`/`ldur` reach takes
         d=$(( 8 * n ))
         if [ "$d" -gt 256 ]; then
-            has_seq "$n" "$(movx 10 "$d") cb0a03aa f9000149" || bad "n=$n: no \`x10 = $d; sub x10, x29, x10; str x9, [x10]\` homing parameter $n"
-            has_seq "$n" "$(movx 9 "$d") cb0903a9 f9400120" || bad "n=$n: no \`x9 = $d; sub x9, x29, x9; ldr x0, [x9]\` reading parameter $n"
+            has_seq "$n" "$(fpaddr 10 "$d") f9000149" || bad "n=$n: no \`x10 = x29 - $d; str x9, [x10]\` ($(fpaddr 10 "$d")) homing parameter $n"
+            has_seq "$n" "$(fpaddr 9 "$d") f9400120" || bad "n=$n: no \`x9 = x29 - $d; ldr x0, [x9]\` ($(fpaddr 9 "$d")) reading parameter $n"
         fi
     fi
     if [ "$n" -gt 2048 ]; then

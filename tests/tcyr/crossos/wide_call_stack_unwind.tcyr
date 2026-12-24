@@ -216,6 +216,18 @@ fn frame_local() {
     assert_eq(y, 5, "a local after a 70000-byte buffer keeps its value (load / store past 64 KiB)");
     return 0;
 }
+# 6.8.2: ten locals from 4,040 to 4,112 bytes below the frame pointer. To 4,095 aarch64 takes the distance in the `sub`
+# itself, past it from a register: each is written, moved and read on its own side.
+fn frame_4095() {
+    var buf: i64[504];
+    var a = 1; var b = 2; var c = 3; var d = 4; var e = 5; var f = 6; var g = 7; var h = 8; var i = 9; var j = 10;
+    wfill(&buf, 4032, 90);
+    a = a + j; b = b + i; c = c + h; d = d + g; e = e + f;
+    var v = a * 1000 + b * 100 + c * 10 + d + e;
+    assert_eq(v, 12232, "locals on both sides of 4,095 bytes below the frame pointer");
+    assert_eq(f * 10000 + g * 1000 + h * 100 + i * 10 + j, 67900, "and the ones that were only read");
+    return 0;
+}
 fn frame_addr() {
     var buf[70000];
     var y = 0;
@@ -250,6 +262,7 @@ fn run() {
     #endif
     if (frame_below() == 1) {
         frame_local();
+        frame_4095();
         frame_addr();
         frame_retptr();
     }

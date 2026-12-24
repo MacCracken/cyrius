@@ -19,7 +19,8 @@
 #                          one); another = a register of its own (aarch64's x8: EFLADDR_X8, after the arguments)
 #   _BACKEND_F64_IN_FP     1: a `: f64` result comes back in a float register (0: in the integer result register)
 #   _BACKEND_VEC_IN_PLACE  1: an inlined body reads a vector argument, a lane of it, or the values a vector is built
-#                          from where the caller has them (`_F64V_DISP`, EMIT_VEC_DIRECT*, EVLANE_LD); 0: from its copy
+#                          from where the caller has them (`_F64V_DISP`, EMIT_VEC_DIRECT*, EVLANE_LD), and its
+#                          local loads and stores call `_prov_read` / `_prov_kill`; 0: from its copy
 #   _BACKEND_VEC_BUILD     1: a vector a body builds lane by lane and returns is gathered in registers (EVLANES,
 #                          EVSPLAT); 0: its stores stay
 #   _BACKEND_JUMP_TABLE    1: a dense `switch` may be a jump table (ESWITCH_DISPATCH_PRE / _TABLE); 0: the compares

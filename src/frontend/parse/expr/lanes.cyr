@@ -39,8 +39,8 @@ fn _lane_at(S, i, z): i64 {
 # (issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). The word is at a known place in the frame:
 # one load. A parameter the body has not written is read in the caller's variable, as a vector builtin reads it
 # (`_prov_calm`), so its copy is dead and goes. The address is not taken, so it costs the fn no tail call.
-# `typ` is the load's token, the cursor on it. 1 = done. x86; elsewhere, and for any other address, the ordinary load.
-# CHANGELOG [6.7.23]
+# `typ` is the load's token, the cursor on it. 1 = done. x86, and since 6.8.2 aarch64 (EVLANE_LD); on cx and riscv64,
+# and for any other address, the ordinary load. CHANGELOG [6.7.23] [6.8.2]
 fn _lane_ld(S, typ): i64 {
     if (_BACKEND_VEC_IN_PLACE == 0) { return 0; }
     var w = 0;

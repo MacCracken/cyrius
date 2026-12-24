@@ -1044,8 +1044,8 @@ fn _ra_rst_seen(i, r): i64 {
 # the class always holds, in its low quadword, exactly the word the slot would. CHANGELOG [6.8.0]
 #
 # ⭐ THE BACKEND CONTRACT — what a backend supplies for the class, and what the frontend here does with it — is written
-# down in src/backend/common/runtime.cyr, above `_fx_shift` (x86: backend/x86/float.cyr; aarch64 and cx: stubs that
-# answer "off"). The rv64 port writes against it.
+# down in src/backend/common/runtime.cyr, above `_fx_shift` (x86: backend/x86/float.cyr; aarch64:
+# backend/aarch64/emit.cyr; cx: stubs that answer "off"). The rv64 port writes against it.
 
 # The float emitters' records (x86 `_fx_opnds`, `EFARG`, `_fx_left`): `cp * 4 + kind` for the `movq` / `movd` into an
 # xmm register that starts at `cp` — kind 1: rax is dead after it; kind 2: so is the xmm1 it fills, read once by the
@@ -1187,7 +1187,7 @@ fn _fr_scan(S, lo, hi, n): i64 {
     if (EFREG_VEC(S) == 1) { _fr_vec_ok(S, n); }
     return 1;
 }
-# ⭐ 6.8.0 — A 16-BYTE VECTOR IN THE CLASS (x86: EFREG_VEC; the perf issue's B8). A 16-byte vector (`f32v4`, `f64v2`,
+# ⭐ 6.8.0 — A 16-BYTE VECTOR IN THE CLASS (EFREG_VEC: x86, aarch64 since 6.8.2). A 16-byte vector (`f32v4`, `f64v2`,
 # `i32v4` and the other 16-byte lanes) lives in two slots, its named one `li` and the filler `li - 1` above it, and the
 # emitters read and write it as ONE 16-byte move at `li`'s first byte (`movupd`): a value-form operation's operands and
 # result (EMIT_VEC_DIRECT), a splat's or a lane build's store, a parameter's arrival, an argument, a call's result, a
@@ -1201,7 +1201,7 @@ fn _fr_scan(S, lo, hi, n): i64 {
 # keeps it in memory, its flags in place: `&v` and a batch kernel's address (a lea), a lane read (`f32v4_lane1(v)` is a
 # 4-byte load), a word-by-word copy (`var b: f32v4 = a;` moves two 8-byte words). No emitted reference crosses a slot
 # boundary (a lane is at most a slot's 8 bytes, at its own offset), so a move at `li` is all that reaches the cell.
-# CHANGELOG [6.8.0]
+# aarch64's move is `ldur q` / `stur q`, and it has no general class to take flags back from. CHANGELOG [6.8.0] [6.8.2]
 fn _fr_vec_ok(S, n): i64 {
     var ok = _frs + 25088;
     var li = 1;
@@ -1319,7 +1319,8 @@ fn _fr_vcand(S, li, agg): i64 {
 # `_fr_vrw`). It is what a replayed value-form operation leaves of its own result `r` (`var r: f32v4; ...; return r;`):
 # EMIT_VEC_DIRECT writes it, the `return` reloads nothing (`_fn_lase`), and the caller stores xmm0 where the value goes.
 # Returns how many; each is barred in `uns` (neither slot is a general candidate anyway). None under
-# CYRIUS_REGALLOC_PICKER_CAP=0, the knob that keeps every local in memory. CHANGELOG [6.8.0]
+# CYRIUS_REGALLOC_PICKER_CAP=0, the knob that keeps every local in memory. aarch64's rewrite is `_a64fr_vmove`.
+# CHANGELOG [6.8.0]
 var _FR_DEAD = 64;
 fn _fr_vec_dead(n, agg, uns): i64 {
     if (_ra_picker_cap == 0) { return 0; }

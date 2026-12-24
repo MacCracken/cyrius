@@ -1620,6 +1620,9 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_scan_shared.sh"
 # is chosen by token lookahead, so a loosened precondition would emit a 16-byte op over a real
 # batch's extent.
 _chk_gate "$ROOT/tests/gates/codegen/simd_direct_form.sh"
+# 6.8.2: the same on aarch64, one NEON operation: no kernel loop, a parameter's dead copy taken out of the code, no load
+# of a vector v0 still holds; a batch and `&global` operands keep the loop.
+_chk_gate "$ROOT/tests/gates/codegen/simd_direct_form_aarch64.sh"
 
 # 6.7.23: a body that declares a vector, stores each lane once in order and returns it is built in registers on x86, known by
 # its shape and never by a library name; a splat is a broadcast. The values on every target are

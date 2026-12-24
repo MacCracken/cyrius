@@ -1528,9 +1528,9 @@ fn _inl_close(S, fi, rs, dst): i64 {
     _inl_body(S, fi, lo, ilr, load64(rs + 32), load64(rs + 40));
     _ilsp_close(S, sp, so);
     # v6.5.66 — the whole body has been emitted, so "was this parameter's slot ever read?" is answerable: a copy neither
-    # read nor written is NOP'd. That also makes a chain register-resident — the copy's load was the xmm0 clobber between
-    # one link's result store and the next link's read of it.
-    _prov_harvest(load64(rs + 24), GCP(S));
+    # read nor written is NOP'd (x86) or taken out (aarch64, 6.8.2). That also makes a chain register-resident — the
+    # copy's load was the xmm0 clobber between one link's result store and the next link's read of it.
+    _prov_harvest(S, load64(rs + 24), lo);
     STI(S, ti);
     if (ilr != 0) { tn = tn + load64(ilr + 208); }
     _inl_win_end(S, rec, lo, tn);
