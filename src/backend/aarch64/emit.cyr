@@ -4715,9 +4715,24 @@ fn _a64fr_hi16(w): i64 {
     if ((w & 0x5F200C00) == 0x1E200800) { return _a64fr_ge16(rd, rn, rm, 0); }  # FP 2-source
     return _a64fr_ge16(rd, rn, rm, (w >> 10) & 31);
 }
+# 1 = `w` takes x29's value where neither reader of a fn's words follows it: x29 stored or loaded (but by the frame's
+# own stp / ldp), an index (`[xN, x29]`), a sum's third term (madd), a move to or from a v register. `_a64fr_word`
+# refuses the fn then, `_a64_names_w` counts it as naming every slot. CHANGELOG [6.8.2]
+fn _a64_fp_goes(w): i64 {
+    if ((w & 0x0A000000) == 0x08000000) {
+        if ((w & 0x3B200C00) == 0x38200800) { if (((w >> 16) & 31) == 29) { return 1; } }
+        if ((w & 0x4000000) != 0 || w == 0xA9BF7BFD || w == 0xA8C17BFD) { return 0; }
+        if ((w & 0x3A000000) == 0x28000000) { if (((w >> 10) & 31) == 29) { return 1; } }
+        if ((w & 31) == 29) { return 1; }
+        return 0;
+    }
+    if ((w & 0x1F000000) == 0x1B000000) { if (((w >> 10) & 31) == 29) { return 1; } }
+    if ((w & 0x5F20FC00) == 0x1E200000) { if ((w & 31) == 29 || ((w >> 5) & 31) == 29) { return 1; } }
+    return 0;
+}
 # A load or store at `p`: a whole-word move of a slot (fields 0-3), any other reference through x29 (field 3), a SIMD
 # register at or above v16 (`_frs_x6`). -1 = a form through x29 the class does not read (writeback, a register offset,
-# an exclusive or atomic access), or x29 itself loaded or stored outside the frame's own pair.
+# an exclusive or atomic access).
 fn _a64fr_ls(S, p, w, rn, nslot): i64 {
     var pair = 0;
     if ((w & 0x3A000000) == 0x28000000) { pair = 1; }
@@ -4725,10 +4740,6 @@ fn _a64fr_ls(S, p, w, rn, nslot): i64 {
         if ((w & 31) >= 16) { vec_push(_frs_x6, p); }
         elif (pair == 1) { if (((w >> 10) & 31) >= 16) { vec_push(_frs_x6, p); } }
         elif ((w & 0x38000000) != 0x38000000) { vec_push(_frs_x6, p); }   # structures: a register list
-    } else {
-        if ((w & 31) == 29 || (pair == 1 && ((w >> 10) & 31) == 29)) {
-            if (w != 0xA9BF7BFD && w != 0xA8C17BFD) { return 0 - 1; }   # stp / ldp x29, x30 (the frame's own)
-        }
     }
     if ((w & 0x3B000000) == 0x18000000) { return 0; }                     # a literal load: no base
     if (rn != 29) { return 0; }
@@ -4825,6 +4836,7 @@ fn _a64fr_word(S, p, w, lo, nslot): i64 {
     if ((w & 0xFFE0001F) == 0xD4000001) { vec_push(_frs_calls, p); return 0; }       # svc
     var tg = _a64fr_target(w, p);
     if (tg != 0 - 1) { return _a64fr_branch(p, tg, lo); }
+    if (_a64_fp_goes(w) == 1) { return 0 - 1; }
     if ((w & 0x0A000000) == 0x08000000) { return _a64fr_ls(S, p, w, rn, nslot); }
     if ((w & 0x1C000000) == 0x10000000) { return _a64fr_imm(S, p, w, rd, rn, nslot); }
     if ((w & 0x0E000000) == 0x0A000000) {
@@ -4833,7 +4845,6 @@ fn _a64fr_word(S, p, w, lo, nslot): i64 {
         return 0;
     }
     if ((w & 0x0E000000) == 0x0E000000) {
-        if ((w & 0x5F20FC00) == 0x1E200000) { if (rd == 29 || rn == 29) { return 0 - 1; } }
         if (_a64fr_hi16(w) == 1) { vec_push(_frs_x6, p); }
     }
     return 0;
@@ -5493,6 +5504,7 @@ fn _a64_over(o, n, disp, nb): i64 {
 fn _a64_names_w(q, e, disp, nb): i64 {
     var w = load32(_codebuf_base + q);
     var rn = (w >> 5) & 31;
+    if (_a64_fp_goes(w) == 1) { return 1; }
     if ((w & 0x0A000000) == 0x08000000) {                                  # loads and stores
         if (rn != 29 || (w & 0x3B000000) == 0x18000000) { return 0; }      # another base; a literal's address
         if ((w & 0x3B000000) == 0x39000000) { return 0; }                  # unsigned offset: at or above x29
@@ -5501,7 +5513,11 @@ fn _a64_names_w(q, e, disp, nb): i64 {
     }
     if ((w & 0x1C000000) == 0x10000000) {                                  # immediates
         if ((w & 0x1F800000) == 0x12800000 || (w & 0x1F000000) == 0x10000000) { return 0; }   # movz .., adr
-        if (rn != 29 || (w & 0x5F000000) == 0x11000000) { return 0; }      # add: at or above x29
+        if (rn != 29) { return 0; }
+        if ((w & 0x5F000000) == 0x11000000) {                              # add: at or above x29
+            if (((w >> 10) & 0xFFF) == 0) { if ((w & 31) != 31) { return 1; } }   # x29 copied (not to sp): any address
+            return 0;
+        }
         if ((w & 0x7FC00000) == 0x51000000) { return _a64_addr_names(q, e, w & 31, 0 - ((w >> 10) & 0xFFF), disp, nb); }
         return 1;
     }

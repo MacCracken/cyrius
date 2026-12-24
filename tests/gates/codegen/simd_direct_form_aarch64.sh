@@ -29,6 +29,9 @@
 #       vector stored twice; where the code after it branches the store is a NOP.
 #   (12) controls, the store stays: a lane stored over it, a lane or an address read, a vector of the caller's own
 #       written in an argument.
+#   (13) the reader of the code misses no use of x29, one no emitter makes today either: compilers built here whose
+#       address of a local comes from a copy of x29, one stored and loaded back, added by a madd or moved through a v
+#       register, and whose lane load has x29 as its index, keep every copy and store before it (`_a64_names_w`).
 #
 # mutant: kernel_again src/backend/aarch64/emit.cyr - "var _BACKEND_VEC_IN_PLACE = 1;" => "var _BACKEND_VEC_IN_PLACE = 0;" -> "(1) vm"
 # mutant: store_between_loads src/backend/aarch64/emit.cyr _vq_direct "    _vq_op(S, op, dbl, 0, a, b);\n" => "    _vq_op(S, op, dbl, 0, a, b);\n    if (n == 2) { _vq_mv(S, 0, 0, 1, _F64V_DISP(dst_li)); _vq_mv(S, 1, b, 2, _F64V_DISP(b_li)); }\n" -> "(2)"
@@ -57,6 +60,11 @@
 # mutant: half_asked src/backend/aarch64/emit.cyr _a64_unread "_a64_names_w(q, e, disp, nb)" => "_a64_names_w(q, e, disp, 16)" -> "(12) lane:"
 # mutant: move_over_landing src/backend/aarch64/emit.cyr _a64_movable "    if (_fx_lbl >= q) { return 0; }\n" => "" -> "(8)"
 # mutant: move_a_call src/backend/aarch64/emit.cyr _a64_movable "if (w != 0xD503201F) { return 0; }" => "" -> "(8)"
+# mutant: base_copied_unseen src/backend/aarch64/emit.cyr _a64_names_w "if ((w & 31) != 31) { return 1; }" => "" -> "(13) copied:"
+# mutant: base_stored_unseen src/backend/aarch64/emit.cyr _a64_fp_goes "        if ((w & 31) == 29) { return 1; }\n        return 0;" => "        return 0;" -> "(13) stored:"
+# mutant: base_added_unseen src/backend/aarch64/emit.cyr _a64_fp_goes "if (((w >> 10) & 31) == 29) { return 1; } }\n    if ((w & 0x5F20FC00)" => "}\n    if ((w & 0x5F20FC00)" -> "(13) added:"
+# mutant: base_in_v_unseen src/backend/aarch64/emit.cyr _a64_fp_goes "if ((w & 31) == 29 || ((w >> 5) & 31) == 29) { return 1; }" => "" -> "(13) in_v:"
+# mutant: base_index_unseen src/backend/aarch64/emit.cyr _a64_fp_goes "if (((w >> 16) & 31) == 29) { return 1; }" => "" -> "(13) index:"
 # CHANGELOG [6.8.2]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -366,6 +374,43 @@ else
         fi
     done
 fi
+
+# ── row 13: x29's value taken where the reader of the code does not follow it ───────────────────
+# later <way> <fn of row 12> <old> <new>: a compiler whose emitter writes <new> where src/backend/aarch64/emit.cyr has <old>
+mkdir -p "$T/w" && cp -r src lib "$T/w/"
+later() {
+    n=$(grep -cF "$3" src/backend/aarch64/emit.cyr) || true
+    if [ "$n" != 1 ]; then bad "(13) $1: '$3' is in src/backend/aarch64/emit.cyr $n times (want 1): the row's emitter cannot be written"; return 0; fi
+    OLD=$3 NEW=$4 awk '{ i = index($0, ENVIRON["OLD"]); if (i) $0 = substr($0, 1, i - 1) ENVIRON["NEW"] substr($0, i + length(ENVIRON["OLD"])); print }' \
+        src/backend/aarch64/emit.cyr > "$T/w/src/backend/aarch64/emit.cyr"
+    rm -f "$T/ccb" "$T/b"
+    if (cd "$T/w" && "$CC" < src/main_aarch64.cyr) > "$T/ccb" 2> "$T/b.err" && [ -s "$T/ccb" ] && chmod +x "$T/ccb" \
+        && CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_SYMS="$T/b.syms" "$T/ccb" < "$T/q.cyr" > "$T/b" 2> "$T/b.err" && [ -s "$T/b" ]; then
+        s=$(shape "$2" "$T/b")
+        if [ "$s" = SSLLSSLLOOSS ]; then ok "(13) $1: $2 keeps its parameter's copy and its result's store"
+        else bad "(13) $1: $2's vector moves and operations '$s' (want SSLLSSLLOOSS: the copy and the store stay)"; fi
+    else
+        bad "(13) $1: that compiler does not build, or the probe with it: $(grep -m1 '^error' "$T/b.err")"; return 0
+    fi
+    [ -n "$Q" ] || { echo "  (13) NOT RUN: $1's values (no qemu-aarch64 here)"; return 0; }
+    if "$T/ccb" < "$ROW" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
+        chmod +x "$T/row"
+        rc=0; out=$(cd "$T" && timeout 120 "$Q" "$T/row" 2>&1) || rc=$?
+        last=$(printf '%s\n' "$out" | tail -1)
+        if [ "$rc" = 0 ] && printf '%s' "$last" | grep -q " passed, 0 failed"; then ok "(13) $1: $(basename "$ROW"): $last"
+        else bad "(13) $1: $(basename "$ROW"): exit $rc, $last"; printf '%s\n' "$out" | grep 'FAIL' | head -3; fi
+    else
+        bad "(13) $1: $ROW does not compile with it: $(grep -m1 '^error' "$T/row.err")"
+    fi
+}
+A='EW(S, 0xD10003A0 | ((disp_abs & 0xFFF) << 10));'            # ELOAD_LOCAL_ADDR: sub x0, x29, #k
+B='EW(S, 0xD1000000 | ((disp_abs & 0xFFF) << 10));'            # sub x0, x0, #k
+later copied addr "$A" "EW(S, 0x910003A0); $B"                 # add x0, x29, #0
+later stored addr "$A" "EW(S, 0xF81F0FFD); EW(S, 0xF84107E0); $B"   # str x29, [sp, #-16]!; ldr x0, [sp], #16
+later added addr "$A" "EW(S, 0x9B1F77E0); $B"                  # madd x0, xzr, xzr, x29
+later in_v addr "$A" "EW(S, 0x9E6703A7); EW(S, 0x9E6600E0); $B"     # fmov d7, x29; fmov x0, d7
+later index lane 'EW(S, 0x384003A0 | (sz << 30) | ((disp & 0x1FF) << 12));' \
+    'EW(S, 0x92800009 | ((0 - disp - 1) << 5)); EW(S, 0x387D6920 | (sz << 30));'   # EVLANE_LD: movn x9, #k; ldr x0, [x9, x29]
 
 # ── row 9: Mach-O arm64 ─────────────────────────────────────────────────────────────────────────
 cp "$T/vm.cyr" "$T/vmm.cyr"
