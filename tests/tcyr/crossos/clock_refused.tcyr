@@ -1,0 +1,116 @@
+# clock_refused.tcyr — a clock that cannot be read answers 0, never what stood in the buffer (6.8.3).
+#
+# clock_epoch_secs, clock_epoch_ns (lib/chrono.cyr) and now_ns (lib/bench.cyr) dropped the answer of
+# clock_gettime and read the timespec all the same. Where the call fails nothing fills it: under a seccomp
+# filter that refuses the call clock_epoch_secs answered 1111 and clock_epoch_ns 1111000001111, the words an
+# earlier call had left on the stack. 0 means "this host's clock cannot be read".
+#
+#   A  every target: the clocks of this host read.
+#   B  Linux: the coarse clock alone refused (EINVAL, a kernel before 2.6.32): clock_epoch_secs asks for
+#      CLOCK_REALTIME instead.
+#   C  Linux: every clock_gettime refused (EPERM): 0 from each read, whatever stood on the stack.
+# B and C put seccomp filters on this process, so they come last. Where none can be installed (qemu-user) they
+# are named as not run; no other target can refuse a clock from here.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/bench.cyr"
+include "lib/chrono.cyr"
+include "lib/assert.cyr"
+
+# 512 bytes of stack below the caller's frame, all 1111: what an unread buffer shows.
+fn _cr_dirty(): i64 {
+    var a: i64[64];
+    for (var i = 0; i < 64; i += 1) { a[i] = 1111; }
+    return a[3];
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+# clock_gettime's own number, which is what a filter sees: 228 on x86_64, 113 on the others.
+#ifdef CYRIUS_ARCH_X86
+const _CR_NR = 228;
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+const _CR_NR = 113;
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
+const _CR_NR = 113;
+#endif
+
+# One classic-BPF instruction at index i of the filter at p.
+fn _cr_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# From here on clock_gettime answers -err to this process: for the clock `id`, or for every one when `id` is
+# negative. 0, or a negative errno where no filter can be installed.
+fn _cr_refuse(id, err): i64 {
+    var f[64];
+    var other = 1;
+    if (id < 0) { id = 0; other = 0; }
+    _cr_ins(&f, 0, 0x20, 0, 0, 4);                       # ld [arch]
+    _cr_ins(&f, 1, 0x15, 0, 5, AUDIT_ARCH_NATIVE);       # this machine's, or allow
+    _cr_ins(&f, 2, 0x20, 0, 0, 0);                       # ld [nr]
+    _cr_ins(&f, 3, 0x15, 0, 3, _CR_NR);                  # clock_gettime, or allow
+    _cr_ins(&f, 4, 0x20, 0, 0, 16);                      # ld [the first argument]
+    _cr_ins(&f, 5, 0x15, 0, other, id);                  # that clock, or allow
+    _cr_ins(&f, 6, 0x06, 0, 0, 0x00050000 | err);        # refuse
+    _cr_ins(&f, 7, 0x06, 0, 0, 0x7FFF0000);              # allow
+    var prog[16];
+    store64(&prog, 8);
+    store64(&prog + 8, &f);
+    var r = sys_prctl(38, 1, 0, 0, 0);                   # PR_SET_NO_NEW_PRIVS
+    if (r != 0) { return r; }
+    return sys_seccomp(1, 0, &prog);                     # SECCOMP_SET_MODE_FILTER
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    test_group("A the clocks of this host read");
+    assert(clock_epoch_secs() > 1700000000, "A clock_epoch_secs is past 2023-11");
+    assert(clock_epoch_ns() > 1700000000000000000, "A clock_epoch_ns is past 2023-11");
+    assert(dt_now() > 1700000000000000000, "A dt_now is past 2023-11");
+    assert(now_ns() > 0, "A now_ns");
+
+    #ifdef CYRIUS_TARGET_LINUX
+    if (_cr_refuse(5, 22) != 0) {
+        assert_skip("B, C: no seccomp filter can be installed here (qemu-user)");
+        return assert_summary();
+    }
+    test_group("B the coarse clock refused, the exact one not");
+    var ts[16];
+    assert_eq(sys_clock_gettime(5, &ts), 0 - 22, "B the premise: clock 5 is -EINVAL");
+    assert_eq(sys_clock_gettime(0, &ts), 0, "B the premise: clock 0 reads");
+    var lo = clock_epoch_ns() / 1000000000;
+    _cr_dirty();
+    var s = clock_epoch_secs();
+    var hi = clock_epoch_ns() / 1000000000;
+    assert(s >= lo, "B clock_epoch_secs reads CLOCK_REALTIME (not before clock_epoch_ns)");
+    assert(s <= hi, "B clock_epoch_secs reads CLOCK_REALTIME (not after it)");
+
+    test_group("C every clock refused");
+    assert_eq(_cr_refuse(0 - 1, 1), 0, "C the second filter");
+    assert_eq(sys_clock_gettime(0, &ts), 0 - 1, "C the premise: clock 0 is -EPERM");
+    _cr_dirty();
+    assert_eq(clock_epoch_secs(), 0, "C clock_epoch_secs is 0 (it was the stack's old word)");
+    _cr_dirty();
+    assert_eq(clock_epoch_ns(), 0, "C clock_epoch_ns is 0");
+    _cr_dirty();
+    assert_eq(now_ns(), 0, "C lib/bench.cyr's now_ns is 0");
+    _cr_dirty();
+    assert_eq(dt_now(), 0, "C dt_now is 0");
+    _cr_dirty();
+    assert_streq(iso8601_now(), "1970-01-01T00:00:00Z", "C iso8601_now is the date of second 0");
+    #endif
+    #ifndef CYRIUS_TARGET_LINUX
+    assert_skip("B, C: only Linux can refuse a clock from here");
+    #endif
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);

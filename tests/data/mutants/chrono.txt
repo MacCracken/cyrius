@@ -1,0 +1,13 @@
+# chrono.txt — WHAT lib/chrono.cyr AND lib/bench.cyr ANSWER WHEN A CLOCK CANNOT BE READ OR A TIME DOES NOT FIT, AS
+# DECLARED MUTANTS (6.8.3). The syntax and what the driver requires are in programs/dev/mutate.cyr's header; the gate
+# that runs this list is tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# C1 - C4 drop one read's test of clock_gettime's answer each. Their rows put a seccomp filter on the test, so they are
+# measured on a real Linux kernel only (under qemu-user the test names them as not run).
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+C1 lib/chrono.cyr clock_epoch_secs "if (rc != 0) { return 0; }" => "" -> crossos/clock_refused.tcyr "C clock_epoch_secs is 0 (it was the stack's old word)"
+C2 lib/chrono.cyr clock_epoch_secs "if (rc != 0) { rc = syscall(228, CLOCK_REALTIME, &ts); }" => "" -> crossos/clock_refused.tcyr "B clock_epoch_secs reads CLOCK_REALTIME (not before clock_epoch_ns)"
+C3 lib/chrono.cyr clock_epoch_ns "if (syscall(228, CLOCK_REALTIME, &ts) != 0) { return 0; }" => "syscall(228, CLOCK_REALTIME, &ts);" -> crossos/clock_refused.tcyr "C clock_epoch_ns is 0"
+C4 lib/bench.cyr now_ns "if (syscall(228, CLOCK_MONOTONIC_RAW, &ts) != 0) { return 0; }" => "syscall(228, CLOCK_MONOTONIC_RAW, &ts);" -> crossos/clock_refused.tcyr "C lib/bench.cyr's now_ns is 0"

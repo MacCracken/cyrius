@@ -531,7 +531,8 @@ Benchmarking. Includes: alloc, string, fmt, vec, fnptr, syscalls.
 The clock is **measured, not declared**: one `now_ns()` read costs ~15 ns on an M-series
 Mac and ~3,550 ns on a Raspberry Pi, and `bench_clock_overhead_ns()` finds out which at
 first use. `bench_clock_tick_ns()` is the separate question of how finely the counter
-steps. Every reported figure is net of the floor.
+steps. Every reported figure is net of the floor. `now_ns()` is 0 where the host's clock cannot be read
+(6.8.3).
 
 ⚠ **A minimum is only reported when the row's windows can support one (v6.6.5, decided
 per ROW since v6.6.9).** Every window whose size the caller chose — each `bench_run_batch*`,
@@ -1846,8 +1847,8 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 |----------|-----------|-------------|
 | `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds (`syscalls.cyr`'s `sys_clock_monotonic_ns` since 6.7.22: include that leaf alone if this is all you need) |
 | `clock_now_ms` | `clock_now_ms() → i64` | Current monotonic time in milliseconds |
-| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds. On Linux it reads `CLOCK_REALTIME_COARSE` (6.7.22), the time as of the last tick: just after a second begins it can be one second below `clock_epoch_ns() / 1000000000` |
-| `clock_epoch_ns` | `clock_epoch_ns() → i64` | Current wall-clock epoch nanoseconds |
+| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds. On Linux it reads `CLOCK_REALTIME_COARSE` (6.7.22), the time as of the last tick: just after a second begins it can be one second below `clock_epoch_ns() / 1000000000`. 0 means this host's clock cannot be read (6.8.3; a refused read answered whatever the stack held, and on agnos 0 is an RTC that cannot be read) |
+| `clock_epoch_ns` | `clock_epoch_ns() → i64` | Current wall-clock epoch nanoseconds, or 0: this host's clock cannot be read (6.8.3) |
 | `sleep_ms` | `sleep_ms(ms)` | Sleep for ms milliseconds (portable across Linux/macOS/Windows/agnos). `ms < 0` sleeps 0; above INT_MAX it sleeps INT_MAX (~24.8 days), never its low 32 bits (6.6.20) |
 | `dur_new` | `dur_new(secs, nsecs) → ptr` | Create duration struct {secs, nsecs} |
 | `dur_secs` | `dur_secs(d) → i64` | Get seconds component |
@@ -1858,7 +1859,7 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 | `is_leap_year` | `is_leap_year(y) → 0/1` | Check if year is leap (any year, 0 and negative ones included) |
 | `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |
 | `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated; 0 on a refused alloc). A year outside 0000–9999 is ISO 8601's expanded form, a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z` (6.7.21) |
-| `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string |
+| `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string; `1970-01-01T00:00:00Z` where the clock cannot be read (`clock_epoch_secs` answers 0) |
 | `iso8601_parse` | `iso8601_parse(s) → i64` | Parse an RFC 3339 date-time (`YYYY-MM-DDTHH:MM:SS`, then `Z` or `±HH:MM`; `rfc3339_parse`'s strict reading) to epoch seconds, or -1 when it does not parse. An offset is applied and a fraction dropped. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. Until 6.7.22 an offset was read as `Z`, and a wrong separator, a missing `Z` and trailing text were accepted. A leap second (`:60`), the expanded year form and a day the month does not have (6.7.21) are errors |
 | `iso8601_parse_ok` | `iso8601_parse_ok(s, out) → 1/0` | `iso8601_parse` with a success flag: stores the epoch at `out` and returns 1, or returns 0 with `out` unchanged (6.7.21) |
 | `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, as Rust's chrono serializes, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
