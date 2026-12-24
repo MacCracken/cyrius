@@ -49,6 +49,7 @@
 # mutant: defer_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x00013023);   # sd zero, 0(sp)\n" => "" -> "words: EDEFER_RESTORE"
 # mutant: vector_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x02013C23);   # sd zero, 56(sp)\n" => "" -> "words: EDEFER_RESTORE"
 # mutant: table_under_sp src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "_rv_addi(S, 2, 2, 0 - 16);" => "_rv_addi(S, 2, 2, 0);" -> "words: EMIT_IVEC_TBL8"
+# mutant: table_left src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "    EW(S, 0x00013423);   # sd zero, 8(sp)\n" => "" -> "words: EMIT_IVEC_TBL8"
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
 # mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "    _dce_undef_check(S, &live, fcnt_pre, fnc);\n" => "" -> "refused: a call of an undefined fn"
 # mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"

@@ -317,7 +317,8 @@ fn EMIT_IVEC_DP8(S, vbase): i64 {
     return 0;
 }
 # dst[i] = table[index[i] & 15]. dst may be the table, so its 16 bytes are read once, before the first store: onto the
-# stack, below an sp that was moved for them. A signal handler's frame is written straight below sp.
+# stack, below an sp that was moved for them. A signal handler's frame is written straight below sp. They are cleared
+# before sp goes back up: the table may be a `secret var`, and the other targets keep it in a register.
 fn EMIT_IVEC_TBL8(S, vbase): i64 {
     _rv_vopen(S, vbase, 3);
     _rv_ld(S, 6, 12, 0);
@@ -334,5 +335,7 @@ fn EMIT_IVEC_TBL8(S, vbase): i64 {
     _rv_vld(S, 1, 6, 6);
     _rv_vst(S, 1);
     _rv_vclose(S, top);
+    EW(S, 0x00013023);   # sd zero, 0(sp)
+    EW(S, 0x00013423);   # sd zero, 8(sp)
     return _rv_addi(S, 2, 2, 16);
 }
