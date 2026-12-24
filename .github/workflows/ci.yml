@@ -531,8 +531,8 @@ jobs:
           retention-days: 7
 
   # ── riscv64 ──
-  # Under qemu only: GitHub has no riscv64 runner. scripts/cross-os-selfhost.sh runs the compiler on the board.
-  # The three gates are check.sh's own, and each exits 77 where it cannot run: a red step here.
+  # Under qemu only: GitHub has no riscv64 runner. scripts/cross-os-selfhost.sh runs the compiler and the corpus on the
+  # board. The gates are check.sh's own, and each exits 77 where it cannot run: a red step here.
   riscv64:
     name: riscv64 Cross
     needs: [build]
@@ -541,13 +541,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned 2026-10-07, latest stable)
       - name: Install qemu-user
         timeout-minutes: 8   # a dead mirror is a red step, never the 6h default
-        # HTTPS mirrors only, bounded: see scripts/ci-apt-install.sh.
-        run: sh scripts/ci-apt-install.sh qemu-user
+        # HTTPS mirrors only, bounded: see scripts/ci-apt-install.sh. qemu-user-binfmt names qemu to the kernel, so a
+        # riscv64 program can start another one: the corpus below needs it (scripts/qemu-corpus.sh).
+        run: sh scripts/ci-apt-install.sh qemu-user qemu-user-binfmt
       - name: Setup compilers
         run: |
           chmod +x build/cycc
           ./build/cycc < src/main_riscv64.cyr > ./build/cycc_riscv64
-          chmod +x ./build/cycc_riscv64
+          ./build/cycc < src/main_cx.cyr > ./build/cycc_cx
+          ./build/cycc < cbt/cyrius.cyr > ./build/cyrius
+          chmod +x ./build/cycc_riscv64 ./build/cycc_cx ./build/cyrius
           echo "cycc_riscv64: $(wc -c < ./build/cycc_riscv64) bytes"
           qemu-riscv64 --version
       - name: riscv64 tests
@@ -572,8 +575,38 @@ jobs:
         run: sh tests/gates/platform/riscv64_core.sh
       - name: riscv64 integer gate
         run: sh tests/gates/platform/riscv64_integer.sh
+      - name: riscv64 values gate
+        run: sh tests/gates/platform/riscv64_values.sh
       - name: riscv64 compiler reproduces itself under qemu
         run: sh tests/gates/platform/riscv64_selfhost_qemu.sh
+      - name: cyrius build, run and test --riscv64 on a new project
+        run: |
+          export CYRIUS_HOME="$HOME/_rv_home"
+          sh scripts/funcgate-stage.sh build/cycc build/cyrius "$CYRIUS_HOME"
+          cp build/cycc_riscv64 "$CYRIUS_HOME/bin/"
+          rm -rf "$HOME/_rv_work"
+          mkdir "$HOME/_rv_work"
+          cd "$HOME/_rv_work"
+          "$CYRIUS_HOME/bin/cyrius" init small
+          cd small
+          "$CYRIUS_HOME/bin/cyrius" build --riscv64
+          file build/small | grep "RISC-V"
+          "$CYRIUS_HOME/bin/cyrius" run --riscv64 src/main.cyr | tee run.out
+          grep -qx "hello from small" run.out
+          "$CYRIUS_HOME/bin/cyrius" test --riscv64
+      - name: a riscv64 cxvm runs a .cyx
+        run: |
+          ./build/cycc_riscv64 < programs/cxvm.cyr > /tmp/rv_cxvm
+          chmod +x /tmp/rv_cxvm
+          echo 'var x = f64_to(f64_mul(f64_from(6), f64_from(7))); syscall(60, x);' | ./build/cycc_cx > /tmp/rv_42.cyx
+          rc=0; qemu-riscv64 /tmp/rv_cxvm < /tmp/rv_42.cyx || rc=$?
+          echo "exit $rc"
+          test "$rc" = 42
+      - name: Test suite (.tcyr) — full corpus for riscv64, under qemu
+        timeout-minutes: 30
+        # The files, their floor (tests/tcyr/CORPUS_FLOOR) and what qemu cannot do are read in the script. 77 (it cannot
+        # run them here) is a red step.
+        run: sh scripts/qemu-corpus.sh riscv64
 
   # ── Linux aarch64 — native self-host on REAL ARM (v6.0.45) ──
   # release.yml previously SKIPPED this, citing a "subtle QEMU codegen
