@@ -43,12 +43,15 @@
 #  13  `'''` and then `'"'`: a later #ifdef still skips its block
 #  14  over-correction guard for 12: an apostrophe that ends a line of a skipped block's
 #      prose opens nothing
+#  15  `'''` in a `( )` group of a derived enum's value: the members below it keep their names
 # 11 - 13 (6.8.2): the machine read a char literal up to the next `'`, the lexer reads one byte
-# and then its `'`, so both literals put the preprocessor one quote out of step on their line.
+# and then its `'`, so both literals put the preprocessor one quote out of step on their line. 15: the
+# derive's own walk of a group (PP_DVGRP) had the same reading, and lost every later member in silence.
 #
 # mutant: char_to_next_quote src/frontend/lex/pp/directive.cyr PP_LEXST "        if (c == 10) { return 7; }\n        return 6;" => "        if (c == 10) { return 7; }\n        if (c == 39) { return 0; }\n        return 6;" -> "axis 11"
 # mutant: char_newline src/frontend/lex/pp/directive.cyr PP_LEXST "if (c == 10) { return 7; }" => "if (c == 10) { return 0; }" -> "axis 12"
 # mutant: char_newline_open src/frontend/lex/pp/directive.cyr PP_LEXST "if (c == 10) { return 7; }" => "if (c == 10) { return 6; }" -> "axis 14"
+# mutant: derive_char_to_next_quote src/frontend/lex/pp/derive.cyr PP_DVGRP "            if (c == 39) { if (p < end) { if (load8(base + p) != 92) { p = p + 1; } } }\n" => "" -> "axis 15"
 #
 # MUTATION LEDGER (2026-09-19, cycc 1,310,856 B). A scratch tree built with
 # `git archive HEAD src bootstrap lib`, the fixed lex/pp.cyr overlaid, and the
@@ -280,6 +283,15 @@ check_after 12 'a multi-line string after a char literal whose byte is a newline
 check_exit 13 4 "an #ifdef below ''' and '\"' still skips its block" \
 "var q = '''; var c = '\\\"'; var a = 4;\n#ifdef NOPE\na = 8;\n#endif\nsyscall(60, a);\n"
 check_after 14 "a multi-line string below a skipped line that ends in an apostrophe" "#ifdef NOPE\nthe users'\n#endif\n"
+
+# ── axis 15 — the derive's walk of a value's group (6.8.2): how many of the four members have a name.
+ln -s "$ROOT/lib" "$D/lib"
+Q15='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\ninclude "lib/vec.cyr"\n'
+Q15=$Q15'include "lib/fmt.cyr"\ninclude "lib/result.cyr"\n#derive(Serialize)\n'
+Q15=$Q15"enum E { A = ('''); B = (''' + 1); C = (if (1 == 1) { ''' } else { 4 }) + 2; D = 3; }\n"
+Q15=$Q15'alloc_init();\nfn named(v): i64 { var sb = str_builder_new(); E_to_json(v, sb); var s = str_builder_build(sb); return load8(str_data(s)) == 34; }\n'
+Q15=$Q15'syscall(60, named(A) + named(B) + named(C) + named(D));\n'
+check_exit 15 4 "every member of a derived enum below ''' in a ( ) group has its name" "$Q15"
 
 if [ "$fail" -gt 0 ]; then
     printf 'FAIL: pp-directive-inside-multiline-string — %s of %s axes failed\n' \

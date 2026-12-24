@@ -41,6 +41,12 @@ enum Sparse { NONE = -1; LOW = 5; HIGH = 900; HIGHEST = 12345; }
 #derive(Serialize)
 enum Key { a = 1; v; sb; json; _ep; _ea; }
 
+# 6.8.2: values in `( )` and `{ }` that hold the char literals of a quote and of a newline. The derive read such a literal up
+# to the next `'` and ran to the end of the enum, so every later member had no name to write. CHANGELOG [6.8.2]
+#derive(Serialize)
+enum Quoted { QA = ('''); QB = (''' + 1); QC = (if (1 == 1) { ''' } else { 4 }) + 2; QD = ('
+'); QE = ('\'' + 3); QF = 6; }
+
 fn json_of(v): i64 {
     var sb = str_builder_new();
     BlendMode_to_json(v, sb);
@@ -150,6 +156,16 @@ fn main(): i64 {
     assert_eq(streq(str_cstr(str_builder_build(sb1)), names), 1, "E_to_json");
     assert_eq(streq(str_cstr(str_builder_build(sb2)), names), 1, "E_to_json_a");
     assert_eq(rt, 112233445566, "both readers");
+
+    test_group("a char literal of a quote in a member's value");
+    var qs = str_builder_new();
+    Quoted_to_json(39, qs);
+    Quoted_to_json(40, qs);
+    Quoted_to_json(41, qs);
+    Quoted_to_json(10, qs);
+    Quoted_to_json(42, qs);
+    Quoted_to_json(6, qs);
+    assert_eq(streq(str_cstr(str_builder_build(qs)), "\"QA\"\"QB\"\"QC\"\"QD\"\"QE\"\"QF\""), 1, "every member below one has its name");
 
     var r2 = assert_summary();
     return r2;

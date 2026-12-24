@@ -1007,13 +1007,15 @@ fn PP_DVOPND(base, p, end): i64 {
     return p;
 }
 # A balanced `(..)` / `{..}` group (both kinds counted; string and char literals skipped), or one
-# string literal, from its first byte: the byte after it.
+# string literal, from its first byte: the byte after it. 6.8.2: a char literal is one byte and then its `'`, as the
+# lexer reads it: `enum E { A = ('''); B = 2; }` ran on to the end, so B had no derived code. CHANGELOG [6.8.2]
 fn PP_DVGRP(base, p, end): i64 {
     var d = 0;
     while (p < end) {
         var c = load8(base + p);
         if (c == 34 || c == 39) {
             p = p + 1;
+            if (c == 39) { if (p < end) { if (load8(base + p) != 92) { p = p + 1; } } }
             while (p < end) {
                 var e = load8(base + p);
                 if (e == 92) { p = p + 1; }
