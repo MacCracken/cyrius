@@ -1615,8 +1615,10 @@ fn tls_accept_alloc_in(a, sock, creds, hook_fp, hook_ctx): i64 {
 const _TLS_LIBSSL_IO_MAX = 0x40000000;
 
 # Write through TLS session: `len` once every byte is out, 0 for `len` 0, or a negative TLS_ERR_*. A negative `len` is
-# TLS_ERR_INVALID_PARAM and the connection stays as it was. libssl past 1 GiB on a non-blocking socket with no deadline
-# or idle timeout: a write that would block after some of it went answers how much went; go on from there.
+# TLS_ERR_INVALID_PARAM and the connection stays as it was. libssl past 1 GiB with no deadline or idle timeout: a write
+# that would block (a non-blocking socket, or a signal on a blocking one) after one or more whole 1 GiB requests went
+# out answers how much went: go on from there. One that would block before that is TLS_ERR_WOULD_BLOCK, although part of
+# it may be out: make the same call again, with the same `buf` and `len`.
 # ⛔ 6.8.3 — WHY. The native arm answered a negative `len` with that same number, so -22 read as TLS_ERR_TIMEOUT;
 # libssl took it as a failure of the connection, and the low 32 bits of a length past 2^31. CHANGELOG [6.8.3]
 fn tls_write(ctx, buf, len): i64 {
@@ -1685,8 +1687,8 @@ fn tls_read(ctx, buf, maxlen): i64 {
 
 # Record a libssl tls_read / tls_write result `r` on the shim and return it. A negative result
 # other than TLS_ERR_WOULD_BLOCK (a non-blocking socket with nothing ready: call again) ENDS the
-# connection: it is kept at +32, every later tls_read returns it and every later tls_write returns
-# TLS_ERR_PROTOCOL — the native backend's rule for a failed ctx — and neither calls SSL again;
+# connection: it is kept at +32, every later tls_read returns it and every later tls_write of 1 byte or
+# more returns TLS_ERR_PROTOCOL — the native backend's rule for a failed ctx — and neither calls SSL again;
 # tls_close then skips SSL_shutdown (OpenSSL: never after SSL_ERROR_SYSCALL / SSL_ERROR_SSL).
 # ⛔ 6.6.14 — WHY. After a fatal alert a SECOND SSL_read reported SSL_ERROR_ZERO_RETURN (OpenSSL
 # sets RECEIVED_SHUTDOWN and leaves warn_alert at 0 = close_notify), so the libssl backend read

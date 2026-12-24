@@ -438,7 +438,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 
 | Result | `tls_read` | `tls_write` |
 |---|---|---|
-| `> 0` | bytes delivered into `buf`, at most `maxlen` | bytes written: all of `len`. Fewer only on libssl, on a non-blocking socket with no deadline or idle timeout, when the write would block after part of it went: go on from there (6.8.3; `SSL_write`'s count until then) |
+| `> 0` | bytes delivered into `buf`, at most `maxlen` | bytes written: all of `len`. Fewer only on libssl with no deadline or idle timeout, when a `len` over 1 GiB would block (a non-blocking socket, or a signal on a blocking one) after one or more whole 1 GiB requests went out: go on from there (6.8.3; `SSL_write`'s count until then). A write that would block before that answers `TLS_ERR_WOULD_BLOCK`, although part of it may be out: make the same call again, with the same `buf` and `len` |
 | `0` | the peer's close_notify: the end of the stream. **Sticky**: every later read is 0 as well (native: without touching the socket, so a record appended after the close never reaches the caller) | only for `len == 0`. A failed write is never 0 |
 | `-1` | `ctx == 0` (the value of `TLS_ERR_NOT_IMPLEMENTED`) | `ctx == 0` |
 | `< 0` otherwise | a `TLS_ERR_*` code below | a `TLS_ERR_*` code below |
@@ -464,13 +464,13 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 
 **After a negative result the connection is over.** Native: a failed read, and a write whose
 socket I/O failed, leave the ctx FAILED — every later `tls_read` returns the same code (a fatal
-alert stays `TLS_ERR_ALERT`), and `tls_write` returns `TLS_ERR_PROTOCOL`. Three negatives leave the
+alert stays `TLS_ERR_ALERT`), and a `tls_write` of 1 byte or more returns `TLS_ERR_PROTOCOL`. Three negatives leave the
 ctx's state as it was: `TLS_ERR_INVALID_PARAM`; the `TLS_ERR_PROTOCOL` a ctx that is not connected
 (never connected, closed, or already failed) answers with; and a write whose record could not be
 sealed, which returns the sealer's code. None of them makes the connection usable again. libssl
 (6.6.14): the same rule — the first negative other than `TLS_ERR_WOULD_BLOCK` and `TLS_ERR_INVALID_PARAM` is kept on the ctx
 (since 6.6.16 a failed `*_complete`'s failure too, see "Failure"),
-every later `tls_read` returns it, every later `tls_write` returns `TLS_ERR_PROTOCOL`, neither calls
+every later `tls_read` returns it, every later `tls_write` of 1 byte or more returns `TLS_ERR_PROTOCOL`, neither calls
 libssl again, and `tls_close` sends no close_notify (OpenSSL forbids `SSL_shutdown` after a fatal
 error). Until 6.6.14 a SECOND libssl read after a fatal alert returned 0 — OpenSSL reports
 `SSL_ERROR_ZERO_RETURN` once it has seen the peer's shutdown — so the re-read looked like a clean
@@ -786,7 +786,7 @@ allocator use those.
   `TLS_ERR_HANDSHAKE_FAILED` (-2) when libssl named no terminal error — a non-blocking socket
   with nothing ready and no deadline or idle timeout set among them: use `tls_set_deadline` or
   `tls_set_idle_timeout`, not retries). After it,
-  as after a failed read: every `tls_read` returns that code, `tls_write` returns
+  as after a failed read: every `tls_read` returns that code, a `tls_write` of 1 byte or more returns
   `TLS_ERR_PROTOCOL`, a second `*_complete` returns 0, none of them calls libssl, and `tls_close`
   sends no close_notify. ⛔ Through 6.6.15 a libssl `*_complete` recorded nothing: `tls_read` then
   called `SSL_read`, and OpenSSL's implicit handshake RESUMED the failed handshake — measured

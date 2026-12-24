@@ -457,6 +457,8 @@ _cl_shim(3, 5);                                              # SSL_ERROR_SYSCALL
 assert_eq(tls_write(sh, &x_pt, 0x100000005), TLS_ERR_IO, "one whose socket fails after 2 GiB went: TLS_ERR_IO");
 assert_eq(_cl_sticky(), TLS_ERR_IO, "  and the connection is over");
 assert_eq(tls_read(sh, &x_back, 0), TLS_ERR_IO, "  a read of 0 bytes says so too");
+assert_eq(tls_write(sh, &x_pt, 1), TLS_ERR_PROTOCOL, "  a write of 1 byte is TLS_ERR_PROTOCOL");
+assert_eq(tls_write(sh, &x_pt, 0 - 1), TLS_ERR_INVALID_PARAM, "  and one of -1 still TLS_ERR_INVALID_PARAM");
 _cl_shim(1, 6);                                              # SSL_ERROR_ZERO_RETURN
 s_ret = 0;
 assert_eq(tls_write(sh, &x_pt, 40), TLS_ERR_PROTOCOL,
