@@ -535,10 +535,11 @@ fn _iu_expand(buf, p, n, mt, off): i64 {
         var src = txt + i;
         var l = 1;
         var j = i + 1;
-        if (_is_id_start(load8(src)) == 1) {
+        if (_is_id_cont(load8(src)) == 1) {   # a number is a word too: the `a` of `0xa` names no parameter
             j = _scan_id_end(txt, i, ml);
             l = j - i;
-            var k = _iu_mparam(txt, pe, i, l);
+            var k = 0 - 1;
+            if (_is_id_start(load8(src)) == 1) { k = _iu_mparam(txt, pe, i, l); }
             if (k >= 0) {
                 var b = _iu_marg(buf, p + 1, q - 1, k, &ae);
                 if (b >= 0) { src = buf + b; l = ae - b; }

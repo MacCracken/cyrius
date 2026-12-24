@@ -239,6 +239,34 @@ fn PP_MACRO_ARGCHECK(def, pcnt, acnt, args, closed): i64 {
     return 0;
 }
 
+# Where the text number `k` starts in `t`, a list of NUL-terminated texts (a macro's parameter names, a call's arguments).
+fn _pp_nth(t, k): i64 {
+    var at = 0;
+    while (k > 0) {
+        while (load8(t + at) != 0) { at = at + 1; }
+        at = at + 1;
+        k = k - 1;
+    }
+    return at;
+}
+# Which of the `n` names in `names` is the word of `l` bytes at `w`, or -1.
+fn _pp_param(names, n, w, l): i64 {
+    var at = 0;
+    var k = 0;
+    while (k < n) {
+        var i = 0;
+        while (i < l) {
+            if (load8(names + at + i) != load8(w + i)) { break; }
+            i = i + 1;
+        }
+        if (i == l) { if (load8(names + at + l) == 0) { return k; } }
+        while (load8(names + at) != 0) { at = at + 1; }
+        at = at + 1;
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
 # Expand macro invocation: NAME(arg1, arg2)
 # Reads args from input at ip, substitutes into body, writes to out+op
 # Returns new ip position (after the closing paren)
@@ -312,68 +340,34 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
         ip = ip + 1;
     }
     PP_MACRO_ARGCHECK(def, pcnt, acnt, &args, closed);   # 6.6.20: count must match
-    # Substitute: walk body, replace param names with args
+    # Substitute: the body a word at a time, a parameter's name replaced by its argument. A number is one word: the
+    # `a` of `0xa` names no parameter, nor does the one of `xa` (each was replaced through 6.8.1). CHANGELOG [6.8.2]
     var bi = 0;
     while (load8(body + bi) != 0) {
-        var bc = load8(body + bi);
-        var matched = 0 - 1;
-        # Check if current position matches a param name (alpha/underscore start)
-        if (bc >= 97) { if (bc <= 122) { matched = 0 - 2; } }
-        if (bc >= 65) { if (bc <= 90) { matched = 0 - 2; } }
-        if (bc == 95) { matched = 0 - 2; }
-        if (matched == 0 - 2) {
-            # Try each param
-            var pi2 = 0;
-            var poff = 0;
-            while (pi2 < pcnt) {
-                # Compare param at pnames+poff with body at bi
-                var pk = 0;
-                var pmatch = 1;
-                while (load8(&pnames + poff + pk) != 0) {
-                    if (load8(body + bi + pk) != load8(&pnames + poff + pk)) { pmatch = 0; break; }
-                    pk = pk + 1;
-                }
-                # Ensure not a longer identifier
-                if (pmatch == 1) {
-                    var nc = load8(body + bi + pk);
-                    if (nc >= 97) { if (nc <= 122) { pmatch = 0; } }
-                    if (nc >= 65) { if (nc <= 90) { pmatch = 0; } }
-                    if (nc >= 48) { if (nc <= 57) { pmatch = 0; } }
-                    if (nc == 95) { pmatch = 0; }
-                }
-                if (pmatch == 1) { matched = pi2; break; }
-                while (load8(&pnames + poff) != 0) { poff = poff + 1; }
-                poff = poff + 1;
-                pi2 = pi2 + 1;
-            }
-        }
-        if (matched >= 0) {
-            # Find arg text: walk args buffer to the matched index
-            var aoff = 0;
-            var ai2 = 0;
-            while (ai2 < matched) { while (load8(&args + aoff) != 0) { aoff = aoff + 1; } aoff = aoff + 1; ai2 = ai2 + 1; }
+        var wl = 0;
+        while (CCLASS(load8(body + bi + wl)) >= 2) { wl = wl + 1; }
+        var arg = 0 - 1;
+        if (CCLASS(load8(body + bi)) >= 3) { arg = _pp_param(&pnames, pcnt, body + bi, wl); }
+        if (wl == 0) { wl = 1; }
+        if (arg >= 0) {
             # Copy arg text to output. v6.5.19 — a newline INSIDE an arg (a call
             # whose arg list wraps) is flattened to a space here so the substituted
             # text can never inject a line of its own, and can never inject it a
             # different number of times than the source had it (a param used twice
             # would otherwise double the wrap's newline). The invocation's real line
             # count is restored once, at the tail, from the consumed input.
-            while (load8(&args + aoff) != 0) {
-                var _ac = load8(&args + aoff);
+            var ai = _pp_nth(&args, arg);
+            while (load8(&args + ai) != 0) {
+                var _ac = load8(&args + ai);
                 if (_ac == 10) { _ac = 32; }
                 elif (_ac == 13) { _ac = 32; }
-                store8(out + op, _ac); op = op + 1; aoff = aoff + 1;
+                store8(out + op, _ac); op = op + 1; ai = ai + 1;
             }
-            # Skip param name in body
-            var poff2 = 0;
-            var pi3 = 0;
-            while (pi3 < matched) { while (load8(&pnames + poff2) != 0) { poff2 = poff2 + 1; } poff2 = poff2 + 1; pi3 = pi3 + 1; }
-            var plen = 0;
-            while (load8(&pnames + poff2 + plen) != 0) { plen = plen + 1; }
-            bi = bi + plen;
         } else {
-            store8(out + op, bc); op = op + 1; bi = bi + 1;
+            var wi = 0;
+            while (wi < wl) { store8(out + op, load8(body + bi + wi)); op = op + 1; wi = wi + 1; }
         }
+        bi = bi + wl;
     }
     # v6.5.19 — emit exactly the newlines this invocation CONSUMED, no more.
     # `_nl_in` counts source lines swallowed between the macro name and the
