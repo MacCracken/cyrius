@@ -1,38 +1,338 @@
 # ================================================================
 # RISC-V 64 VECTORS
 # ================================================================
-# The base this backend writes for has no vector instruction: a vector is its bytes in the frame, and an operation goes
-# over it lane by lane. CHANGELOG [6.8.2]
+# The base this backend writes for has no vector instruction (docs/adr/008-riscv64-target.md): a vector is its bytes in
+# the frame, and an operation goes over it lane by lane, with x86_64's bits. CHANGELOG [6.8.2]
 
 # ================================================================
-# Not written yet, each stopping the compile by name (`_rv_unwritten`, emit.cyr)
+# A vector as a value
 # ================================================================
-fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V2_PAIR"); }
-fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V4_PAIR"); }
-fn EFLSTORE_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V2_PAIR"); }
-fn EFLSTORE_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V4_PAIR"); }
-fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V2_TO_XMM"); }
-fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V4_TO_XMM"); }
-fn ESTOREPARM_F64V2(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V2"); }
-fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V4"); }
-fn EMIT_F64V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_LOOP"); }
-fn EMIT_F64V_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_UNARY"); }
-fn EMIT_F64V_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_SCALE"); }
-fn EMIT_F64V_AXPY(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_AXPY"); }
-fn EMIT_F64V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_DOT"); }
-fn EMIT_F64V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_FMADD"); }
-fn EMIT_F64V4_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_LOOP"); }
-fn EMIT_F64V4_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_UNARY"); }
-fn EMIT_F64V4_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_SCALE"); }
-fn EMIT_F64V4_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_DOT"); }
-fn EMIT_F64V4_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_FMADD"); }
-fn EMIT_F32V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_LOOP"); }
-fn EMIT_F32V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_DOT"); }
-fn EMIT_F32V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_FMADD"); }
-fn EMIT_F32V8_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_LOOP"); }
-fn EMIT_F32V8_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_DOT"); }
-fn EMIT_F32V8_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_FMADD"); }
-fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_BINOP"); }
-fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 { return _rv_unwritten(S, "EMIT_IVEC_SHIFT"); }
-fn EMIT_IVEC_DP8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_DP8"); }
-fn EMIT_IVEC_TBL8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_TBL8"); }
+# Slot `idx` is a vector's low end. Between two fns it is in f registers, eight bytes in each, which copy bits whatever
+# its lanes are: word i in fa0-fa7 and then ft0-ft7. A result starts at word 0. An argument of ordinal k starts at word
+# 2k (parse/fn/def.cyr refuses an ordinal past 7), and one of 32 bytes takes two ordinals. The integer arguments are in
+# a0-a5 already when the vectors are loaded: a far slot goes through t0 alone.
+fn _rv_vreg(i): i64 {
+    if (i < 8) { return 10 + i; }
+    return i - 8;
+}
+# `n` words from slot `idx` into the registers of word i and up, and back.
+fn _rv_vget(S, i, idx, n): i64 {
+    var k = 0;
+    while (k < n) { _rv_fload(S, 3, _rv_vreg(i + k), 8, _rv_slot(idx) + 8 * k); k = k + 1; }
+    return 0;
+}
+fn _rv_vput(S, i, idx, n): i64 {
+    var k = 0;
+    while (k < n) { _rv_fstore(S, 3, _rv_vreg(i + k), 8, _rv_slot(idx) + 8 * k); k = k + 1; }
+    return 0;
+}
+fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_vget(S, 0, idx, 2); }
+fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_vget(S, 0, idx, 4); }
+fn EFLSTORE_F64V2_PAIR(S, idx): i64 { return _rv_vput(S, 0, idx, 2); }
+fn EFLSTORE_F64V4_PAIR(S, idx): i64 { return _rv_vput(S, 0, idx, 4); }
+fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_vget(S, 2 * simd_ord, named_idx, 2); }
+fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_vget(S, 2 * simd_ord, named_idx, 4); }
+fn ESTOREPARM_F64V2(S, simd_ord, named_idx): i64 { return _rv_vput(S, 2 * simd_ord, named_idx, 2); }
+fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 { return _rv_vput(S, 2 * simd_ord, named_idx, 4); }
+
+# ================================================================
+# The loop of a batch verb
+# ================================================================
+# A verb's operands wait in slots, `np` addresses from `vbase` on: they go into a1, a2 .. once. Its count is in a0 and
+# goes into a5. It is signed and exact: no lane past it is read or written, and below 1 there is none. A turn is one
+# lane, so there is no packed loop and no tail: the lane's loads, _rv_vstep, the operation, the store. Everything is
+# loaded before the store, for dst may be one of the sources. The stub that makes a NaN (float.cyr) writes a0, t0, t1,
+# fa0 and fa2: nothing waits there over an operation.
+fn _rv_vopen(S, vbase, np): i64 {
+    var i = 0;
+    while (i < np) { _rv_ld(S, 11 + i, 8, _rv_slot(vbase + i)); i = i + 1; }
+    return _rv_mv(S, 15, 10);
+}
+# The loop's top: right behind the branch over it, which _rv_vclose writes.
+fn _rv_vtop(S): i64 {
+    EW(S, 0);
+    return GCP(S);
+}
+# Each address a lane of `w` bytes on, and one off the count. It stands between the loads and the operation, which
+# waits for them: a core that runs in order does these meanwhile (on the board 13% off f64v_add). So the lane's own
+# place in dst is at -w(a1) from here on.
+fn _rv_vstep(S, np, w): i64 {
+    var i = 0;
+    while (i < np) { _rv_addi(S, 11 + i, 11 + i, w); i = i + 1; }
+    return _rv_addi(S, 15, 15, 0 - 1);
+}
+fn _rv_vclose(S, top): i64 {
+    EW(S, _rv_b(1, 15, 0, top - GCP(S)));                                  # bnez a5, top
+    store32(_codebuf_base + top - 4, _rv_b(5, 0, 15, GCP(S) + 4 - top));   # blez a5, past the loop
+    return 0;
+}
+
+# ================================================================
+# One lane of floats
+# ================================================================
+# `k` is a lane's kind, 1 an f64 and 2 an f32, as in float.cyr.
+fn _rv_vsize(k): i64 { return 12 - 4 * k; }
+fn _rv_vfld(S, k, fd, base, off): i64 { return _rv_fload(S, 4 - k, fd, base, off); }
+fn _rv_vfst(S, k, fs): i64 { return _rv_fstore(S, 4 - k, fs, 11, 0 - _rv_vsize(k)); }
+fn _rv_fmv(S, k, fd, fs): i64 { return EW(S, _rv_fopk(0x10, k, fs, fs, 0, fd)); }
+# f register `d` = `a` <fop> `b`: fop 0 add, 1 sub, 2 mul, 3 div. `d` is neither of the two.
+fn _rv_vop(S, fop, k, d, a, b): i64 {
+    EW(S, _rv_fopk(fop * 4, k, b, a, 7, d));
+    return _rv_vnan(S, k, k, d, a, b);
+}
+# When `d` is a NaN it is made anew by stub `nk`, of `a` and `b`. The stub takes them in fa1 and fa2 and answers in fa0:
+# the moves stand on its side of the branch, so a number costs a comparison and a branch. The caller stores `d` after
+# that: a store before the branch and a second one behind the stub made f64v_scale 23% slower on the board.
+fn _rv_vnan(S, k, nk, d, a, b): i64 {
+    var over = _rv_vasks(S, k, d);
+    if (a != 11) { _rv_fmv(S, k, 11, a); }
+    if (b != 12) { _rv_fmv(S, k, 12, b); }
+    _rv_nan_site(S, nk);
+    if (d != 10) { _rv_fmv(S, k, d, 10); }
+    return _rv_vpast(S, over);
+}
+# The branch over what is written for a NaN in `d`: its place, for _rv_vpast.
+fn _rv_vasks(S, k, d): i64 {
+    EW(S, _rv_fopk(0x50, k, d, d, 2, 6));                                  # feq t1, d, d
+    var over = GCP(S);
+    EW(S, 0);
+    return over;
+}
+fn _rv_vpast(S, over): i64 {
+    store32(_codebuf_base + over, _rv_b(1, 6, 0, GCP(S) - over));          # bnez t1, here
+    return 0;
+}
+# fa0 = `a` * `b`, then `d` = `x` + `y`, one of which is that fa0: rounded twice. A product that is a NaN makes the sum
+# one, so the sum alone is asked, and only when it is one the two are done over, each by its own stub.
+fn _rv_vmuladd(S, k, d, a, b, x, y): i64 {
+    EW(S, _rv_fopk(8, k, b, a, 7, 10));
+    EW(S, _rv_fopk(0, k, y, x, 7, d));
+    var over = _rv_vasks(S, k, d);
+    _rv_vnan(S, k, k, 10, a, b);
+    _rv_vnan(S, k, k, d, x, y);
+    return _rv_vpast(S, over);
+}
+
+# ================================================================
+# dst[i] = a[i] <op> b[i], a[i] * b[i] + c[i], sqrt(a[i]), |a[i]|, a[i] * s, dst[i] + a[i] * s
+# ================================================================
+# The left operand of each operation is x86_64's too, for it decides which of two NaNs stays.
+fn _rv_vbin(S, fop, k, vbase): i64 {
+    _rv_vopen(S, vbase, 3);
+    var top = _rv_vtop(S);
+    _rv_vfld(S, k, 11, 12, 0);
+    _rv_vfld(S, k, 12, 13, 0);
+    _rv_vstep(S, 3, _rv_vsize(k));
+    _rv_vop(S, fop, k, 10, 11, 12);
+    _rv_vfst(S, k, 10);
+    return _rv_vclose(S, top);
+}
+fn EMIT_F64V_LOOP(S, op, vbase): i64 { return _rv_vbin(S, op, 1, vbase); }
+fn EMIT_F64V4_LOOP(S, op, vbase): i64 { return _rv_vbin(S, op, 1, vbase); }
+fn EMIT_F32V_LOOP(S, op, vbase): i64 { return _rv_vbin(S, op, 2, vbase); }
+fn EMIT_F32V8_LOOP(S, op, vbase): i64 { return _rv_vbin(S, op, 2, vbase); }
+
+# The product and the sum are each rounded, but for f32v8_fma, which rounds once (`once` 1), as on x86_64.
+fn _rv_vfmadd(S, k, vbase, once): i64 {
+    _rv_vopen(S, vbase, 4);
+    var top = _rv_vtop(S);
+    _rv_vfld(S, k, 11, 12, 0);
+    _rv_vfld(S, k, 12, 13, 0);
+    _rv_vfld(S, k, 13, 14, 0);
+    _rv_vstep(S, 4, _rv_vsize(k));
+    if (once == 1) {
+        EW(S, 0x68C5F743);   # fmadd.s fa4, fa1, fa2, fa3
+        _rv_vnan(S, k, 6, 14, 11, 12);
+    } else { _rv_vmuladd(S, k, 14, 11, 12, 10, 13); }
+    _rv_vfst(S, k, 14);
+    return _rv_vclose(S, top);
+}
+fn EMIT_F64V_FMADD(S, vbase): i64 { return _rv_vfmadd(S, 1, vbase, 0); }
+fn EMIT_F64V4_FMADD(S, vbase): i64 { return _rv_vfmadd(S, 1, vbase, 0); }
+fn EMIT_F32V_FMADD(S, vbase): i64 { return _rv_vfmadd(S, 2, vbase, 0); }
+fn EMIT_F32V8_FMADD(S, vbase): i64 { return _rv_vfmadd(S, 2, vbase, 1); }
+
+# op 0 a square root, 1 the absolute value: a sign bit, so a NaN keeps the rest of its bits and nothing is asked.
+fn _rv_vunary(S, op, vbase): i64 {
+    _rv_vopen(S, vbase, 2);
+    var top = _rv_vtop(S);
+    _rv_vfld(S, 1, 11, 12, 0);
+    _rv_vstep(S, 2, 8);
+    if (op == 1) {
+        EW(S, 0x22B5A553);   # fabs.d fa0, fa1
+    } else {
+        EW(S, 0x5A05F553);   # fsqrt.d fa0, fa1
+        _rv_vnan(S, 1, 3, 10, 11, 12);
+    }
+    _rv_vfst(S, 1, 10);
+    return _rv_vclose(S, top);
+}
+fn EMIT_F64V_UNARY(S, op, vbase): i64 { return _rv_vunary(S, op, vbase); }
+fn EMIT_F64V4_UNARY(S, op, vbase): i64 { return _rv_vunary(S, op, vbase); }
+
+# The factor is no address but an f64 itself, in the third slot. It stays in ft0.
+fn _rv_vfactor(S, vbase): i64 { return _rv_fload(S, 3, 0, 8, _rv_slot(vbase + 2)); }
+fn _rv_vscale(S, vbase): i64 {
+    _rv_vopen(S, vbase, 2);
+    _rv_vfactor(S, vbase);
+    var top = _rv_vtop(S);
+    _rv_vfld(S, 1, 11, 12, 0);
+    _rv_vstep(S, 2, 8);
+    _rv_vop(S, 2, 1, 10, 11, 0);
+    _rv_vfst(S, 1, 10);
+    return _rv_vclose(S, top);
+}
+fn EMIT_F64V_SCALE(S, vbase): i64 { return _rv_vscale(S, vbase); }
+fn EMIT_F64V4_SCALE(S, vbase): i64 { return _rv_vscale(S, vbase); }
+fn EMIT_F64V_AXPY(S, vbase): i64 {
+    _rv_vopen(S, vbase, 2);
+    _rv_vfactor(S, vbase);
+    var top = _rv_vtop(S);
+    _rv_vfld(S, 1, 11, 12, 0);
+    _rv_vfld(S, 1, 13, 11, 0);
+    _rv_vstep(S, 2, 8);
+    _rv_vmuladd(S, 1, 14, 11, 0, 13, 10);
+    _rv_vfst(S, 1, 14);
+    return _rv_vclose(S, top);
+}
+
+# ================================================================
+# a0 = the sum of a[i] * b[i]
+# ================================================================
+# A sum of floats depends on its order, and this one is x86_64's: `lanes` partial sums from +0, product i added to sum
+# i mod `lanes` while a whole turn of lanes is left; the sums folded into one; then the products that are left, one by
+# one. The sums are ft0 and up, `lanes` itself is in a3.
+fn _rv_vdot(S, k, lanes, vbase): i64 {
+    var w = _rv_vsize(k);
+    _rv_vopen(S, vbase, 2);
+    var i = 0;
+    while (i < lanes) { EW(S, _rv_fopk(0x78, k, 0, 0, 0, i)); i = i + 1; }   # fmv ft<i>, zero
+    _rv_li(S, 13, lanes);
+    var top = _rv_vtop(S);
+    i = 0;
+    while (i < lanes) { _rv_vsum(S, k, i, i * w); i = i + 1; }
+    _rv_addi(S, 11, 11, lanes * w);
+    _rv_addi(S, 12, 12, lanes * w);
+    _rv_addi(S, 15, 15, 0 - lanes);
+    EW(S, _rv_b(5, 15, 13, top - GCP(S)));                                   # bge a5, a3, top
+    store32(_codebuf_base + top - 4, _rv_b(4, 15, 13, GCP(S) + 4 - top));    # blt a5, a3, past the loop
+    if (lanes == 8) {
+        i = 0;
+        while (i < 4) { _rv_vfold(S, k, i, i + 4); i = i + 1; }
+    }
+    if (lanes == 2) { _rv_vfold(S, k, 0, 1); }
+    elif (k == 1) { _rv_vfold4(S, k, 0, 2, 1, 3); }
+    else { _rv_vfold4(S, k, 0, 1, 2, 3); }
+    top = _rv_vtop(S);
+    _rv_vsum(S, k, 0, 0);
+    _rv_vstep(S, 2, w);
+    _rv_vclose(S, top);
+    return _rv_fout(S, k, 0);
+}
+# ft<i> += the product of the lanes `off` bytes on.
+fn _rv_vsum(S, k, i, off): i64 {
+    _rv_vfld(S, k, 11, 11, off);
+    _rv_vfld(S, k, 12, 12, off);
+    _rv_vmuladd(S, k, 13, 11, 12, i, 10);
+    return _rv_fmv(S, k, i, 13);
+}
+# ft<i> += ft<j>, and the four sums as (g + h) + (i + j), where g is 0.
+fn _rv_vfold(S, k, i, j): i64 {
+    _rv_vop(S, 0, k, 13, i, j);
+    return _rv_fmv(S, k, i, 13);
+}
+fn _rv_vfold4(S, k, g, h, i, j): i64 {
+    _rv_vfold(S, k, g, h);
+    _rv_vfold(S, k, i, j);
+    return _rv_vfold(S, k, g, i);
+}
+fn EMIT_F64V_DOT(S, vbase): i64 { return _rv_vdot(S, 1, 2, vbase); }
+fn EMIT_F64V4_DOT(S, vbase): i64 { return _rv_vdot(S, 1, 4, vbase); }
+fn EMIT_F32V_DOT(S, vbase): i64 { return _rv_vdot(S, 2, 4, vbase); }
+fn EMIT_F32V8_DOT(S, vbase): i64 { return _rv_vdot(S, 2, 8, vbase); }
+
+# ================================================================
+# Integer lanes of `w` bytes
+# ================================================================
+# A lane is loaded zero-extended, worked on in 64 bits and stored at its width, which is the wrap at that width. A width
+# that was refused still comes here, after its error, and is read as 1.
+fn _rv_vw(w): i64 {
+    if (w == 2 || w == 4 || w == 8) { return w; }
+    return 1;
+}
+fn _rv_vld(S, w, rd, base): i64 { return _rv_load(S, _rv_width(w), rd, base, 0); }
+fn _rv_vst(S, w): i64 { return _rv_store(S, _rv_swidth(w), 6, 11, 0 - w); }    # t1 into dst, past _rv_vstep
+# op 0 add, 1 sub, 2 mul, 3 and, 4 or, 5 xor: the word for t1 = t1 <op> t2.
+fn _rv_vint(op): i64 {
+    if (op == 1) { return 0x40730333; }
+    if (op == 2) { return 0x02730333; }
+    if (op == 3) { return 0x00737333; }
+    if (op == 4) { return 0x00736333; }
+    if (op == 5) { return 0x00734333; }
+    return 0x00730333;
+}
+fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
+    if (op == 2 && w == 1) { ERR_MSG(S, "packed integer mul is i16/i32/i64 only", 38); }
+    w = _rv_vw(w);
+    _rv_vopen(S, vbase, 3);
+    var top = _rv_vtop(S);
+    _rv_vld(S, w, 6, 12);
+    _rv_vld(S, w, 7, 13);
+    _rv_vstep(S, 3, w);
+    EW(S, _rv_vint(op));
+    _rv_vst(S, w);
+    return _rv_vclose(S, top);
+}
+# dst[i] = a[i] shifted right (op 0) or left (1), zeros coming in. The count is `k`, as it was written, or for -1 the
+# third slot's, which wraps at the lane's width: a3.
+fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 {
+    w = _rv_vw(w);
+    var f3 = 5;                                               # srl
+    if (op == 1) { f3 = 1; }                                  # sll
+    _rv_vopen(S, vbase, 2);
+    if (k < 0) {
+        _rv_ld(S, 13, 8, _rv_slot(vbase + 2));
+        EW(S, _rv_i(0x13, 7, 13, 13, 8 * w - 1));             # andi a3, a3, 8w - 1
+    }
+    var top = _rv_vtop(S);
+    _rv_vld(S, w, 6, 12);
+    _rv_vstep(S, 2, w);
+    if (k < 0) { EW(S, 0x00D30333 | (f3 << 12)); }            # t1 = t1 <op> a3
+    else { EW(S, _rv_i(0x13, f3, 6, 6, k)); }
+    _rv_vst(S, w);
+    return _rv_vclose(S, top);
+}
+# a0 = the sum of a[i] * b[i], a[i] a u8 and b[i] an i8: an i32, which wraps as x86_64's does.
+fn EMIT_IVEC_DP8(S, vbase): i64 {
+    _rv_vopen(S, vbase, 2);
+    _rv_li(S, 10, 0);
+    var top = _rv_vtop(S);
+    _rv_load(S, 4, 6, 11, 0);   # lbu t1, 0(a1)
+    _rv_load(S, 0, 7, 12, 0);   # lb t2, 0(a2)
+    _rv_vstep(S, 2, 1);
+    EW(S, _rv_vint(2));
+    EW(S, 0x00650533);   # add a0, a0, t1
+    _rv_vclose(S, top);
+    EW(S, 0x0005051B);   # sext.w a0, a0
+    return 0;
+}
+# dst[i] = table[index[i] & 15]. dst may be the table, so its 16 bytes are read once, before the first store: onto the
+# stack, below an sp that was moved for them. A signal handler's frame is written straight below sp.
+fn EMIT_IVEC_TBL8(S, vbase): i64 {
+    _rv_vopen(S, vbase, 3);
+    _rv_ld(S, 6, 12, 0);
+    _rv_ld(S, 7, 12, 8);
+    _rv_addi(S, 2, 2, 0 - 16);
+    _rv_sd(S, 6, 2, 0);
+    _rv_sd(S, 7, 2, 8);
+    _rv_mv(S, 12, 13);
+    var top = _rv_vtop(S);
+    _rv_vld(S, 1, 6, 12);
+    _rv_vstep(S, 2, 1);
+    EW(S, 0x00F37313);   # andi t1, t1, 15
+    EW(S, 0x00230333);   # add t1, t1, sp
+    _rv_vld(S, 1, 6, 6);
+    _rv_vst(S, 1);
+    _rv_vclose(S, top);
+    return _rv_addi(S, 2, 2, 16);
+}

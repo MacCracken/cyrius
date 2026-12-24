@@ -117,6 +117,7 @@ fn EFLIT_AT(S, b, e, v, k): i64 {
 # payload. So a result is compared with itself, and when it is a NaN one of these stubs makes it anew:
 #   1, 2  of an operation on two f64s, on two f32s     3  on one f64 (a square root, a rounding)
 #   4     of an f64 narrowed                           5  of an f32 widened
+#   6     of fa1 * fa2 + fa3, rounded once, on f32s: the first of the three that is a NaN
 # A stub reads the operands, still in fa1 and fa2, leaves the NaN in a0 and in fa0, and writes t0, its return address,
 # t1 and fa2 besides: never ra. The move to a0 stands before the branch: measured on the board, a loop of five float
 # operations takes 1% more than without the check so, and 21% more with the move behind it. CHANGELOG [6.8.2]
@@ -131,9 +132,12 @@ fn _rv_fresult(S, k, nk): i64 {
 # warning alone: _gvi_mixw) and writes other code there, so the words are asked whether a site still stands.
 # CHANGELOG [6.8.2]
 var _rv_nan_v = 0;           # vec: the sites' code offsets
-var _rv_nan_at: i64[6];      # where each stub is
+var _rv_nan_at: i64[7];      # where each stub is
 fn _rv_nan_call(S, nk): i64 {
     EW(S, 0x00031663);   # bnez t1, 12
+    return _rv_nan_site(S, nk);
+}
+fn _rv_nan_site(S, nk): i64 {
     if (_rv_nan_v == 0) { _rv_nan_v = vec_new(); }
     vec_push(_rv_nan_v, GCP(S));
     EW(S, 0xC0001073);   # unimp
@@ -145,7 +149,7 @@ fn _rv_nan_asks(at, end): i64 {
     if (load32(_codebuf_base + at) != 0xC0001073) { return 0; }
     var w = load32(_codebuf_base + at + 4);
     var nk = w >> 20;
-    if (nk < 1 || nk > 5 || (w & 0xFFFFF) != 0x13) { return 0; }
+    if (nk < 1 || nk > 6 || (w & 0xFFFFF) != 0x13) { return 0; }
     return nk;
 }
 # Called by the driver between EEXIT and FIXUP, outside every function: the stubs that are asked for, then the calls.
@@ -162,6 +166,13 @@ fn ENAN_STUBS(S): i64 {
         want = want | 2;
     }
     if ((want & 2) != 0) { _rv_nan_at[1] = GCP(S); _rv_nan_pair(S, 1, 51); }
+    if ((want & 64) != 0) {      # the third counts where the second is no NaN: it takes its place, and 6 runs into 2
+        _rv_nan_at[6] = GCP(S);
+        EW(S, 0xA0C62353);   # feq.s t1, fa2, fa2
+        EW(S, 0x00030463);   # beqz t1, 8
+        EW(S, 0x20D68653);   # fmv.s fa2, fa3
+        want = want | 4;
+    }
     if ((want & 4) != 0) { _rv_nan_at[2] = GCP(S); _rv_nan_pair(S, 2, 22); }
     if ((want & 16) != 0) { _rv_nan_at[4] = GCP(S); _rv_nan_narrow(S); }
     if ((want & 32) != 0) { _rv_nan_at[5] = GCP(S); _rv_nan_widen(S); }

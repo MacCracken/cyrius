@@ -11,7 +11,8 @@
 # far jump's scratch; s0 the frame pointer, ra the return address. No emitter leaves a value in t0 or t1 for the next.
 # A float is its bits in a0 between emitters (`_BACKEND_F64_IN_FP`), an f32's zero-extended, and a parameter or a result
 # of a fn is one too. Inside one: fa1 the left operand, fa2 the right, fa0 the result, and any other of fa0-fa7 and
-# ft0-ft11. All of those are the caller's to keep, so nothing is saved for them; fs0-fs11 are never written.
+# ft0-ft11. Between fns those hold a vector alone (vector.cyr). All of them are the caller's to keep, so nothing is
+# saved for them; fs0-fs11 are never written.
 # tp is the thread's slot block (lib/thread_local.cyr), written once, at the entry (ESECURE_STD_FDS), and gp, the
 # linker's, never. sp stays 16-aligned, so a push is 16 bytes. There is no flags register: a compare is remembered, and
 # its branch makes it (jump.cyr).
@@ -672,15 +673,19 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     return 0;
 }
 # What a fn returns, kept over its `defer` blocks, which are ordinary code: a0 and a1, and the second and third value of
-# a multi-value return, a2 and a3. No value comes back in a float register yet (`_BACKEND_F64_IN_FP` 0): one that does
-# belongs here too. The area is cleared before it is released, for the wipe of a `secret var` is one of the blocks
-# (aarch64/emit.cyr keeps the why).
+# a multi-value return, a2 and a3; a vector, fa0 and fa1, and one of 32 bytes fa2 and fa3 too (vector.cyr). The area
+# is cleared before it is released, for the wipe of a `secret var` is one of the blocks (aarch64/emit.cyr keeps the
+# why).
 fn EDEFER_SAVE(S): i64 {
-    EW(S, 0xFE010113);   # addi sp, sp, -32
+    EW(S, 0xFC010113);   # addi sp, sp, -64
     EW(S, 0x00A13023);   # sd a0, 0(sp)
     EW(S, 0x00B13423);   # sd a1, 8(sp)
     EW(S, 0x00C13823);   # sd a2, 16(sp)
     EW(S, 0x00D13C23);   # sd a3, 24(sp)
+    EW(S, 0x02A13027);   # fsd fa0, 32(sp)
+    EW(S, 0x02B13427);   # fsd fa1, 40(sp)
+    EW(S, 0x02C13827);   # fsd fa2, 48(sp)
+    EW(S, 0x02D13C27);   # fsd fa3, 56(sp)
     return 0;
 }
 fn EDEFER_RESTORE(S): i64 {
@@ -688,11 +693,19 @@ fn EDEFER_RESTORE(S): i64 {
     EW(S, 0x00813583);   # ld a1, 8(sp)
     EW(S, 0x01013603);   # ld a2, 16(sp)
     EW(S, 0x01813683);   # ld a3, 24(sp)
+    EW(S, 0x02013507);   # fld fa0, 32(sp)
+    EW(S, 0x02813587);   # fld fa1, 40(sp)
+    EW(S, 0x03013607);   # fld fa2, 48(sp)
+    EW(S, 0x03813687);   # fld fa3, 56(sp)
     EW(S, 0x00013023);   # sd zero, 0(sp)
     EW(S, 0x00013423);   # sd zero, 8(sp)
     EW(S, 0x00013823);   # sd zero, 16(sp)
     EW(S, 0x00013C23);   # sd zero, 24(sp)
-    EW(S, 0x02010113);   # addi sp, sp, 32
+    EW(S, 0x02013023);   # sd zero, 32(sp)
+    EW(S, 0x02013423);   # sd zero, 40(sp)
+    EW(S, 0x02013823);   # sd zero, 48(sp)
+    EW(S, 0x02013C23);   # sd zero, 56(sp)
+    EW(S, 0x04010113);   # addi sp, sp, 64
     return 0;
 }
 

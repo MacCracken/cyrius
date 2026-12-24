@@ -47,6 +47,8 @@
 # mutant: compare_fused_unread src/backend/riscv64/jump.cyr ESETCC_FUSE "{ if (load32(_codebuf_base + at + 4) != _rv_set2(op)) { return 0; } }" => "{ }" -> "words: a comparison written over"
 # mutant: le_is_lt src/backend/riscv64/jump.cyr _rv_set2 "if (op == 21 || op == 22) { return 0x00154513; }" => "" -> "words: ESETCC <="
 # mutant: defer_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x00013023);   # sd zero, 0(sp)\n" => "" -> "words: EDEFER_RESTORE"
+# mutant: vector_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x02013C23);   # sd zero, 56(sp)\n" => "" -> "words: EDEFER_RESTORE"
+# mutant: table_under_sp src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "_rv_addi(S, 2, 2, 0 - 16);" => "_rv_addi(S, 2, 2, 0);" -> "words: EMIT_IVEC_TBL8"
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
 # mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "    _dce_undef_check(S, &live, fcnt_pre, fnc);\n" => "" -> "refused: a call of an undefined fn"
 # mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"
@@ -109,7 +111,7 @@ awk -F' [|] ' 'NR == FNR { w[$1] = $2; a[$1] = $3; o[++n] = $1; next }
        s[$1] = 1 }
      END { for (i = 1; i <= n; i++) if (!(o[i] in s)) print o[i] ": the harness has no such row" }' "$T/table" "$T/got" > "$T/diff"
 while IFS= read -r l; do bad "words: $l"; done < "$T/diff"
-[ "$NR_" -ge 330 ] || bad "words: only $NR_ rows in $TABLE (floor 330)"
+[ "$NR_" -ge 390 ] || bad "words: only $NR_ rows in $TABLE (floor 390)"
 [ "$GATE_FAILS" = "$r0" ] && ok "words: $NR_ rows, each the table's"
 if command -v llvm-mc > /dev/null 2>&1; then
     { echo '.option norelax'; cut -d'|' -f3 "$T/table" | sed 's/^ //' | grep -vx -- '-' | tr ';' '\n' | sed 's/^ *//'; } > "$T/t.s"
@@ -118,7 +120,7 @@ if command -v llvm-mc > /dev/null 2>&1; then
     # `# encoding: [0x13,0x05,0x00,0x00]`, the low byte first; `.word 0` is data and has none.
     sed -n 's/.*encoding: \[0x\(..\),0x\(..\),0x\(..\),0x\(..\)\].*/\4\3\2\1/p; s/^[[:space:]]*\.word[[:space:]]*0$/00000000/p' "$T/t.enc" | tr 'a-f' 'A-F' > "$T/t.got"
     NW=$(wc -l < "$T/t.want" | tr -d ' ')
-    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 1080 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
+    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 1780 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
     else bad "words: the table's words are not its assembly's: llvm-mc rc $rc, $(diff "$T/t.want" "$T/t.got" | sed -n 2p) $(head -1 "$T/t.err")"; fi
 else
     echo "  note: no llvm-mc, so the table's words were not assembled again"

@@ -1,13 +1,14 @@
 #!/bin/sh
 # riscv64_values.sh: 6.8.2
 #
-# A VALUE THAT IS NOT ONE INTEGER REGISTER HAS X86_64'S BITS ON RISCV64: A u128, A PAIR, A STRUCT, A FLOAT.
+# A VALUE THAT IS NOT ONE INTEGER REGISTER HAS X86_64'S BITS ON RISCV64: A u128, A PAIR, A STRUCT, A FLOAT, A VECTOR.
 #
 # WHY. RISC-V has no carry flag and no 128-bit compare, and a fn's second value and the high half of a struct's pair,
 # one register on x86_64, are two here. Its float unit answers one NaN whatever went in, sign-extends an f32, has no
-# instruction that rounds to an integer and converts a NaN to the greatest i64. riscv64_core.sh reads each emitter's
+# instruction that rounds to an integer and converts a NaN to the greatest i64. A vector is eight-byte pieces there and
+# its verbs loops over single lanes, where a dot's sum depends on the order. riscv64_core.sh reads each emitter's
 # words; that they are the right ones, at a carry out of the low half, at two halves that differ in sign, with one
-# variable on both sides, for a NaN on either side, only a run shows.
+# variable on both sides, for a NaN on either side, for three lanes of a kernel that takes four, only a run shows.
 #
 # Rows:
 #   run      each program of tests/fixtures/riscv64_values/ prints what the same source prints on x86_64: as built, with
@@ -16,6 +17,10 @@
 #              pairs.cyr   a struct, a `Str`, a `dyn` and an `enum E: union` as a result, in two registers or copied
 #              scalar.cyr  f64 and f32: operators, builtins, comparisons, conversions, literals, parameters, over all
 #                          pairs of 28 edge values and 400 random pairs
+#              lanes.cyr   every batch verb, 0 to 17 lanes and a count below 0, dst one of the sources or not (its x86_64
+#                          kernels need a CPU with AVX2 and FMA; without them this program is a SKIP by name)
+#              vectors.cyr vectors as arguments at all eight ordinals and as results, over a `defer` too
+#   base     no instruction of the last two programs is a vector one or a compressed one: every riscv64 Linux runs them
 #   folded   a program whose one float operation the compiler works out itself, and takes the code of back, carries no
 #            stub that makes a NaN
 #
@@ -46,9 +51,22 @@
 # mutant: nan_to_the_greatest src/backend/riscv64/float.cyr EF2I "    EW(S, 0x00657533);   # and a0, a0, t1\n" => "" -> "run: scalar"
 # mutant: literal_without_room src/backend/riscv64/float.cyr _rv_flit "if (_rv_flit_f32(v) == 1) { end = 0; }" => "end = 0;" -> "run: scalar"
 # mutant: literal_zero_extended src/backend/riscv64/float.cyr EFLIT_AT "    if (k == 2) { v = _rv_sext(v, 32); }\n" => "" -> "run: scalar"
+# mutant: ordinal_4_on_ordinal_0 src/backend/riscv64/vector.cyr _rv_vreg "return i - 8;" => "return i + 2;" -> "run: vectors"
+# mutant: third_word_lost_to_defer src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x03013607);   # fld fa2, 48(sp)\n" => "" -> "run: vectors"
+# mutant: one_lane_too_many src/backend/riscv64/vector.cyr _rv_vopen "return _rv_mv(S, 15, 10);" => "return _rv_addi(S, 15, 10, 1);" -> "run: lanes"
+# mutant: count_below_zero_runs src/backend/riscv64/vector.cyr _rv_vclose "_rv_b(5, 0, 15, GCP(S) + 4 - top)" => "_rv_b(0, 0, 15, GCP(S) + 4 - top)" -> "run: lanes"
+# mutant: one_running_sum src/backend/riscv64/vector.cyr _rv_vdot "_rv_vsum(S, k, i, i * w);" => "_rv_vsum(S, k, 0, i * w);" -> "run: lanes"
+# mutant: fold_in_order src/backend/riscv64/vector.cyr _rv_vdot "_rv_vfold4(S, k, 0, 2, 1, 3);" => "_rv_vfold4(S, k, 0, 1, 2, 3);" -> "run: lanes"
+# mutant: factor_first src/backend/riscv64/vector.cyr _rv_vscale "_rv_vop(S, 2, 1, 10, 11, 0);" => "_rv_vop(S, 2, 1, 10, 0, 11);" -> "run: lanes"
+# mutant: product_unasked src/backend/riscv64/vector.cyr _rv_vmuladd "    _rv_vnan(S, k, k, 10, a, b);\n" => "" -> "run: lanes"
+# mutant: fma_rounds_twice src/backend/riscv64/vector.cyr - "return _rv_vfmadd(S, 2, vbase, 1);" => "return _rv_vfmadd(S, 2, vbase, 0);" -> "run: lanes"
+# mutant: third_nan_lost src/backend/riscv64/float.cyr ENAN_STUBS "EW(S, 0x20D68653);" => "EW(S, 0x00000013);" -> "run: lanes"
+# mutant: byte_dot_unsigned src/backend/riscv64/vector.cyr EMIT_IVEC_DP8 "EW(S, 0x0005051B);" => "EW(S, 0x00000013);" -> "run: lanes"
+# mutant: shift_count_unwrapped src/backend/riscv64/vector.cyr EMIT_IVEC_SHIFT "EW(S, _rv_i(0x13, 7, 13, 13, 8 * w - 1));" => "" -> "run: lanes"
+# mutant: a_vector_instruction src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "    _rv_mv(S, 12, 13);\n" => "    _rv_mv(S, 12, 13);\n    EW(S, 0x02A00057);   # vadd.vv v0, v10, v0\n" -> "base:"
 # CHANGELOG [6.8.2]
 #
-# Exit 77 = could not run (no qemu-riscv64), named.
+# Exit 77 = could not run (no qemu-riscv64, or no AVX2 and FMA for lanes.cyr), named.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=riscv64_values
@@ -83,8 +101,13 @@ make_() {   # make_ <program> <mode>: $T/<program>.<mode>
 }
 # Each program, and how many bytes x86_64 prints: a program that stops early on both would print the same.
 np=0
-while read -r p bytes; do
+SKIPS=
+while read -r p bytes flags; do
     np=$((np + 1))
+    for f in $flags; do
+        grep -qw "$f" /proc/cpuinfo 2> /dev/null && continue
+        echo "  SKIP: run: $p: this CPU has no $f, so there is nothing to compare with"; SKIPS="$SKIPS $p"; continue 2
+    done
     rc=0; "$CC" < "$F/$p.cyr" > "$T/$p.x86" 2> "$T/m.err" || rc=$?
     chmod +x "$T/$p.x86"
     rx=0; timeout 60 "$T/$p.x86" > "$T/$p.want" 2>&1 || rx=$?
@@ -106,9 +129,26 @@ done <<'LIST'
 wide 129296
 pairs 6008
 scalar 395072
+lanes 1802352 avx2 fma
+vectors 9928
 LIST
 nf=$(find "$F" -name '*.cyr' | wc -l | tr -d ' ')
 [ "$np" = "$nf" ] || bad "run: $nf programs in $F, and $np of them run here"
+
+# ── base ──
+# The code segment from behind the headers on, word by word: neither program has a string there. A compressed
+# instruction is one whose two low bits are not 11; a vector one has the opcode 57, or a float load's or store's (07,
+# 27) with a width that is neither 4 bytes nor 8.
+for p in lanes vectors; do
+    [ -s "$T/$p.plain" ] || continue   # skipped, or red above
+    size=$(od -An -v -tu8 -j96 -N8 "$T/$p.plain" | tr -d ' ')
+    od -An -v -tx4 -w4 -j176 -N$((size - 176)) "$T/$p.plain" | tr -d ' ' > "$T/i"
+    n=$(wc -l < "$T/i" | tr -d ' ')
+    a=$(grep -cE '[^37bf]$' "$T/i" || true)
+    b=$(grep -cE '[5d]7$|^.{4}[^23ab].[028a]7$' "$T/i" || true)
+    [ "$a $b" = "0 0" ] && [ "$n" -ge 10000 ] && ok "base: $p: $n instructions, none compressed, none a vector's" \
+        || bad "base: $p: of $n instructions (floor 10000) $a are compressed and $b a vector's: $(grep -m1 -E '[^37bf]$|[5d]7$|^.{4}[^23ab].[028a]7$' "$T/i" || true)"
+done
 
 # ── folded ──
 # A stub is the one place that returns by `jr t0`. The control is the same program with an operation left to run.
@@ -123,5 +163,6 @@ b=$(stubs 'var g: f64 = 0.1 + 2; g = g * 3.0; syscall(60, 42);')
     || bad "folded: stubs for a NaN: $a where every operation is taken back, $b where one operation runs; want 0 and 1"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
-echo "PASS: $G: $GATE_ROWS rows: what is wider than a register, and a float, is on riscv64 what it is on x86_64, in $np program(s)"
+if [ -n "$SKIPS" ]; then echo "SKIP: $G: not run:$SKIPS; the other $GATE_ROWS rows are green (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G: $GATE_ROWS rows: what is wider than a register, a float and a vector are on riscv64 what they are on x86_64, in $np program(s)"
 exit 0

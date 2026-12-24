@@ -1,0 +1,239 @@
+# riscv64_values.sh: every batch verb, over 0 to 17 lanes and a count below 0, on numbers alone and on numbers among
+# NaNs, infinities, zeros and subnormals, with dst a place of its own and with dst one of the sources; the integer ones
+# at odd addresses too. After each call: what it returned, dst with the lanes past the count, and a hash of all four
+# places, so a lane read or written too far shows. Prints eight bytes a value; exits 42. CHANGELOG [6.8.2]
+include "lib/syscalls.cyr"
+var buf: i64[4096];
+var used = 0;
+fn flush(): i64 { syscall(1, 1, &buf, used * 8); used = 0; return 0; }
+fn say(v): i64 {
+    buf[used] = v;
+    used = used + 1;
+    if (used == 4096) { flush(); }
+    return 0;
+}
+var seed = 88172645463325252;
+fn rnd(): i64 { seed = seed ^ (seed << 13); seed = seed ^ (seed >> 7); seed = seed ^ (seed << 17); return seed; }
+
+const NE = 16;
+var edge: i64[16] = { 0, 0x8000000000000000, 0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000123,
+    0xFFF8000000000456, 0x7FF0000000000789, 0xFFF4123460000000, 0x3FF0000000000000, 0xBFF0000000000000, 1,
+    0x800FFFFFFFFFFFFF, 0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF, 0x0010000000000000, 0x4330000000000001 };
+var edge32: i64[16] = { 0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00123, 0xFFC00456, 0x7F800001, 0xFFA00789,
+    0x3F800000, 0xBF800000, 1, 0x807FFFFF, 0x7F7FFFFF, 0xFF7FFFFF, 0x00800000, 0x4B000001 };
+
+# Four places of 20 eight-byte lanes. PL is how far one is from the next.
+const PL = 176;
+var room: u8[704];
+fn at(i): i64 { return &room + i * PL; }
+fn hash(): i64 {
+    var h = 0;
+    var i = 0;
+    while (i < 704) { h = h * 1000003 + load64(&room + i); i = i + 8; }
+    return h;
+}
+# A lane of numbers between 2^-8 and 2^8 (`mix` 0), one lane in eight an edge (1), or every second one (2).
+fn f64lane(mix): i64 {
+    var r = rnd();
+    if (mix == 1) { if (((r >> 40) & 7) == 0) { return edge[(r >> 50) & 15]; } }
+    if (mix == 2) { if (((r >> 40) & 1) == 0) { return edge[(r >> 50) & 15]; } }
+    return ((0x3F7 + ((r >> 56) & 15)) << 52) | (r & 0x800FFFFFFFFFFFFF);
+}
+fn f32lane(mix): i64 {
+    var r = rnd();
+    if (mix == 1) { if (((r >> 40) & 7) == 0) { return edge32[(r >> 50) & 15]; } }
+    if (mix == 2) { if (((r >> 40) & 1) == 0) { return edge32[(r >> 50) & 15]; } }
+    return ((0x77 + ((r >> 56) & 15)) << 23) | (r & 0x807FFFFF);
+}
+fn fill(size, mix): i64 {
+    var i = 0;
+    while (i < 704) {
+        if (size == 8) { store64(&room + i, f64lane(mix)); }
+        if (size == 4) { store32(&room + i, f32lane(mix)); }
+        if (size == 0) { store64(&room + i, rnd()); }
+        i = i + size;
+        if (size == 0) { i = i + 8; }
+    }
+    return 0;
+}
+fn show(d): i64 {
+    var i = 0;
+    while (i < 152) { say(load64(d + i)); i = i + 8; }
+    return say(hash());
+}
+
+# ── floats ──
+fn doubles(op, d, a, b, c, n): i64 {
+    if (op == 0) { f64v_add(d, a, b, n); }
+    if (op == 1) { f64v_sub(d, a, b, n); }
+    if (op == 2) { f64v_mul(d, a, b, n); }
+    if (op == 3) { f64v_div(d, a, b, n); }
+    if (op == 4) { f64v_sqrt(d, a, n); }
+    if (op == 5) { f64v_abs(d, a, n); }
+    if (op == 6) { f64v_scale(d, a, load64(b), n); }
+    if (op == 7) { f64v_axpy(d, a, load64(b), n); }
+    if (op == 8) { f64v_fmadd(d, a, b, c, n); }
+    if (op == 9) { return f64v_dot(a, b, n); }
+    if (op == 10) { f64v256_add(d, a, b, n); }
+    if (op == 11) { f64v256_sub(d, a, b, n); }
+    if (op == 12) { f64v256_mul(d, a, b, n); }
+    if (op == 13) { f64v256_div(d, a, b, n); }
+    if (op == 14) { f64v256_sqrt(d, a, n); }
+    if (op == 15) { f64v256_abs(d, a, n); }
+    if (op == 16) { f64v256_scale(d, a, load64(b), n); }
+    if (op == 17) { f64v256_fmadd(d, a, b, c, n); }
+    if (op == 18) { return f64v256_dot(a, b, n); }
+    return 7;
+}
+fn singles(op, d, a, b, c, n): i64 {
+    if (op == 0) { f32v_add(d, a, b, n); }
+    if (op == 1) { f32v_sub(d, a, b, n); }
+    if (op == 2) { f32v_mul(d, a, b, n); }
+    if (op == 3) { f32v_fmadd(d, a, b, c, n); }
+    if (op == 4) { return f32v_dot(a, b, n); }
+    if (op == 5) { f32v8_add(d, a, b, n); }
+    if (op == 6) { f32v8_sub(d, a, b, n); }
+    if (op == 7) { f32v8_mul(d, a, b, n); }
+    if (op == 8) { f32v8_fma(d, a, b, c, n); }
+    if (op == 9) { return f32v8_dot(a, b, n); }
+    return 7;
+}
+# dst is place `to`, the sources places 1, 2 and 3.
+fn floats(size, op, to): i64 {
+    for (var mix = 0; mix < 3; mix = mix + 1) {
+        for (var n = 0 - 1; n < 18; n = n + 1) {
+            fill(size, mix);
+            var r = 0;
+            if (size == 8) { r = doubles(op, at(to), at(1), at(2), at(3), n); }
+            else { r = singles(op, at(to), at(1), at(2), at(3), n); }
+            say(r);
+            show(at(to));
+        }
+    }
+    return 0;
+}
+# Two lanes that are NaNs, over every place of eight: the order of a dot's fold says which one stays.
+fn pairs(): i64 {
+    for (var i = 0; i < 8; i = i + 1) {
+        for (var j = 0; j < 8; j = j + 1) {
+            fill(8, 0);
+            store64(at(1) + i * 8, 0x7FF8000000000100 + i);
+            store64(at(1) + j * 8, 0xFFF8000000000200 + j);
+            say(f64v_dot(at(1), at(2), 8));
+            say(f64v256_dot(at(1), at(2), 8));
+            fill(4, 0);
+            store32(at(1) + i * 4, 0x7FC00100 + i);
+            store32(at(1) + j * 4, 0xFFC00200 + j);
+            say(f32v_dot(at(1), at(2), 8));
+            say(f32v8_dot(at(1), at(2), 8));
+        }
+    }
+    return 0;
+}
+
+# ── integers ──
+fn bytes_(op, d, a, b, n): i64 {
+    if (op == 0) { iv_add(d, a, b, n, 1); }
+    if (op == 1) { iv_sub(d, a, b, n, 1); }
+    if (op == 3) { iv_and(d, a, b, n, 1); }
+    if (op == 4) { iv_or(d, a, b, n, 1); }
+    if (op == 5) { iv_xor(d, a, b, n, 1); }
+    if (op == 6) { iv_shr(d, a, load8(b) - 100, n, 1); }
+    if (op == 7) { iv_shl(d, a, load8(b) - 100, n, 1); }
+    if (op == 8) { iv_shr(d, a, 0, n, 1); iv_shr(d, a, 7, n, 1); }
+    if (op == 9) { iv_shl(d, a, 3, n, 1); iv_shl(d, d, 1, n, 1); }
+    if (op == 10) { iv_tbl8(d, b, a, n); }
+    if (op == 11) { return iv_dp8(a, b, n); }
+    return 7;
+}
+fn halves(op, d, a, b, n): i64 {
+    if (op == 0) { iv_add(d, a, b, n, 2); }
+    if (op == 1) { iv_sub(d, a, b, n, 2); }
+    if (op == 2) { iv_mul(d, a, b, n, 2); }
+    if (op == 3) { iv_and(d, a, b, n, 2); }
+    if (op == 4) { iv_or(d, a, b, n, 2); }
+    if (op == 5) { iv_xor(d, a, b, n, 2); }
+    if (op == 6) { iv_shr(d, a, load8(b) - 100, n, 2); }
+    if (op == 7) { iv_shl(d, a, load8(b) - 100, n, 2); }
+    if (op == 8) { iv_shr(d, a, 0, n, 2); iv_shr(d, a, 15, n, 2); }
+    if (op == 9) { iv_shl(d, a, 11, n, 2); iv_shl(d, d, 1, n, 2); }
+    return 7;
+}
+fn words_(op, d, a, b, n): i64 {
+    if (op == 0) { iv_add(d, a, b, n, 4); }
+    if (op == 1) { iv_sub(d, a, b, n, 4); }
+    if (op == 2) { iv_mul(d, a, b, n, 4); }
+    if (op == 3) { iv_and(d, a, b, n, 4); }
+    if (op == 4) { iv_or(d, a, b, n, 4); }
+    if (op == 5) { iv_xor(d, a, b, n, 4); }
+    if (op == 6) { iv_shr(d, a, load8(b) - 100, n, 4); }
+    if (op == 7) { iv_shl(d, a, load8(b) - 100, n, 4); }
+    if (op == 8) { iv_shr(d, a, 0, n, 4); iv_shr(d, a, 31, n, 4); }
+    if (op == 9) { iv_shl(d, a, 19, n, 4); iv_shl(d, d, 1, n, 4); }
+    return 7;
+}
+fn doublewords(op, d, a, b, n): i64 {
+    if (op == 0) { iv_add(d, a, b, n, 8); }
+    if (op == 1) { iv_sub(d, a, b, n, 8); }
+    if (op == 2) { iv_mul(d, a, b, n, 8); }
+    if (op == 3) { iv_and(d, a, b, n, 8); }
+    if (op == 4) { iv_or(d, a, b, n, 8); }
+    if (op == 5) { iv_xor(d, a, b, n, 8); }
+    if (op == 6) { iv_shr(d, a, load8(b) - 100, n, 8); }
+    if (op == 7) { iv_shl(d, a, load8(b) - 100, n, 8); }
+    if (op == 8) { iv_shr(d, a, 0, n, 8); iv_shr(d, a, 63, n, 8); }
+    if (op == 9) { iv_shl(d, a, 43, n, 8); iv_shl(d, d, 1, n, 8); }
+    return 7;
+}
+# Lanes of `w` bytes, each place `odd` bytes further on.
+fn integers(w, op, to, odd): i64 {
+    for (var n = 0 - 1; n < 18; n = n + 1) {
+        fill(0, 0);
+        var d = at(to) + odd;
+        var a = at(1) + odd;
+        var b = at(2) + odd;
+        var r = 0;
+        if (w == 1) { r = bytes_(op, d, a, b, n); }
+        if (w == 2) { r = halves(op, d, a, b, n); }
+        if (w == 4) { r = words_(op, d, a, b, n); }
+        if (w == 8) { r = doublewords(op, d, a, b, n); }
+        say(r);
+        show(at(to));
+    }
+    return 0;
+}
+
+# The sum of 255 * 127, and of 255 * -128, past what an i32 holds: it wraps, and comes back signed.
+const LONG = 70000;
+var ua: u8[70000];
+var sb: u8[70000];
+fn long_(v): i64 {
+    var i = 0;
+    while (i < LONG) { store8(&ua + i, 255); store8(&sb + i, v); i = i + 1; }
+    return say(iv_dp8(&ua, &sb, LONG));
+}
+
+fn main(): i64 {
+    for (var op = 0; op < 19; op = op + 1) {
+        for (var to = 0; to < 4; to = to + 1) { floats(8, op, to); }
+    }
+    for (var op = 0; op < 10; op = op + 1) {
+        for (var to = 0; to < 4; to = to + 1) { floats(4, op, to); }
+    }
+    pairs();
+    for (var op = 0; op < 12; op = op + 1) {
+        for (var to = 0; to < 3; to = to + 1) {
+            integers(1, op, to, 0);
+            integers(1, op, to, 3);
+            integers(2, op, to, 0);
+            integers(2, op, to, 1);
+            integers(4, op, to, 0);
+            integers(8, op, to, 0);
+        }
+    }
+    long_(127);
+    long_(0x80);
+    flush();
+    return 42;
+}
+syscall(60, main());

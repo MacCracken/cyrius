@@ -6349,10 +6349,12 @@ sum). On x86 the widening needs SSE4.1 (`pmovzxbw` / `pmovsxbw`, as `iv_mul`'s
 32-bit lanes need `pmulld`); the saturating kernel needed only SSSE3. `n` is exact everywhere, but the float values are not identical on every
 target.
 `f64v_fmadd` / `f64v_dot` / `f64v_axpy` round once (`fmla`) on aarch64
-and twice on x86 and cx, while `f32v8_fma` rounds once on x86 and twice on
+and twice on x86, riscv64 and cx, while `f32v8_fma` rounds once on x86 and riscv64 and twice on
 aarch64 and cx (for one scalar, `lib/math.cyr`'s `f64_fma` rounds once on every target); and a
-float dot sums in its target's order (lane accumulators on x86 and aarch64, one
-running sum on cx), so its last bits can differ.
+float dot sums in its target's order (lane accumulators on x86, aarch64 and riscv64, one
+running sum on cx), so its last bits can differ. riscv64 goes lane by lane and does what x86_64
+does (6.8.2): every builtin leaves the same bits on the two, a NaN's included. (The
+`lib/simd.cyr` wrappers that ask for AVX2 or FMA take their other path there, as on an x86 without them.)
 
 > The bare `f32v8_*` builtins emit **unconditional AVX2** (they `#UD` on a
 > pre-AVX2 CPU). Call them only when `simd_has_avx2()` is true, or use the
@@ -6499,13 +6501,15 @@ Packed SIMD is **Phase 5 complete on all four backends** as of v6.4.32. The
   retptr) (v6.4.31).
 - **cx bytecode** — every flat-array verb lowers to a per-lane scalar loop
   (`_CX_VLOOP_BIN`, cxvm opcodes through `0x68`) (v6.4.32).
+- **riscv64** — a loop over single lanes too, with x86_64's bits
+  (`src/backend/riscv64/vector.cyr`): the RV64GC base has no vector instruction,
+  and none is used where a processor has them (6.8.2).
 
 The former `simd_f32v4` / `simd_ints` / `simd_f32v8` ARM `XFAIL`s were all
 removed at v6.4.30; the `tests/tcyr/crossos/simd_f32v4_neon.tcyr` /
 `simd_ints_neon.tcyr` / `simd_cx.tcyr` cross-OS fixtures run the real emitters on
-pi (aarch64) and are verified on real hardware. Every vector type is available on every backend.
-That is every backend a release ships: riscv64 has no vector operation before 6.8.2 and refuses one by
-name ([riscv64](#targeting-riscv64-linux-681-from-the-source-tree)).
+pi (aarch64) and are verified on real hardware. Every vector type is available on every backend
+(on riscv64 since 6.8.2; 6.8.1 refused one by name).
 The one caveat: aarch64 has no *native 256-bit* path — its `f32v8` emitters
 delegate to the 4-lane NEON emitters (since 6.5.49; they were return-0 stubs
 before), and `lib/simd.cyr` routes `f32v8` through native `f32v4` NEON, so the
