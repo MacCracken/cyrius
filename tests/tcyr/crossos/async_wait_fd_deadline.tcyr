@@ -47,6 +47,11 @@
 #       kept past them all: the twelve are woken as ready, timed_out 0 — (a) readable, (b) writable,
 #       (c) either — and the quiet one times out. One wait takes eight fds (one completion on Windows):
 #       through 6.8.1 four of the twelve timed out (eleven on Windows). CHANGELOG [6.8.2]
+#   D14 a park on a regular file read to its end, with a 100 ms deadline. macOS parks it and it times out,
+#       no sooner (Darwin's poll(2) calls such a file readable, so an expiry that asks poll answered 0 for
+#       ever); Linux's epoll and Windows' AFD take no file, and the park is refused, -1
+#   D16 (macOS) the step that ends a park returns although 2000 intervals of 1 ms refill the kqueue faster
+#       than it is read: an expiry that polls until the kqueue is empty never does
 # agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -651,6 +656,64 @@ fn test_d13(): i64 {
       "D13 (c) ... and the quiet one did");
     return 0;
 }
+
+fn test_d14(): i64 {
+    test_group("D14 a regular file at its end, parked with a 100 ms deadline");
+    var path = test_scratch("_async_wait_file_at_end");
+    var f = file_open(path, O_RDWR | O_CREAT | O_TRUNC, 0x1A4);
+    assert(f >= 0, "D14 a scratch file");
+    if (f < 0) { return 0; }
+    file_write(f, "hello", 5);                      # the position is the end
+    var rt = async_new();
+    var w = _dl_ctx(rt, f, 100, 1, 0 - 1, 1);
+    var h = _dl_spawn(rt, w);
+    assert_eq(_dl_run(rt, h, 0), 1, "D14 the task finished");
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(load64(w + 48), 1, "D14 macOS: kqueue takes the file, and the quiet park times out");
+    assert(load64(w + 48) == 1 && _dl_ms(w) >= 100, "D14 macOS: ... no sooner than 100 ms");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(load64(w + 48), 0 - 2, "D14 Linux: epoll takes no file, the park is refused");
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(load64(w + 48), 0 - 2, "D14 Windows: AFD takes no file, the park is refused");
+    #endif
+    file_close(f);
+    xunlink(path);
+    return 0;
+}
+
+var _dl_tok[8];
+
+#ifdef CYRIUS_TARGET_MACOS
+fn _dl_nop(arg): i64 { return 0; }
+
+fn test_d16(): i64 {
+    test_group("D16 macOS: 2000 intervals of 1 ms do not keep the expiry going");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D16 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    store64(&_dl_tok, 0);
+    var made = 0;
+    for (var i = 0; i < 2000; i += 1) {
+        if (async_interval(rt, &_dl_nop, 0, 1, &_dl_tok) != 0) { made += 1; }
+    }
+    assert_eq(made, 2000, "D16 2000 intervals");
+    var w = _dl_ctx(rt, s, 30, 1, 0 - 1, 1);
+    _dl_spawn(rt, w);
+    _async_step(rt);
+    sleep_ms(100);
+    _async_step(rt);
+    _async_step(rt);
+    assert_eq(load64(w + 48), 1, "D16 the park timed out, and its step returned");
+    store64(&_dl_tok, 1);
+    async_run(rt);
+    _dl_close(c, s);
+    return 0;
+}
+#endif
 #endif
 #endif
 
@@ -678,6 +741,10 @@ test_d10();
 test_d11();
 test_d12();
 test_d13();
+test_d14();
+#ifdef CYRIUS_TARGET_MACOS
+test_d16();
+#endif
 #endif
 #endif
 var r = assert_summary();
