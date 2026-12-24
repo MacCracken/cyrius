@@ -2708,6 +2708,11 @@ A call of a generic is judged the same too (6.8.2; the user's decision D4, 2026-
 `g(1, q)` is refused, *… passed to parameter 'n' of 'g'*, and so is a generic method's argument, with its type arguments
 written or not. A parameter `: U` takes the struct; where the call makes `U` an `f64` or an `f32` (`g<f64>(q, 1)`), it is
 a float parameter and refuses it. Through 6.8.1 every scalar parameter of a generic took the first word, silently.
+The argument rule holds wherever the call stands and however it is spelled (6.8.2; an agent default beside D4): above
+the fn's definition as below it, through a `dyn` (`d.ar(q)`, *… of 'dyn Sh.ar'*, the trait's parameter named), and for
+an operator whose fn takes an integer or a float on the right (`q + q` with `fn P3_add(a: P3, n: i64)`, refused as
+`P3_add(q, q)` is). Through 6.8.1 the first two passed the first word, silently, and the operator the operand's ADDRESS,
+another number on each run.
 A global declaration is judged the same (6.7.14; the user's decision D28,
 2026-10-16): `var X: *P2 = mkp();` at top level — in the declaration zone or after the first statement,
 every path above — is refused with the same words, once and with no warning. Through 6.7.13 it compiled

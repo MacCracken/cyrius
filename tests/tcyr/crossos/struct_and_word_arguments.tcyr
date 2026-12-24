@@ -4,7 +4,8 @@
 # A struct over 8 bytes into a parameter declared an integer or a float is refused in a generic too (the refusals:
 # tests/gates/frontend/struct_result_type_refused.sh SWH). These are the arguments beside it that a rule lets through,
 # with their values: a struct into a parameter typed by the type parameter, by copy; the word of an 8-byte struct, the
-# address in a `Str`, a pointer or a handle, the first word where the parameter is untyped or a cstring. CHANGELOG [6.8.2]
+# address in a `Str`, a pointer or a handle, the first word where the parameter is untyped or a cstring. The same words
+# into a fn called above its definition, through a `dyn`, and as an operator's right operand. CHANGELOG [6.8.2]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/str.cyr"
@@ -71,7 +72,70 @@ fn words(): i64 {
     return 0;
 }
 
+fn above(): i64 {
+    test_group("a call above the definition");
+    var l = P3 { 4, 5, 6 };
+    var s = S8 { 9 };
+    assert_eq(below(l.b, s), 59, "a field and an 8-byte struct");
+    assert_eq(below_in(0, s) + below_in(2, l.c), 21, "... an #inline fn's");
+    assert_eq(below_g(l, 7), 57, "a struct into x: U");
+    assert_eq(below_b(l, 1), 51, "a struct named as an integer type is, declared below");
+    assert_eq(below_u(l), 4, "an untyped parameter's word");
+    return 0;
+}
+fn below(x: i64, n: i64): i64 { return x * 10 + n; }
+#inline
+fn below_in(x: i64, n: i64): i64 { if (x == 0) { return n; } return x * n; }
+fn below_g<U>(x: U, n: i64): i64 { return x.b * 10 + n; }
+fn below_b(x: P3, n: i64): i64 { var y = u16 { x.a, x.b, x.c }; return named(y, n); }
+fn named(x: u16, n: i64): i64 { return x.b * 10 + n; }
+struct u16 { a: i64; b: i64; c: i64; }
+fn below_u(x): i64 { return x; }
+
+trait Sh { fn ar(self, n: i64): i64; fn un(self, n): i64; fn st(self, v: P3): i64; }
+impl Sh for Q {
+    fn ar(self, n: i64): i64 { return self.z * 100 + n; }
+    fn un(self, n): i64 { return n; }
+    fn st(self, v: P3): i64 { v.a = 1; return v.a * 10 + v.c; }
+}
+fn through_dyn(): i64 {
+    test_group("a call through a dyn");
+    var l = P3 { 4, 5, 6 };
+    var s = S8 { 9 };
+    var q = Q { 3 };
+    var d: dyn Sh = &q;
+    assert_eq(d.ar(l.b), 305, "a field");
+    assert_eq(d.ar(s), 309, "an 8-byte struct");
+    assert_eq(d.un(l), 4, "an untyped parameter's word");
+    assert_eq(d.st(l), 16, "a struct parameter");
+    assert_eq(l.a, 4, "... by copy");
+    return 0;
+}
+
+fn P3_add(p: P3, n: i64): i64 { return p.b * 100 + n; }
+fn P3_mul(p: P3, n: i64): P3 { p.a = p.a * n; return p; }
+fn S8_add(p: S8, n: i64): i64 { return p.v * 10 + n; }
+fn operators(): i64 {
+    test_group("an operator whose second parameter is an integer");
+    var l = P3 { 4, 5, 6 };
+    var s = S8 { 9 };
+    var w = S8 { 3 };
+    var p: *P3 = &l;
+    assert_eq(l + 7, 507, "an integer");
+    assert_eq(l + l.c, 506, "a field of the struct");
+    assert_eq(l + s, 509, "an 8-byte struct");
+    assert_eq(s + w, 93, "... on both sides");
+    assert_eq((l + p) - 500, &l, "a pointer");
+    var m: P3 = l * 2 * w;
+    assert_eq(m.a, 24, "a chain returning the struct");
+    assert_eq(l.a, 4, "... of copies");
+    return 0;
+}
+
 alloc_init();
 generics();
 words();
+above();
+through_dyn();
+operators();
 var r = assert_summary();

@@ -39,6 +39,9 @@
 #       `cstring`, an integer into a vector, the wrong count) or warned (a `Str` into a `cstring`, an integer constant
 #       into a float). Through 6.7.24 each was pushed as a word: 0 for the f32, 5 for the bool, a crash for the `*E`.
 #       Kept: an untyped parameter, 8 bytes into an `i64`, `0` into a pointer, `&e` into a `*E`
+#   D   6.8.2 (a7, AGENT DEFAULT beside the user's D4): a call through a `dyn`. The trait member's prototype has no definition,
+#       and a struct over 8 bytes into its integer or float parameter passed its first word, where the direct call
+#       (`o.ar(g)`) is refused; the refusal names the trait's parameter, and so does a bool's
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 #
@@ -72,6 +75,8 @@
 # mutant: vector_judged_twice src/frontend/parse/decl/vector.cyr _vop_whole "if (ti0 == _icall_sa) { return 0; }" => "" -> "R18 "
 # mutant: tuple_judged_twice src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_err_n + _tsc_n == eb) { _sarg_type_errf(S, fi, argc, asid, an, af); }" => "_sarg_type_errf(S, fi, argc, asid, an, af);" -> "R19 "
 # mutant: depth_out_of_sync src/frontend/parse/types/ptr_ann.cyr _pa_derr "_refuse_in_sync(S);" => "" -> "R20 "
+# mutant: prototype_unjudged src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFDS(S, fi) == 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "D1 "
+# mutant: prototype_unnamed src/frontend/parse/expr/stamp.cyr _bx_ptok "_dyn_def_open(S, fi)" => "_gen_def_open(S, fi)" -> "D8 "
 set -u
 G=indirect_call_args_checked
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -276,6 +281,21 @@ CN="fncallN argument count does not match the N in its name"
 refused F12 "the count: f(..)'s, after the name's own (one error a call)" "error:<source>:8: 'iw' expects 2 arguments, got 1\nerror:<source>:9: 'iw' expects 2 arguments, got 3\nerror:<source>:10: 'iw' expects 2 arguments, got 1\nerror:<source>:11:20: $CN" "${F}fn iw(k: i64, x: i64): i64 { return k; }\nfn main(): i64 { var r = callptr(&iw, 3);\nr = callptr(&iw, 3, 4, 5);\nr = fncall1(&iw, 3);\nr = fncall2(&iw, 3);\nreturn 9; }\n"
 refused F13 "a callee with defaults: long is f(..)'s count, short is C15's" "error:<source>:8: 'fd' expects 1 to 2 arguments, got 3\nerror:<source>:9:13: a call through a fn pointer passes every argument: 'fd' takes 2 (defaults fill only direct calls)" "${F}fn fd(a, b = 2): i64 { return a + b; }\nfn main(): i64 { var r = callptr(&fd, 3, 4, 5);\nr = fncall1(&fd, 3);\nreturn 9; }\n"
 runs F14 "kept: an untyped parameter, 8 bytes into an i64, 0 into a pointer, &e into a \`*E\`" "${F}struct W { w: i64; }\nfn un(x): i64 { return 2; }\nfn iw(x: i64): i64 { return x; }\nfn pe(e: *E): i64 { if (e == 0) { return 1; } return e.t; }\nfn main(): i64 { var e: E; e.t = 3; e.p = 1; var w: W; w.w = 1;\nreturn callptr(&un, e) + fncall1(&un, 5) + callptr(&iw, w) + fncall1(&pe, 0) + callptr(&pe, &e) - 0; }\n"
+
+echo "D. 6.8.2 (a7): a call through a dyn refuses a struct where the direct call does"
+DT='struct P { a: i64; b: i64; c: i64; }\nstruct S { s: i64; }\ntrait Sh { fn ar(self, n: i64): i64; fn fl(self, x: f64): i64; fn tw(self, k: i64, w: u8): i64; fn un(self, n): i64; fn bo(self, b: bool): i64; fn pt(self, p: *P): i64; fn st(self, v: P): i64; fn df(self, n: i64): i64 { return n; } }\nimpl Sh for S { fn ar(self, n: i64): i64 { return n; } fn fl(self, x: f64): i64 { return 5; } fn tw(self, k: i64, w: u8): i64 { return k; } fn un(self, n): i64 { return n; } fn bo(self, b: bool): i64 { return 1; } fn pt(self, p: *P): i64 { return p.b; } fn st(self, v: P): i64 { return v.c; } }\nvar g = P { 1, 2, 3 };\nvar o = S { 3 };\nfn mk(): P { var p = P { 1, 2, 3 }; return p; }\n'
+DM="${DT}fn main(): i64 { var d: dyn Sh = &o;\n"
+# into <line:col> <the value's half> <parameter> <method> [<its type>]
+into() { printf '%s' "error:<source>:$1: a struct value cannot be passed to ${5:-an integer} parameter - $2, passed to parameter '$3' of 'dyn Sh.$4'"; }
+refused D1 "a global, and the next statement's" "$(into 9:14 "'g' is the struct 'P'" n ar)\nerror:<source>:10:8: undefined variable 'zz' (missing include or enum?)" "${DM}var r = d.ar(g);\nreturn zz; }\n"
+refused D2 "a call's result" "$(into 9:13 "'mk' returns the struct 'P'" n ar)" "${DM}return d.ar(mk()); }\n"
+refused D3 "a float parameter" "$(into 9:13 "'g' is the struct 'P'" x fl "an f64")" "${DM}return d.fl(g); }\n"
+refused D4 "the second parameter" "$(into 9:16 "'g' is the struct 'P'" w tw)" "${DM}return d.tw(1, g); }\n"
+refused D5 "a method the trait defines" "$(into 9:13 "'g' is the struct 'P'" n df)" "${DM}return d.df(g); }\n"
+refused D6 "at top level" "$(into 9:14 "'g' is the struct 'P'" n ar)" "${DT}var d: dyn Sh = &o;\nvar r = d.ar(g);\nsyscall(60, r);\n"
+refused D7 "a dyn parameter, the trait and the call above the struct" "$(into 2:56 "'g' is the struct 'Q'" n ar)" "trait Sh { fn ar(self, n: i64): i64; }\nfn f(d: dyn Sh): i64 { return 1 + d.ar(0 + g.b) + d.ar(g); }\nstruct Q { a: i64; b: i64; }\nvar g = Q { 1, 2 };\n"
+refused D8 "a bool parameter given 5 names the trait's parameter" "error:<source>:9:13: cannot pass a value that is not a bool to bool parameter 'b' of 'dyn Sh.bo'" "${DM}return d.bo(5); }\n"
+runs D9 "kept: a field, 8 bytes, a pointer and a struct parameter, an untyped one's word" "${DM}var p: *P = &g;\nreturn d.ar(g.b) + d.ar(o) + d.pt(p) + d.st(g) + d.un(g) + d.df(1) - 4 + d.tw(1, 2); }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
 # FLOOR: the rows the 6.8.0 integration counted on the merged tree (332; 244 at the lane): a lost block is RED.

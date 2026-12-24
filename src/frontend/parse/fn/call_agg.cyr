@@ -933,6 +933,9 @@ fn _op_rhs(S, fi): i64 {
     var sv = 1;
     if (GTI(S) != ce) { sv = _op_is_sval(S, rb, GTI(S)); }
     _op_arg_check(S, fi, rb);   # 6.7.3
+    # 6.8.2 (a7, AGENT DEFAULT beside D4): a struct over 8 B into an integer or float parameter, as `P3_add(q, q)` refuses
+    # it: `q + q` with `fn P3_add(a: P3, n: i64)` passed the operand's ADDRESS, another number on each run. CHANGELOG [6.8.2]
+    if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }
     _sfs_arg(S, fi, 1, rb, er);   # 6.7.23 (a17): `q * 2.0`, `q * 5`
     _pa_chk(S, fi, 1, rb, GTI(S));   # 6.7.16 (D97): a pointer to another struct
     # 6.7.10 (B7-1): a HANDLE of 8 B or less into a by-value parameter passes its struct (`b + a`);

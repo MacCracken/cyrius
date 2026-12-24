@@ -1003,12 +1003,13 @@ fn _sop_lvl(t): i64 {
 # because its type parameter binds at the call: `g(1, s)` with `fn g<U>(x: U, n: i64)` passed s's first word, silently.
 # A parameter `: U` has no kind of its own, so it still takes the struct; bound to an f64 or f32 it has that kind
 # (`_bx_tp_kind`), and the struct is refused as a plain fn's is. CHANGELOG [6.8.2]
+# 6.8.2 (a7, AGENT DEFAULT): nor is a fn with no definition let through. Only a trait member's prototype has kinds and
+# none (`_dyn_proto`): `d.ar(s)` through a `dyn` passed the first word. An undefined fn has no kinds. CHANGELOG [6.8.2]
 fn _ssc_arg(S, fi, ord, t): i64 {
     if (_panic == 1) { return 0; }
     if (_syntax_only == 1) { return 0; }
     if (fi < 0) { return 0; }
     if ((GFLG(S, fi) & 4194304) != 0) { return _ssc_vpay(S, fi, t); }   # 6.7.21 (D6, a19): a variant's payload
-    if (GFDS(S, fi) == 0) { return 0; }
     var pk = _pbool_get(fi, ord);
     if (pk < 2) { return 0; }   # untyped (the word, guide § D5), `: T` (none), or bool (its own refusal)
     if (pk > 4) { return 0; }

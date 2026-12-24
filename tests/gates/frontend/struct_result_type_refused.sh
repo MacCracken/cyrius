@@ -222,6 +222,9 @@
 # SWH (6.8.2): a struct over 8 B into a generic's integer or float parameter (its block, after SWGK3).
 # mutant: M-SWH1 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFTP(S, fi) != 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "SWH0 the filed repro"
 # mutant: M-SWH2 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (pk < 2) { if (GFTP(S, fi) == 0) { return 0; } }" -> "SWHK2 "
+# mutant: M-SWHF src/frontend/parse/expr/stamp.cyr _bx_pscan "return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" => "if (_bx_tkind(S, PEEKV(S)) == 2) { return 0; } return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" -> "SWHF1 a plain fn"
+# mutant: M-SWHO1 src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }\n" => "" -> "SWHO1 an operator"
+# mutant: M-SWHO2 src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }" => "_ssc_arg(S, fi, 1, rb);" -> "SWHO11 "
 #
 # SWP (6.8.0): a struct call result over 8 B from a fn returning a pointer (its block, after SW20).
 # mutant: M-SWP1 src/frontend/parse/deref_store.cyr _ssc_rscal "    if (TOKTYP(S, c + 1) == 8) { _ssc_rp = 1; }" => "    if (TOKTYP(S, c + 1) == 8) { return 0; }" -> "SWP1 return mkp(); from a fn returning"
@@ -2870,6 +2873,11 @@ echo "=== 6.8.2 (D4): a struct over 8 B into a generic's integer or float parame
 # and the generic, one for two instances. SWH26-SWH28: a parameter `: U` bound to a float is a float's. All RED on the
 # commit before it (they compiled). SWHK: what a written rule lets through, a `: U` parameter first, runs with its value.
 # On every compiler (`swh_rows` in cross_rows); the values on the hosts are crossos/struct_and_word_arguments.tcyr.
+# SWHF, SWHO (6.8.2's a7, AGENT DEFAULT) - THE PLAIN FN'S OWN RULE HAD HOLES: a call above the definition (pass 1 recorded
+# no integer parameter, `_bx_pscan`), so SW1 was refused below `take` and passed the first word above it; and the right
+# operand of an operator whose fn takes an integer or a float there, which passed the operand's ADDRESS (`_op_rhs`). A
+# call through a `dyn` is the third: indirect_call_args_checked.sh, D. RED on the commit before but SWHF5 (such an
+# initializer is read after every definition) and SWHO11. SWHKF, SWHKO are what they let through.
 SWH='struct P3 { a: i64; b: i64; c: i64; }
 var GL = P3 { 1, 2, 3 };
 fn mk(): P3 { var q = P3 { 1, 2, 3 }; return q; }
@@ -2979,6 +2987,101 @@ swh "SWH27$1 ... f32" "6:20" "$SWGL" x "g<f32>" "$SWH"'syscall(60, g<f32>(GL, 4)
 swh "SWH28$1 ... where another argument makes it f64" "7:20" "$SWGL" y "h<f64>" "$SWH"'fn h<U>(x: U, y: U): i64 { return 6; }
 syscall(60, h(1.5, GL) & 255);
 ' "an f64"
+swh "SWHF1$1 a plain fn called above its definition" "6:27" "$SWGL" n h "$SWH"'fn m(): i64 { return h(1, GL); }
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF2$1 ... a generic" "6:27" "$SWGL" n h "$SWH"'fn m(): i64 { return h(1, GL); }
+fn h<U>(x: U, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF3$1 ... its type arguments written" "6:32" "$SWGL" n h "$SWH"'fn m(): i64 { return h<i64>(1, GL); }
+fn h<U>(x: U, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF4$1 ... a method" "7:46" "$SWGL" n Q.k "$SWH"'struct Q { z: i64; }
+fn m(): i64 { var q = Q { 1 }; return q.k(1, GL); }
+impl Q { fn k(self, x: i64, n: i64): i64 { return n; } }
+syscall(60, m());
+'
+swh "SWHF5$1 ... in the declaration zone" "6:14" "$SWGL" n h "$SWH"'var r = h(1, GL);
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, r);
+'
+swh "SWHF6$1 ... after the first statement" "8:11" "$SWGL" n h "$SWH"'var z = 0;
+z = 2;
+var r = h(GL);
+fn h(n: u32): i64 { return n; }
+syscall(60, r);
+'
+swh "SWHF7$1 ... through callptr" "6:37" "$SWGL" n h "$SWH"'fn m(): i64 { return callptr(&h, 1, GL); }
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF8$1 ... #inline" "6:27" "$SWGL" n h "$SWH"'fn m(): i64 { return h(1, GL); }
+#inline
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHD1$1 a call through a dyn" "9:68" "$SWGL" n "dyn Sh.ar" "$SWH"'trait Sh { fn ar(self, n: i64): i64; }
+struct Q { z: i64; }
+impl Sh for Q { fn ar(self, n: i64): i64 { return n; } }
+fn m(): i64 { var q = Q { 3 }; var d: dyn Sh = &q; return 1 + d.ar(GL); }
+syscall(60, m());
+'
+SWHOH='struct P3 { a: i64; b: i64; c: i64; }
+struct P2 { a: i64; b: i64; }
+struct W { p: P3; }
+var GL = P3 { 1, 2, 3 };
+var G2 = P2 { 1, 2 };
+fn mk(): P3 { var q = P3 { 1, 2, 3 }; return q; }
+fn mk2(): P2 { var q = P2 { 1, 2 }; return q; }
+fn P3_add(p: P3, n: i64): i64 { return n; }
+fn P3_sub(p: P3, n: i64): P3 { p.a = n; return p; }
+fn P3_mul(p: P3, n: f64): i64 { return 5; }
+fn P2_add(p: P2, n: i64): i64 { return n; }
+'
+swh "SWHO1$1 an operator whose second parameter is an integer" "12:50" "'q' is the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { var q = P3 { 7, 2, 3 }; return q + q; }
+syscall(60, m());
+'
+swh "SWHO2$1 ... a float" "12:27" "$SWGL" n P3_mul "$SWHOH"'fn m(): i64 { return GL * GL; }
+syscall(60, m());
+' "an f64"
+swh "SWHO3$1 ... a field" "12:59" "'w.p' is the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { var w: W; w.p.a = 6; w.p.b = 1; return GL + w.p; }
+syscall(60, m());
+'
+swh "SWHO4$1 ... a dereference, in parentheses" "12:34" "'*p' is the struct 'P3'" n P3_add "$SWHOH"'fn m(p: *P3): i64 { return GL + (*p); }
+syscall(60, m(&GL));
+'
+swh "SWHO5$1 ... a call's result" "12:27" "'mk' returns the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { return GL + mk(); }
+syscall(60, m());
+'
+swh "SWHO6$1 ... an operator's result" "12:28" "'P3_sub' returns the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { return GL + (GL - 1); }
+syscall(60, m());
+'
+swh "SWHO7$1 ... one returning a struct" "12:32" "$SWGL" n P3_sub "$SWHOH"'fn m(): i64 { var r: P3 = GL - GL; return r.a; }
+syscall(60, m());
+'
+swh "SWHO8$1 ... declared below, #inline" "14:27" "$SWGL" n P3_div "$SWHOH"'struct Z { z: i64; }
+var one = 1;
+fn m(): i64 { return GL / GL; }
+#inline
+fn P3_div(p: P3, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHO9$1 ... at T = P3 in a generic" "12:33" "'x' is the struct 'P3'" n P3_add "$SWHOH"'fn o<T>(x: T): i64 { return x + x; }
+fn m(): i64 { return o(GL); }
+syscall(60, m());
+'
+swh "SWHO10$1 ... at top level, a 16-byte call's result" "12:14" "'mk2' returns the struct 'P2'" n P2_add "$SWHOH"'var r = G2 + mk2();
+syscall(60, r);
+'
+refuse_at "SWHO11$1 ... one that refused itself: that error alone" "12:14: 'mk' $MT — call it inside a fn" "$SWHOH"'var r = GL + mk();
+syscall(60, r);
+'
+refuse_at "SWHO12$1 ... each statement's" "12:35: $SWP - $SWGL, passed to parameter 'n' of 'P3_add'|12:52: $SWP - $SWGL, passed to parameter 'n' of 'P3_add'" "$SWHOH"'fn m(): i64 { var a = 1; a = GL + GL; var b = GL + GL; return a + b; }
+syscall(60, m());
+'
 }
 swh_rows ""
 SWHKH='include "lib/syscalls.cyr"
@@ -3004,6 +3107,35 @@ swhk "SWHK5 an array's name, a u128, a field of the struct" "var t: i64[3]; t[0]
 swhk "SWHK6 an untyped parameter: the word" "return wd(1, GL) * 10 + wd(GL, mk());" 11
 swhk "SWHK7 a *P3 and a P3 parameter beside a scalar one" "return pt(1, GL) + st(GL, GL, 4);" 36
 swhk "SWHK8 a cstring parameter: the word" "return cs(1, GL) + 40;" 41
+# ... above the definition: a struct and a type parameter named as an integer type is, a redefined fn (its last counts)
+accept "SWHKF1 a struct named u8, declared below the fn" 'fn m(): i64 { return h(GL, 1) + k(4, GL); }
+fn h(x: u8, n: i64): i64 { return x.b * 10 + n; }
+fn k<U>(y: U, x: u8): i64 { return x.c * 100; }
+struct u8 { a: i64; b: i64; c: i64; }
+var GL = u8 { 1, 2, 3 };
+syscall(60, m() - 300);
+' 21 'syscall(60, 21);'
+accept "SWHKF2 a type parameter named u8, f64" "$SWH"'fn m(): i64 { return h(GL, 1) + k(GL, 2) * 10; }
+fn h<u8>(x: u8, n: i64): i64 { return x.b + n; }
+fn k<f64>(x: f64, n: i64): i64 { return x.c + n; }
+syscall(60, m());
+' 53 'syscall(60, 53);'
+accept "SWHKF3 the last definition's parameter is untyped" "$SWH"'fn h(x: i64, n: i64): i64 { return n; }
+fn m(): i64 { return h(1, GL); }
+fn h(x: i64, n): i64 { return n + 4; }
+syscall(60, m());
+' 5 'syscall(60, 5);'
+accept "SWHKF4 words into a fn below, #inline and not" "$SWHKH"'fn m(): i64 { var s = S8 { 9 }; var p: *P3 = &GL; return h(s, GL.b) + i(0, s) + i(2, GL.c) + load64(h(0, p) + 8); }
+fn h(x: i64, n: i64): i64 { return x + n; }
+#inline
+fn i(x: i64, n: i64): i64 { if (x == 0) { return n; } return x * n; }
+syscall(60, m());
+' 28 'syscall(60, 28);'
+accept "SWHKO1 an operator's word: 8 bytes, a pointer, a field, an integer" "$SWHOH"'struct S8 { v: i64; }
+fn S8_add(a: S8, n: i64): i64 { return a.v + n; }
+fn m(): i64 { var s = S8 { 9 }; var p: *P3 = &GL; return (GL + s) + (s + s) + load64((GL + p) + 8) + (GL + GL.c) + (GL + 4); }
+syscall(60, m());
+' 36 'syscall(60, 36);'
 
 echo "=== 6.8.0 (D1): a struct field after parentheses, (h).e, is refused wherever h.e is ==="
 # The filed repro (issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md), decided by the user (D1,

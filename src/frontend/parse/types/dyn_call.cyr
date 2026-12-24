@@ -398,6 +398,25 @@ fn _dyn_slot_pair(S, fi, fp): i64 {
     }
     return 0;
 }
+# The trait member whose prototype is fn `fi` (`_dyn_proto`'s table asked backwards), or -1. Asked only of a fn with no
+# definition. CHANGELOG [6.8.2]
+fn _dyn_pf_k(fi): i64 {
+    if (_trm_pf == 0) { return 0 - 1; }
+    var k = 0;
+    while (k < _trm_n) {
+        if (L64(_trm_pf + k * 8) == fi + 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+# The `(` of the parameter list fn `fi`'s parameters are named in: its definition's, a prototype's its trait member's.
+fn _dyn_def_open(S, fi): i64 {
+    var i = _gen_def_open(S, fi);
+    if (i >= 0) { return i; }
+    var k = _dyn_pf_k(fi);
+    if (k < 0) { return 0 - 1; }
+    return _tr_paren(S, L64(_trm_ft + k * 8));
+}
 # `_meth_fn_at` on a dyn `sid` (the lookaheads: a declaration's inferred type, a destructure's
 # callee, a `Str` argument's routing, a forming source): member `mnoff`'s prototype, -1 when a dyn
 # cannot call it (the call itself reports that) or pass 1 is still registering structs.
