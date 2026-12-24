@@ -53,12 +53,13 @@ INC="$ROOT/tests/gates/gate.inc"
 [ -f "$INC" ] || { echo "FAIL: $NAME: $INC is missing"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # This gate's own rows and teardown are written out: they must not be what is under test.
+# The next line stands once in this file: the mutant new_copy of gates_never_write_tree.sh is anchored on it.
 SRV=""
 # By its pid: `wineserver -k` finds a server through its directory, and the _wine_down under test may have removed that
 # and left the server. Each run of this gate's mutants left three so. CHANGELOG [6.8.2]
 _stop() {
     if [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; then wait "$SRV" 2>/dev/null || true; fi
-    SRV=""
+    SRV=
 }
 _down() {
     _stop
@@ -135,7 +136,9 @@ if command -v wineserver > /dev/null 2>&1; then
     if _start; then
         printf '. "$INC"\n_wine_down "$D/real"\n' > "$D/t.sh"
         rc=0; INC="$INC" D="$D" timeout 60 sh -eu "$D/t.sh" > "$D/out" 2>&1 || rc=$?
-        if [ "$rc" = 0 ] && ! kill -0 "$SRV" 2>/dev/null && [ ! -d "$(sdir "$D/real")" ]; then _ok "H6 a real wineserver on a private prefix is gone, its server dir with it"
+        if [ "$rc" = 0 ] && ! kill -0 "$SRV" 2>/dev/null && [ ! -d "$(sdir "$D/real")" ]; then
+            SRV=   # ended and collected: its pid may be another process by now, and _stop must not signal that
+            _ok "H6 a real wineserver on a private prefix is gone, its server dir with it"
         else _fail "H6 a real wineserver: rc $rc, the server $(kill -0 "$SRV" 2>/dev/null && echo alive || echo gone), its dir $([ -d "$(sdir "$D/real")" ] && echo left || echo gone)"; fi
         _stop
         if _start; then
