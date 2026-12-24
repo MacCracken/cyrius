@@ -595,6 +595,7 @@ fn fr_texts(ar, a, prog, root): i64 {
         }
         if (regex_search_at(prog, fr_text, n, n + 1) != 0 - 1) { fr_fail("a search past the end found something"); }
         if (fr_whole == 1) { want = fr_find(root, 0, 1); }
+        if (regex_match_a(a, prog, fr_text + n, 0 - 1 - fz_below(9), 0) != 0) { fr_fail("no text has a match"); }
         ok = regex_match_a(a, prog, fr_text, n, &caps);
         if (ok < 0) { fr_fail("regex_match_a had no memory"); }
         if (ok == 1 && caps[0] != 0) { fr_fail("regex_match_a's match is not at 0"); }

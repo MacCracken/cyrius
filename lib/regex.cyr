@@ -1272,7 +1272,7 @@ public fn regex_search_a(a, prog, s, len, from, caps): i64 {
 # regex_match_a — does `prog` match s[0 .. len) from offset 0? 1 (with the groups in `caps`, as
 # regex_search_a), 0, or -2 when Allocator a refuses the scratch memory. CHANGELOG [6.7.22]
 public fn regex_match_a(a, prog, s, len, caps): i64 {
-    if (prog == 0) { return 0; }
+    if (prog == 0 || len < 0) { return 0; }        # a `$` read the byte at s, and a* matched there
     var best: i64[REGEX_MAX_SAVES];
     var r = _re_run_a(a, prog, s, len, 0, 1, &best);
     if (r == 1 && caps != 0) { memcpy(caps, &best, REGEX_MAX_SAVES * 8); }

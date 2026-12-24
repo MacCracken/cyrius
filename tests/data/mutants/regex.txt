@@ -9,6 +9,7 @@
 # none back to a {0}. E9 lets loops nest as deep as the cap does.
 # E10 and E11 refuse a repeat of nothing at all, (?:)? and (?:){2}, as until 6.8.3.
 # E12 reads \b in a class as the letter, as until 6.8.3.
+# E13 matches in a text whose length is below 0.
 # ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 
@@ -24,3 +25,4 @@ E9 lib/regex.cyr _re_loop "if (g.loops > _RE_MAX_LOOPS) { st.err = 1; return 0; 
 E10 lib/regex.cyr _re_quantify "if (k == 0) { return 0; }" => "if (k == 0) { st.err = 1; return 0; }" -> crossos/regex_empty_iteration.tcyr "(?:)?b"
 E11 lib/regex.cyr _re_quantify_braces "if (k == 0) { return 0; }" => "if (k == 0) { st.err = 1; return 0; }" -> crossos/regex_empty_iteration.tcyr "(?:){2}b"
 E12 lib/regex.cyr _re_lit "if (e == 98)  { return 8; }" => "" -> text/regex_engine.tcyr "[a\\b]\\b / b"
+E13 lib/regex.cyr - "prog == 0 || len < 0" => "prog == 0" -> crossos/regex_shared_program.tcyr "A: ... for a match at 0 too (6.8.3)"
