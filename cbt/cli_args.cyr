@@ -75,6 +75,98 @@ fn _cli_deps_spec(): i64 {
     return "--aarch64|--riscv64|--win|--agnos|--target=|--features=|--no-default-features|--local?|--no-local|--locked";
 }
 
+# ── THE TARGETS, one row for each selector (6.8.2) ──────────────────────────
+#   <as it is typed>|<what runs its output here>|<other words for it>|<build's operands>
+# What runs its output: `arch` this host when it is of that architecture, else qemu; `os` the system itself (a PE on
+# Linux through its wine entry); `cxvm`; or `-`, nothing cyrius has. Whatever asks "which targets are there" reads this
+# table: the value of --target, the two-targets rule, the error for a name that is none of them, and what each verb does
+# with the one that is named (`_cli_verb_use`). tests/gates/toolchain/cli_target_is_used_or_refused.sh walks every verb
+# over every row.
+fn _tgt_row(i): i64 {
+    if (i == 0) { return "--aarch64|arch|aarch64,arm64|<source> <output>"; }
+    if (i == 1) { return "--riscv64|arch|riscv64,rv64|<source> <output>"; }
+    if (i == 2) { return "--win|os|win,windows,pe|<source> <output>"; }
+    if (i == 3) { return "--agnos|-|agnos|<source> <output>"; }
+    if (i == 4) { return "--target=cx|cxvm|cx,cyx|<source> <output.cyx>"; }
+    if (i == 5) { return "--target=js|-|js,javascript|<file.ts> <out.js>"; }
+    if (i == 6) { return "--target=x86_64-bare-metal-elf|-|x86_64-bare-metal|<source> <output>"; }
+    if (i == 7) { return "--target=aarch64-bare-metal-elf|-|aarch64-bare-metal|<source> <output>"; }
+    return 0;
+}
+
+fn _tgt_sel(i): i64 { return _mf_vocab_field(_tgt_row(i), 0); }
+fn _tgt_runs(i): i64 { return _mf_vocab_field(_tgt_row(i), 1); }
+
+# The row of the selector `sel`, spelled as it is typed, or -1.
+fn _tgt_find(sel): i64 {
+    var i = 0;
+    while (_tgt_row(i) != 0) {
+        if (streq(_tgt_sel(i), sel) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# The row that the word `w` means, in any case of letters and with or without its dashes (`arm64`, `Windows`, `--cx`),
+# or -1. For the hint of an error alone: no such word is ever taken for the target.
+fn _tgt_by_word(w): i64 {
+    while (load8(w) == 45) { w = w + 1; }
+    var lw = _cli_dup(w, strlen(w));
+    var k = 0;
+    while (load8(lw + k) != 0) {
+        var c = load8(lw + k);
+        if (c >= 65 && c <= 90) { store8(lw + k, c + 32); }
+        k = k + 1;
+    }
+    var i = 0;
+    while (_tgt_row(i) != 0) {
+        if (_mf_syn_has(_mf_vocab_field(_tgt_row(i), 2), lw) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# The target named by the option at `i` of this command line, as its row, or -1 when that option names none.
+fn _tgt_at(i): i64 {
+    var nm = vec_get(_cli_names, i);
+    if (streq(nm, "--target") == 1) { nm = _cat2("--target=", vec_get(_cli_vals, i)); }
+    return _tgt_find(nm);
+}
+
+# 1 when the row's target is what this host's own cycc writes, so the selector changes nothing.
+fn _tgt_is_host(i): i64 {
+    if (streq(_tgt_runs(i), "arch") == 1) { return 1 - _build_is_cross(); }
+    #ifdef CYRIUS_TARGET_WIN
+    if (streq(_tgt_runs(i), "os") == 1) { return 1; }
+    #endif
+    return 0;
+}
+
+# `  for that target pass --aarch64`, when `w` is another word for one.
+fn _tgt_hint(w): i64 {
+    var r = _tgt_by_word(w);
+    if (r < 0) { return 0; }
+    _ew("  for that target pass ");
+    _ew(_tgt_sel(r));
+    _ew("\n");
+    return 0;
+}
+
+# Every target there is, as it is typed.
+fn _tgt_list(): i64 {
+    _ew("  the targets are ");
+    var i = 0;
+    while (_tgt_row(i) != 0) {
+        if (i > 0) {
+            if (_tgt_row(i + 1) == 0) { _ew(" and "); } else { _ew(", "); }
+        }
+        _ew(_tgt_sel(i));
+        i = i + 1;
+    }
+    _ew("\n");
+    return 0;
+}
+
 fn _cli_extra_spec(verb): i64 {
     if (streq(verb, "deps") == 1) { return _cli_deps_spec(); }
     if (_cli_verb_compiles(verb) == 1) { return _cli_target_spec(); }
@@ -445,6 +537,12 @@ fn _cli_usage(verb): i64 {
 }
 
 fn _cli_fail(verb, msg, tok): i64 {
+    _cli_fail_line(verb, msg, tok);
+    _cli_usage(verb);
+    return 1;
+}
+
+fn _cli_fail_line(verb, msg, tok): i64 {
     _ew("error: cyrius ");
     sys_write(STDERR_FD, verb, strlen(verb));
     _ew(": ");
@@ -452,6 +550,23 @@ fn _cli_fail(verb, msg, tok): i64 {
     _ew(" '");
     sys_write(STDERR_FD, tok, strlen(tok));
     _ew("'\n");
+    return 0;
+}
+
+# A --target that names none, or that has no name at all: which names there are, and the option that is meant when it is
+# a real target's other word (`--target=aarch64`). CHANGELOG [6.8.2]
+fn _cli_fail_target(verb, msg, tok): i64 {
+    _cli_fail_line(verb, msg, tok);
+    if (streq(msg, "unknown --target") == 1) { _tgt_hint(tok); }
+    _tgt_list();
+    _cli_usage(verb);
+    return 1;
+}
+
+# An option the verb does not declare; `--arm64` or `--cx`, on a verb that takes a target, is told how it is typed.
+fn _cli_fail_option(verb, tok): i64 {
+    _cli_fail_line(verb, "unknown option", tok);
+    if (_cli_kind_in(_cli_extra_spec(verb), "--target", 8) == 1) { _tgt_hint(tok); }
     _cli_usage(verb);
     return 1;
 }
@@ -526,10 +641,13 @@ fn _cli_parse(verb, start): i64 {
                 k = 1;
             }
         }
-        if (k < 0) { return _cli_fail(verb, "unknown option", t); }
+        if (k < 0) { return _cli_fail_option(verb, t); }
         if (k == 0 && val != 0) { return _cli_fail(verb, "option takes no value", t); }
         if (k == 1 && val == 0) {
-            if (i + 1 >= argc()) { return _cli_fail(verb, "option needs a value", t); }
+            if (i + 1 >= argc()) {
+                if (streq(t, "--target") == 1) { return _cli_fail_target(verb, "option needs a value", t); }
+                return _cli_fail(verb, "option needs a value", t);
+            }
             i = i + 1;
             val = argv(i);
         }
@@ -900,16 +1018,10 @@ fn _cli_targets_exclusive(): i64 {
     var names = vec_new();
     var i = 0;
     while (i < vec_len(_cli_names)) {
-        var nm = vec_get(_cli_names, i);
         var shown = 0;
-        if (streq(nm, "--aarch64") == 1) { if (a64_named == 1) { shown = nm; } }
-        elif (streq(nm, "--win") == 1 || streq(nm, "--agnos") == 1 || streq(nm, "--riscv64") == 1) { shown = nm; }
-        elif (streq(nm, "--target") == 1) {
-            var sb = str_builder_new();
-            str_builder_add_cstr(sb, "--target=");
-            str_builder_add_cstr(sb, vec_get(_cli_vals, i));
-            shown = str_data(str_builder_build(sb));
-        }
+        var r = _tgt_at(i);
+        if (r >= 0) { shown = _tgt_sel(r); }
+        if (shown != 0 && a64_named == 0 && streq(shown, "--aarch64") == 1) { shown = 0; }
         if (shown != 0) {
             # a bool selector may repeat (`--win --win` is one target)
             var j = 0;
@@ -944,7 +1056,7 @@ fn _cli_targets_exclusive(): i64 {
 }
 
 # The selector that named another architecture than the host's, as it was typed. For a run that is one
-# (`_build_is_cross`): soak's refusal below, the emulator's (cbt/build.cyr). CHANGELOG [6.8.2]
+# (`_build_is_cross`): the emulator's error (cbt/build.cyr). CHANGELOG [6.8.2]
 fn _cli_arch_selector(): i64 {
     if (_cli_has("--aarch64") == 1) { return "--aarch64"; }
     if (_cli_has("--riscv64") == 1) { return "--riscv64"; }
@@ -961,17 +1073,97 @@ fn _cli_host_refuses_aarch64(): i64 {
       " (build aarch64 programs on x86_64 or aarch64 Linux)\n");
 }
 
-# 6.8.2 — `cyrius soak` compiles this host's compiler with the compiler under test, RUNS the result here and
-# compares the two. With a selector that picks another compiler (`--aarch64` or `--riscv64` on x86_64 Linux) the
-# first step's output is a program of the other architecture, so the loop could only fail, every iteration, with a
-# line about the self-host. Refused by name before anything compiles; a selector that names the host's own
-# architecture changes no compiler and stays. 1 after naming it, else 0.
-fn _cli_soak_refuses_cross(): i64 {
-    if (_build_is_cross() == 0) { return 0; }
-    var sel = _cli_arch_selector();
-    _err(_cat2(_cat2("soak runs the compiler it builds, on this host, and ", sel),
-        " builds one for another architecture: run soak without it"));
+# WHAT A VERB DOES WITH THE TARGET THAT IS NAMED (6.8.2; the user, 2026-12-23: "making it work correctly for the target
+# named or fail is the target is miss named"). The target is compiled for, and run where the verb runs programs; a verb
+# that cannot do that says so by name, before anything resolves. No verb goes on for this host in silence: through 6.8.1
+# only `build` read `--target=cx` and `--target=js`, and `cyrius run --target=cx a.cyr` ran an x86_64 program.
+#   any     makes the target's output, or checks for it, and runs nothing
+#   source  works on cyrius source for the target: every one but js, which compiles no cyrius
+#   runs    runs what it builds: a target that nothing here runs is refused, with the build line that makes it
+#   host    is about this host alone: only a selector that names the host itself
+#   ark     `cyrius package` is ark's: it takes a target as it did, and still reads neither cx nor js
+# A verb with no line here is `host`: a new one takes no target until it says what it does with one.
+fn _cli_verb_use(verb): i64 {
+    if (streq(verb, "build") == 1 || streq(verb, "check") == 1) { return "any"; }
+    if (streq(verb, "capacity") == 1 || streq(verb, "distlib") == 1) { return "source"; }
+    if (streq(verb, "publish") == 1 || streq(verb, "deps") == 1) { return "source"; }
+    if (streq(verb, "run") == 1 || streq(verb, "test") == 1 || streq(verb, "bench") == 1) { return "runs"; }
+    if (streq(verb, "fuzz") == 1 || streq(verb, "smoke") == 1 || streq(verb, "doctest") == 1) { return "runs"; }
+    if (streq(verb, "audit") == 1 && _cli_has("--internal") == 0) { return "runs"; }
+    if (streq(verb, "package") == 1) { return "ark"; }
+    return "host";
+}
+
+# 1 after naming why `verb` does not take the target of row `r`, else 0.
+fn _cli_verb_refuses(verb, r): i64 {
+    var does = _cli_verb_use(verb);
+    if (streq(does, "any") == 1 || streq(does, "ark") == 1) { return 0; }
+    var sel = _tgt_sel(r);
+    var sb = str_builder_new();
+    if (streq(does, "host") == 1) {
+        if (_tgt_is_host(r) == 1) { return 0; }
+        if (streq(verb, "soak") == 1) {
+            str_builder_add_cstr(sb, "soak runs the compiler it builds, on this host, and ");
+            str_builder_add_cstr(sb, sel);
+            str_builder_add_cstr(sb, " builds one for another target: run soak without it");
+        } else {
+            str_builder_add_cstr(sb, verb);
+            if (streq(verb, "audit") == 1) { str_builder_add_cstr(sb, " --internal"); }
+            str_builder_add_cstr(sb, " builds and runs for this host, and ");
+            str_builder_add_cstr(sb, sel);
+            str_builder_add_cstr(sb, " names another target: run it without that");
+        }
+        _err(str_data(str_builder_build(sb)));
+        return 1;
+    }
+    str_builder_add_cstr(sb, verb);
+    if (streq(does, "runs") == 1) {
+        if (streq(_tgt_runs(r), "-") == 0) { return 0; }
+        str_builder_add_cstr(sb, ": cyrius has nothing that runs what ");
+        str_builder_add_cstr(sb, sel);
+        str_builder_add_cstr(sb, " builds. To build it: cyrius build ");
+    } else {
+        if (streq(sel, "--target=js") == 0) { return 0; }
+        str_builder_add_cstr(sb, " works on cyrius source, and --target=js turns TypeScript into JavaScript: ");
+        str_builder_add_cstr(sb, "cyrius build ");
+    }
+    str_builder_add_cstr(sb, sel);
+    str_builder_add_cstr(sb, " ");
+    str_builder_add_cstr(sb, _mf_vocab_field(_tgt_row(r), 3));
+    _err(str_data(str_builder_build(sb)));
     return 1;
+}
+
+# Every target on the command line against the verb: 1 after naming the first it does not take, else 0.
+fn _cli_target_refused(verb): i64 {
+    var i = 0;
+    while (i < vec_len(_cli_names)) {
+        var r = _tgt_at(i);
+        if (r >= 0) { if (_cli_verb_refuses(verb, r) == 1) { return 1; } }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# `cyrius run x.cyx`: the file is bytecode already, so a selector that names another target than cx (or than this host)
+# asks for a program it is not. 1 after naming it, else 0.
+fn _cli_cyx_refuses_target(source): i64 {
+    var i = 0;
+    while (i < vec_len(_cli_names)) {
+        var r = _tgt_at(i);
+        i = i + 1;
+        if (r < 0) { continue; }
+        if (streq(_tgt_runs(r), "cxvm") == 1 || _tgt_is_host(r) == 1) { continue; }
+        var sb = str_builder_new();
+        str_builder_add_cstr(sb, "run: ");
+        str_builder_add_cstr(sb, source);
+        str_builder_add_cstr(sb, " is cx bytecode, and ");
+        str_builder_add_cstr(sb, _tgt_sel(r));
+        str_builder_add_cstr(sb, " names another target: run it without that");
+        _err(str_data(str_builder_build(sb)));
+        return 1;
+    }
+    return 0;
 }
 
 fn _cli_apply_target(verb): i64 {
@@ -985,8 +1177,10 @@ fn _cli_apply_target(verb): i64 {
     if (_cli_has("--features") == 1) { _cli_features = _cli_features_all(); }
     var tgt = _cli_val("--target");
     if (tgt != 0) {
-        if (streq(tgt, "js") == 1) { _js_target = 1; }
-        elif (streq(tgt, "cx") == 1) { _cx_target = 1; }
+        if (_tgt_find(_cat2("--target=", tgt)) < 0) { return _cli_fail_target(verb, "unknown --target", tgt); }
+        var reads = 1 - streq(verb, "package");     # ark's verb never read js or cx (`_cli_verb_use`)
+        if (streq(tgt, "js") == 1) { _js_target = reads; }
+        elif (streq(tgt, "cx") == 1) { _cx_target = reads; }
         elif (streq(tgt, "x86_64-bare-metal-elf") == 1) { _baremetal_target = 1; _skip_deps = 1; }
         elif (streq(tgt, "aarch64-bare-metal-elf") == 1) {
             set_arch(ARCH_AARCH64);
@@ -994,11 +1188,14 @@ fn _cli_apply_target(verb): i64 {
             _baremetal_aa = 1;
             _skip_deps = 1;
         }
-        else { return _cli_fail(verb, "unknown --target", tgt); }
     }
     if (_cli_targets_exclusive() != 0) { return 1; }
     if (_cli_host_refuses_aarch64() != 0) { return 1; }
-    if (streq(verb, "soak") == 1) { if (_cli_soak_refuses_cross() != 0) { return 1; } }
+    if (_cli_target_refused(verb) != 0) { return 1; }
+    if (_poison_mode == 1 && _cx_target == 1) {
+        _err("fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host");
+        return 1;
+    }
     # THE check of every -D value, for every verb: the later reads (cbt/manifest.cyr) take the same list
     var defs = _cli_values("-D");
     if (_cfg_defines_ok(defs, "-D") != 0) { return 1; }

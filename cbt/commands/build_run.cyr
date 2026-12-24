@@ -274,6 +274,7 @@ fn cmd_run(source, args): i64 {
     # cxvm read the .cyx from its own stdin, a guest had no arguments, and `cyrius run p.cyx a` was refused.
     # CHANGELOG [6.8.2]
     if (str_ends_with(str_from(source), str_from(".cyx")) == 1) {
+        if (_cli_cyx_refuses_target(source) == 1) { return 1; }
         if (_dry_run == 1) {
             _ow("dry-run: run-cx ");
             sys_write(STDOUT_FD, source, strlen(source));

@@ -7738,6 +7738,7 @@ cyrius test a.tcyr b.tcyr -D FEATURE     # 1..N files; -D/-DNAME reaches test/ru
 cyrius test tests/tcyr/crossos           # a directory: every .tcyr under it, recursive (6.7.6)
 cyrius run src/main.cyr host 443         # compile + run; everything AFTER the source is the program's argv (v6.6.5)
 cyrius run --riscv64 src/main.cyr        # for riscv64 (6.8.2) or --aarch64, under /usr/bin/qemu-<arch> (or qemu-<arch>-static); test, bench, fuzz, smoke, doctest too
+cyrius run --target=cx src/main.cyr host 443   # compiled to cx bytecode and run in cxvm (6.8.2); test, bench, fuzz, smoke, doctest, check too
 cyrius run prog.cyx host 443             # run cx bytecode in cxvm: its arguments and stdin are the program's (6.8.2)
 cyrius lint|fmt|doc a.cyr b.cyr          # 1..N files, every one processed (v6.6.5)
 cyrius bench [path|dir]                  # discover + run *.bcyr (recursive; v6.5.7)
@@ -7766,8 +7767,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > owns the host → fork mapping — `main.cyr` / `main_aarch64_native.cyr` / `main_riscv64.cyr` (6.8.2) /
 > `main_aarch64_macho.cyr` / `main_x86_macho.cyr` / `main_win.cyr` — and a missing fork is
 > refused by name rather than substituted. `soak` RUNS the compiler it builds, so a selector of another
-> architecture (`cyrius soak --aarch64` on x86_64) is refused by name before anything compiles (6.8.2; it
-> failed every iteration, naming the self-host). Pinned by
+> target (`cyrius soak --aarch64` on x86_64, `--target=cx` on every host) is refused by name before anything
+> compiles (6.8.2; it failed every iteration, naming the self-host, or looped over this host's compiler). Pinned by
 > `tests/gates/toolchain/self_host_src_per_target.sh`. See CHANGELOG [6.6.6] [6.8.2].
 >
 > ⚠ **`capacity` with no argument asks the same question** (v6.6.6). It used to default to
@@ -12108,6 +12109,39 @@ what the `--target` alone does (decision D20). Through 6.7.11 a combination sile
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
 
+**The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2):
+
+| verb | with a target |
+|---|---|
+| `build` | makes its output, for every target |
+| `check` | gives the verdict of the target's own compiler: `cycc_cx`'s for `--target=cx`, the TypeScript front end's for `--target=js` |
+| `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` | runs what it builds: `--aarch64` and `--riscv64` under qemu, `--win` through the system's wine entry, `--target=cx` in `cxvm`. Arguments, stdin, the exit code, the deadline and the report are the verb's own. cyrius has nothing that runs `--target=js`, `--agnos` or a bare-metal image, so there the verb is refused, with the `cyrius build` line that makes one |
+| `capacity`, `distlib`, `publish`, `deps` | works for the target; `--target=js` compiles no cyrius and is refused |
+| `soak`, `audit --internal` | is about this host: only a selector that names the host itself |
+| every other verb | takes no target: `unknown option` |
+
+```text
+error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
+error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
+error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
+error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
+```
+
+Through 6.8.1 only `build` read `--target=cx` and `--target=js`: `cyrius run --target=cx a.cyr` ran a program of this
+host, and `cyrius check --target=cx` gave `cycc`'s verdict. `run --agnos` and a bare-metal `run` started the image on
+Linux, whose system calls have other numbers; `capacity` measured a compile for this host with `--win`, `--agnos` or a
+bare-metal target too. `--target=cx` needs `cycc_cx` and `cxvm`: every release has both beside the CLI, a cyrius checkout
+builds them on first use, and a missing one is named before anything is compiled.
+
+A name that is no target stops the command and lists the ones there are; another word for one is told the option that is
+meant (`--target=aarch64`, `--target=win`, `--target=CX`, `--cx`):
+
+```text
+error: cyrius build: unknown --target 'aarch64'
+  for that target pass --aarch64
+  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf and --target=aarch64-bare-metal-elf
+```
+
 The compiler takes ONE output format from its own environment by the same rule. `CYRIUS_TARGET_WIN=1`
 (and `CYRIUS_TARGET_EFI=1`: the two together are one UEFI PE), `CYRIUS_MACHO=1` and
 `CYRIUS_TARGET_AGNOS=1` name three formats, and since 6.7.21 two of them named at once are refused
@@ -13887,6 +13921,7 @@ cycc --emit-js app.tsx                  # JS → stdout
 
 # Via the build CLI
 cyrius build --target=js app.tsx app.js # every POSIX host; refused BY NAME on Windows (6.7.15)
+cyrius check --target=js app.tsx        # the same front end's verdict, no file written (6.8.2)
 ```
 
 ### Type Stripping

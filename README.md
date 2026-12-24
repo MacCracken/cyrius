@@ -198,11 +198,11 @@ Re-derived at 6.7.21 from the heap map in `src/main.cyr` (the authority): identi
 ## Build Tool (cyrius)
 
 ```
-Build & run:             build [--aarch64|--win|--agnos] [--no-deps] [--pie] [--dce] [--bounds] [--features <list>]
+Build & run:             build [--aarch64|--riscv64|--win|--agnos|--target=<v>] [--no-deps] [--pie] [--dce] [--bounds] [--features <list>]
                                [-D NAME]... [--print-config] [<src> [<out>]]  (default: [build] entry / output)
                          ([--strict] / [build] strict: cycc --strict, one public fn defined in two files is an
                           error naming both; by default a warning, the last definition wins — 6.7.19)
-                         run [--bounds] <src.cyr> [args...], check, clean
+                         run [--aarch64|--riscv64|--target=cx] [--bounds] <src.cyr> [args...], check, clean
 Test:                    test [--bounds] [file.tcyr|dir]... (a dir is walked recursively; none: the whole suite),
                          bench, fuzz, doctest, smoke, soak [N],
                          coverage [--full] [--min <pct>] [--programs <glob>] [--per-entry] [--exec[=<glob>]]

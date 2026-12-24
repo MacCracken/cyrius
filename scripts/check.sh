@@ -2993,6 +2993,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyrdoc_doc_block.sh"
 # `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); the consistent pair
 # `--aarch64 --target=aarch64-bare-metal-elf` builds as the --target alone; each single unchanged.
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
+# 6.8.2 — the target that is named is the one a verb compiles for and runs, or the verb refuses it by name: `--target=cx`
+# and `--target=js` were read by `build` alone, so `cyrius run --target=cx a.cyr` ran an x86_64 program and
+# `cyrius check --target=cx` gave cycc's verdict. Every verb over every row of the CLI's own target table.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_target_is_used_or_refused.sh"
 # 6.8.2 — `cyrius --riscv64` on x86_64 Linux: build, run, test and the other verbs write and run riscv64 programs, a dep's
 # `target = "riscv64"` is read (an x86_64 dep was taken for every architecture but aarch64), and a missing compiler or
 # qemu is named: `cyrius run --aarch64` without qemu exited 127 and printed nothing.

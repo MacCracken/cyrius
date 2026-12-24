@@ -1396,7 +1396,7 @@ fn _build_arch(): i64 {
 fn _build_is_cross(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     #ifdef CYRIUS_ARCH_AARCH64
-    return 0;     # `_arch` is ARCH_AARCH64 here with no selector given
+    return _arch != ARCH_AARCH64;     # it is ARCH_AARCH64 here with no selector given
     #endif
     #endif
     return _build_arch() != _host_arch();

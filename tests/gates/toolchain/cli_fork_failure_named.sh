@@ -66,7 +66,7 @@
 # mutant: capacity_cc_unnamed cbt/commands/capacity.cyr cmd_capacity "    if (_exec_named() == 1) { _cbt_scratch_drop(tmperr); return 1; }" => "" -> "axis 7b: capacity:"
 # mutant: self_cc_unnamed cbt/pulsar.cyr _pulsar_raw_compile "    if (_exec_named() == 1) { _cbt_scratch_drop(tmp); _raw_last_how = 7; return 1; }\n" => "" -> "axis 7b: self:"
 # mutant: pinned_unnamed cbt/cyrius.cyr _try_redirect_to_pinned "    _exec_say(0 - rrc);" => "" -> "axis 7b: the pinned toolchain:"
-# mutant: site_unhanded cbt/commands/capacity.cyr cmd_capacity "_exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0)));" => "sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0));" -> "axis 7c"
+# mutant: site_unhanded cbt/commands/capacity.cyr cmd_capacity "_exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, strip)));" => "sys_execve(cc, &cc_argv, _cc_child_envp(inj, strip));" -> "axis 7c"
 # mutant: lsp_silent programs/cyrius-lsp.cyr _lsp_fork_failed "log_msg(str_data(str_builder_build(sb)));" => "" -> "axis 3: the raw-cycc diagnostics spawn did not log"
 # mutant: lsp_exec_silent programs/cyrius-lsp.cyr _lsp_reap "    log_msg(str_data(str_builder_build(sb)));\n" => "" -> "axis 3: a checker that is no program is not logged"
 # CHANGELOG [6.7.22]

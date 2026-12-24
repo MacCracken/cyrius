@@ -8,9 +8,10 @@
 #       with the correct exit code;
 #   (2) a float program hard-errors (the A5 EMIT_FLOAT_LIT footgun guard).
 #   (7) 6.7.21: --pie / --bounds / --strict reach cycc_cx as they reach cycc.
-#   (8) 6.8.2: with no cxvm installed, `run --aarch64 x.cyx` builds it with this host's cycc: cxvm runs here,
-#       whatever the selector says. It was built by cycc_aarch64, did not start, and stayed in build/.
-# mutant: cxvm_cross cbt/build.cyr _ensure_cxvm "var cc = _cc_default();" => "var cc = current_cc();" -> "run --aarch64 of a .cyx"
+#   (8) 6.8.2: with no cxvm installed, `run --target=cx x.cyx` builds it with this host's cycc: cxvm runs here,
+#       whatever the selector says. `run --aarch64 x.cyx` had it built by cycc_aarch64: it did not start, and stayed in
+#       build/ (that command is refused by name now: cli_target_is_used_or_refused.sh X1).
+# mutant: cxvm_cross cbt/build.cyr _ensure_cxvm "var cc = _cc_default();" => "var cc = current_cc();" -> "run --target=cx of a .cyx"
 #   (9) 6.8.2: `build --target=cx` compiles what `build` does: an include beside the source, [build] defines / modules,
 #       a -D, [embed], the package version and the [deps] includes. cycc_cx got the bare file, so each was missing.
 #       A dep's `target = "cx"` is read, and the host's `x86_64` and `linux` ones are not cx's.
@@ -116,14 +117,12 @@ rc=0; ( cd "$T/st" && "$CYR" build --target=cx d.cyr d0.cyx ) > "$T/st0.out" 2>&
 
 # (8) 6.8.2: an install with no cxvm, in a checkout: `cyrius run x.cyx` builds it there first.
 mkdir -p "$T/nox/bin" "$T/jit"
-cp "$T/bin/cycc" "$T/bin/cyrius" "$T/nox/bin/"
-( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$T/nox/bin/cycc_aarch64" 2>/dev/null ) && chmod +x "$T/nox/bin/cycc_aarch64" \
-    || { echo "FAIL: cycc_aarch64 build"; exit 1; }
+cp "$T/bin/cycc" "$T/bin/cyrius" "$T/bin/cycc_cx" "$T/nox/bin/"
 ln -s "$ROOT/lib" "$ROOT/src" "$ROOT/programs" "$T/jit/"
-rc=0; ( cd "$T/jit" && CYRIUS_HOME="$T/nox" "$T/nox/bin/cyrius" run --aarch64 "$T/i.cyx" ) > "$T/jit.out" 2>&1 || rc=$?
+rc=0; ( cd "$T/jit" && CYRIUS_HOME="$T/nox" "$T/nox/bin/cyrius" run --target=cx "$T/i.cyx" ) > "$T/jit.out" 2>&1 || rc=$?
 m=$(od -An -tx1 -j18 -N2 "$T/jit/build/cxvm" 2>/dev/null | tr -d ' \n') || true
 { [ "$rc" = 33 ] && [ "$m" = "$(od -An -tx1 -j18 -N2 "$T/bin/cxvm" | tr -d ' \n')" ]; } \
-    || { echo "FAIL: run --aarch64 of a .cyx with no cxvm yet: rc $rc (want 33), a cxvm of e_machine '$m' built (want this host's): $(grep -m1 error "$T/jit.out" || true)"; exit 1; }
+    || { echo "FAIL: run --target=cx of a .cyx with no cxvm yet: rc $rc (want 33), a cxvm of e_machine '$m' built (want this host's): $(grep -m1 error "$T/jit.out" || true)"; exit 1; }
 
 # (9) 6.8.2: a project. 1 the include beside the source, 2 [build] defines, 4 [build] modules, 8 [embed], 16 the version,
 # 32 a [deps] stdlib include, 64 the -D (which stands in for the manifest's defines, so 2 goes).

@@ -29,8 +29,8 @@
 # mutant: qemu_unchecked cbt/build.cyr _run_emulator "    emu = _cat2(emu, \"-static\");\n    if (file_exists(emu) == 1) { return emu; }\n" => "    return emu;\n" -> "E1"
 # mutant: qemu_silent cbt/build.cyr _run_emulator "    _err(_cat2(" => "    strlen(_cat2(" -> "E1"
 # mutant: no_static_name cbt/build.cyr _run_emulator "emu = _cat2(emu, \"-static\");" => "emu = _cat2(emu, \"-none\");" -> "E5"
-# mutant: not_exclusive cbt/cli_args.cyr _cli_targets_exclusive " || streq(nm, \"--riscv64\") == 1" => "" -> "X1"
-# mutant: soak_cross cbt/cli_args.cyr _cli_apply_target "if (_cli_soak_refuses_cross() != 0) { return 1; }" => "" -> "S1"
+# mutant: not_exclusive cbt/cli_args.cyr _tgt_row "    if (i == 1) { return \"--riscv64|" => "    if (i == 1) { return \"--rv64|" -> "X1"
+# mutant: soak_cross cbt/cli_args.cyr _cli_verb_refuses "    if (streq(does, \"host\") == 1) {\n        if (_tgt_is_host(r) == 1) { return 0; }\n" => "    if (streq(does, \"host\") == 1) {\n        return 0;\n" -> "S1"
 # mutant: label cbt/core.cyr arch_name "if (a == ARCH_RISCV64) { return \"riscv64\"; }" => "" -> "B1"
 # mutant: capacity_no_cc cbt/commands/capacity.cyr cmd_capacity "    if (file_exists(cc) == 0) { _err_ctx(\"compiler not found\", cc); return 1; }\n" => "" -> "M3"
 set -eu
@@ -212,7 +212,7 @@ echo "soak:"
 soak() { # <row> <selector>
     cy soak 1 "$2"
     is "$1 soak $2: refused before anything compiles" "1 1 0" \
-        "$RC $(grep -cxF "error: soak runs the compiler it builds, on this host, and $2 builds one for another architecture: run soak without it" "$T/err" || true) $(wc -c < "$T/out" | tr -d ' ')"
+        "$RC $(grep -cxF "error: soak runs the compiler it builds, on this host, and $2 builds one for another target: run soak without it" "$T/err" || true) $(wc -c < "$T/out" | tr -d ' ')"
 }
 soak S1 --riscv64
 soak S2 --aarch64
