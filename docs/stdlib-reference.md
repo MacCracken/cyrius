@@ -883,9 +883,9 @@ instead of overflowing the request buffer (CYRIUS-2026-0010).
 
 ### dynlib.cyr
 
-Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, riscv64, agnos and Windows
-`dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall — on Windows the loader's body is compiled out,
-so a PE build that links the file warns at nothing (6.7.20).
+Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 Linux only: on aarch64, riscv64, macOS, agnos and Windows
+`dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall (Intel macOS since 6.8.3: `dynlib_open` loaded an ELF
+file there) — on Windows the loader's body is compiled out, so a PE build that links the file warns at nothing (6.7.20).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

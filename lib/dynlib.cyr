@@ -1186,6 +1186,11 @@ fn dynlib_open(path): i64 {
     # handed back a handle (measured under qemu). CHANGELOG [6.6.4]
     return 0;
     #endif
+    # Intel macOS: an x86_64 host and no ELF one. It loaded an ELF library all the same, whose code then made
+    # Linux system calls, with the file's size read from another field of Darwin's stat. CHANGELOG [6.8.3]
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0;
+    #endif
     # Windows: an ELF .so loader has no meaning on PE — 0 ("not found"), the body compiled out. Its
     # raw fstat (5) has no PE route, so it warned in every PE build that linked this file (sandhi's
     # TLS path does) and answered -38 — this returned 0 there already. CHANGELOG [6.7.20]

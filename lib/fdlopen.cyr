@@ -600,6 +600,10 @@ fn _fdlopen_mmap_elf_v(path, out_info, verify): i64 {
     # proceed into x86-only code. CHANGELOG [6.6.4]
     return 0 - 1;
     #endif
+    # Declined on Intel macOS, as dynlib_open is: it is an x86_64 host and no ELF one. CHANGELOG [6.8.3]
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 1;
+    #endif
     # Declined on Windows, the body compiled out: its raw fstat (5) has no PE route (it warned in
     # every PE build and answered -38, so this returned -1 there too). CHANGELOG [6.7.20]
     #ifdef CYRIUS_TARGET_WIN
