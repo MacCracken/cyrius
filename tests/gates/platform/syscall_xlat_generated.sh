@@ -54,6 +54,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: syscall_xlat_generated: no compiler at $CC"; exit 1; }
+[ -x "$ROOT/build/cyrius" ] || { echo "FAIL: syscall_xlat_generated: build/cyrius missing"; exit 1; }   # axis 1 builds with it
 . "$ROOT/tests/gates/syscall_rows.inc"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_xlat_generated: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
