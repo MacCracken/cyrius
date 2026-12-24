@@ -313,12 +313,15 @@ fn _rh_conf_rows(): i64 {
 # R. The file is a FIFO whose writer, a forked child, has written half of a line when the reader's next read fails:
 # SIGALRM ends it with EINTR, the one read error a test can order everywhere. The scan took it for the end of the file
 # and judged "10.4.4.4 half", so a name of which the line holds only the beginning got its address. CHANGELOG [6.8.3]
+# The writer sends the signal every 50 ms until this process has its answer. One signal, sent once, was spent before
+# a slow reader (an emulator beside other jobs) was back in read(): the writer then left, and R1 saw a true end.
 fn _rh_read_error_rows(): i64 {
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS
     test_group("6.8.3 — R: a read that fails drops the half line in hand");
     assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
     var path = test_scratch("cy683_fifo");
+    var me = sys_getpid();
     var cut = 1;
     while (cut >= 0) {
         xunlink(path);
@@ -327,14 +330,16 @@ fn _rh_read_error_rows(): i64 {
         if (kid == 0) {
             var fd = sys_open(path, O_WRONLY, 0);
             sys_write(fd, "10.4.4.4 half", 13);
-            _si_nap(150);
-            if (cut == 1) { sys_kill(sys_getppid(), 14); _si_nap(150); }
+            if (cut == 0) { _si_nap(150); }
+            var t = 0;
+            while (cut == 1 && t < 600 && sys_getppid() == me) { _si_nap(50); sys_kill(me, 14); t = t + 1; }
             sys_exit(0);
         }
         assert(kid > 0, "fork");
         if (kid < 0) { cut = 0; }
         else {
             var got = net_hosts_ipv4(path, "half");
+            if (cut == 1) { sys_kill(kid, 9); }
             if (cut == 1) { assert_eq(got, 0 - 1, "R1 a line cut by a failed read is no line"); }
             else { assert_eq(got, _rh_ip(10, 4, 4, 4), "R2 the same bytes at the end of the file are its last line"); }
             _si_reap(kid);
