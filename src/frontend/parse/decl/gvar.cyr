@@ -456,8 +456,13 @@ fn _gv_defer(S, sti, packed): i64 {
 # stepped to the `;` of the first statement, so f1 and f2 were never registered or parsed and their errors never
 # reported, and `var h = zz;` after it was no entry of its own. The replay reports the `;` there. `sti` is the entry's
 # own `var`. CHANGELOG [6.7.17]
+# ⛔ 6.8.2 — AND IN THE INITIALIZER'S OWN `{ }`, a struct literal's or an array's list (`_gv_own_brace`), a `;` or
+# such a declaration is no more valid than in parens (a closure among the elements is one level deeper): `var g = P {
+# 1, 2 ;` ran on through the next struct, which was then "not inside a block", and past every error down to a stray
+# `}`; when that struct was P itself, the missing `}` was not reported at all. CHANGELOG [6.8.2]
 fn _skip_gvar_decl(S, sti): i64 {
     var bd = 0;
+    if (_gv_own_brace(S, sti) >= 0) { bd = 0 - 1; }
     var go = 1;
     while (go == 1) {
         var t = PEEKT(S);
@@ -469,6 +474,29 @@ fn _skip_gvar_decl(S, sti): i64 {
         elif (t == 5) { if (bd <= 0) { go = 0; } }
     }
     return 0;
+}
+# The `{` of the zone `var` entry from token `sti` that is its initializer's own: an array's list, or a struct
+# literal in any `(`s; -1 when it has none.
+fn _gv_own_brace(S, sti): i64 {
+    var k = sti + 1;
+    var t = TOKTYP(S, k);
+    while (t != 4) {
+        if (t == 5 || t == 12 || t == 13 || t == 14) { return 0 - 1; }
+        k = k + 1;
+        t = TOKTYP(S, k);
+    }
+    k = k + 1;
+    if (TOKTYP(S, k) == 13) { return k; }
+    while (TOKTYP(S, k) == 10) { k = k + 1; }
+    return _slit_brace(S, k);
+}
+# 1 = token `i`, directly in the own `{` of the entry from token `sti`, ends that entry (`_skip_gvar_decl`'s two tests).
+fn _gv_own_end(S, i, sti): i64 {
+    var t = TOKTYP(S, i);
+    if (t == 5) { return 1; }
+    if (t != 3) { if (t < 32) { return 0; } }
+    STI(S, i);
+    return _gv_entry_cut(S, sti);
 }
 # 1 = the cursor, at depth 0 in the zone `var` entry from token `sti` (or a const's, `_cst_skip_decl`), ends it: a
 # declaration keyword that begins a later line than the token before it — fn (not a `*fn(` type's), async fn, var,

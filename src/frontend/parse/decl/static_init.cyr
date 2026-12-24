@@ -345,6 +345,7 @@ fn _gai_val(S, ti, k, eb): i64 {
     STI(S, sv);
     if (_ce_err == 1) { _panic = 0; _gai_ok = 2; return 0; }
     var et = TOKTYP(S, e);
+    if (et == 5 || et == 12) { _gai_ok = 2; return 0; }   # 6.8.2: the list has no `}`: said by `_gai_walk`
     if (et != 31) { if (et != 14) { _gai_ok = 0; return 0; } }
     if (kk == 2) { _gai_ok = 0; return 0; }
     if (_gai_isbool == 1) { if (kk != 3) { _gai_ok = 3; return 0; } }

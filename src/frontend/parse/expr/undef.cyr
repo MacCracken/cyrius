@@ -22,15 +22,43 @@ fn _slit_stray(S, noff): i64 {
     if (o < 0) { o = _slit_undecl(S, ti, noff); rf = 2; }   # 6.7.16: a name that is nothing, reported once
     if (o < 0) { return 0; }
     _slit_beg = ti;
-    if (rf == 0) { if (_slit_open_wrap(S, ti, o) == 0) { _slit_err(S, ti, o); } }   # 6.7.15: an unclosed wrap's `)`
+    var e = _slit_semi(S, o);   # 6.8.2
+    if (rf == 0) { if (_slit_unclosed(S, ti, e) == 0) {
+            if (_slit_open_wrap(S, ti, o) == 0) { _slit_err(S, ti, o); }   # 6.7.15: an unclosed wrap's `)`
+        } }
     if (rf == 1) { _ann_refd_mark(S, _slit_decl_name(S, ti - 1)); }   # 6.7.15: `var q = Q { .. };` — q's uses too
-    STI(S, _slit_close(S, o) + 1);
+    if (e < 0) { e = _slit_close(S, o) + 1; }
+    STI(S, e);
     _slit_tail(S);
     _slit_end = GTI(S);
     EMOVI(S, 0);
     SESTYPE(S, 0);
     _cfo = 0;
     _asg_tup_refd = 1;   # and the statement's typed-pointer warning is not given about it
+    return 1;
+}
+# The `;` that stands directly in the `{` at token `o`, which is then not closed (a closure among the elements is one
+# level deeper), or -1. The literal was stepped to a `}` further down, or to the end of the file. CHANGELOG [6.8.2]
+fn _slit_semi(S, o): i64 {
+    var c = _slit_close(S, o);
+    var d = 0;
+    while (o < c) {
+        var t = TOKTYP(S, o);
+        if (t == 13) { d = d + 1; }
+        if (t == 14) { d = d - 1; }
+        if (t == 5) { if (d == 1) { return o; } }
+        o = o + 1;
+    }
+    return 0 - 1;
+}
+# 1 = the literal at name `ti`, its `{` unclosed before the `;` at token `e` (-1: it is not), is a `var` declaration's
+# initializer in parentheses, `var t = (P { 5, 6 ;`: the missing `}` is its one error, at the `;`. CHANGELOG [6.8.2]
+fn _slit_unclosed(S, ti, e): i64 {
+    if (e < 0) { return 0; }
+    while (TOKTYP(S, ti - 1) == 10) { ti = ti - 1; }
+    if (_slit_decl_eq(S, ti - 1) == 0) { return 0; }
+    STI(S, e);
+    ERR_EXPECT(S, 14);
     return 1;
 }
 # ⛔ 6.7.16 — `Q { 1 }` WHERE Q IS NOTHING (no variable, struct or fn): "undefined variable 'Q'" and then the `{` — "expected
@@ -92,7 +120,7 @@ fn _slit_ann_said(S, eq, noff): i64 {
 }
 # 1 = the literal at name `ti` (its `{` the token `o`) is a `var` declaration's whole initializer in an UNCLOSED
 # wrap: `var t: P = (P { 5, 6 };` — only `(`s back to the declaration's `=` (`_slit_decl_eq`), fewer `)`s than
-# them after the `}`, then the `;`. The wrap's missing `)` ("expected ')', got ';'") is its one error: a balanced
+# them after the `}` (or, 6.8.2, more), then the `;`. The wrap's `)` ("expected ')', got ';'") is its one error: a balanced
 # wrap is the initializer (6.7.14's D12 (a), `_slit_wrap_k`), so the literal broke no rule. A literal that is an
 # operand (`var t = (P { 5 } + 1;`) or an assignment's (`t = (P { 5 };`) keeps the refusal. Reads tokens only.
 # CHANGELOG [6.7.15]
@@ -107,7 +135,7 @@ fn _slit_open_wrap(S, ti, o): i64 {
     var e = _slit_close(S, o) + 1;
     var j = 0;
     while (TOKTYP(S, e + j) == 11) { j = j + 1; }
-    if (j >= k) { return 0; }
+    if (j == k) { return 0; }   # 6.8.2: not `>=`: a `)` too many is "expected ';', got ')'", no rule of the literal's
     if (TOKTYP(S, e + j) != 5) { return 0; }
     return 1;
 }

@@ -78,6 +78,13 @@
 #       statement's error after it is reported; K3 an unclosed literal ending at its `;` (CT4) — the `}` after it is
 #       the fn's
 #
+#   U   6.8.2: a zone entry's own `{` with no `}` before its `;` - a struct literal's (U1), one above its struct (U2: the
+#       missing `}` itself was not reported), named (U3), generic (U4), in parentheses (U5: "a struct literal is an
+#       initializer", then the end of the file), with a closure among its elements (U6), an array's list (U7: its last
+#       element "must be constants" besides; U8 after the first statement); U9 no `;` either, a declaration below; the
+#       struct below was "not inside a block" and later errors were lost. U10 a wrapped one in a fn; U11 a `)` too many
+#       after a wrapped literal; U12 the control, valid initializers over several lines
+#
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
 # fn: "unexpected ';'" / "unexpected number 4", "return outside a fn body"). `_resync_close` without its own-`;`
@@ -100,6 +107,14 @@
 # On e3d59ddc1 (before ZR1 held the parse's diagnostics) RED: S3 Z1-Z7 on every leg (the replay's line last).
 # On 5eb78a987 (6.7.17's cut at any attribute, `_gv_attr_heads` answering 1) RED: ZB1-ZB4 ZB7 on every leg (the
 # second error at the stray tail); ZB5 ZB6 green.
+#
+# mutant: own_brace_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (_gv_own_brace(S, sti) >= 0) { bd = 0 - 1; }" => "" -> "U2 "
+# mutant: walk_stays_in src/frontend/parse/fn/def.cyr _dl_inner_fill "{ own = 1; }" => "{ }" -> "U1 "
+# mutant: walk_no_keyword src/frontend/parse/decl/gvar.cyr _gv_own_end "return _gv_entry_cut(S, sti);" => "return 0;" -> "U9 "
+# mutant: element_said_too src/frontend/parse/decl/static_init.cyr _gai_val "if (et == 5 || et == 12) { _gai_ok = 2; return 0; }" => "" -> "U7 "
+# mutant: wrap_blames_literal src/frontend/parse/expr/undef.cyr _slit_stray "if (_slit_unclosed(S, ti, e) == 0) {" => "if (1 == 1) {" -> "U5 "
+# mutant: stray_runs_on src/frontend/parse/expr/undef.cyr _slit_semi "if (t == 5) { if (d == 1) { return o; } }" => "" -> "U5 "
+# mutant: paren_blames_literal src/frontend/parse/expr/undef.cyr _slit_open_wrap "if (j == k) { return 0; }" => "if (j >= k) { return 0; }" -> "U11 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -747,8 +762,89 @@ syscall(60, run() + g());
 ' "error:<source>:2:33: expected '}', got ';'
 error:<source>:3:22: $UZ"
 
-# The corpus floor: 79 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 316 ] || bad "floor: $((pass + fail)) row-legs ran (floor 316) - rows or legs were lost"
+# ---- U: a zone entry's own `{` with no `}` before its `;` (`_gv_own_brace`, src/frontend/parse/decl/gvar.cyr)
+UF='struct P { a; b; c; }
+'
+UT='struct Q { a; }
+fn g(): i64 { return zz; }
+enum E { A; }
+var q: Q = Q { 1 };
+syscall(60, g() + q.a + A);
+'
+row U1 "a struct literal" "${UF}var p = P { 1, 2, 3 ;
+${UT}" "error:<source>:2:21: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U2 "a struct literal above its struct" "var p = P { 1, 2, 3 ;
+${UF}${UT}" "error:<source>:1:21: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U3 "the named form" "${UF}var p: P = P { a: 1, b: 2, c: 3 ;
+${UT}" "error:<source>:2:33: expected identifier, got ';'
+error:<source>:4:22: $UZ"
+row U4 "a generic's" "struct Bx<T> { v: T; n; }
+var p = Bx<i64> { 1, 2 ;
+${UT}" "error:<source>:2:24: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U5 "in parentheses" "${UF}var p = ((P { 1, 2, 3 ;
+${UT}" "error:<source>:2:23: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U6 "a closure among the elements" "${UF}var p = P { 1, |x| { return x; }, 3 ;
+${UT}" "error:<source>:2:37: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U7 "an array's list" "var p: i64[3] = { 1, 2, 3 ;
+${UT}" "error:<source>:1:27: expected '}', got ';'
+error:<source>:3:22: $UZ"
+row U8 "an array's list after the first statement" "var k = 1;
+k = 2;
+var p: i64[3] = { 1, 2, 3 ;
+fn g(): i64 { return zz; }
+syscall(60, g());
+" "error:<source>:3:27: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U9 "no ; either, a struct below" "${UF}var p = P { 1, 2, 3
+${UT}" "error:<source>:3:1: expected ',' between struct literal elements
+error:<source>:4:22: $UZ"
+row U10 "a wrapped one in a fn" "${UF}fn f(): i64 { var p = (P { 1, 2, 3 ;
+    var u = zz; return 0; }
+fn g(): i64 { return zz; }
+syscall(60, g());
+" "error:<source>:2:36: expected '}', got ';'
+error:<source>:3:13: $UZ
+error:<source>:4:22: $UZ"
+row U11 "a ) too many after a wrapped literal" "${UF}var p = (P { 1, 2, 3 }));
+${UT}" "error:<source>:2:24: expected ';', got ')'
+error:<source>:4:22: $UZ"
+accept U12 "control: valid initializers over several lines" 'struct P {
+    a;
+    b;
+    c;
+}
+var p = P {
+    1,
+    |x| {
+        var t = x;
+        return t + 1;
+    },
+    3,
+};
+var l: i64[3] = {
+    4,
+    if (1 == 1) { 5 } else { 6 },
+    6
+};
+var h = |x| {
+    var u = x;
+    return u * 2;
+};
+struct Q { a; }
+var q = (Q {
+    7
+});
+fn g(): i64 { return p.a + p.c + l[1] + q.a; }
+syscall(60, g());
+' 16
+
+# The corpus floor: 91 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 364 ] || bad "floor: $((pass + fail)) row-legs ran (floor 364) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

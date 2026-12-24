@@ -1691,6 +1691,8 @@ fn _dl_refd_at(S, noff): i64 {
 # 6.7.17: a `use` or a `mod` opens no `{` — it held the header open to the next `;`, so after a `;`-less `use m.f` or
 # `mod m` in a body the next block read as a declaration's and a refused `struct Q` in it went unfilled ("type 'Q' is
 # declared after its use"). CHANGELOG [6.7.17]
+# 6.8.2: a top-level `var`'s own `{` (a struct literal's, an array list's) is left where the scans leave the declaration
+# (`_gv_own_end`), closed or not: the struct below `var g = P { 1, 2 ;` was "not inside a block". CHANGELOG [6.8.2]
 var _dl_pre = 0;   # 1 while `_dl_inner_fill` enters names
 # Per declaration the walk met (`_dl_pw_rec`): its keyword token * 2, + 1 in a fn body (`_dl_in_say`'s words). None is
 # recorded in the window `_dl_pw_skip0`..`_dl_pw_skip` (`_dl_inner_at`: a derive's fns, after the declaration's `}`).
@@ -1704,10 +1706,18 @@ fn _dl_inner_fill(S): i64 {
     var pend = 0;          # the header the next `{` closes: 1 a fn's, 2 a declaration's, 0 none
     var ppd = 0;           # the bracket depth that header was met at
     var pd = 0;
+    var vt = 0 - 1;        # the last top-level `var`
+    var own = 0;           # 1 in its own `{`
     _dl_pre = 1;
     var i = 0;
     while (i < n) {
         var k = TOKTYP(S, i);
+        if (own == 1) { if (vec_len(stk) == 1) { if (_gv_own_end(S, i, vt) == 1) { vec_pop(stk); } } }
+        if (vec_len(stk) == 0) {
+            own = 0;
+            if (k == 3) { vt = i; }
+            if (k == 13) { if (vt >= 0) { if (_gv_own_brace(S, vt) == i) { own = 1; } } }
+        }
         if (k == 10 || k == 28) { pd = pd + 1; }
         elif (k == 11 || k == 29) { if (pd > 0) { pd = pd - 1; } }
         elif (k == 13) {
