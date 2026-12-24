@@ -42,7 +42,7 @@
 # mutant: js_refusal_names_build cbt/build.cyr _win_emit_js_refuse "_err(\"--target=js is" => "_err(\"build --target=js is" -> "W4"
 # mutant: win_capture cbt/build.cyr _win_run_timed "wbuf = _win_cmdline_cap(path, wcap, by);" => "wbuf = _win_cmdline_cap(path, wcap, 0);" -> "W2"
 # mutant: cx_undef_is_a_defect cbt/commands/distlib/distlib.cyr _distlib_selfcheck "            if (check_r != 0 && _cx_target == 1) { check_r = _distlib_cx_undef_only(dl_errf); }\n" => "" -> "D1"
-# mutant: cx_any_error_passes cbt/commands/distlib/distlib.cyr _distlib_cx_undef_only "if (_distlib_cx_undef_line(b + p, e - p) == 0) { return 1; }" => "" -> "D2"
+# mutant: cx_any_error_passes cbt/commands/distlib/distlib.cyr _distlib_cx_undef_only "if (_distlib_cx_undef_line(b + p, e - p) == 0) { return 1; }" => "" -> "D2 the same construct alone"
 # mutant: cx_expected_line_said cbt/commands/distlib/unit.cyr _distlib_show_errors "if (hit == 1 && _distlib_cx_undef_line(buf + p, e - p) == 0) {" => "if (hit == 1) {" -> "D2"
 # mutant: guide_misses_a_verb docs/guides/cyrius-guide.md - "| `package` | takes" => "| | takes" -> "G "
 # mutant: late_tools cbt/cyrius.cyr main "        if (_cx_tools(cmd) != 0) { return 1; }\n" => "" -> "M3"
@@ -357,6 +357,8 @@ dl "$HOOK$SIN" distlib
 c0=$RC
 dl "$HOOK$SIN" distlib --target=cx
 is "D2 a construct cx refuses, beside such a fn: it alone is named" "0 1 1 2" "$c0 $RC $(grep -c 'not yet supported on the cx bytecode target' "$T/err" || true) $(grep -c 'error' "$T/err" || true)"
+dl "include \"lib/math.cyr\"\\n$SIN" distlib --target=cx
+is "D2 the same construct alone" "1 1 2" "$RC $(grep -c 'not yet supported on the cx bytecode target' "$T/err" || true) $(grep -c 'error' "$T/err" || true)"
 dl 'fn dl_f(): i64 { return payload(1); }\n' distlib --target=cx
 is "D3 a name the stdlib retired" "1 1" "$RC $(errs 'error: distlib: the bundle calls a RETIRED stdlib name: dist/dl.cyr')"
 
