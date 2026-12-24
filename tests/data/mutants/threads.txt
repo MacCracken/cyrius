@@ -1,7 +1,14 @@
-# threads.txt: 6.8.3. A thread never runs without its guard page (lib/thread.cyr). Format and runner: lib_sample.txt,
-# programs/dev/mutate.cyr. These run on x86_64 Linux. By hand on the machine that has the code, for this runner reaches
-# none of it: x86 macOS's guard test and its unmapping (lib/thread_macos.cyr _thr_spawn, on ach) and Windows' thread_join
-# (lib/thread_win.cyr, on cass), against the same file.
+# threads.txt: 6.8.3. A thread never runs without its guard page (lib/thread.cyr), and a thread-local slot outside
+# 0 .. 127 ends the program (lib/thread_local.cyr). Format and runner: lib_sample.txt, programs/dev/mutate.cyr. These
+# run on x86_64 Linux. By hand on the machine that has the code, for this runner reaches none of it: x86 macOS's guard
+# test and its unmapping (lib/thread_macos.cyr _thr_spawn, on ach), Windows' thread_join (lib/thread_win.cyr) and its
+# own thread_local_get / _set (on cass), against the same two files.
 guard_not_required lib/thread.cyr mmap_stack "if (rc < 0) {" => "if (rc > 0) {" -> crossos/thread_guard_required.tcyr "thread_create refuses, and nothing stays mapped (10: it ran unguarded, 11: a mapping stayed)"
 refused_stack_stays_mapped lib/thread.cyr mmap_stack "        syscall(SYS_MUNMAP, base, size + THREAD_GUARD_SIZE);\n" => "" -> crossos/thread_guard_required.tcyr "thread_create_detached refuses, and nothing stays mapped (10, 11: as above)"
 guard_error_not_the_kernels lib/thread.cyr mmap_stack "return rc;" => "return 0 - 1;" -> crossos/thread_guard_required.tcyr "mmap_stack answers mprotect's -ENOMEM, and nothing stays mapped (12: another answer)"
+get_takes_a_negative_slot lib/thread_local.cyr thread_local_get "var ret = 0;\n    if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS)" => "var ret = 0;\n    if (slot >= _TLOCAL_MAX_SLOTS)" -> concurrency/thread_local.tcyr "thread_local_get(-1)"
+get_takes_a_slot_past_the_last lib/thread_local.cyr thread_local_get "var ret = 0;\n    if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS)" => "var ret = 0;\n    if (slot < 0)" -> concurrency/thread_local.tcyr "thread_local_get(128)"
+get_goes_by_the_block_linux_maps lib/thread_local.cyr thread_local_get "var ret = 0;\n    if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS)" => "var ret = 0;\n    if (slot < 0 || slot >= TLOCAL_BLOCK_SIZE / 8)" -> concurrency/thread_local.tcyr "thread_local_get(511), inside the 4096-byte block Linux maps"
+set_takes_a_negative_slot lib/thread_local.cyr thread_local_set "if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS) { _tlocal_bad_slot(); }\n    #ifdef" => "if (slot >= _TLOCAL_MAX_SLOTS) { _tlocal_bad_slot(); }\n    #ifdef" -> concurrency/thread_local.tcyr "thread_local_set(-1, 0): what a caller does with thread_local_alloc's -1"
+set_takes_a_slot_past_the_last lib/thread_local.cyr thread_local_set "if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS) { _tlocal_bad_slot(); }\n    #ifdef" => "if (slot < 0) { _tlocal_bad_slot(); }\n    #ifdef" -> concurrency/thread_local.tcyr "thread_local_set(128, 0)"
+refusal_ends_one_thread lib/thread_local.cyr _tlocal_bad_slot "sys_exit_group(70);" => "sys_exit(70);" -> concurrency/thread_local.tcyr "thread_local_set(-1, 0) on a worker ends the program, not that thread alone"

@@ -1335,9 +1335,9 @@ Slots 0–15 are reserved for applications that pick a fixed slot; a library tak
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `thread_local_init` | `thread_local_init() → 1/0` | Install the main thread's block (workers get theirs at creation); call on the main thread before spawning; returns 1 on success, 0 when the block cannot be had (on Windows too since 6.7.19; it answered 1 there) |
-| `thread_local_alloc` | `thread_local_alloc() → slot/-1` | Hand out the next free library slot (monotonic, ≥ 16), or -1 once the 128 are used. Call once, from any thread, and keep the index in your own global (v6.4.65). A claim is a CAS, so claims made at once on several threads get distinct slots (6.7.19; until then two could be handed the same slot) |
-| `thread_local_get` | `thread_local_get(slot) → i64` | Read value from slot (0 on fresh slots). No bounds check — the slot must be < 128 |
-| `thread_local_set` | `thread_local_set(slot, val) → 0` | Write value to slot |
+| `thread_local_alloc` | `thread_local_alloc() → slot/-1` | Hand out the next free library slot (monotonic, ≥ 16), or -1 once the 128 are used: test for it, -1 is no slot (6.8.3). Call once, from any thread, and keep the index in your own global (v6.4.65). A claim is a CAS, so claims made at once on several threads get distinct slots (6.7.19; until then two could be handed the same slot) |
+| `thread_local_get` | `thread_local_get(slot) → i64` | Read value from slot (0 on fresh slots). A slot outside 0–127, the -1 of an exhausted `thread_local_alloc` among them, ends the program with a named line and exit 70, on every target (6.8.3; it was read, or written, wherever it landed) |
+| `thread_local_set` | `thread_local_set(slot, val) → 0` | Write value to slot; a slot outside 0–127 as for `thread_local_get` |
 | `thread_local_use_foreign_tls` | `thread_local_use_foreign_tls() → 0` | For cyrius code hosted inside a glibc process (a C launcher): leave the thread-pointer register to glibc and keep the slots in one array, owned by the thread that calls this first. Call it on that thread, before any other `thread_local_*`. Any other thread's slot access is refused with a named line and exit 70; a fork child's first thread takes the array over (6.7.18). Each access costs one `gettid` in this mode |
 
 ### atomic.cyr

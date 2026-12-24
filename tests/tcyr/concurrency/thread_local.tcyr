@@ -13,6 +13,7 @@
 #      and read it back — no cross-pollination means TLS works
 #   4. worker writes to slot 5, main reads slot 5 — should NOT
 #      see the worker's value (proves %fs is per-thread)
+#   5. a slot outside 0 .. 127 ends the program by name, exit 70 (6.8.3)
 
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -21,6 +22,13 @@ include "lib/fmt.cyr"
 include "lib/syscalls.cyr"
 include "lib/thread.cyr"
 include "lib/thread_local.cyr"
+#ifdef CYRIUS_TARGET_WIN
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/process.cyr"
+#endif
 
 var _tl_mtx = 0;
 var _tl_done = 0;
@@ -90,11 +98,147 @@ fn test_worker_isolation() {
     assert_eq(thread_local_get(0), 0x5A5A5A5A, "main's slot 0 untouched by workers");
 }
 
+# A SLOT OUTSIDE THE RANGE (6.8.3). thread_local_get and _set took any number. thread_local_alloc answers -1 when its
+# slots are gone, and callers used that -1 as a slot: on Windows the word before a thread's block is the pool's "held"
+# flag, so storing 0 there gave the block to another thread; on macOS it is another variable. Each case below runs in
+# a process of its own, for the refusal ends it: 70, and one line on stderr. A case that was let through answers 11.
+# (agnos and cx start no such process: tests/gates/platform/agnos_threads.sh and tests/gates/toolchain/cx_tcyr_runs.sh
+# have their rows.)
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+var _TL_CASES = 9;
+fn _tl_case_name(k): i64 {
+    if (k == 1) { return "thread_local_set(-1, 0): what a caller does with thread_local_alloc's -1"; }
+    if (k == 2) { return "thread_local_get(-1)"; }
+    if (k == 3) { return "thread_local_set(128, 0)"; }
+    if (k == 4) { return "thread_local_get(128)"; }
+    if (k == 5) { return "thread_local_get(511), inside the 4096-byte block Linux maps"; }
+    if (k == 6) { return "thread_local_set(2^61 + 3, 0): slot * 8 wraps to slot 3's address"; }
+    if (k == 7) { return "thread_local_set(-1, 0) on a worker ends the program, not that thread alone"; }
+    return "thread_local_set(128, 0) in foreign-TLS mode";
+}
+
+fn _tl_bad_worker(arg) {
+    thread_local_set(0 - 1, 0);
+    return 0;
+}
+
+# Case `k`, in its own process. 0 is the control, inside the range: 42.
+fn _tl_case(k): i64 {
+    if (k == 0) {
+        thread_local_set(0, 6);
+        thread_local_set(127, 36);
+        return thread_local_get(0) + thread_local_get(127);
+    }
+    if (k == 1) { thread_local_set(0 - 1, 0); }
+    if (k == 2) { thread_local_get(0 - 1); }
+    if (k == 3) { thread_local_set(128, 0); }
+    if (k == 4) { thread_local_get(128); }
+    if (k == 5) { thread_local_get(511); }
+    if (k == 6) { thread_local_set(0x2000000000000003, 0); }
+    if (k == 7) { thread_join(thread_create(&_tl_bad_worker, 0)); }
+    if (k == 8) {
+        thread_local_use_foreign_tls();
+        thread_local_set(128, 0);
+    }
+    return 11;
+}
+
+var _tl_err[64];                 # the child's stderr, 512 bytes
+var _tl_errn = 0;
+
+# Run case `k` in its own process: its exit code, or -1 when a signal ended it. Its stderr lands in _tl_err.
+#ifdef CYRIUS_TARGET_WIN
+fn _tl_run(k): i64 {
+    var me = argv(0);
+    if (_pwh_name_len(me) >= 0) {         # a bare name is looked up on PATH alone: name this directory
+        var n = strlen(me);
+        var p = alloc(n + 3);
+        memcpy(p, ".\\", 2);
+        memcpy(p + 2, me, n + 1);
+        me = p;
+    }
+    var digit = alloc(2);
+    store8(digit, 48 + k);
+    store8(digit + 1, 0);
+    var av = vec_new();
+    vec_push(av, me);
+    vec_push(av, "slot");
+    vec_push(av, digit);
+    var st: i64[2];
+    exec_feed(av, "", 0, &_tl_err, 512, &_tl_errn, &st);
+    if (st[1] != 0) { return 0 - 1; }
+    return st[0];
+}
+#else
+fn _tl_run(k): i64 {
+    var fds[8];
+    if (sys_pipe(&fds) != 0) { return 0 - 2; }
+    var pid = sys_fork();
+    if (pid == 0) {
+        sys_dup2(load32(&fds + 4), 2);
+        sys_exit_group(_tl_case(k));
+    }
+    sys_close(load32(&fds + 4));
+    _tl_errn = 0;
+    var got = sys_read(load32(&fds), &_tl_err, 512);
+    while (got > 0) {
+        _tl_errn = _tl_errn + got;
+        got = sys_read(load32(&fds), &_tl_err + _tl_errn, 512 - _tl_errn);
+    }
+    sys_close(load32(&fds));
+    if (pid < 0) { return 0 - 2; }
+    var st: i64[1];
+    st[0] = 0;
+    sys_waitpid(pid, &st, 0);
+    if (WIFEXITED(st[0]) != 1) { return 0 - 1; }
+    return WEXITSTATUS(st[0]);
+}
+#endif
+
+fn test_slots_outside_the_range() {
+    test_group("a slot outside 0 .. 127 ends the program by name");
+    var why = "thread_local: refused: a slot outside 0 .. 127 (thread_local_alloc answers -1 when none is left)\n";
+    assert_eq(_TLOCAL_MAX_SLOTS, 128, "128 slots");
+    assert_eq(_tl_run(0), 42, "the control: slots 0 and 127 hold what is stored in them");
+    assert_eq(_tl_errn, 0, "... and nothing is said on stderr");
+    var k = 1;
+    while (k < _TL_CASES) {
+        var runs = 1;
+        #ifndef CYRIUS_TARGET_LINUX
+        if (k == 8) { runs = 0; }        # foreign-TLS mode is Linux's
+        #endif
+        if (runs == 1) {
+            assert_eq(_tl_run(k), 70, _tl_case_name(k));
+            var said = 0;
+            if (_tl_errn == strlen(why)) { said = memeq(&_tl_err, why, _tl_errn); }
+            assert_eq(said, 1, "... and its one line on stderr says so");
+        }
+        k = k + 1;
+    }
+}
+#endif
+#endif
+
 fn main() {
     alloc_init();
+    #ifdef CYRIUS_TARGET_WIN
+    args_init();
+    if (argc() > 2) {
+        if (streq(argv(1), "slot") == 1) { return _tl_case(load8(argv(2)) - 48); }
+    }
+    #endif
     test_main_roundtrip();
     test_slot_independence();
     test_worker_isolation();
+    var tested = 0;
+    #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
+    test_slots_outside_the_range();
+    tested = 1;
+    #endif
+    #endif
+    if (tested == 0) { assert_skip("a slot outside 0 .. 127: agnos_threads.sh and cx_tcyr_runs.sh have it"); }
     return assert_summary();
 }
 
