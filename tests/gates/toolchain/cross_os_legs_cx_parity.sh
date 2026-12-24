@@ -43,12 +43,13 @@
 # 6.7.22 (a16) — sys_clock_monotonic in CO_CXW: the clocks a guest reads are its host's, so each host's cxvm
 # runs the CPU-time and unknown-id rows.
 # mutant: clocks_dropped scripts/cross-os-selfhost.sh - "globals_zero_memory_only sys_clock_monotonic\"" => "globals_zero_memory_only\"" -> "does not name sys_clock_monotonic"
-# 6.8.1 — rv, whose compiler has no float emitter yet: programs/cxvm.cyr is refused there by name, so (a), (b), (d) and
-# the run of (c)'s .cyx cannot be. Its leg must instead (r1) build the native cycc_cx and hold its .cyx to x86_64's bytes,
-# (r2) check that cxvm is refused for an unwritten emitter ALONE, so the leg goes RED the day it compiles, and (r3) say by
-# name what did not run. At that day rv takes the four rows and this arm goes. No other host may use it.
-# mutant: rv_silent scripts/cross-os-selfhost.sh - "    echo \"  cx: rv — not run: " => "    : \"  cx: rv — not run: " -> "the rv leg does not name its cx rows as not run"
-# mutant: rv_refusal_unchecked scripts/cross-os-selfhost.sh - " \\\n      && grep -q \"the riscv64 backend cannot compile this yet: \" _cxvm.err && ! grep \"^error\" _cxvm.err | grep -qv \"the riscv64 backend cannot compile this yet: \"" => "" -> "the rv leg does not check that cxvm is refused for an unwritten emitter alone"
+# 6.8.2 — rv runs the four like every other host. Through 6.8.1 its compiler had no float emitter, cxvm was refused
+# there by name, and this gate had an arm for that. Its native cycc_cx's .cyx must also be x86_64's, byte for byte.
+# And (e) for every host: the host-dispatch fixture `_co_cxh.cyx` (exit 77; 78 on cass). The four older legs ran it, but
+# nothing here asked for it, so a new leg could leave it out in silence.
+# mutant: rv_thread_fixture_unstaged scripts/cross-os-selfhost.sh - "\"$CO_TMP\"/_co_cxt.cyx \"$CO_TMP\"/_co_cxh.cyx \"rv:~/$RD/\"" => "\"$CO_TMP\"/_co_cxh.cyx \"rv:~/$RD/\"" -> "the rv leg does not stage _co_cxt.cyx"
+# mutant: rv_crossos_files_dropped scripts/cross-os-selfhost.sh - "\n    _co_cxw_posix rv\n" => "\n" -> "the rv leg does not run the cx crossos leg"
+# mutant: rv_dispatch_unread scripts/cross-os-selfhost.sh - "(_chrc=0; ./cxvm < _co_cxh.cyx > /dev/null || _chrc=$?; [ $_chrc -eq 77 ]) \\\n      && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \\\n      && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp " => "true \\\n      && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \\\n      && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp " -> "the rv leg does not run the host-dispatch fixture"
 # mutant: rv_cyx_unread scripts/cross-os-selfhost.sh - "./cycc_cx > _nat.cyx && cmp _nat.cyx _co_cx.cyx" => "./cycc_cx > _nat.cyx" -> "the rv leg does not hold its native cycc_cx's .cyx"
 # 6.7.22 (a12) — atomic_write_flush_answer in CO_CXW: cass's cxvm hands a guest -22 for a flush Windows
 # refuses (programs/cxvm.cyr _cx_host_flushed). Mutation (measured): dropped from CO_CXW → axis 3 red.
@@ -72,36 +73,29 @@ for h in $HOSTS; do
 done
 [ "$_nh" -ge 5 ] || fail "axis 1: only $_nh host(s) read from step 4 ($HOSTS) — expected at least ecb ach cass pi rv"
 
-# ── axis 2: each leg stages the three fixtures and runs (a), (b) and (c) ────────────────
+# ── axis 2: each leg stages the fixtures and runs (a), (b), (c) and (e) ─────────────────
 leg() { awk -v h="  $1)" '$0 == h { on = 1; next } on && /^    ;;$/ { exit } on { print }' "$CO"; }
 for h in $HOSTS; do
     L=$(leg "$h")
     [ -n "$L" ] || fail "axis 2: empty leg for $h"
-    if [ "$h" = rv ]; then
-        printf '%s\n' "$L" | grep -qF 'cat src/main_cx.cyr | ./r1 > cycc_cx' &&
-            printf '%s\n' "$L" | grep -qF './cycc_cx > _nat.cyx && cmp _nat.cyx _co_cx.cyx' ||
-            fail "axis 2: the rv leg does not hold its native cycc_cx's .cyx to x86_64's (r1)"
-        printf '%s\n' "$L" | grep -qF '! cat programs/cxvm.cyr | ./r1 > cxvm 2> _cxvm.err' &&
-            printf '%s\n' "$L" | grep -qF '! grep "^error" _cxvm.err | grep -qv "the riscv64 backend cannot compile this yet: "' &&
-            printf '%s\n' "$L" | grep -q 'CXVM_FAIL: rv' ||
-            fail "axis 2: the rv leg does not check that cxvm is refused for an unwritten emitter alone (r2)"
-        printf '%s\n' "$L" | grep -qE '^ *echo "  cx: rv — not run: .{20,}"$' ||
-            fail "axis 2: the rv leg does not name its cx rows as not run, with the reason (r3)"
-        continue
-    fi
-    for f in _co_cx.cyx _co_cx.cyr _co_cxt.cyx; do
+    for f in _co_cx.cyx _co_cx.cyr _co_cxt.cyx _co_cxh.cyx; do
         printf '%s\n' "$L" | grep -E '^ *scp ' | grep -qF "$f" || fail "axis 2: the $h leg does not stage $f"
     done
     printf '%s\n' "$L" | grep -E 'cxvm(\.exe)? < _co_cx\.cyx' | grep -q '42' ||
         fail "axis 2: the $h leg does not run the guest-I/O fixture _co_cx.cyx to exit 42 (a)"
     printf '%s\n' "$L" | grep -E 'cxvm(\.exe)? < _co_cxt\.cyx' | grep -q '255' ||
         fail "axis 2: the $h leg does not run the cx thread fixture _co_cxt.cyx to exit 255 (b)"
+    if [ "$h" = cass ]; then want=78; else want=77; fi
+    printf '%s\n' "$L" | grep -E 'cxvm(\.exe)? < _co_cxh\.cyx' | grep -q "$want" ||
+        fail "axis 2: the $h leg does not run the host-dispatch fixture _co_cxh.cyx to exit $want (e)"
     printf '%s\n' "$L" | grep -qE 'src[/\\]main_cx\.cyr( \| \./[a-z0-9_]+)? > cycc_cx' ||
         fail "axis 2: the $h leg does not build its native cycc_cx from src/main_cx.cyr (c)"
     printf '%s\n' "$L" | grep -qE 'cycc_cx(\.exe)? < _co_cx\.cyr > _?nat\.cyx|_co_cx\.cyr \| \./cycc_cx > _?nat\.cyx' ||
         fail "axis 2: the $h leg does not compile _co_cx.cyr with its native cycc_cx (c)"
     printf '%s\n' "$L" | grep -E 'cxvm(\.exe)? < _?nat\.cyx' | grep -q '42' ||
         fail "axis 2: the $h leg does not run its cycc_cx output to exit 42 (c)"
+    [ "$h" != rv ] || printf '%s\n' "$L" | grep -qF './cycc_cx > _nat.cyx && cmp _nat.cyx _co_cx.cyx' ||
+        fail "axis 2: the rv leg does not hold its native cycc_cx's .cyx to x86_64's bytes (c)"
 done
 
 # ── axis 3 (6.7.16): each leg runs the cx crossos leg (d) ───────────────────────────────
@@ -132,10 +126,9 @@ printf '%s\n' "$_cx" | grep -q '^  for _f in \$CO_CXP; do$' || fail "axis 3: _co
 printf '%s\n' "$_cx" | grep -qE '^    echo "  cx crossos: cass \$_f — not run: .{20,}"$' ||
     fail "axis 3: _co_cxw_cass does not name each CO_CXP file as not run with its reason (a silent skip)"
 for h in $HOSTS; do
-    [ "$h" != rv ] || continue   # axis 2's (r2) and (r3)
     L=$(leg "$h")
     if [ "$h" = cass ]; then want='_co_cxw_cass'; else want="_co_cxw_posix $h"; fi
     printf '%s\n' "$L" | grep -qx " *$want" || fail "axis 3: the $h leg does not run the cx crossos leg ($want) (d)"
 done
 
-echo "PASS: cross_os_legs_cx_parity ($_nh legs: $HOSTS — guest I/O, thread fixture, native cycc_cx round trip, the cx crossos files; rv: its cycc_cx alone, cxvm refused by name)"
+echo "PASS: cross_os_legs_cx_parity ($_nh legs: $HOSTS — guest I/O, thread and host-dispatch fixtures, native cycc_cx round trip, the cx crossos files)"

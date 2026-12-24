@@ -370,7 +370,7 @@ _co_cxw_judge() {
   done
   [ "$_cb" = 0 ] || { echo "SELFHOST_FAIL: $1 — the cx crossos leg FAILED (the crossos files on its cxvm). NOT SELFHOST_OK."; exit 1; }
 }
-# _co_cxw_posix HOST — on ecb / ach / pi, with the cxvm the leg built in ~/$RD.
+# _co_cxw_posix HOST — on ecb / ach / pi / rv, with the cxvm the leg built in ~/$RD.
 _co_cxw_posix() {
   for _f in $CO_CXW $CO_CXP; do scp -q $SSHO "$CO_TMP"/_cxw_$_f.cyx "$1:~/$RD/"; done
   ssh $SSHO "$1" "cd ~/$RD && for f in $CO_CXW $CO_CXP; do rm -rf _cxw_\$f && mkdir _cxw_\$f && (cd _cxw_\$f && _r=0; CYRIUS_TEST_ENV=1 ../cxvm < ../_cxw_\$f.cyx > ../_cxw_\$f.out 2>&1 || _r=\$?; echo \$_r > ../_cxw_\$f.rc); done" || true
@@ -1225,25 +1225,25 @@ case "$HOST" in
     cat src/main_riscv64.cyr | "$CO_TMP"/_co_rx > "$CO_TMP"/_co_r0 && chmod +x "$CO_TMP"/_co_r0
     _co_reap_stale rv
     ssh $SSHO rv "rm -rf ~/${RD:?} && mkdir ~/${RD:?}"
-    scp -q $SSHO "$CO_TMP"/_co.tgz "$CO_TMP"/_co_r0 "$CO_TMP"/_co_cx.cyx "$CO_TMP"/_co_cx.cyr "rv:~/$RD/"
+    scp -q $SSHO "$CO_TMP"/_co.tgz "$CO_TMP"/_co_r0 "$CO_TMP"/_co_cx.cyx "$CO_TMP"/_co_cx.cyr "$CO_TMP"/_co_cxt.cyx "$CO_TMP"/_co_cxh.cyx "rv:~/$RD/"
     ssh $SSHO rv "cd ~/$RD && "'tar xzf _co.tgz && chmod +x _co_r0 \
       && cat src/main_riscv64.cyr | ./_co_r0 > r1 && chmod +x r1 \
       && cat src/main_riscv64.cyr | ./r1 > r2 \
       && cmp _co_r0 r1 && cmp r1 r2 \
+      && cat programs/cxvm.cyr | ./r1 > cxvm && chmod +x cxvm \
+      && (_cxrc=0; ./cxvm < _co_cx.cyx > /dev/null || _cxrc=$?; [ $_cxrc -eq 42 ]) \
+      && (_ctrc=0; ./cxvm < _co_cxt.cyx > /dev/null || _ctrc=$?; [ $_ctrc -eq 255 ]) \
+      && (_chrc=0; ./cxvm < _co_cxh.cyx > /dev/null || _chrc=$?; [ $_chrc -eq 77 ]) \
       && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \
       && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp _nat.cyx _co_cx.cyx \
+      && (_nrc=0; ./cxvm < _nat.cyx > /dev/null || _nrc=$?; [ $_nrc -eq 42 ]) \
       && cat cbt/cyrius.cyr | ./r1 > cyrius_native 2> _cli.err && chmod +x cyrius_native \
       && ! grep -q "raw syscall" _cli.err \
       && printf "fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n" > _hello.cyr \
       && mkdir -p build && cp r1 build/cycc && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native run _hello.cyr > _run.out 2>&1' \
-      || { echo "SELFHOST_FAIL: rv — r0 == r1 == r2, the native cycc_cx's .cyx or the native CLI's run FAILED (~/$RD). NOT SELFHOST_OK."; exit 1; }
-    # cxvm computes floats, whose riscv64 emitters are 6.8.2's: pi's four cx rows (the guest I/O, thread and host-dispatch
-    # fixtures and the cx crossos files) cannot run here yet. The refusal is checked, so the day cxvm compiles this leg
-    # goes RED until it has those rows.
-    ssh $SSHO rv "cd ~/$RD && "'! cat programs/cxvm.cyr | ./r1 > cxvm 2> _cxvm.err && [ ! -s cxvm ] \
-      && grep -q "the riscv64 backend cannot compile this yet: " _cxvm.err && ! grep "^error" _cxvm.err | grep -qv "the riscv64 backend cannot compile this yet: "' \
-      || { echo "CXVM_FAIL: rv — programs/cxvm.cyr was not refused for an unwritten riscv64 emitter alone (~/$RD/_cxvm.err). If it compiles now, give this leg pi's cx rows (_co_cx.cyx, _co_cxt.cyx, _co_cxh.cyx, _co_cxw_posix)."; exit 1; }
-    echo "  cx: rv — not run: cxvm needs riscv64's float emitters (6.8.2); its native cycc_cx writes the .cyx x86_64's does"
+      || { echo "SELFHOST_FAIL: rv — r0 == r1 == r2, the native cxvm (_co_cx 42, _co_cxt 255, _co_cxh 77), the native cycc_cx's .cyx or the native CLI's run FAILED (~/$RD). NOT SELFHOST_OK."; exit 1; }
+    # The cx crossos leg on this host's cxvm (see CO_CXW above), as on pi.
+    _co_cxw_posix rv
     # `cyrius capacity` over a spaced home and the padded CYRIUS_TEST_TIMEOUT, as on pi.
     ssh $SSHO rv "cd ~/$RD && "'D=$PWD && mkdir -p "_cap h/bin" _capp && cp r1 "_cap h/bin/cycc" \
       && cp cyrius_native "_cap h/bin/cyrius" && printf "[package]\nname = \"capp\"\nversion = \"0.1.0\"\n" > _capp/cyrius.cyml \
@@ -1625,7 +1625,7 @@ case "$HOST" in
     fi
     ;;
   *)
-    echo "ERROR: unknown host '$HOST' (expected ecb|ach|pi|cass|ecb-install)"; exit 2
+    echo "ERROR: unknown host '$HOST' (expected ecb|ach|pi|rv|cass|ecb-install)"; exit 2
     ;;
 esac
 
