@@ -413,6 +413,23 @@ fn _fr_two_recvs(): i64 {
     return _fr_second_of_two(rt, first, 1);
 }
 
+# The peer reads nothing until the first send has filled the socket, which is non-blocking.
+fn _fr_two_sends(): i64 {
+    var sv[8];
+    if (sys_socketpair(1, 1, 0, &sv) != 0) { return 9; }
+    var big = 4194304;
+    var b = alloc(big);
+    if (b == 0 || fd_set_nonblocking(load32(&sv)) < 0) { return 9; }
+    var rt = async_new();
+    _fr_pair[0] = async_send(rt, load32(&sv), b, big);
+    _fr_pair[1] = async_send(rt, load32(&sv), b, big);
+    var first = _fr_first_of_two(rt, 1);
+    if (first % 256 != 1) { return first; }
+    var left = task_join(rt, _fr_pair[first / 256]);
+    while (left > 0) { left -= sys_read(load32(&sv + 4), b, big); }
+    return _fr_second_of_two(rt, first, 1);
+}
+
 # An fd that is ready, and a call on it that answers -EAGAIN: another process was faster. 1: the task waits on. 2: it is
 # done. 7: no seccomp here.
 fn _fr_eagain_waits(recv): i64 {
@@ -448,6 +465,8 @@ fn test_two(): i64 {
     test_group("two tasks wait on one fd: the event is one task's, and the other waits on");
     assert_eq(_fr_child(&_fr_two_accepts), 1, "two async_accepts, one client, then another (-1: the thread was held)");
     assert_eq(_fr_child(&_fr_two_recvs), 1, "two async_recvs, one byte, then another (-1: the thread was held)");
+    assert_eq(_fr_child(&_fr_two_sends), 1,
+      "two async_sends, room for one, then for the other (3, 4: its send was -EAGAIN)");
     var e = _fr_child(&_fr_accept_eagain);
     if (e == 7) {
         # Only -ENOSYS from seccomp() comes here. Every real Linux host has seccomp and runs the rows.

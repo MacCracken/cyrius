@@ -856,21 +856,28 @@ fn _async_io_spawn(rt, fp, fd, buf, len): i64 {
 }
 
 # Reactor socket send task: park on the fd's write-readiness, then write once from buf; at once on an
-# fd the reactor cannot watch, as the recv task.
+# fd the reactor cannot watch, as the recv task. A woken task looks again, and waits again when another task's
+# send has taken the room: its write was -EAGAIN, or held the whole runtime. CHANGELOG [6.8.3]
 # ctx = { step, fd, buf, len, rt }.
 fn _async_send_task(ctx): i64 {
-    if (load64(ctx) == 0) {
+    var fd = load64(ctx + 8);
+    var room = 0;
+    if (load64(ctx) == 1) { room = _async_ready_now(fd, 4); }
+    if (room == 0) {
         store64(ctx, 1);
-        if (async_wait_writable(load64(ctx + 32), load64(ctx + 8)) == 0) { return 0; }   # EPOLLOUT
+        if (async_wait_writable(load64(ctx + 32), fd) == 0) { return 0; }   # EPOLLOUT
     }
     # Not a raw SYS_WRITE: a reset peer must answer -EPIPE, never a SIGPIPE kill. CHANGELOG [6.6.16]
     # At most 1 GiB per request, as the recv task. CHANGELOG [6.7.19]
-    return _fd_write_nosigpipe(load64(ctx + 8), load64(ctx + 16), _io_rw_chunk(load64(ctx + 24)));
+    return _fd_write_nosigpipe(fd, load64(ctx + 16), _io_rw_chunk(load64(ctx + 24)));
 }
 
 # Async single-shot send on the reactor: park until `fd` is writable, then write up to
 # `len` bytes from `buf`. Returns a task handle whose result (via task_join) is the byte
 # count written (<0 = error). One write per call. v6.4.39.
+# ⚠ Set the socket non-blocking (sock_set_nonblocking). On a blocking one write(2) returns only when the socket has
+# taken all of `len`: a peer that does not read then holds this thread, and with it every task of the runtime and
+# async_with_timeout's deadline. A non-blocking one answers the bytes it took: send the rest with another call.
 fn async_send(rt, fd, buf, len): i64 {
     return _async_io_spawn(rt, &_async_send_task, fd, buf, len);
 }
