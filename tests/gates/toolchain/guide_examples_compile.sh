@@ -34,7 +34,8 @@
 #
 # And axis 5 (6.7.15): every block with an `#ifplat aarch64` line, compiled by the aarch64 cross compiler —
 # the axes above use the x86 compiler, which skips that arm, so the `#ifplat` example's `asm { dmb ish }` was
-# refused on aarch64 for as long as the guide showed it.
+# refused on aarch64 for as long as the guide showed it. Axis 6 (6.8.2) is the same for `#ifplat riscv64`.
+# mutant: riscv64_arm docs/guides/cyrius-guide.md - "#ifplat riscv64\nprintln(\"riscv64\");" => "#ifplat riscv64\nno_such_fn(\"riscv64\");" -> "axis 6"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -184,4 +185,24 @@ done
 [ "$NA64" -ge 1 ] || fail "axis 5 found no guide block with an \`#ifplat aarch64\` line — the #ifplat example moved or the extractor broke"
 [ -z "$A64BAD" ] || fail "axis 5: a guide block's aarch64 arm does not compile with the aarch64 compiler (blocks at:$A64BAD)"
 
-echo "PASS: guide_examples_compile (${NBLK} self-declaring examples, ${OK} compile clean, 0 stale-API / reserved-word, f32_from contract held; axis 4: ${NFRAG} include-less blocks, ${NDEMO} error demos skipped, ${FOK} compile clean behind the prelude, 0 stale-API / reserved-word; axis 5: ${NA64} #ifplat aarch64 block(s) compile with the aarch64 compiler)"
+# ── axis 6: the guide's riscv64 blocks, compiled with the riscv64 cross compiler ────────
+"$CYCC" < "$ROOT/src/main_riscv64.cyr" > "$WORK/cc_rv" 2>/dev/null || true
+chmod +x "$WORK/cc_rv" 2>/dev/null || true
+[ -s "$WORK/cc_rv" ] || fail "axis 6: cannot build the riscv64 cross compiler (src/main_riscv64.cyr) with $CYCC"
+NRV=0; RVBAD=""
+for f in "$WORK"/blk_*.cyr "$WORK"/frag/blk_*.cyr; do
+    [ -e "$f" ] || continue
+    grep -q '^#ifplat riscv64' "$f" || continue
+    NRV=$((NRV + 1))
+    FENCE=$(basename "$f" .cyr | sed 's/blk_//')
+    cat "$PRELUDE" "$f" > "$f.rv"
+    if "$WORK/cc_rv" < "$f.rv" > "$f.rv.bin" 2> "$f.rv.err" && [ -s "$f.rv.bin" ]; then :
+    else
+        echo "  ⛔ guide block at line $FENCE (riscv64): $(grep -v '^note\|^warning' "$f.rv.err" | head -1 | cut -c1-110)"
+        RVBAD="$RVBAD $FENCE"
+    fi
+done
+[ "$NRV" -ge 1 ] || fail "axis 6 found no guide block with an \`#ifplat riscv64\` line — *Targeting riscv64 Linux* lost its example or the extractor broke"
+[ -z "$RVBAD" ] || fail "axis 6: a guide block's riscv64 arm does not compile with the riscv64 compiler (blocks at:$RVBAD)"
+
+echo "PASS: guide_examples_compile (${NBLK} self-declaring examples, ${OK} compile clean, 0 stale-API / reserved-word, f32_from contract held; axis 4: ${NFRAG} include-less blocks, ${NDEMO} error demos skipped, ${FOK} compile clean behind the prelude, 0 stale-API / reserved-word; axis 5: ${NA64} #ifplat aarch64 block(s) compile with the aarch64 compiler; axis 6: ${NRV} #ifplat riscv64 block(s) with the riscv64 one)"
