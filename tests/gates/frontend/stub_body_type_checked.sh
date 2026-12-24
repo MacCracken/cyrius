@@ -731,8 +731,8 @@ ok V4 "a rule about T itself is no error of the body: a scalar's *T, a struct's 
 fn a2<T>(p: *T, q: *T): i64 { p.f = 1; var i: i32 = *p; if (*p) { return p[1] - 1; } return p - q; }
 $MN" 3
 
-ok V5 "a destructure of a T's call names a variable of its block again" "${VH}fn a1<T: Show>(x: T): i64 { var q, r = x.pair(); var q, s = x.pair(); var _, v = x.pair(); var _, w = x.pair(); return q + r + s + v + w; }
-fn a2<T: Show>(x: T): i64 { var q = 1; var q, s = x.pair(); var err = x.a; var v, err = x.pair(); var a1, a1 = x.pair(); var x, e = x.pair(); return q + s + e + x; }
+ok V5 "a destructure of a T's call names a variable of an outer block again" "${VH}fn a1<T: Show>(x: T): i64 { var q, r = x.pair(); var n = 0; { var q, s = x.pair(); n = q + s; } var _, v = x.pair(); { var _, w = x.pair(); n = n + w; } return q + r + v + n; }
+fn a2<T: Show>(x: T): i64 { var q = 1; var n = 0; { var q, s = x.pair(); n = q + s; } var err = x.a; { var v, err = x.pair(); n = n + v + err; } { var x, e = x.pair(); n = n + e + x; } return q + err + n; }
 $MN" 3
 
 ok V6 "a variant, qualified or not, in a match over a T's value binds its payload; the arms' other forms" "${VH}fn a1<T>(x: T, e: Sh): i64 { match (x.e) { Sh.Ci(c) => { return c; } Sh.Sq(s) => { s.x = 1; return s.y + tp(*s); } } match e { Sh.Ci(c) => { return c + x.a; } _ => { } } return x.a; }

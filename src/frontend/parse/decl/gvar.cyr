@@ -1256,6 +1256,7 @@ fn PARSE_GVAR_REG(S): i64 {
         var dgn = _dt_names(S, 1);   # 6.7.20: the later names, as PARSE_VAR reads them
         var dg2 = _dtn2;
         var dg3 = _dtn3;
+        _dt_dup_say(S, _dt_dup(S, noff));   # 6.8.2 (D2): one list naming a variable twice
         # v6.6.4: ONE `public` covers EVERY name of the declaration. _GVAR_VIS clears the
         # marker after each stamp, so `public var A, B = f();` exposed A and stamped B
         # (and C) private. Restore it before each later name; the last stamp leaves it

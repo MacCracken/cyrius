@@ -1,16 +1,40 @@
 #!/bin/sh
-# Gate: a name is the innermost declaration's, whatever declares it: a const, a `var`, a destructure, a loop variable, a
-# closure's parameter.
+# Gate: one scope declares a name once, and a name is the innermost declaration's, whatever declares it: a `var`, a
+# destructure, a `stack` array, a const, a closure's parameter (the user's D2 of 6.8.2, 2026-12-23;
+# docs/development/issues/archived/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md).
 #
-# THE DEFECTS. A closure's own names were compared with the consts of the fn around it as if in one scope: its
+# THE DEFECTS. `var y = 7; var a, y = pr();`, `var z, z = pr();` and `const y = 7; stack var y[3];` compiled with no message,
+# the later one read. A closure's own names were compared with the consts of the fn around it as if in one scope: its
 # parameter read the const, its own `var` was refused, its own const outlived it. No `var` in a top-level block hid a
 # const of a block around it.
 #
 # ROWS (each program's exit status and every error and warning line it gets)
+#   F  the filed programs
+#   D  a destructure over each kind of declaration of its scope, in a fn
+#   L  one list naming a variable twice; `_` is a name
+#   K  a `stack var` over a const
+#   W  where the scope is another body's: a generic (called, twice, never), a method, a closure, an arm, a for header,
+#      an #inline fn, a lambda in the right-hand side
+#   N  what follows the refusal keeps its own error, and the refusal gives way to the right-hand side's
+#   Z  the declaration zone, the statements after it, a top-level block
 #   S  a const and the names of the scopes in and around its own: blocks, closures, top level
+#   O  still allowed: an inner block, a loop variable, a second top-level `var`, the re-assignment
 # Each runs on every target this box can run and is compiled for the two Macs. The values on real hardware:
 # tests/tcyr/crossos/names_of_nested_scopes.tcyr.
 #
+# mutant: list_unasked src/frontend/parse/decl/receive.cyr _dt_dup "if (STREQ(S, noff, _dtn2) == 1) { return _dtk2; }" => "" -> "L1 "
+# mutant: list_third_unasked src/frontend/parse/decl/receive.cyr _dt_dup "if (STREQ(S, _dtn2, _dtn3) == 1) { return _dtk3; }" => "" -> "L4 "
+# mutant: list_first_and_third src/frontend/parse/decl/receive.cyr _dt_dup "if (STREQ(S, noff, _dtn3) == 1) { return _dtk3; }" => "" -> "L3 "
+# mutant: first_name_unasked src/frontend/parse/decl/receive.cyr _dt_dup "if (_dt_scope_has(S, noff) == 1) { return _dtk1; }" => "" -> "D1 "
+# mutant: second_name_unasked src/frontend/parse/decl/receive.cyr _dt_dup "if (_dt_scope_has(S, _dtn2) == 1) { return _dtk2; }" => "" -> "D2 "
+# mutant: third_name_unasked src/frontend/parse/decl/receive.cyr _dt_dup "if (_dt_scope_has(S, _dtn3) == 1) { return _dtk3; }" => "" -> "D3 "
+# mutant: any_depth src/frontend/parse/decl/receive.cyr _dt_scope_has "if (GLDEP(S, li) != GSDEP(S)) { return 0; }" => "" -> "O1 "
+# mutant: const_unasked src/frontend/parse/decl/receive.cyr _dt_scope_has "if (_lc_dup_ix(S, noff) >= 0) { return 1; }" => "" -> "D6 "
+# mutant: no_value_said_twice src/frontend/parse/decl/receive.cyr _dt_dup "if (PEEKT(S) != 4) { return 0; }" => "" -> "Z8 "
+# mutant: not_in_sync src/frontend/parse/decl/receive.cyr _dt_dup_say "if (p0 == 0) { _pair_sync_ti = sv; }" => "_pair_sync_ti = 0 - 1;" -> "N1 "
+# mutant: stack_unasked src/frontend/parse/stmt.cyr _stmt_stack_var "_lc_var_dup(S, stk_noff);" => "" -> "F3 "
+# mutant: zone_unasked src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "_dt_dup_say(S, _dt_dup(S, noff));" => "" -> "Z1 "
+# mutant: zone_latch_kept src/frontend/parse/fn/def.cyr _tl_var1 "if (_ended_in_sync(S, ti) == 1) { _panic = 0; }" => "" -> "Z7 "
 # mutant: closure_reads_the_const src/frontend/parse/fn/const_eval.cyr _lc_hid "if (i < _lc_own) { return 1; }" => "" -> "S7 "
 # mutant: hidden_at_the_closure src/frontend/parse/fn/const_eval.cyr _lc_enter "S64(e + 8, L64(e + 8) + (_lc_lvl << 40));" => "" -> "S11 "
 # mutant: hidden_for_good src/frontend/parse/fn/const_eval.cyr _lc_leave "S64(e + 8, L64(e + 8) & 0xFFFFFFFF);" => "" -> "S12 "
@@ -95,6 +119,73 @@ Q='var q = 1; q = 2;\n'
 C='const y = 7;\n'
 E='enum E { y = 7; }\n'
 
+echo "F. the filed programs"
+row F1 "two vars" no "2:35 dup" "\nfn f(): i64 { var y = 7; var y = 2; return y; }\n$R"
+row F2 "a destructure over a var, and one of its own list" no "2:33 dup|2:50 dup" "${P}fn f(): i64 { var y = 7; var a, y = pr(); var z, z = pr(); return y * 10 + z; }\n$R"
+row F3 "a stack array over a const" no "1:38 const" "fn f(): i64 { const y = 1; stack var y[3]; return y; }\n$R"
+
+echo "D. a destructure over a declaration of its scope"
+row D1 "a var, the first name" no "2:30 dup" "${P}fn f(): i64 { var y = 7; var y, a = pr(); return y; }\n$R"
+row D2 "a var, the second" no "2:33 dup" "${P}fn f(): i64 { var y = 7; var a, y = pr(); return y; }\n$R"
+row D3 "a var, the third" no "2:36 dup" "${P3}fn f(): i64 { var y = 7; var a, b, y = p3(); return y; }\n$R"
+row D4 "a parameter" no "2:23 dup" "${P}fn f(y): i64 { var a, y = pr(); return y; }\nsyscall(60, f(9));\n"
+row D5 "an earlier destructure's name" no "2:36 dup" "${P}fn f(): i64 { var a, y = pr(); var y, b = pr(); return y; }\n$R"
+row D6 "a const" no "2:35 const" "${P}fn f(): i64 { const y = 7; var a, y = pr(); return y; }\n$R"
+row D7 "a const, the third name" no "2:38 const" "${P3}fn f(): i64 { const y = 7; var a, b, y = p3(); return y; }\n$R"
+row D8 "a const, the first" no "2:32 const" "${P}fn f(): i64 { const y = 7; var y, a = pr(); return y; }\n$R"
+row D9 "an array" no "2:34 dup" "${P}fn f(): i64 { var y: i64[2]; var y, a = pr(); return a; }\n$R"
+row D10 "a stack array" no "2:39 dup" "${P}fn f(): i64 { stack var y[16]; var a, y = pr(); return y; }\n$R"
+row D11 "a struct" no "3:32 dup" "struct S { a; b; }\n${P}fn f(): i64 { var y: S; var a, y = pr(); return y; }\n$R"
+row D12 "a tuple" no "2:38 dup" "${P}fn f(): i64 { var y = (1, 2); var a, y = pr(); return y; }\n$R"
+row D13 "two Results under one tag's name" no "3:37 dup" 'include "lib/alloc.cyr"\ninclude "lib/result.cyr"\nfn f(): i64 { var t, a = Ok(3); var t, b = Ok(4); return a + b; }\nsyscall(60, f());\n'
+row D14 "a var after it" no "2:41 dup" "${P}fn f(): i64 { var a, y = pr(); var y = 1; return y; }\n$R"
+
+echo "L. one list"
+row L1 "the first two" no "2:22 dup" "${P}fn f(): i64 { var z, z = pr(); return z; }\n$R"
+row L2 "all three: once" no "2:22 dup" "${P3}fn f(): i64 { var z, z, z = p3(); return z; }\n$R"
+row L3 "the first and the third" no "2:25 dup" "${P3}fn f(): i64 { var z, a, z = p3(); return z; }\n$R"
+row L4 "the last two" no "2:25 dup" "${P3}fn f(): i64 { var a, z, z = p3(); return z; }\n$R"
+row L5 "_ in one list" no "2:22 dup" "${P}fn f(): i64 { var _, _ = pr(); return 5; }\n$R"
+row L6 "_ in two" no "2:36 dup" "${P}fn f(): i64 { var _, a = pr(); var _, b = pr(); return a + b; }\n$R"
+row L7 "a fourth name is its own refusal" no "error:<source>:2:28: a multi-value destructure binds 2 or 3 names - a call returns at most 3 values" "${P3}fn f(): i64 { var a, b, c, a = p3(); return a; }\n$R"
+
+echo "K. a stack array"
+row K1 "over a const, in a loop" no "1:65 const" "fn f(): i64 { var i = 0; while (i < 2) { const y = 1; stack var y[8]; i = i + 1; } return i; }\n$R"
+row K2 "over a var, as ever" no "1:40 dup" "fn f(): i64 { var y = 7; stack var y[3]; return 5; }\n$R"
+row K3 "in a block inside the const's" 7 - "fn f(): i64 { const y = 7; if (y == 7) { stack var y[8]; store64(&y, 3); } return y; }\n$R"
+
+echo "W. another body's scope"
+row W1 "a generic" no "2:40 dup" "${P}fn f<T>(x: T): i64 { var y = 7; var a, y = pr(); return y; }\nsyscall(60, f(3));\n"
+row W2 "a generic called with two types: once" no "2:26 dup" "${P}fn f<T>(x: T): i64 { var x, a = pr(); return a; }\nfn m(): i64 { var z: u8 = 1; return f(3) + f(z); }\nsyscall(60, m());\n"
+row W3 "a generic nothing calls" no "2:38 dup" "${P}fn f<T>(x: T): T { var y = 7; var a, y = pr(); return x; }\nsyscall(60, 4);\n"
+row W4 "a generic nothing calls, a method of its T" no "3:60 dup" "struct Pt { x; y; }\nimpl Pt { fn pair(self): (i64, i64) { return (1, 2); } }\nfn f<T>(x: T): i64 { var k = x.y; var q, r = x.pair(); var q, s = x.pair(); return q + r + s + k; }\nsyscall(60, 4);\n"
+row W5 "a method's parameter" no "3:38 dup" "struct S { a; }\n${P}impl S { fn m(self, y): i64 { var a, y = pr(); return y; } }\nfn g(): i64 { var s = S { 1 }; return s.m(3); }\nsyscall(60, g());\n"
+row W6 "a closure's parameter" no "2:36 dup" "${P}fn f(): i64 { var g = |y| { var a, y = pr(); return y; }; return callptr(g, 5); }\n$R"
+row W7 "an arm's payload" no "3:59 dup" "${P}enum E: union { V(i64); W(i64); }\nfn f(): i64 { var e: E = V(3); match e { V(y) => { var b, y = pr(); return y; } W(b) => { return b; } } return 0; }\n$R"
+row W8 "a for header's own list" no "2:27 dup" "${P}fn f(): i64 { for (var a, a = pr(); a < 5; a = a + 1) { } return 3; }\n$R"
+row W9 "a for header's variable, in the body" no "2:70 dup" "${P}fn f(): i64 { var s = 0; for (var y = 0; y < 5; y = y + 1) { var bb, y = pr(); s = s + y; } return s; }\n$R"
+row W10 "an #inline fn, called twice: once" no "3:23 dup" "${P}#inline\nfn h(y): i64 { var a, y = pr(); return y; }\nfn f(): i64 { return h(4) + h(5); }\n$R"
+row W11 "a closure in the right-hand side has its own names" 32 - "${AL}fn ap(g): (i64, i64) { return (callptr(g, 1), 2); }\n${P}fn f(): i64 { var b, a = ap(|x| { var a, b = pr(); return b + x; }); return b * 10 + a; }\n$R"
+
+echo "N. what follows"
+row N1 "the next statement's own error" no "2:52 dup|2:69 zz" "${P}fn f(): i64 { var n = 0; var a = 1; var b = 2; var a, c = pr(); n = zz; return n; }\n$R"
+row N2 "a use of the name is no error" no "2:33 dup|3:22 ww" "${P}fn f(): i64 { var y = 7; var a, y = pr(); y = y + a; return y; }\nfn g(): i64 { return ww; }\n$R"
+row N3 "a for header's step, body and the statement after it" no "2:50 dup|2:71 zq|2:81 zr|2:91 zt" "${P}fn f(): i64 { var s = 0; var ab = 1; for (var a, a = pr(); a < 5; a = zq) { s = zr; } s = zt; return s; }\n$R"
+row N4 "a block in a closure of the right-hand side" no "3:47 dup|3:125 zz" "${AL}fn ap(g): (i64, i64) { return (callptr(g, 1), 2); }\nfn f(): i64 { var n = 0; var aa = 1; var bbb, aa = ap(|x| { var c = 1; if (x > 0) { return c; } return 2; }); n = 2; return zz; }\n$R"
+row N5 "no right-hand side: that is the error" no "error:<source>:1:34: expected '=', got ';'" "fn f(): i64 { var a = 1; var b, a; return a; }\n$R"
+row N6 "no call on the right: that is the error" no "error:<source>:1:37: multi-value destructure needs a call on the right-hand side" "fn f(): i64 { var a = 1; var b, a = 5; return a; }\n$R"
+
+echo "Z. top level: the declaration zone, after the first statement, a block"
+row Z1 "one list in the zone" no "2:8 dup" "${P}var z, z = pr();\nsyscall(60, z);\n"
+row Z2 "... its first and third" no "2:11 dup" "${P3}var z, a, z = p3();\nsyscall(60, z);\n"
+row Z3 "... after the first statement" no "3:8 dup" "${P}${Q}var z, z = pr();\nsyscall(60, z);\n"
+row Z4 "... in a block" no "3:22 dup" "${P}${Q}if (q == 2) { var z, z = pr(); q = z; }\nsyscall(60, q);\n"
+row Z5 "a block's const" no "3:35 const" "${P}${Q}if (q == 2) { const y = 7; var a, y = pr(); q = y; }\nsyscall(60, q);\n"
+row Z6 "pub" no "2:12 dup" "${P}pub var z, z = pr();\nsyscall(60, z);\n"
+row Z7 "two in the zone, and the next declaration's error" no "2:8 dup|3:8 dup|4:9 zz" "${P}var z, z = pr();\nvar w, w = pr();\nvar k = zz;\nsyscall(60, z);\n"
+row Z8 "no right-hand side: that is the error" no "error:<source>:1:9: expected '=', got ';'" "var z, z;\nsyscall(60, z);\n"
+row Z9 "after the first statement, the next one's error" no "3:8 dup|4:5 zz" "${P}${Q}var z, z = pr();\nq = zz;\nsyscall(60, z);\n"
+
 echo "S. a const and the scopes in and around it"
 row S1 "a block's const, hidden by a var in a block inside" 27 - "${Q}if (q == 2) { const y = 7; { var y = 2; q = y; } q = q * 10 + y; }\nsyscall(60, q);\n"
 row S2 "... by a destructure's name there" 27 - "${P}${Q}if (q == 2) { const y = 7; { var a, y = pr(); q = y; } q = q * 10 + y; }\nsyscall(60, q);\n"
@@ -120,7 +211,17 @@ row S19 "... and a captured one" no "3:83 variable" "${AL}${C}fn f(): i64 { var 
 row S20 "a closure in a closure" 12 - "${AL}fn f(): i64 { const y = 7; var g = |x| { if (x > 0) { var y = 2; var h = |z| z + y; return callptr(h, x); } return 0; }; return callptr(g, 10); }\n$R"
 row S21 "a top-level block's const and a closure in it" 127 - "${AL}${Q}if (q == 2) { const y = 7; { var y = 2; var g = |x| x + y; q = callptr(g, 10); } q = q * 10 + y; }\nsyscall(60, q);\n"
 
+echo "O. still allowed"
+row O1 "an inner block names it again" 72 - "${P}fn f(): i64 { var y = 7; var r = 0; { var a, y = pr(); r = y; } return y * 10 + r; }\n$R"
+row O2 "a parameter's name in a block, the right-hand side reading it" 93 - "fn two(v): (i64, i64) { return (1, v); }\nfn f(y): i64 { var r = 0; if (y == 9) { var a, y = two(y / 3); r = y; } return y * 10 + r; }\nsyscall(60, f(9));\n"
+row O3 "a loop variable's name, in the body" 6 - "${P}fn f(): i64 { var s = 0; for y in 0..3 { var a, y = pr(); s = s + y; } return s; }\n$R"
+row O4 "the re-assignment" 21 - "${P}fn f(): i64 { var y = 7; var a = 0; a, y = pr(); return y * 10 + a; }\n$R"
+row O5 "a second top-level var" 2 - "${P}var y = 7;\nvar a, y = pr();\nsyscall(60, y);\n"
+row O6 "... after the first statement" 2 - "${P}${Q}var y = 7;\nvar a, y = pr();\nsyscall(60, y);\n"
+row O7 "... in a block, as a second var there" 23 - "${P}${Q}var r = 0;\nif (q == 2) { var y = 7; var a, y = pr(); r = y; }\nif (q == 2) { var y = 7; var y = 3; r = r * 10 + y; }\nsyscall(60, r);\n"
+row O8 "an #inline fn's names and its caller's" 98 - "${P}#inline\nfn h(x): i64 { var a, y = pr(); return x + y; }\nfn f(): i64 { var y = 7; var a = 1; var r = h(2); r = r + h(3); return r * 10 + y + a; }\n$R"
+row O9 "a generic's names and its caller's" 48 - "${P}fn h<T>(x: T): i64 { var a, y = pr(); return y; }\nfn f(): i64 { var y = 7; var a = 1; var r = h(2); r = r + h(3); return r * 10 + y + a; }\n$R"
 
-if [ "$GATE_ROWS" -lt 140 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 140)"; fi
+if [ "$GATE_ROWS" -lt 540 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 540)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 echo "PASS: $G — $GATE_ROWS rows: a scope declares a name once, and a name is its innermost declaration's$DRV_NOTYET_SAID"

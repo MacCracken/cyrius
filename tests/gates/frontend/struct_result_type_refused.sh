@@ -3322,7 +3322,7 @@ refuse_at "TV11d |b| { var y = first(b); }" "8:69: $SN 'y'$SA" "$TVR"'fn g<T>(b:
 '"$TVM"
 refuse_at "TV11e for x in 0..3 { var y = x; }" "8:71: $SN 'y'$SA" "$TVR"'fn g<T>(x: T): i64 { var s = 0; for x in 0..3 { var y = x; s = s + y.b; } return s; }
 '"$TVM"
-refuse_at "TV11f var q, x = two(); var y = x;" "8:62: $SN 'y'$SA" "$TVR"'fn g<T>(x: T): i64 { var q, x = two(); var y = x; return y.b + q; }
+refuse_at "TV11f { var q, x = two(); var y = x; }" "8:64: $SN 'y'$SA" "$TVR"'fn g<T>(x: T): i64 { { var q, x = two(); var y = x; return y.b + q; } }
 '"$TVM"
 TVB='include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -3339,7 +3339,7 @@ refuse_at "TV11g bounded |x| y.show() at Pt" "8:66: $SN 'y'$SM" "$TVB"'fn g<T: S
 '"$TVBM"
 refuse_at "TV11h bounded for x in: y.show() at Pt" "8:80: $SN 'y'$SM" "$TVB"'fn g<T: Show>(x: T): i64 { var s = 0; for x in 0..2 { var y = x; s = s + y.show(); } return s; }
 '"$TVBM"
-refuse_at "TV11i bounded var q, x: y.show() at Pt" "8:70: $SN 'y'$SM" "$TVB"'fn g<T: Show>(x: T): i64 { var q, x = two(); var y = x; return y.show() + q; }
+refuse_at "TV11i bounded var q, x: y.show() at Pt" "8:72: $SN 'y'$SM" "$TVB"'fn g<T: Show>(x: T): i64 { { var q, x = two(); var y = x; return y.show() + q; } }
 '"$TVBM"
 TVQM='fn main(): i64 { var q = Q { 3, 4 }; return g(q); }
 syscall(60, main());
@@ -3402,7 +3402,7 @@ syscall(60, main());
 RB1="$RBI"'fn g<T: Show>(x: T): i64 { var s = 0; for x in 0..2 { s = s + x.show(); } return s; }
 '"$RBPM"
 RB2="$RBI"'fn two(): (i64, i64) { return (1, 2); }
-fn g<T: Show>(x: T): i64 { var q, x = two(); return x.show() + q; }
+fn g<T: Show>(x: T): i64 { { var q, x = two(); return x.show() + q; } }
 '"$RBPM"
 RB4='include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -3413,7 +3413,7 @@ syscall(60, main());
 '
 refuse_at "RB0 the filed repro: |x| x.show() at Pt" "7:55: $SN 'x'$SM" "$RB0"
 refuse_at "RB1 the filed for x in: x.show() at Pt" "7:69: $SN 'x'$SM" "$RB1"
-refuse_at "RB2 the filed var q, x: x.show() at Pt" "8:59: $SN 'x'$SM" "$RB2"
+refuse_at "RB2 the filed var q, x (in a block, 6.8.2): x.show() at Pt" "8:61: $SN 'x'$SM" "$RB2"
 refuse_at "RB3 g(7): exit 105 before" "7:55: $SN 'x'$SM" "$RBI"'fn g<T: Show>(x: T): i64 { var f = |x| { return x.show(); }; return fncall1(f, 5); }
 fn main(): i64 { return g(7); }
 syscall(60, main());
@@ -3454,7 +3454,7 @@ syscall(60, main());
 RBVB="generic 'vb' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
 RBGX="$(printf '%s' "$RBVB" | sed "s/'vb'/'gx'/")"
 RBUM="cannot assign 'y' from 'mkp', which returns the struct 'Q' - declare 'y: Q' or bind a field"
-refuse_at "RB6 var q, x = two(); x.b" "15:51: $SN 'x'$SA" "$RBH"'fn g<T>(x: T): i64 { var q, x = two(); return x.b + q; }
+refuse_at "RB6 { var q, x = two(); x.b }" "15:53: $SN 'x'$SA" "$RBH"'fn g<T>(x: T): i64 { { var q, x = two(); return x.b + q; } }
 '"$RBM"
 refuse_at "RB7 |b| b.v.b (a carrier)" "15:51: $SN 'b'$SA" "$RBH"'fn g<T>(b: Box<T>): i64 { var f = |b| { return b.v.b; }; return fncall1(f, 5); }
 '"$RBM"
@@ -3470,7 +3470,7 @@ refuse_at "RB12 |p| { p[0] = mkp(); }" "15:38: cannot subscript 'p': it is not a
 '"$RBM"
 refuse_at "RB13 for x in: vb(x)" "15:48: $RBVB" "$RBH"'fn g<T>(x: T): i64 { for x in 0..2 { return vb(x); } return 0; }
 '"$RBM"
-refuse_at "RB14 var q, x = two(); vb(x)" "15:50: $RBVB" "$RBH"'fn g<T>(x: T): i64 { var q, x = two(); return vb(x) + q; }
+refuse_at "RB14 { var q, x = two(); vb(x) }" "15:52: $RBVB" "$RBH"'fn g<T>(x: T): i64 { { var q, x = two(); return vb(x) + q; } }
 '"$RBM"
 refuse_at "RB15 for x in 0..x.b: the loop's x" "15:49: $SN 'x'$SA" "$RBH"'fn g<T>(x: T): i64 { var s = 0; for x in 0..x.b { s = s + 1; } return s; }
 '"$RBM"
@@ -3508,7 +3508,7 @@ accept "RBK5 b.v.b after |b| closes" "$RBH"'fn g<T>(b: Box<T>): i64 { var f = |b
 fn main(): i64 { var b: Box<Q>; b.v.a = 1; b.v.b = 9; return g(b); }
 syscall(60, main());
 ' 11 'syscall(60, 11);'
-RBK6="$RBH"'fn g<T>(x: T): i64 { var q, x = pr(x.b); return q + x; }
+RBK6="$RBH"'fn g<T>(x: T): i64 { { var q, x = pr(x.b); return q + x; } }
 '
 accept "RBK6 var q, x = pr(x.b);: the RHS's x" "$RBK6$RBQM" 9 'syscall(60, 9);'
 refuse "RBK6n ... g(5): the stub's" "$TGM" "$RBK6"'fn main(): i64 { return g(5); }
@@ -3552,13 +3552,13 @@ rbn_g() {  # $1 form (cl fi ds)  $2 use  $3 "stub" for the stub base -> the gene
         case $1 in
             cl) printf 'fn g<T>(x: T): i64 { var k = x.y; var f = |x| { return %s; }; return fncall1(f, 5) + k; }\n' "$2" ;;
             fi) printf 'fn g<T>(x: T): i64 { var k = x.y; var s = 0; for x in 0..2 { s = s + %s; } return s + k; }\n' "$2" ;;
-            ds) printf 'fn g<T>(x: T): i64 { var k = x.y; var q, x = two(); return %s + q + k; }\n' "$2" ;;
+            ds) printf 'fn g<T>(x: T): i64 { var k = x.y; { var q, x = two(); return %s + q + k; } }\n' "$2" ;;
         esac
     else
         case $1 in
             cl) printf 'fn g<T: Show>(x: T): i64 { var f = |x| { return %s; }; return fncall1(f, 5); }\n' "$2" ;;
             fi) printf 'fn g<T: Show>(x: T): i64 { var s = 0; for x in 0..2 { s = s + %s; } return s; }\n' "$2" ;;
-            ds) printf 'fn g<T: Show>(x: T): i64 { var q, x = two(); return %s + q; }\n' "$2" ;;
+            ds) printf 'fn g<T: Show>(x: T): i64 { { var q, x = two(); return %s + q; } }\n' "$2" ;;
         esac
     fi
 }
@@ -3578,7 +3578,7 @@ $RBNM"
 }
 rbn_rows cl 9:55 9:52 9:63 9:59
 rbn_rows fi 9:69 9:66 9:77 9:73
-rbn_rows ds 9:59 9:57 9:67 9:64
+rbn_rows ds 9:61 9:59 9:69 9:66
 refuse_at "RBNS none: a statement |x| { x.y = 3; }" "9:46: $SN 'x'$SS" "$RBNB$RBNO"'fn g<T: Show>(x: T): i64 { var f = |x| { x.y = 3; return 0; }; return fncall1(f, 5); }
 '"$RBNM"
 RBNP='fn main(): i64 { var p = Pt { 2, 4 }; return g(p); }
@@ -3589,7 +3589,7 @@ $RBNP"
 accept "RBNK1 none: g's own x past |x| and for x in" "$RBNB$RBNO"'fn g<T: Show>(x: T): i64 { var f = |x| { return x + 1; }; var s = 0; for x in 0..2 { s = s + x; } return x.show() + fncall1(f, 1) + s; }
 '"$RBNP" 27 'syscall(60, 27);'
 accept "RBNK2 stub: var q, x = pr2(x.y); the RHS's x" "$RBNB$RBNO"'fn pr2(v): (i64, i64) { return (v, 1); }
-fn g<T>(x: T): i64 { var q, x = pr2(x.y); return q + x; }
+fn g<T>(x: T): i64 { { var q, x = pr2(x.y); return q + x; } }
 '"$RBNP" 5 'syscall(60, 5);'
 accept "RBNK3 none: for x in x.y..9, the start's x" "$RBNB$RBNO"'fn g<T: Show>(x: T): i64 { var s = 0; for x in x.y..9 { s = s + 1; } return s; }
 '"$RBNP" 5 'syscall(60, 5);'
@@ -3694,7 +3694,7 @@ cross_rows() {  # $1 the leg's name
     refuse "TVX [$1] TV10b" "$TGM" "$TV10b" one
     refuse_at "RBX [$1] RB0" "7:55: $SN 'x'$SM" "$RB0"
     refuse_at "RBX [$1] RB1" "7:69: $SN 'x'$SM" "$RB1"
-    refuse_at "RBX [$1] RB2" "8:59: $SN 'x'$SM" "$RB2"
+    refuse_at "RBX [$1] RB2" "8:61: $SN 'x'$SM" "$RB2"
     refuse_at "RBX [$1] RB4" "4:46: $SN 'x'$SA" "$RB4"
     refuse_at "RBNX [$1] none cl x.show()" "9:55: $SN 'x'$SM" "$RBNB$RBNO$(rbn_g cl 'x.show()')
 $RBNM"

@@ -2179,7 +2179,7 @@ fn _tl_scan1(S, objok): i64 {
     if (_TL_VIS(S) == 1) { return 1; }
     if (t == 74) { _pre_attr_drop(); _tl_use(S); return 1; }   # 6.7.20 (D9): an attribute before it is no fn's
     if (t == 40 || t == 101) { return _tl_decl1(S, t); }   # 6.7.16: a struct / union ends its refusal too
-    if (t == 3) { PARSE_GVAR_REG(S); _dep_decl_end(); return 1; }   # 6.7.20: its `#deprecated` taken
+    if (t == 3) { return _tl_var1(S); }
     if (_tl_directive(S, 0) == 1) { return 1; }
     if (_IS_FN_KW(S) == 1) { _prescan_fn_sig(S); return 1; }   # v6.3.5 CO-01: register + ABI masks
     if (t == 168) { _cst_skip_decl(S); _dep_decl_end(); return 1; }   # 6.7.2 (B1): recorded by `_cst_prepass`
@@ -2205,6 +2205,16 @@ fn _tl_decl1(S, t): i64 {
     elif (t == 40) { PARSE_STRUCT_DEF(S); }
     else { PARSE_UNION_DEF(S); }
     _tl_decl_end(S, p0, ti);
+    return 1;
+}
+# ... and a `var`'s, where the refusal is made in sync (`_refuse_in_sync`: the declaration is registered and stepped
+# through its `;`). It took the next declaration's own error with it. CHANGELOG [6.8.2]
+fn _tl_var1(S): i64 {
+    var p0 = _panic;
+    var ti = GTI(S);
+    PARSE_GVAR_REG(S);
+    if (p0 == 0) { if (_ended_in_sync(S, ti) == 1) { _panic = 0; } }
+    _dep_decl_end();   # 6.7.20: its `#deprecated` taken
     return 1;
 }
 # ⛔ 6.7.16 — AND IN THE WALKS AFTER IT. Pass 2 (an enum's constructor bodies, a struct's / union's skip) and the

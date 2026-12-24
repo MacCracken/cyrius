@@ -818,14 +818,19 @@ fn _refuse_in_sync(S): i64 {
     if (_panic == 0) { _pair_sync_ti = GTI(S); }
     return 0;
 }
+# 1 = the statement or declaration from token `before` to the cursor holds such a refusal and ended at its own `;` / `}`.
+fn _ended_in_sync(S, before): i64 {
+    if (_pair_sync_ti < before) { return 0; }
+    if (_pair_sync_ti >= GTI(S)) { return 0; }
+    var t = TOKTYP(S, GTI(S) - 1);
+    if (t == 5 || t == 14) { return 1; }
+    return 0;
+}
 # PARSE_STMT's end with the latch set (the statement's first token `before`): skipped to the next
 # recovery point — unless the latch is an in-sync refusal (`_pair_refuse_in_sync`, `_refuse_in_sync`)
 # made inside this statement, which ended at its own `;` / `}`: then only the latch is cleared.
 fn _stmt_resync(S, before): i64 {
-    if (_pair_sync_ti >= before) { if (_pair_sync_ti < GTI(S)) {
-            var t = TOKTYP(S, GTI(S) - 1);
-            if (t == 5 || t == 14) { _panic = 0; return 0; }
-        } }
+    if (_ended_in_sync(S, before) == 1) { _panic = 0; return 0; }
     _resync_close(S, before);
     _sync_skip(S);
     return 0;

@@ -80,6 +80,7 @@ fn PARSE_VAR(S): i64 {
         var _dt_n = _dt_names(S, 1);
         var noff2 = _dtn2;
         var noff3 = _dtn3;
+        var _dt_k = _dt_dup(S, noff);   # 6.8.2 (D2): a name declared already, refused below
         if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); }
         STI(S, GTI(S) + 1);  # consume =
         # v6.5.21 — peek the callee's return annotation BEFORE PCMPE consumes the
@@ -123,6 +124,7 @@ fn PARSE_VAR(S): i64 {
         PCMPE(S);
         _dt_dfr_say(S, _dt_d0);
         _pw_close(S, _dt_wk);
+        _dt_dup_say(S, _dt_k);
         # rax = first value, rdx = second value (from ret2/return (a,b))
         if (GINFN(S) == 1) {
             # Register first local

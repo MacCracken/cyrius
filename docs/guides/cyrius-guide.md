@@ -4854,6 +4854,16 @@ fn divmod(a, b) { return (a / b, a % b); }
 var q, r = divmod(10, 3);       # q = 3, r = 1 — destructuring bind
 q, r = divmod(20, 3);           # q = 6, r = 2 — re-assigns existing variables (6.7.7)
 
+# The bind DECLARES its names, each like a `var` (6.8.2, the user's decision of 2026-12-23): in a fn a name its own scope
+# already has — a variable, a parameter, an earlier bind's — is "duplicate variable", a const's is "'r' is already declared in
+# this scope (a const)", and one list may not name a variable twice. An inner block may use the name again. `_` is a name like
+# any other. Through 6.8.1 these compiled and the last one was read.
+#   var r = 0; var q, r = divmod(10, 3);      → error: duplicate variable   (write `var q = 0; q, r = divmod(10, 3);`)
+#   var t, a = f(); var t, b = g();           → error: duplicate variable   (`var t2, b = g();`, or `{ var t, b = g(); .. }`)
+#   var _, _ = divmod(10, 3);                 → error: duplicate variable
+# At top level outside every fn a second declaration of a name starts a new variable, or is the one global's (*Declaring a
+# global twice*), as a second `var` does; one list naming a variable twice is refused there too.
+
 # ⚠ Parens are REQUIRED on the return and FORBIDDEN on the bind:
 #   return a, b;        → error: expected ';', got ','
 #   var (q, r) = f();   → error: expected identifier, got '('
@@ -10089,8 +10099,8 @@ fn f(v): i64 {
   never both. A const and an **enum constant** of one name are allowed, and the last definition wins
   (§ *Declaring a global twice*, 6.8.2).
 - **A local const** is visible to the rest of its block like a `var`, and a closure reads it by name. A const and a
-  variable of one name in one scope are refused, in either order: a `var`, a parameter and, since 6.8.2, a
-  `var` above the const in a top-level block. In an inner block a `var`, a destructure's name
+  variable of one name in one scope are refused, in either order: a `var`, a parameter and, since 6.8.2, a `stack var`,
+  a destructure's names and a `var` above the const in a top-level block. In an inner block a `var`, a destructure's name
   or a loop variable hides the const, and so does any name a closure declares; a const context there says *'y' is a
   variable* (6.8.2: in a top-level block the inner `var` was ignored and `y` read the const, and a `case y:` in a
   closure, or under a block's `var y`, read the const the variable hides).
@@ -10719,20 +10729,21 @@ untyped local, a struct carrier `b: Box<T>` by value (the local is then a carrie
 call whose `: U` / `: G<..U..>` return binds `U` to such a value (`id(x)`, `id<T>(x)`, `idp(&x)`, `mkbox(x)`) — through
 a chain of such locals of any length and calls nested to any depth, as the instance types them. A `*T`
 value (`var y = p;`), `*p`, `x.f` and `x + 1` leave the local untyped, as the instance does, and so does a name a
-closure's own parameter (`|x| { var y = x; .. }`), a `for x in` loop or a destructure's later name (`var q, x = f();`)
+closure's own parameter (`|x| { var y = x; .. }`), a `for x in` loop or a destructure's name in an inner block (`{ var q, x = f(); .. }`)
 rebinds, where it rebinds it: there `y.b` is refused at the definition. Through 6.7.15 each such
 use was refused at the definition, called or not: *no struct type in scope for 'y'* (`y = mk();` with 6.7.15's D33
 words).
 The rebound name itself is the rebinding's own untyped word too (6.7.17, the user's D1 of 2026-10-22): in
 `fn g<T: Show>(x: T)`, the `x` of a closure's `|x| { return x.show(); }`, of `for x in 0..2 { .. x.show() .. }` and of
-`var q, x = two(); x.show()` is no `T` value, so each `x.show()` / `x.b` there — a field store, `x = mk();`,
+`{ var q, x = two(); x.show(); }` is no `T` value, so each `x.show()` / `x.b` there — a field store, `x = mk();`,
 `return &x;`, `x[0] = mk();`, a forward of `x` into a stub, a carrier's `|b| b.v.b` and `b.v.show()` alike — is what
 a plain fn makes of it, at the definition (*no struct type in scope for 'x'; a method call needs its struct
 declaration* for `x.show()`, *a '.field' access* for `x.b`), as `fn h(x: Pt)` refuses the same body. Through 6.7.16 they were read as `g`'s own `x: T`: a bounded `x.show()` called
 the bound's impl on the closure's word (SIGSEGV at `T = Pt`; `g(7)` ran it through `impl Show for i64`), and `x.b` made
 the generic a stub, compiled when never called. The rebinding reaches where the parser binds it: a range's end bound
 reads the loop variable (`for x in 0..x.b`), its start bound and a collection the enclosing `x` (`for x in x.a..5`), and
-a destructure's right-hand side the enclosing `x` (`var q, x = pr(x.b);`). `g`'s own `x` read after the closure, the
+a destructure's right-hand side the enclosing `x` (`{ var q, x = pr(x.b); .. }`; in `g`'s own scope the second `x` is a
+*duplicate variable*, 6.8.2). `g`'s own `x` read after the closure, the
 loop or the destructure's block closes — or captured by a closure that does not rebind it — is unchanged. A generic
 whose `i64` base is not parsed — a bounded one with no `impl` of its bound for `i64`, or a stub — refuses its first
 such use at the definition all the same, never called included, with the same words at the same place (its other

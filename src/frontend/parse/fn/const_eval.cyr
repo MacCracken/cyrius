@@ -2501,7 +2501,7 @@ fn _lc_dup_ix(S, name): i64 {
     }
     return 0 - 1;
 }
-# The other side: a `var` named like a local const of the same scope.
+# The other side: a `var` (a destructure's name and a `stack var` since 6.8.2) named like a local const of the same scope.
 fn _lc_var_dup(S, name): i64 {
     if (_lc_dup_ix(S, name) < 0) { return 0; }
     _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`
