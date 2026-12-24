@@ -883,16 +883,18 @@ instead of overflowing the request buffer (CYRIUS-2026-0010).
 
 ### dynlib.cyr
 
-Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, riscv64, agnos and Windows
-`dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall — on Windows the loader's body is compiled out,
-so a PE build that links the file warns at nothing (6.7.20).
+Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 Linux only: on aarch64, riscv64, macOS, agnos and Windows
+`dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall (Intel macOS since 6.8.3: `dynlib_open` loaded an ELF
+file there) — on Windows the loader's body is compiled out, so a PE build that links the file warns at nothing (6.7.20).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open |
+| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open. A damaged or cut file is 0 (6.8.3: it ended the program) |
 | `dynlib_open_r` | `dynlib_open_r(path) → Result<handle, DynlibError>` | Result variant (v5.8.31) — distinguishes `DynlibNotFound` (open failed) from `DynlibBadElf` (open ok, parse failed) |
 | `dynlib_sym` | `dynlib_sym(handle, name) → addr/0` | Symbol lookup (GNU hash if available, else linear scan) |
 | `dynlib_sym_r` | `dynlib_sym_r(handle, name) → Result<addr, DynlibError>` | Result variant; null handle → `Err(DynlibNotFound)`, missing symbol → `Err(DynlibSymMissing)` |
+| `dynlib_unresolved` | `dynlib_unresolved(handle) → count/-1` | How many symbols the library imports that no loaded library defined when it was opened, weak ones left out; -1: no loaded library's handle (6.8.3) |
+| `dynlib_unresolved_name` | `dynlib_unresolved_name(handle) → cstr/0` | The first of them, in the library's own memory; 0: none (6.8.3) |
 | `dynlib_close` | `dynlib_close(handle) → 0` | Undo one open; the last one unmaps the library, unless another loaded library uses it (6.8.1: the first close unmapped it, and opening it again gave the dead handle) |
 
 Nothing the loader keeps is in `alloc()` memory: a handle, the block `dynlib_bootstrap_tls` puts behind `%fs` (one a call) and
@@ -900,6 +902,23 @@ the empty environment `dynlib_bootstrap_environ` gives libc outlive `alloc_reset
 library's thread-local variables (libc's `errno` among them) live in that block, whichever came first, and `dynlib_sym` answers
 the calling thread's copy of one, or 0 in a thread without a block (6.8.1: they were all one word, the block's own address).
 The list of loaded libraries has no lock: open and close from one thread at a time.
+
+Since 6.8.3 the file is checked before it is used. `dynlib_open` answers 0, and leaves nothing mapped, when a program header
+names more than the file or the segment has, when a table of the dynamic section is not all inside the library, or when the
+kernel refuses a map or a protection. (The libraries it needs are loaded by the time a protection is refused, and stay. So do
+the bytes of the refused one when one of those was bound to it.) A single bad symbol, hash link or relocation is skipped, and
+a symbol whose value is outside the library is not found. Once the relocations are made each segment gets the protection its
+file asks for, so the library's code cannot be written to. Two exceptions: a cyrius `shared;` object is one segment that asks
+for all three, and gets them; and a segment stays writable when `dynlib_init` has yet to store an address in it (an IRELATIVE
+relocation in the code of a library with DT_TEXTREL).
+
+An import nobody defines does not refuse the open: `libc.so.6` has some when glibc's loader was not opened before it. A call to
+one ends the program, so one that needs the whole library asks first:
+
+```
+var h = dynlib_open("libfoo.so.1");
+if (h != 0 && dynlib_unresolved(h) > 0) { println(dynlib_unresolved_name(h)); }
+```
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 
@@ -2435,6 +2454,8 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 ### fdlopen.cyr
 
 Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: syscalls, alloc, string, mmap, dynlib, fnptr, io.
+
+The helper and `ld-linux-x86-64.so.2` are checked before they run (6.8.3): `fdlopen_init_full` answers -4 (`FDL_ERR_ELF_PARSE`) for a helper that is damaged, cut short or another machine's, -3 (`FDL_ERR_MMAP_FAILED`) when the kernel refuses a map or a protection, and gives back what it had mapped.
 
 It needs a small C program, `~/.cyrius/dlopen-helper`, and so does the libssl backend of `tls.cyr`. No release archive has it or its source: `install.sh` says so (6.8.2), and the helper is built in a cyrius checkout with `cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl` (`install.sh --refresh-only` there builds it too). Without it `fdlopen_helper_available` answers 0 and the inits -1 (`FDL_ERR_HELPER_MISSING`).
 

@@ -1,0 +1,182 @@
+# elf_library.cyr — test fixture: a small x86_64 shared library, built in memory, for the two ELF loaders
+# (lib/dynlib.cyr, lib/fdlopen.cyr). tests/tcyr/platform/elf_load_damaged.tcyr changes one field of it at a
+# time, fuzz/elf_load.fcyr one to four. Laid out as lld lays a library out: 1,200 bytes that three segments
+# to load share, one read-only (the tables), one to run (the code), one to write (the dynamic section, the
+# slots and 4 KiB of zeros after them), with an empty page between the last two. CHANGELOG [6.8.3]
+#
+# It exports the function `answer`, which reads the 8-byte `word` through a slot and answers 42; the word;
+# and the thread-local `own`. It imports the function `absent_fn` twice (its address in one slot, its call
+# in another), which only the library `el_gone.so` would have, and the weak `maybe_fn`. `el_export` is the
+# exported function's name and `el_import` the first import's: "absent_fn" in the first makes a library that has
+# what it, and another one, imports.
+include "lib/string.cyr"
+include "lib/io.cyr"
+
+const EL_SIZE = 1200;                 # the file
+const EL_SPAN = 0x5000;               # what it occupies
+
+const EL_PH = 64;                     # program headers, 56 bytes each:
+const EL_PH_TABLES = 64;              #   PT_LOAD, read
+const EL_PH_CODE = 120;               #   PT_LOAD, read and execute
+const EL_PH_DATA = 176;               #   PT_LOAD, read and write
+const EL_PH_DYNAMIC = 232;
+const EL_PH_TLS = 288;
+const EL_PH_COUNT = 5;
+
+const EL_SYMS = 344;                  # .dynsym, 24 bytes each: none, absent_fn, maybe_fn, answer, word, own
+const EL_HASH = 488;                  # .gnu.hash: one bloom word, one bucket, a chain of three
+const EL_CHAIN = 516;
+const EL_RELA = 528;                  # .rela.dyn: RELATIVE, GLOB_DAT absent_fn, 64 maybe_fn, GLOB_DAT word
+const EL_RELA_SIZE = 96;
+const EL_PLT = 624;                   # .rela.plt: JUMP_SLOT absent_fn
+const EL_PLT_SIZE = 24;
+const EL_RELR = 648;                  # .relr.dyn: one word
+const EL_STRS = 656;                  # .dynstr
+const EL_NAMES = 50;                  # past the names it has: room for another one in the string table
+const EL_TABLES_END = 768;
+
+const EL_CODE = 768;                  # in the file; the code's addresses are 0x1000 further on
+const EL_CODE_AT = 0x1300;
+const EL_CODE_SIZE = 16;
+const EL_GAP_AT = 0x2000;             # a page of the library that no segment has
+
+const EL_DATA = 784;                  # in the file; the data's addresses are 0x3000 further on
+const EL_DATA_AT = 0x3310;
+const EL_DYN = 784;                   # the dynamic section, 16 bytes an entry
+const EL_DYN_SIZE = 256;
+# The slots: +0 and +8 absent_fn, +16 maybe_fn, +24 word, +32 word (RELR), +40 word (RELATIVE); +48 the list of
+# initialisers, one entry, 0.
+const EL_SLOTS_AT = 0x3410;
+const EL_WORD_AT = 0x3448;
+const EL_TLS_AT = 0x3450;
+const EL_ZEROS_AT = 0x34B0;           # the first byte the file does not have
+const EL_ZEROS = 4096;
+
+var el_export = "answer";
+var el_import = "absent_fn";
+var _el_strs = 0;                     # bytes of the string table in use
+var _el_dyns = 0;                     # entries of the dynamic section in use
+
+fn _el_str(b, s): i64 {
+    var at = _el_strs;
+    memcpy(b + EL_STRS + at, s, strlen(s) + 1);
+    _el_strs = at + strlen(s) + 1;
+    return at;
+}
+
+fn _el_ph(b, at, type, flags, off, addr, filesz, memsz): i64 {
+    var p = b + at;
+    store32(p, type);
+    store32(p + 4, flags);
+    store64(p + 8, off);
+    store64(p + 16, addr);
+    store64(p + 24, addr);
+    store64(p + 32, filesz);
+    store64(p + 40, memsz);
+    return store64(p + 48, 4096);
+}
+
+fn _el_sym(b, i, name, info, shndx, value): i64 {
+    var y = b + EL_SYMS + i * 24;
+    store32(y, _el_str(b, name));
+    store8(y + 4, info);
+    store16(y + 6, shndx);
+    return store64(y + 8, value);
+}
+
+# Give symbol `i` its place in the hash table: its bits of the bloom word and its link, `last` the chain's end.
+fn _el_hash(b, i, name, last): i64 {
+    var h = 5381;
+    for (var k = 0; load8(name + k) != 0; k += 1) { h = (h * 33 + load8(name + k)) & 0xFFFFFFFF; }
+    var bloom = b + EL_HASH + 16;
+    store64(bloom, load64(bloom) | (1 << (h % 64)) | (1 << ((h >> 6) % 64)));
+    return store32(b + EL_CHAIN + (i - 3) * 4, (h & 0xFFFFFFFE) | last);
+}
+
+fn _el_rela(b, at, slot, info, addend): i64 {
+    store64(b + at, slot);
+    store64(b + at + 8, info);
+    return store64(b + at + 16, addend);
+}
+
+fn _el_dyn(b, tag, v): i64 {
+    var e = b + EL_DYN + _el_dyns * 16;
+    store64(e, tag);
+    store64(e + 8, v);
+    _el_dyns = _el_dyns + 1;
+    return e;
+}
+
+# Where in the image at `b` the value of the dynamic entry `tag` is; 0 when it has none.
+fn el_dyn_value(b, tag): i64 {
+    for (var i = 0; i < EL_DYN_SIZE / 16; i += 1) {
+        if (load64(b + EL_DYN + i * 16) == tag) { return EL_DYN + i * 16 + 8; }
+    }
+    return 0;
+}
+
+# Build the library's file, EL_SIZE bytes, at `b`.
+fn el_build(b): i64 {
+    memset(b, 0, EL_SIZE);
+    _el_strs = 1;
+    _el_dyns = 0;
+    store32(b, 0x464C457F);           # \x7FELF
+    store32(b + 4, 0x00010102);       # 64-bit, little-endian, version 1
+    store16(b + 16, 3);               # ET_DYN
+    store16(b + 18, 62);              # EM_X86_64
+    store32(b + 20, 1);
+    store64(b + 32, EL_PH);           # e_phoff
+    store16(b + 52, 64);
+    store16(b + 54, 56);
+    store16(b + 56, EL_PH_COUNT);
+    _el_ph(b, EL_PH_TABLES, 1, 4, 0, 0, EL_TABLES_END, EL_TABLES_END);
+    _el_ph(b, EL_PH_CODE, 1, 5, EL_CODE, EL_CODE_AT, EL_CODE_SIZE, EL_CODE_SIZE);
+    _el_ph(b, EL_PH_DATA, 1, 6, EL_DATA, EL_DATA_AT, EL_SIZE - EL_DATA, EL_SIZE - EL_DATA + EL_ZEROS);
+    _el_ph(b, EL_PH_DYNAMIC, 2, 6, EL_DYN, EL_DATA_AT, EL_DYN_SIZE, EL_DYN_SIZE);
+    _el_ph(b, EL_PH_TLS, 7, 4, EL_TLS_AT - 0x3000, EL_TLS_AT, 8, 16);
+    var gone = _el_str(b, "el_gone.so");
+    _el_sym(b, 1, el_import, 0x12, 0, 0);        # STB_GLOBAL, STT_FUNC, of no section: an import
+    _el_sym(b, 2, "maybe_fn", 0x22, 0, 0);         # STB_WEAK
+    _el_sym(b, 3, el_export, 0x12, 1, EL_CODE_AT);
+    _el_sym(b, 4, "word", 0x11, 2, EL_WORD_AT);    # STT_OBJECT
+    _el_sym(b, 5, "own", 0x16, 3, 0);              # STT_TLS
+    store32(b + EL_HASH, 1);                       # buckets
+    store32(b + EL_HASH + 4, 3);                   # the first symbol a chain has
+    store32(b + EL_HASH + 8, 1);                   # bloom words
+    store32(b + EL_HASH + 12, 6);
+    store32(b + EL_HASH + 24, 3);                  # the bucket
+    _el_hash(b, 3, el_export, 0);
+    _el_hash(b, 4, "word", 0);
+    _el_hash(b, 5, "own", 1);
+    _el_rela(b, EL_RELA, EL_SLOTS_AT + 40, 8, EL_WORD_AT);              # R_X86_64_RELATIVE
+    _el_rela(b, EL_RELA + 24, EL_SLOTS_AT, (1 << 32) | 6, 0);           # R_X86_64_GLOB_DAT
+    _el_rela(b, EL_RELA + 48, EL_SLOTS_AT + 16, (2 << 32) | 1, 0);      # R_X86_64_64
+    _el_rela(b, EL_RELA + 72, EL_SLOTS_AT + 24, (4 << 32) | 6, 0);
+    _el_rela(b, EL_PLT, EL_SLOTS_AT + 8, (1 << 32) | 7, 0);             # R_X86_64_JUMP_SLOT
+    store64(b + EL_RELR, EL_SLOTS_AT + 32);
+    memcpy(b + EL_CODE, "\x48\x8b\x05\x21\x21\x00\x00", 7);             # mov rax, [rip + 0x2121]: the slot
+    memcpy(b + EL_CODE + 7, "\x48\x8b\x00\xc3", 4);                     # mov rax, [rax]; ret
+    _el_dyn(b, 1, gone);              # DT_NEEDED
+    _el_dyn(b, 5, EL_STRS);           # DT_STRTAB
+    _el_dyn(b, 6, EL_SYMS);           # DT_SYMTAB
+    _el_dyn(b, 10, _el_strs);         # DT_STRSZ
+    _el_dyn(b, 0x6FFFFEF5, EL_HASH);  # DT_GNU_HASH
+    _el_dyn(b, 7, EL_RELA);           # DT_RELA
+    _el_dyn(b, 8, EL_RELA_SIZE);      # DT_RELASZ
+    _el_dyn(b, 23, EL_PLT);           # DT_JMPREL
+    _el_dyn(b, 2, EL_PLT_SIZE);       # DT_PLTRELSZ
+    _el_dyn(b, 36, EL_RELR);          # DT_RELR
+    _el_dyn(b, 35, 8);                # DT_RELRSZ
+    _el_dyn(b, 25, EL_SLOTS_AT + 48); # DT_INIT_ARRAY
+    _el_dyn(b, 27, 8);                # DT_INIT_ARRAYSZ
+    store64(b + EL_SLOTS_AT - 0x3000 + 32, EL_WORD_AT);
+    store64(b + EL_WORD_AT - 0x3000, 42);
+    store64(b + EL_TLS_AT - 0x3000, 7);
+    return b;
+}
+
+# Write the `n` bytes at `b` to `path`, a new file. 1, or 0 when that failed.
+fn el_write(path, b, n): i64 {
+    xunlink(path);
+    return file_write_all(path, b, n) == n;
+}

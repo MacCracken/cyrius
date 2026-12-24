@@ -91,8 +91,54 @@ fn _passwd_is_roots(): i64 {
 #endif
 #endif
 
+#ifndef CYRIUS_TARGET_AGNOS
+fn _join(a, b): i64 {
+    var n = strlen(a);
+    var p = alloc(n + strlen(b) + 1);
+    memcpy(p, a, n);
+    memcpy(p + n, b, strlen(b) + 1);
+    return p;
+}
+
+# 6.8.3: with a helper in $HOME, Intel macOS said it was available and each init still declined: it is an x86_64
+# host, and the only test was for the architecture. No machine the tests run on has a helper there, so the row
+# gives HOME a directory that does (in the block getenv keeps; Windows asks the system). CHANGELOG [6.8.3]
+fn _helper_rows(): i64 {
+    test_group("a helper in $HOME: available on x86_64 Linux alone");
+    var served = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_X86
+    served = 1;
+    #endif
+    #endif
+    var home = test_scratch("fdl_home");
+    var dir = _join(home, "/.cyrius");
+    var helper = _join(dir, "/dlopen-helper");
+    sys_mkdir(home, 448);
+    sys_mkdir(dir, 448);
+    assert_eq(file_write_all(helper, "x", 1), 1, "the helper is there");
+    var env = _join("HOME=", home);
+    var was = _env_blk;
+    var len = _env_len;
+    _env_blk = env;
+    _env_len = strlen(env) + 1;
+    var state = alloc(fdlopen_state_size());
+    assert_eq(fdlopen_helper_available(), served, "fdlopen_helper_available() with a helper there");
+    if (served == 0) { assert_eq(fdlopen_init_full(state), 0 - 6, "fdlopen_init_full() == -6: the two agree"); }
+    _env_blk = was;
+    _env_len = len;
+    xunlink(helper);
+    sys_rmdir(dir);
+    sys_rmdir(home);
+    return 0;
+}
+#endif
+
 fn main(): i64 {
     alloc_init();
+    #ifndef CYRIUS_TARGET_AGNOS
+    _helper_rows();
+    #endif
     #ifndef CYRIUS_ARCH_X86
     test_group("not x86_64: fdlopen / dynlib decline on every entry point");
     # ⚠ Which of these DISCRIMINATE. The regression this file guards is "the 5/6 ESYSXLAT rows

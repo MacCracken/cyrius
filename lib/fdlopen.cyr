@@ -529,7 +529,11 @@ fn fdlopen_helper_available(): i64 {
     #endif
     #ifndef CYRIUS_ARCH_X86
     # v6.6.4: fdlopen_init* already return -6 off x86-Linux; the availability gate must
-    # agree, or a consumer (lib/tls.cyr:218) sees "available" and then fails to init.
+    # agree, or a consumer (lib/tls.cyr) sees "available" and then fails to init.
+    return 0;
+    #endif
+    # Intel macOS too, an x86_64 host: with the file there it answered 1, and the inits -6. CHANGELOG [6.8.3]
+    #ifdef CYRIUS_TARGET_MACOS
     return 0;
     #endif
     # An ELF / Linux facility: declined on Windows, and the body is compiled out there — its raw
@@ -572,13 +576,16 @@ fn fdlopen_state_size(): i64 { return FDL_STATE_SIZE; }
 # dynlib_open this applies NO relocations and resolves NO symbols —
 # ld.so does all of that once we hand it control.
 #
-# Writes five u64 slots into out_info:
+# Writes six u64 slots into out_info:
 #   out_info+0  : base address
 #   out_info+8  : absolute entry (base + e_entry)
 #   out_info+16 : phdr address   (base + e_phoff)
 #   out_info+24 : phnum
 #   out_info+32 : phentsize
-# Returns 0 on success, negative error code on failure.
+#   out_info+40 : bytes mapped at the base address (6.8.3)
+# Returns 0 on success; on failure a negative error code, out_info as it was and nothing left mapped:
+# -1 the file cannot be opened, -3 a map or a protection was refused, -4 the file is no x86_64 ELF
+# program or library, or its headers name what is not there.
 # ---------------------------------------------------------------
 fn _fdlopen_mmap_elf(path, out_info): i64 { return _fdlopen_mmap_elf_v(path, out_info, 0); }
 
@@ -597,9 +604,12 @@ fn _fdlopen_mmap_elf_v(path, out_info, verify): i64 {
     # proceed into x86-only code. CHANGELOG [6.6.4]
     return 0 - 1;
     #endif
-    # Declined on Windows, the body compiled out: its raw fstat (5) and mprotect (10) have no PE
-    # route (each warned in every PE build; the fstat answered -38, so this returned -1 there
-    # too). CHANGELOG [6.7.20]
+    # Declined on Intel macOS, as dynlib_open is: it is an x86_64 host and no ELF one. CHANGELOG [6.8.3]
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 1;
+    #endif
+    # Declined on Windows, the body compiled out: its raw fstat (5) has no PE route (it warned in
+    # every PE build and answered -38, so this returned -1 there too). CHANGELOG [6.7.20]
     #ifdef CYRIUS_TARGET_WIN
     return 0 - 1;
     #else
@@ -611,121 +621,77 @@ fn _fdlopen_mmap_elf_v(path, out_info, verify): i64 {
         return 0 - 1;
     }
 
-    # fstat for file size
-    var stbuf = alloc(144);
-    if (stbuf == 0) { syscall(3, fd); return 0 - 3; }
-    var sr = syscall(5, fd, stbuf);    # fstat
+    var stbuf[144];
+    var sr = syscall(5, fd, &stbuf);   # fstat
     if (sr < 0) { syscall(3, fd); return 0 - 1; }
-    var fsize = load64(stbuf + 48);    # st_size at offset 48
+    var fsize = load64(&stbuf + 48);   # st_size at offset 48
     if (verify == 1) {
-        var vmode = load32(stbuf + 24);    # st_mode
-        var vuid = load32(stbuf + 28);     # st_uid
+        var vmode = load32(&stbuf + 24);   # st_mode
+        var vuid = load32(&stbuf + 28);    # st_uid
         var vbad = 0;
         if ((vmode & 0xF000) != 0x8000) { vbad = 1; }   # not a regular file
         if (vuid != 0) { vbad = 1; }                    # not root-owned
         if ((vmode & 0x12) != 0) { vbad = 1; }          # group/other-writable
         if (vbad == 1) { syscall(3, fd); return 0 - 9; }
     }
-
-    # mmap file read-only
-    var fmap = syscall(9, 0, fsize, 1, 2, fd, 0);   # PROT_READ, MAP_PRIVATE
+    if (fsize < EHDR_SIZE) { syscall(3, fd); return 0 - 4; }
+    var fmap = mmap_file_ro(fd, fsize);
     syscall(3, fd);
-    if (fmap < 0) { return 0 - 3; }
     if (fmap == 0) { return 0 - 3; }
-
-    # Verify ELF magic
-    if (load8(fmap + 0) != 0x7F) { return 0 - 4; }
-    if (load8(fmap + 1) != 69) { return 0 - 4; }   # 'E'
-    if (load8(fmap + 2) != 76) { return 0 - 4; }   # 'L'
-    if (load8(fmap + 3) != 70) { return 0 - 4; }   # 'F'
-    # ELFCLASS64 + little-endian
-    if (load8(fmap + 4) != 2) { return 0 - 4; }
-    # e_type ET_EXEC (2) or ET_DYN (3)
-    var etype = load16(fmap + 16);
-    if (etype != 2) { if (etype != 3) { return 0 - 4; } }
-
-    var eentry = load64(fmap + 24);
-    var ephoff = load64(fmap + 32);
-    var ephent = load16(fmap + 54);
-    var ephnum = load16(fmap + 56);
-
-    # Scan PT_LOAD to find total memory span (max p_vaddr+p_memsz)
-    var span = 0;
-    var pi = 0;
-    while (pi < ephnum) {
-        var ph = fmap + ephoff + pi * ephent;
-        if (load32(ph) == 1) {         # PT_LOAD
-            var va = load64(ph + 16);
-            var ms = load64(ph + 40);
-            var end = va + ms;
-            if (end > span) { span = end; }
-        }
-        pi += 1;
-    }
-    # Page-align span up
-    span = (span + 4095) / 4096 * 4096;
-    if (span == 0) { return 0 - 4; }
-
-    # Allocate PIE region via mmap_anon (RW)
-    var base = syscall(9, 0, span, 3, 34, 0 - 1, 0);  # PROT_READ|WRITE, MAP_PRIVATE|ANON
-    if (base < 0) { return 0 - 3; }
-
-    # Copy each PT_LOAD segment, then mprotect to requested flags
-    pi = 0;
-    while (pi < ephnum) {
-        var ph2 = fmap + ephoff + pi * ephent;
-        if (load32(ph2) == 1) {
-            var p_off = load64(ph2 + 8);
-            var p_va = load64(ph2 + 16);
-            var p_fz = load64(ph2 + 32);
-            var p_mz = load64(ph2 + 40);
-            # Copy file bytes
-            memcpy(base + p_va, fmap + p_off, p_fz);
-            # BSS zero-fill (alloc_anon already zero, but belt-and-braces)
-            if (p_mz > p_fz) { memset(base + p_va + p_fz, 0, p_mz - p_fz); }
-        }
-        pi += 1;
-    }
-
-    # Second pass: mprotect per p_flags. NB — PF bits and PROT bits
-    # are NOT 1:1. ELF p_flags: PF_X=1, PF_W=2, PF_R=4. Linux mmap
-    # prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4. R and X are
-    # swapped between the two encodings. v5.5.34 A1 investigation
-    # found pre-v5.5.34 code erroneously mapped PF_R→prot+=4 and
-    # PF_X→prot+=1, making PF_R-only segments execute-only (reads
-    # SIGSEGV'd silently, which is why v5.5.29's helper main was
-    # never reached — ld.so's auxv walk hit unreadable pages).
-    pi = 0;
-    while (pi < ephnum) {
-        var ph3 = fmap + ephoff + pi * ephent;
-        if (load32(ph3) == 1) {
-            var p_fl = load32(ph3 + 4);
-            var p_va2 = load64(ph3 + 16);
-            var p_mz2 = load64(ph3 + 40);
-            var prot = 0;
-            if ((p_fl & 4) != 0) { prot |= 1; }        # PF_R (4) → PROT_READ (1)
-            if ((p_fl & 2) != 0) { prot |= 2; }        # PF_W (2) → PROT_WRITE (2)
-            if ((p_fl & 1) != 0) { prot |= 4; }        # PF_X (1) → PROT_EXEC (4)
-            # Page-align vaddr down, length up
-            var vpg = p_va2 / 4096 * 4096;
-            var vend = (p_va2 + p_mz2 + 4095) / 4096 * 4096;
-            if (prot == 0) { prot = 1; }                # PROT_READ fallback
-            syscall(10, base + vpg, vend - vpg, prot);
-        }
-        pi += 1;
-    }
-
-    # Munmap the file backing — we've copied what we need
+    var rc = _fdlopen_copy_elf(fmap, fsize, out_info);
     cyr_munmap(fmap, fsize);
-
-    store64(out_info + 0,  base);
-    store64(out_info + 8,  base + eentry);
-    store64(out_info + 16, base + ephoff);
-    store64(out_info + 24, ephnum);
-    store64(out_info + 32, ephent);
-    return 0;
+    return rc;
     #endif
 }
+
+# Copy the segments of the ELF file whole at `img`, `size` bytes, to where they run, and fill out_info: 0, or
+# _fdlopen_mmap_elf's -3 or -4. The headers were taken at their word through 6.8.2: one that named more
+# than the file or the segment has was a SIGSEGV, half a file was a whole one, a refused protection was
+# dropped, and every refusal left the file mapped. CHANGELOG [6.8.3]
+fn _fdlopen_copy_elf(img, size, out_info): i64 {
+    if (_dynlib_headers_ok(img, size) == 0) { return 0 - 4; }
+    var etype = _elf_type(img);
+    if (etype != 2 && etype != ET_DYN) { return 0 - 4; }   # 2: ET_EXEC
+    var phoff = _elf_phoff(img);
+    var phnum = _elf_phnum(img);
+    var phent = _elf_phentsize(img);
+    var span = 0;                      # from address 0 to the end of the last segment, in whole pages
+    for (var i = 0; i < phnum; i = i + 1) {
+        var ph = img + phoff + i * phent;
+        if (_phdr_type(ph) == PT_LOAD) {
+            var end = (_phdr_vaddr(ph) + _phdr_memsz(ph) + 4095) & (0 - 4096);
+            if (end > span) { span = end; }
+        }
+    }
+    # ld.so is told where the program headers are, and starts at the entry point: both are in the copy
+    var entry = load64(img + 24);
+    if (entry < 0 || entry >= span || phoff + phnum * phent > span) { return 0 - 4; }
+
+    var base = mmap_anon(span);        # zeros: .bss needs no more
+    if (base == 0) { return 0 - 3; }
+    for (var i = 0; i < phnum; i = i + 1) {
+        var ph = img + phoff + i * phent;
+        if (_phdr_type(ph) == PT_LOAD) { memcpy(base + _phdr_vaddr(ph), img + _phdr_offset(ph), _phdr_filesz(ph)); }
+    }
+    # After every copy: two segments may share a page
+    for (var i = 0; i < phnum; i = i + 1) {
+        if (_dynlib_protect(base, img + phoff + i * phent) == 0) {
+            cyr_munmap(base, span);
+            return 0 - 3;
+        }
+    }
+
+    store64(out_info + 0,  base);
+    store64(out_info + 8,  base + entry);
+    store64(out_info + 16, base + phoff);
+    store64(out_info + 24, phnum);
+    store64(out_info + 32, phent);
+    store64(out_info + 40, span);
+    return 0;
+}
+
+# Give back what _fdlopen_mmap_elf mapped and described in `info`.
+fn _fdlopen_unmap_elf(info): i64 { return cyr_munmap(load64(info), load64(info + 40)); }
 
 # ---------------------------------------------------------------
 # The callback the helper invokes after populating state slots.
@@ -905,24 +871,27 @@ fn _fdlopen_run_loader(state): i64 {
     if (hpath == 0) { return 0 - 3; }
     if (_fdlopen_helper_path(hpath, 512) == 0) { return 0 - 1; }
 
-    # Map helper ELF
+    # Map helper ELF. Until ld.so runs, what a refusal below has mapped is given back (6.8.3).
     var helper_info = alloc(64);
-    if (helper_info == 0) { return 0 - 3; }
+    var ldso_info = alloc(64);
+    if (helper_info == 0 || ldso_info == 0) { return 0 - 3; }
     var hr = _fdlopen_mmap_elf_v(hpath, helper_info, _fdlopen_must_trust());   # 6.7.18
     if (hr != 0) { return hr; }
 
     # Map ld.so (canonical path — future work: read helper's PT_INTERP)
-    var ldso_info = alloc(64);
-    if (ldso_info == 0) { return 0 - 3; }
     var lr = _fdlopen_mmap_elf("/lib64/ld-linux-x86-64.so.2", ldso_info);
-    if (lr != 0) { return 0 - 2; }
+    if (lr != 0) { _fdlopen_unmap_elf(helper_info); return 0 - 2; }
 
     # Allocate fresh 64 KB stack region
     # (renamed from `stack` → `stk_region` in v5.5.36 because `stack`
     # became a reserved keyword for stack-local array declarations)
     var stack_sz = FDL_STACK_SIZE;
     var stk_region = syscall(9, 0, stack_sz, 3, 34, 0 - 1, 0);
-    if (stk_region < 0) { return 0 - 3; }
+    if (stk_region < 0) {
+        _fdlopen_unmap_elf(helper_info);
+        _fdlopen_unmap_elf(ldso_info);
+        return 0 - 3;
+    }
 
     # Build startup stack layout
     var cb_addr = &_fdlopen_cb;
@@ -930,7 +899,12 @@ fn _fdlopen_run_loader(state): i64 {
       helper_info, ldso_info,
       auxv, auxv_len,
       state, cb_addr);
-    if (new_rsp == 0) { return 0 - 3; }
+    if (new_rsp == 0) {
+        _fdlopen_unmap_elf(helper_info);
+        _fdlopen_unmap_elf(ldso_info);
+        cyr_munmap(stk_region, stack_sz);
+        return 0 - 3;
+    }
 
     # Capture return state — longjmp from callback comes back here
     var rt = dl_setjmp(state + 0);
@@ -984,8 +958,8 @@ fn fdlopen_init(state): i64 {
 # STATUS: complete since v5.5.34. The v5.5.29 attempts hit a
 # prot-bit encoding bug in `_fdlopen_mmap_elf` (PF_R / PF_X are
 # swapped relative to PROT_READ / PROT_EXEC); v5.5.34 fixed the
-# extraction and the full round-trip works — see the per-byte
-# reasoning at lines 405-413. `tests/tcyr/platform/fdlopen.tcyr` exercises
+# extraction and the full round-trip works — _dynlib_protect
+# (lib/dynlib.cyr) has it. `tests/tcyr/platform/fdlopen.tcyr` exercises
 # the full path end-to-end (real `dlopen("libc.so.6")` →
 # `dlsym("getpid")` → `fncall0(...) == syscall(39)` round-trip).
 fn fdlopen_init_full(state): i64 {
