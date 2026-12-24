@@ -529,7 +529,11 @@ fn fdlopen_helper_available(): i64 {
     #endif
     #ifndef CYRIUS_ARCH_X86
     # v6.6.4: fdlopen_init* already return -6 off x86-Linux; the availability gate must
-    # agree, or a consumer (lib/tls.cyr:218) sees "available" and then fails to init.
+    # agree, or a consumer (lib/tls.cyr) sees "available" and then fails to init.
+    return 0;
+    #endif
+    # Intel macOS too, an x86_64 host: with the file there it answered 1, and the inits -6. CHANGELOG [6.8.3]
+    #ifdef CYRIUS_TARGET_MACOS
     return 0;
     #endif
     # An ELF / Linux facility: declined on Windows, and the body is compiled out there — its raw
