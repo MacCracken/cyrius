@@ -17,7 +17,8 @@ dynlib_word_counted_from_zero lib/dynlib.cyr _dynlib_word_in_span "_dynlib_in_sp
 dynlib_lowest_address_signed lib/dynlib.cyr _dynlib_map_file "lo_vaddr = 0x7FFFFFFFFFFFFFFF;" => "lo_vaddr = 0xFFFFFFFFFFFFFFFF;" -> crossos/dynlib_survives_alloc_reset.tcyr "M a library's mapping is its segments' span, from its first page"
 dynlib_tls_ranges_overlap lib/dynlib.cyr _dynlib_tls_place "off - size < loff" => "off < 0" -> crossos/dynlib_survives_alloc_reset.tcyr "V a second library's are apart from them"
 dynlib_tls_offset_above_fs lib/dynlib.cyr _dynlib_tls_reloc "if (rtype == R_X86_64_TPOFF64)  { store64(slot, at - off); }" => "if (rtype == R_X86_64_TPOFF64)  { store64(slot, 0); }" -> crossos/dynlib_survives_alloc_reset.tcyr "V a library loaded after the block was made has its variables in it"
-# 6.8.3: the two loaders check the file they map (docs/development/stdlib-review.md, family system, findings 4 and 5).
+# 6.8.3: the two loaders check the file they map (docs/development/stdlib-review.md, family system, findings 4 and 5),
+# and a loaded library's code is not writable.
 dynlib_filesz_past_memsz lib/dynlib.cyr _dynlib_headers_ok "fsz < 0 || fsz > msz || " => "fsz < 0 || " -> platform/elf_load_damaged.tcyr "D p_filesz is more than p_memsz, and all of it in the file"
 dynlib_offset_past_the_file lib/dynlib.cyr _dynlib_headers_ok "(off < 0 || off > size - fsz)" => "(off < 0)" -> platform/elf_load_damaged.tcyr "D p_offset is past the file"
 dynlib_offset_negative lib/dynlib.cyr _dynlib_headers_ok "(off < 0 || off > size - fsz)" => "(off > size - fsz)" -> platform/elf_load_damaged.tcyr "D p_offset is negative"
@@ -34,7 +35,12 @@ dynlib_symbol_unchecked lib/dynlib.cyr _dynlib_symbol "    if (_dynlib_in_span(h
 dynlib_table_unchecked lib/dynlib.cyr _dynlib_table_ok "at == 0 || size == 0 || " => "at != 0 || size == 0 || " -> platform/elf_load_damaged.tcyr "D DT_RELASZ runs past it"
 dynlib_tlsdesc_one_word lib/dynlib.cyr _dynlib_process_rela "{ words = 16; }" => "{ words = 8; }" -> platform/elf_load_damaged.tcyr "K the second of a TLSDESC pair's words is outside it"
 dynlib_symbol_value_outside lib/dynlib.cyr dynlib_sym "    if (_dynlib_in_span(handle, addr, 0) == 0) { return 0; }" => "" -> platform/elf_load_damaged.tcyr "K a symbol's value is outside the library"
+dynlib_code_left_writable lib/dynlib.cyr _dynlib_link "if (_dynlib_protect(bias, img + _elf_phoff(img) + i * _elf_phentsize(img)) == 0) {" => "if (0 == 1) {" -> platform/elf_load_damaged.tcyr "W no page of the process is both written to and run"
 dynlib_protection_result_dropped lib/dynlib.cyr _dynlib_protect "return cyr_mprotect(bias + from, to - from, prot) == 0;" => "cyr_mprotect(bias + from, to - from, prot); return 1;" -> platform/elf_load_damaged.tcyr "S the mapper answers -3"
+dynlib_tables_unreadable lib/dynlib.cyr _dynlib_protect "var prot = PROT_READ;" => "var prot = 0; if ((load32(ph + 4) & 4) != 0) { prot = PROT_READ; }" -> platform/elf_load_damaged.tcyr "K the tables' segment is not to be read"
+dynlib_protected_before_relocated lib/dynlib.cyr _dynlib_map_segment "return 1;\n}" => "return _dynlib_protect(_dynlib_bias(h), ph);\n}" -> platform/elf_load_damaged.tcyr "W the library opens"
+dynlib_refused_open_listed lib/dynlib.cyr _dynlib_link "            _dynlib_unregister(h);\n" => "" -> platform/elf_load_damaged.tcyr "S and nothing in the list"
+dynlib_refused_open_unmaps_a_bound_one lib/dynlib.cyr _dynlib_unmap "if (load64(handle + _DYNLIB_BOUND) == 0) { cyr_munmap(_dynlib_base(handle), _dynlib_size(handle)); }" => "cyr_munmap(_dynlib_base(handle), _dynlib_size(handle));" -> platform/elf_load_damaged.tcyr "S and what it imports from the first is still there"
 dynlib_refused_open_left_mapped lib/dynlib.cyr dynlib_open "        _dynlib_unmap(h);\n" => "" -> platform/elf_load_damaged.tcyr "L   nothing more is mapped after dynlib_open's hundred"
 fdlopen_entry_past_the_end lib/fdlopen.cyr _fdlopen_copy_elf "entry >= span || " => "" -> platform/elf_load_damaged.tcyr "D the entry point is past the last segment"
 fdlopen_refusal_leaves_the_file lib/fdlopen.cyr _fdlopen_mmap_elf_v "    cyr_munmap(fmap, fsize);\n" => "" -> platform/elf_load_damaged.tcyr "L   nor after the mapper's"

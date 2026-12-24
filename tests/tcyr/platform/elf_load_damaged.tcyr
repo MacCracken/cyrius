@@ -2,16 +2,19 @@
 #
 # Neither ELF loader looked at what a file says before using it. A damaged library ended the program:
 # dynlib_open by SIGSEGV or SIGBUS, the fdlopen bridge's mapper by SIGSEGV, or it took half a file for a
-# whole one (docs/development/stdlib-review.md, family system, findings 4 and 5).
+# whole one (docs/development/stdlib-review.md, family system, findings 4 and 5). And a loaded library's
+# code stayed writable.
 #
 # THE ROWS (x86_64 Linux, the one target the loaders serve; every other one asserts their refusals). The
 # library is tests/fixtures/elf_library.cyr's. Each question is asked in a child of its own, so a crash is
 # that row's red and the loader starts empty every time.
 #   D   one field changed at a time: dynlib_open answers 0, the mapper a negative code   (a signal, or taken)
 #   K   what one bad symbol, index or relocation is worth: it is skipped, the library opens   (a signal)
+#   W   after the open no page of the library is both written to and run, its code and tables are read-only,
+#       relocations in the code itself were made all the same; the same of the system's libc
 #   L   a hundred refused opens leave the process mapped as it was                    (the mapper: 200 maps)
-#   S   a kernel that refuses a map or a protection (a seccomp filter): the answer is a refusal, and nothing
-#       is left behind                                                                    (a dead handle)
+#   S   a kernel that refuses a map or a protection (a seccomp filter): the open answers 0 and leaves nothing
+#       behind, unless another library holds addresses in it already                       (a dead handle)
 #   F   the mapper on a good file: the code is there and is not writable, the zeros are zero
 # CHANGELOG [6.8.3]
 include "lib/assert.cyr"
@@ -308,6 +311,52 @@ fn _ed_skipped_rows(): i64 {
     return 0;
 }
 
+# ---- W: nothing is both written to and run ----
+
+fn _ed_protection(): i64 {
+    _ed_h = dynlib_open(&_ed_a);
+    _ed_put(0, _ed_h != 0);
+    if (_ed_h == 0) { return 0; }
+    _ed_put(1, _ed_written_and_run());
+    var at = load64(_ed_h);
+    _ed_put(2, _ed_allowed(at));
+    _ed_put(3, _ed_allowed(at + EL_CODE_AT));
+    _ed_put(4, _ed_allowed(at + EL_DATA_AT));
+    _ed_put(5, _ed_allowed(at + EL_DATA_AT + EL_ZEROS));
+    _ed_put(6, load64(at + EL_CODE_AT + 32) == at + EL_WORD_AT);
+    var n = 0;
+    for (var i = 0; i < EL_ZEROS; i += 1) { if (load8(at + EL_ZEROS_AT + i) != 0) { n = n + 1; } }
+    _ed_put(7, n);
+    return 0;
+}
+
+fn _ed_system(): i64 {
+    _ed_h = dynlib_open("libc.so.6");
+    _ed_put(0, _ed_h != 0);
+    _ed_put(1, _ed_written_and_run());
+    return 0;
+}
+
+fn _ed_protection_rows(): i64 {
+    test_group("W: what a loaded library's pages may be used for");
+    _ed_poke(EL_PH_CODE + 32, 8, 48);                 # the code's segment holds a word at +32 too
+    _ed_poke(EL_PH_CODE + 40, 8, 48);
+    _ed_poke(EL_RELA, 8, EL_CODE_AT + 32);            # which a relocation fills
+    _ed_save(EL_SIZE);
+    assert_eq(_ed_run(&_ed_protection), 0, "W the library opens");
+    assert_eq(_ed_got(1), 0, "W no page of the process is both written to and run");
+    assert_eq(_ed_got(2), 4, "W its tables are read, and no more");
+    assert_eq(_ed_got(3), 5, "W its code is read and run");
+    assert_eq(_ed_got(4), 6, "W its data is read and written to");
+    assert_eq(_ed_got(5), 6, "W and so are the zeros after it, a page further on");
+    assert_eq(_ed_got(7), 0, "W all of which are zeros");
+    assert_eq(_ed_got(6), 1, "W a relocation in the code was made before that");
+    _ed_run(&_ed_system);
+    if (_ed_got(0) == 1) { assert_eq(_ed_got(1), 0, "W the system's libc: no page is both"); }
+    else { assert_skip("W needs libc.so.6 in the loader's directories: not on this host"); }
+    return 0;
+}
+
 # ---- L: refused opens leave nothing ----
 
 # What a hundred refusals by both loaders add to _ed_mapped (0 and 1); 2: how many were refusals.
@@ -395,6 +444,18 @@ fn _ed_deny(nr, arg, val): i64 {
     return _ed_run(&_ed_denied);
 }
 
+# _ed_a needs _ed_c, which imports `answer` from it: two libraries that need each other. The kernel refuses
+# to protect 8,192 bytes, which only _ed_a's data has.
+fn _ed_both_ways(): i64 {
+    _ed_put(0, _ed_refuse(10, 1, 8192));
+    _ed_put(1, dynlib_open(&_ed_a));
+    _ed_put(2, _dynlib_find_loaded(&_ed_a));
+    var hc = _dynlib_find_loaded(&_ed_c);
+    _ed_put(3, hc != 0);
+    if (hc != 0) { _ed_put(4, _ed_allowed(load64(load64(hc) + EL_SLOTS_AT)) != 0); }
+    return 0;
+}
+
 # The bridge with a kernel that refuses it the 64 KiB of ld.so's stack: this program run again with "bridge" for
 # its argument and a HOME of its own, whose helper is the library (nothing runs it). Exits 0 when the answer is
 # -3 and nothing is left mapped, 1 for a kernel with no filter, 2 with no ld.so here, 3 for another answer, 4 when
@@ -455,12 +516,35 @@ fn _ed_denied_rows(): i64 {
         return 0;
     }
     assert_eq(died, 0, "S the code may not be made to run");
+    assert_eq(_ed_got(1), 0, "S dynlib_open answers 0");
+    assert_eq(_ed_got(2), 0, "S and leaves nothing mapped");
+    assert_eq(_ed_got(3), 0, "S and nothing in the list");
     assert_eq(_ed_got(4), 0 - 3, "S the mapper answers -3");
     assert_eq(_ed_got(5), 0, "S and leaves nothing mapped");
     died = _ed_deny(9, 2, 7);                         # mmap(.., .., read, write and execute)
     assert_eq(died, 0, "S the code may not be mapped");
     assert_eq(_ed_got(1), 0, "S dynlib_open answers 0 for that too");
     assert_eq(_ed_got(2), 0, "S and leaves nothing mapped");
+
+    if (strlen(&_ed_c) + 1 > EL_TABLES_END - EL_STRS - EL_NAMES) { panic("the scratch name is too long"); }
+    _ed_poke(el_dyn_value(&_ed_b, 1), 8, EL_NAMES);
+    memcpy(&_ed_b + EL_STRS + EL_NAMES, &_ed_c, strlen(&_ed_c) + 1);
+    _ed_poke(el_dyn_value(&_ed_b, 10), 8, EL_NAMES + strlen(&_ed_c) + 1);
+    _ed_save(EL_SIZE);
+    el_import = "answer";
+    el_export = "other";
+    el_build(&_ed_b);
+    el_import = "absent_fn";
+    el_export = "answer";
+    _ed_poke(EL_PH_DATA + 40, 8, EL_SIZE - EL_DATA);  # one page of data
+    el_write(&_ed_c, &_ed_b, EL_SIZE);
+    el_build(&_ed_b);
+    assert_eq(_ed_run(&_ed_both_ways), 0, "S two libraries that need each other, one of them refused");
+    assert_eq(_ed_got(1), 0, "S dynlib_open answers 0 for it");
+    assert_eq(_ed_got(2), 0, "S and it is not in the list");
+    assert_eq(_ed_got(3), 1, "S the other one is loaded");
+    assert_eq(_ed_got(4), 1, "S and what it imports from the first is still there");
+    xunlink(&_ed_c);
 
     return _ed_bridge_rows();
 }
@@ -512,6 +596,7 @@ fn _ed_good_rows(): i64 {
 fn _ed_rows(): i64 {
     _ed_damaged_rows();
     _ed_skipped_rows();
+    _ed_protection_rows();
     _ed_left_rows();
     _ed_denied_rows();
     _ed_good_rows();

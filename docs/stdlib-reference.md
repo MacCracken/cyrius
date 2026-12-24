@@ -903,8 +903,9 @@ The list of loaded libraries has no lock: open and close from one thread at a ti
 
 Since 6.8.3 the file is checked before it is used. `dynlib_open` answers 0, and leaves nothing mapped, when a program header
 names more than the file or the segment has, when a table of the dynamic section is not all inside the library, or when the
-kernel refuses a map. A single bad symbol, hash link or relocation is skipped, and a symbol whose value is
-outside the library is not found.
+kernel refuses a map or a protection. A single bad symbol, hash link or relocation is skipped, and a symbol whose value is
+outside the library is not found. Once the relocations are made each segment gets the protection its file asks for, so the
+library's code cannot be written to (a cyrius `shared;` object is one segment that asks for all three, and gets them).
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 

@@ -303,8 +303,8 @@ const _DYNLIB_LAST = 0x7FFFFFFFFFFFF000;
 # Give the pages of segment `ph`, its addresses counted from `bias`, the protection the file asks for: 1, or 0
 # when the kernel refuses. The bits are not the same: p_flags has 4 for read and 1 for execute, PROT_READ is 1
 # and PROT_EXEC 4 (taken for each other, ld.so's own tables could not be read: 5.5.34). The pages can always be
-# read: x86 has none that are written to or run and not read, and ld.so reads its own tables. A header that
-# loads nothing is a 1. lib/fdlopen.cyr asks. CHANGELOG [6.8.3]
+# read: x86 has none that are written to or run and not read, and the loader reads a library's tables for as
+# long as it is open. A header that loads nothing is a 1. Both loaders ask (lib/fdlopen.cyr). CHANGELOG [6.8.3]
 fn _dynlib_protect(bias, ph): i64 {
     if (_phdr_type(ph) != PT_LOAD || _phdr_memsz(ph) == 0) { return 1; }
     var prot = PROT_READ;
@@ -1002,9 +1002,11 @@ fn _dynlib_open_needed(h, sect, sect_size): i64 {
 # Loading a file
 # ================================================================
 
-# Give back what a library and its handle occupy.
+# Give back what a library and its handle occupy. A library that failed to open after another one was bound to
+# it (the two need each other) keeps its bytes: that one holds addresses in them. dynlib_close never comes
+# here with such a library.
 fn _dynlib_unmap(handle): i64 {
-    cyr_munmap(_dynlib_base(handle), _dynlib_size(handle));
+    if (load64(handle + _DYNLIB_BOUND) == 0) { cyr_munmap(_dynlib_base(handle), _dynlib_size(handle)); }
     cyr_munmap(handle, _DYNLIB_PATH + strlen(handle + _DYNLIB_PATH) + 1);
     return 0;
 }
@@ -1018,7 +1020,7 @@ fn _dynlib_map_segment(h, fd, ph): i64 {
     var at = _dynlib_bias(h) + _phdr_vaddr(ph);
     var before = at & 4095;            # bytes of the page in front of the segment
     var pages = (before + fsz + 4095) & (0 - 4096);
-    # p_flags: 4 read, 2 write, 1 execute. Every page can be read and written to: the relocations are still to come.
+    # p_flags: 4 read, 2 write, 1 execute. Every page can be read and written to while the relocations are made.
     var prot = PROT_READ | PROT_WRITE;
     if ((load32(ph + 4) & 1) != 0) { prot = prot | PROT_EXEC; }
     if (cyr_mmap(at - before, pages, prot, MAP_PRIVATE | MAP_FIXED, fd, _phdr_offset(ph) - before) < 0) { return 0; }
@@ -1137,8 +1139,9 @@ fn _dynlib_read_tables(h, img, dinfo): i64 {
     return 1;
 }
 
-# Make the mapped library `h` one of the loaded ones: its tables, the libraries it needs, its relocations.
-# `img` is its file. 0 when its tables are refused; it is in no list then.
+# Make the mapped library `h` one of the loaded ones: its tables, the libraries it needs, its relocations, and
+# then the protection its file asks for. `img` is its file. 0 when its tables, or a protection, are refused;
+# it is in no list then.
 fn _dynlib_link(h, img): i64 {
     var dinfo_b[_DYNLIB_DINFO];
     var dinfo = &dinfo_b;
@@ -1156,6 +1159,17 @@ fn _dynlib_link(h, img): i64 {
     _dynlib_process_rela(h, bias, load64(h + 88), load64(h + 96));
     _dynlib_process_rela(h, bias, load64(h + 104), load64(h + 112));
     _dynlib_tls_fill_all(h);           # after the relocations: the image may hold addresses
+
+    # Last: a relocation may be in the code (DT_TEXTREL), and the resolver of an import may be too. Nothing did
+    # this, so the code of every loaded library could be written to for as long as it was open. PT_GNU_RELRO
+    # stays as writable as its segment: dynlib_init stores the addresses the resolvers answer there.
+    # CHANGELOG [6.8.3]
+    for (var i = 0; i < _elf_phnum(img); i = i + 1) {
+        if (_dynlib_protect(bias, img + _elf_phoff(img) + i * _elf_phentsize(img)) == 0) {
+            _dynlib_unregister(h);
+            return 0;
+        }
+    }
     return 1;
 }
 
