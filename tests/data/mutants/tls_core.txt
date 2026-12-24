@@ -1,5 +1,5 @@
 # tls_core.txt — 6.8.3: a TLS core function given a length it cannot use, or refused by the primitive or the allocator under
-# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs13).
+# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs13 and lib/tls.cyr).
 # Not declared, because nothing can reach them today: a failed hkdf_extract behind the length checks, a failed key or IV
 # derivation in _tn_traffic_keys.
 # ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
@@ -19,3 +19,9 @@ aead_plaintext_length lib/tls_native_keysched.cyr tls_native_aead_encrypt "if (a
 aead_aad_length lib/tls_native_keysched.cyr tls_native_aead_encrypt "if (aad_len < 0 || pt_len < 0) {" => "if (pt_len < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "aead_encrypt, a negative aad length: TLS_ERR_INVALID_PARAM, nothing written"
 aead_always_ok lib/tls_native_keysched.cyr tls_native_aead_encrypt "    if (rc != 0) { return TLS_ERR_INTERNAL; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "aead_encrypt, more than the cipher takes: TLS_ERR_INTERNAL, nothing written"
 ticket_always_sealed lib/tls_native_hs13.cyr _tn_ticket_seal "secret_in_len, ct, tag) != 0) { return 0 - 1; }" => "secret_in_len, ct, tag) != 0) { }" -> crypto/tls_core_refuses_bad_lengths.tcyr "a negative length: -1"
+write_length lib/tls.cyr tls_write "    if (len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "tls_write of -22 bytes: TLS_ERR_INVALID_PARAM (it was -22, TLS_ERR_TIMEOUT)"
+write_whole_length lib/tls.cyr tls_write "        if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl, tls_write of 2^32 + 5: all of it"
+write_blocked_part_lost lib/tls.cyr tls_write "        if (sw == TLS_ERR_WOULD_BLOCK && done > 0) { return done; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "one that would block after 2 GiB went: how much went"
+write_same_bytes_again lib/tls.cyr tls_write "buf + done, ask)" => "buf, ask)" -> crypto/tls_core_refuses_bad_lengths.tcyr "  each of 1 byte to 1 GiB, from where the last one ended"
+read_length lib/tls.cyr tls_read "    if (maxlen <= 0) {" => "    if (maxlen < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl, tls_read of 0: TLS_ERR_INVALID_PARAM"
+read_whole_length lib/tls.cyr tls_read "    if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  asked for 1 GiB"

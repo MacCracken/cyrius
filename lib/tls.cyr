@@ -1601,9 +1601,17 @@ fn tls_accept_alloc_in(a, sock, creds, hook_fp, hook_ctx): i64 {
     return tls_accept_alloc(sock, creds, hook_fp, hook_ctx);
 }
 
-# Write through TLS session
+# The most one SSL_read or SSL_write is asked for, 1 GiB: both take a C int. CHANGELOG [6.8.3]
+const _TLS_LIBSSL_IO_MAX = 0x40000000;
+
+# Write through TLS session: `len` once every byte is out, 0 for `len` 0, or a negative TLS_ERR_*. A negative `len` is
+# TLS_ERR_INVALID_PARAM and the connection stays as it was. libssl past 1 GiB on a non-blocking socket with no deadline
+# or idle timeout: a write that would block after some of it went answers how much went; go on from there.
+# ⛔ 6.8.3 — WHY. The native arm answered a negative `len` with that same number, so -22 read as TLS_ERR_TIMEOUT;
+# libssl took it as a failure of the connection, and the low 32 bits of a length past 2^31. CHANGELOG [6.8.3]
 fn tls_write(ctx, buf, len): i64 {
     if (ctx == 0) { return 0 - 1; }
+    if (len < 0) { return TLS_ERR_INVALID_PARAM; }
     #ifndef CYRIUS_TLS_LIBSSL
     if (_tls_shim_native(ctx) == 1) {
         # Native caps a record at TLS_RECORD_MAX_PLAINTEXT; libssl fragments
@@ -1625,19 +1633,30 @@ fn tls_write(ctx, buf, len): i64 {
     # A failed connection stays failed: the write is refused without touching SSL, as native
     # refuses a write on a failed ctx (6.6.14).
     if (load64(ctx + _TLS_SHIM_OFF_ERR) != 0) { return TLS_ERR_PROTOCOL; }
-    var ssl = load64(ctx + 8);
-    var sw = 0;
-    if (_tls_ssl_bounded(ctx) == 1) {
-        sw = _tls_ssl_io(ctx, _TLS_IO_WRITE, buf, len);
-    } else {
-        if (_fn_ERR_clear_error != 0) { fncall0(_fn_ERR_clear_error); }
-        sw = _tls_ssl_nodl_ret(ctx, _tls_ssl_call(_TLS_IO_WRITE, ssl, buf, len, 0));
+    var done = 0;
+    while (done < len) {
+        var ask = len - done;
+        if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }
+        var sw = _tls_libssl_io(ctx, _TLS_IO_WRITE, buf + done, ask);
+        if (sw == 0) { sw = TLS_ERR_PROTOCOL; }     # a write never succeeds with 0 bytes: shut down
+        if (sw == TLS_ERR_WOULD_BLOCK && done > 0) { return done; }
+        if (sw < 0) { return _tls_libssl_sticky(ctx, sw); }
+        done += sw;
     }
-    if (sw == 0) { sw = TLS_ERR_PROTOCOL; }     # a write never succeeds with 0 bytes: shut down
-    return _tls_libssl_sticky(ctx, sw);
+    return len;
 }
 
-# Read from TLS session
+# One SSL_read or SSL_write (`op`) of `n` bytes on the libssl shim `ctx`, `n` from 1 to _TLS_LIBSSL_IO_MAX, through the
+# bounded loop when a deadline or an idle timeout is set: bytes, 0, or a TLS_ERR_* (_tls_ssl_io_ret).
+fn _tls_libssl_io(ctx, op, buf, n): i64 {
+    if (_tls_ssl_bounded(ctx) == 1) { return _tls_ssl_io(ctx, op, buf, n); }
+    if (_fn_ERR_clear_error != 0) { fncall0(_fn_ERR_clear_error); }
+    return _tls_ssl_nodl_ret(ctx, _tls_ssl_call(op, load64(ctx + 8), buf, n, 0));
+}
+
+# Read from TLS session: at most `maxlen` bytes, 0 at the peer's close_notify, or a negative TLS_ERR_*. A `maxlen` of 0
+# or less is TLS_ERR_INVALID_PARAM on a live connection, which stays as it was. ⛔ 6.8.3 — WHY. libssl was handed
+# the low 32 bits of `maxlen`: asked for 0 bytes, or for 4 GiB, it failed the connection for good. CHANGELOG [6.8.3]
 fn tls_read(ctx, buf, maxlen): i64 {
     if (ctx == 0) { return 0 - 1; }
     #ifndef CYRIUS_TLS_LIBSSL
@@ -1648,10 +1667,10 @@ fn tls_read(ctx, buf, maxlen): i64 {
     # touching SSL (6.6.14) — see _tls_libssl_sticky.
     var se = load64(ctx + _TLS_SHIM_OFF_ERR);
     if (se != 0) { return se; }
-    if (_tls_ssl_bounded(ctx) == 1) { return _tls_libssl_sticky(ctx, _tls_ssl_io(ctx, _TLS_IO_READ, buf, maxlen)); }
-    var ssl = load64(ctx + 8);
-    if (_fn_ERR_clear_error != 0) { fncall0(_fn_ERR_clear_error); }
-    return _tls_libssl_sticky(ctx, _tls_ssl_nodl_ret(ctx, _tls_ssl_call(_TLS_IO_READ, ssl, buf, maxlen, 0)));
+    if (maxlen <= 0) { return TLS_ERR_INVALID_PARAM; }      # as tls_native_read
+    var ask = maxlen;
+    if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }
+    return _tls_libssl_sticky(ctx, _tls_libssl_io(ctx, _TLS_IO_READ, buf, ask));
 }
 
 # Record a libssl tls_read / tls_write result `r` on the shim and return it. A negative result

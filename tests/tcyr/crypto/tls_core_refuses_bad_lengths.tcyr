@@ -11,6 +11,12 @@
 #   - a schedule whose allocator refused a block kept the secrets made before it readable, and a failed install of the
 #     application keys left the traffic secret in the heap for good.
 #   - a transcript on the other hash wrote 48 bytes into a 32-byte secret.
+#   - tls_write with a negative length answered that length on native (-22 is TLS_ERR_TIMEOUT). On libssl it, and a
+#     tls_read of 0, negative or 2^32 bytes, ended the connection for good; the C int got the low 32 bits.
+#
+# HOW IT RUNS EVERYWHERE. No socket and no libssl: the libssl verbs run on a hand-made shim whose SSL_* pointers are
+# cyrius functions that record what they were asked for (tls_libssl_spki_int_return.tcyr's way). The live libssl rows
+# are tls_libssl_read_errors.tcyr's.
 # MUTANTS: tests/data/mutants/tls_core.txt.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -305,5 +311,104 @@ var tk[96];
 assert_eq(_tn_ticket_seal(&x_key, &x_pt, 0 - 1, &tk), 0 - 1, "a negative length: -1");
 assert_eq(_tn_ticket_seal(&x_key, &x_pt, 1 << 40, &tk), 0 - 1, "more than the cipher takes: -1");
 assert_eq(_tn_ticket_seal(&x_key, &x_pt, 48, &tk), 76, "a 48-byte secret: 28 bytes more");
+
+# ---- tls_write / tls_read, native ----
+test_group("tls_write and tls_read, native");
+var nc = tls_connect_alloc(0 - 1, "localhost", 0, 0);
+var nx = load64(nc);
+assert_eq(tls_write(nc, &x_pt, 0 - 22), TLS_ERR_INVALID_PARAM,
+  "tls_write of -22 bytes: TLS_ERR_INVALID_PARAM (it was -22, TLS_ERR_TIMEOUT)");
+assert_eq(tls_write(nc, &x_pt, 1 << 63), TLS_ERR_INVALID_PARAM, "  and the smallest length there is");
+assert_eq(tls_write(nc, &x_pt, 0), 0, "tls_write of 0 bytes: 0");
+store64(nx + TLS_CTX_OFF_STATE, TLS_STATE_CONNECTED);
+assert_eq(tls_write(nc, &x_pt, 0 - 1), TLS_ERR_INVALID_PARAM, "connected, tls_write of -1: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_read(nc, &x_back, 0 - 1), TLS_ERR_INVALID_PARAM, "connected, tls_read of -1: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_read(nc, &x_back, 0), TLS_ERR_INVALID_PARAM, "connected, tls_read of 0: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_native_get_last_error(nx), 0, "none of them failed the connection");
+
+# ---- the libssl verbs, over SSL_* functions of our own ----
+const CL_GIB = 0x40000000;
+var s_calls = 0;           # SSL_read / SSL_write calls
+var s_total = 0;           # bytes asked for, over the calls
+var s_bad = 0;             # calls whose C int was not 1 .. 1 GiB, or whose buffer did not follow the last one's
+var s_next = 0;            # where the next write's buffer should start (0 = anywhere)
+var s_fail = 0;            # the call that fails (1-based), 0 = none
+var s_err = 0;             # and SSL_get_error's answer for it
+var s_n = 0;               # the last length
+var s_give = 0;            # bytes SSL_read delivers
+
+# What a C function taking an `int` sees of `n`.
+fn _cl_int(n): i64 {
+    var v = n & 0xFFFFFFFF;
+    if (v > 0x7FFFFFFF) { v = v - 0x100000000; }
+    return v;
+}
+fn _cl_seen(buf, n): i64 {
+    s_calls = s_calls + 1;
+    s_n = _cl_int(n);
+    if (s_n < 1 || s_n > CL_GIB) { s_bad = s_bad + 1; }
+    if (s_next != 0 && buf != s_next) { s_bad = s_bad + 1; }
+    return s_n;
+}
+fn _cl_SSL_write(ssl, buf, n): i64 {
+    var k = _cl_seen(buf, n);
+    if (s_calls == s_fail) { return 0xFFFFFFFF; }            # the C int -1, as fncall hands it back
+    if (k <= 0) { return 0xFFFFFFFF; }
+    s_total = s_total + k;
+    s_next = buf + k;
+    return k;
+}
+fn _cl_SSL_read(ssl, buf, n): i64 {
+    var k = _cl_seen(buf, n);
+    if (s_calls == s_fail) { return 0xFFFFFFFF; }
+    if (k <= 0) { return 0; }
+    return s_give;
+}
+fn _cl_SSL_get_error(ssl, r): i64 { return s_err; }
+
+var sh = alloc(_TLS_LIBSSL_SHIM_LEN);
+fn _cl_shim(fail, err): i64 {
+    memset(sh, 0, _TLS_LIBSSL_SHIM_LEN);
+    store64(sh + 8, 0x3000);                                 # a non-zero SSL*: nothing dereferences it
+    store64(sh + 16, 0 - 1);
+    s_calls = 0; s_total = 0; s_bad = 0; s_next = 0; s_fail = fail; s_err = err; s_n = 0; s_give = 5;
+    _fn_SSL_write = &_cl_SSL_write;
+    _fn_SSL_read = &_cl_SSL_read;
+    _fn_SSL_get_error = &_cl_SSL_get_error;
+    return 0;
+}
+fn _cl_sticky(): i64 { return load64(sh + _TLS_SHIM_OFF_ERR); }
+
+test_group("tls_write and tls_read, libssl");
+_cl_shim(0, 1);
+assert_eq(tls_write(sh, &x_pt, 0 - 22), TLS_ERR_INVALID_PARAM, "libssl, tls_write of -22 bytes: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_write(sh, &x_pt, 0), 0, "libssl, tls_write of 0 bytes: 0");
+assert_eq(tls_read(sh, &x_back, 0 - 1), TLS_ERR_INVALID_PARAM, "libssl, tls_read of -1: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_read(sh, &x_back, 0), TLS_ERR_INVALID_PARAM, "libssl, tls_read of 0: TLS_ERR_INVALID_PARAM");
+assert_eq(s_calls, 0, "libssl was asked nothing");
+assert_eq(_cl_sticky(), 0, "and the connection is as it was");
+assert_eq(tls_write(sh, &x_pt, 40), 40, "a write goes on");
+assert_eq(s_calls * 1000 + s_n, 1040, "  in one call, of its length");
+_cl_shim(0, 1);
+assert_eq(tls_read(sh, &x_back, 0x100000000), 5, "libssl, tls_read of 2^32: the 5 bytes there are");
+assert_eq(s_n, CL_GIB, "  asked for 1 GiB");
+_cl_shim(0, 1);
+assert_eq(tls_read(sh, &x_back, 64), 5, "libssl, tls_read of 64: the 5 bytes there are");
+assert_eq(s_n, 64, "  asked for 64");
+_cl_shim(0, 1);
+assert_eq(tls_write(sh, &x_pt, 0x100000005), 0x100000005, "libssl, tls_write of 2^32 + 5: all of it");
+assert_eq(s_calls, 5, "  in five calls");
+assert_eq(s_bad, 0, "  each of 1 byte to 1 GiB, from where the last one ended");
+assert_eq(s_total, 0x100000005, "  that sum to it");
+_cl_shim(3, 3);                                              # SSL_ERROR_WANT_WRITE
+assert_eq(tls_write(sh, &x_pt, 0x100000005), 2 * CL_GIB,
+  "one that would block after 2 GiB went: how much went");
+assert_eq(_cl_sticky(), 0, "  and the connection goes on");
+_cl_shim(1, 3);
+assert_eq(tls_write(sh, &x_pt, 40), TLS_ERR_WOULD_BLOCK, "one that would block at once: TLS_ERR_WOULD_BLOCK");
+_cl_shim(3, 5);                                              # SSL_ERROR_SYSCALL
+assert_eq(tls_write(sh, &x_pt, 0x100000005), TLS_ERR_IO, "one whose socket fails after 2 GiB went: TLS_ERR_IO");
+assert_eq(_cl_sticky(), TLS_ERR_IO, "  and the connection is over");
+assert_eq(tls_read(sh, &x_back, 0), TLS_ERR_IO, "  a read of 0 bytes says so too");
 
 var r = assert_summary();

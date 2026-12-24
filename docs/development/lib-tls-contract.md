@@ -423,8 +423,8 @@ CertificateRequest is sent — while native is never looser than asked and reque
 
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
-| `tls_write(ctx, buf, len)` | (i64, i64, i64) → i64 | `len`, 0, or a negative `TLS_ERR_*` | Encrypts and sends `len` bytes. See "What a read or a write returns" below. Native fragments into records of at most 16,384 bytes and returns `len` once every record is out. |
-| `tls_read(ctx, buf, maxlen)` | (i64, i64, i64) → i64 | bytes, 0, or a negative `TLS_ERR_*` | Delivers up to `maxlen` (> 0) bytes of application data. See the table below. Native delivers at most one record's plaintext per call and HOLDS the rest of an over-long record for the next calls, so sub-record reads lose nothing; it drains post-handshake NewSessionTicket / KeyUpdate records itself (32 records with no application data in one call fail with `TLS_ERR_PROTOCOL`). |
+| `tls_write(ctx, buf, len)` | (i64, i64, i64) → i64 | `len`, 0, or a negative `TLS_ERR_*` | Encrypts and sends `len` bytes. See "What a read or a write returns" below. Native fragments into records of at most 16,384 bytes and returns `len` once every record is out; libssl is asked for at most 1 GiB at a time and `len` is returned once all of it is out (6.8.3: OpenSSL takes a C `int`, and got the low 32 bits of a longer one). |
+| `tls_read(ctx, buf, maxlen)` | (i64, i64, i64) → i64 | bytes, 0, or a negative `TLS_ERR_*` | Delivers up to `maxlen` (> 0) bytes of application data. See the table below. libssl is asked for at most 1 GiB (6.8.3). Native delivers at most one record's plaintext per call and HOLDS the rest of an over-long record for the next calls, so sub-record reads lose nothing; it drains post-handshake NewSessionTicket / KeyUpdate records itself (32 records with no application data in one call fail with `TLS_ERR_PROTOCOL`). |
 | `tls_close(ctx)` | (i64) → i64 | 0 | No-op on a null ctx. libssl: `SSL_shutdown` if the symbol resolved (best-effort) and no read or write has failed (6.6.14), then frees the `SSL` and the `SSL_CTX`; safe on a pre- or post-handshake ctx. Native: sends close_notify if the connection is up (best-effort, under the deadline if one is set), then zeroises every secret the ctx holds — the traffic secrets, keys and IVs, the handshake keys, the key schedule, the TLS 1.2 master secret, the server's private-key copy, the ticket key and the ephemeral secrets — whatever its state (a failed ctx too, 6.7.18), and clears each slot, so a seal or an open after it (a `tls_write` / `tls_read` on the closed ctx) is refused with `TLS_ERR_PROTOCOL`, never run under a zeroed key. It frees NOTHING — the ctx and its shim live in the allocator they came from (see "Memory"). Neither backend waits for the peer's close_notify, and neither closes the socket: that is the caller's, after `tls_close`. |
 
 #### What a read or a write returns
@@ -435,7 +435,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 
 | Result | `tls_read` | `tls_write` |
 |---|---|---|
-| `> 0` | bytes delivered into `buf`, at most `maxlen` | bytes written: all of `len` on native; `SSL_write`'s count on libssl |
+| `> 0` | bytes delivered into `buf`, at most `maxlen` | bytes written: all of `len`. Fewer only on libssl, on a non-blocking socket with no deadline or idle timeout, when the write would block after part of it went: go on from there (6.8.3; `SSL_write`'s count until then) |
 | `0` | the peer's close_notify: the end of the stream. **Sticky**: every later read is 0 as well (native: without touching the socket, so a record appended after the close never reaches the caller) | only for `len == 0`. A failed write is never 0 |
 | `-1` | `ctx == 0` (the value of `TLS_ERR_NOT_IMPLEMENTED`) | `ctx == 0` |
 | `< 0` otherwise | a `TLS_ERR_*` code below | a `TLS_ERR_*` code below |
@@ -455,7 +455,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_HANDSHAKE_FAILED` | -2 | The connection's handshake failed and libssl named no terminal error — a `*_complete` that would have blocked (a non-blocking socket, no deadline or idle timeout) among them (6.6.16, see "Failure"). Every later read returns it. | libssl (native: under "other") |
 | `TLS_ERR_OOM` | -11 | The ctx's record buffer could not be allocated (the first read or write, from an exhausted arena). From `tls_native_server_load_creds` / `tls_native_set_client_key`: a PEM key's decode had no memory (6.8.1: it read as `TLS_ERR_KEY_UNSUPPORTED`). | native |
 | `TLS_ERR_KEY_MISMATCH` | -25 | 6.8.1: the private key is not the key of the certificate. From `tls_native_server_load_creds`, and from whichever of `tls_native_set_client_cert` / `tls_native_set_client_key` completes the pair. `tls_accept*` returns 0 for it and the two `tls_ctx_use_*_file` verbs 0; sigil's log has the reason. Never from a read or a write. | native |
-| `TLS_ERR_INVALID_PARAM` | -10 | `tls_read` with `maxlen <= 0` (does not fail the ctx). | native |
+| `TLS_ERR_INVALID_PARAM` | -10 | `tls_read` with `maxlen <= 0`, or `tls_write` with `len < 0`. It does not fail the ctx. Until 6.8.3 a native `tls_write` answered a negative `len` with that same number, so -22 read as `TLS_ERR_TIMEOUT`; and on libssl a `tls_read` of 0 bytes, or either verb with a negative length, ended the connection for good (`TLS_ERR_IO` / `TLS_ERR_PROTOCOL`). | both |
 | `TLS_ERR_RECORD_OVERFLOW` | -20 | An authenticated record whose plaintext exceeds 2^14 bytes (RFC 8446 §5.4; `lib/tls_native_lowlevel.cyr`). | native |
 | other `TLS_ERR_*` | | Passed through from the record layer. Every `TLS_ERR_*` value is distinct (pinned by `tests/tcyr/crypto/tls_native_scaffold.tcyr`). | native |
 
@@ -465,7 +465,7 @@ alert stays `TLS_ERR_ALERT`), and `tls_write` returns `TLS_ERR_PROTOCOL`. Three 
 ctx's state as it was: `TLS_ERR_INVALID_PARAM`; the `TLS_ERR_PROTOCOL` a ctx that is not connected
 (never connected, closed, or already failed) answers with; and a write whose record could not be
 sealed, which returns the sealer's code. None of them makes the connection usable again. libssl
-(6.6.14): the same rule — the first negative other than `TLS_ERR_WOULD_BLOCK` is kept on the ctx
+(6.6.14): the same rule — the first negative other than `TLS_ERR_WOULD_BLOCK` and `TLS_ERR_INVALID_PARAM` is kept on the ctx
 (since 6.6.16 a failed `*_complete`'s failure too, see "Failure"),
 every later `tls_read` returns it, every later `tls_write` returns `TLS_ERR_PROTOCOL`, neither calls
 libssl again, and `tls_close` sends no close_notify (OpenSSL forbids `SSL_shutdown` after a fatal
