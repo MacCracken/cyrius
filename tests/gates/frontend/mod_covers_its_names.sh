@@ -47,7 +47,7 @@
 # mutant: dup_files_short src/frontend/parse/fn/def.cyr _fn_dup_prname "if (_fm_same_fid(S, fid, FM_FILEID(S, GTLINE(S, ti)) + 1) == 1) {" => "if (1 == 1) {" -> "M two files' one fn"
 # mutant: static_unprefixed src/frontend/parse/decl/array.cyr PARSE_ARRAY "S64(_varn_base + vcnt * 8, _mod_dname(S, noff));" => "S64(_varn_base + vcnt * 8, noff);" -> "I a static array"
 # mutant: late_fn_loses src/frontend/parse/fn/def.cyr _fn_def_slot "if (_mod_on == 1) { if (noff < _mod_lx) { _mod_ent_plain(S, _mod_fm, noff); } }" => "" -> "F a later fn of the name"
-# mutant: enum_after_loses src/frontend/parse/fn/def.cyr _mod_enum_prior "if (gi >= 0) { _mod_ent_plain(S, _mod_vm, noff); }" => "" -> "E an enum over a global of its file"
+# mutant: enum_after_loses src/frontend/parse/types/lookup.cyr _enum_dup_chk "_mod_ent_plain(S, _mod_vm, noff);" => "" -> "E an enum over a global of its file"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: mod_covers_its_names: cannot cd to $ROOT"; exit 1; }

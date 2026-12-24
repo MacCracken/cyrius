@@ -1820,6 +1820,15 @@ fields — use positional*), but a `Str` field is one handle slot, not a nested 
 `V { a, 1 }` does, with the same `Str` field checks (6.7.17, the user's decision D21, 2026-10-22; through 6.7.16 it
 was refused as a nested field).
 
+**A literal may stand above its struct (6.8.2).** In the declaration section `var g = Foo { 1, 2, 3 };` may come before
+`struct Foo { a: i64; b: i64; c: i64; }` — in the same file, or in one included further down — as a literal in a fn may.
+`g` is that struct for everything that reads it. So for a struct the literal's type arguments name: `var b = Box<Pt> { 5, 6,
+2 };` may stand above `Box`, `Pt` or both. A type named anywhere else in the declaration section is still declared above
+its use: `var g: Foo = Foo { 1, 2, 3 };` and `var p: *Foo = 0;` above the struct are `type 'Foo' is declared after its use;
+declare it above the first use`, and so is an array of it (`var a: Foo[2];`), in its own words. ⚠ Through 6.8.1 such a
+global was one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed element
+was stored over the globals beside it, and `g.b` was *no struct type in scope for 'g'*.
+
 The elements are separated by commas; a trailing comma is allowed (`Point { 10, 20, }`). A missing
 comma is one error at the second element, in either form and every position (6.7.15, the user's
 decision D1 (a), 2026-10-18): `var q = Point { 10 20 };` and `var q = Point { y: 20 x: 10 };` are
@@ -2704,6 +2713,15 @@ the instance binds to a struct over 8 bytes (`x: T`, `var y: T = x;` at T = Q) i
 (D106's and D111's alike), and a generic declared to return anything but one of its type parameters (`fn gr<T>(x: T):
 i64`) refuses `return x;` and `return mkp();` as any fn does; through 6.7.20 each used the first word. At T = i64 or
 a struct of 8 bytes or less, a field of x, a `*T` and a `: T` return keep their meaning.
+A call of a generic is judged the same too (6.8.2; the user's decision D4, 2026-12-23): with `fn g<U>(x: U, n: i64)`,
+`g(1, q)` is refused, *… passed to parameter 'n' of 'g'*, and so is a generic method's argument, with its type arguments
+written or not. A parameter `: U` takes the struct; where the call makes `U` an `f64` or an `f32` (`g<f64>(q, 1)`), it is
+a float parameter and refuses it. Through 6.8.1 every scalar parameter of a generic took the first word, silently.
+The argument rule holds wherever the call stands and however it is spelled (6.8.2; an agent default beside D4): above
+the fn's definition as below it, through a `dyn` (`d.ar(q)`, *… of 'dyn Sh.ar'*, the trait's parameter named), and for
+an operator whose fn takes an integer or a float on the right (`q + q` with `fn P3_add(a: P3, n: i64)`, refused as
+`P3_add(q, q)` is). Through 6.8.1 the first two passed the first word, silently, and the operator the operand's ADDRESS,
+another number on each run.
 A global declaration is judged the same (6.7.14; the user's decision D28,
 2026-10-16): `var X: *P2 = mkp();` at top level — in the declaration zone or after the first statement,
 every path above — is refused with the same words, once and with no warning. Through 6.7.13 it compiled
@@ -4538,7 +4556,10 @@ every receiver a method call takes: a local, a parameter, a global, a capture, `
 through a pointer, `self.o.m()`, a call's result, a chain, and at top level. The arguments and the
 result follow the **trait member's** signature exactly as a direct call follows a fn's: by-value
 structs, a dyn formed in place, `: Str` literals, `f64` / `f32` / `bool`, vectors, any number of
-arguments; a struct result of any size, a dyn, a `*T`, an `f64` (typed: `o.rf() + 1.0` is a float
+arguments, each converted or refused as the direct call's is, the refusal naming the trait's parameter (6.8.2: through
+6.8.1 the rules for a parameter that is a pointer or takes a word were not applied - a struct or a vector into an `i64`
+or a `*i64` passed its first word, silently, a vector into a `*f64v2` crashed, and a `0` into a `*P` and an `f32v8`
+argument were refused); a struct result of any size, a dyn, a `*T`, an `f64` (typed: `o.rf() + 1.0` is a float
 add). A member declared `: Result` (a `: stack` enum) returns its pair, as a direct call does:
 `o.div(d)?` propagates, a destructure binds both, and a one-name bind is refused (`bind both`); any
 other member returns one value, so a destructure of it is refused. The callee and `self` are read
@@ -4853,6 +4874,16 @@ syscall(60, 0);                      # exit(0)
 fn divmod(a, b) { return (a / b, a % b); }
 var q, r = divmod(10, 3);       # q = 3, r = 1 — destructuring bind
 q, r = divmod(20, 3);           # q = 6, r = 2 — re-assigns existing variables (6.7.7)
+
+# The bind DECLARES its names, each like a `var` (6.8.2, the user's decision of 2026-12-23): in a fn a name its own scope
+# already has — a variable, a parameter, an earlier bind's — is "duplicate variable", a const's is "'r' is already declared in
+# this scope (a const)", and one list may not name a variable twice. An inner block may use the name again. `_` is a name like
+# any other. Through 6.8.1 these compiled and the last one was read.
+#   var r = 0; var q, r = divmod(10, 3);      → error: duplicate variable   (write `var q = 0; q, r = divmod(10, 3);`)
+#   var t, a = f(); var t, b = g();           → error: duplicate variable   (`var t2, b = g();`, or `{ var t, b = g(); .. }`)
+#   var _, _ = divmod(10, 3);                 → error: duplicate variable
+# At top level outside every fn a second declaration of a name starts a new variable, or is the one global's (*Declaring a
+# global twice*), as a second `var` does; one list naming a variable twice is refused there too.
 
 # ⚠ Parens are REQUIRED on the return and FORBIDDEN on the bind:
 #   return a, b;        → error: expected ';', got ','
@@ -6909,7 +6940,12 @@ is one). Until 6.6.20 several of these were silent.
   macro has parameters — `Z()` or `Z( )` for none — and a mismatch is refused,
   naming the macro. (Before 6.6.20 an extra argument was dropped and a missing one
   read a previous invocation's argument.) Arguments are split at every comma
-  outside parentheses; known gap: that includes a comma inside a string literal.
+  outside parentheses, one in `{ }`, `[ ]` or a closure's `|x, y|` included. A
+  string or char literal is one piece (6.8.2): `M("a, b")`, `M(')')` and
+  `M("(")` each pass one argument. Through 6.8.1 a `,`, `)` or `(` in a literal
+  was the call's own, and each of the three was refused. An `include` line
+  between a call's parentheses is refused, naming the macro (6.8.2): the
+  file's text was lost, silently where the rest still parsed.
 - **`#define` names: 16, including the target's builtins** (`CYRIUS_ARCH_*`,
   `CYRIUS_TARGET_*`, … — three on x86_64 Linux). A name counts once however often it
   is defined, and a redefinition's value applies to the `#if`s that follow it in
@@ -8812,25 +8848,31 @@ and `struct Q { y; } var w = zz;` after `#derive(accessors)` is `2:25`. A token 
 reported at the call (or just past the declaration's `}`). Through 6.7.16 the column was the expanded line's — `2:39`
 and `2:258` — and the excerpt showed the expansion.
 
-⛔ **And an invocation opened in a `#` comment used to delete your code.** A `#define` body
-stops at the newline, but that covers only what an expansion *writes*. What it *reads* ran to the
-matching `)` wherever that was, so with `#define M(a) 0` in scope the comment
+**Nothing in a `#` comment is a macro call (6.8.2).** `# M(a, b) adds` above `#define M(a) a` is prose, whatever its
+brackets do. Through 6.8.1 a call in a comment that closed on its line was expanded, and that line stopped the compile
+(`takes 1 argument, given 2`); before 6.6.6 a `(` left open in a comment took the code below it, down to the next `)`,
+with exit 0 and no message. A comment inside a call's arguments is a comment too, and so is one at the end of a body:
 
 ```
-# TODO: fix M(
-var r = 42;
-var t = 1;
-syscall(60, r + t);
+#define SET2(a, b) a; b   # two statements
+var x = 0;
+var y = 7;
+SET2(x = 1   # first, x
+, y = 2);
+syscall(60, y);
 ```
 
-expanded `M(` against the `)` of the `syscall` and swallowed everything between them — the program
-body was gone, and it exited 0 with nothing on stderr. Since v6.6.6 an invocation that *starts*
-inside a comment must also *close* on that line; if it does not, it is not an invocation and the
-bytes stay comment. A single-line `# see M(1)` is still expanded, and still changes nothing. An
-ATTRIBUTE line (`#inline fn f(): i64 { return N(5); }`) is not a comment, to the preprocessor
-any more than to the lexer (v6.6.20), so a macro call there expands like anywhere else in code —
-including one whose arguments wrap onto the next line, which from v6.6.6 to v6.6.19 failed with
-`undefined function` because the preprocessor read the line as a comment.
+exits with 2. Through 6.8.1 the comment's text went into the expansion: `y` kept its old value, silently. An ATTRIBUTE line
+(`#inline fn f(): i64 { return N(5); }`) is not a comment, to the preprocessor any more than to the lexer (v6.6.20), so a
+macro call there expands like anywhere else in code, one whose arguments wrap onto the next line included.
+
+**What an expansion writes (6.8.2).** A parameter's name in the body is replaced where it is a whole word: with
+`#define M(a) (xa + a + 0xa)` only the middle one is. Through 6.8.1 the end of a longer name, of a keyword and of a number
+was replaced as well (`M(1)` read `x1` and `0x1`). A string or char literal in the body stays as it is written: with
+`#define M(a) (a + 'a')`, `M(1)` is 98 (50 through 6.8.1: the `a` in the quotes became the 1). One in an argument keeps
+its bytes, a newline or a CR in it included; through 6.8.1 each was a blank. A literal left open in a call is the lexer's
+error, at the literal: `var s = M("abc);` is `unterminated string literal` at column 11. The result is not read for macros
+again: a macro named in an argument or in another macro's body is an `undefined function`.
 
 ⚠ **A `#` is not always a comment.** `#naked`, `#inline`, `#pure`, `#io`, `#alloc`,
 `#must_use`, `#regalloc`, `#deprecated`, `#assert` and `#pe_import` are attribute TOKENS, and
@@ -9944,7 +9986,9 @@ Parameters and any locals declared inside the closure are its own; the
 enclosing function's locals are untouched (so a closure declared after a local
 doesn't clobber it). That holds for every name the body declares: a `var`, a local
 `const`, a `for … in` variable (for the loop only) and each name of a destructure
-`var a, b = f();`. A range's start bound and a collection are read before the loop
+`var a, b = f();`. Each may have the name of a const of the enclosing function (6.8.2: with
+`const y = 7; var g = |y| y + 1;` in an inner block the parameter read 7, a `var y` in the closure
+was "already declared in this scope", and the closure's own `const` stayed declared after it). A range's start bound and a collection are read before the loop
 variable is bound, so `for i in i..5` and `for x in x` read (and capture) the enclosing
 `i` / `x`; a range's end bound reads the loop variable. A `var` binds its name after its
 initializer, and a destructure its names after its right-hand side, so `var a = a + n;`,
@@ -10117,8 +10161,16 @@ fn f(v): i64 {
 - **Top level and inside fns.** Top-level consts are found by one pre-scan, so they may be used
   above their declaration and in any order (a const defined in terms of itself is refused);
   `pub` / `private` apply as to any declaration, and one top-level name is a const or a global,
-  never both. A local const is visible to the rest of its block like a `var`; a var and a const
-  of one name in one scope are refused, and a closure reads a local const by name.
+  never both, on either side of the first top-level statement, for each name of a destructure too, and whichever file
+  has the const, a `private` one included (6.8.2: `const y = 7; q = 2; var y = 2;` compiled, and a `case y:` still
+  matched 7). A const and an **enum constant** of one name are allowed, and the last definition wins
+  (§ *Declaring a global twice*, 6.8.2).
+- **A local const** is visible to the rest of its block like a `var`, and a closure reads it by name. A const and a
+  variable of one name in one scope are refused, in either order: a `var`, a parameter and, since 6.8.2, a `stack var`,
+  a destructure's names and a `var` above the const in a top-level block. In an inner block a `var`, a destructure's name
+  or a loop variable hides the const, and so does any name a closure declares; a const context there says *'y' is a
+  variable* (6.8.2: in a top-level block the inner `var` was ignored and `y` read the const, and a `case y:` in a
+  closure, or under a block's `var y`, read the const the variable hides).
 - **Const contexts** take any integer const expression — literals, consts, enum constants,
   `sizeof`, `const fn` calls, arithmetic: a const's value, an array size (top level and in a fn,
   bare or element-typed), `#assert` (any expression since 6.7.2, `&&` / `||` included), a
@@ -10127,8 +10179,11 @@ fn f(v): i64 {
   const fn is refused at the call (`'pk' is private to its file`), and a `#deprecated` one warns
   once per call site — before 6.7.11 every const context ran both silently. That holds where the
   evaluator never runs the call too (6.7.14): `1 || pk()`, `0 && pk()` and an if-expression's
-  untaken arm are refused (they built), as the run-time `var X = 1 || pk();` always was. ⚠ An enum value and a top-level array size are read in pass 1, in source order: a
-  `const fn` they call must be declared above them (a top-level const need not be).
+  untaken arm are refused (they built), as the run-time `var X = 1 || pk();` always was. ⚠ An enum value, a top-level array size and the array size of a struct's or a union's field are read in pass 1, in
+  source order: a `const fn` they call must be declared above them (a top-level const need not be), and a name that is a
+  const and, further down, an enum constant still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E {
+  ZQ = 3; }`, `DD` is 7 and `ZQ` 3, and `struct S { a: i64[ZQ]; }` in `D`'s place has 7 elements. So does a const such a
+  value reads (`const Y = ZQ;` named in `D` is 7).
 - **A `const fn` runs at compile time only in a const context**; everywhere else it is an
   ordinary runtime call, so the disassembly shows the call you wrote (user decision,
   2026-10-07). Its body is the pure subset, **checked at the definition, called or not**:
@@ -10742,20 +10797,21 @@ untyped local, a struct carrier `b: Box<T>` by value (the local is then a carrie
 call whose `: U` / `: G<..U..>` return binds `U` to such a value (`id(x)`, `id<T>(x)`, `idp(&x)`, `mkbox(x)`) — through
 a chain of such locals of any length and calls nested to any depth, as the instance types them. A `*T`
 value (`var y = p;`), `*p`, `x.f` and `x + 1` leave the local untyped, as the instance does, and so does a name a
-closure's own parameter (`|x| { var y = x; .. }`), a `for x in` loop or a destructure's later name (`var q, x = f();`)
+closure's own parameter (`|x| { var y = x; .. }`), a `for x in` loop or a destructure's name in an inner block (`{ var q, x = f(); .. }`)
 rebinds, where it rebinds it: there `y.b` is refused at the definition. Through 6.7.15 each such
 use was refused at the definition, called or not: *no struct type in scope for 'y'* (`y = mk();` with 6.7.15's D33
 words).
 The rebound name itself is the rebinding's own untyped word too (6.7.17, the user's D1 of 2026-10-22): in
 `fn g<T: Show>(x: T)`, the `x` of a closure's `|x| { return x.show(); }`, of `for x in 0..2 { .. x.show() .. }` and of
-`var q, x = two(); x.show()` is no `T` value, so each `x.show()` / `x.b` there — a field store, `x = mk();`,
+`{ var q, x = two(); x.show(); }` is no `T` value, so each `x.show()` / `x.b` there — a field store, `x = mk();`,
 `return &x;`, `x[0] = mk();`, a forward of `x` into a stub, a carrier's `|b| b.v.b` and `b.v.show()` alike — is what
 a plain fn makes of it, at the definition (*no struct type in scope for 'x'; a method call needs its struct
 declaration* for `x.show()`, *a '.field' access* for `x.b`), as `fn h(x: Pt)` refuses the same body. Through 6.7.16 they were read as `g`'s own `x: T`: a bounded `x.show()` called
 the bound's impl on the closure's word (SIGSEGV at `T = Pt`; `g(7)` ran it through `impl Show for i64`), and `x.b` made
 the generic a stub, compiled when never called. The rebinding reaches where the parser binds it: a range's end bound
 reads the loop variable (`for x in 0..x.b`), its start bound and a collection the enclosing `x` (`for x in x.a..5`), and
-a destructure's right-hand side the enclosing `x` (`var q, x = pr(x.b);`). `g`'s own `x` read after the closure, the
+a destructure's right-hand side the enclosing `x` (`{ var q, x = pr(x.b); .. }`; in `g`'s own scope the second `x` is a
+*duplicate variable*, 6.8.2). `g`'s own `x` read after the closure, the
 loop or the destructure's block closes — or captured by a closure that does not rebind it — is unchanged. A generic
 whose `i64` base is not parsed — a bounded one with no `impl` of its bound for `i64`, or a stub — refuses its first
 such use at the definition all the same, never called included, with the same words at the same place (its other
@@ -11446,8 +11502,17 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
   compared with the last constant declared before it. An earlier *computed* initializer has no value to compare, and
   stays silent.
 - A `var` over an **enum constant** of the same name (only an integer literal is
-  allowed there) is the last definition too: `enum E { K = 5; } var b = K; var K = 7;`
+  allowed there: a computed value, an array and a destructure's name are refused, *variable 'K' shadows an enum
+  constant* — the last two compiled through 6.8.1) is the last definition too: `enum E { K = 5; } var b = K; var K = 7;`
   gives `b == 7`, and every later `K` is the var.
+- An **enum constant** and a top-level **`const`** of one name are the same (6.8.2, the user's decision of
+  2026-12-23): the last definition is the name's value for every read — an expression, a `case` label, an array
+  size, a parameter default, `#assert`, another const — above the definitions or below them (an enum value, a
+  top-level array size and the array size of a struct's or a union's field are the exception, § *Constants*). `enum E { ZQ = 3; } const ZQ = 7;` is 7, `const ZQ = 7; enum E { ZQ = 3; }` is 3, and `E.ZQ` is 3 in both. Another value warns once, at the later of
+  the two names, whatever the const holds (a string, a float); the same value is silent. In a `private` file the
+  later const is that file's own, so an earlier file's read of the bare name is refused (*'ZQ' is private to its
+  file*), as with a `var`: write `E.ZQ`. Through 6.8.1 one name had two values, in either order: an expression read
+  the enum constant and a const context the const.
 - In a `private` file, a `public var x` and a later private `var x` are two globals
   (visibility is part of a global's identity), but a read between them still sees
   the later, constant definition — never 0.
@@ -11455,7 +11520,7 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
 After the first top-level statement a `var` is a statement, and redeclaring a name
 there starts a **new** variable for the code after it (a fresh buffer of the new
 size, for an array); code before it — including fns defined earlier — keeps the
-earlier one.
+earlier one. A top-level const's name is not free for it (§ *Constants*).
 
 ⚠ Before 6.6.6 the redeclaration was given a second storage slot, and the first
 declaration's value landed in the slot nothing read: `var a = 5; var b = a; var a = 5;`

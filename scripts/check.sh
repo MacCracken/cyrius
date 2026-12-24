@@ -1241,6 +1241,12 @@ _chk_gate "$ROOT/tests/gates/frontend/closure_capture_narrow_scalar.sh"
 # variable, the note says where to declare it, and no binary is emitted.
 _chk_gate "$ROOT/tests/gates/frontend/toplevel_block_var_scope.sh"
 
+# 6.8.2 (the user's D2): a scope declares a name once - a destructure's names, twice in one list included, and a `stack var`
+# over a const, which compiled - and a name is its innermost declaration's: a closure's own names and a top-level block's
+# against the consts around them. One top-level name is a const or a global after the first statement too (6.8.2's a4).
+# Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.
+_chk_gate "$ROOT/tests/gates/frontend/one_declaration_per_scope.sh"
+
 # 6.6.6 bite 19f: a function-like `#define` must not change the source every other pass
 # produced. PP_IFDEF_PASS does not copy its filtered output back to input_buf, and
 # PP_MACRO_PASS reads input_buf and writes preprocess_out — so merely HAVING one function-like
@@ -3324,6 +3330,10 @@ _chk_gate "$ROOT/tests/gates/frontend/zone_pointer_annotation.sh"
 # 6.7.14 — a named-field struct literal initialises a declaration-zone global (it was "undefined variable 'a'" before
 # the first statement, the guide's Structs example included), baked in a kernel build like a positional one.
 _chk_gate "$ROOT/tests/gates/frontend/zone_named_struct_literal.sh"
+# 6.8.2 — a declaration-zone struct literal above the struct it names is the global it is below it: it was an 8-byte word
+# the literal was stored past (the compiler crashed from three constant words on). Each program runs with the struct below
+# and with it first, on the host, PE (wine), aarch64, riscv64 (qemu) and cx; both Macs compile.
+_chk_gate "$ROOT/tests/gates/frontend/zone_literal_above_its_struct.sh"
 # 6.7.14 — a declaration-zone global whose initializer folds to a constant runs nothing at startup (`var X = C;` was
 # baked AND stored; `var R = INT_MIN % -1;` / an enum-named INT_MIN / -1 re-ran the division and trapped on x86_64
 # and cx — the user's decision D11 (b)); the orderings keep their values on x86_64 / aarch64 / cx.

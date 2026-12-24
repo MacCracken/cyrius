@@ -1,0 +1,109 @@
+# names_of_nested_scopes.tcyr — a name is its innermost declaration's: a const, a `var`, a destructure's name, a loop
+# variable and a closure's parameter alike, in a fn, a closure and a top-level block.
+#
+# Through 6.8.1 a closure's own names were compared with the consts of the fn around it as if in one scope: its parameter
+# read the const of the block it stood in, a block in it took that const from the rest of the enclosing one, and its own
+# const outlived it. In a top-level block no declaration hid a const of a block around it. A destructure may name again
+# what an outer scope has (6.8.2's D2 refuses one its own scope has: tests/gates/frontend/one_declaration_per_scope.sh, with
+# the diagnostics). CHANGELOG [6.8.2]
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+fn pr(v): (i64, i64) { return (v, v * 2); }
+fn p3(v): (i64, i64, i64) { return (v, v * 2, v * 3); }
+
+# ── a closure and the consts around it ──
+fn clo_param(): i64 { var q = 1; if (q == 1) { const y = 7; var g = |y| y + 1; return callptr(g, 10) * 100 + y; } return 0; }
+fn clo_var(): i64 { const y = 7; var g = |x| { var y = 2; y = y + 1; return x + y; }; return callptr(g, 10) * 100 + y; }
+fn clo_const(): i64 { const y = 7; var g = |x| { const y = 2; return x + y; }; return callptr(g, 10) * 100 + y; }
+fn clo_destructure(): i64 {
+    var q = 1;
+    if (q == 1) {
+        const y = 7;
+        var g = |x| { var a, y = pr(x); return a * 100 + y; };
+        return callptr(g, 3) * 10 + y;
+    }
+    return 0;
+}
+fn clo_loop(): i64 { const y = 7; var g = |x| { var s = 0; for y in 0..x { s = s + y; } return s; }; return callptr(g, 4) * 10 + y; }
+fn clo_reads(): i64 { const y = 7; var g = |x| x + y; return callptr(g, 10); }
+fn clo_hidden(): i64 {
+    const y = 7;
+    var r = 0;
+    if (r == 0) { var y = 2; var g = |x| x + y; r = callptr(g, 10); }
+    var h = |x| x + y;
+    return r * 100 + callptr(h, 10);
+}
+fn clo_two(): i64 {
+    var g = |x| { const k = 5; return x + k; };
+    var h = |x| { const k = 6; return x + k; };
+    const k = 3;
+    return callptr(g, 1) * 100 + callptr(h, 1) * 10 + k;
+}
+var kept = 90;
+fn clo_block(): i64 {
+    var q = 1;
+    if (q == 1) {
+        const kept = 7;
+        var g = |x| { if (x > 0) { const z = 1; return z; } return 2; };
+        return callptr(g, 1) * 100 + kept;
+    }
+    return 0;
+}
+fn clo_nested(): i64 {
+    const y = 7;
+    var g = |x| { if (x > 0) { var y = 2; var h = |z| z + y; return callptr(h, x); } return 0; };
+    return callptr(g, 10) * 100 + y;
+}
+
+# ── a destructure and the scopes around it ──
+fn dt_block(y): i64 { var r = 0; if (y == 9) { var a, y = pr(y); r = a * 100 + y; } return r * 10 + y; }
+fn dt_third(): i64 { var y = 7; var r = 0; { var a, b, y = p3(2); r = a * 100 + b * 10 + y; } return r * 10 + y; }
+fn dt_loop(): i64 { var s = 0; for y in 1..4 { var a, y = pr(y); s = s + a * 10 + y; } return s; }
+fn dt_over_const(): i64 { const y = 7; var r = 0; { var a, y = pr(3); r = a + y; } return r * 10 + y; }
+fn dt_again(): i64 { var y = 7; var a = 0; a, y = pr(4); return a * 10 + y; }
+
+test_group("a closure and the consts around it");
+assert_eq(clo_param(), 1107, "its parameter is its own");
+assert_eq(clo_var(), 1307, "its var is its own");
+assert_eq(clo_const(), 1207, "its const is its own");
+assert_eq(clo_destructure(), 3067, "a name of its destructure is its own");
+assert_eq(clo_loop(), 67, "its loop variable is its own");
+assert_eq(clo_reads(), 17, "it reads the fn's const by name");
+assert_eq(clo_hidden(), 1217, "it reads the var that hides the const, and the const where none does");
+assert_eq(clo_two(), 673, "its const ends with it");
+assert_eq(clo_block(), 107, "a block in it leaves the const of the block around it");
+assert_eq(clo_nested(), 1207, "a closure in a closure");
+
+test_group("a destructure and the scopes around it");
+assert_eq(dt_block(9), 9189, "a parameter's name in a block");
+assert_eq(dt_third(), 2467, "a var's name, the third of the list, in a block");
+assert_eq(dt_loop(), 72, "a loop variable's name in the body");
+assert_eq(dt_over_const(), 97, "a const's name in a block");
+assert_eq(dt_again(), 48, "the re-assignment writes the variables");
+
+test_group("a top-level block");
+const top = 7;
+var q = 1;
+q = 2;
+var got = 0;
+if (q == 2) { const y = 7; { var y = 2; y = y + 1; got = y; } got = got * 10 + y; }
+assert_eq(got, 37, "a var hides the const of the block around its own");
+if (q == 2) { const y = 7; { var a, y = pr(2); got = a * 10 + y; } got = got * 10 + y; }
+assert_eq(got, 247, "a destructure's name does");
+if (q == 2) { const y = 7; got = 0; for y in 0..4 { got = got + y; } got = got * 10 + y; }
+assert_eq(got, 67, "a loop variable does");
+if (q == 2) { const y = 7; var g = |y| y + 1; got = callptr(g, 10) * 10 + y; }
+assert_eq(got, 117, "a closure's parameter does");
+if (q == 2) { const y = 7; { var y = 2; var g = |x| x + y; got = callptr(g, 10); } got = got * 10 + y; }
+assert_eq(got, 127, "a closure reads the var that hides it");
+if (q == 2) { const y = 7; var g = |x| { if (x > 0) { return 1; } return 2; }; got = callptr(g, 5) * 10 + y; }
+assert_eq(got, 17, "a block in a closure leaves it");
+if (q == 2) { var top = 3; got = top; }
+assert_eq(got * 10 + top, 37, "a top-level const, hidden in a block alone");
+
+var r = assert_summary();

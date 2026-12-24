@@ -482,20 +482,31 @@ fn _dt_annk(S): i64 {
 # passes 0: pass 1 checked them), its annotation refused and stepped (`_dt_annk`). The count of names, 2 or 3;
 # `_dtn2` / `_dtn3` their offsets (`_dtn3` 0 for two). PARSE_VAR, PARSE_GVAR_REG and EMIT_GVAR_INITS' replay read
 # them alike — three open-coded copies before 6.7.20. CHANGELOG [6.7.20]
+# 6.8.2: `_dtk1` .. `_dtk3` the names' tokens (`_dtk3` 0 for two): a name that is refused is reported at itself.
 var _dtn2 = 0;
 var _dtn3 = 0;
+var _dtk1 = 0;
+var _dtk2 = 0;
+var _dtk3 = 0;
 fn _dt_names(S, rsv): i64 {
+    _dtk1 = _dt_ann_k;   # `_dt_ann1` ran at it
     _dtn3 = 0;
+    _dtk3 = 0;
     _dtn2 = _dt_name_at(S, rsv);
+    _dtk2 = _dt_nk;
     if (PEEKT(S) != 31) { return 2; }
     _dtn3 = _dt_name_at(S, rsv);
+    _dtk3 = _dt_nk;
     _dt_more(S, rsv);
     return 3;
 }
-# One of them: the `,` stepped, the name read (its offset), checked and stepped, its annotation stepped.
+# One of them: the `,` stepped, the name read (its offset; its token in `_dt_nk`), checked and stepped, its annotation
+# stepped.
+var _dt_nk = 0;
 fn _dt_name_at(S, rsv): i64 {
     STI(S, GTI(S) + 1);   # consume ,
     if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
+    _dt_nk = GTI(S);
     var n = PEEKV(S);
     if (rsv == 1) { _RSV_INTRINSIC_DECL(S, n, GTI(S), 0); }
     STI(S, GTI(S) + 1);
@@ -528,6 +539,48 @@ fn _dt_more(S, rsv): i64 {
         STI(S, GTI(S) + 2);
         if (PEEKT(S) == 49) { STI(S, _dt_ann_end(S, GTI(S))); }
     }
+    return 1;
+}
+
+# ⛔ 6.8.2 (6.8.2's D2, the user, 2026-12-23) — A DESTRUCTURE DECLARES ITS NAMES, SO EACH IS HELD TO THE RULE OF A `var`: A NAME
+# ITS OWN SCOPE ALREADY HAS IS REFUSED, `duplicate variable`, and so is one its own list has (`var z, z = pr();`). `var
+# y = 7; var a, y = pr();` compiled and every later `y` was the second one. An inner block may use the name again. The
+# test is made before the right-hand side, on the scope the statement stands in, and the refusal after it
+# (`_dt_dup_say`): the right-hand side's own error comes first, and a closure in it is parsed with the panic latch clear.
+# The token of the first name of `_dt_names`' list that is declared already, or 0. CHANGELOG [6.8.2]
+fn _dt_dup(S, noff): i64 {
+    if (PEEKT(S) != 4) { return 0; }   # no `=`: that is the statement's one error
+    if (_dt_scope_has(S, noff) == 1) { return _dtk1; }
+    if (STREQ(S, noff, _dtn2) == 1) { return _dtk2; }
+    if (_dt_scope_has(S, _dtn2) == 1) { return _dtk2; }
+    if (_dtk3 == 0) { return 0; }
+    if (STREQ(S, noff, _dtn3) == 1) { return _dtk3; }
+    if (STREQ(S, _dtn2, _dtn3) == 1) { return _dtk3; }
+    if (_dt_scope_has(S, _dtn3) == 1) { return _dtk3; }
+    return 0;
+}
+# 1 = this scope has a const of the name, or, in a fn, a variable. At top level a second declaration of a name starts a
+# new variable, in a block too, as a second `var` does there; over a top-level const it is refused, as a `var` is.
+fn _dt_scope_has(S, noff): i64 {
+    if (_lc_dup_ix(S, noff) >= 0) { return 1; }
+    if (GINFN(S) != 1) { return _cst_top_has(S, noff); }
+    var li = FINDLOCAL(S, noff);
+    if (li < 0) { return 0; }
+    if (GLDEP(S, li) != GSDEP(S)) { return 0; }
+    return 1;
+}
+# The refusal at name token `k` (`_dt_dup`'s; 0 = none), in the words a `var` of that name gets. The cursor is put back
+# and the in-sync mark is the statement's end, as a second `var`'s is. The names are declared all the same: a use of one
+# is no error of its own.
+fn _dt_dup_say(S, k): i64 {
+    if (k == 0) { return 0; }
+    var sv = GTI(S);
+    var p0 = _panic;
+    STI(S, k);
+    var n = TOKVAL(S, k);
+    if (_lc_var_dup(S, n) + _cst_var_dup(S, n) == 0) { ERRDUPVAR(S); }
+    STI(S, sv);
+    if (p0 == 0) { _pair_sync_ti = sv; }
     return 1;
 }
 

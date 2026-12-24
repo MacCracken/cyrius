@@ -1720,10 +1720,13 @@ var _cst_tab = 0;      # top-level consts (8 words): name, init token, decl toke
 var _cst_n = 0;
 var _cst_kk = 0;       # `_cst_value`'s second result: the const's kind (0 i64, 1 f64, 2 string, 3 bool, 5 f32)
 var _vcst = 0;         # per global var slot: its `_cst_tab` index + 1 (u32), 0 = not a const
+var _cst_em = 0;       # 6.8.2: per const (4 words): the enum members of its name beside it (`_cst_em_put`)
 var _lc_tab = 0;       # local consts (6 words): name, scope depth, inline depth, kind, value, float index
 var _lc_decl = 0;      # 6.7.15: per `_lc_tab` entry (u32): its name token's source offset + 1 (where it was declared)
 var _lc_n = 0;
 var _lc_floor = 0;     # entries below it belong to an enclosing fn (invisible here)
+var _lc_own = 0;       # 6.8.2: entries below it belong to the fn around the closure being parsed (`_lc_enter`)
+var _lc_lvl = 0;       # 6.8.2: how many `_lc_enter`s are open
 var _fnt_cfn = 0;      # per fn: 1 = a `const fn`
 var _pending_cfn = 0;  # a `const` prefix consumed before PARSE_FN_DEF
 var _ce_ti = 0;        # the evaluator's cursor
@@ -2370,10 +2373,15 @@ fn SUSEC(S, v): i64 { store64(S + 0x1903D0, v); return 0; }
 # so its pop does nothing: push/pop are balanced by depth, so the value a pop reads is always
 # the one its own push wrote, and a fn body's blocks can never mark a global.
 # CHANGELOG [6.6.6]
+#
+# 6.8.2: `_gvs_lo` is where the depths of the fn being parsed start. A closure's body begins at depth 0 again
+# (`_fnst_save`), so its inner blocks wrote their -1 over the mark of the top-level block the closure stands in, and the
+# block's `var`s outlived its `}`. CHANGELOG [6.8.2]
 var _gvs_top = 0;
+var _gvs_lo = 0;
 fn _gvs_push(S): i64 {
-    if (_gvs_top == 0) { _gvs_top = alloc(1024 * 8); }
-    var d = GSDEP(S);
+    if (_gvs_top == 0) { _gvs_new(); }
+    var d = _gvs_lo + GSDEP(S);
     if (d < 0) { return 0; }
     if (d >= 1024) { return 0; }
     var m = 0 - 1;
@@ -2381,8 +2389,24 @@ fn _gvs_push(S): i64 {
     store64(_gvs_top + d * 8, m);
     return 0;
 }
+fn _gvs_new(): i64 {
+    _gvs_top = alloc(1024 * 8);
+    var i = 0;
+    while (i < 1024) { store64(_gvs_top + i * 8, 0 - 1); i = i + 1; }
+    return 0;
+}
+# 1 = `name`, read here, is a variable declared in the open top-level block of depth `d`, or in a block inside that one.
+fn _gvs_in(S, name, d): i64 {
+    if (_gvs_top == 0) { return 0; }
+    if (d < 1 || d >= 1024) { return 0; }
+    var lo = load64(_gvs_top + d * 8);
+    if (lo < 0) { return 0; }
+    if (_findvar_core(S, name) >= lo) { return 1; }
+    return 0;
+}
 fn _gvs_pop(S, dep): i64 {
     if (_gvs_top == 0) { return 0; }
+    dep = dep + _gvs_lo;
     if (dep < 0) { return 0; }
     if (dep >= 1024) { return 0; }
     var lo = load64(_gvs_top + dep * 8);
@@ -3888,7 +3912,7 @@ fn _sync_skip(S): i64 {
     return 0;
 }
 # The statement-start keywords `_sync_skip` stops at (token `t` at the cursor): fn, var, if, while,
-# do (6.7.5), `loop {` (6.7.5, contextual), for, return, switch, match, struct, enum.
+# do (6.7.5), `loop {` (6.7.5, contextual), for, return, switch, match, struct, enum, impl, trait, union (6.8.2).
 # 6.7.17: not the `fn` of a fn-pointer type (`*fn( .. )`, a declaration's since D8): the resync stopped there and the
 # statement loop read it as a nested fn — `h(1 *fn(i64): i64;` added "a fn is defined inside fn 'f'" and "unexpected
 # '('" to its one error. CHANGELOG [6.7.17]
@@ -3900,6 +3924,12 @@ fn _sync_kw_at(S, k, t): i64 {
     if (t == 32) { return _tok_fn_kw(S, k); }
     if (t == 3 || t == 15 || t == 16 || t == 172 || t == 55) { return 1; }
     if (t == 33 || t == 57 || t == 75 || t == 40 || t == 60) { return 1; }
+    # 6.8.2: and an impl, a trait or a union that begins a line or follows a `;`. The skip ran on to the `for` of `impl T for
+    # R {` and read a loop there: "expected '(', got identifier 'R'", and every fn of the impl was unexpected. CHANGELOG [6.8.2]
+    if (t == 77 || t == 167 || t == 101) {
+        if (TOKTYP(S, k - 1) == 5) { return 1; }
+        if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 1; }
+    }
     if (_TOK_IS_LOOP_AT(S, k) == 1) { return 1; }
     return 0;
 }

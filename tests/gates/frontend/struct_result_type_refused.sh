@@ -219,6 +219,13 @@
 #   M-SW4 `_ssc_ret` answering 0                        -> RED 6: SW6-SW8, SWX SW6 x3
 # SWG (6.7.21): the same slots in a generic's instance, x: T bound to a struct over 8 B (its block, after SWK4).
 #
+# SWH (6.8.2): a struct over 8 B into a generic's integer or float parameter (its block, after SWGK3).
+# mutant: M-SWH1 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFTP(S, fi) != 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "SWH0 the filed repro"
+# mutant: M-SWH2 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (pk < 2) { if (GFTP(S, fi) == 0) { return 0; } }" -> "SWHK2 "
+# mutant: M-SWHF src/frontend/parse/expr/stamp.cyr _bx_pscan "return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" => "if (_bx_tkind(S, PEEKV(S)) == 2) { return 0; } return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S)));" -> "SWHF1 a plain fn"
+# mutant: M-SWHO1 src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }\n" => "" -> "SWHO1 an operator"
+# mutant: M-SWHO2 src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }" => "_ssc_arg(S, fi, 1, rb);" -> "SWHO11 "
+#
 # SWP (6.8.0): a struct call result over 8 B from a fn returning a pointer (its block, after SW20).
 # mutant: M-SWP1 src/frontend/parse/deref_store.cyr _ssc_rscal "    if (TOKTYP(S, c + 1) == 8) { _ssc_rp = 1; }" => "    if (TOKTYP(S, c + 1) == 8) { return 0; }" -> "SWP1 return mkp(); from a fn returning"
 # mutant: M-SWP2 src/frontend/parse/deref_store.cyr _ssc_rpv "    return _dsr_isv;" => "    return 0;" -> "SWPK1 kept"
@@ -324,6 +331,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: compiler $CC missing"; exit 77; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "SKIP: mktemp -d failed"; exit 77; }
 trap 'rm -rf "$D"' EXIT
+mkdir "$D/drv"
 
 MF="into a struct field of a different struct type"
 MA="into a variable of a different struct/vector type"
@@ -2857,6 +2865,278 @@ accept "SWGK3 a field of x, a *T keep their word" "$WG"'fn gf<T>(x: T): i64 { re
 fn gp<T>(p: *T): i64 { if (take(p) != 0) { return 1; } return 0; }
 fn g(): i64 { var q = Q { 3, 4 }; return gf(q) * 10 + gp(&q); }'"$FTE" 31 'syscall(60, 31);'
 
+echo "=== 6.8.2 (D4): a struct over 8 B into a generic's integer or float parameter ==="
+# SWH (6.8.2, issues/archived/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md; the user's D4,
+# 2026-12-23: "refuse it") - A GENERIC'S SCALAR PARAMETER IS A PLAIN FN'S. `_ssc_arg` let every generic through, because
+# its type parameter binds at the call, so `g(1, GL)` with `n: i64` passed GL's first word. SWH0 the filed repro
+# verbatim; SWH1-SWH25 the shapes of the call, of the value and of the parameter: one error each, naming the parameter
+# and the generic, one for two instances. SWH26-SWH28: a parameter `: U` bound to a float is a float's. All RED on the
+# commit before it (they compiled). SWHK: what a written rule lets through, a `: U` parameter first, runs with its value.
+# On every compiler (`swh_rows` in cross_rows); the values on the hosts are crossos/struct_and_word_arguments.tcyr.
+# SWHF, SWHO (6.8.2's a7, AGENT DEFAULT) - THE PLAIN FN'S OWN RULE HAD HOLES: a call above the definition (pass 1 recorded
+# no integer parameter, `_bx_pscan`), so SW1 was refused below `take` and passed the first word above it; and the right
+# operand of an operator whose fn takes an integer or a float there, which passed the operand's ADDRESS (`_op_rhs`). A
+# call through a `dyn` is the third: indirect_call_args_checked.sh, D. RED on the commit before but SWHF5 (such an
+# initializer is read after every definition) and SWHO11. SWHKF, SWHKO are what they let through.
+SWH='struct P3 { a: i64; b: i64; c: i64; }
+var GL = P3 { 1, 2, 3 };
+fn mk(): P3 { var q = P3 { 1, 2, 3 }; return q; }
+fn P3_add(p: P3, q: P3): P3 { return p; }
+fn g<U>(x: U, n: i64): i64 { return n; }
+'
+swh() {  # $1 label  $2 the line:col  $3 the value's half of the message  $4 parameter  $5 fn  $6 source  [$7 its type]
+    refuse_at "$1" "$2: a struct value cannot be passed to ${7:-an integer} parameter - $3, passed to parameter '$4' of '$5'" "$6"
+}
+SWGL="'GL' is the struct 'P3'"
+swh_rows() {  # $1 "" or " [leg]"
+swh "SWH0$1 the filed repro verbatim" "4:18" "$SWGL" n g 'struct P3 { a: i64; b: i64; c: i64; }
+var GL = P3 { 1, 2, 3 };
+fn g<U>(x: U, n: i64): i64 { return n; }
+syscall(60, g(1, GL) & 255);
+'
+swh "SWH1$1 type arguments written" "6:23" "$SWGL" n g "$SWH"'syscall(60, g<i64>(1, GL) & 255);
+'
+swh "SWH2$1 U a struct too" "6:19" "$SWGL" n "g<P3>" "$SWH"'syscall(60, g(GL, GL) & 255);
+'
+swh "SWH3$1 ... written" "6:23" "$SWGL" n "g<P3>" "$SWH"'syscall(60, g<P3>(GL, GL) & 255);
+'
+swh "SWH4$1 a local" "6:51" "'l' is the struct 'P3'" n g "$SWH"'fn m(): i64 { var l = P3 { 1, 2, 3 }; return g(1, l); }
+syscall(60, m());
+'
+swh "SWH5$1 a field" "7:48" "'w.p' is the struct 'P3'" n g "$SWH"'struct W { p: P3; }
+fn m(): i64 { var w: W; w.p.a = 4; return g(1, w.p); }
+syscall(60, m());
+'
+swh "SWH6$1 a dereference" "6:33" "'*p' is the struct 'P3'" n g "$SWH"'fn m(p: *P3): i64 { return g(1, *p); }
+syscall(60, m(&GL));
+'
+swh "SWH7$1 a call's result" "6:27" "'mk' returns the struct 'P3'" n g "$SWH"'fn m(): i64 { return g(1, mk()); }
+syscall(60, m());
+'
+swh "SWH8$1 an operator's result" "6:27" "'P3_add' returns the struct 'P3'" n g "$SWH"'fn m(): i64 { return g(1, GL + GL); }
+syscall(60, m());
+'
+swh "SWH9$1 a generic struct" "7:56" "'a' is the struct 'Bx'" n g "$SWH"'struct Bx<T> { v: T; w: i64; z: i64; }
+fn m(): i64 { var a = Bx<i64> { 4, 5, 6 }; return g(1, a); }
+syscall(60, m());
+'
+swh "SWH10$1 an inline enum" "7:44" "'e' is the struct 'E'" n g "$SWH"'enum E: union { V(P3); W(i64); }
+fn m(): i64 { var e: E = W(3); return g(1, e); }
+syscall(60, m());
+'
+swh "SWH11$1 a generic method" "8:46" "$SWGL" n Q.k "$SWH"'struct Q { z: i64; }
+impl Q { fn k<U>(self, x: U, n: i64): i64 { return n; } }
+fn m(): i64 { var q = Q { 1 }; return q.k(1, GL); }
+syscall(60, m());
+'
+swh "SWH12$1 ... its type arguments written" "8:51" "$SWGL" n Q.k "$SWH"'struct Q { z: i64; }
+impl Q { fn k<U>(self, x: U, n: i64): i64 { return n; } }
+fn m(): i64 { var q = Q { 1 }; return q.k<i64>(1, GL); }
+syscall(60, m());
+'
+swh "SWH13$1 from another generic, two instances of it" "6:34" "$SWGL" n g "$SWH"'fn o<V>(y: V): i64 { return g(1, GL); }
+fn m(): i64 { return o(1) + o(GL); }
+syscall(60, m());
+'
+swh "SWH14$1 its value of type V, where V is the struct" "6:34" "'y' is the struct 'P3'" n g "$SWH"'fn o<V>(y: V): i64 { return g(1, y); }
+fn m(): i64 { return o(4) + o(GL); }
+syscall(60, m());
+'
+swh "SWH15$1 a generic nothing calls" "6:33" "$SWGL" n g "$SWH"'fn o<V>(y: V): V { var r = g(1, GL); return y; }
+syscall(60, 4);
+'
+swh "SWH16$1 a named argument" "6:21" "$SWGL" n g "$SWH"'syscall(60, g(1, n: GL) & 255);
+'
+swh "SWH17$1 a parameter with a default" "7:18" "$SWGL" n h "$SWH"'fn h<U>(x: U, n: i64 = 3): i64 { return n; }
+syscall(60, h(1, GL) & 255);
+'
+swh "SWH18$1 a bounded U" "9:19" "$SWGL" n "h<P3>" "$SWH"'trait Sh { fn ar(self): i64; }
+impl Sh for P3 { fn ar(self): i64 { return self.b; } }
+fn h<U: Sh>(x: U, n: i64): i64 { return n; }
+syscall(60, h(GL, GL) & 255);
+'
+swh "SWH19$1 two type parameters" "7:21" "$SWGL" k h "$SWH"'fn h<U, V>(x: U, n: V, k: i64): i64 { return k; }
+syscall(60, h(1, 2, GL) & 255);
+'
+swh "SWH20$1 #inline" "8:27" "$SWGL" n h "$SWH"'#inline
+fn h<U>(x: U, n: i64): i64 { return n; }
+fn m(): i64 { return h(1, GL) + h(2, 3); }
+syscall(60, m());
+'
+swh "SWH21$1 before the type parameter's own" "7:15" "$SWGL" n h "$SWH"'fn h<U>(n: i64, x: U): i64 { return n; }
+syscall(60, h(GL, 1) & 255);
+'
+swh "SWH22$1 : u8" "7:18" "$SWGL" n h "$SWH"'fn h<U>(x: U, n: u8): i64 { return n; }
+syscall(60, h(1, GL) & 255);
+'
+swh "SWH23$1 : f64" "7:18" "$SWGL" n h "$SWH"'fn h<U>(x: U, n: f64): i64 { return 5; }
+syscall(60, h(1, GL) & 255);
+' "an f64"
+swh "SWH24$1 : f32" "7:18" "$SWGL" n h "$SWH"'fn h<U>(x: U, n: f32): i64 { return 5; }
+syscall(60, h(1, GL) & 255);
+' "an f32"
+swh "SWH25$1 one returning a generic struct" "8:31" "$SWGL" w mkbx "$SWH"'struct Bx<T> { v: T; w: i64; z: i64; }
+fn mkbx<T>(v: T, w: i64): Bx<T> { var b: Bx<T>; b.v = v; b.w = w; return b; }
+fn m(): i64 { var b = mkbx(1, GL); return b.w; }
+syscall(60, m());
+'
+swh "SWH26$1 x: U where the call writes U = f64" "6:20" "$SWGL" x "g<f64>" "$SWH"'syscall(60, g<f64>(GL, 4) & 255);
+' "an f64"
+swh "SWH27$1 ... f32" "6:20" "$SWGL" x "g<f32>" "$SWH"'syscall(60, g<f32>(GL, 4) & 255);
+' "an f32"
+swh "SWH28$1 ... where another argument makes it f64" "7:20" "$SWGL" y "h<f64>" "$SWH"'fn h<U>(x: U, y: U): i64 { return 6; }
+syscall(60, h(1.5, GL) & 255);
+' "an f64"
+swh "SWHF1$1 a plain fn called above its definition" "6:27" "$SWGL" n h "$SWH"'fn m(): i64 { return h(1, GL); }
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF2$1 ... a generic" "6:27" "$SWGL" n h "$SWH"'fn m(): i64 { return h(1, GL); }
+fn h<U>(x: U, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF3$1 ... its type arguments written" "6:32" "$SWGL" n h "$SWH"'fn m(): i64 { return h<i64>(1, GL); }
+fn h<U>(x: U, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF4$1 ... a method" "7:46" "$SWGL" n Q.k "$SWH"'struct Q { z: i64; }
+fn m(): i64 { var q = Q { 1 }; return q.k(1, GL); }
+impl Q { fn k(self, x: i64, n: i64): i64 { return n; } }
+syscall(60, m());
+'
+swh "SWHF5$1 ... in the declaration zone" "6:14" "$SWGL" n h "$SWH"'var r = h(1, GL);
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, r);
+'
+swh "SWHF6$1 ... after the first statement" "8:11" "$SWGL" n h "$SWH"'var z = 0;
+z = 2;
+var r = h(GL);
+fn h(n: u32): i64 { return n; }
+syscall(60, r);
+'
+swh "SWHF7$1 ... through callptr" "6:37" "$SWGL" n h "$SWH"'fn m(): i64 { return callptr(&h, 1, GL); }
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHF8$1 ... #inline" "6:27" "$SWGL" n h "$SWH"'fn m(): i64 { return h(1, GL); }
+#inline
+fn h(x: i64, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHD1$1 a call through a dyn" "9:68" "$SWGL" n "dyn Sh.ar" "$SWH"'trait Sh { fn ar(self, n: i64): i64; }
+struct Q { z: i64; }
+impl Sh for Q { fn ar(self, n: i64): i64 { return n; } }
+fn m(): i64 { var q = Q { 3 }; var d: dyn Sh = &q; return 1 + d.ar(GL); }
+syscall(60, m());
+'
+SWHOH='struct P3 { a: i64; b: i64; c: i64; }
+struct P2 { a: i64; b: i64; }
+struct W { p: P3; }
+var GL = P3 { 1, 2, 3 };
+var G2 = P2 { 1, 2 };
+fn mk(): P3 { var q = P3 { 1, 2, 3 }; return q; }
+fn mk2(): P2 { var q = P2 { 1, 2 }; return q; }
+fn P3_add(p: P3, n: i64): i64 { return n; }
+fn P3_sub(p: P3, n: i64): P3 { p.a = n; return p; }
+fn P3_mul(p: P3, n: f64): i64 { return 5; }
+fn P2_add(p: P2, n: i64): i64 { return n; }
+'
+swh "SWHO1$1 an operator whose second parameter is an integer" "12:50" "'q' is the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { var q = P3 { 7, 2, 3 }; return q + q; }
+syscall(60, m());
+'
+swh "SWHO2$1 ... a float" "12:27" "$SWGL" n P3_mul "$SWHOH"'fn m(): i64 { return GL * GL; }
+syscall(60, m());
+' "an f64"
+swh "SWHO3$1 ... a field" "12:59" "'w.p' is the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { var w: W; w.p.a = 6; w.p.b = 1; return GL + w.p; }
+syscall(60, m());
+'
+swh "SWHO4$1 ... a dereference, in parentheses" "12:34" "'*p' is the struct 'P3'" n P3_add "$SWHOH"'fn m(p: *P3): i64 { return GL + (*p); }
+syscall(60, m(&GL));
+'
+swh "SWHO5$1 ... a call's result" "12:27" "'mk' returns the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { return GL + mk(); }
+syscall(60, m());
+'
+swh "SWHO6$1 ... an operator's result" "12:28" "'P3_sub' returns the struct 'P3'" n P3_add "$SWHOH"'fn m(): i64 { return GL + (GL - 1); }
+syscall(60, m());
+'
+swh "SWHO7$1 ... one returning a struct" "12:32" "$SWGL" n P3_sub "$SWHOH"'fn m(): i64 { var r: P3 = GL - GL; return r.a; }
+syscall(60, m());
+'
+swh "SWHO8$1 ... declared below, #inline" "14:27" "$SWGL" n P3_div "$SWHOH"'struct Z { z: i64; }
+var one = 1;
+fn m(): i64 { return GL / GL; }
+#inline
+fn P3_div(p: P3, n: i64): i64 { return n; }
+syscall(60, m());
+'
+swh "SWHO9$1 ... at T = P3 in a generic" "12:33" "'x' is the struct 'P3'" n P3_add "$SWHOH"'fn o<T>(x: T): i64 { return x + x; }
+fn m(): i64 { return o(GL); }
+syscall(60, m());
+'
+swh "SWHO10$1 ... at top level, a 16-byte call's result" "12:14" "'mk2' returns the struct 'P2'" n P2_add "$SWHOH"'var r = G2 + mk2();
+syscall(60, r);
+'
+refuse_at "SWHO11$1 ... one that refused itself: that error alone" "12:14: 'mk' $MT — call it inside a fn" "$SWHOH"'var r = GL + mk();
+syscall(60, r);
+'
+refuse_at "SWHO12$1 ... each statement's" "12:35: $SWP - $SWGL, passed to parameter 'n' of 'P3_add'|12:52: $SWP - $SWGL, passed to parameter 'n' of 'P3_add'" "$SWHOH"'fn m(): i64 { var a = 1; a = GL + GL; var b = GL + GL; return a + b; }
+syscall(60, m());
+'
+}
+swh_rows ""
+SWHKH='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+struct S8 { v: i64; }
+'"$SWH"'fn two<U>(x: U): i64 { return x.b; }
+fn wd<U>(x: U, n): i64 { return n; }
+fn pt<U>(x: U, p: *P3): i64 { return p.b; }
+fn cs<U>(x: U, s: cstring): i64 { return s; }
+fn st<U>(x: U, q: P3, n: i64): i64 { return q.c * 10 + n; }
+'
+swhk() {  # $1 label  $2 the body of m  $3 its value
+    accept "$1" "$SWHKH"'fn m(): i64 { alloc_init(); '"$2"' }
+syscall(60, m());
+' "$3" "syscall(60, $3);"
+}
+swhk "SWHK1 a struct into x: U, inferred and written" "return two(GL) * 10 + g(GL, 4) + two<P3>(GL);" 26
+swhk "SWHK2 x: U where the call makes U an i64 (6.8.2's a8)" "return g<i64>(GL, 4);" 4
+swhk "SWHK3 an 8-byte struct: its word" "var s = S8 { 9 }; return g(1, s) + g(s, s);" 18
+swhk "SWHK4 a Str, a *P3 and a handle: the address" 'var s: Str = str_from("abc"); var p: *P3 = &GL; var h: P3 = alloc(24); h.b = 7; return load64(g(1, s) + 8) * 10 + load64(g(1, p) + 8) + load64(g(1, h) + 8);' 39
+swhk "SWHK5 an array's name, a u128, a field of the struct" "var t: i64[3]; t[0] = 7; var u: u128 = 9; return g(1, t) * 10 + g(1, u) + g(1, GL.b);" 81
+swhk "SWHK6 an untyped parameter: the word" "return wd(1, GL) * 10 + wd(GL, mk());" 11
+swhk "SWHK7 a *P3 and a P3 parameter beside a scalar one" "return pt(1, GL) + st(GL, GL, 4);" 36
+swhk "SWHK8 a cstring parameter: the word" "return cs(1, GL) + 40;" 41
+# ... above the definition: a struct and a type parameter named as an integer type is, a redefined fn (its last counts)
+accept "SWHKF1 a struct named u8, declared below the fn" 'fn m(): i64 { return h(GL, 1) + k(4, GL); }
+fn h(x: u8, n: i64): i64 { return x.b * 10 + n; }
+fn k<U>(y: U, x: u8): i64 { return x.c * 100; }
+struct u8 { a: i64; b: i64; c: i64; }
+var GL = u8 { 1, 2, 3 };
+syscall(60, m() - 300);
+' 21 'syscall(60, 21);'
+accept "SWHKF2 a type parameter named u8, f64" "$SWH"'fn m(): i64 { return h(GL, 1) + k(GL, 2) * 10; }
+fn h<u8>(x: u8, n: i64): i64 { return x.b + n; }
+fn k<f64>(x: f64, n: i64): i64 { return x.c + n; }
+syscall(60, m());
+' 53 'syscall(60, 53);'
+accept "SWHKF3 the last definition's parameter is untyped" "$SWH"'fn h(x: i64, n: i64): i64 { return n; }
+fn m(): i64 { return h(1, GL); }
+fn h(x: i64, n): i64 { return n + 4; }
+syscall(60, m());
+' 5 'syscall(60, 5);'
+accept "SWHKF4 words into a fn below, #inline and not" "$SWHKH"'fn m(): i64 { var s = S8 { 9 }; var p: *P3 = &GL; return h(s, GL.b) + i(0, s) + i(2, GL.c) + load64(h(0, p) + 8); }
+fn h(x: i64, n: i64): i64 { return x + n; }
+#inline
+fn i(x: i64, n: i64): i64 { if (x == 0) { return n; } return x * n; }
+syscall(60, m());
+' 28 'syscall(60, 28);'
+accept "SWHKO1 an operator's word: 8 bytes, a pointer, a field, an integer" "$SWHOH"'struct S8 { v: i64; }
+fn S8_add(a: S8, n: i64): i64 { return a.v + n; }
+fn m(): i64 { var s = S8 { 9 }; var p: *P3 = &GL; return (GL + s) + (s + s) + load64((GL + p) + 8) + (GL + GL.c) + (GL + 4); }
+syscall(60, m());
+' 36 'syscall(60, 36);'
+
 echo "=== 6.8.0 (D1): a struct field after parentheses, (h).e, is refused wherever h.e is ==="
 # The filed repro (issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md), decided by the user (D1,
 # 2026-12-20: "refuse it as h.e is"): `y = (h).e;` and `w(2, (h).e)` passed the field's first word (exit 42, no
@@ -3322,7 +3602,7 @@ refuse_at "TV11d |b| { var y = first(b); }" "8:69: $SN 'y'$SA" "$TVR"'fn g<T>(b:
 '"$TVM"
 refuse_at "TV11e for x in 0..3 { var y = x; }" "8:71: $SN 'y'$SA" "$TVR"'fn g<T>(x: T): i64 { var s = 0; for x in 0..3 { var y = x; s = s + y.b; } return s; }
 '"$TVM"
-refuse_at "TV11f var q, x = two(); var y = x;" "8:62: $SN 'y'$SA" "$TVR"'fn g<T>(x: T): i64 { var q, x = two(); var y = x; return y.b + q; }
+refuse_at "TV11f { var q, x = two(); var y = x; }" "8:64: $SN 'y'$SA" "$TVR"'fn g<T>(x: T): i64 { { var q, x = two(); var y = x; return y.b + q; } }
 '"$TVM"
 TVB='include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -3339,7 +3619,7 @@ refuse_at "TV11g bounded |x| y.show() at Pt" "8:66: $SN 'y'$SM" "$TVB"'fn g<T: S
 '"$TVBM"
 refuse_at "TV11h bounded for x in: y.show() at Pt" "8:80: $SN 'y'$SM" "$TVB"'fn g<T: Show>(x: T): i64 { var s = 0; for x in 0..2 { var y = x; s = s + y.show(); } return s; }
 '"$TVBM"
-refuse_at "TV11i bounded var q, x: y.show() at Pt" "8:70: $SN 'y'$SM" "$TVB"'fn g<T: Show>(x: T): i64 { var q, x = two(); var y = x; return y.show() + q; }
+refuse_at "TV11i bounded var q, x: y.show() at Pt" "8:72: $SN 'y'$SM" "$TVB"'fn g<T: Show>(x: T): i64 { { var q, x = two(); var y = x; return y.show() + q; } }
 '"$TVBM"
 TVQM='fn main(): i64 { var q = Q { 3, 4 }; return g(q); }
 syscall(60, main());
@@ -3402,7 +3682,7 @@ syscall(60, main());
 RB1="$RBI"'fn g<T: Show>(x: T): i64 { var s = 0; for x in 0..2 { s = s + x.show(); } return s; }
 '"$RBPM"
 RB2="$RBI"'fn two(): (i64, i64) { return (1, 2); }
-fn g<T: Show>(x: T): i64 { var q, x = two(); return x.show() + q; }
+fn g<T: Show>(x: T): i64 { { var q, x = two(); return x.show() + q; } }
 '"$RBPM"
 RB4='include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -3413,7 +3693,7 @@ syscall(60, main());
 '
 refuse_at "RB0 the filed repro: |x| x.show() at Pt" "7:55: $SN 'x'$SM" "$RB0"
 refuse_at "RB1 the filed for x in: x.show() at Pt" "7:69: $SN 'x'$SM" "$RB1"
-refuse_at "RB2 the filed var q, x: x.show() at Pt" "8:59: $SN 'x'$SM" "$RB2"
+refuse_at "RB2 the filed var q, x (in a block, 6.8.2): x.show() at Pt" "8:61: $SN 'x'$SM" "$RB2"
 refuse_at "RB3 g(7): exit 105 before" "7:55: $SN 'x'$SM" "$RBI"'fn g<T: Show>(x: T): i64 { var f = |x| { return x.show(); }; return fncall1(f, 5); }
 fn main(): i64 { return g(7); }
 syscall(60, main());
@@ -3454,7 +3734,7 @@ syscall(60, main());
 RBVB="generic 'vb' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
 RBGX="$(printf '%s' "$RBVB" | sed "s/'vb'/'gx'/")"
 RBUM="cannot assign 'y' from 'mkp', which returns the struct 'Q' - declare 'y: Q' or bind a field"
-refuse_at "RB6 var q, x = two(); x.b" "15:51: $SN 'x'$SA" "$RBH"'fn g<T>(x: T): i64 { var q, x = two(); return x.b + q; }
+refuse_at "RB6 { var q, x = two(); x.b }" "15:53: $SN 'x'$SA" "$RBH"'fn g<T>(x: T): i64 { { var q, x = two(); return x.b + q; } }
 '"$RBM"
 refuse_at "RB7 |b| b.v.b (a carrier)" "15:51: $SN 'b'$SA" "$RBH"'fn g<T>(b: Box<T>): i64 { var f = |b| { return b.v.b; }; return fncall1(f, 5); }
 '"$RBM"
@@ -3470,7 +3750,7 @@ refuse_at "RB12 |p| { p[0] = mkp(); }" "15:38: cannot subscript 'p': it is not a
 '"$RBM"
 refuse_at "RB13 for x in: vb(x)" "15:48: $RBVB" "$RBH"'fn g<T>(x: T): i64 { for x in 0..2 { return vb(x); } return 0; }
 '"$RBM"
-refuse_at "RB14 var q, x = two(); vb(x)" "15:50: $RBVB" "$RBH"'fn g<T>(x: T): i64 { var q, x = two(); return vb(x) + q; }
+refuse_at "RB14 { var q, x = two(); vb(x) }" "15:52: $RBVB" "$RBH"'fn g<T>(x: T): i64 { { var q, x = two(); return vb(x) + q; } }
 '"$RBM"
 refuse_at "RB15 for x in 0..x.b: the loop's x" "15:49: $SN 'x'$SA" "$RBH"'fn g<T>(x: T): i64 { var s = 0; for x in 0..x.b { s = s + 1; } return s; }
 '"$RBM"
@@ -3508,7 +3788,7 @@ accept "RBK5 b.v.b after |b| closes" "$RBH"'fn g<T>(b: Box<T>): i64 { var f = |b
 fn main(): i64 { var b: Box<Q>; b.v.a = 1; b.v.b = 9; return g(b); }
 syscall(60, main());
 ' 11 'syscall(60, 11);'
-RBK6="$RBH"'fn g<T>(x: T): i64 { var q, x = pr(x.b); return q + x; }
+RBK6="$RBH"'fn g<T>(x: T): i64 { { var q, x = pr(x.b); return q + x; } }
 '
 accept "RBK6 var q, x = pr(x.b);: the RHS's x" "$RBK6$RBQM" 9 'syscall(60, 9);'
 refuse "RBK6n ... g(5): the stub's" "$TGM" "$RBK6"'fn main(): i64 { return g(5); }
@@ -3552,13 +3832,13 @@ rbn_g() {  # $1 form (cl fi ds)  $2 use  $3 "stub" for the stub base -> the gene
         case $1 in
             cl) printf 'fn g<T>(x: T): i64 { var k = x.y; var f = |x| { return %s; }; return fncall1(f, 5) + k; }\n' "$2" ;;
             fi) printf 'fn g<T>(x: T): i64 { var k = x.y; var s = 0; for x in 0..2 { s = s + %s; } return s + k; }\n' "$2" ;;
-            ds) printf 'fn g<T>(x: T): i64 { var k = x.y; var q, x = two(); return %s + q + k; }\n' "$2" ;;
+            ds) printf 'fn g<T>(x: T): i64 { var k = x.y; { var q, x = two(); return %s + q + k; } }\n' "$2" ;;
         esac
     else
         case $1 in
             cl) printf 'fn g<T: Show>(x: T): i64 { var f = |x| { return %s; }; return fncall1(f, 5); }\n' "$2" ;;
             fi) printf 'fn g<T: Show>(x: T): i64 { var s = 0; for x in 0..2 { s = s + %s; } return s; }\n' "$2" ;;
-            ds) printf 'fn g<T: Show>(x: T): i64 { var q, x = two(); return %s + q; }\n' "$2" ;;
+            ds) printf 'fn g<T: Show>(x: T): i64 { { var q, x = two(); return %s + q; } }\n' "$2" ;;
         esac
     fi
 }
@@ -3578,7 +3858,7 @@ $RBNM"
 }
 rbn_rows cl 9:55 9:52 9:63 9:59
 rbn_rows fi 9:69 9:66 9:77 9:73
-rbn_rows ds 9:59 9:57 9:67 9:64
+rbn_rows ds 9:61 9:59 9:69 9:66
 refuse_at "RBNS none: a statement |x| { x.y = 3; }" "9:46: $SN 'x'$SS" "$RBNB$RBNO"'fn g<T: Show>(x: T): i64 { var f = |x| { x.y = 3; return 0; }; return fncall1(f, 5); }
 '"$RBNM"
 RBNP='fn main(): i64 { var p = Pt { 2, 4 }; return g(p); }
@@ -3589,7 +3869,7 @@ $RBNP"
 accept "RBNK1 none: g's own x past |x| and for x in" "$RBNB$RBNO"'fn g<T: Show>(x: T): i64 { var f = |x| { return x + 1; }; var s = 0; for x in 0..2 { s = s + x; } return x.show() + fncall1(f, 1) + s; }
 '"$RBNP" 27 'syscall(60, 27);'
 accept "RBNK2 stub: var q, x = pr2(x.y); the RHS's x" "$RBNB$RBNO"'fn pr2(v): (i64, i64) { return (v, 1); }
-fn g<T>(x: T): i64 { var q, x = pr2(x.y); return q + x; }
+fn g<T>(x: T): i64 { { var q, x = pr2(x.y); return q + x; } }
 '"$RBNP" 5 'syscall(60, 5);'
 accept "RBNK3 none: for x in x.y..9, the start's x" "$RBNB$RBNO"'fn g<T: Show>(x: T): i64 { var s = 0; for x in x.y..9 { s = s + 1; } return s; }
 '"$RBNP" 5 'syscall(60, 5);'
@@ -3681,6 +3961,7 @@ fn g<T: Show>(b: Box<T>): i64 { var r = idt(b.v); return r.show(); }
 '"$CFS" 104 'syscall(60, 104);'
 
 cross_rows() {  # $1 the leg's name
+    swh_rows " [$1]"
     refuse_at "CPX [$1] CP0" "4:42: $NSF" "$CPA"
     refuse_at "CPX [$1] CP1" "5:36: $UM" "$CPB"
     refuse_at "CPX [$1] UC0" "3:54: $SN 'x'$SA" "$UCA"
@@ -3694,7 +3975,7 @@ cross_rows() {  # $1 the leg's name
     refuse "TVX [$1] TV10b" "$TGM" "$TV10b" one
     refuse_at "RBX [$1] RB0" "7:55: $SN 'x'$SM" "$RB0"
     refuse_at "RBX [$1] RB1" "7:69: $SN 'x'$SM" "$RB1"
-    refuse_at "RBX [$1] RB2" "8:59: $SN 'x'$SM" "$RB2"
+    refuse_at "RBX [$1] RB2" "8:61: $SN 'x'$SM" "$RB2"
     refuse_at "RBX [$1] RB4" "4:46: $SN 'x'$SA" "$RB4"
     refuse_at "RBNX [$1] none cl x.show()" "9:55: $SN 'x'$SM" "$RBNB$RBNO$(rbn_g cl 'x.show()')
 $RBNM"
@@ -3751,15 +4032,12 @@ fn g(): i64 { return rp(); }'"$FTE" one
 fn g(): i64 { return gf(5); }'"$FTE" one
 }
 CC0=$CC
-if "$CC0" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null && [ -s "$D/cc_a64" ]; then
-    chmod +x "$D/cc_a64"; CC="$D/cc_a64"; cross_rows aarch64
-else printf '  FAIL: aarch64: src/main_aarch64.cyr did not build\n'; fail=$((fail+1)); fi
-if "$CC0" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ]; then
-    chmod +x "$D/cc_cx"; CC="$D/cc_cx"; cross_rows cx
-else printf '  FAIL: cx: src/main_cx.cyr did not build\n'; fail=$((fail+1)); fi
-CC=$CC0; CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN
-cross_rows pe
-unset CYRIUS_TARGET_WIN
+. "$ROOT/tests/gates/drivers.inc"
+for d in $(drv_distinct target); do   # 6.8.2: every image the compilers write (aarch64, cx and PE through 6.8.1)
+    [ "$d" = main ] && continue   # the rows above
+    if drv_emit "$d" "$D/drv"; then CC="$D/drv/$d.emit"; cross_rows "$(drv "$d" label)"; CC=$CC0
+    else printf '  FAIL: %s: %s\n' "$d" "$DRV_WHY"; fail=$((fail+1)); fi
+done
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:

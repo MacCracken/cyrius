@@ -456,12 +456,20 @@ fn _gv_defer(S, sti, packed): i64 {
 # stepped to the `;` of the first statement, so f1 and f2 were never registered or parsed and their errors never
 # reported, and `var h = zz;` after it was no entry of its own. The replay reports the `;` there. `sti` is the entry's
 # own `var`. CHANGELOG [6.7.17]
+# ⛔ 6.8.2 — AND WHERE A LITERAL WITH NO `}` ENDS (`_br_left`), the initializer itself or one in a closure's body: `var g = P {
+# 1, 2 ;` ran on through the next struct, which was then "not inside a block", and past every error down to a stray
+# `}`; when that struct was P itself, the missing `}` was not reported at all. CHANGELOG [6.8.2]
 fn _skip_gvar_decl(S, sti): i64 {
     var bd = 0;
+    var br = _br_new();
     var go = 1;
     while (go == 1) {
         var t = PEEKT(S);
         if (t == 12) { return 0; }
+        if (br != 0) { if (_br_left(S, GTI(S), br) > 0) {
+                bd = vec_len(br);
+                if (bd == 0) { if (t != 5) { return 0; } }
+            } }
         if (bd <= 0) { if (_gv_entry_cut(S, sti) == 1) { return 0; } }
         STI(S, GTI(S) + 1);
         if (t == 13) { bd = bd + 1; }
@@ -780,6 +788,126 @@ fn _lit_head_p(S): i64 {
     STI(S, st);
     return sid;
 }
+# ⛔ 6.8.2 — A DECLARATION-ZONE LITERAL MAY STAND ABOVE THE STRUCT IT NAMES (`var GL = Foo { 1, 2, 3 };` above Foo).
+# Pass 1 registers a global where it stands, and `_lit_head` knows only the structs above it: GL was registered an
+# 8-byte word, and the replay, which knows every struct, wrote the whole literal into it. A literal of constants ran
+# past the end of its image blob in the compiler's own heap (`_spc_try`; a crash from three words on), a computed one
+# past the global into its neighbours, and `GL.b` was "no struct type in scope for 'GL'". Such a literal is noted, its
+# slot marked inline with no type yet, and takes its struct's size and type as soon as the struct is declared
+# (`_sll_decl`), so every declaration below the struct and every fn reads GL as if the struct stood first. A name in
+# the head's `<..>` waits the same way. CHANGELOG [6.8.2]
+# a vec of four words: slot, the literal's first token, its annotation (-2: its other type was refused), the name waited
+# for (-1: none, its struct is taken)
+var _sll_v = 0;
+var _sll_n = 0;   # the notes still waiting
+# The first name of the literal head at token `ti` that is no struct yet and is declared below the cursor (`Foo {`,
+# `Box<Pt> {`, in any wrap), or -1.
+fn _sll_wait(S, ti): i64 {
+    if (TOKTYP(S, ti) == 10) {
+        var k = _slit_wrap_k(S, ti);
+        if (k == 0) { return 0 - 1; }
+        ti = ti + k;
+    }
+    var o = _slit_brace(S, ti);
+    while (ti < o) {
+        if (TOKTYP(S, ti) == 2) {
+            var nm = TOKVAL(S, ti);
+            if (FINDSTRUCT(S, nm) <= 0) { if (_declared_later(S, nm, 40, 101) == 1) { return nm; } }
+        }
+        ti = ti + 1;
+    }
+    return 0 - 1;
+}
+# Slot `gvi`'s literal at token `ti` waits for the struct named `nm`; `ann` its annotation (a struct's sid, -1 a bool).
+fn _sll_note(S, gvi, ti, ann, nm): i64 {
+    if (_sll_v == 0) { _sll_v = vec_new(); }
+    vec_push(_sll_v, gvi);
+    vec_push(_sll_v, ti);
+    vec_push(_sll_v, ann);
+    vec_push(_sll_v, nm);
+    _sll_n = _sll_n + 1;
+    return 0;
+}
+# The struct, union or `: union` enum whose keyword is token `ti` is declared: the literals that waited for its name.
+fn _sll_decl(S, ti): i64 {
+    if (_sll_n == 0) { return 0; }
+    if (TOKTYP(S, ti + 1) != 2) { return 0; }
+    var n = vec_len(_sll_v);
+    var i = 0;
+    while (i < n) {
+        var nm = vec_get(_sll_v, i + 3);
+        if (nm >= 0) { if (STREQ(S, nm, TOKVAL(S, ti + 1)) == 1) { _sll_take(S, i); } }
+        i = i + 4;
+    }
+    return 0;
+}
+# Note `i`'s global gets its literal's type, as PARSE_GVAR_REG gives it — or waits on, for another name of the head.
+fn _sll_take(S, i): i64 {
+    var ti = vec_get(_sll_v, i + 1);
+    var nm = _sll_wait(S, ti);
+    vec_set(_sll_v, i + 3, nm);
+    if (nm >= 0) { return 0; }
+    _sll_n = _sll_n - 1;
+    var sv = GTI(S);
+    var p0 = _panic;
+    STI(S, ti);
+    var sid = _lit_head_p(S);
+    if (sid > 0) {
+        var ann = vec_get(_sll_v, i + 2);
+        if (ann < 0) { _lit_ann_check(S, 0, sid, 1); }
+        else { _lit_ann_check(S, 0 - ann, sid, 0); }
+        _sll_set(S, i, sid);
+    }
+    if (p0 == 0) { _panic = 0; }   # a report here is the literal's, and the next declaration makes its own
+    STI(S, sv);
+    return 0;
+}
+fn _sll_set(S, i, sid): i64 {
+    var gvi = vec_get(_sll_v, i);
+    if (GVTYPE(S, gvi) > 0) {   # two declarations of one name, both literals that waited: they name one struct
+        if (GVTYPE(S, gvi) == sid) { return 0; }
+        var at = _sll_later(gvi);
+        vec_set(_sll_v, i + 2, 0 - 2);
+        if (at < 0) { return 0; }
+        STI(S, at - 1);   # the later one's `=`, where it is said with the structs above
+        return _gv_shape_err(S, L64(_varn_base + gvi * 8));
+    }
+    S64(_vars_base + gvi * 8, STRUCTSZ(S, sid - 1));
+    SVTYPE(S, gvi, sid);
+    SVPM(S, gvi, 2);
+    return _gz_reg(S, gvi, 1, sid, 0, vec_get(_sll_v, i + 1));
+}
+# The last literal that has slot `gvi` and its struct, or -1 when a second type of that name was refused already.
+fn _sll_later(gvi): i64 {
+    var ti = 0;
+    var i = 0;
+    while (i < vec_len(_sll_v)) {
+        if (vec_get(_sll_v, i) == gvi) { if (vec_get(_sll_v, i + 3) < 0) {
+                if (vec_get(_sll_v, i + 2) == 0 - 2) { return 0 - 1; }
+                ti = vec_get(_sll_v, i + 1);   # in source order
+            } }
+        i = i + 4;
+    }
+    return ti;
+}
+# The end of pass 1: a literal that got no struct — its declaration, or the literal's `<..>`, is refused. The global is
+# an untyped word whose uses stand down (`_ann_refd_mark`): the declaration's error is the one.
+fn _sll_end(S): i64 {
+    if (_sll_v == 0) { return 0; }
+    var n = vec_len(_sll_v);
+    var i = 0;
+    while (i < n) {
+        var gvi = vec_get(_sll_v, i);
+        if (GVTYPE(S, gvi) == 0) {
+            SVPM(S, gvi, 0);
+            _ann_refd_mark(S, _mod_wname(S, L64(_varn_base + gvi * 8)));
+            _ann_refd_bind_g(S, gvi);
+        }
+        i = i + 4;
+    }
+    _sll_n = 0;
+    return 0;
+}
 # The `(` count of the wrap at token `st` when it holds exactly a literal `Name { .. }` / `Name<..> { .. }`
 # and ends at a `;`; 0 otherwise (a tuple literal is no wrap). `_pw_end` is kept. Reads tokens only.
 fn _slit_wrap_k(S, st): i64 {
@@ -809,6 +937,7 @@ fn _slit_rbrace(S): i64 {
         while (PEEKT(S) != 12) {
             var t = PEEKT(S);
             if (d == 0) { if (t == 14 || t == 5) { break; } }
+            if (_lx_br > 0) { if (d == 0) { if (_br_end(S, GTI(S), t) == 1) { break; } } }   # 6.8.2: the next statement's
             if (t == 10 || t == 13) { d = d + 1; }
             if (t == 11 || t == 14) { d = d - 1; }
             STI(S, GTI(S) + 1);
@@ -1234,6 +1363,19 @@ fn _gv_dup_later(S, gpi, has, v): i64 {
     _gvc_add(S, 1, gpi, v, GTI(S));
     return 1;
 }
+# 6.8.2 (6.8.2's a4) — A DESTRUCTURE'S NAME (token `k`) OR AN ARRAY'S OVER AN ENUM CONSTANT is refused as any other
+# computed `var` is: `enum E { y = 7; } var y, a = pr();` and `var y[4];` compiled, and code above that names the constant
+# read the variable. At the name: a list has up to three. CHANGELOG [6.8.2]
+fn _gv_enum_chk(S, k): i64 {
+    var sv = GTI(S);
+    STI(S, k);
+    var noff = TOKVAL(S, k);
+    var rn = _mod_dname(S, noff);
+    CHK_ENUM_SHADOW(S, rn);
+    if (rn != noff) { _mod_enum_chk(S, noff, rn, 0, 0); }
+    STI(S, sv);
+    return 0;
+}
 fn PARSE_GVAR_REG(S): i64 {
     var sti = GTI(S);
     STI(S, GTI(S) + 1);  # consume VAR
@@ -1242,7 +1384,7 @@ fn PARSE_GVAR_REG(S): i64 {
     _RSV_INTRINSIC_DECL(S, noff, GTI(S), 0);   # 6.6.20: a global `var sizeof` / `mulh64` / `fncallN`
     # 6.7.2 (B1): one top-level name is a const OR a global, never both.
     var rn = _mod_dname(S, noff);   # 6.7.23 (D10): what it is registered under, `us_cnt` below `mod us;`
-    if (_cst_n > 0) { if (_cst_find_raw(S, rn) >= 0) { ERR_IDENT(S, "", noff, " is already declared as a top-level const", 0 - 1); } }
+    _cst_var_dup(S, noff);
     STI(S, GTI(S) + 1);
     _dt_ann1(S);   # 6.7.17: `var a: i64, b = f();` refused, its annotation stepped
     # v6.6.0 — TOP-LEVEL DESTRUCTURE, pass 1. `var t, v = f();` is the only correct way to
@@ -1256,6 +1398,10 @@ fn PARSE_GVAR_REG(S): i64 {
         var dgn = _dt_names(S, 1);   # 6.7.20: the later names, as PARSE_VAR reads them
         var dg2 = _dtn2;
         var dg3 = _dtn3;
+        _dt_dup_say(S, _dt_dup(S, noff));   # 6.8.2 (D2): one list naming a variable twice; (a4) a const's name
+        _gv_enum_chk(S, _dtk1);
+        _gv_enum_chk(S, _dtk2);
+        if (dgn == 3) { _gv_enum_chk(S, _dtk3); }
         # v6.6.4: ONE `public` covers EVERY name of the declaration. _GVAR_VIS clears the
         # marker after each stamp, so `public var A, B = f();` exposed A and stamped B
         # (and C) private. Restore it before each later name; the last stamp leaves it
@@ -1333,6 +1479,7 @@ fn PARSE_GVAR_REG(S): i64 {
     }
     var is_struct = 0;
     var ssid = 0;
+    var late = 0 - 1;   # 6.8.2: the struct a literal waits for (`_sll_wait`)
     # v5.11.64: detect `var X = INT_LITERAL ;` shape for static init.
     # Non-zero literals get pre-written into the var area at FIXUP time
     # so the value is correct on FIRST READ — fixes the kmode-entry
@@ -1371,9 +1518,11 @@ fn PARSE_GVAR_REG(S): i64 {
         # 6.6.12: `Box<Pt> { .. }` too (`_lit_head`), and an annotation must agree with it.
         var lh_ti = GTI(S);
         rhs_ti = lh_ti;
-        ssid = _lit_head_p(S);   # 6.7.14: a wrap too
+        late = _sll_wait(S, lh_ti);   # 6.8.2: its struct is declared below
+        if (late < 0) { ssid = _lit_head_p(S); }   # 6.7.14: a wrap too
         STI(S, lh_ti);
-        if (ssid > 0) {
+        if (late >= 0) { is_struct = 1; }
+        elif (ssid > 0) {
             is_struct = 1;
             _lit_ann_check(S, 0 - ann_sid, ssid, ann_bool);
         } else {
@@ -1431,7 +1580,10 @@ fn PARSE_GVAR_REG(S): i64 {
     # Register
     var vcnt = GVCNT(S);
     S64(_varn_base + vcnt * 8, rn);
-    if (is_struct == 1) {
+    if (late >= 0) {   # 6.8.2: inline, its size and type when the struct is declared (`_sll_take`)
+        S64(_vars_base + vcnt * 8, 8);
+        SVPM(S, vcnt, 2);
+    } elif (is_struct == 1) {
         S64(_vars_base + vcnt * 8, STRUCTSZ(S, ssid - 1));
         SVTYPE(S, vcnt, ssid);
         SVPM(S, vcnt, 2);   # 6.6.5: INLINE — the global owns STRUCTSZ bytes
@@ -1489,6 +1641,7 @@ fn PARSE_GVAR_REG(S): i64 {
         if (chk_has == 0 && sit_shadow == 1) { _gv_dup_folded(S, rn, cf_has, cf_val, is_struct); }   # 6.7.14
     }
     var gvi = _gv_fold_b(S, vcnt, sti, ann_bool);   # 6.6.6: a redeclaration reuses the global's slot; 6.7.14: + bool
+    if (late >= 0) { _sll_note(S, gvi, rhs_ti, ann_sid * (1 - ann_bool) - ann_bool, late); }   # 6.8.2
     _gz_reg(S, gvi, is_struct, ssid, ann_sid, rhs_ti);   # 6.7.10 (B7-1g): judged at the end of pass 1
     _gu_reg(S, gvi, ann_ti + is_struct, rhs_ti);         # 6.7.14 (D29 / D30): an untyped whole call, typed there
     _gsr_reg(gvi, ann_sid * (1 - is_struct), rhs_ti);    # 6.7.19: an annotated one's refused struct value, judged there

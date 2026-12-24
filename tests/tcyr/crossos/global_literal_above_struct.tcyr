@@ -1,0 +1,109 @@
+# global_literal_above_struct.tcyr — a struct literal in the declaration zone above the struct it names is the global it
+# is below it: the struct's size, its fields, and the globals beside it untouched.
+#
+# Through 6.8.1 such a global was an 8-byte word: a literal of constants crashed the compiler from three words on, a
+# computed one was stored over the globals beside it, and `g.field` was "no struct type in scope". The refusals and the
+# struct-first comparison: tests/gates/frontend/zone_literal_above_its_struct.sh. CHANGELOG [6.8.2]
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+fn w(v): i64 { return v * 2; }
+
+# ── the globals, each above its struct ──
+var one = One { 7 };
+var three = Three { 1, 2, 3 };
+var named = Three { c: 30, a: 10, b: 20 };
+var ten = Ten { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+var tiny = Tiny { 200, 7 };
+var mixed = Mixed { 1, 0 - 2, 70000, 9 };
+var outer = Outer { 1, 2, 3, 4 };
+var arr = Arr { 5, 6, 7, 8 };
+var boxed = Box<Three> { 1, 2, 3, 4 };
+var plain = Box<i64> { 5, 6 };
+var link = Link { 40, 0 };
+var link2 = Link { 50, &link };
+
+# computed at startup, between words that were zero
+var z1 = 0;
+var late = Three { w(4), w(5), w(6) };
+var z2 = 0;
+var z3 = 0;
+var after = w(8);
+
+# read before the struct is declared
+var mid = three.b;
+var twice = Three { 0, 0, 0 };
+var twice = Three { 4, 5, 6 };
+
+fn back(): Three { return three; }
+
+struct One { a: i64; }
+struct Three { a: i64; b: i64; c: i64; }
+struct Ten { a; b; c; d; e; f; g; h; i; j; }
+struct Tiny { a: u8; b: u8; }
+struct Mixed { a: u8; b: i32; c: u32; d: u16; }
+struct Pair { p: i64; q: i64; }
+struct Outer { a: i64; m: Pair; z: i64; }
+struct Arr { w: i32[3]; n: i64; }
+struct Box<T> { v: T; n: i64; }
+struct Link { v: i64; next: *Link; }
+
+var copy: Three = three;
+
+fn sum3(t: Three): i64 { return t.a * 100 + t.b * 10 + t.c; }
+fn sum10(t: Ten): i64 { return t.a + t.e * 10 + t.j * 100; }
+fn swap(t: Tiny): i64 { return t.b * 1000 + t.a; }
+impl Three { fn mid3(self): i64 { return self.b; } }
+fn Three_add(x: Three, y: Three): Three { var r = Three { x.a + y.a, x.b + y.b, x.c + y.c }; return r; }
+
+fn t_values(): i64 {
+    assert_eq(one.a, 7, "one word");
+    assert_eq(three.a * 100 + three.b * 10 + three.c, 123, "three words");
+    assert_eq(named.a + named.b * 10 + named.c * 100, 3210, "the named form");
+    assert_eq(ten.a + ten.j * 10, 101, "80 bytes");
+    assert_eq(tiny.a * 10 + tiny.b, 2007, "two bytes");
+    assert_eq(mixed.c + mixed.d * 100000 + mixed.a, 970001, "narrow fields");
+    assert_eq(mixed.b, 0 - 2, "a negative narrow field");
+    assert_eq(outer.a * 1000 + outer.m.p * 100 + outer.m.q * 10 + outer.z, 1234, "a nested struct");
+    assert_eq(arr.w[0] * 1000 + arr.w[1] * 100 + arr.w[2] * 10 + arr.n, 5678, "an array field");
+    assert_eq(boxed.v.a * 1000 + boxed.v.b * 100 + boxed.v.c * 10 + boxed.n, 1234, "a generic of a struct");
+    assert_eq(plain.v * 10 + plain.n, 56, "a generic of an i64");
+    assert_eq(link2.next.v + link2.v, 90, "a link to its own struct");
+    return 0;
+}
+fn t_beside(): i64 {
+    assert_eq(late.a * 10000 + late.b * 100 + late.c, 81012, "computed at startup");
+    assert_eq(z1 + z2 + z3, 0, "the zero words beside it");
+    assert_eq(after, 16, "the global below it");
+    assert_eq(mid, 2, "a field read between it and the struct");
+    assert_eq(sum3(twice), 456, "two literals: the last");
+    return 0;
+}
+fn t_uses(): i64 {
+    assert_eq(sum3(three), 123, "by value, 24 bytes");
+    assert_eq(sum10(ten), 1051, "by value, 80 bytes");
+    assert_eq(swap(tiny), 7200, "by value, two bytes");
+    var b = back();
+    assert_eq(sum3(b), 123, "returned by value");
+    assert_eq(three.mid3(), 2, "a method's self");
+    var s = three + named;
+    assert_eq(s.a * 10000 + s.b * 100 + s.c, 112233, "an operator");
+    var p: *Three = &three;
+    assert_eq(p.c, 3, "a pointer");
+    assert_eq(sum3(copy), 123, "a copy in the zone");
+    copy.b = 9;
+    assert_eq(three.b * 10 + copy.b, 29, "the copy is its own");
+    copy = twice;
+    assert_eq(sum3(copy), 456, "stored whole");
+    return 0;
+}
+
+test_group("a literal above its struct");
+t_values();
+t_beside();
+t_uses();
+var r = assert_summary();

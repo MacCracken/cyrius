@@ -1549,7 +1549,7 @@ fn _gtd_in(vc, noff): i64 {
 }
 # 1 = every declaration of name noff in the generic whose `(` is token o is pointer-like (`_gtd_decl` 2).
 fn _gtd_ptr(S, noff, o): i64 {
-    var n = GTCNT(S);
+    var n = _blk_n(S, o);
     var j = o;
     var d = 0;
     var r = 0;
@@ -1584,7 +1584,7 @@ fn _gtd_decl(S, j): i64 {
 }
 # Generic fi's `pp: **T` / `var pp: **T` names, from its `(` at token o, into `_gtd_p2`.
 fn _gtd_pp(S, fi, o): i64 {
-    var n = GTCNT(S);
+    var n = _blk_n(S, o);
     var j = o;
     var d = 0;
     while (j < n) {
@@ -1640,7 +1640,7 @@ fn _gtd_load(S, fi): i64 {
 # The body from token i (past its `{`): each `var` typed by T (`_gs_var`), as the scan reads them.
 fn _gtd_walk(S, fi, i): i64 {
     var k = _opp_park(S);
-    var n = GTCNT(S);
+    var n = _blk_n(S, i - 1);
     var d = 1;
     while (i < n) {
         var t = TOKTYP(S, i);

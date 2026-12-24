@@ -56,6 +56,10 @@
 #           reported at the fn pointer's 2:36). (issues/archived/2026-10-18-trait-member-fn-pointer-parameter-u128-return-refused.md)
 #           Mutant (2026-10-20): the lane's previous compiler (be7156d69, the return read at the parameter's level)
 #           -> RED 2: u128_trait_fnret (refused), u128_trait_fnret_own (at 2:36).
+#   axis 9  (6.8.2) `var a: Zork[2]; a[1] = 5;` is the one error: every subscript of a variable whose type was refused was
+#           a second one ("cannot subscript 'a' ... its element is a struct, pointer, ..."), and a list of more values than
+#           N a third. In a fn, both zones, a parameter, a closure's capture, a generic's instances; an inner array of the
+#           name and another fn's keep their own errors.
 #
 # MUTATION LEDGER (6.6.16, built from scratch copies of src/, measured):
 #   the slot-open compiler                    -> axis 1 RED on 35 of its 38 rows (all but the
@@ -99,6 +103,11 @@
 #   the slot-open compiler (dfa5614ea)        -> RED targ_u32 / targ_bool (the vocabulary said `f64` alone)
 # mutant: M-SZV src/frontend/parse/types/slice_type.cyr _sizeof_type "if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); }" => "" -> "sz_value_plus: error lines"
 # mutant: M-SZS src/frontend/parse/types/slice_type.cyr _sizeof_said "    if (_syntax_only == 1) { return 0; }" => "" -> "sz_value_stub under --syntax-only"
+# mutant: M-SUB src/frontend/parse/expr/subscript.cyr _sub_refuse "if (_sub_refd(S, noff, k, ix) == 1) { return 0; }" => "" -> "sb_loc: its one line"
+# mutant: M-ARR src/frontend/parse/decl/array.cyr _arr_name_ebytes "if (_declared_later(S, noff, 40, 101) == 0) { _arr_refd_mark(S, ti); }" => "" -> "sb_loc_arr: its one line"
+# mutant: M-ARB src/frontend/parse/decl/array.cyr PARSE_ARRAY "_ann_refd_bind_l(S, sa_named);" => "" -> "sb_inner: its one line"
+# mutant: M-CAP src/frontend/parse/expr/subscript.cyr _sub_refd "if (k == 2) { ix = 0 - 1000000 - ix; }" => "" -> "sb_capture: its one line"
+# mutant: M-LST src/frontend/parse/decl/static_init.cyr _gai_decl "if (k <= 0) { n = 0 - 1; }" => "if (k == 0) { n = 0 - 1; }" -> "sb_later: its one line"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }
@@ -659,6 +668,22 @@ printf '%b' "${FN}"'    var x = 5;\n    var p: *i64 = x;\n    return 3;\n}\nsysc
 rc=0; "$CC" < "$T/rp_ctl.cyr" > "$T/rp_ctl.out" 2> "$T/rp_ctl.err" || rc=$?
 check "rp_ctl: control - a known *i64 from an untyped value still compiles and warns" "0 warning:<source>:3:20: assigning non-pointer to typed pointer|" \
     "$rc $(grep -E '^(error|warning)' "$T/rp_ctl.err" | tr '\n' '|')"
+
+echo "axis 9 - a subscript of a variable whose type was refused, and that array's list, add no error (6.8.2):"
+NB="cannot subscript 'a': a bare \`var a[N]\` states no element width - declare \`var a: T[N]\` (T an integer, f64, f32 or bool), or load / store at an explicit byte offset"
+alone sb_loc_arr   'fn f(): i64 { var a: Zork[2]; a[1] = 5; a[1] += 4; var x = a[0]; return x + a[1]; }\nsyscall(60, f());\n' "1:22: unknown array element type 'Zork'"
+alone sb_loc       'fn f(): i64 { var a: Zork; a[1] = 5; var x = a[0]; return x + a[1]; }\nsyscall(60, f());\n' "1:22: unknown type 'Zork' for variable 'a'"
+alone sb_param     'fn f(a: Zork): i64 { a[1] = 5; return a[1]; }\nsyscall(60, f(1));\n' "1:9: unknown type 'Zork' for parameter 'a'"
+alone sb_dz_arr    'var a: Zork[2] = { 1, 2, 3, 4 };\nfn f(): i64 { a[0] = 1; return a[1]; }\na[1] = 5;\nsyscall(60, a[1] + f());\n' "1:8: unknown array element type 'Zork'"
+alone sb_dz        'var a: Zork;\na[1] = 5;\nsyscall(60, a[1]);\n' "1:8: unknown type 'Zork' for variable 'a'"
+alone sb_dz_num    'var a: 5[2];\na[1] = 5;\nsyscall(60, a[1]);\n' "1:8: expected a type for variable 'a', got number 5"
+alone sb_pp_arr    'var q = 1;\nq = 2;\nvar a: Zork[2] = { 1, 2, 3, 4 };\na[1] = 5;\nsyscall(60, a[1]);\n' "3:8: unknown array element type 'Zork'"
+alone sb_capture   'fn f(): i64 { var a: Zork[2]; var h = |x| x + a[1]; return callptr(h, 3); }\nsyscall(60, f());\n' "1:22: unknown array element type 'Zork'"
+alone sb_gen       'fn f<T>(x: T): i64 { var a: Zork[2]; a[1] = 5; return a[1]; }\nsyscall(60, f(1) + f<i32>(2));\n' "1:29: unknown array element type 'Zork'"
+alone sb_later     'var a: Foo[2] = { 1, 2, 3, 4 };\nstruct Foo { x; y; }\nsyscall(60, 0);\n' "1:8: array element type 'Foo' is declared after the array; declare it above the array"
+alone sb_next      'var a: Zork[2];\nsyscall(60, a[1] + nope);\n' "1:8: unknown array element type 'Zork'|error:<source>:2:20: undefined variable 'nope' (missing include or enum?)"
+alone sb_inner     'fn f(): i64 { var a: Zork[2]; if (1 == 1) { var a[2]; a[0] = 1; } return a[1]; }\nsyscall(60, f());\n' "1:22: unknown array element type 'Zork'|error:<source>:1:56: $NB"
+alone sb_other_fn  'fn f(): i64 { var a: Zork[2]; return a[1]; }\nfn g(): i64 { var a[2]; return a[1]; }\nsyscall(60, f());\n' "1:22: unknown array element type 'Zork'|error:<source>:2:33: $NB"
 
 if [ "$rows" -lt 140 ]; then echo "FAIL: type_name_refused: only $rows rows ran (floor 140)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: type_name_refused: $fails check(s) failed"; exit 1; fi

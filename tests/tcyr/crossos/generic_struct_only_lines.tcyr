@@ -93,7 +93,7 @@ fn v23<T: Show>(x: T): i64 { var r = 0; if (r == 0) { var q, x = two(); r = q + 
 fn v24<T: Show>(x: T): i64 { var f = |k| { return x.show() + k; }; return fncall1(f, 1); }
 fn v25<T>(x: T): i64 { var f = |x| { return x + 1; }; return x.b + fncall1(f, 1); }
 fn v26<T>(b: Box<T>): i64 { var f = |b| { return b + 1; }; return b.v.b + fncall1(f, 1); }
-fn v27<T>(x: T): i64 { var q, x = pr(x.b); return q + x; }
+fn v27<T>(x: T): i64 { { var q, x = pr(x.b); return q + x; } }
 fn v28<T>(x: T): i64 { var s = 0; for x in x.a..10 { s = s + 1; } return s; }
 fn gxw<T>(b: Box<T>): i64 { return b.v.b + b.n; }
 fn v29<T>(x: T): i64 { return vb((x)); }

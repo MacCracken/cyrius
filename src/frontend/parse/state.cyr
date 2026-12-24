@@ -619,7 +619,8 @@ fn _fnst_get_coro(b): i64 {
 # Words 280..303 were free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36); 6.8.0's replay
 # state takes them.
 fn _fnst_save(S): i64 {
-    var b = alloc(328);
+    var b = alloc(344);
+    _lc_enter(S, b + 328);
     store64(b, GLVAR(S));
     store64(b + 8, GINFN(S));
     store64(b + 16, GFLC(S));
@@ -674,6 +675,7 @@ fn _fnst_inl_lo(b): i64 { return load64(b + 232); }
 # Leave the nested fn: drop its return patches and defer entries (both already emitted and
 # patched by it), then put every enclosing global back.
 fn _fnst_restore(S, b): i64 {
+    _lc_leave(b + 328);
     vec_truncate(rp_vec, _rp_base);
     _tcp_drop(S);   # 6.7.3: its in-loop tail calls were resolved at its end (`_tcp_resolve`)
     S64(S + 0x1AC020, _defer_base);

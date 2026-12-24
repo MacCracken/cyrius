@@ -50,6 +50,7 @@
 #   M6  no comment state (a `#` that is not an attribute is code)              3
 #   M7  _asf_lexst instead of _asf_lexst_at (an attribute line a comment)      3
 #   M8  the comment fast path skips the newline too (state 3 never ends)       3
+# mutant: char_to_next_quote programs/cyrius_api_surface.cyr _asf_lexst "if (c == 10) { return 7; } return 6; }" => "if (c == 10 || c == 39) { return 0; } return 4; }" -> "ms_quote"
 # ⚠ M6 first read GREEN: the comment fixture said "comment's", and its apostrophe opened a char
 # literal that hid the quote. Every guard shape sits in its own module for the same reason —
 # in one module M5's two errors cancelled out.
@@ -175,9 +176,23 @@ cat > "$P/src/ms_comment.cyr" <<'EOF'
 # a comment holding a "quote opens nothing
 fn ms_after_comment(a) { return a; }
 EOF
+# 12. (6.8.2) a char literal is one byte and then its `'`: `'''` is a whole one, and a newline may be the byte. Read up
+#    to the next `'`, each hid the string that opens after it on its line, or a parameter after a default.
+cat > "$P/src/ms_quote.cyr" <<'EOF'
+var MS_Q = '''; var MS_QS = "two
+#derive(Serialize)
+struct ms_fake2 { a; }
+";
+var MS_N = '
+'; var MS_NS = "two
+#derive(Serialize)
+struct ms_fake3 { a; }
+";
+fn ms_quote_after(a, q = ''', b = 2) { return a + q + b; }
+EOF
 {
     for m in ms_brace ms_fnline ms_body ms_bodyopen ms_escapes ms_derive ms_reopen ms_attr \
-      ms_char ms_comment; do
+      ms_char ms_comment ms_quote; do
         printf 'include "src/%s.cyr"\n' "$m"
     done
     printf 'fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n'
@@ -195,7 +210,7 @@ crc=0
 ( cd "$P" && CYRIUS_DCE_VERBOSE=1 "$CC" < prog.cyr > "$T/prog" 2> "$T/dce.txt" ) || crc=$?
 check "the fixture project compiles (rc 0)" 0 "$crc"
 sed -n 's/^  dead: \(ms_[A-Za-z0-9_]*\)$/\1/p' "$T/dce.txt" | sort > "$T/E.txt"
-check "  (floor: the compiler emitted 14 fixture fns)" 14 "$(wc -l < "$T/E.txt" | tr -d ' ')"
+check "  (floor: the compiler emitted 15 fixture fns)" 15 "$(wc -l < "$T/E.txt" | tr -d ' ')"
 # 6.7.17 (D29): the ms_include module's tail is refused by name, and the line after it still read
 irc=0
 ( cd "$P" && printf 'include "src/ms_include.cyr"\nsyscall(60, ms_after_include(0));\n' | "$CC" > "$T/inc.bin" 2> "$T/inc.err" ) || irc=$?
@@ -222,7 +237,8 @@ row ms_attr "ms_attr::ms_attr/1 ms_attr::ms_attr_after/1"
 row ms_include "ms_include::ms_after_include/1"
 row ms_char "ms_char::ms_after_char/1"
 row ms_comment "ms_comment::ms_after_comment/1"
-check "  (the snapshot holds nothing else)" 15 "$(wc -l < "$T/A.snap" | tr -d ' ')"
+row ms_quote "ms_quote::ms_quote_after/1-3"
+check "  (the snapshot holds nothing else)" 16 "$(wc -l < "$T/A.snap" | tr -d ' ')"
 
 if [ "$fails" -ne 0 ]; then
     echo "api_surface_multiline_strings: $fails of $checks check(s) FAILED"

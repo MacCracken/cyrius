@@ -646,8 +646,8 @@ printf '%s\n%s\n' "$L7H" 'fn main(): i64 {
 fn later_n(p: cstring, c, n): i64 { return n; }
 var rc = main();' > "$T/row.cyr"
 row "L2 n / len / _len, untyped / i64 / u8, a default, a method, named, a forward callee" 0
-# L2b / L3b: a callee defined AFTER the call. Pass 1 records no integer kind, so the type is read from the
-# declaration's own token (`_cstr_tok_int`); a0105cf54 read `_pbool_get` and still warned on each L2b row
+# L2b / L3b: a callee defined AFTER the call. Pass 1 recorded no integer kind (it does since 6.8.2), so the type is read
+# from the declaration's own token (`_cstr_tok_int`); a0105cf54 read `_pbool_get` and still warned on each L2b row
 # (MUTATION 2026-12-14: CYCC= a0105cf54's compiler -> RED 3: L2b 3 warnings, X x1 on macho_x86 / pe).
 printf '%s\n%s\n' "$L7H" 'struct U { n; }
 fn main(): i64 {
@@ -659,6 +659,12 @@ fn fk(p: cstring, key_len: u32 = 9): i64 { return key_len; }
 impl U { fn m(self, p: cstring, n: i64): i64 { return n; } }
 var rc = main();' > "$T/row.cyr"
 row "L2b a forward callee declared an integer: len: i64, key_len: u32 = 9, a method in a later impl (n: i64)" 0
+# L2c (6.8.2): a call through a `dyn` reads the length parameter in the trait; it had none to read and warned.
+printf '%s\n%s\n' "$L7H" 'trait W { fn wr(self, p: cstring, len: i64): i64; fn wk(self, p: cstring, k): i64; }
+impl W for T { fn wr(self, p: cstring, len: i64): i64 { return len; } fn wk(self, p: cstring, k): i64 { return k; } }
+fn main(): i64 { alloc_init(); var s = str_from("hello"); var o: T; o.n = 0; var d: dyn W = &o; return d.wr(str_data(s), 5) + d.wk(str_data(s), 5); }
+var rc = main();' > "$T/row.cyr"
+row "L2c through a dyn: quiet with len: i64, warned with another name" 1
 printf '%s\n%s\n' "$L7H" 'fn main(): i64 { alloc_init(); var s = str_from("hello"); return fs(str_data(s), s) + fN(str_data(s), 5); }
 fn fs(p: cstring, n: Str): i64 { return 0; }
 fn fN(p: cstring, N): i64 { return N; }

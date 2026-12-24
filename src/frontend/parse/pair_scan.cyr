@@ -77,6 +77,7 @@ fn _tok_is_closure_body(S, k): i64 {
 
 # Index of the `}` that closes the first `{` at or after token k (n when the stream ends first).
 fn _tok_skip_block(S, k, n): i64 {
+    if (_lx_br > 0) { return _tok_skip_open(S, k, n); }
     var d = 0;
     var started = 0;
     while (k < n) {
@@ -89,6 +90,134 @@ fn _tok_skip_block(S, k, n): i64 {
         k = k + 1;
     }
     return k;
+}
+
+# ⛔ 6.8.2 — ... IN A PROGRAM WITH A `{` LEFT OPEN (`_lx_br`, the lexer's count): a literal with no `}` ends where the parse
+# leaves it (`_br_end`). `fn f(): i64 { var p = P { 1, 2 ; return 0; }` took the fn's `}` for the literal's, so f ran on
+# over the struct below it: "not inside a fn body", its name unknown. CHANGELOG [6.8.2]
+fn _tok_skip_open(S, k, n): i64 {
+    var br = vec_new();
+    var d = 0;
+    var started = 0;
+    while (k < n) {
+        var t = TOKTYP(S, k);
+        d = d - _br_left(S, k, br);
+        if (started == 1) { if (d <= 0) { return k - 1; } }   # the `{` asked about is such a literal's
+        if (t == 13) { d = d + 1; started = 1; }
+        if (t == 14) {
+            d = d - 1;
+            if (d == 0) { if (started == 1) { return k; } }
+        }
+        k = k + 1;
+    }
+    return k;
+}
+# The bound of a walk that counts `{ }` itself over one block, the first `{` at or after token `k`: the stream's end, or with a
+# `{` left open in the program the token past the block's `}`. A generic's stub, for one, was walked on through every fn
+# below it: each was "defined inside" it. CHANGELOG [6.8.2]
+fn _blk_n(S, k): i64 {
+    var n = GTCNT(S);
+    if (_lx_br <= 0) { return n; }
+    var e = _tok_skip_open(S, k, n) + 1;
+    if (e > n) { return n; }
+    return e;
+}
+# A walk that counts `{ }` itself asks here at each token, before it counts it, and takes the answer off its depth: how many
+# literals with no `}` end at token `k`. `br` is the walk's own (`_br_new`), a word per open `{`: 1 a literal's, 2 an
+# if-expression's branch, else 0.
+fn _br_new(): i64 {
+    if (_lx_br <= 0) { return 0; }   # no `{` left open: nothing to ask
+    return vec_new();
+}
+fn _br_left(S, k, br): i64 {
+    var t = TOKTYP(S, k);
+    var l = vec_len(br);
+    var n = 0;
+    if (_br_ends(S, k, t, br) == 1) {
+        while (l > 0) {
+            if (vec_get(br, l - 1) == 0) { break; }
+            vec_pop(br);
+            l = l - 1;
+            n = n + 1;
+        }
+    }
+    if (t == 13) { vec_push(br, _br_lit(S, k, br)); }
+    if (t == 14) { if (l > 0) { vec_pop(br); } }
+    return n;
+}
+fn _br_ends(S, k, t, br): i64 {
+    var l = vec_len(br);
+    if (l == 0) { return 0; }
+    if (vec_get(br, l - 1) == 1) { return _br_end(S, k, t); }
+    if (vec_get(br, l - 1) == 2) { return _br_iend(S, k, t); }
+    return 0;
+}
+# ... token `k` directly in an if-expression's branch: not the branch's first (`{ return 1; }` is refused there), nor a `;`
+# with the `}` after it (`{ 3; }`).
+fn _br_iend(S, k, t): i64 {
+    if (TOKTYP(S, k - 1) == 13) { return 0; }
+    if (t == 5) { if (TOKTYP(S, k + 1) == 14) { return 0; } }
+    return _br_end(S, k, t);
+}
+# 1 = token `k`, directly in a literal's `{`, is none of the literal's: a `;`, a `var`, `return`, `while`, `do` or `for`, or a
+# declaration keyword that begins a line (`_gv_cut_tok`). A closure among the elements has a `{` of its own.
+fn _br_end(S, k, t): i64 {
+    if (t == 5 || t == 3 || t == 33 || t == 16 || t == 172 || t == 55) { return 1; }
+    if (t < 32) { return 0; }
+    if (GTLINE(S, k) <= GTLINE(S, k - 1)) { return 0; }
+    return _gv_cut_tok(S, k);
+}
+# 1 = the `{` at token `k` opens an array's list (`= {`, `{ {`) or a struct literal: `NAME {` or `NAME<..> {` where a value
+# begins, after `=`, `(`, `,` or `return`, or in a literal after its `{` or a field's `:`; or an if-expression's branch
+# (`_br_ifx`), which holds one value and no `;` either.
+fn _br_lit(S, k, br): i64 {
+    var il = 0;   # the kind of the `{` around it
+    var l = vec_len(br);
+    if (l > 0) { il = vec_get(br, l - 1); }
+    var p = TOKTYP(S, k - 1);
+    if (p == 4) { return 1; }
+    if (p == 13 || p == 31) { return il & 1; }
+    if (p == 11 || p == 23) { return _br_ifx(S, k - 1, br); }
+    var h = k - 1;
+    if (_targ_gt_n(p) > 0) {
+        if (TOKTYP(S, h - 1) == 4) { return 0; }   # a match arm's `=> {`
+        h = _tok_targs_open(S, h) - 1;
+    }
+    if (h < 1) { return 0; }
+    if (TOKTYP(S, h) != 2) { return 0; }
+    p = TOKTYP(S, h - 1);
+    if (p == 4 || p == 10 || p == 31 || p == 33) { return 1; }
+    if (p == 13 || p == 49) { if (il != 0) { return 1; } }
+    return 0;
+}
+# ... for the `{` after token `c`, the `)` of an `if (..)` / `elif (..)` or an `else`: 2 = the `if` stands where a value does,
+# after `=`, `(`, `,`, `return` or a binary operator, or first in a literal or in another branch. An `elif` and an `else` are
+# their first branch's.
+fn _br_ifx(S, c, br): i64 {
+    if (TOKTYP(S, c) == 11) {
+        var d = 0;
+        while (c > 0) {
+            if (TOKTYP(S, c) == 11) { d = d + 1; }
+            if (TOKTYP(S, c) == 10) { d = d - 1; if (d == 0) { break; } }
+            c = c - 1;
+        }
+        c = c - 1;
+    }
+    if (c < 2) { return 0; }
+    var q = TOKTYP(S, c - 1);
+    if (TOKTYP(S, c) == 15) {
+        if (q == 4 || q == 10 || q == 31 || q == 33) { return 2; }
+        if (_gtd_lvl(q) >= 0) { return 2; }
+        if (q != 13 && q != 49) { return 0; }
+        if (vec_len(br) == 0) { return 0; }
+        if (vec_get(br, vec_len(br) - 1) != 0) { return 2; }
+        return 0;
+    }
+    if (TOKTYP(S, c) != 50 && TOKTYP(S, c) != 23) { return 0; }
+    if (q != 14) { return 0; }
+    c = _tok_brace_back(S, c - 1);
+    if (c < 1) { return 0; }
+    return _br_lit(S, c, br);
 }
 
 # THE one skip of a nested unit, shared by both pair scans and by the nested-fn refusal: the
@@ -1551,8 +1680,10 @@ fn _pair_prescan(S): i64 {
         _gpb_rnd = _gpb_rnd + 1;
         var d = 0;
         var i = 0;
+        var br = _br_new();
         while (i < n) {
             var t0 = TOKTYP(S, i);
+            if (br != 0) { d = d - _br_left(S, i, br); }   # 6.8.2: a fn below a literal with no `}` is at depth 0 too
             if (t0 == 13) { d = d + 1; }
             elif (t0 == 14) { d = d - 1; }
             elif (t0 == 32) {

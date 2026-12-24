@@ -1894,8 +1894,8 @@ fn _gk_dstr(S, b): i64 {
     }
     return 0;
 }
-# A call of T's that returns as many values as it is given names, `callptr($)`: which names a destructure may bind, one of
-# its block again among them (`var _, a = x.f(); var _, b = x.f();`), is the parser's rule.
+# A call of T's that returns as many values as it is given names, `callptr($)`: the names are the parser's to judge, which
+# refuses one the block has already (`var _, a = x.f(); var _, b = x.f();`, 6.8.2's D2).
 fn _gk_many(S, b, at): i64 {
     _gk_put(b, 137, 0, at);
     _gk_put(b, 10, 0, at);

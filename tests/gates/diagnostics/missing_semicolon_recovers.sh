@@ -78,6 +78,29 @@
 #       statement's error after it is reported; K3 an unclosed literal ending at its `;` (CT4) — the `}` after it is
 #       the fn's
 #
+#   U   6.8.2: a zone entry's own `{` with no `}` before its `;` - a struct literal's (U1), one above its struct (U2: the
+#       missing `}` itself was not reported), named (U3), generic (U4), in parentheses (U5: "a struct literal is an
+#       initializer", then the end of the file), with a closure among its elements (U6), an array's list (U7: its last
+#       element "must be constants" besides; U8 after the first statement); U9 no `;` either, a declaration below; the
+#       struct below was "not inside a block" and later errors were lost. U10 a wrapped one in a fn and U13 one in a
+#       block of a fn (the struct below the fn was "not inside a fn body"); U14 after the first statement; U11 a `)` too many
+#       after a wrapped literal; U12 the control, valid initializers over several lines
+#       ... and every walk leaves a literal with no `}` in one place (`_br_left`, src/frontend/parse/pair_scan.cyr): U15 - U20 a
+#       const, a method, a trait and an impl below one; U23 U24 one in a literal and in an assignment, refused there besides
+#       U21 U22 one in a closure initializer (every later error was lost), U25 in a const; U35 the next declaration on its line
+#       U26 - U28, U34, U38 - U47 what a walk of one body or of the program took from below it: a generic no i64 instance
+#       compiles, a pair fn, a `mod` file, a late impl's method, a generic's variables, a closure's fn, an `await`
+#       U29 the named form in a fn, U30 two in a row, U36 U37 in parentheses and at the file's end; U48 a return below it; U33
+#       the resync's control
+#       U31 U32 U49 U50 a list with a declaration below it, and that one's own error
+#       U52 - U54, U56, U57 an if-expression's branch with no `}` ends the same way; U55 U58 the controls
+#       U59 U60 an open `{` in a generic nothing calls is refused, though the reading of its body says nothing of it
+#   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
+#       loop; I4 I5 the controls
+#       C3 C4 (6.8.2): a const's open `(` ran on past every error below
+#   N   6.8.2: an open `(` leaves the statement's `;` and an if's `{`: in another `(` (N1, N2)
+#       N3 - N6 a tuple's (N4: the compiler never ended); N7 U51 a `,` below is no tuple's
+#
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
 # fn: "unexpected ';'" / "unexpected number 4", "return outside a fn body"). `_resync_close` without its own-`;`
@@ -100,6 +123,71 @@
 # On e3d59ddc1 (before ZR1 held the parse's diagnostics) RED: S3 Z1-Z7 on every leg (the replay's line last).
 # On 5eb78a987 (6.7.17's cut at any attribute, `_gv_attr_heads` answering 1) RED: ZB1-ZB4 ZB7 on every leg (the
 # second error at the stray tail); ZB5 ZB6 green.
+#
+# mutant: own_brace_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "                bd = vec_len(br);\n" => "" -> "U2 "
+# mutant: walk_stays_in src/frontend/parse/fn/def.cyr _dl_inner_fill "        if (br != 0) { _dl_left(stk, _br_left(S, i, br)); }\n" => "" -> "U1 "
+# mutant: body_runs_on src/frontend/parse/pair_scan.cyr _tok_skip_block "if (_lx_br > 0) { return _tok_skip_open(S, k, n); }" => "" -> "U13 "
+# mutant: late_runs_on src/frontend/parse/fn/def.cyr _prescan_skip_stmt "                dep = vec_len(br);\n" => "" -> "U14 "
+# mutant: walk_no_keyword src/frontend/parse/pair_scan.cyr _br_end "return _gv_cut_tok(S, k);" => "return 0;" -> "U9 "
+# mutant: element_said_too src/frontend/parse/decl/static_init.cyr _gai_val "if (_gai_open(S, e, et) == 1) { _gai_ok = 2; return 0; }" => "" -> "U7 "
+# mutant: wrap_blames_literal src/frontend/parse/expr/undef.cyr _slit_stray "if (_slit_unclosed(S, ti, e) == 0) {" => "if (1 == 1) {" -> "U5 "
+# mutant: stray_runs_on src/frontend/parse/expr/undef.cyr _slit_semi "if (d == 1) { if (t == 5) { return o; }" => "if (d == 99) { if (t == 5) { return o; }" -> "U5 "
+# mutant: paren_blames_literal src/frontend/parse/expr/undef.cyr _slit_open_wrap "if (j == k) { return 0; }" => "if (j >= k) { return 0; }" -> "U11 "
+# mutant: walk_no_statement src/frontend/parse/pair_scan.cyr _br_end " || t == 33 " => "" -> "U48 "
+# mutant: const_walk src/frontend/parse/fn/const_eval.cyr _cst_prepass "            d = d - e;\n" => "" -> "U15 "
+# mutant: trait_walk src/frontend/parse/fn/traits.cyr _tr_prepass "d = d - _br_left(S, p, br);" => "_br_left(S, p, br);" -> "U20 "
+# mutant: brace_end src/frontend/parse/fn/traits.cyr _tr_brace_end "_tok_skip_block(S, p, GTCNT(S)) + 1" => "_slit_close(S, p) + 1" -> "U19 "
+# mutant: impl_scan src/frontend/parse/fn/traits.cyr _tr_scan_impl "p = _tr_brace_end(S, p);" => "p = _slit_close(S, p) + 1;" -> "U18 "
+# mutant: impl_skip src/frontend/parse/fn/def.cyr _prescan_skip_impl "_tr_brace_end(S, GTI(S))" => "_slit_close(S, GTI(S)) + 1" -> "U17 "
+# mutant: literal_in_literal src/frontend/parse/pair_scan.cyr _br_lit "if (p == 13 || p == 49) { if (il != 0) { return 1; } }" => "" -> "U23 "
+# mutant: literal_of_var_only src/frontend/parse/pair_scan.cyr _br_lit "if (p == 4 || p == 10 || p == 31 || p == 33) { return 1; }" => "if (p == 4) { if (TOKTYP(S, h - 3) == 3) { return 1; } }" -> "U24 "
+# mutant: const_runs_on src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "                d = vec_len(br);\n" => "" -> "U25 "
+# mutant: same_line_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (bd == 0) { if (t != 5) { return 0; } }" => "" -> "U35 "
+# mutant: stub_runs_on src/frontend/parse/fn/def.cyr _fn_b3_stub "if (GTI(S) == _b3_n - 1) { break; }" => "" -> "U26 "
+# mutant: pair_scan_stays_in src/frontend/parse/pair_scan.cyr _pair_prescan "d = d - _br_left(S, i, br);" => "" -> "U27 "
+# mutant: mod_skip_runs_on src/frontend/parse/fn/def.cyr _dl_skip_at "if (k == 13) {   # 6.8.2" => "if (k == 0 - 1) {   # 6.8.2" -> "U28 "
+# mutant: late_impl_names src/frontend/parse/fn/def.cyr _dl_quiet "d = d - _br_left(S, i, br);" => "" -> "U34 "
+# mutant: generic_pointers src/frontend/parse/fn/generic.cyr _gtd_ptr "_blk_n(S, o)" => "GTCNT(S)" -> "U38 "
+# mutant: generic_pointer_pairs src/frontend/parse/fn/generic.cyr _gtd_pp "_blk_n(S, o)" => "GTCNT(S)" -> "U39 "
+# mutant: generic_vars src/frontend/parse/fn/generic.cyr _gtd_walk "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U40 "
+# mutant: generic_scan src/frontend/parse/fn/def.cyr _gs_scan_w "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U41 "
+# mutant: generic_bounds src/frontend/parse/fn/traits.cyr _bbs_struct "_blk_n(S, i)" => "GTCNT(S)" -> "U42 "
+# mutant: bounded_sites src/frontend/parse/fn/traits.cyr _bnd_sites "_blk_n(S, i)" => "GTCNT(S)" -> "U43 "
+# mutant: generic_rebinds src/frontend/parse/fn/def.cyr _rbn_scan "_blk_n(S, o)" => "GTCNT(S)" -> "U44 "
+# mutant: fn_of_token src/frontend/parse/types/tuple.cyr - "_tok_skip_block(S, _tef_s, n)" => "_slit_close(S, _tef_s)" -> "U45 "
+# mutant: closure_owner src/frontend/parse/pair_check.cyr _warn_mixed_pair_returns "if (_br_left(S, i, br) > 0) { d = vec_len(br); }" => "" -> "U46 "
+# mutant: await_ahead src/frontend/parse/fn/impl.cyr _body_toks "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U47 "
+# mutant: branch_unknown src/frontend/parse/pair_scan.cyr _br_lit "if (p == 11 || p == 23) { return _br_ifx(S, k - 1, br); }" => "" -> "U52 "
+# mutant: branch_of_else src/frontend/parse/pair_scan.cyr _br_ifx "return _br_lit(S, c, br);" => "return 0;" -> "U53 "
+# mutant: branch_of_operand src/frontend/parse/pair_scan.cyr _br_ifx "if (_gtd_lvl(q) >= 0) { return 2; }" => "" -> "U56 "
+# mutant: branch_in_branch src/frontend/parse/pair_scan.cyr _br_ifx "if (vec_get(br, vec_len(br) - 1) != 0) { return 2; }" => "" -> "U56 "
+# mutant: branch_of_any_if src/frontend/parse/pair_scan.cyr _br_ifx "if (q != 13 && q != 49) { return 0; }" => "if (q != 13 && q != 49) { return 2; }" -> "U58 "
+# mutant: branch_first_token src/frontend/parse/pair_scan.cyr _br_iend "if (TOKTYP(S, k - 1) == 13) { return 0; }" => "" -> "U55 "
+# mutant: branch_closed_after_semi src/frontend/parse/pair_scan.cyr _br_iend "if (t == 5) { if (TOKTYP(S, k + 1) == 14) { return 0; } }" => "" -> "U55 "
+# mutant: branch_skip_runs_on src/frontend/parse/ctrl.cyr _ie_skip_block "if (d == 0) { if (_ie_open(S, GTI(S), t) == 1) { return 0; } }" => "" -> "U52 "
+# mutant: branch_assign_below src/frontend/parse/ctrl.cyr _ie_has_assign "if (d == 0) { if (_ie_open(S, ti, t) == 1) { return 0; } }" => "" -> "U53 "
+# mutant: branch_steps_semi src/frontend/parse/ctrl.cyr _ie_skip_branch "if (PEEKT(S) == 14 || PEEKT(S) == 12) { STI(S, GTI(S) + 1); }" => "STI(S, GTI(S) + 1);" -> "U57 "
+# mutant: open_brace_unsaid src/frontend/parse/fn/def.cyr _unp_run "    _br_unsaid(S);\n" => "" -> "U59 "
+# mutant: named_steps_semi src/frontend/parse/decl/struct_lit.cyr _STRUCT_INIT_BODY "if (_br_end(S, GTI(S), PEEKT(S)) == 1) { break; }" => "" -> "U29 "
+# mutant: close_runs_on src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_br_end(S, GTI(S), t) == 1) { break; }" => "" -> "U30 "
+# mutant: resync_to_brace src/frontend/parse/pair_check.cyr _resync_close "if (br != 0) { d = d - _br_left(S, i, br); }" => "" -> "U33 "
+# mutant: wrap_to_semi src/frontend/parse/expr/undef.cyr _slit_semi "if (_br_end(S, o, t) == 1) { return o; }" => "" -> "U36 "
+# mutant: last_token src/frontend/parse/expr/undef.cyr _slit_semi "while (o <= c) {" => "while (o < c) {" -> "U37 "
+# mutant: list_runs_on src/frontend/parse/decl/static_init.cyr _gai_open "return _br_end(S, k, t);" => "return 0;" -> "U31 "
+# mutant: list_latched src/frontend/parse/decl/static_init.cyr _gai_walk "if (_panic == 0) { _pair_sync_ti = GTI(S) - 1; }" => "" -> "U49 "
+# mutant: list_latched_at_keyword src/frontend/parse/pair_check.cyr _ended_in_sync "if (_lx_br > 0) { return _br_end(S, GTI(S), PEEKT(S)); }" => "" -> "U50 "
+# mutant: comma_below src/frontend/parse/expr/wide.cyr _tup_lit_stray "if (u >= 0) { if (_tup_uc == 0) { return 0; } }" => "" -> "U51 "
+# mutant: tuple_brace_open src/frontend/parse/expr/wide.cyr _tup_unclosed "if (br != 0) { b = b - _br_left(S, k, br); }" => "" -> "U51 "
+# mutant: list_replayed src/frontend/parse/decl/static_init.cyr _gai_eval "if (_gai_open(S, ti, t) == 1) { return 1; }" => "if (_gai_open(S, ti, t) == 1) { return 0; }" -> "U31 "
+# mutant: resync_at_for src/common/util.cyr _sync_kw_at "if (t == 77 || t == 167 || t == 101) {" => "if (t == 77) {" -> "I2 "
+# mutant: resync_at_any_union src/common/util.cyr _sync_kw_at "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 1; }" => "return 1;" -> "I5 "
+# mutant: resync_after_semi src/common/util.cyr _sync_kw_at "if (TOKTYP(S, k - 1) == 5) { return 1; }" => "" -> "I6 "
+# mutant: const_paren_deep src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "if (t == 13) { d = d + 1; }" => "if (t == 13 || t == 10) { d = d + 1; }" -> "C3 "
+# mutant: paren_takes_semi src/frontend/parse/expr/wide.cyr _paren_step "if (PEEKT(S) != 11) {" => "if (PEEKT(S) == 0 - 1) {" -> "N1 "
+# mutant: paren_takes_brace src/frontend/parse/expr/wide.cyr _paren_step " || PEEKT(S) == 13" => "" -> "N2 "
+# mutant: tuple_runs_on src/frontend/parse/expr/wide.cyr _tup_lit_stray "if (u >= 0) {\n        STI(S, u);" => "if (u < 0 - 1) {\n        STI(S, u);" -> "N3 "
+# mutant: tuple_type_first src/frontend/parse/types/ptr.cyr _tup_open_init "    if (_tup_unclosed(S, eq + 1) < 0) { return 0; }\n" => "    if (eq > 0) { return 0; }\n" -> "N5 "
+# mutant: tuple_no_keyword src/frontend/parse/expr/wide.cyr _tup_unclosed "_br_end(S, k, t) == 1" => "t == 5" -> "N6 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -139,14 +227,16 @@ comp() {
     esac
 }
 # row <id> <what> <source> <want-lines>: refused on every leg (rc != 0, no binary), its `error` lines exactly
-# <want-lines>, in order
+# <want-lines>, in order; rowa the same with its `warning` lines
+PAT='^error'
+rowa() { PAT='^(error|warning)'; row "$@"; PAT='^error'; }
 row() {
     printf '%s' "$3" > "$D/$1.cyr"
     printf '%s\n' "$4" > "$D/$1.want"
     for leg in $LEGS; do
         o="$D/$1_$leg"
         comp "$leg" "$D/$1.cyr" "$o"
-        grep -E '^error' "$o.err" > "$o.got" || true
+        grep -E "$PAT" "$o.err" > "$o.got" || true
         if [ "$CRC" -eq 0 ]; then bad "$1 $leg: $2: rc 0 — want the refusal"
         elif ! cmp -s "$o.got" "$D/$1.want"; then
             bad "$1 $leg: $2: got $(wc -l < "$o.got") lines: $(tr '\n' '|' < "$o.got")"
@@ -747,8 +837,489 @@ syscall(60, run() + g());
 ' "error:<source>:2:33: expected '}', got ';'
 error:<source>:3:22: $UZ"
 
-# The corpus floor: 79 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 316 ] || bad "floor: $((pass + fail)) row-legs ran (floor 316) - rows or legs were lost"
+# ---- U: a zone entry's own `{` with no `}` before its `;` (`_br_left`, src/frontend/parse/pair_scan.cyr)
+UF='struct P { a; b; c; }
+'
+UT='struct Q { a; }
+fn g(): i64 { return zz; }
+enum E { A; }
+var q: Q = Q { 1 };
+syscall(60, g() + q.a + A);
+'
+row U1 "a struct literal" "${UF}var p = P { 1, 2, 3 ;
+${UT}" "error:<source>:2:21: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U2 "a struct literal above its struct" "var p = P { 1, 2, 3 ;
+${UF}${UT}" "error:<source>:1:21: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U3 "the named form" "${UF}var p: P = P { a: 1, b: 2, c: 3 ;
+${UT}" "error:<source>:2:33: expected identifier, got ';'
+error:<source>:4:22: $UZ"
+row U4 "a generic's" "struct Bx<T> { v: T; n; }
+var p = Bx<i64> { 1, 2 ;
+${UT}" "error:<source>:2:24: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U5 "in parentheses" "${UF}var p = ((P { 1, 2, 3 ;
+${UT}" "error:<source>:2:23: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U6 "a closure among the elements" "${UF}var p = P { 1, |x| { return x; }, 3 ;
+${UT}" "error:<source>:2:37: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U7 "an array's list" "var p: i64[3] = { 1, 2, 3 ;
+${UT}" "error:<source>:1:27: expected '}', got ';'
+error:<source>:3:22: $UZ"
+row U8 "an array's list after the first statement" "var k = 1;
+k = 2;
+var p: i64[3] = { 1, 2, 3 ;
+fn g(): i64 { return zz; }
+syscall(60, g());
+" "error:<source>:3:27: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U9 "no ; either, a struct below" "${UF}var p = P { 1, 2, 3
+${UT}" "error:<source>:3:1: expected ',' between struct literal elements
+error:<source>:4:22: $UZ"
+row U10 "a wrapped one in a fn" "${UF}fn f(): i64 { var p = (P { 1, 2, 3 ;
+    var u = zz; return 0; }
+${UT}" "error:<source>:2:36: expected '}', got ';'
+error:<source>:3:13: $UZ
+error:<source>:5:22: $UZ"
+row U13 "one in a fn, a struct below the fn" "${UF}fn f(): i64 { if (1 == 1) { var p = P { 1, 2, 3 ; return p.a; } var h = |x| { return x; }; return 0; }
+${UT}" "error:<source>:2:49: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U14 "one after the first statement, a fn above that names the struct below" "${UF}fn f(b: *Q): i64 { return b.a; }
+var k = 1;
+k = 2;
+var p = P { 1, 2, 3 ;
+struct Q { a; }
+fn g(): i64 { return zz; }
+syscall(60, g());
+" "error:<source>:5:21: expected '}', got ';'
+error:<source>:6:1: a \`struct\` declaration must come before the first top-level statement (line 4)
+error:<source>:7:22: $UZ"
+row U11 "a ) too many after a wrapped literal" "${UF}var p = (P { 1, 2, 3 }));
+${UT}" "error:<source>:2:24: expected ';', got ')'
+error:<source>:4:22: $UZ"
+accept U12 "control: valid initializers over several lines" 'struct P {
+    a;
+    b;
+    c;
+}
+var p = P {
+    1,
+    |x| {
+        var t = x;
+        return t + 1;
+    },
+    3,
+};
+var l: i64[3] = {
+    4,
+    if (1 == 1) { 5 } else { 6 },
+    6
+};
+var h = |x| {
+    var u = x;
+    return u * 2;
+};
+struct Q { a; }
+var q = (Q {
+    7
+});
+fn g(): i64 { return p.a + p.c + l[1] + q.a; }
+syscall(60, g());
+' 16
+
+# what stands below one, or beside it: no error but its own
+UY="undefined variable 'yy' (missing include or enum?)"
+UB='var p = P { 1, 2, 3 ; return 0; }'
+UR='struct R { a; }
+'
+UE='syscall(60, 0);
+'
+UG='fn g(): i64 { return zz; }
+syscall(60, g());
+'
+UC='const K = 5;
+const J = K + 1;
+fn g(): i64 { var a: i64[K]; return a[0] + J + zz; }
+syscall(60, g());
+'
+UQ='struct Q { a; }
+const K = 4;
+fn g(q: *Q): i64 { return q.a + K + zz; }
+syscall(60, 0);
+'
+UH='fn half(x: f64): f64 { return x; }
+'
+UT4='trait T4 { fn n(self): i64; }
+impl T4 for R { fn n(self): i64 { return 1; } }
+fn h<X: T4>(x: X): i64 { return x.n(); }
+fn g(d: dyn T4): i64 { return d.n() + zz; }
+'
+UL='var k = 1;
+k = 2;
+'
+rowa U15 "a const below it" "$UF"'var p = P { 1, 2, 3 ;
+'"$UC" "error:<source>:2:21: expected '}', got ';'
+error:<source>:5:48: $UZ"
+rowa U16 "a const below a fn with one" "$UF"'fn f(): i64 { '"$UB"'
+'"$UC" "error:<source>:2:35: expected '}', got ';'
+error:<source>:5:48: $UZ"
+row U17 "one in a method: the next method, a struct, an enum and a union below" "$UF""$UR"'impl R { fn m(self): i64 { '"$UB"'
+fn m2(self): i64 { return 2; } }
+struct Q { a; }
+enum E { A; }
+union V { a: i64; b: i64; }
+fn g(q: *Q, v: *V): i64 { var r = R { 1 }; return q.a + v.b + A + r.m2() + zz; }
+syscall(60, 0);
+' "error:<source>:3:48: expected '}', got ';'
+error:<source>:8:76: $UZ"
+row U18 "one in an impl of a trait: its second method, a fn and a struct below" "$UF""$UR"'trait T { fn m(self): i64; fn m2(self): i64; }
+impl T for R { fn m(self): i64 { '"$UB"'
+fn m2(self): i64 { return 2; } }
+fn h(): i64 { return zz; }
+struct Q { a; }
+fn g(q: *Q): i64 { return q.a + h(); }
+syscall(60, 0);
+' "error:<source>:4:54: expected '}', got ';'
+error:<source>:6:22: $UZ"
+row U19 "one in a trait's default body: a trait below, its bound and its dyn" "$UF""$UR"'trait T { fn m(self): i64 { '"$UB"' }
+'"$UT4""$UE" "error:<source>:7:39: $UZ
+error:<source>:3:49: expected '}', got ';'"
+row U20 "a trait below it, its bound and its dyn" "$UF""$UR"'var p = P { 1, 2, 3 ;
+'"$UT4""$UE" "error:<source>:3:21: expected '}', got ';'
+error:<source>:7:39: $UZ"
+row U21 "one in a closure initializer" "$UF"'var c = |x| { '"$UB"';
+'"$UQ" "error:<source>:2:35: expected '}', got ';'
+error:<source>:5:37: $UZ"
+row U22 "the same over several lines" "$UF"'var c = |x| {
+    var p = P { 1, 2, 3 ;
+    return p.a;
+};
+'"$UQ" "error:<source>:3:25: expected '}', got ';'
+error:<source>:8:37: $UZ"
+row U23 "a literal in a literal, neither closed" "$UF"'struct S { p: P; n; }
+fn f(): i64 { var s = S { P { 1, 2, 3 ; return 0; }
+'"$UQ" "error:<source>:3:27: a struct literal is an initializer: declare \`var t: P = P { .. };\` and assign or pass t
+error:<source>:3:39: unexpected ';'
+error:<source>:6:37: $UZ"
+row U24 "a literal assigned, refused where it stands" "$UF"'fn f(): i64 { var p = P { 1, 2, 3 }; p = P { 4, 5, 6 ; return p.a; }
+'"$UQ" "error:<source>:2:42: a struct literal is an initializer: declare \`var t: P = P { .. };\` and assign or pass t
+error:<source>:5:37: $UZ"
+row U25 "a const's" 'const C = P { 1, 2, 3 ;
+'"$UF""$UQ" "error:<source>:1:11: unknown name 'P' in a const context
+error:<source>:5:37: $UZ"
+row U26 "one in a generic no i64 instance compiles: the fns below are not in it" "$UF""$UR"'trait T { fn n(self): i64; }
+impl T for R { fn n(self): i64 { return 1; } }
+fn f<X: T>(x: X): i64 { '"$UB"'
+fn h<X: T>(x: X): i64 { return x.n(); }
+fn g(): i64 { var r = R { 1 }; return h(r) + zz; }
+syscall(60, g());
+' "error:<source>:7:46: $UZ
+error:<source>:5:45: expected '}', got ';'"
+rowa U27 "a pair fn below, called above its definition" 'include "lib/result.cyr"
+'"$UF"'fn f(): i64 { '"$UB"'
+fn qa(x) { var v = qb(x)?; return v; }
+fn qb(x) { var v = mk(x)?; return Ok(v); }
+fn mk(n) { if (n == 0) { return Err(1); } return Ok(n); }
+var z = qa(5);
+syscall(60, z + zz);
+' "error:<source>:3:35: expected '}', got ';'
+warning:<source>:4:28: \`qa\` returns a \`: stack\` pair on another path but a SINGLE value here — the tag is dropped, so the caller reads this value as its TAG. Return a variant of the same enum on this path: \`Err(x)\` for a Result, \`None()\` for an Option.
+error:<source>:7:7: a \`: stack\` enum returns two values — bind both: \`var tag, val = f();\`
+error:<source>:8:17: $UZ"
+row U28 "a file below with a \`mod\` and a const of the same name" "$UF"'fn f(): i64 { '"$UB"'
+include "tests/fixtures/mod_names/them.cyr"
+const K = 2;
+fn helper(): i64 { return zz; }
+syscall(60, helper() + them_go() + K);
+' "error:<source>:2:35: expected '}', got ';'
+error:<source>:5:27: $UZ"
+row U29 "the named form in a fn" "$UF"'fn f(): i64 { var p = P { a: 1, b: 2, c: 3 ;
+    return yy; }
+'"$UQ" "error:<source>:2:44: expected identifier, got ';'
+error:<source>:3:12: $UY
+error:<source>:6:37: $UZ"
+row U30 "two in a row, the first with no \`;\` either" "$UF"'fn f(): i64 {
+    var p = P { 1, 2, 3
+    var q = P { 4, 5, 6 ;
+    return yy;
+}
+'"$UQ" "error:<source>:4:5: expected ',' between struct literal elements
+error:<source>:4:25: expected '}', got ';'
+error:<source>:5:12: $UY
+error:<source>:9:37: $UZ"
+row U31 "an array's list with no \`;\`, a var below" 'var a: i64[3] = { 1, 2
+var b = yy;
+'"$UQ" "error:<source>:2:1: expected '}', got var
+error:<source>:2:9: $UY
+error:<source>:5:37: $UZ"
+row U32 "the same after the first statement, a comma last" "$UL"'var a: i64[3] = { 1, 2,
+var b = yy;
+'"$UG" "error:<source>:4:1: expected '}', got var
+error:<source>:4:9: $UY
+error:<source>:5:22: $UZ"
+row U33 "one in a closure in a fn, the next statement on its own line" "$UF"'fn f(): i64 { var c = |x| {
+    var p = P { 1, 2, 3
+    var q = x;
+    return yy; };
+    return xx; }
+'"$UG" "error:<source>:4:5: expected ',' between struct literal elements
+error:<source>:5:12: $UY
+error:<source>:6:12: undefined variable 'xx' (missing include or enum?)
+error:<source>:7:22: $UZ"
+row U34 "one in a method of an impl after the first statement: its next method is known" "$UF""$UR""$UL"'impl R { fn n(self): i64 { '"$UB"'
+fn n2(self): i64 { return 1; } }
+fn g(): i64 { var r = R { 1 }; return r.n2() + zz; }
+syscall(60, g());
+' "error:<source>:5:1: an \`impl\` declaration must come before the first top-level statement (line 4)
+error:<source>:7:48: $UZ"
+row U35 "the next declaration on its line" "$UF"'var p = P { 1, 2, 3 var b = yy;
+'"$UG" "error:<source>:2:21: expected ',' between struct literal elements
+error:<source>:2:29: $UY
+error:<source>:3:22: $UZ"
+row U36 "the same in parentheses" "$UF"'var p = (P { 1, 2, 3 var b = yy;
+'"$UG" "error:<source>:2:22: expected '}', got var
+error:<source>:2:30: $UY
+error:<source>:3:22: $UZ"
+row U37 "a literal in a literal at the end of the file" "$UF"'struct S { p: P; n; }
+var s = S { P { 1, 2, 3 ;
+' "error:<source>:3:13: a struct literal is an initializer: declare \`var t: P = P { .. };\` and assign or pass t
+error:<source>:3:25: unexpected ';'"
+row U48 "no \`;\` either, a return below in a fn" "$UF"'fn f(): i64 { var p = P { 1, 2, 3
+    return yy; }
+'"$UQ" "error:<source>:3:5: expected ',' between struct literal elements
+error:<source>:3:12: $UY
+error:<source>:6:37: $UZ"
+row U49 "a list, a struct with an error of its own below" 'var a: i64[3] = { 1, 2 ;
+struct Q { a: Nope; }
+'"$UG" "error:<source>:1:24: expected '}', got ';'
+error:<source>:2:15: unknown type 'Nope' for struct field 'a'
+error:<source>:3:22: $UZ"
+row U50 "the same with no \`;\`" 'var a: i64[3] = { 1, 2
+struct Q { a: Nope; }
+'"$UG" "error:<source>:2:1: expected '}', got struct
+error:<source>:2:15: unknown type 'Nope' for struct field 'a'
+error:<source>:3:22: $UZ"
+row U51 "two \`(\`s, a comma in a statement below" "$UF"'fn two() { return (1, 2); }
+var x = 0;
+var y = 0;
+fn f(): i64 { var p = ((P { 1, 2, 3 ; return yy; }
+x, y = two();
+'"$UG" "error:<source>:5:37: expected '}', got ';'
+error:<source>:5:46: $UY
+error:<source>:7:22: $UZ"
+row U52 "an if-expression's branch in a fn" 'fn f(): i64 { var x = if (1 == 1) { 3 ; return yy; }
+'"$UQ" "error:<source>:1:39: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:1:48: $UY
+error:<source>:4:37: $UZ"
+row U53 "a zone global's \`else\`, a const below" 'var x = if (1 == 1) { 3 } elif (2 == 1) { 5 } else { 4 ;
+'"$UQ" "error:<source>:1:56: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:4:37: $UZ"
+row U54 "a const's branch" 'const C = if (1 == 1) { 3 ;
+'"$UQ" "error:<source>:1:27: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:4:37: $UZ"
+row U55 "control: refused branches that have their \`}\`, beside a literal with none" "$UF"'fn f(): i64 { var x = if (1 == 1) { return 1; } else { 2 }; var y = if (1 == 1) { 3; } else { 4 }; var p = P { 1, 2, 3 ; return yy; }
+'"$UQ" "error:<source>:2:37: an if expression branch takes one expression, not a statement - an if statement runs statements
+error:<source>:2:84: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:2:120: expected '}', got ';'
+error:<source>:2:129: $UY
+error:<source>:5:37: $UZ"
+row U56 "an operand, a branch in a branch, a var below" 'fn f(): i64 { var x = 1 + if (1 == 1) { if (2 == 2) { 1
+    var y = yy; return 0; }
+'"$UQ" "error:<source>:2:5: an if expression branch holds one expression - this one goes on past it
+error:<source>:2:13: $UY
+error:<source>:5:37: $UZ"
+row U57 "an assignment in one, a var below" 'fn f(): i64 { var x = 0; x = if (1 == 1) { x = 3
+    var y = yy;
+    return 0; }
+'"$UQ" "error:<source>:1:44: an if expression branch holds a value, not an assignment
+error:<source>:2:13: $UY
+error:<source>:6:37: $UZ"
+row U58 "an if statement beside an unclosed literal keeps its statements" "$UF"'var k = 1;
+if (k == 1) { k = 2; k = 3; } elif (k == 2) { k = 4; k = 5; } else { k = 6; k = 7; }
+fn f(x): i64 { switch (x) { case 1: if (x == 1) { x = 8; x = 9; } } var p = P { 1, 2, 3 ; return yy; }
+'"$UG" "error:<source>:4:89: expected '}', got ';'
+error:<source>:4:98: $UY
+error:<source>:5:22: $UZ"
+row U59 "a branch in a generic nothing calls, its value the type parameter's" "$UF"'fn f<T>(x: T): i64 { var v = if (x.a == 1) { x.b ; return 0; }
+'"$UE" "error:<source>:2:50: expected '}', got ';'"
+row U60 "a block with no \`}\` there" "$UF"'fn f<T>(x: T): i64 { var v = x.a; if (v == 1) { return 1; }
+'"$UE" "error:<source>:3:16: expected '}', got end of file"
+rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'
+fn h(): i64 { var q: i64 = 3; return q; }
+'"$UG" "warning:<source>:3:52: integer arithmetic with an f64 right operand
+error:<source>:3:74: expected '}', got ';'
+error:<source>:5:22: $UZ"
+rowa U39 "a generic's \`**i64\`, a \`**T\` of its name below" "$UF""$UH"'fn f<T>(x: T, pp: **i64): i64 { var s: f64 = **pp + half(1.0); '"$UB"'
+fn h<T>(pp: **T): i64 { return 0; }
+'"$UG" "warning:<source>:3:62: integer arithmetic with an f64 right operand
+error:<source>:3:84: expected '}', got ';'
+error:<source>:5:22: $UZ"
+rowa U40 "a generic's variable, one of its name typed by T below" "$UF""$UH"'fn f<T>(x: T): i64 { var y = 5; var s: f64 = y + half(1.0); '"$UB"'
+fn h<T>(x: T): i64 { var y: T = x; return 0; }
+'"$UG" "warning:<source>:3:59: integer arithmetic with an f64 right operand
+error:<source>:3:81: expected '}', got ';'
+error:<source>:5:22: $UZ"
+row U41 "a generic called with a number, a field read of its parameter's name below" "$UF"'fn f<T>(x: T): i64 { '"$UB"'
+fn h(x: P): i64 { return x.a; }
+fn g(): i64 { return f(1) + zz; }
+syscall(60, g());
+' "error:<source>:2:42: expected '}', got ';'
+error:<source>:4:29: $UZ"
+row U42 "a generic, a bounded struct in a generic below" "$UF""$UR"'trait T { fn n(self): i64; }
+struct BB<X: T> { v: X; n; }
+fn f<X>(x: X): i64 { '"$UB"'
+fn h<X>(x: X): i64 { var b: BB<X>; return 0; }
+fn g(): i64 { return f(1) + zz; }
+syscall(60, g());
+' "error:<source>:5:42: expected '}', got ';'
+error:<source>:7:29: $UZ"
+row U43 "a bounded generic, an unbounded one below" "$UF"'trait T { fn n(self): i64; }
+fn f<X: T>(x: X): i64 { '"$UB"'
+fn h<X>(x: X): i64 { return x.n(); }
+'"$UG" "error:<source>:5:22: $UZ
+error:<source>:3:45: expected '}', got ';'"
+row U44 "a generic that returns a global's field, a closure below with the global's name" "$UF"'struct O { s: P; n; }
+var go = 0;
+var GP: *O = &go;
+fn f<T>(x: T): T { if (1 == 1) { return GP.s; } '"$UB"'
+fn h(o): i64 { var c = |GP| { return GP; }; return 0; }
+fn g(): i64 { return f(1) + zz; }
+syscall(60, g());
+' "error:<source>:7:24: generic 'f' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct over 8 bytes stored in one or returned through one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument
+error:<source>:7:29: $UZ
+error:<source>:5:69: expected '}', got ';'"
+row U45 "a generic, a tuple of its T's name at top level below" "$UF"'fn f<T>(x: T): i64 { '"$UB"'
+var tt: (T, i64) = (1, 2);
+'"$UG" "error:<source>:2:42: expected '}', got ';'
+error:<source>:3:10: unknown type 'T' as a tuple element
+error:<source>:4:22: $UZ"
+rowa U46 "a closure's mixed returns below: the fn it is in" 'include "lib/result.cyr"
+'"$UF"'fn f(): i64 { '"$UB"'
+fn h(n) { var k = |x| { if (x == 0) { return Err(1); } return 5; }; return 5; }
+'"$UG" "error:<source>:3:35: expected '}', got ';'
+warning:<source>:4:56: a closure in \`h\` returns a \`: stack\` pair on another path but a SINGLE value here — the tag is dropped, so the caller reads this value as its TAG. Return a variant of the same enum on this path: \`Err(x)\` for a Result, \`None()\` for an Option.
+error:<source>:5:22: $UZ"
+if [ -n "$A64" ]; then   # x86_64 alone suspends one, so its false refusal is aarch64's
+    L0=$LEGS; LEGS=a64; CYRIUS_ASYNC=1; export CYRIUS_ASYNC
+    row U47 "an async fn, one that awaits below" 'include "lib/alloc.cyr"
+include "lib/async.cyr"
+'"$UF"'async fn f(): i64 { '"$UB"'
+async fn h(): i64 { return 1; }
+async fn g(): i64 { var v = await h(); return v + zz; }
+syscall(60, 0);
+' "error:<source>:4:41: expected '}', got ';'
+error:<source>:6:21: \`async fn\` mid-body suspend is x86-only so far (aarch64 has no coroutine frame yet)
+error:<source>:6:51: $UZ"
+    LEGS=$L0; unset CYRIUS_ASYNC
+fi
+
+# ---- I: the resync at a declaration (`_sync_kw_at`, src/common/util.cyr)
+row I1 "an impl after a late statement's error" 'struct R { a; }
+trait T { fn n(self): i64; }
+'"$UL"'var p = 1 + ;
+impl T for R { fn n(self): i64 { return 1; } }
+'"$UG" "error:<source>:5:13: unexpected ';'
+error:<source>:6:1: an \`impl\` declaration must come before the first top-level statement (line 4)
+error:<source>:7:22: $UZ"
+row I2 "a trait" "$UL"'var p = 1 + ;
+trait T { fn n(self): i64; }
+'"$UG" "error:<source>:3:13: unexpected ';'
+error:<source>:4:1: a \`trait\` declaration must come before the first top-level statement (line 2)
+error:<source>:5:22: $UZ"
+row I3 "a union" "$UL"'var p = 1 + ;
+union V { a: i64; }
+'"$UG" "error:<source>:3:13: unexpected ';'
+error:<source>:4:1: a \`union\` declaration must come before the first top-level statement (line 2)
+error:<source>:5:22: $UZ"
+row I5 "control: a union where the statement's \`;\` belongs is one error" 'fn f(): i64 { var a = 5 union; return yy; }
+'"$UG" "error:<source>:1:25: expected ';', got union
+error:<source>:1:39: $UY
+error:<source>:2:22: $UZ"
+row I6 "an impl on the line of the error" 'struct R { a; }
+trait T { fn n(self): i64; }
+'"$UL"'var p = 1 + ; impl T for R { fn n(self): i64 { return 1; } }
+'"$UG" "error:<source>:5:13: unexpected ';'
+error:<source>:5:15: an \`impl\` declaration must come before the first top-level statement (line 4)
+error:<source>:6:22: $UZ"
+row I4 "control: an error in a \`: union\` enum's list, and one in an impl's header" 'enum E: union { A(i64; B; }
+struct R { a; }
+impl R 5 { fn n(self): i64 { return 1; } }
+'"$UG" "error:<source>:1:22: expected ')', got ';'
+error:<source>:3:8: expected '{' (an inherent \`impl Type {\`) or 'for' (\`impl Trait for Type {\`)
+error:<source>:4:22: $UZ"
+
+# ---- C: a const's open `(` (`_cst_skip_decl`)
+row C3 "an open \`(\`" 'const C = (1 ;
+const K = 2;
+var b = yy;
+'"$UG" "error:<source>:1:14: expected ')', got ';'
+error:<source>:3:9: $UY
+error:<source>:4:22: $UZ"
+row C4 "an open \`(\` and no \`;\`" 'const C = (1 + 2
+const K = 2;
+var b = yy;
+'"$UG" "error:<source>:2:1: expected ')', got const
+error:<source>:3:9: $UY
+error:<source>:4:22: $UZ"
+
+# ---- N: an open `(` (`_paren_step`, `_tup_unclosed`, src/frontend/parse/expr/wide.cyr)
+row N1 "two open, the next statement an if" 'fn f(): i64 {
+    var p = ((1 + 2;
+    if (p == 3) { return yy; }
+    return xx;
+}
+'"$UG" "error:<source>:2:20: expected ')', got ';'
+error:<source>:3:26: $UY
+error:<source>:4:12: undefined variable 'xx' (missing include or enum?)
+error:<source>:6:22: $UZ"
+row N2 "an if's condition" 'fn f(): i64 {
+    if ((1 == 1 { return yy; }
+    return xx;
+}
+'"$UG" "error:<source>:2:17: expected ')', got '{'
+error:<source>:2:26: $UY
+error:<source>:3:12: undefined variable 'xx' (missing include or enum?)
+error:<source>:5:22: $UZ"
+row N3 "a tuple's, a var with no type" 'fn f(): i64 {
+    var t = (1, 2;
+    return yy;
+}
+'"$UG" "error:<source>:2:18: expected ')', got ';'
+error:<source>:3:12: $UY
+error:<source>:5:22: $UZ"
+row N4 "a tuple's, assigned (the compiler never ended)" 'fn f(): i64 {
+    var t: (i64, i64) = (1, 2);
+    t = (1, 2;
+    return yy;
+}
+'"$UG" "error:<source>:3:14: expected ')', got ';'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row N5 "a tuple global's, a destructure below" 'var t: (i64, i64) = (1, 2;
+fn two() { return (1, 2); }
+fn f(): i64 { var a, b = two(); return a + b + yy; }
+'"$UG" "error:<source>:1:26: expected ')', got ';'
+error:<source>:3:48: $UY
+error:<source>:4:22: $UZ"
+row N6 "a tuple global's with no \`;\` either" 'var t: (i64, i64) = (1, 2
+fn f(): i64 { return yy; }
+'"$UG" "error:<source>:2:1: expected ')', got fn
+error:<source>:2:22: $UY
+error:<source>:3:22: $UZ"
+row N7 "an open \`(\` over no tuple, a destructure below" 'fn two() { return (1, 2); }
+fn f(): i64 {
+    var p = (1 + 2;
+    var a, b = two();
+    return yy;
+}
+'"$UG" "error:<source>:3:19: expected ')', got ';'
+error:<source>:5:12: $UY
+error:<source>:7:22: $UZ"
+
+# The corpus floor: 153 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 613 ] || bad "floor: $((pass + fail)) row-legs ran (floor 613) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

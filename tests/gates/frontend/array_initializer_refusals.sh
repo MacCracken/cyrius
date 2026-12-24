@@ -47,7 +47,7 @@
 #   4. _gai_range's window check removed                   -> RED, 12 checks: the four typed range rows
 #   5. _gai_bad's report through the reference removed     -> RED, 2 checks: the wrong-enum row
 #
-# mutant: refused_type_counted src/frontend/parse/decl/static_init.cyr _gai_decl "_gai_type_err(S, ann_ti); n = 0 - 1; }" => "_gai_type_err(S, ann_ti); }" -> "one_struct"
+# mutant: refused_type_counted src/frontend/parse/decl/static_init.cyr _gai_decl "if (k <= 0) { n = 0 - 1; }" => "" -> "one_struct"
 # mutant: local_list_unread src/frontend/parse/decl/static_init.cyr _gai_local "if (PEEKT(S) == 13) { return _gai_walk(S, 0 - 1, 0); }" => "if (PEEKT(S) == 13) { return 0; }" -> "local_fn"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

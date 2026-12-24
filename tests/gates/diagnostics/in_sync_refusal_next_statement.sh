@@ -45,7 +45,7 @@
 # mutant: M-DV1 src/common/util.cyr ERRDUPVAR "    _refuse_in_sync(S);" => "" -> "DV1 "
 # mutant: M-DV2 src/common/util.cyr ERRDUPVAR "    if (TOKTYP(S, GTI(S) - 1) == 5) {" => "    if (1 == 2) {" -> "DV3 "
 # mutant: M-DV3 src/frontend/parse/fn/const_eval.cyr _lc_dup_check "        _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV5 "
-# mutant: M-DV4 src/frontend/parse/fn/const_eval.cyr _lc_var_dup "                    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV6 "
+# mutant: M-DV4 src/frontend/parse/fn/const_eval.cyr _lc_var_dup "    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV6 "
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -u

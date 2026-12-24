@@ -668,13 +668,11 @@ fn _bx_mret_note(S, fi, n, ti): i64 {
     _bx_bit_or(S, fi, 8192 << n);
     return 0;
 }
-# Pass 1: the parameter at ordinal `pc` (cursor on its type name, not behind a `*`).
-fn _bx_pscan(S, fi, pc): i64 {
-    if (_bx_is_bool_name(S, PEEKV(S)) == 1) { _pbool_set(fi, pc, 1); }
-    elif (_is_f32_name(S, PEEKV(S)) == 1) { _pbool_set(fi, pc, 3); }   # 6.7.6 (D2): a forward call rounds too
-    elif (_is_f64_name(S, PEEKV(S)) == 1) { _pbool_set(fi, pc, 4); }   # 6.7.11: a forward call warns too
-    return 0;
-}
+# Pass 1: the parameter at ordinal `pc` (cursor on its type name, not behind a `*`), recorded as its definition records
+# it. ⛔ 6.8.2 (a7, AGENT DEFAULT beside D4): the integers were left out, so a struct into an `i64` parameter was refused
+# by a call below the fn and passed its first word by one above it. (A struct named as an integer type is and declared
+# below the fn: the signature is read again, `_psig_reread`.) CHANGELOG [6.8.2]
+fn _bx_pscan(S, fi, pc): i64 { return _pbool_set(fi, pc, _bx_tkind(S, PEEKV(S))); }
 # The type name `f32`, whole (not `f32v4`).
 fn _is_f32_name(S, noff): i64 {
     if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFF) == 0x00323366) { return 1; }
@@ -691,11 +689,17 @@ fn _is_f64_name(S, noff): i64 {
 # argument warns, _bx_pcmpe_arg).
 fn _bx_ptype(S, tnoff): i64 {
     if (_ptrp_now(S) != 0) { return 0; }
-    if (_bx_is_bool_name(S, tnoff) == 1) { return 1; }
+    return _bx_tkind(S, tnoff);
+}
+# ... the kind of the type name itself, for both passes.
+fn _bx_tkind(S, tnoff): i64 {
     if (_is_f32_name(S, tnoff) == 1) { return 3; }
     if (_is_f64_name(S, tnoff) == 1) { return 4; }
+    var c = _tn_scalar(L64(S + 0xEC00000 + tnoff));
+    if (c == 0) { return 0; }
     if (FINDSTRUCT(S, tnoff) > 0) { return 0; }
-    if (_tn_iw(_tn_scalar(L64(S + 0xEC00000 + tnoff))) > 0) { return 2; }
+    if (_tn_bool(c) == 1) { return 1; }
+    if (_tn_iw(c) > 0) { return 2; }
     return 0;
 }
 # A type parameter's argument kind `b` (`_bx_ptype` of the name `T`) under the binding `c`: f64 (-9) is 4 and f32
@@ -724,7 +728,7 @@ fn _bx_pname(S, fi, ord): i64 {
 }
 # `_bx_pname`'s walk: the TOKEN of that name (its `: type` follows it), or -1. CHANGELOG [6.7.21]
 fn _bx_ptok(S, fi, ord): i64 {
-    var i = _gen_def_open(S, fi);
+    var i = _dyn_def_open(S, fi);   # 6.8.2: a call through a `dyn` names the trait's parameter
     if (i < 0) { return 0 - 1; }
     i = i + 1;
     var k = 0;

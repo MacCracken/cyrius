@@ -435,16 +435,30 @@ fn _ie_stmt_at(S, ti): i64 {
     return _TOK_IS_LOOP(S, ti);
 }
 # From inside a branch, to its closing `}` (the cursor left ON it) — the parse stays in step after a
-# refused branch.
+# refused branch. 6.8.2: one with no `}` ends at the statement's `;` or at what stands below (`_br_iend`): it ran on to
+# the fn's `}`, and the fns below were "defined inside" it. CHANGELOG [6.8.2]
 fn _ie_skip_block(S): i64 {
     var d = 0;
     var t = PEEKT(S);
     while (t != 12) {
+        if (d == 0) { if (_ie_open(S, GTI(S), t) == 1) { return 0; } }
         if (t == 14) { if (d == 0) { return 0; } d = d - 1; }
         if (t == 13) { d = d + 1; }
         STI(S, GTI(S) + 1);
         t = PEEKT(S);
     }
+    return 0;
+}
+# 1 = token `k`, directly in a branch, ends one that has no `}`.
+fn _ie_open(S, k, t): i64 {
+    if (_lx_br <= 0) { return 0; }
+    return _br_iend(S, k, t);
+}
+# A refused branch stepped: past its `}`, if it has one.
+fn _ie_skip_branch(S): i64 {
+    _ie_skip_block(S);
+    EMOVI(S, 0);
+    if (PEEKT(S) == 14 || PEEKT(S) == 12) { STI(S, GTI(S) + 1); }
     return 0;
 }
 # 1 when the branch from `bti` holds `=` outside any bracket — `{ y = 1 }`, `{ y += 1 }` (`+` `=`).
@@ -457,6 +471,7 @@ fn _ie_has_assign(S, ti): i64 {
         if (t == 11 || t == 14 || t == 29) { if (d == 0) { return 0; } d = d - 1; }
         if (t == 4) { if (d == 0) { return 1; } }
         if (t == 12) { return 0; }
+        if (d == 0) { if (_ie_open(S, ti, t) == 1) { return 0; } }
         ti = ti + 1;
     }
     return 0;
@@ -474,17 +489,11 @@ fn _ie_branch(S, st): i64 {
     }
     if (_ie_stmt_at(S, GTI(S)) == 1) {
         ERR_MSG(S, "an if expression branch takes one expression, not a statement - an if statement runs statements", 95);
-        _ie_skip_block(S);
-        EMOVI(S, 0);
-        STI(S, GTI(S) + 1);
-        return 0;
+        return _ie_skip_branch(S);
     }
     if (_ie_has_assign(S, bti) == 1) {
         ERR_MSG(S, "an if expression branch holds a value, not an assignment", 56);
-        _ie_skip_block(S);
-        EMOVI(S, 0);
-        STI(S, GTI(S) + 1);
-        return 0;
+        return _ie_skip_branch(S);
     }
     _refuse_lossy_pair(S);
     var fk = _fpk_want;

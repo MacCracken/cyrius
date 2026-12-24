@@ -535,8 +535,8 @@ fn _cstr_len_follows(S, fi, argc): i64 {
     return 0;
 }
 # 1 when token `j`, a parameter's type, names an integer (i8 .. u64): `_bx_ptype`'s integer test, read from the
-# declaration's own token — pass 1 records no integer kind (`_bx_pscan`: bool / f32 / f64), so `_pbool_get` missed a
-# callee defined after the call. A `*T` (token `*`) is none. CHANGELOG [6.7.21]
+# declaration's own token (pass 1 recorded no integer kind through 6.8.1, so `_pbool_get` missed a callee defined after
+# the call). A `*T` (token `*`) is none. CHANGELOG [6.7.21]
 fn _cstr_tok_int(S, j): i64 {
     if (TOKTYP(S, j) != 2) { return 0; }
     var tn = TOKVAL(S, j);

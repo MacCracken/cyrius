@@ -66,7 +66,8 @@
 #   B3. PP_IFDEF_PASS calls PP_DEFINE again, not PP_DEFINE_INCLUDED         -> RED: B included row
 #   C1. PP_DEFINE's PP_FLAG_SLOT lookup forced to -1 (append, the pre-6.6.20 behaviour)
 #                                                                          -> RED: every C row
-#   D1. PP_EXPAND's `ap >= 512` argument bound deleted                      -> RED: D argument rows
+#   D1. the bound of an argument's byte deleted (`_pp_arg_put` since 6.8.2) -> RED: D argument rows
+# mutant: arguments_unbounded src/frontend/lex/pp/macro.cyr _pp_arg_put "    if (ap >= 512) { PP_MACRO_REFUSE(def, \"an invocation's arguments exceed 511 bytes\"); }\n" => "" -> "arguments of 512 bytes"
 #   D2. PP_EXPAND's `pp >= 511` parameter bound deleted                     -> RED: D parameter rows
 #   D3. PP_EXPAND's end-of-definition stop deleted                          -> RED: D no-`)` row
 #   D4. PP_EXPAND's PP_MACRO_ARGCHECK call deleted                          -> RED: D count rows

@@ -672,8 +672,9 @@ if tool cyrdoc programs/cyrdoc.cyr && premise "S-doc" "$T/st/dc/d.cyr"; then
     else bad "S-doc: rc $rc; missing:$miss; got: $(grep '^###' "$T/st/doc.out" | tr '\n' '|')"; fi
 fi
 # S-lsp: cyrius-lsp's semantic tokens — a default's names are not parameters, and its `)` (a call,
-# or a char literal) does not end the list: `YY` was colored a parameter and `c` / `d` were not.
-printf 'fn lf(a, b = sq2(XX, YY), c = \047)\047, d: i64 = 3): i64 {\n    return a + b + c + d + XX + YY;\n}\nconst XX = 2;\nconst YY = 3;\nconst fn sq2(x, y): i64 { return x * y; }\nsyscall(60, lf(1) & 0);\n' > "$T/st/lw/doc.cyr"
+# or a char literal) does not end the list: `YY` was colored a parameter and `c` / `d` were not. `'''` is a whole char
+# literal: read up to its second quote, the third one hid `d` (6.8.2).
+printf 'fn lf(a, b = sq2(XX, YY), c = \047)\047, q = \047\047\047, d: i64 = 3): i64 {\n    return a + b + c + q + d + XX + YY;\n}\nconst XX = 2;\nconst YY = 3;\nconst fn sq2(x, y): i64 { return x * y; }\nsyscall(60, lf(1) & 0);\n' > "$T/st/lw/doc.cyr"
 if [ "$(uname -s)" != Linux ]; then echo "  SKIP S-lsp: cyrius-lsp is driven here on Linux only"; skips=$((skips + 1))
 elif tool lsp programs/cyrius-lsp.cyr && premise "S-lsp" "$T/st/lw/doc.cyr"; then
     D="$T/st/lw/doc.cyr"
@@ -692,8 +693,8 @@ elif tool lsp programs/cyrius-lsp.cyr && premise "S-lsp" "$T/st/lw/doc.cyr"; the
                   print ln ":" substr(L[ln], col + 1, a[i + 2]) "=" a[i + 3] } }' "$D" /dev/null > "$T/st/lsp.tok"
     p0=$(grep '^0:.*=6$' "$T/st/lsp.tok" | sed 's/^0://; s/=6$//' | tr '\n' ' ')
     p1=$(grep '^1:.*=6$' "$T/st/lsp.tok" | sed 's/^1://; s/=6$//' | tr '\n' ' ')
-    if [ -n "$data" ] && [ "$p0" = "a b c d " ] && [ "$p1" = "a b c d " ]; then ok "S-lsp: cyrius-lsp: the parameters are a b c d (not a default's XX / YY), in the signature and the body"
-    else bad "S-lsp: parameter tokens: line 0 '$p0', line 1 '$p1' (want 'a b c d ' each)"; fi
+    if [ -n "$data" ] && [ "$p0" = "a b c q d " ] && [ "$p1" = "a b c q d " ]; then ok "S-lsp: cyrius-lsp: the parameters are a b c q d (not a default's XX / YY), in the signature and the body"
+    else bad "S-lsp: parameter tokens: line 0 '$p0', line 1 '$p1' (want 'a b c q d ' each)"; fi
 fi
 # S-ta: type-audit — a `)` in a string or char default does not close the list (the fn then read
 # as unannotated).

@@ -68,7 +68,8 @@ done
 need() { b=$(body "$1"); [ -n "$b" ] || { bad "row H: fn $1 is missing from $PF"; return; }
   shift; for s in "$@"; do [ "$(cnt "$b" "$s")" -ge 1 ] || bad "row H: $s is not in its shared scan"; done; }
 need _tl_pass1 '_tl_scan1(S, objok)' '_prescan_tail(S);' 'SMOD(S, 0);'
-need _tl_scan1 '_tl_directive(S, 0) == 1' '_prescan_fn_sig(S);' '_tl_decl1(S, t)' 'PARSE_GVAR_REG(S);' '_tl_use(S);'
+need _tl_scan1 '_tl_directive(S, 0) == 1' '_prescan_fn_sig(S);' '_tl_decl1(S, t)' 'return _tl_var1(S);' '_tl_use(S);'
+need _tl_var1 'PARSE_GVAR_REG(S);'   # 6.8.2: a `var`, its refusal released at its `;`
 need _tl_decl1 'PARSE_STRUCT_DEF(S);' 'PARSE_UNION_DEF(S);' 'PARSE_ENUM_DEF(S, 0);'   # 6.7.16: the declaration step
 need _tl_scan1_mode '_prescan_impl(S);' '_tl_kmode(S, 3);'
 need _tl_pass2 '_tl_scan2(S, objok)' 'SMOD(S, 0);'

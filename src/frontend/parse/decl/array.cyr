@@ -314,6 +314,7 @@ fn _arr_name_ebytes(S, ti): i64 {
         var c = _tn_resolve_at(S, ti);
         if (c != 0) { return _tn_bytes(S, c); }
     }
+    if (_declared_later(S, noff, 40, 101) == 0) { _arr_refd_mark(S, ti); }   # 6.8.2: one below is known: a struct
     if (_panic == 1) { return 8; }
     if (_tn_once(S, ti) == 0) { return 8; }
     var sv = GTI(S);
@@ -330,6 +331,12 @@ fn _arr_name_ebytes(S, ti): i64 {
     STI(S, sv);
     _panic = 0;
     return 8;
+}
+# The variable of the annotation at token `ti`, whose element is no type: its uses stand down. The declaration binds it.
+fn _arr_refd_mark(S, ti): i64 {
+    if (TOKTYP(S, ti - 1) != 49) { return 0; }
+    if (TOKTYP(S, ti - 2) != 2) { return 0; }
+    return _ann_refd_mark(S, TOKVAL(S, ti - 2));
 }
 # Is `noff` a type parameter of the generic fn whose body holds token `ti`? The default build binds
 # every T (to i64 in the base, to its argument in an instance) and PARSE_VAR's ladder resolves it,
@@ -581,6 +588,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
         var sa_named = _sci_slots(S, noff, 0, sa_nslots);
         _arr_named_marks(S, sa_named, _arr_desc_k(S, ew, sgn, ann_ti, ann_ti), asz);   # 6.6.12: after SLAGG (see util.cyr SLAEW); 6.7.6: + the typed / bare marks; 6.7.8: + the kind, N
         _lav_set(S, sa_named, ann_ti);   # 6.7.17 (D103): an array of vectors
+        _ann_refd_bind_l(S, sa_named);   # 6.8.2: a refused element type's stand-down is this slot's
         return 0;
     }
     var vcnt = GVCNT(S);
@@ -588,6 +596,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
     S64(_vars_base + vcnt * 8, aligned);
     SVSGN(S, vcnt, _arr_gsgn(S, ew, sgn, ann_ti, ann_ti, asz));   # 6.6.12: the element descriptor (see _arr_gsgn); 6.7.6: + the typed mark; 6.7.8: + the kind, N
     _gav_set(S, vcnt, ann_ti);   # 6.7.17 (D103): an array of vectors
+    _ann_refd_bind_g(S, vcnt);   # 6.8.2: a refused element type's stand-down is this global's
     # 6.6.5 — a fn-local STATIC array is scoped to its block, not stamped as a file global.
     # The v6.6.4 stamp is what turned this shape's cross-file collision into an error naming
     # the CONSUMER's variable; scoping the name removes the collision instead of renaming it.

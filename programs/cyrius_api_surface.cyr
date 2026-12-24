@@ -410,13 +410,16 @@ fn _asf_tail(b, p, end, is_enum): i64 {
 }
 
 # The lexical state after byte `c` in state `st` — PP_LEXST: 0 code, 1 string, 2 after `\` in
-# a string, 3 `#` comment, 4 char literal, 5 after `\` in a char literal.
+# a string, 3 `#` comment, 4 char literal, its byte is next, 5 after `\` in a char literal, 6 its `'` is next, 7 its
+# byte is a newline.
 fn _asf_lexst(st, c): i64 {
     if (st == 2) { return 1; }
-    if (st == 5) { if (c == 10) { return 0; } return 4; }
+    if (st == 5) { if (c == 10) { return 0; } return 6; }
     if (st == 1) { if (c == 92) { return 2; } if (c == 34) { return 0; } return 1; }
     if (st == 3) { if (c == 10) { return 0; } return 3; }
-    if (st == 4) { if (c == 92) { return 5; } if (c == 10 || c == 39) { return 0; } return 4; }
+    if (st == 4) { if (c == 92) { return 5; } if (c == 10) { return 7; } return 6; }
+    if (st == 6) { if (c == 10 || c == 39) { return 0; } return 6; }
+    if (st == 7) { if (c == 39) { return 0; } }   # else this byte is code
     if (c == 35) { return 3; }
     if (c == 34) { return 1; }
     if (c == 39) { return 4; }
@@ -693,6 +696,8 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
             if (load8(filebuf + eol) == 10) { break; }
             eol = eol + 1;
         }
+        # an apostrophe that ended the last line opened nothing
+        if (st == 7) { if (load8(filebuf + pos) != 39) { st = 0; } }
         var p = line_start;
         while (p < eol) {
             var c = load8(filebuf + p);

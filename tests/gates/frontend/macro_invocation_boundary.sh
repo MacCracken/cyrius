@@ -1,143 +1,75 @@
 #!/bin/sh
-# macro_invocation_boundary.sh — v6.6.6 bite 15b.
+# Gate: what a function-like macro's call is, and what its expansion says (src/frontend/lex/pp/macro.cyr).
 #
-# PP_MACRO_PASS DECIDED "THIS IS A MACRO INVOCATION" FROM THE BYTES ALONE: any
-# upper-case byte started a candidate name. Two ways that is wrong, both silent:
+# A NAME IS A CALL only where an identifier starts and in code (6.6.6). PP_MACRO_PASS took any upper-case byte for the
+# start of a name: with `#define ID(a) (a)`, `myID(5)` became `my((5))` and called another fn, and `"ID(5) literal"`
+# lost two of its bytes. Both were silent.
+# NOTHING IN A COMMENT IS A CALL (6.8.2). Until 6.6.6 a `(` left open in a comment deleted the code down to the next `)`;
+# from then on a call in a comment that closed on its line was expanded, and prose that gave the macro another number of
+# arguments stopped the compile. A comment inside a call's arguments, or in a body, is a comment too.
+# A LITERAL IN AN ARGUMENT IS ONE PIECE (the user's D3 of 6.8.2, 2026-12-23; docs/development/issues/archived/
+# 2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md): a `,` `)` or `(` in a string or a char
+# literal was read as the call's own.
 #
-#   NO LEFT WORD BOUNDARY. With `#define ID(a) (a)`, the name `ID` matched in the
-#   MIDDLE of the identifier `myID` — so `fn myID(a)` was rewritten to
-#   `fn my((a))` and `myID(5)` to `my((5))`. A program defining BOTH `myID` (9)
-#   and `my` (7) therefore CALLED THE WRONG FUNCTION and exited 7, with nothing
-#   printed but `duplicate fn 'my'` — naming a function the source never wrote
-#   twice. (The RIGHT-hand side was never at risk: PP_HASH_ID hashes up to the
-#   `(`, so `IDX(1)` hashes `IDX` and cannot match `ID`.)
+# AXES 1 - 12, x86_64, each program against a twin: the same program with the macro RENAMED to one that cannot match, or
+# with the call expanded by hand. Equal exit status and byte-identical binaries; no expected value is typed.
+#   1  `myID(5)` calls myID                      2  the same after a `_`
+#   3  a call inside a string is its bytes       4  ... in a string over two lines
+#   5  a call still expands                      6  ... at byte 0 of the file
+#   7  the twins of 1 - 4 compile as with no macro at all
+#   8  a `(` left open in a comment              9  ... in a comment after code
+#  10  a call on an attribute line expands      11  ... wrapped onto the next line
+#  12  a `)` in a later comment closes nothing
+# ROWS, each on every target this box can run, and compiled for the two Macs: the exit status, and every error and warning
+# line.
+#   W  a parameter's name in the body is a whole word
+#   C  a comment: around a definition, in a wrapped call, in a body
+#   B  the bytes of a string or char literal in an argument, and the lines of what follows a wrapped call
+#   F  the six filed lines                      L  the value of a literal in an argument
+#   O  a literal left open: the lexer's own error, at the literal
+#   X  what stays: 511 bytes of arguments, a comma in `{ }` and `| |`, a macro's name in an argument
+#   Q  a parameter's name in a literal of the body stays as it is written (agent default a6)
+# On real hardware: tests/tcyr/crossos/macro_expansion_with_include.tcyr.
 #
-#   NO LEXICAL STATE. An invocation inside a STRING LITERAL was expanded and the
-#   string's bytes rewritten: `"ID(5) literal"` measured 11 bytes instead of 13,
-#   and `"line1<LF>ID(5) here"` 14 instead of 16. This is the defect 6.6.6 bite 4
-#   fixed in "the four line-oriented passes" — PP_MACRO_PASS is the fifth pass and
-#   is BYTE-oriented (it has no `bol`), which is exactly how it was left out of
-#   that census.
-#
-# Fixed by `PP_MACRO_START` (src/frontend/lex/pp/macro.cyr): the byte must start an
-# identifier — the previous byte is not an identifier byte (`CCLASS` under 2), or it is byte 0 — and
-# `PP_LEXST_INSTR` of the shared PP_LEXST state must be 0.
-#
-# ⭐ EVERY EXPECTED VALUE COMES FROM A TWIN, NOT FROM A NUMBER IN THIS FILE. The
-# left-boundary axes compile the same program with the macro RENAMED to one that
-# cannot collide (`ZID`), keeping the directive line, its length and the line
-# count identical, and require a BYTE-IDENTICAL binary. The string axes measure
-# the literal with a `while (load8(...))` loop in the program itself and compare
-# against the twin's answer, so the gate never asserts a length it computed.
-#
-# ⛔ THE FIRST CUT OF THIS FILE SAID, HERE: "comments are deliberately not excluded,
-# and there is no axis for them — `#` opens a comment, the lexer drops it, and a
-# `#define` body cannot contain a newline, so an expansion inside a comment cannot
-# change the emitted binary. An unobservable change is not something a gate can
-# hold." THAT WAS FALSE, and saying it is what left the shape untested. The argument
-# only covers the bytes an expansion WRITES; PP_EXPAND's argument scan READS to the
-# matching `)` with no line bound, so an UNBALANCED `(` in a comment ate the code
-# after it:
-#
-#     #define M(a) 0
-#     # TODO: fix M(
-#     var r = 42;
-#     var t = 1;
-#     syscall(60, r + t);          → exit 0, empty stderr. 43 is correct.
-#
-# Fixed by bounding — not excluding — in `PP_MACRO_CALLABLE` / `PP_ARGS_ON_LINE`: an
-# invocation that STARTS in a `#` comment must CLOSE on the same line. (Until 6.6.20
-# PP_LEXST also read ATTRIBUTE lines — `#inline fn ...` — as comments, so that bound
-# reached them too and a wrapped invocation there stopped expanding; 6.6.20's
-# PP_LEXST_AT reads them as the CODE the lexer reads, axes 10 and 11.)
-#
-# Axes:
-#   1  the filed shape: `myID(5)` calls myID, and the binary is byte-identical to
-#      the renamed-macro twin
-#   2  the same with a `_` before the name (`my_ID(5)`) — `_` is an identifier
-#      byte and was equally unprotected
-#   3  a macro invocation inside a single-line string literal keeps its bytes
-#   4  the same inside a MULTI-LINE string (a raw LF), which is what makes the
-#      shared PP_LEXST state — rather than a per-line flag — load-bearing
-#   5  over-correction guard: a REAL invocation still expands (exit 42)
-#   6  over-correction guard: an invocation at byte 0 of the file still expands —
-#      the `ip == 0` arm of the boundary test, which a naive `ip - 1` read would
-#      get wrong
-#   7  anti-vacuous: with the macro DEFINED but spelled so it cannot match, every
-#      axis-1..4 program compiles to the same bytes as with no macro at all
-#   8  an UNBALANCED `(` in a whole-line `#` comment does not delete the code that
-#      follows it (exit 43, byte-identical to the renamed-macro twin)
-#   9  the same from a TRAILING comment on a real line of code — the shape that
-#      needs no contrived file at all
-#  10  over-correction guard: a macro on an ATTRIBUTE line still expands
-#      (`#inline fn f(): i64 { return N(5); }`). Its oracle is a HAND-EXPANDED twin,
-#      not a number
-#  11  6.6.20 — an invocation whose args WRAP on an attribute line expands too, like
-#      on any line of code. From 6.6.6 to 6.6.19 it did NOT (the PP read the line as
-#      a comment, so the same-line bound applied, and it failed LOUDLY with
-#      `undefined function 'ADD'` — this axis pinned that as the one accepted loss).
-#      PP_LEXST_AT reads attribute lines as code, so the loss is gone. Hand-expanded
-#      twin, byte-identical
-#  12  a stray `)` in a LATER comment — legal prose — closed the comment's `(` at
-#      depth 0 and the expansion ate two whole statements. The axis that makes the
-#      newline stop itself load-bearing: 8 and 9 survive its removal by luck of
-#      paren balance, 12 does not
-#
-# ⚠ NO COMPANION `.tcyr`, AND THE REASON IS ITSELF A DEFECT: a function-like
-# `#define` in a file that also `include`s lib/assert.cyr does not compile at all
-# — `printf '#define M(a) (a)\ninclude "lib/assert.cyr"\nvar x = 1;\nsyscall(60, x);\n'
-# | ./build/cycc` dies with `error:4261:6: expected '}', got end of file`, byte for
-# byte the same on b6b3bbd6, i.e. pre-existing and unrelated to this bite. A first
-# cut of this coverage WAS a `tests/tcyr/crossos/*.tcyr`; with the includes an
-# assert file needs, its binaries came out IDENTICAL from the fixed and the unfixed
-# compiler — a test that could not fail. It is filed rather than fixed here (a
-# different defect), and the coverage lives in this gate, whose programs have no
-# includes at all. ⛔ Do not "restore" the .tcyr without first checking it can go RED.
-#
-# MUTATION LEDGER (2026-09-19, cycc 1,315,040 B unchanged by this bite, measured). Each mutation is
-# applied to a scratch tree (`git archive HEAD src lib bootstrap` + the edited
-# file), a compiler built from it with the good cycc, and the gate run against
-# that compiler (CYCC); the scratch tree is deleted after:
-#   N1 the left-boundary arms deleted from PP_MACRO_START (`ip == 0` / the `CCLASS` test)
-#      → 2 FAIL / 5 ok: axes 1 and 2. The string axes stay green, which is why
-#      the two halves are separate axes.
-#   N2 the `PP_LEXST_INSTR(lst) == 1` arm deleted
-#      → 2 FAIL / 5 ok: axes 3 and 4.
-#   N3 `lst = PP_LEXST(lst, c);` deleted from the copy branch (the state never
-#      advances, so nothing is ever "in a string")
-#      → 2 FAIL / 5 ok: axes 3 and 4 — the same pair, from the other end.
-#   N4 PP_MACRO_START returns 0 always (the over-correction: no macro ever
-#      expands) → axes 5, 6, 10, each as a COMPILE failure
-#      (`refusing to emit binary with 1 reachable undefined function(s)` — the
-#      unexpanded `DBL(...)` is read as a call to a function nobody defined),
-#      which is why `compile()` here fails loudly instead of returning quietly.
-#   N5 the comment bound REVERTED (PP_MACRO_CALLABLE returns 1 for `lst == 3` too)
-#      → axes 8, 9, 11, 12 — the defect itself.
-#   N6 the comment bound made a blanket EXCLUSION (`lst == 3` → not an invocation)
-#      → axis 10: the attribute line stops expanding. This is why 8/9/12 alone are
-#      not enough coverage, and why the fix bounds instead of excluding.
-#      ⚠ 6.6.20: N6 no longer reaches axis 10 — an attribute line is not a comment to
-#      the PP any more (PP_LEXST_AT), and an expansion INSIDE a real comment is not
-#      observable. Its replacement:
-#   N8 (6.6.20) PP_LEXST_AT's attribute arm deleted (the pre-6.6.20 machine)
-#      → axis 11: the wrapped attribute-line invocation is left unexpanded and the
-#      program fails `undefined function 'ADD'`. Axis 10 stays green (a single-line
-#      invocation passes the comment bound), which is why 11 is the one that pins it.
-#   N7 only the `c == 10` arm of PP_ARGS_ON_LINE deleted → axes 11, 12. 8 and 9
-#      survive it because the code after them is paren-BALANCED, so the runaway
-#      scan runs off the end of the file anyway; axis 12 is the one that needs the
-#      newline itself.
-#   the whole pre-6.6.6 compiler (both defects) → 8 FAIL: axes 1, 2, 3, 4, 8, 9, 11, 12
-#   real tree → 12/12 green
-#
-# Ledger re-run in full at bite 15d (2026-09-19), cycc 1,315,040 B — unchanged again
-# by the comment bound; N1–N4 reconfirmed against the 12-axis file.
+# mutant: left_boundary src/frontend/lex/pp/macro.cyr PP_MACRO_START "if (CCLASS(load8(S + _SRCB + ip - 1)) >= 2) { return 0; }" => "" -> "axis 1 "
+# mutant: call_in_a_string src/frontend/lex/pp/macro.cyr PP_MACRO_START "if (lst != 0) { return 0; }" => "if (lst == 3) { return 0; }" -> "axis 3 "
+# mutant: state_stands_still src/frontend/lex/pp/pass.cyr PP_MACRO_PASS "var adv = 1;" => "var adv = 0;" -> "axis 4 "
+# mutant: never_a_call src/frontend/lex/pp/macro.cyr PP_MACRO_START "if (c < 65) { return 0; }" => "return 0;" -> "a5 did not compile"
+# mutant: attribute_is_a_comment src/frontend/lex/pp/directive.cyr PP_LEXST_AT "if (LEXATTRWORD(base, i, n) != 0) { return 0; }" => "" -> "a11 did not compile"
+# mutant: a_byte_at_a_time src/frontend/lex/pp/macro.cyr PP_EXPAND "if (wl == 0) { wl = 1; }" => "if (arg < 0) { wl = 1; }" -> "W1 "
+# mutant: a_number_is_bytes src/frontend/lex/pp/macro.cyr PP_EXPAND "if (wl == 0) { wl = 1; }" => "if (CCLASS(load8(body + bi)) < 3) { wl = 1; }" -> "W6 "
+# mutant: a_name_begins_so src/frontend/lex/pp/macro.cyr _pp_param "if (load8(names + at + l) == 0) { return k; }" => "return k;" -> "W7 "
+# mutant: comment_is_a_call src/frontend/lex/pp/macro.cyr PP_MACRO_START "if (lst != 0) { return 0; }" => "if (PP_LEXST_INSTR(lst) == 1) { return 0; }" -> "C1 "
+# mutant: comment_is_text src/frontend/lex/pp/macro.cyr PP_EXPAND "ap = _pp_arg_put(def, &args, ap, 32);" => "ap = _pp_arg_put(def, &args, ap, c);" -> "C5 "
+# mutant: comment_is_nothing src/frontend/lex/pp/macro.cyr PP_EXPAND "ap = _pp_arg_put(def, &args, ap, 32);" => "" -> "C9 "
+# mutant: comment_is_counted src/frontend/lex/pp/macro.cyr PP_EXPAND "if (was != 3) {" => "if (1 == 1) {" -> "C16 "
+# mutant: body_comment_is_text src/frontend/lex/pp/macro.cyr PP_EXPAND "if (bst == 3) { break; }" => "" -> "C12 "
+# mutant: newline_is_a_blank src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (c == 10) { e = 110; }" => "if (c == 10) { c = 32; }" -> "B1 "
+# mutant: newline_is_itself src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (c == 10) { e = 110; }" => "" -> "B7 "
+# mutant: backslash_twice src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (was != 2) { ap = _pp_arg_put(def, args, ap, 92); }" => "ap = _pp_arg_put(def, args, ap, 92);" -> "B2 "
+# mutant: backslash_cr src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (nx == 10) { e = 114; }" => "" -> "B4 "
+# mutant: include_in_a_call src/frontend/lex/pp/macro.cyr PP_EXPAND "== 0x002220656C696640" => "== 1" -> "C18 "
+# mutant: nul_ends_it src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (c == 0) { e = 48; }" => "" -> "B5 "
+# mutant: literal_comma src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 44) { ap" -> "F1 "
+# mutant: literal_close src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 41) { ap" -> "F3 "
+# mutant: literal_open src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 40) { ap" -> "F5 "
+# mutant: open_unasked src/frontend/lex/pp/macro.cyr PP_MACRO_CALLABLE "if (_pp_args_open(S, lp, bl) == 1) { return 0; }" => "" -> "O1 "
+# mutant: open_char_unasked src/frontend/lex/pp/macro.cyr _pp_args_open "if (was >= 4) { if (st < 4) { if (c != 39) { return 1; } } }" => "" -> "O3 "
+# mutant: code_nul_unasked src/frontend/lex/pp/macro.cyr _pp_args_open "if (c == 0) { if (was == 0 || was == 2 || was == 5) { return 1; } }" => "" -> "O5 "
+# mutant: body_literal src/frontend/lex/pp/macro.cyr PP_EXPAND "if (bwas + bst == 0) { arg" => "if (1 == 1) { arg" -> "Q1 "
 set -eu
+G=macro_invocation_boundary
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
-D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
-trap 'rm -rf "$D"' EXIT
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
+export WINEPREFIX="$D/wp"
+trap '_wine_down "$WINEPREFIX"; rm -rf "${D:?}"' EXIT
+mkdir -p "$D/cc" "$D/w"
+cd "$ROOT"
 
 pass=0; fail=0
 ulimit -c 0 2>/dev/null || true
@@ -163,7 +95,6 @@ run_exit() { got=0; ( "$D/$1.bin" ) >/dev/null 2>&1 || got=$?; }
 # `ZID`. The twin keeps the directive, so the two differ only in whether the name
 # can be found in the body — nothing else about the file changes.
 twin() { sed 's/#define ID(/#define ZID(/' "$D/$1.cyr" > "$D/$1t.cyr"; }
-
 # ── axis 1 — the filed shape.
 cat > "$D/a1.cyr" <<'EOF'
 #define ID(a) (a)
@@ -299,9 +230,8 @@ else
     fail=$((fail+1))
 fi
 
-# ── axis 8 — an unbalanced `(` in a whole-line comment must not eat the code below.
-#    The twin renames the MACRO and leaves the comment exactly as written, so the two
-#    files differ only in whether that `M(` can be found — nothing else moves.
+# ── axis 8 — a `(` left open in a whole-line comment. The twin renames the MACRO and leaves the comment as written, so
+#    the two files differ only in whether that `M(` can be found. Read as a call it takes the code down to the next `)`.
 cat > "$D/a8.cyr" <<'EOF'
 #define M(a) 0
 # TODO: fix M(
@@ -318,13 +248,13 @@ if [ -s "$D/a8.bin" ] && [ -s "$D/a8t.bin" ]; then
         printf '  ok: axis 8 — an unbalanced `(` in a comment keeps the code below it (exit %s, the twin answer)\n' "$got8"
         pass=$((pass+1))
     else
-        printf '  FAIL: axis 8 — comment-opened expansion: exit %s, twin %s, bytes %s\n' "$got8" "$gotT" \
+        printf '  FAIL: axis 8 — a `(` in a comment took code: exit %s, twin %s, bytes %s\n' "$got8" "$gotT" \
             "$(cmp -s "$D/a8.bin" "$D/a8t.bin" && echo same || echo differ)"
         fail=$((fail+1))
     fi
 fi
 
-# ── axis 9 — the same shape from a TRAILING comment on a line of real code.
+# ── axis 9 — the same in a comment after code.
 cat > "$D/a9.cyr" <<'EOF'
 #define M(a) 0
 var r = 42;  # see M(
@@ -340,16 +270,14 @@ if [ -s "$D/a9.bin" ] && [ -s "$D/a9t.bin" ]; then
         printf '  ok: axis 9 — a TRAILING comment does not eat the next line (exit %s, the twin answer)\n' "$got9"
         pass=$((pass+1))
     else
-        printf '  FAIL: axis 9 — trailing-comment expansion: exit %s, twin %s, bytes %s\n' "$got9" "$gotT" \
+        printf '  FAIL: axis 9 — a `(` in a comment after code took code: exit %s, twin %s, bytes %s\n' "$got9" "$gotT" \
             "$(cmp -s "$D/a9.bin" "$D/a9t.bin" && echo same || echo differ)"
         fail=$((fail+1))
     fi
 fi
 
-# ── axis 10 — over-correction guard. `#inline` is an ATTRIBUTE, but PP_LEXST reads
-#    the `#` as a comment opener, so a blanket "never expand in a comment" would pass
-#    axes 8 and 9 and silently stop expanding here. Oracle: the same file with the
-#    macro HAND-EXPANDED — a different derivation from any number in this gate.
+# ── axis 10 — an ATTRIBUTE line is code, not a comment (PP_LEXST_AT): a call there expands. Against the same file with
+#    the call expanded by hand.
 cat > "$D/a10.cyr" <<'EOF'
 #define N(a) (a + 1)
 #inline fn f(): i64 { return N(5); }
@@ -371,12 +299,7 @@ if [ -s "$D/a10.bin" ] && [ -s "$D/a10t.bin" ]; then
     fi
 fi
 
-# ── axis 11 — 6.6.20: a WRAPPED invocation on an attribute line expands, as on any line
-#    of code. 6.6.6 had to give this up — the PP read an attribute line as a comment and
-#    the same-line bound refused it — and pinned the loss here as a loud failure. The PP
-#    now reads attribute lines with the lexer's own attribute list (PP_LEXST_AT), so the
-#    invocation expands. Oracle: the HAND-EXPANDED twin (a blank line keeps the line
-#    count), byte-identical — a different derivation from any number here.
+# ── axis 11 — ... and a call that wraps onto the next line. A blank line keeps the hand-expanded twin's line count.
 printf '#define ADD(a,b) (a + b)\n#inline fn f(): i64 { return ADD(1,\n2); }\nvar r = f();\nsyscall(60, r);\n' > "$D/a11.cyr"
 printf '#define ADD(a,b) (a + b)\n#inline fn f(): i64 { return (1 + 2); }\n\nvar r = f();\nsyscall(60, r);\n' > "$D/a11t.cyr"
 compile a11; compile a11t
@@ -393,14 +316,7 @@ if [ -s "$D/a11.bin" ] && [ -s "$D/a11t.bin" ]; then
     fi
 fi
 
-# ── axis 12 — the axis that makes the NEWLINE STOP load-bearing rather than a
-#    belt-and-braces. In axes 8 and 9 the code that follows is paren-BALANCED, so the
-#    runaway scan happens to run off the end of the file and stops there anyway; drop
-#    the newline test alone and they still pass. Here a LATER COMMENT contains a
-#    stray `)` — perfectly legal prose — and it closes the comment's `(` at depth 0,
-#    so the expansion eats `var r` and `var t` and the program exits 0. This is the
-#    shape that fails on every mutation of the bound, including dropping just the
-#    `c == 10` arm of PP_ARGS_ON_LINE.
+# ── axis 12 — a `)` in a LATER comment, legal prose, closed the comment's `(` and two statements went with it.
 cat > "$D/a12.cyr" <<'EOF'
 #define M(a) 0
 # TODO: fix M(
@@ -423,9 +339,159 @@ if [ -s "$D/a12.bin" ] && [ -s "$D/a12t.bin" ]; then
         fail=$((fail+1))
     fi
 fi
+# ── the rows ───────────────────────────────────────────────────────────────────────────────────────────────────────
+LEGS=""
+for d in $(drv_distinct target); do
+    drv_emit "$d" "$D/cc" || { echo "FAIL: $G: $d: $DRV_WHY"; exit 1; }
+    LEGS="$LEGS $d"
+    if [ "$(drv "$d" runs)" = none ]; then continue; fi
+    drv_runs "$d" || echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"
+done
+cd "$D/w"
+# row <id> <what> <exit status, or no: refused> <the error and warning lines wanted, | between, `-` none> <source>
+# In a source `@` is a `'`, and the escapes are printf's: \n, \r, \0000 (a NUL), \\ (a backslash).
+row() {
+    printf '%b' "$5" | tr '@' "\047" > p.cyr
+    : > want
+    if [ "$4" != - ]; then printf '%s\n' "$4" | tr '|' '\n' > want; fi
+    for d in $LEGS; do
+        leg=$(drv "$d" label)
+        rc=0
+        timeout 60 "$D/cc/$d.emit" < p.cyr > "p.$leg" 2> err || rc=$?
+        DRV_IMAGE=0
+        if [ "$3" != no ]; then drv_wrote "$d" "$rc" "p.$leg" err "$1 ($leg): $2" || DRV_IMAGE=1; fi
+        # the call no fn answers is said once by name; what the target's link step adds to it is not this gate's
+        grep -aE '^(error|warning):' err | grep -avE "reachable (call site|undefined)|function\\(s\\) called" > got || true
+        if ! cmp -s got want; then bad "$1 ($leg): $2: rc $rc, said: $(cut -c1-140 got | head -4 | tr '\n' '|')"; continue; fi
+        if [ "$3" = no ]; then
+            if [ "$rc" = 0 ] || [ -s "p.$leg" ]; then bad "$1 ($leg): $2: BUILT"; else ok "$1 ($leg): $2: refused"; fi
+            continue
+        fi
+        if [ "$DRV_IMAGE" != 1 ]; then continue; fi
+        if [ "$rc" != 0 ] || [ ! -s "p.$leg" ]; then bad "$1 ($leg): $2: does not compile, rc $rc"; continue; fi
+        if ! drv_runs "$d"; then ok "$1 ($leg): $2: compiled"; continue; fi
+        x=0
+        DRV_TIMEOUT=60 drv_run "$d" "$D/cc" "$D/w/p.$leg" > /dev/null 2>&1 < /dev/null || x=$?
+        if [ "$x" = "$3" ]; then ok "$1 ($leg): $2: $3"; else bad "$1 ($leg): $2: exit $x, want $3"; fi
+        rm -f "p.$leg.exe"
+    done
+}
+M='#define M(a) a\n'
+N='#define N(a, b) b\n'
+A='#define A(a, b) a + b\n'
+S='syscall(60, s);\n'
+S0='syscall(60, load8(s));\n'
+S1='syscall(60, load8(s + 1));\n'
 
-if [ "$fail" -gt 0 ]; then
-    printf 'FAIL: macro-invocation-boundary — %s of %s axes failed\n' "$fail" "$((pass+fail))"
+echo "W. a parameter's name is a whole word"
+row W1 "the end of a name" 6 - "#define M(a) (xa + a)\nvar xa = 5;\nvar x1 = 9;\nvar s = M(1);\n$S"
+row W2 "a digit of a number" 11 - "#define M(a) (a + 0xa)\nvar s = M(1);\n$S"
+row W3 "a name that begins with _" 6 - "#define M(a) (_a + a)\nvar _a = 5;\nvar s = M(1);\n$S"
+row W4 "the start of a name" 6 - "#define M(a) (a1 + a)\nvar a1 = 5;\nvar s = M(1);\n$S"
+row W5 "the end of a keyword" 4 - "#define F(n) fn n(): i64 { return 4; }\nF(g)\nsyscall(60, g());\n"
+row W6 "letters of a number" 7 - "#define M(x1, e) (0x1 + x1 + e)\nvar s = M(4, 2);\n$S"
+row W7 "a longer parameter, and a shorter one" 213 - "#define T(aa, a, aaa) (a * 100 + aa * 10 + aaa)\nvar s = T(1, 2, 3);\n$S"
+row W8 "a field's name is a word" 5 - "#define M(a) (p.a + 1)\nstruct P { a; b; }\nvar p = P { 3, 4 };\nvar s = M(b);\n$S"
+
+echo "C. a comment"
+row C1 "prose above the definition" 5 - "# M(a, b) adds\n${M}syscall(60, M(5));\n"
+row C2 "... below it" 5 - "${M}# see M(1, 2) for more\nsyscall(60, M(5));\n"
+row C3 "... after code" 5 - "${M}var s = 5;   # M(a, b): two of them, M(\n$S"
+row C4 "a quote in one opens nothing" 5 - "${M}# it@s M(\"x\nvar s = M(5);   # M(@x) and more\n$S"
+row C5 "in a wrapped call" 3 - "${A}var s = A(1, # one\n2);\n$S"
+row C6 "... with a comma" 3 - "${A}var s = A(1, # a, b\n2);\n$S"
+row C7 "... with a )" 3 - "${A}var s = A(1, # a )\n2);\n$S"
+row C8 "... with quotes" 3 - "${A}var s = A(1, # don@t \"x\n2);\n$S"
+row C9 "... it still parts two words" 3 - "${M}fn f(): i64 { M(return# three\n3); return 5; }\nsyscall(60, f());\n"
+row C10 "... it does not take the rest of the expansion with it" 2 - "#define S(a, b) a; b\nvar x = 0; var y = 7;\nfn f(): i64 { S(x = 1 # set x\n, y = 2); return y; }\nsyscall(60, f());\n"
+row C11 "... before the )" 1 - "${M}var s = M(1 # c\n);\n$S"
+row C12 "at the end of a body" 1 - "#define M(a) a # note a\nvar s = M(1);\n$S"
+row C13 "... with the ) after the call" 1 - "#define M(a) (a # note\nvar s = M(1));\n$S"
+row C14 "an attribute in a body is code" 4 - "#define F(g) #inline fn g(): i64 { return 4; }\nF(k)\nsyscall(60, k());\n"
+row C15 "a ) in one ends no call" no "error: function-like macro 'M': an invocation has no closing ')'" "${M}var s = M(1 # )\nsyscall(60, 0);\n"
+row C16 "one longer than the arguments may be" 1 - "${M}var s = M(1 # $(printf '%0600d' 0)\n);\n$S"
+row C17 "a conditional in a wrapped call" 3 - "${A}var s = A(1,\n#ifdef CYRIUS_ARCH_AARCH64\n2\n#else\n1 + 1\n#endif\n);\n$S"
+printf 'x = 2;\n' > two.cyr
+row C18 "an include line in one" no "error: function-like macro 'M': an \`include\` line stands in an invocation's arguments" "${M}var x = 7;\nM(\ninclude \"two.cyr\"\n)\nsyscall(60, x);\n"
+row C19 "... and one the source only spells" 5 - "${M}var s = M(5 #@file \"two.cyr\" 1\n);\n$S"
+
+echo "B. the bytes of a literal, and the lines below"
+row B1 "a newline in a string" 10 - "${M}var s = M(\"a\nb\");\n$S1"
+row B2 "... after a backslash" 10 - "${M}var s = M(\"a\\\\\nb\");\n$S1"
+row B3 "a CR in a string" 13 - "${M}var s = M(\"a\rb\");\n$S1"
+row B4 "... after a backslash, and its newline" 140 - "${M}var s = M(\"a\\\\\r\nb\");\nsyscall(60, load8(s + 1) * 10 + load8(s + 2));\n"
+row B5 "a NUL in a string" 98 - "${M}var s = M(\"a\0000b\");\nsyscall(60, load8(s + 2));\n"
+row B6 "... and the argument after it" 7 - "${N}var s = N(\"a\0000b\", 7);\n$S"
+row B7 "a two-line string used twice: the line of an error after it" no "error:<source>:3:14: undefined variable 'zz' (missing include or enum?)" "#define D(a) load8(a) + load8(a + 1)\nvar s = D(\"a\nb\"); var t = zz;\n$S"
+row B8 "... its value" 107 - "#define D(a) load8(a) + load8(a + 1)\nvar s = D(\"a\nb\");\n$S"
+row B9 "a call over three lines, and an error after it" no "error:<source>:4:6: undefined variable 'zz' (missing include or enum?)" "#define T(a, b, c) a + b + c\nvar s = T(1,\n2,\n3) + zz;\n$S"
+row B10 "a newline in a char literal" 10 - "${M}var s = M(@\n@);\n$S"
+row B11 "a NUL in a char literal" 3 - "${M}var s = M(@\0000@);\nsyscall(60, s + 3);\n"
+row B12 "a CR in a char literal" 13 - "${M}var s = M(@\r@);\n$S"
+row B13 "a wrapped call in a file with CR LF" 3 - "#define A(a, b) a + b\r\nvar s = A(1,\r\n 2);\r\nsyscall(60, s);\r\n"
+
+echo "F. the filed lines"
+Z='syscall(60, 0);\n'
+row F1 "a comma in a string" 0 - "${M}var s = M(\"x,y\");\n$Z"
+row F2 "a comma in a char literal" 0 - "${M}var s = M(@,@);\n$Z"
+row F3 "a ) in a string" 0 - "${M}var s = M(\"x)y\");\n$Z"
+row F4 "a ) in a char literal" 0 - "${M}var s = M(@)@);\n$Z"
+row F5 "a ( in a string" 0 - "${M}var s = M(\"(\");\n$Z"
+row F6 "a comma in the second of two strings" 0 - "${N}var s = N(\"a\", \"b,c\");\n$Z"
+
+echo "L. a literal's value"
+row L1 "a comma" 44 - "${M}var s = M(\"x,y\");\n$S1"
+row L2 "... in a char literal" 44 - "${M}var s = M(@,@);\n$S"
+row L3 "a )" 41 - "${M}var s = M(\"x)y\");\n$S1"
+row L4 "... in a char literal" 41 - "${M}var s = M(@)@);\n$S"
+row L5 "a (" 40 - "${M}var s = M(\"(\");\n$S0"
+row L6 "... in a char literal, the second argument" 40 - "${N}var s = N(1, @(@);\n$S"
+row L7 "the second of two strings" 44 - "${N}var s = N(\"a\", \"b,c\");\n$S1"
+row L8 "an escaped quote and a comma" 44 - "${M}var s = M(\"\\\\\",\");\n$S1"
+row L9 "an escaped backslash ends the string" 92 - "${N}var s = N(\",\", \"\\\\\\\\\");\n$S0"
+row L10 "an escaped @" 83 - "${A}var s = A(@\\\\@@, @,@);\n$S"
+row L11 "the char literal of a @" 83 - "${A}var s = A(@@@, @,@);\n$S"
+row L12 "a \" in a char literal, a @ in a string" 34 - "#define N(a, b) a\nvar s = N(@\"@, \"it@s, \");\n$S"
+row L13 "a string in parentheses" 7 - "${N}var s = N((\"a,b)\"), 7);\n$S"
+row L14 "a # in a string" 2 - "${N}var s = N(\"a # b, c\", 2);\n$S"
+row L15 "... in a char literal" 37 - "${A}var s = A(@#@, 2);\n$S"
+row L16 "two strings joined over two lines" 41 - "${M}var s = M(\"a,\" +\n\"b)\");\nsyscall(60, load8(s + 3));\n"
+row L17 "on an attribute line" 44 - "#define M(a) load8(a)\n#inline fn f(): i64 { return M(\",\"); }\nsyscall(60, f());\n"
+row L18 "a comma in a string over two lines" 98 - "${M}var s = M(\"a,\nb\");\nsyscall(60, load8(s + 3));\n"
+
+echo "O. a literal left open"
+UN="unterminated string literal"
+MB="multi-byte char literal not supported"
+row O1 "a string" no "error:<source>:2:11: $UN" "${M}var s = M(\"abc);\nsyscall(60, 0);\n"
+row O2 "... the second argument" no "error:<source>:2:14: $UN" "${N}var s = N(1, \"abc);\nsyscall(60, 0);\n"
+row O3 "a char literal" no "error:<source>:2:11: $MB" "${M}var s = M(@a);\nvar t = @b@;\nsyscall(60, 0);\n"
+row O4 "... with nothing in it" no "error:<source>:2:11: $MB" "${M}var s = M(@\n);\nvar t = @b@;\nsyscall(60, 0);\n"
+row O5 "a NUL in code" no "error:<source>:2:12: unexpected character (0x00)" "${M}var s = M(5\0000 + 3);\n$S"
+row O6 "a NUL after a backslash" no "error:<source>:2:13: unknown string escape" "${M}var s = M(\"a\\\\\0000b\");\n$S"
+row O7 "a string after a call that closes" no "error:<source>:3:9: $UN" "${M}var s = M(\")\");\nvar t = \"abc;\n$S"
+
+echo "X. what stays"
+P507=$(printf '%0507d' 0)
+row X1 "511 bytes of arguments, a newline two of them" 48 - "${M}var s = M(\"$P507\n\");\n$S0"
+row X2 "512" no "error: function-like macro 'M': an invocation's arguments exceed 511 bytes" "${M}var s = M(\"0$P507\n\");\n$S0"
+row X3 "a comma in braces parts two arguments" no "error: function-like macro 'M': takes 1 argument, given 2" "${M}struct P { x; y; }\nvar s = M(P { 1, 2 });\n$Z"
+row X4 "... in a closure's list" no "error: function-like macro 'M': takes 1 argument, given 2" "${M}fn f(): i64 { var q = M(|x, y| x + y); return 3; }\nsyscall(60, f());\n"
+row X5 "a call with no )" no "error: function-like macro 'M': an invocation has no closing ')'" "${M}var s = M(\"(\";\n$Z"
+UD="warning: undefined function 'M'"
+row X6 "a macro's name in an argument is not expanded" no "$UD" "#define M(a) (a + 1)\nvar s = M(M(1));\n$S"
+row X7 "... nor in a body" no "$UD" "#define M(a) (a * 2)\n#define A(a, b) M(a + b)\nvar s = A(1, 2);\n$S"
+
+echo "Q. a parameter's name in a literal of the body"
+row Q1 "a char literal" 98 - "#define M(a) (a + @a@)\nvar s = M(1);\n$S"
+row Q2 "a string" 97 - "#define M(a) \"x a y\"\nvar s = M(5);\nsyscall(60, load8(s + 2));\n"
+row Q3 "... the whole of it" 97 - "#define M(a) \"a\"\nvar s = M(zz);\n$S0"
+row Q4 "... after an escaped quote" 97 - "#define M(a) \"\\\\\"a\"\nvar s = M(5);\n$S1"
+row Q5 "code after a literal" 98 - "#define M(a) load8(\"a\") + a\nvar s = M(1);\n$S"
+row Q6 "a \" in a char literal opens no string" 35 - "#define M(a) (@\"@ + a)\nvar s = M(1);\n$S"
+
+if [ "$fail" -gt 0 ] || [ "$GATE_FAILS" -gt 0 ]; then
+    echo "FAIL: $G: $fail of $((pass + fail)) axes and $GATE_FAILS row(s) failed ($GATE_ROWS passed)"
     exit 1
 fi
-printf 'PASS: macro-invocation-boundary — %s/%s axes green\n' "$pass" "$pass"
+if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 588 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
+echo "PASS: $G: $pass axes against their twins, $GATE_ROWS rows on every target$DRV_NOTYET_SAID"

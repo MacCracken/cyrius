@@ -1046,6 +1046,7 @@ fn _stmt_stack_var(S): i64 {
     if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }    # need IDENT
     var stk_noff = PEEKV(S);
     _RSV_INTRINSIC_DECL(S, stk_noff, GTI(S), 0);   # 6.6.20: `stack var sizeof`
+    _lc_var_dup(S, stk_noff);                      # 6.8.2 (D2): a const of this name in this scope, as for a `var`
     STI(S, GTI(S) + 1);                         # consume IDENT
     if (PEEKT(S) != 28) { ERR_EXPECT(S, 28); }  # need '['
     STI(S, GTI(S) + 1);                         # consume '['

@@ -648,6 +648,7 @@ fn _gvi_tup_cap(S, gi, idx, gps, sti, noff): i64 {
 
 # 6.6.13 (M2): `eb` is the bytes per element (_arr_ebytes), 0 for a bare `var g[N]`.
 fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
+    _gv_enum_chk(S, sti + 1);   # 6.8.2 (a4)
     STI(S, GTI(S) + 1);
     # v5.10.48: top-level array-size NUM-or-enum-const-ident — same
     # rule as the in-fn PARSE_ARRAY above. Closes the var-bracket
@@ -693,6 +694,7 @@ fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
     SVSGN(S, vc0, _arr_gsgn(S, ew, sgn, _gai_ann(S, sti), _gai_ann(S, sti), sz_raw));   # 6.6.12: before the fold, so a redeclaration compares it; 6.7.6: + the typed mark; 6.7.8: + the kind, N
     var vc = _gv_fold(S, vc0, sti);   # 6.6.6: a redeclaration reuses the global's slot
     _gav_set(S, vc, _gai_ann(S, sti));   # 6.7.17 (D103): an array of vectors
+    _ann_refd_bind_g(S, vc);   # 6.8.2: a refused element type's stand-down is this global's
     SLVAR(S, vc);
     # v6.6.4: stamp visibility here too. PARSE_GVAR_REG returns into this fn BEFORE its
     # own `_GVAR_VIS` (whose comment claims to be "the one point EVERY global var

@@ -1,0 +1,113 @@
+# enum_const_last_definition.tcyr — 6.8.2: an enum constant and a top-level `const` of one name have ONE value, the last
+# definition's, wherever the name is read (the user's D1 of 6.8.2, 2026-12-23;
+# issues/archived/2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md).
+#
+# THE DEFECT (6.8.1, every target): `enum E { ZQ = 3; } const ZQ = 7;` read 3 in an expression and 7 as a case label, a
+# default, an enum value, `#assert` or another const; the other order read the same two values.
+#
+# Two sets of names, one per order: the c.. ones end at the const (7), the e.. ones at the enum constant (3). Every
+# read is made for both. The pairs warn ("redefined with conflicting value") by design. What is refused, and where the
+# warnings stand: tests/gates/frontend/enum_const_one_value.sh.
+include "lib/assert.cyr"
+
+fn above_c(): i64 { return cx; }   # above every definition
+fn above_e(): i64 { return ex; }
+
+enum Cen { cx = 3; cs = 1; cf = 2; cg = 4; cb = 5; cn = 6; cz = 0; cbig = 1; }
+const ex = 7;
+const es = "seven";
+const ef = 1.5;
+const eb = true;
+const en = -7;
+
+const cx = 7;
+const cs = "seven";
+const cf = 1.5;
+const cg: f32 = 2.5;
+const cb = true;
+const cn = -7;
+const cz = 9;
+const cbig = 0x7FFFFFFFFFFFFFFF;
+enum Een { ex = 3; es = 1; ef = 2; eb = 5; en = 6; }
+
+const c_next = cx + 1;            # another const
+const e_next = ex + 1;
+enum Dep { DC = cx; DE = ex; }    # an enum value
+#assert cx == 7, "the const is the last cx";
+#assert ex == 3, "the enum constant is the last ex";
+struct Sc { a: i64[cx]; }         # an array size
+struct Se { a: i64[ex]; }
+var c_glob = cx;                  # a global's initialiser
+var e_glob = ex;
+var c_flt: f64 = cf;
+
+# an enum constant, the const, another enum constant
+enum T1 { tx = 1; }
+const tx = 2;
+enum T2 { tx = 4; }
+enum T3 { ty = 1; }
+enum T4 { ty = 4; }
+const ty = 2;
+
+const fn plus(a): i64 { return a + cx * 10 + ex; }
+const c_fn = plus(100);           # read by the evaluator
+
+fn case_c(v): i64 {
+    switch (v) { case cx: { return 1; } default: { return 0; } }
+    return 0;
+}
+fn case_e(v): i64 {
+    switch (v) { case ex: { return 1; } default: { return 0; } }
+    return 0;
+}
+fn arm_c(v): i64 {
+    match v { cx => { return 1; } Cen.cx => { return 2; } _ => { return 0; } }
+    return 0;
+}
+fn dflt_c(v = cx): i64 { return v; }
+fn dflt_e(v = ex): i64 { return v; }
+fn local_const(): i64 {
+    const cx = 73;                # its own: neither of the two
+    return cx;
+}
+#inline
+fn inl(a): i64 { return a + cx; }
+fn gen<T>(a: T): i64 { return cx * 10 + ex; }
+fn is_true(b: bool): i64 { if (b) { return 1; } return 0; }
+
+assert_eq(cx, 7, "a const after an enum constant is the name's value");
+assert_eq(ex, 3, "an enum constant after a const is the name's value");
+assert_eq(above_c(), 7, "read in a fn above both: the const");
+assert_eq(above_e(), 3, "read in a fn above both: the enum constant");
+assert_eq(Cen.cx * 10 + Een.ex, 33, "the qualified name is the enum's in either order");
+assert_eq(c_next * 10 + e_next, 84, "another const reads the last definition");
+assert_eq(DC * 10 + DE, 73, "an enum value below both reads the last definition");
+assert_eq(sizeof(Sc) * 100 + sizeof(Se), 5624, "an array size is the last definition");
+assert_eq(c_glob * 10 + e_glob, 73, "a global's initialiser reads the last definition");
+assert_eq(case_c(7) * 10 + case_c(3), 10, "a case label is the const");
+assert_eq(case_e(7) * 10 + case_e(3), 1, "a case label is the enum constant");
+assert_eq(arm_c(7) * 10 + arm_c(3), 12, "a match arm is the const, the qualified one the enum's");
+assert_eq(dflt_c() * 10 + dflt_e(), 73, "a parameter default is the last definition");
+assert_eq(c_fn, 173, "a const fn the evaluator runs reads the last definition");
+assert_eq(plus(100), 173, "... and the same fn at run time");
+assert_eq(inl(1) * 10 + inl(2), 89, "an inlined body reads the const");
+assert_eq(gen<i64>(1), 73, "a generic instance reads the last definition");
+assert_eq(local_const(), 73, "a fn's own const is neither");
+assert_eq(load8(cs), 115, "a string const over an enum constant is the string");
+assert_eq(es, 1, "an enum constant over a string const is the enum's");
+assert_eq(f64_to(cf * 4.0), 6, "an f64 const over an enum constant is the float");
+assert_eq(f64_to(c_flt * 4.0), 6, "... in a global's initialiser");
+assert_eq(ef, 2, "an enum constant over an f64 const is the enum's");
+var g4: f32 = cg * 2.0;
+assert_eq(g4 == 5.0, 1, "an f32 const over an enum constant is the f32");
+assert_eq(is_true(cb), 1, "a bool const over an enum constant is a bool");
+assert_eq(eb, 5, "an enum constant over a bool const is the enum's");
+assert_eq(cn, -7, "a negative const over an enum constant");
+assert_eq(en, 6, "an enum constant over a negative const");
+assert_eq(cz, 9, "a const over an enum constant of zero");
+assert_eq(cbig, 0x7FFFFFFFFFFFFFFF, "a const above 2^62 over an enum constant");
+assert_eq(tx, 4, "enum, const, enum: the last enum's");
+assert_eq(T1.tx * 10 + T2.tx, 14, "... and each enum's own by its name");
+assert_eq(ty, 2, "enum, enum, const: the const");
+
+var r = assert_summary();

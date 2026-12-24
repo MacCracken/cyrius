@@ -3936,14 +3936,21 @@ fn _lsp_collect_locals(fb, ftotal): i64 {
             # `# comment` — skip to EOL
             while (p < ftotal && load8(fb + p) != 10) { p = p + 1; }
         }
-        elif (c == 34 || c == 39) {
-            # string / char literal — skip to the closing quote (with `\\` escape)
+        elif (c == 39) {
+            # char literal: one byte or escape and then its `'` (`'''` is one), else a byte of its own
+            var ce = p + 2;
+            if (p + 1 < ftotal) { if (load8(fb + p + 1) == 92) { ce = p + 3; } }
+            p = p + 1;
+            if (ce < ftotal) { if (load8(fb + ce) == 39) { p = ce + 1; } }
+        }
+        elif (c == 34) {
+            # string literal — skip to the closing quote (with `\\` escape)
             p = p + 1;
             while (p < ftotal) {
                 var sc = load8(fb + p);
                 if (sc == 92) { p = p + 2; }
                 else {
-                    if (sc == c) { p = p + 1; break; }
+                    if (sc == 34) { p = p + 1; break; }
                     if (sc == 10) { break; }
                     p = p + 1;
                 }

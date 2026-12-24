@@ -1027,7 +1027,7 @@ fn _coro_slot0_reserve(S): i64 {
 # `_body_has_defer` and the inline-asm look-ahead each walked the body themselves. 6.7.20: a fn definition asks for
 # asm and defer in one walk (`_fn_has_inline_asm`) — it walked each body twice. CHANGELOG [6.7.20]
 fn _body_toks(S, i, want): i64 {
-    var n = GTCNT(S);
+    var n = _blk_n(S, i - 1);
     var bd = 1;
     var got = 0;
     while (i < n) {

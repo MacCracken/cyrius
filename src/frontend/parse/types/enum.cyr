@@ -363,8 +363,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                 # v6.2.11: flag a conflicting-value redefinition of this name
                 # (issue 2026-06-14) BEFORE registering it, so the lookup sees only
                 # prior defs. Pass-1-only (emit_code==0) → no double-warn.
-                CHKDUPVAL(S, vnoff, val);
-                CHK_ENUM_OVER_VAR(S, vnoff, val);   # 6.6.9: the computed-var prior CHKDUPVAL cannot compare
+                var cl = _enum_dup_chk(S, vnoff, val, vti);   # 6.8.2: + the const of its name declared below it
                 S64(_varn_base + vcnt * 8, vnoff);
                 S64(_vars_base + vcnt * 8, 8);
                 # v5.5.2: record enum variant's compile-time value in the
@@ -391,6 +390,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                 SVENUMID(S, vcnt, ee_eid);
                 SENUMVCNT(S, ee_eid - 1, GENUMVCNT(S, ee_eid - 1) + 1);
                 SVCNT(S, vcnt + 1);
+                if (cl != 0) { _cst_reslot(S, cl - 1); }
                 # Register constructor function if has payload
                 if (uti != 0) { _eu_reg(S, vnoff, vti, vcnt, ctor_arity); }   # 6.7.23: its constructor is a fn after the `}`
                 elif (has_ctor == 1) {

@@ -574,9 +574,9 @@ fn _fn_def_find(S, noff, ti): i64 {
     return _fn_by_defti(S, noff, ti);
 }
 
-# 6.6.5 — the VERBATIM pass-1 impl brace-skip the seven forks used to carry inline. Kept
-# as its own fn so `_prescan_impl` can replay it and pass 1's net cursor advance is
-# byte-identical to before.
+# 6.6.5 — the pass-1 impl brace-skip the seven forks used to carry inline. Kept as its own fn so
+# `_prescan_impl` can replay it. 6.8.2: to the `}` the trait pre-scan found (`_tr_brace_end`): a method's literal with
+# no `}` hid the struct below the impl, "unknown type 'Q' for parameter 'q'". CHANGELOG [6.8.2]
 fn _prescan_skip_impl(S): i64 {
     STI(S, GTI(S) + 1);  # consume IMPL
     if (_impl_hdr_name(S) == 0) { return _impl_hdr_skip(S); }   # the trait (or, inherent, the type) name; 6.7.17
@@ -585,18 +585,7 @@ fn _prescan_skip_impl(S): i64 {
         if (_impl_hdr_name(S) == 0) { return _impl_hdr_skip(S); }   # the type name
     }
     if (PEEKT(S) != 13) { return _impl_hdr_skip(S); }   # 6.7.17
-    if (PEEKT(S) == 13) {
-        STI(S, GTI(S) + 1);
-        var idep = 0;
-        var isk = 1;
-        while (isk == 1) {
-            var it = PEEKT(S);
-            if (it == 13) { idep = idep + 1; }
-            if (it == 14) { if (idep == 0) { isk = 0; } else { idep = idep - 1; } }
-            if (it == 12) { isk = 0; }
-            STI(S, GTI(S) + 1);
-        }
-    }
+    STI(S, _tr_brace_end(S, GTI(S)));
     return 0;
 }
 
@@ -737,12 +726,17 @@ fn _prescan_impl_body(S): i64 {
 # return 1; }` (or a bare `#deprecated ) )` above a fn) was "unmatched '}' at module scope", the compile stopped,
 # and the real "unexpected ')'" (the directive's own refusal) was never printed. CHANGELOG [6.7.16]
 fn _prescan_skip_stmt(S): i64 {
+    var br = _br_new();
     var dep = 0;
     var go = 1;
     var hasfn = 0;
     while (go == 1) {
         var t = PEEKT(S);
         if (t == 12) { return hasfn; }                              # EOF
+        if (br != 0) { if (_br_left(S, GTI(S), br) > 0) {   # 6.8.2: a literal with no `}`, and the `(`s around it
+                dep = vec_len(br);
+                if (dep == 0) { if (t != 5) { return hasfn; } }
+            } }
         if (_eu_here(S) == 1) { _eu_step(S); continue; }   # 6.7.23: a refused inner enum's constructors
         if (t == 32) {
             hasfn = 1;
@@ -1530,8 +1524,10 @@ fn _dl_quiet(S, a, e): i64 {
     var isid = 0;
     var d = 0;
     var i = a;
+    var br = _br_new();
     while (i < e) {
         var k = TOKTYP(S, i);
+        if (br != 0) { d = d - _br_left(S, i, br); }
         if (k == 77) { if (d == 0) { isid = _dl_impl_sid(S, i); } }
         if (k == 13) { d = d + 1; }
         if (k == 14) { d = d - 1; if (d <= 0) { isid = 0; } }
@@ -1691,6 +1687,8 @@ fn _dl_refd_at(S, noff): i64 {
 # 6.7.17: a `use` or a `mod` opens no `{` — it held the header open to the next `;`, so after a `;`-less `use m.f` or
 # `mod m` in a body the next block read as a declaration's and a refused `struct Q` in it went unfilled ("type 'Q' is
 # declared after its use"). CHANGELOG [6.7.17]
+# 6.8.2: a literal's `{` left open is left where every walk leaves it (`_br_left`): the struct below `var g = P { 1, 2 ;`
+# was "not inside a block". CHANGELOG [6.8.2]
 var _dl_pre = 0;   # 1 while `_dl_inner_fill` enters names
 # Per declaration the walk met (`_dl_pw_rec`): its keyword token * 2, + 1 in a fn body (`_dl_in_say`'s words). None is
 # recorded in the window `_dl_pw_skip0`..`_dl_pw_skip` (`_dl_inner_at`: a derive's fns, after the declaration's `}`).
@@ -1704,10 +1702,12 @@ fn _dl_inner_fill(S): i64 {
     var pend = 0;          # the header the next `{` closes: 1 a fn's, 2 a declaration's, 0 none
     var ppd = 0;           # the bracket depth that header was met at
     var pd = 0;
+    var br = _br_new();
     _dl_pre = 1;
     var i = 0;
     while (i < n) {
         var k = TOKTYP(S, i);
+        if (br != 0) { _dl_left(stk, _br_left(S, i, br)); }
         if (k == 10 || k == 28) { pd = pd + 1; }
         elif (k == 11 || k == 29) { if (pd > 0) { pd = pd - 1; } }
         elif (k == 13) {
@@ -1732,6 +1732,10 @@ fn _dl_inner_fill(S): i64 {
     }
     _dl_pre = 0;
     STI(S, sv);
+    return 0;
+}
+fn _dl_left(stk, n): i64 {
+    while (n > 0) { if (vec_len(stk) > 0) { vec_pop(stk); } n = n - 1; }
     return 0;
 }
 # The kind a `{` with no header of its own takes: its enclosing brace's, a body (1) at module scope. A fn's body
@@ -1879,8 +1883,28 @@ fn _unp_due(i): i64 {
 }
 fn _unp_run(S): i64 {
     _eb_end();   # 6.7.17: the parse window ended by now (`_dl_pw_fin`); every fork calls this after its parse
-    if (_unp_v == 0) { return 0; }
-    return _gk_run(S);
+    if (_unp_v != 0) { _gk_run(S); }
+    _br_unsaid(S);
+    return 0;
+}
+# ⛔ 6.8.2 — A PROGRAM WITH A `{` LEFT OPEN IS REFUSED, whatever read it. A generic nothing calls is read for its syntax alone,
+# and that reading stands down where a value is T's: once its walk ended at its own `}`, `var v = if (x.a == 1) { x.b ;` in one
+# would have compiled. Said here when nothing else was: at the first `_br_left`, else at the file's end. CHANGELOG [6.8.2]
+fn _br_unsaid(S): i64 {
+    if (_lx_br <= 0 || _had_error != 0) { return 0; }
+    var sv = GTI(S);
+    var br = _br_new();
+    var k = 0;
+    while (k < GTCNT(S) - 1) {
+        if (_br_left(S, k, br) > 0) { break; }
+        k = k + 1;
+    }
+    _panic = 0;
+    STI(S, k);
+    ERR_EXPECT(S, 14);
+    STI(S, sv);
+    S64(S + 0x1903F8, 0);   # and the image dropped, as for any syntax error of such a body (`_gk_run`)
+    return 0;
 }
 fn _unp_probe(S, b): i64 {
     var fi = vec_get(_unp_v, b + 1);
@@ -2139,6 +2163,12 @@ fn _dl_skip_at(S, inner): i64 {
     while (PEEKT(S) != 12) {
         var k = PEEKT(S);
         if (inner == 1) { if (k == 14) { if (d == 0) { return 0; } } }
+        if (_lx_br > 0) { if (k == 13) {   # 6.8.2: to its `}`, where every walk finds it
+                STI(S, _tok_skip_block(S, GTI(S), GTCNT(S) - 1));
+                if (PEEKT(S) == 12) { return 0; }
+                d = d + 1;
+                k = 14;
+            } }
         STI(S, GTI(S) + 1);
         if (k == 10 || k == 28 || k == 13) { d = d + 1; }
         if (k == 11 || k == 29 || k == 14) { d = d - 1; }
@@ -2179,7 +2209,7 @@ fn _tl_scan1(S, objok): i64 {
     if (_TL_VIS(S) == 1) { return 1; }
     if (t == 74) { _pre_attr_drop(); _tl_use(S); return 1; }   # 6.7.20 (D9): an attribute before it is no fn's
     if (t == 40 || t == 101) { return _tl_decl1(S, t); }   # 6.7.16: a struct / union ends its refusal too
-    if (t == 3) { PARSE_GVAR_REG(S); _dep_decl_end(); return 1; }   # 6.7.20: its `#deprecated` taken
+    if (t == 3) { return _tl_var1(S); }
     if (_tl_directive(S, 0) == 1) { return 1; }
     if (_IS_FN_KW(S) == 1) { _prescan_fn_sig(S); return 1; }   # v6.3.5 CO-01: register + ABI masks
     if (t == 168) { _cst_skip_decl(S); _dep_decl_end(); return 1; }   # 6.7.2 (B1): recorded by `_cst_prepass`
@@ -2205,6 +2235,17 @@ fn _tl_decl1(S, t): i64 {
     elif (t == 40) { PARSE_STRUCT_DEF(S); }
     else { PARSE_UNION_DEF(S); }
     _tl_decl_end(S, p0, ti);
+    _sll_decl(S, ti);   # 6.8.2: the global literals above it that name it
+    return 1;
+}
+# ... and a `var`'s, where the refusal is made in sync (`_refuse_in_sync`: the declaration is registered and stepped
+# through its `;`). It took the next declaration's own error with it. CHANGELOG [6.8.2]
+fn _tl_var1(S): i64 {
+    var p0 = _panic;
+    var ti = GTI(S);
+    PARSE_GVAR_REG(S);
+    if (p0 == 0) { if (_ended_in_sync(S, ti) == 1) { _panic = 0; } }
+    _dep_decl_end();   # 6.7.20: its `#deprecated` taken
     return 1;
 }
 # ⛔ 6.7.16 — AND IN THE WALKS AFTER IT. Pass 2 (an enum's constructor bodies, a struct's / union's skip) and the
@@ -2582,21 +2623,19 @@ fn _mod_dname(S, noff): i64 {
 }
 # An enum member keeps its plain name below a `mod` (agent default a14, 2026-12-19), so `enum E { A = 3; }` and `var A` of
 # one file are registered apart, and to other files they are `A` and `us_A`. INSIDE the file both are written `A`: the
-# pair is warned about, or refused, there as it is with no `mod`. CHKDUPVAL and CHK_ENUM_OVER_VAR hand each member over
-# (a written name; a module's global comes by its registered one): noted with its file, and the prior it meets, when no
-# plain one is, is the module's own global.
+# pair is warned about, or refused, there as it is with no `mod`. `_enum_dup_chk` hands each member over: noted with its
+# file, and the module's own global of the name returned, registered already, or -1 (a later member of the name meets the
+# one before it: `_mod_ent_plain`).
 var _mod_mem = 0;   # a vec of (name, file): the enum members declared in a file, made at the first
-fn _mod_enum_prior(S, noff, pi): i64 {
-    if (noff < 0 || noff >= _mod_lx) { return pi; }
+fn _mod_enum_own(S, noff): i64 {
+    if (noff < 0 || noff >= _mod_lx) { return 0 - 1; }
     var r = _mod_own(S, _mod_vm, noff, GTI(S));
-    if (r == 0) { return pi; }
+    if (r == 0) { return 0 - 1; }
     if (_mod_mem == 0) { _mod_mem = vec_new(); }
     vec_push(_mod_mem, noff);
     vec_push(_mod_mem, _fm_file(S, GTLINE(S, GTI(S))));
-    var gi = _findvar_raw(S, r);
-    if (gi >= 0) { _mod_ent_plain(S, _mod_vm, noff); }   # declared above the enum: the last definition, the member, is `A` here
-    if (pi >= 0) { return pi; }
-    return gi;
+    if (r == noff) { return 0 - 1; }
+    return _findvar_raw(S, r);
 }
 # The module in force at the cursor reads `noff` as the plain name from here on (its own is still `us_A` elsewhere): an
 # enum member declared below a global of the name, or a fn below the first statement, which takes no prefix, below one
@@ -4674,10 +4713,12 @@ fn _fn_b3_stub(S, fi, _defstart_ti): i64 {
     # different parameter names was read with the second's (*undefined variable 'p'*).
     _unp_rec(S, 0, fi, _gen_open_at(S, _defstart_ti), GTI(S), _defstart_ti);
     var _b3_bd = 1;
+    var _b3_n = _blk_n(S, GTI(S) - 1);
     _rbs_begin(S, fi);   # 6.7.17 (D1): a rebound T-typed name's `x.f` / `x.m(` here, refused as a plain fn's
     while (_b3_bd > 0) {
         var _b3t = PEEKT(S);
         if (_b3t == 12) { break; }               # EOF guard
+        if (GTI(S) == _b3_n - 1) { break; }      # its `}`, as every walk finds it (6.8.2)
         _rbs_tok(S);
         # 6.6.16: a nested fn is refused here too (consumed whole), whether or not an
         # instance ever re-parses this body. See `_refuse_nested_fn` (parse/stmt.cyr).
@@ -6170,7 +6211,7 @@ fn _rbn_scan(S, o): i64 {
     _rbn_tc = GTCNT(S);
     _rbn_n = 0;
     _rdn_new();   # 6.8.1: the fn's own declarations (`_gsd_of`)
-    var n = GTCNT(S);
+    var n = _blk_n(S, o);
     var t = _gs_body_open(S, o + 1);
     if (t < 0) { return 0; }
     var dp = 1;
@@ -7296,7 +7337,7 @@ fn _gs_params_w(S, fi, open): i64 {
     return pk;
 }
 fn _gs_scan_w(S, fi, i, mode): i64 {
-    var n = GTCNT(S);
+    var n = _blk_n(S, i - 1);
     var d = 1;
     _gsw_k = 0;
     _gsw_cfi = 0 - 1;

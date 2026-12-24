@@ -1078,8 +1078,8 @@ rb rb1 'fn g<T: Show>(x: T): i64 { var f = |x| { return x.other(); }; return fnc
 errs rb1 1 "RB1: |x| x.other() — the closure's own x, not a site of g's" "error:<source>:10:56: $RBM"
 rb rb2 'fn g<T: Show>(x: T): i64 { var s = 0; for x in 0..2 { s = s + x.other(); } return s; }'
 errs rb2 1 "RB2: for x in 0..2 { x.other() } — the loop's own x" "error:<source>:10:70: $RBM"
-rb rb3 'fn g<T: Show>(x: T): i64 { var q, x = two(); return x.other() + q; }'
-errs rb3 1 "RB3: var q, x = two(); x.other() — the destructure's own x" "error:<source>:10:60: $RBM"
+rb rb3 'fn g<T: Show>(x: T): i64 { { var q, x = two(); return x.other() + q; } }'
+errs rb3 1 "RB3: { var q, x = two(); x.other() } — the destructure's own x" "error:<source>:10:62: $RBM"
 rb rb4 'fn g<T: Show>(b: Box<T>): i64 { var f = |b| { return b.v.other(); }; return fncall1(f, 5); }'
 errs rb4 1 "RB4: |b| b.v.other() — the closure's own b, not a carrier's field site" "error:<source>:10:57: no struct type in scope for 'b'; a '.field' access needs its struct declaration"
 rb rb5 'fn g<T: Show>(x: T): i64 { var f = |x| { return x.show<i64>(); }; return fncall1(f, 5); }'

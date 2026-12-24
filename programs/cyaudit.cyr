@@ -47,10 +47,10 @@ fn is_trusted(path): i64 {
 
 # The preprocessor's lexical state after byte `c` in state `st` — a copy of PP_LEXST
 # (src/frontend/lex/pp/directive.cyr): 0 code, 1 string, 2 after `\` in a string, 3 `#` comment,
-# 4 char literal, 5 after `\` in a char literal.
+# 4 char literal, its byte is next, 5 after `\` in a char literal, 6 its `'` is next, 7 its byte is a newline.
 fn _au_lexst(st, c): i64 {
     if (st == 2) { return 1; }
-    if (st == 5) { if (c == 10) { return 0; } return 4; }
+    if (st == 5) { if (c == 10) { return 0; } return 6; }
     if (st == 1) {
         if (c == 92) { return 2; }
         if (c == 34) { return 0; }
@@ -59,10 +59,15 @@ fn _au_lexst(st, c): i64 {
     if (st == 3) { if (c == 10) { return 0; } return 3; }
     if (st == 4) {
         if (c == 92) { return 5; }
+        if (c == 10) { return 7; }
+        return 6;
+    }
+    if (st == 6) {
         if (c == 10) { return 0; }
         if (c == 39) { return 0; }
-        return 4;
+        return 6;
     }
+    if (st == 7) { if (c == 39) { return 0; } }   # else this byte is code
     if (c == 35) { return 3; }
     if (c == 34) { return 1; }
     if (c == 39) { return 4; }
@@ -120,7 +125,7 @@ fn scan_includes(fp, inc): i64 {
     var st = 0;
     var bol = 1;
     while (si < n) {
-        if (bol == 1 && st == 0 && si + 9 <= n) {
+        if (bol == 1 && (st == 0 || st == 7) && si + 9 <= n) {
             if (memeq(buf + si, "include \"", 9) == 1) {
                 var ps = si + 9;
                 var pe = ps;

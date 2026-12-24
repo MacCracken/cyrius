@@ -908,18 +908,15 @@ fn PP_MACRO_PASS(S): i64 {
     while (ip < bl) {
         var c = load8(S + _SRCB + ip);
         var expanded = 0;
-        # v6.6.6 — an upper-case byte is not enough: it must START an identifier and
-        # must not be inside a string literal. See PP_MACRO_START. Its own first byte test (A-Z) is asked here first,
+        # v6.6.6 — an upper-case byte is not enough: it must START an identifier, in
+        # code. See PP_MACRO_START. Its own first byte test (A-Z) is asked here first,
         # so a byte that cannot start a macro's name makes no call. CHANGELOG [6.7.20]
         var ms = 0;
         if (c >= 65) { if (c <= 90) { ms = PP_MACRO_START(S, ip, lst); } }
         if (ms == 1) {
             var mmi = PP_FIND_MACRO(S, ip);
             if (mmi >= 0) {
-                # v6.6.6 — the `(` probe (was an inline loop here) plus the
-                # same-line bound that keeps an invocation opened inside a `#`
-                # comment from swallowing the code after it. See PP_MACRO_CALLABLE.
-                if (PP_MACRO_CALLABLE(S, ip, bl, lst) == 1) {
+                if (PP_MACRO_CALLABLE(S, ip, bl) == 1) {
                     var xi = ip;
                     var xo = op;
                     ip = PP_EXPAND(S, mmi, ip, bl, out, op);

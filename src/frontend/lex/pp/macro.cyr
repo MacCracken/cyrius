@@ -53,27 +53,13 @@ fn PP_HASH_ID(S, pos): i64 {
 #   line-oriented — it has no `bol`, so it was not one of "the four line-oriented
 #   passes". It shares PP_LEXST here, like the other four.
 #
-# ⛔ Comments are NOT excluded HERE, and the reason is NOT the one this comment gave
-# for one release. It read: "an expansion inside a comment cannot change the emitted
-# binary (a `#define` body stops at the newline, so no expansion can introduce one)".
-# That argues only about the bytes the expansion WRITES. The bytes it READS are the
-# other half, and PP_EXPAND's argument scan runs to the matching `)` with no line
-# bound — so with `#define M(a) 0` in scope, the comment
-#
-#     # TODO: fix M(
-#     var r = 42;
-#     var t = 1;
-#     syscall(60, r + t);
-#
-# expanded `M(` against the `)` of `syscall(...)` and DELETED every byte between
-# them: the whole program body vanished, exit 0 with an empty stderr where 43 is
-# correct. Reachable from a trailing comment on a real line too (`var r = 42;  # see M(`).
-# The claim is true only of a SINGLE-LINE invocation, which is why the bound — not the
-# exclusion — is the fix: see PP_ARGS_ON_LINE. (An ATTRIBUTE line such as `#inline fn f():
-# i64 { return N(5); }` is CODE to the PP since 6.6.20 — PP_LEXST_AT — so its macros expand,
-# wrapped invocations included, exactly as on any other line of code.) CHANGELOG [6.6.6]
+# ⛔ NOTHING IN A `#` COMMENT IS A CALL (6.8.2). An expansion there can change nothing that is good: until 6.6.6 a `(`
+# left open in one (`# see M(`) took the code down to the next `)` with it, exit 0 and no message; from then on
+# one that closed on its line was expanded, so prose that gave the macro another number of arguments (`# M(a, b) adds`)
+# stopped the compile. An ATTRIBUTE line (`#inline fn f(): i64 { return N(5); }`) is code, not a comment
+# (PP_LEXST_AT, 6.6.20). CHANGELOG [6.8.2]
 fn PP_MACRO_START(S, ip, lst): i64 {
-    if (PP_LEXST_INSTR(lst) == 1) { return 0; }
+    if (lst != 0) { return 0; }
     var c = load8(S + _SRCB + ip);
     if (c < 65) { return 0; }
     if (c > 90) { return 0; }
@@ -96,39 +82,36 @@ fn PP_MACRO_LPAREN(S, ip, bl): i64 {
     return 0 - 1;
 }
 
-# 1 iff the invocation whose `(` sits at `lp` closes on the SAME LINE.
-#
-# v6.6.6 — the bound that makes expanding inside a `#` comment safe. PP_EXPAND
-# consumes input to the matching `)` wherever it is, so an UNBALANCED `(` in a
-# comment swallowed the code that followed it — silently, and with exit 0. A comment
-# ends at the newline, so an invocation that starts in one is harmless exactly while
-# it also ENDS in one. Not applied to code: a wrapped invocation (`ADD(1,\n2)`) is
-# legitimate and PP_EXPAND has kept it line-faithful since v6.5.19. CHANGELOG [6.6.6]
-fn PP_ARGS_ON_LINE(S, lp, bl): i64 {
+# 1 iff the lexer stops inside the arguments opening at `lp`: at a string open to the end of the input, a char literal
+# open at its newline, a NUL that is no literal's byte. CHANGELOG [6.8.2]
+fn _pp_args_open(S, lp, bl): i64 {
+    var st = 0;
     var depth = 0;
-    var q = lp;
-    while (q < bl) {
-        var c = load8(S + _SRCB + q);
-        if (c == 10) { return 0; }
-        if (c == 40) { depth = depth + 1; }
-        elif (c == 41) {
-            depth = depth - 1;
-            if (depth == 0) { return 1; }
+    while (lp < bl) {
+        var c = load8(S + _SRCB + lp);
+        var was = st;
+        if (load8(S + _SRCB + lp) == 35) { st = PP_LEXST_AT(S + _SRCB, lp, bl, st); } else { st = PP_LEXST(st, load8(S + _SRCB + lp)); }
+        if (c == 0) { if (was == 0 || was == 2 || was == 5) { return 1; } }
+        if (was >= 4) { if (st < 4) { if (c != 39) { return 1; } } }
+        if (was + st == 0) {
+            if (c == 40) { depth = depth + 1; }
+            if (c == 41) {
+                depth = depth - 1;
+                if (depth == 0) { return 0; }
+            }
         }
-        q = q + 1;
+        lp = lp + 1;
     }
-    return 0;
+    if (st == 0 || st == 3) { return 0; }
+    return 1;
 }
-
-# 1 iff a candidate name at `ip` really is an invocation to expand: it is followed by
-# `(`, and — when it sits inside a `#` comment (PP_LEXST state 3) — the matching `)`
-# is on that same line. See PP_ARGS_ON_LINE. CHANGELOG [6.6.6]
-fn PP_MACRO_CALLABLE(S, ip, bl, lst): i64 {
+# 1 iff the name at `ip`, a macro's, is a call of it: a `(` follows at once, and the lexer reads what is in it to its
+# end. Where it does not, the text stays as it is and the lexer refuses the literal, at the literal.
+fn PP_MACRO_CALLABLE(S, ip, bl): i64 {
     var lp = PP_MACRO_LPAREN(S, ip, bl);
     if (lp < 0) { return 0; }
-    if (lst != 3) { return 1; }
-    var ok = PP_ARGS_ON_LINE(S, lp, bl);
-    return ok;
+    if (_pp_args_open(S, lp, bl) == 1) { return 0; }
+    return 1;
 }
 
 # ⛔ 6.6.6 bite 19f — WHY PP_MACRO_PASS HAS TO RE-READ ITS INPUT.
@@ -239,6 +222,54 @@ fn PP_MACRO_ARGCHECK(def, pcnt, acnt, args, closed): i64 {
     return 0;
 }
 
+# Where text number `k` starts in `t`, a list of NUL-terminated texts (a macro's parameter names, a call's arguments).
+fn _pp_nth(t, k): i64 {
+    var at = 0;
+    while (k > 0) {
+        while (load8(t + at) != 0) { at = at + 1; }
+        at = at + 1;
+        k = k - 1;
+    }
+    return at;
+}
+# Which of the `n` names in `names` is the word of `l` bytes at `w`, or -1.
+fn _pp_param(names, n, w, l): i64 {
+    var at = 0;
+    var k = 0;
+    while (k < n) {
+        var i = 0;
+        while (i < l) {
+            if (load8(names + at + i) != load8(w + i)) { break; }
+            i = i + 1;
+        }
+        if (i == l) { if (load8(names + at + l) == 0) { return k; } }
+        while (load8(names + at) != 0) { at = at + 1; }
+        at = at + 1;
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# The byte `c` at `ap` of a call's arguments, whose 512 bytes hold 511 and the last NUL; returns the next place.
+fn _pp_arg_put(def, args, ap, c): i64 {
+    if (ap >= 512) { PP_MACRO_REFUSE(def, "an invocation's arguments exceed 511 bytes"); }
+    store8(args + ap, c);
+    return ap + 1;
+}
+# A byte of a string or char literal in an argument, as it is but for three. The expansion is one line, however often
+# the body uses the parameter, and an argument ends at a NUL: so a newline is written `\n`, a NUL `\0`, and the CR of a
+# `\<CR><LF>` `\r`, which the lexer reads back as the same byte. After a `\` that is there already (`was` 2, PP_LEXST)
+# the letter alone. `nx` is the byte after `c`. CHANGELOG [6.8.2]
+fn _pp_arg_lit(def, args, ap, was, c, nx): i64 {
+    var e = 0;
+    if (c == 10) { e = 110; }
+    if (c == 0) { e = 48; }
+    if (c == 13) { if (was == 2) { if (nx == 10) { e = 114; } } }
+    if (e == 0) { return _pp_arg_put(def, args, ap, c); }
+    if (was != 2) { ap = _pp_arg_put(def, args, ap, 92); }
+    return _pp_arg_put(def, args, ap, e);
+}
+
 # Expand macro invocation: NAME(arg1, arg2)
 # Reads args from input at ip, substitutes into body, writes to out+op
 # Returns new ip position (after the closing paren)
@@ -266,9 +297,9 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
     # params, 64 bytes each", which described a layout that never existed). Neither copy was
     # bounded: a 516-byte argument came out as an EMPTY expansion and compiled clean (a
     # silent miscompile), 518+ smashed PP_EXPAND's frame and cycc died of SIGSEGV, and a
-    # ~600-byte parameter list did the same from the definition side. Each loop stores at most
-    # one byte per pass; both refuse past 511 bytes of names / arguments and separators, so
-    # the copy never writes past index 511. CHANGELOG [6.6.20]
+    # ~600-byte parameter list did the same from the definition side. This loop stores at most
+    # one byte per pass and refuses past 511 bytes of names and separators; an argument's byte is
+    # bounded where it is stored (`_pp_arg_put`). CHANGELOG [6.6.20]
     var pnames[512];
     var pcnt = 0;
     var pp = 0;
@@ -290,90 +321,79 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
         ip = ip + 1;
     }
     ip = ip + 1;  # skip (
-    # Read args from input (comma-separated, handle nested parens)
-    var args[512];    # 512 bytes, NUL-separated — bounded below (see pnames)
+    # Read the arguments, a `,` outside parentheses between two. The lexer's reading of a byte (PP_LEXST_AT) runs beside
+    # the copy: a string or char literal is one piece (6.8.2's D3: a `,` `)` or `(` in one was the call's own) and keeps
+    # its bytes (`_pp_arg_lit`); a comment is one blank, a newline or CR in code is one. Copied as it stood, a comment
+    # took the rest of the expansion into it. CHANGELOG [6.8.2]
+    var args[512];    # NUL-separated, bounded at the store (`_pp_arg_put`)
     var acnt = 0;
     var ap = 0;
     var depth = 0;
     var closed = 0;
+    var st = 0;
     while (ip < bl) {
         var c = load8(S + _SRCB + ip);
-        if (ap >= 512) { PP_MACRO_REFUSE(def, "an invocation's arguments exceed 511 bytes"); }
-        if (c == 40) { depth = depth + 1; store8(&args + ap, c); ap = ap + 1; }
-        elif (c == 41) {
-            if (depth == 0) { store8(&args + ap, 0); ap = ap + 1; acnt = acnt + 1; ip = ip + 1; closed = 1; break; }
-            depth = depth - 1; store8(&args + ap, c); ap = ap + 1;
-        }
-        elif (c == 44) {
-            if (depth == 0) { store8(&args + ap, 0); ap = ap + 1; acnt = acnt + 1; }
-            else { store8(&args + ap, c); ap = ap + 1; }
-        }
-        else { store8(&args + ap, c); ap = ap + 1; }
+        var was = st;
+        if (load8(S + _SRCB + ip) == 35) { st = PP_LEXST_AT(S + _SRCB, ip, bl, st); } else { st = PP_LEXST(st, load8(S + _SRCB + ip)); }
         ip = ip + 1;
+        if (was != 3) {
+            if (st == 3) {
+                # A `#@file "` is the preprocessor's own (a source's is made a plain comment, PP_NEUT_FMARK): a file is
+                # included between the parentheses. An expansion is one line of the file the call stands in, so the
+                # included file's name, lines and `private` would be lost. Through 6.8.1 its text was, silently.
+                if ((load64(S + _SRCB + ip) & 0x00FFFFFFFFFFFFFF) == 0x002220656C696640) {
+                    PP_MACRO_REFUSE(def, "an `include` line stands in an invocation's arguments");
+                }
+                ap = _pp_arg_put(def, &args, ap, 32);
+            }
+            elif (was + st != 0) { ap = _pp_arg_lit(def, &args, ap, was, c, load8(S + _SRCB + ip)); }
+            elif (c == 41 && depth == 0) {
+                ap = _pp_arg_put(def, &args, ap, 0);
+                acnt = acnt + 1;
+                closed = 1;
+                break;
+            }
+            elif (c == 44 && depth == 0) {
+                ap = _pp_arg_put(def, &args, ap, 0);
+                acnt = acnt + 1;
+            }
+            else {
+                if (c == 40) { depth = depth + 1; }
+                if (c == 41) { depth = depth - 1; }
+                if (c == 10 || c == 13) { c = 32; }
+                ap = _pp_arg_put(def, &args, ap, c);
+            }
+        }
     }
     PP_MACRO_ARGCHECK(def, pcnt, acnt, &args, closed);   # 6.6.20: count must match
-    # Substitute: walk body, replace param names with args
+    # Substitute: the body a word at a time, a parameter's name replaced by its argument. A number is one word: the
+    # `a` of `0xa` names no parameter, nor does the one of `xa` (each was replaced through 6.8.1). A string or
+    # char literal of the body stays as it is written: with `(a + 'a')`, `M(1)` is 98. A comment ends the body: written
+    # out, it took the rest of the call's line. CHANGELOG [6.8.2]
+    var bn = load64(S + 0x192100 + mi * 8) - dp;
+    var bst = 0;
     var bi = 0;
-    while (load8(body + bi) != 0) {
-        var bc = load8(body + bi);
-        var matched = 0 - 1;
-        # Check if current position matches a param name (alpha/underscore start)
-        if (bc >= 97) { if (bc <= 122) { matched = 0 - 2; } }
-        if (bc >= 65) { if (bc <= 90) { matched = 0 - 2; } }
-        if (bc == 95) { matched = 0 - 2; }
-        if (matched == 0 - 2) {
-            # Try each param
-            var pi2 = 0;
-            var poff = 0;
-            while (pi2 < pcnt) {
-                # Compare param at pnames+poff with body at bi
-                var pk = 0;
-                var pmatch = 1;
-                while (load8(&pnames + poff + pk) != 0) {
-                    if (load8(body + bi + pk) != load8(&pnames + poff + pk)) { pmatch = 0; break; }
-                    pk = pk + 1;
-                }
-                # Ensure not a longer identifier
-                if (pmatch == 1) {
-                    var nc = load8(body + bi + pk);
-                    if (nc >= 97) { if (nc <= 122) { pmatch = 0; } }
-                    if (nc >= 65) { if (nc <= 90) { pmatch = 0; } }
-                    if (nc >= 48) { if (nc <= 57) { pmatch = 0; } }
-                    if (nc == 95) { pmatch = 0; }
-                }
-                if (pmatch == 1) { matched = pi2; break; }
-                while (load8(&pnames + poff) != 0) { poff = poff + 1; }
-                poff = poff + 1;
-                pi2 = pi2 + 1;
-            }
+    while (bi < bn) {
+        var bwas = bst;
+        if (load8(body + bi) == 35) { bst = PP_LEXST_AT(body, bi, bn, bst); } else { bst = PP_LEXST(bst, load8(body + bi)); }
+        if (bst == 3) { break; }
+        var wl = 0;
+        while (CCLASS(load8(body + bi + wl)) >= 2) { wl = wl + 1; }
+        var arg = 0 - 1;
+        if (CCLASS(load8(body + bi)) >= 3) {
+            if (bwas + bst == 0) { arg = _pp_param(&pnames, pcnt, body + bi, wl); }
         }
-        if (matched >= 0) {
-            # Find arg text: walk args buffer to the matched index
-            var aoff = 0;
-            var ai2 = 0;
-            while (ai2 < matched) { while (load8(&args + aoff) != 0) { aoff = aoff + 1; } aoff = aoff + 1; ai2 = ai2 + 1; }
-            # Copy arg text to output. v6.5.19 — a newline INSIDE an arg (a call
-            # whose arg list wraps) is flattened to a space here so the substituted
-            # text can never inject a line of its own, and can never inject it a
-            # different number of times than the source had it (a param used twice
-            # would otherwise double the wrap's newline). The invocation's real line
-            # count is restored once, at the tail, from the consumed input.
-            while (load8(&args + aoff) != 0) {
-                var _ac = load8(&args + aoff);
-                if (_ac == 10) { _ac = 32; }
-                elif (_ac == 13) { _ac = 32; }
-                store8(out + op, _ac); op = op + 1; aoff = aoff + 1;
-            }
-            # Skip param name in body
-            var poff2 = 0;
-            var pi3 = 0;
-            while (pi3 < matched) { while (load8(&pnames + poff2) != 0) { poff2 = poff2 + 1; } poff2 = poff2 + 1; pi3 = pi3 + 1; }
-            var plen = 0;
-            while (load8(&pnames + poff2 + plen) != 0) { plen = plen + 1; }
-            bi = bi + plen;
+        if (wl == 0) { wl = 1; }
+        if (arg >= 0) {
+            # An argument holds no newline, so it adds no line however often the body uses it; the lines the call takes
+            # up are written once, at the tail. CHANGELOG [6.5.19]
+            var ai = _pp_nth(&args, arg);
+            while (load8(&args + ai) != 0) { store8(out + op, load8(&args + ai)); op = op + 1; ai = ai + 1; }
         } else {
-            store8(out + op, bc); op = op + 1; bi = bi + 1;
+            var wi = 0;
+            while (wi < wl) { store8(out + op, load8(body + bi + wi)); op = op + 1; wi = wi + 1; }
         }
+        bi = bi + wl;
     }
     # v6.5.19 — emit exactly the newlines this invocation CONSUMED, no more.
     # `_nl_in` counts source lines swallowed between the macro name and the

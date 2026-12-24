@@ -16,7 +16,8 @@
 #   D*       an error inside a statement that also has a value of T: an argument, a condition, an index, a literal's
 #            element, a loop's header, a closure, a `var y: T`, a `return` of a `: T` fn, a tuple's element
 #   C*       a carrier's fields (`b: Box<T>`): one declared without T is plain, through a nested carrier too
-#   G*       a call of another generic: its count, and the arguments that are not T's
+#   G*       a call of another generic: its count, and the arguments that are not T's (G4: a struct into its integer
+#            parameter, 6.8.2's D4)
 #   M*       a generic method; a trait default no impl inherits (its return, its bool, its names)
 #   E*       an error is said once: per statement, over instances, beside the syntax read's and the parse's, in source
 #            order; a malformed statement's whole parts; the fn and its types named as the source spells them
@@ -557,6 +558,15 @@ fn h<T>(p: *P3): T { bad(GL); return *p; }
 fn k<T>(x: T): i64 { x.a = bad(GL); bad(x); two(1); return bad(x.a); }
 $MN" "$GE
 ${E}10: $W"
+GS="a struct value cannot be passed to an integer parameter - 'GL' is the struct 'P3', passed to parameter 'n' of"
+no G4 "a struct into its i64 parameter, as into a plain fn's (6.8.2's D4)" "${P}fn w<U>(u: U, n: i64): i64 { return n; }
+fn g<T>(x: T): i64 {
+    x.x = w(x, GL);
+    w(1, GL);
+    return w(1, x);
+}
+$MN" "${E}5:16: $GS 'w<T>'
+${E}6:10: $GS 'w'"
 
 echo "=== M: a generic method, an un-inherited trait default ==="
 no M1 "a generic method nothing calls" "${DH}impl Mx {
@@ -731,8 +741,8 @@ ok V4 "a rule about T itself is no error of the body: a scalar's *T, a struct's 
 fn a2<T>(p: *T, q: *T): i64 { p.f = 1; var i: i32 = *p; if (*p) { return p[1] - 1; } return p - q; }
 $MN" 3
 
-ok V5 "a destructure of a T's call names a variable of its block again" "${VH}fn a1<T: Show>(x: T): i64 { var q, r = x.pair(); var q, s = x.pair(); var _, v = x.pair(); var _, w = x.pair(); return q + r + s + v + w; }
-fn a2<T: Show>(x: T): i64 { var q = 1; var q, s = x.pair(); var err = x.a; var v, err = x.pair(); var a1, a1 = x.pair(); var x, e = x.pair(); return q + s + e + x; }
+ok V5 "a destructure of a T's call names a variable of an outer block again" "${VH}fn a1<T: Show>(x: T): i64 { var q, r = x.pair(); var n = 0; { var q, s = x.pair(); n = q + s; } var _, v = x.pair(); { var _, w = x.pair(); n = n + w; } return q + r + v + n; }
+fn a2<T: Show>(x: T): i64 { var q = 1; var n = 0; { var q, s = x.pair(); n = q + s; } var err = x.a; { var v, err = x.pair(); n = n + v + err; } { var x, e = x.pair(); n = n + e + x; } return q + err + n; }
 $MN" 3
 
 ok V6 "a variant, qualified or not, in a match over a T's value binds its payload; the arms' other forms" "${VH}fn a1<T>(x: T, e: Sh): i64 { match (x.e) { Sh.Ci(c) => { return c; } Sh.Sq(s) => { s.x = 1; return s.y + tp(*s); } } match e { Sh.Ci(c) => { return c + x.a; } _ => { } } return x.a; }

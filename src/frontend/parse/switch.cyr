@@ -246,6 +246,7 @@ fn _mva_vi(S): i64 {
         if (_findvar_core(S, en) >= 0) { return 0 - 1; }
         return _enum_variant_in(S, en, vn);
     }
+    if (_mva_o != 0) { return _enum_slot(S, vn); }   # 6.8.2: `V(..)` is its constructor's, whatever V's value is now
     var vi = _findvar_core(S, vn);
     if (vi < 0) { return 0 - 1; }
     if (GVENUMID(S, vi) <= 0) { return 0 - 1; }
@@ -296,6 +297,10 @@ fn _mva_err(S, vi): i64 {
     PRSTR(": a match arm names a variant, and `");
     PRSTR(S + 0xEC00000 + _src_span_nm(S, _mva_q, _mva_c + 1, TOKVAL(S, _mva_v)));
     if (ctor == 0) { PRSTR("` is a call - write `"); } else { PRSTR("` calls its constructor - write `"); }
+    if (_mva_q == _mva_v) { if (_findvar_core(S, TOKVAL(S, _mva_v)) != vi) {   # 6.8.2: V alone is a later definition's
+            PRSTR(S + 0xEC00000 + GENUMNM(S, GVENUMID(S, vi) - 1));
+            PRSTR(".");
+        } }
     PRSTR(S + 0xEC00000 + _src_span_nm(S, _mva_q, _mva_v + 1, TOKVAL(S, _mva_v)));
     PRSTR(" =>`");
     if (ctor == 6) { PRSTR("; the payload is v of `var t, v = ..;`"); }
