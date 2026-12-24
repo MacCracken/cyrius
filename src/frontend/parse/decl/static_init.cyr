@@ -113,6 +113,14 @@ fn _gai_cap_err(S, cap, bare): i64 {
     return 0;
 }
 
+# 1 = token `k` (type `t`) ends a list that has no `}`: a `;`, EOF or, 6.8.2, the declaration or statement below it
+# (`_br_end`): `var a: i64[3] = { 1, 2`, then `var b = zz;` was "array initializer elements must be constants" and a missing
+# `}` at b's `;`. CHANGELOG [6.8.2]
+fn _gai_open(S, k, t): i64 {
+    if (t == 5 || t == 12) { return 1; }
+    if (_lx_br > 0) { return _br_end(S, k, t); }
+    return 0;
+}
 # Step over one element: to its `,` or `}` outside parentheses. A `;` or EOF stops it (the caller
 # reports the missing `}`). An empty element is `expected number`, as it always was — unless
 # `quiet` (the evaluation, after the walk has reported).
@@ -124,7 +132,7 @@ fn _gai_skip(S, quiet): i64 {
     }
     var d = 0;
     while (t != 5 && t != 12) {
-        if (d == 0) { if (t == 31 || t == 14) { return 0; } }
+        if (d == 0) { if (t == 31 || t == 14 || _gai_open(S, GTI(S), t) == 1) { return 0; } }
         if (t == 10 || t == 13) { d = d + 1; }   # 6.7.4: an if-expression element's braces
         if (t == 11 || t == 14) { d = d - 1; }
         STI(S, GTI(S) + 1);
@@ -140,7 +148,11 @@ fn _gai_walk(S, cap, bare): i64 {
     var n = 0;
     while (PEEKT(S) != 14) {
         var t = PEEKT(S);
-        if (t == 5 || t == 12) { ERR_EXPECT(S, 14); return n; }
+        if (_gai_open(S, GTI(S), t) == 1) {
+            if (_panic == 0) { _pair_sync_ti = GTI(S) - 1; }   # the list ends here: the next declaration's error is its own
+            ERR_EXPECT(S, 14);
+            return n;
+        }
         if (n == cap) { _gai_cap_err(S, cap, bare); }
         _gai_skip(S, 0);
         n = n + 1;
@@ -218,13 +230,16 @@ fn _gai_replay(S, gi, noff, gsup, sti): i64 {
     if ((gsup & 1) != 0) { vi = 0 - 1; }
     var seed = 0;
     if (vi >= 0) { seed = _gai_seed(S, gi, vi, noff); }
-    _gai_eval(S, vi, ann, seed);
+    if (_gai_eval(S, vi, ann, seed) == 1) {   # no `}`: said by the walk
+        if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
+        return 0;
+    }
     _expect_step(S, 5);
     return 0;
 }
 
 # Evaluate `{ e, e, .. }` (cursor on `{`, left past `}`) into slot `vi`'s blob (vi < 0: errors
-# only; `seed` a new blob's first word, _gai_blob). The walk has reported the shape; this reports the values.
+# only; `seed` a new blob's first word, _gai_blob). The walk has reported the shape; this reports the values. 1 = no `}`.
 fn _gai_eval(S, vi, ann, seed): i64 {
     var k = _gai_kind(S, ann);
     var eb = _gai_w;
@@ -237,8 +252,8 @@ fn _gai_eval(S, vi, ann, seed): i64 {
     var off = 0;
     while (PEEKT(S) != 14) {
         var t = PEEKT(S);
-        if (t == 5 || t == 12) { return 0; }
         var ti = GTI(S);
+        if (_gai_open(S, ti, t) == 1) { return 1; }
         if (k > 0) { _gai_one(S, b, off, eb, k, ti); }
         STI(S, ti);
         _gai_skip(S, 1);
@@ -348,7 +363,7 @@ fn _gai_val(S, ti, k, eb): i64 {
     STI(S, sv);
     if (_ce_err == 1) { _panic = 0; _gai_ok = 2; return 0; }
     var et = TOKTYP(S, e);
-    if (et == 5 || et == 12) { _gai_ok = 2; return 0; }   # 6.8.2: the list has no `}`: said by `_gai_walk`
+    if (_gai_open(S, e, et) == 1) { _gai_ok = 2; return 0; }   # 6.8.2: the list has no `}`: said by `_gai_walk`
     if (et != 31) { if (et != 14) { _gai_ok = 0; return 0; } }
     if (kk == 2) { _gai_ok = 0; return 0; }
     if (_gai_isbool == 1) { if (kk != 3) { _gai_ok = 3; return 0; } }

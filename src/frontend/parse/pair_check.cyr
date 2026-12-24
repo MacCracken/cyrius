@@ -820,12 +820,14 @@ fn _refuse_in_sync(S): i64 {
     if (_panic == 0) { _pair_sync_ti = GTI(S); }
     return 0;
 }
-# 1 = the statement or declaration from token `before` to the cursor holds such a refusal and ended at its own `;` / `}`.
+# 1 = the statement or declaration from token `before` to the cursor holds such a refusal and ended at its own `;` / `}`,
+# or where the next one begins: a list with no `}` and no `;` (`_gai_open`).
 fn _ended_in_sync(S, before): i64 {
     if (_pair_sync_ti < before) { return 0; }
     if (_pair_sync_ti >= GTI(S)) { return 0; }
     var t = TOKTYP(S, GTI(S) - 1);
     if (t == 5 || t == 14) { return 1; }
+    if (_lx_br > 0) { return _br_end(S, GTI(S), PEEKT(S)); }
     return 0;
 }
 # PARSE_STMT's end with the latch set (the statement's first token `before`): skipped to the next
