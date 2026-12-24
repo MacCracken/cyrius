@@ -8,6 +8,7 @@
 # who does not exist answered 0 with the last user's hash in that buffer, and any of the three answered "your buffer is
 # too small" for a long record that was not the one asked for.
 # And a number past the range of an id wrapped: the user of the uid 18446744073709551616 was the answer for uid 0.
+# And grp_getgrouplist compared a member with the user asked for to the member's end, past the end of a shorter name.
 #
 # THE ROWS
 #   K  every target: the reader over a scratch file of this test's own: sizes round the first block's, the ceiling and
@@ -16,6 +17,8 @@
 #      does an outgrown block, and a block a reset gave back to the program is not touched
 #   R  every target: the lookups over text this test puts in the modules' slots: only the record found is copied
 #   I  every target: an id that is no id is a malformed line, and a day that is no day is "unset"
+#   M  Linux and macOS: a name that ends at a closed page is read to its end and no further, in a child of its own.
+#      Windows and cx close no page: not run there, by name
 #   N  Linux: the lookups themselves, over long files that a child mounts on /etc/passwd, /etc/group and /etc/shadow
 #      in a user and mount namespace of its own. Where the kernel gives no right to mount there (Ubuntu's AppArmor, a
 #      container, qemu-user) they are not run, by name
@@ -310,6 +313,54 @@ fn _iw_number_rows(): i64 {
     return 0;
 }
 
+# `s` copied so that its NUL is the last byte before a page no access is allowed to; 0 where no page can be closed. The
+# closed part is 64 KiB: a whole number of pages on every host.
+fn _iw_at_edge(s): i64 {
+    var m = mmap_anon(131072);
+    if (m == 0) { return 0; }
+    if (cyr_mprotect(m + 65536, 65536, PROT_NONE) != 0) { return 0; }
+    var n = strlen(s) + 1;
+    memcpy(m + 65536 - n, s, n);
+    return m + 65536 - n;
+}
+
+fn _iw_member_rows(): i64 {
+    test_group("M: a name is read to its end and no further");
+    var g: i64[4];
+    _iw_text(&_grp_slot, "alice:x:5:alice,alicia\nk:x:6:bob,al,zed\n");
+    assert_eq(grp_getgrouplist("al", 1000, &g, 4), 2, "M al is in one group");
+    assert_eq(g[1], 6, "M ...the one that lists al, not alice's");
+    assert_eq(grp_getgrouplist("alic", 1000, &g, 4), 1, "M alic is in none");
+    assert_eq(grp_getgrouplist("bob", 1000, &g, 4), 2, "M a first member is found");
+    assert_eq(grp_getgrouplist("zed", 1000, &g, 4), 2, "M a last member is found");
+    var u = _iw_at_edge("al");
+    if (u == 0) {
+        println("  not run: this target closes no page: a name at the end of its memory");
+    } else {
+        #ifndef CYRIUS_TARGET_AGNOS
+        _iw_text(&_pwd_slot, "alice:x:5:5:A:/a:/s\n");
+        _iw_text(&_shadow_slot, "alice:!:1::::::\n");
+        var pid = sys_fork();
+        if (pid == 0) {
+            var bad = 0;
+            if (grp_getgrouplist(u, 1000, &g, 4) != 2) { bad = 1; }
+            if (_iw_grn(u, 256) != 0) { bad = 2; }
+            if (_iw_pwn(u, 256) != 0) { bad = 3; }
+            if (_iw_sp(u, 256) != 0) { bad = 4; }
+            sys_exit(bad);
+        }
+        var st[8];
+        store64(&st, 0);
+        sys_waitpid(pid, &st, 0);
+        assert_eq(load32(&st), 0, "M four lookups of a name that ends at a closed page read no byte past it");
+        #endif
+    }
+    memset(&_shadow_slot, 0, 24);
+    memset(&_pwd_slot, 0, 24);
+    memset(&_grp_slot, 0, 24);
+    return 0;
+}
+
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 # Write the C string `s` to `path`. 0 on a full write, else -1.
@@ -458,6 +509,7 @@ _iw_reader_rows();
 _iw_drop_rows();
 _iw_record_rows();
 _iw_number_rows();
+_iw_member_rows();
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 _iw_mounted_rows();

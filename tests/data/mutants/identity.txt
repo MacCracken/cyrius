@@ -32,3 +32,5 @@ gid_range_not_checked lib/grp.cyr _grp_id_field "if (v > 4294967295) { return 0;
 uid_low_end_not_checked lib/pwd.cyr _pwd_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
 gid_low_end_not_checked lib/grp.cyr _grp_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
 day_range_not_checked lib/shadow.cyr _shadow_day_field "if (v > 2147483647) { return 0 - 1; }" => "" -> crossos/identity_files_whole.tcyr "I 2^32 is unset, not day 0"
+# 6.8.3: a compare stops at the first byte that differs (the mutant looks at the byte the field's length away as well).
+member_compare_runs_on lib/io.cyr _io_span_is "if (c == 0 || c != load8(p + i)) { return 0; }" => "if (c != load8(p + i) && load8(s + n) >= 0) { return 0; }" -> crossos/identity_files_whole.tcyr "M four lookups of a name that ends at a closed page read no byte past it"
