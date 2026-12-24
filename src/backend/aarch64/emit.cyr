@@ -2802,10 +2802,14 @@ fn EFLADDR_X8(S, lli): i64 {
 # byte inside it (a loop over the buffer reset its own counter and never ended),
 # and param 8192 was homed over the saved fp. A movk now carries bits 16..31.
 # CHANGELOG [6.6.20]
-fn _EFP_ADDR_X9(S, disp): i64 {
-    var abs = 0 - disp;
-    _EMOV_XN(S, 9, abs);                          # x9 = abs
-    EW(S, 0xCB0903A9);                            # sub x9, x29, x9
+# 6.8.2 — up to 4,095 bytes the distance is the `sub`'s own immediate, one word where there were two: the locals from
+# the 33rd slot to the 511th, which a fn with a few vectors reaches. CHANGELOG [6.8.2]
+fn _EFP_ADDR_X9(S, disp): i64 { return _EFP_ADDR(S, 9, 0 - disp); }
+# x<rd> = x29 - `abs`, x<rd> its own scratch.
+fn _EFP_ADDR(S, rd, abs): i64 {
+    if (abs <= 4095) { EW(S, 0xD10003A0 | (abs << 10) | rd); return 0; }   # sub xRD, x29, #abs
+    _EMOV_XN(S, rd, abs);                         # xRD = abs
+    EW(S, 0xCB0003A0 | (rd << 16) | rd);          # sub xRD, x29, xRD
     return 0;
 }
 
@@ -2847,9 +2851,7 @@ fn ESTORESTACKPARM(S, pidx, disp, pc): i64 {
     # disp out of range — compute dest addr in x10 (x9 holds value), str x9, [x10].
     # Past 64 KiB (param 8192 on) the movk carries bits 16..31: a lone movz homed param
     # 8192 over the saved fp. CHANGELOG [6.6.20]
-    var abs = 0 - disp;
-    _EMOV_XN(S, 10, abs);                         # x10 = abs
-    EW(S, 0xCB0A03AA);                            # sub x10, x29, x10
+    _EFP_ADDR(S, 10, 0 - disp);                   # x10 = x29 + disp
     EW(S, 0xF9000149);                            # str x9, [x10]
     return 0;
 }
@@ -4733,7 +4735,10 @@ fn _a64fr_imm(S, p, w, rd, rn, nslot): i64 {
         if (rd == 31) { return 0; }
         var imm = (w >> 10) & 0xFFF;
         if ((w & 0x400000) != 0) { imm = imm << 12; }
-        if ((w & 0x40000000) != 0) { return _a64fr_ref(0 - imm, 1, nslot); }
+        if ((w & 0x40000000) != 0) {
+            if (rd == 9) { return _a64fr_ref(0 - imm, 32, nslot); }   # a far slot's scratch: as `_a64fr_far`
+            return _a64fr_ref(0 - imm, 1, nslot);
+        }
         if (imm == 0) { return 0 - 1; }                                    # mov xD, x29
         return 0;                                                          # a stack parameter's address
     }
@@ -4744,16 +4749,17 @@ fn _a64fr_imm(S, p, w, rd, rn, nslot): i64 {
     return 0;
 }
 # A register-form word naming x29 at `p`: `sub xD, x29, xM` right after the movz / movk that put a constant in xM (a
-# local past the reach of an unscaled offset, `_EFP_ADDR_X9` and kin) is a reference to the 32 bytes there; any other
-# is -1.
+# local past the reach of an unscaled offset and of the `sub`'s immediate, `_EFP_ADDR`) is a reference to the 32 bytes
+# there; any other is -1.
 fn _a64fr_far(S, p, w, nslot): i64 {
     var k = _a64_far(w, p, _a64fr_lo);
     if (k < 0) { return 0 - 1; }
     return _a64fr_ref(0 - k, 32, nslot);
 }
-# The k of `sub xD, x29, xM`, the word `w` at `p`, from the movz / movk right before it (none read below `lo`), or -1:
-# another word, or xM made any other way.
+# The k of `sub xD, x29, #k` or of `sub xD, x29, xM`, the word `w` at `p`, xM's from the movz / movk right before it
+# (none read below `lo`), or -1: another word, or xM made any other way.
 fn _a64_far(w, p, lo): i64 {
+    if ((w & 0xFFC003E0) == 0xD10003A0) { return (w >> 10) & 0xFFF; }
     if ((w & 0xFFE0FFE0) != 0xCB0003A0) { return 0 - 1; }
     var m = (w >> 16) & 31;
     var v = 0;

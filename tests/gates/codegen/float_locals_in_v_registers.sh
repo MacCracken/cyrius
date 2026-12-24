@@ -41,7 +41,7 @@
 # copied in the replay, not read in place (2: the 1.25x line, 109 / 80).
 # mutant: landing_ignored src/backend/aarch64/emit.cyr _a64fr_tidy "if (q > lo) { if (_a64fr_landed(q) == 0) {" => "if (q > lo) { if (1 == 1) {" -> "(4) lnd"
 # mutant: call_unrecorded src/backend/aarch64/emit.cyr _a64fr_word "    if ((w & 0xFC000000) == 0x94000000) { vec_push(_frs_calls, p); return 0; }" => "    if ((w & 0xFC000000) == 0x94000000) { return 0; }" -> "(4) rc"
-# mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "        if ((w & 0x40000000) != 0) { return _a64fr_ref(0 - imm, 1, nslot); }" => "        if ((w & 0x40000000) != 0) { return 0; }" -> "(4) ad"
+# mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "            return _a64fr_ref(0 - imm, 1, nslot);" => "            return 0;" -> "(4) ad"
 # mutant: class_off src/backend/aarch64/emit.cyr EFREG_NREG "fn EFREG_NREG(S): i64 { return 16; }" => "fn EFREG_NREG(S): i64 { return 0; }" -> "(1) f64"
 # mutant: branch_unwalked src/backend/aarch64/emit.cyr _a64fr_dd "                vec_push(_a64fr_stk, tg);\n" => "                return 0;\n" -> "(1) f64"
 # mutant: op_rhs_copied_a64 src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (TOKTYP(S, rb) != 2) { return 0 - 1; }" => "    return 0 - 1;" -> "(2) opinl / f64"
