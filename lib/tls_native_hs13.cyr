@@ -3143,13 +3143,15 @@ fn _tn_ctx_stek(ctx): i64 {
 }
 
 # Seal `secret_in` (the resumption PSK) into a ticket blob under the
-# STEK: out = IV(12) ‖ tag(16) ‖ ciphertext. Returns the blob length.
+# STEK: out = IV(12) ‖ tag(16) ‖ ciphertext. Returns the blob length, or -1
+# when there is no entropy or the cipher refuses the length (6.8.3: it answered
+# 28 + the length, with no ciphertext and no tag written).
 fn _tn_ticket_seal(stek, secret_in, secret_in_len, out): i64 {
     var iv = out;
     if (_tn_rand_bytes(iv, TLS_TICKET_IV_LEN) != TLS_TICKET_IV_LEN) { return 0 - 1; }
     var tag = out + TLS_TICKET_IV_LEN;
     var ct = out + TLS_TICKET_OVERHEAD;
-    aes_gcm_encrypt(stek, iv, 0, 0, secret_in, secret_in_len, ct, tag);
+    if (aes_gcm_encrypt(stek, iv, 0, 0, secret_in, secret_in_len, ct, tag) != 0) { return 0 - 1; }
     return TLS_TICKET_OVERHEAD + secret_in_len;
 }
 

@@ -647,26 +647,29 @@ fn tls_native_aead_to_wire_12(aead_id, auth): i64 {
 # Both branches use sigil's AEAD primitives directly. The key,
 # iv (12 bytes), aad + len, and pt/ct + len are caller-supplied;
 # tag_out / tag input is exactly 16 bytes.
-# Return TLS_OK / TLS_ERR_CIPHER_NOT_SUPPORTED / TLS_ERR_DECRYPT.
+# Return TLS_OK / TLS_ERR_CIPHER_NOT_SUPPORTED / TLS_ERR_DECRYPT (decrypt) /
+# TLS_ERR_INVALID_PARAM, TLS_ERR_INTERNAL (encrypt).
 
-# Encrypt: writes ciphertext + 16-byte tag.
+# Encrypt: writes ciphertext + 16-byte tag. A negative length is TLS_ERR_INVALID_PARAM, and a length over the
+# cipher's own limit TLS_ERR_INTERNAL, both with nothing written. (Every refusal of the cipher was TLS_OK: the
+# caller sent, or kept, a ciphertext and a tag that nobody had made.) CHANGELOG [6.8.3]
 fn tls_native_aead_encrypt(cipher, key, iv12, aad, aad_len,
   pt, pt_len, ct_out, tag_out): i64 {
+    if (aad_len < 0 || pt_len < 0) { return TLS_ERR_INVALID_PARAM; }
+    var rc = 0;
     if (cipher == TLS_AES_256_GCM_SHA384) {
-        aes_gcm_encrypt(key, iv12, aad, aad_len, pt, pt_len, ct_out, tag_out);
-        return TLS_OK;
-    }
-    if (cipher == TLS_AES_128_GCM_SHA256) {
+        rc = aes_gcm_encrypt(key, iv12, aad, aad_len, pt, pt_len, ct_out, tag_out);
+    } elif (cipher == TLS_AES_128_GCM_SHA256) {
         # AES-128 = nr=10; aes_gcm_encrypt hardcodes nr=14 (AES-256) and would
         # run a 14-round schedule over a 16-byte key. See CHANGELOG [6.0.83].
-        aes_128_gcm_encrypt(key, iv12, aad, aad_len, pt, pt_len, ct_out, tag_out);
-        return TLS_OK;
+        rc = aes_128_gcm_encrypt(key, iv12, aad, aad_len, pt, pt_len, ct_out, tag_out);
+    } elif (cipher == TLS_CHACHA20_POLY1305_SHA256) {
+        rc = chacha20poly1305_encrypt(key, iv12, aad, aad_len, pt, pt_len, ct_out, tag_out);
+    } else {
+        return TLS_ERR_CIPHER_NOT_SUPPORTED;
     }
-    if (cipher == TLS_CHACHA20_POLY1305_SHA256) {
-        chacha20poly1305_encrypt(key, iv12, aad, aad_len, pt, pt_len, ct_out, tag_out);
-        return TLS_OK;
-    }
-    return TLS_ERR_CIPHER_NOT_SUPPORTED;
+    if (rc != 0) { return TLS_ERR_INTERNAL; }
+    return TLS_OK;
 }
 
 # Decrypt + verify: returns TLS_OK on tag-match, TLS_ERR_DECRYPT on

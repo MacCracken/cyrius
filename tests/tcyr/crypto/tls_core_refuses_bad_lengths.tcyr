@@ -6,6 +6,8 @@
 #     tls_native_psk_binder(psk, -1, ..) TLS_OK with a binder made of stack bytes; and
 #     tls_native_keysched_derive_handshake(ks, dhe, -1, ts) TLS_OK with three secrets derived from a block nothing
 #     had written: hkdf_extract's -1 was dropped.
+#   - tls_native_aead_encrypt answered TLS_OK for a length the cipher refused, ciphertext and tag untouched, on all
+#     three suites; _tn_ticket_seal the same.
 #   - a schedule whose allocator refused a block kept the secrets made before it readable.
 #   - a transcript on the other hash wrote 48 bytes into a 32-byte secret.
 # MUTANTS: tests/data/mutants/tls_core.txt.
@@ -211,5 +213,55 @@ test_group("the Handshake and Master phases: SHA-256");
 t_phases(TLS_HASH_SHA256, 32, TLS_HASH_SHA384);
 test_group("the Handshake and Master phases: SHA-384");
 t_phases(TLS_HASH_SHA384, 48, TLS_HASH_SHA256);
+
+# ---- the AEAD ----
+var x_key[32];
+var x_iv[16];
+var x_pt[64];
+var x_ct[64];
+var x_tag[16];
+var x_back[64];
+
+# Encrypt with these lengths over a patterned output: the answer when nothing was written, else 1.
+fn _cl_seal(cipher, aad_len, pt_len): i64 {
+    memset(&x_ct, 0xA5, 64);
+    memset(&x_tag, 0xA5, 16);
+    var rc = tls_native_aead_encrypt(cipher, &x_key, &x_iv, &x_pt, aad_len, &x_pt, pt_len, &x_ct, &x_tag);
+    if (_cl_all(&x_ct, 64, 0xA5) == 0) { return 1; }
+    if (_cl_all(&x_tag, 16, 0xA5) == 0) { return 1; }
+    return rc;
+}
+
+# The AEAD rows of one suite.
+fn t_aead(cipher, name): i64 {
+    println(name);
+    memset(&x_key, 7, 32);
+    memset(&x_iv, 9, 16);
+    memset(&x_pt, 11, 64);
+    assert_eq(_cl_seal(cipher, 13, 0 - 1), TLS_ERR_INVALID_PARAM,
+      "aead_encrypt, a negative plaintext length: TLS_ERR_INVALID_PARAM, nothing written");
+    assert_eq(_cl_seal(cipher, 0 - 1, 40), TLS_ERR_INVALID_PARAM,
+      "aead_encrypt, a negative aad length: TLS_ERR_INVALID_PARAM, nothing written");
+    assert_eq(_cl_seal(cipher, 13, 1 << 40), TLS_ERR_INTERNAL,
+      "aead_encrypt, more than the cipher takes: TLS_ERR_INTERNAL, nothing written");
+    assert_eq(tls_native_aead_encrypt(cipher, &x_key, &x_iv, &x_pt, 13, &x_pt, 40, &x_ct, &x_tag), TLS_OK,
+      "40 bytes are encrypted");
+    assert_eq(tls_native_aead_decrypt(cipher, &x_key, &x_iv, &x_pt, 13, &x_ct, 40, &x_tag, &x_back), TLS_OK,
+      "  their tag is good");
+    assert_eq(memeq(&x_back, &x_pt, 40), 1, "  and they come back");
+    return 0;
+}
+
+test_group("tls_native_aead_encrypt");
+t_aead(TLS_AES_128_GCM_SHA256, "  AES-128-GCM");
+t_aead(TLS_AES_256_GCM_SHA384, "  AES-256-GCM");
+t_aead(TLS_CHACHA20_POLY1305_SHA256, "  ChaCha20-Poly1305");
+assert_eq(_cl_seal(0x1399, 13, 40), TLS_ERR_CIPHER_NOT_SUPPORTED, "an unknown suite: TLS_ERR_CIPHER_NOT_SUPPORTED");
+
+test_group("_tn_ticket_seal");
+var tk[96];
+assert_eq(_tn_ticket_seal(&x_key, &x_pt, 0 - 1, &tk), 0 - 1, "a negative length: -1");
+assert_eq(_tn_ticket_seal(&x_key, &x_pt, 1 << 40, &tk), 0 - 1, "more than the cipher takes: -1");
+assert_eq(_tn_ticket_seal(&x_key, &x_pt, 48, &tk), 76, "a 48-byte secret: 28 bytes more");
 
 var r = assert_summary();
