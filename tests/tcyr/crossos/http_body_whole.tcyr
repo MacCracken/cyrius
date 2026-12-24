@@ -11,7 +11,8 @@
 #       the end of the connection when there is none; 1xx, 204 and 304 have no body whatever the header says. A signal
 #       during the read (W12) ends nothing; Windows has none, so the row is not there
 #   S   cut short: HTTP_ERROR and Err(HttpNetErr)
-#   L   the header itself: any case, blanks around the value; one that is no number, or two that differ, is a failure
+#   L   the header itself: any case, blanks around the value and before the colon; one that is no number, one that goes
+#       on in the next line, or two that differ, is a failure
 #   B   the 64 KiB buffer: a response of exactly 65,536 bytes fits; one byte more is HTTP_ERROR and Err(HttpOther)
 # agnos and cx have no listener here: skipped by name.
 #
@@ -329,6 +330,10 @@ fn _hb_rows(): i64 {
         0, HB_CLOSE, HttpNetErr, "L10 a value continued on the next line");
     _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551621\r\n\r\nhello",
         0, HB_CLOSE, HttpOther, "L11 2^64 + 5 is not 5");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length : 5\r\n\r\nhello",
+        "hello", 0, HB_HOLD, 200, "L12 a blank before the colon");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\t5\r\n\r\nhello",
+        0, HB_CLOSE, HttpNetErr, "L13 a value continued after a tab");
 
     test_group("B: the 64 KiB buffer");
     # "HTTP/1.1 200 OK\r\nContent-Length: 65494\r\n\r\n" is 42 bytes, the one with none 19.

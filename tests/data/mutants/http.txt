@@ -6,7 +6,7 @@
 # body a 204 or a 1xx does not have, H5 takes a failed read for the end of the response. H6 and H7 are the byte past the
 # 64 KiB buffer, H8 the length that says at once it will not fit. H9 to H13 are the header's own rules. H14 misses a
 # blank line that two reads split, H15 a signal, H16 counts the bytes sent past Content-Length. H17 starts a wait over
-# after each signal.
+# after each signal. H18 knows no blank before the colon, H19 no continued line that starts with a tab.
 # ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 
@@ -27,3 +27,5 @@ H14 lib/http.cyr _http_read_whole "var from = total - 3;" => "var from = total;"
 H15 lib/http.cyr _http_read_whole "if (rd_r == 4) { continue; }" => "" -> crossos/http_body_whole.tcyr "W12 a signal between the two halves of the body"
 H16 lib/http.cyr _http_read_whole "if (whole >= 0 && total >= whole) { return whole; }" => "if (whole >= 0 && total >= whole) { return total; }" -> crossos/http_body_whole.tcyr "W5 more bytes than Content-Length: its length is the answer"
 H17 lib/http.cyr _http_wait "var r = _net_wait_ms(fd, want_write, ms);" => "var r = 0 - 4;\n    while (r == 0 - 4) { r = fd_wait_ready(fd, want_write, ms); }" -> crossos/http_get_deadlines.tcyr "… the idle bound ended it while the signals still came"
+H18 lib/http.cyr _http_content_length "            while (p < len && (r[p] == 32 || r[p] == 9)) { p += 1; }\n            if (p < len && r[p] == 58) {" => "            if (p < len && r[p] == 58) {" -> crossos/http_body_whole.tcyr "L12 a blank before the colon"
+H19 lib/http.cyr _http_content_length "if (p + 1 < len && (r[p + 1] == 32 || r[p + 1] == 9)) { return 0 - 2; }" => "if (p + 1 < len && r[p + 1] == 32) { return 0 - 2; }" -> crossos/http_body_whole.tcyr "L13 a value continued after a tab"
