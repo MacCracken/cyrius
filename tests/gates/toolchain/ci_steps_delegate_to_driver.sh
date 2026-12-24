@@ -55,6 +55,7 @@
 #      runs `cyrius_check cli-cross`)
 # mutant: rv_corpus_narrowed .github/workflows/ci.yml - "        run: sh scripts/qemu-corpus.sh riscv64\n" => "        run: sh scripts/qemu-corpus.sh riscv64 crossos\n" -> "axis 4: no ci.yml step runs"
 # mutant: rv_run_into_tee .github/workflows/ci.yml - "run --riscv64 src/main.cyr > run.out\n          cat run.out\n" => "run --riscv64 src/main.cyr | tee run.out\n" -> "axis 6: ci.yml"
+# mutant: rv_no_llvm_mc .github/workflows/ci.yml - "qemu-user qemu-user-binfmt llvm\n" => "qemu-user qemu-user-binfmt\n" -> "axis 7: job 'riscv64'"
 # mutant: rv_corpus_floor_literal scripts/qemu-corpus.sh - "floor=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)" => "floor=900" -> "axis 4: scripts/qemu-corpus.sh does not read"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -272,6 +273,21 @@ grep -E '\|&?[[:space:]]*(sudo[[:space:]]+)?tee([[:space:]]|$)' "$D/all.tsv" > "
 while IFS="$(printf '\t')" read -r wf job on step line; do
     _fail "axis 6: $wf job '$job' step '$step' pipes into tee, and the step's shell has no pipefail — write the file, then cat it: $line"
 done < "$D/tee"
+
+# ── axis 7: a job installs what the gates it runs skip without ───────────────────────────
+# A gate that cannot run a leg exits 77 (6.8.2), and in a CI step that is red: riscv64_core.sh without llvm-mc.
+NG=0
+awk -F'\t' '$4 ~ /^sh tests\/gates\/[^ ]+\.sh$/ { print $1 "\t" $4 }' "$D/ci.tsv" > "$D/gsteps"
+while IFS="$(printf '\t')" read -r job cmd; do
+    g=${cmd#sh }; NG=$((NG + 1))
+    [ -f "$ROOT/$g" ] || { _fail "axis 7: job '$job' runs $g, which is not there"; continue; }
+    pk=" $(awk -F'\t' -v j="$job" '$1 == j && $4 ~ /ci-apt-install\.sh/ { sub(/.*ci-apt-install\.sh/, "", $4); print $4 }' "$D/ci.tsv" | tr '\n' ' ') "
+    for t in $(grep -v '^[[:space:]]*#' "$ROOT/$g" | grep -oE 'command -v (llvm-[a-z]+|qemu-(aarch64|riscv64)|wine)' | sed 's/^command -v //' | sort -u); do
+        case $t in llvm-*) need=llvm ;; qemu-*) need=qemu-user ;; *) need=$t ;; esac
+        case "$pk" in *" $need "*) ;; *) _fail "axis 7: job '$job' runs $g, which skips a leg without $t, and installs no $need" ;; esac
+    done
+done < "$D/gsteps"
+[ "$NG" -ge 6 ] || _fail "axis 7: found $NG ci.yml step(s) that run a shell gate (floor 6) — the reader is blind"
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

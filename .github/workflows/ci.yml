@@ -539,11 +539,12 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned 2026-10-07, latest stable)
-      - name: Install qemu-user
+      - name: Install qemu-user and llvm-mc
         timeout-minutes: 8   # a dead mirror is a red step, never the 6h default
         # HTTPS mirrors only, bounded: see scripts/ci-apt-install.sh. qemu-user-binfmt names qemu to the kernel, so a
-        # riscv64 program can start another one: the corpus below needs it (scripts/qemu-corpus.sh).
-        run: sh scripts/ci-apt-install.sh qemu-user qemu-user-binfmt
+        # riscv64 program can start another one: the corpus below needs it (scripts/qemu-corpus.sh). llvm has the llvm-mc
+        # with which the core gate assembles its table again: without it that gate exits 77, which is red here.
+        run: sh scripts/ci-apt-install.sh qemu-user qemu-user-binfmt llvm
       - name: Setup compilers
         run: |
           chmod +x build/cycc
