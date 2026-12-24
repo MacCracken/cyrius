@@ -145,6 +145,7 @@ fi
 chmod +x "$D/cli_x86"
 # The other Linux hosts' CLIs, run under qemu: <arch>:<the fork that writes for it from x86_64>:<the fork the host runs>
 EMU=""
+# driver-names: the forks of the two other Linux hosts, not every driver
 for h in aarch64:main_aarch64.cyr:main_aarch64_native.cyr riscv64:main_riscv64.cyr:main_riscv64.cyr; do
   a=${h%%:*}; x=${h#*:}; x=${x%%:*}
   if ! command -v "qemu-$a" >/dev/null 2>&1; then
@@ -206,10 +207,12 @@ runcap() {  # $1 = label, $2 = workspace, $3 = "" for native or "qemu-aarch64", 
 # _self_host_src() passes axis 2 and breaks every ARM / macOS / riscv64 project, a far bigger
 # blast radius than the bug.
 metered() { sed -n 's/^ *fn_table: *\([0-9]*\) .*/\1/p' "$D/$1.out" | head -1; }
+# driver-names: a made-up checkout with the fork of each Linux host
 mkws "$D/both" main.cyr:2 main_aarch64_native.cyr:9 main_riscv64.cyr:6
 mkws "$D/only_main" main.cyr:2
 W_MAIN=$(want_fns "$D/both/src/main.cyr")
 
+# driver-names: the forks of the two other Linux hosts, not every driver
 for h in aarch64:main_aarch64.cyr:main_aarch64_native.cyr riscv64:main_riscv64.cyr:main_riscv64.cyr; do
   a=${h%%:*}; n=${h##*:}
   mkws "$D/only_$a" "$n:3"

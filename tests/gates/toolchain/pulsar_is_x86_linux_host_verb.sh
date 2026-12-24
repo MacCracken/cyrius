@@ -127,6 +127,7 @@ fi
 chmod +x "$D/cli_x86"
 # <arch>:<the fork that writes for it from x86_64>:<the fork its host runs>
 EMU=""
+# driver-names: the forks of the two other Linux hosts, not every driver
 for h in aarch64:main_aarch64.cyr:main_aarch64_native.cyr riscv64:main_riscv64.cyr:main_riscv64.cyr; do
   a=${h%%:*}; x=${h#*:}; x=${x%%:*}
   if ! command -v "qemu-$a" >/dev/null 2>&1; then

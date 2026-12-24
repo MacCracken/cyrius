@@ -203,6 +203,7 @@ build() {   # build OUT ENV... < SRC — fails the gate by name if the result is
     fi
 }
 CC_USE="$CC"; build "$T/lin/cyrius" X=1 < cbt/cyrius.cyr; chmod +x "$T/lin/cyrius"
+# driver-names: the compilers the CLIs of this gate run (Windows, aarch64 and riscv64 Linux), each built its own way
 CC_USE="$CC"; build "$T/cc_win" X=1 < src/main_win.cyr; chmod +x "$T/cc_win"
 CC_USE="$CC"; build "$T/cc_x" X=1 < src/main_aarch64.cyr; chmod +x "$T/cc_x"
 CC_USE="$T/cc_win"; build "$T/cyrius.exe" X=1 < cbt/cyrius.cyr

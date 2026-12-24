@@ -52,6 +52,7 @@ unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DEFINES CYRIUS_DCE CYRI
 export HOME="$T/home" CYRIUS_HOME="$T/home/.cyrius" CYRIUS_RESOLVED=1 CYRIUS_TEST_TIMEOUT=60
 
 mkdir -p "$T/cc" "$T/bin" "$T/bare" "$T/home" "$T/w"
+# driver-names: the compilers of the three Linux architectures this CLI builds for
 for d in main main_aarch64 main_riscv64; do
     drv_cc $d "$T/cc" || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
 done
