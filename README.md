@@ -247,7 +247,7 @@ networking (sovereign native TLS 1.3, HTTP/2, WebSockets), crypto, Unicode
 
 The twelve folded sibling libraries, at the versions `lib/` carries
 (each file's `# Version:` header): sakshi 2.7.3 (tracing) · patra 1.17.6
-(storage) · sigil 3.16.0 (security / crypto) · vani 1.3.3 (audio) ·
+(storage) · sigil 3.16.0 (security / crypto) · vani 1.3.4 (audio) ·
 yukti 2.5.3 (hardware) · sankoch 2.10.4 (compression) · sandhi 1.14.11
 (HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.4 (regex) · mabda 4.5.6
 (GPU / compute) · bayan 1.11.8 (data formats + big-int) and its second
