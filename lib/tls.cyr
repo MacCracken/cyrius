@@ -699,6 +699,7 @@ fn tls_set_alpn(handle, protos, protos_len): i64 {
     #ifndef CYRIUS_TLS_LIBSSL
     if (_tls_handle_native(handle) == 1) { return tls_native_set_alpn(handle, protos, protos_len); }
     #endif
+    if (protos_len < 0) { return 0 - 1; }              # an unsigned int to OpenSSL: it read past `protos` (6.8.3)
     if (_fn_SSL_CTX_set_alpn_protos == 0) { return 0 - 1; }
     if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }
     return fncall3(_fn_SSL_CTX_set_alpn_protos, handle, protos, protos_len);
@@ -2195,6 +2196,7 @@ fn tls_ctx_set_max_early_data(handle, max): i64 {
 # the symbol via tls_supports_early_data() before attempting).
 fn tls_write_early_data(ctx, buf, len): i64 {
     if (ctx == 0) { return 0 - 1; }
+    if (len < 0) { return 0 - 1; }                     # a size_t to OpenSSL (6.8.3)
     if (_tls_shim_native(ctx) == 1) { return 0 - 1; }  # a native ctx (6.6.16; per ctx since 6.6.17)
     if (_fn_SSL_write_early_data == 0) { return 0 - 1; }
     if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }
@@ -2215,6 +2217,7 @@ fn tls_write_early_data(ctx, buf, len): i64 {
 #   -1        — error or library missing the symbol
 fn tls_read_early_data(ctx, buf, maxlen): i64 {
     if (ctx == 0) { return 0 - 1; }
+    if (maxlen < 0) { return 0 - 1; }                  # a size_t to OpenSSL: no bound on `buf` at all (6.8.3)
     if (_tls_shim_native(ctx) == 1) { return 0 - 1; }  # a native ctx (6.6.16; per ctx since 6.6.17)
     if (_fn_SSL_read_early_data == 0) { return 0 - 1; }
     if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }

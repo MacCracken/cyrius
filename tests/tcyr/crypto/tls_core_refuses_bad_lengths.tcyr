@@ -328,7 +328,7 @@ assert_eq(tls_native_get_last_error(nx), 0, "none of them failed the connection"
 
 # ---- the libssl verbs, over SSL_* functions of our own ----
 const CL_GIB = 0x40000000;
-var s_calls = 0;           # SSL_read / SSL_write calls
+var s_calls = 0;           # SSL_read / SSL_write / early-data / ALPN calls
 var s_total = 0;           # bytes asked for, over the calls
 var s_bad = 0;             # calls whose C int was not 1 .. 1 GiB, or whose buffer did not follow the last one's
 var s_next = 0;            # where the next write's buffer should start (0 = anywhere)
@@ -365,6 +365,12 @@ fn _cl_SSL_read(ssl, buf, n): i64 {
     return s_give;
 }
 fn _cl_SSL_get_error(ssl, r): i64 { return s_err; }
+fn _cl_early(ssl, buf, n, out): i64 {
+    s_calls = s_calls + 1;
+    store64(out, n);
+    return 1;
+}
+fn _cl_alpn(handle, protos, n): i64 { s_calls = s_calls + 1; return 0; }
 
 var sh = alloc(_TLS_LIBSSL_SHIM_LEN);
 fn _cl_shim(fail, err): i64 {
@@ -410,5 +416,20 @@ _cl_shim(3, 5);                                              # SSL_ERROR_SYSCALL
 assert_eq(tls_write(sh, &x_pt, 0x100000005), TLS_ERR_IO, "one whose socket fails after 2 GiB went: TLS_ERR_IO");
 assert_eq(_cl_sticky(), TLS_ERR_IO, "  and the connection is over");
 assert_eq(tls_read(sh, &x_back, 0), TLS_ERR_IO, "  a read of 0 bytes says so too");
+
+test_group("the other libssl verbs that take a length");
+_cl_shim(0, 1);
+_fn_SSL_write_early_data = &_cl_early;
+_fn_SSL_read_early_data = &_cl_early;
+_fn_SSL_CTX_set_alpn_protos = &_cl_alpn;
+var hd = alloc(TLS_CTX_LEN);                                 # stands in for an SSL_CTX: no native tag in it
+memset(hd, 0, TLS_CTX_LEN);
+assert_eq(tls_write_early_data(sh, &x_pt, 0 - 1), 0 - 1, "tls_write_early_data of -1: -1");
+assert_eq(tls_read_early_data(sh, &x_back, 0 - 1), 0 - 1, "tls_read_early_data of -1: -1");
+assert_eq(tls_set_alpn(hd, "\x02h2", 0 - 1), 0 - 1, "tls_set_alpn of -1: -1");
+assert_eq(s_calls, 0, "libssl was asked nothing");
+assert_eq(tls_write_early_data(sh, &x_pt, 9), 9, "tls_write_early_data of 9: 9");
+assert_eq(tls_read_early_data(sh, &x_back, 9), 9, "tls_read_early_data of 9: 9");
+assert_eq(tls_set_alpn(hd, "\x02h2", 3), 0, "tls_set_alpn of 3: 0");
 
 var r = assert_summary();

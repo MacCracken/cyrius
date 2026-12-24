@@ -25,3 +25,6 @@ write_blocked_part_lost lib/tls.cyr tls_write "        if (sw == TLS_ERR_WOULD_B
 write_same_bytes_again lib/tls.cyr tls_write "buf + done, ask)" => "buf, ask)" -> crypto/tls_core_refuses_bad_lengths.tcyr "  each of 1 byte to 1 GiB, from where the last one ended"
 read_length lib/tls.cyr tls_read "    if (maxlen <= 0) {" => "    if (maxlen < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl, tls_read of 0: TLS_ERR_INVALID_PARAM"
 read_whole_length lib/tls.cyr tls_read "    if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  asked for 1 GiB"
+early_write_length lib/tls.cyr tls_write_early_data "if (len < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl was asked nothing"
+early_read_length lib/tls.cyr tls_read_early_data "if (maxlen < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl was asked nothing"
+alpn_length lib/tls.cyr tls_set_alpn "if (protos_len < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "tls_set_alpn of -1: -1"
