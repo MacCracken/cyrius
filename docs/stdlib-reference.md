@@ -1772,7 +1772,7 @@ SHA-1 message digest (FIPS 180-4). WARNING: SHA-1 is NOT collision-resistant (pr
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated); -1 for a negative len (digest untouched); allocates nothing (6.7.19) |
+| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated); -1 for a negative len (digest untouched); allocates nothing (6.7.19) and leaves nothing of the message on the stack (6.8.3) |
 
 ### keccak.cyr (v5.4.15)
 
@@ -1780,8 +1780,10 @@ Keccak-f[1600] permutation and SHAKE-128 / SHAKE-256 extendable-output functions
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `shake128` | `shake128(msg, msglen, out, outlen) → 0` | XOF with rate 168 bytes; writes outlen bytes to out |
-| `shake256` | `shake256(msg, msglen, out, outlen) → 0` | XOF with rate 136 bytes; writes outlen bytes to out |
+| `shake128` | `shake128(msg, msglen, out, outlen) → 0/-1` | XOF with rate 168 bytes; writes outlen bytes to out; -1, and nothing written, for a negative length (6.8.3) |
+| `shake256` | `shake256(msg, msglen, out, outlen) → 0/-1` | The same with rate 136 bytes |
+
+Neither leaves anything of the message on the stack (6.8.3); a caller that hashes a secret clears its own copy and the output.
 
 ### ct.cyr (v5.9.18)
 

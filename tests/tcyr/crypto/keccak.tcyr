@@ -13,6 +13,7 @@ include "lib/fmt.cyr"
 include "lib/vec.cyr"
 include "lib/keccak.cyr"
 include "lib/assert.cyr"
+include "tests/fixtures/dead_stack.cyr"
 
 alloc_init();
 
@@ -158,5 +159,43 @@ assert_eq(bytes_eq_hex(ch, 64,
     "b06446e8e77d14f24edce7e9fda2ce4b71841527579214a81c0dc73852357a43" +
     "d77a6df02547b0ed9f21c25857d42f0d51a296fa13c612ad7b69845aa1e12c32"),
   1, "SHAKE256 over every length 0 .. 400");
+
+# ── 6.8.3: a negative length is refused, and nothing is written ──
+# The bytes to hash or to write were counted from it: a message of -1 bytes put the pad in front of the state, and
+# the call faulted. CHANGELOG [6.8.3]
+test_group("a negative length is refused");
+var nout = alloc(64);
+memset(nout, 0x5A, 64);
+assert_eq(shake256("abc", 3, nout, 0 - 1), 0 - 1, "shake256 of -1 bytes of output");
+assert_eq(shake128("abc", 3, nout, 0 - 1), 0 - 1, "shake128 of -1 bytes of output");
+assert_eq(shake256("abc", 0 - 1, nout, 32), 0 - 1, "shake256 of a message of -1 bytes");
+assert_eq(shake128("abc", 0 - 1, nout, 32), 0 - 1, "shake128 of a message of -1 bytes");
+assert_eq(shake256("abc", 0 - 0x7FFFFFFFFFFFFFFF - 1, nout, 32), 0 - 1, "shake256 of a message of -2^63 bytes");
+var nsame = 1;
+var ni = 0;
+while (ni < 64) { if (load8(nout + ni) != 0x5A) { nsame = 0; } ni = ni + 1; }
+assert_eq(nsame, 1, "... and none of them wrote a byte of output");
+assert_eq(shake256("abc", 3, nout, 0), 0, "0 bytes of output is no error");
+assert_eq(load8(nout), 0x5A, "... and writes none");
+
+# ── 6.8.3: nothing of the message is left on the stack ──
+# The 200-byte state stayed there, and the permutation can be run backwards from it, to the message when that was one
+# block; and the permutation's own frame kept five lanes of its last round. CHANGELOG [6.8.3]
+var ds_a = alloc(400);
+var ds_b = alloc(400);
+var ds_i = 0;
+while (ds_i < 400) { store8(ds_a + ds_i, ds_i * 7 + 3); store8(ds_b + ds_i, ds_i * 5 + 200); ds_i = ds_i + 1; }
+var ds_out = alloc(400);
+fn _left_256(m): i64 { shake256(m, 40, ds_out, 32); return 0; }
+fn _left_256_long(m): i64 { shake256(m, 400, ds_out, 300); return 0; }
+fn _left_128(m): i64 { shake128(m, 40, ds_out, 32); return 0; }
+fn _left_128_long(m): i64 { shake128(m, 400, ds_out, 400); return 0; }
+fn _left_copies(m): i64 { var t[64]; memcpy(&t, m, 40); return load8(&t) & 0; }
+test_group("nothing of the message is left on the stack");
+assert_gte(dead_stack_differs(&_left_copies, ds_a, ds_b, 400), 32, "control: a plain local copy of 40 bytes is seen");
+assert_eq(dead_stack_differs(&_left_256, ds_a, ds_b, 400), 0, "shake256, one block");
+assert_eq(dead_stack_differs(&_left_256_long, ds_a, ds_b, 400), 0, "shake256, three blocks in and three out");
+assert_eq(dead_stack_differs(&_left_128, ds_a, ds_b, 400), 0, "shake128, one block");
+assert_eq(dead_stack_differs(&_left_128_long, ds_a, ds_b, 400), 0, "shake128, three blocks in and three out");
 
 var r = assert_summary();

@@ -6,6 +6,7 @@ include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/sha1.cyr"
 include "lib/assert.cyr"
+include "tests/fixtures/dead_stack.cyr"
 
 alloc_init();
 
@@ -130,5 +131,21 @@ assert_eq(alloc_used() - hb, 0, "sha1 keeps no heap (it kept len + 9..72 + 640 b
 store8(digest, 0x5A);
 assert_eq(sha1("abc", 0 - 1, digest), 0 - 1, "sha1(len -1) returns -1");
 assert_eq(load8(digest), 0x5A, "... and leaves the digest untouched");
+
+# 6.8.3: nothing of the message is left on the stack. Its last block stayed there as it was, in the padded tail and in
+# the schedule, with the hash words of the last round. CHANGELOG [6.8.3]
+var ds_a = alloc(200);
+var ds_b = alloc(200);
+var ds_i = 0;
+while (ds_i < 200) { store8(ds_a + ds_i, ds_i * 7 + 3); store8(ds_b + ds_i, ds_i * 5 + 200); ds_i = ds_i + 1; }
+fn _left_short(m): i64 { sha1(m, 20, digest); return 0; }
+fn _left_two(m): i64 { sha1(m, 60, digest); return 0; }
+fn _left_long(m): i64 { sha1(m, 200, digest); return 0; }
+fn _left_copies(m): i64 { var t[64]; memcpy(&t, m, 40); return load8(&t) & 0; }
+test_group("sha1 6.8.3 — nothing of the message is left on the stack");
+assert_gte(dead_stack_differs(&_left_copies, ds_a, ds_b, 200), 32, "control: a plain local copy of 40 bytes is seen");
+assert_eq(dead_stack_differs(&_left_short, ds_a, ds_b, 200), 0, "sha1 of 20 bytes, one block");
+assert_eq(dead_stack_differs(&_left_two, ds_a, ds_b, 200), 0, "sha1 of 60 bytes, two padding blocks");
+assert_eq(dead_stack_differs(&_left_long, ds_a, ds_b, 200), 0, "sha1 of 200 bytes, whole blocks and a tail");
 
 var r = assert_summary();
