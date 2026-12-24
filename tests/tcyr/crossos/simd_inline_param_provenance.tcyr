@@ -163,6 +163,8 @@ fn early(c, a: f64v2): f64v2 { var r: f64v2; f64v_add(&r, &a, &a, 2); if (c == 1
 #inline
 fn itself(a: f64v2): f64v2 { return a; }
 #inline
+fn itself4(a: f64v4): f64v4 { return a; }
+#inline
 fn second_of(a: f64v2, b: f64v2): f64v2 { return b; }
 #inline
 fn three(a: f64v2, b: f64v2, c: f64v2): f64v2 {
@@ -470,6 +472,9 @@ fn main(): i64 {
     assert_eq(is2(&t, 6, 8), 1, "the result returned late");
     t = itself(two);
     assert_eq(is2(&t, 3, 4), 1, "the parameter returned");
+    tq = itself4(n);
+    assert_eq(is2(&tq, 10, 20), 1, "32 bytes returned, the first two lanes");
+    assert_eq(is2(&tq + 16, 30, 40), 1, "and the last two");
     t = second_of(one, two);
     assert_eq(is2(&t, 3, 4), 1, "the second returned, the first unread");
     t = three(two, one, two);

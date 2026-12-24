@@ -42,6 +42,7 @@
 # mutant: address_unread src/backend/aarch64/emit.cyr _a64_names_w "if ((w & 0x7FC00000) == 0x51000000) { return _a64_addr_names(q, e, w & 31, 0 - ((w >> 10) & 0xFFF), disp, nb); }\n        return 1;" => "return 0;" -> "(8)"
 # mutant: far_address_unread src/backend/aarch64/emit.cyr _a64_names_w "if (k < 0) { return 1; }" => "return 0;" -> "(8)"
 # mutant: held_read_unseen src/backend/aarch64/emit.cyr EFLLOAD_F64V2_PAIR "    _prov_read(idx);   # first" => "    # first" -> "(8)"
+# mutant: held_read_unseen_32 src/backend/aarch64/emit.cyr EFLLOAD_F64V4_PAIR "    _prov_read(idx);   # first, as above\n" => "" -> "(8)"
 # mutant: lane_width src/backend/aarch64/emit.cyr EVLANE_LD "if (w == 2) { sz = 1; }" => "if (w == 2) { sz = 2; }" -> "(8)"
 # mutant: copy_through_v0 src/backend/aarch64/emit.cyr EVEC_ARG "if (_vr_live(S) == 0) { return 0; }" => "return 0;" -> "(10) acc:"
 # mutant: far_copy_unknown src/backend/aarch64/emit.cyr _vr_keeps "    if ((w & 0xFFC003FF) == 0xD10003A9 || w == 0xCB0903A9) { return 1; }" => "" -> "(10) acc_far:"
@@ -73,7 +74,7 @@ command -v llvm-objdump > /dev/null 2>&1 || { echo "FAIL: $G: llvm-objdump is no
 chmod +x "$T/cca"
 ROW=tests/tcyr/crossos/simd_inline_param_provenance.tcyr
 N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$ROW") || true
-[ "$N" -ge 82 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 82) - rows were lost"; exit 1; }
+[ "$N" -ge 84 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 84) - rows were lost"; exit 1; }
 
 # comp <name>: $T/<name>.cyr for aarch64, with its symbols. The float register class is off: the rows are about the frame.
 comp() { CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_SYMS="$T/$1.syms" "$T/cca" < "$T/$1.cyr" > "$T/$1" 2> "$T/$1.err" && [ -s "$T/$1" ]; }
