@@ -27,7 +27,8 @@
 #      an included file whose entry closed an #else block first (a level's bit from PP_PASS must not reach
 #      PP_IFDEF_PASS) — compile silently with the arm the directives select.
 #   F  the forks share the preprocessor: the cross compilers built from this tree (aarch64, cx, PE) refuse the issue's
-#      else2.cyr at 6:1 and compile a valid chain.
+#      else2.cyr at 6:1 and compile a valid chain. What a fork writes is not run: where binfmt_misc hands a PE to
+#      wine, `./a.bin` ran it in the user's ~/.wine. CHANGELOG [6.8.2]
 #   S  the shared handler's level stack stays the preprocessor's: an included file that leaves a level unclosed (its
 #      error does not stop the compile) must not move the parser's module scope — the entry's `struct` after a
 #      statement is "must come before the first top-level statement (line 3)", not "not inside a block". The stack's
@@ -47,6 +48,7 @@
 #   M3 `_pp_else_after` never sets the bit   -> the same 40 rows as M1
 #   the parent (85138ea8e's cycc)            -> the same 40 rows (rc 0, no diagnostic)
 #   M4 the level stack's globals named `_pp_depth` / `_pp_skip` again (d4307e981's src/ and cycc) -> S1, S2 RED
+# mutant: fork_program_run tests/gates/frontend/pp_else_after_else.sh run_cc " && [ $# -lt 3 ]; then" => "; then" -> "fork: its program was run here"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$ROOT/tests/gates/drivers.inc"
@@ -63,14 +65,16 @@ pass=0; fail=0
 ok()  { printf '  ok: %s\n' "$1"; pass=$((pass+1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail+1)); }
 
-# Compile <dir>/<entry> with compiler $3 (default $CC) from <dir>; sets rc, got (the exit, `-` when no binary), and
-# diag (the stderr lines that are diagnostics).
+# Compile <dir>/<entry> with compiler $3 (default $CC) from <dir>; sets rc, got (the exit; `-` when there is no binary,
+# or a compiler was named: a fork's program is another system's), and diag (the stderr lines that are diagnostics).
 run_cc() {
     _cc=${3:-$CC}
     rm -f "$1/a.bin"
     rc=0; ( cd "$1" && "$_cc" < "$2" > a.bin 2> a.err ) || rc=$?
     got=-
-    if [ "$rc" -eq 0 ] && [ -s "$1/a.bin" ]; then chmod +x "$1/a.bin"; got=0; "$1/a.bin" > /dev/null 2>&1 || got=$?; fi
+    if [ "$rc" -eq 0 ] && [ -s "$1/a.bin" ] && [ $# -lt 3 ]; then
+        chmod +x "$1/a.bin"; got=0; "$1/a.bin" > /dev/null 2>&1 || got=$?
+    fi
     diag=$(grep -E '^(error|warning|note)' "$1/a.err" || true)
 }
 
@@ -222,7 +226,8 @@ for d in $(drivers here=direct driver!=main); do
             ok "F $nm fork refuses else2.cyr: $diag"
         else bad "F $nm fork, else2.cyr: rc $rc, diagnostics [$(printf '%s' "$diag" | tr '\n' '|')]"; fi
         run_cc "$F/good" m.cyr "$F/$d"
-        if [ "$rc" -eq 0 ] && [ -s "$F/good/a.bin" ] && [ ! -s "$F/good/a.err" ]; then ok "F $nm fork compiles a valid #if / #elif / #else chain silently"
+        if [ "$got" != - ]; then bad "F $nm fork: its program was run here (exit $got)"
+        elif [ "$rc" -eq 0 ] && [ -s "$F/good/a.bin" ] && [ ! -s "$F/good/a.err" ]; then ok "F $nm fork compiles a valid #if / #elif / #else chain silently"
         else bad "F $nm fork, the valid chain: rc $rc, stderr: $(head -1 "$F/good/a.err" | cut -c1-90)"; fi
     else
         bad "F $nm: $DRV_WHY"
