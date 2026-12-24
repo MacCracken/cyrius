@@ -38,8 +38,9 @@ without asking, which the user can turn.
    the driver's own raw numbers mean the same on both hosts. The cross-built native compiler and the one it builds of
    itself are the same bytes, so there is nothing like `build/cycc-native-aarch64` to keep in step.
 6. **`tp` is the thread's slot block, `gp` is nobody's** (agent default). `lib/thread_local.cyr` keeps the address of
-   the thread's slots in `tp`: set for the first thread by the library, for the others by the kernel at `clone`. No
-   emitter writes `tp` or `gp`; only an `asm { }` block can.
+   the thread's slots in `tp`: set for the first thread by the library, for the others by the kernel at `clone`. An
+   executable starts with `tp` 0, no block yet: Linux leaves the calling process's `tp` in it across `execve`, so the
+   entry clears it (6.8.2). No other emitter writes `tp`, and none writes `gp`; an `asm { }` block can.
 7. **What is missing is refused by name, never dropped** (agent default). An emitter nobody has written stops the
    compile at its first use a program can reach: `the riscv64 backend cannot compile this yet: EI2F is not written`,
    exit 1, no image. In a fn nothing calls it stops nothing, as a call of an undefined fn there does not. The table

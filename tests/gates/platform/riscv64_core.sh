@@ -14,7 +14,10 @@
 #            where llvm-mc is installed: the table is what the gate needs)
 #   refused  a value past its field, a pair past its reach, a branch with no compare right before it: named, no image; and
 #            two whole programs: a call of a fn with no body, and data out of an auipc's reach
-#   image    file(1) names the output, a static executable and with --pie a position-independent one
+#   image    file(1) names the output, a static executable and with --pie a position-independent one; `li tp, 0` stands
+#            right before the landing's first instruction in both, and once: Linux starts a riscv64 program with the tp
+#            of the process that called execve, and qemu with 0, so no run under it shows this (6.8.2;
+#            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board)
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
 #            constants; frames up to 70,000 bytes, nought to twenty parameters; branches, loops, a deep tail call; jumps,
 #            calls and conditions over more than 1 MiB) print what the same source prints on x86_64: as built, with --pie, and with
@@ -46,6 +49,7 @@
 # mutant: defer_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x00013023);   # sd zero, 0(sp)\n" => "" -> "words: EDEFER_RESTORE"
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
 # mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "    _dce_undef_check(S, &live, fcnt_pre, fnc);\n" => "" -> "refused: a call of an undefined fn"
+# mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no qemu-riscv64, no file(1)), named.
@@ -183,6 +187,14 @@ make_() {   # make_ <program> <mode>: $T/<program>.<mode>
 }
 make_ exit plain || true
 make_ exit pie || true
+# The landing starts by reading argc, `ld t0, 0(sp)`. An executable is the only image there is here (riscv64 refuses
+# `kernel;`, `shared;` and `object;` by name); one a host loads into its own process would have to keep the host's tp.
+for m in plain pie; do
+    od -An -v -tx4 -w4 "$T/exit.$m" | tr -d ' ' | awk '$1 == "00000213" { n++ } $1 == "00013283" && !at { at = NR; b = p } { p = $1 }
+        END { print (at ? b : "no landing"), n + 0 }' > "$T/tp"
+    [ "$(cat "$T/tp")" = "00000213 1" ] && ok "image: the thread pointer starts 0 ($m)" \
+        || bad "image: the thread pointer ($m): before the landing's first instruction, and how many 'li tp, 0' in all: $(cat "$T/tp"), want 00000213 1"
+done
 if command -v file > /dev/null 2>&1; then
     d=$(file -b "$T/exit.plain")
     case $d in "ELF 64-bit LSB executable, "*RISC-V*"double-float ABI"*"statically linked"*) ok "image: $d" ;; *) bad "image: file(1) says '$d'" ;; esac

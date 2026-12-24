@@ -9,8 +9,9 @@
 # store (rcx, x1), a2 and a3 the second and third value of a multi-value return; a0-a5 a call's first six arguments, a
 # system call's too, and a7 its number; t0 what an address or a constant too wide for an instruction is made in, t1 a
 # far jump's scratch; s0 the frame pointer, ra the return address. No emitter leaves a value in t0 or t1 for the next.
-# tp and gp are never written: they are the loader's (thread-local storage) and the linker's. sp stays 16-aligned, so a
-# push is 16 bytes. There is no flags register: a compare is remembered, and its branch makes it (jump.cyr).
+# tp is the thread's slot block (lib/thread_local.cyr), written once, at the entry (ESECURE_STD_FDS), and gp, the
+# linker's, never. sp stays 16-aligned, so a push is 16 bytes. There is no flags register: a compare is remembered, and
+# its branch makes it (jump.cyr).
 #
 # A frame: s0 points at the caller's s0 (0(s0)) and the return address (8(s0)); slot k, a fn's parameters first and then
 # its locals, is at -8(k + 1)(s0). The `asm { }` blocks of lib/ are written against exactly this.
@@ -681,8 +682,14 @@ fn EPARK_ARGS_SP0(S): i64 {
 # and openat where it answers EBADF; exit 127 when that fails. An ordinary start walks the vector and issues no
 # syscall. t0-t2, a0-a2, a7 and s1 are free at the landing, and sp is left as it was; a0 leaves as 0, so a program with
 # no exit value exits 0. CHANGELOG [6.8.1]
+#
+# First, tp = 0: "no block yet", what a library reads before it uses the thread's slots, and what x86_64's and aarch64's
+# registers hold at a start. Linux clears those two at an execve and leaves riscv64's tp as the calling process had it:
+# an address of that process, not of this one. qemu-riscv64 starts a program with 0, so no test under it sees this.
+# CHANGELOG [6.8.2]
 fn ESECURE_STD_FDS(S): i64 {
     if (L64(S + 0x18FCA0) != 0) { return 0; }
+    EW(S, 0x00000213);   # li tp, 0
     EW(S, 0x00013283);   # ld t0, 0(sp)                  argc
     EW(S, 0x01010313);   # addi t1, sp, 16
     EW(S, 0x00329293);   # slli t0, t0, 3
