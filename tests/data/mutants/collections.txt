@@ -1,0 +1,11 @@
+# collections.txt — 6.8.3: the helpers of lib/hashmap.cyr, lib/tagged.cyr, lib/result.cyr and lib/trait.cyr that no
+# test called. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+values_are_the_keys lib/hashmap.cyr map_values "load64(ep + 8)" => "load64(ep)" -> stdlib/hashmap.tcyr "values[i] is keys[i]'s value"
+keys_keep_the_deleted lib/hashmap.cyr map_keys "load64(ep + 16) == 1" => "load64(ep + 16) != 0" -> stdlib/hashmap.tcyr "a deleted entry is in neither (keys)"
+iter_visits_the_deleted lib/hashmap.cyr map_iter "load64(ep + 16) == 1" => "load64(ep + 16) != 0" -> stdlib/hashmap.tcyr "18 calls: the two deleted entries are skipped"
+print_reads_a_str_as_a_cstring lib/hashmap.cyr map_print "is_str == KeyTypeStr" => "is_str == 0 - 1" -> crossos/print_helpers_text.tcyr "map_print of a Str key"
+print_forgets_the_comma lib/hashmap.cyr map_print "            first = 0;\n" => "" -> crossos/print_helpers_text.tcyr "map_print of two entries"
+none_prints_a_payload lib/tagged.cyr option_print "is_none(t) == 1" => "is_none(t) == 2" -> crossos/print_helpers_text.tcyr "option_print of None"
+err_prints_ok lib/result.cyr result_print "t == Ok" => "t != 0 - 1" -> crossos/print_helpers_text.tcyr "result_print of Err(-2)"
+to_string_prints lib/trait.cyr to_string "DISPLAY_TO_STRING" => "DISPLAY_PRINT" -> stdlib/trait.tcyr "to_string calls the other"
+call0_first_slot lib/trait.cyr trait_call0 "slot * 8" => "0" -> stdlib/trait.tcyr "slot 2's answer"

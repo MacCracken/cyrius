@@ -1,0 +1,141 @@
+# print_helpers_text.tcyr — 6.8.3
+#
+# What the print helpers of the collections write, byte for byte: map_print (lib/hashmap.cyr), option_print
+# (lib/tagged.cyr), result_print (lib/result.cyr) and display() of an int and of a Str (lib/trait.cyr). No test called
+# the first three.
+#
+# HOW. Each case prints with fd 1 pointed at a file of its own, which is read back. Windows and agnos have no dup2:
+# there the program runs itself again with the case's number and reads the child's output. A map prints in its
+# slots' order, which the per-process hash seed moves, so a map of two is checked against both orders.
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+include "lib/hashmap.cyr"
+include "lib/tagged.cyr"
+include "lib/result.cyr"
+include "lib/trait.cyr"
+
+const PHT_CASES = 15;
+
+fn _pht_emit(c): i64 {
+    var m = map_new();
+    if (c == 0) { return map_print(m); }
+    if (c == 1) { map_set(m, "one", 1); return map_print(m); }
+    if (c == 2) { map_set(m, "a", 0 - 1); map_set(m, "b", 2); return map_print(m); }
+    if (c == 3) { map_set(m, "a", 1); map_set(m, "b", 2); map_delete(m, "a"); return map_print(m); }
+    if (c == 4) {
+        m = map_new_str();
+        map_set(m, str_sub(str_from("a key and more"), 0, 5), 9);        # its bytes end at the length, not at a NUL
+        return map_print(m);
+    }
+    if (c == 5) { var t, v = Some(42); return option_print(t, v); }
+    if (c == 6) { var t, v = Some(0 - 7); return option_print(t, v); }
+    if (c == 7) { var t = None(); return option_print(t, 42); }
+    if (c == 8) { var t, v = Ok(42); return result_print(t, v); }
+    if (c == 9) { var t, v = Ok(0); return result_print(t, v); }
+    if (c == 10) { var t, v = Err(0 - 2); return result_print(t, v); }
+    if (c == 11) { return display(int_as_display(0 - 60)); }
+    if (c == 12) { return display(int_as_display(1 << 63)); }
+    if (c == 13) { return display(str_as_display(str_sub(str_from("only this, not that"), 0, 9))); }
+    return display(str_as_display(str_from("")));
+}
+
+fn _pht_want(c): i64 {
+    if (c == 0) { return "{}"; }
+    if (c == 1) { return "{one: 1}"; }
+    if (c == 2) { return "{a: -1, b: 2}"; }
+    if (c == 3) { return "{b: 2}"; }
+    if (c == 4) { return "{a key: 9}"; }
+    if (c == 5) { return "Some(42)"; }
+    if (c == 6) { return "Some(-7)"; }
+    if (c == 7) { return "None"; }
+    if (c == 8) { return "Ok(42)"; }
+    if (c == 9) { return "Ok(0)"; }
+    if (c == 10) { return "Err(-2)"; }
+    if (c == 11) { return "-60"; }
+    if (c == 12) { return "-9223372036854775808"; }
+    if (c == 13) { return "only this"; }
+    return "";
+}
+
+fn _pht_what(c): i64 {
+    if (c == 0) { return "map_print of an empty map"; }
+    if (c == 1) { return "map_print of one entry"; }
+    if (c == 2) { return "map_print of two entries"; }
+    if (c == 3) { return "map_print leaves a deleted entry out"; }
+    if (c == 4) { return "map_print of a Str key"; }
+    if (c == 5) { return "option_print of Some(42)"; }
+    if (c == 6) { return "option_print of Some(-7)"; }
+    if (c == 7) { return "option_print of None"; }
+    if (c == 8) { return "result_print of Ok(42)"; }
+    if (c == 9) { return "result_print of Ok(0)"; }
+    if (c == 10) { return "result_print of Err(-2)"; }
+    if (c == 11) { return "display of an int object"; }
+    if (c == 12) { return "display of the least int"; }
+    if (c == 13) { return "display of a Str object"; }
+    return "display of an empty Str";
+}
+
+var _pht_name = 0;            # the file fd 1 is pointed at
+
+# Print case `c` and read what it wrote into `out` (`cap` bytes); returns how many, or a negative errno.
+#ifdef CYRIUS_TARGET_WIN
+fn _pht_capture(c, out, cap): i64 { return _pht_child(c, out, cap); }
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+fn _pht_capture(c, out, cap): i64 { return _pht_child(c, out, cap); }
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+fn _pht_capture(c, out, cap): i64 {
+    var fd = sys_open(_pht_name, O_RDWR | O_CREAT | O_TRUNC, 384);
+    if (fd < 0) { return fd; }
+    var save = sys_dup(1);
+    sys_dup2(fd, 1);
+    _pht_emit(c);
+    sys_dup2(save, 1);
+    sys_close(save);
+    sys_close(fd);
+    return file_read_all(_pht_name, out, cap);
+}
+#endif
+#endif
+
+# ... by running this program again with the case's number.
+fn _pht_child(c, out, cap): i64 {
+    var num[24];
+    fmt_int_buf(c, &num);
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, "emit");
+    vec_push(av, &num);
+    return exec_capture(av, out, cap);
+}
+
+alloc_init();
+args_init();
+if (argc() >= 3 && streq(argv(1), "emit") == 1) {
+    _pht_emit(atoi(argv(2)));
+    sys_exit(0);
+}
+_pht_name = test_scratch("print_helpers_text");
+test_group("the text of map_print, option_print, result_print and display");
+var out[256];
+for (var c = 0; c < PHT_CASES; c += 1) {
+    var n = _pht_capture(c, &out, 255);
+    if (n < 0) { n = 0; }
+    store8(&out + n, 0);
+    if (c == 2 && load8(&out + 1) == 98) { assert_streq(&out, "{b: 2, a: -1}", _pht_what(c)); }
+    else { assert_streq(&out, _pht_want(c), _pht_what(c)); }
+}
+xunlink(_pht_name);
+var r = assert_summary();
+sys_exit(r);
