@@ -3426,7 +3426,7 @@ var _dsg_pc = 0;
 var _dsg_rs = 0;
 var _dsg_rn = 0;
 var _dsg_va = 0;
-var _dsg_mk[8];   # the earlier definition's seven parameter masks (a bare top-level array is N*8 B)
+var _dsg_mk: i64[8];   # the earlier definition's seven parameter masks
 var _dsg_ord = 0;   # and its per-ordinal facts: [count][overflow kind, struct id, vector type]
 fn _dsg_rs_norm(v): i64 { if (v == 0) { return 0 - 8; } return v; }
 # Parameter mask `k` of fn `fi`: the ones that change what a call passes or how it is checked.

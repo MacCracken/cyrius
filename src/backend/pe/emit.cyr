@@ -149,8 +149,8 @@ var _pe_image_file_size    = 0;  # on-disk bytes (what FIXUP reads from 0x1903F8
 # imp_idx 0 (not in EFI mode), then the pending queue (below) in order.
 # Each import's DLL id is in `_pe_imp_dll`.
 
-var _pe_imp_name_buf[512];       # 4096 B (512 i64 slots) packed C-strings; bounded in _pe_imp_add
-var _pe_imp_name_offs[256];      # 256 entries (256 i64 slots); bounded in _pe_imp_add
+var _pe_imp_name_buf: u8[4096];  # packed C-strings; bounded in _pe_imp_add
+var _pe_imp_name_offs: i64[256]; # one offset per import; bounded in _pe_imp_add
 var _pe_imp_count          = 0;
 var _pe_imp_buf_pos        = 0;
 
@@ -167,11 +167,11 @@ var _pe_imp_buf_pos        = 0;
 # (`_pe_udll`). With a single DLL the grouped layout is byte-identical to the old hardcoded path.
 var _pe_imp_dll[256];            # imp_idx → dll_id (u8 per slot)
 var _pe_pending_imp_dll[256];    # pending_idx → dll_id (u8 per slot)
-var _pe_iat_pos[256];            # imp_idx → physical IAT/ILT slot (u64 per slot)
-var _pe_imp_hn_off[256];         # imp_idx → hint/name sub-offset (u64 per slot)
-var _pe_dll_first[64];           # descriptor_idx → first physical slot (u64 per slot)
-var _pe_dll_id_used[64];         # descriptor_idx → dll_id of that descriptor
-var _pe_dll_name_off[64];        # descriptor_idx → name offset within dll-name region
+var _pe_iat_pos: i64[256];       # imp_idx → physical IAT/ILT slot (u64 per slot)
+var _pe_imp_hn_off: i64[256];    # imp_idx → hint/name sub-offset (u64 per slot)
+var _pe_dll_first: i64[64];      # descriptor_idx → first physical slot (u64 per slot)
+var _pe_dll_id_used: i64[64];    # descriptor_idx → dll_id of that descriptor
+var _pe_dll_name_off: i64[64];   # descriptor_idx → name offset within dll-name region
 var _pe_dll_count          = 0;  # number of distinct DLLs actually imported from
 # The DLLs `#pe_import` names beyond the five: dll id PE_UDLL_BASE + k is `_pe_udll[k]`, its name
 # as first written (a pointer into the string pool). 59 of them (64 - PE_UDLL_BASE), so with the
@@ -180,7 +180,7 @@ var _pe_dll_count          = 0;  # number of distinct DLLs actually imported fro
 # `_pe_layout`); a sixth built-in DLL moves it (the list over the auto-imports below).
 # CHANGELOG [6.7.20]
 enum PeUdll { PE_UDLL_BASE = 5; }
-var _pe_udll[59];
+var _pe_udll: i64[59];
 var _pe_udll_count         = 0;
 
 # DLL id → name string. kernel32 is the default/fallback (id 0).
@@ -240,8 +240,8 @@ fn _pe_wpad(O, off, align): i64 {
 
 fn _pe_imp_add(name): i64 {
     # the PE import-registry bounds bug (v6.1.38): bounds-check before writing. _pe_imp_name_offs is 256 i64
-    # slots and _pe_imp_name_buf holds 4096 bytes (global `var x[N]` = N i64 slots,
-    # so [256]=256 entries and [512]=4096 B — the "32 slots" comments were wrong).
+    # slots and _pe_imp_name_buf holds 4096 bytes. Both are typed: bare, cybs gave them an eighth of that, and
+    # the seed's gen1 faulted on 512 bytes of names. CHANGELOG [6.8.2]
     # With no guard, >256 imports or >4096 B of packed names silently corrupt the
     # adjacent _pe_imp_dll / _pe_pending_* globals. Cap loudly instead.
     var nlen = 0;
@@ -281,8 +281,8 @@ fn _pe_imp_add(name): i64 {
 # `#pe_import` symbol is queued with the dll id of the DLL it names
 # (`_pe_user_import`); a name is queued once, from one DLL.
 
-var _pe_pending_imp_buf[512];     # 4096 B (512 i64 slots) packed C-strings; bounded in _pe_pending_imp_add
-var _pe_pending_imp_offs[256];    # 256 entries (256 i64 slots); bounded in _pe_pending_imp_add
+var _pe_pending_imp_buf: u8[4096];   # packed C-strings; bounded in _pe_pending_imp_add
+var _pe_pending_imp_offs: i64[256];  # one offset per entry; bounded in _pe_pending_imp_add
 var _pe_pending_imp_count = 0;
 var _pe_pending_imp_pos   = 0;
 
@@ -748,7 +748,7 @@ var _pe_imp_tab = "
 0-SetLastError\0
 0-SetFileInformationByHandle\0
 ";
-var _pe_imp_ids[96];   # PEI_X → its imp_idx; 0 until registered. One slot per PeImp member.
+var _pe_imp_ids: i64[96];   # PEI_X → its imp_idx; 0 until registered. One slot per PeImp member.
 
 # Registers import `id` once — with its whole bundle, from the bundle's head — on the pending
 # queue. A later call is a no-op.

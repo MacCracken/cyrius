@@ -63,9 +63,9 @@ fn PP_ALREADY_INCLUDED(S, fname): i64 {
 # PP_IFDEF_PASS runs over a stream that ALREADY carries `#@file` markers and expands
 # the nested ones, so it must remember which file it is inside.
 #
-# Its own 4 KB scratch rather than a heap band. A bare top-level `var x[N]` is N*8 bytes
-# (the v6.4.10 contract — this is 512*8 = 4096, not 512).
-var _pp_curfile[512];
+# Its own 4 KB scratch rather than a heap band. Typed: bare, `[512]` was 4096 bytes under cycc and 512 under cybs,
+# so the seed's gen1 named a file with a longer path wrongly. CHANGELOG [6.8.2]
+var _pp_curfile: u8[4096];
 var _pp_curfile_set = 0;
 # v6.5.3 — where the CURRENT file's marker sat in this pass's input, and the source line
 # it declared. PP_IFDEF_PASS's input is PP_PASS's OUTPUT, i.e. already expanded, so

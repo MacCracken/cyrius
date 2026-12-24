@@ -345,7 +345,7 @@ fn _stmt_undef_gcall(S, noff): i64 {
 # CHANGELOG [6.7.7]
 # The targets are held in this fn's own locals across the call's parse: a multi-value assignment
 # inside it (a closure body among the arguments) re-uses `_masg_ix`.
-var _masg_ix[3];   # target i: a local slot (>= 0), a global (`0 - 2 - gi`), -1 none (refused / unresolved)
+var _masg_ix: i64[3];   # target i: a local slot (>= 0), a global (`0 - 2 - gi`), -1 none (refused / unresolved)
 fn _masg_stmt(S, term): i64 {
     var t0 = GTI(S) - 1;
     var n = _masg_targets(S);

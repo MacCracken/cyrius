@@ -228,10 +228,10 @@ var _cl_env_lidx = 0;
 # CHANGELOG [6.6.5]
 var _fs_n = 0;
 var _fs_floor = 0;
-var _fs_vi[256];
-var _fs_dep[256];
-var _fs_hidli[256];
-var _fs_hidnm[256];
+var _fs_vi: i64[256];
+var _fs_dep: i64[256];
+var _fs_hidli: i64[256];
+var _fs_hidnm: i64[256];
 var _fs_ever = 0;   # 6.7.23: how many were ever declared: a body that raised it is never replayed (`_inl_decide`)
 fn _fs_push(S, vi, noff): i64 {
     _fs_ever = _fs_ever + 1;
@@ -311,15 +311,15 @@ fn _fs_unhide(S, m): i64 {
     return 0;
 }
 
-var _cl_cap_slots[64];
+var _cl_cap_slots: i64[64];
 # 6.6.5 — the WORD COUNT of each capture. A closure captured every free variable as ONE
 # word, which is right for a scalar and wrong for an aggregate: an enclosing struct local or
 # stack array is `n` words, and the closure body addresses its fields relative to the base.
 # With one word copied, the body either read a single word as if it were the whole struct or
 # (once struct literals became real locals) failed to resolve the name at all. The env is now
 # `1 + sum(widths)` words and each capture copies its own width.
-var _cl_cap_w[64];
-var _cl_shadow[64];
+var _cl_cap_w: i64[64];
+var _cl_shadow: i64[64];
 # v5.5.36 Phase 2b — nonzero (= 8) when the current fn returns a
 # struct by value. Reserves one 8-byte frame slot for the hidden
 # retptr stash, living immediately after the regalloc save area
@@ -555,7 +555,7 @@ var _cont_vec = 0;
 var _cur_fn_has_defer = 0;
 # 6.6.7 — a coroutine suspend exit returns 0 to the runtime WITHOUT completing the body, so it
 # must skip the defer walker; its jmp is recorded here (per suspend index) instead of rp_vec.
-var _coro_sjp[64];
+var _coro_sjp: i64[64];
 
 fn _fnst_put_cg(b): i64 {
     store64(b + 88, _fn_local_addr);    _fn_local_addr = 0;

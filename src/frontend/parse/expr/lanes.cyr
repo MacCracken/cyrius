@@ -83,7 +83,7 @@ var _lb_w = 0;        # a lane's bytes
 var _lb_sp = 0;       # 1 = every lane is the same one token
 var _lb_at = 0;       # 1 = every lane is one token, so none has an effect
 var _lb_z = 0;        # a bit for each lane that is a written 0
-var _lb_d[8];         # where in the frame each other lane's value is
+var _lb_d: i64[8];    # where in the frame each other lane's value is
 var _lb_ri = 0 - 1;   # the vector the registers hold, until its `return`
 var _lb_cp = 0;       # .. at this code position
 # What `_lb_scan` found: the lanes' bytes and count, the two flags above, and each lane's first token.
@@ -91,7 +91,7 @@ var _ls_w = 0;
 var _ls_n = 0;
 var _ls_sp = 0;
 var _ls_at = 0;
-var _ls_b[8];
+var _ls_b: i64[8];
 
 # `( & nm + o ,` (or `( & nm ,` for o = 0) from token `i`: the token after the `,`, or 0.
 fn _lb_addr(S, i, nm, o): i64 {

@@ -258,9 +258,9 @@ fn _ila_const(S, i): i64 {
 # them may not happen (it follows a `&&` / `||` of its own parentheses, or a `return`), and `_ilb_st` 1 when
 # every parameter is read once, in order, before any load, store, global's value, division (it can trap), `&&` / `||`
 # or `return`'s end.
-var _ilb_rd[48];
-var _ilb_ef[48];
-var _ilb_br[48];
+var _ilb_rd: i64[48];
+var _ilb_ef: i64[48];
+var _ilb_br: i64[48];
 var _ilb_st = 0;
 fn _ila_body(S, fi): i64 {
     var rec = GFINL(S, fi);
@@ -1907,7 +1907,7 @@ fn _inl_asks_at(S, i): i64 {
 # wrong, once), one in a `#naked` fn, which has no frame, and every one past 256 KB of copies in one fn, or past 256
 # slots a window could not give back (`_inl_tk`). The cursor is on the first argument; `p0` 1: a method's, whose receiver
 # is parameter 0. CHANGELOG [6.7.23]
-var _inl_stk[3];     # the fns being replayed, outermost first (GIDEP deep)
+var _inl_stk: i64[3];     # the fns being replayed, outermost first (GIDEP deep)
 var _inl_bytes = 0;  # the code replays have put in this fn
 fn _inl_can(S, fi, p0): i64 {
     if (fi < 0) { return 0; }
