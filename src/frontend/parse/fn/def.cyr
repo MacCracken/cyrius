@@ -1883,8 +1883,28 @@ fn _unp_due(i): i64 {
 }
 fn _unp_run(S): i64 {
     _eb_end();   # 6.7.17: the parse window ended by now (`_dl_pw_fin`); every fork calls this after its parse
-    if (_unp_v == 0) { return 0; }
-    return _gk_run(S);
+    if (_unp_v != 0) { _gk_run(S); }
+    _br_unsaid(S);
+    return 0;
+}
+# ⛔ 6.8.2 — A PROGRAM WITH A `{` LEFT OPEN IS REFUSED, whatever read it. A generic nothing calls is read for its syntax alone,
+# and that reading stands down where a value is T's: once its walk ended at its own `}`, `var v = if (x.a == 1) { x.b ;` in one
+# would have compiled. Said here when nothing else was: at the first `_br_left`, else at the file's end. CHANGELOG [6.8.2]
+fn _br_unsaid(S): i64 {
+    if (_lx_br <= 0 || _had_error != 0) { return 0; }
+    var sv = GTI(S);
+    var br = _br_new();
+    var k = 0;
+    while (k < GTCNT(S) - 1) {
+        if (_br_left(S, k, br) > 0) { break; }
+        k = k + 1;
+    }
+    _panic = 0;
+    STI(S, k);
+    ERR_EXPECT(S, 14);
+    STI(S, sv);
+    S64(S + 0x1903F8, 0);   # and the image dropped, as for any syntax error of such a body (`_gk_run`)
+    return 0;
 }
 fn _unp_probe(S, b): i64 {
     var fi = vec_get(_unp_v, b + 1);

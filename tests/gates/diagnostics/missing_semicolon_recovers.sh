@@ -94,6 +94,7 @@
 #       the resync's control
 #       U31 U32 U49 U50 a list with a declaration below it, and that one's own error
 #       U52 - U54, U56, U57 an if-expression's branch with no `}` ends the same way; U55 U58 the controls
+#       U59 U60 an open `{` in a generic nothing calls is refused, though the reading of its body says nothing of it
 #   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
 #       loop; I4 I5 the controls
 #       C3 C4 (6.8.2): a const's open `(` ran on past every error below
@@ -166,6 +167,7 @@
 # mutant: branch_skip_runs_on src/frontend/parse/ctrl.cyr _ie_skip_block "if (d == 0) { if (_ie_open(S, GTI(S), t) == 1) { return 0; } }" => "" -> "U52 "
 # mutant: branch_assign_below src/frontend/parse/ctrl.cyr _ie_has_assign "if (d == 0) { if (_ie_open(S, ti, t) == 1) { return 0; } }" => "" -> "U53 "
 # mutant: branch_steps_semi src/frontend/parse/ctrl.cyr _ie_skip_branch "if (PEEKT(S) == 14 || PEEKT(S) == 12) { STI(S, GTI(S) + 1); }" => "STI(S, GTI(S) + 1);" -> "U57 "
+# mutant: open_brace_unsaid src/frontend/parse/fn/def.cyr _unp_run "    _br_unsaid(S);\n" => "" -> "U59 "
 # mutant: named_steps_semi src/frontend/parse/decl/struct_lit.cyr _STRUCT_INIT_BODY "if (_br_end(S, GTI(S), PEEKT(S)) == 1) { break; }" => "" -> "U29 "
 # mutant: close_runs_on src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_br_end(S, GTI(S), t) == 1) { break; }" => "" -> "U30 "
 # mutant: resync_to_brace src/frontend/parse/pair_check.cyr _resync_close "if (br != 0) { d = d - _br_left(S, i, br); }" => "" -> "U33 "
@@ -1140,6 +1142,10 @@ fn f(x): i64 { switch (x) { case 1: if (x == 1) { x = 8; x = 9; } } var p = P { 
 '"$UG" "error:<source>:4:89: expected '}', got ';'
 error:<source>:4:98: $UY
 error:<source>:5:22: $UZ"
+row U59 "a branch in a generic nothing calls, its value the type parameter's" "$UF"'fn f<T>(x: T): i64 { var v = if (x.a == 1) { x.b ; return 0; }
+'"$UE" "error:<source>:2:50: expected '}', got ';'"
+row U60 "a block with no \`}\` there" "$UF"'fn f<T>(x: T): i64 { var v = x.a; if (v == 1) { return 1; }
+'"$UE" "error:<source>:3:16: expected '}', got end of file"
 rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'
 fn h(): i64 { var q: i64 = 3; return q; }
 '"$UG" "warning:<source>:3:52: integer arithmetic with an f64 right operand
@@ -1312,8 +1318,8 @@ fn f(): i64 {
 error:<source>:5:12: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 151 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 605 ] || bad "floor: $((pass + fail)) row-legs ran (floor 605) - rows or legs were lost"
+# The corpus floor: 153 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 613 ] || bad "floor: $((pass + fail)) row-legs ran (floor 613) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
