@@ -229,10 +229,8 @@ sh scripts/cross-os-selfhost.sh rv crossos
 ```
 
 is its leg of the release gate (6.8.1). The compiler built here rebuilds itself on the board, twice, and the three files
-must be the same bytes; then the native CLI and the compiler's flags are checked. The test files are chosen from the
-whole corpus, whatever the last argument names: every `.tcyr` that compiles for riscv64. One that is refused for
-anything but an unwritten emitter or sakshi's missing arm fails the leg, and so does a count under the script's
-`CO_RV_FLOOR`. The full corpus joins in 6.8.2.
+must be the same bytes; then cxvm, the native CLI (`cyrius self` too) and the compiler's flags are checked. It runs the
+whole corpus, as every host in the script's `CO_FULL_HOSTS` does (6.8.2).
 
 ## Verify your env
 

@@ -533,9 +533,6 @@ for H in ecb ach cass pi rv; do
     # here, not the crossos subset — the leg's own `corpus:` line says which. CHANGELOG [6.7.12]
     _rg_corp="tests/tcyr/crossos"
     if grep -q "^  corpus: ALL " "$T/co.out"; then _rg_corp="the full tcyr corpus"; fi
-    # rv (6.8.1): the files riscv64 can compile yet, a derived list with a floor (_co_rv_select).
-    _rg_rv=$(sed -n 's/^  corpus: \([0-9]* of [0-9]*\) tcyr, every one riscv64 compiles today;.*/\1/p' "$T/co.out" | head -1)
-    if [ -n "$_rg_rv" ]; then _rg_corp="$_rg_rv tcyr, what riscv64 compiles yet"; fi
     if ! grep -q "LIBTEST_OK: $H" "$T/co.out"; then
         # What each failing test said (cass prints them as `    <test>: <line>`, 6.8.0): the tail
         # alone dropped them, and $T goes with the gate. CHANGELOG [6.8.0]

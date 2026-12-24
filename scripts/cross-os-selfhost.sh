@@ -27,8 +27,7 @@
 #   pi           Linux aarch64 (real ARM)      — NATIVE self-host (NOT the cross-compiler;
 #                                                release.yml's "QEMU-only codegen diff"
 #                                                excuse hid a real bug on real silicon)
-#   rv           Linux riscv64 (Orange Pi RV2) — native self-host, since 6.8.1; the corpus there is what the
-#                                                backend can compile yet (_co_rv_select)
+#   rv           Linux riscv64 (Orange Pi RV2) — native self-host, since 6.8.1; the whole corpus since 6.8.2
 #   cass         Windows x86_64 (PE32+)        — self-host via cmd.exe (the default ssh
 #                                                shell is PowerShell, which lacks `<`)
 #   ecb-install  macOS arm64 packaging gate    — real install.sh -> cyrius build -> exit 42
@@ -155,13 +154,13 @@ if [ -z "$LIBTEST" ] && [ "${CYRIUS_CROSS_OS_FULL:-0}" = "1" ]; then LIBTEST="cr
 # -errno through GetLastError), and cass ran the whole corpus at zero failures — 627 / 627 on the
 # platform lane's tree, CYRIUS_CROSS_OS_FULL=1. All four hosts run the full corpus now.
 # CHANGELOG [6.7.14]
-CO_FULL_HOSTS="ecb ach pi cass"
+# 6.8.2 — RV JOINS: its compiler has every emitter, so it compiles the whole corpus. In 6.8.1 it ran the files that
+# compiled, a list derived here with a floor of its own. CHANGELOG [6.8.2]
+CO_FULL_HOSTS="ecb ach pi cass rv"
 if [ -n "$LIBTEST" ] && [ -z "${CYRIUS_CROSS_OS_FULL+x}" ]; then
   case " $CO_FULL_HOSTS " in
     *" $HOST "*) CYRIUS_CROSS_OS_FULL=1 ;;
   esac
-  # rv (6.8.1) selects from the whole corpus too, and runs what its compiler can compile yet (_co_rv_select).
-  if [ "$HOST" = rv ]; then CYRIUS_CROSS_OS_FULL=1; fi
 fi
 
 # The ssh-config alias for this job (ecb-install reuses the ecb host).
@@ -756,39 +755,6 @@ EOF
   } > "$1"
 }
 
-# _co_rv_select <compiler> <files> <dir> — which of <files> riscv64 can compile (6.8.1). Writes <dir>/ok (sorted), prints
-# what waits and for what. Fails, naming the file, when one is refused for another reason, and when a whole-corpus
-# selection is under CO_RV_FLOOR. Raise the floor as emitters land; at 6.8.2 rv joins CO_FULL_HOSTS and this goes.
-CO_RV_FLOOR=538
-_co_rv_select() {
-  rm -rf "${3:?}"; mkdir -p "${3:?}" || return 1
-  printf '%s\n' "$2" | CC="$1" OUT="$3" xargs -P "${CO_RV_JOBS:-4}" -n 1 sh -c '
-    k=$(printf "%s" "$1" | tr / +); rc=0; "$CC" < "$1" > "$OUT/$k.bin" 2> "$OUT/$k.err" || rc=$?
-    if [ "$rc" = 0 ] && [ -s "$OUT/$k.bin" ]; then v=ok
-    else
-      e=$(grep "^error" "$OUT/$k.err" || true)
-      if [ -z "$e" ]; then v=bad
-      elif ! printf "%s\n" "$e" | grep -qv "the riscv64 backend cannot compile this yet: "; then v=emitter
-      elif ! printf "%s\n" "$e" | grep -qv "undefined variable ._SK_SYS_[A-Z]*. "; then v=sakshi
-      else v=bad; fi
-    fi
-    rm -f "${OUT:?}/${k:?}.bin"; printf "%s %s\n" "$v" "$1" > "$OUT/$k.v"' _
-  cat "$3"/*.v | LC_ALL=C sort -k2 > "$3/all"
-  for _rv in ok emitter sakshi bad; do sed -n "s/^$_rv //p" "$3/all" > "$3/$_rv"; done
-  _rn=$(grep -c . "$3/all" || true); _rw=$(printf '%s\n' "$2" | grep -c . || true); _ro=$(grep -c . "$3/ok" || true)
-  if [ "$_rn" != "$_rw" ]; then echo "LIBTEST_FAIL: rv — judged $_rn of $_rw selected .tcyr"; return 1; fi
-  if [ -s "$3/bad" ]; then
-    while IFS= read -r _rf; do echo "  $_rf: $(grep -m1 '^error' "$3/$(printf '%s' "$_rf" | tr / +).err" || echo 'no output and no error')"; done < "$3/bad" | head -20
-    echo "LIBTEST_FAIL: rv — $(grep -c . "$3/bad") .tcyr refused for a reason other than an unwritten emitter or sakshi's missing arm"; return 1
-  fi
-  if [ "$_ro" = 0 ]; then echo "LIBTEST_FAIL: rv — riscv64 compiles none of the $_rw selected .tcyr"; return 1; fi
-  if [ "${CYRIUS_CROSS_OS_FULL:-0}" = 1 ] && [ "$_ro" -lt "$CO_RV_FLOOR" ]; then
-    echo "LIBTEST_FAIL: rv — riscv64 compiles $_ro of $_rw .tcyr, under the floor of $CO_RV_FLOOR"; return 1
-  fi
-  echo "  corpus: $_ro of $_rw tcyr, every one riscv64 compiles today; $(grep -c . "$3/emitter" || true) wait for an emitter and $(grep -c . "$3/sakshi" || true) for sakshi's riscv64 arm (6.8.2, when the full corpus joins)"
-  return 0
-}
-
 case "$HOST" in
   ecb)
     cat src/main_aarch64.cyr       | "$CO_TMP"/_co_l                   > "$CO_TMP"/_co_x  && chmod +x "$CO_TMP"/_co_x
@@ -1221,6 +1187,7 @@ case "$HOST" in
     # 6.8.1 — Linux riscv64 (an Orange Pi RV2; the user's D2). ONE driver, src/main_riscv64.cyr, is the compiler on the
     # x86_64 host and on the board, so the three generations are one file: r0 (built here by the x86_64-hosted compiler)
     # writes r1 on the board, r1 writes r2, and all three are the same bytes. docs/adr/008-riscv64-target.md
+    # `cyrius self` is the check a user has: 6.8.1's CLI took a riscv64 host for x86_64 and failed it (6.8.2).
     cat src/main_riscv64.cyr | "$CO_TMP"/_co_l > "$CO_TMP"/_co_rx && chmod +x "$CO_TMP"/_co_rx
     cat src/main_riscv64.cyr | "$CO_TMP"/_co_rx > "$CO_TMP"/_co_r0 && chmod +x "$CO_TMP"/_co_r0
     _co_reap_stale rv
@@ -1240,8 +1207,9 @@ case "$HOST" in
       && cat cbt/cyrius.cyr | ./r1 > cyrius_native 2> _cli.err && chmod +x cyrius_native \
       && ! grep -q "raw syscall" _cli.err \
       && printf "fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n" > _hello.cyr \
-      && mkdir -p build && cp r1 build/cycc && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native run _hello.cyr > _run.out 2>&1' \
-      || { echo "SELFHOST_FAIL: rv — r0 == r1 == r2, the native cxvm (_co_cx 42, _co_cxt 255, _co_cxh 77), the native cycc_cx's .cyx or the native CLI's run FAILED (~/$RD). NOT SELFHOST_OK."; exit 1; }
+      && mkdir -p build && cp r1 build/cycc && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native run _hello.cyr > _run.out 2>&1 \
+      && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native self > _self.out 2>&1 && grep -qxF "  PASS: cycc==cycc byte-identical" _self.out' \
+      || { echo "SELFHOST_FAIL: rv — r0 == r1 == r2, the native cxvm (_co_cx 42, _co_cxt 255, _co_cxh 77), the native cycc_cx's .cyx, or the native CLI's run or self (_run.out, _self.out) FAILED (~/$RD). NOT SELFHOST_OK."; exit 1; }
     # The cx crossos leg on this host's cxvm (see CO_CXW above), as on pi.
     _co_cxw_posix rv
     # `cyrius capacity` over a spaced home and the padded CYRIUS_TEST_TIMEOUT, as on pi.
@@ -1663,23 +1631,13 @@ if [ -n "$LIBTEST" ]; then
   fi
   [ -n "$TESTS" ] || { echo "LIBTEST_FAIL: no tests/tcyr matched '${LIBTEST}'"; exit 1; }
   SEL_N=$(echo "$TESTS" | wc -l | tr -d ' ')
-  # 6.8.1 — rv runs what its compiler can compile: a .tcyr that reaches an emitter riscv64 has not got (floats, SIMD, u128,
-  # structs by value: 6.8.2's) or sakshi, which has no riscv64 arm yet, is refused by name and cannot run. The list is
-  # DERIVED here, by compiling each selected file with the board's own compiler run on this host (r0 == r1, proven above),
-  # never kept: a file refused for ANY other reason fails the leg, and so does a list below the floor.
-  if [ "$HOST" = rv ]; then
-    _co_rv_select "$CO_TMP"/_co_rx "$TESTS" "$CO_TMP/_rvsel" || exit 1
-    TESTS=$(cat "$CO_TMP/_rvsel/ok")
-    SEL_N=$(echo "$TESTS" | wc -l | tr -d ' ')
-  fi
   echo "── lib-test on $HOST (native cycc, real hardware) ──"
   # ⛔ v6.5.8: SAY WHAT IS AND IS NOT COVERED. This used to print a bare "LIBTEST_OK:
   # <host>" with no numerator, denominator or the word "subset", so a gate running 32 of
   # 255 tcyr read as authoritative — and 6.5.7 proved the blind region holds real,
   # multi-release-shipped defects (xrmdir was broken on macOS-arm64 for five releases).
   # No silent caps: if the selection narrows the corpus, the number dropped is printed.
-  if [ "$HOST" = rv ]; then :   # _co_rv_select said it
-  elif [ -z "$LIBTEST" ]; then
+  if [ -z "$LIBTEST" ]; then
     echo "  corpus: ALL $SEL_N of $CORPUS_TOTAL tcyr (CYRIUS_CROSS_OS_FULL=1)"
   else
     echo "  corpus: $SEL_N of $CORPUS_TOTAL tcyr selected by subdir 'tests/tcyr/${LIBTEST}' ($((CORPUS_TOTAL - SEL_N)) NOT run on $HOST — set CYRIUS_CROSS_OS_FULL=1 for the whole corpus)"
@@ -1691,6 +1649,10 @@ if [ -n "$LIBTEST" ]; then
     pi|rv) LT_CC='./r1';                   LT_SIGN=0 ;;
     *)   LT_CC='';                         LT_SIGN=0 ;;
   esac
+  # The runner's seconds for one test: they only catch a hang. rv has twice as many (6.8.2): its slowest test,
+  # text/unicode_normalize_fast_path.tcyr, runs 59 s on the idle board, and 90 would leave a busy one little.
+  LT_SECS=90
+  if [ "$HOST" = rv ]; then LT_SECS=180; fi
 
   if [ -n "$LT_CC" ]; then
     # ── ONE ssh for the whole corpus (v6.5.8). The loop it replaces opened a fresh
@@ -1701,12 +1663,7 @@ if [ -n "$LIBTEST" ]; then
     # notes in CLAUDE.md warn about.
     scp -q $SSHO scripts/cross-os-libtest-runner.sh "$HOST:~/$RD/_lt_run.sh" || {
       echo "LIBTEST_FAIL: could not ship the runner to $HOST"; exit 1; }
-    LT_LIST=""
-    if [ "$HOST" = rv ]; then
-      LT_LIST=_lt_list
-      scp -q $SSHO "$CO_TMP/_rvsel/ok" "rv:~/$RD/_lt_list" || { echo "LIBTEST_FAIL: could not ship the test list to rv"; exit 1; }
-    fi
-    LT_OUT=$(ssh $SSHO "$HOST" "cd ~/$RD && LT_LIST='$LT_LIST' sh _lt_run.sh '$LT_CC' '$LT_SIGN' '$LIBTEST' . '$HOST'" 2>&1) || true
+    LT_OUT=$(ssh $SSHO "$HOST" "cd ~/$RD && CYRIUS_LIBTEST_TIMEOUT=$LT_SECS sh _lt_run.sh '$LT_CC' '$LT_SIGN' '$LIBTEST' . '$HOST'" 2>&1) || true
     ssh $SSHO "$HOST" "rm -f ~/$RD/_lt_run.sh" >/dev/null 2>&1 || true
     LT_SUM=$(printf '%s\n' "$LT_OUT" | grep '__LIBTEST_SUMMARY__' | tail -1)
     if [ -z "$LT_SUM" ]; then

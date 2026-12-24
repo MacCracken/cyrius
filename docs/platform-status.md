@@ -45,16 +45,12 @@ legs (`ecb`, `ach`, `cass`, `pi`, and `rv` from 6.8.1) start in the background b
 report `SELFHOST_OK` + `LIBTEST_OK` over the `crossos/` subset — **267** files; DERIVE it with
 `find tests/tcyr/crossos -name '*.tcyr' | wc -l`.
 
-⚠ **`LIBTEST_OK` is not the full corpus on `rv`.** Its leg self-hosts the compiler and runs every `.tcyr` that compiles
-for riscv64, with a floor on their number (`CO_RV_FLOOR`); the full corpus joins in 6.8.2, when the compiler has floats
-and SIMD (the user's decision, 2026-12-22).
-
-⚠ **`LIBTEST_OK` is the full corpus on the other four hosts** — `ecb`, `ach` and `pi` from 6.7.12, `cass`
-from 6.7.14 (6.7.12, D8: a host runs the whole corpus by default once its full run is at zero —
-`CO_FULL_HOSTS` in `scripts/cross-os-selfhost.sh`; `CYRIUS_CROSS_OS_FULL=0` forces the
+⚠ **`LIBTEST_OK` is the full corpus on every host** — `ecb`, `ach` and `pi` from 6.7.12, `cass` from 6.7.14, `rv` from
+6.8.2 (in 6.8.1 it ran the files its compiler could compile). 6.7.12's D8: a host runs the whole corpus by default once
+its full run is at zero (`CO_FULL_HOSTS` in `scripts/cross-os-selfhost.sh`; `CYRIUS_CROSS_OS_FULL=0` forces the
 `tests/tcyr/crossos/` subset), and the gate prints its own numerator / denominator so a subset never
 reads as the whole. `CYRIUS_CROSS_OS_FULL=1 sh
-scripts/cross-os-selfhost.sh <host>` runs the whole corpus on any of the four. Measured on real hardware
+scripts/cross-os-selfhost.sh <host>` runs the whole corpus on any of the five. Measured on real hardware
 on the 6.7.12 windows lane's tree (2026-10-15, 590 tcyr): **590 / 590** on `pi`; **589 / 590** on
 `ecb` and `ach` (`platform/pwd_grp.tcyr` — the stdlib's passwd / group readers parsed Darwin's uid -2
 as 0, fixed in the same release: **593 / 593** on both at the lane's review fix, 593 tcyr);

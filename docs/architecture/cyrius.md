@@ -125,8 +125,8 @@ broad-scope gates are active. Today the broad scope is proven on real
 hardware by step 4 of `scripts/release-gate.sh`: `ecb`, `ach`, `cass`
 and `pi` each self-host `cycc` byte-identical and run the whole
 `tests/tcyr` corpus before every release (`scripts/cross-os-selfhost.sh`'s
-`CO_FULL_HOSTS`: those four since 6.7.14). `rv`, the riscv64 host, joins in 6.8.1 with the
-self-host and the tests that compile for it, and with the whole corpus in 6.8.2.
+`CO_FULL_HOSTS`: those four since 6.7.14). `rv`, the riscv64 host, joined in 6.8.1 with the
+self-host and the tests that compiled for it, and in 6.8.2 with the whole corpus.
 
 ## Source layout
 

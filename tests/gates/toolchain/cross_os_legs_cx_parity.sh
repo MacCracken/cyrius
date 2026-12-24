@@ -47,6 +47,9 @@
 # there by name, and this gate had an arm for that. Its native cycc_cx's .cyx must also be x86_64's, byte for byte.
 # And (e) for every host: the host-dispatch fixture `_co_cxh.cyx` (exit 77; 78 on cass). The four older legs ran it, but
 # nothing here asked for it, so a new leg could leave it out in silence.
+# 6.8.2 — and every host of step 4 runs the whole corpus: a host left out of CO_FULL_HOSTS runs tests/tcyr/crossos alone,
+# and its leg still ends in LIBTEST_OK. In 6.8.1 rv was such a host.
+# mutant: rv_off_the_full_corpus scripts/cross-os-selfhost.sh - "CO_FULL_HOSTS=\"ecb ach pi cass rv\"" => "CO_FULL_HOSTS=\"ecb ach pi cass\"" -> "CO_FULL_HOSTS (ecb ach pi cass) does not name rv"
 # mutant: rv_thread_fixture_unstaged scripts/cross-os-selfhost.sh - "\"$CO_TMP\"/_co_cxt.cyx \"$CO_TMP\"/_co_cxh.cyx \"rv:~/$RD/\"" => "\"$CO_TMP\"/_co_cxh.cyx \"rv:~/$RD/\"" -> "the rv leg does not stage _co_cxt.cyx"
 # mutant: rv_crossos_files_dropped scripts/cross-os-selfhost.sh - "\n    _co_cxw_posix rv\n" => "\n" -> "the rv leg does not run the cx crossos leg"
 # mutant: rv_dispatch_unread scripts/cross-os-selfhost.sh - "(_chrc=0; ./cxvm < _co_cxh.cyx > /dev/null || _chrc=$?; [ $_chrc -eq 77 ]) \\\n      && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \\\n      && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp " => "true \\\n      && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \\\n      && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp " -> "the rv leg does not run the host-dispatch fixture"
@@ -63,11 +66,13 @@ fail() { echo "FAIL: cross_os_legs_cx_parity: $1"; exit 1; }
 [ -f "$CO" ] || fail "$CO missing"
 [ -f "$RG" ] || fail "$RG missing"
 
-# ── axis 1: the host list is release-gate step 4's, and each host has a leg ─────────────
+# ── axis 1: the host list is release-gate step 4's; each host has a leg, on the whole corpus ─
 HOSTS=$(sed -n 's/^for H in \([a-z0-9 ]*\); do$/\1/p' "$RG" | head -1)
 [ -n "$HOSTS" ] || fail "axis 1: cannot read step 4's host loop from $RG"
+_full=$(sed -n 's/^CO_FULL_HOSTS="\([a-z0-9 ]*\)"$/\1/p' "$CO")
 _nh=0
 for h in $HOSTS; do
+    case " $_full " in *" $h "*) ;; *) fail "axis 1: CO_FULL_HOSTS ($_full) does not name $h, so its leg runs a subset of the corpus" ;; esac
     grep -q "^  $h)\$" "$CO" || fail "axis 1: release-gate walks '$h' but $CO has no '  $h)' leg"
     _nh=$((_nh + 1))
 done
@@ -131,4 +136,4 @@ for h in $HOSTS; do
     printf '%s\n' "$L" | grep -qx " *$want" || fail "axis 3: the $h leg does not run the cx crossos leg ($want) (d)"
 done
 
-echo "PASS: cross_os_legs_cx_parity ($_nh legs: $HOSTS — guest I/O, thread and host-dispatch fixtures, native cycc_cx round trip, the cx crossos files)"
+echo "PASS: cross_os_legs_cx_parity ($_nh legs, each on the whole corpus: $HOSTS — guest I/O, thread and host-dispatch fixtures, native cycc_cx round trip, the cx crossos files)"
