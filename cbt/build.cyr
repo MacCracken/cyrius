@@ -181,12 +181,7 @@ fn _emit_js(source, output): i64 {
             # its result DISCARDED: `cyrius build --target=js t.ts out.js` where `out.js`
             # already existed as a DIRECTORY printed `OK` and exited 0, left the .tmp.<pid>
             # behind, and the chmod below landed on the DIRECTORY (0755 → 0644, i.e. no
-            # longer traversable). ⚠ This comment claimed "the PE arm above has checked its
-            # rename since bite 9" until bite 24's review; the PE arm above does not rename
-            # at all, it REFUSES (`_win_emit_js_refuse`). Exactly ONE PE arm in this file
-            # renames — `_emit_cx`'s, checked since bite 9b — and `compile()`'s writes
-            # straight to `output`, so Windows `cyrius build` is not tmp-then-rename atomic
-            # at all. CHANGELOG [6.6.6].
+            # longer traversable). CHANGELOG [6.6.6].
             if (file_rename(tmp_out, output) != 0) {
                 _err_ctx("emit-js: could not rename the temp output onto", output);
                 sys_unlink(tmp_out);
@@ -2043,9 +2038,10 @@ fn compile(source, output): i64 {
     # reroute, so the POSIX fork+atomic-rename block below can't run here. (This comment
     # also named SYS_RENAME(82) until 6.6.6 — the rename half is portable now: that block
     # calls `file_rename`, which IS routed on PE as MoveFileExW/0xF034.)
-    # Spawn `cc < actual_source > output` via cmd.exe
-    # (CreateProcessW) and write directly to `output`. Dep/define prepends still
-    # apply above (actual_source); a dep build needs a writable temp the Windows
+    # Spawn `cc < actual_source > <output>.tmp.<n>` via cmd.exe (CreateProcessW; cmd's redirect is the
+    # open, of a fresh random name) and rename it over `output` on success, as the POSIX arm does: written
+    # to `output` itself, a build that failed left no program where a working one was. CHANGELOG [6.8.2]
+    # Dep/define prepends still apply above (actual_source); a dep build needs a writable temp the Windows
     # path doesn't yet have — tracked for follow-up. See CHANGELOG [6.0.85].
     #ifdef CYRIUS_TARGET_WIN
     var wrc = 0;
@@ -2064,8 +2060,14 @@ fn compile(source, output): i64 {
         _err_ctx("could not set the compiler's environment entry", wbad);
         return 1;
     }
+    if (_w_cmd_operand_ok(output, "the output") == 0) {   # by its own name, not the temp's
+        _covx_win_unset();
+        if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }
+        return 1;
+    }
+    var w_out = _cbt_out_tmp_name(output);
     var w_own = _cc_own_err_begin();
-    wrc = _win_compile_spawn_err(cc, actual_source, output, _cc_stderr_to);
+    wrc = _win_compile_spawn_err(cc, actual_source, w_out, _cc_stderr_to);
     _cc_own_err_end(w_own, wrc);
     _covx_win_unset();   # 6.7.10: the program run next never inherits the coverage mode
     if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }
@@ -2076,7 +2078,12 @@ fn compile(source, output): i64 {
     # CreateProcessW itself fails, so that (rare, unnamed) case reports as "compiler exit
     # 1". Fixing it means giving that wrapper a distinguishable failure value.
     _cc_last_exit = wrc;
-    if (wrc != 0) { sys_unlink(output); return 1; }
+    if (wrc != 0) { xunlink(w_out); return 1; }
+    if (file_rename(w_out, output) != 0) {
+        _err_ctx("could not rename the temp output onto", output);
+        xunlink(w_out);
+        return 1;
+    }
     return 0;
     #endif
     # Atomic-output bug fix: write to a temp output then rename on
