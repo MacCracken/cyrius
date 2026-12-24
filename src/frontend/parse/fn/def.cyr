@@ -2582,21 +2582,19 @@ fn _mod_dname(S, noff): i64 {
 }
 # An enum member keeps its plain name below a `mod` (agent default a14, 2026-12-19), so `enum E { A = 3; }` and `var A` of
 # one file are registered apart, and to other files they are `A` and `us_A`. INSIDE the file both are written `A`: the
-# pair is warned about, or refused, there as it is with no `mod`. CHKDUPVAL and CHK_ENUM_OVER_VAR hand each member over
-# (a written name; a module's global comes by its registered one): noted with its file, and the prior it meets, when no
-# plain one is, is the module's own global.
+# pair is warned about, or refused, there as it is with no `mod`. `_enum_dup_chk` hands each member over: noted with its
+# file, and the module's own global of the name returned, registered already, or -1 (a later member of the name meets the
+# one before it: `_mod_ent_plain`).
 var _mod_mem = 0;   # a vec of (name, file): the enum members declared in a file, made at the first
-fn _mod_enum_prior(S, noff, pi): i64 {
-    if (noff < 0 || noff >= _mod_lx) { return pi; }
+fn _mod_enum_own(S, noff): i64 {
+    if (noff < 0 || noff >= _mod_lx) { return 0 - 1; }
     var r = _mod_own(S, _mod_vm, noff, GTI(S));
-    if (r == 0) { return pi; }
+    if (r == 0) { return 0 - 1; }
     if (_mod_mem == 0) { _mod_mem = vec_new(); }
     vec_push(_mod_mem, noff);
     vec_push(_mod_mem, _fm_file(S, GTLINE(S, GTI(S))));
-    var gi = _findvar_raw(S, r);
-    if (gi >= 0) { _mod_ent_plain(S, _mod_vm, noff); }   # declared above the enum: the last definition, the member, is `A` here
-    if (pi >= 0) { return pi; }
-    return gi;
+    if (r == noff) { return 0 - 1; }
+    return _findvar_raw(S, r);
 }
 # The module in force at the cursor reads `noff` as the plain name from here on (its own is still `us_A` elsewhere): an
 # enum member declared below a global of the name, or a fn below the first statement, which takes no prefix, below one

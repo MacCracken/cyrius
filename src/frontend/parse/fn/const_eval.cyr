@@ -1840,6 +1840,63 @@ fn _vcst_set(S, vi, v): i64 {
     store32(_vcst + vi * 4, v);
     return 0;
 }
+# ⛔ 6.8.2 (6.8.2's D1) — const `ci`'s slot moved above every one registered so far: the enum member just counted has its
+# name and is declared above it, so the const is the name's last definition (`_enum_dup_chk`). What a slot says of a const
+# goes along, a pending one still pending; the old slot is no const's, and dead. CHANGELOG [6.8.2]
+fn _cst_reslot(S, ci): i64 {
+    var e = _cst_tab + ci * 64;
+    var o = L64(e + 24);
+    var v = GVCNT(S);
+    S64(_varn_base + v * 8, L64(_varn_base + o * 8));
+    S64(_vars_base + v * 8, 0);
+    SVECP(S, v, load8(_vecp_base + o));
+    S64(_vecv_base + v * 8, L64(e + 48));
+    store32(_vdecl_base + v * 4, load32(_vdecl_base + o * 4));
+    if (GVFI(S, o) != 0) { SVFI(S, v, GVFI(S, o)); }
+    if (GVDEP(S, o) != 0) { SVDEP(S, v, GVDEP(S, o) - 1); }
+    _vcst_set(S, v, ci + 1);
+    _vcst_set(S, o, 0);
+    SVECP(S, o, 0);
+    SVDEAD(S, o, 1);
+    S64(e + 24, v);
+    SVCNT(S, v + 1);
+    return 0;
+}
+# An enum member of const `ci`'s name, its name token `ti` and its value: words 0 and 1 keep the last one above the
+# const, words 2 and 3 the first one below it (a second one meets the first, never the const: `_enum_dup_chk`).
+fn _cst_em_put(ci, ti, val): i64 {
+    if (_cst_em == 0) { _cst_em = alloc(16384 * 32); }
+    var m = _cst_em + ci * 32;
+    if (ti > L64(_cst_tab + ci * 64 + 16)) { m = m + 16; }
+    S64(m, ti);
+    S64(m + 8, val);
+    return 0;
+}
+# A const and the enum members of its name beside it, once every const has its value: another value is warned about at the
+# later of the two names, whatever the const's kind (a string, f64 or f32 one is never the member's).
+fn _cst_dup_sweep(S): i64 {
+    if (_cst_em == 0) { return 0; }
+    var i = 0;
+    while (i < _cst_n) {
+        var m = _cst_em + i * 32;
+        if (L64(m) != 0) { _cst_dup_one(S, i, L64(m + 8), L64(_cst_tab + i * 64 + 16) + 1); }
+        if (L64(m + 16) != 0) { _cst_dup_one(S, i, L64(m + 24), L64(m + 16)); }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _cst_dup_one(S, ci, val, ti): i64 {
+    var e = _cst_tab + ci * 64;
+    if (L64(e + 32) != 2) { return 0; }   # refused: its own error stands
+    var k = L64(e + 40);
+    if (k == 0 || k == 3) { if (L64(e + 48) == val) { return 0; } }
+    if (_enum_dup_seen(ti) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, ti);
+    _dupval_warn(S, TOKVAL(S, ti));
+    STI(S, sv);
+    return 0;
+}
 # The `_cst_tab` index of var slot vi (a top-level const), or -1.
 fn _vcst_ix(S, vi): i64 {
     if (_vcst == 0) { return 0 - 1; }
@@ -1852,10 +1909,14 @@ fn _vcst_ix(S, vi): i64 {
 fn _cst_find(S, name): i64 {
     if (_cst_n == 0) { return 0 - 1; }
     if (_mod_vx == 1) { name = _mod_vres(S, name); }
-    return _cst_find_raw(S, name);
+    var ci = _cst_find_raw(S, name);
+    if (ci < 0) { return ci; }
+    var vi = _findvar_raw(S, name);
+    if (vi >= 0) { if (GVENUMID(S, vi) != 0) { return 0 - 1; } }   # 6.8.2: an enum member below the const is the name's value
+    return ci;
 }
 fn _cst_find_at(S, name, ti): i64 {
-    if (_mod_vx == 0) { return _cst_find_raw(S, name); }
+    if (_mod_vx == 0) { return _cst_find(S, name); }
     var sv = _mod_rti;
     _mod_rti = ti;
     var r = _cst_find(S, name);
@@ -1992,6 +2053,7 @@ fn _cst_sweep(S): i64 {
         if (L64(_cst_tab + i * 64 + 32) == 0) { _cst_value(S, i); }
         i = i + 1;
     }
+    _cst_dup_sweep(S);
     _ce_xpend_check(S);   # 6.7.4: every const is known now
     return 0;
 }

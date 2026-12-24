@@ -407,10 +407,9 @@ fn _gref_ti(S, noff): i64 {
 # zero constant over such a var is not compared (a zero var and a zero constant agree).
 # CHANGELOG [6.6.9] — 6.7.12 (D30): a CONSTANT zero prior (`var A = 0;`) is CHKDUPVAL's now
 # (`_gv_has_lit`), the conflicting-value warning as for a non-zero one; this keeps the computed.
-fn CHK_ENUM_OVER_VAR(S, noff, newval): i64 {
+# 6.8.2: against the definition in slot `pi`, which `_enum_dup_chk` found; 1 = warned.
+fn CHK_ENUM_OVER_VAR(S, noff, newval, pi): i64 {
     if (newval == 0) { return 0; }
-    var pi = _findvar_raw(S, noff);
-    if (_mod_on == 1) { pi = _mod_enum_prior(S, noff, pi); }
     if (pi < 0) { return 0; }
     if (GVECP(S, pi) == 1) { return 0; }                 # prior is an enum const: CHKDUPVAL
     if (_gv_has_lit(pi) == 1) { return 0; }              # prior constant recorded, zero too (6.7.12): CHKDUPVAL
@@ -419,15 +418,83 @@ fn CHK_ENUM_OVER_VAR(S, noff, newval): i64 {
     _ew(": duplicate symbol '", 20);
     PRSTR(S + 0xEC00000 + _mod_wname(S, noff));
     _ew("' is an enum constant here and a global variable before it (computed) — every use now reads the constant, including the variable's own module\n", 144);
-    return 0;
+    return 1;
+}
+
+# ⛔ 6.8.2 (6.8.2's D1, the user, 2026-12-23) — AN ENUM MEMBER AND A TOP-LEVEL `const` OF ITS NAME: THE LAST DEFINITION
+# WINS, FOR EVERY READ. The pre-scan (`_cst_prepass`) registers every const before the first enum, so a const's slot was
+# below the member's whatever the source's order, and one name had two values: a run-time read, the last match, was the
+# member's, a const context (a case label, a default, `#assert`, another const), which asks the const table, the const's.
+# A const declared below the member now gets a slot above it (`_cst_reslot`), and a const context reads the member where
+# that is the last one (`_cst_find`). A const's value is not read here: it may name an enum declared further down, so
+# the pair is compared, and warned about, at the end of pass 1 (`_cst_dup_sweep`). CHANGELOG [6.8.2]
+#
+# Slot `vi`'s const + 1 when it is one declared below the cursor, else 0: registered already, and no earlier definition.
+fn _cst_after(S, vi): i64 {
+    if (_cst_n == 0) { return 0; }
+    var ci = _vcst_ix(S, vi);
+    if (ci < 0) { return 0; }
+    if (L64(_cst_tab + ci * 64 + 16) < GTI(S)) { return 0; }
+    return ci + 1;
+}
+# The last definition of `noff` above the cursor: its slot, or -1.
+fn _fv_prior(S, noff): i64 {
+    var vi = _findvar_raw(S, noff);
+    if (_cst_after(S, vi) == 0) { return vi; }
+    var e = _fvh_next(vi);
+    while (e != 0) {
+        if (GVDEAD(S, e - 1) == 0) { return e - 1; }
+        e = _fvh_next(e - 1);
+    }
+    return 0 - 1;
+}
+# The last enum member of the written name `noff`: its slot, or -1. The name's VALUE may be a later `var`'s or `const`'s;
+# a payload variant's constructor is the fn of the name all the same.
+fn _enum_slot(S, noff): i64 {
+    var e = _fvh_head(S, noff);
+    while (e != 0) {
+        if (GVENUMID(S, e - 1) != 0) { return e - 1; }
+        e = _fvh_next(e - 1);
+    }
+    return 0 - 1;
+}
+# The enum member `noff` (its value `val`, its name token `vti`) about to be registered, against the definition before
+# it, one warning at most. In a file with a `mod` that is also the module's own global (`_mod_enum_own`). Returns the
+# const of the name declared below the member + 1, for `_cst_reslot`, or 0.
+fn _enum_dup_chk(S, noff, val, vti): i64 {
+    var cl = _cst_after(S, _findvar_raw(S, noff));
+    if (cl != 0) { _cst_em_put(cl - 1, vti, val); }
+    var said = _enum_dup_one(S, noff, val, vti, _fv_prior(S, noff));
+    if (_mod_on == 0) { return cl; }
+    var gi = _mod_enum_own(S, noff);
+    if (gi < 0) { return cl; }
+    var cm = _cst_after(S, gi);
+    if (cm != 0) { _cst_em_put(cm - 1, vti, val); return cl; }
+    _mod_ent_plain(S, _mod_vm, noff);   # declared above the enum: the last definition, the member, is `noff` here
+    if (said == 0) { _enum_dup_one(S, noff, val, vti, gi); }
+    return cl;
+}
+# 1 = the member at name token `ti` was warned about already (another file's const and the module's own global both differ).
+fn _enum_dup_seen(ti): i64 { return _warn_seen(ti, "_enum_dup_seen", 0); }
+fn _enum_dup_one(S, noff, val, vti, pi): i64 {
+    if (pi < 0) { return 0; }
+    var ci = _vcst_ix(S, pi);
+    if (ci >= 0) { _cst_em_put(ci, vti, val); return 0; }
+    var w = _dupval_cmp(S, noff, pi, val);
+    if (w == 0) { w = CHK_ENUM_OVER_VAR(S, noff, val, pi); }   # 6.6.9: the computed-var prior `_dupval_cmp` cannot compare
+    if (w == 1) { _enum_dup_seen(vti); }
+    return w;
 }
 
 fn CHKDUPVAL(S, noff, newval): i64 {
     # 6.6.6: _findvar_core, not FINDVAR — this is a DECLARATION-time probe of a name being
     # registered, not a reference to the prior global, so it must not run the cross-file
     # `private` check. See _findvar_core.
-    var pi = _findvar_raw(S, noff);
-    if (_mod_on == 1) { pi = _mod_enum_prior(S, noff, pi); }
+    _dupval_cmp(S, noff, _fv_prior(S, noff), newval);
+    return 0;
+}
+# ... against the definition in slot `pi` (-1: none): 1 = warned.
+fn _dupval_cmp(S, noff, pi, newval): i64 {
     if (pi < 0) { return 0; }
     var pval = 0;
     var phas = 0;
@@ -437,7 +504,7 @@ fn CHKDUPVAL(S, noff, newval): i64 {
     } else {
         if (_gv_has_lit(pi) == 1) { pval = L64(_vgsi_base + pi * 8); phas = 1; }   # 6.7.12 (D30): a zero too
     }
-    if (phas == 1) { if (pval != newval) { _dupval_warn(S, noff); } }
+    if (phas == 1) { if (pval != newval) { _dupval_warn(S, noff); return 1; } }
     return 0;
 }
 # CHKDUPVAL's warning at the cursor, shared by the declaration zone's replay compare (_gvk_link,
@@ -500,7 +567,7 @@ fn _dupval_warn(S, noff): i64 {
 # first file's X rather than compiled. The 19b gate could not see it: every accepting row it
 # had used `= NUM ;`, which takes the CHKDUPVAL path instead. CHANGELOG [6.6.6]
 fn CHK_ENUM_SHADOW(S, noff): i64 {
-    var pi = _findvar_raw(S, noff);
+    var pi = _fv_prior(S, noff);
     if (pi < 0) { return 0; }
     if (GVENUMID(S, pi) == 0) { return 0; }   # prior symbol is a plain var, not an enum const
     _ew("error:", 6);

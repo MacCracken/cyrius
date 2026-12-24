@@ -10084,7 +10084,8 @@ fn f(v): i64 {
 - **Top level and inside fns.** Top-level consts are found by one pre-scan, so they may be used
   above their declaration and in any order (a const defined in terms of itself is refused);
   `pub` / `private` apply as to any declaration, and one top-level name is a const or a global,
-  never both. A local const is visible to the rest of its block like a `var`; a var and a const
+  never both. A const and an **enum constant** of one name are allowed, and the last definition wins
+  (§ *Declaring a global twice*, 6.8.2). A local const is visible to the rest of its block like a `var`; a var and a const
   of one name in one scope are refused, and a closure reads a local const by name.
 - **Const contexts** take any integer const expression — literals, consts, enum constants,
   `sizeof`, `const fn` calls, arithmetic: a const's value, an array size (top level and in a fn,
@@ -10095,7 +10096,9 @@ fn f(v): i64 {
   once per call site — before 6.7.11 every const context ran both silently. That holds where the
   evaluator never runs the call too (6.7.14): `1 || pk()`, `0 && pk()` and an if-expression's
   untaken arm are refused (they built), as the run-time `var X = 1 || pk();` always was. ⚠ An enum value and a top-level array size are read in pass 1, in source order: a
-  `const fn` they call must be declared above them (a top-level const need not be).
+  `const fn` they call must be declared above them (a top-level const need not be), and a name that is a const and,
+  further down, an enum constant still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E {
+  ZQ = 3; }`, `DD` is 7 and `ZQ` 3. So does a const such a value reads (`const Y = ZQ;` named in `D` is 7).
 - **A `const fn` runs at compile time only in a const context**; everywhere else it is an
   ordinary runtime call, so the disassembly shows the call you wrote (user decision,
   2026-10-07). Its body is the pure subset, **checked at the definition, called or not**:
@@ -11415,6 +11418,14 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
 - A `var` over an **enum constant** of the same name (only an integer literal is
   allowed there) is the last definition too: `enum E { K = 5; } var b = K; var K = 7;`
   gives `b == 7`, and every later `K` is the var.
+- An **enum constant** and a top-level **`const`** of one name are the same (6.8.2, the user's decision of
+  2026-12-23): the last definition is the name's value for every read — an expression, a `case` label, an array
+  size, a parameter default, `#assert`, another const — above the definitions or below them (an enum value and a
+  top-level array size are the exception, § *Constants*). `enum E { ZQ = 3; } const ZQ = 7;` is 7, `const ZQ = 7; enum E { ZQ = 3; }` is 3, and `E.ZQ` is 3 in both. Another value warns once, at the later of
+  the two names, whatever the const holds (a string, a float); the same value is silent. In a `private` file the
+  later const is that file's own, so an earlier file's read of the bare name is refused (*'ZQ' is private to its
+  file*), as with a `var`: write `E.ZQ`. Through 6.8.1 one name had two values, in either order: an expression read
+  the enum constant and a const context the const.
 - In a `private` file, a `public var x` and a later private `var x` are two globals
   (visibility is part of a global's identity), but a read between them still sees
   the later, constant definition — never 0.

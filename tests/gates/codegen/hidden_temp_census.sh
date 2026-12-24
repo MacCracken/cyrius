@@ -288,6 +288,8 @@ fi
 # 6.7.2: `_cst_record` (parse/fn/const_eval.cyr) registers a top-level `const`'s SIZE-0 slot from the pass-1
 # pre-scan (`_cst_prepass`), which walks brace depth 0 only — top level, never inside a fn (a
 # const inside a fn is a local const, in its own table, with no slot).
+# 6.8.2: `_cst_reslot` (the same file) registers that slot again above an enum member of the const's name declared
+# before it, from PARSE_ENUM_DEF's pass 1 - top level only, the old slot SVDEAD.
 #
 # 6.7.7 (B4): `_tup_greg` (parse/decl/tuple_lit.cyr) registers a tuple global after the first statement — a
 # literal's (`var G = (1, 2);`, `_tup_lit_global`, PARSE_STRUCT_INIT's shape) and, since T5, a capture's
@@ -305,7 +307,7 @@ fi
 # globals — the counter band and the fn map — from `_cov_pass1` at the end of pass 1, mode on only:
 # top level, never inside a fn. Named nothing and SVDEAD (axis 1 exempts it by its `_cvi`), and
 # program-wide by design: one counter per fn for the whole process.
-VN_SPEC="PARSE_VAR:4 PARSE_GVAR_REG:1 _gv_reg8:1 PARSE_STRUCT_INIT:1 PARSE_GVAR_ARR:1 PARSE_ENUM_DEF:1 PARSE_ARRAY:1 _HTEMP:1 _HTNAMED:1 _gci_reg:1 _cst_record:1 _tup_greg:1 _dyn_vt_reg:1 _cov_greg:1"
+VN_SPEC="PARSE_VAR:4 PARSE_GVAR_REG:1 _gv_reg8:1 PARSE_STRUCT_INIT:1 PARSE_GVAR_ARR:1 PARSE_ENUM_DEF:1 PARSE_ARRAY:1 _HTEMP:1 _HTNAMED:1 _gci_reg:1 _cst_record:1 _cst_reslot:1 _tup_greg:1 _dyn_vt_reg:1 _cov_greg:1"
 vn_attr=$(for f in $(find src/frontend src/common src/backend -name '*.cyr'); do
     awk '/^fn /{fn=$2; sub(/\(.*/,"",fn)} /S64\(_varn_base/{print fn}' "$f"
 done | sort | uniq -c | awk '{print $2":"$1}')

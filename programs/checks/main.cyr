@@ -680,6 +680,7 @@ fn _run_regression_gates(): i64 {
 
     _section("Enum-shadow hard-error");
     _gate("non-int var shadowing an enum constant hard-errors; int same-value shadow allowed (v6.3.24)", "tests/gates/frontend/enum_shadow_error.sh");
+    _gate("an enum constant and a top-level const of one name have one value, the last definition's, for every read: an expression, a case label, a default, an array size, #assert, another const (6.8.2's D1); one warning, at the later name", "tests/gates/frontend/enum_const_one_value.sh");
     println("");
 
     _section("Thread-local slot collision");
