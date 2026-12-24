@@ -755,6 +755,15 @@ EOF
   } > "$1"
 }
 
+# _co_corpus_floor <count> — a whole-corpus leg selected at least line 1 of tests/tcyr/CORPUS_FLOOR (6.8.2). The host's
+# count is compared with this one, so a `find` that goes blind here and there alike would otherwise read as a small
+# LIBTEST_OK. Every other reader of the corpus had the floor; rv had one of its own in 6.8.1.
+_co_corpus_floor() {
+  _cfl=$(sed -n 1p tests/tcyr/CORPUS_FLOOR 2>/dev/null) || _cfl=""
+  case "$_cfl" in ''|*[!0-9]*) echo "LIBTEST_FAIL: line 1 of tests/tcyr/CORPUS_FLOOR is '$_cfl', not a number"; return 1 ;; esac
+  [ "$1" -ge "$_cfl" ] || { echo "LIBTEST_FAIL: $1 .tcyr under tests/tcyr, under the floor of $_cfl"; return 1; }
+}
+
 case "$HOST" in
   ecb)
     cat src/main_aarch64.cyr       | "$CO_TMP"/_co_l                   > "$CO_TMP"/_co_x  && chmod +x "$CO_TMP"/_co_x
@@ -1638,6 +1647,7 @@ if [ -n "$LIBTEST" ]; then
   # multi-release-shipped defects (xrmdir was broken on macOS-arm64 for five releases).
   # No silent caps: if the selection narrows the corpus, the number dropped is printed.
   if [ -z "$LIBTEST" ]; then
+    _co_corpus_floor "$SEL_N" || exit 1
     echo "  corpus: ALL $SEL_N of $CORPUS_TOTAL tcyr (CYRIUS_CROSS_OS_FULL=1)"
   else
     echo "  corpus: $SEL_N of $CORPUS_TOTAL tcyr selected by subdir 'tests/tcyr/${LIBTEST}' ($((CORPUS_TOTAL - SEL_N)) NOT run on $HOST — set CYRIUS_CROSS_OS_FULL=1 for the whole corpus)"

@@ -66,6 +66,12 @@
 # it cannot read, or a path in it that is not there, must give no summary (rows L1 - L3), which the caller refuses.
 # CHANGELOG [6.8.1]
 # mutant: list_ignored scripts/cross-os-libtest-runner.sh - "if [ -n \"${LT_LIST:-}\" ]; then" => "if false; then" -> "row L1"
+# 6.8.2 — THE WHOLE CORPUS HAS ITS FLOOR HERE TOO. The leg compared the host's count with its own, never with
+# tests/tcyr/CORPUS_FLOOR: a reader blind on both sides gave a small LIBTEST_OK. Rows R1 - R5 run `_co_corpus_floor`,
+# extracted, and read that the leg asks it before it says `corpus: ALL`. CHANGELOG [6.8.2]
+# mutant: floor_unread scripts/cross-os-selfhost.sh _co_corpus_floor "[ \"$1\" -ge \"$_cfl\" ]" => "true" -> "row R1"
+# mutant: floor_not_a_number scripts/cross-os-selfhost.sh _co_corpus_floor "return 1 ;; esac" => "return 0 ;; esac" -> "row R4"
+# mutant: floor_not_asked scripts/cross-os-selfhost.sh - "    _co_corpus_floor \"$SEL_N\" || exit 1\n" => "" -> "row R5"
 # mutant: listed_file_missing scripts/cross-os-libtest-runner.sh - "[ -f \"$t\" ] || { echo \"__LIBTEST_NOFILE__ $t\"; exit 3; }" => ":" -> "row L2"
 set -eu
 
@@ -190,6 +196,25 @@ _nolist() {   # $1 = id, $2 = the list, $3 = what the runner must say
 _nolist L2 lt_gone "__LIBTEST_NOFILE__ tests/tcyr/gl/gone.tcyr"
 _nolist L3 lt_empty "__LIBTEST_NOLIST__ lt_empty"
 
+# R — 6.8.2: scripts/cross-os-selfhost.sh's `_co_corpus_floor`, extracted, over a floor of 40.
+CSH="$ROOT/scripts/cross-os-selfhost.sh"
+mkdir -p "$D/fl/tests/tcyr"
+awk '/^_co_corpus_floor\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$CSH" > "$D/floor.sh"
+_floor() {   # $1 = id, $2 = the floor file's first line, $3 = the count, $4 = want rc, $5 = what it must print
+    NROWS=$((NROWS + 1))
+    printf '%s\n# a note\n' "$2" > "$D/fl/tests/tcyr/CORPUS_FLOOR"
+    _frc=0
+    _fo=$(cd "$D/fl" && . "$D/floor.sh" && _co_corpus_floor "$3" 2>&1) || _frc=$?
+    [ "$_frc" = "$4" ] && [ "$_fo" = "$5" ] || bad "row $1: a floor of '$2' over $3 files: exit $_frc '$_fo', want $4 '$5'"
+}
+_floor R1 40 39 1 "LIBTEST_FAIL: 39 .tcyr under tests/tcyr, under the floor of 40"
+_floor R2 40 40 0 ""
+_floor R3 40 41 0 ""
+_floor R4 many 41 1 "LIBTEST_FAIL: line 1 of tests/tcyr/CORPUS_FLOOR is 'many', not a number"
+NROWS=$((NROWS + 1))
+grep -B1 '^    echo "  corpus: ALL ' "$CSH" | grep -qxF '    _co_corpus_floor "$SEL_N" || exit 1' \
+    || bad "row R5: the leg says 'corpus: ALL' without asking for the floor"
+
 # ── mutant: the runner with the summary check deleted. Row B must then read "1 0".
 MUT="$D/runner_mut.sh"
 awk '
@@ -240,7 +265,6 @@ fi
 # own copy of the rule, `_co_tcyr_grade SRC RC OUT` (cass's shell is cmd.exe, so the runner above
 # cannot run there). The function is extracted from the script and run over (source, exit,
 # output) triples, CRLF output included, plus its two mutant readers.
-CSH="$ROOT/scripts/cross-os-selfhost.sh"
 awk '/^ *_co_tcyr_grade\(\) \{/ { on = 1 } on { print } on && /^ *}$/ { exit }' "$CSH" > "$D/cass_grade.sh"
 # (6.8.0) A timed-out cass test is reaped before the next one runs. The `timeout` kills the local
 # ssh only; the test kept running on cass, held $WLT and $WLO, and every later test's compile and
