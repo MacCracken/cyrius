@@ -337,7 +337,15 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
         if (load8(S + _SRCB + ip) == 35) { st = PP_LEXST_AT(S + _SRCB, ip, bl, st); } else { st = PP_LEXST(st, load8(S + _SRCB + ip)); }
         ip = ip + 1;
         if (was != 3) {
-            if (st == 3) { ap = _pp_arg_put(def, &args, ap, 32); }
+            if (st == 3) {
+                # A `#@file "` is the preprocessor's own (a source's is made a plain comment, PP_NEUT_FMARK): a file is
+                # included between the parentheses. An expansion is one line of the file the call stands in, so the
+                # included file's name, lines and `private` would be lost. Through 6.8.1 its text was, silently.
+                if ((load64(S + _SRCB + ip) & 0x00FFFFFFFFFFFFFF) == 0x002220656C696640) {
+                    PP_MACRO_REFUSE(def, "an `include` line stands in an invocation's arguments");
+                }
+                ap = _pp_arg_put(def, &args, ap, 32);
+            }
             elif (was + st != 0) { ap = _pp_arg_lit(def, &args, ap, was, c, load8(S + _SRCB + ip)); }
             elif (c == 41 && depth == 0) {
                 ap = _pp_arg_put(def, &args, ap, 0);

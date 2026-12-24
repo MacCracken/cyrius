@@ -6920,7 +6920,9 @@ is one). Until 6.6.20 several of these were silent.
   outside parentheses, one in `{ }`, `[ ]` or a closure's `|x, y|` included. A
   string or char literal is one piece (6.8.2): `M("a, b")`, `M(')')` and
   `M("(")` each pass one argument. Through 6.8.1 a `,`, `)` or `(` in a literal
-  was the call's own, and each of the three was refused.
+  was the call's own, and each of the three was refused. An `include` line
+  between a call's parentheses is refused, naming the macro (6.8.2): the
+  file's text was lost, silently where the rest still parsed.
 - **`#define` names: 16, including the target's builtins** (`CYRIUS_ARCH_*`,
   `CYRIUS_TARGET_*`, … — three on x86_64 Linux). A name counts once however often it
   is defined, and a redefinition's value applies to the `#if`s that follow it in

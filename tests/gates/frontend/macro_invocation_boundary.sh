@@ -40,14 +40,15 @@
 # mutant: a_number_is_bytes src/frontend/lex/pp/macro.cyr PP_EXPAND "if (wl == 0) { wl = 1; }" => "if (CCLASS(load8(body + bi)) < 3) { wl = 1; }" -> "W6 "
 # mutant: a_name_begins_so src/frontend/lex/pp/macro.cyr _pp_param "if (load8(names + at + l) == 0) { return k; }" => "return k;" -> "W7 "
 # mutant: comment_is_a_call src/frontend/lex/pp/macro.cyr PP_MACRO_START "if (lst != 0) { return 0; }" => "if (PP_LEXST_INSTR(lst) == 1) { return 0; }" -> "C1 "
-# mutant: comment_is_text src/frontend/lex/pp/macro.cyr PP_EXPAND "if (st == 3) { ap = _pp_arg_put(def, &args, ap, 32); }" => "if (st == 3) { ap = _pp_arg_put(def, &args, ap, c); }" -> "C5 "
-# mutant: comment_is_nothing src/frontend/lex/pp/macro.cyr PP_EXPAND "if (st == 3) { ap = _pp_arg_put(def, &args, ap, 32); }" => "if (st == 3) { }" -> "C9 "
+# mutant: comment_is_text src/frontend/lex/pp/macro.cyr PP_EXPAND "ap = _pp_arg_put(def, &args, ap, 32);" => "ap = _pp_arg_put(def, &args, ap, c);" -> "C5 "
+# mutant: comment_is_nothing src/frontend/lex/pp/macro.cyr PP_EXPAND "ap = _pp_arg_put(def, &args, ap, 32);" => "" -> "C9 "
 # mutant: comment_is_counted src/frontend/lex/pp/macro.cyr PP_EXPAND "if (was != 3) {" => "if (1 == 1) {" -> "C16 "
 # mutant: body_comment_is_text src/frontend/lex/pp/macro.cyr PP_EXPAND "if (bst == 3) { break; }" => "" -> "C12 "
 # mutant: newline_is_a_blank src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (c == 10) { e = 110; }" => "if (c == 10) { c = 32; }" -> "B1 "
 # mutant: newline_is_itself src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (c == 10) { e = 110; }" => "" -> "B7 "
 # mutant: backslash_twice src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (was != 2) { ap = _pp_arg_put(def, args, ap, 92); }" => "ap = _pp_arg_put(def, args, ap, 92);" -> "B2 "
 # mutant: backslash_cr src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (nx == 10) { e = 114; }" => "" -> "B4 "
+# mutant: include_in_a_call src/frontend/lex/pp/macro.cyr PP_EXPAND "== 0x002220656C696640" => "== 1" -> "C18 "
 # mutant: nul_ends_it src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (c == 0) { e = 48; }" => "" -> "B5 "
 # mutant: literal_comma src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 44) { ap" -> "F1 "
 # mutant: literal_close src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 41) { ap" -> "F3 "
@@ -409,6 +410,10 @@ row C13 "... with the ) after the call" 1 - "#define M(a) (a # note\nvar s = M(1
 row C14 "an attribute in a body is code" 4 - "#define F(g) #inline fn g(): i64 { return 4; }\nF(k)\nsyscall(60, k());\n"
 row C15 "a ) in one ends no call" no "error: function-like macro 'M': an invocation has no closing ')'" "${M}var s = M(1 # )\nsyscall(60, 0);\n"
 row C16 "one longer than the arguments may be" 1 - "${M}var s = M(1 # $(printf '%0600d' 0)\n);\n$S"
+row C17 "a conditional in a wrapped call" 3 - "${A}var s = A(1,\n#ifdef CYRIUS_ARCH_AARCH64\n2\n#else\n1 + 1\n#endif\n);\n$S"
+printf 'x = 2;\n' > two.cyr
+row C18 "an include line in one" no "error: function-like macro 'M': an \`include\` line stands in an invocation's arguments" "${M}var x = 7;\nM(\ninclude \"two.cyr\"\n)\nsyscall(60, x);\n"
+row C19 "... and one the source only spells" 5 - "${M}var s = M(5 #@file \"two.cyr\" 1\n);\n$S"
 
 echo "B. the bytes of a literal, and the lines below"
 row B1 "a newline in a string" 10 - "${M}var s = M(\"a\nb\");\n$S1"
@@ -488,5 +493,5 @@ if [ "$fail" -gt 0 ] || [ "$GATE_FAILS" -gt 0 ]; then
     echo "FAIL: $G: $fail of $((pass + fail)) axes and $GATE_FAILS row(s) failed ($GATE_ROWS passed)"
     exit 1
 fi
-if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 567 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
+if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 588 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
 echo "PASS: $G: $pass axes against their twins, $GATE_ROWS rows on every target$DRV_NOTYET_SAID"
