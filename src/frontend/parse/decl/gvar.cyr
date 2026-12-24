@@ -830,9 +830,10 @@ fn _sll_wait(S, ti): i64 {
     }
     var o = _slit_brace(S, ti);
     while (ti < o) {
-        if (TOKTYP(S, ti) == 2) { if (FINDSTRUCT(S, TOKVAL(S, ti)) <= 0) {
-                if (_declared_later(S, TOKVAL(S, ti), 40, 101) == 1) { return TOKVAL(S, ti); }
-            } }
+        if (TOKTYP(S, ti) == 2) {
+            var nm = TOKVAL(S, ti);
+            if (FINDSTRUCT(S, nm) <= 0) { if (_declared_later(S, nm, 40, 101) == 1) { return nm; } }
+        }
         ti = ti + 1;
     }
     return 0 - 1;
