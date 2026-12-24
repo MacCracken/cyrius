@@ -55,6 +55,7 @@ lib/random.cyr 1/1
 lib/regex.cyr 13/14
 lib/regression.cyr 24/31
 lib/result.cyr 7/8
+lib/security.cyr 2/2
 lib/sha1.cyr 1/1
 lib/shadow.cyr 6/6
 lib/simd.cyr 186/209
