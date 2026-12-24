@@ -41,6 +41,10 @@
 #      the backstop, in a scratch CLI built with that reset deleted: the unreadable status is
 #      named ("wait failed"), the old binary is kept and no temp is left — never decoded as
 #      "exited 0" (6.6.19: `OK (0 bytes)`, exit 0, an empty file over a working binary).
+#   7  6.8.2: the fork worked and the EXEC failed: `cyrius run` / `test` of a program this host cannot start (here a
+#      compiler that writes no program; a temp directory mounted noexec, a PE with no wine) says `could not start
+#      <path> (error N)`, rc 127, and so do `run x.cyx` for its cxvm and a tool verb for its tool. Each exited 127 with
+#      nothing printed.
 #
 # MUTATION (programs/dev/mutate.cyr runs these): compile()'s failed fork not named, then not checked; a
 # status read though the wait failed; SIGCHLD left ignored; the LSP's failed spawn not logged.
@@ -48,6 +52,7 @@
 # mutant: fork_unchecked cbt/build.cyr compile "    if (pid < 0) {\n" => "    if (pid == 0 - 9999) {\n" -> "axis 4: a fork whose failure nobody checks"
 # mutant: unwritten_status cbt/build.cyr _cbt_wait_status "if (w == pid) { return load32(&st); }" => "if (w != 0) { return load32(&st); }" -> "axis 6 backstop (src/main.cyr): exited 0"
 # mutant: sigchld_kept cbt/build.cyr _cbt_children_waitable "signal_default(SIGCHLD);" => "" -> "axis 6: a good build failed with SIGCHLD ignored"
+# mutant: exec_silent cbt/build.cyr _run_exec_failed "    _err(str_data(str_builder_build(sb)));\n" => "" -> "axis 7: run"
 # mutant: lsp_silent programs/cyrius-lsp.cyr _lsp_fork_failed "log_msg(str_data(str_builder_build(sb)));" => "" -> "axis 3: the raw-cycc diagnostics spawn did not log"
 # CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -328,6 +333,29 @@ for src in src/bad.cyr src/main.cyr; do
     [ -z "$(left)" ] || fail "axis 6 backstop ($src): files left in the CLI's private temp dir: $(left)"
 done
 [ "$FAIL" = "$x" ] && echo "  ok axis 6b: backstop — without the reset, an unreadable exit status is named, the old binary kept and no temp left (never decoded as 'exited 0')"
+
+# ── axis 7 — a program that will not start ──────────────────────────────────────────────
+x=$FAIL
+EH="$W/ehome"; mkdir -p "$EH/bin"
+printf '#!/bin/sh\ncat > /dev/null\necho "no program"\n' > "$EH/bin/cycc"; chmod +x "$EH/bin/cycc"
+printf 'syscall(60, 0);\n' > "$W/p/t.tcyr"
+WD="$W/p"; H0=$H; H=$EH
+cy free run src/main.cyr
+[ "$RC" = 127 ] && grep -q "^error: could not start $W/t/.*/run (error 8)\$" "$W/out" \
+    || fail "axis 7: run of a file that is no program: rc $RC (want 127), not named: $(head -2 "$W/out" | tr '\n' ' ')"
+cy free test t.tcyr
+[ "$RC" -ne 0 ] && grep -q "^error: could not start $W/t/.*/test_bin (error 8)\$" "$W/out" \
+    || fail "axis 7: test of a file that is no program: rc $RC, not named: $(head -2 "$W/out" | tr '\n' ' ')"
+for t in cxvm cyrfmt; do printf 'no program\n' > "$EH/bin/$t"; chmod +x "$EH/bin/$t"; done
+printf 'not bytecode\n' > "$W/p/m.cyx"
+cy free run m.cyx
+[ "$RC" = 127 ] && grep -qxF "error: could not start $EH/bin/cxvm (error 8)" "$W/out" \
+    || fail "axis 7: run x.cyx with a cxvm that is no program: rc $RC (want 127), not named: $(head -2 "$W/out" | tr '\n' ' ')"
+cy free fmt --check bad.cyr
+[ "$RC" = 127 ] && grep -qxF "error: could not start $EH/bin/cyrfmt (error 8)" "$W/out" \
+    || fail "axis 7: fmt with a cyrfmt that is no program: rc $RC (want 127), not named: $(head -2 "$W/out" | tr '\n' ' ')"
+H=$H0
+[ "$FAIL" = "$x" ] && echo "  ok axis 7: a program, a cxvm and a tool that will not start are each named, with the error (rc 127)"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: $G (a failed fork is named by every forking verb and the LSP, nothing is replaced or left behind, and no wait status is decoded unwritten — an inherited SIGCHLD ignore included)"

@@ -443,7 +443,7 @@ fn run_cx(cyx_path): i64 {
         # guest argv ABI, so cmd_run refuses them for a .cyx rather than hand cxvm
         # arguments it would silently ignore (round-2 review; CHANGELOG [6.6.5]).
         var av = _run_argv(vm, 0, 0);
-        sys_execve(vm, av, _envp);
+        _run_exec_failed(vm, sys_execve(vm, av, _envp));
         sys_exit(127);
     }
     var status = _cbt_wait_status(pid, vm);   # 6.6.20
@@ -2533,6 +2533,20 @@ fn _run_emulator(): i64 {
 }
 #endif
 
+# In the child, when `sys_execve` came back: name what would not start, and the error. `cyrius run`'s program (a temp
+# directory mounted noexec, a `--win` program with no wine), its cxvm and a tool verb's tool exited 127 with nothing
+# printed; a compiler that will not start is reported by its parent. CHANGELOG [6.8.2]
+fn _run_exec_failed(what, rc): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "could not start ");
+    str_builder_add_cstr(sb, what);
+    str_builder_add_cstr(sb, " (error ");
+    str_builder_add_int(sb, 0 - rc);
+    str_builder_add_cstr(sb, ")");
+    _err(str_data(str_builder_build(sb)));
+    return 0;
+}
+
 fn run_binary_timed(path, timeout_ms, args): i64 {
     _run_last_signal = 0;
     _run_cap_begin();                     # 6.7.21: the capture (see `_run_capture`)
@@ -2595,10 +2609,10 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
         # test output, v6.0.66) and an aarch64 or riscv64 Linux host, where the selector of its own
         # architecture is a no-op (`run --aarch64` on pi, 6.7.13). CHANGELOG [6.8.2]
         if (emu != 0) {
-            sys_execve(emu, _run_argv(path, args, emu), renv);
+            _run_exec_failed(emu, sys_execve(emu, _run_argv(path, args, emu), renv));
             sys_exit(127);
         }
-        sys_execve(path, _run_argv(path, args, 0), renv);
+        _run_exec_failed(path, sys_execve(path, _run_argv(path, args, 0), renv));
         sys_exit(127);
     }
     # A failed fork has no child to wait for — and `pid` is then -errno, which the waits and
@@ -3360,7 +3374,7 @@ fn run_tool_vec(tool, args): i64 {
             i = i + 1;
         }
         store64(av + (n + 1) * 8, 0);
-        sys_execve(tool, av, _envp);
+        _run_exec_failed(tool, sys_execve(tool, av, _envp));
         sys_exit(127);
     }
     var status = _cbt_wait_status(pid, tool);   # 6.6.20
