@@ -14,7 +14,9 @@
 #      answers the call -5. It needs no privilege
 #   K  Linux: what the kernel then has, from /proc/self/status, where this process may set groups: as root,
 #      or in a user namespace that util-linux's unshare maps (it needs newuidmap and a line in /etc/subuid);
-#      and the kernel's own -22, for an id in range that it knows no group for
+#      and the kernel's own -22, for an id in range that it knows no group for. A namespace can be mapped and
+#      still give no right to set groups: Ubuntu's AppArmor takes every capability from what is started in one
+#      (CI's runners). So the bare system call is asked first, there too, and only then is grp_setgroups judged
 #   F  Linux: the packed list's memory is given back
 # CHANGELOG [6.8.2]
 include "lib/syscalls.cyr"
@@ -282,6 +284,12 @@ fn _gs_set_here(): i64 {
     return 10;
 }
 
+# The same in the namespace, for this file started again there. 96: the kernel gives no right to set groups in it.
+fn _gs_in_namespace(): i64 {
+    if (sys_setgroups(0, 0) == 0 - 1) { return 96; }
+    return _gs_set_here();
+}
+
 # The same in a child: here when this process may set groups, else in a user namespace, where this file runs
 # again with one argument. 96: neither.
 fn _gs_kernel_child(): i64 {
@@ -312,9 +320,10 @@ fn _gs_kernel_rows(): i64 {
     var pid = sys_fork();
     if (pid == 0) { sys_exit(_gs_kernel_child()); }
     var code = _gs_wait(pid);
-    # 96 no unshare to start, 1 its own refusal, 126 / 127 it could not start this file again (qemu-user)
+    # 96 no unshare to start, or a namespace without the right; 1 its own refusal, 126 / 127 it could not start
+    # this file again (qemu-user)
     if (code == 96 || code == 1 || code == 126 || code == 127) {
-        assert_skip("K no right to set groups here, and no user namespace with a range of ids for it");
+        assert_skip("K no right to set groups here, and no user namespace that has a range of ids and gives it");
         return 0;
     }
     assert(code == 10 || code == 22, "K {1000, 27} set: /proc/self/status says Groups 27 1000, and no other");
@@ -362,7 +371,7 @@ fn _gs_memory_rows(): i64 {
 
 #ifdef CYRIUS_TARGET_LINUX
 args_init();
-if (argc() == 2 && streq(argv(1), "in-namespace") == 1) { sys_exit(_gs_set_here()); }
+if (argc() == 2 && streq(argv(1), "in-namespace") == 1) { sys_exit(_gs_in_namespace()); }
 #endif
 
 _gs_refusal_rows();
