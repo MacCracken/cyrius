@@ -2,6 +2,8 @@
 # test called. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
 values_are_the_keys lib/hashmap.cyr map_values "load64(ep + 8)" => "load64(ep)" -> stdlib/hashmap.tcyr "values[i] is keys[i]'s value"
 keys_keep_the_deleted lib/hashmap.cyr map_keys "load64(ep + 16) == 1" => "load64(ep + 16) != 0" -> stdlib/hashmap.tcyr "a deleted entry is in neither (keys)"
+keys_growth_ends_the_program lib/hashmap.cyr map_keys "if (vec_push_a(default_alloc(), result, load64(ep)) < 0) { return 0; }" => "vec_push(result, load64(ep));" -> stdlib/hashmap.tcyr "map_keys answers 0 when the vec cannot grow (it ended the program)"
+values_growth_ends_the_program lib/hashmap.cyr map_values "if (vec_push_a(default_alloc(), result, load64(ep + 8)) < 0) { return 0; }" => "vec_push(result, load64(ep + 8));" -> stdlib/hashmap.tcyr "map_values answers 0 when the vec cannot grow"
 iter_visits_the_deleted lib/hashmap.cyr map_iter "load64(ep + 16) == 1" => "load64(ep + 16) != 0" -> stdlib/hashmap.tcyr "18 calls: the two deleted entries are skipped"
 print_reads_a_str_as_a_cstring lib/hashmap.cyr map_print "is_str == KeyTypeStr" => "is_str == 0 - 1" -> crossos/print_helpers_text.tcyr "map_print of a Str key"
 print_forgets_the_comma lib/hashmap.cyr map_print "            first = 0;\n" => "" -> crossos/print_helpers_text.tcyr "map_print of two entries"

@@ -500,8 +500,8 @@ fn map_delete(m, key): i64 {
     return 1;
 }
 
-# Get all keys as a vec, or 0 when the vec is refused (map_values too: both pushed through address 0
-# until 6.8.3).
+# Get all keys as a vec, or 0 when the vec, or its growth, is refused. (map_values too. Until 6.8.3 both wrote
+# through address 0 when it was refused, and ended the program when it could not grow.)
 fn map_keys(m): i64 {
     var result = vec_new();
     if (result == 0) { return 0; }
@@ -510,13 +510,15 @@ fn map_keys(m): i64 {
     var ki = 0;
     while (ki < cap) {
         var ep = entries + ki * 24;
-        if (load64(ep + 16) == 1) { vec_push(result, load64(ep)); }
+        if (load64(ep + 16) == 1) {
+            if (vec_push_a(default_alloc(), result, load64(ep)) < 0) { return 0; }
+        }
         ki = ki + 1;
     }
     return result;
 }
 
-# Get all values as a vec, in map_keys's order, or 0 when the vec is refused.
+# Get all values as a vec, in map_keys's order, or 0 when the vec, or its growth, is refused.
 fn map_values(m): i64 {
     var result = vec_new();
     if (result == 0) { return 0; }
@@ -525,7 +527,9 @@ fn map_values(m): i64 {
     var vi = 0;
     while (vi < cap) {
         var ep = entries + vi * 24;
-        if (load64(ep + 16) == 1) { vec_push(result, load64(ep + 8)); }
+        if (load64(ep + 16) == 1) {
+            if (vec_push_a(default_alloc(), result, load64(ep + 8)) < 0) { return 0; }
+        }
         vi = vi + 1;
     }
     return result;

@@ -118,6 +118,25 @@ var vs0 = map_values(m2);
 ALLOC_MAX = amax;
 assert_eq(ks0, 0, "map_keys answers 0 (it wrote through address 0)");
 assert_eq(vs0, 0, "map_values answers 0");
+# The vec's first buffer holds 16. 18 entries need one of 256 bytes: it is refused, what came before it is not.
+# vec_push ends the program there, so its hook says which row that is.
+var grow_row = "map_keys answers 0 when the vec cannot grow (it ended the program)";
+fn grow_ends_the_program(): i64 {
+    ALLOC_MAX = amax;
+    assert_eq(1, 0, grow_row);
+    return 0;
+}
+_vec_die_hook = &grow_ends_the_program;
+ALLOC_MAX = 255;
+var ks1 = map_keys(m2);
+ALLOC_MAX = amax;
+assert_eq(ks1, 0, grow_row);
+grow_row = "map_values answers 0 when the vec cannot grow";
+ALLOC_MAX = 255;
+var vs1 = map_values(m2);
+ALLOC_MAX = amax;
+assert_eq(vs1, 0, grow_row);
+_vec_die_hook = 0;
 assert_eq(vec_len(map_keys(m2)), 18, "and with memory again, the keys");
 
 var r = assert_summary();
