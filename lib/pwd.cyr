@@ -82,6 +82,9 @@ fn _pwd_load(): i64 {
 # first record `nobody:*:-2:-2:…` parsed as uid 0 gid 0 and answered `pwd_getpwuid(0)` on both
 # Macs; nobody keeps its own -2 now (`id -u nobody` there). The value travels through `out`: the
 # old packed `(v << 32) | span` return could not carry a negative value. CHANGELOG [6.7.12]
+# ⛔ 6.8.3 — a number that is no id is no field either: an id is 0 .. 4294967295, or down to -2147483648 in the signed
+# form. 18446744073709551616 (2^64) wrapped to 0, so the user of such a line was who pwd_getpwuid(0) answered, and
+# 4294967296 is what a 32-bit id of 0 reads as. CHANGELOG [6.8.3]
 fn _pwd_id_field(p, end, out): i64 {
     var i = 0;
     var neg = 0;
@@ -95,11 +98,15 @@ fn _pwd_id_field(p, end, out): i64 {
         if (c < 48) { return 0; }                   # '0'
         if (c > 57) { return 0; }                   # '9'
         v = v * 10 + (c - 48);
+        if (v > 4294967295) { return 0; }
         nd = nd + 1;
         i = i + 1;
     }
     if (nd == 0) { return 0; }
-    if (neg == 1) { v = 0 - v; }
+    if (neg == 1) {
+        if (v > 2147483648) { return 0; }
+        v = 0 - v;
+    }
     store64(out, v);
     return 1;
 }

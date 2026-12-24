@@ -26,3 +26,9 @@ shadow_record_not_compared lib/shadow.cyr _shadow_parse_line "if (_io_span_is(f_
 passwd_record_not_compared lib/pwd.cyr _pwd_parse_line "if (fncall4(matcher, f0_s, f0_e - f0_s, uid, ctx) != 1) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R pwd_getpwnam: no such user is 0"
 group_record_not_compared lib/grp.cyr _grp_parse_header "if (fncall4(matcher, f0_s, f0_e - f0_s, gid, ctx) != 1) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R grp_getgrnam: no such group is 0"
 name_end_not_compared lib/io.cyr _io_span_is "if (load8(s + n) != 0) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R nor is a name and a letter"
+# 6.8.3: a number past the range of an id is no id, and one past a day's no day.
+uid_range_not_checked lib/pwd.cyr _pwd_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the user of uid 2^64"
+gid_range_not_checked lib/grp.cyr _grp_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the group of gid 2^64"
+uid_low_end_not_checked lib/pwd.cyr _pwd_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
+gid_low_end_not_checked lib/grp.cyr _grp_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
+day_range_not_checked lib/shadow.cyr _shadow_day_field "if (v > 2147483647) { return 0 - 1; }" => "" -> crossos/identity_files_whole.tcyr "I 2^32 is unset, not day 0"

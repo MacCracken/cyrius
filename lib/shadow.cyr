@@ -17,7 +17,7 @@
 #   sprec  — 24 bytes:
 #              +0   name         (cstr ptr into strbuf)
 #              +8   hash         (cstr ptr; the `$6$salt$hash` crypt(3) encoding)
-#              +16  last_change  (i64, days since epoch; -1 = unset)
+#              +16  last_change  (i64, days since epoch; -1 = unset, or no day from 0 to 2147483647)
 #   strbuf — scratch for name + hash. 512 bytes is ample for every
 #            real record (hash ≤ 86 chars for SHA-512-crypt).
 #
@@ -67,17 +67,21 @@ fn _shadow_load(): i64 {
     #endif
 }
 
-fn _shadow_atoi_span(p, end): i64 {
+# The day in the field [p, end): decimal digits that run to its end, 0 .. 2147483647. -1, "unset", for any other
+# field, the empty one included.
+# ⛔ 6.8.3 — it read a digit run and stopped at the first other byte, so "-1" and "x" were 0, which shadow(5) says is
+# "must change the password at the next login", and a longer number was cut to its low 32 bits. CHANGELOG [6.8.3]
+fn _shadow_day_field(p, end): i64 {
+    if (p >= end) { return 0 - 1; }
     var v = 0;
-    var i = 0;
-    while (p + i < end) {
-        var c = load8(p + i);
-        if (c < 48) { break; }
-        if (c > 57) { break; }
+    while (p < end) {
+        var c = load8(p);
+        if (c < 48 || c > 57) { return 0 - 1; }
         v = v * 10 + (c - 48);
-        i = i + 1;
+        if (v > 2147483647) { return 0 - 1; }
+        p += 1;
     }
-    return (v << 32) | i;
+    return v;
 }
 
 fn _shadow_stash(p, n, strbuf, soff_ptr, strbufsz): i64 {
@@ -124,15 +128,9 @@ fn _shadow_parse_line(line_start, line_end, name, sprec, strbuf, strbufsz): i64 
     var hash_p = _shadow_stash(f_hash_start, f_hash_end - f_hash_start, strbuf, &soff_store, strbufsz);
     if (hash_p < 0) { return 0 - 2; }
 
-    var lc = 0 - 1;
-    if (f_lc_end > f_lc_start) {
-        var lc_pack = _shadow_atoi_span(f_lc_start, f_lc_end);
-        lc = lc_pack >> 32;
-    }
-
     store64(sprec,      name_p);
     store64(sprec + 8,  hash_p);
-    store64(sprec + 16, lc);
+    store64(sprec + 16, _shadow_day_field(f_lc_start, f_lc_end));
     return 1;
 }
 

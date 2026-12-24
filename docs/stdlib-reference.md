@@ -1130,6 +1130,9 @@ A lookup copies the record it found into the caller's buffers and no other: on `
 `-2` is about the record asked for (6.8.3: `shadow_getspnam` for an unknown user left the last user's hash in `strbuf`,
 and a longer record before the one asked for was `-2`).
 
+A uid or gid is 0 .. 4294967295, or down to -2147483648 in the signed form (macOS's `nobody` is -2). A line with any
+other id is malformed and skipped (6.8.3: 18446744073709551616 was uid 0).
+
 `enum PwdError { PwdNotFound; PwdLoadFailed; PwdBufTooSmall; PwdOther; }`.
 `_r` variants map `1`→`Ok(0)`, `0`→`Err(PwdNotFound)`,
 `-1`→`Err(PwdLoadFailed)`, `-2`→`Err(PwdBufTooSmall)`.
@@ -1172,7 +1175,8 @@ agnos, cx).
 | `shadow_invalidate_cache` | `() → 0` | Set every hash the module holds to 0 and read the file again on the next call. Call it once no more hashes are needed (6.8.3: the hashes stayed in memory) |
 | `shadow_name` / `shadow_hash` / `shadow_last_change` | `(sprec) → value` | Accessors |
 
-24 B `sprec` (name, hash, last_change). The hash is the full crypt(3)
+24 B `sprec` (name, hash, last_change). `last_change` is a day from 0 to 2147483647, or -1 for an empty field and for
+one that is no such number (6.8.3: `-1` was day 0, which means "must change the password"). The hash is the full crypt(3)
 encoding (`$6$salt$hash` / `$5$salt$hash` / `*` / `!`).
 `enum ShadowError { ShadowNotFound; ShadowLoadFailed; ShadowBufTooSmall; ShadowOther; }`.
 `ShadowLoadFailed` typically signals "no read access to /etc/shadow"

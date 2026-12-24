@@ -7,6 +7,7 @@
 # And each lookup copied every record it passed into the caller's buffer to compare it there: shadow_getspnam for a user
 # who does not exist answered 0 with the last user's hash in that buffer, and any of the three answered "your buffer is
 # too small" for a long record that was not the one asked for.
+# And a number past the range of an id wrapped: the user of the uid 18446744073709551616 was the answer for uid 0.
 #
 # THE ROWS
 #   K  every target: the reader over a scratch file of this test's own: sizes round the first block's, the ceiling and
@@ -14,6 +15,7 @@
 #   D  every target: dropped text leaves none of its bytes in the block; on cx and agnos, whose blocks are heap, neither
 #      does an outgrown block, and a block a reset gave back to the program is not touched
 #   R  every target: the lookups over text this test puts in the modules' slots: only the record found is copied
+#   I  every target: an id that is no id is a malformed line, and a day that is no day is "unset"
 #   N  Linux: the lookups themselves, over long files that a child mounts on /etc/passwd, /etc/group and /etc/shadow
 #      in a user and mount namespace of its own. Where the kernel gives no right to mount there (Ubuntu's AppArmor, a
 #      container, qemu-user) they are not run, by name
@@ -251,6 +253,63 @@ fn _iw_record_rows(): i64 {
     return 0;
 }
 
+# The one field `s` through lib/pwd.cyr's reader and through lib/grp.cyr's: the id, 77 when both refuse it, 78 when
+# they do not agree.
+fn _iw_id(s): i64 {
+    var a = 77;
+    var b = 77;
+    var ra = _pwd_id_field(s, s + strlen(s), &a);
+    var rb = _grp_id_field(s, s + strlen(s), &b);
+    if (ra != rb || a != b) { return 78; }
+    return a;
+}
+
+# last_change of the one-record shadow text `t`.
+fn _iw_day(t): i64 {
+    _iw_text(&_shadow_slot, t);
+    if (_iw_sp("kim", 256) != 1) { return 77; }
+    return shadow_last_change(&_iw_rec);
+}
+
+fn _iw_number_rows(): i64 {
+    test_group("I: ids and days");
+    _iw_text(&_pwd_slot, "x:x:18446744073709551616:0:g:/:/s\nroot:x:0:0:r:/root:/s\ny:x:5:4294967296:g:/:/s\n");
+    assert_eq(_iw_pwu(0, 256), 1, "I pwd_getpwuid(0) finds a record");
+    assert_streq(pwd_name(&_iw_rec), "root", "I ...root, not the user of uid 2^64");
+    assert_eq(_iw_pwn("x", 256), 0, "I a line whose uid is no id is skipped");
+    assert_eq(_iw_pwn("y", 256), 0, "I ...and one whose gid is none");
+    _iw_text(&_grp_slot, "x:x:18446744073709551616:kim\nroot:x:0:\nk:x:7:kim\n");
+    assert_eq(_iw_grg(0, 256), 1, "I grp_getgrgid(0) finds a record");
+    assert_streq(grp_name(&_iw_rec), "root", "I ...root, not the group of gid 2^64");
+    var g: i64[4];
+    g[1] = 77;
+    assert_eq(grp_getgrouplist("kim", 1000, &g, 4), 2, "I kim is in one group, not in that one too");
+    assert_eq(g[1], 7, "I ...of gid 7");
+
+    assert_eq(_iw_id("4294967295"), 4294967295, "I the largest id");
+    assert_eq(_iw_id("4294967296"), 77, "I one more is no id");
+    assert_eq(_iw_id("-2147483648"), 0 - 2147483648, "I the smallest id in the signed form");
+    assert_eq(_iw_id("-2147483649"), 77, "I one less is no id");
+    assert_eq(_iw_id("-2"), 0 - 2, "I Darwin's nobody is -2 still");
+    assert_eq(_iw_id("18446744073709551617"), 77, "I 2^64 + 1 is no id");
+    assert_eq(_iw_id("-18446744073709551615"), 77, "I nor is -(2^64 - 1)");
+    assert_eq(_iw_id("99999999999999999999999999999999999999999"), 77, "I nor are 41 digits");
+    assert_eq(_iw_id("00000000000000000000000000000000000000007"), 7, "I leading zeros are only zeros");
+
+    assert_eq(_iw_day("kim:!:0::::::\n"), 0, "I day 0 (the password must be changed)");
+    assert_eq(_iw_day("kim:!:2147483647::::::\n"), 2147483647, "I the largest day");
+    assert_eq(_iw_day("kim:!:2147483648::::::\n"), 0 - 1, "I one more is unset");
+    assert_eq(_iw_day("kim:!:4294967296::::::\n"), 0 - 1, "I 2^32 is unset, not day 0");
+    assert_eq(_iw_day("kim:!:18446744073709551616::::::\n"), 0 - 1, "I 2^64 is unset, not day 0");
+    assert_eq(_iw_day("kim:!:-1::::::\n"), 0 - 1, "I -1 is unset, not day 0");
+    assert_eq(_iw_day("kim:!:19800x::::::\n"), 0 - 1, "I 19800x is unset, not day 19800");
+    assert_eq(_iw_day("kim:!:::::::\n"), 0 - 1, "I an empty field is unset");
+    memset(&_shadow_slot, 0, 24);
+    memset(&_pwd_slot, 0, 24);
+    memset(&_grp_slot, 0, 24);
+    return 0;
+}
+
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 # Write the C string `s` to `path`. 0 on a full write, else -1.
@@ -398,6 +457,7 @@ alloc_init();
 _iw_reader_rows();
 _iw_drop_rows();
 _iw_record_rows();
+_iw_number_rows();
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 _iw_mounted_rows();
