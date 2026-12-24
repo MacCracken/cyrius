@@ -1,6 +1,8 @@
-# A function-like macro's argument is split at a comma, and its call ended at a `)`, inside a string or char literal
+# A function-like macro's argument is split at a comma, and its call ended at a `)`, inside a string or char literal — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-23 with the compiler of l681-tool, whose macro.cyr is f5eb74a3b's (6.8.0's).
+> ✅ **RESOLVED in v6.8.2** (lane lang, commits `0472d7589` – `bae8de506` and `b87441988`, by the user's D3: a literal is one piece. "None was seen to compile to wrong code" below is not so: a comment in a wrapped call took the next statement with it, a newline in an argument's string was a blank, and a parameter was replaced at the end of a longer name, each with no message. Rows: tests/gates/frontend/macro_invocation_boundary.sh, 588 row-legs, 26 mutants). CHANGELOG [6.8.2]
+
+**Status:** ✅ **RESOLVED in v6.8.2** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-23 with the compiler of l681-tool, whose macro.cyr is f5eb74a3b's (6.8.0's).
 **Placement:** 6.8.2 — the user's choice in that release's decision round: the fix makes programs compile that are refused today.
 **Discovered:** 2026-12-23, by the 6.8.1 tool lane while it taught cyrlint's init-order rule to expand macros, and
 reproduced by its review. Older than the lane, which does not touch src/frontend/lex/pp/macro.cyr.

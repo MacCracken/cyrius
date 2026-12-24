@@ -1,6 +1,8 @@
-# Five folded stdlibs leave a third architecture out of 38 ladders: sakshi does not compile there, and sigil, bayan and sankoch lose their acquire fences without a word
+# Five folded stdlibs leave a third architecture out of 38 ladders: sakshi does not compile there, and sigil, bayan and sankoch lose their acquire fences without a word — RESOLVED
 
-**Status:** 🟡 **OPEN** — measured 2026-12-23 on lane rvlib of 6.8.1 (now in 6.8.1), with the folds as 6.8.1 vendors them:
+> ✅ **RESOLVED in v6.8.2** (lane fold, sakshi 2.7.3, sigil 3.16.1, bayan 1.11.9, sankoch 2.10.5, vani 1.3.4, and commit `e9bfef25d`. The repro prints no ladder and 1 on all eight fence lines; `lib/tls.cyr`, `lib/sigil.cyr` and `lib/vani.cyr` build for riscv64; the other targets' images are the same bytes. Rows: tests/gates/platform/arch_ladders_fail_closed.sh, 16 mutants, and tests/tcyr/crossos/fold_publish_once_fences.tcyr). CHANGELOG [6.8.2]
+
+**Status:** ✅ **RESOLVED in v6.8.2** (see the banner). Was: 🟡 **OPEN** — measured 2026-12-23 on lane rvlib of 6.8.1 (now in 6.8.1), with the folds as 6.8.1 vendors them:
 sakshi 2.7.2, sigil 3.16.0, bayan 1.11.8, sankoch 2.10.3, vani 1.3.3.
 **Placement:** 6.8.2 — the five folds, each fixed at its source, released and refolded; it lets the full corpus onto the riscv64 board (placed 2026-12-23) — never 7.x.
 **Discovered:** 2026-12-23, by the review of 6.8.1's lane rvlib. Its unit F1 closed the same ladders in cyrius's own `lib/`

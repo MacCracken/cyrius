@@ -1,6 +1,8 @@
-# A destructure, or a `stack` array, may declare a name its own scope already has
+# A destructure, or a `stack` array, may declare a name its own scope already has — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-23 on 6.8.0 and on the 6.8.1 integration tree, the same on both.
+> ✅ **RESOLVED in v6.8.2** (lane lang, commits `54e0eb1d6` and `42fd47d92`, by the user's D2: refused as a second `var` is, at the name. Rows: tests/gates/frontend/one_declaration_per_scope.sh, 32 mutants, and tests/tcyr/crossos/names_of_nested_scopes.tcyr). CHANGELOG [6.8.2]
+
+**Status:** ✅ **RESOLVED in v6.8.2** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-23 on 6.8.0 and on the 6.8.1 integration tree, the same on both.
 **Placement:** 6.8.2 — the user's choice in that release's decision round: refusing it stops programs compiling.
 **Discovered:** 2026-12-23, by the 6.8.1 bind lane, while it made a never-called generic report what a plain fn does.
 **Severity:** Low. The program compiles with no message; the later declaration is the one that is read.

@@ -282,15 +282,6 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.2** (6)
-
-- [aarch64 compiles an f32v4 / f64v2 value form to a 4-lane kernel loop, so the f32v4 column product costs more than the scalar one — open (performance)](2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
-- [`enum E { ZQ = 3; }` then `const ZQ = 7;` gives 3, under a warning that says the last definition wins](2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md)
-- [A destructure, or a `stack` array, may declare a name its own scope already has](2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md)
-- [A function-like macro's argument is split at a comma, and its call ended at a `)`, inside a string or char literal](2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md)
-- [A struct passed to a scalar parameter of a GENERIC fn compiles; the same call of a plain fn is refused](2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md)
-- [Five folded stdlibs leave a third architecture out of 38 ladders: sakshi does not compile there, and sigil, bayan and sankoch lose their acquire fences without a word](2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md)
-
 **6.8.3** (1)
 
 - [On Windows `mmap_file_ro` and `mmap_file_rw` answer a mapping of zeros instead of the file](2026-12-23-mmap-file-answers-zeros-on-windows.md)
@@ -304,11 +295,12 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (3)
+**Unplaced** (4)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
 - [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
 - [`cyrius package` compiles the entry without `[build] defines`, `strict` or `bounds`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
+- [Six shapes one rule refuses and the shape beside it takes: each waits for a language answer](2026-12-24-six-shapes-wait-for-a-language-answer.md)
 
 ## Recommended security floor
 

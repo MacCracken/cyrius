@@ -32,6 +32,84 @@ does or builds; never a per-repo worklist.*
 
 ## 6.8.x — the RISC-V minor
 
+### 6.8.2
+
+Declarations of one name in one scope are the thing to look at first: a second one in a destructure is an error now, and so are a few shapes
+beside it. The rest is for one area each. D1 – D4 are the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.2]'s head).
+
+**Stops compiling:**
+- **One tag name for two Results (D2).** `var t, a = f(); var t, b = g();` in one scope is `duplicate variable`. So is a destructure over a parameter
+  (`fn f(x) { var q, x = two(); .. }`), over any variable of the scope, over `_` (`var _, a = ..; var _, b = ..;`), in one list
+  (`var _, _ = f();`), and in two unbraced `case` bodies of one `switch`, which are one scope. Rename one (`t2`, `_a`), assign again with
+  `t, a = g();`, or put the second in a `{ }` block, which means what it meant: from there on, in the block, the new one.
+- **A const and a `var` of one name at top level (a4).** A `var`, or a destructure's name, after the first statement over a top-level const of
+  the program, another file's `private` one included, is refused, as it was above the first statement. Rename one.
+- **An array or a destructure over an enum constant** in the declaration section (a4). Rename the variable. After the first statement such a
+  name starts a new variable, as a `var` does there.
+- **A struct where a number is declared (D4, a7).** A struct over 8 bytes passed to an integer or float parameter is an error in four more
+  places: a generic's (`g(1, s)`), a fn called above its definition, through a `dyn`, and `s + t` where the operator fn's second parameter is
+  an integer or a float. The callee had read the struct's first field (the operator: an address). Pass the field that is meant
+  (`s.a`), declare the parameter `: U`, the struct or a `*S`, or leave it untyped to take the first word.
+- **Through a `dyn`**, a vector into a word parameter, a struct or a vector into a pointer of another kind, and an array's name into a pointer,
+  as in a direct call: pass `&v`, `&s`, `&ar`.
+- **A `private` file's const after another file's enum constant of its name (a3):** the other file's bare read is refused, *private to its
+  file*. Write `E.NAME`.
+- A const context (`case y:`, an array size, `#assert`) that names a variable which hides a const of a scope around it, in a closure or in a
+  top-level block; a closure's const read after the closure; `var y; const y` in one top-level block.
+- A match arm that calls a variant (`ZQ(v) =>`) under a later `var` or `const` of the name. It never matched. Write `E.ZQ`.
+- An `include` line between a macro call's parentheses. Its text was dropped: put it above the call.
+
+**Computes something else:**
+- **An enum constant and a `const` of one name (D1, a2).** Only a program the compiler already warned about can change (`duplicate symbol ..
+  redefined with conflicting value`, or `.. is an enum constant here and a global variable before it`), or, with no warning until now, a
+  string or float const beside an enum constant of 0, or a `true` beside a 1. Enum constant first: an expression now reads the const. Const
+  first: a `case` label, a default, an array size, an `#assert` and another const below it now read the enum constant. Write `E.NAME` for the
+  enum's, or rename one. The warning moved to the later name's line and column.
+- **A const beside a closure or in a top-level block.** A closure's parameter, or a block's `var`, with the name of a const of a scope around it
+  has its own value now. It read the const.
+- **Function-like macros (D3, a6).** A newline or a CR in an argument's string is itself (it was a blank); a parameter's name in a string or char
+  literal of the body stays, and so does one at the end of a longer name or of a number; a comment in an argument no longer hides what
+  follows it. To put an argument's text into a string, pass the string.
+- **A struct literal above its struct** at top level was one 8-byte word and is the struct now. Code that used the bare name as a number read
+  the first field (`GL + 1`): write `GL.a + 1`. A second declaration of the name as another type is an error, as below the struct.
+
+**The command line:**
+- **`cyrius test --target=cx` now tests the cx program**, and can fail where it passed; so do `run`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` and
+  `check`. `capacity` with `--win`, `--agnos` or `--target=cx` gives that target's numbers; they were this host's.
+- `run`, `test` and the other verbs that run a program refuse `--agnos`, `--target=js` and the bare-metal targets: use `cyrius build`. `cyrius soak` with a selector
+  of another target (`soak --aarch64` could not pass) and `cyrius audit --internal` with one are refused. So is `run --aarch64 x.cyx`.
+- **`cyrius build --target=cx`** reads `-D`, `[build] defines` and `modules`, `[embed]` and `[deps]`. A project that lists `tls`, `sigil` or `sandhi` in `[deps]` is refused by
+  name there, because they cannot build for cx: `--no-deps` builds it as before. A dep can say `target = "cx"`; one that says `x86_64` or
+  `linux` is no longer taken by a cx build.
+- A cx program started by `cyrius run x.cyx` has `argc()` 1 or more and `argv(0)` is its path; `argc()` was 0. A read of fd 0 reaches the
+  caller's stdin, where it was at end of file. A program that took `argc() == 0` for "on cx" asks `#ifdef CYRIUS_TARGET_CX`.
+- A program for another architecture with no emulator installed is a named error: `error: --aarch64 runs the program under qemu-aarch64, and it is
+  not installed (package qemu-user)`. The exit code is still 127.
+- **`cyrius distlib --check` can say STALE** for a bundle that has a riscv64 arm, or whose sidecar lacked a leaf only a construct needs: regenerate
+  with `cyrius distlib --all`. A CI that puts single binaries into a directory of its own needs `cycc_riscv64` beside `cycc` and `cycc_aarch64`.
+- A script that reads the `prof:` line of `CYRIUS_PROF=1`: numbers have decimals (`fixup=12.447`), `scan=` is new, `parse=` comes before `gvar=`, and
+  `gvar=` no longer holds the parse.
+
+**riscv64 (in the x86_64 Linux release from 6.8.2 on):**
+- `cyrius build --riscv64` exists, and `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`, `check`, `capacity`, `package`, `distlib`, `publish` and `deps` take the option too.
+  Programs run under qemu-riscv64 (package `qemu-user`). A CI that installs the x86_64 archive can add the step. The Windows, macOS and
+  aarch64 Linux CLIs refuse the option by name, and there is no release for a riscv64 machine.
+- `target = "riscv64"` on a `[deps.NAME]` is read. Through 6.8.1 it matched no build, so the dependency was never resolved. A dependency with
+  `target = "x86_64"` is not taken by a riscv64 build.
+- `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` and `f64_atan` need `include "lib/math.cyr"` there, as on aarch64. x86_64 needs none, so a program tested
+  on x86_64 alone can stop at that line, which names the include. Their results are within 1 ulp, as on aarch64, and the last bit can
+  differ from x86_64's; the `_f64_*_polyfill` fns of `lib/math.cyr` give the same bits on every target. All other float and vector arithmetic
+  gives x86_64's bits.
+
+**The library:**
+- **`async_resolve` (Linux):** a test's mock nameserver must send back the query's own id and question. One that answers a fixed id 0x4342, or
+  another question, is ignored, and the lookup is -1 after 4 s. No call changes. A lookup with no `async_with_timeout` ends after about 4 s
+  at most. The name's buffer may be used again as soon as `async_resolve` returns.
+- **A program that passes `grp_getgrouplist`'s list to `sys_setgroups` sets the wrong groups:** call `grp_setgroups(gids, n)`. Code that packs the list
+  itself is right as it is. A program with a `grp_setgroups` of its own that includes `lib/grp.cyr` has two now: rename its own.
+- **sandhi 1.14.12:** a program that set a pool on its streams will see them share connections. A callback that answers 0 at its last event closes the
+  connection; 1 keeps it. An idle HTTP/1.1 connection a stream left makes an `_auto` request to that host use it instead of trying h2.
+
 ### 6.8.1
 
 Two things can stop a build, two sets of answers change, and threads become real on agnos. The rest is for one area each. D1 – D4 are

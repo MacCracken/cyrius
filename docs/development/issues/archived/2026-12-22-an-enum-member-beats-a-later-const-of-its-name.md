@@ -1,6 +1,8 @@
-# `enum E { ZQ = 3; }` then `const ZQ = 7;` gives 3, under a warning that says the last definition wins
+# `enum E { ZQ = 3; }` then `const ZQ = 7;` gives 3, under a warning that says the last definition wins — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-22 on the 6.8.1 tree and by the compiler of its base (6.8.0). The repair
+> ✅ **RESOLVED in v6.8.2** (lane lang, commit `7f437fd57`, by the user's D1: the const wins, 7 for the filed program. The last definition is the name's value for every read, const contexts too (agent default a2). The second row of the table below is right for an expression only: with the const first, a const context read 7, and it reads 3 now. Rows: tests/gates/frontend/enum_const_one_value.sh, 19 mutants, and tests/tcyr/crossos/enum_const_last_definition.tcyr). CHANGELOG [6.8.2]
+
+**Status:** ✅ **RESOLVED in v6.8.2** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-22 on the 6.8.1 tree and by the compiler of its base (6.8.0). The repair
 changes what a program that compiles computes, or refuses it, so which one is the user's decision.
 **Placement:** 6.8.2 — the user's choice between the two repairs, asked in 6.8.2's one decision round (placed 2026-12-23) — never 7.x.
 **Discovered:** 2026-12-22, by the 6.8.1 proc lane, giving the Windows peer constants an enum there already names.

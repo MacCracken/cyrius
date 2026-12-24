@@ -30,11 +30,9 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
 
 **Inside v6.8.x**
 
-1. **6.8.2**, as § *v6.8.x — Platform: RISC-V rv64* has it, and in it, as a `src/` lane of its own (the user, 2026-12-23:
-   "lets do it"), `#inline` on the compiler's hot accessors with the stale `CYRIUS_PROF` buckets
-   ([the rung proposal](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) § B0; it
-   needs no rung). The one security vulnerability the S1 scoping met is repaired here too (`async_resolve`'s DNS answers can be
-   forged, `lib/async.cyr`), with the width of the group list a program drops its privileges with (`lib/grp.cyr`).
+1. **6.8.2** — ✅ riscv64 whole and shipped as a cross compiler, `#inline` on the compiler's hot accessors
+   ([the rung proposal](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) § B0 is done with it), and
+   from S1's scoping the one security repair and the group list. Record: CHANGELOG [6.8.2].
 2. **6.8.3 — the stdlib review's S1**, a release of its own (the user, 2026-12-23: "yeah I am fine with splitting out stdlib
    hardening into its own release"): 13 units ([stdlib-review.md](stdlib-review.md) § *S1, as scoped*), opened with one round of
    the four questions they carry. The scoping of 6.8.2 counted 43 units with S1 in it, against 28 in all of 6.8.1.
@@ -104,27 +102,11 @@ the register picker the rv64 emitters are written against, so the port starts af
   Beside it the shared seams, the 18 open repairs, the twelve folds' refold and S0. Record: CHANGELOG [6.8.1].
   The baseline is **RV64GC** (the user's D1): no vector code, no compressed emission. A raw syscall number under 1000 is
   x86_64's and is translated (agent default).
-- **6.8.2** — rv64 whole and shipped as a cross compiler (gate 5). What 6.8.1 measured is its worklist: of 966 `.tcyr`,
-  538 compile for riscv64 (on the board 533 pass, none fails, 5 skip by name), 332 stop at an emitter that is not written
-  (each refuses by its name: scalar float, SIMD — per-lane scalar under RV64GC — u128, a fn that returns a struct over 8
-  bytes or a `dyn`) and 96 at sakshi, which has no riscv64 arm.
-  - the emitters, then cxvm on riscv64 (it needs the floats), the CLI and install plumbing, the corpus column, the full
-    corpus on the board. Dead-code compaction for riscv64 is not in it (the user, 2026-12-23: "can go later in
-    6.8.3+"): it comes with aarch64's, § *The line after 6.8.1*, item 4, and `CYRIUS_DCE=1` fills with no-ops there until then;
-  - `#inline` on eleven of the compiler's hot accessors, a `src/` lane (item 1). Tried on x86_64 Linux only, on a scratch copy:
-    a self-compile 349 → 301 ms, the output byte-identical. Done when the seed derivation and the fixpoint hold, the five hosts
-    self-host, and the before and after are measured on the released tree;
-  - [five folds leave a third architecture out of 38 ladders](issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md):
-    sakshi, sigil, bayan, sankoch and vani, each fixed at its source, released and refolded. First: the 96 wait for it;
-  - as a lane, [aarch64's `f32v4` / `f64v2` value forms run a kernel loop](issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)
-    (a NEON direct value-form emitter; rv64's SIMD answers the same `_try_vec_direct` target question);
-  - its ONE decision round, four questions, each a program that changes meaning or stops or starts compiling:
-    [an enum member beats a later `const` of its name](issues/2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md),
-    [a destructure may declare a name its scope already has](issues/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md),
-    [a function-like macro's argument is split inside a literal](issues/2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md),
-    [a struct passed to a scalar parameter of a generic compiles](issues/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md);
-  - from the stdlib review, one repair only: `async_resolve` asks with a random id and takes only the answer to its own question
-    (a ledger id), and a group list fit for `sys_setgroups`. S1 itself is 6.8.3.
+- **6.8.2** — ✅ rv64 whole and shipped as a cross compiler (gate 5): floats, vectors lane by lane, `u128` and struct results, `cyrius
+  build --riscv64`, `cycc_riscv64` in the x86_64 Linux release, every `.tcyr` of the corpus compiled for riscv64 and run on the
+  board. Beside it aarch64's NEON value forms, six folds for riscv64, the round's four language answers and what they met.
+  Record: CHANGELOG [6.8.2]. Not in it: dead-code compaction for riscv64 (the user, 2026-12-23: "can go later in 6.8.3+"). It
+  comes with aarch64's, § *The line after 6.8.1*, item 4, and `CYRIUS_DCE=1` fills with no-ops there until then.
 - **6.8.3** — the stdlib review's S1 (below), and nothing of the port.
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
@@ -177,7 +159,6 @@ language's own stdlib. A fix lands in the fold's SOURCE repo and is released the
 list (W2 left there: public `const` / `bool` sweeps in each repo's own minor, traits for hand-rolled dispatch after
 checked `dyn`, sigil 3.14.0's cbank retirement, …; sandhi's libssl session-resumption test). Filed here:
 
-- [five folds leave a third architecture out of 38 ladders](issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md) — placed at 6.8.2, first in it
 - [cyrius's own `lib/` still spells its public constants as `var` — the public-constants-are-`const` migration (asked by the folds' W2 sweeps)](issues/2026-10-08-lib-public-constants-const-migration.md)
 - **Constraints on any fold release**: never change the fold API cyrius's own `lib/` calls (sigil's 73 fns, 8 of them
   private `_x509_*` / `_ecdsa_*` used by `tls_native_hs12` / `hs13` / `tls.cyr`; sakshi's 6 in `log.cyr`; bayan
@@ -185,7 +166,7 @@ checked `dyn`, sigil 3.14.0's cbank retirement, …; sandhi's libssl session-res
   stdlib internals the folds use `private` (bayan `_sb_grow_a` / `_sb_die`; niyama `_uc_decode_utf8` /
   `_uc_canonical_reorder` / `_uc_emit_utf8`; ganita `_f64_rem_pio2`). A `const` beside a same-name `var` is a
   hard error (sandhi `HTTP_OK` / `HTTP_NOT_FOUND` against `lib/http.cyr` is why sandhi's public consts wait). Adopting
-  6.7.x syntax raises a fold's minimum toolchain. yukti pulls sakshi and patra as git tags, so it releases after them.
+  6.7.x syntax raises a fold's minimum toolchain.
   yantra's `dist/` is untracked: its refold is `cyrius distlib` at the tag.
 
 ## The backlog — `docs/development/issues/`

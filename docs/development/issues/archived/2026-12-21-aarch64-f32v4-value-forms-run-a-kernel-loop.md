@@ -1,6 +1,8 @@
-# aarch64 compiles an f32v4 / f64v2 value form to a 4-lane kernel loop, so the f32v4 column product costs more than the scalar one — open (performance)
+# aarch64 compiles an f32v4 / f64v2 value form to a 4-lane kernel loop, so the f32v4 column product costs more than the scalar one — open (performance) — RESOLVED
 
-**Status:** 🟡 **OPEN** — found by the 6.8.0 perf review (lane perf, unit B9), 2026-12-20; a NEON direct value-form
+> ✅ **RESOLVED in v6.8.2** (lane neon, commits `95682cdde`, `ec25690de` – `91d93324a` and `6c8dc3899`. An operation on vector locals is one NEON instruction; the 4 x 4 column product runs 672 instructions where it ran 2,312 and the scalar one 1,722; a 16-byte vector lives in v16 – v31. riscv64 answers the same question lane by lane, `94853d14f`. Two lines below are wrong: there is no `min` or `max` builtin and no f32 divide, and every `iv_*` is a kernel on x86 too; and the static count of row (13d) does not see the body of a called splat, 11 instructions, four times a column. Rows: tests/gates/codegen/simd_direct_form_aarch64.sh, 52 rows and 32 mutants, float_locals_in_v_registers.sh rows 8 – 10, tests/tcyr/crossos/simd_inline_param_provenance.tcyr). CHANGELOG [6.8.2]
+
+**Status:** ✅ **RESOLVED in v6.8.2** (see the banner). Was: 🟡 **OPEN** — found by the 6.8.0 perf review (lane perf, unit B9), 2026-12-20; a NEON direct value-form
 emitter for aarch64 is more than a day's work, so it was not fixed in the lane.
 **Placement:** 6.8.2 — beside rv64's SIMD, which answers the same target question in `_try_vec_direct` (the 6.8.0 integration's placement, 2026-12-21, the agent's default: a NEON direct value-form emitter is more than a day's work, a filing under the five-per-release cap) — never 7.x.
 **Discovered:** 2026-12-20, reviewing lane perf's B9 against

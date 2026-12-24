@@ -4,6 +4,222 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — 6.8.2 in flight
+
+**riscv64 is whole, and the x86_64 Linux release ships its compiler** (the user, 2026-12-23: "lets start 6.8.2"). Floats, vectors, `u128`
+and fns that return a struct over 8 bytes compile for 64-bit RISC-V Linux, every `.tcyr` of the corpus compiles for it and the whole
+corpus runs on the Orange Pi RV2 before each release. `cyrius build --riscv64` works from an installed release. aarch64 runs a vector
+operation as one NEON instruction and keeps vectors in registers, the compiler compiles itself with @@INL_PCT@@ fewer instructions, six
+folds are released for riscv64, four language questions are settled, and one vulnerability in the asynchronous DNS lookup is repaired.
+The first round of the stdlib review, planned for this release, is 6.8.3 (the user, 2026-12-23).
+
+Decisions, the user's of 2026-12-23 (one round, at the open):
+- **D1** an enum constant and a later top-level `const` of its name: the const wins, under the warning it already had.
+- **D2** a destructure, or a `stack` array, that declares a name its own scope already has is refused as a second `var` is. An inner block may
+  use the name again.
+- **D3** a string or char literal in a function-like macro's argument is one piece.
+- **D4** a struct passed to a scalar parameter of a generic is refused, in a plain fn's words. A parameter `: U` still takes one.
+- **The command line's targets:** the target that is named is the one a verb compiles for and runs, or the verb fails and says why ("making
+  it work correctly for the target named or fail is the target is miss named").
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- **Language:** the last definition wins in a const context too (a2) · a bare read of an enum constant is refused where a `private` file
+  declares a const of that name after it (a3) · a `var` after the first statement over a top-level const, and an array or a destructure over
+  an enum constant in the declaration section, are refused (a4) · two parameters of one name still compile (a5) · a parameter's name in a
+  string or char literal of a macro's body stays as written (a6) · D4 holds for a plain fn called above its definition, for a call through a
+  `dyn` and for an operator (a7) · a struct into `x: U` still compiles when the call makes `U` an i64 (a8) · a struct literal may stand above
+  its struct · a macro's parameter is replaced where it is a whole word of the body · an `include` between a macro call's parentheses is
+  refused.
+- **riscv64:** a NaN's bits and the order of a dot's sums are x86_64's (a10) · `distlib` checks a bundle for riscv64 and does not require it,
+  and the Windows, macOS and aarch64 Linux CLIs refuse `--riscv64` by name (a11).
+- **aarch64:** a 16-byte vector lives in v16 – v31 (a12); two measured loops are slower for it, see *Changed*.
+- **Command line:** `[deps]` includes go before a cx build as before any other, so a project that lists `tls`, `sigil` or `sandhi` is refused by name
+  for cx (`--no-deps` builds it as before) · `install.sh` says that the dlopen helper is not there; no C file joins the archives (a15).
+- **Library:** `grp_setgroups` is a new public fn (a1).
+
+**⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.2 says how to migrate each.
+
+*A value changes with no message:*
+- A const context that reads a name an enum constant and a const share: the last definition (D1). An expression changes too, under the
+  warning it always had.
+- A closure's own parameter or variable, and a variable of a top-level block, that has the name of a const around it: its own value. It
+  read the const.
+- `#define M(a) (xa + a)`: the end of `xa` is no longer replaced; nor is `a` in the body's `'a'` or `"a"`. A newline in an argument's string is
+  a newline; it was a blank.
+- A cx program started by `cyrius run x.cyx` has `argc()` 1 or more; it was 0.
+
+*Stops compiling:*
+- What D2, D4, a3, a4 and a7 name. A const context that names a variable hiding a const, and a closure's const read after the closure.
+- Through a `dyn`: a vector into a word parameter, a struct or a vector into a pointer of another kind, an array's name into a pointer.
+
+*Is refused on the command line:*
+- `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest` and `audit` with `--agnos`, `--target=js` or a bare-metal target: nothing here can run the result. They compiled
+  for this host and reported on that. `cyrius soak` with another target's selector.
+
+### Security
+
+- **CYRIUS-2026-0062: `async_resolve` sent every query with the id 0x4342 and took any datagram with that id as the answer**
+  (`lib/async.cyr`, Linux, 6.4.40 to 6.8.1). Attacker: a host that is not on the path to the nameserver but can send UDP with its address.
+  Boundary: the network. Effect: with only the source port to guess, about 28,000 values, the program connects to an address the
+  attacker chose; an answer for `evil.com`, not even marked as a response, resolved `bank.example.com`. TLS with a host check still stops
+  the impostor. The id is now two random bytes, and the lookup fails when the kernel gives none; only a response with that id and that
+  question is the reply. Up to eight other datagrams a send are passed over, where one used to end the lookup. A lookup also ends by
+  itself now: two sends, each waited on for 2 s, then -1; a lost datagram parked it for ever. An answer that is in the socket when the 2 s end
+  is read. A runtime that cannot watch the socket gives -1, where it gave 0, the address 0.0.0.0.
+
+### Added
+
+- **riscv64: `f64` and `f32`.** Operators, comparisons, conversions, roundings and the square root give x86_64's bits, a NaN's included.
+  `f64_sin`, `f64_cos`, `f64_atan`, `f64_exp`, `f64_exp2`, `f64_ln` and `f64_log2` call `lib/math.cyr`, as on aarch64; without that include the compile is
+  refused and names it. Those last five can differ from x86_64 in the last bit, and equal aarch64's.
+- **riscv64: vectors and the batch verbs**, with x86_64's bits: `f64v2`, `f64v4`, `f32v4`, `f32v8` and the integer vectors as values, arguments
+  and results, and every `f64v_*`, `f64v256_*`, `f32v_*`, `f32v8_*` and `iv_*` builtin. RV64GC has no vector instruction, so a batch verb is a
+  loop over lanes; an operation on vector locals runs no loop.
+- **riscv64: a fn returns a struct over 8 bytes, a `Str` or a `dyn`; `u128` adds, subtracts, compares and is true or false; `f64_fma` is one
+  instruction** (62 ns a call on the board, 417 as integer code).
+- **`cyrius build --riscv64`**, and `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`, `check`, `capacity`, `package`, `distlib`, `publish` and `deps`, from
+  x86_64 Linux; programs run under qemu-riscv64. `target = "riscv64"` on a dep is read. **The x86_64 Linux release has `cycc_riscv64`.** There is
+  no release for a riscv64 machine yet: `install.sh` says so there, and where to build.
+- **The CLI knows a riscv64 Linux host**: it says `[riscv64]`, compiles its own source in `cyrius self`, `soak` and `capacity`, takes the riscv64
+  deps, and refuses `cyrius pulsar` and every target its compiler does not write.
+- **A cx program has arguments and a stdin**: `cxvm prog.cyx a b`, `cyrius run prog.cyx a b`. cxvm read the program from its own stdin, `argc()`
+  was 0 and `cyrius run` refused arguments. `cxvm` compiles for riscv64. The aarch64 Linux release has `cycc_cx`, as the others do.
+- **`grp_setgroups(gids, n)` sets the groups `grp_getgrouplist` lists.** That list has 64-bit slots and the kernel reads 32-bit ids, which no comment
+  said: handed to `sys_setgroups`, {1000, 27} became {0, 1000}. The new fn packs it, and answers -22 for a count or an id the kernel
+  cannot take, -12 without memory, and -38 on Windows, agnos and cx.
+- **`scripts/qemu-corpus.sh` runs the riscv64 or aarch64 corpus on an x86_64 Linux box**, tests that start a program of the target included.
+  `programs/dev/xb.cyr` has a riscv64 column (development).
+
+### Fixed: the language
+
+- **An enum constant and a top-level `const` of one name have one value, the last definition's**
+  ([issue](docs/development/issues/archived/2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md), D1). `enum E { ZQ = 3; } const ZQ = 7;`
+  exited with 3 under a warning that said the last definition wins, and in either order an expression and a const context read two
+  different values. Now it is 7 there, and 3 the other way round. `E.ZQ` is the enum's in both. The warning stands once, at the later
+  name. A const beside an enum constant of its name may take its value from an enum declared below it. Three reads stay in source order
+  and keep a const that stands above the enum: an enum value, a top-level array's size, and the array size of a struct's or a union's
+  field.
+- **A destructure may not declare a name its own scope already has**
+  ([issue](docs/development/issues/archived/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md), D2). `var y = 7; var a, y = pr();`
+  compiled and every later `y` was the second one. Each name is now held to the rule of a `var`, over a variable, a parameter, a const or
+  another name of its list. `const y = 7; stack var y[3];` is refused the same way.
+- **One top-level name is a const or a global on both sides of the first statement** (a4). `const y = 7; q = 2; var y = 2;` compiled: `y`
+  read 2 and `case y:` matched 7.
+- **A closure's own names, and a top-level block's, hide the consts around them.** In a block with `const y = 7;` the closure `|y| y + 1` read 7
+  for its own parameter, a closure's `var y` was refused, its const stayed declared after it, and a block inside it made the enclosing
+  block's consts undefined.
+- **A string or char literal in a macro's argument is one piece**
+  ([issue](docs/development/issues/archived/2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md), D3): `M("x,y")`, `M(',')` and `M("x)y")`
+  were refused by a count of arguments or a missing `)`. A string in an argument keeps its bytes.
+- **A comment is a comment to a macro.** `S(x = 1 # set x`, a newline, `, y = 2)` lost its second statement with no message, and prose that
+  named a macro with another number of arguments stopped the compile. A parameter is replaced where it is a whole word of the body. An
+  `include` line between a call's parentheses is refused by name; its text was dropped.
+- **A struct passed to a scalar parameter of a generic is refused**
+  ([issue](docs/development/issues/archived/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md), D4): `g(1, s)` compiled and the
+  integer was the struct's first field. So is one passed to a fn defined further down or through a `dyn` (its first word), and one on
+  the right of an operator whose fn takes a number (its address, another number on each run) (a7).
+- **A call through a `dyn` reads a parameter's type where the trait writes it.** A vector into a `*f64v2` and a struct into a `*i64` crashed, a
+  vector into an integer passed its first lane, and a `0` into a `*P` and an `f32v8` argument were refused.
+- **A struct literal at top level may stand above the struct it names.** `var GL = Foo { 1, 2, 3 };` before `struct Foo` crashed the compiler
+  with no message, or was stored over the globals beside it. It is the global it is below the struct, on every target. A type name
+  above its struct (`var GL: Foo = ..`) is still refused by name.
+- **`'''` and a char literal of a newline are read alike by the lexer, the preprocessor and the tools.** After either, a macro's name or a
+  `#ifdef` in a string on the same line was expanded or run, `cyrius fmt` indented the string's next line, and an error below named the
+  line above.
+
+### Fixed: the compiler
+
+- **An initializer with no `}` is one error, and so is an open `(`.** `var p = P { 1, 2 ;` ran on to a `}` further down: the next struct was "not inside
+  a block" and later errors were lost. A literal, an array's list and an if-expression's branch now end at the `;` or at the declaration
+  below. `t = (1, 2;` to a tuple variable never ended: the compiler hung. After a refused statement an `impl`, a `trait` or a `union` is
+  read as the declaration it is.
+- **The compiler's own tables have their size in the seed chain's first compiler too.** A bare top-level `var x[N];` is N * 8 bytes under `cycc`
+  and N bytes under `cybs`, and 35 tables needed the larger size; two globals had the name of a fn. The compiler `cybs` builds crashed on
+  `#inline` fns nested three deep and on a baked struct literal beside a block, and disagreed with `cycc` on 119 of 1,193 sources. They agree on
+  all of them now. The `cycc` that is shipped was right on every one, and is the same bytes for this change.
+- **`CYRIUS_PROF=1` names the phase that ran.** It printed the parse as `gvar=` and `parse=0`. `scan=` is new, every number has three decimals and
+  the phases add up to the total.
+
+### Fixed: the command line and the installer
+
+- **The target you name is the one a verb compiles for and runs, or the verb says by name why not** (the user's rule).
+  `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest` and `audit` take `--target=cx`: `cycc_cx` compiles, `cxvm` runs, with the verb's own
+  arguments, stdin, exit code, deadline and report. `check` gives the target's own verdict, `--target=js` included. Only `build` read cx and js; the
+  others compiled for this host and reported on that. An unknown `--target` lists the targets there are. `cyrius package` is the one exception: it reads
+  neither ([issue](docs/development/issues/2026-12-23-cyrius-package-compiles-without-the-build-keys.md)).
+- **`cyrius build --target=cx` compiles the program `cyrius build` compiles**: includes beside the source, `-D`, `[build] defines` and `modules`,
+  `[embed]`, the package version and `[deps]`. It handed the compiler the bare file and dropped a `-D` in silence.
+- **`cyrius build <file>` with a target selector no longer overwrites the compiler of a cyrius checkout** when `[build] output` is inherited.
+- **`cyrius` names a program, a tool, an emulator or a compiler it cannot start**: `error: could not start <path> (error N)`. It was exit 127 in
+  silence. `cyrius soak --aarch64` is refused; it failed every iteration. On Windows a `cyrius build` that fails leaves the program that was
+  there.
+- **`cyrius distlib` compiles a bundle for riscv64 Linux too, and finds the stdlib leaf that only a construct needs** (`f64_sin`, a slice
+  subscript, a capturing closure, `async`, `await`). It refused such a bundle, or published it with the leaf missing from its sidecar.
+- **`install.sh` lists the programs it installed** (the list was empty), and says that the dlopen helper is missing, what needs it and how to
+  build it. The release workflow stops when a binary of the x86_64 archive is missing or empty.
+- **cyrius-lsp logs a compiler that would not start**; it published no errors for the file.
+
+### Fixed: the library
+
+- **`async_timed_out` no longer answers 1 for a socket that was ready.** When another task had kept the thread past several deadlines, only
+  the first eight ready sockets (on Windows the first) were woken as ready, and the others as timed out: a task that trusts it gave up
+  on a socket that had data.
+- `grp_getgrouplist` answers -2 for a buffer that is too small. It always did; the comments and the reference said -(n+2).
+
+### Changed
+
+- **aarch64 (Linux and macOS): a vector operation on locals is one NEON instruction**
+  ([issue](docs/development/issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md)): `f64v_add`, `_sub`, `_mul`, `_div` and `f32v_add`,
+  `_sub`, `_mul` over 16 or 32 bytes, so `f32v4_mul(a, b)` and the other value forms. Each was the batch kernel, with a loop of one turn: a fn
+  that is one `f32v4_mul` goes from 43 instructions to 14. An inlined form's result is not stored when nothing reads it from memory, five
+  splats are inlined, and a local 256 to 4,095 bytes from the frame pointer is reached in one instruction less in every program.
+- **aarch64 keeps a 16-byte vector, and each half of a 32-byte one, in a register** from its first write to its last read (a12), as x86 has since
+  6.8.0; an `f64` local keeps its register across a vector operation too. The values are the same bits. `CYRIUS_REGALLOC_PICKER_CAP=0` turns it
+  off.
+  @@NEON_TABLE@@
+  ⚠ Two measured loops are slower: `f64` locals passed to a call beside vector work, 6 % on the Raspberry Pi 4, and twelve vectors in one
+  loop, 1 % on the M5 Pro.
+- **`#inline` on @@INL_N@@ of the compiler's hot accessors**: a self-compile runs @@INL_PCT@@ fewer instructions, for @@INL_SIZE@@ of code.
+- **A riscv64 program starts with its thread pointer at 0.** Linux clears it on x86_64 and aarch64 and leaves riscv64's `tp` alone, so "no
+  thread block yet" read as an address of another process. qemu hides it; only the board showed it.
+- **Folds, six on pin 6.8.1**, each byte-identical to its tag. **No folded stdlib leaves an architecture out without a word any more**
+  ([five folds, 38 ladders](docs/development/issues/archived/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md)): 38 `#ifdef CYRIUS_ARCH_*`
+  ladders gave a third architecture nothing, so `lib/tls.cyr`, sigil and vani did not build for riscv64. No image changes on x86_64, aarch64,
+  Windows, macOS or agnos, but for sandhi's.
+  - **sakshi 2.7.3** builds for riscv64, with timestamps from the time CSR, and refuses by name an architecture it has no arm for.
+  - **sigil 3.16.1, bayan 1.11.9, sankoch 2.10.5**: the barrier in front of five tables that are built once was missing on riscv64, so a
+    thread there could have read a table before it was finished (read in the code, never seen). sigil no longer replaces a thread block
+    the program installed on its main thread.
+  - **vani 1.3.4**: `vani_observability_enable` answers -1 on riscv64, where sakshi has no working counter.
+  - **sandhi 1.14.12**, filed by hoosh: HTTP/1.1 without its spare round trips. A stream uses the pool in its options, every client
+    connection has `TCP_NODELAY`, and `sandhi_http_err_reused(r)` says that a request failed on a reused connection before any answer. With a
+    round trip of 40 ms a pooled POST took 121 ms and takes 40, a new TLS one 207 and 126, a stream on a pool 207 and 40.
+
+### Tests and gates
+
+- **The whole `.tcyr` corpus runs on riscv64 hardware before every release**: @@RV_CORPUS@@. In 6.8.1 it was the 538 files the compiler could compile.
+  CI runs it under qemu, and a new project through `cyrius build`, `run` and `test --riscv64`.
+- **A gate that could not run one of its legs exits 77, a SKIP, and names the leg.** 109 of them ended in PASS on a box without an emulator or a
+  decoder, so check.sh counted a check that did not run as a pass and `CYRIUS_CHECK_NO_SKIP=1` never saw it. CI's riscv64 job installs
+  `llvm` for it.
+- **A gate no longer says `NOT YET` of a compiler that ships**: a missing emitter or system-call peer is a failure that names it.
+- `arch_ladders_fail_closed.sh` counts the folds' ladders as well, 125 with cyrius's own. Every first-party `lib/` module is held to compile
+  alone on riscv64, and thirteen codegen gates have a riscv64 leg.
+- `bench_timer_floor_measured.sh` went red now and then on a box with a fast clock: the fault it plants on purpose was too close to its limit.
+- A TLS test took a mapping above the stack for the stack and failed 5 of 300 runs on Windows. 500 runs since: none.
+
+### Filed, three
+
+- [`mmap_file` answers zeros on Windows](docs/development/issues/2026-12-23-mmap-file-answers-zeros-on-windows.md), placed at 6.8.3, and [`cyrius package`
+  compiles without the build keys](docs/development/issues/2026-12-23-cyrius-package-compiles-without-the-build-keys.md), ark's.
+- [Six shapes one rule refuses and the shape beside it takes](docs/development/issues/2026-12-24-six-shapes-wait-for-a-language-answer.md): a second `var` of a
+  name in a top-level block, a struct into a parameter declared an enum, and four more. Each answer changes what compiles, so each is the
+  user's.
+
+### Size, speed and the release gate
+
+@@METRICS@@
+
 ## [6.8.1] — 2026-12-23
 
 **cycc has a riscv64 backend that compiles itself, and every open issue that is a repair is repaired** (the user, 2026-12-22: "lets start
@@ -229,13 +445,13 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 ### Filed, five, all placed at 6.8.2
 
 - For the user, because each changes what compiles or computes: [an enum member beats a later const of its
-  name](docs/development/issues/2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md), [a macro's argument is split inside a
-  literal](docs/development/issues/2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md), [a destructure may declare a
-  name its scope already has](docs/development/issues/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md), [a struct
+  name](docs/development/issues/archived/2026-12-22-an-enum-member-beats-a-later-const-of-its-name.md), [a macro's argument is split inside a
+  literal](docs/development/issues/archived/2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md), [a destructure may declare a
+  name its scope already has](docs/development/issues/archived/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md), [a struct
   passed to a scalar parameter of a generic
-  compiles](docs/development/issues/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md).
+  compiles](docs/development/issues/archived/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md).
 - For the folds: [five of them leave a third architecture out of 38
-  ladders](docs/development/issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md). sakshi's is why 96 corpus files
+  ladders](docs/development/issues/archived/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md). sakshi's is why 96 corpus files
   wait on riscv64.
 
 ### Size, speed and the release gate
@@ -3096,7 +3312,7 @@ Review of [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](d
 
 #### Filed — aarch64's f32v4 / f64v2 value forms run a 4-lane kernel loop (lane perf's review, placed at 6.8.2)
 
-[2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md](docs/development/issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md):
+[2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md](docs/development/issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md):
 aarch64 has no direct value form (`_try_vec_direct` refuses it, and its `EMIT_VEC_DIRECT` is a stub), so
 `f32v4_mul(a, b)` is a loop of one turn through three addresses, and the issue's f32v4 line is not met there: the column
 product counts 2,078 against the scalar 1,700 on the static model (x86: 518 against 1,392), 2,334 against 1,744 executed.
@@ -5814,7 +6030,7 @@ so the release's timings stand. No wall-clock timing was taken.
 ### Filed
 
 Four issues left open, the only ones this release files for later:
-- [2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md](docs/development/issues/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md):
+- [2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md](docs/development/issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md):
   aarch64's `f32v4` / `f64v2` value forms run a kernel loop where x86 emits one SIMD instruction (lane perf's review); a
   NEON direct emitter, placed at 6.8.2 beside rv64's SIMD.
 - [2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md](docs/development/issues/archived/2026-12-21-cyrlint-init-order-rule-warns-a-silent-zero-that-is-an-address-or-a-constant.md):

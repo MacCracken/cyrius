@@ -1,5 +1,5 @@
 #!/bin/sh
-# The repro of docs/development/issues/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md: run it
+# The repro of docs/development/issues/archived/2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md: run it
 # from a cyrius checkout; $1: a scratch directory to create. Needs build/cycc and build/cycc_aarch64, qemu-aarch64.
 set -u; W=$1; [ ! -e "$W" ] || { echo "$W exists: give a directory to create"; exit 2; }; mkdir -p "$W"
 # 1. the census, with the folds counted: a copy of the tree whose fold table names none of them
