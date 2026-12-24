@@ -949,6 +949,7 @@ fn LEX(S): i64 {
                                                                                                                                 }
                                                                                                                                 p = p + 1;
                                                                                                                                 ADDTOK(S, 1, clv);
+                                                                                                                                if (c0 == 10) { SCLINE(S, GCLINE(S) + 1); }   # `'<LF>'`: its newline is a line, counted after the token. CHANGELOG [6.8.2]
                                                                                                                             }
                                                                                                                             # String literal
                                                                                                                             else { if (c == 34) {

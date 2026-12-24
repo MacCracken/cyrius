@@ -221,13 +221,18 @@ fn _pp_unclosed(S, base, pos, bl): i64 {
 # the bound is no longer carrying anything.
 #
 # States: 0 code · 1 string · 2 string-after-backslash · 3 line comment
-#         4 char literal · 5 char-literal-after-backslash.
+#         4 char literal, its byte is next · 5 char-literal-after-backslash
+#         6 char literal, its `'` is next · 7 char literal whose byte is a newline.
 # Mirrors src/frontend/lex/lex.cyr: `"` opens and closes a string and `\` escapes the
-# next byte inside one; `#` starts a comment that ends at the newline; a char
-# literal is single-line. CHANGELOG [6.6.6]
+# next byte inside one; `#` starts a comment that ends at the newline. CHANGELOG [6.6.6]
+# A char literal is ONE byte or escape and then its `'`, so its byte may be a `'` (`'''` is 39) or a newline. Read
+# as "up to the next `'`", `'''` left the machine inside a char literal, one quote out of step with the lexer: a
+# macro's name in the next string of the line was expanded, and a `#ifdef` below a `'"'` there was read as text.
+# A newline is the byte only when a `'` follows it (7). Any other newline ends a literal the lexer refuses, or
+# an apostrophe in the prose of a skipped arm. CHANGELOG [6.8.2]
 fn PP_LEXST(st, c): i64 {
     if (st == 2) { return 1; }
-    if (st == 5) { if (c == 10) { return 0; } return 4; }
+    if (st == 5) { if (c == 10) { return 0; } return 6; }
     if (st == 1) {
         if (c == 92) { return 2; }
         if (c == 34) { return 0; }
@@ -236,10 +241,15 @@ fn PP_LEXST(st, c): i64 {
     if (st == 3) { if (c == 10) { return 0; } return 3; }
     if (st == 4) {
         if (c == 92) { return 5; }
+        if (c == 10) { return 7; }
+        return 6;
+    }
+    if (st == 6) {
         if (c == 10) { return 0; }
         if (c == 39) { return 0; }
-        return 4;
+        return 6;
     }
+    if (st == 7) { if (c == 39) { return 0; } }   # else this byte is code
     if (c == 35) { return 3; }
     if (c == 34) { return 1; }
     if (c == 39) { return 4; }

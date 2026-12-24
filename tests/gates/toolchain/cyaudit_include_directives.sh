@@ -51,6 +51,9 @@
 #       copy (cyaudit includes src/frontend/lex/attr.cyr), so their successor is M13:
 #   M13 (6.7.11) a hand row restored in _au_attr_len (`"#io"` read as a comment)  2
 #       (the include/hand-row census, the #io row)
+# mutant: char_to_next_quote programs/cyaudit.cyr _au_lexst "        if (c == 10) { return 7; }\n        return 6;" => "        if (c == 10) { return 7; }\n        if (c == 39) { return 0; }\n        return 6;" -> "vet ch_quote.cyr"
+# mutant: char_newline programs/cyaudit.cyr _au_lexst "if (c == 10) { return 7; }" => "if (c == 10) { return 0; }" -> "vet ch_nl.cyr"
+# mutant: apostrophe_line programs/cyaudit.cyr scan_includes "(st == 0 || st == 7)" => "st == 0" -> "an apostrophe that ends a line"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -205,6 +208,21 @@ prc=0; ( cd "$W" && "$CC" < at_str.cyr > "$T/as" 2> /dev/null && chmod +x "$T/as
 check "  (oracle: at_str.cyr compiles and runs — that line is string data; exit 7)" 7 "$prc"
 au vet at_str.cyr
 check "vet at_str.cyr: no dependencies, rc 0 (it reported MISSING '; var t2 = 0; var u2 = ', rc 1)" "0 1" "$ARC $(grep -c 'no dependencies' "$T/ao")"
+# 6.8.2: a char literal is one byte and then its `'`, so `'''` is a whole one and a newline may be the byte. Read up to the
+# next `'`, each hid the string that opens after it on its line, whose raw line is no include.
+printf 'var q = \047\047\047; var s = "x\ninclude "; var t2 = 0; var u2 = "\ny";\nsyscall(60, 7);\n' > "$W/ch_quote.cyr"
+printf 'var q = \047\n\047; var s = "x\ninclude "; var t2 = 0; var u2 = "\ny";\nsyscall(60, 7);\n' > "$W/ch_nl.cyr"
+printf '#ifdef NOPE\nthe users\047\n#endif\nvar s = 1;\nthe users\047\ninclude "lib/missing_mod.cyr"\n' > "$W/ch_prose.cyr"
+for f in ch_quote ch_nl; do
+    prc=0; ( cd "$W" && "$CC" < $f.cyr > "$T/as" 2> /dev/null && chmod +x "$T/as" && timeout 10 "$T/as" ) || prc=$?
+    check "  (oracle: $f.cyr compiles and runs — that line is string data; exit 7)" 7 "$prc"
+    au vet $f.cyr
+    check "vet $f.cyr: no dependencies, rc 0" "0 1" "$ARC $(grep -c 'no dependencies' "$T/ao")"
+done
+crc=0; ( cd "$W" && "$CC" < ch_prose.cyr > "$T/pc" 2> "$T/pc.err" ) || crc=$?
+au vet ch_prose.cyr
+check "an apostrophe that ends a line opens nothing: the compiler opens the include below it, vet reports it MISSING" \
+    "1 1|1|MISSING lib/missing_mod.cyr" "$crc $(grep -c 'cannot open include file: lib/missing_mod.cyr' "$T/pc.err")|$ARC|$(rows)"
 # Over-correction guards, the compiler's verdict on each: a comment that only STARTS like an
 # attribute, and `#io(` (`(` ends only #assert, #deprecated and #pe_import), are comments, so
 # their quote opens nothing and the next line's include IS one; `#deprecated(` is code, so its

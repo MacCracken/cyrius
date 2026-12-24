@@ -33,6 +33,7 @@
 #   * (6.7.20) drop LEXDEC's `_lex_exp_chk` calls -> axis 7 RED (14 rows: the old warning +
 #     "got identifier 'e'"); drop only the `dot` = 1 call -> exp_cdot RED; drop only the call
 #     after the fraction loop -> exp_frac / exp_fneg RED.
+# mutant: char_newline_line src/frontend/lex/lex.cyr LEX "if (c0 == 10) { SCLINE(S, GCLINE(S) + 1); }" => "" -> "ml_char: names"
 # AXIS 7 — an exponent literal (`1e-14`, `1.5e3`, `2E+3`, `1.e5`) is one lexer error naming the form.
 # AXIS 4 — the char/string-literal error sites, each by file:line:col (6.6.11: plus the
 #   unknown string escape, and the accepted `\<LF>` / `\<CR><LF>` escapes).
@@ -161,6 +162,9 @@ refused ml_undef   'var s = "a\nb\nc";\nvar t = 1;\nvar u = zzz_undefined;\n'   
 refused ml_dollar  'var s = "a\nb";\nvar b = $;\n'                                    'error:<source>:3:9: unexpected character (0x24)'
 refused ml_bslf    'var s = "a\\\nb";\nvar u = zzz;\n'                              "error:<source>:3:9: undefined variable 'zzz'"
 refused ml_esc     'var s = "a\nb\\q";\n'                                          'error:<source>:2:2: unknown string escape'
+# 6.8.2: a char literal's byte may be a newline too, and it was not counted: every later line was one LOW
+refused ml_char    "var c = '\\n';\nvar u = zzz;\n"                                     "error:<source>:3:9: undefined variable 'zzz'"
+refused ml_chartok "var s = 1 '\\n';\n"                                                 "error:<source>:1:11: expected ';', got number"
 # the string token itself keeps its OPENING line, matching the column the head prints
 refused ml_strtok  'var s = 1 "a\nb";\n'                                             "error:<source>:1:11: expected ';', got string"
 printf 'var q = zzq;\n' > "$T/inc/ml_one.cyr"

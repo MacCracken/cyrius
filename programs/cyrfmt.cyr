@@ -190,9 +190,9 @@ fn format_file(buf, total): i64 {
     # physical line, so the state was thrown away at each newline and the
     # continuation line was formatted as ordinary code (agnosai YAML fixture:
     # four injected spaces re-nested the document). See CHANGELOG [6.5.18].
-    # `in_char` is deliberately NOT carried: a char literal cannot span a line
-    # (cycc rejects a multi-byte char literal), so carrying it could only let a
-    # stray apostrophe run away over the rest of the file.
+    # `in_char`: the last line ended in the `'` of a char literal whose byte is the newline, so its
+    # closing `'` opens this one, which takes no indent. A stray apostrophe at a line's end opens nothing.
+    # CHANGELOG [6.8.2]
     var in_string = 0;
     var in_char = 0;
     var pe = 0;   # 6.7.19: how the previous code line ended (`_cf_join_cont`)
@@ -209,8 +209,7 @@ fn format_file(buf, total): i64 {
 
         # Does THIS physical line BEGIN inside a string literal? Captured before
         # the scan below advances the state.
-        var starts_in_str = in_string;
-        in_char = 0;
+        var starts_in_str = in_string | in_char;
         ln += 1;
 
         # Count all braces on this line — but skip any inside `#`
@@ -234,7 +233,8 @@ fn format_file(buf, total): i64 {
         var popens = 0;
         var pcloses = 0;
         var le = 0;   # 6.7.19: how this line ends (`_cf_join_cont`)
-        var bi = pos;
+        var bi = pos + in_char;
+        in_char = 0;
         while (bi < eol) {
             var bc = load8(buf + bi);
             if (in_string == 1) {
@@ -247,21 +247,6 @@ fn format_file(buf, total): i64 {
                     le = 1;
                 }
             }
-            elif (in_char == 1) {
-                if (bc == 92) {
-                    # Backslash escape: skip next byte (covers \' \\
-                    # \n \t \xNN \u{...} prefix-byte; the rest of
-                    # the escape body is handled by the same
-                    # byte-at-a-time loop, which won't see a `}` /
-                    # `{` / `'` / `"` inside the escape body
-                    # because those chars are not part of any
-                    # cyrius escape grammar).
-                    bi += 1;
-                }
-                elif (bc == 39) {
-                    in_char = 0;
-                }
-            }
             else {
                 if (bc == 43) { if (le == 1) { le = 2; } else { le = 0; } }   # 6.7.19: `"a" +`
                 elif (bc != 32 && bc != 9 && bc != 13 && bc != 35) { le = 0; }
@@ -272,7 +257,13 @@ fn format_file(buf, total): i64 {
                     bi = bi + al - 1;
                 }
                 elif (bc == 34) { in_string = 1; }   # opening `"` of a string literal
-                elif (bc == 39) { in_char = 1; }     # opening `'` of a char literal
+                elif (bc == 39) {
+                    # A char literal: one byte or escape and then its `'` (`'''` is one), else a byte of its own.
+                    var ce = bi + 2;
+                    if (bi + 1 < eol) { if (load8(buf + bi + 1) == 92) { ce = bi + 3; } }
+                    if (ce < eol) { if (load8(buf + ce) == 39) { bi = ce; } }
+                    elif (bi + 1 == eol && eol + 1 < total) { if (load8(buf + eol + 1) == 39) { in_char = 1; } }
+                }
                 elif (bc == 123) { opens += 1; }
                 elif (bc == 125) { closes += 1; }
                 elif (bc == 40) { popens += 1; }     # v6.5.28: `(`

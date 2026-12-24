@@ -38,6 +38,8 @@
 #   5. IDEMPOTENCE             — fmt(fmt(x)) == fmt(x) on a deliberately messy file.
 #   6. ANTI-VACUOUS            — fmt must still REFORMAT ordinary mis-indented
 #                                code. Without this, `fmt = cat` scores 5/5.
+# mutant: char_to_next_quote programs/cyrfmt.cyr format_file "if (load8(buf + ce) == 39) { bi = ce; }" => "bi += 1; while (bi < eol && load8(buf + bi) != 39) { bi += 1; }" -> "axis9a"
+# mutant: char_newline programs/cyrfmt.cyr format_file "in_string | in_char" => "in_string" -> "axis9b"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -348,5 +350,26 @@ hint_is 8lp 'var s = "a" +
 var n = 1;
   var m = 2;' 4 p
 
+# ── Axis 9 (6.8.2) — a char literal is one byte or escape and then its `'`, as the lexer reads it. Read up to the next
+# `'`, `'''` hid the string that opens after it on its line, whose next line was then indented as code. A newline may be the
+# byte: the line below starts with the literal's own `'`, and an indent there stops the program compiling.
+printf 'fn main(): i64 {\n    var q = \047\047\047; var s = "ab\n  cd";\n    return q;\n}\n' > "$W/a9a.cyr"
+identity_axis "axis9a a string after ''' on its line" "$W/a9a.cyr"
+printf 'fn main(): i64 {\n    var q = \047\n\047; var s = "ab\n  cd";\n    return q;\n}\n' > "$W/a9b.cyr"
+identity_axis "axis9b a char literal whose byte is a newline" "$W/a9b.cyr"
+fmt_want 9c "#ifdef NOPE
+the users'
+#endif
+fn f(): i64 {
+var q = '}'; var b = '\\''; var c = '{';
+return 1;
+}" "#ifdef NOPE
+the users'
+#endif
+fn f(): i64 {
+    var q = '}'; var b = '\\''; var c = '{';
+    return 1;
+}"
+
 [ "$FAILED" -eq 0 ] || exit 1
-echo "PASS: cyrfmt preserves string-literal continuation lines, and steps a join's continuation +4 at paren depth 0, and --check's hint names that step (8 axes)"
+echo "PASS: cyrfmt preserves string-literal continuation lines, and steps a join's continuation +4 at paren depth 0, and --check's hint names that step (9 axes)"

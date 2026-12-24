@@ -97,6 +97,20 @@ var after_comment = 44;
 var after_comment = 88;
 #endif
 
+# A char literal is one byte and then its `'`, so the byte may be a `'` or a newline. The preprocessor read it up to the
+# next `'` and was a quote out of step for the rest of the line, a string that starts there included. CHANGELOG [6.8.2]
+var apos = '''; var after_apos = "ab
+#ifdef NOPE
+cd
+#endif
+ef";
+var nl = '
+'; var after_nl = "ab
+#ifdef NOPE
+cd
+#endif
+ef";
+
 fn main(): i64 {
     assert_streq(repro, repro_want,
       "#ifdef/#endif inside a multi-line string are DATA, and the body between them survives");
@@ -113,6 +127,10 @@ fn main(): i64 {
     assert_eq(after_char, 33, "a char literal holding a quote does not poison a later #ifdef");
     assert_eq(after_comment, 44, "a quote inside a # comment does not poison a later #ifdef");
     assert_eq(quote_char, 34, "the char literal itself still lexes to 0x22");
+    assert_eq(apos, 39, "the char literal of a quote is 39");
+    assert_streq(after_apos, repro_want, "a multi-line string after the char literal of a quote, on its line");
+    assert_eq(nl, 10, "the char literal of a newline is 10");
+    assert_streq(after_nl, repro_want, "a multi-line string after the char literal of a newline, on its line");
 
     var rc = assert_summary();
     return rc;

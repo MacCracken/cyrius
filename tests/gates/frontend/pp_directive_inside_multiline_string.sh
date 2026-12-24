@@ -38,6 +38,17 @@
 #      fourth pass, which the first cut of this fix missed)
 #  10  over-correction guard for 9: a REAL column-0 `#host_only` in an included
 #      file is still recorded and still refuses the bare-metal build
+#  11  `'''` (the char literal of a quote, 39) before a multi-line string on its line
+#  12  a char literal whose byte is a newline, before one
+#  13  `'''` and then `'"'`: a later #ifdef still skips its block
+#  14  over-correction guard for 12: an apostrophe that ends a line of a skipped block's
+#      prose opens nothing
+# 11 - 13 (6.8.2): the machine read a char literal up to the next `'`, the lexer reads one byte
+# and then its `'`, so both literals put the preprocessor one quote out of step on their line.
+#
+# mutant: char_to_next_quote src/frontend/lex/pp/directive.cyr PP_LEXST "        if (c == 10) { return 7; }\n        return 6;" => "        if (c == 10) { return 7; }\n        if (c == 39) { return 0; }\n        return 6;" -> "axis 11"
+# mutant: char_newline src/frontend/lex/pp/directive.cyr PP_LEXST "if (c == 10) { return 7; }" => "if (c == 10) { return 0; }" -> "axis 12"
+# mutant: char_newline_open src/frontend/lex/pp/directive.cyr PP_LEXST "if (c == 10) { return 7; }" => "if (c == 10) { return 6; }" -> "axis 14"
 #
 # MUTATION LEDGER (2026-09-19, cycc 1,310,856 B). A scratch tree built with
 # `git archive HEAD src bootstrap lib`, the fixed lex/pp.cyr overlaid, and the
@@ -242,6 +253,33 @@ check_hostonly 9 no '#host_only inside a multi-line string is not an annotation'
 
 check_hostonly 10 yes 'a real column-0 #host_only still refuses a bare-metal build' \
 '#host_only\nfn hf(): i64 { return 7; }\n'
+
+# ── axes 11 to 14 — a char literal is one byte (or escape) and then its `'` (6.8.2). The string's
+# bytes are written by the program and compared with the payload, as in axes 1 to 3.
+check_after() {
+    ax=$1; desc=$2; before=$3
+    printf 'ab\n#ifdef NOPE\ncd\n#endif\nef' > "$D/want.$ax"
+    { printf '%b' "$before"; printf 'var s = "'; cat "$D/want.$ax"; printf '";\nsyscall(1, 1, s, 27);\nsyscall(60, 0);\n'; } > "$D/p$ax.cyr"
+    rc=0
+    ( cd "$D" && "$CC" < "p$ax.cyr" > "p$ax.bin" 2> "p$ax.err" ) || rc=$?
+    if [ "$rc" -ne 0 ] || [ ! -s "$D/p$ax.bin" ]; then
+        printf '  FAIL: axis %s (%s) did not compile: %s\n' "$ax" "$desc" "$(grep -m1 error "$D/p$ax.err" | cut -c1-90)"
+        fail=$((fail+1)); return 0
+    fi
+    chmod +x "$D/p$ax.bin"
+    ( ulimit -c 0; "$D/p$ax.bin" > "$D/p$ax.out" 2>/dev/null ) || true
+    if cmp -s "$D/p$ax.out" "$D/want.$ax"; then
+        printf '  ok: axis %s — %s\n' "$ax" "$desc"; pass=$((pass+1))
+    else
+        printf '  FAIL: axis %s — %s: got %s\n' "$ax" "$desc" "$(od -c < "$D/p$ax.out" | head -2 | tr '\n' '|')"
+        fail=$((fail+1))
+    fi
+}
+check_after 11 "a multi-line string after ''' on its line" "var q = '''; "
+check_after 12 'a multi-line string after a char literal whose byte is a newline' "var q = '\n'; "
+check_exit 13 4 "an #ifdef below ''' and '\"' still skips its block" \
+"var q = '''; var c = '\\\"'; var a = 4;\n#ifdef NOPE\na = 8;\n#endif\nsyscall(60, a);\n"
+check_after 14 "a multi-line string below a skipped line that ends in an apostrophe" "#ifdef NOPE\nthe users'\n#endif\n"
 
 if [ "$fail" -gt 0 ]; then
     printf 'FAIL: pp-directive-inside-multiline-string — %s of %s axes failed\n' \
