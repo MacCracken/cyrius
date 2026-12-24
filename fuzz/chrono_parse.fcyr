@@ -1,0 +1,300 @@
+# Fuzz: lib/chrono.cyr's date parsers — rfc3339_parse, iso8601_parse_ok and dt_strptime, which read dates a peer or a
+# file wrote, and rfc3339_fmt and dt_format, which write them (6.8.3).
+#
+#   TEXTS    a date in one of the forms the parser knows, mutated and ended at a closed page (fz_edge: a read past it is
+#            signal 11). What strict takes has RFC 3339's form, and relaxed takes it with the same answer; a refusal
+#            leaves both outputs as they were; what was taken is a time rfc3339_fmt writes back; iso8601_parse_ok is
+#            the strict reading without the fraction.
+#   EPOCHS   any epoch second and any nanosecond, a leap second among them, written by rfc3339_fmt and read back: both
+#            come back, past the year 9999 with `relaxed` alone; with a number of digits given, the rest is cut.
+#   FORMATS  a format that names every field, in a random order, with random text between: dt_strptime reads what
+#            dt_format wrote, to the second. Then the text, and the format, mutated: the answer is -1 or a whole second.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/str.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/chrono.cyr"
+include "fuzz/fz_driver.cyr"
+
+const _CP_CAP = 256;
+const _CP_G = 1000000000;
+const _CP_Y0 = 0 - 62167219200;       # 0000-01-01T00:00:00Z
+const _CP_Y9999 = 253402300799;       # 9999-12-31T23:59:59Z
+var _cp_buf = 0;                      # the text while it is mutated
+var _cp_fmt = 0;                      # the format while it is built
+var _cp_fn = 0;                       # its length
+var _cp_seeds: i64[20];
+
+fn _cp_bad(what): i64 {
+    print("chrono_parse: ", 14);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# 64 random bits.
+fn _cp_bits(): i64 {
+    return (fz_rand() << 60) ^ (fz_rand() << 45) ^ (fz_rand() << 30) ^ (fz_rand() << 15) ^ fz_rand();
+}
+
+# An epoch second: of a four-digit year, of any size, or within a day of an end of i64, the end itself among them.
+fn _cp_epoch(): i64 {
+    var kind = fz_below(4);
+    if (kind < 2) { return _CP_Y0 + (_cp_bits() >> 1) % (_CP_Y9999 - _CP_Y0 + 1); }
+    if (kind == 2) {
+        var v = _cp_bits() >> fz_below(64);
+        if (fz_one_in(2) == 1) { v = 0 - v; }
+        return v;
+    }
+    var d = fz_below(86400);
+    if (fz_one_in(2) == 1) { d = fz_below(3); }
+    if (fz_one_in(2) == 1) { return 0x7FFFFFFFFFFFFFFF - d; }
+    return 0 - 0x7FFFFFFFFFFFFFFF - 1 + d;
+}
+
+# Nanoseconds with 0 to 9 digits that count.
+fn _cp_nanos(): i64 {
+    var cut = 1;
+    var k = fz_below(10);
+    while (k > 0) { cut = cut * 10; k = k - 1; }
+    return fz_below(_CP_G) / cut * cut;
+}
+
+# The last second of a minute, where a leap second may stand after it.
+fn _cp_is_59(secs): i64 {
+    var m = secs % 60;
+    if (m < 0) { m = m + 60; }
+    return m == 59;
+}
+
+# (secs, nanos) written by rfc3339_fmt, as a Str.
+fn _cp_write(ar, secs, nanos, digits): i64 {
+    var sb = str_builder_new_a(ar);
+    if (rfc3339_fmt(sb, secs, nanos, digits) != 0) { _cp_bad("rfc3339_fmt refused a time"); }
+    return str_builder_build(sb);
+}
+
+# A Str's text and a NUL after it, copied to end at the closed page: a C string whose NUL is the last byte.
+fn _cp_cstr(ar, p, n): i64 {
+    memcpy(_cp_buf, p, n);
+    store8(_cp_buf + n, 0);
+    return fz_edge(ar, _cp_buf, n + 1);
+}
+
+# What RFC 3339 fixes in a text of n bytes: 1 when each separator stands where it must, and the end is Z or an offset.
+fn _cp_strict_form(p, n): i64 {
+    if (n < 20) { return 0; }
+    if (load8(p + 4) != 45 || load8(p + 7) != 45 || (load8(p + 10) | 32) != 116) { return 0; }
+    if (load8(p + 13) != 58 || load8(p + 16) != 58) { return 0; }
+    var i = 19;
+    if (load8(p + 19) == 46) {
+        i = 20;
+        while (i < n && load8(p + i) >= 48 && load8(p + i) <= 57) { i = i + 1; }
+        if (i == 20) { return 0; }
+    }
+    if (i + 1 == n) { return (load8(p + i) | 32) == 122; }
+    if (i + 6 != n) { return 0; }
+    if (load8(p + i) != 43 && load8(p + i) != 45) { return 0; }
+    return load8(p + i + 3) == 58;
+}
+
+fn _cp_text_case(k): i64 {
+    var ar = fz_arena();
+    var n = 0;
+    if (fz_one_in(4) == 1) {
+        var w = _cp_write(ar, _cp_epoch(), _cp_nanos(), 0 - 1);
+        n = str_len(w);
+        memcpy(_cp_buf, str_data(w), n);
+    } else {
+        var t = _cp_seeds[fz_below(20)];
+        n = strlen(t);
+        memcpy(_cp_buf, t, n);
+    }
+    if (fz_one_in(8) == 0) { n = fz_mutate(_cp_buf, n, 128); }
+    var p = fz_edge(ar, _cp_buf, n);
+    var s1 = 111;
+    var n1 = 222;
+    var s2 = 333;
+    var n2 = 444;
+    var strict = rfc3339_parse(p, n, &s1, &n1);
+    var relaxed = rfc3339_parse(p, n, &s2, &n2, 1);
+    if (strict == 0) { if (s1 != 111 || n1 != 222) { _cp_bad("a refusal (strict) wrote an output"); } }
+    if (relaxed == 0) { if (s2 != 333 || n2 != 444) { _cp_bad("a refusal (relaxed) wrote an output"); } }
+    if (strict == 1) {
+        if (relaxed != 1) { _cp_bad("strict takes what relaxed refuses"); }
+        if (s1 != s2 || n1 != n2) { _cp_bad("strict and relaxed read two times"); }
+        if (_cp_strict_form(p, n) == 0) { _cp_bad("strict takes a text RFC 3339 does not"); }
+    }
+    if (relaxed == 1) {
+        if (n2 < 0 || n2 >= 2 * _CP_G) { _cp_bad("nanoseconds out of range"); }
+        var back = _cp_write(ar, s2, n2, 0 - 1);
+        var s3 = 0;
+        var n3 = 0;
+        if (rfc3339_parse(str_data(back), str_len(back), &s3, &n3, 1) != 1) { _cp_bad("a time written is not read"); }
+        if (s3 != s2 || n3 != n2) { _cp_bad("a time read, written and read again is another"); }
+    }
+    fz_mix(strict * 2 + relaxed);
+    fz_mix(s2);
+    fz_mix(n2);
+    # the C string of the same bytes, up to its first NUL
+    var c = fz_exact(ar, _cp_buf, n);
+    var len = 0;
+    while (len < n && load8(c + len) != 0) { len = len + 1; }
+    if (len == n) {
+        var e = 555;
+        var ok = iso8601_parse_ok(_cp_cstr(ar, c, n), &e);
+        var want = strict;
+        if (n1 >= _CP_G) { want = 0; }
+        if (ok != want) { _cp_bad("iso8601_parse_ok is not the strict reading"); }
+        if (ok == 1) { if (e != s1) { _cp_bad("iso8601_parse_ok read another second"); } }
+        elif (e != 555) { _cp_bad("a refusal (iso8601_parse_ok) wrote its output"); }
+    }
+    return 0;
+}
+
+fn _cp_epoch_case(k): i64 {
+    var ar = fz_arena();
+    var secs = _cp_epoch();
+    var ns = _cp_nanos();
+    if (_cp_is_59(secs) == 1 || fz_one_in(8) == 1) {
+        if (_cp_is_59(secs) == 0) { secs = secs / 60 * 60 - 1; }
+        if (fz_one_in(2) == 1) { ns = ns + _CP_G; }
+    }
+    var digits = fz_below(11) - 1;
+    var t = _cp_write(ar, secs, ns, digits);
+    var want = ns;
+    if (digits >= 0) {
+        var cut = 1;
+        var d = digits;
+        while (d < 9) { cut = cut * 10; d = d + 1; }
+        want = ns / cut * cut;
+    }
+    var p = fz_edge(ar, str_data(t), str_len(t));
+    var s = 0;
+    var n = 0;
+    if (rfc3339_parse(p, str_len(t), &s, &n, 1) != 1) { _cp_bad("relaxed refuses what rfc3339_fmt wrote"); }
+    if (s != secs) { _cp_bad("the second did not come back"); }
+    if (n != want) { _cp_bad("the nanoseconds did not come back"); }
+    var four = secs >= _CP_Y0 && secs <= _CP_Y9999;
+    if (rfc3339_parse(p, str_len(t), &s, &n) != four) { _cp_bad("strict takes a four-digit year and no other"); }
+    fz_mix_bytes(p, str_len(t));
+    return 0;
+}
+
+fn _cp_put(c): i64 {
+    store8(_cp_fmt + _cp_fn, c);
+    _cp_fn = _cp_fn + 1;
+    return 0;
+}
+
+# "%<c>", with up to two bytes of other text before it.
+fn _cp_spec(c): i64 {
+    var i = fz_below(3);
+    while (i > 0) {
+        var x = 32 + fz_below(95);
+        if (x == 37) { _cp_put(37); }           # "%%"
+        if (x == 81) { _cp_put(37); }           # "%Q": no field, itself
+        _cp_put(x);
+        i = i - 1;
+    }
+    _cp_put(37);
+    _cp_put(c);
+    return 0;
+}
+
+# A format that names every field once, in a random order. `year` picks %y where that can say it.
+fn _cp_format(year): i64 {
+    var f[8];
+    var n = 5;
+    store8(&f, 89);                                  # %Y
+    if (year >= 2000 && year <= 2099) { if (fz_one_in(2) == 1) { store8(&f, 121); } }        # %y
+    store8(&f + 1, 72);                              # %H
+    store8(&f + 2, 77);                              # %M
+    store8(&f + 3, 83);                              # %S
+    store8(&f + 4, 106);                             # %j
+    if (fz_below(3) > 0) {
+        store8(&f + 4, 109);                         # %m
+        store8(&f + 5, 100 + fz_below(2));           # %d, %e
+        n = 6;
+    }
+    _cp_fn = 0;
+    while (n > 0) {
+        var i = fz_below(n);
+        _cp_spec(load8(&f + i));
+        n = n - 1;
+        store8(&f + i, load8(&f + n));
+    }
+    store8(_cp_fmt + _cp_fn, 0);
+    return 0;
+}
+
+# dt_strptime's answer for a text nobody formatted: -1 or a whole second.
+fn _cp_whole(dt, what): i64 {
+    if (dt != 0 - 1) { if (dt % _CP_G != 0) { _cp_bad(what); } }
+    fz_mix(dt);
+    return 0;
+}
+
+fn _cp_format_case(k): i64 {
+    var ar = fz_arena();
+    var x = ((_cp_bits() >> 1) % 18446744073 - 9223372036) * _CP_G;
+    if (fz_one_in(2) == 1) { x = (946684800 + fz_below(3155760000)) * _CP_G; }       # 2000 to 2099
+    _cp_format(dt_year(x));
+    var fn1 = _cp_fn + 1;                            # with its NUL
+    var f = fz_exact(ar, _cp_fmt, fn1);
+    var t = dt_format(x, f);
+    if (t == 0) { _cp_bad("dt_format refused"); }
+    var n = strlen(t);
+    var s = fz_edge(ar, t, n + 1);
+    if (dt_strptime(s, f) != x) { _cp_bad("dt_strptime does not read what dt_format wrote"); }
+    fz_mix_bytes(t, n);
+    # the text mutated, then the format
+    memcpy(_cp_buf, t, n);
+    var m = fz_mutate(_cp_buf, n, 128);
+    store8(_cp_buf + m, 0);
+    _cp_whole(dt_strptime(fz_edge(ar, _cp_buf, m + 1), f), "a mutated text gave part of a second");
+    m = fz_mutate(_cp_fmt, _cp_fn, 128);
+    store8(_cp_fmt + m, 0);
+    t = fz_exact(ar, t, n + 1);
+    f = fz_edge(ar, _cp_fmt, m + 1);
+    _cp_whole(dt_strptime(t, f), "a mutated format gave part of a second");
+    fz_mix_cstr(dt_format(x, f));
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    _cp_buf = alloc(_CP_CAP);
+    _cp_fmt = alloc(_CP_CAP);
+    _cp_seeds[0] = "2026-04-09T15:30:00Z";
+    _cp_seeds[1] = "2026-04-09t15:30:00.123456789z";
+    _cp_seeds[2] = "2026-04-09T15:30:00+01:00";
+    _cp_seeds[3] = "1969-12-31T23:59:59.5-23:59";
+    _cp_seeds[4] = "2016-12-31T23:59:60Z";
+    _cp_seeds[5] = "2016-12-31T23:59:60.999999999Z";
+    _cp_seeds[6] = "2026-04-09 15:30:00 UTC";
+    _cp_seeds[7] = "2026-04-09 15:30:00.25 +0530";
+    _cp_seeds[8] = "  2026 - 04 - 09T15 : 30 : 00 -01 : 30 ";
+    _cp_seeds[9] = "+292277026596-12-04T15:30:07Z";
+    _cp_seeds[10] = "-292277022657-01-27T08:29:52Z";
+    _cp_seeds[11] = "+292277026596-12-04T15:30:08Z";
+    _cp_seeds[12] = "2024-02-29T00:00:00Z";
+    _cp_seeds[13] = "0000-02-29T00:00:00+23:59";
+    _cp_seeds[14] = "9999-12-31T23:59:59-23:59";
+    _cp_seeds[15] = "2026-04-09T15:30:00.000000000000000000001Z";
+    # one thing each that relaxed alone takes
+    _cp_seeds[16] = "2026-04-09 15:30:00Z";
+    _cp_seeds[17] = "2026-04-09T15:30:00UTC";
+    _cp_seeds[18] = "2026-04-09T15:30:00+0100";
+    _cp_seeds[19] = "2026-04-09T15:30:00 Z";
+    if (fz_run("chrono_parse texts", 40000, &_cp_text_case) != 0) { return 1; }
+    if (fz_run("chrono_parse epochs", 20000, &_cp_epoch_case) != 0) { return 1; }
+    return fz_run("chrono_parse formats", 10000, &_cp_format_case);
+}
+var r = main();
+sys_exit(r);
