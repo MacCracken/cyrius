@@ -134,8 +134,9 @@ depends on the cyrius parameter it lands in:
 - **An `f64` / `f32` parameter** is its bit pattern in an integer register (ADR-002), so
   `fncall2(&g, a, 0)` reaches `fn g(x: f64, k): f64`.
 - **A value-form vector parameter** (`f64v2`, `f32v4`, …) travels in vector registers —
-  XMM on SysV, V on aarch64, the `r235..` band on cx (by address on Win64) — which `fncallN`
-  never loads: give the callee a pointer parameter and pass `&v` instead. A `p: *f64v2`
+  XMM on SysV, V on aarch64, `fa0`–`fa7` and then `ft0`–`ft7` with 8 bytes in each on riscv64,
+  the `r235..` band on cx (by address on Win64) — which `fncallN` never loads: give the callee
+  a pointer parameter and pass `&v` instead. A `p: *f64v2`
   parameter is that pointer since 6.7.11 (one integer word, the C ABI's pointer); before, the
   `*` was dropped and it was a value-form vector too. A direct call passes it a vector local's,
   a vector call result's (a caller temporary, 6.7.12) or `*pv`'s address; through `fncallN` the
@@ -144,19 +145,21 @@ depends on the cyrius parameter it lands in:
   or `callptr` every argument is passed by position, and a call short of a defaulted fn's
   parameters is refused (`a call through a fn pointer passes every argument: 'f' takes 2
   (defaults fill only direct calls)`).
-- **Results.** One word comes back in `rax` / `x0` / `r0`. A two-value result (`return (a,
-  b)`) is the pair `rax:rdx` / `x0:x1` / `r0:r4`, and `var a, b = fncallN(..)` receives it on
-  every target (on cx since 6.7.9). **A struct result** (6.7.11) depends on whether the call
-  knows its callee. Written `&f` (`fncall1(&mk3, 5)` or `callptr(&mk3, 5)` for `fn mk3(a): P3`),
-  the call carries `f`'s struct-result convention as a direct call does — the hidden result
-  pointer over 16 bytes (int arg 0 on x86_64 / cx / Win64, X8 on aarch64), the register pair at
-  9–16 — and the result is a struct value wherever it goes (`var p: P3 = fncall1(&mk3, 5);`, an
-  assignment, an argument, a field store, `return`). A callee held in a variable (`var fp =
-  &mk3; callptr(fp, 5)`) is unknown at the call: its result is one word, and a struct-typed
-  receive of it binds that word as a handle — right for a callee returning `*P3`, unsupported
-  for one returning a struct by value (no result pointer is passed; it faults). Through a
-  variable, receive a 9–16 byte struct's two words (`var a, b = fncall1(fp, 5);`), or give the
-  callee an out-pointer (`fn mk3o(a, out: *P3)`, `callptr(fp, 5, &p)`) at any size. A vector
+- **Results.** One word comes back in `rax` / `x0` / `a0` / `r0` (x86_64 / aarch64 / riscv64 /
+  cx). A two-value result (`return (a, b)`) is the pair `rax:rdx` / `x0:x2` / `a0:a2` /
+  `r0:r4`, and `var a, b = fncallN(..)` receives it on every target (on cx since 6.7.9). **A
+  struct result** (6.7.11) depends on whether the call knows its callee. Written `&f`
+  (`fncall1(&mk3, 5)` or `callptr(&mk3, 5)` for `fn mk3(a): P3`), the call carries `f`'s
+  struct-result convention as a direct call does — the hidden result pointer over 16 bytes (int
+  arg 0 on x86_64 / riscv64 / cx / Win64, X8 on aarch64), the register pair at 9–16 (`rax:rdx`
+  / `x0:x1` / `a0:a1` / `r0:r4`) — and the result is a struct value wherever it goes (`var p:
+  P3 = fncall1(&mk3, 5);`, an assignment, an argument, a field store, `return`). A callee held
+  in a variable (`var fp = &mk3; callptr(fp, 5)`) is unknown at the call: its result is one
+  word, and a struct-typed receive of it binds that word as a handle — right for a callee
+  returning `*P3`, unsupported for one returning a struct by value (no result pointer is
+  passed; it faults). Through a variable, receive a 9–16 byte struct's two words (`var a, b =
+  fncall1(fp, 5);`), or give the callee an out-pointer (`fn mk3o(a, out: *P3)`, `callptr(fp, 5,
+  &p)`) at any size. A vector
   result follows the same line (6.7.11): a known `&f` callee's vector is received whole into a
   value-form vector local (`var v: f64v2 = callptr(&mkv, 41, 7);`, the Win64 hidden pointer
   included), and through a variable the receive is refused by name — give the callee an

@@ -190,8 +190,8 @@ into its `f32` parameter, so a value kept in an `f64` variable reads back unchan
 a method, a trait member, an element of `: (f32, i64)`, a `const fn`. The call is an `f32`: `half(x) * x` is
 single-precision arithmetic and `var r = half(x);` declares an f32, at top level too. `return 1.5;` and `return d;` of an
 `f64` round, and a `: f64` fn's `return half(x);` widens. The value travels in an f64's return register (`xmm0` on the x86
-family, `x0` on aarch64, which is not the C ABI's `s0`). Through 6.7.22 `: f32` was refused, and `: (f32, i64)` handed its
-first value back as an untyped word, so `a * a` on it was integer arithmetic. `a, b = f();` takes an `f32` variable as a
+family, `x0` on aarch64, which is not the C ABI's `s0`, and `a0` on riscv64, not C's `fa0`). Through 6.7.22
+`: f32` was refused, and `: (f32, i64)` handed its first value back as an untyped word, so `a * a` on it was integer arithmetic. `a, b = f();` takes an `f32` variable as a
 target, as it takes an `f64` one.
 
 **A float literal beside an `f32` is an `f32` (6.7.23, the user's decision, 2026-12-19).** With `x: f32`, `x * 2.0`,
@@ -6226,8 +6226,8 @@ every captured vector argument passed the capture's address unchecked: `|k| ri(b
 same calls on the local were refused.
 
 **A value-form `v: f32v8` parameter is its 32 bytes (6.7.13), as `v: f64v4` is:** two XMM registers
-(SysV), two V registers (aarch64), four cx slots, a 32-byte copy-in through a pointer on Win64. It
-takes an f32v8 local; any other vector — an f64v4 too, the same size — is refused by name,
+(SysV), two V registers (aarch64), four f registers (riscv64), four cx slots, a
+32-byte copy-in through a pointer on Win64. It takes an f32v8 local; any other vector — an f64v4 too, the same size — is refused by name,
 `value-form SIMD arg type mismatch (callee expects f32v8)`, and an f32v8 local into `v: f64v4`
 likewise (`.. expects f64v4`), on Win64 as well, which checked no value-form vector argument before
 (an f64v2 local into `v: f64v4` compiled there and read past it). ⚠ Through 6.7.12 `v: f32v8` was one
