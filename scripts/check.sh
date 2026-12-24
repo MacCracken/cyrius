@@ -2607,6 +2607,11 @@ _chk_gate "$ROOT/tests/gates/memory/alloc_first_chunk_small_board.sh"
 # refused (per-call fault injection): file_write_atomic / file_replace_atomic / getenv.
 _chk_gate "$ROOT/tests/gates/memory/io_alloc_refused_per_call.sh"
 
+# 6.8.3 — no lib/ module keeps heap memory in a top-level variable without a reviewed reason: alloc_reset() gives that
+# memory to the program (display(int_as_display(n)) called an address the program had stored). The places are
+# stdlib_inventory.cyr --kept's; a new one, and a reviewed row that matches none, are red.
+_chk_gate "$ROOT/tests/gates/memory/heap_kept_in_globals.sh"
+
 # 6.7.19 — a whole-file read takes the file's size of heap, not 2-4x it: the filed repro's
 # 2^24, 2^24 + 1 and max rows at <= 1.01x, max + 1 still -EFBIG, a pipe on stdin read to end
 # of file with no empty doubled buffer (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md).
