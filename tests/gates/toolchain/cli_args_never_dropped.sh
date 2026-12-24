@@ -109,6 +109,7 @@
 # 6.7.22, axis 9 (re-runnable: `cyrius run programs/dev/mutate.cyr tests/gates/toolchain/cli_args_never_dropped.sh`):
 # mutant: dash_d_unchecked cbt/cli_args.cyr _cli_apply_target "if (_cfg_defines_ok(defs, \"-D\") != 0) { return 1; }" => "" -> "-D AA<LF>#define CC is refused"
 # mutant: attached_cut_at_eq cbt/cli_args.cyr _cli_parse "if (k < 0 && tl > 2 && load8(t + 1) != 45) {" => "if (k < 0 && val == 0 && tl > 2 && load8(t + 1) != 45) {" -> "-DAA=3 (attached) is the same"
+# mutant: run_usage_of_a_cyx cbt/cli_args.cyr _cli_operands "<source.cyr | prog.cyx> [args...]" => "<source.cyr> [args...] | <prog.cyx>" -> "run --help: a .cyx takes arguments too"
 #   MA  cyrlint returns the count before the strict checks (the round-2 code)  10 fails
 #   MB  run_binary_timed without its Windows arm (fork/waitpid on PE)          2 fails (wine)
 #   MC  _tool_path without the .exe probe — the reviewers' "mutation D", which
@@ -614,6 +615,8 @@ run_in "$W" "$CY" run cxargc.cyx a "b c" --zz-cli-probe
 check "cyrius run p.cyx a 'b c' --zz-cli-probe -> argc() == 1 + the arg count" 4 "$RC"
 run_in "$W" "$CY" run cxargc.cyx
 check "ANTI-VACUOUS: with no args, argc() == 1" 1 "$RC"
+run_in "$W" "$CY" run --help
+check "run --help: a .cyx takes arguments too" 1 "$(grep -c '^Usage: cyrius run .* <source\.cyr | prog\.cyx> \[args\.\.\.\]$' "$T/out" || true)"
 
 echo "axis 9 — -D reaches every compiling verb, in both spellings:"
 run_in "$W" "$CY" build -D CLI_PROBE probe.cyr pb_a

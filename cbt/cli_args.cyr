@@ -247,7 +247,7 @@ fn _cli_spec(verb): i64 {
 # A one-line description of the verb's OPERANDS, printed after the flag list.
 fn _cli_operands(verb): i64 {
     if (streq(verb, "build") == 1) { return "[<source> [<output>]]"; }
-    if (streq(verb, "run") == 1) { return "<source.cyr> [args...] | <prog.cyx>"; }
+    if (streq(verb, "run") == 1) { return "<source.cyr | prog.cyx> [args...]"; }
     if (streq(verb, "test") == 1) { return "[<test.tcyr|dir>...]"; }
     if (streq(verb, "bench") == 1) { return "[<bench.bcyr|dir>]"; }
     if (streq(verb, "fuzz") == 1) { return "[<harness.fcyr|dir>]"; }
