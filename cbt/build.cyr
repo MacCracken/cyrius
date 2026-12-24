@@ -2348,7 +2348,7 @@ fn _run_now_ms(): i64 {
 # grades that run FAIL by name, never on its exit code.
 # ⛔ 6.7.21 (a14) — THROUGH A PIPE, NOT A TEMP FILE (POSIX hosts). The child's stdout was a file
 # in TMPDIR, and a write it made into a full temp (a quota, a size limit) failed; print / println
-# ignore a failed write, so the test exited 0 with its output cut at a line and was graded on that
+# ignored a failed write then, so the test exited 0 with its output cut at a line and was graded on that
 # — measured under `ulimit -f`: 655 of 2,001 lines, and "passed". A pipe write never fails for
 # space. The child's fd 1 is the write end; the wait loop reads the read end every slice (a child
 # that fills the pipe waits for that read, never for ever), and after the reap the rest is read

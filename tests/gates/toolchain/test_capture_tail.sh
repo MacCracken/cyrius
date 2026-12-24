@@ -5,7 +5,7 @@
 #
 # WHY. The runner captured a test's stdout in a FILE in TMPDIR (6.6.11) and graded what it read
 # back. A write the test made into a full temp (a quota, a size limit) failed, print / println
-# ignore a failed write, and the test exited 0 with its output cut at a line: `cyrius test`
+# ignored a failed write then, and the test exited 0 with its output cut at a line: `cyrius test`
 # echoed the cut output and counted it passed — measured under `ulimit -f`: 655 of 2,001 lines
 # (ELF, the qemu-aarch64 branch and `--win` under wine alike). The filed `--win` tail loss was not
 # reproduced; this is the mechanism met. The capture is a PIPE now (cbt/build.cyr `_run_capture`):
