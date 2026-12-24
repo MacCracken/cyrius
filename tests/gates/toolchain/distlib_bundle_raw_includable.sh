@@ -123,5 +123,5 @@ run_distlib "$P" >/dev/null 2>&1 || true
     && [ "$(sed -n 4p "$B")" = "# Do not edit -- rebuild with: cyrius distlib" ] \
     || fail "axis 6: the header lines moved: $(sed -n '1,5p' "$B" | tr '\n' '|')"
 
-echo "PASS: distlib_bundle_raw_includable (include \"dist/<pkg>.cyr\" alone compiles on 6 targets; the block is the sidecar, families expanded; deterministic; none without leaves; an old bundle names the cause)"
+echo "PASS: distlib_bundle_raw_includable (include \"dist/<pkg>.cyr\" alone compiles on every target; the block is the sidecar, families expanded; deterministic; none without leaves; an old bundle names the cause)"
 exit 0
