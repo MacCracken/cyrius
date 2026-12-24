@@ -97,6 +97,7 @@
 #       loop; I4 I5 the controls
 #       C3 C4 (6.8.2): a const's open `(` ran on past every error below
 #   N   6.8.2: an open `(` leaves the statement's `;` and an if's `{`: in another `(` (N1, N2)
+#       N3 - N6 a tuple's (N4: the compiler never ended); N7 U51 a `,` below is no tuple's
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -162,6 +163,8 @@
 # mutant: list_runs_on src/frontend/parse/decl/static_init.cyr _gai_open "return _br_end(S, k, t);" => "return 0;" -> "U31 "
 # mutant: list_latched src/frontend/parse/decl/static_init.cyr _gai_walk "if (_panic == 0) { _pair_sync_ti = GTI(S) - 1; }" => "" -> "U49 "
 # mutant: list_latched_at_keyword src/frontend/parse/pair_check.cyr _ended_in_sync "if (_lx_br > 0) { return _br_end(S, GTI(S), PEEKT(S)); }" => "" -> "U50 "
+# mutant: comma_below src/frontend/parse/expr/wide.cyr _tup_lit_stray "if (u >= 0) { if (_tup_uc == 0) { return 0; } }" => "" -> "U51 "
+# mutant: tuple_brace_open src/frontend/parse/expr/wide.cyr _tup_unclosed "if (br != 0) { b = b - _br_left(S, k, br); }" => "" -> "U51 "
 # mutant: list_replayed src/frontend/parse/decl/static_init.cyr _gai_eval "if (_gai_open(S, ti, t) == 1) { return 1; }" => "if (_gai_open(S, ti, t) == 1) { return 0; }" -> "U31 "
 # mutant: resync_at_for src/common/util.cyr _sync_kw_at "if (t == 77 || t == 167 || t == 101) {" => "if (t == 77) {" -> "I2 "
 # mutant: resync_at_any_union src/common/util.cyr _sync_kw_at "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 1; }" => "return 1;" -> "I5 "
@@ -169,6 +172,9 @@
 # mutant: const_paren_deep src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "if (t == 13) { d = d + 1; }" => "if (t == 13 || t == 10) { d = d + 1; }" -> "C3 "
 # mutant: paren_takes_semi src/frontend/parse/expr/wide.cyr _paren_step "if (PEEKT(S) != 11) {" => "if (PEEKT(S) == 0 - 1) {" -> "N1 "
 # mutant: paren_takes_brace src/frontend/parse/expr/wide.cyr _paren_step " || PEEKT(S) == 13" => "" -> "N2 "
+# mutant: tuple_runs_on src/frontend/parse/expr/wide.cyr _tup_lit_stray "if (u >= 0) {\n        STI(S, u);" => "if (u < 0 - 1) {\n        STI(S, u);" -> "N3 "
+# mutant: tuple_type_first src/frontend/parse/types/ptr.cyr _tup_open_init "    if (_tup_unclosed(S, eq + 1) < 0) { return 0; }\n" => "    if (eq > 0) { return 0; }\n" -> "N5 "
+# mutant: tuple_no_keyword src/frontend/parse/expr/wide.cyr _tup_unclosed "_br_end(S, k, t) == 1" => "t == 5" -> "N6 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -1082,6 +1088,14 @@ struct Q { a: Nope; }
 '"$UG" "error:<source>:2:1: expected '}', got struct
 error:<source>:2:15: unknown type 'Nope' for struct field 'a'
 error:<source>:3:22: $UZ"
+row U51 "two \`(\`s, a comma in a statement below" "$UF"'fn two() { return (1, 2); }
+var x = 0;
+var y = 0;
+fn f(): i64 { var p = ((P { 1, 2, 3 ; return yy; }
+x, y = two();
+'"$UG" "error:<source>:5:37: expected '}', got ';'
+error:<source>:5:46: $UY
+error:<source>:7:22: $UZ"
 rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'
 fn h(): i64 { var q: i64 = 3; return q; }
 '"$UG" "warning:<source>:3:52: integer arithmetic with an f64 right operand
@@ -1218,9 +1232,44 @@ row N2 "an if's condition" 'fn f(): i64 {
 error:<source>:2:26: $UY
 error:<source>:3:12: undefined variable 'xx' (missing include or enum?)
 error:<source>:5:22: $UZ"
+row N3 "a tuple's, a var with no type" 'fn f(): i64 {
+    var t = (1, 2;
+    return yy;
+}
+'"$UG" "error:<source>:2:18: expected ')', got ';'
+error:<source>:3:12: $UY
+error:<source>:5:22: $UZ"
+row N4 "a tuple's, assigned (the compiler never ended)" 'fn f(): i64 {
+    var t: (i64, i64) = (1, 2);
+    t = (1, 2;
+    return yy;
+}
+'"$UG" "error:<source>:3:14: expected ')', got ';'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row N5 "a tuple global's, a destructure below" 'var t: (i64, i64) = (1, 2;
+fn two() { return (1, 2); }
+fn f(): i64 { var a, b = two(); return a + b + yy; }
+'"$UG" "error:<source>:1:26: expected ')', got ';'
+error:<source>:3:48: $UY
+error:<source>:4:22: $UZ"
+row N6 "a tuple global's with no \`;\` either" 'var t: (i64, i64) = (1, 2
+fn f(): i64 { return yy; }
+'"$UG" "error:<source>:2:1: expected ')', got fn
+error:<source>:2:22: $UY
+error:<source>:3:22: $UZ"
+row N7 "an open \`(\` over no tuple, a destructure below" 'fn two() { return (1, 2); }
+fn f(): i64 {
+    var p = (1 + 2;
+    var a, b = two();
+    return yy;
+}
+'"$UG" "error:<source>:3:19: expected ')', got ';'
+error:<source>:5:12: $UY
+error:<source>:7:22: $UZ"
 
-# The corpus floor: 138 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 553 ] || bad "floor: $((pass + fail)) row-legs ran (floor 553) - rows or legs were lost"
+# The corpus floor: 144 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 577 ] || bad "floor: $((pass + fail)) row-legs ran (floor 577) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

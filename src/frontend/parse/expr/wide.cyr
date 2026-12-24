@@ -484,6 +484,30 @@ fn _enum_qual_said(S, vi): i64 {
     _cfo = 0;
     return 1;
 }
+# The `;`, statement or declaration (`_br_end`) or EOF met, outside any `{ }`, before the `)` of the group whose `(` is token
+# `k` (`_tup_uc` 1 = a `,` of its own stands before it); -1 = the group is closed. `var t =
+# (1, 2;` was refused as a tuple out of its place and stepped to a `)` further down or to the end of the file. CHANGELOG [6.8.2]
+var _tup_uc = 0;
+fn _tup_unclosed(S, k): i64 {
+    var d = 0;
+    var b = 0;
+    var br = _br_new();
+    _tup_uc = 0;
+    while (TOKTYP(S, k) != 12) {
+        var t = TOKTYP(S, k);
+        if (br != 0) { b = b - _br_left(S, k, br); }
+        if (t == 10) { d = d + 1; }
+        elif (t == 11) { d = d - 1; if (d == 0) { return 0 - 1; } }
+        elif (t == 13) { b = b + 1; }
+        elif (t == 14) { b = b - 1; }
+        elif (b <= 0) {
+            if (_br_end(S, k, t) == 1) { return k; }
+            if (t == 31) { if (d == 1) { _tup_uc = 1; } }
+        }
+        k = k + 1;
+    }
+    return k;
+}
 # R9 — a literal anywhere a VALUE is parsed (PARSE_FACTOR, before its body): every accepting
 # position claims its literal before an expression is parsed, so a factor that opens one is an
 # operand, an untyped / fn-pointer / `callptr` argument, a branch, a nested element, `(1, 2).0`.
@@ -493,7 +517,17 @@ var _tls_n = 0;   # 6.7.16: the literals R9 refused so far (`_spi_expr` asks whe
 fn _tup_lit_stray(S, ti0): i64 {
     if (TOKTYP(S, ti0) != 10) { return 0; }
     if (_tup_commas(S, ti0) == 0) { return 0; }
+    var u = _tup_unclosed(S, ti0);   # 6.8.2: no `)`: that is its error, and the `;` is the statement's
+    if (u >= 0) { if (_tup_uc == 0) { return 0; } }   # the `,` is a later statement's: no tuple
     _tls_n = _tls_n + 1;
+    if (u >= 0) {
+        STI(S, u);
+        ERR_EXPECT(S, 11);
+        EMOVI(S, 0);
+        SESTYPE(S, 0);
+        _cfo = 0;
+        return 1;
+    }
     if (_tup_ret_wrap(S, ti0) == 1) {   # 6.7.7 (B4 review): `return ((a, b));` names its own spelling
         _tup_err(S, ti0, "a multi-value return is written `return (a, b);` - drop the extra parentheses", 0 - 1, 0);
     } else {
