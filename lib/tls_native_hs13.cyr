@@ -1955,6 +1955,8 @@ fn _tn_parse_client_hello(ctx, body, body_len, server_prefs, n_prefs): i64 {
     var cs_len = _tn_be16_r(body + pos);
     pos = pos + 2;
     if (pos + cs_len > body_len) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # cipher_suites holds 2-byte values: half a one was left unread. CHANGELOG [6.8.3]
+    if ((cs_len & 1) != 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var cipher = tls_native_cipher_select(body + pos, cs_len / 2, server_prefs, n_prefs);
     if (cipher == 0) { return _tn_hs_fail(ctx, TLS_AD_HANDSHAKE_FAILURE, TLS_ERR_CIPHER_NOT_SUPPORTED); }
     if (again == 1) {

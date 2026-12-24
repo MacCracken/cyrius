@@ -229,7 +229,8 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   (x25519's is not validated as a point, so its length is the check), a point sigil refuses
   (illegal_parameter), a supported_groups list that is odd-length, empty or not its extension's
   length, a client_shares list that is not its extension's length, an empty key_exchange, a
-  legacy_session_id over 32 bytes or a byte after the ClientHello's extension block (decode_error;
+  legacy_session_id over 32 bytes, a cipher_suites list of odd length (6.8.3; its last byte was ignored) or a byte
+  after the ClientHello's extension block (decode_error;
   until 6.7.15 bytes after the block were ignored), no cipher suite in common and no shared group
   (handshake_failure). A second ClientHello that no longer offers TLS 1.3 is illegal_parameter.
   The extension block is walked once before any extension is looked up: an entry overrunning it or
@@ -263,6 +264,8 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   message: bytes after it, or a block that overruns it, are decode_error (`TLS_ERR_BAD_HANDSHAKE`;
   6.7.15, the user's D40 — until then the parse was lenient, ignored the bytes and read an
   overrunning block as no extensions: no extended master secret, no ALPN, its own first group). A
+  cipher_suites list of odd length and an extended_master_secret that is not empty are decode_error (6.8.3; the odd
+  byte and the data were ignored). A
   ClientHello whose compression_methods or extension list does not parse is decode_error too, and
   `tls_native_accept_12` sends the alert: no compression_methods byte, an empty list (RFC 5246
   requires at least one method), a list longer than the message, an extension whose header or

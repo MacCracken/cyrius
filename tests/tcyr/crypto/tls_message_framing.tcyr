@@ -1,0 +1,99 @@
+# tls_message_framing.tcyr — 6.8.3: a TLS handshake message whose lengths do not add up is refused, with its alert,
+# by the native stack's parsers. fuzz/tls_client_hello.fcyr, tls12_messages.fcyr and tls13_messages.fcyr compare every
+# answer with a reader of the messages' framing; each row here is a message the two disagreed on: the parser took it.
+#   H1-H3  a ClientHello whose cipher_suites hold half a suite (both servers), or whose extended_master_secret has
+#          something in it
+# The messages are the library's own, changed by hand; no socket. CHANGELOG [6.8.3]
+
+include "lib/assert.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/tls_native.cyr"
+
+# A P-256 self-signed localhost certificate and its key (tls_native_key_update.tcyr's).
+var _mf_cert = hex_decode("3082017d30820123a0030201020214561cee528775ffec8d05834b308f1ad80d7e7dbe300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236303630313138343930365a170d3336303532393138343930365a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d030107034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275a3533051301d0603551d0e04160414e6e9022c5ba23153aa7b2a0004574c417dfbf42e301f0603551d23041830168014e6e9022c5ba23153aa7b2a0004574c417dfbf42e300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203480030450220274b9132990767c26d383d8712024a2c8cdb63e38af642893d1a59ab44a29758022100a57e61df420d2425c712ad284d0ad53ef9c8cdbfd07ba65c952eaead0dc13729", 770);
+var _mf_key = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420b19108bb3950b49995a9c770e12613b12d96dc2409a464fdc43c63a41b1d4668a144034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275", 276);
+
+var _mf_m = alloc(4096);        # the row's message
+var _mf_n = 0;
+
+fn _mf_server(): i64 {
+    var srv = tls_native_new_server(_mf_cert, 385, _mf_key, 138);
+    tls_native_server_load_creds(srv);
+    return srv;
+}
+fn _mf_alert(ctx): i64 { return load64(ctx + TLS_CTX_OFF_HS_ALERT); }
+
+# `d` bytes of `with` put into the message at offset `at`, and the handshake header's length put right.
+fn _mf_insert(at, with, d): i64 {
+    var i = _mf_n - 1;
+    while (i >= at) { store8(_mf_m + i + d, load8(_mf_m + i)); i = i - 1; }
+    memset(_mf_m + at, with, d);
+    _mf_n = _mf_n + d;
+    _tn_be24_w(_mf_m + 1, _mf_n - 4);
+    return 0;
+}
+fn _mf_grow16(at, d): i64 { return _tn_be16_w(_mf_m + at, _tn_be16_r(_mf_m + at) + d); }
+
+# The offset of the extension of type `t` in the hello whose extension block's length is at `block`.
+fn _mf_ext(block, t): i64 {
+    var p = block + 2;
+    while (p < _mf_n) {
+        if (_tn_be16_r(_mf_m + p) == t) { return p; }
+        p = p + 4 + _tn_be16_r(_mf_m + p + 2);
+    }
+    return 0 - 1;
+}
+
+# ================================================================
+test_group("H: the two servers' ClientHello");
+# ================================================================
+# Its cipher_suites begin at 39: the header, version, random and an empty session id are 39 bytes.
+var _H_SUITES = 39;
+fn _mf_hello(v13): i64 {
+    var cl = tls_native_new_client("localhost", 9);
+    if (v13 == 1) { _mf_n = tls_native_client_build_hello(cl, _mf_m, 4096); }
+    else { _mf_n = tls_native_12_build_client_hello(cl, _mf_m, 4096); }
+    return _mf_n;
+}
+var _mf_prefs[4];
+_tn_be16_w(&_mf_prefs, TLS_AES_256_GCM_SHA384);
+_tn_be16_w(&_mf_prefs + 2, TLS_CHACHA20_POLY1305_SHA256);
+fn _mf_parse(srv, v13): i64 {
+    if (v13 == 1) { return _tn_parse_client_hello(srv, _mf_m + 4, _mf_n - 4, &_mf_prefs, 2); }
+    return _tn_12_parse_client_hello(srv, _mf_m + 4, _mf_n - 4);
+}
+
+var _h_srv = _mf_server();
+_mf_hello(1);
+assert_eq(_mf_parse(_h_srv, 1), 1, "H0: the TLS 1.3 hello as the client built it is taken");
+_mf_hello(1);
+_mf_insert(_H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES), 0x13, 1);
+_mf_grow16(_H_SUITES, 1);
+_h_srv = _mf_server();
+assert_eq(_mf_parse(_h_srv, 1), TLS_ERR_BAD_HANDSHAKE, "H1: TLS 1.3, half a cipher suite at the end is refused");
+assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H1: decode_error");
+_mf_hello(0);
+_h_srv = _mf_server();
+assert_gt(_mf_parse(_h_srv, 0), 0, "H0: the TLS 1.2 hello as the client built it is taken");
+assert_eq(load64(_h_srv + TLS_CTX_OFF_USE_EMS), 1, "H0: with its extended_master_secret");
+_mf_insert(_H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES), 0xC0, 1);
+_mf_grow16(_H_SUITES, 1);
+_h_srv = _mf_server();
+assert_eq(_mf_parse(_h_srv, 0), TLS_ERR_BAD_HANDSHAKE, "H2: TLS 1.2, half a cipher suite at the end is refused");
+assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H2: decode_error");
+_mf_hello(0);
+var _h_block = _H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES) + 2;      # behind the one compression method
+var _h_ems = _mf_ext(_h_block, TLS_EXT_EXTENDED_MASTER_SECRET);
+assert_gt(_h_ems, 0, "H3: the hello offers an extended_master_secret");
+_mf_insert(_h_ems + 4, 0, 1);
+_mf_grow16(_h_ems + 2, 1);
+_mf_grow16(_h_block, 1);
+_h_srv = _mf_server();
+assert_eq(_mf_parse(_h_srv, 0), TLS_ERR_BAD_HANDSHAKE, "H3: an extended_master_secret with a byte in it is refused");
+assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H3: decode_error");
+assert_eq(load64(_h_srv + TLS_CTX_OFF_USE_EMS), 0, "H3: and not taken");
+
+
+var rc = assert_summary();

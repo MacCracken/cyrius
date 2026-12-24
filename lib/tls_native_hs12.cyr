@@ -1438,6 +1438,8 @@ fn _tn_12_parse_client_hello(ctx, body, blen): i64 {
     var cs_len = _tn_be16_r(body + pos);
     pos = pos + 2;
     if (pos + cs_len > blen) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # cipher_suites holds 2-byte values: half a one was left unread. CHANGELOG [6.8.3]
+    if ((cs_len & 1) != 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var chosen = 0;
     var j = 0;
     while (j + 2 <= cs_len) {
@@ -1493,6 +1495,9 @@ fn _tn_12_parse_client_hello(ctx, body, blen): i64 {
         var ep = 0;
         var el = 0;
         var got = _tn_find_ext(body + pos, ext_total, TLS_EXT_EXTENDED_MASTER_SECRET, &ep, &el);
+        # An extended_master_secret is empty (RFC 7627 §5.1): one with anything in it is decode_error, as the client
+        # answers one. It was taken. CHANGELOG [6.8.3]
+        if (got == 1 && el != 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
         if (got == 1) { store64(ctx + TLS_CTX_OFF_USE_EMS, 1); }
         # ALPN (RFC 7301): negotiate against the server's configured
         # list; _tn_build_server_hello_12 emits the result. Lenient.
