@@ -1,5 +1,5 @@
 # tls_core.txt — 6.8.3: a TLS core function given a length it cannot use, or refused by the primitive or the allocator under
-# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs13 and lib/tls.cyr).
+# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs13, _ctx and lib/tls.cyr).
 # The symbols libssl must have are also the [X] rows of tests/gates/platform/tls_libssl_hostname_binding.sh, against a real
 # libssl: no killer here, because it needs openssl(1) and the installed dlopen-helper, which the driver's scratch HOME has not.
 # Not declared, because nothing can reach them today: a failed hkdf_extract behind the length checks, a failed key or IV
@@ -32,3 +32,4 @@ early_read_length lib/tls.cyr tls_read_early_data "if (maxlen < 0) { return 0 - 
 alpn_length lib/tls.cyr tls_set_alpn "if (protos_len < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "tls_set_alpn of -1: -1"
 verify_not_required lib/tls.cyr _tls_symbols_ok "    if (_fn_SSL_CTX_set_verify == 0) { return 0; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "no SSL_CTX_set_verify: not usable (it connected unverified)"
 free_not_required lib/tls.cyr _tls_symbols_ok "if (_fn_SSL_CTX_free == 0) { return 0; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "no SSL_CTX_free: not usable (a refused connect called address 0)"
+split_word_outside lib/tls_native_ctx.cyr - "var TLS_CTX_LEN          = 672;" => "var TLS_CTX_LEN          = 656;" -> crypto/tls_core_refuses_bad_lengths.tcyr "and inside it"

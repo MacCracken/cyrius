@@ -903,7 +903,7 @@ is a contract amendment — it amends this file in the same patch and says so in
 entry.
 
 Internal implementation details — the shim's layout (48 bytes on libssl: `SSL_CTX*`, `SSL*`,
-socket, deadline, the sticky error, the idle timeout; 40 bytes on native), the native ctx layout (`TLS_CTX_LEN`, 656 bytes at 6.7.22 — +616 is the backend tag),
+socket, deadline, the sticky error, the idle timeout; 40 bytes on native), the native ctx layout (`TLS_CTX_LEN`, 672 bytes at 6.8.3 — +616 is the backend tag),
 the `_fn_*` symbol cache, `_tls_libssl_handle`, the fdlopen bootstrap sequence — are NOT contract.
 Stdlib maintainers may restructure them freely so long as the public behaviour above is preserved.
 

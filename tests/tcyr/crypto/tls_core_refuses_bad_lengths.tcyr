@@ -327,6 +327,12 @@ assert_eq(tls_read(nc, &x_back, 0 - 1), TLS_ERR_INVALID_PARAM, "connected, tls_r
 assert_eq(tls_read(nc, &x_back, 0), TLS_ERR_INVALID_PARAM, "connected, tls_read of 0: TLS_ERR_INVALID_PARAM");
 assert_eq(tls_native_get_last_error(nx), 0, "none of them failed the connection");
 
+test_group("the ctx word for a message split over records");
+_cl_arm(0);
+var wx = _tn_ctx_new_in(A, TLS_ROLE_CLIENT);
+assert_eq(load64(wx + TLS_CTX_OFF_HS_SPLIT), 0, "0 on a new ctx");
+assert_lte(TLS_CTX_OFF_HS_SPLIT + 8, TLS_CTX_LEN, "and inside it");
+
 # ---- the libssl verbs, over SSL_* functions of our own ----
 const CL_GIB = 0x40000000;
 var s_calls = 0;           # SSL_read / SSL_write / early-data / ALPN calls
