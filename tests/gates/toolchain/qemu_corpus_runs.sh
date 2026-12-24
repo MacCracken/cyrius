@@ -14,7 +14,10 @@
 #            and one on the list that passes. The run is red, for the second and the fifth, and for no other
 #   B1 - B3  the run is green when nothing is wrong, and a listed file that fails is said by its reason; the program a test
 #            left behind is gone with the job
-#   C1 - C2  a listed file that measures time is run again, alone: green when it passes there, red when it does not
+#   A7       ... and the failed row itself is printed
+#   C1 - C4  a file that measures time and failed beside another is run again, alone: green when it passes there, red when it
+#            does not. One that measures no time is a failure whatever its second run does. A file marked `# corpus: serial`
+#            has no other in its job
 #   D1       a file that does not compile is a failure, listed or not
 #   E1 - E3  what cannot run says so: a refused namespace is 77 with the reason, a corpus under its floor and a file that
 #            is not there are refused
@@ -33,7 +36,10 @@
 # mutant: list_means_ignore scripts/qemu-corpus.sh - "&& ! grep -q \"^$f \" \"$D/first\"; then" => "&& false; then" -> "row A5"
 # mutant: list_hides_no_build scripts/qemu-corpus.sh - "if [ -n \"$why\" ] && \"$D/cc\" < \"tests/tcyr/$f\" > /dev/null 2>&1; then" => "if [ -n \"$why\" ]; then" -> "row D1"
 # mutant: no_pid_namespace scripts/qemu-corpus.sh - " --pid --fork --kill-child --mount-proc" => "" -> "row B3"
-# mutant: timing_is_known scripts/qemu-corpus.sh - "if [ ! -s \"$D/failed\" ]; then echo \"  ran again" => "if true; then echo \"  ran again" -> "row C2"
+# mutant: timing_is_known scripts/qemu-corpus.sh - "if [ -s \"$D/failed\" ]; then note=" => "if false; then note=" -> "row C2"
+# mutant: any_file_excused scripts/qemu-corpus.sh - "elif grep -qE \"$_TIMED\" \"tests/tcyr/$f\"; then" => "elif true; then" -> "row C3"
+# mutant: serial_in_the_pool scripts/qemu-corpus.sh - "xargs grep -l '^# corpus: serial' /dev/null < \"$D/sel\" > \"$D/serial\"" => ": > \"$D/serial\"" -> "row C4"
+# mutant: reason_not_shown scripts/qemu-corpus.sh - "grep 'FAIL' \"$D/again$AGAIN/_ltout\" 2> /dev/null; }" => "true; }" -> "row A7"
 # mutant: runs_without_the_entry scripts/qemu-corpus.sh - "    || _cannot \"this system refuses" => "    || echo \"this system refuses" -> "row E1"
 # mutant: host_entry_not_used scripts/qemu-corpus.sh - "    NS=\"\"\n" => "    _cannot no\n" -> "row E4"
 # mutant: host_entry_loses_argv0 scripts/qemu-corpus.sh - " && grep -q '^flags: [A-Z]*P' \"$he\"" => "" -> "row E5"
@@ -103,8 +109,11 @@ assert(start("'"$LEFT"'", "stay") > 0, "a second child is left running");
 # Two names of the script's list: the first passes here, the second fails.
 _f ns_rootfs_syscalls 'assert_eq(2 + 2, 4, "arithmetic");\n'
 _f path_failure_errno 'assert_eq(2 + 2, 5, "what qemu cannot do");\n'
-# It passes when it is the only file of its job: the runner's list has one line then.
-_f sync_mutex_contended 'var b[4096];\nvar n = file_read_all("_list", &b, 4096);\nvar lines = 0;\nvar i = 0;\nwhile (i < n) { if (load8(&b + i) == 10) { lines = lines + 1; } i = i + 1; }\nassert_eq(lines, 1, "alone");\n'
+# They pass when they are the only file of their job: the runner's list has one line then. The first's source sets a time.
+ALONE='var b[4096];\nvar n = file_read_all("_list", &b, 4096);\nvar lines = 0;\nvar i = 0;\nwhile (i < n) { if (load8(&b + i) == 10) { lines = lines + 1; } i = i + 1; }\nassert_eq(lines, 1, "alone");\n'
+_f timed "# no more than one deadline\n$ALONE"
+_f untimed "$ALONE"
+{ echo '# corpus: serial'; cat "$C/untimed.tcyr"; } > "$C/marked.tcyr"
 _f thread_detach 'assert_eq(not_declared_anywhere, 4, "never compiled");\n'
 
 # _run <name> <arch> <file>...: the script over those files, one job; its exit code in RC, its output in OUT. $STUB goes
@@ -135,6 +144,7 @@ _row A3 "a file that starts itself runs its child, by the name it gave it" "$(_t
 _row A4 "a file that only skips is a skip, by name" "$(_t _has 'SKIP (no real assertion under qemu): crossos/skip.tcyr')"
 _row A5 "a listed file that passes is an error" "$(_t _has 'FAIL: crossos/ns_rootfs_syscalls.tcyr is on the list of what qemu-riscv64 cannot do, and it did not fail')"
 _row A6 "the run is red, with the counts" "$(_t [ "$RC,$(tail -1 "$OUT")" = '1,FAIL: qemu-corpus: riscv64 under qemu-riscv64 '"$RV"': 5 .tcyr run: 3 passed, 1 skipped, 0 failed as listed, 2 wrong' ])"
+_row A7 "the failed row is printed" "$(_t _has 'FAIL: deliberately wrong')"
 
 # ── B ──
 _run b riscv64 pass self path_failure_errno
@@ -145,11 +155,16 @@ left=$(for p in /proc/[0-9]*/cmdline; do { tr '\0' ' ' < "$p"; } 2> /dev/null | 
 _row B3 "the program a test left running is gone with its job (still there: ${left:-none})" "$(_t [ -z "$left" ])"
 
 # ── C ──
-_run c1 riscv64 pass sync_mutex_contended
-_row C1 "a listed file that measures time is run again alone, and passes there" "$(_t eval '[ "$RC" = 0 ] && _has "ran again alone, and passed: crossos/sync_mutex_contended.tcyr"')"
+_run c1 riscv64 pass timed
+_row C1 "a file that measures time is run again alone, and passes there" "$(_t eval '[ "$RC" = 0 ] && _has "ran again alone, and passed: crossos/timed.tcyr" && _has "2 .tcyr run: 2 passed, 0 skipped, 0 failed as listed, 0 wrong"')"
+_f timed '# no more than one deadline\nassert_eq(2 + 2, 5, "never right");\n'
+_run c2 riscv64 pass timed
+_row C2 "one that fails there too is a failure" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/timed.tcyr"')"
+_run c3 riscv64 pass untimed
+_row C3 "one that measures no time is a failure though it passes alone" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/untimed.tcyr" && _has "it measures no time" && _has "2 .tcyr run: 1 passed, 0 skipped, 0 failed as listed, 1 wrong"')"
+_run c4 riscv64 pass marked
+_row C4 "a marked file has its job to itself, at once" "$(_t eval '[ "$RC" = 0 ] && _not _has "again" && _has "2 .tcyr run: 2 passed"')"
 _f sync_mutex_contended 'assert_eq(2 + 2, 5, "never right");\n'
-_run c2 riscv64 pass sync_mutex_contended
-_row C2 "one that fails there too is a failure" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/sync_mutex_contended.tcyr"')"
 
 # ── D ──
 _run d riscv64 pass thread_detach

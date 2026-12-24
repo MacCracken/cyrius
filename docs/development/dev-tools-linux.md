@@ -204,9 +204,12 @@ installed one: build it again after a change.
   under qemu 11.2: 974 files run, 964 pass, 7 skip and 3 fail as listed, for riscv64 and for aarch64.
 - ⚠ **When a test fails here, run it on the board before looking for a bug.** What qemu-user cannot do is the list in that
   script, with the reasons: those 3 (`ns_rootfs_syscalls`, `path_failure_errno`, `thread_detach`, in
-  `tests/tcyr/crossos/`) and `sync_mutex_contended`, which measures time and fails only on some runs. A row can name an
+  `tests/tcyr/crossos/`). A row can name an
   older qemu: under 10.2.1, Ubuntu 26.04's, `mount_api_wrappers` fails too, and on riscv64 `sync_mutex_contended` every
   time.
+- A test that measures time can miss it when it is emulated beside others. A file marked `# corpus: serial` runs alone,
+  after the rest. A file that fails is run once more, alone, and its failed rows are printed; when it passes then and its
+  source reads a clock or sets a timeout, it is named (`ran again alone, and passed`) and the run is not red.
 - A file may take 600 s there (`CYRIUS_LIBTEST_TIMEOUT` sets another limit), on the board 90. Before 11.2 qemu runs a
   riscv64 program with threads many times slower: `sankoch_concurrent_codecs` takes 6 s under 11.2 and 85 s under 11.1
   on anshan, 27 s on the board, and more than 90 s on CI's runner, where the old limit killed it.

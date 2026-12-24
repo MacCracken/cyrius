@@ -25,6 +25,12 @@
 # one that keeps argv[0] (package qemu-user-binfmt): the jobs then run as plain processes. With neither the script ends
 # with 77. It never runs without an entry, which would report every such test as a defect of the target.
 #
+# A TEST THAT MEASURES TIME. An emulated program beside others, on a slow machine, can miss a time that it meets on any
+# hardware. So a file marked `# corpus: serial`, which the corpus gates run alone after their pool, runs alone after the
+# jobs here too. And a file that failed is run once more with nothing beside it. When it passes then and its source reads a
+# clock or sets a timeout, the output names it and the run is not red; any other file is a failure whatever its second run
+# does. That run is also what shows WHY: its failed rows are printed. With more than 10 failures there are no second runs.
+#
 # WHAT A TEST CAN REACH. Each job is a copy of the tree with a pid namespace and a /tmp of its own: a test that signals a
 # wrong pid reaches its own job only, a program it leaves behind ends with the job, and two jobs whose pids are equal do
 # not share a /tmp name (lib/assert.cyr's test_scratch names a file by its pid). The job's first process is the runner's
@@ -39,7 +45,6 @@ set -u
 # until the board has run it.
 #   fails     it fails under qemu every time
 #   may fail  it fails on some machines, alone too
-#   timing    it measures time and can fail on a busy box: run again, alone, once
 # With ` before X.Y` the row is for an older qemu alone. Measured with 10.2.1, Ubuntu 26.04's, which CI installs, and with
 # 11.2.0; the mount calls are in qemu's source from 11.1.0 on.
 _QC_LIST='
@@ -47,7 +52,6 @@ any|fails|crossos/ns_rootfs_syscalls.tcyr|qemu-user has no process_vm_readv and 
 any|fails|crossos/path_failure_errno.tcyr|an empty path beside a NULL one answers -14 under qemu, -2 on Linux
 any|fails|crossos/thread_detach.tcyr|the address space it measures holds what qemu maps for each thread
 any|fails before 11.1|crossos/mount_api_wrappers.tcyr|qemu-user has no fsopen, fsconfig and fsmount before 11.1: -38
-any|timing|crossos/sync_mutex_contended.tcyr|it compares two measured times
 riscv64|may fail before 11.2|crossos/sync_mutex_contended.tcyr|a system call takes less than two compare-and-swaps under qemu 10.2
 '
 
@@ -203,10 +207,14 @@ _report() {
 }
 _listed() { awk -F'|' -v h="$1" -v f="$2" '$1 == h && $2 == f { print $3 }' "$D/known"; }
 
-if [ "$JOBS" -gt "$N" ]; then JOBS=$N; fi
+# The files that run alone, after the rest (/dev/null keeps grep off stdin and never matches).
+xargs grep -l '^# corpus: serial' /dev/null < "$D/sel" > "$D/serial"
+grep -vxF -f "$D/serial" "$D/sel" > "$D/pool"
+NP=$(grep -c . "$D/pool")
+if [ "$JOBS" -gt "$NP" ]; then JOBS=$NP; fi
 k=0
 while [ "$k" -lt "$JOBS" ]; do
-    awk -v n="$JOBS" -v k="$k" 'NR % n == k' "$D/sel" > "$D/list"
+    awk -v n="$JOBS" -v k="$k" 'NR % n == k' "$D/pool" > "$D/list"
     _job "j$k" "$D/list"
     k=$((k + 1))
 done
@@ -216,6 +224,12 @@ P=0; F=0; S=0
 : > "$D/failed"
 k=0
 while [ "$k" -lt "$JOBS" ]; do _report "j$k"; k=$((k + 1)); done
+if [ -s "$D/serial" ]; then
+    _job alone "$D/serial"
+    wait
+    PIDS=""
+    _report alone
+fi
 if [ $((P + F + S)) != "$N" ]; then echo "FAIL: qemu-corpus: ran $((P + F + S)) of $N files"; exit 1; fi
 
 # ── the verdict ──
@@ -223,9 +237,11 @@ BAD=0
 KNOWN=0
 AGAIN=0
 if [ "$N" = 1 ] && [ "$F" = 1 ]; then
-    if "$D/cc" < "$(cat "$D/sel")" > /dev/null 2> "$D/one.err"; then cat "$D/j0/_ltout"; else grep -A3 '^error' "$D/one.err"; fi
+    if "$D/cc" < "$(cat "$D/sel")" > /dev/null 2> "$D/one.err"; then cat "$D"/*/_ltout; else grep -A3 '^error' "$D/one.err"; fi
 fi
 cp "$D/failed" "$D/first"
+_TIMED='clock_now_|now_ns|bench_|sleep_ms|SYS_NANOSLEEP|_timeout|deadline'   # the source of a file that measures time
+FIRST=$(grep -c . "$D/first")
 while read -r f note; do
     why=$(_listed fails "$f")
     [ -n "$why" ] || why=$(_listed 'may fail' "$f")
@@ -234,8 +250,7 @@ while read -r f note; do
         echo "  known: $f: $why"
         continue
     fi
-    why=$(_listed timing "$f")
-    if [ -n "$why" ]; then
+    if [ "$FIRST" -le 10 ]; then
         echo "tests/tcyr/$f" > "$D/list"
         AGAIN=$((AGAIN + 1)); F=$((F - 1))
         _job "again$AGAIN" "$D/list"
@@ -243,11 +258,15 @@ while read -r f note; do
         PIDS=""
         : > "$D/failed"
         _report "again$AGAIN"
-        if [ ! -s "$D/failed" ]; then echo "  ran again alone, and passed: $f: $why"; continue; fi
-        note="$note(twice: the second time alone)"
+        if [ -s "$D/failed" ]; then note="$note(twice: the second time alone)"
+        elif grep -qE "$_TIMED" "tests/tcyr/$f"; then echo "  ran again alone, and passed: $f: it measures time $note"; continue
+        else P=$((P - 1)); note="$note(run again alone it passed, and it measures no time)"; fi
     fi
     BAD=$((BAD + 1))
     echo "  FAIL: $f $note"
+    if [ "$FIRST" -le 10 ] && [ "$N" != 1 ]; then
+        { "$D/cc" < "tests/tcyr/$f" 2>&1 > /dev/null | grep -A3 '^error'; grep 'FAIL' "$D/again$AGAIN/_ltout" 2> /dev/null; } | head -8 | sed 's/^/      /'
+    fi
 done < "$D/first"
 # A row that names no file, whatever qemu it is for; then one whose file ran and did not fail: qemu can do it now, or the
 # test changed.
