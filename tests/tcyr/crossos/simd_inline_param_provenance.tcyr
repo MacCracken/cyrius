@@ -29,8 +29,8 @@
 # 6.8.2: aarch64 runs a value form as one NEON operation, takes a dead copy's code out (the code after it moves), and
 # loads no vector v0 still holds. The last groups are the places where one of the three could go wrong: a branch or a
 # loop's top between a store and its reload, a copy another word still names, what stands right before or after the code
-# that moved, and a frame past the reach of a short load. And the store of a result nothing reads from memory
-# goes.
+# that moved, and a frame past the reach of a short load. And two things more it does: the store of a result nothing
+# reads from memory goes, and a parameter's copy leaves v0 alone, so a statement finds there what the one before it made.
 # issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md. CHANGELOG [6.8.2]
 include "lib/assert.cyr"
 include "lib/simd.cyr"
@@ -261,6 +261,51 @@ fn farther(n, a: f64v2, b: f64v2): i64 {
     return ok + is2(&s, 3, 18) * 16 + (k == 11) * 32 + (load64(&pad + n * 8) == 7) * 64;
 }
 
+# a statement that reads what the one before it stored, as its first operand and as its second, over 16 bytes and 32
+fn turn_first(n): f64v2 {
+    var h: f64v2 = nv(1, 2);
+    var a: f64v2 = nv(3, 1);
+    while (n > 0) { a = f64v2_add(a, h); a = f64v2_mul(a, h); n = n - 1; }
+    return a;
+}
+fn turn_second(n): f64v2 {
+    var h: f64v2 = nv(1, 2);
+    var a: f64v2 = nv(3, 1);
+    while (n > 0) { a = f64v2_sub(h, a); a = f64v2_mul(h, a); n = n - 1; }
+    return a;
+}
+fn turn_wide(n): f64v4 {
+    var h: f64v4 = f64v4_make(bits(1), bits(2), bits(3), bits(4));
+    var a: f64v4 = f64v4_make(bits(4), bits(3), bits(2), bits(1));
+    while (n > 0) { a = f64v4_mul(a, h); a = f64v4_sub(h, a); n = n - 1; }
+    return a;
+}
+fn turn_far(n): f64v2 {
+    var pad: i64[60];
+    store64(&pad + n * 8, n);
+    var h: f64v2 = nv(1, 2);
+    var a: f64v2 = nv(3, 1);
+    while (n > 0) { a = f64v2_sub(h, a); a = f64v2_mul(h, a); n = n - 1; }
+    return a;
+}
+fn turn_farther(n): f64v4 {
+    var pad[70000];
+    store64(&pad + n * 8, n);
+    var h: f64v4 = f64v4_make(bits(1), bits(2), bits(3), bits(4));
+    var a: f64v4 = f64v4_make(bits(4), bits(3), bits(2), bits(1));
+    while (n > 0) { a = f64v4_mul(a, h); a = f64v4_sub(h, a); n = n - 1; }
+    return a;
+}
+# the caller's own vector of the statement before, written between it and the next one's read
+fn turn_poked(p): f64v2 {
+    var h: f64v2 = nv(1, 2);
+    var a: f64v2 = nv(3, 1);
+    var q = &a;
+    a = f64v2_add(a, h);
+    store64(q + p, bits(9));
+    a = f64v2_mul(a, h);
+    return a;
+}
 # a result nothing reads from memory, one a lane or an address does, and one stored where the code after it branches
 #inline
 fn lerp(a: f64v2, b: f64v2, t: f64v2): f64v2 { return f64v2_add(a, f64v2_mul(f64v2_sub(b, a), t)); }
@@ -270,6 +315,16 @@ fn last_lane(a: f64v4): i64 { var r: f64v4; f64v_add(&r, &a, &a, 4); return load
 fn lane_at(a: f64v4, k): i64 { var r: f64v4; f64v_add(&r, &a, &a, 4); return load64(&r + k); }
 #inline
 fn result_unread(a: f64v2, c): i64 { var r: f64v2; f64v_add(&r, &a, &a, 2); if (c == 1) { return 5; } return 6; }
+# `keep`'s result is in the slot `itself`'s parameter takes next: what v0 holds is no longer what is there
+#inline
+fn keep(a: f64v2): f64v2 {
+    var r: f64v2;
+    f64v_add(&r, &a, &a, 2);
+    var t = load64(&r);
+    f64v_add(&r, &a, &r, 2);
+    return r;
+}
+fn slot_again(x: f64v2, y: f64v2): f64v2 { keep(x); var z: f64v2 = itself(y); return z; }
 
 # of two NaNs the first operand's is the result's, whichever of the two was just stored
 fn nan_first(p: f64v2, q: f64v2): i64 {
@@ -423,6 +478,22 @@ fn main(): i64 {
     assert_eq(far(1, one, two), 255, "past 256 bytes");
     assert_eq(farther(1, one, two), 127, "past 64 KiB");
 
+    test_group("a statement that reads what the one before it made");
+    t = turn_first(2);
+    assert_eq(is2(&t, 5, 16), 1, "as the first operand");
+    t = turn_second(2);
+    assert_eq(is2(&t, 3, 0), 1, "as the second");
+    tq = turn_wide(2);
+    assert_eq(is2(&tq, 4, 10), 1, "32 bytes, the first two lanes");
+    assert_eq(is2(&tq + 16, 12, 4), 1, "and the last two");
+    t = turn_far(2);
+    assert_eq(is2(&t, 3, 0), 1, "past 256 bytes");
+    tq = turn_farther(2);
+    assert_eq(is2(&tq, 4, 10), 1, "past 64 KiB, the first two lanes");
+    assert_eq(is2(&tq + 16, 12, 4), 1, "and the last two");
+    t = turn_poked(8);
+    assert_eq(is2(&t, 4, 18), 1, "with a lane written through its address between");
+
     test_group("a result nothing reads from memory, and one something does");
     var four: f64v2 = nv(5, 10);
     var by: f64v2 = nv(2, 3);
@@ -431,6 +502,8 @@ fn main(): i64 {
     assert_eq(last_lane(m), f64_from(8), "the last lane of 32 bytes");
     assert_eq(lane_at(m, 16), f64_from(6), "a lane through the address");
     assert_eq(result_unread(two, 1) * 10 + result_unread(two, 0), 56, "never read");
+    t = slot_again(one, two);
+    assert_eq(is2(&t, 3, 4), 1, "a parameter in the slot of the result before it");
 
     test_group("two NaNs");
     var na: f64v2;

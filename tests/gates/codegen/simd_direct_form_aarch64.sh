@@ -4,10 +4,10 @@
 #
 # WHY. `f32v4_mul(a, b)`, one `mulps` on x86, was the batch kernel on aarch64: three addresses stored in the frame, a loop
 # of one turn loading both operands through them, the result stored through the third and loaded back. A fn that is one
-# such product was 43 instructions, and the f32v4 column product cost more than the scalar one. Four things hold it at
+# such product was 43 instructions, and the f32v4 column product cost more than the scalar one. Five things hold it at
 # the operation it names: the direct form (`_vq_direct`), a parameter's dead copy taken out of the code (EPROV_HARVEST),
-# the store of a result nothing reads from memory taken out with it (`_a64_dead_stores`), and no load of a vector v0
-# still holds (`_vr_has`), all in src/backend/aarch64/emit.cyr.
+# the store of a result nothing reads from memory taken out with it (`_a64_dead_stores`), no load of a vector v0 still
+# holds (`_vr_has`), and a parameter's copy that leaves v0 alone (EVEC_ARG), all in src/backend/aarch64/emit.cyr.
 #
 # ROWS. aarch64 code from src/main_aarch64.cyr, read by llvm-objdump (FAIL by name without it).
 #   (1) the issue's vm.cyr: one `fmul v0.4s, v0.4s, v1.4s`, no branch back, no address of a local, 14 instructions at most,
@@ -23,8 +23,10 @@
 #   (8) the values: tests/tcyr/crossos/simd_inline_param_provenance.tcyr under qemu-aarch64, plain, under CYRIUS_BOUNDS=1 and
 #       under CYRIUS_REGALLOC_PICKER_CAP=0 (pi and ecb run it on the hardware), and the probe's own.
 #   (9) Mach-O arm64: vm is the same words.
-#   (11) a result nothing reads from memory has no store: a body's two, one vector stored twice; where the code after it
-#       branches the store is a NOP.
+#   (10) an accumulator's turn, `a = f64v2_mul(a, h);` twice: 7 vector instructions, for the second statement finds `a` in
+#       v0, as its first operand or as its second (which stays the second); 32 bytes; and past 256 bytes, 4,095 and 64 KiB.
+#   (11) a result nothing reads from memory has no store: one operation's inside another's argument, a body's two, one
+#       vector stored twice; where the code after it branches the store is a NOP.
 #   (12) controls, the store stays: a lane stored over it, a lane or an address read, a vector of the caller's own
 #       written in an argument.
 #
@@ -32,7 +34,7 @@
 # mutant: store_between_loads src/backend/aarch64/emit.cyr _vq_direct "    _vq_op(S, op, dbl, 0, a, b);\n" => "    _vq_op(S, op, dbl, 0, a, b);\n    if (n == 2) { _vq_mv(S, 0, 0, 1, _F64V_DISP(dst_li)); _vq_mv(S, 1, b, 2, _F64V_DISP(b_li)); }\n" -> "(2)"
 # mutant: sub_for_add src/backend/aarch64/emit.cyr _vq_op "var w = 0x4E20D400;" => "var w = 0x4EA0D400;" -> "(3)"
 # mutant: operands_swapped src/backend/aarch64/emit.cyr _vq_direct "_vq_op(S, op, dbl, 0, a, b);" => "_vq_op(S, op, dbl, 0, b, a);" -> "(3)"
-# mutant: held_reloaded src/backend/aarch64/emit.cyr _vr_has "if (c != _vr_cp || li != _vr_li || n > _vr_n) { return 0; }" => "return 0;" -> "(4)"
+# mutant: held_reloaded src/backend/aarch64/emit.cyr _vr_has "if (li != _vr_li || n > _vr_n) { return 0; }" => "return 0;" -> "(4)"
 # mutant: far_counts_32 src/backend/aarch64/emit.cyr _a64_addr_names "_a64_over(at + ((w >> 10) & 0xFFF) * z, z, disp, nb)" => "_a64_over(at, 32, disp, nb)" -> "(7)"
 # mutant: write_unseen src/backend/aarch64/emit.cyr EFLSTORE "    _prov_kill(idx);\n" => "" -> "(8)"
 # mutant: harvest_twice src/backend/aarch64/emit.cyr EPROV_HARVEST "    _prov_reset();\n" => "" -> "(8)"
@@ -41,8 +43,12 @@
 # mutant: far_address_unread src/backend/aarch64/emit.cyr _a64_names_w "if (k < 0) { return 1; }" => "return 0;" -> "(8)"
 # mutant: held_read_unseen src/backend/aarch64/emit.cyr EFLLOAD_F64V2_PAIR "    _prov_read(idx);   # first" => "    # first" -> "(8)"
 # mutant: lane_width src/backend/aarch64/emit.cyr EVLANE_LD "if (w == 2) { sz = 1; }" => "if (w == 2) { sz = 2; }" -> "(8)"
-# mutant: dead_result_kept src/backend/aarch64/emit.cyr _a64_dead_stores "if (_vr_w <= win_s) { return 0; }" => "return 0;" -> "(11) two:"
-# mutant: far_result_kept src/backend/aarch64/emit.cyr _a64_vst "    if (p + 4 >= e) { return q; }" => "    return q;" -> "(7) far:"
+# mutant: copy_through_v0 src/backend/aarch64/emit.cyr EVEC_ARG "if (_vr_live(S) == 0) { return 0; }" => "return 0;" -> "(10) acc:"
+# mutant: far_copy_unknown src/backend/aarch64/emit.cyr _vr_keeps "    if ((w & 0xFFC003FF) == 0xD10003A9 || w == 0xCB0903A9) { return 1; }" => "" -> "(10) acc_far:"
+# mutant: farther_copy_unknown src/backend/aarch64/emit.cyr _vr_keeps "    if ((w & 0xDF80001F) == 0xD2800009) { return 1; }" => "" -> "(10) acc_64k:"
+# mutant: slot_written_unseen src/backend/aarch64/emit.cyr _vr_live "    if (_a64_names(_vr_cp, c, c, c, _F64V_DISP(_vr_li), 16 * _vr_n) == 1) { return 0; }\n" => "" -> "(8)"
+# mutant: dead_result_kept src/backend/aarch64/emit.cyr _a64_dead_stores "if (_vr_w <= win_s) { return 0; }" => "return 0;" -> "(11) chain:"
+# mutant: far_result_kept src/backend/aarch64/emit.cyr _a64_vst "    if (p + 4 >= e) { return q; }" => "    return q;" -> "(10) acc_far:"
 # mutant: own_store_a_read src/backend/aarch64/emit.cyr _a64_unread "if (t == q || _vst_d != disp || _vst_nb != nb) {" => "if (1 == 1) {" -> "(11)"
 # mutant: callers_vector_lost src/backend/aarch64/emit.cyr _a64_dead_store "_vst_nb - 1, 0) < lo" => "_vst_nb - 1, 0) < 0" -> "(12) argw:"
 # mutant: half_asked src/backend/aarch64/emit.cyr _a64_unread "_a64_names_w(q, e, disp, nb)" => "_a64_names_w(q, e, disp, 16)" -> "(12) lane:"
@@ -65,7 +71,7 @@ command -v llvm-objdump > /dev/null 2>&1 || { echo "FAIL: $G: llvm-objdump is no
 chmod +x "$T/cca"
 ROW=tests/tcyr/crossos/simd_inline_param_provenance.tcyr
 N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$ROW") || true
-[ "$N" -ge 70 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 70) - rows were lost"; exit 1; }
+[ "$N" -ge 79 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 79) - rows were lost"; exit 1; }
 
 # comp <name>: $T/<name>.cyr for aarch64, with its symbols. The float register class is off: the rows are about the frame.
 comp() { CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_SYMS="$T/$1.syms" "$T/cca" < "$T/$1.cyr" > "$T/$1" 2> "$T/$1.err" && [ -s "$T/$1" ]; }
@@ -207,17 +213,39 @@ WANT
         if [ "$b" = 1 ]; then ok "(6) $f: the kernel's loop"
         else bad "(6) $f: $b branches back (want 1: no operand is a vector local, or the count is a batch's)"; fi
     done
-    # far: the arguments stored, then each operation's two loads and the store of t, u or w
+    # far: the arguments stored; two loads and the store of t; one load, t in v0, and the store of u; one, and w's
     s=$(shape far "$T/p"); nl=$(printf '%s' "$s" | tr -cd L | wc -c | tr -d ' '); ns=$(printf '%s' "$s" | tr -cd S | wc -c | tr -d ' ')
-    if [ "$nl" = 6 ] && [ "$ns" = 5 ]; then ok "(7) far: no copy of a parameter past 256 bytes, no store of a result but its own (6 loads, 5 stores)"
-    else bad "(7) far: '$s', $nl vector loads (want 6) and $ns stores (want 5): a parameter's dead copy or a dead result stays"; fi
+    if [ "$nl" = 4 ] && [ "$ns" = 5 ]; then ok "(7) far: no copy of a parameter past 256 bytes, no store of a result but its own (4 loads, 5 stores)"
+    else bad "(7) far: '$s', $nl vector loads (want 4) and $ns stores (want 5): a parameter's dead copy or a dead result stays"; fi
 else
     bad "(2) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/p.err")"
 fi
 
-# ── rows 11, 12: the results nothing reads, and the ones something does ─────────────────────────
+# ── rows 10 - 12: what one statement leaves in v0 for the next, and the results nothing reads ───
 cat > "$T/q.cyr" <<'PROBE'
 include "lib/simd.cyr"
+fn acc(n, a: f64v2, h: f64v2): f64v2 { var i = 0; while (i < n) { a = f64v2_mul(a, h); a = f64v2_mul(a, h); i = i + 1; } return a; }
+fn acc_2nd(n, a: f64v2, h: f64v2): f64v2 { var i = 0; while (i < n) { a = f64v2_sub(h, a); a = f64v2_sub(h, a); i = i + 1; } return a; }
+fn acc_32(n, a: f64v4, h: f64v4): f64v4 { var i = 0; while (i < n) { a = f64v4_mul(a, h); a = f64v4_sub(h, a); i = i + 1; } return a; }
+fn acc_far(n, x: f64v2, h: f64v2): f64v2 {
+    var pad: i64[60]; store64(&pad + n * 8, 1);
+    var a: f64v2 = f64v2_add(x, h); var i = 0;
+    while (i < n) { a = f64v2_mul(a, h); a = f64v2_sub(x, a); a = f64v2_sub(h, a); i = i + 1; }
+    return a;
+}
+fn acc_4095(n, x: f64v2, h: f64v2): f64v2 {
+    var pad: i64[600]; store64(&pad + n * 8, 1);
+    var a: f64v2 = f64v2_add(x, h); var i = 0;
+    while (i < n) { a = f64v2_mul(a, h); a = f64v2_sub(x, a); a = f64v2_sub(h, a); i = i + 1; }
+    return a;
+}
+fn acc_64k(n, x: f64v4, h: f64v4): f64v4 {
+    var pad[70000]; store64(&pad + n * 8, 1);
+    var a: f64v4 = f64v4_add(x, h); var i = 0;
+    while (i < n) { a = f64v4_mul(a, h); a = f64v4_sub(h, a); i = i + 1; }
+    return a;
+}
+fn chain(a: f32v4, b: f32v4, c: f32v4): f32v4 { return f32v4_add(f32v4_mul(a, b), c); }
 #inline
 fn two_b(a: f64v2): f64v2 { var t: f64v2; var r: f64v2; f64v_mul(&t, &a, &a, 2); f64v_add(&r, &t, &a, 2); return r; }
 fn two(a: f64v2): f64v2 { return two_b(a); }
@@ -244,8 +272,21 @@ fn main(): i64 {
     var a: f64v2 = f64v2_make(i3, i1);
     var h: f64v2 = f64v2_make(i2, i1);
     var q: f64v4 = f64v4_make(i3, i1, i2, i4);
+    var g: f64v4 = f64v4_make(i2, i1, i1, i1);
     var bad = 0;
-    var r: f64v2 = two(a);                            # 9 + 3
+    var r: f64v2 = acc(2, a, h);                       # 3 * 2^4
+    if (load64(&r) != f64_from(48) || load64(&r + 8) != i1) { bad = bad | 1; }
+    r = acc_2nd(1, a, h);                              # h - (h - a) = a
+    if (load64(&r) != i3 || load64(&r + 8) != i1) { bad = bad | 1; }
+    r = acc_far(1, a, h);                              # h - (x - (x + h) * h): 2 - (3 - 10), 1 - (1 - 2)
+    if (load64(&r) != f64_from(9) || load64(&r + 8) != i2) { bad = bad | 2; }
+    r = acc_4095(1, a, h);
+    if (load64(&r) != f64_from(9) || load64(&r + 8) != i2) { bad = bad | 4; }
+    var w: f64v4 = acc_32(1, q, g);                    # g - q * g: 2 - 6, 1 - 1, 1 - 2, 1 - 4
+    if (load64(&w) != f64_from(0 - 4) || load64(&w + 24) != f64_from(0 - 3)) { bad = bad | 8; }
+    w = acc_64k(1, q, g);                              # g - (q + g) * g: 2 - 10, .., 1 - 5
+    if (load64(&w) != f64_from(0 - 8) || load64(&w + 24) != f64_from(0 - 4)) { bad = bad | 8; }
+    r = two(a);                                        # 9 + 3
     if (load64(&r) != f64_from(12) || load64(&r + 8) != i2) { bad = bad | 16; }
     r = twice(a, h);                                   # (3 - 2) * 2, 0
     if (load64(&r) != i2 || load64(&r + 8) != 0) { bad = bad | 16; }
@@ -262,9 +303,17 @@ PROBE
 if comp q; then
     while read -r w f sh what; do
         s=$(shape $f "$T/q"); b=$(backs $f "$T/q"); n=0
+        case $f in acc*) n=1 ;; esac
         if [ "$s" = "$sh" ] && [ "$b" = $n ]; then ok "($w) $f: $what ($s)"
         else bad "($w) $f: vector moves and operations '$s' (want $sh: $what), $b branches back ($n)"; fi
     done <<'WANT'
+10 acc SSLLOSLOSL 7 vector instructions a turn, the second statement loads h alone
+10 acc_2nd SSLLOSLOSL the same with the accumulator as the second operand
+10 acc_32 SSSSLLLLOOSSLLOOSSLL 32 bytes, two loads for the second statement
+10 acc_far SSLLOSLLOSLOSLOSL past 256 bytes
+10 acc_4095 SSLLOSLLOSLOSLOSL past 4,095 bytes
+10 acc_64k SSSSLLLLOOSSLLLLOOSSLLOOSSLL past 64 KiB
+11 chain SSSLLOLO a product inside a sum: no store, one load for the sum
 11 two SLOLO a body's own two results
 11 twice SSLLOLO one vector stored twice
 12 put SLOSL a lane stored over it, then the whole returned
@@ -272,12 +321,15 @@ if comp q; then
 12 addr SSLLOOSS read through its address
 12 argw SLSLOSL a vector of the caller's own, written in an argument
 WANT
+    c=$(count acc_2nd "$T/q" '^fsub v0\.2d, v1\.2d, v0\.2d$')
+    if [ "$c" = 1 ]; then ok "(10) acc_2nd: the operand in v0 stays the second"
+    else bad "(10) acc_2nd: $c of fsub v0.2d, v1.2d, v0.2d (want 1)"; fi
     s=$(shape branch "$T/q")
     c=$(fdis branch "$T/q" | cut -d' ' -f3- | awk '/^fadd v/ { on = 1; next } on { print; exit }')
     if [ "$s" = SLO ] && [ "$c" = nop ]; then ok "(11) branch: the store where the code after it branches is a NOP"
     else bad "(11) branch: '$s' (want SLO), '$c' after the operation (want nop)"; fi
 else
-    bad "(11) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/q.err")"
+    bad "(10) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/q.err")"
 fi
 
 # ── row 8: the values ───────────────────────────────────────────────────────────────────────────
@@ -294,8 +346,8 @@ else
     if [ -s "$T/q" ]; then
         chmod +x "$T/q"
         rc=0; (cd "$T" && timeout 30 "$Q" "$T/q") || rc=$?
-        if [ "$rc" = 0 ]; then ok "(8) the values of rows 11, 12"
-        else bad "(8) rows 11, 12: the probe exits $rc, want 0 (16 two / twice, 32 branch, 64 the controls)"; fi
+        if [ "$rc" = 0 ]; then ok "(8) the values of rows 10 - 12"
+        else bad "(8) rows 10 - 12: the probe exits $rc, want 0 (1 acc, 2 far, 4 past 4,095, 8 32 bytes, 16 two / twice, 32 branch, 64 the controls)"; fi
     fi
     for e in CYRIUS_BOUNDS=0 CYRIUS_BOUNDS=1 CYRIUS_REGALLOC_PICKER_CAP=0; do
         if env "$e" "$T/cca" < "$ROW" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then

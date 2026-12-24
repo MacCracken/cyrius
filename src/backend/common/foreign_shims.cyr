@@ -14,8 +14,9 @@
 #                            because cybs registers no `#define` and it compiles src/main.cyr's files: for cybs
 #                            this section has to be out where nothing is defined.
 #   BACKEND_HAS_MACHO_ARM64  has the arm64 Mach-O emitters (aarch64/emit.cyr); every other backend takes the shims.
-#   BACKEND_HAS_PROV_HARVEST has its own EPROV_HARVEST (aarch64/emit.cyr); every other backend takes the shim, which
-#                            keeps the copy (x86 never asks it: `_prov_harvest`, parse/state.cyr). CHANGELOG [6.8.2]
+#   BACKEND_HAS_PROV_HARVEST has its own EPROV_HARVEST and EVEC_ARG (aarch64/emit.cyr); every other backend takes the
+#                            shims: the first keeps the copy (x86 never asks it: `_prov_harvest`, parse/state.cyr), the
+#                            second leaves the making of it to `_inl_simd_arg_copy`. CHANGELOG [6.8.2]
 # A new backend defines BACKEND_NOT_X86 and writes no shim; without the marker its driver does not build
 # (undefined function). A shim beside a real emitter is a `duplicate fn` warning, which
 # tests/gates/platform/foreign_shims_once.sh refuses, as it refuses a shim written anywhere else. A new reroute
@@ -146,4 +147,6 @@ fn _macho_arm_routes(n): i64 { return 0; }
 #ifndef BACKEND_HAS_PROV_HARVEST
 # ── an inlined fn's vector parameter that nothing read: its copy stays in the code (right, only slower) ─────────
 fn EPROV_HARVEST(S, win_s, lo): i64 { return 0; }
+# ── that copy made some other way than through the vector result register: 0 = no, make the plain one ───────────
+fn EVEC_ARG(S, src, dst, w): i64 { return 0; }
 #endif

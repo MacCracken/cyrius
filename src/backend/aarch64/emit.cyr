@@ -5112,13 +5112,41 @@ fn _vr_set(S, li, n): i64 {
     _vr_n = n;
     return 0;
 }
-# 1 = v0 (v0:v1 for `n` 2) still holds vector local `li`: nothing was emitted since that store and nothing lands here
-# (`_kfold_reset`). The store's own words are read as well: code taken back and written again can end at the same place.
+# 1 = v0 (v0:v1 for `n` 2) still holds vector local `li`.
 fn _vr_has(S, li, n): i64 {
+    if (li != _vr_li || n > _vr_n) { return 0; }
+    return _vr_live(S);
+}
+# 1 = v0 (v0:v1) still holds `_vr_li`: nothing landed since that store (`_kfold_reset`), its own words are there (code
+# taken back and written again can end at the same place), and all that follows it is parameters' copies (EVEC_ARG)
+# that leave v0, v1 and the local's bytes alone.
+fn _vr_live(S): i64 {
     var c = GCP(S);
-    if (c != _vr_cp || li != _vr_li || n > _vr_n) { return 0; }
-    var d = _F64V_DISP(li);
-    var q = c - 4 * _vr_n;
+    if (_vr_cp < 0 || c < _vr_cp || c - _vr_cp > 256) { return 0; }
+    if (_vr_stored(S) == 0) { return 0; }
+    var q = _vr_cp;
+    while (q < c) {
+        if (_vr_keeps(load32(_codebuf_base + q)) == 0) { return 0; }
+        q = q + 4;
+    }
+    if (_a64_names(_vr_cp, c, c, c, _F64V_DISP(_vr_li), 16 * _vr_n) == 1) { return 0; }
+    return 1;
+}
+# 1 for a word of a copy that writes neither v0 nor v1: 16 bytes moved to or from the frame, or a far slot's address.
+fn _vr_keeps(w): i64 {
+    if ((w & 0xFFA00FE0) == 0x3C8003A0 || (w & 0xFF8003E0) == 0x3D800120) {   # ldur / stur [x29, #d]; ldr / str [x9]
+        if ((w & 0x400000) != 0) { if ((w & 31) < 2) { return 0; } }
+        return 1;
+    }
+    if ((w & 0xFFC003FF) == 0xD10003A9 || w == 0xCB0903A9) { return 1; }      # sub x9, x29, #k; sub x9, x29, x9
+    if ((w & 0xDF80001F) == 0xD2800009) { return 1; }                         # movz / movk x9
+    return 0;
+}
+# 1 = the words that end at `_vr_cp` are the store of v0 (v0:v1) into `_vr_li`.
+fn _vr_stored(S): i64 {
+    var d = _F64V_DISP(_vr_li);
+    var q = _vr_cp - 4 * _vr_n;
+    if (q < 4) { return 0; }
     var w = load32(_codebuf_base + q);
     if (d >= 0 - 256) {
         if (w != (0x3C8003A0 | ((d & 0x1FF) << 12))) { return 0; }                       # stur q0, [x29, #d]
@@ -5197,6 +5225,26 @@ fn EVLANE_LD(S, disp, w): i64 {
 # moving code drops the records (`_fx_shift`). The records are spent at the end, for an enclosing replay ends with this
 # one's still set, and the same words taken out twice are live ones the second time. Then the stores of results nothing
 # reads from memory (`_a64_dead_stores`).
+#
+# EVEC_ARG makes that copy, the caller's vector `src` into the parameter at slot `dst`, `w` slots. Where v0 holds a
+# vector already the copy leaves it there and goes through v2 (v2:v3), or is a store alone when that vector is `src`:
+# the statement before has just made the accumulator this one reads (`a = f64v2_mul(a, h);` twice), and with the copies
+# gone it is in v0 where the operation begins. Through v0 the copies lost it, and the operation waited for the store
+# before it to be read back. Nothing is kept in v2 or v3 from one operation to the next: a float waits in no d register
+# across a vector move (`_fx_word`), and a call's vector arguments are loaded after the last one is evaluated. 1 =
+# made; 0 = v0 holds none, the plain copy is as good.
+fn EVEC_ARG(S, src, dst, w): i64 {
+    if (_vr_live(S) == 0) { return 0; }
+    var x = 0;
+    _prov_read(src);
+    if (_vr_has(S, src, w / 2) == 0) {
+        x = 2;
+        _vq_mv(S, 1, x, w / 2, _F64V_DISP(src));
+    }
+    _prov_kill(dst);
+    _vq_mv(S, 0, x, w / 2, _F64V_DISP(dst));
+    return 1;
+}
 fn EPROV_HARVEST(S, win_s, lo): i64 {
     var s0 = _prov_s0;
     var l0 = _prov_l0;

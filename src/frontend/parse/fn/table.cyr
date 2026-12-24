@@ -37,8 +37,9 @@
 # Mirrors the normal path's checks: the arg must be an IDENT naming a local whose SLTYPE
 # matches the param's class (size-class for 16-byte vectors, exact for f32v4/f64v4), so a
 # mismatched vector is rejected rather than silently reinterpreted.
-# v6.5.66 — the plain copy, with no provenance recorded: a backend that answers `_BACKEND_VEC_IN_PLACE` 0 (cx,
-# riscv64) reads every operand from its copy, so nothing asks where the copy came from.
+# v6.5.66 — the plain copy: with no provenance recorded where a backend answers `_BACKEND_VEC_IN_PLACE` 0 (cx, riscv64)
+# and reads every operand from its copy, so nothing asks where the copy came from; elsewhere the copy a backend's own
+# EVEC_ARG (6.8.2, aarch64's) has not made.
 fn _inl_simd_arg_copy(S, alli, dst_slot, w): i64 {
     if (w == 4) {
         EFLLOAD_F64V4_PAIR(S, alli);
@@ -67,17 +68,10 @@ fn _inl_simd_arg(S, dst_slot, w, want_t, fi): i64 {
     # CHANGELOG [6.8.2]
     if (_BACKEND_VEC_IN_PLACE == 0) { return _inl_simd_arg_copy(S, alli, dst_slot, w); }
     var _pcs = GCP(S);
-    if (w == 4) {
-        EFLLOAD_F64V4_PAIR(S, alli);
-        EFLSTORE_F64V4_PAIR(S, dst_slot);
-        _prov_record(dst_slot, alli, _pcs, GCP(S), _F64V_DISP(dst_slot), 4);
-        return 0;
-    }
-    EFLLOAD_F64V2_PAIR(S, alli);
-    EFLSTORE_F64V2_PAIR(S, dst_slot);
+    if (EVEC_ARG(S, alli, dst_slot, w) == 0) { _inl_simd_arg_copy(S, alli, dst_slot, w); }   # 6.8.2: 1 = made there
     # v6.5.65 — record AFTER the store: the store itself invalidates the slot, so recording first
     # would immediately undo it.
-    _prov_record(dst_slot, alli, _pcs, GCP(S), _F64V_DISP(dst_slot), 2);
+    _prov_record(dst_slot, alli, _pcs, GCP(S), _F64V_DISP(dst_slot), w);
     return 0;
 }
 
