@@ -1,0 +1,11 @@
+# regression.txt — WHAT lib/regression.cyr's VERBS ANSWER WHEN A SOURCE OR A DIRECTORY IS NOT THERE, AS DECLARED MUTANTS
+# (6.8.3). The syntax and what the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list
+# is tests/gates/toolchain/lib_mutants_killed.sh. The kills of its deadlines are in process_kill.txt, the agnos peer's
+# source in the header of tests/gates/platform/agnos_regression_spawn.sh.
+#
+# R1 runs the program although the source could not be read. R2 cuts the source at 1 MiB, as it was.
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+R1 lib/regression.cyr regression_pipe_to_bin_capture "if (src_buf == 0) { return 0 - 1; }" => "if (src_buf == 0) { src_n = 0; }" -> crossos/regression_source_whole.tcyr "S an absent source is -1 (it was the program's 0, run on nothing)"
+R2 lib/regression.cyr regression_pipe_to_bin_capture "file_read_whole(src_path, &src_n);" => "file_read_whole(src_path, &src_n); if (src_n > 1048576) { src_n = 1048576; }" -> crossos/regression_source_whole.tcyr "S ... and wrote every byte (it was 1,048,576 of them)"

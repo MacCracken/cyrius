@@ -1,0 +1,152 @@
+# regression_source_whole.tcyr — lib/regression.cyr runs a program on the whole source it is given, or it answers -1
+# and the program has not run (6.8.3).
+#
+# regression_pipe_to_bin_capture took a source it could not read for an empty one: the program ran on nothing and its
+# exit 0 was the answer. A source over 1,048,576 bytes was cut there, with exit 0 again.
+#
+#   S  the source: absent, a directory, 100 bytes over 1 MiB, empty.
+#   F  a caller with any of fds 0, 1 and 2 closed gets the same answers, and no verb leaves an fd open.
+# Files go into a private 0700 directory under $TMPDIR (absolute) or /tmp, removed at the end. Windows has no fork and a
+# cx guest no pipe and no exec, so nothing runs there and the verbs answer -1; agnos has rows of its own in
+# tests/gates/platform/agnos_regression_spawn.sh.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/str.cyr"
+include "lib/tagged.cyr"
+include "lib/process.cyr"
+include "lib/regression.cyr"
+
+alloc_init();
+var _env: i64[1];                    # no environment
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+fn _rs_name(): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, _regression_tmp_base());
+    str_builder_add_cstr(sb, "/regr_source.");
+    str_builder_add_int(sb, sys_getpid());
+    return str_data(str_builder_build(sb));
+}
+var _dir = _rs_name();
+var _dir_ok = xmkdir(_dir, 0x1C0);
+
+fn _rs(name): i64 { return _regression_join3(_dir, "/", name); }
+
+# `n` bytes, each position's its own mix, so a cut, a gap and a repeat all show.
+fn _rs_bytes(n): i64 {
+    var p = alloc(n);
+    for (var i = 0; i < n; i += 1) { store8(p + i, (i ^ (i >> 8) ^ (i >> 16)) & 255); }
+    return p;
+}
+
+# The file `path`: 1 when it holds exactly the `n` bytes at `want`.
+fn _rs_holds(path, want, n): i64 {
+    var len = 0;
+    var got = file_read_whole(path, &len);
+    if (got == 0 || len != n) { return 0; }
+    return memeq(got, want, n);
+}
+
+fn _rs_source(): i64 {
+    var out = _rs("out");
+    test_group("S the source");
+    var rc = regression_pipe_to_bin_capture("/bin/cat", _rs("absent"), out, &_env);
+    assert_eq(rc, 0 - 1, "S an absent source is -1 (it was the program's 0, run on nothing)");
+    assert_eq(file_exists(out), 0, "S ... and no output file is made for it");
+    assert_eq(regression_pipe_to_bin("/bin/cat", _rs("absent"), &_env), 0 - 1, "S pipe_to_bin: the same");
+    assert_eq(regression_pipe_to_bin("/bin/cat", 0, &_env), 0 - 1, "S no source path at all");
+    rc = regression_pipe_to_bin_capture("/bin/cat", _dir, out, &_env);
+    assert_eq(rc, 0 - 1, "S a directory opens and cannot be read: -1");
+    assert_eq(file_exists(out), 0, "S ... and no output file");
+
+    var n = 1048676;
+    var big = _rs_bytes(n);
+    var src = _rs("src");
+    assert_eq(file_write_all(src, big, n), n, "S the premise: a source of 1,048,676 bytes");
+    assert_eq(regression_pipe_to_bin_capture("/bin/cat", src, out, &_env), 0, "S cat of it answers 0");
+    assert_eq(_rs_holds(out, big, n), 1, "S ... and wrote every byte (it was 1,048,576 of them)");
+
+    assert_eq(file_write_all(src, big, 0), 0, "S the premise: an empty source");
+    assert_eq(regression_pipe_to_bin_capture("/bin/cat", src, out, &_env), 0, "S an empty source: an empty stdin");
+    assert_eq(_rs_holds(out, big, 0), 1, "S ... and the output is empty");
+    xunlink(src);
+    xunlink(out);
+    return 0;
+}
+
+# The lowest free fd past 2.
+fn _rs_free_fd(): i64 {
+    var fd = sys_fcntl(1, F_DUPFD, 3);
+    sys_close(fd);
+    return fd;
+}
+
+# In a forked copy with the fds of `mask` closed (bit 0 / 1 / 2 = fd 0 / 1 / 2): its exit code is 7 when an absent source
+# answered -1.
+fn _rs_closed(mask): i64 {
+    var pid = sys_fork();
+    if (pid < 0) { return 0 - 1; }
+    if (pid == 0) {
+        if ((mask & 1) != 0) { sys_close(0); }
+        if ((mask & 2) != 0) { sys_close(1); }
+        if ((mask & 4) != 0) { sys_close(2); }
+        if (regression_pipe_to_bin("/bin/cat", _rs("absent"), &_env) == 0 - 1) { sys_exit(7); }
+        sys_exit(0);
+    }
+    var wt, wv = wait_pid(pid);
+    return result_unwrap_or(wt, wv, 0 - 1);
+}
+
+fn _rs_fds(): i64 {
+    test_group("F file descriptors");
+    var ok = 0;
+    for (var m = 0; m < 8; m += 1) { if (_rs_closed(m) == 7) { ok += 1; } }
+    assert_eq(ok, 8, "F the answers with each set of fds 0, 1 and 2 closed");
+    var before = _rs_free_fd();
+    regression_pipe_to_bin("/bin/cat", _rs("absent"), &_env);
+    assert_eq(_rs_free_fd(), before, "F no verb leaves an fd open");
+    return 0;
+}
+
+fn _rs_all(): i64 {
+    assert_eq(_dir_ok, 0, "a private 0700 directory under the temp base");
+    if (_dir_ok != 0) { return 0; }
+    _rs_source();
+    _rs_fds();
+    assert_eq(xrmdir(_dir), 0, "the scratch directory is empty at the end, and removed");
+    return 0;
+}
+#endif
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+fn _rs_all(): i64 {
+    test_group("Windows: no fork, so nothing runs");
+    assert_eq(regression_pipe_to_bin("t.exe", "absent", &_env), 0 - 1, "an absent source is -1");
+    return 0;
+}
+#endif
+#ifdef CYRIUS_TARGET_CX
+fn _rs_all(): i64 {
+    test_group("cx: no pipe and no exec, so nothing runs");
+    assert_eq(regression_pipe_to_bin("/bin/cat", "absent", &_env), 0 - 1, "an absent source is -1");
+    return 0;
+}
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+fn _rs_all(): i64 {
+    assert_skip("agnos: tests/gates/platform/agnos_regression_spawn.sh has the rows");
+    return 0;
+}
+#endif
+
+_rs_all();
+var r = assert_summary();
+sys_exit(r);

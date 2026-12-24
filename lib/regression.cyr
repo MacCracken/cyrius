@@ -32,9 +32,8 @@
 #     `compile-capture-stderr`) live in `programs/checks/`
 #     because they wrap `_self_host_pipe`'s 2 MB source-cap +
 #     raw-status return convention; the lib's
-#     `regression_pipe_to_bin*` use a 1 MB cap and WEXITSTATUS,
-#     which are right for arbitrary binaries but not for cyrius
-#     source. Callers that need both: compose
+#     `regression_pipe_to_bin*` take a source of any size (6.8.3:
+#     1 MB before) and answer WEXITSTATUS. Callers that need both: compose
 #     `regression_pipe_to_bin_capture` + `regression_exec_run`
 #     manually.
 #
@@ -1103,14 +1102,16 @@ fn regression_pipe_read_all(fd, buf, cap, timeout_ms): i64 {
 # Pipe `src_path`'s bytes to `bin_path`'s stdin. Captures stdout
 # to `out_path` (pass 0 for /dev/null) and discards stderr.
 # Returns WEXITSTATUS or 128+sig on signal; -1 on syscall
-# failure. Fork+exec with explicit envp (caller supplies; pass
-# `0`-terminated array for empty env).
+# failure, and when the source cannot be read. Fork+exec with explicit envp
+# (caller supplies; pass `0`-terminated array for empty env).
+# ⛔ 6.8.3 — THE WHOLE SOURCE, OR -1 AND NOTHING RUNS. It is read first, whole and at its own size, so
+# with a source that is not there no output file is made or emptied. A source that could not be read was
+# an empty stdin: the program ran on nothing, and its exit 0 was the answer. One over 1,048,576 bytes was
+# cut there, exit 0 again. An empty file is an empty stdin, as before. CHANGELOG [6.8.3]
 fn regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp): i64 {
-    var src_cap = 1048576;
-    var src_buf = alloc(src_cap);
+    var src_n = 0;
+    var src_buf = file_read_whole(src_path, &src_n);                 # 0 for a refused buffer too
     if (src_buf == 0) { return 0 - 1; }                              # CHANGELOG [6.6.10]
-    var src_n = file_read_all(src_path, src_buf, src_cap);
-    if (src_n < 0) { src_n = 0; }
 
     var out_fd = 0 - 1;
     if (out_path == 0) {
