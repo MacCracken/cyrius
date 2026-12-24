@@ -154,8 +154,11 @@ fn _gai_walk(S, cap, bare): i64 {
 fn _gai_decl(S, ann_ti, n, sz): i64 {
     var bare = 0;
     if (ann_ti == 0) { bare = 1; n = sz; }
-    # 6.7.22: a refused type's values are not counted too (`Pt[2] = {1, 2, 3, 4}` is two Pt's). CHANGELOG [6.7.22]
-    if (_gai_kind(S, ann_ti) == 0) { _gai_type_err(S, ann_ti); n = 0 - 1; }
+    # 6.7.22: a refused type's values are not counted too (`Pt[2] = {1, 2, 3, 4}` is two Pt's); 6.8.2: nor an unknown
+    # name's or a struct's declared below (-1). CHANGELOG [6.7.22], [6.8.2]
+    var k = _gai_kind(S, ann_ti);
+    if (k == 0) { _gai_type_err(S, ann_ti); }
+    if (k <= 0) { n = 0 - 1; }
     _gai_walk(S, n, bare);
     return 0;
 }

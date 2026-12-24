@@ -134,6 +134,7 @@ fn _sub_index_err(S, ti, msg, len): i64 {
 fn _sub_refuse(S, noff, k, ix, d, pw): i64 {
     if (_ce_fld_said(S) == 1) { return 0; }   # 6.7.15: a refused const fn's body (`_ce_sub_refused`)
     if (_cst_sub_at(S, noff) == 1) { return 0; }   # 6.7.16: a top-level const's size-0 slot
+    if (_sub_refd(S, noff, k, ix) == 1) { return 0; }   # 6.8.2
     var el = ": a subscript takes an integer, f64, f32 or bool element";
     if (pw > 0) {
         var sid = _sub_ptr_sid(S, noff, k, ix);
@@ -156,6 +157,15 @@ fn _sub_refuse(S, noff, k, ix, d, pw): i64 {
         } }
     return _sub_err(S, noff, ": it is not a typed array, a *T or a slice local - declare `var a: T[N]` or `p: *T`",
       t, 0 - 1);
+}
+# 1 = the base's own declaration was refused (`var a: Zork;`, `var a: Zork[2];`): its element is not known, so its
+# subscripts are counted, not reported, as its `.f` is (`_ann_refd_said`). CHANGELOG [6.8.2]
+fn _sub_refd(S, noff, k, ix): i64 {
+    if (k == 1) { ix = 0 - 2 - ix; }
+    if (k == 2) { ix = 0 - 1000000 - ix; }
+    if (_ann_refd_q(S, noff, ix) == 0) { return 0; }
+    _refuse_in_sync(S);
+    return _ann_refd_said(S, noff, ix);
 }
 # `cannot subscript 'NAME'` + `a` + `b` (+ `'N2'` when `n2` >= 0), at the cursor — ERR_IDENT's
 # line, with its tail in two literals. In sync: every caller parses the brackets on (6.7.16).
