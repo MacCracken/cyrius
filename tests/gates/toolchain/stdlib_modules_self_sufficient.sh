@@ -55,15 +55,15 @@
 #      without 6.6.9 bite 2's undefined prepass (stock 6.6.8 cycc_aarch64 reported 90 of 111
 #      modules "OK").
 #   1. FIRST-PARTY TIER, strict: every public module compiles alone with ZERO undefined
-#      functions (and no compile error) on x86-Linux, agnos, PE, Mach-O and aarch64 — at least
-#      PUB_FLOOR x 5 module/target pairs, since no module is excused.
+#      functions (and no compile error) on x86-Linux, agnos, PE, Mach-O, aarch64 and riscv64 (6.8.2) — at
+#      least PUB_FLOOR module/target pairs for each of them, since no module is excused.
 #   2. (RETIRED 6.6.19 R2) the PENDING tier, which held log / ws / ws_server's residual to
 #      fold-only names until they could include their folds. The number is kept so the mutation
 #      ledgers below still read.
 #   3. PEERS via their parents: >= 25 peers classified from the include graph, and every peer's
 #      root is a first-party module in axis 1 (not a fold).
 #   4. RATCHET per target over the WHOLE population (folds and peers included, since a fold
-#      re-vendor or a peer edit can move them): linux, agnos, PE, Mach-O, cx, aarch64. The cx
+#      re-vendor or a peer edit can move them): linux, agnos, PE, Mach-O, cx, aarch64, riscv64. The cx
 #      backend emits every fn and hard-errors on an undefined call, so cx is held by its floor,
 #      not by axis 1 — over the population MINUS CX_OUT_OF_SCOPE, which cx refuses by name.
 #      (thread counted against cx until 6.6.11: sync.cyr had no cx arm, so mutex_* were
@@ -151,6 +151,8 @@
 #      124): the inserted `sn == 202` arm still sits ahead of the refusal; the plain cxvm answers
 #      the futex -38 and spins
 # Real tree (with 6.6.9 bites 2, 5 and 12 merged) -> PASS.
+# RE-RUN BY programs/dev/mutate.cyr (6.8.2, the riscv64 leg): the riscv64 arm of the syscall dispatcher gone.
+# mutant: rv_peer_gone lib/syscalls.cyr - "include \"lib/syscalls_riscv64_linux.cyr\"\n" => "" -> "axis 1 [riscv64]: lib/syscalls.cyr"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: stdlib_modules_self_sufficient: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -161,14 +163,20 @@ fail() { echo "FAIL: $*"; FAIL=1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $CC missing"; exit 1; }
 
-# The two cross compilers are built from THIS tree (~0.6 s each), so the gate measures the
-# tree's own aarch64 / cx drivers rather than whatever sits in build/. CYCC_AARCH64 / CYCC_CX
-# point it at a candidate instead.
+# The cross compilers are built from THIS tree (~0.6 s each), so the gate measures the tree's own
+# aarch64 / riscv64 / cx drivers rather than whatever sits in build/. CYCC_AARCH64 / CYCC_RISCV64 /
+# CYCC_CX point it at a candidate instead.
 A64CC=${CYCC_AARCH64:-}
 if [ -z "$A64CC" ]; then
     "$CC" < src/main_aarch64.cyr > "$D/cycc_aarch64" 2> "$D/a64.err" && chmod +x "$D/cycc_aarch64" \
         || { echo "FAIL: cannot build the aarch64 compiler from src/main_aarch64.cyr"; tail -3 "$D/a64.err"; exit 1; }
     A64CC="$D/cycc_aarch64"
+fi
+RVCC=${CYCC_RISCV64:-}
+if [ -z "$RVCC" ]; then
+    "$CC" < src/main_riscv64.cyr > "$D/cycc_riscv64" 2> "$D/rv.err" && chmod +x "$D/cycc_riscv64" \
+        || { echo "FAIL: cannot build the riscv64 compiler from src/main_riscv64.cyr"; tail -3 "$D/rv.err"; exit 1; }
+    RVCC="$D/cycc_riscv64"
 fi
 CXCC=${CYCC_CX:-}
 if [ -z "$CXCC" ]; then
@@ -177,8 +185,9 @@ if [ -z "$CXCC" ]; then
     CXCC="$D/cycc_cx"
 fi
 
-TARGETS="linux agnos pe macho cx aarch64"
-STRICT_TARGETS="linux agnos pe macho aarch64"
+TARGETS="linux agnos pe macho cx aarch64 riscv64"
+STRICT_TARGETS="linux agnos pe macho aarch64 riscv64"
+NSTRICT=$(echo $STRICT_TARGETS | wc -w | tr -d ' ')
 # CX_OUT_OF_SCOPE: see the header. Refused BY NAME by the cx driver; axis 7 holds it.
 CX_OUT_OF_SCOPE="tls tls_native sigil"
 
@@ -194,6 +203,7 @@ _compile() {
         macho)   CYRIUS_MACHO=1 "$CC" --allow-undef < "$2" > "$3" 2> "$4" ;;
         cx)      "$CXCC" --allow-undef < "$2" > "$3" 2> "$4" ;;
         aarch64) "$A64CC" --allow-undef < "$2" > "$3" 2> "$4" ;;
+        riscv64) "$RVCC" --allow-undef < "$2" > "$3" 2> "$4" ;;
     esac
 }
 # _status <target> <include-path> <workdir> — prints "OK", "UNDEF <names>" or "CERR <names>".
@@ -228,7 +238,7 @@ for t in $TARGETS; do
            fi ;;
     esac
 done
-[ "$x" = 0 ] && echo "  ok: axis 0: all 6 target compilers report an undefined function in a fixture module"
+[ "$x" = 0 ] && echo "  ok: axis 0: all $(echo $TARGETS | wc -w | tr -d ' ') target compilers report an undefined function in a fixture module"
 
 # ── classification, from the files and the include graph ──
 find lib -name '*.cyr' | sort > "$D/files"
@@ -311,8 +321,8 @@ for t in $STRICT_TARGETS; do
     done
 done
 # No module is excused (PENDING retired 6.6.19), so every first-party module counts on every target.
-[ "$n1" -ge $((PUB_FLOOR * 5)) ] || fail "axis 1: only $n1 module/target pairs checked (>= $PUB_FLOOR first-party modules x 5 targets expected)"
-[ "$x" = 0 ] && echo "  ok: axis 1: $n1 module/target pairs — every first-party module includes alone with no undefined function on linux, agnos, PE, Mach-O and aarch64"
+[ "$n1" -ge $((PUB_FLOOR * NSTRICT)) ] || fail "axis 1: only $n1 module/target pairs checked (>= $PUB_FLOOR first-party modules x $NSTRICT targets expected)"
+[ "$x" = 0 ] && echo "  ok: axis 1: $n1 module/target pairs — every first-party module includes alone with no undefined function on linux, agnos, PE, Mach-O, aarch64 and riscv64"
 
 # ── axis 3: peers are checked through their parents ──
 x=0
@@ -341,7 +351,8 @@ done
 # R2's log / ws / ws_server add 3 on each strict target (cx unchanged: they stay outside it).
 # 6.7.16: re-measured at the yukti 2.3.18 refold (the bundle compiles alone): linux 88, agnos 89, PE 88,
 # Mach-O 89, aarch64 88 (each +1: yukti) and cx 81 (nine above its floor, which nobody had raised).
-FLOORS="linux:88 agnos:89 pe:88 macho:89 cx:81 aarch64:88"
+# 6.8.2: riscv64 joined at what it was measured at, the number aarch64 has.
+FLOORS="linux:88 agnos:89 pe:88 macho:89 cx:81 aarch64:88 riscv64:98"
 x=0; summary=""
 for tf in $FLOORS; do
     t=${tf%%:*}; fl=${tf#*:}
