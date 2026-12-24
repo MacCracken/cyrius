@@ -122,7 +122,7 @@ printf '. "$INC"\nfor p in %s %s 4194305; do _pid_runs $p && echo yes || echo no
 t sh -eu
 [ "$rc" = 0 ] && [ "$n" -lt 100 ] && [ "$(tr '\n' ' ' < "$D/out")" = "yes no no no " ] && _ok "H7 _pid_runs: a running process yes; one ended and not collected, a pid of none, and no pid no" \
     || _fail "H7 _pid_runs: rc $rc, '$(tr '\n' ' ' < "$D/out")' (want 'yes no no no'; an uncollected child $([ "$n" -lt 100 ] && echo made || echo 'NOT made'))"
-kill -9 "$P" 2>/dev/null; wait "$P" 2>/dev/null
+kill -9 "$P" 2>/dev/null || true; wait "$P" 2>/dev/null || true   # its status is the KILL, 137
 
 if [ "$FAILS" = 0 ]; then echo "PASS: $NAME"; exit 0; fi
 echo "FAIL: $NAME ($FAILS)"
