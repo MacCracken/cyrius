@@ -43,6 +43,10 @@
 #       parked after 200 ms, having run once (6.7.20 on Windows: both answered 0, the task DONE at
 #       once); (c) async_wait_rw_ms(100) is woken at its deadline, timed_out 1, after [100 ms, 2 s);
 #       (d) async_wait_rw_ms(2000) is woken by a byte the peer sends at 50 ms, timed_out 0
+#   D13 twelve sockets ready before their 50 ms deadlines, and one that is quiet, when the thread was
+#       kept past them all: the twelve are woken as ready, timed_out 0 — (a) readable, (b) writable,
+#       (c) either — and the quiet one times out. One wait takes eight fds (one completion on Windows):
+#       through 6.8.1 four of the twelve timed out (eleven on Windows). CHANGELOG [6.8.2]
 # agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -600,6 +604,53 @@ fn test_d12(): i64 {
     _dl_close(qc, qs);
     return 0;
 }
+
+# One group of D13: twelve parks of 50 ms for `kind` (1 read, 4 write, 5 either), and a quiet read park.
+fn _dl_held(kind, up, ready, quiet): i64 {
+    var a: i64[13];
+    var b: i64[13];
+    var w: i64[13];
+    var h: i64[13];
+    var rt = async_new();
+    var pairs = 0;
+    for (var i = 0; i < 13; i += 1) {
+        a[i] = _dl_pair();
+        b[i] = _dl_peer;
+        if (a[i] < 0) { break; }
+        pairs += 1;
+        w[i] = _dl_ctx(rt, b[i], 50, kind, 0 - 1, 1);
+        if (kind == 1 || i == 12) { store64(w[i] + 56, 1); h[i] = _dl_spawn(rt, w[i]); }
+        else { h[i] = async_spawn(rt, &_dl_dir_task, w[i]); }
+    }
+    assert_eq(pairs, 13, up);
+    if (pairs == 13) {
+        _async_step(rt);                            # all thirteen park
+        if (kind == 1) { for (var i = 0; i < 12; i += 1) { sock_send(a[i], "x", 1); } }
+        sleep_ms(150);                              # the thread is kept past every deadline
+        var out = 0;
+        for (var i = 0; i < 12; i += 1) {
+            async_with_timeout(rt, h[i], 5000);
+            if (load64(w[i] + 48) != 0) { out += 1; }
+        }
+        assert_eq(out, 0, ready);
+        async_with_timeout(rt, h[12], 5000);
+        assert_eq(load64(w[12] + 48), 1, quiet);
+    }
+    async_run(rt);
+    for (var i = 0; i < pairs; i += 1) { _dl_close(a[i], b[i]); }
+    return 0;
+}
+
+fn test_d13(): i64 {
+    test_group("D13 a socket ready before its deadline is ready, however late the reactor looks");
+    _dl_held(1, "D13 (a) thirteen loopback pairs", "D13 (a) of twelve readable sockets, none timed out",
+      "D13 (a) ... and the quiet one did");
+    _dl_held(4, "D13 (b) thirteen loopback pairs", "D13 (b) of twelve writable sockets, none timed out",
+      "D13 (b) ... and the quiet one did");
+    _dl_held(5, "D13 (c) thirteen loopback pairs", "D13 (c) of twelve parks for either direction, none timed out",
+      "D13 (c) ... and the quiet one did");
+    return 0;
+}
 #endif
 #endif
 
@@ -626,6 +677,7 @@ test_d9();
 test_d10();
 test_d11();
 test_d12();
+test_d13();
 #endif
 #endif
 var r = assert_summary();

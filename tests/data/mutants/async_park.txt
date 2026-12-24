@@ -1,0 +1,7 @@
+# async_park.txt — 6.8.2: a park with a deadline (lib/async.cyr) whose fd was ready is not reported timed out, however late
+# the reactor looks. Format and runner: lib_sample.txt, programs/dev/mutate.cyr. The kqueue and the Windows arm have the
+# same rows on their own hosts (tests/gates/platform/async_wait_fd_deadline.sh's MUTANTS).
+park_expires_unasked lib/async.cyr _async_expire "1 - _async_ready_now(fd, load64(t + 56))" => "1" -> crossos/async_wait_fd_deadline.tcyr "D13 (a) of twelve readable sockets, none timed out"
+park_never_expires lib/async.cyr _async_expire "1 - _async_ready_now(fd, load64(t + 56))" => "0" -> crossos/async_wait_fd_deadline.tcyr "D13 (a) ... and the quiet one did"
+park_asks_no_read lib/async.cyr _async_ready_now "if ((events & 1) != 0) { if (fd_wait_ready(fd, 0, 0) == 1) { return 1; } }" => "" -> crossos/async_wait_fd_deadline.tcyr "D13 (a) of twelve readable sockets, none timed out"
+park_asks_no_write lib/async.cyr _async_ready_now "if ((events & 4) != 0) { if (fd_wait_ready(fd, 1, 0) == 1) { return 1; } }" => "" -> crossos/async_wait_fd_deadline.tcyr "D13 (b) of twelve writable sockets, none timed out"

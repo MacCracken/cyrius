@@ -274,11 +274,21 @@ fn _async_poll_ms(rt): i64 {
     return ms;
 }
 
+# 1 when `fd` is ready now for one of `events` (1 readable, 4 writable), an error or a hang-up
+# included; else 0. Mirror of lib/async.cyr's. 6.8.2.
+fn _async_ready_now(fd, events): i64 {
+    if ((events & 1) != 0) { if (fd_wait_ready(fd, 0, 0) == 1) { return 1; } }
+    if ((events & 4) != 0) { if (fd_wait_ready(fd, 1, 0) == 1) { return 1; } }
+    return 0;
+}
+
 # End every park whose deadline has passed: the task READY with timed_out (@72) = 1, its wait
 # cleared, and each of its read / write filters deleted unless another parked task still waits on
 # it (kqueue keys by (ident, filter): deleting it would drop that waiter too). A filter already
 # delivered (EV_ONESHOT) answers -ENOENT, which is ignored. Returns how many it ended. 6.7.21.
 # CHANGELOG [6.7.21]
+# An fd that is ready all the same woke its task, timed_out 0: one poll collects _KEV_BATCH events, and
+# this one may not have been among them (lib/async.cyr explains). CHANGELOG [6.8.2]
 fn _async_expire(rt): i64 {
     var now = 0 - 1;
     var n = 0;
@@ -291,10 +301,10 @@ fn _async_expire(rt): i64 {
                 if (now >= d) {
                     var ident = load64(t + 32);
                     var bits = load64(t + 56);
+                    store64(t + 72, 1 - _async_ready_now(ident, bits));
                     store64(t + 32, 0 - 1);
                     store64(t + 56, 0);
                     store64(t + 64, 0 - 1);
-                    store64(t + 72, 1);
                     store64(t + 16, TASK_READY);
                     _async_kev_unregister(rt, ident, bits);
                     n = n + 1;
