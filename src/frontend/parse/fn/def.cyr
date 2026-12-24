@@ -737,6 +737,7 @@ fn _prescan_impl_body(S): i64 {
 # return 1; }` (or a bare `#deprecated ) )` above a fn) was "unmatched '}' at module scope", the compile stopped,
 # and the real "unexpected ')'" (the directive's own refusal) was never printed. CHANGELOG [6.7.16]
 fn _prescan_skip_stmt(S): i64 {
+    if (PEEKT(S) == 3) { if (_gv_own_brace(S, GTI(S)) >= 0) { _skip_gvar_decl(S, GTI(S)); return 0; } }   # 6.8.2
     var dep = 0;
     var go = 1;
     var hasfn = 0;
@@ -1691,8 +1692,8 @@ fn _dl_refd_at(S, noff): i64 {
 # 6.7.17: a `use` or a `mod` opens no `{` — it held the header open to the next `;`, so after a `;`-less `use m.f` or
 # `mod m` in a body the next block read as a declaration's and a refused `struct Q` in it went unfilled ("type 'Q' is
 # declared after its use"). CHANGELOG [6.7.17]
-# 6.8.2: a top-level `var`'s own `{` (a struct literal's, an array list's) is left where the scans leave the declaration
-# (`_gv_own_end`), closed or not: the struct below `var g = P { 1, 2 ;` was "not inside a block". CHANGELOG [6.8.2]
+# 6.8.2: a `var`'s own `{` left open (a struct literal's, an array list's: `_gv_own_brace`) is left where the scans
+# leave the declaration (`_gv_own_end`): the struct below `var g = P { 1, 2 ;` was "not inside a block". CHANGELOG [6.8.2]
 var _dl_pre = 0;   # 1 while `_dl_inner_fill` enters names
 # Per declaration the walk met (`_dl_pw_rec`): its keyword token * 2, + 1 in a fn body (`_dl_in_say`'s words). None is
 # recorded in the window `_dl_pw_skip0`..`_dl_pw_skip` (`_dl_inner_at`: a derive's fns, after the declaration's `}`).
@@ -1706,13 +1707,13 @@ fn _dl_inner_fill(S): i64 {
     var pend = 0;          # the header the next `{` closes: 1 a fn's, 2 a declaration's, 0 none
     var ppd = 0;           # the bracket depth that header was met at
     var pd = 0;
-    var vt = 0 - 1;        # the last top-level `var`
-    var own = 0;           # 1 in its own `{`
+    var vt = 0 - 1;        # the last `var`, until its first `{` (only with a `{` left open: `_lx_br`)
+    var own = 0;           # the depth inside its own `{`
     _dl_pre = 1;
     var i = 0;
     while (i < n) {
         var k = TOKTYP(S, i);
-        if (own == 1) { if (vec_len(stk) == 1) { if (_gv_own_end(S, i, vt) == 1) { vec_pop(stk); own = 0; } } }
+        if (own > 0) { if (vec_len(stk) == own) { if (_gv_own_end(S, i, vt) == 1) { vec_pop(stk); own = 0; } } }
         if (k == 10 || k == 28) { pd = pd + 1; }
         elif (k == 11 || k == 29) { if (pd > 0) { pd = pd - 1; } }
         elif (k == 13) {
@@ -1721,14 +1722,13 @@ fn _dl_inner_fill(S): i64 {
             # code holds none in a parameter list. It read as a block. CHANGELOG [6.7.17]
             if (pend == 1) { if (pd >= ppd) { c = 3; pend = 0; } }
             if (pend == 2) { if (pd == ppd) { c = 0; pend = 0; } }
-            if (vt >= 0) { if (vec_len(stk) == 0) {
-                    own = 0;
-                    if (_gv_own_brace(S, vt) == i) { own = 1; } else { vt = 0 - 1; }   # its first top-level `{`, or none
+            if (vt >= 0) { if (own == 0) {
+                    if (_gv_own_brace(S, vt) == i) { own = vec_len(stk) + 1; } else { vt = 0 - 1; }
                 } }
             vec_push(stk, c);
         }
-        elif (k == 14) { if (vec_len(stk) > 0) { vec_pop(stk); } }
-        elif (k == 3) { if (vec_len(stk) == 0) { vt = i; } }
+        elif (k == 14) { if (vec_len(stk) > 0) { vec_pop(stk); if (vec_len(stk) < own) { own = 0; } } }
+        elif (k == 3) { if (_lx_br > 0) { if (own == 0) { vt = i; } } }
         elif (k == 5) { if (pd == ppd) { pend = 0; } }
         elif (k == 32) { if (TOKTYP(S, i + 1) == 2) { pend = 1; ppd = pd; } }
         elif (k >= 40) {

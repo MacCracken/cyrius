@@ -82,7 +82,8 @@
 #       missing `}` itself was not reported), named (U3), generic (U4), in parentheses (U5: "a struct literal is an
 #       initializer", then the end of the file), with a closure among its elements (U6), an array's list (U7: its last
 #       element "must be constants" besides; U8 after the first statement); U9 no `;` either, a declaration below; the
-#       struct below was "not inside a block" and later errors were lost. U10 a wrapped one in a fn; U11 a `)` too many
+#       struct below was "not inside a block" and later errors were lost. U10 a wrapped one in a fn and U13 one in a
+#       block of a fn (the struct below the fn was "not inside a fn body"); U14 after the first statement; U11 a `)` too many
 #       after a wrapped literal; U12 the control, valid initializers over several lines
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
@@ -109,7 +110,9 @@
 # second error at the stray tail); ZB5 ZB6 green.
 #
 # mutant: own_brace_runs_on src/frontend/parse/decl/gvar.cyr _skip_gvar_decl "if (_gv_own_brace(S, sti) >= 0) { bd = 0 - 1; }" => "" -> "U2 "
-# mutant: walk_stays_in src/frontend/parse/fn/def.cyr _dl_inner_fill "{ own = 1; } else" => "{ } else" -> "U1 "
+# mutant: walk_stays_in src/frontend/parse/fn/def.cyr _dl_inner_fill "{ own = vec_len(stk) + 1; } else" => "{ } else" -> "U1 "
+# mutant: body_runs_on src/frontend/parse/pair_scan.cyr _tok_skip_block "if (_lx_br > 0) { return _tok_skip_open(S, k, n); }" => "" -> "U13 "
+# mutant: late_runs_on src/frontend/parse/fn/def.cyr _prescan_skip_stmt "_skip_gvar_decl(S, GTI(S)); return 0;" => "" -> "U14 "
 # mutant: walk_no_keyword src/frontend/parse/decl/gvar.cyr _gv_own_end "return _gv_entry_cut(S, sti);" => "return 0;" -> "U9 "
 # mutant: element_said_too src/frontend/parse/decl/static_init.cyr _gai_val "if (et == 5 || et == 12) { _gai_ok = 2; return 0; }" => "" -> "U7 "
 # mutant: wrap_blames_literal src/frontend/parse/expr/undef.cyr _slit_stray "if (_slit_unclosed(S, ti, e) == 0) {" => "if (1 == 1) {" -> "U5 "
@@ -805,11 +808,22 @@ ${UT}" "error:<source>:3:1: expected ',' between struct literal elements
 error:<source>:4:22: $UZ"
 row U10 "a wrapped one in a fn" "${UF}fn f(): i64 { var p = (P { 1, 2, 3 ;
     var u = zz; return 0; }
+${UT}" "error:<source>:2:36: expected '}', got ';'
+error:<source>:3:13: $UZ
+error:<source>:5:22: $UZ"
+row U13 "one in a fn, a struct below the fn" "${UF}fn f(): i64 { if (1 == 1) { var p = P { 1, 2, 3 ; return p.a; } var h = |x| { return x; }; return 0; }
+${UT}" "error:<source>:2:49: expected '}', got ';'
+error:<source>:4:22: $UZ"
+row U14 "one after the first statement, a fn above that names the struct below" "${UF}fn f(b: *Q): i64 { return b.a; }
+var k = 1;
+k = 2;
+var p = P { 1, 2, 3 ;
+struct Q { a; }
 fn g(): i64 { return zz; }
 syscall(60, g());
-" "error:<source>:2:36: expected '}', got ';'
-error:<source>:3:13: $UZ
-error:<source>:4:22: $UZ"
+" "error:<source>:5:21: expected '}', got ';'
+error:<source>:6:1: a \`struct\` declaration must come before the first top-level statement (line 4)
+error:<source>:7:22: $UZ"
 row U11 "a ) too many after a wrapped literal" "${UF}var p = (P { 1, 2, 3 }));
 ${UT}" "error:<source>:2:24: expected ';', got ')'
 error:<source>:4:22: $UZ"
@@ -843,8 +857,8 @@ fn g(): i64 { return p.a + p.c + l[1] + q.a; }
 syscall(60, g());
 ' 16
 
-# The corpus floor: 91 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 364 ] || bad "floor: $((pass + fail)) row-legs ran (floor 364) - rows or legs were lost"
+# The corpus floor: 93 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 372 ] || bad "floor: $((pass + fail)) row-legs ran (floor 372) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

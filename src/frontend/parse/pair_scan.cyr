@@ -77,12 +77,36 @@ fn _tok_is_closure_body(S, k): i64 {
 
 # Index of the `}` that closes the first `{` at or after token k (n when the stream ends first).
 fn _tok_skip_block(S, k, n): i64 {
+    if (_lx_br > 0) { return _tok_skip_open(S, k, n); }
     var d = 0;
     var started = 0;
     while (k < n) {
         var t = TOKTYP(S, k);
         if (t == 13) { d = d + 1; started = 1; }
         if (t == 14) {
+            d = d - 1;
+            if (d == 0) { if (started == 1) { return k; } }
+        }
+        k = k + 1;
+    }
+    return k;
+}
+
+# ⛔ 6.8.2 — ... IN A PROGRAM WITH A `{` LEFT OPEN: a `var`'s own (a struct literal's, `_gv_own_brace`) ends at a `;` or
+# a `var` directly in it, where the parse leaves it. `fn f(): i64 { var p = P { 1, 2 ; return 0; }` took the fn's `}`
+# for the literal's, so f ran on over the struct below it: "not inside a fn body", its name unknown. CHANGELOG [6.8.2]
+fn _tok_skip_open(S, k, n): i64 {
+    var d = 0;
+    var started = 0;
+    var ob = 0 - 1;   # the last `var`'s own `{`, and its depth while it is open
+    var od = 0;
+    while (k < n) {
+        var t = TOKTYP(S, k);
+        if (t == 5 || t == 3) { if (od > 0) { if (d == od) { d = d - 1; od = 0; } } }
+        if (t == 3) { ob = _gv_own_brace(S, k); }
+        if (t == 13) { d = d + 1; started = 1; if (k == ob) { od = d; } }
+        if (t == 14) {
+            if (d == od) { od = 0; }
             d = d - 1;
             if (d == 0) { if (started == 1) { return k; } }
         }

@@ -475,9 +475,10 @@ fn _skip_gvar_decl(S, sti): i64 {
     }
     return 0;
 }
-# The `{` of the zone `var` entry from token `sti` that is its initializer's own: an array's list, or a struct
-# literal in any `(`s; -1 when it has none.
+# The `{` of the `var` declaration from token `sti` that is its initializer's own: an array's list, or a struct literal
+# in any `(`s; -1 when it has none, and in a program with no `{` left open (`_lx_br`).
 fn _gv_own_brace(S, sti): i64 {
+    if (_lx_br <= 0) { return 0 - 1; }
     var k = sti + 1;
     var t = TOKTYP(S, k);
     while (t != 4) {

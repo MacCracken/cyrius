@@ -721,9 +721,13 @@ fn _lex_dot(S, p, bl): i64 {
     return p;
 }
 
+# The `{` tokens less the `}` tokens of the program: above 0, one is not closed, and the scans that step a body or a
+# declaration ask whether it is an initializer's (`_gv_own_brace`). At 0 nothing asks. CHANGELOG [6.8.2]
+var _lx_br = 0;
 fn LEX(S): i64 {
     var p = 0;
     var bl = GBL(S);
+    _lx_br = 0;
     STCNT(S, 0);
     SNPOS(S, 0);
     _cc_tab_init();
@@ -812,8 +816,8 @@ fn LEX(S): i64 {
                                                     else { if (c == 47) { ADDTOK(S, 9, 0); p = p + 1; }
                                                         else { if (c == 40) { ADDTOK(S, 10, 0); p = p + 1; }
                                                             else { if (c == 41) { ADDTOK(S, 11, 0); p = p + 1; }
-                                                                else { if (c == 123) { ADDTOK(S, 13, 0); p = p + 1; }
-                                                                    else { if (c == 125) { ADDTOK(S, 14, 0); p = p + 1; }
+                                                                else { if (c == 123) { ADDTOK(S, 13, 0); _lx_br = _lx_br + 1; p = p + 1; }
+                                                                    else { if (c == 125) { ADDTOK(S, 14, 0); _lx_br = _lx_br - 1; p = p + 1; }
                                                                         # != , or `!` (token 171, logical not). A lone `!` was DROPPED
                                                                         # here until 6.7.3, so `!x` compiled as `x` (the
                                                                         # dropped-bang lexer bug, the
