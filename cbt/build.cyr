@@ -69,11 +69,10 @@ fn _exec_begin(path): i64 {
 }
 
 # In the child, when `sys_execve` came back with `rc`: leave the error for the parent (with no page to leave it in, say
-# it here) and exit 127.
+# it here). The child then exits 127, at the call.
 fn _exec_failed(rc): i64 {
     if (_exec_note != 0) { store64(_exec_note, 0 - rc); }
     else { _exec_say(0 - rc); }
-    sys_exit(127);
     return 0;
 }
 
@@ -170,6 +169,7 @@ fn _emit_js(source, output): i64 {
         store64(&argv + 16, source);
         store64(&argv + 24, 0);
         _exec_failed(sys_execve(cc, &argv, _envp));
+        sys_exit(127);
     }
     sys_close(ofd);
     var status = _cbt_wait_status(pid, "the compiler (--emit-js)");   # 6.6.20
@@ -246,6 +246,7 @@ fn _cx_jit_build(cc, src, out, what): i64 {
         store64(&argv, cc);
         store64(&argv + 8, 0);
         _exec_failed(sys_execve(cc, &argv, self_envp));
+        sys_exit(127);
     }
     sys_close(ofd);
     var status = _cbt_wait_status(pid, what);   # 6.6.20
@@ -403,6 +404,7 @@ fn _emit_cx(source, output): i64 {
         # [cc, compile()'s flags..., NUL] (`_run_argv`, sized from the list). It was a fixed
         # [cc, NUL]: `var argv[16]` (CHANGELOG [6.6.5]).
         _exec_failed(sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0)));
+        sys_exit(127);
     }
     sys_close(ofd);
     var status = _cbt_wait_status(pid, "the cx compiler (cycc_cx)");   # 6.6.20
@@ -501,6 +503,7 @@ fn run_cx(cyx_path): i64 {
         # arguments it would silently ignore (round-2 review; CHANGELOG [6.6.5]).
         var av = _run_argv(vm, 0, 0);
         _exec_failed(sys_execve(vm, av, _envp));
+        sys_exit(127);
     }
     var status = _cbt_wait_status(pid, vm);   # 6.6.20
     _exec_named();
@@ -2194,6 +2197,7 @@ fn compile(source, output): i64 {
             }
         }
         _exec_failed(sys_execve(cc, cc_argv, _cc_child_envp(inj, strip)));
+        sys_exit(127);
     }
     sys_close(ofd);
     # 6.6.20: -1 when the wait could not be read (named there) — then this is a failure, and
@@ -2654,8 +2658,12 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
         # _arch = ARCH_AARCH64 on arm64 macOS, and an exec of qemu-aarch64 there exited 127 with no
         # test output, v6.0.66) and an aarch64 or riscv64 Linux host, where the selector of its own
         # architecture is a no-op (`run --aarch64` on pi, 6.7.13). CHANGELOG [6.8.2]
-        if (emu != 0) { _exec_failed(sys_execve(emu, _run_argv(path, args, emu), renv)); }
+        if (emu != 0) {
+            _exec_failed(sys_execve(emu, _run_argv(path, args, emu), renv));
+            sys_exit(127);
+        }
         _exec_failed(sys_execve(path, _run_argv(path, args, 0), renv));
+        sys_exit(127);
     }
     # A failed fork has no child to wait for — and `pid` is then -errno, which the waits and
     # the group kill below would read as "any child" / a real pid. Close the window and say so.
@@ -3429,6 +3437,7 @@ fn run_tool_vec(tool, args): i64 {
         }
         store64(av + (n + 1) * 8, 0);
         _exec_failed(sys_execve(tool, av, _envp));
+        sys_exit(127);
     }
     var status = _cbt_wait_status(pid, tool);   # 6.6.20
     _exec_named();

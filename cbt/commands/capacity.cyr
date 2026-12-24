@@ -87,6 +87,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         store64(&cc_argv, cc);
         store64(&cc_argv + 8, 0);
         _exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0)));
+        sys_exit(127);
     }
     var cap_status = _cbt_wait_status(pid, "the compiler for capacity stats");   # 6.6.20
     _cbt_child_untrack(pid);
