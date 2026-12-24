@@ -112,7 +112,8 @@ The seed derives it, the fixpoint holds, gen1 and gen2 print the same diagnostic
 the original source byte-identical to `build/cycc`. Left for the real bite: the self-host on pi, ecb, ach, cass and
 rv, `build/cycc-native-aarch64` in lockstep, the size ceilings in `tests/gates/codegen/`, and the next tier of
 accessors from the profile. Beside it: `CYRIUS_PROF`'s buckets are stale (`parse`, `emit` and `write` read 0; the parse
-is counted under `gvar`).
+is counted under `gvar`). Repaired in 6.8.2: `scan=` (new) is the declaration scan, `parse=` holds the fn bodies, and
+every number has three decimals. `emit` and `write` were under 1 ms, not stale.
 
 **B1 — the rung, with `src/` unchanged.** `bootstrap/stage1/` is written by a script from the freeze tag (the x86
 driver's include closure, paths kept) and its tree hash joins `bootstrap/SHA256SUMS`. `seed-derive-cycc.sh` and
