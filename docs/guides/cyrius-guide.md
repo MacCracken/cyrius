@@ -6422,7 +6422,8 @@ instructions they name, inside a fn, whoever wrote the code: the compiler looks 
   bytes: no address and no loop. The destination may be an operand too. riscv64, whose base has no packed operation,
   has one for each lane, and still no address and no loop.
 - *A lane read.* `load64(&v + 8)`, or a `load8` / `load16` / `load32`, of a vector local at a written offset inside it is
-  one load. A lane reader that is inlined (`f64v4_lane1(v)`) makes no copy of `v`.
+  one load. A lane reader that is inlined (`f64v4_lane1(v)`) makes no copy of `v` on x86 and aarch64; on riscv64 the
+  copy is still made, as of every vector local passed to an inlined fn, and the lane is read from the caller's own one.
 - *A vector built and returned.* A body that declares a vector, stores each of its lanes once, in order, with
   `store64` or `store32`, and returns it is built in registers:
 
@@ -6513,9 +6514,10 @@ Packed SIMD is **Phase 5 complete on all four backends** as of v6.4.32. The
   retptr) (v6.4.31).
 - **cx bytecode** — every flat-array verb lowers to a per-lane scalar loop
   (`_CX_VLOOP_BIN`, cxvm opcodes through `0x68`) (v6.4.32).
-- **riscv64** — a loop over single lanes too, with x86_64's bits
-  (`src/backend/riscv64/vector.cyr`): the RV64GC base has no vector instruction,
-  and none is used where a processor has them (6.8.2).
+- **riscv64** — a loop over single lanes too (an operation on vector locals runs
+  no loop, see above), with x86_64's bits (`src/backend/riscv64/vector.cyr`): the
+  RV64GC base has no vector instruction, and none is used where a processor has
+  them (6.8.2).
 
 The former `simd_f32v4` / `simd_ints` / `simd_f32v8` ARM `XFAIL`s were all
 removed at v6.4.30; the `tests/tcyr/crossos/simd_f32v4_neon.tcyr` /
