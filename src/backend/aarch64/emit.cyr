@@ -5104,8 +5104,10 @@ fn _a64fr_xuse(w, t): i64 {
 # issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md. CHANGELOG [6.8.2]
 #
 # v0 (v0:v1 where `n` is 2) has just been stored in vector local `li`.
+var _vr_w = 0;   # the end of the last such store, for `_a64_dead_stores` (never lowered: a stale one costs a look)
 fn _vr_set(S, li, n): i64 {
     _vr_cp = GCP(S);
+    _vr_w = _vr_cp;
     _vr_li = li;
     _vr_n = n;
     return 0;
@@ -5132,6 +5134,7 @@ fn _vr_has(S, li, n): i64 {
 }
 # q<x>, and q<x+1> for the 16 bytes above when `n` is 2, loaded from [x29 + disp] (`ld` 1) or stored there (0).
 fn _vq_mv(S, ld, x, n, disp): i64 {
+    if (ld == 0) { _vr_w = GCP(S) + 4; }
     if (disp >= 0 - 256) {
         EW(S, 0x3C8003A0 | (ld << 22) | ((disp & 0x1FF) << 12) | x);                      # ldur / stur
         if (n == 2) { EW(S, 0x3C8003A0 | (ld << 22) | (((disp + 16) & 0x1FF) << 12) | (x + 1)); }
@@ -5192,7 +5195,8 @@ fn EVLANE_LD(S, disp, w): i64 {
 # operand. EPROV_HARVEST(S, win_s, lo) ends the replay whose code began at `win_s` (`lo` its window's first slot): a
 # copy no word of that code names goes. The second parameter's goes first, and what is known of the first is held here:
 # moving code drops the records (`_fx_shift`). The records are spent at the end, for an enclosing replay ends with this
-# one's still set, and the same words taken out twice are live ones the second time.
+# one's still set, and the same words taken out twice are live ones the second time. Then the stores of results nothing
+# reads from memory (`_a64_dead_stores`).
 fn EPROV_HARVEST(S, win_s, lo): i64 {
     var s0 = _prov_s0;
     var l0 = _prov_l0;
@@ -5203,7 +5207,83 @@ fn EPROV_HARVEST(S, win_s, lo): i64 {
     if (_prov_s1 >= 0) { if (_prov_l1 == 0) { _a64_copy_done(S, win_s, _prov_p1, _prov_e1, _prov_d1, _prov_w1 * 8); } }
     if (s0 >= 0) { if (l0 == 0) { _a64_copy_done(S, win_s, p0, e0, d0, w0 * 8); } }
     _prov_reset();
+    return _a64_dead_stores(S, win_s, lo);
+}
+# A replayed operation stores its result in the body's own `r`, and `return r;` finds it in v0 still (`_vr_has`): then
+# nothing reads that slot. The slots of a replay's window, `lo` and up, are read by the replay's code alone, so when no
+# word of it names a vector's bytes, but stores of the same vector, the stores go. A store below `lo` stays: an argument
+# may write a vector of the caller's own (`f(x, f64v_add(&z, ..) * 0 + 1)`). Each store is asked of the whole window, so
+# a chain of nested calls would read its innermost code once a level for each store: the code of the last replay that
+# ended inside this one, [_vds_s, _vds_e), is stepped over, for its stores were asked about there, and one replay reads
+# 65,536 words at most. A store not asked about stays, which is always right.
+var _vds_s = 0 - 1;
+var _vds_e = 0;
+var _vds_b = 0;   # the words this replay may still read
+fn _a64_dead_stores(S, win_s, lo): i64 {
+    if (_vr_w <= win_s) { return 0; }
+    _vds_b = 65536;
+    var q = win_s;
+    while (q < GCP(S)) {
+        if (q == _vds_s && _vds_e > q && _vds_e <= GCP(S)) { q = _vds_e; }
+        else { q = _a64_dead_store(S, win_s, lo, q); }
+    }
+    _vds_s = win_s;
+    _vds_e = GCP(S);
     return 0;
+}
+# The word at `q`: a store that is dead goes. Where the next word to ask about is now.
+fn _a64_dead_store(S, win_s, lo, q): i64 {
+    var c = GCP(S);
+    var e = _a64_vst(q, c);
+    if (e == q) { return q + 4; }
+    if (_a64fr_slot(_vst_d + _vst_nb - 1, 0) < lo) { return e; }
+    _vds_b = _vds_b - (c - win_s) / 4;
+    if (_vds_b < 0) { return e; }
+    if (_a64_unread(win_s, c, _vst_d, _vst_nb) == 0) { return e; }
+    _a64_take_out(S, q, e);
+    return e - (c - GCP(S));
+}
+# 1 = no word of [q, e) names one of the frame's bytes [disp, disp + nb), the stores of exactly those bytes left out.
+fn _a64_unread(q, e, disp, nb): i64 {
+    while (q < e) {
+        var t = _a64_vst(q, e);
+        if (t == q || _vst_d != disp || _vst_nb != nb) {
+            if (_a64_names_w(q, e, disp, nb) == 1) { return 0; }
+            t = q + 4;
+        }
+        q = t;
+    }
+    return 1;
+}
+# The store of a whole vector into the frame that begins at `q`, as `_vq_mv` and the pair stores write one: its end,
+# `_vst_d` its place from x29 and `_vst_nb` its bytes. `q` itself for any other word.
+var _vst_d = 0;
+var _vst_nb = 0;
+fn _a64_vst(q, e): i64 {
+    var w = load32(_codebuf_base + q);
+    if ((w & 0xFFE00FE0) == 0x3C8003A0) {                                  # stur q<x>, [x29, #d]
+        _vst_d = _a64fr_imm9(w);
+        return _a64_vst2(q + 4, e, ((w & 0xFFE00FFF) + 1) | (((_vst_d + 16) & 0x1FF) << 12));
+    }
+    var p = q;
+    if ((w & 0xFFE0001F) == 0xD2800009) {                                  # movz x9, #lo; movk x9, #hi, lsl #16
+        p = p + 4;
+        if (p < e) { if ((load32(_codebuf_base + p) & 0xFFE0001F) == 0xF2A00009) { p = p + 4; } }
+    }
+    if (p + 4 >= e) { return q; }
+    w = load32(_codebuf_base + p);
+    if ((w & 0xFFC003FF) != 0xD10003A9 && w != 0xCB0903A9) { return q; }   # sub x9, x29, #k; sub x9, x29, x9
+    var k = _a64_far(w, p, q);
+    w = load32(_codebuf_base + p + 4);
+    if (k < 0 || (w & 0xFFFFFFE0) != 0x3D800120) { return q; }             # str q<x>, [x9]
+    _vst_d = 0 - k;
+    return _a64_vst2(p + 8, e, w + 0x401);                                 # str q<x+1>, [x9, #16]
+}
+# `p` past the first 16 bytes' store: a 32-byte vector's second one, the word `w`, comes right after it.
+fn _a64_vst2(p, e, w): i64 {
+    _vst_nb = 16;
+    if (p < e) { if (load32(_codebuf_base + p) == w) { _vst_nb = 32; return p + 4; } }
+    return p;
 }
 # The copy [cs, ce) into the frame's `nb` bytes at `disp` goes when nothing from `win_s` to the cursor names them.
 fn _a64_copy_done(S, win_s, cs, ce, disp, nb): i64 {
@@ -5265,7 +5345,7 @@ fn _a64_addr_names(q, e, d, at, disp, nb): i64 {
     if (n > 0) { return 0; }
     return _a64_over(at, 1, disp, nb);
 }
-# The dead copy [cs, ce) goes and the code after it moves down over it; where that code may not move, the copy is NOPs.
+# The dead words [cs, ce), a copy or a store, go and the code after them moves down; where it may not, they are NOPs.
 fn _a64_take_out(S, cs, ce): i64 {
     if (_a64_movable(S, ce) == 0) {
         while (cs < ce) { _a64fr_nop(cs); cs = cs + 4; }
