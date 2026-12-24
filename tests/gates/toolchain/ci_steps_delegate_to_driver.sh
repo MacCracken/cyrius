@@ -36,6 +36,9 @@
 #      scripts/qemu-corpus.sh, which reads the floor itself (6.8.2)
 #   5  every CI SELF-HOST step self-hosts the SAME per-target source fork that
 #      scripts/cross-os-selfhost.sh self-hosts for that host (runner -> host below)
+#   6  RATCHET 0: no `run:` line pipes a command into `tee`. A step with no `shell:` runs under `bash -e`, without
+#      pipefail, so the command's exit code is tee's: a program that printed its line and then failed left the step
+#      green (6.8.2)
 #
 # MUTATIONS (each RED; measured when this gate was written):
 #   N1 the old inline dlopen step restored (fixture + runner)           -> axes 1, 2, 3
@@ -51,6 +54,7 @@
 #      (a cross-target cbt/cyrius.cyr compile and /tmp/cc_win outside the driver; no step
 #      runs `cyrius_check cli-cross`)
 # mutant: rv_corpus_narrowed .github/workflows/ci.yml - "        run: sh scripts/qemu-corpus.sh riscv64\n" => "        run: sh scripts/qemu-corpus.sh riscv64 crossos\n" -> "axis 4: no ci.yml step runs"
+# mutant: rv_run_into_tee .github/workflows/ci.yml - "run --riscv64 src/main.cyr > run.out\n          cat run.out\n" => "run --riscv64 src/main.cyr | tee run.out\n" -> "axis 6: ci.yml"
 # mutant: rv_corpus_floor_literal scripts/qemu-corpus.sh - "floor=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)" => "floor=900" -> "axis 4: scripts/qemu-corpus.sh does not read"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -262,6 +266,12 @@ while IFS="$(printf '\t')" read -r job ro; do
     printf '%s\n' "$xforks" | grep -qx -- "$forks" \
         || _fail "axis 5: CI job '$job' ($h) self-hosts $forks, but scripts/cross-os-selfhost.sh self-hosts $(echo $xforks) on $h"
 done < "$D/sh_jobs"
+
+# ── axis 6: a command's exit code is not tee's ──────────────────────────────────────────
+grep -E '\|&?[[:space:]]*(sudo[[:space:]]+)?tee([[:space:]]|$)' "$D/all.tsv" > "$D/tee" || true
+while IFS="$(printf '\t')" read -r wf job on step line; do
+    _fail "axis 6: $wf job '$job' step '$step' pipes into tee, and the step's shell has no pipefail — write the file, then cat it: $line"
+done < "$D/tee"
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then
