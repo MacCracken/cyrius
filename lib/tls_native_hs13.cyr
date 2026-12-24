@@ -1360,6 +1360,11 @@ fn _tn_send_key_update(ctx, request_update): i64 {
 # rotated once per KeyUpdate however many one record packed, with any body, allocating each
 # time — the post-handshake KeyUpdate flood.) Returns TLS_OK or a negative error.
 # CHANGELOG [6.7.18]
+# A message may be split over records (§5.1). Where the last record stopped is kept in the ctx
+# (TLS_CTX_OFF_HS_SPLIT) and the next one goes on from there: the bytes of a ticket are passed over
+# as they come, and a split KeyUpdate is taken with its last byte. What may not come between the parts
+# is _tn_hs_split_broken's to say. (The first part was dropped and the next record read as if it began a
+# message, so a ticket's middle that looks like a KeyUpdate rotated the receive keys.) CHANGELOG [6.8.3]
 fn _tn_handle_post_handshake(ctx, msg, msg_len): i64 {
     return _tn_post_handshake(ctx, msg, msg_len, 1);
 }
@@ -1367,33 +1372,60 @@ fn _tn_handle_post_handshake(ctx, msg, msg_len): i64 {
 # _tn_handle_post_handshake, answering an update_requested KeyUpdate only when `answer` is 1: a caller whose
 # write side is gone (_tn_queued_alert) still rotates the receive keys, or could open nothing after it.
 fn _tn_post_handshake(ctx, msg, msg_len, answer): i64 {
+    var split = load64(ctx + TLS_CTX_OFF_HS_SPLIT);
+    var hdr = split & 0xFFFFFFFF;                      # the message's header bytes, the first in the low byte
+    var have = (split >> 32) & 0xFF;                   # how many of them were read
+    var left = split >> 40;                            # the bytes of its body still to come
     var pos = 0;
-    while (pos + _TLS_HANDSHAKE_HEADER_LEN <= msg_len) {
-        var htype = load8(msg + pos) & 0xFF;
-        var blen = _tn_be24_r(msg + pos + 1);
-        var body = msg + pos + _TLS_HANDSHAKE_HEADER_LEN;
-        var next = pos + _TLS_HANDSHAKE_HEADER_LEN + blen;
-        if (next > msg_len) { return TLS_OK; }
-        if (htype == TLS_HS_KEY_UPDATE) {
-            if (blen != 1) { return TLS_ERR_BAD_HANDSHAKE; }
-            var req = load8(body) & 0xFF;
+    while (pos < msg_len) {
+        if (have < _TLS_HANDSHAKE_HEADER_LEN) {
+            hdr = hdr | ((load8(msg + pos) & 0xFF) << (8 * have));
+            have = have + 1;
+            pos = pos + 1;
+            if (have < _TLS_HANDSHAKE_HEADER_LEN) { continue; }
+            left = (((hdr >> 8) & 0xFF) << 16) | (((hdr >> 16) & 0xFF) << 8) | (hdr >> 24);
+            if ((hdr & 0xFF) == TLS_HS_KEY_UPDATE && left != 1) { return TLS_ERR_BAD_HANDSHAKE; }
+        } elif ((hdr & 0xFF) == TLS_HS_KEY_UPDATE) {
+            var req = load8(msg + pos) & 0xFF;
             if (req > 1) { return TLS_ERR_BAD_HANDSHAKE; }
-            if (next != msg_len) { return TLS_ERR_PROTOCOL; }
+            if (pos + 1 != msg_len) { return TLS_ERR_PROTOCOL; }
             var kus = load64(ctx + TLS_CTX_OFF_KEY_UPDATES) + 1;
             if (kus > _TN_KEY_UPDATE_MAX) { return TLS_ERR_PROTOCOL; }
             store64(ctx + TLS_CTX_OFF_KEY_UPDATES, kus);
+            # between messages again, before the answer: a write that fails there reads what the peer has queued
+            store64(ctx + TLS_CTX_OFF_HS_SPLIT, 0);
             var rr = _tn_rotate_recv_keys(ctx);
             if (rr < 0) { return rr; }
             if (req == 1 && answer == 1) {
                 var sr = _tn_send_key_update(ctx, 0);
                 if (sr < 0) { return sr; }
             }
+            return TLS_OK;                             # it ended its record
+        } else {
+            # NewSessionTicket + any other type: consume and ignore (no session
+            # resumption yet; RFC 8446 §4.6.1 lets a client discard tickets).
+            var take = msg_len - pos;
+            if (take > left) { take = left; }
+            pos = pos + take;
+            left = left - take;
         }
-        # NewSessionTicket + any other type: consume and ignore (no session
-        # resumption yet; RFC 8446 §4.6.1 lets a client discard tickets).
-        pos = next;
+        if (left == 0) { hdr = 0; have = 0; }          # the message is whole: the next byte begins another
     }
+    store64(ctx + TLS_CTX_OFF_HS_SPLIT, hdr | (have << 32) | (left << 40));
     return TLS_OK;
+}
+
+# 1 when the record _tn_open_record just opened stands where only the rest of a split handshake message may
+# (RFC 8446 §5.1: "there MUST NOT be any other records between them"), else 0. `ict` is its inner content type, 0
+# for a record that did not open, and `n` what _tn_open_record answered. A close_notify is not such a record: it
+# ends the stream wherever it comes. Never 1 in TLS 1.2, whose peers may put application data between the
+# fragments of a handshake message (RFC 5246 §6.2.1). CHANGELOG [6.8.3]
+fn _tn_hs_split_broken(ctx, ict, n): i64 {
+    if (load64(ctx + TLS_CTX_OFF_HS_SPLIT) == 0) { return 0; }
+    if (load64(ctx + TLS_CTX_OFF_VERSION) == TLS_VERSION_1_2) { return 0; }
+    if (ict == 0 || ict == TLS_CT_HANDSHAKE) { return 0; }
+    if (ict == TLS_CT_ALERT && n == _TN_ALERT_EOF) { return 0; }
+    return 1;
 }
 
 # Derive the next-generation application-traffic secret for KeyUpdate

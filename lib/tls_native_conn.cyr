@@ -620,7 +620,9 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
 #   TLS_ERR_PROTOCOL    a ChangeCipherSpec the read site does not allow — a second one, one before
 #                       the ClientHello or after the peer's Finished, one that is not exactly the
 #                       byte 1 — or a TLS 1.2 Finished with no CCS before it (_tn_read_rec; an
-#                       unexpected_message alert is sent first, best effort) (6.6.13)
+#                       unexpected_message alert is sent first, best effort) (6.6.13); after a 1.3
+#                       handshake, anything but its rest or a close_notify inside a handshake message
+#                       split over records (_tn_hs_split_broken, 6.8.3)
 #   TLS_ERR_DECRYPT     an AEAD tag mismatch (bad_record_mac: a tampered or misdirected record)
 #   TLS_ERR_ALERT       the peer sent an alert: every alert that is not warning-level
 #                       (close_notify included), every description other than close_notify and
@@ -1791,6 +1793,7 @@ fn _tn_queued_app(ctx, fd, inbuf, rl, hs): i64 {
         var ict = 0;
         var n = _tn_open_record(ctx, inbuf, rl, plain, TLS_RECORD_MAX_CIPHERTEXT, &ict);
         rl = 0;
+        if (_tn_hs_split_broken(ctx, ict, n) == 1) { return TLS_ERR_IO; }   # as a read refuses it. CHANGELOG [6.8.3]
         if (n == TLS_ERR_ALERT) { return TLS_ERR_ALERT; }
         if (n < 0) { return TLS_ERR_IO; }
         if (ict == TLS_CT_ALERT) {
@@ -1958,6 +1961,8 @@ fn tls_native_read(ctx, buf, maxlen): i64 {
         if (rl < 0) { return _tn_read_fail(ctx, rl); }
         var ict = 0;
         var n = _tn_open_record(ctx, inbuf, rl, plain, TLS_RECORD_MAX_CIPHERTEXT, &ict);
+        # Data or an alert inside a split handshake message. CHANGELOG [6.8.3]
+        if (_tn_hs_split_broken(ctx, ict, n) == 1) { return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL); }
         if (n < 0) { return _tn_ctx_fail(ctx, n); }   # an error alert, a bad tag, a bad frame
         if (ict == TLS_CT_APPLICATION_DATA) {
             # A 0-length application_data record is legal (RFC 8446 §5.1) and is
