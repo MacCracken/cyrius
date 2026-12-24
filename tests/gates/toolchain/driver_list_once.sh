@@ -225,7 +225,7 @@ ships() { echo "no  FAIL: $2; cyrius.cyml ships the $1 compiler, so nothing wait
 [ "$(notyet main_zz "$peer")" = "$(ships zz "$np")" ] || h9="$h9 no-peer"
 [ "$(notyet main_zz "$uw$own")" = no ] || h9="$h9 own-error"
 [ "$(wrote 1 "" "warning: w\n$uw")" = "1 0 0 $(printf "warning: w\n$uw" | tr '\n' '|')" ] || h9="$h9 drv_wrote"
-o=$( DRV_WHY="a reason of its own"; drv_notyet_row "a row"; echo "went on" )
+o=$( DRV_WHY="a reason of its own"; drv_notyet_row "a row"; echo "went on" ) || true
 [ "$o" = "FAIL: drivers.inc: a NOT YET row that drv_notyet did not allow: a row: a reason of its own" ] || h9="$h9 a-row-nothing-allowed"
 ROOT=$keep; _DRV_TABLE=$table; _drv_manifest || bad "H9 cyrius.cyml is not read"
 nd=0
