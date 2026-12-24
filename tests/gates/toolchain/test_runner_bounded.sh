@@ -81,6 +81,7 @@ set -u
 case "${TMPDIR:-}" in /*) CTB=$(printf '%s' "$TMPDIR" | sed 's:/*$::'); [ -n "$CTB" ] || CTB=/ ;; *) CTB=/tmp ;; esac
 export CTB
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
@@ -346,7 +347,7 @@ if [ -n "$child" ]; then
     alive=yes
     j=0
     while [ "$j" -lt 100 ]; do
-        if ps -p "$child" > /dev/null 2>&1; then sleep 0.1; j=$((j + 1)); else alive=no; break; fi
+        if _pid_runs "$child"; then sleep 0.1; j=$((j + 1)); else alive=no; break; fi
     done
     check "the child dies with the runner (no PPID=1 orphan)" "no" "$alive"
     if [ "$alive" = "yes" ]; then
