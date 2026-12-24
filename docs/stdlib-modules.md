@@ -104,7 +104,7 @@ the category table is the *initial* fold, not the current pin (see
 | **Linear algebra + advanced math (ganita)** | **ganita** — matrix (`ganita_mat_*`) + linalg (LU/det/inv/Cholesky/QR/least-squares/eigen/SVD) + advanced math (transcendental + fibonacci/binomial) + an f32 scalar tier; folded v6.1.26, opt-in `include "lib/ganita.cyr"`; `ganita_*` + legacy aliases (`mat_mul`, `f64_pow`, …). The bundle includes stdlib `math` itself (the f64 polyfills). |
 | Unicode | unicode/categories, unicode/casefold, unicode/normalize (NFC/NFD/NFKC/NFKD) — Unicode 18.0.0; **unicode/utf8** (a strict UTF-8 decoder and validity check, no tables; opt-in, 6.7.23); **unicode/properties** (Alphabetic, White_Space, the numbers, Cased, Case_Ignorable; opt-in, 6.7.23); data sidecars unicode/_categories_data, unicode/_casefold_data, unicode/_cased_data, unicode/_normalize_data, unicode/_properties_data and the shared decoder unicode/_decode |
 | Crypto | sha1, keccak, ct (constant-time primitives), **random** (kernel entropy via getrandom) |
-| Sandboxing | **security** (Landlock policy enums; v5.7.35) |
+| Sandboxing | **security** (Landlock: the constants, and what the running kernel has; v5.7.35) |
 | Network | net, http, ws, ws_server, tls, **tls_hostid** (the host-identity classifier both TLS backends share, and since 6.7.22 `net`'s IPv6 parser; no public fn of its own), **tls_native** (sovereign TLS 1.2 + 1.3 client+server, sigil X.509 — default backend since v6.1.21; split since v6.2.5 into tls_native_lowlevel, tls_native_keysched, tls_native_ctx, tls_native_hs13, tls_native_hs12, tls_native_conn), **sandhi** (HTTP/2 + RPC; folded v5.7.0) |
 | Regex | **niyama** (5 engines: bre / re2 / pcre / fuzzy / vim; folded v5.9.0) |
 | Filesystem | fs |

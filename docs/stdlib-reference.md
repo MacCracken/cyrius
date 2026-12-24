@@ -1243,18 +1243,37 @@ Plus the `GrndFlag` enum:
 | `GRND_RANDOM` | `0x0002` | Use `/dev/random` pool (vs the default `/dev/urandom` semantics) |
 | `GRND_INSECURE` | `0x0004` | Allow uninitialized pool — only for non-cryptographic uses (Linux 5.6+) |
 
-### security.cyr (v5.7.35)
+### security.cyr (v5.7.35; whole since 6.8.3)
 
-Landlock policy constants. Stdlib exposes constants only — the
-`landlock_ruleset_attr` struct drifts upstream (handled_access_net
-added 6.7, scoped added 6.10), so consumers declare their own
-struct shape and call `sys_landlock_create_ruleset` /
-`sys_landlock_add_rule` / `sys_landlock_restrict_self` directly
-from `lib/syscalls.cyr`.
+Landlock, Linux's sandbox a process puts itself in (5.13 and later, no root needed). The module holds the constants of
+`linux/landlock.h` as of Linux 7.4 and two fns; the three calls are `lib/syscalls.cyr`'s. The structs' layouts are in the
+module's header.
 
-`LandlockAccessFs` (13 flags from the 5.13 surface):
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `landlock_abi` | `landlock_abi() → i64` | 6.8.3 — the running kernel's Landlock ABI, 1 and up; 0 when it has none (an older Linux, one built or started without it, every other system) |
+| `landlock_fs_rights` | `landlock_fs_rights(abi) → mask` | 6.8.3 — every file right a kernel of that ABI knows: what a program that wants no file but those its rules allow puts in `handled_access_fs`. A kernel refuses a right it does not know (-22). 0 for an `abi` under 1 |
 
-| Flag | Bit | Use |
+The steps, in this order (each answers 0, or a negative errno, and each answer is worth reading):
+
+```cyrius
+var abi = landlock_abi();                                  # 0: nothing below restricts anything
+var attr: i64[1];
+attr[0] = landlock_fs_rights(abi);                         # HANDLED: taken away unless a rule gives it back
+var rs = sys_landlock_create_ruleset(&attr, 8, 0);
+var rule[12];                                              # u64 allowed_access, then an s32 descriptor
+store64(&rule, LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR);
+store32(&rule + 8, sys_open("/usr", 0x280000, 0));         # O_PATH | O_CLOEXEC
+sys_landlock_add_rule(rs, LANDLOCK_RULE_PATH_BENEATH, &rule, 0);
+sys_prctl(38, 1, 0, 0, 0);                                 # PR_SET_NO_NEW_PRIVS: without it the next call is -1
+sys_landlock_restrict_self(rs, 0);
+```
+
+⚠ A right that is not handled stays open to the program, and so does a file it opened before. The restriction covers the
+calling thread and what it starts from then on, not the threads that are already running (`LANDLOCK_RESTRICT_SELF_TSYNC`,
+ABI 8, covers those too).
+
+| `LandlockAccessFs` | Bit | Use |
 |------|-----|-----|
 | `LANDLOCK_ACCESS_FS_EXECUTE` | `1<<0` | Execute file |
 | `LANDLOCK_ACCESS_FS_WRITE_FILE` | `1<<1` | Open for write |
@@ -1263,9 +1282,18 @@ from `lib/syscalls.cyr`.
 | `LANDLOCK_ACCESS_FS_REMOVE_DIR` | `1<<4` | rmdir |
 | `LANDLOCK_ACCESS_FS_REMOVE_FILE` | `1<<5` | unlink |
 | `LANDLOCK_ACCESS_FS_MAKE_*` | `1<<6` … `1<<12` | mknod char/dir/reg/sock/fifo/block/sym |
+| `LANDLOCK_ACCESS_FS_REFER` | `1<<13` | Link or rename into another directory (ABI 2). Denied by any ruleset that handles a file right, handled or not |
+| `LANDLOCK_ACCESS_FS_TRUNCATE` | `1<<14` | truncate, ftruncate, `O_TRUNC` (ABI 3) |
+| `LANDLOCK_ACCESS_FS_IOCTL_DEV` | `1<<15` | ioctl on a device (ABI 5) |
+| `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` | `1<<16` | Connect to a UNIX socket by its path (ABI 9) |
 
-`LandlockRuleType.PATH_BENEATH = 1` for path-tree rules (the
-sole rule type in 5.13).
+| Other constants (6.8.3) | Values | Use |
+|------|-----|-----|
+| `LANDLOCK_ACCESS_NET_BIND_TCP`, `_CONNECT_TCP`, `_BIND_UDP`, `_CONNECT_SEND_UDP` | 1, 2, 4, 8 | `handled_access_net`, and a port rule's rights (TCP ABI 4, UDP ABI 10) |
+| `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, `LANDLOCK_SCOPE_SIGNAL` | 1, 2 | `scoped`: no such socket, no signal, outside the sandbox (ABI 6) |
+| `LANDLOCK_PERMISSION_NAMESPACE_USE`, `_CAPABILITY_USE` | 1, 2 | `handled_permissions` (ABI 12) |
+| `LANDLOCK_RULE_PATH_BENEATH`, `_NET_PORT`, `_NAMESPACE`, `_CAPABILITY` | 1, 2, 3, 4 | `sys_landlock_add_rule`'s rule types |
+| `LANDLOCK_CREATE_RULESET_VERSION`, `_ERRATA`; `LANDLOCK_ADD_RULE_QUIET`; `LANDLOCK_RESTRICT_SELF_LOG_SAME_EXEC_OFF`, `_LOG_NEW_EXEC_ON`, `_LOG_SUBDOMAINS_OFF`, `_TSYNC`, `_NO_NEW_PRIVS` | 1, 2; 1; 1, 2, 4, 8, 16 | the three calls' flags |
 
 ---
 
