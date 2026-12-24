@@ -1,0 +1,207 @@
+# Fuzz: the two ELF loaders on a damaged library — lib/dynlib.cyr's dynlib_open, dynlib_sym,
+# dynlib_unresolved and dynlib_close, and lib/fdlopen.cyr's _fdlopen_mmap_elf.
+#
+# Each case builds the library of tests/fixtures/elf_library.cyr, sets 1 to 4 of its fields — the ELF header, a
+# program header, a dynamic entry, a relocation, the hash table, a symbol — to a value next to a limit, next to
+# the one it had, or drawn anywhere, and cuts one file in eight short. What must hold, whatever the file says:
+# no fault, no hang, no library left in the loader's list, and the process mapped as it was (Linux: from
+# /proc/self/statm), and each symbol found is in the library. No library code runs: nothing calls dynlib_init,
+# and _dynlib_ifunc_safe stays 0, so a lookup calls no resolver. The digest is of what both loaders answered. A
+# lookup's answer is not in it: a relocation may write an address over the tables, and that differs run by run.
+#
+# The headers alone are also read from a copy that ends at a closed page (fz_edge), on every target: a file
+# is mapped in whole pages, so a read just past its end is no fault there. A case that leaves something behind
+# ends with exit 11 (a library in the list) or 12 (a map), one that answers what cannot be with 13 or 14.
+# CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/assert.cyr"
+include "lib/dynlib.cyr"
+include "lib/fdlopen.cyr"
+include "fuzz/fz_driver.cyr"
+include "tests/fixtures/elf_library.cyr"
+
+var _ef_b[EL_SIZE];
+var _ef_path = 0;                     # the scratch file, one for each case in turn
+
+# A value for a field that holds `was`.
+fn _ef_value(was): i64 {
+    var k = fz_below(6);
+    if (k == 0) { return was + fz_below(65) - 32; }
+    if (k == 1) { return fz_below(EL_SPAN + 64); }
+    if (k == 2) { return EL_SIZE + fz_below(65) - 32; }
+    if (k == 3) { return EL_SPAN + fz_below(65) - 32; }
+    if (k == 4) { return (fz_rand() << 49) ^ (fz_rand() << 34) ^ (fz_rand() << 17) ^ fz_rand(); }
+    var edges: i64[12];
+    edges[0] = 0;
+    edges[1] = 1;
+    edges[2] = 0 - 1;
+    edges[3] = 0 - 4096;
+    edges[4] = 4096;
+    edges[5] = 0x7FFFFFFF;
+    edges[6] = 0xFFFFFFFF;
+    edges[7] = 1 << 40;
+    edges[8] = 1 << 62;
+    edges[9] = 0x7FFFFFFFFFFFFFFF;
+    edges[10] = 1 << 63;
+    edges[11] = 0x7FFFFFFFFFFFF000;
+    return edges[fz_below(12)];
+}
+
+fn _ef_set(at, width): i64 {
+    var p = &_ef_b + at;
+    if (width == 2) { return store16(p, _ef_value(load16(p))); }
+    if (width == 4) { return store32(p, _ef_value(load32(p))); }
+    return store64(p, _ef_value(load64(p)));
+}
+
+# Change one field.
+fn _ef_damage(): i64 {
+    var k = fz_below(8);
+    if (k == 0) {                                      # the ELF header: e_type .. e_phnum
+        var f = fz_below(6);
+        if (f == 0) { return _ef_set(32, 8); }
+        if (f == 1) { return _ef_set(24, 8); }
+        if (f == 2) { return _ef_set(16, 2); }
+        if (f == 3) { return _ef_set(18, 2); }
+        if (f == 4) { return _ef_set(54, 2); }
+        return _ef_set(56, 2);
+    }
+    if (k <= 2) {                                      # a program header
+        var ph = EL_PH + fz_below(EL_PH_COUNT) * 56;
+        var f = fz_below(8);
+        if (f < 2) { return _ef_set(ph + f * 4, 4); }
+        return _ef_set(ph + (f - 1) * 8, 8);
+    }
+    if (k <= 4) {                                      # a dynamic entry, its value or its tag
+        var e = EL_DYN + fz_below(EL_DYN_SIZE / 16) * 16;
+        if (fz_one_in(6) == 0) { return _ef_set(e + 8, 8); }
+        var other = EL_DYN + fz_below(EL_DYN_SIZE / 16) * 16;
+        return store64(&_ef_b + e, load64(&_ef_b + other));
+    }
+    if (k == 5) {                                      # a relocation, of either table, or the packed one
+        var r = EL_RELA + fz_below(5) * 24;
+        var f = fz_below(5);
+        if (f == 0) { return _ef_set(r, 8); }
+        if (f == 1) { return store32(&_ef_b + r + 8, fz_below(38)); }
+        if (f == 2) { return _ef_set(r + 12, 4); }
+        if (f == 3) { return _ef_set(r + 16, 8); }
+        return _ef_set(EL_RELR, 8);
+    }
+    if (k == 6) {                                      # the hash table
+        var f = fz_below(9);
+        if (f == 8) { return _ef_set(EL_HASH + 16, 8); }
+        if (f < 4) { return _ef_set(EL_HASH + f * 4, 4); }
+        return _ef_set(EL_HASH + 24 + (f - 4) * 4, 4);
+    }
+    var y = EL_SYMS + 24 + fz_below(5) * 24;           # a symbol: its name, type and section, or value
+    var f = fz_below(3);
+    if (f == 2) { return _ef_set(y + 8, 8); }
+    return _ef_set(y + f * 4, 4);
+}
+
+# The pages this process has mapped, or 0 where that is not to be read.
+fn _ef_pages(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    var b[64];
+    var fd = file_open("/proc/self/statm", O_RDONLY, 0);
+    if (fd < 0) { return 0; }
+    memset(&b, 0, 64);
+    file_read(fd, &b, 63);
+    file_close(fd);
+    return atoi(&b);
+    #else
+    return 0;
+    #endif
+}
+
+# Look `name` up: an answer is an address of the library.
+fn _ef_ask(h, name): i64 {
+    var a = dynlib_sym(h, name) - load64(h);
+    if (a != 0 - load64(h) && (a < 0 || a > load64(h + 8))) { sys_exit(13); }
+    return 0;
+}
+
+fn _ef_case(k): i64 {
+    el_build(&_ef_b);
+    var n = 1 + fz_below(4);
+    while (n > 0) { _ef_damage(); n = n - 1; }
+    var size = EL_SIZE;
+    if (fz_one_in(8) == 1) { size = fz_below(EL_SIZE); }
+
+    fz_mix(_dynlib_headers_ok(fz_edge(fz_arena(), &_ef_b, size), size));
+
+    if (el_write(_ef_path, &_ef_b, size) == 0) { sys_exit(10); }
+    var before = _ef_pages();
+    var h = dynlib_open(_ef_path);
+    fz_mix(h != 0);
+    if (h != 0) {
+        _ef_ask(h, "answer");
+        _ef_ask(h, "word");
+        _ef_ask(h, "own");
+        _ef_ask(h, "nothing");
+        var name = dynlib_unresolved_name(h);
+        if (dynlib_unresolved(h) < 0 || (name != 0 && dynlib_unresolved(h) == 0)) { sys_exit(14); }
+        if (name != 0) { strlen(name); }
+        dynlib_close(h);
+    }
+    if (_dynlib_find_loaded(_ef_path) != 0) { sys_exit(11); }
+    var info[64];
+    var rc = _fdlopen_mmap_elf(_ef_path, &info);
+    fz_mix(rc);
+    if (rc == 0) {
+        fz_mix(load64(&info + 8) - load64(&info));
+        _fdlopen_unmap_elf(&info);
+    }
+    if (_ef_pages() != before) { sys_exit(12); }
+    return 0;
+}
+
+# Write the good library to a file of this process's own, in $TMPDIR, else /tmp, else (Windows) here: 1, or 0.
+fn _ef_first_file(): i64 {
+    var name = test_scratch("fz_elf");
+    var dir = getenv("TMPDIR");
+    if (dir == 0) { dir = "/tmp"; } elif (load8(dir) != 47) { dir = "/tmp"; }
+    var n = strlen(dir);
+    _ef_path = alloc(n + strlen(name) + 2);
+    if (_ef_path == 0) { return 0; }
+    memcpy(_ef_path, dir, n);
+    store8(_ef_path + n, 47);
+    memcpy(_ef_path + n + 1, name, strlen(name) + 1);
+    if (el_write(_ef_path, &_ef_b, EL_SIZE) == 1) { return 1; }
+    _ef_path = name;
+    return el_write(_ef_path, &_ef_b, EL_SIZE);
+}
+
+fn main(): i64 {
+    alloc_init();
+    # The undamaged library first: both loaders take it (where they serve), so the cases start from a whole one.
+    el_build(&_ef_b);
+    if (_dynlib_headers_ok(fz_edge(fz_arena(), &_ef_b, EL_SIZE), EL_SIZE) != 1) { syscall(60, 20); }
+    if (_ef_first_file() == 0) { syscall(60, 21); }
+    var h = dynlib_open(_ef_path);
+    var info[64];
+    var rc = _fdlopen_mmap_elf(_ef_path, &info);
+    var served = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_X86
+    served = 1;
+    #endif
+    #endif
+    if ((h != 0) != served || (rc == 0) != served) { syscall(60, 22); }
+    if (h != 0) {
+        if (dynlib_sym(h, "answer") == 0 || dynlib_unresolved(h) != 1) { syscall(60, 23); }
+        dynlib_close(h);
+        _fdlopen_unmap_elf(&info);
+    }
+    var bad = fz_run("elf load fuzz", 40000, &_ef_case);
+    xunlink(_ef_path);
+    return bad;
+}
+
+var _ec = main();
+syscall(60, _ec);
