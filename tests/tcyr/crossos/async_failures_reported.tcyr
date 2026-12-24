@@ -5,6 +5,7 @@
 #   async_connect   (Linux) an address the kernel refuses at once gave a socket, "connected"
 #   a refused wait  (Linux) when epoll would not watch an fd, the task that asked was done, with the result 0: "end of
 #                   file" for a file's recv, stdin for an accept, exit 0 for a failed program, "too late" for a deadline
+#   one event       (Linux) wakes every task that waits on the fd, and the second one's accept or read held the thread
 #
 # HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
 # answer: such a defect is a failed row, not a test that hangs.
@@ -267,6 +268,129 @@ fn test_connect(): i64 {
     async_run(rt);
     return 0;
 }
+
+# One BPF instruction: struct sock_filter { u16 code; u8 jt; u8 jf; u32 k; }.
+fn _fr_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# From here the call `nr` (the kernel's own number) answers -EAGAIN and does nothing. 0, or -errno: qemu-user has no
+# seccomp.
+fn _fr_eagain(nr): i64 {
+    var prog: i64[4];
+    _fr_ins(&prog, 0, 0x20, 0, 0, 0);                       # ld [0]      nr
+    _fr_ins(&prog, 1, 0x15, 0, 1, nr);                      # jne -> allow
+    _fr_ins(&prog, 2, 0x06, 0, 0, 0x0005000B);              # ERRNO | EAGAIN
+    _fr_ins(&prog, 3, 0x06, 0, 0, 0x7FFF0000);              # ALLOW
+    var fprog: i64[2];
+    fprog[0] = 4;
+    fprog[1] = &prog;
+    var r = sys_prctl(38, 1, 0, 0, 0);                      # PR_SET_NO_NEW_PRIVS
+    if (r < 0) { return r; }
+    return sys_seccomp(1, 0, &fprog);                       # SECCOMP_SET_MODE_FILTER
+}
+
+# A client of the listener on _fr_port: its fd, or -1.
+fn _fr_client(): i64 {
+    var ct, c = tcp_socket();
+    var kt, kv = sock_connect(c, INADDR_LOOPBACK(), _fr_port);
+    if (is_err_result(ct) == 1 || is_err_result(kt) == 1) { return 0 - 1; }
+    return c;
+}
+
+# Of two tasks that wait on one fd, whose first event is there: 1 when one of them is done with it (its result at
+# least `least`) while the other waits, and is done in its turn when the second event has come. 2: neither was done.
+# 3, 6: the first's, the second's result. 4: the second did not wait. 5: it was not woken.
+var _fr_pair: i64[2];
+fn _fr_first_of_two(rt, least): i64 {
+    var i = async_select(rt, &_fr_pair, 2);
+    if (i < 0) { return 2; }
+    if (task_join(rt, _fr_pair[i]) < least) { return 3; }
+    if (load64(_fr_pair[1 - i] + 16) == TASK_DONE) { return 4; }
+    return 1 + 256 * i;
+}
+fn _fr_second_of_two(rt, first, least): i64 {
+    var h = _fr_pair[1 - first / 256];
+    if (async_with_timeout(rt, h, 5000) != 1) { return 5; }
+    if (task_join(rt, h) < least) { return 6; }
+    return 1;
+}
+
+fn _fr_two_accepts(): i64 {
+    var l = _fr_listen();
+    var rt = async_new();
+    _fr_pair[0] = async_accept(rt, l);
+    _fr_pair[1] = async_accept(rt, l);
+    if (_fr_client() < 0) { return 9; }
+    var first = _fr_first_of_two(rt, 0);
+    if (first % 256 != 1) { return first; }
+    if (_fr_client() < 0) { return 9; }
+    return _fr_second_of_two(rt, first, 0);
+}
+
+fn _fr_two_recvs(): i64 {
+    var sv[8];
+    if (sys_socketpair(1, 1, 0, &sv) != 0) { return 9; }    # AF_UNIX, SOCK_STREAM
+    var b[16];
+    var rt = async_new();
+    _fr_pair[0] = async_recv(rt, load32(&sv), &b, 8);
+    _fr_pair[1] = async_recv(rt, load32(&sv), &b, 8);
+    sys_write(load32(&sv + 4), "x", 1);
+    var first = _fr_first_of_two(rt, 1);
+    if (first % 256 != 1) { return first; }
+    sys_write(load32(&sv + 4), "y", 1);
+    return _fr_second_of_two(rt, first, 1);
+}
+
+# An fd that is ready, and a call on it that answers -EAGAIN: another process was faster. 1: the task waits on. 2: it is
+# done. 7: no seccomp here.
+fn _fr_eagain_waits(recv): i64 {
+    var l = _fr_listen();
+    var c = _fr_client();
+    if (c < 0) { return 9; }
+    var b[16];
+    var rt = async_new();
+    var h = 0;
+    var nr = 0;
+    if (recv == 1) {
+        var at, a = sock_accept(l);
+        sys_write(c, "x", 1);
+        h = async_recv(rt, a, &b, 8);
+        nr = 63;                                            # read, as aarch64 and riscv64 have it
+        #ifdef CYRIUS_ARCH_X86
+        nr = 0;
+        #endif
+    } else {
+        h = async_accept(rt, l);
+        nr = 202;                                           # accept
+        #ifdef CYRIUS_ARCH_X86
+        nr = 43;
+        #endif
+    }
+    if (_fr_eagain(nr) != 0) { return 7; }
+    return 1 + async_with_timeout(rt, h, 200);
+}
+fn _fr_accept_eagain(): i64 { return _fr_eagain_waits(0); }
+fn _fr_recv_eagain(): i64 { return _fr_eagain_waits(1); }
+
+fn test_two(): i64 {
+    test_group("two tasks wait on one fd: the event is one task's, and the other waits on");
+    assert_eq(_fr_child(&_fr_two_accepts), 1, "two async_accepts, one client, then another (-1: the thread was held)");
+    assert_eq(_fr_child(&_fr_two_recvs), 1, "two async_recvs, one byte, then another (-1: the thread was held)");
+    var e = _fr_child(&_fr_accept_eagain);
+    if (e == 7) {
+        # Only -ENOSYS from seccomp() comes here. Every real Linux host has seccomp and runs the rows.
+        assert_skip("an accept or a read that is -EAGAIN: seccomp() is -ENOSYS here (qemu-user)");
+        return 0;
+    }
+    assert_eq(e, 1, "an accept that is -EAGAIN after all: the task waits on");
+    assert_eq(_fr_child(&_fr_recv_eagain), 1, "a read that is -EAGAIN after all: the task waits on");
+    return 0;
+}
 #endif
 
 fn main(): i64 {
@@ -280,6 +404,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     test_refused();
     test_connect();
+    test_two();
     #endif
     return assert_summary();
 }
