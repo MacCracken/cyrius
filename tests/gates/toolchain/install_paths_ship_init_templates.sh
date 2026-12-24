@@ -30,7 +30,8 @@
 #   6  (6.8.2) install.sh ends by listing what it installed: after axis 1's archive and after axis 3's
 #      source install every program of the slot's bin/ has its line, a cross compiler marked so. The
 #      list was read from ./cyrius.cyml, which is in neither place, and was empty. On a terminal (bash,
-#      whose echo does not read escapes, under `script`) no line shows a raw `\033`
+#      whose echo does not read escapes, under `script`) no line shows a raw `\033`. And over an arm64
+#      macOS archive (a stub uname): cycc_aarch64, that machine's cycc under a second name, has no mark
 # "Equal" is `diff -r` against programs/cyrius-init-templates, whose file count is floored so an
 # empty tree cannot read green.
 #
@@ -42,6 +43,7 @@
 # exit 1 "cycc not found"). Each mutant reddens its own axis alone.
 # mutant: list_from_manifest scripts/install.sh - "for bin in \"$CYRIUS_HOME/versions/$VERSION/bin\"/*; do\n    if [ -f \"$bin\" ] && [ -x \"$bin\" ]; then" => "for bin in $(_parse_release_array bins); do\n    if true; then" -> "axis 6 (archive)"
 # mutant: cross_unmarked scripts/install.sh - "cycc_*|cycc-native-*)" => "none)" -> "axis 6 (archive)"
+# mutant: native_marked scripts/install.sh - "\"cycc_$ARCH\"|\"cycc-native-$ARCH\") ;;" => "none) ;;" -> "axis 6 (arm64 macOS)"
 # mutant: raw_escape scripts/install.sh - "printf \"    ${DIM}# create a new project:${RESET}\\n\"" => "echo \"    ${DIM}# create a new project:${RESET}\"" -> "axis 6 (terminal)"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -99,13 +101,14 @@ shipped() {
     return 0
 }
 
-# listed <label> <home> — axis 6: the installer's closing list names every program of the slot's bin/
+# listed <label> <home> [<arch>] — axis 6: the installer's closing list names every program of the slot's bin/
 listed() {
+    _la=${3:-$ARCH}
     _miss=""; _n=0
     for _f in "$2/store/versions/9.9.9/bin"/*; do
         [ -f "$_f" ] && [ -x "$_f" ] || continue
         _b=${_f##*/}; _n=$((_n + 1)); _x=""
-        case "$_b" in cycc_*|cycc-native-*) _x=" (cross-compiler)" ;; esac
+        case "$_b" in "cycc_$_la"|"cycc-native-$_la") ;; cycc_*|cycc-native-*) _x=" (cross-compiler)" ;; esac
         grep -qxF "    + $_b$_x" "$W/out" || _miss="$_miss $_b$_x"
     done
     [ "$_n" -ge 1 ] && [ -z "$_miss" ] && { echo "  ok axis 6 ($1): the closing list names the $_n installed program(s)"; return 0; }
@@ -124,6 +127,15 @@ cp -R "$TPL" "$S1/programs/"
 inst "$W/t1/cwd" "$W/h1" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" sh "$ROOT/scripts/install.sh"
 shipped "axis 1 (tarball path)" "$W/h1" && echo "  ok axis 1: the tarball path ships the templates ($NT files) to versions/<v>/programs"
 listed archive "$W/h1"
+# an arm64 macOS archive, installed under a stub uname: cycc and cycc_aarch64 are one file (scripts/build-macos-arm64-tarball.sh)
+mkdir -p "$W/unamebin" "$W/t1/arm"
+printf '#!/bin/sh\ncase "${1:-}" in -m) echo arm64 ;; *) echo Darwin ;; esac\n' > "$W/unamebin/uname"; chmod +x "$W/unamebin/uname"
+cp -R "$S1" "$W/t1/arm/cyrius-9.9.9-aarch64-macos"
+rm -f "$W/t1/arm/cyrius-9.9.9-aarch64-macos/bin/cycc_riscv64"
+for b in cycc_aarch64 cycc_cx; do cp "$S1/bin/cycc" "$W/t1/arm/cyrius-9.9.9-aarch64-macos/bin/$b"; done
+( cd "$W/t1/arm" && tar czf "$W/t1/arm.tar.gz" cyrius-9.9.9-aarch64-macos ) || { echo "FAIL: $NAME — cannot build the arm64 macOS tarball"; exit 1; }
+XPATH="$W/unamebin" inst "$W/t1/cwd" "$W/h7" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/arm.tar.gz" sh "$ROOT/scripts/install.sh"
+listed "arm64 macOS" "$W/h7" aarch64
 if command -v script > /dev/null 2>&1 && command -v bash > /dev/null 2>&1 && [ "$OSS" = linux ]; then
     inst "$W/t1/cwd" "$W/h6" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" TERM=xterm \
         script -qec "bash '$ROOT/scripts/install.sh'" /dev/null

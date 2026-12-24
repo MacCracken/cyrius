@@ -1404,14 +1404,17 @@ fi
 printf "\n${BOLD}Cyrius ${VERSION} installed successfully!${RESET}\n\n"
 
 # What was installed, read from the slot. The lists of cyrius.cyml cannot say it here: an archive has no
-# cyrius.cyml and a source install has left its clone, so a list read from it was empty. CHANGELOG [6.8.2]
+# cyrius.cyml and a source install has left its clone, so a list read from it was empty. A compiler named for THIS
+# machine is no cross-compiler: Apple Silicon's cycc_aarch64 is its cycc under a second name. CHANGELOG [6.8.2]
 echo "  Toolchain:"
 for bin in "$CYRIUS_HOME/versions/$VERSION/bin"/*; do
     if [ -f "$bin" ] && [ -x "$bin" ]; then
+        _kind=""
         case "${bin##*/}" in
-            cycc_*|cycc-native-*) printf "    ${GREEN}+${RESET} %s (cross-compiler)\n" "${bin##*/}" ;;
-            *) printf "    ${GREEN}+${RESET} %s\n" "${bin##*/}" ;;
+            "cycc_$ARCH"|"cycc-native-$ARCH") ;;
+            cycc_*|cycc-native-*) _kind=" (cross-compiler)" ;;
         esac
+        printf "    ${GREEN}+${RESET} %s\n" "${bin##*/}$_kind"
     fi
 done
 echo ""
