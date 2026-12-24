@@ -876,9 +876,9 @@ Deadlines (6.7.18, CYRIUS-2026-0049): `HTTP_IDLE_TIMEOUT_MS` (default 5000) boun
 connect, the request's send, each read for the next bytes — and `HTTP_TIMEOUT_MS` (default 30000)
 the whole call, the host's name lookup included (6.7.22; it started after the lookup). Running out of
 either is a failure (`HTTP_ERROR` / `Err(HttpNetErr)`), never a
-truncated response returned as complete; 0 turns that bound off. Both are module vars, read once
-per call: lower them before fetching untrusted URLs. A status line whose code is not three digits
-reads as status 0 (6.7.18).
+truncated response returned as complete; 0 turns that bound off. A signal the program catches
+extends neither (6.8.3). Both are module vars, read once per call: lower them before fetching
+untrusted URLs. A status line whose code is not three digits reads as status 0 (6.7.18).
 
 Note: `http_get` shipped with a long-standing latent bug
 (treated net.cyr Result heap pointers as raw int fds) that was

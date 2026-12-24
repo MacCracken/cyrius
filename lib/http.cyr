@@ -231,9 +231,10 @@ fn _http_wait_ms(dl): i64 {
 # cannot be made (cx and an agnos kernel before 1.57.18 have none: -38; no memory or no epoll instance
 # for it: -12) the socket's own timeout bounds the next call instead, and this answers true.
 # ⛔ Every failed wait, not -38 alone: after a -12 the read was bounded by nothing. CHANGELOG [6.7.22]
+# ⛔ A wait that a signal interrupts goes on for what is left of `ms` (_net_wait_ms). It started over with the whole
+# `ms`, so under a signal that repeats faster (an interval timer) neither deadline ended the call. CHANGELOG [6.8.3]
 fn _http_wait(fd, want_write, ms): bool {
-    var r = fd_wait_ready(fd, want_write, ms);
-    while (r == 0 - 4) { r = fd_wait_ready(fd, want_write, ms); }   # EINTR: wait again
+    var r = _net_wait_ms(fd, want_write, ms);
     if (r == 0) { return false; }
     if (r < 0) {
         if (want_write == 0) { sock_set_recv_timeout(fd, ms / 1000, (ms % 1000) * 1000); }
