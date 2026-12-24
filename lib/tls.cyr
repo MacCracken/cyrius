@@ -379,10 +379,11 @@ fn _tls_init(): i64 {
 # _tls_init's body: load libssl through fdlopen and resolve its symbols; sets _tls_ok = 1 on
 # success. Runs once, under _tls_init's claim. Returns 0.
 fn _tls_init_resolve(): i64 {
-    # fdlopen requires ~/.cyrius/dlopen-helper (built by install.sh
-    # at toolchain install time). If the helper isn't present, TLS
-    # is unavailable; callers see tls_available()==0 and fall back
-    # to plain HTTP or error out.
+    # fdlopen requires ~/.cyrius/dlopen-helper, which install.sh builds
+    # in a cyrius checkout only (an install from a release says how to
+    # build it: lib/fdlopen.cyr, ERROR CODES). If the helper isn't
+    # present, TLS is unavailable; callers see tls_available()==0 and
+    # fall back to plain HTTP or error out.
     # ⛔ A setuid / setgid (AT_SECURE) process never takes the invoker's $HOME copy: fdlopen
     # resolves only the root-owned, verified /usr/lib/cyrius/dlopen-helper there, else
     # tls_available()==0 (fail closed). Any program may ask for the same with

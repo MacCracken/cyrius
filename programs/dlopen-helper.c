@@ -1,7 +1,7 @@
 /*
  * dlopen-helper.c — foreign-dlopen bridge for lib/fdlopen.cyr
  *
- * Compiled at install time by scripts/install.sh into
+ * Compiled by scripts/install.sh, in a cyrius checkout, into
  * ~/.cyrius/dlopen-helper. Linked against the host glibc so ld.so
  * brings up the full libc state normally when our static cyrius
  * binary mmap's this helper + ld-linux.so.2 and jumps to ld.so's

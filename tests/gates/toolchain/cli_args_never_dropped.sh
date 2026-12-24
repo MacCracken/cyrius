@@ -96,7 +96,8 @@
 #   M19 drop `build` from AXIS2_VERBS — the census catches the unprobed verb 1 fail
 #   M20 one tool lookup back to a bare make_path(_tools_dir, …)             1 fail
 #   M21 drop cyrdoc's 255 clamp (300 undocumented exits 44)                 2 fails
-#   M22 hand a .cyx's arguments to cxvm instead of refusing them            2 fails
+#   M22 retired in 6.8.2: a .cyx takes its arguments, so handing them to cxvm is the fix, no defect. A CLI that
+#       drops them is the mutant cli_drops_args of tests/gates/toolchain/cx_guest_command_line.sh
 #   M23 cmd_doc drops --check in BOTH positions (equivalence stays green)   4 fails
 #   M24 check ignores --with-deps in both positions                         2 fails
 #   M25 build-windows-tarball.sh stops shipping cyaudit                     1 fail
