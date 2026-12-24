@@ -327,7 +327,7 @@ fn _ed_protection(): i64 {
     _ed_put(5, _ed_allowed(at + EL_DATA_AT + EL_ZEROS));
     _ed_put(6, load64(at + EL_CODE_AT + 32) == at + EL_WORD_AT);
     var n = 0;
-    for (var i = 0; i < EL_ZEROS; i += 1) { if (load8(at + EL_ZEROS_AT + i) != 0) { n = n + 1; } }
+    for (var i = 0 - 16; i < EL_ZEROS; i += 1) { if (load8(at + EL_ZEROS_AT + i) != 0) { n = n + 1; } }
     _ed_put(7, n);
     return 0;
 }
@@ -372,6 +372,9 @@ fn _ed_protection_rows(): i64 {
     _ed_poke(EL_PH_CODE + 32, 8, 48);                 # the code's segment holds a word at +32 too
     _ed_poke(EL_PH_CODE + 40, 8, 48);
     _ed_poke(EL_RELA, 8, EL_CODE_AT + 32);            # which a relocation fills
+    # The data ends 16 bytes sooner, and the file does not: they are in the page, and must be zeros
+    _ed_poke(EL_PH_DATA + 32, 8, EL_SIZE - EL_DATA - 16);
+    _ed_poke(EL_SIZE - 16, 8, 0 - 1);
     _ed_save(EL_SIZE);
     assert_eq(_ed_run(&_ed_protection), 0, "W the library opens");
     assert_eq(_ed_got(1), 0, "W no page of the process is both written to and run");

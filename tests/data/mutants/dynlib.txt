@@ -25,6 +25,7 @@ dynlib_offset_negative lib/dynlib.cyr _dynlib_headers_ok "(off < 0 || off > size
 dynlib_phoff_signed lib/dynlib.cyr _dynlib_headers_ok "phoff < EHDR_SIZE || " => "" -> platform/elf_load_damaged.tcyr "D e_phoff is negative"
 dynlib_vaddr_wraps lib/dynlib.cyr _dynlib_headers_ok " || va > _DYNLIB_LAST - msz" => "" -> platform/elf_load_damaged.tcyr "D a segment ends past the last address"
 dynlib_map_result_dropped lib/dynlib.cyr _dynlib_map_segment "(ph) - before) < 0) { return 0; }" => "(ph) - before) < 0) { }" -> platform/elf_load_damaged.tcyr "S dynlib_open answers 0 for that too"
+dynlib_rest_of_the_page lib/dynlib.cyr _dynlib_map_segment "    if (_phdr_memsz(ph) > fsz) { memset(at + fsz, 0, pages - before - fsz); }\n" => "" -> platform/elf_load_damaged.tcyr "W all of which are zeros"
 dynlib_dynamic_section_outside lib/dynlib.cyr _dynlib_read_tables "    if (_dynlib_in_span(h, bias + sect, sect_size) == 0) { return 0; }\n" => "" -> platform/elf_load_damaged.tcyr "D the dynamic section is outside the library"
 dynlib_strings_with_no_end lib/dynlib.cyr _dynlib_text " || load8(_dynlib_dynstr(h) + last) != 0" => "" -> platform/elf_load_damaged.tcyr "D the string table's last byte is no NUL"
 dynlib_strings_written_over lib/dynlib.cyr _dynlib_text "load8(_dynlib_dynstr(h) + last) != 0" => "(_dynlib_first == 0 && load8(_dynlib_dynstr(h) + last) != 0)" -> platform/elf_load_damaged.tcyr "K   what `answer` answers (0: not found)"
