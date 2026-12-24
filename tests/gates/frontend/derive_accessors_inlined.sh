@@ -47,7 +47,9 @@
 # 6.8.0: a struct operator in the body runs its fn, which may store before a later read (`_ila_sop`). CHANGELOG [6.8.0]
 # mutant: body_operator_no_store src/frontend/parse/fn/inline.cyr _ila_body "if (so == 3) { seen = 1; eff = 1; }" => "" -> "a struct operator in the body writes the argument's global: the value passed"
 # mutant: expression_reread src/frontend/parse/fn/inline.cyr _ila_atom "if (e != b + 1) { return 0; }" => "if (e != b + 1) { return 1; }" -> "axis4 x86_64 read_twice"
-# mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "" -> "axis1: probe gave"
+# The compiler's own accessors are `#inline` since 6.8.2 and it derives none, so this defect is confined to a program that
+# derives accessors (`_pp_inl_n`): applied to every program it breaks stage1, and axis 1 fails before it has an answer.
+# mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "if (_pp_inl_n == 0) { _ila_names(S, r, 0); }" -> "axis1: probe gave"
 # mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_body "if (tail == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
 # mutant: tail_call_kept src/frontend/parse/fn/ret.cyr _tc_must_divert "if (_tc_inl_divert(S, cfi, ti_after) == 1) { return 1; }" => "" -> "axis4 x86_64 return_get"
 # mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi);" => "return 1;" -> "axis5 inline_keeps_tail_calls"
