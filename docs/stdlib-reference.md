@@ -889,7 +889,7 @@ so a PE build that links the file warns at nothing (6.7.20).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open |
+| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open. A damaged or cut file is 0 (6.8.3: it ended the program) |
 | `dynlib_open_r` | `dynlib_open_r(path) → Result<handle, DynlibError>` | Result variant (v5.8.31) — distinguishes `DynlibNotFound` (open failed) from `DynlibBadElf` (open ok, parse failed) |
 | `dynlib_sym` | `dynlib_sym(handle, name) → addr/0` | Symbol lookup (GNU hash if available, else linear scan) |
 | `dynlib_sym_r` | `dynlib_sym_r(handle, name) → Result<addr, DynlibError>` | Result variant; null handle → `Err(DynlibNotFound)`, missing symbol → `Err(DynlibSymMissing)` |
@@ -900,6 +900,11 @@ the empty environment `dynlib_bootstrap_environ` gives libc outlive `alloc_reset
 library's thread-local variables (libc's `errno` among them) live in that block, whichever came first, and `dynlib_sym` answers
 the calling thread's copy of one, or 0 in a thread without a block (6.8.1: they were all one word, the block's own address).
 The list of loaded libraries has no lock: open and close from one thread at a time.
+
+Since 6.8.3 the file is checked before it is used. `dynlib_open` answers 0, and leaves nothing mapped, when a program header
+names more than the file or the segment has, when a table of the dynamic section is not all inside the library, or when the
+kernel refuses a map. A single bad symbol, hash link or relocation is skipped, and a symbol whose value is
+outside the library is not found.
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 
@@ -2435,6 +2440,8 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 ### fdlopen.cyr
 
 Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: syscalls, alloc, string, mmap, dynlib, fnptr, io.
+
+The helper and `ld-linux-x86-64.so.2` are checked before they run (6.8.3): `fdlopen_init_full` answers -4 (`FDL_ERR_ELF_PARSE`) for a helper that is damaged, cut short or another machine's, -3 (`FDL_ERR_MMAP_FAILED`) when the kernel refuses a map or a protection, and gives back what it had mapped.
 
 It needs a small C program, `~/.cyrius/dlopen-helper`, and so does the libssl backend of `tls.cyr`. No release archive has it or its source: `install.sh` says so (6.8.2), and the helper is built in a cyrius checkout with `cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl` (`install.sh --refresh-only` there builds it too). Without it `fdlopen_helper_available` answers 0 and the inits -1 (`FDL_ERR_HELPER_MISSING`).
 

@@ -48,7 +48,7 @@ enum DynlibError {
 #
 # DynLib struct layout (a private mapping of its own):
 #   +0:  base            — mmap'd base address
-#   +8:  size            — mmap'd total span
+#   +8:  size            — mmap'd total span: the segments and any gap between them (which reads as zeros)
 #   +16: dynsym          — pointer to .dynsym section
 #   +24: dynstr          — pointer to .dynstr section
 #   +32: nsyms           — number of symbols in .dynsym
@@ -205,6 +205,52 @@ fn _dynlib_gnuhash(h)  { return load64(h + 48); }
 fn _dynlib_strsz(h)    { return load64(h + 56); }
 
 # ================================================================
+# What a library's file may name
+# ================================================================
+# 6.8.3 — NOTHING THE FILE SAYS IS USED BEFORE IT IS COMPARED WITH WHAT IS THERE. The program headers are
+# compared with the file (_dynlib_headers_ok, before anything is mapped), every table with the library's
+# mapping when it is opened (_dynlib_read_tables: one that is not all inside refuses the open), and every
+# symbol, name, hash link and relocated word where it is used (a bad one is skipped). A damaged library
+# ended the program with SIGSEGV or SIGBUS in dynlib_open. The mapping has no hole: it is reserved to be
+# read and written, so "inside it" is all a reader has to know. CHANGELOG [6.8.3]
+
+# 1 when the `n` bytes at address `p` are all in library `h`'s mapping.
+fn _dynlib_in_span(h, p, n): i64 {
+    var base = _dynlib_base(h);
+    var size = _dynlib_size(h);
+    return n >= 0 && n <= size && p >= base && p - base <= size - n;
+}
+
+# 1 when the table a dynamic section puts at `at`, `size` bytes, is in library `h`'s mapping, or it has none.
+fn _dynlib_table_ok(h, at, size): i64 {
+    return at == 0 || size == 0 || _dynlib_in_span(h, _dynlib_bias(h) + at, size) == 1;
+}
+
+# Entry `i` of library `h`'s .dynsym, or 0 when it is not in the mapping. (Nothing in a library says how many
+# entries the table has.)
+fn _dynlib_symbol(h, i): i64 {
+    var sym = _dynlib_dynsym(h) + i * SYM_SIZE;
+    if (_dynlib_in_span(h, sym, SYM_SIZE) == 0) { return 0; }
+    return sym;
+}
+
+# The text at `off` in library `h`'s .dynstr, or 0 when it is outside the table, or the table's last byte is no
+# NUL (the open refuses such a table, but a relocation may have written over it since).
+fn _dynlib_text(h, off): i64 {
+    var last = _dynlib_strsz(h) - 1;
+    if (off < 0 || off > last || load8(_dynlib_dynstr(h) + last) != 0) { return 0; }
+    return _dynlib_dynstr(h) + off;
+}
+
+# 1 when the GNU hash table's header, its bloom words and its buckets are in library `h`'s mapping. Its two
+# counts are 32 bits each.
+fn _dynlib_hash_ok(h): i64 {
+    var t = _dynlib_gnuhash(h);
+    if (_dynlib_in_span(h, t, 16) == 0) { return 0; }
+    return _dynlib_in_span(h, t, 16 + load32(t + 8) * 8 + load32(t) * 4);
+}
+
+# ================================================================
 # ELF64 header field readers (from mmap'd base)
 # ================================================================
 
@@ -251,6 +297,52 @@ fn _phdr_memsz(p) : i64 { return load64(p + 40); }
 # p_align at +48 (u64)
 fn _phdr_align(p) : i64 { return load64(p + 48); }
 
+# The last address a segment may end at: rounded up to a page it is still a positive i64.
+const _DYNLIB_LAST = 0x7FFFFFFFFFFFF000;
+
+# Give the pages of segment `ph`, its addresses counted from `bias`, the protection the file asks for: 1, or 0
+# when the kernel refuses. The bits are not the same: p_flags has 4 for read and 1 for execute, PROT_READ is 1
+# and PROT_EXEC 4 (taken for each other, ld.so's own tables could not be read: 5.5.34). The pages can always be
+# read: x86 has none that are written to or run and not read, and ld.so reads its own tables. A header that
+# loads nothing is a 1. lib/fdlopen.cyr asks. CHANGELOG [6.8.3]
+fn _dynlib_protect(bias, ph): i64 {
+    if (_phdr_type(ph) != PT_LOAD || _phdr_memsz(ph) == 0) { return 1; }
+    var prot = PROT_READ;
+    var flags = load32(ph + 4);
+    if ((flags & 2) != 0) { prot = prot | PROT_WRITE; }
+    if ((flags & 1) != 0) { prot = prot | PROT_EXEC; }
+    var from = _phdr_vaddr(ph) & (0 - 4096);
+    var to = (_phdr_vaddr(ph) + _phdr_memsz(ph) + 4095) & (0 - 4096);
+    return cyr_mprotect(bias + from, to - from, prot) == 0;
+}
+
+# 1 when `img`, a file's `size` bytes, is an x86_64 ELF object whose program headers are in the file, and each
+# segment to load has its bytes there, no more of them than of memory, and an end that is an address. The
+# signs are tested first: every field is 64 bits, and a sum of two may be negative. Both loaders ask
+# (lib/fdlopen.cyr). CHANGELOG [6.8.3]
+fn _dynlib_headers_ok(img, size): i64 {
+    if (size < EHDR_SIZE || _elf_check_magic(img) == 0) { return 0; }
+    # v6.6.4: the belt to the arch decline's braces — the loaders apply x86_64's relocations and run its code,
+    # so an object for any other machine is refused even on an x86 host. CHANGELOG [6.6.4]
+    if (load16(img + 18) != 62) { return 0; }      # e_machine: EM_X86_64
+    var phoff = _elf_phoff(img);
+    var phnum = _elf_phnum(img);
+    var phentsz = _elf_phentsize(img);
+    if (phentsz < PHDR_SIZE || phoff < EHDR_SIZE || phoff > size - phnum * phentsz) { return 0; }
+    for (var i = 0; i < phnum; i = i + 1) {
+        var ph = img + phoff + i * phentsz;
+        if (_phdr_type(ph) != PT_LOAD) { continue; }
+        var va = _phdr_vaddr(ph);
+        var off = _phdr_offset(ph);
+        var fsz = _phdr_filesz(ph);
+        var msz = _phdr_memsz(ph);
+        if (va < 0 || fsz < 0 || fsz > msz || va > _DYNLIB_LAST - msz) { return 0; }
+        # A segment with no byte in the file (.bss alone) may name any place in it.
+        if (fsz > 0 && (off < 0 || off > size - fsz)) { return 0; }
+    }
+    return 1;
+}
+
 # ================================================================
 # Dynamic section parsing
 # ================================================================
@@ -262,15 +354,17 @@ fn _phdr_align(p) : i64 { return load64(p + 48); }
 #   +48: jmprel_vaddr    +56: jmprel_size    +64: init_vaddr
 #   +72: init_array_vaddr +80: init_array_size
 #   +88: relr_vaddr      +96: relr_size
+#   +104: the section's address   +112: its size (_dynlib_read_tables)
 # 6.8.1: it was a 160-byte heap block every open left behind, with room for 8 DT_NEEDED;
 # _dynlib_open_needed reads those from the section. CHANGELOG [6.8.1]
-const _DYNLIB_DINFO = 104;
+const _DYNLIB_DINFO = 120;
+const _DYNLIB_DINFO_SECT = 104;
 fn _parse_dynamic(result, base, dyn_offset, dyn_size): i64 {
     memset(result, 0, _DYNLIB_DINFO);
     var pos = base + dyn_offset;
     var end = pos + dyn_size;
 
-    while (pos < end) {
+    while (pos + DYN_SIZE <= end) {
         var d_tag = load64(pos);
         var d_val = load64(pos + 8);
 
@@ -329,8 +423,11 @@ fn _dynlib_sym_defined(sym): i64 {
 #   +16+bloom_size*8: buckets[nbuckets] (u32 each)
 #   after buckets: chains[] (u32 each, one per symbol starting from symoffset)
 
-# The .dynsym entry of the symbol `name` the library defines, or 0.
-fn _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, name): i64 {
+# The .dynsym entry of the symbol `name` that library `h` defines, or 0.
+fn _gnu_hash_lookup(h, name): i64 {
+    # Asked each time: the table is in the library's own memory, where a relocation may have written over it.
+    if (_dynlib_hash_ok(h) == 0) { return 0; }
+    var gnuhash     = _dynlib_gnuhash(h);
     var nbuckets    = load32(gnuhash);
     var symoffset   = load32(gnuhash + 4);
     var bloom_size  = load32(gnuhash + 8);
@@ -361,16 +458,17 @@ fn _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, name): i64 {
     while (max_iter > 0) {
         max_iter -= 1;
         if (sym_idx < symoffset) { return 0; }
-        var chain_val = load32(chains_base + (sym_idx - symoffset) * 4);
+        var link = chains_base + (sym_idx - symoffset) * 4;
+        if (_dynlib_in_span(h, link, 4) == 0) { return 0; }
+        var chain_val = load32(link);
 
         # Compare hash (ignoring bottom bit which marks chain end)
         if ((chain_val | 1) == h1_masked) {
             # Hash matches — verify string
-            var sym_entry = dynsym + sym_idx * SYM_SIZE;
-            var st_name_off = load32(sym_entry);  # st_name (u32 offset into dynstr)
-            if (strsz > 0 && st_name_off >= strsz) { return 0; }
-            var sym_name = dynstr + st_name_off;
-            if (streq(sym_name, name) == 1) {
+            var sym_entry = _dynlib_symbol(h, sym_idx);
+            if (sym_entry == 0) { return 0; }
+            var sym_name = _dynlib_text(h, load32(sym_entry));   # st_name (u32 offset into dynstr)
+            if (sym_name != 0 && streq(sym_name, name) == 1) {
                 if (_dynlib_sym_defined(sym_entry) == 1) { return sym_entry; }
                 return 0;
             }
@@ -388,18 +486,16 @@ fn _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, name): i64 {
 # Linear symbol search fallback (no GNU hash)
 # ================================================================
 
-fn _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, name): i64 {
+fn _linear_sym_lookup(h, name): i64 {
+    var nsyms = _dynlib_nsyms(h);
     # Skip symbol 0 (null entry)
     for (var i = 1; i < nsyms; i = i + 1) {
-        var sym = dynsym + i * SYM_SIZE;
-        var st_name_off = load32(sym);           # st_name (u32)
-        var st_info     = load8(sym + 4);        # st_info (u8)
+        var sym = _dynlib_symbol(h, i);
+        if (sym == 0) { return 0; }              # an estimated count: past the library's end
+        var st_info = load8(sym + 4);            # st_info (u8)
 
         # Skip undefined symbols
         if (_dynlib_sym_defined(sym) == 0) { continue; }
-
-        # Validate string table offset
-        if (strsz > 0 && st_name_off >= strsz) { continue; }
 
         # Check binding: must be GLOBAL or WEAK
         var binding = st_info >> 4;
@@ -408,8 +504,8 @@ fn _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, name): i64 {
         }
 
         # Compare name
-        var sym_name = dynstr + st_name_off;
-        if (streq(sym_name, name) == 1) { return sym; }
+        var sym_name = _dynlib_text(h, load32(sym));             # st_name (u32)
+        if (sym_name != 0 && streq(sym_name, name) == 1) { return sym; }
     }
     return 0;
 }
@@ -548,10 +644,8 @@ fn _dynlib_tls_round(least, vaddr, align): i64 {
 # With no room, or an alignment past a page, it keeps none and its relocations are skipped.
 fn _dynlib_tls_place(h, vaddr, align): i64 {
     var size = load64(h + _DYNLIB_TLS_SIZE);
-    var image = load64(h + _DYNLIB_TLS_IMAGE_SIZE);
     if (align < 1) { align = 1; }
     if (size <= 0 || size > _DYNLIB_TLS_ROOM || align > 4096) { return 0; }
-    if (image < 0 || image > size) { return 0; }
     var off = _dynlib_tls_round(size, vaddr, align);
     var module = 1;
     var l = _dynlib_first;
@@ -615,11 +709,11 @@ fn _dynlib_tls_reloc(h, rtype, rsym, addend, slot): i64 {
     var owner = h;
     var at = addend;
     if (rsym != 0) {
-        var sym = _dynlib_dynsym(h) + rsym * SYM_SIZE;
+        var sym = _dynlib_symbol(h, rsym);
+        if (sym == 0) { return 0; }
         if (load16(sym + 6) == 0) {
-            var name_off = load32(sym);
-            if (_dynlib_strsz(h) > 0 && name_off >= _dynlib_strsz(h)) { return 0; }
-            var name = _dynlib_dynstr(h) + name_off;
+            var name = _dynlib_text(h, load32(sym));
+            if (name == 0) { return 0; }
             sym = 0;
             owner = _dynlib_first;
             while (owner != 0) {
@@ -686,8 +780,7 @@ fn _dynlib_find_path(name, buf, bufsz): i64 {
 # `at` itself says nothing against the mapping's size: compared with it, no relocation of such a library
 # was applied, and the open still answered a handle. CHANGELOG [6.8.1]
 fn _dynlib_word_in_span(h, at): i64 {
-    var p = _dynlib_bias(h) + at;
-    return p >= _dynlib_base(h) && p - _dynlib_base(h) <= _dynlib_size(h) - 8;
+    return _dynlib_in_span(h, _dynlib_bias(h) + at, 8);
 }
 
 # Add the load bias to the word at `at` of library `h`.
@@ -731,14 +824,10 @@ fn _dynlib_process_relr(h, relr, relr_size): i64 {
 fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
     if (rela_addr == 0 || rela_size == 0) { return 0; }
 
-    var dynsym = load64(handle + 16);
-    var dynstr = load64(handle + 24);
-    var strsz  = load64(handle + 56);
-
     # Phase 1: RELATIVE
     var pos = rela_addr;
     var end = pos + rela_size;
-    while (pos < end) {
+    while (pos + 24 <= end) {
         var rtype = load64(pos + 8) & 0xFFFFFFFF;
         if (rtype == R_X86_64_RELATIVE) {
             var r_offset = load64(pos);
@@ -752,26 +841,24 @@ fn _dynlib_process_rela(handle, bias, rela_addr, rela_size): i64 {
 
     # Phase 2: GLOB_DAT, JUMP_SLOT, 64, and the thread-local ones
     pos = rela_addr;
-    while (pos < end) {
+    while (pos + 24 <= end) {
         var r_info = load64(pos + 8);
         var rtype = r_info & 0xFFFFFFFF;
         if ((rtype >= R_X86_64_DTPMOD64 && rtype <= R_X86_64_TPOFF64) || rtype == R_X86_64_TLSDESC) {
-            if (_dynlib_word_in_span(handle, load64(pos)) == 1) {
+            var words = 8;
+            if (rtype == R_X86_64_TLSDESC) { words = 16; }       # a pair
+            if (_dynlib_in_span(handle, bias + load64(pos), words) == 1) {
                 _dynlib_tls_reloc(handle, rtype, r_info >> 32, load64(pos + 16), bias + load64(pos));
             }
         }
         if (rtype == R_X86_64_GLOB_DAT || rtype == R_X86_64_JUMP_SLOT || rtype == R_X86_64_64) {
             var rsym = r_info >> 32;
             if (rsym > 0) {
-                var sym_entry = dynsym + rsym * SYM_SIZE;
-                var st_name_off = load32(sym_entry);
-                # Validate string table offset before resolving
-                if (strsz > 0 && st_name_off >= strsz) {
-                    pos = pos + 24;
-                    continue;
-                }
-                var sym_name = dynstr + st_name_off;
-                var addr = _dynlib_bind(handle, sym_name);
+                var sym_entry = _dynlib_symbol(handle, rsym);
+                var sym_name = 0;
+                if (sym_entry != 0) { sym_name = _dynlib_text(handle, load32(sym_entry)); }
+                var addr = 0;
+                if (sym_name != 0) { addr = _dynlib_bind(handle, sym_name); }
                 if (addr != 0) {
                     var r_offset = load64(pos);
                     if (_dynlib_word_in_span(handle, r_offset) == 1) {
@@ -814,7 +901,7 @@ fn _dynlib_apply_irelative(handle, bias, rela_addr, rela_size): i64 {
     if (_dynlib_ifunc_safe == 0) { return 0; }
     var pos = rela_addr;
     var end = pos + rela_size;
-    while (pos < end) {
+    while (pos + 24 <= end) {
         var r_info = load64(pos + 8);
         var rtype = r_info & 0xFFFFFFFF;
         if (rtype == R_X86_64_IRELATIVE) {
@@ -898,18 +985,178 @@ fn _dynlib_run_init(handle, bias, init_vaddr, init_array_vaddr, init_array_sz): 
 # Load the libraries a dynamic section names (DT_NEEDED), in its order. Nothing closes these opens: a
 # dependency stays loaded. All of them: only the first 8 were loaded, and the imports the others
 # define stayed 0 with the open answering a handle. CHANGELOG [6.8.1]
-fn _dynlib_open_needed(sect, sect_size, dynstr, strsz): i64 {
+fn _dynlib_open_needed(h, sect, sect_size): i64 {
     var pos = sect;
-    while (pos < sect + sect_size && load64(pos) != DT_NULL) {
-        var name_off = load64(pos + 8);
-        # A name outside the string table is skipped
-        if (load64(pos) == DT_NEEDED && (strsz == 0 || name_off < strsz)) {
-            # Skip ld-linux (already loaded by kernel)
-            if (memeq(dynstr + name_off, "ld-linux", 8) == 0) { dynlib_open(dynstr + name_off); }
+    while (pos + DYN_SIZE <= sect + sect_size && load64(pos) != DT_NULL) {
+        if (load64(pos) == DT_NEEDED) {
+            var name = _dynlib_text(h, load64(pos + 8));
+            # A name outside the string table is skipped, and so is ld-linux (already loaded by kernel)
+            if (name != 0 && memeq(name, "ld-linux", 8) == 0) { dynlib_open(name); }
         }
         pos = pos + DYN_SIZE;
     }
     return 0;
+}
+
+# ================================================================
+# Loading a file
+# ================================================================
+
+# Give back what a library and its handle occupy.
+fn _dynlib_unmap(handle): i64 {
+    cyr_munmap(_dynlib_base(handle), _dynlib_size(handle));
+    cyr_munmap(handle, _DYNLIB_PATH + strlen(handle + _DYNLIB_PATH) + 1);
+    return 0;
+}
+
+# Map the bytes that segment `ph` of library `h` has in the file `fd`; the zeros after them are the
+# reservation's. 0 when the map is refused, as it is for bytes that are at another place of their page in the
+# file than in the library. (The answer was dropped, and the code was a page of zeros.) CHANGELOG [6.8.3]
+fn _dynlib_map_segment(h, fd, ph): i64 {
+    var fsz = _phdr_filesz(ph);
+    if (fsz == 0) { return 1; }
+    var at = _dynlib_bias(h) + _phdr_vaddr(ph);
+    var before = at & 4095;            # bytes of the page in front of the segment
+    var pages = (before + fsz + 4095) & (0 - 4096);
+    # p_flags: 4 read, 2 write, 1 execute. Every page can be read and written to: the relocations are still to come.
+    var prot = PROT_READ | PROT_WRITE;
+    if ((load32(ph + 4) & 1) != 0) { prot = prot | PROT_EXEC; }
+    if (cyr_mmap(at - before, pages, prot, MAP_PRIVATE | MAP_FIXED, fd, _phdr_offset(ph) - before) < 0) { return 0; }
+    # What follows in the last page is zeros in the library (.bss) and something else in the file
+    if (_phdr_memsz(ph) > fsz) { memset(at + fsz, 0, pages - before - fsz); }
+    return 1;
+}
+
+# Map the library in the file `fd`, whose whole contents are the `size` bytes at `img`: its handle, with where
+# it is, or 0 and nothing left mapped. `path` is what dynlib_open was asked for.
+fn _dynlib_map_file(path, fd, img, size): i64 {
+    if (_dynlib_headers_ok(img, size) == 0 || _elf_type(img) != ET_DYN) { return 0; }
+    # The highest i64, since `<` is signed: 0xFFFFFFFFFFFFFFFF is -1, below every address, so each
+    # library was mapped one page past the start of its reservation, and an object with nothing to
+    # load passed the test below and crashed. CHANGELOG [6.8.1]
+    var lo_vaddr = 0x7FFFFFFFFFFFFFFF;
+    var hi_vaddr = 0;
+    var first = img + _elf_phoff(img);
+    for (var i = 0; i < _elf_phnum(img); i = i + 1) {
+        var ph = first + i * _elf_phentsize(img);
+        if (_phdr_type(ph) == PT_LOAD && _phdr_memsz(ph) > 0) {
+            var va = _phdr_vaddr(ph);
+            if (va < lo_vaddr) { lo_vaddr = va; }
+            if (va + _phdr_memsz(ph) > hi_vaddr) { hi_vaddr = va + _phdr_memsz(ph); }
+        }
+    }
+    if (lo_vaddr >= hi_vaddr) { return 0; }
+    lo_vaddr = lo_vaddr & (0 - 4096);
+    var span = ((hi_vaddr + 4095) & (0 - 4096)) - lo_vaddr;
+
+    # The handle: a mapping of its own, the list keeps it (see _dynlib_map)
+    var plen = strlen(path);
+    var h = _dynlib_map(_DYNLIB_PATH + plen + 1);
+    if (h == 0) { return 0; }
+    memcpy(h + _DYNLIB_PATH, path, plen);      # its NUL is the mapping's
+    store64(h + _DYNLIB_OPENS, 1);
+    # The whole span as zeros to be read and written: the segments go over it, and what they leave — .bss, a gap
+    # between two — is there too. (It was reserved with no access, and a table in a gap was a fault.)
+    var base = mmap_anon(span);
+    if (base != 0) {
+        store64(h, base);
+        store64(h + 8, span);
+        store64(h + 40, base - lo_vaddr);
+        var done = 1;
+        for (var i = 0; done == 1 && i < _elf_phnum(img); i = i + 1) {
+            var ph = first + i * _elf_phentsize(img);
+            if (_phdr_type(ph) == PT_LOAD) { done = _dynlib_map_segment(h, fd, ph); }
+        }
+        if (done == 1) { return h; }
+    }
+    _dynlib_unmap(h);
+    return 0;
+}
+
+# Read what library `h`'s headers at `img` and its dynamic section say into its handle, and the section's
+# entries into `dinfo` (_parse_dynamic). 0 when a table is not all in the library's mapping, or the string
+# table does not end in a NUL.
+fn _dynlib_read_tables(h, img, dinfo): i64 {
+    var bias = _dynlib_bias(h);
+    var sect = 0;
+    var tls = 0;
+    for (var i = 0; i < _elf_phnum(img); i = i + 1) {
+        var ph = img + _elf_phoff(img) + i * _elf_phentsize(img);
+        if (_phdr_type(ph) == PT_DYNAMIC) { sect = ph; }
+        elif (_phdr_type(ph) == PT_TLS) { tls = ph; }
+    }
+    if (sect == 0) { return 0; }
+    var sect_size = _phdr_filesz(sect);
+    sect = _phdr_vaddr(sect);
+    if (_dynlib_in_span(h, bias + sect, sect_size) == 0) { return 0; }
+    _parse_dynamic(dinfo, bias, sect, sect_size);
+    store64(dinfo + _DYNLIB_DINFO_SECT, bias + sect);
+    store64(dinfo + _DYNLIB_DINFO_SECT + 8, sect_size);
+
+    var symtab_vaddr  = load64(dinfo);
+    var strtab_vaddr  = load64(dinfo + 8);
+    var strtab_size   = load64(dinfo + 16);
+    var gnuhash_vaddr = load64(dinfo + 24);
+    if (symtab_vaddr == 0 || strtab_vaddr == 0) { return 0; }
+    store64(h + 16, bias + symtab_vaddr);
+    store64(h + 24, bias + strtab_vaddr);
+    store64(h + 32, _estimate_nsyms(symtab_vaddr, strtab_vaddr));
+    store64(h + 56, strtab_size);
+    if (_dynlib_symbol(h, 0) == 0) { return 0; }
+    # DT_STRSZ is required (gABI), and the strings end in a NUL: each name then ends inside the table
+    if (strtab_size <= 0 || _dynlib_table_ok(h, strtab_vaddr, strtab_size) == 0) { return 0; }
+    if (_dynlib_text(h, 0) == 0) { return 0; }
+    if (gnuhash_vaddr != 0) {
+        store64(h + 48, bias + gnuhash_vaddr);
+        if (_dynlib_hash_ok(h) == 0) { return 0; }
+    }
+
+    # DT_RELA, DT_JMPREL, DT_INIT_ARRAY and DT_RELR, each with its size after it
+    if (_dynlib_table_ok(h, load64(dinfo + 32), load64(dinfo + 40)) == 0) { return 0; }
+    if (_dynlib_table_ok(h, load64(dinfo + 48), load64(dinfo + 56)) == 0) { return 0; }
+    if (_dynlib_table_ok(h, load64(dinfo + 72), load64(dinfo + 80)) == 0) { return 0; }
+    if (_dynlib_table_ok(h, load64(dinfo + 88), load64(dinfo + 96)) == 0) { return 0; }
+    store64(h + 64, load64(dinfo + 64));       # init_vaddr
+    store64(h + 72, load64(dinfo + 72));       # init_array_vaddr
+    store64(h + 80, load64(dinfo + 80));       # init_array_sz
+    if (load64(dinfo + 32) != 0) { store64(h + 88, bias + load64(dinfo + 32)); }
+    store64(h + 96, load64(dinfo + 40));
+    if (load64(dinfo + 48) != 0) { store64(h + 104, bias + load64(dinfo + 48)); }
+    store64(h + 112, load64(dinfo + 56));
+
+    # Its thread-local variables' place, before it is in the list the place is searched by
+    if (tls != 0) {
+        var image = _phdr_filesz(tls);
+        if (image < 0 || image > _phdr_memsz(tls)) { return 0; }
+        if (image > 0 && _dynlib_in_span(h, bias + _phdr_vaddr(tls), image) == 0) { return 0; }
+        store64(h + _DYNLIB_TLS_SIZE, _phdr_memsz(tls));
+        store64(h + _DYNLIB_TLS_IMAGE, bias + _phdr_vaddr(tls));
+        store64(h + _DYNLIB_TLS_IMAGE_SIZE, image);
+        _dynlib_tls_place(h, _phdr_vaddr(tls), _phdr_align(tls));
+    }
+    return 1;
+}
+
+# Make the mapped library `h` one of the loaded ones: its tables, the libraries it needs, its relocations.
+# `img` is its file. 0 when its tables are refused; it is in no list then.
+fn _dynlib_link(h, img): i64 {
+    var dinfo_b[_DYNLIB_DINFO];
+    var dinfo = &dinfo_b;
+    if (_dynlib_read_tables(h, img, dinfo) == 0) { return 0; }
+
+    # Register before loading deps (prevents circular loading)
+    _dynlib_register(h);
+    _dynlib_open_needed(h, load64(dinfo + _DYNLIB_DINFO_SECT), load64(dinfo + _DYNLIB_DINFO_SECT + 8));
+
+    # Process relocations (RELR + RELA + JMPREL)
+    var bias = _dynlib_bias(h);
+    if (load64(dinfo + 88) != 0) {
+        _dynlib_process_relr(h, bias + load64(dinfo + 88), load64(dinfo + 96));
+    }
+    _dynlib_process_rela(h, bias, load64(h + 88), load64(h + 96));
+    _dynlib_process_rela(h, bias, load64(h + 104), load64(h + 112));
+    _dynlib_tls_fill_all(h);           # after the relocations: the image may hold addresses
+    return 1;
 }
 
 # ================================================================
@@ -921,6 +1168,7 @@ fn _dynlib_open_needed(sect, sect_size, dynstr, strsz): i64 {
 # Returns handle pointer or 0 on failure. The handle stays good across alloc_reset() and the end of
 # an alloc_push scope. A library that is already loaded is not loaded again: the same handle, one
 # more open for dynlib_close to match.
+# A file that is damaged, cut short or no x86_64 library is refused: 0, and the process is mapped as it was.
 fn dynlib_open(path): i64 {
     # v6.2.43: agnos is static-only — no dynamic linking, no ELF .so loader. The
     # raw Linux syscalls below (mmap/open/read/…) mis-dispatch on agnos, so fail
@@ -964,234 +1212,27 @@ fn dynlib_open(path): i64 {
         if (fd < 0) { return 0; }
     }
 
-    # Get file size via fstat
+    # The whole file, to read its headers from until the library is loaded
     var statbuf[144];
-    var r = syscall(5, fd, &statbuf);
-    if (r < 0) { syscall(3, fd); return 0; }
-    var file_size = load64(&statbuf + 48);
-
-    if (file_size < EHDR_SIZE) { syscall(3, fd); return 0; }
-
-    # First pass: mmap entire file RO to read headers
-    var hdr = cyr_mmap(0, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
-    if (hdr < 0) { syscall(3, fd); return 0; }
-
-    # Validate ELF header
-    if (_elf_check_magic(hdr) == 0) {
-        cyr_munmap(hdr, file_size);
-        syscall(3, fd);
-        return 0;
-    }
-    # v6.6.4: the loader-side belt to the arch decline's braces — this loader applies
-    # R_X86_64_* relocations, so an object for any other machine (e_machine @18 != 62
-    # EM_X86_64) is refused even on an x86 host; the x86 build "loaded" an aarch64 .so
-    # with every reloc skipped before this check existed.
-    if (load16(hdr + 18) != 62) {
-        cyr_munmap(hdr, file_size);
-        syscall(3, fd);
-        return 0;
-    }
-    if (_elf_type(hdr) != ET_DYN) {
-        cyr_munmap(hdr, file_size);
-        syscall(3, fd);
-        return 0;
-    }
-
-    # Walk program headers — find address span and segments
-    var phoff = _elf_phoff(hdr);
-    var phnum = _elf_phnum(hdr);
-    var phentsz = _elf_phentsize(hdr);
-
-    # Validate program header table fits within file
-    if (phentsz < PHDR_SIZE) {
-        cyr_munmap(hdr, file_size);
-        syscall(3, fd);
-        return 0;
-    }
-    if (phoff + phnum * phentsz > file_size) {
-        cyr_munmap(hdr, file_size);
-        syscall(3, fd);
-        return 0;
-    }
-
-    # The highest i64, since `<` is signed: 0xFFFFFFFFFFFFFFFF is -1, below every address, so each
-    # library was mapped one page past the start of its reservation, and an object with nothing to
-    # load passed the test below and crashed. CHANGELOG [6.8.1]
-    var lo_vaddr = 0x7FFFFFFFFFFFFFFF;
-    var hi_vaddr = 0;
-    var dyn_offset = 0;
-    var dyn_size = 0;
-    var tls_ph[PHDR_SIZE];             # a copy of the PT_TLS header; its p_type stays 0 with none
-    memset(&tls_ph, 0, PHDR_SIZE);
-
-    for (var i = 0; i < phnum; i = i + 1) {
-        var ph = hdr + phoff + i * phentsz;
-        var ptype = _phdr_type(ph);
-        if (ptype == PT_LOAD) {
-            var va = _phdr_vaddr(ph);
-            var msz = _phdr_memsz(ph);
-            if (va < lo_vaddr) { lo_vaddr = va; }
-            if (va + msz > hi_vaddr) { hi_vaddr = va + msz; }
-        }
-        elif (ptype == PT_DYNAMIC) {
-            dyn_offset = _phdr_vaddr(ph);
-            dyn_size = _phdr_filesz(ph);
-        }
-        elif (ptype == PT_TLS) { memcpy(&tls_ph, ph, PHDR_SIZE); }
-    }
-
-    if (dyn_offset == 0 || lo_vaddr >= hi_vaddr) {
-        cyr_munmap(hdr, file_size);
-        syscall(3, fd);
-        return 0;
-    }
-
-    # Align span to page boundaries
-    var page_lo = lo_vaddr & (0 - 4096);
-    var page_hi = (hi_vaddr + 4095) & (0 - 4096);
-    var span = page_hi - page_lo;
-
-    # Reserve address space with anonymous PROT_NONE mmap
-    var base = cyr_mmap(0, span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
-    if (base < 0) {
-        cyr_munmap(hdr, file_size);
-        syscall(3, fd);
-        return 0;
-    }
-    var bias = base - page_lo;
-
-    # Map each PT_LOAD segment with correct permissions
-    for (var i = 0; i < phnum; i = i + 1) {
-        var ph = hdr + phoff + i * phentsz;
-        if (_phdr_type(ph) == PT_LOAD) {
-            var va = _phdr_vaddr(ph);
-            var off = _phdr_offset(ph);
-            var fsz = _phdr_filesz(ph);
-            var msz = _phdr_memsz(ph);
-            # Read p_flags at +4 (u32)
-            var pflags = load32(ph + 4);
-            var prot = 0;
-            if (pflags & 4 != 0) { prot = prot | PROT_READ; }
-            if (pflags & 2 != 0) { prot = prot | PROT_WRITE; }
-            if (pflags & 1 != 0) { prot = prot | PROT_EXEC; }
-            # Need WRITE during relocation, will mprotect after
-            var map_prot = prot | PROT_WRITE;
-            var page_va = va & (0 - 4096);
-            var page_off = off & (0 - 4096);
-            var page_adj = va - page_va;
-            var map_fsz = (fsz + page_adj + 4095) & (0 - 4096);
-            var map_msz = (msz + page_adj + 4095) & (0 - 4096);
-            # Map file-backed portion
-            cyr_mmap(bias + page_va, map_fsz, map_prot,
-              MAP_PRIVATE | MAP_FIXED, fd, page_off);
-            # BSS: if memsz > filesz, map anonymous pages for the rest
-            if (map_msz > map_fsz) {
-                cyr_mmap(bias + page_va + map_fsz,
-                  map_msz - map_fsz, map_prot,
-                  MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS,
-                  0 - 1, 0);
-            }
-            # Zero partial BSS within the last file-backed page
-            if (msz > fsz) {
-                var bss_start = bias + va + fsz;
-                var bss_in_page = map_fsz - (fsz + page_adj);
-                if (bss_in_page > 0) {
-                    memset(bss_start, 0, bss_in_page);
-                }
-            }
-        }
-    }
-
-    # Done with header mmap and fd
-    cyr_munmap(hdr, file_size);
+    var size = 0;
+    if (syscall(5, fd, &statbuf) >= 0) { size = load64(&statbuf + 48); }      # fstat, st_size
+    var img = 0;
+    if (size >= EHDR_SIZE) { img = mmap_file_ro(fd, size); }
+    var h = 0;
+    if (img != 0) { h = _dynlib_map_file(path, fd, img, size); }
     syscall(3, fd);
-
-    # Parse dynamic section from the properly loaded segments
-    var dinfo_b[_DYNLIB_DINFO];
-    var dinfo = &dinfo_b;
-    _parse_dynamic(dinfo, bias, dyn_offset, dyn_size);
-    var symtab_vaddr  = load64(dinfo);
-    var strtab_vaddr  = load64(dinfo + 8);
-    var gnuhash_vaddr = load64(dinfo + 24);
-
-    if (symtab_vaddr == 0 || strtab_vaddr == 0) {
-        cyr_munmap(base, span);
-        return 0;
+    if (h != 0 && _dynlib_link(h, img) == 0) {
+        _dynlib_unmap(h);
+        h = 0;
     }
-
-    var strtab_size = load64(dinfo + 16);
-    var dynsym = bias + symtab_vaddr;
-    var dynstr = bias + strtab_vaddr;
-    var gnuhash = 0;
-    if (gnuhash_vaddr != 0) { gnuhash = bias + gnuhash_vaddr; }
-    var nsyms = _estimate_nsyms(symtab_vaddr, strtab_vaddr);
-
-    # The handle: a mapping of its own, the list keeps it (see _dynlib_map)
-    var plen = strlen(path);
-    var h = _dynlib_map(_DYNLIB_PATH + plen + 1);
-    if (h == 0) { cyr_munmap(base, span); return 0; }
-    memcpy(h + _DYNLIB_PATH, path, plen);      # its NUL is the mapping's
-    store64(h + _DYNLIB_OPENS, 1);
-    store64(h, base);
-    store64(h + 8, span);
-    store64(h + 16, dynsym);
-    store64(h + 24, dynstr);
-    store64(h + 32, nsyms);
-    store64(h + 40, bias);
-    store64(h + 48, gnuhash);
-    store64(h + 56, strtab_size);
-    store64(h + 64, load64(dinfo + 64));       # init_vaddr
-    store64(h + 72, load64(dinfo + 72));       # init_array_vaddr
-    store64(h + 80, load64(dinfo + 80));       # init_array_sz
-    var _r_v = load64(dinfo + 32);
-    var _r_s = load64(dinfo + 40);
-    var _jr_v = load64(dinfo + 48);
-    var _jr_s = load64(dinfo + 56);
-    var _rela = 0;
-    if (_r_v != 0) { _rela = bias + _r_v; }
-    var _jmprel = 0;
-    if (_jr_v != 0) { _jmprel = bias + _jr_v; }
-    store64(h + 88, _rela);
-    store64(h + 96, _r_s);
-    store64(h + 104, _jmprel);
-    store64(h + 112, _jr_s);
-
-    # Its thread-local variables' place, before it is in the list the place is searched by
-    if (_phdr_type(&tls_ph) == PT_TLS) {
-        store64(h + _DYNLIB_TLS_SIZE, _phdr_memsz(&tls_ph));
-        store64(h + _DYNLIB_TLS_IMAGE, bias + _phdr_vaddr(&tls_ph));
-        store64(h + _DYNLIB_TLS_IMAGE_SIZE, _phdr_filesz(&tls_ph));
-        _dynlib_tls_place(h, _phdr_vaddr(&tls_ph), _phdr_align(&tls_ph));
-    }
-
-    # Register before loading deps (prevents circular loading)
-    _dynlib_register(h);
-
-    _dynlib_open_needed(bias + dyn_offset, dyn_size, dynstr, strtab_size);
-
-    # Process relocations (RELR + RELA + JMPREL)
-    if (load64(dinfo + 88) != 0) {
-        _dynlib_process_relr(h, bias + load64(dinfo + 88), load64(dinfo + 96));
-    }
-    var rela_vaddr = load64(dinfo + 32);
-    var rela_size  = load64(dinfo + 40);
-    if (rela_vaddr != 0 && rela_size != 0) {
-        _dynlib_process_rela(h, bias, bias + rela_vaddr, rela_size);
-    }
-    var jmprel_vaddr = load64(dinfo + 48);
-    var jmprel_size  = load64(dinfo + 56);
-    if (jmprel_vaddr != 0 && jmprel_size != 0) {
-        _dynlib_process_rela(h, bias, bias + jmprel_vaddr, jmprel_size);
-    }
-    _dynlib_tls_fill_all(h);           # after the relocations: the image may hold addresses
+    if (img != 0) { cyr_munmap(img, size); }
 
     # Run DT_INIT + DT_INIT_ARRAY only when the caller opted in. These
     # initialise locale, malloc state, NSS module tables, stdio buffers,
     # etc. — needed for NSS/PAM flows but they expect a real glibc
     # runtime (auxv, TLS, __libc_stack_end) which a static Cyrius binary
     # doesn't set up. Running them against libcrypto for example SIGSEGVs
-    # at first touch. Consumers that need NSS/PAM call
-    # dynlib_run_init(h) explicitly after dynlib_open succeeds.
+    # at first touch. A program that needs them calls dynlib_init(h).
 
     return h;
     #endif
@@ -1535,17 +1576,9 @@ fn dynlib_init(handle): i64 {
 
 # The .dynsym entry of the symbol `name` that library `handle` defines, or 0.
 fn _dynlib_lookup(handle, name): i64 {
-    var dynsym  = _dynlib_dynsym(handle);
-    var dynstr  = _dynlib_dynstr(handle);
-    var nsyms   = _dynlib_nsyms(handle);
-    var gnuhash = _dynlib_gnuhash(handle);
-    var strsz   = _dynlib_strsz(handle);
-
     # Use GNU hash if available (fast O(1) average), else linear scan
-    if (gnuhash != 0) {
-        return _gnu_hash_lookup(gnuhash, dynsym, dynstr, strsz, name);
-    }
-    return _linear_sym_lookup(dynsym, dynstr, nsyms, strsz, name);
+    if (_dynlib_gnuhash(handle) != 0) { return _gnu_hash_lookup(handle, name); }
+    return _linear_sym_lookup(handle, name);
 }
 
 # Look up a symbol by name in a loaded library
@@ -1555,7 +1588,7 @@ fn _dynlib_lookup(handle, name): i64 {
 # `_dynlib_ifunc_safe` is set (the cpu_features bootstrap has run), and is the answer itself before
 # that. A thread-local variable's address is the calling thread's copy, 0 when the thread has no block
 # from dynlib_bootstrap_tls. (It was the variable's offset added to the library's address: some other
-# byte of the library.) CHANGELOG [6.8.1]
+# byte of the library.) A symbol whose value is outside the library is none of it: 0. CHANGELOG [6.8.1] [6.8.3]
 fn dynlib_sym(handle, name): i64 {
     if (handle == 0) { return 0; }
     var sym = _dynlib_lookup(handle, name);
@@ -1564,11 +1597,16 @@ fn dynlib_sym(handle, name): i64 {
     if (kind == STT_TLS) {
         var tp = _dynlib_tls_own();
         var off = load64(handle + _DYNLIB_TLS_OFF);
-        if (tp == 0 || off == 0) { return 0; }
-        return tp - off + load64(sym + 8);
+        var at = load64(sym + 8);
+        if (tp == 0 || off == 0 || at < 0 || at > load64(handle + _DYNLIB_TLS_SIZE)) { return 0; }
+        return tp - off + at;
     }
     var addr = _dynlib_bias(handle) + load64(sym + 8);
-    if (kind == STT_GNU_IFUNC && _dynlib_ifunc_safe == 1) { addr = fncall0(addr); }
+    if (_dynlib_in_span(handle, addr, 0) == 0) { return 0; }      # its end is an address too: `_end`
+    if (kind == STT_GNU_IFUNC && _dynlib_ifunc_safe == 1) {
+        if (_dynlib_fp_in_span(handle, addr) == 0) { return 0; }
+        addr = fncall0(addr);
+    }
     return addr;
 }
 
@@ -1591,9 +1629,7 @@ fn dynlib_close(handle): i64 {
     store64(handle + _DYNLIB_OPENS, opens);
     if (opens > 0 || load64(handle + _DYNLIB_BOUND) == 1) { return 0; }
     _dynlib_unregister(handle);
-    cyr_munmap(_dynlib_base(handle), _dynlib_size(handle));
-    cyr_munmap(handle, _DYNLIB_PATH + strlen(handle + _DYNLIB_PATH) + 1);
-    return 0;
+    return _dynlib_unmap(handle);
 }
 
 # v5.8.31 — Result variant of dynlib_open. On success: Ok(handle);

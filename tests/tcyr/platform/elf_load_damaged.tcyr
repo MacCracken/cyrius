@@ -1,0 +1,550 @@
+# elf_load_damaged.tcyr — 6.8.3
+#
+# Neither ELF loader looked at what a file says before using it. A damaged library ended the program:
+# dynlib_open by SIGSEGV or SIGBUS, the fdlopen bridge's mapper by SIGSEGV, or it took half a file for a
+# whole one (docs/development/stdlib-review.md, family system, findings 4 and 5).
+#
+# THE ROWS (x86_64 Linux, the one target the loaders serve; every other one asserts their refusals). The
+# library is tests/fixtures/elf_library.cyr's. Each question is asked in a child of its own, so a crash is
+# that row's red and the loader starts empty every time.
+#   D   one field changed at a time: dynlib_open answers 0, the mapper a negative code   (a signal, or taken)
+#   K   what one bad symbol, index or relocation is worth: it is skipped, the library opens   (a signal)
+#   L   a hundred refused opens leave the process mapped as it was                    (the mapper: 200 maps)
+#   S   a kernel that refuses a map or a protection (a seccomp filter): the answer is a refusal, and nothing
+#       is left behind                                                                    (a dead handle)
+#   F   the mapper on a good file: the code is there and is not writable, the zeros are zero
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/dynlib.cyr"
+include "lib/fdlopen.cyr"
+include "tests/fixtures/elf_library.cyr"
+
+var _ed_b[EL_SIZE];                   # the library's file, as el_build makes it
+
+fn _ed_poke(off, width, v): i64 {
+    if (width == 2) { return store16(&_ed_b + off, v); }
+    if (width == 4) { return store32(&_ed_b + off, v); }
+    return store64(&_ed_b + off, v);
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+const ED_MAPS = 1048576;              # room for /proc/self/maps
+const ED_UNSET = 0 - 7777;            # a result the child never wrote: it ended before that
+const ED_DIED = 1000;                 # + the signal that ended the child
+const ED_BOTH = 1000000;              # a row of D that the mapper does not read: dynlib_open's alone
+
+# The files' names, cwd-relative.
+var _ed_a[64];
+var _ed_c[64];
+var _ed_r = 0;                        # i64[32] shared with the children
+var _ed_text = 0;                     # ED_MAPS bytes for /proc/self/maps, mapped before any row counts maps
+var _ed_h = 0;                        # the library the child's group opened
+
+fn _ed_put(i, v): i64 { return store64(_ed_r + i * 8, v); }
+fn _ed_got(i): i64 { return load64(_ed_r + i * 8); }
+
+# Run `f` in a child of its own, its results in _ed_r. 0, or ED_DIED plus the signal that ended it.
+fn _ed_run(f): i64 {
+    for (var i = 0; i < 32; i += 1) { _ed_put(i, ED_UNSET); }
+    var pid = sys_fork();
+    if (pid == 0) { fncall0(f); sys_exit(0); }
+    if (pid < 0) { return pid; }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    var status = load64(&st) & 0xFFFFFFFF;
+    if (WIFSIGNALED(status) == 1) { return ED_DIED + WTERMSIG(status); }
+    return WEXITSTATUS(status);
+}
+
+# Write the library with its changes to _ed_a, and make the next one a good one.
+fn _ed_save(n): i64 {
+    var ok = el_write(&_ed_a, &_ed_b, n);
+    el_build(&_ed_b);
+    if (ok == 0) { assert_eq(ok, 1, "the changed library is written"); }
+    return ok;
+}
+
+# ---- what is mapped ----
+
+var _ed_len = 0;                      # bytes of _ed_text in use
+var _ed_at = 0;                       # where _ed_line reads next
+var _ed_from = 0;                     # the line's first address, its end and its letters as a number
+var _ed_to = 0;
+var _ed_may = 0;                      # 4 read, 2 write, 1 run
+
+fn _ed_read_maps(): i64 {
+    var fd = sys_open("/proc/self/maps", O_RDONLY, 0);
+    _ed_len = 0;
+    _ed_at = 0;
+    while (fd >= 0 && _ed_len < ED_MAPS) {
+        var r = sys_read(fd, _ed_text + _ed_len, ED_MAPS - _ed_len);
+        if (r <= 0) { break; }
+        _ed_len = _ed_len + r;
+    }
+    if (fd >= 0) { sys_close(fd); }
+    return _ed_len;
+}
+
+# The hexadecimal number at _ed_at, and past the byte after it.
+fn _ed_hex(): i64 {
+    var v = 0;
+    while (_ed_at < _ed_len) {
+        var c = load8(_ed_text + _ed_at);
+        _ed_at = _ed_at + 1;
+        if (c >= 48 && c <= 57) { v = v * 16 + c - 48; }
+        elif (c >= 97 && c <= 102) { v = v * 16 + c - 87; }
+        else { break; }
+    }
+    return v;
+}
+
+# The next line into _ed_from, _ed_to and _ed_may: 1, or 0 after the last.
+fn _ed_line(): i64 {
+    if (_ed_at >= _ed_len) { return 0; }
+    _ed_from = _ed_hex();
+    _ed_to = _ed_hex();
+    _ed_may = 0;
+    if (load8(_ed_text + _ed_at) == 114) { _ed_may = 4; }
+    if (load8(_ed_text + _ed_at + 1) == 119) { _ed_may = _ed_may + 2; }
+    if (load8(_ed_text + _ed_at + 2) == 120) { _ed_may = _ed_may + 1; }
+    while (_ed_at < _ed_len && load8(_ed_text + _ed_at) != 10) { _ed_at = _ed_at + 1; }
+    _ed_at = _ed_at + 1;
+    return 1;
+}
+
+# What may be done with the byte at `p` (0: nothing, or it is not mapped).
+fn _ed_allowed(p): i64 {
+    _ed_read_maps();
+    while (_ed_line() == 1) { if (p >= _ed_from && p < _ed_to) { return _ed_may; } }
+    return 0;
+}
+
+# Pages of this process both written to and run; -1 when the list could not be read.
+fn _ed_written_and_run(): i64 {
+    if (_ed_read_maps() == 0) { return 0 - 1; }
+    var n = 0;
+    while (_ed_line() == 1) { if ((_ed_may & 3) == 3) { n = n + (_ed_to - _ed_from) / 4096; } }
+    return n;
+}
+
+# Every byte this process has mapped, and one more for each map (a leaked map may be joined to its
+# neighbour's line, or be one of no more pages than the last).
+fn _ed_mapped(): i64 {
+    if (_ed_read_maps() == 0) { return 0 - 1; }
+    var n = 0;
+    while (_ed_line() == 1) { n = n + (_ed_to - _ed_from) + 1; }
+    return n;
+}
+
+# ---- D: one field at a time ----
+
+fn _ed_ask_dynlib(): i64 { return _ed_put(0, dynlib_open(&_ed_a) != 0); }
+fn _ed_ask_mapper(): i64 {
+    var info[64];
+    return _ed_put(0, _fdlopen_mmap_elf(&_ed_a, &info));
+}
+
+# The library as it stands in _ed_b, its first `n` bytes: refused by dynlib_open, and by the mapper with
+# `code` (ED_BOTH: the mapper does not read this field).
+fn _ed_refused(n, code, what): i64 {
+    if (_ed_save(n) == 0) { return 0; }
+    var died = _ed_run(&_ed_ask_dynlib);
+    if (died == 0) { died = _ed_got(0); }
+    assert_eq(died, 0, what);
+    if (code == ED_BOTH) { return 0; }
+    died = _ed_run(&_ed_ask_mapper);
+    if (died == 0) { died = _ed_got(0); }
+    assert_eq(died, code, what);
+    return 0;
+}
+
+fn _ed_bad(off, width, v, code, what): i64 {
+    _ed_poke(off, width, v);
+    return _ed_refused(EL_SIZE, code, what);
+}
+
+# The value of the dynamic entry `tag`.
+fn _ed_bad_tag(tag, v, what): i64 {
+    return _ed_bad(el_dyn_value(&_ed_b, tag), 8, v, ED_BOTH, what);
+}
+
+fn _ed_damaged_rows(): i64 {
+    test_group("D: a file that says what is not so");
+    var far = 1 << 60;                                # no address of any process: what is there is always a fault
+    _ed_refused(0, 0 - 4, "D an empty file");
+    _ed_refused(40, 0 - 4, "D a file shorter than the ELF header");
+    _ed_refused(900, 0 - 4, "D a file cut short: its last segment is not all there");
+    _ed_bad(32, 8, 0 - 4096, 0 - 4, "D e_phoff is negative");
+    _ed_bad(32, 8, 8, 0 - 4, "D e_phoff is inside the ELF header");
+    _ed_bad(32, 8, EL_SIZE - 56, 0 - 4, "D the program headers run past the file");
+    _ed_bad(54, 2, 32, 0 - 4, "D e_phentsize is too small for a program header");
+    _ed_bad(56, 2, 0, 0 - 4, "D no program header at all");
+    _ed_bad(18, 2, 183, 0 - 4, "D the file is another machine's");
+    _ed_bad(EL_PH_CODE + 32, 8, 0x40000, 0 - 4, "D p_filesz is more than p_memsz");
+    _ed_bad(EL_PH_CODE + 32, 8, 48, 0 - 4, "D p_filesz is more than p_memsz, and all of it in the file");
+    _ed_bad(EL_PH_CODE + 32, 8, 0 - 1, 0 - 4, "D p_filesz is negative");
+    _ed_bad(EL_PH_CODE + 40, 8, 0 - 1, 0 - 4, "D p_memsz is negative");
+    _ed_bad(EL_PH_CODE + 8, 8, 0x100300, 0 - 4, "D p_offset is past the file");
+    _ed_bad(EL_PH_CODE + 8, 8, 0x300 - 4096, 0 - 4, "D p_offset is negative");
+    _ed_bad(EL_PH_CODE + 16, 8, 0x300 - 4096, 0 - 4, "D p_vaddr is negative");
+    _ed_bad(EL_PH_CODE + 16, 8, 0x7FFFFFFFFFFFF300, 0 - 4, "D a segment ends past the last address");
+    _ed_bad(EL_PH_DATA + 40, 8, 1 << 62, 0 - 3, "D p_memsz is 2^62");
+    _ed_poke(EL_PH_CODE + 32, 8, 0x3000);
+    _ed_bad(EL_PH_CODE + 40, 8, 0x3000, 0 - 4, "D a segment's bytes run past the file");
+    _ed_bad(EL_PH_CODE + 8, 8, EL_CODE + 16, ED_BOTH, "D p_offset and p_vaddr are not the same place of a page");
+    _ed_bad(EL_PH_DYNAMIC, 4, 4, ED_BOTH, "D no dynamic section");
+    _ed_bad(EL_PH_DYNAMIC + 16, 8, far, ED_BOTH, "D the dynamic section is outside the library");
+    _ed_bad(EL_PH_DYNAMIC + 32, 8, 1 << 40, ED_BOTH, "D the dynamic section runs past it");
+    _ed_bad(EL_PH_TLS + 16, 8, far, ED_BOTH, "D what the thread-local variables start out as is outside it");
+    _ed_bad(EL_PH_TLS + 32, 8, 24, ED_BOTH, "D it is more than the variables");
+    _ed_bad_tag(6, far, "D DT_SYMTAB is outside it");
+    _ed_bad_tag(5, far, "D DT_STRTAB is outside it");
+    _ed_bad_tag(10, far, "D DT_STRSZ runs past it");
+    _ed_bad_tag(10, 0, "D DT_STRSZ is 0");
+    _ed_bad_tag(10, 0 - 1, "D DT_STRSZ is negative");
+    _ed_bad_tag(10, 14, "D the string table's last byte is no NUL");
+    _ed_bad_tag(0x6FFFFEF5, far, "D DT_GNU_HASH is outside it");
+    _ed_bad(EL_HASH + 8, 4, 0xFFFFFFFF, ED_BOTH, "D the hash table's bloom words run past it");
+    _ed_bad(EL_HASH, 4, 0xFFFFFFFF, ED_BOTH, "D the hash table's buckets run past it");
+    _ed_bad_tag(7, far, "D DT_RELA is outside it");
+    _ed_bad_tag(8, far, "D DT_RELASZ runs past it");
+    _ed_bad_tag(8, 0 - 24, "D DT_RELASZ is negative");
+    _ed_bad_tag(23, far, "D DT_JMPREL is outside it");
+    _ed_bad_tag(2, far, "D DT_PLTRELSZ runs past it");
+    _ed_bad_tag(36, far, "D DT_RELR is outside it");
+    _ed_bad_tag(35, far, "D DT_RELRSZ runs past it");
+    _ed_bad_tag(25, far, "D DT_INIT_ARRAY is outside it");
+    _ed_bad_tag(27, far, "D DT_INIT_ARRAYSZ runs past it");
+    _ed_poke(24, 8, EL_SPAN);
+    _ed_save(EL_SIZE);
+    var died = _ed_run(&_ed_ask_mapper);
+    assert_eq(died + _ed_got(0), 0 - 4, "D the entry point is past the last segment");
+    _ed_poke(24, 8, 0 - 8);
+    _ed_save(EL_SIZE);
+    died = _ed_run(&_ed_ask_mapper);
+    assert_eq(died + _ed_got(0), 0 - 4, "D the entry point is negative");
+    return 0;
+}
+
+# ---- K: one bad entry ----
+
+# The group's library opened and asked: 0 the open, 1 what `answer` answers, 2 the word, 3 a name it does not
+# have, 4 the word through each slot that names it (3 of them), 5 what dynlib_close answers.
+fn _ed_ask(): i64 {
+    _ed_h = dynlib_open(&_ed_a);
+    _ed_put(0, _ed_h != 0);
+    if (_ed_h == 0) { return 0; }
+    var f = dynlib_sym(_ed_h, "answer");
+    if (f == 0) { _ed_put(1, 0); } else { _ed_put(1, fncall0(f)); }
+    var w = dynlib_sym(_ed_h, "word");
+    if (w == 0) { _ed_put(2, 0); } else { _ed_put(2, load64(w)); }
+    _ed_put(3, dynlib_sym(_ed_h, "nothing"));
+    var at = load64(_ed_h) + EL_SLOTS_AT;
+    var there = load64(_ed_h) + EL_WORD_AT;
+    _ed_put(4, (load64(at + 24) == there) + (load64(at + 32) == there) + (load64(at + 40) == there));
+    _ed_put(5, dynlib_close(_ed_h));
+    return 0;
+}
+
+# One change, and what is left: `answer` answers `a`, the word reads `w`, `slots` slots have its address.
+fn _ed_skipped(a, w, slots, what): i64 {
+    _ed_save(EL_SIZE);
+    var died = _ed_run(&_ed_ask);
+    assert_eq(died, 0, what);
+    if (_ed_got(0) != 1 || _ed_got(1) != a || _ed_got(2) != w || _ed_got(3) != 0 || _ed_got(4) != slots) {
+        assert_eq(_ed_got(0), 1, "K   it opens");
+        assert_eq(_ed_got(1), a, "K   what `answer` answers (0: not found)");
+        assert_eq(_ed_got(2), w, "K   what `word` reads (0: not found)");
+        assert_eq(_ed_got(3), 0, "K   a name it does not have");
+        assert_eq(_ed_got(4), slots, "K   the slots that name the word");
+    }
+    return 0;
+}
+
+fn _ed_skipped_rows(): i64 {
+    test_group("K: one bad symbol, index or relocation");
+    _ed_skipped(42, 42, 3, "K the library as it is");
+    _ed_poke(EL_HASH + 24, 4, 0x7FFFFFFF);
+    _ed_skipped(0, 0, 2, "K the bucket names a symbol past the library");
+    _ed_poke(EL_HASH + 4, 4, 0);
+    _ed_poke(EL_HASH + 24, 4, 0x1300);
+    _ed_skipped(0, 0, 2, "K the chain runs to the library's end");
+    _ed_poke(EL_SYMS + 72, 4, 0x7FFFFFFF);
+    _ed_skipped(0, 42, 3, "K a symbol's name is past the strings");
+    _ed_poke(EL_SYMS + 80, 8, 1 << 60);
+    _ed_skipped(0, 42, 3, "K a symbol's value is outside the library");
+    _ed_poke(EL_RELA + 72 + 12, 4, 0x7FFFFFFF);
+    _ed_poke(EL_SYMS + 80, 8, 0);
+    _ed_skipped(0, 42, 2, "K a relocation names a symbol past the library");
+    _ed_poke(EL_RELA + 40, 8, EL_SPAN);
+    _ed_poke(EL_RELA, 8, 0 - 8);
+    _ed_skipped(42, 42, 2, "K a relocation's word is outside the library");
+    _ed_poke(EL_RELA, 8, EL_SPAN - 8);
+    _ed_poke(EL_RELA + 8, 8, 36);
+    _ed_skipped(42, 42, 2, "K the second of a TLSDESC pair's words is outside it");
+    _ed_poke(EL_RELA, 8, EL_STRS + 41);               # the address's sixth byte is the table's last
+    _ed_skipped(0, 0, 1, "K a relocation leaves the string table with no NUL at its end");
+    _ed_poke(el_dyn_value(&_ed_b, 6), 8, EL_GAP_AT);
+    _ed_skipped(0, 0, 2, "K the symbols are in the page no segment has");
+    _ed_poke(EL_PH_TABLES + 4, 4, 0);
+    _ed_skipped(42, 42, 3, "K the tables' segment is not to be read");
+    _ed_poke(el_dyn_value(&_ed_b, 0x6FFFFEF5) - 8, 8, 0x6FFFFFFF);
+    _ed_skipped(42, 42, 3, "K no hash table: every symbol is looked at");
+    _ed_poke(el_dyn_value(&_ed_b, 0x6FFFFEF5) - 8, 8, 0x6FFFFFFF);
+    _ed_poke(el_dyn_value(&_ed_b, 6), 8, EL_SPAN - 48);
+    _ed_skipped(0, 0, 2, "K no hash table, and symbols at the library's end");
+    _ed_poke(el_dyn_value(&_ed_b, 1), 8, 0 - (1 << 40));
+    _ed_skipped(42, 42, 3, "K the library it needs has its name before the strings");
+    _ed_poke(EL_PH_DYNAMIC + 32, 8, EL_DYN_SIZE - 8);
+    _ed_skipped(42, 42, 3, "K the dynamic section ends in half an entry");
+    return 0;
+}
+
+# ---- L: refused opens leave nothing ----
+
+# What a hundred refusals by both loaders add to _ed_mapped (0 and 1); 2: how many were refusals.
+fn _ed_hundred(): i64 {
+    var info[64];
+    var refused = 0;
+    var before = _ed_mapped();
+    for (var i = 0; i < 100; i += 1) { if (dynlib_open(&_ed_a) == 0) { refused = refused + 1; } }
+    var after = _ed_mapped();
+    _ed_put(0, after - before);
+    before = after;
+    for (var i = 0; i < 100; i += 1) { if (_fdlopen_mmap_elf(&_ed_a, &info) < 0) { refused = refused + 1; } }
+    _ed_put(1, _ed_mapped() - before);
+    _ed_put(2, refused);
+    return 0;
+}
+
+fn _ed_left(refused, what): i64 {
+    _ed_save(EL_SIZE);
+    assert_eq(_ed_run(&_ed_hundred), 0, what);
+    assert_eq(_ed_got(2), refused, "L   each open was refused");
+    assert_eq(_ed_got(0), 0, "L   nothing more is mapped after dynlib_open's hundred");
+    assert_eq(_ed_got(1), 0, "L   nor after the mapper's");
+    return 0;
+}
+
+fn _ed_left_rows(): i64 {
+    test_group("L: what a hundred refused opens leave");
+    _ed_poke(18, 2, 183);
+    _ed_left(200, "L refused at the file's header");
+    _ed_poke(EL_PH_DATA + 40, 8, 1 << 62);
+    _ed_left(200, "L refused by the kernel: 2^62 bytes");
+    # the last segment, so that the others are mapped by then
+    _ed_poke(EL_PH_DATA + 8, 8, EL_DATA - 16);
+    _ed_poke(24, 8, EL_SPAN);
+    _ed_left(200, "L refused at a segment");
+    _ed_poke(el_dyn_value(&_ed_b, 27), 8, 0x7000000);
+    _ed_poke(24, 8, EL_SPAN);
+    _ed_left(200, "L refused at the last table");
+    return 0;
+}
+
+# ---- S: a kernel that refuses ----
+
+# From here on this child's system call `nr` fails with EACCES when its argument `k` is `v`. 0, or an error.
+fn _ed_refuse(nr, k, v): i64 {
+    var prog[48];                                       # struct sock_filter { u16 code; u8 jt, jf; u32 k; }[6]
+    store64(&prog, 0x20);                               # A = seccomp_data.nr
+    store64(&prog + 8, 0x03000015 | (nr << 32));        # A == nr ? the next : allow
+    store64(&prog + 16, 0x20 | ((16 + k * 8) << 32));   # A = the low half of args[k]
+    store64(&prog + 24, 0x01000015 | (v << 32));        # A == v ? the next : allow
+    store64(&prog + 32, 0x06 | (0x0005000D << 32));     # SECCOMP_RET_ERRNO | EACCES
+    store64(&prog + 40, 0x06 | (0x7FFF0000 << 32));     # SECCOMP_RET_ALLOW
+    var fp[16];
+    store64(&fp, 6);
+    store64(&fp + 8, &prog);
+    sys_prctl(38, 1, 0, 0, 0);                          # PR_SET_NO_NEW_PRIVS
+    return sys_prctl(22, 2, &fp, 0, 0);                 # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+}
+
+var _ed_nr = 0;                       # what _ed_denied has refused: _ed_refuse's three
+var _ed_arg = 0;
+var _ed_val = 0;
+
+# With that refused: 0 the filter, 1 what dynlib_open answers, 2 and 3 what it leaves mapped and listed,
+# 4 what the mapper answers, 5 what it leaves mapped.
+fn _ed_denied(): i64 {
+    var info[64];
+    _ed_put(0, _ed_refuse(_ed_nr, _ed_arg, _ed_val));
+    var before = _ed_mapped();
+    _ed_put(1, dynlib_open(&_ed_a));
+    _ed_put(2, _ed_mapped() - before);
+    _ed_put(3, _dynlib_find_loaded(&_ed_a));
+    before = _ed_mapped();
+    _ed_put(4, _fdlopen_mmap_elf(&_ed_a, &info));
+    _ed_put(5, _ed_mapped() - before);
+    return 0;
+}
+
+fn _ed_deny(nr, arg, val): i64 {
+    _ed_nr = nr;
+    _ed_arg = arg;
+    _ed_val = val;
+    _ed_save(EL_SIZE);
+    return _ed_run(&_ed_denied);
+}
+
+# The bridge with a kernel that refuses it the 64 KiB of ld.so's stack: this program run again with "bridge" for
+# its argument and a HOME of its own, whose helper is the library (nothing runs it). Exits 0 when the answer is
+# -3 and nothing is left mapped, 1 for a kernel with no filter, 2 with no ld.so here, 3 for another answer, 4 when
+# something is left.
+fn _ed_bridge(): i64 {
+    var state[256];
+    memset(&state, 0, 256);
+    if (_ed_refuse(9, 1, 0x10000) != 0) { sys_exit(1); }
+    _fdlopen_run_loader(&state);                      # the first run keeps the environment (lib/io.cyr)
+    var before = _ed_mapped();
+    var rc = _fdlopen_run_loader(&state);
+    if (rc == 0 - 2) { sys_exit(2); }
+    if (rc != 0 - 3) { sys_exit(3); }
+    if (_ed_mapped() != before) { sys_exit(4); }
+    sys_exit(0);
+}
+
+fn _ed_bridge_again(): i64 {
+    var home[128];
+    memcpy(&home, "HOME=", 5);
+    memcpy(&home + 5, &_ed_c, strlen(&_ed_c) + 1);
+    var argv: i64[3];
+    argv[0] = "/proc/self/exe";
+    argv[1] = "bridge";
+    argv[2] = 0;
+    var envp: i64[2];
+    envp[0] = &home;
+    envp[1] = 0;
+    sys_execve("/proc/self/exe", &argv, &envp);
+    sys_exit(9);
+}
+
+fn _ed_bridge_rows(): i64 {
+    var dir[128];                                     # <_ed_c>/.cyrius/dlopen-helper
+    var n = strlen(&_ed_c);
+    memcpy(&dir, &_ed_c, n + 1);
+    sys_mkdir(&dir, 448);
+    memcpy(&dir + n, "/.cyrius", 9);
+    sys_mkdir(&dir, 448);
+    memcpy(&dir + n + 8, "/dlopen-helper", 15);
+    el_write(&dir, &_ed_b, EL_SIZE);
+    var got = _ed_run(&_ed_bridge_again);
+    if (got == 2) { assert_skip("S needs /lib64/ld-linux-x86-64.so.2 for the bridge's own refusal: not on this host"); }
+    else { assert_eq(got, 0, "S the bridge refused a stack for ld.so answers -3 and leaves neither file mapped"); }
+    xunlink(&dir);
+    store8(&dir + n + 8, 0);
+    sys_rmdir(&dir);
+    store8(&dir + n, 0);
+    sys_rmdir(&dir);
+    return 0;
+}
+
+fn _ed_denied_rows(): i64 {
+    test_group("S: a kernel that refuses");
+    var died = _ed_deny(10, 2, 5);                    # mprotect(.., .., read and execute)
+    if (_ed_got(0) != 0) {
+        assert_skip("S needs a seccomp filter: this kernel takes none");
+        return 0;
+    }
+    assert_eq(died, 0, "S the code may not be made to run");
+    assert_eq(_ed_got(4), 0 - 3, "S the mapper answers -3");
+    assert_eq(_ed_got(5), 0, "S and leaves nothing mapped");
+    died = _ed_deny(9, 2, 7);                         # mmap(.., .., read, write and execute)
+    assert_eq(died, 0, "S the code may not be mapped");
+    assert_eq(_ed_got(1), 0, "S dynlib_open answers 0 for that too");
+    assert_eq(_ed_got(2), 0, "S and leaves nothing mapped");
+
+    return _ed_bridge_rows();
+}
+
+# ---- F: the mapper on a good file ----
+
+fn _ed_good(): i64 {
+    var info[64];
+    _ed_put(0, _fdlopen_mmap_elf(&_ed_a, &info));
+    var at = load64(&info);
+    _ed_put(1, memeq(at, &_ed_b, EL_TABLES_END) == 1 && memeq(at + EL_CODE_AT, &_ed_b + EL_CODE, EL_CODE_SIZE) == 1);
+    _ed_put(2, memeq(at + EL_DATA_AT, &_ed_b + EL_DATA, EL_SIZE - EL_DATA));
+    var n = 0;
+    for (var i = 0; i < EL_ZEROS; i += 1) { if (load8(at + EL_ZEROS_AT + i) != 0) { n = n + 1; } }
+    _ed_put(3, n);
+    _ed_put(4, _ed_allowed(at));
+    _ed_put(5, _ed_allowed(at + EL_CODE_AT));
+    _ed_put(6, _ed_allowed(at + EL_DATA_AT));
+    _ed_put(7, load64(&info + 8) - at);
+    _ed_put(8, load64(&info + 16) - at);
+    _ed_put(9, load64(&info + 24) * 1000 + load64(&info + 32));
+    var before = _ed_mapped();
+    _fdlopen_unmap_elf(&info);
+    _ed_put(10, before - _ed_mapped() >= EL_SPAN && _ed_allowed(at) == 0 && _ed_allowed(at + EL_SPAN - 1) == 0);
+    return 0;
+}
+
+fn _ed_good_rows(): i64 {
+    test_group("F: the mapper on a good file");
+    _ed_poke(24, 8, EL_CODE_AT);
+    var ok = el_write(&_ed_a, &_ed_b, EL_SIZE);
+    assert_eq(ok, 1, "F the library is written");
+    assert_eq(_ed_run(&_ed_good), 0, "F the mapper runs");
+    assert_eq(_ed_got(0), 0, "F it answers 0");
+    assert_eq(_ed_got(1), 1, "F the tables and the code are the file's");
+    assert_eq(_ed_got(2), 1, "F so is the data, no relocation made");
+    assert_eq(_ed_got(3), 0, "F the bytes after it are zeros");
+    assert_eq(_ed_got(4), 4, "F the tables are read, and no more");
+    assert_eq(_ed_got(5), 5, "F the code is read and run");
+    assert_eq(_ed_got(6), 6, "F the data is read and written to");
+    assert_eq(_ed_got(7), EL_CODE_AT, "F the entry point is the file's");
+    assert_eq(_ed_got(8), EL_PH, "F so is where the program headers are");
+    assert_eq(_ed_got(9), EL_PH_COUNT * 1000 + 56, "F and their number and size");
+    assert_eq(_ed_got(10), 1, "F and it all can be given back");
+    el_build(&_ed_b);
+    return 0;
+}
+
+fn _ed_rows(): i64 {
+    _ed_damaged_rows();
+    _ed_skipped_rows();
+    _ed_left_rows();
+    _ed_denied_rows();
+    _ed_good_rows();
+    return 0;
+}
+#endif
+#endif
+
+var _ed_served = 0;                   # 1 where the loaders have something to load
+alloc_init();
+el_build(&_ed_b);
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+_ed_served = 1;
+memcpy(&_ed_a, test_scratch("ed_a.so"), strlen(test_scratch("ed_a.so")) + 1);
+memcpy(&_ed_c, test_scratch("ed_c.so"), strlen(test_scratch("ed_c.so")) + 1);
+_ed_r = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
+_ed_text = mmap_anon(ED_MAPS);
+assert_eq(_ed_r > 0 && _ed_text != 0, 1, "the pages the children answer in are mapped");
+if (_args_sp0 != 0 && load64(_args_sp0) > 1 && streq(load64(_args_sp0 + 16), "bridge") == 1) { _ed_bridge(); }
+if (_ed_r > 0 && _ed_text != 0) { _ed_rows(); }
+xunlink(&_ed_a);
+xunlink(&_ed_c);
+#endif
+#endif
+if (_ed_served == 0) {
+    test_group("no row of the loaders' here: they serve x86_64 Linux only, and refuse by value elsewhere");
+    var so = test_scratch("ed_a.so");
+    var info[64];
+    assert_eq(el_write(so, &_ed_b, EL_SIZE), 1, "a good x86_64 library is written");
+    assert_eq(dynlib_open(so), 0, "dynlib_open answers 0 for it");
+    assert_eq(_fdlopen_mmap_elf(so, &info), 0 - 1, "the fdlopen bridge's mapper -1");
+    xunlink(so);
+}
+var r = assert_summary();
+sys_exit(r);
