@@ -1284,7 +1284,7 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_forward_read_constant_global.sh"
 # compiler, crossos/macro_expansion_with_include.tcyr compiled to a 43,512-byte binary that
 # printed nothing and exited 0: a PASS over the preprocessor defect it is named for. The runner
 # now requires the binary's own "N passed" line for any test whose source calls assert_summary.
-# 6.8.2: and it fails a file that does not compile, by name, on every host (row J).
+# 6.8.2: and it fails a file that does not compile, by name, on every POSIX host (row J); cass has a loop of its own.
 _chk_gate "$ROOT/tests/gates/toolchain/crossos_runner_rejects_a_silent_binary.sh"
 # 6.8.2: scripts/qemu-corpus.sh runs the riscv64 and aarch64 .tcyr on this box, a test's own children included (a private
 # binfmt_misc entry, no root). A real failure is red, and so is a name on its list of what qemu cannot do that no longer

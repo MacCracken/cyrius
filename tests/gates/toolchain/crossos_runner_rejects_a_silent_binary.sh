@@ -66,6 +66,7 @@
 # it cannot read, or a path in it that is not there, must give no summary (rows L1 - L3), which the caller refuses.
 # CHANGELOG [6.8.1]
 # mutant: list_ignored scripts/cross-os-libtest-runner.sh - "if [ -n \"${LT_LIST:-}\" ]; then" => "if false; then" -> "row L1"
+# mutant: listed_file_missing scripts/cross-os-libtest-runner.sh - "[ -f \"$t\" ] || { echo \"__LIBTEST_NOFILE__ $t\"; exit 3; }" => ":" -> "row L2"
 # 6.8.2 — THE WHOLE CORPUS HAS ITS FLOOR HERE TOO. The leg compared the host's count with its own, never with
 # tests/tcyr/CORPUS_FLOOR: a reader blind on both sides gave a small LIBTEST_OK. Rows R1 - R5 run `_co_corpus_floor`,
 # extracted, and read that the leg asks it before it says `corpus: ALL`. CHANGELOG [6.8.2]
@@ -77,7 +78,6 @@
 # Row J: a file the compiler refuses, beside one that passes, is failed and named, on every host the runner serves.
 # CHANGELOG [6.8.2]
 # mutant: unbuilt_file_passed_over scripts/cross-os-libtest-runner.sh - "    [ -s _lt ] || ok=0\n" => "    [ -s _lt ] || { sk=$((sk + 1)); continue; }\n" -> "row J"
-# mutant: listed_file_missing scripts/cross-os-libtest-runner.sh - "[ -f \"$t\" ] || { echo \"__LIBTEST_NOFILE__ $t\"; exit 3; }" => ":" -> "row L2"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
