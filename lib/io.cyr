@@ -2056,6 +2056,17 @@ fn _io_keep_file(path, slot, max): i64 {
     return total;
 }
 
+# 1 when the `n` bytes at `p`, one field of such a file, are the C string `s`. It stops at the first byte that
+# differs and at `s`'s end, so it reads no byte past either: a NUL inside the field ends nothing. CHANGELOG [6.8.3]
+fn _io_span_is(p, n, s): i64 {
+    for (var i = 0; i < n; i += 1) {
+        var c = load8(s + i);
+        if (c == 0 || c != load8(p + i)) { return 0; }
+    }
+    if (load8(s + n) != 0) { return 0; }
+    return 1;
+}
+
 # `n` bytes for the environment block.
 fn _env_map(n): i64 { return _io_keep(n); }
 

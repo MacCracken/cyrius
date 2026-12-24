@@ -1,15 +1,19 @@
-# identity_files_whole.tcyr — 6.8.3
+# identity_files_whole.tcyr — 6.8.3: the account files are read whole, and a lookup hands out one record of them
 #
 # lib/pwd.cyr, lib/grp.cyr and lib/shadow.cyr read at most the first 131,072 bytes of their file and took them for all
 # of it: a user listed in a group past that byte was not in it, a line cut inside a name put another user in the group,
 # and a user past it did not exist. shadow_invalidate_cache left every password hash in the module's buffer. The three
 # share one reader now, lib/io.cyr's _io_keep_file: the whole file, or no text at all.
+# And each lookup copied every record it passed into the caller's buffer to compare it there: shadow_getspnam for a user
+# who does not exist answered 0 with the last user's hash in that buffer, and any of the three answered "your buffer is
+# too small" for a long record that was not the one asked for.
 #
 # THE ROWS
 #   K  every target: the reader over a scratch file of this test's own: sizes round the first block's, the ceiling and
 #      one byte more, a failed read
 #   D  every target: dropped text leaves none of its bytes in the block; on cx and agnos, whose blocks are heap, neither
 #      does an outgrown block, and a block a reset gave back to the program is not touched
+#   R  every target: the lookups over text this test puts in the modules' slots: only the record found is copied
 #   N  Linux: the lookups themselves, over long files that a child mounts on /etc/passwd, /etc/group and /etc/shadow
 #      in a user and mount namespace of its own. Where the kernel gives no right to mount there (Ubuntu's AppArmor, a
 #      container, qemu-user) they are not run, by name
@@ -175,6 +179,78 @@ fn _iw_drop_rows(): i64 {
     return 0;
 }
 
+# The C string `t` as the text in `slot`.
+fn _iw_text(slot, t): i64 {
+    store64(slot, t);
+    store64(slot + 8, strlen(t));
+    store64(slot + 16, strlen(t));
+    store64(slot + 24, _io_keep_resets());
+    return 0;
+}
+
+var _iw_rec[64];
+var _iw_sb[256];
+
+fn _iw_mark(): i64 {
+    memset(&_iw_rec, 0xEE, 64);
+    memset(&_iw_sb, 0xEE, 256);
+    return 0;
+}
+
+# The bytes of the caller's two buffers that a lookup changed.
+fn _iw_touched(): i64 {
+    var c = 0;
+    for (var i = 0; i < 64; i += 1) { if (load8(&_iw_rec + i) != 0xEE) { c += 1; } }
+    for (var j = 0; j < 256; j += 1) { if (load8(&_iw_sb + j) != 0xEE) { c += 1; } }
+    return c;
+}
+
+fn _iw_sp(name, size): i64 { _iw_mark(); return shadow_getspnam(name, &_iw_rec, &_iw_sb, size); }
+fn _iw_pwn(name, size): i64 { _iw_mark(); return pwd_getpwnam(name, &_iw_rec, &_iw_sb, size); }
+fn _iw_pwu(uid, size): i64 { _iw_mark(); return pwd_getpwuid(uid, &_iw_rec, &_iw_sb, size); }
+fn _iw_grn(name, size): i64 { _iw_mark(); return grp_getgrnam(name, &_iw_rec, &_iw_sb, size); }
+fn _iw_grg(gid, size): i64 { _iw_mark(); return grp_getgrgid(gid, &_iw_rec, &_iw_sb, size); }
+
+fn _iw_record_rows(): i64 {
+    test_group("R: a lookup copies the record it found, and no other");
+    _iw_text(&_shadow_slot, "a-user-with-a-long-name:$6$a-long-hash:1::::::\nkim:$6$k:2::::::\nzed:$6$z:3::::::\n");
+    assert_eq(_iw_sp("nobody-here", 256), 0, "R shadow_getspnam: no such user is 0");
+    assert_eq(_iw_touched(), 0, "R ...and no byte of another user's record is in the caller's buffers");
+    var found = _iw_sp("kim", 16);
+    assert_eq(found, 1, "R a longer record before the one asked for is no -2");
+    if (found == 1) { assert_streq(shadow_hash(&_iw_rec), "$6$k", "R ...the hash is the user's own"); }
+    assert_eq(_iw_sp("a-user-with-a-long-name", 16), 0 - 2, "R ...and that record itself is -2 in 16 bytes");
+    assert_eq(_iw_sp("ki", 256), 0, "R the first letters of a name are no user");
+    assert_eq(_iw_sp("kimm", 256), 0, "R nor is a name and a letter");
+
+    _iw_text(&_pwd_slot, "long:x:1:1:a gecos field of some length:/home/long:/bin/sh\nkim:x:2:2:K:/k:/s\n");
+    assert_eq(_iw_pwn("nobody-here", 256), 0, "R pwd_getpwnam: no such user is 0");
+    assert_eq(_iw_touched(), 0, "R ...with the caller's buffers as they were");
+    found = _iw_pwn("kim", 16);
+    assert_eq(found, 1, "R pwd_getpwnam: a longer record before the one asked for is no -2");
+    if (found == 1) { assert_streq(pwd_dir(&_iw_rec), "/k", "R ...the home is the user's own"); }
+    assert_eq(_iw_pwu(2, 16), 1, "R pwd_getpwuid: the same");
+    assert_eq(_iw_pwu(1, 16), 0 - 2, "R ...and that record itself is -2 in 16 bytes");
+    assert_eq(_iw_pwn("ki", 256), 0, "R pwd_getpwnam: the first letters of a name are no user");
+
+    _iw_text(&_grp_slot, "a-group-with-a-long-name:x:1:kim\nk:x:2:kim\n");
+    assert_eq(_iw_grn("nobody-here", 256), 0, "R grp_getgrnam: no such group is 0");
+    assert_eq(_iw_touched(), 0, "R ...with the buffers it was given as they were");
+    assert_eq(_iw_grn("k", 16), 1, "R grp_getgrnam: a longer record before the one asked for is no -2");
+    assert_eq(grp_gid(&_iw_rec), 2, "R ...the gid is the group's own");
+    assert_eq(_iw_grg(2, 16), 1, "R grp_getgrgid: the same");
+    assert_eq(_iw_grg(1, 16), 0 - 2, "R ...and that group itself is -2 in 16 bytes");
+
+    # a NUL in the file is a byte of its field: "root" ends at the name's own end
+    assert_eq(_io_span_is("root\0x", 6, "root"), 0, "R a field that holds a NUL is not the name before it");
+    assert_eq(_io_span_is("root", 4, "root"), 1, "R a field that is the name");
+    assert_eq(_io_span_is("", 0, ""), 1, "R an empty field is the empty name");
+    memset(&_shadow_slot, 0, 24);
+    memset(&_pwd_slot, 0, 24);
+    memset(&_grp_slot, 0, 24);
+    return 0;
+}
+
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 # Write the C string `s` to `path`. 0 on a full write, else -1.
@@ -321,6 +397,7 @@ fn _iw_mounted_rows(): i64 {
 alloc_init();
 _iw_reader_rows();
 _iw_drop_rows();
+_iw_record_rows();
 #ifdef CYRIUS_TARGET_LINUX
 #ifndef CYRIUS_TARGET_CX
 _iw_mounted_rows();

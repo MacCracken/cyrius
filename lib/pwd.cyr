@@ -120,10 +120,10 @@ fn _pwd_stash(p, n, strbuf, soff_ptr, strbufsz): i64 {
 
 # Parse one /etc/passwd line starting at `line_start` (inclusive),
 # ending at `line_end` (exclusive — usually the '\n' or EOF).
-# On success, writes the 7 fields into pwrec and the strings into
-# strbuf. Returns 1 on parse success, 0 on malformed line, -2 on
-# strbuf overflow.
-fn _pwd_parse_line(line_start, line_end, pwrec, strbuf, strbufsz): i64 {
+# Returns 1 when it is the record `matcher` takes, with the 7 fields
+# in pwrec and the strings in strbuf; 0 on another record or a malformed
+# line, with neither touched; -2 when strbuf is too small for the record.
+fn _pwd_parse_line(line_start, line_end, matcher, ctx, pwrec, strbuf, strbufsz): i64 {
     var soff_store[8];
     store64(&soff_store, 0);
     var soff_ptr = &soff_store;
@@ -167,6 +167,9 @@ fn _pwd_parse_line(line_start, line_end, pwrec, strbuf, strbufsz): i64 {
     if (_pwd_id_field(f2_s, f2_e, &uid) == 0) { return 0; }
     if (_pwd_id_field(f3_s, f3_e, &gid) == 0) { return 0; }
 
+    # Another user's record is not copied: a long one before the one asked for was -2 (6.8.3)
+    if (fncall4(matcher, f0_s, f0_e - f0_s, uid, ctx) != 1) { return 0; }
+
     # Stash strings
     var name_p  = _pwd_stash(f0_s, f0_e - f0_s, strbuf, soff_ptr, strbufsz);
     if (name_p < 0) { return 0 - 2; }
@@ -190,24 +193,18 @@ fn _pwd_parse_line(line_start, line_end, pwrec, strbuf, strbufsz): i64 {
     return 1;
 }
 
-# Iterate every record in /etc/passwd, calling the provided matcher
-# on each parse. The matcher is a function pointer: it receives
-# (pwrec, ctx) and returns 1 if the record matches. Returns 1 when
-# a match is found (pwrec + strbuf populated), 0 if no match, -1
-# if /etc/passwd can't be read, -2 if strbuf is too small for any
-# record along the way.
+# The first record of /etc/passwd that `matcher` takes. Returns 1 when
+# there is one (pwrec + strbuf populated), 0 if none, -1 if /etc/passwd
+# can't be read, -2 if strbuf is too small for that record. On 0 and -1
+# pwrec and strbuf are as they were.
 #
 # Caller-provided:
-#   matcher  — fn(pwrec, ctx) -> 1 if hit, else 0
+#   matcher  — fn(name, n, uid, ctx) -> 1 if hit, else 0; the name is the
+#              `n` bytes at `name`, in the file's text (no NUL after it)
 #   ctx      — opaque, passed to matcher
 #   pwrec    — 56 B buffer (layout above)
-#   strbuf   — scratch for string fields (≥ 512 B recommended)
+#   strbuf   — where the record's strings go (≥ 512 B recommended)
 #   strbufsz — size of strbuf in bytes
-#
-# Implementation note: we parse into pwrec/strbuf per line; on a
-# miss we reset strbuf's high-water mark by overwriting pwrec on
-# the next iteration. Memory cost = one record's worth of strings
-# at peak, not the whole file.
 fn _pwd_find(matcher, ctx, pwrec, strbuf, strbufsz): i64 {
     var buf = _pwd_load();
     if (buf == 0) { return 0 - 1; }
@@ -223,13 +220,8 @@ fn _pwd_find(matcher, ctx, pwrec, strbuf, strbufsz): i64 {
         # Skip blank + comment lines
         if (line_end > p) {
             if (load8(p) != 35) {                  # '#'
-                var rc = _pwd_parse_line(p, line_end, pwrec, strbuf, strbufsz);
-                if (rc < 0) { return rc; }
-                if (rc == 1) {
-                    if (fncall2(matcher, pwrec, ctx) == 1) {
-                        return 1;
-                    }
-                }
+                var rc = _pwd_parse_line(p, line_end, matcher, ctx, pwrec, strbuf, strbufsz);
+                if (rc != 0) { return rc; }
             }
         }
         p = line_end + 1;
@@ -237,23 +229,12 @@ fn _pwd_find(matcher, ctx, pwrec, strbuf, strbufsz): i64 {
     return 0;
 }
 
-fn _pwd_match_uid(pwrec, ctx): i64 {
-    if (load64(pwrec) == ctx) { return 1; }
+fn _pwd_match_uid(name, n, uid, ctx): i64 {
+    if (uid == ctx) { return 1; }
     return 0;
 }
 
-fn _pwd_match_name(pwrec, ctx): i64 {
-    var name = load64(pwrec + 16);
-    var i = 0;
-    while (1 == 1) {
-        var a = load8(name + i);
-        var b = load8(ctx + i);
-        if (a != b) { return 0; }
-        if (a == 0) { return 1; }
-        i = i + 1;
-    }
-    return 0;
-}
+fn _pwd_match_name(name, n, uid, ctx): i64 { return _io_span_is(name, n, ctx); }
 
 # Look up a record by numeric uid.
 fn pwd_getpwuid(uid, pwrec, strbuf, strbufsz): i64 {

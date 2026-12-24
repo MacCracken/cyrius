@@ -28,14 +28,17 @@ include "lib/grp.cyr"
 var _rec[56];
 var _sb[1024];
 
+# The matcher that takes every record.
+fn _any(name, n, id, ctx): i64 { return 1; }
+
 # _pwd_parse_line over the C string `line`: its answer (1 parsed, 0 malformed).
 fn _pw_parse(line): i64 {
-    return _pwd_parse_line(line, line + strlen(line), &_rec, &_sb, 1024);
+    return _pwd_parse_line(line, line + strlen(line), &_any, 0, &_rec, &_sb, 1024);
 }
 
 # _grp_parse_header over the C string `line`.
 fn _gr_parse(line): i64 {
-    return _grp_parse_header(line, line + strlen(line), &_rec, &_sb, 1024);
+    return _grp_parse_header(line, line + strlen(line), &_any, 0, &_rec, &_sb, 1024);
 }
 
 # The C strings a, b, c, d joined into one new one (a file image for the reader's cache).

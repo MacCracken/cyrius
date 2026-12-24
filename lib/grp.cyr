@@ -101,10 +101,12 @@ fn _grp_stash(p, n, strbuf, soff_ptr, strbufsz): i64 {
     return dst;
 }
 
-# Parse one /etc/group line. Only fills the first three fields
-# (name / passwd / gid) — the members-list field is walked
-# separately by grp_getgrouplist via _grp_line_has_member.
-fn _grp_parse_header(line_start, line_end, grrec, strbuf, strbufsz): i64 {
+# Parse one /etc/group line. 1 when it is the record `matcher` takes, with
+# its first three fields (name / passwd / gid) in grrec; 0 on another record
+# or a malformed line, with grrec and strbuf untouched; -2 when strbuf is too
+# small for the record. The members-list field is walked separately by
+# grp_getgrouplist via _grp_line_has_member.
+fn _grp_parse_header(line_start, line_end, matcher, ctx, grrec, strbuf, strbufsz): i64 {
     var soff_store[8];
     store64(&soff_store, 0);
 
@@ -132,6 +134,7 @@ fn _grp_parse_header(line_start, line_end, grrec, strbuf, strbufsz): i64 {
 
     var gid = 0;
     if (_grp_id_field(f2_s, f2_e, &gid) == 0) { return 0; }   # not one number: malformed (6.7.12)
+    if (fncall4(matcher, f0_s, f0_e - f0_s, gid, ctx) != 1) { return 0; }   # another's is not copied (lib/pwd.cyr)
 
     var name_p = _grp_stash(f0_s, f0_e - f0_s, strbuf, &soff_store, strbufsz);
     if (name_p < 0) { return 0 - 2; }
@@ -157,13 +160,8 @@ fn _grp_find(matcher, ctx, grrec, strbuf, strbufsz): i64 {
         }
         if (line_end > p) {
             if (load8(p) != 35) {
-                var rc = _grp_parse_header(p, line_end, grrec, strbuf, strbufsz);
-                if (rc < 0) { return rc; }
-                if (rc == 1) {
-                    if (fncall2(matcher, grrec, ctx) == 1) {
-                        return 1;
-                    }
-                }
+                var rc = _grp_parse_header(p, line_end, matcher, ctx, grrec, strbuf, strbufsz);
+                if (rc != 0) { return rc; }
             }
         }
         p = line_end + 1;
@@ -171,23 +169,12 @@ fn _grp_find(matcher, ctx, grrec, strbuf, strbufsz): i64 {
     return 0;
 }
 
-fn _grp_match_gid(grrec, ctx): i64 {
-    if (load64(grrec) == ctx) { return 1; }
+fn _grp_match_gid(name, n, gid, ctx): i64 {
+    if (gid == ctx) { return 1; }
     return 0;
 }
 
-fn _grp_match_name(grrec, ctx): i64 {
-    var name = load64(grrec + 8);
-    var i = 0;
-    while (1 == 1) {
-        var a = load8(name + i);
-        var b = load8(ctx + i);
-        if (a != b) { return 0; }
-        if (a == 0) { return 1; }
-        i = i + 1;
-    }
-    return 0;
-}
+fn _grp_match_name(name, n, gid, ctx): i64 { return _io_span_is(name, n, ctx); }
 
 # Look up a group record by numeric gid.
 fn grp_getgrgid(gid, grrec, strbuf, strbufsz): i64 {

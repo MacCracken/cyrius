@@ -1126,6 +1126,10 @@ unreadable, `-2` = strbuf too small.
 `*_invalidate_cache`. A file over 16 MiB is "unreadable" (`-1` from every lookup), never the first part of it
 (6.8.3: only the first 128 KiB was read, and an account or a membership past them did not exist).
 
+A lookup copies the record it found into the caller's buffers and no other: on `0` and `-1` they are as they were, and
+`-2` is about the record asked for (6.8.3: `shadow_getspnam` for an unknown user left the last user's hash in `strbuf`,
+and a longer record before the one asked for was `-2`).
+
 `enum PwdError { PwdNotFound; PwdLoadFailed; PwdBufTooSmall; PwdOther; }`.
 `_r` variants map `1`→`Ok(0)`, `0`→`Err(PwdNotFound)`,
 `-1`→`Err(PwdLoadFailed)`, `-2`→`Err(PwdBufTooSmall)`.
