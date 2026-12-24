@@ -103,6 +103,7 @@
 set -u
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 cd "$ROOT"
 
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -195,7 +196,7 @@ _orphan_test() {
     # failure in check.sh's output and is not one.
     wait "$_job" 2>/dev/null || true
     sleep 1.5
-    if kill -0 "$_cp" 2>/dev/null; then
+    if _pid_runs "$_cp"; then
         ORPHAN_PPID=$(ps -o ppid= -p "$_cp" 2>/dev/null | tr -d ' ' || true)
         kill -9 "$_cp" 2>/dev/null || true
         VERDICT=survived

@@ -20,7 +20,8 @@
 #   2 = it exited 0 and wrote nothing               3 = its output could not be moved in
 #   4 = it could not be started (fork failed)       5 = its status was lost (wait failed)
 #   6 = its output temp could not be created (named where it was refused)
-# CHANGELOG [6.6.9]; 4 and 5 CHANGELOG [6.6.20]; 6 CHANGELOG [6.7.18]
+#   7 = it is no program this host can start (named, with the error)
+# CHANGELOG [6.6.9]; 4 and 5 CHANGELOG [6.6.20]; 6 CHANGELOG [6.7.18]; 7 CHANGELOG [6.8.2]
 var _raw_last_how = 0;
 var _raw_last_sig = 0;
 fn _pulsar_raw_compile(cc, src, out): i64 {
@@ -60,6 +61,7 @@ fn _pulsar_raw_compile(cc, src, out): i64 {
     if (tmp != 0) { _cbt_scratch_track(tmp); }
     if (thr == 0) { _cbt_sig_release(&thold); }
     if (tmp == 0) { _cbt_out_tmp_refused(out, ofd); _raw_last_how = 6; return 1; }
+    _exec_begin(cc);
     var pid = sys_fork();
     if (pid < 0) {
         _cbt_fork_failed(cc, pid);
@@ -76,11 +78,12 @@ fn _pulsar_raw_compile(cc, src, out): i64 {
         var argv[24];   # N BYTES per CLAUDE.md buffer contract: cmd + NUL = 16 B
         store64(&argv, cc);
         store64(&argv + 8, 0);
-        sys_execve(cc, &argv, _envp);
+        _exec_failed(sys_execve(cc, &argv, _envp));
         sys_exit(127);
     }
     sys_close(ofd);
     var st = _cbt_wait_status(pid, cc);   # 6.6.20
+    if (_exec_named() == 1) { _cbt_scratch_drop(tmp); _raw_last_how = 7; return 1; }
     if (st < 0) { _cbt_scratch_drop(tmp); _raw_last_how = 5; return 1; }
     var rc = 1;
     if (WIFEXITED(st) == 1) { rc = WEXITSTATUS(st); }
@@ -117,6 +120,7 @@ fn _raw_fail_describe(sb, rc): i64 {
     if (_raw_last_how == 4) { str_builder_add_cstr(sb, "could not be started (fork failed)"); return 0; }
     if (_raw_last_how == 5) { str_builder_add_cstr(sb, "ran, but its exit status was lost (wait failed)"); return 0; }
     if (_raw_last_how == 6) { str_builder_add_cstr(sb, "was not run: its output temp could not be created"); return 0; }
+    if (_raw_last_how == 7) { str_builder_add_cstr(sb, "could not be started (named above)"); return 0; }
     if (_raw_last_how == 3) {
         str_builder_add_cstr(sb, "exited 0 but its output could not be moved into place");
         return 0;

@@ -436,6 +436,8 @@ _signed_floor_enforce() {
 case "$ARCH" in
     x86_64|amd64) ARCH="x86_64" ;;
     aarch64|arm64) ARCH="aarch64" ;;
+    # 6.8.2: cyrius writes riscv64 programs, and no release holds a compiler that runs on riscv64. CHANGELOG [6.8.2]
+    riscv64) err "there is no cyrius release for a riscv64 machine yet: install cyrius on x86_64 Linux and build riscv64 programs there, with \`cyrius build --riscv64\`" ;;
     *) err "unsupported architecture: $ARCH" ;;
 esac
 
@@ -499,6 +501,7 @@ if [ "$REFRESH_ONLY" -eq 1 ]; then
     #   - bins entry <other>   → programs/<name>.cyr (cyrlint, cyrfmt, ark, …)
     #   - cross_bins "cycc_aarch64" → src/main_aarch64.cyr
     #   - cross_bins "cycc_cx"      → src/main_cx.cyr
+    #   - cross_bins "cycc_riscv64" → src/main_riscv64.cyr
     #   - cross_bins "cycc_win"     → src/main_win.cyr under CYRIUS_TARGET_WIN=1
     #   - cross_bins "cycc-native-aarch64" → TRACKED, copied as committed (release-gate step 1b
     #     holds it in lockstep with the tree; `cyrius pulsar` regenerates it)
@@ -627,6 +630,7 @@ if [ "$REFRESH_ONLY" -eq 1 ]; then
         case "$cbin" in
             cycc_aarch64) _rebuild_stale "cycc_aarch64" "src/main_aarch64.cyr" ;;
             cycc_cx) _rebuild_stale "cycc_cx" "src/main_cx.cyr" ;;   # cx arc: cx bytecode compiler (plain build/cycc, no env — like cycc_aarch64)
+            cycc_riscv64) _rebuild_stale "cycc_riscv64" "src/main_riscv64.cyr" ;;   # runs on x86_64, writes riscv64 Linux. CHANGELOG [6.8.2]
             cycc-native-aarch64)
                 # v6.0.7 — native aarch64 self-host. Built by piping
                 # src/main_aarch64_native.cyr through build/cycc_aarch64
@@ -1164,6 +1168,10 @@ if [ "$installed" -eq 0 ]; then
     if [ -f src/main_cx.cyr ]; then
         _build_tool "cycc_cx" "src/main_cx.cyr"
     fi
+    # The riscv64 Linux compiler, for `cyrius build --riscv64`. CHANGELOG [6.8.2]
+    if [ -f src/main_riscv64.cyr ]; then
+        _build_tool "cycc_riscv64" "src/main_riscv64.cyr"
+    fi
     # v6.0.50: PE compiler — build cycc_win from src/main_win.cyr with
     # CYRIUS_TARGET_WIN=1 (the x86 cycc emits a PE32+ cycc). Unfreezes it
     # from the frozen cc5_win 5.11.69 binary the copy-step shipped forward
@@ -1395,31 +1403,31 @@ fi
 
 printf "\n${BOLD}Cyrius ${VERSION} installed successfully!${RESET}\n\n"
 
-# Show what was installed — bin list from [release] (single source of truth).
+# What was installed, read from the slot. The lists of cyrius.cyml cannot say it here: an archive has no
+# cyrius.cyml and a source install has left its clone, so a list read from it was empty. A compiler named for THIS
+# machine is no cross-compiler: Apple Silicon's cycc_aarch64 is its cycc under a second name. CHANGELOG [6.8.2]
 echo "  Toolchain:"
-_SUMMARY_BINS=$(_parse_release_array bins)
-for bin in $_SUMMARY_BINS; do
-    if [ -x "$CYRIUS_HOME/bin/$bin" ]; then
-        printf "    ${GREEN}+${RESET} %s\n" "$bin"
-    fi
-done
-_SUMMARY_CROSS=$(_parse_release_array cross_bins)
-for bin in $_SUMMARY_CROSS; do
-    if [ -x "$CYRIUS_HOME/bin/$bin" ]; then
-        printf "    ${GREEN}+${RESET} %s (cross-compiler)\n" "$bin"
+for bin in "$CYRIUS_HOME/versions/$VERSION/bin"/*; do
+    if [ -f "$bin" ] && [ -x "$bin" ]; then
+        _kind=""
+        case "${bin##*/}" in
+            "cycc_$ARCH"|"cycc-native-$ARCH") ;;
+            cycc_*|cycc-native-*) _kind=" (cross-compiler)" ;;
+        esac
+        printf "    ${GREEN}+${RESET} %s\n" "${bin##*/}$_kind"
     fi
 done
 echo ""
 echo "  To get started:"
-echo "    ${DIM}# restart your shell, or:${RESET}"
+printf "    ${DIM}# restart your shell, or:${RESET}\n"
 echo "    export PATH=\"\$HOME/.cyrius/bin:\$PATH\""
 echo ""
-echo "    ${DIM}# create a new project:${RESET}"
+printf "    ${DIM}# create a new project:${RESET}\n"
 echo "    cyrius init myproject"
 echo "    cd myproject"
 echo "    cyrius build src/main.cyr build/main"
 echo ""
-echo "    ${DIM}# manage versions:${RESET}"
+printf "    ${DIM}# manage versions:${RESET}\n"
 echo "    cyriusly list"
 echo "    cyriusly update"
 echo ""

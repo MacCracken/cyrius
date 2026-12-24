@@ -135,7 +135,7 @@ fn _cli_cross_check(env_kv, cc_path, src_rel, m0, m1, tname): i64 {
 # dropped the annotation tokens, so cyrsign -> bayan hit "unexpected enum" only via cc_win),
 # which the CYRIUS_TARGET_WIN=1 case above never reaches — it uses the x86 front end.
 fn _cli_cross_compile_gate(): i64 {
-    var label = "CLI (cbt/cyrius.cyr) cross-compiles clean: PE / Mach-O / aarch64, and the main_win.cyr PE driver builds cyrsign (v6.2.29 — the .25-class gate)";
+    var label = "CLI (cbt/cyrius.cyr) cross-compiles clean: PE / Mach-O / aarch64 / riscv64, and the main_win.cyr PE driver builds cyrsign (v6.2.29 — the .25-class gate)";
     if (file_exists(CC_PATH) != 1) {
         _skip(label, "build/cycc not built");
         return 0;
@@ -144,19 +144,22 @@ fn _cli_cross_compile_gate(): i64 {
     var r_pe = _cli_cross_check("CYRIUS_TARGET_WIN=1", CC_PATH, cli, 0x4D, 0x5A, "PE");      # MZ
     var r_mo = _cli_cross_check("CYRIUS_MACHO=1", CC_PATH, cli, 0xCF, 0xFA, "Mach-O");        # CF FA ED FE
     var r_a6 = _cli_cross_check(0, _tool("cycc_aarch64"), cli, 0x7F, 0x45, "aarch64-ELF");   # 7F 'E'
+    var r_rv = _cli_cross_check(0, _tool("cycc_riscv64"), cli, 0x7F, 0x45, "riscv64-ELF");   # CHANGELOG [6.8.2]
     var r_cs = _cli_cross_check(0, _tool("cc_win"), "programs/cyrsign.cyr", 0x4D, 0x5A, "cyrsign-via-cc_win");
     var fail = 0;
     var skipped = 0;
     if (r_pe > 0) { fail = fail + 1; }
     if (r_mo > 0) { fail = fail + 1; }
     if (r_a6 > 0) { fail = fail + 1; }
+    if (r_rv > 0) { fail = fail + 1; }
     if (r_cs > 0) { fail = fail + 1; }
     if (r_pe < 0) { skipped = skipped + 1; }
     if (r_mo < 0) { skipped = skipped + 1; }
     if (r_a6 < 0) { skipped = skipped + 1; }
+    if (r_rv < 0) { skipped = skipped + 1; }
     if (r_cs < 0) { skipped = skipped + 1; }
     # 6.6.9: a target whose cross-compiler is missing was not checked — a green row over it
-    # would claim all three. A real failure still wins over the skip. CHANGELOG [6.6.9]
+    # would claim them all. A real failure still wins over the skip. CHANGELOG [6.6.9]
     if (fail == 0 && skipped > 0) {
         _skip(label, "a cross-compiler is not built (see the skip line above) — that target was not checked");
         return 0;

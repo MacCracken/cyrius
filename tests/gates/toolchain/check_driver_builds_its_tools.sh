@@ -49,8 +49,8 @@ trap 'rm -rf "$D"' EXIT
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
 strip_ansi() { sed 's/\x1b\[[0-9;]*m//g'; }
-# 6.6.11 (K2): + cc_win, the main_win.cyr PE driver the cli-cross row builds cyrsign with.
-TOOLS="cyrfmt cyrlint cyrdoc cyrius_api_surface cyrld cyrius-init cyrius-lsp cyrius cycc_aarch64 cc_win"
+# 6.6.11 (K2): + cc_win, the main_win.cyr PE driver the cli-cross row builds cyrsign with. 6.8.2: + cycc_riscv64.
+TOOLS="cyrfmt cyrlint cyrdoc cyrius_api_surface cyrld cyrius-init cyrius-lsp cyrius cycc_aarch64 cycc_riscv64 cc_win"
 NTOOLS=$(echo $TOOLS | wc -w)
 
 ( cd "$ROOT" && cat programs/checks/main.cyr | "$CC" > "$D/drv" 2>"$D/drv.err" ) \

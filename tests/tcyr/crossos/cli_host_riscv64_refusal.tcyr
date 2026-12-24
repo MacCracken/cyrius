@@ -1,0 +1,44 @@
+# cli_host_riscv64_refusal.tcyr — CROSS-HOST: which CLI refuses `--riscv64` and, on a riscv64 host, `--aarch64`
+# (cbt/cli_args.cyr `_cli_host_refuses_riscv64` / `_cli_host_refuses_aarch64`), answered by each host's own compiler.
+# cycc_riscv64 is an x86_64 Linux program, so only that release has it: the Windows (cass), macOS (ecb, ach) and aarch64
+# Linux (pi) CLIs refuse `--riscv64` by name; x86_64 Linux builds it and on riscv64 Linux (rv) it is the host's own.
+# The riscv64 host's cycc emits riscv64 only, so `--aarch64` is refused there and nowhere else. The refusal lines the
+# answers print on stderr are expected. CHANGELOG [6.8.2]
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/fs.cyr"
+include "lib/process.cyr"
+include "src/version_str.cyr"
+include "cbt/core.cyr"
+include "cbt/cli_args.cyr"
+
+alloc_init();
+_cli_names = vec_new();     # no selector parsed yet
+var no_rv = 1;
+var no_a64 = 0;
+#ifdef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_ARCH_AARCH64
+no_rv = 0;
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
+no_a64 = 1;
+#endif
+#endif
+assert_eq(_cli_host_refuses_riscv64(), no_rv,
+    "--riscv64 refused on the Windows, macOS and aarch64 Linux CLIs, accepted elsewhere");
+assert_eq(_cli_host_refuses_aarch64(), 0, "no --aarch64 given: nothing is refused");
+vec_push(_cli_names, "--aarch64");
+assert_eq(_cli_host_refuses_aarch64(), no_a64, "--aarch64 refused on the riscv64 Linux CLI only");
+#endif
+#endif
+var r = assert_summary();
+syscall(SYS_EXIT, r);

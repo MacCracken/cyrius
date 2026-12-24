@@ -5,6 +5,7 @@
 # CYRIUS_TARGET_WIN then — both refuse it since 6.7.21 (a42, a43) — through 6.7.13 it wrote a
 # Mach-O named `.exe` at rc 0); x86_64 Linux (cycc emits PE) and Windows (native) accept it. The
 # refusal line the answer prints on stderr is expected. CHANGELOG [6.7.13], [6.7.14], [6.7.21]
+# The riscv64 Linux CLI (rv) refuses it too: its cycc emits riscv64 only. CHANGELOG [6.8.2]
 include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 #ifndef CYRIUS_TARGET_AGNOS
@@ -28,11 +29,15 @@ var want = 0;
 #ifdef CYRIUS_ARCH_AARCH64
 want = 1;
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+want = 1;
+#endif
 #endif
 #ifdef CYRIUS_TARGET_MACOS
 want = 1;
 #endif
-assert_eq(_cli_host_refuses_win(), want, "--win refused on the aarch64 Linux and macOS CLIs, accepted elsewhere");
+assert_eq(_cli_host_refuses_win(), want,
+    "--win refused on the aarch64 and riscv64 Linux and macOS CLIs, accepted elsewhere");
 #endif
 #endif
 var r = assert_summary();

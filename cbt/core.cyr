@@ -5,6 +5,7 @@
 
 var _cc = 0;
 var _cc_arm = 0;
+var _cc_rv = 0;         # the riscv64 compiler, cycc_riscv64. CHANGELOG [6.8.2]
 var _arch = 0;
 var _defines = 0;
 var _pass = 0;
@@ -515,6 +516,7 @@ fn _aw_commit(h): i64 {
 
 var ARCH_X86 = 0;
 var ARCH_AARCH64 = 1;
+var ARCH_RISCV64 = 2;   # CHANGELOG [6.8.2]
 
 # ================================================================
 # Path helpers
@@ -1146,6 +1148,15 @@ fn _cbt_environ(lenp): i64 {
     #endif
 }
 
+# `installed`, a tool's path in the tools dir, when it is there; else `built`, its path in this directory's
+# build/. With neither, `installed`, so an error names the file that was looked for.
+fn _tool_or_build(installed, built): i64 {
+    if (file_exists(installed) == 0) {
+        if (file_exists(built) == 1) { return built; }
+    }
+    return installed;
+}
+
 fn find_tools(): i64 {
     # v6.0.34/6.0.58: on arm64-macOS default to aarch64 so current_cc() picks
     # cycc_aarch64 (the native macho cycc); on x86-macOS keep the X86 default
@@ -1264,41 +1275,31 @@ fn find_tools(): i64 {
             _tools_dir = make_path(_home, "bin");
         }
     }
-    # Search for aarch64 cross-compiler: tools dir, then ./build/.
-    _cc_arm = _tool_path(_tools_dir, "cycc_aarch64");
-    if (file_exists(_cc_arm) == 0) {
-        if (file_exists("./build/cycc_aarch64") == 1) {
-            _cc_arm = "./build/cycc_aarch64";
-        }
-    }
+    # The cross compilers: tools dir, then ./build/.
+    _cc_arm = _tool_or_build(_tool_path(_tools_dir, "cycc_aarch64"), "./build/cycc_aarch64");
+    _cc_rv = _tool_or_build(_tool_path(_tools_dir, "cycc_riscv64"), "./build/cycc_riscv64");
     # On an aarch64 Linux host the host's own cycc emits aarch64 and honours CYRIUS_KERNEL, while
     # cycc_aarch64 is the x86_64-hosted cross compiler no aarch64 host can run: `--aarch64` and
     # `--target=aarch64-bare-metal-elf` looked for it and failed (pi). They run `_cc` there —
     # `--aarch64` a no-op, the bare-metal target the aarch64 kernel image. (No cycc found: the
     # cross path stays, so the errors below name a file, never a null.) CHANGELOG [6.7.13]
+    # A riscv64 Linux host's `--riscv64` is the same no-op. CHANGELOG [6.8.2]
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_AARCH64
     if (_cc != 0) { _cc_arm = _cc; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    if (_cc != 0) { _cc_rv = _cc; }
     #endif
     #endif
 
     # cx bytecode compiler: tools dir, then ./build/. Absent → JIT-built on first
     # use (see _ensure_cc_cx in build.cyr), matching the cross_bins on-demand model.
-    _cc_cx = _tool_path(_tools_dir, "cycc_cx");
-    if (file_exists(_cc_cx) == 0) {
-        if (file_exists("./build/cycc_cx") == 1) {
-            _cc_cx = "./build/cycc_cx";
-        }
-    }
+    _cc_cx = _tool_or_build(_tool_path(_tools_dir, "cycc_cx"), "./build/cycc_cx");
 
     # cx bytecode VM (runs .cyx): installed bin, then ./build/. Absent → JIT-built
     # on first `cyrius run <file>.cyx` (see _ensure_cxvm in build.cyr).
-    _cxvm = _tool_path(_tools_dir, "cxvm");
-    if (file_exists(_cxvm) == 0) {
-        if (file_exists("./build/cxvm") == 1) {
-            _cxvm = "./build/cxvm";
-        }
-    }
+    _cxvm = _tool_or_build(_tool_path(_tools_dir, "cxvm"), "./build/cxvm");
 
     # Scripts dir: relative to repo
     if (file_exists("./scripts/cyrius") == 1) {
@@ -1346,6 +1347,7 @@ fn set_arch(arch): i64 {
 
 fn current_cc(): i64 {
     if (_arch == ARCH_AARCH64) { return _cc_arm; }
+    if (_arch == ARCH_RISCV64) { return _cc_rv; }
     return _cc;
 }
 
@@ -1362,18 +1364,45 @@ fn _cc_default(): i64 {
     return _cc;
 }
 
-fn arch_name(): i64 {
-    if (_arch == ARCH_AARCH64) { return "aarch64"; }
-    # 6.7.12 — on an aarch64 Linux host the default build runs the host's own cycc (`_cc`), which
-    # emits aarch64, while `_arch` stays X86 (ARCH_AARCH64 would make current_cc() pick
-    # cycc_aarch64, an x86_64 binary no aarch64 host ships): every build there said `[x86_64]`.
-    # (macOS arm64 sets ARCH_AARCH64 itself — its native compiler is named cycc_aarch64.)
-    # CHANGELOG [6.7.12]
+# The architecture this host's own cycc (`_cc`) writes for. On an aarch64 or riscv64 Linux host `_arch`
+# stays ARCH_X86 when no selector is given (ARCH_AARCH64 would make current_cc() pick cycc_aarch64, an
+# x86_64 binary no aarch64 host ships), so whoever asks what a build is FOR reads `_build_arch()`: through
+# 6.7.11 every build on pi said `[x86_64]`, and through 6.8.1 every build on a riscv64 host did.
+# (arm64 macOS sets ARCH_AARCH64 itself: its native compiler is named cycc_aarch64.)
+# CHANGELOG [6.7.12] [6.8.2]
+fn _host_arch(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_AARCH64
-    return "aarch64";
+    return ARCH_AARCH64;
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return ARCH_RISCV64;
     #endif
     #endif
+    return ARCH_X86;
+}
+
+# The architecture this run builds for: the selector's, else the host's own. CHANGELOG [6.8.2]
+fn _build_arch(): i64 {
+    if (_arch != ARCH_X86) { return _arch; }
+    return _host_arch();
+}
+
+# 1 when what this run builds is for another architecture than the one this host's own programs have, so that it
+# runs here under an emulator only. CHANGELOG [6.8.2]
+fn _build_is_cross(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    return 0;     # `_arch` is ARCH_AARCH64 here with no selector given
+    #endif
+    #endif
+    return _build_arch() != _host_arch();
+}
+
+fn arch_name(): i64 {
+    var a = _build_arch();
+    if (a == ARCH_AARCH64) { return "aarch64"; }
+    if (a == ARCH_RISCV64) { return "riscv64"; }
     return "x86_64";
 }
 

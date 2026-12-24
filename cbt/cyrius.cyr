@@ -169,14 +169,14 @@ fn _help_row(syn, desc): i64 {
 
 fn _help_build(): i64 {
     println("Build & run:");
-    _help_row("build [--aarch64|--win|--agnos] [--no-deps] [--strict] [--pie] [--bounds] [--features <list>] [-D NAME]... [<src> [<out>]]",
+    _help_row("build [--aarch64|--riscv64|--win|--agnos] [--no-deps] [--strict] [--pie] [--bounds] [--features <list>] [-D NAME]... [<src> [<out>]]",
       "compile (default: [build] entry/output), resolving [deps] first");
-    _help_row("run [--aarch64] [--bounds] <src.cyr> [args...]", "compile + run (args go to the program)");
+    _help_row("run [--aarch64|--riscv64] [--bounds] <src.cyr> [args...]", "compile + run (args go to the program)");
     _help_row("check [--with-deps [--no-redirect]] <src.cyr>...", "syntax check (default: standalone)");
     _help_row("clean", "remove build/ contents");
     println("");
     println("Test:");
-    _help_row("test [--aarch64] [--bounds] [file.tcyr|dir]...", "compile + run each (a dir: every .tcyr under it); none: the whole suite");
+    _help_row("test [--aarch64|--riscv64] [--bounds] [file.tcyr|dir]...", "compile + run each (a dir: every .tcyr under it); none: the whole suite");
     _help_row("bench [file.bcyr|dir]", "compile + run benchmarks (default: benches/ + tests/)");
     _help_row("fuzz [--poison[=ab]] [--bounds] [file.fcyr|dir]", "run fuzz harnesses (default: fuzz/ + tests/)");
     _help_row("coverage [--full] [--min <pct>]",
@@ -530,9 +530,10 @@ fn _try_redirect_to_pinned(): i64 {
     store64(nenvp + ev_count * 8, "CYRIUS_RESOLVED=1");
     store64(nenvp + (ev_count + 1) * 8, 0);
 
-    sys_execve(pinned_bin, nargv, nenvp);
-    # execve only returns on failure.
-    _ew("error: cyrius execve to pinned version failed\n");
+    # execve only returns on failure. The path holds the pin, a manifest string: shown escaped.
+    var rrc = sys_execve(pinned_bin, nargv, nenvp);
+    _exec_path = _shown(pinned_bin);
+    _exec_say(0 - rrc);     # it named neither the path nor the error. CHANGELOG [6.8.2]
     _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]
     return 0;
 }

@@ -7,6 +7,9 @@
 # read at run time (uname), not from the CLI's own #ifdef. Off Linux the default answers x86_64
 # (the arm64 macOS CLI sets ARCH_AARCH64 in main()). `--aarch64` (ARCH_AARCH64) matches aarch64 on
 # every host. CHANGELOG [6.7.14]
+# 6.8.2: riscv64 is a third answer. Through 6.8.1 "x86_64" was what is not aarch64, so a riscv64 Linux
+# host took the x86_64 deps and no `target` named its own; `--riscv64` (ARCH_RISCV64) is the selector.
+# CHANGELOG [6.8.2]
 include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 #ifndef CYRIUS_TARGET_AGNOS
@@ -76,21 +79,34 @@ include "cbt/pulsar.cyr"
 
 alloc_init();
 var host_a64 = 0;
+var host_rv = 0;
 #ifdef CYRIUS_TARGET_LINUX
 var uts = alloc(UTS_SIZE);
 assert_eq(sys_uname(uts), 0, "uname answers");
 if (streq(uts + UTS_MACHINE, "aarch64") == 1) { host_a64 = 1; }
+if (streq(uts + UTS_MACHINE, "riscv64") == 1) { host_rv = 1; }
 #endif
+var host_x86 = 1 - host_a64 - host_rv;
 set_arch(ARCH_X86);   # the CLI's default (cbt/cyrius.cyr main)
 assert_eq(_dep_target_matches("aarch64"), host_a64, "default: aarch64 matches on aarch64 Linux only");
 assert_eq(_dep_target_matches("arm64"), host_a64, "default: arm64 matches on aarch64 Linux only");
-assert_eq(_dep_target_matches("x86_64"), 1 - host_a64, "default: x86_64 skipped on aarch64 Linux only");
-assert_eq(_dep_target_matches("x86"), 1 - host_a64, "default: x86 skipped on aarch64 Linux only");
+assert_eq(_dep_target_matches("riscv64"), host_rv, "default: riscv64 matches on riscv64 Linux only");
+assert_eq(_dep_target_matches("x86_64"), host_x86, "default: x86_64 skipped on aarch64 and riscv64 Linux only");
+assert_eq(_dep_target_matches("x86"), host_x86, "default: x86 skipped on aarch64 and riscv64 Linux only");
 set_arch(ARCH_AARCH64);   # --aarch64
 assert_eq(_dep_target_matches("aarch64"), 1, "--aarch64: target aarch64 matches");
 assert_eq(_dep_target_matches("arm64"), 1, "--aarch64: target arm64 matches");
 assert_eq(_dep_target_matches("x86_64"), 0, "--aarch64: target x86_64 is skipped");
 assert_eq(_dep_target_matches("x86"), 0, "--aarch64: target x86 is skipped");
+assert_eq(_dep_target_matches("riscv64"), 0, "--aarch64: target riscv64 is skipped");
+set_arch(ARCH_RISCV64);   # --riscv64
+assert_eq(_dep_target_matches("riscv64"), 1, "--riscv64: target riscv64 matches");
+assert_eq(_dep_target_matches("x86_64"), 0, "--riscv64: target x86_64 is skipped");
+assert_eq(_dep_target_matches("x86"), 0, "--riscv64: target x86 is skipped");
+assert_eq(_dep_target_matches("aarch64"), 0, "--riscv64: target aarch64 is skipped");
+assert_eq(_dep_target_matches("arm64"), 0, "--riscv64: target arm64 is skipped");
+assert_eq(_dep_target_matches("rv64"), 0, "riscv64 has one spelling");
+assert_eq(_dep_target_matches("linux"), 1, "--riscv64: a Linux target matches");
 #endif
 #endif
 var r = assert_summary();

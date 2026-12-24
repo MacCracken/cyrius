@@ -110,6 +110,7 @@
 #     `_last_exec_sig != 0` -> 4e RED, naming the line.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 cd "$ROOT" || exit 2
 fails=0
 
@@ -417,12 +418,12 @@ if [ -n "$child" ]; then
     # AXIS 2b — ANTI-VACUOUS for axis 2: the child must be ALIVE right now, otherwise
     # "it died with the runner" would be true for the wrong reason.
     check "premise: that child is alive before the runner is killed" "yes" \
-        "$(ps -p "$child" > /dev/null 2>&1 && echo yes || echo no)"
+        "$(_pid_runs "$child" && echo yes || echo no)"
     kill -9 "$runner" 2>/dev/null
     alive=yes
     j=0
     while [ "$j" -lt 100 ]; do
-        if ps -p "$child" > /dev/null 2>&1; then sleep 0.1; j=$((j + 1)); else alive=no; break; fi
+        if _pid_runs "$child"; then sleep 0.1; j=$((j + 1)); else alive=no; break; fi
     done
     check "the child dies with the runner (no PPID=1 orphan)" "no" "$alive"
     if [ "$alive" = "yes" ]; then
@@ -481,7 +482,7 @@ if [ -n "$pchild" ]; then
     palive=yes
     j=0
     while [ "$j" -lt 100 ]; do
-        if ps -p "$pchild" > /dev/null 2>&1; then sleep 0.1; j=$((j + 1)); else palive=no; break; fi
+        if _pid_runs "$pchild"; then sleep 0.1; j=$((j + 1)); else palive=no; break; fi
     done
     check "the child dies with the runner (no PPID=1 orphan)" "no" "$palive"
     if [ "$palive" = "yes" ]; then

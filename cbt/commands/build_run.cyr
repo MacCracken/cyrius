@@ -36,6 +36,15 @@ fn _pb_tail_eq(a, b): i64 {
     return 0;
 }
 
+# 1 when `output` is a compiler of this install: the one this build runs, or `cycc` itself. The two differ under
+# `--riscv64` / `--aarch64`, and on arm64 macOS, whose native compiler is named cycc_aarch64: asked about the first
+# alone, `cyrius build --riscv64 x.cyr` in the compiler's own checkout wrote a riscv64 program over build/cycc.
+# CHANGELOG [6.8.2]
+fn _pb_is_cc(output): i64 {
+    if (_pb_tail_eq(output, current_cc()) == 1) { return 1; }
+    return _pb_tail_eq(output, _cc);
+}
+
 fn cmd_build(source, output): i64 {
     # Refuse to write the build output over a `.cyr` file. A compiled
     # binary never has a `.cyr` name, so a `.cyr` output is almost always
@@ -45,8 +54,7 @@ fn cmd_build(source, output): i64 {
     # v6.6.2 — refuse to overwrite the compiler we are currently running with a FOREIGN source.
     # See _pb_tail_eq above for the incident. Ordered before the directory-creation below so the
     # refusal happens before anything is written.
-    var _pb_cc = current_cc();
-    if (_pb_tail_eq(output, _pb_cc) == 1) {
+    if (_pb_is_cc(output) == 1) {
         var _pb_decl = _mf_key_str("build", "entry");   # `src` resolves as its synonym
         var _pb_ok = 0;
         if (_pb_decl != 0) { if (_pb_tail_eq(source, _pb_decl) == 1) { _pb_ok = 1; } }

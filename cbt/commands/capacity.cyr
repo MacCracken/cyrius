@@ -11,6 +11,8 @@
 fn cmd_capacity(source, check_mode, json_mode): i64 {
     var cc = current_cc();
     if (cc == 0) { _err("cycc not found"); return 1; }
+    # A cross compiler this install does not have (`--riscv64`): it was "no stats output". CHANGELOG [6.8.2]
+    if (file_exists(cc) == 0) { _err_ctx("compiler not found", cc); return 1; }
     if (source == 0) {
         _err("no file given");
         _ew("usage: cyrius capacity [--check] [--json] [file.cyr]\n");
@@ -57,6 +59,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     # before the child can create the file, the child tracked by `_cbt_fork_tracked`, both
     # dropped once it is reaped and read. CHANGELOG [6.7.13]
     _cbt_scratch_track(tmperr);
+    _exec_begin(cc);
     var pid = _cbt_fork_tracked(0);
     if (pid < 0) {
         # 6.6.20: no child, no status — see `_cbt_fork_failed`. CHANGELOG [6.6.20]
@@ -83,7 +86,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         var cc_argv[16];   # N BYTES per CLAUDE.md buffer contract: cmd + NULL = 16 B
         store64(&cc_argv, cc);
         store64(&cc_argv + 8, 0);
-        sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0));
+        _exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0)));
         sys_exit(127);
     }
     var cap_status = _cbt_wait_status(pid, "the compiler for capacity stats");   # 6.6.20
@@ -92,6 +95,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     # the preprocessed temp was never removed. Same "we made it" test (the fn returns
     # `source` itself when no prepend was needed).
     if (cap_source != source) { _cbt_scratch_drop(cap_source); }
+    if (_exec_named() == 1) { _cbt_scratch_drop(tmperr); return 1; }   # it was "no stats output". CHANGELOG [6.8.2]
     cap_rc = 1;
     if (cap_status >= 0 && WIFEXITED(cap_status) == 1) { cap_rc = WEXITSTATUS(cap_status); }
     #endif

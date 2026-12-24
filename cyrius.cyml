@@ -25,7 +25,7 @@ test_standalone = true
 [release]
 bins = ["cycc", "cyrius", "cyrfmt", "cyrlint", "cyrdoc", "cybs", "cyaudit", "ark", "cyrld", "cyrius_api_surface", "cyrius-lsp", "cyriusly", "ts_test_runner", "cyrsign", "cyrsign-efi", "cyrius-init", "cxvm"]
 # Cross-target compilers: rebuilt on demand, gitignored, outside the seed trusted base.
-cross_bins = ["cycc_aarch64", "cycc_win", "cycc-native-aarch64", "cycc_cx"]
+cross_bins = ["cycc_aarch64", "cycc_win", "cycc-native-aarch64", "cycc_cx", "cycc_riscv64"]
 scripts = ["cyrius-repl.sh", "cyrius-watch.sh", "cyrius-prompt-info"]
 
 # Auto-prepended into every `cyrius build` / `test` / `bench` run here, so dep

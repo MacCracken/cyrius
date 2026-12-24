@@ -1,0 +1,255 @@
+#!/bin/sh
+# scripts/qemu-corpus.sh — run .tcyr files built for riscv64 or aarch64 on this box, under qemu-user (6.8.2)
+#
+#   sh scripts/qemu-corpus.sh <riscv64|aarch64> [--compiles] [<what to run>]
+#
+#   <what to run>  a directory under tests/tcyr (`tests/tcyr/crossos` or `crossos`), one .tcyr, or a file that lists
+#                  .tcyr paths from the repo root, one a line (`#` and blank lines are skipped). Default: the whole
+#                  corpus, which must be at least tests/tcyr/CORPUS_FLOOR files
+#   --compiles     leave out the files that stop only at an emitter the target has not got, or at sakshi's missing
+#                  system-call arm, and say how many. Without it a file that does not compile is a failure. It goes
+#                  when riscv64 compiles the whole corpus
+#   CYCC           the compiler that builds the cross compiler (default build/cycc)
+#   CYRIUS_QEMU_JOBS   files run at once (default 4)
+#
+# Exit: 0 every file did what it should · 1 a failure, or a name on the list below that no longer fails · 2 usage ·
+# 77 this box cannot do it, with the reason. With one file its output, or the compiler's errors, are printed.
+#
+# WHAT IT IS FOR. The board (rv) and pi decide. This is the quick loop before them: the cross compiler is built from
+# src/main_<arch>.cyr of this tree, and the files are graded by the program that grades them on the board,
+# scripts/cross-os-libtest-runner.sh: the exit code, the assertion summary, a skip by name, 90 s a file.
+#
+# A TEST THAT STARTS A PROGRAM. qemu-user runs one process. When the test starts another riscv64 program, or itself, the
+# kernel gets the exec and refuses it (ENOEXEC) unless a binfmt_misc entry names qemu for it. Such an entry is the
+# host's and needs root. Since Linux 6.7 a user namespace can have binfmt_misc entries of its own, so each job gets one,
+# with no root and no change to the host. A second namespace inside gives the tests this user's own uid: as uid 0 the
+# rows that expect EACCES change. Where that is refused the script ends with 77. It never runs without the entry, which
+# would report every such test as a defect of the target.
+#
+# WHAT A TEST CAN REACH. Each job is a copy of the tree with a pid namespace and a /tmp of its own: a test that signals a
+# wrong pid reaches its own job only, a program it leaves behind ends with the job, and two jobs whose pids are equal do
+# not share a /tmp name (lib/assert.cyr's test_scratch names a file by its pid). The job's first process is the runner's
+# shell, never the test: a test whose parent is outside its pid namespace reads getppid() = 0.
+#
+# Its gate: tests/gates/toolchain/qemu_corpus_runs.sh. CHANGELOG [6.8.2]
+set -u
+
+# WHAT QEMU CANNOT DO: <arch, or any>|<how>|<file under tests/tcyr>|<why>. Every one passes on the hardware (rv and pi).
+# The list only shrinks: a row whose file stops failing is an error. A file that fails here is a defect of the target
+# until the board has run it.
+#   fails   it fails under qemu every time
+#   timing  it measures time and can fail on a busy box: run again, alone, once
+_QC_LIST='
+any|fails|crossos/ns_rootfs_syscalls.tcyr|qemu-user has no process_vm_readv and no process_vm_writev: -38
+any|fails|crossos/path_failure_errno.tcyr|an empty path beside a NULL one answers -14 under qemu, -2 on Linux
+any|fails|crossos/thread_detach.tcyr|the address space it measures holds what qemu maps for each thread
+any|timing|crossos/sync_mutex_contended.tcyr|it compares two measured times
+'
+
+_usage() {
+    echo "usage: sh scripts/qemu-corpus.sh <riscv64|aarch64> [--compiles] [<list file> | <tests/tcyr directory> | <file.tcyr>]" >&2
+    if [ -n "${1:-}" ]; then echo "qemu-corpus: $1" >&2; fi
+    exit 2
+}
+_cannot() { echo "SKIP: qemu-corpus: $1"; exit 77; }
+
+ARCH=${1:-}
+case $ARCH in
+    riscv64) EM='\xf3' ;;
+    aarch64) EM='\xb7' ;;
+    *) _usage ;;
+esac
+shift
+COMPILES=0
+WHAT=""
+for a in "$@"; do
+    case $a in
+        --compiles) COMPILES=1 ;;
+        -*) _usage "no such option: $a" ;;
+        *) [ -z "$WHAT" ] || _usage "one thing to run, not two: $WHAT, $a"; WHAT=$a ;;
+    esac
+done
+# A list may be anywhere, so its path is the caller's; the rest is named from the root.
+case $WHAT in /* | "") ;; *) if [ -f "$WHAT" ]; then WHAT="$PWD/$WHAT"; fi ;; esac
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 2
+CC=${CYCC:-build/cycc}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+JOBS=${CYRIUS_QEMU_JOBS:-4}
+case $JOBS in '' | *[!0-9]* | 0) _usage "CYRIUS_QEMU_JOBS is a number of jobs, not '$JOBS'" ;; esac
+# These switch a mode of the compiler on, in the cross compiler it builds and in every test.
+unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
+ulimit -c 0
+
+D=$(mktemp -d "${TMPDIR:-/tmp}/cyrius-qc.XXXXXX") && [ -d "$D" ] || { echo "qemu-corpus: mktemp -d failed" >&2; exit 2; }
+PIDS=""
+# KILL: unshare --fork ignores TERM. --kill-child takes the job's whole pid namespace with it.
+_end() {
+    for p in $PIDS; do kill -9 "$p" 2> /dev/null; done
+    wait 2> /dev/null
+    rm -rf "$D"
+}
+trap _end EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+# ── what to run ──
+case $WHAT in
+    "") find tests/tcyr -name '*.tcyr' | LC_ALL=C sort > "$D/sel"
+        floor=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)
+        case $floor in '' | *[!0-9]*) echo "FAIL: qemu-corpus: line 1 of tests/tcyr/CORPUS_FLOOR is not a number"; exit 1 ;; esac
+        if [ "$(grep -c . "$D/sel")" -lt "$floor" ]; then
+            echo "FAIL: qemu-corpus: $(grep -c . "$D/sel") .tcyr under tests/tcyr, under the floor of $floor"
+            exit 1
+        fi ;;
+    *.tcyr) WHAT=${WHAT#"$ROOT"/}
+        [ -f "$WHAT" ] || WHAT=tests/tcyr/$WHAT
+        echo "$WHAT" > "$D/sel" ;;
+    *) if [ -f "$WHAT" ]; then sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$WHAT" > "$D/sel"
+       else
+           WHAT=${WHAT#"$ROOT"/}
+           case $WHAT in tests/tcyr | tests/tcyr/* | /*) ;; *) WHAT=tests/tcyr/$WHAT ;; esac
+           [ -d "$WHAT" ] || _usage "no list file, and no directory of the corpus: $WHAT"
+           find "$WHAT" -name '*.tcyr' | LC_ALL=C sort > "$D/sel"
+       fi ;;
+esac
+while IFS= read -r t; do
+    case $t in *[[:space:]]*) _usage "not a .tcyr path: '$t'" ;; tests/tcyr/*.tcyr) ;; *) _usage "not a .tcyr under tests/tcyr: $t" ;; esac
+    [ -f "$t" ] || _usage "no such file: $t"
+done < "$D/sel"
+N=$(grep -c . "$D/sel")
+[ "$N" -gt 0 ] || _usage "nothing to run in ${WHAT:-tests/tcyr}"
+ASKED=$N
+
+# ── can this box do it ──
+QEMU=$(command -v "qemu-$ARCH" || command -v "qemu-$ARCH-static") || _cannot "qemu-$ARCH is not installed (package qemu-user)"
+command -v unshare > /dev/null 2>&1 || _cannot "unshare is not installed (package util-linux)"
+# The entry, as the kernel reads it: the \x escapes are text. An ELF file of 64 bits for this machine, of either type a
+# program has (2, or 3 for a position-independent one). P: the program's argv[0] is what the caller of exec gave, not
+# the path it was started by.
+printf '%s' ":qemu-$ARCH:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00$EM\\x00:\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:$QEMU:P" > "$D/entry"
+
+# _in_job <job dir> <command...>: run it in the job's namespaces, from the job's copy of the tree (at /mnt there: the
+# job's /tmp hides the directory itself when the scratch is under /tmp). It does not return.
+_in_job() {
+    _ij_dir=$1; shift
+    exec unshare --user --map-root-user --mount --pid --fork --kill-child --mount-proc sh -c '
+        mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc && cat "$1" > /proc/sys/fs/binfmt_misc/register \
+            && mount --bind "$2" /mnt && mount --bind "$2/tmp" /tmp && cd /mnt || exit 77
+        u=$3; g=$4; shift 4
+        exec unshare --user --map-user="$u" --map-group="$g" "$@"' sh "$D/entry" "$_ij_dir" "$(id -u)" "$(id -g)" "$@"
+}
+mkdir -p "$D/probe/tmp"
+( _in_job "$D/probe" true ) > "$D/probe.out" 2>&1 \
+    || _cannot "this system refuses a user namespace with a binfmt_misc entry of its own (Linux 6.7 has them): $(head -1 "$D/probe.out")"
+
+# ── the cross compiler, from this tree ──
+[ -x "$CC" ] || { echo "FAIL: qemu-corpus: no compiler at $CC"; exit 1; }
+"$CC" < "src/main_$ARCH.cyr" > "$D/cc" 2> "$D/cc.err" && [ -s "$D/cc" ] || {
+    echo "FAIL: qemu-corpus: src/main_$ARCH.cyr does not build: $(grep -m1 '^error' "$D/cc.err")"
+    exit 1
+}
+chmod +x "$D/cc"
+
+# ── --compiles: what the target cannot compile yet is left out ──
+if [ "$COMPILES" = 1 ]; then
+    mkdir "$D/c"
+    CC="$D/cc" OUT="$D/c" xargs -P "$JOBS" -n 1 sh -c '
+        k=$(printf "%s" "$1" | tr / +)
+        v=run
+        if ! "$CC" < "$1" > /dev/null 2> "$OUT/$k.err"; then
+            e=$(grep "^error" "$OUT/$k.err")
+            if [ -z "$e" ]; then v=run
+            elif ! printf "%s\n" "$e" | grep -qv "backend cannot compile this yet: "; then v=emitter
+            elif ! printf "%s\n" "$e" | grep -qv "undefined variable ._SK_SYS_[A-Z]*. "; then v=sakshi; fi
+        fi
+        echo "$v $1" > "$OUT/$k.v"' _ < "$D/sel"
+    find "$D/c" -name '*.v' -exec cat {} + | LC_ALL=C sort -k2 > "$D/classes"
+    if [ "$(grep -c . "$D/classes")" != "$N" ]; then echo "FAIL: qemu-corpus: judged $(grep -c . "$D/classes") of $N files"; exit 1; fi
+    sed -n 's/^run //p' "$D/classes" > "$D/sel"
+    N=$(grep -c . "$D/sel")
+    echo "  left out: $(grep -c '^emitter ' "$D/classes") wait for an emitter of $ARCH, $(grep -c '^sakshi ' "$D/classes") for sakshi's system-call arm"
+    if [ "$N" = 0 ]; then echo "FAIL: qemu-corpus: $ARCH compiles none of the $ASKED file(s)"; exit 1; fi
+fi
+
+# ── run them ──
+# _job <name> <list>: a copy of the tree, and the runner in it over the list. Its report is <dir>/out.
+_job() {
+    mkdir -p "$D/$1/tmp" && chmod 1777 "$D/$1/tmp" && cp -r src lib tests cbt programs VERSION "$D/$1/" \
+        && cp "$D/cc" "$D/$1/_cc" && cp scripts/cross-os-libtest-runner.sh "$D/$1/_run.sh" && cp "$2" "$D/$1/_list" \
+        || { echo "FAIL: qemu-corpus: cannot copy the tree to $D/$1"; exit 1; }
+    LT_LIST=_list _in_job "$D/$1" sh _run.sh ./_cc 0 "" . "$ARCH" > "$D/$1/out" 2>&1 &
+    PIDS="$PIDS $!"
+}
+# _report <name>: what the job said. P, F and S grow; its failures go to <D>/failed, `<file> <what the runner adds>`.
+_report() {
+    # shellcheck disable=SC2046 # three numbers
+    set -- "$1" $(sed -n 's/^__LIBTEST_SUMMARY__ \([0-9]*\) \([0-9]*\) \([0-9]*\)$/\1 \2 \3/p' "$D/$1/out")
+    if [ $# != 4 ]; then
+        echo "FAIL: qemu-corpus: job $1 gave no summary:"
+        tail -5 "$D/$1/out" | sed 's/^/    /'
+        exit 1
+    fi
+    P=$((P + $2)); F=$((F + $3)); S=$((S + $4))
+    sed -n 's/^__LIBTEST_FAILED__//p' "$D/$1/out" | sed 's/ \([^ (]*\.tcyr\)/\n\1 /g' | sed '/^$/d' >> "$D/failed"
+    sed -n 's/^__LIBTEST_SKIPPED__ /  SKIP (no real assertion under qemu): /p' "$D/$1/out"
+}
+_listed() { printf '%s' "$_QC_LIST" | awk -F'|' -v a="$ARCH" -v h="$1" -v f="$2" '($1 == a || $1 == "any") && $2 == h && $3 == f { print $4 }'; }
+
+if [ "$JOBS" -gt "$N" ]; then JOBS=$N; fi
+k=0
+while [ "$k" -lt "$JOBS" ]; do
+    awk -v n="$JOBS" -v k="$k" 'NR % n == k' "$D/sel" > "$D/list"
+    _job "j$k" "$D/list"
+    k=$((k + 1))
+done
+wait
+PIDS=""
+P=0; F=0; S=0
+: > "$D/failed"
+k=0
+while [ "$k" -lt "$JOBS" ]; do _report "j$k"; k=$((k + 1)); done
+if [ $((P + F + S)) != "$N" ]; then echo "FAIL: qemu-corpus: ran $((P + F + S)) of $N files"; exit 1; fi
+
+# ── the verdict ──
+BAD=0
+KNOWN=0
+AGAIN=0
+if [ "$N" = 1 ] && [ "$F" = 1 ]; then
+    if "$D/cc" < "$(cat "$D/sel")" > /dev/null 2> "$D/one.err"; then cat "$D/j0/_ltout"; else grep -A3 '^error' "$D/one.err"; fi
+fi
+cp "$D/failed" "$D/first"
+while read -r f note; do
+    why=$(_listed fails "$f")
+    if [ -n "$why" ] && "$D/cc" < "tests/tcyr/$f" > /dev/null 2>&1; then
+        KNOWN=$((KNOWN + 1)); F=$((F - 1))
+        echo "  known: $f: $why"
+        continue
+    fi
+    why=$(_listed timing "$f")
+    if [ -n "$why" ]; then
+        echo "tests/tcyr/$f" > "$D/list"
+        AGAIN=$((AGAIN + 1)); F=$((F - 1))
+        _job "again$AGAIN" "$D/list"
+        wait
+        PIDS=""
+        : > "$D/failed"
+        _report "again$AGAIN"
+        if [ ! -s "$D/failed" ]; then echo "  ran again alone, and passed: $f: $why"; continue; fi
+        note="$note(twice: the second time alone)"
+    fi
+    BAD=$((BAD + 1))
+    echo "  FAIL: $f $note"
+done < "$D/first"
+# A row whose file ran and did not fail: qemu can do it now, or the test changed.
+for f in $(printf '%s' "$_QC_LIST" | awk -F'|' -v a="$ARCH" '($1 == a || $1 == "any") && $2 == "fails" { print $3 }'); do
+    if [ -z "$WHAT" ] && [ ! -f "tests/tcyr/$f" ]; then
+        BAD=$((BAD + 1)); echo "  FAIL: $f is on the list of what qemu-$ARCH cannot do, and is no file of the corpus: take its row out of scripts/qemu-corpus.sh"
+    elif grep -qxF "tests/tcyr/$f" "$D/sel" && ! grep -q "^$f " "$D/first"; then
+        BAD=$((BAD + 1)); echo "  FAIL: $f is on the list of what qemu-$ARCH cannot do, and it did not fail: take its row out of scripts/qemu-corpus.sh"
+    fi
+done
+V=PASS
+if [ "$BAD" != 0 ]; then V=FAIL; fi
+echo "$V: qemu-corpus: $ARCH under $(basename "$QEMU"): $N of $ASKED .tcyr run: $P passed, $S skipped, $KNOWN failed as listed, $BAD wrong"
+[ "$BAD" = 0 ]

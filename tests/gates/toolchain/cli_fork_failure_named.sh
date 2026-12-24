@@ -30,7 +30,8 @@
 #      loose file goes to the wrapper too when the CLI is found — `cyrius check` from the server's
 #      working directory — so the raw-cycc spawn is driven from a home holding cycc alone. 6.7.16:
 #      a project's file first reads its configuration through `cyrius build --print-config`, a
-#      third spawn, named the same way.)
+#      third spawn, named the same way.) 6.8.2: the same spawns with a checker that is no program: the fork works, the
+#      exec does not, and an empty list was published for a file nobody compiled.
 #   4  derived: every `sys_fork()` in cbt/ and programs/cyrius-lsp.cyr is checked for failure in
 #      its fn (or handed back to the caller), and no `sys_waitpid` result is thrown away. A
 #      `_cbt_fork_tracked(fwd)` call (6.7.13: the tracked fork, cbt/sigclean.cyr) is a site too.
@@ -41,6 +42,15 @@
 #      the backstop, in a scratch CLI built with that reset deleted: the unreadable status is
 #      named ("wait failed"), the old binary is kept and no temp is left — never decoded as
 #      "exited 0" (6.6.19: `OK (0 bytes)`, exit 0, an empty file over a working binary).
+#   7  6.8.2: the fork worked and the EXEC failed: `cyrius run` / `test` of a program this host cannot start (here a
+#      compiler that writes no program; a temp directory mounted noexec, a PE with no wine) says `could not start
+#      <path> (error N)`, rc 127, and so do `run x.cyx` for its cxvm and a tool verb for its tool. Each exited 127 with
+#      nothing printed.
+#   7b 6.8.2: and the COMPILER, one that is no program or has no execute bit: every verb that starts one names it and
+#      quotes no status for it. build and run said `compiler exit 127` and pointed at diagnostics that were not there,
+#      capacity `no stats output from compiler`, self and soak `exited 127`. The pinned toolchain the CLI re-execs too.
+#   7c 6.8.2: derived: every `sys_execve(` in cbt/ hands its result to `_exec_failed` or names it, except the system's
+#      own /bin/sh, /usr/bin/env and /usr/bin/codesign.
 #
 # MUTATION (programs/dev/mutate.cyr runs these): compile()'s failed fork not named, then not checked; a
 # status read though the wait failed; SIGCHLD left ignored; the LSP's failed spawn not logged.
@@ -48,7 +58,17 @@
 # mutant: fork_unchecked cbt/build.cyr compile "    if (pid < 0) {\n" => "    if (pid == 0 - 9999) {\n" -> "axis 4: a fork whose failure nobody checks"
 # mutant: unwritten_status cbt/build.cyr _cbt_wait_status "if (w == pid) { return load32(&st); }" => "if (w != 0) { return load32(&st); }" -> "axis 6 backstop (src/main.cyr): exited 0"
 # mutant: sigchld_kept cbt/build.cyr _cbt_children_waitable "signal_default(SIGCHLD);" => "" -> "axis 6: a good build failed with SIGCHLD ignored"
+# mutant: exec_silent cbt/build.cyr _exec_say "    _err(str_data(str_builder_build(sb)));\n" => "" -> "axis 7: run"
+# mutant: build_cc_unnamed cbt/build.cyr compile "    if (_exec_named() == 1) { status = 0 - 1; }\n" => "" -> "axis 7b: build:"
+# mutant: js_cc_unnamed cbt/build.cyr _emit_js "    if (_exec_named() == 1) { status = 0 - 1; }   # it never ran: no status of its own\n" => "" -> "axis 7b: build --target=js:"
+# mutant: cx_cc_unnamed cbt/build.cyr _emit_cx "    if (_exec_named() == 1) { status = 0 - 1; }\n" => "" -> "axis 7b: build --target=cx:"
+# mutant: jit_cc_unnamed cbt/build.cyr _cx_jit_build "    if (_exec_named() == 1) { status = 0 - 1; }\n" => "" -> "axis 7b: build --target=cx (the cycc_cx JIT build):"
+# mutant: capacity_cc_unnamed cbt/commands/capacity.cyr cmd_capacity "    if (_exec_named() == 1) { _cbt_scratch_drop(tmperr); return 1; }" => "" -> "axis 7b: capacity:"
+# mutant: self_cc_unnamed cbt/pulsar.cyr _pulsar_raw_compile "    if (_exec_named() == 1) { _cbt_scratch_drop(tmp); _raw_last_how = 7; return 1; }\n" => "" -> "axis 7b: self:"
+# mutant: pinned_unnamed cbt/cyrius.cyr _try_redirect_to_pinned "    _exec_say(0 - rrc);" => "" -> "axis 7b: the pinned toolchain:"
+# mutant: site_unhanded cbt/commands/capacity.cyr cmd_capacity "_exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0)));" => "sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0));" -> "axis 7c"
 # mutant: lsp_silent programs/cyrius-lsp.cyr _lsp_fork_failed "log_msg(str_data(str_builder_build(sb)));" => "" -> "axis 3: the raw-cycc diagnostics spawn did not log"
+# mutant: lsp_exec_silent programs/cyrius-lsp.cyr _lsp_reap "    log_msg(str_data(str_builder_build(sb)));\n" => "" -> "axis 3: a checker that is no program is not logged"
 # CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -286,7 +306,17 @@ grep -q "could not start $W/lhome2/.cyrius/bin/cycc: fork failed" "$W/lsp2.err" 
     || fail "axis 3: the wrapper spawns (a project file's configuration read and check, a loose file's check) did not each log a fork failure: $(grep -c "could not start" "$W/lsp.err") logged"
 grep -q '"id":2,' "$W/lsp.out" && grep -q '"id":2,' "$W/lsp2.out" \
     || fail "axis 3: the server did not answer shutdown after the failed spawns"
-[ "$FAIL" = "$x" ] && echo "  ok axis 3: both LSP diagnostics spawns log the fork failure, and the server goes on"
+# 6.8.2: no limit, and a checker that is no program
+mkdir -p "$W/lhome3/.cyrius/bin" "$W/lhome4/.cyrius/bin"
+for t in lhome3/.cyrius/bin/cyrius lhome3/.cyrius/bin/cycc lhome4/.cyrius/bin/cycc; do printf 'no program\n' > "$W/$t"; chmod +x "$W/$t"; done
+( cd "$W/lone" && env -i HOME="$W/lhome3" PATH=/usr/bin:/bin "$W/cyrius-lsp" ) < "$W/lsp.in" > "$W/lsp3.out" 2> "$W/lsp3.err" || true
+( cd "$W/lone" && env -i HOME="$W/lhome4" PATH=/usr/bin:/bin "$W/lsp2/cyrius-lsp" ) < "$W/lsp.in" > "$W/lsp4.out" 2> "$W/lsp4.err" || true
+NL3=$(grep -c "could not start $W/lhome3/.cyrius/bin/cyrius: not a program" "$W/lsp3.err" || true)
+NL4=$(grep -c "could not start $W/lhome4/.cyrius/bin/cycc: not a program" "$W/lsp4.err" || true)
+[ "$NL3" = 3 ] && [ "$NL4" -ge 1 ] \
+    || fail "axis 3: a checker that is no program is not logged: the wrapper $NL3 time(s) (want 3), the raw cycc $NL4 (want 1 or more)"
+grep -q '"id":2,' "$W/lsp3.out" && grep -q '"id":2,' "$W/lsp4.out" || fail "axis 3: the server did not answer shutdown after a checker that did not start"
+[ "$FAIL" = "$x" ] && echo "  ok axis 3: both LSP diagnostics spawns log a fork that failed and a checker that did not start, and the server goes on"
 
 # ── axis 6 — an inherited SIGCHLD ignore ────────────────────────────────────────────────
 x=$FAIL
@@ -329,5 +359,73 @@ for src in src/bad.cyr src/main.cyr; do
 done
 [ "$FAIL" = "$x" ] && echo "  ok axis 6b: backstop — without the reset, an unreadable exit status is named, the old binary kept and no temp left (never decoded as 'exited 0')"
 
+# ── axis 7 — a program that will not start ──────────────────────────────────────────────
+x=$FAIL
+EH="$W/ehome"; mkdir -p "$EH/bin"
+printf '#!/bin/sh\ncat > /dev/null\necho "no program"\n' > "$EH/bin/cycc"; chmod +x "$EH/bin/cycc"
+printf 'syscall(60, 0);\n' > "$W/p/t.tcyr"
+WD="$W/p"; H0=$H; H=$EH
+cy free run src/main.cyr
+[ "$RC" = 127 ] && grep -q "^error: could not start $W/t/.*/run (error 8)\$" "$W/out" \
+    || fail "axis 7: run of a file that is no program: rc $RC (want 127), not named: $(head -2 "$W/out" | tr '\n' ' ')"
+cy free test t.tcyr
+[ "$RC" -ne 0 ] && grep -q "^error: could not start $W/t/.*/test_bin (error 8)\$" "$W/out" \
+    || fail "axis 7: test of a file that is no program: rc $RC, not named: $(head -2 "$W/out" | tr '\n' ' ')"
+for t in cxvm cyrfmt; do printf 'no program\n' > "$EH/bin/$t"; chmod +x "$EH/bin/$t"; done
+printf 'not bytecode\n' > "$W/p/m.cyx"
+cy free run m.cyx
+[ "$RC" = 127 ] && grep -qxF "error: could not start $EH/bin/cxvm (error 8)" "$W/out" \
+    || fail "axis 7: run x.cyx with a cxvm that is no program: rc $RC (want 127), not named: $(head -2 "$W/out" | tr '\n' ' ')"
+cy free fmt --check bad.cyr
+[ "$RC" = 127 ] && grep -qxF "error: could not start $EH/bin/cyrfmt (error 8)" "$W/out" \
+    || fail "axis 7: fmt with a cyrfmt that is no program: rc $RC (want 127), not named: $(head -2 "$W/out" | tr '\n' ' ')"
+H=$H0
+[ "$FAIL" = "$x" ] && echo "  ok axis 7: a program, a cxvm and a tool that will not start are each named, with the error (rc 127)"
+
+# 7b: the compiler. nostart <row> <file> <errno> <the other lines, joined by |>: rc 1, the file named, and no other word
+x=$FAIL
+nostart() {
+    _rest=$({ grep -vxF "error: could not start $2 (error $3)" "$W/out" || true; } | sed 's/ *$//' | tr '\n' '|')
+    if [ "$RC" != 1 ] || ! grep -qxF "error: could not start $2 (error $3)" "$W/out" || [ "$_rest" != "$4" ]; then
+        fail "axis 7b: $1: rc $RC (want 1), or not named, or more said than '$4': $(head -4 "$W/out" | tr '\n' '|')"
+    fi
+    [ -z "$(left)" ] || fail "axis 7b: $1: files left in the CLI's private temp dir: $(left)"
+}
+NH="$W/nhome"; mkdir -p "$NH/bin"; H=$NH
+for t in cycc cycc_cx; do printf 'no program\n' > "$NH/bin/$t"; chmod +x "$NH/bin/$t"; done
+printf 'no program\n' > "$NH/bin/cycc_riscv64"          # there, without its execute bit
+WD="$W/p"; cp "$W/good" "$W/p/out"
+cy free build t.tcyr out; nostart build "$NH/bin/cycc" 8 'compile t.tcyr -> out [x86_64]|FAILED|'
+cy free build --riscv64 t.tcyr out; nostart 'build --riscv64' "$NH/bin/cycc_riscv64" 13 'compile t.tcyr -> out [riscv64]|FAILED|'
+cmp -s "$W/p/out" "$W/good" || fail "axis 7b: build: the existing binary was replaced"
+cy free run t.tcyr; nostart run "$NH/bin/cycc" 8 ''
+cy free check t.tcyr; nostart check "$NH/bin/cycc" 8 ''
+cy free test t.tcyr; nostart 'test' "$NH/bin/cycc" 8 '  FAIL: t.tcyr (not compiled; see the error above)|'
+cy free capacity --riscv64 t.tcyr; nostart capacity "$NH/bin/cycc_riscv64" 13 ''
+cy free build --target=js t.ts old.js; nostart 'build --target=js' "$NH/bin/cycc" 8 'emit-js t.ts -> old.js [js]|FAIL|'
+cy free build --target=cx t.tcyr m.cyx; nostart 'build --target=cx' "$NH/bin/cycc_cx" 8 'emit-cx t.tcyr -> m.cyx [cx]|FAIL|'
+WD="$W/x"; rm -f "$NH/bin/cycc_cx"
+cy free build --target=cx m.cyr m.cyx
+nostart 'build --target=cx (the cycc_cx JIT build)' "$NH/bin/cycc" 8 'error: failed to build the cx compiler (cycc_cx) from src/main_cx.cyr|'
+cy free self
+nostart self "$NH/bin/cycc" 8 "=== Self-Hosting Check ===|error: self-host step 1 ($NH/bin/cycc, compiling src/main.cyr) could not be started (named above)|"
+# the toolchain a project pins, which the CLI re-execs
+mkdir -p "$NH/versions/9.9.9/bin" "$W/pin"; printf 'no program\n' > "$NH/versions/9.9.9/bin/cyrius"; chmod +x "$NH/versions/9.9.9/bin/cyrius"
+printf '[package]\nname = "pinned"\nversion = "0.1.0"\ncyrius = "9.9.9"\n' > "$W/pin/cyrius.cyml"; cp "$W/p/t.tcyr" "$W/pin/a.cyr"
+rm -rf "$W/t"; mkdir -p "$W/t"; RC=0
+( cd "$W/pin" && env -i HOME="$NH" PATH=/usr/bin:/bin TMPDIR="$W/t" CYRIUS_HOME="$NH" "$W/cyrius" build a.cyr o ) > "$W/out" 2>&1 || RC=$?
+nostart 'the pinned toolchain' "$NH/versions/9.9.9/bin/cyrius" 8 ''
+H=$H0
+[ "$FAIL" = "$x" ] && echo "  ok axis 7b: a compiler that will not start is named by build, run, check, test, capacity, --target=js, --target=cx, the cx JIT build and self, and so is a pinned toolchain; no exit status is quoted for it"
+
+# 7c: every exec in cbt/, whole-line comments aside
+x=$FAIL
+grep -n 'sys_execve(' $(find cbt -name '*.cyr' | LC_ALL=C sort) | grep -v '^[^:]*:[0-9]*:[ \t]*#' > "$W/execs"
+NX=$(grep -c . "$W/execs" || true)
+[ "$NX" -ge 16 ] || fail "axis 7c: only $NX execs found in cbt/ (16 at 6.8.2) — the census has stopped seeing them"
+grep -vE '_exec_failed\(sys_execve\(|sys_execve\("(/bin/sh|/usr/bin/env|/usr/bin/codesign)"|var (rrc|_se_rc) = sys_execve\(' "$W/execs" > "$W/bad" || true
+[ -s "$W/bad" ] && { fail "axis 7c: an exec whose failure nobody names:"; sed 's/^/      /' "$W/bad"; }
+[ "$FAIL" = "$x" ] && echo "  ok axis 7c: all $NX execs in cbt/ hand a failure on to be named"
+
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS: $G (a failed fork is named by every forking verb and the LSP, nothing is replaced or left behind, and no wait status is decoded unwritten — an inherited SIGCHLD ignore included)"
+echo "PASS: $G (a failed fork is named by every forking verb and the LSP, nothing is replaced or left behind, and no wait status is decoded unwritten — an inherited SIGCHLD ignore included; a program, a tool or a compiler that will not start is named)"

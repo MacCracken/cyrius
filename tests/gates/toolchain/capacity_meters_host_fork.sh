@@ -18,7 +18,9 @@
 # answer (TARGET_MACOS before ARCH_AARCH64, or Apple Silicon takes the Linux-ARM arm), and
 # a duplicate is how bite 23a's defect would come back one caller at a time.
 #
-# ⭐ AXIS 2b IS THE REAL-CHECKOUT AXIS: it puts BOTH forks on disk (with different fn
+# 6.8.2: the same axes for the riscv64 CLI, whose fork is src/main_riscv64.cyr.
+#
+# ⭐ AXIS 2b IS THE REAL-CHECKOUT AXIS: it puts EVERY fork on disk (with different fn
 # counts, so the capacity table itself names the one metered) — the shape every cyrius
 # checkout has, and the one a source-order mistake hides in.
 #
@@ -49,6 +51,7 @@
 #          `main` also runs a compiler (the pin re-exec) and therefore counts as a
 #          self-host loop. The helper is load-bearing, not tidiness.
 #   Real tree -> GREEN.
+# mutant: rv_takes_x86 cbt/build.cyr _self_host_src "return \"src/main_riscv64.cyr\";" => "return \"src/main.cyr\";" -> "axis2: the riscv64 CLI exited"
 #
 # ⚠ qemu-aarch64 is an EMULATOR, not hardware. It is used because the choice under test is
 # a CLI-side `#ifdef` decision with no compiler behaviour involved; the exec'd cycc is the
@@ -140,22 +143,26 @@ if [ ! -s "$D/cli_x86" ]; then
   echo "FAIL capacity_meters_host_fork"; exit 1
 fi
 chmod +x "$D/cli_x86"
-HAVE_A64=0
-if command -v qemu-aarch64 >/dev/null 2>&1; then
-  cat src/main_aarch64.cyr | "$CC" > "$D/cc_a64" 2>"$D/cc_a64.err"
-  if [ -s "$D/cc_a64" ]; then
-    chmod +x "$D/cc_a64"
-    cat cbt/cyrius.cyr | "$D/cc_a64" > "$D/cli_a64" 2>"$D/cli_a64.err" || true
-    if [ -s "$D/cli_a64" ]; then chmod +x "$D/cli_a64"; HAVE_A64=1
-    else echo "FAIL: could not build the aarch64 CLI"; sed 's/^/    /' "$D/cli_a64.err"; fail=1; fi
-  else
-    echo "FAIL: could not build the aarch64-emitting cross compiler"; sed 's/^/    /' "$D/cc_a64.err"; fail=1
+# The other Linux hosts' CLIs, run under qemu: <arch>:<the fork that writes for it from x86_64>:<the fork the host runs>
+EMU=""
+# driver-names: the forks of the two other Linux hosts, not every driver
+for h in aarch64:main_aarch64.cyr:main_aarch64_native.cyr riscv64:main_riscv64.cyr:main_riscv64.cyr; do
+  a=${h%%:*}; x=${h#*:}; x=${x%%:*}
+  if ! command -v "qemu-$a" >/dev/null 2>&1; then
+    echo "  SKIP the $a halves of axes 2/3 — qemu-$a not installed."
+    GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+    echo "       (install qemu-user; they are what prove the per-target default actually fires)"
+    continue
   fi
-else
-  echo "  SKIP the aarch64 halves of axes 2/3 — qemu-aarch64 not installed."
-  GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
-  echo "       (install qemu-user; they are what prove the per-target default actually fires)"
-fi
+  cat "src/$x" | "$CC" > "$D/cc_$a" 2>"$D/cc_$a.err"
+  if [ ! -s "$D/cc_$a" ]; then
+    echo "FAIL: could not build the $a-emitting cross compiler"; sed 's/^/    /' "$D/cc_$a.err"; fail=1; continue
+  fi
+  chmod +x "$D/cc_$a"
+  cat cbt/cyrius.cyr | "$D/cc_$a" > "$D/cli_$a" 2>"$D/cli_$a.err" || true
+  if [ -s "$D/cli_$a" ]; then chmod +x "$D/cli_$a"; EMU="$EMU $h"
+  else echo "FAIL: could not build the $a CLI"; sed 's/^/    /' "$D/cli_$a.err"; fail=1; fi
+done
 
 # The CLI has no cycc beside it, so it takes the home's (find_tools, cbt/core.cyr): a throwaway home
 # holding the compiler under test, never the caller's.
@@ -189,73 +196,78 @@ runcap() {  # $1 = label, $2 = workspace, $3 = "" for native or "qemu-aarch64", 
   echo "$rc"
 }
 
-# ── axis 2 — a checkout carrying ONLY the aarch64-native fork ────────────────────────
-# The x86-64 CLI must NOT meter it (that fork is not its compiler); the aarch64 CLI must.
-mkws "$D/only_a64" main_aarch64_native.cyr:3
-rc=$(runcap a2x "$D/only_a64" "" "$D/cli_x86")
-if [ "$rc" -eq 0 ]; then
-  echo "FAIL axis2: the x86-64 CLI metered a checkout that has no src/main.cyr — it picked"
-  echo "            a fork it does not build"
-  sed 's/^/    /' "$D/a2x.out"; fail=1
-fi
-if [ "$HAVE_A64" -eq 1 ]; then
-  rc=$(runcap a2a "$D/only_a64" "qemu-aarch64" "$D/cli_a64")
-  if [ "$rc" -ne 0 ]; then
-    echo "FAIL axis2: the aarch64 CLI exited $rc in a checkout carrying ITS fork"
-    echo "            (src/main_aarch64_native.cyr) — it is still defaulting to src/main.cyr"
-    sed 's/^/    /' "$D/a2a.out"; fail=1
-  elif ! grep -q 'fn_table:' "$D/a2a.out"; then
-    echo "FAIL axis2: the aarch64 CLI exited 0 but printed no capacity table"
-    sed 's/^/    /' "$D/a2a.out"; fail=1
-  fi
-fi
-
-# ── axis 2b — a REAL checkout: BOTH forks present, and they must be told apart ───────
-# This is the shape every cyrius checkout has, and the one a source-order mistake hides
-# in: with `src/main.cyr` also on disk, a fix that tests it first is unreachable. The two
-# probe forks carry different fn counts, so the capacity table names the file it metered.
-mkws "$D/both" main.cyr:2 main_aarch64_native.cyr:9
+# ── axis 2 — a checkout carrying ONLY another host's native fork ─────────────────────
+# The x86-64 CLI must NOT meter it (that fork is not its compiler); that host's CLI must.
+# axis 2b — a REAL checkout: every fork present, and they must be told apart. This is the shape
+# every cyrius checkout has, and the one a source-order mistake hides in: with `src/main.cyr`
+# also on disk, a fix that tests it first is unreachable. The probe forks carry different fn
+# counts, so the capacity table names the file it metered.
+# axis 3 — POSITIVE CONTROL: the generic fallback still answers. A non-cyrius project has no
+# per-target fork; every CLI must still meter src/main.cyr — a fix that consults ONLY
+# _self_host_src() passes axis 2 and breaks every ARM / macOS / riscv64 project, a far bigger
+# blast radius than the bug.
+metered() { sed -n 's/^ *fn_table: *\([0-9]*\) .*/\1/p' "$D/$1.out" | head -1; }
+# driver-names: a made-up checkout with the fork of each Linux host
+mkws "$D/both" main.cyr:2 main_aarch64_native.cyr:9 main_riscv64.cyr:6
+mkws "$D/only_main" main.cyr:2
 W_MAIN=$(want_fns "$D/both/src/main.cyr")
-W_A64=$(want_fns "$D/both/src/main_aarch64_native.cyr")
-if [ "$W_MAIN" = "$W_A64" ]; then
-  echo "FAIL axis2b: the two probe forks are indistinguishable ($W_MAIN fns each)"
-  fail=1
-fi
+
+# driver-names: the forks of the two other Linux hosts, not every driver
+for h in aarch64:main_aarch64.cyr:main_aarch64_native.cyr riscv64:main_riscv64.cyr:main_riscv64.cyr; do
+  a=${h%%:*}; n=${h##*:}
+  mkws "$D/only_$a" "$n:3"
+  rc=$(runcap "a2x_$a" "$D/only_$a" "" "$D/cli_x86")
+  if [ "$rc" -eq 0 ]; then
+    echo "FAIL axis2: the x86-64 CLI metered a checkout that has only src/$n — it picked"
+    echo "            a fork it does not build"
+    sed 's/^/    /' "$D/a2x_$a.out"; fail=1
+  fi
+done
 rc=$(runcap a2bx "$D/both" "" "$D/cli_x86")
-got=$(sed -n 's/^ *fn_table: *\([0-9]*\) .*/\1/p' "$D/a2bx.out" | head -1)
+got=$(metered a2bx)
 if [ "$rc" -ne 0 ] || [ "${got:-}" != "$W_MAIN" ]; then
   echo "FAIL axis2b: the x86-64 CLI exited $rc and metered fn_table='${got:-none}', expected $W_MAIN (src/main.cyr)"
   sed 's/^/    /' "$D/a2bx.out"; fail=1
 fi
-if [ "$HAVE_A64" -eq 1 ]; then
-  rc=$(runcap a2ba "$D/both" "qemu-aarch64" "$D/cli_a64")
-  got=$(sed -n 's/^ *fn_table: *\([0-9]*\) .*/\1/p' "$D/a2ba.out" | head -1)
-  if [ "$rc" -ne 0 ] || [ "${got:-}" != "$W_A64" ]; then
-    echo "FAIL axis2b: the aarch64 CLI exited $rc and metered fn_table='${got:-none}', expected"
-    echo "            $W_A64 (src/main_aarch64_native.cyr). ${got:-none} == $W_MAIN means it metered"
-    echo "            src/main.cyr — the x86-64 Linux fork — inside a checkout carrying its own."
-    sed 's/^/    /' "$D/a2ba.out"; fail=1
-  fi
-fi
-
-# ── axis 3 — POSITIVE CONTROL: the generic fallback still answers ────────────────────
-# A non-cyrius project has no per-target fork. Both CLIs must still meter src/main.cyr —
-# a fix that consults ONLY _self_host_src() passes axis 2 and breaks every ARM/macOS
-# project, a far bigger blast radius than the bug.
-mkws "$D/only_main" main.cyr:2
 rc=$(runcap a3x "$D/only_main" "" "$D/cli_x86")
 if [ "$rc" -ne 0 ] || ! grep -q 'fn_table:' "$D/a3x.out"; then
   echo "FAIL axis3 (positive control): the x86-64 CLI exited $rc on a plain src/main.cyr project"
   sed 's/^/    /' "$D/a3x.out"; fail=1
 fi
-if [ "$HAVE_A64" -eq 1 ]; then
-  rc=$(runcap a3a "$D/only_main" "qemu-aarch64" "$D/cli_a64")
-  if [ "$rc" -ne 0 ] || ! grep -q 'fn_table:' "$D/a3a.out"; then
-    echo "FAIL axis3 (positive control): the aarch64 CLI exited $rc on a plain src/main.cyr"
-    echo "            project — the generic fallback was dropped"
-    sed 's/^/    /' "$D/a3a.out"; fail=1
+
+EMUS=""
+for h in $EMU; do
+  a=${h%%:*}; n=${h##*:}
+  EMUS="$EMUS $a"
+  rc=$(runcap "a2_$a" "$D/only_$a" "qemu-$a" "$D/cli_$a")
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL axis2: the $a CLI exited $rc in a checkout carrying ITS fork"
+    echo "            (src/$n) — it is still defaulting to src/main.cyr"
+    sed 's/^/    /' "$D/a2_$a.out"; fail=1
+  elif ! grep -q 'fn_table:' "$D/a2_$a.out"; then
+    echo "FAIL axis2: the $a CLI exited 0 but printed no capacity table"
+    sed 's/^/    /' "$D/a2_$a.out"; fail=1
   fi
-fi
+  want=$(want_fns "$D/both/src/$n")
+  if [ "$W_MAIN" = "$want" ]; then
+    echo "FAIL axis2b: the probe forks main.cyr and $n are indistinguishable ($W_MAIN fns each)"
+    fail=1
+  fi
+  rc=$(runcap "a2b_$a" "$D/both" "qemu-$a" "$D/cli_$a")
+  got=$(metered "a2b_$a")
+  if [ "$rc" -ne 0 ] || [ "${got:-}" != "$want" ]; then
+    echo "FAIL axis2b: the $a CLI exited $rc and metered fn_table='${got:-none}', expected"
+    echo "            $want (src/$n). ${got:-none} == $W_MAIN means it metered"
+    echo "            src/main.cyr — the x86-64 Linux fork — inside a checkout carrying its own."
+    sed 's/^/    /' "$D/a2b_$a.out"; fail=1
+  fi
+  rc=$(runcap "a3_$a" "$D/only_main" "qemu-$a" "$D/cli_$a")
+  if [ "$rc" -ne 0 ] || ! grep -q 'fn_table:' "$D/a3_$a.out"; then
+    echo "FAIL axis3 (positive control): the $a CLI exited $rc on a plain src/main.cyr"
+    echo "            project — the generic fallback was dropped"
+    sed 's/^/    /' "$D/a3_$a.out"; fail=1
+  fi
+done
 
 if [ "$fail" -ne 0 ]; then
   echo "FAIL capacity_meters_host_fork"
@@ -263,9 +275,5 @@ if [ "$fail" -ne 0 ]; then
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: capacity_meters_host_fork — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-if [ "$HAVE_A64" -eq 1 ]; then
-  echo "PASS capacity_meters_host_fork: the dispatch delegates and _capacity_default_src asks _self_host_src() first; aarch64 CLI meters its own fork where x86-64 refuses; both still meter a plain src/main.cyr project (qemu, not hardware)"
-else
-  echo "PASS capacity_meters_host_fork: the dispatch delegates and _capacity_default_src asks _self_host_src() first; x86-64 half only (no qemu-aarch64)"
-fi
+echo "PASS capacity_meters_host_fork: the dispatch delegates and _capacity_default_src asks _self_host_src() first; the $(echo $EMUS | sed 's/ / and /g') CLIs each meter their own fork where x86-64 refuses; all still meter a plain src/main.cyr project (qemu, not hardware)"
 exit 0

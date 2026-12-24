@@ -234,6 +234,7 @@ restore_slot() {   # $1 = version
             cycc_aarch64) srcf=src/main_aarch64.cyr ;;
             cycc_win)     srcf=src/main_win.cyr; cenv="CYRIUS_TARGET_WIN=1" ;;
             cycc_cx)      srcf=src/main_cx.cyr ;;
+            cycc_riscv64) srcf=src/main_riscv64.cyr ;;
             cycc-native-aarch64) continue ;;   # tracked at the tag — handled above
             *) echo "  skip bin/$cb (no source mapping — add it here, mirroring scripts/install.sh)"; continue ;;
         esac

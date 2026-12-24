@@ -1285,6 +1285,10 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_forward_read_constant_global.sh"
 # printed nothing and exited 0: a PASS over the preprocessor defect it is named for. The runner
 # now requires the binary's own "N passed" line for any test whose source calls assert_summary.
 _chk_gate "$ROOT/tests/gates/toolchain/crossos_runner_rejects_a_silent_binary.sh"
+# 6.8.2: scripts/qemu-corpus.sh runs the riscv64 and aarch64 .tcyr on this box, a test's own children included (a private
+# binfmt_misc entry, no root). A real failure is red, and so is a name on its list of what qemu cannot do that no longer
+# fails: a list that only hides would make the quick loop before the board say nothing.
+_chk_gate "$ROOT/tests/gates/toolchain/qemu_corpus_runs.sh"
 # 6.6.11 B01: no .tcyr may end in a shape that exits 0 after an assertion failed. A file that
 # defines `fn main` AND calls `main();` at top level without exiting runs the body twice (the
 # epilogue auto-calls a defined main) and exits with the second run's `return 0` —
@@ -2112,7 +2116,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/released_slot_written_from_tag.sh"
 # source) shipped a June build/cybs into 16 tagged slots, each stamped tree-matches-tag: yes,
 # plus the in-flight 6.6.20; a bin or cross-bin whose mapped source is missing, or whose rebuild
 # fails, now REFUSES; verify-store re-assembles cybs from the tag and names every bin it could
-# not verify. Mini repos + mktemp homes only — never the live ~/.cyrius.
+# not verify. Mini repos + mktemp homes only — never the live ~/.cyrius. 6.8.2: each cross-bin of the
+# real manifest is built by release.yml, a refresh, a source install and a restore, to the same bytes.
 _chk_gate "$ROOT/tests/gates/toolchain/refresh_never_installs_a_stale_bin.sh"
 
 # v6.6.3: every TRACKED path must be checkoutable on Windows/macOS. A file named `c -l)|XX|` —
@@ -2988,6 +2993,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyrdoc_doc_block.sh"
 # `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); the consistent pair
 # `--aarch64 --target=aarch64-bare-metal-elf` builds as the --target alone; each single unchanged.
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
+# 6.8.2 — `cyrius --riscv64` on x86_64 Linux: build, run, test and the other verbs write and run riscv64 programs, a dep's
+# `target = "riscv64"` is read (an x86_64 dep was taken for every architecture but aarch64), and a missing compiler or
+# qemu is named: `cyrius run --aarch64` without qemu exited 127 and printed nothing.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_riscv64_target.sh"
 # 6.7.12 — `cyrius deps` names each lib/ file it did not vendor (a leaf dropped from [deps] stdlib, a
 # dropped dep's module): they stayed vendored and locked and nothing said so. Notice only — lib/ and
 # cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q. 6.7.20: a lock written after a
@@ -3034,7 +3043,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/install_signature_required.sh"
 # installed cyrius-init resolves them: install.sh's source-bootstrap path copied bin/ and lib/ only,
 # so `cyrius init` / `cyrius port` had no templates after a source install. install.sh's tarball,
 # refresh-only and source-bootstrap paths and scripts/ci.sh run hermetically (stub curl / git,
-# throwaway homes); install.ps1 is static.
+# throwaway homes); install.ps1 is static. 6.8.2: install.sh's closing list names what it installed.
 _chk_gate "$ROOT/tests/gates/toolchain/install_paths_ship_init_templates.sh"
 # 6.7.20 — `cyrius port` keeps the project it ports: a file it has (CLAUDE.md, roadmap, state,
 # guides, VERSION) is kept, its ci.yml / release.yml move to <old>/.github/workflows/, the manifest
@@ -3048,7 +3057,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/port_keeps_project_files.sh"
 # while the gates fed it a fabricated versions/<v>/ tarball. The gate builds its tarball by running
 # release.yml's own package step; a stub curl serves it, throwaway homes, no network. 6.7.9: that
 # step ships every [release] script, scripts/shims/ first (cyrius-repl.sh never shipped), and fails
-# on one it cannot find.
+# on one it cannot find. 6.8.2: the binaries are the ones release.yml's build step makes, its Verify
+# step is run over them, and the installed release builds and runs a riscv64 program.
 _chk_gate "$ROOT/tests/gates/toolchain/ci_installs_the_release_tarball.sh"
 # 6.6.20 (CLN-13) — no stdlib include of cbt/cyrius.cyr brings in only dead code (lib/tagged.cyr
 # did: 18 dead fns on every target). Static census over the include closure, self-tested.

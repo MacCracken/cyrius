@@ -18,7 +18,7 @@
 #
 # ⭐ AXIS 2 IS AN EVALUATION, NOT A GREP. A static read of `_self_host_src()` can be
 # satisfied by a mapping that mentions every fork and still returns the wrong one — the
-# chain is five `#ifdef` arms whose ORDER decides the answer (TARGET_MACOS must be
+# chain is six `#ifdef` arms whose ORDER decides the answer (TARGET_MACOS must be
 # tested before ARCH_AARCH64, or an Apple-Silicon host takes the Linux-ARM arm). So the
 # gate extracts the REAL fns from cbt/build.cyr, compiles them once per target macro set
 # through $CYCC's own preprocessor (default build/cycc), RUNS each probe and reads back the string.
@@ -66,6 +66,7 @@
 #   Real tree -> GREEN.
 # Re-run by programs/dev/mutate.cyr (6.7.22): M3, M4, M8 and M7; and M4 twice more with the call's name left
 # behind, in a trailing comment and in a message.
+# mutant: rv_takes_x86 cbt/build.cyr _self_host_src "return \"src/main_riscv64.cyr\";" => "return \"src/main.cyr\";" -> "axis4: linux-riscv64 self-hosts from"
 # mutant: cross_fork cbt/build.cyr _self_host_src "\"src/main_aarch64_native.cyr\"" => "\"src/main_aarch64.cyr\"" -> "axis4: linux-aarch64 self-hosts from"
 # mutant: hard_coded cbt/commands/self.cyr cmd_self "var self_src = _self_host_src();" => "var self_src = \"src/main.cyr\";" -> "axis5: cmd_self does not call _self_host_src()"
 # mutant: call_in_comment cbt/commands/self.cyr cmd_self "var self_src = _self_host_src();" => "var self_src = \"src/main.cyr\";   # was _self_host_src()" -> "axis5: cmd_self does not call _self_host_src()"
@@ -120,6 +121,7 @@ fi
 # (src/main*.cyr's own PP_PREDEFINE calls: CYRIUS_TARGET_{LINUX,MACOS,WIN} + CYRIUS_ARCH_*).
 ROWS='linux-x86:
 linux-aarch64:CYRIUS_ARCH_AARCH64
+linux-riscv64:CYRIUS_ARCH_RISCV64
 macos-arm64:CYRIUS_TARGET_MACOS CYRIUS_ARCH_AARCH64
 macos-x86:CYRIUS_TARGET_MACOS
 windows:CYRIUS_TARGET_WIN'
@@ -163,8 +165,8 @@ PROBE
 done
 nrows=$(grep -c . "$D/answers" 2>/dev/null || true)
 [ -n "$nrows" ] || nrows=0
-if [ "$nrows" -ne 5 ]; then
-  echo "FAIL axis2: expected 5 evaluated rows, got $nrows"
+if [ "$nrows" -ne 6 ]; then
+  echo "FAIL axis2: expected 6 evaluated rows, got $nrows"
   fail=1
 fi
 if grep -q '^BAD$' "$D/answers" 2>/dev/null; then
@@ -186,15 +188,16 @@ while read -r lab ans; do
 done < "$D/answers"
 ndistinct=$(awk '{print $2}' "$D/answers" | sort -u | grep -c . || true)
 [ -n "$ndistinct" ] || ndistinct=0
-if [ "$ndistinct" -ne 5 ]; then
-  echo "FAIL axis3: 5 hosts share only $ndistinct distinct forks — at least one host self-hosts from another host's source"
+if [ "$ndistinct" -ne 6 ]; then
+  echo "FAIL axis3: 6 hosts share only $ndistinct distinct forks — at least one host self-hosts from another host's source"
   awk '{printf "        %-14s -> %s\n", $1, $2}' "$D/answers"
   fail=1
 fi
 
 # ── axis 4 — each answer equals the fork that platform's SHIPPING recipe names ───────
 # Derived a different way from the mapping under test: the tarball builders and the
-# native-ARM chain each name the source their `cycc` is built from.
+# native-ARM chain each name the source their `cycc` is built from. riscv64 Linux has no
+# tarball (6.8.2): the compiler its board runs is built by the rv leg's `r1` line.
 expect_from() {   # <file> <anchor-regex> -> every distinct src/main*.cyr on the anchored lines
   # ⚠ ALL matching lines, not `head -1`: the first line matching `build/cycc-native-aarch64`
   # in cbt/pulsar.cyr is the COMMENT above the build, which names no fork — measured on
@@ -222,6 +225,7 @@ check_row() {     # <label> <expected-source-file> <expected-one-fork>
 }
 check_row linux-x86     scripts/install.sh                     "$(expect_from scripts/install.sh 'src/main.*\$_sh1')"
 check_row linux-aarch64 cbt/pulsar.cyr                         "$(expect_from cbt/pulsar.cyr 'build/cycc-native-aarch64')"
+check_row linux-riscv64 scripts/cross-os-selfhost.sh           "$(expect_from scripts/cross-os-selfhost.sh '_co_r0 > r1')"
 check_row macos-arm64   scripts/build-macos-arm64-tarball.sh   "$(expect_from scripts/build-macos-arm64-tarball.sh 'bin/cycc"')"
 check_row macos-x86     scripts/build-macos-x86-tarball.sh     "$(expect_from scripts/build-macos-x86-tarball.sh 'bin/cycc"')"
 check_row windows       scripts/build-windows-tarball.sh       "$(expect_from scripts/build-windows-tarball.sh 'bin/cycc\.exe"')"

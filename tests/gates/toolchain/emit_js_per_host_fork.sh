@@ -29,7 +29,8 @@
 #           (the predicate's ARM ORDER decides the answer, and no grep can see an ordering
 #           mistake); each host's answer must be whether ITS fork carries the front end.
 #   axis 4  the CLI turns a real .ts into real JS on x86-64 Linux (the positive control) AND as
-#           an aarch64-Linux CLI under qemu exec'ing an aarch64 native cycc — the same bytes.
+#           an aarch64-Linux CLI under qemu exec'ing an aarch64 native cycc — the same bytes; and
+#           (6.8.2) a riscv64-Linux one.
 #   axis 5  (6.7.16, issues/archived/2026-10-18-cmdline-read-cuts-ts-path-at-255-bytes.md) every Linux
 #           driver — cycc, the aarch64 cross, the Linux-hosted Windows cross, the cx compiler, the
 #           aarch64 native compiler (qemu) and the seed's gen1 — reads its command line WHOLE. They
@@ -80,6 +81,8 @@
 #
 # ⚠ qemu-aarch64 is an EMULATOR, not hardware. The real-hardware `--emit-js` runs on pi, ecb,
 # ach and cass are the cross-OS legs (scripts/cross-os-selfhost.sh) and ts_flags_every_driver.sh.
+# mutant: rv_has_no_js cbt/build.cyr _target_cc_has_js "    if (streq(fk, \"src/main_riscv64.cyr\") == 1) { return 1; }\n" => "" -> "axis1: _target_cc_has_js() names"
+# mutant: rv_not_selected cbt/core.cyr current_cc "    if (_arch == ARCH_RISCV64) { return _cc_rv; }\n" => "" -> "axis6: linux-x86"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 ROOT=$R
@@ -122,8 +125,8 @@ sort -u "$D/carries" -o "$D/carries"
 awk '/^fn _self_host_src(_macos)?\(\): i64 \{/,/^\}/' "$BUILD_CYR" \
   | grep -o '"src/main[a-z0-9_]*\.cyr"' | tr -d '"' | sort -u > "$D/hosts"
 nh=$(grep -c . "$D/hosts" || true)
-if [ "${nh:-0}" -lt 5 ]; then
-  echo "FAIL axis1: _self_host_src names ${nh:-0} host forks (want >= 5) — did it change shape?"
+if [ "${nh:-0}" -lt 6 ]; then
+  echo "FAIL axis1: _self_host_src names ${nh:-0} host forks (want >= 6) — did it change shape?"
   fail=1
 fi
 comm -12 "$D/hosts" "$D/carries" > "$D/want_js"
@@ -135,8 +138,8 @@ if ! cmp -s "$D/want_js" "$D/pred_js"; then
   echo "            the include graph"
   fail=1
 fi
-if [ "$(grep -c . "$D/want_js" || true)" -lt 5 ]; then
-  echo "FAIL axis1: only $(grep -c . "$D/want_js" || true) host forks carry the TS front end (6.7.15's D38: all five)"
+if [ "$(grep -c . "$D/want_js" || true)" -lt 6 ]; then
+  echo "FAIL axis1: only $(grep -c . "$D/want_js" || true) host forks carry the TS front end (6.7.15's D38: all of them; six with riscv64)"
   fail=1
 fi
 
@@ -188,6 +191,7 @@ fi
 # label:macros
 ROWS='linux-x86:
 linux-aarch64:CYRIUS_ARCH_AARCH64
+linux-riscv64:CYRIUS_ARCH_RISCV64
 macos-arm64:CYRIUS_TARGET_MACOS CYRIUS_ARCH_AARCH64
 macos-x86:CYRIUS_TARGET_MACOS
 windows:CYRIUS_TARGET_WIN'
@@ -227,8 +231,8 @@ PROBE
   echo "$lab $got $(cat "$D/jo_$lab")" >> "$D/a3"
 done
 n3=$(grep -c . "$D/a3" 2>/dev/null || true); [ -n "$n3" ] || n3=0
-if [ "$n3" -ne 5 ]; then
-  echo "FAIL axis3: expected 5 evaluated rows, got $n3"
+if [ "$n3" -ne 6 ]; then
+  echo "FAIL axis3: expected 6 evaluated rows, got $n3"
   fail=1
 fi
 while read -r lab got fk; do
@@ -265,49 +269,56 @@ else
     fail=1
   fi
 fi
-if ! command -v qemu-aarch64 >/dev/null 2>&1; then
-  echo "  axis4: SKIP the aarch64 CLI — qemu-aarch64 not installed."
-  GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
-else
-  cat src/main_aarch64.cyr | "$CC" > "$D/cc_a64" 2>"$D/cc_a64.err"
-  if [ ! -s "$D/cc_a64" ]; then
-    echo "FAIL axis4: could not build the aarch64-emitting cross compiler"; sed 's/^/    /' "$D/cc_a64.err"
-    fail=1
-  else
-    chmod +x "$D/cc_a64"
-    # An aarch64 install layout: bin/cyrius and, beside it, bin/cycc — the native aarch64 fork,
-    # run through qemu by a one-line wrapper (no binfmt here: a guest execve of an aarch64 ELF
-    # fails, a shell script is run by the host). The CLI prefers the cycc beside it.
-    mkdir -p "$D/a64/bin" "$D/a64/w"
-    cat cbt/cyrius.cyr | "$D/cc_a64" > "$D/a64/bin/cyrius" 2>"$D/cli_a64.err" || true
-    cat src/main_aarch64_native.cyr | "$D/cc_a64" > "$D/a64/nat" 2>"$D/nat.err" || true
-    if [ ! -s "$D/a64/bin/cyrius" ] || [ ! -s "$D/a64/nat" ]; then
-      echo "FAIL axis4: could not build the aarch64 CLI / native compiler"; sed 's/^/    /' "$D/cli_a64.err" "$D/nat.err"
-      fail=1
-    else
-      chmod +x "$D/a64/bin/cyrius" "$D/a64/nat"
-      printf '#!/bin/sh\nexec qemu-aarch64 "%s" "$@"\n' "$D/a64/nat" > "$D/a64/bin/cycc"
-      chmod +x "$D/a64/bin/cycc"
-      cp "$D/t.ts" "$D/a64/w/t.ts"
-      # stdin from /dev/null and a timeout: a compiler without the front end ignores --emit-js
-      # and reads its stdin as the source, which would block the gate on a terminal.
-      arc=0; ( cd "$D/a64/w" && ulimit -c 0; CYRIUS_RESOLVED=1 CYRIUS_HOME="$D/a64/home" timeout 300 qemu-aarch64 "$D/a64/bin/cyrius" build --target=js t.ts a.js >"$D/a64.out" 2>&1 < /dev/null ) || arc=$?
-      if [ "$arc" -ne 0 ] || [ ! -s "$D/a64/w/a.js" ]; then
-        echo "FAIL axis4: the aarch64 CLI's --target=js exited $arc / produced no JS"
-        sed 's/^/    /' "$D/a64.out"
-        fail=1
-      elif ! cmp -s "$D/ok.js" "$D/a64/w/a.js"; then
-        echo "FAIL axis4: the aarch64 CLI's JS differs from x86-64 Linux's"
-        diff "$D/ok.js" "$D/a64/w/a.js" | head -5 | sed 's/^/    /'
-        fail=1
-      elif ! grep -qE '^emit-js t\.ts -> a\.js \[js\] OK$' "$D/a64.out"; then
-        echo "FAIL axis4: the aarch64 CLI did not report the emit on its header line"
-        sed 's/^/    /' "$D/a64.out"
-        fail=1
-      fi
-    fi
+# js_cli <arch> <the fork that writes it from x86_64> <the fork its host runs>
+js_cli() {
+  _ja=$1; _jx=$2; _jn=$3
+  if ! command -v "qemu-$_ja" >/dev/null 2>&1; then
+    echo "  axis4: SKIP the $_ja CLI — qemu-$_ja not installed."
+    GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+    return
   fi
-fi
+  cat "$_jx" | "$CC" > "$D/cc_$_ja" 2>"$D/cc_$_ja.err"
+  if [ ! -s "$D/cc_$_ja" ]; then
+    echo "FAIL axis4: could not build the $_ja-emitting cross compiler"; sed 's/^/    /' "$D/cc_$_ja.err"
+    fail=1
+    return
+  fi
+  chmod +x "$D/cc_$_ja"
+  # An install layout of that host: bin/cyrius and, beside it, bin/cycc — the host's own fork,
+  # run through qemu by a one-line wrapper (no binfmt here: a guest execve of an ELF of its own
+  # fails, a shell script is run by the host). The CLI prefers the cycc beside it.
+  _jd="$D/js_$_ja"
+  mkdir -p "$_jd/bin" "$_jd/w"
+  cat cbt/cyrius.cyr | "$D/cc_$_ja" > "$_jd/bin/cyrius" 2>"$_jd/cli.err" || true
+  cat "$_jn" | "$D/cc_$_ja" > "$_jd/nat" 2>"$_jd/nat.err" || true
+  if [ ! -s "$_jd/bin/cyrius" ] || [ ! -s "$_jd/nat" ]; then
+    echo "FAIL axis4: could not build the $_ja CLI / native compiler"; sed 's/^/    /' "$_jd/cli.err" "$_jd/nat.err"
+    fail=1
+    return
+  fi
+  chmod +x "$_jd/bin/cyrius" "$_jd/nat"
+  printf '#!/bin/sh\nexec qemu-%s "%s" "$@"\n' "$_ja" "$_jd/nat" > "$_jd/bin/cycc"
+  chmod +x "$_jd/bin/cycc"
+  cp "$D/t.ts" "$_jd/w/t.ts"
+  # stdin from /dev/null and a timeout: a compiler without the front end ignores --emit-js
+  # and reads its stdin as the source, which would block the gate on a terminal.
+  _jr=0; ( cd "$_jd/w" && ulimit -c 0; CYRIUS_RESOLVED=1 CYRIUS_HOME="$_jd/home" timeout 300 "qemu-$_ja" "$_jd/bin/cyrius" build --target=js t.ts a.js >"$_jd/out" 2>&1 < /dev/null ) || _jr=$?
+  if [ "$_jr" -ne 0 ] || [ ! -s "$_jd/w/a.js" ]; then
+    echo "FAIL axis4: the $_ja CLI's --target=js exited $_jr / produced no JS"
+    sed 's/^/    /' "$_jd/out"
+    fail=1
+  elif ! cmp -s "$D/ok.js" "$_jd/w/a.js"; then
+    echo "FAIL axis4: the $_ja CLI's JS differs from x86-64 Linux's"
+    diff "$D/ok.js" "$_jd/w/a.js" | head -5 | sed 's/^/    /'
+    fail=1
+  elif ! grep -qE '^emit-js t\.ts -> a\.js \[js\] OK$' "$_jd/out"; then
+    echo "FAIL axis4: the $_ja CLI did not report the emit on its header line"
+    sed 's/^/    /' "$_jd/out"
+    fail=1
+  fi
+}
+js_cli aarch64 src/main_aarch64.cyr src/main_aarch64_native.cyr
+js_cli riscv64 src/main_riscv64.cyr src/main_riscv64.cyr     # 6.8.2: one source for both
 
 # ── axis 5 — the WHOLE command line, on every Linux driver (6.7.16) ──────────────────
 # Each driver that reads its flags from /proc/self/cmdline read 255 bytes once, so a TS path
@@ -445,20 +456,25 @@ else
     cat >> "$P" <<'PRE'
 var _cc = 0;
 var _cc_arm = 0;
+var _cc_rv = 0;
 var _arch = 0;
 var ARCH_X86 = 0;
 var ARCH_AARCH64 = 1;
+var ARCH_RISCV64 = 2;
 PRE
     cat "$D/a6fns.cyr" >> "$P"
     { echo 'fn _a6_default(): i64 {'; cat "$D/a6def.cyr"; echo '    return 0;'; echo '}'; } >> "$P"
     cat >> "$P" <<'PROBE'
 _cc = "bin/cycc";
 _cc_arm = "bin/cycc_aarch64";
+_cc_rv = "bin/cycc_riscv64";
 _arch = ARCH_X86;
 _a6_default();
 var _d = _js_cc_is_host();
 _arch = ARCH_AARCH64;
 var _s = _js_cc_is_host();
+_arch = ARCH_RISCV64;
+_s = _s + 2 * _js_cc_is_host();     # 6.8.2: --riscv64 changes the compiler on every host here
 syscall(60, _d * 10 + _s);
 PROBE
     if ! cat "$P" | "$CC" > "$D/kb_$lab" 2> "$D/ke_$lab" || [ ! -s "$D/kb_$lab" ]; then
@@ -470,8 +486,8 @@ PROBE
     echo "$lab $got" >> "$D/a6"
   done
   n6=$(grep -c . "$D/a6" 2>/dev/null || true); [ -n "$n6" ] || n6=0
-  if [ "$n6" -ne 5 ]; then
-    echo "FAIL axis6: expected 5 evaluated rows, got $n6"
+  if [ "$n6" -ne 6 ]; then
+    echo "FAIL axis6: expected 6 evaluated rows, got $n6"
     fail=1
   fi
   while read -r lab got; do
@@ -493,5 +509,5 @@ if [ "$fail" -ne 0 ]; then
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: emit_js_per_host_fork — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS emit_js_per_host_fork: $(grep -c . "$D/want_js") host forks carry the TS front end, _target_cc_has_js() names them; 5 hosts evaluated; x86-64 Linux and the aarch64 CLI (qemu, not hardware) emit the same JS; axis 5: $n5 rows on $DRV5 — the whole command line read (a TS path past byte 255, a --version after a 300-byte argument, 2097151 bytes), 2097152 refused by name; axis 6: _js_cc_is_host() answers 1 for every host's default compiler, 0 for a selector that changes it"
+echo "PASS emit_js_per_host_fork: $(grep -c . "$D/want_js") host forks carry the TS front end, _target_cc_has_js() names them; 6 hosts evaluated; x86-64 Linux and the aarch64 and riscv64 CLIs (qemu, not hardware) emit the same JS; axis 5: $n5 rows on $DRV5 — the whole command line read (a TS path past byte 255, a --version after a 300-byte argument, 2097151 bytes), 2097152 refused by name; axis 6: _js_cc_is_host() answers 1 for every host's default compiler, 0 for a selector that changes it"
 exit 0
