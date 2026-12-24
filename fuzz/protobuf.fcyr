@@ -1,0 +1,123 @@
+# Fuzz: the proto3 decoder — lib/protobuf.cyr's readers over a message a peer sent (6.8.3).
+#
+# Each case writes a message with the module's own writers (every kind of field, one message inside another), reads it
+# back whole, then mutates it, ends it at a closed page (fz_edge: a read past it is signal 11) and walks it the way a
+# decoder does: pb_read_tag, the reader of the field's wire type, pb_skip. A field of bytes is walked as a message too,
+# as a decoder does with a field it takes for one. What must hold, or the case fails by number:
+#   - a position a reader answers is past the one it was given, and never past the end
+#   - pb_skip and the reader of the same field answer the same position
+#   - the bytes pb_read_bytes hands out are inside the message, and no value has more than 64 bits
+#   - the walk ends: at the message's end or at a -1, in no more turns than the message has bytes
+#   - a value written comes back, and a message nothing touched is read to its end
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/str.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/protobuf.cyr"
+include "fuzz/fz_driver.cyr"
+
+const _PB_CAP = 2048;
+var _pb_buf = 0;            # the message while it is mutated
+
+fn _pb_bad(what): i64 {
+    print("protobuf: ", 10);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# A value with 1 to 64 significant bits, so every length of varint is written.
+fn _pb_value(): i64 {
+    var v = (fz_rand() << 60) ^ (fz_rand() << 45) ^ (fz_rand() << 30) ^ (fz_rand() << 15) ^ fz_rand();
+    return v >> fz_below(64);
+}
+
+# Append 1 to 6 fields to `sb`; a field that is a message, built from `ar`, is `depth` deep at most.
+fn _pb_fields(ar, sb, depth): i64 {
+    var left = 1 + fz_below(6);
+    while (left > 0) {
+        var no = 1 + fz_below(40);
+        var kind = fz_below(8);
+        if (kind == 0) { pb_write_int(sb, no, _pb_value()); }
+        elif (kind == 1) { pb_write_bool(sb, no, fz_below(2)); }
+        elif (kind == 2) { pb_write_sint(sb, no, _pb_value()); }
+        elif (kind == 3) { pb_write_fixed64(sb, no, _pb_value()); }
+        elif (kind == 4) { pb_write_fixed32(sb, no, _pb_value()); }
+        elif (kind == 5) { pb_write_string(sb, no, "a string of 24 bytes ..."); }
+        elif (kind == 6) { pb_write_bytes(sb, no, "\x08\x96\x01", fz_below(4)); }
+        elif (depth > 0) {
+            var sub = str_builder_new_a(ar);
+            _pb_fields(ar, sub, depth - 1);
+            pb_write_message(sb, no, sub);
+        }
+        left = left - 1;
+    }
+    return 0;
+}
+
+# Walk the n bytes at `m`: the position the walk ended at, n or -1.
+fn _pb_walk(m, n, depth): i64 {
+    var pos = 0;
+    var turns = 0;
+    while (pos >= 0 && pos < n) {
+        turns = turns + 1;
+        if (turns > n) { _pb_bad("the walk does not end"); }
+        var field = 0;
+        var wire = 0;
+        var at = pb_read_tag(m, pos, n, &field, &wire);
+        if (at == 0 - 1) { return at; }
+        if (at <= pos || at > n) { _pb_bad("pb_read_tag answered a position outside the message"); }
+        var v = 0;
+        var len = 0;
+        var next = 0 - 1;
+        if (wire == PB_WIRE_VARINT) { next = pb_read_varint(m, at, n, &v); }
+        elif (wire == PB_WIRE_I64) { next = pb_read_fixed(m, at, n, 8, &v); }
+        elif (wire == PB_WIRE_I32) { next = pb_read_fixed(m, at, n, 4, &v); }
+        elif (wire == PB_WIRE_LEN) { next = pb_read_bytes(m, at, n, &v, &len); }
+        if (next != 0 - 1 && (next <= at || next > n)) { _pb_bad("a reader answered a position outside the message"); }
+        if (wire == PB_WIRE_VARINT && next >= at + 10 && load8(m + at + 9) > 1) {
+            _pb_bad("a varint of more than 64 bits was read");
+        }
+        if (pb_skip(m, at, n, wire) != next) { _pb_bad("pb_skip and the field's reader do not agree"); }
+        fz_mix(field);
+        if (next != 0 - 1 && wire == PB_WIRE_LEN) {
+            if (v < m + at || len < 0 || v + len != m + next) { _pb_bad("pb_read_bytes handed out other bytes"); }
+            fz_mix_bytes(v, len);
+            if (depth > 0) { fz_mix(_pb_walk(v, len, depth - 1)); }
+        } else { fz_mix(v); }
+        pos = next;
+    }
+    return pos;
+}
+
+fn _pb_case(k): i64 {
+    var ar = fz_arena();
+    var one = str_builder_new_a(ar);
+    var v = _pb_value();
+    var back = 0;
+    var n = pb_write_varint(one, v);
+    if (pb_read_varint(load64(one), 0, n, &back) != n || back != v) { _pb_bad("a varint did not come back"); }
+    if (n > 1 && pb_read_varint(load64(one), 0, n - 1, &back) != 0 - 1) { _pb_bad("a varint cut short was read"); }
+    var sb = str_builder_new_a(ar);
+    _pb_fields(ar, sb, 2);
+    n = load64(sb + 8);
+    if (n > _PB_CAP) { return 0; }
+    if (_pb_walk(fz_edge(ar, load64(sb), n), n, 0) != n) { _pb_bad("an untouched message was not read to its end"); }
+    memcpy(_pb_buf, load64(sb), n);
+    n = fz_mutate(_pb_buf, n, _PB_CAP);
+    fz_mix(_pb_walk(fz_edge(ar, _pb_buf, n), n, 3));
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    _pb_buf = alloc(_PB_CAP);
+    return fz_run("protobuf", 20000, &_pb_case);
+}
+var r = main();
+sys_exit(r);
