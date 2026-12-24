@@ -17,7 +17,7 @@
 # and every size 1..8 B). The release gate's cross-OS leg runs it on ecb / ach / cass / pi; this
 # gate runs it on the legs this box has, compilers built from this tree:
 #   R0 the filed repro, VERBATIM: exit 237 on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
-#      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine)
+#      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine) and riscv64 (qemu, 6.8.2)
 #   R1 the crossos file on the same legs: "N passed, 0 failed (N total)", N derived from the file
 #   C  compile rows (x86): C1 a handle <- handle of ANOTHER struct type compiles and rebinds (exit
 #      58), as over 8 B; C2 a struct value of another type is still refused by name — `var q: S8 =
@@ -723,6 +723,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 ulimit -c 0 2>/dev/null
 
@@ -775,13 +776,19 @@ var r = run();
 syscall(60, r % 256);
 EOF
 
-# The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
+# The legs this box can run: aarch64 and riscv64 under qemu, cx under the tree's own cxvm, PE under wine.
 A64=""; CXCC=""; WINE=0
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null && [ -s "$D/cc_a64" ]; then
         chmod +x "$D/cc_a64"; A64="$D/cc_a64"
     else bad "aarch64: src/main_aarch64.cyr did not build"; fi
 else echo "  SKIP: aarch64 legs (qemu-aarch64 not installed)"; skips=$((skips + 1)); fi
+RV=0; rc=0; drv_leg main_riscv64 "$D" || rc=$?
+case $rc in
+    0)  RV=1 ;;
+    77) echo "  SKIP: riscv64 legs ($DRV_WHY)"; skips=$((skips + 1)) ;;
+    *)  bad "riscv64: $DRV_WHY" ;;
+esac
 if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
    && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
     chmod +x "$D/cc_cx" "$D/cxvm"; CXCC="$D/cc_cx"
@@ -797,6 +804,7 @@ run_leg() {
         x86)   "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         x86:*) env "${1#x86:}" "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         a64)   "$A64" < "$2" > "$3" 2> "$3.err" || return 0 ;;
+        rv64)  "$D/main_riscv64" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         cx)    "$CXCC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$3.exe" 2> "$3.err" || return 0 ;;
     esac
@@ -804,6 +812,7 @@ run_leg() {
     case "$1" in
         x86|x86:*) chmod +x "$3"; timeout 60 "$3" > "$3.out" 2>&1 || RC=$? ;;
         a64)  chmod +x "$3"; timeout 300 qemu-aarch64 "$3" > "$3.out" 2>&1 || RC=$? ;;
+        rv64) chmod +x "$3"; timeout 300 "$(drv main_riscv64 runs)" "$3" > "$3.out" 2>&1 || RC=$? ;;
         cx)   timeout 300 "$D/cxvm" < "$3" > "$3.out" 2>&1 || RC=$? ;;
         pe)   (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                 WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$3.exe" > "$3.out" 2> /dev/null) || RC=$? ;;
@@ -812,6 +821,8 @@ run_leg() {
 }
 OTHER=""
 [ -n "$A64" ] && OTHER="$OTHER a64"
+[ "$RV" = 1 ] && OTHER="$OTHER rv64"
+QEMUS=$OTHER   # Linux under qemu: where a row may end a mapping by itself
 [ -n "$CXCC" ] && OTHER="$OTHER cx"
 [ "$WINE" = 1 ] && OTHER="$OTHER pe"
 XLEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
@@ -1754,7 +1765,7 @@ if (e == 0) { T = GP; if (take7(T) != 123) { e = 5; } }
 syscall(60, e);
 EOF
 echo "PQ. a *S7 global / : *S7 call / *S7 field onto the last 7 bytes of a mapping: l = GP, G = GP, l = gp(), l = w.p, top level — no byte past it"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/pq.cyr" "$D/pq_$leg"
     if [ "$RC" -eq -1 ]; then bad "PQ $leg: did not build: $(grep '^error' "$D/pq_$leg.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "PQ $leg: exit 0"
@@ -1796,7 +1807,7 @@ if (e == 0) { if (take7(t) != 123) { e = 7; } }
 syscall(60, e);
 EOF
 echo "GP. a 7 B handle GLOBAL ending a mapping, in a fn and at top level: no byte past it is read"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/gp.cyr" "$D/gp_$leg"
     if [ "$RC" -eq -1 ]; then bad "GP $leg: did not build: $(grep '^error' "$D/gp_$leg.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "GP $leg: exit 0"
@@ -1835,7 +1846,7 @@ if (e == 0) { if (mk7() + GP != 123) { e = 7; } }
 syscall(60, e);
 EOF
 echo "PP. a *S7 onto the last 7 bytes of a mapping, passed by value, in a fn and at top level: no byte past it is read"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/pp.cyr" "$D/pp_$leg"
     if [ "$RC" -eq -1 ]; then bad "PP $leg: did not build: $(grep '^error' "$D/pp_$leg.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "PP $leg: exit 0"
@@ -1886,7 +1897,7 @@ fn run(): i64 {
 syscall(60, run());
 EOF
 echo "PM. a *S7 onto the last 7 bytes of a mapping: l = p, G = p, l = q, q = r, p = l, q = G, p = mk7() — no byte past it"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/pm.cyr" "$D/pm_$leg"
     if [ "$RC" -eq -1 ]; then bad "PM $leg: did not build: $(grep '^error' "$D/pm_$leg.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "PM $leg: exit 0"
@@ -1929,8 +1940,8 @@ fn run(): i64 {
 }
 syscall(60, run());
 EOF
-echo "P. a 7 B handle ending a mapping: no byte past it is read (Linux x86_64, aarch64)"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+echo "P. a 7 B handle ending a mapping: no byte past it is read (Linux x86_64, aarch64, riscv64)"
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/p.cyr" "$D/p_$leg"
     if [ "$RC" -eq -1 ]; then bad "P $leg: did not build: $(grep '^error' "$D/p_$leg.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "P $leg: exit 0"
@@ -1978,7 +1989,7 @@ if (e == 0) { if (GH.sum() != 123) { e = 8; } }
 syscall(60, e);
 EOF
 echo "PS. a by-value self of 7 / 3 B ending a mapping (a *T, a handle, a handle global, a *T global, at top level): no byte past it is read"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/ps.cyr" "$D/ps_$leg"
     if [ "$RC" -eq -1 ]; then bad "PS $leg: did not build: $(grep '^error' "$D/ps_$leg.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "PS $leg: exit 0"
@@ -2016,7 +2027,7 @@ fn run(): i64 {
 syscall(60, run());
 EOF
 echo "PD. a dereference initialiser of a *S7 ending a mapping — (*p), *(p + 0), *gp(), *w.p: no byte past it is read"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/pd.cyr" "$D/pd_$leg"
     if [ "$RC" -eq -1 ]; then bad "PD $leg: did not build: $(grep '^error' "$D/pd_$leg.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "PD $leg: exit 0"
@@ -2105,7 +2116,7 @@ EOF
 echo "PX. a dereference *p of a struct of 1..7 B ending a mapping (8 B the control), every consumer — a global's declaration (the zone, after it), G = *p, l = *p, f(*p), f(*p) into a *S, return *p, in a fn and at top level: no byte past it is read"
 for n in 1 2 3 4 5 6 7 8; do
     px_src "$n" > "$D/px$n.cyr"
-    for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+    for leg in x86 $QEMUS; do
         run_leg "$leg" "$D/px$n.cyr" "$D/px${n}_$leg"
         if [ "$RC" -eq -1 ]; then bad "PX $n B $leg: did not build: $(grep '^error' "$D/px${n}_$leg.err" | head -1)"
         elif [ "$RC" -eq 0 ]; then ok "PX $n B $leg: exit 0"
@@ -2138,7 +2149,7 @@ if (e == 65) { e = run(); }
 syscall(SYS_EXIT, e);
 EOF
 echo "PZ. a dereference *p of a zero-size struct at the very end of a mapping as a value, in a fn and at top level: no byte read"
-for leg in x86 $( [ -n "$A64" ] && echo a64 ); do
+for leg in x86 $QEMUS; do
     run_leg "$leg" "$D/pz.cyr" "$D/pz_$leg"
     if [ "$RC" -eq -1 ]; then bad "PZ $leg: did not build: $(grep '^error' "$D/pz_$leg.err" | head -1)"
     elif [ "$RC" -eq 65 ]; then ok "PZ $leg: exit 65"
@@ -2267,7 +2278,7 @@ EOF
 echo "PF. a whole struct-typed field of 1..8 B whose object ends a mapping, every value use (an argument, a return, an operator's operands, a chain a.b.s, an untyped binding, top level and the declaration zone): no byte past it is read"
 for n in 1 2 3 4 5 6 7 8; do
     pf_src "$n" > "$D/pf$n.cyr"
-    for leg in $XLEGS $( [ -n "$A64" ] && echo a64 ) $( [ "$WINE" = 1 ] && echo pe ); do
+    for leg in $XLEGS $QEMUS $( [ "$WINE" = 1 ] && echo pe ); do
         lg=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
         run_leg "$leg" "$D/pf$n.cyr" "$D/pf${n}_$lg"
         if [ "$RC" -eq -1 ]; then bad "PF $n B $leg: did not build: $(grep '^error' "$D/pf${n}_$lg.err" | head -1)"
@@ -2345,4 +2356,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a struct local or global of 8 B or less from a non-struct-value initialiser is a handle, as over 8 B: the filed repro (R0) and every initialiser / consumer / size row for locals (R1) and globals (R2) on x86_64 / IR / DCE / aarch64 / cx / PE, the compile rows (C, GC), no read past a 7 B object, local or global (P, GP), nor past a by-value receiver (PS) or a dereferenced source (PD), nor past a dereference of a 1..7 B struct in any value use (PX) or of a zero-size one (PZ), nor past a whole struct-typed field of 1..8 B in any value use, its padding 0 (PF, FP), an async body (AS); a pointer into a by-value struct parameter of 8 B or less passes its struct (R3, the filed repro R4, \`n + &x\` too: R4n, no read past it: PP); a struct copy through a *T of 8 B or less copies the struct (R5, CP, no byte past it: PM); a struct-typed field or a *T dereference as an operator's left operand dispatches (R6, the filed repro R7, F, GC8); an untyped binding of a struct-returning operator takes its type at every size (R8, B); a struct copy through a *T global, a : *T call or a *T field copies the struct (R9, CQ, no byte past it: PQ); a whole dereference of a *S as an address-passed argument or right operand passes its struct, a dereference of an address-of too (R10, the filed repros R10a, D); an assignment from a dereference of a *S copies the struct (R11); a generic call declared : *T is a struct source (R12); a *T returned by value from a struct fn is the struct it points at (R13), and return &s; is the struct (R13a); a struct value into a *S global copies into its pointee (R14); *p = v through a *S copies the struct (R15); **pp through a **S is the struct value (R16, the filed repros R16a-R16c); a top-level var G: S = *GPP copies, and var G: S = P from a *S global's name (R17, GC9, GC10); a struct global of 8 B or less from a source a declaration below it stores is refused by name, as over 8 B (GC11-GC14); a *U global's name into a struct S declaration is refused by name at every size (GC15-GC17), and a *U call, method, field or pointer arithmetic named as spelled (GC18-GC19); a **S into a struct S declaration is refused by name (GC20-GC21); var p: *P = s; takes an inline s's address (R18, the filed repro R18a; another struct refused: GC22); a struct value stored into a *S slot behind a dereference or a field copies into its pointee (R18's b_* rows; another struct refused: GC23)"
+echo "PASS: $G — a struct local or global of 8 B or less from a non-struct-value initialiser is a handle, as over 8 B: the filed repro (R0) and every initialiser / consumer / size row for locals (R1) and globals (R2) on x86_64 / IR / DCE / aarch64 / riscv64 / cx / PE, the compile rows (C, GC), no read past a 7 B object, local or global (P, GP), nor past a by-value receiver (PS) or a dereferenced source (PD), nor past a dereference of a 1..7 B struct in any value use (PX) or of a zero-size one (PZ), nor past a whole struct-typed field of 1..8 B in any value use, its padding 0 (PF, FP), an async body (AS); a pointer into a by-value struct parameter of 8 B or less passes its struct (R3, the filed repro R4, \`n + &x\` too: R4n, no read past it: PP); a struct copy through a *T of 8 B or less copies the struct (R5, CP, no byte past it: PM); a struct-typed field or a *T dereference as an operator's left operand dispatches (R6, the filed repro R7, F, GC8); an untyped binding of a struct-returning operator takes its type at every size (R8, B); a struct copy through a *T global, a : *T call or a *T field copies the struct (R9, CQ, no byte past it: PQ); a whole dereference of a *S as an address-passed argument or right operand passes its struct, a dereference of an address-of too (R10, the filed repros R10a, D); an assignment from a dereference of a *S copies the struct (R11); a generic call declared : *T is a struct source (R12); a *T returned by value from a struct fn is the struct it points at (R13), and return &s; is the struct (R13a); a struct value into a *S global copies into its pointee (R14); *p = v through a *S copies the struct (R15); **pp through a **S is the struct value (R16, the filed repros R16a-R16c); a top-level var G: S = *GPP copies, and var G: S = P from a *S global's name (R17, GC9, GC10); a struct global of 8 B or less from a source a declaration below it stores is refused by name, as over 8 B (GC11-GC14); a *U global's name into a struct S declaration is refused by name at every size (GC15-GC17), and a *U call, method, field or pointer arithmetic named as spelled (GC18-GC19); a **S into a struct S declaration is refused by name (GC20-GC21); var p: *P = s; takes an inline s's address (R18, the filed repro R18a; another struct refused: GC22); a struct value stored into a *S slot behind a dereference or a field copies into its pointee (R18's b_* rows; another struct refused: GC23)"

@@ -27,7 +27,8 @@
 #   1. x86_64: the filed repro VERBATIM builds to more than 1 KB (an empty output is executable
 #      and exits 0) and exits 0; tests/tcyr/crossos/closure_escape_dispatch.tcyr (its TOP-LEVEL
 #      section) exits 0.
-#   2. aarch64 under qemu-aarch64 (src/main_aarch64.cyr): the repro and the .tcyr exit 0.
+#   2. aarch64 under qemu-aarch64 (src/main_aarch64.cyr) and riscv64 under qemu-riscv64 (6.8.2): the repro and the
+#      .tcyr exit 0.
 #   3. PE under wine, in a PRIVATE prefix (CYRIUS_TARGET_WIN=1): the repro and the .tcyr exit 0.
 #   4. cx under cxvm (src/main_cx.cyr, programs/cxvm.cyr): the repro, the .tcyr, a top-level
 #      fncall1 on a PLAIN fn pointer (42, was 0), and the three crossos/stdlib files that failed
@@ -36,7 +37,7 @@
 #   5. A top-level `callptr(...)` compiles and returns 42, and the refusal text is gone from src/.
 #   6. PE bytes: a fixture with 3 top-level indirect calls carries the r10 page-walk micro-frame
 #      exactly 3 times, and the same calls made inside a fn carry it 0 times.
-#   Rows 2 and 3 SKIP (the gate then exits 77, never PASS) when qemu-aarch64 / wine is absent.
+#   Rows 2 and 3 SKIP (the gate then exits 77, never PASS) when qemu-aarch64 / qemu-riscv64 / wine is absent.
 #
 # MUTATION LEDGER (measured 6.6.16: each mutant a scratch copy of the tree with ONE edit, this
 # gate run inside it, so every compiler is rebuilt from the mutated source; 15 rows):
@@ -71,6 +72,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL $G: mktemp -d failed (TMPDIR=${TMP
 WP="$T/wp"
 WHM="$T/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null
 REPRO=docs/development/issues/repros/2026-10-03-hisab-toplevel-fncall-capturing-closure-segv.cyr
@@ -131,6 +133,13 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
 else
     echo "  SKIP: aarch64 leg (qemu-aarch64 not installed)"; skips=$((skips + 1))
 fi
+rc=0; drv_leg main_riscv64 "$T" || rc=$?
+case $rc in
+    0)  _want rv64_repro "$T/main_riscv64" "$(drv main_riscv64 runs)" "$REPRO" "the filed repro (riscv64)"
+        _want rv64_tcyr "$T/main_riscv64" "$(drv main_riscv64 runs)" "$TCYR" "closure_escape_dispatch.tcyr (riscv64)" ;;
+    77) echo "  SKIP: riscv64 leg ($DRV_WHY)"; skips=$((skips + 1)) ;;
+    *)  _bad "riscv64: $DRV_WHY" ;;
+esac
 
 # ── row 3: PE under wine, private prefix ────────────────────────────────────────────────────
 if command -v wine > /dev/null 2>&1; then
@@ -198,5 +207,5 @@ if [ "$skips" -gt 0 ]; then
     echo "SKIP $G: $skips leg(s) above could not run; all $pass that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS $G: $pass rows — fncallN and callptr at top level dispatch an escaped capturing closure (the filed repro exits 0 and closure_escape_dispatch.tcyr's top-level section passes on x86_64, aarch64/qemu, PE/wine and cx/cxvm; cx's plain top-level fncall1 is 42 and its three formerly-failing files pass; top-level callptr compiles; the PE micro-frame carries the page walk at top level only)"
+echo "PASS $G: $pass rows — fncallN and callptr at top level dispatch an escaped capturing closure (the filed repro exits 0 and closure_escape_dispatch.tcyr's top-level section passes on x86_64, aarch64/qemu, riscv64/qemu, PE/wine and cx/cxvm; cx's plain top-level fncall1 is 42 and its three formerly-failing files pass; top-level callptr compiles; the PE micro-frame carries the page walk at top level only)"
 exit 0

@@ -10,6 +10,7 @@
 # `_fx_opnds`); aarch64 does the same in d0-d7 (src/backend/aarch64/emit.cyr), where an operation was the push and
 # five instructions, and loads a plain operand into its d register. No operand changes place and nothing is fused, so
 # every result keeps its bits: that half is tests/tcyr/crossos/float_expression_shapes.tcyr's, on every host.
+# riscv64 has no row: its backend holds every float in a0 between two operations, so there is nothing kept to count.
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one).
 #   (1) the instruction count of whole fns, f64 and f32: `a * b + c`, a sum of three products, a nest five deep, a

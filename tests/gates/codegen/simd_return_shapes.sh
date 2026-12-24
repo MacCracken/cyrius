@@ -55,7 +55,7 @@
 # of a different declared type would miss that arm and land on the generic path on Windows.
 #
 # LEGS: host x86_64 (refusals + acceptances), the tree's own cx compiler under cxvm, aarch64
-# under qemu-aarch64 and Win64 PE under wine when installed. qemu and wine are EMULATION, NOT
+# under qemu-aarch64, riscv64 under qemu-riscv64 (6.8.2) and Win64 PE under wine when installed. qemu and wine are EMULATION, NOT
 # hardware — the ecb/ach/cass/pi legs of the release gate are what verify the real thing.
 # Refusal is a compile-time property, so every compiler is asked; only acceptances need a runner.
 #
@@ -609,6 +609,7 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: mktemp"; exit 1; }
 WP="$W/wine"
 WHM="$W/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 
 MSG="a vector-returning fn carries its result"
@@ -4759,10 +4760,10 @@ var r = main(); syscall(60, r);
     esac
 }
 U_ROWS="U1 U2"
-# Every Q row on all four legs: Q3's refusal is the value-form argument's, which PE's address-passed parameter runs since
+# Every Q row on every leg: Q3's refusal is the value-form argument's, which PE's address-passed parameter runs since
 # D30 (`_sarg_pe_vword`, 6.7.14's `_sarg_pe_vform`; it took lane 0 as the address before: exit 5).
-q_legs() { echo "host cx aarch64 win64"; }
-# Which legs an acceptance row RUNS on: every row on all four. A7's int-class 16-byte pair return
+q_legs() { echo "host cx aarch64 riscv64 win64"; }
+# Which legs an acceptance row RUNS on: every row on every one. A7's int-class 16-byte pair return
 # is a per-target ABI the tuple guard has nothing to do with, and it was kept off two legs until
 # each target carried it:
 #   cx      — refused the pair outright ("cx: int-class 16B struct pair-return ABI not supported")
@@ -4772,9 +4773,10 @@ q_legs() { echo "host cx aarch64 win64"; }
 #             Mutation (6.7.8, a scratch copy): aarch64 ESTRUCT_PAIR_HI_SYNC emitting nothing ->
 #             RED aarch64 A7 = 41, every other row green. 6.7.13: A7's producer is `return p;` (its
 #             `ret2` refused) and the sync is gone with its last producer.
-# A8 and A9 (the SCALAR arity-2/arity-3 multi-return) run on all four legs and are green on all
-# four, so the "tuple syntax still works" property is not host-only.
-a_legs() { echo "host cx aarch64 win64"; }
+#   riscv64 — a0:a1, with the high word in the multi-value slot a2 too (6.8.2).
+# A8 and A9 (the SCALAR arity-2/arity-3 multi-return) run and are green on every leg, so the
+# "tuple syntax still works" property is not host-only.
+a_legs() { echo "host cx aarch64 riscv64 win64"; }
 # Every expectation is derived a different way from the program that produces it: the vector
 # rows read a lane the source stored a literal into, A7 sums two distinct fields (41+7=48, and
 # 7+41 is the same — so A7 is paired with X10, which has the same operands and must be REFUSED),
@@ -5264,77 +5266,82 @@ refuse_t_all host "$CC"
 accept_u_all host "$CC" hostr
 
 echo "cx (cxvm):"
+# leg_rows <leg> <compiler> <runner>: every table on a leg that is not the host's
+leg_rows() {
+    refuse_all "$1" "$2"
+    accept_all "$1" "$2" "$3"
+    refuse_v_all "$1" "$2"
+    accept_v_all "$1" "$2" "$3"
+    accept_e_all "$1" "$2" "$3"
+    refuse_z_all "$1" "$2"
+    accept_c_all "$1" "$2" "$3"
+    refuse_q_all "$1" "$2"
+    refuse_qf_all "$1" "$2"
+    accept_p_all "$1" "$2" "$3"
+    refuse_k_all "$1" "$2"
+    accept_tab_all "$1" "$2" "$3" d_src "$D_ROWS"
+    refuse_tab_all "$1" "$2" dk_src "$DK_ROWS" dk_msg
+    dv_compile "$1" "$2"
+    accept_tab_all "$1" "$2" "$3" m_src "$M_ROWS"
+    refuse_tab_all "$1" "$2" mk_src "$MK_ROWS" mk_msg
+    accept_tab_all "$1" "$2" "$3" cr_src "$CR_ROWS"
+    accept_tab_all "$1" "$2" "$3" n_src "$N_ROWS"
+    refuse_tab_all "$1" "$2" nk_src "$NK_ROWS" nk_msg
+    refuse_tab_all "$1" "$2" crk_src "$CRK_ROWS" crk_msg
+    accept_tab_all "$1" "$2" "$3" wr_src "$WR_ROWS"
+    refuse_tab_all "$1" "$2" wrk_src "$WRK_ROWS" wrk_msg
+    refuse_tab_all "$1" "$2" ga_src "$GA_ROWS" ga_msg
+    refuse_tab_all "$1" "$2" gt_src "$GT_ROWS" gt_msg
+    refuse_gaf_all "$1" "$2"
+    refuse_tab_all "$1" "$2" tl_src "$TL_ROWS" tl_msg
+    refuse_tab_all "$1" "$2" op_src "$OP_ROWS" op_msg
+    accept_tab_all "$1" "$2" "$3" opc_src "$OPC_ROWS"
+    refuse_tab_all "$1" "$2" rv_src "$RV_ROWS" rv_msg
+    accept_tab_all "$1" "$2" "$3" rvc_src "$RVC_ROWS"
+    refuse_tab_all "$1" "$2" sx_src "$SX_ROWS" sx_msg
+    refuse_tab_all "$1" "$2" va_src "$VA_ROWS" va_msg
+    refuse2_tab_all "$1" "$2" vas_src "$VAS_ROWS" vas_msg
+    refuse_tab_all "$1" "$2" vo_src "$VO_ROWS" vo_msg
+    refuse2_tab_all "$1" "$2" vos_src "$VOS_ROWS" vos_msg
+    accept_tab_all "$1" "$2" "$3" voc_src "$VOC_ROWS"
+    refuse_tab_all "$1" "$2" vco_src "$VCO_ROWS" vco_msg
+    refuse2_tab_all "$1" "$2" vco_src "$VCO2_ROWS" vco_msg
+    refuse_tab_all "$1" "$2" vl_src "$VL_ROWS" vl_msg
+    refuse2_tab_all "$1" "$2" vls_src "$VLS_ROWS" vls_msg
+    accept_tab_all "$1" "$2" "$3" vlc_src "$VLC_ROWS"
+    refuse_ver_all "$1" "$2"
+    lines_vtw_all "$1" "$2"
+    accept_want_all "$1" "$2" "$3" vs_src "$VS_ROWS" vs_want
+    refuse_tab_all "$1" "$2" vsk_src "$VSK_ROWS" vsk_msg
+    accept_want_all "$1" "$2" "$3" vd_src "$VD_ROWS" vd_want
+    refuse_tab_all "$1" "$2" vdk_src "$VDK_ROWS" vdk_msg
+    refuse2_tab_all "$1" "$2" vds_src "$VDS_ROWS" vds_msg
+    refuse_tab_all "$1" "$2" vy_src "$VY_ROWS" vy_msg
+    accept_tab_all "$1" "$2" "$3" vyc_src "$VYC_ROWS"
+    refuse_tab_all "$1" "$2" vyd_src "$VYD_ROWS" vyd_msg
+    refuse2_tab_all "$1" "$2" vyds_src "$VYDS_ROWS" vyds_msg
+    refuse_tab_all "$1" "$2" ap_src "$AP_ROWS" ap_msg
+    accept_tab_all "$1" "$2" "$3" apc_src "$APC_ROWS"
+    refuse2_tab_all "$1" "$2" ws_src "$WS_ROWS" ws_msg
+    refuse_tab_all "$1" "$2" wf_src "$WF_ROWS" wf_msg
+    refuse_fw_all "$1" "$2"
+    refuse_tab_all "$1" "$2" vn_src "$VN_ROWS" vn_msg
+    refuse2_tab_all "$1" "$2" vns_src "$VNS_ROWS" vns_msg
+    refuse_tab_all "$1" "$2" vg_src "$VG_ROWS" vg_msg
+    accept_tab_all "$1" "$2" "$3" vac_src "$VAC_ROWS"
+    accept_tab_all "$1" "$2" "$3" gc_src "$GC_ROWS"
+    refuse_h_all "$1" "$2"
+    undef_ret_all "$1" "$2"
+    tp_ctl_all "$1" "$2"
+    refuse_t_all "$1" "$2"
+    accept_u_all "$1" "$2" "$3"
+}
+
 if cat src/main_cx.cyr | "$CC" > "$W/cycc_cx" 2>/dev/null && [ -s "$W/cycc_cx" ] \
    && cat programs/cxvm.cyr | "$CC" > "$W/cxvm" 2>/dev/null && [ -s "$W/cxvm" ]; then
     chmod +x "$W/cycc_cx" "$W/cxvm"
     cxr() { timeout 60 "$W/cxvm" < "$1"; }
-    refuse_all cx "$W/cycc_cx"
-    accept_all cx "$W/cycc_cx" cxr
-    refuse_v_all cx "$W/cycc_cx"
-    accept_v_all cx "$W/cycc_cx" cxr
-    accept_e_all cx "$W/cycc_cx" cxr
-    refuse_z_all cx "$W/cycc_cx"
-    accept_c_all cx "$W/cycc_cx" cxr
-    refuse_q_all cx "$W/cycc_cx"
-    refuse_qf_all cx "$W/cycc_cx"
-    accept_p_all cx "$W/cycc_cx" cxr
-    refuse_k_all cx "$W/cycc_cx"
-    accept_tab_all cx "$W/cycc_cx" cxr d_src "$D_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" dk_src "$DK_ROWS" dk_msg
-    dv_compile cx "$W/cycc_cx"
-    accept_tab_all cx "$W/cycc_cx" cxr m_src "$M_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" mk_src "$MK_ROWS" mk_msg
-    accept_tab_all cx "$W/cycc_cx" cxr cr_src "$CR_ROWS"
-    accept_tab_all cx "$W/cycc_cx" cxr n_src "$N_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" nk_src "$NK_ROWS" nk_msg
-    refuse_tab_all cx "$W/cycc_cx" crk_src "$CRK_ROWS" crk_msg
-    accept_tab_all cx "$W/cycc_cx" cxr wr_src "$WR_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" wrk_src "$WRK_ROWS" wrk_msg
-    refuse_tab_all cx "$W/cycc_cx" ga_src "$GA_ROWS" ga_msg
-    refuse_tab_all cx "$W/cycc_cx" gt_src "$GT_ROWS" gt_msg
-    refuse_gaf_all cx "$W/cycc_cx"
-    refuse_tab_all cx "$W/cycc_cx" tl_src "$TL_ROWS" tl_msg
-    refuse_tab_all cx "$W/cycc_cx" op_src "$OP_ROWS" op_msg
-    accept_tab_all cx "$W/cycc_cx" cxr opc_src "$OPC_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" rv_src "$RV_ROWS" rv_msg
-    accept_tab_all cx "$W/cycc_cx" cxr rvc_src "$RVC_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" sx_src "$SX_ROWS" sx_msg
-    refuse_tab_all cx "$W/cycc_cx" va_src "$VA_ROWS" va_msg
-    refuse2_tab_all cx "$W/cycc_cx" vas_src "$VAS_ROWS" vas_msg
-    refuse_tab_all cx "$W/cycc_cx" vo_src "$VO_ROWS" vo_msg
-    refuse2_tab_all cx "$W/cycc_cx" vos_src "$VOS_ROWS" vos_msg
-    accept_tab_all cx "$W/cycc_cx" cxr voc_src "$VOC_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" vco_src "$VCO_ROWS" vco_msg
-    refuse2_tab_all cx "$W/cycc_cx" vco_src "$VCO2_ROWS" vco_msg
-    refuse_tab_all cx "$W/cycc_cx" vl_src "$VL_ROWS" vl_msg
-    refuse2_tab_all cx "$W/cycc_cx" vls_src "$VLS_ROWS" vls_msg
-    accept_tab_all cx "$W/cycc_cx" cxr vlc_src "$VLC_ROWS"
-    refuse_ver_all cx "$W/cycc_cx"
-    lines_vtw_all cx "$W/cycc_cx"
-    accept_want_all cx "$W/cycc_cx" cxr vs_src "$VS_ROWS" vs_want
-    refuse_tab_all cx "$W/cycc_cx" vsk_src "$VSK_ROWS" vsk_msg
-    accept_want_all cx "$W/cycc_cx" cxr vd_src "$VD_ROWS" vd_want
-    refuse_tab_all cx "$W/cycc_cx" vdk_src "$VDK_ROWS" vdk_msg
-    refuse2_tab_all cx "$W/cycc_cx" vds_src "$VDS_ROWS" vds_msg
-    refuse_tab_all cx "$W/cycc_cx" vy_src "$VY_ROWS" vy_msg
-    accept_tab_all cx "$W/cycc_cx" cxr vyc_src "$VYC_ROWS"
-    refuse_tab_all cx "$W/cycc_cx" vyd_src "$VYD_ROWS" vyd_msg
-    refuse2_tab_all cx "$W/cycc_cx" vyds_src "$VYDS_ROWS" vyds_msg
-    refuse_tab_all cx "$W/cycc_cx" ap_src "$AP_ROWS" ap_msg
-    accept_tab_all cx "$W/cycc_cx" cxr apc_src "$APC_ROWS"
-    refuse2_tab_all cx "$W/cycc_cx" ws_src "$WS_ROWS" ws_msg
-    refuse_tab_all cx "$W/cycc_cx" wf_src "$WF_ROWS" wf_msg
-    refuse_fw_all cx "$W/cycc_cx"
-    refuse_tab_all cx "$W/cycc_cx" vn_src "$VN_ROWS" vn_msg
-    refuse2_tab_all cx "$W/cycc_cx" vns_src "$VNS_ROWS" vns_msg
-    refuse_tab_all cx "$W/cycc_cx" vg_src "$VG_ROWS" vg_msg
-    accept_tab_all cx "$W/cycc_cx" cxr vac_src "$VAC_ROWS"
-    accept_tab_all cx "$W/cycc_cx" cxr gc_src "$GC_ROWS"
-    refuse_h_all cx "$W/cycc_cx"
-undef_ret_all cx "$W/cycc_cx"
-tp_ctl_all cx "$W/cycc_cx"
-    refuse_t_all cx "$W/cycc_cx"
-    accept_u_all cx "$W/cycc_cx" cxr
+    leg_rows cx "$W/cycc_cx" cxr
 else
     bad "cx leg: could not build src/main_cx.cyr / programs/cxvm.cyr"
 fi
@@ -5344,73 +5351,7 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     if cat src/main_aarch64.cyr | "$CC" > "$W/cycc_a64" 2>/dev/null && [ -s "$W/cycc_a64" ]; then
         chmod +x "$W/cycc_a64"
         a64r() { timeout 120 qemu-aarch64 "$1"; }
-        refuse_all aarch64 "$W/cycc_a64"
-        accept_all aarch64 "$W/cycc_a64" a64r
-        refuse_v_all aarch64 "$W/cycc_a64"
-        accept_v_all aarch64 "$W/cycc_a64" a64r
-        accept_e_all aarch64 "$W/cycc_a64" a64r
-        refuse_z_all aarch64 "$W/cycc_a64"
-        accept_c_all aarch64 "$W/cycc_a64" a64r
-        refuse_q_all aarch64 "$W/cycc_a64"
-        refuse_qf_all aarch64 "$W/cycc_a64"
-        accept_p_all aarch64 "$W/cycc_a64" a64r
-        refuse_k_all aarch64 "$W/cycc_a64"
-        accept_tab_all aarch64 "$W/cycc_a64" a64r d_src "$D_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" dk_src "$DK_ROWS" dk_msg
-        dv_compile aarch64 "$W/cycc_a64"
-        accept_tab_all aarch64 "$W/cycc_a64" a64r m_src "$M_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" mk_src "$MK_ROWS" mk_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r cr_src "$CR_ROWS"
-        accept_tab_all aarch64 "$W/cycc_a64" a64r n_src "$N_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" nk_src "$NK_ROWS" nk_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" crk_src "$CRK_ROWS" crk_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r wr_src "$WR_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" wrk_src "$WRK_ROWS" wrk_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" ga_src "$GA_ROWS" ga_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" gt_src "$GT_ROWS" gt_msg
-        refuse_gaf_all aarch64 "$W/cycc_a64"
-        refuse_tab_all aarch64 "$W/cycc_a64" tl_src "$TL_ROWS" tl_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" op_src "$OP_ROWS" op_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r opc_src "$OPC_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" rv_src "$RV_ROWS" rv_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r rvc_src "$RVC_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" sx_src "$SX_ROWS" sx_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" va_src "$VA_ROWS" va_msg
-        refuse2_tab_all aarch64 "$W/cycc_a64" vas_src "$VAS_ROWS" vas_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" vo_src "$VO_ROWS" vo_msg
-        refuse2_tab_all aarch64 "$W/cycc_a64" vos_src "$VOS_ROWS" vos_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r voc_src "$VOC_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" vco_src "$VCO_ROWS" vco_msg
-        refuse2_tab_all aarch64 "$W/cycc_a64" vco_src "$VCO2_ROWS" vco_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" vl_src "$VL_ROWS" vl_msg
-        refuse2_tab_all aarch64 "$W/cycc_a64" vls_src "$VLS_ROWS" vls_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r vlc_src "$VLC_ROWS"
-        refuse_ver_all aarch64 "$W/cycc_a64"
-        lines_vtw_all aarch64 "$W/cycc_a64"
-        accept_want_all aarch64 "$W/cycc_a64" a64r vs_src "$VS_ROWS" vs_want
-        refuse_tab_all aarch64 "$W/cycc_a64" vsk_src "$VSK_ROWS" vsk_msg
-        accept_want_all aarch64 "$W/cycc_a64" a64r vd_src "$VD_ROWS" vd_want
-        refuse_tab_all aarch64 "$W/cycc_a64" vdk_src "$VDK_ROWS" vdk_msg
-        refuse2_tab_all aarch64 "$W/cycc_a64" vds_src "$VDS_ROWS" vds_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" vy_src "$VY_ROWS" vy_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r vyc_src "$VYC_ROWS"
-        refuse_tab_all aarch64 "$W/cycc_a64" vyd_src "$VYD_ROWS" vyd_msg
-        refuse2_tab_all aarch64 "$W/cycc_a64" vyds_src "$VYDS_ROWS" vyds_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" ap_src "$AP_ROWS" ap_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r apc_src "$APC_ROWS"
-        refuse2_tab_all aarch64 "$W/cycc_a64" ws_src "$WS_ROWS" ws_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" wf_src "$WF_ROWS" wf_msg
-        refuse_fw_all aarch64 "$W/cycc_a64"
-        refuse_tab_all aarch64 "$W/cycc_a64" vn_src "$VN_ROWS" vn_msg
-        refuse2_tab_all aarch64 "$W/cycc_a64" vns_src "$VNS_ROWS" vns_msg
-        refuse_tab_all aarch64 "$W/cycc_a64" vg_src "$VG_ROWS" vg_msg
-        accept_tab_all aarch64 "$W/cycc_a64" a64r vac_src "$VAC_ROWS"
-        accept_tab_all aarch64 "$W/cycc_a64" a64r gc_src "$GC_ROWS"
-        refuse_h_all aarch64 "$W/cycc_a64"
-undef_ret_all aarch64 "$W/cycc_a64"
-tp_ctl_all aarch64 "$W/cycc_a64"
-        refuse_t_all aarch64 "$W/cycc_a64"
-        accept_u_all aarch64 "$W/cycc_a64" a64r
+        leg_rows aarch64 "$W/cycc_a64" a64r
     else
         bad "aarch64 leg: could not build src/main_aarch64.cyr"
     fi
@@ -5419,79 +5360,23 @@ else
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
+rc=0; drv_leg main_riscv64 "$W" || rc=$?
+case $rc in
+    0)
+        echo "riscv64 ($(drv main_riscv64 runs) — EMULATION, not hardware):"
+        rv64r() { timeout 120 "$(drv main_riscv64 runs)" "$1"; }
+        leg_rows riscv64 "$W/main_riscv64" rv64r ;;
+    77) echo "  SKIP: $DRV_WHY (the rv hardware leg still covers it)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
+    *)  bad "riscv64 leg: $DRV_WHY" ;;
+esac
+
 if command -v wine > /dev/null 2>&1; then
     echo "win64 (wine — EMULATION, not hardware; the PE arm is the one this refusal sits in front of):"
     export WINEPREFIX="$W/wine" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
     if cat src/main_win.cyr | "$CC" > "$W/cycc_win" 2>/dev/null && [ -s "$W/cycc_win" ]; then
         chmod +x "$W/cycc_win"
         wr_() { cp "$1" "$1.exe"; timeout 180 wine "$1.exe"; }
-        refuse_all win64 "$W/cycc_win"
-        accept_all win64 "$W/cycc_win" wr_
-        refuse_v_all win64 "$W/cycc_win"
-        accept_v_all win64 "$W/cycc_win" wr_
-        accept_e_all win64 "$W/cycc_win" wr_
-        refuse_z_all win64 "$W/cycc_win"
-        accept_c_all win64 "$W/cycc_win" wr_
-        refuse_q_all win64 "$W/cycc_win"
-        refuse_qf_all win64 "$W/cycc_win"
-        accept_p_all win64 "$W/cycc_win" wr_
-        refuse_k_all win64 "$W/cycc_win"
-        accept_tab_all win64 "$W/cycc_win" wr_ d_src "$D_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" dk_src "$DK_ROWS" dk_msg
-        dv_compile win64 "$W/cycc_win"
-        accept_tab_all win64 "$W/cycc_win" wr_ m_src "$M_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" mk_src "$MK_ROWS" mk_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ cr_src "$CR_ROWS"
-        accept_tab_all win64 "$W/cycc_win" wr_ n_src "$N_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" nk_src "$NK_ROWS" nk_msg
-        refuse_tab_all win64 "$W/cycc_win" crk_src "$CRK_ROWS" crk_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ wr_src "$WR_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" wrk_src "$WRK_ROWS" wrk_msg
-        refuse_tab_all win64 "$W/cycc_win" ga_src "$GA_ROWS" ga_msg
-        refuse_tab_all win64 "$W/cycc_win" gt_src "$GT_ROWS" gt_msg
-        refuse_gaf_all win64 "$W/cycc_win"
-        refuse_tab_all win64 "$W/cycc_win" tl_src "$TL_ROWS" tl_msg
-        refuse_tab_all win64 "$W/cycc_win" op_src "$OP_ROWS" op_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ opc_src "$OPC_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" rv_src "$RV_ROWS" rv_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ rvc_src "$RVC_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" sx_src "$SX_ROWS" sx_msg
-        refuse_tab_all win64 "$W/cycc_win" va_src "$VA_ROWS" va_msg
-        refuse2_tab_all win64 "$W/cycc_win" vas_src "$VAS_ROWS" vas_msg
-        refuse_tab_all win64 "$W/cycc_win" vo_src "$VO_ROWS" vo_msg
-        refuse2_tab_all win64 "$W/cycc_win" vos_src "$VOS_ROWS" vos_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ voc_src "$VOC_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" vco_src "$VCO_ROWS" vco_msg
-        refuse2_tab_all win64 "$W/cycc_win" vco_src "$VCO2_ROWS" vco_msg
-        refuse_tab_all win64 "$W/cycc_win" vl_src "$VL_ROWS" vl_msg
-        refuse2_tab_all win64 "$W/cycc_win" vls_src "$VLS_ROWS" vls_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ vlc_src "$VLC_ROWS"
-        refuse_ver_all win64 "$W/cycc_win"
-        lines_vtw_all win64 "$W/cycc_win"
-        accept_want_all win64 "$W/cycc_win" wr_ vs_src "$VS_ROWS" vs_want
-        refuse_tab_all win64 "$W/cycc_win" vsk_src "$VSK_ROWS" vsk_msg
-        accept_want_all win64 "$W/cycc_win" wr_ vd_src "$VD_ROWS" vd_want
-        refuse_tab_all win64 "$W/cycc_win" vdk_src "$VDK_ROWS" vdk_msg
-        refuse2_tab_all win64 "$W/cycc_win" vds_src "$VDS_ROWS" vds_msg
-        refuse_tab_all win64 "$W/cycc_win" vy_src "$VY_ROWS" vy_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ vyc_src "$VYC_ROWS"
-        refuse_tab_all win64 "$W/cycc_win" vyd_src "$VYD_ROWS" vyd_msg
-        refuse2_tab_all win64 "$W/cycc_win" vyds_src "$VYDS_ROWS" vyds_msg
-        refuse_tab_all win64 "$W/cycc_win" ap_src "$AP_ROWS" ap_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ apc_src "$APC_ROWS"
-        refuse2_tab_all win64 "$W/cycc_win" ws_src "$WS_ROWS" ws_msg
-        refuse_tab_all win64 "$W/cycc_win" wf_src "$WF_ROWS" wf_msg
-        refuse_fw_all win64 "$W/cycc_win"
-        refuse_tab_all win64 "$W/cycc_win" vn_src "$VN_ROWS" vn_msg
-        refuse2_tab_all win64 "$W/cycc_win" vns_src "$VNS_ROWS" vns_msg
-        refuse_tab_all win64 "$W/cycc_win" vg_src "$VG_ROWS" vg_msg
-        accept_tab_all win64 "$W/cycc_win" wr_ vac_src "$VAC_ROWS"
-        accept_tab_all win64 "$W/cycc_win" wr_ gc_src "$GC_ROWS"
-        refuse_h_all win64 "$W/cycc_win"
-undef_ret_all win64 "$W/cycc_win"
-tp_ctl_all win64 "$W/cycc_win"
-        refuse_t_all win64 "$W/cycc_win"
-        accept_u_all win64 "$W/cycc_win" wr_
+        leg_rows win64 "$W/cycc_win" wr_
     else
         bad "win64 leg: could not build src/main_win.cyr"
     fi
@@ -5500,6 +5385,10 @@ else
     echo "  SKIP: wine not installed (the cass hardware leg still covers it)"
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
+
+# A new driver is red here until it has a leg or is named. The two Macs' backends are main's and main_aarch64's, and
+# ecb and ach run them; the native aarch64 compiler's is main_aarch64's.
+drv_seen simd_return_shapes main main_win main_cx main_aarch64 main_riscv64 main_aarch64_native main_x86_macho main_aarch64_macho || fail=$((fail+1))
 
 # Anti-vacuous. The floor is DERIVED from the row tables (every row on host + cx, the two legs
 # that are always present) so adding a row cannot leave a stale hard-coded number behind.

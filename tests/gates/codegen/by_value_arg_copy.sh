@@ -64,7 +64,7 @@
 #      with its value (the summary's nesting is bounded: cycc's stack overflowed from 30,000 before)
 #   AS AS1: CYRIUS_ASYNC=1 — the copy in an `async fn`, whose frame is the coroutine's heap frame
 #   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_IR=3 and CYRIUS_DCE=1, then
-#      aarch64 (qemu), cx (cxvm) and PE (wine), each with the full assertion count
+#      aarch64 (qemu), cx (cxvm), PE (wine) and riscv64 (qemu, 6.8.2), each with the full assertion count
 #
 # MUTATION LEDGER (2026-10-09; each a one-edit scratch COPY of the tree, its cycc rebuilt from the
 # mutated src, then this gate — which builds the tcyr's cross compilers from the copy — run there):
@@ -158,6 +158,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: by_value_arg_copy: mktemp -d fail
 WP="$T/wine"
 WHM="$T/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 cd "$ROOT"
@@ -526,6 +527,15 @@ if command -v wine > /dev/null 2>&1; then
         tcyr_ok "A6: PE (wine)" "$T/tc.wout" "$got"
     else bad "A6: PE: the tcyr did not compile: $(grep '^error' "$T/tc.werr" | head -1)"; fi
 else echo "  SKIP A6: PE leg — wine not installed"; skips=$((skips + 1)); fi
+rc=0; drv_leg main_riscv64 "$T" || rc=$?
+case $rc in
+    0)  if "$T/main_riscv64" < "$TC" > "$T/tc.r" 2> "$T/tc.rerr"; then
+            chmod +x "$T/tc.r"; got=0; (cd "$T" && cpu_run 120 900 "$(drv main_riscv64 runs)" ./tc.r > "$T/tc.rout" 2>&1) || got=$?
+            tcyr_ok "A7: riscv64 (qemu)" "$T/tc.rout" "$got"
+        else bad "A7: riscv64: the tcyr did not compile: $(grep '^error' "$T/tc.rerr" | head -1)"; fi ;;
+    77) echo "  SKIP A7: riscv64 leg — $DRV_WHY"; skips=$((skips + 1)) ;;
+    *)  bad "A7: $DRV_WHY" ;;
+esac
 
 if [ "$fails" -ne 0 ]; then echo "FAIL by_value_arg_copy ($fails failed, $skips skipped)"; exit 1; fi
 echo "PASS by_value_arg_copy ($skips skipped)"

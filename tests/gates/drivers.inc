@@ -34,6 +34,8 @@
 #                          cannot compile itself yet has no such leg and a drv_notyet_row; rc 0, or 1 when a driver
 #                          does not build (DRV_WHY). A wine leg needs what drv_run's does
 #   drv_runs <driver>      can this box run what the driver writes? 0, or 77 with the missing program in DRV_WHY
+#   drv_leg <driver> <dir> drv_cc, then drv_runs: 0, <dir>/<driver> compiles and this box runs what it writes; else
+#                          their 1 or 77 and DRV_WHY. For one leg beside a gate's others. CHANGELOG [6.8.2]
 #   drv_run <driver> <dir> <program> [args]
 #                          run <program>, which the driver wrote, on this box, for DRV_TIMEOUT seconds at most
 #                          (default 120); its exit code. A PE needs the gate's own WINEPREFIX exported (and
@@ -269,6 +271,11 @@ drv_runs() {
         *) if command -v "$_drv_r" > /dev/null 2>&1; then return 0; fi
            DRV_WHY="$_drv_r is not installed"; return 77 ;;
     esac
+}
+
+drv_leg() {
+    drv_cc "$1" "$2" || return
+    drv_runs "$1"
 }
 
 drv_run() {

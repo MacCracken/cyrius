@@ -17,6 +17,7 @@
 #          cannot set; and the `#inline ignored: body has a defer/secret block` warning (a
 #          compile-time diagnostic a .tcyr cannot observe)
 #   a64    the crossos tcyr + the async row under qemu-aarch64 (qemu is not hardware)
+#   rv64   the same two under qemu-riscv64 (6.8.2: its walker keeps a0-a3 and fa0-fa3)
 #   pe     the crossos tcyr under wine, when installed (wine is not Windows)
 #   cx     the crossos tcyr under cxvm (since 6.7.8, when cx gained the 16-byte struct pair its
 #          struct rows need; every assertion, the count derived from the source), plus its own
@@ -51,6 +52,8 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: defer_every_return_path: mktemp -
 WP="$T/wine"
 WHM="$T/whome"
 . "$R/tests/gates/gate.inc"
+ROOT=$R
+. "$R/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 CC="${CYCC:-$R/build/cycc}"
@@ -124,6 +127,21 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     [ "$r" -eq 0 ] && ok "a64: async fn tail return runs its defer" || bad "a64: async fn rows exit $r"
   else bad "a64: could not build src/main_aarch64.cyr"; fi
 else echo "  SKIP: a64 leg — qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
+
+# ---- riscv64 (qemu) ------------------------------------------------------------------------
+rc=0; drv_leg main_riscv64 "$T" || rc=$?
+case $rc in
+  0)
+    q=$(drv main_riscv64 runs)
+    "$T/main_riscv64" < "$TC" > "$T/tc.r" 2>"$T/tc.rerr" && chmod +x "$T/tc.r"
+    r=0; (cd "$T" && timeout 120 "$q" ./tc.r > "$T/tc.rout" 2>&1) || r=$?
+    [ "$r" -eq 0 ] && [ -s "$T/tc.r" ] && ok "rv64: crossos defer tcyr ($(tail -1 "$T/tc.rout"))" || { bad "rv64: crossos defer tcyr exit $r $(grep -m1 '^error' "$T/tc.rerr")"; grep FAIL "$T/tc.rout" | head -5; }
+    CYRIUS_ASYNC=1 "$T/main_riscv64" < "$T/as.cyr" > "$T/as.r" 2>/dev/null && chmod +x "$T/as.r"
+    r=0; (cd "$T" && timeout 60 "$q" ./as.r > /dev/null 2>&1) || r=$?
+    [ "$r" -eq 0 ] && [ -s "$T/as.r" ] && ok "rv64: async fn tail return runs its defer" || bad "rv64: async fn rows exit $r" ;;
+  77) echo "  SKIP: rv64 leg — $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
+  *) bad "rv64: $DRV_WHY" ;;
+esac
 
 # ---- PE (wine) -----------------------------------------------------------------------------
 if command -v wine > /dev/null 2>&1; then
