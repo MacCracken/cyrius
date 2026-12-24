@@ -345,7 +345,7 @@ for d in $(drv_distinct target); do
     drv_emit "$d" "$D/cc" || { echo "FAIL: $G: $d: $DRV_WHY"; exit 1; }
     LEGS="$LEGS $d"
     if [ "$(drv "$d" runs)" = none ]; then continue; fi
-    drv_runs "$d" || echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"
+    drv_runs "$d" || { echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 done
 cd "$D/w"
 # row <id> <what> <exit status, or no: refused> <the error and warning lines wanted, | between, `-` none> <source>
@@ -494,4 +494,5 @@ if [ "$fail" -gt 0 ] || [ "$GATE_FAILS" -gt 0 ]; then
     exit 1
 fi
 if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 588 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G: $pass axes against their twins, $GATE_ROWS rows on every target$DRV_NOTYET_SAID"
