@@ -1739,6 +1739,7 @@ fn file_append_locked(path, buf, len): i64 {
 # either (flock#59 is -1 off ext2), so only ONE process may append to it at a time: of four, each close
 # replaces what the others wrote, and every call answers `len`. CHANGELOG [6.8.1]
 fn _io_append_seek(path, buf, len): i64 {
+    if (len < 0) { return 0 - 22; }        # _io_write_full's answer: it was `len` itself here. CHANGELOG [6.8.3]
     var old[4096];
     var k = 0;
     var rd = file_open(path, O_RDONLY, 0);

@@ -104,6 +104,18 @@ assert_eq(efd3 >= 0, 1, "exclusive re-create succeeds after xunlink (proves remo
 file_close(efd3);
 xunlink(ex);
 
+# A negative length is -22 (EINVAL) from every writer of a whole buffer. It was the answer itself, so -1 read as "not
+# permitted". Only file_write_all, which empties the file when it opens it, changes the file. CHANGELOG [6.8.3]
+test_group("a negative length is -22");
+assert_eq(file_write_atomic(tgt, "x", 0 - 1), 0 - 22, "file_write_atomic of -1 bytes is -22");
+assert_eq(file_replace_atomic(tgt, "x", 0 - 1), 0 - 22, "file_replace_atomic: the same");
+assert_eq(file_append_locked(tgt, "x", 0 - 1), 0 - 22, "file_append_locked: the same");
+assert_eq(file_read_all(tgt, bufo, 63), 18, "the file still holds its 18 bytes");
+assert_eq(file_write_all(tgt, "x", 0 - 1), 0 - 22, "file_write_all: the same");
+var et, ev = file_write_all_r(tgt, "x", 0 - 2);
+assert_eq(is_err_result(et), 1, "file_write_all_r of -2 bytes is an Err");
+assert_eq(ev, IoOther, "...IoOther, not IoNotFound");
+
 xunlink(path);
 xunlink(dst);
 xunlink(tgt);
