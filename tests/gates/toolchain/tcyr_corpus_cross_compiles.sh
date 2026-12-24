@@ -145,7 +145,7 @@ for leg in $LEGS; do
     comm -13 "$T/f.$leg" "$T/a.$leg" > "$T/fixed.$leg"
     while read -r f; do
         [ -n "$f" ] || continue
-        echo "  FAIL [$leg] tests/tcyr/$f does not compile — guard it (a named SKIP where the target has no such call) or give the peer its wrapper: $(awk -v f="$f" '$1 == f { sub(/^[^ ]* /, ""); print }' "$T/why.$leg")"
+        echo "  FAIL [$leg] tests/tcyr/$f does not compile: $(awk -v f="$f" '$1 == f { sub(/^[^ ]* /, ""); print }' "$T/why.$leg") — guard it (a named SKIP where the target has no such call) or give the peer its wrapper"
         bad=1
     done < "$T/new.$leg"
     while read -r f; do
