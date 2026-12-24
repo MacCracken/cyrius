@@ -8,6 +8,7 @@
 #   async_timeout   (Linux, macOS) a signal during the wait read as "timed out", and the body was killed. On Linux so
 #                   did a stop and continue, and the limit was cut to 32 bits: 2^32 + 5 ms was 5 ms
 #   one event       (Linux) wakes every task that waits on the fd, and the second one's accept or read held the thread
+#   the port        (Windows) a socket that could not join the runtime's port posts nothing there: its task never ended
 #
 # HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
 # answer: such a defect is a failed row, not a test that hangs.
@@ -218,6 +219,13 @@ fn test_files(): i64 {
 #endif
 
 #ifdef CYRIUS_TARGET_LINUX
+#define FR_SOCKETS
+#endif
+#ifdef CYRIUS_TARGET_WIN
+#define FR_SOCKETS
+#endif
+
+#ifdef FR_SOCKETS
 # A listener on a loopback port the kernel picks (the port in _fr_port), or -1.
 var _fr_port = 0;
 fn _fr_listen(): i64 {
@@ -244,7 +252,9 @@ fn _fr_refuse(rt): i64 {
     return epfd;
 }
 fn _fr_serve(rt, epfd): i64 { store64(rt, epfd); return 0; }
+#endif
 
+#ifdef CYRIUS_TARGET_LINUX
 # `/bin/sh -c "exit 3"` on `rt`, for `ms` at most (0: no limit).
 fn _fr_exit3(rt, ms): i64 {
     var av: i64[4];
@@ -450,6 +460,36 @@ fn test_two(): i64 {
 }
 #endif
 
+#ifdef CYRIUS_TARGET_WIN
+# The one step that runs task `h` has ended it with -1, and closed its socket (ctx + 48).
+fn _fr_ended(rt, h): i64 {
+    _async_step(rt);
+    assert_eq(load64(h + 16), TASK_DONE, "... the task is done (1: it waits, and nothing would wake it)");
+    assert_eq(load64(h + 40), 0 - 1, "... with -1");
+    assert_eq(fd_wait_ready(load64(load64(h + 8) + 48), 0, 0), 0 - 10038, "... and its socket is closed");
+    return 0;
+}
+
+fn test_port(): i64 {
+    test_group("Windows: a socket that cannot join the runtime's port");
+    var rt = async_new();
+    var l = _fr_listen();
+    assert(l >= 0, "a loopback listener (precondition)");
+    if (l < 0) { return 0; }
+    var c = task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port));
+    assert(c >= 0, "async_connect with the port as it is: a socket");
+    sock_close(c);
+    var port = _fr_refuse(rt);
+    test_group("async_connect, the port refused");
+    _fr_ended(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port));
+    test_group("async_accept, the port refused");
+    _fr_ended(rt, async_accept(rt, l));
+    sock_close(l);
+    sys_close(port);                                        # not async_run: it would wait for a task that never ends
+    return 0;
+}
+#endif
+
 fn main(): i64 {
     alloc_init();
     #ifdef FR_POSIX
@@ -463,6 +503,12 @@ fn main(): i64 {
     test_refused();
     test_connect();
     test_two();
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    test_port();
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("agnos: it has no reactor, its verbs do their I/O when the task runs");
     #endif
     return assert_summary();
 }

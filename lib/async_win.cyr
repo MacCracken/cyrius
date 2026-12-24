@@ -835,7 +835,9 @@ fn _async_connect_task(ctx): i64 {
         var s = syscall(0xF022, 2, 1, 0, 0, 0, 1);           # WSASocketW (overlapped)
         if (s == 0 - 1) { return 0 - 1; }
         store64(ctx + 48, s);
-        syscall(0xF01F, s, load64(rt), 0, 0);                # associate socket with the IOCP
+        # Associate the socket with the IOCP. One that did not join it posts no completion there, so the task
+        # would wait for ever: the connect fails instead. CHANGELOG [6.8.3]
+        if (syscall(0xF01F, s, load64(rt), 0, 0) == 0) { syscall(0xF023, s); return 0 - 1; }
         var la[16]; store16(&la, 2); store16(&la + 2, 0); store32(&la + 4, 0); store64(&la + 8, 0);
         # bind 0.0.0.0:0 — ConnectEx requires a bound socket, so a failed bind is a failed connect
         # (it was discarded, and the ConnectEx below then failed WSAEINVAL instead). CHANGELOG [6.6.17]
@@ -896,7 +898,8 @@ fn _async_accept_task(ctx): i64 {
         var acc = syscall(0xF022, 2, 1, 0, 0, 0, 1);         # WSASocketW (overlapped accept socket)
         if (acc == 0 - 1) { return 0 - 1; }
         store64(ctx + 48, acc);
-        syscall(0xF01F, acc, load64(rt), 0, 0);              # associate the accept socket with the IOCP
+        # associate the accept socket with the IOCP; refused, the accept fails (as the connect task). [6.8.3]
+        if (syscall(0xF01F, acc, load64(rt), 0, 0) == 0) { syscall(0xF023, acc); return 0 - 1; }
         # fetch AcceptEx — WSAID_ACCEPTEX {b5367df1-cbac-11cf-95ca-00805f48a192} via WSAIoctl.
         var guid[16]; store64(&guid, 0x11CFCBACB5367DF1); store64(&guid + 8, 0x92A1485F8000CA95);
         var axp[8]; store64(&axp, 0);
