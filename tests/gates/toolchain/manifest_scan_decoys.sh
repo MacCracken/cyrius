@@ -54,8 +54,6 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: manifest_scan_decoys: mktem
 trap 'rm -rf "$WORK"' EXIT
 FAILS=0
 fail() { echo "FAIL: manifest_scan_decoys: $1"; FAILS=$((FAILS + 1)); }   # every axis runs: each has its own mutant
-# The CLI resolves its tools from its own directory, and distlib's verify needs the aarch64
-# cross compiler too — staged from this tree (a FAIL if that cannot be done — 6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
 # The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
 . "$ROOT/tests/gates/cli_stage.inc"
