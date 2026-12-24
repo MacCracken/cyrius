@@ -269,8 +269,8 @@ fn _iv_shift(S, op): i64 {
 #
 # The gate is `_BACKEND_VEC_IN_PLACE` (backend/common/target.cyr). PE and x86 Mach-O are x86-64 with
 # the same rbp frame and share x86/float.cyr, so they take this path with no target-specific code.
-# 6.8.2: aarch64 takes it too, Linux and Mach-O alike, as one NEON operation (aarch64/emit.cyr `_vq_direct`); cx and
-# riscv64 answer 0. CHANGELOG [6.8.2]
+# 6.8.2: aarch64 takes it too, Linux and Mach-O alike, as one NEON operation (aarch64/emit.cyr `_vq_direct`), and
+# riscv64, lane by lane with no address and no loop (riscv64/vector.cyr `_rv_vdirect`); cx answers 0. CHANGELOG [6.8.2]
 # (The body above reads the caller's local in place of the parameter only while nothing can have written that local.)
 # ⛔ 6.7.23 — A VECTOR PARAMETER IS THE VALUE THAT WAS PASSED. Only a store to the parameter's own slot dropped the
 # redirect, so a body that wrote the CALLER's variable first — through a pointer it was also given, or in a fn it calls —

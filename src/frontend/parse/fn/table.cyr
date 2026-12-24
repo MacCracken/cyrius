@@ -37,7 +37,7 @@
 # Mirrors the normal path's checks: the arg must be an IDENT naming a local whose SLTYPE
 # matches the param's class (size-class for 16-byte vectors, exact for f32v4/f64v4), so a
 # mismatched vector is rejected rather than silently reinterpreted.
-# v6.5.66 — the plain copy: with no provenance recorded where a backend answers `_BACKEND_VEC_IN_PLACE` 0 (cx, riscv64)
+# v6.5.66 — the plain copy: with no provenance recorded where a backend answers `_BACKEND_VEC_IN_PLACE` 0 (cx)
 # and reads every operand from its copy, so nothing asks where the copy came from; elsewhere the copy a backend's own
 # EVEC_ARG (6.8.2, aarch64's) has not made.
 fn _inl_simd_arg_copy(S, alli, dst_slot, w): i64 {
@@ -63,7 +63,7 @@ fn _inl_simd_arg(S, dst_slot, w, want_t, fi): i64 {
     if (_sar_lcl == 0) { return 0; }   # received into the slot, or refused
     # v6.5.66 — bracket the copy so it can go later if nothing reads the slot (`_prov_harvest`, state.cyr).
     #
-    # ⛔ ONLY WHERE THE BACKEND ANSWERS `_BACKEND_VEC_IN_PLACE` 1 (x86; since 6.8.2 aarch64). `_F64V_DISP` is a stub
+    # ⛔ ONLY WHERE THE BACKEND ANSWERS `_BACKEND_VEC_IN_PLACE` 1 (all but cx since 6.8.2). `_F64V_DISP` is a stub
     # elsewhere, and a record made with its 0 would be a claim about no slot. Do not record there at all.
     # CHANGELOG [6.8.2]
     if (_BACKEND_VEC_IN_PLACE == 0) { return _inl_simd_arg_copy(S, alli, dst_slot, w); }

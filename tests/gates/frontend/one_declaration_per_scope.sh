@@ -76,7 +76,7 @@ for d in $(drv_distinct target); do
     drv_emit "$d" "$T/cc" || { echo "FAIL: $G: $d: $DRV_WHY"; exit 1; }
     LEGS="$LEGS $d"
     [ "$(drv "$d" runs)" = none ] && continue
-    drv_runs "$d" || echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"
+    drv_runs "$d" || { echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 done
 
 # line <a wanted line, short>: `L:C KIND` (`F:L:C KIND` in file F) names the message; `error:..` / `warning:..` is whole.
@@ -252,4 +252,5 @@ row O9 "a generic's names and its caller's" 48 - "${P}fn h<T>(x: T): i64 { var a
 
 if [ "$GATE_ROWS" -lt 600 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 600)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: a scope declares a name once, and a name is its innermost declaration's$DRV_NOTYET_SAID"

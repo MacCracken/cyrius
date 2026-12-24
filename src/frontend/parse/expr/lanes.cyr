@@ -39,7 +39,7 @@ fn _lane_at(S, i, z): i64 {
 # (issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). The word is at a known place in the frame:
 # one load. A parameter the body has not written is read in the caller's variable, as a vector builtin reads it
 # (`_prov_calm`), so its copy is dead and goes. The address is not taken, so it costs the fn no tail call.
-# `typ` is the load's token, the cursor on it. 1 = done. x86, and since 6.8.2 aarch64 (EVLANE_LD); on cx and riscv64,
+# `typ` is the load's token, the cursor on it. 1 = done. x86, and since 6.8.2 aarch64 and riscv64 (EVLANE_LD); on cx,
 # and for any other address, the ordinary load. CHANGELOG [6.7.23] [6.8.2]
 fn _lane_ld(S, typ): i64 {
     if (_BACKEND_VEC_IN_PLACE == 0) { return 0; }
@@ -73,7 +73,8 @@ fn _lane_ld(S, typ): i64 {
 # value that is one parameter of
 # this fn is read from its slot, a written 0 takes no code, and one value in every lane is a broadcast from rax.
 # Anything else (a lane left out, out of order, of another width) is the stores it was. x86; since 6.8.0 aarch64 too
-# (`ins` / `dup`, aarch64/emit.cyr EVLANES), measured faster there first (6.8.0's B9); cx keeps the stores.
+# (`ins` / `dup`, aarch64/emit.cyr EVLANES), measured faster there first (6.8.0's B9), and since 6.8.2 riscv64; cx keeps
+# the stores.
 # issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23] [6.8.0]
 var _lb_li = 0 - 1;   # the vector whose stores are being parsed; -1 = none
 var _lb_nx = 0;       # the token its next store starts at

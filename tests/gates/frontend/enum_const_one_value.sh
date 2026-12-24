@@ -61,7 +61,7 @@ for d in $(drv_distinct target); do
     drv_emit "$d" "$T/cc" || { echo "FAIL: $G: $d: $DRV_WHY"; exit 1; }
     LEGS="$LEGS $d"
     [ "$(drv "$d" runs)" = none ] && continue
-    drv_runs "$d" || echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"
+    drv_runs "$d" || { echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 done
 
 DUP="duplicate symbol 'ZQ' redefined with conflicting value (last definition wins)"
@@ -222,4 +222,5 @@ row X5 "a top-level array's size" 7 3:10 "${C}var a: i64[ZQ] = { 1, 2, 3, 4, 5, 
 
 if [ "$GATE_ROWS" -lt 400 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 400)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: the last of an enum constant and a const of one name is its value for every read, warned about once, at the later name$DRV_NOTYET_SAID"
