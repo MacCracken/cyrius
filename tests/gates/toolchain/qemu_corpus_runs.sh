@@ -15,21 +15,29 @@
 #   B1 - B3  the run is green when nothing is wrong, and a listed file that fails is said by its reason; the program a test
 #            left behind is gone with the job
 #   C1 - C2  a listed file that measures time is run again, alone: green when it passes there, red when it does not
-#   D1 - D2  --compiles leaves out, and counts, what stops at sakshi's missing arm; a file that does not compile for
-#            another reason is a failure, listed or not
+#   D1       a file that does not compile is a failure, listed or not
 #   E1 - E3  what cannot run says so: a refused namespace is 77 with the reason, a corpus under its floor and a file that
 #            is not there are refused
+#   E4 - E5  a refused namespace on a host that has an entry of its own, as CI's has: the files run on it, and it says so;
+#            an entry that loses argv[0] is not taken
 #   F1       aarch64: the file that starts itself, and the one that passes
+#   G1 - G4  a row of the list for an older qemu alone (a stand-in that names its version): under that one the file is
+#            known, and an error when it passes; one that may fail is neither; under a newer one it is a failure
 #
 # 77, by name, without qemu-riscv64 or where the system refuses the namespace.
 # CHANGELOG [6.8.2]
 # mutant: entry_not_registered scripts/qemu-corpus.sh _in_job "cat \"$1\" > /proc/sys/fs/binfmt_misc/register" => "true" -> "row A3"
 # mutant: argv0_is_the_path scripts/qemu-corpus.sh - ":$QEMU:P\"" => ":$QEMU:\"" -> "row A3"
 # mutant: list_means_ignore scripts/qemu-corpus.sh - "&& ! grep -q \"^$f \" \"$D/first\"; then" => "&& false; then" -> "row A5"
-# mutant: list_hides_no_build scripts/qemu-corpus.sh - "if [ -n \"$why\" ] && \"$D/cc\" < \"tests/tcyr/$f\" > /dev/null 2>&1; then" => "if [ -n \"$why\" ]; then" -> "row D2"
-# mutant: no_pid_namespace scripts/qemu-corpus.sh _in_job " --pid --fork --kill-child --mount-proc" => "" -> "row B3"
+# mutant: list_hides_no_build scripts/qemu-corpus.sh - "if [ -n \"$why\" ] && \"$D/cc\" < \"tests/tcyr/$f\" > /dev/null 2>&1; then" => "if [ -n \"$why\" ]; then" -> "row D1"
+# mutant: no_pid_namespace scripts/qemu-corpus.sh - " --pid --fork --kill-child --mount-proc" => "" -> "row B3"
 # mutant: timing_is_known scripts/qemu-corpus.sh - "if [ ! -s \"$D/failed\" ]; then echo \"  ran again" => "if true; then echo \"  ran again" -> "row C2"
 # mutant: runs_without_the_entry scripts/qemu-corpus.sh - "    || _cannot \"this system refuses" => "    || echo \"this system refuses" -> "row E1"
+# mutant: host_entry_not_used scripts/qemu-corpus.sh - "    NS=\"\"\n" => "    _cannot no\n" -> "row E4"
+# mutant: host_entry_loses_argv0 scripts/qemu-corpus.sh - " && grep -q '^flags: [A-Z]*P' \"$he\"" => "" -> "row E5"
+# mutant: older_row_always_holds scripts/qemu-corpus.sh - "if (num(v) >= num(substr(h, RSTART + 8))) next; " => "" -> "row G4"
+# mutant: older_row_never_holds scripts/qemu-corpus.sh - "if (num(v) >= num(substr(h, RSTART + 8))) next; " => "next; " -> "row G1"
+# mutant: may_fail_must_fail scripts/qemu-corpus.sh - "    [ -n \"$why\" ] || why=$(_listed 'may fail' \"$f\")\n" => "" -> "row G3"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -54,6 +62,7 @@ INC='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/string.cy
 END='var r = assert_summary();\nsys_exit(r);\n'
 _f() { printf "$INC$2$END" > "$C/$1.tcyr"; }   # <name> <body, a printf format>
 LEFT="qc-left-$$"
+_ver() { "$(command -v "$1" || command -v "$1-static")" --version | awk 'NR == 1 { split($3, p, "."); print p[1] "." p[2] }'; }
 
 _f pass 'assert_eq(2 + 2, 4, "arithmetic");\n'
 _f wrong 'assert_eq(2 + 2, 4, "right");\nassert_eq(2 + 2, 5, "deliberately wrong");\n'
@@ -92,17 +101,17 @@ _f ns_rootfs_syscalls 'assert_eq(2 + 2, 4, "arithmetic");\n'
 _f path_failure_errno 'assert_eq(2 + 2, 5, "what qemu cannot do");\n'
 # It passes when it is the only file of its job: the runner's list has one line then.
 _f sync_mutex_contended 'var b[4096];\nvar n = file_read_all("_list", &b, 4096);\nvar lines = 0;\nvar i = 0;\nwhile (i < n) { if (load8(&b + i) == 10) { lines = lines + 1; } i = i + 1; }\nassert_eq(lines, 1, "alone");\n'
-_f arm 'assert_eq(_SK_SYS_NOWHERE, 4, "never compiled");\n'
 _f thread_detach 'assert_eq(not_declared_anywhere, 4, "never compiled");\n'
 
-# _run <name> <arch> <option or ""> <file>...: the script over those files, one job; its exit code in RC, its output in OUT
+# _run <name> <arch> <file>...: the script over those files, one job; its exit code in RC, its output in OUT. $STUB goes
+# before PATH for the script alone, $WRAP before its command.
 _run() {
-    OUT="$T/$1.out"; _r_arch=$2; _r_opt=$3; shift 3
+    OUT="$T/$1.out"; _r_arch=$2; shift 2
     for _r_f in "$@"; do echo "tests/tcyr/crossos/$_r_f.tcyr"; done > "$T/list"
     RC=0
-    # shellcheck disable=SC2086 # no option is no word
-    TMPDIR="$T" CYCC="$CC" CYRIUS_QEMU_JOBS=1 PATH="${STUB:-}$PATH" \
-        sh "$R/scripts/qemu-corpus.sh" "$_r_arch" $_r_opt "$T/list" > "$OUT" 2>&1 || RC=$?
+    # shellcheck disable=SC2086 # a wrapper is words
+    TMPDIR="$T" CYCC="$CC" CYRIUS_QEMU_JOBS=1 STUB="${STUB:-}" \
+        ${WRAP:-} sh -c 'PATH="$STUB$PATH" exec sh "$@"' sh "$R/scripts/qemu-corpus.sh" "$_r_arch" "$T/list" > "$OUT" 2>&1 || RC=$?
 }
 _has() { grep -qF -- "$1" "$OUT"; }
 _row() {   # <row> <what it says> <the test's status>
@@ -111,56 +120,107 @@ _row() {   # <row> <what it says> <the test's status>
 _t() { if "$@"; then echo 0; else echo 1; fi; }
 _not() { if "$@"; then return 1; fi; }
 
+RV=$(_ver qemu-riscv64)
+
 # ── A ──
-_run a riscv64 "" pass wrong self skip ns_rootfs_syscalls
+_run a riscv64 pass wrong self skip ns_rootfs_syscalls
 if [ "$RC" = 77 ]; then echo "SKIP: qemu_corpus_runs: $(head -1 "$OUT")"; exit 77; fi
 _row A1 "a file that passes is no failure" "$(_t _not _has 'FAIL: crossos/pass.tcyr')"
 _row A2 "a real failed assertion is a failure" "$(_t _has 'FAIL: crossos/wrong.tcyr')"
 _row A3 "a file that starts itself runs its child, by the name it gave it" "$(_t _not _has 'FAIL: crossos/self.tcyr')"
 _row A4 "a file that only skips is a skip, by name" "$(_t _has 'SKIP (no real assertion under qemu): crossos/skip.tcyr')"
 _row A5 "a listed file that passes is an error" "$(_t _has 'FAIL: crossos/ns_rootfs_syscalls.tcyr is on the list of what qemu-riscv64 cannot do, and it did not fail')"
-_row A6 "the run is red, with the counts" "$(_t [ "$RC,$(tail -1 "$OUT")" = '1,FAIL: qemu-corpus: riscv64 under qemu-riscv64: 5 of 5 .tcyr run: 3 passed, 1 skipped, 0 failed as listed, 2 wrong' ])"
+_row A6 "the run is red, with the counts" "$(_t [ "$RC,$(tail -1 "$OUT")" = '1,FAIL: qemu-corpus: riscv64 under qemu-riscv64 '"$RV"': 5 .tcyr run: 3 passed, 1 skipped, 0 failed as listed, 2 wrong' ])"
 
 # ── B ──
-_run b riscv64 "" pass self path_failure_errno
-_row B1 "nothing wrong: green" "$(_t [ "$RC,$(tail -1 "$OUT")" = '0,PASS: qemu-corpus: riscv64 under qemu-riscv64: 3 of 3 .tcyr run: 2 passed, 0 skipped, 1 failed as listed, 0 wrong' ])"
+_run b riscv64 pass self path_failure_errno
+_row B1 "nothing wrong: green" "$(_t [ "$RC,$(tail -1 "$OUT")" = '0,PASS: qemu-corpus: riscv64 under qemu-riscv64 '"$RV"': 3 .tcyr run: 2 passed, 0 skipped, 1 failed as listed, 0 wrong' ])"
 _row B2 "a listed file that fails is said, with its reason" "$(_t _has 'known: crossos/path_failure_errno.tcyr: an empty path')"
 # The name is in the child's command line: qemu's own, then the program's.
 left=$(for p in /proc/[0-9]*/cmdline; do { tr '\0' ' ' < "$p"; } 2> /dev/null | grep -F "$LEFT" || true; done)
 _row B3 "the program a test left running is gone with its job (still there: ${left:-none})" "$(_t [ -z "$left" ])"
 
 # ── C ──
-_run c1 riscv64 "" pass sync_mutex_contended
+_run c1 riscv64 pass sync_mutex_contended
 _row C1 "a listed file that measures time is run again alone, and passes there" "$(_t eval '[ "$RC" = 0 ] && _has "ran again alone, and passed: crossos/sync_mutex_contended.tcyr"')"
 _f sync_mutex_contended 'assert_eq(2 + 2, 5, "never right");\n'
-_run c2 riscv64 "" pass sync_mutex_contended
+_run c2 riscv64 pass sync_mutex_contended
 _row C2 "one that fails there too is a failure" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/sync_mutex_contended.tcyr"')"
 
 # ── D ──
-_run d riscv64 --compiles pass arm thread_detach
-_row D1 "--compiles leaves out what stops at sakshi's missing arm, and counts it" "$(_t eval '_has "left out: 0 wait for an emitter of riscv64, 1 for sakshi" && _has "2 of 3 .tcyr run: 1 passed"')"
-_row D2 "a file that does not compile for another reason is a failure, a listed one too" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/thread_detach.tcyr"')"
+_run d riscv64 pass thread_detach
+_row D1 "a file that does not compile is a failure, a listed one too" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/thread_detach.tcyr"')"
 
 # ── E ──
 mkdir "$T/stub"
 printf '#!/bin/sh\necho "unshare: unshare failed: Operation not permitted" >&2\nexit 1\n' > "$T/stub/unshare"
 chmod +x "$T/stub/unshare"
+# The host of rows E1, E4 and E5: an `unshare` that refuses, and a binfmt_misc of its own with one entry for riscv64, or
+# with none (whatever this box has).
+cat > "$T/host" <<'EOF'
+#!/bin/sh
+# host <the entry's flags, or none> <command...>
+f=$1; shift
+exec unshare --user --map-root-user --mount --pid --fork --kill-child --mount-proc sh -c '
+    mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || exit 99
+    case $1 in *:none) ;; *) printf "%s" "$1" > /proc/sys/fs/binfmt_misc/register || exit 99 ;; esac
+    u=$2; g=$3; shift 3
+    exec unshare --user --map-user="$u" --map-group="$g" "$@"' \
+    sh ":qemu-riscv64:M:18:\\xf3\\x00::$(command -v qemu-riscv64 || command -v qemu-riscv64-static):$f" "$(id -u)" "$(id -g)" "$@"
+EOF
 STUB="$T/stub:"
-_run e1 riscv64 "" pass
-STUB=""
+WRAP="sh $T/host none"
+_run e1 riscv64 pass
+STUB=""; WRAP=""
 _row E1 "a refused namespace is 77 with the reason, and nothing runs" "$(_t eval '[ "$RC" = 77 ] && _has "SKIP: qemu-corpus: this system refuses" && _has "Operation not permitted" && _not _has ".tcyr run:"')"
 OUT="$T/e2.out"; RC=0
 CYCC="$CC" TMPDIR="$T" sh "$R/scripts/qemu-corpus.sh" riscv64 > "$OUT" 2>&1 || RC=$?
 _row E2 "a corpus under its floor is refused" "$(_t eval '[ "$RC" = 1 ] && _has "under the floor of 1000"')"
-_run e3 riscv64 "" pass no_such_file
+_run e3 riscv64 pass no_such_file
 _row E3 "a listed path that is no file is refused" "$(_t eval '[ "$RC" = 2 ] && _has "no such file: tests/tcyr/crossos/no_such_file.tcyr"')"
+STUB="$T/stub:"
+WRAP="sh $T/host P"
+_run e4 riscv64 pass self
+_row E4 "with the namespace refused and an entry on the host, the files run on that entry" "$(_t eval '[ "$RC" = 0 ] && _has "own entry /proc/sys/fs/binfmt_misc/qemu-riscv64" && _has "2 .tcyr run: 2 passed"')"
+WRAP="sh $T/host C"
+_run e5 riscv64 pass self
+_row E5 "an entry that does not keep argv[0] is not taken" "$(_t eval '[ "$RC" = 77 ] && _has "no entry /proc/sys/fs/binfmt_misc/qemu-riscv64 that keeps argv[0]" && _not _has ".tcyr run:"')"
+STUB=""; WRAP=""
 
 # ── F ──
 legs=""
 if command -v qemu-aarch64 > /dev/null 2>&1 || command -v qemu-aarch64-static > /dev/null 2>&1; then
-    _run f aarch64 "" pass self
-    _row F1 "aarch64: the same, a file that starts itself among them" "$(_t [ "$RC,$(tail -1 "$OUT")" = '0,PASS: qemu-corpus: aarch64 under qemu-aarch64: 2 of 2 .tcyr run: 2 passed, 0 skipped, 0 failed as listed, 0 wrong' ])"
+    _run f aarch64 pass self
+    _row F1 "aarch64: the same, a file that starts itself among them" "$(_t [ "$RC,$(tail -1 "$OUT")" = '0,PASS: qemu-corpus: aarch64 under qemu-aarch64 '"$(_ver qemu-aarch64)"': 2 .tcyr run: 2 passed, 0 skipped, 0 failed as listed, 0 wrong' ])"
 else legs="; row F1 not run: qemu-aarch64 is not installed"; fi
+
+# ── G ──
+# _old <version>: a qemu-riscv64 that says it is that version. The kernel runs it as the entry's interpreter too.
+_old() {
+    mkdir -p "$T/qv"
+    { echo '#!/bin/sh'
+      echo 'if [ "$1" = --version ]; then echo "qemu-riscv64 version '"$1"' (a stand-in)"; exit 0; fi'
+      echo "exec '$(command -v qemu-riscv64 || command -v qemu-riscv64-static)' \"\$@\""; } > "$T/qv/qemu-riscv64"
+    chmod +x "$T/qv/qemu-riscv64"
+}
+_f mount_api_wrappers 'assert_eq(2 + 2, 5, "what an older qemu cannot do");\n'
+STUB="$T/qv:"
+_old 10.2.1
+_run g1 riscv64 pass mount_api_wrappers
+_row G1 "a row for an older qemu holds under one" "$(_t eval '[ "$RC" = 0 ] && _has "known: crossos/mount_api_wrappers.tcyr: qemu-user has no fsopen"')"
+_f mount_api_wrappers 'assert_eq(2 + 2, 4, "it can");\n'
+_run g2 riscv64 pass mount_api_wrappers
+_row G2 "and there a file that passes is an error" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/mount_api_wrappers.tcyr is on the list of what qemu-riscv64 cannot do, and it did not fail"')"
+_run g3 riscv64 pass sync_mutex_contended
+G3=$RC; cp "$OUT" "$T/g3f.out"
+_f sync_mutex_contended 'assert_eq(2 + 2, 4, "right");\n'
+_run g3 riscv64 pass sync_mutex_contended
+_row G3 "a file that may fail there is no error, failing (rc $G3) or passing" "$(_t eval '[ "$G3,$RC" = 0,0 ] && grep -qF "known: crossos/sync_mutex_contended.tcyr: a system call takes less" "$T/g3f.out" && _has "2 passed, 0 skipped, 0 failed as listed, 0 wrong"')"
+_f mount_api_wrappers 'assert_eq(2 + 2, 5, "what an older qemu cannot do");\n'
+_old 11.1.0
+_run g4 riscv64 pass mount_api_wrappers
+_row G4 "from 11.1 on the same failure is one" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/mount_api_wrappers.tcyr"')"
+STUB=""
 
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: qemu_corpus_runs: $GATE_FAILS row(s) red"; exit 1; fi
 echo "PASS: qemu_corpus_runs: $GATE_ROWS rows$legs"
