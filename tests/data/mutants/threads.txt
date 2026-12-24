@@ -1,8 +1,9 @@
-# threads.txt: 6.8.3. A thread never runs without its guard page (lib/thread.cyr), and a thread-local slot outside
-# 0 .. 127 ends the program (lib/thread_local.cyr). Format and runner: lib_sample.txt, programs/dev/mutate.cyr. These
-# run on x86_64 Linux. By hand on the machine that has the code, for this runner reaches none of it: x86 macOS's guard
-# test and its unmapping (lib/thread_macos.cyr _thr_spawn, on ach), Windows' thread_join (lib/thread_win.cyr) and its
-# own thread_local_get / _set (on cass), against the same two files.
+# threads.txt: 6.8.3. A thread never runs without its guard page (lib/thread.cyr), a thread-local slot outside
+# 0 .. 127 ends the program (lib/thread_local.cyr), and the async verbs every target shares (lib/async.cyr). Format
+# and runner: lib_sample.txt, programs/dev/mutate.cyr. These run on x86_64 Linux. By hand on the machine that has the
+# code, for this runner reaches none of it: x86 macOS's guard test and its unmapping (lib/thread_macos.cyr
+# _thr_spawn, on ach), Windows' thread_join (lib/thread_win.cyr) and its own thread_local_get / _set (on cass), each
+# against the file its neighbours name.
 guard_not_required lib/thread.cyr mmap_stack "if (rc < 0) {" => "if (rc > 0) {" -> crossos/thread_guard_required.tcyr "thread_create refuses, and nothing stays mapped (10: it ran unguarded, 11: a mapping stayed)"
 refused_stack_stays_mapped lib/thread.cyr mmap_stack "        syscall(SYS_MUNMAP, base, size + THREAD_GUARD_SIZE);\n" => "" -> crossos/thread_guard_required.tcyr "thread_create_detached refuses, and nothing stays mapped (10, 11: as above)"
 guard_error_not_the_kernels lib/thread.cyr mmap_stack "return rc;" => "return 0 - 1;" -> crossos/thread_guard_required.tcyr "mmap_stack answers mprotect's -ENOMEM, and nothing stays mapped (12: another answer)"
@@ -12,3 +13,16 @@ get_goes_by_the_block_linux_maps lib/thread_local.cyr thread_local_get "var ret 
 set_takes_a_negative_slot lib/thread_local.cyr thread_local_set "if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS) { _tlocal_bad_slot(); }\n    #ifdef" => "if (slot >= _TLOCAL_MAX_SLOTS) { _tlocal_bad_slot(); }\n    #ifdef" -> concurrency/thread_local.tcyr "thread_local_set(-1, 0): what a caller does with thread_local_alloc's -1"
 set_takes_a_slot_past_the_last lib/thread_local.cyr thread_local_set "if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS) { _tlocal_bad_slot(); }\n    #ifdef" => "if (slot < 0) { _tlocal_bad_slot(); }\n    #ifdef" -> concurrency/thread_local.tcyr "thread_local_set(128, 0)"
 refusal_ends_one_thread lib/thread_local.cyr _tlocal_bad_slot "sys_exit_group(70);" => "sys_exit(70);" -> concurrency/thread_local.tcyr "thread_local_set(-1, 0) on a worker ends the program, not that thread alone"
+writer_beside_readers lib/async.cyr async_try_write_lock "    if (load64(lk + 8) != 0) { return 0; }      # readers hold it\n" => "" -> crossos/async_shared_verbs.tcyr "a writer is refused while two readers hold it"
+two_writers lib/async.cyr async_try_write_lock "    if (load64(lk) != 0) { return 0; }          # a writer holds it\n" => "" -> crossos/async_shared_verbs.tcyr "a second writer too"
+reader_beside_a_writer lib/async.cyr async_try_read_lock "    if (load64(lk) != 0) { return 0; }          # a writer holds it\n" => "" -> crossos/async_shared_verbs.tcyr "a reader is refused while a writer holds it"
+readers_below_zero lib/async.cyr async_read_unlock "if (rc > 0) { store64(lk + 8, rc - 1); }" => "store64(lk + 8, rc - 1);" -> crossos/async_shared_verbs.tcyr "a read unlock too many does not count below 0: a writer gets it"
+memo_runs_again lib/async.cyr future_force "    if (load64(mw) == 1) { return load64(mw + 8); }\n" => "" -> crossos/async_shared_verbs.tcyr "... from the value it kept: its body runs once"
+memo_word_misplaced lib/async.cyr future_force "var mw = fut + 16 + n * 8;" => "var mw = fut + 24 + n * 8;" -> crossos/async_shared_verbs.tcyr "... kept after its arguments, and nowhere else"
+seventh_argument_dropped lib/async.cyr _future_call "return fncall7(fp, load64(fut + 16), load64(fut + 24), load64(fut + 32),\n          load64(fut + 40), load64(fut + 48), load64(fut + 56), load64(fut + 64));" => "return fncall6(fp, load64(fut + 16), load64(fut + 24), load64(fut + 32),\n          load64(fut + 40), load64(fut + 48), load64(fut + 56));" -> crossos/async_shared_verbs.tcyr "a Future without FUT_MEMO: its body gets its arguments, whatever their number"
+coroutine_never_pending lib/async.cyr future_pending "    return 1;\n" => "    return 0;\n" -> crossos/async_shared_verbs.tcyr "a coroutine is, before its first force"
+suspended_task_finished lib/async.cyr _async_coro_pending "return future_pending(load64(t + 8));" => "return 0;" -> crossos/async_shared_verbs.tcyr "spawned, it is forced until it has finished, and its task has the value"
+select_takes_no_handle lib/async.cyr _async_first_done "if (h != 0 && load64(h + 16) == TASK_DONE) { return i; }" => "if (h == 0 || load64(h + 16) == TASK_DONE) { return i; }" -> crossos/async_shared_verbs.tcyr "of a 0 handle, a pending and a done task: the done one's index"
+join_all_misplaces lib/async.cyr async_join_all "store64(results + i * 8, task_join(rt, load64(handles + i * 8)));" => "store64(results, task_join(rt, load64(handles + i * 8)));" -> crossos/async_shared_verbs.tcyr "the fourth's result"
+read_leaves_the_fd_nonblocking lib/async.cyr async_read "fd_restore_flags(fd, flags);" => "" -> crossos/async_shared_verbs.tcyr "... and the fd's flags are what they were"
+cancelled_token_live lib/async.cyr cancel_token_check "return atomic_load(tok);" => "return 0;" -> crossos/async_shared_verbs.tcyr "it is cancelled"
