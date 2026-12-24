@@ -441,7 +441,7 @@ fn sys_getegid(): i64 { return syscall(SYS_GETEGID); }
 fn sys_setuid(uid): i64 { return syscall(SYS_SETUID, uid); }
 # Set the calling process's real group ID. Requires CAP_SETGID.
 fn sys_setgid(gid): i64 { return syscall(SYS_SETGID, gid); }
-# Set the calling process's supplementary group list.
+# Set the calling process's supplementary groups from `size` 32-bit ids (an i64 list: lib/grp.cyr's grp_setgroups).
 fn sys_setgroups(size, list): i64 { return syscall(SYS_SETGROUPS, size, list); }
 # Drop real / effective / saved UID atomically. Firecracker
 # jailer pattern: pre-execve, per-VM UID drop. Pairs with

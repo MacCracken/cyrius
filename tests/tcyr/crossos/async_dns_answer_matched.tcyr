@@ -1,0 +1,549 @@
+# async_dns_answer_matched.tcyr — 6.8.2: async_resolve (lib/async.cyr) asks with a random id, takes
+# only the reply to its own query, and always ends (CYRIUS-2026-0062).
+#
+# ⛔ WHY. Every query of every program carried the id 0x4342, and the answer's parser looked at the id
+# and the rcode alone: a datagram for `evil.com`, not even marked as a response, answered a lookup of
+# `bank.example.com`. A host that is NOT on the path, able to send UDP with the nameserver's address
+# as its source, had only the kernel's source port to guess to make the program connect to an address
+# of its choice. One stray datagram ended a lookup with -1, and a lost query or reply parked it for
+# ever. lib/net.cyr's blocking resolver has had these rules since 6.6.9 and 6.7.22.
+#
+# ROWS (the nameserver is a forked child of this file's own on 127.0.0.1; no DNS leaves the host)
+#   J  _async_dns_judge, a table: each way a datagram is not the reply to this query is -2
+#   I  64 lookups carry at least 60 different ids (all 64 carried 0x4342)
+#   A  an answer to another question, one not marked as a response, one with another id and one with
+#      two questions come first, each naming 6.6.6.6; then the right one: its address
+#   N  nine datagrams with another id: the query is sent again at once, not 2 s later, and answered
+#   S  the right answer behind sixteen of them is not reached: eight a send, two sends
+#   X  a name that does not exist (rcode 3) ends the lookup at once, after one query
+#   C  a closed port ends it at once
+#   T  three lookups on ONE runtime, no async_with_timeout: a silent nameserver ends one after its two
+#      sends' 2 s each (the same query both times), a stray every 900 ms does not stretch that, and
+#      the first query lost is answered on the second — the question async_resolve was given,
+#      though the caller has written over the name since
+#   P  a runtime that cannot watch the socket: -1 (it was 0, which reads as the address 0.0.0.0)
+#   B  the last send's 2 s are over and the answer is in the socket, because another task kept the
+#      thread: its address, for twelve lookups at once (the reactor takes eight ready sockets a wait),
+#      also when it came after the clock had ended the park, and also behind a stray
+#   E  no random id to be had: -1, and nothing is sent (a seccomp filter refuses getrandom)
+#   F  no ending leaves a socket open
+# A lookup that never ends FAILS its row after 9 s instead of hanging the file.
+# Only the Linux reactor resolves by itself: macOS and agnos answer no task, Windows asks the system.
+# CHANGELOG [6.8.2]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/tagged.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/async.cyr"
+include "lib/assert.cyr"
+
+#ifdef CYRIUS_TARGET_LINUX
+var AD_RIGHT = 0x0302010A;      # 10.1.2.3, the right answer
+var AD_WRONG = 0x06060606;      # 6.6.6.6, every forged one
+var AD_HUNG = 0 - 99;           # a lookup that had not ended after 9 s
+
+fn _ad_ms(t0): i64 { return (clock_now_ns() - t0) / 1000000; }
+
+# The row that says when a lookup ended: no earlier than `lo` ms, and before `hi`.
+fn _ad_took(took, lo, hi, what): i64 {
+    if (took < lo || took >= hi) { print("  took (ms): ", 13); fmt_int(took); println(""); }
+    assert(took >= lo && took < hi, what);
+    return 0;
+}
+
+var _ad_port = 0;       # the port of the last _ad_bind
+
+# A UDP socket on 127.0.0.1, its port in _ad_port, its reads bounded by 6 s: the fd, or -1.
+fn _ad_bind(): i64 {
+    var ut, fd = udp_socket();
+    if (is_err_result(ut) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(fd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(fd); return 0 - 1; }
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { sock_close(fd); return 0 - 1; }
+    _ad_port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    sock_set_recv_timeout(fd, 6, 0);
+    return fd;
+}
+
+# How many descriptors are open: equal before and after, nothing was left open. (The number the next
+# one gets does not say so: a socket left open above it hides.)
+fn _ad_open_fds(): i64 {
+    var n = 0;
+    for (var fd = 0; fd < 512; fd += 1) { if (sys_fcntl(fd, 1, 0) >= 0) { n += 1; } }     # F_GETFD
+    return n;
+}
+
+# Turn the query q[0, n) into a reply carrying one A record, `ip`, in place: the new length.
+fn _ad_reply(q, n, ip): i64 {
+    store8(q + 2, 0x81);
+    store8(q + 3, 0x80);
+    store8(q + 7, 1);                        # ANCOUNT
+    memset(q + n, 0, 16);
+    store8(q + n, 0xC0);
+    store8(q + n + 1, 12);                   # the question's name
+    store8(q + n + 3, 1);                    # A
+    store8(q + n + 5, 1);                    # IN
+    store8(q + n + 11, 4);                   # RDLENGTH
+    store32(q + n + 12, ip);
+    return n + 16;
+}
+
+# ── J: the judge, called directly ──
+
+# The reply to q[0, ql) with the byte at `at` set to `v` (at < 0: as it is), cut to `cut` bytes
+# (0: whole), judged from a block of exactly its length.
+fn _ad_judge(q, ql, at, v, cut): i64 {
+    var w[512];
+    memcpy(&w, q, ql);
+    var n = _ad_reply(&w, ql, AD_WRONG);
+    if (at >= 0) { store8(&w + at, v); }
+    if (cut > 0) { n = cut; }
+    var b = alloc(n);
+    memcpy(b, &w, n);
+    return _async_dns_judge(b, n, q, ql);
+}
+
+fn _ad_judge_rows(): i64 {
+    test_group("6.8.2 — J: which datagram is the reply to this query");
+    var q[288];
+    var ql = _async_dns_build_query(0xA15C, "bank.example.com", &q);
+    assert_eq(ql, 34, "J the query for bank.example.com");
+    assert_eq(_ad_judge(&q, ql, 0 - 1, 0, 0), AD_WRONG, "J its reply: the address in it");
+    assert_eq(_ad_judge(&q, ql, 0, 0xA0, 0), 0 - 2, "J another id, first byte: not the reply");
+    assert_eq(_ad_judge(&q, ql, 1, 0x5D, 0), 0 - 2, "J another id, second byte: not the reply");
+    assert_eq(_ad_judge(&q, ql, 2, 0x01, 0), 0 - 2, "J QR clear, a query and no response: not the reply");
+    assert_eq(_ad_judge(&q, ql, 5, 0, 0), 0 - 2, "J no question: not the reply");
+    assert_eq(_ad_judge(&q, ql, 5, 2, 0), 0 - 2, "J two questions: not the reply");
+    assert_eq(_ad_judge(&q, ql, 13, 116, 0), 0 - 2, "J another name (tank.example.com): not the reply");
+    assert_eq(_ad_judge(&q, ql, ql - 3, 28, 0), 0 - 2, "J another type (AAAA): not the reply");
+    assert_eq(_ad_judge(&q, ql, ql - 1, 3, 0), 0 - 2, "J another class: not the reply");
+    assert_eq(_ad_judge(&q, ql, 0 - 1, 0, ql - 1), 0 - 2, "J cut inside its question: not the reply");
+    assert_eq(_ad_judge(&q, ql, 0 - 1, 0, 12), 0 - 2, "J a header alone: not the reply");
+    assert_eq(_ad_judge(&q, ql, 3, 0x83, 0), 0 - 1, "J no such name (rcode 3): the reply, with no address");
+    assert_eq(_ad_judge(&q, ql, 7, 0, 0), 0 - 1, "J no answer record: the reply, with no address");
+    assert_eq(_ad_judge(&q, ql, 0 - 1, 0, ql + 5), 0 - 1, "J cut inside its answer: the reply, with no address");
+    # Another question altogether, its id right: the datagram that used to win.
+    var e[288];
+    var el = _async_dns_build_query(0xA15C, "evil.com", &e);
+    var en = _ad_reply(&e, el, AD_WRONG);
+    assert_eq(_async_dns_judge(&e, en, &q, ql), 0 - 2, "J evil.com's answer to that query: not the reply");
+    return 0;
+}
+
+# ── I: the ids ──
+fn _ad_id_rows(): i64 {
+    test_group("6.8.2 — I: the ids of 64 lookups");
+    var srv = _ad_bind();
+    assert(srv >= 0, "I a nameserver's socket nobody reads");
+    if (srv < 0) { return 0; }
+    var rt = async_new();
+    var h: i64[64];
+    for (var i = 0; i < 64; i += 1) { h[i] = async_resolve(rt, INADDR_LOOPBACK(), _ad_port, "bank.example.com"); }
+    _async_step(rt);                            # every task's first run: 64 queries
+    sock_set_recv_timeout(srv, 2, 0);
+    var ids: i64[64];
+    var got = 0;
+    var distinct = 0;
+    var b[512];
+    while (got < 64) {
+        var t, n = sock_recv(srv, &b, 512);
+        if (is_err_result(t) == 1 || n < 12) { break; }
+        ids[got] = (load8(&b) << 8) | load8(&b + 1);
+        var seen = 0;
+        for (var j = 0; j < got; j += 1) { if (ids[j] == ids[got]) { seen = 1; } }
+        if (seen == 0) { distinct += 1; }
+        got += 1;
+    }
+    assert_eq(got, 64, "I 64 queries arrived");
+    if (distinct < 60) { print("  distinct ids: ", 16); fmt_int(distinct); println(""); }
+    assert(distinct >= 60, "I at least 60 different ids among them");
+    var gave_up = 0;
+    for (var k = 0; k < 64; k += 1) { if (async_with_timeout(rt, h[k], 0) == 0) { gave_up += 1; } }
+    assert_eq(gave_up, 64, "I each is given up by async_with_timeout");
+    async_run(rt);
+    sock_close(srv);
+    return 0;
+}
+
+# ── the nameserver ──
+
+# What it saw of the first two queries, written to the parent when it is done.
+var _ad_rep: i64[6];    # queries read, the first's id, its time, the second's, its time, 1: the same bytes
+
+# Read one query into q (room for 1024) and note it: its length, or a negative number.
+fn _ad_query(srv, q, sa): i64 {
+    var sl[8];
+    store64(&sl, 16);
+    var n = sys_recvfrom(srv, q, 512, 0, sa, &sl);
+    if (n < 12) { return 0 - 1; }
+    var k = _ad_rep[0];
+    if (k < 2) {
+        _ad_rep[1 + k * 2] = (load8(q) << 8) | load8(q + 1);
+        _ad_rep[2 + k * 2] = clock_now_ns();
+    }
+    _ad_rep[0] = k + 1;
+    return n;
+}
+
+fn _ad_send(srv, b, n, sa): i64 {
+    return sock_sendto(srv, b, n, load32(sa + 4) & 0xFFFFFFFF, (load8(sa + 2) << 8) | load8(sa + 3));
+}
+
+# Send `count` datagrams that would be the reply but for their id.
+fn _ad_strays(srv, q, n, sa, count): i64 {
+    var w[600];
+    memcpy(&w, q, n);
+    var m = _ad_reply(&w, n, AD_WRONG);
+    for (var i = 0; i < count; i += 1) {
+        store8(&w + 1, load8(q + 1) ^ (i + 1));
+        _ad_send(srv, &w, m, sa);
+    }
+    return 0;
+}
+
+# A's four forged datagrams, each naming 6.6.6.6.
+fn _ad_forged(srv, q, n, sa): i64 {
+    var w[600];
+    # evil.com's answer, the id right
+    var m = _async_dns_build_query((load8(q) << 8) | load8(q + 1), "evil.com", &w);
+    m = _ad_reply(&w, m, AD_WRONG);
+    _ad_send(srv, &w, m, sa);
+    # this question's answer, not marked as a response
+    memcpy(&w, q, n);
+    m = _ad_reply(&w, n, AD_WRONG);
+    store8(&w + 2, 0x01);
+    _ad_send(srv, &w, m, sa);
+    # ... marked, saying it holds two questions
+    store8(&w + 2, 0x81);
+    store8(&w + 5, 2);
+    _ad_send(srv, &w, m, sa);
+    _ad_strays(srv, q, n, sa, 1);
+    return 0;
+}
+
+enum AdKind { AD_K_FORGED; AD_K_NINE; AD_K_SIXTEEN; AD_K_NXDOMAIN; AD_K_SILENT; AD_K_SLOW; AD_K_LOST; }
+
+# The nameserver's whole life: `kind` says what it does with the first query it reads.
+fn _ad_serve(srv, kind): i64 {
+    var q[1024];
+    var q2[1024];
+    var sa[16];
+    var n = _ad_query(srv, &q, &sa);
+    if (n < 0) { return 0; }
+    if (kind == AD_K_FORGED) { _ad_forged(srv, &q, n, &sa); }
+    if (kind == AD_K_SIXTEEN) { _ad_strays(srv, &q, n, &sa, 16); }
+    if (kind == AD_K_NXDOMAIN) {
+        store8(&q + 2, 0x81);
+        store8(&q + 3, 0x83);
+        _ad_send(srv, &q, n, &sa);
+        sock_set_recv_timeout(srv, 1, 0);
+        _ad_query(srv, &q2, &sa);               # a second query would be one too many
+        return 0;
+    }
+    if (kind == AD_K_SLOW) {
+        for (var i = 0; i < 5; i += 1) { sleep_ms(900); _ad_strays(srv, &q, n, &sa, 1); }
+        return 0;
+    }
+    if (kind == AD_K_NINE) { _ad_strays(srv, &q, n, &sa, 9); }
+    if (kind == AD_K_NINE || kind == AD_K_SILENT || kind == AD_K_LOST) {
+        var m = _ad_query(srv, &q2, &sa);
+        if (m < 0) { return 0; }
+        if (m == n && memeq(&q, &q2, n) == 1) { _ad_rep[5] = 1; }
+    }
+    if (kind == AD_K_SILENT) {
+        sock_set_recv_timeout(srv, 2, 500000);
+        _ad_query(srv, &q2, &sa);               # a third query would be one too many
+        return 0;
+    }
+    _ad_send(srv, &q, _ad_reply(&q, n, AD_RIGHT), &sa);
+    return 0;
+}
+
+struct AdServer { pid; port; rfd; }
+
+# Fork a nameserver of `kind` into `s`: 0, or -1.
+fn _ad_fork(s: *AdServer, kind): i64 {
+    var pfd[16];
+    var srv = _ad_bind();
+    if (srv < 0) { return 0 - 1; }
+    if (sys_pipe(&pfd) != 0) { sock_close(srv); return 0 - 1; }
+    s.port = _ad_port;
+    s.rfd = load32(&pfd);
+    memset(&_ad_rep, 0, 48);
+    s.pid = sys_fork();
+    if (s.pid == 0) {
+        _ad_serve(srv, kind);
+        sys_write(load32(&pfd + 4), &_ad_rep, 48);
+        sys_exit(0);
+    }
+    sys_close(load32(&pfd + 4));
+    sock_close(srv);
+    if (s.pid < 0) { sys_close(s.rfd); return 0 - 1; }
+    return 0;
+}
+
+# Wait for the nameserver to end: what it saw is then in _ad_rep.
+fn _ad_reap(s: *AdServer): i64 {
+    memset(&_ad_rep, 0, 48);
+    sys_read(s.rfd, &_ad_rep, 48);
+    sys_close(s.rfd);
+    var st[8];
+    sys_waitpid(s.pid, &st, 0);
+    return 0;
+}
+
+var _ad_took_ms = 0;    # how long the last _ad_ask took
+
+# One lookup of bank.example.com at 127.0.0.1:port on a runtime of its own: its answer, or AD_HUNG.
+fn _ad_ask(port): i64 {
+    var rt = async_new();
+    var t0 = clock_now_ns();
+    var h = async_resolve(rt, INADDR_LOOPBACK(), port, "bank.example.com");
+    var ip = AD_HUNG;
+    if (async_with_timeout(rt, h, 9000) == 1) { ip = task_join(rt, h); }
+    _ad_took_ms = _ad_ms(t0);
+    async_run(rt);
+    return ip;
+}
+
+# _ad_ask of a nameserver of `kind`, which has ended when this returns.
+fn _ad_ask_kind(kind): i64 {
+    var s = AdServer { 0, 0, 0 };
+    if (_ad_fork(&s, kind) != 0) { assert(false, "a nameserver of this file's own"); return AD_HUNG; }
+    var ip = _ad_ask(s.port);
+    _ad_reap(&s);
+    return ip;
+}
+
+fn _ad_answer_rows(): i64 {
+    test_group("6.8.2 — A, N, S, X, C: what ends a lookup, and what does not");
+    assert_eq(_ad_ask_kind(AD_K_FORGED), AD_RIGHT, "A four forged answers first: the right one's address");
+    assert_eq(_ad_rep[0], 1, "A …to the first query");
+    assert_eq(_ad_ask_kind(AD_K_NINE), AD_RIGHT, "N nine datagrams with another id: the second query's answer");
+    assert_eq(_ad_rep[0], 2, "N …the query was sent again");
+    _ad_took((_ad_rep[4] - _ad_rep[2]) / 1000000, 0, 1500, "N …at the eighth of them, not at the end of its 2 s");
+    assert_eq(_ad_ask_kind(AD_K_SIXTEEN), 0 - 1, "S sixteen of them, then the right one: no address");
+    _ad_took(_ad_took_ms, 0, 1500, "S …at once: eight a send, two sends");
+    assert_eq(_ad_ask_kind(AD_K_NXDOMAIN), 0 - 1, "X no such name: no address");
+    _ad_took(_ad_took_ms, 0, 1500, "X …at once");
+    assert_eq(_ad_rep[0], 1, "X …and it is not asked again");
+    sock_close(_ad_bind());                     # a port nothing listens on
+    assert_eq(_ad_ask(_ad_port), 0 - 1, "C a closed port: no address");
+    _ad_took(_ad_took_ms, 0, 1500, "C …at once");
+    return 0;
+}
+
+# ── T: three lookups at once, none with an async_with_timeout ──
+
+# The file's own bound: a task that ends after 9 s. ctx: { rt, a quiet socket, step }.
+fn _ad_guard(ctx): i64 {
+    if (load64(ctx + 16) == 0) {
+        store64(ctx + 16, 1);
+        async_wait_fd_ms(load64(ctx), load64(ctx + 8), 9000);
+    }
+    return 0;
+}
+
+fn _ad_time_rows(): i64 {
+    test_group("6.8.2 — T: a lookup ends by itself, whatever the nameserver does");
+    var silent = AdServer { 0, 0, 0 };
+    var slow = AdServer { 0, 0, 0 };
+    var lost = AdServer { 0, 0, 0 };
+    var quiet = _ad_bind();
+    var up = _ad_fork(&silent, AD_K_SILENT) + _ad_fork(&slow, AD_K_SLOW) + _ad_fork(&lost, AD_K_LOST);
+    assert(up == 0 && quiet >= 0, "T three nameservers of this file's own");
+    if (up != 0 || quiet < 0) { return 0; }
+    var rt = async_new();
+    var gctx: i64[3];
+    gctx[0] = rt;
+    gctx[1] = quiet;
+    gctx[2] = 0;
+    var name[32];
+    memcpy(&name, "bank.example.com", 17);
+    var h: i64[4];
+    var ip: i64[4];
+    var took: i64[4];
+    for (var i = 0; i < 4; i += 1) { ip[i] = AD_HUNG; took[i] = 0; }
+    var t0 = clock_now_ns();
+    h[0] = async_resolve(rt, INADDR_LOOPBACK(), silent.port, "bank.example.com");
+    h[1] = async_resolve(rt, INADDR_LOOPBACK(), slow.port, "bank.example.com");
+    h[2] = async_resolve(rt, INADDR_LOOPBACK(), lost.port, &name);
+    h[3] = async_spawn(rt, &_ad_guard, &gctx);
+    var guard = h[3];
+    _async_step(rt);
+    memcpy(&name, "evil.example.com", 17);      # the caller's name is its own again
+    var left = 3;
+    while (left > 0) {
+        var d = async_select(rt, &h, 4);
+        if (d < 0 || d == 3) { break; }
+        ip[d] = task_join(rt, h[d]);
+        took[d] = _ad_ms(t0);
+        h[d] = 0;
+        left -= 1;
+    }
+    for (var k = 0; k < 3; k += 1) { if (h[k] != 0) { async_with_timeout(rt, h[k], 0); } }
+    async_with_timeout(rt, guard, 0);
+    async_run(rt);
+    sock_close(quiet);
+
+    assert_eq(ip[0], 0 - 1, "T a nameserver that never answers: no address");
+    _ad_took(took[0], 3950, 6000, "T …after two sends of 2 s each");
+    _ad_reap(&silent);
+    assert_eq(_ad_rep[0], 2, "T …the query was sent twice");
+    assert_eq(_ad_rep[5], 1, "T …the same query, the same id");
+    assert_eq(ip[1], 0 - 1, "T a stray datagram every 900 ms: no address");
+    _ad_took(took[1], 3950, 6000, "T …and they do not stretch the two sends' 2 s each");
+    _ad_reap(&slow);
+    assert_eq(ip[2], AD_RIGHT, "T the first query lost: the second one's answer");
+    _ad_took(took[2], 1950, 3900, "T …which goes out after 2 s");
+    _ad_reap(&lost);
+    assert_eq(_ad_rep[5], 1, "T …for the name async_resolve was given, not what its buffer holds now");
+    return 0;
+}
+
+# ── P, E ──
+fn _ad_park_rows(): i64 {
+    test_group("6.8.2 — P: a runtime that cannot watch the socket");
+    var srv = _ad_bind();
+    var rt = async_new();
+    sys_close(load64(rt));                      # its epoll instance: every park is refused now
+    assert_eq(task_join(rt, async_resolve(rt, INADDR_LOOPBACK(), _ad_port, "bank.example.com")), 0 - 1,
+      "P no address (it was 0, the address 0.0.0.0)");
+    sock_close(srv);
+    return 0;
+}
+
+# ── B: the wait is over, and the answer is in the socket when the task runs ──
+enum AdOver { AD_B_THERE; AD_B_LATE; AD_B_STRAY; }
+
+# Twelve lookups on one runtime, each at its last send, whose 2 s are over. `how` says when the answers
+# come. The reactor takes eight ready sockets a wait: twelve is more than that.
+fn _ad_over(how, what): i64 {
+    var srv = _ad_bind();
+    if (srv < 0) { assert(false, what); return 0; }
+    var rt = async_new();
+    var h: i64[12];
+    for (var i = 0; i < 12; i += 1) { h[i] = async_resolve(rt, INADDR_LOOPBACK(), _ad_port, "bank.example.com"); }
+    _async_step(rt);                            # 12 queries
+    for (var i = 0; i < 12; i += 1) {
+        store64(load64(h[i] + 8) + _AR_SENDS, 2);
+        store64(load64(h[i] + 8) + _AR_UNTIL, 1);
+        store64(h[i] + 64, 1);                  # the park's own deadline
+    }
+    if (how == AD_B_LATE) { _async_step(rt); }  # nothing is there: the clock ends all twelve parks
+    var q[1024];
+    var sa[16];
+    for (var i = 0; i < 12; i += 1) {
+        var n = _ad_query(srv, &q, &sa);
+        if (n < 0) { break; }
+        if (how == AD_B_STRAY) { _ad_strays(srv, &q, n, &sa, 1); }
+        _ad_send(srv, &q, _ad_reply(&q, n, AD_RIGHT), &sa);
+    }
+    var right = 0;
+    for (var i = 0; i < 12; i += 1) { if (task_join(rt, h[i]) == AD_RIGHT) { right += 1; } }
+    assert_eq(right, 12, what);
+    async_run(rt);
+    sock_close(srv);
+    return 0;
+}
+
+fn _ad_over_rows(): i64 {
+    test_group("6.8.2 — B: the wait is over and the answer is there");
+    _ad_over(AD_B_THERE, "B all twelve give the address that was there");
+    _ad_over(AD_B_LATE, "B …also when it came after the clock had ended the park, before the task's turn");
+    _ad_over(AD_B_STRAY, "B …also behind a datagram with another id");
+    return 0;
+}
+
+# One BPF instruction: struct sock_filter { u16 code; u8 jt; u8 jf; u32 k; }.
+fn _ad_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# The kernel's own number of getrandom: a filter sees it after the renumbering.
+fn _ad_nr_getrandom(): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    return 318;
+    #endif
+    return 278;                                 # aarch64 and riscv64 share the generic table
+}
+
+# A child whose getrandom is refused: 10 the lookup is -1 and sent nothing, 20 another answer, 21 it
+# sent a query, 97 no seccomp here, 99 the filter does not do what this row needs.
+fn _ad_no_random_child(): i64 {
+    var srv = _ad_bind();
+    if (srv < 0) { return 99; }
+    var prog = alloc(8 * 4);
+    _ad_ins(prog, 0, 0x20, 0, 0, 0);                    # ld [0]   the call's number
+    _ad_ins(prog, 1, 0x15, 0, 1, _ad_nr_getrandom());
+    _ad_ins(prog, 2, 0x06, 0, 0, 0x00050026);           # ERRNO | ENOSYS
+    _ad_ins(prog, 3, 0x06, 0, 0, 0x7FFF0000);           # ALLOW
+    var fprog[16];
+    store64(&fprog, 0);
+    store16(&fprog, 4);
+    store64(&fprog + 8, prog);
+    if (sys_prctl(38, 1, 0, 0, 0) < 0) { return 99; }   # PR_SET_NO_NEW_PRIVS
+    var sr = sys_seccomp(1, 0, &fprog);                 # SECCOMP_SET_MODE_FILTER
+    if (sr == 0 - 38) { return 97; }
+    if (sr != 0) { return 99; }
+    var b[512];
+    if (sys_getrandom(&b, 2, 0) != 0 - 38) { return 99; }
+    if (_ad_ask(_ad_port) != 0 - 1) { return 20; }
+    sock_set_recv_timeout(srv, 0, 200000);
+    var t, n = sock_recv(srv, &b, 512);
+    if (is_err_result(t) == 0) { return 21; }
+    return 10;
+}
+
+fn _ad_no_random_rows(): i64 {
+    test_group("6.8.2 — E: no random id to be had");
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_ad_no_random_child()); }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    var code = 0 - 1;
+    if (WIFEXITED(load32(&st)) == 1) { code = WEXITSTATUS(load32(&st)); }
+    if (code == 97) {
+        assert_skip("E seccomp() is -ENOSYS here (qemu-user): the row needs a real kernel");
+        return 0;
+    }
+    assert_neq(code, 99, "E getrandom is refused in the child (precondition)");
+    assert_eq(code, 10, "E no address, and no query sent under a guessable id");
+    return 0;
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    #ifdef CYRIUS_TARGET_LINUX
+    var fds = _ad_open_fds();
+    _ad_judge_rows();
+    _ad_id_rows();
+    _ad_answer_rows();
+    _ad_time_rows();
+    _ad_park_rows();
+    _ad_over_rows();
+    test_group("6.8.2 — F: the sockets");
+    assert_eq(_ad_open_fds(), fds, "F every lookup above closed its socket");
+    _ad_no_random_rows();
+    #endif
+    #ifndef CYRIUS_TARGET_LINUX
+    assert_skip("not Linux: only its reactor asks a nameserver (macOS, agnos: no task; Windows: the system resolver)");
+    #endif
+    var r = assert_summary();
+    return r;
+}
+var r = main();
+syscall(SYS_EXIT, r);

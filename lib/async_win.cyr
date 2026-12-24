@@ -531,15 +531,20 @@ fn _asw_poll_ms(rt): i64 {
 
 # End every readiness park whose deadline has passed: the task READY with timed_out 1, and its
 # record's poll cancelled when no other task waits on it. Returns how many it ended.
+# ⛔ The completions already queued are taken first: a step takes ONE, so with two sockets ready when
+# another task had kept the thread past the deadlines, the second was reported timed out (lib/async.cyr
+# explains). No task runs in that loop, so it ends: a packet wakes a task, or is a cancelled poll's.
+# CHANGELOG [6.8.2]
 fn _asw_expire(rt): i64 {
-    var now = 0 - 1;
+    if (_asw_poll_ms(rt) != 0) { return 0; }         # no parked deadline has passed
+    var now = clock_now_ns();
+    while (_asw_take(rt, 0) == 1) { continue; }
     var n = 0;
     var t = load64(rt + 8);
     while (t != 0) {
         if (load64(t + 16) == TASK_WAITING) {
             var d = load64(t + 64);
             if (d >= 0) {
-                if (now < 0) { now = clock_now_ns(); }
                 if (now >= d) {
                     var rec = load64(t + 80);
                     _asw_unpark(t, 1);

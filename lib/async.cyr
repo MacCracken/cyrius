@@ -270,10 +270,21 @@ fn _async_poll_ms(rt): i64 {
     return ms;
 }
 
+# 1 when `fd` is ready now for one of `events` (1 readable, 4 writable), an error or a hang-up
+# included; else 0. 6.8.2.
+fn _async_ready_now(fd, events): i64 {
+    if ((events & 1) != 0) { if (fd_wait_ready(fd, 0, 0) == 1) { return 1; } }
+    if ((events & 4) != 0) { if (fd_wait_ready(fd, 1, 0) == 1) { return 1; } }
+    return 0;
+}
+
 # End every park whose deadline has passed: the task is READY with timed_out (@72) = 1, its wait
 # cleared, and its fd re-armed for the waiters left on it — DELeted when none is (no stale
 # registration). The clock is read only when some parked task has a deadline. Returns how many it
 # ended. 6.7.21. CHANGELOG [6.7.21]
+# ⛔ An fd that is ready all the same woke its task: timed_out 0. One wait takes eight fds, so with more
+# ready when another task had kept the thread past the deadlines, every one after the eighth was
+# reported timed out, and a server dropped a connection whose request was there. CHANGELOG [6.8.2]
 fn _async_expire(rt): i64 {
     var now = 0 - 1;
     var n = 0;
@@ -285,10 +296,10 @@ fn _async_expire(rt): i64 {
                 if (now < 0) { now = clock_now_ns(); }
                 if (now >= d) {
                     var fd = load64(t + 32);
+                    store64(t + 72, 1 - _async_ready_now(fd, load64(t + 56)));
                     store64(t + 32, 0 - 1);
                     store64(t + 56, 0);
                     store64(t + 64, 0 - 1);
-                    store64(t + 72, 1);
                     store64(t + 16, TASK_READY);
                     if (fd >= 0) { _async_fd_rearm(rt, fd); }
                     n += 1;
@@ -912,7 +923,8 @@ fn _async_dns_skip_name(buf, blen, off): i64 {
 
 # Parse a DNS response: verify the txid + rcode, skip the question, and return the
 # first A record's IPv4 (network-order bytes as an int, ready for async_connect), or
-# -1. Pragmatic — returns the first A answer (no CNAME-chain / name-match validation).
+# -1. Pragmatic — returns the first A answer (no CNAME-chain / name-match validation): whether the
+# message is the reply to a query at all is _async_dns_judge's to say (6.8.2).
 # 6.7.18 (D1): every read goes through a slice of buf[0, blen) — single bytes as `r[i]`, the
 # 16-bit fields through slice_get_be — checked in every build. CHANGELOG [6.7.18]
 fn _async_dns_parse_a(buf, blen, expected_id): i64 {
@@ -945,52 +957,158 @@ fn _async_dns_parse_a(buf, blen, expected_id): i64 {
     return 0 - 1;
 }
 
-# Resolve task: UDP-connect to the nameserver, send the A query, park on the reply,
-# parse it. ctx = { step, host, ns_addr, ns_port, fd, id, rt }.
-fn _async_resolve_task(ctx): i64 {
-    if (load64(ctx) == 0) {
-        var fd = syscall(SYS_SOCKET, 2, 2 | 524288, 0);  # AF_INET, SOCK_DGRAM|SOCK_CLOEXEC (v6.4.43)
-        if (fd < 0) { return 0 - 1; }
-        var sa[16];
-        store16(&sa, 2);
-        var port = load64(ctx + 24);
-        store16(&sa + 2, ((port & 0xFF) << 8) | ((port >> 8) & 0xFF));
-        store32(&sa + 4, load64(ctx + 16));             # nameserver addr
-        store64(&sa + 8, 0);
-        if (syscall(SYS_CONNECT, fd, &sa, 16) < 0) { syscall(SYS_CLOSE, fd); return 0 - 1; }
-        var qbuf[288];
-        var qlen = _async_dns_build_query(load64(ctx + 40), load64(ctx + 8), &qbuf);
-        if (qlen < 0) { syscall(SYS_CLOSE, fd); return 0 - 1; }
-        syscall(SYS_WRITE, fd, &qbuf, qlen);
-        store64(ctx + 32, fd);
-        store64(ctx, 1);
-        async_wait_fd(load64(ctx + 48), fd);            # park for the response
-        _async_own_fd(load64(ctx + 48), fd);             # retire closes the UDP fd on timeout
-        return 0;
+# A random 16-bit transaction id from the kernel's random source, or -1 when it gives none: the
+# lookup then fails.
+# ⛔ No fallback (a clock, an address, a pid): a guessable id is what lets a host that is not on the
+# path forge the answer. lib/net.cyr's _net_dns_id has the same rule. CHANGELOG [6.8.2]
+fn _async_dns_id(): i64 {
+    var b[8];
+    store64(&b, 0);
+    if (sys_getrandom(&b, 2, 0) != 2) { return 0 - 1; }
+    return load16(&b);
+}
+
+# Judge the datagram r[0, n) against the query q[0, qlen) it should answer. -2: it is NOT the reply to
+# this query (shorter than the query, another id, not marked as a response, not exactly one question,
+# or another question), so the lookup listens on. Otherwise it is, and _async_dns_parse_a's answer
+# stands: the first A address, or -1 when the reply carries none. A server sends the question back
+# byte for byte. The rule is lib/net.cyr's _net_dns_answer; this module does not include that one.
+# CHANGELOG [6.8.2]
+fn _async_dns_judge(r, n, q, qlen): i64 {
+    if (n < qlen) { return 0 - 2; }
+    var s: [u8] = 0;
+    slice_set(&s, r, n);
+    var qs: [u8] = 0;
+    slice_set(&qs, q, qlen);
+    var id = slice_get_be(&qs, 0, 2);
+    if (slice_get_be(&s, 0, 2) != id) { return 0 - 2; }
+    if ((s[2] & 0x80) == 0) { return 0 - 2; }              # QR: a response
+    if (slice_get_be(&s, 4, 2) != 1) { return 0 - 2; }     # QDCOUNT
+    for (var i = 12; i < qlen; i += 1) {
+        if (s[i] != qs[i]) { return 0 - 2; }
     }
-    var fd = load64(ctx + 32);
+    return _async_dns_parse_a(r, n, id);
+}
+
+# The resolve task's ctx. The query's own bytes are its tail: what is sent, sent again and compared
+# with the reply is one text, whatever the caller does with `host` in the meantime.
+const _AR_RT = 0;
+const _AR_NS = 8;         # the nameserver's address and port
+const _AR_PORT = 16;
+const _AR_FD = 24;        # the UDP socket; -1 until the task has run
+const _AR_SENDS = 32;     # how often the query was sent
+const _AR_READS = 40;     # the datagrams judged since the last send
+const _AR_UNTIL = 48;     # when the wait for that send is over (clock_now_ns)
+const _AR_QLEN = 56;      # the query's length; -1: there is none to send, the lookup fails
+const _AR_QUERY = 64;
+
+# End a lookup with `answer`: its socket is closed.
+fn _async_resolve_end(ctx, answer): i64 {
+    syscall(SYS_CLOSE, load64(ctx + _AR_FD));
+    return answer;
+}
+
+# Send the query and wait for its reply. Two sends at most: a third ends the lookup with -1, as does
+# a send the socket refuses or cuts short.
+fn _async_resolve_send(ctx): i64 {
+    var sends = load64(ctx + _AR_SENDS);
+    if (sends == 2) { return _async_resolve_end(ctx, 0 - 1); }
+    var qlen = load64(ctx + _AR_QLEN);
+    if (syscall(SYS_WRITE, load64(ctx + _AR_FD), ctx + _AR_QUERY, qlen) != qlen) {
+        return _async_resolve_end(ctx, 0 - 1);
+    }
+    store64(ctx + _AR_SENDS, sends + 1);
+    store64(ctx + _AR_READS, 0);
+    store64(ctx + _AR_UNTIL, clock_now_ns() + 2000000000);
+    return _async_resolve_park(ctx);
+}
+
+# Park until a datagram comes or the last send's 2 s are over; when they already are, send again.
+# ⛔ The clock ends a wait, never a datagram: a park made afresh for 2 s after each stray one would let
+# a stray every 1.9 s hold the lookup. A park the reactor refuses ends the lookup with -1: a task that
+# returns 0 without parking is done, and its 0 would read as the address 0.0.0.0. CHANGELOG [6.8.2]
+fn _async_resolve_park(ctx): i64 {
+    var left = load64(ctx + _AR_UNTIL) - clock_now_ns();
+    if (left <= 0) { return _async_resolve_send(ctx); }
+    var rt = load64(ctx + _AR_RT);
+    var fd = load64(ctx + _AR_FD);
+    if (async_wait_fd_ms(rt, fd, (left + 999999) / 1000000) < 0) { return _async_resolve_end(ctx, 0 - 1); }
+    _async_own_fd(rt, fd);                               # retire closes the UDP fd on timeout
+    return 0;
+}
+
+# The resolve task's first run: a non-blocking UDP socket connected to the nameserver, so that only
+# datagrams from its address are heard, and the first send.
+fn _async_resolve_start(ctx): i64 {
+    if (load64(ctx + _AR_QLEN) < 0) { return 0 - 1; }
+    var fd = syscall(SYS_SOCKET, 2, 2 | 524288, 0);      # AF_INET, SOCK_DGRAM|SOCK_CLOEXEC (v6.4.43)
+    if (fd < 0) { return 0 - 1; }
+    store64(ctx + _AR_FD, fd);
+    if (fd_set_nonblocking(fd) < 0) { return _async_resolve_end(ctx, 0 - 1); }
+    var sa[16];
+    store16(&sa, 2);
+    var port = load64(ctx + _AR_PORT);
+    store16(&sa + 2, ((port & 0xFF) << 8) | ((port >> 8) & 0xFF));
+    store32(&sa + 4, load64(ctx + _AR_NS));              # nameserver addr
+    store64(&sa + 8, 0);
+    if (syscall(SYS_CONNECT, fd, &sa, 16) < 0) { return _async_resolve_end(ctx, 0 - 1); }
+    return _async_resolve_send(ctx);
+}
+
+# Resolve task: each later run reads the datagrams that are there. One that is not the reply to this
+# query is passed over, up to eight of them a send (each is a guess at the id); when none is left,
+# _async_resolve_park says whether that send's 2 s are over.
+# ⛔ The socket is read before the clock is looked at, also when it was the clock that ended the park:
+# while another task kept the thread, the answer may have come. A lookup that asks async_timed_out first
+# gives -1 for a name the nameserver has answered.
+# ⛔ Until 6.8.2 every query carried the id 0x4342 and any datagram with that id was the answer,
+# whatever its question: a host that is not on the path had only the source port to guess to make a
+# program connect to an address of its choice (CYRIUS-2026-0062). One stray datagram ended the
+# lookup, and a lost one parked it for ever. CHANGELOG [6.8.2]
+fn _async_resolve_task(ctx): i64 {
+    var fd = load64(ctx + _AR_FD);
+    if (fd < 0) { return _async_resolve_start(ctx); }
     var rbuf[512];
-    var n = syscall(SYS_READ, fd, &rbuf, 512);
-    syscall(SYS_CLOSE, fd);
-    return _async_dns_parse_a(&rbuf, n, load64(ctx + 40));
+    loop {
+        var n = syscall(SYS_READ, fd, &rbuf, 512);
+        if (n == 0 - 11 || n == 0 - 4) { return _async_resolve_park(ctx); }   # EAGAIN, EINTR: nothing read
+        if (n < 0) { return _async_resolve_send(ctx); }      # nothing listens there: this send is over
+        var ip = _async_dns_judge(&rbuf, n, ctx + _AR_QUERY, load64(ctx + _AR_QLEN));
+        if (ip != 0 - 2) { return _async_resolve_end(ctx, ip); }
+        var reads = load64(ctx + _AR_READS) + 1;
+        store64(ctx + _AR_READS, reads);
+        if (reads == 8) { return _async_resolve_send(ctx); }
+    }
 }
 
 # Async DNS A-record resolution on the reactor via nameserver `ns_addr`:`ns_port`
 # (`ns_addr` = network-order IPv4 bytes as an int, e.g. 0x0100007F for 127.0.0.1;
 # `ns_port` host-order, usually 53). Returns a task handle whose result (via task_join)
 # is the resolved IPv4 in the same network-order-int form — feed it straight to
-# async_connect — or -1 on failure. The reactor parks on the UDP reply, so other tasks
-# run concurrently. Linux only. v6.4.40 (async DNS).
+# async_connect — or -1 on failure: a name DNS cannot carry, no random id to be had, a reply
+# without an A record, a closed port, or no reply to two sends of 2 s each. The query's id is
+# random, and only the reply to this query is taken: its id and its question, from the
+# nameserver's address. `host` is read here, not later. The reactor parks on the UDP reply, so
+# other tasks run concurrently; async_with_timeout bounds a lookup more tightly. Linux only.
+# v6.4.40 (async DNS). CHANGELOG [6.8.2]
 fn async_resolve(rt, ns_addr, ns_port, host): i64 {
-    var ctx = alloc_via(load64(rt + 32), 56);       # rt's allocator (arena-reclaimable)
+    var q[288];
+    var qlen = 0 - 1;
+    var id = _async_dns_id();
+    if (id >= 0) { qlen = _async_dns_build_query(id, host, &q); }
+    var size = _AR_QUERY;
+    if (qlen > 0) { size += qlen; }
+    var ctx = alloc_via(load64(rt + 32), size);     # rt's allocator (arena-reclaimable)
     if (ctx == 0) { return 0; }      # out of memory: no task (async_spawn's own OOM answer). CHANGELOG [6.6.10]
-    store64(ctx, 0);
-    store64(ctx + 8, host);
-    store64(ctx + 16, ns_addr);
-    store64(ctx + 24, ns_port);
-    store64(ctx + 32, 0);          # fd
-    store64(ctx + 40, 0x4342);     # txid
-    store64(ctx + 48, rt);
+    store64(ctx + _AR_RT, rt);
+    store64(ctx + _AR_NS, ns_addr);
+    store64(ctx + _AR_PORT, ns_port);
+    store64(ctx + _AR_FD, 0 - 1);
+    store64(ctx + _AR_SENDS, 0);
+    store64(ctx + _AR_READS, 0);
+    store64(ctx + _AR_UNTIL, 0);
+    store64(ctx + _AR_QLEN, qlen);
+    if (qlen > 0) { memcpy(ctx + _AR_QUERY, &q, qlen); }
     return async_spawn(rt, &_async_resolve_task, ctx);
 }
 

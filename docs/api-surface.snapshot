@@ -1362,6 +1362,7 @@ grp::grp_gid/1
 grp::grp_invalidate_cache/0
 grp::grp_name/1
 grp::grp_passwd/1
+grp::grp_setgroups/2
 hashmap::hash_str_v/1
 hashmap::hash_u64/1
 hashmap::map_cap/1

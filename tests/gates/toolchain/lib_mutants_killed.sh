@@ -41,7 +41,9 @@
 #       (alloc_lock.txt), and since 6.8.1 the native TLS certificate path search (tls_chain_search.txt)
 #       and where native TLS keeps its process-long caches (tls_caches_reset.txt), and the private key it is given
 #       (tls_key_pair.txt), what a TLS write's idle timeout counts (tls_idle_write.txt), how native TLS reads a
-#       certificate's DER (tls_san.txt) and the message it comes in (tls_certificate_message.txt)) and the `# mutant:` line
+#       certificate's DER (tls_san.txt) and the message it comes in (tls_certificate_message.txt), and since 6.8.2 the
+#       async resolver's id and the replies it takes (async_dns.txt) and a park's deadline when its fd is ready
+#       (async_park.txt)) and the `# mutant:` line
 #       of net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
 # MUTATION: the lines below, each a defect in the driver that this gate's S rows must name
