@@ -793,9 +793,10 @@ fn _SYSX_ACTUALLY(n): i64 { return 0; }
 # ================================================================
 # What this backend has no use for
 # ================================================================
-# Every emitter shared code can call is defined in this directory, or the compiler does not build. One with no use here
-# writes nothing, and tests/gates/platform/riscv64_identity.sh lists it with its reason: a `return 0` for another would
-# drop an instruction from a program that then runs. CHANGELOG [6.8.2]
+# Every emitter shared code can call is defined in this directory, or, for PE and Mach-O, in
+# backend/common/foreign_shims.cyr: where one is missing the compiler does not build. One with no use here writes
+# nothing, and tests/gates/platform/riscv64_identity.sh lists it with its reason: a `return 0` for another would drop an
+# instruction from a program that then runs. CHANGELOG [6.8.2]
 #
 # A float is a bit pattern in a0 between operations (`_BACKEND_F64_IN_FP` 0), so x86's moves to and from xmm0 are none.
 fn EMOVQ_X0_A(S): i64 { return 0; }
