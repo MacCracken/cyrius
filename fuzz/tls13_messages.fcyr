@@ -1,0 +1,446 @@
+# Fuzz: every handshake message of TLS 1.3 the native stack takes from a peer (lib/tls_native_hs13.cyr) after the
+# ClientHello, which is fuzz/tls_client_hello.fcyr's. The client's: ServerHello, HelloRetryRequest, the server's
+# encrypted flight, and what comes after the handshake (session tickets, KeyUpdates). The server's: the client's
+# Certificate, CertificateVerify and Finished.
+#
+# The messages are the library's own, built once by its own builders under a fixed entropy source, and changed by
+# fuzz/fz_tls.cyr: bytes, a length, or a vector with the lengths around it put right. Each case parses one with a fresh
+# ctx. A message that comes in the clear, or is handed over opened, ends at a page no access is allowed to.
+#   - THE FLIGHT is changed first and sealed under the real handshake key after it, one time in four over two records.
+#     The CertificateVerify signs what is before it, so a changed flight ends there at the latest. A server that lies
+#     knows its own key: one flight in three is changed in front of the CertificateVerify and signed again.
+#   - AFTER THE HANDSHAKE the bytes are 1-4 messages cut into 1-4 records anywhere. The answer, the KeyUpdates taken and
+#     whether the ctx stands inside a message must be what a reader of the whole stream says (_t13_expect).
+# CHANGELOG [6.8.3]
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/tls_native.cyr"
+include "fuzz/fz_driver.cyr"
+include "fuzz/fz_tls.cyr"
+
+const _T13_CASES = 8000;
+enum T13Seed {
+    _T13_FLIGHT = 0; _T13_SIGNED = 1; _T13_SH = 2; _T13_HRR = 3;
+    _T13_POST = 4; _T13_CERT = 5; _T13_CV = 6; _T13_FIN = 7;
+}
+var _t13_mix = "0342371435263407";
+const _T13_SEEDS = 8;
+var _t13_p: i64[_T13_SEEDS];        # each message with its header
+var _t13_n: i64[_T13_SEEDS];
+var _t13_kind: i64[_T13_SEEDS];     # its FtMessage
+
+var _t13_cl = 0;                    # a client that has sent its ClientHello, for its key pair ...
+var _t13_ch = 0;                    # ... and that ClientHello
+var _t13_chn = 0;
+var _t13_up = 0;                    # the same client after the ServerHello, for its handshake keys
+var _t13_signed = 0;                # the length of the seed flight in front of its CertificateVerify
+
+# The ctx slot `off`: a copy of the `n` bytes `from` has there.
+fn _t13_copy(a, ctx, from, off, n): i64 {
+    store64(ctx + off, ft_dup(a, load64(from + off), n));
+    return 0;
+}
+
+# A client that has sent the seed ClientHello, without the 0.5 ms its key pair costs.
+fn _t13_client(a): i64 {
+    var cl = ft_client(a);
+    store64(cl + TLS_CTX_OFF_CH_BUF, ft_dup(a, _t13_ch, _t13_chn));
+    store64(cl + TLS_CTX_OFF_CH_LEN, _t13_chn);
+    _t13_copy(a, cl, _t13_cl, TLS_CTX_OFF_CLIENT_RANDOM, 32);
+    _t13_copy(a, cl, _t13_cl, TLS_CTX_OFF_EPH_PRIV, _TN_EPH_MAX);
+    _t13_copy(a, cl, _t13_cl, TLS_CTX_OFF_EPH_PUB, 32);
+    store64(cl + TLS_CTX_OFF_KS_GROUP, TLS_GROUP_X25519);
+    return cl;
+}
+
+# A transcript of the seed ClientHello, the seed ServerHello and `n` bytes of `p`.
+fn _t13_transcript(a, p, n): i64 {
+    var ts = tls_native_transcript_init_in(a, TLS_HASH_SHA384);
+    tls_native_transcript_update(ts, _t13_ch, _t13_chn);
+    tls_native_transcript_update(ts, _t13_p[_T13_SH], _t13_n[_T13_SH]);
+    if (n > 0) { tls_native_transcript_update(ts, p, n); }
+    return ts;
+}
+
+# That client after the seed ServerHello: it opens the server's flight.
+fn _t13_client_up(a): i64 {
+    var cl = _t13_client(a);
+    store64(cl + TLS_CTX_OFF_CIPHER, TLS_AES_256_GCM_SHA384);
+    store64(cl + TLS_CTX_OFF_VERSION, TLS_VERSION_1_3);
+    store64(cl + TLS_CTX_OFF_STATE, TLS_STATE_WAIT_EE);
+    store64(cl + TLS_CTX_OFF_TRANSCRIPT, _t13_transcript(a, 0, 0));
+    _t13_copy(a, cl, _t13_up, TLS_CTX_OFF_SRV_HS_KEY, 32);
+    _t13_copy(a, cl, _t13_up, TLS_CTX_OFF_SRV_HS_IV, 12);
+    return cl;
+}
+
+# A server that asks for a certificate, with the fuzz certificate for its trust root, waiting for the client's flight.
+fn _t13_auth_server(a): i64 {
+    var srv = ft_server(a);
+    store64(srv + TLS_CTX_OFF_VERSION, TLS_VERSION_1_3);
+    store64(srv + TLS_CTX_OFF_CIPHER, TLS_AES_256_GCM_SHA384);
+    store64(srv + TLS_CTX_OFF_STATE, TLS_STATE_WAIT_CLIENT_FLIGHT2);
+    store64(srv + TLS_CTX_OFF_TRANSCRIPT, _t13_transcript(a, 0, 0));
+    tls_native_set_verify(srv, 1 + fz_below(2));
+    if (tls_native_set_ca_bundle(srv, ft_cert, ft_certn, 1) != TLS_OK) { ft_fail("setup", "no trust root"); }
+    return srv;
+}
+
+# The handshake secrets of the server's Finished rows: any shared secret does.
+fn _t13_schedule(srv, a): i64 {
+    var dhe[32];
+    memset(&dhe, 0x5A, 32);
+    var ks = tls_native_keysched_new_in(a, TLS_HASH_SHA384);
+    if (tls_native_keysched_derive_handshake(ks, &dhe, 32, load64(srv + TLS_CTX_OFF_TRANSCRIPT)) != TLS_OK) {
+        ft_fail("setup", "no handshake secrets");
+    }
+    store64(srv + TLS_CTX_OFF_KEYSCHED, ks);
+    return ks;
+}
+
+# The CertificateVerify of a server that sent the `n` bytes at `p` after its ServerHello, put behind them: the new
+# length.
+fn _t13_sign(a, p, n): i64 {
+    var srv = ft_server(a);
+    store64(srv + TLS_CTX_OFF_TRANSCRIPT, _t13_transcript(a, p, n));
+    var cv = _tn_build_cert_verify(srv, p + n, FT_CAP - n, "TLS 1.3, server CertificateVerify", 33);
+    if (cv < 0) { ft_fail("setup", "no CertificateVerify"); }
+    return n + cv;
+}
+
+fn _t13_seed(i, kind, p, n): i64 {
+    if (n < 0) { ft_fail("setup", "a seed could not be built"); }
+    _t13_p[i] = p;
+    _t13_n[i] = n;
+    _t13_kind[i] = kind;
+    if (ft_frames(kind, p, n, 1) != 1 || ft_span != n) { ft_fail("setup", "the reader refuses a seed"); }
+    return 0;
+}
+
+fn _t13_setup(): i64 {
+    ft_setup("tls13 messages fuzz");
+    _t13_cl = ft_client(0);
+    _t13_ch = alloc(1024);
+    _t13_chn = tls_native_client_build_hello(_t13_cl, _t13_ch, 1024);
+    if (_t13_chn < 0) { ft_fail("setup", "no ClientHello"); }
+    var srv = ft_server(0);
+    tls_native_set_verify(srv, TLS_VERIFY_PEER);
+    var sh = alloc(512);
+    _t13_seed(_T13_SH, FT_SH13, sh, tls_native_server_respond_hello(srv, _t13_ch, _t13_chn, sh, 512));
+    var hrr = alloc(67);
+    _t13_seed(_T13_HRR, FT_HRR, hrr, ft_hrr(hrr));
+    _t13_up = ft_client(0);
+    var again[1024];
+    tls_native_client_build_hello(_t13_up, &again, 1024);
+    if (tls_native_client_parse_server_hello(_t13_up, sh, _t13_n[_T13_SH]) != TLS_OK) { ft_fail("setup", "no keys"); }
+    # the server's flight, its Certificate a chain of two: the builder writes the leaf alone
+    var fl = alloc(FT_CAP);
+    var n = _tn_build_ee(srv, fl, FT_CAP);
+    n = n + _tn_build_cert_request(fl + n, FT_CAP - n);
+    var cert = fl + n;
+    var cn = _tn_build_certificate(srv, cert, FT_CAP - n);
+    ft_frames(FT_CERT13, cert, cn, 1);
+    cn = ft_append(cert, cn, 2, cert + 8, 3 + ft_certn + 2);
+    var ccert = alloc(cn);
+    memcpy(ccert, cert, cn);
+    _t13_seed(_T13_CERT, FT_CERT13, ccert, cn);
+    _t13_signed = n + cn;
+    n = _t13_sign(0, fl, _t13_signed);
+    tls_native_handshake_write_header(fl + n, TLS_HS_FINISHED, 48);
+    memset(fl + n + 4, 0x5A, 48);                     # kept for the next step (tls_native_client_finish), not read
+    _t13_seed(_T13_FLIGHT, FT_FLIGHT13, fl, n + 52);
+    _t13_seed(_T13_SIGNED, FT_FLIGHT13, fl, n + 52);
+    # the client's CertificateVerify and Finished, over the transcript every server ctx here begins with
+    var c2 = _t13_auth_server(0);
+    var cv = alloc(512);
+    _t13_seed(_T13_CV, FT_CV, cv, _tn_build_cert_verify(c2, cv, 512, "TLS 1.3, client CertificateVerify", 33));
+    var sec[48];
+    var fk[48];
+    var th[48];
+    var ks = _t13_schedule(c2, 0);
+    tls_native_keysched_get_secret(ks, TLS_KS_CLIENT_HANDSHAKE, &sec);
+    tls_native_hkdf_expand_label(&sec, 48, "finished", 8, 0, 0, TLS_HASH_SHA384, &fk, 48);
+    tls_native_transcript_digest(load64(c2 + TLS_CTX_OFF_TRANSCRIPT), &th);
+    var fin = alloc(52);
+    tls_native_handshake_write_header(fin, TLS_HS_FINISHED, 48);
+    hmac_sha384(&fk, 48, &th, 48, fin + 4);
+    _t13_seed(_T13_FIN, FT_FIN, fin, 52);
+    return 0;
+}
+
+# --- the server's flight ---
+
+# `n` plaintext bytes at `p` sealed as the server's next record of type `ct`, at `out`: its length.
+var _t13_seq[8];
+fn _t13_seal(cl, ct, p, n, out): i64 {
+    var r = tls_native_record_seal(load64(cl + TLS_CTX_OFF_CIPHER), load64(cl + TLS_CTX_OFF_SRV_HS_KEY),
+      load64(cl + TLS_CTX_OFF_SRV_HS_IV), &_t13_seq, ct, p, n, out, n + 22);
+    if (r < 0) { ft_fail("setup", "a record does not seal"); }
+    return r;
+}
+
+fn _t13_flight(s, a): i64 {
+    var n = _t13_n[s];
+    memcpy(ft_w, _t13_p[s], n);
+    if (s == _T13_SIGNED) {
+        # the EncryptedExtensions, the CertificateRequest or the Certificate changed, and signed for
+        ft_frames(FT_FLIGHT13, ft_w, n, 1);
+        n = _t13_signed;
+        n = _t13_sign(a, ft_w, _t13_change(n));
+        memcpy(ft_w + n, _t13_p[_T13_SIGNED] + _t13_n[_T13_SIGNED] - 52, 52);
+        n = n + 52;
+    } else {
+        n = ft_mutate(FT_FLIGHT13, 1, ft_w, n, FT_CAP);
+    }
+    var framed = ft_frames(FT_FLIGHT13, ft_w, n, 1);
+    if (ft_span != n) { framed = 0; }
+    var cl = _t13_client_up(a);
+    store64(&_t13_seq, 0);
+    var first = n;
+    if (fz_one_in(4) == 1) { first = fz_below(n + 1); }
+    var ct = TLS_CT_HANDSHAKE;
+    if (fz_one_in(64) == 1) { ct = 20 + fz_below(4); }
+    if (ct != TLS_CT_HANDSHAKE) { framed = 0; }
+    var rec = alloc_via(a, first + 22);
+    var rn = _t13_seal(cl, ct, ft_w, first, rec);
+    ft_inn = 0;
+    ft_inp = 0;
+    if (first < n) { ft_inn = _t13_seal(cl, TLS_CT_HANDSHAKE, ft_w + first, n - first, ft_in); }
+    var r = tls_native_client_recv_flight(cl, rec, rn);
+    var took = ft_answer("a server's flight", cl, r, framed, FT_FAILS);
+    fz_mix(load64(cl + TLS_CTX_OFF_CERT_REQUESTED));
+    if (took == 0) { return 0; }
+    fz_mix(load64(load64(cl + TLS_CTX_OFF_SERVER_INTERS)));
+    if (load64(cl + TLS_CTX_OFF_SRV_FIN_LEN) < 4) { ft_fail("a server's flight", "taken with no Finished kept"); }
+    return 1;
+}
+
+# The seed flight in ft_w, `n` bytes of it in front of the CertificateVerify, one message of them changed: the new
+# length.
+fn _t13_change(n): i64 {
+    # the three messages' starts, from their headers
+    var pick = fz_below(3);
+    var at = 0;
+    while (pick > 0) { at = at + 4 + _tn_be24_r(ft_w + at + 1); pick = pick - 1; }
+    var kind = FT_EE;
+    var t = load8(ft_w + at) & 0xFF;
+    if (t == TLS_HS_CERTIFICATE_REQUEST) { kind = FT_CR13; }
+    if (t == TLS_HS_CERTIFICATE) { kind = FT_CERT13; }
+    var l = 4 + _tn_be24_r(ft_w + at + 1);
+    var tail = n - at - l;
+    var keep = ft_out;                                # what is behind it, while it grows
+    memcpy(keep, ft_w + at + l, tail);
+    var m = ft_mutate(kind, 1, ft_w + at, l, l + 1024);
+    # its own length is put right more often than not, or most cases end at the first message
+    if (fz_one_in(4) != 1 && m >= 4) { _tn_be24_w(ft_w + at + 1, m - 4); }
+    memcpy(ft_w + at + m, keep, tail);
+    return at + m + tail;
+}
+
+# --- the messages in the clear ---
+
+fn _t13_hello(s, a): i64 {
+    var n = _t13_n[s];
+    memcpy(ft_w, _t13_p[s], n);
+    n = ft_mutate(_t13_kind[s], 1, ft_w, n, FT_CAP);
+    var framed = ft_frames(_t13_kind[s], ft_w, n, 1);
+    if (ft_span != n) { framed = 0; }
+    var e = fz_edge(a, ft_w, n);
+    var cl = _t13_client(a);
+    if (s == _T13_SH) {
+        var r = tls_native_client_parse_server_hello(cl, e, n);
+        if (ft_answer("a ServerHello", cl, r, framed, FT_FAILS | FT_ALERTS) == 0) { return 0; }
+        ft_inside("a ServerHello", load64(cl + TLS_CTX_OFF_PEER_PUB), 32, e, n);
+        fz_mix_bytes(load64(cl + TLS_CTX_OFF_SRV_HS_KEY), 32);
+        return 1;
+    }
+    # the driver's room for the second ClientHello
+    var out = alloc_via(a, 2048 + n);
+    var h = tls_native_client_process_hrr(cl, e, n, out, 2048 + n);
+    if (ft_answer("a HelloRetryRequest", cl, h, framed, FT_FAILS | FT_ALERTS) == 0) { return 0; }
+    fz_mix_bytes(out, h);
+    if (ft_frames(FT_CH13, out, h, 1) != 1 || ft_span != h) {
+        ft_fail("a HelloRetryRequest", "its answer is no ClientHello");
+    }
+    return 1;
+}
+
+# --- the client's flight ---
+
+fn _t13_server(s, a): i64 {
+    var n = _t13_n[s];
+    memcpy(ft_w, _t13_p[s], n);
+    n = ft_mutate(_t13_kind[s], 1, ft_w, n, FT_CAP);
+    var framed = ft_frames(_t13_kind[s], ft_w, n, 1);
+    if (ft_span != n) { framed = 0; }
+    var e = fz_edge(a, ft_w, n);
+    var srv = _t13_auth_server(a);
+    var r = 0;
+    if (s == _T13_CERT) {
+        r = tls_native_server_recv_client_certificate(srv, e, n);
+        if (ft_answer("a client's Certificate", srv, r, framed, FT_FAILS) == 0) { return 0; }
+        fz_mix(load64(srv + TLS_CTX_OFF_CLIENT_CERT) != 0);
+        return 1;
+    }
+    if (s == _T13_CV) {
+        var leaf = x509_cert_alloc_into(_tn_arena(srv));
+        if (x509_parse_into(ft_cert, ft_certn, leaf, _tn_arena(srv)) != 1) { ft_fail("setup", "no client leaf"); }
+        store64(srv + TLS_CTX_OFF_CLIENT_CERT, leaf);
+        r = tls_native_server_recv_client_certverify(srv, e, n);
+        return ft_answer("a client's CertificateVerify", srv, r, framed, FT_FAILS);
+    }
+    _t13_schedule(srv, a);
+    r = tls_native_server_recv_client_finished(srv, e, n);
+    if (ft_answer("a client's Finished", srv, r, framed, FT_FAILS) == 0) { return 0; }
+    if (tls_native_get_state(srv) != TLS_STATE_CONNECTED) { ft_fail("a client's Finished", "taken, not connected"); }
+    if (memeq(ft_w, _t13_p[_T13_FIN], 52) != 1) { ft_fail("a client's Finished", "taken, and it is not the one"); }
+    return 1;
+}
+
+# --- after the handshake ---
+
+var _t13_cut: i64[8];               # where each record ends
+var _t13_cuts = 0;
+var _t13_want = 0;                  # what _t13_expect found: the first answer that is no TLS_OK, or TLS_OK ...
+var _t13_want_at = 0;               # ... the record it answers ...
+var _t13_updates = 0;               # ... the KeyUpdates taken ...
+var _t13_inside = 0;                # ... and 1 when the stream ends inside a message
+
+# The record byte `i` of the stream is in.
+fn _t13_record_of(i): i64 {
+    var c = 0;
+    while (i >= _t13_cut[c]) { c = c + 1; }
+    return c;
+}
+fn _t13_refuse(i, code): i64 {
+    _t13_want = code;
+    _t13_want_at = _t13_record_of(i);
+    return 0;
+}
+
+# What the `n` bytes of messages in ft_w come to, read whole and not record by record (RFC 8446 §4.6.3, §5.1): a
+# KeyUpdate is refused at the byte that shows it, taken when its last byte ends a record; anything else is passed over.
+fn _t13_expect(n): i64 {
+    _t13_want = TLS_OK;
+    _t13_want_at = 0 - 1;
+    _t13_updates = 0;
+    _t13_inside = 1;
+    var at = 0;
+    while (at < n) {
+        if (at + 4 > n) { return 0; }
+        var l = _tn_be24_r(ft_w + at + 1);
+        if ((load8(ft_w + at) & 0xFF) == TLS_HS_KEY_UPDATE) {
+            if (l != 1) { return _t13_refuse(at + 3, TLS_ERR_BAD_HANDSHAKE); }
+            if (at + 5 > n) { return 0; }
+            if ((load8(ft_w + at + 4) & 0xFF) > 1) { return _t13_refuse(at + 4, TLS_ERR_BAD_HANDSHAKE); }
+            if (_t13_cut[_t13_record_of(at + 4)] != at + 5) { return _t13_refuse(at + 4, TLS_ERR_PROTOCOL); }
+            _t13_updates = _t13_updates + 1;
+        }
+        at = at + 4 + l;
+        if (at > n) { return 0; }
+    }
+    _t13_inside = 0;
+    return 0;
+}
+
+fn _t13_post(a): i64 {
+    # 1-4 messages: tickets (one time in four with a KeyUpdate's bytes somewhere in them) and KeyUpdates
+    var n = 0;
+    var m = 1 + fz_below(4);
+    while (m > 0) {
+        if (fz_one_in(3) == 1) {
+            tls_native_handshake_write_header(ft_w + n, TLS_HS_KEY_UPDATE, 1);
+            store8(ft_w + n + 4, fz_below(2));
+            n = n + 5;
+        } else {
+            var tl = fz_below(200);
+            tls_native_handshake_write_header(ft_w + n, TLS_HS_NEW_SESSION_TICKET, tl);
+            memset(ft_w + n + 4, 7, tl);
+            if (tl > 5 && fz_one_in(4) == 1) {
+                var o = n + 4 + fz_below(tl - 5);
+                tls_native_handshake_write_header(ft_w + o, TLS_HS_KEY_UPDATE, 1);
+                store8(ft_w + o + 4, 0);
+            }
+            n = n + 4 + tl;
+        }
+        m = m - 1;
+    }
+    if (fz_one_in(3) == 1) { n = _ft_mut_bytes(ft_w, n, FT_CAP); }
+    if (n < 1) { return 1; }                          # a record holds something
+    # the records: half the cuts where a message ends or looks as if it did, the others anywhere
+    _t13_cuts = 0;
+    var last = 0;
+    var c = fz_below(4);
+    while (c > 0 && last + 1 < n) {
+        var cut = last + 1 + fz_below(n - last - 1);
+        if (fz_one_in(2) == 1) {
+            var f = cut;
+            while (f + 1 < n && (load8(ft_w + f) & 0xFF) != TLS_HS_KEY_UPDATE) { f = f + 1; }
+            if (f + 1 < n) { cut = f + 5 * fz_below(2); }
+        }
+        if (cut < n) { _t13_cut[_t13_cuts] = cut; _t13_cuts = _t13_cuts + 1; last = cut; }
+        c = c - 1;
+    }
+    _t13_cut[_t13_cuts] = n;
+    _t13_cuts = _t13_cuts + 1;
+    _t13_expect(n);
+    # a client with application keys of its own making
+    var cl = ft_client(a);
+    store64(cl + TLS_CTX_OFF_VERSION, TLS_VERSION_1_3);
+    store64(cl + TLS_CTX_OFF_CIPHER, TLS_AES_256_GCM_SHA384);
+    store64(cl + TLS_CTX_OFF_STATE, TLS_STATE_CONNECTED);
+    store64(cl + TLS_CTX_OFF_SRV_APP_SECRET, ft_dup(a, ft_cert, 48));
+    store64(cl + TLS_CTX_OFF_SRV_APP_KEY, ft_dup(a, ft_cert, 32));
+    store64(cl + TLS_CTX_OFF_SRV_APP_IV, ft_dup(a, ft_cert, 12));
+    store64(cl + TLS_CTX_OFF_CLI_APP_SECRET, ft_dup(a, ft_cert, 48));
+    store64(cl + TLS_CTX_OFF_CLI_APP_KEY, ft_dup(a, ft_cert, 32));
+    store64(cl + TLS_CTX_OFF_CLI_APP_IV, ft_dup(a, ft_cert, 12));
+    var from = 0;
+    var i = 0;
+    var r = TLS_OK;
+    while (i < _t13_cuts && r == TLS_OK) {
+        var len = _t13_cut[i] - from;
+        r = _tn_post_handshake(cl, fz_edge(a, ft_w + from, len), len, 1);
+        from = _t13_cut[i];
+        i = i + 1;
+    }
+    fz_mix(r);
+    fz_mix(i);
+    fz_mix_bytes(load64(cl + TLS_CTX_OFF_SRV_APP_KEY), 32);
+    fz_mix_bytes(load64(cl + TLS_CTX_OFF_CLI_APP_KEY), 32);
+    var msg = "the messages after the handshake";
+    if (r != _t13_want) { ft_fail(msg, "another answer than the whole stream gives"); }
+    if (r != TLS_OK && i - 1 != _t13_want_at) { ft_fail(msg, "refused at another record than the whole stream says"); }
+    if (load64(cl + TLS_CTX_OFF_KEY_UPDATES) != _t13_updates) { ft_fail(msg, "another count of KeyUpdates"); }
+    if (memeq(load64(cl + TLS_CTX_OFF_SRV_APP_SECRET), ft_cert, 48) != (_t13_updates == 0)) {
+        ft_fail(msg, "the receive secret rotated with no KeyUpdate, or did not with one");
+    }
+    if (r != TLS_OK) { return 0; }
+    if ((load64(cl + TLS_CTX_OFF_HS_SPLIT) != 0) != _t13_inside) { ft_fail(msg, "another place in the stream"); }
+    return 1;
+}
+
+fn _t13_case(k): i64 {
+    var s = ft_turn(k, _t13_mix);
+    var a = fz_arena();
+    var took = 0;
+    if (s == _T13_FLIGHT || s == _T13_SIGNED) { took = _t13_flight(s, a); }
+    elif (s == _T13_SH || s == _T13_HRR) { took = _t13_hello(s, a); }
+    elif (s == _T13_POST) { took = _t13_post(a); }
+    else { took = _t13_server(s, a); }
+    ft_count(s, took, _T13_CASES, _T13_SEEDS);
+    return 0;
+}
+
+_t13_setup();
+var _ec = fz_run("tls13 messages fuzz", _T13_CASES, &_t13_case);
+syscall(60, _ec);

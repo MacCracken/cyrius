@@ -1,0 +1,270 @@
+# Fuzz: every handshake message of TLS 1.2 the native stack takes from a peer (lib/tls_native_hs12.cyr). The client's:
+# ServerHello, Certificate, ServerKeyExchange, CertificateRequest and the whole server flight. The server's:
+# ClientHello, the client's Certificate, ClientKeyExchange, CertificateVerify and Finished.
+#
+# The messages are the library's own, built once by its own builders under a fixed entropy source, and changed by
+# fuzz/fz_tls.cyr: bytes, a length, or a vector with the lengths around it put right. Each case parses one with a fresh
+# ctx, where it ends at a page no access is allowed to: a length test that is gone is a signal 11 there, or an answer
+# fuzz/fz_tls.cyr's checks do not allow. A server that refuses its client says why: one alert record. CHANGELOG [6.8.3]
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/tls_native.cyr"
+include "fuzz/fz_driver.cyr"
+include "fuzz/fz_tls.cyr"
+
+const _T12_CASES = 8000;
+enum T12Seed {
+    _T12_CH = 0; _T12_SH = 1; _T12_CERT = 2; _T12_SKE = 3; _T12_CR = 4; _T12_FLIGHT = 5;
+    _T12_CKE = 6; _T12_CCERT = 7; _T12_CV = 8; _T12_FIN = 9;
+}
+var _t12_mix = "0123456120782914";
+const _T12_SEEDS = 10;
+var _t12_p: i64[_T12_SEEDS];        # each message with its header
+var _t12_n: i64[_T12_SEEDS];
+var _t12_kind: i64[_T12_SEEDS];     # its FtMessage
+
+var _t12_random = 0;                # both sides' random: 32 bytes
+var _t12_master = 0;                # the master secret under the Finished: 48 bytes
+const _T12_CONTENT = 200;           # what the client's CertificateVerify signs: any bytes do
+var _t12_content = 0;
+
+fn _t12_seed(i, kind, p, n): i64 {
+    if (n < 0) { ft_fail("setup", "a seed could not be built"); }
+    _t12_p[i] = p;
+    _t12_n[i] = n;
+    _t12_kind[i] = kind;
+    if (ft_frames(kind, p, n, 1) != 1) { ft_fail("setup", "the reader refuses a seed"); }
+    return 0;
+}
+
+# The ctx slots a Finished is made and checked from.
+fn _t12_finished(ctx, a): i64 {
+    store64(ctx + TLS_CTX_OFF_CIPHER, TLS_AES_256_GCM_SHA384);
+    store64(ctx + TLS_CTX_OFF_MASTER12, ft_dup(a, _t12_master, 48));
+    var ts = tls_native_transcript_init_in(a, TLS_HASH_SHA384);
+    tls_native_transcript_update(ts, _t12_content, _T12_CONTENT);
+    store64(ctx + TLS_CTX_OFF_TRANSCRIPT, ts);
+    return 0;
+}
+
+fn _t12_setup(): i64 {
+    ft_setup("tls12 messages fuzz");
+    _t12_random = alloc(32);
+    _ft_entropy(_t12_random, 32, 0);
+    _t12_master = alloc(48);
+    _ft_entropy(_t12_master, 48, 0);
+    _t12_content = alloc(_T12_CONTENT);
+    memset(_t12_content, 0x5A, _T12_CONTENT);
+    # the server's messages, from a server that read the client's
+    var ch = alloc(1024);
+    _t12_seed(_T12_CH, FT_CH12, ch, tls_native_12_build_client_hello(ft_client(0), ch, 1024));
+    var srv = ft_server(0);
+    if (_tn_12_parse_client_hello(srv, ch + 4, _t12_n[_T12_CH] - 4) < 0) { ft_fail("setup", "no ClientHello"); }
+    store64(srv + TLS_CTX_OFF_SERVER_RANDOM, _t12_random);
+    store64(srv + TLS_CTX_OFF_CLIENT_RANDOM, _t12_random);
+    if (_tn_ephemeral_keygen(srv, load64(srv + TLS_CTX_OFF_GROUP)) != TLS_OK) { ft_fail("setup", "no key pair"); }
+    var sh = alloc(512);
+    _t12_seed(_T12_SH, FT_SH12, sh, _tn_build_server_hello_12(srv, sh, 512, 1));
+    var ske = alloc(1024);
+    _t12_seed(_T12_SKE, FT_SKE, ske, _tn_12_build_server_kex(srv, ske, 1024));
+    var cr = alloc(64);
+    _t12_seed(_T12_CR, FT_CR12, cr, _tn_12_build_cert_request(cr, 64));
+    # a chain of two: the builder writes the leaf alone
+    var cert = alloc(1024);
+    var n = _tn_build_certificate_12(srv, cert, 1024);
+    ft_frames(FT_CERT12, cert, n, 1);
+    n = ft_append(cert, n, 1, cert + 7, 3 + ft_certn);
+    _t12_seed(_T12_CERT, FT_CERT12, cert, n);
+    _t12_seed(_T12_CCERT, FT_CERT12, cert, n);
+    var fl = alloc(4096);
+    var p = 0;
+    var i = _T12_SH;
+    while (i <= _T12_CR) {
+        memcpy(fl + p, _t12_p[i], _t12_n[i]);
+        p = p + _t12_n[i];
+        i = i + 1;
+    }
+    _t12_seed(_T12_FLIGHT, FT_FLIGHT12, fl, p + tls_native_12_build_server_hello_done(fl + p, 4));
+    # the client's
+    var cke = alloc(128);
+    _t12_seed(_T12_CKE, FT_CKE, cke, _tn_12_build_client_kex(_t12_random, 32, cke, 128));
+    var cv = alloc(512);
+    n = _tn_12_build_cert_verify(srv, TLS_SIG_ECDSA_SECP256R1_SHA256, _t12_content, _T12_CONTENT, cv, 512);
+    _t12_seed(_T12_CV, FT_CV, cv, n);
+    var fin = alloc(16);
+    _t12_finished(srv, 0);
+    _t12_seed(_T12_FIN, FT_FIN, fin, tls_native_12_build_finished(srv, "client finished", fin, 16));
+    return 0;
+}
+
+# A client that has sent its ClientHello, and both randoms.
+fn _t12_client(a): i64 {
+    var cl = ft_client(a);
+    store64(cl + TLS_CTX_OFF_CH_BUF, ft_dup(a, _t12_p[_T12_CH], _t12_n[_T12_CH]));
+    store64(cl + TLS_CTX_OFF_CH_LEN, _t12_n[_T12_CH]);
+    store64(cl + TLS_CTX_OFF_CLIENT_RANDOM, ft_dup(a, _t12_random, 32));
+    store64(cl + TLS_CTX_OFF_SERVER_RANDOM, ft_dup(a, _t12_random, 32));
+    return cl;
+}
+
+# A server that asks for a certificate, with the fuzz certificate for its trust root.
+fn _t12_auth_server(a): i64 {
+    var srv = ft_server(a);
+    store64(srv + TLS_CTX_OFF_VERSION, TLS_VERSION_1_2);
+    tls_native_set_verify(srv, 1 + fz_below(2));
+    if (tls_native_set_ca_bundle(srv, ft_cert, ft_certn, 1) != TLS_OK) { ft_fail("setup", "no trust root"); }
+    ft_writes = 0;
+    return srv;
+}
+
+# What a server that refused its client's authentication sent: one record, a fatal alert RFC 8446 defines.
+fn _t12_told(msg, r): i64 {
+    if (r >= 0) {
+        if (ft_writes != 0) { ft_fail(msg, "taken, and an alert was sent"); }
+        return 0;
+    }
+    if (ft_writes != 1 || ft_outn != 7) { ft_fail(msg, "refused, and the client was not told in one record"); }
+    if (load8(ft_out) != TLS_CT_ALERT || load8(ft_out + 5) != TLS_ALERT_FATAL) {
+        ft_fail(msg, "refused with no fatal alert");
+    }
+    var d = load8(ft_out + 6) & 0xFF;
+    if (d == 0 || ft_alert_known(d) == 0) { ft_fail(msg, "refused with an alert RFC 8446 does not have"); }
+    fz_mix(d);
+    return 0;
+}
+
+fn _t12_case(k): i64 {
+    var s = ft_turn(k, _t12_mix);
+    ft_count(s, _t12_parse(s), _T12_CASES, _T12_SEEDS);
+    return 0;
+}
+
+# A case of seed `s`: 1 when its message was taken.
+fn _t12_parse(s): i64 {
+    var a = fz_arena();
+    var kind = _t12_kind[s];
+    # a parser of a body gets the body
+    var hdr = 1;
+    if (s == _T12_CH || s == _T12_CERT || s == _T12_SKE || s == _T12_CR) { hdr = 0; }
+    var n = _t12_n[s] - 4 + 4 * hdr;
+    memcpy(ft_w, _t12_p[s] + 4 - 4 * hdr, n);
+    n = ft_mutate(kind, hdr, ft_w, n, FT_CAP);
+    var framed = ft_frames(kind, ft_w, n, hdr);
+    var span = ft_span;
+    var e = fz_edge(a, ft_w, n);
+    var r = 0;
+    var took = 0;
+    if (s == _T12_CH) {
+        var sc = ft_server(a);
+        r = _tn_12_parse_client_hello(sc, e, n);
+        took = ft_answer("a ClientHello", sc, r, framed, FT_ALERTS);
+        fz_mix(load64(sc + TLS_CTX_OFF_GROUP));
+        return took;
+    }
+    if (s == _T12_SH) {
+        var c1 = _t12_client(a);
+        r = tls_native_client_parse_server_hello_12(c1, e, n);
+        took = ft_answer("a ServerHello", c1, r, framed, FT_FAILS | FT_ALERTS);
+        fz_mix(load64(c1 + TLS_CTX_OFF_CIPHER));
+        fz_mix(load64(c1 + TLS_CTX_OFF_USE_EMS));
+        return took;
+    }
+    if (s == _T12_CERT) {
+        var c2 = _t12_client(a);
+        r = _tn_parse_certificate_12(c2, e, n);
+        took = ft_answer("a Certificate", c2, r, framed, 0);
+        if (took == 1) { fz_mix(load64(load64(c2 + TLS_CTX_OFF_SERVER_INTERS))); }
+        # its first entry decides alone, before any certificate is read: what does not frame is TLS_ERR_BAD_HANDSHAKE
+        if (_t12_first_entry(ft_w, n) == 0 && r != TLS_ERR_BAD_HANDSHAKE) {
+            ft_fail("a Certificate", "its first entry does not fit, and that is not the answer");
+        }
+        return took;
+    }
+    if (s == _T12_SKE) {
+        var c3 = _t12_client(a);
+        if (_tn_parse_certificate_12(c3, _t12_p[_T12_CERT] + 4, _t12_n[_T12_CERT] - 4) != TLS_OK) {
+            ft_fail("setup", "no leaf");
+        }
+        r = _tn_12_parse_server_kex(c3, e, n);
+        took = ft_answer("a ServerKeyExchange", c3, r, framed, 0);
+        if (took == 1) { fz_mix_bytes(load64(c3 + TLS_CTX_OFF_PEER_PUB), 32); }
+        return took;
+    }
+    if (s == _T12_CR) {
+        var c4 = _t12_client(a);
+        tls_native_set_client_cert(c4, ft_cert, ft_certn, 1);
+        tls_native_set_client_key(c4, ft_key, ft_keyn);
+        r = _tn_12_parse_cert_request(c4, e, n);
+        took = ft_answer("a CertificateRequest", c4, r, framed, 0);
+        fz_mix(load64(c4 + TLS_CTX_OFF_CLIENT_SIG_SCHEME));
+        return took;
+    }
+    if (s == _T12_FLIGHT) {
+        var c5 = _t12_client(a);
+        r = _tn_12_client_consume_flight(c5, e, n);
+        took = ft_answer("a server's flight", c5, r, framed, 0);
+        if (took == 1 && r != span) { ft_fail("a server's flight", "answers another length than its messages have"); }
+        return took;
+    }
+    if (s == _T12_CKE) {
+        # one time in four on another group: a point of another length is refused
+        var c6 = _t12_client(a);
+        var pl = 32;
+        if (fz_one_in(4) == 1) { pl = 65; }
+        var pt = alloc_via(a, pl);
+        r = _tn_12_parse_client_kex(e, n, pl, pt);
+        took = ft_answer("a ClientKeyExchange", c6, r, framed, 0);
+        if (took == 1) { fz_mix_bytes(pt, pl); }
+        return took;
+    }
+    if (s == _T12_CCERT) {
+        var s7 = _t12_auth_server(a);
+        # the driver has read the type, and hands over exactly the length the header has
+        if (n < 4) { return 0; }
+        framed = ft_frames(kind, ft_w + 4, n - 4, 0);
+        r = _tn_12_srv_client_cert(s7, 0, e, n);
+        took = ft_answer("a client's Certificate", s7, r, framed, FT_FAILS);
+        _t12_told("a client's Certificate", r);
+        return took;
+    }
+    if (s == _T12_CV) {
+        var s8 = _t12_auth_server(a);
+        if (n < 4) { return 0; }
+        var leaf = x509_cert_alloc_into(_tn_arena(s8));
+        if (x509_parse_into(ft_cert, ft_certn, leaf, _tn_arena(s8)) != 1) { ft_fail("setup", "no client leaf"); }
+        store64(s8 + TLS_CTX_OFF_CLIENT_CERT, leaf);
+        framed = ft_frames(kind, ft_w + 4, n - 4, 0);
+        r = _tn_12_srv_client_cv(s8, 0, e, n, _t12_content, _T12_CONTENT);
+        took = ft_answer("a client's CertificateVerify", s8, r, framed, FT_FAILS);
+        _t12_told("a client's CertificateVerify", r);
+        return took;
+    }
+    var s9 = ft_server(a);
+    _t12_finished(s9, a);
+    r = tls_native_12_verify_finished(s9, e, n, "client finished");
+    took = ft_answer("a Finished", s9, r, framed, 0);
+    if (took == 1 && memeq(ft_w, _t12_p[_T12_FIN], 16) != 1) { ft_fail("a Finished", "taken, and it is not the one"); }
+    return took;
+}
+
+# 1 unless the first entry of the certificate_list in the `n` bytes at `b` does not fit it. A list that does not fill
+# the body, or is empty, says nothing about an entry.
+fn _t12_first_entry(b, n): i64 {
+    if (n < 6 || 3 + _tn_be24_r(b) != n) { return 1; }
+    var l = _tn_be24_r(b + 3);
+    if (6 + l > n) { return 0; }
+    return 1;
+}
+
+_t12_setup();
+var _ec = fz_run("tls12 messages fuzz", _T12_CASES, &_t12_case);
+syscall(60, _ec);
