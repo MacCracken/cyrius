@@ -1,6 +1,7 @@
 # The files riscv64_dead_code.sh runs with their dead bodies filled, below tests/tcyr/: integers, structs in place, calls,
-# control flow, and since 6.8.2 floats, vectors and u128. A part of the corpus is enough there: all of it has its dead fns
-# compared with aarch64's by the same gate, and all of it runs on the board. CHANGELOG [6.8.2]
+# control flow, and since 6.8.2 floats, vectors and u128. A part of the corpus is enough there: all of it but four files
+# that write aarch64's own assembly has its dead fns compared with aarch64's by the same gate, and all of it runs on the
+# board. CHANGELOG [6.8.2]
 codegen/aarch64_byte_literal_over_4096.tcyr
 codegen/aarch64_imm12_frame_field.tcyr
 codegen/callptr.tcyr
