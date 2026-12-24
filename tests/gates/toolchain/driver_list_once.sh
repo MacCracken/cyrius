@@ -180,12 +180,10 @@ else bad "H6 drv_legs without an emulator: $got legs (want $want), skipped: $(tr
 # backend of the tree ships, so the target is made up: a row more in the table, and a root whose cyrius.cyml leaves its
 # compiler out (H9 puts it in).
 Z="$T/zz"; mkdir -p "$Z/lib"
-sed 's/, "cycc_zz"//' cyrius.cyml > "$Z/out.cyml"
-sed 's/^\(cross_bins = .*\)\]$/\1, "cycc_zz"]/' cyrius.cyml > "$Z/in.cyml"
 keep=$ROOT; table=$_DRV_TABLE
 _DRV_TABLE="${table}main_zz zz zz linux-x86_64 elf-zz direct qemu-zz main - -
 "
-ROOT=$Z; cp "$Z/out.cyml" "$Z/cyrius.cyml"; _drv_manifest || bad "H7 the made-up root's manifest is not read"
+cp cyrius.cyml "$Z/"; ROOT=$Z; _drv_manifest || bad "H7 the made-up root's manifest is not read"
 notyet() {   # <driver> <stderr text> -> what drv_notyet makes of it, and what it printed
     printf "$2" > "$T/h7"
     if drv_notyet "$1" "$T/h7" > "$T/h7.out"; then echo "$DRV_WHY$(cat "$T/h7.out")"; else echo "no$(cat "$T/h7.out")"; fi
@@ -219,7 +217,7 @@ h8=""
 if [ -z "$h8" ]; then ok "H8 drv_wrote: an image, a NOT YET row with the rest of what was said kept, or a failure"
 else bad "H8 drv_wrote:$h8"; fi
 # H9: a compiler that ships lacks nothing. The made-up one is in the manifest now
-cp "$Z/in.cyml" "$Z/cyrius.cyml"; _drv_manifest || bad "H9 the made-up root's manifest is not read"
+sed 's/^\(cross_bins = .*\)\]$/\1, "cycc_zz"]/' cyrius.cyml > "$Z/cyrius.cyml"; _drv_manifest || bad "H9 the made-up root's manifest is not read"
 rm "$Z/lib/syscalls_zz_linux.cyr"
 h9=""
 ships() { echo "no  FAIL: $2; cyrius.cyml ships the $1 compiler, so nothing waits for it"; }
