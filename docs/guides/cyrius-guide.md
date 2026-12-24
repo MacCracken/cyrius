@@ -12109,7 +12109,8 @@ what the `--target` alone does (decision D20). Through 6.7.11 a combination sile
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
 
-**The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2):
+**The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2). `package`
+is the one exception:
 
 | verb | with a target |
 |---|---|
@@ -12118,6 +12119,7 @@ waited for ever).
 | `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` | runs what it builds: `--aarch64` and `--riscv64` under qemu, `--win` through the system's wine entry, `--target=cx` in `cxvm`. Arguments, stdin, the exit code, the deadline and the report are the verb's own. cyrius has nothing that runs `--target=js`, `--agnos` or a bare-metal image, so there the verb is refused, with the `cyrius build` line that makes one |
 | `capacity`, `distlib`, `publish`, `deps` | works for the target; `--target=js` compiles no cyrius and is refused |
 | `soak`, `audit --internal` | is about this host: only a selector that names the host itself |
+| `package` | takes `--aarch64`, `--riscv64`, `--win`, `--agnos` and a bare-metal `--target`, and builds for that target; it reads neither `--target=cx` nor `--target=js`, and builds for this host |
 | every other verb | takes no target: `unknown option` |
 
 ```text

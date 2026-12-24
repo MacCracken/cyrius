@@ -21,6 +21,7 @@
 #   N  a name that is no target: every name there is, and the option that is meant when it is another word for one
 #   X  a .cyx with another target; fuzz --poison with cx; self and pulsar, which take no target
 #   C  capacity reads the tables of the named target's compile; check --target=js asks the TypeScript front end
+#   G  the guide's table of verbs has every verb that takes a target
 #   D  distlib and publish --target=cx check the bundle with cycc_cx: a fn the consumer supplies is no defect there, as
 #      it is none for any other target; a construct cx refuses is, and so is a name the stdlib retired
 #   W  (wine) cyrius.exe: run and test under cx, js refused; `build` and `check` share js's refusal, which names no verb
@@ -43,6 +44,7 @@
 # mutant: cx_undef_is_a_defect cbt/commands/distlib/distlib.cyr _distlib_selfcheck "            if (check_r != 0 && _cx_target == 1) { check_r = _distlib_cx_undef_only(dl_errf); }\n" => "" -> "D1"
 # mutant: cx_any_error_passes cbt/commands/distlib/distlib.cyr _distlib_cx_undef_only "if (_distlib_cx_undef_line(b + p, e - p) == 0) { return 1; }" => "" -> "D2"
 # mutant: cx_expected_line_said cbt/commands/distlib/unit.cyr _distlib_show_errors "if (hit == 1 && _distlib_cx_undef_line(buf + p, e - p) == 0) {" => "if (hit == 1) {" -> "D2"
+# mutant: guide_misses_a_verb docs/guides/cyrius-guide.md - "| `package` | takes" => "| | takes" -> "G "
 # mutant: late_tools cbt/cyrius.cyr main "        if (_cx_tools(cmd) != 0) { return 1; }\n" => "" -> "M3"
 set -eu
 
@@ -327,6 +329,12 @@ is "C2 check --target=js of TypeScript" "0 ok: g.ts" "$RC $(cat "$T/out")"
 cy check --target=js b.ts
 is "C2 and of a file that is none" "1 1" "$RC $(errs "error: b.ts (compiler exit 1)")"
 is "C2 no refusal of the compile that build and check share names one of them" 0 "$(grep -cE '_err(_ctx)?\("(build|check) --target=js' "$ROOT/cbt/build.cyr" || true)"
+
+echo "G: the guide:"
+sed -n '/^| verb | with a target |$/,/^$/p' "$ROOT/docs/guides/cyrius-guide.md" | sed 's/^| \([^|]*\) |.*/ \1 /' > "$T/guide"
+missing=""
+while read -r v; do grep -qF "\`$v\`" "$T/guide" || missing="$missing $v"; done < "$T/verbs"
+is "G every verb that takes a target is in the guide's table" "" "$missing"
 
 echo "D: a bundle checked for cx:"
 mkdir -p "$T/d/src" "$CYRIUS_HOME"
