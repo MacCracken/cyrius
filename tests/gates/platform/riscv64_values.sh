@@ -1,16 +1,25 @@
 #!/bin/sh
 # riscv64_values.sh: 6.8.2
 #
-# A VALUE THAT IS NOT ONE INTEGER REGISTER HAS X86_64'S BITS ON RISCV64: A PAIR, A STRUCT.
+# A VALUE THAT IS NOT ONE INTEGER REGISTER HAS X86_64'S BITS ON RISCV64: A u128, A PAIR, A STRUCT.
 #
-# WHY. A fn's second value and the high half of a struct's pair, one register on x86_64, are two here. riscv64_core.sh
-# reads each emitter's words; that they are the right ones only a run shows.
+# WHY. RISC-V has no carry flag and no 128-bit compare, and a fn's second value and the high half of a struct's pair,
+# one register on x86_64, are two here. riscv64_core.sh reads each emitter's words; that they are the right ones, at a
+# carry out of the low half, at two halves that differ in sign, with one variable on both sides, only a run shows.
 #
 # Rows:
 #   run      each program of tests/fixtures/riscv64_values/ prints what the same source prints on x86_64: as built, with
 #            --pie, and with CYRIUS_WX=0
+#              wide.cyr    u128 plus, minus, compare and truth over all pairs of sixteen edge values
 #              pairs.cyr   a struct, a `Str`, a `dyn` and an `enum E: union` as a result, in two registers or copied
 #
+# mutant: carry_dropped src/backend/riscv64/emit.cyr EW128_ACCM "            EW(S, 0x01E383B3);   # add t2, t2, t5\n" => "" -> "run: wide"
+# mutant: borrow_dropped src/backend/riscv64/emit.cyr EW128_ACCM "            EW(S, 0x41E383B3);   # sub t2, t2, t5\n" => "" -> "run: wide"
+# mutant: integer_carry_dropped src/backend/riscv64/emit.cyr EW128_ACCI "EW(S, 0x01EE83B3);" => "EW(S, 0x000E8393);" -> "run: wide"
+# mutant: integer_borrow_dropped src/backend/riscv64/emit.cyr EW128_ACCI "EW(S, 0x41EE83B3);" => "EW(S, 0x000E8393);" -> "run: wide"
+# mutant: high_words_signed src/backend/riscv64/emit.cyr EW128_CMP "EW(S, 0x01D3B533);" => "EW(S, 0x01D3A533);" -> "run: wide"
+# mutant: low_words_always src/backend/riscv64/emit.cyr EW128_CMP "    EW(S, 0x01D39463);   # bne t2, t4, 8\n" => "" -> "run: wide"
+# mutant: truth_of_the_low_word src/backend/riscv64/emit.cyr EW128_TST "EW(S, 0x00853383);" => "EW(S, 0x00053383);" -> "run: wide"
 # mutant: second_value_unwritten src/backend/riscv64/emit.cyr EFLLOAD_STRUCT_INT_PAIR "return _rv_mv(S, 12, 11);" => "return 0;" -> "run: pairs"
 # mutant: copy_one_word_short src/backend/riscv64/emit.cyr ESTRUCT_BYVAL_COPY "_rv_add(S, 13, 11, aligned);" => "_rv_add(S, 13, 11, aligned - 8);" -> "run: pairs"
 # mutant: pointer_past_the_end src/backend/riscv64/emit.cyr ESTRUCT_BYVAL_COPY "    EW(S, 0xFED598E3);   # bne a1, a3, -16\n    return 0;" => "    EW(S, 0xFED598E3);\n    return _rv_mv(S, 10, 12);" -> "run: pairs"
@@ -71,6 +80,7 @@ while read -r p bytes; do
         fi
     done
 done <<'LIST'
+wide 129296
 pairs 6008
 LIST
 nf=$(find "$F" -name '*.cyr' | wc -l | tr -d ' ')

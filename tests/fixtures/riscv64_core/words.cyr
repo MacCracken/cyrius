@@ -171,6 +171,11 @@ fn words(): i64 {
     ESTRUCT_BYVAL_COPY(S, 0 - 80, 0 - 8, 72); r("ESTRUCT_BYVAL_COPY 72");
     ESTRUCT_BYVAL_COPY(S, 0 - 2064, 0 - 8, 32); r("ESTRUCT_BYVAL_COPY 32, from -2064");
     ESTRUCT_BYVAL_COPY(S, 0 - 65552, 0 - 8, 65544); r("ESTRUCT_BYVAL_COPY 65544");
+    EW128_ACCM(S, 0); r("EW128_ACCM +"); EW128_ACCM(S, 1); r("EW128_ACCM -"); EW128_ACCM(S, 2); r("EW128_ACCM =");
+    EW128_ACCI(S, 0); r("EW128_ACCI +"); EW128_ACCI(S, 1); r("EW128_ACCI -"); EW128_ACCI(S, 2); r("EW128_ACCI =");
+    EW128_CMP(S, 17); r("EW128_CMP =="); EW128_CMP(S, 18); r("EW128_CMP !="); EW128_CMP(S, 19); r("EW128_CMP <");
+    EW128_CMP(S, 20); r("EW128_CMP >"); EW128_CMP(S, 21); r("EW128_CMP <="); EW128_CMP(S, 22); r("EW128_CMP >=");
+    EW128_TST(S, 17); r("EW128_TST == 0"); EW128_TST(S, 18); r("EW128_TST != 0");
     _rv_fload(S, 3, 11, 8, 0 - 2048); r("fld, -2048"); _rv_fload(S, 3, 11, 8, 0 - 2056); r("fld, -2056");
     _rv_fload(S, 2, 0, 2, 2047); r("flw, 2047"); _rv_fload(S, 2, 0, 2, 2048); r("flw, 2048");
     _rv_fstore(S, 3, 10, 8, 0 - 2048); r("fsd, -2048"); _rv_fstore(S, 3, 10, 8, 0 - 2056); r("fsd, -2056");

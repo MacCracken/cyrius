@@ -1,0 +1,152 @@
+# riscv64_values.sh: u128 plus, minus, compare and truth over every pair of the sixteen values whose halves are 0, 1,
+# 2^63 and 2^64 - 1, with a u128 or an integer on either side and with one variable on both. The operands are stored
+# word by word, so nothing here is a constant the compiler folds. Prints eight bytes a value; exits 42.
+# CHANGELOG [6.8.2]
+include "lib/alloc.cyr"
+var buf: i64[4096];
+var used = 0;
+fn flush(): i64 { syscall(1, 1, &buf, used * 8); used = 0; return 0; }
+fn say(v): i64 {
+    buf[used] = v;
+    used = used + 1;
+    if (used == 4096) { flush(); }
+    return 0;
+}
+fn say2(p): i64 { say(load64(p)); return say(load64(p + 8)); }
+fn put(p, lo, hi): i64 { store64(p, lo); store64(p + 8, hi); return 0; }
+
+fn sums(al, ah, bl, bh): i64 {
+    var a: u128 = 0;
+    var b: u128 = 0;
+    var r: u128 = 0;
+    put(&a, al, ah);
+    put(&b, bl, bh);
+    r = a + b; say2(&r);
+    r = a - b; say2(&r);
+    r = a + bl; say2(&r);
+    r = a - bl; say2(&r);
+    r = bl + a; say2(&r);
+    r = bl - a; say2(&r);
+    r = a + b - bl + a; say2(&r);
+    r = a - (b + 1); say2(&r);
+    var c: u128 = a;
+    c += b; say2(&c);
+    c -= a; say2(&c);
+    c += bh; say2(&c);
+    c -= ah; say2(&c);
+    c = 0 - 1; say2(&c);
+    say(a + b); say(a - b);
+    return 0;
+}
+# One variable on both sides: the accumulator is the operand.
+fn itself(al, ah): i64 {
+    var a: u128 = 0;
+    put(&a, al, ah);
+    var r: u128 = a + a;
+    say2(&r);
+    r = a - a; say2(&r);
+    r = a; r += r; say2(&r);
+    r = a; r -= r; say2(&r);
+    r = a; r = r + r + r; say2(&r);
+    r = r; say2(&r);
+    say(a == a); say(a != a); say(a < a); say(a > a); say(a <= a); say(a >= a);
+    return 0;
+}
+fn compares(al, ah, bl, bh): i64 {
+    var a: u128 = 0;
+    var b: u128 = 0;
+    put(&a, al, ah);
+    put(&b, bl, bh);
+    say(a == b); say(a != b); say(a < b); say(a > b); say(a <= b); say(a >= b);
+    say(a == bl); say(a != bl); say(a < bl); say(a > bl); say(a <= bl); say(a >= bl);
+    say(bl == a); say(bl != a); say(bl < a); say(bl > a); say(bl <= a); say(bl >= a);
+    say(a + 1 > b); say(a - b < a);
+    return 0;
+}
+# The same six as a condition, and a truth test, which asks about both halves.
+fn conditions(al, ah, bl, bh): i64 {
+    var a: u128 = 0;
+    var b: u128 = 0;
+    put(&a, al, ah);
+    put(&b, bl, bh);
+    var m = 0;
+    if (a == b) { m = m | 1; }
+    if (a != b) { m = m | 2; }
+    if (a < b) { m = m | 4; } else { m = m | 8; }
+    if (a > b) { m = m | 16; } else { m = m | 32; }
+    if (a <= b) { m = m | 64; }
+    if (a >= b) { m = m | 128; }
+    if (a < b && b != 0) { m = m | 256; }
+    if (a > b || a == 1) { m = m | 512; }
+    if (!(a < b)) { m = m | 1024; }
+    if (a) { m = m | 2048; }
+    if (!a) { m = m | 4096; }
+    if (a && b) { m = m | 8192; }
+    if (a || b) { m = m | 16384; }
+    if (a - b) { m = m | 32768; }
+    while (a > b) { m = m | 65536; a = b; }
+    say(if (a >= b) { m } else { 0 - m });
+    return m;
+}
+fn choose(al, ah): i64 {
+    var a: u128 = 0;
+    put(&a, al, ah);
+    switch (a) {
+        case 0: return 10;
+        case 1: return 11;
+        case 0x8000000000000000: return 12;
+        default: return 13;
+    }
+}
+# Slots past what an instruction's offset holds, and a u128 a closure keeps.
+fn far(al, ah, bl, bh): i64 {
+    var pad: i64[600];
+    var a: u128 = 0;
+    var b: u128 = 0;
+    pad[0] = al;
+    pad[599] = bl;
+    put(&a, al, ah);
+    put(&b, bl, bh);
+    var r: u128 = a + b;
+    say2(&r);
+    r -= pad[599]; say2(&r);
+    r += pad[0]; say2(&r);
+    say(r > b); say(r == a);
+    if (r) { say(5); }
+    var held = |x| if (r > x) { 1 } else { 2 };
+    r = 0;
+    say(callptr(held, bl));
+    return say2(&r);
+}
+var half: i64[4];
+half[0] = 0; half[1] = 1; half[2] = 0x8000000000000000; half[3] = 0 - 1;
+fn all(): i64 {
+    for (var i = 0; i < 16; i = i + 1) {
+        var al = half[i & 3];
+        var ah = half[i >> 2];
+        itself(al, ah);
+        say(choose(al, ah));
+        for (var j = 0; j < 16; j = j + 1) {
+            var bl = half[j & 3];
+            var bh = half[j >> 2];
+            sums(al, ah, bl, bh);
+            compares(al, ah, bl, bh);
+            say(conditions(al, ah, bl, bh));
+            far(al, ah, bl, bh);
+        }
+    }
+    return 0;
+}
+alloc_init();
+all();
+# At top level the operands are globals.
+var g: u128 = 0 - 1;
+var h: u128 = 7;
+g = g + h; say2(&g);
+g += g; say2(&g);
+h -= g; say2(&h);
+say(g < h); say(h >= g);
+if (g > h) { say(1); } else { say(2); }
+if (h) { say(3); }
+flush();
+syscall(60, 42);

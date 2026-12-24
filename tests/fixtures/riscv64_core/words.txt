@@ -165,6 +165,20 @@ ESTRUCT_BYVAL_COPY 64 | FF843503 FB843303 00653023 FC043303 00653423 FC843303 00
 ESTRUCT_BYVAL_COPY 72 | FF843503 FB040593 00050613 04858693 0005B303 00663023 00858593 00860613 FED598E3 | ld a0, -8(s0); addi a1, s0, -80; mv a2, a0; addi a3, a1, 72; ld t1, 0(a1); sd t1, 0(a2); addi a1, a1, 8; addi a2, a2, 8; bne a1, a3, -16
 ESTRUCT_BYVAL_COPY 32, from -2064 | FF843503 FFFFF2B7 005402B3 7F02B303 00653023 FFFFF2B7 005402B3 7F82B303 00653423 80043303 00653823 80843303 00653C23 | ld a0, -8(s0); lui t0, 1048575; add t0, s0, t0; ld t1, 2032(t0); sd t1, 0(a0); lui t0, 1048575; add t0, s0, t0; ld t1, 2040(t0); sd t1, 8(a0); ld t1, -2048(s0); sd t1, 16(a0); ld t1, -2040(s0); sd t1, 24(a0)
 ESTRUCT_BYVAL_COPY 65544 | FF843503 FFFF02B7 FF02829B 005405B3 00050613 000102B7 0082829B 005586B3 0005B303 00663023 00858593 00860613 FED598E3 | ld a0, -8(s0); lui t0, 1048560; addiw t0, t0, -16; add a1, s0, t0; mv a2, a0; lui t0, 16; addiw t0, t0, 8; add a3, a1, t0; ld t1, 0(a1); sd t1, 0(a2); addi a1, a1, 8; addi a2, a2, 8; bne a1, a3, -16
+EW128_ACCM + | 00053303 00853383 0005BE03 0085BE83 006E0333 01C33F33 007E83B3 01E383B3 0065B023 0075B423 | ld t1, 0(a0); ld t2, 8(a0); ld t3, 0(a1); ld t4, 8(a1); add t1, t3, t1; sltu t5, t1, t3; add t2, t4, t2; add t2, t2, t5; sd t1, 0(a1); sd t2, 8(a1)
+EW128_ACCM - | 00053303 00853383 0005BE03 0085BE83 006E3F33 406E0333 407E83B3 41E383B3 0065B023 0075B423 | ld t1, 0(a0); ld t2, 8(a0); ld t3, 0(a1); ld t4, 8(a1); sltu t5, t3, t1; sub t1, t3, t1; sub t2, t4, t2; sub t2, t2, t5; sd t1, 0(a1); sd t2, 8(a1)
+EW128_ACCM = | 00053303 00853383 0065B023 0075B423 | ld t1, 0(a0); ld t2, 8(a0); sd t1, 0(a1); sd t2, 8(a1)
+EW128_ACCI + | 0005BE03 0085BE83 00AE0333 01C33F33 01EE83B3 0065B023 0075B423 | ld t3, 0(a1); ld t4, 8(a1); add t1, t3, a0; sltu t5, t1, t3; add t2, t4, t5; sd t1, 0(a1); sd t2, 8(a1)
+EW128_ACCI - | 0005BE03 0085BE83 00AE3F33 40AE0333 41EE83B3 0065B023 0075B423 | ld t3, 0(a1); ld t4, 8(a1); sltu t5, t3, a0; sub t1, t3, a0; sub t2, t4, t5; sd t1, 0(a1); sd t2, 8(a1)
+EW128_ACCI = | 00A5B023 0005B423 | sd a0, 0(a1); sd zero, 8(a1)
+EW128_CMP == | 0005B303 0085B383 00053E03 00853E83 01C34333 01D3C3B3 00736533 00153513 | ld t1, 0(a1); ld t2, 8(a1); ld t3, 0(a0); ld t4, 8(a0); xor t1, t1, t3; xor t2, t2, t4; or a0, t1, t2; seqz a0, a0
+EW128_CMP != | 0005B303 0085B383 00053E03 00853E83 01C34333 01D3C3B3 00736533 00A03533 | ld t1, 0(a1); ld t2, 8(a1); ld t3, 0(a0); ld t4, 8(a0); xor t1, t1, t3; xor t2, t2, t4; or a0, t1, t2; snez a0, a0
+EW128_CMP < | 0005B303 0085B383 00053E03 00853E83 01D3B533 01D39463 01C33533 | ld t1, 0(a1); ld t2, 8(a1); ld t3, 0(a0); ld t4, 8(a0); sltu a0, t2, t4; bne t2, t4, 8; sltu a0, t1, t3
+EW128_CMP > | 00053303 00853383 0005BE03 0085BE83 01D3B533 01D39463 01C33533 | ld t1, 0(a0); ld t2, 8(a0); ld t3, 0(a1); ld t4, 8(a1); sltu a0, t2, t4; bne t2, t4, 8; sltu a0, t1, t3
+EW128_CMP <= | 00053303 00853383 0005BE03 0085BE83 01D3B533 01D39463 01C33533 00154513 | ld t1, 0(a0); ld t2, 8(a0); ld t3, 0(a1); ld t4, 8(a1); sltu a0, t2, t4; bne t2, t4, 8; sltu a0, t1, t3; xori a0, a0, 1
+EW128_CMP >= | 0005B303 0085B383 00053E03 00853E83 01D3B533 01D39463 01C33533 00154513 | ld t1, 0(a1); ld t2, 8(a1); ld t3, 0(a0); ld t4, 8(a0); sltu a0, t2, t4; bne t2, t4, 8; sltu a0, t1, t3; xori a0, a0, 1
+EW128_TST == 0 | 00053303 00853383 00736533 00153513 | ld t1, 0(a0); ld t2, 8(a0); or a0, t1, t2; seqz a0, a0
+EW128_TST != 0 | 00053303 00853383 00736533 00A03533 | ld t1, 0(a0); ld t2, 8(a0); or a0, t1, t2; snez a0, a0
 fld, -2048 | 80043587 | fld fa1, -2048(s0)
 fld, -2056 | FFFFF2B7 005402B3 7F82B587 | lui t0, 1048575; add t0, s0, t0; fld fa1, 2040(t0)
 flw, 2047 | 7FF12007 | flw ft0, 2047(sp)
