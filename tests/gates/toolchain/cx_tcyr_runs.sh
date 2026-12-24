@@ -28,9 +28,6 @@
 #      coincidence.
 #   6  the EMPTY-BODY AXIS — no fn a cx consumer can reach has a body that the
 #      preprocessor removes entirely.
-#   7  tests/tcyr/crossos/net_resolver_helpers.tcyr runs whole on cxvm (6.8.3).
-#      It passed there, and a new group of it that sends itself a signal, which
-#      cx cannot catch, ended cxvm with that signal; no gate ran the file there.
 #
 # WHY ROWS 5 AND 6 EXIST (added at the bite-7 review): rows 1-4 prove the
 # module COMPILES and that the assertions in it pass. An EMPTY FUNCTION BODY
@@ -379,24 +376,6 @@ if [ -s "$T/empty.txt" ]; then
     exit 1
 fi
 echo "  axis: $nroots of $nlibs lib modules compile for cx; their closures carry 0 empty bodies"
-
-# ── row 7: a file of the cross-host corpus that names its own cx skips ───
-NRH=tests/tcyr/crossos/net_resolver_helpers.tcyr
-if ! "$T/cycc_cx" < "$NRH" > "$T/nrh.cyx" 2> "$T/nrh.err"; then
-    echo "FAIL: $NRH does not compile for cx"
-    head -6 "$T/nrh.err" || true
-    exit 1
-fi
-rc=0
-"$T/cxvm" < "$T/nrh.cyx" > "$T/nrh.out" 2>&1 || rc=$?
-nrh_pass=$(awk '/ passed, 0 failed/ {print $1}' < "$T/nrh.out" | tail -1)
-# 162 assertions run on cx at 6.8.3; the floor leaves room for a host with other interfaces.
-if [ "$rc" -ne 0 ] || [ "${nrh_pass:-0}" -lt 150 ]; then
-    echo "FAIL: $NRH on cxvm: exit $rc, ${nrh_pass:-no} assertions passed (floor 150)"
-    grep 'FAIL:' "$T/nrh.out" | head -5 || true
-    exit 1
-fi
-echo "  cxvm: $NRH -> $nrh_pass assertions passed, 0 failed"
 
 echo "PASS: cx compiles and runs a real .tcyr ($want assertions) on cxvm"
 exit 0

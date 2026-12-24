@@ -13,7 +13,7 @@
 #
 # Loopback TCP in this process: a listener that never accepts (the silent server) and a thread that
 # accepts and sends one byte every 100 ms (the dribbler). A watchdog thread fails the file instead of
-# hanging the suite if a call never returns.
+# hanging the suite if a call never returns. On cx, which serves none of it, only the two defaults are asked for.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -93,7 +93,6 @@ fn _hd_dribbler(lfd): i64 {
 }
 
 #ifndef CYRIUS_TARGET_WIN
-#ifndef CYRIUS_TARGET_CX
 # One http_get of the silent server `url` under the two bounds, while a forked child sends this process SIGALRM every
 # 50 ms, for 6 s at most. The call has to end while the signals still come: the child is alive to be killed (1009 from
 # _si_reap), and no clock is read, so a slow machine changes nothing.
@@ -131,16 +130,17 @@ fn _hd_signal_rows(): i64 {
     return 0;
 }
 #endif
-#endif
 
 fn _hd_group(): i64 {
     test_group("CYRIUS-2026-0049 — the deadlines' defaults");
     assert_eq(HTTP_IDLE_TIMEOUT_MS, 5000, "HTTP_IDLE_TIMEOUT_MS: 5000");
     assert_eq(HTTP_TIMEOUT_MS, 30000, "HTTP_TIMEOUT_MS: 30000");
-    #ifndef CYRIUS_TARGET_WIN
-    #ifndef CYRIUS_TARGET_CX
-    _hd_signal_rows();
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("cxvm serves no socket-address call and has no threads");
+    return 0;
     #endif
+    #ifndef CYRIUS_TARGET_WIN
+    _hd_signal_rows();
     #endif
     var wd = thread_create(&_hd_watchdog, 0);
     assert(wd != 0, "thread_create (the watchdog)");
