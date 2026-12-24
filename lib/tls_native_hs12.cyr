@@ -1993,35 +1993,18 @@ fn tls_native_server_install_handshake_keys(ctx): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     var ks = load64(ctx + TLS_CTX_OFF_KEYSCHED);
     if (ks == 0) { return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL); }
-    var cipher = load64(ctx + TLS_CTX_OFF_CIPHER);
-    var hash_algo = tls_native_cipher_hash_algo(cipher);
-    var key_len = tls_native_cipher_key_len(cipher);
-    var iv_len = tls_native_cipher_iv_len(cipher);
-    var hlen = _tn_hash_len(hash_algo);
     var ss = &ss_b;
     if (tls_native_keysched_get_secret(ks, TLS_KS_SERVER_HANDSHAKE, ss) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var sk = _tn_alloc(ctx, key_len);
-    var siv = _tn_alloc(ctx, iv_len);
-    if (sk == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (siv == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(ss, hlen, hash_algo, sk, key_len);
-    tls_native_derive_iv(ss, hlen, hash_algo, siv, iv_len);
-    store64(ctx + TLS_CTX_OFF_SRV_HS_KEY, sk);
-    store64(ctx + TLS_CTX_OFF_SRV_HS_IV, siv);
+    var ssr = _tn_traffic_keys(ctx, ss, TLS_CTX_OFF_SRV_HS_KEY, TLS_CTX_OFF_SRV_HS_IV);
+    if (ssr != TLS_OK) { return _tn_ctx_fail(ctx, ssr); }
     var cs = &cs_b;
     if (tls_native_keysched_get_secret(ks, TLS_KS_CLIENT_HANDSHAKE, cs) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var ck = _tn_alloc(ctx, key_len);
-    var civ = _tn_alloc(ctx, iv_len);
-    if (ck == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (civ == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(cs, hlen, hash_algo, ck, key_len);
-    tls_native_derive_iv(cs, hlen, hash_algo, civ, iv_len);
-    store64(ctx + TLS_CTX_OFF_CLI_HS_KEY, ck);
-    store64(ctx + TLS_CTX_OFF_CLI_HS_IV, civ);
+    var csr = _tn_traffic_keys(ctx, cs, TLS_CTX_OFF_CLI_HS_KEY, TLS_CTX_OFF_CLI_HS_IV);
+    if (csr != TLS_OK) { return _tn_ctx_fail(ctx, csr); }
     tls_native_seq_init(ctx + TLS_CTX_OFF_SRV_SEQ);
     tls_native_seq_init(ctx + TLS_CTX_OFF_CLI_SEQ);
     return TLS_OK;

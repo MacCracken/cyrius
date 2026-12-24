@@ -1109,6 +1109,29 @@ fn tls_native_client_finish(ctx, out, out_max): i64 {
 # slot; KeyUpdate's message exchange does too (the secret-rotation
 # primitive ships here).
 
+# One direction's traffic key and IV (RFC 8446 §7.3), derived from the traffic secret `sec` for the ctx's cipher into
+# blocks of its allocator, whose addresses go to the ctx slots `keyoff` and `ivoff`: both, or neither. Returns TLS_OK,
+# TLS_ERR_OOM, or TLS_ERR_INTERNAL when a derivation fails; the caller fails the ctx. (The four sites this replaced
+# dropped the derivation's result, so a key nobody had derived would have been installed.) CHANGELOG [6.8.3]
+fn _tn_traffic_keys(ctx, sec, keyoff, ivoff): i64 {
+    var cipher = load64(ctx + TLS_CTX_OFF_CIPHER);
+    var hash_algo = tls_native_cipher_hash_algo(cipher);
+    var hlen = _tn_hash_len(hash_algo);
+    var key_len = tls_native_cipher_key_len(cipher);
+    var iv_len = tls_native_cipher_iv_len(cipher);
+    var k = _tn_alloc(ctx, key_len);
+    var iv = _tn_alloc(ctx, iv_len);
+    if (k == 0 || iv == 0) { return TLS_ERR_OOM; }
+    if (tls_native_derive_key(sec, hlen, hash_algo, k, key_len) != TLS_OK) { return TLS_ERR_INTERNAL; }
+    if (tls_native_derive_iv(sec, hlen, hash_algo, iv, iv_len) != TLS_OK) {
+        memset(k, 0, key_len);
+        return TLS_ERR_INTERNAL;
+    }
+    store64(ctx + keyoff, k);
+    store64(ctx + ivoff, iv);
+    return TLS_OK;
+}
+
 # Derive + install the server & client application-traffic key/IV from
 # the (master-phase) key schedule and reset both app sequence numbers.
 # Call after derive_master.
@@ -1116,38 +1139,27 @@ fn tls_native_install_app_keys(ctx): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     var ks = load64(ctx + TLS_CTX_OFF_KEYSCHED);
     if (ks == 0) { return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL); }
-    var cipher = load64(ctx + TLS_CTX_OFF_CIPHER);
-    var hash_algo = tls_native_cipher_hash_algo(cipher);
-    var key_len = tls_native_cipher_key_len(cipher);
-    var iv_len = tls_native_cipher_iv_len(cipher);
-    var hlen = _tn_hash_len(hash_algo);
     var ss = _tn_alloc(ctx, _TLS_MAX_DIGEST_LEN);
     if (ss == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     if (tls_native_keysched_get_secret(ks, TLS_KS_SERVER_APPLICATION, ss) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var sk = _tn_alloc(ctx, key_len);
-    var siv = _tn_alloc(ctx, iv_len);
-    if (sk == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (siv == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(ss, hlen, hash_algo, sk, key_len);
-    tls_native_derive_iv(ss, hlen, hash_algo, siv, iv_len);
-    store64(ctx + TLS_CTX_OFF_SRV_APP_KEY, sk);
-    store64(ctx + TLS_CTX_OFF_SRV_APP_IV, siv);
+    var ssr = _tn_traffic_keys(ctx, ss, TLS_CTX_OFF_SRV_APP_KEY, TLS_CTX_OFF_SRV_APP_IV);
+    if (ssr != TLS_OK) {
+        memset(ss, 0, _TLS_MAX_DIGEST_LEN);              # in no slot, so tls_native_close cannot reach it (6.8.3)
+        return _tn_ctx_fail(ctx, ssr);
+    }
     store64(ctx + TLS_CTX_OFF_SRV_APP_SECRET, ss);   # the TLS post-handshake false-EOF bug: retain for KeyUpdate
     var cs = _tn_alloc(ctx, _TLS_MAX_DIGEST_LEN);
     if (cs == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     if (tls_native_keysched_get_secret(ks, TLS_KS_CLIENT_APPLICATION, cs) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var ck = _tn_alloc(ctx, key_len);
-    var civ = _tn_alloc(ctx, iv_len);
-    if (ck == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (civ == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(cs, hlen, hash_algo, ck, key_len);
-    tls_native_derive_iv(cs, hlen, hash_algo, civ, iv_len);
-    store64(ctx + TLS_CTX_OFF_CLI_APP_KEY, ck);
-    store64(ctx + TLS_CTX_OFF_CLI_APP_IV, civ);
+    var csr = _tn_traffic_keys(ctx, cs, TLS_CTX_OFF_CLI_APP_KEY, TLS_CTX_OFF_CLI_APP_IV);
+    if (csr != TLS_OK) {
+        memset(cs, 0, _TLS_MAX_DIGEST_LEN);
+        return _tn_ctx_fail(ctx, csr);
+    }
     store64(ctx + TLS_CTX_OFF_CLI_APP_SECRET, cs);   # the TLS post-handshake false-EOF bug: retain for KeyUpdate
     tls_native_seq_init(ctx + TLS_CTX_OFF_SRV_APP_SEQ);
     tls_native_seq_init(ctx + TLS_CTX_OFF_CLI_APP_SEQ);

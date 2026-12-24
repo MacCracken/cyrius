@@ -8,7 +8,8 @@
 #     had written: hkdf_extract's -1 was dropped.
 #   - tls_native_aead_encrypt answered TLS_OK for a length the cipher refused, ciphertext and tag untouched, on all
 #     three suites; _tn_ticket_seal the same.
-#   - a schedule whose allocator refused a block kept the secrets made before it readable.
+#   - a schedule whose allocator refused a block kept the secrets made before it readable, and a failed install of the
+#     application keys left the traffic secret in the heap for good.
 #   - a transcript on the other hash wrote 48 bytes into a 32-byte secret.
 # MUTANTS: tests/data/mutants/tls_core.txt.
 include "lib/assert.cyr"
@@ -213,6 +214,47 @@ test_group("the Handshake and Master phases: SHA-256");
 t_phases(TLS_HASH_SHA256, 32, TLS_HASH_SHA384);
 test_group("the Handshake and Master phases: SHA-384");
 t_phases(TLS_HASH_SHA384, 48, TLS_HASH_SHA256);
+
+# ---- the application keys ----
+# The install of the application keys: each of its blocks refused in turn.
+fn t_install(cipher, algo, hlen): i64 {
+    var ts = _cl_transcript(algo);
+    var ks = tls_native_keysched_new(algo);
+    _cl_step(ks, ts, 0);
+    _cl_step(ks, ts, 1);
+    var reqs = 0;
+    var i = 0;
+    var errs = 0;
+    var clean = 0;
+    while (i <= reqs) {
+        _cl_arm(0);
+        var ctx = _tn_ctx_new_in(A, TLS_ROLE_CLIENT);
+        store64(ctx + TLS_CTX_OFF_CIPHER, cipher);
+        store64(ctx + TLS_CTX_OFF_KEYSCHED, ks);
+        _cl_arm(i);
+        var rc = tls_native_install_app_keys(ctx);
+        if (i == 0) {
+            reqs = g_req;
+            assert_eq(rc, TLS_OK, "nothing refused: installed");
+            var k = load64(ctx + TLS_CTX_OFF_SRV_APP_KEY);
+            assert_eq(_cl_all(k, tls_native_cipher_key_len(cipher), 0), 0, "  with a key derived");
+        } else {
+            if (rc == TLS_ERR_OOM) { errs = errs + 1; }
+            store64(ctx + TLS_CTX_OFF_KEYSCHED, 0);          # the schedule outlives this ctx
+            tls_native_close(ctx);
+            if (_cl_left(_TLS_MAX_DIGEST_LEN) == 0) { clean = clean + 1; }
+        }
+        i = i + 1;
+    }
+    assert_eq(reqs, 6, "six requests: a secret, a key and an IV for each side");
+    assert_eq(errs, reqs, "each refused in turn: TLS_ERR_OOM");
+    assert_eq(clean, reqs, "  and after the close no block holds a traffic secret");
+    return 0;
+}
+
+test_group("tls_native_install_app_keys: AES-256-GCM, then ChaCha20-Poly1305");
+t_install(TLS_AES_256_GCM_SHA384, TLS_HASH_SHA384, 48);
+t_install(TLS_CHACHA20_POLY1305_SHA256, TLS_HASH_SHA256, 32);
 
 # ---- the AEAD ----
 var x_key[32];
