@@ -1,5 +1,5 @@
 #!/bin/sh
-# arch_ladders_fail_closed.sh — 6.8.1
+# arch_ladders_fail_closed.sh — 6.8.1, the folds 6.8.2
 #
 # NO LADDER OF THE STANDARD LIBRARY LEAVES AN ARCHITECTURE OUT WITHOUT A WORD.
 #
@@ -10,6 +10,10 @@
 # loader. A port met each as a wrong answer far from its cause. Now a ladder says "not x86" where that is what it means,
 # declines everything but x86_64 where the code is x86_64's, or ends in an `#else` whose `#assert 0` names the fn.
 #
+# THE FOLDS. The folded stdlibs had 38 such ladders of their own through 6.8.1 (sankoch 13, sigil 11, sakshi 10, bayan
+# 3, vani 1). sakshi did not build for riscv64, and with it neither did sigil, vani or lib/tls.cyr. The fence between a
+# "this table is finished" flag and the table was gone in bayan, sigil and sankoch. 6.8.2's folds have no such ladder.
+#
 # THE MADE-UP ARCHITECTURE. src/main.cyr with its CYRIUS_ARCH_X86 predefine spelled CYRIUS_ARCH_PLANTED: a compiler that
 # emits x86-64, so its programs run here, and that no ladder has heard of.
 #
@@ -17,16 +21,21 @@
 #   census    programs/dev/stdlib_inventory.cyr --gaps over lib/: no ladder a third architecture falls through (nothing
 #             for it, x86's arm, or an `#else` with another architecture's machine code), and the reader saw the
 #             ladders. A comment alone in the `#else` answers it, for a place where nothing is right. riscv64's arm
-#             answers riscv64, not the port after it; an `#elif`'s answers none
+#             answers riscv64, not the port after it; an `#elif`'s answers none. A second row counts the folds' ladders
+#             too: the inventory leaves out the files docs/ecosystem.md's table names, so it reads a table with none
 #   refuses   every `#assert 0` of lib/ that says "<fn> has no arm for this architecture" is in the fn it names, and the
 #             made-up architecture's build of its file prints it, exits non-zero and writes no program; the fns that
-#             cannot be right without an arm are among them (a plain load is code, and no census can call it wrong)
+#             cannot be right without an arm are among them (a plain load is code, and no census can call it wrong).
+#             And with cyrius's own arms given and sakshi's not, every fold builds, or stops at sakshi's refusals alone
 #   right     with those arms given to the made-up architecture (and nothing else changed) the library is right on it:
-#             nine tests of the locks, the indirect calls, the loaders and TLS run there. Eight failed on 6.8.0's
+#             nine tests of the locks, the indirect calls, the loaders and TLS run there. Eight failed on 6.8.0's. A
+#             tenth counts the fences of the folds' five publish-once tables; it failed for all five on 6.8.1's
 #
 # MUTATION (programs/dev/mutate.cyr runs these): a fence given to aarch64 alone; a refusal taken out; a plain load in
 # place of one; a refusal that names another fn; the loader's decline for aarch64 alone; a lock behind x86's name; an
-# indirect call that drops an argument; aarch64's bytes in every other architecture's arm; an `#elif` for an `#else`.
+# indirect call that drops an argument; aarch64's bytes in every other architecture's arm; an `#elif` for an `#else`. In
+# the folds: sigil's fence, then sankoch's, for aarch64 alone; sakshi's numbers with no refusal; its clock answering 0;
+# a name that no architecture defines.
 # mutant: fence_arm_alone lib/sync.cyr mutex_unlock "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "census: lib/sync.cyr"
 # mutant: bytes_for_the_rest lib/atomic.cyr atomic_fence "#ifdef CYRIUS_ARCH_AARCH64" => "#ifndef CYRIUS_ARCH_X86" -> "census: lib/atomic.cyr"
 # mutant: elif_for_else lib/atomic.cyr atomic_fence "    #else\n    #ifdef CYRIUS_ARCH_AARCH64\n" => "    #elif CYRIUS_ARCH_AARCH64\n    #ifdef CYRIUS_ARCH_AARCH64\n" -> "census: lib/atomic.cyr"
@@ -37,7 +46,12 @@
 # mutant: decline_arm_alone lib/fdlopen.cyr _fdlopen_mmap_elf_v "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "right: tests/tcyr/crossos/fdlopen_dynlib_decline.tcyr"
 # mutant: lock_behind_x86 lib/freelist.cyr _fl_lock_acquire "    while (atomic_cas(&_fl_lock, 0, 1) == 0) {" => "    while (_fl_lock == 0 - 1) {" -> "right: tests/tcyr/crossos/freelist_thread_safe.tcyr"
 # mutant: argument_dropped lib/fnptr.cyr fncall8 "return callptr(fp, a, b, c, d, e, f, g, h);" => "return callptr(fp, a, b, c, d, e, f, g, 0);" -> "right: tests/tcyr/crossos/fncall_stack_args.tcyr"
-# CHANGELOG [6.8.1]
+# mutant: sigil_fence_arm_alone lib/sigil.cyr _sigil_once_acquired "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "census: lib/sigil.cyr"
+# mutant: sankoch_fence_arm_alone lib/sankoch.cyr _sankoch_arena_quiet "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "right: tests/tcyr/crossos/fold_publish_once_fences.tcyr"
+# mutant: sakshi_numbers_gone lib/sakshi.cyr - "#assert 0 == 1, \"lib/sakshi.cyr has no arm for this architecture\";\n" => "" -> "census: lib/sakshi.cyr"
+# mutant: sakshi_clock_of_zeros lib/sakshi.cyr _sk_now_ticks "#assert 0 == 1, \"_sk_now_ticks has no arm for this architecture\";" => "return 0;" -> "refuses: _sk_now_ticks"
+# mutant: fold_name_undefined lib/vani.cyr vani_observability_enable "    # Nothing to refuse. aarch64's" => "    clock = _VO_UNDEFINED;\n    # Nothing to refuse. aarch64's" -> "refuses: lib/vani.cyr"
+# CHANGELOG [6.8.1] [6.8.2]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=arch_ladders_fail_closed
@@ -53,15 +67,25 @@ trap 'rm -rf "$T"' EXIT
 # ── census ───────────────────────────────────────────────────────────────────────────────────
 "$CC" < programs/dev/stdlib_inventory.cyr > "$T/inv" 2> "$T/err" || true
 chmod +x "$T/inv"
-"$T/inv" --gaps --repo "$ROOT" > "$T/gaps" 2> "$T/err" || true
-NL=$(sed -n 's/^stdlib_inventory: \([0-9]*\) ladders a third .*/\1/p' "$T/gaps")
-grep '^lib/' "$T/gaps" > "$T/fall" || true
-r0=$GATE_FAILS
-[ "${NL:-0}" -ge 70 ] || bad "census: the reader saw ${NL:-no} ladders, floor 70: $(head -1 "$T/err")"
-while IFS= read -r l; do
-    bad "census: $l (give the fn an arm, \`#ifndef CYRIUS_ARCH_X86\`, or an #else that refuses)"
-done < "$T/fall"
-[ "$GATE_FAILS" = "$r0" ] && ok "census: $NL ladders, none falls through"
+# _census <checkout> <floor> <what>: one row. A ladder an earlier row named is not named again.
+: > "$T/told"
+_census() {
+    "$T/inv" --gaps --repo "$1" > "$T/gaps" 2> "$T/err" || true
+    NL=$(sed -n 's/^stdlib_inventory: \([0-9]*\) ladders a third .*/\1/p' "$T/gaps")
+    { grep '^lib/' "$T/gaps" || true; } | { grep -vxF -f "$T/told" || true; } > "$T/fall"
+    r0=$GATE_FAILS
+    [ "${NL:-0}" -ge "$2" ] || bad "census: the reader saw ${NL:-no} ladders $3, floor $2: $(head -1 "$T/err")"
+    while IFS= read -r l; do
+        bad "census: $l (give the fn an arm, \`#ifndef CYRIUS_ARCH_X86\`, or an #else that refuses$4)"
+    done < "$T/fall"
+    cat "$T/fall" >> "$T/told"
+    if [ "$GATE_FAILS" = "$r0" ]; then ok "census: $NL ladders $3, none falls through"; fi
+}
+_census "$ROOT" 70 "of cyrius's own lib/" ""
+mkdir -p "$T/folds/docs" && ln -s "$ROOT/lib" "$ROOT/src" "$ROOT/cyrius.cyml" "$T/folds/" \
+    || { echo "FAIL: $G: cannot lay out the folds' census"; exit 1; }
+{ grep -v '^| `lib/' docs/ecosystem.md; echo '| `lib/none.cyr` | none |'; } > "$T/folds/docs/ecosystem.md"
+_census "$T/folds" 120 "with the folds'" "; a fold's is fixed in the fold's own repo"
 
 # ── the made-up architecture ─────────────────────────────────────────────────────────────────
 sed 's/PP_PREDEFINE(S, "CYRIUS_ARCH_X86")/PP_PREDEFINE(S, "CYRIUS_ARCH_PLANTED")/' src/main.cyr > "$T/main.cyr"
@@ -83,9 +107,10 @@ find lib -name '*.cyr' | sort | xargs awk '
 ' > "$T/ref"
 r0=$GATE_FAILS
 NR=$(wc -l < "$T/ref" | tr -d ' ')
+SK="lib/sakshi.cyr _sk_open _sk_now_ticks _sk_clock_init"
 for fn in atomic_load_acquire atomic_store_release atomic_cas atomic_fetch_add atomic_fence _thread_spawn \
     _thread_spawn_detached _tlocal_install thread_local_get thread_local_set dl_setjmp dl_longjmp \
-    _regression_sigpipe_hold lib/syscalls.cyr signal_ignore signal_default; do
+    _regression_sigpipe_hold lib/syscalls.cyr signal_ignore signal_default $SK; do
     [ "$(awk -v f="$fn" '$3 == f' "$T/ref" | wc -l | tr -d ' ')" = 1 ] \
         || bad "refuses: $fn does not refuse an architecture it has no arm for"
 done
@@ -102,17 +127,40 @@ for f in $(awk '{ print $1 }' "$T/ref" | sort -u); do
 done
 [ "$GATE_FAILS" = "$r0" ] && ok "refuses: $NR fns of $(awk '{ print $1 }' "$T/ref" | sort -u | wc -l | tr -d ' ') files, each by its name, and no program written"
 
-# ── right ────────────────────────────────────────────────────────────────────────────────────
+# ── cyrius's own arms given ──────────────────────────────────────────────────────────────────
 # The refusing fns get x86's arm, by the made-up name; so does what gives a file its syscall numbers.
 mkdir "$T/t" && cp -R lib "$T/t/lib" && ln -s "$ROOT/tests" "$ROOT/cbt" "$ROOT/src" "$ROOT/programs" "$ROOT/docs" "$T/t/" \
     || { echo "FAIL: $G: cannot copy lib/"; exit 1; }
 P='s/^\( *#ifn*def\) CYRIUS_ARCH_X86$/\1 CYRIUS_ARCH_PLANTED/'
-for f in syscalls atomic thread thread_local sakshi; do sed "$P" "lib/$f.cyr" > "$T/t/lib/$f.cyr"; done
+for f in syscalls atomic thread thread_local; do sed "$P" "lib/$f.cyr" > "$T/t/lib/$f.cyr"; done
 sed "/^fn dl_\(set\|long\)jmp(/,/^}/{$P;}" lib/fdlopen.cyr > "$T/t/lib/fdlopen.cyr"
 sed "/^fn _regression_sigpipe_hold(/,/^}/{$P;}" lib/regression.cyr > "$T/t/lib/regression.cyr"
+
+# ── refuses, the folds ───────────────────────────────────────────────────────────────────────
+# sakshi alone still has no arm there. A fold that includes it must stop at its refusals; any other must build.
+r0=$GATE_FAILS
+NF=0; NB=0
+for f in $(sed -n 's/^| `\(lib\/[^`]*\.cyr\)`.*/\1/p' docs/ecosystem.md); do
+    NF=$((NF + 1))
+    printf 'include "%s"\nsyscall(60, 0);\n' "$f" > "$T/t/r.cyr"
+    rc=0; ( cd "$T/t" && "$T/pcc" < r.cyr ) > "$T/r" 2> "$T/err" || rc=$?
+    l=$(grep '^error' "$T/err" | grep -v '^error:lib/sakshi\.cyr:' | head -1 || true)
+    [ -z "$l" ] || bad "refuses: $f: $l"
+    if [ "$rc" = 0 ] && [ -s "$T/r" ]; then NB=$((NB + 1)); continue; fi
+    [ "$rc" != 0 ] && [ ! -s "$T/r" ] || bad "refuses: $f: its build exits $rc and writes $(wc -c < "$T/r" | tr -d ' ') bytes"
+    for m in $SK; do
+        [ "$(grep -c "^error:lib/sakshi\.cyr:[0-9:]* #assert failed: $m has no arm for this architecture" "$T/err" || true)" = 1 ] \
+            || bad "refuses: $f: its build does not say once that $m has no arm"
+    done
+done
+[ "$NF" -ge 13 ] || bad "refuses: docs/ecosystem.md's table names $NF folded files, floor 13"
+[ "$GATE_FAILS" = "$r0" ] && ok "refuses: of $NF folded files $NB build and $((NF - NB)) stop at sakshi's refusals, each once and nothing else"
+
+# ── right ────────────────────────────────────────────────────────────────────────────────────
+sed "$P" lib/sakshi.cyr > "$T/t/lib/sakshi.cyr"
 for t in crossos/fncall_stack_args crossos/fork_allocator_locks crossos/freelist_large_reuse \
     crossos/freelist_thread_safe crossos/regex_shared_program crossos/dynlib_survives_alloc_reset \
-    crossos/fdlopen_dynlib_decline \
+    crossos/fdlopen_dynlib_decline crossos/fold_publish_once_fences \
     crossos/thread_local_alloc_concurrent crypto/tls; do
     p="$T/p.${t##*/}"           # a name of its own: the last one's file can still be busy when its process is gone
     t=tests/tcyr/$t.tcyr
@@ -123,7 +171,7 @@ for t in crossos/fncall_stack_args crossos/fork_allocator_locks crossos/freelist
     [ "$rc" = 0 ] && ok "right: $t" || bad "right: $t exits $rc: $(grep -m1 'FAIL' "$T/out" || true)"
 done
 
-[ "$GATE_ROWS" -ge 11 ] || [ "$GATE_FAILS" != 0 ] || bad "rows: $GATE_ROWS passed, floor 11"
+[ "$GATE_ROWS" -ge 14 ] || [ "$GATE_FAILS" != 0 ] || bad "rows: $GATE_ROWS passed, floor 14"
 if [ "$GATE_FAILS" = 0 ]; then
     echo "PASS: $G ($GATE_ROWS rows)"
     exit 0

@@ -1,0 +1,64 @@
+# fold_publish_once_fences.tcyr — a table of a folded stdlib that is built once is read behind a fence, on every
+# architecture that needs one (6.8.2)
+#
+# A reader finds the flag set, then reads the table. x86_64 never does two loads out of order; aarch64 and riscv64
+# may, and then a thread could see the flag and read a table that is not finished: a wrong hash, a refused good
+# signature, a wrong float. So a fence stands between the two reads. Through bayan 1.11.8, sigil 3.16.0 and sankoch
+# 2.10.4 it was compiled for aarch64 alone, and every other architecture lost it without a word.
+#
+# No test on one machine can be relied on to show the race, and an emulator reorders nothing. So this one counts the
+# fences: it defines atomic_fence again, and the last definition is the one every caller gets (the compiler warns of
+# it, here on purpose). The flags are set by hand, for only the path of a finished table is under test. One thread
+# runs, so nothing here needs a fence itself. tests/gates/platform/arch_ladders_fail_closed.sh runs it for an
+# architecture no ladder names. CHANGELOG [6.8.2]
+include "lib/bayan.cyr"
+include "lib/sigil.cyr"
+include "lib/sankoch.cyr"
+include "lib/assert.cyr"
+
+var _fences = 0;
+fn atomic_fence(): i64 {
+    _fences = _fences + 1;
+    return 0;
+}
+
+alloc_init();
+
+var want = 1;
+#ifdef CYRIUS_ARCH_X86
+want = 0;
+#endif
+
+test_group("the count sees a fence");
+var flag = 1;
+_fences = 0;
+_sigil_once_publish(&flag);
+assert_eq(_fences, 1, "sigil publishes a table behind one, on every architecture");
+_fences = 0;
+_d_once_publish(&flag);
+assert_eq(_fences, 1, "and bayan does");
+_fences = 0;
+_sankoch_arm_canary();
+assert_eq(_fences, 2, "sankoch arms its canary behind two");
+
+test_group("a finished table is read behind a fence, but on x86_64");
+_fences = 0;
+_d_once_acquired();
+assert_eq(_fences, want, "bayan _d_once_acquired");
+_fences = 0;
+_sigil_once_acquired();
+assert_eq(_fences, want, "sigil _sigil_once_acquired");
+_sha512_inited = 2;
+_fences = 0;
+sha512_global_init();
+assert_eq(_fences, want, "sigil sha512_global_init");
+_ed25519_inited = 2;
+_fences = 0;
+ed25519_init();
+assert_eq(_fences, want, "sigil ed25519_init");
+_fences = 0;
+assert_eq(_sankoch_arena_quiet(), 1, "sankoch _sankoch_arena_quiet finds its canary whole");
+assert_eq(_fences, want, "sankoch _sankoch_arena_quiet");
+
+var r = assert_summary();
+syscall(SYS_EXIT, r);
