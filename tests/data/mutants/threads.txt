@@ -23,6 +23,7 @@ seventh_argument_dropped lib/async.cyr _future_call "return fncall7(fp, load64(f
 coroutine_never_pending lib/async.cyr future_pending "    return 1;\n" => "    return 0;\n" -> crossos/async_shared_verbs.tcyr "a coroutine is, before its first force"
 suspended_task_finished lib/async.cyr _async_coro_pending "return future_pending(load64(t + 8));" => "return 0;" -> crossos/async_shared_verbs.tcyr "spawned, it is forced until it has finished, and its task has the value"
 select_takes_no_handle lib/async.cyr _async_first_done "if (h != 0 && load64(h + 16) == TASK_DONE) { return i; }" => "if (h == 0 || load64(h + 16) == TASK_DONE) { return i; }" -> crossos/async_shared_verbs.tcyr "of a 0 handle, a pending and a done task: the done one's index"
+step_runs_one_task lib/async.cyr _async_step "if (state == TASK_READY) {" => "if (state == TASK_READY && ran == 0) {" -> crossos/async_shared_verbs.tcyr "... and the loop ran all three, once each"
 join_all_misplaces lib/async.cyr async_join_all "store64(results + i * 8, task_join(rt, load64(handles + i * 8)));" => "store64(results, task_join(rt, load64(handles + i * 8)));" -> crossos/async_shared_verbs.tcyr "the fourth's result"
 read_leaves_the_fd_nonblocking lib/async.cyr async_read "fd_restore_flags(fd, flags);" => "" -> crossos/async_shared_verbs.tcyr "... and the fd's flags are what they were"
 cancelled_token_live lib/async.cyr cancel_token_check "return atomic_load(tok);" => "return 0;" -> crossos/async_shared_verbs.tcyr "it is cancelled"

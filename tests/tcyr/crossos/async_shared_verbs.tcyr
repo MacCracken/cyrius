@@ -116,6 +116,12 @@ fn select_rows(): i64 {
     assert_eq(ran, 2, "... it ran once");
     assert_eq(task_join(rt, pending), 60, "... and has its result");
     assert_eq(async_select(rt, &h, 1), 0 - 1, "of a 0 handle alone: -1, it does not wait");
+    ran = 0;
+    for (var i = 0; i < 3; i += 1) { h[i] = async_spawn(rt, &times_ten, i + 1); }
+    assert_eq(async_select(rt, &h, 3), 0, "of three ready tasks: the first one's index");
+    assert_eq(ran, 3, "... and the loop ran all three, once each");
+    assert_eq(task_join(rt, h[2]), 30, "... none is cancelled: the third has its result");
+    assert_eq(ran, 3, "... and is not run again for it");
     async_run(rt);
     return 0;
 }
