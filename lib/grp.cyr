@@ -31,6 +31,7 @@ include "lib/string.cyr"
 include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
 include "lib/io.cyr"      # file_read_all (6.6.9 — it was called, never included)
+include "lib/mmap.cyr"    # grp_setgroups's packed list
 
 var GRP_BUF_MAX = 0x20000;
 
@@ -283,15 +284,15 @@ fn _grp_line_has_member(line_start, line_end, user): i64 {
 # with every gid that lists `user` as a member, OR that matches
 # `primary_gid`. Returns the number of gids written (always ≥ 1
 # if primary_gid is included), or a negative error.
+# ⚠ The slots are 64 bits wide and the kernel's group list is 32-bit ids: set this list with
+# grp_setgroups (below), never with sys_setgroups.
 #
 # Matches glibc's getgrouplist semantics: the primary group is
 # always included, followed by supplementary groups from /etc/group.
 #
 # Errors:
 #    -1  — /etc/group not readable (always on Windows, 6.7.20)
-#    -2  — gid_buf too small (returns -(n+2) where n is the count
-#          that would have been written; caller can realloc and
-#          retry)
+#    -2  — gid_buf too small. How many slots it would take is not said: retry with a larger buffer
 fn grp_getgrouplist(user, primary_gid, gid_buf, max): i64 {
     var buf = _grp_load();
     if (buf == 0) { return 0 - 1; }
@@ -346,6 +347,50 @@ fn grp_getgrouplist(user, primary_gid, gid_buf, max): i64 {
     return count;
 }
 
+# Set the process's supplementary groups to the `n` ids of `gids`, an i64 array as grp_getgrouplist
+# fills it. The kernel reads 32-bit ids, so that array handed to sys_setgroups as it is sets OTHER groups:
+# {1000, 27} became {0, 1000}, and a program that meant to drop group 0 kept it. `gids` is not changed,
+# and n = 0 asks for an empty list. The caller needs CAP_SETGID (root on macOS).
+#
+# Returns 0, or a negative error:
+#    -1  — not permitted
+#   -12  — no memory for the packed list
+#   -22  — n is negative or over 65536 (Linux's limit; macOS refuses more than 16), or an id is outside
+#          0 .. 4294967295, as the -2 of Darwin's `nobody` line is
+#   -38  — the target has no such call (Windows, agnos, cx)
+# CHANGELOG [6.8.2]
+fn grp_setgroups(gids, n): i64 {
+    if (n < 0 || n > 65536) { return 0 - 22; }
+    for (var i = 0; i < n; i += 1) {
+        var g = load64(gids + i * 8);
+        if (g < 0 || g > 4294967295) { return 0 - 22; }
+    }
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 38;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0 - 38;
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    return 0 - 38;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
+    if (n == 0) { return sys_setgroups(0, 0); }
+    # a mapping of its own, given back below: an alloc() here would stay with the program
+    if (n * 4 > ALLOC_MAX) { return 0 - 12; }
+    var list = mmap_anon(n * 4);
+    if (list == 0) { return 0 - 12; }
+    for (var i = 0; i < n; i += 1) { store32(list + i * 4, load64(gids + i * 8)); }
+    var rc = sys_setgroups(n, list);
+    cyr_munmap(list, n * 4);
+    return rc;
+    #endif
+    #endif
+    #endif
+}
+
 # Return the numeric gid from a parsed grrec.
 fn grp_gid(grrec): i64 { return load64(grrec); }
 # Return the group name cstring (points into strbuf).
@@ -353,16 +398,12 @@ fn grp_name(grrec): i64 { return load64(grrec + 8); }
 # Return the group passwd field (rarely used; usually "x").
 fn grp_passwd(grrec) : i64 { return load64(grrec + 16); }
 
-# v5.8.31 — Result variant of grp_getgrouplist.
-# Returns Ok(count) on success; Err on failure. The legacy
-# fn's overflow-as-negative `-(n+2)` encoding collapses to
-# Err(GrpBufTooSmall) here — callers needing the would-have-
-# been count fall back to the int-returning fn.
+# v5.8.31 — Result variant of grp_getgrouplist: Ok(count), or Err. A buffer too small is
+# Err(GrpBufTooSmall), which does not say how many slots it would take either.
 fn grp_getgrouplist_r(user, primary_gid, gid_buf, max) : Result {
     var rc = grp_getgrouplist(user, primary_gid, gid_buf, max);
     if (rc >= 0)      { return Ok(rc); }
     if (rc == 0 - 1)  { return Err(GrpLoadFailed); }
     if (rc == 0 - 2)  { return Err(GrpBufTooSmall); }
-    if (rc <= 0 - 3)  { return Err(GrpBufTooSmall); }
     return Err(GrpOther);
 }

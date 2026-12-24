@@ -1,0 +1,375 @@
+# grp_setgroups_packs.tcyr — CROSS-HOST, 6.8.2: the group list grp_getgrouplist fills can be set.
+#
+# ⛔ WHY. grp_getgrouplist fills 64-bit slots, and setgroups(2) reads 32-bit ids. A program that passed one's
+# list to the other set other groups than it asked for: {1000, 27} became {0, 1000}, so it kept group 0 and
+# never had group 27. grp_setgroups packs the list to the kernel's width.
+#
+# THE ROWS
+#   R  every target: a count or an id the kernel cannot take is -22, and no list is read for a bad count
+#   L  every target: a list it can take is the kernel's own answer (-1 without the right to set groups), or
+#      -38 where the target has no such call; the caller's list is as it was
+#   A  Linux, macOS: a refused allocation is -12
+#   H  Linux: what the kernel is handed, read from the stopped call. A child under a seccomp filter calls
+#      grp_setgroups, and its supervisor reads the count and the list out of the child's memory, then
+#      answers the call -5. It needs no privilege
+#   K  Linux: what the kernel then has, from /proc/self/status, where this process may set groups: as root,
+#      or in a user namespace that util-linux's unshare maps (it needs newuidmap and a line in /etc/subuid)
+#   F  Linux: the packed list's memory is given back
+# CHANGELOG [6.8.2]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/args.cyr"
+include "lib/grp.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# What a list the kernel can take answers here, without the right to set groups.
+fn _gs_plain_answer(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 38;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0 - 38;
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    return 0 - 38;
+    #endif
+    return 0 - 1;
+}
+
+# grp_setgroups over the two ids `a` and `b`.
+fn _gs_two(a, b): i64 {
+    var g: i64[2];
+    g[0] = a;
+    g[1] = b;
+    return grp_setgroups(&g, 2);
+}
+
+fn _gs_refusal_rows(): i64 {
+    test_group("6.8.2 — R: what the kernel cannot take");
+    var g: i64[2];
+    g[0] = 1000;
+    g[1] = 27;
+    assert_eq(grp_setgroups(&g, 0 - 1), 0 - 22, "R a count of -1 is -22");
+    assert_eq(grp_setgroups(&g, 0x8000000000000000), 0 - 22, "R the smallest i64 as a count is -22");
+    assert_eq(grp_setgroups(&g, 65537), 0 - 22, "R a count over Linux's 65536 is -22");
+    assert_eq(grp_setgroups(&g, 0x4000000000000002), 0 - 22, "R a count whose bytes wrap to 8 is -22");
+    assert_eq(_gs_two(0 - 2, 27), 0 - 22, "R the id -2 (Darwin's nobody) is -22");
+    assert_eq(_gs_two(1000, 0 - 1), 0 - 22, "R a bad id after a good one is -22");
+    assert_eq(_gs_two(1000, 4294967296), 0 - 22, "R the id 2^32 is -22, not group 0");
+    assert_eq(_gs_two(0x8000000000000000, 27), 0 - 22, "R the smallest i64 as an id is -22");
+    return 0;
+}
+
+fn _gs_answer_rows(): i64 {
+    test_group("6.8.2 — L, A: a list it can take");
+    var want = _gs_plain_answer();
+    if (want == 0 - 1 && sys_geteuid() == 0) {
+        assert_skip("L, A: this process is root, and a call would change its groups");
+        return 0;
+    }
+    var g: i64[2];
+    g[0] = 1000;
+    g[1] = 27;
+    assert_eq(grp_setgroups(&g, 2), want, "L {1000, 27} is the target's own answer");
+    assert_eq(g[0], 1000, "L the caller's first id is as it was");
+    assert_eq(g[1], 27, "L ...and the second");
+    assert_eq(_gs_two(0, 4294967295), want, "L 0 and 4294967295 are ids");
+    assert_eq(grp_setgroups(&g, 0), want, "L an empty list goes to the kernel too");
+    if (want == 0 - 1) {
+        var max = ALLOC_MAX;
+        ALLOC_MAX = 0;
+        var rc = grp_setgroups(&g, 2);
+        ALLOC_MAX = max;
+        assert_eq(rc, 0 - 12, "A a refused allocation is -12");
+        assert_eq(grp_setgroups(&g, 2), want, "A ...and the next call works again");
+    }
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+# Wait for the child `pid`: its exit code, or -1 when it did not exit by itself.
+fn _gs_wait(pid): i64 {
+    var st[8];
+    store64(&st, 0);
+    if (sys_waitpid(pid, &st, 0) != pid) { return 0 - 1; }
+    if (WIFEXITED(load32(&st)) == 0) { return 0 - 1; }
+    return WEXITSTATUS(load32(&st));
+}
+
+# ── H: the call, stopped ──
+
+fn _gs_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# A listener on this process's (and its children's) setgroups calls, or a negative errno.
+fn _gs_listener(): i64 {
+    var nr = SYS_SETGROUPS;
+    if (nr > 1000) { nr = nr - 1000; }                  # riscv64's peer: 1000 + the kernel's own number
+    var prog[32];
+    _gs_ins(&prog, 0, 0x20, 0, 0, 0);                   # ld [0]   the call's number
+    _gs_ins(&prog, 1, 0x15, 0, 1, nr);
+    _gs_ins(&prog, 2, 0x06, 0, 0, 0x7FC00000);          # USER_NOTIF
+    _gs_ins(&prog, 3, 0x06, 0, 0, 0x7FFF0000);          # ALLOW
+    var fprog[16];
+    store64(&fprog, 0);
+    store16(&fprog, 4);
+    store64(&fprog + 8, &prog);
+    if (sys_prctl(38, 1, 0, 0, 0) < 0) { return 0 - 1; }    # PR_SET_NO_NEW_PRIVS
+    return sys_seccomp(1, 8, &fprog);                   # SET_MODE_FILTER, FILTER_FLAG_NEW_LISTENER
+}
+
+# The supervisor: a child of its own calls grp_setgroups(ids, n). What that call hands the kernel goes to the
+# pipe `out`: the count (8 bytes), then the list. Exit code: 10 the child got the -5 the call was answered,
+# 20 it got another answer, 21 it made no such call, 97 no listener here or no reading of the child's memory,
+# 99 the row's own machinery failed.
+fn _gs_supervise(ids, n, out): i64 {
+    var lfd = _gs_listener();
+    if (lfd == 0 - 38 || lfd == 0 - 22) { return 97; }
+    if (lfd < 0) { return 99; }
+    var pid = sys_fork();
+    if (pid == 0) {
+        # the supervisor's alone: when it ends, a call still stopped goes on with -38, and the pipe is done
+        sys_close(lfd);
+        sys_close(out);
+        if (grp_setgroups(ids, n) == 0 - 5) { sys_exit(10); }
+        sys_exit(20);
+    }
+    if (pid < 0) { return 99; }
+    var pfd[8];
+    store64(&pfd, 0);
+    store32(&pfd, lfd);
+    store16(&pfd + 4, 1);                               # POLLIN
+    var ts: i64[2];
+    ts[0] = 10;
+    ts[1] = 0;
+    if (sys_ppoll(&pfd, 1, &ts, 0, 8) != 1) { return 21; }
+    var nb[80];                                         # struct seccomp_notif: id 0, pid 8, args 32
+    memset(&nb, 0, 80);
+    if (sys_ioctl(lfd, 0xC0502100, &nb) < 0) { return 99; }
+    var count = load64(&nb + 32);
+    var bytes = (count & 0xFFFFFFFF) * 4;
+    if (bytes > 65536 - 8) { return 99; }
+    var buf[65536];
+    store64(&buf, count);
+    if (bytes > 0) {
+        var path[64];
+        memcpy(&path, "/proc/", 6);
+        var k = fmt_int_buf(load32(&nb + 8), &path + 6);
+        memcpy(&path + 6 + k, "/mem", 5);
+        var mem = sys_open(&path, O_RDONLY, 0);
+        if (mem < 0) { return 97; }
+        if (sys_lseek(mem, load64(&nb + 40), 0) < 0) { return 99; }
+        if (sys_read(mem, &buf + 8, bytes) != bytes) { return 99; }
+        sys_close(mem);
+    }
+    var resp[24];                                       # struct seccomp_notif_resp: id 0, val 8, error 16
+    memset(&resp, 0, 24);
+    store64(&resp, load64(&nb));
+    store32(&resp + 16, 0 - 5);
+    if (sys_ioctl(lfd, 0xC0182101, &resp) < 0) { return 99; }
+    var code = _gs_wait(pid);
+    if (sys_write(out, &buf, bytes + 8) != bytes + 8) { return 99; }
+    return code;
+}
+
+var _gs_seen: i64[8192];                                # the last call's count, then its 32-bit list
+
+# Run the supervisor over `ids`: its exit code, _gs_seen filled.
+fn _gs_handed(ids, n): i64 {
+    memset(&_gs_seen, 0xAA, 65536);
+    var fds[8];
+    if (sys_pipe(&fds) < 0) { return 99; }
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_gs_supervise(ids, n, load32(&fds + 4))); }
+    sys_close(load32(&fds + 4));
+    var got = 0;
+    while (got < 65536) {
+        var r = sys_read(load32(&fds), &_gs_seen + got, 65536 - got);
+        if (r <= 0) { break; }
+        got = got + r;
+    }
+    sys_close(load32(&fds));
+    return _gs_wait(pid);
+}
+
+fn _gs_handed_rows(): i64 {
+    test_group("6.8.2 — H: what the kernel is handed");
+    var g: i64[3];
+    g[0] = 1000;
+    g[1] = 27;
+    var code = _gs_handed(&g, 2);
+    if (code == 97) {
+        assert_skip("H no seccomp listener here, or no reading of a child's memory (qemu-user, a kernel before 5.0)");
+        return 0;
+    }
+    assert_eq(code, 10, "H {1000, 27}: one call, and its answer is grp_setgroups's");
+    assert_eq(load64(&_gs_seen), 2, "H ...its count is 2");
+    assert_eq(load32(&_gs_seen + 8), 1000, "H ...its first 32-bit id is 1000");
+    assert_eq(load32(&_gs_seen + 12), 27, "H ...its second is 27 (0 when the i64 list itself is handed over)");
+
+    g[0] = 0;
+    g[1] = 4294967295;
+    g[2] = 2147483648;
+    assert_eq(_gs_handed(&g, 3), 10, "H the ids at the ends: one call");
+    assert_eq(load32(&_gs_seen + 8), 0, "H ...0 is 0");
+    assert_eq(load32(&_gs_seen + 12) & 0xFFFFFFFF, 4294967295, "H ...4294967295 is itself");
+    assert_eq(load32(&_gs_seen + 16) & 0xFFFFFFFF, 2147483648, "H ...2^31 is itself");
+
+    assert_eq(_gs_handed(&g, 0), 10, "H an empty list: one call");
+    assert_eq(load64(&_gs_seen), 0, "H ...its count is 0");
+
+    var many: i64[3000];                                # three pages of the packed list
+    for (var i = 0; i < 3000; i += 1) { many[i] = 100000 + i * 7; }
+    assert_eq(_gs_handed(&many, 3000), 10, "H 3,000 ids: one call");
+    assert_eq(load64(&_gs_seen), 3000, "H ...its count is 3000");
+    var wrong = 0;
+    for (var i = 0; i < 3000; i += 1) {
+        if (load32(&_gs_seen + 8 + i * 4) != 100000 + i * 7) { wrong += 1; }
+    }
+    assert_eq(wrong, 0, "H ...and every id is in its place");
+    return 0;
+}
+
+# ── K: the groups the kernel then has ──
+
+# The text of /proc/self/status, a C string.
+fn _gs_status(buf, max): i64 {
+    store8(buf, 0);
+    var fd = sys_open("/proc/self/status", O_RDONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var n = 0;
+    while (n < max - 1) {
+        var r = sys_read(fd, buf + n, max - 1 - n);
+        if (r <= 0) { break; }
+        n = n + r;
+    }
+    sys_close(fd);
+    store8(buf + n, 0);
+    return n;
+}
+
+# Where this process may set groups: set {1000, 27} and read them back. 10 the kernel has exactly those two,
+# 20 grp_setgroups did not answer 0, 21 the kernel has others.
+fn _gs_set_here(): i64 {
+    var g: i64[2];
+    g[0] = 1000;
+    g[1] = 27;
+    if (grp_setgroups(&g, 2) != 0) { return 20; }
+    var st[8192];
+    _gs_status(&st, 8192);
+    var at = strstr(&st, "Groups:");
+    if (at < 0) { return 21; }
+    var line = &st + at;
+    var e = 0;
+    while (load8(line + e) != 0 && load8(line + e) != 10) { e = e + 1; }
+    store8(line + e, 0);
+    print("  ", 2);
+    println(line);
+    # the kernel sorts them, and ends the line with a blank
+    if (streq(line, "Groups:\t27 1000 ") == 1) { return 10; }
+    return 21;
+}
+
+# The same in a child: here when this process may set groups, else in a user namespace, where this file runs
+# again with one argument. 96: neither.
+fn _gs_kernel_child(): i64 {
+    if (sys_setgroups(0, 0) == 0) { return _gs_set_here(); }
+    var self[4096];
+    var n = sys_readlink("/proc/self/exe", &self, 4095);
+    if (n <= 0) { return 96; }
+    store8(&self + n, 0);
+    var null = sys_open("/dev/null", O_WRONLY, 0);
+    if (null >= 0) { sys_dup2(null, 2); }               # unshare's own words when it cannot
+    var av: i64[7];
+    av[0] = "unshare";
+    av[1] = "--user";
+    av[2] = "--map-auto";
+    av[3] = "--map-root-user";
+    av[4] = &self;
+    av[5] = "in-namespace";
+    av[6] = 0;
+    var ev: i64[2];
+    ev[0] = "PATH=/usr/bin:/bin";
+    ev[1] = 0;
+    sys_execve("/usr/bin/unshare", &av, &ev);
+    return 96;
+}
+
+fn _gs_kernel_rows(): i64 {
+    test_group("6.8.2 — K: what the kernel then has");
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_gs_kernel_child()); }
+    var code = _gs_wait(pid);
+    # 96 no unshare to start, 1 its own refusal, 126 / 127 it could not start this file again (qemu-user)
+    if (code == 96 || code == 1 || code == 126 || code == 127) {
+        assert_skip("K no right to set groups here, and no user namespace with a range of ids for it");
+        return 0;
+    }
+    assert_eq(code, 10, "K {1000, 27} set: /proc/self/status says Groups 27 1000, and no other");
+    return 0;
+}
+
+# ── F: the memory ──
+
+# This process's VmSize in kB, or -1.
+fn _gs_vmsize(): i64 {
+    sys_setgroups(0, 0);                                # where they were set: the file lists every one, ahead of it
+    var st[8192];
+    _gs_status(&st, 8192);
+    var at = strstr(&st, "VmSize:");
+    if (at < 0) { return 0 - 1; }
+    var p = &st + at + 7;
+    while (load8(p) == 32 || load8(p) == 9) { p = p + 1; }
+    var v = 0;
+    while (load8(p) >= 48 && load8(p) <= 57) { v = v * 10 + load8(p) - 48; p = p + 1; }
+    return v;
+}
+
+# 32 lists of 65,536 ids, 256 KiB each once packed: 10 the process did not grow by them, 20 it did.
+fn _gs_memory_child(): i64 {
+    var ids = alloc(65536 * 8);
+    if (ids == 0) { return 99; }
+    for (var i = 0; i < 65536; i += 1) { store64(ids + i * 8, i); }
+    grp_setgroups(ids, 65536);
+    var before = _gs_vmsize();
+    if (before <= 0) { return 99; }
+    for (var i = 0; i < 32; i += 1) { grp_setgroups(ids, 65536); }
+    if (_gs_vmsize() - before < 4096) { return 10; }
+    return 20;
+}
+
+fn _gs_memory_rows(): i64 {
+    test_group("6.8.2 — F: the packed list's memory");
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_gs_memory_child()); }
+    assert_eq(_gs_wait(pid), 10, "F 32 lists of 65,536 ids leave the process no larger");
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+args_init();
+if (argc() == 2 && streq(argv(1), "in-namespace") == 1) { sys_exit(_gs_set_here()); }
+#endif
+
+_gs_refusal_rows();
+_gs_answer_rows();
+#ifdef CYRIUS_TARGET_LINUX
+_gs_handed_rows();
+_gs_kernel_rows();
+_gs_memory_rows();
+#endif
+#ifndef CYRIUS_TARGET_LINUX
+assert_skip("H, K, F: Linux alone has the seccomp listener, the user namespace and /proc");
+#endif
+
+var r = assert_summary();

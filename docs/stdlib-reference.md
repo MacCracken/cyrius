@@ -1134,7 +1134,8 @@ unreadable, `-2` = strbuf too small.
 |----------|-----------|-------------|
 | `grp_getgrgid` | `(gid, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by gid (legacy) |
 | `grp_getgrnam` | `(name, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by name (legacy) |
-| `grp_getgrouplist` | `(user, primary_gid, gid_buf, max) → count / -1 / -2` | All gids for user (legacy) |
+| `grp_getgrouplist` | `(user, primary_gid, gid_buf, max) → count / -1 / -2` | All gids for user, in i64 slots (legacy) |
+| `grp_setgroups` | `(gids, n) → 0 / -1 / -12 / -22 / -38` | Set the process's groups to an i64 list, `grp_getgrouplist`'s (6.8.2) |
 | `grp_getgrgid_r` / `grp_getgrnam_r` | `(...) → Result<0, GrpError>` | Result variants (v5.8.31) |
 | `grp_getgrouplist_r` | `(user, primary_gid, gid_buf, max) → Result<count, GrpError>` | Result variant (v5.8.31) |
 | `grp_invalidate_cache` | `() → 0` | Force re-read on next call |
@@ -1142,9 +1143,14 @@ unreadable, `-2` = strbuf too small.
 
 24 B `grrec`.
 `enum GrpError { GrpNotFound; GrpLoadFailed; GrpBufTooSmall; GrpOther; }`.
-`grp_getgrouplist_r` collapses the legacy `-(n+2)` overflow encoding
-to `Err(GrpBufTooSmall)`; callers needing the would-have-been count
-fall back to the int-returning fn.
+A `gid_buf` too small is -2 from `grp_getgrouplist` and `Err(GrpBufTooSmall)` from
+`grp_getgrouplist_r`. Neither says how many slots the list takes: retry with a larger buffer.
+
+The kernel's group list is 32-bit ids, and `grp_getgrouplist` fills 64-bit slots. Set its list with
+`grp_setgroups`, which packs it: handed to `sys_setgroups` as it is, {1000, 27} sets the groups 0 and 1000.
+`grp_setgroups` answers -1 without the right to set groups, -12 without memory for the packed list, -22 for a
+negative count, a count over 65536 or an id outside 0 .. 4294967295, and -38 where the target has no such
+call (Windows, agnos, cx).
 
 ### shadow.cyr (v5.5.27)
 
