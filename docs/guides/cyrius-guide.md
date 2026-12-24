@@ -9049,10 +9049,7 @@ object's calls (6.7.21; until then the note counted every export unreachable, an
 NOP-filled them: a host's call into one returned garbage).
 
 On riscv64 (6.8.1) `CYRIUS_DCE=1` fills a dead body with `nop`s, as on aarch64, and does not remove it; the
-note says so. The backend still lacks its float, vector and 128-bit instructions and those that hand back a
-struct over 8 bytes, and what needs one is judged as an undefined fn is: in code that can be reached it is
-refused, once for each kind (`the riscv64 backend cannot compile this yet: EI2F is not written`), and
-`--allow-undef` does not change that; in a fn nothing calls it stops nothing.
+note says so.
 
 **A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
