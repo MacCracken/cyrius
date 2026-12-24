@@ -9,7 +9,8 @@
 # Winsock SOCKET, which sys_close (CloseHandle there) does not close (6.6.11). Every call is bounded
 # by HTTP_IDLE_TIMEOUT_MS (5 s per wait) and HTTP_TIMEOUT_MS (30 s for the whole call) — 6.7.18,
 # CYRIUS-2026-0049; see their definitions. What a call answers is a whole response of at most 64 KiB,
-# or a failure (6.8.3): never what had arrived when the connection ended.
+# or a failure (6.8.3), never a part of one. Only a response with no Content-Length is ended by the close
+# of the connection, and cannot say whether it was done.
 
 # v5.8.31: Result-returning *_r variant (`http_get_r`) for typed
 # error returns. Also v5.8.31 fixes a long-standing bug in the
@@ -309,8 +310,9 @@ fn _http_content_length(buf, len): i64 {
 }
 
 # How many bytes the response is whose status line and headers are buf[0, hend), the body included: -1
-# when only the end of the connection ends it (no Content-Length), -2 when its Content-Length is none
-# (_http_content_length). A 1xx, a 204 and a 304 have no body, whatever the header says (RFC 9112 6.3).
+# when only the end of the connection ends it (no Content-Length), -2 when its Content-Length is no number,
+# or two differ (_http_content_length). A 1xx, a 204 and a 304 have no body, whatever the header says
+# (RFC 9112 6.3).
 fn _http_whole_len(buf, hend): i64 {
     var head[32];
     var st = load64(_http_parse_into(&head, buf, hend));
@@ -324,7 +326,8 @@ fn _http_whole_len(buf, hend): i64 {
 # it is WHOLE: at its Content-Length, at its blank line when it has no body, or at the end of the
 # connection when it says no length. Returns its length (bytes sent past Content-Length are not counted);
 # -1 when it was cut short: the connection ended before the blank line or before Content-Length was met,
-# a read failed, a deadline passed, or its Content-Length is none; -3 when it does not fit.
+# a read failed, a deadline passed, or its Content-Length is no number, or two that differ; -3 when it does
+# not fit.
 # ⛔ WHY. The read ended at EOF, at a read error or at 64 KiB, whichever came first, and all three were a
 # response: 10 bytes of a 100-byte body, or the first 64 KiB of a 100,000-byte one, were status 200 and
 # Ok. And a server that kept the connection open after its whole body made the call fail at the idle
