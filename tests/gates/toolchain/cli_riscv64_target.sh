@@ -14,7 +14,7 @@
 #   R1 - R2  run: the program's exit code, its arguments
 #   T1 - T8  test, bench, fuzz, smoke, doctest, check, capacity, package: rc 0, each on a program of riscv64
 #   D1 - D3  a manifest of three deps, one an architecture: each selector, and none, takes its own dep and no other
-#   M1 - M2  no cycc_riscv64 beside the CLI: build and run name the file
+#   M1 - M3  no cycc_riscv64 beside the CLI: build, run and capacity name the file
 #   E1 - E5  no qemu: --riscv64 and --aarch64 name the package, rc 127; a build, and a run for this host, need none; qemu
 #            under Debian's -static name is used
 #   X1 - X8  --riscv64 with every other selector is refused by name, nothing written; an unknown --target stays unknown
@@ -32,6 +32,7 @@
 # mutant: not_exclusive cbt/cli_args.cyr _cli_targets_exclusive " || streq(nm, \"--riscv64\") == 1" => "" -> "X1"
 # mutant: soak_cross cbt/cli_args.cyr _cli_apply_target "if (_cli_soak_refuses_cross() != 0) { return 1; }" => "" -> "S1"
 # mutant: label cbt/core.cyr arch_name "if (a == ARCH_RISCV64) { return \"riscv64\"; }" => "" -> "B1"
+# mutant: capacity_no_cc cbt/commands/capacity.cyr cmd_capacity "    if (file_exists(cc) == 0) { _err_ctx(\"compiler not found\", cc); return 1; }\n" => "" -> "M3"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -185,6 +186,8 @@ cy build --riscv64 src/hello.cyr none
 is "M1 build names the file, and writes nothing" "1 1 no" "$RC $(grep -cxF "$NOCC" "$T/err" || true) $([ -e "$P/none" ] && echo yes || echo no)"
 cy run --riscv64 src/hello.cyr
 is "M2 run" "1 1" "$RC $(grep -cxF "$NOCC" "$T/err" || true)"
+cy capacity --riscv64 src/hello.cyr
+is "M3 capacity" "1 1" "$RC $(grep -cxF "$NOCC" "$T/err" || true)"
 CLI="$T/bin/cyrius"
 
 echo "every other selector:"

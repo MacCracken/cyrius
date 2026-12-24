@@ -11,6 +11,8 @@
 fn cmd_capacity(source, check_mode, json_mode): i64 {
     var cc = current_cc();
     if (cc == 0) { _err("cycc not found"); return 1; }
+    # A cross compiler this install does not have (`--riscv64`): it was "no stats output". CHANGELOG [6.8.2]
+    if (file_exists(cc) == 0) { _err_ctx("compiler not found", cc); return 1; }
     if (source == 0) {
         _err("no file given");
         _ew("usage: cyrius capacity [--check] [--json] [file.cyr]\n");
