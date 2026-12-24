@@ -25,7 +25,8 @@
 #   e  (a) for riscv64: clock_now_ns() called only inside `#ifdef CYRIUS_ARCH_RISCV64` records `chrono`
 #   f  (c) for riscv64: rc 0, the sidecar written, the warning names riscv64-linux and not agnos
 #   g  both fail at once, in a verify of more than one round: one warning each, not one a round; and a name nothing
-#      defines is undefined on "every target", which leaves the two that reported nothing out
+#      defines is undefined on "every target", which leaves the two that reported nothing out; so does -v's line for a
+#      leaf a round adds (it listed the other targets one by one)
 #   h  no cycc_riscv64 beside the CLI: a refusal that names the target and the file, rc 1, no sidecar. The answer never
 #      depends on which compilers a box has, as with cycc_aarch64 (the same row, for it)
 #
@@ -40,7 +41,8 @@
 # mutant: all_warn cbt/commands/distlib/targets.cyr _distlib_tgt_required "return 1;" => "return 0;" -> "axis d: a Windows-only non-symbol failure exited 0"
 # mutant: said_every_round cbt/commands/distlib/targets.cyr _distlib_target_collect "_dl_opt_warned = _dl_opt_warned | (1 << t);" => "" -> "axis g: x86_64-agnos is warned of"
 # mutant: one_said_for_both cbt/commands/distlib/targets.cyr _distlib_target_collect "(_dl_opt_warned & (1 << t)) == 0" => "_dl_opt_warned == 0" -> "axis g: riscv64-linux is warned of"
-# mutant: skipped_counted cbt/commands/distlib/verify.cyr _distlib_report_unowned "- 1 - _dl_vskip;" => "- 1;" -> "axis g: the name nothing defines"
+# mutant: skipped_counted cbt/commands/distlib/verify.cyr _distlib_report_unowned "_distlib_tgt_all(_dl_vskip)" => "_distlib_tgt_all(0)" -> "axis g: the name nothing defines"
+# mutant: trace_counts_skipped cbt/commands/distlib/targets.cyr _distlib_verify_trace "_distlib_tgt_all(_dl_opt_skip)" => "_distlib_tgt_all(0)" -> "axis g: -v does not say"
 # mutant: missing_passed_over cbt/commands/distlib/targets.cyr _distlib_verify_host_ok "if (file_exists(cc) == 0) {" => "if (file_exists(cc) == 0 && _distlib_tgt_required(t) == 1) {" -> "axis h: with no cycc_riscv64"
 # CHANGELOG [6.7.22]
 set -eu
@@ -68,7 +70,7 @@ mkproj() {  # mkproj <dir> <body of src/lib.cyr>   — nothing declared
     printf '%s\n' "$2" > "$d/src/lib.cyr"
     echo "$d"
 }
-run_distlib() { ( cd "$1" && CYRIUS_HOME="$HOMEDIR" CYRIUS_RESOLVED=1 "$CYRIUS" distlib 2>&1 ); }
+run_distlib() { ( cd "$1" && shift && CYRIUS_HOME="$HOMEDIR" CYRIUS_RESOLVED=1 "$CYRIUS" distlib "$@" 2>&1 ); }
 leaves() { grep -v '^#' "$1/dist/agp.deps" 2>/dev/null | tr '\n' ' '; }
 
 # ── axis a ───────────────────────────────────────────────────────────────────────────
@@ -156,6 +158,8 @@ for t in x86_64-agnos riscv64-linux; do
     [ "$n" = 1 ] || fail "axis g: $t is warned of $n times, not once a run: $(echo "$OG" | grep '^warn' | cut -c1-120)"
 done
 echo "$OG" | grep -qx '  zz_hook_of_the_consumer (every target)' || fail "axis g: the name nothing defines is not undefined on 'every target': $(echo "$OG" | grep zz_hook)"
+rc=0; OV=$(run_distlib "$GG" -v) || rc=$?
+echo "$OV" | grep -qxF "  sidecar verify round 1: string recorded for 'strlen' (every target)" || fail "axis g: -v does not say 'every target' for a leaf that each target that reported needs (rc $rc): $(echo "$OV" | grep 'verify round')"
 
 # ── axis h ───────────────────────────────────────────────────────────────────────────
 for x in $STAGE_CROSS; do

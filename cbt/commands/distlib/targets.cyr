@@ -40,6 +40,11 @@ fn _distlib_tgt_required(t): i64 {
     return 1;
 }
 
+# "Every target", as bits: all of them but those in `skip`, which reported nothing (_dl_opt_skip).
+fn _distlib_tgt_all(skip): i64 {
+    return (1 << _DL_TGT_N) - 1 - skip;
+}
+
 # The environment entry that selects target `t` for its compiler ("" = the compiler's default).
 fn _distlib_tgt_env(t): i64 {
     if (t == 1) { return "CYRIUS_TARGET_WIN=1"; }
@@ -272,7 +277,7 @@ fn _distlib_verify_trace(round, what, nm, mask, leaf): i64 {
     str_builder_add_cstr(sb, " for '");
     str_builder_add_cstr(sb, nm);
     str_builder_add_cstr(sb, "' (");
-    if (mask == (1 << _DL_TGT_N) - 1) { str_builder_add_cstr(sb, "every target"); }
+    if (mask == _distlib_tgt_all(_dl_opt_skip)) { str_builder_add_cstr(sb, "every target"); }
     else { _distlib_add_targets(sb, mask); }
     str_builder_add_cstr(sb, ")\n");
     var line = str_data(str_builder_build(sb));

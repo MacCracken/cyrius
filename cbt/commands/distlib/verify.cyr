@@ -260,7 +260,7 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
         if (vec_len(names) == 0) { return added_total; }
         # D3: a target that is not required and whose compile failed without a symbol reported nothing, so
         # "every target" means those that did — else every name would read as partial.
-        var all_mask = (1 << _DL_TGT_N) - 1 - _dl_opt_skip;
+        var all_mask = _distlib_tgt_all(_dl_opt_skip);
         var own = 0;
         var added_here = 0;
         var recorded_here = 0;
@@ -432,7 +432,7 @@ fn _distlib_nd_closure_step(root, nm, q): i64 {
 fn _distlib_report_unowned(out_path, names, masks): i64 {
     var n = vec_len(names);
     if (n == 0 || _quiet == 1) { return 0; }
-    var all_mask = (1 << _DL_TGT_N) - 1 - _dl_vskip;   # as the verify that left them did
+    var all_mask = _distlib_tgt_all(_dl_vskip);   # as the verify that left them did
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "warn: distlib: ");
     str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));
