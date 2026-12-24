@@ -179,7 +179,11 @@ fn params(): i64 {
 fn pair_(x, y): f64v2 { var v: f64v2; store64(&v, x); store64(&v + 8, y); return v; }
 fn high(x): f64v2 { var v: f64v2; store64(&v, 0); store64(&v + 8, x); return v; }
 fn low(x): f64v2 { var v: f64v2; store64(&v, x); store64(&v + 8, 0); return v; }
-fn none(): f64v4 { var v: f64v4; store64(&v, 0); store64(&v + 8, 0); store64(&v + 16, 0); store64(&v + 24, 0); return v; }
+fn none(): f64v4 {
+    var v: f64v4;
+    store64(&v, 0); store64(&v + 8, 0); store64(&v + 16, 0); store64(&v + 24, 0);
+    return v;
+}
 fn four_(x, y): f64v4 {
     var v: f64v4;
     store64(&v, x + y); store64(&v + 8, 0); store64(&v + 16, rnd()); store64(&v + 24, y);
