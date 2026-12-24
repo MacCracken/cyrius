@@ -3,10 +3,10 @@
 #
 # WHY. "The main thread has no block until one is installed" is read off the thread pointer: sigil's crypto scratch
 # asks whether it is 0. Linux clears it at an execve on x86_64 and aarch64 and leaves riscv64's `tp` as the calling
-# process had it, so a riscv64 program started by one with threads read an address of that process: sigil's first
-# Poly1305 stream was SIGSEGV on the board 3 times of 3, and right under qemu, which starts a program with 0. The
-# landing of a riscv64 executable clears it (ESECURE_STD_FDS); tests/gates/platform/riscv64_core.sh holds the
-# instruction where there is no board.
+# process had it, so a riscv64 program started by one with threads read an address of that process. No library of 6.8.1
+# asks that way on riscv64; sigil's first Poly1305 stream, with its riscv64 arm (3.16.1), was SIGSEGV on the board 3
+# times of 3, and right under qemu, which starts a program with 0. The landing of a riscv64 executable clears it
+# (ESECURE_STD_FDS); tests/gates/platform/riscv64_core.sh holds the instruction where there is no board.
 #
 # THE ROWS
 #   cold    riscv64: `tp` is 0 at the program's first statement, before a line of any library has run
