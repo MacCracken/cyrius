@@ -35,6 +35,7 @@
 # mutant: float_left_behind src/backend/riscv64/float.cyr _rv_nan_asks "if (load32(_codebuf_base + at) != 0xC0001073) { return 0; }" => "if (load32(_codebuf_base + at) != 0xC0001073) { return 1; }" -> "undef: "
 # mutant: globals_kept src/backend/riscv64/fixup.cyr FIXUP "        _gv_drop = drops;\n" => "" -> "same: "
 # mutant: strings_kept src/backend/riscv64/fixup.cyr FIXUP "        if (_had_error == 0) { _dce_str_compact(S); }\n" => "" -> "same: "
+# mutant: listed_file_gone tests/gates/platform/riscv64_dead_code.sh - "crypto/tls_native_freestanding.tcyr\nLIST" => "crypto/tls_native_freestanding.tcyr\ncrypto/gone.tcyr\nLIST" -> "same: crypto/gone.tcyr"
 # CHANGELOG [6.8.1] [6.8.2]
 #
 # Exit 77 = could not run (no qemu-riscv64), named.
@@ -184,6 +185,7 @@ crossos/asm_barrier_options.tcyr
 crypto/tls_native_freestanding.tcyr
 LIST
 while IFS= read -r f; do
+    [ -f "tests/tcyr/$f" ] || { bad "same: $f is listed for its aarch64 assembly, and there is no such file"; continue; }
     rc=0; "$T/as" < "tests/tcyr/$f" > "$T/o" 2> "$T/e" || rc=$?
     [ "$rc" = 1 ] && grep -q '^error:<source>:.*: unknown riscv64 asm mnemonic ' "$T/e" || bad "same: $f is listed for its aarch64 assembly, and the copy has no such error in it (rc $rc)"
 done < "$T/asm"
@@ -217,7 +219,7 @@ k=0; while [ "$k" -lt "$SJ" ]; do
     n=$((n + a)); nd=$((nd + b)); k=$((k + 1))
 done
 FLOOR=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)
-[ "$((n + $(wc -l < "$T/asm")))" -ge "${FLOOR:-999999}" ] && [ "$nd" -ge 500000 ] || bad "same: only $n files with $nd dead fns (floors $FLOOR, the four counted in, and 500000)"
+[ "$((n + $(grep -cxF -f "$T/asm" "$T/corpus")))" -ge "${FLOOR:-999999}" ] && [ "$nd" -ge 500000 ] || bad "same: only $n files with $nd dead fns (floors $FLOOR, the four counted in, and 500000)"
 NSAME=$n
 [ "$GATE_FAILS" = "$r0" ] && ok "same: $n .tcyr files, $nd dead fns and the data left, as on aarch64"
 
