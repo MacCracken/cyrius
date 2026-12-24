@@ -66,4 +66,58 @@ assert_eq(map_count(m2), 20, "count after grow");
 assert_eq(map_get(m2, "A"), 0, "get first after grow");
 assert_eq(map_get(m2, "T"), 19, "get last after grow");
 
+# 6.8.3: map_keys, map_values and map_iter were called by no test.
+test_group("map_keys / map_values: every live entry once, in one order");
+var ks = map_keys(m2);
+var vs = map_values(m2);
+assert_eq(vec_len(ks), 20, "20 keys");
+assert_eq(vec_len(vs), 20, "20 values");
+var seen = 0;                 # a bit for each value met
+var pairs = 0;                # the keys whose value is at their own index
+for (var i = 0; i < vec_len(ks) && i < vec_len(vs); i += 1) {
+    if (map_get(m2, vec_get(ks, i)) == vec_get(vs, i)) { pairs += 1; }
+    seen = seen | (1 << vec_get(vs, i));
+}
+assert_eq(pairs, 20, "values[i] is keys[i]'s value");
+assert_eq(seen, (1 << 20) - 1, "each value once");
+map_delete(m2, "A");
+map_delete(m2, "T");
+assert_eq(vec_len(map_keys(m2)), 18, "a deleted entry is in neither (keys)");
+assert_eq(vec_len(map_values(m2)), 18, "a deleted entry is in neither (values)");
+assert_eq(vec_len(map_keys(map_new())), 0, "an empty map: an empty vec of keys");
+assert_eq(vec_len(map_values(map_new())), 0, "an empty map: an empty vec of values");
+var sm = map_new_str();
+map_set(sm, str_from("only"), 0 - 7);
+assert_eq(vec_len(map_keys(sm)), 1, "a Str map: one key");
+assert_eq(str_eq_cstr(vec_get(map_keys(sm), 0), "only"), 1, "which is the Str");
+assert_eq(vec_get(map_values(sm), 0), 0 - 7, "and its value");
+
+test_group("map_iter: fn(key, value) once for each live entry");
+var it_calls = 0;
+var it_right = 0;
+var it_sum = 0;
+fn it_visit(k, v): i64 {
+    it_calls += 1;
+    it_sum += v;
+    if (load8(k) == 65 + v) { it_right += 1; }       # the map's keys are "A" + its value
+    return 0;
+}
+assert_eq(map_iter(m2, &it_visit), 0, "returns 0");
+assert_eq(it_calls, 18, "18 calls: the two deleted entries are skipped");
+assert_eq(it_right, 18, "each with its own key and value, in that order");
+assert_eq(it_sum, 171, "and the values 1 .. 18");
+it_calls = 0;
+map_iter(map_new(), &it_visit);
+assert_eq(it_calls, 0, "an empty map: no call");
+
+test_group("map_keys / map_values: a refused vec is 0");
+var amax = ALLOC_MAX;
+ALLOC_MAX = 0;
+var ks0 = map_keys(m2);
+var vs0 = map_values(m2);
+ALLOC_MAX = amax;
+assert_eq(ks0, 0, "map_keys answers 0 (it wrote through address 0)");
+assert_eq(vs0, 0, "map_values answers 0");
+assert_eq(vec_len(map_keys(m2)), 18, "and with memory again, the keys");
+
 var r = assert_summary();

@@ -500,9 +500,11 @@ fn map_delete(m, key): i64 {
     return 1;
 }
 
-# Get all keys as a vec
+# Get all keys as a vec, or 0 when the vec is refused (map_values too: both pushed through address 0
+# until 6.8.3).
 fn map_keys(m): i64 {
     var result = vec_new();
+    if (result == 0) { return 0; }
     var entries = load64(m);
     var cap = load64(m + 8);
     var ki = 0;
@@ -514,9 +516,10 @@ fn map_keys(m): i64 {
     return result;
 }
 
-# Get all values as a vec
+# Get all values as a vec, in map_keys's order, or 0 when the vec is refused.
 fn map_values(m): i64 {
     var result = vec_new();
+    if (result == 0) { return 0; }
     var entries = load64(m);
     var cap = load64(m + 8);
     var vi = 0;
