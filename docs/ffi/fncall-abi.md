@@ -28,8 +28,7 @@ indirect call (cx's register map is the comment above `_CX_ARG_REGS` in
 
 On riscv64 the stack arguments lie as on aarch64, below, and the limit for a C callee is the same
 six: C reads arguments 7 and 8 from `a6` and `a7`. No C code can be linked into a riscv64 program yet
-(`object;` and `shared;` are refused there), and a fn that returns a struct over 8 bytes is refused
-until 6.8.2.
+(`object;` and `shared;` are refused there).
 
 On aarch64 cyrius uses only **6** argument registers (not AAPCS64's
 8) to stay symmetric with x86_64 SysV. Stack args on aarch64 occupy

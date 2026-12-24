@@ -6937,8 +6937,8 @@ the same as `#ifdef CYRIUS_ARCH_<PLAT>`. It closes with `#endplat` or `#endif`:
 ```
 
 Recognized plat tokens: `x86`, `aarch64` and, since 6.8.1, `riscv64`
-(`CYRIUS_ARCH_RISCV64`, which `cycc_riscv64` defines; no release ships that compiler
-before 6.8.2, see [riscv64](#targeting-riscv64-linux-681-from-the-source-tree)).
+(`CYRIUS_ARCH_RISCV64`, which a `--riscv64` build defines: see
+[Targeting riscv64 Linux](#targeting-riscv64-linux)).
 Any other token (`x86_64`, `linux`, `macos`, `windows`, ...) is not an error: it never
 matches, so the block is skipped and an `#else` arm is taken. For an OS, use `#ifdef CYRIUS_TARGET_*`.
 `#ifplat` works in the main source and in included files. (Before v6.6.20 it was not
@@ -12056,8 +12056,9 @@ sh bootstrap/bootstrap.sh
 # Build a program
 cyrius build src/main.cyr build/myapp
 
-# Cross-compile for aarch64
+# Cross-compile for aarch64 or riscv64 Linux
 cyrius build --aarch64 src/main.cyr build/myapp_arm
+cyrius build --riscv64 src/main.cyr build/myapp_riscv
 
 # Run tests
 sh scripts/check.sh              # Full audit: self-host + heap + tests + lint
@@ -13778,35 +13779,89 @@ is a *secondary* reference and where it disagrees with the kernel, the doc is th
 `docs/development/issues/`; the spawn-argv gap's original filing
 ("2026-06-03-agnos-followup-after-boot.md") has since moved to `issues/archived/`.
 
-## Targeting riscv64 Linux (6.8.1, from the source tree)
+## Targeting riscv64 Linux
 
-`src/main_riscv64.cyr` is a compiler for riscv64 Linux. It reproduces itself on real hardware. The x86_64 Linux release
-has it as `cycc_riscv64` since 6.8.2, and `cyrius build --riscv64` runs it: the one beside the CLI's own `cycc`, or in the
-current directory's `build/`. There is no release for a riscv64 machine yet, and `install.sh` says so there; a CLI built
-for one from the source tree needs no option. By hand, from the root of a cyrius checkout:
+`cyrius build --riscv64` compiles a program for 64-bit RISC-V Linux on x86_64 Linux (6.8.2). The x86_64 Linux release has
+the compiler for it, `cycc_riscv64`.
 
 ```sh
-cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64
-build/cycc_riscv64 < hello.cyr > hello && chmod +x hello
-qemu-riscv64 ./hello          # or copy it to a riscv64 machine
+cyrius build --riscv64 src/main.cyr build/myapp     # copy build/myapp to the riscv64 machine and run it there
+cyrius run --riscv64 src/main.cyr one two           # build it and run it here, under qemu-riscv64
+cyrius test --riscv64                               # every test of the project, the same way
 ```
 
-The output is a static executable for RV64GC, the instruction set every 64-bit RISC-V Linux machine runs. It uses no
-vector and no compressed instruction. `--pie` and `CYRIUS_WX=0` work as on x86_64.
+`build` needs no emulator. The verbs that run a program (`run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`) start it
+with `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there, from the package `qemu-user`. Without one they fail and say so:
 
-| What a program uses | In 6.8.1 |
+```text
+error: --riscv64 runs the program under qemu-riscv64, and it is not installed (package qemu-user)
+```
+
+What every other verb does with a target is the table in *Cross-Building for Windows*, above. The Windows, macOS and aarch64
+Linux CLIs have no compiler for riscv64 and refuse `--riscv64` by name.
+
+This program prints `riscv64` and `1.750` under `cyrius run --riscv64`, and `another architecture` and `1.750` without the
+option:
+
+```
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/fmt.cyr"
+
+fn mean(a: f64, b: f64): f64 { return (a + b) / 2.0; }
+
+#ifplat riscv64
+println("riscv64");
+#else
+println("another architecture");
+#endif
+fmt_float(mean(1.5, 2.0), 3);
+println("");
+syscall(60, 0);                  # x86_64's number for exit: the compiler translates it
+```
+
+A dependency that only a riscv64 build needs says so in its `[deps.NAME]` table: `target = "riscv64"`. A riscv64 build
+takes that one, the ones for `linux` and the ones with no `target`, and none that names `x86_64` or `aarch64` (the values
+of `target` are under *Manifest keys*).
+
+**What the program needs.** Nothing but a 64-bit RISC-V Linux machine. The output is a static executable for RV64GC, the
+instruction set all of them run, with the double-float ABI. It uses no vector and no compressed instruction, on a processor
+that has them too: a vector operation is done lane by lane (*Portability*, under SIMD). `--pie` and `CYRIUS_WX=0` work as on
+x86_64.
+
+**What is different there.** The language and the standard library are the ones this guide describes, and float and vector
+arithmetic gives x86_64's bits, a NaN's too. Where the guide says "on every target", it means the targets a release ships,
+and riscv64 is one since 6.8.2. These are the exceptions:
+
+| A program with | on riscv64 |
 |---|---|
-| Integers, memory, structs (passed by value too), closures, `callptr`, `dyn`, `defer`, threads, atomics, `asm { }`, the bounds and coverage modes | works |
-| Floats, vectors, `u128`, a fn that returns a struct over 8 bytes or a `dyn` | refused by name until 6.8.2 |
-| A stdlib module that includes the folded sakshi (`lib/log.cyr`, `lib/tls.cyr`, …) | does not compile; since 6.8.2 it does (sakshi 2.7.3 has the arm) |
-| An `async fn` that awaits in its own body, `kernel;`, `shared;`, `object;` | refused; no release is named for them |
+| an `async fn` that awaits in its own body | refused by name, as on aarch64 and cx. An `async fn` that does not, and an `await` outside one, work |
+| `kernel;` or `shared;` | refused: `` error: `kernel;` is not supported for riscv64 ELF output `` |
+| `object;` | refused, as on aarch64: `unexpected object` |
+| `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan`, and no `include "lib/math.cyr"` | refused, naming the include, as on aarch64 |
+| code nothing calls, under `CYRIUS_DCE=1` | the code is filled with `nop`s and stays in the file, as on aarch64; the globals and strings only it names go |
+| `lib/dynlib.cyr`, `lib/fdlopen.cyr`, the libssl backend of `lib/tls.cyr` | decline at run time, as on aarch64: they are for x86_64 Linux. The native TLS of `lib/tls.cyr` works |
 
-A refusal names the backend's missing piece and the place: `error:<source>:3:26: the riscv64 backend cannot compile this
-yet: EI2F is not written`. Code no call reaches is not refused, so a program may include a library that has float code
-beside the integer code it uses. Where this guide says "on every target", it means the targets a release ships.
+In code of your own, an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above). A raw system-call
+number is x86_64's, or 1000 more than riscv64's own (rule 8 of the rules above). And a division by zero does not stop the
+program: `a / 0` is 0, as on aarch64.
 
-For code of your own: an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above), a raw
-system-call number follows rule 8 of the rules above, and a division by zero answers 0, as on aarch64.
+**On a riscv64 machine.** There is no release for one yet: `install.sh` says so there. The compiler does run on it, and
+rebuilds itself there byte for byte. One source file, `src/main_riscv64.cyr`, is both compilers. From the root of a
+cyrius checkout on x86_64:
+
+```sh
+cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64   # runs here, writes riscv64
+cat src/main_riscv64.cyr | build/cycc_riscv64 > cycc && chmod +x cycc                       # runs on riscv64
+cat cbt/cyrius.cyr | build/cycc_riscv64 > cyrius && chmod +x cyrius                         # the CLI for that machine
+```
+
+With the last two in one directory on the machine, `cyrius build` there makes riscv64 programs with no option. It refuses
+`--aarch64`, `--win`, `--agnos` and the bare-metal targets by name.
+
+In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
+or a `dyn`.
 
 ## Position-Independent Executables (PIE) (v6.1.6)
 
@@ -13822,7 +13877,7 @@ Enable PIE via the `--pie` flag or `CYRIUS_PIE=1` environment variable (`--pie` 
 `unknown flag '--pie'` and only the environment variable worked):
 
 ```sh
-cyrius build --pie src/main.cyr build/myapp       # x86_64 or aarch64
+cyrius build --pie src/main.cyr build/myapp       # x86_64; with --aarch64 or --riscv64, that target
 # or
 CYRIUS_PIE=1 cyrius build src/main.cyr build/myapp
 ```

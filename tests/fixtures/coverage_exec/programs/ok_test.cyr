@@ -11,7 +11,7 @@ fn shapes(): i64 { return 2; }
 fn run(): i64 {
     var n = sh_a(1) + sh_b(2) + sh_inl(3);
     #ifdef CYRIUS_ARCH_RISCV64
-    var g: i32 = sh_gen<i32>(1);     # an instance with no float in it: riscv64 has no float emitter before 6.8.2
+    var g: i32 = sh_gen<i32>(1);     # not an f64: 6.8.1's riscv64 compiler refused floats
     #endif
     #ifndef CYRIUS_ARCH_RISCV64
     var g: f64 = sh_gen<f64>(1.5);

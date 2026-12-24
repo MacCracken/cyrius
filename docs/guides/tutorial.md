@@ -46,7 +46,7 @@ cyrius build hello.cyr hello && ./hello      # or, in one step: cyrius run hello
 
 `cyrius build` drives `cycc` for you: it resolves a project's dependencies, resolves
 `include` paths relative to the source file, and handles cross-targets
-(`cyrius build --aarch64 …`). Use it for anything past a one-liner.
+(`cyrius build --aarch64 …`, `--riscv64`, `--win`). Use it for anything past a one-liner.
 
 ## Variables and Expressions
 

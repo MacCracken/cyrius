@@ -62,8 +62,8 @@ separately-compiled units remains the fallback for the rare ceiling case.
 ### Program exits with wrong code
 Exit codes are truncated to 0-255 (Linux limitation). Use `print_num()` or `fmt_int()` to display values larger than 255.
 
-### aarch64 binary crashes with SIGILL
-Check that you built it for aarch64 — `cyrius build --aarch64 <src> <out>` (which runs the `cycc_aarch64` cross-compiler) — and that you run it on aarch64 hardware or under `qemu-aarch64`. An x86_64 binary on an aarch64 host, or the reverse, fails before your code runs.
+### aarch64 or riscv64 binary crashes with SIGILL
+Check that you built it for that target — `cyrius build --aarch64 <src> <out>` or `cyrius build --riscv64 <src> <out>` (which run the `cycc_aarch64` and `cycc_riscv64` cross-compilers) — and that you run it on such hardware or under `qemu-aarch64` / `qemu-riscv64`: `cyrius run --riscv64 <src>` does both. A binary for another architecture fails before your code runs.
 
 ### Vec bounds check aborts
 `vec_get`/`vec_set` abort on out-of-bounds access. Check your indices. Use `vec_len()` to verify before accessing.

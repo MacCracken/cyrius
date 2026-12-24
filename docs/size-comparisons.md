@@ -106,8 +106,8 @@ verified on real Windows 11 (`cass`) by every release gate.
 
 For perspective, the Cyrius compiler itself (cycc) is **2,509,040 B**
 (~2.51 MB) on Linux ELF at 6.7.24. It compiles itself byte-identically, and every
-release gate re-checks that fixpoint on real macOS (arm64 and Intel), Windows and
-aarch64 Linux hardware as well.
+release gate re-checks that fixpoint on real macOS (arm64 and Intel), Windows,
+aarch64 Linux and (since 6.8.1) riscv64 Linux hardware as well.
 That's the whole self-hosting compiler — TLS / atomics / dynlib /
 NSS quartet / sum types + match / `?` propagation / Result-shaped
 stdlib / UEFI Application emit / ELF64 + multiboot2 kernel emit /
