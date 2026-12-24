@@ -3,9 +3,9 @@
 #
 # EVERY riscv64 `asm { }` BLOCK OF lib/ IS THE INSTRUCTIONS ITS COMMENTS NAME.
 #
-# WHY. The blocks are raw bytes: the atomics, the two thread starts, the thread pointer, setjmp / longjmp. A wrong byte
-# in one is a lost update, a thread that starts nowhere or a register that comes back changed, and most of them pass
-# a test on an emulator, which reorders nothing. So the bytes are held to a table an assembler wrote.
+# WHY. The blocks are raw bytes: the atomics, the two thread starts, the thread pointer, setjmp / longjmp, f64_fma. A
+# wrong byte in one is a lost update, a thread that starts nowhere or a register that comes back changed, and most of
+# them pass a test on an emulator, which reorders nothing. So the bytes are held to a table an assembler wrote.
 #
 # THE TABLE, tests/data/riscv64_asm_arms.txt: one line an instruction, `<file>:<fn> <word> <text>`. The word is llvm-mc's
 # for the text, never read back from lib/. `param_load(a1, 0)` stands with the word a compiler must write for it, `ld a1,
@@ -15,8 +15,8 @@
 # Rows:
 #   bytes   each instruction of each block is the table's word, and its comment the table's text; both ways round, so a
 #           block the table does not have and a table line no block has are red
-#   slots   a block that stores to a frame slot stores to `ret`, the first local after its fn's parameters, and no
-#           param_load is past them: a parameter added to one of these fns moves the slot
+#   slots   a block that stores to a frame slot stores to `ret` (f64_fma's is the f64 `r`), the first local after its
+#           fn's parameters, and no param_load is past them: a parameter added to one of these fns moves the slot
 #   table   llvm-mc writes the table's words for the table's texts (without llvm-mc this row alone is skipped, by name)
 #
 # WHAT ONLY THE BYTES CATCH. Eight harts of an Orange Pi RV2 (in order, X60), 6 million rounds a shape: without its fence
@@ -35,6 +35,7 @@
 # mutant: comment_wrong lib/thread_local.cyr _tlocal_install "# mv tp, a0" => "# mv gp, a0" -> "bytes: lib/thread_local.cyr:_tlocal_install"
 # mutant: line_gone lib/fdlopen.cyr dl_longjmp "        0x83; 0x3D; 0x05; 0x06;    # ld s11, 96(a0)\n" => "" -> "bytes: lib/fdlopen.cyr:dl_longjmp"
 # mutant: param_moves_ret lib/thread.cyr _thread_spawn "fn _thread_spawn(flags, child_stack, t, tls): i64 {" => "fn _thread_spawn(flags, child_stack, t, tls, more): i64 {" -> "slots: lib/thread.cyr:_thread_spawn"
+# mutant: fma_toward_zero lib/math.cyr f64_fma "0x43; 0x70; 0x10; 0x12;" => "0x43; 0x10; 0x10; 0x12;" -> "bytes: lib/math.cyr:f64_fma"
 # mutant: table_word_wrong tests/data/riscv64_asm_arms.txt - "lib/thread.cyr:_thread_spawn 01010113 addi" => "lib/thread.cyr:_thread_spawn 01010193 addi" -> "table: lib/thread.cyr:_thread_spawn"
 # CHANGELOG [6.8.1]
 set -u
@@ -59,7 +60,7 @@ find lib -name '*.cyr' | sort | xargs awk '
         sub(/^[^(]*\(/, "", a); sub(/\).*/, "", a); gsub(/[ \t]/, "", a)
         np = (a == "") ? 0 : split(a, x, ","); ret = 0
     }
-    /^ *var ret = 0;/ { ret = 1 }
+    /^ *var (ret = 0|r: f64 = 0\.0);/ { ret = 1 }
     /^ *#if/ { d++; st[d] = ($0 ~ /^ *#(ifdef +CYRIUS_ARCH_RISCV64|ifplat +riscv64) *$/) ? 1 : 0; next }
     /^ *#else/ { st[d] = 0; next }
     /^ *#end(if|plat)/ { d--; next }

@@ -27,6 +27,8 @@
 #   direct   a turn of two products through value forms runs no loop: 1,000 turns execute at most 105,000 instructions,
 #            two thirds of the 157,506 they took through the batch verbs' loops. And lib/simd.cyr's splats are inlined:
 #            1,000 turns of two of them, each a factor, at most 95,000, where calling them took 129,414. qemu counts
+#   fused    f64_fma is `fmadd.d`: tests/tcyr/crossos/f64_fma.tcyr passes (glibc's bits, a NaN always
+#            0xFFF8000000000000), and with an integer path that answers a marker f64_fma answers still
 #   folded   a program whose one float operation the compiler works out itself, and takes the code of back, carries no
 #            stub that makes a NaN
 #
@@ -81,6 +83,8 @@
 # mutant: lane_sign_extended src/backend/riscv64/vector.cyr EVLANE_LD "_rv_width(w)" => "_rv_width(0 - w)" -> "run: forms"
 # mutant: kernel_again src/backend/riscv64/emit.cyr - "var _BACKEND_VEC_IN_PLACE = 1;" => "var _BACKEND_VEC_IN_PLACE = 0;" -> "direct:"
 # mutant: splat_called lib/simd.cyr - "#ifdef CYRIUS_ARCH_RISCV64\n#inline\n#endif\n#ifdef CYRIUS_ARCH_AARCH64\n#inline\n#endif\nfn f32v4_splat(" => "#ifdef CYRIUS_ARCH_AARCH64\n#inline\n#endif\nfn f32v4_splat(" -> "direct: 1,000 turns of two splats"
+# mutant: fma_toward_zero lib/math.cyr f64_fma "0x43; 0x70; 0x10; 0x12;" => "0x43; 0x10; 0x10; 0x12;" -> "fused: f64_fma.tcyr"
+# mutant: fma_by_the_integer_path lib/math.cyr f64_fma "    #ifndef CYRIUS_ARCH_RISCV64\n" => "    #ifdef CYRIUS_ARCH_RISCV64\n" -> "fused: the instruction"
 # CHANGELOG [6.8.2]
 #
 # Exit 77 = could not run (no qemu-riscv64, or no AVX2 and FMA for lanes.cyr), named.
@@ -205,6 +209,29 @@ fn main(): i64 {
 }
 syscall(60, main());
 CYR
+
+# ── fused ──
+rc=0; "$T/rv" < tests/tcyr/crossos/f64_fma.tcyr > "$T/fma" 2> "$T/m.err" || rc=$?
+chmod +x "$T/fma"
+rq=0; timeout 60 qemu-riscv64 "$T/fma" > "$T/fma.out" 2>&1 || rq=$?
+[ "$rc $rq" = "0 0" ] && grep -qx 'f64_fma: path = fmadd.d' "$T/fma.out" && grep -q '^116 passed, 0 failed' "$T/fma.out" \
+    && ok "fused: f64_fma.tcyr: 116 rows, by fmadd.d" \
+    || bad "fused: f64_fma.tcyr: compile $rc, exit $rq: $(grep -m1 '^error' "$T/m.err" || true) $(grep -m2 -E 'path =|FAIL' "$T/fma.out" | tr '\n' ' ' || true)"
+mkdir "$T/m" && cp -R lib "$T/m/lib" || { echo "FAIL: $G: cannot copy lib/"; exit 1; }
+awk '{ print } /^fn _f64_fma_soft\(a, b, c\): i64 \{$/ { print "    return 0x4242;" }' lib/math.cyr > "$T/m/lib/math.cyr"
+[ "$(diff lib/math.cyr "$T/m/lib/math.cyr" | grep -c '^>' || true)" = 1 ] || bad "fused: lib/math.cyr's _f64_fma_soft is not where this row marks it"
+cat > "$T/m/p.cyr" <<'CYR'
+include "lib/math.cyr"
+var r: f64 = f64_fma(0x3FF0000000400000, 0x3FEFFFFFFF800000, 0xBFF0000000000000);
+var rc = 3;
+if (load64(&r) == 0xBC30000000000000) { rc = 42; }
+if (load64(&r) == 0x4242) { rc = 4; }
+syscall(60, rc);
+CYR
+rc=0; ( cd "$T/m" && "$T/rv" < p.cyr ) > "$T/fma" 2> "$T/m.err" || rc=$?
+rq=0; timeout 60 qemu-riscv64 "$T/fma" > /dev/null 2>&1 || rq=$?
+[ "$rc $rq" = "0 42" ] && ok "fused: the instruction, not the integer path" \
+    || bad "fused: the instruction: compile $rc, exit $rq, want 42 (4: the integer path answered): $(grep -m1 '^error' "$T/m.err" || true)"
 
 # ── folded ──
 # A stub is the one place that returns by `jr t0`. The control is the same program with an operation left to run.

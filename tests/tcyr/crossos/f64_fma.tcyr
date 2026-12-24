@@ -3,9 +3,10 @@
 #
 # There was no scalar fma: `a * b + c` rounds twice, so a port of code written for one had to emulate it at
 # 6.5-20× the cost (issues/archived/2026-11-15-no-scalar-fma.md). f64_fma runs vfmadd231sd on an x86_64 whose CPU and
-# OS allow it, fmadd on aarch64, and `_f64_fma_soft` (integer operations) elsewhere, cx included. So each row
-# here runs three ways: f64_fma, `_f64_fma_soft` called directly, and f64_fma with the x86 dispatch forced to the
-# software path (`_fma_cache = 0`; off x86 that changes nothing). A machine with FMA3 tests both paths.
+# OS allow it, fmadd on aarch64, fmadd.d on riscv64 (6.8.2), and `_f64_fma_soft` (integer operations) elsewhere, cx
+# included. So each row here runs three ways: f64_fma, `_f64_fma_soft` called directly, and f64_fma with the x86
+# dispatch forced to the software path (`_fma_cache = 0`; off x86 that changes nothing). A machine with FMA3 tests
+# both paths.
 #
 # The expected words and the checksum are NOT this code's output: they are glibc's fma() on the same operands
 # (a C program over the table and over the same generator, 2026-12-19), a NaN written as 0xFFF8000000000000.
@@ -140,6 +141,9 @@ fn path_name(): cstring {
     #endif
     #ifdef CYRIUS_ARCH_AARCH64
     return "fmadd";
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return "fmadd.d";
     #endif
     return "software";
 }

@@ -56,6 +56,15 @@ lib/fdlopen.cyr:dl_longjmp 06053d83 ld s11, 96(a0)
 lib/fdlopen.cyr:dl_longjmp 06853403 ld s0, 104(a0)
 lib/fdlopen.cyr:dl_longjmp 00c58533 add a0, a1, a2
 lib/fdlopen.cyr:dl_longjmp 00008067 ret
+lib/math.cyr:f64_fma ff843503 param_load(a0, 0)
+lib/math.cyr:f64_fma ff043583 param_load(a1, 1)
+lib/math.cyr:f64_fma fe843603 param_load(a2, 2)
+lib/math.cyr:f64_fma f2050053 fmv.d.x ft0, a0
+lib/math.cyr:f64_fma f20580d3 fmv.d.x ft1, a1
+lib/math.cyr:f64_fma f2060153 fmv.d.x ft2, a2
+lib/math.cyr:f64_fma 12107043 fmadd.d ft0, ft0, ft1, ft2
+lib/math.cyr:f64_fma e2000553 fmv.x.d a0, ft0
+lib/math.cyr:f64_fma fea43023 sd a0, -32(s0)
 lib/sakshi.cyr:_sk_now_ticks c0102573 rdtime a0
 lib/sakshi.cyr:_sk_now_ticks fea43c23 sd a0, -8(s0)
 lib/sigil.cyr:_sigil_tp_base 00020513 mv a0, tp

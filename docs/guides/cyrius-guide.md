@@ -6052,9 +6052,9 @@ remainder of their bit patterns** (6.7.13's D12): with `a`, `b` f64 7.5 and 2.0,
 `a * b + c` rounds twice: with a = 1 + 2^-30, b = 1 − 2^-30 and c = −1 it is 0, where `f64_fma(a, b, c)` is −2^-60.
 It takes and returns `f64`, is exact up to its one rounding for every input (a subnormal result, or a product past
 `DBL_MAX` that c brings back, included), and gives the same bits on every target: `vfmadd231sd` on an x86_64 whose CPU
-has FMA3 and whose OS saves the AVX state, `fmadd` on aarch64, integer code on any other x86_64 and on cx. A NaN result
-is always `0xFFF8000000000000`, whatever NaN went in. It is an ordinary library fn: the name is not reserved, and each
-call costs a fn call. There is no f32 form.
+has FMA3 and whose OS saves the AVX state, `fmadd` on aarch64, `fmadd.d` on riscv64 (6.8.2), integer code on any other
+x86_64 and on cx. A NaN result is always `0xFFF8000000000000`, whatever NaN went in. It is an ordinary library fn: the
+name is not reserved, and each call costs a fn call. There is no f32 form.
 
 **`f64_round` rounds a half to EVEN** — the IEEE default, what x86's `roundsd` (immediate 0) and
 aarch64's `frintn` do, on every target (cx runs the host's): `f64_round(0.5)` is +0, `f64_round(2.5)` is
