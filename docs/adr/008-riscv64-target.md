@@ -62,7 +62,7 @@ without asking, which the user can turn.
 | `u128` | refused by name | 6.8.2 |
 | A struct over 8 bytes, or a `dyn`, as the result of a fn (passing one by value works) | refused by name | 6.8.2 |
 | `cycc_riscv64` in a release, a `cyrius build` flag, an install | not there: built from the tree by hand | 6.8.2 |
-| `lib/` modules that include the folded sakshi (`log`, `tls`, …) | undefined `_SK_SYS_*` | sakshi has the arm |
+| `lib/` modules that include the folded sakshi (`log`, `tls`, …) | undefined `_SK_SYS_*` | 6.8.2 (sakshi 2.7.3) |
 | `kernel;`, `shared;` and `object;` | refused, exit 1 | no release named |
 | An `async fn` that awaits in its own body | refused by name | no release named |
 | Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s; the note says so | no release named |
@@ -92,7 +92,7 @@ without asking, which the user can turn.
   4,957,728 bytes in 6.8.1, the same under qemu-riscv64 and on the board.
 - 538 of the 966 `.tcyr` files compile for riscv64 in 6.8.1. On the board 533 pass, none fails, and 5 skip
   themselves by name: they test macOS or Windows. Of the others, 332 need an emitter that is not written and 96 stop at
-  sakshi.
+  sakshi, which has its riscv64 arm since 6.8.2 (sakshi 2.7.3).
 - A program that includes a library with float code compiles as long as it cannot reach that code.
 - A number the kernel itself reads, as a seccomp filter's is, must be written without the 1000: `SYS_IOCTL - 1000`.
 - A float result is set to come back in `a0` (`_BACKEND_F64_IN_FP` is 0). 6.8.2 writes the float emitters and can

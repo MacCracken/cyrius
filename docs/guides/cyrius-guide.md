@@ -13736,7 +13736,7 @@ vector and no compressed instruction. `--pie` and `CYRIUS_WX=0` work as on x86_6
 |---|---|
 | Integers, memory, structs (passed by value too), closures, `callptr`, `dyn`, `defer`, threads, atomics, `asm { }`, the bounds and coverage modes | works |
 | Floats, vectors, `u128`, a fn that returns a struct over 8 bytes or a `dyn` | refused by name until 6.8.2 |
-| A stdlib module that includes the folded sakshi (`lib/log.cyr`, `lib/tls.cyr`, …) | does not compile: sakshi has no riscv64 arm yet |
+| A stdlib module that includes the folded sakshi (`lib/log.cyr`, `lib/tls.cyr`, …) | does not compile; since 6.8.2 it does (sakshi 2.7.3 has the arm) |
 | An `async fn` that awaits in its own body, `kernel;`, `shared;`, `object;` | refused; no release is named for them |
 
 A refusal names the backend's missing piece and the place: `error:<source>:3:26: the riscv64 backend cannot compile this
