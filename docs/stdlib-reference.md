@@ -1925,7 +1925,7 @@ aarch64 and riscv64, `1 → 4` / `0x2000004` on Darwin, and PE routes it).
 |----------|-----------|-------------|
 | `flags_new` | `flags_new() → handle` | Allocate fresh flags context |
 | `flags_add_bool` | `flags_add_bool(h, short_ch, long_name, default_val, help) → idx` | Register bool flag, returns index |
-| `flags_add_int` | `flags_add_int(h, short_ch, long_name, default_val, help) → idx` | Register int flag, returns index |
+| `flags_add_int` | `flags_add_int(h, short_ch, long_name, default_val, help) → idx` | Register int flag, returns index. It takes a decimal number from -9223372036854775808 to 9223372036854775807; anything else is `FLAG_ERR_BAD_INT` (6.8.3: a longer number wrapped, and 18446744073709551617 was 1) |
 | `flags_add_str` | `flags_add_str(h, short_ch, long_name, default_val, help) → idx` | Register string flag, returns index |
 | `flags_parse` | `flags_parse(h, argc, argv) → 0/-1` | Parse argv[1..], returns 0 on success or -1 on error |
 | `flags_get_bool` | `flags_get_bool(h, idx) → 0/1` | Read bool flag value |

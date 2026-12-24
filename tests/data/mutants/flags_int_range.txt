@@ -1,0 +1,5 @@
+# flags_int_range.txt — 6.8.3: lib/flags.cyr refuses an int that does not fit an i64, and takes both ends of the range.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+int_flag_range_not_checked lib/flags.cyr _flags_parse_int "if (n < 0 - 922337203685477580) { return 0; }" => "" -> crossos/flags_int_range.tcyr "2^64 + 1 is refused (it was 1)"
+int_flag_last_digit_not_checked lib/flags.cyr _flags_parse_int "if (n == 0 - 922337203685477580 && c - 48 > 7 + neg) { return 0; }" => "" -> crossos/flags_int_range.tcyr "2^63 is refused (it was -2^63)"
+int_flag_smallest_refused lib/flags.cyr _flags_parse_int "c - 48 > 7 + neg" => "c - 48 > 7" -> crossos/flags_int_range.tcyr "-2^63, the smallest"
