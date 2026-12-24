@@ -23,7 +23,7 @@
 #   C  capacity reads the tables of the named target's compile; check --target=js asks the TypeScript front end
 #   D  distlib and publish --target=cx check the bundle with cycc_cx: a fn the consumer supplies is no defect there, as
 #      it is none for any other target; a construct cx refuses is, and so is a name the stdlib retired
-#   W  (wine) cyrius.exe: run and test under cx, js refused
+#   W  (wine) cyrius.exe: run and test under cx, js refused; `build` and `check` share js's refusal, which names no verb
 #
 # The box needs qemu-user and wine for the rows of those programs. Without one its rows are the named refusal, which is
 # asserted too, and the PASS line says which. CHANGELOG [6.8.2]
@@ -38,6 +38,7 @@
 # mutant: capacity_of_host cbt/commands/capacity.cyr cmd_capacity "        var strip = _cc_child_inject(inj);\n" => "        var strip = 0;\n" -> "C1"
 # mutant: js_as_cyrius cbt/commands/check.cyr cmd_check "if (_js_target == 1) { r = _emit_js(actual, ck_out); }" => "if (_js_target == 7) { r = _emit_js(actual, ck_out); }" -> "C2"
 # mutant: cyx_any_target cbt/commands/build_run.cyr cmd_run "        if (_cli_cyx_refuses_target(source) == 1) { return 1; }\n" => "" -> "X1"
+# mutant: js_refusal_names_build cbt/build.cyr _win_emit_js_refuse "_err(\"--target=js is" => "_err(\"build --target=js is" -> "W4"
 # mutant: win_capture cbt/build.cyr _win_run_timed "wbuf = _win_cmdline_cap(path, wcap, by);" => "wbuf = _win_cmdline_cap(path, wcap, 0);" -> "W2"
 # mutant: cx_undef_is_a_defect cbt/commands/distlib/distlib.cyr _distlib_selfcheck "            if (check_r != 0 && _cx_target == 1) { check_r = _distlib_cx_undef_only(dl_errf); }\n" => "" -> "D1"
 # mutant: cx_any_error_passes cbt/commands/distlib/distlib.cyr _distlib_cx_undef_only "if (_distlib_cx_undef_line(b + p, e - p) == 0) { return 1; }" => "" -> "D2"
@@ -325,6 +326,7 @@ cy check --target=js g.ts
 is "C2 check --target=js of TypeScript" "0 ok: g.ts" "$RC $(cat "$T/out")"
 cy check --target=js b.ts
 is "C2 and of a file that is none" "1 1" "$RC $(errs "error: b.ts (compiler exit 1)")"
+is "C2 no refusal of the compile that build and check share names one of them" 0 "$(grep -cE '_err(_ctx)?\("(build|check) --target=js' "$ROOT/cbt/build.cyr" || true)"
 
 echo "D: a bundle checked for cx:"
 mkdir -p "$T/d/src" "$CYRIUS_HOME"
@@ -366,6 +368,11 @@ if command -v wine > /dev/null 2>&1; then
     is "W2 test --target=cx, a directory: the output is captured, and graded" "1 1 1" "$RC $(grep -c '^1 passed, 1 failed' "$T/out" || true) $(grep -c 'FAIL: dir.fail.tcyr (exit 1)' "$T/err" || true)"
     wcy run --target=js a.cyr
     is "W3 run --target=js" "1 1" "$RC $(errs "error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>")"
+    for v in "build --target=js g.ts g.js" "check --target=js g.ts"; do
+        # shellcheck disable=SC2086
+        wcy $v
+        is "W4 $v" "1 1" "$RC $(errs "error: --target=js is not available on this target")"
+    done
 else
     LEFT="$LEFT cyrius.exe"
 fi

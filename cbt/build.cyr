@@ -121,7 +121,7 @@ fn _cbt_children_waitable(): i64 {
 # cyrius includes). We fork cycc with [cc, "--emit-js", source, 0] and dup2 the
 # output file onto stdout. Every host fork has the TS front end since 6.7.15 (6.7.15's D38);
 # Windows has no spawn for it here (see `_win_emit_js_refuse`). See CHANGELOG [6.1.12].
-# 6.8.2: `cyrius check --target=js` asks it too, into a file it drops.
+# 6.8.2: `cyrius check --target=js` asks it too, into a file it drops, so its refusals name no verb.
 fn _emit_js(source, output): i64 {
     # v6.6.6 — PE arm. The fork below is a -38 stub on Windows and the wait that follows
     # it decodes an uninitialised status slot, so this used to report a plausible result
@@ -2930,7 +2930,7 @@ fn _js_cc_is_host(): i64 {
 }
 
 fn _emit_js_not_host(): i64 {
-    _err("build --target=js runs this host's cycc, not the compiler another target selector chose");
+    _err("--target=js runs this host's cycc, not the compiler another target selector chose");
     return 1;
 }
 
@@ -2938,7 +2938,7 @@ fn _emit_js_not_host(): i64 {
 # about the actual compiler on the box rather than a generic "not supported". Every host fork
 # carries the front end since 6.7.15, so this answers only a fork that does not.
 fn _emit_js_refuse(): i64 {
-    _err("build --target=js is not available on this target");
+    _err("--target=js is not available on this target");
     var m1 = "  the compiler here is built from ";
     var m2 = ", which does not include\n";
     var m3 = "  the TypeScript front end or the JS emitter, so it has no --emit-js.\n";
@@ -3127,7 +3127,7 @@ fn _win_cap_read(cap): i64 {
 # arm because `_emit_js`'s PE guard is what `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`
 # reads. CHANGELOG [6.6.6], [6.7.15].
 fn _win_emit_js_refuse(): i64 {
-    _err("build --target=js is not available on this target");
+    _err("--target=js is not available on this target");
     var m1 = "  the compiler here (built from src/main_win.cyr) has --emit-js, but this CLI has\n";
     var m2 = "  no Windows spawn that writes its output to a file; run it directly:\n";
     var m3 = "    cycc.exe --emit-js <file.ts> > <out.js>\n";
