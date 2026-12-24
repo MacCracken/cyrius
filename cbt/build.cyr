@@ -49,6 +49,57 @@ fn _cbt_wait_status(pid, what): i64 {
     return 0 - 1;
 }
 
+# A PROGRAM THAT WILL NOT START IS NAMED, BY THE PARENT. A child whose `sys_execve` came back exits 127, which a program
+# may do too, and its own fds are often not the CLI's: fd 1 is the compiler's output or a capture pipe, fd 2 a capture.
+# So the child leaves the error in a page it shares with its parent, and the parent names it once the child is reaped:
+# after closing the row it has open (`_progress_open`), and counted in `_err_count`, so that no verdict quotes an exit
+# status for a program that never ran. A temp directory mounted noexec, a `--win` program with no wine, a compiler of
+# another architecture or without its execute bit: each was 127 in silence. A page for each spawn, not one for the
+# process: `cyrius distlib` forks its per-target compiles side by side. CHANGELOG [6.8.2]
+var _exec_note = 0;    # the page of the spawn in flight, else 0
+var _exec_path = 0;    # what that spawn starts
+
+# Before the fork whose child starts `path`.
+fn _exec_begin(path): i64 {
+    if (_exec_note != 0) { cyr_munmap(_exec_note, 4096); }   # a spawn whose fork failed
+    _exec_path = path;
+    _exec_note = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
+    if (_exec_note < 0) { _exec_note = 0; }
+    return 0;
+}
+
+# In the child, when `sys_execve` came back with `rc`: leave the error for the parent (with no page to leave it in, say
+# it here) and exit 127.
+fn _exec_failed(rc): i64 {
+    if (_exec_note != 0) { store64(_exec_note, 0 - rc); }
+    else { _exec_say(0 - rc); }
+    sys_exit(127);
+    return 0;
+}
+
+# In the parent, once the child is reaped: 1 after naming a program that did not start, else 0.
+fn _exec_named(): i64 {
+    if (_exec_note == 0) { return 0; }
+    var e = load64(_exec_note);
+    cyr_munmap(_exec_note, 4096);
+    _exec_note = 0;
+    if (e == 0) { return 0; }
+    _exec_say(e);
+    return 1;
+}
+
+# "error: could not start <path> (error N)". Answers 0.
+fn _exec_say(e): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "could not start ");
+    str_builder_add_cstr(sb, _exec_path);
+    str_builder_add_cstr(sb, " (error ");
+    str_builder_add_int(sb, e);
+    str_builder_add_cstr(sb, ")");
+    _err(str_data(str_builder_build(sb)));
+    return 0;
+}
+
 # Make the CLI's children waitable: SIGCHLD back to SIG_DFL, once, at start-up (main).
 # An ignored SIGCHLD is INHERITED across execve, and under it the kernel reaps every child
 # itself, so wait4 answers ECHILD and no exit status exists: `bash -c "trap '' CHLD; exec
@@ -433,6 +484,7 @@ fn run_cx(cyx_path): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return _win_run_cx(vm, cyx_path);
     #endif
+    _exec_begin(vm);
     var pid = sys_fork();
     if (pid < 0) { _cbt_fork_failed(vm, pid); return 127; }   # 6.6.20 — as run_binary_timed
     if (pid == 0) {
@@ -445,10 +497,10 @@ fn run_cx(cyx_path): i64 {
         # guest argv ABI, so cmd_run refuses them for a .cyx rather than hand cxvm
         # arguments it would silently ignore (round-2 review; CHANGELOG [6.6.5]).
         var av = _run_argv(vm, 0, 0);
-        _run_exec_failed(vm, sys_execve(vm, av, _envp));
-        sys_exit(127);
+        _exec_failed(sys_execve(vm, av, _envp));
     }
     var status = _cbt_wait_status(pid, vm);   # 6.6.20
+    _exec_named();
     if (status < 0) { return 1; }
     if (WIFEXITED(status) == 1) { return WEXITSTATUS(status); }
     if (WIFSIGNALED(status) == 1) { return 128 + WTERMSIG(status); }
@@ -2535,20 +2587,6 @@ fn _run_emulator(): i64 {
 }
 #endif
 
-# In the child, when `sys_execve` came back: name what would not start, and the error. `cyrius run`'s program (a temp
-# directory mounted noexec, a `--win` program with no wine), its cxvm and a tool verb's tool exited 127 with nothing
-# printed; a compiler that will not start is reported by its parent. CHANGELOG [6.8.2]
-fn _run_exec_failed(what, rc): i64 {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, "could not start ");
-    str_builder_add_cstr(sb, what);
-    str_builder_add_cstr(sb, " (error ");
-    str_builder_add_int(sb, 0 - rc);
-    str_builder_add_cstr(sb, ")");
-    _err(str_data(str_builder_build(sb)));
-    return 0;
-}
-
 fn run_binary_timed(path, timeout_ms, args): i64 {
     _run_last_signal = 0;
     _run_cap_begin();                     # 6.7.21: the capture (see `_run_capture`)
@@ -2578,6 +2616,7 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
     if (timeout_ms != 0) { batch = 1; }
     if (_run_cap_pipe() != 0) { return 126; }
     if (batch == 1) { _proc_subreap_begin(); }
+    if (emu != 0) { _exec_begin(emu); } else { _exec_begin(path); }
     var pid = sys_fork();
     if (pid == 0) {
         # macOS: lead a process group of our own, so the tree can be ended as that group
@@ -2610,12 +2649,8 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
         # _arch = ARCH_AARCH64 on arm64 macOS, and an exec of qemu-aarch64 there exited 127 with no
         # test output, v6.0.66) and an aarch64 or riscv64 Linux host, where the selector of its own
         # architecture is a no-op (`run --aarch64` on pi, 6.7.13). CHANGELOG [6.8.2]
-        if (emu != 0) {
-            _run_exec_failed(emu, sys_execve(emu, _run_argv(path, args, emu), renv));
-            sys_exit(127);
-        }
-        _run_exec_failed(path, sys_execve(path, _run_argv(path, args, 0), renv));
-        sys_exit(127);
+        if (emu != 0) { _exec_failed(sys_execve(emu, _run_argv(path, args, emu), renv)); }
+        _exec_failed(sys_execve(path, _run_argv(path, args, 0), renv));
     }
     # A failed fork has no child to wait for — and `pid` is then -errno, which the waits and
     # the group kill below would read as "any child" / a real pid. Close the window and say so.
@@ -2630,6 +2665,7 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
     var rc = _run_wait_timed(pid, timeout_ms);
     if (batch == 1) { _run_end_leftovers(pid); }
     _run_cap_end();
+    _exec_named();     # the child exited 127, and that is `rc`
     return rc;
     #endif
 }
@@ -2723,7 +2759,8 @@ fn _run_wait_timed(pid, timeout_ms): i64 {
 }
 
 # A harness run under a row that is still open (`  <path>      `, the verdict to come): an error cbt names about
-# the run closes that line first, as compile()'s do (`_progress_open`). CHANGELOG [6.8.2]
+# the run closes that line first, as compile()'s do (`_progress_open`). `cyrius fuzz --poison=ab` runs two under one row
+# and marks it itself (cbt/commands/fuzz.cyr). CHANGELOG [6.8.2]
 fn _run_in_row(path): i64 {
     _progress_open = 1;
     var ec = run_binary_timed(path, _run_timeout_ms(), 0);
@@ -3373,6 +3410,7 @@ fn run_tool_vec(tool, args): i64 {
     return _win_spawn_vec(tool, args);
     #endif
     #ifndef CYRIUS_TARGET_WIN
+    _exec_begin(tool);
     var pid = sys_fork();
     if (pid < 0) { _cbt_fork_failed(tool, pid); return 127; }   # 6.6.20
     if (pid == 0) {
@@ -3385,10 +3423,10 @@ fn run_tool_vec(tool, args): i64 {
             i = i + 1;
         }
         store64(av + (n + 1) * 8, 0);
-        _run_exec_failed(tool, sys_execve(tool, av, _envp));
-        sys_exit(127);
+        _exec_failed(sys_execve(tool, av, _envp));
     }
     var status = _cbt_wait_status(pid, tool);   # 6.6.20
+    _exec_named();
     if (status < 0) { return 1; }
     if (WIFEXITED(status) == 1) { return WEXITSTATUS(status); }
     if (WIFSIGNALED(status) == 1) { return 128 + WTERMSIG(status); }

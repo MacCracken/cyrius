@@ -71,7 +71,7 @@ var _fuzz_leg_len = 0;
 var _fuzz_leg_err = 0;
 fn _fuzz_leg(bin): i64 {
     _run_capture = 1;
-    var ec = _run_in_row(bin);
+    var ec = run_binary_timed(bin, _run_timeout_ms(), 0);
     _run_capture = 0;
     sys_unlink(bin);
     _fuzz_leg_buf = _run_cap_buf;
@@ -109,11 +109,14 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
         return 1;
     }
     sys_unlink(errb);
+    # One row for the two runs: an error about leg A closes it, and leg B's then has none to close. CHANGELOG [6.8.2]
+    _progress_open = 1;
     var ea = _fuzz_leg(bin_a);
     var ba = _fuzz_leg_buf;
     var na = _fuzz_leg_len;
     var erra = _fuzz_leg_err;
     var eb = _fuzz_leg(bin_b);
+    _progress_open = 0;
     var bb = _fuzz_leg_buf;
     var nb = _fuzz_leg_len;
     var errb_cap = _fuzz_leg_err;

@@ -113,8 +113,13 @@
 #
 # 6.8.2 — AND THE RUN. fuzz, smoke and soak marked the row open across compile() alone, so an error cbt names
 # about RUNNING the harness (no qemu for a cross target, a program that will not start) landed in the column.
-# Axis 13: a compiler that writes no program, so the harness compiles and does not start.
-# mutant: run_row_unmarked cbt/build.cyr _run_in_row "    _progress_open = 1;\n" => "" -> "axis13 fuzz"
+# Axis 13: a compiler that writes no program, so the harness compiles and does not start. `fuzz --poison=ab` captures its
+# two runs: said by the child, the error went into the column and the line meant to close it into the capture. The
+# parent says it, once per run, and the two runs share the row: one line closes it, and none is empty between them.
+# mutant: run_row_unmarked cbt/build.cyr _run_in_row "    _progress_open = 1;\n" => "" -> "axis13 fuzz h.fcyr"
+# mutant: said_by_the_child cbt/build.cyr _exec_failed "store64(_exec_note, 0 - rc);" => "_exec_say(0 - rc);" -> "axis13 fuzz --poison=ab h.fcyr"
+# mutant: ab_row_unmarked cbt/commands/fuzz.cyr _fuzz_ab_finish "    _progress_open = 1;\n    var ea" => "    var ea" -> "axis13 fuzz --poison=ab h.fcyr"
+# mutant: ab_row_twice cbt/commands/fuzz.cyr _fuzz_ab_finish "    var eb = " => "    _progress_open = 1;\n    var eb = " -> "axis13 fuzz --poison=ab h.fcyr: the two runs"
 #
 # ⚠ qemu-aarch64 is an EMULATOR, not hardware; it is only used to run the aarch64 CLI's
 # --target=js arm, a CLI-side path. Axes 2-5 are native.
@@ -425,7 +430,7 @@ STUB
 chmod +x "$D/nshome/bin/cycc"
 echo '# a compiler' > "$D/ns/src/main.cyr"
 for f in h.fcyr smoke/probe.smcyr tests/tcyr/t.tcyr; do echo '# NOSTART' > "$D/ns/$f"; done
-for v in "fuzz h.fcyr" smoke "soak 1"; do
+for v in "fuzz h.fcyr" "fuzz --poison=ab h.fcyr" smoke "soak 1"; do
   case $v in fuzz*) nd='h\.fcyr' ;; smoke) nd='probe\.smcyr' ;; *) nd='^\[1/1\]' ;; esac
   # shellcheck disable=SC2086 # the verb and its operand
   ( cd "$D/ns" || exit 1; CYRIUS_RESOLVED=1 CYRIUS_HOME="$D/nshome" "$D/cli" $v >"$D/a13.out" 2>&1 ) || true
@@ -433,6 +438,12 @@ for v in "fuzz h.fcyr" smoke "soak 1"; do
   if ! grep -q '^error: could not start ' "$D/a13.out"; then
     echo "FAIL axis13 $v: the program that will not start is not named on a line of its own"
     sed 's/^/    /' "$D/a13.out"; fail=1
+  fi
+  case $v in *poison=ab*) ;; *) continue ;; esac
+  # the row, an error for each run, the verdict; nothing between them
+  ab=$(sed -n '/^  h\.fcyr/,/^FAIL/p' "$D/a13.out" | sed -e 's/ *$//' -e 's|start .*/\(fuzzb*\) (|start \1 (|' | tr '\n' '|')
+  if [ "$ab" != "  h.fcyr|error: could not start fuzz (error 8)|error: could not start fuzzb (error 8)|FAIL (A exit 127, B exit 127)|" ]; then
+    echo "FAIL axis13 $v: the two runs are not one row, two errors and a verdict: $ab"; fail=1
   fi
 done
 
@@ -442,5 +453,5 @@ if [ "$fail" -ne 0 ]; then
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: cli_progress_line_not_spliced — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS cli_progress_line_not_spliced: 7 named-failure paths (build x4, fuzz, smoke, fail-closed tmpdir), 3 about the run (fuzz, smoke, soak) + the fuzz compiler's notes, none spliced into an open header; $pad_with_compile of $pad_total padded headers mark the line open, $tdclose of $tdexits _cbt_tmpdir exits close it; native + js + fuzz results still land ON the header line"
+echo "PASS cli_progress_line_not_spliced: 7 named-failure paths (build x4, fuzz, smoke, fail-closed tmpdir), 4 about the run (fuzz, fuzz --poison=ab, smoke, soak) + the fuzz compiler's notes, none spliced into an open header; $pad_with_compile of $pad_total padded headers mark the line open, $tdclose of $tdexits _cbt_tmpdir exits close it; native + js + fuzz results still land ON the header line"
 exit 0

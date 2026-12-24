@@ -403,7 +403,7 @@ check "cmd_run does still run one (run_binary_args)" 1 "$(calls_in cmd_run run_b
 check "_run_in_row passes the batch deadline" 1 \
     "$(awk '/^fn _run_in_row\(/,/^}/' "$ROOT/cbt/build.cyr" | grep -c 'run_binary_timed(path, _run_timeout_ms(), 0)' || true)"
 check "_fuzz_run_one deadlines its child" 1 "$(calls_in _fuzz_run_one _run_in_row)"
-for f in cmd_test _bench_run_one; do
+for f in cmd_test _bench_run_one _fuzz_leg; do
     check "$f deadlines its child" 1 "$(calls_in "$f" run_binary_timed)"
 done
 

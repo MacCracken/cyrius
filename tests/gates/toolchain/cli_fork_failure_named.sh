@@ -52,7 +52,7 @@
 # mutant: fork_unchecked cbt/build.cyr compile "    if (pid < 0) {\n" => "    if (pid == 0 - 9999) {\n" -> "axis 4: a fork whose failure nobody checks"
 # mutant: unwritten_status cbt/build.cyr _cbt_wait_status "if (w == pid) { return load32(&st); }" => "if (w != 0) { return load32(&st); }" -> "axis 6 backstop (src/main.cyr): exited 0"
 # mutant: sigchld_kept cbt/build.cyr _cbt_children_waitable "signal_default(SIGCHLD);" => "" -> "axis 6: a good build failed with SIGCHLD ignored"
-# mutant: exec_silent cbt/build.cyr _run_exec_failed "    _err(str_data(str_builder_build(sb)));\n" => "" -> "axis 7: run"
+# mutant: exec_silent cbt/build.cyr _exec_say "    _err(str_data(str_builder_build(sb)));\n" => "" -> "axis 7: run"
 # mutant: lsp_silent programs/cyrius-lsp.cyr _lsp_fork_failed "log_msg(str_data(str_builder_build(sb)));" => "" -> "axis 3: the raw-cycc diagnostics spawn did not log"
 # CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
