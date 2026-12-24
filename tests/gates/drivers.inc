@@ -59,7 +59,8 @@
 #                          CHANGELOG [6.8.2]
 #   drv_notyet_row <row>   print `  NOT YET: <row>: <DRV_WHY>` and count it in DRV_NOTYET. DRV_NOTYET_SAID, empty with
 #                          none, is what the gate's PASS line ends with: a green line never claims such a row. The
-#                          reason is drv_notyet's; a gate that brings its own ends here, exit 1
+#                          reason is drv_notyet's, said once: a gate that brings its own, or has one allowed row and
+#                          prints two, ends here, exit 1
 #
 #   drv_wrote <driver|label> <rc> <image> <stderr file> <row>
 #                          did a compile that is to write an image do its part: 0 it did, DRV_IMAGE is 1; or it stopped
@@ -106,7 +107,7 @@ DRV_WHY=""
 DRV_IMAGE=0
 DRV_NOTYET=0
 DRV_NOTYET_SAID=""
-_DRV_WAITS=""
+_DRV_WAITS=""   # the reason drv_notyet allowed last, until a row has said it
 
 # One row's words are $1..$10 in the two loops below, in _DRV_FACTS's order.
 _drv_fact() {   # <fact> <the row's ten words> -> the word; rc 1 for no such fact
@@ -323,7 +324,7 @@ drv_notyet() {
         echo "  FAIL: $DRV_WHY; cyrius.cyml ships the $_drv_b compiler, so nothing waits for it"
         return 1
     fi
-    _DRV_WAITS=$_drv_d
+    _DRV_WAITS=$DRV_WHY
 }
 
 # _drv_lacks <driver|label> <stderr file>: drv_notyet, of a backend that ships too
@@ -350,7 +351,8 @@ _drv_lacks() {
 }
 
 drv_notyet_row() {
-    if [ -z "$_DRV_WAITS" ]; then echo "FAIL: drivers.inc: a NOT YET row that drv_notyet did not allow: $1: $DRV_WHY"; exit 1; fi
+    if [ -z "$_DRV_WAITS" ] || [ "$DRV_WHY" != "$_DRV_WAITS" ]; then echo "FAIL: drivers.inc: a NOT YET row that drv_notyet did not allow: $1: $DRV_WHY"; exit 1; fi
+    _DRV_WAITS=""   # one row for each: a later one needs a drv_notyet of its own
     DRV_NOTYET=$((DRV_NOTYET + 1))
     DRV_NOTYET_SAID="; $DRV_NOTYET row(s) NOT YET possible, named above"
     echo "  NOT YET: $1: $DRV_WHY"

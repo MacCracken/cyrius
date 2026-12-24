@@ -16,8 +16,9 @@
 #   H   the helpers: a selector that means nothing gives a word no driver has, never an empty loop; drv_seen
 #       names what is missing; a PE is not run without the gate's own WINEPREFIX; a missing emulator is 77 / a
 #       skip by name; H7 drv_notyet takes what a made-up target has not got yet, and no other error beside it;
-#       H8 drv_wrote tells an image from that, and leaves the warnings beside it to be read; H9 once cyrius.cyml names
-#       that target's compiler nothing waits for it, and nothing does for any backend of the tree: each ships
+#       H8 drv_wrote tells an image from that, and leaves the warnings beside it to be read; H9 a NOT YET row says
+#       the reason drv_notyet allowed for it, and no other after it; once cyrius.cyml names that target's compiler nothing
+#       waits for it, and nothing does for any backend of the tree: each ships
 #   L   no gate lists drivers by hand: L1 the reader on a fixture per spelling, and on what is no list; L2 the
 #       gates, the check driver and scripts/. A list is two or more drivers in a `for`, in a value or in `set --`,
 #       three in one command or in a here-document, or four of the table's labels in a gate that sources it. A gate
@@ -52,7 +53,9 @@
 # mutant: shipped_still_waits tests/gates/drivers.inc drv_notyet "if _drv_ships \"$_drv_b\"; then" => "if false; then" -> "H9 "
 # mutant: shipped_by_one_name_only tests/gates/drivers.inc _drv_ships "for _drv_s in $(drivers \"backend=$1\"); do" => "for _drv_s in $_drv_d; do" -> "H9 "
 # mutant: manifest_not_read tests/gates/drivers.inc - "if ! _drv_manifest; then" => "if false; then" -> "P4 "
-# mutant: a_reason_of_its_own tests/gates/drivers.inc drv_notyet_row "if [ -z \"$_DRV_WAITS\" ]; then" => "if false; then" -> "H9 "
+# mutant: a_reason_of_its_own tests/gates/drivers.inc drv_notyet_row "if [ -z \"$_DRV_WAITS\" ] || [ \"$DRV_WHY\" != \"$_DRV_WAITS\" ]; then" => "if false; then" -> "H9 "
+# mutant: allowed_once_for_all tests/gates/drivers.inc drv_notyet_row "    _DRV_WAITS=\"\" " => "    : " -> "H9 "
+# mutant: any_reason_after_one tests/gates/drivers.inc drv_notyet_row " || [ \"$DRV_WHY\" != \"$_DRV_WAITS\" ]" => "" -> "H9 "
 # mutant: nothing_written_passes tests/gates/drivers.inc drv_wrote "if [ \"$2\" = 0 ]; then [ -s \"$3\" ]; return; fi" => "if [ \"$2\" = 0 ]; then return 0; fi" -> "H8 "
 # mutant: warnings_lost tests/gates/drivers.inc drv_wrote "$0 !~ lib' \"$4\"" => "0' \"$4\"" -> "H8 "
 # mutant: no_teardown tests/gates/codegen/simd_iv_ops_every_target.sh - "trap '_wine_down \"$WP\"; rm -rf \"$T\"' EXIT" => "trap 'rm -rf \"$T\"' EXIT" -> "W tests/gates/codegen/simd_iv_ops_every_target.sh"
@@ -216,17 +219,31 @@ h8=""
 [ "$(wrote 1 "" "$uw$own")" = "1 0 0 $(printf "$uw$own" | tr '\n' '|')" ] || h8="$h8 own-error"
 if [ -z "$h8" ]; then ok "H8 drv_wrote: an image, a NOT YET row with the rest of what was said kept, or a failure"
 else bad "H8 drv_wrote:$h8"; fi
-# H9: a compiler that ships lacks nothing. The made-up one is in the manifest now
+# H9: a compiler that ships lacks nothing, and a row's reason is the one drv_notyet allowed for it. The rows first, while the
+# made-up one is still not in the manifest: a row that was allowed lets no other through
+h9=""
+ended="FAIL: drivers.inc: a NOT YET row that drv_notyet did not allow: a row:"
+allowed="  NOT YET: row 1: the zz backend has not written 1 emitter(s) it needs, EFNPRO first"
+printf "$uw" > "$T/h9.uw"; printf "$own" > "$T/h9.own"; printf "$(uw_of riscv64)" > "$T/h9.rv"
+o=$( DRV_WHY="a reason of its own"; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$ended a reason of its own" ] || h9="$h9 a-row-nothing-allowed"
+o=$( drv_notyet main_zz "$T/h9.uw"; drv_notyet_row "row 1"; drv_notyet main_zz "$T/h9.own" || true
+     DRV_WHY="a reason of its own"; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$allowed
+$ended a reason of its own" ] || h9="$h9 its-own-reason-after-an-allowed-row"
+o=$( drv_notyet main_zz "$T/h9.uw"; drv_notyet main_zz "$T/h9.uw"; drv_notyet_row "row 1"; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$allowed
+$ended ${allowed#*row 1: }" ] || h9="$h9 one-row-for-two-compiles-then-a-second"
+o=$( drv_notyet main_zz "$T/h9.uw"; drv_notyet main_riscv64 "$T/h9.rv" > /dev/null || true; drv_notyet_row "a row"; echo "went on" ) || true
+[ "$o" = "$ended the riscv64 backend has not written 1 emitter(s) it needs, EFNPRO first" ] || h9="$h9 a-shipped-driver-after-an-allowed-compile"
+# the made-up one is in the manifest now
 sed 's/^\(cross_bins = .*\)\]$/\1, "cycc_zz"]/' cyrius.cyml > "$Z/cyrius.cyml"; _drv_manifest || bad "H9 the made-up root's manifest is not read"
 rm "$Z/lib/syscalls_zz_linux.cyr"
-h9=""
 ships() { echo "no  FAIL: $2; cyrius.cyml ships the $1 compiler, so nothing waits for it"; }
 [ "$(notyet main_zz "$uw")" = "$(ships zz "the zz backend has not written 1 emitter(s) it needs, EFNPRO first")" ] || h9="$h9 unwritten"
 [ "$(notyet main_zz "$peer")" = "$(ships zz "$np")" ] || h9="$h9 no-peer"
 [ "$(notyet main_zz "$uw$own")" = no ] || h9="$h9 own-error"
 [ "$(wrote 1 "" "warning: w\n$uw")" = "1 0 0 $(printf "warning: w\n$uw" | tr '\n' '|')" ] || h9="$h9 drv_wrote"
-o=$( DRV_WHY="a reason of its own"; drv_notyet_row "a row"; echo "went on" ) || true
-[ "$o" = "FAIL: drivers.inc: a NOT YET row that drv_notyet did not allow: a row: a reason of its own" ] || h9="$h9 a-row-nothing-allowed"
 ROOT=$keep; _DRV_TABLE=$table; _drv_manifest || bad "H9 cyrius.cyml is not read"
 nd=0
 for d in $(drivers); do   # each spelling of a driver: a native or a Mac's own compiler ships as its backend does
