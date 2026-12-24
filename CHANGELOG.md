@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 **riscv64 is whole, and the x86_64 Linux release ships its compiler** (the user, 2026-12-23: "lets start 6.8.2"). Floats, vectors, `u128`
 and fns that return a struct over 8 bytes compile for 64-bit RISC-V Linux, every `.tcyr` of the corpus compiles for it and the whole
 corpus runs on the Orange Pi RV2 before each release. `cyrius build --riscv64` works from an installed release. aarch64 runs a vector
-operation as one NEON instruction and keeps vectors in registers, the compiler compiles itself with @@INL_PCT@@ fewer instructions, six
+operation as one NEON instruction and keeps vectors in registers, the compiler compiles itself with 14.6 % fewer instructions, six
 folds are released for riscv64, four language questions are settled, and one vulnerability in the asynchronous DNS lookup is repaired.
 The first round of the stdlib review, planned for this release, is 6.8.3 (the user, 2026-12-23).
 
@@ -133,6 +133,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
   a block" and later errors were lost. A literal, an array's list and an if-expression's branch now end at the `;` or at the declaration
   below. `t = (1, 2;` to a tuple variable never ended: the compiler hung. After a refused statement an `impl`, a `trait` or a `union` is
   read as the declaration it is.
+- **`x = ();` and `return ();` are refused, `unexpected ')'`.** The compiler never ended and printed nothing (since 6.8.0): two
+  lookaheads handed the empty parentheses to each other.
 - **The compiler's own tables have their size in the seed chain's first compiler too.** A bare top-level `var x[N];` is N * 8 bytes under `cycc`
   and N bytes under `cybs`, and 35 tables needed the larger size; two globals had the name of a fn. The compiler `cybs` builds crashed on
   `#inline` fns nested three deep and on a baked struct literal beside a block, and disagreed with `cycc` on 119 of 1,193 sources. They agree on
@@ -179,7 +181,10 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
   @@NEON_TABLE@@
   ⚠ Two measured loops are slower: `f64` locals passed to a call beside vector work, 6 % on the Raspberry Pi 4, and twelve vectors in one
   loop, 1 % on the M5 Pro.
-- **`#inline` on @@INL_N@@ of the compiler's hot accessors**: a self-compile runs @@INL_PCT@@ fewer instructions, for @@INL_SIZE@@ of code.
+- **The compiler replays its hottest accessors instead of calling them**: 47 small fns of `src/` (the token reads, the state cells, the per-local
+  flags) carry `#inline`. A self-compile runs 5,200 M instructions where it ran 6,088 M, `cyrius` itself compiles in 13.2 % fewer, and a
+  self-compile on the Raspberry Pi 4 takes 6.2 % less time. The compiler is 6.0 % larger for it, its native aarch64 build 12.5 %. No program compiles
+  differently: 1,643 sources in six modes give the same bytes and the same messages.
 - **A riscv64 program starts with its thread pointer at 0.** Linux clears it on x86_64 and aarch64 and leaves riscv64's `tp` alone, so "no
   thread block yet" read as an address of another process. qemu hides it; only the board showed it.
 - **Folds, six on pin 6.8.1**, each byte-identical to its tag. **No folded stdlib leaves an architecture out without a word any more**
@@ -197,7 +202,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 
 ### Tests and gates
 
-- **The whole `.tcyr` corpus runs on riscv64 hardware before every release**: @@RV_CORPUS@@. In 6.8.1 it was the 538 files the compiler could compile.
+- **The whole `.tcyr` corpus runs on riscv64 hardware before every release**: 972 of 979 files pass, none fails, and 7 skip themselves by name. In 6.8.1 it was the 538 files the compiler could compile.
   CI runs it under qemu, and a new project through `cyrius build`, `run` and `test --riscv64`.
 - **A gate that could not run one of its legs exits 77, a SKIP, and names the leg.** 109 of them ended in PASS on a box without an emulator or a
   decoder, so check.sh counted a check that did not run as a pass and `CYRIUS_CHECK_NO_SKIP=1` never saw it. CI's riscv64 job installs
@@ -205,6 +210,11 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 - **A gate no longer says `NOT YET` of a compiler that ships**: a missing emitter or system-call peer is a failure that names it.
 - `arch_ladders_fail_closed.sh` counts the folds' ladders as well, 125 with cyrius's own. Every first-party `lib/` module is held to compile
   alone on riscv64, and thirteen codegen gates have a riscv64 leg.
+- **The `#inline` marks are held**: `hot_path_call_counts.sh` counts the calls to the 47 in the compiler's own image (12,219 without the marks, 65 with
+  them), and `dead_code_floor.sh` names a marked fn that nothing uses, which its mark would otherwise hide.
+- The guide gives the measured length of a generic forwarding chain, 2,300 links with the x86_64 compiler, 1,900 with the Windows one and 2,900 with the
+  aarch64 and riscv64 ones. It said about 300. `trait_bounds_checked.sh` holds 1,800.
+- `pp_else_after_else.sh` started wine in the user's own `~/.wine`, and a mutant run of `gate_inc_helpers.sh` left three wineservers behind. Neither does now.
 - `bench_timer_floor_measured.sh` went red now and then on a box with a fast clock: the fault it plants on purpose was too close to its limit.
 - A TLS test took a mapping above the stack for the stack and failed 5 of 300 runs on Windows. 500 runs since: none.
 

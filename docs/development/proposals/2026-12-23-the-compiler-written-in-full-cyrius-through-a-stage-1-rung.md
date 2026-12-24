@@ -97,7 +97,9 @@ struct), not ahead of it.
 
 ## Phases
 
-**B0 — `#inline` on the hot accessors (no rung; any v6.8.x release).** cybs reads `#inline` as a comment, so the chain
+**B0 — `#inline` on the hot accessors (no rung; any v6.8.x release).** ✅ Done in 6.8.2 with 47 fns: 6,088 M → 5,200 M
+instructions a self-compile (−14.6 %), the compiler +6.0 %, every host self-hosting (CHANGELOG [6.8.2]). What follows is the
+trial it came from. cybs reads `#inline` as a comment, so the chain
 is unchanged. Tried on a scratch copy (`inl/`) with eleven fns marked (`TOKTYP`, `TOKVAL`, `PEEKT`, `PEEKV`, `S64`,
 `L64`, `GCP`, `SCP`, `GTCNT`, `GTI`, `STI`):
 

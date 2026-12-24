@@ -2,7 +2,7 @@
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED.** Measurements and the bites they point at; one bite was tried on a scratch copy.
-**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: the `#inline` bite at item 1 (6.8.2), dead-code
+**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: the `#inline` bite at item 1 (✅ 6.8.2, 47 fns, −14.6 % instructions), dead-code
 elimination as the default build at item 5 (a decision of the user's), the rest with the arcs named in each row. Never 7.x.
 **Decision (the user, 2026-12-23):** "yeah if we can make the language more efficient from seed to libs I'm for it, so
 long as we are taking the proper approaches". Read here as: each bite shows a measured before and after, and passes
@@ -65,5 +65,6 @@ installer already builds the x86_64 Linux CLI this way since 6.7.20.
 ## What was not measured
 
 - What register allocation and the IR passes would give on aarch64 and riscv64.
-- The `#inline` bite on any driver or host but x86_64 Linux.
+- The `#inline` bite on any driver or host but x86_64 Linux. (Measured in 6.8.2: a native self-compile takes 6.2 % less time on the
+  Raspberry Pi 4 and 5.5 % fewer cycles on the Orange Pi RV2.)
 - The libraries: no bench row was run here.
