@@ -2140,8 +2140,8 @@ fn EFREG_IS_STORE(S, at): i64 { return 0; }
 fn EFREG_VEC(S): i64 { return 0; }
 fn EFREG_PRNAME(reg): i64 { return 0; }
 
-# v6.5.64 — symbol-resolution stub. The direct 128-bit emitter is an x86 fast path; PARSE_SIMD_EXT
-# gates the whole detection on `_BACKEND_VEC_IN_PLACE` and never reaches this,
+# v6.5.64 — symbol-resolution stub. The direct 128-bit emitter is x86's and, since 6.8.2, aarch64's; this
+# fork answers `_BACKEND_VEC_IN_PLACE` 0, `_try_vec_direct` asks that first and never reaches this,
 # but an undefined fn has been a HARD ERROR since v6.3.2, so every fork that compiles parse/expr/intrin.cyr
 # needs the symbol. Returning 0 without emitting is correct precisely because it is unreachable —
 # do NOT make this a partial implementation.
@@ -2153,12 +2153,12 @@ fn EVLANES(S, w, n, z, d): i64 { return 0; }
 fn EVSPLAT(S, w, n): i64 { return 0; }
 fn EVLANES_ST(S, disp, by): i64 { return 0; }
 
-# v6.5.66 — symbol-resolution stub. `_F64V_DISP` is the x86 frame-displacement helper
-# (backend/x86/float.cyr), which this fork does not include. `_inl_simd_arg` in the SHARED
+# v6.5.66 — symbol-resolution stub. `_F64V_DISP` is the frame-displacement helper of x86/float.cyr
+# and, since 6.8.2, aarch64/emit.cyr, neither of which this fork includes. `_inl_simd_arg` in the SHARED
 # frontend references it, and although that reference is gated behind a runtime
 # `_BACKEND_VEC_IN_PLACE` test — so it is never executed here — the CALL SITE still has
-# to resolve: an undefined fn has been a hard error since v6.3.2, and without this the three
-# aarch64 forks and main_cx.cyr fail to build outright (measured rc=256 on main_aarch64_macho).
+# to resolve: an undefined fn has been a hard error since v6.3.2, and without this main_cx.cyr
+# fails to build outright.
 # Returning 0 is correct precisely because it is unreachable; do NOT make it a real
 # implementation, since this fork's frame displacement uses a DIFFERENT formula (positive
 # magnitude, ret_stash only, no regalloc term — see the note above ADDR_FP).

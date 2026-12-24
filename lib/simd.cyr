@@ -184,8 +184,8 @@ fn f64v4_lane3_ptr(p): i64 { return load64(p + 24); }
 
 # --- f64v4 arithmetic: the 128-bit kernel, no per-call dispatch (v6.5.60 / v6.5.62) ---
 # All four ops (add/sub/mul/div), in BOTH the pointer and value forms below, call the 128-bit
-# `f64v_*` kernel (two iterations for four lanes; in a value form, on x86, two packed operations with no
-# loop since 6.7.23) unconditionally. v6.5.24 had them pick the
+# `f64v_*` kernel (two iterations for four lanes; in a value form, on x86 since 6.7.23 and on aarch64
+# since 6.8.2, two packed operations with no loop) unconditionally. v6.5.24 had them pick the
 # 256-bit `f64v256_*` kernel (one ymm iteration) when the host advertised AVX2 — 15.9 -> ~7.9 ns
 # in isolation — but a value-form f64v4 crossed the AVX<->SSE boundary on every call (v6.5.60),
 # and at a fixed 4 lanes the per-call dispatch CALL cost more than the kernel saved (v6.5.62, an
