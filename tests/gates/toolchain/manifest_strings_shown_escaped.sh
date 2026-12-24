@@ -79,10 +79,9 @@ chmod +x "$W/cyrius"
 "$W/cyrius" --version >/dev/null 2>&1 || nohost "the CLI under test does not execute here"
 H="$W/home"; mkdir -p "$H/versions/$V/bin" "$H/versions/$V/lib" "$H/deps"
 cp -r "$ROOT/lib/." "$H/versions/$V/lib/"
-cp "$W/cyrius" "$H/versions/$V/bin/cyrius"; cp "$CC" "$H/versions/$V/bin/cycc"
-# distlib's sidecar verify also compiles for aarch64 (E5): the cross-compiler, built from the tree.
-"$CC" < src/main_aarch64.cyr > "$H/versions/$V/bin/cycc_aarch64" 2>/dev/null || nohost "could not build the aarch64 cross-compiler"
-chmod +x "$H/versions/$V/bin/cyrius" "$H/versions/$V/bin/cycc" "$H/versions/$V/bin/cycc_aarch64"
+# With the compilers distlib's sidecar verify runs (E5) beside it, built from the tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+( stage_cli "$H/versions/$V/bin" "$W/cyrius" ) > "$W/stage" || nohost "$(sed "s/^FAIL: $G: //" "$W/stage")"
 printf '%s\n' "$V" > "$H/current"; ln -s "$H/versions/$V/bin" "$H/bin"; ln -s "$H/versions/$V/lib" "$H/lib"
 CY="$H/versions/$V/bin/cyrius"
 export CYRIUS_HOME="$H"

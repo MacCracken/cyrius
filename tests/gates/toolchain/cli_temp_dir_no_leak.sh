@@ -480,10 +480,10 @@ sweep_for "$T/p7c"
 # A distlib verify that REFUSES mid-round (two stdlib leaves declare the name every target
 # lacks): its six per-target children wrote dlverifyerr<t> / dlverifyout<t> and cpp_<child pid>.
 D7="$T/d7"
-mkdir -p "$D7/bin" "$D7/home/versions/$(tr -d '[:space:]' < "$ROOT/VERSION")" "$D7/p/src"
+mkdir -p "$D7/home/versions/$(tr -d '[:space:]' < "$ROOT/VERSION")" "$D7/p/src"
 V7=$(tr -d '[:space:]' < "$ROOT/VERSION")
-cp "$CYRIUS" "$D7/bin/cyrius" && cp "$CC" "$D7/bin/cycc" && chmod +x "$D7/bin/cyrius" "$D7/bin/cycc"
-if ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D7/bin/cycc_aarch64" 2>/dev/null ) && chmod +x "$D7/bin/cycc_aarch64"; then
+. "$ROOT/tests/gates/cli_stage.inc"
+if ( stage_cli "$D7/bin" "$CYRIUS" ); then
     cp -R "$ROOT/lib" "$D7/home/versions/$V7/lib"
     printf 'fn d7tie(): i64 { return 1; }\n' > "$D7/home/versions/$V7/lib/d7_one.cyr"
     printf 'fn d7tie(): i64 { return 2; }\n' > "$D7/home/versions/$V7/lib/d7_two.cyr"
@@ -495,9 +495,9 @@ if ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D7/bin/cycc_aarch64" 2>/dev/
     check "  …and no dist/.dlverify-<pid> mirror" 0 "$(ls -d "$D7/p/dist"/.dlverify-* 2>/dev/null | wc -l | tr -d ' ')"
     sweep_for "$T/p7e"
 else
-    # 6.7.21 (test-suite pass B): the tree's compiler failing to build cycc_aarch64 is a FAIL; it was a
+    # The tree's compiler failing to build a cross compiler is a FAIL (named by the line above); it was a
     # named SKIP that did not even count. CHANGELOG [6.7.21]
-    echo "  FAIL: axis 7 distlib row — the tree's cycc did not build cycc_aarch64 from src/main_aarch64.cyr"
+    echo "  FAIL: axis 7 distlib row — the CLI and its compilers were not staged"
     fails=$((fails + 1))
 fi
 # Stand-in compilers beside a private copy of the CLI (the CLI runs the cycc beside it).
@@ -1227,7 +1227,7 @@ if [ -d "$D7/home/versions/$V7/lib" ]; then
     for d in "$TB"/cyrius-*; do [ -d "$d" ] && rm -rf "$d"; done
 else
     # The snapshot is staged by axis 7's distlib row above, which FAILs when the tree's cycc does not
-    # build cycc_aarch64: this row is not run for that cause, and never a SKIP (6.7.21, test-suite
+    # build a cross compiler: this row is not run for that cause, and never a SKIP (6.7.21, test-suite
     # pass B). With no FAIL above, the missing snapshot is one. CHANGELOG [6.7.21]
     echo "  not run: axis 7 distlib kill row — the distlib row above did not stage its snapshot (its FAIL is above)"
     [ "$fails" -gt 0 ] || { echo "  FAIL: axis 7 distlib kill row — no snapshot at $D7/home/versions/$V7/lib, and no row above failed"; fails=$((fails + 1)); }

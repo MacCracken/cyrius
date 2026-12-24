@@ -22,8 +22,6 @@
 # (`cyrius = "6.4.69"`) and the CLI RE-EXECS the pinned version, so a run there exercises
 # the pinned binary, not this build. Verified by `cyrius version` reporting 6.4.69 from
 # inside sankoch. Do not "confirm" this feature against a pinned repo.
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): --all stopping at the base bundle; drift not fatal; --check writing
 # the real bundle; its temp left behind; --all with a profile named accepted; a comment read as a header.
@@ -47,15 +45,10 @@ check() {
 }
 
 [ -x "$CY" ] || { echo "  FAIL: build/cyrius missing"; exit 1; }
-# 6.6.11 (K5): the sidecar verify compiles for EVERY target, so the CLI needs cycc AND
-# cycc_aarch64 beside it (it resolves its tools from its own directory). Stage a private tool
-# dir from this tree; a staging failure is a FAIL — the compiler under test did not build what
-# this gate stages (6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
-mkdir -p "$D/tools" && cp "$CY" "$D/tools/cyrius" && cp "$CC" "$D/tools/cycc" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D/tools/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$D/tools/cyrius" "$D/tools/cycc" "$D/tools/cycc_aarch64" \
-    || { echo "FAIL: distlib_all_profiles: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$D/tools" "$CY"
 CY="$D/tools/cyrius"
 
 mkdir -p "$D/p/src" "$D/p/dist"

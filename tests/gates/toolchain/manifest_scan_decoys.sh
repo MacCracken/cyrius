@@ -28,8 +28,6 @@
 # removed; the sidecar is compile-verified), so axes 1 and 5 use `cyrius deps` — the reader of
 # that key that remains, and the one a consumer runs — as their vehicle, and axis 5 also pins
 # that the published sidecar is byte-identical with and without the key.
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # 6.7.22: since 6.6.17 one reader takes the manifest line by line, so the filed decoys of axes 1, 2 and 4b sit
 # where two or three of its rules refuse them and no single edit turned them red; axis 4's name led to a
@@ -59,10 +57,9 @@ fail() { echo "FAIL: manifest_scan_decoys: $1"; FAILS=$((FAILS + 1)); }   # ever
 # The CLI resolves its tools from its own directory, and distlib's verify needs the aarch64
 # cross compiler too — staged from this tree (a FAIL if that cannot be done — 6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
-mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "FAIL: manifest_scan_decoys: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/tools" "$CYRIUS"
 CYRIUS="$WORK/tools/cyrius"
 # 6.7.22: and a home of its own holding this tree's lib/ — run by hand, the fixtures vendored the installed
 # release's stdlib from ~/.cyrius, and with none installed every axis blamed a comment. CHANGELOG [6.7.22]

@@ -49,17 +49,12 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: distlib_embed: mktemp -d failed (
 trap 'rm -rf "$W"' EXIT
 FAIL=0
 fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
-# A throwaway home: the tree's CLI, cycc, cycc_aarch64 (the verify compiles for every target),
-# cyrlint, and the tree's lib as the stdlib snapshot.
+# A throwaway home: the tree's CLI with its compilers, cyrlint, and the tree's lib as the stdlib snapshot.
 H="$W/home"
-mkdir -p "$H/bin"
-"$CC" < cbt/cyrius.cyr > "$H/bin/cyrius" 2> "$W/b.err" || { echo "FAIL: distlib_embed: cbt/cyrius.cyr does not build"; tail -3 "$W/b.err"; exit 1; }
-cp "$CC" "$H/bin/cycc"
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64, cyrlint) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
-"$CC" < src/main_aarch64.cyr > "$H/bin/cycc_aarch64" 2> "$W/b.err" || { echo "FAIL: distlib_embed: cycc_aarch64 for the verify — the compiler under test did not build it"; tail -3 "$W/b.err"; exit 1; }
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$H/bin"
 "$CC" < programs/cyrlint.cyr > "$H/bin/cyrlint" 2> "$W/b.err" || { echo "FAIL: distlib_embed: cyrlint — the compiler under test did not build it"; tail -3 "$W/b.err"; exit 1; }
-chmod +x "$H/bin/"*
+chmod +x "$H/bin/cyrlint"
 cp -R "$ROOT/lib" "$H/lib"
 CY="$H/bin/cyrius"
 P="$W/x"

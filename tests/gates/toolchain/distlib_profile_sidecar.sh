@@ -41,8 +41,6 @@
 # are dropped — each leaf must simply be present, which is what a consumer needs. The
 # `[deps] stdlib` line below is no longer an input to any sidecar (it still drives this
 # package's own auto-prepend).
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # 6.7.22 — axis 18: a leaf whose fn stands below `mod ml;`. The compiler names `ml_do` as undefined, the
 # declared-name set held `do`, so the sidecar was written without the leaf at rc 0.
@@ -82,18 +80,15 @@ CLI=${CYRIUS_BIN:-"$ROOT/build/cyrius"}
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: distlib_profile_sidecar: no compiler at $CC"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: distlib_profile_sidecar: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/pkg/src" "$W/pkg/lib" "$W/pkg/dist" "$W/home/bin"
+mkdir -p "$W/pkg/src" "$W/pkg/lib" "$W/pkg/dist"
 # A hermetic CYRIUS_HOME needs BOTH bin/cycc and a real lib/: `_auto_deps()` resolves the
 # manifest's [deps].stdlib out of CYRIUS_HOME/lib, and a home with only bin/ dies with
 # `cannot find cyrius stdlib` — which would make every axis below pass vacuously on a
 # package that never built. (Same trap test_runner_bounded.sh documents at its axis 4.)
 # ⚠ The CLI resolves its tools from ITS OWN directory, so it is copied in too — run from
-# build/, it used build/cycc and this home's bin/ was never read. 6.6.11 (K5): the sidecar
-# verify compiles for every target, so bin/ also holds a cycc_aarch64 built from this tree.
-cp "$CC" "$W/home/bin/cycc" && cp "$CLI" "$W/home/bin/cyrius" \
-    && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$W/home/bin/cycc_aarch64" 2>/dev/null ) \
-    && chmod +x "$W/home/bin/cycc" "$W/home/bin/cyrius" "$W/home/bin/cycc_aarch64" \
-    || { echo "FAIL: distlib_profile_sidecar: could not stage cycc + cycc_aarch64 into the fake home — the compiler under test did not build it"; exit 1; }
+# build/, it used build/cycc and this home's bin/ was never read.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$W/home/bin" "$CLI"
 CLI="$W/home/bin/cyrius"
 cp -R "$ROOT/lib" "$W/home/lib"
 CYRIUS_HOME="$W/home"; export CYRIUS_HOME

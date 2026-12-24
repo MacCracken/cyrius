@@ -38,20 +38,10 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: distlib-named-deps-anchored: no compiler at $CC"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: distlib-named-deps-anchored: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-if [ -n "${CYRIUS_GATE_CLI:-}" ]; then
-    [ -x "$CYRIUS_GATE_CLI" ] || { echo "FAIL: distlib-named-deps-anchored: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is not executable"; exit 1; }
-    # an EMPTY file "executes" (as an empty shell script, exit 0): named, not read as a CLI doing nothing
-    [ -s "$CYRIUS_GATE_CLI" ] || { echo "FAIL: distlib-named-deps-anchored: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is EMPTY"; exit 1; }
-    cp "$CYRIUS_GATE_CLI" "$W/cyrius"
-else
-    cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" 2>/dev/null || { echo "FAIL: distlib-named-deps-anchored: cbt/cyrius.cyr does not build"; exit 1; }
-    [ -s "$W/cyrius" ] || { echo "FAIL: distlib-named-deps-anchored: cbt/cyrius.cyr built an EMPTY binary"; exit 1; }
-fi
-# The verify of axis 4 compiles for every target with the cycc and cycc_aarch64 beside the CLI: the compiler
-# under test and one it builds. With none there the CLI took the caller's home's. CHANGELOG [6.7.22]
-cp "$CC" "$W/cycc" && "$CC" < src/main_aarch64.cyr > "$W/cycc_aarch64" 2>/dev/null && [ -s "$W/cycc_aarch64" ] \
-    || { echo "FAIL: distlib-named-deps-anchored: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
-chmod +x "$W/cyrius" "$W/cycc" "$W/cycc_aarch64"
+# The CLI with the compilers axis 4's verify runs beside it, from this tree: with none there the CLI took the
+# caller's home's. CHANGELOG [6.7.22]
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$W" "${CYRIUS_GATE_CLI:-}"
 P="$W/q"; mkdir -p "$P/src"
 cat > "$P/cyrius.cyml" <<'EOF'
 [package]

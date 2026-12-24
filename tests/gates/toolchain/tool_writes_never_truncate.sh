@@ -371,17 +371,15 @@ fi
 mkdir -p "$D/bin"
 "$CC" < programs/cyrfmt.cyr > "$D/bin/cyrfmt" 2> "$D/fmtb.err" && [ -s "$D/bin/cyrfmt" ] \
   || { echo "FAIL: programs/cyrfmt.cyr does not build:"; tail -3 "$D/fmtb.err"; exit 1; }
-"$CC" < cbt/cyrius.cyr > "$D/bin/cyrius" 2> "$D/clib.err" && [ -s "$D/bin/cyrius" ] \
-  || { echo "FAIL: cbt/cyrius.cyr does not build:"; tail -3 "$D/clib.err"; exit 1; }
-cp "$CC" "$D/bin/cycc" && chmod +x "$D/bin/cyrfmt" "$D/bin/cyrius" "$D/bin/cycc" || { echo "FAIL: cannot stage $D/bin"; exit 1; }
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$D/bin"   # with the compilers axis 7's distlib runs
+chmod +x "$D/bin/cyrfmt"
 mkdir -p "$D/home"
 # 6.6.18 (D4): distlib's sidecar verify is the only authority now, so a run with no stdlib
 # snapshot REFUSES instead of publishing unverified. Axis 7's home gets the tree's lib/ as its
-# `<home>/lib` snapshot (read-only — the verify mirrors it under dist/), and the CLI gets the
-# aarch64 cross compiler beside it, as every distlib verify needs.
+# `<home>/lib` snapshot (read-only — the verify mirrors it under dist/).
 mkdir -p "$D/home/.cyrius" && ln -s "$ROOT/lib" "$D/home/.cyrius/lib" \
-  && "$CC" < src/main_aarch64.cyr > "$D/bin/cycc_aarch64" 2>/dev/null && chmod +x "$D/bin/cycc_aarch64" \
-  || { echo "FAIL: cannot stage the distlib snapshot / cycc_aarch64 for axis 7"; exit 1; }
+  || { echo "FAIL: cannot stage the distlib snapshot for axis 7"; exit 1; }
 _lim() { ( trap '' XFSZ && ulimit -f 2 && exec "$@" ); }
 
 # axis 5: cyrfmt --write

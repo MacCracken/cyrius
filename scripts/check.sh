@@ -3944,6 +3944,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"
 # <prefix>`: one copy for the 138 the wine gates carry). Run here: the line formats and counters, the
 # wineserver calls on the prefix it is handed, that prefix's server dir gone and no other's, a no-op without
 # a prefix, an EXIT trap under `bash -eo pipefail`, and a real wineserver stopped (H6: SKIP by name without wine).
+# 6.8.2: and tests/gates/cli_stage.inc, which puts the CLI and the compilers `cyrius distlib` runs into a directory.
 _chk_gate "$ROOT/tests/gates/toolchain/gate_inc_helpers.sh"
 # 6.7.22 (test-suite pass E) — programs/dev/cccov.cyr, compiler coverage: the tree's compiler built in the
 # execution-coverage mode compiles a corpus and itself, and the src/ fns it never entered are listed. Over

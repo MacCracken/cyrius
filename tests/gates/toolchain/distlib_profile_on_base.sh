@@ -19,7 +19,7 @@
 # check's bundle, sidecar, words and exit stand. E3 stays: with `[build] modules` declared the base bundle is made
 # of them, and no profile borrows a [build] module's names.
 #
-# ROWS (a throwaway CYRIUS_HOME with this tree's CLI, cycc, cycc_aarch64 and lib — also as versions/6.7.24/lib,
+# ROWS (a throwaway CYRIUS_HOME with this tree's CLI, compilers and lib — also as versions/6.7.24/lib,
 # the slot the filed manifest pins — HOME pointed away, CYRIUS_RESOLVED=1). Before the fix R1, R1b, R5, R6, R7
 # and R8 are RED; R2, R2b, R2c, R3, R4, R8b and R9 are green before it (regression rows: what must not move).
 # Before a10 (the dist review's find, below) R11, R11b, R11c and R11d are RED; R7's added line is green before it;
@@ -131,13 +131,11 @@ FAIL=0
 fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
 ulimit -c 0 2>/dev/null
 
-# The throwaway home: the tree's CLI, cycc, cycc_aarch64 (the verify compiles for every target) and lib.
+# The throwaway home: the tree's CLI with the compilers the verify runs beside it, and lib.
 H="$W/home"
-mkdir -p "$H/bin" "$H/versions/6.7.24" "$W/nohome"
-"$CC" < cbt/cyrius.cyr > "$H/bin/cyrius" 2> "$W/b.err" || { echo "FAIL: $G: cbt/cyrius.cyr does not build"; tail -3 "$W/b.err"; exit 1; }
-cp "$CC" "$H/bin/cycc"
-"$CC" < src/main_aarch64.cyr > "$H/bin/cycc_aarch64" 2> "$W/b.err" || { echo "FAIL: $G: cycc_aarch64 for the verify — the compiler under test did not build it"; tail -3 "$W/b.err"; exit 1; }
-chmod +x "$H/bin/"*
+mkdir -p "$H/versions/6.7.24" "$W/nohome"
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$H/bin"
 cp -R "$ROOT/lib" "$H/lib"
 cp -R "$ROOT/lib" "$H/versions/6.7.24/lib"
 # The tree's own VERSION too: a consumer with no pin (R1b's c2) resolves the stdlib through the CLI's own

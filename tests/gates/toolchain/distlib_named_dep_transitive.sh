@@ -45,8 +45,6 @@
 #      names the kept fold a module includes, `a = ["lib:ct"]` (K9; it was `a = []`).
 #      MUTATION (measured): `_distlib_dep_stood_in` answering 0 -> RED K5, K8 and K9, the rest green; the CLI
 #      before the fix -> the same three.
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=distlib_named_dep_transitive
@@ -60,15 +58,9 @@ ok()  { echo "  ok: $1"; pass=$((pass+1)); }
 bad() { echo "  FAIL: $1"; fail=$((fail+1)); }
 ulimit -c 0 2>/dev/null
 
-# The sidecar verify compiles for every target: cycc and cycc_aarch64 beside the CLI.
-mkdir -p "$W/bin"
-if [ -n "${CYRIUS_BIN:-}" ]; then cp "$CYRIUS_BIN" "$W/bin/cyrius"
-else "$CC" < cbt/cyrius.cyr > "$W/bin/cyrius" 2> "$W/cli.err" && [ -s "$W/bin/cyrius" ] \
-  || { echo "FAIL: $G: cbt/cyrius.cyr does not build:"; tail -3 "$W/cli.err" | sed 's/^/      /'; exit 1; }
-fi
-cp "$CC" "$W/bin/cycc" && "$CC" < src/main_aarch64.cyr > "$W/bin/cycc_aarch64" 2> /dev/null \
-  && chmod +x "$W/bin/cyrius" "$W/bin/cycc" "$W/bin/cycc_aarch64" \
-  || { echo "FAIL: $G: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+# The CLI with the compilers `cyrius distlib` runs beside it, from this tree.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$W/bin" "${CYRIUS_BIN:-}"
 V=$(tr -d '[:space:]' < VERSION)
 H="$W/home"
 mkdir -p "$H/versions/$V" && cp -r lib "$H/versions/$V/lib" && printf '%s\n' "$V" > "$H/current" \

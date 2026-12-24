@@ -1,7 +1,8 @@
 #!/bin/sh
 # tests/gates/toolchain/gate_inc_helpers.sh — 6.7.22 (test-suite pass F)
 #
-# THE HELPERS EVERY GATE MAY SOURCE (tests/gates/gate.inc) DO WHAT THEY SAY.
+# THE HELPERS EVERY GATE MAY SOURCE (tests/gates/gate.inc) DO WHAT THEY SAY, and so do the two that put the CLI and its
+# compilers into a directory (tests/gates/cli_stage.inc).
 #
 # WHY. `_wine_down` was 138 copies of one function. One copy is one place to fix it, and one place to
 # break every wine gate at once: a teardown that no longer stops the server is silent (it runs in an EXIT
@@ -20,6 +21,13 @@
 #       name without wine)
 #   H7  _pid_runs: yes for a process that runs; no for one that has ended and is not collected yet (its
 #       parent never waits), for a pid no process has, and for none
+#   cli_stage.inc, on a made-up root with stand-in sources and compilers:
+#   H8  stage_cli: the CLI, cycc and every cross compiler, each executable and each from its own source; the CLI built
+#       with no file given, a copy of the one given
+#   H9  a relative $CYCC is taken from ROOT, whatever directory the gate is in; $CC comes before it
+#   H10 a source that does not build, or that a compiler leaves empty at rc 0, ends the gate: `FAIL: <gate>: `, the
+#       source, the compiler's error, exit 1
+#   H11 no compiler, no CLI, an empty CLI: the same, by name
 #
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/gate_inc_helpers.sh`):
 # mutant: no_kill tests/gates/gate.inc _wine_down "    WINEPREFIX=\"$1\" wineserver -k >/dev/null 2>&1 || true\n" => "" -> "H2 "
@@ -29,6 +37,12 @@
 # mutant: no_guard tests/gates/gate.inc _wine_down "    [ -d \"${1:-}\" ] || return 0\n" => "" -> "H4 "
 # mutant: count tests/gates/gate.inc - "bad() { GATE_FAILS=$((GATE_FAILS + 1)); " => "bad() { " -> "H1 "
 # mutant: zombie_runs tests/gates/gate.inc _pid_runs "\"\"|Z*)" => "\"\")" -> "H7 "
+# mutant: one_cross_only tests/gates/cli_stage.inc - "STAGE_CROSS=\"aarch64 riscv64\"" => "STAGE_CROSS=\"aarch64\"" -> "H8 "
+# mutant: given_cli_ignored tests/gates/cli_stage.inc stage_cli "if [ -n \"${2:-}\" ]; then" => "if false; then" -> "H8 "
+# mutant: relative_to_cwd tests/gates/cli_stage.inc stage_compilers "*) _st_cc=\"$ROOT/$_st_cc\" ;;" => "" -> "H9 "
+# mutant: empty_is_built tests/gates/cli_stage.inc _stage_build " && [ -s \"$2\" ]" => "" -> "H10 "
+# mutant: unbuilt_goes_on tests/gates/cli_stage.inc _stage_build "    _stage_fail \"$1 does not build" => "    echo \"$1 does not build" -> "H10 "
+# mutant: empty_cli_taken tests/gates/cli_stage.inc _stage_copy "    if [ ! -s \"$1\" ]; then _stage_fail \"the $3 at $1 is EMPTY\"; fi\n" => "" -> "H11 "
 # It runs no cyrius compiler. CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -126,6 +140,59 @@ t sh -eu
 [ "$rc" = 0 ] && [ "$n" -lt 100 ] && [ "$(tr '\n' ' ' < "$D/out")" = "yes no no no " ] && _ok "H7 _pid_runs: a running process yes; one ended and not collected, a pid of none, and no pid no" \
     || _fail "H7 _pid_runs: rc $rc, '$(tr '\n' ' ' < "$D/out")' (want 'yes no no no'; an uncollected child $([ "$n" -lt 100 ] && echo made || echo 'NOT made'))"
 kill -9 "$P" 2>/dev/null || true; wait "$P" 2>/dev/null || true   # its status is the KILL, 137
+
+# ── cli_stage.inc. A stand-in compiler writes `<its own name>: <the source it read>`.
+SINC="$ROOT/tests/gates/cli_stage.inc"
+R="$D/root"
+mkdir -p "$R/src" "$R/cbt" "$R/cc" "$D/else"
+echo a64-source > "$R/src/main_aarch64.cyr"; echo rv-source > "$R/src/main_riscv64.cyr"; echo cli-source > "$R/cbt/cyrius.cyr"
+for c in cc1 cc2; do printf '#!/bin/sh\nprintf "%s: "; cat\n' "$c" > "$R/cc/$c"; done
+printf '#!/bin/sh\nread -r l\n[ "$l" = rv-source ] || { echo "$l"; exit 0; }\necho "error:src/main_riscv64.cyr:7: a planted error" >&2\nexit 1\n' > "$R/cc/refuses"
+printf '#!/bin/sh\nread -r l\n[ "$l" = rv-source ] || echo "$l"\n' > "$R/cc/empties"
+printf 'my-cli\n' > "$R/mycli"; : > "$R/nocli"
+chmod +x "$R/cc/"* "$R/mycli" "$R/nocli"
+# st <$CC> <$CYCC> <stage_cli's words>: from another directory, as a gate called zz_gate.sh; what it staged in $D/got
+st() {
+    rm -rf "$D/st"; _a=$1; _b=$2; shift 2
+    printf 'set -eu\n. "$SINC"\nstage_cli "$@"\necho reached\n' > "$D/zz_gate.sh"
+    rc=0; ( cd "$D/else" && env -u CC -u CYCC ROOT="$R" SINC="$SINC" ${_a:+"CC=$_a"} ${_b:+"CYCC=$_b"} sh "$D/zz_gate.sh" "$@" ) > "$D/out" 2>&1 || rc=$?
+    : > "$D/got"
+    for f in "$D/st"/*; do [ -x "$f" ] && printf '%s=%s ' "${f##*/}" "$(sed -n '$p' "$f")" >> "$D/got"; done
+    return 0
+}
+CROSS="cycc_aarch64=cc1: a64-source cycc_riscv64=cc1: rv-source"
+st "$R/cc/cc1" "" "$D/st"
+a="$rc $(cat "$D/out") $(cat "$D/got")"
+st "$R/cc/cc1" "" "$D/st" "$R/mycli"
+b="$rc $(cat "$D/out") $(cat "$D/got")"
+CYCC1='cycc=printf "cc1: "; cat'
+if [ "$a" = "0 reached $CYCC1 $CROSS cyrius=cc1: cli-source " ] && [ "$b" = "0 reached $CYCC1 $CROSS cyrius=my-cli " ]; then
+    _ok "H8 stage_cli: the CLI (built, or a copy of the one given), cycc and the cross compilers, each from its own source"
+else _fail "H8 stage_cli: with no CLI given '$a', with one '$b'"; fi
+st "" cc/cc2 "$D/st"
+a="$rc $(cat "$D/got")"
+st cc/cc1 cc/cc2 "$D/st"
+b="$rc $(cat "$D/got")"
+if [ "$a" = "0 $(echo "$CYCC1 $CROSS cyrius=cc1: cli-source " | sed 's/cc1/cc2/g')" ] && [ "$b" = "0 $CYCC1 $CROSS cyrius=cc1: cli-source " ]; then
+    _ok "H9 a relative \$CYCC is taken from ROOT, and \$CC comes before it"
+else _fail "H9 a relative compiler: \$CYCC alone '$a', \$CC beside it '$b'"; fi
+W="FAIL: zz_gate: src/main_riscv64.cyr does not build with the compiler under test: "
+st "$R/cc/refuses" "" "$D/st"
+a="$rc $(cat "$D/out")"
+st "$R/cc/empties" "" "$D/st"
+b="$rc $(cat "$D/out")"
+if [ "$a" = "1 ${W}error:src/main_riscv64.cyr:7: a planted error" ] && [ "$b" = "1 ${W}no error said, and nothing written" ]; then
+    _ok "H10 a cross compiler that does not build, or is written empty at rc 0: the gate ends, naming it"
+else _fail "H10 a compiler that does not build: '$a'; written empty: '$b'"; fi
+st "$R/cc/none" "" "$D/st"
+a="$rc $(cat "$D/out")"
+st "$R/cc/cc1" "" "$D/st" "$R/none"
+b="$rc $(cat "$D/out")"
+st "$R/cc/cc1" "" "$D/st" "$R/nocli"
+c="$rc $(cat "$D/out")"
+if [ "$a" = "1 FAIL: zz_gate: no compiler under test at $R/cc/none" ] && [ "$b" = "1 FAIL: zz_gate: no CLI at $R/none" ] \
+    && [ "$c" = "1 FAIL: zz_gate: the CLI at $R/nocli is EMPTY" ]; then _ok "H11 no compiler, no CLI, an empty CLI: each named, exit 1"
+else _fail "H11 what is not there: '$a'; '$b'; '$c'"; fi
 
 if [ "$FAILS" = 0 ]; then echo "PASS: $NAME"; exit 0; fi
 echo "FAIL: $NAME ($FAILS)"

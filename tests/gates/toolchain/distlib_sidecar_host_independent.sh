@@ -18,7 +18,7 @@
 # whose PEER declares it; else the one non-peer declarer; else a named refusal.
 #
 # Axes (a hermetic CYRIUS_HOME whose snapshot is the tree's lib/ plus fixture leaves, and a
-# private tool dir holding the CLI, cycc and a cycc_aarch64 built from src/ for this run):
+# private tool dir holding the CLI, cycc and the cross compilers built from src/ for this run):
 #   1. a leaf whose per-target arms call five different leaves: all five are recorded.
 #   2. the same sidecar with CYRIUS_TARGET_WIN=1 / CYRIUS_MACHO=1 / CYRIUS_MACHO_ARM=1 /
 #      CYRIUS_TARGET_AGNOS=1 in the
@@ -60,8 +60,6 @@
 # the peers (`aaa_mono` before, the rest after), so a creation-order lister and tmpfs list one
 # first there too.
 # Exit 77 when it could not run (no compiler, no CLI).
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the host's target alone; the caller's target variable left in a
 # target's environment; a fold monolith kept as an owner; the first of two owners taken; a peer of a peer, or a
@@ -88,12 +86,10 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: distlib_sidecar_host_indepe
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: distlib_sidecar_host_independent: $1"; exit 1; }
 
-# The tool dir: the CLI resolves cycc / cycc_aarch64 beside itself, so this run tests THESE.
-mkdir -p "$WORK/bin" "$WORK/home/versions/$VER"
-cp "$CYRIUS" "$WORK/bin/cyrius"; cp "$CC" "$WORK/bin/cycc"; chmod +x "$WORK/bin/cyrius" "$WORK/bin/cycc"
-( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/bin/cycc_aarch64" 2>/dev/null ) \
-    || { echo "FAIL: distlib_sidecar_host_independent: cycc_aarch64 did not build from src/main_aarch64.cyr — the compiler under test did not build it"; exit 1; }
-chmod +x "$WORK/bin/cycc_aarch64"
+# The tool dir: the CLI finds its compilers beside itself, so this run tests THESE.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/bin" "$CYRIUS"
+mkdir -p "$WORK/home/versions/$VER"
 L="$WORK/home/versions/$VER/lib"
 cp -R "$ROOT/lib" "$L"
 

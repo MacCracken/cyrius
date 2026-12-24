@@ -22,7 +22,7 @@
 # and the sidecar is not written.
 #
 # Axes (a hermetic CYRIUS_HOME whose snapshot is the tree's lib/ plus fixture leaves, and a
-# private tool dir holding the CLI, cycc and a cycc_aarch64 built from src/ for this run):
+# private tool dir holding the CLI, cycc and the cross compilers built from src/ for this run):
 #   T  `foo` is declared by two non-fold, non-peer leaves (dlt_one, dlt_two) and the bundle
 #      calls foo() with nothing declared — undefined on every target: rc 1, the refusal names
 #      'foo', "every target" and BOTH leaves, and no sidecar is written.
@@ -52,8 +52,6 @@
 # `var WS_*` copies restored (6.7.11's lib/) -> C RED (the nine WS_* ties), and with C's new-tie
 # check removed W RED (rc 1, "more than one stdlib leaf could own it (ws, ws_server)").
 # Exit 77 when it could not run (no compiler, no CLI).
-# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
-# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -67,12 +65,10 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: distlib_owner_rule_shared: 
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: distlib_owner_rule_shared: $1"; exit 1; }
 
-# The tool dir: the CLI resolves cycc / cycc_aarch64 beside itself, so this run tests THESE.
-mkdir -p "$WORK/bin" "$WORK/home/versions/$VER"
-cp "$CYRIUS" "$WORK/bin/cyrius"; cp "$CC" "$WORK/bin/cycc"; chmod +x "$WORK/bin/cyrius" "$WORK/bin/cycc"
-( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/bin/cycc_aarch64" 2>/dev/null ) \
-    || { echo "FAIL: distlib_owner_rule_shared: cycc_aarch64 did not build from src/main_aarch64.cyr — the compiler under test did not build it"; exit 1; }
-chmod +x "$WORK/bin/cycc_aarch64"
+# The tool dir: the CLI finds its compilers beside itself, so this run tests THESE.
+. "$ROOT/tests/gates/cli_stage.inc"
+stage_cli "$WORK/bin" "$CYRIUS"
+mkdir -p "$WORK/home/versions/$VER"
 L="$WORK/home/versions/$VER/lib"
 cp -R "$ROOT/lib" "$L"
 
