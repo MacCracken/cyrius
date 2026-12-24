@@ -1007,14 +1007,25 @@ fn _lsp_fork_failed(what, pid, pipe_read, pipe_write): i64 {
     return 0;
 }
 
-# Reap the diagnostics child (its status is not used — the diagnostics are what it wrote).
+# Reap the diagnostics child `pid` and answer what it wrote (`out`), or 0 after logging that `what` did not start: its
+# exec failed, so it exited 127 and wrote nothing, and a file nobody compiled had EMPTY diagnostics published for it
+# (CHANGELOG [6.8.2]). No other status is used — the diagnostics are what the child wrote.
 # The slot is zeroed and an EINTR retried, so the child is never left a zombie by a signal.
-fn _lsp_reap(pid): i64 {
+fn _lsp_reap(pid, what, out): i64 {
     var st[8];
     store64(&st, 0);
     var w = sys_waitpid(pid, &st, 0);
     while (w == 0 - 4) { w = sys_waitpid(pid, &st, 0); }
-    return w;
+    if (w != pid || out == 0) { return out; }
+    if (load8(out) != 0) { return out; }
+    var s = load32(&st);
+    if ((s & 127) != 0 || ((s >> 8) & 255) != 127) { return out; }
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "could not start ");
+    str_builder_add_cstr(sb, what);
+    str_builder_add_cstr(sb, ": not a program this machine can run, or not executable — no diagnostics for this file");
+    log_msg(str_data(str_builder_build(sb)));
+    return 0;
 }
 
 # In a child: `fd` made standard fd `target`, then `fd` closed only when it is not `target`.
@@ -1118,8 +1129,7 @@ fn _lsp_run_capture(path, argv, envp, cwd, capfd): i64 {
     sys_close(pipe_write);
     var out = _lsp_drain(pipe_read);
     sys_close(pipe_read);
-    _lsp_reap(pid);
-    return out;
+    return _lsp_reap(pid, path, out);
 }
 
 # `envp` (a NULL-terminated array, or 0 for none) for a unit compiled for ONE target: every
@@ -2630,9 +2640,7 @@ fn compile_and_capture(filepath, u): i64 {
     sys_close(pipe_read);
 
     # Wait for child
-    _lsp_reap(pid);
-
-    return errbuf;
+    return _lsp_reap(pid, _cycc_path, errbuf);
 }
 
 # ================================================================

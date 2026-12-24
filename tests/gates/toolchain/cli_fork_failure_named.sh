@@ -30,7 +30,8 @@
 #      loose file goes to the wrapper too when the CLI is found — `cyrius check` from the server's
 #      working directory — so the raw-cycc spawn is driven from a home holding cycc alone. 6.7.16:
 #      a project's file first reads its configuration through `cyrius build --print-config`, a
-#      third spawn, named the same way.)
+#      third spawn, named the same way.) 6.8.2: the same spawns with a checker that is no program: the fork works, the
+#      exec does not, and an empty list was published for a file nobody compiled.
 #   4  derived: every `sys_fork()` in cbt/ and programs/cyrius-lsp.cyr is checked for failure in
 #      its fn (or handed back to the caller), and no `sys_waitpid` result is thrown away. A
 #      `_cbt_fork_tracked(fwd)` call (6.7.13: the tracked fork, cbt/sigclean.cyr) is a site too.
@@ -67,6 +68,7 @@
 # mutant: pinned_unnamed cbt/cyrius.cyr _try_redirect_to_pinned "    _exec_say(0 - rrc);" => "" -> "axis 7b: the pinned toolchain:"
 # mutant: site_unhanded cbt/commands/capacity.cyr cmd_capacity "_exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0)));" => "sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0));\n        sys_exit(127);" -> "axis 7c"
 # mutant: lsp_silent programs/cyrius-lsp.cyr _lsp_fork_failed "log_msg(str_data(str_builder_build(sb)));" => "" -> "axis 3: the raw-cycc diagnostics spawn did not log"
+# mutant: lsp_exec_silent programs/cyrius-lsp.cyr _lsp_reap "    log_msg(str_data(str_builder_build(sb)));\n" => "" -> "axis 3: a checker that is no program is not logged"
 # CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -304,7 +306,17 @@ grep -q "could not start $W/lhome2/.cyrius/bin/cycc: fork failed" "$W/lsp2.err" 
     || fail "axis 3: the wrapper spawns (a project file's configuration read and check, a loose file's check) did not each log a fork failure: $(grep -c "could not start" "$W/lsp.err") logged"
 grep -q '"id":2,' "$W/lsp.out" && grep -q '"id":2,' "$W/lsp2.out" \
     || fail "axis 3: the server did not answer shutdown after the failed spawns"
-[ "$FAIL" = "$x" ] && echo "  ok axis 3: both LSP diagnostics spawns log the fork failure, and the server goes on"
+# 6.8.2: no limit, and a checker that is no program
+mkdir -p "$W/lhome3/.cyrius/bin" "$W/lhome4/.cyrius/bin"
+for t in lhome3/.cyrius/bin/cyrius lhome3/.cyrius/bin/cycc lhome4/.cyrius/bin/cycc; do printf 'no program\n' > "$W/$t"; chmod +x "$W/$t"; done
+( cd "$W/lone" && env -i HOME="$W/lhome3" PATH=/usr/bin:/bin "$W/cyrius-lsp" ) < "$W/lsp.in" > "$W/lsp3.out" 2> "$W/lsp3.err" || true
+( cd "$W/lone" && env -i HOME="$W/lhome4" PATH=/usr/bin:/bin "$W/lsp2/cyrius-lsp" ) < "$W/lsp.in" > "$W/lsp4.out" 2> "$W/lsp4.err" || true
+NL3=$(grep -c "could not start $W/lhome3/.cyrius/bin/cyrius: not a program" "$W/lsp3.err" || true)
+NL4=$(grep -c "could not start $W/lhome4/.cyrius/bin/cycc: not a program" "$W/lsp4.err" || true)
+[ "$NL3" = 3 ] && [ "$NL4" -ge 1 ] \
+    || fail "axis 3: a checker that is no program is not logged: the wrapper $NL3 time(s) (want 3), the raw cycc $NL4 (want 1 or more)"
+grep -q '"id":2,' "$W/lsp3.out" && grep -q '"id":2,' "$W/lsp4.out" || fail "axis 3: the server did not answer shutdown after a checker that did not start"
+[ "$FAIL" = "$x" ] && echo "  ok axis 3: both LSP diagnostics spawns log a fork that failed and a checker that did not start, and the server goes on"
 
 # ── axis 6 — an inherited SIGCHLD ignore ────────────────────────────────────────────────
 x=$FAIL
