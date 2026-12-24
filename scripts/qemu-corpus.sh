@@ -8,13 +8,14 @@
 #                  corpus, which must be at least tests/tcyr/CORPUS_FLOOR files
 #   CYCC           the compiler that builds the cross compiler (default build/cycc)
 #   CYRIUS_QEMU_JOBS   files run at once (default 4)
+#   CYRIUS_LIBTEST_TIMEOUT   the seconds a file may take (default 600; on the board 90)
 #
 # Exit: 0 every file did what it should · 1 a failure, or a name on the list below that no longer fails · 2 usage ·
 # 77 this box cannot do it, with the reason. With one file its output, or the compiler's errors, are printed.
 #
 # WHAT IT IS FOR. The board (rv) and pi decide. This is the quick loop before them: the cross compiler is built from
 # src/main_<arch>.cyr of this tree, and the files are graded by the program that grades them on the board,
-# scripts/cross-os-libtest-runner.sh: the exit code, the assertion summary, a skip by name, 90 s a file.
+# scripts/cross-os-libtest-runner.sh: the exit code, the assertion summary, a skip by name, a limit of time.
 #
 # A TEST THAT STARTS A PROGRAM. qemu-user runs one process. When the test starts another riscv64 program, or itself, the
 # kernel gets the exec and refuses it (ENOEXEC) unless a binfmt_misc entry names qemu for it. Such an entry is the
@@ -81,6 +82,11 @@ JOBS=${CYRIUS_QEMU_JOBS:-4}
 case $JOBS in '' | *[!0-9]* | 0) _usage "CYRIUS_QEMU_JOBS is a number of jobs, not '$JOBS'" ;; esac
 # These switch a mode of the compiler on, in the cross compiler it builds and in every test.
 unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
+# The runner's 90 s are the hardware's. Before 11.2 qemu runs a program with threads many times slower:
+# crossos/sankoch_concurrent_codecs.tcyr takes 27 s on the board, 6 s under 11.2 and 85 s under 11.1 on a fast box, and
+# was killed at 90 s on CI's, half as fast. The next slowest file takes 41 s. A file that hangs is still named.
+CYRIUS_LIBTEST_TIMEOUT=${CYRIUS_LIBTEST_TIMEOUT:-600}
+export CYRIUS_LIBTEST_TIMEOUT
 ulimit -c 0
 
 D=$(mktemp -d "${TMPDIR:-/tmp}/cyrius-qc.XXXXXX") && [ -d "$D" ] || { echo "qemu-corpus: mktemp -d failed" >&2; exit 2; }

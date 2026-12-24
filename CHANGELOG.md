@@ -260,9 +260,10 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 - **`release-gate.sh` is GREEN on `fd50d7164`**: the fixpoint, the seed derivation, check.sh 767 of 767 shell gates and the driver's 128
   rows with 0 SKIPs, the stub sweep, and all 2,922 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
   the compiler to the same bytes on real hardware. The corpus is 979 files: ecb and ach pass 969, cass 962, pi and rv 972, and the rest skip
-  by name. None failed. The commits after it change documents, the version and one test: `grp_setgroups_packs.tcyr` failed on GitHub's
-  Ubuntu machines, where a program in a user namespace may not set its groups. It asks the kernel for that right first now, and skips the
-  row by name without it.
+  by name. None failed. The commits after it change documents, the version and what GitHub's Ubuntu machines met: `grp_setgroups_packs.tcyr`
+  failed where a program in a user namespace may not set its groups (it asks the kernel for that right first now, and skips the row by name
+  without it), and `qemu-corpus.sh` gave a file the board's 90 s, too few for four threads under qemu 10.2 (it gives 600 s now). The
+  gate of that script no longer fails when its scratch space is in `/tmp`.
 
 ## [6.8.1] — 2026-12-23
 

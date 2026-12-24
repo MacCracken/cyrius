@@ -207,6 +207,9 @@ installed one: build it again after a change.
   `tests/tcyr/crossos/`) and `sync_mutex_contended`, which measures time and fails only on some runs. A row can name an
   older qemu: under 10.2.1, Ubuntu 26.04's, `mount_api_wrappers` fails too, and on riscv64 `sync_mutex_contended` every
   time.
+- A file may take 600 s there (`CYRIUS_LIBTEST_TIMEOUT` sets another limit), on the board 90. Before 11.2 qemu runs a
+  riscv64 program with threads many times slower: `sankoch_concurrent_codecs` takes 6 s under 11.2 and 85 s under 11.1
+  on anshan, 27 s on the board, and more than 90 s on CI's runner, where the old limit killed it.
 - `qemu-riscv64 -strace -D <log>` writes every system call to a file, by riscv64's own names and with the children's. A
   child that could not start shows as `execve(…) = -1 errno=8`.
 

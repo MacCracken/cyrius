@@ -23,6 +23,8 @@
 #   F1       aarch64: the file that starts itself, and the one that passes
 #   G1 - G4  a row of the list for an older qemu alone (a stand-in that names its version): under that one the file is
 #            known, and an error when it passes; one that may fail is neither; under a newer one it is a failure
+#   H1 - H2  a file has the emulator's limit of time, not the board's 90 s (the runner's copy here takes a hundredth of
+#            what it is given), and the caller's own limit when there is one: the file it ends is named
 #
 # 77, by name, without qemu-riscv64 or where the system refuses the namespace.
 # CHANGELOG [6.8.2]
@@ -38,6 +40,8 @@
 # mutant: older_row_always_holds scripts/qemu-corpus.sh - "if (num(v) >= num(substr(h, RSTART + 8))) next; " => "" -> "row G4"
 # mutant: older_row_never_holds scripts/qemu-corpus.sh - "if (num(v) >= num(substr(h, RSTART + 8))) next; " => "next; " -> "row G1"
 # mutant: may_fail_must_fail scripts/qemu-corpus.sh - "    [ -n \"$why\" ] || why=$(_listed 'may fail' \"$f\")\n" => "" -> "row G3"
+# mutant: the_boards_limit scripts/qemu-corpus.sh - "CYRIUS_LIBTEST_TIMEOUT=${CYRIUS_LIBTEST_TIMEOUT:-600}" => "CYRIUS_LIBTEST_TIMEOUT=90" -> "row H1"
+# mutant: callers_limit_unread scripts/qemu-corpus.sh - "CYRIUS_LIBTEST_TIMEOUT=${CYRIUS_LIBTEST_TIMEOUT:-600}" => "CYRIUS_LIBTEST_TIMEOUT=600" -> "row H2"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -48,7 +52,9 @@ case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 command -v qemu-riscv64 > /dev/null 2>&1 || command -v qemu-riscv64-static > /dev/null 2>&1 \
     || { echo "SKIP: qemu_corpus_runs: qemu-riscv64 is not installed (package qemu-user)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: mktemp"; exit 1; }
-trap 'rm -rf "$T"' EXIT
+# Where row G's stand-in for qemu is. Each job has a /tmp of its own, which hides this gate's scratch when that is in /tmp.
+QV=$(mktemp -d /var/tmp/qc-old.XXXXXX) && [ -d "$QV" ] || { rm -rf "$T"; echo "FAIL: mktemp in /var/tmp"; exit 1; }
+trap 'rm -rf "$T" "$QV"' EXIT
 ulimit -c 0 2>/dev/null || true
 
 R="$T/tree"
@@ -197,14 +203,13 @@ else legs="; row F1 not run: qemu-aarch64 is not installed"; fi
 # ── G ──
 # _old <version>: a qemu-riscv64 that says it is that version. The kernel runs it as the entry's interpreter too.
 _old() {
-    mkdir -p "$T/qv"
     { echo '#!/bin/sh'
       echo 'if [ "$1" = --version ]; then echo "qemu-riscv64 version '"$1"' (a stand-in)"; exit 0; fi'
-      echo "exec '$(command -v qemu-riscv64 || command -v qemu-riscv64-static)' \"\$@\""; } > "$T/qv/qemu-riscv64"
-    chmod +x "$T/qv/qemu-riscv64"
+      echo "exec '$(command -v qemu-riscv64 || command -v qemu-riscv64-static)' \"\$@\""; } > "$QV/qemu-riscv64"
+    chmod +x "$QV/qemu-riscv64"
 }
 _f mount_api_wrappers 'assert_eq(2 + 2, 5, "what an older qemu cannot do");\n'
-STUB="$T/qv:"
+STUB="$QV:"
 _old 10.2.1
 _run g1 riscv64 pass mount_api_wrappers
 _row G1 "a row for an older qemu holds under one" "$(_t eval '[ "$RC" = 0 ] && _has "known: crossos/mount_api_wrappers.tcyr: qemu-user has no fsopen"')"
@@ -221,6 +226,23 @@ _old 11.1.0
 _run g4 riscv64 pass mount_api_wrappers
 _row G4 "from 11.1 on the same failure is one" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/mount_api_wrappers.tcyr"')"
 STUB=""
+
+# ── H ──
+_f slow 'var nap: i64[2];
+nap[0] = 2;
+nap[1] = 0;
+syscall(SYS_NANOSLEEP, &nap, 0);
+assert_eq(2 + 2, 4, "it had the time");
+'
+sed 's/^LT_TIMEOUT=.*/LT_TIMEOUT=$((${CYRIUS_LIBTEST_TIMEOUT:-90} \/ 100))/' "$ROOT/scripts/cross-os-libtest-runner.sh" > "$R/scripts/cross-os-libtest-runner.sh"
+grep -q '^LT_TIMEOUT=$((' "$R/scripts/cross-os-libtest-runner.sh" || { echo "FAIL: qemu_corpus_runs: the runner's LT_TIMEOUT line is not where row H expects it"; exit 1; }
+unset CYRIUS_LIBTEST_TIMEOUT
+_run h1 riscv64 slow
+_row H1 "a file has the emulator's limit, not the board's" "$(_t eval '[ "$RC" = 0 ] && _has "1 .tcyr run: 1 passed"')"
+export CYRIUS_LIBTEST_TIMEOUT=100
+_run h2 riscv64 slow
+unset CYRIUS_LIBTEST_TIMEOUT
+_row H2 "the caller's own limit holds, and the file it ends is named" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/slow.tcyr (HANG@1s)"')"
 
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: qemu_corpus_runs: $GATE_FAILS row(s) red"; exit 1; fi
 if [ -n "$legs" ]; then echo "SKIP: qemu_corpus_runs: $GATE_ROWS rows passed$legs (exit 77: a SKIP, not a PASS)"; exit 77; fi
