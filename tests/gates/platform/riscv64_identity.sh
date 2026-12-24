@@ -24,7 +24,7 @@
 #             is the first one that can be reached
 #
 # mutant: wrong_flags src/backend/riscv64/fixup.cyr EMITELF "S64(O + 48, 0x0038004000000004);" => "S64(O + 48, 0x0038004000000005);" -> "image: e_flags"
-# mutant: wrong_word src/backend/riscv64/emit.cyr ESECURE_STD_FDS "EW(S, 0x02051863);   # bnez a0, next" => "EW(S, 0x02050863);   # bnez a0, next" -> "words: src/backend/riscv64/emit.cyr ESECURE_STD_FDS: word 30 is 0x02050863"
+# mutant: wrong_word src/backend/riscv64/emit.cyr ESECURE_STD_FDS "EW(S, 0x02051863);   # bnez a0, next" => "EW(S, 0x02050863);   # bnez a0, next" -> "words: src/backend/riscv64/emit.cyr ESECURE_STD_FDS: word 31 is 0x02050863"
 # mutant: silent_emitter src/backend/riscv64/emit.cyr - "{ return _rv_declined(\"ESWITCH_DISPATCH_TABLE\"); }" => "{ return 0; }" -> "nothing: ESWITCH_DISPATCH_TABLE writes nothing"
 # mutant: names_a_neighbour src/backend/riscv64/emit.cyr - "{ return _rv_declined(\"EVLANES_ST\"); }" => "{ return _rv_declined(\"EVLANES\"); }" -> "nothing: EVLANES_ST calls itself EVLANES"
 # mutant: said_and_passed src/backend/riscv64/emit.cyr _rv_unwritten_say "    if (_rv_uw_need == 1 && _syntax_only == 0) { _had_error = 1; }\n" => "" -> "named: rc 0"
