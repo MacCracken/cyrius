@@ -33,7 +33,8 @@ no_rv = 0;
 no_a64 = 1;
 #endif
 #endif
-assert_eq(_cli_host_refuses_riscv64(), no_rv, "--riscv64 refused on the Windows, macOS and aarch64 Linux CLIs, accepted elsewhere");
+assert_eq(_cli_host_refuses_riscv64(), no_rv,
+    "--riscv64 refused on the Windows, macOS and aarch64 Linux CLIs, accepted elsewhere");
 assert_eq(_cli_host_refuses_aarch64(), 0, "no --aarch64 given: nothing is refused");
 vec_push(_cli_names, "--aarch64");
 assert_eq(_cli_host_refuses_aarch64(), no_a64, "--aarch64 refused on the riscv64 Linux CLI only");

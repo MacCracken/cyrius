@@ -36,7 +36,8 @@ want = 1;
 #ifdef CYRIUS_TARGET_MACOS
 want = 1;
 #endif
-assert_eq(_cli_host_refuses_win(), want, "--win refused on the aarch64 and riscv64 Linux and macOS CLIs, accepted elsewhere");
+assert_eq(_cli_host_refuses_win(), want,
+    "--win refused on the aarch64 and riscv64 Linux and macOS CLIs, accepted elsewhere");
 #endif
 #endif
 var r = assert_summary();

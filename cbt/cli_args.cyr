@@ -852,7 +852,8 @@ fn _cli_host_refuses_riscv64(): i64 {
     #endif
     #endif
     if (why == 0) { return 0; }
-    return _cli_refuse_target("error: --riscv64 is not available from ", why, " (build riscv64 programs on x86_64 Linux)\n");
+    return _cli_refuse_target("error: --riscv64 is not available from ", why,
+      " (build riscv64 programs on x86_64 Linux)\n");
 }
 
 # The early block: before any selector is applied, so nothing compiles and nothing is written.
@@ -956,7 +957,8 @@ fn _cli_host_refuses_aarch64(): i64 {
     if (_cli_has("--aarch64") == 0) { return 0; }
     var why = _cli_host_emits_only_riscv64();
     if (why == 0) { return 0; }
-    return _cli_refuse_target("error: --aarch64 is not available from ", why, " (build aarch64 programs on x86_64 or aarch64 Linux)\n");
+    return _cli_refuse_target("error: --aarch64 is not available from ", why,
+      " (build aarch64 programs on x86_64 or aarch64 Linux)\n");
 }
 
 # 6.8.2 — `cyrius soak` compiles this host's compiler with the compiler under test, RUNS the result here and
