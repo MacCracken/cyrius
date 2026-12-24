@@ -1,0 +1,11 @@
+# async.txt: 6.8.3. The async runtime reports what failed (lib/async.cyr): a runtime without a reactor, a connect the kernel
+# refused, a park the reactor refused, two tasks woken for one event, an interrupted wait. Format and runner: lib_sample.txt,
+# programs/dev/mutate.cyr. These run on x86_64 Linux. By hand on the machine that has the code, against the same test's
+# rows: lib/async_macos.cyr's async_new_in and async_timeout (ecb, ach), lib/async_win.cyr's two port associations (cass).
+new_without_a_reactor lib/async.cyr async_new_in "if (epfd < 0) { none = 1; }" => "" -> crossos/async_failures_reported.tcyr "no runtime: 0, and its block given back (2: one without a reactor, 3: the block kept)"
+new_keeps_the_block lib/async.cyr async_new_in "free_via(a, rt); " => "" -> crossos/async_failures_reported.tcyr "no runtime: 0, and its block given back (2: one without a reactor, 3: the block kept)"
+connect_refused_on_its_way lib/async.cyr _async_connect_task "        if (rc != 0 - 115) { syscall(SYS_CLOSE, fd); return 0 - 1; }\n" => "" -> crossos/async_failures_reported.tcyr "255.255.255.255, which the kernel refuses: -1"
+connect_on_its_way_refused lib/async.cyr _async_connect_task "if (rc != 0 - 115) {" => "if (rc != 0) {" -> crossos/async_failures_reported.tcyr "a loopback listener: a socket"
+connect_refusal_leaks lib/async.cyr _async_connect_task "if (rc != 0 - 115) { syscall(SYS_CLOSE, fd); " => "if (rc != 0 - 115) { " -> crossos/async_failures_reported.tcyr "... their sockets are closed"
+connect_unwatched lib/async.cyr _async_connect_task "if (async_wait_writable(load64(ctx + 32), fd) < 0) { syscall(SYS_CLOSE, fd); return 0 - 1; }" => "async_wait_writable(load64(ctx + 32), fd);" -> crossos/async_failures_reported.tcyr "a reactor that cannot watch it: -1"
+connect_error_unread lib/async.cyr _async_connect_task "store32(&sb, 1);\n    store32(&slen, 4);\n    var gr = syscall(55, fd, 1, 4, &sb, &slen);         # getsockopt SO_ERROR (Linux SOL_SOCKET=1)\n    if (gr == 0 && load32(&sb) == 0)" => "store32(&sb, 0);\n    store32(&slen, 4);\n    syscall(55, fd, 1, 4, &sb, &slen);\n    if (load32(&sb) == 0)" -> crossos/async_failures_reported.tcyr "an SO_ERROR that cannot be read is no connection: -1"

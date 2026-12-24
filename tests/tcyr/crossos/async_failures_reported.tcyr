@@ -2,6 +2,7 @@
 #
 # WHY. The runtime's own calls to the kernel failed and nobody looked at the answer:
 #   async_new       with no fd left the runtime held the error where its epoll set (kqueue, port) belongs, and ran on
+#   async_connect   (Linux) an address the kernel refuses at once gave a socket, "connected"
 #
 # HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
 # answer: such a defect is a failed row, not a test that hangs.
@@ -11,6 +12,8 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/syscalls.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
 include "lib/fnptr.cyr"
 include "lib/chrono.cyr"
 include "lib/async.cyr"
@@ -108,10 +111,79 @@ fn test_new(): i64 {
 }
 #endif
 
+#ifdef CYRIUS_TARGET_LINUX
+# A listener on a loopback port the kernel picks (the port in _fr_port), or -1.
+var _fr_port = 0;
+fn _fr_listen(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 8);
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (is_err_result(bt) == 1 || is_err_result(st) == 1 || sys_getsockname(lfd, &sa, &sl) != 0) {
+        sys_close(lfd);
+        return 0 - 1;
+    }
+    _fr_port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    return lfd;
+}
+
+# The reactor refuses every park from here: its epoll fd is put aside, and -1 is in its place. The fd, for
+# _fr_serve, which puts it back.
+fn _fr_refuse(rt): i64 {
+    var epfd = load64(rt);
+    store64(rt, 0 - 1);
+    return epfd;
+}
+fn _fr_serve(rt, epfd): i64 { store64(rt, epfd); return 0; }
+
+fn test_connect(): i64 {
+    test_group("async_connect: a socket only when it is connected");
+    var rt = async_new();
+    var low = _fr_low_fd();
+    assert_eq(task_join(rt, async_connect(rt, 0xFFFFFFFF, 80)), 0 - 1, "255.255.255.255, which the kernel refuses: -1");
+    assert_eq(task_join(rt, async_connect(rt, 0x010000E0, 80)), 0 - 1, "224.0.0.1, which has no TCP: -1");
+    assert_eq(_fr_low_fd(), low, "... their sockets are closed");
+
+    var l = _fr_listen();
+    assert(l >= 0, "a loopback listener (precondition)");
+    if (l < 0) { return 0; }
+    var c = task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port));
+    assert(c >= 0, "a loopback listener: a socket");
+    var at, a = sock_accept(l);
+    assert_eq(sys_write(c, "x", 1), 1, "... that is connected");
+    sys_close(a);
+    sys_close(c);
+    var epfd = _fr_refuse(rt);
+    low = _fr_low_fd();
+    assert_eq(task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port)), 0 - 1,
+      "a reactor that cannot watch it: -1");
+    assert_eq(_fr_low_fd(), low, "... its socket is closed");
+    _fr_serve(rt, epfd);
+    sys_close(l);
+    assert_eq(task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port)), 0 - 1,
+      "the listener gone, a refusing peer: -1");
+
+    # The step after the wait, given an fd that has no SO_ERROR.
+    var ctx: i64[5];
+    ctx[0] = 1;
+    ctx[3] = sys_dup(1);
+    ctx[4] = rt;
+    assert_eq(_async_connect_task(&ctx), 0 - 1, "an SO_ERROR that cannot be read is no connection: -1");
+    async_run(rt);
+    return 0;
+}
+#endif
+
 fn main(): i64 {
     alloc_init();
     #ifdef FR_POSIX
     test_new();
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    test_connect();
     #endif
     return assert_summary();
 }
