@@ -16,7 +16,8 @@
 #   D*       an error inside a statement that also has a value of T: an argument, a condition, an index, a literal's
 #            element, a loop's header, a closure, a `var y: T`, a `return` of a `: T` fn, a tuple's element
 #   C*       a carrier's fields (`b: Box<T>`): one declared without T is plain, through a nested carrier too
-#   G*       a call of another generic: its count, and the arguments that are not T's
+#   G*       a call of another generic: its count, and the arguments that are not T's (G4: a struct into its integer
+#            parameter, 6.8.2's D4)
 #   M*       a generic method; a trait default no impl inherits (its return, its bool, its names)
 #   E*       an error is said once: per statement, over instances, beside the syntax read's and the parse's, in source
 #            order; a malformed statement's whole parts; the fn and its types named as the source spells them
@@ -557,6 +558,15 @@ fn h<T>(p: *P3): T { bad(GL); return *p; }
 fn k<T>(x: T): i64 { x.a = bad(GL); bad(x); two(1); return bad(x.a); }
 $MN" "$GE
 ${E}10: $W"
+GS="a struct value cannot be passed to an integer parameter - 'GL' is the struct 'P3', passed to parameter 'n' of"
+no G4 "a struct into its i64 parameter, as into a plain fn's (6.8.2's D4)" "${P}fn w<U>(u: U, n: i64): i64 { return n; }
+fn g<T>(x: T): i64 {
+    x.x = w(x, GL);
+    w(1, GL);
+    return w(1, x);
+}
+$MN" "${E}5:16: $GS 'w<T>'
+${E}6:10: $GS 'w'"
 
 echo "=== M: a generic method, an un-inherited trait default ==="
 no M1 "a generic method nothing calls" "${DH}impl Mx {

@@ -2704,6 +2704,10 @@ the instance binds to a struct over 8 bytes (`x: T`, `var y: T = x;` at T = Q) i
 (D106's and D111's alike), and a generic declared to return anything but one of its type parameters (`fn gr<T>(x: T):
 i64`) refuses `return x;` and `return mkp();` as any fn does; through 6.7.20 each used the first word. At T = i64 or
 a struct of 8 bytes or less, a field of x, a `*T` and a `: T` return keep their meaning.
+A call of a generic is judged the same too (6.8.2; the user's decision D4, 2026-12-23): with `fn g<U>(x: U, n: i64)`,
+`g(1, q)` is refused, *… passed to parameter 'n' of 'g'*, and so is a generic method's argument, with its type arguments
+written or not. A parameter `: U` takes the struct; where the call makes `U` an `f64` or an `f32` (`g<f64>(q, 1)`), it is
+a float parameter and refuses it. Through 6.8.1 every scalar parameter of a generic took the first word, silently.
 A global declaration is judged the same (6.7.14; the user's decision D28,
 2026-10-16): `var X: *P2 = mkp();` at top level — in the declaration zone or after the first statement,
 every path above — is refused with the same words, once and with no warning. Through 6.7.13 it compiled
