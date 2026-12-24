@@ -13,7 +13,7 @@
 > added 72 B to both ELF rows. Every other row is the 2026-10-12 sweep at 6.7.9, when **every row was re-measured**:
 > the C / Rust / Go / Zig rows built and run with the toolchains named in each row (all on
 > PATH on this box); the × column is recomputed against 4,520 B. The self-host figures are
-> read from the tagged 6.7.9 install slot (`~/.cyrius/versions/6.7.9/bin/`).
+> 6.8.2's, read on 2026-12-24 from the release tree as the installer stages it.
 > **Methodology**: `int main() { return 42; }` (or language equivalent — all
 > sources are ≤ 5 lines, listed under *Methodology / reproduction*), no external
 > dependencies, default invocation unless a size-oriented flag is documented.
@@ -258,6 +258,10 @@ gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 1432
   `cycc_win` under wine emits the same bytes); aarch64 65,960 / 592 B (+72 B). The
   × column recomputed against 4,520 B; the other rows and the self-host figures are
   6.7.9's, unchanged.
+- **6.8.2** (2026-12-24): the self-host figures measured again from the release tree as the installer stages it: compiler 2,899,712 B
+  (`.text` 2,765,568), cross-compilers 2,764,288 (aarch64) / 2,712,696 (riscv64, new in the release) / 3,489,792 (win, PE32+) /
+  2,491,544 (cx) / 3,538,256 (native aarch64); core toolchain 19,460,872 B, installed `bin/` 22,714,517 B; self-compile 325 ms on a quiet
+  box. The Cyrius exit42 sizes are unchanged.
 - **6.7.21** (2026-12-15): the self-host figures re-measured from the tagged 6.7.21 install
   slot — compiler 2,227,056 B (`.text` 2,118,528), cross-compilers 2,087,416 (aarch64) /
   2,772,992 (win, PE32+) / 1,847,728 (cx) / 2,529,624 (native aarch64); core toolchain

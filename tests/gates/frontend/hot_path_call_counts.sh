@@ -227,8 +227,8 @@
 #      cannot see it: a replay adds one to its fn's counter as a call does, so each count is the same with the marks and
 #      without. The row reads the compiler's own image: every direct call or jump (opcode e8 or e9) whose target is the
 #      first byte of a marked fn. Without the marks 12,219 of them (TOKTYP 2,720, GTI 2,217); the tree 65 (S64 27,
-#      TOKTYP 7: an argument that a replay does not take, or a replay nested too deep). A self-compile went from 6,088 M
-#      instructions to 5,200 M, for 6 % more bytes. Bound: each marked fn under 64 calls, and each fn of the list
+#      TOKTYP 7: an argument that a replay does not take, or a replay nested too deep). The source without the marks
+#      went from 6,088 M instructions to 5,200 M, for 6 % more bytes (with them, a self-compile, 5,675 M). Bound: each marked fn under 64 calls, and each fn of the list
 #      marked, since most of them never had 64 call sites. To earn a mark a fn must save over 1 M instructions of a
 #      self-compile and over 900 for each byte of .text that it adds; one that no longer does loses the mark and its
 #      place in the list. PEEKT is kept under that bar: 810 a byte, but 76 M instructions in all.

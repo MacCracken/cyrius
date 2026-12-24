@@ -12344,7 +12344,8 @@ on cx). Through 6.7.20 the cx compile passed none of them: each built the plain 
 It compiles the program `cyrius build` compiles for this host (6.8.2): includes beside the source file, `-D` and
 `[build] defines`, `[build] modules`, `[embed]`, `CYRIUS_PKG_VERSION` and the `[deps]` includes. Through 6.8.1
 `cycc_cx` got the bare file, so a `-D` was dropped and the rest was undefined. A project whose `[deps] stdlib` names a
-module cx refuses (`tls`, `sigil`, `sandhi`) builds for cx with `--no-deps`, and its source includes what it uses.
+module cx cannot compile (`tls`, `sigil` and `sandhi`, `ws_server` and `yantra`, which include them, and `ganita`, whose float functions cx does not
+have) builds for cx with `--no-deps`, and its source includes what it uses.
 Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
 `tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
 fixed format, or a kernel-image knob where kernel images are refused or ELF64 always.

@@ -35,6 +35,9 @@ defines = ["X"]
 
 `dce` is not read either (by reading; a program this small has the same size both ways).
 
+The target has the same gap: `cyrius package --target=cx` and `--target=js` write a program for this host at `[build] output`, rc 0, with no word
+(6.8.1 and 6.8.2; every other verb uses the target that is named, or refuses it, since 6.8.2). `--aarch64` and `--riscv64` are read.
+
 ## The decision it needs
 
 The key table of `docs/guides/cyrius-guide.md` (its `[build]` rows) gives these keys to `cyrius build` alone. Applying them changes
@@ -46,5 +49,6 @@ what `package` compiles, and `strict` makes it refuse a project it packages toda
 
 ## Acceptance
 
-Each row of the table gives the same program (or the same refusal) from both verbs, or, for 2, the named line. A gate row for each
+Each row of the table gives the same program (or the same refusal) from both verbs, or, for 2, the named line. A named target is the one
+packaged, or is refused by name. A gate row for each
 key, and a mutant that drops the application.

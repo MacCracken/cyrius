@@ -38,35 +38,46 @@ Declarations of one name in one scope are the thing to look at first: a second o
 beside it. The rest is for one area each. D1 – D4 are the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.2]'s head).
 
 **Stops compiling:**
-- **One tag name for two Results (D2).** `var t, a = f(); var t, b = g();` in one scope is `duplicate variable`. So is a destructure over a parameter
+- **One tag name for two Results (D2).** In a fn, `var t, a = f(); var t, b = g();` in one scope is `duplicate variable`. (At top level, and in a
+  top-level block, a second declaration still compiles, as a second `var` does there; one list with a name twice does not.) So is a destructure over a parameter
   (`fn f(x) { var q, x = two(); .. }`), over any variable of the scope, over `_` (`var _, a = ..; var _, b = ..;`), in one list
-  (`var _, _ = f();`), and in two unbraced `case` bodies of one `switch`, which are one scope. Rename one (`t2`, `_a`), assign again with
+  (`var _, _ = f();`), and in two unbraced `case` bodies of one `switch`, which are one scope. A `stack var y[3];` over a `const y` of its scope
+  is refused too. Rename one (`t2`, `_a`), assign again with
   `t, a = g();`, or put the second in a `{ }` block, which means what it meant: from there on, in the block, the new one.
 - **A const and a `var` of one name at top level (a4).** A `var`, or a destructure's name, after the first statement over a top-level const of
-  the program, another file's `private` one included, is refused, as it was above the first statement. Rename one.
+  the program, another file's `private` one included, is refused, as a `var` was above the first statement. So is a destructure's second or third
+  name above the first statement (`const y = 7; var a, y = f();`), which compiled. Rename one.
 - **An array or a destructure over an enum constant** in the declaration section (a4). Rename the variable. After the first statement such a
   name starts a new variable, as a `var` does there.
 - **A struct where a number is declared (D4, a7).** A struct over 8 bytes passed to an integer or float parameter is an error in four more
   places: a generic's (`g(1, s)`), a fn called above its definition, through a `dyn`, and `s + t` where the operator fn's second parameter is
   an integer or a float. The callee had read the struct's first field (the operator: an address). Pass the field that is meant
-  (`s.a`), declare the parameter `: U`, the struct or a `*S`, or leave it untyped to take the first word.
+  (`s.a`), declare the parameter `: U`, the struct or a `*S`, or leave it untyped to take the first word. A `: U`
+  parameter that the call makes an `f64` or an `f32` (`g<f64>(s)`) is a float parameter and refuses the struct too. Not so for an operator: an untyped
+  second parameter still gets the operand's address from `s + t`, so write `s + t.a`.
 - **Through a `dyn`**, a vector into a word parameter, a struct or a vector into a pointer of another kind, and an array's name into a pointer,
   as in a direct call: pass `&v`, `&s`, `&ar`.
 - **A `private` file's const after another file's enum constant of its name (a3):** the other file's bare read is refused, *private to its
   file*. Write `E.NAME`.
 - A const context (`case y:`, an array size, `#assert`) that names a variable which hides a const of a scope around it, in a closure or in a
   top-level block; a closure's const read after the closure; `var y; const y` in one top-level block.
-- A match arm that calls a variant (`ZQ(v) =>`) under a later `var` or `const` of the name. It never matched. Write `E.ZQ`.
+- A top-level block's `var` read after the block's `}`, where a closure that holds a block of its own stood in it: `undefined variable`, as with
+  no closure there. Declare it above the block.
+- A match arm that calls a variant (`ZQ(v) =>`) under a later `var` of the name. It never matched. Under a later `const` it was refused already.
+  Write `E.ZQ`.
 - An `include` line between a macro call's parentheses. Its text was dropped: put it above the call.
 
 **Computes something else:**
 - **An enum constant and a `const` of one name (D1, a2).** Only a program the compiler already warned about can change (`duplicate symbol ..
   redefined with conflicting value`, or `.. is an enum constant here and a global variable before it`), or, with no warning until now, a
-  string or float const beside an enum constant of 0, or a `true` beside a 1. Enum constant first: an expression now reads the const. Const
-  first: a `case` label, a default, an array size, an `#assert` and another const below it now read the enum constant. Write `E.NAME` for the
-  enum's, or rename one. The warning moved to the later name's line and column.
+  string or float const beside an enum constant of 0. A `true` beside a 1 still gets no warning: the name is a bool where the const is last and a
+  number where the enum is, so passing it to a `: bool` can start or stop compiling. Enum constant first: an expression now reads the const. Const
+  first: a `case` label, a default, a local array's size, an `#assert` and another const now read the enum constant, wherever they stand. An enum
+  value, a top-level array's size and the array size of a struct's or a union's field read it only where they stand below the enum. Write
+  `E.NAME` for the enum's, or rename one. The warning moved to the later name's line and column.
 - **A const beside a closure or in a top-level block.** A closure's parameter, or a block's `var`, with the name of a const of a scope around it
-  has its own value now. It read the const.
+  has its own value now. It read the const. And a block's const read after a closure that holds a block is the const; a global of the same name was
+  read there.
 - **Function-like macros (D3, a6).** A newline or a CR in an argument's string is itself (it was a blank); a parameter's name in a string or char
   literal of the body stays, and so does one at the end of a longer name or of a number; a comment in an argument no longer hides what
   follows it. To put an argument's text into a string, pass the string.
@@ -77,11 +88,14 @@ beside it. The rest is for one area each. D1 – D4 are the user's decisions, th
 - **`cyrius test --target=cx` now tests the cx program**, and can fail where it passed; so do `run`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` and
   `check`. `capacity` with `--win`, `--agnos` or `--target=cx` gives that target's numbers; they were this host's.
 - `run`, `test` and the other verbs that run a program refuse `--agnos`, `--target=js` and the bare-metal targets: use `cyrius build`. `cyrius soak` with a selector
-  of another target (`soak --aarch64` could not pass) and `cyrius audit --internal` with one are refused. So is `run --aarch64 x.cyx`.
-- **`cyrius build --target=cx`** reads `-D`, `[build] defines` and `modules`, `[embed]` and `[deps]`. A project that lists `tls`, `sigil` or `sandhi` in `[deps]` is refused by
-  name there, because they cannot build for cx: `--no-deps` builds it as before. A dep can say `target = "cx"`; one that says `x86_64` or
+  of another target (`soak --aarch64` could not pass) and `cyrius audit --internal` with one are refused. So are `run --aarch64 x.cyx`,
+  `fuzz --poison --target=cx`, and `capacity`, `distlib`, `publish` and `deps` with `--target=js`.
+- **`cyrius build --target=cx`** reads `-D`, `[build] defines` and `modules`, `[embed]` and `[deps]`. A project that lists a module cx cannot compile in `[deps]`
+  stops there: `tls`, `sigil`, `sandhi`, `ws_server` and `yantra` by name, `ganita` with `this float op is not yet supported on the cx bytecode target`.
+  `--no-deps` builds it as before; `run`, `test`, `bench` and `fuzz` take that option too, `smoke`, `doctest`, `audit` and `capacity` do not. A dep can say `target = "cx"`; one that says `x86_64` or
   `linux` is no longer taken by a cx build.
-- A cx program started by `cyrius run x.cyx` has `argc()` 1 or more and `argv(0)` is its path; `argc()` was 0. A read of fd 0 reaches the
+- A cx program started by `cyrius run x.cyx` has `argc()` 1 or more and `argv(0)` is its path; `argc()` was 0, and still is in a `.cyx` built by
+  6.8.1: build it again. A read of fd 0 reaches the
   caller's stdin, where it was at end of file. A program that took `argc() == 0` for "on cx" asks `#ifdef CYRIUS_TARGET_CX`.
 - A program for another architecture with no emulator installed is a named error: `error: --aarch64 runs the program under qemu-aarch64, and it is
   not installed (package qemu-user)`. The exit code is still 127.
