@@ -1275,7 +1275,8 @@ const _NET_WAIT_MS_MAX = 1000000000000;
 # one look, no wait; < 0 or above _NET_WAIT_MS_MAX: no limit). Returns 1 ready (an error or a
 # hang-up included: the call that follows reports it), 0 when the time passed, or the wait's own
 # negative error (agnos: -38 on a kernel before 1.57.18). An interrupted (-EINTR) or early wake waits
-# again for what is left of `ms`, measured on the monotonic clock. The one wait under it is
+# again for what is left of `ms`, measured on the monotonic clock; where that clock cannot be read (it
+# answers 0, 6.8.3) a wait that ran out is the end, and an interrupted one starts over. The one wait under it is
 # fd_wait_ready: poll on Linux and macOS, WSAPoll on Windows. On agnos it is what fd_wait_ready is
 # built on, epoll_wait#21, and "ready" is its event mask (> 0), from which net_connect_nb tells a
 # connect that was refused: agnos has no SO_ERROR to ask. CHANGELOG [6.7.22]
@@ -1303,7 +1304,9 @@ fn _net_wait_ms(fd, want_write, ms): i64 {
         if (lim == 0) {
             if (r == 0) { return 0; }
         } elif (lim > 0) {
-            var rem = dl - clock_now_ns();
+            var now = clock_now_ns();
+            if (now == 0 && r == 0) { return 0; }   # no clock to read: the wait ran its whole time
+            var rem = dl - now;
             if (rem <= 0) { return 0; }
             left = (rem + 999999) / 1000000;
         }

@@ -123,6 +123,10 @@ var _sys_agnos_ms40 = 0;   # 1 once #95 has answered < 0: the latch sys_clock_mo
 # timeout needs, here so a program that includes only this leaf has it on every target; until 6.7.22
 # the only portable read was lib/chrono.cyr's clock_now_ns, which is this fn now.
 #
+# 0: this host's clock cannot be read (a seccomp filter that refuses clock_gettime). A loop that waits
+# for a deadline by this read alone never sees it pass there: bound such a loop by a count as well. Until
+# 6.8.3 the answer was dropped, and the read was whatever the stack held. CHANGELOG [6.8.3]
+#
 # ⛔ v6.6.1 — AGNOS NOW READS #95 (uptime_us, rdtsc), NOT #40 (uptime_ms, timer_ticks).
 # A foreground `run` program on AGNOS executes with IF CLEARED — only /bin/agnsh gets IF=1 —
 # so the 100 Hz timer ISR never fires, `timer_ticks` never advances, and #40 is FROZEN for
@@ -198,7 +202,7 @@ fn sys_clock_monotonic_ns(): i64 {
     return syscall(SYS_CLOCK_GETTIME, 4, &ts);
     #endif
     #ifndef CYRIUS_TARGET_MACOS
-    sys_clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (sys_clock_gettime(CLOCK_MONOTONIC, &ts) != 0) { return 0; }    # `ts` holds no time then
     return load64(&ts) * 1000000000 + load64(&ts + 8);
     #endif
     #endif

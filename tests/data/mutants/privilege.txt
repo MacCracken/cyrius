@@ -1,0 +1,5 @@
+# privilege.txt — 6.8.3: a clock that cannot be read says so, and a bounded wait ends on it.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+clock_drops_the_answer lib/syscalls.cyr sys_clock_monotonic_ns "if (sys_clock_gettime(CLOCK_MONOTONIC, &ts) != 0) { return 0; }" => "sys_clock_gettime(CLOCK_MONOTONIC, &ts);" -> stdlib/clock_monotonic.tcyr "sys_clock_monotonic_ns is 0 when clock_gettime is refused"
+mutex_waits_on_a_dead_clock lib/sync.cyr _mutex_wait "if (now == 0 && ran_out == 1) { expired = 1; }" => "" -> stdlib/clock_monotonic.tcyr "mutex_timedlock gives a held lock up after its time (98: it never ended)"
+net_waits_on_a_dead_clock lib/net.cyr _net_wait_ms "if (now == 0 && r == 0) { return 0; }" => "" -> stdlib/clock_monotonic.tcyr "_net_wait_ms ends after its time on a silent pipe (98: it never ended)"

@@ -1,11 +1,127 @@
 # clock_monotonic.tcyr — chrono.clock_now_ns() must actually advance.
 # A 50 ms sleep must measure as a positive, bounded delta on every target.
 # Regression for 2026-06-16 (clock_gettime/syscall-228 dead on arm64-macOS).
+#
+# 6.8.3: a refused clock says so. lib/syscalls.cyr's sys_clock_monotonic_ns dropped clock_gettime's answer
+# and handed out whatever its 16 bytes of stack held: under a seccomp filter that refuses the call it read
+# 1111000001111 after a fn that had filled its frame with 1111. It is 0 now, "this host's clock cannot be
+# read". No deadline passes on a clock that stands still, so a bounded wait of lib/ ends there when the
+# kernel's own timed wait has run out: a mutex's (lib/sync.cyr) and a socket's (lib/net.cyr). On Linux a child
+# refuses the call to itself; qemu-user has no seccomp, and the other targets no such filter, so the rows are
+# named as not run there. Mutants: tests/data/mutants/privilege.txt.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/chrono.cyr"
 include "lib/assert.cyr"
+#ifdef CYRIUS_TARGET_LINUX
+include "lib/sync.cyr"
+include "lib/net.cyr"
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+# clock_gettime as the KERNEL numbers it: a filter sees that number, not the peer's spelling of it.
+#ifdef CYRIUS_ARCH_X86
+const CM_NR_CLOCK_GETTIME = 228;
+#else
+const CM_NR_CLOCK_GETTIME = 113;
+#endif
+
+fn _cm_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# This process's clock_gettime answers -1 from here on. 0, or why not.
+fn _cm_refuse_clock(): i64 {
+    var prog[32];
+    _cm_ins(&prog, 0, 0x20, 0, 0, 0);                       # ld [0]   the call's number
+    _cm_ins(&prog, 1, 0x15, 0, 1, CM_NR_CLOCK_GETTIME);
+    _cm_ins(&prog, 2, 0x06, 0, 0, 0x00050001);              # ERRNO | EPERM
+    _cm_ins(&prog, 3, 0x06, 0, 0, 0x7FFF0000);              # ALLOW
+    var fprog[16];
+    store64(&fprog, 4);
+    store64(&fprog + 8, &prog);
+    var r = sys_prctl(38, 1, 0, 0, 0);                      # PR_SET_NO_NEW_PRIVS
+    if (r < 0) { return r; }
+    return sys_seccomp(1, 0, &fprog);                       # SECCOMP_SET_MODE_FILTER
+}
+
+# Leaves words that are no 0 where the next call's frame will be.
+fn _cm_dirty(): i64 {
+    var a: i64[64];
+    for (var i = 0; i < 64; i += 1) { a[i] = 1111; }
+    return a[63];
+}
+
+# What the child does with its clock refused.
+#   0  a bit for each clock read that is not 0
+#   1  a 100 ms wait for a lock its own thread holds: 0 when it was given up
+#   2  a 100 ms wait for a byte in an empty pipe: 0 when its time ran out
+# 97: no seccomp here. 99: the filter did not take.
+fn _cm_child(what): i64 {
+    var fds[8];
+    if (sys_pipe(&fds) != 0) { return 99; }
+    var m = mutex_new();
+    mutex_lock(m);
+    var r = _cm_refuse_clock();
+    if (r == 0 - 38) { return 97; }
+    var ts[16];
+    if (r != 0 || sys_clock_gettime(CLOCK_MONOTONIC, &ts) != 0 - 1) { return 99; }
+    if (what == 1) { return mutex_timedlock(m, clock_now_ns() + 100000000); }
+    if (what == 2) { return _net_wait_ms(load32(&fds), 0, 100); }
+    var bad = 0;
+    _cm_dirty();
+    if (sys_clock_monotonic_ns() != 0) { bad = bad | 1; }
+    _cm_dirty();
+    if (clock_now_ns() != 0) { bad = bad | 2; }
+    _cm_dirty();
+    if (clock_now_ms() != 0) { bad = bad | 4; }
+    return bad;
+}
+
+# The child's answer; 98 when it was still at it after 20 s (it is stopped then), -1 when a signal ended it.
+fn _cm_run(what): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_cm_child(what)); }
+    if (pid < 0) { return 99; }
+    var st[8];
+    store64(&st, 0);
+    for (var i = 0; i < 2000; i += 1) {
+        if (sys_waitpid(pid, &st, 1) == pid) {              # WNOHANG
+            if (WIFEXITED(load32(&st)) == 0) { return 0 - 1; }
+            return WEXITSTATUS(load32(&st));
+        }
+        sleep_ms(10);
+    }
+    sys_kill(pid, 9);
+    sys_waitpid(pid, &st, 0);
+    return 98;
+}
+#endif
+
+fn _cm_refused_rows(): i64 {
+    test_group("6.8.3 — a clock that cannot be read is 0, and a bounded wait still ends");
+    #ifdef CYRIUS_TARGET_LINUX
+    var code = _cm_run(0);
+    if (code == 97) {
+        assert_skip("a refused clock: this system has no seccomp (qemu-user)");
+        return 0;
+    }
+    assert(code >= 0 && code < 8, "the child ran with clock_gettime answering -1");
+    assert_eq(code & 1, 0, "sys_clock_monotonic_ns is 0 when clock_gettime is refused");
+    assert_eq(code & 2, 0, "...and so is clock_now_ns");
+    assert_eq(code & 4, 0, "...and clock_now_ms");
+    assert_eq(_cm_run(1), 0, "mutex_timedlock gives a held lock up after its time (98: it never ended)");
+    assert_eq(_cm_run(2), 0, "_net_wait_ms ends after its time on a silent pipe (98: it never ended)");
+    #else
+    assert_skip("a refused clock: Linux alone has seccomp to refuse it with");
+    #endif
+    return 0;
+}
 
 fn main(): i64 {
     alloc_init();
@@ -22,6 +138,8 @@ fn main(): i64 {
     test_group("clock_epoch_secs wall clock");
     var now = clock_epoch_secs();
     assert(now > 1700000000, "clock_epoch_secs is a plausible Unix epoch (> 2023-11), not a dead 0");
+
+    _cm_refused_rows();
 
     var r = assert_summary();
     return r;
