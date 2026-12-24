@@ -1044,9 +1044,12 @@ fn _async_resolve_start(ctx): i64 {
     return _async_resolve_send(ctx);
 }
 
-# Resolve task: each later run reads one datagram, or takes the end of a send's 2 s. A datagram that
-# is not the reply to this query is passed over and the task parks again, up to eight of them a send
-# (each is a guess at the id).
+# Resolve task: each later run reads the datagrams that are there. One that is not the reply to this
+# query is passed over, up to eight of them a send (each is a guess at the id); when none is left,
+# _async_resolve_park says whether that send's 2 s are over.
+# ⛔ The socket is read before the clock is looked at, also when it was the clock that ended the park:
+# while another task kept the thread, the answer may have come. A lookup that asks async_timed_out first
+# gives -1 for a name the nameserver has answered.
 # ⛔ Until 6.8.2 every query carried the id 0x4342 and any datagram with that id was the answer,
 # whatever its question: a host that is not on the path had only the source port to guess to make a
 # program connect to an address of its choice (CYRIUS-2026-0062). One stray datagram ended the
@@ -1054,17 +1057,17 @@ fn _async_resolve_start(ctx): i64 {
 fn _async_resolve_task(ctx): i64 {
     var fd = load64(ctx + _AR_FD);
     if (fd < 0) { return _async_resolve_start(ctx); }
-    if (async_timed_out(load64(ctx + _AR_RT)) == 1) { return _async_resolve_send(ctx); }
     var rbuf[512];
-    var n = syscall(SYS_READ, fd, &rbuf, 512);
-    if (n == 0 - 11 || n == 0 - 4) { return _async_resolve_park(ctx); }   # EAGAIN, EINTR: nothing read
-    if (n < 0) { return _async_resolve_send(ctx); }      # nothing listens there: this send is over
-    var ip = _async_dns_judge(&rbuf, n, ctx + _AR_QUERY, load64(ctx + _AR_QLEN));
-    if (ip != 0 - 2) { return _async_resolve_end(ctx, ip); }
-    var reads = load64(ctx + _AR_READS) + 1;
-    store64(ctx + _AR_READS, reads);
-    if (reads == 8) { return _async_resolve_send(ctx); }
-    return _async_resolve_park(ctx);
+    loop {
+        var n = syscall(SYS_READ, fd, &rbuf, 512);
+        if (n == 0 - 11 || n == 0 - 4) { return _async_resolve_park(ctx); }   # EAGAIN, EINTR: nothing read
+        if (n < 0) { return _async_resolve_send(ctx); }      # nothing listens there: this send is over
+        var ip = _async_dns_judge(&rbuf, n, ctx + _AR_QUERY, load64(ctx + _AR_QLEN));
+        if (ip != 0 - 2) { return _async_resolve_end(ctx, ip); }
+        var reads = load64(ctx + _AR_READS) + 1;
+        store64(ctx + _AR_READS, reads);
+        if (reads == 8) { return _async_resolve_send(ctx); }
+    }
 }
 
 # Async DNS A-record resolution on the reactor via nameserver `ns_addr`:`ns_port`

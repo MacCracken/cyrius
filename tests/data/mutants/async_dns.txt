@@ -5,7 +5,8 @@
 # R1 and R2 are the id (a constant one, and one that is not random when the kernel gives none), R3 - R6 what makes a
 # datagram the reply to this query, R7 how many others a send passes over, R8 the second send, R9 the bound before the
 # judge's first read, R10 the clock that ends a wait, R11 a park the reactor refuses, R12 and R13 the socket's two closes
-# (the lookup's own, and async_with_timeout's).
+# (the lookup's own, and async_with_timeout's), R14 the socket read before the clock is looked at, R15 read until it is
+# empty.
 # ⚠ An anchor names the module's text as it stands at 6.8.2. A change to the fn that moves the text re-derives the anchor
 # in the same change — the driver reads a stale anchor as RED.
 
@@ -22,3 +23,5 @@ R10 lib/async.cyr _async_resolve_park "(left + 999999) / 1000000" => "2000" -> c
 R11 lib/async.cyr _async_resolve_park "if (async_wait_fd_ms(rt, fd, (left + 999999) / 1000000) < 0) { return _async_resolve_end(ctx, 0 - 1); }" => "async_wait_fd_ms(rt, fd, (left + 999999) / 1000000);" -> crossos/async_dns_answer_matched.tcyr "P no address (it was 0, the address 0.0.0.0)"
 R12 lib/async.cyr _async_resolve_end "syscall(SYS_CLOSE, load64(ctx + _AR_FD));" => "" -> crossos/async_dns_answer_matched.tcyr "F every lookup above closed its socket"
 R13 lib/async.cyr _async_resolve_park "_async_own_fd(rt, fd);" => "" -> crossos/async_dns_answer_matched.tcyr "F every lookup above closed its socket"
+R14 lib/async.cyr _async_resolve_task "var rbuf[512];" => "if (async_timed_out(load64(ctx + _AR_RT)) == 1) { return _async_resolve_send(ctx); } var rbuf[512];" -> crossos/async_dns_answer_matched.tcyr "B …also when it came after the clock had ended the park, before the task's turn"
+R15 lib/async.cyr _async_resolve_task "if (reads == 8) { return _async_resolve_send(ctx); }" => "if (reads == 8) { return _async_resolve_send(ctx); } return _async_resolve_park(ctx);" -> crossos/async_dns_answer_matched.tcyr "B …also behind a datagram with another id"

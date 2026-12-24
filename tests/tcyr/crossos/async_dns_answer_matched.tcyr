@@ -22,6 +22,9 @@
 #      the first query lost is answered on the second — the question async_resolve was given,
 #      though the caller has written over the name since
 #   P  a runtime that cannot watch the socket: -1 (it was 0, which reads as the address 0.0.0.0)
+#   B  the last send's 2 s are over and the answer is in the socket, because another task kept the
+#      thread: its address, for twelve lookups at once (the reactor takes eight ready sockets a wait),
+#      also when it came after the clock had ended the park, and also behind a stray
 #   E  no random id to be had: -1, and nothing is sent (a seccomp filter refuses getrandom)
 #   F  no ending leaves a socket open
 # A lookup that never ends FAILS its row after 9 s instead of hanging the file.
@@ -417,6 +420,48 @@ fn _ad_park_rows(): i64 {
     return 0;
 }
 
+# ── B: the wait is over, and the answer is in the socket when the task runs ──
+enum AdOver { AD_B_THERE; AD_B_LATE; AD_B_STRAY; }
+
+# Twelve lookups on one runtime, each at its last send, whose 2 s are over. `how` says when the answers
+# come. The reactor takes eight ready sockets a wait: twelve is more than that.
+fn _ad_over(how, what): i64 {
+    var srv = _ad_bind();
+    if (srv < 0) { assert(false, what); return 0; }
+    var rt = async_new();
+    var h: i64[12];
+    for (var i = 0; i < 12; i += 1) { h[i] = async_resolve(rt, INADDR_LOOPBACK(), _ad_port, "bank.example.com"); }
+    _async_step(rt);                            # 12 queries
+    for (var i = 0; i < 12; i += 1) {
+        store64(load64(h[i] + 8) + _AR_SENDS, 2);
+        store64(load64(h[i] + 8) + _AR_UNTIL, 1);
+        store64(h[i] + 64, 1);                  # the park's own deadline
+    }
+    if (how == AD_B_LATE) { _async_step(rt); }  # nothing is there: the clock ends all twelve parks
+    var q[1024];
+    var sa[16];
+    for (var i = 0; i < 12; i += 1) {
+        var n = _ad_query(srv, &q, &sa);
+        if (n < 0) { break; }
+        if (how == AD_B_STRAY) { _ad_strays(srv, &q, n, &sa, 1); }
+        _ad_send(srv, &q, _ad_reply(&q, n, AD_RIGHT), &sa);
+    }
+    var right = 0;
+    for (var i = 0; i < 12; i += 1) { if (task_join(rt, h[i]) == AD_RIGHT) { right += 1; } }
+    assert_eq(right, 12, what);
+    async_run(rt);
+    sock_close(srv);
+    return 0;
+}
+
+fn _ad_over_rows(): i64 {
+    test_group("6.8.2 — B: the wait is over and the answer is there");
+    _ad_over(AD_B_THERE, "B all twelve give the address that was there");
+    _ad_over(AD_B_LATE, "B …also when it came after the clock had ended the park, before the task's turn");
+    _ad_over(AD_B_STRAY, "B …also behind a datagram with another id");
+    return 0;
+}
+
 # One BPF instruction: struct sock_filter { u16 code; u8 jt; u8 jf; u32 k; }.
 fn _ad_ins(p, i, code, jt, jf, k): i64 {
     store16(p + i * 8, code);
@@ -489,6 +534,7 @@ fn main(): i64 {
     _ad_answer_rows();
     _ad_time_rows();
     _ad_park_rows();
+    _ad_over_rows();
     test_group("6.8.2 — F: the sockets");
     assert_eq(_ad_open_fds(), fds, "F every lookup above closed its socket");
     _ad_no_random_rows();
