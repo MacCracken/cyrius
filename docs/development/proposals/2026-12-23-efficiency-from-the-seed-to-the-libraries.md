@@ -40,7 +40,8 @@ Hardware counters for one self-compile: 1,786 M cycles, 6,028 M instructions, 82
 
 `CYRIUS_PROF=1` prints the compiler's own phase times, but its buckets are stale: `parse`, `emit` and `write` read 0 and
 the parse is counted under `gvar` (`prof: compile 347 ms (pp=39 lex=31 gvar=263 parse=0 fixup=12 emit=0 write=0 ms)`).
-A repair for the bite that takes B0.
+Repaired in 6.8.2: `scan=` (new) is the declaration scan, `parse=` holds the fn bodies, and every number has three
+decimals. `emit` and `write` were under 1 ms, not stale.
 
 ## Dead-code elimination as the default build
 

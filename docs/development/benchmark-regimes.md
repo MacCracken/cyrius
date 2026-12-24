@@ -35,6 +35,14 @@ Created v6.5.19, from the agnosai filing
   `size/cycc_text_bytes` — `BENCHMARKS.md` prints them in bytes since 6.7.11); neither touches
   `lib/bench.cyr`. **The release-gate headline (`self_compile` ms, `cycc` size) is
   unaffected by any of this** — the growth-tax series is intact.
+- **`compiler/phase_gvar` and `compiler/phase_parse` name other work since 6.8.2.** Through 6.8.1
+  `phase_gvar` was everything between the lexer and the top-level statements: the declaration scan,
+  every fn body and the initialisers. `phase_parse` was the top-level statements alone, about 1 ms
+  of a self-compile. Since 6.8.2 `phase_scan` (new) is the declaration scan, `phase_parse` is the
+  fn bodies and the top-level statements, and `phase_gvar` is the initialisers. Across that boundary
+  compare the sums: `gvar + parse` before, `scan + parse + gvar` after. The other phases are the same
+  work. The rows were whole milliseconds before, so `phase_emit` and `phase_write` read 0; they are
+  microseconds now, recorded in ns. The CSV's old rows are kept as they were written.
 
 ## The regime-3 → regime-4 step is expected and is not a regression
 

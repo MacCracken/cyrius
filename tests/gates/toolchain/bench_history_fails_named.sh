@@ -30,6 +30,8 @@
 #       "lib/…"` from its cwd and falls back to the toolchain store, so a run started elsewhere benched
 #       the installed stdlib (bench_str against the 6.7.20 slot died of SIGKILL) and timed tier 3's
 #       failing self-compiles
+#   C7  (the whole-script run) each phase of the stub's CYRIUS_PROF line is a compiler/phase_<name> row
+#       in ns with its decimals kept, whole numbers too: `emit=0.377` is 377000, not 0
 # C0 - C6 (but the whole-script run) under sh, and again under `bash -eo pipefail` when bash is
 # installed: the script runs under sh, but a `var=$(failing_cmd)` that trips set -e must not hide here.
 #
@@ -40,6 +42,7 @@
 #   m3  6.7.20's script (dfa5614ea: no bench's status read at all)                       29 (C1-C5)
 #   m4  the missing-file test dropped (the redirect fails: "does not compile", not named) 2 (C3)
 #   m5  the script's `cd "$REPO_ROOT"` dropped                                            4 (C6)
+# mutant: phase_decimals_cut scripts/bench-history.sh - "'[a-z]+=[0-9.]+'" => "'[a-z]+=[0-9]+'" -> "C7 sh: every phase"
 set -u
 G=bench_history_fails_named
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -81,7 +84,7 @@ mkroot() {
     cat > "$1/build/cycc" <<'STUB'
 #!/bin/sh
 src=$(cat)
-[ "${CYRIUS_PROF:-}" = 1 ] && echo "prof: compile 1 ms (pp=1 lex=1 gvar=1 parse=1 fixup=1 emit=1 write=1 ms)" >&2
+[ "${CYRIUS_PROF:-}" = 1 ] && echo "prof: compile 309.584 ms (pp=41.448 lex=33 scan=25.912 parse=200.050 gvar=8.598 fixup=0.070 emit=0.377 write=0.129 ms)" >&2
 echo '#!/bin/sh'
 [ -n "$src" ] || { echo 'exit 0'; exit 0; }
 case "$src" in
@@ -145,6 +148,9 @@ for s in $SHELLS; do
         run "$s-c2all" "$R" "$shl"
         check "C2 $s: the same over every tier ends 1" 1 "$rc"
         check "C2 $s: ... after BENCHMARKS.md is written" 1 "$(fl "$s-c2all" '^Updated BENCHMARKS.md')"
+        check "C7 $s: every phase of the CYRIUS_PROF line is a row, in ns" \
+            "pp=41448000 lex=33000000 scan=25912000 parse=200050000 gvar=8598000 fixup=70000 emit=377000 write=129000" \
+            "$(awk -F, '$4 ~ /^compiler\/phase_/ {sub(/^compiler\/phase_/, "", $4); printf "%s%s=%s", s, $4, $5; s = " "}' "$R/bench-history.csv")"
     fi
 
     R="$T/$s-c3"; mkroot "$R" || { echo "FAIL: $G — could not stage $R"; exit 1; }

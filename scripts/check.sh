@@ -1334,6 +1334,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/bench_rows_pass_and_check.sh"
 # or exits non-zero, records none of its rows and ends 1 at every tier — "SKIP: <name> (compile failed)"
 # ended 0, so CI's --tier2 job stayed green with a tier bench's rows gone. Under sh and bash -eo pipefail.
 _chk_gate "$ROOT/tests/gates/toolchain/bench_history_fails_named.sh"
+# 6.8.2: CYRIUS_PROF=1's phase names are the work they time. The parse was printed as `gvar=` (and `parse=0`), kernel
+# mode exchanged the two, and a phase under 1 ms read 0. Ratios inside one compile, so it runs alone (`# check: serial`).
+_chk_gate "$ROOT/tests/gates/toolchain/prof_phases_name_their_work.sh"
 # 6.6.11 B01: ci.yml's three full-corpus .tcyr loops (ubuntu, AGNOS container, native arm64)
 # grade by the same rule. They passed `ec == 0` plus an optional `N failed` count, so a test
 # that died before its summary and exited 0 had no count to read and scored PASS. Each step's
