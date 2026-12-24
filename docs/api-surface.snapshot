@@ -3462,6 +3462,7 @@ sandhi::sandhi_http_download_sink_headers/5
 sandhi::sandhi_http_download_sink_headers_a/6
 sandhi::sandhi_http_err_kind/1
 sandhi::sandhi_http_err_message/1
+sandhi::sandhi_http_err_reused/1
 sandhi::sandhi_http_get/2
 sandhi::sandhi_http_get_a/3
 sandhi::sandhi_http_get_auto/3
