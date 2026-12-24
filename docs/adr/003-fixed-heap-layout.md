@@ -70,8 +70,8 @@ v6.5.40):
 0x18C100  compiler state ~568 KB    scalars, loop / patch / use-alias / pp tables, include + struct tables,
                                      enum + gvar side tables, #derive field scratch (0x1FC000–0x200800)
 0x21A000  str_data          2 MB    string-literal bytes
-0x41A000  (codebuf band)    3 MB    the pre-v6.4.49 in-heap codebuf; x86 / aarch64 code goes to an off-heap
-                                     alloc() now — the cx backend's own fixed code region sits inside it (0x54A000)
+0x41A000  (FREED band)      3 MB    the pre-v6.4.49 in-heap codebuf; every backend's code goes to an off-heap
+                                     alloc() now, cx's fixed 4 MiB buffer too (6.7.12)
 0x71A000  file map + gvar_toks      file:line map (the first 1,024 entries; it grows off-arena) + the first 4,096 deferred global inits (0x729000) + file names past 32 KB (0x731000)
 0x91A000  struct field pools 128 KB  packed field types / names (v6.0.47)
 0x93A000  fn tables       ~1 MB     INITIAL bases — growable @ v6.2.0 (2,048 → 131,072 ceiling)

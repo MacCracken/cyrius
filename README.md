@@ -193,7 +193,7 @@ Source of truth: `TOKNAME_BUILTIN` + `IS_KEYWORD_TOK` in `src/common/util.cyr`. 
 
 Re-derived at 6.7.21 from the heap map in `src/main.cyr` (the authority): identifier pool / `tok_names` **8 MB** at `S + 0xEC00000`, input_buf **24 MB**, preprocess_out **24 MB**, str_data **2 MB**, token arrays **4,194,304** entries, distlib per-module 1 MB, binary output **1 GiB** off-heap on all platforms, the compiler's own `alloc()` off-heap on all platforms.
 
-**Growable tables.** These relocate off-heap and grow on demand instead of being fixed caps: **fn tables** (grow + rehash from 2,048; **131,072** ceiling), **fixup table** (64M-entry ceiling; the cx driver keeps a fixed table), **codebuf** (an 8 MiB off-heap base growing in +8 MiB steps, 64 MiB ceiling; the cx bytecode backend keeps its own fixed 512 KB region), and the var table (1,048,576 ceiling).
+**Growable tables.** These relocate off-heap and grow on demand instead of being fixed caps: **fn tables** (grow + rehash from 2,048; **131,072** ceiling), **fixup table** (64M-entry ceiling; the cx driver keeps a fixed table), **codebuf** (an 8 MiB off-heap base growing in +8 MiB steps, 64 MiB ceiling; the cx bytecode backend keeps its own fixed 4 MiB buffer), and the var table (1,048,576 ceiling).
 
 ## Build Tool (cyrius)
 

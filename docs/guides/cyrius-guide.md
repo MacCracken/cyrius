@@ -11674,9 +11674,10 @@ because the Mach-O branch mapped `unlinkat` to Darwin's `unlink` with an arg-shi
 dropped the dirfd and the flag — right for `unlink`, fatal for `rmdir`, which is the same
 syscall distinguished only by `AT_REMOVEDIR`. Five of the seven defects found there were
 half-fixes that stopped at the first symptom. If you add a wrapper, add a test for it under
-`tests/tcyr/crossos/`, or it is never run off-host — the release gate's cross-OS leg selects
-that DIRECTORY (the old `vr01_` filename prefix was retired at v6.5.11; a file named that way
-anywhere else is not run on the other hosts).
+`tests/tcyr/crossos/`, the directory that every cross-OS run covers. The release gate runs the
+whole corpus on all five hosts (four of them since 6.7.14, riscv64 since 6.8.2), but
+`CYRIUS_CROSS_OS_FULL=0` runs that directory alone. (The old `vr01_` filename prefix, retired at
+v6.5.11, selects nothing.)
 
 **The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
 wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
