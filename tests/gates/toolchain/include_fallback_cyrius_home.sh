@@ -138,9 +138,10 @@ row() {
     else
         _rc=0; ( cd "$_d" && env -i "$@" "$RUN" "$BIN" < "$_m.cyr" > "$T/o" 2> "$T/e" ) || _rc=$?
     fi
-    # a target whose backend stops at the fn the file holds (drv_notyet) still tells which slot's file was opened: the
-    # error quotes the fn. The other slot lacks the one name an `undef` row calls, and a backend that stops at an
-    # undefined call says that of it.
+    # for a port whose compiler names the emitters it has not written and stops there (drv_notyet, drivers.inc): the
+    # error quotes the fn the file holds, so it still tells which slot's file was opened. The other slot lacks the one
+    # name an `undef` row calls, and a backend that stops at an undefined call says that of it. No backend of the tree
+    # does since 6.8.2
     if [ "$_e" != nofile ] && [ "$_rc" -ne 0 ] && drv_notyet "$LBL" "$T/e"; then
         NYET=$((NYET + 1)); _fn=zz_from_chome
         case "$_e $_m" in "ok mh"|"undef mc") _fn=zz_from_home ;; esac

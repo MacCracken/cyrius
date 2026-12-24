@@ -139,8 +139,9 @@ done
 for c in $HERE; do
   rc=0; env -u CYRIUS_ASYNC "$T/$c" < "$T/multi_err.cyr" > "$T/o" 2>"$T/e" || rc=$?
   n=$(grep -c '^error' "$T/e" || true)
-  # a backend with unwritten emitters stops before the reachability pass that finds the second: asked of the program
-  # without the first error, since a program's own errors hide the unwritten emitters
+  # for a port whose compiler names the emitters it has not written and stops there (drv_notyet, drivers.inc), before
+  # the reachability pass that finds the second: asked of the program without the first error, since a program's own
+  # errors hide the unwritten emitters. No backend of the tree does since 6.8.2
   if [ "$rc" -eq 1 ] && [ "$n" -eq 1 ] && grep -q "undefined variable 'undefined_var_q'" "$T/e"; then
     "$T/$c" < "$T/undef_call.cyr" > /dev/null 2> "$T/e2" || true
     if drv_notyet "$c" "$T/e2"; then drv_notyet_row "$c multi_err: the undefined-call refusal"; continue; fi

@@ -194,7 +194,6 @@ fn FIXUP(S): i64 {
     if (dce_enabled == 0) { totvar = _rv_layout(S, data); }
     _emit_sym_dump(S, entry, 0);
     var fcnt_pre = GFCNT(S);
-    _rv_uw_settle(S);
     _rv_patch_fns(S, fcnt_pre);
     # What can be reached.
     var fnc = GFNC(S);
@@ -206,9 +205,8 @@ fn FIXUP(S): i64 {
     _dce_t3_roots(&live, fcnt_pre);
     _dce_cover_build(S, fnc);
     _dce_word_walk(S, &live, fnc, cp, cp, _env_var_is_1("CYRIUS_DEBUG_PHASES"));
-    # Reachable code that calls an undefined fn, or that needs an emitter no one has written, ends the compile.
+    # Reachable code that calls an undefined fn ends the compile.
     _dce_undef_check(S, &live, fcnt_pre, fnc);
-    if (_rv_unwritten_say(S, &live) == 1) { return 0; }
     # The dead bodies, and what only they name. `ret` is 0x00008067, `nop` 0x00000013.
     var sw = _bm_new(fnc);
     var dce_bytes = _dce_word_sweep(S, &live, fnc, sw, dce_enabled, 0x00008067, 0x00000013);
@@ -240,10 +238,9 @@ fn _rv_phdr(O, op, flags, foff, va, fsz, msz): i64 {
     S64(O + op + 48, 4096);
     return op + 56;
 }
-# The image into _output_base, its length into S + 0x1903F8: 0 for a failed compile, and for a --syntax-only one of a
-# program that needs an emitter no one has written.
+# The image into _output_base, its length into S + 0x1903F8: 0 for a failed compile.
 fn EMITELF(S): i64 {
-    if (_had_error == 1 || _rv_uw_need == 1) { S64(S + 0x1903F8, 0); return 0; }
+    if (_had_error == 1) { S64(S + 0x1903F8, 0); return 0; }
     _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
     var cp = GCP(S);
     var wx = _wx_active(S);

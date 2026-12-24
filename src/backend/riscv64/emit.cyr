@@ -52,119 +52,12 @@ var _last_movca_popr_cp = 0 - 1;
 var _INLINE_OK = 0;              # no automatic inlining (CYRIUS_INLINE is x86's); `#inline` is the front end's
 
 # ================================================================
-# What this backend does not write yet
-# ================================================================
-# Every emitter shared code can call is defined here, and one that is not written stops the compile BY NAME: it calls
-# `_rv_unwritten`, never `return 0`, which would drop an instruction from a program that then runs. The parse goes on
-# and no error is counted, so the program's own errors are reported as every backend reports them; FIXUP then names what
-# is missing, each emitter once, at its first use that can be reached: exit 1, no image (`_rv_unwritten_say`). A program
-# with errors of its own prints those alone. In the code buffer a zero word, which no RISC-V core executes, stands for
-# the instructions: shared code tells what an expression emitted by the code position. A use in a fn nothing can reach
-# is no more an error than a call of an undefined fn there is (`_dce_undef_check`, runtime.cyr), and its trap stays in
-# the image: lib/ has float code beside its integer code, and a program may use only the second. CHANGELOG [6.8.1]
-var _rv_uw = 0;                  # vec: every use, as the emitter's name, the token and the code offset
-var _rv_uw_at = 0 - 1;           # the last one's code offset
-var _rv_uw_need = 0;             # 1: the program can reach one, so there is no image
-# Returns the zero word's position.
-fn _rv_unwritten(S, name): i64 {
-    var at = GCP(S);
-    var i = 0;
-    while (i < 4) { EB(S, 0); i = i + 1; }   # no EW: a block's raw bytes may have left the 4-byte grid
-    if (_rv_uw == 0) { _rv_uw = vec_new(); }
-    vec_push(_rv_uw, name);
-    vec_push(_rv_uw, GTI(S));
-    vec_push(_rv_uw, at);
-    _rv_uw_at = at;
-    return at;
-}
-# A use shared code took back is over: a global's constant initializer goes into the file, not into code. Bytes written
-# one by one (EB) at offset `cp` say so of every use from there on, for they may be zeros themselves. An instruction
-# never is, so what it overwrote is seen at the end, by _rv_uw_settle, and EW does not ask: shared code goes back with
-# the cursor to patch a jump, and forward again. CHANGELOG [6.8.1]
-fn _rv_uw_back(cp): i64 {
-    while (vec_len(_rv_uw) > 0 && vec_get(_rv_uw, vec_len(_rv_uw) - 1) >= cp) {
-        vec_pop(_rv_uw);
-        vec_pop(_rv_uw);
-        vec_pop(_rv_uw);
-    }
-    _rv_uw_at = 0 - 1;
-    if (vec_len(_rv_uw) > 0) { _rv_uw_at = vec_get(_rv_uw, vec_len(_rv_uw) - 1); }
-    return 0;
-}
-# The uses whose zero word is gone, marked by the offset -1. FIXUP asks before it writes anything: a call of an
-# undefined fn becomes two zero words (`_rv_patch_fn`, --allow-undef), and one may stand where a use was taken back.
-# CHANGELOG [6.8.1]
-fn _rv_uw_settle(S): i64 {
-    if (_rv_uw == 0) { return 0; }
-    var i = 2;
-    while (i < vec_len(_rv_uw)) {
-        var at = vec_get(_rv_uw, i);
-        if (at + 4 > GCP(S) || load32(_codebuf_base + at) != 0) { vec_set(_rv_uw, i, 0 - 1); }
-        i = i + 3;
-    }
-    return 0;
-}
-# 1 when the program can reach an emitter that is not written (`live` is FIXUP's bitmap), each named, but not beside the
-# program's own errors, and not under --syntax-only, which asks about the source alone and gets no image. The use is
-# judged by the innermost fn that holds its offset; one outside every fn is reached. CHANGELOG [6.8.1]
-fn _rv_unwritten_say(S, live): i64 {
-    if (_rv_uw == 0) { return 0; }
-    var said = vec_new();
-    var i = 0;
-    while (i < vec_len(_rv_uw)) {
-        var name = vec_get(_rv_uw, i);
-        if (_rv_uw_live(vec_get(_rv_uw, i + 2), live) == 1 && _rv_uw_seen(said, name) == 0) {
-            vec_push(said, name);
-            _rv_uw_need = 1;
-            if (_had_error == 0 && _syntax_only == 0) { _rv_uw_name(S, name, vec_get(_rv_uw, i + 1)); }
-        }
-        i = i + 3;
-    }
-    if (_rv_uw_need == 1 && _syntax_only == 0) { _had_error = 1; }
-    return _rv_uw_need;
-}
-fn _rv_uw_live(at, live): i64 {
-    if (at < 0) { return 0; }
-    var host = _dce_inner_host(at);
-    if (host < 0) { return 1; }
-    if ((load8(live + (host >> 3)) & (1 << (host & 7))) != 0) { return 1; }
-    return 0;
-}
-fn _rv_uw_seen(said, name): i64 {
-    var i = 0;
-    while (i < vec_len(said)) {
-        if (vec_get(said, i) == name) { return 1; }   # one literal, one address
-        i = i + 1;
-    }
-    return 0;
-}
-fn _rv_uw_name(S, name, ti): i64 {
-    _ew("error:", 6);
-    _err_head_at(S, ti);
-    _ew(": the riscv64 backend cannot compile this yet: ", 47);
-    PRSTR(name);
-    _ew(" is not written\n", 16);
-    _err_excerpt_at(S, ti);
-    return 0;
-}
-# An emitter whose question this backend answers no (`_BACKEND_VEC_IN_PLACE` ..): shared code does not call it, and a
-# call is a fault of the compiler. CHANGELOG [6.8.1]
-fn _rv_declined(name): i64 {
-    _ew("error: internal: the riscv64 backend was asked for ", 51);
-    PRSTR(name);
-    _ew(", which it answers no to (src/backend/common/target.cyr)\n", 57);
-    _die(1);
-    return 0;
-}
-
-# ================================================================
 # Words
 # ================================================================
 # A byte: an `asm { }` block's raw code (padded to four by the block, `_BACKEND_WORD_CODE`).
 fn EB(S, b): i64 {
     var cp = load64(S + 0x18C108);
     if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
-    if (cp <= _rv_uw_at) { _rv_uw_back(cp); }
     store8(_codebuf_base + cp, b & 0xFF);
     store64(S + 0x18C108, cp + 1);
     return 0;
@@ -898,8 +791,13 @@ fn _SYSX_USE(n): i64 { return 0; }
 fn _SYSX_ACTUALLY(n): i64 { return 0; }
 
 # ================================================================
-# What this backend has no use for: it answers, and writes nothing
+# What this backend has no use for
 # ================================================================
+# Every emitter shared code can call is defined in this directory, or, for PE and Mach-O, in
+# backend/common/foreign_shims.cyr: where one is missing the compiler does not build. One with no use here writes
+# nothing, and tests/gates/platform/riscv64_identity.sh lists it with its reason: a `return 0` for another would drop an
+# instruction from a program that then runs. CHANGELOG [6.8.2]
+#
 # A float is a bit pattern in a0 between operations (`_BACKEND_F64_IN_FP` 0), so x86's moves to and from xmm0 are none.
 fn EMOVQ_X0_A(S): i64 { return 0; }
 fn EMOVQ_A_X0(S): i64 { return 0; }
@@ -916,6 +814,15 @@ fn EFREG_NREG(S): i64 { return 0; }
 fn EFREG_CALLEE_SAVED(S): i64 { return 0; }
 fn EFREG_VEC(S): i64 { return 0; }
 fn EFREG_SCAN(S, lo, hi, nslot): i64 { return 0 - 1; }
+# An emitter behind a question this backend answers no (`_BACKEND_REGALLOC`, `_BACKEND_JUMP_TABLE` ..): shared code does
+# not call it, and a call is a fault of the compiler. CHANGELOG [6.8.1]
+fn _rv_declined(name): i64 {
+    _ew("error: internal: the riscv64 backend was asked for ", 51);
+    PRSTR(name);
+    _ew(", which it answers no to (src/backend/common/target.cyr)\n", 57);
+    _die(1);
+    return 0;
+}
 fn EFREG_PATCH(S, lo, hi, nslot): i64 { return _rv_declined("EFREG_PATCH"); }
 fn EFREG_SAVES(S, k, base): i64 { return _rv_declined("EFREG_SAVES"); }
 fn EFREG_IS_STORE(S, at): i64 { return _rv_declined("EFREG_IS_STORE"); }

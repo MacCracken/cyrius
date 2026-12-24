@@ -102,7 +102,8 @@ EOF
 # refuse <compiler> <fixture> <needle> — rc 1, the needle on stderr, no output
 refuse() {
   rc=0; "$T/$1" < "$T/$2.cyr" > "$T/o" 2>"$T/e" || rc=$?
-  # its FIXUP names what is not written and stops: no image, and no reachability pass before every emitter is there
+  # for a port whose compiler names the emitters it has not written and stops there (drv_notyet, drivers.inc): no image,
+  # and no reachability pass. No backend of the tree does since 6.8.2
   if [ ! -s "$T/o" ] && drv_notyet "$1" "$T/e"; then drv_notyet_row "$1 $2"; return; fi
   if [ "$rc" -ne 1 ]; then _bad "$1 $2: rc $rc, expected 1 (a reachable undefined call must be refused)"; sed 's/^/      /' "$T/e" | grep -v '^      note\|routes n=' | head -3; return; fi
   if ! grep -q "$3" "$T/e"; then _bad "$1 $2: refused without naming it ('$3' missing)"; sed 's/^/      /' "$T/e" | head -3; return; fi
