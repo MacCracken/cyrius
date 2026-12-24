@@ -161,8 +161,11 @@ fn cmd_soak(iters): i64 {
                 var tn = str_data(tpath);
                 var tl = str_len(tpath);
                 var tmpbin = _cbt_tmpexe("soak_t");
-                if (compile(tn, tmpbin) == 0) {
-                    var ec = run_binary_timed(tmpbin, _run_timeout_ms(), 0);
+                _progress_open = 1;     # the `[N/M] ` header
+                var tcr = compile(tn, tmpbin);
+                _progress_open = 0;
+                if (tcr == 0) {
+                    var ec = _run_in_row(tmpbin);
                     sys_unlink(tmpbin);
                     if (ec != 0) {
                         _ow("FAIL: ");
@@ -246,7 +249,7 @@ fn cmd_soak(iters): i64 {
                 var scr = compile(snd, stmpbin);
                 _progress_open = 0;
                 if (scr == 0) {
-                    var sec = run_binary_timed(stmpbin, _run_timeout_ms(), 0);
+                    var sec = _run_in_row(stmpbin);
                     sys_unlink(stmpbin);
                     if (sec == 0) {
                         println("PASS");
@@ -320,7 +323,7 @@ fn cmd_smoke(): i64 {
                 var smr = compile(nd, tmpbin);
                 _progress_open = 0;
                 if (smr == 0) {
-                    var ec = run_binary_timed(tmpbin, _run_timeout_ms(), 0);
+                    var ec = _run_in_row(tmpbin);
                     sys_unlink(tmpbin);
                     if (ec == 0) {
                         println("PASS");

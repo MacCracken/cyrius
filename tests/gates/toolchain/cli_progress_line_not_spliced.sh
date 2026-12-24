@@ -111,6 +111,11 @@
 #   Q2. capture kept, relay call removed                -> RED: axis 12 (note lost)
 #   Real tree -> GREEN.
 #
+# 6.8.2 — AND THE RUN. fuzz, smoke and soak marked the row open across compile() alone, so an error cbt names
+# about RUNNING the harness (no qemu for a cross target, a program that will not start) landed in the column.
+# Axis 13: a compiler that writes no program, so the harness compiles and does not start.
+# mutant: run_row_unmarked cbt/build.cyr _run_in_row "    _progress_open = 1;\n" => "" -> "axis13 fuzz"
+#
 # ⚠ qemu-aarch64 is an EMULATOR, not hardware; it is only used to run the aarch64 CLI's
 # --target=js arm, a CLI-side path. Axes 2-5 are native.
 set -u
@@ -409,11 +414,33 @@ elif ! grep -q '^note: 1 unreachable fns' "$D/a12.out"; then
   sed 's/^/    /' "$D/a12.out"; fail=1
 fi
 
+# ── axis 13 — an error about RUNNING the harness closes the row first (6.8.2) ──
+# The stand-in compiler writes itself, so soak's self-host check passes, and for a source that says NOSTART a file
+# no host can start.
+mkdir -p "$D/nshome/bin" "$D/ns/src" "$D/ns/tests/tcyr" "$D/ns/smoke"
+cat > "$D/nshome/bin/cycc" <<'STUB'
+#!/bin/sh
+case "$(cat)" in *NOSTART*) echo "no program" ;; *) cat "$0" ;; esac
+STUB
+chmod +x "$D/nshome/bin/cycc"
+echo '# a compiler' > "$D/ns/src/main.cyr"
+for f in h.fcyr smoke/probe.smcyr tests/tcyr/t.tcyr; do echo '# NOSTART' > "$D/ns/$f"; done
+for v in "fuzz h.fcyr" smoke "soak 1"; do
+  case $v in fuzz*) nd='h\.fcyr' ;; smoke) nd='probe\.smcyr' ;; *) nd='^\[1/1\]' ;; esac
+  # shellcheck disable=SC2086 # the verb and its operand
+  ( cd "$D/ns" || exit 1; CYRIUS_RESOLVED=1 CYRIUS_HOME="$D/nshome" "$D/cli" $v >"$D/a13.out" 2>&1 ) || true
+  check_unspliced_pad "axis13 $v" "$D/a13.out" "$nd" || fail=1
+  if ! grep -q '^error: could not start ' "$D/a13.out"; then
+    echo "FAIL axis13 $v: the program that will not start is not named on a line of its own"
+    sed 's/^/    /' "$D/a13.out"; fail=1
+  fi
+done
+
 if [ "$fail" -ne 0 ]; then
   echo "FAIL cli_progress_line_not_spliced"
   exit 1
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: cli_progress_line_not_spliced — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS cli_progress_line_not_spliced: 7 named-failure paths (build x4, fuzz, smoke, fail-closed tmpdir) + the fuzz compiler's notes, none spliced into an open header; $pad_with_compile of $pad_total padded headers mark the line open, $tdclose of $tdexits _cbt_tmpdir exits close it; native + js + fuzz results still land ON the header line"
+echo "PASS cli_progress_line_not_spliced: 7 named-failure paths (build x4, fuzz, smoke, fail-closed tmpdir), 3 about the run (fuzz, smoke, soak) + the fuzz compiler's notes, none spliced into an open header; $pad_with_compile of $pad_total padded headers mark the line open, $tdclose of $tdexits _cbt_tmpdir exits close it; native + js + fuzz results still land ON the header line"
 exit 0

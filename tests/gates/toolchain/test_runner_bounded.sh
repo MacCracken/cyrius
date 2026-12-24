@@ -398,7 +398,11 @@ check "cmd_run does not deadline its child" 0 "$(calls_in cmd_run run_binary_tim
 # the row is about. The argument-less `run_binary` wrapper had no caller left and was
 # removed in 6.7.20.
 check "cmd_run does still run one (run_binary_args)" 1 "$(calls_in cmd_run run_binary_args)"
-for f in cmd_test _fuzz_run_one _bench_run_one; do
+# 6.8.2: fuzz runs its harness through `_run_in_row` (cbt/build.cyr), which is run_binary_timed at the batch deadline.
+check "_run_in_row passes the batch deadline" 1 \
+    "$(awk '/^fn _run_in_row\(/,/^}/' "$ROOT/cbt/build.cyr" | grep -c 'run_binary_timed(path, _run_timeout_ms(), 0)' || true)"
+check "_fuzz_run_one deadlines its child" 1 "$(calls_in _fuzz_run_one _run_in_row)"
+for f in cmd_test _bench_run_one; do
     check "$f deadlines its child" 1 "$(calls_in "$f" run_binary_timed)"
 done
 

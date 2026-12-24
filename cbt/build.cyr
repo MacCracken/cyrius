@@ -2720,6 +2720,15 @@ fn _run_wait_timed(pid, timeout_ms): i64 {
     #endif
 }
 
+# A harness run under a row that is still open (`  <path>      `, the verdict to come): an error cbt names about
+# the run closes that line first, as compile()'s do (`_progress_open`). CHANGELOG [6.8.2]
+fn _run_in_row(path): i64 {
+    _progress_open = 1;
+    var ec = run_binary_timed(path, _run_timeout_ms(), 0);
+    _progress_open = 0;
+    return ec;
+}
+
 # v6.6.5 — run a just-built program with its OWN arguments forwarded (go-run style).
 # `cyrius run prog.cyr a b c` used to hand the program an argv of length 1.
 fn run_binary_args(path, args): i64 {

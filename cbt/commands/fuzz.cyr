@@ -41,7 +41,7 @@ fn _fuzz_run_one(path, passcnt_ptr, failcnt_ptr, found_ptr): i64 {
     _progress_open = 0;
     if (fr == 0) {
         if (_poison_ab == 1) { return _fuzz_ab_finish(path, tmpbin, errf, passcnt_ptr, failcnt_ptr); }
-        var ec = run_binary_timed(tmpbin, _run_timeout_ms(), 0);
+        var ec = _run_in_row(tmpbin);
         sys_unlink(tmpbin);
         if (ec == 0) {
             println("PASS");
@@ -71,7 +71,7 @@ var _fuzz_leg_len = 0;
 var _fuzz_leg_err = 0;
 fn _fuzz_leg(bin): i64 {
     _run_capture = 1;
-    var ec = run_binary_timed(bin, _run_timeout_ms(), 0);
+    var ec = _run_in_row(bin);
     _run_capture = 0;
     sys_unlink(bin);
     _fuzz_leg_buf = _run_cap_buf;
