@@ -29,6 +29,8 @@
 #      leaf a round adds (it listed the other targets one by one)
 #   h  no cycc_riscv64 beside the CLI: a refusal that names the target and the file, rc 1, no sidecar. The answer never
 #      depends on which compilers a box has, as with cycc_aarch64 (the same row, for it)
+#   i  the warning is said for each bundle of `--all`, and is true of one that needs no leaf (it has no sidecar) and
+#      under `--check`, which writes nothing: it said "the sidecar is written"
 #
 # MUTATION (programs/dev/mutate.cyr runs these): agnos, or riscv64, not a target; a declarer in the unit that failed
 # there taken as the owner; an agnos-only or a riscv64-only failure refusing; any one-target failure only warning; the
@@ -40,6 +42,8 @@
 # mutant: riscv64_refuses cbt/commands/distlib/targets.cyr _distlib_tgt_required "t == 5 || t == 6" => "t == 5" -> "axis f: a riscv64-ONLY non-symbol failure refused"
 # mutant: all_warn cbt/commands/distlib/targets.cyr _distlib_tgt_required "return 1;" => "return 0;" -> "axis d: a Windows-only non-symbol failure exited 0"
 # mutant: said_every_round cbt/commands/distlib/targets.cyr _distlib_target_collect "_dl_opt_warned = _dl_opt_warned | (1 << t);" => "" -> "axis g: x86_64-agnos is warned of"
+# mutant: said_once_for_all_bundles cbt/commands/distlib/unit.cyr _distlib_verify_leaves "_dl_opt_warned = 0;" => "" -> "axis i: --all"
+# mutant: sidecar_claimed cbt/commands/distlib/targets.cyr _distlib_target_collect "not required: a leaf" => "not required: the sidecar is written, and a leaf" -> "axis i: the warning says"
 # mutant: one_said_for_both cbt/commands/distlib/targets.cyr _distlib_target_collect "(_dl_opt_warned & (1 << t)) == 0" => "_dl_opt_warned == 0" -> "axis g: riscv64-linux is warned of"
 # mutant: skipped_counted cbt/commands/distlib/verify.cyr _distlib_report_unowned "_distlib_tgt_all(_dl_vskip)" => "_distlib_tgt_all(0)" -> "axis g: the name nothing defines"
 # mutant: trace_counts_skipped cbt/commands/distlib/targets.cyr _distlib_verify_trace "_distlib_tgt_all(_dl_opt_skip)" => "_distlib_tgt_all(0)" -> "axis g: -v does not say"
@@ -155,7 +159,7 @@ rc=0; OG=$(run_distlib "$GG") || rc=$?
 [ "$(leaves "$GG")" = "string " ] || fail "axis g: the sidecar is [$(leaves "$GG")], not [string ] (a leaf recorded, so the verify had a second round)"
 for t in x86_64-agnos riscv64-linux; do
     n=$(echo "$OG" | grep -c "^warn: distlib: .*does not compile for $t " || true)
-    [ "$n" = 1 ] || fail "axis g: $t is warned of $n times, not once a run: $(echo "$OG" | grep '^warn' | cut -c1-120)"
+    [ "$n" = 1 ] || fail "axis g: $t is warned of $n times, not once a bundle: $(echo "$OG" | grep '^warn' | cut -c1-120)"
 done
 echo "$OG" | grep -qx '  zz_hook_of_the_consumer (every target)' || fail "axis g: the name nothing defines is not undefined on 'every target': $(echo "$OG" | grep zz_hook)"
 rc=0; OV=$(run_distlib "$GG" -v) || rc=$?
@@ -173,5 +177,25 @@ for x in $STAGE_CROSS; do
         || fail "axis h: the refusal does not name $x-linux and cycc_$x: $(echo "$OH" | grep -i error | sed -n 1,3p)"
 done
 
-echo "PASS: distlib_sidecar_agnos_target (agnos and riscv64 Linux are verify targets; an in-unit declarer that failed is not the owner; a hard failure on one of those two alone is one warning a run, on any other a refusal; a missing compiler refuses by name)"
+# ── axis i ───────────────────────────────────────────────────────────────────────────
+P=$(mkproj i '#ifdef CYRIUS_ARCH_RISCV64
+include "lib/no_such_leaf_rv_zz.cyr"
+#endif
+fn agp_i(x): i64 { return x + 1; }')
+sed 's/agp_i/agp_p1/' "$P/src/lib.cyr" > "$P/src/p1.cyr"
+printf '\n[lib.p1]\nmodules = ["src/p1.cyr"]\n' >> "$P/cyrius.cyml"
+rc=0; OI=$(run_distlib "$P" --all) || rc=$?
+[ "$rc" -eq 0 ] || fail "axis i: distlib --all exited $rc: $(echo "$OI" | grep -i error | sed -n 1,3p)"
+for b in agp agp-p1; do
+    n=$(echo "$OI" | grep -c "^warn: distlib: dist/$b\.cyr: .*does not compile for riscv64-linux " || true)
+    [ "$n" = 1 ] || fail "axis i: --all warns of dist/$b.cyr $n times, not once: $(echo "$OI" | grep '^warn' | cut -c1-120)"
+done
+[ -f "$P/dist/agp.cyr" ] && [ ! -e "$P/dist/agp.deps" ] || fail "axis i premise: dist/agp.cyr is a bundle with no sidecar, for it needs no leaf: $(ls "$P/dist" | tr '\n' ' ')"
+rc=0; OK=$(run_distlib "$P" --check) || rc=$?
+[ "$rc" -eq 0 ] && echo "$OK" | grep -q '^warn: distlib: dist/agp\.cyr: .*does not compile for riscv64-linux ' \
+    || fail "axis i: --check exited $rc, or does not warn: $(echo "$OK" | sed -n 1,4p)"
+bad=$(printf '%s\n%s\n' "$OI" "$OK" | grep '^warn: distlib: .*sidecar is written' | sed -n 1p || true)
+[ -z "$bad" ] || fail "axis i: the warning says that a sidecar is written, and dist/ has none: $bad"
+
+echo "PASS: distlib_sidecar_agnos_target (agnos and riscv64 Linux are verify targets; an in-unit declarer that failed is not the owner; a hard failure on one of those two alone is one warning a bundle, on any other a refusal; a missing compiler refuses by name)"
 exit 0

@@ -200,7 +200,7 @@ fn _distlib_target_collect(out_path, t, pid, verr, names, masks, quiet): i64 {
     var got = vec_new();
     if (ebuf != 0 && elen > 0) { _distlib_collect_undefined(ebuf, elen, got); }
     if (vec_len(got) == 0 && crc != 0 && _distlib_tgt_required(t) == 0 && quiet == 0) {
-        # 6.6.18 (D3): checked, not required — see _DL_TGT_N. Named once per run.
+        # 6.6.18 (D3): checked, not required — see _DL_TGT_N. Named once per bundle.
         _dl_opt_skip = _dl_opt_skip | (1 << t);
         if ((_dl_opt_warned & (1 << t)) == 0 && _quiet == 0) {
             _dl_opt_warned = _dl_opt_warned | (1 << t);
@@ -210,7 +210,7 @@ fn _distlib_target_collect(out_path, t, pid, verr, names, masks, quiet): i64 {
             str_builder_add_cstr(asb, _distlib_shown_bundle(out_path));
             str_builder_add_cstr(asb, ": the bundle with its leaves does not compile for ");
             str_builder_add_cstr(asb, _distlib_tgt_name(t));
-            str_builder_add_cstr(asb, " (above), and no symbol is missing — that target is checked, not required: the sidecar is written, and a leaf that only it needs may be missing from it\n");
+            str_builder_add_cstr(asb, " (above), and no symbol is missing — that target is checked, not required: a leaf that only it needs may be missing from the sidecar\n");
             var am = str_data(str_builder_build(asb));
             sys_write(STDERR_FD, am, strlen(am));
         }

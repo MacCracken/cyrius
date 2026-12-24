@@ -7902,8 +7902,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > and Linux CI). Only an x86-64 Linux CLI has a compiler per target (`cycc` by environment, plus
 > `cycc_aarch64` and `cycc_riscv64`; a missing one is a refusal that names it), so on any other host
 > `distlib` refuses by name instead of publishing a host-shaped sidecar. agnos and riscv64 are checked, not required:
-> a bundle that does not compile there for a reason other than an undefined name is one warning a run, and the
-> sidecar is written; on any other target it is a refusal. A verify that does not converge in 6 rounds is a refusal,
+> a bundle that does not compile there for a reason other than an undefined name is one warning a bundle, and
+> `distlib` goes on; on any other target it is a refusal. A verify that does not converge in 6 rounds is a refusal,
 > not a "compile-verified" sidecar. `-v` prints each leaf a round adds and why.
 >
 > ⚠ **`cyrius test` / `tests` grade the assert summary, not the exit code alone** (v6.6.11).
