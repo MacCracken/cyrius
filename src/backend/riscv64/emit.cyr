@@ -481,6 +481,18 @@ fn EFLSTORE_W(S, idx, width): i64 { return _rv_store(S, _rv_swidth(width), 10, 8
 fn EFLADDR(S, lli): i64 { return _rv_add(S, 10, 8, _rv_slot(lli)); }
 fn EFLADDR_X1(S, lli): i64 { return _rv_add(S, 11, 8, _rv_slot(lli)); }
 fn ELOAD_LOCAL_ADDR(S, adisp): i64 { return _rv_add(S, 10, 8, adisp); }   # by its distance from s0
+# A pair that a fn returns in a0 and a1 (a struct of 9 to 16 bytes, a `Str`, a `dyn`) from slot `idx`, its low word
+# there and its high one at +8, and into it. The high word goes to a2 as well: `var a, b = f();` and `rethi()` read a
+# second value there (EMOVRA_RDX). CHANGELOG [6.8.2]
+fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
+    _rv_ld(S, 10, 8, _rv_slot(idx));
+    _rv_ld(S, 11, 8, _rv_slot(idx) + 8);
+    return _rv_mv(S, 12, 11);
+}
+fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 {
+    _rv_sd(S, 10, 8, _rv_slot(idx));
+    return _rv_sd(S, 11, 8, _rv_slot(idx) + 8);
+}
 
 # ================================================================
 # Frames
@@ -540,6 +552,30 @@ fn ETLFRAME_OPEN(S): i64 { EFNPRO(S); return ESUBRSP(S); }
 fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
     EPATCHFRAME(S, patch, (nslots * 8 + 15) & (0 - 16));
     return _rv_leave(S);
+}
+# A larger struct is returned through the caller's pointer, kept at `stash_disp` from s0: `aligned` bytes, a multiple of
+# 8, copied from `src_disp` to where it points. The pointer is the call's value, so it stays in a0. Up to eight words go
+# one after the other, more in a loop: a1 and a2 the two places, a3 the source's end. CHANGELOG [6.8.2]
+fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
+    _rv_ld(S, 10, 8, stash_disp);
+    if (aligned <= 64) {
+        var i = 0;
+        while (i < aligned) {
+            _rv_ld(S, 6, 8, src_disp + i);
+            _rv_sd(S, 6, 10, i);
+            i = i + 8;
+        }
+        return 0;
+    }
+    _rv_add(S, 11, 8, src_disp);
+    _rv_mv(S, 12, 10);
+    _rv_add(S, 13, 11, aligned);
+    EW(S, 0x0005B303);   # ld t1, 0(a1)
+    EW(S, 0x00663023);   # sd t1, 0(a2)
+    EW(S, 0x00858593);   # addi a1, a1, 8
+    EW(S, 0x00860613);   # addi a2, a2, 8
+    EW(S, 0xFED598E3);   # bne a1, a3, -16
+    return 0;
 }
 # What a fn returns, kept over its `defer` blocks, which are ordinary code: a0 and a1, and the second and third value of
 # a multi-value return, a2 and a3. No value comes back in a float register yet (`_BACKEND_F64_IN_FP` 0): one that does
@@ -789,10 +825,6 @@ fn EDROPI64(S): i64 { return _rv_declined("EDROPI64"); }
 # ================================================================
 # Not written yet, each stopping the compile by name (`_rv_unwritten`)
 # ================================================================
-# Struct pairs.
-fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_STRUCT_INT_PAIR"); }
-fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_STRUCT_INT_PAIR"); }
-fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 { return _rv_unwritten(S, "ESTRUCT_BYVAL_COPY"); }
 # u128.
 fn EW128_ACCI(S, op): i64 { return _rv_unwritten(S, "EW128_ACCI"); }
 fn EW128_ACCM(S, op): i64 { return _rv_unwritten(S, "EW128_ACCM"); }

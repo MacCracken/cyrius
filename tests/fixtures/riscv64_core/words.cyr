@@ -158,6 +158,19 @@ fn words(): i64 {
     EFLADDR_X1(S, 8999); r("EFLADDR_X1 slot 8999"); ELOAD_LOCAL_ADDR(S, 0 - 2048); r("ELOAD_LOCAL_ADDR -2048");
     ELOAD_LOCAL_ADDR(S, 0 - 2056); r("ELOAD_LOCAL_ADDR -2056");
 
+    EFLLOAD_STRUCT_INT_PAIR(S, 1); r("EFLLOAD_STRUCT_INT_PAIR slot 1");
+    EFLLOAD_STRUCT_INT_PAIR(S, 255); r("EFLLOAD_STRUCT_INT_PAIR slot 255");
+    EFLLOAD_STRUCT_INT_PAIR(S, 256); r("EFLLOAD_STRUCT_INT_PAIR slot 256");
+    EFLLOAD_STRUCT_INT_PAIR(S, 257); r("EFLLOAD_STRUCT_INT_PAIR slot 257");
+    _cur_fn_ret_stash = 8; EFLLOAD_STRUCT_INT_PAIR(S, 1); r("EFLLOAD_STRUCT_INT_PAIR slot 1, a struct's pointer below it");
+    EFLSTORE_STRUCT_INT_PAIR(S, 1); r("EFLSTORE_STRUCT_INT_PAIR slot 1");
+    EFLSTORE_STRUCT_INT_PAIR(S, 256); r("EFLSTORE_STRUCT_INT_PAIR slot 256");
+    EFLSTORE_STRUCT_INT_PAIR(S, 257); r("EFLSTORE_STRUCT_INT_PAIR slot 257");
+    ESTRUCT_BYVAL_COPY(S, 0 - 16, 0 - 8, 8); r("ESTRUCT_BYVAL_COPY 8");
+    ESTRUCT_BYVAL_COPY(S, 0 - 72, 0 - 8, 64); r("ESTRUCT_BYVAL_COPY 64");
+    ESTRUCT_BYVAL_COPY(S, 0 - 80, 0 - 8, 72); r("ESTRUCT_BYVAL_COPY 72");
+    ESTRUCT_BYVAL_COPY(S, 0 - 2064, 0 - 8, 32); r("ESTRUCT_BYVAL_COPY 32, from -2064");
+    ESTRUCT_BYVAL_COPY(S, 0 - 65552, 0 - 8, 65544); r("ESTRUCT_BYVAL_COPY 65544");
     _rv_fload(S, 3, 11, 8, 0 - 2048); r("fld, -2048"); _rv_fload(S, 3, 11, 8, 0 - 2056); r("fld, -2056");
     _rv_fload(S, 2, 0, 2, 2047); r("flw, 2047"); _rv_fload(S, 2, 0, 2, 2048); r("flw, 2048");
     _rv_fstore(S, 3, 10, 8, 0 - 2048); r("fsd, -2048"); _rv_fstore(S, 3, 10, 8, 0 - 2056); r("fsd, -2056");

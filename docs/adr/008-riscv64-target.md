@@ -101,7 +101,7 @@ without asking, which the user can turn.
 
 ## Tests
 
-`tests/gates/platform/riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_integer.sh`, `riscv64_dead_code.sh`,
+`tests/gates/platform/riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_integer.sh`, `riscv64_values.sh`, `riscv64_dead_code.sh`,
 `riscv64_syscall_routes.sh`, `riscv64_peer_calls.sh`, `riscv64_asm_arms.sh` and `riscv64_selfhost_qemu.sh` (the compiler under
 qemu, on a CPU with RV64GC and nothing more too), which CI's `riscv64` job runs with the core and integer gates; the `rv64` rows of every gate that reads
 `tests/gates/drivers.inc`; `tests/gates/codegen/far_condition_every_target.sh`; on the board,

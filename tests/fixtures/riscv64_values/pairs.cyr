@@ -1,0 +1,150 @@
+# riscv64_values.sh: what comes back from a fn that returns more than one word: a pair in two registers (a struct of 9
+# to 16 bytes, a `Str`, a `dyn`, an `enum E: union`), read as itself, as two values and by `rethi()`, and a larger
+# struct copied through the caller's pointer, of 24 bytes to 65,544: every word of it, none past it, and the pointer
+# still the call's value. From slots near s0 and past what an instruction's offset holds, and over a `defer`. Prints
+# eight bytes a value; exits 42. CHANGELOG [6.8.2]
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+var buf: i64[4096];
+var used = 0;
+fn flush(): i64 { syscall(1, 1, &buf, used * 8); used = 0; return 0; }
+fn say(v): i64 {
+    buf[used] = v;
+    used = used + 1;
+    if (used == 4096) { flush(); }
+    return 0;
+}
+
+struct P { x: i64; y: i64; }
+struct N { a: i32; b: u16; c: i8; d: i64; }
+enum Got: union { Has(i64); Neither(); }
+trait Tell { fn tell(self): i64; }
+impl Tell for P { fn tell(self): i64 { return self.x * 3 + self.y; } }
+struct S24 { w: i64[3]; }
+struct S64 { w: i64[8]; }
+struct S72 { w: i64[9]; }
+struct Big { w: i64[8193]; }
+
+fn near(k): P {
+    var p: P;
+    p.x = k;
+    p.y = k * 7 - 1;
+    return p;
+}
+fn far_(k): P {
+    var pad: i64[700];
+    var p: P;
+    pad[0] = k;
+    pad[699] = k + 5;
+    p.x = pad[0] * 2;
+    p.y = pad[699];
+    return p;
+}
+fn over_defer(k): P {
+    defer { say(k + 900); far_(k); }
+    var p: P;
+    p.x = k + 1;
+    p.y = 0 - k;
+    return p;
+}
+fn narrow(k): N {
+    var n: N;
+    n.a = 0 - k;
+    n.b = 65535;
+    n.c = 0 - 3;
+    n.d = k << 40;
+    return n;
+}
+fn onward(k): P { return near(k + 1); }
+fn got(k): Got { if (k > 5) { return Has(k * 11); } return Neither(); }
+fn told(p: *P): dyn Tell { var d: dyn Tell = p; return d; }
+
+fn s24(k): S24 {
+    var s: S24;
+    for (var i = 0; i < 3; i = i + 1) { s.w[i] = k * 100 + i; }
+    return s;
+}
+fn s64(k): S64 {
+    var s: S64;
+    for (var i = 0; i < 8; i = i + 1) { s.w[i] = k * 100 + i; }
+    return s;
+}
+fn s72(k): S72 {
+    var pad: i64[300];
+    var s: S72;
+    pad[299] = k;
+    for (var i = 0; i < 9; i = i + 1) { s.w[i] = pad[299] * 100 + i; }
+    return s;
+}
+fn big(k): Big {
+    defer { say(k + 700); }
+    var s: Big;
+    for (var i = 0; i < 8193; i = i + 1) { s.w[i] = k * 100000 + i; }
+    return s;
+}
+fn big_onward(k): Big { return big(k + 1); }
+fn first(s: S72): i64 { return s.w[0] * 1000 + s.w[8]; }
+
+fn pairs(k): i64 {
+    var p: P = near(k); say(p.x); say(p.y);
+    p = far_(k); say(p.x); say(p.y);
+    p = over_defer(k); say(p.x); say(p.y);
+    p = onward(k); say(p.x); say(p.y);
+    var a, b = near(k + 20); say(a); say(b);
+    var c, d = far_(k + 20); say(c); say(d);
+    var e, f = over_defer(k + 20); say(e); say(f);
+    near(k);
+    var hi = rethi();
+    say(hi); say(near(k).x);
+    var n: N = narrow(k); say(n.a); say(n.b); say(n.c); say(n.d);
+    var g: Got = got(k);
+    match g { Has(v) => { say(v); } Neither() => { say(0 - 1); } }
+    var t: dyn Tell = told(&p);
+    say(t.tell());
+    var s = str_from("pairs");
+    say(str_len(s)); say(load8(str_data(s) + 1));
+    return 0;
+}
+# A fn that returns a large struct takes the place for it as its first argument and hands that back: a C caller's
+# contract, and what a call through an untyped address gets.
+fn by_hand(k): i64 {
+    var room: S72;
+    var more: S24;
+    var f = &s72;
+    var g = &s24;
+    say(callptr(f, &room, k) == &room); say(room.w[8]);
+    say(callptr(g, &more, k) == &more); say(more.w[2]);
+    return 0;
+}
+# The result between two words of the caller's own.
+fn copies(k): i64 {
+    var before = 111;
+    var a: S24 = s24(k);
+    var mid = 222;
+    var b: S64 = s64(k);
+    var after = 333;
+    var c: S72 = s72(k);
+    var last = 444;
+    for (var i = 0; i < 3; i = i + 1) { say(a.w[i]); }
+    for (var i = 0; i < 8; i = i + 1) { say(b.w[i]); }
+    for (var i = 0; i < 9; i = i + 1) { say(c.w[i]); }
+    say(before); say(mid); say(after); say(last);
+    a = s24(k + 1); b = s64(k + 1); c = s72(k + 1);
+    say(a.w[2]); say(b.w[7]); say(c.w[8]); say(before); say(mid); say(after); say(last);
+    say(first(s72(k + 2)));
+    return 0;
+}
+fn large(k): i64 {
+    var before = 555;
+    var b: Big = big_onward(k);
+    var after = 666;
+    var bad = 0;
+    for (var i = 0; i < 8193; i = i + 1) { if (b.w[i] != (k + 1) * 100000 + i) { bad = bad + 1; } }
+    say(bad); say(b.w[0]); say(b.w[8191]); say(b.w[8192]); say(before); say(after);
+    return 0;
+}
+alloc_init();
+for (var k = 0; k < 12; k = k + 1) { pairs(k); copies(k); by_hand(k); }
+large(3);
+flush();
+syscall(60, 42);
