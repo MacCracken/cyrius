@@ -617,11 +617,12 @@ fn _ws_answer(ws, opcode, payload, len): i64 {
 
 # Receive a WebSocket frame, returns payload pointer (caller must check opcode)
 # Sets opcode_out to the frame opcode and len_out to the payload length; ws_frame_fin says whether
-# the frame ends its message. Returns 0, with len_out 0 and the connection CLOSED, on EOF, a read
-# error, a short frame, a length above WS_RECV_MAX_PAYLOAD, a failed allocation, or a frame RFC 6455
-# forbids: a reserved bit, a masked frame (a server masks none), an opcode 3-7 or 0xB-0xF, a control
-# frame over 125 bytes or with FIN clear. A forbidden frame ends the connection as soon as its length
-# is read — its payload is never read — and gets no pong or close (_ws_frame_bad; 6.7.19's a11,
+# the frame ends its message. Returns 0, with len_out 0, the connection CLOSED and opcode_out not to
+# be read (a refused frame leaves it as it was; through 6.8.2 it held that frame's opcode), on EOF, a
+# read error, a short frame, a length above WS_RECV_MAX_PAYLOAD, a failed allocation, or a frame RFC
+# 6455 forbids: a reserved bit, a masked frame (a server masks none), an opcode 3-7 or 0xB-0xF, a
+# control frame over 125 bytes or with FIN clear. A forbidden frame ends the connection as soon as its
+# length is read — its payload is never read — and gets no pong or close (_ws_frame_bad; 6.7.19's a11,
 # 6.8.3's a2). CHANGELOG [6.7.19], [6.8.3]
 #
 # A PING is answered with a PONG echoing its payload, and a CLOSE with an empty CLOSE.

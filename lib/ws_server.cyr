@@ -279,7 +279,8 @@ fn _wss_recv_payload(fd, h, buf, len): i64 {
 
 # Read a single frame from cfd into payload_buf (up to max bytes).
 # Unmasks the payload in place (server reads MASKED client frames).
-# Writes the opcode to *opcode_out; ws_server_frame_fin says whether the frame ends its message.
+# Writes the opcode to *opcode_out; ws_server_frame_fin says whether the frame ends its message. After
+# -1 *opcode_out is not to be read: a refused frame leaves it as it was.
 # Returns the payload length, or 0 - 1 on socket error / close, a frame over `max` or WS_MAX_PAYLOAD,
 # or one RFC 6455 forbids: a reserved bit, no mask, an opcode 3-7 or 0xB-0xF, a control frame over 125
 # bytes or with FIN clear (_wss_recv_header; 6.7.19, 6.8.3). After -1 the stream is mid-frame: the

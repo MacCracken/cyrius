@@ -4,8 +4,8 @@
 #
 # H1 to H8 each take one thing the client asks of the server's answer away (H8: of its own path and host); H9 the
 # server's reading of Connection. F1 to F4 are the one frame rule, both readers' (_ws_frame_bad),
-# F5 and F6 the FIN bit each reader keeps. M1 to M7 are the joining of a message's parts: where one may begin, how
-# much one may hold, and the block they are gathered in.
+# F5 and F6 the FIN bit each reader keeps, F7 and F8 that a refused frame leaves opcode_out as it was. M1 to M7 are
+# the joining of a message's parts: where one may begin, how much one may hold, and the block they are gathered in.
 # ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 H1 lib/ws.cyr _ws_handshake_proven "if (proof || vl != 28 || memeq(v, accept, 28) != 1) { return false; }" => "if (proof) { return false; }" -> crossos/ws_client_accept_checked.tcyr "the accept value of another key"
@@ -23,6 +23,8 @@ F3 lib/ws.cyr _ws_frame_bad " || (op > WS_OP_BINARY && op < WS_OP_CLOSE)" => "" 
 F4 lib/ws.cyr _ws_frame_bad "op > WS_OP_PONG || " => "" -> crossos/ws_control_frame_limit.tcyr "ws_server_recv_frame: -1 (it returned the length)"
 F5 lib/ws.cyr _ws_recv_header "store64(ws + 24, b[0] >> 7);" => "store64(ws + 24, 1);" -> crossos/ws_control_frame_limit.tcyr "... ws_frame_fin is 0: more of its message follows"
 F6 lib/ws_server.cyr _wss_recv_header "store64(ws + 16, hs[0] >> 7);" => "store64(ws + 16, 1);" -> crossos/ws_control_frame_limit.tcyr "... ws_server_frame_fin is 0: more of its message follows"
+F7 lib/ws.cyr ws_recv_frame "if (_ws_recv_header(ws, &h) != 0) { return" => "if (_ws_recv_header(ws, &h) != 0) { store64(opcode_out, 0); return" -> crossos/ws_control_frame_limit.tcyr "client: ... opcode_out is as it was (it held the refused frame's opcode)"
+F8 lib/ws_server.cyr ws_server_recv_frame "if (_wss_recv_header(ws, max, &h) != 0) { return" => "if (_wss_recv_header(ws, max, &h) != 0) { store64(opcode_out, 0); return" -> crossos/ws_control_frame_limit.tcyr "ws_server_recv_frame: ... opcode_out is as it was"
 M1 lib/ws.cyr ws_recv "        if (op != WS_OP_CONTINUATION && begun == 1) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "client: a new TEXT inside a message: 0"
 M2 lib/ws_server.cyr ws_server_recv "        if (op != WS_OP_CONTINUATION && begun == 1) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "server: a new TEXT inside a message: 0"
 M3 lib/ws.cyr ws_recv "        if (op == WS_OP_CONTINUATION && begun == 0) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "client: a CONTINUATION with no message begun: 0"

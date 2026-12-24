@@ -40,7 +40,9 @@
 # 6.8.3 (a2): the same readers, the same way, on the other frames RFC 6455 forbids: a reserved bit
 # (§5.2, no extension is ever agreed), a reserved opcode (3-7, 0xB-0xF), a masked frame to the client
 # and an unmasked one to the server (§5.1). All of them were read: the client unmasked a masked
-# frame, ws_server_recv drained an opcode 3-7 and dropped a 0xB. Mutants: tests/data/mutants/ws.txt.
+# frame, ws_server_recv drained an opcode 3-7 and dropped a 0xB. A refused frame leaves opcode_out as
+# it was in both frame readers: ws_recv_frame stored the opcode before it looked at the length.
+# Mutants: tests/data/mutants/ws.txt.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -378,9 +380,11 @@ fn _cf_bad_client(lfd, b0, form, n, p, masked): i64 {
     sock_shutdown(sfd, 1);                       # its stream ends there: a reader that goes on fails at once
     var op[8];
     var ln[8];
+    store64(&op, 77);
     store64(&ln, 99);
     assert_eq(ws_recv_frame(cws, &op, &ln), 0, "client: ws_recv_frame returns 0 (it returned the frame)");
     assert_eq(load64(&ln), 0, "client: ... len_out 0");
+    assert_eq(load64(&op), 77, "client: ... opcode_out is as it was (it held the refused frame's opcode)");
     assert_eq(ws_state(cws), WS_CLOSED, "client: ... the connection is CLOSED (it stayed OPEN)");
     assert_eq(ws_recv_frame(cws, &op, &ln), 0, "client: ... the next call returns 0 too (the TEXT is not read)");
     var left = _cf_left(cfd, n, p, masked);
@@ -403,7 +407,9 @@ fn _cf_bad_srv_frame(lfd, b0, form, n, p, masked): i64 {
     sock_shutdown(cfd, 1);
     var buf = alloc(512);
     var op[8];
+    store64(&op, 77);
     assert_eq(ws_server_recv_frame(sws, buf, 512, &op), 0 - 1, "ws_server_recv_frame: -1 (it returned the length)");
+    assert_eq(load64(&op), 77, "ws_server_recv_frame: ... opcode_out is as it was");
     assert_eq(_cf_left(sfd, n, p, masked), 1, "ws_server_recv_frame: ... none of the mask or payload was read");
     sock_close(sfd);
     sock_close(cfd);
