@@ -32,7 +32,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
   refused.
 - **riscv64:** a NaN's bits and the order of a dot's sums are x86_64's (a10) · `distlib` checks a bundle for riscv64 and does not require it,
   and the Windows, macOS and aarch64 Linux CLIs refuse `--riscv64` by name (a11).
-- **aarch64:** a 16-byte vector lives in v16 – v31 (a12); two measured loops are slower for it, see *Changed*.
+- **aarch64:** a 16-byte vector lives in v16 – v31 (a12); two measured loops give back a little of their gain for it, see *Changed*.
 - **Command line:** `[deps]` includes go before a cx build as before any other, so a project that lists `tls`, `sigil` or `sandhi` is refused by name
   for cx (`--no-deps` builds it as before) · `install.sh` says that the dlopen helper is not there; no C file joins the archives (a15).
 - **Library:** `grp_setgroups` is a new public fn (a1).
@@ -178,9 +178,22 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 - **aarch64 keeps a 16-byte vector, and each half of a 32-byte one, in a register** from its first write to its last read (a12), as x86 has since
   6.8.0; an `f64` local keeps its register across a vector operation too. The values are the same bits. `CYRIUS_REGALLOC_PICKER_CAP=0` turns it
   off.
-  @@NEON_TABLE@@
-  ⚠ Two measured loops are slower: `f64` locals passed to a call beside vector work, 6 % on the Raspberry Pi 4, and twelve vectors in one
-  loop, 1 % on the M5 Pro.
+
+  Milliseconds, medians of 21 interleaved runs, each version's compiler and library, the same results from both:
+
+  | | Raspberry Pi 4, 6.8.1 | 6.8.2 | M5 Pro, 6.8.1 | 6.8.2 |
+  |---|--:|--:|--:|--:|
+  | `f32v4` matrix product by columns | 516 | 179 | 38.0 | 17.8 |
+  | the same product on `f32` scalars | 269 | 269 | 29.9 | 29.3 |
+  | four products in a chain | 1,355 | 218 | 342 | 58.0 |
+  | an accumulator whose lane is read | 680 | 206 | 170 | 44.1 |
+  | `f64v4` sums and products | 1,113 | 124 | 183 | 26.8 |
+  | twelve vectors in one loop | 2,554 | 272 | 391 | 62.1 |
+  | `i32v4` kernels | 158 | 148 | 44.3 | 33.0 |
+  | `f64` locals passed to a call beside vectors | 421 | 277 | 76.7 | 74.2 |
+
+  The vector product was slower than the scalar one and is now faster. The registers cost two of these loops a little of what the single
+  instructions had gained: the last row 6 % on the Pi, the twelve vectors 1 % on the M5 Pro.
 - **The compiler replays its hottest accessors instead of calling them**: 47 small fns of `src/` (the token reads, the state cells, the per-local
   flags) carry `#inline`. A self-compile runs 5,200 M instructions where it ran 6,088 M, `cyrius` itself compiles in 13.2 % fewer, and a
   self-compile on the Raspberry Pi 4 takes 6.2 % less time. The compiler is 6.0 % larger for it, its native aarch64 build 12.5 %. No program compiles
