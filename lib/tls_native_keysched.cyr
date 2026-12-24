@@ -294,14 +294,15 @@ fn _tn_ks_unmade(made, n, hash_len, rc): i64 {
 
 # Advance to the Handshake Secret. `dhe` is the (EC)DHE shared sec
 # (e.g. 32 bytes from X25519); `transcript` is the running transcript
-# state containing ClientHello + ServerHello. Derives:
+# state containing ClientHello + ServerHello, on the schedule's own hash. Derives:
 #   - handshake_secret
 #   - client_handshake_traffic_secret  ("c hs traffic")
 #   - server_handshake_traffic_secret  ("s hs traffic")
 # All three or none: after an error the schedule is as it was, in the Early phase with no handshake secret to
-# read, and the call may be made again. A negative dhe_len is
-# TLS_ERR_INVALID_PARAM. (It derived all three from memory nothing had written, with TLS_OK; and a refused block
-# left the secrets made before it readable.) CHANGELOG [6.8.3]
+# read, and the call may be made again. A negative dhe_len, or a transcript on the other hash, is
+# TLS_ERR_INVALID_PARAM. (A negative dhe_len derived all three from memory nothing had written, with TLS_OK; a
+# SHA-384 transcript wrote 48 bytes into a SHA-256 schedule's 32; a refused block left the secrets made before it
+# readable.) CHANGELOG [6.8.3]
 fn tls_native_keysched_derive_handshake(ks, dhe, dhe_len, transcript): i64 {
     # The "derived" bridge secret is a `secret var`, zeroised on every return (it was a
     # _tn_ks_alloc abandoned un-wiped). CHANGELOG [6.7.18]
@@ -313,6 +314,7 @@ fn tls_native_keysched_derive_handshake(ks, dhe, dhe_len, transcript): i64 {
     var hash_len = load64(ks + 8);
     var phase = load64(ks + 16);
     if (phase != TLS_KSP_EARLY) { return TLS_ERR_PROTOCOL; }
+    if (load64(transcript) != hash_algo) { return TLS_ERR_INVALID_PARAM; }
     var early = load64(ks + 24);
 
     # Derive-Secret(early, "derived", "") — the empty-transcript
@@ -345,7 +347,8 @@ fn tls_native_keysched_derive_handshake(ks, dhe, dhe_len, transcript): i64 {
 }
 
 # Advance to the Master Secret. `transcript` must contain everything
-# through server Finished (for app/exporter). resumption_master is
+# through server Finished (for app/exporter), on the schedule's own hash
+# (else TLS_ERR_INVALID_PARAM). resumption_master is
 # derived over the same `transcript`, as it stands at the call — RFC
 # 8446 § 7.1 takes it through client Finished, so it is not a resumption
 # secret a peer would agree on; the native stack resumes nothing
@@ -367,6 +370,7 @@ fn tls_native_keysched_derive_master(ks, transcript): i64 {
     var hash_len = load64(ks + 8);
     var phase = load64(ks + 16);
     if (phase != TLS_KSP_HANDSHAKE) { return TLS_ERR_PROTOCOL; }
+    if (load64(transcript) != hash_algo) { return TLS_ERR_INVALID_PARAM; }
     var hs = load64(ks + 32);
 
     # Derive-Secret(hs, "derived", "") bridge.

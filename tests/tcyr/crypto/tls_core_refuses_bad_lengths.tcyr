@@ -7,6 +7,7 @@
 #     tls_native_keysched_derive_handshake(ks, dhe, -1, ts) TLS_OK with three secrets derived from a block nothing
 #     had written: hkdf_extract's -1 was dropped.
 #   - a schedule whose allocator refused a block kept the secrets made before it readable.
+#   - a transcript on the other hash wrote 48 bytes into a 32-byte secret.
 # MUTANTS: tests/data/mutants/tls_core.txt.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -186,14 +187,20 @@ fn t_refused(algo, hlen, master): i64 {
 }
 
 # The two later phases on one hash: refused arguments, then every refused block.
-fn t_phases(algo, hlen): i64 {
+fn t_phases(algo, hlen, other): i64 {
     var ts = _cl_transcript(algo);
+    var tx = _cl_transcript(other);
     var ks = tls_native_keysched_new(algo);
     assert_eq(tls_native_keysched_derive_handshake(ks, K_DHE, 0 - 1, ts), TLS_ERR_INVALID_PARAM,
       "derive_handshake, a negative dhe_len: TLS_ERR_INVALID_PARAM");
     assert_eq(tls_native_keysched_phase(ks), TLS_KSP_EARLY, "  the schedule is still in its Early phase");
     assert_eq(_cl_phase_none(ks, 0), 1, "  with no handshake secret to read");
+    assert_eq(_cl_step(ks, tx, 0), TLS_ERR_INVALID_PARAM,
+      "derive_handshake, a transcript on the other hash: TLS_ERR_INVALID_PARAM");
     assert_eq(_cl_step(ks, ts, 0), TLS_OK, "the right ones derive");
+    assert_eq(_cl_step(ks, tx, 1), TLS_ERR_INVALID_PARAM,
+      "derive_master, a transcript on the other hash: TLS_ERR_INVALID_PARAM");
+    assert_eq(_cl_phase_none(ks, 1), 1, "  with no application secret to read");
     assert_eq(_cl_step(ks, ts, 1), TLS_OK, "the right one derives");
     t_refused(algo, hlen, 0);
     t_refused(algo, hlen, 1);
@@ -201,8 +208,8 @@ fn t_phases(algo, hlen): i64 {
 }
 
 test_group("the Handshake and Master phases: SHA-256");
-t_phases(TLS_HASH_SHA256, 32);
+t_phases(TLS_HASH_SHA256, 32, TLS_HASH_SHA384);
 test_group("the Handshake and Master phases: SHA-384");
-t_phases(TLS_HASH_SHA384, 48);
+t_phases(TLS_HASH_SHA384, 48, TLS_HASH_SHA256);
 
 var r = assert_summary();
