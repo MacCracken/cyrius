@@ -209,8 +209,8 @@ if ( cd "$ROOT" && "$CC" < src/main_cx.cyr > "$WORK/cc_cx" 2> /dev/null && "$CC"
 else abad "axis 8: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 AT_QEMU=0; command -v qemu-aarch64 > /dev/null 2>&1 && AT_QEMU=1
 AT_WINE=0; command -v wine > /dev/null 2>&1 && AT_WINE=1
-[ "$AT_QEMU" = 1 ] || echo "  SKIP: axis 8's aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"
-[ "$AT_WINE" = 1 ] || echo "  SKIP: axis 8's PE RUNS (wine not installed; the compiles still run)"
+[ "$AT_QEMU" = 1 ] || { echo "  SKIP: axis 8's aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+[ "$AT_WINE" = 1 ] || { echo "  SKIP: axis 8's PE RUNS (wine not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 at_comp() {   # <leg> <src> <out>: PRC = the compiler's rc (compiled from $ROOT, where `include` resolves)
     PRC=0
     case "$1" in
@@ -400,4 +400,5 @@ done
 [ "$CBN" -ge 4 ] || abad "axis 9 floor: $CBN legs ran (floor 4)"
 [ "$AFAIL" -eq 0 ] || fail "axis 9: $AFAIL check(s) failed (an #assert message's control bytes)"
 
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: resolution_excerpt_and_assert_skip — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: resolution_excerpt_and_assert_skip (resolution errors carry excerpt+caret, all are reported, and #assert no longer eats the following statement; only \`;\` or the line's end follows its message, $ATN row-legs on $AT_LEGS; a failing message's control bytes escaped on $CBN legs)"

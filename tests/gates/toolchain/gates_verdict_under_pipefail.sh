@@ -447,7 +447,7 @@ for g in $GATES; do
     got=$(_verdict "$grc" "$o")
     case "$got" in
         PASS) echo "  ok: axis 2: $g — PASS under bash -eo pipefail" ;;
-        SKIP) echo "  ok: axis 2: $g — SKIP under bash -eo pipefail (said so by name: $(tail -1 "$o"))" ;;
+        SKIP) echo "  SKIP: axis 2: $g, under bash -eo pipefail, by name: $(tail -1 "$o")"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
         *)
             _fail "axis 2: under bash -eo pipefail $g exited $grc with $got (want PASS); its FAIL rows and last lines:"
             _why "$o"
@@ -696,4 +696,5 @@ done
 [ "$FAILS" = "$f5" ] && echo "  ok: axis 5: no shell gate assigns an unguarded \`ps -p\` ($nps files scanned)"
 
 if [ "$FAILS" != 0 ]; then echo "FAIL: $NAME ($FAILS)"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME ($N gates reach their verdict under bash -eo pipefail; the checker tells a stop from a verdict; no early-exiting reader below a pipe in the $ng NOPIPE gates; a red one reaches its own FAIL verdict; no unguarded ps -p assignment in $nps shell files)"

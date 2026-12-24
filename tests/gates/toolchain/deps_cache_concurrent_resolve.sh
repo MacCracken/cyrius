@@ -340,7 +340,7 @@ if command -v wine > /dev/null 2>&1; then
         ok "R8 wine: cyrius.exe update refuses the untagged re-fetch by name (rc 1) and keeps the entry put in place by hand"
     else bad "R8 wine: rc=$rc entry-kept=$([ -f "$H/deps/fl/.untagged/dist/fl.cyr" ] && echo yes || echo no) $(grep -m1 error "$W/r8.txt")"; fi
 else
-    echo "  SKIP: R8 — wine not found; the PE leg runs where wine is installed, and on cass"
+    echo "  SKIP: R8 — wine not found; the PE leg runs where wine is installed, and on cass"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # ── R9: `cyrius update` whose old untagged entry cannot be renamed aside ──
 # A mount on the entry (a bind mount here; an overlayfs lower layer gives EXDEV the same way) makes
@@ -370,7 +370,7 @@ if unshare --user --map-root-user --mount true 2> /dev/null; then
         bad "R9 setup: rc=$rc entry=${OLDC:-none} $(grep -m1 error "$W/r9s.out")"
     fi
 else
-    echo "  SKIP: R9 — unshare --user --map-root-user --mount is not permitted here (unprivileged user namespaces off); the row needs a mount on the entry"
+    echo "  SKIP: R9 — unshare --user --map-root-user --mount is not permitted here (unprivileged user namespaces off); the row needs a mount on the entry"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # ── R10: a sweep while the swap holds the old entry aside ──
 # gdb stops `cyrius update` at its rename of the new clone into place (the old entry already renamed
@@ -383,11 +383,11 @@ gdbok=""
 command -v gdb > /dev/null 2>&1 && gdbok=$(gdb -batch -nx -ex 'set startup-with-shell off' -ex 'set disable-randomization off' \
     -ex run -ex 'print $_streq("a", "a")' --args /bin/true 2>&1 || true)
 if [ "$(uname -m)" != x86_64 ]; then
-    echo "  SKIP: R10 — the row stops the CLI at x86-64's rename syscall (82); this host is $(uname -m)"
+    echo "  SKIP: R10 — the row stops the CLI at x86-64's rename syscall (82); this host is $(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif ! command -v gdb > /dev/null 2>&1; then
-    echo "  SKIP: R10 — gdb not found; the row needs it to stop the update between its two renames"
+    echo "  SKIP: R10 — gdb not found; the row needs it to stop the update between its two renames"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif case "$gdbok" in *"exited normally"*"= 1"*) false ;; *) true ;; esac; then
-    echo "  SKIP: R10 — gdb cannot run a program under ptrace here, or has no \$_streq; the row needs both"
+    echo "  SKIP: R10 — gdb cannot run a program under ptrace here, or has no \$_streq; the row needs both"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     rm -rf "$H/deps/fl" "$W/p0/lib" "$W/p0/cyrius.lock" "$W/r10.paused" "$W/r10.go"
     rc=0; cy "$W/p0" deps > "$W/r10s.out" 2>&1 || rc=$?
@@ -444,7 +444,7 @@ fi
 # RED before: each of 64 tries left its directory beside the entry (unopenable, so no sweep removes
 # it either) and the error named errno 17 (EEXIST), not the open's EACCES.
 if [ "$(id -u)" = 0 ]; then
-    echo "  SKIP: R11 — running as root, which opens a mode-0300 directory anyway; the row needs an unprivileged user"
+    echo "  SKIP: R11 — running as root, which opens a mode-0300 directory anyway; the row needs an unprivileged user"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     rm -rf "$H/deps/tg"; mkdir -p "$H/deps/tg" "$W/u11"
     printf '[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps.tg]\ngit = "file://%s/o/tg"\ntag = "1.0.0"\nmodules = ["dist/tg.cyr"]\n' "$V" "$W" > "$W/u11/cyrius.cyml"
@@ -461,4 +461,5 @@ fi
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 exit 0

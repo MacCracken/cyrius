@@ -261,7 +261,7 @@ if [ -s "$D/cc_a64" ]; then
         want "$D/pa.out" store_a64_rel 1 "L aarch64: _alloc_lock_release calls atomic_store"
         want "$D/pa.out" lock_rt 1 "L aarch64: the lock taken and given back"
     else
-        echo "SKIP: $NAME axes A3 and L's aarch64 half (aarch64 attribution) — no qemu-aarch64 on this host; A1 / A2 still ran"
+        echo "  SKIP: axes A3 and L's aarch64 half (aarch64 attribution) — no qemu-aarch64 on this host; A1 / A2 still ran"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
 fi
 
@@ -333,4 +333,5 @@ grep -qi 'full memory barrier)' "$D/rows" && bad "D: docs/stdlib-reference.md ca
 grep -c 'Acquire-release on aarch64' "$D/rows" | grep -qx 2 || bad "D: the atomic_cas / atomic_fetch_add rows do not name aarch64's acquire-release ordering"
 
 [ "$fail" = 0 ] || exit 1
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME — atomic_load_acquire / atomic_store_release are ldar / stlr on aarch64 (ELF + Mach-O), carry no fence on x86_64, the freelist / tls fenced halves use them, and atomic_cas / atomic_fetch_add are documented acquire-release on aarch64 (6.7.20); the allocator lock has no fence on x86_64 and one in each half on aarch64 (6.8.0)"

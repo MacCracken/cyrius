@@ -66,9 +66,9 @@ BASE_TAG=$(git -C "$ROOT" for-each-ref --count=1 --sort=-v:refname --format='%(r
 if [ -n "$BASE_TAG" ] && git -C "$ROOT" show "$BASE_TAG:docs/api-surface.snapshot" > "$WORK/head.snap" 2>/dev/null; then
     :
 elif git -C "$ROOT" show HEAD:docs/api-surface.snapshot > "$WORK/head.snap" 2>/dev/null; then
-    BASE_TAG="HEAD (no release tag reachable)"
+    BASE_TAG="HEAD"; echo "  SKIP: the baseline: no release tag is reachable, so only what this commit removes is seen"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
-    cp "$SNAPSHOT" "$WORK/head.snap"; BASE_TAG="(none — census degraded to allowlist-only)"
+    cp "$SNAPSHOT" "$WORK/head.snap"; BASE_TAG="nothing"; echo "  SKIP: the baseline: no git, so no removal is seen (the ledger's own rows still are)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # name only, arity stripped — a re-arity is a different (also breaking) class, handled by the
 # api-surface gate; this one is about a name that can no longer be called AT ALL.
@@ -170,4 +170,5 @@ done < "$WORK/allowed.txt"
 
 NREM=$(wc -l < "$WORK/removed.txt" | tr -d ' ')
 NALLOW=$(wc -l < "$WORK/allowed.txt" | tr -d ' ')
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: removed_symbol_census — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: removed_symbol_census (${NREM} removed vs ${BASE_TAG}, ${NALLOW} accounted in the ledger, census probe ${PROBE} files in this checkout)"

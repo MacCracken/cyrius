@@ -440,5 +440,6 @@ lines eb1 "$EBW" "A [pe]: EB1" "CYRIUS_TARGET_WIN=1 $CC"
 lines eb1 "$EBW" "A [macho]: EB1" "CYRIUS_MACHO=1 $CC"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — a third type parameter is refused at its declaration, once, by name (the user's D8): the filed programs (R), a struct and every use (S), bounded (B), a method (M), four parameters (F), a struct declared below (L), a generic body (G), source order (O), --syntax-only (X), a trait member's own (T, the user's D92), a list entry that is no name (P, the user's D3), a union's list (U, the user's D5), the controls on x86_64 / aarch64 / cx / PE (C) and every cross compiler (A)"
 exit 0

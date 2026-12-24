@@ -195,7 +195,7 @@ if [ "$rb" = 0 ] && [ "$RC" = 0 ]; then echo "  ok C10: bench and fuzz units hon
 else fail "C10: bench rc $rb, fuzz rc $RC"; show; fi
 
 # ── C11 ──
-if [ "$(id -u)" = 0 ]; then echo "  skip C11: running as root (an unreadable directory is readable)"
+if [ "$(id -u)" = 0 ]; then echo "  SKIP C11: running as root (an unreadable directory is readable)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     mkdir -p "$W/q/tests/locked"; chmod 000 "$W/q/tests/locked"
     cy q deps
@@ -269,7 +269,8 @@ EOF
         if [ "$c13" = " ok ok" ]; then echo "  ok C13: (wine) tests\\net\\e.tcyr and tests\\net apply tests\\net\\test.cyml"
         else fail "C13:$c13"; fi
     else fail "C13: could not build the PE toolchain"; fi
-else echo "  SKIP C13: Windows leg — wine not installed"; fi
+else echo "  SKIP C13: Windows leg — wine not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G ($FAIL row(s))"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G"

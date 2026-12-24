@@ -163,4 +163,5 @@ if command -v qemu-aarch64 > /dev/null 2>&1 || command -v qemu-aarch64-static > 
 else legs="; row F1 not run: qemu-aarch64 is not installed"; fi
 
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: qemu_corpus_runs: $GATE_FAILS row(s) red"; exit 1; fi
-echo "PASS: qemu_corpus_runs: $GATE_ROWS rows$legs"
+if [ -n "$legs" ]; then echo "SKIP: qemu_corpus_runs: $GATE_ROWS rows passed$legs (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: qemu_corpus_runs: $GATE_ROWS rows"

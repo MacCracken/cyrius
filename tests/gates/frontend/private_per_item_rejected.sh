@@ -258,8 +258,8 @@ pexec() {
 }
 PQEMU=0; command -v qemu-aarch64 > /dev/null 2>&1 && PQEMU=1
 PWINE=0; command -v wine > /dev/null 2>&1 && PWINE=1
-[ "$PQEMU" = 1 ] || echo "  SKIP: the piok rows' aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"
-[ "$PWINE" = 1 ] || echo "  SKIP: the piok rows' PE RUNS (wine not installed; the compiles still run)"
+[ "$PQEMU" = 1 ] || { echo "  SKIP: the piok rows' aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+[ "$PWINE" = 1 ] || { echo "  SKIP: the piok rows' PE RUNS (wine not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 "$T/cc" < "$R/programs/cxvm.cyr" > "$T/cxvm" 2> /dev/null && [ -s "$T/cxvm" ] && chmod +x "$T/cxvm" \
   || { echo "FAIL private_per_item_rejected: programs/cxvm.cyr did not build"; fail=1; }
 PI='per-item `private` is not supported; put `private` alone on a line to make the file private'
@@ -423,5 +423,6 @@ error:<source>:3:5: $ZZ"
 [ "$PIN" -ge 90 ] || { echo "FAIL private_per_item_rejected: the PI / PL rows ran $PIN row-legs (floor 90) - rows or legs were lost"; fail=1; }
 
 [ $fail -eq 0 ] || exit 1
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: private_per_item_rejected — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS private_per_item_rejected: per-item form errors ONCE, does not privatise the file, and the own-line / 'private;' / at-EOF forms still work (lib resolved from a CYRIUS_HOME staged from the tree); below module scope and after the first statement it is the one error, $PIN row-legs on $LEGS"
 exit 0

@@ -3125,6 +3125,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/regression_capture_exclusive.sh"
 # 6.6.9 (bite 11) — a check-driver row that did not run its check (missing tool, host or
 # fixture) prints SKIP and is tallied as a SKIP, never as a PASS; CYRIUS_CHECK_NO_SKIP=1 (what
 # CI's delegated steps run under) makes every SKIP a FAIL. 86 rows used to score it as a pass.
+# 6.8.2: and no shell gate ends in PASS over a leg it could not run; it names the leg and exits 77.
 _chk_gate "$ROOT/tests/gates/toolchain/check_driver_skip_is_not_pass.sh"
 
 # 6.6.9 (bite 11) — CI runs the check driver's rows (fmt, lint, object-init, linker,

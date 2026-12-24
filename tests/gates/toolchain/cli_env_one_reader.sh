@@ -304,9 +304,10 @@ if command -v wine > /dev/null 2>&1; then
         bad "W1  (wine) could not build the PE toolchain"
     fi
 else
-    echo "  SKIP: W1 — wine not installed (the PE arm of the lookup is not exercised here)"
+    echo "  SKIP: W1 — wine not installed (the PE arm of the lookup is not exercised here)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 [ "$fails" -eq 0 ] || { echo "FAIL: $NAME ($fails row(s))"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME (one environment block: CYRIUS_TEST_TIMEOUT, TMPDIR, CYRIUS_NO_WARN_SHADOW_LIB, CYRIUS_RESOLVED and CYRIUS_HOME found behind 40-80 KB; the first of duplicates wins)"
 exit 0

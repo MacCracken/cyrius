@@ -72,7 +72,7 @@ cp "$W/cyrius" "$H/versions/$V/bin/cyrius"; chmod +x "$H/versions/$V/bin/cyrius"
 CCRUN=""
 if [ -x "$CC" ] && "$CC" --version >/dev/null 2>&1; then
     cp "$CC" "$H/versions/$V/bin/cycc"; chmod +x "$H/versions/$V/bin/cycc"; CCRUN=1
-else echo "  note: G3b not run — $CC does not execute here"; fi
+else echo "  SKIP: G3b — $CC does not execute here"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 printf '%s\n' "$V" > "$H/current"; ln -s "$H/versions/$V/bin" "$H/bin"; ln -s "$H/versions/$V/lib" "$H/lib"
 CY="$H/versions/$V/bin/cyrius"
 export CYRIUS_HOME="$H"
@@ -288,4 +288,5 @@ echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 FLOOR=11; [ -n "$CCRUN" ] && FLOOR=12
 [ "$pass" -ge "$FLOOR" ] || { echo "FAIL: $G: only $pass axes ran (floor $FLOOR)"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — an entry listing its own name: [features] turns on that dep, [groups] vendors that leaf when one exists; other cycles still end"

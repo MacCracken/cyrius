@@ -81,8 +81,8 @@ if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
 else bad "src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 QEMU=0; command -v qemu-aarch64 > /dev/null 2>&1 && QEMU=1
 WINE=0; command -v wine > /dev/null 2>&1 && WINE=1
-[ "$QEMU" = 1 ] || echo "  SKIP: the aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"
-[ "$WINE" = 1 ] || echo "  SKIP: the PE RUNS (wine not installed; the compiles still run)"
+[ "$QEMU" = 1 ] || { echo "  SKIP: the aarch64 RUNS (qemu-aarch64 not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
+[ "$WINE" = 1 ] || { echo "  SKIP: the PE RUNS (wine not installed; the compiles still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 # The include fixtures live in the scratch dir, so their includes are absolute.
 CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1; export CYRIUS_ALLOW_ABSOLUTE_INCLUDES
 
@@ -276,5 +276,6 @@ if [ "$NFAIL" -ne 0 ]; then
     echo "FAIL: $G: $NFAIL check(s) failed"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G - string literals joined by + are one literal, every stop (an include boundary, an attribute, an attribute line's end) holds, and an unjoined pair is refused by name ($N row-legs on $LEGS) (6.7.19, D1, a1, a2)"
 exit 0

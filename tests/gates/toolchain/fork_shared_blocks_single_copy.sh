@@ -101,7 +101,7 @@ mainrow() {
     r=0; "$2" < "$T/$4.cyr" > "$T/$4" 2> "$T/$4.err" || r=$?
     if [ "$r" != 0 ] && drv_notyet "$3" "$T/$4.err"; then drv_notyet_row "main $1: $6"; return; fi
     if [ "$r" != 0 ] || [ ! -s "$T/$4" ]; then bad "main $1: $6 does not compile: $(head -1 "$T/$4.err")"; return; fi
-    if ! drv_runs "$3"; then echo "  SKIP (named): main $1 — $DRV_WHY"; return; fi
+    if ! drv_runs "$3"; then echo "  SKIP (named): main $1 — $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); return; fi
     r=0; drv_run "$3" "$T/cc" "$T/$4" < /dev/null > /dev/null 2>&1 || r=$?
     [ "$r" = "$5" ] || bad "main $1: $6 exited $r (want $5)"
 }
@@ -110,7 +110,9 @@ while IFS='|' read -r l c d; do
     mainrow "$l" "$c" "$d" nm 3 "no fn main (only fn mai)"
 done < "$T/cc/legs"
 sed 's/^/  SKIP (named): runtime main rows — /' "$T/cc/legs.skip"
+GATE_SKIPS=$((${GATE_SKIPS:-0} + $(grep -c . "$T/cc/legs.skip" || true)))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_shared_blocks_single_copy: $fail of $rows row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: fork_shared_blocks_single_copy — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS fork_shared_blocks_single_copy: $rows rows — one heap-region block ($n drivers), one \`main\` lookup ($nmain drivers), one cx cmdline scan, one /proc/self/cmdline reader ($nproc drivers); the auto-call finds exactly \`main\`$DRV_NOTYET_SAID"
 exit 0

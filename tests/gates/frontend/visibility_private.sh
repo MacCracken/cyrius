@@ -158,7 +158,7 @@ if [ -s t.so ]; then
     grep -q "so_hidden_sym" t.so 2>/dev/null && { echo "  FAIL: visibility-private — a private fn was exported into .dynstr"; fail=1; }
     grep -q "so_open_sym" t.so 2>/dev/null || { echo "  FAIL: visibility-private — the PUBLIC fn was dropped from .dynstr"; fail=1; }
 else
-    echo "  note: shared-object emit produced nothing; export filter unchecked"
+    echo "  FAIL: visibility-private — the shared object was not written, so what it exports is not known"; fail=1
 fi
 cd "$ROOT"
 

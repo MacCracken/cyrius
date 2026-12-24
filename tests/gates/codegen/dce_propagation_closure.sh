@@ -70,7 +70,7 @@ else
         chmod +x "$D/ad"; q=0; qemu-aarch64 "$D/ad" || q=$?
         if [ "$q" -ne 188 ]; then echo "FAIL: $G [C2]: aarch64 — the CYRIUS_DCE=1 binary exits $q under qemu-aarch64 (want 188)"; FAIL=1
         else echo "  ok [C2] aarch64: 3 unreachable fns noted, the CYRIUS_DCE=1 chain exits 188 under qemu-aarch64"; fi
-    else echo "  ok [C2] aarch64: 3 unreachable fns noted — SKIP the run: qemu-aarch64 is not installed"; fi
+    else echo "  ok [C2] aarch64: 3 unreachable fns noted — SKIP the run: qemu-aarch64 is not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 fi
 
 # ── C3: riscv64 ────────────────────────────────────────────────────────────────────────────────────────────
@@ -86,9 +86,10 @@ else
         chmod +x "$D/rd"; q=0; "$(drv main_riscv64 runs)" "$D/rd" || q=$?
         if [ "$q" -ne 188 ]; then echo "FAIL: $G [C3]: riscv64 — the CYRIUS_DCE=1 binary exits $q (want 188)"; FAIL=1
         else echo "  ok [C3] riscv64: 3 unreachable fns noted, the CYRIUS_DCE=1 chain exits 188"; fi
-    else echo "  ok [C3] riscv64: 3 unreachable fns noted — SKIP the run: $DRV_WHY"; fi
+    else echo "  ok [C3] riscv64: 3 unreachable fns noted — SKIP the run: $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 fi
 
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G"
 exit 0

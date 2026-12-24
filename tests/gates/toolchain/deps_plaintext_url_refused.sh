@@ -125,13 +125,13 @@ if git daemon --help > /dev/null 2>&1 || git help -a 2>/dev/null | grep -q '^ *d
             bad "A1: git:// (rc $rc, daemon upload-packs $before -> $after, vendored: $([ -f "$P1/lib/foo.cyr" ] && echo yes || echo no)): $(grep -m2 -E 'error|resolved|locked' "$P1/out.txt" | tr '\n' ' ')"
         fi
     else
-        echo "  SKIP: A1 — git daemon did not come up on 127.0.0.1:$PORT (A2-A5 still run)"
+        echo "  SKIP: A1 — git daemon did not come up on 127.0.0.1:$PORT (A2-A5 still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
     fi
     kill "$DPID" 2>/dev/null || true
     wait "$DPID" 2>/dev/null || true   # 143: it was killed (and `set -e` callers must live)
     DPID=""
 else
-    echo "  SKIP: A1 — this git has no daemon (A2-A5 still run)"
+    echo "  SKIP: A1 — this git has no daemon (A2-A5 still run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── A2: http:// and spellings, nothing listening ──
@@ -192,4 +192,5 @@ awk '/^fn _dep_wt_run\(/ { f = 1 } f && /_git_no_plaintext\(&argv, i\)/ { hit = 
 
 echo ""
 if [ "$fail" -gt 0 ]; then echo "FAIL: $G ($pass ok, $fail failed)"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G ($pass rows: a plaintext git://, http:// or ftp:// dependency is refused by name before any fetch; file:// still resolves)"

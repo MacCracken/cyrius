@@ -134,7 +134,7 @@ check "R5 the refusal writes nothing" "scripts" "$(ls "$N" | paste -sd' ' -)"
 O="$T/o"
 awk -F, 'NR == 1 {print; next} {k = $1 FS $2; if (k != p) {p = k; n = split("str/a string/b str/z", w, " "); for (i = 1; i <= n; i++) {$4 = w[i]; OFS = ","; print $0}}}' "$T/fixture.csv" > "$T/order.csv"
 mkroot "$O" "$T/order.csv" || { echo "FAIL: $G — could not stage $O"; exit 1; }
-if locale -a 2> /dev/null | grep -qiE '^en_US\.utf-?8$'; then loc=en_US.UTF-8; else loc=C; echo "  note: R6 runs under C only — no en_US.UTF-8 on this host"; fi
+if locale -a 2> /dev/null | grep -qiE '^en_US\.utf-?8$'; then loc=en_US.UTF-8; else loc=C; echo "  SKIP: R6 under en_US.UTF-8, which this host has not (it runs under C)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 rc=0
 (cd "$T" && LC_ALL='' LANG=$loc LC_COLLATE=$loc timeout 30 sh "$O/scripts/bench-history.sh" --report) > "$T/o.out" 2> "$T/o.err" || rc=$?
 check "R6 one heading per group, in order (LANG=$loc)" "str string" "$(sed -n 's/^## //p' "$O/BENCHMARKS.md" 2> /dev/null | grep -E '^str' | paste -sd' ' -)"
@@ -191,5 +191,6 @@ if [ "$fails" -gt 0 ]; then
     echo "FAIL: $G — $fails of $checks checks failed"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $checks checks"
 exit 0

@@ -382,7 +382,7 @@ else fail "F7 loose/col.cyr: ${P7:-none} / runs: $(tr '\n' ';' < "$W/r7.shim")";
 # to the project ABOVE it — checked from pn/ as one of pn's files. Now the nested manifest marks
 # sub/ as the root whatever it holds (the CLI then names it); the absent case is F7's.
 if [ "$(id -u)" = 0 ]; then
-    echo "  SKIP: F30 — running as root (uid 0 reads a mode-000 file); the dangling half still runs"
+    echo "  SKIP: F30 — running as root (uid 0 reads a mode-000 file); the dangling half still runs"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 mkdir -p "$W/pn/src" "$W/pn/sub" "$W/pn/dsub"
 printf '[package]\nname = "pn"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\n' > "$W/pn/cyrius.cyml"
@@ -417,7 +417,7 @@ chmod 000 "$W/pn/sub/cyrius.cyml"
 chmod 644 "$W/pn/sub/cyrius.cyml"
 f30b=0
 if [ "$(id -u)" = 0 ]; then
-    echo "  SKIP: F30b's mode-000 half — running as root (uid 0 reads a mode-000 file); the dangling half still runs"
+    echo "  SKIP: F30b's mode-000 half — running as root (uid 0 reads a mode-000 file); the dangling half still runs"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     grep -qF "run: check --with-deps --no-redirect src/frag.cyr | cwd=$W/pn |" "$W/r30b.shim" || f30b=1
     grep -qF " sub/use.cyr | cwd=$W/pn |" "$W/r30b.shim" && f30b=1
@@ -597,5 +597,6 @@ if [ "$NS" -ge 150 ] && [ "$seen" = "$NS" ] && [ -z "$bad" ]; then
 else fail "S the sweep ($seen of $NS files published; floor 150):$bad"; fi
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G"
 exit 0

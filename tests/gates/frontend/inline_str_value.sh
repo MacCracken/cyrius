@@ -1666,4 +1666,5 @@ FLOOR_ROWS=132   # 6.7.17: + SH1-SH15 (no SH13), SHK1, SP1-SP10, SPK1 (D18), NS1
 [ "$rows" -ge "$FLOOR_ROWS" ] || bad "only $rows rows ran (floor $FLOOR_ROWS) — rows were lost"
 echo "  $rows rows, $fails failed, $skips skipped"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails)"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — an inline Str is its header's address where a Str value is taken; a frame's escaping it is refused by name"

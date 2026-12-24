@@ -189,10 +189,8 @@ if command -v qemu-riscv64 > /dev/null 2>&1; then
     else
         python3 "$D/judge.py" ran "$D" || FAIL=1
     fi
-    note=
 else
-    echo "  SKIP: axes 1-5: qemu-riscv64 is not installed, so nothing ran the calls"
-    note=" (axes 1-5 SKIPPED: no qemu-riscv64)"
+    echo "  SKIP: axes 1-5: qemu-riscv64 is not installed, so nothing ran the calls"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── 7. `!` tells the fixture to leave ESYSX_STUBS out ──
@@ -203,4 +201,5 @@ else
     echo "  ok: axis 7: a driver that never writes the stub is stopped by name"
 fi
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS riscv64_syscall_routes$note"
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: riscv64_syscall_routes — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS riscv64_syscall_routes"

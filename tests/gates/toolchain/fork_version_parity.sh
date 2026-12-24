@@ -141,7 +141,8 @@ drv_legs "$T/cc" || { echo "FAIL: build: $DRV_WHY"; exit 1; }
 while IFS='|' read -r l c d; do
     assert_version "$l (src/$d.cyr)" "$c" || exit 1
 done < "$T/cc/legs"
-sed 's/^/  note: not executed (NOT hardware verification either way): /' "$T/cc/legs.skip"
+sed 's/^/  SKIP (named): not executed: /' "$T/cc/legs.skip"
+GATE_SKIPS=$((${GATE_SKIPS:-0} + $(grep -c . "$T/cc/legs.skip" || true)))
 # One more on Windows: the cx driver built as a PE.
 if drv_runs main_win; then
     if ! CYRIUS_TARGET_WIN=1 "$CC" < src/main_cx.cyr > "$T/cc/cx.exe" 2> "$T/b.err"; then
@@ -166,5 +167,6 @@ for d in $(drivers here=none); do
 done
 echo "  built: $nm drivers of another system (executed there by the release gate, not here)"
 
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: fork_version_parity — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: all $NF src/main*.cyr drivers answer --version with $VER$DRV_NOTYET_SAID"
 exit 0

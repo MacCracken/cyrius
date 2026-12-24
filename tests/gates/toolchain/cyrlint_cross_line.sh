@@ -525,7 +525,7 @@ printf '[package]\nname = "leaf3"\n' > "$O/pkg/perm/cyrius.cyml"
 printf "$errenum" > "$O/pkg/perm/x.cyr"
 chmod 000 "$O/pkg/perm/cyrius.cyml"
 if [ -r "$O/pkg/perm/cyrius.cyml" ]; then
-    echo "  SKIP: a mode-000 nearest cyrius.cyml — this user reads it anyway (uid 0); the dangling row above poses the same rule"
+    echo "  SKIP: a mode-000 nearest cyrius.cyml — this user reads it anyway (uid 0); the dangling row above poses the same rule"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     owner_row "a mode-000 nearest cyrius.cyml inside sakshi's tree decides: not the owner (was 0: exempt)" 2 "$O/pkg/perm" x.cyr
 fi
@@ -696,5 +696,6 @@ if [ "$fails" -gt 0 ] || [ "$nhard" -gt 0 ]; then
     echo "FAIL: cyrlint-cross-line — $fails of $checks checks failed, $nhard hard failures"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: cyrlint-cross-line — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: cyrlint-cross-line — $checks checks"
 exit 0

@@ -115,7 +115,7 @@ if [ -d /proc/self/cwd ]; then
     done
     [ "$a1" -eq 0 ] && echo "  ok axis 1: a /proc/self/cwd traversal pin is refused on every verb; the payload never ran"
 else
-    echo "  axis 1 SKIPPED: no /proc/self/cwd on this host (axis 2's home-relative pin covers the shape)"
+    echo "  axis 1 SKIPPED: no /proc/self/cwd on this host (axis 2's home-relative pin covers the shape)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── axis 2: home-relative traversal (no /proc needed) + the backslash spelling ──────────────
@@ -202,7 +202,7 @@ run 0 version
 
 # ── axis 6: PE — cyrius.exe under wine ────────────────────────────────────────────────────
 if ! command -v wine >/dev/null 2>&1 || ! command -v winepath >/dev/null 2>&1; then
-    echo "  axis 6 SKIPPED: wine not installed (the cass leg of the release gate runs the PE CLI on hardware)"
+    echo "  axis 6 SKIPPED: wine not installed (the cass leg of the release gate runs the PE CLI on hardware)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     # a PRIVATE prefix, HOME and XDG_CACHE_HOME under $W for every wine / winepath call (a fresh
     # prefix writes $HOME/.cache), torn down by `_wine_down` — tests/gates/toolchain/
@@ -250,4 +250,5 @@ else
 fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $NAME (a [package].cyrius pin that is not a version's shape is refused by name — at the redirect, under CYRIUS_RESOLVED=1, and on PE)"

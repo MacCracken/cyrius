@@ -194,9 +194,9 @@ int main(void) {
 EOC
 TC=tests/tcyr/crossos/f64_fma.tcyr
 HOSTCC=$(command -v cc || command -v gcc || command -v clang || true)
-if [ -z "$HOSTCC" ]; then echo "  SKIP (named): G  no C compiler (cc, gcc or clang on PATH): the literals are not re-derived"
+if [ -z "$HOSTCC" ]; then echo "  SKIP (named): G  no C compiler (cc, gcc or clang on PATH): the literals are not re-derived"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif ! printf '#include <gnu/libc-version.h>\nint main(void){return 0;}\n' | "$HOSTCC" -x c -o "$T/gp" - 2> /dev/null; then
-    echo "  SKIP (named): G  $HOSTCC builds no glibc program here: the literals are not re-derived"
+    echo "  SKIP (named): G  $HOSTCC builds no glibc program here: the literals are not re-derived"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 elif ! "$HOSTCC" -O1 -ffp-contract=off -o "$T/g" "$T/g.c" -lm 2> "$T/g.err"; then bad "G  the C oracle does not build: $(head -2 "$T/g.err" | tr '\n' ' ')"
 else
     awk '/^row1?\("/ { on = 1; l = "" } on { l = l $0 } on && /\);$/ { print l; on = 0 }' "$TC" |
@@ -209,5 +209,6 @@ else
 fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s)"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G"
 exit 0

@@ -817,12 +817,12 @@ _rustrun() {
 }
 # A: the tools on the caller's PATH; RUSTUP_HOME the caller's own, CARGO_HOME defaulted from HOME.
 _rustrun path path "$T/rh_caller" "$RH/.cargo" PATH="$T/rbin:$FB:/usr/local/bin:/usr/bin:/bin" HOME="$RH" RUSTUP_HOME="$T/rh_caller"
-# B: none on the caller's PATH — $HOME/.cargo/bin's, both homes defaulted (rustup's own install shape).
-if PATH=/usr/local/bin:/usr/bin:/bin command -v cargo > /dev/null 2>&1; then
-    echo "  SKIP (case B of the sibci Rust axis): a cargo under /usr/local/bin:/usr/bin:/bin would be found before \$HOME/.cargo/bin"
-else
-    _rustrun home home "$RH/.rustup" "$RH/.cargo" PATH="$FB:/usr/local/bin:/usr/bin:/bin" HOME="$RH"
-fi
+# B: none on the caller's PATH — $HOME/.cargo/bin's, both homes defaulted (rustup's own install shape). The PATH is a
+# directory of links to the box's programs without its Rust: with one in /usr/bin the case was a SKIP, at every run here.
+mkdir "$T/norust"
+ln -s /usr/local/bin/* /usr/bin/* /bin/* "$T/norust/" 2> /dev/null || true   # a name in two of them is taken once
+rm -f "$T/norust/cargo" "$T/norust/rustc" "$T/norust/rustup"
+_rustrun home home "$RH/.rustup" "$RH/.cargo" PATH="$FB:$T/norust" HOME="$RH"
 _axis_end "sibci Rust: the caller's cargo / rustc / rustup reach a step (its PATH, else \$HOME/.cargo/bin), with its RUSTUP_HOME and CARGO_HOME"
 
 # ── sibci: GitHub's values, a program not on the box, a skipped step (6.8.1; no golden) ─────────
@@ -1366,7 +1366,7 @@ if [ "$ENC" = "NONE NONE " ]; then
     _tree "$CA" > "$T/ck_after"
     cmp -s "$T/ck_before" "$T/ck_after" || _fail "a helper run from a project named someapp wrote into it"
 else
-    echo "  note: $NAME: the helper runs from a someapp project are NOT RUN — this gate's temp dir is inside the cyrius checkout $ENC, which each of them would act on (set TMPDIR outside it); the resolver rows above ran"
+    echo "  SKIP: the helper runs from a someapp project — this gate's temp dir is inside the cyrius checkout $ENC, which each of them would act on (set TMPDIR outside it); the resolver rows above ran"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 _axis_end "the default checkout: a project named someapp is never taken for the cyrius checkout (seven helpers refuse it, nothing written); one named cyrius is found from a subdirectory"
 
@@ -1423,4 +1423,5 @@ if [ "$FAILS" -ne 0 ]; then
     echo "FAIL: $NAME: $FAILS case(s) differ from the replaced scripts' output"
     exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $NAME: $AXES axes — each helper byte-identical to the script it replaced on its fixture input (run_ci's YAML repair: to its oracle; stdlib_inventory: to its counted goldens; the default checkout: to cbt's cyrius-checkout rule)"

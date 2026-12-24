@@ -492,6 +492,7 @@ echo "  axis 6: $A6 row-legs on $LEGS"
 
 echo ""
 if [ "$fails" = 0 ]; then
+    if [ "$skips" -gt 0 ]; then echo "SKIP: intrinsic_names_reserved — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: intrinsic_names_reserved — sizeof / mulh64 / fncall0..8 are refused as declared names"
     exit 0
 fi

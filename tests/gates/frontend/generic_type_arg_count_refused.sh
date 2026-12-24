@@ -317,5 +317,6 @@ one m1 "2:33: $NM" "A [pe]: M1" "CYRIUS_MONOMORPH=0 CYRIUS_TARGET_WIN=1 $CC"
 one m1 "2:33: $NM" "A [macho]: M1" "CYRIUS_MONOMORPH=0 CYRIUS_MACHO=1 $CC"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — a type-argument list longer than its generic declares is refused once, at the first extra argument (the user's D5): the filed repros (R), every struct position (P) and fn-call position (F), a generic body once (B), silent under --syntax-only (X), an empty argument as before (E), an explicit call under CYRIUS_MONOMORPH=0 refused by name (M, 6.7.17's D7), the controls on x86_64 / aarch64 / cx / PE (C) and the refusal from every cross compiler (A)"
 exit 0

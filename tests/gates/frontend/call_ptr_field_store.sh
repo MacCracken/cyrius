@@ -937,4 +937,5 @@ FLOOR_ROWS=119  # 6.7.22: + F7-F10; 6.7.14: the base 11 + the structs lane's for
 [ "$rows" -ge "$FLOOR_ROWS" ] || bad "only $rows rows ran (floor $FLOOR_ROWS) — rows were lost"
 echo "  $rows rows, $fails failed, $skips skipped"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails)"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — a field of a : *T call's result is stored through the pointer; a by-value result stays refused; \`callptr(&f, ..).b = v;\` as the fncallN statement (6.7.14)"

@@ -591,5 +591,6 @@ else echo "  SKIP: const_init_bake_and_fold T16 (PE) — wine not installed"; sk
 
 [ "$rows" -ge 50 ] || bad "only $rows rows ran"
 if [ "$fail" -ne 0 ]; then echo "FAIL const_init_bake_and_fold: $fail of $rows row(s) red"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: const_init_bake_and_fold — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS const_init_bake_and_fold: $rows rows — a folded constant global and a baked struct / tuple literal have no startup code (byte-identical to the literal / list), every constant redeclaration is the value from program start (6.7.15) on x86_64 / aarch64 / cx / PE, D11's repros give 5 / 8 / 3, the replay's reports are kept"
 exit 0

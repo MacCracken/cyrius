@@ -111,7 +111,7 @@ X
     t bash -eo pipefail
     [ "$rc" = 0 ] && [ "$(grep -c . "$D/calls" 2>/dev/null)" = 2 ] && _ok "H5 an EXIT trap under bash -eo pipefail: a failing wineserver leaves the verdict 0" \
         || _fail "H5 the trap under bash -eo pipefail: rc $rc, calls '$(tr '\n' '|' < "$D/calls" 2>/dev/null)'"
-else echo "  SKIP: H5 (no bash on this host)"; fi
+else echo "  SKIP: H5 (no bash on this host)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
 if command -v wineserver > /dev/null 2>&1; then
     mkdir "$D/real"
@@ -126,8 +126,8 @@ if command -v wineserver > /dev/null 2>&1; then
         rc=0; INC="$INC" D="$D" timeout 60 sh -eu "$D/t.sh" > "$D/out" 2>&1 || rc=$?
         if [ "$rc" = 0 ] && ! kill -0 "$SRV" 2>/dev/null && [ ! -d "$(sdir "$D/real")" ]; then _ok "H6 a real wineserver on a private prefix is gone, its server dir with it"
         else _fail "H6 a real wineserver: rc $rc, the server $(kill -0 "$SRV" 2>/dev/null && echo alive || echo gone), its dir $([ -d "$(sdir "$D/real")" ] && echo left || echo gone)"; fi
-    else echo "  SKIP: H6 (wineserver did not start on a private prefix here)"; fi
-else echo "  SKIP: H6 (no wineserver on this host)"; fi
+    else echo "  SKIP: H6 (wineserver did not start on a private prefix here)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
+else echo "  SKIP: H6 (no wineserver on this host)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
 # The shell starts a child and becomes `sleep`, which never collects it.
 sh -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$D/z.pid" &
@@ -194,6 +194,6 @@ if [ "$a" = "1 FAIL: zz_gate: no compiler under test at $R/cc/none" ] && [ "$b" 
     && [ "$c" = "1 FAIL: zz_gate: the CLI at $R/nocli is EMPTY" ]; then _ok "H11 no compiler, no CLI, an empty CLI: each named, exit 1"
 else _fail "H11 what is not there: '$a'; '$b'; '$c'"; fi
 
-if [ "$FAILS" = 0 ]; then echo "PASS: $NAME"; exit 0; fi
-echo "FAIL: $NAME ($FAILS)"
-exit 1
+if [ "$FAILS" != 0 ]; then echo "FAIL: $NAME ($FAILS)"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $NAME"

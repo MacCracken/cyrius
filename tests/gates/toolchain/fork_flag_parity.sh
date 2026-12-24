@@ -667,6 +667,7 @@ export WINEPREFIX="$WP" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;m
 mkdir "$T/cc"
 drv_legs "$T/cc" || { echo "FAIL: fork_flag_parity: $DRV_WHY"; exit 1; }
 sed 's/^/  SKIP (named): the rows of /' "$T/cc/legs.skip"
+GATE_SKIPS=$((${GATE_SKIPS:-0} + $(grep -c . "$T/cc/legs.skip" || true)))
 FORKS=$(cat "$T/cc/legs")
 if [ "$HAVE_WINE" = 1 ]; then
     mk cx.exe src/main_cx.cyr "$CC" CYRIUS_TARGET_WIN=1
@@ -1032,7 +1033,7 @@ XR
             rows=$((rows + 1))
             [ "$r" = 42 ] || bad "rvfmt $l $o: the image exited $r (want 42)"
         done
-    else echo "  SKIP (named): rvfmt $l's images run: $DRV_WHY"; fi
+    else echo "  SKIP (named): rvfmt $l's images run: $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 done <<XL
 $FORKS
 XL
@@ -1385,5 +1386,6 @@ done
 if [ -f "$T/notyet" ]; then DRV_NOTYET_SAID="; $((DRV_NOTYET + $(wc -l < "$T/notyet"))) row(s) NOT YET possible, named above"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: fork_flag_parity — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs but their own format selector and the stderr-only CYRIUS_PROF / CYRIUS_DEBUG_PHASES (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler answers every output knob another fork reads, refusing before the compile the seven that name a format or mode it cannot write and leaving the .cyx alone under CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE, as cycc leaves its image (cxfmt); the riscv64 compiler refuses the six it cannot write before the compile (rvfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork$DRV_NOTYET_SAID"
 exit 0

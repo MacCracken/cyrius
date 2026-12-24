@@ -79,10 +79,12 @@
 #   M14 sign-efi-gate.sh's openssl skip back to `exit 0`                   -> axis 10 RED (both halves)
 #   M15 qemu-boot-gate.sh's qemu-absent skip back to `exit 0`              -> axis 10 RED
 #
-#  12  (6.8.2) no tests/gates script counts its skipped legs in its PASS line: twelve ended `PASS .. ($skips legs
-#      skipped)`, exit 0, on a box without qemu-aarch64 or wine, which axis 11 cannot see (no line says SKIP before the
-#      exit). They exit 77 now, and the count is in the SKIP line
-# mutant: counted_skip_passes tests/gates/codegen/by_value_arg_copy.sh - "echo \"PASS by_value_arg_copy\"" => "echo \"PASS by_value_arg_copy ($skips skipped)\"" -> "axis 12"
+#  12  (6.8.2) no tests/gates script says PASS over a leg that did not run. 97 did, exit 0, on a box without an emulator, a
+#      tool or a user that is not root, which axis 11 cannot see: the leg's line is far above the end. They count the leg
+#      where it is skipped and exit 77 behind the FAIL exit. 12a reads the PASS lines, 12b what is said of a leg
+# mutant: counted_skip_passes tests/gates/codegen/by_value_arg_copy.sh - "echo \"PASS by_value_arg_copy\"" => "echo \"PASS by_value_arg_copy ($skips skipped)\"" -> "axis 12: a tests/gates script says PASS over"
+# mutant: named_skip_passes tests/gates/codegen/cx_array_initializer.sh - "$rows rows: host, cx, aarch64 under qemu" => "$rows rows: host, cx; aarch64 not run" -> "axis 12: a tests/gates script says PASS over"
+# mutant: leg_skip_passes tests/gates/platform/riscv64_syscall_routes.sh - "a SKIP, not a PASS)\"; exit 77; fi" => "a SKIP, not a PASS)\"; fi" -> "axis 12: a tests/gates script says that a leg"
 #  13  (6.8.2) no tests/gates script calls a missing emulator a failure: five gates counted a red row for no qemu-aarch64 and
 #      no wine, and then one more for each program they could not run (`exit 127, want 6`). Asked for by name
 #      (CYRIUS_REQUIRE_BOOT=1, CYRIUS_ALLOC_VM=1) it is one
@@ -385,13 +387,44 @@ for _g in $(cat "$D/a11files"); do skip0 "$_g"; done | while IFS=: read -r _f _n
 done > "$D/a11hits"
 [ ! -s "$D/a11hits" ] || { _fail "axis 11: a tests/gates script prints SKIP and exits 0 (a skip must be exit 77):"; sed "s|^$ROOT/|      |" "$D/a11hits"; }
 
-echo "axis 12: no tests/gates script counts skipped legs in its PASS line"
-counted() { grep -HnE '(echo|printf) ["'"'"']?PASS.*\$[{]?[A-Za-z_]*(skip|SKIP)' "$@" | grep -vE '^[^:]*:[0-9]*:[[:space:]]*#' || true; }
-printf 'echo "PASS: g ($skips legs skipped)"\n[ "$f" = 0 ] && { echo "PASS g: $rows rows, ${GATE_SKIPS} skipped"; exit 0; }\n# echo "PASS ($skips)"\necho "PASS: a skip-only summary is a SKIP"\necho "SKIP: $skips leg(s)"\n' > "$D/counted.sh"
-N12=$(counted "$D/counted.sh" | grep -c . || true)
-[ "$N12" = 2 ] || _fail "axis 12: the detector found $N12 of the 2 planted PASS lines that count a skip (and must not flag a comment, a SKIP line or a PASS line that only says skip)"
-counted $(cat "$D/a11files") | grep -vF ":printf 'echo " > "$D/a12hits" || true   # the fixture above
-[ ! -s "$D/a12hits" ] || { _fail "axis 12: a tests/gates script counts skipped legs in its PASS line and exits 0 (a skip must be exit 77):"; sed "s|^$ROOT/|      |" "$D/a12hits" | cut -c1-200; }
+echo "axis 12: no tests/gates script says PASS over a leg that did not run"
+# 12a: a PASS line that owns up to it, by a skip count or in words
+owned() { grep -HnE '(echo|printf) ["'"'"']?PASS.*(\$[{]?[A-Za-z_]*(skip|SKIP)|SKIPPED|NOT RUN|[^A-Za-z]not run|not executed)' "$@" | grep -vE '^[^:]*:[0-9]*:[[:space:]]*#' || true; }
+printf 'echo "PASS: g ($skips legs skipped)"\n[ "$f" = 0 ] && { echo "PASS g: $rows rows, ${GATE_SKIPS} skipped"; exit 0; }\necho "PASS: g (15 rows: host; aarch64 not run, no qemu-aarch64)"\necho "PASS g (axes 1-5 SKIPPED)"\n# echo "PASS ($skips)"\necho "PASS: a skip-only summary is a SKIP"\necho "SKIP: $skips leg(s)"\n' > "$D/owned.sh"
+N12=$(owned "$D/owned.sh" | grep -c . || true)
+[ "$N12" = 4 ] || _fail "axis 12: the reader found $N12 of the 4 planted PASS lines that own up to a skipped leg (and must not flag a comment, a SKIP line or a PASS line that only says skip)"
+owned $(cat "$D/a11files") | grep -vF ":printf 'echo " > "$D/a12hits" || true   # the fixture above
+[ ! -s "$D/a12hits" ] || { _fail "axis 12: a tests/gates script says PASS over a skipped leg (exit 77 is a SKIP):"; sed "s|^$ROOT/|      |" "$D/a12hits" | cut -c1-200; }
+# 12b: a line that says a leg did not run, and no `exit 77` below it, so what the gate ends with is a PASS. The leg's line
+# says SKIP, NOT RUN or `not run:`, or a variable does, or it prints drv_legs's legs.skip; a FAIL or PASS line, an axis's
+# title and a fixture are none
+unended() {
+    awk '
+    function out() { if (leg > end) print f ":" leg ": " text }
+    FNR == 1 { out(); f = FILENAME; leg = 0; end = 0 }
+    /^[ \t]*#/ || /printf \047/ || (/^[ \t]*(sed|grep)[ \t]/ && !/legs\.skip/) { next }
+    /(^|[;{|&]|then|else)[ \t]*exit 77/ { end = FNR }
+    /"([^"\\]|\\.)*(PASS|FAIL)/ || /echo "axis/ { next }
+    /echo[ \t]+"(([^"\\]|\\.)*[^A-Za-z_$"\\])?(SKIP|SKIPPED|NOT RUN|not run:|not executed)([^A-Za-z_]|$)/ ||
+    /ok[ \t]+"([^"\\]|\\.)*(run SKIPPED|NOT RUN|not run:)/ ||
+    /[A-Za-z_0-9]="([^"\\]|\\.)*(SKIPPED|NOT RUN|[A-Za-z0-9] not run:)/ ||
+    /echo[ \t]+" *(skip|note)[: ]([^"\\]|\\.)*(axis|row|not run|skipped|not found|cannot|no )/ || /sed .*legs\.skip/ { leg = FNR; text = $0 }
+    END { out() }' "$@"
+}
+mkdir "$D/u"
+printf 'command -v q || { echo "SKIP: g: no q"; exit 77; }\nif q; then r; else echo "  SKIP: the q leg"; fi\necho "PASS: g"\n' > "$D/u/bad1.sh"
+printf 'q || echo "  (5) NOT RUN: no q here"\n[ "$f" = 0 ] || exit 1\necho "PASS: g"\n' > "$D/u/bad2.sh"
+printf 'sed "s/^/  /" "$T/cc/legs.skip"\necho "PASS: g"\n' > "$D/u/bad3.sh"
+printf 'q || { ok "R $r: the note (run SKIPPED: no q)"; }\necho "SKIP is said above (exit 77: a SKIP, not a PASS)"\n' > "$D/u/bad4.sh"
+printf 'q || echo "  skip axis 9: no q on this host"\necho "PASS: g"\n' > "$D/u/bad5.sh"
+printf 'q || echo "  note: no q, so its answers were not compared"\necho "PASS: g"\n' > "$D/u/bad6.sh"
+printf 'q || legs="; row F1 not run: no q"\necho "PASS: g: $n rows$legs"\n' > "$D/u/bad7.sh"
+printf 'q || { echo "  SKIP: the q leg"; n=1; }\n[ "$n" = 0 ] || { echo "SKIP: g"; exit 77; }\necho "PASS: g"\n' > "$D/u/good1.sh"
+printf 'q || { echo "SKIP: g: no q"\n  exit 77; }\n# echo "  SKIP: a leg"\necho "axis 3: a file the driver grades SKIP"\necho "PASS: g: a SKIP is no pass"\n' > "$D/u/good2.sh"
+got=$(unended "$D"/u/*.sh | sed 's|.*/\([a-z0-9]*\)\.sh:.*|\1|' | tr '\n' ' ')
+[ "$got" = "bad1 bad2 bad3 bad4 bad5 bad6 bad7 " ] || _fail "axis 12: of the planted gates the reader names '$got', want bad1 to bad7: each says that a leg did not run and ends in PASS"
+unended $(cat "$D/a11files") > "$D/a12legs"
+[ ! -s "$D/a12legs" ] || { _fail "axis 12: a tests/gates script says that a leg did not run and has no exit 77 below it, so it ends in PASS:"; sed "s|^$ROOT/|      |" "$D/a12legs" | cut -c1-200; }
 
 echo "axis 13: no tests/gates script calls a missing emulator a failure"
 emured() {
@@ -409,5 +442,5 @@ if [ "$FAILS" -gt 0 ]; then
     echo "FAIL: $NAME — $FAILS check(s) failed"
     exit 1
 fi
-echo "PASS: $NAME (a missing prerequisite is a SKIP row and a SKIP count, a FAIL under CYRIUS_CHECK_NO_SKIP=1, $NSK skip sites, 0 scored as passes; a shell gate's exit 77 is a SKIP in both the driver and check.sh; the driver's SKIPs reach check.sh's verdict; an empty selection fails; no scripts/ or tests/gates script prints SKIP then exits 0, and no gate counts skipped legs in its PASS line)"
+echo "PASS: $NAME (a missing prerequisite is a SKIP row and a SKIP count, a FAIL under CYRIUS_CHECK_NO_SKIP=1, $NSK skip sites, 0 scored as passes; a shell gate's exit 77 is a SKIP in both the driver and check.sh; the driver's SKIPs reach check.sh's verdict; an empty selection fails; no scripts/ or tests/gates script prints SKIP then exits 0, and none says PASS over a skipped leg)"
 exit 0

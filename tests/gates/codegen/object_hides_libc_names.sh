@@ -136,7 +136,6 @@ for p in $(ldd "$(command -v readelf)" 2>/dev/null | awk '$1 ~ /^libc\.so/ {prin
          /usr/lib64/libc.so.6 /lib64/libc.so.6; do
     [ -f "$p" ] && { LIBC=$p; break; }
 done
-AX5="axis 5 SKIPPED: no libc.so.6 found to derive the intersection against"
 if [ -n "$LIBC" ]; then
     readelf --dyn-syms -W "$LIBC" 2>/dev/null \
         | awk '$7 != "UND" && NF >= 8 { n = $8; sub(/@.*/, "", n); print n }' | sort -u > "$WORK/libc.txt"
@@ -154,6 +153,8 @@ if [ -n "$LIBC" ]; then
     done < "$WORK/both.txt"
     [ -z "$UNLISTED" ] || fail "axis 5: lib/*.cyr defines these public fns that $LIBC also defines, and they are not reserved:$UNLISTED — add each to _fx_libc_reserved (src/backend/x86/fixup.cyr), to RESERVED and to the probe here"
     AX5="$(wc -l < "$WORK/both.txt" | tr -d ' ') derived from $LIBC, all listed"
+else echo "  SKIP: axis 5: no libc.so.6 found to derive the intersection against"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: object_hides_libc_names — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: object_hides_libc_names (5 axes: 12-name coverage, own-exports-preserved, _cyrius_init-callable, no-prefix-overreach; $AX5)"

@@ -57,16 +57,18 @@ mk() {
         echo "PASS some_shell_gate"
         echo "20 passed, 0 failed"
         echo ""
-        echo "── check.sh summary ────────────────────────────────────────────────"
-        echo "  shell gates: 192 of 192 produced a result, 0 NOT RUN"
-        echo "  failures:    0 (the check binary counts as one row here)"
-        echo "  skipped:     $_n (1 shell gate(s) exited 77 + 1 driver row(s) — could not run their check; NOT passes; CYRIUS_CHECK_NO_SKIP=1 makes them failures)"
+        cat <<SUMMARY
+── check.sh summary ────────────────────────────────────────────────
+  shell gates: 192 of 192 produced a result, 0 NOT RUN
+  failures:    0 (the check binary counts as one row here)
+  skipped:     $_n (1 shell gate(s) exited 77 + 1 driver row(s) — could not run their check; NOT passes; CYRIUS_CHECK_NO_SKIP=1 makes them failures)
+SUMMARY
         if [ "$#" -gt 0 ]; then
-            echo "  SKIPPED — these ran but could not check anything, and are NOT passes:"
+            printf '  SKIPPED — these ran but could not check anything, and are NOT passes:\n'
             for _l in "$@"; do echo "    $_l"; done
         fi
         if [ "$_n" = 0 ]; then echo "  ALL GREEN"
-        else echo "  GREEN, with $_n gate(s) SKIPPED — no failure, but not everything was checked"; fi
+        else printf '  GREEN, with %s gate(s) SKIPPED — no failure, but not everything was checked\n' "$_n"; fi
         echo "────────────────────────────────────────────────────────────────────"
     } > "$_f"
 }

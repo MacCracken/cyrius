@@ -127,7 +127,7 @@ else
             if [ "$got" = 0 ] && [ "$last" = "$N passed, 0 failed ($N total)" ]; then ok "T aarch64 (qemu): $last"
             else bad "T aarch64 (qemu): exit $got, '$last' $(grep -m3 'FAIL' "$D/t.aout" | tr '\n' ' ')"; fi
         else bad "T aarch64: could not build src/main_aarch64.cyr or the tcyr: $(grep '^error' "$D/t.aerr" 2> /dev/null | head -1)"; fi
-    else echo "  SKIP: T aarch64 — qemu-aarch64 not installed"; fi
+    else echo "  SKIP: T aarch64 — qemu-aarch64 not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
     if command -v wine > /dev/null 2>&1; then
         if CYRIUS_TARGET_WIN=1 "$CC" < "$TC" > "$D/t.exe" 2> "$D/t.werr" && [ -s "$D/t.exe" ]; then
             got=0
@@ -137,7 +137,7 @@ else
             if [ "$got" = 0 ] && [ "$last" = "$N passed, 0 failed ($N total)" ]; then ok "T PE (wine): $last"
             else bad "T PE (wine): exit $got, '$last' $(grep -m3 'FAIL' "$D/t.wout" | tr '\n' ' ')"; fi
         else bad "T PE: the tcyr did not compile: $(grep '^error' "$D/t.werr" | head -1)"; fi
-    else echo "  SKIP: T PE — wine not installed"; fi
+    else echo "  SKIP: T PE — wine not installed"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 fi
 
 echo "A. ~x"
@@ -201,4 +201,5 @@ syscall(60, main());
 echo
 echo "cx_backend_parity: $pass passed, $fail failed"
 [ "$fail" = 0 ] || exit 1
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: cx_backend_parity — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS cx_backend_parity: ~x is the complement on cx (bitset / bitclr with it), an address-taken &fncallN runs its callee there, a call of more than 232 arguments passes every one, and a vector argument beside 14+ ints arrives intact, as on every native backend"

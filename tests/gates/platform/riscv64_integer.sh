@@ -147,9 +147,10 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     if [ "$rc" = 42 ] && cmp -s "$T/dz.want" "$T/dz.got"; then ok "divzero: aarch64 gives the same sixteen"
     else bad "divzero: aarch64: exit $rc, want 42; $(diff "$T/dz.want" "$T/dz.got" | sed -n '2p;4p' | tr '\n' ' ')"; fi
 else
-    echo "  note: no qemu-aarch64, so its answers were not compared"
+    echo "  SKIP: divzero: no qemu-aarch64, so its answers were not compared"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G: $GATE_ROWS rows: ci.yml's one-line programs, three programs of integers that print what x86_64 prints, and a division by zero as aarch64 answers it"
 exit 0

@@ -45,7 +45,7 @@ if git -C "$ROOT" rev-parse --git-dir > /dev/null 2>&1; then
     IDX=$(git -C "$ROOT" ls-files build/ | sed 's|^build/||' | sort)
     check "git ls-files build/ == the .gitignore whitelist" "$TRACKED" "$IDX"
 else
-    echo "  note: not a git checkout — the index cross-check is skipped"
+    echo "  SKIP: axis 0: not a git checkout: the whitelist is not compared with the index"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 P="$T/proj"; mkdir -p "$P/build" "$T/hh" "$T/cyhome"
@@ -82,6 +82,7 @@ for b in cycc cybs asm cycc_aarch64 cycc_riscv64 cyrius; do
 done
 
 if [ "$fails" = "0" ]; then
+    if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: $NAME — cyrius clean keeps every tracked build/ binary ($(echo $TRACKED))"
     exit 0
 fi

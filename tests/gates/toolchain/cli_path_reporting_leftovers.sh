@@ -302,7 +302,7 @@ if command -v sha256sum > /dev/null 2>&1; then
         ok "R8b no hasher on PATH: deps writes the first lock ($nr rows, sha256sum's)"
     else bad "R8b (rc=$rc): $nr rows for $nf files; $(grep -m1 -E 'warning|error' "$W/r8b.out")"; fi
 else
-    echo "  SKIP: R8a R8b — no sha256sum to compare the in-process digest with"
+    echo "  SKIP: R8a R8b — no sha256sum to compare the in-process digest with"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── W: the PE CLI under wine ─────────────────────────────────────────────────────────────────
@@ -381,9 +381,10 @@ if command -v wine > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; th
         ok "W9c wine: a relative path still joins onto the manifest's directory ($PW9/../dep)"
     else bad "W9c wine: the relative path (rc $rc): $(grep -m1 -E 'error|resolved' "$W/w9.out" | tr -d '\r')"; fi
 else
-    echo "  SKIP: W8 — wine (or sha256sum) not found; the PE leg runs where wine is installed, and on cass"
+    echo "  SKIP: W8 — wine (or sha256sum) not found; the PE leg runs where wine is installed, and on cass"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 echo "$G: $pass passed, $fail failed"
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) failed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $pass rows"

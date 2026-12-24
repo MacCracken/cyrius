@@ -157,7 +157,7 @@ STUB
     fail "P0 under bash -eo pipefail a helper ended the run: rc $p0, $(tr '\n' ' ' < "$D/p0.out") — a closing \`[ … ] && x=…\` again"
   fi
 else
-  echo "  SKIP: P0 — no bash on PATH (the \`bash -eo pipefail\` child cannot run)"
+  echo "  SKIP: P0 — no bash on PATH (the \`bash -eo pipefail\` child cannot run)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 # ── L1: x86 ──────────────────────────────────────────────────────────────────────────────
@@ -195,7 +195,7 @@ else
     chmod +x "$D/q2.cyr.a64"; got=0; timeout 60 qemu-aarch64 "$D/q2.cyr.a64" || got=$?
     [ "$got" = 128 ] || fail "L2 aarch64: the 16,000-fn program exits $got under qemu-aarch64, want 128"
   else
-    echo "  SKIP: L2 aarch64 run — qemu-aarch64 not installed (the timing and the note rows ran)"
+    echo "  SKIP: L2 aarch64 run — qemu-aarch64 not installed (the timing and the note rows ran)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
   fi
 fi
 
@@ -230,7 +230,7 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
   erow aarch64 "$D/cc_a64" timeout 20 qemu-aarch64
 else
   erow aarch64 "$D/cc_a64"
-  echo "  SKIP: E aarch64 run — qemu-aarch64 not installed (the dead-list rows ran)"
+  echo "  SKIP: E aarch64 run — qemu-aarch64 not installed (the dead-list rows ran)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 # riscv64 (6.8.1): the seed is aarch64's own (backend/common/dce_words.cyr), so L2 times both.
 if ! "$D/stage1" < "$ROOT/src/main_riscv64.cyr" > "$D/cc_rv64" 2> /dev/null; then fail "E riscv64: cannot build src/main_riscv64.cyr"
@@ -238,7 +238,7 @@ elif chmod +x "$D/cc_rv64" && command -v qemu-riscv64 > /dev/null 2>&1; then
   erow riscv64 "$D/cc_rv64" timeout 20 qemu-riscv64
 else
   erow riscv64 "$D/cc_rv64"
-  echo "  SKIP: E riscv64 run — qemu-riscv64 not installed (the dead-list rows ran)"
+  echo "  SKIP: E riscv64 run — qemu-riscv64 not installed (the dead-list rows ran)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 [ "$NFAIL" -eq 0 ] && echo "  ok: E only_y and gid\$i8 dead after the instance nested in outer(), main live (x86, aarch64, riscv64)"
 
@@ -246,5 +246,6 @@ if [ "$NFAIL" -gt 0 ]; then
   echo "FAIL: dce_seed_pass_linear: $NFAIL rows"
   exit 1
 fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: dce_seed_pass_linear — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS dce_seed_pass_linear (the DCE seed pass is linear in the fn count on x86 and aarch64, and exact)"
 exit 0

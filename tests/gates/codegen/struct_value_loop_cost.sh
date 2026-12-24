@@ -851,10 +851,10 @@ leg() {
 }
 LEGS=""
 if [ -n "$A64" ]; then
-    if [ -n "$Q" ]; then LEGS="$LEGS a64"; else echo "  (7) NOT RUN: aarch64 - no qemu-aarch64 here (pi and ecb run $ROW)"; fi
+    if [ -n "$Q" ]; then LEGS="$LEGS a64"; else echo "  (7) NOT RUN: aarch64 - no qemu-aarch64 here (pi and ecb run $ROW)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 fi
 [ -n "$CXCC" ] && LEGS="$LEGS cx"
-if [ "$WINE" = 1 ]; then LEGS="$LEGS pe"; else echo "  (7) NOT RUN: PE - wine is not installed (cass runs $ROW)"; fi
+if [ "$WINE" = 1 ]; then LEGS="$LEGS pe"; else echo "  (7) NOT RUN: PE - wine is not installed (cass runs $ROW)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 for lg in $LEGS; do
     for rw in "$ROW" "$ROW2"; do
         rn=$(basename "$rw" .tcyr)
@@ -871,6 +871,6 @@ for lg in $LEGS; do
     done
 done
 
-if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — a frame struct's 8-byte fields are its slots, and a struct-valued #inline fn is replayed ($GATE_ROWS rows)"; exit 0; fi
-echo "FAIL: $G — $GATE_FAILS check(s) failed"
-exit 1
+if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS check(s) failed"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — a frame struct's 8-byte fields are its slots, and a struct-valued #inline fn is replayed ($GATE_ROWS rows)"

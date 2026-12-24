@@ -146,8 +146,10 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
   # the live store's lib, not this tree's — and failed under a store-less HOME. CHANGELOG [6.6.17]
   rc=0; ( ulimit -c 0 && "$T/a64" --allow-undef < "$T/tail.cyr" > "$T/tail_a64" 2>/dev/null && chmod +x "$T/tail_a64" && cd "$T" && sh -c 'qemu-aarch64 ./tail_a64' >/dev/null 2>&1 ) 2>/dev/null || rc=$?
   if [ "$rc" -eq 132 ] || [ "$rc" -eq 139 ]; then pass=$((pass + 1)); else _bad "aarch64 --allow-undef tail binary exited $rc under qemu, expected the UDF trap (132)"; fi
+else echo "  SKIP: the trap the refusal prevents, on aarch64 (qemu-aarch64 is not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL undefined_tail_call_refused: $fail row(s) red, $pass green"; exit 1; fi
+if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: undefined_tail_call_refused — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS undefined_tail_call_refused: $pass rows — tail/non-tail/dead-first refused on$HERE, pre-pass warning on each, --allow-undef honoured$DRV_NOTYET_SAID"
 exit 0
