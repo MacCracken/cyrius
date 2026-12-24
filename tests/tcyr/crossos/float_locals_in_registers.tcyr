@@ -869,13 +869,13 @@ fn vec_row(): i64 {
 # ── 6.8.2: aarch64 keeps a 16-byte vector in v16-v31, and three moves go ─────────────────────────────────────────
 # An operation reads a vector's register in place (O), an operation, a splat or a load whose result only goes to a
 # vector writes that vector's register (V), and a store the next one writes over before anything reads it is not made.
-# None of it may skip a value: a `return` reads v0 (`vret`), two paths meet at one store, each with its value in v0, or
-# each loading it (`vjoin`), a new vector takes the register of one the word between still reads (`vtake`), a chain
-# writes one vector three times a turn and leaves the loop from the top (`vchain`), a batch kernel (`fmla`) or lanes
-# put in one at a time run between a vector's write and its read (`vkern`, `vlanes`), one half of a 256-bit vector has a
-# lane read while the other does not (`vhalf`), and v0, stored to a vector in memory, is the next operation's operand
-# still (`vstore`: a store reads the register it names, it does not write it). Each `_r` fn against its twin `_m`, its
-# vectors in memory.
+# None of it may skip a value: a `return` reads v0 (`vret`; v1 too, `vret4`), two paths meet at one store, each with its
+# value in v0, or each loading it (`vjoin`), a new vector takes the register of one the word between still reads
+# (`vtake`), a chain writes one vector three times a turn and leaves the loop from the top (`vchain`), a batch kernel
+# (`fmla`) or lanes put in one at a time run between a vector's write and its read (`vkern`, `vlanes`), one half of a
+# 256-bit vector has a lane read while the other does not (`vhalf`), and v0, stored to a vector in memory, is the next
+# operation's operand still (`vstore`: a store reads the register it names, it does not write it). Each `_r` fn against
+# its twin `_m`, its vectors in memory.
 fn vret_r(c, a: f64v2, b: f64v2): f64v2 {
     var r: f64v2 = f64v2_mul(a, b);
     if (c > 0) { r = f64v2_add(r, b); return r; }
@@ -886,6 +886,18 @@ fn vret_m(c, a: f64v2, b: f64v2): f64v2 {
     var k = vkeep(&r) + vkeep(&a) + vkeep(&b);
     if (c > 0) { r = f64v2_add(r, b); return r; }
     return f64v2_sub(r, a);
+}
+# 32 bytes are returned in v0 and v1: a `return` reads both
+fn vret4_r(c, a: f64v4, b: f64v4): f64v4 {
+    var r: f64v4 = f64v4_mul(a, b);
+    if (c > 0) { r = f64v4_add(r, b); return r; }
+    return f64v4_sub(r, a);
+}
+fn vret4_m(c, a: f64v4, b: f64v4): f64v4 {
+    var r: f64v4 = f64v4_mul(a, b);
+    var k = vkeep(&r) + vkeep(&a) + vkeep(&b);
+    if (c > 0) { r = f64v4_add(r, b); return r; }
+    return f64v4_sub(r, a);
 }
 #inline
 fn vsum(a: f64v2, b: f64v2, c): f64v2 { if (c > 0) { return f64v2_add(a, b); } return f64v2_mul(a, b); }
@@ -1037,6 +1049,11 @@ fn vreg_row(): i64 {
     assert_eq(dg2(vstore_r(a, b)), dg2(vstore_m(a, b)), "a vector stored to memory and read on in v0");
     var p: f64v4 = f64v4_make(bits(1.5), bits(-0.75), bits(0.1), bits(20.0));
     var q: f64v4 = f64v4_make(bits(0.3), bits(7.0), bits(-2.5), bits(0.125));
+    c = 0;
+    while (c < 2) {
+        assert_eq(dg8(vret4_r(c, p, q)), dg8(vret4_m(c, p, q)), "32 bytes returned in the registers they were made in");
+        c = c + 1;
+    }
     var i = 0;
     while (i < 12) { store64(&VC + 64 + i * 8, bits(f64_from(i) * 0.375 - 2.0)); i = i + 1; }
     var wt = dg8(vtake_m(&VC + 64, p, q));

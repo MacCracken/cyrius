@@ -48,15 +48,15 @@
 #       but its two parameters. The knobs: PICKER_CAP=0 names no v16-v31 in the whole of $ROW, DUMP=1 prints a vector's.
 #
 # MUTATION PROOF (programs/dev/mutate.cyr): the landing ignored (S1 across an if-expression's join, 4, 5); a call not
-# recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's
-# target not walked for an operand's deadness (it then proves less, 1); the knobs unread by the cross or native fork (6);
-# a compare's left operand not walked, a tail call's placeholder `b` followed (7); the struct operator's right operand
+# recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's target
+# not walked for an operand's deadness (it then proves less, 1); the knobs unread by the cross or native fork (6); a
+# compare's left operand not walked, a tail call's placeholder `b` followed (7); the struct operator's right operand
 # copied in the replay, not read in place (2: the 1.25x line, 109 / 80). Vectors (6.8.2): the class off for them, or a
 # whole move not counted as a reference, so none may have a register (9); the upper word's own reference ignored (5); a
-# product's operation bits read as a register's number, so no interval may hold one (9); the v0 a `ret` reads taken for
-# dead, a branch that lands between two words ignored by V or by O, a register written before the word between has read
-# it, a result made in vR though v0 is read after, a store taken for a write of the register it stores (5); V off, the
-# overwritten store kept (10).
+# product's operation bits read as a register's number, so no interval may hold one (9); the v0 or the v1 a `ret` reads
+# taken for dead, a branch that lands between two words ignored by V or by O, a register written before the word between
+# has read it, a result made in vR though v0 is read after, a store taken for a write of the register it stores (5); V
+# off, the overwritten store kept (10).
 # mutant: landing_ignored src/backend/aarch64/emit.cyr _a64fr_tidy "if (q > lo) { if (_a64fr_landed(q) == 0) {" => "if (q > lo) { if (1 == 1) {" -> "(4) lnd"
 # mutant: call_unrecorded src/backend/aarch64/emit.cyr _a64fr_word "    if ((w & 0xFC000000) == 0x94000000) { vec_push(_frs_calls, p); return 0; }" => "    if ((w & 0xFC000000) == 0x94000000) { return 0; }" -> "(4) rc"
 # mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "            return _a64fr_ref(0 - imm, 1, nslot);" => "            return 0;" -> "(4) ad"
@@ -75,6 +75,7 @@
 # mutant: op_bits_a_register src/backend/aarch64/emit.cyr _a64fr_hi16 "    if ((w & 0x9F200400) == 0x0E200400) { return _a64fr_ge16(rd, rn, rm, 0); }" => "" -> "(9) vprod_r"
 # mutant: lanes_a_register src/backend/aarch64/emit.cyr _a64fr_hi16 "    if ((w & 0x9FE08400) == 0x0E000400) { return _a64fr_ge16(rd, rn, 0, 0); }" => "" -> "(10) vlanes_r"
 # mutant: ret_v0_dead src/backend/aarch64/emit.cyr _a64fr_dd "if (x < _a64fr_rv) { return 0; } return 1;" => "return 1;" -> "(5) aarch64"
+# mutant: ret_v1_dead src/backend/aarch64/emit.cyr EFREG_PATCH "_a64fr_rv = 2;" => "_a64fr_rv = 1;" -> "(5) aarch64"
 # mutant: vec_landing_ignored src/backend/aarch64/emit.cyr _a64fr_vst "if (o <= lo || _a64fr_landed(o) == 1) {" => "if (o <= lo) {" -> "(5) aarch64"
 # mutant: opnd_landing_ignored src/backend/aarch64/emit.cyr _a64fr_opnd "if (o >= hi || _a64fr_landed(o) == 1) {" => "if (o >= hi) {" -> "(5) aarch64"
 # mutant: register_taken_early src/backend/aarch64/emit.cyr _a64fr_vst "if (_a64fr_fuse(w, x) != 0 || _a64fr_fuse(w, r) != 0) {" => "if (_a64fr_fuse(w, x) != 0) {" -> "(5) aarch64"
@@ -106,7 +107,7 @@ chmod +x "$T/cca"
 ROW=tests/tcyr/crossos/float_locals_in_registers.tcyr
 [ -f "$ROW" ] || { echo "FAIL: $G: $ROW is missing"; exit 1; }
 N=$(grep -cE '^[[:space:]]*(assert(_[a-z]+)?|eq)\(' "$ROW")
-[ "$N" -ge 95 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 95) - rows were lost"; exit 1; }
+[ "$N" -ge 101 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 101) - rows were lost"; exit 1; }
 
 # fn <name> of <syms>: "<lo> <hi>" (the next symbol's address), or nothing
 span() { awk -v f="$1" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2"; }
@@ -428,7 +429,7 @@ vn() { fdis "$1" "$T/v" "$T/v.syms" | grep -cE "$2" || true; }
 VV='[vq](1[6-9]|2[0-9]|3[01])([^0-9]|$)'                 # a class register, as a vector
 VF='(ld|st)u?r[ 	]+q[0-9]+, \[x(29|9)[],]'              # a vector's move at a frame slot (x9: a far one's address)
 if [ -s "$T/v" ]; then
-    for f in vprod vacc vpar vcall vbr vint vnan vmany vwide vmix vret vjoin vtake vchain vkern vlanes vhalf vstore; do
+    for f in vprod vacc vpar vcall vbr vint vnan vmany vwide vmix vret vret4 vjoin vtake vchain vkern vlanes vhalf vstore; do
         x=$(vn "${f}_r" "$VV"); mr=$(vn "${f}_r" "$VF"); mm=$(vn "${f}_m" "$VF")
         if [ "$x" -gt 0 ] && [ "$mr" -lt "$mm" ]; then ok "(9) ${f}_r: $x instructions name v16-v31; $mr frame moves of a vector, its twin $mm"
         else bad "(9) ${f}_r: $x instructions name v16-v31 (want > 0); $mr frame moves of a vector (want fewer than its twin's $mm)"; fi
@@ -442,7 +443,7 @@ if [ -s "$T/v" ]; then
     st=$(vn vhi 'stu?r[ 	]+q[0-9]+, \[x29')
     if [ "$st" -ge 1 ]; then ok "(9) vhi: a vector whose upper word is read alone keeps its store"
     else bad "(9) vhi: no vector store to the frame (want >= 1: its upper word is read there)"; fi
-    for f in vpar vbr vmix vret vjoin vchain vlanes; do
+    for f in vpar vbr vmix vret vret4 vjoin vchain vlanes; do
         n=$(vn "${f}_r" "$VF"); x=$(vn "${f}_r" "$VV")
         if [ "$n" = 0 ] && [ "$x" -gt 0 ]; then ok "(10) ${f}_r: no vector goes through the frame"
         else bad "(10) ${f}_r: $n frame moves of a vector (want 0), $x instructions name v16-v31 (want > 0)"; fi
