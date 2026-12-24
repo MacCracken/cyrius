@@ -1,7 +1,7 @@
 # ADR-008: The riscv64 Target — RV64GC, One Driver, and a Number Rule Without Clashes
 
-**Status**: Accepted — in the tree and self-hosting since 6.8.1; no release ships it before 6.8.2
-**Date**: 2026-12-23 (cyrius 6.8.1)
+**Status**: Accepted — self-hosting since 6.8.1; the x86_64 Linux release has the cross compiler since 6.8.2
+**Date**: 2026-12-23 (cyrius 6.8.1); brought up to 6.8.2 on 2026-12-24
 **Related**: [ADR-003](003-fixed-heap-layout.md) (the heap map, shared by every driver),
 [ADR-005](005-two-step-bootstrap.md) (the fixpoint this target is held to as well)
 
@@ -22,7 +22,7 @@ without asking, which the user can turn.
 ## Decision
 
 1. **The baseline is RV64GC** (user, 2026-12-22). The output runs on every 64-bit RISC-V Linux machine. Nothing in it
-   needs the vector extension; vector operations will compile to scalar code (6.8.2). A newer instruction may only come
+   needs the vector extension: a vector operation is scalar code, lane by lane (6.8.2). A newer instruction may only come
    later, behind a run-time probe.
 2. **Every instruction is 4 bytes** (user, 2026-12-22, for this minor). No compressed instruction is written, so an
    image states only the double-float ABI: `e_machine` 243, `e_flags` 4.
@@ -31,8 +31,11 @@ without asking, which the user can turn.
    `1000 +` the kernel's number, except three that keep x86_64's because the translation also rearranges their
    arguments: `SYS_RENAMEAT`, `SYS_POLL` and `SYS_EPOLL_WAIT`. A number that has no translation answers -ENOSYS (-38)
    and never runs another call; written as a literal, it is reported by name.
-4. **The names** (agent default): `CYRIUS_ARCH_RISCV64`, `#ifplat riscv64` and `cycc_riscv64` today; `--riscv64` and
-   `target = "riscv64"` when the CLI learns the target (6.8.2).
+4. **The names** (agent default): `CYRIUS_ARCH_RISCV64`, `#ifplat riscv64` and `cycc_riscv64`; for the CLI, since 6.8.2,
+   `--riscv64` and a dependency's `target = "riscv64"`. The Windows, macOS and aarch64 Linux CLIs have no compiler for
+   riscv64 and refuse `--riscv64` by name. Programs run under `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there.
+   `cyrius distlib` compiles a bundle for riscv64 too, and a bundle that does not compile there alone is a warning, as for
+   agnos.
 5. **One driver for both hosts, and no tracked native binary** (agent default). `src/main_riscv64.cyr` is the cross
    compiler when `cycc` compiles it, and the native compiler when `cycc_riscv64` does. Decision 3 makes that possible:
    the driver's own raw numbers mean the same on both hosts. The cross-built native compiler and the one it builds of
@@ -41,37 +44,40 @@ without asking, which the user can turn.
    the thread's slots in `tp`: set for the first thread by the library, for the others by the kernel at `clone`. An
    executable starts with `tp` 0, no block yet: Linux leaves the calling process's `tp` in it across `execve`, so the
    entry clears it (6.8.2). No other emitter writes `tp`, and none writes `gp`; an `asm { }` block can.
-7. **What is missing is refused by name, never dropped** (agent default). An emitter nobody has written stops the
-   compile at its first use a program can reach: `the riscv64 backend cannot compile this yet: EI2F is not written`,
-   exit 1, no image. In a fn nothing calls it stops nothing, as a call of an undefined fn there does not. The table
-   below says what is missing, and until when.
+7. **What the target does not have is refused, never dropped** (agent default). A source that asks for it stops the
+   compile, exit 1, no image: the table below has the list. Another output format is refused before the compile. Every
+   emitter shared code can call is written since 6.8.2, so one that is missing is an undefined fn of the compiler, and the
+   compiler does not build, as with every other backend. The few that riscv64 does not have because shared code asks first
+   (jump tables, the register allocator) end the compile by name if they are ever called.
 8. **A division by zero answers as on aarch64** (agent default). `a / 0` is 0 and `a % 0` is `a`; the least i64 divided
    by -1 is itself, with remainder 0. RISC-V's own `div` answers -1 for `a / 0`, so each division carries two more
    instructions. x86_64, Windows and cx stop the program instead. The guide said nothing of it before 6.8.1 and now
    states both.
 9. **The Orange Pi RV2 (`ssh rv`) is the fifth verification host** (user, 2026-12-22), from 6.8.1. `cycc_riscv64` must
-   rebuild itself byte for byte on the board, not only under qemu, and the release gate asks for it. The whole
-   `tests/tcyr` corpus joins on that host in 6.8.2, when floats and SIMD exist.
+   rebuild itself byte for byte on the board, not only under qemu, and the release gate asks for it. Since 6.8.2 the whole
+   `tests/tcyr` corpus runs there too, as on the other four.
+10. **Float and vector arithmetic gives x86_64's bits** (agent default, 6.8.2). RISC-V's float unit has one NaN for every
+    answer; the compiler checks each result, and where it is a NaN makes the one x86_64 has. A dot sums in x86_64's order.
+    `f64v_fmadd`, `f64v_dot` and `f64v_axpy` round twice and `f32v8_fma` once, as there.
 
-### What 6.8.1 does not have
+### What riscv64 does not have
 
 | Missing | What happens | Until |
 |---|---|---|
-| Floats, `f32` and `f64`, literals and conversions included | refused by name | 6.8.2 |
-| Vectors and the packed builtins | refused by name | 6.8.2 |
-| `u128` | refused by name | 6.8.2 |
-| A struct over 8 bytes, or a `dyn`, as the result of a fn (passing one by value works) | refused by name | 6.8.2 |
-| `cycc_riscv64` in a release, a `cyrius build` flag, an install | not there: built from the tree by hand | 6.8.2 |
-| `lib/` modules that include the folded sakshi (`log`, `tls`, …) | undefined `_SK_SYS_*` | 6.8.2 (sakshi 2.7.3) |
-| `kernel;`, `shared;` and `object;` | refused, exit 1 | no release named |
-| An `async fn` that awaits in its own body | refused by name | no release named |
-| Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s; the note says so | no release named |
+| An `async fn` that awaits in its own body | refused by name, as on aarch64 and cx | v6.8.x, with aarch64's |
+| `kernel;` | refused by name | v6.8.x ([a bare-metal target](../development/proposals/2026-12-23-a-bare-metal-riscv64-target.md)) |
+| `shared;` and `object;` | refused | no release named |
+| Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s; the note says so | v6.8.x after 6.8.2, with aarch64's (user, 2026-12-23) |
+| A release for a riscv64 machine: an archive, the installer | `install.sh` says so there; the native compiler and CLI are built from the tree | v6.8.x (user, 2026-12-23) |
 | Jump tables, the register allocator, compressed instructions | not used; programs run without | no release named |
+
+The placements are [roadmap.md](../development/roadmap.md)'s. 6.8.1 had the integer half alone: it refused floats, vectors,
+`u128` and a struct over 8 bytes as a fn's result by name, no release had the compiler, and the CLI had no option for it.
 
 ## Implementation notes
 
-- `src/backend/riscv64/` has six files: `emit`, `jump`, `fixup` and `syscalls`, and since 6.8.2 `float` (the scalar
-  floats) and `vector` (lane by lane: the base has no vector instruction). The dead-code pass is aarch64's own,
+- `src/backend/riscv64/` has six files: `emit`, `jump`, `fixup`, `syscalls`, `float` (the scalar floats) and `vector`
+  (lane by lane: the base has no vector instruction). The dead-code pass is aarch64's own,
   moved to `src/backend/common/dce_words.cyr` for any backend whose instructions are all 4 bytes, and the rows of the
   system-call translation are the ones aarch64 reads, `src/backend/common/syscall_rows.cyr`.
 - What shared code needs to know about a backend it asks by name (`src/backend/common/target.cyr`), and a backend that
@@ -88,22 +94,28 @@ without asking, which the user can turn.
 
 ## Consequences
 
-- The compiler's own source needs no emitter that is missing, so the self-host came before floats did. It is
-  4,957,728 bytes in 6.8.1, the same under qemu-riscv64 and on the board.
-- 538 of the 966 `.tcyr` files compile for riscv64 in 6.8.1. On the board 533 pass, none fails, and 5 skip
-  themselves by name: they test macOS or Windows. Of the others, 332 need an emitter that is not written and 96 stop at
-  sakshi, which has its riscv64 arm since 6.8.2 (sakshi 2.7.3).
-- A program that includes a library with float code compiles as long as it cannot reach that code.
+- The compiler's own source uses no float and no vector, so the self-host came a release before them. Compiled for riscv64
+  the compiler is @@RV64_SELF_BUILT_BYTES@@ bytes in 6.8.2 (4,957,728 in 6.8.1), the same under qemu-riscv64 and on the board.
+- Every `.tcyr` file compiles for riscv64 since 6.8.2. On the board @@RV64_CORPUS_PASS@@ of @@RV64_CORPUS_FILES@@ pass, none
+  fails, and @@RV64_CORPUS_SKIP@@ skip themselves by name: they test macOS or Windows, or need libssl. In 6.8.1 538 of 966
+  compiled.
 - A number the kernel itself reads, as a seccomp filter's is, must be written without the 1000: `SYS_IOCTL - 1000`.
-- A float result is set to come back in `a0` (`_BACKEND_F64_IN_FP` is 0). 6.8.2 writes the float emitters and can
-  change it.
-- 6.8.2 owes this ADR an update: the table above, the CLI names of decision 4, and the corpus figures.
+- A float is its bits in `a0` between operations and as a fn's result (`_BACKEND_F64_IN_FP` is 0), as an integer is. Between
+  fns the float registers carry vectors alone.
+- A program for riscv64 that calls `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan` includes `lib/math.cyr`, as for
+  aarch64: the float unit has no instruction for them. The result has aarch64's bits, within 1 ulp. Decision 10 does not
+  cover them: x86_64 computes them on its x87 unit, and the last bit can differ.
 
 ## Tests
 
-`tests/gates/platform/riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_integer.sh`, `riscv64_values.sh`, `riscv64_dead_code.sh`,
-`riscv64_syscall_routes.sh`, `riscv64_peer_calls.sh`, `riscv64_asm_arms.sh` and `riscv64_selfhost_qemu.sh` (the compiler under
-qemu, on a CPU with RV64GC and nothing more too), which CI's `riscv64` job runs with the core and integer gates; the `rv64` rows of every gate that reads
-`tests/gates/drivers.inc`; `tests/gates/codegen/far_condition_every_target.sh`; on the board,
-`scripts/cross-os-selfhost.sh rv crossos`. How to run them:
-[dev-tools-linux.md](../development/dev-tools-linux.md), *riscv64*.
+- `tests/gates/platform/`: `riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_integer.sh`, `riscv64_values.sh` (floats, vectors,
+  `u128` and struct results against x86_64's bytes), `riscv64_dead_code.sh`, `riscv64_syscall_routes.sh`,
+  `riscv64_peer_calls.sh`, `riscv64_asm_arms.sh`, and `riscv64_selfhost_qemu.sh` (the compiler under qemu, on a CPU with
+  RV64GC and nothing more too).
+- The `rv64` rows of every gate that reads `tests/gates/drivers.inc`, and `tests/gates/codegen/far_condition_every_target.sh`.
+- The CLI: `tests/gates/toolchain/cli_riscv64_target.sh`; the installed release: `ci_installs_the_release_tarball.sh`.
+- CI's `riscv64` job: the core, integer, values and self-host gates, a new project through `cyrius build`, `run` and `test`,
+  and the whole corpus under qemu.
+- The board: `scripts/cross-os-selfhost.sh rv crossos`, a leg of the release gate.
+
+How to run them: [dev-tools-linux.md](../development/dev-tools-linux.md), *riscv64*.

@@ -76,17 +76,17 @@ Five steps, a 3b and a 3c, fail-fast, in this order — 3b and 3c start after 3 
 - [ ] **3** check.sh all-green (record N) — the gate checks check.sh's **exit status**, not just its `N passed, 0 failed` line, because the shell gates run *after* the check binary and its summary does not cover them
 - [ ] **3b** stub sweep — no gate passes on a compiler that does nothing (`scripts/stub-sweep.sh`, started after 3, judged after 4; skipped by `--quick`): 0 VACUOUS and 0 SKIPPED AFTER A COMPILER CALL under stubs A and B (record caught / compiler-free / excluded)
 - [ ] **3c** gate mutants — every defect a gate declares on a `# mutant:` header line still turns its named row red (`programs/dev/mutate.cyr`, beside 3b; alone: `sh scripts/release-gate.sh --gate-mutants`): 0 SURVIVED, 0 WRONG ROW, 0 STALE ANCHOR, 0 NOT MEASURED (record the count)
-- [ ] **4** cross-OS on all **four** hosts — **ecb** (macOS-arm64) · **ach** (Intel-Mac x86-macho) · **cass** (Windows PE) · **pi** (aarch64) — each `SELFHOST_OK` **and** `LIBTEST_OK` on REAL hardware, on the corpus `scripts/cross-os-selfhost.sh` selects for the host: the whole tcyr corpus on every host in its `CO_FULL_HOSTS` (all four since 6.7.14), `tests/tcyr/crossos/` elsewhere
+- [ ] **4** cross-OS on all **five** hosts — **ecb** (macOS-arm64) · **ach** (Intel-Mac x86-macho) · **cass** (Windows PE) · **pi** (aarch64) · **rv** (riscv64, since 6.8.1) — each `SELFHOST_OK` **and** `LIBTEST_OK` on REAL hardware, on the corpus `scripts/cross-os-selfhost.sh` selects for the host: the whole tcyr corpus on every host in its `CO_FULL_HOSTS` (all five since 6.8.2), `tests/tcyr/crossos/` elsewhere
 - [ ] **5** bench recorded (self_compile ms + cycc B) — non-blocking, but the number goes in the CHANGELOG
 
 `ach` is a **first-class gate host, not a tail** — it was added to this loop at v6.4.59 after
 the Intel-Mac toolchain rotted ungated for ~2.5 minors (`scripts/release-gate.sh` step 4 is a flat
-`for H in ecb ach cass pi`; the four legs start beside check.sh and step 4 waits for them,
+`for H in ecb ach cass pi rv`; the legs start beside check.sh and step 4 waits for them,
 `CYRIUS_GATE_SERIAL=1` walks them one at a time). Step 4 passes the `tests/tcyr/crossos/`
 SUBDIRECTORY (the `vr01_` filename glob it used until v6.5.11 is retired), and
 `scripts/cross-os-selfhost.sh` picks the corpus per host: a host in its `CO_FULL_HOSTS` runs the
 WHOLE tcyr corpus instead (6.7.12's D8 — ecb, ach and pi from 6.7.12, cass from 6.7.14, when its
-full run reached zero), so today every host runs every `tests/tcyr` file. Each leg **prints its
+full run reached zero, rv from 6.8.2), so today every host runs every `tests/tcyr` file. Each leg **prints its
 own coverage** — "corpus: ALL N of M tcyr", or "N of M tcyr selected by subdir" on a host off the
 list — so a subset can no longer read as authoritative. `CYRIUS_CROSS_OS_FULL=0` forces the
 `crossos/` subset (`=1` the whole corpus on any host). A host joins `CO_FULL_HOSTS` only when its
@@ -111,7 +111,7 @@ floor, a re-triage that keeps re-pinning the same item).
 
 <!-- TEMPLATE — copy for each closeout:
 ### vX.Y.0 closeout — YYYY-MM-DD
-- Gates: check.sh NNN · cross-OS ecb/ach/cass/pi green · self_compile NNN ms · cycc NNN B · dead-code floor NN fns
+- Gates: check.sh NNN · cross-OS ecb/ach/cass/pi/rv green · self_compile NNN ms · cycc NNN B · dead-code floor NN fns
 - Judgment / compliance: <findings, or "clean">
 - Backlog re-triage: N archived, N re-pinned — <notes>
 - Follow-ups spawned: <issues / patches>

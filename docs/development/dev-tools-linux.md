@@ -46,7 +46,7 @@ rustup default stable
 ```
 
 The gates read nothing beyond these packages and the cyrius checkout: since 6.7.16 no other
-project's checkout, built or not (`release-gate.sh` step 4 also needs the four verification
+project's checkout, built or not (`release-gate.sh` step 4 also needs the five verification
 hosts over `ssh`, and one driver row needs **outbound HTTPS to 1.1.1.1:443** — see *The network*
 below). The table under *What the gates need* is the measurement behind both lines.
 
@@ -173,19 +173,23 @@ The cyrius compiler itself is **bootstrapped**, not packaged: `sh bootstrap/boot
 - **Local self-host repro:** `qemu-aarch64 ./cycc_a64 < src/main_aarch64.cyr` and `wine ./cycc.exe < src/main_win.cyr` (run from the repo root, with `cycc_a64` / `cycc.exe` from the lines above) reproduce the real-hardware self-host result locally: each output equals its compiler byte for byte.
   ⚠ **A `.tcyr` that spawns itself needs an aarch64 `binfmt_misc` entry to run under `qemu-aarch64`** on an x86_64 host. `qemu-user` emulates one process: the test's child `execve` of its own aarch64 ELF goes to the host kernel, which without the entry refuses it `ENOEXEC` (`qemu-aarch64 -strace` shows `errno=8 (Exec format error)`), so the spawn answers 127 and every row that reads the child fails — a false aarch64 defect. Measured 2026-10-19 on this box with no entry: `crossos/exec_capture_status.tcyr` 13 passed / 14 failed (rc 14) and `crossos/process_capture_closed_std_fds.tcyr` 7 / 37 (rc 37), both green on real `pi`. Install `qemu-user-binfmt` (Arch `extra`; Debian / Ubuntu) and check `ls /proc/sys/fs/binfmt_misc/qemu-aarch64`, or run those files with `sh scripts/qemu-corpus.sh aarch64 <file.tcyr>`, which needs no entry on the host (6.8.2; see *riscv64* below), or on `pi`. The self-spawning files (derive the list, never quote its count): `grep -rlE 'argv\(0\)|/proc/self/exe' tests/tcyr --include='*.tcyr'`. `programs/dev/xb.cyr` prints this note when it runs such a file with no entry. (6.7.16; a cyrius program since 6.7.17)
   ⚠ **qemu-user has no `process_vm_readv` / `process_vm_writev`.** Both answer -38 under `qemu-aarch64` (11.1.2), so `crossos/ns_rootfs_syscalls.tcyr` reads 14 passed / 5 failed (rc 5) there and 19 / 19 on real `pi`. The file does not excuse them on aarch64 — a -38 there is its own defect signature (a number routed to no call) — so read those five rows on `pi` (6.7.16's D75, the user, 2026-10-20; the file's header says the same). The other two local emulators name what they lack instead of failing: the x86_64 `cxvm` prints `not run: this host has no <call> route` for the calls it refuses (`ns_rootfs_syscalls.tcyr`: 4 passed, 0 failed, 14 not-run lines; `sysinfo_uname.tcyr`'s uname / sysinfo and `platform/sandbox_syscalls.tcyr`'s prctl too), and `bench_timer_floor.tcyr` names its no-op-versus-clock-read row there (an interpreted no-op costs ~2 µs against a ~3 µs clock read), and a PE build under `wine` prints `not run: this wine prefix has no system roots` per group that needs the system trust store, plus `not run: wine's crypt32 does not set certificate property <id>` per memory-store row (`crossos/tls_system_trust_store.tcyr` in a fresh prefix: 170 passed, 0 failed). Neither fires on real hardware (cass reads 301 / 301). (6.7.16)
-- **Authoritative verify:** `sh scripts/cross-os-selfhost.sh <ecb|ach|pi|cass|rv> [tcyr-subdir]` self-hosts on the real host (qemu/wine are for fast iteration; **real hardware is the gate** — see CLAUDE.md "Cross-OS self-host is non-negotiable, on REAL hardware"). Arg 2 is a **subdirectory of `tests/tcyr`**, not a filename glob: the release gate passes `crossos` for every host (`scripts/release-gate.sh` step 4), and a directory that does not exist is a hard `LIBTEST_FAIL` (`scripts/cross-os-selfhost.sh`, the `no such directory tests/tcyr/$LIBTEST` check) instead of a glob that matches nothing and passes. `CYRIUS_CROSS_OS_FULL=1` runs the whole `tests/tcyr` corpus instead (it alone also starts the lib-test, 6.7.12), and the hosts in the script's `CO_FULL_HOSTS` run it by default (6.7.12, D8 — ecb, ach and pi; cass since 6.7.14, when its full run reached zero; `CYRIUS_CROSS_OS_FULL=0` forces the subset). Safe to run concurrently (a private `mktemp -d` locally, a per-run `~/_cyaud_<id>` remotely, `C:\cyrius-tests\_cyaud_<id>` on cass): the release gate starts the legs beside check.sh and waits for them at step 4 (`CYRIUS_GATE_SERIAL=1` walks them one at a time after it).
+- **Authoritative verify:** `sh scripts/cross-os-selfhost.sh <ecb|ach|pi|cass|rv> [tcyr-subdir]` self-hosts on the real host (qemu/wine are for fast iteration; **real hardware is the gate** — see CLAUDE.md "Cross-OS self-host is non-negotiable, on REAL hardware"). Arg 2 is a **subdirectory of `tests/tcyr`**, not a filename glob: the release gate passes `crossos` for every host (`scripts/release-gate.sh` step 4), and a directory that does not exist is a hard `LIBTEST_FAIL` (`scripts/cross-os-selfhost.sh`, the `no such directory tests/tcyr/$LIBTEST` check) instead of a glob that matches nothing and passes. `CYRIUS_CROSS_OS_FULL=1` runs the whole `tests/tcyr` corpus instead (it alone also starts the lib-test, 6.7.12), and the hosts in the script's `CO_FULL_HOSTS` run it by default (6.7.12, D8 — ecb, ach and pi; cass since 6.7.14, when its full run reached zero; rv since 6.8.2; `CYRIUS_CROSS_OS_FULL=0` forces the subset). Safe to run concurrently (a private `mktemp -d` locally, a per-run `~/_cyaud_<id>` remotely, `C:\cyrius-tests\_cyaud_<id>` on cass): the release gate starts the legs beside check.sh and waits for them at step 4 (`CYRIUS_GATE_SERIAL=1` walks them one at a time after it).
 
 ## riscv64
 
-`cycc_riscv64` is in the tree and not in a release until 6.8.2
-([platform-status.md](../platform-status.md), [ADR-008](../adr/008-riscv64-target.md)). It is built by hand, from the
-repo root:
+The x86_64 Linux release has `cycc_riscv64` since 6.8.2, and a program is `cyrius build --riscv64 prog.cyr prog`, or
+`cyrius run --riscv64 prog.cyr` ([the guide](../guides/cyrius-guide.md#targeting-riscv64-linux); what works is in
+[platform-status.md](../platform-status.md), the decisions in [ADR-008](../adr/008-riscv64-target.md)). For work on the
+compiler itself, build it from the tree, at the repo root:
 
 ```sh
 cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64
 build/cycc_riscv64 < prog.cyr > prog && chmod +x prog
 ulimit -c 0; qemu-riscv64 ./prog
 ```
+
+In a cyrius checkout that has a `build/cycc`, `cyrius build --riscv64` runs the `cycc_riscv64` in `build/`, not the
+installed one: build it again after a change.
 
 **Under qemu.**
 
@@ -196,8 +200,8 @@ ulimit -c 0; qemu-riscv64 ./prog
   `aarch64` too). It builds the cross compiler from the tree, compiles the files and runs them here, together with the
   riscv64 programs they start: the kernel refuses those without a `binfmt_misc` entry, and the script gives each of its
   jobs one of its own, with no root and nothing installed (Linux 6.7). Where the system refuses a user namespace, it uses
-  the host's own entry (package `qemu-user-binfmt`), which is how CI's `riscv64` job runs the corpus. Measured 2026-12-23
-  under qemu 11.2: 972 files run, 962 pass, 7 skip and 3 fail as listed, for riscv64 and for aarch64.
+  the host's own entry (package `qemu-user-binfmt`), which is how CI's `riscv64` job runs the corpus. Measured 2026-12-24
+  under qemu 11.2: 974 files run, 964 pass, 7 skip and 3 fail as listed, for riscv64 and for aarch64.
 - ⚠ **When a test fails here, run it on the board before looking for a bug.** What qemu-user cannot do is the list in that
   script, with the reasons: those 3 (`ns_rootfs_syscalls`, `path_failure_errno`, `thread_detach`, in
   `tests/tcyr/crossos/`) and `sync_mutex_contended`, which measures time and fails only on some runs. A row can name an
@@ -236,7 +240,8 @@ sh scripts/cross-os-selfhost.sh rv crossos
 
 is its leg of the release gate (6.8.1). The compiler built here rebuilds itself on the board, twice, and the three files
 must be the same bytes; then cxvm, the native CLI (`cyrius self` too) and the compiler's flags are checked. It runs the
-whole corpus, as every host in the script's `CO_FULL_HOSTS` does (6.8.2).
+whole corpus, as every host in the script's `CO_FULL_HOSTS` does (6.8.2): half an hour on the idle board (measured
+2026-12-23).
 
 ## Verify your env
 

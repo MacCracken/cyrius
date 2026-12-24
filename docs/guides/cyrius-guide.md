@@ -32,7 +32,8 @@ a `bool` checks every write into it, and a struct type is checked on copies and 
 `i64` is the core tenet, not the only type. A deliberate, narrow exception
 exists for math hot paths: scalar `f64` floats and the SIMD vector types
 (`f64v2` / `f64v4`, `f32v4` / `f32v8`, and the integer vectors), backed by
-SSE2 / AVX2 / NEON builtins (`lib/math.cyr`, `lib/simd.cyr`). These are
+builtins (SSE2 / AVX2 / NEON, and lane by lane on riscv64 and cx:
+`lib/math.cyr`, `lib/simd.cyr`). These are
 reinterpreted bit patterns — float ops use explicit `f64_from` / `f64_to`
 (and `f32_from` / `f32_to` for 32-bit lanes) conversions, not a full float
 type system. See [SIMD Vectors](#simd-vectors) for the full type set,
@@ -190,8 +191,8 @@ into its `f32` parameter, so a value kept in an `f64` variable reads back unchan
 a method, a trait member, an element of `: (f32, i64)`, a `const fn`. The call is an `f32`: `half(x) * x` is
 single-precision arithmetic and `var r = half(x);` declares an f32, at top level too. `return 1.5;` and `return d;` of an
 `f64` round, and a `: f64` fn's `return half(x);` widens. The value travels in an f64's return register (`xmm0` on the x86
-family, `x0` on aarch64, which is not the C ABI's `s0`). Through 6.7.22 `: f32` was refused, and `: (f32, i64)` handed its
-first value back as an untyped word, so `a * a` on it was integer arithmetic. `a, b = f();` takes an `f32` variable as a
+family, `x0` on aarch64, which is not the C ABI's `s0`, and `a0` on riscv64, not C's `fa0`). Through 6.7.22
+`: f32` was refused, and `: (f32, i64)` handed its first value back as an untyped word, so `a * a` on it was integer arithmetic. `a, b = f();` takes an `f32` variable as a
 target, as it takes an `f64` one.
 
 **A float literal beside an `f32` is an `f32` (6.7.23, the user's decision, 2026-12-19).** With `x: f32`, `x * 2.0`,
@@ -6257,8 +6258,8 @@ every captured vector argument passed the capture's address unchecked: `|k| ri(b
 same calls on the local were refused.
 
 **A value-form `v: f32v8` parameter is its 32 bytes (6.7.13), as `v: f64v4` is:** two XMM registers
-(SysV), two V registers (aarch64), four cx slots, a 32-byte copy-in through a pointer on Win64. It
-takes an f32v8 local; any other vector — an f64v4 too, the same size — is refused by name,
+(SysV), two V registers (aarch64), four f registers (riscv64), four cx slots, a
+32-byte copy-in through a pointer on Win64. It takes an f32v8 local; any other vector — an f64v4 too, the same size — is refused by name,
 `value-form SIMD arg type mismatch (callee expects f32v8)`, and an f32v8 local into `v: f64v4`
 likewise (`.. expects f64v4`), on Win64 as well, which checked no value-form vector argument before
 (an f64v2 local into `v: f64v4` compiled there and read past it). ⚠ Through 6.7.12 `v: f32v8` was one
@@ -6561,7 +6562,7 @@ delegate to the 4-lane NEON emitters (since 6.5.49; they were return-0 stubs
 before), and `lib/simd.cyr` routes `f32v8` through native `f32v4` NEON, so the
 verb works on aarch64; only a native 256-bit path (as opposed to 2×128-bit)
 stays x86-AVX2-only. The scalar `f64` /
-`f64v2` / `f64v4` ops (backed by SSE2 / NEON / cx scalar loops) are likewise
+`f64v2` / `f64v4` ops (backed by SSE2, NEON, or scalar code on riscv64 and cx) are likewise
 available on every target.
 
 ## Includes
@@ -6973,8 +6974,8 @@ the same as `#ifdef CYRIUS_ARCH_<PLAT>`. It closes with `#endplat` or `#endif`:
 ```
 
 Recognized plat tokens: `x86`, `aarch64` and, since 6.8.1, `riscv64`
-(`CYRIUS_ARCH_RISCV64`, which `cycc_riscv64` defines; no release ships that compiler
-before 6.8.2, see [riscv64](#targeting-riscv64-linux-681-from-the-source-tree)).
+(`CYRIUS_ARCH_RISCV64`, which a `--riscv64` build defines: see
+[Targeting riscv64 Linux](#targeting-riscv64-linux)).
 Any other token (`x86_64`, `linux`, `macos`, `windows`, ...) is not an error: it never
 matches, so the block is skipped and an `#else` arm is taken. For an OS, use `#ifdef CYRIUS_TARGET_*`.
 `#ifplat` works in the main source and in included files. (Before v6.6.20 it was not
@@ -7983,8 +7984,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > counts it apart (a suite ends `P passed, F failed` and then `K skipped: …`), never as a pass and
 > never as a failure; one real row beside the skips is a pass. A file that skips on EVERY host
 > asserted nothing anywhere: the release gate's union (`scripts/release-gate.sh --union-verdict`)
-> needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows and
-> aarch64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
+> needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows,
+> aarch64 Linux and riscv64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
 > pass on a host that ran nothing; write `assert_skip("not on this platform: …")`. Nor a
 > "reached here" / "probe completed" marker (`assert(1, ..)`, `assert(1 == 1, ..)`): reaching a
 > line is not a result — assert the value the line was guarding (a call's return, a flag the branch
@@ -8990,7 +8991,7 @@ asm { wrmsr; rdmsr; cpuid; }    # System instructions
 `in` and `out` take the accumulator (`al`, `ax` or `eax`) and `dx`, and the accumulator's width is
 the encoding: `in al, dx` EC, `in ax, dx` 66 ED, `in eax, dx` ED; `out dx, al` EE, `out dx, ax`
 66 EF, `out dx, eax` EF. Any other operand (`in bl, dx`, an immediate port `in al, 0x60`) is
-refused, naming it. aarch64 has no `in` / `out`, and cx no inline asm; both refuse `in` by name.
+refused, naming it. aarch64 and riscv64 have no `in` / `out`, and cx no inline asm; each refuses `in` by name.
 (6.7.14: `in` was `unexpected in`, because it lexes as the for-in keyword, and both instructions
 ignored their operands, so `out dx, eax` assembled as `out dx, al`.)
 
@@ -10203,7 +10204,7 @@ fn f(v): i64 {
   right operand contributes its bits. Such a mix warns as the same line in a fn does (6.7.23: `const A = 1.5 * 2;` was 1.5e-323,
   the bits 3, in silence). f64 is computed
   by an integer-only IEEE-754 implementation (the bootstrap compiler has no float), bit-exact
-  with x86-64 and AArch64 — round to nearest even, subnormals, infinities, signed zeros. A NaN
+  with x86-64, AArch64 and RISC-V — round to nearest even, subnormals, infinities, signed zeros. A NaN
   is refused (its bits differ between targets), as are division by zero, an f64 out of the
   i64 range in `f64_to`, more than 10,000,000 steps, and calls nested deeper than 2,000.
 
@@ -11738,9 +11739,10 @@ because the Mach-O branch mapped `unlinkat` to Darwin's `unlink` with an arg-shi
 dropped the dirfd and the flag — right for `unlink`, fatal for `rmdir`, which is the same
 syscall distinguished only by `AT_REMOVEDIR`. Five of the seven defects found there were
 half-fixes that stopped at the first symptom. If you add a wrapper, add a test for it under
-`tests/tcyr/crossos/`, or it is never run off-host — the release gate's cross-OS leg selects
-that DIRECTORY (the old `vr01_` filename prefix was retired at v6.5.11; a file named that way
-anywhere else is not run on the other hosts).
+`tests/tcyr/crossos/`, the directory that every cross-OS run covers. The release gate runs the
+whole corpus on all five hosts (four of them since 6.7.14, riscv64 since 6.8.2), but
+`CYRIUS_CROSS_OS_FULL=0` runs that directory alone. (The old `vr01_` filename prefix, retired at
+v6.5.11, selects nothing.)
 
 **The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
 wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
@@ -11749,7 +11751,7 @@ wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_co
 `sys_epoll_set` (#20; its `EP_KEYS` target 6.8.1) and `sys_sock_connect_dl` (#47) (6.7.22), and
 `sys_boot_kernel` (#116) (6.7.23).
 No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
-`CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos file.
+`CYRIUS_TARGET_AGNOS` and skip on all five hosts, a pass that covers nothing. They have no crossos file.
 Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23, 25 and 26, which run
 each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
 answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
@@ -12121,8 +12123,9 @@ sh bootstrap/bootstrap.sh
 # Build a program
 cyrius build src/main.cyr build/myapp
 
-# Cross-compile for aarch64
+# Cross-compile for aarch64 or riscv64 Linux
 cyrius build --aarch64 src/main.cyr build/myapp_arm
+cyrius build --riscv64 src/main.cyr build/myapp_riscv
 
 # Run tests
 sh scripts/check.sh              # Full audit: self-host + heap + tests + lint
@@ -12643,7 +12646,7 @@ extra access, so the real append survives).
 
 `O_NOFOLLOW`, `O_DIRECTORY` and `O_CREAT|O_EXCL` have their POSIX meaning on Windows since
 v6.6.9 — asserted by the same `tests/tcyr/crossos/open_flags_per_target.tcyr` rows on real
-Windows, Linux, macOS and aarch64:
+Windows, macOS and Linux (x86_64, aarch64 and riscv64):
 
 | Flags | Linux | Windows (v6.6.9) |
 |---|---|---|
@@ -13686,7 +13689,7 @@ The rules, in order:
 5. **Routing the number is only half of portability — the STRUCT the call fills is the other
    half, and it differs in WIDTH as well as offset.** Read every field through the peer's own
    offset enum (`STAT_*`, `STATFS_*`), never a number you counted on x86. Two live examples:
-   `st_mode` is at +24 on x86_64-Linux, +16 on aarch64-Linux and +4 on Darwin arm64; and
+   `st_mode` is at +24 on x86_64-Linux, +16 on aarch64-Linux and riscv64-Linux and +4 on Darwin arm64; and
    Darwin's `struct statfs` starts with a **32-bit** `f_bsize` immediately followed by
    `f_iosize`, where Linux's is a full 8 bytes — so `load64(&buf + STATFS_BSIZE)` on macOS
    returns `f_bsize | (f_iosize << 32)`, i.e. 4503599627374592 for a 4096-byte block on a
@@ -13843,35 +13846,90 @@ is a *secondary* reference and where it disagrees with the kernel, the doc is th
 `docs/development/issues/`; the spawn-argv gap's original filing
 ("2026-06-03-agnos-followup-after-boot.md") has since moved to `issues/archived/`.
 
-## Targeting riscv64 Linux (6.8.1, from the source tree)
+## Targeting riscv64 Linux
 
-`src/main_riscv64.cyr` is a compiler for riscv64 Linux. It reproduces itself on real hardware. The x86_64 Linux release
-has it as `cycc_riscv64` since 6.8.2, and `cyrius build --riscv64` runs it: the one beside the CLI's own `cycc`, or in the
-current directory's `build/`. There is no release for a riscv64 machine yet, and `install.sh` says so there; a CLI built
-for one from the source tree needs no option. By hand, from the root of a cyrius checkout:
+`cyrius build --riscv64` compiles a program for 64-bit RISC-V Linux on x86_64 Linux (6.8.2). The x86_64 Linux release has
+the compiler for it, `cycc_riscv64`.
 
 ```sh
-cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64
-build/cycc_riscv64 < hello.cyr > hello && chmod +x hello
-qemu-riscv64 ./hello          # or copy it to a riscv64 machine
+cyrius build --riscv64 src/main.cyr build/myapp     # copy build/myapp to the riscv64 machine and run it there
+cyrius run --riscv64 src/main.cyr one two           # build it and run it here, under qemu-riscv64
+cyrius test --riscv64                               # every test of the project, the same way
 ```
 
-The output is a static executable for RV64GC, the instruction set every 64-bit RISC-V Linux machine runs. It uses no
-vector and no compressed instruction. `--pie` and `CYRIUS_WX=0` work as on x86_64.
+`build` needs no emulator. The verbs that run a program (`run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`) start it
+with `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there, from the package `qemu-user`. Without one they fail and say so:
 
-| What a program uses | In 6.8.1 |
+```text
+error: --riscv64 runs the program under qemu-riscv64, and it is not installed (package qemu-user)
+```
+
+What every other verb does with a target is the table in *Cross-Building for Windows*, above. The Windows, macOS and aarch64
+Linux CLIs have no compiler for riscv64 and refuse `--riscv64` by name.
+
+This program prints `riscv64` and `1.750` under `cyrius run --riscv64`, and `another architecture` and `1.750` without the
+option:
+
+```
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/fmt.cyr"
+
+fn mean(a: f64, b: f64): f64 { return (a + b) / 2.0; }
+
+#ifplat riscv64
+println("riscv64");
+#else
+println("another architecture");
+#endif
+fmt_float(mean(1.5, 2.0), 3);
+println("");
+syscall(60, 0);                  # x86_64's number for exit: the compiler translates it
+```
+
+A dependency that only a riscv64 build needs says so in its `[deps.NAME]` table: `target = "riscv64"`. A riscv64 build
+takes that one, the ones for `linux` and the ones with no `target`, and none that names `x86_64` or `aarch64` (the values
+of `target` are under *Manifest keys*).
+
+**What the program needs.** Nothing but a 64-bit RISC-V Linux machine. The output is a static executable for RV64GC, the
+instruction set all of them run, with the double-float ABI. It uses no vector and no compressed instruction, on a processor
+that has them too: a vector operation is done lane by lane (*Portability*, under SIMD). `--pie` and `CYRIUS_WX=0` work as on
+x86_64.
+
+**What is different there.** The language and the standard library are the ones this guide describes, and float and vector
+arithmetic gives x86_64's bits, a NaN's too. Where the guide says "on every target", it means the targets a release ships,
+and riscv64 is one since 6.8.2. These are the exceptions:
+
+| A program with | on riscv64 |
 |---|---|
-| Integers, memory, structs (passed by value too), closures, `callptr`, `dyn`, `defer`, threads, atomics, `asm { }`, the bounds and coverage modes | works |
-| Floats, vectors, `u128`, a fn that returns a struct over 8 bytes or a `dyn` | refused by name until 6.8.2 |
-| A stdlib module that includes the folded sakshi (`lib/log.cyr`, `lib/tls.cyr`, …) | does not compile; since 6.8.2 it does (sakshi 2.7.3 has the arm) |
-| An `async fn` that awaits in its own body, `kernel;`, `shared;`, `object;` | refused; no release is named for them |
+| an `async fn` that awaits in its own body | refused by name, as on aarch64 and cx. An `async fn` that does not, and an `await` outside one, work |
+| `kernel;` or `shared;` | refused: `` error: `kernel;` is not supported for riscv64 ELF output `` |
+| `object;` | refused, as on aarch64: `unexpected object` |
+| `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan`, and no `include "lib/math.cyr"` | refused, naming the include, as on aarch64 |
+| one of those five, with the include | the last bit can differ from x86_64's, which computes them on its x87 unit; riscv64 gives aarch64's bits. Both are within 1 ulp. `_f64_exp_polyfill` and its four kin give the same bits on every target ([Math Builtins](#math-builtins)) |
+| code nothing calls, under `CYRIUS_DCE=1` | the code is filled with `nop`s and stays in the file, as on aarch64; the globals and strings only it names go |
+| `lib/dynlib.cyr`, `lib/fdlopen.cyr`, the libssl backend of `lib/tls.cyr` | decline at run time, as on aarch64: they are for x86_64 Linux. The native TLS of `lib/tls.cyr` works |
 
-A refusal names the backend's missing piece and the place: `error:<source>:3:26: the riscv64 backend cannot compile this
-yet: EI2F is not written`. Code no call reaches is not refused, so a program may include a library that has float code
-beside the integer code it uses. Where this guide says "on every target", it means the targets a release ships.
+In code of your own, an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above). A raw system-call
+number is x86_64's, or 1000 more than riscv64's own (rule 8 of the rules above). And a division by zero does not stop the
+program: `a / 0` is 0, as on aarch64.
 
-For code of your own: an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above), a raw
-system-call number follows rule 8 of the rules above, and a division by zero answers 0, as on aarch64.
+**On a riscv64 machine.** There is no release for one yet: `install.sh` says so there. The compiler does run on it, and
+rebuilds itself there byte for byte. One source file, `src/main_riscv64.cyr`, is both compilers. From the root of a
+cyrius checkout on x86_64:
+
+```sh
+cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64   # runs here, writes riscv64
+cat src/main_riscv64.cyr | build/cycc_riscv64 > cycc && chmod +x cycc                       # runs on riscv64
+cat cbt/cyrius.cyr | build/cycc_riscv64 > cyrius && chmod +x cyrius                         # the CLI for that machine
+```
+
+With the last two in one directory on the machine, `cyrius build` there makes riscv64 programs with no option. It refuses
+`--aarch64`, `--win`, `--agnos` and the bare-metal targets by name.
+
+In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
+or a `dyn`.
 
 ## Position-Independent Executables (PIE) (v6.1.6)
 
@@ -13887,7 +13945,7 @@ Enable PIE via the `--pie` flag or `CYRIUS_PIE=1` environment variable (`--pie` 
 `unknown flag '--pie'` and only the environment variable worked):
 
 ```sh
-cyrius build --pie src/main.cyr build/myapp       # x86_64 or aarch64
+cyrius build --pie src/main.cyr build/myapp       # x86_64; with --aarch64 or --riscv64, that target
 # or
 CYRIUS_PIE=1 cyrius build src/main.cyr build/myapp
 ```
