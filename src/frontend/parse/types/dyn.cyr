@@ -473,7 +473,7 @@ fn _dyn_tx(S, sid): i64 { return _tr_find(S, L64(S + 0x1A6018 + (sid - 1) * 8) +
 # inline aggregate (the declared one, or a frame temp the destination copies from). CHANGELOG [6.7.8]
 var _ti_dyn = 0;    # per impl (4096 words): 0 never formed, 1 refused, else (its vtable global + 1) << 1
 var _dsr_tp = 0;    # FORM: the type T's name, its bytes ...
-var _dsr_tn = 0;    # ... and their count
+var _dsr_tl = 0;    # ... and their count
 var _dsr_tsid = 0;  # 6.7.17: ... or the struct it names (1-based), printed as written (`B<i32>`); 0 = print the bytes
 var _dsr_ii = 0;    # FORM: the impl of the dyn's trait for T
 var _dsr_ds = 0;    # the dyn being formed (its sid), for the refusals' words
@@ -550,7 +550,7 @@ fn _dyn_amp_name(S, a, b): i64 {
 }
 fn _dyn_lit(s, n): i64 {
     _dsr_tp = s;
-    _dsr_tn = n;
+    _dsr_tl = n;
     _dsr_tsid = 0;
     return 1;
 }
@@ -559,7 +559,7 @@ fn _dyn_tset(S, noff): i64 {
     _dsr_tp = S + 0xEC00000 + noff;
     var n = 0;
     while (load8(_dsr_tp + n) != 0) { n = n + 1; }
-    _dsr_tn = n;
+    _dsr_tl = n;
     _dsr_tsid = 0;
     return 1;
 }
@@ -967,7 +967,7 @@ fn _dyn_f8p(S, a): i64 {
 }
 
 # ── the pair (Tr, T): its impl, its one check, its vtable ───────────────────────────────────────
-# The impl of dyn `dsid`'s trait for T (`_dsr_tp` / `_dsr_tn`), checked and its vtable registered on
+# The impl of dyn `dsid`'s trait for T (`_dsr_tp` / `_dsr_tl`), checked and its vtable registered on
 # its first forming, reported at token `ti`; -1 = refused (F6, or the pair's own refusal).
 fn _dyn_pair(S, dsid, ti): i64 {
     var tx = _dyn_tx(S, dsid);
@@ -1001,11 +1001,11 @@ fn _dyn_impl_of(S, tx): i64 {
 fn _dyn_tname_is(S, noff): i64 {
     var q = S + 0xEC00000 + noff;
     var i = 0;
-    while (i < _dsr_tn) {
+    while (i < _dsr_tl) {
         if (load8(q + i) != load8(_dsr_tp + i)) { return 0; }
         i = i + 1;
     }
-    if (load8(q + _dsr_tn) != 0) { return 0; }
+    if (load8(q + _dsr_tl) != 0) { return 0; }
     return 1;
 }
 # F6 — no `impl Tr for T`.
@@ -1014,7 +1014,7 @@ fn _dyn_f6(S, ti, tx): i64 {
     PRSTR("no `impl ");
     _dyn_pn(S, L64(_tr_tab + tx * 32));
     PRSTR(" for ");
-    if (_dsr_tsid > 0) { _sn_pr(S, _dsr_tsid); } else { _ew(_dsr_tp, _dsr_tn); }   # 6.7.17
+    if (_dsr_tsid > 0) { _sn_pr(S, _dsr_tsid); } else { _ew(_dsr_tp, _dsr_tl); }   # 6.7.17
     PRSTR("` - a ");
     _dyn_ps(S, _dsr_ds);
     PRSTR(" is formed only from a type that implements ");

@@ -15,10 +15,16 @@
 #   A2  the list holds no array that is gone.
 #   A3  a top-level global there has a scalar type of 8 bytes or fewer, when it has one: cybs ignores the type and
 #       gives a global 8 bytes, an array 8 bytes an element.
+#   A4  no name is two things cybs mixes up. It looks a name up as an enum member, then a local, then a fn, then a
+#       global. In gen1 a global with a fn's name was the fn's address (src/ had two: B5, B6), and a local or a
+#       global with an enum member's name would be the member. cycc reads the global, or the local, in each case.
 #   B1  `#inline` fns nested three deep: gen1 and $CYCC write the same program.
 #   B2  a PE with 2,160 bytes of `#pe_import` names: the same.
 #   B3  a 200-byte CYRIUS_JSX_PRAGMA: the same JavaScript.
 #   B4  an error in an included file whose path is longer than 512 bytes: the same message.
+#   B5  a struct literal baked into the image, in a program with a block: the same program (gen1 exited 132: the
+#       table of block marks was a global with a fn's name, and the marks were stored over that fn's code).
+#   B6  a dyn formed from a literal: the same (gen1 exited 139: a type name's length was read as a fn's address).
 # An array in a top-level BLOCK (`if (..) { var x[N]; }`) is a global too, N * 8 bytes under cycc and N under cybs, so
 # A reads every declaration outside a fn, wherever it stands on its line; an array inside a fn is N bytes in both.
 #
@@ -31,6 +37,8 @@
 # mutant: listed_too_small src/frontend/lex/pp/derive.cyr - "var _pp_dl[136];" => "var _pp_dl[128];" -> "A: src/frontend/lex/pp/derive.cyr: _pp_dl[128]"
 # mutant: wide_type src/frontend/parse/stmt.cyr - "var _masg_ix: i64[3];" => "var _masg_ix: u128[3];" -> "A3: src/frontend/parse/stmt.cyr: _masg_ix"
 # mutant: block_table_bare src/main.cyr - "            var probe[1];" => "            var probe[1]; if (n > 0) { var probe_w[4]; }" -> "A: src/main.cyr: probe_w[4]"
+# mutant: block_marks_named_as_fn src/common/util.cyr - "var _gvs_top = 0;" => "var _gvs_top = 0;\nvar _gvs_mark = 0;" -> "A4: _gvs_mark"
+# mutant: local_named_as_member src/common/util.cyr _gvs_pop "var hi = GVCNT(S);" => "var hi = GVCNT(S); var SYS_GETPID = 0;" -> "A4: SYS_GETPID"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: cybs_word_tables_typed: cannot resolve ROOT"; exit 1; }
 cd "$ROOT" || { echo "FAIL: cybs_word_tables_typed: cannot cd to $ROOT"; exit 1; }
@@ -76,24 +84,49 @@ while :; do
   mv "$D/files2" "$D/files"
 done
 nf=$(wc -l < "$D/files")
-# One line per global that has an array or a type: `B <file> <name> <N>` bare, `T <file> <name> <type>` typed. A fn
-# starts at column 0 and ends at the next `}` there, or on its own line. Strings and comments are taken out first.
+# One line per global that has an array or a type: `B <file> <name> <N>` bare, `T <file> <name> <type>` typed. One
+# line per name with two meanings: `C <name>: <where>`. A fn starts at column 0 and ends at the next `}` there, or on
+# its own line. Strings and comments are taken out first.
 cat > "$D/walk.awk" <<'AWK'
 function word(s) { sub(/^[ \t]+/, "", s); sub(/[^A-Za-z_0-9].*/, "", s); return s }
+# The files lib/syscalls_<os>.cyr are alternatives: a name in two of them is one thing on each, so any other place wins.
+function at(tab, nm) { if (nm ~ /^[A-Za-z_]/ && (!(nm in tab) || tab[nm] ~ /^lib\/syscalls_/)) tab[nm] = FILENAME ":" FNR }
+function parts(t, sep, tab,    a, i, n) { n = split(t, a, sep); for (i = 1; i <= n; i++) at(tab, word(a[i])) }
+function clash(ta, a, tb, b, reads,    nm) {
+  for (nm in ta) if (nm in tb && !(ta[nm] ~ /^lib\/syscalls_/ && tb[nm] ~ /^lib\/syscalls_/))
+    print "C " nm ": " a " at " ta[nm] " and " b " at " tb[nm] ": cybs reads " reads ". Rename one"
+}
 function vars(t,    nm, d, ar) {
   while (match(t, /(^|[^A-Za-z_0-9])var +[A-Za-z_]/)) {
     t = substr(t, RSTART + RLENGTH - 1); nm = word(t)
-    if (infn) continue
+    if (infn) { at(loc, nm); continue }
+    at(glob, nm)
     d = substr(t, length(nm) + 1); sub(/^ +/, "", d)
     if (d ~ /^\[/) { sub(/^\[ */, "", d); sub(/ *\].*/, "", d); print "B", FILENAME, nm, d }
     else if (d ~ /^:/) { sub(/^: */, "", d); ar = (d ~ /^[A-Za-z_0-9]+ *\[/) ? "array" : "scalar"; print "T", FILENAME, nm, word(d), ar }
   }
 }
-FNR == 1 { infn = 0 }
+FNR == 1 { infn = 0; inen = 0 }
 { l = $0; gsub(/'([^'\\]|\\.)'/, "0", l); gsub(/"([^"\\]|\\.)*"/, "\"\"", l); sub(/#.*/, "", l) }
-l ~ /^((pub|public|private|secret) +)*fn / { infn = 1; vars(l); infn = (l !~ /\}[ \t]*$/); next }
+inen || l ~ /^[ \t]*((pub|public|private|secret) +)*enum / {
+  s = l; if (!inen) { inen = 1; if (!sub(/^[^{]*\{/, "", s)) s = "" }
+  if (sub(/\}.*/, "", s)) inen = 0
+  parts(s, "[;,]", mem); next
+}
+l ~ /^((pub|public|private|secret) +)*fn / {
+  s = l; sub(/^((pub|public|private|secret) +)*fn +/, "", s); at(fnat, word(s))
+  if (match(s, /\([^)]*\)/)) parts(substr(s, RSTART + 1, RLENGTH - 2), ",", loc)
+  infn = 1; vars(l); infn = (l !~ /\}[ \t]*$/); next
+}
 l ~ /^\}/ { infn = 0 }
 { vars(l) }
+END {
+  clash(glob, "a global", fnat, "a fn", "the global as the fn")
+  clash(mem, "an enum member", loc, "a local", "the local as the member")
+  clash(mem, "an enum member", glob, "a global", "the global as the member")
+  for (n in fnat) nf++; for (n in glob) ng++; for (n in mem) nm++; for (n in loc) nl++
+  print "N", nf + 0, ng + 0, nm + 0, nl + 0
+}
 AWK
 xargs awk -f "$D/walk.awk" < "$D/files" > "$D/decls"
 nb=$(grep -c '^B ' "$D/decls" || true); nt=$(grep -c '^T .* array$' "$D/decls" || true)
@@ -113,6 +146,15 @@ awk '$1 == "T" && $4 !~ /^(i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool)$/ {
     print $2 ": " $3 " has the type " $4 ", no scalar of 8 bytes or fewer: cybs gives it 8 bytes" ($5 == "array" ? " an element" : "") }' "$D/decls" > "$D/a3"
 if [ -s "$D/a3" ]; then while read -r l; do bad "A3: $l"; done < "$D/a3"
 else ok "A3: every top-level type is a scalar of 8 bytes or fewer"; fi
+read -r _ n1 n2 n3 n4 <<EOF
+$(grep '^N ' "$D/decls")
+EOF
+if [ "$n1" -lt 6000 ] || [ "$n2" -lt 1800 ] || [ "$n3" -lt 500 ] || [ "$n4" -lt 2500 ]; then
+  bad "A4: only $n1 fns, $n2 globals, $n3 enum members and $n4 locals read (floors 6000, 1800, 500, 2500)"
+fi
+sed -n 's/^C //p' "$D/decls" | sort > "$D/a4"
+if [ -s "$D/a4" ]; then while read -r l; do bad "A4: $l"; done < "$D/a4"
+else ok "A4: $n1 fns, $n2 globals, $n3 enum members and $n4 names of locals: none is two things to cybs"; fi
 
 # ── B: gen1 ───────────────────────────────────────────────────────────────────────────────
 bootstrap/asm < bootstrap/cybs.cyr > "$D/cybs" 2>/dev/null || true
@@ -185,6 +227,17 @@ printf 'include "%s/mid.cyr"\nsyscall(60, mid());\n' "$L" > "$D/b4.cyr"
 both B4 "an error in a file whose path is $(printf '%s/mid.cyr' "$L" | wc -c) bytes" 1 b4.cyr
 grep -q "d/mid\.cyr:3:.*nope1" "$D/c.err" || bad "B4: premise: build/cycc does not name the included file and its line 3"
 
+# B5, B6 — each program needs a global of the compiler that had the name of one of its fns.
+printf 'struct P { a; b; }\nfn f(x): i64 { if (x > 1) { return x; } return 0; }\nvar p = P { 3, 2 };\nsyscall(60, f(p.a));\n' > "$D/b5.cyr"
+both B5 "a baked struct literal beside a block" 0 b5.cyr
+cat > "$D/b6.cyr" <<'CYR'
+trait Area { fn area(self): i64; }
+impl Area for i64 { fn area(self): i64 { return self * self; } }
+fn main(): i64 { var d: dyn Area = 5; return d.area(); }
+syscall(60, main());
+CYR
+both B6 "a dyn formed from a literal" 0 b6.cyr
+
 if [ "$fail" -ne 0 ]; then echo "FAIL cybs_word_tables_typed: $fail row(s) red"; exit 1; fi
-echo "PASS cybs_word_tables_typed: the compiler's top-level tables have the room under cybs that they have under cycc, and gen1 does what build/cycc does on the four inputs that broke it"
+echo "PASS cybs_word_tables_typed: the compiler's top-level tables have the room under cybs that they have under cycc, and gen1 does what build/cycc does on the six inputs that broke it"
 exit 0

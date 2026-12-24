@@ -2359,23 +2359,23 @@ fn SUSEC(S, v): i64 { store64(S + 0x1903D0, v); return 0; }
 # so its pop does nothing: push/pop are balanced by depth, so the value a pop reads is always
 # the one its own push wrote, and a fn body's blocks can never mark a global.
 # CHANGELOG [6.6.6]
-var _gvs_mark = 0;
+var _gvs_top = 0;
 fn _gvs_push(S): i64 {
-    if (_gvs_mark == 0) { _gvs_mark = alloc(1024 * 8); }
+    if (_gvs_top == 0) { _gvs_top = alloc(1024 * 8); }
     var d = GSDEP(S);
     if (d < 0) { return 0; }
     if (d >= 1024) { return 0; }
     var m = 0 - 1;
     if (GINFN(S) != 1) { m = GVCNT(S); }
-    store64(_gvs_mark + d * 8, m);
+    store64(_gvs_top + d * 8, m);
     return 0;
 }
 fn _gvs_pop(S, dep): i64 {
-    if (_gvs_mark == 0) { return 0; }
+    if (_gvs_top == 0) { return 0; }
     if (dep < 0) { return 0; }
     if (dep >= 1024) { return 0; }
-    var lo = load64(_gvs_mark + dep * 8);
-    store64(_gvs_mark + dep * 8, 0 - 1);
+    var lo = load64(_gvs_top + dep * 8);
+    store64(_gvs_top + dep * 8, 0 - 1);
     if (lo < 0) { return 0; }
     var hi = GVCNT(S);
     while (lo < hi) {
