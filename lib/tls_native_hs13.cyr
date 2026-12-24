@@ -3237,6 +3237,8 @@ fn tls_native_server_new_session_ticket(ctx, out, out_max): i64 {
 # by both ticket issuance verification and the resumed handshake.
 # The early secret, binder key and Finished key are `secret var`s, zeroised on every return (they
 # were three no-free global allocations per call, never wiped). CHANGELOG [6.7.18]
+# A negative psk_len is TLS_ERR_INVALID_PARAM with `out` not written: it answered TLS_OK with a binder made
+# of whatever the stack held. CHANGELOG [6.8.3]
 fn tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out): i64 {
     secret var early_b[_TLS_MAX_DIGEST_LEN];
     secret var binder_key_b[_TLS_MAX_DIGEST_LEN];
@@ -3244,11 +3246,12 @@ fn tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out):
     var zero_b[_TLS_MAX_DIGEST_LEN];
     var hlen = _tn_hash_len(hash_algo);
     if (th_len != hlen) { return TLS_ERR_INVALID_PARAM; }
+    if (psk_len < 0) { return TLS_ERR_INVALID_PARAM; }
     # early_secret = HKDF-Extract(salt=0^hlen, ikm=psk)
     var zero = &zero_b;
     memset(zero, 0, hlen);
     var early = &early_b;
-    _tn_hkdf_extract(zero, hlen, psk, psk_len, hash_algo, early);
+    if (_tn_hkdf_extract(zero, hlen, psk, psk_len, hash_algo, early) != 0) { return TLS_ERR_INTERNAL; }
     # binder_key = Derive-Secret(early, "res binder", "")
     var binder_key = &binder_key_b;
     var empty_th = _tn_empty_transcript(hash_algo);
@@ -3262,11 +3265,13 @@ fn tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out):
         return TLS_ERR_INTERNAL;
     }
     # binder = HMAC(finished_key, transcript_hash)
+    var hr = 0;
     if (hash_algo == TLS_HASH_SHA384) {
-        hmac_sha384(fk, hlen, transcript_hash, th_len, out);
+        hr = hmac_sha384(fk, hlen, transcript_hash, th_len, out);
     } else {
-        hmac_sha256(fk, hlen, transcript_hash, th_len, out);
+        hr = hmac_sha256(fk, hlen, transcript_hash, th_len, out);
     }
+    if (hr != 0) { return TLS_ERR_INTERNAL; }
     return TLS_OK;
 }
 

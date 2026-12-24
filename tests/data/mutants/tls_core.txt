@@ -1,0 +1,12 @@
+# tls_core.txt — 6.8.3: a TLS core function given a length it cannot use, or refused by the primitive or the allocator under
+# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs13).
+# Not declared, because nothing can reach it today: a failed hkdf_extract behind the length checks.
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+psk_length lib/tls_native_keysched.cyr tls_native_keysched_set_psk "    if (psk_len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "set_psk, a negative length: TLS_ERR_INVALID_PARAM"
+binder_length lib/tls_native_hs13.cyr tls_native_psk_binder "    if (psk_len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "psk_binder, a negative length: TLS_ERR_INVALID_PARAM"
+dhe_length lib/tls_native_keysched.cyr tls_native_keysched_derive_handshake "    if (dhe_len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "derive_handshake, a negative dhe_len: TLS_ERR_INVALID_PARAM"
+handshake_published_early lib/tls_native_keysched.cyr tls_native_keysched_derive_handshake "    made[0] = hs;\n" => "    made[0] = hs;\n    store64(ks + 32, hs);\n" -> crypto/tls_core_refuses_bad_lengths.tcyr "  no secret of the phase can be read"
+master_published_early lib/tls_native_keysched.cyr tls_native_keysched_derive_master "    made[0] = ms;\n" => "    made[0] = ms;\n    store64(ks + 40, ms);\n" -> crypto/tls_core_refuses_bad_lengths.tcyr "  no secret of the phase can be read"
+unmade_left lib/tls_native_keysched.cyr _tn_ks_unmade "memset(p, 0, hash_len);" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  none is left in a block"

@@ -1,0 +1,208 @@
+# tls_core_refuses_bad_lengths.tcyr — 6.8.3: a TLS core function given a length it cannot use, or refused by the
+# primitive or the allocator under it, answers with an error and leaves nothing half made.
+#
+# ⛔ THE DEFECTS, each measured on 6.8.2:
+#   - tls_native_keysched_set_psk(ks, psk, -1) answered TLS_OK and kept the Early Secret of NO psk;
+#     tls_native_psk_binder(psk, -1, ..) TLS_OK with a binder made of stack bytes; and
+#     tls_native_keysched_derive_handshake(ks, dhe, -1, ts) TLS_OK with three secrets derived from a block nothing
+#     had written: hkdf_extract's -1 was dropped.
+#   - a schedule whose allocator refused a block kept the secrets made before it readable.
+# MUTANTS: tests/data/mutants/tls_core.txt.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/tls.cyr"
+
+alloc_init();
+
+# 1 when the `n` bytes at `p` are all `v`.
+fn _cl_all(p, n, v): i64 {
+    var i = 0;
+    while (i < n) {
+        if ((load8(p + i) & 0xFF) != v) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# ---- an Allocator that refuses its g_fail-th request and remembers what it granted ----
+const CL_MAX = 64;
+var g_ptr: i64[64];
+var g_len: i64[64];
+var g_n = 0;
+var g_req = 0;
+var g_fail = 0;
+fn _cl_alloc(state, size): i64 {
+    g_req = g_req + 1;
+    if (g_req == g_fail) { return 0; }
+    var p = alloc(size);
+    if (g_n < CL_MAX) { g_ptr[g_n] = p; g_len[g_n] = size; g_n = g_n + 1; }
+    return p;
+}
+fn _cl_realloc(state, old, os, ns): i64 { return 0; }
+fn _cl_free(state, p): i64 { return 0; }
+fn _cl_reset(state): i64 { return 0; }
+var A = allocator_new(&_cl_alloc, &_cl_realloc, &_cl_free, &_cl_reset, 0);
+fn _cl_arm(i): i64 {
+    g_req = 0;
+    g_fail = i;
+    g_n = 0;
+    return 0;
+}
+
+# How many of the blocks granted since the arming are `n` bytes long and hold anything but zeros.
+fn _cl_left(n): i64 {
+    var left = 0;
+    var i = 0;
+    while (i < g_n) {
+        if (g_len[i] == n) {
+            if (_cl_all(g_ptr[i], n, 0) == 0) { left = left + 1; }
+        }
+        i = i + 1;
+    }
+    return left;
+}
+
+# RFC 8448 §4: the resumption PSK, its Early Secret, the hash its binder is over and the binder.
+var K_PSK = hex_decode("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3", 64);
+var K_EARLY = hex_decode("9b2188e9b2fc6d64d71dc329900e20bb41915000f678aa839cbb797cb7d8332c", 64);
+var K_BHASH = hex_decode("63224b2e4573f2d3454ca84b9d009a04f6be9e05711a8396473aefa01e924a14", 64);
+var K_BINDER = hex_decode("3add4fb2d8fdf822a0ca3cf7678ef5e88dae990141c5924d57bb6fa31b9e5f9d", 64);
+var K_DHE = hex_decode("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d", 64);
+
+# The PSK rows on one hash: set_psk, then the binder.
+fn t_psk(algo, hlen): i64 {
+    var a[48];
+    var b[48];
+    var ks = tls_native_keysched_new(algo);
+    tls_native_keysched_get_secret(ks, TLS_KS_EARLY, &a);
+    assert_eq(tls_native_keysched_set_psk(ks, K_PSK, 0 - 1), TLS_ERR_INVALID_PARAM,
+      "set_psk, a negative length: TLS_ERR_INVALID_PARAM");
+    tls_native_keysched_get_secret(ks, TLS_KS_EARLY, &b);
+    assert_eq(memeq(&a, &b, hlen), 1, "  the Early Secret is as it was");
+    assert_eq(tls_native_keysched_set_psk(ks, K_PSK, 1 << 63), TLS_ERR_INVALID_PARAM,
+      "  and the smallest length there is");
+    assert_eq(tls_native_keysched_set_psk(ks, K_PSK, 32), TLS_OK, "a real PSK still goes in");
+    tls_native_keysched_get_secret(ks, TLS_KS_EARLY, &b);
+    assert_eq(memeq(&a, &b, hlen), 0, "  and the Early Secret is another");
+    if (algo == TLS_HASH_SHA256) { assert_eq(memeq(&b, K_EARLY, 32), 1, "  RFC 8448's"); }
+    memset(&a, 0xA5, 48);
+    assert_eq(tls_native_psk_binder(K_PSK, 0 - 1, algo, K_BHASH, hlen, &a), TLS_ERR_INVALID_PARAM,
+      "psk_binder, a negative length: TLS_ERR_INVALID_PARAM");
+    assert_eq(_cl_all(&a, 48, 0xA5), 1, "  no binder is written");
+    return 0;
+}
+
+test_group("the PSK: SHA-256");
+t_psk(TLS_HASH_SHA256, 32);
+var bn[32];
+assert_eq(tls_native_psk_binder(K_PSK, 32, TLS_HASH_SHA256, K_BHASH, 32, &bn), TLS_OK, "a real binder");
+assert_eq(memeq(&bn, K_BINDER, 32), 1, "  RFC 8448's");
+test_group("the PSK: SHA-384");
+t_psk(TLS_HASH_SHA384, 48);
+
+# ---- the two later phases ----
+# 1 when `ks` answers TLS_ERR_PROTOCOL for every secret from `lo` to `hi`: none can be read.
+fn _cl_none(ks, lo, hi): i64 {
+    var b[48];
+    var w = lo;
+    while (w <= hi) {
+        if (tls_native_keysched_get_secret(ks, w, &b) != TLS_ERR_PROTOCOL) { return 0; }
+        w = w + 1;
+    }
+    return 1;
+}
+
+fn _cl_transcript(algo): i64 {
+    var ts = tls_native_transcript_init(algo);
+    tls_native_transcript_update(ts, "abc", 3);
+    return ts;
+}
+
+# Whether the Handshake secrets (3) or the Master ones (5) are unreadable. HANDSHAKE = 1, C/S HANDSHAKE = 3, 4;
+# MASTER = 2, the rest 5 .. 8.
+fn _cl_phase_none(ks, master): i64 {
+    if (master == 1) {
+        if (_cl_none(ks, TLS_KS_MASTER, TLS_KS_MASTER) == 0) { return 0; }
+        return _cl_none(ks, TLS_KS_CLIENT_APPLICATION, TLS_KS_RESUMPTION_MASTER);
+    }
+    if (_cl_none(ks, TLS_KS_HANDSHAKE, TLS_KS_HANDSHAKE) == 0) { return 0; }
+    return _cl_none(ks, TLS_KS_CLIENT_HANDSHAKE, TLS_KS_SERVER_HANDSHAKE);
+}
+
+# `ks` through its next phase: Handshake, or Master.
+fn _cl_step(ks, ts, master): i64 {
+    if (master == 1) { return tls_native_keysched_derive_master(ks, ts); }
+    return tls_native_keysched_derive_handshake(ks, K_DHE, 32, ts);
+}
+
+# Refuse each request of a phase in turn: an error, no secret of the phase readable, none left in a block, and the
+# same call made again gives what an unrefused one gives.
+fn t_refused(algo, hlen, master): i64 {
+    var ts = _cl_transcript(algo);
+    var ok = tls_native_keysched_new(algo);
+    if (master == 1) { _cl_step(ok, ts, 0); }
+    _cl_step(ok, ts, master);
+    var want[48];
+    var got[48];
+    var last = TLS_KS_SERVER_HANDSHAKE;
+    if (master == 1) { last = TLS_KS_RESUMPTION_MASTER; }
+    tls_native_keysched_get_secret(ok, last, &want);
+    _cl_arm(0);
+    var ks = tls_native_keysched_new_in(A, algo);
+    if (master == 1) { _cl_step(ks, ts, 0); }
+    _cl_arm(0);
+    _cl_step(ks, ts, master);
+    var reqs = g_req;
+    var errs = 0;
+    var none = 0;
+    var clean = 0;
+    var again = 0;
+    var i = 1;
+    while (i <= reqs) {
+        _cl_arm(0);
+        ks = tls_native_keysched_new_in(A, algo);
+        if (master == 1) { _cl_step(ks, ts, 0); }
+        _cl_arm(i);
+        if (_cl_step(ks, ts, master) == TLS_ERR_OOM) { errs = errs + 1; }
+        none = none + _cl_phase_none(ks, master);
+        if (_cl_left(hlen) == 0) { clean = clean + 1; }
+        _cl_arm(0);
+        if (_cl_step(ks, ts, master) == TLS_OK) {
+            tls_native_keysched_get_secret(ks, last, &got);
+            again = again + memeq(&got, &want, hlen);
+        }
+        i = i + 1;
+    }
+    if (master == 1) { assert_eq(reqs, 8, "the Master phase makes 8 requests"); }
+    else { assert_eq(reqs, 5, "the Handshake phase makes 5 requests"); }
+    assert_eq(errs, reqs, "each refused in turn: TLS_ERR_OOM");
+    assert_eq(none, reqs, "  no secret of the phase can be read");
+    assert_eq(clean, reqs, "  none is left in a block");
+    assert_eq(again, reqs, "  and the phase can be entered again");
+    return 0;
+}
+
+# The two later phases on one hash: refused arguments, then every refused block.
+fn t_phases(algo, hlen): i64 {
+    var ts = _cl_transcript(algo);
+    var ks = tls_native_keysched_new(algo);
+    assert_eq(tls_native_keysched_derive_handshake(ks, K_DHE, 0 - 1, ts), TLS_ERR_INVALID_PARAM,
+      "derive_handshake, a negative dhe_len: TLS_ERR_INVALID_PARAM");
+    assert_eq(tls_native_keysched_phase(ks), TLS_KSP_EARLY, "  the schedule is still in its Early phase");
+    assert_eq(_cl_phase_none(ks, 0), 1, "  with no handshake secret to read");
+    assert_eq(_cl_step(ks, ts, 0), TLS_OK, "the right ones derive");
+    assert_eq(_cl_step(ks, ts, 1), TLS_OK, "the right one derives");
+    t_refused(algo, hlen, 0);
+    t_refused(algo, hlen, 1);
+    return 0;
+}
+
+test_group("the Handshake and Master phases: SHA-256");
+t_phases(TLS_HASH_SHA256, 32);
+test_group("the Handshake and Master phases: SHA-384");
+t_phases(TLS_HASH_SHA384, 48);
+
+var r = assert_summary();

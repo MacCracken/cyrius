@@ -2255,9 +2255,9 @@ libssl backend logs nothing.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `tls_native_keysched_new` | `tls_native_keysched_new(hash_algo) → handle` | Create key schedule for hash algo (TLS_HASH_SHA256/384) |
-| `tls_native_keysched_set_psk` | `tls_native_keysched_set_psk(ks, psk, psk_len) → TLS_OK/err` | Override PSK and recompute early secret (hash_len bytes) |
-| `tls_native_keysched_derive_handshake` | `tls_native_keysched_derive_handshake(ks, dhe, dhe_len, transcript) → TLS_OK/err` | Derive handshake + c/s hs-traffic secrets from DHE + transcript |
-| `tls_native_keysched_derive_master` | `tls_native_keysched_derive_master(ks, transcript) → TLS_OK/err` | Derive app-traffic + exporter + resumption secrets from transcript |
+| `tls_native_keysched_set_psk` | `tls_native_keysched_set_psk(ks, psk, psk_len) → TLS_OK/err` | Override PSK and recompute early secret (hash_len bytes). A negative `psk_len` is `TLS_ERR_INVALID_PARAM`, the secret unchanged (6.8.3: it was `TLS_OK`) |
+| `tls_native_keysched_derive_handshake` | `tls_native_keysched_derive_handshake(ks, dhe, dhe_len, transcript) → TLS_OK/err` | Derive handshake + c/s hs-traffic secrets from DHE + transcript: all or none, and after an error the call may be made again. A negative `dhe_len` is `TLS_ERR_INVALID_PARAM` (6.8.3) |
+| `tls_native_keysched_derive_master` | `tls_native_keysched_derive_master(ks, transcript) → TLS_OK/err` | Derive app-traffic + exporter + resumption secrets from transcript: all or none (6.8.3) |
 | `tls_native_keysched_get_secret` | `tls_native_keysched_get_secret(ks, which, out) → len/err` | Read derived secret (early/hs/c-hs/s-hs/app/exporter/resumption) |
 | `tls_native_keysched_phase` | `tls_native_keysched_phase(ks) → phase` | Current phase (TLS_KSP_NONE/EARLY/HANDSHAKE/MASTER) |
 | `tls_native_key_update_secret` | `tls_native_key_update_secret(secret, secret_len, hash_algo, out) → len/err` | Derive next-gen secret for KeyUpdate post-handshake (HKDF-Expand-Label "traffic upd") |
@@ -2362,7 +2362,7 @@ libssl backend logs nothing.
 | `tls_native_handshake_write_header` | `tls_native_handshake_write_header(buf, type, length) → 4` | Write 4-byte handshake message header |
 | `tls_native_handshake_read_header` | `tls_native_handshake_read_header(buf, buflen, type_out, length_out) → 4/err` | Parse handshake header, extract type + body length |
 | `tls_native_ccs_record_write` | `tls_native_ccs_record_write(buf) → len` | Write ChangeCipherSpec record (legacy 1.2, middlebox compat in 1.3) |
-| `tls_native_psk_binder` | `tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out) → TLS_OK/err` | Compute the PSK binder (RFC 8446 §4.2.11.2) over `transcript_hash` into `out` (Hash.length bytes) |
+| `tls_native_psk_binder` | `tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out) → TLS_OK/err` | Compute the PSK binder (RFC 8446 §4.2.11.2) over `transcript_hash` into `out` (Hash.length bytes). A negative `psk_len` is `TLS_ERR_INVALID_PARAM`, nothing written (6.8.3: it was `TLS_OK`) |
 
 ### tls_hostid.cyr (6.6.13)
 
