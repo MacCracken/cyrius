@@ -13,7 +13,8 @@
 #      grp_setgroups, and its supervisor reads the count and the list out of the child's memory, then
 #      answers the call -5. It needs no privilege
 #   K  Linux: what the kernel then has, from /proc/self/status, where this process may set groups: as root,
-#      or in a user namespace that util-linux's unshare maps (it needs newuidmap and a line in /etc/subuid)
+#      or in a user namespace that util-linux's unshare maps (it needs newuidmap and a line in /etc/subuid);
+#      and the kernel's own -22, for an id in range that it knows no group for
 #   F  Linux: the packed list's memory is given back
 # CHANGELOG [6.8.2]
 include "lib/syscalls.cyr"
@@ -258,7 +259,8 @@ fn _gs_status(buf, max): i64 {
 }
 
 # Where this process may set groups: set {1000, 27} and read them back. 10 the kernel has exactly those two,
-# 20 grp_setgroups did not answer 0, 21 the kernel has others.
+# 20 grp_setgroups did not answer 0, 21 the kernel has others, 22 it has them, but a list with 4294967295 was
+# not refused with -22.
 fn _gs_set_here(): i64 {
     var g: i64[2];
     g[0] = 1000;
@@ -275,8 +277,9 @@ fn _gs_set_here(): i64 {
     print("  ", 2);
     println(line);
     # the kernel sorts them, and ends the line with a blank
-    if (streq(line, "Groups:\t27 1000 ") == 1) { return 10; }
-    return 21;
+    if (streq(line, "Groups:\t27 1000 ") != 1) { return 21; }
+    if (_gs_two(1000, 4294967295) != 0 - 22) { return 22; }
+    return 10;
 }
 
 # The same in a child: here when this process may set groups, else in a user namespace, where this file runs
@@ -314,7 +317,8 @@ fn _gs_kernel_rows(): i64 {
         assert_skip("K no right to set groups here, and no user namespace with a range of ids for it");
         return 0;
     }
-    assert_eq(code, 10, "K {1000, 27} set: /proc/self/status says Groups 27 1000, and no other");
+    assert(code == 10 || code == 22, "K {1000, 27} set: /proc/self/status says Groups 27 1000, and no other");
+    assert_eq(code, 10, "K ...and 4294967295, no id to the kernel, is the kernel's own -22");
     return 0;
 }
 

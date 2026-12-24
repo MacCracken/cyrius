@@ -356,7 +356,8 @@ fn grp_getgrouplist(user, primary_gid, gid_buf, max): i64 {
 #    -1  — not permitted
 #   -12  — no memory for the packed list
 #   -22  — n is negative or over 65536 (Linux's limit; macOS refuses more than 16), or an id is outside
-#          0 .. 4294967295, as the -2 of Darwin's `nobody` line is
+#          0 .. 4294967295, as the -2 of Darwin's `nobody` line is, or the kernel knows no such group here:
+#          an id its user namespace does not map, and 4294967295 on Linux
 #   -38  — the target has no such call (Windows, agnos, cx)
 # CHANGELOG [6.8.2]
 fn grp_setgroups(gids, n): i64 {

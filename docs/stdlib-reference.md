@@ -1149,8 +1149,9 @@ A `gid_buf` too small is -2 from `grp_getgrouplist` and `Err(GrpBufTooSmall)` fr
 The kernel's group list is 32-bit ids, and `grp_getgrouplist` fills 64-bit slots. Set its list with
 `grp_setgroups`, which packs it: handed to `sys_setgroups` as it is, {1000, 27} sets the groups 0 and 1000.
 `grp_setgroups` answers -1 without the right to set groups, -12 without memory for the packed list, -22 for a
-negative count, a count over 65536 or an id outside 0 .. 4294967295, and -38 where the target has no such
-call (Windows, agnos, cx).
+negative count, a count over 65536, an id outside 0 .. 4294967295 or one the kernel knows no group for here (an id
+its user namespace does not map, and 4294967295 on Linux), and -38 where the target has no such call (Windows,
+agnos, cx).
 
 ### shadow.cyr (v5.5.27)
 
