@@ -13840,6 +13840,7 @@ and riscv64 is one since 6.8.2. These are the exceptions:
 | `kernel;` or `shared;` | refused: `` error: `kernel;` is not supported for riscv64 ELF output `` |
 | `object;` | refused, as on aarch64: `unexpected object` |
 | `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan`, and no `include "lib/math.cyr"` | refused, naming the include, as on aarch64 |
+| one of those five, with the include | the last bit can differ from x86_64's, which computes them on its x87 unit; riscv64 gives aarch64's bits. Both are within 1 ulp. `_f64_exp_polyfill` and its four kin give the same bits on every target ([Math Builtins](#math-builtins)) |
 | code nothing calls, under `CYRIUS_DCE=1` | the code is filled with `nop`s and stays in the file, as on aarch64; the globals and strings only it names go |
 | `lib/dynlib.cyr`, `lib/fdlopen.cyr`, the libssl backend of `lib/tls.cyr` | decline at run time, as on aarch64: they are for x86_64 Linux. The native TLS of `lib/tls.cyr` works |
 

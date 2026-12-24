@@ -101,8 +101,9 @@ The placements are [roadmap.md](../development/roadmap.md)'s. 6.8.1 had the inte
 - A number the kernel itself reads, as a seccomp filter's is, must be written without the 1000: `SYS_IOCTL - 1000`.
 - A float is its bits in `a0` between operations and as a fn's result (`_BACKEND_F64_IN_FP` is 0), as an integer is. Between
   fns the float registers carry vectors alone.
-- A program for riscv64 that calls `f64_exp`, `f64_ln`, `f64_atan` or their kin includes `lib/math.cyr`, as for aarch64: the
-  float unit has no instruction for them.
+- A program for riscv64 that calls `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan` includes `lib/math.cyr`, as for
+  aarch64: the float unit has no instruction for them. The result has aarch64's bits, within 1 ulp. Decision 10 does not
+  cover them: x86_64 computes them on its x87 unit, and the last bit can differ.
 
 ## Tests
 
