@@ -13,6 +13,9 @@
 #                  _cf_measure) or `lib/x.cyr <entered>/<public>` (a floors file); any other is not read
 #   --gaps         only the ladders a third architecture falls through, one a line, and how many ladders it reaches;
 #                  exit 1 when there is one. The document is not read (tests/gates/platform/arch_ladders_fail_closed.sh)
+#   --kept         only the places where heap memory is put in a top-level variable, `<file>:<line> <fn>: <variable>`
+#                  each (`-` outside every fn), then a count; exit 0. The document is not read
+#                  (tests/gates/memory/heap_kept_in_globals.sh; WHAT --kept READS, below)
 #   --repo DIR     the checkout (default: $CYRIUS_REPO, or the one around the cwd)
 #
 # WHAT THE DOCUMENT GIVES IT. The rows of the first table under `## Families`: `| <family> | `mod`, `mod` (peer), .. |`.
@@ -49,8 +52,17 @@
 #              len, length, size, sz, cap, capacity, cnt, count, max or bytes; it is, or ends in a `_` and, n, num,
 #              total, argc, nfds, nevents, maxevents or nchanges; or it starts with `n_`
 #
+# WHAT --kept READS. alloc_reset() gives the whole heap to the program again, so a heap address a module keeps in a
+# top-level variable is, from then on, an address of the program's own data. Heap memory is what alloc, _alloc_scoped,
+# _alloc_unscoped, alloc_via, realloc_via and arena_alloc answer, and any fn of these modules that returns such an
+# answer: directly, through a local, or through another such fn. A place is an assignment to the variable (its
+# initializer, an element or a field of it too), or a store64, atomic_store, atomic_store_release or atomic_cas at its
+# address. Every target's arm is read. _io_keep and mmap_anon answer memory no reset touches (_io_keep's callers take
+# it again on cx and agnos, which have no such memory), so they are not followed. It does not see an address kept inside
+# a block, one handed to a fn that keeps it, or one taken from a fn's second value, a fold's fn or a fn pointer.
+#
 # Exit: 0 · 1 a document or module the figures cannot be placed in, or a ladder --gaps names · 2 usage / setup. Linux
-# only. Its row: tests/gates/toolchain/dev_helpers_match_golden.sh. CHANGELOG [6.8.1]
+# only. Its row: tests/gates/toolchain/dev_helpers_match_golden.sh. CHANGELOG [6.8.1] [6.8.3]
 
 include "programs/dev/helper_common.cyr"
 include "lib/hashmap.cyr"
@@ -789,6 +801,367 @@ fn _si_compilers(): i64 {
     return 0;
 }
 
+# ── --kept: heap memory in top-level variables ──────────────────────────────────────────
+
+# The text of one fn, or of a file outside every fn.
+struct Body {
+    name;       # 0 outside every fn
+    first;      # its lines
+    last;
+    own;        # the names it declares, parameters too: { address, length } each
+    heap;       # those of them that hold heap memory
+}
+
+# A value on its way: `to` a variable, to the fn's caller (`to` 0), or through a store to a top-level variable.
+struct Move {
+    path;
+    line;
+    body: *Body;
+    to;
+    n;
+    part;       # 1: into an element or a field of `to`, or at its address
+    from;       # the value's text ..
+    end;        # .. and its end
+    kept;       # 1 once the value is heap memory and `to` a top-level variable
+}
+
+var _sk_moves = 0;
+var _sk_vars = 0;       # every top-level variable's name
+var _sk_fns = 0;        # the fns that answer heap memory
+var _sk_nfns = 0;
+
+fn _sk_body(bs, i): *Body { return vec_get(bs, i); }
+fn _sk_move(i): *Move { return vec_get(_sk_moves, i); }
+
+# 1 when the name w[0, n) is one of `v`'s { address, length } pairs.
+fn _sk_in(v, w, n): i64 {
+    var i = 0;
+    while (i < vec_len(v)) {
+        if (vec_get(v, i + 1) == n) { if (memeq(vec_get(v, i), w, n) == 1) { return 1; } }
+        i = i + 2;
+    }
+    return 0;
+}
+
+fn _sk_put(v, w, n): i64 {
+    vec_push(v, w);
+    return vec_push(v, n);
+}
+
+# 1 when w[0, n) is a word of `list`, its words each between two blanks.
+fn _sk_word(list, w, n): i64 { return _src_in_list(list, w, n); }
+
+# The body of the fn, or the text outside every fn (bs[0]), that `line` is in.
+fn _sk_body_at(bs, line): *Body {
+    var r = 0;
+    var i = 1;
+    while (i < vec_len(bs)) {
+        var o: *Body = _sk_body(bs, i);
+        if (o.first <= line && line <= o.last) { r = i; }
+        i = i + 1;
+    }
+    return _sk_body(bs, r);
+}
+
+fn _sk_new_body(name, first, last): *Body {
+    var o: Body = alloc(sizeof(Body));
+    o.name = name;
+    o.first = first;
+    o.last = last;
+    o.own = vec_new();
+    o.heap = vec_new();
+    return o;
+}
+
+# The bodies of a file, its text outside every fn first; its top-level variables join _sk_vars.
+fn _sk_bodies(code): i64 {
+    var bs = vec_new();
+    vec_push(bs, _sk_new_body(0, 0, 0));
+    var b = hc_d(code);
+    var w: *SrcWalk = _src_walk(b, hc_n(code));
+    while (_src_next(w) == 1) {
+        if (w.kind == SRC_DECL_VAR) { _src_ids_add(_sk_vars, b + w.at, w.n); }
+        if (w.kind != SRC_DECL_FN && w.kind != SRC_DECL_METHOD) { continue; }
+        var o: *Body = _sk_new_body(hc_mk(b + w.at, w.n), w.line, w.line + _si_fn_lines(w));
+        vec_push(bs, o);
+        # its parameters: the first name after the `(` and after each `,` of the list
+        var p = _src_skip_ws_nl(b, w.at + w.n, w.len);
+        if (p >= w.len || load8(b + p) != 40) { continue; }
+        var end = _src_skip_parens(b, p, w.len);
+        var want = 1;
+        while (p < end) {
+            var c = load8(b + p);
+            if (c == 44) { want = 1; }
+            if (_src_ident_char(c) == 0) { p = p + 1; continue; }
+            var q = _src_ident_end(b, p, end);
+            if (want == 1) { _sk_put(o.own, b + p, q - p); }
+            want = 0;
+            p = q;
+        }
+    }
+    return bs;
+}
+
+# The offset past the `(..)` or `[..]` that opens at `p`.
+fn _sk_skip(b, p, e): i64 {
+    var dep = 0;
+    while (p < e) {
+        var c = load8(b + p);
+        p = p + 1;
+        if (c == 40 || c == 91) { dep = dep + 1; }
+        elif (c == 41 || c == 93) { dep = dep - 1; if (dep == 0) { return p; } }
+    }
+    return e;
+}
+
+fn _sk_add(path, line, body: *Body, to, n, part, from, end): i64 {
+    var m: Move = alloc(sizeof(Move));
+    m.path = path;
+    m.line = line;
+    m.body = body;
+    m.to = to;
+    m.n = n;
+    m.part = part;
+    m.from = from;
+    m.end = end;
+    m.kept = 0;
+    return vec_push(_sk_moves, m);
+}
+
+# The end of the argument of a call that starts at `p`: its `,` or the call's `)`.
+fn _sk_arg_end(b, p, e): i64 {
+    var dep = 0;
+    while (p < e) {
+        var c = load8(b + p);
+        if (c == 40 || c == 91) { dep = dep + 1; }
+        elif (c == 41 || c == 93) { if (dep == 0) { return p; } dep = dep - 1; }
+        elif (c == 44 && dep == 0) { return p; }
+        p = p + 1;
+    }
+    return e;
+}
+
+# The call of w[0, n) whose `(` is at `p`: a store at a variable's address moves its value there.
+fn _sk_store(path, line, body: *Body, w, n, b, p, e): i64 {
+    var skip = 0;               # 1: another argument stands between the address and the value
+    if (_sk_word(" atomic_cas ", w, n) == 1) { skip = 1; }
+    elif (_sk_word(" store64 atomic_store atomic_store_release ", w, n) == 0) { return 0; }
+    var a = _src_skip_ws_nl(b, p + 1, e);
+    if (a >= e || load8(b + a) != 38) { return 0; }
+    a = _src_skip_ws_nl(b, a + 1, e);
+    var ae = _src_ident_end(b, a, e);
+    var v = _sk_arg_end(b, a, e);
+    if (skip == 1 && v < e) { v = _sk_arg_end(b, v + 1, e); }
+    if (v >= e || ae == a) { return 0; }
+    return _sk_add(path, line, body, b + a, ae - a, 1, b + v + 1, b + _sk_arg_end(b, v + 1, e));
+}
+
+# Every such call in the statement b[p, e), a condition's too.
+fn _sk_stores(path, line, body: *Body, b, p, e): i64 {
+    while (p < e) {
+        if (_src_ident_char(load8(b + p)) == 0) { p = p + 1; continue; }
+        var q = _src_ident_end(b, p, e);
+        var a = _src_skip_ws(b, q, e);
+        if (a < e) { if (load8(b + a) == 40) { _sk_store(path, line, body, b + p, q - p, b, a, e); } }
+        p = q;
+    }
+    return 0;
+}
+
+# The statement b[p, e), which starts on `line`: the value it moves, if it moves one.
+fn _sk_stmt(path, bs, b, p, e, line): i64 {
+    var w = 0;
+    var n = 0;
+    var from = 0;                           # its first word
+    while (n == 0) {                        # over blanks, attributes, `#define` lines and what stands before a `var`
+        if (p >= e) { return 0; }
+        var c = load8(b + p);
+        if (c == 10) { line = line + 1; p = p + 1; }
+        elif (c == 35) {
+            var a = _src_attr_len(b, p, e);
+            if (a > 0) { p = p + a; } else { p = _src_line_end(b, p, e); }
+        }
+        elif (c == 32 || c == 9 || c == 13) { p = p + 1; }
+        elif (_src_ident_char(c) == 0) { return 0; }
+        else {
+            var q = _src_ident_end(b, p, e);
+            w = b + p;
+            from = p;
+            if (_sk_word(" private pub public secret ", w, q - p) == 0) { n = q - p; }
+            p = _src_skip_ws(b, q, e);
+        }
+    }
+    var body: *Body = _sk_body_at(bs, line);
+    _sk_stores(path, line, body, b, from, e);
+    if (_sk_word(" return ", w, n) == 1) { return _sk_add(path, line, body, 0, 0, 0, b + p, b + e); }
+    if (_sk_word(" var ", w, n) == 1) {
+        var ne = _src_ident_end(b, p, e);
+        w = b + p;
+        n = ne - p;
+        if (body.name != 0) { _sk_put(body.own, w, n); }
+        p = _src_skip_ws(b, ne, e);
+        if (p < e && load8(b + p) == 58) { while (p < e && load8(b + p) != 61) { p = p + 1; } }     # its type
+    }
+    if (p >= e) { return 0; }
+    var part = 0;
+    while (p < e && (load8(b + p) == 91 || load8(b + p) == 46)) {       # `[i]`, `.field`
+        part = 1;
+        if (load8(b + p) == 91) { p = _sk_skip(b, p, e); }
+        else { p = _src_ident_end(b, _src_skip_ws(b, p + 1, e), e); }
+        p = _src_skip_ws(b, p, e);
+    }
+    if (p >= e || load8(b + p) != 61) { return 0; }         # `=`; of an `==` the second one is left, and no address
+    return _sk_add(path, line, body, w, n, part, b + p + 1, b + e);
+}
+
+# Read the statements of a module. A `;`, a `{` or a `}` ends one, but a `;` inside parentheses (a `for`'s).
+fn _sk_module(m: *Mod, code): i64 {
+    var bs = _sk_bodies(code);
+    var b = hc_d(code);
+    var n = hc_n(code);
+    var from = 0;
+    var line = 1;               # where `from` is ..
+    var here = 1;               # .. and where `p` is
+    var dep = 0;
+    var p = 0;
+    while (p < n) {
+        var c = load8(b + p);
+        if (c == 10) { here = here + 1; }
+        elif (c == 40 || c == 91) { dep = dep + 1; }
+        elif (c == 41 || c == 93) { dep = dep - 1; }
+        elif (c == 123 || c == 125 || (c == 59 && dep <= 0)) {
+            _sk_stmt(m.path, bs, b, from, p, line);
+            from = p + 1;
+            line = here;
+            dep = 0;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+# 1 when the value text [p, e), in `body`, is heap memory: one such address, with offsets and masks around it. The
+# difference of two is a size, and a comparison, a product or what a call's arguments hold is no address.
+fn _sk_is_heap(body: *Body, p, e): i64 {
+    var sum = 0;
+    var sign = 1;               # of the next term
+    var unary = 1;              # 1 where an operand is due: an `&` there takes an address
+    while (p < e) {
+        var c = load8(p);
+        if (c == 32 || c == 9 || c == 10 || c == 13) { p = p + 1; continue; }
+        if (_src_ident_char(c) == 1) {
+            var q = p + _src_ident_end(p, 0, e - p);
+            var a = q + _src_skip_ws_nl(q, 0, e - q);
+            var nx = 0;
+            if (a < e) { nx = load8(a); }
+            var hit = 0;
+            if (nx == 40) { hit = _src_ids_has(_sk_fns, p, q - p); }
+            elif (nx != 91 && nx != 46) { hit = _sk_in(body.heap, p, q - p); }
+            if (hit == 1) { sum = sum + sign; }
+            while (a < e && (nx == 40 || nx == 91 || nx == 46)) {       # over the call's arguments, `[i]`, `.f`
+                if (nx == 46) { q = a + 1 + _src_ident_end(a + 1, 0, e - a - 1); }
+                else { q = a + _sk_skip(a, 0, e - a); }
+                a = q + _src_skip_ws_nl(q, 0, e - q);
+                nx = 0;
+                if (a < e) { nx = load8(a); }
+            }
+            p = q;
+            sign = 1;
+            unary = 0;
+            continue;
+        }
+        if (c == 60 || c == 62 || c == 33 || c == 61 || c == 42 || c == 47 || c == 37) { return 0; }    # < > ! = * / %
+        if (c == 38 || c == 124) { if (p + 1 < e) { if (load8(p + 1) == c) { return 0; } } }            # && ||
+        if (c == 38 && unary == 1) {        # `&x`: x's own address
+            p = p + 1 + _src_ident_end(p + 1, 0, e - p - 1);
+            unary = 0;
+            continue;
+        }
+        if (c == 45) { sign = 0 - 1; }
+        elif (c != 40) { sign = 1; }
+        if (c != 41) { unary = 1; }
+        p = p + 1;
+    }
+    if (sum > 0) { return 1; }
+    return 0;
+}
+
+# Follow heap memory through the moves until nothing new holds it.
+fn _sk_follow(): i64 {
+    var more = 1;
+    while (more == 1) {
+        more = 0;
+        var i = 0;
+        while (i < vec_len(_sk_moves)) {
+            var m: *Move = _sk_move(i);
+            i = i + 1;
+            var o: *Body = m.body;
+            if (m.kept == 1 || _sk_is_heap(o, m.from, m.end) == 0) { continue; }
+            if (m.to == 0) {
+                if (o.name == 0 || _src_ids_has(_sk_fns, hc_d(o.name), hc_n(o.name)) == 1) { continue; }
+                if (_sk_word(" _io_keep mmap_anon ", hc_d(o.name), hc_n(o.name)) == 1) { continue; }
+                _src_ids_add(_sk_fns, hc_d(o.name), hc_n(o.name));
+                _sk_nfns = _sk_nfns + 1;
+                more = 1;
+                continue;
+            }
+            if (_sk_in(o.own, m.to, m.n) == 1) {
+                if (m.part == 1 || _sk_in(o.heap, m.to, m.n) == 1) { continue; }
+                _sk_put(o.heap, m.to, m.n);
+                more = 1;
+                continue;
+            }
+            m.kept = _src_ids_has(_sk_vars, m.to, m.n);
+        }
+    }
+    return 0;
+}
+
+# --kept: a line for each place, then the count.
+fn _si_kept(): i64 {
+    _sk_moves = vec_new();
+    _sk_vars = _src_ids_new(0);
+    _sk_fns = _src_ids_new(0);
+    var roots = "alloc _alloc_scoped _alloc_unscoped alloc_via realloc_via arena_alloc";
+    _src_ids_add_text(_sk_fns, roots, strlen(roots));
+    var i = 0;
+    while (i < vec_len(_si_mods)) {
+        var m: *Mod = _si_mod(i);
+        i = i + 1;
+        if (m.fold == 1) { continue; }
+        var raw = _si_read(m.path);
+        if (raw == 0) { _si_die(hc_ccat("cannot read ", m.path), 2); }
+        _sk_module(m, _si_code(raw));
+    }
+    _sk_follow();
+    var n = 0;
+    i = 0;
+    while (i < vec_len(_sk_moves)) {
+        var v: *Move = _sk_move(i);
+        i = i + 1;
+        if (v.kept == 0) { continue; }
+        n = n + 1;
+        var o: *Body = v.body;
+        var sb = hc_sb();
+        hc_sba(sb, v.path);
+        hc_sbc(sb, ":");
+        hc_sbi(sb, v.line);
+        hc_sbc(sb, " ");
+        if (o.name != 0) { hc_sba(sb, o.name); } else { hc_sbc(sb, "-"); }
+        hc_sbc(sb, ": ");
+        hc_sba(sb, hc_mk(v.to, v.n));
+        hc_outln(hc_sbend(sb));
+    }
+    var e = hc_sb();
+    hc_sbc(e, "stdlib_inventory: ");
+    hc_sbi(e, _sk_nfns);
+    hc_sbc(e, " fns answer heap memory, ");
+    hc_sbi(e, n);
+    hc_sbc(e, " places put it in a top-level variable");
+    hc_outln(hc_sbend(e));
+    return 0;
+}
+
 # ── who calls it ─────────────────────────────────────────────────────────────────────────
 
 # SI_CALL when the name at b[p, e) is called, SI_ADDR when its address is taken, else 0.
@@ -1245,8 +1618,9 @@ fn main(): i64 {
     hc_opt("doc", 1);
     hc_opt("cov", 2);
     hc_opt("gaps", 0);
+    hc_opt("kept", 0);
     hc_opt("repo", 1);
-    hc_parse(PROG, "stdlib_inventory [--write | --gaps] [--doc FILE] [--cov FILE]... [--repo DIR]", 0);
+    hc_parse(PROG, "stdlib_inventory [--write | --gaps | --kept] [--doc FILE] [--cov FILE]... [--repo DIR]", 0);
     _si_root = hc_repo_root(hc_optv("repo"));
     if (_si_root == 0) { _si_die(hc_s("no cyrius checkout here (run it from the checkout, or give --repo)"), 2); }
     _si_mods = vec_new();
@@ -1255,6 +1629,7 @@ fn main(): i64 {
     var folds = _si_folds();
     _si_modules_in("lib", "", folds);
     _si_modules_in("lib/unicode", "unicode/", folds);
+    if (hc_optv("kept") != 0) { return _si_kept(); }
     if (hc_optv("gaps") != 0) { _si_read_modules(); return _si_gaps(); }
     var docp = _si_at(hc_s("docs/development/stdlib-review.md"));
     if (hc_optv("doc") != 0) { docp = hc_cstr(hc_optv("doc")); }

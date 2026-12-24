@@ -1,0 +1,28 @@
+rc=0
+--- stdout
+lib/alpha.cyr:2 -: k_init
+lib/alpha.cyr:26 alpha_direct: k_direct
+lib/alpha.cyr:31 alpha_locals: k_local
+lib/alpha.cyr:34 alpha_locals: k_later
+lib/alpha.cyr:36 alpha_locals: k_copy
+lib/alpha.cyr:41 alpha_calls: k_returned
+lib/alpha.cyr:42 alpha_calls: k_through
+lib/alpha.cyr:43 alpha_calls: k_guarded
+lib/alpha.cyr:44 alpha_calls: k_masked
+lib/alpha.cyr:45 alpha_calls: k_lines
+lib/alpha.cyr:49 alpha_calls: k_arm
+lib/alpha.cyr:55 alpha_roots: k_via
+lib/alpha.cyr:56 alpha_roots: k_arena
+lib/alpha.cyr:57 alpha_roots: k_grown
+lib/alpha.cyr:58 alpha_roots: k_scoped
+lib/alpha.cyr:63 alpha_places: k_elem
+lib/alpha.cyr:64 alpha_places: k_pair
+lib/alpha.cyr:65 alpha_places: k_stored
+lib/alpha.cyr:67 alpha_places: k_published
+lib/alpha.cyr:68 alpha_places: k_released
+lib/alpha.cyr:69 alpha_places: k_swapped
+lib/alpha.cyr:74 keep: k_method
+lib/beta.cyr:61 beta_far: k_direct
+lib/unicode/table.cyr:6 table_init: k_table
+stdlib_inventory: 6 fns answer heap memory, 24 places put it in a top-level variable
+--- stderr
