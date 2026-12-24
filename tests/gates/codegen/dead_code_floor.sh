@@ -24,6 +24,14 @@
 #           dead, and when it trips it can only print the whole floor.
 #           ⚠ The parse is cross-checked against the compiler's own `note: N unreachable fns`,
 #           so a change to the `dead:` line format cannot turn this gate into a silent pass.
+#           6.8.2: a fn with `#inline` on the line above it is left out. Its body is replayed at each call, so the
+#           fn itself is dead as soon as every call of it is replayed: 47 marked fns are 273 (fn, fork) pairs, and
+#           a floor that lists them would hide a marked fn that nobody calls any more. So
+#   axis 1b no marked fn is without a use: src/ names each one (comments and string literals taken out) somewhere
+#           besides its own definition. A name in the fn's own body is no use, and neither is one in a marked fn that
+#           is itself without a use: a marked fn that calls itself, or two that call each other, are dead and axis 1
+#           does not list them. And no fork's build says that it ignored a mark (`#inline ignored`): such a fn is
+#           called as before, and its mark only takes it off axis 1's list. CHANGELOG [6.8.2]
 #   axis 2  no top-level `var` in src/ is never read (comment-stripped occurrences that are
 #           neither its declaration nor an assignment to it). The 6.6.20 pass found
 #           `_LOOPVAR_OK` declared four times (twice in cx/emit.cyr), `_cx_spill_idx` named by
@@ -37,10 +45,17 @@
 # compiler this gate builds first (cycc_aarch64 is an x86 binary).
 #
 # MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): a fn nothing calls added to src/ and a floor entry for a
-# fn that is live (axis 1, both directions), and a global nothing reads added to src/ (axis 2).
+# fn that is live (axis 1, both directions), and a global nothing reads added to src/ (axis 2). 6.8.2: the marks not
+# read (axis 1); a marked fn that only a comment and a string name, one that only it calls, two that only call each
+# other, and a mark the compiler ignores (axis 1b).
 # mutant: new_dead_fn src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "fn _dce_mut_dead(): i64 { return 0; }\nfn _dce_target_word(S): i64 {" -> "src/ fn(s) newly unreachable"
 # mutant: live_on_the_floor tests/fixtures/dead_code_floor.txt - "EADD_RSP_IMM8 x86m\n" => "EADD_RSP_IMM8 x86m\n_dce_target_word x86\n" -> "no longer dead"
 # mutant: unread_global src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_unread = 1;\nfn _dce_target_word(S): i64 {" -> "axis2: top-level globals in src/ that nothing reads"
+# mutant: marks_unread tests/gates/codegen/dead_code_floor.sh _marked "{ p = $0 }" => "{ p = 0 }" -> "src/ fn(s) newly unreachable"
+# mutant: marked_and_unused src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_s = \"_dce_mut_mk\";   # _dce_mut_mk(S)\n#inline\nfn _dce_mut_mk(S): i64 { return S; }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
+# mutant: marked_calls_itself src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "#inline\nfn _dce_mut_rec(S): i64 { if (S == 0) { return 0; } return _dce_mut_rec(S - 1); }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
+# mutant: marked_call_each_other src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "#inline\nfn _dce_mut_a(S): i64 {\n    if (S == 0) { return 0; }\n    return _dce_mut_b(S - 1);\n}\n#inline\nfn _dce_mut_b(S): i64 {\n    if (S == 0) { return 1; }\n    return _dce_mut_a(S - 1);\n}\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
+# mutant: mark_ignored src/frontend/lex/pp/directive.cyr - "fn PP_LEXST_AT(base" => "#inline\nfn PP_LEXST_AT(base" -> "the compiler ignored `#inline`"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL dead_code_floor: cannot cd to $R"; exit 1; }
@@ -58,6 +73,15 @@ grep -rhoE '^[[:space:]]*\}?fn [A-Za-z_][A-Za-z0-9_]*\(' src --include='*.cyr' \
     | sed -E 's/^[[:space:]]*\}?fn //; s/\($//' | sort -u > "$T/srcfns"
 [ -s "$T/srcfns" ] || { echo "FAIL dead_code_floor: found no fn definitions under src/"; exit 1; }
 : > "$T/actual"
+find src -name '*.cyr' | sort > "$T/files"
+
+# _marked — the src/ fns with `#inline` on the line above, one per line. The mark has a line of its own: beside the
+# fn, cybs reads the whole line as a comment.
+_marked() {
+    awk 'p ~ /^[ \t]*#inline[ \t]*$/ && /^[ \t]*fn / { s = $0; sub(/^[ \t]*fn /, "", s); sub(/\(.*/, "", s); print s }
+         { p = $0 }' $(cat "$T/files") | sort -u
+}
+_marked > "$T/marked"
 
 # _fork DRIVER — compiled for its own host, appends "FN FORK" for each src/-defined dead fn
 _fork() {
@@ -75,7 +99,12 @@ _fork() {
         echo "FAIL dead_code_floor axis1: $_n — the compiler reports ${_note:-no} unreachable fns but $_nd \`  dead: NAME\` lines parsed (CYRIUS_DCE_VERBOSE output changed?)"
         fails=$((fails + 1)); return 0
     fi
-    comm -12 "$T/srcfns" "$T/$_n.dead" | sed "s/\$/ $_n/" >> "$T/actual"
+    if grep '#inline ignored' "$T/$_n.err" > "$T/ignored"; then
+        echo "FAIL dead_code_floor axis1b: $_n — the compiler ignored \`#inline\` (shorten the body or take the mark off):"
+        sed 's/^/    /' "$T/ignored"
+        fails=$((fails + 1))
+    fi
+    comm -12 "$T/srcfns" "$T/$_n.dead" | comm -23 - "$T/marked" | sed "s/\$/ $_n/" >> "$T/actual"
 }
 mkdir "$T/cc"
 export CYRIUS_DCE_VERBOSE=1
@@ -115,6 +144,39 @@ if [ -s "$T/gone" ]; then
     fails=$((fails + 1))
 fi
 
+# ── axis 1b — every `#inline` fn of src/ is used ──────────────────────────────────────────────
+# `cur` is the fn a line is in. A name inside a marked fn waits in `by` until that fn is known to be used.
+awk 'FILENAME == ARGV[1] { M[$1] = 1; next }
+FNR == 1 { cur = "" }
+{
+    s = $0
+    gsub(/\047\\?.\047/, " ", s)               # a char literal: it can hold a quote or a #
+    gsub(/"([^"\\]|\\.)*"/, " ", s)
+    sub(/#.*/, "", s)
+    opens = match(s, /^[ \t]*\}?fn[ \t]+[A-Za-z_][A-Za-z0-9_]*/)
+    if (opens) { cur = substr(s, RSTART, RLENGTH); sub(/.*[ \t]/, "", cur) }
+    ends = opens ? (s ~ /\}[ \t]*$/) : (s ~ /^\}/)     # a fn on one line, or the brace at column 0
+    gsub(/(^|[^A-Za-z0-9_])fn[ \t]+[A-Za-z_][A-Za-z0-9_]*/, " ", s)
+    while (match(s, /[A-Za-z_][A-Za-z0-9_]*/)) {
+        w = substr(s, RSTART, RLENGTH)
+        if (w in M) { if (cur in M) by[cur, w] = 1; else used[w] = 1 }
+        s = substr(s, RSTART + RLENGTH)
+    }
+    if (ends) cur = ""
+}
+END {
+    do {
+        more = 0
+        for (e in by) { split(e, p, SUBSEP); if ((p[1] in used) && !(p[2] in used)) { used[p[2]] = 1; more = 1 } }
+    } while (more)
+    for (f in M) if (!(f in used)) print f
+}' "$T/marked" $(cat "$T/files") | sort > "$T/unused"
+if [ -s "$T/unused" ]; then
+    echo "FAIL dead_code_floor axis1b: \`#inline\` fn(s) that nothing under src/ names, but for its own body or another such fn (delete them; the mark keeps them off axis 1's list):"
+    sed 's/^/    /' "$T/unused"
+    fails=$((fails + 1))
+fi
+
 # ── axis 2 — no never-read top-level globals in src/ ──────────────────────────────────────────
 # Named constants that document a band (TS lexer/AST enum members and offsets, the future type
 # id) — read nowhere by design. `_strict_mode` is removed by DEAD-07 in the same release.
@@ -122,7 +184,6 @@ ALLOW="FUTURE_TYID TS_AST_DECL_TYPE_PARAM TS_AST_DECORATOR TS_AST_ERROR TS_AST_E
 TS_AST_JSX_CLOSING TS_AST_JSX_NAME TS_AST_JSX_OPENING TS_AST_PATTERN_DEFAULT TS_AST_STMT_LABELED
 TS_LS_NAME_BUF_USED TS_LS_STR_POOL_USED TS_NAMES_OFF TS_NAME_IDX_OFF TS_STR_POOL_OFF
 TS_TOK_BACKTICK TS_TOK_NEWLINE _strict_mode"
-find src -name '*.cyr' | sort > "$T/files"
 grep -hoE '^var [A-Za-z_][A-Za-z0-9_]*' $(cat "$T/files") | awk '{print $2}' | sort -u > "$T/gnames"
 [ -s "$T/gnames" ] || { echo "FAIL dead_code_floor axis2: found no top-level var under src/"; exit 1; }
 awk -v allow="$ALLOW" '
@@ -169,5 +230,5 @@ if [ -s "$T/noread" ]; then
 fi
 
 if [ "$fails" -ne 0 ]; then exit 1; fi
-echo "PASS dead_code_floor: $(wc -l < "$T/actual" | tr -d ' ') src/ dead-fn entries across $nfork forks, all on the floor; no never-read src/ globals"
+echo "PASS dead_code_floor: $(wc -l < "$T/actual" | tr -d ' ') src/ dead-fn entries across $nfork forks, all on the floor; $(wc -l < "$T/marked" | tr -d ' ') \`#inline\` fns, each used; no never-read src/ globals"
 exit 0

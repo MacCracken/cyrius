@@ -11085,11 +11085,12 @@ describe<i32>(7);   # needs impl Show for i32
   generic method, as the forward target or in the note, is named as the source spells it, `P.bk` (6.7.16; it
   printed the fn table's `P_bk`). The call that instantiates such a chain at another type parses each link's instance
   inside the call that reaches it, so the chain is bounded by the compiler's stack, not by the parser's 256 nesting
-  levels (an instance's body counts its own): about 300 links compile (a few fewer with the Windows compiler), and a
-  longer chain is refused *nesting too deep (N generic instances, each parsed inside the call that reaches it, used
-  over 6 MB of the compiler's stack)*, a chain without a bound alike. Until 6.7.16 it was about 120 links (*over 256
-  levels*), and on x86 about 190 (*function exceeds 1023 jump targets*, which also refused one fn calling ~210
-  distinct generics: an instance's jump targets now stay its own).
+  levels (an instance's body counts its own): about 2,300 links compile with the x86_64 compiler (1,900 with the
+  Windows one, 2,900 with the aarch64 and riscv64 ones; about 300 at 6.7.16), and a longer chain is refused
+  *nesting too deep (N generic instances, each parsed inside the call that reaches it, used over 6 MB of the
+  compiler's stack)*, a chain without a bound alike. Until 6.7.16 it was about 120 links (*over 256 levels*), and on
+  x86 about 190 (*function exceeds 1023 jump targets*, which also refused one fn calling ~210 distinct generics: an
+  instance's jump targets now stay its own).
 
 Before 6.7.1 `<T: Show>` minted a SECOND type parameter named `Show`, so `describe(p)` with a struct
 was refused as "a struct beside a second type argument", and no bound was checked. Dispatch is

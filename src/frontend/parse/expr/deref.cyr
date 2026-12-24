@@ -5,6 +5,7 @@
 
 # The pointer-scale word with its element kind only when the kind is the value's own (the stamp,
 # `_PK_MARK`); otherwise the step alone. 6.7.8 (C2-5)
+#inline
 fn _pk_word(S): i64 {
     var w = GPSC(S);
     if (_PK_IS(S) == 1) { if (_pk_w == w) { return w; } }
