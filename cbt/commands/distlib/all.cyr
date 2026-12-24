@@ -36,6 +36,52 @@ fn _distlib_collect_undefined(errbuf, elen, names): i64 {
     return 0;
 }
 
+# The stdlib files a captured cycc diagnostic stream asks for by name, each pushed on `names` as its path
+# (`_distlib_snap_has` takes a path for that file's own name): `f64_sin requires include "lib/math.cyr" (...)`, a slice
+# subscript, `a capturing closure needs include "lib/alloc.cyr" ...`, an async fn, `await`. The compiler makes the
+# calls of such a construct itself and refuses it without them, so no undefined name tells of the leaf: a bundle that
+# read an angle's sine was refused ("no symbol is missing"), or, with any other name undefined beside it, published
+# without `math` in its sidecar, rc 0. A path the bundle's own text asked for (`<source>`: its modules are spliced into
+# the unit, a leaf and a named dep's module are included) is in `_dl_need_own` too. CHANGELOG [6.8.2]
+var _dl_need_own = 0;
+
+fn _distlib_collect_needed(errbuf, elen, names): i64 {
+    var p = 0;
+    while (p < elen) {
+        var e = p;
+        while (e < elen && load8(errbuf + e) != 10) { e = e + 1; }
+        var at = _distlib_need_at(errbuf + p, e - p);
+        if (at > 0) {
+            var ns = p + at;
+            var ne = ns;
+            while (ne < e && load8(errbuf + ne) != 34) { ne = ne + 1; }
+            var nm = alloc(ne - ns + 1);
+            memcpy(nm, errbuf + ns, ne - ns);
+            store8(nm + ne - ns, 0);
+            if (_distlib_vec_has(names, nm) == 0) { vec_push(names, nm); }
+            if (memeq(errbuf + p, "error:<source>:", 15) == 1 && _distlib_vec_has(_dl_need_own, nm) == 0) {
+                vec_push(_dl_need_own, nm);
+            }
+        }
+        p = e + 1;
+    }
+    return 0;
+}
+
+# Where the path starts in an `error:` line[0, n) that says `requires include "lib/..."` or `needs include "lib/..."`,
+# or 0. An excerpt of the source, or a warning, is no such line.
+fn _distlib_need_at(line, n): i64 {
+    if (n < 6 || memeq(line, "error:", 6) == 0) { return 0; }
+    var q = 9;
+    while (q + 14 < n) {
+        if (memeq(line + q, " include \"lib/", 14) == 1) {
+            if (memeq(line + q - 5, "needs", 5) == 1 || memeq(line + q - 8, "requires", 8) == 1) { return q + 10; }
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
 fn _distlib_capture_lib_leaf(leaves, line, ll): i64 {
     if (ll < 14) { return 0; }                  # `include "lib/X` minimum
     if (load8(line + 8) != 34) { return 0; }    # expect opening quote at [8]

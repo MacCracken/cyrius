@@ -7998,6 +7998,9 @@ declarer. Two or more candidates is a refusal that names them all — `'X' is un
 target, and more than one stdlib leaf could own it (a, b)` — and no sidecar is written: `include`
 the right leaf from a bundled module. A leaf declares a fn the compiler makes of its source too
 (6.7.22): a method `S_m` of `impl S`, a trait's default body, a `#derive`'s accessor or codec.
+A construct whose calls the compiler makes itself — `f64_sin`, a slice subscript, a capturing closure,
+an `async` fn, `await` — leaves no name undefined, and its leaf is found all the same (6.8.2; through
+6.8.1 such a bundle was refused, or its sidecar lacked the leaf).
 A leaf a NAMED DEP brings is that dep's, not the bundle's: one its sidecar lists, and (6.7.12) one
 of those leaves brings by its own include — `tagged` lists `boxed` in for `tagged_new`, as
 `cyrius deps` vendors it for the dep — so a bundle that calls nothing gets no sidecar (until 6.7.12

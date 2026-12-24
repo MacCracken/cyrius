@@ -185,7 +185,10 @@ fn _distlib_target_collect(out_path, t, pid, verr, names, masks, quiet): i64 {
     xunlink(verr);
     _cbt_scratch_untrack(verr);
     var got = vec_new();
-    if (ebuf != 0 && elen > 0) { _distlib_collect_undefined(ebuf, elen, got); }
+    if (ebuf != 0 && elen > 0) {
+        _distlib_collect_undefined(ebuf, elen, got);
+        _distlib_collect_needed(ebuf, elen, got);
+    }
     if (vec_len(got) == 0 && crc != 0 && t == _DL_TGT_AGNOS && quiet == 0) {
         # 6.6.18 (D3): agnos is checked, not yet required — see _DL_TGT_N. Named once per run.
         _dl_agnos_skip = 1;
