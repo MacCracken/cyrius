@@ -4,7 +4,7 @@ Since v4.3.1, the cyrius compiler can dump a symbol table during compilation.
 Combined with systemd-coredump and a little ELF arithmetic, this turns an
 opaque SIGSEGV into a concrete `function + offset` trace — even without gdb
 installed. Every backend writes the dump except cx (x86_64 ELF since v4.3.1;
-aarch64 ELF, Mach-O and PE since v6.3.23 — `_emit_sym_dump` in
+aarch64 ELF, Mach-O and PE since v6.3.23; riscv64 ELF since 6.8.1 — `_emit_sym_dump` in
 `src/backend/common/runtime.cyr`).
 
 ## Usage

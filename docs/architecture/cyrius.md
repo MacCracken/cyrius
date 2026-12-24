@@ -68,7 +68,7 @@ the same source through the same compiler.
 This is a stricter claim, and it depends on two things cyrius does
 not control:
 
-1. **Our aarch64 / Mach-O / PE binary's native-runtime
+1. **Our aarch64 / riscv64 / Mach-O / PE binary's native-runtime
    capabilities** — startup path, envvar reading, include
    resolution on the target platform. If the cross-compiler's
    startup path uses features the native binary path doesn't
@@ -92,7 +92,7 @@ not control:
 | macOS x86_64 Mach-O (Intel) | ✅ | ✅ | Revived at **v6.4.59** (Intel-Mac x86_64 Mach-O revival — wrapper arch/env, cycc `_read_env` un-stub, `_lint_macho_buf` lint, x86 release tarball). The full toolchain self-hosts byte-identical on real Intel hardware (`ach`), now a first-class release-gate host. Apple Intel is EOL upstream so arm64 stays primary, but x86-macho is release-gated, not parity-only. |
 | Windows 11 PE32+ | ✅ | ✅ | Substantially complete as of **v6.1.18** — process creation, threading, env, file I/O, and **directory enumeration** (`lib/fs_win.cyr` + FindFirstFileW/FindNextFileW/FindClose/GetFileAttributesW) all work; `EPE_SYSCALL_DYNAMIC` var-syscall dispatch + portable mutex + `cycc_win` in the release tarball (v6.1.16); `nanosleep(35)`→`Sleep` (v6.1.17). Self-host gate fixture closed at v5.6.36; `cycc` self-hosts byte-identical on real `cass` in every release gate (step 4); `programs/checks/platform_win_macho.cyr` is the local cross-build gate. |
 | Linux riscv64 (cross and native, one driver) | ✅ | ✅ | Self-hosts since **6.8.1**: the compiler reproduces itself byte for byte under qemu-riscv64 and on an Orange Pi RV2 (`rv`, the fifth host). The whole `tests/tcyr` corpus runs on that board since **6.8.2**, the release that ships the cross compiler; no release runs on a riscv64 machine yet. What is refused, and the corpus figures, are in [platform-status.md](../platform-status.md), the decisions in [ADR-008](../adr/008-riscv64-target.md). |
-| cyrius-x portable (`.cyx`) | ✅ | ✅ (runs on `pi`, `cass`, `ecb` and `ach`) | Portable bytecode target closed at **v6.4.20** — a single `.cyx` doing I/O runs byte-for-byte on x86_64 Linux, aarch64 (pi), Windows (cass), and macOS (ecb) via the `cxvm` runner. A guest names x86-Linux syscall numbers; `cxvm` translates the pointer arguments of the calls it serves and issues them through its own host build's routing, so no per-host table lives in the bytecode ([platform-status.md](../platform-status.md) § *cyrius-x guest contract*). SIMD lowers to per-lane scalar loops (v6.4.32). |
+| cyrius-x portable (`.cyx`) | ✅ | ✅ (runs on `pi`, `cass`, `ecb`, `ach` and, since 6.8.2, `rv`) | Portable bytecode target closed at **v6.4.20** — a single `.cyx` doing I/O runs byte-for-byte on x86_64 Linux, aarch64 (pi), Windows (cass), and macOS (ecb) via the `cxvm` runner. A guest names x86-Linux syscall numbers; `cxvm` translates the pointer arguments of the calls it serves and issues them through its own host build's routing, so no per-host table lives in the bytecode ([platform-status.md](../platform-status.md) § *cyrius-x guest contract*). SIMD lowers to per-lane scalar loops (v6.4.32). |
 
 The emit-only targets — AGNOS ring-3 userspace, the UEFI application and the bare-metal kernel
 image — are not self-host targets; their status is in [platform-status.md](../platform-status.md).

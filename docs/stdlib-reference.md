@@ -279,7 +279,7 @@ here. All take/return raw cstrings + POSIX-shaped `0` / negative-errno.
 | `xlink` | `xlink(oldpath, newpath) → 0/-errno` | v6.5.7 — hard link. **-1 on Windows** |
 | `file_rename` | `file_rename(oldpath, newpath) → 0/-errno` | Rename/replace. Windows routes to `MoveFileExW(REPLACE_EXISTING\|WRITE_THROUGH)` — the rename is on disk when it returns (write-through since v6.6.7; before that the Windows rename was atomic but not durable), except through the by-handle retry below. A directory onto an existing file is -20 and the file is kept, a file onto a directory -21, as Linux (6.7.17's D35 / D36: Windows replaced the file with the directory, and answered -13). A rename to another volume is -18 (EXDEV) and the source is kept, on Windows too (6.7.17's D96: `ERROR_NOT_SAME_DEVICE` answered -1). A rename from or onto a file another descriptor holds open answers 0 on Windows 10 1709+ NTFS, as on Linux (6.7.21's a12; it was -13): `MoveFileExW`'s -13 onto a held file is retried by handle with POSIX semantics (`FileRenameInfoEx`), and the held descriptor keeps reading the old bytes — that retry is atomic but NOT write-through (`SetFileInformationByHandle` has no such flag); a target held without `FILE_SHARE_DELETE`, FAT / exFAT / SMB and wine stay -13 |
 | `xfsync` | `xfsync(fd) → 0/-errno` | Flush to stable storage. agnos syncs that one file (`fsync`#115) on its kernel 1.57.18 and later, where an fd that is no file is -1 (6.7.22); an older kernel gets the whole-system `sync`, always 0. Windows routes to `FlushFileBuffers` (v6.6.7; **before that it returned 0 without flushing, for any fd**) and answers a failure's errno through the Win32 table since 6.7.16's D94 (it was -1): a closed fd -9, an `O_RDONLY` handle -13 — Linux flushes one, Windows refuses it |
-| `xstat` | `xstat(path, buf) → 0/-errno` | stat into `buf`. **-1 on Windows.** Read fields via `STAT_MODE` etc. — the offsets differ per arch (st_mode @24 x86-Linux, @16 aarch64, @4 macOS-arm64) |
+| `xstat` | `xstat(path, buf) → 0/-errno` | stat into `buf`. **-1 on Windows.** Read fields via `STAT_MODE` etc. — the offsets differ per arch (st_mode @24 x86-Linux, @16 aarch64 and riscv64 Linux, @4 macOS-arm64) |
 | `xgetdents` | `xgetdents(fd, buf, n) → n/-errno` | Raw directory entries (caller parses the per-target record): the whole records that fit in `n`, then -22 when the next does not, on macOS too since 6.7.16 (`n` under 64 is -22 there). **-1 on Windows** — use `dir_list` |
 | `xlseek` | `xlseek(fd, off, whence) → off/-errno` | Reposition (whence 0=SET / 1=CUR / 2=END) |
 | `xflock` | `xflock(fd, op) → 0/-errno` | Advisory whole-file lock (LOCK_SH=1 / LOCK_EX=2 / LOCK_UN=8, +LOCK_NB=4). Windows (6.7.12): `LockFileEx` on one sentinel byte at 2^63 − 1 (Windows locks are mandatory; the data bytes stay readable and writable through other handles), a held `LOCK_NB` is -11; it was -1 for every lock. A re-lock to the mode the handle holds is a no-op that keeps the lock (6.7.13; it was dropped and re-taken, letting a waiting handle in). Every other Windows failure answers its errno through the Win32 table — a closed or a negative fd -9 (6.7.17's D37; it was -1). A bad op (not LOCK_SH, LOCK_EX or LOCK_UN, +LOCK_NB, the op read whole) is -22 whatever the fd and changes no lock, on Linux, macOS and Windows (a cx guest on a Linux or Darwin host too; agnos's arm hands the op to its kernel): each arm checks it first (macOS since 6.7.17's D97 — Darwin's flock answered a non-descriptor -9 whatever the op, and on an open fd took an op naming LOCK_UN as an unlock, else LOCK_EX, else LOCK_SH, whatever other bits it carried: 3, LOCK_SH\|LOCK_EX, locked exclusive and answered 0; one naming none -9; Linux since 6.7.17's D104 — flock(2) answered an op carrying LOCK_MAND (32) 0 with nothing locked, whatever the fd, and read only the low 32 bits: 0x100000002 locked exclusive) |
@@ -1005,9 +1005,9 @@ Helper functions: `sigset_new`, `sigset_add`, `sigset_has`, `epoll_event_new`, `
 
 On Windows (6.8.1): every `sys_*` wrapper Linux and macOS have is defined there, except `sys_readlink`. One Windows has no call for answers -38 (`-ENOSYS`) and writes nothing: the credentials, `sys_stat` / `sys_fstat` / `sys_lstat`, `sys_recvmsg`, `sys_accept4`, the `*at` family with `AT_FDCWD` too, epoll, inotify, timerfd, signalfd, `sys_sigprocmask`, `sys_pause` (at once, so test it in a loop), prctl, seccomp and landlock. Of the helper functions above only the `W*` ones are defined there.
 
-epoll_event readers (6.7.12): `epoll_event_events(ev)` and `epoll_event_data(ev)` read one element of a `sys_epoll_wait` array (or an `epoll_event_new` result) in the peer's layout, and `const EPOLL_EVENT_SIZE` is the array stride — 12 on x86_64 Linux and x86-macOS (packed, data @4), 16 on aarch64 (unpacked, data @8). Step through the array by `EPOLL_EVENT_SIZE` instead of hand-gating `+4` / `+8` per arch.
+epoll_event readers (6.7.12): `epoll_event_events(ev)` and `epoll_event_data(ev)` read one element of a `sys_epoll_wait` array (or an `epoll_event_new` result) in the peer's layout, and `const EPOLL_EVENT_SIZE` is the array stride — 12 on x86_64 Linux and x86-macOS (packed, data @4), 16 on aarch64 and riscv64 (unpacked, data @8). Step through the array by `EPOLL_EVENT_SIZE` instead of hand-gating `+4` / `+8` per arch.
 
-epoll_event writer (6.7.14): `epoll_event_set(ev, events, data) → ev` fills an epoll_event the caller owns — a stack `var ev[16]` (at least `EPOLL_EVENT_SIZE` bytes) — in the same layout: `events` at 0, `data` at 4 on x86_64 Linux and x86-macOS, at 8 on aarch64. It returns `ev` for `sys_epoll_ctl`. `epoll_event_new` is `alloc(16)` plus `epoll_event_set`; take the writer to register from a stack buffer instead of allocating one per call (lib/async.cyr's registrations do).
+epoll_event writer (6.7.14): `epoll_event_set(ev, events, data) → ev` fills an epoll_event the caller owns — a stack `var ev[16]` (at least `EPOLL_EVENT_SIZE` bytes) — in the same layout: `events` at 0, `data` at 4 on x86_64 Linux and x86-macOS, at 8 on aarch64 and riscv64. It returns `ev` for `sys_epoll_ctl`. `epoll_event_new` is `alloc(16)` plus `epoll_event_set`; take the writer to register from a stack buffer instead of allocating one per call (lib/async.cyr's registrations do).
 
 Signal disposition (defined in `syscalls.cyr` itself, per-target routed inside
 one fn so the `#ifdef`-blind static checker sees a single definition):
@@ -1027,13 +1027,13 @@ Readiness wait (every peer, v6.6.13; `sys_ppoll` 6.7.9):
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `sys_ppoll` | `sys_ppoll(fds, nfds, tsp, sigmask, sigsetsize) → n/0/-errno` | The kernel's ppoll over a caller-owned array of `nfds` 8-byte `struct pollfd` entries: the count with a nonzero `revents`, 0 when the `struct timespec *tsp` passes (0 = no timeout), or -errno; `sigmask` 0 leaves the mask alone, else `sigsetsize` must be 8. x86_64 and aarch64 Linux issue it; macOS declines with -78 and Windows, agnos and cx with -38 (6.7.9) |
+| `sys_ppoll` | `sys_ppoll(fds, nfds, tsp, sigmask, sigsetsize) → n/0/-errno` | The kernel's ppoll over a caller-owned array of `nfds` 8-byte `struct pollfd` entries: the count with a nonzero `revents`, 0 when the `struct timespec *tsp` passes (0 = no timeout), or -errno; `sigmask` 0 leaves the mask alone, else `sigsetsize` must be 8. x86_64, aarch64 and riscv64 Linux issue it; macOS declines with -78 and Windows, agnos and cx with -38 (6.7.9) |
 | `fd_wait_ready` | `fd_wait_ready(fd, want_write, timeout_ms) → 1/0/-errno` | Wait until `fd` is readable (`want_write` = 0) or writable (≠ 0) for at most `timeout_ms` (< 0 = indefinitely). 1 = ready, **including an error or hang-up** (the next read/write reports it); 0 = timed out; -errno (-4 EINTR — re-check your clock and wait again; -9 EBADF / Windows -10038 WSAENOTSOCK for an fd that is not open or is negative — never a silent timeout). poll(2) on Linux and macOS (any fd); WSAPoll on Windows (**sockets only**); on agnos (6.7.22, kernel 1.57.18) `epoll_wait`#21 on a socket, a channel end, a signalfd, a timerfd or (kernel 1.58.0) a pipe end, -9 for an fd it cannot watch (a file, the console, an older kernel's pipe) and -12 when no epoll instance can be had; an older agnos kernel and cx decline with -38 |
 
 The fd-based mount API (every peer, 6.7.20) — Linux 5.2's calls, which build a mount on file
 descriptors and attach it to a directory fd the caller opened and checked, where `sys_mount`
-resolves its target path again at call time. x86_64 and aarch64 Linux issue them (428-432, one
-number on every arch); macOS declines with -78, Windows and agnos with -38, cx with -38. The flag
+resolves its target path again at call time. x86_64, aarch64 and riscv64 Linux issue them (428-432,
+one number on every arch); macOS declines with -78, Windows and agnos with -38, cx with -38. The flag
 and command words are the `MountApi` enum on every peer: `FSOPEN_CLOEXEC`, `FSMOUNT_CLOEXEC`,
 `FSCONFIG_SET_FLAG` / `_SET_STRING` / `_CMD_CREATE`, `MOUNT_ATTR_RDONLY` / `_NOSUID` / `_NODEV` /
 `_NOEXEC`, `MOVE_MOUNT_F_EMPTY_PATH`, `OPEN_TREE_CLONE`, `OPEN_TREE_CLOEXEC`:
@@ -1212,7 +1212,7 @@ An inline cyrius SHA-512-crypt implementation (for root consumers that want to s
 ### random.cyr (v5.7.35)
 
 Kernel-entropy source via `getrandom(2)`. Linux 3.17+, available on
-both x86_64 (syscall 318) and aarch64 (syscall 278). agnosys-surfaced
+x86_64 (syscall 318), aarch64 and riscv64 (syscall 278 on both). agnosys-surfaced
 when its drm/luks/security work needed a libc-free entropy path.
 
 | Function | Signature | Description |
@@ -1906,8 +1906,8 @@ DOUBLES. `--bool=value` used to SET the flag — the attached value was ignored 
 `FLAG_ERR_UNEXPECTED_VALUE`. A repeated string flag kept only the last value; use the new
 `FLAG_LIST` type when every occurrence matters. `flags_print_help` also moved off a raw
 `syscall(1, 2, …)` onto `sys_write(STDERR_FD, …)` — for consistency with the rest of the stdlib,
-not for portability: the compiler rewrites the source syscall number per target (ESYSXLAT maps
-`1 → 64` on aarch64, `1 → 4` / `0x2000004` on Darwin, and PE routes it).
+not for portability: the compiler rewrites the source syscall number per target (`1 → 64` on
+aarch64 and riscv64, `1 → 4` / `0x2000004` on Darwin, and PE routes it).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

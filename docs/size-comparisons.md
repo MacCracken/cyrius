@@ -113,8 +113,8 @@ NSS quartet / sum types + match / `?` propagation / Result-shaped
 stdlib / UEFI Application emit / ELF64 + multiboot2 kernel emit /
 DCE-aware reachability filter cross-arch / Windows process / thread /
 TLS / env / file-I-O / directory enumeration / the full packed-SIMD
-emitter set — x86 SSE+AVX2, aarch64 NEON, Win64 PE value-form, and cx
-bytecode per-lane loops / TS/TSX → JS emit (`cycc --emit-js`) / traits,
+emitter set — x86 SSE+AVX2, aarch64 NEON, Win64 PE value-form, and
+per-lane loops on riscv64 and cx bytecode / TS/TSX → JS emit (`cycc --emit-js`) / traits,
 checked `dyn` trait objects, tuples, `const fn` and the bounds-checked
 mode, enums that carry their data inline — in under three fifths of
 the bytes of an unstripped Rust exit42

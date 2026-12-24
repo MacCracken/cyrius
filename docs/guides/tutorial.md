@@ -65,9 +65,9 @@ narrow exception exists for math hot paths: scalar `f64` / `f32` floats plus the
 SIMD vector types — `f32v4` / `f32v8` and `f64v2` / `f64v4`, along with
 the integer vectors (`i8v16` / `i16v8` / `i32v4` / `i64v2` and their
 unsigned forms) (see `lib/math.cyr`, `lib/simd.cyr`). These are
-bit-pattern values backed by packed SIMD emitters on every backend
-(x86 SSE/AVX2, aarch64 NEON, Windows PE, cx bytecode) — not a full float
-type system, just enough for numeric kernels. Everything else is built
+bit-pattern values that every backend computes with (packed SIMD on x86
+SSE/AVX2, aarch64 NEON and Windows PE, lane by lane on riscv64 and cx
+bytecode) — not a full float type system, just enough for numeric kernels. Everything else is built
 from i64 words (a `bool` is a word holding 0 or 1). A few declarations
 you will meet early:
 

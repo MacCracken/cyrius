@@ -32,7 +32,8 @@ a `bool` checks every write into it, and a struct type is checked on copies and 
 `i64` is the core tenet, not the only type. A deliberate, narrow exception
 exists for math hot paths: scalar `f64` floats and the SIMD vector types
 (`f64v2` / `f64v4`, `f32v4` / `f32v8`, and the integer vectors), backed by
-SSE2 / AVX2 / NEON builtins (`lib/math.cyr`, `lib/simd.cyr`). These are
+builtins (SSE2 / AVX2 / NEON, and lane by lane on riscv64 and cx:
+`lib/math.cyr`, `lib/simd.cyr`). These are
 reinterpreted bit patterns — float ops use explicit `f64_from` / `f64_to`
 (and `f32_from` / `f32_to` for 32-bit lanes) conversions, not a full float
 type system. See [SIMD Vectors](#simd-vectors) for the full type set,
@@ -6530,7 +6531,7 @@ delegate to the 4-lane NEON emitters (since 6.5.49; they were return-0 stubs
 before), and `lib/simd.cyr` routes `f32v8` through native `f32v4` NEON, so the
 verb works on aarch64; only a native 256-bit path (as opposed to 2×128-bit)
 stays x86-AVX2-only. The scalar `f64` /
-`f64v2` / `f64v4` ops (backed by SSE2 / NEON / cx scalar loops) are likewise
+`f64v2` / `f64v4` ops (backed by SSE2, NEON, or scalar code on riscv64 and cx) are likewise
 available on every target.
 
 ## Includes
@@ -7947,8 +7948,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > counts it apart (a suite ends `P passed, F failed` and then `K skipped: …`), never as a pass and
 > never as a failure; one real row beside the skips is a pass. A file that skips on EVERY host
 > asserted nothing anywhere: the release gate's union (`scripts/release-gate.sh --union-verdict`)
-> needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows and
-> aarch64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
+> needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows,
+> aarch64 Linux and riscv64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
 > pass on a host that ran nothing; write `assert_skip("not on this platform: …")`. Nor a
 > "reached here" / "probe completed" marker (`assert(1, ..)`, `assert(1 == 1, ..)`): reaching a
 > line is not a result — assert the value the line was guarding (a call's return, a flag the branch
@@ -8948,7 +8949,7 @@ asm { wrmsr; rdmsr; cpuid; }    # System instructions
 `in` and `out` take the accumulator (`al`, `ax` or `eax`) and `dx`, and the accumulator's width is
 the encoding: `in al, dx` EC, `in ax, dx` 66 ED, `in eax, dx` ED; `out dx, al` EE, `out dx, ax`
 66 EF, `out dx, eax` EF. Any other operand (`in bl, dx`, an immediate port `in al, 0x60`) is
-refused, naming it. aarch64 has no `in` / `out`, and cx no inline asm; both refuse `in` by name.
+refused, naming it. aarch64 and riscv64 have no `in` / `out`, and cx no inline asm; each refuses `in` by name.
 (6.7.14: `in` was `unexpected in`, because it lexes as the for-in keyword, and both instructions
 ignored their operands, so `out dx, eax` assembled as `out dx, al`.)
 
@@ -10148,7 +10149,7 @@ fn f(v): i64 {
   right operand contributes its bits. Such a mix warns as the same line in a fn does (6.7.23: `const A = 1.5 * 2;` was 1.5e-323,
   the bits 3, in silence). f64 is computed
   by an integer-only IEEE-754 implementation (the bootstrap compiler has no float), bit-exact
-  with x86-64 and AArch64 — round to nearest even, subnormals, infinities, signed zeros. A NaN
+  with x86-64, AArch64 and RISC-V — round to nearest even, subnormals, infinities, signed zeros. A NaN
   is refused (its bits differ between targets), as are division by zero, an f64 out of the
   i64 range in `f64_to`, more than 10,000,000 steps, and calls nested deeper than 2,000.
 
@@ -11684,7 +11685,7 @@ wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_co
 `sys_epoll_set` (#20; its `EP_KEYS` target 6.8.1) and `sys_sock_connect_dl` (#47) (6.7.22), and
 `sys_boot_kernel` (#116) (6.7.23).
 No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
-`CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos file.
+`CYRIUS_TARGET_AGNOS` and skip on all five hosts, a pass that covers nothing. They have no crossos file.
 Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23, 25 and 26, which run
 each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
 answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
@@ -12579,7 +12580,7 @@ extra access, so the real append survives).
 
 `O_NOFOLLOW`, `O_DIRECTORY` and `O_CREAT|O_EXCL` have their POSIX meaning on Windows since
 v6.6.9 — asserted by the same `tests/tcyr/crossos/open_flags_per_target.tcyr` rows on real
-Windows, Linux, macOS and aarch64:
+Windows, macOS and Linux (x86_64, aarch64 and riscv64):
 
 | Flags | Linux | Windows (v6.6.9) |
 |---|---|---|
@@ -13622,7 +13623,7 @@ The rules, in order:
 5. **Routing the number is only half of portability — the STRUCT the call fills is the other
    half, and it differs in WIDTH as well as offset.** Read every field through the peer's own
    offset enum (`STAT_*`, `STATFS_*`), never a number you counted on x86. Two live examples:
-   `st_mode` is at +24 on x86_64-Linux, +16 on aarch64-Linux and +4 on Darwin arm64; and
+   `st_mode` is at +24 on x86_64-Linux, +16 on aarch64-Linux and riscv64-Linux and +4 on Darwin arm64; and
    Darwin's `struct statfs` starts with a **32-bit** `f_bsize` immediately followed by
    `f_iosize`, where Linux's is a full 8 bytes — so `load64(&buf + STATFS_BSIZE)` on macOS
    returns `f_bsize | (f_iosize << 32)`, i.e. 4503599627374592 for a 4096-byte block on a
