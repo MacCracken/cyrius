@@ -90,6 +90,8 @@
 #       U21 U22 one in a closure initializer (every later error was lost), U25 in a const; U35 the next declaration on its line
 #       U26 - U28, U34, U38 - U47 what a walk of one body or of the program took from below it: a generic no i64 instance
 #       compiles, a pair fn, a `mod` file, a late impl's method, a generic's variables, a closure's fn, an `await`
+#       U29 the named form in a fn, U30 two in a row, U36 U37 in parentheses and at the file's end; U48 a return below it; U33
+#       the resync's control
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -121,8 +123,9 @@
 # mutant: walk_no_keyword src/frontend/parse/pair_scan.cyr _br_end "return _gv_cut_tok(S, k);" => "return 0;" -> "U9 "
 # mutant: element_said_too src/frontend/parse/decl/static_init.cyr _gai_val "if (et == 5 || et == 12) { _gai_ok = 2; return 0; }" => "" -> "U7 "
 # mutant: wrap_blames_literal src/frontend/parse/expr/undef.cyr _slit_stray "if (_slit_unclosed(S, ti, e) == 0) {" => "if (1 == 1) {" -> "U5 "
-# mutant: stray_runs_on src/frontend/parse/expr/undef.cyr _slit_semi "if (t == 5) { if (d == 1) { return o; } }" => "" -> "U5 "
+# mutant: stray_runs_on src/frontend/parse/expr/undef.cyr _slit_semi "if (d == 1) { if (t == 5) { return o; }" => "if (d == 99) { if (t == 5) { return o; }" -> "U5 "
 # mutant: paren_blames_literal src/frontend/parse/expr/undef.cyr _slit_open_wrap "if (j == k) { return 0; }" => "if (j >= k) { return 0; }" -> "U11 "
+# mutant: walk_no_statement src/frontend/parse/pair_scan.cyr _br_end " || t == 33 " => "" -> "U48 "
 # mutant: const_walk src/frontend/parse/fn/const_eval.cyr _cst_prepass "            d = d - e;\n" => "" -> "U15 "
 # mutant: trait_walk src/frontend/parse/fn/traits.cyr _tr_prepass "d = d - _br_left(S, p, br);" => "_br_left(S, p, br);" -> "U20 "
 # mutant: brace_end src/frontend/parse/fn/traits.cyr _tr_brace_end "_tok_skip_block(S, p, GTCNT(S)) + 1" => "_slit_close(S, p) + 1" -> "U19 "
@@ -146,6 +149,11 @@
 # mutant: fn_of_token src/frontend/parse/types/tuple.cyr - "_tok_skip_block(S, _tef_s, n)" => "_slit_close(S, _tef_s)" -> "U45 "
 # mutant: closure_owner src/frontend/parse/pair_check.cyr _warn_mixed_pair_returns "if (_br_left(S, i, br) > 0) { d = vec_len(br); }" => "" -> "U46 "
 # mutant: await_ahead src/frontend/parse/fn/impl.cyr _body_toks "_blk_n(S, i - 1)" => "GTCNT(S)" -> "U47 "
+# mutant: named_steps_semi src/frontend/parse/decl/struct_lit.cyr _STRUCT_INIT_BODY "if (_br_end(S, GTI(S), PEEKT(S)) == 1) { break; }" => "" -> "U29 "
+# mutant: close_runs_on src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_br_end(S, GTI(S), t) == 1) { break; }" => "" -> "U30 "
+# mutant: resync_to_brace src/frontend/parse/pair_check.cyr _resync_close "if (br != 0) { d = d - _br_left(S, i, br); }" => "" -> "U33 "
+# mutant: wrap_to_semi src/frontend/parse/expr/undef.cyr _slit_semi "if (_br_end(S, o, t) == 1) { return o; }" => "" -> "U36 "
+# mutant: last_token src/frontend/parse/expr/undef.cyr _slit_semi "while (o <= c) {" => "while (o < c) {" -> "U37 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -993,6 +1001,29 @@ fn helper(): i64 { return zz; }
 syscall(60, helper() + them_go() + K);
 ' "error:<source>:2:35: expected '}', got ';'
 error:<source>:5:27: $UZ"
+row U29 "the named form in a fn" "$UF"'fn f(): i64 { var p = P { a: 1, b: 2, c: 3 ;
+    return yy; }
+'"$UQ" "error:<source>:2:44: expected identifier, got ';'
+error:<source>:3:12: $UY
+error:<source>:6:37: $UZ"
+row U30 "two in a row, the first with no \`;\` either" "$UF"'fn f(): i64 {
+    var p = P { 1, 2, 3
+    var q = P { 4, 5, 6 ;
+    return yy;
+}
+'"$UQ" "error:<source>:4:5: expected ',' between struct literal elements
+error:<source>:4:25: expected '}', got ';'
+error:<source>:5:12: $UY
+error:<source>:9:37: $UZ"
+row U33 "one in a closure in a fn, the next statement on its own line" "$UF"'fn f(): i64 { var c = |x| {
+    var p = P { 1, 2, 3
+    var q = x;
+    return yy; };
+    return xx; }
+'"$UG" "error:<source>:4:5: expected ',' between struct literal elements
+error:<source>:5:12: $UY
+error:<source>:6:12: undefined variable 'xx' (missing include or enum?)
+error:<source>:7:22: $UZ"
 row U34 "one in a method of an impl after the first statement: its next method is known" "$UF""$UR""$UL"'impl R { fn n(self): i64 { '"$UB"'
 fn n2(self): i64 { return 1; } }
 fn g(): i64 { var r = R { 1 }; return r.n2() + zz; }
@@ -1003,6 +1034,19 @@ row U35 "the next declaration on its line" "$UF"'var p = P { 1, 2, 3 var b = yy;
 '"$UG" "error:<source>:2:21: expected ',' between struct literal elements
 error:<source>:2:29: $UY
 error:<source>:3:22: $UZ"
+row U36 "the same in parentheses" "$UF"'var p = (P { 1, 2, 3 var b = yy;
+'"$UG" "error:<source>:2:22: expected '}', got var
+error:<source>:2:30: $UY
+error:<source>:3:22: $UZ"
+row U37 "a literal in a literal at the end of the file" "$UF"'struct S { p: P; n; }
+var s = S { P { 1, 2, 3 ;
+' "error:<source>:3:13: a struct literal is an initializer: declare \`var t: P = P { .. };\` and assign or pass t
+error:<source>:3:25: unexpected ';'"
+row U48 "no \`;\` either, a return below in a fn" "$UF"'fn f(): i64 { var p = P { 1, 2, 3
+    return yy; }
+'"$UQ" "error:<source>:3:5: expected ',' between struct literal elements
+error:<source>:3:12: $UY
+error:<source>:6:37: $UZ"
 rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'
 fn h(): i64 { var q: i64 = 3; return q; }
 '"$UG" "warning:<source>:3:52: integer arithmetic with an f64 right operand
@@ -1072,8 +1116,8 @@ error:<source>:6:51: $UZ"
     LEGS=$L0; unset CYRIUS_ASYNC
 fi
 
-# The corpus floor: 118 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 473 ] || bad "floor: $((pass + fail)) row-legs ran (floor 473) - rows or legs were lost"
+# The corpus floor: 124 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 497 ] || bad "floor: $((pass + fail)) row-legs ran (floor 497) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

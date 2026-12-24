@@ -829,7 +829,10 @@ fn _STRUCT_INIT_BODY(S, target_idx, sid): i64 {
         _fset_clear(&given);
         while (PEEKT(S) != 14) {
             if (PEEKT(S) == 12) { break; }   # v6.4.61: EOF guard (multi-error recovery safety)
-            if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
+            if (PEEKT(S) != 2) {
+                ERR_EXPECT(S, 2);
+                if (_lx_br > 0) { if (_br_end(S, GTI(S), PEEKT(S)) == 1) { break; } }   # 6.8.2: no `}`: the `;` is the statement's
+            }
             var fname_off = PEEKV(S);
             STI(S, GTI(S) + 1);
             if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }

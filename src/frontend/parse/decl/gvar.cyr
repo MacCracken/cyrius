@@ -937,6 +937,7 @@ fn _slit_rbrace(S): i64 {
         while (PEEKT(S) != 12) {
             var t = PEEKT(S);
             if (d == 0) { if (t == 14 || t == 5) { break; } }
+            if (_lx_br > 0) { if (d == 0) { if (_br_end(S, GTI(S), t) == 1) { break; } } }   # 6.8.2: the next statement's
             if (t == 10 || t == 13) { d = d + 1; }
             if (t == 11 || t == 14) { d = d - 1; }
             STI(S, GTI(S) + 1);
