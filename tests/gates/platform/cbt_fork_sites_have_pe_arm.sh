@@ -647,8 +647,8 @@ END { flush() }
 AWK
 awk -f "$T/bld.awk" $(find cbt -name '*.cyr' | LC_ALL=C sort) lib/process_win.cyr lib/syscalls_windows.cyr > "$T/builders"
 NB=$(grep -c ':' "$T/builders" || true)
-check "the scan found the command-line builders (floor 8, found $NB)" yes \
-    "$([ "$NB" -ge 8 ] && echo yes || echo no)"
+check "the scan found the command-line builders (floor 7, found $NB)" yes \
+    "$([ "$NB" -ge 7 ] && echo yes || echo no)"
 if grep -Eq ' (FIXED|UNSIZED) ' "$T/builders"; then
     echo "  builders whose buffer is not sized from their inputs:"
     grep -E ' (FIXED|UNSIZED) ' "$T/builders" | sed 's/^/    /'

@@ -7737,7 +7737,7 @@ cyrius test a.tcyr b.tcyr -D FEATURE     # 1..N files; -D/-DNAME reaches test/ru
 cyrius test tests/tcyr/crossos           # a directory: every .tcyr under it, recursive (6.7.6)
 cyrius run src/main.cyr host 443         # compile + run; everything AFTER the source is the program's argv (v6.6.5)
 cyrius run --riscv64 src/main.cyr        # for riscv64 (6.8.2) or --aarch64, under /usr/bin/qemu-<arch> (or qemu-<arch>-static); test, bench, fuzz, smoke, doctest too
-cyrius run prog.cyx                      # run cx bytecode via cxvm — arguments are REFUSED (cx has no guest argv yet)
+cyrius run prog.cyx host 443             # run cx bytecode in cxvm: its arguments and stdin are the program's (6.8.2)
 cyrius lint|fmt|doc a.cyr b.cyr          # 1..N files, every one processed (v6.6.5)
 cyrius bench [path|dir]                  # discover + run *.bcyr (recursive; v6.5.7)
 cyrius fuzz [path|dir]                   # discover + run *.fcyr harnesses (recursive; v6.5.7)
@@ -13084,10 +13084,13 @@ a command line past 2 MiB is read whole on both Linux paths (the `/proc` one cut
 bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
 `alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
 reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
-A **cx** guest has no arguments (cxvm passes none; `cyrius run prog.cyx` refuses them):
-`args_init()` answers 0, `argc()` is 0 and `argv(n)` is 0 for every n (6.7.19). Before 6.7.19
-`lib/args.cyr` had no cx arm, and cycc_cx refused any program calling the three ("undefined
-function(s) called (cx backend)"). `argv(n)` is 0 for every n that is negative or not below
+A **cx** guest has the arguments cxvm was given (6.8.2): after `cxvm prog.cyx a b`, or `cyrius run
+prog.cyx a b`, `argc()` is 3 and `argv(0)` is the path. cxvm puts them into the guest's memory before the
+program starts, outside its heap, so `args_init()` has nothing to copy (0) and `alloc_reset()` leaves them.
+A program that cxvm reads from its standard input (`cxvm < prog.cyx`) has none: `argc()` is 0. Through
+6.8.1 that was the only way, so a guest had no arguments and its stdin was always at end of file; a
+`.cyx` calling the three needs a 6.8.2 cxvm to see any, and a `.cyx` built by an older cycc_cx answers
+`argc()` 0 as it did. `argv(n)` is 0 for every n that is negative or not below
 `argc()`, on every target — `argv(argc())` included, so a `while (argv(i) != 0)` walk and an
 `i < argc()` loop see the same arguments (6.7.19's a10: on Linux and Windows `argv(argc())`
 answered a pointer one past the argument blob, an empty string, so the walk counted one argument

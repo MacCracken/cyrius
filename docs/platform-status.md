@@ -217,6 +217,15 @@ guarantee:
   never run by cxvm. `tests/gates/codegen/cx_guest_environment.sh` E11 holds it under wine: three
   Windows-shaped `PATH`s (`C:\a;C:\b`, `C:/a;C:/b`, and as `Path=`) answer 0 with a runnable `sh`
   planted wherever an entry or a fragment of one lands, and no host file call reaches a plant.
+  **The command line and stdin (6.8.2).** `cxvm prog.cyx a b` runs the file its first argument names and gives
+  the guest the rest: before the program starts cxvm writes the strings into guest memory, between the image and
+  the break, and answers two cx host calls defined in `lib/args.cyr`, `_CX_SYS_ARGC` (0x10002) `()` with their
+  count, the path included, and `_CX_SYS_ARGV` (0x10003) `(n)` with the guest address of argument n, or 0. The
+  guest's stdin is cxvm's own. Arguments that do not fit beside the image, with the stack's 1 MiB kept, are
+  refused by name (exit 1), and so is a first argument that starts with `-` (cxvm has no options). `cxvm <
+  prog.cyx` still reads the program from stdin: that guest has no arguments and its stdin is at end of file. An
+  older cxvm answers both calls -38, and `argc()` is 0 there.
+  `tests/gates/toolchain/cx_guest_command_line.sh` holds the rows, and every cross-OS leg runs one on its host.
   **The environment (6.7.20, the user's D16: "a cx guest sees the host's environment on every
   host").** cxvm serves a guest ITS OWN process environment, on every host, through two cx host calls
   at cyrius-private numbers above x86_64 Linux's table and the PE reroutes' 0xF0xx band, defined in

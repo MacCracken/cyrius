@@ -602,18 +602,18 @@ run_in "$W" "$CY" run argc.cyr
 check "ANTI-VACUOUS: with no args, argc() == 1" 1 "$RC"
 run_in "$W" "$CY" run argb.cyr "$CAFE"
 check "cyrius run argb.cyr café -> one argument of 5 bytes (2 * 10 + 5; the Windows row below)" 25 "$RC"
-# A .cyx cannot receive arguments — cx has no guest argv ABI, and cxvm reads nothing
-# but the program on stdin — so they are REFUSED by name rather than handed to cxvm
-# and silently ignored. The bare run is the anti-vacuous half, and also proves the
-# run_cx argv rewrite (the old `var argv[8]` was one slot) still execs cxvm.
+# A .cyx takes its arguments as any program does (6.8.2): cxvm gives them to the guest. Through 6.8.1 cx had no guest
+# argv, cxvm read nothing but the program on stdin, and `cyrius run p.cyx a` was refused by name.
 printf 'fn f(): i64 { return 33; }\nsyscall(60, f());\n' > "$W/cx33.cyr"
 run_in "$W" "$CY" build --target=cx cx33.cyr cx33.cyx
 check "the .cyx fixture was built (floor)" yes "$([ -s "$W/cx33.cyx" ] && echo yes || echo no)"
 run_in "$W" "$CY" run cx33.cyx
 check "ANTI-VACUOUS: cyrius run p.cyx returns the guest's code" 33 "$RC"
-run_in "$W" "$CY" run cx33.cyx a b c
-check "cyrius run p.cyx a b c is REFUSED (rc 1, not the guest's 33)" 1 "$RC"
-check "  …and names the first argument it would have dropped" 1 "$(grep -c "refusing to drop: a$" "$T/err" || true)"
+run_in "$W" "$CY" build --target=cx argc.cyr cxargc.cyx
+run_in "$W" "$CY" run cxargc.cyx a "b c" --zz-cli-probe
+check "cyrius run p.cyx a 'b c' --zz-cli-probe -> argc() == 1 + the arg count" 4 "$RC"
+run_in "$W" "$CY" run cxargc.cyx
+check "ANTI-VACUOUS: with no args, argc() == 1" 1 "$RC"
 
 echo "axis 9 — -D reaches every compiling verb, in both spellings:"
 run_in "$W" "$CY" build -D CLI_PROBE probe.cyr pb_a

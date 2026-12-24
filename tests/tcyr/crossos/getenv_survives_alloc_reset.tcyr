@@ -124,8 +124,7 @@ fn _gsr_run(env): i64 {
     return exec_env(av, env);
 }
 
-# R4's rows (Linux and macOS). Not on cx: a cx guest has no arguments (argv(0) is 0, 6.7.19's a8),
-# so there is no path to run this program again by, and cxvm serves no execve.
+# R4's rows (Linux and macOS). Not on cx: cxvm serves no execve, so a guest cannot run this program again.
 fn _gsr_copy_rows(): i64 {
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_CX

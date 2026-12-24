@@ -10,7 +10,7 @@
 #
 # THE ROWS
 #   P1  in process: argv(argc()) and argv(argc() + 1) are 0, argv(-1) is 0, argv(argc() - 1) is an
-#       argument (every target; on cx argc() is 0, so the last row is not cx's)
+#       argument (every target; a cx program that cxvm read from its stdin has none, so the last row is not cx's)
 #   P2  this test run again as a copy with the arguments `one two`: argc() is 3, argv(1) / argv(2) are
 #       `one` / `two`, argv(3) is 0 — exit 0, or the step that failed (3 the count, 4 an argument,
 #       5 argv(argc()) not 0)

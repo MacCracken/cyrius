@@ -368,13 +368,13 @@ most 18 decimals computed and zeros past them, `N.0` at 0 decimals, `nan` with i
 
 ### args.cyr
 
-CLI argument parsing. On Linux `args_init()` copies the arguments from the process's initial stack through the `_args_sp0` anchor the landing stores (6.7.21: no `/proc`, no fd — a cyrld-linked `object;` program too, whose `_start` stores the anchor; `/proc/self/cmdline` only where no landing ran — a `shared;` / `object;` image loaded by a foreign host, and a `kernel;` image). Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx (since 6.7.19) the arm includes nothing: a cx guest has no arguments (cxvm passes none), so `args_init()` is 0, `argc()` 0 and `argv(n)` 0 for every n — before 6.7.19 cycc_cx refused a call to any of the three (no arm named cx).
+CLI argument parsing. On Linux `args_init()` copies the arguments from the process's initial stack through the `_args_sp0` anchor the landing stores (6.7.21: no `/proc`, no fd — a cyrld-linked `object;` program too, whose `_start` stores the anchor; `/proc/self/cmdline` only where no landing ran — a `shared;` / `object;` image loaded by a foreign host, and a `kernel;` image). Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx the arm includes nothing: cxvm puts the arguments it was given (`cxvm prog.cyx a b`, `cyrius run prog.cyx a b`) into the guest's memory, outside its heap, so `args_init()` is 0 and `argc()` / `argv(n)` ask cxvm (6.8.2); a program cxvm reads from its standard input has none (`argc()` 0), as every guest had through 6.8.1.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `args_init` | `args_init() → bytes` | Parse cmdline (call once); a negative errno when it cannot be read (6.7.12); on Linux from the initial stack, so a chroot without `/proc` or a process with no free fd reads it whole (6.7.21) |
-| `argc` | `argc() → count` | Number of arguments (0 on cx, 6.7.19) |
-| `argv` | `argv(n) → cstr` | Get argument n (0-based); 0 for every n not below `argc()` and every negative n, on every target (6.7.19: Linux and Windows answered "" at n == `argc()`, a pointer one past the blob); 0 for every n on cx (6.7.19) |
+| `argc` | `argc() → count` | Number of arguments (on cx 0 for a program cxvm read from its stdin) |
+| `argv` | `argv(n) → cstr` | Get argument n (0-based); 0 for every n not below `argc()` and every negative n, on every target (6.7.19: Linux and Windows answered "" at n == `argc()`, a pointer one past the blob) |
 
 ### fnptr.cyr
 

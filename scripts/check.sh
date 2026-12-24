@@ -2997,6 +2997,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 # `target = "riscv64"` is read (an x86_64 dep was taken for every architecture but aarch64), and a missing compiler or
 # qemu is named: `cyrius run --aarch64` without qemu exited 127 and printed nothing.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_riscv64_target.sh"
+# 6.8.2 — a cx guest has a command line and a stdin of its own (`cxvm p.cyx a b`, `cyrius run p.cyx a b`): cxvm read the
+# program from its stdin and nothing else, so a guest had neither and the CLI refused a .cyx's arguments.
+_chk_gate "$ROOT/tests/gates/toolchain/cx_guest_command_line.sh"
 # 6.7.12 — `cyrius deps` names each lib/ file it did not vendor (a leaf dropped from [deps] stdlib, a
 # dropped dep's module): they stayed vendored and locked and nothing said so. Notice only — lib/ and
 # cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q. 6.7.20: a lock written after a

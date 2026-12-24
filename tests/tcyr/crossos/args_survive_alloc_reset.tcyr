@@ -16,10 +16,10 @@
 #       resets, plants, and reads them again — exit 0, or the step that failed (3 the premise, 4 / 5
 #       argc / argv after the reset and plant)
 #   A3  the control: the copy run with one argument exits 3 (its checks can fail)
-#   C1  (cx) a guest has no arguments: args_init() is 0, argc() is 0 and argv(n) is 0 for every n,
-#       before and after alloc_reset() and the plant. Until 6.7.19 lib/args.cyr had no cx arm and
-#       cycc_cx refused this file (argc / argv / args_init undefined); A1-A3 are not cx's (no
-#       argv(0) to run again, and cxvm serves no execve). 6.7.19's a8. CHANGELOG [6.7.19]
+#   C1  (cx) the arguments cxvm put into the guest's memory: argc(), argv(0) and its bytes are the same before and
+#       after alloc_reset() and the plant. `cxvm < x.cyx` gives a guest none (argc() 0) and `cxvm x.cyx a` two; the
+#       rows hold in both. A1-A3 are not cx's: cxvm serves no execve, so the copy is run by
+#       tests/gates/codegen/cx_crossos_rows_run.sh. CHANGELOG [6.7.19] [6.8.2]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -86,16 +86,21 @@ var _asr_init = 0;
 
 fn _asr_rows(): i64 {
     #ifdef CYRIUS_TARGET_CX
-    test_group("C1: a cx guest has no arguments, across alloc_reset() and a planted heap");
-    assert_eq(_asr_init, 0, "C1 args_init() reads nothing on cx: 0");
-    assert_eq(argc(), 0, "C1 argc() is 0");
-    assert_eq(argv(0), 0, "C1 argv(0) is 0");
-    assert_eq(argv(1), 0, "C1 argv(1) is 0");
+    test_group("C1: a cx guest's arguments, across alloc_reset() and a planted heap");
+    var cn = argc();
+    var c0 = argv(0);
+    var ch = 0;
+    if (c0 != 0) { ch = _asr_hash(c0); }
+    assert_eq(_asr_init, 0, "C1 args_init() copies nothing on cx: 0");
+    assert_eq(c0 != 0, cn > 0, "C1 argv(0) is there exactly when argc() counts an argument");
+    assert_eq(argv(cn), 0, "C1 argv(argc()) is 0");
     assert_eq(argv(0 - 1), 0, "C1 argv(-1) is 0");
     alloc_reset();
     assert_eq(_asr_plant(), 1, "C1 setup: the planted request body is written");
-    assert_eq(argc(), 0, "C1 argc() is still 0 after the reset and the plant");
-    assert_eq(argv(0), 0, "C1 argv(0) is still 0");
+    assert_eq(argc(), cn, "C1 argc() is unchanged after the reset and the plant");
+    assert_eq(argv(0), c0, "C1 argv(0) is where it was");
+    if (c0 != 0) { cn = _asr_hash(c0); } else { cn = 0; }
+    assert_eq(cn, ch, "C1 and its bytes");
     #endif
     #ifndef CYRIUS_TARGET_CX
     test_group("A2 / A3: a copy with known arguments, across alloc_reset() and a planted heap");

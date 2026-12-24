@@ -317,6 +317,32 @@ CXS
 CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots atomic_write_flush_answer globals_zero_memory_only sys_clock_monotonic"
 CO_CXP="path_which_rules async_relay_moves_back_only_files"
 for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
+# 6.8.2: a guest's command line and its stdin, on every host's cxvm: `cxvm _co_cxa.cyx one "two words"` with `ab` on
+# stdin exits 43. 1 a wrong count, 2 a wrong argument, 3 argv(argc()) not 0, 4 stdin is not the caller's. Through 6.8.1
+# cxvm read the program itself from stdin and gave a guest no arguments.
+cat > "$CO_TMP"/_co_cxa.cyr <<'CXA'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/args.cyr"
+fn main(): i64 {
+    args_init();
+    if (argc() != 3) { return 1; }
+    if (streq(argv(1), "one") == 0 || streq(argv(2), "two words") == 0) { return 2; }
+    if (argv(3) != 0) { return 3; }
+    var b[8];
+    if (sys_read(0, &b, 2) != 2 || load8(&b) != 97 || load8(&b + 1) != 98) { return 4; }
+    return 43;
+}
+var r = main();
+syscall(60, r);
+CXA
+cat "$CO_TMP"/_co_cxa.cyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_co_cxa.cyx
+# _co_cxa_judge HOST RC
+_co_cxa_judge() {
+  [ "$2" = 43 ] && { echo "  cx crossos: $1 a guest gets its arguments and its caller's stdin"; return 0; }
+  echo "SELFHOST_FAIL: $1 — cxvm _co_cxa.cyx one \"two words\" exited $2 (want 43; 1 argc, 2 argv, 3 argv past the last, 4 stdin). NOT SELFHOST_OK."
+  exit 1
+}
 # _co_n_cx FILE [skip] — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef
 # CYRIUS_TARGET_<X>` nest, `#else` flips the innermost; cx_crossos_rows_run.sh's n_tgt). An
 # `assert_skip(` line is not an assertion (6.7.21): with a second argument `skip`, the count is of
@@ -376,6 +402,9 @@ _co_cxw_posix() {
   mkdir -p "$CO_TMP/_cxw_$1"
   for _f in $CO_CXW $CO_CXP; do scp -q $SSHO "$1:~/$RD/_cxw_$_f.out" "$1:~/$RD/_cxw_$_f.rc" "$CO_TMP/_cxw_$1/" || true; done
   _co_cxw_judge "$1" "$CO_CXW $CO_CXP"
+  scp -q $SSHO "$CO_TMP"/_co_cxa.cyx "$1:~/$RD/"
+  _car=0; ssh $SSHO "$1" "cd ~/$RD && printf ab | ./cxvm _co_cxa.cyx one 'two words'" || _car=$?
+  _co_cxa_judge "$1" "$_car"
 }
 # _co_cxw_cass — on cass, with the cxvm.exe the leg built under C:\cyrius-tests\$RD (cmd /v reads the
 # exit code; `2> err &`, never `2>nul &`, which corrupts the redirect).
@@ -387,6 +416,15 @@ _co_cxw_cass() {
   mkdir -p "$CO_TMP/_cxw_cass"
   for _f in $CO_CXW; do scp -q $SSHO "cass:$WRDS/_cxw_$_f.out" "cass:$WRDS/_cxw_$_f.rc" "$CO_TMP/_cxw_cass/" || true; done
   _co_cxw_judge cass "$CO_CXW"
+  # a .bat: cass's ssh shell is PowerShell, which cuts a line at an inner quote and answers 1 for any exit code but 0
+  printf ab > "$CO_TMP"/_co_cxa.in
+  printf '@echo off\r\ncd /d C:\\cyrius-tests\\%s\r\ncxvm.exe _co_cxa.cyx one "two words" < _co_cxa.in\r\n(echo %%errorlevel%%)> _co_cxa.rc\r\n' "$RD" > "$CO_TMP"/_co_cxa.bat
+  rm -f "$CO_TMP"/_co_cxa.rc
+  scp -q $SSHO "$CO_TMP"/_co_cxa.cyx "$CO_TMP"/_co_cxa.in "$CO_TMP"/_co_cxa.bat "cass:$WRDS/"
+  ssh $SSHO cass 'cmd /c C:\cyrius-tests\'"$RD"'\_co_cxa.bat' || true
+  scp -q $SSHO "cass:$WRDS/_co_cxa.rc" "$CO_TMP/" || true
+  _car=$(tr -d '\r ' < "$CO_TMP"/_co_cxa.rc 2>/dev/null || echo none)
+  _co_cxa_judge cass "$_car"
   for _f in $CO_CXP; do
     echo "  cx crossos: cass $_f — not run: CO_CXP's rows need a POSIX host — path_which_rules: a guest's path_which keeps Linux's PATH rules on a Windows host and answers 0 there (6.7.20's a6: no /-absolute PATH entry, no stat route), and its fixtures' /tmp is refused there (a11); async_relay_moves_back_only_files: /dev/zero and /dev/urandom, which a Windows host has not"
   done

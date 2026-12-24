@@ -458,7 +458,7 @@ fn _ensure_cxvm(): i64 {
 }
 
 # v6.6.5 — build the child's argv: [path, args..., NUL], or with the emulator (`qemu`)
-# prepended when the binary is another architecture's (`_run_emulator`). `args` is a
+# prepended when it takes one to start the program (`_run_with`: qemu, or cxvm for a .cyx). `args` is a
 # vec of cstr (the program's own arguments, go-run style) or 0. A heap array, not a
 # fixed `var argv[40]`: the old one held 5 slots and had nowhere to put them.
 fn _run_argv(path, args, qemu): i64 {
@@ -478,39 +478,6 @@ fn _run_argv(path, args, qemu): i64 {
     }
     store64(av + (o + n) * 8, 0);
     return av;
-}
-
-# cx arc: run a .cyx bytecode file via cxvm. cxvm reads the .cyx from STDIN and
-# exits with the guest program's exit code — so the child dup2's the .cyx onto
-# fd 0, then execs cxvm. Mirrors run_binary_timed's fork/waitpid/exit-status shape.
-fn run_cx(cyx_path): i64 {
-    if (_ensure_cxvm() != 0) { return 1; }
-    var vm = _cxvm;
-    #ifdef CYRIUS_TARGET_WIN
-    return _win_run_cx(vm, cyx_path);
-    #endif
-    _exec_begin(vm);
-    var pid = sys_fork();
-    if (pid < 0) { _cbt_fork_failed(vm, pid); return 127; }   # 6.6.20 — as run_binary_timed
-    if (pid == 0) {
-        var fd = sys_open(cyx_path, O_RDONLY, 0);
-        if (fd < 0) { sys_exit(1); }
-        _cbt_redirect(fd, 0);
-        # v6.6.5 — `var argv[8]` is 8 BYTES, i.e. ONE slot, so the NUL terminator at
-        # +8 landed on the next local's stack slot (a probe measured &argv+8 == &fd).
-        # It worked by luck. _run_argv heap-allocates. NO program arguments: cxvm has no
-        # guest argv ABI, so cmd_run refuses them for a .cyx rather than hand cxvm
-        # arguments it would silently ignore (round-2 review; CHANGELOG [6.6.5]).
-        var av = _run_argv(vm, 0, 0);
-        _exec_failed(sys_execve(vm, av, _envp));
-        sys_exit(127);
-    }
-    var status = _cbt_wait_status(pid, vm);   # 6.6.20
-    _exec_named();
-    if (status < 0) { return 1; }
-    if (WIFEXITED(status) == 1) { return WEXITSTATUS(status); }
-    if (WIFSIGNALED(status) == 1) { return 128 + WTERMSIG(status); }
-    return 1;
 }
 
 # v6.3.3 #5: parse `[sections] base = "0x.."` from the cwd's cyrius.cyml and build
@@ -2596,26 +2563,41 @@ fn _run_emulator(): i64 {
 }
 #endif
 
+# What starts the program this run built, when this host cannot start it itself: cxvm for a .cyx, the emulator for
+# another architecture's. 0 when the system starts it, -1 after naming what is missing. Asked before the fork: a child
+# could only exit 127. CHANGELOG [6.8.2]
+fn _run_with(): i64 {
+    var by = 0;
+    if (_cx_target == 1) {
+        if (_ensure_cxvm() != 0) { return 0 - 1; }
+        return _cxvm;
+    }
+    #ifndef CYRIUS_TARGET_WIN
+    if (_build_is_cross() == 1) {
+        by = _run_emulator();
+        if (by == 0) { return 0 - 1; }
+    }
+    #endif
+    return by;
+}
+
 fn run_binary_timed(path, timeout_ms, args): i64 {
     _run_last_signal = 0;
     _run_cap_begin();                     # 6.7.21: the capture (see `_run_capture`)
+    var emu = _run_with();
+    if (emu < 0) { return 127; }
     #ifdef CYRIUS_TARGET_WIN
-    return _win_run_timed(path, timeout_ms, args);
+    return _win_run_timed(path, timeout_ms, args, emu);
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    # 6.8.2: before the fork, so a missing emulator is one named line; the child only exited 127.
-    var emu = 0;
-    if (_build_is_cross() == 1) {
-        emu = _run_emulator();
-        if (emu == 0) { return 127; }
-    }
     # 6.7.6 (part T): a test-scope unit gets CYRIUS_TEST_FILE / CYRIUS_TEST_DIR (`_tc_run_env`)
     var renv = _envp;
     if (_test_scope == 1 && _tc_run_inj != 0) { renv = _cc_child_envp(_tc_run_inj, 0); }
     # Bug 2 (v6.0.66): cmd_test/run/bench/fuzz/doctest compile to /tmp and run via
     # run_binary without signing — only cmd_build signed (6.0.38). On arm64 macOS an
     # unsigned binary is AMFI-SIGKILL'd (128+9=137). Sign here so EVERY run path works.
-    _macho_codesign(path);
+    # Never a .cyx: it is no Mach-O, and `cyrius run x.cyx` gives the user's own file here.
+    if (_cx_target == 0) { _macho_codesign(path); }
     var ppid_before = 0;
     #ifdef CYRIUS_TARGET_LINUX
     ppid_before = sys_getpid();      # our pid == the child's ppid after fork
@@ -2625,7 +2607,9 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
     if (timeout_ms != 0) { batch = 1; }
     if (_run_cap_pipe() != 0) { return 126; }
     if (batch == 1) { _proc_subreap_begin(); }
-    if (emu != 0) { _exec_begin(emu); } else { _exec_begin(path); }
+    var what = path;
+    if (emu != 0) { what = emu; }
+    _exec_begin(what);
     var pid = sys_fork();
     if (pid == 0) {
         # macOS: lead a process group of our own, so the tree can be ended as that group
@@ -2654,7 +2638,7 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
             sys_close(_run_cap_rfd);
             _cbt_redirect(_run_cap_wfd, 1);
         }
-        # `emu` is 0 wherever this host runs its own architecture: a Mac (find_tools() forces
+        # `emu` is 0 wherever this host runs its own architecture's program: a Mac (find_tools() forces
         # _arch = ARCH_AARCH64 on arm64 macOS, and an exec of qemu-aarch64 there exited 127 with no
         # test output, v6.0.66) and an aarch64 or riscv64 Linux host, where the selector of its own
         # architecture is a no-op (`run --aarch64` on pi, 6.7.13). CHANGELOG [6.8.2]
@@ -2672,7 +2656,7 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
     if (pid < 0) {
         if (batch == 1) { _proc_subreap_end(); }
         _run_cap_end();
-        _err_ctx("failed to start", path);
+        _cbt_fork_failed(what, pid);
         return 127;
     }
     var rc = _run_wait_timed(pid, timeout_ms);
@@ -3086,48 +3070,30 @@ fn _win_spawn_vec(tool, args): i64 {
     return _win_wait_close(&pi);
 }
 
-# v6.6.5 (round-3 review) — the Windows arm of run_cx: the fork/dup2 body is dead on PE
-# (sys_fork is a -38 stub), so an installed cxvm.exe was never started. cxvm reads the
-# program from STDIN, and Win32 has no dup2, so the redirect goes through cmd.exe exactly
-# as _win_compile_spawn does it (`/s` strips only the outer quote pair).
-fn _win_run_cx(vm, cyx): i64 {
-    if (_w_cmd_operand_ok(vm, "the cx VM path") == 0) { return 127; }
-    if (_w_cmd_operand_ok(cyx, "the .cyx program") == 0) { return 127; }
-    var ce = _win_sys_exe("cmd.exe");                # 6.6.20: never a bare `cmd`
-    if (ce == 0) { _err_ctx("failed to start", vm); return 127; }
-    var wbuf = _w_cmdbuf(strlen(ce) + strlen(vm) + strlen(cyx));
-    if (wbuf == 0) { _err_ctx("failed to start", vm); return 127; }
-    var o = 0;
-    o = _w_append_cstr(wbuf, o, ce);
-    o = _w_append_cstr(wbuf, o, " /s /c \"\"");
-    o = _w_append_cstr(wbuf, o, vm);
-    o = _w_append_cstr(wbuf, o, "\" < \"");
-    o = _w_append_cstr(wbuf, o, cyx);
-    o = _w_append_cstr(wbuf, o, "\"\"");
-    _w_terminate(wbuf, o);
-    var pi[24];
-    if (_win_create_process(wbuf, 0, 0, &pi) == 0) {
-        _err_ctx("failed to start", vm);
-        return 127;
-    }
-    return _win_wait_close(&pi);
-}
-
 # 6.6.11 (O3) — `cmd /s /c ""<path>" > "<cap>""`: the program with its stdout redirected by
 # cmd.exe (Win32 has no dup2), the shape `_win_compile_spawn` uses; `/s` strips only the outer
 # quote pair, and cmd's exit status is the program's. Only a captured run (`_run_capture`) asks
 # for it, with no program arguments. The job and the deadline apply to cmd.exe and the program
-# under it alike.
-fn _win_cmdline_cap(path, cap): i64 {
+# under it alike. `by` is what starts the program (`_run_with`; 0 = the system), put before it. CHANGELOG [6.8.2]
+fn _win_cmdline_cap(path, cap, by): i64 {
     if (_w_cmd_operand_ok(path, "the program") == 0) { return 0; }
     if (_w_cmd_operand_ok(cap, "the output capture") == 0) { return 0; }
+    var nby = 0;
+    if (by != 0) {
+        if (_w_cmd_operand_ok(by, "the cx VM path") == 0) { return 0; }
+        nby = strlen(by) + 3;                        # `<by>" "`
+    }
     var ce = _win_sys_exe("cmd.exe");                # 6.6.20: never a bare `cmd`
     if (ce == 0) { return 0; }
-    var wbuf = _w_cmdbuf(strlen(ce) + strlen(path) + strlen(cap));
+    var wbuf = _w_cmdbuf(strlen(ce) + strlen(path) + strlen(cap) + nby);
     if (wbuf == 0) { return 0; }
     var o = 0;
     o = _w_append_cstr(wbuf, o, ce);
     o = _w_append_cstr(wbuf, o, " /s /c \"\"");
+    if (by != 0) {
+        o = _w_append_cstr(wbuf, o, by);
+        o = _w_append_cstr(wbuf, o, "\" \"");
+    }
     o = _w_append_cstr(wbuf, o, path);
     o = _w_append_cstr(wbuf, o, "\" > \"");
     o = _w_append_cstr(wbuf, o, cap);
@@ -3149,7 +3115,8 @@ fn _win_cmdline_cap(path, cap): i64 {
 # is left in it after a clean exit — the Windows half of "no descendant of a batch run
 # outlives it" (see run_binary_timed). It used TerminateProcess on the child alone.
 # `cyrius run` (0) keeps `_win_wait_close`: the program owns what it starts.
-fn _win_run_timed(path, timeout_ms, args): i64 {
+# `by` is what starts the program (`_run_with`: cxvm for a .cyx), or 0 when the system does. CHANGELOG [6.8.2]
+fn _win_run_timed(path, timeout_ms, args, by): i64 {
     # 6.7.6 (part T): the child inherits this process's environment (no envp to hand
     # CreateProcessW here), so a test-scope unit's CYRIUS_TEST_FILE / CYRIUS_TEST_DIR are set on it
     if (_test_scope == 1 && _tc_run_file != 0) {
@@ -3161,8 +3128,14 @@ fn _win_run_timed(path, timeout_ms, args): i64 {
     if (_run_capture == 1) {
         wcap = _win_cap_new();
         if (wcap == 0) { return 126; }
-        wbuf = _win_cmdline_cap(path, wcap);
+        wbuf = _win_cmdline_cap(path, wcap, by);
         if (wbuf == 0) { _run_cap_err = "not run: its command line was refused, above"; }
+    } elif (by != 0) {
+        var bargs = vec_new();
+        vec_push(bargs, path);
+        var bi = 0;
+        while (args != 0 && bi < vec_len(args)) { vec_push(bargs, vec_get(args, bi)); bi = bi + 1; }
+        wbuf = _win_cmdline(by, bargs);
     } else { wbuf = _win_cmdline(path, args); }
     if (wbuf == 0) {
         if (wcap != 0) { sys_unlink(wcap); }
@@ -3171,7 +3144,7 @@ fn _win_run_timed(path, timeout_ms, args): i64 {
     var pi[24];
     if (_win_create_process(wbuf, 0, 0, &pi) == 0) {
         if (wcap != 0) { sys_unlink(wcap); }
-        _err_ctx("failed to start", path);
+        if (by != 0) { _err_ctx("failed to start", by); } else { _err_ctx("failed to start", path); }
         return 127;
     }
     var ec = 0;

@@ -54,6 +54,10 @@
 # mutant: rv_crossos_files_dropped scripts/cross-os-selfhost.sh - "\n    _co_cxw_posix rv\n" => "\n" -> "the rv leg does not run the cx crossos leg"
 # mutant: rv_dispatch_unread scripts/cross-os-selfhost.sh - "(_chrc=0; ./cxvm < _co_cxh.cyx > /dev/null || _chrc=$?; [ $_chrc -eq 77 ]) \\\n      && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \\\n      && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp " => "true \\\n      && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \\\n      && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp " -> "the rv leg does not run the host-dispatch fixture"
 # mutant: rv_cyx_unread scripts/cross-os-selfhost.sh - "./cycc_cx > _nat.cyx && cmp _nat.cyx _co_cx.cyx" => "./cycc_cx > _nat.cyx" -> "the rv leg does not hold its native cycc_cx's .cyx"
+# 6.8.2 — (f), a guest's command line and its stdin: both helpers run `_co_cxa.cyx` by its path with two arguments and
+# judge its exit code (axis 3), so every leg does.
+# mutant: cx_args_unread_on_posix scripts/cross-os-selfhost.sh - "  _co_cxa_judge \"$1\" \"$_car\"\n" => "" -> "_co_cxw_posix does not judge a guest's arguments"
+# mutant: cx_args_unread_on_cass scripts/cross-os-selfhost.sh - "  _co_cxa_judge cass \"$_car\"\n" => "" -> "_co_cxw_cass does not judge a guest's arguments"
 # 6.7.22 (a12) — atomic_write_flush_answer in CO_CXW: cass's cxvm hands a guest -22 for a flush Windows
 # refuses (programs/cxvm.cyr _cx_host_flushed). Mutation (measured): dropped from CO_CXW → axis 3 red.
 set -eu
@@ -125,6 +129,12 @@ printf '%s\n' "$_px" | grep -q '_co_cxw_judge "$1" "$CO_CXW $CO_CXP"' || fail "a
 printf '%s\n' "$_px" | grep -q 'CYRIUS_TEST_ENV=1 \.\./cxvm' || fail "axis 3: _co_cxw_posix runs cxvm without CYRIUS_TEST_ENV=1"
 _cx=$(awk '/^_co_cxw_cass\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$CO")
 printf '%s\n' "$_cx" | grep -q 'set CYRIUS_TEST_ENV=1&& \.\.\\cxvm\.exe' || fail "axis 3: _co_cxw_cass runs cxvm.exe without CYRIUS_TEST_ENV=1"
+# (f) a guest's arguments and its stdin
+grep -q '^cat "$CO_TMP"/_co_cxa.cyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_co_cxa.cyx$' "$CO" || fail "axis 3: $CO does not build _co_cxa.cyx (f)"
+printf '%s\n' "$_px" | grep -qF "./cxvm _co_cxa.cyx one 'two words'" || fail "axis 3: _co_cxw_posix does not run a guest with arguments (f)"
+printf '%s\n' "$_px" | grep -qx '  _co_cxa_judge "$1" "$_car"' || fail "axis 3: _co_cxw_posix does not judge a guest's arguments (f)"
+printf '%s\n' "$_cx" | grep -qF 'cxvm.exe _co_cxa.cyx one "two words" < _co_cxa.in' || fail "axis 3: _co_cxw_cass does not run a guest with arguments (f)"
+printf '%s\n' "$_cx" | grep -qx '  _co_cxa_judge cass "$_car"' || fail "axis 3: _co_cxw_cass does not judge a guest's arguments (f)"
 # _co_cxw_cass names each CO_CXP file as not run, with its reason (6.7.20's a6): a file the leg does not
 # run there is said by name, never skipped in silence.
 printf '%s\n' "$_cx" | grep -q '^  for _f in \$CO_CXP; do$' || fail "axis 3: _co_cxw_cass does not walk CO_CXP to name its files as not run"

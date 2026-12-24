@@ -11,7 +11,7 @@
 #
 # THE ROWS
 #   R1  (every target) args_init succeeds, argc() >= 1, argv(0) is the program path, argv(argc()) is 0
-#       (cx: argc() 0, its documented answer)
+#       (cx: argc() is 0 when cxvm read the program from its stdin, and then argv(0) is 0 too)
 #   L1  (Linux) the anchor is set — args_init below runs as a TOP-LEVEL INITIALIZER, inside the
 #       gvar-init block, so this also pins the store ahead of that block — and argc() is the stack's
 #       argc; argv(i) is the stack's argv[i]; args_init's count is each length + 1
@@ -31,8 +31,8 @@ var an = argc();
 test_group("R1 args_init reads the command line");
 assert_eq(ar >= 0, 1, "args_init succeeded: a non-negative return");
 #ifdef CYRIUS_TARGET_CX
-assert_eq(an, 0, "cx: argc() is 0 (cxvm hands a guest no arguments)");
-assert_eq(argv(0), 0, "cx: argv(0) is 0");
+assert_eq(argv(0) != 0, an > 0, "cx: argv(0) is there exactly when argc() counts an argument");
+assert_eq(argv(an), 0, "cx: argv(argc()) is 0");
 #endif
 #ifndef CYRIUS_TARGET_CX
 assert_eq(an >= 1, 1, "argc() >= 1");
