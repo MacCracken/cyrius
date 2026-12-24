@@ -108,6 +108,40 @@ The port's lanes of 6.8.1 edit the ladders of `alloc`, `freelist`, `poison`, `at
 `tls_native_hs13`. By the arc's own rule, a family the port edits in a release waits for the next one: encodings,
 collections, math and the first system unit can open first, and network once the lane with the TLS issues has landed.
 
+### S1, as scoped (2026-12-23, on 6.8.1)
+
+S1 is a release of its own, 6.8.3 (the user, 2026-12-23). Every numbered finding below was checked again on 6.8.1's code: the table's
+last column names the ones that no longer hold. One lane may hold several units, in this order.
+
+| Unit | What it repairs | Findings |
+|---|---|---|
+| net N1 | the WebSocket client and server keep RFC 6455's rules: accept value, masking, reserved bits, fragments | network 3, 4 |
+| net N2 | an HTTP body cut short is a failure; harnesses for the resolver's files and protobuf; protobuf's lengths; keccak and sha1 clear what they hashed | network 5, 6; encodings 2, 3, 4, 6 (1 and 5 were repaired in 6.8.1) |
+| net N3 | the TLS core answers a refused length or primitive with an error | the S1 checklist |
+| net N4 | fuzz harnesses for the TLS 1.2 and 1.3 messages; a post-handshake message split over records | network 1, 2 |
+| thr T1 | a thread never runs without its guard page; thread-local slots are checked; tests for the async verbs none enters | threads 2, 3 |
+| thr T3 | the async runtime reports what failed instead of answering 0 | threads 1 |
+| sys S1 | the identity files are read whole and leave no hash behind; the flag parser refuses an overflow | system 2, 3, 6 (1 was repaired in 6.8.1) |
+| sys S2 | the two ELF loaders check the file they map; loaded code is no longer writable | system 4, 5 (4's signed offset was repaired in 6.8.1) |
+| sys S3 | the privilege, mount and Landlock wrappers are run for their effect; a refused monotonic clock says so | system 7, 8 |
+| mem M1 | heap pointers kept in globals are visible; a file mapping holds the file on Windows; the unentered helpers tested | memory 2 – 5, collections 2, 4 (memory 1 was repaired in 6.8.1); [the Windows mapping](issues/2026-12-23-mmap-file-answers-zeros-on-windows.md) |
+| mem M2 | text output that fails says so; the number readers get a checked form | strings 4, 5 |
+| mem M3 | a fuzz harness for each parser of outside text: regex, Unicode, JSON strings, floats | strings 1 – 3, math 1 (its own fault was repaired in 6.8.1) |
+| mem M4 | time that cannot be read or held says so; the test helpers refuse a missing source; the unentered vector fns tested | time 1 – 3, testing 2, 3, math 3 (testing 1 was repaired in 6.8.1) |
+
+A fourteenth unit, thr T2, is in 6.8.2: `async_resolve` sends every query with one fixed id and takes the answer to another question,
+which a host off the path can forge. So is one repair of sys S1's: `grp_getgrouplist` fills 64-bit slots and `sys_setgroups` reads
+32-bit ids, so a program that hands one to the other keeps group 0.
+
+**Four questions for 6.8.3's decision round**, each a change in what a program computes:
+1. A WebSocket message sent in fragments: does `ws_server_recv` (and `ws_recv`) return the whole message, where each fragment comes back
+   as a message of its own today?
+2. `http_get` on a response over its 64 KiB buffer: a failure, or the first 64 KiB with status 200 as today?
+3. Time arithmetic that does not fit (`dur_days(200000000000000)`): saturate, as `+|` and `*|` do, or something else? It wraps to a
+   negative duration today.
+4. `str_to_int` reads `1a2` as 12 and wraps past an i64, and `str_to_hex` counts a bad digit as 0: change them, or keep them and add
+   checked forms beside them?
+
 "Reproduced" below means a probe on this commit showed it, on x86-64 Linux; "read" means the code says so and nothing was
 run. The network family's issues already placed at 6.8.1 (`docs/development/issues/2026-12-22-*tls*`) are not repeated.
 

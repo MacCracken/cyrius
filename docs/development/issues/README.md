@@ -291,6 +291,10 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [A struct passed to a scalar parameter of a GENERIC fn compiles; the same call of a plain fn is refused](2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md)
 - [Five folded stdlibs leave a third architecture out of 38 ladders: sakshi does not compile there, and sigil, bayan and sankoch lose their acquire fences without a word](2026-12-23-five-folds-leave-a-third-architecture-out-of-38-ladders.md)
 
+**6.8.3** (1)
+
+- [On Windows `mmap_file_ro` and `mmap_file_rw` answer a mapping of zeros instead of the file](2026-12-23-mmap-file-answers-zeros-on-windows.md)
+
 **Open by design — placed arcs, not bugs** (6)
 
 - [A constant `if` condition is tested at run time and its dead arm is emitted (DEAD-10)](2026-10-08-constant-if-arms-not-folded.md)

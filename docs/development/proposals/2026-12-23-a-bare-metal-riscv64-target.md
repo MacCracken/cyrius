@@ -2,7 +2,7 @@
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED — scoped, not started.**
-**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 2: inside v6.8.x, after 6.8.2 makes rv64
+**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 3: inside v6.8.x, after 6.8.2 makes rv64
 whole (the user, 2026-12-23: "yes; we have hw but doen't need to support agnos on rv64 in 6.8"). 6.8.1's agent default
 a9 left the kernel image mode out. Never 7.x.
 **Out of scope, by the user's word:** agnos on rv64. Also out: more than one hart, paging helpers, interrupt
@@ -91,7 +91,7 @@ QEMU. On the board it is (a) unless the serial line is wired to a dev box, which
 ## Sizing
 
 One lane. The image writer needs only the integer emitters 6.8.1 has, but 6.8.2's port lanes own the driver, the
-fixup file and the CLI plumbing, so this lane runs in the release after 6.8.2 or as a late wave of it, not beside them.
+fixup file and the CLI plumbing, so this lane runs after 6.8.3 (the stdlib hardening), not beside them.
 
 ## Questions for the user at its open
 

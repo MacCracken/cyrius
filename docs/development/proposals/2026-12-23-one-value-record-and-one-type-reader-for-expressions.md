@@ -2,7 +2,7 @@
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED — scoped, not started.**
-**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 6: the arc after the RISC-V work (the user,
+**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 7: the arc after the RISC-V work (the user,
 2026-12-23: "Yes, scope it"), and after
 [the stage-1 rung](2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md), so its record can be a
 struct. Never 7.x.

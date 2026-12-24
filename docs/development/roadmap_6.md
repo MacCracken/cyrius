@@ -43,8 +43,8 @@ as a planning aid, never a cap (user, 2026-06-10: "no worries about patch size, 
 ## Placed arcs — the DCE compaction arc, the net migration and the library arcs (placed 2026-10-02; sequenced 2026-12-23)
 
 Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opened with the platform work (the user, 2026-12-19);
-where these arcs sit around it was set on 2026-12-23: [roadmap.md](roadmap.md) § *The line after 6.8.1*, items 3, 6 and
-7.
+where these arcs sit around it was set on 2026-12-23: [roadmap.md](roadmap.md) § *The line after 6.8.1*, items 4, 7 and
+8.
 
 **Placed at 6.8.0** (the first release after v6.7.x) — ✅ shipped 2026-12-21 ([CHANGELOG [6.8.0]](../../CHANGELOG.md): these six, kana's two filings and every find its sixteen lanes met, 23 issues): [inlined struct returns and float locals in registers](issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 (6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md)
@@ -58,7 +58,7 @@ says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19
 ### The DCE compaction arc
 
 Order: **aarch64 and riscv64 first, one repair model for both** (riscv64 exists since 6.8.1 and fills with no-ops as
-aarch64 does, so the model is written once: [roadmap.md](roadmap.md) § *The line after 6.8.1*, item 3; cheaper after
+aarch64 does, so the model is written once: [roadmap.md](roadmap.md) § *The line after 6.8.1*, item 4; cheaper after
 6.6.18's ESYSXLAT fold), then PE / x86 Mach-O (no consumer today). Every target is correct today — the unsupported ones
 only skip the shrink, and since 6.6.18 each names itself and its reason in the "compaction declined: <why>" note.
 
@@ -130,7 +130,7 @@ u128 parameters, returns and struct fields carried as a 16-byte value — a call
 after 6.7.7's aarch64 pair-register fix. 6.7.13 closes the bug half (the capture miscompile; the other shapes refused by
 name — [issue](issues/archived/2026-10-08-u128-params-returns-fields-captures.md)); this is the carriage half.
 With riscv64 it is six backends since 6.8.1. Sequenced 2026-12-23 behind the value-record arc ([roadmap.md](roadmap.md)
-§ *The line after 6.8.1*, item 6), where a 16-byte value kind is one row of the judge instead of a path in each
+§ *The line after 6.8.1*, item 7), where a 16-byte value kind is one row of the judge instead of a path in each
 position.
 
 ### The test-suite pass's long tail (placed 2026-12-12)
