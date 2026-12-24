@@ -1,0 +1,24 @@
+# async_dns.txt — THE ASYNC RESOLVER'S RULES, AS DECLARED MUTANTS (6.8.2, CYRIUS-2026-0062): async_resolve asks with a
+# random id, takes only the reply to its own query, and always ends. The syntax and what the driver requires are in
+# programs/dev/mutate.cyr's header; the gate that runs this list is tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# R1 and R2 are the id (a constant one, and one that is not random when the kernel gives none), R3 - R6 what makes a
+# datagram the reply to this query, R7 how many others a send passes over, R8 the second send, R9 the bound before the
+# judge's first read, R10 the clock that ends a wait, R11 a park the reactor refuses, R12 and R13 the socket's two closes
+# (the lookup's own, and async_with_timeout's).
+# ⚠ An anchor names the module's text as it stands at 6.8.2. A change to the fn that moves the text re-derives the anchor
+# in the same change — the driver reads a stale anchor as RED.
+
+R1 lib/async.cyr async_resolve "var id = _async_dns_id();" => "var id = 0x4342;" -> crossos/async_dns_answer_matched.tcyr "I at least 60 different ids among them"
+R2 lib/async.cyr _async_dns_id "if (sys_getrandom(&b, 2, 0) != 2) { return 0 - 1; }" => "sys_getrandom(&b, 2, 0);" -> crossos/async_dns_answer_matched.tcyr "E no address, and no query sent under a guessable id"
+R3 lib/async.cyr _async_dns_judge "if (s[i] != qs[i]) { return 0 - 2; }" => "" -> crossos/async_dns_answer_matched.tcyr "A four forged answers first: the right one's address"
+R4 lib/async.cyr _async_dns_judge "if ((s[2] & 0x80) == 0) { return 0 - 2; }" => "" -> crossos/async_dns_answer_matched.tcyr "J QR clear, a query and no response: not the reply"
+R5 lib/async.cyr _async_dns_judge "if (slice_get_be(&s, 0, 2) != id) { return 0 - 2; }" => "" -> crossos/async_dns_answer_matched.tcyr "J another id, first byte: not the reply"
+R6 lib/async.cyr _async_dns_judge "if (slice_get_be(&s, 4, 2) != 1) { return 0 - 2; }" => "" -> crossos/async_dns_answer_matched.tcyr "J two questions: not the reply"
+R7 lib/async.cyr _async_resolve_task "if (reads == 8) { return _async_resolve_send(ctx); }" => "" -> crossos/async_dns_answer_matched.tcyr "N …at the eighth of them, not at the end of its 2 s"
+R8 lib/async.cyr _async_resolve_send "if (sends == 2) {" => "if (sends == 1) {" -> crossos/async_dns_answer_matched.tcyr "T the first query lost: the second one's answer"
+R9 lib/async.cyr _async_dns_judge "if (n < qlen) { return 0 - 2; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M dns reply: control"
+R10 lib/async.cyr _async_resolve_park "(left + 999999) / 1000000" => "2000" -> crossos/async_dns_answer_matched.tcyr "T …and they do not stretch the two sends' 2 s each"
+R11 lib/async.cyr _async_resolve_park "if (async_wait_fd_ms(rt, fd, (left + 999999) / 1000000) < 0) { return _async_resolve_end(ctx, 0 - 1); }" => "async_wait_fd_ms(rt, fd, (left + 999999) / 1000000);" -> crossos/async_dns_answer_matched.tcyr "P no address (it was 0, the address 0.0.0.0)"
+R12 lib/async.cyr _async_resolve_end "syscall(SYS_CLOSE, load64(ctx + _AR_FD));" => "" -> crossos/async_dns_answer_matched.tcyr "F every lookup above closed its socket"
+R13 lib/async.cyr _async_resolve_park "_async_own_fd(rt, fd);" => "" -> crossos/async_dns_answer_matched.tcyr "F every lookup above closed its socket"

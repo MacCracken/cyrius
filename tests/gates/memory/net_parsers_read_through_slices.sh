@@ -18,8 +18,8 @@
 #      one); a probe then feeds the message that check stopped. The parser must stop at the slice —
 #      exit 134 and `slice bounds violation` on stderr. The same probe on the real lib/ is the
 #      control: the graceful answer, exit 0.
-# Families: the async DNS answer parser (lib/async.cyr), the HTTP/1 response parser (lib/http.cyr),
-# the WebSocket client's frame reader (lib/ws.cyr), the WebSocket server's frame reader and its
+# Families: the async DNS answer parser and the judge before it (lib/async.cyr), the HTTP/1 response
+# parser (lib/http.cyr), the WebSocket client's frame reader (lib/ws.cyr), the WebSocket server's frame reader and its
 # upgrade handshake's key (lib/ws_server.cyr), and the blocking resolver's DNS reply parser
 # (lib/net.cyr's _net_dns_answer / _net_dns_skip: a datagram from whoever answers the query,
 # brought under D1 by the 6.7.18 lib review).
@@ -27,8 +27,8 @@
 # RED before 6.7.18: the static rows name every raw load, and with the same check removed the
 # parent's raw loads read on past the message (the probe exits 0 with whatever the heap held).
 #
-# MUTATION, re-run by tests/gates/toolchain/lib_mutants_killed.sh: the line below (an S row), and the nine
-# bounds of tests/data/mutants/net_parsers.txt (the M rows' controls).
+# MUTATION, re-run by tests/gates/toolchain/lib_mutants_killed.sh: the line below (an S row), the nine
+# bounds of tests/data/mutants/net_parsers.txt and async_dns.txt's R9 (the M rows' controls).
 # mutant: raw_read lib/net.cyr _net_dns_skip "var b = s[off];" => "var b = load8(r + off);" -> "S lib/net.cyr: _net_dns_skip still reads raw"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -90,7 +90,7 @@ caught() {
 
 # ── the async DNS answer parser (lib/async.cyr) ──
 echo "the async DNS answer parser:"
-no_raw lib/async.cyr _async_dns_skip_name _async_dns_parse_a
+no_raw lib/async.cyr _async_dns_skip_name _async_dns_parse_a _async_dns_judge
 cat > "$T/dns.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -122,6 +122,27 @@ EOF
 caught "dns answer" lib/async.cyr 'if (off + 10 > blen) { return 0 - 1; }' '# (removed)' dns.cyr '-1'
 { echo '#define DNS_LABEL'; cat "$T/dns.cyr"; } > "$T/dnsl.cyr"
 caught "dns name" lib/async.cyr 'if (p < 0 || p >= blen) { return 0 - 1; }' '# (removed)' dnsl.cyr '-1'
+# 6.8.2: whether a datagram is the reply to this query at all — one cut inside its question.
+cat > "$T/dnsj.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/async.cyr"
+fn main(): i64 {
+    alloc_init();
+    var q = alloc(288);
+    var ql = _async_dns_build_query(0x4342, "a", q);
+    var b = alloc(64);
+    memcpy(b, q, ql);
+    store8(b + 2, 0x81);
+    fmt_int(_async_dns_judge(b, ql - 1, q, ql));
+    return 0;
+}
+var r = main();
+syscall(60, r);
+EOF
+caught "dns reply" lib/async.cyr 'if (n < qlen) { return 0 - 2; }' '# (removed)' dnsj.cyr '-2'
 
 # ── the blocking resolver's DNS reply parser (lib/net.cyr) ──
 echo "the net.cyr DNS reply parser:"

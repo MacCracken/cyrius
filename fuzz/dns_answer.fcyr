@@ -13,7 +13,9 @@
 # --poison=ab` sees an over-read as two different digests.
 # Each mutated message is also handed to the blocking resolver's parser, lib/net.cyr
 # _net_dns_answer, as the reply to its own query for the seed's question (6.7.18, the lib review:
-# that parser reads through slices too).
+# that parser reads through slices too), and to lib/async.cyr's _async_dns_judge as the reply to its
+# query for it: an answer there is the parser's own, and only from a message that is a response with
+# our id and our question; every other message is -2, "listen on" (6.8.2).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -30,6 +32,8 @@ var _fz_replay = 0;          # a seed the parent printed: run that one iteration
 var _fz_bad = 0;             # set by an iteration whose result breaks the parser's contract
 var _fz_q = 0;               # net.cyr's query for the seed's question (_fz_setup)
 var _fz_ql = 0;
+var _fz_aq = 0;              # async.cyr's (_fz_setup)
+var _fz_aql = 0;
 var _fz_s = 0;
 fn _fz_rnd(): i64 {
     _fz_s = _fz_s * 6364136223846793005 + 1442695040888963407;
@@ -93,6 +97,16 @@ fn _fz_mutate(b, n): i64 {
     return m;
 }
 
+# Whether the message b[0, n) is the reply to async.cyr's query: its id, the response bit, one
+# question, that question's bytes. Written apart from the judge it checks.
+fn _fz_ours(b, n): bool {
+    if (n < _fz_aql) { return false; }
+    if (memeq(b, _fz_aq, 2) != 1) { return false; }
+    if (load8(b + 2) < 128) { return false; }
+    if (load8(b + 4) != 0 || load8(b + 5) != 1) { return false; }
+    return memeq(b + 12, _fz_aq + 12, _fz_aql - 12) == 1;
+}
+
 # One iteration from `seed`: returns a value folded into the digest; a result that breaks the
 # parser's contract sets _fz_bad.
 fn _fz_one(seed): i64 {
@@ -104,10 +118,14 @@ fn _fz_one(seed): i64 {
     var r = _async_dns_parse_a(b, n, 0x4342);
     var o = _async_dns_skip_name(b, n, _fz_rnd() % (n + 2));
     var a = _net_dns_answer(b, n, _fz_q, _fz_ql);
+    var j = _async_dns_judge(b, n, _fz_aq, _fz_aql);
+    var want = 0 - 2;
+    if (_fz_ours(b, n)) { want = r; }
     if (r != 0 - 1 && (r < 0 || r > 0xFFFFFFFF)) { _fz_bad = 1; return 0; }   # not an IPv4 int: a bug
     if (o != 0 - 1 && (o < 1 || o > n)) { _fz_bad = 2; return 0; }            # past the message: a bug
     if (a < 0 - 2 || a > 0xFFFFFFFF) { _fz_bad = 3; return 0; }              # not an address, -1 or -2
-    return r * 7 + o + a * 13;
+    if (j != want) { _fz_bad = 4; return 0; }      # another query's answer taken, or this one's not
+    return r * 7 + o + a * 13 + j * 17;
 }
 
 # ANCOUNT, QDCOUNT, the two RRs' TYPE and RDLENGTH, the question's first label, the two
@@ -118,6 +136,8 @@ fn _fz_setup(): i64 {
     while (f < 12) { store64(&_fz_fields + f * 8, load8(fo + f)); f = f + 1; }
     _fz_q = alloc(512);
     _fz_ql = _net_dns_build(_fz_q, 0x4342, "www.example.com");
+    _fz_aq = alloc(288);
+    _fz_aql = _async_dns_build_query(0x4342, "www.example.com", _fz_aq);
     return 0;
 }
 
