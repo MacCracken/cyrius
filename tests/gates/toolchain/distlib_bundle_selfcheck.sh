@@ -224,7 +224,7 @@ fi
 # vacuous — its first draft did exactly that.)
 echo "axis 8 — a bundle that fails the self-check shows the compiler's own error:"
 mkdir -p "$D/shim" "$D/s/src"
-cp "$D/tools/cyrius" "$D/shim/cyrius" && cp "$CC" "$D/shim/cycc.real" && cp "$D/tools/cycc_aarch64" "$D/shim/cycc_aarch64"
+cp "$D/tools/"* "$D/shim/" && mv "$D/shim/cycc" "$D/shim/cycc.real"
 cat > "$D/shim/cycc" <<'SHIM'
 #!/bin/sh
 D=$(dirname "$0")
@@ -246,7 +246,7 @@ fi
 "$D/cycc.real" "$@" < "$T"; rc=$?
 rm -f "$T"; exit $rc
 SHIM
-chmod +x "$D/shim/cyrius" "$D/shim/cycc" "$D/shim/cycc.real" "$D/shim/cycc_aarch64"
+chmod +x "$D/shim/cycc"
 printf '[package]\nname = "sc"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cyr"]\n' > "$D/s/cyrius.cyml"
 printf 'fn sc_one(): i64 { return 1; }\n' > "$D/s/src/a.cyr"
 SRC=0

@@ -264,10 +264,10 @@ grep -q 'installed build-artifact pre-commit hook' "$W/out" && fail "hooks insta
 
 x=$FAIL
 # distlib: a project with no [deps] (so nothing is hashed or vendored first, which would fork
-# earlier) reaches the six concurrent per-target compiles. Its own home: the stdlib snapshot the
-# verify needs, and a stub cycc_aarch64 (it is checked for, never run — no fork succeeds).
+# earlier) reaches the concurrent per-target compiles. Its own home: the stdlib snapshot the
+# verify needs, and a stub for each cross compiler (it is checked for, never run — no fork succeeds).
 DH="$W/dlhome"; mkdir -p "$DH/bin" "$DH/versions/$(cat VERSION)" "$W/dl/src"
-ln -s "$CC" "$DH/bin/cycc"; cp "$W/stubtool" "$DH/bin/cycc_aarch64"
+ln -s "$CC" "$DH/bin/cycc"; cp "$W/stubtool" "$DH/bin/cycc_aarch64"; cp "$W/stubtool" "$DH/bin/cycc_riscv64"
 cp -R lib "$DH/versions/$(cat VERSION)/lib"
 printf '[package]\nname = "dlp"\nversion = "0.1.0"\ncyrius = "%s"\n\n[lib]\nmodules = ["src/lib.cyr"]\n' "$(cat VERSION)" > "$W/dl/cyrius.cyml"
 printf 'fn dlp_one(): i64 { return 1; }\n' > "$W/dl/src/lib.cyr"

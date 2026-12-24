@@ -16,8 +16,8 @@
 #
 # Axes
 #   1  a program that is ONLY `include "dist/rq.cyr"` + a call compiles with 0 undefined on
-#      x86_64 Linux / Windows / macOS / agnos and aarch64 Linux / macOS (old: strlen, vec_new,
-#      unicode_category undefined everywhere)
+#      x86_64 Linux / Windows / macOS / agnos, aarch64 Linux / macOS and riscv64 Linux (old: strlen,
+#      vec_new, unicode_category undefined everywhere)
 #   2  the block's include lines equal the sidecar's leaves, in order, the family expanded
 #   3  a second `distlib --check` exits 0 (the output is deterministic)
 #   4  a leaf-less package's bundle has NO block
@@ -25,7 +25,7 @@
 #      ("predates cyrius 6.6.18's requires block")
 #   6  the header lines are untouched and still first (lib_freshness / the fold detector)
 # MUTATION: the `_distlib_write_requires` call removed -> RED on axes 1 and 2 (measured with the
-# a2c60583 CLI: no block, three names undefined on all six targets).
+# a2c60583 CLI: no block, three names undefined on every target).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -63,10 +63,10 @@ rc=0; OUT=$(run_distlib "$P") || rc=$?
 B="$P/dist/rq.cyr"; SC="$P/dist/rq.deps"
 [ -f "$SC" ] || fail "premise: no sidecar written"
 
-# ── axis 1: raw-includable on six targets ──────────────────────────────────────────────
+# ── axis 1: raw-includable on every target ─────────────────────────────────────────────
 U="$WORK/u"; mkdir -p "$U/dist" && ln -s "$SNAP" "$U/lib" && cp "$B" "$U/dist/rq.cyr"
 printf 'include "dist/rq.cyr"\nvar r = rq_go();\n' > "$U/prog.cyr"
-for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aarch64-macos; do
+for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aarch64-macos riscv64-linux; do
     case $t in
         x86_64-linux)   c="$WORK/tools/cycc";         e=CYRIUS_RAWPROBE=1 ;;
         x86_64-windows) c="$WORK/tools/cycc";         e=CYRIUS_TARGET_WIN=1 ;;
@@ -74,6 +74,7 @@ for t in x86_64-linux x86_64-windows x86_64-macos x86_64-agnos aarch64-linux aar
         x86_64-agnos)   c="$WORK/tools/cycc";         e=CYRIUS_TARGET_AGNOS=1 ;;
         aarch64-linux)  c="$WORK/tools/cycc_aarch64"; e=CYRIUS_RAWPROBE=1 ;;
         aarch64-macos)  c="$WORK/tools/cycc_aarch64"; e=CYRIUS_MACHO_ARM=1 ;;
+        riscv64-linux)  c="$WORK/tools/cycc_riscv64"; e=CYRIUS_RAWPROBE=1 ;;
     esac
     crc=0; ( cd "$U" && env "$e" "$c" < prog.cyr > "$WORK/out.$t" 2> "$WORK/err.$t" ) || crc=$?
     und=$(grep -o "undefined [a-z]* '[^']*'" "$WORK/err.$t" | sort -u | sed "s/.*'\(.*\)'/\1/" | tr '\n' ' ' || true)

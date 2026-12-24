@@ -1085,7 +1085,7 @@ fn _distlib_vnames_own(out_path): i64 {
     return 0;
 }
 
-# Put the alone check's answer back (_distlib_profile_on_base): its verify's names, masks and agnos skip, and
+# Put the alone check's answer back (_distlib_profile_on_base): its verify's names, masks and skipped targets, and
 # its self-check's capture (a failure that names no RETIRED name).
 fn _distlib_alone_back(names, masks, skip, buf, n): i64 {
     _dl_vnames = names;

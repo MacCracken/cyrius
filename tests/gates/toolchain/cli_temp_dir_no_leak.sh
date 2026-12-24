@@ -478,7 +478,7 @@ check "  …and leaves 0 temp dirs" 0 "$(dirs_for "$T/p7c")"
 check "  …and no outdir.tmp.<pid> beside it" 0 "$(ls -d "$T/proj"/outdir.tmp.* 2>/dev/null | wc -l | tr -d ' ')"
 sweep_for "$T/p7c"
 # A distlib verify that REFUSES mid-round (two stdlib leaves declare the name every target
-# lacks): its six per-target children wrote dlverifyerr<t> / dlverifyout<t> and cpp_<child pid>.
+# lacks): its per-target children wrote dlverifyerr<t> / dlverifyout<t> and cpp_<child pid>.
 D7="$T/d7"
 mkdir -p "$D7/home/versions/$(tr -d '[:space:]' < "$ROOT/VERSION")" "$D7/p/src"
 V7=$(tr -d '[:space:]' < "$ROOT/VERSION")
@@ -1191,14 +1191,15 @@ for d in "$TB"/cyrius-*; do [ -d "$d" ] && rm -rf "$d"; done
 # A distlib verify SIGTERM'd mid-round: the signal is FORWARDED to its forked per-target
 # children, whose own handlers stop their compilers and unlink their `cpp_<pid>` /
 # `dlverifyout<t>.tmp.<pid>`; the parent then unlinks `dlverifyerr<t>`. Stand-in compilers for
-# every target (cycc and cycc_aarch64) sleep; each records its pid.
+# every target (cycc and the cross compilers) sleep; each records its pid.
 D7K="$T/d7k"
 if [ -d "$D7/home/versions/$V7/lib" ]; then
     mkdir -p "$D7K/bin" "$D7K/p/src"
     cp "$CYRIUS" "$D7K/bin/cyrius"
     printf '#!/bin/sh\necho $$ >> "%s/d7k.cc"\ncat > /dev/null\necho partial\nexec sleep 60\n' "$T" > "$D7K/bin/cycc"
-    cp "$D7K/bin/cycc" "$D7K/bin/cycc_aarch64"
-    chmod +x "$D7K/bin/cyrius" "$D7K/bin/cycc" "$D7K/bin/cycc_aarch64"
+    for x in $STAGE_CROSS; do cp "$D7K/bin/cycc" "$D7K/bin/cycc_$x"; done
+    chmod +x "$D7K/bin/"*
+    n7t=7   # the verify's targets: a compiler each, and two scratch names
     printf '[package]\nname = "d7k"\nversion = "0.1.0"\ncyrius = "%s"\n\n[lib]\nmodules = ["src/lib.cyr"]\n' "$V7" > "$D7K/p/cyrius.cyml"
     printf 'fn d7k_a(): i64 { return 1; }\n' > "$D7K/p/src/lib.cyr"
     rm -f "$T/d7k.cc" "$T/p7-dl"
@@ -1206,11 +1207,11 @@ if [ -d "$D7/home/versions/$V7/lib" ]; then
       echo "$_kr" > "$T/k7-dl.rc" ) 2>/dev/null &
     k7b=$!
     w=0
-    while [ "$(wc -l 2>/dev/null < "$T/d7k.cc" || echo 0)" -lt 6 ] && [ "$w" -lt 600 ]; do sleep 0.05; w=$((w + 1)); done
+    while [ "$(wc -l 2>/dev/null < "$T/d7k.cc" || echo 0)" -lt "$n7t" ] && [ "$w" -lt 600 ]; do sleep 0.05; w=$((w + 1)); done
     k7p=$(cat "$T/p7-dl" 2>/dev/null || true)
     nlive=$(ls -A "$TB/cyrius-$k7p" 2>/dev/null | wc -l | tr -d ' ')
-    check "distlib SIGTERM mid-round — the verify's six compiles are running, their scratch in flight (anti-vacuous: $nlive names)" yes \
-        "$([ "$(wc -l 2>/dev/null < "$T/d7k.cc" || echo 0)" -ge 6 ] && [ "$nlive" -ge 12 ] && echo yes || echo no)"
+    check "distlib SIGTERM mid-round — the verify's $n7t compiles are running, their scratch in flight (anti-vacuous: $nlive names)" yes \
+        "$([ "$(wc -l 2>/dev/null < "$T/d7k.cc" || echo 0)" -ge "$n7t" ] && [ "$nlive" -ge $((n7t * 2)) ] && echo yes || echo no)"
     nmir=$(find "$D7K/p/dist" -path '*/.dlverify-*' -type f 2>/dev/null | wc -l | tr -d ' ')
     check "  …its stdlib mirror is in the project's dist/, entry.cyr beside it (anti-vacuous: $nmir files)" yes \
         "$([ "$nmir" -ge 20 ] && [ -f "$D7K/p/dist/.dlverify-$k7p/entry.cyr" ] && echo yes || echo no)"

@@ -3073,7 +3073,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyrius_soak_describes_failures.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/deps_stdlib_profile_not_vendored.sh"
 # 6.6.11 (B10: K5/K8) — a distlib `.deps` sidecar is the UNION over every target, identical
 # whichever host / target env runs it, with a named owner rule for target-partial symbols.
-# Exit 77 with no compiler or CLI, or when cycc_aarch64 does not build from src/.
+# Exit 77 with no compiler or CLI.
 _chk_gate "$ROOT/tests/gates/toolchain/distlib_sidecar_host_independent.sh"
 
 # 6.6.9 (bite 9) — a temp dir the CLI cannot write is named as that: the dep-cache check says

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Gate: the sidecar verify compiles for agnos too, and a partial-target owner is never an
-# in-unit declarer that failed there (6.6.18, D3).
+# Gate: the sidecar verify compiles for agnos and riscv64 Linux too, the two targets that are checked and not
+# required, and a partial-target owner is never an in-unit declarer that failed there (6.6.18, D3; riscv64: 6.8.2).
 #
 # ⛔ WHAT IT DID BEFORE. The verify compiled five targets (x86_64 Linux / Windows / macOS,
 # aarch64 Linux / macOS) — never agnos, although 10 of the 12 folds (49 ecosystem bundles)
@@ -8,7 +8,8 @@
 # was already in the unit read as "the target's own gap, nothing to add": mabda includes
 # lib/syscalls.cyr, whose peers declare O_RDWR, but on agnos only lib/io.cyr's agnos arm
 # defines it — so `io` was never found, and mabda's sidecar (once the [deps] union stopped
-# hiding it, D4) failed on agnos with O_RDWR undefined.
+# hiding it, D4) failed on agnos with O_RDWR undefined. Through 6.8.1 riscv64 was the same gap: cycc_riscv64
+# existed, and a leaf only a riscv64 arm needs was in no sidecar.
 #
 # Axes
 #   a  a module that calls clock_now_ns() ONLY inside `#ifdef CYRIUS_TARGET_AGNOS`, nothing
@@ -17,17 +18,30 @@
 #      the sidecar + bundle compile clean with CYRIUS_TARGET_AGNOS=1 (old: `syscalls` only)
 #   c  a NON-symbol failure on agnos ALONE (an agnos-only include of a missing file) is a NAMED
 #      WARNING, not a refusal: rc 0, the sidecar is written, the warning names x86_64-agnos.
-#      The five other targets stay authoritative, so a producer never built for agnos is not
+#      The required targets stay authoritative, so a producer never built for agnos is not
 #      refused at its pin bump (critic #4).
-#   d  the anti-vacuous half of (c): the same failure on a NON-agnos target (Windows) still
+#   d  the anti-vacuous half of (c): the same failure on a REQUIRED target (Windows) still
 #      refuses — rc != 0, no sidecar.
+#   e  (a) for riscv64: clock_now_ns() called only inside `#ifdef CYRIUS_ARCH_RISCV64` records `chrono`
+#   f  (c) for riscv64: rc 0, the sidecar written, the warning names riscv64-linux and not agnos
+#   g  both fail at once, in a verify of more than one round: one warning each, not one a round; and a name nothing
+#      defines is undefined on "every target", which leaves the two that reported nothing out
+#   h  no cycc_riscv64 beside the CLI: a refusal that names the target and the file, rc 1, no sidecar. The answer never
+#      depends on which compilers a box has, as with cycc_aarch64 (the same row, for it)
 #
-# MUTATION (programs/dev/mutate.cyr runs these): agnos not a target; a declarer in the unit that failed there taken as
-# the owner; an agnos-only failure refusing; any one-target failure only warning.
-# mutant: five_targets cbt/commands/distlib/targets.cyr - "var _DL_TGT_N = 6;" => "var _DL_TGT_N = 5;" -> "axis a: an agnos-only clock_now_ns()"
+# MUTATION (programs/dev/mutate.cyr runs these): agnos, or riscv64, not a target; a declarer in the unit that failed
+# there taken as the owner; an agnos-only or a riscv64-only failure refusing; any one-target failure only warning; the
+# warning said every round; the skipped targets counted among "every"; a missing compiler passed over.
+# mutant: five_targets cbt/commands/distlib/targets.cyr - "var _DL_TGT_N = 7;" => "var _DL_TGT_N = 5;" -> "axis a: an agnos-only clock_now_ns()"
+# mutant: six_targets cbt/commands/distlib/targets.cyr - "var _DL_TGT_N = 7;" => "var _DL_TGT_N = 6;" -> "axis e: a riscv64-only clock_now_ns()"
 # mutant: peer_settles cbt/commands/distlib/verify.cyr _distlib_symbol_owner "if (_distlib_vec_has_n(leaves, unit_n, owner) == 1 || _distlib_vec_has_n(leaves, unit_n, raw) == 1) { continue; }" => "if (_distlib_vec_has_n(leaves, unit_n, owner) == 1 || _distlib_vec_has_n(leaves, unit_n, raw) == 1) { return 1; }" -> "axis b: mabda's shape did not record 'io'"
-# mutant: agnos_refuses cbt/commands/distlib/targets.cyr _distlib_target_collect "t == _DL_TGT_AGNOS && quiet == 0" => "t == 99 && quiet == 0" -> "axis c: an agnos-ONLY non-symbol failure refused"
-# mutant: all_warn cbt/commands/distlib/targets.cyr _distlib_target_collect "t == _DL_TGT_AGNOS && quiet == 0" => "quiet == 0" -> "axis d: a Windows-only non-symbol failure exited 0"
+# mutant: agnos_refuses cbt/commands/distlib/targets.cyr _distlib_tgt_required "t == 5 || t == 6" => "t == 6" -> "axis c: an agnos-ONLY non-symbol failure refused"
+# mutant: riscv64_refuses cbt/commands/distlib/targets.cyr _distlib_tgt_required "t == 5 || t == 6" => "t == 5" -> "axis f: a riscv64-ONLY non-symbol failure refused"
+# mutant: all_warn cbt/commands/distlib/targets.cyr _distlib_tgt_required "return 1;" => "return 0;" -> "axis d: a Windows-only non-symbol failure exited 0"
+# mutant: said_every_round cbt/commands/distlib/targets.cyr _distlib_target_collect "_dl_opt_warned = _dl_opt_warned | (1 << t);" => "" -> "axis g: x86_64-agnos is warned of"
+# mutant: one_said_for_both cbt/commands/distlib/targets.cyr _distlib_target_collect "(_dl_opt_warned & (1 << t)) == 0" => "_dl_opt_warned == 0" -> "axis g: riscv64-linux is warned of"
+# mutant: skipped_counted cbt/commands/distlib/verify.cyr _distlib_report_unowned "- 1 - _dl_vskip;" => "- 1;" -> "axis g: the name nothing defines"
+# mutant: missing_passed_over cbt/commands/distlib/targets.cyr _distlib_verify_host_ok "if (file_exists(cc) == 0) {" => "if (file_exists(cc) == 0 && _distlib_tgt_required(t) == 1) {" -> "axis h: with no cycc_riscv64"
 # CHANGELOG [6.7.22]
 set -eu
 
@@ -90,7 +104,7 @@ fn agp_c(x): i64 { return strlen(x); }')
 rc=0; OC=$(run_distlib "$C") || rc=$?
 [ "$rc" -eq 0 ] || fail "axis c: an agnos-ONLY non-symbol failure refused the sidecar (rc $rc) — agnos must warn, not refuse: $(echo "$OC" | grep -i error | head -3)"
 [ -f "$C/dist/agp.deps" ] || fail "axis c: no sidecar written: $(echo "$OC" | head -3)"
-grep -qx 'string' "$C/dist/agp.deps" || fail "axis c: the five authoritative targets' need 'string' is missing: [$(leaves "$C")]"
+grep -qx 'string' "$C/dist/agp.deps" || fail "axis c: the required targets' need 'string' is missing: [$(leaves "$C")]"
 echo "$OC" | grep -q 'does not compile for x86_64-agnos' || fail "axis c: the agnos-only failure was not NAMED: $(echo "$OC" | head -4)"
 
 # ── axis d ───────────────────────────────────────────────────────────────────────────
@@ -99,9 +113,61 @@ include "lib/no_such_leaf_win_zz.cyr"
 #endif
 fn agp_d(x): i64 { return strlen(x); }')
 rc=0; OD=$(run_distlib "$D") || rc=$?
-[ "$rc" -ne 0 ] || fail "axis d: a Windows-only non-symbol failure exited 0 — only agnos is advisory"
+[ "$rc" -ne 0 ] || fail "axis d: a Windows-only non-symbol failure exited 0 — only agnos and riscv64 are not required"
 [ -f "$D/dist/agp.deps" ] && fail "axis d: a sidecar was written although x86_64-windows does not compile: [$(leaves "$D")]"
 echo "$OD" | grep -q 'does not compile for x86_64-windows' || fail "axis d: the refusal did not name the target: $(echo "$OD" | grep -i error | head -3)"
 
-echo "PASS: distlib_sidecar_agnos_target (agnos is a verify target; an in-unit declarer that failed is not the owner; an agnos-only hard failure warns, any other refuses)"
+# ── axis e ───────────────────────────────────────────────────────────────────────────
+E=$(mkproj e 'fn agp_now(): i64 {
+#ifdef CYRIUS_ARCH_RISCV64
+    return clock_now_ns();
+#endif
+    return 0;
+}')
+rc=0; OE=$(run_distlib "$E") || rc=$?
+[ "$rc" -eq 0 ] || fail "axis e: distlib exited $rc: $(echo "$OE" | sed -n 1,3p)"
+grep -qx 'chrono' "$E/dist/agp.deps" 2>/dev/null || fail "axis e: a riscv64-only clock_now_ns() did not record 'chrono': [$(leaves "$E")] — riscv64 is not a verify target"
+
+# ── axis f ───────────────────────────────────────────────────────────────────────────
+F=$(mkproj f '#ifdef CYRIUS_ARCH_RISCV64
+include "lib/no_such_leaf_rv_zz.cyr"
+#endif
+fn agp_f(x): i64 { return strlen(x); }')
+rc=0; OF=$(run_distlib "$F") || rc=$?
+[ "$rc" -eq 0 ] || fail "axis f: a riscv64-ONLY non-symbol failure refused the sidecar (rc $rc): $(echo "$OF" | grep -i error | sed -n 1,3p)"
+[ "$(leaves "$F")" = "string " ] || fail "axis f: the sidecar is [$(leaves "$F")], not [string ]"
+echo "$OF" | grep -q '^warn: distlib: .*does not compile for riscv64-linux (above).*checked, not required' || fail "axis f: the riscv64-only failure was not NAMED: $(echo "$OF" | sed -n 1,4p)"
+echo "$OF" | grep -q 'no_such_leaf_rv_zz' || fail "axis f: the compiler's own error is not shown: $(echo "$OF" | sed -n 1,4p)"
+if echo "$OF" | grep -q 'agnos'; then fail "axis f: agnos is named for a riscv64-only failure: $(echo "$OF" | grep agnos)"; fi
+
+# ── axis g ───────────────────────────────────────────────────────────────────────────
+GG=$(mkproj g '#ifdef CYRIUS_ARCH_RISCV64
+include "lib/no_such_leaf_rv_zz.cyr"
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+include "lib/no_such_leaf_agnos_zz.cyr"
+#endif
+fn agp_g(x): i64 { return strlen(x) + zz_hook_of_the_consumer(x); }')
+rc=0; OG=$(run_distlib "$GG") || rc=$?
+[ "$rc" -eq 0 ] || fail "axis g: agnos and riscv64 failing together refused the sidecar (rc $rc): $(echo "$OG" | grep -i error | sed -n 1,3p)"
+[ "$(leaves "$GG")" = "string " ] || fail "axis g: the sidecar is [$(leaves "$GG")], not [string ] (a leaf recorded, so the verify had a second round)"
+for t in x86_64-agnos riscv64-linux; do
+    n=$(echo "$OG" | grep -c "^warn: distlib: .*does not compile for $t " || true)
+    [ "$n" = 1 ] || fail "axis g: $t is warned of $n times, not once a run: $(echo "$OG" | grep '^warn' | cut -c1-120)"
+done
+echo "$OG" | grep -qx '  zz_hook_of_the_consumer (every target)' || fail "axis g: the name nothing defines is not undefined on 'every target': $(echo "$OG" | grep zz_hook)"
+
+# ── axis h ───────────────────────────────────────────────────────────────────────────
+for x in $STAGE_CROSS; do
+    H=$(mkproj "h_$x" 'fn agp_h(x): i64 { return strlen(x); }')
+    mv "$WORK/tools/cycc_$x" "$WORK/kept"
+    rc=0; OH=$(run_distlib "$H") || rc=$?
+    mv "$WORK/kept" "$WORK/tools/cycc_$x"
+    [ "$rc" -eq 1 ] || fail "axis h: with no cycc_$x beside it distlib exited $rc, not 1: $(echo "$OH" | sed -n 1,3p)"
+    [ ! -f "$H/dist/agp.deps" ] || fail "axis h: with no cycc_$x a sidecar was written: [$(leaves "$H")]"
+    echo "$OH" | grep -q "compiles for $x-linux too, and its compiler is missing .* sidecar NOT written: .*tools/cycc_$x\$" \
+        || fail "axis h: the refusal does not name $x-linux and cycc_$x: $(echo "$OH" | grep -i error | sed -n 1,3p)"
+done
+
+echo "PASS: distlib_sidecar_agnos_target (agnos and riscv64 Linux are verify targets; an in-unit declarer that failed is not the owner; a hard failure on one of those two alone is one warning a run, on any other a refusal; a missing compiler refuses by name)"
 exit 0

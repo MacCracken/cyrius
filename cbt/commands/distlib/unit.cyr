@@ -418,7 +418,7 @@ fn _distlib_verify_leaves(leaves, out_path, named_deps): i64 {
     var m = _distlib_mirror_make(root);
     if (m == 0) { return 0 - 1; }
     var e0 = _err_count;
-    _dl_agnos_warned = 0;
+    _dl_opt_warned = 0;
     _dl_vnames = 0;
     _dl_vmasks = 0;
     var r = _distlib_verify_rounds(leaves, out_path, named_deps, root, m);
