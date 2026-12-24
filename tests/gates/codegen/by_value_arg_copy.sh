@@ -538,4 +538,5 @@ case $rc in
 esac
 
 if [ "$fails" -ne 0 ]; then echo "FAIL by_value_arg_copy ($fails failed, $skips skipped)"; exit 1; fi
-echo "PASS by_value_arg_copy ($skips skipped)"
+if [ "$skips" -gt 0 ]; then echo "SKIP: by_value_arg_copy — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS by_value_arg_copy"

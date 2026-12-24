@@ -338,4 +338,5 @@ runs K8 42 "regression: an i32 call given to p: *T points at nothing and binds i
 FLOOR=30
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a field chain whose leaf is declared f64 / f32 / i8 / i16 / i32 binds a generic's x: T as that type, a method leaf and a narrow call as its free call, never inlined too (AGENT DEFAULT a31); untyped, unsigned, bool, i64, pointer, struct and array fields unchanged ($skips legs skipped)"
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $rows rows: a field chain whose leaf is declared f64 / f32 / i8 / i16 / i32 binds a generic's x: T as that type, a method leaf and a narrow call as its free call, never inlined too (AGENT DEFAULT a31); untyped, unsigned, bool, i64, pointer, struct and array fields unchanged"

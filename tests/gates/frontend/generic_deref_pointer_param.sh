@@ -283,4 +283,5 @@ refused K6 "<source>:25:35: generic 'idp' has no i64 (or other scalar) instance"
 FLOOR=25
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a dereference into a generic's pointer parameter (p: *U, pp: **U, a *Box<U> / Box<U> carrier) binds as the pointer it reads, a forwarder of one is a stub, its result typed (AGENT DEFAULT a23); a value through p: *U, *pp through x: U and a **H through p: *U unchanged ($skips legs skipped)"
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $rows rows: a dereference into a generic's pointer parameter (p: *U, pp: **U, a *Box<U> / Box<U> carrier) binds as the pointer it reads, a forwarder of one is a stub, its result typed (AGENT DEFAULT a23); a value through p: *U, *pp through x: U and a **H through p: *U unchanged"

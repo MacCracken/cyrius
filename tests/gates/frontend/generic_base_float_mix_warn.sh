@@ -460,4 +460,5 @@ warns C7 2 "the same closure at f32 — the instance's own mix, true there, stay
 FLOOR=37
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a generic base's mix of a value typed by T with a declared float is said where the base is bound, not at the definition (AGENT DEFAULT a30); a true one stays ($skips legs skipped)"
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $rows rows: a generic base's mix of a value typed by T with a declared float is said where the base is bound, not at the definition (AGENT DEFAULT a30); a true one stays"

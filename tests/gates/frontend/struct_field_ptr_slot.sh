@@ -728,4 +728,5 @@ runs GK4 42 "kept: at T = i64 a *O global stepped as an operand (GP + 1, no disp
 FLOOR=82
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once; a struct call into a *S element of its own struct is refused; the D1 stub reads a struct-typed field ($skips legs skipped)"
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once; a struct call into a *S element of its own struct is refused; the D1 stub reads a struct-typed field"

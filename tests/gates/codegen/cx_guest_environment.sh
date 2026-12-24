@@ -614,5 +614,6 @@ fi
 WANT=$((15 - skip))
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: $G — $pass/$WANT rows ($skip named SKIP): a cx guest's env_block and getenv answer cxvm's own environment — exactly the host's on Linux (x86_64 and aarch64), as the host looks a name up on Windows, its '=X:' records left out — off Linux a guest path naming /proc never reaches the host, and on Windows a guest's path_which keeps Linux's PATH rules and answers 0 with no host call reaching a plant (a6)"
+if [ "$skip" -gt 0 ]; then echo "SKIP: $G — $skip row(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $pass/$WANT rows: a cx guest's env_block and getenv answer cxvm's own environment — exactly the host's on Linux (x86_64 and aarch64), as the host looks a name up on Windows, its '=X:' records left out — off Linux a guest path naming /proc never reaches the host, and on Windows a guest's path_which keeps Linux's PATH rules and answers 0 with no host call reaching a plant (a6)"
 exit 0

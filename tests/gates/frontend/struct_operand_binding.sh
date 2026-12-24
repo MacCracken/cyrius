@@ -252,4 +252,5 @@ refused PK10 "$SWU - 'q' is the struct 'Q'" "x || q && 1: q the left operand of 
 FLOOR=33
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: +% -% *% on a struct over 8 bytes call its operator fn (a17); a struct operand after an integer one or under a unary operator is word arithmetic whatever follows (a18); the value an operator takes as its left operand stays refused ($skips legs skipped)"
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $rows rows: +% -% *% on a struct over 8 bytes call its operator fn (a17); a struct operand after an integer one or under a unary operator is word arithmetic whatever follows (a18); the value an operator takes as its left operand stays refused"

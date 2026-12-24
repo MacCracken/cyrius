@@ -78,6 +78,11 @@
 #   M13 `_gate` no longer sets `_G_SKIP_SUBJECT` (the prose label is listed) -> axis 9 RED
 #   M14 sign-efi-gate.sh's openssl skip back to `exit 0`                   -> axis 10 RED (both halves)
 #   M15 qemu-boot-gate.sh's qemu-absent skip back to `exit 0`              -> axis 10 RED
+#
+#  12  (6.8.2) no tests/gates script counts its skipped legs in its PASS line: twelve ended `PASS .. ($skips legs
+#      skipped)`, exit 0, on a box without qemu-aarch64 or wine, which axis 11 cannot see (no line says SKIP before the
+#      exit). They exit 77 now, and the count is in the SKIP line
+# mutant: counted_skip_passes tests/gates/codegen/by_value_arg_copy.sh - "echo \"PASS by_value_arg_copy\"" => "echo \"PASS by_value_arg_copy ($skips skipped)\"" -> "axis 12"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -376,10 +381,18 @@ for _g in $(cat "$D/a11files"); do skip0 "$_g"; done | while IFS=: read -r _f _n
 done > "$D/a11hits"
 [ ! -s "$D/a11hits" ] || { _fail "axis 11: a tests/gates script prints SKIP and exits 0 (a skip must be exit 77):"; sed "s|^$ROOT/|      |" "$D/a11hits"; }
 
+echo "axis 12: no tests/gates script counts skipped legs in its PASS line"
+counted() { grep -HnE '(echo|printf) ["'"'"']?PASS.*\$[{]?[A-Za-z_]*(skip|SKIP)' "$@" | grep -vE '^[^:]*:[0-9]*:[[:space:]]*#' || true; }
+printf 'echo "PASS: g ($skips legs skipped)"\n[ "$f" = 0 ] && { echo "PASS g: $rows rows, ${GATE_SKIPS} skipped"; exit 0; }\n# echo "PASS ($skips)"\necho "PASS: a skip-only summary is a SKIP"\necho "SKIP: $skips leg(s)"\n' > "$D/counted.sh"
+N12=$(counted "$D/counted.sh" | grep -c . || true)
+[ "$N12" = 2 ] || _fail "axis 12: the detector found $N12 of the 2 planted PASS lines that count a skip (and must not flag a comment, a SKIP line or a PASS line that only says skip)"
+counted $(cat "$D/a11files") | grep -vF ":printf 'echo " > "$D/a12hits" || true   # the fixture above
+[ ! -s "$D/a12hits" ] || { _fail "axis 12: a tests/gates script counts skipped legs in its PASS line and exits 0 (a skip must be exit 77):"; sed "s|^$ROOT/|      |" "$D/a12hits" | cut -c1-200; }
+
 echo ""
 if [ "$FAILS" -gt 0 ]; then
     echo "FAIL: $NAME — $FAILS check(s) failed"
     exit 1
 fi
-echo "PASS: $NAME (a missing prerequisite is a SKIP row and a SKIP count, a FAIL under CYRIUS_CHECK_NO_SKIP=1, $NSK skip sites, 0 scored as passes; a shell gate's exit 77 is a SKIP in both the driver and check.sh; the driver's SKIPs reach check.sh's verdict; an empty selection fails; no scripts/ or tests/gates script prints SKIP then exits 0)"
+echo "PASS: $NAME (a missing prerequisite is a SKIP row and a SKIP count, a FAIL under CYRIUS_CHECK_NO_SKIP=1, $NSK skip sites, 0 scored as passes; a shell gate's exit 77 is a SKIP in both the driver and check.sh; the driver's SKIPs reach check.sh's verdict; an empty selection fails; no scripts/ or tests/gates script prints SKIP then exits 0, and no gate counts skipped legs in its PASS line)"
 exit 0
