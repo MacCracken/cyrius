@@ -97,7 +97,7 @@ invoked in a non-comment line. Packages are Arch / apt; "base" ships in a minima
 | Package (Arch / apt) | Tools | What runs them | Missing → |
 |---|---|---|---|
 | `qemu-user` | `qemu-aarch64` | ~110 gates (aarch64 builds run locally) | per gate: SKIP or a named SKIP leg |
-| `qemu-user` | `qemu-riscv64` | the `tests/gates/platform/riscv64_*.sh` gates that run a program, and the `rv64` row of the gates that read `tests/gates/drivers.inc` (6.8.1); `qemu_corpus_runs.sh` (6.8.2) | per gate: SKIP or a named SKIP leg |
+| `qemu-user` | `qemu-riscv64` | the `tests/gates/platform/riscv64_*.sh` gates that run a program, and the `rv64` row of the gates that read `tests/gates/drivers.inc` (6.8.1). 6.8.2: `qemu_corpus_runs.sh`; `cli_riscv64_target.sh` (`cyrius --riscv64`; it reads `/usr/bin/qemu-riscv64`, as the CLI does); the gates that run the riscv64 CLI: `win_cli_refuses_foreign_targets.sh` (rows R), `capacity_meters_host_fork.sh`, `emit_js_per_host_fork.sh`, `pulsar_is_x86_linux_host_verb.sh`; `ci_installs_the_release_tarball.sh` axis 10 (the installed CLI's riscv64 program) | per gate: SKIP or a named SKIP leg. `qemu_corpus_runs.sh` and `cli_riscv64_target.sh` skip whole; `ci_installs_the_release_tarball.sh` reads the program's bytes and names its run as left out |
 | `qemu-system-x86` | `qemu-system-x86_64` | `scripts/qemu-boot-gate.sh`, `tests/gates/codegen/dce_kernel_compaction_boots.sh`, the driver's EFI rows (`programs/checks/platform_efi.cyr`); the opt-in row 4 of `tests/gates/memory/alloc_first_chunk_small_board.sh` | SKIP (the two shell gates FAIL under `CYRIUS_REQUIRE_BOOT=1`) |
 | `qemu-system-aarch64` / `qemu-system-arm` | `qemu-system-aarch64` | `tests/gates/platform/mem_chunks_bare_metal_aarch64.sh` (boots a bare-metal aarch64 image) | SKIP |
 | `wine` | `wine`, `winepath`, `wineserver` | ~100 gates (PE builds run locally) | per gate: SKIP or a named SKIP leg |
@@ -113,7 +113,7 @@ invoked in a non-comment line. Packages are Arch / apt; "base" ships in a minima
 | `python` / `python3` | `python3` | `sign-efi-gate.sh`, `simd_direct_form.sh`, `cycc_parser_fuzz.sh`, `recursion_depth_bounded.sh`, `deps_git_cache_verified.sh`, … | FAIL or SKIP, per gate |
 | `openssl` | `openssl` | `sign-efi-gate.sh` (the independent Authenticode oracle), the TLS gates' `s_server` peers (`tls_first_use_thread_race.sh`, `tls_libssl_hostname_binding.sh`, …) | SKIP |
 | `tinyxxd` or `vim` / `xxd` | `xxd` | `macos_tarball_ships_release_scripts.sh` (the macOS tarball builders read Mach-O magic with it) | a named SKIP leg |
-| `file` | `file` | `aarch64_tarball_ships_release_bins.sh` | SKIP |
+| `file` | `file` | `aarch64_tarball_ships_release_bins.sh`; `ci_installs_the_release_tarball.sh` axis 11 (6.8.2: release.yml's Verify step reads every binary with it); a row of `clean_keeps_tracked_binaries.sh` | SKIP for the first, a named SKIP leg for the others |
 | `git` | `git` | ~40 gates (deps / lock / local-mode rows, `cyriusly_setup_bootstrap_and_env.sh`), `removed_symbol_census.sh` (the last release tag) | FAIL or SKIP, per gate |
 | `tar`, `gzip` | `tar`, `gzip` | the release-tarball gates (`ci_installs_the_release_tarball.sh`, `install_paths_ship_init_templates.sh`, `aarch64_tarball_ships_release_bins.sh`) | SKIP |
 | `openssh` / `openssh-client` | `ssh`, `scp` | `release-gate.sh` step 4 (`scripts/cross-os-selfhost.sh`: ecb, ach, cass, pi, rv) | step 4 RED |
