@@ -6,7 +6,7 @@
 # Each takes a parser's own check away (or loosens it by one word) in the TREE. Their killer feeds the
 # message that check stopped to the tree's parser, whose answer must stay the graceful one: with the
 # check gone the read stops at the slice (exit 134), so the row `control — the real parser …` goes red.
-# The gate applies the same ten edits itself, in copies of lib/, for the other half: that the slice is
+# The gate applies the same nine edits itself, in copies of lib/, for the other half: that the slice is
 # what stops them.
 # ⚠ An anchor names the module's text as it stands at 6.7.22. A change to the fn that moves the text
 # re-derives the anchor in the same change — the driver reads a stale anchor as RED.
@@ -17,7 +17,6 @@ N3 lib/net.cyr _net_dns_answer "if (off + 10 > n) { return 0 - 1; }" => "" -> te
 N4 lib/net.cyr _net_dns_skip "while (off < n) {" => "while (off < n + 64) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M net dns name: control"
 N5 lib/http.cyr _http_parse_into "while (pi < len - 3) {" => "while (pi < len) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M http blank-line scan: control"
 N6 lib/http.cyr _http_parse_into "if (len < 12) { return result; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M http status line: control"
-N7 lib/ws.cyr ws_recv_frame "while (i < plen) {" => "while (i <= plen) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws client unmask: control"
+N7 lib/ws.cyr _ws_head_line "while (e < n && s[e] != 10) { e += 1; }" => "while (s[e] != 10) { e += 1; }" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws client header line: control"
 N8 lib/ws_server.cyr _wss_recv_payload "while (pi < len) {" => "while (pi <= len) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws server unmask: control"
 N9 lib/ws_server.cyr ws_server_handshake_a "if (klen != 24) { return 0; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws handshake key: control"
-N10 lib/ws.cyr _ws_head_line "while (e < n && s[e] != 10) { e += 1; }" => "while (s[e] != 10) { e += 1; }" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws client header line: control"

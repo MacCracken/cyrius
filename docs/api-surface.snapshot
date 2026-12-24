@@ -6512,6 +6512,7 @@ vec::vec_with_capacity_a/2
 ws::ws_close/1
 ws::ws_connect/3
 ws::ws_fd/1
+ws::ws_frame_fin/1
 ws::ws_new/1
 ws::ws_ping/1
 ws::ws_recv/1
@@ -6522,6 +6523,7 @@ ws::ws_send_text/2
 ws::ws_state/1
 ws_server::ws_server_close/1
 ws_server::ws_server_fd/1
+ws_server::ws_server_frame_fin/1
 ws_server::ws_server_handshake/3
 ws_server::ws_server_handshake_a/4
 ws_server::ws_server_new/1

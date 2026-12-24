@@ -516,15 +516,16 @@ var _WSS_BAD = "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nS
 fn _wss_bad(fd): i64 { return ws_server_handshake(fd, _WSS_BAD, strlen(_WSS_BAD)); }
 include "rows.cyr"
 
-# A server handle reading one unmasked FIN|TEXT frame of `n` <= 3 bytes. Allocates — call it
-# BEFORE arming.
+# A server handle reading one FIN|TEXT frame of `n` <= 3 bytes, masked with a zero key. Allocates —
+# call it BEFORE arming.
 fn _frame_wss(n): i64 {
-    var fb[8];
+    var fb[16];
+    memset(&fb, 0, 16);
     store8(&fb, 0x81);
-    store8(&fb + 1, n);
-    memcpy(&fb + 2, "abc", 3);
+    store8(&fb + 1, 0x80 | n);
+    memcpy(&fb + 6, "abc", 3);
     var wfd = sys_open("wssframe.bin", 577, 420);
-    sys_write(wfd, &fb, 2 + n);
+    sys_write(wfd, &fb, 6 + n);
     sys_close(wfd);
     return ws_server_new(sys_open("wssframe.bin", 0, 0));
 }

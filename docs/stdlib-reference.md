@@ -2376,7 +2376,7 @@ parser changes a public verb.
 
 ### ws.cyr
 
-WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), slice, sha1, and the bayan fold (`bayan_base64_encode_into`).
+WebSocket client (RFC 6455): handshake upgrade, frame masking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), slice, sha1, and the bayan fold (`bayan_base64_encode_into`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -2387,8 +2387,9 @@ WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automat
 | `ws_send_text` | `ws_send_text(ws, msg) → n` | Send a masked text message |
 | `ws_send_binary` | `ws_send_binary(ws, data, len) → n` | Send a masked binary message |
 | `ws_ping` | `ws_ping(ws) → 0/-1` | Send an empty ping frame |
-| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). A control frame over 125 bytes or fragmented (FIN clear) — RFC 6455 §5.5 forbids both — fails the connection: 0, CLOSED, its payload unread and nothing answered (6.7.19). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
+| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). A frame RFC 6455 forbids fails the connection: 0, CLOSED, its payload unread and nothing answered — a control frame over 125 bytes or fragmented (6.7.19), and since 6.8.3 a reserved bit (no extension is ever agreed), a masked frame, an opcode 3-7 or 0xB-0xF. One frame is not always one message: `ws_frame_fin` says. Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
 | `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, it ended mid-read, or `ws_recv_frame` refused the frame), `WS_RECV_ERROR` (the wait failed — an agnos kernel before 1.57.18 has none; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
+| `ws_frame_fin` | `ws_frame_fin(ws) → 1/0` | After a TEXT, BINARY or CONTINUATION frame: 1 when it was its message's last, 0 when CONTINUATION frames follow (6.8.3). A control frame always answers 1 and may stand between the parts |
 | `ws_recv` | `ws_recv(ws) → payload` | Receive a text/binary message (0 on close) |
 | `ws_close` | `ws_close(ws) → 0` | Send close frame + shut down |
 
@@ -2404,7 +2405,8 @@ WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects 
 | `ws_server_state` | `ws_server_state(ws) → state` | Get connection state |
 | `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18), `Upgrade` must be `websocket` and a `Connection` must hold the token `upgrade`, both in any case (6.8.3: `Connection`'s value was not read, so `Connection: close` was upgraded). The headers are judged in place: a refused upgrade keeps nothing on the heap, a completed one only its 24-byte handle (6.7.19; they were heap copies, a refused 60 KB header kept 60 KB) |
 | `ws_server_handshake_a` | `ws_server_handshake_a(a, cfd, req_buf, req_len) → ws/0` | The same, the handle taken from the Allocator `a` before the 101 is sent (a refused handle sends nothing) — nothing of the global heap (6.7.19) |
-| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask. -1 on a socket error / close or a frame that breaks a bound — over `max` or `WS_MAX_PAYLOAD`, or a control frame over 125 bytes or fragmented (FIN clear; RFC 6455 §5.5, 6.7.19), refused before its payload is read; the caller then closes the connection |
+| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask. -1 on a socket error / close, a frame over `max` or `WS_MAX_PAYLOAD`, or one RFC 6455 forbids — a control frame over 125 bytes or fragmented (6.7.19), and since 6.8.3 a reserved bit, a frame with no mask, an opcode 3-7 or 0xB-0xF — refused before its payload is read; the caller then closes the connection. `ws_server_frame_fin` says whether the frame ends its message |
+| `ws_server_frame_fin` | `ws_server_frame_fin(ws) → 1/0` | `ws_frame_fin` for the server's handle: 1 when the frame `ws_server_recv_frame` returned was its message's last (6.8.3) |
 | `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive text/binary, handle ping/close. Each frame has its own buffer — a data frame the allocation returned, a control frame (125 bytes at most and unfragmented, RFC 6455 §5.5: one over 125 bytes or with FIN clear fails the call, nothing answered, 6.7.19) the call's stack — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
 | `ws_server_send_text` | `ws_server_send_text(ws, msg)` | Send text message |
 | `ws_server_send_binary` | `ws_server_send_binary(ws, data, len) → 0/-errno` | Send binary message; a negative `len` is -EINVAL (-22), nothing sent (6.7.19) |

@@ -39,7 +39,7 @@ var WS_MAX_PAYLOAD = 1048576;   # 1 MB cap on incoming frame payloads
 # 24 bytes:
 #   +0  fd       socket file descriptor
 #   +8  state    WS_OPEN | WS_CLOSING | WS_CLOSED
-#   +16 partial  in-progress message buffer (or 0)
+#   +16 fin      1 when the last frame read had FIN set (ws_server_frame_fin)
 
 # A new WebSocket server handle wrapping the already-upgraded `fd`, its 24 bytes taken from the
 # Allocator `a` (an arena the caller resets when the connection ends), or 0 when `a` refuses them.
@@ -64,6 +64,11 @@ fn ws_server_new(fd): i64 {
 fn ws_server_fd(ws): i64 { return load64(ws); }
 # Accessor: current state (WS_OPEN / WS_CLOSING / WS_CLOSED).
 fn ws_server_state(ws): i64 { return load64(ws + 8); }
+# 1 when the frame ws_server_recv_frame returned last was the last of its message (its FIN bit), 0 when
+# more of the message follows in CONTINUATION frames, or before any frame. lib/ws.cyr's ws_frame_fin
+# for the server's handle: it says how a program that reads frames joins a message. ws_server_recv
+# does the joining itself. CHANGELOG [6.8.3]
+fn ws_server_frame_fin(ws): i64 { return load64(ws + 16); }
 
 # ================================================================
 # Handshake
@@ -205,31 +210,27 @@ fn ws_server_handshake(cfd, req_buf, req_len): i64 {
 # is ReadFile, which returns 0 (a false EOF) on an overlapped Winsock socket with data waiting
 # (CHANGELOG [6.6.11]). This file kept a byte-identical copy, _wss_recv_exact, until 6.7.18.
 
-# Read one frame's header from `fd` into h (four i64 slots): h[0] the opcode, h[8] the payload
-# length, h[16] 1 when the frame is masked, h[24] the mask key (byte k at bits 8k). Returns 0, or
-# 0 - 1 on socket error / close, a length over `max` or WS_MAX_PAYLOAD, a 64-bit length with
-# any of its top 32 bits set, or a control frame RFC 6455 §5.5 forbids (over 125 bytes, or
-# fragmented: FIN clear) — the last refused as soon as its length is read, before the mask
-# (lib/ws.cyr's _ws_control_frame_bad, 6.7.19's a11: ws_server_recv_frame returned such a frame,
-# and ws_server_recv answered a fragmented PING with a pong and a fragmented CLOSE with a close).
-# CHANGELOG [6.7.19]
+# Read the next frame's header from `ws` into h (three i64 slots): h[0] the opcode, h[1] the payload's
+# length, h[2] the mask key (byte k at bits 8k); ws_server_frame_fin answers its FIN bit from then on.
+# Returns 0, or 0 - 1 on socket error / close, a length over `max` or WS_MAX_PAYLOAD, a 64-bit length
+# with any of its top 32 bits set, or a frame RFC 6455 forbids: a reserved bit, no mask (a client masks
+# every frame), a reserved opcode, a control frame over 125 bytes or with FIN clear. Such a frame is
+# refused as soon as its length is read, before the mask (lib/ws.cyr's _ws_frame_bad, one rule for
+# both sides). CHANGELOG [6.7.19], [6.8.3]
 #
 # ⚠ 6.6.10 (the CYRIUS-2026-0011 sweep). The header, extended-length and mask reads took ONE read each
 # and treated a short one as a dead connection, so a healthy client whose frame arrived split
 # across segments was dropped; they are now exact. A 64-bit length with any of its top 32 bits
 # set (RFC 6455 §5.2: the MSB must be 0) composed to a NEGATIVE len that passed both
 # `len > max` bounds; it is refused by name now. CHANGELOG [6.6.10]
-fn _wss_recv_header(fd, max, h): i64 {
+fn _wss_recv_header(ws, max, h): i64 {
     # 6.7.18 (D1): every byte is read through a fn-local [u8] slice of exactly the bytes received,
     # the extended lengths through slice_get_be — checked in every build. CHANGELOG [6.7.18]
-    # First two bytes: FIN/opcode + MASK/length
+    var fd = ws_server_fd(ws);
     var hdr[2];
     if (_ws_recv_exact(fd, &hdr, 2) != 0) { return 0 - 1; }
     var hs: [u8] = 0;
     slice_set(&hs, &hdr, 2);
-
-    var op = hs[0] & 0x0F;
-    var has_mask = (hs[1] & 0x80) >> 7;
     var len = hs[1] & 0x7F;
 
     # Extended length
@@ -245,23 +246,17 @@ fn _wss_recv_header(fd, max, h): i64 {
         if (slice_get_be(&e, 0, 4) != 0) { return 0 - 1; }
         len = slice_get_be(&e, 4, 4);
     }
-
-    if (_ws_control_frame_bad(hs[0], len) == 1) { return 0 - 1; }   # 6.7.19's a11
+    if (_ws_frame_bad(hs[0], hs[1], len, 1)) { return 0 - 1; }
     if (len < 0 || len > max || len > WS_MAX_PAYLOAD) { return 0 - 1; }
 
-    # Mask key (4 bytes) — required for client→server frames per RFC 6455
-    var mask = 0;
-    if (has_mask == 1) {
-        var mk[4];
-        if (_ws_recv_exact(fd, &mk, 4) != 0) { return 0 - 1; }
-        var m: [u8] = 0;
-        slice_set(&m, &mk, 4);
-        mask = m[0] | (m[1] << 8) | (m[2] << 16) | (m[3] << 24);
-    }
-    store64(h, op);
+    var mk[4];
+    if (_ws_recv_exact(fd, &mk, 4) != 0) { return 0 - 1; }
+    var m: [u8] = 0;
+    slice_set(&m, &mk, 4);
+    store64(ws + 16, hs[0] >> 7);
+    store64(h, hs[0] & 0x0F);
     store64(h + 8, len);
-    store64(h + 16, has_mask);
-    store64(h + 24, mask);
+    store64(h + 16, m[0] | (m[1] << 8) | (m[2] << 16) | (m[3] << 24));
     return 0;
 }
 
@@ -271,32 +266,30 @@ fn _wss_recv_header(fd, max, h): i64 {
 fn _wss_recv_payload(fd, h, buf, len): i64 {
     # Payload — read in a loop because TCP may fragment
     if (_ws_recv_exact(fd, buf, len) != 0) { return 0 - 1; }
-    if (load64(h + 16) == 1) {
-        var mask = load64(h + 24);
-        var p: [u8] = 0;
-        slice_set(&p, buf, len);
-        var pi = 0;
-        while (pi < len) {
-            p[pi] = p[pi] ^ ((mask >> ((pi & 3) * 8)) & 0xFF);
-            pi += 1;
-        }
+    var mask = load64(h + 16);
+    var p: [u8] = 0;
+    slice_set(&p, buf, len);
+    var pi = 0;
+    while (pi < len) {
+        p[pi] = p[pi] ^ ((mask >> ((pi & 3) * 8)) & 0xFF);
+        pi += 1;
     }
     return 0;
 }
 
 # Read a single frame from cfd into payload_buf (up to max bytes).
 # Unmasks the payload in place (server reads MASKED client frames).
-# Writes the opcode to *opcode_out.
-# Returns the payload length, or 0 - 1 on socket error / close / a frame that breaks a bound
-# (_wss_recv_header: over `max` or WS_MAX_PAYLOAD, or a control frame over 125 bytes or with FIN
-# clear, RFC 6455 §5.5, 6.7.19). After -1 the stream is mid-frame: the caller closes the connection.
+# Writes the opcode to *opcode_out; ws_server_frame_fin says whether the frame ends its message.
+# Returns the payload length, or 0 - 1 on socket error / close, a frame over `max` or WS_MAX_PAYLOAD,
+# or one RFC 6455 forbids: a reserved bit, no mask, an opcode 3-7 or 0xB-0xF, a control frame over 125
+# bytes or with FIN clear (_wss_recv_header; 6.7.19, 6.8.3). After -1 the stream is mid-frame: the
+# caller closes the connection.
 fn ws_server_recv_frame(ws, payload_buf, max, opcode_out): i64 {
-    var fd = ws_server_fd(ws);
-    var h: i64[4];
-    if (_wss_recv_header(fd, max, &h) != 0) { return 0 - 1; }
+    var h: i64[3];
+    if (_wss_recv_header(ws, max, &h) != 0) { return 0 - 1; }
     store64(opcode_out, load64(&h));
     var len = load64(&h + 8);
-    if (_wss_recv_payload(fd, &h, payload_buf, len) != 0) { return 0 - 1; }
+    if (_wss_recv_payload(ws_server_fd(ws), &h, payload_buf, len) != 0) { return 0 - 1; }
     return len;
 }
 
@@ -362,39 +355,35 @@ fn ws_server_send_frame(ws, opcode, data, len): i64 {
 # High-level API — handles control frames internally
 # ================================================================
 
-# The stack buffer ws_server_recv reads a control frame into (RFC 6455 §5.5: 125 bytes at most)
-# and drains a dropped frame through.
+# The stack buffer ws_server_recv reads a control frame into (RFC 6455 §5.5: 125 bytes at most).
 const _WSS_CBUF = 128;
 
 # Block until a TEXT or BINARY data frame arrives. Handles ping/pong/close
 # transparently. Returns the payload as an alloc'd cstr (NUL-terminated for
-# text safety) on success, or 0 if the peer closed the connection, a frame broke a bound (a control
-# frame over 125 bytes or fragmented among them: RFC 6455 §5.5, refused by _wss_recv_header with
-# nothing answered, 6.7.19's a11), or the message could not be allocated.
+# text safety) on success, or 0 if the peer closed the connection, a frame passed WS_MAX_PAYLOAD or is
+# one RFC 6455 forbids (ws_server_recv_frame lists them; nothing is answered, 6.7.19's a11 and
+# 6.8.3's a2), or the message could not be allocated.
 #
 # ⛔ CYRIUS-2026-0043 (6.7.18): every call on every thread read into ONE process-global 1 MiB
 # buffer (`_wss_recv_buf`), so two connections served on two threads (sandhi_server_run_pooled)
 # read into each other: a client that held back the last byte of a PING got the other
 # connection's message echoed back in its PONG — through its own mask key, in plaintext. Each frame
 # now has a buffer of its own: a data frame is read straight into the allocation this call returns
-# (its exact length + 1), a control frame into this call's stack — RFC 6455 §5.5 caps a control
-# payload at 125 bytes, and a longer one fails the call (_wss_recv_header refuses it since
-# 6.7.19) — and a frame with a reserved non-control opcode (3-7) is drained through that stack
-# buffer and dropped, as before. Nothing is shared, and no 1 MiB is held for the process's life.
-# CHANGELOG [6.7.18]
+# (its exact length + 1), a control frame into this call's stack (RFC 6455 §5.5 caps its payload at
+# 125 bytes). Nothing is shared, and no 1 MiB is held for the process's life. CHANGELOG [6.7.18]
 fn ws_server_recv(ws): i64 {
     var fd = ws_server_fd(ws);
-    var h: i64[4];
+    var h: i64[3];
     var cbuf[_WSS_CBUF];
     loop {
-        if (_wss_recv_header(fd, WS_MAX_PAYLOAD, &h) != 0) { return 0; }
+        if (_wss_recv_header(ws, WS_MAX_PAYLOAD, &h) != 0) { return 0; }
         var op = load64(&h);
         var n = load64(&h + 8);
 
         if (op >= 8) {
-            # A control frame: CLOSE, PING, PONG, or a reserved 0xB-0xF (dropped). _wss_recv_header
-            # refuses one over 125 bytes or fragmented (6.7.19); this arm is cbuf's own bound, so a
-            # regression there can never write a peer's payload past this call's stack buffer.
+            # A control frame: CLOSE, PING or PONG. _wss_recv_header refuses one over 125 bytes
+            # (6.7.19); this arm is cbuf's own bound, so a regression there can never write a
+            # peer's payload past this call's stack buffer.
             if (n > 125) { return 0; }
             if (_wss_recv_payload(fd, &h, &cbuf, n) != 0) { return 0; }
             if (op == WS_OP_CLOSE) {
@@ -407,21 +396,12 @@ fn ws_server_recv(ws): i64 {
                 # loop and wait for the next data frame
             }
             # PONG: ignore
-        } elif (op == WS_OP_TEXT || op == WS_OP_BINARY || op == WS_OP_CONTINUATION) {
+        } else {
             var out = alloc(n + 1);
             if (out == 0) { return 0; }
             if (_wss_recv_payload(fd, &h, out, n) != 0) { return 0; }
             store8(out + n, 0);
             return out;
-        } else {
-            # A reserved non-control opcode (3-7): drain its payload and keep looping.
-            var left = n;
-            while (left > 0) {
-                var part = left;
-                if (part > _WSS_CBUF) { part = _WSS_CBUF; }
-                if (_ws_recv_exact(fd, &cbuf, part) != 0) { return 0; }
-                left -= part;
-            }
         }
     }
     return 0;

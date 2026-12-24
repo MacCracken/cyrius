@@ -3,7 +3,8 @@
 # tests/gates/toolchain/lib_mutants_killed.sh.
 #
 # H1 to H8 each take one thing the client asks of the server's answer away (H8: of its own path and host); H9 the
-# server's reading of Connection.
+# server's reading of Connection. F1 to F4 are the one frame rule, both readers' (_ws_frame_bad),
+# F5 and F6 the FIN bit each reader keeps.
 # ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 H1 lib/ws.cyr _ws_handshake_proven "if (proof || vl != 28 || memeq(v, accept, 28) != 1) { return false; }" => "if (proof) { return false; }" -> crossos/ws_client_accept_checked.tcyr "the accept value of another key"
@@ -15,3 +16,9 @@ H6 lib/ws.cyr _ws_handshake_proven "if (_ws_has_token(v, vl, \"upgrade\")) { con
 H7 lib/ws.cyr _ws_handshake_proven "_ws_is(name, nl, \"Sec-WebSocket-Extensions\") || " => "" -> crossos/ws_client_accept_checked.tcyr "an extension we did not offer"
 H8 lib/ws.cyr _ws_connect_key "    if (_ws_target_bad(path) || _ws_target_bad(host)) { return _ws_hs_fail(ws); }\n" => "" -> crossos/ws_client_accept_checked.tcyr "a path with CR LF"
 H9 lib/ws_server.cyr ws_server_handshake_a "    if (!_wss_wants_upgrade(req_buf, req_len)) { return 0; }\n" => "" -> formats/ws_server_handshake.tcyr "Connection: close is refused"
+F1 lib/ws.cyr _ws_frame_bad "    if ((b0 & 0x70) != 0) { return true; }\n" => "" -> crossos/ws_control_frame_limit.tcyr "client: ws_recv_frame returns 0 (it returned the frame)"
+F2 lib/ws.cyr _ws_frame_bad "(b1 >> 7) != want_mask" => "(b1 >> 7) == want_mask" -> stdlib/ws_recv_frame_short_reads.tcyr "a 5-byte text frame is returned"
+F3 lib/ws.cyr _ws_frame_bad " || (op > WS_OP_BINARY && op < WS_OP_CLOSE)" => "" -> crossos/ws_control_frame_limit.tcyr "ws_server_recv_frame: -1 (it returned the length)"
+F4 lib/ws.cyr _ws_frame_bad "op > WS_OP_PONG || " => "" -> crossos/ws_control_frame_limit.tcyr "ws_server_recv_frame: -1 (it returned the length)"
+F5 lib/ws.cyr _ws_recv_header "store64(ws + 24, b[0] >> 7);" => "store64(ws + 24, 1);" -> crossos/ws_control_frame_limit.tcyr "... ws_frame_fin is 0: more of its message follows"
+F6 lib/ws_server.cyr _wss_recv_header "store64(ws + 16, hs[0] >> 7);" => "store64(ws + 16, 1);" -> crossos/ws_control_frame_limit.tcyr "... ws_server_frame_fin is 0: more of its message follows"

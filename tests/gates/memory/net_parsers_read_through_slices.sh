@@ -28,7 +28,7 @@
 # RED before 6.7.18: the static rows name every raw load, and with the same check removed the
 # parent's raw loads read on past the message (the probe exits 0 with whatever the heap held).
 #
-# MUTATION, re-run by tests/gates/toolchain/lib_mutants_killed.sh: the line below (an S row), the ten
+# MUTATION, re-run by tests/gates/toolchain/lib_mutants_killed.sh: the line below (an S row), the nine
 # bounds of tests/data/mutants/net_parsers.txt and async_dns.txt's R9 (the M rows' controls).
 # mutant: raw_read lib/net.cyr _net_dns_skip "var b = s[off];" => "var b = load8(r + off);" -> "S lib/net.cyr: _net_dns_skip still reads raw"
 set -u
@@ -216,36 +216,9 @@ caught "http status line" lib/http.cyr 'if (len < 12) { return result; }' '# (re
 
 # ── the WebSocket client's frame reader (lib/ws.cyr) ──
 echo "the WebSocket client's frame reader:"
-no_raw lib/ws.cyr ws_recv_frame _ws_header_end
-cat > "$T/wsc.cyr" <<'EOF'
-include "lib/syscalls.cyr"
-include "lib/alloc.cyr"
-include "lib/string.cyr"
-include "lib/str.cyr"
-include "lib/net.cyr"
-include "lib/bayan.cyr"
-include "lib/ws.cyr"
-# a masked TEXT frame "abc" through a pipe (no file in the tree, no socket)
-fn main(): i64 {
-    alloc_init();
-    var fds[16];
-    sys_pipe(&fds);
-    var f[16];
-    store8(&f, 0x81); store8(&f + 1, 0x80 | 3);
-    store8(&f + 2, 1); store8(&f + 3, 2); store8(&f + 4, 3); store8(&f + 5, 4);
-    store8(&f + 6, 97 ^ 1); store8(&f + 7, 98 ^ 2); store8(&f + 8, 99 ^ 3);
-    sys_write(load32(&fds + 4), &f, 9);
-    sys_close(load32(&fds + 4));
-    var ws = ws_new(load32(&fds));
-    store64(ws + 8, WS_OPEN);
-    var m = ws_recv(ws);
-    if (m == 0) { syscall(1, 1, "(null)", 6); } else { syscall(1, 1, m, strlen(m)); }
-    return 0;
-}
-var r = main();
-syscall(60, r);
-EOF
-caught "ws client unmask" lib/ws.cyr 'while (i < plen) {' 'while (i <= plen) {' wsc.cyr 'abc'
+# Static only: a server's frame carries no mask (6.8.3), so the client walks no payload byte any more and
+# there is no bound of its own to take away. The unmask loop, and its M row, are the server's.
+no_raw lib/ws.cyr ws_recv_frame _ws_recv_header _ws_header_end ws_recv
 
 # ── the WebSocket client's reader of the answer to its upgrade (lib/ws.cyr) ──
 echo "the WebSocket client's handshake reader:"

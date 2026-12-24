@@ -3,13 +3,17 @@
 # take whatever any client of the server sends (6.7.18;
 # issues/archived/2026-10-22-network-parsers-unfuzzed-and-bounds-mode-blind-to-raw-loads.md).
 #
-# A VALID client stream is the seed: masked TEXT, a 300-byte masked BINARY (16-bit length), a masked
-# empty PING, a masked BINARY in the 64-bit length form, a masked CLOSE. Each iteration mutates a
+# A VALID client stream is the seed, every frame masked: a TEXT, a 300-byte BINARY (16-bit length), an
+# empty PING, a TEXT in two parts with a PING between them, a BINARY in the 64-bit length form, a CLOSE.
+# Each iteration mutates a
 # fresh copy from its own seed — a truncation, a length byte set to 0 / 125 / 126 / 127, an extended
 # length set to 0 / 0xFFFF / past the stream / 2^31 / any top bit, the mask bit flipped, byte flips,
 # a repeated frame — and reads it through a pipe, by ws_server_recv_frame into a caller buffer with
-# a random `max` (0, 125, 300, 4096), or by ws_server_recv. A refused or short frame is graceful
-# (-1 / 0). A fault fails: the iterations run in a forked child that reports each iteration's seed
+# a random `max` (0, 125, 300, 4096), or by ws_server_recv. A short frame, a refused length and a frame
+# RFC 6455 forbids (6.8.3: a flipped mask bit among them) are graceful (-1 / 0). Each frame
+# ws_server_recv_frame gives, its FIN bit and where it stops are compared with what _fz_frame_at makes
+# of the same bytes: a frame the RFC forbids and the reader takes, or the other way round, breaks the
+# contract. A fault fails: the iterations run in a forked child that reports each iteration's seed
 # to the parent first, so the parent names the seed of the iteration that killed it (a SIGSEGV,
 # `slice bounds violation` exit 134, a poison trap exit 86); set _fz_replay to replay it. The child
 # prints one digest of every frame read, so `--poison=ab` sees an over-read.
@@ -49,24 +53,17 @@ fn _fz_move(dst, src, n): i64 {
     return 0;
 }
 
-# A masked frame at b + w: FIN | op, the length form `lf` (0: 7-bit, 126, 127), `n` payload bytes
-# of `fill` (i & 0xFF when fill < 0), mask 5A A5 3C C3. Returns the new end.
-fn _fz_frame(b, w, op, lf, n, fill): i64 {
-    store8(b + w, 0x80 | op);
+# A masked frame at b + w: first byte `b0`, the length form `lf` (0: 7-bit, 126, 127), `n` payload
+# bytes of `fill` (i & 0xFF when fill < 0), mask 5A A5 3C C3. Returns the new end.
+fn _fz_frame(b, w, b0, lf, n, fill): i64 {
+    store8(b + w, b0);
     var p = w + 2;
-    if (lf == 0) { store8(b + w + 1, 0x80 | n); }
-    elif (lf == 126) {
-        store8(b + w + 1, 0x80 | 126);
-        store8(b + p, (n >> 8) & 0xFF);
-        store8(b + p + 1, n & 0xFF);
-        p = p + 2;
-    }
-    else {
-        store8(b + w + 1, 0x80 | 127);
-        var e = 0;
-        while (e < 8) { store8(b + p + e, (n >> ((7 - e) * 8)) & 0xFF); e = e + 1; }
-        p = p + 8;
-    }
+    if (lf == 0) { store8(b + w + 1, 0x80 | n); } else { store8(b + w + 1, 0x80 | lf); }
+    var ext = 0;
+    if (lf == 126) { ext = 2; } elif (lf == 127) { ext = 8; }
+    var e = 0;
+    while (e < ext) { store8(b + p + e, (n >> ((ext - 1 - e) * 8)) & 0xFF); e = e + 1; }
+    p = p + ext;
     store8(b + p, 0x5A); store8(b + p + 1, 0xA5); store8(b + p + 2, 0x3C); store8(b + p + 3, 0xC3);
     var i = 0;
     while (i < n) {
@@ -78,16 +75,19 @@ fn _fz_frame(b, w, op, lf, n, fill): i64 {
     return p + 4 + n;
 }
 
-var _fz_starts: i64[5];
+var _fz_starts: i64[8];
 
 # The seed stream at b. Returns its length and records each frame's first byte in _fz_starts.
 fn _fz_stream(b): i64 {
     var w = 0;
-    store64(&_fz_starts, w); w = _fz_frame(b, w, 1, 0, 5, 104);
-    store64(&_fz_starts + 8, w); w = _fz_frame(b, w, 2, 126, 300, 0 - 1);
-    store64(&_fz_starts + 16, w); w = _fz_frame(b, w, 9, 0, 0, 0);
-    store64(&_fz_starts + 24, w); w = _fz_frame(b, w, 2, 127, 5, 97);
-    store64(&_fz_starts + 32, w); w = _fz_frame(b, w, 8, 0, 2, 3);
+    store64(&_fz_starts, w); w = _fz_frame(b, w, 0x81, 0, 5, 104);
+    store64(&_fz_starts + 8, w); w = _fz_frame(b, w, 0x82, 126, 300, 0 - 1);
+    store64(&_fz_starts + 16, w); w = _fz_frame(b, w, 0x89, 0, 0, 0);
+    store64(&_fz_starts + 24, w); w = _fz_frame(b, w, 0x01, 0, 4, 98);
+    store64(&_fz_starts + 32, w); w = _fz_frame(b, w, 0x89, 0, 3, 99);
+    store64(&_fz_starts + 40, w); w = _fz_frame(b, w, 0x80, 0, 6, 100);
+    store64(&_fz_starts + 48, w); w = _fz_frame(b, w, 0x82, 127, 5, 97);
+    store64(&_fz_starts + 56, w); w = _fz_frame(b, w, 0x88, 0, 2, 3);
     return w;
 }
 
@@ -96,8 +96,8 @@ fn _fz_mutate(b, n): i64 {
     var m = n;
     var kinds = 1 + _fz_rnd() % 3;
     while (kinds > 0) {
-        var k = _fz_rnd() % 6;
-        var fs = load64(&_fz_starts + (_fz_rnd() % 5) * 8);
+        var k = _fz_rnd() % 7;
+        var fs = load64(&_fz_starts + (_fz_rnd() % 8) * 8);
         if (k == 0) { m = _fz_rnd() % (m + 1); }                         # truncate
         elif (k == 1) {                                                  # the length byte
             var lv = "\x00\x7D\x7E\x7F";
@@ -117,12 +117,90 @@ fn _fz_mutate(b, n): i64 {
         } elif (k == 4) {                                                # byte flips
             var f = 1 + _fz_rnd() % 4;
             while (f > 0) { var q = _fz_rnd() % (m + 1); if (q < m) { store8(b + q, _fz_rnd() % 256); } f = f - 1; }
+        } elif (k == 5) {                                                # a frame's first byte: FIN, RSV, opcode
+            if (fs < m) { store8(b + fs, load8(b + fs) ^ (1 << (_fz_rnd() % 8))); }
         } else {                                                         # repeat the TEXT frame
             if (m + 11 < 1024) { _fz_move(b + 11, b, m); m = m + 11; }
         }
         kinds = kinds - 1;
     }
     return m;
+}
+
+# ── what the reader must answer, worked out from the bytes on their own ──
+# The frame at `p` of the stream b[0, end), by RFC 6455 and the cap `max` alone: 1 with its opcode, FIN,
+# payload offset and length below, or 0 when the reader must stop there (a frame that is cut short, over
+# the cap, or forbidden). `want`: the mask bit this side must see.
+var _fm_op = 0;
+var _fm_fin = 0;
+var _fm_at = 0;
+var _fm_len = 0;
+var _fm_key = 0;             # the offset of the mask key (want == 1)
+fn _fz_frame_at(b, p, end, want, max): i64 {
+    if (end - p < 2) { return 0; }
+    var b0 = load8(b + p);
+    var b1 = load8(b + p + 1);
+    _fm_op = b0 % 16;
+    _fm_fin = b0 / 128;
+    if ((b0 / 16) % 8 != 0 || b1 / 128 != want) { return 0; }        # a reserved bit, the mask bit
+    if (_fm_op >= 3 && _fm_op <= 7) { return 0; }
+    if (_fm_op >= 11) { return 0; }
+    var n = b1 % 128;
+    var q = p + 2;
+    var ext = 0;
+    if (n == 126) { ext = 2; } elif (n == 127) { ext = 8; }
+    if (end - q < ext) { return 0; }
+    if (ext > 0) { n = 0; }
+    var i = 0;
+    while (i < ext) {
+        if (n > 0xFFFFFFFF) { return 0; }
+        n = n * 256 + load8(b + q + i);
+        i = i + 1;
+    }
+    if (n > max) { return 0; }
+    if (_fm_op >= 8 && (n > 125 || _fm_fin == 0)) { return 0; }
+    q = q + ext;
+    _fm_key = q;
+    q = q + want * 4;
+    if (end - q < n) { return 0; }
+    _fm_at = q;
+    _fm_len = n;
+    return 1;
+}
+
+# Whether the n bytes at `got` are the last modelled frame's payload, its mask (key at _fm_key) off.
+fn _fz_same(b, got, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(got + i) != (load8(b + _fm_at + i) ^ load8(b + _fm_key + i % 4))) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Fold the frames ws_server_recv_frame gives (at most 24), into a buffer of `max` bytes, into a value.
+# The stream it reads is b[0, end).
+fn _fz_frames_read(ws, b, end, max): i64 {
+    var buf = alloc(max + 1);                 # exactly `max` bytes (+1: alloc(0) is no block)
+    var v = 0;
+    var p = 0;
+    var nf = 0;
+    while (nf < 24) {
+        var op[8];
+        store64(&op, 0 - 1);
+        var want = _fz_frame_at(b, p, end, 1, max);
+        var len = ws_server_recv_frame(ws, buf, max, &op);
+        if ((len >= 0) != (want == 1)) { _fz_bad = 14; return 0; }
+        if (len < 0) { return v; }
+        if (len > max) { _fz_bad = 13; return 0; }
+        if (load64(&op) != _fm_op || len != _fm_len || ws_server_frame_fin(ws) != _fm_fin) { _fz_bad = 15; return 0; }
+        if (_fz_same(b, buf, len) != 1) { _fz_bad = 16; return 0; }
+        v = v * 31 + load64(&op) * 1000003 + len;
+        if (len > 0) { v = v + load8(buf) * 7 + load8(buf + len - 1); }
+        p = _fm_at + len;
+        nf = nf + 1;
+    }
+    return v;
 }
 
 # One iteration from `seed`: returns a value folded into the digest; a result that breaks the
@@ -144,19 +222,7 @@ fn _fz_one(seed): i64 {
         var max = load8(maxes + _fz_rnd() % 2);
         var pick = _fz_rnd() % 4;
         if (pick == 2) { max = 300; } elif (pick == 3) { max = 4096; }
-        var buf = alloc(max + 1);                 # exactly `max` bytes (+1: alloc(0) is no block)
-        while (nf < 16) {
-            var op[8];
-            store64(&op, 0 - 1);
-            var len = ws_server_recv_frame(ws, buf, max, &op);
-            if (len < 0) { nf = 16; }
-            else {
-                if (len > max) { _fz_bad = 13; return 0; }
-                v = v * 31 + load64(&op) * 1000003 + len;
-                if (len > 0) { v = v + load8(buf) * 7 + load8(buf + len - 1); }
-                nf = nf + 1;
-            }
-        }
+        v = _fz_frames_read(ws, work, n, max);
     } else {
         while (nf < 16) {
             var m = ws_server_recv(ws);
