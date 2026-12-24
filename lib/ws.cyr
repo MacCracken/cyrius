@@ -1,9 +1,10 @@
 # ws.cyr — WebSocket protocol (RFC 6455)
 # Usage: include "lib/ws.cyr"
 # Self-sufficient: includes syscalls.cyr, alloc.cyr, string.cyr, net.cyr (whose _net_wait_ms
-# ws_recv_frame_timeout waits through, 6.7.19) and the bayan fold (base64_encode — base64.cyr
-# was folded into bayan), whose bundle carries its own requires block since 6.6.19 R1.
-# CHANGELOG [6.6.19], [6.7.19]
+# ws_recv_frame_timeout waits through, 6.7.19), slice.cyr, sha1.cyr (the handshake's accept value,
+# 6.8.3) and the bayan fold (bayan_base64_encode_into — base64.cyr was folded into bayan), whose
+# bundle carries its own requires block since 6.6.19 R1.
+# CHANGELOG [6.6.19], [6.7.19], [6.8.3]
 #
 # Client-side WebSocket over existing TCP connections.
 # Handles framing, masking, ping/pong, close handshake.
@@ -26,6 +27,7 @@ include "lib/bayan.cyr"
 # 6.7.18: the handshake response and the frame header are read through fn-local [u8] slices,
 # checked in every build. CHANGELOG [6.7.18]
 include "lib/slice.cyr"
+include "lib/sha1.cyr"
 
 # WebSocket opcodes
 enum WsOpcode {
@@ -91,22 +93,26 @@ fn _ws_gen_mask(ws): i64 {
     return 0;
 }
 
-# Build WebSocket upgrade request. Returns the request buffer, or 0 if the
-# CSPRNG is unavailable (the entropy-fallback hardening item v6.1.36: fail-CLOSED — the old /dev/urandom open
-# could fail and emit an uninitialized Sec-WebSocket-Key nonce).
-fn _ws_handshake_request(path, host, key_out): i64 {
-    # Generate the 16-byte Sec-WebSocket-Key nonce from the kernel CSPRNG.
-    var raw[16];
-    if (sys_getrandom(&raw, 16, 0) != 16) { return 0; }
-    var key = base64_encode(&raw, 16);
-    if (key == 0) { return 0; }
-    var kl = strlen(key);
-    memcpy(key_out, key, kl);
-    store8(key_out + kl, 0);
+# 1 when `s`, the path or the host of an upgrade request, holds a byte that would end or split its
+# line: a control byte (a CR or LF starts another header), a blank, or DEL. lib/http.cyr's rule for a
+# URL. ⛔ Until 6.8.3 both were copied as given, so ws_connect(fd, "/x\r\nEvil: 1", host) sent an
+# `Evil: 1` header. CHANGELOG [6.8.3]
+fn _ws_target_bad(s): bool {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (load8(s + i) <= 32 || load8(s + i) == 127) { return true; }
+        i += 1;
+    }
+    return false;
+}
 
+# Build the upgrade request for `path` on `host` with the Sec-WebSocket-Key `key` (24 characters
+# and a NUL), or 0 when its buffer is refused. The caller has checked path and host (_ws_target_bad).
+fn _ws_handshake_request(path, host, key): i64 {
     # 6.6.10: sized from the request, not a fixed 512. The path and host were memcpy'd into a
     # 512-byte buffer with no length check, so a long path overran the heap (the CYRIUS-2026-0010 shape
     # in lib/http.cyr); the fixed text below is 114 bytes plus the NUL. CHANGELOG [6.6.10]
+    var kl = strlen(key);
     var pl = strlen(path);
     var hl = strlen(host);
     var buf = alloc(pl + hl + kl + 160);
@@ -131,6 +137,131 @@ fn _ws_handshake_request(path, host, key_out): i64 {
     return buf;
 }
 
+# The GUID of RFC 6455 §1.3: the accept value is made from the key and this text.
+const _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+# The key and the GUID, 24 + 36 bytes: the buffer they are joined in.
+const _WS_ACCEPT_SRC = 64;
+
+# The Sec-WebSocket-Accept value for the 24-byte Sec-WebSocket-Key at `key` (RFC 6455 §4.2.2: the
+# base64 of the SHA-1 of the key and the GUID), written to out[0, cap) with no NUL: 28, the bytes
+# written, or -1 when it does not fit. The server answers it and the client compares it, so there is
+# one place that makes it. Allocates nothing.
+fn _ws_accept_value(key, out, cap): i64 {
+    var concat[_WS_ACCEPT_SRC];
+    memcpy(&concat, key, 24);
+    memcpy(&concat + 24, _WS_GUID, 36);
+    var digest[24];
+    if (sha1(&concat, 60, &digest) != 0) { return 0 - 1; }
+    return bayan_base64_encode_into(&digest, 20, out, cap);
+}
+
+# ── the header block, read through [u8] slices (lib/ws_server.cyr reads its Connection header
+# with the same three) ──
+
+# Whether the n bytes at p are `lit`, a letter's case aside (ASCII).
+fn _ws_is(p, n, lit): bool {
+    if (n != strlen(lit)) { return false; }
+    var a: [u8] = 0;
+    slice_set(&a, p, n);
+    var b: [u8] = 0;
+    slice_set(&b, lit, n);
+    var i = 0;
+    while (i < n) {
+        var x = a[i];
+        var y = b[i];
+        if (x >= 65 && x <= 90) { x += 32; }
+        if (y >= 65 && y <= 90) { y += 32; }
+        if (x != y) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+# Whether the comma-separated list p[0, n) (a Connection value) holds the token `tok`, in any case.
+fn _ws_has_token(p, n, tok): bool {
+    var s: [u8] = 0;
+    slice_set(&s, p, n);
+    var at = 0;
+    while (at < n) {
+        var e = at;
+        while (e < n && s[e] != 44) { e += 1; }
+        var a = at;
+        var z = e;
+        while (a < z && (s[a] == 32 || s[a] == 9)) { a += 1; }
+        while (z > a && (s[z - 1] == 32 || s[z - 1] == 9)) { z -= 1; }
+        if (_ws_is(p + a, z - a, tok)) { return true; }
+        at = e + 1;
+    }
+    return false;
+}
+
+# The header line that starts at `pos` in the block buf[0, n): its name's offset and length at f[0]
+# and f[1], its value's at f[2] and f[3] (four i64 slots; the line's CR and the SP / HTAB around the
+# value are left out, RFC 9112 §5). A line with no ':' has a name of 0 bytes. Returns the next
+# line's offset, or -1 when there is no line at `pos`: the blank line that ends the block, or its end.
+fn _ws_head_line(buf, n, pos, f): i64 {
+    var s: [u8] = 0;
+    slice_set(&s, buf, n);
+    var e = pos;
+    while (e < n && s[e] != 10) { e += 1; }
+    var next = e + 1;
+    if (e > pos && s[e - 1] == 13) { e -= 1; }
+    if (e == pos) { return 0 - 1; }
+    var c = pos;
+    while (c < e && s[c] != 58) { c += 1; }
+    var v = c + 1;
+    if (c == e) {
+        c = pos;
+        v = e;
+    }
+    while (v < e && (s[v] == 32 || s[v] == 9)) { v += 1; }
+    while (e > v && (s[e - 1] == 32 || s[e - 1] == 9)) { e -= 1; }
+    store64(f, pos);
+    store64(f + 8, c - pos);
+    store64(f + 16, v);
+    store64(f + 24, e - v);
+    return next;
+}
+
+# Whether the header block resp[0, n) answers our upgrade request as RFC 6455 §4.1 says it must:
+#   - the status line is `HTTP/1.1 101`, then a blank or the line's end;
+#   - Upgrade is `websocket` (every one, when it is repeated) and a Connection holds the token
+#     `upgrade`, in any case;
+#   - there is one Sec-WebSocket-Accept and it is the 28 bytes at `accept`: only a server that read
+#     our key, and speaks WebSocket, can send it;
+#   - there is no Sec-WebSocket-Extensions and no Sec-WebSocket-Protocol: the request asks for neither.
+fn _ws_handshake_proven(resp, n, accept): bool {
+    if (n < 13) { return false; }
+    var s: [u8] = 0;
+    slice_set(&s, resp, n);
+    if (memeq(resp, "HTTP/1.1 101", 12) != 1 || (s[12] != 32 && s[12] != 13)) { return false; }
+    var up = false;
+    var conn = false;
+    var proof = false;
+    var f: i64[4];
+    var at = _ws_head_line(resp, n, 0, &f);          # the status line
+    if (at > 0) { at = _ws_head_line(resp, n, at, &f); }
+    while (at > 0) {
+        var name = resp + load64(&f);
+        var nl = load64(&f + 8);
+        var v = resp + load64(&f + 16);
+        var vl = load64(&f + 24);
+        if (_ws_is(name, nl, "Upgrade")) {
+            if (!_ws_is(v, vl, "websocket")) { return false; }
+            up = true;
+        } elif (_ws_is(name, nl, "Connection")) {
+            if (_ws_has_token(v, vl, "upgrade")) { conn = true; }
+        } elif (_ws_is(name, nl, "Sec-WebSocket-Accept")) {
+            if (proof || vl != 28 || memeq(v, accept, 28) != 1) { return false; }
+            proof = true;
+        } elif (_ws_is(name, nl, "Sec-WebSocket-Extensions") || _ws_is(name, nl, "Sec-WebSocket-Protocol")) {
+            return false;
+        }
+        at = _ws_head_line(resp, n, at, &f);
+    }
+    return up && conn && proof;
+}
+
 # The largest response header block ws_connect reads (8 KiB, the common server limit).
 const _WS_HS_MAX = 8192;
 
@@ -140,13 +271,46 @@ fn _ws_hs_fail(ws): i64 {
     return ws;
 }
 
-# Perform WebSocket handshake on connected socket
+# Upgrade the connected socket `sock` to a WebSocket: send the request for `path` on `host`, read
+# the server's answer and check it. Returns the handle: OPEN when the server proved the handshake,
+# else CLOSED (ask ws_state; the socket is still the caller's to close, ws_close does it); 0 when the
+# handle itself could not be allocated.
+#
+# It is CLOSED, with nothing sent, when path or host holds a control byte, a blank or DEL (it would
+# split the request line or start another header) and when the kernel gives no random bytes for the
+# key. It is CLOSED when the request could not be sent whole, when the answer's header block is
+# longer than 8 KiB or never ends, and when the answer is not the one RFC 6455 §4.1 asks for: status
+# 101, `Upgrade: websocket`, a Connection with the token `upgrade`, the one Sec-WebSocket-Accept made
+# from our key, and no extension or subprotocol (we offer none).
+#
+# ⛔ Until 6.8.3 "101" at bytes 9 to 11 was the whole check: a server with no Sec-WebSocket-Accept or a
+# wrong one, `garbage! 101` and `HTTP/1.1 1015` all opened the socket. CHANGELOG [6.8.3]
 fn ws_connect(sock, path, host): i64 {
+    # The 16-byte nonce the key is made from comes from the kernel CSPRNG, and a refusal fails closed
+    # (the entropy-fallback hardening item, v6.1.36: the old /dev/urandom open could fail and send an
+    # uninitialized one).
+    var raw[16];
+    if (sys_getrandom(&raw, 16, 0) != 16) {
+        var ws = ws_new(sock);
+        if (ws == 0) { return 0; }
+        return _ws_hs_fail(ws);
+    }
+    return _ws_connect_key(sock, path, host, &raw);
+}
+
+# ws_connect with the key's 16 random bytes given at `raw`: what a test calls whose server end has
+# its answer queued before the client starts (RFC 6455's sample nonce, "the sample nonce", wants the
+# accept value s3pPLMBiTxaQ9kYGzzhZRbK+xOo=).
+fn _ws_connect_key(sock, path, host, raw): i64 {
     var ws = ws_new(sock);
     if (ws == 0) { return 0; }
+    if (_ws_target_bad(path) || _ws_target_bad(host)) { return _ws_hs_fail(ws); }
     var key[32];
+    if (bayan_base64_encode_into(raw, 16, &key, 24) != 24) { return _ws_hs_fail(ws); }
+    store8(&key + 24, 0);
+    var accept[32];
+    if (_ws_accept_value(&key, &accept, 28) != 28) { return _ws_hs_fail(ws); }
     var req = _ws_handshake_request(path, host, &key);
-    # the entropy-fallback hardening item: no entropy → fail closed
     if (req == 0) { return _ws_hs_fail(ws); }
     # v6.6.8: the whole request or nothing — a short write left the server reading half a
     # handshake. CHANGELOG [6.6.8]
@@ -173,10 +337,7 @@ fn ws_connect(sock, path, host): i64 {
         got += n;
         hend = _ws_header_end(&resp, from, got);
     }
-    var r: [u8] = 0;
-    slice_set(&r, &resp, got);
-    # 6.6.10: a header block shorter than 12 bytes cannot hold "HTTP/1.1 101". CHANGELOG [6.6.10]
-    if (hend < 12) { return _ws_hs_fail(ws); }
+    if (!_ws_handshake_proven(&resp, hend, &accept)) { return _ws_hs_fail(ws); }
     var left = got - hend;
     if (left > 0) {
         var pend = alloc(left);
@@ -186,11 +347,7 @@ fn ws_connect(sock, path, host): i64 {
         store64(ws + 40, left);
         store64(ws + 48, 0);
     }
-
-    # Check for "101" in first line
-    if (r[9] == 49 && r[10] == 48 && r[11] == 49) {
-        store64(ws + 8, WS_OPEN);
-    }
+    store64(ws + 8, WS_OPEN);
     return ws;
 }
 

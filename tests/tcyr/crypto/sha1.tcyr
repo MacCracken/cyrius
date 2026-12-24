@@ -48,11 +48,11 @@ sha1(msg3, 56, digest);
 assert_eq(streq(_hex40(digest), "84983e441c3bd26ebaae4aa1f95129e5e54670f1"), 1, "sha1(56-byte two-block)");
 
 # Vector 4: RFC 6455 Sec-WebSocket-Accept key (the reason SHA-1 was
-# inlined here originally — guards the _wss_sha1 delegate path).
+# in the stdlib at all; lib/ws.cyr's _ws_accept_value makes it for both sides).
 # Expected digest for the RFC 6455 §4.2.2 example:
 #   key = "dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 #   sha1(key) = b37a4f2cc0624f1690f64606cf385945b2bec4ea
-#   (→ base64-encoded gives "s3pPLMBiTxaQ9kYRrWlfRbv38CM=" per RFC example)
+#   (→ base64-encoded gives "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" per RFC example)
 var ws_key = "dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 sha1(ws_key, 60, digest);
 assert_eq(streq(_hex40(digest), "b37a4f2cc0624f1690f64606cf385945b2bec4ea"), 1, "sha1(RFC 6455 handshake)");

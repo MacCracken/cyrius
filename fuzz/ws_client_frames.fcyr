@@ -5,7 +5,8 @@
 #
 # A VALID stream is the seed: a masked TEXT, a 300-byte BINARY (16-bit length), an empty PING, a
 # BINARY in the 64-bit length form, a CLOSE — and, for one iteration in four, the 101 in front of
-# them, read by ws_connect over a socketpair. Each iteration mutates a fresh copy from its own seed:
+# them (the answer to RFC 6455's sample nonce, which the client is given: 6.8.3 checks it), read by
+# _ws_connect_key over a socketpair. Each iteration mutates a fresh copy from its own seed:
 # a truncation, a frame's length byte set to 0 / 125 / 126 / 127, an extended length set to 0 /
 # 0xFFFF / past the stream / 2^31 / 2^63 / any top bit, the mask bit flipped, byte flips, a repeated
 # frame — and the reader takes frames from it until it stops. A short frame or a refused length is
@@ -49,7 +50,8 @@ fn _fz_move(dst, src, n): i64 {
     return 0;
 }
 
-var _fz_101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
+var _fz_101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+    "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
 
 # The seed frames at b (after `at` bytes of prefix). Returns the end offset. Frame starts: +0 TEXT,
 # +11 BINARY/126, +315 PING, +317 BINARY/127, +332 CLOSE (relative to `at`).
@@ -157,7 +159,7 @@ fn _fz_one(seed): i64 {
         var srv = load32(&sv + 4);
         if (n > 0) { sys_write(srv, work, n); }
         sock_shutdown(srv, 1);                                           # EOF after the bytes
-        var ws = ws_connect(cli, "/", "fuzz");
+        var ws = _ws_connect_key(cli, "/", "fuzz", "the sample nonce");
         if (ws == 0) { _fz_bad = 13; return 0; }
         v = _fz_drain(ws) + 5;
         sys_close(cli);

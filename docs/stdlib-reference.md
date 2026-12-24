@@ -2376,12 +2376,12 @@ parser changes a public verb.
 
 ### ws.cyr
 
-WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), and the bayan fold (`base64_encode`).
+WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), slice, sha1, and the bayan fold (`bayan_base64_encode_into`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `ws_new` | `ws_new(fd) → ws` | WebSocket handle from a connected socket |
-| `ws_connect` | `ws_connect(sock, path, host) → ws` | Perform the upgrade handshake: reads the 101's whole header block (up to 8 KiB; longer is CLOSED) and keeps any bytes after it for the frame reader (6.7.18) |
+| `ws_connect` | `ws_connect(sock, path, host) → ws` | Perform the upgrade handshake: reads the 101's whole header block (up to 8 KiB; longer is CLOSED) and keeps any bytes after it for the frame reader (6.7.18). OPEN only when the answer proves the handshake (RFC 6455 §4.1, 6.8.3): status line `HTTP/1.1 101`, `Upgrade: websocket`, a `Connection` with the token `upgrade`, the one `Sec-WebSocket-Accept` made from our key, no extension and no subprotocol (none is offered); anything else is CLOSED ("101" at bytes 9 to 11 was the whole check). A `path` or `host` with a control byte, a blank or DEL is CLOSED with nothing sent |
 | `ws_fd` | `ws_fd(ws) → fd` | Underlying socket fd |
 | `ws_state` | `ws_state(ws) → state` | `WS_CONNECTING`/`OPEN`/`CLOSING`/`CLOSED` |
 | `ws_send_text` | `ws_send_text(ws, msg) → n` | Send a masked text message |
@@ -2394,7 +2394,7 @@ WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automat
 
 ### ws_server.cyr
 
-WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name), sha1, and the bayan (`bayan_base64_encode_into`) and sandhi (`_hsv_header_span`, the in-place header reader under `sandhi_server_find_header`) folds.
+WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name; since 6.8.3 the accept value and the header lines are read there for both sides), slice, and the sandhi fold (`_hsv_header_span`, the in-place header reader under `sandhi_server_find_header`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

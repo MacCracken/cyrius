@@ -165,7 +165,7 @@ need lib/ws.cyr 1 'var resp\[_WS_HS_MAX\];' "ws_connect's header-block buffer (a
 need lib/ws.cyr 1 '_net_os_recv\(sock, &resp \+ got, _WS_HS_MAX - got\)' "the handshake read fills no more than it sized"
 # 6.7.19: ws_server_handshake builds the key + GUID and the 101 on its stack (bote's filing: both
 # were heap allocations every upgrade kept).
-need lib/ws_server.cyr 1 'var concat\[_WSS_CONCAT_MAX\];' "the key + GUID the accept value is the SHA-1 of"
+need lib/ws.cyr 1 'var concat\[_WS_ACCEPT_SRC\];' "the key + GUID the accept value is the SHA-1 of (both sides' since 6.8.3)"
 need lib/ws_server.cyr 1 'var resp\[_WSS_RESP_MAX\];' "the handshake's 101 response"
 need lib/ws_server.cyr 1 '&resp \+ rlen, _WSS_RESP_MAX - 4 - rlen\);' "...the accept value encoded into the room left, the CRLF CRLF kept"
 # 6.7.19: sha1 pads its last block or two in a stack buffer (it padded a heap copy of the message).
@@ -196,7 +196,7 @@ for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process
            "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_FRAMES" "lib/freelist.cyr:_FL_NCLASSES" "lib/freelist.cyr:_FL_BIG_PAGES" \
            "lib/dynlib.cyr:_DYNLIB_PATH" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
-           "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \
+           "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws.cyr:_WS_ACCEPT_SRC" \
            "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_ST_SIZE" \
            "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS" \
            "lib/process.cyr:_PROC_TREE_CAP" "lib/process.cyr:_PROC_TREE_SIZE" \

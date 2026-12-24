@@ -1,0 +1,253 @@
+# ws_client_accept_checked.tcyr — 6.8.3: lib/ws.cyr's ws_connect opens a WebSocket only when the
+# server's answer proves the handshake (RFC 6455 §4.1), sends nothing for a path or host that would
+# split its request, and opens against lib/ws_server.cyr's own handshake — on every host target.
+#
+# ⛔ WHY. The whole check was "101" at bytes 9 to 11 of the answer. A 101 with no Sec-WebSocket-Accept, a
+# wrong one, `garbage! 101` and `HTTP/1.1 1015` all gave an OPEN socket, so frames went to whatever had
+# answered: an HTTP cache, another protocol's server, a server that never read our key. And the path and
+# host were copied as given: "/x\r\nEvil: 1" sent an `Evil: 1` header of its own. CHANGELOG [6.8.3]
+#
+# The peer is a loopback socket in this process, its answer queued before the client starts. It cannot
+# know the client's key then, so the rows that need a right accept value give the client RFC 6455's
+# sample nonce (_ws_connect_key). The last group has a real server on a second thread.
+#
+# Mutants: tests/data/mutants/ws.txt.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/bayan.cyr"
+include "lib/thread.cyr"
+include "lib/ws_server.cyr"
+include "lib/assert.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+var _wa_lfd = 0;          # the listener every connection is made from
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _wa_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A connected loopback pair: slot[0] the client fd, slot[8] the server's, each with a 5 s receive
+# timeout (a regression fails a row instead of hanging the suite). 1 on success.
+fn _wa_pair(slot): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _wa_port(_wa_lfd));
+    if (is_err_result(kt) == 1) { return 0; }
+    var at, afd = sock_accept(_wa_lfd);
+    if (is_err_result(at) == 1) { return 0; }
+    sock_set_recv_timeout(cfd, 5, 0);
+    sock_set_recv_timeout(afd, 5, 0);
+    store64(slot, cfd);
+    store64(slot + 8, afd);
+    return 1;
+}
+
+# The state the client has after a server answered `resp`: WS_OPEN or WS_CLOSED, or -1 when there was no
+# connection or no handle. `raw`: the key's 16 bytes, or 0 for ws_connect itself (a random key).
+fn _wa_state(resp, raw): i64 {
+    var pr[16];
+    if (_wa_pair(&pr) != 1) { return 0 - 1; }
+    var n = strlen(resp);
+    if (sock_send_all(load64(&pr + 8), resp, n) != n) { return 0 - 1; }
+    var ws = 0;
+    if (raw == 0) { ws = ws_connect(load64(&pr), "/chat", "localhost"); }
+    else { ws = _ws_connect_key(load64(&pr), "/chat", "localhost", raw); }
+    var st = 0 - 1;
+    if (ws != 0) { st = ws_state(ws); }
+    sock_close(load64(&pr));
+    sock_close(load64(&pr + 8));
+    return st;
+}
+
+# An answer from its parts: the status line, then the header lines `h` (each with its CR LF).
+fn _wa_answer(line, h): i64 {
+    var b = str_builder_new();
+    str_builder_add_cstr(b, line);
+    str_builder_add_cstr(b, "\r\n");
+    str_builder_add_cstr(b, h);
+    str_builder_add_cstr(b, "\r\n");
+    return str_data(str_builder_build(b));
+}
+
+var _WA_NONCE = "the sample nonce";                  # RFC 6455 §1.3
+var _WA_LINE = "HTTP/1.1 101 Switching Protocols";
+var _WA_UP = "Upgrade: websocket\r\n";
+var _WA_CONN = "Connection: Upgrade\r\n";
+var _WA_ACC = "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n";
+
+# The state after the status line `line` and the header lines a, b, c, d, for the sample nonce.
+fn _wa_try(line, a, b, c, d): i64 {
+    var s = str_builder_new();
+    str_builder_add_cstr(s, a);
+    str_builder_add_cstr(s, b);
+    str_builder_add_cstr(s, c);
+    str_builder_add_cstr(s, d);
+    return _wa_state(_wa_answer(line, str_data(str_builder_build(s))), _WA_NONCE);
+}
+
+# One row: the answer leaves the client OPEN (`_wa_opens`) or CLOSED (`_wa_shuts`).
+fn _wa_opens(what, line, a, b, c, d): i64 { return assert_eq(_wa_try(line, a, b, c, d), WS_OPEN, what); }
+fn _wa_shuts(what, line, a, b, c, d): i64 { return assert_eq(_wa_try(line, a, b, c, d), WS_CLOSED, what); }
+
+fn _wa_answers(): i64 {
+    test_group("what a server that never read our key can say: CLOSED");
+    var bare = _wa_answer(_WA_LINE, "Upgrade: websocket\r\nConnection: Upgrade\r\n");
+    var wrong = _wa_answer(_WA_LINE, "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: x\r\n");
+    assert_eq(_wa_state("HTTP/1.1 101 X\r\n\r\n", 0), WS_CLOSED, "a 101 with no header at all");
+    assert_eq(_wa_state(bare, 0), WS_CLOSED, "a 101 with no Sec-WebSocket-Accept");
+    assert_eq(_wa_state(wrong, 0), WS_CLOSED, "a wrong Sec-WebSocket-Accept");
+    assert_eq(_wa_state("garbage! 101\r\n\r\n", 0), WS_CLOSED, "garbage before the 101");
+    assert_eq(_wa_state("HTTP/1.1 1015 \r\n\r\n", 0), WS_CLOSED, "status 1015");
+
+    test_group("the answer RFC 6455 gives for its sample key: OPEN");
+    var L = _WA_LINE;
+    var U = _WA_UP;
+    var C = _WA_CONN;
+    var A = _WA_ACC;
+    _wa_opens("the sample answer opens", L, U, C, A, "");
+    _wa_opens("a status line with no reason opens", "HTTP/1.1 101", U, C, A, "");
+    var spaced = "sec-websocket-accept:   s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\t\r\n";
+    _wa_opens("names and tokens in any case, a list, SP and HTAB around the values, other lines: opens",
+      L, "upgrade:WebSocket\r\n", "CONNECTION:\tkeep-alive ,\tuPgRaDe \r\n", spaced, "X: y\r\nno colon here\r\n");
+    _wa_opens("the token in a second Connection line opens", L, "Connection: keep-alive\r\n", C, U, A);
+
+    test_group("one thing wrong in that answer: CLOSED");
+    _wa_shuts("status 1015, the rest right", "HTTP/1.1 1015 X", U, C, A, "");
+    _wa_shuts("status 200, the rest right", "HTTP/1.1 200 OK", U, C, A, "");
+    _wa_shuts("HTTP/1.0, the rest right", "HTTP/1.0 101 X", U, C, A, "");
+    _wa_shuts("no HTTP/1.1, the rest right", "garbage! 101 X", U, C, A, "");
+    _wa_shuts("no accept value", L, U, C, "", "");
+    var other = "Sec-WebSocket-Accept: HSmrc0sMlYUkAGmm5OPpG2HaGWk=\r\n";
+    _wa_shuts("the accept value of another key", L, U, C, other, "");
+    var letter = "Sec-WebSocket-Accept: S3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n";
+    _wa_shuts("the accept value with one letter's case changed", L, U, C, letter, "");
+    var more = "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=x\r\n";
+    _wa_shuts("the accept value and one byte more", L, U, C, more, "");
+    var less = "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo\r\n";
+    _wa_shuts("the accept value and one byte less", L, U, C, less, "");
+    _wa_shuts("two accept values", L, U, C, A, A);
+    _wa_shuts("the accept value after the header block", L, U, C, "\r\n", A);
+    _wa_shuts("no Upgrade", L, "", C, A, "");
+    _wa_shuts("Upgrade: h2c", L, "Upgrade: h2c\r\n", C, A, "");
+    _wa_shuts("Upgrade: h2c, then websocket", L, "Upgrade: h2c\r\n", U, C, A);
+    _wa_shuts("no Connection", L, U, "", A, "");
+    _wa_shuts("Connection: keep-alive", L, U, "Connection: keep-alive\r\n", A, "");
+    _wa_shuts("Connection: tokens that only contain the word", L, U, "Connection: no-upgrade, upgraded\r\n", A, "");
+    _wa_shuts("an extension we did not offer", L, U, C, A, "Sec-WebSocket-Extensions: permessage-deflate\r\n");
+    _wa_shuts("a subprotocol we did not ask for", L, U, C, A, "Sec-WebSocket-Protocol: chat\r\n");
+    return 0;
+}
+
+# What the server end received for a ws_connect with `path` and `host`: the bytes before the end of the
+# stream, the first of them at out; -1 when the handle is not CLOSED. The server says nothing.
+fn _wa_sent(path, host, out): i64 {
+    var pr[16];
+    if (_wa_pair(&pr) != 1) { return 0 - 2; }
+    sock_shutdown(load64(&pr + 8), 1);
+    var ws = ws_connect(load64(&pr), path, host);
+    if (ws == 0) { return 0 - 3; }
+    if (ws_state(ws) != WS_CLOSED) { return 0 - 1; }
+    ws_close(ws);
+    var got = 0;
+    var r = _net_os_recv(load64(&pr + 8), out, 512);
+    while (r > 0 && got + r < 512) {
+        got += r;
+        r = _net_os_recv(load64(&pr + 8), out + got, 512 - got);
+    }
+    sock_close(load64(&pr + 8));
+    return got;
+}
+
+fn _wa_targets(): i64 {
+    var got[520];
+    test_group("a path or host that would split the request: nothing is sent, and CLOSED");
+    assert_eq(_wa_sent("/x\r\nEvil: 1", "h", &got), 0, "a path with CR LF");
+    assert_eq(_wa_sent("/x", "h\r\nEvil: 1", &got), 0, "a host with CR LF");
+    assert_eq(_wa_sent("/x\nEvil: 1", "h", &got), 0, "a path with LF alone");
+    assert_eq(_wa_sent("/x HTTP/1.1", "h", &got), 0, "a path with a blank");
+    assert_eq(_wa_sent("/x\t", "h", &got), 0, "a path that ends in a TAB");
+    assert_eq(_wa_sent("/\x01", "h", &got), 0, "a path with the byte 1");
+    assert_eq(_wa_sent("/\x7F", "h", &got), 0, "a path with DEL");
+    assert_eq(_wa_sent("/x", "a b", &got), 0, "a host with a blank");
+    assert(_wa_sent("/x!~\x80\xFF", "h:80", &got) > 100, "control: every other byte is sent");
+    assert_eq(memeq(&got, "GET /x!~\x80\xFF HTTP/1.1\r\nHost: h:80\r\n", 33), 1, "... as it was given");
+    return 0;
+}
+
+var _wa_srv_open = 0;     # 1 once the server thread's handshake returned a handle
+
+# The real server: read the request, answer it with ws_server_handshake, send each message back.
+fn _wa_server(afd): i64 {
+    var req = alloc(4096);
+    var got = 0;
+    while (got < 4 || memeq(req + got - 4, "\r\n\r\n", 4) != 1) {
+        var r = _net_os_recv(afd, req + got, 4096 - got);
+        if (r <= 0) { return 0; }
+        got += r;
+    }
+    var ws = ws_server_handshake(afd, req, got);
+    if (ws == 0) { sock_close(afd); return 0; }
+    _wa_srv_open = 1;
+    var m = ws_server_recv(ws);
+    while (m != 0) {
+        ws_server_send_text(ws, m);
+        m = ws_server_recv(ws);
+    }
+    ws_server_close(ws);
+    return 0;
+}
+
+fn _wa_real_server(): i64 {
+    test_group("ws_connect against ws_server_handshake: a random key, and frames both ways");
+    var pr[16];
+    assert_eq(_wa_pair(&pr), 1, "a loopback connection");
+    var th = thread_create(&_wa_server, load64(&pr + 8));
+    assert(th != 0, "the server's thread");
+    var ws = ws_connect(load64(&pr), "/echo", "localhost");
+    assert_eq(ws_state(ws), WS_OPEN, "the client is OPEN");
+    assert_eq(ws_send_text(ws, "over the wire"), 13, "the client sends a text");
+    var m = ws_recv(ws);
+    assert(m != 0, "... and reads the server's answer");
+    if (m != 0) { assert_eq(streq(m, "over the wire"), 1, "... the same text"); }
+    ws_close(ws);
+    thread_join(th);
+    assert_eq(_wa_srv_open, 1, "the server upgraded");
+    return 0;
+}
+
+fn _wa_all(): i64 {
+    var lt, lfd = tcp_socket();
+    assert_eq(is_err_result(lt), 0, "listener tcp_socket");
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(bt), 0, "bind 127.0.0.1:0");
+    var st, sv = sock_listen(lfd, 8);
+    assert_eq(is_err_result(st), 0, "listen");
+    _wa_lfd = lfd;
+    _wa_answers();
+    _wa_targets();
+    _wa_real_server();
+    sock_close(lfd);
+    return 0;
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    #ifndef CYRIUS_TARGET_AGNOS
+    _wa_all();
+    #endif
+    return assert_summary();
+}
+var ec = main();
+syscall(60, ec);

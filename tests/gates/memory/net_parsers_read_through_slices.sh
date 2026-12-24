@@ -19,7 +19,8 @@
 #      exit 134 and `slice bounds violation` on stderr. The same probe on the real lib/ is the
 #      control: the graceful answer, exit 0.
 # Families: the async DNS answer parser and the judge before it (lib/async.cyr), the HTTP/1 response
-# parser (lib/http.cyr), the WebSocket client's frame reader (lib/ws.cyr), the WebSocket server's frame reader and its
+# parser (lib/http.cyr), the WebSocket client's frame reader and its reader of the server's 101
+# (lib/ws.cyr), the WebSocket server's frame reader and its
 # upgrade handshake's key (lib/ws_server.cyr), and the blocking resolver's DNS reply parser
 # (lib/net.cyr's _net_dns_answer / _net_dns_skip: a datagram from whoever answers the query,
 # brought under D1 by the 6.7.18 lib review).
@@ -27,7 +28,7 @@
 # RED before 6.7.18: the static rows name every raw load, and with the same check removed the
 # parent's raw loads read on past the message (the probe exits 0 with whatever the heap held).
 #
-# MUTATION, re-run by tests/gates/toolchain/lib_mutants_killed.sh: the line below (an S row), the nine
+# MUTATION, re-run by tests/gates/toolchain/lib_mutants_killed.sh: the line below (an S row), the ten
 # bounds of tests/data/mutants/net_parsers.txt and async_dns.txt's R9 (the M rows' controls).
 # mutant: raw_read lib/net.cyr _net_dns_skip "var b = s[off];" => "var b = load8(r + off);" -> "S lib/net.cyr: _net_dns_skip still reads raw"
 set -u
@@ -245,6 +246,33 @@ var r = main();
 syscall(60, r);
 EOF
 caught "ws client unmask" lib/ws.cyr 'while (i < plen) {' 'while (i <= plen) {' wsc.cyr 'abc'
+
+# ── the WebSocket client's reader of the answer to its upgrade (lib/ws.cyr) ──
+echo "the WebSocket client's handshake reader:"
+no_raw lib/ws.cyr _ws_is _ws_has_token _ws_head_line _ws_handshake_proven
+cat > "$T/wsl.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/ws.cyr"
+# a header line the block ends in the middle of, on the heap with more bytes after it
+fn main(): i64 {
+    alloc_init();
+    var b = alloc(64);
+    memset(b, 120, 64);
+    memcpy(b, "Name: v", 7);
+    var f: i64[4];
+    _ws_head_line(b, 7, 0, &f);
+    fmt_int(load64(&f + 8));                  # the name's length, then the value's
+    syscall(1, 1, " ", 1);
+    fmt_int(load64(&f + 24));
+    return 0;
+}
+var r = main();
+syscall(60, r);
+EOF
+caught "ws client header line" lib/ws.cyr 'while (e < n && s[e] != 10) { e += 1; }' 'while (s[e] != 10) { e += 1; }' wsl.cyr '4 1'
 
 # ── the WebSocket server's frame reader (lib/ws_server.cyr) ──
 echo "the WebSocket server's frame reader:"

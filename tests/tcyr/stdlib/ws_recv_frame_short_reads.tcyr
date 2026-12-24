@@ -233,10 +233,10 @@ fn main(): i64 {
     memset(lp, 0x61, 2048);
     store8(lp, 47);
     store8(lp + 2048, 0);
-    var key[32];
-    var req = _ws_handshake_request(lp, "example.test", &key);
+    var key = "dGhlIHNhbXBsZSBub25jZQ==";
+    var req = _ws_handshake_request(lp, "example.test", key);
     assert(req != 0, "a 2048-byte path builds a request (it overran a fixed 512-byte buffer)");
-    assert_eq(strlen(req), 114 + 2048 + 12 + strlen(&key), "the request is complete: fixed text + path + host + key");
+    assert_eq(strlen(req), 114 + 2048 + 12 + strlen(key), "the request is complete: fixed text + path + host + key");
     # The overrun wrote into memory the allocator had not handed out yet, so the NEXT allocation
     # came back already holding path bytes (0x61) — memory cyrius code treats as fresh.
     var nx = alloc(64);
