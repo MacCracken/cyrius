@@ -1972,10 +1972,94 @@ fn _io_keep_resets(): i64 {
     #endif
 }
 
+# ── The files a module keeps: /etc/passwd, /etc/group and /etc/shadow (lib/pwd.cyr, grp.cyr, shadow.cyr) ──
+# Each module has one `slot`, four i64 that start at 0:
+#   +0   the block the text is in, from `_io_keep` (0: none yet)
+#   +8   the block's size
+#   +16  the text's length (0: not read yet, or dropped)
+#   +24  `_io_keep_resets` when the block was last known good
+# The text is the WHOLE file or nothing. Each module read at most 128 KiB with file_read_all, which answers the first
+# 128 KiB of a longer file as if they were all of it: the group a user was listed in past the cut was gone, and a line
+# cut inside a name was another user's. And the bytes a slot no longer holds as text are 0: /etc/shadow's are password
+# hashes. CHANGELOG [6.8.3]
+
+# The length of the text in `slot`, 0 when it has none. Where a reset took the block back (cx, agnos) the memory is the
+# program's again: the slot forgets it.
+fn _io_kept_len(slot): i64 {
+    var resets = _io_keep_resets();
+    if (load64(slot + 24) != resets) {
+        store64(slot, 0);
+        store64(slot + 8, 0);
+        store64(slot + 16, 0);
+        store64(slot + 24, resets);
+    }
+    return load64(slot + 16);
+}
+
+# Drop the text: its bytes are 0 and the next `_io_keep_file` reads the file again. The block stays the slot's.
+fn _io_keep_drop(slot): i64 {
+    var n = _io_kept_len(slot);
+    if (n > 0) { memset(load64(slot), 0, n); }
+    store64(slot + 16, 0);
+    return 0;
+}
+
+# Give `slot` a block of `cap` bytes, holding what its full old one held. The old one is cleared before it is given
+# back: cx and agnos keep it on the heap. 0, or -12 with the slot as it was.
+fn _io_keep_grow(slot, cap): i64 {
+    var nb = _io_keep(cap);
+    if (nb == 0) { return 0 - 12; }
+    var old = load64(slot);
+    if (old != 0) {
+        var n = load64(slot + 8);
+        memcpy(nb, old, n);
+        memset(old, 0, n);
+        _env_unmap(old, n);
+    }
+    store64(slot, nb);
+    store64(slot + 8, cap);
+    return 0;
+}
+
+# The whole file at `path`, read into `slot` unless its text is there already. Returns the text's length (0: an empty
+# file), or a negative errno with the slot's text dropped: -27 for a file over `max` bytes, -12 without memory, or the
+# open's / read's own. The block starts at 128 KiB (`max` + 1 when that is less) and grows to the size the open file
+# reports, so 16 MiB are never asked of a cx heap for a file of 2 KiB. It never passes `max` + 1 bytes: that one byte
+# more is what tells a file of `max` bytes from a longer one. CHANGELOG [6.8.3]
+fn _io_keep_file(path, slot, max): i64 {
+    var n = _io_kept_len(slot);
+    if (n > 0) { return n; }
+    if (load64(slot) == 0) {
+        var cap = 131072;
+        if (cap > max) { cap = max + 1; }
+        n = _io_keep_grow(slot, cap);
+        if (n < 0) { return n; }
+    }
+    var fd = file_open(path, 0, 0);
+    if (fd < 0) { return fd; }
+    var left = _io_size_left(fd);
+    if (left < 0) { return _io_rw_fail(fd, left); }
+    var total = 0;
+    loop {
+        if (total > max) { n = 0 - 27; break; }                          # -EFBIG
+        if (total == load64(slot + 8)) {
+            n = _io_keep_grow(slot, _io_grow_cap(total, left, max + 1));
+            if (n < 0) { break; }
+        }
+        n = file_read(fd, load64(slot) + total, _io_rw_chunk(load64(slot + 8) - total));
+        if (n <= 0) { break; }
+        total += n;
+    }
+    file_close(fd);
+    store64(slot + 16, total);
+    if (n < 0) { _io_keep_drop(slot); return n; }
+    return total;
+}
+
 # `n` bytes for the environment block.
 fn _env_map(n): i64 { return _io_keep(n); }
 
-# Give back a block `_env_map(n)` answered (the growth path's outgrown buffer, a failed load's).
+# Give back a block `_io_keep(n)` answered (the growth path's outgrown buffer, a failed load's).
 # On cx it is heap, which the bump allocator never frees one block of. CHANGELOG [6.7.19]
 fn _env_unmap(p, n): i64 {
     #ifndef CYRIUS_TARGET_CX

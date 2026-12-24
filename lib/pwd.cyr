@@ -28,7 +28,7 @@
 # Return values (same for all lookups):
 #     1  — found; pwrec + strbuf populated
 #     0  — not found
-#    -1  — /etc/passwd not readable (always on Windows: no database there, 6.7.20)
+#    -1  — /etc/passwd not readable (always on Windows: no database there, 6.7.20), or over PWD_BUF_MAX bytes
 #    -2  — strbuf too small for this record
 #
 # Module-internal: we buffer /etc/passwd into a block of the module's
@@ -39,52 +39,39 @@
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/syscalls.cyr"
-include "lib/io.cyr"      # file_read_all (6.6.9 — it was called, never included)
+include "lib/io.cyr"      # _io_keep_file and its slot
 
-# Max bytes we'll buffer from /etc/passwd. 128 KB covers > 1500
-# typical records; kernel/LDAP-mirror setups exceed this but they
-# wouldn't be using `files` NSS anyway.
-var PWD_BUF_MAX = 0x20000;
+# The largest /etc/passwd that is read. A longer one is "not readable" (-1 from every lookup), never the
+# first part of it: that answered "no such user" for an account past the cut. CHANGELOG [6.8.3]
+var PWD_BUF_MAX = 0x1000000;
 
-# Cached buffer (made on the first call). _pwd_buf_len is the
-# bytes-read count; 0 means "not loaded yet or read failed".
+# The file's text, read whole on the first call: { block, its size, the text's length, resets }, the slot
+# lib/io.cyr's `_io_keep_file` fills.
 # ⛔ 6.8.1 — `_io_keep`, never alloc(): the buffer is kept for the life of the process, so after
 # alloc_reset(), or the reset of the scope the first lookup ran in, every lookup parsed the program's
 # own data as /etc/passwd (a line of it could be root's), and the next read of the file was written
 # over that data. The same in lib/grp.cyr and lib/shadow.cyr. CHANGELOG [6.8.1]
-var _pwd_buf = 0;
-var _pwd_buf_len = 0;
-var _pwd_resets = 0;       # `_io_keep_resets` when the buffer was last known good
+var _pwd_slot: i64[4];
 
 # Force a re-read of /etc/passwd on the next call. Caller can
 # invoke this after they know the file changed (useshell edits
 # /etc/passwd, e.g.). NSS cache-invalidation trio — see
 # grp_invalidate_cache for full rationale + revisit window.
-fn pwd_invalidate_cache(): i64 {
-    _pwd_buf_len = 0;
-    return 0;
-}
+fn pwd_invalidate_cache(): i64 { return _io_keep_drop(&_pwd_slot); }
 
-# Returns pointer to buffered /etc/passwd content, and writes the
-# byte count to *out_len. Returns 0 on read failure.
+# The buffered /etc/passwd, all of it (its length is the slot's), or 0 when it cannot be read or is over
+# PWD_BUF_MAX bytes.
 # ⛔ CYRIUS-2026-0056: never on Windows. There "/etc/passwd" is DRIVE-RELATIVE (C:\etc\passwd), and any
 # local user may create C:\etc, so another user's plant became this program's user database (measured
 # on cass: pwd_getpwnam("root") answered the plant's home). A PE build has no database: 0 here, -1 from
 # every lookup — what a missing /etc/passwd answers on Linux. Accounts there are SIDs. CHANGELOG [6.7.20]
 fn _pwd_load(): i64 {
-    # cx and agnos: a reset took the block back. CHANGELOG [6.8.1]
-    var resets = _io_keep_resets();
-    if (_pwd_resets != resets) { _pwd_buf = 0; _pwd_buf_len = 0; _pwd_resets = resets; }
-    if (_pwd_buf_len > 0) { return _pwd_buf; }
+    if (_io_kept_len(&_pwd_slot) > 0) { return load64(&_pwd_slot); }
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #else
-    if (_pwd_buf == 0) { _pwd_buf = _io_keep(PWD_BUF_MAX); }
-    if (_pwd_buf == 0) { return 0; }
-    var n = file_read_all("/etc/passwd", _pwd_buf, PWD_BUF_MAX);
-    if (n <= 0) { return 0; }
-    _pwd_buf_len = n;
-    return _pwd_buf;
+    if (_io_keep_file("/etc/passwd", &_pwd_slot, PWD_BUF_MAX) <= 0) { return 0; }
+    return load64(&_pwd_slot);
     #endif
 }
 
@@ -224,7 +211,7 @@ fn _pwd_parse_line(line_start, line_end, pwrec, strbuf, strbufsz): i64 {
 fn _pwd_find(matcher, ctx, pwrec, strbuf, strbufsz): i64 {
     var buf = _pwd_load();
     if (buf == 0) { return 0 - 1; }
-    var end = buf + _pwd_buf_len;
+    var end = buf + load64(&_pwd_slot + 16);
     var p = buf;
     while (p < end) {
         # Find end-of-line

@@ -23,21 +23,23 @@
 # Return values:
 #     1  — found; grrec + strbuf populated
 #     0  — not found
-#    -1  — /etc/group not readable (always on Windows: no database there, 6.7.20)
+#    -1  — /etc/group not readable (always on Windows: no database there, 6.7.20), or over GRP_BUF_MAX bytes
 #    -2  — strbuf too small
 
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
-include "lib/io.cyr"      # file_read_all (6.6.9 — it was called, never included)
+include "lib/io.cyr"      # _io_keep_file and its slot
 include "lib/mmap.cyr"    # grp_setgroups's packed list
 
-var GRP_BUF_MAX = 0x20000;
+# The largest /etc/group that is read: a longer one is "not readable" (-1), never the first part of it, which
+# left out the groups past the cut (lib/pwd.cyr). CHANGELOG [6.8.3]
+var GRP_BUF_MAX = 0x1000000;
 
-var _grp_buf = 0;           # kept for the life of the process: `_io_keep`, never alloc() (lib/pwd.cyr, 6.8.1)
-var _grp_buf_len = 0;
-var _grp_resets = 0;        # `_io_keep_resets` when the buffer was last known good
+# The file's text: { block, its size, the text's length, resets }, lib/io.cyr's `_io_keep_file`'s slot. Kept for
+# the life of the process: `_io_keep`, never alloc() (lib/pwd.cyr, 6.8.1)
+var _grp_slot: i64[4];
 
 # Force a re-read of /etc/group on the next lookup. Use after
 # editing the file (e.g. `groupadd` from cyrius tooling).
@@ -46,29 +48,19 @@ var _grp_resets = 0;        # `_io_keep_resets` when the buffer was last known g
 # consumer is agnos / kavach user-management primitives. Trio
 # stays as a coherent surface; revisit at v6.0.0 dead-code sweep
 # if no claimant. See docs/audit/2026-05-11-zero-call-stdlib.md.
-fn grp_invalidate_cache(): i64 {
-    _grp_buf_len = 0;
-    return 0;
-}
+fn grp_invalidate_cache(): i64 { return _io_keep_drop(&_grp_slot); }
 
-# The buffered /etc/group, or 0 when it cannot be read.
+# The buffered /etc/group, all of it, or 0 when it cannot be read or is over GRP_BUF_MAX bytes.
 # ⛔ CYRIUS-2026-0056: never on Windows, where "/etc/group" is DRIVE-RELATIVE (C:\etc\group) and any
 # local user may create C:\etc: a PE build has no database, so every lookup answers -1, as a missing
 # /etc/group does on Linux (lib/pwd.cyr's `_pwd_load`). CHANGELOG [6.7.20]
 fn _grp_load(): i64 {
-    # cx and agnos: a reset took the block back. CHANGELOG [6.8.1]
-    var resets = _io_keep_resets();
-    if (_grp_resets != resets) { _grp_buf = 0; _grp_buf_len = 0; _grp_resets = resets; }
-    if (_grp_buf_len > 0) { return _grp_buf; }
+    if (_io_kept_len(&_grp_slot) > 0) { return load64(&_grp_slot); }
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #else
-    if (_grp_buf == 0) { _grp_buf = _io_keep(GRP_BUF_MAX); }
-    if (_grp_buf == 0) { return 0; }
-    var n = file_read_all("/etc/group", _grp_buf, GRP_BUF_MAX);
-    if (n <= 0) { return 0; }
-    _grp_buf_len = n;
-    return _grp_buf;
+    if (_io_keep_file("/etc/group", &_grp_slot, GRP_BUF_MAX) <= 0) { return 0; }
+    return load64(&_grp_slot);
     #endif
 }
 
@@ -155,7 +147,7 @@ fn _grp_parse_header(line_start, line_end, grrec, strbuf, strbufsz): i64 {
 fn _grp_find(matcher, ctx, grrec, strbuf, strbufsz): i64 {
     var buf = _grp_load();
     if (buf == 0) { return 0 - 1; }
-    var end = buf + _grp_buf_len;
+    var end = buf + load64(&_grp_slot + 16);
     var p = buf;
     while (p < end) {
         var line_end = p;
@@ -291,7 +283,7 @@ fn _grp_line_has_member(line_start, line_end, user): i64 {
 # always included, followed by supplementary groups from /etc/group.
 #
 # Errors:
-#    -1  — /etc/group not readable (always on Windows, 6.7.20)
+#    -1  — /etc/group not readable (always on Windows, 6.7.20), or over GRP_BUF_MAX bytes
 #    -2  — gid_buf too small. How many slots it would take is not said: retry with a larger buffer
 fn grp_getgrouplist(user, primary_gid, gid_buf, max): i64 {
     var buf = _grp_load();
@@ -301,7 +293,7 @@ fn grp_getgrouplist(user, primary_gid, gid_buf, max): i64 {
     store64(gid_buf, primary_gid);
     var count = 1;
 
-    var end = buf + _grp_buf_len;
+    var end = buf + load64(&_grp_slot + 16);
     var p = buf;
     while (p < end) {
         var line_end = p;

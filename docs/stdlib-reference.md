@@ -1122,6 +1122,10 @@ Pure-cyrius parsers for `/etc/passwd`, `/etc/group`, `/etc/shadow` that bypass g
 Legacy returns: `1` = found, `0` = not found, `-1` = `/etc/passwd`
 unreadable, `-2` = strbuf too small.
 
+`/etc/passwd`, `/etc/group` and `/etc/shadow` are read whole on a module's first lookup and kept until its
+`*_invalidate_cache`. A file over 16 MiB is "unreadable" (`-1` from every lookup), never the first part of it
+(6.8.3: only the first 128 KiB was read, and an account or a membership past them did not exist).
+
 `enum PwdError { PwdNotFound; PwdLoadFailed; PwdBufTooSmall; PwdOther; }`.
 `_r` variants map `1`→`Ok(0)`, `0`→`Err(PwdNotFound)`,
 `-1`→`Err(PwdLoadFailed)`, `-2`→`Err(PwdBufTooSmall)`.
@@ -1161,7 +1165,7 @@ agnos, cx).
 |----------|-----------|-------------|
 | `shadow_getspnam` | `(name, sprec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by username (legacy) |
 | `shadow_getspnam_r` | `(name, sprec, strbuf, strbufsz) → Result<0, ShadowError>` | Result variant (v5.8.31) |
-| `shadow_invalidate_cache` | `() → 0` | Force re-read on next call |
+| `shadow_invalidate_cache` | `() → 0` | Set every hash the module holds to 0 and read the file again on the next call. Call it once no more hashes are needed (6.8.3: the hashes stayed in memory) |
 | `shadow_name` / `shadow_hash` / `shadow_last_change` | `(sprec) → value` | Accessors |
 
 24 B `sprec` (name, hash, last_change). The hash is the full crypt(3)

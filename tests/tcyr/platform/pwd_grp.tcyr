@@ -62,9 +62,9 @@ assert_eq(load8(pwd_shell(&pwrec)), 47, "pwd_shell: root's shell is an absolute 
 var rc_root2 = pwd_getpwuid(0, &pwrec, &strbuf, 1024);
 assert_eq(rc_root2, 1, "getpwuid(0) still finds root (cached path)");
 assert_eq(pwd_invalidate_cache(), 0, "pwd_invalidate_cache answers 0");
-assert_eq(_pwd_buf_len, 0, "pwd_invalidate_cache empties the cache");
+assert_eq(_io_kept_len(&_pwd_slot), 0, "pwd_invalidate_cache empties the cache");
 assert_eq(pwd_getpwuid(0, &pwrec, &strbuf, 1024), 1, "the next lookup reads the file again");
-assert(_pwd_buf_len > 0, "... and caches it");
+assert(_io_kept_len(&_pwd_slot) > 0, "... and caches it");
 
 # Miss
 var rc_miss = pwd_getpwuid(999999, &pwrec, &strbuf, 1024);

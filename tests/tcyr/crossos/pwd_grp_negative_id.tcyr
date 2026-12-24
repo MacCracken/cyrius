@@ -90,9 +90,10 @@ fn main(): i64 {
       "root:*:0:0:System Administrator:/var/root:/bin/sh\n",
       "bad:*:x0:0:B:/:/s\n",
       "daemon:*:1:1:System Services:/var/root:/usr/bin/false\n");
-    var saved_pw = _pwd_buf;
-    _pwd_buf = pf;
-    _pwd_buf_len = strlen(pf);
+    # the reader's slot (lib/io.cyr's _io_keep_file): the block at +0, the text's length at +16
+    var saved_pw = load64(&_pwd_slot);
+    store64(&_pwd_slot, pf);
+    store64(&_pwd_slot + 16, strlen(pf));
     assert_eq(pwd_getpwuid(0, &_rec, &_sb, 1024), 1, "pwd_getpwuid(0) finds a record");
     assert_eq(streq(pwd_name(&_rec), "root"), 1, "it is root (was nobody)");
     assert_eq(pwd_getpwuid(0 - 2, &_rec, &_sb, 1024), 1, "pwd_getpwuid(-2) finds a record");
@@ -101,13 +102,13 @@ fn main(): i64 {
     assert_eq(pwd_uid(&_rec), 0 - 2, "with uid -2");
     assert_eq(pwd_getpwnam("bad", &_rec, &_sb, 1024), 0, "a malformed line is skipped");
     assert_eq(pwd_getpwuid(1, &_rec, &_sb, 1024), 1, "a record after it is still found");
-    _pwd_buf = saved_pw;
-    _pwd_buf_len = 0;
+    store64(&_pwd_slot, saved_pw);
+    store64(&_pwd_slot + 16, 0);
 
     var gf = "nobody:*:-2:\nnogroup:*:-1:\nwheel:*:0:root\nbad:*:x9:root\ndaemon:*:1:root\n";
-    var saved_gr = _grp_buf;
-    _grp_buf = gf;
-    _grp_buf_len = strlen(gf);
+    var saved_gr = load64(&_grp_slot);
+    store64(&_grp_slot, gf);
+    store64(&_grp_slot + 16, strlen(gf));
     assert_eq(grp_getgrgid(0, &_rec, &_sb, 1024), 1, "grp_getgrgid(0) finds a group");
     assert_eq(streq(grp_name(&_rec), "wheel"), 1, "it is wheel (was nobody)");
     assert_eq(grp_getgrgid(0 - 1, &_rec, &_sb, 1024), 1, "grp_getgrgid(-1) finds a group");
@@ -119,8 +120,8 @@ fn main(): i64 {
     assert_eq(load64(&gids), 20, "the primary first");
     assert_eq(load64(&gids + 8), 0, "then wheel's 0");
     assert_eq(load64(&gids + 16), 1, "then daemon's 1 (was a second 0, from 'x9')");
-    _grp_buf = saved_gr;
-    _grp_buf_len = 0;
+    store64(&_grp_slot, saved_gr);
+    store64(&_grp_slot + 16, 0);
 
     test_group("the host's own files (the filed repro)");
     var have_pw = 1;

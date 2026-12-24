@@ -1,0 +1,330 @@
+# identity_files_whole.tcyr — 6.8.3
+#
+# lib/pwd.cyr, lib/grp.cyr and lib/shadow.cyr read at most the first 131,072 bytes of their file and took them for all
+# of it: a user listed in a group past that byte was not in it, a line cut inside a name put another user in the group,
+# and a user past it did not exist. shadow_invalidate_cache left every password hash in the module's buffer. The three
+# share one reader now, lib/io.cyr's _io_keep_file: the whole file, or no text at all.
+#
+# THE ROWS
+#   K  every target: the reader over a scratch file of this test's own: sizes round the first block's, the ceiling and
+#      one byte more, a failed read
+#   D  every target: dropped text leaves none of its bytes in the block; on cx and agnos, whose blocks are heap, neither
+#      does an outgrown block, and a block a reset gave back to the program is not touched
+#   N  Linux: the lookups themselves, over long files that a child mounts on /etc/passwd, /etc/group and /etc/shadow
+#      in a user and mount namespace of its own. Where the kernel gives no right to mount there (Ubuntu's AppArmor, a
+#      container, qemu-user) they are not run, by name
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/mmap.cyr"
+include "lib/io.cyr"
+include "lib/fnptr.cyr"
+include "lib/pwd.cyr"
+include "lib/grp.cyr"
+include "lib/shadow.cyr"
+
+const IW_BLOCK = 131072;              # the reader's first block
+const IW_MAX = 200000;                # the ceiling the K rows give the reader
+
+# Static: a reset gives every alloc() pointer away.
+var _iw_slot: i64[4];
+var _iw_name[64];
+
+# Byte `i` of a scratch file: never 0, so a byte left behind is seen.
+fn _iw_byte(i): i64 { return 1 + i % 251; }
+
+# The scratch file, `n` bytes long.
+fn _iw_make(n): i64 {
+    var b = alloc(n + 1);
+    if (b == 0) { return 0 - 12; }
+    for (var i = 0; i < n; i += 1) { store8(b + i, _iw_byte(i)); }
+    return file_write_all(&_iw_name, b, n);
+}
+
+# 1 when the slot's text is the scratch file's `n` bytes.
+fn _iw_holds(n): i64 {
+    if (load64(&_iw_slot + 16) != n) { return 0; }
+    var p = load64(&_iw_slot);
+    for (var i = 0; i < n; i += 1) { if (load8(p + i) != _iw_byte(i)) { return 0; } }
+    return 1;
+}
+
+# The bytes that are not 0 among the `n` at `p`.
+fn _iw_left(p, n): i64 {
+    var c = 0;
+    for (var i = 0; i < n; i += 1) { if (load8(p + i) != 0) { c += 1; } }
+    return c;
+}
+
+fn _iw_block_left(): i64 { return _iw_left(load64(&_iw_slot), load64(&_iw_slot + 8)); }
+
+fn _iw_read(max): i64 { return _io_keep_file(&_iw_name, &_iw_slot, max); }
+
+# The scratch file made `n` bytes long, then read anew: 1 when the slot holds all of it.
+fn _iw_whole(n): i64 {
+    _io_keep_drop(&_iw_slot);
+    if (_iw_make(n) != n) { return 0 - 1; }
+    if (_iw_read(IW_MAX) != n) { return 0 - 2; }
+    return _iw_holds(n);
+}
+
+fn _iw_reader_rows(): i64 {
+    test_group("K: the reader, over a scratch file");
+    var nm = test_scratch("cyr_identity_whole");
+    memcpy(&_iw_name, nm, strlen(nm) + 1);
+    xunlink(&_iw_name);
+    assert_eq(_iw_read(IW_MAX), 0 - 2, "K a file that is not there is -2");
+    assert_eq(_iw_whole(100), 1, "K 100 bytes are read whole");
+    assert_eq(load64(&_iw_slot + 8), IW_BLOCK, "K ...into a block of 131,072");
+    assert_eq(_iw_whole(IW_BLOCK - 1), 1, "K 131,071 bytes are read whole");
+    assert_eq(_iw_whole(IW_BLOCK), 1, "K 131,072 bytes are read whole");
+    assert_eq(_iw_whole(IW_BLOCK + 2), 1, "K 131,074 bytes are read whole");
+    assert_eq(_iw_whole(IW_MAX), 1, "K a file as long as the ceiling is read whole");
+    assert_eq(_iw_make(IW_MAX + 1), IW_MAX + 1, "K a file one byte longer (the premise)");
+    assert_eq(_iw_read(IW_MAX), IW_MAX, "K text that is there is not read again");
+    _io_keep_drop(&_iw_slot);
+    assert_eq(_iw_read(IW_MAX), 0 - 27, "K a file one byte past the ceiling is -27");
+    assert_eq(_io_kept_len(&_iw_slot), 0, "K ...with no text");
+    assert_eq(_iw_block_left(), 0, "K ...and no byte of it left in the block");
+    assert_eq(_iw_whole(100), 1, "K a file cut back to 100 bytes is read whole");
+    assert_eq(_iw_make(0), 0, "K an empty file (the premise)");
+    _io_keep_drop(&_iw_slot);
+    assert_eq(_iw_read(IW_MAX), 0, "K an empty file is 0");
+    var small: i64[4];
+    memset(&small, 0, 32);
+    _iw_make(100);
+    assert_eq(_io_keep_file(&_iw_name, &small, 100), 100, "K 100 bytes under a ceiling of 100");
+    _io_keep_drop(&small);
+    assert_eq(_io_keep_file(&_iw_name, &small, 99), 0 - 27, "K ...and under one of 99: -27");
+    memset(&small, 0, 32);
+    assert_eq(_io_keep_file(&_iw_name, &small, 99), 0 - 27, "K ...whose first block is 100 bytes: -27");
+
+    memset(&_iw_slot, 0, 24);                          # no block: as in a program's first lookup
+    var most = ALLOC_MAX;
+    ALLOC_MAX = 0;
+    var none = _iw_read(IW_MAX);
+    ALLOC_MAX = most;
+    assert_eq(none, 0 - 12, "K a refused block is -12");
+    _iw_make(IW_BLOCK + 2);
+    ALLOC_MAX = IW_BLOCK;                              # the first block and no larger one
+    var stuck = _iw_read(IW_MAX);
+    ALLOC_MAX = most;
+    assert_eq(stuck, 0 - 12, "K a refused larger block is -12");
+    assert_eq(_io_kept_len(&_iw_slot), 0, "K ...with no text of what was read");
+    assert_eq(_iw_block_left(), 0, "K ...nor a byte of it in the first block");
+    assert_eq(_iw_read(IW_MAX), IW_BLOCK + 2, "K with memory again the file is read");
+    assert_eq(_iw_holds(IW_BLOCK + 2), 1, "K ...whole");
+
+    assert_eq(PWD_BUF_MAX, 16777216, "K /etc/passwd's ceiling is 16 MiB");
+    assert_eq(GRP_BUF_MAX, 16777216, "K /etc/group's too");
+    assert_eq(SHADOW_BUF_MAX, 16777216, "K /etc/shadow's too");
+    return 0;
+}
+
+# The three modules' own drops, over text this test puts in their slots.
+fn _iw_module_drop(slot, which): i64 {
+    var t = "kim:$6$salt$hash:19800:0:99999:7:::\n";
+    var n = strlen(t);
+    var block = _io_keep(4096);
+    memcpy(block, t, n);
+    store64(slot, block);
+    store64(slot + 8, 4096);
+    store64(slot + 16, n);
+    if (which == 0) { pwd_invalidate_cache(); }
+    if (which == 1) { grp_invalidate_cache(); }
+    if (which == 2) { shadow_invalidate_cache(); }
+    if (load64(slot + 16) != 0) { return 0 - 1; }
+    return _iw_left(block, 4096);
+}
+
+fn _iw_drop_rows(): i64 {
+    test_group("D: dropped text leaves no byte behind");
+    assert_eq(_iw_whole(IW_BLOCK + 2), 1, "D 131,074 bytes are there (the premise)");
+    _io_keep_drop(&_iw_slot);
+    assert_eq(_io_kept_len(&_iw_slot), 0, "D dropped: no text");
+    assert_eq(_iw_block_left(), 0, "D ...and every byte of the block is 0");
+    assert_eq(_iw_module_drop(&_shadow_slot, 2), 0, "D shadow_invalidate_cache leaves no byte of a hash");
+    assert_eq(_iw_module_drop(&_pwd_slot, 0), 0, "D pwd_invalidate_cache: the same");
+    assert_eq(_iw_module_drop(&_grp_slot, 1), 0, "D grp_invalidate_cache: the same");
+    var heap = 0;                                      # 1 where the blocks are the global heap's
+    #ifdef CYRIUS_TARGET_CX
+    heap = 1;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    heap = 1;
+    #endif
+    if (heap == 1) {
+        memset(&_iw_slot, 0, 24);
+        _iw_make(100);
+        _iw_read(IW_MAX);
+        var first = load64(&_iw_slot);
+        assert_eq(_iw_whole(IW_BLOCK + 2), 1, "D a file that outgrows the block (the premise)");
+        assert_neq(load64(&_iw_slot), first, "D ...has another");
+        assert_eq(_iw_left(first, IW_BLOCK), 0, "D ...and the outgrown one, still on the heap, is all 0");
+        alloc_reset();
+        var own = alloc(1048576);                      # the program's now, where the block was
+        memset(own, 90, 1048576);
+        _io_keep_drop(&_iw_slot);
+        var same = 0;
+        for (var i = 0; i < 1048576; i += 1) { if (load8(own + i) == 90) { same += 1; } }
+        assert_eq(same, 1048576, "D after alloc_reset() a drop changes none of the program's bytes");
+    }
+    xunlink(&_iw_name);
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_CX
+# Write the C string `s` to `path`. 0 on a full write, else -1.
+fn _iw_put(path, s): i64 {
+    var fd = sys_open(path, O_WRONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var w = sys_write(fd, s, strlen(s));
+    sys_close(fd);
+    if (w != strlen(s)) { return 0 - 1; }
+    return 0;
+}
+
+# "0 <id> 1" into `buf`: id 0 of the new namespace is `id` outside it.
+fn _iw_map(path, id): i64 {
+    var b[40];
+    memcpy(&b, "0 ", 2);
+    var n = 2 + fmt_int_buf(id, &b + 2);
+    memcpy(&b + n, " 1", 3);
+    return _iw_put(path, &b);
+}
+
+# A user and mount namespace of this process's own, with the right to mount: 0, else -1.
+fn _iw_namespace(): i64 {
+    var uid = sys_getuid();
+    var gid = sys_getgid();
+    if (sys_unshare(0x10000000 | 0x20000) != 0) { return 0 - 1; }          # CLONE_NEWUSER | CLONE_NEWNS
+    if (_iw_put("/proc/self/setgroups", "deny") != 0) { return 0 - 1; }
+    if (_iw_map("/proc/self/uid_map", uid) != 0) { return 0 - 1; }
+    if (_iw_map("/proc/self/gid_map", gid) != 0) { return 0 - 1; }
+    return 0;
+}
+
+# A table of `n` bytes at `path`: `first`, a comment as long as it takes, then `last` with no newline after it.
+fn _iw_table(path, first, last, n): i64 {
+    var b = alloc(n);
+    if (b == 0) { return 0 - 12; }
+    memset(b, 120, n);
+    memcpy(b, first, strlen(first));
+    store8(b + strlen(first), 35);
+    store8(b + n - strlen(last) - 1, 10);
+    memcpy(b + n - strlen(last), last, strlen(last));
+    return file_write_all(path, b, n);
+}
+
+# `first` and then zeros up to `n` bytes (a hole: it takes no space on the disk).
+fn _iw_huge(path, first, n): i64 {
+    if (file_write_all(path, first, strlen(first)) < 0) { return 0 - 1; }
+    var fd = sys_open(path, O_WRONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var r = sys_ftruncate(fd, n);
+    sys_close(fd);
+    return r;
+}
+
+fn _iw_bind(from, onto): i64 { return sys_mount(from, onto, 0, 4096, 0); }   # MS_BIND
+
+var _iw_pw = "root:x:0:0:root:/root:/bin/sh\n";
+var _iw_gr = "root:x:0:\n";
+var _iw_sh = "root:!:1::::::\n";
+
+# The child: its answers go to `out`, one i64 each; the first is 1 when the namespace took the mounts.
+fn _iw_child(out, f): i64 {
+    var g: i64[8];
+    var rec[64];
+    var sb[256];
+    if (_iw_namespace() != 0) { return 0; }
+    if (_iw_table(f, _iw_gr, "sudo:x:27:alice", IW_BLOCK + 2) < 0) { return 0; }
+    if (_iw_bind(f, "/etc/group") != 0) { return 0; }
+    if (_iw_bind(f, "/etc/passwd") != 0) { return 0; }
+    if (_iw_bind(f, "/etc/shadow") != 0) { return 0; }                     # a host without the file: not run
+    store64(out, 1);
+    g[1] = 0 - 1;
+    store64(out + 8, grp_getgrouplist("alice", 1000, &g, 8));
+    store64(out + 16, g[1]);
+    store64(out + 24, grp_getgrouplist("ali", 1000, &g, 8));
+    store64(out + 32, grp_getgrnam("sudo", &rec, &sb, 256));
+
+    # one file behind the three names: its text is changed in place
+    _iw_table(f, _iw_pw, "zoe:x:1007:1007:Zoe:/home/zoe:/bin/sh", IW_BLOCK + 20);
+    store64(out + 40, pwd_getpwnam("zoe", &rec, &sb, 256));
+    store64(out + 48, pwd_getpwuid(1007, &rec, &sb, 256));
+    _iw_table(f, _iw_sh, "zoe:$6$salt$hash:19800:0:99999:7:::", IW_BLOCK + 20);
+    store64(out + 56, shadow_getspnam("zoe", &rec, &sb, 256));
+    store64(out + 64, shadow_last_change(&rec));
+
+    _iw_huge(f, _iw_gr, 16777216);
+    grp_invalidate_cache();
+    store64(out + 72, grp_getgrgid(0, &rec, &sb, 256));
+    _iw_huge(f, _iw_gr, 16777217);
+    grp_invalidate_cache();
+    store64(out + 80, grp_getgrgid(0, &rec, &sb, 256));
+    store64(out + 88, grp_getgrnam("root", &rec, &sb, 256));
+    store64(out + 96, grp_getgrouplist("root", 0, &g, 8));
+    _iw_huge(f, _iw_pw, 16777217);
+    pwd_invalidate_cache();
+    store64(out + 104, pwd_getpwuid(0, &rec, &sb, 256));
+    store64(out + 112, pwd_getpwnam("root", &rec, &sb, 256));
+    _iw_huge(f, _iw_sh, 16777217);
+    shadow_invalidate_cache();
+    store64(out + 120, shadow_getspnam("root", &rec, &sb, 256));
+    return 0;
+}
+
+fn _iw_mounted_rows(): i64 {
+    test_group("N: the lookups over long files, mounted on /etc/passwd, /etc/group and /etc/shadow");
+    var f = test_scratch("cyr_identity_mounted");
+    var out = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
+    assert_gt(out, 0, "N a page both processes see (the premise)");
+    if (out <= 0) { return 0; }
+    var pid = sys_fork();
+    if (pid == 0) {
+        _iw_child(out, f);
+        sys_exit(0);
+    }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    xunlink(f);
+    if (load64(out) != 1) {
+        println("  not run: this host gives a user namespace no right to mount, or has no /etc/shadow: the N rows");
+        return 0;
+    }
+    assert_eq(load32(&st), 0, "N the child ran to its end");
+    assert_eq(load64(out + 8), 2, "N a group file of 131,074 bytes: its last member has the group");
+    assert_eq(load64(out + 16), 27, "N ...of gid 27");
+    assert_eq(load64(out + 24), 1, "N ...and the first letters of that name have none");
+    assert_eq(load64(out + 32), 1, "N ...whose last group is found by name");
+    assert_eq(load64(out + 40), 1, "N a passwd file of 131,092 bytes: its last user is found by name");
+    assert_eq(load64(out + 48), 1, "N ...and by uid");
+    assert_eq(load64(out + 56), 1, "N a shadow file of 131,092 bytes: its last user is found");
+    assert_eq(load64(out + 64), 19800, "N ...with the day of the last change");
+    assert_eq(load64(out + 72), 1, "N a group file of 16 MiB is read");
+    assert_eq(load64(out + 80), 0 - 1, "N one byte more: grp_getgrgid answers -1, for a group on its first line too");
+    assert_eq(load64(out + 88), 0 - 1, "N ...grp_getgrnam -1");
+    assert_eq(load64(out + 96), 0 - 1, "N ...grp_getgrouplist -1");
+    assert_eq(load64(out + 104), 0 - 1, "N a passwd file one byte past 16 MiB: pwd_getpwuid -1");
+    assert_eq(load64(out + 112), 0 - 1, "N ...pwd_getpwnam -1");
+    assert_eq(load64(out + 120), 0 - 1, "N a shadow file one byte past 16 MiB: shadow_getspnam -1");
+    return 0;
+}
+#endif
+#endif
+
+alloc_init();
+_iw_reader_rows();
+_iw_drop_rows();
+#ifdef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_CX
+_iw_mounted_rows();
+#endif
+#endif
+var r = assert_summary();
+sys_exit(r);
