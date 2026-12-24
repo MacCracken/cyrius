@@ -1600,6 +1600,9 @@ fn _covx_host(): i64 {
     #ifdef CYRIUS_ARCH_AARCH64
     h = "aarch64 Linux";
     #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    h = "riscv64 Linux";
+    #endif
     #ifdef CYRIUS_TARGET_MACOS
     h = "x86_64 macOS";
     #ifdef CYRIUS_ARCH_AARCH64

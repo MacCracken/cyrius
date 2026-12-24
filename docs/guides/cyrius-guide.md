@@ -7292,6 +7292,9 @@ escapes, `'…'` verbatim, `true`/`false`, arrays (multi-line, with comments); a
 a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` is not `stdlib`,
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
+`target` is an architecture — `x86_64` (or `x86`), `aarch64` (or `arm64`), `riscv64` (6.8.2) — or a system —
+`linux`, `windows`, `agnos`, `bare-metal` — and the dep resolves only for a build of it: the selector's
+(`--riscv64`), else the host's own. Through 6.8.1 a riscv64 build took the `x86_64` deps.
 `[deps] stdlib` is a leaf name or an array of leaf names; any other value (`5`, `[5]`, `true`, an
 inline table) is refused by name by `cyrius deps`, its dry run, the auto resolve of `build` / `test`
 and `cyrius lib sync`, before anything is written — no named dependency is vendored (6.7.20;
@@ -7386,7 +7389,7 @@ source line in the compiled unit) and one that is no name (`AA;`, `9X`, `-D AA,B
 name. Through 6.7.21 `-D` checked nothing and no source checked the name. `-D NAME=VALUE` (and
 `-DNAME=VALUE`) is a **warning**: it defines a name spelled `NAME=VALUE`, not `NAME`, as it always
 has, and the warning gives the spelling that sets a value. `[build] target` is **held**
-(pass `--target` / `--aarch64` / `--win` / `--agnos`), `[build] features` is **dropped** (features
+(pass `--target` / `--aarch64` / `--riscv64` / `--win` / `--agnos`), `[build] features` is **dropped** (features
 are `[features]` + `--features`), and a key the vocabulary does not know — a typo — is warned
 by name instead of being silently inert; a declared synonym (`src`) is not unknown.
 `[build] strict = true` (a bool), like `cyrius build --strict`, hands cycc `--strict`: one public
@@ -7437,7 +7440,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
-| `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --win / --agnos on the command line |
+| `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line |
 | `[build]` | `features` | dropped | — | — | — | features are [features] + --features |
 | `[coverage]` | `programs` | read | — | — | `--programs` | cyrius coverage: RUN programs in the corpus (globs) |
 | `[coverage]` | `exec` | read | — | — | `--exec` | cyrius coverage --exec: RUN programs built instrumented and run; the fns they enter are counted (globs) |
@@ -7723,6 +7726,7 @@ cyrius test --timeout 60 --no-deps       # 6.7.6: a deadline per test; no [deps]
 cyrius test a.tcyr b.tcyr -D FEATURE     # 1..N files; -D/-DNAME reaches test/run/bench/fuzz/check too (v6.6.5)
 cyrius test tests/tcyr/crossos           # a directory: every .tcyr under it, recursive (6.7.6)
 cyrius run src/main.cyr host 443         # compile + run; everything AFTER the source is the program's argv (v6.6.5)
+cyrius run --riscv64 src/main.cyr        # for riscv64 (6.8.2) or --aarch64, under /usr/bin/qemu-<arch> (or qemu-<arch>-static); test, bench, fuzz, smoke, doctest too
 cyrius run prog.cyx                      # run cx bytecode via cxvm — arguments are REFUSED (cx has no guest argv yet)
 cyrius lint|fmt|doc a.cyr b.cyr          # 1..N files, every one processed (v6.6.5)
 cyrius bench [path|dir]                  # discover + run *.bcyr (recursive; v6.5.7)
@@ -7748,10 +7752,12 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > aarch64 or macOS it compiles into a host-native binary carrying the x86 backend, and the
 > self-host verdict is then about a compiler nobody ships (measured at 6.6.6: `FAIL: cycc!=cycc`
 > on pi for a compiler that self-hosts, `Killed: 9` on ecb). `_self_host_src()` (`cbt/build.cyr`)
-> owns the host → fork mapping — `main.cyr` / `main_aarch64_native.cyr` /
+> owns the host → fork mapping — `main.cyr` / `main_aarch64_native.cyr` / `main_riscv64.cyr` (6.8.2) /
 > `main_aarch64_macho.cyr` / `main_x86_macho.cyr` / `main_win.cyr` — and a missing fork is
-> refused by name rather than substituted. Pinned by
-> `tests/gates/toolchain/self_host_src_per_target.sh`. See CHANGELOG [6.6.6].
+> refused by name rather than substituted. `soak` RUNS the compiler it builds, so a selector of another
+> architecture (`cyrius soak --aarch64` on x86_64) is refused by name before anything compiles (6.8.2; it
+> failed every iteration, naming the self-host). Pinned by
+> `tests/gates/toolchain/self_host_src_per_target.sh`. See CHANGELOG [6.6.6] [6.8.2].
 >
 > ⚠ **`capacity` with no argument asks the same question** (v6.6.6). It used to default to
 > the bare literal `src/main.cyr`, so inside a cyrius checkout on ARM or macOS it metered a
@@ -12075,7 +12081,8 @@ The output is a valid PE32+ executable that runs on Windows x86_64; `--win` impl
 x86_64 instruction set. A CLI whose compiler has no PE emitter **refuses** `--win` by name, rc 1,
 before anything compiles or is written: the aarch64 Linux CLI (6.7.13; through 6.7.12 it wrote an
 aarch64 ELF named `.exe` and said OK at rc 0) and both macOS CLIs (6.7.14; through 6.7.13 they
-wrote a Mach-O named `.exe` at rc 0 — neither Mach-O compiler read `CYRIUS_TARGET_WIN` then):
+wrote a Mach-O named `.exe` at rc 0 — neither Mach-O compiler read `CYRIUS_TARGET_WIN` then), and the
+riscv64 Linux CLI (6.8.2):
 
 ```
 error: --win is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build PE images on x86_64 Linux or Windows)
@@ -12083,7 +12090,7 @@ error: --win is not available from the macOS CLI: cycc emits Mach-O only (build 
 ```
 
 ONE target selector per run: `--win`, `--agnos` (the agnos ring-3
-userspace target), `--aarch64` (ARM64 cross-compile) and `--target=<v>` (`js`, `cx`, a bare-metal
+userspace target), `--aarch64` (ARM64 cross-compile), `--riscv64` (riscv64 Linux, 6.8.2) and `--target=<v>` (`js`, `cx`, a bare-metal
 triple) each select a different emit target, and since 6.7.12 two of them are refused by name
 before anything resolves or compiles — `error: --win and --aarch64 select two emit targets; pass
 one`, rc 1, no output — on every verb that takes the target block (`build`, `run`, `test`, …). The
@@ -13155,10 +13162,16 @@ honours `CYRIUS_KERNEL` (6.7.13): `--aarch64` is a no-op there, and the bare-met
 aarch64 kernel image. Through 6.7.12 both looked for `cycc_aarch64` — the x86_64-hosted cross
 compiler, which no aarch64 host can run — and failed with `compiler not found`.
 
+The riscv64 Linux CLI refuses `--agnos`, `--win`, `--aarch64` and both bare-metal targets the same way (6.8.2):
+its compiler emits riscv64 only, and `--riscv64` is a no-op there. `--riscv64` runs `cycc_riscv64`, a program for
+x86_64 Linux, so the Windows, macOS and aarch64 Linux CLIs refuse it.
+
 ```
 error: --agnos is not available from the Windows CLI: cycc.exe emits PE only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the macOS CLI: cycc emits Mach-O only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build agnos / x86_64 bare-metal images on x86_64 Linux)
+error: --aarch64 is not available from the riscv64 Linux CLI: its cycc emits riscv64 only (build aarch64 programs on x86_64 or aarch64 Linux)
+error: --riscv64 is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 programs on x86_64 Linux)
 ```
 
 ⚠ Before 6.7.11 they accepted the flag, built the host format, printed `OK` and exited 0
@@ -13699,8 +13712,9 @@ is a *secondary* reference and where it disagrees with the kernel, the doc is th
 ## Targeting riscv64 Linux (6.8.1, from the source tree)
 
 `src/main_riscv64.cyr` is a compiler for riscv64 Linux. It reproduces itself on real hardware, and it is **not part of
-a release yet**: no archive or install holds `cycc_riscv64`, and `cyrius build` refuses `--riscv64` as an unknown
-option. Both come in 6.8.2. Until then it is built and called by hand, from the root of a cyrius checkout:
+a release yet**: no archive or install holds `cycc_riscv64`. `cyrius build --riscv64` (6.8.2) runs the one beside the
+CLI's own `cycc`, or in the current directory's `build/`; a riscv64 machine's own CLI needs no option. By hand, from the
+root of a cyrius checkout:
 
 ```sh
 cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64

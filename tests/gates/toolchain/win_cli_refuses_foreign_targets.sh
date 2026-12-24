@@ -89,6 +89,15 @@
 #      lib/dx.cyr, `--aarch64` -> lib/da.cyr; A11 the aarch64 Linux CLI plain -> lib/da.cyr only, A12
 #      `--aarch64` -> lib/da.cyr only. pi runs the same manifest with the native CLI (the CHANGELOG)
 #      and tests/tcyr/crossos/cli_dep_target_arch.tcyr answers the arch axis on every host.
+#   6.8.2: THE RISCV64 LINUX CLI, and `--riscv64` everywhere else. Its cycc writes riscv64 only and has no kernel image,
+#      and the CLI let every other target through to it; every build said `[x86_64]`; a `target = "x86_64"` dep was taken.
+#      S7 only the riscv64 Linux CLI carries its refusal's text. R (qemu-riscv64, SKIP by name without it) the riscv64
+#      Linux CLI: R1 - R4 `--agnos`, both bare-metal targets and `--win`, rc 1, the exact error, no output, nothing
+#      compiled; R5 `--aarch64` the same; R6 `--aarch64 --target=js` keeps the two-targets line (the rv leg's J2 row reads
+#      it); with a `cycc` beside the CLI that runs the native compiler under qemu: R7 a plain build says `[riscv64]` and
+#      exits 7, R8 `--riscv64` is a no-op, R9 `run --riscv64` execs the program itself; R10 / R11 deps, plain and
+#      `--riscv64`: the riscv64 dep only. `--riscv64` is refused by name on the hosts whose release has no compiler for it:
+#      A13 the aarch64 Linux CLI, W13 the Windows one; both Mach-O ones in tests/tcyr/crossos/cli_host_riscv64_refusal.tcyr.
 #
 # MUTATION PROOF (scratch copies of the tree with cbt/ mutated, run through THIS gate; GREEN on the
 # real tree):
@@ -112,6 +121,13 @@
 #   6.7.14: M16 `_cli_host_refuses_win` without its CYRIUS_TARGET_MACOS arm           RED: S6, S6m
 #           M17 `_dep_target_matches` reading `_arch` again (6.7.13's arch axis)      RED: A11
 #           M18 `_dep_arch_is_a64` answering 1 on every host                          RED: L4
+#   6.8.2 (`_dep_arch_is_a64` is `_build_arch` now), re-run by programs/dev/mutate.cyr:
+# mutant: rv_text cbt/cli_args.cyr _cli_host_emits_only_riscv64 "    return \"the riscv64 Linux CLI: its cycc emits riscv64 only\";" => "    return 0;" -> "R1 "
+# mutant: rv_a64_let_through cbt/cli_args.cyr _cli_apply_target "    if (_cli_host_refuses_aarch64() != 0) { return 1; }\n" => "" -> "R5 "
+# mutant: rv_a64_first cbt/cli_args.cyr _cli_foreign_target "    if (_cli_has(\"--agnos\") == 1) {" => "    if (_cli_host_refuses_aarch64() != 0) { return 1; }\n    if (_cli_has(\"--agnos\") == 1) {" -> "R6 "
+# mutant: rv_host_is_x86 cbt/core.cyr _host_arch "    return ARCH_RISCV64;" => "    return ARCH_X86;" -> "R7 "
+# mutant: rv_native_cc cbt/core.cyr find_tools "    if (_cc != 0) { _cc_rv = _cc; }" => "" -> "R8 "
+# mutant: rv_not_refused cbt/cli_args.cyr _cli_foreign_target "        if (_cli_host_refuses_riscv64() == 1) { return 1; }\n" => "" -> "A13 "
 set -u
 G=win_cli_refuses_foreign_targets
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -197,6 +213,11 @@ CC_USE="$T/cc_x"; build "$T/a64/cyrius" X=1 < cbt/cyrius.cyr; chmod +x "$T/a64/c
 A64WHY="the aarch64 Linux CLI: its cycc emits aarch64 only"
 A64TAIL="(build agnos / x86_64 bare-metal images on x86_64 Linux)"
 A64WINTAIL="(build PE images on x86_64 Linux or Windows)"
+mkdir -p "$T/rv"
+CC_USE="$CC"; build "$T/cc_rv" X=1 < src/main_riscv64.cyr; chmod +x "$T/cc_rv"
+CC_USE="$T/cc_rv"; build "$T/rv/cyrius" X=1 < cbt/cyrius.cyr; chmod +x "$T/rv/cyrius"
+RVWHY="the riscv64 Linux CLI: its cycc emits riscv64 only"
+RVTAIL="(build riscv64 programs on x86_64 Linux)"
 
 echo "== S: each host's CLI carries its own refusal =="
 check "S1 the PE CLI names the Windows refusal" "yes yes no" \
@@ -224,6 +245,8 @@ check "S6 the aarch64 Linux and both Mach-O CLIs carry the --win refusal; the x8
 WINPFX="error: --win is not available from "
 check "S6m each Mach-O CLI carries the macOS --win refusal (prefix, macOS text, tail; no aarch64 text)" "yes yes yes no yes yes yes no" \
     "$(has "$T/cyrius_macho_x86" "$WINPFX") $(has "$T/cyrius_macho_x86" "$MACWHY") $(has "$T/cyrius_macho_x86" "$A64WINTAIL") $(has "$T/cyrius_macho_x86" "$A64WHY") $(has "$T/cyrius_macho_arm" "$WINPFX") $(has "$T/cyrius_macho_arm" "$MACWHY") $(has "$T/cyrius_macho_arm" "$A64WINTAIL") $(has "$T/cyrius_macho_arm" "$A64WHY")"
+check "S7 only the riscv64 Linux CLI carries the riscv64 refusal" "yes no no no no no" \
+    "$(has "$T/rv/cyrius" "$RVWHY") $(has "$T/lin/cyrius" "$RVWHY") $(has "$T/a64/cyrius" "$RVWHY") $(has "$T/cyrius.exe" "$RVWHY") $(has "$T/cyrius_macho_x86" "$RVWHY") $(has "$T/cyrius_macho_arm" "$RVWHY")"
 
 printf 'fn main(): i64 { return 7; }\nvar r = main();\nsyscall(60, r);\n' > "$T/proj/hello.cyr"
 
@@ -312,6 +335,60 @@ else
         "$(deps_run "$T/adeps" qemu-aarch64 "$T/a64/cyrius" deps)"
     check "A12 deps --aarch64: the aarch64 dep only" "0 da.cyr" \
         "$(deps_run "$T/adeps" qemu-aarch64 "$T/a64/cyrius" deps --aarch64)"
+    # 6.8.2 — the aarch64 Linux release has no riscv64 compiler
+    rc=$(arun build --riscv64 hello.cyr rv.out)
+    check "A13 build --riscv64: rc 1, the named error, no output, nothing compiled" "1 1 none 0" \
+        "$rc $(grep -cxF "error: --riscv64 is not available from $A64WHY $RVTAIL" "$T/a.out" || :) $(magic "$T/aproj/rv.out") $(grep -c '^compile' "$T/a.out")"
+fi
+
+echo "== R: the riscv64 Linux CLI, under qemu-riscv64 =="
+if ! command -v qemu-riscv64 > /dev/null 2>&1; then
+    echo "  SKIP (named): the R rows — qemu-riscv64 is not installed; the rv leg runs the CLI on the board"
+    skips=$((skips + 1))
+else
+    mkdir -p "$T/rproj" "$T/rhome"
+    cp "$T/proj/hello.cyr" "$T/rproj/hello.cyr"
+    rrun() {   # rrun VERB ARGS... -> rc; stdout+stderr in $T/r.out
+        _rc=0
+        (cd "$T/rproj" && HOME="$T/rhome" CYRIUS_HOME="$T/rhome/.cyrius" timeout 120 qemu-riscv64 "$T/rv/cyrius" "$@") \
+            > "$T/r.out" 2>&1 || _rc=$?
+        echo "$_rc"
+    }
+    rrefused() {   # ROW FLAG TAIL: `build FLAG`, refused with nothing compiled or written
+        rc=$(rrun build "$2" hello.cyr no.out)
+        check "$1 build $2: rc 1, the named error, no output, nothing compiled" "1 1 none 0" \
+            "$rc $(grep -cxF "error: $2 is not available from $RVWHY $3" "$T/r.out" || :) $(magic "$T/rproj/no.out") $(grep -c '^compile' "$T/r.out")"
+    }
+    # the CLI's cycc: the native compiler, run under qemu by a wrapper; no cycc_riscv64 or cycc_aarch64 is anywhere
+    CC_USE="$T/cc_rv"; build "$T/rv/cycc_native" X=1 < src/main_riscv64.cyr; chmod +x "$T/rv/cycc_native"
+    printf '#!/bin/sh\nexec qemu-riscv64 "%s/rv/cycc_native" "$@"\n' "$T" > "$T/rv/cycc"; chmod +x "$T/rv/cycc"
+    rrefused R1 --agnos "$A64TAIL"
+    rrefused R2 --target=x86_64-bare-metal-elf "$A64TAIL"
+    rrefused R3 --target=aarch64-bare-metal-elf "(build aarch64 bare-metal images on x86_64 or aarch64 Linux)"
+    rrefused R4 --win "$A64WINTAIL"
+    rrefused R5 --aarch64 "(build aarch64 programs on x86_64 or aarch64 Linux)"
+    rc=$(rrun build --aarch64 --target=js hello.cyr no.js)
+    check "R6 --aarch64 --target=js: the two-targets line" "1 1 none" \
+        "$rc $(grep -cxF 'error: --aarch64 and --target=js select two emit targets; pass one' "$T/r.out" || :) $(magic "$T/rproj/no.js")"
+    rc=$(rrun build hello.cyr plain.out)
+    prc=0; timeout 60 qemu-riscv64 "$T/rproj/plain.out" > /dev/null 2>&1 || prc=$?
+    check "R7 a plain build says [riscv64], is a riscv64 ELF and exits 7" "0 1 f300 7" \
+        "$rc $(grep -c '^compile hello.cyr -> plain.out \[riscv64\] OK' "$T/r.out") $(od -An -tx1 -j18 -N2 "$T/rproj/plain.out" 2> /dev/null | tr -d ' \n') $prc"
+    rc=$(rrun build --riscv64 hello.cyr rv.out)
+    same=differs; cmp -s "$T/rproj/rv.out" "$T/rproj/plain.out" && same=same
+    check "R8 build --riscv64 runs the host's cycc: rc 0, the plain build's image" "0 same" "$rc $same"
+    (cd "$T/rproj" && HOME="$T/rhome" CYRIUS_HOME="$T/rhome/.cyrius" timeout 120 qemu-riscv64 -strace "$T/rv/cyrius" run --riscv64 hello.cyr) \
+        > "$T/r.out" 2>&1 || :
+    check "R9 run --riscv64 execs the program directly (no qemu-riscv64 exec)" "0 1" \
+        "$(grep -ac 'execve("/usr/bin/qemu-riscv64' "$T/r.out" || :) $(grep -ac 'execve("[^"]*/cyrius-[0-9]*/run"' "$T/r.out" || :)"
+    mkdeps "$T/rdeps"
+    mkdir -p "$T/rdeps/dr/dist"
+    printf 'fn dr_f(): i64 { return 3; }\n' > "$T/rdeps/dr/dist/dr.cyr"
+    printf '\n[deps.dr]\npath = "../dr"\ntarget = "riscv64"\nmodules = ["dist/dr.cyr"]\n' >> "$T/rdeps/proj/cyrius.cyml"
+    check "R10 deps, the two-dep manifest and a riscv64 dep: a plain run takes the riscv64 one only" "0 dr.cyr" \
+        "$(deps_run "$T/rdeps" qemu-riscv64 "$T/rv/cyrius" deps)"
+    check "R11 deps --riscv64: the same" "0 dr.cyr" \
+        "$(deps_run "$T/rdeps" qemu-riscv64 "$T/rv/cyrius" deps --riscv64)"
 fi
 
 echo "== W: the Windows CLI, under wine =="
@@ -377,12 +454,16 @@ else
     kept=changed
     [ "$(cat "$T/w/proj/keep.exe" 2> /dev/null)" = old ] && kept=untouched
     check "W12 build --pie over an existing output: rc 1, the file untouched" "1 untouched" "$rc $kept"
+    # 6.8.2 — the Windows release has no riscv64 compiler
+    rc=$(wrun build --riscv64 hello.cyr rv.out)
+    check "W13 build --riscv64: rc 1, the named error, no output" "1 1 none" \
+        "$rc $(grep -cxF "error: --riscv64 is not available from $WINWHY $RVTAIL" "$T/w.err" || :) $(magic "$T/w/proj/rv.out")"
     _wine_down "$WP"
 fi
 
 echo ""
 if [ "$fails" -gt 0 ]; then
-    for f in l.out a.out w.out w.err; do [ -s "$T/$f" ] && { echo "  ($f, first lines)"; sed -n '1,6p' "$T/$f" | sed 's/^/    /'; }; done
+    for f in l.out a.out r.out w.out w.err; do [ -s "$T/$f" ] && { echo "  ($f, first lines)"; sed -n '1,6p' "$T/$f" | sed 's/^/    /'; }; done
     echo "FAIL: $G — $fails of $checks checks failed"
     exit 1
 fi

@@ -856,6 +856,10 @@ REL_EXEMPT_cybs='every target: the x86_64 assembly the 29 KB seed assembles (boo
 REL_EXEMPT_windows_cyrius_lsp='Windows: cycc_win refuses it (a reachable undefined fn: sys_readlink has no PE wrapper), and it forks its compiler child through pipes, which decline on PE'
 TOOL_EXEMPT_macos_x86_64_cycc_aarch64='Intel macOS: no aarch64 cross-compiler ships (the arm64 tarball copies its native cycc to cycc_aarch64) — a packaging scope line'
 TOOL_EXEMPT_windows_cycc_aarch64='Windows: the tarball ships no aarch64 cross-compiler — a packaging scope line'
+# 6.8.2: cycc_riscv64 is a program for x86_64 Linux; these CLIs refuse --riscv64 by name (_cli_host_refuses_riscv64)
+TOOL_EXEMPT_macos_arm64_cycc_riscv64='arm64 macOS: its CLI refuses --riscv64'
+TOOL_EXEMPT_macos_x86_64_cycc_riscv64='Intel macOS: its CLI refuses --riscv64'
+TOOL_EXEMPT_windows_cycc_riscv64='Windows: its CLI refuses --riscv64'
 RBINS=$(sed -n '/^\[release\]/,/^\[/p' cyrius.cyml | grep -E '^bins[[:space:]]*=' | grep -oE '"[^"]+"' | tr -d '"' | tr '\n' ' ' || true)
 check "the manifest's [release] bins read here (>= 15 entries)" yes "$([ "$(echo $RBINS | wc -w)" -ge 15 ] && echo yes || echo no)"
 for ex in $(set | sed -n 's/^REL_EXEMPT_\([A-Za-z0-9_]*\)=.*/\1/p'); do

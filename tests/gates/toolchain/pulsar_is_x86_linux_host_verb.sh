@@ -52,6 +52,8 @@
 # Re-run by programs/dev/mutate.cyr (6.7.22): M1, the host check never refuses; M3, it refuses everywhere.
 # mutant: any_host cbt/pulsar.cyr cmd_pulsar "if (_pulsar_host_is_x86_linux() == 0) {" => "if (_pulsar_host_is_x86_linux() == 9) {" -> "axis2: the failure does not say pulsar is an x86-64 Linux-host verb"
 # mutant: no_host cbt/pulsar.cyr _pulsar_host_is_x86_linux "== 1) { return 1; }" => "== 1) { return 0; }" -> "axis3 (positive control): the x86-64 Linux CLI refused its own verb"
+# 6.8.2: the riscv64 CLI is axis 2's second host; it started the rebuild, `_self_host_src()` answering src/main.cyr there.
+# mutant: rv_takes_x86 cbt/build.cyr _self_host_src "return \"src/main_riscv64.cyr\";" => "return \"src/main.cyr\";" -> "axis2: the refusal does not NAME the fork this host's compiler is built from (riscv64"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -123,22 +125,25 @@ if [ ! -s "$D/cli_x86" ]; then
   echo "FAIL pulsar_is_x86_linux_host_verb"; exit 1
 fi
 chmod +x "$D/cli_x86"
-HAVE_A64=0
-if command -v qemu-aarch64 >/dev/null 2>&1; then
-  cat src/main_aarch64.cyr | "$CC" > "$D/cc_a64" 2>"$D/cc_a64.err"
-  if [ -s "$D/cc_a64" ]; then
-    chmod +x "$D/cc_a64"
-    cat cbt/cyrius.cyr | "$D/cc_a64" > "$D/cli_a64" 2>"$D/cli_a64.err" || true
-    if [ -s "$D/cli_a64" ]; then chmod +x "$D/cli_a64"; HAVE_A64=1
-    else echo "FAIL: could not build the aarch64 CLI"; sed 's/^/    /' "$D/cli_a64.err"; fail=1; fi
-  else
-    echo "FAIL: could not build the aarch64-emitting cross compiler"; sed 's/^/    /' "$D/cc_a64.err"; fail=1
+# <arch>:<the fork that writes for it from x86_64>:<the fork its host runs>
+EMU=""
+for h in aarch64:main_aarch64.cyr:main_aarch64_native.cyr riscv64:main_riscv64.cyr:main_riscv64.cyr; do
+  a=${h%%:*}; x=${h#*:}; x=${x%%:*}
+  if ! command -v "qemu-$a" >/dev/null 2>&1; then
+    echo "  SKIP axis 2, $a — qemu-$a not installed. (install qemu-user; axis 2 is what"
+    GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+    echo "       proves the refusal actually fires rather than merely being written down)"
+    continue
   fi
-else
-  echo "  SKIP axis 2 — qemu-aarch64 not installed. (install qemu-user; axis 2 is what"
-  GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
-  echo "       proves the refusal actually fires rather than merely being written down)"
-fi
+  cat "src/$x" | "$CC" > "$D/cc_$a" 2>"$D/cc_$a.err"
+  if [ ! -s "$D/cc_$a" ]; then
+    echo "FAIL: could not build the $a-emitting cross compiler"; sed 's/^/    /' "$D/cc_$a.err"; fail=1; continue
+  fi
+  chmod +x "$D/cc_$a"
+  cat cbt/cyrius.cyr | "$D/cc_$a" > "$D/cli_$a" 2>"$D/cli_$a.err" || true
+  if [ -s "$D/cli_$a" ]; then chmod +x "$D/cli_$a"; EMU="$EMU $h"
+  else echo "FAIL: could not build the $a CLI"; sed 's/^/    /' "$D/cli_$a.err"; fail=1; fi
+done
 
 # A throwaway workspace: pulsar must not be pointed at the real checkout, and a fake one
 # is enough — the decision under test happens before anything is compiled.
@@ -146,33 +151,37 @@ W="$D/w"; mkdir -p "$W/src" "$W/build"
 cp "$CC" "$W/build/cycc"
 printf 'fn main(): i64 { return 0; }\n' > "$W/src/main.cyr"
 printf 'fn main(): i64 { return 0; }\n' > "$W/src/main_aarch64_native.cyr"
+printf 'fn main(): i64 { return 0; }\n' > "$W/src/main_riscv64.cyr"
 echo "0.0.0-probe" > "$W/VERSION"
 
-# ── axis 2 — the aarch64 CLI refuses BY NAME, before printing any progress ───────────
-if [ "$HAVE_A64" -eq 1 ]; then
+# ── axis 2 — every other Linux host's CLI refuses BY NAME, before printing any progress ──
+EMUS=""
+for h in $EMU; do
+  a=${h%%:*}; n=${h##*:}; o="$D/a2_$a.out"
+  EMUS="$EMUS $a"
   rc=0
-  ( cd "$W" || exit 1; ulimit -c 0; CYRIUS_RESOLVED=1 qemu-aarch64 "$D/cli_a64" pulsar >"$D/a2.out" 2>&1 ) || rc=$?
+  ( cd "$W" || exit 1; ulimit -c 0; CYRIUS_RESOLVED=1 "qemu-$a" "$D/cli_$a" pulsar >"$o" 2>&1 ) || rc=$?
   if [ "$rc" -eq 0 ]; then
-    echo "FAIL axis2: the aarch64 CLI exited 0 for a verb it cannot run"
-    sed 's/^/    /' "$D/a2.out"; fail=1
+    echo "FAIL axis2: the $a CLI exited 0 for a verb it cannot run"
+    sed 's/^/    /' "$o"; fail=1
   fi
-  grep -q 'x86-64 Linux-host verb' "$D/a2.out" || {
-    echo "FAIL axis2: the failure does not say pulsar is an x86-64 Linux-host verb"
-    sed 's/^/    /' "$D/a2.out"; fail=1; }
-  grep -q 'src/main_aarch64_native.cyr' "$D/a2.out" || {
-    echo "FAIL axis2: the refusal does not NAME the fork this host's compiler is built from"
-    sed 's/^/    /' "$D/a2.out"; fail=1; }
-  if grep -q 'rebuilding from source' "$D/a2.out"; then
-    echo "FAIL axis2: the progress line was printed before the refusal — it reads as a"
+  grep -q 'x86-64 Linux-host verb' "$o" || {
+    echo "FAIL axis2: the failure does not say pulsar is an x86-64 Linux-host verb ($a)"
+    sed 's/^/    /' "$o"; fail=1; }
+  grep -q "src/$n" "$o" || {
+    echo "FAIL axis2: the refusal does not NAME the fork this host's compiler is built from ($a: src/$n)"
+    sed 's/^/    /' "$o"; fail=1; }
+  if grep -q 'rebuilding from source' "$o"; then
+    echo "FAIL axis2: the progress line was printed before the refusal ($a) — it reads as a"
     echo "            rebuild that then failed, not as a verb that does not apply here"
-    sed 's/^/    /' "$D/a2.out"; fail=1
+    sed 's/^/    /' "$o"; fail=1
   fi
-  if grep -q 'cycc compile failed' "$D/a2.out"; then
-    echo "FAIL axis2: still reports 'cycc compile failed' — a message about the compiler"
+  if grep -q 'cycc compile failed' "$o"; then
+    echo "FAIL axis2: still reports 'cycc compile failed' ($a) — a message about the compiler"
     echo "            for a problem that is about the verb"
-    sed 's/^/    /' "$D/a2.out"; fail=1
+    sed 's/^/    /' "$o"; fail=1
   fi
-fi
+done
 
 # ── axis 3 — POSITIVE CONTROL: the x86-64 Linux CLI gets PAST the check ──────────────
 # It is not expected to finish (the workspace is a stub), only to be allowed to start.
@@ -191,9 +200,5 @@ if [ "$fail" -ne 0 ]; then
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pulsar_is_x86_linux_host_verb — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-if [ "$HAVE_A64" -eq 1 ]; then
-  echo "PASS pulsar_is_x86_linux_host_verb: check is first and derives from _self_host_src(); $nstage x86 build stages; aarch64 CLI refuses by name with no progress line; x86-64 Linux CLI still starts (qemu, not hardware)"
-else
-  echo "PASS pulsar_is_x86_linux_host_verb: check is first and derives from _self_host_src(); $nstage x86 build stages; x86-64 Linux half only (no qemu-aarch64)"
-fi
+echo "PASS pulsar_is_x86_linux_host_verb: check is first and derives from _self_host_src(); $nstage x86 build stages; the $(echo $EMUS | sed 's/ / and /g') CLIs refuse by name with no progress line; x86-64 Linux CLI still starts (qemu, not hardware)"
 exit 0

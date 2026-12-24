@@ -14,7 +14,7 @@
 # t.js — its child, cycc_aarch64, ignores `--emit-js` and reads stdin, so on a terminal it blocked
 # for ever. The fix: cbt/cli_args.cyr `_cli_targets_exclusive` at the end of `_cli_apply_target`
 # (before `_auto_deps`); `_emit_js` and its caller refuse unless the compiler they exec is the host
-# cycc (`_js_cc_is_host`); the kernel line follows the compiler that ran.
+# cycc (`_js_cc_is_host`); the kernel line follows the compiler that ran. `--riscv64` is the fifth (6.8.2).
 #
 # ROWS (the CLI built from cbt/ by build/cycc, with this tree's cycc / cycc_aarch64 / cycc_cx beside
 # it; a throwaway HOME / CYRIUS_HOME; stdin closed unless said)
@@ -32,6 +32,8 @@
 #   C       `--aarch64 --target=aarch64-bare-metal-elf` rc 0, byte-identical to the --target alone,
 #           the aarch64 kernel line
 #   Q       (qemu-aarch64) the --aarch64 single runs and exits 7; a named SKIP without qemu
+#   6.8.2: P11 `--riscv64` with another; P12 all five, counted by name; S8 `--riscv64` a riscv64 ELF (0xf3).
+#   Its other pairs, and what its output does, are cli_riscv64_target.sh's.
 #
 # MUTATION LEDGER (6.7.12) — each a scratch copy of the tree (git archive + the mutant) through
 # this gate:
@@ -60,8 +62,9 @@ mkdir -p "$W/bin" "$W/p" "$W/h" "$W/ch"
 [ "$(wc -c < "$W/bin/cyrius")" -ge 20000 ] || { echo "FAIL: $G: cbt/cyrius.cyr built a $(wc -c < "$W/bin/cyrius")-byte binary"; exit 1; }
 "$CC" < src/main_aarch64.cyr > "$W/bin/cycc_aarch64" 2> "$W/b.err" && [ -s "$W/bin/cycc_aarch64" ] || { echo "FAIL: $G: src/main_aarch64.cyr does not build"; tail -3 "$W/b.err"; exit 1; }
 "$CC" < src/main_cx.cyr > "$W/bin/cycc_cx" 2> "$W/b.err" && [ -s "$W/bin/cycc_cx" ] || { echo "FAIL: $G: src/main_cx.cyr does not build"; tail -3 "$W/b.err"; exit 1; }
+"$CC" < src/main_riscv64.cyr > "$W/bin/cycc_riscv64" 2> "$W/b.err" && [ -s "$W/bin/cycc_riscv64" ] || { echo "FAIL: $G: src/main_riscv64.cyr does not build"; tail -3 "$W/b.err"; exit 1; }
 cp "$CC" "$W/bin/cycc"   # the CLI takes the compilers beside it (v6.5.42)
-chmod +x "$W/bin/cyrius" "$W/bin/cycc" "$W/bin/cycc_aarch64" "$W/bin/cycc_cx"
+chmod +x "$W/bin/cyrius" "$W/bin/cycc" "$W/bin/cycc_aarch64" "$W/bin/cycc_cx" "$W/bin/cycc_riscv64"
 printf 'fn main(): i64 { return 7; }\nvar r = main();\nsyscall(60, r);\n' > "$W/p/hello.cyr"
 printf 'const x: number = 7;\nconsole.log(x);\n' > "$W/p/t.ts"
 
@@ -94,7 +97,12 @@ rm -f "$W/p/o"
 cy build --win --agnos --aarch64 hello.cyr o
 if [ "$RC" = 1 ] && grep -qxF 'error: --win, --agnos and --aarch64 select three emit targets; pass one' "$W/out" && [ ! -e "$W/p/o" ]; then np=$((np + 1))
 else fail "P10: build --win --agnos --aarch64 — rc $RC, not the named three-way refusal"; show; fi
-[ "$np" = 10 ] && echo "  ok P1-P10: every pair and triple refused by name (rc 1), in the order given, no output, no OK"
+pair P11 '--riscv64 and --win' --riscv64 --win
+rm -f "$W/p/o"
+cy build --win --agnos --aarch64 --riscv64 --target=cx hello.cyr o
+if [ "$RC" = 1 ] && grep -qxF 'error: --win, --agnos, --aarch64, --riscv64 and --target=cx select five emit targets; pass one' "$W/out" && [ ! -e "$W/p/o" ]; then np=$((np + 1))
+else fail "P12: all five selectors — rc $RC, not the named five-way refusal"; show; fi
+[ "$np" = 12 ] && echo "  ok P1-P12: every pair and triple refused by name (rc 1), in the order given, no output, no OK"
 
 # ── J: the js arm never reads stdin ──
 mkfifo "$W/fifo"
@@ -122,7 +130,8 @@ if single S4 s_cx --target=cx && [ "$(hexat "$W/p/s_cx" 0 3)" = 435958 ]; then n
 if single S5 s_kx --target=x86_64-bare-metal-elf && [ "$(hexat "$W/p/s_kx" 18 2)" = 3e00 ] && grep -qF 'kernel: entry 0x1000a8, load base 0x100000 (x86_64 ELF64 multiboot2)' "$W/out"; then ns=$((ns + 1)); else fail "S5: --target=x86_64-bare-metal-elf: not an x86_64 ELF with the x86 kernel line"; show; fi
 if single S6 s_ka --target=aarch64-bare-metal-elf && [ "$(hexat "$W/p/s_ka" 18 2)" = b700 ] && grep -qF 'kernel: entry 0x40000078, load base 0x40000000 (aarch64 ELF64)' "$W/out"; then ns=$((ns + 1)); else fail "S6: --target=aarch64-bare-metal-elf: not an aarch64 ELF with the aarch64 kernel line"; show; fi
 if single S7 s_ww --win --win && cmp -s "$W/p/s_ww" "$W/p/s_win"; then ns=$((ns + 1)); else fail "S7: --win --win differs from --win"; fi
-[ "$ns" = 7 ] && echo "  ok S1-S7: each single selector builds its own target (aarch64 / MZ / x86_64 / CYX / both kernels with their lines); --win --win == --win"
+if single S8 s_rv --riscv64 && [ "$(hexat "$W/p/s_rv" 0 4)" = 7f454c46 ] && [ "$(hexat "$W/p/s_rv" 18 2)" = f300 ]; then ns=$((ns + 1)); else fail "S8: --riscv64 is not a riscv64 ELF"; fi
+[ "$ns" = 8 ] && echo "  ok S1-S8: each single selector builds its own target (aarch64 / MZ / x86_64 / CYX / both kernels with their lines / riscv64); --win --win == --win"
 
 # ── C: the consistent pair (D20) ──
 rm -f "$W/p/s_kc"

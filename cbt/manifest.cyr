@@ -39,7 +39,7 @@ fn _mf_vocab_a(i): i64 {
     if (i == 12) { return "build|dce|read|-|CYRIUS_DCE|--dce|cyrius build: dead-code elimination (bool)"; }
     if (i == 13) { return "build|strict|read|-|-|--strict|cyrius build: cycc --strict, one public fn defined in two files is an error (bool)"; }
     if (i == 14) { return "build|defines|read|-|CYRIUS_DEFINES|-D|cyrius build: one #define each (NAME, or NAME, a space and a number)"; }
-    if (i == 15) { return "build|target|held|-|-|-|pass --target / --aarch64 / --win / --agnos on the command line"; }
+    if (i == 15) { return "build|target|held|-|-|-|pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line"; }
     if (i == 16) { return "build|features|dropped|-|-|-|features are [features] + --features"; }
     if (i == 17) { return "coverage|programs|read|-|-|--programs|cyrius coverage: RUN programs in the corpus (globs)"; }
     if (i == 18) { return "sections|base|read|-|-|-|bare-metal builds: the image load base"; }

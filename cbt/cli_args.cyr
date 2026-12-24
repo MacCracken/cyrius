@@ -65,14 +65,14 @@ fn _cli_global_spec(): i64 {
 # "LOCAL MODE") and `--locked` (resolve the tags, compare with lib/ + cyrius.lock, write nothing)
 # change which deps resolve too, so they sit in this block.
 fn _cli_target_spec(): i64 {
-    return "--aarch64|--win|--agnos|--target=|--features=|--no-default-features|--check-lib-sync|-D=|--local?|--no-local|--locked";
+    return "--aarch64|--riscv64|--win|--agnos|--target=|--features=|--no-default-features|--check-lib-sync|-D=|--local?|--no-local|--locked";
 }
 
 # `deps` takes the resolution-affecting subset: -D and --check-lib-sync mean nothing
 # to it, and accepting a flag a verb cannot act on is the silent drop this file exists
 # to remove.
 fn _cli_deps_spec(): i64 {
-    return "--aarch64|--win|--agnos|--target=|--features=|--no-default-features|--local?|--no-local|--locked";
+    return "--aarch64|--riscv64|--win|--agnos|--target=|--features=|--no-default-features|--local?|--no-local|--locked";
 }
 
 fn _cli_extra_spec(verb): i64 {
@@ -736,18 +736,38 @@ fn _cli_host_emits_only(): i64 {
 # and `--target=x86_64-bare-metal-elf` an aarch64 image under an x86_64 multiboot2 entry line, both
 # OK at rc 0 (pi, 6.7.11). What it cannot emit is an x86_64 image; `--target=aarch64-bare-metal-elf`
 # stays (the forks honour CYRIUS_KERNEL). 0 on every other host. CHANGELOG [6.7.12] [6.7.21]
+# 6.8.2 — the riscv64 Linux CLI is the same case, and its compiler has no kernel image either, so it
+# refuses the aarch64 bare-metal target too: its CLI let all of them reach a cycc that refuses them.
 fn _cli_host_emits_no_x86(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_AARCH64
     return "the aarch64 Linux CLI: its cycc emits aarch64 only";
     #endif
     #endif
+    return _cli_host_emits_only_riscv64();
+}
+
+fn _cli_host_emits_only_riscv64(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_RISCV64
+    return "the riscv64 Linux CLI: its cycc emits riscv64 only";
+    #endif
+    #endif
     return 0;
+}
+
+# One refusal line on stderr: `head` ("error: <flag> is not available from "), whose CLI this is, and where the
+# target is built instead. Answers 1.
+fn _cli_refuse_target(head, why, tail): i64 {
+    sys_write(STDERR_FD, head, strlen(head));
+    sys_write(STDERR_FD, why, strlen(why));
+    sys_write(STDERR_FD, tail, strlen(tail));
+    return 1;
 }
 
 # 1 (after naming it on stderr) when `flag` selects a target this host's compiler cannot emit;
 # `x86` is 1 for a target only an x86_64-emitting compiler builds (`--agnos`, the x86_64 bare-metal
-# image), which the aarch64 Linux CLI refuses as well.
+# image), which the aarch64 Linux CLI refuses as well; the riscv64 Linux CLI refuses the aarch64 image too.
 fn _cli_host_refuses(flag, x86): i64 {
     var why = _cli_host_emits_only();
     var tail = " (build agnos / bare-metal images on Linux)\n";
@@ -755,13 +775,12 @@ fn _cli_host_refuses(flag, x86): i64 {
         why = _cli_host_emits_no_x86();
         tail = " (build agnos / x86_64 bare-metal images on x86_64 Linux)\n";
     }
+    if (why == 0) {
+        why = _cli_host_emits_only_riscv64();
+        tail = " (build aarch64 bare-metal images on x86_64 or aarch64 Linux)\n";
+    }
     if (why == 0) { return 0; }
-    _ew("error: ");
-    sys_write(STDERR_FD, flag, strlen(flag));
-    _ew(" is not available from ");
-    sys_write(STDERR_FD, why, strlen(why));
-    sys_write(STDERR_FD, tail, strlen(tail));
-    return 1;
+    return _cli_refuse_target(_cat2(_cat2("error: ", flag), " is not available from "), why, tail);
 }
 
 # 6.7.12 (D5, the user 2026-10-15) — `--pie` from the Windows CLI: cycc.exe then read no CYRIUS_PIE
@@ -806,27 +825,34 @@ fn _cli_host_refuses_pie(): i64 {
 # `--win` wrote a Mach-O named `.exe` at rc 0 (ecb, ach); refused with `_cli_host_emits_only()`'s text.
 # CHANGELOG [6.7.14]
 # Only those CLIs answer: `--win` is native on Windows and the x86_64 Linux compiler emits PE.
+# 6.8.2 — and the riscv64 Linux CLI, whose cycc has no PE emitter either.
 # 1 after naming it, else 0.
 fn _cli_host_refuses_win(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
-    var mwhy = _cli_host_emits_only();
-    _ew("error: --win is not available from ");
-    sys_write(STDERR_FD, mwhy, strlen(mwhy));
-    var mtail = " (build PE images on x86_64 Linux or Windows)\n";
-    sys_write(STDERR_FD, mtail, strlen(mtail));
-    return 1;
+    return _cli_refuse_target("error: --win is not available from ", _cli_host_emits_only(),
+      " (build PE images on x86_64 Linux or Windows)\n");
     #endif
     #ifdef CYRIUS_TARGET_LINUX
-    #ifdef CYRIUS_ARCH_AARCH64
-    var why = _cli_host_emits_no_x86();
-    _ew("error: --win is not available from ");
-    sys_write(STDERR_FD, why, strlen(why));
-    var tail = " (build PE images on x86_64 Linux or Windows)\n";
-    sys_write(STDERR_FD, tail, strlen(tail));
-    return 1;
+    #ifndef CYRIUS_ARCH_X86
+    return _cli_refuse_target("error: --win is not available from ", _cli_host_emits_no_x86(),
+      " (build PE images on x86_64 Linux or Windows)\n");
     #endif
     #endif
     return 0;
+}
+
+# 6.8.2 — `--riscv64` runs cycc_riscv64, an x86_64 Linux program that only the x86_64 Linux release has
+# (and on a riscv64 Linux host the host's own cycc). The Windows, macOS and aarch64 Linux CLIs refuse it by
+# name, as they refuse the other targets they have no compiler for. 1 after naming it, else 0.
+fn _cli_host_refuses_riscv64(): i64 {
+    var why = _cli_host_emits_only();
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_AARCH64
+    why = _cli_host_emits_no_x86();
+    #endif
+    #endif
+    if (why == 0) { return 0; }
+    return _cli_refuse_target("error: --riscv64 is not available from ", why, " (build riscv64 programs on x86_64 Linux)\n");
 }
 
 # The early block: before any selector is applied, so nothing compiles and nothing is written.
@@ -840,6 +866,9 @@ fn _cli_foreign_target(): i64 {
     }
     if (_cli_has("--win") == 1) {
         if (_cli_host_refuses_win() == 1) { return 1; }
+    }
+    if (_cli_has("--riscv64") == 1) {
+        if (_cli_host_refuses_riscv64() == 1) { return 1; }
     }
     var tgt = _cli_val("--target");
     if (tgt == 0) { return 0; }
@@ -860,6 +889,7 @@ fn _cli_foreign_target(): i64 {
 # by name here, before anything resolves or compiles (rule 5). The one consistent pair, `--aarch64`
 # with `--target=aarch64-bare-metal-elf`, names ONE target and builds it exactly as the --target
 # alone does. 0, or 1 after naming the selectors, in the order given. CHANGELOG [6.7.12]
+# 6.8.2: `--riscv64` is the fifth.
 fn _cli_targets_exclusive(): i64 {
     var tgt = _cli_val("--target");
     var a64_named = 1;     # 0: --aarch64 restates --target=aarch64-bare-metal-elf (D20)
@@ -872,7 +902,7 @@ fn _cli_targets_exclusive(): i64 {
         var nm = vec_get(_cli_names, i);
         var shown = 0;
         if (streq(nm, "--aarch64") == 1) { if (a64_named == 1) { shown = nm; } }
-        elif (streq(nm, "--win") == 1 || streq(nm, "--agnos") == 1) { shown = nm; }
+        elif (streq(nm, "--win") == 1 || streq(nm, "--agnos") == 1 || streq(nm, "--riscv64") == 1) { shown = nm; }
         elif (streq(nm, "--target") == 1) {
             var sb = str_builder_new();
             str_builder_add_cstr(sb, "--target=");
@@ -900,16 +930,52 @@ fn _cli_targets_exclusive(): i64 {
         str_builder_add_cstr(msg, vec_get(names, k));
         k = k + 1;
     }
-    if (n == 2) { str_builder_add_cstr(msg, " select two emit targets; pass one"); }
-    elif (n == 3) { str_builder_add_cstr(msg, " select three emit targets; pass one"); }
-    else { str_builder_add_cstr(msg, " select four emit targets; pass one"); }
+    # five selectors, each named once (`--target` twice is refused by the parser): n is 2 to 5
+    var many = "two";
+    if (n == 3) { many = "three"; }
+    if (n == 4) { many = "four"; }
+    if (n == 5) { many = "five"; }
+    str_builder_add_cstr(msg, " select ");
+    str_builder_add_cstr(msg, many);
+    str_builder_add_cstr(msg, " emit targets; pass one");
     _err(str_data(str_builder_build(msg)));
+    return 1;
+}
+
+# The selector that named another architecture than the host's, as it was typed. For a run that is one
+# (`_build_is_cross`): soak's refusal below, the emulator's (cbt/build.cyr). CHANGELOG [6.8.2]
+fn _cli_arch_selector(): i64 {
+    if (_cli_has("--aarch64") == 1) { return "--aarch64"; }
+    if (_cli_has("--riscv64") == 1) { return "--riscv64"; }
+    return "--target=aarch64-bare-metal-elf";
+}
+
+# 6.8.2 — `--aarch64` from the riscv64 Linux CLI, whose cycc emits riscv64 only. Asked after
+# `_cli_targets_exclusive`, so `--aarch64 --target=js` keeps its two-targets line on every host.
+fn _cli_host_refuses_aarch64(): i64 {
+    if (_cli_has("--aarch64") == 0) { return 0; }
+    var why = _cli_host_emits_only_riscv64();
+    if (why == 0) { return 0; }
+    return _cli_refuse_target("error: --aarch64 is not available from ", why, " (build aarch64 programs on x86_64 or aarch64 Linux)\n");
+}
+
+# 6.8.2 — `cyrius soak` compiles this host's compiler with the compiler under test, RUNS the result here and
+# compares the two. With a selector that picks another compiler (`--aarch64` or `--riscv64` on x86_64 Linux) the
+# first step's output is a program of the other architecture, so the loop could only fail, every iteration, with a
+# line about the self-host. Refused by name before anything compiles; a selector that names the host's own
+# architecture changes no compiler and stays. 1 after naming it, else 0.
+fn _cli_soak_refuses_cross(): i64 {
+    if (_build_is_cross() == 0) { return 0; }
+    var sel = _cli_arch_selector();
+    _err(_cat2(_cat2("soak runs the compiler it builds, on this host, and ", sel),
+        " builds one for another architecture: run soak without it"));
     return 1;
 }
 
 fn _cli_apply_target(verb): i64 {
     if (_cli_foreign_target() != 0) { return 1; }
     if (_cli_has("--aarch64") == 1) { set_arch(ARCH_AARCH64); }
+    if (_cli_has("--riscv64") == 1) { set_arch(ARCH_RISCV64); }
     if (_cli_has("--win") == 1) { _win_target = 1; }
     if (_cli_has("--agnos") == 1) { _agnos_target = 1; }
     if (_cli_has("--check-lib-sync") == 1) { _check_lib_sync = 1; }
@@ -929,6 +995,8 @@ fn _cli_apply_target(verb): i64 {
         else { return _cli_fail(verb, "unknown --target", tgt); }
     }
     if (_cli_targets_exclusive() != 0) { return 1; }
+    if (_cli_host_refuses_aarch64() != 0) { return 1; }
+    if (streq(verb, "soak") == 1) { if (_cli_soak_refuses_cross() != 0) { return 1; } }
     # THE check of every -D value, for every verb: the later reads (cbt/manifest.cyr) take the same list
     var defs = _cli_values("-D");
     if (_cfg_defines_ok(defs, "-D") != 0) { return 1; }

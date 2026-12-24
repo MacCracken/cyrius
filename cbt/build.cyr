@@ -399,8 +399,8 @@ fn _ensure_cxvm(): i64 {
     return 1;
 }
 
-# v6.6.5 — build the child's argv: [path, args..., NUL], or with qemu-aarch64
-# prepended when we are cross-running an aarch64 binary on an x86 host. `args` is a
+# v6.6.5 — build the child's argv: [path, args..., NUL], or with the emulator (`qemu`)
+# prepended when the binary is another architecture's (`_run_emulator`). `args` is a
 # vec of cstr (the program's own arguments, go-run style) or 0. A heap array, not a
 # fixed `var argv[40]`: the old one held 5 slots and had nowhere to put them.
 fn _run_argv(path, args, qemu): i64 {
@@ -2201,7 +2201,6 @@ fn compile(source, output): i64 {
     return 1;
 }
 
-# Run a binary — directly for x86, via qemu for aarch64
 # Run a shell command via /bin/sh -c. Returns exit code.
 fn sys_system(cmd): i64 {
     # v6.6.6 — PE arm. There is no `/bin/sh` on Windows and the fork was a -1 stub, so
@@ -2518,6 +2517,22 @@ fn _run_cap_end(): i64 {
     return 0;
 }
 
+# The emulator that runs what this build wrote, for a build of another architecture (`_build_is_cross`):
+# /usr/bin/qemu-<arch>, else the same under Debian's -static name. 0 after naming what is missing.
+# Not in the Windows CLI, whose run path starts no emulator: there the path is drive-relative. CHANGELOG [6.8.2]
+#ifndef CYRIUS_TARGET_WIN
+fn _run_emulator(): i64 {
+    var name = _cat2("qemu-", arch_name());
+    var emu = _cat2("/usr/bin/", name);
+    if (file_exists(emu) == 1) { return emu; }
+    emu = _cat2(emu, "-static");
+    if (file_exists(emu) == 1) { return emu; }
+    _err(_cat2(_cat2(_cli_arch_selector(), " runs the program under "),
+        _cat2(name, ", and it is not installed (package qemu-user)")));
+    return 0;
+}
+#endif
+
 fn run_binary_timed(path, timeout_ms, args): i64 {
     _run_last_signal = 0;
     _run_cap_begin();                     # 6.7.21: the capture (see `_run_capture`)
@@ -2525,6 +2540,12 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
     return _win_run_timed(path, timeout_ms, args);
     #endif
     #ifndef CYRIUS_TARGET_WIN
+    # 6.8.2: before the fork, so a missing emulator is one named line; the child only exited 127.
+    var emu = 0;
+    if (_build_is_cross() == 1) {
+        emu = _run_emulator();
+        if (emu == 0) { return 127; }
+    }
     # 6.7.6 (part T): a test-scope unit gets CYRIUS_TEST_FILE / CYRIUS_TEST_DIR (`_tc_run_env`)
     var renv = _envp;
     if (_test_scope == 1 && _tc_run_inj != 0) { renv = _cc_child_envp(_tc_run_inj, 0); }
@@ -2564,30 +2585,20 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
         if (syscall(SYS_GETPPID) != ppid_before) { sys_exit(1); }
         #endif
         # 6.7.21: a captured run's stdout is the pipe's write end (see `_run_capture`) — the
-        # qemu-aarch64 exec below and the direct one alike.
+        # emulator's exec below and the direct one alike.
         if (_run_cap_wfd >= 0) {
             sys_close(_run_cap_rfd);
             _cbt_redirect(_run_cap_wfd, 1);
         }
-        # Bug 1 (v6.0.66): qemu-aarch64 is the x86-Linux-host cross-run path for an
-        # aarch64 TARGET. A native Mach-O host (Apple Silicon) has NO qemu-aarch64 and
-        # runs its own arch directly; find_tools() forces _arch=AARCH64 on arm64-macOS,
-        # so this branch execve-failed → exit 127 with zero test output (the yantra
-        # Apple-Silicon `cyrius test` failure). Gate it OUT on macOS — exec directly.
-        # 6.7.13: and on an aarch64 Linux host, where `--aarch64` runs the host's own cycc and is a
-        # no-op — the qemu exec failed there (no qemu-aarch64 on pi) and `run --aarch64` exited 127
-        # with no output. CHANGELOG [6.7.13]
-        #ifndef CYRIUS_TARGET_MACOS
-        #ifndef CYRIUS_ARCH_AARCH64
-        if (_arch == ARCH_AARCH64) {
-            var qav = _run_argv(path, args, "/usr/bin/qemu-aarch64");
-            sys_execve("/usr/bin/qemu-aarch64", qav, renv);
+        # `emu` is 0 wherever this host runs its own architecture: a Mac (find_tools() forces
+        # _arch = ARCH_AARCH64 on arm64 macOS, and an exec of qemu-aarch64 there exited 127 with no
+        # test output, v6.0.66) and an aarch64 or riscv64 Linux host, where the selector of its own
+        # architecture is a no-op (`run --aarch64` on pi, 6.7.13). CHANGELOG [6.8.2]
+        if (emu != 0) {
+            sys_execve(emu, _run_argv(path, args, emu), renv);
             sys_exit(127);
         }
-        #endif
-        #endif
-        var nav = _run_argv(path, args, 0);
-        sys_execve(path, nav, renv);
+        sys_execve(path, _run_argv(path, args, 0), renv);
         sys_exit(127);
     }
     # A failed fork has no child to wait for — and `pid` is then -errno, which the waits and
@@ -2747,6 +2758,9 @@ fn _self_host_src(): i64 {
     #endif
     #ifdef CYRIUS_ARCH_AARCH64
     return "src/main_aarch64_native.cyr";
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    return "src/main_riscv64.cyr";   # one source for the board and the x86_64 cross compiler. CHANGELOG [6.8.2]
     #endif
     return "src/main.cyr";
 }
@@ -2917,6 +2931,7 @@ fn _target_cc_has_js(): i64 {
     if (streq(fk, "src/main_aarch64_macho.cyr") == 1) { return 1; }
     if (streq(fk, "src/main_x86_macho.cyr") == 1) { return 1; }
     if (streq(fk, "src/main_win.cyr") == 1) { return 1; }
+    if (streq(fk, "src/main_riscv64.cyr") == 1) { return 1; }
     return 0;
 }
 

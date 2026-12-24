@@ -13,6 +13,7 @@ fn _clean_keeps(name): i64 {
     if (str_eq(name, str_from("cybs")) == 1) { return 1; }
     if (str_eq(name, str_from("asm")) == 1) { return 1; }
     if (str_eq(name, str_from("cycc_aarch64")) == 1) { return 1; }
+    if (str_eq(name, str_from("cycc_riscv64")) == 1) { return 1; }   # as cycc_aarch64. CHANGELOG [6.8.2]
     if (str_eq(name, str_from("cyrius")) == 1) { return 1; }
     if (str_eq(name, str_from("cc5")) == 1) { return 1; }
     if (str_eq(name, str_from("cycc-native-aarch64")) == 1) { return 1; }

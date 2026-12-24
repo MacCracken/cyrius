@@ -169,14 +169,14 @@ fn _help_row(syn, desc): i64 {
 
 fn _help_build(): i64 {
     println("Build & run:");
-    _help_row("build [--aarch64|--win|--agnos] [--no-deps] [--strict] [--pie] [--bounds] [--features <list>] [-D NAME]... [<src> [<out>]]",
+    _help_row("build [--aarch64|--riscv64|--win|--agnos] [--no-deps] [--strict] [--pie] [--bounds] [--features <list>] [-D NAME]... [<src> [<out>]]",
       "compile (default: [build] entry/output), resolving [deps] first");
-    _help_row("run [--aarch64] [--bounds] <src.cyr> [args...]", "compile + run (args go to the program)");
+    _help_row("run [--aarch64|--riscv64] [--bounds] <src.cyr> [args...]", "compile + run (args go to the program)");
     _help_row("check [--with-deps [--no-redirect]] <src.cyr>...", "syntax check (default: standalone)");
     _help_row("clean", "remove build/ contents");
     println("");
     println("Test:");
-    _help_row("test [--aarch64] [--bounds] [file.tcyr|dir]...", "compile + run each (a dir: every .tcyr under it); none: the whole suite");
+    _help_row("test [--aarch64|--riscv64] [--bounds] [file.tcyr|dir]...", "compile + run each (a dir: every .tcyr under it); none: the whole suite");
     _help_row("bench [file.bcyr|dir]", "compile + run benchmarks (default: benches/ + tests/)");
     _help_row("fuzz [--poison[=ab]] [--bounds] [file.fcyr|dir]", "run fuzz harnesses (default: fuzz/ + tests/)");
     _help_row("coverage [--full] [--min <pct>]",

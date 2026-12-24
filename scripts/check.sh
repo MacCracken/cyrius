@@ -2989,6 +2989,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyrdoc_doc_block.sh"
 # `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); the consistent pair
 # `--aarch64 --target=aarch64-bare-metal-elf` builds as the --target alone; each single unchanged.
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
+# 6.8.2 — `cyrius --riscv64` on x86_64 Linux: build, run, test and the other verbs write and run riscv64 programs, a dep's
+# `target = "riscv64"` is read (an x86_64 dep was taken for every architecture but aarch64), and a missing compiler or
+# qemu is named: `cyrius run --aarch64` without qemu exited 127 and printed nothing.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_riscv64_target.sh"
 # 6.7.12 — `cyrius deps` names each lib/ file it did not vendor (a leaf dropped from [deps] stdlib, a
 # dropped dep's module): they stayed vendored and locked and nothing said so. Notice only — lib/ and
 # cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q. 6.7.20: a lock written after a

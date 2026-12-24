@@ -313,6 +313,7 @@ fn _root_path(tail): i64 {
 fn _tool_src(name): i64 {
     if (streq(name, "cyrius") == 1) { return "cbt/cyrius.cyr"; }
     if (streq(name, "cycc_aarch64") == 1) { return "src/main_aarch64.cyr"; }
+    if (streq(name, "cycc_riscv64") == 1) { return "src/main_riscv64.cyr"; }   # CHANGELOG [6.8.2]
     # The main_win.cyr PE DRIVER built by the x86 compiler: a Linux-hosted compiler that emits
     # PE (CI's `cc_win`). The cli-cross row compiles programs/cyrsign.cyr with it. CHANGELOG [6.6.11]
     if (streq(name, "cc_win") == 1) { return "src/main_win.cyr"; }

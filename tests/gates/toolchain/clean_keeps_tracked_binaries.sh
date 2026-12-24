@@ -14,10 +14,11 @@
 #      so a binary tracked later joins the gate without an edit here.
 #   1  `cyrius clean --dry-run` lists the junk and no tracked name
 #   2  `cyrius clean` removes the junk and every tracked binary is still there, byte-identical
-#   3  the toolchain names the CLI runs from (cycc, cybs, asm, cycc_aarch64, cyrius) survive too
+#   3  the toolchain names the CLI runs from (cycc, cybs, asm, cycc_aarch64, cycc_riscv64, cyrius) survive too
 #
 # MUTATION: cbt/commands.cyr's `_clean_keeps` without the cc5 / cycc-native-aarch64 rows (the
 # 6.6.19 keep-set) fails axes 1 and 2 for both names.
+# mutant: rv_removed cbt/commands/clean.cyr _clean_keeps "str_from(\"cycc_riscv64\")" => "str_from(\"cycc_rv64\")" -> "build/cycc_riscv64 kept"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -48,7 +49,7 @@ else
 fi
 
 P="$T/proj"; mkdir -p "$P/build" "$T/hh" "$T/cyhome"
-for b in $TRACKED cycc cybs asm cycc_aarch64 cyrius; do
+for b in $TRACKED cycc cybs asm cycc_aarch64 cycc_riscv64 cyrius; do
     printf 'tracked-%s\n' "$b" > "$P/build/$b"
 done
 printf 'junk\n' > "$P/build/junk.o"
@@ -76,7 +77,7 @@ for b in $TRACKED; do
 done
 
 echo "axis 3 — the toolchain the CLI runs from is kept too:"
-for b in cycc cybs asm cycc_aarch64 cyrius; do
+for b in cycc cybs asm cycc_aarch64 cycc_riscv64 cyrius; do
     check "build/$b kept" "yes" "$([ -f "$P/build/$b" ] && echo yes || echo no)"
 done
 
