@@ -417,14 +417,14 @@ fn _f64_log2_polyfill(x): i64 {
 }
 
 # ============================================================
-# sin / cos / atan: f64_sin, f64_cos (every target) and f64_atan (aarch64).
+# sin / cos / atan: f64_sin, f64_cos (every target) and f64_atan (aarch64, riscv64).
 # ============================================================
 # Every target lowers f64_sin / f64_cos to `_f64_sin_polyfill` / `_f64_cos_polyfill`:
 # aarch64 has no trig instructions, and x86 (Linux, PE, x86 Mach-O) stopped emitting
 # the x87 fsin / fcos, which reduce with a 66-bit π — sin(π) came back 1.6e11 ulp
 # off, error grew from 2^10 up, and |x| ≥ 2^63 was returned UNCHANGED (sin(1e19)
 # = 1e19). f64_atan stays x87 fpatan on x86 (< 1 ulp) and calls
-# `_f64_atan_polyfill` on aarch64.
+# `_f64_atan_polyfill` on aarch64 and riscv64.
 #
 # The contract, on EVERY target (CHANGELOG [6.6.9]):
 #   * finite results are within 1 ulp of the correctly rounded value, for EVERY

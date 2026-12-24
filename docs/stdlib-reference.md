@@ -1432,7 +1432,7 @@ gcd+lcm, the `f64`-builtin polyfills, and f64 and f32 parsing. All values are f6
 patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
 
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
-`f64_atan` builtins call on aarch64, and what `f64_sin` / `f64_cos` call on
+`f64_atan` builtins call on aarch64 and riscv64, and what `f64_sin` / `f64_cos` call on
 **every** target (6.6.9 — x86 no longer emits x87 `fsin`/`fcos`, so those two
 builtins need `include "lib/math.cyr"` everywhere). Five are fdlibm / msun ports
 and `exp` / `exp2` are Arm's table-driven design (optimized-routines, glibc's since
@@ -1440,7 +1440,7 @@ and `exp` / `exp2` are Arm's table-driven design (optimized-routines, glibc's si
 **supported public entry points** for one purpose: they use only f64
 add/sub/mul/div and integer bit operations, so they return the **same bits on
 every target**, where the exp/ln family and `f64_atan` builtins are only promised
-to be within 1 ulp (x86 and Windows run x87, aarch64 the polyfill). Call them
+to be within 1 ulp (x86 and Windows run x87, aarch64 and riscv64 the polyfill). Call them
 directly when output must match across targets (a golden file, a seeded
 simulation) — the same bits on every target, not across cyrius versions (6.7.21
 changed the last bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2`

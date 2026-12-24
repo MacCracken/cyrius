@@ -189,6 +189,69 @@ fsw, 2047 | 7FF12FA7 | fsw ft11, 2047(sp)
 fsw, 2048 | 000012B7 005102B3 81F2A027 | lui t0, 1; add t0, sp, t0; fsw ft11, -2048(t0)
 fadd.d | 02C5F553 | fadd.d fa0, fa1, fa2
 fcvt.l.d, toward zero | C2251553 | fcvt.l.d a0, fa0, rtz
+literal 0.0 | 00000513 | li a0, 0
+literal -0.0 | FFF00513 03F51513 | li a0, -1; slli a0, a0, 63
+literal 1.0 | 3FF00513 03451513 | li a0, 1023; slli a0, a0, 52
+literal -2499.875 | FF029537 E1F5051B 02651513 | lui a0, 1044521; addiw a0, a0, -481; slli a0, a0, 38
+literal 0.1 | 01FDD537 CCD5051B 00C51513 CCD50513 00C51513 CCD50513 00D51513 99A50513 | lui a0, 8157; addiw a0, a0, -819; slli a0, a0, 12; addi a0, a0, -819; slli a0, a0, 12; addi a0, a0, -819; slli a0, a0, 13; addi a0, a0, -1638
+literal 123.99988454580307, room for its f32 | 0405F537 00E51513 86F50513 01651513 00000013 | lui a0, 16479; slli a0, a0, 14; addi a0, a0, -1937; slli a0, a0, 22; nop
+literal 1.4e-45, which is no normal f32 | 1B500513 03551513 00000013 00000013 00000013 | li a0, 437; slli a0, a0, 53; nop; nop; nop
+literal 2^128, which is no f32 | 47F00513 03451513 00000013 00000013 00000013 | li a0, 1151; slli a0, a0, 52; nop; nop; nop
+literal 2.0 negated | FFF00513 03E51513 | li a0, -1; slli a0, a0, 62
+literal -2499.875 as an f32 | 00031537 4715051B 00E51513 E0050513 | lui a0, 49; addiw a0, a0, 1137; slli a0, a0, 14; addi a0, a0, -512
+literal -2499.875 as an f32, code behind it | C51C4537 E005051B 00000013 00050593 | lui a0, 807364; addiw a0, a0, -512; nop; mv a1, a0
+literal 0.1 as an f32, code behind it | 3DCCD537 CCD5051B 00000013 00000013 00000013 00000013 00000013 00000013 00050593 | lui a0, 253133; addiw a0, a0, -819; nop; nop; nop; nop; nop; nop; mv a1, a0
+literal 123.99988454580307 as its f32's f64 | 00004537 05F5051B 01351513 FF150513 01D51513 | lui a0, 4; addiw a0, a0, 95; slli a0, a0, 19; addi a0, a0, -15; slli a0, a0, 29
+literal 0.1 as its f32's f64, code behind it | 001FE537 CCD5051B 00C51513 CCD50513 01D51513 00000013 00000013 00000013 00050593 | lui a0, 510; addiw a0, a0, -819; slli a0, a0, 12; addi a0, a0, -819; slli a0, a0, 29; nop; nop; nop; mv a1, a0
+EFSPILL | FF010113 00A13023 | addi sp, sp, -16; sd a0, 0(sp)
+EFARG f64 | F20505D3 | fmv.d.x fa1, a0
+EFARG f32 | F00505D3 | fmv.w.x fa1, a0
+an f32 to a0 | E0000553 02051513 02055513 | fmv.x.w a0, ft0; slli a0, a0, 32; srli a0, a0, 32
+EMIT_F64_BINOP + | F2050653 00013587 01010113 02C5F553 A2A52353 E2050553 00031663 C0001073 00100013 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; fadd.d fa0, fa1, fa2; feq.d t1, fa0, fa0; fmv.x.d a0, fa0; bnez t1, 12; unimp; li zero, 1
+EMIT_F64_BINOP - | F2050653 00013587 01010113 0AC5F553 A2A52353 E2050553 00031663 C0001073 00100013 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; fsub.d fa0, fa1, fa2; feq.d t1, fa0, fa0; fmv.x.d a0, fa0; bnez t1, 12; unimp; li zero, 1
+EMIT_F64_BINOP * | F2050653 00013587 01010113 12C5F553 A2A52353 E2050553 00031663 C0001073 00100013 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; fmul.d fa0, fa1, fa2; feq.d t1, fa0, fa0; fmv.x.d a0, fa0; bnez t1, 12; unimp; li zero, 1
+EMIT_F64_BINOP / | F2050653 00013587 01010113 1AC5F553 A2A52353 E2050553 00031663 C0001073 00100013 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; fdiv.d fa0, fa1, fa2; feq.d t1, fa0, fa0; fmv.x.d a0, fa0; bnez t1, 12; unimp; li zero, 1
+EMIT_F32_BINOP + | F0050653 00012587 01010113 00C5F553 A0A52353 E0050553 02051513 02055513 00031663 C0001073 00200013 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; fadd.s fa0, fa1, fa2; feq.s t1, fa0, fa0; fmv.x.w a0, fa0; slli a0, a0, 32; srli a0, a0, 32; bnez t1, 12; unimp; li zero, 2
+EMIT_F32_BINOP - | F0050653 00012587 01010113 08C5F553 A0A52353 E0050553 02051513 02055513 00031663 C0001073 00200013 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; fsub.s fa0, fa1, fa2; feq.s t1, fa0, fa0; fmv.x.w a0, fa0; slli a0, a0, 32; srli a0, a0, 32; bnez t1, 12; unimp; li zero, 2
+EMIT_F32_BINOP * | F0050653 00012587 01010113 10C5F553 A0A52353 E0050553 02051513 02055513 00031663 C0001073 00200013 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; fmul.s fa0, fa1, fa2; feq.s t1, fa0, fa0; fmv.x.w a0, fa0; slli a0, a0, 32; srli a0, a0, 32; bnez t1, 12; unimp; li zero, 2
+EMIT_F32_BINOP / | F0050653 00012587 01010113 18C5F553 A0A52353 E0050553 02051513 02055513 00031663 C0001073 00200013 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; fdiv.s fa0, fa1, fa2; feq.s t1, fa0, fa0; fmv.x.w a0, fa0; slli a0, a0, 32; srli a0, a0, 32; bnez t1, 12; unimp; li zero, 2
+EF64_CMP == | F2050653 00013587 01010113 A2C5A553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; feq.d a0, fa1, fa2
+EF32_CMP == | F0050653 00012587 01010113 A0C5A553 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; feq.s a0, fa1, fa2
+EF64_CMP != | F2050653 00013587 01010113 A2C5A553 00154513 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; feq.d a0, fa1, fa2; xori a0, a0, 1
+EF32_CMP != | F0050653 00012587 01010113 A0C5A553 00154513 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; feq.s a0, fa1, fa2; xori a0, a0, 1
+EF64_CMP < | F2050653 00013587 01010113 A2C59553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; flt.d a0, fa1, fa2
+EF32_CMP < | F0050653 00012587 01010113 A0C59553 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; flt.s a0, fa1, fa2
+EF64_CMP > | F2050653 00013587 01010113 A2B61553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; flt.d a0, fa2, fa1
+EF32_CMP > | F0050653 00012587 01010113 A0B61553 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; flt.s a0, fa2, fa1
+EF64_CMP <= | F2050653 00013587 01010113 A2C58553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; fle.d a0, fa1, fa2
+EF32_CMP <= | F0050653 00012587 01010113 A0C58553 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; fle.s a0, fa1, fa2
+EF64_CMP >= | F2050653 00013587 01010113 A2B60553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; fle.d a0, fa2, fa1
+EF32_CMP >= | F0050653 00012587 01010113 A0B60553 | fmv.w.x fa2, a0; flw fa1, 0(sp); addi sp, sp, 16; fle.s a0, fa2, fa1
+EF64_CMP f64_eq | F2050653 00013587 01010113 A2C5A553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; feq.d a0, fa1, fa2
+EF64_CMP f64_lt | F2050653 00013587 01010113 A2C59553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; flt.d a0, fa1, fa2
+EF64_CMP f64_gt | F2050653 00013587 01010113 A2B61553 | fmv.d.x fa2, a0; fld fa1, 0(sp); addi sp, sp, 16; flt.d a0, fa2, fa1
+EF64_NEG | FFF00293 03F29293 00554533 | li t0, -1; slli t0, t0, 63; xor a0, a0, t0
+EF64_ABS | 00151513 00155513 | slli a0, a0, 1; srli a0, a0, 1
+EF64SQRT | 5A05F553 A2A52353 E2050553 00031663 C0001073 00300013 | fsqrt.d fa0, fa1; feq.d t1, fa0, fa0; fmv.x.d a0, fa0; bnez t1, 12; unimp; li zero, 3
+EF64ROUND | 22B5A553 43300313 03431313 F2030653 A2C51353 00030A63 C2258353 D2237553 22B50553 E2050553 A2B5A353 00031663 C0001073 00300013 | fabs.d fa0, fa1; li t1, 1075; slli t1, t1, 52; fmv.d.x fa2, t1; flt.d t1, fa0, fa2; beqz t1, 20; fcvt.l.d t1, fa1, rne; fcvt.d.l fa0, t1; fsgnj.d fa0, fa0, fa1; fmv.x.d a0, fa0; feq.d t1, fa1, fa1; bnez t1, 12; unimp; li zero, 3
+EF64TRUNC | 22B5A553 43300313 03431313 F2030653 A2C51353 00030A63 C2259353 D2237553 22B50553 E2050553 A2B5A353 00031663 C0001073 00300013 | fabs.d fa0, fa1; li t1, 1075; slli t1, t1, 52; fmv.d.x fa2, t1; flt.d t1, fa0, fa2; beqz t1, 20; fcvt.l.d t1, fa1, rtz; fcvt.d.l fa0, t1; fsgnj.d fa0, fa0, fa1; fmv.x.d a0, fa0; feq.d t1, fa1, fa1; bnez t1, 12; unimp; li zero, 3
+EF64FLOOR | 22B5A553 43300313 03431313 F2030653 A2C51353 00030A63 C225A353 D2237553 22B50553 E2050553 A2B5A353 00031663 C0001073 00300013 | fabs.d fa0, fa1; li t1, 1075; slli t1, t1, 52; fmv.d.x fa2, t1; flt.d t1, fa0, fa2; beqz t1, 20; fcvt.l.d t1, fa1, rdn; fcvt.d.l fa0, t1; fsgnj.d fa0, fa0, fa1; fmv.x.d a0, fa0; feq.d t1, fa1, fa1; bnez t1, 12; unimp; li zero, 3
+EF64CEIL | 22B5A553 43300313 03431313 F2030653 A2C51353 00030A63 C225B353 D2237553 22B50553 E2050553 A2B5A353 00031663 C0001073 00300013 | fabs.d fa0, fa1; li t1, 1075; slli t1, t1, 52; fmv.d.x fa2, t1; flt.d t1, fa0, fa2; beqz t1, 20; fcvt.l.d t1, fa1, rup; fcvt.d.l fa0, t1; fsgnj.d fa0, fa0, fa1; fmv.x.d a0, fa0; feq.d t1, fa1, fa1; bnez t1, 12; unimp; li zero, 3
+EI2F | D2257553 E2050553 | fcvt.d.l fa0, a0; fmv.x.d a0, fa0
+EF2I | A2B5A353 C2259553 40600333 00657533 | feq.d t1, fa1, fa1; fcvt.l.d a0, fa1, rtz; neg t1, t1; and a0, a0, t1
+EF32_FROM | F20505D3 4015F553 A0A52353 E0050553 02051513 02055513 00031663 C0001073 00400013 | fmv.d.x fa1, a0; fcvt.s.d fa0, fa1; feq.s t1, fa0, fa0; fmv.x.w a0, fa0; slli a0, a0, 32; srli a0, a0, 32; bnez t1, 12; unimp; li zero, 4
+EF32_TO | F00505D3 42058553 A2A52353 E2050553 00031663 C0001073 00500013 | fmv.w.x fa1, a0; fcvt.d.s fa0, fa1; feq.d t1, fa0, fa0; fmv.x.d a0, fa0; bnez t1, 12; unimp; li zero, 5
+a NaN of two f64s | 00031663 00000013 008002EF | bnez t1, 12; nop; jal t0, 8
+a NaN of two f64s, the stub | A2B5A353 E2058553 00030C63 A2C62353 E2060553 00030663 FFF00513 03351513 00100313 03331313 00656533 F2050553 00028067 | feq.d t1, fa1, fa1; fmv.x.d a0, fa1; beqz t1, 24; feq.d t1, fa2, fa2; fmv.x.d a0, fa2; beqz t1, 12; li a0, -1; slli a0, a0, 51; li t1, 1; slli t1, t1, 51; or a0, a0, t1; fmv.d.x fa0, a0; jr t0
+a NaN of two f32s | 00031663 00000013 008002EF | bnez t1, 12; nop; jal t0, 8
+a NaN of two f32s, the stub | A0B5A353 E0058553 00030C63 A0C62353 E0060553 00030663 FFF00513 01651513 00100313 01631313 00656533 02051513 02055513 F0050553 00028067 | feq.s t1, fa1, fa1; fmv.x.w a0, fa1; beqz t1, 24; feq.s t1, fa2, fa2; fmv.x.w a0, fa2; beqz t1, 12; li a0, -1; slli a0, a0, 22; li t1, 1; slli t1, t1, 22; or a0, a0, t1; slli a0, a0, 32; srli a0, a0, 32; fmv.w.x fa0, a0; jr t0
+a NaN of one f64 | 00031663 00000013 008002EF | bnez t1, 12; nop; jal t0, 8
+a NaN of one f64, the stub | 22B58653 A2B5A353 E2058553 00030C63 A2C62353 E2060553 00030663 FFF00513 03351513 00100313 03331313 00656533 F2050553 00028067 | fmv.d fa2, fa1; feq.d t1, fa1, fa1; fmv.x.d a0, fa1; beqz t1, 24; feq.d t1, fa2, fa2; fmv.x.d a0, fa2; beqz t1, 12; li a0, -1; slli a0, a0, 51; li t1, 1; slli t1, t1, 51; or a0, a0, t1; fmv.d.x fa0, a0; jr t0
+a NaN narrowed | 00031663 00000013 008002EF | bnez t1, 12; nop; jal t0, 8
+a NaN narrowed, the stub | E2058553 03F55313 01F31313 00C51513 02955513 00656533 7FC00337 00656533 F0050553 00028067 | fmv.x.d a0, fa1; srli t1, a0, 63; slli t1, t1, 31; slli a0, a0, 12; srli a0, a0, 41; or a0, a0, t1; lui t1, 523264; or a0, a0, t1; fmv.w.x fa0, a0; jr t0
+a NaN widened | 00031663 00100297 004282E7 | bnez t1, 12; auipc t0, 256; jalr t0, 4(t0)
+a NaN widened, the stub | E0058553 03F55313 03F31313 02951513 00C55513 00656533 00001337 FFF30313 03331313 00656533 F2050553 00028067 | fmv.x.w a0, fa1; srli t1, a0, 63; slli t1, t1, 63; slli a0, a0, 41; srli a0, a0, 12; or a0, a0, t1; lui t1, 1; addi t1, t1, -1; slli t1, t1, 51; or a0, a0, t1; fmv.d.x fa0, a0; jr t0
+three NaNs, two of them taken back | 00031663 00000513 00000513 00031663 00000013 004002EF E0058553 03F55313 03F31313 02951513 00C55513 00656533 00001337 FFF30313 03331313 00656533 F2050553 00028067 | bnez t1, 12; li a0, 0; li a0, 0; bnez t1, 12; nop; jal t0, 4; fmv.x.w a0, fa1; srli t1, a0, 63; slli t1, t1, 63; slli a0, a0, 41; srli a0, a0, 12; or a0, a0, t1; lui t1, 1; addi t1, t1, -1; slli t1, t1, 51; or a0, a0, t1; fmv.d.x fa0, a0; jr t0
 EFNPRO | FF010113 00113423 00813023 00010413 | addi sp, sp, -16; sd ra, 8(sp); sd s0, 0(sp); mv s0, sp
 EFNEPI | 00040113 00013403 00813083 01010113 00008067 | mv sp, s0; ld s0, 0(sp); ld ra, 8(sp); addi sp, sp, 16; ret
 frame 0 | 00010113 00000013 | mv sp, sp; nop

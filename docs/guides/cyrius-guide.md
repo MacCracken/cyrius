@@ -5983,11 +5983,15 @@ or above 2^63 (including +inf) to `0x7FFFFFFFFFFFFFFF`, and one below -2^63 (inc
 -inf) to `0x8000000000000000` — aarch64 FCVTZS's rule. x86 used to return
 `0x8000000000000000` for all three.
 
+The bits of a NaN are the target's. riscv64's are x86_64's (6.8.2): the left operand, quieted, when it is a
+NaN, else the right one, quieted, and `0xFFF8000000000000` (an f32's `0xFFC00000`) for a NaN made from
+numbers, as `0.0 / 0.0` is; aarch64 makes `0x7FF8000000000000` of that.
+
 `f64_exp`, `f64_ln`, `f64_log2` and `f64_exp2` (6.6.8) promise the same things on every
 target: a finite result within **1 ulp** of the correctly rounded value, and the IEEE-754 /
 C special values — `ln`/`log2` of ±0 is -inf, of **any** negative number is NaN, of +inf is
 +inf; `exp`/`exp2` overflow to +inf and underflow through the subnormals to +0; NaN in gives
-NaN out (its sign and payload are not promised). `log2(2^k)` is exactly `k`. On aarch64 they
+NaN out (its sign and payload are not promised). `log2(2^k)` is exactly `k`. On aarch64 and riscv64 they
 call `lib/math.cyr`'s `_f64_*_polyfill` fns (ln / log2 fdlibm and msun ports; exp / exp2 Arm's
 table-driven design, glibc's since 2.28 — 6.7.21), so include `lib/math.cyr` there.
 
@@ -5999,8 +6003,8 @@ there is no `exp2` one). (Before 6.7.21 the exp / exp2 polyfills were fdlibm's `
 rounded a subnormal result twice — `exp(-708.625718966676)` one subnormal ulp low — and
 misrounded about 10 % of normal results, `exp(1.0)` included.)
 
-What is NOT promised is the same **bits** on every target. x86 runs x87 instructions and
-aarch64 runs the polyfill; both are within 1 ulp, but they can land on different sides of a
+What is NOT promised is the same **bits** on every target. x86 runs x87 instructions,
+aarch64 and riscv64 run the polyfill; both are within 1 ulp, but they can land on different sides of a
 rounding boundary. When a program needs identical output everywhere (a golden file, a seeded
 simulation), call `_f64_exp_polyfill` / `_f64_ln_polyfill` / `_f64_log2_polyfill` /
 `_f64_exp2_polyfill` directly: they use only f64 add/sub/mul/div and integer bit operations,
@@ -6023,7 +6027,7 @@ ones. `sin(±0)` is ±0 and a tiny `x` comes back unchanged, `sin`/`cos` of ±in
 ports), so **include `lib/math.cyr` wherever you use them, x86 included** — without it the
 compile fails with a message naming the include. Because the builtin is the same code
 everywhere, sin and cos give the same **bits** on every target (except a NaN's sign). `f64_atan`
-is x87 `fpatan` on x86 and `_f64_atan_polyfill` on aarch64: both within 1 ulp, not always the
+is x87 `fpatan` on x86 and `_f64_atan_polyfill` on aarch64 and riscv64: both within 1 ulp, not always the
 same bits; call `_f64_atan_polyfill` directly for identical output. (Before 6.6.9 x86 ran the
 x87 `fsin`/`fcos`, which reduce with a 66-bit π — `sin(π)` was 1.6e11 ulp off and `sin(1e19)`
 returned 1e19 — and the aarch64 polyfills were up to millions of ulp off near multiples of π/2,

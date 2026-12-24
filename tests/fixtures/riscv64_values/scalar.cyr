@@ -1,0 +1,195 @@
+# riscv64_values.sh: f64 and f32, one value at a time: every operator and builtin over all pairs of edge values and over
+# random pairs, conversions, comparisons as values and as conditions, literals, operands that wait on the stack,
+# parameters and results, and globals whose initializer is folded beside code that runs. The bits are printed, so a
+# NaN's payload and a zero's sign count. The edges come from memory, so nothing here is a constant the compiler folds.
+# Prints eight bytes a value; exits 42. CHANGELOG [6.8.2]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/math.cyr"
+var buf: i64[4096];
+var used = 0;
+fn flush(): i64 { syscall(1, 1, &buf, used * 8); used = 0; return 0; }
+fn say(v): i64 {
+    buf[used] = v;
+    used = used + 1;
+    if (used == 4096) { flush(); }
+    return 0;
+}
+var seed = 88172645463325252;
+fn rnd(): i64 { seed = seed ^ (seed << 13); seed = seed ^ (seed >> 7); seed = seed ^ (seed << 17); return seed; }
+
+# Zeros, infinities, NaNs quiet and signalling with a payload, halves, what lies round 2^52 and 2^63, subnormals, and
+# the edges of an f32's range.
+const NE = 28;
+var edge: i64[28] = { 0, 0x8000000000000000, 0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000123,
+    0xFFF8000000000456, 0x7FF0000000000789, 0xFFF4123460000000, 0x3FE0000000000000, 0xBFE0000000000000,
+    0x4004000000000000, 0xC00C000000000000, 0x4330000000000000, 0x432FFFFFFFFFFFFF, 0xC32FFFFFFFFFFFFF,
+    0xC330000000000001, 1, 0x800FFFFFFFFFFFFF, 0x7FEFFFFFFFFFFFFF, 0x43E0000000000000, 0xC3E0000000000000,
+    0x43DFFFFFFFFFFFFF, 0x3FDFFFFFFFFFFFFF, 0x47EFFFFFF0000000, 0xC7EFFFFFE0000000, 0x36A0000000000000,
+    0x380FFFFFC0000000, 0x3FF0000010000000 };
+var edge32: i64[16] = { 0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00123, 0xFFC00456, 0x7F800001, 0xFFA00789,
+    0x3F000000, 0xC0200000, 1, 0x807FFFFF, 0x7F7FFFFF, 0x3F800001, 0x4B000001, 0xCF000000 };
+
+fn arith(a: f64, b: f64): i64 {
+    say(a + b); say(a - b); say(a * b); say(a / b);
+    say(f64_add(b, a)); say(f64_sub(b, a)); say(f64_mul(b, a)); say(f64_div(b, a));
+    var c: f64 = a;
+    c += b; say(c);
+    c -= a; say(c);
+    c *= b; say(c);
+    c /= a; say(c);
+    return 0;
+}
+fn compares(a: f64, b: f64): i64 {
+    say(a == b); say(a != b); say(a < b); say(a > b); say(a <= b); say(a >= b);
+    say(f64_eq(a, b)); say(f64_lt(a, b)); say(f64_gt(a, b)); say(f64_le(a, b)); say(f64_ge(a, b));
+    var m = 0;
+    if (a == b) { m = m | 1; }
+    if (a != b) { m = m | 2; }
+    if (a < b) { m = m | 4; } else { m = m | 8; }
+    if (a > b) { m = m | 16; } else { m = m | 32; }
+    if (!(a <= b)) { m = m | 64; }
+    if (a >= b && b > 0) { m = m | 128; }
+    if (a < b || a != a) { m = m | 256; }
+    var n = 0;
+    while (a > b) { a = b; n = n + 1; if (n == 3) { break; } }
+    m = m + n * 512;
+    say(m);
+    return 0;
+}
+fn one(a: f64): i64 {
+    say(f64_sqrt(a)); say(f64_floor(a)); say(f64_ceil(a)); say(f64_round(a)); say(f64_trunc(a));
+    say(f64_neg(a)); say(f64_abs(a)); say(-a); say(f64_to(a)); say(f64_from(f64_to(a)));
+    say(f32_from(a)); say(f32_to(f32_from(a)));
+    var n = f64_to(a);
+    say(f64_from(n ^ rnd()));
+    return 0;
+}
+fn single(a: f32, b: f32): i64 {
+    say(a + b); say(a - b); say(a * b); say(a / b);
+    say(a == b); say(a != b); say(a < b); say(a > b); say(a <= b); say(a >= b);
+    var c: f32 = a;
+    c += b; say(c);
+    c *= a; say(c);
+    say(-c); say(f32_to(c));
+    if (a < b) { say(1); } elif (a >= b) { say(2); } else { say(3); }
+    return 0;
+}
+fn pick(): i64 {
+    var r = rnd();
+    if ((r & 7) == 0) { return r; }
+    return ((0x3E0 + ((r >> 8) & 63)) << 52) | (rnd() & 0xFFFFFFFFFFFFF) | (r & (1 << 63));
+}
+
+# A literal beside an f32 is one: loaded anew at the cursor on the right, in place on the left, where the code of
+# the right operand stands behind it. -2499.875 has three instructions as an f64, and four as an f32 zero-extended.
+fn beside(x: f32, k): i64 {
+    say(x * 0.1); say(0.1 * x); say(x - -0.1); say(-0.1 - x);
+    say(-2500.0 * x); say(-2499.875 * x); say(-2499.875 / (x + x));
+    say(x < 1.5); say(1.5 < x); say(-2499.875 < x); say(0.0 * x); say(-0.0 * x);
+    say(0.0000000000000000000000000000000000000000000014 * x);
+    say(-340282350000000000000000000000000000000.0 / x); say(16777217.0 + x); say(x + 16777217.0);
+    var y: f32 = 0.1; say(y);
+    y = -2499.875; say(y);
+    y *= 0.3; say(y);
+    return k;
+}
+# A branch that is one literal, narrowed past the join: 123.99988454580307 and -0.023681642208430276 take four
+# instructions as they are and five as the f64 of their f32, and 1.0000000596046448 rounds twice to another f32.
+fn branch(c, d: f64): i64 {
+    var x: f32 = if (c == 0) { 123.99988454580307 } else { d };
+    say(x);
+    x = if (c == 1) { d } else { -0.023681642208430276 };
+    say(x);
+    x = if (c == 2) { 1.0000000596046448 } elif (c == 1) { -0.0000045001513373499336 } else { 0.0 };
+    say(x);
+    var y: f64 = if (c == 0) { 123.99988454580307 } else { -0.1 };
+    say(y);
+    say(narrow(if (c == 1) { 237567.45556640625 } else { -25599.91912841797 }));
+    return c * 3 + 1;
+}
+fn narrow(x: f32): f32 { return x; }
+fn literals(): i64 {
+    say(0.0); say(-0.0); say(1.0); say(-1.5); say(0.1); say(-0.1); say(3.141592653589793);
+    say(123.99988454580307); say(-123456789012345678901234567890.0); say(-2048.0); say(9007199254740993.0);
+    say(0.0000000000000000000000000000000000000000000014);
+    return 0;
+}
+
+# Operands that wait while others are worked out, across calls too, and a parameter and a result of each kind.
+fn nest(a: f64, b: f64, c: f64, d: f64): f64 {
+    return a / ((c - (d - (a - (b - (b * d))))) / (f64_sqrt((d - (a - (c * b)))) + twice(a - twice(b * c))));
+}
+fn twice(x: f64): f64 { return x + x; }
+fn half(x: f32): f32 { return x / 2.0; }
+fn mixed(a: f32, n, b: f64, m, c: f32, d: f64, e: f32, f: f64): f64 {
+    return f64_from(n) * b + f32_to(a - c * e) - d / f + f64_from(m);
+}
+fn early(x: f64): f64 {
+    defer { say(7); }
+    if (x < 0.0) { return -x; }
+    return x * 0.5;
+}
+fn through(p, x: f64): f64 { var r: f64 = callptr(p, x); return r + 1.0; }
+fn calls(a: f64, b: f64): i64 {
+    say(nest(a, b, a - b, a * b));
+    say(twice(a) - twice(b));
+    say(half(f32_from(a)) + half(f32_from(b)));
+    say(mixed(f32_from(a), 3, b, 4, f32_from(b), a, 1.5, 0.3));
+    say(early(a)); say(early(b));
+    say(through(&twice, a));
+    var held = |x| f64_sub(f64_mul(x, a), b);
+    say(callptr(held, b));
+    return 0;
+}
+# Slots past what an instruction's offset holds.
+fn far(a: f64, b: f64): i64 {
+    var pad: i64[600];
+    var x: f64 = a;
+    var y: f32 = f32_from(b);
+    pad[0] = a; pad[599] = b;
+    x = x * b + a; y = y - 0.7;
+    say(x); say(y); say(pad[0] ^ pad[599]);
+    return 0;
+}
+
+fn all(): i64 {
+    for (var i = 0; i < NE; i = i + 1) {
+        one(edge[i]);
+        for (var j = 0; j < NE; j = j + 1) { arith(edge[i], edge[j]); compares(edge[i], edge[j]); }
+    }
+    for (var i = 0; i < 16; i = i + 1) {
+        say(f32_to(edge32[i]));
+        beside(edge32[i], 0);
+        for (var j = 0; j < 16; j = j + 1) { single(edge32[i], edge32[j]); }
+    }
+    for (var i = 0; i < 400; i = i + 1) {
+        var a = pick();
+        var b = pick();
+        arith(a, b); compares(a, b); one(a); calls(a, b); far(a, b);
+        single(f32_from(a), f32_from(b));
+    }
+    for (var i = 0; i < 3; i = i + 1) { say(branch(i, 2.7)); }
+    return literals();
+}
+
+# `t0` and `t4` are in the file: f64 arithmetic with an integer on its right is worked out by the compiler, its code
+# written for the warning's sake and taken back. `n1`'s code comes to stand there. `t1` to `t3` are folded with no code
+# at all, and the rest runs.
+var t0: f64 = 0.1 + 2;
+var n1 = seed ^ (seed >> 3) ^ (seed << 5) ^ (seed >> 9) ^ (seed << 11) ^ (seed >> 13) ^ (seed << 17) ^ (seed >> 19);
+var t1: f64 = 0.1 + 0.2;
+var t2: f32 = 1.5 * 0.3;
+var t3: f64 = f64_sqrt(2.0) + 0.1 * 0.7 - 0.3;
+var r1: f64 = f64_from(edge[0]) / f64_from(edge[1] << 1);
+var t4: f64 = 0.9 / 3;
+var r2: f64 = f64_from(edge[16]) + 0.25;
+say(t0); say(t1); say(t2); say(t3); say(n1); say(r1); say(t4); say(r2);
+all();
+var g1: f64 = r1 * 2.0;
+var g2: f32 = 2.0;
+g2 = g2 * 0.1;
+say(g1); say(g2); say(f64_sin(r2)); say(r2 - f64_cos(t1) * f64_sin(t4)); say(f64_fmod(7.5, r2));
+if (r1 != r1) { say(5); } else { say(6); }
+flush();
+syscall(60, 42);

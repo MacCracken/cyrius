@@ -16,7 +16,7 @@
 #            control.cyr (loops, switches, a comparison with a label behind it, every width) print what the same source
 #            prints on x86_64: as built, with --pie, and with CYRIUS_WX=0
 #   divzero  a division by zero gives 0 and its remainder the dividend, the least i64 by -1 itself and 0, as on aarch64
-#   corpus   the .tcyr files of tests/fixtures/riscv64_integer/corpus.txt pass. The library they include has float code,
+#   corpus   the .tcyr files of tests/fixtures/riscv64_integer/corpus.txt pass. The library they include has vector code,
 #            which riscv64 has no emitters for yet, in fns these tests never reach
 #
 # mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr EIDIV "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "divzero"
