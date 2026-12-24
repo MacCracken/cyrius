@@ -1830,7 +1830,7 @@ RFC 4180 CSV parser and writer. Requires alloc.cyr, string.cyr, vec.cyr, str.cyr
 
 ### chrono.cyr
 
-Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic, str (6.7.22, for `rfc3339_fmt`).
+Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic, str (6.7.22, for `rfc3339_fmt`), overflow (6.8.3).
 
 The calendar is the **proleptic Gregorian** one, for every year an i64 epoch reaches (6.7.21): a negative epoch is a
 date before 1970 (−1 is 1969-12-31T23:59:59Z), year 0 is 1 BC and a leap year, and every conversion is O(1) in the
@@ -1843,6 +1843,13 @@ have — 2023-02-29 (and 1900-02-29), 2023-04-31; a day 00 as before — and `dt
 year's last day; until 6.7.21 the day rolled into the next month (2023-02-30 read as 2023-03-02) and `%j` 000 read as
 January 1. `dt_strptime` judges the day against the year the input names wherever `%Y` sits, 1970 when it names none.
 
+Time arithmetic that does not fit an i64 **stops at its end** and what fits is exact (6.8.3): `dur_minutes` … `dur_weeks`,
+`dur_to_ms`, `dur_to_ns`, `dt_from_epoch_secs`, `dt_add` and `dt_sub` saturate as `+|` and `*|` do. `dur_add` and `dur_sub`
+add the seconds and the nanoseconds apart, so a sum is exact while its seconds fit an i64 (150,000 + 150,000 days is
+300,000 days) and is the longest Duration past that; `dt_diff` and `dur_between` are exact for any two instants. A
+result equal to `INT64_MAX` or `INT64_MIN` is a time that did not fit. Until 6.8.3 they all wrapped, to a date or a
+length of the wrong sign.
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds (`syscalls.cyr`'s `sys_clock_monotonic_ns` since 6.7.22: include that leaf alone if this is all you need) |
@@ -1853,8 +1860,8 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 | `dur_new` | `dur_new(secs, nsecs) → ptr` | Create duration struct {secs, nsecs} |
 | `dur_secs` | `dur_secs(d) → i64` | Get seconds component |
 | `dur_nsecs` | `dur_nsecs(d) → i64` | Get nanoseconds component |
-| `dur_to_ms` | `dur_to_ms(d) → i64` | Convert duration to total milliseconds |
-| `dur_to_ns` | `dur_to_ns(d) → i64` | Convert duration to total nanoseconds |
+| `dur_to_ms` | `dur_to_ms(d) → i64` | Convert duration to total milliseconds; the i64 end where it does not fit (6.8.3) |
+| `dur_to_ns` | `dur_to_ns(d) → i64` | Convert duration to total nanoseconds; the i64 end where it does not fit, past 106,751 days (6.8.3) |
 | `dur_between` | `dur_between(start_ns, end_ns) → ptr` | Measure elapsed time as duration struct |
 | `is_leap_year` | `is_leap_year(y) → 0/1` | Check if year is leap (any year, 0 and negative ones included) |
 | `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |

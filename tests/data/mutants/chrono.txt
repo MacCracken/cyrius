@@ -11,3 +11,16 @@ C1 lib/chrono.cyr clock_epoch_secs "if (rc != 0) { return 0; }" => "" -> crossos
 C2 lib/chrono.cyr clock_epoch_secs "if (rc != 0) { rc = syscall(228, CLOCK_REALTIME, &ts); }" => "" -> crossos/clock_refused.tcyr "B clock_epoch_secs reads CLOCK_REALTIME (not before clock_epoch_ns)"
 C3 lib/chrono.cyr clock_epoch_ns "if (syscall(228, CLOCK_REALTIME, &ts) != 0) { return 0; }" => "syscall(228, CLOCK_REALTIME, &ts);" -> crossos/clock_refused.tcyr "C clock_epoch_ns is 0"
 C4 lib/bench.cyr now_ns "if (syscall(228, CLOCK_MONOTONIC_RAW, &ts) != 0) { return 0; }" => "syscall(228, CLOCK_MONOTONIC_RAW, &ts);" -> crossos/clock_refused.tcyr "C lib/bench.cyr's now_ns is 0"
+
+# O1 - O9: a time that does not fit. O1 - O4 take the saturating operator back from a constructor and from the sum of a
+# Duration; O5 drops the nanoseconds' carry; O6 forgets that a sum passed the end; O7 - O9 lose the exact answer where a
+# step on the way did not fit.
+O1 lib/chrono.cyr dur_days "n *| 86400" => "n * 86400" -> crossos/chrono_out_of_range.tcyr "U dur_days(2e14) stops at the last second"
+O2 lib/chrono.cyr dt_from_epoch_secs "s *| 1000000000" => "s * 1000000000" -> crossos/chrono_out_of_range.tcyr "U dt_from_epoch_secs(1e10) is the last DateTime"
+O3 lib/chrono.cyr _chrono_total "(s *| per)" => "(s * per)" -> crossos/chrono_out_of_range.tcyr "T dur_to_ns of 200,000 days"
+O4 lib/chrono.cyr _chrono_total ") +| r;" => ") + r;" -> crossos/chrono_out_of_range.tcyr "T one past it stays there"
+O5 lib/chrono.cyr _chrono_sum " + r / 1000000000;" => ";" -> crossos/chrono_out_of_range.tcyr "S the nanoseconds carry"
+O6 lib/chrono.cyr _chrono_acc "store64(acc + 8, load64(acc + 8) + 1);" => "" -> crossos/chrono_out_of_range.tcyr "S past the end: the longest Duration"
+O7 lib/chrono.cyr _chrono_total "    if (s > 0 && r < 0) { s = s - 1; r = r + per; }\n" => "" -> crossos/chrono_out_of_range.tcyr "K dur_to_ns, parts of two signs"
+O8 lib/chrono.cyr _chrono_sum "b = 0 - 1 - bs;\n        c = 1 - c;" => "b = 0 - bs;\n        c = 0 - c;" -> crossos/chrono_out_of_range.tcyr "S one second less does"
+O9 lib/chrono.cyr _chrono_sum "if (r < 0 && (over > 0 || (over == 0 && load64(&acc) > 0)))" => "if (r < 0 && over == 0 && load64(&acc) > 0)" -> crossos/chrono_out_of_range.tcyr "S 2 ns short of the end is exact"
