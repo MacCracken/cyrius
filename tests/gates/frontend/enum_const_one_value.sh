@@ -18,7 +18,8 @@
 #   F  one file under a `mod`: its const is `us_ZQ` outside and its enum constant `ZQ`, and inside it the last one is `ZQ`
 #   V  a payload, `: stack` and `: union` variant keeps its constructor; an arm that calls it is refused as ever
 #   A  a const after the first statement, a deprecated one, a fn's own; one whose value names an enum below it
-#   X  an enum value is read in source order (the guide says so): above the enum the name is still the const
+#   X  an enum value, a top-level array's size and a field's are read in source order (the guide says so): above the enum the name is
+#      still the const
 # Each runs on every target this box can run and is compiled for the two Macs. The values on real hardware:
 # tests/tcyr/crossos/enum_const_last_definition.tcyr.
 #
@@ -212,9 +213,12 @@ row A6 "a refused const says its own error alone" no "error:<source>:2:12: unkno
 row A7 "a const over an enum constant names itself, not the enum's" no "error:<source>:2:15: const 'ZQ' is defined in terms of itself" "${E}const ZQ = ZQ + 4;\n$Z"
 row A8 "a const under an enum constant reads the enum's in its own value" 73 2:10 "const ZQ = ZQ + 4;\n${E}const Y = ZQ + 4;\nsyscall(60, Y * 10 + ZQ);\n"
 
-echo "X. pass 1 reads an enum value in source order"
+echo "X. pass 1 reads an enum value, an array's size and a field's in source order"
 row X1 "above the enum the name is the const" 73 3:10 "${C}enum D { DD = ZQ; }\n${E}syscall(60, DD * 10 + ZQ);\n"
 row X2 "... and in a const such a value reads" 73 4:10 "const Y = ZQ;\n${C}enum D { DD = Y; }\n${E}syscall(60, Y * 10 + ZQ);\n"
+row X3 "a struct field's array size" 56 3:10 "${C}struct A { a: i64[ZQ]; }\n${E}syscall(60, sizeof(A));\n"
+row X4 "a union field's array size" 56 3:10 "${C}union A { a: i64[ZQ]; b: i64; }\n${E}syscall(60, sizeof(A));\n"
+row X5 "a top-level array's size" 7 3:10 "${C}var a: i64[ZQ] = { 1, 2, 3, 4, 5, 6, 7 };\n${E}syscall(60, a[6]);\n"
 
 if [ "$GATE_ROWS" -lt 400 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 400)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi

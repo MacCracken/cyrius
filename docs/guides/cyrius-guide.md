@@ -10146,10 +10146,11 @@ fn f(v): i64 {
   const fn is refused at the call (`'pk' is private to its file`), and a `#deprecated` one warns
   once per call site — before 6.7.11 every const context ran both silently. That holds where the
   evaluator never runs the call too (6.7.14): `1 || pk()`, `0 && pk()` and an if-expression's
-  untaken arm are refused (they built), as the run-time `var X = 1 || pk();` always was. ⚠ An enum value and a top-level array size are read in pass 1, in source order: a
-  `const fn` they call must be declared above them (a top-level const need not be), and a name that is a const and,
-  further down, an enum constant still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E {
-  ZQ = 3; }`, `DD` is 7 and `ZQ` 3. So does a const such a value reads (`const Y = ZQ;` named in `D` is 7).
+  untaken arm are refused (they built), as the run-time `var X = 1 || pk();` always was. ⚠ An enum value, a top-level array size and the array size of a struct's or a union's field are read in pass 1, in
+  source order: a `const fn` they call must be declared above them (a top-level const need not be), and a name that is a
+  const and, further down, an enum constant still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E {
+  ZQ = 3; }`, `DD` is 7 and `ZQ` 3, and `struct S { a: i64[ZQ]; }` in `D`'s place has 7 elements. So does a const such a
+  value reads (`const Y = ZQ;` named in `D` is 7).
 - **A `const fn` runs at compile time only in a const context**; everywhere else it is an
   ordinary runtime call, so the disassembly shows the call you wrote (user decision,
   2026-10-07). Its body is the pure subset, **checked at the definition, called or not**:
@@ -11473,8 +11474,8 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
   gives `b == 7`, and every later `K` is the var.
 - An **enum constant** and a top-level **`const`** of one name are the same (6.8.2, the user's decision of
   2026-12-23): the last definition is the name's value for every read — an expression, a `case` label, an array
-  size, a parameter default, `#assert`, another const — above the definitions or below them (an enum value and a
-  top-level array size are the exception, § *Constants*). `enum E { ZQ = 3; } const ZQ = 7;` is 7, `const ZQ = 7; enum E { ZQ = 3; }` is 3, and `E.ZQ` is 3 in both. Another value warns once, at the later of
+  size, a parameter default, `#assert`, another const — above the definitions or below them (an enum value, a
+  top-level array size and the array size of a struct's or a union's field are the exception, § *Constants*). `enum E { ZQ = 3; } const ZQ = 7;` is 7, `const ZQ = 7; enum E { ZQ = 3; }` is 3, and `E.ZQ` is 3 in both. Another value warns once, at the later of
   the two names, whatever the const holds (a string, a float); the same value is silent. In a `private` file the
   later const is that file's own, so an earlier file's read of the bare name is refused (*'ZQ' is private to its
   file*), as with a `var`: write `E.ZQ`. Through 6.8.1 one name had two values, in either order: an expression read
