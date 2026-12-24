@@ -385,6 +385,14 @@ fn _tool(name): i64 {
     return p;
 }
 
+# The CLI with the compilers `cyrius distlib` runs beside it: it compiles a bundle for every target and refuses when one is
+# missing, so a row that runs it does not lean on an earlier row having built them. CHANGELOG [6.8.2]
+fn _tool_distlib(): i64 {
+    _tool("cycc_aarch64");
+    _tool("cycc_riscv64");
+    return _tool("cyrius");
+}
+
 fn _load_environ(): i64 {
     var cap = 65536;
     ENVP_BUF = alloc(cap);

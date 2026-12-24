@@ -185,7 +185,7 @@ fn _ds_clear_dir(dir): i64 {
 fn _deps_sidecar_gate(): i64 {
     var label = "cyrius distlib emits dist/<pkg>.deps + cyrius deps auto-resolves its leaves with no hand-authored `requires` — v6.2.47 dependency-model lever 1 Phase A (producer sidecar)";
 
-    var cyrius_bin = _tool("cyrius");
+    var cyrius_bin = _tool_distlib();
     if (file_exists(cyrius_bin) != 1) {
         _skip(label, "build/cyrius not built");
         return 0;
@@ -414,7 +414,7 @@ fn _deps_groups_gate(): i64 {
 fn _deps_modular_gate(): i64 {
     var label = "cyrius distlib --modular + consumer `modular=[...]` pulls EXACT sub-modules + transitive deps, not the whole fold — v6.2.50 dependency-model lever 1 Phase C";
 
-    var cyrius_bin = _tool("cyrius");
+    var cyrius_bin = _tool_distlib();
     if (file_exists(cyrius_bin) != 1) {
         _skip(label, "build/cyrius not built");
         return 0;
@@ -501,7 +501,7 @@ fn _deps_modular_gate(): i64 {
 fn _distlib_failloud_gate(): i64 {
     var label = "cyrius distlib --modular fails loud (non-zero) on duplicate basename + missing module — v6.2.52 closeout-deferred";
 
-    var cyrius_bin = _tool("cyrius");
+    var cyrius_bin = _tool_distlib();
     if (file_exists(cyrius_bin) != 1) {
         _skip(label, "build/cyrius not built");
         return 0;
