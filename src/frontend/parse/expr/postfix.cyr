@@ -244,6 +244,9 @@ fn _pf_ty(S, a, e): i64 {
     a = _ie_unparen(S, a, e);
     e = _ie_pe;
     if (a >= e) { return 0; }
+    # 6.8.2: `()` holds no value. `_ie_unparen` leaves it whole, and `_hl_ppchain` hands it back here: `x = ();` and
+    # `return ();` never ended. CHANGELOG [6.8.2]
+    if (e - a == 2) { if (TOKTYP(S, a) == 10) { return 0; } }
     # 6.8.0: a head in parentheses with no pointer arithmetic after it is `_hl_pchain`'s own reading (`_hl_ppchain`),
     # read once — through `_hl_psid` first it was read twice at each level of nesting. CHANGELOG [6.8.0]
     if (TOKTYP(S, a) == 10) { if (_hl_addop(S, a, e) < 0) { return _hl_pchain(S, a, e); } }

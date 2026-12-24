@@ -60,7 +60,12 @@
 #     in depth and not the primary fix.
 #   * 6.8.1: a `switch` after earlier errors. Its pre-scan and its body can see different `case`s then, and one the
 #     pre-scan never saw wrote its jump-table entry past the code buffer: SIGSEGV after the four errors.
+#     6.8.2: the errors before it are recovered from in another way, and neither source reached that write any more, so
+#     a third one does (found by a fuzz run against a compiler without the check).
+#   * 6.8.2: `()` where a value belongs. `x = ();` and `return ();` never ended, and printed nothing: two lookaheads
+#     handed the empty parentheses to each other.
 # mutant: sw_entry_unbounded src/frontend/parse/switch.cyr PARSE_SWITCH "if (val >= case_min && val <= case_max) {" => "if (0 == 0) {" -> "case 140737488355327] — died by SIGNAL"
+# mutant: empty_parens_loop src/frontend/parse/expr/postfix.cyr _pf_ty "if (e - a == 2) { if (TOKTYP(S, a) == 10) { return 0; } }" => "" -> "[fn f(): i64 { return (); }] — HUNG"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -154,6 +159,10 @@ struct S<T
 enum E<
 enum E<T
 switch ) { case 9 : { switch ( { case : { match ( { { if ) } } } { } } } case 3 case 4 case 6 } } case 140737488355327
+switch ) { case 9 : enum ( stack case 3 : { } case 4 : { } case 6 : { } case 7 : { } } case 140737488355327
+fn f(): i64 { return (); }
+var x = 1; x = ();
+var x = 1; x = ().a;
 FRAGS
 
 # ── AXIS 2 — ⭐ ANTI-VACUOUS. Valid programs must still compile AND RUN correctly.
