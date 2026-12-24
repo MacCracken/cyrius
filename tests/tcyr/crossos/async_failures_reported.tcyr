@@ -1,10 +1,12 @@
 # async_failures_reported.tcyr: what the async runtime could not do is said, not answered 0 (6.8.3).
 #
 # WHY. The runtime's own calls to the kernel failed and nobody looked at the answer:
-#   async_new       with no fd left the runtime held the error where its epoll set (kqueue, port) belongs, and ran on
+#   async_new       with no fd left the runtime held the error where its epoll set (kqueue) belongs, and ran on
 #   async_connect   (Linux) an address the kernel refuses at once gave a socket, "connected"
 #   a refused wait  (Linux) when epoll would not watch an fd, the task that asked was done, with the result 0: "end of
 #                   file" for a file's recv, stdin for an accept, exit 0 for a failed program, "too late" for a deadline
+#   async_timeout   (Linux, macOS) a signal during the wait read as "timed out", and the body was killed. On Linux so
+#                   did a stop and continue, and the limit was cut to 32 bits: 2^32 + 5 ms was 5 ms
 #   one event       (Linux) wakes every task that waits on the fd, and the second one's accept or read held the thread
 #
 # HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
@@ -21,6 +23,7 @@ include "lib/net.cyr"
 include "lib/fnptr.cyr"
 include "lib/chrono.cyr"
 include "lib/async.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
 
 #ifdef CYRIUS_TARGET_LINUX
 #define FR_POSIX
@@ -112,6 +115,60 @@ fn test_new(): i64 {
     test_group("async_new with no fd left");
     assert_eq(_fr_child(&_fr_new_no_fd), 1,
       "no runtime: 0, and its block given back (2: one without a reactor, 3: the block kept)");
+    return 0;
+}
+#endif
+
+#ifdef FR_POSIX
+var _fr_me = 0;                                             # the process that waits: never a namespace's pid 1
+
+# Bodies for async_timeout. Each answers 77.
+fn _fr_stops_parent(arg): i64 {
+    sleep_ms(100);
+    sys_kill(_fr_me, SIGSTOP);
+    sleep_ms(100);
+    sys_kill(_fr_me, SIGCONT);
+    sleep_ms(200);
+    return 77;
+}
+# `n` signals, 50 ms apart: a wait that starts afresh after each is over only after the last.
+fn _fr_signals_parent(n): i64 {
+    for (var i = 0; i < n; i += 1) {
+        sleep_ms(50);
+        sys_kill(_fr_me, 14);                               # SIGALRM, on Linux and Darwin
+    }
+    sleep_ms(200);
+    return 77;
+}
+fn _fr_naps(ms): i64 { sleep_ms(ms); return 77; }
+
+# Each in a child: async_timeout's answer, 1 for its -1.
+fn _fr_limit(fp, arg, ms): i64 {
+    _fr_me = sys_getpid();
+    if (_si_catch(14) != 0) { return 9; }
+    var r = async_timeout(fp, arg, ms);
+    if (r == 0 - 1) { return 1; }
+    return r;
+}
+fn _fr_tm_stop(): i64 { return _fr_limit(&_fr_stops_parent, 0, 60000); }
+fn _fr_tm_signal(): i64 { return _fr_limit(&_fr_signals_parent, 1, 60000); }
+fn _fr_tm_signals(): i64 { return _fr_limit(&_fr_signals_parent, 60, 300); }
+fn _fr_tm_wide(): i64 { return _fr_limit(&_fr_naps, 200, 4294967301); }
+fn _fr_tm_none(): i64 { return _fr_limit(&_fr_naps, 200, 0 - 1); }
+fn _fr_tm_look(): i64 { return _fr_limit(&_fr_naps, 3000, 0); }
+
+fn test_timeout(): i64 {
+    test_group("async_timeout: only its limit ends the wait for the body");
+    var low = _fr_low_fd();
+    assert_eq(_fr_child(&_fr_tm_signal), 77, "a signal during the wait: the body's 77 (1: it was timed out)");
+    assert_eq(_fr_child(&_fr_tm_stop), 77, "a stop and continue of the process: 77 (1: it was timed out)");
+    assert_eq(_fr_child(&_fr_tm_signals), 1,
+      "a signal every 50 ms, a limit of 300: timed out (77: each began it anew)");
+    assert_eq(_fr_child(&_fr_tm_wide), 77, "a limit of 2^32 + 5 ms: 77 (1: it was cut to 5 ms)");
+    assert_eq(_fr_child(&_fr_tm_none), 77, "a limit below 0 is none: 77");
+    assert_eq(_fr_child(&_fr_tm_look), 1, "a limit of 0 is one look: timed out");
+    assert_eq(async_timeout(&_fr_naps, 1, 60000), 77, "a body that ends in time: 77");
+    assert_eq(_fr_low_fd(), low, "... and no fd is left open");
     return 0;
 }
 #endif
@@ -397,6 +454,7 @@ fn main(): i64 {
     alloc_init();
     #ifdef FR_POSIX
     test_new();
+    test_timeout();
     #endif
     #ifdef FR_REFUSED
     test_files();

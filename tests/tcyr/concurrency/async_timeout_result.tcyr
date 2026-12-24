@@ -2,16 +2,17 @@
 # when the child actually wrote it, and -1 for every other outcome, without touching a caller fd.
 #
 # ⛔ WHY. The Linux arm forks, lets the child run the body and write an 8-byte result down a pipe,
-# and waits on the read end with epoll. It took ANY wake as "the child wrote its result": the
-# read was unchecked and the call returned `load64(&rbuf)`. A child that exits early or dies
-# writes nothing, but the pipe's write end closing wakes epoll exactly the same way (HUP), so:
+# and waits on the read end (with epoll until 6.8.3, with poll since). It took ANY wake as "the child
+# wrote its result": the read was unchecked and the call returned `load64(&rbuf)`. A child that exits
+# early or dies writes nothing, but the pipe's write end closing wakes the wait exactly the same way
+# (HUP), so:
 #   * an early-exit or killed body returned STALE STACK BYTES as its value (measured 6293997 on
 #     x86_64; on aarch64 and real pi, the PREVIOUS call's value — 42 after a body returning 42);
 #   * a FAILED fork did the same (the parent closed wfd, epoll saw HUP at once) — a fabricated
 #     result from a body that never ran;
 #   * a FAILED pipe left `pipefd` uninitialised, so the parent's "close my fds" closed whatever
 #     numbers the stack held — measured: the CALLER's fd 4 was EBADF afterwards.
-# The fix (lib/async.cyr, CHANGELOG [6.6.10]) checks pipe, fork and epoll, and accepts a result
+# The fix (lib/async.cyr, CHANGELOG [6.6.10]) checks pipe and fork, and accepts a result
 # only on an exact 8-byte read; everything else reaps the child and returns -1.
 #
 # Rows (Linux x86_64 + aarch64 only — they need rlimits, /bin/sh and pidfds; every other target
