@@ -4547,7 +4547,10 @@ every receiver a method call takes: a local, a parameter, a global, a capture, `
 through a pointer, `self.o.m()`, a call's result, a chain, and at top level. The arguments and the
 result follow the **trait member's** signature exactly as a direct call follows a fn's: by-value
 structs, a dyn formed in place, `: Str` literals, `f64` / `f32` / `bool`, vectors, any number of
-arguments; a struct result of any size, a dyn, a `*T`, an `f64` (typed: `o.rf() + 1.0` is a float
+arguments, each converted or refused as the direct call's is, the refusal naming the trait's parameter (6.8.2: through
+6.8.1 the rules for a parameter that is a pointer or takes a word were not applied - a struct or a vector into an `i64`
+or a `*i64` passed its first word, silently, a vector into a `*f64v2` crashed, and a `0` into a `*P` and an `f32v8`
+argument were refused); a struct result of any size, a dyn, a `*T`, an `f64` (typed: `o.rf() + 1.0` is a float
 add). A member declared `: Result` (a `: stack` enum) returns its pair, as a direct call does:
 `o.div(d)?` propagates, a destructure binds both, and a one-name bind is refused (`bind both`); any
 other member returns one value, so a destructure of it is refused. The callee and `self` are read

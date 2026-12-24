@@ -398,18 +398,31 @@ fn _dyn_slot_pair(S, fi, fp): i64 {
     }
     return 0;
 }
+# ⛔ 6.8.2 — A CALL THROUGH A DYN READS A PARAMETER'S TYPE WHERE THE TRAIT WRITES IT (the guide's *The call*: "the arguments
+# .. follow the trait member's signature exactly as a direct call follows a fn's"). A prototype has no definition, so every
+# reader of a parameter's declared type (`_pptr_param`, `_pvec_param`, `_pvf_param`, `_pv32_param`, `_bx_ptok`) answered
+# "none": `d.m(0)` into a `*P` was refused as an integer into a struct and an `f32v8` as an f64v4, a vector into a `*f64v2`
+# and a struct into a `*i64` passed their first word as the address (SIGSEGV), and no refusal named the parameter.
+# `_dyn_def_open` is `_gen_def_open` with the trait member's list for a prototype. Only those readers ask it: a prototype
+# has no body to read. CHANGELOG [6.8.2]
+var _dyn_pk_fi = 0 - 1;   # the prototype asked for last, and its member: one call's arguments ask many times
+var _dyn_pk_k = 0 - 1;
 # The trait member whose prototype is fn `fi` (`_dyn_proto`'s table asked backwards), or -1. Asked only of a fn with no
-# definition. CHANGELOG [6.8.2]
+# definition.
 fn _dyn_pf_k(fi): i64 {
     if (_trm_pf == 0) { return 0 - 1; }
+    if (fi == _dyn_pk_fi) { return _dyn_pk_k; }
     var k = 0;
     while (k < _trm_n) {
-        if (L64(_trm_pf + k * 8) == fi + 1) { return k; }
+        if (L64(_trm_pf + k * 8) == fi + 1) {
+            _dyn_pk_fi = fi;
+            _dyn_pk_k = k;
+            return k;
+        }
         k = k + 1;
     }
     return 0 - 1;
 }
-# The `(` of the parameter list fn `fi`'s parameters are named in: its definition's, a prototype's its trait member's.
 fn _dyn_def_open(S, fi): i64 {
     var i = _gen_def_open(S, fi);
     if (i >= 0) { return i; }

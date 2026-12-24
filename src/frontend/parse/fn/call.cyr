@@ -26,7 +26,7 @@ fn _simd_arg_typecheck(S, cls, lt, want): i64 {
 # parameter `k` of fn `fi` is read from the definition's tokens, as `_pvec_param` reads a `*V`: 2153 = `v: f32v8`,
 # 2125 = `v: f64v4`, 0 = neither, or no definition to read. CHANGELOG [6.7.13]
 fn _pv32_param(S, fi, k): i64 {
-    var o = _gen_def_open(S, fi);
+    var o = _dyn_def_open(S, fi);
     if (o < 0) { return 0; }
     if (_dps_param(S, o, k) == 0) { return 0; }
     var i = _dps_ts;

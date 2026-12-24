@@ -42,6 +42,8 @@
 #   D   6.8.2 (a7, AGENT DEFAULT beside the user's D4): a call through a `dyn`. The trait member's prototype has no definition,
 #       and a struct over 8 bytes into its integer or float parameter passed its first word, where the direct call
 #       (`o.ar(g)`) is refused; the refusal names the trait's parameter, and so does a bool's
+#       D10 - D14: every other rule about a parameter's declared type, which the prototype's readers could not see (a `0` into
+#       a `*P` and a 32-byte vector refused, a vector into a `*f64v2` a crash, an array's name and a struct into a `*i64` too)
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 #
@@ -76,6 +78,10 @@
 # mutant: tuple_judged_twice src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_err_n + _tsc_n == eb) { _sarg_type_errf(S, fi, argc, asid, an, af); }" => "_sarg_type_errf(S, fi, argc, asid, an, af);" -> "R19 "
 # mutant: depth_out_of_sync src/frontend/parse/types/ptr_ann.cyr _pa_derr "_refuse_in_sync(S);" => "" -> "R20 "
 # mutant: prototype_unjudged src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFDS(S, fi) == 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "D1 "
+# mutant: prototype_pointer_unread src/frontend/parse/fn/call_args.cyr _pptr_param "_dyn_def_open(S, fi)" => "_gen_def_open(S, fi)" -> "D10 "
+# mutant: prototype_vector_pointer_unread src/frontend/parse/fn/call_args.cyr _pvec_param "_dyn_def_open(S, fi)" => "_gen_def_open(S, fi)" -> "D10 "
+# mutant: prototype_wide_vector_unread src/frontend/parse/fn/call.cyr _pv32_param "_dyn_def_open(S, fi)" => "_gen_def_open(S, fi)" -> "D10 "
+# mutant: prototype_vector_unjudged src/frontend/parse/decl/vector.cyr _vsc_arg "if (_dyn_pf_k(fi) < 0) { return 0; }" => "return 0;" -> "D11 "
 # mutant: prototype_unnamed src/frontend/parse/expr/stamp.cyr _bx_ptok "_dyn_def_open(S, fi)" => "_gen_def_open(S, fi)" -> "D8 "
 set -u
 G=indirect_call_args_checked
@@ -296,6 +302,14 @@ refused D6 "at top level" "$(into 9:14 "'g' is the struct 'P'" n ar)" "${DT}var 
 refused D7 "a dyn parameter, the trait and the call above the struct" "$(into 2:56 "'g' is the struct 'Q'" n ar)" "trait Sh { fn ar(self, n: i64): i64; }\nfn f(d: dyn Sh): i64 { return 1 + d.ar(0 + g.b) + d.ar(g); }\nstruct Q { a: i64; b: i64; }\nvar g = Q { 1, 2 };\n"
 refused D8 "a bool parameter given 5 names the trait's parameter" "error:<source>:9:13: cannot pass a value that is not a bool to bool parameter 'b' of 'dyn Sh.bo'" "${DM}return d.bo(5); }\n"
 runs D9 "kept: a field, 8 bytes, a pointer and a struct parameter, an untyped one's word" "${DM}var p: *P = &g;\nreturn d.ar(g.b) + d.ar(o) + d.pt(p) + d.st(g) + d.un(g) + d.df(1) - 4 + d.tw(1, 2); }\n"
+DV='struct P { a: i64; b: i64; c: i64; }\nstruct S { s: i64; }\ntrait Sv { fn n(self, k: i64): i64; fn u(self, k): i64; fn pi(self, x: *i64): i64; fn pp(self, x: **P): i64; fn pt(self, x: *P): i64; fn pv(self, x: *f64v2): i64; fn v8(self, x: f32v8): i64; fn st(self, x: P): i64; }\nimpl Sv for S { fn n(self, k: i64): i64 { return k; } fn u(self, k): i64 { return k; } fn pi(self, x: *i64): i64 { return *x; } fn pp(self, x: **P): i64 { return 1; } fn pt(self, x: *P): i64 { if (x == 0) { return 1; } return x.b; } fn pv(self, x: *f64v2): i64 { return load64(x); } fn v8(self, x: f32v8): i64 { return load64(&x + 24); } fn st(self, x: P): i64 { return x.c; } }\nvar g = P { 1, 2, 3 };\nvar o = S { 3 };\nfn mkv(): f64v2 { var v: f64v2; store64(&v, 1); return v; }\n'
+DW="${DV}fn main(): i64 { var d: dyn Sv = &o; var ar: i64[2]; ar[0] = 7; var pg: *P = &g; var v: f64v2; var r = 0;\n"
+NP="to a parameter that is not a pointer to its struct type in a call to"
+runs D10 "a 0 into a pointer to a struct, a vector into a pointer to one, a 32-byte vector" "${DV}fn main(): i64 { var d: dyn Sv = &o; var v: f64v2; store64(&v, 2); var w: f32v8; store64(&w + 24, 2); var x = 1;\nreturn d.pt(0) + d.pt(&g) + d.pv(v) + d.pv(mkv()) + d.pi(&x) + d.v8(w); }\n"
+refused D11 "a vector into an integer, an untyped parameter" "error:<source>:9:9: a vector value cannot be passed to an integer parameter - 'v' is a vector, passed to parameter 'k' of 'dyn Sv.n'\nerror:<source>:10:9: a vector value cannot be passed to an integer parameter - 'mkv' returns a vector, passed to parameter 'k' of 'dyn Sv.u'" "${DW}r = d.n(v);\nr = d.u(mkv());\nreturn r; }\n"
+refused D12 "a struct into a pointer of another kind, of another depth" "error:<source>:9:10: cannot pass 'g' $NP 'dyn Sv.pi' - pass &g for its address\nerror:<source>:10:10: cannot pass 'g' $NP 'dyn Sv.pp'\nerror:<source>:11:10: cannot pass '&pg', a '**P', to a '*P' parameter in a call to 'dyn Sv.pt' - a pointer of another depth" "${DW}r = d.pi(g);\nr = d.pp(g);\nr = d.pt(&pg);\nreturn r; }\n"
+refused D13 "an array's name into a pointer" "error:<source>:9:10: cannot pass array 'ar' to pointer parameter 'x' of 'dyn Sv.pi' - an array's name is its first element; pass &ar for its address" "${DW}r = d.pi(ar);\nreturn r; }\n"
+refused D14 "an integer into a struct names the parameter" "error:<source>:9:10: cannot pass an integer to struct parameter 'x' of 'dyn Sv.st' - it takes the struct 'P'" "${DW}r = d.st(5);\nreturn r; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
 # FLOOR: the rows the 6.8.0 integration counted on the merged tree (332; 244 at the lane): a lost block is RED.

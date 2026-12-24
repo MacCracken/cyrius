@@ -779,7 +779,7 @@ fn _spv_skip(S, ti): i64 {
 # The vector type (its descriptor sid) parameter `k` of fn `fi` points at when it is declared `*V`,
 # read from the definition's tokens (a call above the definition has them too); 0 = not a `*V`.
 fn _pvec_param(S, fi, k): i64 {
-    var o = _gen_def_open(S, fi);
+    var o = _dyn_def_open(S, fi);
     if (o < 0) { return 0; }
     if (_dps_param(S, o, k) == 0) { return 0; }
     var i = _dps_ts;
@@ -792,7 +792,7 @@ fn _pvec_param(S, fi, k): i64 {
 # from the definition's tokens as `_pvec_param` reads a `*V`; 0 = none. Win64 passes it by address, under the struct
 # mask, so no SIMD mask names it there. CHANGELOG [6.7.13]
 fn _pvf_param(S, fi, k): i64 {
-    var o = _gen_def_open(S, fi);
+    var o = _dyn_def_open(S, fi);
     if (o < 0) { return 0; }
     if (_dps_param(S, o, k) == 0) { return 0; }
     var i = _dps_ts;
@@ -801,7 +801,7 @@ fn _pvf_param(S, fi, k): i64 {
 }
 # 1 = parameter `k` of fn `fi` is declared a pointer (`p: *T`, `**T`, `*fn(..)`), read as `_pvec_param` reads it.
 fn _pptr_param(S, fi, k): i64 {
-    var o = _gen_def_open(S, fi);
+    var o = _dyn_def_open(S, fi);
     if (o < 0) { return 0; }
     if (_dps_param(S, o, k) == 0) { return 0; }
     if (TOKTYP(S, _dps_ts) != 8) { return 0; }
