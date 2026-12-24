@@ -34,6 +34,7 @@ fn at(cp): i64 {
     _cur_fn_ret_stash = 0;
     _rv_cmp_cp = 0 - 1;
     _setcc_end = 0 - 1;
+    if (_rv_nan_v != 0) { vec_truncate(_rv_nan_v, 0); }
     return 0;
 }
 # What the emitters wrote from the start of the buffer, then a clean one.
@@ -94,6 +95,38 @@ fn kept(name, how): i64 {
     if (how == 2) { EMOVCA(S); }
     if (how == 3) { store32(_codebuf_base + 4, 0x13); }
     EMOVI(S, ESETCC_FUSE(S));
+    return r(name);
+}
+# ── a float literal's load, and the reload as `v` of the one that holds `was`, with code behind it or not ──
+fn lit(name, v): i64 { _rv_flit(S, v); return r(name); }
+fn relit(name, was, v, k, behind): i64 {
+    _rv_flit(S, was);
+    var e = GCP(S);
+    if (behind == 1) { EMOVCA(S); }
+    EFLIT_AT(S, 0, e, v, k);
+    return r(name);
+}
+fn fcmp(name, name32, tok): i64 { EF64_CMP(S, tok, 0); r(name); EF32_CMP(S, tok, 0); return r(name32); }
+# A NaN's stub: its site at 0, the stubs at `from`, and what stands at each.
+fn nan(name, stub, nk, from): i64 {
+    _rv_nan_call(S, nk);
+    SCP(S, from);
+    ENAN_STUBS(S);
+    w(name, 0, 12);
+    w(stub, from, GCP(S));
+    return at(0);
+}
+# Of three sites one is written over and one is taken back with nothing there again: the third alone is a call.
+fn nan_back(name): i64 {
+    _rv_nan_call(S, 4);
+    SCP(S, 4);
+    EMOVI(S, 0);
+    EMOVI(S, 0);
+    _rv_nan_call(S, 5);
+    var e = GCP(S);
+    _rv_nan_call(S, 2);
+    SCP(S, e);
+    ENAN_STUBS(S);
     return r(name);
 }
 
@@ -158,6 +191,102 @@ fn words(): i64 {
     EFLADDR_X1(S, 8999); r("EFLADDR_X1 slot 8999"); ELOAD_LOCAL_ADDR(S, 0 - 2048); r("ELOAD_LOCAL_ADDR -2048");
     ELOAD_LOCAL_ADDR(S, 0 - 2056); r("ELOAD_LOCAL_ADDR -2056");
 
+    EFLLOAD_STRUCT_INT_PAIR(S, 1); r("EFLLOAD_STRUCT_INT_PAIR slot 1");
+    EFLLOAD_STRUCT_INT_PAIR(S, 255); r("EFLLOAD_STRUCT_INT_PAIR slot 255");
+    EFLLOAD_STRUCT_INT_PAIR(S, 256); r("EFLLOAD_STRUCT_INT_PAIR slot 256");
+    EFLLOAD_STRUCT_INT_PAIR(S, 257); r("EFLLOAD_STRUCT_INT_PAIR slot 257");
+    _cur_fn_ret_stash = 8;
+    EFLLOAD_STRUCT_INT_PAIR(S, 1); r("EFLLOAD_STRUCT_INT_PAIR slot 1, a struct's pointer below it");
+    EFLSTORE_STRUCT_INT_PAIR(S, 1); r("EFLSTORE_STRUCT_INT_PAIR slot 1");
+    EFLSTORE_STRUCT_INT_PAIR(S, 256); r("EFLSTORE_STRUCT_INT_PAIR slot 256");
+    EFLSTORE_STRUCT_INT_PAIR(S, 257); r("EFLSTORE_STRUCT_INT_PAIR slot 257");
+    ESTRUCT_BYVAL_COPY(S, 0 - 16, 0 - 8, 8); r("ESTRUCT_BYVAL_COPY 8");
+    ESTRUCT_BYVAL_COPY(S, 0 - 72, 0 - 8, 64); r("ESTRUCT_BYVAL_COPY 64");
+    ESTRUCT_BYVAL_COPY(S, 0 - 80, 0 - 8, 72); r("ESTRUCT_BYVAL_COPY 72");
+    ESTRUCT_BYVAL_COPY(S, 0 - 2064, 0 - 8, 32); r("ESTRUCT_BYVAL_COPY 32, from -2064");
+    ESTRUCT_BYVAL_COPY(S, 0 - 65552, 0 - 8, 65544); r("ESTRUCT_BYVAL_COPY 65544");
+    EW128_ACCM(S, 0); r("EW128_ACCM +"); EW128_ACCM(S, 1); r("EW128_ACCM -"); EW128_ACCM(S, 2); r("EW128_ACCM =");
+    EW128_ACCI(S, 0); r("EW128_ACCI +"); EW128_ACCI(S, 1); r("EW128_ACCI -"); EW128_ACCI(S, 2); r("EW128_ACCI =");
+    EW128_CMP(S, 17); r("EW128_CMP =="); EW128_CMP(S, 18); r("EW128_CMP !="); EW128_CMP(S, 19); r("EW128_CMP <");
+    EW128_CMP(S, 20); r("EW128_CMP >"); EW128_CMP(S, 21); r("EW128_CMP <="); EW128_CMP(S, 22); r("EW128_CMP >=");
+    EW128_TST(S, 17); r("EW128_TST == 0"); EW128_TST(S, 18); r("EW128_TST != 0");
+    _rv_fload(S, 3, 11, 8, 0 - 2048); r("fld, -2048"); _rv_fload(S, 3, 11, 8, 0 - 2056); r("fld, -2056");
+    _rv_fload(S, 2, 0, 2, 2047); r("flw, 2047"); _rv_fload(S, 2, 0, 2, 2048); r("flw, 2048");
+    _rv_fstore(S, 3, 10, 8, 0 - 2048); r("fsd, -2048"); _rv_fstore(S, 3, 10, 8, 0 - 2056); r("fsd, -2056");
+    _rv_fstore(S, 2, 31, 2, 2047); r("fsw, 2047"); _rv_fstore(S, 2, 31, 2, 2048); r("fsw, 2048");
+    EW(S, _rv_fop(1, 12, 11, 7, 10)); r("fadd.d"); EW(S, _rv_fop(0x61, 2, 10, 1, 10)); r("fcvt.l.d, toward zero");
+    lit("literal 0.0", 0); lit("literal -0.0", 0x8000000000000000); lit("literal 1.0", 0x3FF0000000000000);
+    lit("literal -2499.875", 0xC0A387C000000000); lit("literal 0.1", 0x3FB999999999999A);
+    lit("literal 123.99988454580307, room for its f32", 0x405EFFFE1BC00000);
+    lit("literal 1.4e-45, which is no normal f32", 0x36A0000000000000);
+    lit("literal 2^128, which is no f32", 0x47F0000000000000);
+    relit("literal 2.0 negated", 0x4000000000000000, 0xC000000000000000, 1, 0);
+    relit("literal -2499.875 as an f32", 0xC0A387C000000000, 0xC51C3E00, 2, 0);
+    relit("literal -2499.875 as an f32, code behind it", 0xC0A387C000000000, 0xC51C3E00, 2, 1);
+    relit("literal 0.1 as an f32, code behind it", 0x3FB999999999999A, 0x3DCCCCCD, 2, 1);
+    relit("literal 123.99988454580307 as its f32's f64", 0x405EFFFE1BC00000, 0x405EFFFE20000000, 3, 0);
+    relit("literal 0.1 as its f32's f64, code behind it", 0x3FB999999999999A, 0x3FB99999A0000000, 3, 1);
+    EFSPILL(S, 1); r("EFSPILL"); EFARG(S, 1); r("EFARG f64"); EFARG(S, 2); r("EFARG f32");
+    _rv_fout(S, 2, 0); r("an f32 to a0");
+    EMIT_F64_BINOP(S, 0, 0); r("EMIT_F64_BINOP +"); EMIT_F64_BINOP(S, 1, 0); r("EMIT_F64_BINOP -");
+    EMIT_F64_BINOP(S, 2, 0); r("EMIT_F64_BINOP *"); EMIT_F64_BINOP(S, 3, 0); r("EMIT_F64_BINOP /");
+    EMIT_F32_BINOP(S, 0, 0); r("EMIT_F32_BINOP +"); EMIT_F32_BINOP(S, 1, 0); r("EMIT_F32_BINOP -");
+    EMIT_F32_BINOP(S, 2, 0); r("EMIT_F32_BINOP *"); EMIT_F32_BINOP(S, 3, 0); r("EMIT_F32_BINOP /");
+    fcmp("EF64_CMP ==", "EF32_CMP ==", 17); fcmp("EF64_CMP !=", "EF32_CMP !=", 18);
+    fcmp("EF64_CMP <", "EF32_CMP <", 19); fcmp("EF64_CMP >", "EF32_CMP >", 20);
+    fcmp("EF64_CMP <=", "EF32_CMP <=", 21); fcmp("EF64_CMP >=", "EF32_CMP >=", 22);
+    EF64_CMP(S, 68, 0); r("EF64_CMP f64_eq"); EF64_CMP(S, 69, 0); r("EF64_CMP f64_lt");
+    EF64_CMP(S, 70, 0); r("EF64_CMP f64_gt");
+    EF64_NEG(S); r("EF64_NEG"); EF64_ABS(S); r("EF64_ABS"); EF64SQRT(S); r("EF64SQRT"); EF64ROUND(S); r("EF64ROUND");
+    EF64TRUNC(S); r("EF64TRUNC"); EF64FLOOR(S); r("EF64FLOOR"); EF64CEIL(S); r("EF64CEIL"); EI2F(S); r("EI2F");
+    EF2I(S); r("EF2I"); EF32_FROM(S); r("EF32_FROM"); EF32_TO(S); r("EF32_TO");
+    nan("a NaN of two f64s", "a NaN of two f64s, the stub", 1, 16);
+    nan("a NaN of two f32s", "a NaN of two f32s, the stub", 2, 16);
+    nan("a NaN of one f64", "a NaN of one f64, the stub", 3, 16);
+    nan("a NaN narrowed", "a NaN narrowed, the stub", 4, 16);
+    nan("a NaN widened", "a NaN widened, the stub", 5, 0x100008);
+    nan("a NaN of three f32s", "a NaN of three f32s, the stub", 6, 16);
+    nan_back("three NaNs, two of them taken back");
+
+    EFLLOAD_F64V2_PAIR(S, 1); r("EFLLOAD_F64V2_PAIR slot 1");
+    EFLLOAD_F64V2_PAIR(S, 255); r("EFLLOAD_F64V2_PAIR slot 255");
+    EFLLOAD_F64V2_PAIR(S, 256); r("EFLLOAD_F64V2_PAIR slot 256");
+    EFLLOAD_F64V4_PAIR(S, 3); r("EFLLOAD_F64V4_PAIR slot 3");
+    EFLLOAD_F64V4_PAIR(S, 257); r("EFLLOAD_F64V4_PAIR slot 257");
+    _cur_fn_ret_stash = 8; EFLLOAD_F64V4_PAIR(S, 3); r("EFLLOAD_F64V4_PAIR slot 3, a struct's pointer below it");
+    EFLSTORE_F64V2_PAIR(S, 1); r("EFLSTORE_F64V2_PAIR slot 1");
+    EFLSTORE_F64V2_PAIR(S, 256); r("EFLSTORE_F64V2_PAIR slot 256");
+    EFLSTORE_F64V4_PAIR(S, 255); r("EFLSTORE_F64V4_PAIR slot 255");
+    EFLSTORE_F64V4_PAIR(S, 9000); r("EFLSTORE_F64V4_PAIR slot 9000");
+    ELOAD_F64V2_TO_XMM(S, 0, 1); r("ELOAD_F64V2_TO_XMM 0"); ELOAD_F64V2_TO_XMM(S, 3, 1); r("ELOAD_F64V2_TO_XMM 3");
+    ELOAD_F64V2_TO_XMM(S, 4, 1); r("ELOAD_F64V2_TO_XMM 4"); ELOAD_F64V2_TO_XMM(S, 7, 1); r("ELOAD_F64V2_TO_XMM 7");
+    ELOAD_F64V2_TO_XMM(S, 5, 256); r("ELOAD_F64V2_TO_XMM 5, slot 256");
+    ELOAD_F64V4_TO_XMM(S, 0, 3); r("ELOAD_F64V4_TO_XMM 0"); ELOAD_F64V4_TO_XMM(S, 3, 3); r("ELOAD_F64V4_TO_XMM 3");
+    ELOAD_F64V4_TO_XMM(S, 6, 3); r("ELOAD_F64V4_TO_XMM 6");
+    ELOAD_F64V4_TO_XMM(S, 6, 258); r("ELOAD_F64V4_TO_XMM 6, slot 258");
+    ESTOREPARM_F64V2(S, 0, 1); r("ESTOREPARM_F64V2 0"); ESTOREPARM_F64V2(S, 3, 1); r("ESTOREPARM_F64V2 3");
+    ESTOREPARM_F64V2(S, 4, 1); r("ESTOREPARM_F64V2 4"); ESTOREPARM_F64V2(S, 7, 256); r("ESTOREPARM_F64V2 7, slot 256");
+    ESTOREPARM_F64V4(S, 0, 3); r("ESTOREPARM_F64V4 0"); ESTOREPARM_F64V4(S, 3, 3); r("ESTOREPARM_F64V4 3");
+    ESTOREPARM_F64V4(S, 6, 257); r("ESTOREPARM_F64V4 6, slot 257");
+    EMIT_F64V_LOOP(S, 0, 2); r("EMIT_F64V_LOOP +"); EMIT_F64V_LOOP(S, 3, 300); r("EMIT_F64V_LOOP /, slot 300");
+    EMIT_F64V4_LOOP(S, 1, 2); r("EMIT_F64V4_LOOP -"); EMIT_F32V_LOOP(S, 2, 2); r("EMIT_F32V_LOOP *");
+    EMIT_F32V8_LOOP(S, 0, 2); r("EMIT_F32V8_LOOP +"); EMIT_F64V_UNARY(S, 0, 1); r("EMIT_F64V_UNARY, a root");
+    EMIT_F64V4_UNARY(S, 1, 1); r("EMIT_F64V4_UNARY, a sign"); EMIT_F64V_SCALE(S, 2); r("EMIT_F64V_SCALE");
+    EMIT_F64V4_SCALE(S, 256); r("EMIT_F64V4_SCALE, slot 256"); EMIT_F64V_AXPY(S, 2); r("EMIT_F64V_AXPY");
+    EMIT_F64V_FMADD(S, 3); r("EMIT_F64V_FMADD"); EMIT_F64V4_FMADD(S, 3); r("EMIT_F64V4_FMADD");
+    EMIT_F32V_FMADD(S, 3); r("EMIT_F32V_FMADD"); EMIT_F32V8_FMADD(S, 3); r("EMIT_F32V8_FMADD");
+    EMIT_F64V_DOT(S, 1); r("EMIT_F64V_DOT"); EMIT_F64V4_DOT(S, 1); r("EMIT_F64V4_DOT");
+    EMIT_F32V_DOT(S, 1); r("EMIT_F32V_DOT"); EMIT_F32V8_DOT(S, 1); r("EMIT_F32V8_DOT");
+    EMIT_IVEC_BINOP(S, 0, 1, 2); r("EMIT_IVEC_BINOP add, 1"); EMIT_IVEC_BINOP(S, 1, 2, 2); r("EMIT_IVEC_BINOP sub, 2");
+    EMIT_IVEC_BINOP(S, 2, 4, 2); r("EMIT_IVEC_BINOP mul, 4"); EMIT_IVEC_BINOP(S, 3, 8, 2); r("EMIT_IVEC_BINOP and, 8");
+    EMIT_IVEC_BINOP(S, 4, 0, 2); r("EMIT_IVEC_BINOP or, 0, a refused width");
+    EMIT_IVEC_BINOP(S, 5, 32, 2); r("EMIT_IVEC_BINOP xor, 32, a refused width");
+    EMIT_IVEC_SHIFT(S, 0, 1, 2, 7); r("EMIT_IVEC_SHIFT >> 7, 1");
+    EMIT_IVEC_SHIFT(S, 1, 8, 2, 63); r("EMIT_IVEC_SHIFT << 63, 8");
+    EMIT_IVEC_SHIFT(S, 0, 2, 2, 0 - 1); r("EMIT_IVEC_SHIFT >> a count, 2");
+    EMIT_IVEC_SHIFT(S, 1, 4, 256, 0 - 1); r("EMIT_IVEC_SHIFT << a count, 4, slot 256");
+    EMIT_IVEC_DP8(S, 1); r("EMIT_IVEC_DP8"); EMIT_IVEC_TBL8(S, 2); r("EMIT_IVEC_TBL8");
+
     EFNPRO(S); r("EFNPRO"); EFNEPI(S); r("EFNEPI"); frame("frame 0", 0); frame("frame 16", 16);
     frame("frame 2048", 2048); frame("frame 2064", 2064); frame("frame 4096", 4096); frame("frame 4112", 4112);
     frame("frame 8192", 8192); frame("frame 72000", 72000);
@@ -219,6 +348,8 @@ fn refuse(c): i64 {
     if (c == 'k') { ECMPR(S); EJCC(S, 0x87); }
     if (c == 'l') { frame("", 0x80000010); }
     if (c == 'n') { ESETCC(S, 23); }
+    if (c == 'o') { EFLIT_AT(S, 0, 4, 0x4000000000000000, 3); }
+    if (c == 'p') { _rv_nan_call(S, 1); _rv_nan_drained(); }
     if (c == 'm') { if (EFNREDIRECT(S, 0, 4, 0x100000) == 1) { syscall(SYS_EXIT, 4); } }
     if (_had_error == 1) { syscall(SYS_EXIT, 3); }
     return 0;

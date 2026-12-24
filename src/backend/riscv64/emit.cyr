@@ -9,8 +9,13 @@
 # store (rcx, x1), a2 and a3 the second and third value of a multi-value return; a0-a5 a call's first six arguments, a
 # system call's too, and a7 its number; t0 what an address or a constant too wide for an instruction is made in, t1 a
 # far jump's scratch; s0 the frame pointer, ra the return address. No emitter leaves a value in t0 or t1 for the next.
-# tp and gp are never written: they are the loader's (thread-local storage) and the linker's. sp stays 16-aligned, so a
-# push is 16 bytes. There is no flags register: a compare is remembered, and its branch makes it (jump.cyr).
+# A float is its bits in a0 between emitters (`_BACKEND_F64_IN_FP`), an f32's zero-extended, and a parameter or a result
+# of a fn is one too. Inside one: fa1 the left operand, fa2 the right, fa0 the result, and any other of fa0-fa7 and
+# ft0-ft11. Between fns those hold a vector alone (vector.cyr). All of them are the caller's to keep, so nothing is
+# saved for them; fs0-fs11 are never written.
+# tp is the thread's slot block (lib/thread_local.cyr), written once, at the entry (ESECURE_STD_FDS), and gp, the
+# linker's, never. sp stays 16-aligned, so a push is 16 bytes. There is no flags register: a compare is remembered, and
+# its branch makes it (jump.cyr).
 #
 # A frame: s0 points at the caller's s0 (0(s0)) and the return address (8(s0)); slot k, a fn's parameters first and then
 # its locals, is at -8(k + 1)(s0). The `asm { }` blocks of lib/ are written against exactly this.
@@ -402,6 +407,100 @@ fn EASHRCL(S): i64 {     # `>>>`
 fn ESHLIMM(S, n): i64 { return EW(S, _rv_i(0x13, 1, 10, 10, n & 63)); }   # slli a0, a0, n
 
 # ================================================================
+# u128: two words, the low one first, through their address
+# ================================================================
+# The accumulator at [a1] (op 0: plus, 1: minus, 2: becomes) the u128 at [a0], or the integer in a0, zero-extended. The
+# two may be one place (`x += x`), so every word is read before the first is written. There is no carry flag: a sum of
+# two words has carried when it is below either of them, and a difference borrows when its left word is below its right
+# one. t1 and t2 are the result, t3 and t4 the accumulator, t5 the carry or the borrow. CHANGELOG [6.8.2]
+fn EW128_ACCM(S, op): i64 {
+    EW(S, 0x00053303);   # ld t1, 0(a0)
+    EW(S, 0x00853383);   # ld t2, 8(a0)
+    if (op != 2) {
+        _rv_w128_acc(S);
+        if (op == 0) {
+            EW(S, 0x006E0333);   # add t1, t3, t1
+            EW(S, 0x01C33F33);   # sltu t5, t1, t3
+            EW(S, 0x007E83B3);   # add t2, t4, t2
+            EW(S, 0x01E383B3);   # add t2, t2, t5
+        } else {
+            EW(S, 0x006E3F33);   # sltu t5, t3, t1
+            EW(S, 0x406E0333);   # sub t1, t3, t1
+            EW(S, 0x407E83B3);   # sub t2, t4, t2
+            EW(S, 0x41E383B3);   # sub t2, t2, t5
+        }
+    }
+    return _rv_w128_put(S);
+}
+fn EW128_ACCI(S, op): i64 {
+    if (op == 2) {
+        EW(S, 0x00A5B023);   # sd a0, 0(a1)
+        EW(S, 0x0005B423);   # sd zero, 8(a1)
+        return 0;
+    }
+    _rv_w128_acc(S);
+    if (op == 0) {
+        EW(S, 0x00AE0333);   # add t1, t3, a0
+        EW(S, 0x01C33F33);   # sltu t5, t1, t3
+        EW(S, 0x01EE83B3);   # add t2, t4, t5
+    } else {
+        EW(S, 0x00AE3F33);   # sltu t5, t3, a0
+        EW(S, 0x40AE0333);   # sub t1, t3, a0
+        EW(S, 0x41EE83B3);   # sub t2, t4, t5
+    }
+    return _rv_w128_put(S);
+}
+fn _rv_w128_acc(S): i64 {
+    EW(S, 0x0005BE03);   # ld t3, 0(a1)
+    EW(S, 0x0085BE83);   # ld t4, 8(a1)
+    return 0;
+}
+fn _rv_w128_put(S): i64 {
+    EW(S, 0x0065B023);   # sd t1, 0(a1)
+    EW(S, 0x0075B423);   # sd t2, 8(a1)
+    return 0;
+}
+# a0 = the u128 at [a1] <op> the one at [a0], 0 or 1, unsigned over all 128 bits; `op` is a comparison's token, 17 to 22
+# (_rv_set2). The high words decide where they differ, and the low ones where they do not. A `>` is the `<` of the two
+# the other way round, and `<=` and `>=` are what `>` and `<` are not. CHANGELOG [6.8.2]
+fn EW128_CMP(S, op): i64 {
+    var l = 11;
+    var r = 10;
+    if (op == 20 || op == 21) { l = 10; r = 11; }
+    _rv_ld(S, 6, l, 0);
+    _rv_ld(S, 7, l, 8);
+    _rv_ld(S, 28, r, 0);
+    _rv_ld(S, 29, r, 8);
+    if (op == 17 || op == 18) {
+        EW(S, 0x01C34333);   # xor t1, t1, t3
+        EW(S, 0x01D3C3B3);   # xor t2, t2, t4
+        return _rv_w128_zero(S, op);
+    }
+    EW(S, 0x01D3B533);   # sltu a0, t2, t4
+    EW(S, 0x01D39463);   # bne t2, t4, 8
+    EW(S, 0x01C33533);   # sltu a0, t1, t3
+    if (op == 21 || op == 22) {
+        EW(S, 0x00154513);   # xori a0, a0, 1
+    }
+    return 0;
+}
+# a0 = 1 when the u128 at [a0] is 0 (op 17) or is not (18).
+fn EW128_TST(S, op): i64 {
+    EW(S, 0x00053303);   # ld t1, 0(a0)
+    EW(S, 0x00853383);   # ld t2, 8(a0)
+    return _rv_w128_zero(S, op);
+}
+fn _rv_w128_zero(S, op): i64 {
+    EW(S, 0x00736533);   # or a0, t1, t2
+    if (op == 17) {
+        EW(S, 0x00153513);   # seqz a0, a0
+        return 0;
+    }
+    EW(S, 0x00A03533);   # snez a0, a0
+    return 0;
+}
+
+# ================================================================
 # Through an address in a register
 # ================================================================
 # Loaded from [a0].
@@ -477,6 +576,18 @@ fn EFLSTORE_W(S, idx, width): i64 { return _rv_store(S, _rv_swidth(width), 10, 8
 fn EFLADDR(S, lli): i64 { return _rv_add(S, 10, 8, _rv_slot(lli)); }
 fn EFLADDR_X1(S, lli): i64 { return _rv_add(S, 11, 8, _rv_slot(lli)); }
 fn ELOAD_LOCAL_ADDR(S, adisp): i64 { return _rv_add(S, 10, 8, adisp); }   # by its distance from s0
+# A pair that a fn returns in a0 and a1 (a struct of 9 to 16 bytes, a `Str`, a `dyn`) from slot `idx`, its low word
+# there and its high one at +8, and into it. The high word goes to a2 as well: `var a, b = f();` and `rethi()` read a
+# second value there (EMOVRA_RDX). CHANGELOG [6.8.2]
+fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
+    _rv_ld(S, 10, 8, _rv_slot(idx));
+    _rv_ld(S, 11, 8, _rv_slot(idx) + 8);
+    return _rv_mv(S, 12, 11);
+}
+fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 {
+    _rv_sd(S, 10, 8, _rv_slot(idx));
+    return _rv_sd(S, 11, 8, _rv_slot(idx) + 8);
+}
 
 # ================================================================
 # Frames
@@ -537,16 +648,44 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
     EPATCHFRAME(S, patch, (nslots * 8 + 15) & (0 - 16));
     return _rv_leave(S);
 }
+# A larger struct is returned through the caller's pointer, kept at `stash_disp` from s0: `aligned` bytes, a multiple of
+# 8, copied from `src_disp` to where it points. The pointer is the call's value, so it stays in a0. Up to eight words go
+# one after the other, more in a loop: a1 and a2 the two places, a3 the source's end. CHANGELOG [6.8.2]
+fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
+    _rv_ld(S, 10, 8, stash_disp);
+    if (aligned <= 64) {
+        var i = 0;
+        while (i < aligned) {
+            _rv_ld(S, 6, 8, src_disp + i);
+            _rv_sd(S, 6, 10, i);
+            i = i + 8;
+        }
+        return 0;
+    }
+    _rv_add(S, 11, 8, src_disp);
+    _rv_mv(S, 12, 10);
+    _rv_add(S, 13, 11, aligned);
+    EW(S, 0x0005B303);   # ld t1, 0(a1)
+    EW(S, 0x00663023);   # sd t1, 0(a2)
+    EW(S, 0x00858593);   # addi a1, a1, 8
+    EW(S, 0x00860613);   # addi a2, a2, 8
+    EW(S, 0xFED598E3);   # bne a1, a3, -16
+    return 0;
+}
 # What a fn returns, kept over its `defer` blocks, which are ordinary code: a0 and a1, and the second and third value of
-# a multi-value return, a2 and a3. No value comes back in a float register yet (`_BACKEND_F64_IN_FP` 0): one that does
-# belongs here too. The area is cleared before it is released, for the wipe of a `secret var` is one of the blocks
-# (aarch64/emit.cyr keeps the why).
+# a multi-value return, a2 and a3; a vector, fa0 and fa1, and one of 32 bytes fa2 and fa3 too (vector.cyr). The area
+# is cleared before it is released, for the wipe of a `secret var` is one of the blocks (aarch64/emit.cyr keeps the
+# why).
 fn EDEFER_SAVE(S): i64 {
-    EW(S, 0xFE010113);   # addi sp, sp, -32
+    EW(S, 0xFC010113);   # addi sp, sp, -64
     EW(S, 0x00A13023);   # sd a0, 0(sp)
     EW(S, 0x00B13423);   # sd a1, 8(sp)
     EW(S, 0x00C13823);   # sd a2, 16(sp)
     EW(S, 0x00D13C23);   # sd a3, 24(sp)
+    EW(S, 0x02A13027);   # fsd fa0, 32(sp)
+    EW(S, 0x02B13427);   # fsd fa1, 40(sp)
+    EW(S, 0x02C13827);   # fsd fa2, 48(sp)
+    EW(S, 0x02D13C27);   # fsd fa3, 56(sp)
     return 0;
 }
 fn EDEFER_RESTORE(S): i64 {
@@ -554,11 +693,19 @@ fn EDEFER_RESTORE(S): i64 {
     EW(S, 0x00813583);   # ld a1, 8(sp)
     EW(S, 0x01013603);   # ld a2, 16(sp)
     EW(S, 0x01813683);   # ld a3, 24(sp)
+    EW(S, 0x02013507);   # fld fa0, 32(sp)
+    EW(S, 0x02813587);   # fld fa1, 40(sp)
+    EW(S, 0x03013607);   # fld fa2, 48(sp)
+    EW(S, 0x03813687);   # fld fa3, 56(sp)
     EW(S, 0x00013023);   # sd zero, 0(sp)
     EW(S, 0x00013423);   # sd zero, 8(sp)
     EW(S, 0x00013823);   # sd zero, 16(sp)
     EW(S, 0x00013C23);   # sd zero, 24(sp)
-    EW(S, 0x02010113);   # addi sp, sp, 32
+    EW(S, 0x02013023);   # sd zero, 32(sp)
+    EW(S, 0x02013423);   # sd zero, 40(sp)
+    EW(S, 0x02013823);   # sd zero, 48(sp)
+    EW(S, 0x02013C23);   # sd zero, 56(sp)
+    EW(S, 0x04010113);   # addi sp, sp, 64
     return 0;
 }
 
@@ -681,8 +828,14 @@ fn EPARK_ARGS_SP0(S): i64 {
 # and openat where it answers EBADF; exit 127 when that fails. An ordinary start walks the vector and issues no
 # syscall. t0-t2, a0-a2, a7 and s1 are free at the landing, and sp is left as it was; a0 leaves as 0, so a program with
 # no exit value exits 0. CHANGELOG [6.8.1]
+#
+# First, tp = 0: "no block yet", what a library reads before it uses the thread's slots, and what x86_64's and aarch64's
+# registers hold at a start. Linux clears those two at an execve and leaves riscv64's tp as the calling process had it:
+# an address of that process, not of this one. qemu-riscv64 starts a program with 0, so no test under it sees this.
+# CHANGELOG [6.8.2]
 fn ESECURE_STD_FDS(S): i64 {
     if (L64(S + 0x18FCA0) != 0) { return 0; }
+    EW(S, 0x00000213);   # li tp, 0
     EW(S, 0x00013283);   # ld t0, 0(sp)                  argc
     EW(S, 0x01010313);   # addi t1, sp, 16
     EW(S, 0x00329293);   # slli t0, t0, 3
@@ -775,76 +928,6 @@ fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 { return _rv_declined("ESWITCH_
 fn ESWITCH_DISPATCH_TABLE(S, range): i64 { return _rv_declined("ESWITCH_DISPATCH_TABLE"); }
 fn EFLADDR_X8(S, lli): i64 { return _rv_declined("EFLADDR_X8"); }
 fn EDROPI64(S): i64 { return _rv_declined("EDROPI64"); }
-
-# ================================================================
-# Not written yet, each stopping the compile by name (`_rv_unwritten`)
-# ================================================================
-# Struct pairs.
-fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_STRUCT_INT_PAIR"); }
-fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_STRUCT_INT_PAIR"); }
-fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 { return _rv_unwritten(S, "ESTRUCT_BYVAL_COPY"); }
-# u128.
-fn EW128_ACCI(S, op): i64 { return _rv_unwritten(S, "EW128_ACCI"); }
-fn EW128_ACCM(S, op): i64 { return _rv_unwritten(S, "EW128_ACCM"); }
-fn EW128_CMP(S, op): i64 { return _rv_unwritten(S, "EW128_CMP"); }
-fn EW128_TST(S, op): i64 { return _rv_unwritten(S, "EW128_TST"); }
-# Floats.
-fn EFSPILL(S, k): i64 { return _rv_unwritten(S, "EFSPILL"); }
-fn EFARG(S, k): i64 { return _rv_unwritten(S, "EFARG"); }
-fn EFLIT_AT(S, b, e, v, k): i64 { return _rv_unwritten(S, "EFLIT_AT"); }
-fn EMIT_FLOAT_LIT(S, fval): i64 { return _rv_unwritten(S, "EMIT_FLOAT_LIT"); }
-fn EI2F(S): i64 { return _rv_unwritten(S, "EI2F"); }
-fn EF2I(S): i64 { return _rv_unwritten(S, "EF2I"); }
-fn EF32_FROM(S): i64 { return _rv_unwritten(S, "EF32_FROM"); }
-fn EF32_TO(S): i64 { return _rv_unwritten(S, "EF32_TO"); }
-fn EMIT_F64_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F64_BINOP"); }
-fn EMIT_F32_BINOP(S, fop, tk): i64 { return _rv_unwritten(S, "EMIT_F32_BINOP"); }
-fn EF64_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF64_CMP"); }
-fn EF32_CMP(S, tok, tk): i64 { return _rv_unwritten(S, "EF32_CMP"); }
-fn EF64_NEG(S): i64 { return _rv_unwritten(S, "EF64_NEG"); }
-fn EF64_ABS(S): i64 { return _rv_unwritten(S, "EF64_ABS"); }
-fn EF64SQRT(S): i64 { return _rv_unwritten(S, "EF64SQRT"); }
-fn EF64FLOOR(S): i64 { return _rv_unwritten(S, "EF64FLOOR"); }
-fn EF64CEIL(S): i64 { return _rv_unwritten(S, "EF64CEIL"); }
-fn EF64ROUND(S): i64 { return _rv_unwritten(S, "EF64ROUND"); }
-fn EF64TRUNC(S): i64 { return _rv_unwritten(S, "EF64TRUNC"); }
-fn EF64_SIN(S): i64 { return _rv_unwritten(S, "EF64_SIN"); }
-fn EF64_COS(S): i64 { return _rv_unwritten(S, "EF64_COS"); }
-fn EF64_ATAN(S): i64 { return _rv_unwritten(S, "EF64_ATAN"); }
-fn EF64_EXP(S): i64 { return _rv_unwritten(S, "EF64_EXP"); }
-fn EF64_EXP2(S): i64 { return _rv_unwritten(S, "EF64_EXP2"); }
-fn EF64_LN(S): i64 { return _rv_unwritten(S, "EF64_LN"); }
-fn EF64_LOG2(S): i64 { return _rv_unwritten(S, "EF64_LOG2"); }
-# Vectors.
-fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V2_PAIR"); }
-fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLLOAD_F64V4_PAIR"); }
-fn EFLSTORE_F64V2_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V2_PAIR"); }
-fn EFLSTORE_F64V4_PAIR(S, idx): i64 { return _rv_unwritten(S, "EFLSTORE_F64V4_PAIR"); }
-fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V2_TO_XMM"); }
-fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ELOAD_F64V4_TO_XMM"); }
-fn ESTOREPARM_F64V2(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V2"); }
-fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 { return _rv_unwritten(S, "ESTOREPARM_F64V4"); }
-fn EMIT_F64V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_LOOP"); }
-fn EMIT_F64V_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_UNARY"); }
-fn EMIT_F64V_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_SCALE"); }
-fn EMIT_F64V_AXPY(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_AXPY"); }
-fn EMIT_F64V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_DOT"); }
-fn EMIT_F64V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V_FMADD"); }
-fn EMIT_F64V4_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_LOOP"); }
-fn EMIT_F64V4_UNARY(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_UNARY"); }
-fn EMIT_F64V4_SCALE(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_SCALE"); }
-fn EMIT_F64V4_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_DOT"); }
-fn EMIT_F64V4_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F64V4_FMADD"); }
-fn EMIT_F32V_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_LOOP"); }
-fn EMIT_F32V_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_DOT"); }
-fn EMIT_F32V_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V_FMADD"); }
-fn EMIT_F32V8_LOOP(S, op, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_LOOP"); }
-fn EMIT_F32V8_DOT(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_DOT"); }
-fn EMIT_F32V8_FMADD(S, vbase): i64 { return _rv_unwritten(S, "EMIT_F32V8_FMADD"); }
-fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_BINOP"); }
-fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 { return _rv_unwritten(S, "EMIT_IVEC_SHIFT"); }
-fn EMIT_IVEC_DP8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_DP8"); }
-fn EMIT_IVEC_TBL8(S, vbase): i64 { return _rv_unwritten(S, "EMIT_IVEC_TBL8"); }
 
 # ================================================================
 # Inline assembly

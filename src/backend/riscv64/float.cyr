@@ -1,0 +1,369 @@
+# ================================================================
+# RISC-V 64 FLOATS
+# ================================================================
+# The scalar f64 and f32 emitters, and the instruction formats of the float unit, which vector.cyr uses too. emit.cyr
+# says which registers they may use. CHANGELOG [6.8.2]
+
+# ================================================================
+# Words
+# ================================================================
+# OP-FP: an operation of the float unit, or a move or a conversion between it and the integer registers. `rs2` is the
+# second operand, or a number that says which conversion; `rm` how a result is rounded (7: as fcsr says, which starts at
+# "to nearest, even" and which nothing here writes), or, where nothing is, which instruction of a group it is.
+fn _rv_fop(f7, rs2, rs1, rm, rd): i64 {
+    return (f7 << 25) | (rs2 << 20) | (rs1 << 15) | (rm << 12) | (rd << 7) | 0x53;
+}
+# f register `fd` = what is at base + off, and `fs` stored there: f3 is 3 for eight bytes (fld, fsd) and 2 for four
+# (flw, fsw). They copy bits, whatever these are. A far offset goes through t0, as an integer's does (_rv_at).
+fn _rv_fload(S, f3, fd, base, off): i64 {
+    var lo = _rv_at(S, base, off);
+    return EW(S, _rv_i(0x07, f3, fd, _rv_ab, lo));
+}
+fn _rv_fstore(S, f3, fs, base, off): i64 {
+    var lo = _rv_at(S, base, off);
+    return EW(S, _rv_s(f3, fs, _rv_ab, lo) | 4);   # a store's opcode is 0x23, a float store's 0x27
+}
+
+# `k` is a float's kind throughout: 1 an f64, 2 an f32. `f7` names an instruction's f32 form; its f64 form is one more.
+fn _rv_fopk(f7, k, rs2, rs1, rm, rd): i64 { return _rv_fop(f7 + 2 - k, rs2, rs1, rm, rd); }
+
+# ================================================================
+# A value between a0 and an f register
+# ================================================================
+# f register `fd` = the value in a0. An f32 goes in by `fmv.w.x`, or from memory by `flw`: they box it, and one moved
+# with `fmv.d.x` reads as a NaN.
+fn _rv_fin(S, k, fd): i64 { return EW(S, _rv_fopk(0x78, k, 0, 10, 0, fd)); }
+# a0 = the value in `fs`. `fmv.x.w` sign-extends, and an f32 in a0 is its 32 bits zero-extended on every target.
+fn _rv_fout(S, k, fs): i64 {
+    EW(S, _rv_fopk(0x70, k, 0, fs, 0, 10));
+    if (k == 2) { return _rv_zx32(S); }
+    return 0;
+}
+fn _rv_zx32(S): i64 {
+    EW(S, 0x02051513);   # slli a0, a0, 32
+    EW(S, 0x02055513);   # srli a0, a0, 32
+    return 0;
+}
+# An operation on one value takes it in fa1. One on two has its left operand on the stack and its right one in a0 (what
+# EFSPILL answers is for a backend that takes the push back: x86, aarch64), and takes them in fa1 and fa2.
+fn EFSPILL(S, k): i64 { return EPUSHR(S); }
+fn EFARG(S, k): i64 { return _rv_fin(S, k, 11); }
+fn _rv_fopnds(S, k): i64 {
+    _rv_fin(S, k, 12);
+    _rv_fload(S, 4 - k, 11, 2, 0);
+    return _rv_addi(S, 2, 2, 16);
+}
+
+# ================================================================
+# Literals
+# ================================================================
+# a0 = a float literal's bits, in `_rv_li`'s one to eight words. An if-expression's branch that is one literal is loaded
+# anew where it stands once the value turns out to be an f32's (EFLIT_AT, k 3), and the f64 of an f32 takes up to five
+# words, where the literal's own bits may take four (0xBED2E0002E380000 does). So a load is five words at least, the
+# rest nops, but for a literal which that reload leaves as it is: a zero, or an f32's own value. CHANGELOG [6.8.2]
+fn EMIT_FLOAT_LIT(S, fval): i64 { return _rv_flit(S, FLIT_NUM(fval)); }
+fn _rv_flit(S, v): i64 {
+    var end = GCP(S) + 20;
+    if (_rv_flit_f32(v) == 1) { end = 0; }
+    _rv_li(S, 10, v);
+    return _rv_nops_to(S, end);
+}
+fn _rv_nops_to(S, end): i64 {
+    while (GCP(S) < end) {
+        EW(S, 0x00000013);   # nop
+    }
+    return 0;
+}
+# 1 when the f64 `v` is a zero or a normal f32's value: its low 29 bits are 0, and its exponent is one an f32 has.
+fn _rv_flit_f32(v): i64 {
+    if ((v << 1) == 0) { return 1; }
+    if ((v & 0x1FFFFFFF) != 0) { return 0; }
+    var e = (v >> 52) & 0x7FF;
+    if (e >= 897 && e <= 1150) { return 1; }
+    return 0;
+}
+# The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`: an f64's bits (k 1), an f32's (2), or the
+# f64 of its f32 (3), which keeps its length wherever it ends, for jumps land after it already. One that ends at the
+# cursor is emitted anew. One with code after it is a left operand that became an f32: only an `flw` reads it, so it is
+# loaded sign-extended, in two words at most; zero-extended, a negative one may take four where its f64 took three.
+# A reload with no room is a fault of the compiler, said by name, never a word written over the next instruction.
+# CHANGELOG [6.8.2]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    var c = GCP(S);
+    SCP(S, b);
+    if (e == c && k != 3) {
+        if (k == 1) { return _rv_flit(S, v); }
+        return _rv_li(S, 10, v);
+    }
+    if (k == 2) { v = _rv_sext(v, 32); }
+    _rv_li(S, 10, v);
+    if (GCP(S) > e) {
+        _ew("error: internal: riscv64: the float literal at code offset ", 59);
+        PRNUM(b);
+        _ew(" has no room for its reload\n", 28);
+        _die(1);
+    }
+    _rv_nops_to(S, e);
+    SCP(S, c);
+    return 0;
+}
+
+# ================================================================
+# A NaN has x86_64's bits
+# ================================================================
+# Every operation of the float unit answers the one NaN 0x7FF8000000000000 (an f32's 0x7FC00000), whatever went in. A
+# program sees x86_64's: the left operand, quieted, when that is a NaN, else the right one, quieted, and
+# 0xFFF8000000000000 (0xFFC00000) when the NaN was made from numbers; a conversion keeps the sign and what fits of the
+# payload. So a result is compared with itself, and when it is a NaN one of these stubs makes it anew:
+#   1, 2  of an operation on two f64s, on two f32s     3  on one f64 (a square root, a rounding)
+#   4     of an f64 narrowed                           5  of an f32 widened
+#   6     of fa1 * fa2 + fa3, rounded once, on f32s: the first of the three that is a NaN
+# A stub reads the operands, still in fa1 and fa2, leaves the NaN in a0 and in fa0, and writes t0, its return address,
+# t1 and fa2 besides: never ra. The move to a0 stands before the branch: measured on the board, a loop of five float
+# operations takes 1% more than without the check so, and 21% more with the move behind it. CHANGELOG [6.8.2]
+fn _rv_fresult(S, k, nk): i64 {
+    EW(S, _rv_fopk(0x50, k, 10, 10, 2, 6));   # feq t1, fa0, fa0
+    _rv_fout(S, k, 10);
+    return _rv_nan_call(S, nk);
+}
+# t1 is 0 for a NaN: stub `nk` is called then. ENAN_STUBS writes the call. Until then two words stand for it that
+# nothing else writes, `unimp` and a nop that holds nk, and the site's code offset is in `_rv_nan_v`. Shared code takes
+# a site back with the code round it (`var g: f64 = 0.1 + 2;` is worked out into the file, and its code written for the
+# warning alone: _gvi_mixw) and writes other code there, so the words are asked whether a site still stands.
+# CHANGELOG [6.8.2]
+var _rv_nan_v = 0;           # vec: the sites' code offsets
+var _rv_nan_at: i64[7];      # where each stub is
+fn _rv_nan_call(S, nk): i64 {
+    EW(S, 0x00031663);   # bnez t1, 12
+    return _rv_nan_site(S, nk);
+}
+fn _rv_nan_site(S, nk): i64 {
+    if (_rv_nan_v == 0) { _rv_nan_v = vec_new(); }
+    vec_push(_rv_nan_v, GCP(S));
+    EW(S, 0xC0001073);   # unimp
+    return _rv_addi(S, 0, 0, nk);
+}
+# The stub the site at code offset `at` calls, 0 when there is none: `end` is where the code ends.
+fn _rv_nan_asks(at, end): i64 {
+    if (at + 8 > end) { return 0; }
+    if (load32(_codebuf_base + at) != 0xC0001073) { return 0; }
+    var w = load32(_codebuf_base + at + 4);
+    var nk = w >> 20;
+    if (nk < 1 || nk > 6 || (w & 0xFFFFF) != 0x13) { return 0; }
+    return nk;
+}
+# Called by the driver between EEXIT and FIXUP, outside every function: the stubs that are asked for, then the calls.
+fn ENAN_STUBS(S): i64 {
+    if (_rv_nan_v == 0) { return 0; }
+    var end = GCP(S);
+    var n = vec_len(_rv_nan_v);
+    var want = 0;
+    var i = 0;
+    while (i < n) { want = want | (1 << _rv_nan_asks(vec_get(_rv_nan_v, i), end)); i = i + 1; }
+    if ((want & 8) != 0) {       # one operand is two of the same, so 3 runs into 1
+        _rv_nan_at[3] = GCP(S);
+        EW(S, 0x22B58653);   # fmv.d fa2, fa1
+        want = want | 2;
+    }
+    if ((want & 2) != 0) { _rv_nan_at[1] = GCP(S); _rv_nan_pair(S, 1, 51); }
+    if ((want & 64) != 0) {      # the third counts where the second is no NaN: it takes its place, and 6 runs into 2
+        _rv_nan_at[6] = GCP(S);
+        EW(S, 0xA0C62353);   # feq.s t1, fa2, fa2
+        EW(S, 0x00030463);   # beqz t1, 8
+        EW(S, 0x20D68653);   # fmv.s fa2, fa3
+        want = want | 4;
+    }
+    if ((want & 4) != 0) { _rv_nan_at[2] = GCP(S); _rv_nan_pair(S, 2, 22); }
+    if ((want & 16) != 0) { _rv_nan_at[4] = GCP(S); _rv_nan_narrow(S); }
+    if ((want & 32) != 0) { _rv_nan_at[5] = GCP(S); _rv_nan_widen(S); }
+    i = 0;
+    while (i < n) {
+        var at = vec_get(_rv_nan_v, i);
+        var nk = _rv_nan_asks(at, end);
+        if (nk != 0) { _rv_pair(_codebuf_base + at, 5, _rv_nan_at[nk] - at); }   # rd t0
+        i = i + 1;
+    }
+    vec_truncate(_rv_nan_v, 0);
+    return 0;
+}
+# FIXUP asks this: a site that was never patched would stop a program at its first NaN, by `unimp`.
+fn _rv_nan_drained(): i64 {
+    if (_rv_nan_v == 0) { return 0; }
+    if (vec_len(_rv_nan_v) == 0) { return 0; }
+    _ew("error: internal: ", 17);
+    PRNUM(vec_len(_rv_nan_v));
+    _ew(" call(s) for a NaN reached FIXUP unpatched: this driver never called ENAN_STUBS\n", 80);
+    _die(1);
+    return 0;
+}
+# Two operands of kind `k`, whose quiet bit is bit `q`. The bits above an f32's 32 go at the end.
+fn _rv_nan_pair(S, k, q): i64 {
+    EW(S, _rv_fopk(0x50, k, 11, 11, 2, 6));   # feq t1, fa1, fa1
+    EW(S, _rv_fopk(0x70, k, 0, 11, 0, 10));   # fmv.x a0, fa1
+    EW(S, 0x00030C63);   # beqz t1, 24
+    EW(S, _rv_fopk(0x50, k, 12, 12, 2, 6));   # feq t1, fa2, fa2
+    EW(S, _rv_fopk(0x70, k, 0, 12, 0, 10));   # fmv.x a0, fa2
+    EW(S, 0x00030663);   # beqz t1, 12
+    EW(S, 0xFFF00513);   # li a0, -1
+    EW(S, _rv_i(0x13, 1, 10, 10, q));         # slli a0, a0, q: neither is a NaN
+    EW(S, 0x00100313);   # li t1, 1
+    EW(S, _rv_i(0x13, 1, 6, 6, q));           # slli t1, t1, q
+    EW(S, 0x00656533);   # or a0, a0, t1
+    if (k == 2) { _rv_zx32(S); }
+    return _rv_nan_back(S, k);
+}
+fn _rv_nan_back(S, k): i64 {
+    _rv_fin(S, k, 10);
+    EW(S, 0x00028067);   # jr t0
+    return 0;
+}
+# An f64's sign to bit 31, the top 23 bits of its payload to an f32's place, all of the exponent and the quiet bit set.
+fn _rv_nan_narrow(S): i64 {
+    EW(S, 0xE2058553);   # fmv.x.d a0, fa1
+    EW(S, 0x03F55313);   # srli t1, a0, 63
+    EW(S, 0x01F31313);   # slli t1, t1, 31
+    EW(S, 0x00C51513);   # slli a0, a0, 12
+    EW(S, 0x02955513);   # srli a0, a0, 41
+    EW(S, 0x00656533);   # or a0, a0, t1
+    EW(S, 0x7FC00337);   # lui t1, 0x7FC00
+    EW(S, 0x00656533);   # or a0, a0, t1
+    return _rv_nan_back(S, 2);
+}
+# The way back: an f32's sign to bit 63, its payload to the top of an f64's.
+fn _rv_nan_widen(S): i64 {
+    EW(S, 0xE0058553);   # fmv.x.w a0, fa1
+    EW(S, 0x03F55313);   # srli t1, a0, 63
+    EW(S, 0x03F31313);   # slli t1, t1, 63
+    EW(S, 0x02951513);   # slli a0, a0, 41
+    EW(S, 0x00C55513);   # srli a0, a0, 12
+    EW(S, 0x00656533);   # or a0, a0, t1
+    EW(S, 0x00001337);   # lui t1, 1
+    EW(S, 0xFFF30313);   # addi t1, t1, -1
+    EW(S, 0x03331313);   # slli t1, t1, 51
+    EW(S, 0x00656533);   # or a0, a0, t1
+    return _rv_nan_back(S, 1);
+}
+
+# ================================================================
+# Conversions
+# ================================================================
+# The caller of EF2I, EF64SQRT and the roundings has emitted EFARG.
+fn EI2F(S): i64 {
+    EW(S, 0xD2257553);   # fcvt.d.l fa0, a0
+    return _rv_fout(S, 1, 10);
+}
+# Toward zero. Past an i64's range `fcvt.l.d` answers the nearest i64, as f64_to does, and for a NaN the greatest, where
+# f64_to is 0: a mask of the comparison takes that away.
+fn EF2I(S): i64 {
+    EW(S, 0xA2B5A353);   # feq.d t1, fa1, fa1
+    EW(S, 0xC2259553);   # fcvt.l.d a0, fa1, rtz
+    EW(S, 0x40600333);   # neg t1, t1
+    EW(S, 0x00657533);   # and a0, a0, t1
+    return 0;
+}
+fn EF32_FROM(S): i64 {
+    EFARG(S, 1);
+    EW(S, 0x4015F553);   # fcvt.s.d fa0, fa1
+    return _rv_fresult(S, 2, 4);
+}
+fn EF32_TO(S): i64 {
+    EFARG(S, 2);
+    EW(S, 0x42058553);   # fcvt.d.s fa0, fa1
+    return _rv_fresult(S, 1, 5);
+}
+
+# ================================================================
+# Operations
+# ================================================================
+# a0 = a <op> b: fop 0 add, 1 sub, 2 mul, 3 div.
+fn EMIT_F64_BINOP(S, fop, tk): i64 { return _rv_fbinop(S, fop, 1); }
+fn EMIT_F32_BINOP(S, fop, tk): i64 { return _rv_fbinop(S, fop, 2); }
+fn _rv_fbinop(S, fop, k): i64 {
+    _rv_fopnds(S, k);
+    EW(S, _rv_fopk(fop * 4, k, 12, 11, 7, 10));   # fadd, fsub, fmul, fdiv fa0, fa1, fa2
+    return _rv_fresult(S, k, k);
+}
+# a0 = a <cmp> b, 0 or 1. tok: the operators 17-22 (== != < > <= >=) and f64_eq, f64_lt, f64_gt (68, 69, 70). feq, flt
+# and fle are 0 beside a NaN, and so is every comparison but `!=`, which is what feq is not. a > b is b < a.
+fn EF64_CMP(S, tok, tk): i64 { return _rv_fcmp(S, tok, 1); }
+fn EF32_CMP(S, tok, tk): i64 { return _rv_fcmp(S, tok, 2); }
+fn _rv_fcmp(S, tok, k): i64 {
+    _rv_fopnds(S, k);
+    var a = 11;
+    var b = 12;
+    if (tok == 20 || tok == 22 || tok == 70) { a = 12; b = 11; }
+    var rm = 2;                                                          # feq
+    if (tok == 19 || tok == 20 || tok == 69 || tok == 70) { rm = 1; }    # flt
+    if (tok == 21 || tok == 22) { rm = 0; }                              # fle
+    EW(S, _rv_fopk(0x50, k, b, a, rm, 10));
+    if (tok == 18) {
+        EW(S, 0x00154513);   # xori a0, a0, 1
+    }
+    return 0;
+}
+# The sign alone, so a NaN keeps its payload.
+fn EF64_NEG(S): i64 {
+    EW(S, 0xFFF00293);   # li t0, -1
+    EW(S, 0x03F29293);   # slli t0, t0, 63
+    EW(S, 0x00554533);   # xor a0, a0, t0
+    return 0;
+}
+fn EF64_ABS(S): i64 {
+    EW(S, 0x00151513);   # slli a0, a0, 1
+    EW(S, 0x00155513);   # srli a0, a0, 1
+    return 0;
+}
+fn EF64SQRT(S): i64 {
+    EW(S, 0x5A05F553);   # fsqrt.d fa0, fa1
+    return _rv_fresult(S, 1, 3);
+}
+# The nearest integer (of two the even one), and the one toward zero, below and above. RV64GC has no instruction for
+# them: a value below 2^52 goes to an i64 and back, with its own sign, for the ceiling of -0.5 is -0.0. Any other has no
+# fraction and stays in a0 as it is, but for a NaN, which is quieted.
+fn EF64ROUND(S): i64 { return _rv_fround(S, 0); }
+fn EF64TRUNC(S): i64 { return _rv_fround(S, 1); }
+fn EF64FLOOR(S): i64 { return _rv_fround(S, 2); }
+fn EF64CEIL(S): i64 { return _rv_fround(S, 3); }
+fn _rv_fround(S, rm): i64 {
+    EW(S, 0x22B5A553);   # fabs.d fa0, fa1
+    EW(S, 0x43300313);   # li t1, 1075
+    EW(S, 0x03431313);   # slli t1, t1, 52
+    EW(S, 0xF2030653);   # fmv.d.x fa2, t1
+    EW(S, 0xA2C51353);   # flt.d t1, fa0, fa2
+    EW(S, 0x00030A63);   # beqz t1, 20
+    EW(S, _rv_fop(0x61, 2, 11, rm, 6));       # fcvt.l.d t1, fa1, rm
+    EW(S, 0xD2237553);   # fcvt.d.l fa0, t1
+    EW(S, 0x22B50553);   # fsgnj.d fa0, fa0, fa1
+    EW(S, 0xE2050553);   # fmv.x.d a0, fa0
+    EW(S, 0xA2B5A353);   # feq.d t1, fa1, fa1
+    return _rv_nan_call(S, 3);
+}
+
+# ================================================================
+# Sines, logarithms, powers
+# ================================================================
+# No instruction: lib/math.cyr's `_f64_<op>_polyfill`, as on aarch64. The argument is in a0 already, where a fn takes
+# its first. Without the fn the compile is refused, and nothing is called: FIXUP cannot patch a call of fn -1.
+fn EF64_SIN(S): i64 { return _rv_fmath(S, "_f64_sin_polyfill", 17); }
+fn EF64_COS(S): i64 { return _rv_fmath(S, "_f64_cos_polyfill", 17); }
+fn EF64_ATAN(S): i64 { return _rv_fmath(S, "_f64_atan_polyfill", 18); }
+fn EF64_EXP(S): i64 { return _rv_fmath(S, "_f64_exp_polyfill", 17); }
+fn EF64_EXP2(S): i64 { return _rv_fmath(S, "_f64_exp2_polyfill", 18); }
+fn EF64_LN(S): i64 { return _rv_fmath(S, "_f64_ln_polyfill", 16); }
+fn EF64_LOG2(S): i64 { return _rv_fmath(S, "_f64_log2_polyfill", 18); }
+var _rv_fmath_msg: u8[128];
+fn _rv_fmath(S, pf, n): i64 {
+    var fi = _FINDFN_CSTR(S, pf, n);
+    if (fi >= 0) { return ECALLFIX(S, fi); }
+    var w = _rv_fmath_put(0, pf + 1, n - 10);   # f64_<op>
+    w = _rv_fmath_put(w, " on riscv64 requires include \"lib/math.cyr\" (provides ", 54);
+    w = _rv_fmath_put(w, pf, n);
+    w = _rv_fmath_put(w, ")", 1);
+    ERR_MSG(S, &_rv_fmath_msg, w);
+    return 0;
+}
+fn _rv_fmath_put(w, p, n): i64 {
+    var i = 0;
+    while (i < n) { store8(&_rv_fmath_msg + w + i, load8(p + i)); i = i + 1; }
+    return w + n;
+}

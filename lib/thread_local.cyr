@@ -570,7 +570,7 @@ fn thread_local_alloc(): i64 {
 # Install `tls` as the current thread's thread-pointer register base.
 # x86_64: syscall(158, ARCH_SET_FS=0x1002, tls)
 # aarch64: msr TPIDR_EL0, tls
-# riscv64: mv tp, tls (an ordinary register: no compiled code ever writes it)
+# riscv64: mv tp, tls (an ordinary register: compiled code writes it once, 0 at a program's start)
 # Returns 0 on success, non-zero on failure (x86 only; aarch64 never
 # fails at EL0, and riscv64's is one move).
 # v6.6.8: never called on macOS (thread_local_init returns before it; the slots live in a

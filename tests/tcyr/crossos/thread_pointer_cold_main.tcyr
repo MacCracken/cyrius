@@ -1,0 +1,104 @@
+# thread_pointer_cold_main.tcyr: a program starts with no thread block, whatever the process that started it had, and
+# installs one of its own (6.8.2).
+#
+# WHY. "The main thread has no block until one is installed" is read off the thread pointer: sigil's crypto scratch
+# asks whether it is 0. Linux clears it at an execve on x86_64 and aarch64 and leaves riscv64's `tp` as the calling
+# process had it, so a riscv64 program started by one with threads read an address of that process. No library of 6.8.1
+# asks that way on riscv64; sigil's first Poly1305 stream, with its riscv64 arm (3.16.1), was SIGSEGV on the board 3
+# times of 3, and right under qemu, which starts a program with 0. The landing of a riscv64 executable clears it
+# (ESECURE_STD_FDS); tests/gates/platform/riscv64_core.sh holds the instruction where there is no board.
+#
+# THE ROWS
+#   cold    riscv64: `tp` is 0 at the program's first statement, before a line of any library has run
+#   own     thread_local_init() installs a block: `tp` is not 0 (riscv64), a slot starts 0 and holds what is set in it
+#   child   this file started again with an argument while that block is installed: `tp` is 0 there too (riscv64), its
+#           own block's slot starts 0 and holds what is set in it. The child answers 64 and one bit for each of the
+#           three that failed: 64 is no code it can end with by accident.
+# Measured on rv (Orange Pi RV2) with 6.8.1's compiler: cold red, and child 65. Plain qemu-riscv64 cannot start the
+# child (the box's kernel takes no riscv64 file: ENOEXEC), so that row is not run there, by name.
+# CHANGELOG [6.8.2]
+#ifdef CYRIUS_ARCH_RISCV64
+fn _tp(): i64 {
+    var v: i64 = 0;
+    asm {
+        0x13; 0x05; 0x02; 0x00;        # mv a0, tp
+        0x23; 0x3C; 0xA4; 0xFE;        # sd a0, -8(s0)
+    }
+    return v;
+}
+var cold = _tp();
+#else
+var cold = 0;
+#endif
+
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/process.cyr"
+include "lib/thread_local.cyr"
+
+var SLOT = 100;                 # past what thread_local_alloc() hands out to the libraries here (none asks)
+
+args_init();
+if (argc() > 1) {
+    var bits = 0;
+    if (cold != 0) { bits = 1; }
+    if (thread_local_init() != 1 || thread_local_get(SLOT) != 0) { bits = bits | 2; }
+    thread_local_set(SLOT, 77);
+    if (thread_local_get(SLOT) != 77) { bits = bits | 4; }
+    syscall(60, 64 + bits);
+}
+
+#ifdef CYRIUS_ARCH_RISCV64
+test_group("cold: no block at the first statement");
+assert_eq(cold, 0, "tp is 0 at the program's first statement");
+#endif
+
+test_group("own: a block of its own");
+assert_eq(thread_local_init(), 1, "thread_local_init() installs a block");
+#ifdef CYRIUS_ARCH_RISCV64
+assert_neq(_tp(), 0, "tp holds its address");
+#endif
+assert_eq(thread_local_get(SLOT), 0, "a slot starts 0");
+thread_local_set(SLOT, 4242);
+assert_eq(thread_local_get(SLOT), 4242, "and holds what is set in it");
+
+test_group("child: started while the block is installed");
+var starts = 1;
+#ifdef CYRIUS_TARGET_AGNOS
+starts = 0;
+#endif
+#ifdef CYRIUS_TARGET_CX
+starts = 0;
+#endif
+if (starts == 0) {
+    assert_skip("child: a program on this target cannot start itself (agnos has no fork, cxvm runs one program)");
+} else {
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, "child");
+    var code = exec_vec(av);
+    var why = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    if (code == 127) {              # nothing was started: ask the kernel why (it answers only when it refuses)
+        var ap: i64[3];
+        ap[0] = argv(0);
+        ap[1] = "child";
+        ap[2] = 0;
+        why = sys_execve(argv(0), &ap, 0);
+    }
+    #endif
+    if (why == 0 - 8) {             # ENOEXEC
+        assert_skip("child: this kernel starts no file of this architecture (an emulator without binfmt_misc)");
+    } else {
+        assert_eq(code, 64, "it starts with no block, and its own holds what is set in it");
+    }
+}
+
+var r = assert_summary();

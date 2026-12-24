@@ -30,7 +30,7 @@
 # error plus an undefined call reported ONE error where x86, PE and cx report two (the v6.4.62
 # multi-error contract). The multi_err rows pin that parity on every backend.
 #
-# Anti-vacuous rows: with lib/math.cyr included, f64_exp builds rc 0 on aarch64. With
+# Anti-vacuous rows: with lib/math.cyr included, f64_exp builds rc 0 on aarch64 and riscv64. With
 # CYRIUS_ASYNC=1, lib/alloc.cyr and lib/async.cyr, await/async build rc 0 on x86. A gate that
 # refused everything fails those rows.
 #
@@ -117,9 +117,11 @@ exits1() {
   pass=$((pass + 1))
 }
 
-# aarch64: the seven polyfills (x86/PE have native transcendentals; cx refuses float ops by name)
+# aarch64 and riscv64: the seven polyfills (x86/PE have native transcendentals; cx refuses float ops by name)
 for op in sin cos exp2 atan exp ln log2; do
-  exits1 a64 "pf_$op" 0 "f64_$op on aarch64 requires include \"lib/math.cyr\""
+  for c in a64:aarch64 rv64:riscv64; do
+    exits1 "${c%:*}" "pf_$op" 0 "f64_$op on ${c#*:} requires include \"lib/math.cyr\" (provides _f64_${op}_polyfill)\$"
+  done
 done
 # every backend: slice, the async gate, and (with the gate open) the missing runtime helpers.
 # cx is an ordinary row since 6.6.10: it compiled against a `return 0` _read_env stub, so
@@ -149,8 +151,10 @@ for c in $HERE; do
 done
 
 # ── anti-vacuous ────────────────────────────────────────────────────────────────────────────
-rc=0; "$T/a64" < "$T/pf_ok.cyr" > "$T/o" 2>"$T/e" || rc=$?
-if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "a64 pf_ok: rc $rc — f64_exp WITH lib/math.cyr must build"; else pass=$((pass + 1)); fi
+for c in a64 rv64; do
+  rc=0; "$T/$c" < "$T/pf_ok.cyr" > "$T/o" 2>"$T/e" || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$c pf_ok: rc $rc — f64_exp WITH lib/math.cyr must build"; else pass=$((pass + 1)); fi
+done
 rc=0; CYRIUS_ASYNC=1 "$T/x86" < "$T/async_ok.cyr" > "$T/o" 2>"$T/e" || rc=$?
 if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "x86 async_ok: rc $rc — await/async WITH their libs must build"; grep '^error' "$T/e" | head -2; else pass=$((pass + 1)); fi
 
@@ -168,5 +172,5 @@ if awk '/^if \(/{last=$0} /^var fcnt = GFCNT\(S\);/{found=1; exit} END{exit (fou
 else _bad "src/main_cx.cyr: the fixup walk is no longer guarded by _had_error"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL missing_helper_error_exits_1: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS missing_helper_error_exits_1: $pass rows — 7 aarch64 polyfills + slice/await/async on$HERE exit 1 with one error, multi-error parity on each, helpers-present rows build, backstops in place$DRV_NOTYET_SAID"
+echo "PASS missing_helper_error_exits_1: $pass rows — 7 polyfills on aarch64 and on riscv64 + slice/await/async on$HERE exit 1 with one error, multi-error parity on each, helpers-present rows build, backstops in place$DRV_NOTYET_SAID"
 exit 0

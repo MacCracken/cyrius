@@ -14,7 +14,10 @@
 #            where llvm-mc is installed: the table is what the gate needs)
 #   refused  a value past its field, a pair past its reach, a branch with no compare right before it: named, no image; and
 #            two whole programs: a call of a fn with no body, and data out of an auipc's reach
-#   image    file(1) names the output, a static executable and with --pie a position-independent one
+#   image    file(1) names the output, a static executable and with --pie a position-independent one; `li tp, 0` stands
+#            right before the landing's first instruction in both, and once: Linux starts a riscv64 program with the tp
+#            of the process that called execve, and qemu with 0, so no run under it shows this (6.8.2;
+#            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board)
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
 #            constants; frames up to 70,000 bytes, nought to twenty parameters; branches, loops, a deep tail call; jumps,
 #            calls and conditions over more than 1 MiB) print what the same source prints on x86_64: as built, with --pie, and with
@@ -44,8 +47,15 @@
 # mutant: compare_fused_unread src/backend/riscv64/jump.cyr ESETCC_FUSE "{ if (load32(_codebuf_base + at + 4) != _rv_set2(op)) { return 0; } }" => "{ }" -> "words: a comparison written over"
 # mutant: le_is_lt src/backend/riscv64/jump.cyr _rv_set2 "if (op == 21 || op == 22) { return 0x00154513; }" => "" -> "words: ESETCC <="
 # mutant: defer_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x00013023);   # sd zero, 0(sp)\n" => "" -> "words: EDEFER_RESTORE"
+# mutant: vector_area_left src/backend/riscv64/emit.cyr EDEFER_RESTORE "    EW(S, 0x02013C23);   # sd zero, 56(sp)\n" => "" -> "words: EDEFER_RESTORE"
+# mutant: table_under_sp src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "_rv_addi(S, 2, 2, 0 - 16);" => "_rv_addi(S, 2, 2, 0);" -> "words: EMIT_IVEC_TBL8"
+# mutant: table_left src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "    EW(S, 0x00013423);   # sd zero, 8(sp)\n" => "" -> "words: EMIT_IVEC_TBL8"
+# mutant: four_sums_fold_in_order src/backend/riscv64/vector.cyr _rv_vdot "_rv_vfold4(S, k, 0, 2, 1, 3);" => "_rv_vfold4(S, k, 0, 1, 2, 3);" -> "words: EMIT_F64V4_DOT"
+# mutant: singles_fold_as_doubles src/backend/riscv64/vector.cyr _rv_vdot "_rv_vfold4(S, k, 0, 1, 2, 3);" => "_rv_vfold4(S, k, 0, 2, 1, 3);" -> "words: EMIT_F32V_DOT"
+# mutant: eight_sums_fold_mirrored src/backend/riscv64/vector.cyr _rv_vdot "_rv_vfold(S, k, i, i + 4);" => "_rv_vfold(S, k, i, 7 - i);" -> "words: EMIT_F32V8_DOT"
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
 # mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "    _dce_undef_check(S, &live, fcnt_pre, fnc);\n" => "" -> "refused: a call of an undefined fn"
+# mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no qemu-riscv64, no file(1)), named.
@@ -105,7 +115,7 @@ awk -F' [|] ' 'NR == FNR { w[$1] = $2; a[$1] = $3; o[++n] = $1; next }
        s[$1] = 1 }
      END { for (i = 1; i <= n; i++) if (!(o[i] in s)) print o[i] ": the harness has no such row" }' "$T/table" "$T/got" > "$T/diff"
 while IFS= read -r l; do bad "words: $l"; done < "$T/diff"
-[ "$NR_" -ge 230 ] || bad "words: only $NR_ rows in $TABLE (floor 230)"
+[ "$NR_" -ge 394 ] || bad "words: only $NR_ rows in $TABLE (floor 394)"
 [ "$GATE_FAILS" = "$r0" ] && ok "words: $NR_ rows, each the table's"
 if command -v llvm-mc > /dev/null 2>&1; then
     { echo '.option norelax'; cut -d'|' -f3 "$T/table" | sed 's/^ //' | grep -vx -- '-' | tr ';' '\n' | sed 's/^ *//'; } > "$T/t.s"
@@ -114,7 +124,7 @@ if command -v llvm-mc > /dev/null 2>&1; then
     # `# encoding: [0x13,0x05,0x00,0x00]`, the low byte first; `.word 0` is data and has none.
     sed -n 's/.*encoding: \[0x\(..\),0x\(..\),0x\(..\),0x\(..\)\].*/\4\3\2\1/p; s/^[[:space:]]*\.word[[:space:]]*0$/00000000/p' "$T/t.enc" | tr 'a-f' 'A-F' > "$T/t.got"
     NW=$(wc -l < "$T/t.want" | tr -d ' ')
-    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 440 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
+    if [ "$rc" = 0 ] && cmp -s "$T/t.want" "$T/t.got" && [ "$NW" -ge 2300 ]; then ok "words: the table's $NW are its assembly's, from llvm-mc"
     else bad "words: the table's words are not its assembly's: llvm-mc rc $rc, $(diff "$T/t.want" "$T/t.got" | sed -n 2p) $(head -1 "$T/t.err")"; fi
 else
     echo "  note: no llvm-mc, so the table's words were not assembled again"
@@ -139,6 +149,8 @@ no j 1 "a label between a compare and its branch" "at code offset 8 with no comp
 no k 1 "a condition with no branch" "riscv64 has no branch for the condition 135"
 no l 1 "a frame past 2 GiB" "2147483664 does not fit the 2 GiB a frame may take"
 no n 1 "a comparison that is none" "23 does not fit a comparison's operator, 17 to 22"
+no o 1 "a float literal's reload with no room" "the float literal at code offset 0 has no room for its reload"
+no p 1 "a NaN's call nothing patched" "1 call(s) for a NaN reached FIXUP unpatched: this driver never called ENAN_STUBS"
 rc=0; printf m | "$T/words" > /dev/null 2>&1 || rc=$?
 [ "$rc" = 4 ] && ok "refused: a redefined fn's old entry with no room for the jump" || bad "refused: a redefined fn's old entry with no room: exit $rc, want 4"
 
@@ -183,6 +195,14 @@ make_() {   # make_ <program> <mode>: $T/<program>.<mode>
 }
 make_ exit plain || true
 make_ exit pie || true
+# The landing starts by reading argc, `ld t0, 0(sp)`. An executable is the only image there is here (riscv64 refuses
+# `kernel;`, `shared;` and `object;` by name); one a host loads into its own process would have to keep the host's tp.
+for m in plain pie; do
+    od -An -v -tx4 -w4 "$T/exit.$m" | tr -d ' ' | awk '$1 == "00000213" { n++ } $1 == "00013283" && !at { at = NR; b = p } { p = $1 }
+        END { print (at ? b : "no landing"), n + 0 }' > "$T/tp"
+    [ "$(cat "$T/tp")" = "00000213 1" ] && ok "image: the thread pointer starts 0 ($m)" \
+        || bad "image: the thread pointer ($m): before the landing's first instruction, and how many 'li tp, 0' in all: $(cat "$T/tp"), want 00000213 1"
+done
 if command -v file > /dev/null 2>&1; then
     d=$(file -b "$T/exit.plain")
     case $d in "ELF 64-bit LSB executable, "*RISC-V*"double-float ABI"*"statically linked"*) ok "image: $d" ;; *) bad "image: file(1) says '$d'" ;; esac

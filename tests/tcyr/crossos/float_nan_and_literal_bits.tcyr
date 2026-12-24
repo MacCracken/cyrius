@@ -1,0 +1,107 @@
+# float_nan_and_literal_bits.tcyr: what a NaN and a literal become on their way through f64 and f32 has the same bits on
+# every target.
+#
+# A processor that has one NaN for every answer (riscv64) or no instruction that rounds to an integer (the same) needs
+# code of its own for these, and one that loads a constant in pieces reloads a literal that turns out to be an f32's in
+# the room its f64 took. Only what x86_64, aarch64, riscv64 and cx agree on is asked: a NaN made from numbers has the
+# sign the processor gives it, and of two NaN operands a signalling one goes first on aarch64.
+# In this directory so every cross-OS leg runs it. CHANGELOG [6.8.2]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+fn bits(v): i64 { return v; }
+# The value comes through a parameter, so nothing here is folded.
+fn narrowed(v, want, name): i64 { return assert_eq(f32_from(bits(v)), want, name); }
+fn widened(v, want, name): i64 { return assert_eq(f32_to(bits(v)), want, name); }
+fn conversions(): i64 {
+    narrowed(0x7FF8000000000000, 0x7FC00000, "a NaN narrowed");
+    narrowed(0xFFF8000000000000, 0xFFC00000, "a negative NaN narrowed");
+    narrowed(0xFFF4123460000000, 0xFFE091A3, "a signalling NaN narrowed: quieted, its payload's top kept");
+    narrowed(0x7FF0000000000001, 0x7FC00000, "a payload an f32 has no room for");
+    widened(0x7FC00123, 0x7FF8002460000000, "a NaN widened");
+    widened(0xFFA00789, 0xFFFC00F120000000, "a negative signalling NaN widened: quieted");
+    widened(0x7F800001, 0x7FF8000020000000, "the least payload widened");
+    narrowed(0xBFF8000000000000, 0xBFC00000, "-1.5 narrowed has nothing above its 32 bits");
+    return 0;
+}
+fn rounded(v, want, name): i64 {
+    var x: f64 = bits(v);
+    assert_eq(f64_floor(x), want, name);
+    assert_eq(f64_ceil(x), want, name);
+    assert_eq(f64_round(x), want, name);
+    assert_eq(f64_trunc(x), want, name);
+    return 0;
+}
+fn roundings(): i64 {
+    rounded(0x7FF0000000000789, 0x7FF8000000000789, "a signalling NaN rounded: quieted");
+    rounded(0xFFF8000000000456, 0xFFF8000000000456, "a negative NaN rounded");
+    rounded(0xFFF0000000000000, 0xFFF0000000000000, "-inf rounded");
+    rounded(0x4330000000000001, 0x4330000000000001, "2^52 + 1 rounded");
+    rounded(0xC340000000000001, 0xC340000000000001, "past 2^53 rounded");
+    rounded(0x7FEFFFFFFFFFFFFF, 0x7FEFFFFFFFFFFFFF, "the greatest f64 rounded");
+    rounded(0x8000000000000000, 0x8000000000000000, "-0.0 rounded");
+    var h: f64 = bits(0x432FFFFFFFFFFFFF);   # 2^52 - 0.5
+    assert_eq(f64_floor(h), 0x432FFFFFFFFFFFFE, "2^52 - 0.5 down");
+    assert_eq(f64_ceil(h), 0x4330000000000000, "2^52 - 0.5 up");
+    assert_eq(f64_round(h), 0x4330000000000000, "2^52 - 0.5 to even");
+    h = bits(0xBFE0000000000000);
+    assert_eq(f64_ceil(h), 0x8000000000000000, "ceil(-0.5) is -0.0");
+    assert_eq(f64_round(h), 0x8000000000000000, "round(-0.5) is -0.0");
+    assert_eq(f64_trunc(h), 0x8000000000000000, "trunc(-0.5) is -0.0");
+    assert_eq(f64_floor(h), 0xBFF0000000000000, "floor(-0.5) is -1.0");
+    assert_eq(f64_sqrt(bits(0xFFF0000000000789)), 0xFFF8000000000789, "the root of a signalling NaN: quieted");
+    return 0;
+}
+fn operands(n: f64, one: f64, m: f32, two: f32): i64 {
+    assert_eq(n + one, 0x7FF8000000000123, "NaN + 1.0");
+    assert_eq(one - n, 0x7FF8000000000123, "1.0 - NaN");
+    assert_eq(one / (n * one), 0x7FF8000000000123, "1.0 / (NaN * 1.0)");
+    assert_eq(m * two, 0xFFC00456, "an f32 NaN * 2.0");
+    assert_eq(two / m, 0xFFC00456, "2.0 / an f32 NaN");
+    return 0;
+}
+# A left literal beside an f32 is reloaded with the right operand's code behind it. -2499.875 is short as an f64, and as
+# an f32 whose top bit is set longer than that on a processor that has to clear the bits above it.
+fn beside(x: f32): i64 {
+    assert_eq(-2499.875 * x, 0xC51C3E00, "-2499.875 * an f32");
+    assert_eq(-2500.0 * x, 0xC51C4000, "-2500.0 * an f32");
+    assert_eq(-0.1 * x, 0xBDCCCCCD, "-0.1 * an f32");
+    assert_eq(x * -2499.875, 0xC51C3E00, "an f32 * -2499.875");
+    assert_eq(-2499.875 < x, 1, "-2499.875 < an f32");
+    return 0;
+}
+# A branch that is one literal is reloaded in place as the f64 of its f32, which can be the longer of the two.
+fn branches(c, d: f64): i64 {
+    var x: f32 = if (c == 0) { 123.99988454580307 } else { d };
+    var y: f32 = if (c == 1) { d } else { -0.023681642208430276 };
+    var z: f32 = if (c == 0) { -0.0000045001513373499336 } elif (c == 1) { 237567.45556640625 } else { d };
+    var w: f32 = if (c == 0) { d } else { -25599.91912841797 };
+    if (c == 0) {
+        assert_eq(x, 0x42F7FFF1, "123.99988454580307, a branch narrowed");
+        assert_eq(y, 0xBCC20001, "-0.023681642208430276, a branch narrowed");
+        assert_eq(z, 0xB6970001, "-0.0000045001513373499336, a branch narrowed");
+        assert_eq(w, 0x40200000, "the other branch, before a literal");
+    }
+    if (c == 1) {
+        assert_eq(x, 0x40200000, "the other branch");
+        assert_eq(y, 0x40200000, "the other branch, first");
+        assert_eq(z, 0x4867FFDD, "237567.45556640625, a branch narrowed");
+    }
+    if (c == 2) {
+        assert_eq(z, 0x40200000, "the last branch of three");
+        assert_eq(w, 0xC6C7FFD7, "-25599.91912841797, a branch narrowed");
+    }
+    return 0;
+}
+
+alloc_init();
+conversions();
+roundings();
+operands(bits(0x7FF8000000000123), 1.0, bits(0xFFC00456), 2.0);
+beside(1.0);
+branches(0, 2.5);
+branches(1, 2.5);
+branches(2, 2.5);
+var r = assert_summary();
+syscall(60, r);

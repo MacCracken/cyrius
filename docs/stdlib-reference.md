@@ -1440,7 +1440,7 @@ gcd+lcm, the `f64`-builtin polyfills, and f64 and f32 parsing. All values are f6
 patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
 
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
-`f64_atan` builtins call on aarch64, and what `f64_sin` / `f64_cos` call on
+`f64_atan` builtins call on aarch64 and riscv64, and what `f64_sin` / `f64_cos` call on
 **every** target (6.6.9 — x86 no longer emits x87 `fsin`/`fcos`, so those two
 builtins need `include "lib/math.cyr"` everywhere). Five are fdlibm / msun ports
 and `exp` / `exp2` are Arm's table-driven design (optimized-routines, glibc's since
@@ -1448,7 +1448,7 @@ and `exp` / `exp2` are Arm's table-driven design (optimized-routines, glibc's si
 **supported public entry points** for one purpose: they use only f64
 add/sub/mul/div and integer bit operations, so they return the **same bits on
 every target**, where the exp/ln family and `f64_atan` builtins are only promised
-to be within 1 ulp (x86 and Windows run x87, aarch64 the polyfill). Call them
+to be within 1 ulp (x86 and Windows run x87, aarch64 and riscv64 the polyfill). Call them
 directly when output must match across targets (a golden file, a seeded
 simulation) — the same bits on every target, not across cyrius versions (6.7.21
 changed the last bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2`
@@ -1551,7 +1551,7 @@ private; there is no public fn. Includes: fatal (the exit, a leaf of one fn; 6.8
 
 ### simd.cyr
 
-Typed SIMD wrappers over the compiler's packed-vector builtins. **SIMD Phase 5 is complete (v6.4.32): every verb runs on all four backends** — x86 (SSE + AVX2), aarch64 NEON, Windows PE (value-form params + returns, v6.4.31), and cx bytecode (per-lane scalar loops, v6.4.32). Each operation has a value-form (non-PE targets, plus PE since v6.4.31) and a pointer-form (universal) variant; the parser auto-routes `&x` calls to the `_ptr` siblings.
+Typed SIMD wrappers over the compiler's packed-vector builtins. **SIMD Phase 5 is complete (v6.4.32): every verb runs on all four backends** — x86 (SSE + AVX2), aarch64 NEON, Windows PE (value-form params + returns, v6.4.31), and cx bytecode (per-lane scalar loops, v6.4.32) — and on riscv64 since 6.8.2 (per-lane loops with x86_64's bits; its base has no vector instruction). Each operation has a value-form (non-PE targets, plus PE since v6.4.31) and a pointer-form (universal) variant; the parser auto-routes `&x` calls to the `_ptr` siblings.
 
 The surface spans four vector families plus flat-array packed verbs:
 
@@ -1559,8 +1559,8 @@ The surface spans four vector families plus flat-array packed verbs:
 - **f32v4 (4-lane) / f32v8 (8-lane, 256-bit AVX2 on x86)** — single-precision `make`/`splat`/`lane`/`add`/`sub`/`mul`/`fmadd`/`dot`. On aarch64, f32v8 routes through native f32v4 NEON (native 256-bit is x86-AVX2-only).
 - **integer vectors** — `i8v16`/`i16v8`/`i32v4`/`i64v2` (+ unsigned) with `iv_add`/`iv_sub`/`iv_mul` (mul is i16/i32/i64; there is no 8-bit vector multiply), the bitwise `iv_and`/`iv_or`/`iv_xor`, the logical shifts `iv_shr`/`iv_shl` by one count for every lane (1-byte lanes included; a count written as a number must be below the lane's bits, a computed one wraps at the lane width), the 16-entry byte lookup `iv_tbl8` (`dst[i] = table[idx[i] & 15]`; SSSE3 on x86, as `iv_dp8`) — these six since 6.7.22, with `_and`/`_or`/`_xor`/`_shr`/`_shl` wrappers on all eight signed and unsigned types and `i8v16_tbl`/`u8v16_tbl` — and `iv_dp8` (u8·i8→i32 widening int8 dot, the BitNet inner loop; exact on every target, the i32 sum wrapping past ±2^31; on x86 it needs SSE4.1 — `pmovzxbw` / `pmovsxbw` since 6.7.19, as `iv_mul` on 32-bit lanes needs `pmulld` — where it needed SSSE3).
 - **flat-array packed verbs** — `f32v_*`/`f64v_*`/`iv_*` (and the 256-bit `f32v8_*`/`f64v256_*`) over `(&dst, &a, &b, n)` pointer+count arguments: `add`/`sub`/`mul`/`div`/`sqrt`/`abs`/`fmadd`/`dot`/`scale`/`axpy`, and for `iv_*` `and`/`or`/`xor`/`shr`/`shl`/`tbl8`. Every verb runs on every backend (the cx bytecode oracle lowers them to per-lane scalar loops), and `n` is exact on every target — the packed loop covers the whole registers and a scalar tail the rest, so exactly `n` elements are read and written and a dot sums exactly `n` products. A literal `n` that is a multiple of the lanes emits no tail. Until 6.7.19 x86 and aarch64 rounded `n` up to the lane count, writing up to 3 (`f64v256_*`) or 15 (`iv_*` on bytes) elements past `dst`. `iv_dp8` is exact on every target: until 6.7.19 x86 summed each adjacent pair of u8 × i8 products in a saturating i16 (`pmaddubsw`), so a pair sum past ±32767 clamped (sixteen 255 × 127 pairs gave 262136 on x86, 518160 on aarch64 and cx); and cx returned the whole i64 sum where x86 and aarch64 wrap the i32 (70000 × 255 × -128: -2284800000 on cx, 2010167296 natively). The float VALUES are not identical on every target — two known divergences:
-  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused — one rounding, `fmla` — on aarch64 (where `f64v256_fmadd` / `f64v256_dot` delegate to them) and two roundings (`mulpd` + `addpd`, `vmulpd` + `vaddpd`) on x86 and cx; `f32v8_fma` is the reverse, fused (`vfmadd231ps`) on x86 and `fmul` + `fadd` on aarch64 and cx. For one scalar, `f64_fma` ([math.cyr](#mathcyr), 6.7.23) rounds once on every target.
-  - **A float dot's summation order is the target's**: lane accumulators reduced at the end on x86 and aarch64, one running sum on cx, so its last bits can differ.
+  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused — one rounding, `fmla` — on aarch64 (where `f64v256_fmadd` / `f64v256_dot` delegate to them) and two roundings (`mulpd` + `addpd`, `vmulpd` + `vaddpd`) on x86, riscv64 and cx; `f32v8_fma` is the reverse, fused on x86 (`vfmadd231ps`) and riscv64 (`fmadd.s`) and `fmul` + `fadd` on aarch64 and cx. For one scalar, `f64_fma` ([math.cyr](#mathcyr), 6.7.23) rounds once on every target.
+  - **A float dot's summation order is the target's**: lane accumulators reduced at the end on x86, aarch64 and riscv64 (in x86_64's order there), one running sum on cx, so its last bits can differ.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

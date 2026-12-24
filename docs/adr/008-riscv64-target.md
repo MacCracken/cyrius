@@ -38,8 +38,9 @@ without asking, which the user can turn.
    the driver's own raw numbers mean the same on both hosts. The cross-built native compiler and the one it builds of
    itself are the same bytes, so there is nothing like `build/cycc-native-aarch64` to keep in step.
 6. **`tp` is the thread's slot block, `gp` is nobody's** (agent default). `lib/thread_local.cyr` keeps the address of
-   the thread's slots in `tp`: set for the first thread by the library, for the others by the kernel at `clone`. No
-   emitter writes `tp` or `gp`; only an `asm { }` block can.
+   the thread's slots in `tp`: set for the first thread by the library, for the others by the kernel at `clone`. An
+   executable starts with `tp` 0, no block yet: Linux leaves the calling process's `tp` in it across `execve`, so the
+   entry clears it (6.8.2). No other emitter writes `tp`, and none writes `gp`; an `asm { }` block can.
 7. **What is missing is refused by name, never dropped** (agent default). An emitter nobody has written stops the
    compile at its first use a program can reach: `the riscv64 backend cannot compile this yet: EI2F is not written`,
    exit 1, no image. In a fn nothing calls it stops nothing, as a call of an undefined fn there does not. The table
@@ -69,7 +70,8 @@ without asking, which the user can turn.
 
 ## Implementation notes
 
-- `src/backend/riscv64/` has four files: `emit`, `jump`, `fixup` and `syscalls`. The dead-code pass is aarch64's own,
+- `src/backend/riscv64/` has six files: `emit`, `jump`, `fixup` and `syscalls`, and since 6.8.2 `float` (the scalar
+  floats) and `vector` (lane by lane: the base has no vector instruction). The dead-code pass is aarch64's own,
   moved to `src/backend/common/dce_words.cyr` for any backend whose instructions are all 4 bytes, and the rows of the
   system-call translation are the ones aarch64 reads, `src/backend/common/syscall_rows.cyr`.
 - What shared code needs to know about a backend it asks by name (`src/backend/common/target.cyr`), and a backend that
@@ -99,7 +101,7 @@ without asking, which the user can turn.
 
 ## Tests
 
-`tests/gates/platform/riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_integer.sh`, `riscv64_dead_code.sh`,
+`tests/gates/platform/riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_integer.sh`, `riscv64_values.sh`, `riscv64_dead_code.sh`,
 `riscv64_syscall_routes.sh`, `riscv64_peer_calls.sh`, `riscv64_asm_arms.sh` and `riscv64_selfhost_qemu.sh` (the compiler under
 qemu, on a CPU with RV64GC and nothing more too), which CI's `riscv64` job runs with the core and integer gates; the `rv64` rows of every gate that reads
 `tests/gates/drivers.inc`; `tests/gates/codegen/far_condition_every_target.sh`; on the board,

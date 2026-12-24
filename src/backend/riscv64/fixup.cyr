@@ -179,6 +179,7 @@ fn FIXUP(S): i64 {
     # `kernel;` / `shared;` / `object;`, refused by name (runtime.cyr).
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
     _rvs_stubs_drained();   # the driver wrote the stub every variable-number syscall calls (syscalls.cyr)
+    _rv_nan_drained();      # ... and the ones a NaN is made by (float.cyr)
     # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back. The word
     # added is written: what stood there was code taken back, and the dead-code pass reads up to the end.
     if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop

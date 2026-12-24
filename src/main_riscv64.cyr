@@ -22,6 +22,8 @@ include "src/backend/common/runtime.cyr"
 include "src/backend/riscv64/emit.cyr"
 include "src/backend/riscv64/jump.cyr"
 include "src/backend/riscv64/syscalls.cyr"
+include "src/backend/riscv64/float.cyr"
+include "src/backend/riscv64/vector.cyr"
 include "src/backend/common/foreign_shims.cyr"
 include "src/common/ir.cyr"
 include "src/frontend/lex/lex.cyr"
@@ -169,6 +171,7 @@ if (L64(S + 0x18FCA0) == 0) {
 _cov_tail(S);     # the execution-coverage dump, the exit value kept (parse/cov.cyr)
 EEXIT(S);
 ESYSX_STUBS(S);   # the shared stubs of a syscall whose number is not a literal, after all code
+ENAN_STUBS(S);    # ... and of a float result that is a NaN
 
 FIXUP(S);
 _capacity_warnings(S, 67108864, 1);

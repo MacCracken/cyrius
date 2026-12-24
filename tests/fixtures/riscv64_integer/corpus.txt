@@ -1,6 +1,5 @@
 # riscv64_integer.sh's corpus row: the .tcyr files, below tests/tcyr/, whose tests are integers, structs in place, calls
-# and control flow, and reach no float, vector, u128 or struct pair. One that comes to reach one leaves the list until
-# riscv64 has that group. CHANGELOG [6.8.1]
+# and control flow, and reach no float, vector, u128 or struct pair. CHANGELOG [6.8.1]
 codegen/aarch64_byte_literal_over_4096.tcyr
 codegen/aarch64_imm12_frame_field.tcyr
 codegen/callptr.tcyr

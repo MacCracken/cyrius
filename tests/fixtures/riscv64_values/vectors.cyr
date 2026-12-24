@@ -1,0 +1,131 @@
+# riscv64_values.sh: vectors as arguments and as results: all eight ordinals beside six and nine integers, vectors of
+# 16 and 32 bytes in turn, by name, through an address and as a fn's last call, into slots past what an instruction's
+# offset holds and beside a struct returned through a pointer; and results of 16 and 32 bytes over a `defer` whose
+# block works in the same registers. Every word counts, so NaNs and arbitrary bits are among them. Prints eight bytes
+# a value; exits 42. CHANGELOG [6.8.2]
+include "lib/syscalls.cyr"
+var buf: i64[4096];
+var used = 0;
+fn flush(): i64 { syscall(1, 1, &buf, used * 8); used = 0; return 0; }
+fn say(v): i64 {
+    buf[used] = v;
+    used = used + 1;
+    if (used == 4096) { flush(); }
+    return 0;
+}
+struct Six { w: i64[6]; }
+
+# Word `i` of vector `k`: a signalling NaN, an f32's NaN in the low half, or a pattern of its own.
+fn bits(k, i): i64 {
+    if (i == 1) { return 0x7FF4000000000000 | (k << 8); }
+    if (i == 2) { return 0x3FF000007FA00000 | k; }
+    return (k * 0x0101010101010101) ^ (i << 60);
+}
+fn two(k): f64v2 { var v: f64v2; store64(&v, bits(k, 0)); store64(&v + 8, bits(k, 1)); return v; }
+fn four(k): f64v4 {
+    var v: f64v4;
+    for (var i = 0; i < 4; i = i + 1) { store64(&v + 8 * i, bits(k, i)); }
+    return v;
+}
+fn eight(k): f32v8 {
+    var v: f32v8;
+    for (var i = 0; i < 4; i = i + 1) { store64(&v + 8 * i, bits(k, i)); }
+    return v;
+}
+fn singles(k): f32v4 { var v: f32v4; store64(&v, bits(k, 2)); store64(&v + 8, bits(k, 3)); return v; }
+fn ints(k): i32v4 { var v: i32v4; store64(&v, bits(k, 3)); store64(&v + 8, bits(k, 0)); return v; }
+fn say2(p): i64 { say(load64(p)); return say(load64(p + 8)); }
+fn say4(p): i64 { say2(p); return say2(p + 16); }
+
+fn all8(a: f64v2, i, b: f64v2, j, c: f32v4, k, d: f64v2, e: f64v2, l, f: i32v4, g: f64v2, m, n, h: f64v2): i64 {
+    say2(&a); say2(&b); say2(&c); say2(&d); say2(&e); say2(&f); say2(&g); say2(&h);
+    say(i); say(j); say(k); say(l); say(m);
+    return say(n);
+}
+fn wide4(a: f64v4, i, b: f32v8, j, c: f64v4, k, l, m, n, o, p, q, d: f64v4): i64 {
+    say4(&a); say4(&b); say4(&c); say4(&d);
+    say(i); say(j); say(k); say(l); say(m); say(n); say(o); say(p);
+    return say(q);
+}
+fn turns(a: f64v2, b: f64v4, c: f64v2, d: f64v4, e: f64v2, i): i64 {
+    say2(&a); say4(&b); say2(&c); say4(&d); say2(&e);
+    return say(i);
+}
+# The parameters far below s0: the first two are past the room of the rest.
+fn far_(a: f64v2, i, b: f64v4, j): Six {
+    var room: i64[700];
+    var x: f64v4 = b;
+    var y: f64v2 = a;
+    room[0] = i;
+    room[699] = j;
+    turns(y, x, a, b, y, room[0] + room[699]);
+    var s: Six;
+    for (var k = 0; k < 6; k = k + 1) { s.w[k] = room[0] * k + room[699]; }
+    store64(&s, load64(&x + 24));
+    store64(&s + 8, load64(&y + 8));
+    return s;
+}
+fn onward(k, a: f64v2, b: f64v4): i64 { return turns(a, b, a, b, a, k); }
+fn dots(a: f64v2, b: f64v2): i64 { return f64v_dot(&a, &b, 2); }
+
+# ── results, over blocks that work in the registers they come back in ──
+fn busy(k): i64 {
+    var v: f64v4 = four(k);
+    var w: f64v2 = two(k + 1);
+    f64v256_add(&v, &v, &v, 4);
+    say(dots(w, w));
+    return turns(w, v, w, v, w, k);
+}
+fn two_over(k): f64v2 { defer { busy(k); } var v: f64v2 = two(k); return v; }
+fn four_over(k): f64v4 { defer { busy(k); } defer { busy(k + 1); } var v: f64v4 = four(k); return v; }
+fn eight_over(k): f32v8 { defer { busy(k); } var v: f32v8 = eight(k); return v; }
+fn four_early(k): f64v4 {
+    defer { busy(k); }
+    if (k == 3) { return four(k + 9); }
+    var room: i64[600];
+    room[599] = k;
+    var v: f64v4 = four(room[599] + 1);
+    return v;
+}
+fn secret_over(k): f64v4 { secret var key[32]; store64(&key, k); var v: f64v4 = four(k); return v; }
+fn pass(k): f32v8 { return eight_over(k); }
+
+fn main(): i64 {
+    var a: f64v2 = two(1);
+    var b: f64v2 = two(2);
+    var c: f32v4 = singles(3);
+    var d: f64v2 = two(4);
+    var e: f64v2 = two(5);
+    var f: i32v4 = ints(6);
+    var g: f64v2 = two(7);
+    var h: f64v2 = two(8);
+    all8(a, 11, b, 12, c, 13, d, e, 14, f, g, 15, 16, h);
+    callptr(&all8, h, 21, g, 22, c, 23, e, d, 24, f, b, 25, 26, a);
+    var p: f64v4 = four(31);
+    var q: f32v8 = eight(32);
+    var r: f64v4 = four(33);
+    var s: f64v4 = four(34);
+    wide4(p, 41, q, 42, r, 43, 44, 45, 46, 47, 48, 49, s);
+    callptr(&wide4, s, 51, q, 52, p, 53, 54, 55, 56, 57, 58, 59, r);
+    turns(a, p, b, r, d, 61);
+    callptr(&turns, d, r, b, p, a, 62);
+    onward(63, a, s);
+    var t: Six = far_(a, 71, p, 72);
+    for (var k = 0; k < 6; k = k + 1) { say(t.w[k]); }
+    t = callptr(&far_, b, 73, s, 74);
+    for (var k = 0; k < 6; k = k + 1) { say(t.w[k]); }
+    for (var k = 1; k < 5; k = k + 1) {
+        a = two_over(k); say2(&a);
+        p = four_over(k); say4(&p);
+        q = eight_over(k); say4(&q);
+        p = four_early(k); say4(&p);
+        p = secret_over(k); say4(&p);
+        q = pass(k); say4(&q);
+        p = callptr(&four_over, k + 40); say4(&p);
+        two_over(k + 50);
+        turns(two_over(k), four_over(k), two(k), four_early(k), two_over(k + 1), k);
+    }
+    flush();
+    return 42;
+}
+syscall(60, main());

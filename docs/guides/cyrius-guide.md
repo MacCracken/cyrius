@@ -5983,11 +5983,15 @@ or above 2^63 (including +inf) to `0x7FFFFFFFFFFFFFFF`, and one below -2^63 (inc
 -inf) to `0x8000000000000000` — aarch64 FCVTZS's rule. x86 used to return
 `0x8000000000000000` for all three.
 
+The bits of a NaN are the target's. riscv64's are x86_64's (6.8.2): the left operand, quieted, when it is a
+NaN, else the right one, quieted, and `0xFFF8000000000000` (an f32's `0xFFC00000`) for a NaN made from
+numbers, as `0.0 / 0.0` is; aarch64 makes `0x7FF8000000000000` of that.
+
 `f64_exp`, `f64_ln`, `f64_log2` and `f64_exp2` (6.6.8) promise the same things on every
 target: a finite result within **1 ulp** of the correctly rounded value, and the IEEE-754 /
 C special values — `ln`/`log2` of ±0 is -inf, of **any** negative number is NaN, of +inf is
 +inf; `exp`/`exp2` overflow to +inf and underflow through the subnormals to +0; NaN in gives
-NaN out (its sign and payload are not promised). `log2(2^k)` is exactly `k`. On aarch64 they
+NaN out (its sign and payload are not promised). `log2(2^k)` is exactly `k`. On aarch64 and riscv64 they
 call `lib/math.cyr`'s `_f64_*_polyfill` fns (ln / log2 fdlibm and msun ports; exp / exp2 Arm's
 table-driven design, glibc's since 2.28 — 6.7.21), so include `lib/math.cyr` there.
 
@@ -5999,8 +6003,8 @@ there is no `exp2` one). (Before 6.7.21 the exp / exp2 polyfills were fdlibm's `
 rounded a subnormal result twice — `exp(-708.625718966676)` one subnormal ulp low — and
 misrounded about 10 % of normal results, `exp(1.0)` included.)
 
-What is NOT promised is the same **bits** on every target. x86 runs x87 instructions and
-aarch64 runs the polyfill; both are within 1 ulp, but they can land on different sides of a
+What is NOT promised is the same **bits** on every target. x86 runs x87 instructions,
+aarch64 and riscv64 run the polyfill; both are within 1 ulp, but they can land on different sides of a
 rounding boundary. When a program needs identical output everywhere (a golden file, a seeded
 simulation), call `_f64_exp_polyfill` / `_f64_ln_polyfill` / `_f64_log2_polyfill` /
 `_f64_exp2_polyfill` directly: they use only f64 add/sub/mul/div and integer bit operations,
@@ -6023,7 +6027,7 @@ ones. `sin(±0)` is ±0 and a tiny `x` comes back unchanged, `sin`/`cos` of ±in
 ports), so **include `lib/math.cyr` wherever you use them, x86 included** — without it the
 compile fails with a message naming the include. Because the builtin is the same code
 everywhere, sin and cos give the same **bits** on every target (except a NaN's sign). `f64_atan`
-is x87 `fpatan` on x86 and `_f64_atan_polyfill` on aarch64: both within 1 ulp, not always the
+is x87 `fpatan` on x86 and `_f64_atan_polyfill` on aarch64 and riscv64: both within 1 ulp, not always the
 same bits; call `_f64_atan_polyfill` directly for identical output. (Before 6.6.9 x86 ran the
 x87 `fsin`/`fcos`, which reduce with a 66-bit π — `sin(π)` was 1.6e11 ulp off and `sin(1e19)`
 returned 1e19 — and the aarch64 polyfills were up to millions of ulp off near multiples of π/2,
@@ -6345,10 +6349,14 @@ sum). On x86 the widening needs SSE4.1 (`pmovzxbw` / `pmovsxbw`, as `iv_mul`'s
 32-bit lanes need `pmulld`); the saturating kernel needed only SSSE3. `n` is exact everywhere, but the float values are not identical on every
 target.
 `f64v_fmadd` / `f64v_dot` / `f64v_axpy` round once (`fmla`) on aarch64
-and twice on x86 and cx, while `f32v8_fma` rounds once on x86 and twice on
+and twice on x86, riscv64 and cx, while `f32v8_fma` rounds once on x86 and riscv64 and twice on
 aarch64 and cx (for one scalar, `lib/math.cyr`'s `f64_fma` rounds once on every target); and a
-float dot sums in its target's order (lane accumulators on x86 and aarch64, one
-running sum on cx), so its last bits can differ.
+float dot sums in its target's order (lane accumulators on x86, aarch64 and riscv64, one
+running sum on cx), so its last bits can differ. riscv64 goes lane by lane and does what x86_64
+does (6.8.2): every builtin leaves the same bits on the two, a NaN's included, where `dst` is one
+of the sources or lies clear of them. (A `dst` that overlaps a source by part has no promised
+answer on any target: how many lanes are read before the first store is the target's. The
+`lib/simd.cyr` wrappers that ask for AVX2 or FMA take their other path there, as on an x86 without them.)
 
 > The bare `f32v8_*` builtins emit **unconditional AVX2** (they `#UD` on a
 > pre-AVX2 CPU). Call them only when `simd_has_avx2()` is true, or use the
@@ -6495,13 +6503,15 @@ Packed SIMD is **Phase 5 complete on all four backends** as of v6.4.32. The
   retptr) (v6.4.31).
 - **cx bytecode** — every flat-array verb lowers to a per-lane scalar loop
   (`_CX_VLOOP_BIN`, cxvm opcodes through `0x68`) (v6.4.32).
+- **riscv64** — a loop over single lanes too, with x86_64's bits
+  (`src/backend/riscv64/vector.cyr`): the RV64GC base has no vector instruction,
+  and none is used where a processor has them (6.8.2).
 
 The former `simd_f32v4` / `simd_ints` / `simd_f32v8` ARM `XFAIL`s were all
 removed at v6.4.30; the `tests/tcyr/crossos/simd_f32v4_neon.tcyr` /
 `simd_ints_neon.tcyr` / `simd_cx.tcyr` cross-OS fixtures run the real emitters on
-pi (aarch64) and are verified on real hardware. Every vector type is available on every backend.
-That is every backend a release ships: riscv64 has no vector operation before 6.8.2 and refuses one by
-name ([riscv64](#targeting-riscv64-linux-681-from-the-source-tree)).
+pi (aarch64) and are verified on real hardware. Every vector type is available on every backend
+(on riscv64 since 6.8.2; 6.8.1 refused one by name).
 The one caveat: aarch64 has no *native 256-bit* path — its `f32v8` emitters
 delegate to the 4-lane NEON emitters (since 6.5.49; they were return-0 stubs
 before), and `lib/simd.cyr` routes `f32v8` through native `f32v4` NEON, so the
@@ -9041,10 +9051,7 @@ object's calls (6.7.21; until then the note counted every export unreachable, an
 NOP-filled them: a host's call into one returned garbage).
 
 On riscv64 (6.8.1) `CYRIUS_DCE=1` fills a dead body with `nop`s, as on aarch64, and does not remove it; the
-note says so. The backend still lacks its float, vector and 128-bit instructions and those that hand back a
-struct over 8 bytes, and what needs one is judged as an undefined fn is: in code that can be reached it is
-refused, once for each kind (`the riscv64 backend cannot compile this yet: EI2F is not written`), and
-`--allow-undef` does not change that; in a fn nothing calls it stops nothing.
+note says so.
 
 **A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
