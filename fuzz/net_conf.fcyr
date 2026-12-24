@@ -1,0 +1,169 @@
+# Fuzz: the resolver's files — lib/net.cyr's hosts(5) and resolv.conf(5) reader (6.8.3). Whoever writes those files (a
+# DHCP client, a VPN, an administrator, a blocklist) chooses every byte that net_resolve_ipv4 and http_get read there.
+#
+#   LINES    one configuration line, mutated and ended at a closed page (fz_edge), through _net_conf_line_fam as a
+#            hosts line and as a nameserver line, for IPv4 and for IPv6, and through _net_parse_ipv6_n: a read past the
+#            line is signal 11.
+#   FILES    a whole file through _net_conf_scan_fam, against _nc_reference, which has the file in memory and takes its
+#            lines one by one. The scan reads 1 KiB at a time into a 1 KiB line, so the second line is 1,022 to 1,026
+#            bytes long and starts at each offset of that chunk in turn: 5,120 cases. Its name stands at the very end
+#            (a scan that loses a byte misses it), or two bytes before it (a scan that judges the first 1 KiB of a
+#            longer line finds it). The file is a memfd read through /proc: Linux only, and elsewhere named not run.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/net.cyr"
+include "fuzz/fz_driver.cyr"
+
+const _NC_CAP = 16384;
+var _nc_buf = 0;            # the input while it is built
+var _nc_seeds: i64[12];
+var _nc_fd = 0 - 1;         # the memfd
+var _nc_path = 0;           # its name under /proc
+
+fn _nc_line_case(k): i64 {
+    var t = _nc_seeds[fz_below(12)];
+    var n = strlen(t);
+    memcpy(_nc_buf, t, n);
+    n = fz_mutate(_nc_buf, n, 1024);
+    var line = fz_edge(fz_arena(), _nc_buf, n);
+    var out[16];
+    var scope[8];
+    memset(&out, 0, 16);
+    store64(&scope, 0);
+    fz_mix(_net_conf_line_fam(line, n, "www.example.com", 0, 0));
+    fz_mix(_net_conf_line_fam(line, n, 0, 0, 0));
+    fz_mix(_net_conf_line_fam(line, n, "h", &out, &scope));
+    fz_mix(_net_conf_line_fam(line, n, 0, &out, &scope));
+    fz_mix(_net_parse_ipv6_n(line, n, &out));
+    fz_mix_bytes(&out, 16);
+    fz_mix(load64(&scope));
+    return 0;
+}
+
+# What the scan of the n bytes at `text` must answer: each line up to its newline or the file's end, a CR a blank, one
+# over 1,024 bytes passed over whole.
+fn _nc_reference(text, n, want, out16, scope): i64 {
+    var at = 0;
+    while (at < n) {
+        var e = at;
+        while (e < n && load8(text + e) != 10) {
+            if (load8(text + e) == 13) { store8(text + e, 32); }
+            e = e + 1;
+        }
+        if (e - at <= 1024) {
+            var r = _net_conf_line_fam(text + at, e - at, want, out16, scope);
+            if (r != 0 - 1) { return r; }
+        }
+        at = e + 1;
+    }
+    return 0 - 1;
+}
+
+# Append one line of `len` bytes (24 at least) at buf + w: an address made of `id`, a filler, and a name, with `past`
+# bytes after the name. Returns the new end, the newline not written.
+fn _nc_line(w, len, id, v6, past): i64 {
+    var p = _nc_buf + w;
+    if (fz_one_in(2) == 1) { memset(p, 32, len); } else { memset(p, 120, len); }
+    var a = 0;
+    if (v6 == 1) { memcpy(p, "fd00::", 6); a = 6 + fmt_int_buf(id, p + 6); }
+    else { memcpy(p, "10.0.0.", 7); a = 7 + fmt_int_buf(id, p + 7); }
+    store8(p + a, 32);
+    memset(p + len - past - 5, 122, past + 5);              # zzz: what follows the name is more of it
+    memcpy(p + len - past - 5, " name", 5);
+    return w + len;
+}
+
+fn _nc_file_case(k): i64 {
+    var v6 = fz_below(2);
+    var w = k % 1024;                                       # where the long line starts
+    if (w > 0) { memset(_nc_buf, 35, w); store8(_nc_buf + w - 1, 10); }
+    w = _nc_line(w, 1022 + (k / 1024) % 5, 1, v6, 2 * fz_below(2));
+    var more = fz_below(4);
+    var id = 2;
+    while (id < 2 + more) {
+        if (fz_one_in(4) == 1) { store8(_nc_buf + w, 13); w = w + 1; }
+        store8(_nc_buf + w, 10);
+        var len = 24 + fz_below(40);
+        if (fz_one_in(3) == 1) { len = 1020 + fz_below(1100); }
+        w = _nc_line(w + 1, len, id, v6, 2 * fz_below(2));
+        id = id + 1;
+    }
+    if (fz_one_in(2) == 1) { store8(_nc_buf + w, 10); w = w + 1; }
+    if (sys_ftruncate(_nc_fd, 0) != 0 || xlseek(_nc_fd, 0, 0) != 0 || file_write(_nc_fd, _nc_buf, w) != w) {
+        print("net_conf: the file could not be written\n", 40);
+        sys_exit(1);
+    }
+    var o1[16];
+    var o2[16];
+    var s1[8];
+    var s2[8];
+    memset(&o1, 0, 16);
+    memset(&o2, 0, 16);
+    store64(&s1, 0);
+    store64(&s2, 0);
+    var got = 0;
+    var want = 0;
+    if (v6 == 1) {
+        got = _net_conf_scan_fam(_nc_path, "name", &o1, &s1);
+        want = _nc_reference(_nc_buf, w, "name", &o2, &s2);
+    } else {
+        got = _net_conf_scan_fam(_nc_path, "name", 0, 0);
+        want = _nc_reference(_nc_buf, w, "name", 0, 0);
+    }
+    if (got != want || memeq(&o1, &o2, 16) != 1 || load64(&s1) != load64(&s2)) {
+        print("net_conf: the scan answered ", 28);
+        fmt_int(got);
+        print(", the reference reader ", 23);
+        fmt_int(want);
+        print("\n", 1);
+        sys_exit(1);
+    }
+    fz_mix(got);
+    fz_mix_bytes(&o1, 16);
+    return 0;
+}
+
+# The memfd, and that its name under /proc opens: 1, or 0 where there is none.
+fn _nc_open(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    _nc_fd = sys_memfd_create("net_conf", 0);
+    if (_nc_fd < 0) { return 0; }
+    _nc_path = alloc(64);
+    memset(_nc_path, 0, 64);
+    memcpy(_nc_path, "/proc/self/fd/", 14);
+    fmt_int_buf(_nc_fd, _nc_path + 14);
+    if (file_write(_nc_fd, "10.1.2.3 name\n", 14) != 14) { return 0; }
+    if (_net_conf_scan_fam(_nc_path, "name", 0, 0) == 0x0302010A) { return 1; }
+    #endif
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    _nc_buf = alloc(_NC_CAP);
+    _nc_seeds[0] = "10.1.2.3 www.example.com h # c";
+    _nc_seeds[1] = "fe80::1%lo h www.example.com";
+    _nc_seeds[2] = "nameserver 8.8.8.8";
+    _nc_seeds[3] = "nameserver 2001:db8::1";
+    _nc_seeds[4] = "nameserver fe80::1%7";
+    _nc_seeds[5] = "2001:db8:1:2:3:4:5:6";
+    _nc_seeds[6] = "::ffff:1.2.3.4 h";
+    _nc_seeds[7] = "::";
+    _nc_seeds[8] = "1:2:3::4.5.6.7";
+    _nc_seeds[9] = "\t 127.0.0.1\tlocalhost  WWW.Example.COM. h.";
+    _nc_seeds[10] = "# nameserver 10.0.0.1";
+    _nc_seeds[11] = "nameserver";
+    if (fz_run("net_conf lines", 20000, &_nc_line_case) != 0) { return 1; }
+    if (_nc_open() == 0) {
+        println("net_conf files: not run (no memfd that opens under /proc on this host)");
+        return 0;
+    }
+    return fz_run("net_conf files", 5120, &_nc_file_case);
+}
+var r = main();
+sys_exit(r);
