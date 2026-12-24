@@ -250,7 +250,7 @@ The twelve folded sibling libraries, at the versions `lib/` carries
 (storage) · sigil 3.16.0 (security / crypto) · vani 1.3.4 (audio) ·
 yukti 2.5.3 (hardware) · sankoch 2.10.4 (compression) · sandhi 1.14.11
 (HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.4 (regex) · mabda 4.5.6
-(GPU / compute) · bayan 1.11.8 (data formats + big-int) and its second
+(GPU / compute) · bayan 1.11.9 (data formats + big-int) and its second
 file, bayan-pdf 1.11.8 (PDF) · ganita 1.5.2 (linear algebra + advanced
 math) · yantra 1.3.4 (UI / E2E testing).
 Each is opt-in with an explicit `include "lib/<name>.cyr"`;
