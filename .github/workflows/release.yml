@@ -83,6 +83,8 @@ jobs:
           # ever packed, so a pinned-release install could run cx bytecode and not build it
           # (`cyrius build --target=cx`: no compiler; found by sakshi 2.5.9's cx CI lane). CHANGELOG [6.7.10]
           cat src/main_cx.cyr | ./build/cycc > ./build/cycc_cx && chmod +x ./build/cycc_cx
+          # The riscv64 Linux compiler, for `cyrius build --riscv64` from an installed release. CHANGELOG [6.8.2]
+          cat src/main_riscv64.cyr | ./build/cycc > ./build/cycc_riscv64 && chmod +x ./build/cycc_riscv64
 
       - name: Verify x86_64 binary
         run: |
@@ -95,6 +97,11 @@ jobs:
           echo "PASS: cycc_win is PE32+"
           file build/cycc_cx | grep -q "ELF 64-bit.*x86-64" || { echo "ERROR: cycc_cx not an x86_64 ELF"; file build/cycc_cx; exit 1; }
           echo "PASS: cycc_cx is x86_64 ELF"
+          # cycc_riscv64 runs here and writes RISC-V. The program is not run: this runner has no emulator. CHANGELOG [6.8.2]
+          file build/cycc_riscv64 | grep -q "ELF 64-bit.*x86-64" || { echo "ERROR: cycc_riscv64 not an x86_64 ELF"; file build/cycc_riscv64; exit 1; }
+          printf 'fn three(): i64 { return 3; }\nvar r = three();\nsyscall(60, r);\n' | ./build/cycc_riscv64 > build/riscv64_probe
+          file build/riscv64_probe | grep -q "ELF 64-bit.*RISC-V" || { echo "ERROR: cycc_riscv64 does not write a RISC-V ELF"; file build/riscv64_probe; exit 1; }
+          echo "PASS: cycc_riscv64 is x86_64 ELF and writes a RISC-V ELF"
 
       - name: Package x86_64 tarball
         run: |
@@ -137,6 +144,8 @@ jobs:
           # The cx compiler beside cxvm (built above), copied unconditionally: a missing one fails the
           # step instead of shipping a tarball without it. CHANGELOG [6.7.10]
           cp "build/cycc_cx" "$STAGE/bin/"
+          # The riscv64 Linux compiler, unconditionally too. CHANGELOG [6.8.2]
+          cp "build/cycc_riscv64" "$STAGE/bin/"
           cp bootstrap/asm "$STAGE/bin/"
           cp scripts/ci.sh "$STAGE/bin/" 2>/dev/null || true
           chmod +x "$STAGE/bin"/*

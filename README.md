@@ -304,8 +304,7 @@ src/
 bootstrap/asm (29,024 B committed binary -- root of trust)
   -> cybs (23,551 B bootstrap compiler, assembled from bootstrap/cybs.cyr)
     -> cycc (modular compiler + IR, 2,715,280 B at 6.8.1)
-      -> cycc_aarch64, cycc_win, cycc-native-aarch64, cycc_cx (cross-compilers)
-      -> cycc_riscv64 (built from the tree by hand; in no release before 6.8.2)
+      -> cycc_aarch64, cycc_win, cycc-native-aarch64, cycc_cx, cycc_riscv64 (cross-compilers)
 ```
 
 > **Trust root, precisely:** `bootstrap/asm` is the *committed binary* root,

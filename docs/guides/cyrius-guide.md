@@ -13711,10 +13711,10 @@ is a *secondary* reference and where it disagrees with the kernel, the doc is th
 
 ## Targeting riscv64 Linux (6.8.1, from the source tree)
 
-`src/main_riscv64.cyr` is a compiler for riscv64 Linux. It reproduces itself on real hardware, and it is **not part of
-a release yet**: no archive or install holds `cycc_riscv64`. `cyrius build --riscv64` (6.8.2) runs the one beside the
-CLI's own `cycc`, or in the current directory's `build/`; a riscv64 machine's own CLI needs no option. By hand, from the
-root of a cyrius checkout:
+`src/main_riscv64.cyr` is a compiler for riscv64 Linux. It reproduces itself on real hardware. The x86_64 Linux release
+has it as `cycc_riscv64` since 6.8.2, and `cyrius build --riscv64` runs it: the one beside the CLI's own `cycc`, or in the
+current directory's `build/`. There is no release for a riscv64 machine yet, and `install.sh` says so there; a CLI built
+for one from the source tree needs no option. By hand, from the root of a cyrius checkout:
 
 ```sh
 cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64
@@ -14126,7 +14126,7 @@ bootstrap/asm (29KB seed)
       → cycc_aarch64 (Linux + macOS Mach-O cross-compiler)
       → cycc_win    (Windows PE32+ cross-compiler)
       → cycc_cx     (cyrius-x bytecode; run by programs/cxvm.cyr)
-      → cycc_riscv64 (riscv64 Linux; built from the tree, in no release before 6.8.2)
+      → cycc_riscv64 (riscv64 Linux cross-compiler; in the release since 6.8.2)
       → the AGNOS kernel (separate `agnos` repo)
 ```
 

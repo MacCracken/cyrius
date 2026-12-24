@@ -2113,7 +2113,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/released_slot_written_from_tag.sh"
 # source) shipped a June build/cybs into 16 tagged slots, each stamped tree-matches-tag: yes,
 # plus the in-flight 6.6.20; a bin or cross-bin whose mapped source is missing, or whose rebuild
 # fails, now REFUSES; verify-store re-assembles cybs from the tag and names every bin it could
-# not verify. Mini repos + mktemp homes only — never the live ~/.cyrius.
+# not verify. Mini repos + mktemp homes only — never the live ~/.cyrius. 6.8.2: each cross-bin of the
+# real manifest is built by release.yml, a refresh, a source install and a restore, to the same bytes.
 _chk_gate "$ROOT/tests/gates/toolchain/refresh_never_installs_a_stale_bin.sh"
 
 # v6.6.3: every TRACKED path must be checkoutable on Windows/macOS. A file named `c -l)|XX|` —
@@ -3053,7 +3054,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/port_keeps_project_files.sh"
 # while the gates fed it a fabricated versions/<v>/ tarball. The gate builds its tarball by running
 # release.yml's own package step; a stub curl serves it, throwaway homes, no network. 6.7.9: that
 # step ships every [release] script, scripts/shims/ first (cyrius-repl.sh never shipped), and fails
-# on one it cannot find.
+# on one it cannot find. 6.8.2: the binaries are the ones release.yml's build step makes, its Verify
+# step is run over them, and the installed release builds and runs a riscv64 program.
 _chk_gate "$ROOT/tests/gates/toolchain/ci_installs_the_release_tarball.sh"
 # 6.6.20 (CLN-13) — no stdlib include of cbt/cyrius.cyr brings in only dead code (lib/tagged.cyr
 # did: 18 dead fns on every target). Static census over the include closure, self-tested.

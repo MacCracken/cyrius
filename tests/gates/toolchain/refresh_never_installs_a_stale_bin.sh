@@ -50,6 +50,21 @@
 #   axis 14 a cross_bins entry with no rebuild rule, its build/<bin> planted: refused by
 #           name, never installed
 #
+# 6.8.2: a cross-bin needs a rule in four files, and only two of them said so when one was missing.
+# A name absent from install.sh's source install gave a source install without the compiler, and one
+# absent from verify-store.sh's --restore left the slot's old binary in place under a "skip" line.
+#   axis 15 every [release] cross_bins entry of the REAL cyrius.cyml, in a mini repo whose
+#           src/main_*.cyr are one-line programs, each its own: release.yml's build line for it gives
+#           the bytes, and `install.sh --refresh-only`, install.sh's source install (a stub git) and
+#           `verify-store.sh --restore` over a slot of wrong binaries each install those bytes.
+#           cycc-native-aarch64 is the one entry no line builds: tracked, it is installed as committed
+#   axis 16 install.sh on a riscv64 machine (a stub uname), plain and --refresh-only: rc 1, one line
+#           that says what to do, nothing fetched and nothing written
+# mutant: rv_no_refresh_rule scripts/install.sh - "            cycc_riscv64) _rebuild_stale \"cycc_riscv64\" \"src/main_riscv64.cyr\" ;;" => "           " -> "axis 15: scripts/install.sh --refresh-only"
+# mutant: rv_no_source_install scripts/install.sh - "        _build_tool \"cycc_riscv64\" \"src/main_riscv64.cyr\"\n" => "        :\n" -> "axis 15: scripts/install.sh's source install"
+# mutant: rv_no_restore scripts/verify-store.sh restore_slot "            cycc_riscv64) srcf=src/main_riscv64.cyr ;;\n" => "" -> "axis 15: scripts/verify-store.sh --restore"
+# mutant: rv_host_unnamed scripts/install.sh - "    riscv64) err " => "    riscv65) err " -> "axis 16"
+#
 # Mutation ledger (MEASURED in a scratch ROOT at 6.6.20 — re-run, don't trust):
 #   install.sh + verify-store.sh as they were at 6.6.19              → axes 1 2 3 4 4r red
 #   the `cybs) _rebuild_cybs` arm made a no-op                       → axes 1 3 red
@@ -285,6 +300,86 @@ if [ "$rc" -ne 0 ] && grep -q 'cycc_mystery' "$W/a14.err" && grep -q 'no rebuild
    && [ ! -e "$SX/cycc_mystery" ]; then
     ok "a cross_bins entry with no rebuild rule: refused by name (rc=$rc), the planted build/cycc_mystery never installed"
 else bad "axis 14 (rc=$rc): $(head -2 "$W/a14.err" | tr '\n' ' ') / installed: $(ls "$SX" 2>/dev/null | tr '\n' ' ')"; fi
+
+# ── axis 15 (6.8.2): every cross-bin of the real manifest has its rule in each of the four files ──
+N="$W/census"; HN="$W/homeN"; SN="$HN/versions/9.9.9/bin"; XP="$W/expect"
+mkdir -p "$N/lib" "$N/build" "$N/scripts" "$N/src" "$N/bootstrap" "$XP" "$W/stub" "$W/tmp15" "$W/cwd15"
+cp "$ROOT/scripts/install.sh" "$ROOT/scripts/verify-store.sh" "$N/scripts/"
+cp "$ROOT/bootstrap/asm" "$N/bootstrap/"
+cp "$CC" "$N/build/cycc"; chmod +x "$N/build/cycc"
+printf '9.9.9\n' > "$N/VERSION"
+printf '/build/*\n!/build/cycc\n!/build/cycc-native-aarch64\n' > "$N/.gitignore"
+printf 'fn probe_lib(): i64 { return 1; }\n' > "$N/lib/probe.cyr"
+printf ':\n' > "$N/bootstrap/bootstrap.sh"                 # build/cycc is tracked, as in the real tree
+printf 'tracked-native-compiler\n' > "$N/build/cycc-native-aarch64"; chmod +x "$N/build/cycc-native-aarch64"
+XLINE=$(grep '^cross_bins = \[' "$ROOT/cyrius.cyml" || true)
+printf '[package]\nname = "mini"\nversion = "9.9.9"\n\n[release]\nbins = ["cycc"]\n%s\nscripts = []\n' "$XLINE" > "$N/cyrius.cyml"
+XBINS=$(printf '%s\n' "$XLINE" | grep -o '"[^"]*"' | tr -d '"' || true)
+k=20
+for f in "$ROOT"/src/main*.cyr; do k=$((k+1)); printf 'syscall(60, %d);\n' "$k" > "$N/src/$(basename "$f")"; done
+printf 'syscall(60, 0);\n' > "$N/src/main.cyr"            # install.sh runs what it compiles this to
+nx=0
+for b in $XBINS; do
+    [ "$b" = cycc-native-aarch64 ] && { cp "$N/build/$b" "$XP/$b"; continue; }
+    nx=$((nx+1))
+    # release.yml's line: cat src/<fork>.cyr | [NAME=value] ./build/cycc > ./build/<bin> && chmod ...
+    rl=$(sed -n "s#^ *cat \(src/[a-z0-9_]*\.cyr\) | \(.*\)\./build/cycc > \./build/$b\( .*\)\{0,1\}\$#\1 \2#p" "$ROOT/.github/workflows/release.yml")
+    # shellcheck disable=SC2086  # the source and the NAME=value words
+    set -- $rl
+    if [ $# -lt 1 ]; then bad "axis 15: .github/workflows/release.yml has no line that builds $b"; continue; fi
+    src=$1; shift
+    ( cd "$N" && env "$@" ./build/cycc < "$src" > "$XP/$b" 2> "$W/xp.err" ) && [ -s "$XP/$b" ] \
+        || bad "axis 15: release.yml's line for $b does not build: $(head -1 "$W/xp.err")"
+done
+[ "$nx" -ge 4 ] || { echo "FAIL: $G: axis 15 read $nx cross-bins from cyrius.cyml; the reader is blind"; exit 1; }
+[ "$(for b in $XBINS; do cksum < "$XP/$b" 2>/dev/null || true; done | sort -u | wc -l)" -eq "$((nx+1))" ] \
+    || bad "axis 15: two cross-bins have the same bytes in release.yml's recipes, so the rows below cannot tell them apart"
+( cd "$N" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm 9.9.9 && git tag 9.9.9 )
+_holds() {  # _holds <who> <slot bin/> <output> — the slot has every cross-bin, each the release's bytes
+    wrong=""
+    for b in $XBINS; do cmp -s "$XP/$b" "$2/$b" || wrong="$wrong $b $([ -e "$2/$b" ] && echo 'has other bytes,' || echo 'is missing,')"; done
+    if [ "$rc" -eq 0 ] && [ -z "$wrong" ]; then ok "$1: all $((nx+1)) cross-bins of cyrius.cyml installed, each as release.yml builds it"
+    else bad "axis 15: $1 (rc=$rc):$wrong $(sed 's/\x1b\[[0-9;]*m//g' "$3" | grep -m1 -E 'no rebuild rule|no source mapping|failed' || tail -1 "$3")"; fi
+}
+rc=0
+( cd "$N" && HOME="$W/userhome" CYRIUS_HOME="$HN" sh scripts/install.sh --refresh-only ) > "$W/a15.out" 2>&1 || rc=$?
+_holds "scripts/install.sh --refresh-only" "$SN" "$W/a15.out"
+
+# the source install: no archive to fetch, and a git whose clone is the mini repo (build/ as committed)
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 22\n' "$W/curl.log" > "$W/stub/curl"
+cat > "$W/stub/git" <<EOF
+#!/bin/sh
+[ "\$1" = clone ] || exit 1
+for _a in "\$@"; do _d=\$_a; done
+exec "$(command -v git)" clone -q "$N" "\$_d"
+EOF
+chmod +x "$W/stub/curl" "$W/stub/git"
+rc=0
+( cd "$W/cwd15" && env -i HOME="$W/userhome" CYRIUS_HOME="$W/homeS" PATH="$W/stub:/usr/bin:/bin" TMPDIR="$W/tmp15" \
+    CYRIUS_VERSION=9.9.9 sh "$N/scripts/install.sh" ) > "$W/a15s.out" 2>&1 || rc=$?
+grep -q 'bootstrapped from source' "$W/a15s.out" || bad "axis 15: the run never reached the source install (rc=$rc)"
+_holds "scripts/install.sh's source install" "$W/homeS/versions/9.9.9/bin" "$W/a15s.out"
+
+# --restore: the refreshed slot with every cross-bin replaced by something else
+mkdir -p "$SN"
+for b in $XBINS; do printf 'not %s\n' "$b" > "$SN/$b"; done
+rc=0
+( cd "$N" && CYRIUS_HOME="$HN" sh scripts/verify-store.sh --restore 9.9.9 ) > "$W/a15v.out" 2>&1 || rc=$?
+_holds "scripts/verify-store.sh --restore" "$SN" "$W/a15v.out"
+
+# ── axis 16 (6.8.2): a riscv64 machine is told what there is, before anything is fetched ───────
+printf '#!/bin/sh\n[ "${1:-}" = -m ] && { echo riscv64; exit 0; }\nexec "%s" "$@"\n' "$(command -v uname)" > "$W/stub/uname"
+chmod +x "$W/stub/uname"
+for arg in "" --refresh-only; do
+    : > "$W/curl.log"; rc=0; rm -rf "$W/homeRV"
+    # shellcheck disable=SC2086  # $arg is no argument or one
+    ( cd "$N" && env -i HOME="$W/userhome" CYRIUS_HOME="$W/homeRV" PATH="$W/stub:/usr/bin:/bin" TMPDIR="$W/tmp15" \
+        CYRIUS_VERSION=9.9.9 sh scripts/install.sh $arg ) > "$W/a16.out" 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ] && grep -qF 'there is no cyrius release for a riscv64 machine yet' "$W/a16.out" \
+       && grep -qF '`cyrius build --riscv64`' "$W/a16.out" && [ ! -s "$W/curl.log" ] && [ ! -e "$W/homeRV" ]; then
+        ok "install.sh${arg:+ $arg} on a riscv64 machine: refused in one line that names \`cyrius build --riscv64\`, nothing fetched or written"
+    else bad "axis 16: install.sh${arg:+ $arg} on a riscv64 machine (rc=$rc, $(wc -l < "$W/curl.log") fetches, home $([ -e "$W/homeRV" ] && echo made || echo absent)): $(tail -1 "$W/a16.out")"; fi
+done
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

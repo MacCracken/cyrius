@@ -14,11 +14,12 @@
 #
 # ⭐ THE TARBALL HERE IS release.yml's. The step's `run:` body is read out of the workflow and run
 # under `bash -e` (GitHub's default `run:` shell) in a scratch checkout holding what it reads — the
-# tree's cyrius.cyml, VERSION, LICENSE, scripts/, lib/, bootstrap/asm, the init templates, and a
-# build/ with every [release] bin and cross-bin (the tracked build/cycc real, and the CLI built from
-# cbt/cyrius.cyr by it, so the installed compiler and CLI can be RUN; the rest stubs). A change to
-# the packaging is a change to what this gate installs. A stub curl serves the step's dist/ as the
-# release host; no network, throwaway HOME / CYRIUS_HOME / TMPDIR, never the live store.
+# tree's cyrius.cyml, VERSION, LICENSE, scripts/, lib/, src/, cbt/, programs/, bootstrap/asm, and a
+# build/ that release.yml's own "Build tools" step fills from them with $CYCC (6.8.2; stubs but for
+# the compiler and the CLI before), so every binary the gate installs is the one a release ships. A
+# change to the packaging is a change to what this gate installs. A stub curl serves the step's dist/
+# as the release host; no network, throwaway HOME / CYRIUS_HOME / TMPDIR, never the live store. Off
+# x86_64 Linux the compiler cannot run: build/ holds stubs, and the axes that run a binary say so.
 #
 # AXES
 #   1  ANTI-VACUOUS: the package step was found in release.yml, ran green, and produced
@@ -60,6 +61,12 @@
 #      `> ./build/<bin>` and is in the tarball's bin/, byte-identical to build/'s copy. cycc_cx was
 #      listed and built by install.sh but never packed — a tarball install had cxvm and no cx
 #      compiler (found by sakshi 2.5.9's cx CI lane).
+#   10 (6.8.2) in both of axis 2's homes the INSTALLED cyrius builds a two-line program with
+#      --riscv64: a RISC-V ELF (e_machine 243) that qemu-riscv64 runs to its exit code. Without qemu
+#      the bytes are read and the run is named as left out.
+#   11 (6.8.2) release.yml's "Verify x86_64 binary" step passes over what its "Build tools" step
+#      built, and fails naming cycc_riscv64 for one that is an empty file, and for an x86-64 compiler
+#      in its place (it runs, and writes x86-64).
 #
 # MUTATION LEDGER (6.7.7, measured: this gate run from a scratch root carrying a mutated copy)
 #   a. the 6.7.6 ci.sh verbatim                 -> axis 2 RED in both shells (exit 1, "cycc not
@@ -110,6 +117,12 @@
 #      dropped
 #   w. only the build step's cycc_cx line dropped -> axis 9 RED: release.yml never builds it
 # The tree -> PASS.
+# (6.8.2: re-run by programs/dev/mutate.cyr)
+# mutant: rv_not_packed .github/workflows/release.yml - "          cp \"build/cycc_riscv64\" \"$STAGE/bin/\"\n" => "" -> "axis 9: cross-bin cycc_riscv64 is MISSING"
+# mutant: rv_not_built .github/workflows/release.yml - "          cat src/main_riscv64.cyr | ./build/cycc > ./build/cycc_riscv64 && chmod +x ./build/cycc_riscv64\n" => "" -> "axis 9: release.yml never builds ./build/cycc_riscv64"
+# mutant: rv_wrong_source .github/workflows/release.yml - "cat src/main_riscv64.cyr | ./build/cycc" => "cat src/main.cyr | ./build/cycc" -> "axis 10"
+# mutant: rv_kind_unchecked .github/workflows/release.yml - "file build/cycc_riscv64 | grep -q \"ELF 64-bit.*x86-64\"" => "true" -> "axis 11: an empty file"
+# mutant: rv_output_unchecked .github/workflows/release.yml - "file build/riscv64_probe | grep -q \"ELF 64-bit.*RISC-V\"" => "true" -> "axis 11: an x86-64 compiler"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=ci_installs_the_release_tarball
@@ -122,6 +135,7 @@ done
 [ -x "$CC" ] || { echo "SKIP: $NAME — $CC missing"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT
+ulimit -c 0 2> /dev/null || true   # qemu-user writes a core file into the working directory
 fail=0
 bad() { echo "  FAIL $1"; [ -f "$W/out" ] && sed 's/\x1b\[[0-9;]*m//g' "$W/out" | tail -4 | LC_ALL=C tr -c '[:print:]\n' '?' | sed 's/^/    /'; fail=1; }
 
@@ -130,9 +144,11 @@ V=$(tr -d '[:space:]' < "$ROOT/VERSION")
 STAGE="cyrius-$V-x86_64-linux"
 TB="$STAGE.tar.gz"
 
-# ── the package step, read out of release.yml ──
-awk '
-    $0 ~ /^ *- name: Package x86_64 tarball *$/ { f = 1; next }
+# ── the build, verify and package steps, read out of release.yml ──
+step_body() {   # step_body <step name> — the step's `run:` body, its indentation removed
+    awk -v n="$1" '
+    { t = $0; sub(/^ *- name: /, "", t); sub(/ *$/, "", t) }
+    f == 0 && $0 ~ /^ *- name: / && t == n { f = 1; next }
     f == 1 && $0 ~ /^ *run: \|/ { f = 2; next }
     f == 1 && $0 ~ /^ *- / { exit }
     f == 2 {
@@ -141,11 +157,17 @@ awk '
         if (base == "") base = ind
         if (ind < base) exit
         print substr($0, base + 1)
-    }' "$WF" > "$W/package.sh"
+    }' "$WF"
+}
+step_body 'Package x86_64 tarball' > "$W/package.sh"
+step_body 'Build tools' > "$W/buildtools.sh"
+step_body 'Verify x86_64 binary' > "$W/verify.sh"
 a1=0
 NL=$(grep -c . "$W/package.sh" || true)
 { [ "$NL" -ge 10 ] && grep -qF 'tar czf "${STAGE}.tar.gz" "$STAGE"' "$W/package.sh"; } \
     || { echo "FAIL: $NAME — could not read the 'Package x86_64 tarball' step out of release.yml ($NL lines); update this gate's reader"; exit 1; }
+{ grep -qF 'cat cbt/cyrius.cyr |' "$W/buildtools.sh" && grep -qF 'file build/cycc |' "$W/verify.sh"; } \
+    || { echo "FAIL: $NAME — could not read the 'Build tools' and 'Verify x86_64 binary' steps out of release.yml; update this gate's reader"; exit 1; }
 # the tarball name the step packs is the one ci.sh fetches (TARBALL="cyrius-${VERSION}-x86_64-linux.tar.gz")
 grep -qF 'STAGE="cyrius-${VER}-x86_64-linux"' "$W/package.sh" \
     || { echo "FAIL: $NAME — release.yml's x86_64 package step no longer packs cyrius-\${VER}-x86_64-linux, the tarball scripts/ci.sh fetches: $(grep -m1 '^STAGE=' "$W/package.sh")"; exit 1; }
@@ -154,12 +176,12 @@ grep -qF 'TARBALL="cyrius-${VERSION}-x86_64-linux.tar.gz"' "$ROOT/scripts/ci.sh"
 
 # ── a scratch checkout holding what the step reads ──
 CO="$W/co"
-mkdir -p "$CO/build" "$CO/bootstrap" "$CO/programs" "$W/stub" "$W/bhome" "$W/btmp"
+mkdir -p "$CO/build" "$CO/bootstrap" "$W/stub" "$W/bhome" "$W/btmp"
 cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$ROOT/LICENSE" "$CO/"
-cp -R "$ROOT/scripts" "$CO/scripts"
-cp -R "$ROOT/lib" "$CO/lib"
-cp -R "$ROOT/programs/cyrius-init-templates" "$CO/programs/"
+for d in scripts lib programs cbt src; do cp -R "$ROOT/$d" "$CO/$d"; done
 cp "$ROOT/bootstrap/asm" "$CO/bootstrap/asm"
+X64=0
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] && X64=1   # this host runs what the steps build
 _rel() {   # _rel <key> — one [release] array of cyrius.cyml (the step's and install.sh's reader)
     awk -v k="$1" '
         /^\[release\]/ { in_r = 1; next }
@@ -178,10 +200,24 @@ for b in $(_rel bins) $(_rel cross_bins); do
 done
 [ "$NB" -ge 10 ] || { echo "FAIL: $NAME — only $NB [release] bin(s) read from cyrius.cyml; the reader is blind"; exit 1; }
 cp "$CC" "$CO/build/cycc"
-# the CLI real too (axis 6 runs it): the tree's cbt/cyrius.cyr, built by the tree's compiler
-( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$CO/build/cyrius" 2> "$W/cli.err" ) && [ -s "$CO/build/cyrius" ] \
-    || { echo "FAIL: $NAME — cbt/cyrius.cyr does not build: $(grep -m1 error "$W/cli.err")"; exit 1; }
-chmod 755 "$CO/build/cyrius"
+# run_step <checkout> <body> — a step of the workflow in a checkout, as the runner runs it (`bash -e`)
+run_step() {
+    RC=0
+    ( cd "$1" && env -i PATH="$W/stub:/usr/bin:/bin" HOME="$W/bhome" TMPDIR="$W/btmp" GITHUB_REF_NAME="$V" \
+        bash -e "$2" ) > "$W/out" 2>&1 || RC=$?
+}
+if [ "$X64" -eq 1 ]; then
+    # cybs is the bootstrap step's (bootstrap/bootstrap.sh's recipe); every other bin is this step's
+    { rm -f "$CO/build/cybs" && "$CO/bootstrap/asm" < "$ROOT/bootstrap/cybs.cyr" > "$CO/build/cybs" && chmod 755 "$CO/build/cybs"; } \
+        || { echo "FAIL: $NAME — the seed did not assemble bootstrap/cybs.cyr"; exit 1; }
+    run_step "$CO" "$W/buildtools.sh"
+    [ "$RC" -eq 0 ] || { bad "axis 1: release.yml's Build tools step exit $RC"; echo "FAIL: $NAME"; exit 1; }
+else
+    # the CLI real (axis 6 runs it where it can): the tree's cbt/cyrius.cyr, built by the tree's compiler
+    ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$CO/build/cyrius" 2> "$W/cli.err" ) && [ -s "$CO/build/cyrius" ] \
+        || { echo "FAIL: $NAME — cbt/cyrius.cyr does not build: $(grep -m1 error "$W/cli.err")"; exit 1; }
+    chmod 755 "$CO/build/cyrius"
+fi
 # the release host (and anything the step might fetch): a stub curl, never the network
 cat > "$W/stub/curl" <<EOF
 #!/bin/sh
@@ -196,9 +232,7 @@ if [ -n "\$out" ]; then cp "\$f" "\$out"; else cat "\$f"; fi
 EOF
 chmod +x "$W/stub/curl"
 
-RC=0
-( cd "$CO" && env -i PATH="$W/stub:/usr/bin:/bin" HOME="$W/bhome" TMPDIR="$W/btmp" GITHUB_REF_NAME="$V" \
-    bash -e "$W/package.sh" ) > "$W/out" 2>&1 || RC=$?
+run_step "$CO" "$W/package.sh"
 if [ "$RC" -ne 0 ] || [ ! -f "$CO/dist/$TB" ] || [ ! -f "$CO/dist/$TB.sha256" ]; then
     bad "axis 1: release.yml's package step exit $RC; dist/$TB $( [ -f "$CO/dist/$TB" ] && echo present || echo MISSING)"
     echo "FAIL: $NAME"; exit 1
@@ -223,7 +257,19 @@ run_ci_in() {
         RELDIR="$RELDIR" "$@" "$ROOT/scripts/ci.sh" "$V" ) > "$W/out" 2>&1 || RC=$?
 }
 
-# ── axis 2 (+3): ci.sh installs the real tarball ──
+# mkproj <dir> — a project of a two-line program over the stdlib, with no `cyrius =` pin; it exits 6
+mkproj() {
+    mkdir -p "$1/src"
+    printf '[package]\nname = "nopin"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/nopin"\n\n[deps]\nstdlib = ["string", "syscalls"]\n' > "$1/cyrius.cyml"
+    printf 'var r = strlen("stdlib");\nsys_exit_group(r);\n' > "$1/src/main.cyr"
+}
+# in_home <shell> <dir> <cmd...> — a command run in <dir> against axis 2's home of that shell
+in_home() {
+    _hh="$W/h-${1%% *}"; _cd=$2; shift 2
+    ( cd "$_cd" && env -i HOME="$_hh" CYRIUS_HOME="$_hh/.cyrius" PATH="$_hh/.cyrius/bin:/usr/bin:/bin" TMPDIR="$_hh/tmp" "$@" ) > "$W/out" 2>&1
+}
+
+# ── axis 2 (+3, 6, 10): ci.sh installs the real tarball ──
 RELDIR="$CO/dist"
 for sh_ in "sh" "bash -eo pipefail"; do
     H="$W/h-${sh_%% *}/.cyrius"
@@ -269,12 +315,9 @@ for sh_ in "sh" "bash -eo pipefail"; do
         || { bad "axis 6 [$sh_]: \$CYRIUS_HOME/lib is $( [ -L "$H/lib" ] && echo "a link to $(readlink "$H/lib")" || { [ -e "$H/lib" ] && echo 'not a link' || echo ABSENT; }), not a link to versions/$V/lib"; a6=1; }
     if [ "$a6" -eq 0 ] && [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
         P="$W/h-${sh_%% *}/nopin"
-        mkdir -p "$P/src"
-        printf '[package]\nname = "nopin"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/nopin"\n\n[deps]\nstdlib = ["string", "syscalls"]\n' > "$P/cyrius.cyml"
-        printf 'var r = strlen("stdlib");\nsys_exit_group(r);\n' > "$P/src/main.cyr"
+        mkproj "$P"
         RC6=0
-        ( cd "$P" && env -i HOME="$W/h-${sh_%% *}" CYRIUS_HOME="$H" PATH="$H/bin:/usr/bin:/bin" TMPDIR="$W/h-${sh_%% *}/tmp" \
-            "$H/bin/cyrius" build ) > "$W/out" 2>&1 || RC6=$?
+        in_home "$sh_" "$P" "$H/bin/cyrius" build || RC6=$?
         if [ "$RC6" -ne 0 ] || [ ! -x "$P/build/nopin" ]; then
             bad "axis 6 [$sh_]: the installed cyrius cannot build a project with no \`cyrius =\` pin (exit $RC6)"; a6=1
         else
@@ -285,6 +328,28 @@ for sh_ in "sh" "bash -eo pipefail"; do
         [ "$a6" -eq 0 ] && echo "  ok axis 6 [$sh_]: on a fresh home \$CYRIUS_HOME/lib links versions/$V/lib, and the installed cyrius builds a project with no \`cyrius =\` pin from it"
     elif [ "$a6" -eq 0 ]; then
         echo "  ok axis 6 [$sh_]: on a fresh home \$CYRIUS_HOME/lib links versions/$V/lib (the no-pin build is skipped: the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m))"
+    fi
+    # axis 10: the installed release builds for riscv64 (cycc_riscv64 and the stdlib's riscv64 peers are both in it)
+    if [ "$X64" -eq 1 ]; then
+        P="$W/h-${sh_%% *}/rv"
+        mkproj "$P"
+        RC10=0; a10=0
+        in_home "$sh_" "$P" "$H/bin/cyrius" build --riscv64 || RC10=$?
+        EM=$(od -An -tx1 -N20 "$P/build/nopin" 2> /dev/null | tr -d ' \n')
+        case "$RC10 $EM" in
+            "0 7f454c4602"*f300) ;;
+            *) bad "axis 10 [$sh_]: the installed \`cyrius build --riscv64\` exit $RC10, its output's first bytes '${EM:-none}' (want a 64-bit ELF of machine f300)"; a10=1 ;;
+        esac
+        if [ "$a10" -eq 0 ] && command -v qemu-riscv64 > /dev/null 2>&1; then
+            RC10=0; qemu-riscv64 "$P/build/nopin" > "$W/out" 2>&1 || RC10=$?
+            [ "$RC10" -eq 6 ] && echo "  ok axis 10 [$sh_]: the installed \`cyrius build --riscv64\` writes a RISC-V ELF that exits 6 under qemu-riscv64" \
+                || bad "axis 10 [$sh_]: the riscv64 program exited $RC10 under qemu-riscv64, not 6"
+        elif [ "$a10" -eq 0 ]; then
+            echo "  ok axis 10 [$sh_]: the installed \`cyrius build --riscv64\` writes a RISC-V ELF (NOT RUN: no qemu-riscv64 on PATH, package qemu-user)"
+        fi
+        rm -rf "$P"
+    else
+        echo "  skip axis 10 [$sh_]: the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m)"
     fi
 done
 
@@ -389,11 +454,6 @@ done
 
 # ── axis 8: every [release] script ships — scripts/shims/ first, as install.sh — and a listed ──
 # script found nowhere fails the package step (it was skipped silently: no cyrius-repl.sh, ever)
-run_pkg() {   # run_pkg <checkout> — release.yml's package step in it, as axis 1 runs it
-    RC=0
-    ( cd "$1" && env -i PATH="$W/stub:/usr/bin:/bin" HOME="$W/bhome" TMPDIR="$W/btmp" GITHUB_REF_NAME="$V" \
-        bash -e "$W/package.sh" ) > "$W/out" 2>&1 || RC=$?
-}
 # the listed names, read WITHOUT the step's awk (a reader the gate shares with the step reads green)
 SCR=$(awk '/^\[release\]/ { r = 1; next } r && /^\[/ { exit } r && /^scripts[ \t]*=/ { print }' "$ROOT/cyrius.cyml" \
     | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')
@@ -431,7 +491,7 @@ printf '#!/bin/sh\necho flat-only\n' > "$CO8/scripts/zz_flat.sh"
 sed 's/^scripts = \["/scripts = ["zz_both.sh", "zz_flat.sh", "/' "$CO/cyrius.cyml" > "$CO8/cyrius.cyml"
 grep -q '^scripts = \["zz_both.sh", "zz_flat.sh", "' "$CO8/cyrius.cyml" \
     || { echo "FAIL: $NAME — cannot list the axis-8 fixture scripts in cyrius.cyml (its [release] scripts line changed shape)"; exit 1; }
-run_pkg "$CO8"
+run_step "$CO8" "$W/package.sh"
 X8="$W/x8"; mkdir -p "$X8"
 if [ "$RC" -ne 0 ] || ! tar xzf "$CO8/dist/$TB" -C "$X8" 2> /dev/null; then
     bad "axis 8: the package step over the fixture listing exit $RC, no tarball"
@@ -444,7 +504,7 @@ else
 fi
 rm -rf "$CO8/dist" "${CO8:?}/$STAGE"
 sed 's/^scripts = \["/scripts = ["zz_missing.sh", "/' "$CO/cyrius.cyml" > "$CO8/cyrius.cyml"
-run_pkg "$CO8"
+run_step "$CO8" "$W/package.sh"
 if [ "$RC" -ne 0 ] && grep -q 'zz_missing\.sh' "$W/out" && [ ! -e "$CO8/dist/$TB" ]; then
     echo "  ok axis 8: a listed script in neither scripts/shims/ nor scripts/ fails the package step by name (exit $RC), no tarball"
 else
@@ -456,12 +516,34 @@ a9=0; NC=0
 for b in $(_rel cross_bins); do
     [ "$b" = "cycc-native-aarch64" ] && continue   # the aarch64-hosted compiler: not an x86_64 tool
     NC=$((NC + 1))
-    grep -qE "> \./build/$b( |\$)" "$WF" || { bad "axis 9: release.yml never builds ./build/$b"; a9=1; }
+    { grep -qE "> \./build/$b( |\$)" "$WF" && { [ "$X64" -eq 0 ] || ! grep -aq '^echo "stub ' "$CO/build/$b"; }; } || { bad "axis 9: release.yml never builds ./build/$b"; a9=1; }
     cmp -s "$CO/build/$b" "$EXP/bin/$b" \
         || { bad "axis 9: cross-bin $b $( [ -e "$EXP/bin/$b" ] && echo "is in the tarball's bin/ but is not build/'s copy" || echo "is MISSING from the tarball's bin/")"; a9=1; }
 done
 [ "$NC" -ge 3 ] || { echo "FAIL: $NAME — axis 9 read $NC x86_64 cross-bin(s) from [release] cross_bins; the reader is blind"; exit 1; }
 [ "$a9" -eq 0 ] && echo "  ok axis 9: all $NC x86_64 cross-bins ([release] cross_bins but cycc-native-aarch64) are built by release.yml and in the tarball's bin/"
 
+# ── axis 11: release.yml's Verify step — green over what its build step made, red over a wrong cycc_riscv64 ──
+# verify_with <row> <text the step must print> — the step over build/ with $W/other as its cycc_riscv64
+verify_with() {
+    cp "$W/other" "$CO/build/cycc_riscv64" && chmod 755 "$CO/build/cycc_riscv64"
+    run_step "$CO" "$W/verify.sh"
+    { [ "$RC" -ne 0 ] && grep -qF "ERROR: $2" "$W/out"; } \
+        && echo "  ok axis 11: $1 in cycc_riscv64's place fails the Verify step by name (exit $RC)" \
+        || bad "axis 11: $1 in cycc_riscv64's place: the Verify step exit $RC, without 'ERROR: $2'"
+}
+if [ "$X64" -eq 0 ]; then
+    echo "  skip axis 11: the x86_64-linux compilers cannot run on $(uname -s)-$(uname -m)"
+elif ! command -v file > /dev/null 2>&1; then
+    echo "  skip axis 11: no \`file\` on this host, and the Verify step reads every binary with it"
+else
+    run_step "$CO" "$W/verify.sh"
+    { [ "$RC" -eq 0 ] && grep -q '^PASS: cycc_riscv64 ' "$W/out"; } \
+        && echo "  ok axis 11: release.yml's Verify step passes over what its Build tools step built, cycc_riscv64 among them" \
+        || bad "axis 11: release.yml's Verify step exit $RC over what its Build tools step built"
+    : > "$W/other"; verify_with "an empty file" "cycc_riscv64 not an x86_64 ELF"
+    cp "$CC" "$W/other"; verify_with "an x86-64 compiler" "cycc_riscv64 does not write a RISC-V ELF"
+fi
+
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
-echo "PASS: $NAME (ci.sh installs the tarball release.yml's package step builds — bin/, lib/, the init templates and the shell twin into versions/<v>, linked and runnable — links its stdlib as \$CYRIUS_HOME/lib for a project with no pin, refuses one that is not release-shaped, and re-points an install.sh or plain-bin home without touching its old slot; the step ships every [release] script, scripts/shims/ first, and fails on one it cannot find; every x86_64 cross-bin is built and packed)"
+echo "PASS: $NAME (ci.sh installs the tarball release.yml's package step builds — bin/, lib/, the init templates and the shell twin into versions/<v>, linked and runnable — links its stdlib as \$CYRIUS_HOME/lib for a project with no pin, refuses one that is not release-shaped, and re-points an install.sh or plain-bin home without touching its old slot; the step ships every [release] script, scripts/shims/ first, and fails on one it cannot find; every x86_64 cross-bin is built and packed, and the installed release builds for riscv64)"
