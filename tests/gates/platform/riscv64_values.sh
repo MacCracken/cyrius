@@ -25,8 +25,9 @@
 #                          built lane by lane
 #   base     no instruction of the last three programs is a vector one or a compressed one: every riscv64 Linux runs them
 #   direct   a turn of two products through value forms runs no loop: 1,000 turns execute at most 105,000 instructions,
-#            two thirds of the 157,506 they took through the batch verbs' loops. And lib/simd.cyr's splats are inlined:
-#            1,000 turns of two of them, each a factor, at most 95,000, where calling them took 129,414. qemu counts
+#            two thirds of the 157,287 they took through the batch verbs' loops. And lib/simd.cyr's splats are inlined:
+#            1,000 turns of two of them, each a factor, at most 95,000, where calling them took 129,195. qemu counts, in
+#            an empty environment, for a program's start walks its own: 3 instructions a variable
 #   fused    f64_fma is `fmadd.d`: tests/tcyr/crossos/f64_fma.tcyr passes (glibc's bits, a NaN always
 #            0xFFF8000000000000), and with an integer path that answers a marker f64_fma answers still
 #   folded   a program whose one float operation the compiler works out itself, and takes the code of back, carries no
@@ -173,11 +174,11 @@ for p in lanes vectors forms; do
 done
 
 # ── direct ──
-# qemu writes a line for each instruction it runs, one to a block.
+# qemu writes a line for each instruction it runs, one to a block. `env -i`: the count is not the caller's environment's.
 turns() {   # turns <what> <exit> <ceiling>: the program on stdin, for riscv64, runs at most <ceiling> instructions
     rc=0; "$T/rv" > "$T/turns" 2> "$T/m.err" || rc=$?
     chmod +x "$T/turns"
-    rq=0; timeout 60 qemu-riscv64 -one-insn-per-tb -d exec,nochain -D "$T/turns.log" "$T/turns" > /dev/null 2>&1 || rq=$?
+    rq=0; timeout 60 env -i "$(command -v qemu-riscv64)" -one-insn-per-tb -d exec,nochain -D "$T/turns.log" "$T/turns" > /dev/null 2>&1 || rq=$?
     n=$(grep -c '^Trace' "$T/turns.log" || true)
     if [ "$rc $rq" = "0 $2" ] && [ "$n" -ge 20000 ] && [ "$n" -le "$3" ]; then ok "direct: $1: $n instructions, at most $3"
     else bad "direct: $1: compile $rc, exit $rq, $n instructions, want exit $2 and at most $3: $(grep -m1 '^error' "$T/m.err" || true)"; fi
