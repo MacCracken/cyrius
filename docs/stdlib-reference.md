@@ -142,7 +142,8 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 | `str_println` | `str_println(s) → 0/-errno` | Print + newline |
 | `str_eq` | `str_eq(a, b) → 0/1` | Compare two Str |
 | `str_cat` | `str_cat(a, b) → Str` | Concatenate (allocates new) |
-| `str_sub` | `str_sub(s, start, len) → Str` | Substring (shares data) |
+| `str_sub` | `str_sub(s, start, len) → Str` | Substring (shares data). Checks nothing: a start or a length outside `s` names memory outside it |
+| `str_substr` | `str_substr(s, start, end) → Str` | Substring by its ends (shares data), both kept inside `s` |
 | `str_clone` | `str_clone(s) → Str` | Deep copy |
 | `str_from_buf` | `str_from_buf(ptr, len) → Str` | A fresh Str holding a copy of the `len` bytes at `ptr` (NUL-terminated); 0 if alloc fails |
 | `str_cstr_from_buf` | `str_cstr_from_buf(ptr, len) → cstr` | A fresh NUL-terminated C string holding a copy of the `len` bytes at `ptr`; 0 if alloc fails (6.7.19) |
@@ -151,7 +152,10 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 | `str_ends_with` | `str_ends_with(s, suffix) → 0/1` | Suffix check |
 | `str_index_of` | `str_index_of(s, byte) → idx/-1` | Find byte |
 | `str_from_int` | `str_from_int(n) → Str` | Integer to string |
-| `str_to_int` | `str_to_int(s) → n` | Parse string to integer |
+| `str_to_int` | `str_to_int(s) → n` | The decimal digits of `s` as an integer, a first `-` negating it. Never fails: any other byte is skipped (`1a2` is 12) and a number past 64 bits wraps |
+| `str_to_int_ok` | `str_to_int_ok(s, out) → 0/1` | 1 with the i64 in `*out` when all of `s` is a decimal integer that fits (an optional `-`, then digits; no blank, no `+`), else 0 with `*out` unchanged (6.8.3) |
+| `str_to_hex` | `str_to_hex(s) → n` | The hex digits of `s`, either case. Never fails: any other byte counts as the digit 0 and only the last 16 digits are kept |
+| `str_to_hex_ok` | `str_to_hex_ok(s, out) → 0/1` | 1 with the value in `*out` when all of `s` is 1 to 16 hex digits (no `0x`), else 0 with `*out` unchanged (6.8.3) |
 | `str_trim` | `str_trim(s) → Str` | Strip whitespace |
 | `str_split` | `str_split(s, sep) → vec` | Split by byte separator |
 | `str_join` | `str_join(parts, sep) → Str` | Join vec of Str: the result sized first, its bytes + NUL and header the only allocations; 0 if either is refused (6.7.21) |
