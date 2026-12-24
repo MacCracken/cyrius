@@ -19,6 +19,8 @@
 #   H5  from an EXIT trap under `bash -eo pipefail`, its own failing steps do not change the gate's verdict
 #   H6  a real wineserver, started on a private prefix: gone afterwards, its server dir with it (SKIP by
 #       name without wine)
+#   H6b this gate's own teardown stops its server when the server's dir is gone already. No `# mutant:` line: the
+#       mutant (`wineserver -k` in _stop) leaves a server behind each time. By hand 2026-12-24: RED, the server alive
 #   H7  _pid_runs: yes for a process that runs; no for one that has ended and is not collected yet (its
 #       parent never waits), for a pid no process has, and for none
 #   cli_stage.inc, on a made-up root with stand-in sources and compilers:
@@ -52,8 +54,14 @@ INC="$ROOT/tests/gates/gate.inc"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # This gate's own rows and teardown are written out: they must not be what is under test.
 SRV=""
+# By its pid: `wineserver -k` finds a server through its directory, and the _wine_down under test may have removed that
+# and left the server. Each run of this gate's mutants left three so. CHANGELOG [6.8.2]
+_stop() {
+    if [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; then wait "$SRV" 2>/dev/null || true; fi
+    SRV=""
+}
 _down() {
-    if [ -n "$SRV" ] && kill -0 "$SRV" 2>/dev/null; then WINEPREFIX="$D/real" wineserver -k > /dev/null 2>&1; fi
+    _stop
     for _p in "$D/wp" "$D/other" "$D/real"; do [ -d "$_p" ] && rm -rf "$(sdir "$_p")"; done
     rm -rf "$D"
 }
@@ -115,17 +123,26 @@ else echo "  SKIP: H5 (no bash on this host)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 
 
 if command -v wineserver > /dev/null 2>&1; then
     mkdir "$D/real"
-    # A server dir is named from the prefix's inode, and a killed run leaves its own behind: at a reused inode its old
-    # socket read as "started", the teardown ran before the server did, and the row was red now and then under load.
-    RS=$(sdir "$D/real"); rm -rf "$RS"
-    WINEPREFIX="$D/real" HOME="$D" XDG_CACHE_HOME="$D/.cache" wineserver -f -p > /dev/null 2>&1 &
-    SRV=$!
-    n=0; while [ ! -S "$(sdir "$D/real")/socket" ] && [ "$n" -lt 100 ] && kill -0 "$SRV" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
-    if [ -S "$(sdir "$D/real")/socket" ]; then
+    _start() {
+        # A server dir is named from the prefix's inode, and a killed run leaves its own behind: at a reused inode its old
+        # socket read as "started", the teardown ran before the server did, and the row was red now and then under load.
+        RS=$(sdir "$D/real"); rm -rf "$RS"
+        WINEPREFIX="$D/real" HOME="$D" XDG_CACHE_HOME="$D/.cache" wineserver -f -p > /dev/null 2>&1 &
+        SRV=$!
+        n=0; while [ ! -S "$RS/socket" ] && [ "$n" -lt 100 ] && kill -0 "$SRV" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+        [ -S "$RS/socket" ]
+    }
+    if _start; then
         printf '. "$INC"\n_wine_down "$D/real"\n' > "$D/t.sh"
         rc=0; INC="$INC" D="$D" timeout 60 sh -eu "$D/t.sh" > "$D/out" 2>&1 || rc=$?
         if [ "$rc" = 0 ] && ! kill -0 "$SRV" 2>/dev/null && [ ! -d "$(sdir "$D/real")" ]; then _ok "H6 a real wineserver on a private prefix is gone, its server dir with it"
         else _fail "H6 a real wineserver: rc $rc, the server $(kill -0 "$SRV" 2>/dev/null && echo alive || echo gone), its dir $([ -d "$(sdir "$D/real")" ] && echo left || echo gone)"; fi
+        _stop
+        if _start; then
+            rm -rf "$RS"; P=$SRV; _stop
+            if kill -0 "$P" 2>/dev/null; then _fail "H6b this gate's teardown left its server (pid $P): the server's dir was gone"
+            else _ok "H6b this gate's teardown stops its server with the server's dir gone"; fi
+        else _fail "H6b the second wineserver did not start on the prefix the first one had"; fi
     else echo "  SKIP: H6 (wineserver did not start on a private prefix here)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 else echo "  SKIP: H6 (no wineserver on this host)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 
