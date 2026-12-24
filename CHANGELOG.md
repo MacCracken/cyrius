@@ -263,7 +263,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
   by name. None failed. The commits after it change documents, the version and what GitHub's Ubuntu machines met: `grp_setgroups_packs.tcyr`
   failed where a program in a user namespace may not set its groups (it asks the kernel for that right first now, and skips the row by name
   without it), and `qemu-corpus.sh` gave a file the board's 90 s, too few for four threads under qemu 10.2 (it gives 600 s now), and ran the files marked
-  `# corpus: serial`, which compare live timings, beside three others: `bench_timer_floor.tcyr` failed there. They run alone now, a file that
+  `# corpus: serial`, which compare live timings, beside three others: `bench_timer_floor.tcyr` failed there, and beside enough work on any
+  machine: two of its checks read a mean that grows with the load. They read the least of 64 short rows now. Marked files run alone, a file that
   measures time has a second run alone before it is a failure, and a failure prints its failed rows. The gate of that script no longer fails
   when its scratch space is in `/tmp`.
 

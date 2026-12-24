@@ -1026,8 +1026,31 @@ fn test_reported_floor_matches_an_independent_measurement() {
     assert_eq(agreed, 1, "bench_clock_overhead_ns() agrees with an independent measurement");
 }
 
-# Axis 2's round: one no-op through `bench_run` and through five explicit batches, both
-# rows fresh. One-sided (see the axis): it disagrees only when `bench_run` reports MORE.
+# The least that `bench_run` says of the no-op in 64 rows of 2,000 (axes 2 and 3).
+#
+# ⚠ MANY SHORT ROWS, NOT ONE OF 100,000 (6.8.2). A row that cannot resolve a minimum reports its MEAN, and the mean of
+# a row longer than a scheduler slice grows with the programs that share the CPU: 25 ns alone, 50 beside one, 111 beside
+# three, the same on every round, so no retry outlasts it. Measured under qemu-riscv64 10.2.1, where a clock read is
+# 141 ns and the no-op 25 ("a fast clock on a slow cpu", the audit note of axis 3): 12 of 12 runs green alone, 12 of 12 RED beside
+# other work, and CI's riscv64 job red. A row of 2,000 is 6 us on hardware and 50 us there: most are never
+# interrupted, and the least of 64 is one that was not. The defects these axes guard put a clock read into every
+# iteration of every row, the least one too. CHANGELOG [6.8.2]
+fn _btf_least_run(): i64 {
+    var least = 0x7FFFFFFFFFFFFFFF;
+    var r = 0;
+    while (r < 64) {
+        var a = bench_new("tiny_short_row");
+        bench_run(a, &_btf_tiny, 2000);
+        var ns = bench_min_ns(a);
+        if (ns < least) { least = ns; }
+        r = r + 1;
+    }
+    return least;
+}
+
+# Axis 2's round: the no-op through `bench_run` and through explicit batches, both
+# sides fresh. One-sided (see the axis): it disagrees only when `bench_run` reports MORE.
+# The two long rows are what the axis's minima above 0 are read from.
 var _btf_pa = 0;
 var _btf_pb = 0;
 
@@ -1048,7 +1071,7 @@ fn _btf_cmp_paths(): i64 {
     }
     _btf_pa = a;
     _btf_pb = b;
-    _btf_va = bench_min_ns(a);
+    _btf_va = _btf_least_run();
     _btf_vb = bench_min_ns(b);
     if (_btf_va > _btf_vb * 3 + 8) { return 0; }
     return 1;
@@ -1165,9 +1188,7 @@ fn test_the_floor_is_subtracted_not_merely_known() {
         return;
     }
     var fl = bench_clock_overhead_ns();
-    var a = bench_new("tiny_vs_floor");
-    bench_run(a, &_btf_tiny, 100000);
-    var avg = bench_min_ns(a);
+    var avg = _btf_least_run();
     # A no-op is nanoseconds; the floor is one clock read. Anything at or near the
     # floor means the instrument is still in the number. Threshold is a QUARTER of the
     # floor, so the old two-clock-pairs-per-iteration shape (~2× the floor) misses it
