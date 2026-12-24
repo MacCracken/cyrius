@@ -136,12 +136,10 @@ fn cmd_build(source, output): i64 {
             _ow("\n");
             return 0;
         }
-        # v6.6.6 (bite 24d) — same shape, same fix. `_emit_cx` opens with `_ensure_cc_cx()`,
-        # which can fail by name four ways (no cycc, cycc missing, src/main_cx.cyr missing,
-        # the cx compiler would not build) — all of them spliced into the header below.
-        # Hoisting it means the JIT build of cycc_cx also happens before the line opens.
-        # `_emit_cx` keeps its own call: it is a no-op once `_cc_cx` is set and it must stay
-        # correct for any other caller. CHANGELOG [6.6.6].
+        # v6.6.6 (bite 24d) — same shape, same fix. `_ensure_cc_cx()` can fail by name four ways (no cycc,
+        # cycc missing, src/main_cx.cyr missing, the cx compiler would not build) — all of them spliced
+        # into the header below. Asked here, the build of cycc_cx also happens before the line opens;
+        # compile() asks again for its other callers, a no-op once it is there. CHANGELOG [6.6.6].
         if (_ensure_cc_cx() != 0) { return 1; }
         _ow("emit-cx ");
         sys_write(STDOUT_FD, source, strlen(source));
@@ -149,7 +147,7 @@ fn cmd_build(source, output): i64 {
         sys_write(STDOUT_FD, output, strlen(output));
         _ow(" [cx] ");
         _progress_open = 1;
-        var xr = _emit_cx(source, output);
+        var xr = compile(source, output);
         _progress_open = 0;
         if (xr == 0) { println("OK"); } else { println("FAIL"); }
         return xr;
@@ -271,32 +269,23 @@ fn cmd_build(source, output): i64 {
 }
 
 fn cmd_run(source, args): i64 {
-    # cx arc: a .cyx is already-compiled portable bytecode — run it directly via
-    # cxvm (no compile step). Detect by extension; everything else is the native
-    # compile+exec path below. (A `.cyr` → cx compile-and-run in one shot could be
-    # an additive `--cx` flag later; keeping run <foo>.cyr the native path.)
+    # cx arc: a .cyx is already-compiled portable bytecode: cxvm runs it (no compile step), by its extension; everything
+    # else is the compile + run path below. It takes its arguments and this CLI's stdin as any program does: until 6.8.2
+    # cxvm read the .cyx from its own stdin, a guest had no arguments, and `cyrius run p.cyx a` was refused.
+    # CHANGELOG [6.8.2]
     if (str_ends_with(str_from(source), str_from(".cyx")) == 1) {
-        # v6.6.5 (round-2 review) — REFUSE program arguments for a .cyx. The first cut
-        # forwarded them onto cxvm's argv, which reads nothing but the .cyx on stdin: cx
-        # has no guest argv ABI (cxvm hands a guest no arguments: lib/args.cyr's cx arm
-        # answers argc() 0 and argv(n) 0, CHANGELOG [6.7.19]), so `cyrius run p.cyx a b c`
-        # ran with the arguments DROPPED and exited with the guest's code — the one outcome
-        # the argument rule forbids. An operand that cannot be processed is rejected, by
-        # name. CHANGELOG [6.6.5].
-        if (args != 0) {
-            if (vec_len(args) > 0) {
-                var cxm = "run: a .cyx program cannot receive arguments (cx has no guest argv yet); refusing to drop";
-                _err_ctx(cxm, vec_get(args, 0));
-                return 1;
-            }
-        }
+        if (_cli_cyx_refuses_target(source) == 1) { return 1; }
         if (_dry_run == 1) {
             _ow("dry-run: run-cx ");
             sys_write(STDOUT_FD, source, strlen(source));
             _ow("\n");
             return 0;
         }
-        return run_cx(source);
+        _cx_target = 1;
+        if (_ensure_cxvm() != 0) { return 1; }
+        # `run -- -p.cyx`: to cxvm a word that starts with a - is an option
+        if (load8(source) == 45) { source = _cat2("./", source); }
+        return run_binary_args(source, args);
     }
     if (_dry_run == 1) {
         _ow("dry-run: compile + run ");

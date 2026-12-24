@@ -12,7 +12,8 @@
 #   P   the table and the tree, on a scratch tree: the same set is silent; a planted src/main_zz.cyr, a row
 #       whose driver is gone, and a manifest that names no cycc each end the gate that sources the file, naming it
 #   F   the table's facts, measured for every driver: F1 the backend it includes, F2 the image it writes, F3 the
-#       image it is itself, F4 what it writes runs here and exits 42 (a SKIP by name without the emulator)
+#       image it is itself, F4 what it writes runs here and exits 42 (a SKIP by name without the emulator), F5 the
+#       program that drv_run starts has the arguments and the stdin it was given, whatever runs it
 #   H   the helpers: a selector that means nothing gives a word no driver has, never an empty loop; drv_seen
 #       names what is missing; a PE is not run without the gate's own WINEPREFIX; a missing emulator is 77 / a
 #       skip by name; H7 drv_notyet takes what a made-up target has not got yet, and no other error beside it;
@@ -45,6 +46,7 @@
 # mutant: wrong_target tests/gates/drivers.inc - "windows-x86_64  pe-x86_64 " => "windows-x86_64  elf-x86_64" -> "F2 main_win"
 # mutant: wrong_host tests/gates/drivers.inc - "linux-aarch64   elf-aarch64" => "linux-x86_64    elf-aarch64" -> "F3 main_aarch64_native"
 # mutant: wrong_runner tests/gates/drivers.inc - "cyx            direct        cxvm " => "cyx            direct        direct" -> "F4 main_cx"
+# mutant: cx_args_lost tests/gates/drivers.inc drv_run "\"$_drv_dir/cxvm\" \"$_drv_p\" \"$@\" ;;" => "\"$_drv_dir/cxvm\" \"$@\" < \"$_drv_p\" ;;" -> "F5 main_cx"
 # mutant: empty_loop tests/gates/drivers.inc - "echo \"drivers-inc:no-driver-has:$(echo \"$*\" | tr ' ' ,)\"; return 1" => "return 1" -> "H1 "
 # mutant: shared_prefix tests/gates/drivers.inc _drv_wine "[ -n \"\\${WINEPREFIX:-}\" ] ||" => "true ||" -> "H4 "
 # mutant: emulator_assumed tests/gates/drivers.inc drv_cc "DRV_WHY=\"$_drv_h is not installed\"; return 77" => ":" -> "H5 "
@@ -117,6 +119,18 @@ fmt() {
 export WINEPREFIX="$T/wp"
 mkdir "$T/cc"
 printf 'var x = 42;\nsyscall(60, x);\n' > "$T/v.cyr"
+cat > "$T/a.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/args.cyr"
+args_init();
+var i = 1;
+while (argv(i) != 0) { sys_write(1, argv(i), strlen(argv(i))); sys_write(1, ";", 1); i = i + 1; }
+var b[64];
+var n = sys_read(0, &b, 64);
+if (n > 0) { sys_write(1, &b, n); }
+sys_exit(argc() + 40);
+CYR
 n=0
 for d in $(drivers); do
     n=$((n + 1))
@@ -133,6 +147,10 @@ for d in $(drivers); do
             rc=0; drv_run "$d" "$T/cc" "$T/$d.v" < /dev/null > "$T/$d.run" 2>&1 || rc=$?
             if [ "$rc" = 42 ]; then ok "F4 $d: its program runs here ($(drv "$d" runs)), exit 42"
             else bad "F4 $d: its program ($(drv "$d" runs)) exits $rc, want 42: $(head -1 "$T/$d.run")"; fi
+            rc=0; "$T/cc/$d.emit" < "$T/a.cyr" > "$T/$d.a" 2> "$T/$d.err" || rc=$?
+            if [ "$rc" = 0 ]; then printf typed | drv_run "$d" "$T/cc" "$T/$d.a" one "two words" > "$T/$d.run" 2>&1 || rc=$?; fi
+            if [ "$rc $(cat "$T/$d.run")" = "43 one;two words;typed" ]; then ok "F5 $d: two arguments and a stdin arrive"
+            else bad "F5 $d: with two arguments and a stdin its program exits $rc: $(head -1 "$T/$d.run")"; fi
         elif [ "$(drv "$d" runs)" != none ]; then echo "  SKIP: F4 $d: $DRV_WHY"; SKIPS=$((SKIPS + 1)); fi
     fi
     case $(drv "$d" host) in linux-*) want=elf ;; windows-*) want=pe ;; macos-*) want=macho ;; *) want="no-format-for" ;; esac

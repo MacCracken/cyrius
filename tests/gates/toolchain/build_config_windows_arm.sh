@@ -40,10 +40,13 @@
 #           shared list — unreachable from the Windows CLI.
 #   axis 8  (6.7.21) `cyrius build --target=cx --strict --strict-pin --bounds` -> the stub, standing in for
 #           cycc_cx.exe, sees `--strict`, CYRIUS_STRICT_PIN=1 and CYRIUS_BOUNDS=1; a plain --target=cx build
-#           none of them. `_emit_cx`'s PE arm spawned it through `_win_compile_spawn` with no flag at all.
+#           none of them. The cx compile had a PE arm of its own, which passed no flag at all; it is compile()'s since 6.8.2.
 #           Mutation: that arm restored -> axis 8 RED (no --strict, strict_pin / bounds unset).
 #   axis 9  (6.7.22) a -D value is checked on cyrius.exe: `-D AA=3` is warned and builds, `-D AA,BB` is
 #           refused by name and the stub never runs.
+#   axis 10 (6.8.2) a build that fails leaves the program that was there (cycc.exe wrote into it, and the failure
+#           deleted it), one that works replaces it, and an output that cannot be replaced is named.
+# mutant: win_build_in_place cbt/build.cyr compile "var w_out = _cbt_out_tmp_name(output);" => "var w_out = output;" -> "axis 10"
 #   axis 5  (6.6.20, CBTB-08) an environment rung longer than 512 bytes is READ on cyrius.exe: a
 #           719-byte CYRIUS_DEFINES beats `[build] defines = ["A"]` in `--print-config`, as on
 #           POSIX. _cfg_env's PE arm read through a fixed 512-byte buffer, and a longer value was
@@ -117,6 +120,9 @@ fn main(): i64 {
     store8(out + o, 10);
     o = o + 1;
     file_write_all("$LOGC", out, o);
+    sys_write(1, "new", 3);
+    n = syscall(0xF015, "STUB_FAILS", eb, 512);
+    if (n != 0) { return 1; }
     return 0;
 }
 var r = main();
@@ -189,7 +195,7 @@ p7rc=0; ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_BOUNDS -u CY
 grep -qF 'error: --pie is not available from the Windows CLI: cycc.exe emits PE only' "$W/out" || fail "axis 7b: --pie was not refused by name: $(head -3 "$W/out" | tr '\n' ' ')"
 [ -f "$W/stub.log" ] && fail "axis 7b: the compiler ran for a refused --pie"
 [ "$FAIL" = "$x" ] && echo "  ok axis 7b: --pie is refused by name on cyrius.exe (rc 1) before the compiler runs (6.7.12, D5)"
-# axis 8 (6.7.21): `cyrius build --target=cx` hands cycc_cx.exe the same flags (`_emit_cx`'s PE arm: the
+# axis 8 (6.7.21): `cyrius build --target=cx` hands cycc_cx.exe the same flags (compile()'s PE arm: the
 # `_cc_flag_inject` entries set on the process, `--strict` on the command line through
 # `_win_compile_spawn_err`). It spawned cycc_cx.exe through `_win_compile_spawn` with neither, so
 # `--target=cx --strict --strict-pin --bounds` reached it as a plain build. The stub stands in for
@@ -252,6 +258,30 @@ d9rc=0; ( cd "$W/p" && CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 300 wine 
 [ "$d9rc" -eq 1 ] && grep -qF "error: a define is not a name: -D: 'AA,BB'" "$W/out" || fail "axis 9: cyrius.exe build -D AA,BB was not refused by name (rc $d9rc): $(head -3 "$W/out" | tr '\n' ' ')"
 [ -f "$W/stub.log" ] && fail "axis 9: the compiler ran for a refused -D"
 [ "$FAIL" = "$x" ] && echo "  ok axis 9: cyrius.exe warns -D AA=3 and refuses -D AA,BB by name before the compiler runs"
+
+# axis 10 (6.8.2): a build that fails leaves the program that was there, and no temp; one that works replaces it. cycc.exe
+# wrote to the output itself, and a failure deleted it.
+x=$FAIL
+mkdir -p "$W/p/build"
+for sel in "" --target=cx; do
+    [ -z "$sel" ] || cp "$W/home/bin/cycc.exe" "$W/home/bin/cycc_cx.exe"
+    printf old > "$W/p/build/p.exe"
+    if STUB_FAILS=1 run '' build $sel src/main.cyr build/p.exe; then
+        [ "$(cat "$W/p/build/p.exe" 2> /dev/null)" = old ] || fail "axis 10: build $sel: a failed compile did not leave the old build/p.exe: '$(cat "$W/p/build/p.exe" 2>&1 | head -c 60)'"
+    fi
+    if run '' build $sel src/main.cyr build/p.exe; then
+        [ "$(cat "$W/p/build/p.exe" 2> /dev/null)" = new ] || fail "axis 10: build $sel: a compile that worked did not replace build/p.exe: $(head -3 "$W/out" | tr '\n' ' ')"
+    fi
+    rm -f "$W/p/build/p.exe"; mkdir "$W/p/build/p.exe"
+    if run '' build $sel src/main.cyr build/p.exe; then
+        grep -q "error: .*could not rename the temp output onto: build/p.exe" "$W/out" || fail "axis 10: build $sel: an output that is a directory is not named: $(head -3 "$W/out" | tr '\n' ' ')"
+    fi
+    rmdir "$W/p/build/p.exe"
+    left=$(ls "$W/p/build" | grep '\.tmp\.' || true)
+    [ -z "$left" ] || fail "axis 10: build $sel left $left behind"
+done
+rm -f "$W/home/bin/cycc_cx.exe"
+[ "$FAIL" = "$x" ] && echo "  ok axis 10: a failed build leaves the old program and no temp, for cycc.exe and cycc_cx.exe; an output it cannot replace is named"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; under wine)"

@@ -7316,8 +7316,9 @@ a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` 
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
 `target` is an architecture — `x86_64` (or `x86`), `aarch64` (or `arm64`), `riscv64` (6.8.2) — or a system —
-`linux`, `windows`, `agnos`, `bare-metal` — and the dep resolves only for a build of it: the selector's
-(`--riscv64`), else the host's own. Through 6.8.1 a riscv64 build took the `x86_64` deps.
+`linux`, `windows`, `agnos`, `bare-metal` — or `cx` (6.8.2), and the dep resolves only for a build of it: the
+selector's (`--riscv64`), else the host's own. A `--target=cx` build is for no architecture and no system, so it takes the
+`cx` deps alone. Through 6.8.1 a riscv64 build took the `x86_64` deps, and a cx build those of its host.
 `[deps] stdlib` is a leaf name or an array of leaf names; any other value (`5`, `[5]`, `true`, an
 inline table) is refused by name by `cyrius deps`, its dry run, the auto resolve of `build` / `test`
 and `cyrius lib sync`, before anything is written — no named dependency is vendored (6.7.20;
@@ -7750,7 +7751,8 @@ cyrius test a.tcyr b.tcyr -D FEATURE     # 1..N files; -D/-DNAME reaches test/ru
 cyrius test tests/tcyr/crossos           # a directory: every .tcyr under it, recursive (6.7.6)
 cyrius run src/main.cyr host 443         # compile + run; everything AFTER the source is the program's argv (v6.6.5)
 cyrius run --riscv64 src/main.cyr        # for riscv64 (6.8.2) or --aarch64, under /usr/bin/qemu-<arch> (or qemu-<arch>-static); test, bench, fuzz, smoke, doctest too
-cyrius run prog.cyx                      # run cx bytecode via cxvm — arguments are REFUSED (cx has no guest argv yet)
+cyrius run --target=cx src/main.cyr host 443   # compiled to cx bytecode and run in cxvm (6.8.2); test, bench, fuzz, smoke, doctest, check too
+cyrius run prog.cyx host 443             # run cx bytecode in cxvm: its arguments and stdin are the program's (6.8.2)
 cyrius lint|fmt|doc a.cyr b.cyr          # 1..N files, every one processed (v6.6.5)
 cyrius bench [path|dir]                  # discover + run *.bcyr (recursive; v6.5.7)
 cyrius fuzz [path|dir]                   # discover + run *.fcyr harnesses (recursive; v6.5.7)
@@ -7778,8 +7780,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > owns the host → fork mapping — `main.cyr` / `main_aarch64_native.cyr` / `main_riscv64.cyr` (6.8.2) /
 > `main_aarch64_macho.cyr` / `main_x86_macho.cyr` / `main_win.cyr` — and a missing fork is
 > refused by name rather than substituted. `soak` RUNS the compiler it builds, so a selector of another
-> architecture (`cyrius soak --aarch64` on x86_64) is refused by name before anything compiles (6.8.2; it
-> failed every iteration, naming the self-host). Pinned by
+> target (`cyrius soak --aarch64` on x86_64, `--target=cx` on every host) is refused by name before anything
+> compiles (6.8.2; it failed every iteration, naming the self-host, or looped over this host's compiler). Pinned by
 > `tests/gates/toolchain/self_host_src_per_target.sh`. See CHANGELOG [6.6.6] [6.8.2].
 >
 > ⚠ **`capacity` with no argument asks the same question** (v6.6.6). It used to default to
@@ -8011,6 +8013,9 @@ declarer. Two or more candidates is a refusal that names them all — `'X' is un
 target, and more than one stdlib leaf could own it (a, b)` — and no sidecar is written: `include`
 the right leaf from a bundled module. A leaf declares a fn the compiler makes of its source too
 (6.7.22): a method `S_m` of `impl S`, a trait's default body, a `#derive`'s accessor or codec.
+A construct whose calls the compiler makes itself — `f64_sin`, a slice subscript, a capturing closure,
+an `async` fn, `await` — leaves no name undefined, and its leaf is found all the same (6.8.2; through
+6.8.1 such a bundle was refused, or its sidecar lacked the leaf).
 A leaf a NAMED DEP brings is that dep's, not the bundle's: one its sidecar lists, and (6.7.12) one
 of those leaves brings by its own include — `tagged` lists `boxed` in for `tagged_new`, as
 `cyrius deps` vendors it for the dep — so a bundle that calls nothing gets no sidecar (until 6.7.12
@@ -12122,6 +12127,41 @@ what the `--target` alone does (decision D20). Through 6.7.11 a combination sile
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
 
+**The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2). `package`
+is the one exception:
+
+| verb | with a target |
+|---|---|
+| `build` | makes its output, for every target |
+| `check` | gives the verdict of the target's own compiler: `cycc_cx`'s for `--target=cx`, the TypeScript front end's for `--target=js` |
+| `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` | runs what it builds: `--aarch64` and `--riscv64` under qemu, `--win` through the system's wine entry, `--target=cx` in `cxvm`. Arguments, stdin, the exit code, the deadline and the report are the verb's own. cyrius has nothing that runs `--target=js`, `--agnos` or a bare-metal image, so there the verb is refused, with the `cyrius build` line that makes one |
+| `capacity`, `distlib`, `publish`, `deps` | works for the target; `--target=js` compiles no cyrius and is refused |
+| `soak`, `audit --internal` | is about this host: only a selector that names the host itself |
+| `package` | takes `--aarch64`, `--riscv64`, `--win`, `--agnos` and a bare-metal `--target`, and builds for that target; it reads neither `--target=cx` nor `--target=js`, and builds for this host |
+| every other verb | takes no target: `unknown option` |
+
+```text
+error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
+error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
+error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
+error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
+```
+
+Through 6.8.1 only `build` read `--target=cx` and `--target=js`: `cyrius run --target=cx a.cyr` ran a program of this
+host, and `cyrius check --target=cx` gave `cycc`'s verdict. `run --agnos` and a bare-metal `run` started the image on
+Linux, whose system calls have other numbers; `capacity` measured a compile for this host with `--win`, `--agnos` or a
+bare-metal target too. `--target=cx` needs `cycc_cx` and `cxvm`: every release has both beside the CLI, a cyrius checkout
+builds them on first use, and a missing one is named before anything is compiled.
+
+A name that is no target stops the command and lists the ones there are; another word for one is told the option that is
+meant (`--target=aarch64`, `--target=win`, `--target=CX`, `--cx`):
+
+```text
+error: cyrius build: unknown --target 'aarch64'
+  for that target pass --aarch64
+  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf and --target=aarch64-bare-metal-elf
+```
+
 The compiler takes ONE output format from its own environment by the same rule. `CYRIUS_TARGET_WIN=1`
 (and `CYRIUS_TARGET_EFI=1`: the two together are one UEFI PE), `CYRIUS_MACHO=1` and
 `CYRIUS_TARGET_AGNOS=1` name three formats, and since 6.7.21 two of them named at once are refused
@@ -12232,6 +12272,10 @@ are the running compiler's environment, never the `CYRIUS_TARGET_*` that chose h
 build with the line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused,
 above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, `--dce` (no-op
 on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
+It compiles the program `cyrius build` compiles for this host (6.8.2): includes beside the source file, `-D` and
+`[build] defines`, `[build] modules`, `[embed]`, `CYRIUS_PKG_VERSION` and the `[deps]` includes. Through 6.8.1
+`cycc_cx` got the bare file, so a `-D` was dropped and the rest was undefined. A project whose `[deps] stdlib` names a
+module cx refuses (`tls`, `sigil`, `sandhi`) builds for cx with `--no-deps`, and its source includes what it uses.
 Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
 `tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
 fixed format, or a kernel-image knob where kernel images are refused or ELF64 always.
@@ -13099,10 +13143,13 @@ a command line past 2 MiB is read whole on both Linux paths (the `/proc` one cut
 bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
 `alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
 reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
-A **cx** guest has no arguments (cxvm passes none; `cyrius run prog.cyx` refuses them):
-`args_init()` answers 0, `argc()` is 0 and `argv(n)` is 0 for every n (6.7.19). Before 6.7.19
-`lib/args.cyr` had no cx arm, and cycc_cx refused any program calling the three ("undefined
-function(s) called (cx backend)"). `argv(n)` is 0 for every n that is negative or not below
+A **cx** guest has the arguments cxvm was given (6.8.2): after `cxvm prog.cyx a b`, or `cyrius run
+prog.cyx a b`, `argc()` is 3 and `argv(0)` is the path. cxvm puts them into the guest's memory before the
+program starts, outside its heap, so `args_init()` has nothing to copy (0) and `alloc_reset()` leaves them.
+A program that cxvm reads from its standard input (`cxvm < prog.cyx`) has none: `argc()` is 0. Through
+6.8.1 that was the only way, so a guest had no arguments and its stdin was always at end of file; a
+`.cyx` calling the three needs a 6.8.2 cxvm to see any, and a `.cyx` built by an older cycc_cx answers
+`argc()` 0 as it did. `argv(n)` is 0 for every n that is negative or not below
 `argc()`, on every target — `argv(argc())` included, so a `while (argv(i) != 0)` walk and an
 `i < argc()` loop see the same arguments (6.7.19's a10: on Linux and Windows `argv(argc())`
 answered a pointer one past the argument blob, an empty string, so the walk counted one argument
@@ -13894,6 +13941,7 @@ cycc --emit-js app.tsx                  # JS → stdout
 
 # Via the build CLI
 cyrius build --target=js app.tsx app.js # every POSIX host; refused BY NAME on Windows (6.7.15)
+cyrius check --target=js app.tsx        # the same front end's verdict, no file written (6.8.2)
 ```
 
 ### Type Stripping

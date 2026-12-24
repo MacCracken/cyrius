@@ -9,7 +9,7 @@
 # --check: exit 1 if any table >= 85%. --json: machine-readable output.
 
 fn cmd_capacity(source, check_mode, json_mode): i64 {
-    var cc = current_cc();
+    var cc = current_cc();     # `--target=cx`: main() has looked for cycc_cx, or built it (`_cx_tools`)
     if (cc == 0) { _err("cycc not found"); return 1; }
     # A cross compiler this install does not have (`--riscv64`): it was "no stats output". CHANGELOG [6.8.2]
     if (file_exists(cc) == 0) { _err_ctx("compiler not found", cc); return 1; }
@@ -81,12 +81,15 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         # `/bin/sh -c "CYRIUS_STATS=1 <cc>"` with the path unquoted, so a home with a space in it
         # (`/Users/Jane Doe/.cyrius`) split the command and capacity reported "compile failed".
         # CHANGELOG [6.7.20]
+        # 6.8.2: and the target's own entries, as compile() injects them: `capacity --win` (`--agnos`, a bare-metal
+        # --target) read the tables of a compile for this host.
         var inj = vec_new();
         vec_push(inj, "CYRIUS_STATS=1");
+        var strip = _cc_child_inject(inj);
         var cc_argv[16];   # N BYTES per CLAUDE.md buffer contract: cmd + NULL = 16 B
         store64(&cc_argv, cc);
         store64(&cc_argv + 8, 0);
-        _exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0)));
+        _exec_failed(sys_execve(cc, &cc_argv, _cc_child_envp(inj, strip)));
         sys_exit(127);
     }
     var cap_status = _cbt_wait_status(pid, "the compiler for capacity stats");   # 6.6.20

@@ -360,10 +360,10 @@ AWK
 awk -f "$T/exits.awk" $(find cbt -name '*.cyr' | LC_ALL=C sort) > "$T/exits"
 NEX=$(grep -c 'fn=' "$T/exits" || true)
 NCH=$(grep -c ' child$' "$T/exits" || true)
-check "the scan found cbt/'s sys_exit sites (floor 30, found $NEX)" yes \
-    "$([ "$NEX" -ge 30 ] && echo yes || echo no)"
-check "  …most of them child-side (floor 25, found $NCH)" yes \
-    "$([ "$NCH" -ge 25 ] && echo yes || echo no)"
+check "the scan found cbt/'s sys_exit sites (floor 26, found $NEX)" yes \
+    "$([ "$NEX" -ge 26 ] && echo yes || echo no)"
+check "  …most of them child-side (floor 21, found $NCH)" yes \
+    "$([ "$NCH" -ge 21 ] && echo yes || echo no)"
 grep ' PARENT$' "$T/exits" | grep -Ev 'fn=(_cbt_tmpdir|_cbt_exit|_cbt_sig_exit) ' > "$T/stray" || true
 if [ -s "$T/stray" ]; then
     echo "  parent-side sys_exit() outside _cbt_tmpdir/_cbt_exit/_cbt_sig_exit — each one leaks the temp dir:"

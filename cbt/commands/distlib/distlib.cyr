@@ -848,6 +848,7 @@ fn _distlib_selfcheck(out_path, base): i64 {
             # v6.6.2 — the blast-door check. Undefined fns are downgraded above; a RETIRED name is
             # not a consumer's to supply and must still fail. See _distlib_retired_name.
             dl_retired = _distlib_scan_retired_file(dl_errf);
+            if (check_r != 0 && _cx_target == 1) { check_r = _distlib_cx_undef_only(dl_errf); }
             # 6.6.20 (CBT-03): a bundle that does not compile for any OTHER reason gets the
             # compiler's own diagnostics (_distlib_selfcheck_verdict relays them). Kept in memory:
             # a profile's second check reuses the capture's name. A retired name is reported by name
@@ -878,6 +879,39 @@ fn _distlib_selfcheck(out_path, base): i64 {
     }
     if (check_r != 0) { return 1; }
     return 0;
+}
+
+# 1 when the line at `b`, `n` bytes, is cycc_cx's refusal of the undefined fns it lists below it. CHANGELOG [6.8.2]
+fn _distlib_cx_undef_line(b, n): i64 {
+    var undef = "error: undefined function(s) called (cx backend):";
+    var ul = strlen(undef);
+    if (n != ul) { return 0; }
+    return memeq(b, undef, ul);
+}
+
+# `--allow-undef` for a bundle checked with --target=cx. cycc_cx has no such flag: it refuses every undefined fn (no
+# .cyx could hold the call), and a fn the consumer supplies is one. So the refusal is downgraded here, from the
+# compiler's capture at `path`: 0 when it is the compile's one error, else 1. cycc_cx reads the whole bundle before it
+# refuses, so a syntax error, an undefined variable or a construct cx does not have is an `error` line of its own.
+# CHANGELOG [6.8.2]
+fn _distlib_cx_undef_only(path): i64 {
+    if (_cc_last_exit != 1) { return 1; }
+    var n = 0;
+    var b = file_read_whole(path, &n);
+    if (b == 0 || n <= 0) { return 1; }
+    var seen = 0;
+    var p = 0;
+    while (p < n) {
+        var e = p;
+        while (e < n && load8(b + e) != 10) { e = e + 1; }
+        if (e - p >= 5 && memeq(b + p, "error", 5) == 1) {
+            if (_distlib_cx_undef_line(b + p, e - p) == 0) { return 1; }
+            seen = seen + 1;
+        }
+        p = e + 1;
+    }
+    if (seen == 1) { return 0; }
+    return 1;
 }
 
 # Say the self-check's answer `code` (_distlib_selfcheck) for bundle `out_path`: 0 when it compiled,

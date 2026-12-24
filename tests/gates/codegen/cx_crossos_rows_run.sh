@@ -158,13 +158,14 @@
 #       0 failed`, N derived from the source (23, floor 23), the whole file. Until 6.7.19 cx
 #       returned the whole i64 sum (70000 × 255 × -128 gave -2284800000, not 2010167296).
 #   R32 (6.7.19's a8; lib/args.cyr's cx arm) tests/tcyr/crossos/args_survive_alloc_reset.tcyr — a cx
-#       guest has no arguments: args_init() 0, argc() 0, argv(n) 0 for n = 0, 1, -1, before and after
-#       alloc_reset() and a plant (C1); natively A1-A3. native and cxvm each print `<N> passed, 0
-#       failed`, N derived per target (n_tgt; floors 8 native, 8 cx). Before the fix cycc_cx refused
-#       the file (args_init / argc / argv undefined: no arm named cx), so nothing could run it there.
+#       guest's arguments are the same before and after alloc_reset() and a plant (C1); natively A1-A3.
+#       native and cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 8 native,
+#       8 cx). Before the fix cycc_cx refused the file (args_init / argc / argv undefined: no arm named
+#       cx), so nothing could run it there. 6.8.2: three rows more, the .cyx run by its path with
+#       arguments: C1 again, and the test's own copy (A2, A3) — `first-arg second` exits 0, one argument 3.
 #   R33 (6.7.19's a8, the filed repro) tests/tcyr/crossos/exec_cmd_forwards_environment.tcyr — it
-#       compiles for cx (it was refused: argv / args_init undefined) and its one cx row, argv(0) == 0,
-#       passes (E1-E3 re-run the program by its argv(0) through execve, neither of which cx has);
+#       compiles for cx (it was refused: argv / args_init undefined) and its one cx row, argv(argc()) == 0,
+#       passes (E1-E3 re-run the program by its argv(0) through execve, which cxvm does not serve);
 #       natively E1-E3. N derived per target (floors 3 native, 1 cx).
 #   R34 (6.7.19) tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr — getenv's environment block,
 #       first set up inside an alloc_push scope, is taken from the GLOBAL heap on cx (`_alloc_unscoped`),
@@ -1008,9 +1009,19 @@ wrote_pair() {
     else bad "$1 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/wpce")"; fi
 }
 
-# ── R32 / R33 — lib/args.cyr's cx arm (6.7.19's a8): a cx guest has no arguments ──
-echo "R32 — args_survive_alloc_reset.tcyr (a cx guest has no arguments: argc() 0, argv(n) 0; 6.7.19's a8):"
+# ── R32 / R33 — lib/args.cyr's cx arm (6.7.19's a8; 6.8.2: a cx guest has arguments) ──
+echo "R32 — args_survive_alloc_reset.tcyr (a cx guest's arguments, with none and with some; 6.7.19's a8, 6.8.2):"
 tgt_pair R32 tests/tcyr/crossos/args_survive_alloc_reset.tcyr 8 8
+asr=$T/tp.cyx
+w=$(n_tgt tests/tcyr/crossos/args_survive_alloc_reset.tcyr CX)
+RC=0; (cd "$T/run" && timeout 120 "$VM" "$asr" a b > "$T/asro" 2>&1) || RC=$?
+summary "R32 the .cyx run by its path, with arguments" "$T/asro" "$RC" "$w"
+RC=0; (cd "$T/run" && CY_ASR_PHASE=1 timeout 120 "$VM" "$asr" first-arg second > "$T/asro" 2>&1) || RC=$?
+if [ "$RC" = 0 ]; then ok "R32 cxvm: \`first-arg second\` reach the guest, and outlive its alloc_reset()"
+else bad "R32 cxvm: a guest given \`first-arg second\` exits $RC (3 what it was given, 4 / 5 argc / argv after the reset)"; fi
+RC=0; (cd "$T/run" && CY_ASR_PHASE=1 timeout 120 "$VM" "$asr" only > "$T/asro" 2>&1) || RC=$?
+if [ "$RC" = 3 ]; then ok "R32 cxvm: the control, one argument, exits 3"
+else bad "R32 cxvm: the control, one argument, exits $RC, want 3"; fi
 echo "R33 — exec_cmd_forwards_environment.tcyr (the filed repro: argv() compiles for cx; 6.7.19's a8):"
 tgt_pair R33 tests/tcyr/crossos/exec_cmd_forwards_environment.tcyr 3 1
 
@@ -1187,8 +1198,8 @@ cxonly R72 tests/tcyr/crossos/fork_refused_stays_negative.tcyr 1
 cxonly R73 tests/tcyr/crossos/net_connect_nb_so_error.tcyr 3
 cxonly R74 tests/tcyr/platform/process_exec_str.tcyr 2
 
-WANT=166
+WANT=169
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block set up inside an alloc_push scope survives the scope's reset and a regex search takes nothing from it on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37), and the one-pass regex search gives 6.7.21's answers on cxvm as natively (R38), and a regex program shared by two workers is only read, REGEX_UNICODE matches code points and fmt_int_buf writes every length edge on cxvm as natively (R39-R41), and the integer vectors' and / or / xor, shifts and 16-byte lookup answer on cxvm as natively (R42-R44), and an inline array field is laid out, subscripted, copied, initialised and derived on cxvm as natively (R45-R51), and cxvm answers the CPU-time clocks with CPU time and refuses an id that names no clock, as natively (R52 / R53), and file_write_atomic keeps the old file when its flush fails and writes when it is refused, on cxvm as natively (R54), and a repeated group keeps its number and a named struct literal may leave out a field of no size on cxvm as natively (R55 / R56), and f64_fma's integer path gives glibc's bits on cxvm as natively (R57), and fmt_float_buf prints the exact value's digits on cxvm as natively (R58), and the sankoch fold keeps its own blocks out of a caller's alloc_push scope on cxvm as natively (R68)"
+echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and a cx guest has the arguments cxvm was given, before and after alloc_reset(), and none when cxvm read it from stdin (R32 / R33), and getenv's block set up inside an alloc_push scope survives the scope's reset and a regex search takes nothing from it on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37), and the one-pass regex search gives 6.7.21's answers on cxvm as natively (R38), and a regex program shared by two workers is only read, REGEX_UNICODE matches code points and fmt_int_buf writes every length edge on cxvm as natively (R39-R41), and the integer vectors' and / or / xor, shifts and 16-byte lookup answer on cxvm as natively (R42-R44), and an inline array field is laid out, subscripted, copied, initialised and derived on cxvm as natively (R45-R51), and cxvm answers the CPU-time clocks with CPU time and refuses an id that names no clock, as natively (R52 / R53), and file_write_atomic keeps the old file when its flush fails and writes when it is refused, on cxvm as natively (R54), and a repeated group keeps its number and a named struct literal may leave out a field of no size on cxvm as natively (R55 / R56), and f64_fma's integer path gives glibc's bits on cxvm as natively (R57), and fmt_float_buf prints the exact value's digits on cxvm as natively (R58), and the sankoch fold keeps its own blocks out of a caller's alloc_push scope on cxvm as natively (R68)"
 exit 0

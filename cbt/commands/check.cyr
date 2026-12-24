@@ -9,7 +9,9 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     # behavior, useful when checking a file that depends on stdlib
     # modules pulled in by the manifest.
     var actual = source;
-    if (with_deps == 1 && no_redirect == 1) {
+    if (_js_target == 1) {
+        # TypeScript: no include, no module redirect, no manifest prepend
+    } elif (with_deps == 1 && no_redirect == 1) {
         # 6.7.12 — `--no-redirect`: the source itself is the unit (cyrius-lsp: the redirect below
         # published src/main.cyr's diagnostics on an include-free module and never its own).
         # CHANGELOG [6.7.12]
@@ -65,7 +67,10 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     var ck_out = str_data(str_builder_build(ck_sb));
     var pre_err = _err_count;
     _cbt_scratch_track(ck_out);   # 6.7.12: compile() renames onto it; the kill handler unlinks it
-    var r = compile(actual, ck_out);
+    var r = 0;
+    # --target=js: cycc's own TypeScript front end judges it. CHANGELOG [6.8.2]
+    if (_js_target == 1) { r = _emit_js(actual, ck_out); }
+    else { r = compile(actual, ck_out); }
     _cbt_scratch_drop(ck_out);
     _skip_deps = 0;
     if (r == 0) {

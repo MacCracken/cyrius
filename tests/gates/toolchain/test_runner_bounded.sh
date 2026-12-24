@@ -397,8 +397,8 @@ check "cmd_run does not deadline its child" 0 "$(calls_in cmd_run run_binary_tim
 # `cmd_run` calls `run_binary_args` (v6.6.5: it forwards the program's own arguments,
 # go-run style), which is `run_binary_timed(path, 0, args)` — no deadline — which is what
 # the row is about. The argument-less `run_binary` wrapper had no caller left and was
-# removed in 6.7.20.
-check "cmd_run does still run one (run_binary_args)" 1 "$(calls_in cmd_run run_binary_args)"
+# removed in 6.7.20. Two calls since 6.8.2: the program it compiled, and a .cyx it was given.
+check "cmd_run does still run one (run_binary_args)" 2 "$(calls_in cmd_run run_binary_args)"
 # 6.8.2: fuzz runs its harness through `_run_in_row` (cbt/build.cyr), which is run_binary_timed at the batch deadline.
 check "_run_in_row passes the batch deadline" 1 \
     "$(awk '/^fn _run_in_row\(/,/^}/' "$ROOT/cbt/build.cyr" | grep -c 'run_binary_timed(path, _run_timeout_ms(), 0)' || true)"

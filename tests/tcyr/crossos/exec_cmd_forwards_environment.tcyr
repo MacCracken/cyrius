@@ -30,9 +30,8 @@
 # characters. agnos has no shell for exec_cmd's line and is not a lib-test host. CHANGELOG [6.7.16]
 #
 # CX compiles this file (6.7.19: lib/args.cyr had no cx arm, so cycc_cx refused it — argv and
-# args_init undefined) and runs one row: a cx guest has no arguments, so argv(0) is 0 and there is
-# no path to run this program again by, and cxvm serves no execve (-38) for exec_cmd's line either —
-# E1-E3 are not cx's. 6.7.19's a8. CHANGELOG [6.7.19]
+# args_init undefined) and runs one row: cxvm serves no execve (-38), so a guest starts no program, this one
+# again or a shell — E1-E3 are not cx's. CHANGELOG [6.7.19] [6.8.2]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -90,8 +89,8 @@ fn _ecf_rows(): i64 {
       "W4 exec_cmd's child inherits the parent's own environment (SystemRoot)");
     #endif
     #ifdef CYRIUS_TARGET_CX
-    test_group("cx: a guest has no arguments, so E1-E3's copy cannot be run");
-    assert_eq(argv(0), 0, "C1 argv(0) is 0 on cx: no path to run this program again by");
+    test_group("cx: a guest starts no program, so E1-E3's copy cannot be run");
+    assert_eq(argv(argc()), 0, "C1 argc() and argv() are there on cx: argv(argc()) is 0");
     #endif
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS

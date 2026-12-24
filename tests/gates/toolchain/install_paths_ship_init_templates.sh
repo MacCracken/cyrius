@@ -32,6 +32,11 @@
 #      list was read from ./cyrius.cyml, which is in neither place, and was empty. On a terminal (bash,
 #      whose echo does not read escapes, under `script`) no line shows a raw `\033`. And over an arm64
 #      macOS archive (a stub uname): cycc_aarch64, that machine's cycc under a second name, has no mark
+#   7  (6.8.2) no archive has the dlopen helper (it is C), and a source install has left its clone by the time it is
+#      looked for: both said nothing, and lib/fdlopen.cyr and the libssl backend of lib/tls.cyr then failed. On x86_64
+#      Linux each prints one line: what is missing, what needs it, the command that builds it, which lib/fdlopen.cyr
+#      names too, and which works in this tree. None where a helper is there already, or for arm64 macOS and aarch64 Linux
+#      (a stub uname), which have none
 # "Equal" is `diff -r` against programs/cyrius-init-templates, whose file count is floored so an
 # empty tree cannot read green.
 #
@@ -45,6 +50,9 @@
 # mutant: cross_unmarked scripts/install.sh - "cycc_*|cycc-native-*)" => "none)" -> "axis 6 (archive)"
 # mutant: native_marked scripts/install.sh - "\"cycc_$ARCH\"|\"cycc-native-$ARCH\") ;;" => "none) ;;" -> "axis 6 (arm64 macOS)"
 # mutant: raw_escape scripts/install.sh - "printf \"    ${DIM}# create a new project:${RESET}\\n\"" => "echo \"    ${DIM}# create a new project:${RESET}\"" -> "axis 6 (terminal)"
+# mutant: helper_unsaid scripts/install.sh - "    warn \"no dlopen-helper here:" => "    : \"no dlopen-helper here:" -> "axis 7 (archive)"
+# mutant: helper_everywhere scripts/install.sh - "if [ \"$ARCH\" = x86_64 ] && [ \"$OS_SUFFIX\" = linux ]; then _HAS_DLOPEN_HELPER=1; fi" => "_HAS_DLOPEN_HELPER=1" -> "axis 7 (arm64 macOS)"
+# mutant: helper_there scripts/install.sh - "elif [ ! -e \"$CYRIUS_HOME/dlopen-helper\" ]; then" => "else" -> "axis 7 (a helper is there)"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=install_paths_ship_init_templates
@@ -115,6 +123,17 @@ listed() {
     bad "axis 6 ($1): $_n program(s) installed, not in the closing list:$_miss"
 }
 
+# helper <label> <lines wanted> — axis 7: the run said that the dlopen helper is missing, or did not
+HCMD='cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl'
+HLINE="no dlopen-helper here: lib/fdlopen.cyr, and the libssl backend of lib/tls.cyr, do not work without it. To build it, in a cyrius checkout: $HCMD"
+helper() {
+    _hn=$(grep -c dlopen-helper "$W/out" || true); _he=$(grep -cF -- "$HLINE" "$W/out" || true)
+    [ "$RC" -eq 0 ] && [ "$_hn $_he" = "$2 $2" ] && { echo "  ok axis 7 ($1): $2 line(s) on the missing dlopen helper"; return 0; }
+    bad "axis 7 ($1): exit $RC, $_hn line(s) that name the dlopen helper, $_he of them the one (want $2)"
+}
+HWANT=0
+[ "$ARCH" != x86_64 ] || [ "$OSS" != linux ] || HWANT=1
+
 # ── axis 1 (+6): the tarball path ──
 S1="$W/t1/stage/cyrius-9.9.9-$ARCH-$OSS"
 mkdir -p "$S1/bin" "$S1/lib" "$S1/programs" "$W/t1/cwd"
@@ -127,6 +146,10 @@ cp -R "$TPL" "$S1/programs/"
 inst "$W/t1/cwd" "$W/h1" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" sh "$ROOT/scripts/install.sh"
 shipped "axis 1 (tarball path)" "$W/h1" && echo "  ok axis 1: the tarball path ships the templates ($NT files) to versions/<v>/programs"
 listed archive "$W/h1"
+helper archive "$HWANT"
+mkdir -p "$W/h8/store"; printf '#!/bin/sh\n' > "$W/h8/store/dlopen-helper"
+inst "$W/t1/cwd" "$W/h8" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" sh "$ROOT/scripts/install.sh"
+helper "a helper is there" 0
 # an arm64 macOS archive, installed under a stub uname: cycc and cycc_aarch64 are one file (scripts/build-macos-arm64-tarball.sh)
 mkdir -p "$W/unamebin" "$W/t1/arm"
 printf '#!/bin/sh\ncase "${1:-}" in -m) echo arm64 ;; *) echo Darwin ;; esac\n' > "$W/unamebin/uname"; chmod +x "$W/unamebin/uname"
@@ -136,6 +159,13 @@ for b in cycc_aarch64 cycc_cx; do cp "$S1/bin/cycc" "$W/t1/arm/cyrius-9.9.9-aarc
 ( cd "$W/t1/arm" && tar czf "$W/t1/arm.tar.gz" cyrius-9.9.9-aarch64-macos ) || { echo "FAIL: $NAME — cannot build the arm64 macOS tarball"; exit 1; }
 XPATH="$W/unamebin" inst "$W/t1/cwd" "$W/h7" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/arm.tar.gz" sh "$ROOT/scripts/install.sh"
 listed "arm64 macOS" "$W/h7" aarch64
+helper "arm64 macOS" 0
+mkdir -p "$W/unamebin2" "$W/t1/a64"
+printf '#!/bin/sh\ncase "${1:-}" in -m) echo aarch64 ;; *) echo Linux ;; esac\n' > "$W/unamebin2/uname"; chmod +x "$W/unamebin2/uname"
+cp -R "$S1" "$W/t1/a64/cyrius-9.9.9-aarch64-linux"
+( cd "$W/t1/a64" && tar czf "$W/t1/a64.tar.gz" cyrius-9.9.9-aarch64-linux ) || { echo "FAIL: $NAME — cannot build the aarch64 Linux tarball"; exit 1; }
+XPATH="$W/unamebin2" inst "$W/t1/cwd" "$W/h9" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/a64.tar.gz" sh "$ROOT/scripts/install.sh"
+helper "aarch64 Linux" 0
 if command -v script > /dev/null 2>&1 && command -v bash > /dev/null 2>&1 && [ "$OSS" = linux ]; then
     inst "$W/t1/cwd" "$W/h6" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" TERM=xterm \
         script -qec "bash '$ROOT/scripts/install.sh'" /dev/null
@@ -177,9 +207,22 @@ if [ "$OSS" = linux ]; then
     else
         shipped "axis 3 (source-bootstrap path)" "$W/h3" && echo "  ok axis 3: the source-bootstrap path ships the templates to versions/<v>/programs"
         listed "source install" "$W/h3"
+        helper "source install" "$HWANT"
     fi
 else
     echo "  SKIP: axis 3: install.sh's source bootstrap is Linux-only (it refuses on $OSS)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+fi
+
+# ── axis 7, the command itself ──
+grep -qF "$HCMD" "$ROOT/lib/fdlopen.cyr" && echo "  ok axis 7 (lib/fdlopen.cyr): FDL_ERR_HELPER_MISSING names the same command" \
+    || bad "axis 7 (lib/fdlopen.cyr): FDL_ERR_HELPER_MISSING does not name the command install.sh prints"
+if [ "$HWANT" = 0 ] || ! command -v cc > /dev/null 2>&1; then
+    echo "  SKIP: axis 7 (the command): not an x86_64 Linux host with a C compiler"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+else
+    mkdir -p "$W/h10/.cyrius" "$W/co/programs"; cp "$ROOT/programs/dlopen-helper.c" "$W/co/programs/"
+    rc=0; ( cd "$W/co" && HOME="$W/h10" sh -c "$HCMD" ) > "$W/out" 2>&1 || rc=$?
+    [ "$rc" = 0 ] && [ -x "$W/h10/.cyrius/dlopen-helper" ] && echo "  ok axis 7 (the command): it builds ~/.cyrius/dlopen-helper" \
+        || bad "axis 7 (the command): exit $rc, ~/.cyrius/dlopen-helper $([ -e "$W/h10/.cyrius/dlopen-helper" ] && echo there || echo absent)"
 fi
 
 # ── axis 4: install.ps1 (static) ──
@@ -220,4 +263,4 @@ fi
 
 if [ "$fail" -eq 0 ] && [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
-echo "PASS: $NAME (the tarball, refresh-only and source-bootstrap paths of install.sh, install.ps1 and scripts/ci.sh ship programs/cyrius-init-templates; install.sh lists what it installed)"
+echo "PASS: $NAME (the tarball, refresh-only and source-bootstrap paths of install.sh, install.ps1 and scripts/ci.sh ship programs/cyrius-init-templates; install.sh lists what it installed, and says that there is no dlopen helper)"

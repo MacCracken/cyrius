@@ -23,7 +23,7 @@
 # the same fixed-name collision the caller just removed — two runs on one host shared it.
 # The caller already cd's into its per-run dir before invoking this, so "." is the default.
 # CHANGELOG [6.6.6]
-# 6.8.1: LT_LIST names a file of .tcyr paths, one a line, to run in place of the walk (rv: what riscv64 compiles yet). A
+# 6.8.1: LT_LIST names a file of .tcyr paths, one a line, to run in place of the walk (scripts/qemu-corpus.sh's jobs). A
 # list that cannot be read, or a path in it that is not there, ends the run with no summary, which the caller refuses.
 CC_CMD="$1"; DO_SIGN="$2"; SUBDIR="$3"; RUNDIR="${4:-.}"; LT_HOST="${5:-host}"
 cd "$RUNDIR" || exit 2

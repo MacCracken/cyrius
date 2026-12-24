@@ -45,16 +45,12 @@ legs (`ecb`, `ach`, `cass`, `pi`, and `rv` from 6.8.1) start in the background b
 report `SELFHOST_OK` + `LIBTEST_OK` over the `crossos/` subset — **267** files; DERIVE it with
 `find tests/tcyr/crossos -name '*.tcyr' | wc -l`.
 
-⚠ **`LIBTEST_OK` is not the full corpus on `rv`.** Its leg self-hosts the compiler and runs every `.tcyr` that compiles
-for riscv64, with a floor on their number (`CO_RV_FLOOR`); the full corpus joins in 6.8.2, when the compiler has floats
-and SIMD (the user's decision, 2026-12-22).
-
-⚠ **`LIBTEST_OK` is the full corpus on the other four hosts** — `ecb`, `ach` and `pi` from 6.7.12, `cass`
-from 6.7.14 (6.7.12, D8: a host runs the whole corpus by default once its full run is at zero —
-`CO_FULL_HOSTS` in `scripts/cross-os-selfhost.sh`; `CYRIUS_CROSS_OS_FULL=0` forces the
+⚠ **`LIBTEST_OK` is the full corpus on every host** — `ecb`, `ach` and `pi` from 6.7.12, `cass` from 6.7.14, `rv` from
+6.8.2 (in 6.8.1 it ran the files its compiler could compile). 6.7.12's D8: a host runs the whole corpus by default once
+its full run is at zero (`CO_FULL_HOSTS` in `scripts/cross-os-selfhost.sh`; `CYRIUS_CROSS_OS_FULL=0` forces the
 `tests/tcyr/crossos/` subset), and the gate prints its own numerator / denominator so a subset never
 reads as the whole. `CYRIUS_CROSS_OS_FULL=1 sh
-scripts/cross-os-selfhost.sh <host>` runs the whole corpus on any of the four. Measured on real hardware
+scripts/cross-os-selfhost.sh <host>` runs the whole corpus on any of the five. Measured on real hardware
 on the 6.7.12 windows lane's tree (2026-10-15, 590 tcyr): **590 / 590** on `pi`; **589 / 590** on
 `ecb` and `ach` (`platform/pwd_grp.tcyr` — the stdlib's passwd / group readers parsed Darwin's uid -2
 as 0, fixed in the same release: **593 / 593** on both at the lane's review fix, 593 tcyr);
@@ -221,6 +217,15 @@ guarantee:
   never run by cxvm. `tests/gates/codegen/cx_guest_environment.sh` E11 holds it under wine: three
   Windows-shaped `PATH`s (`C:\a;C:\b`, `C:/a;C:/b`, and as `Path=`) answer 0 with a runnable `sh`
   planted wherever an entry or a fragment of one lands, and no host file call reaches a plant.
+  **The command line and stdin (6.8.2).** `cxvm prog.cyx a b` runs the file its first argument names and gives
+  the guest the rest: before the program starts cxvm writes the strings into guest memory, between the image and
+  the break, and answers two cx host calls defined in `lib/args.cyr`, `_CX_SYS_ARGC` (0x10002) `()` with their
+  count, the path included, and `_CX_SYS_ARGV` (0x10003) `(n)` with the guest address of argument n, or 0. The
+  guest's stdin is cxvm's own. Arguments that do not fit beside the image, with the stack's 1 MiB kept, are
+  refused by name (exit 1), and so is a first argument that starts with `-` (cxvm has no options). `cxvm <
+  prog.cyx` still reads the program from stdin: that guest has no arguments and its stdin is at end of file. An
+  older cxvm answers both calls -38, and `argc()` is 0 there.
+  `tests/gates/toolchain/cx_guest_command_line.sh` holds the rows, and every cross-OS leg runs one on its host.
   **The environment (6.7.20, the user's D16: "a cx guest sees the host's environment on every
   host").** cxvm serves a guest ITS OWN process environment, on every host, through two cx host calls
   at cyrius-private numbers above x86_64 Linux's table and the PE reroutes' 0xF0xx band, defined in

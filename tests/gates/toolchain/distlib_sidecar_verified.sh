@@ -33,7 +33,7 @@
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the verify not run; the declared leaves published; a per-arch peer
 # kept as the owner; a named dep left out of the unit, its needs recorded as ours, or our own use of them not;
-# a recorded leaf's peers not ours; the scope not re-decided; a unit that cannot compile accepted; the mirror
+# a recorded leaf's peers not ours; the scope not re-decided; a leaf that only a construct needs not looked for; a unit that cannot compile accepted; the mirror
 # left; the round cap read as convergence; an unowned name not said.
 # mutant: unverified cbt/commands/distlib/unit.cyr _distlib_verify_leaves "var r = _distlib_verify_rounds(leaves, out_path, named_deps, root, m);" => "var r = 0;" -> "axis 1: no sidecar written"
 # mutant: declared_union cbt/commands/distlib/distlib.cyr cmd_distlib "var named_deps = _distlib_named_deps(mbuf, mlen);" => "var named_deps = _distlib_named_deps(mbuf, mlen);\n    var _du = _mf_strs(\"deps\", \"stdlib\");\n    var _di = 0;\n    while (_du != 0 && _di < vec_len(_du)) { vec_push(req_leaves, vec_get(_du, _di)); _di = _di + 1; }" -> "axis 2: a bundle that references no stdlib symbol got a sidecar"
@@ -41,12 +41,16 @@
 # mutant: dep_not_in_unit cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (_dep_nd_modules != 0) {" => "if (_dep_nd_modules == 0 - 1) {" -> "axis 5: "
 # mutant: loud_dropped cbt/commands/distlib/targets.cyr _distlib_target_collect "    if (vec_len(got) == 0 && crc != 0) {" => "    if (vec_len(got) == 0 && crc == 999) {" -> "axis 9: "
 # mutant: their_needs_ours cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (scoped == 1 || brought != 0) {" => "if (scoped == 99) {" -> "axis 10: ["
-# mutant: ours_left_to_them cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (_src_ids_has(own, nm, strlen(nm)) == 0) {" => "if (_src_ids_has(own, nm, strlen(nm)) >= 0) {" -> "axis 10b: ["
+# mutant: ours_left_to_them cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (_src_ids_has(own, nm, strlen(nm)) == 0 && " => "if (" -> "axis 10b: ["
 # mutant: peers_not_ours cbt/commands/distlib/unit.cyr _distlib_own_ids "_distlib_own_peers(paths, lib, lf, flat);" => "" -> "axis 10c: ["
 # mutant: scope_kept cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (recorded_here > 0) { scope = vec_new(); }" => "" -> "axis 10c: ["
 # mutant: mirror_left cbt/commands/distlib/distlib.cyr _distlib_selfcheck "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        xunlink(dl_entry);" -> "axis 12: "
 # mutant: cap_converges cbt/commands/distlib/verify.cyr _distlib_verify_rounds "return _distlib_verify_fail(\"distlib: sidecar verify did not converge in 6 rounds — sidecar NOT written\", out_path);" => "return added_total;" -> "axis 13: distlib exited 0"
 # mutant: unowned_unsaid cbt/commands/distlib/distlib.cyr cmd_distlib "if (_dl_vnames != 0) { _distlib_report_unowned(out_path, _dl_vnames, _dl_vmasks); }" => "" -> "axis 15: the unowned name"
+# mutant: needs_unread cbt/commands/distlib/targets.cyr _distlib_target_collect "        _distlib_collect_needed(ebuf, elen, got);\n" => "" -> "axis 16: "
+# mutant: needs_words_only cbt/commands/distlib/all.cyr _distlib_need_at "memeq(line + q - 5, \"needs\", 5) == 1 || " => "" -> "axis 16: a closure"
+# mutant: own_need_left_to_them cbt/commands/distlib/verify.cyr _distlib_verify_rounds " && _distlib_vec_has(_dl_need_own, nm) == 0) {" => ") {" -> "axis 16c: ["
+# mutant: their_construct_ours cbt/commands/distlib/all.cyr _distlib_collect_needed "if (memeq(errbuf + p, \"error:<source>:\", 15) == 1 && " => "if (" -> "axis 16b: ["
 # CHANGELOG [6.7.22]
 set -eu
 
@@ -393,12 +397,46 @@ rc15=0; O15=$(run_distlib "$A15") || rc15=$?
 echo "$O15" | grep -q "_dl_no_such_fn_anywhere (every target)" || fail "axis 15: the unowned name and its targets were not named: $(echo "$O15" | head -4)"
 echo "$OUTB" | grep -q 'still undefined' && fail "axis 15b: a self-sufficient bundle printed the unowned-name warning: $(echo "$OUTB" | grep -A2 'still undefined')"
 
+# axis 16 (6.8.2): A LEAF THAT ONLY A CONSTRUCT NEEDS. f64_sin, a slice subscript, a capturing closure: the compiler
+# makes the calls itself and refuses the construct without the leaf (`f64_sin requires include "lib/math.cyr"`), so no
+# name is undefined. distlib refused such a bundle, "no symbol is missing", for a leaf its [deps] stdlib lists; with a
+# consumer's hook beside it the bundle went out at rc 0 with no `math` in its sidecar. `f64_exp` needs it on aarch64 alone.
+need() {   # need <dir> <what> <body> <leaf>
+    n16=$(mkproj "$1" "$3" '"math", "slice", "alloc"')
+    rc16=0; o16=$(run_distlib "$n16") || rc16=$?
+    [ "$rc16" = 0 ] || fail "axis 16: $2: distlib exited $rc16: $(echo "$o16" | grep -i error | head -2)"
+    grep -qx "$4" "$n16/dist/vprobe.deps" 2>/dev/null || fail "axis 16: $2: '$4' is not in the sidecar [$(grep -v '^#' "$n16/dist/vprobe.deps" 2>/dev/null | tr '\n' ' ')]"
+}
+need a16a "f64_sin" 'fn vprobe_sin(x): f64 { return f64_sin(x); }' math
+need a16b "f64_sin beside a consumer's hook" 'fn vprobe_sin(x): f64 { return f64_sin(x); }
+fn vprobe_hook(x): i64 { return _dl_no_such_fn_anywhere(x); }' math
+need a16c "f64_exp, on aarch64 alone" 'fn vprobe_exp(x): f64 { return f64_exp(x); }' math
+need a16d "a slice subscript" 'fn vprobe_at(p, n, i): i64 {
+    var s: slice<u8> = 0;
+    slice_set(&s, p, n);
+    return s[i];
+}' slice
+need a16e "a closure that captures" 'fn vprobe_add(k): i64 { var f = |x| x + k; return f; }' alloc
+# 16b, 16c: axes 10 and 10b for such a leaf. fold3's module takes a sine and its sidecar has `math`: that is fold3's
+# need. A sine of the bundle's own is the bundle's.
+mkdir -p "$WORK/fold3src/dist"
+printf '[package]\nname = "fold3"\nversion = "1.0.0"\ncyrius = "%s"\n' "$VER" > "$WORK/fold3src/cyrius.cyml"
+printf 'fn fold3_do(x): f64 { return f64_sin(x); }\n' > "$WORK/fold3src/dist/fold3.cyr"
+printf '# cyrius dep sidecar\nmath\n' > "$WORK/fold3src/dist/fold3.deps"
+P16B=$(mknd p16b 'fn np_q(x): i64 { return fold3_do(x) + helperlib_do(x); }' 'include "src/np.cyr"')
+P16C=$(mknd p16c 'fn np_r(x): f64 { return f64_add(fold3_do(x), f64_sin(x)); }' 'include "src/np.cyr"')
+for d in "$P16B" "$P16C"; do printf '\n[deps.fold3]\npath = "../fold3src"\nmodules = ["dist/fold3.cyr"]\n' >> "$d/cyrius.cyml"; done
+O16B=$(run_nd "$P16B" || true)
+[ "$(nd_leaves "$P16B")" = "$(echo helperlib | tr '\n' ' ')" ] || fail "axis 16b: [$(nd_leaves "$P16B")], want helperlib alone: the sine is fold3's: $(echo "$O16B" | grep -i error | head -2)"
+O16C=$(run_nd "$P16C" || true)
+grep -qx 'math' "$P16C/dist/np.deps" 2>/dev/null || fail "axis 16c: [$(nd_leaves "$P16C")] — np_r takes a sine itself, so math is recorded, not left to fold3: $(echo "$O16C" | grep -i error | head -2)"
+
 # axis 12: the verify's scratch mirror (dist/.dlverify-<pid>) never outlives the run — on the
 # success path or on the fail-loud one.
-for d in "$P5" "$P6" "$P9" "$P10" "$P10B" "$P10C" "$P10D" "$P10E" "$P11" "$P13" "$P13B" "$A14" "$A15"; do
+for d in "$P5" "$P6" "$P9" "$P10" "$P10B" "$P10C" "$P10D" "$P10E" "$P11" "$P13" "$P13B" "$A14" "$A15" "$P16B" "$P16C"; do
     if ls -a "$d/dist" 2>/dev/null | grep -q '^\.dlverify-'; then
         fail "axis 12: $d/dist still holds the verify's scratch mirror"
     fi
 done
 
-echo "PASS: distlib_sidecar_verified (missing leaf repaired, sufficient set untouched, dispatcher not peer, all resolve, named deps in the unit, fails loud, the round cap is not convergence, CYRIUS_HOME's slot not HOME's, an unowned name is named)"
+echo "PASS: distlib_sidecar_verified (missing leaf repaired, sufficient set untouched, dispatcher not peer, all resolve, named deps in the unit, fails loud, the round cap is not convergence, CYRIUS_HOME's slot not HOME's, an unowned name is named, a leaf only a construct needs is found)"

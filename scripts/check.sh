@@ -2996,10 +2996,17 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyrdoc_doc_block.sh"
 # `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); the consistent pair
 # `--aarch64 --target=aarch64-bare-metal-elf` builds as the --target alone; each single unchanged.
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
+# 6.8.2 — the target that is named is the one a verb compiles for and runs, or the verb refuses it by name: `--target=cx`
+# and `--target=js` were read by `build` alone, so `cyrius run --target=cx a.cyr` ran an x86_64 program and
+# `cyrius check --target=cx` gave cycc's verdict. Every verb over every row of the CLI's own target table.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_target_is_used_or_refused.sh"
 # 6.8.2 — `cyrius --riscv64` on x86_64 Linux: build, run, test and the other verbs write and run riscv64 programs, a dep's
 # `target = "riscv64"` is read (an x86_64 dep was taken for every architecture but aarch64), and a missing compiler or
 # qemu is named: `cyrius run --aarch64` without qemu exited 127 and printed nothing.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_riscv64_target.sh"
+# 6.8.2 — a cx guest has a command line and a stdin of its own (`cxvm p.cyx a b`, `cyrius run p.cyx a b`): cxvm read the
+# program from its stdin and nothing else, so a guest had neither and the CLI refused a .cyx's arguments.
+_chk_gate "$ROOT/tests/gates/toolchain/cx_guest_command_line.sh"
 # 6.7.12 — `cyrius deps` names each lib/ file it did not vendor (a leaf dropped from [deps] stdlib, a
 # dropped dep's module): they stayed vendored and locked and nothing said so. Notice only — lib/ and
 # cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q. 6.7.20: a lock written after a
@@ -3256,7 +3263,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/regression_child_fd_shapes.sh"
 # 6.7.16 — a child the CLI, the check driver or a programs/ tool forks gets the std fds its
 # redirects name with the parent's fd 0, 1 or 2 closed: every redirect goes through a same-fd
 # guard (`_cbt_redirect`, `_regression_redirect`, a twin) and a parent-opened fd is lifted above 2
-# first. Runtime rows: the filed `build --target=js … 1>&-` repro, native / cx builds, run_cx, the
+# first. Runtime rows: the filed `build --target=js … 1>&-` repro, native / cx builds, run x.cyx, the
 # cx JIT build and the driver's output row with each std fd closed; a static census of cbt/ and
 # programs/ (no unguarded sys_dup2 / sys_close pair; fixture, mutant and three live mutants).
 _chk_gate "$ROOT/tests/gates/toolchain/cli_child_redirect_closed_std_fds.sh"

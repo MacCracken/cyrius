@@ -457,6 +457,8 @@ else
 var _cc = 0;
 var _cc_arm = 0;
 var _cc_rv = 0;
+var _cc_cx = 0;
+var _cx_target = 0;     # --target=cx and --target=js are two targets, so never both
 var _arch = 0;
 var ARCH_X86 = 0;
 var ARCH_AARCH64 = 1;

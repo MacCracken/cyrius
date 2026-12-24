@@ -322,7 +322,7 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
                         return _distlib_verify_fail(oim, out_path);
                     }
                 }
-                if (_src_ids_has(own, nm, strlen(nm)) == 0) {
+                if (_src_ids_has(own, nm, strlen(nm)) == 0 && _distlib_vec_has(_dl_need_own, nm) == 0) {
                     if (scoped == 0) {
                         vec_push(scope, brought);
                         added_here = added_here + 1;

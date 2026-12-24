@@ -5,7 +5,7 @@
 # `file_rename` (lib/io.cyr), and its RESULT IS CHECKED — a rename that fails is a
 # FAILED build, not a successful one.
 #
-# ⛔ WHAT IT DID BEFORE. Three sites in cbt/build.cyr (`_emit_js`, `_emit_cx`, `compile`)
+# ⛔ WHAT IT DID BEFORE. Three sites in cbt/build.cyr (`_emit_js`, `compile` and the cx compile, which is `compile` since 6.8.2)
 # finalized with a RAW `syscall(82, tmp_out, output)` — the x86-64 Linux SYS_RENAME
 # number spelled out in arch-neutral CLI code — and DISCARDED its return value. Measured
 # at 55d7819 on x86-64 Linux, with `out` an existing DIRECTORY:

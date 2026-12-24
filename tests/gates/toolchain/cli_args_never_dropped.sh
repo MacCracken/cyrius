@@ -96,7 +96,8 @@
 #   M19 drop `build` from AXIS2_VERBS — the census catches the unprobed verb 1 fail
 #   M20 one tool lookup back to a bare make_path(_tools_dir, …)             1 fail
 #   M21 drop cyrdoc's 255 clamp (300 undocumented exits 44)                 2 fails
-#   M22 hand a .cyx's arguments to cxvm instead of refusing them            2 fails
+#   M22 retired in 6.8.2: a .cyx takes its arguments, so handing them to cxvm is the fix, no defect. A CLI that
+#       drops them is the mutant cli_drops_args of tests/gates/toolchain/cx_guest_command_line.sh
 #   M23 cmd_doc drops --check in BOTH positions (equivalence stays green)   4 fails
 #   M24 check ignores --with-deps in both positions                         2 fails
 #   M25 build-windows-tarball.sh stops shipping cyaudit                     1 fail
@@ -109,6 +110,7 @@
 # 6.7.22, axis 9 (re-runnable: `cyrius run programs/dev/mutate.cyr tests/gates/toolchain/cli_args_never_dropped.sh`):
 # mutant: dash_d_unchecked cbt/cli_args.cyr _cli_apply_target "if (_cfg_defines_ok(defs, \"-D\") != 0) { return 1; }" => "" -> "-D AA<LF>#define CC is refused"
 # mutant: attached_cut_at_eq cbt/cli_args.cyr _cli_parse "if (k < 0 && tl > 2 && load8(t + 1) != 45) {" => "if (k < 0 && val == 0 && tl > 2 && load8(t + 1) != 45) {" -> "-DAA=3 (attached) is the same"
+# mutant: run_usage_of_a_cyx cbt/cli_args.cyr _cli_operands "<source.cyr | prog.cyx> [args...]" => "<source.cyr> [args...] | <prog.cyx>" -> "run --help: a .cyx takes arguments too"
 #   MA  cyrlint returns the count before the strict checks (the round-2 code)  10 fails
 #   MB  run_binary_timed without its Windows arm (fork/waitpid on PE)          2 fails (wine)
 #   MC  _tool_path without the .exe probe — the reviewers' "mutation D", which
@@ -602,18 +604,20 @@ run_in "$W" "$CY" run argc.cyr
 check "ANTI-VACUOUS: with no args, argc() == 1" 1 "$RC"
 run_in "$W" "$CY" run argb.cyr "$CAFE"
 check "cyrius run argb.cyr café -> one argument of 5 bytes (2 * 10 + 5; the Windows row below)" 25 "$RC"
-# A .cyx cannot receive arguments — cx has no guest argv ABI, and cxvm reads nothing
-# but the program on stdin — so they are REFUSED by name rather than handed to cxvm
-# and silently ignored. The bare run is the anti-vacuous half, and also proves the
-# run_cx argv rewrite (the old `var argv[8]` was one slot) still execs cxvm.
+# A .cyx takes its arguments as any program does (6.8.2): cxvm gives them to the guest. Through 6.8.1 cx had no guest
+# argv, cxvm read nothing but the program on stdin, and `cyrius run p.cyx a` was refused by name.
 printf 'fn f(): i64 { return 33; }\nsyscall(60, f());\n' > "$W/cx33.cyr"
 run_in "$W" "$CY" build --target=cx cx33.cyr cx33.cyx
 check "the .cyx fixture was built (floor)" yes "$([ -s "$W/cx33.cyx" ] && echo yes || echo no)"
 run_in "$W" "$CY" run cx33.cyx
 check "ANTI-VACUOUS: cyrius run p.cyx returns the guest's code" 33 "$RC"
-run_in "$W" "$CY" run cx33.cyx a b c
-check "cyrius run p.cyx a b c is REFUSED (rc 1, not the guest's 33)" 1 "$RC"
-check "  …and names the first argument it would have dropped" 1 "$(grep -c "refusing to drop: a$" "$T/err" || true)"
+run_in "$W" "$CY" build --target=cx argc.cyr cxargc.cyx
+run_in "$W" "$CY" run cxargc.cyx a "b c" --zz-cli-probe
+check "cyrius run p.cyx a 'b c' --zz-cli-probe -> argc() == 1 + the arg count" 4 "$RC"
+run_in "$W" "$CY" run cxargc.cyx
+check "ANTI-VACUOUS: with no args, argc() == 1" 1 "$RC"
+run_in "$W" "$CY" run --help
+check "run --help: a .cyx takes arguments too" 1 "$(grep -c '^Usage: cyrius run .* <source\.cyr | prog\.cyx> \[args\.\.\.\]$' "$T/out" || true)"
 
 echo "axis 9 — -D reaches every compiling verb, in both spellings:"
 run_in "$W" "$CY" build -D CLI_PROBE probe.cyr pb_a

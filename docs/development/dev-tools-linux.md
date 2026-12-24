@@ -195,12 +195,14 @@ ulimit -c 0; qemu-riscv64 ./prog
 - **The corpus: `sh scripts/qemu-corpus.sh riscv64 [<directory under tests/tcyr> | <file.tcyr> | <list file>]`** (6.8.2;
   `aarch64` too). It builds the cross compiler from the tree, compiles the files and runs them here, together with the
   riscv64 programs they start: the kernel refuses those without a `binfmt_misc` entry, and the script gives each of its
-  jobs one of its own, with no root and nothing installed (Linux 6.7). `--compiles` leaves out what riscv64 cannot
-  compile yet. Measured 2026-12-23: 538 of 966 files run, 530 pass, 5 skip, 3 fail; for aarch64 all 966 run, 956 pass, 7
-  skip and the same 3 fail.
+  jobs one of its own, with no root and nothing installed (Linux 6.7). Where the system refuses a user namespace, it uses
+  the host's own entry (package `qemu-user-binfmt`), which is how CI's `riscv64` job runs the corpus. Measured 2026-12-23
+  under qemu 11.2: 972 files run, 962 pass, 7 skip and 3 fail as listed, for riscv64 and for aarch64.
 - ⚠ **When a test fails here, run it on the board before looking for a bug.** What qemu-user cannot do is the list in that
   script, with the reasons: those 3 (`ns_rootfs_syscalls`, `path_failure_errno`, `thread_detach`, in
-  `tests/tcyr/crossos/`) and `sync_mutex_contended`, which measures time and fails only on some runs.
+  `tests/tcyr/crossos/`) and `sync_mutex_contended`, which measures time and fails only on some runs. A row can name an
+  older qemu: under 10.2.1, Ubuntu 26.04's, `mount_api_wrappers` fails too, and on riscv64 `sync_mutex_contended` every
+  time.
 - `qemu-riscv64 -strace -D <log>` writes every system call to a file, by riscv64's own names and with the children's. A
   child that could not start shows as `execve(…) = -1 errno=8`.
 
@@ -233,10 +235,8 @@ sh scripts/cross-os-selfhost.sh rv crossos
 ```
 
 is its leg of the release gate (6.8.1). The compiler built here rebuilds itself on the board, twice, and the three files
-must be the same bytes; then the native CLI and the compiler's flags are checked. The test files are chosen from the
-whole corpus, whatever the last argument names: every `.tcyr` that compiles for riscv64. One that is refused for
-anything but an unwritten emitter or sakshi's missing arm fails the leg, and so does a count under the script's
-`CO_RV_FLOOR`. The full corpus joins in 6.8.2.
+must be the same bytes; then cxvm, the native CLI (`cyrius self` too) and the compiler's flags are checked. It runs the
+whole corpus, as every host in the script's `CO_FULL_HOSTS` does (6.8.2).
 
 ## Verify your env
 

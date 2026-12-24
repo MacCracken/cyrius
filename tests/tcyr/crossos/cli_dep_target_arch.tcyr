@@ -9,7 +9,7 @@
 # every host. CHANGELOG [6.7.14]
 # 6.8.2: riscv64 is a third answer. Through 6.8.1 "x86_64" was what is not aarch64, so a riscv64 Linux
 # host took the x86_64 deps and no `target` named its own; `--riscv64` (ARCH_RISCV64) is the selector.
-# CHANGELOG [6.8.2]
+# cx is a target of its own: `--target=cx` took the deps of the host. CHANGELOG [6.8.2]
 include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 #ifndef CYRIUS_TARGET_AGNOS
@@ -107,6 +107,13 @@ assert_eq(_dep_target_matches("aarch64"), 0, "--riscv64: target aarch64 is skipp
 assert_eq(_dep_target_matches("arm64"), 0, "--riscv64: target arm64 is skipped");
 assert_eq(_dep_target_matches("rv64"), 0, "riscv64 has one spelling");
 assert_eq(_dep_target_matches("linux"), 1, "--riscv64: a Linux target matches");
+assert_eq(_dep_target_matches("cx"), 0, "--riscv64: target cx is skipped");
+set_arch(ARCH_X86);
+_cx_target = 1;           # --target=cx
+assert_eq(_dep_target_matches("cx"), 1, "--target=cx: target cx matches");
+assert_eq(_dep_target_matches("x86_64"), 0, "--target=cx: the host's architecture is not the target");
+assert_eq(_dep_target_matches("aarch64"), 0, "--target=cx: target aarch64 is skipped");
+assert_eq(_dep_target_matches("linux"), 0, "--target=cx: a system's target is skipped");
 #endif
 #endif
 var r = assert_summary();

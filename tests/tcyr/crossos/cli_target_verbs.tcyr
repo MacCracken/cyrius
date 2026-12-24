@@ -1,0 +1,146 @@
+# cli_target_verbs.tcyr — CROSS-HOST: what each verb of the CLI does with a target that is named
+# (cbt/cli_args.cyr `_tgt_row`, `_cli_verb_use`, `_cli_verb_refuses`), answered by each host's own
+# compiler. cx runs in cxvm on every host, and nothing runs a JavaScript, agnos or bare-metal output;
+# `soak` is about the host alone, so it takes the selector that names the host itself (`--win` on
+# Windows, `--aarch64` on pi and ecb, `--riscv64` on rv) and refuses every other. The refusal lines
+# the answers print on stderr are expected. tests/gates/toolchain/cli_target_is_used_or_refused.sh runs
+# the verbs themselves on x86_64 Linux. CHANGELOG [6.8.2]
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/fs.cyr"
+include "lib/process.cyr"
+include "lib/audit_walk.cyr"
+#ifdef CYRIUS_TARGET_LINUX
+include "lib/sys.cyr"
+#endif
+include "src/version_str.cyr"
+include "cbt/core.cyr"
+include "cbt/cli_args.cyr"
+include "cbt/manifest.cyr"
+include "cbt/sigclean.cyr"
+include "cbt/build.cyr"
+include "cbt/commands/build_run.cyr"
+include "cbt/commands/tests.cyr"
+include "cbt/commands/fuzz.cyr"
+include "cbt/commands/benches.cyr"
+include "cbt/commands/check.cyr"
+include "cbt/commands/self.cyr"
+include "cbt/commands/lib_sync.cyr"
+include "cbt/commands/clean.cyr"
+include "cbt/commands/fmt_hooks.cyr"
+include "cbt/commands/lint.cyr"
+include "cbt/commands/api_doc_vet.cyr"
+include "cbt/commands/audit.cyr"
+include "cbt/commands/capacity.cyr"
+include "cbt/commands/soak_smoke.cyr"
+include "cbt/commands/distlib/profile.cyr"
+include "cbt/commands/distlib/unit.cyr"
+include "cbt/commands/distlib/targets.cyr"
+include "cbt/commands/distlib/verify.cyr"
+include "cbt/commands/distlib/snapshot.cyr"
+include "cbt/commands/distlib/embed.cyr"
+include "cbt/commands/distlib/all.cyr"
+include "cbt/commands/distlib/modular.cyr"
+include "cbt/commands/distlib/distlib.cyr"
+include "cbt/commands/publish.cyr"
+include "cbt/project.cyr"
+include "cbt/quality.cyr"
+include "cbt/deps/vendor.cyr"
+include "cbt/deps/pin.cyr"
+include "cbt/deps/stdlib.cyr"
+include "cbt/deps/leaves.cyr"
+include "cbt/deps/names.cyr"
+include "cbt/deps/submodule.cyr"
+include "cbt/deps/keys.cyr"
+include "cbt/deps/local.cyr"
+include "cbt/deps/named.cyr"
+include "cbt/deps/dry_run.cyr"
+include "cbt/deps/resolve.cyr"
+include "cbt/deps/package.cyr"
+include "cbt/deps/update.cyr"
+include "cbt/deps/sha256.cyr"
+include "cbt/deps/git_cache.cyr"
+include "cbt/deps/lock.cyr"
+include "cbt/pulsar.cyr"
+
+alloc_init();
+_cli_names = vec_new();
+_cli_vals = vec_new();
+
+# 1 when `verb` refuses the selector `sel` on this host.
+fn _ctv(verb, sel): i64 {
+    set_arch(ARCH_X86);
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    set_arch(ARCH_AARCH64);     # as main() does on arm64 macOS
+    #endif
+    #endif
+    if (streq(sel, "--aarch64") == 1) { set_arch(ARCH_AARCH64); }
+    if (streq(sel, "--riscv64") == 1) { set_arch(ARCH_RISCV64); }
+    return _cli_verb_refuses(verb, _tgt_find(sel));
+}
+
+var host_win = 0;
+var host_a64 = 0;
+var host_rv = 0;
+#ifdef CYRIUS_TARGET_WIN
+host_win = 1;
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifdef CYRIUS_ARCH_AARCH64
+host_a64 = 1;
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
+host_rv = 1;
+#endif
+#endif
+
+test_group("a verb that runs programs");
+assert_eq(_ctv("run", "--target=cx"), 0, "run takes cx: cxvm runs it on every host");
+assert_eq(_ctv("test", "--target=cx"), 0, "test takes cx");
+assert_eq(_ctv("bench", "--target=cx"), 0, "bench takes cx");
+assert_eq(_ctv("fuzz", "--target=cx"), 0, "fuzz takes cx");
+assert_eq(_ctv("smoke", "--target=cx"), 0, "smoke takes cx");
+assert_eq(_ctv("doctest", "--target=cx"), 0, "doctest takes cx");
+assert_eq(_ctv("run", "--target=js"), 1, "run refuses js: nothing runs it");
+assert_eq(_ctv("test", "--agnos"), 1, "test refuses agnos: nothing runs it here");
+assert_eq(_ctv("run", "--target=x86_64-bare-metal-elf"), 1, "run refuses a kernel image");
+assert_eq(_ctv("run", "--target=aarch64-bare-metal-elf"), 1, "run refuses the aarch64 one too");
+assert_eq(_ctv("run", "--win"), 0, "run takes --win: the system starts it");
+
+test_group("a verb that runs nothing");
+assert_eq(_ctv("build", "--target=js"), 0, "build makes every target");
+assert_eq(_ctv("check", "--target=js"), 0, "check asks the target's front end");
+assert_eq(_ctv("capacity", "--target=cx"), 0, "capacity reads the target's tables");
+assert_eq(_ctv("capacity", "--target=js"), 1, "capacity has none for js");
+assert_eq(_ctv("package", "--target=js"), 0, "package is left as it is");
+
+test_group("a verb about this host");
+assert_eq(_ctv("soak", "--target=cx"), 1, "soak refuses cx on every host");
+assert_eq(_ctv("soak", "--win"), 1 - host_win, "soak takes --win on Windows alone");
+assert_eq(_ctv("soak", "--aarch64"), 1 - host_a64, "soak takes --aarch64 on an aarch64 host alone");
+assert_eq(_ctv("soak", "--riscv64"), 1 - host_rv, "soak takes --riscv64 on a riscv64 host alone");
+assert_eq(_ctv("no-such-verb", "--target=cx"), 1, "a verb that says nothing about targets takes none");
+
+test_group("the names");
+assert_eq(_tgt_find("--target=cxx"), 0 - 1, "a misnamed target is none");
+assert_eq(_tgt_by_word("cxx"), 0 - 1, "and no hint is given for it");
+assert_eq(_tgt_by_word("arm64"), _tgt_find("--aarch64"), "arm64 is told --aarch64");
+assert_eq(_tgt_by_word("Windows"), _tgt_find("--win"), "Windows is told --win");
+assert_eq(_tgt_by_word("--cx"), _tgt_find("--target=cx"), "--cx is told --target=cx");
+#endif
+#endif
+#ifdef CYRIUS_TARGET_CX
+assert_skip("the CLI is no cx program");
+#endif
+var r = assert_summary();
+syscall(SYS_EXIT, r);

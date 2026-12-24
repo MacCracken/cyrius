@@ -21,9 +21,12 @@
 # locale, setlocale(LC_ALL, "C"), setenv realloc — anything that
 # needs glibc's full internal state. Approach:
 #
-#   1. At install time, `scripts/install.sh` compiles a ~40-line C
+#   1. In a cyrius checkout `scripts/install.sh` compiles a ~40-line C
 #      helper (`programs/dlopen-helper.c`) against the host libc
-#      and caches it at `~/.cyrius/dlopen-helper`.
+#      and caches it at `~/.cyrius/dlopen-helper`. No release archive has
+#      the C source, so an install from one says that the helper is missing
+#      and how to build it (6.8.2):
+#          cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl
 #
 #   2. At runtime, `fdlopen_init(state_buf)`:
 #      a. mmaps `~/.cyrius/dlopen-helper` + `/lib64/ld-linux-x86-64.so.2`
@@ -95,7 +98,8 @@
 # ERROR CODES
 # ===========
 #
-#   FDL_ERR_HELPER_MISSING  = -1  `~/.cyrius/dlopen-helper` not found
+#   FDL_ERR_HELPER_MISSING  = -1  `~/.cyrius/dlopen-helper` not found; to build it, in a cyrius checkout:
+#                                 cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl
 #   FDL_ERR_LDSO_MISSING    = -2  ld-linux-x86-64.so.2 not found
 #   FDL_ERR_MMAP_FAILED     = -3  mmap of helper / ld.so / stack failed
 #   FDL_ERR_ELF_PARSE       = -4  helper or ld.so ELF header bogus
@@ -122,7 +126,7 @@ include "lib/io.cyr"         # env_block: the helper path's HOME (_fdlopen_helpe
 # Error codes — cyrius enums don't accept negative literals, so these
 # live as plain constants. Returned as negative values from init:
 #
-#   FDL_ERR_HELPER_MISSING    = -1  ~/.cyrius/dlopen-helper not found
+#   FDL_ERR_HELPER_MISSING    = -1  ~/.cyrius/dlopen-helper not found (how to build it: ERROR CODES, above)
 #   FDL_ERR_LDSO_MISSING      = -2  ld-linux-x86-64.so.2 not found
 #   FDL_ERR_MMAP_FAILED       = -3  mmap of helper / ld.so / stack failed
 #   FDL_ERR_ELF_PARSE         = -4  helper or ld.so ELF header bogus

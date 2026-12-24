@@ -13,3 +13,4 @@ roots_refused_published lib/tls_native_hs12.cyr _tn_ca_load_into "if (total == T
 roots_refused_leaks lib/tls_native_hs12.cyr _tn_ca_fill_set "_tn_ca_drop(alc, load64(set + 8 + stored * 8));" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "  no small block is left behind"
 pem_key_on_heap lib/tls_native_hs13.cyr _tn_pk_new "var e = fl_alloc(_TN_PK_HDR + key_len);" => "var e = alloc(_TN_PK_HDR + key_len);" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "the cache holds that one key, in a list that ends"
 pem_key_refused_kept lib/tls_native_hs13.cyr _tn_pk_decode "if (alloc(key_len) == 0) { return TLS_ERR_OOM; }" => "" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "  nothing is remembered of it"
+scan_past_the_stack tests/fixtures/tls_caches_reset/rows.cyr _cr_points_out "_cr_in(w, low, _cr_top - low)" => "_cr_in(w, low, 131072)" -> crossos/tls_native_caches_survive_alloc_reset.tcyr "  and one that points above the rows' frames is not"

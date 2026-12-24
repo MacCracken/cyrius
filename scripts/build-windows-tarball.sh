@@ -49,7 +49,7 @@ cat cbt/cyrius.cyr   | "$WORK/cc_win" > "$WORK/$STAGE/bin/cyrius.exe"
 # per-target); verified on cass (native compile→run round-trip). A binary-install
 # Windows user can `cyrius build --target=cx` AND `cyrius run *.cyx`.
 # ⛔ v6.6.6 — THAT LAST SENTENCE WAS FALSE FROM THE DAY IT WAS WRITTEN, and shipping
-# cycc_cx.exe is what made it look true. `_emit_cx` (cbt/build.cyr) spawned the cx
+# cycc_cx.exe is what made it look true. The CLI (cbt/build.cyr) spawned the cx
 # compiler with `sys_fork`, a -1 stub on PE, so `cyrius build --target=cx` printed a bare
 # `FAIL` on real cass however present cycc_cx.exe was — measured at 6.6.5. Both halves of
 # the sentence hold as of 6.6.6 (the emit spawns through CreateProcessW), and the claim

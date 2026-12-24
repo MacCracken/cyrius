@@ -32,9 +32,13 @@
 #      a build of build/cyrius_check IN THE SAME JOB
 #   4  the .tcyr corpus floor is written down ONCE (tests/tcyr/CORPUS_FLOOR): every CI step
 #      that walks the whole corpus reads it and compares against no literal count, and the
-#      driver reads the same file (`--tcyr-floor` agrees with it)
+#      driver reads the same file (`--tcyr-floor` agrees with it). The riscv64 job runs the whole corpus through
+#      scripts/qemu-corpus.sh, which reads the floor itself (6.8.2)
 #   5  every CI SELF-HOST step self-hosts the SAME per-target source fork that
 #      scripts/cross-os-selfhost.sh self-hosts for that host (runner -> host below)
+#   6  RATCHET 0: no `run:` line pipes a command into `tee`. A step with no `shell:` runs under `bash -e`, without
+#      pipefail, so the command's exit code is tee's: a program that printed its line and then failed left the step
+#      green (6.8.2)
 #
 # MUTATIONS (each RED; measured when this gate was written):
 #   N1 the old inline dlopen step restored (fixture + runner)           -> axes 1, 2, 3
@@ -49,6 +53,9 @@
 #   N9 (6.6.11, K2) CI's inline "CLI cross-compile" run: block restored  -> axes 2, 3
 #      (a cross-target cbt/cyrius.cyr compile and /tmp/cc_win outside the driver; no step
 #      runs `cyrius_check cli-cross`)
+# mutant: rv_corpus_narrowed .github/workflows/ci.yml - "        run: sh scripts/qemu-corpus.sh riscv64\n" => "        run: sh scripts/qemu-corpus.sh riscv64 crossos\n" -> "axis 4: no ci.yml step runs"
+# mutant: rv_run_into_tee .github/workflows/ci.yml - "run --riscv64 src/main.cyr > run.out\n          cat run.out\n" => "run --riscv64 src/main.cyr | tee run.out\n" -> "axis 6: ci.yml"
+# mutant: rv_corpus_floor_literal scripts/qemu-corpus.sh - "floor=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)" => "floor=900" -> "axis 4: scripts/qemu-corpus.sh does not read"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: ci_steps_delegate_to_driver: cannot cd to $ROOT"; exit 1; }
@@ -218,6 +225,10 @@ while IFS="$(printf '\t')" read -r job st; do
     grep -nE -- '-(ge|gt|lt|le) [0-9]{2,}' "$D/tstep" > "$D/tlit" || true
     [ ! -s "$D/tlit" ] || { _fail "axis 4: job '$job' step '$st' compares against a LITERAL count:"; sed 's/^/      /' "$D/tlit"; }
 done < "$D/tcyr_steps"
+awk -F'\t' '$1 == "riscv64" { print $4 }' "$D/ci.tsv" | grep -qxF 'sh scripts/qemu-corpus.sh riscv64' \
+    || _fail "axis 4: no ci.yml step runs \`sh scripts/qemu-corpus.sh riscv64\`, the whole corpus, in the riscv64 job"
+grep -qF 'floor=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)' "$ROOT/scripts/qemu-corpus.sh" \
+    || _fail "axis 4: scripts/qemu-corpus.sh does not read its floor from tests/tcyr/CORPUS_FLOOR"
 
 echo "axis 5: each CI SELF-HOST step self-hosts the fork cross-os-selfhost.sh uses for its host"
 # The runner each self-hosting CI job uses, mapped to the verification host that runs the same
@@ -255,6 +266,12 @@ while IFS="$(printf '\t')" read -r job ro; do
     printf '%s\n' "$xforks" | grep -qx -- "$forks" \
         || _fail "axis 5: CI job '$job' ($h) self-hosts $forks, but scripts/cross-os-selfhost.sh self-hosts $(echo $xforks) on $h"
 done < "$D/sh_jobs"
+
+# ── axis 6: a command's exit code is not tee's ──────────────────────────────────────────
+grep -E '\|&?[[:space:]]*(sudo[[:space:]]+)?tee([[:space:]]|$)' "$D/all.tsv" > "$D/tee" || true
+while IFS="$(printf '\t')" read -r wf job on step line; do
+    _fail "axis 6: $wf job '$job' step '$step' pipes into tee, and the step's shell has no pipefail — write the file, then cat it: $line"
+done < "$D/tee"
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

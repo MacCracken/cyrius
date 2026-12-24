@@ -7,13 +7,17 @@
 #       = 2 since 6.7.20's a7, the zero tail; 1 until then) that `cyrius run` executes
 #       with the correct exit code;
 #   (2) a float program hard-errors (the A5 EMIT_FLOAT_LIT footgun guard).
-#   (7) 6.7.21: --pie / --bounds / --strict reach cycc_cx as they reach cycc (`_emit_cx`); mutation: its
-#       POSIX child back to `_envp` and [cc, NUL] -> RED at the --pie row (a 104 B .cyx, rc 0).
-#   (8) 6.8.2: with no cxvm installed, `run --aarch64 x.cyx` builds it with this host's cycc: cxvm runs here,
-#       whatever the selector says. It was built by cycc_aarch64, did not start, and stayed in build/.
-# mutant: cxvm_cross cbt/build.cyr _ensure_cxvm "var cc = _cc_default();" => "var cc = current_cc();" -> "run --aarch64 of a .cyx"
-# Re-run by programs/dev/mutate.cyr (6.7.22): (7)'s mutation.
-# mutant: cx_flags_lost cbt/build.cyr _emit_cx "sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0))" => "sys_execve(cc, _run_argv(cc, vec_new(), 0), _envp)" -> "build --target=cx --pie"
+#   (7) 6.7.21: --pie / --bounds / --strict reach cycc_cx as they reach cycc.
+#   (8) 6.8.2: with no cxvm installed, `run --target=cx x.cyx` builds it with this host's cycc: cxvm runs here,
+#       whatever the selector says. `run --aarch64 x.cyx` had it built by cycc_aarch64: it did not start, and stayed in
+#       build/ (that command is refused by name now: cli_target_is_used_or_refused.sh X1).
+# mutant: cxvm_cross cbt/build.cyr _ensure_cxvm "var cc = _cc_default();" => "var cc = current_cc();" -> "run --target=cx of a .cyx"
+#   (9) 6.8.2: `build --target=cx` compiles what `build` does: an include beside the source, [build] defines / modules,
+#       a -D, [embed], the package version and the [deps] includes. cycc_cx got the bare file, so each was missing.
+#       A dep's `target = "cx"` is read, and the host's `x86_64` and `linux` ones are not cx's.
+# mutant: cx_flags_lost cbt/build.cyr compile "        var cc_argv = _run_argv(cc, _cc_flags(), 0);" => "        var cc_argv = _run_argv(cc, vec_new(), 0);" -> "build --target=cx --strict"
+# mutant: cx_bare_source cbt/build.cyr compile "    var actual_source = _materialize_source(source);" => "    var actual_source = source;\n    if (_cx_target == 0) { actual_source = _materialize_source(source); }" -> "(9) build --target=cx"
+# mutant: cx_host_deps cbt/deps/leaves.cyr _dep_target_matches "    if (_cx_target == 1) { return streq(t, \"cx\"); }\n" => "" -> "(9) the deps of --target=cx"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -87,7 +91,7 @@ io_rc=0; io_out=$("$CYR" run "$T/io.cyx" 2>/dev/null) || io_rc=$?
 [ "$io_out" = "cx-io-ok" ] || { echo "FAIL: cx I/O stdout=[$io_out] (want cx-io-ok)"; exit 1; }
 [ "$io_rc" = "9" ] || { echo "FAIL: cx I/O guest write returned $io_rc (want 9 bytes)"; exit 1; }
 
-# (7) 6.7.21: the CLI hands cycc_cx compile()'s flags (`_emit_cx`, cbt/build.cyr: the `_cc_flag_inject`
+# (7) 6.7.21: the CLI hands cycc_cx compile()'s flags (cbt/build.cyr: the `_cc_flag_inject`
 # environment entries and the `_cc_flags` argv). It passed none of them, each rc 0: `--pie` built a .cyx
 # where cycc_cx refuses PIE (6.7.21's a44), `--bounds` compiled with no bounds mode, `--strict` only warned
 # of a public fn defined in two files. Anti-vacuous: each source builds without its flag.
@@ -113,13 +117,74 @@ rc=0; ( cd "$T/st" && "$CYR" build --target=cx d.cyr d0.cyx ) > "$T/st0.out" 2>&
 
 # (8) 6.8.2: an install with no cxvm, in a checkout: `cyrius run x.cyx` builds it there first.
 mkdir -p "$T/nox/bin" "$T/jit"
-cp "$T/bin/cycc" "$T/bin/cyrius" "$T/nox/bin/"
-( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$T/nox/bin/cycc_aarch64" 2>/dev/null ) && chmod +x "$T/nox/bin/cycc_aarch64" \
-    || { echo "FAIL: cycc_aarch64 build"; exit 1; }
+cp "$T/bin/cycc" "$T/bin/cyrius" "$T/bin/cycc_cx" "$T/nox/bin/"
 ln -s "$ROOT/lib" "$ROOT/src" "$ROOT/programs" "$T/jit/"
-rc=0; ( cd "$T/jit" && CYRIUS_HOME="$T/nox" "$T/nox/bin/cyrius" run --aarch64 "$T/i.cyx" ) > "$T/jit.out" 2>&1 || rc=$?
+rc=0; ( cd "$T/jit" && CYRIUS_HOME="$T/nox" "$T/nox/bin/cyrius" run --target=cx "$T/i.cyx" ) > "$T/jit.out" 2>&1 || rc=$?
 m=$(od -An -tx1 -j18 -N2 "$T/jit/build/cxvm" 2>/dev/null | tr -d ' \n') || true
 { [ "$rc" = 33 ] && [ "$m" = "$(od -An -tx1 -j18 -N2 "$T/bin/cxvm" | tr -d ' \n')" ]; } \
-    || { echo "FAIL: run --aarch64 of a .cyx with no cxvm yet: rc $rc (want 33), a cxvm of e_machine '$m' built (want this host's): $(grep -m1 error "$T/jit.out" || true)"; exit 1; }
+    || { echo "FAIL: run --target=cx of a .cyx with no cxvm yet: rc $rc (want 33), a cxvm of e_machine '$m' built (want this host's): $(grep -m1 error "$T/jit.out" || true)"; exit 1; }
 
-echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21); cxvm is built for this host (6.8.2)"
+# (9) 6.8.2: a project. 1 the include beside the source, 2 [build] defines, 4 [build] modules, 8 [embed], 16 the version,
+# 32 a [deps] stdlib include, 64 the -D (which stands in for the manifest's defines, so 2 goes).
+P="$T/proj"; mkdir -p "$P/src"
+cat > "$P/cyrius.cyml" << 'EOF'
+[package]
+name = "cxp"
+version = "4.5.6"
+
+[build]
+entry = "src/m.cyr"
+output = "m.out"
+defines = ["FROM_MANIFEST"]
+modules = ["src/module.cyr"]
+
+[embed]
+hello = "src/hello.txt"
+
+[deps]
+stdlib = ["string"]
+EOF
+printf 'hi!' > "$P/src/hello.txt"
+printf 'fn beside(): i64 { return 1; }\n' > "$P/src/beside.cyr"
+printf 'fn module_fn(): i64 { return 4; }\n' > "$P/src/module.cyr"
+cat > "$P/src/m.cyr" << 'EOF'
+include "beside.cyr"
+var n = beside() + module_fn();
+#ifdef FROM_MANIFEST
+n = n + 2;
+#endif
+#ifdef FROM_LINE
+n = n + 64;
+#endif
+if (load8(hello()) == 104) { n = n + 8; }
+if (load8(CYRIUS_PKG_VERSION) == 52) { n = n + 16; }
+if (strlen("abc") == 3) { n = n + 32; }
+syscall(60, n);
+EOF
+cp -r "$ROOT/lib" "$T/lib"                 # the store that [deps] stdlib is taken from
+pcy() { rc=0; ( cd "$P" && CYRIUS_RESOLVED=1 "$CYR" "$@" ) > "$T/p.out" 2>&1 || rc=$?; }
+for a in "" "-D FROM_LINE"; do
+    want=63; [ -z "$a" ] || want=125
+    # shellcheck disable=SC2086
+    pcy build $a src/m.cyr m.elf
+    rc=0; "$P/m.elf" || rc=$?
+    [ "$rc" = "$want" ] || { echo "FAIL: (9) the control: build $a for this host exits $rc (want $want): $(grep -m1 error "$T/p.out" || true)"; exit 1; }
+    # shellcheck disable=SC2086
+    pcy build --target=cx $a src/m.cyr m.cyx
+    rc=0; "$T/bin/cxvm" "$P/m.cyx" || rc=$?
+    [ "$rc" = "$want" ] || { echo "FAIL: (9) build --target=cx $a: the program exits $rc (want $want, as for this host): $(grep -m1 error "$T/p.out" || true)"; exit 1; }
+done
+[ "$(stat -c %a "$P/m.cyx")" = 644 ] || { echo "FAIL: (9) the .cyx has mode $(stat -c %a "$P/m.cyx") (want 644: it is data)"; exit 1; }
+for a in cx x86_64 linux; do
+    mkdir -p "$T/dep_$a/dist"
+    printf '[package]\nname = "dep_%s"\nversion = "1.0.0"\n' "$a" > "$T/dep_$a/cyrius.cyml"
+    printf 'fn dep_%s(): i64 { return 1; }\n' "$a" > "$T/dep_$a/dist/dep_$a.cyr"
+    printf '\n[deps.dep_%s]\npath = "../dep_%s"\nmodules = ["dist/dep_%s.cyr"]\ntarget = "%s"\n' "$a" "$a" "$a" "$a" >> "$P/cyrius.cyml"
+done
+deps_of() { rm -f "$P"/lib/dep_*.cyr; pcy deps "$@"; got=$(cd "$P/lib" && ls dep_*.cyr 2> /dev/null | tr '\n' ' ' || true); }
+deps_of
+[ "$got" = "dep_linux.cyr dep_x86_64.cyr " ] || { echo "FAIL: (9) the control: the deps of this host are [$got] (rc $rc): $(grep -m1 error "$T/p.out" || true)"; exit 1; }
+deps_of --target=cx
+[ "$got" = "dep_cx.cyr " ] || { echo "FAIL: (9) the deps of --target=cx are [$got] (want dep_cx.cyr; rc $rc): $(grep -m1 error "$T/p.out" || true)"; exit 1; }
+
+echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21); cxvm is built for this host, and --target=cx compiles what the host's build does (6.8.2)"

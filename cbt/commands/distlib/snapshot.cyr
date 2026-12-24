@@ -484,7 +484,13 @@ fn _distlib_reg_has(set, made, nm, n): i64 {
 
 # The same of snapshot leaf `i`, its consts and types counted: a bundle that needed a leaf for `LEAF_MAX`, for a
 # struct, or for an enum by its own name (`Color.RED`) was told no leaf defines it. CHANGELOG [6.7.22]
+# A name spelled `lib/<leaf>.cyr` (_distlib_collect_needed) is that leaf's alone. CHANGELOG [6.8.2]
 fn _distlib_snap_has(i, nm, n): i64 {
+    if (n > 8 && memeq(nm, "lib/", 4) == 1) {
+        var raw = vec_get(_dl_snap_names, i);
+        if (strlen(raw) != n - 8) { return 0; }
+        return memeq(nm + 4, raw, n - 8);
+    }
     if (_src_ids_has(vec_get(_dl_snap_type, i), nm, n) == 1) { return 1; }
     return _distlib_reg_has(vec_get(_dl_snap_sets, i), vec_get(_dl_snap_made, i), nm, n);
 }
