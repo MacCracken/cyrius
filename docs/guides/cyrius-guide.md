@@ -6917,7 +6917,10 @@ is one). Until 6.6.20 several of these were silent.
   macro has parameters — `Z()` or `Z( )` for none — and a mismatch is refused,
   naming the macro. (Before 6.6.20 an extra argument was dropped and a missing one
   read a previous invocation's argument.) Arguments are split at every comma
-  outside parentheses; known gap: that includes a comma inside a string literal.
+  outside parentheses, one in `{ }`, `[ ]` or a closure's `|x, y|` included. A
+  string or char literal is one piece (6.8.2): `M("a, b")`, `M(')')` and
+  `M("(")` each pass one argument. Through 6.8.1 a `,`, `)` or `(` in a literal
+  was the call's own, and each of the three was refused.
 - **`#define` names: 16, including the target's builtins** (`CYRIUS_ARCH_*`,
   `CYRIUS_TARGET_*`, … — three on x86_64 Linux). A name counts once however often it
   is defined, and a redefinition's value applies to the `#if`s that follow it in
@@ -8828,8 +8831,9 @@ macro call there expands like anywhere else in code, one whose arguments wrap on
 **What an expansion writes (6.8.2).** A parameter's name in the body is replaced where it is a whole word: with
 `#define M(a) (xa + a + 0xa)` only the middle one is. Through 6.8.1 the end of a longer name, of a keyword and of a number
 was replaced as well (`M(1)` read `x1` and `0x1`). A string or char literal in an argument keeps its bytes, a newline or a
-CR in it included; through 6.8.1 each was a blank. The result is not read for macros again: a macro named in an argument
-or in another macro's body is an `undefined function`.
+CR in it included; through 6.8.1 each was a blank. A literal left open in a call is the lexer's error, at the literal:
+`var s = M("abc);` is `unterminated string literal` at column 11. The result is not read for macros again: a macro named
+in an argument or in another macro's body is an `undefined function`.
 
 ⚠ **A `#` is not always a comment.** `#naked`, `#inline`, `#pure`, `#io`, `#alloc`,
 `#must_use`, `#regalloc`, `#deprecated`, `#assert` and `#pe_import` are attribute TOKENS, and

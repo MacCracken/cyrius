@@ -31,6 +31,9 @@
 # behavioural pin. CHANGELOG [6.6.6]
 #define MEI_ID(a) (a)
 #define MEI_WRAP(a) ((a) * 2)
+#define MEI_2ND(a, b) b
+#define MEI_SET2(a, b) a; b   # two statements
+#define MEI_WORD(a) (xa + a + 0xa)
 include "lib/assert.cyr"
 
 # Globals whose NAMES contain the macro name. Pre-15b `MEI_ID` matched in the MIDDLE of an
@@ -56,6 +59,23 @@ var r5 = assert_eq(MEI_IDX, 1001, "a macro name that is a PREFIX of an identifie
 # different defect and mask this row on an older compiler.
 var mei_s = "MEI_ID(5) literal";
 var r6 = assert_eq(strlen(mei_s), 17, "a macro invocation inside a string literal is left alone");
+
+# 6.8.2: a literal in an argument is one piece and keeps its bytes. Each `*_want` is the same literal outside a call.
+var mei_a1 = MEI_2ND("a, b)", "c, (d");
+var r8 = assert_streq(mei_a1, "c, (d", "a comma, a ) and a ( in a string argument are the string's");
+var r9 = assert_eq(MEI_2ND(',', ')'), 41, "... and in a char literal");
+var mei_a2 = MEI_2ND(1, "one
+two");
+var r10 = assert_streq(mei_a2, "one\ntwo", "a newline in a string argument is a newline");
+var r11 = assert_eq(MEI_2ND(''', '"'), 34, "the char literal of a quote does not hide the next argument");
+# ... a comment in a call is a comment, and a parameter's name is replaced where it is a whole word.
+var mei_x = 0;
+var mei_y = 7;
+MEI_SET2(mei_x = 1   # first, (this
+  , mei_y = 2);
+var r12 = assert_eq(mei_x * 10 + mei_y, 12, "a comment in a call does not take the rest of the expansion");
+var xa = 5;
+var r13 = assert_eq(MEI_WORD(1), 16, "a parameter's name is a whole word: not the end of xa or 0xa");
 
 # The include itself still works. `assert_summary` below is proof, but pin one of its
 # transitive symbols explicitly so a stripped include cannot pass by doing nothing.

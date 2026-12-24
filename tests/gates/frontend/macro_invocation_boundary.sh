@@ -7,6 +7,9 @@
 # NOTHING IN A COMMENT IS A CALL (6.8.2). Until 6.6.6 a `(` left open in a comment deleted the code down to the next `)`;
 # from then on a call in a comment that closed on its line was expanded, and prose that gave the macro another number of
 # arguments stopped the compile. A comment inside a call's arguments, or in a body, is a comment too.
+# A LITERAL IN AN ARGUMENT IS ONE PIECE (the user's D3 of 6.8.2, 2026-12-23; docs/development/issues/archived/
+# 2026-12-23-a-function-like-macros-argument-is-split-inside-a-literal.md): a `,` `)` or `(` in a string or a char
+# literal was read as the call's own.
 #
 # AXES 1 - 12, x86_64, each program against a twin: the same program with the macro RENAMED to one that cannot match, or
 # with the call expanded by hand. Equal exit status and byte-identical binaries; no expected value is typed.
@@ -22,6 +25,9 @@
 #   W  a parameter's name in the body is a whole word
 #   C  a comment: around a definition, in a wrapped call, in a body
 #   B  the bytes of a string or char literal in an argument, and the lines of what follows a wrapped call
+#   F  the six filed lines                      L  the value of a literal in an argument
+#   O  a literal left open: the lexer's own error, at the literal
+#   X  what stays: 511 bytes of arguments, a comma in `{ }` and `| |`, a macro's name in an argument
 # On real hardware: tests/tcyr/crossos/macro_expansion_with_include.tcyr.
 #
 # mutant: left_boundary src/frontend/lex/pp/macro.cyr PP_MACRO_START "if (CCLASS(load8(S + _SRCB + ip - 1)) >= 2) { return 0; }" => "" -> "axis 1 "
@@ -42,6 +48,12 @@
 # mutant: backslash_twice src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (was != 2) { ap = _pp_arg_put(def, args, ap, 92); }" => "ap = _pp_arg_put(def, args, ap, 92);" -> "B2 "
 # mutant: backslash_cr src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (nx == 10) { e = 114; }" => "" -> "B4 "
 # mutant: nul_ends_it src/frontend/lex/pp/macro.cyr _pp_arg_lit "if (c == 0) { e = 48; }" => "" -> "B5 "
+# mutant: literal_comma src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 44) { ap" -> "F1 "
+# mutant: literal_close src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 41) { ap" -> "F3 "
+# mutant: literal_open src/frontend/lex/pp/macro.cyr PP_EXPAND "elif (was + st != 0) { ap" => "elif (was + st != 0 && c != 40) { ap" -> "F5 "
+# mutant: open_unasked src/frontend/lex/pp/macro.cyr PP_MACRO_CALLABLE "if (_pp_args_open(S, lp, bl) == 1) { return 0; }" => "" -> "O1 "
+# mutant: open_char_unasked src/frontend/lex/pp/macro.cyr _pp_args_open "if (was >= 4) { if (st < 4) { if (c != 39) { return 1; } } }" => "" -> "O3 "
+# mutant: code_nul_unasked src/frontend/lex/pp/macro.cyr _pp_args_open "if (c == 0) { if (was == 0 || was == 2 || was == 5) { return 1; } }" => "" -> "O5 "
 set -eu
 G=macro_invocation_boundary
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -345,7 +357,8 @@ row() {
         timeout 60 "$D/cc/$d.emit" < p.cyr > "p.$leg" 2> err || rc=$?
         DRV_IMAGE=0
         if [ "$3" != no ]; then drv_wrote "$d" "$rc" "p.$leg" err "$1 ($leg): $2" || DRV_IMAGE=1; fi
-        grep -aE '^(error|warning):' err > got || true
+        # the call no fn answers is said once by name; what the target's link step adds to it is not this gate's
+        grep -aE '^(error|warning):' err | grep -avE "reachable (call site|undefined)|function\\(s\\) called" > got || true
         if ! cmp -s got want; then bad "$1 ($leg): $2: rc $rc, said: $(cut -c1-140 got | head -4 | tr '\n' '|')"; continue; fi
         if [ "$3" = no ]; then
             if [ "$rc" = 0 ] || [ -s "p.$leg" ]; then bad "$1 ($leg): $2: BUILT"; else ok "$1 ($leg): $2: refused"; fi
@@ -410,9 +423,60 @@ row B11 "a NUL in a char literal" 3 - "${M}var s = M(@\0000@);\nsyscall(60, s + 
 row B12 "a CR in a char literal" 13 - "${M}var s = M(@\r@);\n$S"
 row B13 "a wrapped call in a file with CR LF" 3 - "#define A(a, b) a + b\r\nvar s = A(1,\r\n 2);\r\nsyscall(60, s);\r\n"
 
+echo "F. the filed lines"
+Z='syscall(60, 0);\n'
+row F1 "a comma in a string" 0 - "${M}var s = M(\"x,y\");\n$Z"
+row F2 "a comma in a char literal" 0 - "${M}var s = M(@,@);\n$Z"
+row F3 "a ) in a string" 0 - "${M}var s = M(\"x)y\");\n$Z"
+row F4 "a ) in a char literal" 0 - "${M}var s = M(@)@);\n$Z"
+row F5 "a ( in a string" 0 - "${M}var s = M(\"(\");\n$Z"
+row F6 "a comma in the second of two strings" 0 - "${N}var s = N(\"a\", \"b,c\");\n$Z"
+
+echo "L. a literal's value"
+row L1 "a comma" 44 - "${M}var s = M(\"x,y\");\n$S1"
+row L2 "... in a char literal" 44 - "${M}var s = M(@,@);\n$S"
+row L3 "a )" 41 - "${M}var s = M(\"x)y\");\n$S1"
+row L4 "... in a char literal" 41 - "${M}var s = M(@)@);\n$S"
+row L5 "a (" 40 - "${M}var s = M(\"(\");\n$S0"
+row L6 "... in a char literal, the second argument" 40 - "${N}var s = N(1, @(@);\n$S"
+row L7 "the second of two strings" 44 - "${N}var s = N(\"a\", \"b,c\");\n$S1"
+row L8 "an escaped quote and a comma" 44 - "${M}var s = M(\"\\\\\",\");\n$S1"
+row L9 "an escaped backslash ends the string" 92 - "${N}var s = N(\",\", \"\\\\\\\\\");\n$S0"
+row L10 "an escaped @" 83 - "${A}var s = A(@\\\\@@, @,@);\n$S"
+row L11 "the char literal of a @" 83 - "${A}var s = A(@@@, @,@);\n$S"
+row L12 "a \" in a char literal, a @ in a string" 34 - "#define N(a, b) a\nvar s = N(@\"@, \"it@s, \");\n$S"
+row L13 "a string in parentheses" 7 - "${N}var s = N((\"a,b)\"), 7);\n$S"
+row L14 "a # in a string" 2 - "${N}var s = N(\"a # b, c\", 2);\n$S"
+row L15 "... in a char literal" 37 - "${A}var s = A(@#@, 2);\n$S"
+row L16 "two strings joined over two lines" 41 - "${M}var s = M(\"a,\" +\n\"b)\");\nsyscall(60, load8(s + 3));\n"
+row L17 "on an attribute line" 44 - "#define M(a) load8(a)\n#inline fn f(): i64 { return M(\",\"); }\nsyscall(60, f());\n"
+row L18 "a comma in a string over two lines" 98 - "${M}var s = M(\"a,\nb\");\nsyscall(60, load8(s + 3));\n"
+
+echo "O. a literal left open"
+UN="unterminated string literal"
+MB="multi-byte char literal not supported"
+row O1 "a string" no "error:<source>:2:11: $UN" "${M}var s = M(\"abc);\nsyscall(60, 0);\n"
+row O2 "... the second argument" no "error:<source>:2:14: $UN" "${N}var s = N(1, \"abc);\nsyscall(60, 0);\n"
+row O3 "a char literal" no "error:<source>:2:11: $MB" "${M}var s = M(@a);\nvar t = @b@;\nsyscall(60, 0);\n"
+row O4 "... with nothing in it" no "error:<source>:2:11: $MB" "${M}var s = M(@\n);\nvar t = @b@;\nsyscall(60, 0);\n"
+row O5 "a NUL in code" no "error:<source>:2:12: unexpected character (0x00)" "${M}var s = M(5\0000 + 3);\n$S"
+row O6 "a NUL after a backslash" no "error:<source>:2:13: unknown string escape" "${M}var s = M(\"a\\\\\0000b\");\n$S"
+row O7 "a string after a call that closes" no "error:<source>:3:9: $UN" "${M}var s = M(\")\");\nvar t = \"abc;\n$S"
+
+echo "X. what stays"
+P507=$(printf '%0507d' 0)
+row X1 "511 bytes of arguments, a newline two of them" 48 - "${M}var s = M(\"$P507\n\");\n$S0"
+row X2 "512" no "error: function-like macro 'M': an invocation's arguments exceed 511 bytes" "${M}var s = M(\"0$P507\n\");\n$S0"
+row X3 "a comma in braces parts two arguments" no "error: function-like macro 'M': takes 1 argument, given 2" "${M}struct P { x; y; }\nvar s = M(P { 1, 2 });\n$Z"
+row X4 "... in a closure's list" no "error: function-like macro 'M': takes 1 argument, given 2" "${M}fn f(): i64 { var q = M(|x, y| x + y); return 3; }\nsyscall(60, f());\n"
+row X5 "a call with no )" no "error: function-like macro 'M': an invocation has no closing ')'" "${M}var s = M(\"(\";\n$Z"
+UD="warning: undefined function 'M'"
+row X6 "a macro's name in an argument is not expanded" no "$UD" "#define M(a) (a + 1)\nvar s = M(M(1));\n$S"
+row X7 "... nor in a body" no "$UD" "#define M(a) (a * 2)\n#define A(a, b) M(a + b)\nvar s = A(1, 2);\n$S"
+
 if [ "$fail" -gt 0 ] || [ "$GATE_FAILS" -gt 0 ]; then
     echo "FAIL: $G: $fail of $((pass + fail)) axes and $GATE_FAILS row(s) failed ($GATE_ROWS passed)"
     exit 1
 fi
-if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 259 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
+if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 525 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
 echo "PASS: $G: $pass axes against their twins, $GATE_ROWS rows on every target$DRV_NOTYET_SAID"

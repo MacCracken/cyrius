@@ -82,9 +82,35 @@ fn PP_MACRO_LPAREN(S, ip, bl): i64 {
     return 0 - 1;
 }
 
-# 1 iff the name at `ip`, a macro's, is a call of it: a `(` follows at once.
+# 1 iff the lexer stops inside the arguments opening at `lp`: at a string open to the end of the input, a char literal
+# open at its newline, a NUL that is no literal's byte. CHANGELOG [6.8.2]
+fn _pp_args_open(S, lp, bl): i64 {
+    var st = 0;
+    var depth = 0;
+    while (lp < bl) {
+        var c = load8(S + _SRCB + lp);
+        var was = st;
+        if (load8(S + _SRCB + lp) == 35) { st = PP_LEXST_AT(S + _SRCB, lp, bl, st); } else { st = PP_LEXST(st, load8(S + _SRCB + lp)); }
+        if (c == 0) { if (was == 0 || was == 2 || was == 5) { return 1; } }
+        if (was >= 4) { if (st < 4) { if (c != 39) { return 1; } } }
+        if (was + st == 0) {
+            if (c == 40) { depth = depth + 1; }
+            if (c == 41) {
+                depth = depth - 1;
+                if (depth == 0) { return 0; }
+            }
+        }
+        lp = lp + 1;
+    }
+    if (st == 0 || st == 3) { return 0; }
+    return 1;
+}
+# 1 iff the name at `ip`, a macro's, is a call of it: a `(` follows at once, and the lexer reads what is in it to its
+# end. Where it does not, the text stays as it is and the lexer refuses the literal, at the literal.
 fn PP_MACRO_CALLABLE(S, ip, bl): i64 {
-    if (PP_MACRO_LPAREN(S, ip, bl) < 0) { return 0; }
+    var lp = PP_MACRO_LPAREN(S, ip, bl);
+    if (lp < 0) { return 0; }
+    if (_pp_args_open(S, lp, bl) == 1) { return 0; }
     return 1;
 }
 
@@ -296,8 +322,9 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
     }
     ip = ip + 1;  # skip (
     # Read the arguments, a `,` outside parentheses between two. The lexer's reading of a byte (PP_LEXST_AT) runs beside
-    # the copy: a comment is one blank, a newline or CR in code is one, and a literal keeps its bytes (`_pp_arg_lit`).
-    # Copied as it stood, a comment took the rest of the expansion into it. CHANGELOG [6.8.2]
+    # the copy: a string or char literal is one piece (6.8.2's D3: a `,` `)` or `(` in one was the call's own) and keeps
+    # its bytes (`_pp_arg_lit`); a comment is one blank, a newline or CR in code is one. Copied as it stood, a comment
+    # took the rest of the expansion into it. CHANGELOG [6.8.2]
     var args[512];    # NUL-separated, bounded at the store (`_pp_arg_put`)
     var acnt = 0;
     var ap = 0;
@@ -311,6 +338,7 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
         ip = ip + 1;
         if (was != 3) {
             if (st == 3) { ap = _pp_arg_put(def, &args, ap, 32); }
+            elif (was + st != 0) { ap = _pp_arg_lit(def, &args, ap, was, c, load8(S + _SRCB + ip)); }
             elif (c == 41 && depth == 0) {
                 ap = _pp_arg_put(def, &args, ap, 0);
                 acnt = acnt + 1;
@@ -324,11 +352,8 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
             else {
                 if (c == 40) { depth = depth + 1; }
                 if (c == 41) { depth = depth - 1; }
-                if (was + st != 0) { ap = _pp_arg_lit(def, &args, ap, was, c, load8(S + _SRCB + ip)); }
-                else {
-                    if (c == 10 || c == 13) { c = 32; }
-                    ap = _pp_arg_put(def, &args, ap, c);
-                }
+                if (c == 10 || c == 13) { c = 32; }
+                ap = _pp_arg_put(def, &args, ap, c);
             }
         }
     }
