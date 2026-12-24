@@ -393,7 +393,8 @@ fn _ws_control_too_long(opcode, len): i64 {
 # Both readers, _ws_recv_header here and lib/ws_server.cyr's _wss_recv_header, end the read on it as
 # soon as the length is known: the mask and the payload are not read and nothing is answered.
 # ⛔ Until 6.8.3 only the last was looked at (6.7.19's a11). The three others were read as if they said
-# nothing: a compressed message (RSV1) came back as its text. CHANGELOG [6.7.19], [6.8.3]
+# nothing: a compressed message (RSV1) came back as TEXT holding its compressed bytes.
+# CHANGELOG [6.7.19], [6.8.3]
 fn _ws_frame_bad(b0, b1, len, want_mask): bool {
     if ((b0 & 0x70) != 0) { return true; }
     if ((b1 >> 7) != want_mask) { return true; }
