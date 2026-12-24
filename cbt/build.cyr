@@ -255,6 +255,9 @@ fn _cx_jit_build(cc, src, out, what): i64 {
     #endif
     if (built == 1) {
         sys_chmod(tmp, 0x1ED);
+        # Apple Silicon kills an unsigned program: the first `--target=cx` or `run x.cyx` in a checkout there built its
+        # tool and could not start it, nor could any later one. CHANGELOG [6.8.2]
+        _macho_codesign(tmp);
         if (file_rename(tmp, out) == 0) { return 0; }
         _err_ctx("could not rename the built tool onto", out);
     }

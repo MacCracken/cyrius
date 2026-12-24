@@ -58,6 +58,10 @@
 # judge its exit code (axis 3), so every leg does.
 # mutant: cx_args_unread_on_posix scripts/cross-os-selfhost.sh - "  _co_cxa_judge \"$1\" \"$_car\"\n" => "" -> "_co_cxw_posix does not judge a guest's arguments"
 # mutant: cx_args_unread_on_cass scripts/cross-os-selfhost.sh - "  _co_cxa_judge cass \"$_car\"\n" => "" -> "_co_cxw_cass does not judge a guest's arguments"
+# 6.8.2 — (g), `cyrius run --target=cx` from each host's own CLI: `_co_js` J3 on the POSIX hosts, where the CLI builds
+# cycc_cx and cxvm first, and a row of cass's CLI spawns (axis 4).
+# mutant: cx_verb_unread_on_posix scripts/cross-os-selfhost.sh - "[ \"$_JRC3\" = 21 ]" => "true" -> "axis 4: _co_js does not judge"
+# mutant: cx_verb_unread_on_cass scripts/cross-os-selfhost.sh - "run --target=cx _co_tgt.cyr" => "run _co_tgt.cyr" -> "axis 4: the cass leg"
 # 6.7.22 (a12) — atomic_write_flush_answer in CO_CXW: cass's cxvm hands a guest -22 for a flush Windows
 # refuses (programs/cxvm.cyr _cx_host_flushed). Mutation (measured): dropped from CO_CXW → axis 3 red.
 set -eu
@@ -146,4 +150,17 @@ for h in $HOSTS; do
     printf '%s\n' "$L" | grep -qx " *$want" || fail "axis 3: the $h leg does not run the cx crossos leg ($want) (d)"
 done
 
-echo "PASS: cross_os_legs_cx_parity ($_nh legs, each on the whole corpus: $HOSTS — guest I/O, thread and host-dispatch fixtures, native cycc_cx round trip, the cx crossos files)"
+# ── axis 4 (6.8.2): each host's CLI runs a cx program (g) ───────────────────────────────
+_js=$(awk '/^_co_js\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$CO")
+printf '%s\n' "$_js" | grep -qF "run --target=cx t.cyr" || fail "axis 4: _co_js does not run a cx program (J3)"
+printf '%s\n' "$_js" | grep -qF '[ "$_JRC3" = 21 ]' || fail "axis 4: _co_js does not judge the cx program's exit code (J3)"
+for h in $HOSTS; do
+    L=$(leg "$h")
+    if [ "$h" = cass ]; then
+        printf '%s\n' "$L" | grep -F 'run --target=cx _co_tgt.cyr' | grep -q 'NEQ 21' || fail "axis 4: the cass leg does not run a cx program from cyrius.exe to exit 21"
+    else
+        printf '%s\n' "$L" | grep -qE "^ *_co_js $h " || fail "axis 4: the $h leg does not run _co_js"
+    fi
+done
+
+echo "PASS: cross_os_legs_cx_parity ($_nh legs, each on the whole corpus: $HOSTS — guest I/O, thread and host-dispatch fixtures, native cycc_cx round trip, the cx crossos files, a guest's arguments, cyrius run --target=cx)"

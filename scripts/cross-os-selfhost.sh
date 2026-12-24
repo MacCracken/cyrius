@@ -520,6 +520,10 @@ _co_cov_posix() {
 #   J1  the filed repro verbatim (`const x: number = 1;` / `console.log(x);` -> out.js): rc 0 and
 #       the 29 bytes `const x = 1;\nconsole.log(x);\n`.
 #   J2  `--aarch64 --target=js`: rc 1, 6.7.12's D20 line, no output written.
+#   J3  (6.8.2) `run --target=cx`: exit 21, from cxvm. The home has neither cycc_cx nor cxvm, and _jsw shows this tree's
+#       src/, programs/ and lib/, so the CLI builds both there first. On arm64 macOS it did not sign them, and the system
+#       killed each.
+#   J4  (6.8.2) `run --target=js`: rc 1, by name; through 6.8.1 it ran a program of this host.
 # tests/gates/toolchain/emit_js_per_host_fork.sh axis 6 evaluates the predicate per host.
 # Names each miss; 0 when both rows hold. CHANGELOG [6.7.16]
 _co_js() {
@@ -542,7 +546,13 @@ _co_js() {
   [ "$_JRC2" = 1 ] || { echo "  js J2 ($_jh): --aarch64 --target=js exited $_JRC2 (want 1)"; _jbad=1; }
   [ "$_JD20" = 1 ] || { echo "  js J2 ($_jh): no D20 line ('--aarch64 and --target=js select two emit targets; pass one')"; _jbad=1; }
   case "$_JGOT" in *OUT2*) echo "  js J2 ($_jh): out2.js was written"; _jbad=1 ;; esac
-  [ "$_jbad" = 0 ] && echo "  js on $_jh: J1 the filed repro rc 0, out.js the 29 bytes; J2 --aarch64 --target=js rc 1 by D20's line, nothing written"
+  _jcli2='D=$(cd .. && pwd) && CYRIUS_HOME="$D/_jsh" CYRIUS_RESOLVED=1 "$D/_jsh/bin/cyrius"'
+  _JRC3=0; ssh $SSHO "$_jh" "cd ~/$RD/_jsw && ln -s ../src ../programs ../lib . && printf '#ifdef CYRIUS_TARGET_CX\nsyscall(60, 21);\n#endif\nsyscall(60, 20);\n' > t.cyr && $_jcli2"' run --target=cx t.cyr > ../_js3.out 2>&1' || _JRC3=$?
+  _JRC4=0; ssh $SSHO "$_jh" "cd ~/$RD/_jsw && $_jcli2"' run --target=js t.cyr > ../_js4.out 2>&1' || _JRC4=$?
+  _JN4=$(ssh $SSHO "$_jh" "cd ~/$RD && grep -c '^error: run: cyrius has nothing that runs what --target=js builds' _js4.out || true") || _JN4=0
+  [ "$_JRC3" = 21 ] || { echo "  js J3 ($_jh): run --target=cx exited $_JRC3 (want 21; 20 is a program of the host): $(ssh $SSHO "$_jh" "grep error ~/$RD/_js3.out | head -3" 2>/dev/null | tr '\n' ' ')"; _jbad=1; }
+  { [ "$_JRC4" = 1 ] && [ "$_JN4" = 1 ]; } || { echo "  js J4 ($_jh): run --target=js exited $_JRC4 (want 1, by name)"; _jbad=1; }
+  [ "$_jbad" = 0 ] && echo "  js on $_jh: J1 the filed repro rc 0, out.js the 29 bytes; J2 --aarch64 --target=js rc 1 by D20's line, nothing written; J3 run --target=cx 21, with cycc_cx and cxvm built there; J4 run --target=js refused"
   return "$_jbad"
 }
 
@@ -1417,16 +1427,20 @@ case "$HOST" in
     scp -q $SSHO "$CO_TMP"/_co_cli.exe "cass:$WRDS"/wh/bin/cyrius.exe
     scp -q $SSHO "$CO_TMP"/_co_lint.exe "cass:$WRDS"/wh/bin/cyrlint.exe
     scp -q $SSHO "$CO_TMP"/_co_exe "cass:$WRDS"/wh/bin/cycc.exe
-    scp -q $SSHO "$CO_TMP"/_co_ld.cyr "$CO_TMP"/_co_argc.cyr "$CO_TMP"/_co_split.cyr "cass:$WRDS"/
+    # 6.8.2: --target=cx, with the cycc_cx.exe and cxvm.exe this leg built: 21 from cxvm.exe, 20 is a program of the host
+    printf '#ifdef CYRIUS_TARGET_CX\nsyscall(60, 21);\n#endif\nsyscall(60, 20);\n' > "$CO_TMP"/_co_tgt.cyr
+    ssh $SSHO cass 'cmd /c "cd /d C:\cyrius-tests\'"$RD"' && copy cycc_cx.exe wh\bin > nul && copy cxvm.exe wh\bin > nul"'
+    scp -q $SSHO "$CO_TMP"/_co_ld.cyr "$CO_TMP"/_co_argc.cyr "$CO_TMP"/_co_split.cyr "$CO_TMP"/_co_tgt.cyr "cass:$WRDS"/
     _CLI='cd /d C:\cyrius-tests\'"$RD"' && set CYRIUS_HOME=C:\cyrius-tests\'"$RD"'\wh&& set TEMP=C:\cyrius-tests\'"$RD"'\wtmp&& set TMP=C:\cyrius-tests\'"$RD"'\wtmp&& wh\bin\cyrius.exe'
     if ssh $SSHO cass "cmd /v /c \"$_CLI lint _co_ld.cyr --strict-deferrals > _cl1.txt 2> _cl1e.txt & if !errorlevel! NEQ 2 (exit 1) else (exit 0)\"" \
       && ssh $SSHO cass "cmd /v /c \"$_CLI lint --strict-deferrals _co_ld.cyr > _cl2.txt 2> _cl2e.txt & if !errorlevel! NEQ 2 (exit 1) else (exit 0)\"" \
       && ssh $SSHO cass "cmd /v /c \"$_CLI lint _co_ld.cyr > _cl3.txt 2> _cl3e.txt & if !errorlevel! NEQ 0 (exit 1) else (exit 0)\"" \
       && ssh $SSHO cass "cmd /v /c \"$_CLI lint _co_split.cyr --strict-deferrals > _cl5.txt 2> _cl5e.txt & if !errorlevel! NEQ 2 (exit 1) else (exit 0)\"" \
-      && ssh $SSHO cass "cmd /v /c \"$_CLI run _co_argc.cyr a b c > _cl4.txt 2> _cl4e.txt & if !errorlevel! NEQ 4 (exit 1) else (exit 0)\""; then
+      && ssh $SSHO cass "cmd /v /c \"$_CLI run _co_argc.cyr a b c > _cl4.txt 2> _cl4e.txt & if !errorlevel! NEQ 4 (exit 1) else (exit 0)\"" \
+      && ssh $SSHO cass "cmd /v /c \"$_CLI run --target=cx _co_tgt.cyr > _cl6.txt 2> _cl6e.txt & if !errorlevel! NEQ 21 (exit 1) else (exit 0)\""; then
       :   # the CLI spawns its tools and its programs on real Windows
     else
-      echo "SELFHOST_FAIL: cass — the Windows CLI spawn FAILED (lint --strict-deferrals must be 2 in both positions, plain lint 0, the CRLF-wrapped deferral 2, run argc a b c 4). Remote output: $WRD\\_cl*.txt. NOT SELFHOST_OK."
+      echo "SELFHOST_FAIL: cass — the Windows CLI spawn FAILED (lint --strict-deferrals must be 2 in both positions, plain lint 0, the CRLF-wrapped deferral 2, run argc a b c 4, run --target=cx 21). Remote output: $WRD\\_cl*.txt. NOT SELFHOST_OK."
       exit 1
     fi
     # 6.7.16 — `cyrius sign-efi` reaches the cyrsign-efi.exe beside cyrius.exe (the Windows tarball
