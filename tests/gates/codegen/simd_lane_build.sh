@@ -20,6 +20,8 @@
 #   axis 6  (6.8.0, B9) the values on aarch64 (qemu-aarch64; pi and ecb run them on the hardware), a vector past an
 #           unscaled offset's reach among them, and the row builds for Mach-O arm64
 #
+# riscv64's rows are riscv64_values.sh's (`forms` for the values, `direct` for the cost): it has no vector register, and
+# gathers the lanes in its float registers.
 # The values hold on every target and are the crossos row's; axes 1-3 read x86 code, axis 5 aarch64 code (measured
 # faster there before it landed: 6.8.0's B9, aarch64/emit.cyr EVLANES).
 # mutant: shape_unseen src/frontend/parse/expr/lanes.cyr _lb_open "if (_lb_scan(S, i, nm, by) == 0) { return 0; }" => "return 0;" -> "axis1"
