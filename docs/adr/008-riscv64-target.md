@@ -32,9 +32,10 @@ without asking, which the user can turn.
    arguments: `SYS_RENAMEAT`, `SYS_POLL` and `SYS_EPOLL_WAIT`. A number that has no translation answers -ENOSYS (-38)
    and never runs another call; written as a literal, it is reported by name.
 4. **The names** (agent default): `CYRIUS_ARCH_RISCV64`, `#ifplat riscv64` and `cycc_riscv64`; for the CLI, since 6.8.2,
-   `--riscv64` and a dependency's `target = "riscv64"`. The Windows, macOS and aarch64 Linux CLIs ship no cross compiler and
-   refuse `--riscv64` by name. Programs run under `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there. `cyrius distlib`
-   compiles a bundle for riscv64 too, and a bundle that does not compile there alone is a warning, as for agnos.
+   `--riscv64` and a dependency's `target = "riscv64"`. The Windows, macOS and aarch64 Linux CLIs have no compiler for
+   riscv64 and refuse `--riscv64` by name. Programs run under `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there.
+   `cyrius distlib` compiles a bundle for riscv64 too, and a bundle that does not compile there alone is a warning, as for
+   agnos.
 5. **One driver for both hosts, and no tracked native binary** (agent default). `src/main_riscv64.cyr` is the cross
    compiler when `cycc` compiles it, and the native compiler when `cycc_riscv64` does. Decision 3 makes that possible:
    the driver's own raw numbers mean the same on both hosts. The cross-built native compiler and the one it builds of
