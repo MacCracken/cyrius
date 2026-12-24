@@ -6443,7 +6443,8 @@ fn point(x, y, z): f64v4 {
   written. A written `0` takes no code, and the same parameter in every lane is a broadcast. A lane left out, stored
   out of order or stored twice, or anything else between the declaration and the `return`, is the plain stores it was:
   the same value, for more instructions. `*_make` and `*_splat` are such bodies, inlined where they are called (but not on
-  Win64, where a call that returns a vector is never inlined, and not `f32v8_make` / `f32v8_splat`).
+  Win64, where a call that returns a vector is never inlined, and not `f32v8_make` / `f32v8_splat`). `i16v8_splat` and
+  `i8v16_splat` are not: each is a loop over its lanes, and a call.
 
 Every other target computes the same values by the ordinary loads, stores and loops. Through 6.7.22 x86 did too, for
 four `f64` lanes and for every constructor: a loop over particle pairs on `f64v4` ran 292 instructions a pair, and 159 now.

@@ -31,7 +31,8 @@
 include "lib/cpuid.cyr"
 
 # --- Constructors and lane readers: inlined, and by their shape (6.7.23) ---
-# A `_make` is a vector declared, each lane stored once in order, and returned; a `_splat` the same with one value.
+# A `_make` is a vector declared, each lane stored once in order, and returned; a `_splat` the same with one value
+# (i16v8's and i8v16's are a loop over their lanes, and are called).
 # On x86, aarch64 and riscv64 the compiler builds any body of that shape in registers (docs/guides/cyrius-guide.md, the
 # SIMD section), so a splat is written out: its value is worked out once and broadcast, one `dup` on aarch64, where a
 # call costs eleven instructions more. `f32v8_make` has more parameters than `#inline` takes, and `f32v8_splat` more
