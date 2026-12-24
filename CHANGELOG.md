@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — 6.8.2 in flight
+## [6.8.2] — 2026-12-24
 
 **riscv64 is whole, and the x86_64 Linux release ships its compiler** (the user, 2026-12-23: "lets start 6.8.2"). Floats, vectors, `u128`
 and fns that return a struct over 8 bytes compile for 64-bit RISC-V Linux, every `.tcyr` of the corpus compiles for it and the whole
