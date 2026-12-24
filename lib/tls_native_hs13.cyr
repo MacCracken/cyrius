@@ -3056,7 +3056,8 @@ fn _tn_cert_msg_list_len(msg, msg_len, is13): i64 {
 # (TLS_ERR_CERT_INVALID). A non-empty one MUST verify — its chain to the ctx's trust roots, as a
 # TLS client identity (_tn_server_take_client_chain) — and its leaf is then kept for the
 # CertificateVerify and the peer getters. Advances the transcript and the state machine
-# (RECV_CERT).
+# (RECV_CERT). `msg` is that one message, as _tn_srv_next_msg cuts it out of the client's records: a byte behind it
+# is TLS_ERR_BAD_HANDSHAKE, here and in the next two (6.8.3).
 # ⛔ 6.6.14 (CYRIUS-2026-0019) — WHY. Until 6.6.13 this parsed the leaf and nothing else: the server checked
 # POSSESSION (the client's CertificateVerify against that leaf) and never a chain, so any
 # well-formed leaf — self-signed, expired, issued by anyone — was accepted as an identity by a
@@ -3070,7 +3071,7 @@ fn tls_native_server_recv_client_certificate(ctx, msg, msg_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (ht != TLS_HS_CERTIFICATE) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    if (_TLS_HANDSHAKE_HEADER_LEN + blen > msg_len) {
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != msg_len) {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     var body = msg + _TLS_HANDSHAKE_HEADER_LEN;
@@ -3104,7 +3105,7 @@ fn tls_native_server_recv_client_certverify(ctx, msg, msg_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (ht != TLS_HS_CERTIFICATE_VERIFY) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    if (_TLS_HANDSHAKE_HEADER_LEN + blen > msg_len) {
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != msg_len) {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     var leaf = load64(ctx + TLS_CTX_OFF_CLIENT_CERT);
@@ -3152,7 +3153,7 @@ fn tls_native_server_recv_client_finished(ctx, msg, msg_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (ht != TLS_HS_FINISHED) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    if (_TLS_HANDSHAKE_HEADER_LEN + blen > msg_len) {
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != msg_len) {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     var ks = load64(ctx + TLS_CTX_OFF_KEYSCHED);

@@ -1,0 +1,209 @@
+# tls13_client_flight_records.tcyr — 6.8.3: tls_native_accept takes the client's last TLS 1.3 flight — [Certificate,
+# CertificateVerify,] Finished — one whole message at a time, however the client cut it into records (RFC 8446 §5.1:
+# messages may share a record, or be split over several). It read one record for each message and dropped what stood
+# behind the message: a client that sends the flight in one record was never answered.
+#
+# One thread, no socket: the server's read hook plays the client. When the server wants more than the ClientHello, the
+# hook reads what the server wrote, makes the client's flight with the library's own client, and hands it over in the
+# records the row asks for, with one record of application data behind them. CHANGELOG [6.8.3]
+
+include "lib/assert.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/tls_native.cyr"
+
+# A P-256 self-signed CA certificate for localhost and its key (tls_native_key_update.tcyr's): the server's, the
+# client's, and the server's trust root.
+var _cf_cert = hex_decode("3082017d30820123a0030201020214561cee528775ffec8d05834b308f1ad80d7e7dbe300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236303630313138343930365a170d3336303532393138343930365a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d030107034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275a3533051301d0603551d0e04160414e6e9022c5ba23153aa7b2a0004574c417dfbf42e301f0603551d23041830168014e6e9022c5ba23153aa7b2a0004574c417dfbf42e300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203480030450220274b9132990767c26d383d8712024a2c8cdb63e38af642893d1a59ab44a29758022100a57e61df420d2425c712ad284d0ad53ef9c8cdbfd07ba65c952eaead0dc13729", 770);
+var _cf_key = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420b19108bb3950b49995a9c770e12613b12d96dc2409a464fdc43c63a41b1d4668a144034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275", 276);
+
+var _cf_in = alloc(65536);      # to the server
+var _cf_inn = 0;
+var _cf_inp = 0;
+var _cf_out = alloc(65536);     # from it
+var _cf_outn = 0;
+var _cf_msgs = alloc(8192);     # the client's flight, its messages one behind another
+var _cf_n = 0;
+var _cf_end1 = 0;               # where its first message ends, and its second
+var _cf_end2 = 0;
+
+# The row: records of `_cf_step` bytes (0: one record for each message, -1: one for all of them, -2: two, cut at
+# _cf_cut), `_cf_behind` bytes of 0 behind the Finished, an empty record in front of the flight.
+var _cf_step = 0;
+var _cf_cut = 0;
+var _cf_behind = 0;
+var _cf_empty = 0;
+var _cf_cl = 0;
+var _cf_why = 0;                # what went wrong in the hook
+
+fn _cf_now(): i64 { return 1893456000; }
+fn _cf_write(h, buf, n): i64 {
+    memcpy(_cf_out + _cf_outn, buf, n);
+    _cf_outn = _cf_outn + n;
+    return n;
+}
+# `n` bytes of the flight at `from` as the client's next record.
+var _cf_seq[8];
+fn _cf_record(from, n): i64 {
+    var r = tls_native_record_seal(load64(_cf_cl + TLS_CTX_OFF_CIPHER), load64(_cf_cl + TLS_CTX_OFF_CLI_HS_KEY),
+      load64(_cf_cl + TLS_CTX_OFF_CLI_HS_IV), &_cf_seq, TLS_CT_HANDSHAKE, _cf_msgs + from, n, _cf_in + _cf_inn, 16640);
+    if (r < 0) { _cf_why = 7; return 0; }
+    _cf_inn = _cf_inn + r;
+    return 0;
+}
+fn _cf_client(): i64 {
+    if (_cf_outn == 0) { return 0; }
+    var p = _cf_out;
+    var shn = _tn_be16_r(p + 3);
+    if (tls_native_client_parse_server_hello(_cf_cl, p + 5, shn) != TLS_OK) { _cf_why = 1; return 0; }
+    p = p + 5 + shn;
+    if (tls_native_client_recv_flight(_cf_cl, p, 5 + _tn_be16_r(p + 3)) != TLS_OK) { _cf_why = 2; return 0; }
+    _cf_outn = 0;
+    var recs[4096];
+    var rn = tls_native_client_finish(_cf_cl, &recs, 4096);
+    if (rn < 0) { _cf_why = 3; return 0; }
+    # its records opened again: the messages
+    store64(&_cf_seq, 0);
+    var at = 0;
+    var k = 0;
+    _cf_n = 0;
+    while (at < rn) {
+        var l = 5 + _tn_be16_r(&recs + at + 3);
+        var ct = 0;
+        var m = tls_native_record_open(load64(_cf_cl + TLS_CTX_OFF_CIPHER), load64(_cf_cl + TLS_CTX_OFF_CLI_HS_KEY),
+          load64(_cf_cl + TLS_CTX_OFF_CLI_HS_IV), &_cf_seq, &recs + at, l, _cf_msgs + _cf_n, 4096, &ct);
+        if (m < 0) { _cf_why = 4; return 0; }
+        _cf_n = _cf_n + m;
+        if (k == 0) { _cf_end1 = _cf_n; }
+        if (k == 1) { _cf_end2 = _cf_n; }
+        at = at + l;
+        k = k + 1;
+    }
+    memset(_cf_msgs + _cf_n, 0, 64);
+    store64(&_cf_seq, 0);
+    if (_cf_empty == 1) { _cf_record(0, 0); }
+    var n = _cf_n + _cf_behind;
+    var from = 0;
+    while (from < n) {
+        var to = n;
+        if (_cf_step == 0) { to = from + 4 + _tn_be24_r(_cf_msgs + from + 1); }
+        if (_cf_step > 0) { to = from + _cf_step; }
+        if (_cf_step == 0 - 2 && from == 0) { to = _cf_cut; }
+        if (to > n) { to = n; }
+        _cf_record(from, to - from);
+        from = to;
+    }
+    if (tls_native_install_app_keys(_cf_cl) != TLS_OK) { _cf_why = 5; return 0; }
+    var a = tls_native_seal_app(_cf_cl, "hello", 5, _cf_in + _cf_inn, 64);
+    if (a < 0) { _cf_why = 6; return 0; }
+    _cf_inn = _cf_inn + a;
+    return 0;
+}
+fn _cf_read(h, buf, n): i64 {
+    if (_cf_inp == _cf_inn) { _cf_client(); }
+    var left = _cf_inn - _cf_inp;
+    if (n > left) { n = left; }
+    if (n > 0) { memcpy(buf, _cf_in + _cf_inp, n); _cf_inp = _cf_inp + n; }
+    return n;                                     # 0: the client says no more
+}
+
+var _CF_MUST = TLS_VERIFY_FAIL_IF_NO_PEER_CERT;
+
+# One accept. Its answer when that is not TLS_OK; -100 - n when the client could not play (_cf_why); else what the
+# server reads after it: 5, "hello".
+var _cf_srv = 0;
+fn _cf_accept(verify, with_cert): i64 {
+    _cf_inn = 0;
+    _cf_inp = 0;
+    _cf_outn = 0;
+    _cf_why = 0;
+    _cf_cl = tls_native_new_client("localhost", 9);
+    if (with_cert == 1) {
+        tls_native_set_client_cert(_cf_cl, _cf_cert, 385, 1);
+        tls_native_set_client_key(_cf_cl, _cf_key, 138);
+    }
+    var chn = tls_native_client_build_hello(_cf_cl, _cf_in + 5, 2048);
+    tls_native_record_write_header(_cf_in, TLS_CT_HANDSHAKE, 0x0303, chn);
+    _cf_inn = 5 + chn;
+    _cf_srv = tls_native_new_server(_cf_cert, 385, _cf_key, 138);
+    tls_native_server_load_creds(_cf_srv);
+    tls_native_set_verify(_cf_srv, verify);
+    tls_native_set_ca_bundle(_cf_srv, _cf_cert, 385, 1);
+    var r = tls_native_accept(_cf_srv, 0);
+    if (_cf_why != 0) { return 0 - 100 - _cf_why; }
+    if (r != TLS_OK) { return r; }
+    var b[64];
+    r = tls_native_read(_cf_srv, &b, 64);
+    if (r == 5 && _tn_ct_eq(&b, "hello", 5) != 1) { return 0 - 99; }
+    return r;
+}
+fn _cf_ident(): i64 {
+    var der[1024];
+    return tls_native_get_peer_cert_der(_cf_srv, &der, 1024);
+}
+# The fatal alert the server sent last, opened by the client: level and description, or -1.
+fn _cf_alert(): i64 {
+    if (_cf_outn < 5 + 2 + 17) { return 0 - 1; }
+    var b[64];
+    var ct = 0;
+    var n = _tn_open_record(_cf_cl, _cf_out, _cf_outn, &b, 64, &ct);
+    if (ct != TLS_CT_ALERT) { return 0 - 1; }
+    return (load8(&b) << 8) | (load8(&b + 1) & 0xFF);
+}
+
+assert_eq(tls_native_set_transport(&_cf_read, &_cf_write, &_cf_now), TLS_OK, "the in-memory transport installs");
+
+# ================================================================
+test_group("a client with a certificate");
+# ================================================================
+_cf_step = 0;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "a record for each message: accepted, and the data reads");
+assert_eq(_cf_ident(), 385, "  the client is known");
+_cf_step = 0 - 1;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "the whole flight in one record: accepted, and the data reads");
+assert_eq(_cf_ident(), 385, "  the client is known");
+_cf_step = 0 - 2;
+_cf_cut = _cf_end2;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "Certificate and CertificateVerify in one, Finished in the next");
+_cf_cut = _cf_end1;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "Certificate in one, the other two in the next");
+_cf_cut = 2;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "cut inside the Certificate's header");
+_cf_cut = 200;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "cut inside the certificate");
+_cf_cut = _cf_end1 + 3;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "cut inside the CertificateVerify's header");
+_cf_cut = _cf_n - 1;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "cut before the Finished's last byte");
+_cf_step = 16;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "16 bytes to a record");
+_cf_step = 0;
+_cf_empty = 1;
+assert_eq(_cf_accept(_CF_MUST, 1), TLS_ERR_BAD_RECORD, "an empty handshake record is refused");
+_cf_empty = 0;
+_cf_step = 0 - 1;
+_cf_behind = 4;
+assert_eq(_cf_accept(_CF_MUST, 1), TLS_ERR_PROTOCOL, "a message behind the Finished in its record is refused");
+assert_eq(_cf_alert(), (TLS_ALERT_FATAL << 8) | TLS_AD_UNEXPECTED_MESSAGE, "  the client is told: unexpected_message");
+assert_eq(_cf_ident(), 0, "  and is not known");
+
+# ================================================================
+test_group("a client with none, and a server that asks nobody");
+# ================================================================
+_cf_behind = 0;
+_cf_step = 0 - 1;
+assert_eq(_cf_accept(TLS_VERIFY_PEER, 0), 5, "an empty Certificate and the Finished in one record: accepted");
+assert_eq(_cf_ident(), 0, "  no client is known");
+assert_eq(_cf_accept(_CF_MUST, 0), TLS_ERR_CERT_INVALID, "a server that must have one refuses it");
+assert_eq(_cf_alert(), (TLS_ALERT_FATAL << 8) | TLS_AD_CERTIFICATE_REQUIRED, "  the client is told why");
+_cf_step = 0;
+assert_eq(_cf_accept(TLS_VERIFY_NONE, 0), 5, "a Finished alone: accepted");
+_cf_step = 7;
+assert_eq(_cf_accept(TLS_VERIFY_NONE, 0), 5, "a Finished, 7 bytes to a record: accepted");
+_cf_step = 0 - 1;
+_cf_behind = 4;
+assert_eq(_cf_accept(TLS_VERIFY_NONE, 0), TLS_ERR_PROTOCOL, "a Finished with a message behind it is refused");
+
+tls_native_set_transport(0, 0, 0);
+var rc = assert_summary();

@@ -1655,62 +1655,45 @@ fn _tn_accept_hs(ctx, sock_fd): i64 {
     if (dm != TLS_OK) { return dm; }
     var ak = tls_native_install_app_keys(ctx);
     if (ak != TLS_OK) { return ak; }
-    # v6.2.8: mTLS client-auth receive. When we requested a client cert
-    # (VERIFY != NONE → CertificateRequest in our flight), the client's second
-    # flight is [Certificate, CertificateVerify,] Finished — each its own
-    # record. Read + verify the Certificate — its chain to our trust roots since
-    # 6.6.14 (CYRIUS-2026-0019) — (+ CertificateVerify when the client presented a non-empty
-    # cert) before the Finished; a refused client is told why (_tn_client_auth_alert).
-    # With VERIFY == NONE this block is skipped and the flight is Finished-only.
-    if (load64(ctx + TLS_CTX_OFF_VERIFY) != TLS_VERIFY_NONE) {
-        var ccrl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
-        if (ccrl < 0) { return _tn_read_fail(ctx, ccrl); }
-        var pa_cc = _tn_hs_plain_alert(ctx, inbuf, ccrl);
-        if (pa_cc != TLS_OK) { return pa_cc; }
-        var cmsg = _tn_alloc(ctx, 8192);
-        if (cmsg == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-        var ccct = 0;
-        var cmsg_len = tls_native_server_open_handshake(ctx, inbuf, ccrl, cmsg, 8192, &ccct);
-        if (cmsg_len < 0) { return _tn_ctx_fail(ctx, cmsg_len); }   # 6.6.14: an open error fails the ctx
-        var hx_cc = _tn_hs_expect_ct(ctx, ccct, TLS_CT_HANDSHAKE);
-        if (hx_cc != TLS_OK) { return hx_cc; }
-        var rcc = tls_native_server_recv_client_certificate(ctx, cmsg, cmsg_len);
+    # The client's last flight is [Certificate, CertificateVerify,] Finished, read one whole message at a time,
+    # however the client cut it into records (_tn_srv_next_msg; RFC 8446 §5.1). v6.2.8: the first two come when we
+    # requested a client cert (VERIFY != NONE → CertificateRequest in our flight): read + verify the Certificate — its
+    # chain to our trust roots since 6.6.14 (CYRIUS-2026-0019) — (+ CertificateVerify when the client presented a
+    # non-empty cert) before the Finished; a refused client is told why (_tn_client_auth_alert).
+    # ⛔ 6.8.3 — WHY. Each message was read as a record of its own, and what stood behind it in that record was
+    # dropped: a client that sends the flight in one record was never answered. CHANGELOG [6.8.3]
+    var mtls = 0;
+    if (load64(ctx + TLS_CTX_OFF_VERIFY) != TLS_VERIFY_NONE) { mtls = 1; }
+    var hcap = 512;                                    # a Finished; + a client chain of 8 KiB and its CertificateVerify
+    if (mtls == 1) { hcap = 8192 + 2048 + 512; }
+    var hb = _tn_alloc(ctx, hcap);
+    if (hb == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
+    var hlen = 0;
+    var hpos = 0;
+    if (mtls == 1) {
+        var ccn = _tn_srv_next_msg(ctx, sock_fd, inbuf, cap, hb, hcap, &hlen, &hpos, 1);
+        if (ccn < 0) { return ccn; }
+        var ccp = hb + hpos - ccn;
+        var rcc = tls_native_server_recv_client_certificate(ctx, ccp, ccn);
         if (rcc != TLS_OK) {
             var cempty = 0;
-            if (_tn_cert_msg_list_len(cmsg, cmsg_len, 1) == 0) { cempty = 1; }
+            if (_tn_cert_msg_list_len(ccp, ccn, 1) == 0) { cempty = 1; }
             return _tn_client_auth_alert(ctx, sock_fd, rcc, cempty, 1);
         }
         # CertificateVerify only if the client presented a non-empty cert
         # (recv_client_certificate stores the leaf at CLIENT_CERT, else leaves 0).
         if (load64(ctx + TLS_CTX_OFF_CLIENT_CERT) != 0) {
-            var cvrl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
-            if (cvrl < 0) { return _tn_read_fail(ctx, cvrl); }
-            var pa_cv = _tn_hs_plain_alert(ctx, inbuf, cvrl);
-            if (pa_cv != TLS_OK) { return pa_cv; }
-            var cvmsg = _tn_alloc(ctx, 2048);
-            if (cvmsg == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-            var cvct = 0;
-            var cvmsg_len = tls_native_server_open_handshake(ctx, inbuf, cvrl, cvmsg, 2048, &cvct);
-            if (cvmsg_len < 0) { return _tn_ctx_fail(ctx, cvmsg_len); }
-            var hx_cv = _tn_hs_expect_ct(ctx, cvct, TLS_CT_HANDSHAKE);
-            if (hx_cv != TLS_OK) { return hx_cv; }
-            var rcv = tls_native_server_recv_client_certverify(ctx, cvmsg, cvmsg_len);
+            var cvn = _tn_srv_next_msg(ctx, sock_fd, inbuf, cap, hb, hcap, &hlen, &hpos, 1);
+            if (cvn < 0) { return cvn; }
+            var rcv = tls_native_server_recv_client_certverify(ctx, hb + hpos - cvn, cvn);
             if (rcv != TLS_OK) { return _tn_client_auth_alert(ctx, sock_fd, rcv, 0, 1); }
         }
     }
-    # Read + open the client's (encrypted) Finished.
-    var crl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
-    if (crl < 0) { return _tn_read_fail(ctx, crl); }
-    var pa_fin = _tn_hs_plain_alert(ctx, inbuf, crl);
-    if (pa_fin != TLS_OK) { return pa_fin; }
-    var finmsg = _tn_alloc(ctx, 512);
-    if (finmsg == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    var finct = 0;
-    var fin_len = tls_native_server_open_handshake(ctx, inbuf, crl, finmsg, 512, &finct);
-    if (fin_len < 0) { return _tn_ctx_fail(ctx, fin_len); }
-    var hx_fin = _tn_hs_expect_ct(ctx, finct, TLS_CT_HANDSHAKE);
-    if (hx_fin != TLS_OK) { return hx_fin; }
-    return tls_native_server_recv_client_finished(ctx, finmsg, fin_len);
+    var fin_len = _tn_srv_next_msg(ctx, sock_fd, inbuf, cap, hb, hcap, &hlen, &hpos, 1);
+    if (fin_len < 0) { return fin_len; }
+    # The client's keys change behind its Finished, so it ends its record (RFC 8446 §5.1).
+    if (hpos != hlen) { return _tn_client_auth_alert(ctx, sock_fd, TLS_ERR_PROTOCOL, 0, 1); }
+    return tls_native_server_recv_client_finished(ctx, hb + hpos - fin_len, fin_len);
 }
 
 # The ctx's record buffers, allocated once, on first use, from the ctx's allocator. READ: one

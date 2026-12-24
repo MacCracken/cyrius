@@ -248,7 +248,9 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   (RFC 8446 §4.1.2; the user's D83) are illegal_parameter — until 6.7.16 the server negotiated on
   the first copy and never read the compression byte. An extension in an entry of a client's
   Certificate is unsupported_extension (6.8.1; it was passed over): the server's CertificateRequest
-  asks for none.
+  asks for none. The client's last flight, [Certificate, CertificateVerify,] Finished, may come in any records: one for
+  all of it, or a message split over several (6.8.3; the server read one record for each message and dropped what stood
+  behind it, so such a client got no answer). A byte behind the Finished in its record is unexpected_message.
   **Which version a ClientHello asks for is its supported_versions' alone** (RFC 8446 §4.2.1): one
   listing 0x0304 is TLS 1.3; one without it, or without the extension, is TLS 1.2 — a key_share
   does not make it 1.3 (until 6.6.15 it did, so the server negotiated 1.3 with a client that had
@@ -430,7 +432,7 @@ CertificateRequest is sent — while native is never looser than asked and reque
 - **Memory.** Measured at 6.6.14 (P-256 server, one-certificate client): an mTLS handshake fits
   88,784 B of a server's arena in TLS 1.3 and 108,480 B in TLS 1.2 — both inside the 131,072 B
   below. A client's three TLS 1.2 messages before its CCS are bounded at 16 KiB on the server, and
-  a 1.3 client Certificate at 8 KiB.
+  its three of TLS 1.3 at 10,752 bytes (a Certificate of 8 KiB has room; 512 bytes when none was asked for).
 
 ### I/O
 

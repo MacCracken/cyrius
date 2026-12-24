@@ -2335,7 +2335,7 @@ libssl backend logs nothing.
 | `tls_native_server_sent_hrr` | `tls_native_server_sent_hrr(ctx) → 0/1` | Check if last respond_hello was HelloRetryRequest (vs ServerHello) |
 | `tls_native_server_derive_handshake` | `tls_native_server_derive_handshake(ctx) → TLS_OK/err` | Derive handshake secrets from ECDHE + CH..SH transcript |
 | `tls_native_server_build_flight` | `tls_native_server_build_flight(ctx, out, out_max) → len/err` | Build server flight (EncryptedExtensions + Certificate + Finished) |
-| `tls_native_server_recv_client_certificate` | `tls_native_server_recv_client_certificate(ctx, msg, msg_len) → TLS_OK/err` | Process Certificate message, advance transcript + state |
+| `tls_native_server_recv_client_certificate` | `tls_native_server_recv_client_certificate(ctx, msg, msg_len) → TLS_OK/err` | Process Certificate message, advance transcript + state. `msg` is that one message: a byte behind it is `TLS_ERR_BAD_HANDSHAKE` (6.8.3; the next two as well) |
 | `tls_native_server_recv_client_certverify` | `tls_native_server_recv_client_certverify(ctx, msg, msg_len) → TLS_OK/err` | Verify CertificateVerify signature (ECDSA-P256/Ed25519) |
 | `tls_native_server_recv_client_finished` | `tls_native_server_recv_client_finished(ctx, msg, msg_len) → TLS_OK/err` | Verify client Finished constant-time, transition to CONNECTED |
 | `tls_native_server_derive_master` | `tls_native_server_derive_master(ctx) → TLS_OK/err` | Derive application-traffic + exporter secrets post-Finished |
