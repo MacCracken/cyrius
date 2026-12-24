@@ -11,7 +11,7 @@
 # - Zero-copy file access
 # - Shared memory with drivers/GPU
 
-# cyr_mmap(addr, length, prot, flags, fd, offset) → mapped address or -1
+# cyr_mmap(addr, length, prot, flags, fd, offset) → the mapped address, or a negative errno (cx and agnos: -1)
 # prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4
 # flags: MAP_PRIVATE=2, MAP_SHARED=1, MAP_ANONYMOUS=32, MAP_FIXED=16
 # Prefixed cyr_ to avoid symbol clashes when linking .o files with libc.

@@ -45,7 +45,7 @@ its trailing (or leading) edge abuts a `PROT_NONE` page. Per-target constraints 
 2. Apple arm64: 16 KiB pages — the page size must be queried or fixed per target, not assumed 4096.
 3. Windows: `VirtualProtect` reaches no stdlib path today (`grep -rn VirtualProtect lib/ src/` is empty) — a new
    PE route is needed, or Windows reports "unguarded".
-4. agnos: `cyr_mprotect` is a no-op that returns 0 (`lib/mmap.cyr:44-45`), so an agnos run must REPORT
-   "unguarded" rather than claim coverage it does not have.
+4. agnos: `cyr_mprotect` answers -38 since 6.8.3 (it was 0 and protected nothing), so an agnos run sees the
+   refusal and must REPORT "unguarded" rather than claim coverage it does not have.
 
 Then update the `--poison` banner (`cbt/cyrius.cyr:1188`) to name the guard mode and its per-target coverage.

@@ -116,8 +116,7 @@ fn run_tests() {
     slice_copy_bytes(&s_rdst, &s_rsrc);
     assert_eq(slice_eq_bytes(&s_rsrc, &s_rdst), 1, "copy+eq round-trip");
 
-    # sys_read_slice would need a real fd — skip in tcyr; smoke-
-    # tested via standalone probes alongside other syscall wrappers.
+    # sys_read_slice: crossos/slice_helpers_all.tcyr, over a real file.
 
     return 0;
 }
