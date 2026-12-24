@@ -1,0 +1,50 @@
+# `cyrius package` compiles the entry without `[build] defines`, `strict` or `bounds` — OPEN
+
+**Status:** 🟡 **OPEN** — reproduced 2026-12-23 on x86_64 Linux at the 6.8.2 ship lane; not touched by it.
+**Placement:** unplaced — the user's to place: `cyrius package` belongs to ark and is left alone for now (the user, 2026-10-15) — never 7.x.
+**Discovered:** 2026-12-23, lane ship H2 (`cyrius package --riscv64`), confirmed by its review.
+**Severity:** Medium — `cyrius package` writes another program than `cyrius build` from the same manifest, rc 0, with no word.
+**Affects:** every host and target; the CLI since `[build] defines` / `bounds` are read.
+
+## Summary
+
+`cmd_package` (`cbt/deps/package.cyr`) calls `compile(entry, out)` and never resolves the `[build]` keys: `_cfg_resolve_build` and
+`_cfg_apply_build` run for `cyrius build` alone (`cbt/cyrius.cyr`, the `build` verb). So the file it puts at `[build] output`, and
+in the package, is the program with no defines and no bounds checks, and a unit that `strict = true` refuses is packaged.
+
+## Reproduction
+
+`cyrius.cyml` (each row adds its own key):
+
+```toml
+[package]
+name = "m"
+version = "0.1.0"
+
+[build]
+entry = "m.cyr"
+output = "o"
+defines = ["X"]
+```
+
+| key | `m.cyr` | `cyrius build`, `./o` | `cyrius package`, `./o` |
+|---|---|---|---|
+| `defines = ["X"]` | `#ifdef X` / `syscall(60, 31);` / `#endif` / `syscall(60, 30);` | 31 | **30** |
+| `bounds = true` | `var a: i64[2];` / `fn f(i): i64 { return a[i]; }` / `var r = f(5);` / `syscall(60, 0);` | 134 (the bounds trap) | **0** |
+| `strict = true` | two includes that each define `fn f` | refused, rc 1 | **packaged, rc 0**, a warning |
+
+`dce` is not read either (by reading; a program this small has the same size both ways).
+
+## The decision it needs
+
+The key table of `docs/guides/cyrius-guide.md` (its `[build]` rows) gives these keys to `cyrius build` alone. Applying them changes
+what `package` compiles, and `strict` makes it refuse a project it packages today, so it is the user's.
+
+1. `cyrius package` resolves and applies `[build]` as `cyrius build` does (`_cfg_resolve_build` / `_cfg_apply_build` before the
+   compile), and the table's rows say so.
+2. It stays as it is, and `package` says by name which declared keys it did not apply.
+
+## Acceptance
+
+Each row of the table gives the same program (or the same refusal) from both verbs, or, for 2, the named line. A gate row for each
+key, and a mutant that drops the application.
