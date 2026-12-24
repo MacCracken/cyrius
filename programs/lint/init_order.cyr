@@ -534,8 +534,9 @@ fn _iu_expand(buf, p, n, mt, off): i64 {
     while (i < ml) {
         var src = txt + i;
         var l = 1;
-        var j = i + 1;
-        if (_is_id_cont(load8(src)) == 1) {   # a number is a word too: the `a` of `0xa` names no parameter
+        var j = _lx_skip(txt, i, ml);
+        if (j > i) { l = j - i; }   # a literal of the body stays as it is written
+        elif (_is_id_cont(load8(src)) == 1) {   # a number is a word too: the `a` of `0xa` names no parameter
             j = _scan_id_end(txt, i, ml);
             l = j - i;
             var k = 0 - 1;
@@ -545,6 +546,7 @@ fn _iu_expand(buf, p, n, mt, off): i64 {
                 if (b >= 0) { src = buf + b; l = ae - b; }
             }
         }
+        else { j = i + 1; }
         if (on + l > 65535) { return 0 - 1; }
         memcpy(out + on, src, l);
         on = on + l;

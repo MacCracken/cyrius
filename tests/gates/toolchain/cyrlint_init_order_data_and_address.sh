@@ -50,7 +50,8 @@
 # mutant: macro_any_name programs/lint/init_order.cyr _iu_define "    if (load8(buf + p) < 65 || load8(buf + p) > 90) { return 0; }\n" => "    if (_is_id_start(load8(buf + p)) == 0) { return 0; }\n" -> "axis 4 macro name"
 # mutant: macro_any_arm programs/lint/init_order.cyr _iu_macro "if (_iu_in(load64(r + 8), _iu_arm) == 1) { return load64(r); }" => "return load64(r);" -> "axis 4 macro in two arms"
 # mutant: macro_ambiguous programs/lint/init_order.cyr _iu_macro "n > 1 || " => "" -> "axis 4 macro in either arm"
-# mutant: macro_number programs/lint/init_order.cyr _iu_expand "if (_is_id_cont(load8(src)) == 1) {" => "if (_is_id_start(load8(src)) == 1) {" -> "axis 3: cyrlint and the compiler agree"
+# mutant: macro_literal programs/lint/init_order.cyr _iu_expand "var j = _lx_skip(txt, i, ml);" => "var j = i;" -> "axis 3: cyrlint and the compiler agree"
+# mutant: macro_number programs/lint/init_order.cyr _iu_expand "elif (_is_id_cont(load8(src)) == 1) {" => "elif (_is_id_start(load8(src)) == 1) {" -> "axis 3: cyrlint and the compiler agree"
 # mutant: macro_kept programs/lint/init_order.cyr _iu_expand "if (_iu_xb == 0) {\n" => "if (1 == 1) {\n" -> "axis 6 macro calls"
 # mutant: macro_or_fn programs/lint/init_order.cyr _iu_macro "n > 1 || (_iu_nf(nm, 56) & 4) != 0" => "n > 1" -> "axis 4 macro or fn"
 # mutant: amp_value programs/lint/init_order.cyr _iu_addr "return _iu_amp(r - 1);" => "return 0;" -> "axis 2: the warned names"
@@ -595,10 +596,12 @@ var r43 = SOME(3);
 var r44 = 8 / UE;
 var r45 = 8 / M.LATE0;
 var d64 = HX(f(1));
+var r46 = 8 / CQ(5);
 EOF
 cat > "$T/pre" <<'EOF'
 #define SQ(x) ((x) * (x))
 #define HX(xa) (0xa)
+#define CQ(a) ('a' - 97)
 struct P3 { x; y; z; }
 struct P1 { v; }
 struct E0 { }

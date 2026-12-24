@@ -8830,10 +8830,11 @@ macro call there expands like anywhere else in code, one whose arguments wrap on
 
 **What an expansion writes (6.8.2).** A parameter's name in the body is replaced where it is a whole word: with
 `#define M(a) (xa + a + 0xa)` only the middle one is. Through 6.8.1 the end of a longer name, of a keyword and of a number
-was replaced as well (`M(1)` read `x1` and `0x1`). A string or char literal in an argument keeps its bytes, a newline or a
-CR in it included; through 6.8.1 each was a blank. A literal left open in a call is the lexer's error, at the literal:
-`var s = M("abc);` is `unterminated string literal` at column 11. The result is not read for macros again: a macro named
-in an argument or in another macro's body is an `undefined function`.
+was replaced as well (`M(1)` read `x1` and `0x1`). A string or char literal in the body stays as it is written: with
+`#define M(a) (a + 'a')`, `M(1)` is 98 (50 through 6.8.1: the `a` in the quotes became the 1). One in an argument keeps
+its bytes, a newline or a CR in it included; through 6.8.1 each was a blank. A literal left open in a call is the lexer's
+error, at the literal: `var s = M("abc);` is `unterminated string literal` at column 11. The result is not read for macros
+again: a macro named in an argument or in another macro's body is an `undefined function`.
 
 ⚠ **A `#` is not always a comment.** `#naked`, `#inline`, `#pure`, `#io`, `#alloc`,
 `#must_use`, `#regalloc`, `#deprecated`, `#assert` and `#pe_import` are attribute TOKENS, and

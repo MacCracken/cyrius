@@ -359,18 +359,22 @@ fn PP_EXPAND(S, mi, ip, bl, out, op): i64 {
     }
     PP_MACRO_ARGCHECK(def, pcnt, acnt, &args, closed);   # 6.6.20: count must match
     # Substitute: the body a word at a time, a parameter's name replaced by its argument. A number is one word: the
-    # `a` of `0xa` names no parameter, nor does the one of `xa` (each was replaced through 6.8.1). A comment ends the
-    # body: written out, it took the rest of the call's line. CHANGELOG [6.8.2]
+    # `a` of `0xa` names no parameter, nor does the one of `xa` (each was replaced through 6.8.1). A string or
+    # char literal of the body stays as it is written: with `(a + 'a')`, `M(1)` is 98. A comment ends the body: written
+    # out, it took the rest of the call's line. CHANGELOG [6.8.2]
     var bn = load64(S + 0x192100 + mi * 8) - dp;
     var bst = 0;
     var bi = 0;
     while (bi < bn) {
+        var bwas = bst;
         if (load8(body + bi) == 35) { bst = PP_LEXST_AT(body, bi, bn, bst); } else { bst = PP_LEXST(bst, load8(body + bi)); }
         if (bst == 3) { break; }
         var wl = 0;
         while (CCLASS(load8(body + bi + wl)) >= 2) { wl = wl + 1; }
         var arg = 0 - 1;
-        if (CCLASS(load8(body + bi)) >= 3) { arg = _pp_param(&pnames, pcnt, body + bi, wl); }
+        if (CCLASS(load8(body + bi)) >= 3) {
+            if (bwas + bst == 0) { arg = _pp_param(&pnames, pcnt, body + bi, wl); }
+        }
         if (wl == 0) { wl = 1; }
         if (arg >= 0) {
             # An argument holds no newline, so it adds no line however often the body uses it; the lines the call takes

@@ -28,6 +28,7 @@
 #   F  the six filed lines                      L  the value of a literal in an argument
 #   O  a literal left open: the lexer's own error, at the literal
 #   X  what stays: 511 bytes of arguments, a comma in `{ }` and `| |`, a macro's name in an argument
+#   Q  a parameter's name in a literal of the body stays as it is written (agent default a6)
 # On real hardware: tests/tcyr/crossos/macro_expansion_with_include.tcyr.
 #
 # mutant: left_boundary src/frontend/lex/pp/macro.cyr PP_MACRO_START "if (CCLASS(load8(S + _SRCB + ip - 1)) >= 2) { return 0; }" => "" -> "axis 1 "
@@ -54,6 +55,7 @@
 # mutant: open_unasked src/frontend/lex/pp/macro.cyr PP_MACRO_CALLABLE "if (_pp_args_open(S, lp, bl) == 1) { return 0; }" => "" -> "O1 "
 # mutant: open_char_unasked src/frontend/lex/pp/macro.cyr _pp_args_open "if (was >= 4) { if (st < 4) { if (c != 39) { return 1; } } }" => "" -> "O3 "
 # mutant: code_nul_unasked src/frontend/lex/pp/macro.cyr _pp_args_open "if (c == 0) { if (was == 0 || was == 2 || was == 5) { return 1; } }" => "" -> "O5 "
+# mutant: body_literal src/frontend/lex/pp/macro.cyr PP_EXPAND "if (bwas + bst == 0) { arg" => "if (1 == 1) { arg" -> "Q1 "
 set -eu
 G=macro_invocation_boundary
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -474,9 +476,17 @@ UD="warning: undefined function 'M'"
 row X6 "a macro's name in an argument is not expanded" no "$UD" "#define M(a) (a + 1)\nvar s = M(M(1));\n$S"
 row X7 "... nor in a body" no "$UD" "#define M(a) (a * 2)\n#define A(a, b) M(a + b)\nvar s = A(1, 2);\n$S"
 
+echo "Q. a parameter's name in a literal of the body"
+row Q1 "a char literal" 98 - "#define M(a) (a + @a@)\nvar s = M(1);\n$S"
+row Q2 "a string" 97 - "#define M(a) \"x a y\"\nvar s = M(5);\nsyscall(60, load8(s + 2));\n"
+row Q3 "... the whole of it" 97 - "#define M(a) \"a\"\nvar s = M(zz);\n$S0"
+row Q4 "... after an escaped quote" 97 - "#define M(a) \"\\\\\"a\"\nvar s = M(5);\n$S1"
+row Q5 "code after a literal" 98 - "#define M(a) load8(\"a\") + a\nvar s = M(1);\n$S"
+row Q6 "a \" in a char literal opens no string" 35 - "#define M(a) (@\"@ + a)\nvar s = M(1);\n$S"
+
 if [ "$fail" -gt 0 ] || [ "$GATE_FAILS" -gt 0 ]; then
     echo "FAIL: $G: $fail of $((pass + fail)) axes and $GATE_FAILS row(s) failed ($GATE_ROWS passed)"
     exit 1
 fi
-if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 525 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
+if [ "$pass" != 12 ] || [ "$GATE_ROWS" -lt 567 ]; then echo "FAIL: $G: only $pass axes and $GATE_ROWS rows ran"; exit 1; fi
 echo "PASS: $G: $pass axes against their twins, $GATE_ROWS rows on every target$DRV_NOTYET_SAID"
