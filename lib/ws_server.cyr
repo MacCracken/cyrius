@@ -31,7 +31,7 @@ include "lib/sandhi.cyr"
 # ================================================================
 # WebSocket constants (the opcodes and states: lib/ws.cyr's WsOpcode / WsState)
 # ================================================================
-var WS_MAX_PAYLOAD = 1048576;   # 1 MB cap on incoming frame payloads
+var WS_MAX_PAYLOAD = 1048576;   # 1 MB cap on an incoming frame, and on a message joined from its parts
 
 # ================================================================
 # WebSocket handle
@@ -358,52 +358,70 @@ fn ws_server_send_frame(ws, opcode, data, len): i64 {
 # The stack buffer ws_server_recv reads a control frame into (RFC 6455 §5.5: 125 bytes at most).
 const _WSS_CBUF = 128;
 
-# Block until a TEXT or BINARY data frame arrives. Handles ping/pong/close
-# transparently. Returns the payload as an alloc'd cstr (NUL-terminated for
-# text safety) on success, or 0 if the peer closed the connection, a frame passed WS_MAX_PAYLOAD or is
-# one RFC 6455 forbids (ws_server_recv_frame lists them; nothing is answered, 6.7.19's a11 and
-# 6.8.3's a2), or the message could not be allocated.
+# Block until a whole TEXT or BINARY message has arrived, however many frames it came in. Handles
+# ping/pong/close transparently, between messages and between the parts of one. Returns the payload as
+# an alloc'd cstr (NUL-terminated for text safety) on success, or 0 when the connection is at its end:
+# the peer closed it, a read failed or timed out (a receive timeout inside a message loses the parts
+# read so far), the message passed WS_MAX_PAYLOAD, an allocation was refused, or the peer broke
+# RFC 6455: a frame ws_server_recv_frame refuses, a CONTINUATION with no message begun, a new TEXT or
+# BINARY inside one (§5.4). A broken rule is not answered (6.7.19's a11, 6.8.3's a2): the caller closes.
+# For the length of a BINARY message, or the pieces as they come, read frames: ws_server_recv_frame and
+# ws_server_frame_fin.
+#
+# ⛔ Until 6.8.3 each frame was returned as a message: "hel" + "lo" gave "hel", then "lo". The parts are
+# gathered in a block that is given back, so the heap keeps the message and nothing of its parts
+# (lib/ws.cyr's _ws_parts_room). CHANGELOG [6.8.3]
 #
 # ⛔ CYRIUS-2026-0043 (6.7.18): every call on every thread read into ONE process-global 1 MiB
 # buffer (`_wss_recv_buf`), so two connections served on two threads (sandhi_server_run_pooled)
 # read into each other: a client that held back the last byte of a PING got the other
 # connection's message echoed back in its PONG — through its own mask key, in plaintext. Each frame
-# now has a buffer of its own: a data frame is read straight into the allocation this call returns
-# (its exact length + 1), a control frame into this call's stack (RFC 6455 §5.5 caps its payload at
-# 125 bytes). Nothing is shared, and no 1 MiB is held for the process's life. CHANGELOG [6.7.18]
+# now has a buffer of its own: a message in one frame is read straight into the allocation this call
+# returns (its exact length + 1), a control frame into this call's stack (RFC 6455 §5.5 caps its
+# payload at 125 bytes). Nothing is shared, and no 1 MiB is held for the process's life.
+# CHANGELOG [6.7.18]
 fn ws_server_recv(ws): i64 {
     var fd = ws_server_fd(ws);
     var h: i64[3];
     var cbuf[_WSS_CBUF];
+    var m: i64[3];
+    memset(&m, 0, 24);
+    var begun = 0;                      # 1 between a message's first part and its last
     loop {
-        if (_wss_recv_header(ws, WS_MAX_PAYLOAD, &h) != 0) { return 0; }
+        if (_wss_recv_header(ws, WS_MAX_PAYLOAD, &h) != 0) { break; }
         var op = load64(&h);
         var n = load64(&h + 8);
-
-        if (op >= 8) {
+        if (op >= WS_OP_CLOSE) {
             # A control frame: CLOSE, PING or PONG. _wss_recv_header refuses one over 125 bytes
-            # (6.7.19); this arm is cbuf's own bound, so a regression there can never write a
+            # (6.7.19); this test is cbuf's own bound, so a regression there can never write a
             # peer's payload past this call's stack buffer.
-            if (n > 125) { return 0; }
-            if (_wss_recv_payload(fd, &h, &cbuf, n) != 0) { return 0; }
+            if (n > 125) { break; }
+            if (_wss_recv_payload(fd, &h, &cbuf, n) != 0) { break; }
             if (op == WS_OP_CLOSE) {
                 store64(ws + 8, WS_CLOSING);
                 ws_server_send_close(ws, 1000, "");
-                return 0;
+                break;
             }
-            if (op == WS_OP_PING) {
-                ws_server_send_pong(ws, &cbuf, n);
-                # loop and wait for the next data frame
-            }
-            # PONG: ignore
-        } else {
-            var out = alloc(n + 1);
-            if (out == 0) { return 0; }
-            if (_wss_recv_payload(fd, &h, out, n) != 0) { return 0; }
-            store8(out + n, 0);
-            return out;
+            if (op == WS_OP_PING) { ws_server_send_pong(ws, &cbuf, n); }
+            continue;                   # a PONG is passed over
         }
+        if (op == WS_OP_CONTINUATION && begun == 0) { break; }
+        if (op != WS_OP_CONTINUATION && begun == 1) { break; }
+        if (begun == 0 && ws_server_frame_fin(ws) == 1) {
+            var whole = alloc(n + 1);
+            if (whole == 0) { break; }
+            if (_wss_recv_payload(fd, &h, whole, n) != 0) { break; }
+            store8(whole + n, 0);
+            return whole;
+        }
+        begun = 1;
+        if (load64(&m + 16) + n > WS_MAX_PAYLOAD) { break; }
+        var part = _ws_parts_room(&m, n);
+        if (part == 0) { break; }
+        if (_wss_recv_payload(fd, &h, part, n) != 0) { break; }
+        if (ws_server_frame_fin(ws) == 1) { return _ws_parts_join(&m); }
     }
+    _ws_parts_drop(&m);
     return 0;
 }
 

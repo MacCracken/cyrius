@@ -397,6 +397,16 @@ fn _frame_ws(n): i64 {
     return ws;
 }
 
+# The same handle reading "ab" + "c", one message in two frames.
+fn _parts_ws(): i64 {
+    var wfd = sys_open("wsparts.bin", 577, 420);
+    sys_write(wfd, "\x01\x02ab\x80\x01c", 7);
+    sys_close(wfd);
+    var ws = ws_new(sys_open("wsparts.bin", 0, 0));
+    store64(ws + 8, WS_OPEN);
+    return ws;
+}
+
 # 1 iff ws_recv_frame refused the frame the documented way: 0, len_out 0, connection CLOSED.
 fn _recv_refused(ws): i64 {
     var op[8];
@@ -483,6 +493,15 @@ fn main(): i64 {
     _fi_arm(2); _served("ws_recv_frame (empty frame)", 2, _recv_served(w0b, 0));
     var w3b = _frame_ws(3);
     _fi_arm(2); _served("ws_recv_frame (3 bytes)", 2, _recv_served(w3b, 3));
+
+    # 6.8.3: a message in parts takes ONE alloc, for the whole (its parts are gathered in a freelist block)
+    var wp = _parts_ws();
+    _fi_arm(1); _refused("ws_recv message in parts", 1, ws_recv(wp), 0);
+    if (ws_state(wp) != WS_CLOSED) { return _bad("ws_recv message in parts", 1, "left the connection OPEN"); }
+    var wpb = _parts_ws();
+    _fi_arm(2);
+    var abc = ws_recv(wpb);
+    _served("ws_recv message in parts", 2, abc != 0 && streq(abc, "abc") == 1);
     return _rows_done();
 }
 var ec = main();
@@ -530,6 +549,14 @@ fn _frame_wss(n): i64 {
     return ws_server_new(sys_open("wssframe.bin", 0, 0));
 }
 
+# A server handle reading "ab" + "c", one message in two frames, each masked with a zero key.
+fn _parts_wss(): i64 {
+    var wfd = sys_open("wssparts.bin", 577, 420);
+    sys_write(wfd, "\x01\x82\x00\x00\x00\x00ab\x80\x81\x00\x00\x00\x00c", 15);
+    sys_close(wfd);
+    return ws_server_new(sys_open("wssparts.bin", 0, 0));
+}
+
 fn main(): i64 {
     alloc_init();
     var ofd = sys_open("wssout.bin", 577, 420);
@@ -560,6 +587,13 @@ fn main(): i64 {
     _fi_arm(1); _refused("ws_server_recv message (3 bytes)", 1, ws_server_recv(r3), 0);
     var r3b = _frame_wss(3);
     _fi_arm(2); _served("ws_server_recv", 2, ws_server_recv(r3b) != 0);
+    # 6.8.3: a message in parts takes ONE alloc, for the whole
+    var rp = _parts_wss();
+    _fi_arm(1); _refused("ws_server_recv message in parts", 1, ws_server_recv(rp), 0);
+    var rpb = _parts_wss();
+    _fi_arm(2);
+    var abc = ws_server_recv(rpb);
+    _served("ws_server_recv message in parts", 2, abc != 0 && streq(abc, "abc") == 1);
     return _rows_done();
 }
 var ec = main();

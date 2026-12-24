@@ -1,22 +1,23 @@
 # Fuzz: the WebSocket server's frame reads — lib/ws_server.cyr ws_server_recv_frame and
-# ws_server_recv (_wss_recv_header: header, 16 / 64-bit length, mask; _wss_recv_payload), which
-# take whatever any client of the server sends (6.7.18;
+# ws_server_recv (_wss_recv_header: header, 16 / 64-bit length, mask; _wss_recv_payload; the parts of a
+# message joined, 6.8.3), which take whatever any client of the server sends (6.7.18;
 # issues/archived/2026-10-22-network-parsers-unfuzzed-and-bounds-mode-blind-to-raw-loads.md).
 #
-# A VALID client stream is the seed, every frame masked: a TEXT, a 300-byte BINARY (16-bit length), an
-# empty PING, a TEXT in two parts with a PING between them, a BINARY in the 64-bit length form, a CLOSE.
-# Each iteration mutates a
-# fresh copy from its own seed — a truncation, a length byte set to 0 / 125 / 126 / 127, an extended
-# length set to 0 / 0xFFFF / past the stream / 2^31 / any top bit, the mask bit flipped, byte flips,
-# a repeated frame — and reads it through a pipe, by ws_server_recv_frame into a caller buffer with
-# a random `max` (0, 125, 300, 4096), or by ws_server_recv. A short frame, a refused length and a frame
-# RFC 6455 forbids (6.8.3: a flipped mask bit among them) are graceful (-1 / 0). Each frame
-# ws_server_recv_frame gives, its FIN bit and where it stops are compared with what _fz_frame_at makes
-# of the same bytes: a frame the RFC forbids and the reader takes, or the other way round, breaks the
-# contract. A fault fails: the iterations run in a forked child that reports each iteration's seed
-# to the parent first, so the parent names the seed of the iteration that killed it (a SIGSEGV,
-# `slice bounds violation` exit 134, a poison trap exit 86); set _fz_replay to replay it. The child
-# prints one digest of every frame read, so `--poison=ab` sees an over-read.
+# A VALID client stream is the seed, every frame masked: a TEXT in two parts with a PING between them, a
+# TEXT, a 300-byte BINARY (16-bit length), an empty PING, a BINARY in the 64-bit length form, a CLOSE.
+# Each iteration mutates a fresh copy from its own seed — a truncation, a length byte set to 0 / 125 /
+# 126 / 127, an extended length set to 0 / 0xFFFF / past the stream / 2^31 / any top bit, the mask bit
+# flipped, a bit of a frame's first byte (FIN, a reserved bit, the opcode), byte flips, the first two
+# frames repeated — and reads it through a pipe, by ws_server_recv_frame into a caller buffer with a
+# random `max` (0, 125, 300, 4096), or by ws_server_recv. A short frame, a refused length and what
+# RFC 6455 forbids (6.8.3: a flipped mask bit among them) are graceful (-1 / 0).
+# Each frame, its FIN bit and where the reader stops are compared with what _fz_frame_at makes of the
+# same bytes, each message with _fz_message_at's: a frame the RFC forbids and the reader takes, or the
+# other way round, breaks the contract.
+# A fault fails: the iterations run in a forked child that reports each iteration's seed to the parent
+# first, so the parent names the seed of the iteration that killed it (a SIGSEGV, `slice bounds
+# violation` exit 134, a poison trap exit 86); set _fz_replay to replay it. The child prints one digest
+# of every frame read, so `--poison=ab` sees an over-read.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -80,12 +81,12 @@ var _fz_starts: i64[8];
 # The seed stream at b. Returns its length and records each frame's first byte in _fz_starts.
 fn _fz_stream(b): i64 {
     var w = 0;
-    store64(&_fz_starts, w); w = _fz_frame(b, w, 0x81, 0, 5, 104);
-    store64(&_fz_starts + 8, w); w = _fz_frame(b, w, 0x82, 126, 300, 0 - 1);
-    store64(&_fz_starts + 16, w); w = _fz_frame(b, w, 0x89, 0, 0, 0);
-    store64(&_fz_starts + 24, w); w = _fz_frame(b, w, 0x01, 0, 4, 98);
-    store64(&_fz_starts + 32, w); w = _fz_frame(b, w, 0x89, 0, 3, 99);
-    store64(&_fz_starts + 40, w); w = _fz_frame(b, w, 0x80, 0, 6, 100);
+    store64(&_fz_starts, w); w = _fz_frame(b, w, 0x01, 0, 4, 98);
+    store64(&_fz_starts + 8, w); w = _fz_frame(b, w, 0x89, 0, 3, 99);
+    store64(&_fz_starts + 16, w); w = _fz_frame(b, w, 0x80, 0, 6, 100);
+    store64(&_fz_starts + 24, w); w = _fz_frame(b, w, 0x81, 0, 5, 104);
+    store64(&_fz_starts + 32, w); w = _fz_frame(b, w, 0x82, 126, 300, 0 - 1);
+    store64(&_fz_starts + 40, w); w = _fz_frame(b, w, 0x89, 0, 0, 0);
     store64(&_fz_starts + 48, w); w = _fz_frame(b, w, 0x82, 127, 5, 97);
     store64(&_fz_starts + 56, w); w = _fz_frame(b, w, 0x88, 0, 2, 3);
     return w;
@@ -119,8 +120,9 @@ fn _fz_mutate(b, n): i64 {
             while (f > 0) { var q = _fz_rnd() % (m + 1); if (q < m) { store8(b + q, _fz_rnd() % 256); } f = f - 1; }
         } elif (k == 5) {                                                # a frame's first byte: FIN, RSV, opcode
             if (fs < m) { store8(b + fs, load8(b + fs) ^ (1 << (_fz_rnd() % 8))); }
-        } else {                                                         # repeat the TEXT frame
-            if (m + 11 < 1024) { _fz_move(b + 11, b, m); m = m + 11; }
+        } else {                                                         # the first two frames again
+            var two = load64(&_fz_starts + 16);
+            if (m + two < 1024) { _fz_move(b + two, b, m); m = m + two; }
         }
         kinds = kinds - 1;
     }
@@ -203,6 +205,62 @@ fn _fz_frames_read(ws, b, end, max): i64 {
     return v;
 }
 
+# The message from `p` of the stream on, by the same rules (RFC 6455 §5.4) and the same cap: 1 with its
+# bytes at _mm_buf, their count and where the next frame starts below, 0 when the reader must stop.
+var _mm_buf = 0;
+var _mm_len = 0;
+var _mm_next = 0;
+fn _fz_message_at(b, p, end, max): i64 {
+    if (_mm_buf == 0) { _mm_buf = alloc(1024); }
+    _mm_len = 0;
+    var begun = 0;
+    while (_fz_frame_at(b, p, end, 1, max) == 1) {
+        p = _fm_at + _fm_len;
+        if (_fm_op == 8) { return 0; }
+        if (_fm_op > 8) {
+            continue;
+        }
+        if ((_fm_op == 0) != (begun == 1)) { return 0; }             # a part with no start, a start inside
+        if (_mm_len + _fm_len > max) { return 0; }
+        begun = 1;
+        var i = 0;
+        while (i < _fm_len) {
+            store8(_mm_buf + _mm_len + i, load8(b + _fm_at + i) ^ load8(b + _fm_key + i % 4));
+            i = i + 1;
+        }
+        _mm_len = _mm_len + _fm_len;
+        if (_fm_fin == 1) { _mm_next = p; return 1; }
+    }
+    return 0;
+}
+
+# The same for the messages ws_server_recv gives, at a cap of 8, 300 or 65536 bytes.
+fn _fz_messages_read(ws, b, end): i64 {
+    var caps = "\x08\x00\x2C\x01\x00\x00";
+    var max = load16(caps + (_fz_rnd() % 3) * 2);
+    if (max == 0) { max = 65536; }
+    var was = WS_MAX_PAYLOAD;
+    WS_MAX_PAYLOAD = max;
+    var v = 0;
+    var p = 0;
+    var nf = 0;
+    while (nf < 24) {
+        var want = _fz_message_at(b, p, end, max);
+        var m = ws_server_recv(ws);
+        if ((m != 0) != (want == 1)) { _fz_bad = 21; return 0; }
+        if (m == 0) { nf = 24; }
+        else {
+            if (memeq(m, _mm_buf, _mm_len) != 1 || load8(m + _mm_len) != 0) { _fz_bad = 22; return 0; }
+            v = v * 31 + _mm_len;
+            if (_mm_len > 0) { v = v + load8(m) * 7 + load8(m + _mm_len - 1); }
+            p = _mm_next;
+            nf = nf + 1;
+        }
+    }
+    WS_MAX_PAYLOAD = was;
+    return v;
+}
+
 # One iteration from `seed`: returns a value folded into the digest; a result that breaks the
 # parser's contract sets _fz_bad.
 fn _fz_one(seed): i64 {
@@ -216,7 +274,6 @@ fn _fz_one(seed): i64 {
     var ws = ws_server_new(load32(&pfd));
     if (ws == 0) { _fz_bad = 12; return 0; }
     var v = 0;
-    var nf = 0;
     if (_fz_rnd() % 2 == 0) {
         var maxes = "\x00\x7D";
         var max = load8(maxes + _fz_rnd() % 2);
@@ -224,16 +281,7 @@ fn _fz_one(seed): i64 {
         if (pick == 2) { max = 300; } elif (pick == 3) { max = 4096; }
         v = _fz_frames_read(ws, work, n, max);
     } else {
-        while (nf < 16) {
-            var m = ws_server_recv(ws);
-            if (m == 0) { nf = 16; }
-            else {
-                var ml = strlen(m);
-                v = v * 31 + ml;
-                if (ml > 0) { v = v + load8(m) * 7 + load8(m + ml - 1); }
-                nf = nf + 1;
-            }
-        }
+        v = _fz_messages_read(ws, work, n);
     }
     sys_close(load32(&pfd));
     return v + ws_server_state(ws);

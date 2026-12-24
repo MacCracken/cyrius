@@ -508,7 +508,7 @@ fn _cf_recv_groups(): i64 {
     sock_close(cfd);
     sock_close(ws_server_fd(sws));
 
-    test_group("ws_server_recv: a 125-byte PING is answered, and a TEXT with FIN clear is returned");
+    test_group("ws_server_recv: a 125-byte PING is answered, and a TEXT with FIN clear is read on from");
     assert_eq(_cf_pair(lfd, &pr), 1, "a loopback connection");
     cfd = load64(&pr);
     sws = ws_server_new(load64(&pr + 8));
@@ -517,12 +517,12 @@ fn _cf_recv_groups(): i64 {
     assert_neq(m, 0, "ws_server_recv returns the TEXT after the PING");
     if (m != 0) { assert_eq(streq(m, "k"), 1, "... \"k\""); }
     assert_eq(_cf_srv_frame(cfd, WS_OP_PONG, 0 - 1, p125, 125), 1, "... the peer reads the pong: 8A 7D, 125 bytes");
-    assert_eq(_cf_put(cfd, 0x01, 7, 5, "hello", 1), 1, "the peer sends a masked TEXT, FIN clear, then \"k\"");
+    # (Through 6.8.2 the TEXT was returned at once, as a message of its own: ws_fragments_joined.tcyr.)
+    var two = "\x01\x85\x00\x00\x00\x00hello\x80\x81\x00\x00\x00\x00k";
+    assert_eq(sock_send_all(cfd, two, 18), 18, "the peer sends a masked TEXT, FIN clear, then its last part \"k\"");
     m = ws_server_recv(sws);
-    assert_neq(m, 0, "ws_server_recv returns it");
-    if (m != 0) { assert_eq(streq(m, "hello"), 1, "... \"hello\""); }
-    m = ws_server_recv(sws);
-    assert_neq(m, 0, "... then the TEXT \"k\"");
+    assert_neq(m, 0, "ws_server_recv returns the message");
+    if (m != 0) { assert_eq(streq(m, "hellok"), 1, "... \"hellok\""); }
     assert_eq(ws_server_state(sws), WS_OPEN, "the connection is still OPEN");
     sock_close(cfd);
     sock_close(ws_server_fd(sws));

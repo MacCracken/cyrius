@@ -160,6 +160,7 @@ need lib/async_macos.cyr 4 '^const _AKM_[A-Z]+ = _PROC_KILL_STATE( \+ [0-9]+)?;'
 need lib/async_macos.cyr 1 'alloc_via\(load64\(rt \+ 32\), _AKM_SIZE\)' "the kqueue kill ctx is allocated at the size it names"
 # 6.7.18
 need lib/ws_server.cyr 1 'var cbuf\[_WSS_CBUF\];' "ws_server_recv's control-frame buffer (CYRIUS-2026-0043)"
+need lib/ws.cyr 1 'var cbuf\[_WS_CBUF\];' "ws_recv's control-frame buffer (6.8.3)"
 need lib/ws.cyr 1 'var resp\[_WS_HS_MAX\];' "ws_connect's header-block buffer (audit finding 19)"
 need lib/ws.cyr 1 '_net_os_recv\(sock, &resp \+ got, _WS_HS_MAX - got\)' "the handshake read fills no more than it sized"
 # 6.7.19: ws_server_handshake builds the key + GUID and the 101 on its stack (bote's filing: both
@@ -193,7 +194,7 @@ echo "axis 2 — each private bound is a const:"
 for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process.cyr:_PROC_KILL_STATE" \
            "lib/thread_win.cyr:_chan_wp_cap" "lib/process_win.cyr:_WIN_JOB_SLOTS" "lib/async_macos.cyr:_KEV_BATCH" \
            "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_FRAMES" "lib/freelist.cyr:_FL_NCLASSES" "lib/freelist.cyr:_FL_BIG_PAGES" \
-           "lib/dynlib.cyr:_DYNLIB_PATH" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
+           "lib/dynlib.cyr:_DYNLIB_PATH" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
            "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws.cyr:_WS_ACCEPT_SRC" \
            "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_ST_SIZE" \
