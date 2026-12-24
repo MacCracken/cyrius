@@ -373,11 +373,14 @@ mrc=0
 #       `_bench_calibrate_clock` returns 0 (nothing netted): axis 1 (the floor vs an independent
 #       measurement, 0 against ~1,400 ns here) and axis 2 (the 256x row, 1,442 ns against 5)
 #   MB  `bench_run` books each window as ONE op — a slow op reported per window: axis 4
-#       (~1,050,000 ns against ~52,000)
+#       (~1,050,000 ns against ~52,000), a window 16 ops at least. The clock sizes a window, and on a tsc clock
+#       it was 3 ops: 3.06-3.26x the true time against the row's 3x band, so one low window in five rounds read as
+#       agreement and the gate was RED on a correct tree (6.8.2). 16 ops are 16x on any clock.
 # Measured at the commit: MA exits 71 in 3.4 s, MB 27 in 0.6 s, the rows RED on every run.
 # The axis's own mutants (the tcyr edited, the gate run): `_btf_retry` answering 1 after its
 # last round -> RED "mutant A left '…agrees with an independent measurement' GREEN";
-# `_BTF_ROUNDS = 1` -> RED "mutant A never reached round 5 of 5". CHANGELOG [6.7.16]
+# `_BTF_ROUNDS = 1` -> RED "mutant A never reached round 5 of 5"; mutant B's window left to the
+# clock -> RED "reads within 4x of the true value" (on a tsc clock). CHANGELOG [6.7.16] [6.8.2]
 BTF=tests/tcyr/crossos/bench_timer_floor.tcyr
 [ -f "$BTF" ] || fail "$BTF is gone — axis D2b has nothing to prove"
 for m in A B; do
@@ -397,9 +400,14 @@ grep -q '^    return 0;$' "$TMP/btfA/lib/bench.cyr" && grep -q '^    return 1;$'
     || fail "axis D2b's mutant A lacks a forced return — the awk no longer matches _bench_chunk_for / _bench_calibrate_clock in lib/bench.cyr"
 _d2b_site='            _bench_record(b, raw + hraw, chunk + hk, 1 + hp, 1);'
 grep -qxF "$_d2b_site" lib/bench.cyr || fail "axis D2b's mutant B anchor (bench_run's sized-chunk _bench_record) is gone from lib/bench.cyr — re-derive it"
-awk -v site="$_d2b_site" '$0 == site { print "            _bench_record(b, raw + hraw, 1, 1 + hp, 1);"; next } { print }' \
-    lib/bench.cyr > "$TMP/btfB/lib/bench.cyr"
-cmp -s lib/bench.cyr "$TMP/btfB/lib/bench.cyr" && fail "axis D2b's mutant B is a no-op"
+_d2b_size='        var nxt = _bench_chunk_for(ps, _bench_err_ns(), 1 + hp);'
+grep -qxF "$_d2b_size" lib/bench.cyr || fail "axis D2b's mutant B anchor (bench_run's window size) is gone from lib/bench.cyr — re-derive it"
+awk -v site="$_d2b_site" -v size="$_d2b_size" '
+$0 == site { print "            _bench_record(b, raw + hraw, 1, 1 + hp, 1);"; next }
+{ print }
+$0 == size { print "        if (nxt > 0 && nxt < 16) { nxt = 16; }" }
+' lib/bench.cyr > "$TMP/btfB/lib/bench.cyr"
+[ "$(diff lib/bench.cyr "$TMP/btfB/lib/bench.cyr" | grep -c '^>' || true)" = 2 ] || fail "axis D2b's mutant B is not its two lines"
 for m in A B; do
     ( cd "$TMP/btf$m" && "$CC" < t.tcyr > t.bin 2> t.err ) || fail "axis D2b: $BTF does not build against mutant $m's stdlib"
     chmod +x "$TMP/btf$m/t.bin"
@@ -410,6 +418,11 @@ done
 _d2b_row() {
     grep -qF "retry: $2 disagreed on round 5 of 5" "$TMP/btf$1/t.out" \
         || fail "axis D2b: mutant $1 never reached round 5 of 5 of '$2' — the retry stopped early, or the row stopped retrying"
+    # every round's two numbers stand clear of the row's 3x band, or the mutant is a coin toss on this clock
+    awk -v row="retry: $2 disagreed on round " 'index($0, row) { n++; sub(/.*\(/, ""); a = $1 + 0; b = $4 + 0
+            if (a > b) { t = a; a = b; b = t }
+            if (b < a * 4) low = 1 } END { exit (n == 5 && !low) ? 0 : 1 }' "$TMP/btf$1/t.out" \
+        || fail "axis D2b: mutant $1 reads within 4x of the true value on '$2' (the row's band is 3x): it is no deterministic defect on this clock: $(grep -F "retry: $2" "$TMP/btf$1/t.out" | head -1)"
     grep -qF "FAIL: $3" "$TMP/btf$1/t.out" \
         || fail "axis D2b: mutant $1 left '$3' GREEN — a retry hid a deterministic defect"
 }
