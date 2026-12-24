@@ -26,7 +26,8 @@
 #   refuses   every `#assert 0` of lib/ that says "<fn> has no arm for this architecture" is in the fn it names, and the
 #             made-up architecture's build of its file prints it, exits non-zero and writes no program; the fns that
 #             cannot be right without an arm are among them (a plain load is code, and no census can call it wrong).
-#             And with cyrius's own arms given and sakshi's not, every fold builds, or stops at sakshi's refusals alone
+#             And with cyrius's own arms given and sakshi's not, every fold builds, or stops at sakshi's four refusals,
+#             each once, with no other error but the undefined numbers of the table that sakshi refused
 #   right     with those arms given to the made-up architecture (and nothing else changed) the library is right on it:
 #             nine tests of the locks, the indirect calls, the loaders and TLS run there. Eight failed on 6.8.0's. A
 #             tenth counts the fences of the folds' five publish-once tables; it failed for all five on 6.8.1's
@@ -35,7 +36,7 @@
 # place of one; a refusal that names another fn; the loader's decline for aarch64 alone; a lock behind x86's name; an
 # indirect call that drops an argument; aarch64's bytes in every other architecture's arm; an `#elif` for an `#else`. In
 # the folds: sigil's fence, then sankoch's, for aarch64 alone; sakshi's numbers with no refusal; its clock answering 0;
-# a name that no architecture defines.
+# a name that no architecture defines, in vani, then in sakshi beside a refusal.
 # mutant: fence_arm_alone lib/sync.cyr mutex_unlock "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "census: lib/sync.cyr"
 # mutant: bytes_for_the_rest lib/atomic.cyr atomic_fence "#ifdef CYRIUS_ARCH_AARCH64" => "#ifndef CYRIUS_ARCH_X86" -> "census: lib/atomic.cyr"
 # mutant: elif_for_else lib/atomic.cyr atomic_fence "    #else\n    #ifdef CYRIUS_ARCH_AARCH64\n" => "    #elif CYRIUS_ARCH_AARCH64\n    #ifdef CYRIUS_ARCH_AARCH64\n" -> "census: lib/atomic.cyr"
@@ -51,6 +52,7 @@
 # mutant: sakshi_numbers_gone lib/sakshi.cyr - "#assert 0 == 1, \"lib/sakshi.cyr has no arm for this architecture\";\n" => "" -> "census: lib/sakshi.cyr"
 # mutant: sakshi_clock_of_zeros lib/sakshi.cyr _sk_now_ticks "#assert 0 == 1, \"_sk_now_ticks has no arm for this architecture\";" => "return 0;" -> "refuses: _sk_now_ticks"
 # mutant: fold_name_undefined lib/vani.cyr vani_observability_enable "    # Nothing to refuse. aarch64's" => "    clock = _VO_UNDEFINED;\n    # Nothing to refuse. aarch64's" -> "refuses: lib/vani.cyr"
+# mutant: sakshi_name_undefined lib/sakshi.cyr _sk_open "#assert 0 == 1, \"_sk_open has no arm for this architecture\";" => "#assert 0 == 1, \"_sk_open has no arm for this architecture\";\n    return _SK_NOT_DEFINED;" -> "refuses: lib/sakshi.cyr"
 # CHANGELOG [6.8.1] [6.8.2]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -137,14 +139,21 @@ sed "/^fn dl_\(set\|long\)jmp(/,/^}/{$P;}" lib/fdlopen.cyr > "$T/t/lib/fdlopen.c
 sed "/^fn _regression_sigpipe_hold(/,/^}/{$P;}" lib/regression.cyr > "$T/t/lib/regression.cyr"
 
 # ── refuses, the folds ───────────────────────────────────────────────────────────────────────
-# sakshi alone still has no arm there. A fold that includes it must stop at its refusals; any other must build.
+# sakshi alone still has no arm there. A fold that includes it must stop at its four refusals; any other must build.
+# The number table that sakshi refuses defines nothing, so each use of a number is an error of its own. Those are
+# expected ($T/sk). Any other error is a defect, in sakshi's file too. A misspelt number is found in the last part,
+# where sakshi has an arm.
 r0=$GATE_FAILS
+for m in $SK; do
+    printf '%s\n' "^error:lib/sakshi\.cyr:[0-9:]* #assert failed: $m has no arm for this architecture"
+done > "$T/sk"
+printf '%s\n' "^error:lib/sakshi\.cyr:[0-9:]* undefined variable '_SK_SYS_" >> "$T/sk"
 NF=0; NB=0
 for f in $(sed -n 's/^| `\(lib\/[^`]*\.cyr\)`.*/\1/p' docs/ecosystem.md); do
     NF=$((NF + 1))
     printf 'include "%s"\nsyscall(60, 0);\n' "$f" > "$T/t/r.cyr"
     rc=0; ( cd "$T/t" && "$T/pcc" < r.cyr ) > "$T/r" 2> "$T/err" || rc=$?
-    l=$(grep '^error' "$T/err" | grep -v '^error:lib/sakshi\.cyr:' | head -1 || true)
+    l=$(grep '^error' "$T/err" | grep -v -f "$T/sk" | head -1 || true)
     [ -z "$l" ] || bad "refuses: $f: $l"
     if [ "$rc" = 0 ] && [ -s "$T/r" ]; then NB=$((NB + 1)); continue; fi
     [ "$rc" != 0 ] && [ ! -s "$T/r" ] || bad "refuses: $f: its build exits $rc and writes $(wc -c < "$T/r" | tr -d ' ') bytes"
@@ -154,7 +163,7 @@ for f in $(sed -n 's/^| `\(lib\/[^`]*\.cyr\)`.*/\1/p' docs/ecosystem.md); do
     done
 done
 [ "$NF" -ge 13 ] || bad "refuses: docs/ecosystem.md's table names $NF folded files, floor 13"
-[ "$GATE_FAILS" = "$r0" ] && ok "refuses: of $NF folded files $NB build and $((NF - NB)) stop at sakshi's refusals, each once and nothing else"
+[ "$GATE_FAILS" = "$r0" ] && ok "refuses: of $NF folded files $NB build and $((NF - NB)) stop at sakshi's four refusals, each once, with no other error but the numbers it refused"
 
 # ── right ────────────────────────────────────────────────────────────────────────────────────
 sed "$P" lib/sakshi.cyr > "$T/t/lib/sakshi.cyr"
