@@ -30,7 +30,8 @@ include "lib/dynlib.cyr"
 include "lib/fdlopen.cyr"
 include "tests/fixtures/elf_library.cyr"
 
-var _ed_b[EL_SIZE];                   # the library's file, as el_build makes it
+# The library's file, as el_build makes it, and room for a second copy of its program headers
+var _ed_b[EL_SIZE + EL_PH_COUNT * 56];
 
 fn _ed_poke(off, width, v): i64 {
     if (width == 2) { return store16(&_ed_b + off, v); }
@@ -189,7 +190,10 @@ fn _ed_damaged_rows(): i64 {
     _ed_refused(900, 0 - 4, "D a file cut short: its last segment is not all there");
     _ed_bad(32, 8, 0 - 4096, 0 - 4, "D e_phoff is negative");
     _ed_bad(32, 8, 8, 0 - 4, "D e_phoff is inside the ELF header");
-    _ed_bad(32, 8, EL_SIZE - 56, 0 - 4, "D the program headers run past the file");
+    # The headers read are a second copy, after the rest of the file, its last one cut in two
+    memcpy(&_ed_b + EL_SIZE, &_ed_b + EL_PH, EL_PH_COUNT * 56);
+    _ed_poke(32, 8, EL_SIZE);
+    _ed_refused(EL_SIZE + EL_PH_COUNT * 56 - 28, 0 - 4, "D the program headers run past the file");
     _ed_bad(54, 2, 32, 0 - 4, "D e_phentsize is too small for a program header");
     _ed_bad(56, 2, 0, 0 - 4, "D no program header at all");
     _ed_bad(18, 2, 183, 0 - 4, "D the file is another machine's");
