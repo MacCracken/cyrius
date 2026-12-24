@@ -18,6 +18,7 @@
 #   S   a kernel that refuses a map or a protection (a seccomp filter): the open answers 0 and leaves nothing
 #       behind, unless another library holds addresses in it already                       (a dead handle)
 #   F   the mapper on a good file: the code is there and is not writable, the zeros are zero
+# W, L, S and F read /proc/self/maps. Where it is not to be read (a chroot) they are skipped, by name.
 # CHANGELOG [6.8.3]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -720,8 +721,12 @@ fn _ed_good_rows(): i64 {
 fn _ed_rows(): i64 {
     _ed_damaged_rows();
     _ed_skipped_rows();
-    _ed_protection_rows();
     _ed_import_rows();
+    if (_ed_mapped() < 0) {
+        assert_skip("W, L, S and F need /proc/self/maps: not to be read here");
+        return 0;
+    }
+    _ed_protection_rows();
     _ed_left_rows();
     _ed_denied_rows();
     _ed_good_rows();
