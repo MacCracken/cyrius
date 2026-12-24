@@ -37,8 +37,8 @@
 # first-word load and `_sc_post`'s (4, dead in the call path too). A straight-line fn now pays for a struct word in a
 # callee-saved register what it pays for a local there (a save and a restore: `iadd` 24 -> 28, its locals' twin 28;
 # `opair` 38 -> 46, its four words).
-# riscv64 has no row: no local lives in a register there and no emitter folds two operations into one, so there is no
-# count to hold.
+# riscv64 has no row: no local lives in a register there and a field's address and its load or store are not folded, so
+# there is no count to hold.
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads x86: FAIL by name without one).
 #   (1) x86: `a.x += h` and the other field forms on a frame struct emit no lea, at instruction ceilings (a ratchet:
