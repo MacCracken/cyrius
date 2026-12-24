@@ -13,6 +13,7 @@
 #   - a transcript on the other hash wrote 48 bytes into a 32-byte secret.
 #   - tls_write with a negative length answered that length on native (-22 is TLS_ERR_TIMEOUT). On libssl it, and a
 #     tls_read of 0, negative or 2^32 bytes, ended the connection for good; the C int got the low 32 bits.
+#   - tls_set_alpn handed libssl the low 32 bits of a length: 2^32 cleared the list and answered 0, and -1 read past it.
 #   - a libssl with no SSL_CTX_set_verify was "available" and connected with nothing verified.
 #
 # HOW IT RUNS EVERYWHERE. No socket and no libssl: the libssl verbs run on a hand-made shim whose SSL_* pointers are
@@ -434,6 +435,7 @@ memset(hd, 0, TLS_CTX_LEN);
 assert_eq(tls_write_early_data(sh, &x_pt, 0 - 1), 0 - 1, "tls_write_early_data of -1: -1");
 assert_eq(tls_read_early_data(sh, &x_back, 0 - 1), 0 - 1, "tls_read_early_data of -1: -1");
 assert_eq(tls_set_alpn(hd, "\x02h2", 0 - 1), 0 - 1, "tls_set_alpn of -1: -1");
+assert_eq(tls_set_alpn(hd, "\x02h2", 0x100000003), 0 - 1, "tls_set_alpn of 2^32 + 3: -1");
 assert_eq(s_calls, 0, "libssl was asked nothing");
 assert_eq(tls_write_early_data(sh, &x_pt, 9), 9, "tls_write_early_data of 9: 9");
 assert_eq(tls_read_early_data(sh, &x_back, 9), 9, "tls_read_early_data of 9: 9");
