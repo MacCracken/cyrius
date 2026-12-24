@@ -72,20 +72,12 @@ fn _tr_arity(S, p): i64 {
     _tr_pend = q;
     return n;
 }
-# The token after the `}` that closes the block whose `{` is token `p`.
+# The token after the `}` that closes the block whose `{` is token `p` (the EOF token when none does), by the walk every
+# other reader of a body takes (`_tok_skip_block`): a count of its own ran past a literal with no `}`. CHANGELOG [6.8.2]
 fn _tr_brace_end(S, p): i64 {
-    var d = 0;
-    var q = p;
-    while (TOKTYP(S, q) != 12) {
-        var t = TOKTYP(S, q);
-        if (t == 13) { d = d + 1; }
-        if (t == 14) {
-            d = d - 1;
-            if (d == 0) { return q + 1; }
-        }
-        q = q + 1;
-    }
-    return q;
+    var e = _tok_skip_block(S, p, GTCNT(S)) + 1;
+    if (e >= GTCNT(S)) { return GTCNT(S) - 1; }
+    return e;
 }
 # `fn` at token `p` (a trait or impl member): its `(` — past the name and any `<..>`. -1 = malformed.
 fn _tr_paren(S, p): i64 {
@@ -110,8 +102,10 @@ fn _tr_paren(S, p): i64 {
 fn _tr_prepass(S): i64 {
     var p = 0;
     var d = 0;
+    var br = _br_new();
     while (TOKTYP(S, p) != 12) {
         var t = TOKTYP(S, p);
+        if (br != 0) { d = d - _br_left(S, p, br); }   # 6.8.2: a trait or an impl below a literal with no `}`
         if (d == 0) {
             if (t == 167) { _tr_alloc(S); p = _tr_scan_trait(S, p); continue; }
             if (t == 77) { _tr_alloc(S); p = _tr_scan_impl(S, p); continue; }
@@ -215,13 +209,10 @@ fn _tr_scan_impl(S, ti): i64 {
     S64(_ti_tab + ii * 64 + 48, 0 - 1);
     _ti_n = _ti_n + 1;
     var p = ob + 1;
-    var d = 0;
     while (p < end - 1) {
         var t = TOKTYP(S, p);
-        if (t == 13) { d = d + 1; }
-        elif (t == 14) { d = d - 1; }
-        elif (t == 32) { if (d == 0) { _tr_scan_im(S, p); } }
-        p = p + 1;
+        if (t == 32) { _tr_scan_im(S, p); }
+        if (t == 13) { p = _tr_brace_end(S, p); } else { p = p + 1; }
     }
     S64(_ti_tab + ii * 64 + 24, _tim_n - L64(_ti_tab + ii * 64 + 16));
     return end;

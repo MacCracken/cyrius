@@ -574,9 +574,9 @@ fn _fn_def_find(S, noff, ti): i64 {
     return _fn_by_defti(S, noff, ti);
 }
 
-# 6.6.5 — the VERBATIM pass-1 impl brace-skip the seven forks used to carry inline. Kept
-# as its own fn so `_prescan_impl` can replay it and pass 1's net cursor advance is
-# byte-identical to before.
+# 6.6.5 — the pass-1 impl brace-skip the seven forks used to carry inline. Kept as its own fn so
+# `_prescan_impl` can replay it. 6.8.2: to the `}` the trait pre-scan found (`_tr_brace_end`): a method's literal with
+# no `}` hid the struct below the impl, "unknown type 'Q' for parameter 'q'". CHANGELOG [6.8.2]
 fn _prescan_skip_impl(S): i64 {
     STI(S, GTI(S) + 1);  # consume IMPL
     if (_impl_hdr_name(S) == 0) { return _impl_hdr_skip(S); }   # the trait (or, inherent, the type) name; 6.7.17
@@ -585,18 +585,7 @@ fn _prescan_skip_impl(S): i64 {
         if (_impl_hdr_name(S) == 0) { return _impl_hdr_skip(S); }   # the type name
     }
     if (PEEKT(S) != 13) { return _impl_hdr_skip(S); }   # 6.7.17
-    if (PEEKT(S) == 13) {
-        STI(S, GTI(S) + 1);
-        var idep = 0;
-        var isk = 1;
-        while (isk == 1) {
-            var it = PEEKT(S);
-            if (it == 13) { idep = idep + 1; }
-            if (it == 14) { if (idep == 0) { isk = 0; } else { idep = idep - 1; } }
-            if (it == 12) { isk = 0; }
-            STI(S, GTI(S) + 1);
-        }
-    }
+    STI(S, _tr_brace_end(S, GTI(S)));
     return 0;
 }
 
@@ -1692,8 +1681,8 @@ fn _dl_refd_at(S, noff): i64 {
 # 6.7.17: a `use` or a `mod` opens no `{` — it held the header open to the next `;`, so after a `;`-less `use m.f` or
 # `mod m` in a body the next block read as a declaration's and a refused `struct Q` in it went unfilled ("type 'Q' is
 # declared after its use"). CHANGELOG [6.7.17]
-# 6.8.2: a `var`'s own `{` left open (a struct literal's, an array list's: `_gv_own_brace`) is left where the scans
-# leave the declaration (`_gv_own_end`): the struct below `var g = P { 1, 2 ;` was "not inside a block". CHANGELOG [6.8.2]
+# 6.8.2: a literal's `{` left open is left where every walk leaves it (`_br_left`): the struct below `var g = P { 1, 2 ;`
+# was "not inside a block". CHANGELOG [6.8.2]
 var _dl_pre = 0;   # 1 while `_dl_inner_fill` enters names
 # Per declaration the walk met (`_dl_pw_rec`): its keyword token * 2, + 1 in a fn body (`_dl_in_say`'s words). None is
 # recorded in the window `_dl_pw_skip0`..`_dl_pw_skip` (`_dl_inner_at`: a derive's fns, after the declaration's `}`).
@@ -1707,13 +1696,12 @@ fn _dl_inner_fill(S): i64 {
     var pend = 0;          # the header the next `{` closes: 1 a fn's, 2 a declaration's, 0 none
     var ppd = 0;           # the bracket depth that header was met at
     var pd = 0;
-    var vt = 0 - 1;        # the last `var`, until its first `{` (only with a `{` left open: `_lx_br`)
-    var own = 0;           # the depth inside its own `{`
+    var br = _br_new();
     _dl_pre = 1;
     var i = 0;
     while (i < n) {
         var k = TOKTYP(S, i);
-        if (own > 0) { if (vec_len(stk) == own) { if (_gv_own_end(S, i, vt) == 1) { vec_pop(stk); own = 0; } } }
+        if (br != 0) { _dl_left(stk, _br_left(S, i, br)); }
         if (k == 10 || k == 28) { pd = pd + 1; }
         elif (k == 11 || k == 29) { if (pd > 0) { pd = pd - 1; } }
         elif (k == 13) {
@@ -1722,13 +1710,9 @@ fn _dl_inner_fill(S): i64 {
             # code holds none in a parameter list. It read as a block. CHANGELOG [6.7.17]
             if (pend == 1) { if (pd >= ppd) { c = 3; pend = 0; } }
             if (pend == 2) { if (pd == ppd) { c = 0; pend = 0; } }
-            if (vt >= 0) { if (own == 0) {
-                    if (_gv_own_brace(S, vt) == i) { own = vec_len(stk) + 1; } else { vt = 0 - 1; }
-                } }
             vec_push(stk, c);
         }
-        elif (k == 14) { if (vec_len(stk) > 0) { vec_pop(stk); if (vec_len(stk) < own) { own = 0; } } }
-        elif (k == 3) { if (_lx_br > 0) { if (own == 0) { vt = i; } } }
+        elif (k == 14) { if (vec_len(stk) > 0) { vec_pop(stk); } }
         elif (k == 5) { if (pd == ppd) { pend = 0; } }
         elif (k == 32) { if (TOKTYP(S, i + 1) == 2) { pend = 1; ppd = pd; } }
         elif (k >= 40) {
@@ -1742,6 +1726,10 @@ fn _dl_inner_fill(S): i64 {
     }
     _dl_pre = 0;
     STI(S, sv);
+    return 0;
+}
+fn _dl_left(stk, n): i64 {
+    while (n > 0) { if (vec_len(stk) > 0) { vec_pop(stk); } n = n - 1; }
     return 0;
 }
 # The kind a `{` with no header of its own takes: its enclosing brace's, a body (1) at module scope. A fn's body

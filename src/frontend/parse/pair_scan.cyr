@@ -92,27 +92,76 @@ fn _tok_skip_block(S, k, n): i64 {
     return k;
 }
 
-# ⛔ 6.8.2 — ... IN A PROGRAM WITH A `{` LEFT OPEN: a `var`'s own (a struct literal's, `_gv_own_brace`) ends at a `;` or
-# a `var` directly in it, where the parse leaves it. `fn f(): i64 { var p = P { 1, 2 ; return 0; }` took the fn's `}`
-# for the literal's, so f ran on over the struct below it: "not inside a fn body", its name unknown. CHANGELOG [6.8.2]
+# ⛔ 6.8.2 — ... IN A PROGRAM WITH A `{` LEFT OPEN (`_lx_br`, the lexer's count): a literal with no `}` ends where the parse
+# leaves it (`_br_end`). `fn f(): i64 { var p = P { 1, 2 ; return 0; }` took the fn's `}` for the literal's, so f ran on
+# over the struct below it: "not inside a fn body", its name unknown. CHANGELOG [6.8.2]
 fn _tok_skip_open(S, k, n): i64 {
+    var br = vec_new();
     var d = 0;
     var started = 0;
-    var ob = 0 - 1;   # the last `var`'s own `{`, and its depth while it is open
-    var od = 0;
     while (k < n) {
         var t = TOKTYP(S, k);
-        if (t == 5 || t == 3) { if (od > 0) { if (d == od) { d = d - 1; od = 0; } } }
-        if (t == 3) { ob = _gv_own_brace(S, k); }
-        if (t == 13) { d = d + 1; started = 1; if (k == ob) { od = d; } }
+        d = d - _br_left(S, k, br);
+        if (started == 1) { if (d <= 0) { return k - 1; } }   # the `{` asked about is such a literal's
+        if (t == 13) { d = d + 1; started = 1; }
         if (t == 14) {
-            if (d == od) { od = 0; }
             d = d - 1;
             if (d == 0) { if (started == 1) { return k; } }
         }
         k = k + 1;
     }
     return k;
+}
+# A walk that counts `{ }` itself asks here at each token, before it counts it, and takes the answer off its depth: how many
+# literals with no `}` end at token `k`. `br` is the walk's own (`_br_new`), a word per open `{`: 1 a literal's, else 0.
+fn _br_new(): i64 {
+    if (_lx_br <= 0) { return 0; }   # no `{` left open: nothing to ask
+    return vec_new();
+}
+fn _br_left(S, k, br): i64 {
+    var t = TOKTYP(S, k);
+    var l = vec_len(br);
+    var n = 0;
+    if (l > 0) { if (vec_get(br, l - 1) == 1) { if (_br_end(S, k, t) == 1) {
+                while (l > 0) {
+                    if (vec_get(br, l - 1) == 0) { break; }
+                    vec_pop(br);
+                    l = l - 1;
+                    n = n + 1;
+                }
+            } } }
+    if (t == 13) { vec_push(br, _br_lit(S, k, br)); }
+    if (t == 14) { if (l > 0) { vec_pop(br); } }
+    return n;
+}
+# 1 = token `k`, directly in a literal's `{`, is none of the literal's: a `;`, a `var`, `return`, `while`, `do` or `for`, or a
+# declaration keyword that begins a line (`_gv_cut_tok`). A closure among the elements has a `{` of its own.
+fn _br_end(S, k, t): i64 {
+    if (t == 5 || t == 3 || t == 33 || t == 16 || t == 172 || t == 55) { return 1; }
+    if (t < 32) { return 0; }
+    if (GTLINE(S, k) <= GTLINE(S, k - 1)) { return 0; }
+    return _gv_cut_tok(S, k);
+}
+# 1 = the `{` at token `k` opens an array's list (`= {`, `{ {`) or a struct literal: `NAME {` or `NAME<..> {` where a value
+# begins, after `=`, `(`, `,` or `return`, or in a literal after its `{` or a field's `:`.
+fn _br_lit(S, k, br): i64 {
+    var il = 0;   # 1 = directly in a literal
+    var l = vec_len(br);
+    if (l > 0) { il = vec_get(br, l - 1); }
+    var p = TOKTYP(S, k - 1);
+    if (p == 4) { return 1; }
+    if (p == 13 || p == 31) { return il; }
+    var h = k - 1;
+    if (_targ_gt_n(p) > 0) {
+        if (TOKTYP(S, h - 1) == 4) { return 0; }   # a match arm's `=> {`
+        h = _tok_targs_open(S, h) - 1;
+    }
+    if (h < 1) { return 0; }
+    if (TOKTYP(S, h) != 2) { return 0; }
+    p = TOKTYP(S, h - 1);
+    if (p == 4 || p == 10 || p == 31 || p == 33) { return 1; }
+    if (p == 13 || p == 49) { return il; }
+    return 0;
 }
 
 # THE one skip of a nested unit, shared by both pair scans and by the nested-fn refusal: the

@@ -1672,8 +1672,14 @@ fn _cst_prepass(S): i64 {
     var d = 0;
     var pd = 0;   # parens at depth 0: `for (var i = 0; ..)`'s var is the loop's, no declaration
     _cst_pdep = 0 - 1;
+    var br = _br_new();
     while (TOKTYP(S, p) != 12) {
         var t = TOKTYP(S, p);
+        if (br != 0) {   # 6.8.2: a const below a literal with no `}` is one
+            var e = _br_left(S, p, br);
+            d = d - e;
+            if (e > 0) { if (d == 0) { pd = 0; } }   # the `(`s around it end with it
+        }
         if (d == 0) {
             if (t == 168) { if (TOKTYP(S, p + 1) == 2) { _cst_pre_at(S, p); } }
             if (pd == 0) { _cst_pend(S, p, t); }

@@ -721,8 +721,8 @@ fn _lex_dot(S, p, bl): i64 {
     return p;
 }
 
-# The `{` tokens less the `}` tokens of the program: above 0, one is not closed, and the scans that step a body or a
-# declaration ask whether it is an initializer's (`_gv_own_brace`). At 0 nothing asks. CHANGELOG [6.8.2]
+# The `{` tokens less the `}` tokens of the program: above 0, one is not closed, and every walk that counts `{ }` asks where
+# a literal with no `}` ends (`_br_left`, parse/pair_scan.cyr). At 0 nothing asks. CHANGELOG [6.8.2]
 var _lx_br = 0;
 fn LEX(S): i64 {
     var p = 0;
