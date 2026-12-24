@@ -11,8 +11,8 @@
 #
 # HOW MPROTECT IS MADE TO FAIL
 #   Linux      a forked child installs a seccomp filter that answers mprotect with -ENOMEM and allows the rest.
-#              The child first shows that the filter took (99: it did not). 97: no seccomp here (qemu-user):
-#              named, not run.
+#              The child first shows that the filter took (99: it did not). 97: no seccomp here (qemu-user),
+#              98: no /proc/self/maps to count by: named, not run.
 #   x86 macOS  there is no filter. The test makes _THR_GUARD, the guard's length, -4096: the mapping is a page
 #              shorter than the stack, and mprotect refuses a range that ends below its start.
 # "Nothing stays": on Linux the bytes and the lines of /proc/self/maps are what they were. On macOS the next
@@ -105,7 +105,8 @@ fn _gr_mapped(): i64 {
 }
 
 # The child. 0: refused, and nothing stays mapped. 10: a thread (or a stack) without its guard. 11: a mapping
-# stayed. 12: mmap_stack's answer is not the kernel's error. 97: no seccomp. 99: the filter does not do its part.
+# stayed. 12: mmap_stack's answer is not the kernel's error. 97: no seccomp. 98: /proc/self/maps cannot be read.
+# 99: the filter does not do its part.
 fn _gr_child(which): i64 {
     var page = mmap_anon(4096);
     if (page == 0) { return 99; }
@@ -115,7 +116,7 @@ fn _gr_child(which): i64 {
     if (cyr_mprotect(page, 4096, PROT_NONE) != 0 - 12) { return 99; }
     var bytes = _gr_mapped();
     var lines = _gr_lines;
-    if (bytes < 0) { return 99; }
+    if (bytes < 0) { return 98; }
     if (which == 0) {
         var t = thread_create(&_gr_body, 7);
         if (t != 0) { thread_join(t); return 10; }
@@ -184,6 +185,8 @@ fn main(): i64 {
     if (e0 == 97) {
         # Only -ENOSYS from seccomp() comes here. Every real Linux host has seccomp and runs the rows.
         assert_skip("mprotect refused: seccomp() is -ENOSYS here (qemu-user), it needs a real kernel");
+    } elif (e0 == 98) {
+        assert_skip("mprotect refused: /proc/self/maps cannot be read here, and the rows count what is mapped");
     } else {
         assert_neq(e0, 99, "the filter makes mprotect answer -ENOMEM (precondition)");
         assert_eq(e0, 0,
