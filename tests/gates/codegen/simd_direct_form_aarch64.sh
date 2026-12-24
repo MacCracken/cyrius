@@ -52,6 +52,8 @@
 # mutant: own_store_a_read src/backend/aarch64/emit.cyr _a64_unread "if (t == q || _vst_d != disp || _vst_nb != nb) {" => "if (1 == 1) {" -> "(11)"
 # mutant: callers_vector_lost src/backend/aarch64/emit.cyr _a64_dead_store "_vst_nb - 1, 0) < lo" => "_vst_nb - 1, 0) < 0" -> "(12) argw:"
 # mutant: half_asked src/backend/aarch64/emit.cyr _a64_unread "_a64_names_w(q, e, disp, nb)" => "_a64_names_w(q, e, disp, 16)" -> "(12) lane:"
+# mutant: move_over_landing src/backend/aarch64/emit.cyr _a64_movable "    if (_fx_lbl >= q) { return 0; }\n" => "" -> "(8)"
+# mutant: move_a_call src/backend/aarch64/emit.cyr _a64_movable "if (w != 0xD503201F) { return 0; }" => "" -> "(8)"
 # CHANGELOG [6.8.2]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -71,7 +73,7 @@ command -v llvm-objdump > /dev/null 2>&1 || { echo "FAIL: $G: llvm-objdump is no
 chmod +x "$T/cca"
 ROW=tests/tcyr/crossos/simd_inline_param_provenance.tcyr
 N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$ROW") || true
-[ "$N" -ge 79 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 79) - rows were lost"; exit 1; }
+[ "$N" -ge 82 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 82) - rows were lost"; exit 1; }
 
 # comp <name>: $T/<name>.cyr for aarch64, with its symbols. The float register class is off: the rows are about the frame.
 comp() { CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_SYMS="$T/$1.syms" "$T/cca" < "$T/$1.cyr" > "$T/$1" 2> "$T/$1.err" && [ -s "$T/$1" ]; }

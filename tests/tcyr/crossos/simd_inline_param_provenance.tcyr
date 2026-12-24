@@ -315,6 +315,18 @@ fn last_lane(a: f64v4): i64 { var r: f64v4; f64v_add(&r, &a, &a, 4); return load
 fn lane_at(a: f64v4, k): i64 { var r: f64v4; f64v_add(&r, &a, &a, 4); return load64(&r + k); }
 #inline
 fn result_unread(a: f64v2, c): i64 { var r: f64v2; f64v_add(&r, &a, &a, 2); if (c == 1) { return 5; } return 6; }
+# the code after such a store may not move where the end of an `if` lands in it (`arm_dead`: no branch follows
+# the store) and where it holds a call (`dead_call`: nothing lands there)
+#inline
+fn arm_dead(a: f64v2, c): i64 {
+    var s = 1;
+    if (c == 1) { s = 2; var t: f64v2; f64v_add(&t, &a, &a, 2); }
+    s = s + c;
+    return s;
+}
+fn big(k): i64 { var i = 0; while (i < 3) { k = k + i; i = i + 1; } return k; }
+#inline
+fn dead_call(a: f64v2, k): i64 { var t: f64v2; f64v_add(&t, &a, &a, 2); return big(k); }
 # `keep`'s result is in the slot `itself`'s parameter takes next: what v0 holds is no longer what is there
 #inline
 fn keep(a: f64v2): f64v2 {
@@ -502,6 +514,9 @@ fn main(): i64 {
     assert_eq(last_lane(m), f64_from(8), "the last lane of 32 bytes");
     assert_eq(lane_at(m, 16), f64_from(6), "a lane through the address");
     assert_eq(result_unread(two, 1) * 10 + result_unread(two, 0), 56, "never read");
+    assert_eq(arm_dead(two, 1), 3, "never read, stored in an arm that ran");
+    assert_eq(arm_dead(two, 0), 1, "and in one that did not");
+    assert_eq(dead_call(two, 1), 4, "never read, stored before a call");
     t = slot_again(one, two);
     assert_eq(is2(&t, 3, 4), 1, "a parameter in the slot of the result before it");
 
