@@ -49,9 +49,15 @@
 #                          error of its own), or lib/ with no system-call peer for its Linux. A gate's row prints it
 #                          through `drv_notyet_row` and is no verdict; nothing is listed anywhere, so the row runs
 #                          on the day the emitter is written. 1: a failure like any other. With `-` for the file:
-#                          is the peer missing (a program that includes lib/ and has errors of its own)
+#                          is the peer missing (a program that includes lib/ and has errors of its own).
+#                          A backend that ships has nothing it may lack: its missing emitter or peer is a `  FAIL:`
+#                          line here and 1, so the gate's own row for a failed compile is red too. It ships when
+#                          cyrius.cyml's `[release]` lists name the compiler of one of its drivers, `cycc` and what
+#                          follows `main` (src/main_cx.cyr is cycc_cx); one that is left out may still wait.
+#                          CHANGELOG [6.8.2]
 #   drv_notyet_row <row>   print `  NOT YET: <row>: <DRV_WHY>` and count it in DRV_NOTYET. DRV_NOTYET_SAID, empty with
-#                          none, is what the gate's PASS line ends with: a green line never claims such a row
+#                          none, is what the gate's PASS line ends with: a green line never claims such a row. The
+#                          reason is drv_notyet's; a gate that brings its own ends here, exit 1
 #
 #   drv_wrote <driver|label> <rc> <image> <stderr file> <row>
 #                          did a compile that is to write an image do its part: 0 it did, DRV_IMAGE is 1; or it stopped
@@ -98,6 +104,7 @@ DRV_WHY=""
 DRV_IMAGE=0
 DRV_NOTYET=0
 DRV_NOTYET_SAID=""
+_DRV_WAITS=""
 
 # One row's words are $1..$10 in the two loops below, in _DRV_FACTS's order.
 _drv_fact() {   # <fact> <the row's ten words> -> the word; rc 1 for no such fact
@@ -287,7 +294,33 @@ drv_run() {
     esac
 }
 
+# _drv_manifest: the compilers a release has, from $ROOT/cyrius.cyml, into _DRV_SHIPS; 1 when cycc is not among them
+_drv_manifest() {
+    _DRV_SHIPS=$(awk '/^\[/ { r = /^\[release\]/ } r && ($1 == "bins" || $1 == "cross_bins") { gsub(/.*=|\[|\]|"|,/, " "); print }' \
+        "$ROOT/cyrius.cyml" 2> /dev/null | tr '\n' ' ')
+    case " $_DRV_SHIPS " in *" cycc "*) return 0 ;; esac
+    return 1
+}
+
+# _drv_ships <backend>
+_drv_ships() {
+    for _drv_s in $(drivers "backend=$1"); do
+        case " $_DRV_SHIPS " in *" cycc${_drv_s#main} "*) return 0 ;; esac
+    done
+    return 1
+}
+
 drv_notyet() {
+    _drv_lacks "$@" || return 1
+    if _drv_ships "$_drv_b"; then
+        echo "  FAIL: $DRV_WHY; cyrius.cyml ships the $_drv_b compiler, so nothing waits for it"
+        return 1
+    fi
+    _DRV_WAITS=$_drv_d
+}
+
+# _drv_lacks <driver|label> <stderr file>: drv_notyet, of a backend that ships too
+_drv_lacks() {
     _drv_d=$1
     case $_drv_d in main*) ;; *) _drv_d=$(drivers "label=$1") || return 1 ;; esac
     _drv_b=$(drv "$_drv_d" backend) || return 1
@@ -310,6 +343,7 @@ drv_notyet() {
 }
 
 drv_notyet_row() {
+    if [ -z "$_DRV_WAITS" ]; then echo "FAIL: drivers.inc: a NOT YET row that drv_notyet did not allow: $1: $DRV_WHY"; exit 1; fi
     DRV_NOTYET=$((DRV_NOTYET + 1))
     DRV_NOTYET_SAID="; $DRV_NOTYET row(s) NOT YET possible, named above"
     echo "  NOT YET: $1: $DRV_WHY"
@@ -337,9 +371,13 @@ drv_seen() {
     return 1
 }
 
-# The table and the tree, compared as the file is sourced.
+# The table and the tree, compared as the file is sourced, and the release's list, read once.
 _drv_bad=0
 if [ -z "${ROOT:-}" ]; then echo "FAIL: tests/gates/drivers.inc: sourced before ROOT is set"; exit 1; fi
+if ! _drv_manifest; then
+    echo "FAIL: tests/gates/drivers.inc: cyrius.cyml's [release] lists do not name cycc: which compilers ship is not known"
+    _drv_bad=1
+fi
 for _drv_d in "$ROOT"/src/main*.cyr; do
     _drv_d=${_drv_d##*/}; _drv_d=${_drv_d%.cyr}
     if ! drv "$_drv_d" driver > /dev/null 2>&1; then

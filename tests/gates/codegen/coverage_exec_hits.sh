@@ -94,9 +94,9 @@
 #       0x501 / #58 / #6 immediates in the instrumented image only; a call precedes `syscall(0, ..)`,
 #       none precedes `syscall(60, ..)`
 #   DW  Darwin's 0x209 open flags in the x86 and arm64 Mach-O dumps, Linux's 0x441 in neither
-#   Legs: E1-E3, E11-E13 on x86, aarch64 (qemu), the native fork (qemu), PE via main.cyr and
-#   main_win (wine) and cx; E6 / E7 wherever `main` is auto-called (cx too since 6.7.11); E8 / E9 on
-#   x86 and aarch64; E1b / E7 under CYRIUS_IR=1 / IR=3 / DCE=1 / PIE=1 / STACK_ARRAYS=0
+#   Legs: E1-E3, E11-E13 on x86, aarch64 (qemu), the native fork (qemu), riscv64 (qemu), PE via main.cyr
+#   and main_win (wine) and cx; E6 / E7 wherever `main` is auto-called (cx too since 6.7.11); E8 / E9 on
+#   x86, aarch64 and riscv64; E1b / E7 under CYRIUS_IR=1 / IR=3 / DCE=1 / PIE=1 / STACK_ARRAYS=0
 #
 # GROUP F — EVERY FN SHAPE (P5B-4). An `#inline` replay re-parses its callee's body inside the
 # caller and bumps the callee's counter (parse/cov.cyr `_cov_body` with ti -1, the 1-for-1 swap for
@@ -786,9 +786,6 @@ eproc() {
     nb=$(tr -d '\r' < "$D" 2>/dev/null | grep -vcE '^[0-9]+ [^ ]+:[0-9]+ [^ ]+$|^- [^ ]+:[0-9]+ [^ ]+$|^# cyrius-coverage 1$' || true)
     if [ -f "$D" ] && [ "${nb:-0}" = 0 ]; then ok "E8' $leg: every line of the two blocks is a header or a whole record"
     else bad "E8' $leg: ${nb:-?} malformed line(s) in the fork's dump: $(tr '\n' '|' < "$D" 2>/dev/null | cut -c1-300)"; fi
-    if [ "$runr" = rv ] && ! grep -q CYRIUS_ARCH_RISCV64 lib/thread.cyr; then
-        DRV_WHY="lib/thread.cyr starts no thread on riscv64 yet"; drv_notyet_row "E9 $leg"; return
-    fi
     ex_ "E9 $leg: 4 lib/thread workers (their raw-asm exits do not dump; the process exit does, once)" "$T/e9.cyr" "$runr" "$T/e9.want" 11 "$comp"
 }
 
@@ -1126,5 +1123,5 @@ else bad "G5 the guide's derive clause found $GD5 time(s) (want 1); rc $RC, exit
 # ach run them.
 drv_seen "$G" main main_aarch64 main_aarch64_native main_win main_cx main_x86_macho main_aarch64_macho main_riscv64 || fails=$((fails + 1))
 if [ "$fails" -ne 0 ]; then echo "FAIL $G: $fails of $rows row(s) red"; exit 1; fi
-echo "PASS $G: $rows rows — CYRIUS_COVERAGE 1 / 0 / empty / other refused; CYRIUS_COVERAGE_FILE required (255 B edge); the predefine in the entry and an include; kernel / EFI / shared / object refused; no source spelling; flag-table headroom; mode off byte-identical; the per-fn counters, the map and the exit dump exact on x86 (every codegen mode), aarch64, the native fork, PE (main.cyr and main_win) and cx; every exit route (the constant-numbered exit syscalls per target, panic, the bounds checker, fork, threads; #naked / runtime-variable residuals; agnos and Darwin structural); every fn shape (#inline replays, closures, generics, methods, async bodies, #naked as not instrumented, no __cyrius_ record, defer, tail calls, the top-level micro-frame); the guide's example, quoted texts, reserved names and derive line rule held to the compiler$DRV_NOTYET_SAID"
+echo "PASS $G: $rows rows — CYRIUS_COVERAGE 1 / 0 / empty / other refused; CYRIUS_COVERAGE_FILE required (255 B edge); the predefine in the entry and an include; kernel / EFI / shared / object refused; no source spelling; flag-table headroom; mode off byte-identical; the per-fn counters, the map and the exit dump exact on x86 (every codegen mode), aarch64, the native fork, riscv64, PE (main.cyr and main_win) and cx; every exit route (the constant-numbered exit syscalls per target, panic, the bounds checker, fork, threads; #naked / runtime-variable residuals; agnos and Darwin structural); every fn shape (#inline replays, closures, generics, methods, async bodies, #naked as not instrumented, no __cyrius_ record, defer, tail calls, the top-level micro-frame); the guide's example, quoted texts, reserved names and derive line rule held to the compiler$DRV_NOTYET_SAID"
 exit 0
