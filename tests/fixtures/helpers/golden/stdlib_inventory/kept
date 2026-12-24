@@ -22,7 +22,13 @@ lib/alpha.cyr:67 alpha_places: k_published
 lib/alpha.cyr:68 alpha_places: k_released
 lib/alpha.cyr:69 alpha_places: k_swapped
 lib/alpha.cyr:74 keep: k_method
+lib/alpha.cyr:93 alpha_scaled: k_scaled
+lib/alpha.cyr:94 alpha_scaled: k_shifted
+lib/alpha.cyr:95 alpha_scaled: k_wrapped
+lib/alpha.cyr:97 alpha_scaled: k_back
+lib/alpha.cyr:98 alpha_scaled: k_slot
+lib/alpha.cyr:99 alpha_scaled: k_padded
 lib/beta.cyr:61 beta_far: k_direct
 lib/unicode/table.cyr:6 table_init: k_table
-stdlib_inventory: 6 fns answer heap memory, 24 places put it in a top-level variable
+stdlib_inventory: 7 fns answer heap memory, 30 places put it in a top-level variable
 --- stderr

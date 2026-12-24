@@ -59,7 +59,9 @@
 # initializer, an element or a field of it too), or a store64, atomic_store, atomic_store_release or atomic_cas at its
 # address. Every target's arm is read. _io_keep and mmap_anon answer memory no reset touches (_io_keep's callers take
 # it again on cx and agnos, which have no such memory), so they are not followed. It does not see an address kept inside
-# a block, one handed to a fn that keeps it, or one taken from a fn's second value, a fold's fn or a fn pointer.
+# a block; one handed to a fn that keeps it; one taken from a fn that returns two values (the first of them too), a
+# fold's fn or a fn pointer; one assigned in the header of a `for (..)`; or one rounded by a `/` and a `*`, or by two
+# shifts (by a mask it does).
 #
 # Exit: 0 · 1 a document or module the figures cannot be placed in, or a ladder --gaps names · 2 usage / setup. Linux
 # only. Its row: tests/gates/toolchain/dev_helpers_match_golden.sh. CHANGELOG [6.8.1] [6.8.3]
@@ -1040,24 +1042,31 @@ fn _sk_module(m: *Mod, code): i64 {
     return 0;
 }
 
-# 1 when the value text [p, e), in `body`, is heap memory: one such address, with offsets and masks around it. The
-# difference of two is a size, and a comparison, a product or what a call's arguments hold is no address.
-fn _sk_is_heap(body: *Body, p, e): i64 {
+# How many heap addresses the value text [p, e), in `body`, adds up to. One that is taken away counts against one that
+# is added, so the difference of two is 0, a size. An offset, scaled or not, and a mask change nothing. What `*`, `/` or
+# `%` makes of an address, a comparison, a shift and what a call's arguments hold are no address. A `( .. )` is a value
+# of its own.
+fn _sk_addrs(body: *Body, p, e): i64 {
     var sum = 0;
-    var sign = 1;               # of the next term
+    var last = 0;               # what the operand before added: a `*`, `/` or `%` after it takes that back ..
+    var factor = 0;             # .. and is 1 here until its right side is read, which adds nothing
+    var sign = 1;               # of the next operand
     var unary = 1;              # 1 where an operand is due: an `&` there takes an address
     while (p < e) {
         var c = load8(p);
         if (c == 32 || c == 9 || c == 10 || c == 13) { p = p + 1; continue; }
-        if (_src_ident_char(c) == 1) {
-            var q = p + _src_ident_end(p, 0, e - p);
+        if (c == 40 || _src_ident_char(c) == 1) {
+            var q = p;
+            if (c == 40) { q = p + _sk_skip(p, 0, e - p); } else { q = p + _src_ident_end(p, 0, e - p); }
             var a = q + _src_skip_ws_nl(q, 0, e - q);
             var nx = 0;
             if (a < e) { nx = load8(a); }
             var hit = 0;
-            if (nx == 40) { hit = _src_ids_has(_sk_fns, p, q - p); }
+            if (c == 40) { hit = _sk_addrs(body, p + 1, q - 1); }
+            elif (nx == 40) { hit = _src_ids_has(_sk_fns, p, q - p); }
             elif (nx != 91 && nx != 46) { hit = _sk_in(body.heap, p, q - p); }
-            if (hit == 1) { sum = sum + sign; }
+            if (factor == 0) { last = sign * hit; }
+            sum = sum + last;
             while (a < e && (nx == 40 || nx == 91 || nx == 46)) {       # over the call's arguments, `[i]`, `.f`
                 if (nx == 46) { q = a + 1 + _src_ident_end(a + 1, 0, e - a - 1); }
                 else { q = a + _sk_skip(a, 0, e - a); }
@@ -1066,23 +1075,35 @@ fn _sk_is_heap(body: *Body, p, e): i64 {
                 if (a < e) { nx = load8(a); }
             }
             p = q;
-            sign = 1;
+            factor = 0;
             unary = 0;
             continue;
         }
-        if (c == 60 || c == 62 || c == 33 || c == 61 || c == 42 || c == 47 || c == 37) { return 0; }    # < > ! = * / %
+        if (c == 60 || c == 62 || c == 33 || c == 61) { return 0; }     # < > ! =
         if (c == 38 || c == 124) { if (p + 1 < e) { if (load8(p + 1) == c) { return 0; } } }            # && ||
         if (c == 38 && unary == 1) {        # `&x`: x's own address
             p = p + 1 + _src_ident_end(p + 1, 0, e - p - 1);
+            factor = 0;
             unary = 0;
             continue;
         }
+        if (c == 42 || c == 47 || c == 37) { sum = sum - last; factor = 1; }        # * / %
+        last = 0;
+        sign = 1;
         if (c == 45) { sign = 0 - 1; }
-        elif (c != 40) { sign = 1; }
-        if (c != 41) { unary = 1; }
+        unary = 1;
         p = p + 1;
+        if (p < e && (c == 42 || c == 43 || c == 45)) {     # the second character of `+%`, `+|`, `+?` and their like
+            c = load8(p);
+            if (c == 37 || c == 124 || c == 63) { p = p + 1; }
+        }
     }
-    if (sum > 0) { return 1; }
+    return sum;
+}
+
+# 1 when the value text [p, e), in `body`, is heap memory.
+fn _sk_is_heap(body: *Body, p, e): i64 {
+    if (_sk_addrs(body, p, e) > 0) { return 1; }
     return 0;
 }
 

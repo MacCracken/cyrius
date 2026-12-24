@@ -93,6 +93,29 @@ fn alpha_new(n): i64 {
     if (b == 0) { return 0; }
     return b;
 }
+
+# An address with a scaled offset is an address, and so is what a fn makes of one.
+var k_scaled = 0;
+var k_shifted = 0;
+var k_wrapped = 0;
+var k_back = 0;
+var k_slot = 0;
+var k_padded = 0;
+fn alpha_scaled(n): i64 {
+    var p = alloc(64);
+    k_scaled = p + n * 8;
+    k_shifted = p + (n << 3);
+    k_wrapped = n +% p;
+    var q = p + 64;
+    k_back = q - (q - p);
+    k_slot = alpha_slot(n);
+    k_padded = p + p % 16 * 8;
+    return 0;
+}
+fn alpha_slot(n): i64 {
+    var b = alloc(64);
+    return n * 8 + b;
+}
 == lib/beta.cyr
 var n_truth = 0;
 var n_size = 0;
@@ -155,6 +178,27 @@ fn mmap_anon(n): i64 { return alloc(n); }
 
 # The variable is another module's.
 fn beta_far(): i64 { k_direct = alloc(8); return 0; }
+
+# What `*`, `/` or `%` makes of an address, or of the difference of two, is a number.
+var n_product = 0;
+var n_factor = 0;
+var n_quotient = 0;
+var n_rest = 0;
+var n_count = 0;
+var n_less = 0;
+var n_clamped = 0;
+fn beta_numbers(n): i64 {
+    var p = alloc(64);
+    var q = p + 64;
+    n_product = p * 3;
+    n_factor = 3 * p;
+    n_quotient = p / 8;
+    n_rest = p % 16;
+    n_count = (q - p) / 8;
+    n_less = n - (p - q);
+    n_clamped = q -| p;
+    return 0;
+}
 == lib/foldy.cyr
 var fold_kept = alloc(8);
 fn foldy(): i64 { fold_kept = alloc(8); return alloc(8); }

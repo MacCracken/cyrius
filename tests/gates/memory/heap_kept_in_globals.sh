@@ -22,8 +22,9 @@
 #
 # WHAT IT DOES NOT SEE. An address kept inside a block or a struct the variable points at (a list in a table). One that
 # goes through a call it does not follow: a fn that keeps its own parameter (lib/io.cyr's _io_contain_refuse does so with
-# _io_contain_link and _io_contain_root, beside the three below), a fn pointer, a fold's fn, a fn's second value. And
-# it does not check a reason: that is the reader's.
+# _io_contain_link and _io_contain_root, beside the three below), a fn pointer, a fold's fn, a fn that returns two values
+# (`var a, b = f();`: neither). One assigned in the header of a `for (..)`. One rounded by a `/` and a `*`, or by two
+# shifts (by a mask it does). And it does not check a reason: that is the reader's.
 #
 # MUTATION (programs/dev/mutate.cyr runs these): each of trait.cyr's vtables back on the heap, by a flag and by a store;
 # a reviewed row deleted; a reviewed place gone from its module; the reader blind to a returned local.
