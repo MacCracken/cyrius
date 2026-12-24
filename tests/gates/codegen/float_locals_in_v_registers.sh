@@ -33,6 +33,11 @@
 #       PICKER_CAP=0 wrote the default's bytes, DUMP=1 printed nothing.
 #   (7) O's proof: a compare's left operand in d0 is walked for deadness like any operand (`fcmp` writes no d
 #       register), and a tail call's unresolved `b` leaves the fn: an operand read on a path to either keeps its move.
+#   (8) the f32v4 column product costs at most half the scalar one (6.8.2; x86's row is (13d) of
+#       float_temporaries_in_xmm.sh). An instruction counts 4 times for each loop round it, every loop of both taking 4
+#       turns, and a call counts its fn's instructions (the digest both end in is left out). A column calls nothing: its
+#       splats are inlined.
+#       docs/development/issues/archived/2026-12-21-aarch64-f32v4-value-forms-run-a-kernel-loop.md
 #
 # MUTATION PROOF (programs/dev/mutate.cyr): the landing ignored (S1 across an if-expression's join, 4, 5); a call not
 # recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's
@@ -49,6 +54,8 @@
 # mutant: fcmp_left_unwalked src/backend/aarch64/emit.cyr _a64fr_opnd "if ((w & 0x5F203C00) == 0x1E202000 || (w & 31) != x) {" => "if ((w & 31) != x) {" -> "(7) fcc"
 # mutant: tail_b_followed src/backend/aarch64/emit.cyr _a64fr_dd "        if (tg == q) { return 0; }\n" => "" -> "(7) ftc"
 # mutant: knobs_unread_native src/main_aarch64_native.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) src/main_aarch64_native.cyr"
+# mutant: vec_direct_off src/backend/aarch64/emit.cyr - "var _BACKEND_VEC_IN_PLACE = 1;" => "var _BACKEND_VEC_IN_PLACE = 0;" -> "(8) the f32v4 column product"
+# mutant: splat_called lib/simd.cyr - "#ifdef CYRIUS_ARCH_AARCH64\n#inline\n#endif\nfn f32v4_splat(" => "fn f32v4_splat(" -> "(8) vprod_r"
 # CHANGELOG [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -349,6 +356,45 @@ if CYRIUS_SYMS="$T/dd.syms" "$T/cca" < "$T/dd.cyr" > "$T/dd" 2> "$T/dd.err" && [
     fi
 else
     bad "(7) the probe does not compile for aarch64: $(grep -m1 '^error' "$T/dd.err")"
+fi
+# ── row 8: the f32v4 column product against the scalar one ───────────────────────────────────────
+# cost <fn>: the instructions one call of it runs, vdig's left out, and the calls in it to any other fn but vcol (`$T/v`)
+cost() {
+    awk -v f="$1" '
+        function pad(h) { while (length(h) < 16) h = "0" h; return h }
+        function run(g, s, e, i, j, w, c) {
+            if (!(g in at)) { miss = 1; return 0 }
+            s = ix[sa[at[g]]]; e = at[g]
+            while (e < n && sa[e] == sa[at[g]]) e++
+            e = ix[sa[e]] - 1
+            for (i = s; i <= e; i++) {
+                w = 1
+                for (j = s; j <= e; j++) if (M[j] != "bl" && TG[j] >= A[s] && TG[j] <= A[j] && TG[j] <= A[i] && A[i] <= A[j]) w *= 4
+                c += w
+                if (TG[i] != "" && (TG[i] < A[s] || TG[i] > A[e]) && nm[TG[i]] != "vdig") {   # bl, or a tail call
+                    if (g == f && nm[TG[i]] != "vcol") calls++
+                    c += w * run(nm[TG[i]])
+                }
+            }
+            return c
+        }
+        FNR == NR { n++; sa[n] = pad($1); if (!($2 in at)) at[$2] = n; if (!(sa[n] in nm)) nm[sa[n]] = $2; next }
+        { a = $1; sub(/:$/, "", a); m++; A[m] = pad(a); ix[A[m]] = m; M[m] = $2; TG[m] = ""
+          if ($2 ~ /^(b|bl|b\..*|cbn?z|tbn?z)$/) for (i = 3; i <= NF; i++) if ($i ~ /^0x[0-9a-f]+$/) TG[m] = pad(substr($i, 3)) }
+        END { r = run(f); if (miss) r = 0; print r, calls + 0 }' "$T/v.syms" "$T/v.dis"
+}
+if CYRIUS_SYMS="$T/v.syms" "$T/cca" < "$ROW" > "$T/v" 2> "$T/v.err" && [ -s "$T/v" ]; then
+    llvm-objdump -d --no-show-raw-insn "$T/v" 2> /dev/null | grep -E '^ *[0-9a-f]+:' > "$T/v.dis" || true
+    set -- $(cost vprod_r) $(cost sprod_v)
+    if [ "$1" -gt 0 ] && [ "$3" -gt 0 ]; then
+        rr=$(($3 * 100 / $1)); rr="$((rr / 100)).$(printf '%02d' $((rr % 100)))x"
+        if [ "$3" -ge $((2 * $1)) ]; then ok "(8) the f32v4 column product: $1 instructions, the scalar one $3 ($rr cheaper; the issue's line: at least 2x)"
+        else bad "(8) the f32v4 column product: $1 instructions against the scalar one's $3 ($rr; the issue's line: at least 2x cheaper)"; fi
+        if [ "$2" = 0 ]; then ok "(8) vprod_r: a column calls no fn, its splats are inlined"
+        else bad "(8) vprod_r: $2 calls in the product beside vcol's and the digest's (want 0: a splat is inlined)"; fi
+    else bad "(8) cannot count the products (vprod_r '$1', sprod_v '$3')"; fi
+else
+    bad "(8) $ROW does not compile for aarch64: $(grep -m1 '^error' "$T/v.err")"
 fi
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — aarch64 keeps float locals in v16-v31 ($GATE_ROWS rows)"; exit 0; fi
 echo "FAIL: $G — $GATE_FAILS check(s) failed"

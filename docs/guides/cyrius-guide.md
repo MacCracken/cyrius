@@ -6433,13 +6433,14 @@ fn point(x, y, z): f64v4 {
   written. A written `0` takes no code, and the same parameter in every lane is a broadcast. A lane left out, stored
   out of order or stored twice, or anything else between the declaration and the `return`, is the plain stores it was:
   the same value, for more instructions. `*_make` and `*_splat` are such bodies, inlined where they are called (but not on
-  Win64, where a call that returns a vector is never inlined, and not `f32v8_make` / `f32v8_splat`; `*_splat` is a call
-  on aarch64).
+  Win64, where a call that returns a vector is never inlined, and not `f32v8_make` / `f32v8_splat`).
 
 Every other target computes the same values by the ordinary loads, stores and loops. Through 6.7.22 x86 did too, for
 four `f64` lanes and for every constructor: a loop over particle pairs on `f64v4` ran 292 instructions a pair, and 159 now.
 aarch64 did through 6.8.1 for every operation and lane read: `f32v4_mul` in a fn of its own was 43 instructions with a
-loop in it, and is 15 now, one `fmul v0.4s` among them.
+loop in it, and is 14 now, one `fmul v0.4s` among them. There a statement also finds in its register what the one before
+it made: `a = f64v2_mul(a, h);` twice loads `a` once, and the 4 x 4 `f32v4` column product runs 2.5 times fewer
+instructions than the scalar one, where it ran more.
 
 ### Runtime capability gating (x86)
 
