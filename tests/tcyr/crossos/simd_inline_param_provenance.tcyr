@@ -88,6 +88,14 @@ fn sub_square(a: f64v2, b: f64v2): f64v2 {
     f64v_mul(&r, &b, &b, 2);
     return r;
 }
+# 6.8.2: and with `a` as the second operand, read in v0 where its copy left it: no load says the copy is needed
+#inline
+fn sub_square_4(a: f64v4, b: f64v4): f64v4 {
+    var r: f64v4;
+    f64v_sub(&b, &b, &a, 4);
+    f64v_mul(&r, &b, &b, 4);
+    return r;
+}
 
 # 6.7.23: a LATER argument that writes the variable an earlier one passed. The body read through to the caller's variable,
 # which nothing in the BODY had written: `dbl(v, bump(&v))` added the lanes bump stored. CHANGELOG [6.7.23]
@@ -412,6 +420,9 @@ fn main(): i64 {
     t = sub_square(sx, q);
     assert_eq(f64v2_lo(t), f64_from(36), "a - b into b, then b * b, lane 0");
     assert_eq(f64v2_hi(t), f64_from(25), "a - b into b, then b * b, lane 1");
+    tq = sub_square_4(m, n);
+    assert_eq(is2(&tq, 81, 324), 1, "b - a into b, then b * b, 32 bytes, the first two lanes");
+    assert_eq(is2(&tq + 16, 729, 1296), 1, "and the last two");
     assert_eq(f64v2_lo(p), f64_from(1), "the caller's p is untouched");
     assert_eq(f64v2_hi(sx), f64_from(25), "the caller's sx is untouched");
 
