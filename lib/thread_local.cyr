@@ -97,9 +97,8 @@ include "lib/alloc.cyr"
 # The Linux and Windows slot blocks are private anonymous mappings (mmap_anon). CHANGELOG [6.7.19]
 include "lib/mmap.cyr"
 
-# Write the refusal `m` (NUL-terminated) to stderr; the caller then exits 70. The one body the
-# refusals below (a slot outside the range, an unregistered thread, a foreign-TLS stranger, no
-# TlsAlloc index) each open-coded with their own strlen loop.
+# Write the refusal `m` (NUL-terminated) to stderr; the caller then exits 70. The one body of every
+# refusal below.
 fn _tlocal_say(m): i64 {
     var n = 0;
     while (load8(m + n) != 0) { n += 1; }
@@ -111,8 +110,9 @@ fn _tlocal_say(m): i64 {
 # from any thread. The usual way to such a slot is thread_local_alloc's -1, used without a look. Both
 # took it until 6.8.3: on Windows the word before a thread's block is its pool's "held" flag, so a 0
 # stored at slot -1 gave the block to another thread; on macOS and agnos it is another variable, and
-# before a Linux block it is the thread's stack or no memory at all. Slots 128 to 511 fit the 4 KB block
-# Linux maps, and nothing the other targets have. CHANGELOG [6.8.3]
+# before a Linux block it is the thread's own stack, another mapping of the program's, or no memory at
+# all. Slots 128 to 511 fit the 4 KB block Linux maps, and nothing the other targets have.
+# CHANGELOG [6.8.3]
 fn _tlocal_bad_slot(): i64 {
     #assert _TLOCAL_MAX_SLOTS == 128, "the text below names the last slot, 127";
     _tlocal_say("thread_local: refused: a slot outside 0 .. 127 (thread_local_alloc answers -1 when none is left)\n");
