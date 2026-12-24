@@ -14,7 +14,7 @@
 #       relocations in the code itself were made all the same; the same of the system's libc. A segment that
 #       dynlib_init has a word to store in is left writable                                  (a signal there)
 #   U   dynlib_unresolved counts an import nobody defines, once, and names it; a weak one may be missing
-#   L   a hundred refused opens leave the process mapped as it was                    (the mapper: 200 maps)
+#   L   a hundred refused opens leave the process mapped as it was, and no file open  (the mapper: 200 maps)
 #   S   a kernel that refuses a map or a protection (a seccomp filter): the open answers 0 and leaves nothing
 #       behind, unless another library holds addresses in it already                       (a dead handle)
 #   F   the mapper on a good file: the code is there and is not writable, the zeros are zero
@@ -301,6 +301,8 @@ fn _ed_skipped_rows(): i64 {
     _ed_skipped(42, 42, 2, "K the second of a TLSDESC pair's words is outside it");
     _ed_poke(EL_RELA, 8, EL_STRS + 41);               # the address's sixth byte is the table's last
     _ed_skipped(0, 0, 1, "K a relocation leaves the string table with no NUL at its end");
+    _ed_poke(EL_RELA, 8, EL_HASH);
+    _ed_skipped(0, 0, 1, "K a relocation writes over the hash table's counts");
     _ed_poke(el_dyn_value(&_ed_b, 6), 8, EL_GAP_AT);
     _ed_skipped(0, 0, 2, "K the symbols are in the page no segment has");
     _ed_poke(EL_PH_TABLES + 4, 4, 0);
@@ -312,6 +314,10 @@ fn _ed_skipped_rows(): i64 {
     _ed_skipped(0, 0, 2, "K no hash table, and symbols at the library's end");
     _ed_poke(el_dyn_value(&_ed_b, 1), 8, 0 - (1 << 40));
     _ed_skipped(42, 42, 3, "K the library it needs has its name before the strings");
+    # No entry ends the section, and the half entry would be DT_STRSZ, its value outside: 0
+    _ed_poke(EL_DYN + EL_DYN_SIZE - 48, 8, 0x6FFFFFFF);
+    _ed_poke(EL_DYN + EL_DYN_SIZE - 32, 8, 0x6FFFFFFF);
+    _ed_poke(EL_DYN + EL_DYN_SIZE - 16, 8, 10);
     _ed_poke(EL_PH_DYNAMIC + 32, 8, EL_DYN_SIZE - 8);
     _ed_skipped(42, 42, 3, "K the dynamic section ends in half an entry");
     return 0;
@@ -431,6 +437,11 @@ fn _ed_import_rows(): i64 {
     assert_eq(_ed_got(6), 0, "U and no name");
     assert_eq(_ed_got(7), 0 - 1, "U handle 0 answers -1");
     assert_eq(_ed_got(8), 0, "U and no name");
+    _ed_poke(EL_SYMS + 48 + 4, 2, 0x12);              # maybe_fn is not weak: a second one
+    _ed_save(EL_SIZE);
+    _ed_run(&_ed_imports);
+    assert_eq(_ed_got(2), 2, "U two imports nobody defines are two");
+    assert_eq(_ed_got(3), 1, "U and the first is the one named");
     _ed_poke(EL_SYMS + 24 + 4, 2, 0x22);              # absent_fn is weak
     _ed_save(EL_SIZE);
     _ed_run(&_ed_imports);
@@ -467,10 +478,13 @@ fn _ed_import_rows(): i64 {
 
 # ---- L: refused opens leave nothing ----
 
-# What a hundred refusals by both loaders add to _ed_mapped (0 and 1); 2: how many were refusals.
+# What a hundred refusals by both loaders add to _ed_mapped (0 and 1); 2: how many were refusals; 3: how much
+# higher the lowest free file descriptor is after them.
 fn _ed_hundred(): i64 {
     var info[64];
     var refused = 0;
+    var lowest = sys_open(&_ed_a, O_RDONLY, 0);
+    sys_close(lowest);
     var before = _ed_mapped();
     for (var i = 0; i < 100; i += 1) { if (dynlib_open(&_ed_a) == 0) { refused = refused + 1; } }
     var after = _ed_mapped();
@@ -479,6 +493,7 @@ fn _ed_hundred(): i64 {
     for (var i = 0; i < 100; i += 1) { if (_fdlopen_mmap_elf(&_ed_a, &info) < 0) { refused = refused + 1; } }
     _ed_put(1, _ed_mapped() - before);
     _ed_put(2, refused);
+    _ed_put(3, sys_open(&_ed_a, O_RDONLY, 0) - lowest);
     return 0;
 }
 
@@ -488,6 +503,7 @@ fn _ed_left(refused, what): i64 {
     assert_eq(_ed_got(2), refused, "L   each open was refused");
     assert_eq(_ed_got(0), 0, "L   nothing more is mapped after dynlib_open's hundred");
     assert_eq(_ed_got(1), 0, "L   nor after the mapper's");
+    assert_eq(_ed_got(3), 0, "L   and no file is left open");
     return 0;
 }
 
