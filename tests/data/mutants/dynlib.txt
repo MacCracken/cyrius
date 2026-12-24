@@ -37,7 +37,7 @@ dynlib_hash_written_over lib/dynlib.cyr _gnu_hash_lookup "    if (_dynlib_hash_o
 dynlib_chain_link_unchecked lib/dynlib.cyr _gnu_hash_lookup "        if (_dynlib_in_span(h, link, 4) == 0) { return 0; }\n" => "" -> platform/elf_load_damaged.tcyr "K the bucket names a symbol past the library"
 dynlib_symbol_unchecked lib/dynlib.cyr _dynlib_symbol "    if (_dynlib_in_span(h, sym, SYM_SIZE) == 0) { return 0; }\n" => "" -> platform/elf_load_damaged.tcyr "K a relocation names a symbol past the library"
 dynlib_table_unchecked lib/dynlib.cyr _dynlib_table_ok "at == 0 || size == 0 || " => "at != 0 || size == 0 || " -> platform/elf_load_damaged.tcyr "D DT_RELASZ runs past it"
-dynlib_tlsdesc_one_word lib/dynlib.cyr _dynlib_process_rela "{ words = 16; }" => "{ words = 8; }" -> platform/elf_load_damaged.tcyr "K the second of a TLSDESC pair's words is outside it"
+dynlib_tlsdesc_one_word lib/dynlib.cyr _dynlib_process_rela "{ words = 16; }" => "{ words = 8; }" -> platform/elf_load_damaged.tcyr "K and it is not written"
 dynlib_symbol_value_outside lib/dynlib.cyr dynlib_sym "    if (_dynlib_in_span(handle, addr, 0) == 0) { return 0; }" => "" -> platform/elf_load_damaged.tcyr "K a symbol's value is outside the library"
 dynlib_code_left_writable lib/dynlib.cyr _dynlib_link "if (_dynlib_protect(bias, ph) == 0) {" => "if (0 == 1) {" -> platform/elf_load_damaged.tcyr "W no page of the process is both written to and run"
 dynlib_later_word_protected lib/dynlib.cyr _dynlib_link "        if (_dynlib_stored_later(h, ph) == 1) { continue; }\n" => "" -> platform/elf_load_damaged.tcyr "W dynlib_init on a library with an IRELATIVE relocation in its code"

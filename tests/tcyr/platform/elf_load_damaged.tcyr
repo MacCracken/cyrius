@@ -279,6 +279,20 @@ fn _ed_skipped(a, w, slots, what): i64 {
     return 0;
 }
 
+# 1 when the open wrote the second word of the TLSDESC pair at the library's end, which is the first word past it.
+# Something else may be mapped there, the pages the children answer in among it, so a store is no signal every
+# time; the kernel is asked for the word, as a read of it may be one.
+fn _ed_ask_past(): i64 {
+    var h = dynlib_open(&_ed_a);
+    var ends[16];
+    var word[8];
+    store64(&word, 0);
+    if (sys_pipe(&ends) == 0 && sys_write(load32(&ends + 4), _dynlib_bias(h) + EL_SPAN, 8) == 8) {
+        sys_read(load32(&ends), &word, 8);
+    }
+    return _ed_put(0, load64(&word) == EL_WORD_AT - load64(h + _DYNLIB_TLS_OFF));
+}
+
 fn _ed_skipped_rows(): i64 {
     test_group("K: one bad symbol, index or relocation");
     _ed_skipped(42, 42, 3, "K the library as it is");
@@ -300,6 +314,10 @@ fn _ed_skipped_rows(): i64 {
     _ed_poke(EL_RELA, 8, EL_SPAN - 8);
     _ed_poke(EL_RELA + 8, 8, 36);
     _ed_skipped(42, 42, 2, "K the second of a TLSDESC pair's words is outside it");
+    _ed_poke(EL_RELA, 8, EL_SPAN - 8);
+    _ed_poke(EL_RELA + 8, 8, 36);
+    _ed_save(EL_SIZE);
+    assert_eq(_ed_run(&_ed_ask_past) + _ed_got(0), 0, "K and it is not written");
     _ed_poke(EL_RELA, 8, EL_STRS + 41);               # the address's sixth byte is the table's last
     _ed_skipped(0, 0, 1, "K a relocation leaves the string table with no NUL at its end");
     _ed_poke(EL_RELA, 8, EL_HASH);
