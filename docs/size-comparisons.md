@@ -126,9 +126,9 @@ the bytes of an unstripped Rust exit42
 - cycc_win (the PE32+ compiler): **3,489,792 B** (6.8.2)
 - cycc_cx (cyrius-x bytecode cross): **2,491,544 B** (6.8.2)
 - cycc-native-aarch64 (aarch64-hosted, verified on pi): **3,538,256 B** (6.8.2)
-- cycc compiles itself in @@SELF_S@@ s (no cache, no incremental build —
-  just `cat src/main.cyr | cycc > cycc_new`; 556 ms in the `bench-history.csv`
-  row the 6.7.24 release gate recorded). Read one run with suspicion: see
+- cycc compiles itself in ~0.33 s (no cache, no incremental build —
+  just `cat src/main.cyr | cycc > cycc_new`; 325 ms in the `bench-history.csv`
+  row 6.8.2 recorded on a quiet Ryzen AI 9 HX PRO 370, the fast cores). Read one run with suspicion: see
   [benchmarks.md](benchmarks.md).
 - Core toolchain: **19,460,872 B (~19.5 MB)** across compiler
   + 5 cross-compilers + linker (cyrld) + LSP (cyrius-lsp) + formatter
