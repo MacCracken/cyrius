@@ -395,6 +395,7 @@ fn _tn_ext_seen_before(ep, upto, et): i64 {
 
 # The servers' walk of a ClientHello's extension block (`ep`, `total` bytes), run once before any
 # lookup by the 1.2 parse (_tn_12_parse_client_hello) and the 1.3 parse (_tn_parse_client_hello):
+# (6.8.3: the client walks a CertificateRequest's with it too, _tn_13_parse_cert_request)
 # 0 if the block does not frame (decode_error) — an entry's 4-byte header or its data outside the
 # block, or the last one not ending at `total`; else 2 if it names a type twice (illegal_parameter:
 # RFC 5246 §7.4.1.4 / RFC 8446 §4.2, no more than one extension of a type in a block — the client
@@ -610,7 +611,8 @@ fn tls_native_client_parse_server_hello(ctx, sh, sh_len): i64 {
     if (_tn_find_ext(ext_ptr, ext_total, TLS_EXT_SUPPORTED_VERSIONS, &sv_dp, &sv_dl) != 1) {
         return _tn_hs_refuse(ctx, TLS_AD_PROTOCOL_VERSION, TLS_ERR_VERSION);
     }
-    if (sv_dl < 2) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # exactly the one version, as in a HelloRetryRequest (`< 2` let more through). CHANGELOG [6.8.3]
+    if (sv_dl != 2) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     if (_tn_be16_r(sv_dp) != 0x0304) { return _tn_hs_refuse(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_VERSION); }
     store64(ctx + TLS_CTX_OFF_VERSION, TLS_VERSION_1_3);
     var ks_dp = 0;
@@ -773,6 +775,22 @@ fn _tn_flight_complete(buf, len, end_type): i64 {
     return 0;
 }
 
+# Client: the body of the CertificateRequest in a TLS 1.3 server's flight (`body`, `n` bytes; RFC 8446 §4.3.2): the
+# request context, empty in a handshake (our Certificate answers with an empty one), then the extensions, which fill the
+# message, each whole and none twice. What they say is not read: the client offers its one certificate whatever they
+# list. Returns TLS_OK, or the refusal (_tn_hs_refuse: decode_error; illegal_parameter for an extension named twice).
+# The message was passed over unread. CHANGELOG [6.8.3]
+fn _tn_13_parse_cert_request(ctx, body, n): i64 {
+    if ((load8(body) & 0xFF) != 0) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # inside the flight, whatever `n` is: a Finished follows. Under 3 bytes never fit.
+    if (3 + _tn_be16_r(body + 1) != n) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    var xw = _tn_ch_ext_walk(ctx, body + 3, n - 3);
+    if (xw < 0) { return _tn_ctx_fail(ctx, xw); }
+    if (xw == 0) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    if (xw == 2) { return _tn_hs_refuse(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_HANDSHAKE_FAILED); }
+    return TLS_OK;
+}
+
 # Client: read + process the server's (encrypted) handshake flight —
 # EncryptedExtensions, Certificate, CertificateVerify, Finished — which may
 # span multiple TLS records. Returns TLS_OK on a complete, verified flight,
@@ -857,6 +875,8 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (mt == TLS_HS_CERTIFICATE_REQUEST) {
+        var qw = _tn_13_parse_cert_request(ctx, plain + pos + _TLS_HANDSHAKE_HEADER_LEN, ml);
+        if (qw != TLS_OK) { return qw; }
         var cr_total = _TLS_HANDSHAKE_HEADER_LEN + ml;
         tls_native_transcript_update(ts, plain + pos, cr_total);
         store64(ctx + TLS_CTX_OFF_CERT_REQUESTED, 1);

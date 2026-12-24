@@ -218,6 +218,10 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   unsupported_extension, since the client asks for none. Until 6.8.1 the client read the list as
   far as it made sense and did not look at the extensions. A certificate after the leaf that does
   not parse is still left out.
+  **So does its CertificateRequest** (§4.3.2; 6.8.3): an empty request context and extensions that fill the message,
+  each whole; anything else is decode_error, and one named twice illegal_parameter. What the extensions say is still
+  not read. Until 6.8.3 the message was passed over unread. A supported_versions of more than 2 bytes in a ServerHello
+  is decode_error too (6.8.3), as it was in a HelloRetryRequest.
   **A message the keys change behind ends its record** (RFC 8446 §5.1; 6.8.3): a byte behind the ServerHello, or behind
   the Finished in the server's flight, is unexpected_message (`TLS_ERR_PROTOCOL`), and so is one behind a
   HelloRetryRequest. It was dropped.
