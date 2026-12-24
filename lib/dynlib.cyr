@@ -309,8 +309,9 @@ const _DYNLIB_LAST = 0x7FFFFFFFFFFFF000;
 # Give the pages of segment `ph`, its addresses counted from `bias`, the protection the file asks for: 1, or 0
 # when the kernel refuses. The bits are not the same: p_flags has 4 for read and 1 for execute, PROT_READ is 1
 # and PROT_EXEC 4 (taken for each other, ld.so's own tables could not be read: 5.5.34). The pages can always be
-# read: x86 has none that are written to or run and not read, and the loader reads a library's tables for as
-# long as it is open. A header that loads nothing is a 1. Both loaders ask (lib/fdlopen.cyr). CHANGELOG [6.8.3]
+# read, whatever the file says: the loader reads a library's tables for as long as it is open, and a page that
+# may only be run faults on a read where the processor has protection keys. A header that loads nothing is a 1.
+# Both loaders ask (lib/fdlopen.cyr). CHANGELOG [6.8.3]
 fn _dynlib_protect(bias, ph): i64 {
     if (_phdr_type(ph) != PT_LOAD || _phdr_memsz(ph) == 0) { return 1; }
     var prot = PROT_READ;
