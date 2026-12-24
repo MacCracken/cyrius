@@ -3040,7 +3040,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/install_signature_required.sh"
 # installed cyrius-init resolves them: install.sh's source-bootstrap path copied bin/ and lib/ only,
 # so `cyrius init` / `cyrius port` had no templates after a source install. install.sh's tarball,
 # refresh-only and source-bootstrap paths and scripts/ci.sh run hermetically (stub curl / git,
-# throwaway homes); install.ps1 is static.
+# throwaway homes); install.ps1 is static. 6.8.2: install.sh's closing list names what it installed.
 _chk_gate "$ROOT/tests/gates/toolchain/install_paths_ship_init_templates.sh"
 # 6.7.20 — `cyrius port` keeps the project it ports: a file it has (CLAUDE.md, roadmap, state,
 # guides, VERSION) is kept, its ci.yml / release.yml move to <old>/.github/workflows/, the manifest

@@ -1403,31 +1403,28 @@ fi
 
 printf "\n${BOLD}Cyrius ${VERSION} installed successfully!${RESET}\n\n"
 
-# Show what was installed — bin list from [release] (single source of truth).
+# What was installed, read from the slot. The lists of cyrius.cyml cannot say it here: an archive has no
+# cyrius.cyml and a source install has left its clone, so a list read from it was empty. CHANGELOG [6.8.2]
 echo "  Toolchain:"
-_SUMMARY_BINS=$(_parse_release_array bins)
-for bin in $_SUMMARY_BINS; do
-    if [ -x "$CYRIUS_HOME/bin/$bin" ]; then
-        printf "    ${GREEN}+${RESET} %s\n" "$bin"
-    fi
-done
-_SUMMARY_CROSS=$(_parse_release_array cross_bins)
-for bin in $_SUMMARY_CROSS; do
-    if [ -x "$CYRIUS_HOME/bin/$bin" ]; then
-        printf "    ${GREEN}+${RESET} %s (cross-compiler)\n" "$bin"
+for bin in "$CYRIUS_HOME/versions/$VERSION/bin"/*; do
+    if [ -f "$bin" ] && [ -x "$bin" ]; then
+        case "${bin##*/}" in
+            cycc_*|cycc-native-*) printf "    ${GREEN}+${RESET} %s (cross-compiler)\n" "${bin##*/}" ;;
+            *) printf "    ${GREEN}+${RESET} %s\n" "${bin##*/}" ;;
+        esac
     fi
 done
 echo ""
 echo "  To get started:"
-echo "    ${DIM}# restart your shell, or:${RESET}"
+printf "    ${DIM}# restart your shell, or:${RESET}\n"
 echo "    export PATH=\"\$HOME/.cyrius/bin:\$PATH\""
 echo ""
-echo "    ${DIM}# create a new project:${RESET}"
+printf "    ${DIM}# create a new project:${RESET}\n"
 echo "    cyrius init myproject"
 echo "    cd myproject"
 echo "    cyrius build src/main.cyr build/main"
 echo ""
-echo "    ${DIM}# manage versions:${RESET}"
+printf "    ${DIM}# manage versions:${RESET}\n"
 echo "    cyriusly list"
 echo "    cyriusly update"
 echo ""

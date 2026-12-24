@@ -27,6 +27,10 @@
 #      release-shaped tarball + its .sha256: the slot's templates equal the tree's. (Before 6.7.7
 #      ci.sh could not install a real tarball at all — tests/gates/toolchain/
 #      ci_installs_the_release_tarball.sh.)
+#   6  (6.8.2) install.sh ends by listing what it installed: after axis 1's archive and after axis 3's
+#      source install every program of the slot's bin/ has its line, a cross compiler marked so. The
+#      list was read from ./cyrius.cyml, which is in neither place, and was empty. On a terminal (bash,
+#      whose echo does not read escapes, under `script`) no line shows a raw `\033`
 # "Equal" is `diff -r` against programs/cyrius-init-templates, whose file count is floored so an
 # empty tree cannot read green.
 #
@@ -36,6 +40,9 @@
 # RED (an empty directory: "differ"); install.ps1's `Copy-Item "$Stage\programs\*"` line removed
 # -> axis 4 RED; ci.sh's templates copy removed -> axis 5 RED (and the 6.7.6 ci.sh -> axis 5 RED,
 # exit 1 "cycc not found"). Each mutant reddens its own axis alone.
+# mutant: list_from_manifest scripts/install.sh - "for bin in \"$CYRIUS_HOME/versions/$VERSION/bin\"/*; do\n    if [ -f \"$bin\" ] && [ -x \"$bin\" ]; then" => "for bin in $(_parse_release_array bins); do\n    if true; then" -> "axis 6 (archive)"
+# mutant: cross_unmarked scripts/install.sh - "cycc_*|cycc-native-*)" => "none)" -> "axis 6 (archive)"
+# mutant: raw_escape scripts/install.sh - "printf \"    ${DIM}# create a new project:${RESET}\\n\"" => "echo \"    ${DIM}# create a new project:${RESET}\"" -> "axis 6 (terminal)"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=install_paths_ship_init_templates
@@ -92,16 +99,40 @@ shipped() {
     return 0
 }
 
-# ── axis 1: the tarball path ──
+# listed <label> <home> — axis 6: the installer's closing list names every program of the slot's bin/
+listed() {
+    _miss=""; _n=0
+    for _f in "$2/store/versions/9.9.9/bin"/*; do
+        [ -f "$_f" ] && [ -x "$_f" ] || continue
+        _b=${_f##*/}; _n=$((_n + 1)); _x=""
+        case "$_b" in cycc_*|cycc-native-*) _x=" (cross-compiler)" ;; esac
+        grep -qxF "    + $_b$_x" "$W/out" || _miss="$_miss $_b$_x"
+    done
+    [ "$_n" -ge 1 ] && [ -z "$_miss" ] && { echo "  ok axis 6 ($1): the closing list names the $_n installed program(s)"; return 0; }
+    bad "axis 6 ($1): $_n program(s) installed, not in the closing list:$_miss"
+}
+
+# ── axis 1 (+6): the tarball path ──
 S1="$W/t1/stage/cyrius-9.9.9-$ARCH-$OSS"
 mkdir -p "$S1/bin" "$S1/lib" "$S1/programs" "$W/t1/cwd"
 printf '#!/bin/sh\necho stub-cycc\n' > "$S1/bin/cycc"
 chmod +x "$S1/bin/cycc"
+cp "$S1/bin/cycc" "$S1/bin/cycc_riscv64"
 printf 'fn x(): i64 { return 0; }\n' > "$S1/lib/x.cyr"
 cp -R "$TPL" "$S1/programs/"
 ( cd "$W/t1/stage" && tar czf "$W/t1/tb.tar.gz" "cyrius-9.9.9-$ARCH-$OSS" ) || { echo "FAIL: $NAME — cannot build the axis-1 tarball"; exit 1; }
 inst "$W/t1/cwd" "$W/h1" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" sh "$ROOT/scripts/install.sh"
 shipped "axis 1 (tarball path)" "$W/h1" && echo "  ok axis 1: the tarball path ships the templates ($NT files) to versions/<v>/programs"
+listed archive "$W/h1"
+if command -v script > /dev/null 2>&1 && command -v bash > /dev/null 2>&1 && [ "$OSS" = linux ]; then
+    inst "$W/t1/cwd" "$W/h6" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" TERM=xterm \
+        script -qec "bash '$ROOT/scripts/install.sh'" /dev/null
+    if [ "$RC" -eq 0 ] && LC_ALL=C grep -q "$(printf '\033')" "$W/out" && ! grep -qF '\033' "$W/out"; then
+        echo "  ok axis 6 (terminal): the closing text has colours and no raw escape"
+    else bad "axis 6 (terminal): exit $RC, raw escapes on $(grep -cF '\033' "$W/out") line(s)"; fi
+else
+    echo "  skip axis 6 (terminal): no \`script\` (util-linux) or no bash on this host"
+fi
 
 # ── axis 2: the refresh-only path, from a mini checkout ──
 M="$W/m2"
@@ -133,6 +164,7 @@ if [ "$OSS" = linux ]; then
         bad "axis 3 (source-bootstrap path): the run never reached the source bootstrap (exit $RC)"
     else
         shipped "axis 3 (source-bootstrap path)" "$W/h3" && echo "  ok axis 3: the source-bootstrap path ships the templates to versions/<v>/programs"
+        listed "source install" "$W/h3"
     fi
 else
     echo "  skip axis 3: install.sh's source bootstrap is Linux-only (it refuses on $OSS)"
@@ -175,4 +207,4 @@ else
 fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }
-echo "PASS: $NAME (the tarball, refresh-only and source-bootstrap paths of install.sh, install.ps1 and scripts/ci.sh ship programs/cyrius-init-templates)"
+echo "PASS: $NAME (the tarball, refresh-only and source-bootstrap paths of install.sh, install.ps1 and scripts/ci.sh ship programs/cyrius-init-templates; install.sh lists what it installed)"
