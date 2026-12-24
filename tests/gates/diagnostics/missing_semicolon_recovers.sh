@@ -95,6 +95,7 @@
 #       U31 U32 U49 U50 a list with a declaration below it, and that one's own error
 #   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
 #       loop; I4 I5 the controls
+#       C3 C4 (6.8.2): a const's open `(` ran on past every error below
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -164,6 +165,7 @@
 # mutant: resync_at_for src/common/util.cyr _sync_kw_at "if (t == 77 || t == 167 || t == 101) {" => "if (t == 77) {" -> "I2 "
 # mutant: resync_at_any_union src/common/util.cyr _sync_kw_at "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 1; }" => "return 1;" -> "I5 "
 # mutant: resync_after_semi src/common/util.cyr _sync_kw_at "if (TOKTYP(S, k - 1) == 5) { return 1; }" => "" -> "I6 "
+# mutant: const_paren_deep src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "if (t == 13) { d = d + 1; }" => "if (t == 13 || t == 10) { d = d + 1; }" -> "C3 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -1181,8 +1183,22 @@ impl R 5 { fn n(self): i64 { return 1; } }
 error:<source>:3:8: expected '{' (an inherent \`impl Type {\`) or 'for' (\`impl Trait for Type {\`)
 error:<source>:4:22: $UZ"
 
-# The corpus floor: 134 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 537 ] || bad "floor: $((pass + fail)) row-legs ran (floor 537) - rows or legs were lost"
+# ---- C: a const's open `(` (`_cst_skip_decl`)
+row C3 "an open \`(\`" 'const C = (1 ;
+const K = 2;
+var b = yy;
+'"$UG" "error:<source>:1:14: expected ')', got ';'
+error:<source>:3:9: $UY
+error:<source>:4:22: $UZ"
+row C4 "an open \`(\` and no \`;\`" 'const C = (1 + 2
+const K = 2;
+var b = yy;
+'"$UG" "error:<source>:2:1: expected ')', got const
+error:<source>:3:9: $UY
+error:<source>:4:22: $UZ"
+
+# The corpus floor: 136 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 545 ] || bad "floor: $((pass + fail)) row-legs ran (floor 545) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
