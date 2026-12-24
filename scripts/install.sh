@@ -466,6 +466,11 @@ _tool_cc() {
     fi
 }
 
+# 6.8.2 — the dlopen helper is for x86_64 Linux alone: lib/fdlopen.cyr answers FDL_ERR_ARCH_UNSUPPORTED on every other
+# target, where building one here only failed (macOS) or left a program nothing calls. CHANGELOG [6.8.2]
+_HAS_DLOPEN_HELPER=0
+if [ "$ARCH" = x86_64 ] && [ "$OS_SUFFIX" = linux ]; then _HAS_DLOPEN_HELPER=1; fi
+
 # ── --refresh-only fast path (v5.4.18) ──
 # Skips the Installer banner, version resolve, tarball fetch, and source
 # bootstrap. Just re-copies the current repo's build/ + lib/ + scripts
@@ -740,7 +745,7 @@ if [ "$REFRESH_ONLY" -eq 1 ]; then
     # --refresh-only skipped it entirely — so a host libc upgrade
     # between two version-bump.sh invocations would leave the snapshot
     # with a stale helper. Same shape as the cross-compiler trap.
-    if [ -f "programs/dlopen-helper.c" ]; then
+    if [ "$_HAS_DLOPEN_HELPER" = 1 ] && [ -f "programs/dlopen-helper.c" ]; then
         if command -v cc > /dev/null 2>&1; then _CC=cc
         elif command -v gcc > /dev/null 2>&1; then _CC=gcc
         else _CC=""
@@ -758,6 +763,8 @@ if [ "$REFRESH_ONLY" -eq 1 ]; then
             fi
             rm -f "$_dl_err"
             cp programs/dlopen-helper.c "$CYRIUS_HOME/versions/$VERSION/bin/dlopen-helper.c"
+        else
+            warn "no C compiler found — dlopen-helper not rebuilt (install cc or gcc)"
         fi
     fi
 
@@ -1291,13 +1298,21 @@ fi
 # full glibc state) invokes a tiny C helper built against the host
 # libc. Compile at install time; cache version-agnostically at
 # $CYRIUS_HOME/dlopen-helper (helper is tied to host libc, not to
-# the cyrius version). If cc is missing we silently skip — fdlopen
-# is opt-in and consumers get a clear FDL_ERR_HELPER_MISSING code.
+# the cyrius version). fdlopen is opt-in, so a helper that cannot be
+# built is a warning and never stops the install.
+# 6.8.2: the source is C, so no archive has it, and a source install has left its clone by now: outside a checkout
+# there is nothing to build from. That was skipped without a word on every release install; it is one line now, with what
+# needs the helper and how to build it (lib/fdlopen.cyr names the same command beside FDL_ERR_HELPER_MISSING).
+# CHANGELOG [6.8.2]
 _DLOPEN_HELPER_SRC=""
-if [ -f "programs/dlopen-helper.c" ]; then
+if [ "$_HAS_DLOPEN_HELPER" = 0 ]; then
+    :
+elif [ -f "programs/dlopen-helper.c" ]; then
     _DLOPEN_HELPER_SRC="programs/dlopen-helper.c"
 elif [ -f "$CYRIUS_HOME/versions/$VERSION/bin/dlopen-helper.c" ]; then
     _DLOPEN_HELPER_SRC="$CYRIUS_HOME/versions/$VERSION/bin/dlopen-helper.c"
+elif [ ! -e "$CYRIUS_HOME/dlopen-helper" ]; then
+    warn "no dlopen-helper here: lib/fdlopen.cyr, and the libssl backend of lib/tls.cyr, do not work without it. To build it, in a cyrius checkout: cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl"
 fi
 if [ -n "$_DLOPEN_HELPER_SRC" ]; then
     if command -v cc > /dev/null 2>&1; then
