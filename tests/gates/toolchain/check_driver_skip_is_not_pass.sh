@@ -83,6 +83,10 @@
 #      skipped)`, exit 0, on a box without qemu-aarch64 or wine, which axis 11 cannot see (no line says SKIP before the
 #      exit). They exit 77 now, and the count is in the SKIP line
 # mutant: counted_skip_passes tests/gates/codegen/by_value_arg_copy.sh - "echo \"PASS by_value_arg_copy\"" => "echo \"PASS by_value_arg_copy ($skips skipped)\"" -> "axis 12"
+#  13  (6.8.2) no tests/gates script calls a missing emulator a failure: five gates counted a red row for no qemu-aarch64 and
+#      no wine, and then one more for each program they could not run (`exit 127, want 6`). Asked for by name
+#      (CYRIUS_REQUIRE_BOOT=1, CYRIUS_ALLOC_VM=1) it is one
+# mutant: missing_emulator_is_red tests/gates/diagnostics/float_truth_test_warn.sh - "|| { HAVE_WINE=0; echo \"  SKIP: the PE runs (wine is not installed; the compiles still run)\"; " => "|| { HAVE_WINE=0; bad \"wine is not installed\"; " -> "axis 13: a tests/gates script calls"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -388,6 +392,17 @@ N12=$(counted "$D/counted.sh" | grep -c . || true)
 [ "$N12" = 2 ] || _fail "axis 12: the detector found $N12 of the 2 planted PASS lines that count a skip (and must not flag a comment, a SKIP line or a PASS line that only says skip)"
 counted $(cat "$D/a11files") | grep -vF ":printf 'echo " > "$D/a12hits" || true   # the fixture above
 [ ! -s "$D/a12hits" ] || { _fail "axis 12: a tests/gates script counts skipped legs in its PASS line and exits 0 (a skip must be exit 77):"; sed "s|^$ROOT/|      |" "$D/a12hits" | cut -c1-200; }
+
+echo "axis 13: no tests/gates script calls a missing emulator a failure"
+emured() {
+    grep -HnE '(bad|fail|_bad|_fail) "|FAIL' "$@" | grep -vE '^[^:]*:[0-9]*:[[:space:]]*#' \
+        | grep -E '(qemu-[a-z0-9_-]+|wine)[^"]{0,40}(not installed|missing|absent|not found)' | grep -vE 'CYRIUS_[A-Z_]+=1' || true
+}
+printf 'command -v wine || bad "the PE runs: wine is not installed"\necho "  FAIL five rows: qemu-aarch64 is missing"\n# bad "wine is not installed"\necho "FAIL: g: qemu-system-x86_64 absent but CYRIUS_REQUIRE_BOOT=1"\necho "  SKIP: the PE runs (wine is not installed)"\nbad "exit 1 under wine, want 0"\n' > "$D/emured.sh"
+N13=$(emured "$D/emured.sh" | grep -c . || true)
+[ "$N13" = 2 ] || _fail "axis 13: the reader found $N13 of the 2 planted rows that call a missing emulator a failure (and must not flag a comment, a SKIP, a run that asks for it, or a red row about what ran)"
+emured $(cat "$D/a11files") | grep -vF ":printf 'command -v wine" > "$D/a13hits" || true   # the fixture above
+[ ! -s "$D/a13hits" ] || { _fail "axis 13: a tests/gates script calls a missing emulator a failure (it is a SKIP, exit 77):"; sed "s|^$ROOT/|      |" "$D/a13hits" | cut -c1-200; }
 
 echo ""
 if [ "$FAILS" -gt 0 ]; then

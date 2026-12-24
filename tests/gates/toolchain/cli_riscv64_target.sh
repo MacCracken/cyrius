@@ -124,13 +124,13 @@ cy build --riscv64 src/hello.cyr hello
 is "B1 an ELF of e_machine 243, and the label says so" "0 7f454c46 f300 1" \
     "$RC $(hex "$P/hello" 0 4) $(hex "$P/hello" 18 2) $(grep -c '^compile src/hello.cyr -> hello \[riscv64\] OK' "$T/out" || true)"
 cy build --riscv64
-rc=0; qemu-riscv64 "$P/out/keys" || rc=$?
+rc=0; /usr/bin/qemu-riscv64 "$P/out/keys" || rc=$?
 is "B2 entry, output, defines, modules, the version and an include beside the entry" "0 31" "$RC $rc"
 cy build --riscv64 -D FROM_LINE src/keys.cyr keys2
-rc=0; qemu-riscv64 "$P/keys2" || rc=$?
+rc=0; /usr/bin/qemu-riscv64 "$P/keys2" || rc=$?
 is "B3 a -D, which stands in for the manifest's defines" "0 32" "$RC $rc"
 cy build --riscv64 --pie src/hello.cyr pie
-rc=0; qemu-riscv64 "$P/pie" || rc=$?
+rc=0; /usr/bin/qemu-riscv64 "$P/pie" || rc=$?
 is "B4 --pie: ET_DYN, and it runs" "0 0300 7" "$RC $(hex "$P/pie" 16 2) $rc"
 
 echo "run:"
