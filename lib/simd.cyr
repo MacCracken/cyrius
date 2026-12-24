@@ -32,10 +32,10 @@ include "lib/cpuid.cyr"
 
 # --- Constructors and lane readers: inlined, and by their shape (6.7.23) ---
 # A `_make` is a vector declared, each lane stored once in order, and returned; a `_splat` the same with one value.
-# On x86 and aarch64 the compiler builds any body of that shape in registers (docs/guides/cyrius-guide.md, the SIMD
-# section), so a splat is written out: its value is worked out once and broadcast, one `dup` on aarch64, where a call
-# costs eleven instructions more. `f32v8_make` has more parameters than `#inline` takes, and `f32v8_splat` more tokens;
-# both are called. A splat is inlined there alone: on cx and riscv64 it is its stores, each one more to copy.
+# On x86, aarch64 and riscv64 the compiler builds any body of that shape in registers (docs/guides/cyrius-guide.md, the
+# SIMD section), so a splat is written out: its value is worked out once and broadcast, one `dup` on aarch64, where a
+# call costs eleven instructions more. `f32v8_make` has more parameters than `#inline` takes, and `f32v8_splat` more
+# tokens; both are called. A splat is inlined on those three alone: on cx it is its stores, each one more to copy.
 # CHANGELOG [6.7.23] [6.8.2]
 
 # --- f64v2 constructor ---
@@ -51,6 +51,9 @@ fn f64v2_make(lo_bits, hi_bits): f64v2 {
 
 # Broadcast one f64 bit-pattern across both lanes: {x, x}.
 #ifdef CYRIUS_ARCH_X86
+#inline
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
 #inline
 #endif
 #ifdef CYRIUS_ARCH_AARCH64
@@ -153,6 +156,9 @@ fn f64v4_make(b0, b1, b2, b3): f64v4 {
 
 # Broadcast one f64 bit-pattern across all four lanes: {x, x, x, x}.
 #ifdef CYRIUS_ARCH_X86
+#inline
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
 #inline
 #endif
 #ifdef CYRIUS_ARCH_AARCH64
@@ -286,6 +292,9 @@ fn f32v4_make(a, b, c, d): f32v4 {
 
 # Broadcast one f32 bit-pattern across all four lanes.
 #ifdef CYRIUS_ARCH_X86
+#inline
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
 #inline
 #endif
 #ifdef CYRIUS_ARCH_AARCH64
@@ -525,6 +534,9 @@ fn i32v4_make(a, b, c, d): i32v4 {
 #ifdef CYRIUS_ARCH_X86
 #inline
 #endif
+#ifdef CYRIUS_ARCH_RISCV64
+#inline
+#endif
 #ifdef CYRIUS_ARCH_AARCH64
 #inline
 #endif
@@ -576,6 +588,9 @@ fn i8v16_sub_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_sub(&r, a_ptr, b_ptr, 1
 fn i64v2_make(a, b): i64v2 { var v: i64v2; store64(&v + 0, a); store64(&v + 8, b); return v; }
 # Broadcast one i64 across both lanes.
 #ifdef CYRIUS_ARCH_X86
+#inline
+#endif
+#ifdef CYRIUS_ARCH_RISCV64
 #inline
 #endif
 #ifdef CYRIUS_ARCH_AARCH64

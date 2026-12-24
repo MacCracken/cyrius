@@ -25,7 +25,8 @@
 #                          built lane by lane
 #   base     no instruction of the last three programs is a vector one or a compressed one: every riscv64 Linux runs them
 #   direct   a turn of two products through value forms runs no loop: 1,000 turns execute at most 105,000 instructions,
-#            two thirds of the 157,506 they took through the batch verbs' loops. qemu counts them
+#            two thirds of the 157,506 they took through the batch verbs' loops. And lib/simd.cyr's splats are inlined:
+#            1,000 turns of two of them, each a factor, at most 95,000, where calling them took 129,414. qemu counts
 #   folded   a program whose one float operation the compiler works out itself, and takes the code of back, carries no
 #            stub that makes a NaN
 #
@@ -79,6 +80,7 @@
 # mutant: splat_with_what_is_above src/backend/riscv64/vector.cyr EVSPLAT "    if (w == 4) {" => "    if (w == 5) {" -> "run: forms"
 # mutant: lane_sign_extended src/backend/riscv64/vector.cyr EVLANE_LD "_rv_width(w)" => "_rv_width(0 - w)" -> "run: forms"
 # mutant: kernel_again src/backend/riscv64/emit.cyr - "var _BACKEND_VEC_IN_PLACE = 1;" => "var _BACKEND_VEC_IN_PLACE = 0;" -> "direct:"
+# mutant: splat_called lib/simd.cyr - "#ifdef CYRIUS_ARCH_RISCV64\n#inline\n#endif\n#ifdef CYRIUS_ARCH_AARCH64\n#inline\n#endif\nfn f32v4_splat(" => "#ifdef CYRIUS_ARCH_AARCH64\n#inline\n#endif\nfn f32v4_splat(" -> "direct: 1,000 turns of two splats"
 # CHANGELOG [6.8.2]
 #
 # Exit 77 = could not run (no qemu-riscv64, or no AVX2 and FMA for lanes.cyr), named.
@@ -187,6 +189,19 @@ fn main(): i64 {
     var i = 0;
     while (i < 1000) { x = vm(x, x); p = vd(p, p); i = i + 1; }
     return (load32(&x) >> 23) + (load64(&p) >> 52) - 1100;
+}
+syscall(60, main());
+CYR
+
+turns "1,000 turns of two splats" 63 95000 <<'CYR'
+include "lib/simd.cyr"
+fn main(): i64 {
+    var x: f32v4 = f32v4_splat(0x3F800000);
+    var p: f64v2 = f64v2_splat(0x3FF0000000000000);
+    var k = 0x3F800000;
+    var i = 0;
+    while (i < 1000) { x = f32v4_mul(x, f32v4_splat(k)); p = f64v2_mul(p, f64v2_splat(k << 32)); i = i + 1; }
+    return load32(&x) >> 24;
 }
 syscall(60, main());
 CYR
