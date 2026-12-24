@@ -46,10 +46,11 @@
 #
 #   drv_notyet <driver|label> <stderr file>
 #                          0 when that compile failed only at what the driver's target does not have YET, said in
-#                          DRV_WHY: emitters its backend has not written (the compiler names each, `the riscv64
+#                          DRV_WHY: emitters its backend has not written (the compiler names each, `the <arch>
 #                          backend cannot compile this yet: X is not written`, and only when the program has no
-#                          error of its own), or lib/ with no system-call peer for its Linux. A gate's row prints it
-#                          through `drv_notyet_row` and is no verdict; nothing is listed anywhere, so the row runs
+#                          error of its own; no compiler prints that line since 6.8.2, so a port that wants these
+#                          rows prints it itself), or lib/ with no system-call peer for its Linux. A gate's row prints
+#                          it through `drv_notyet_row` and is no verdict; nothing is listed anywhere, so the row runs
 #                          on the day the emitter is written. 1: a failure like any other. With `-` for the file:
 #                          is the peer missing (a program that includes lib/ and has errors of its own).
 #                          A backend that ships has nothing it may lack: its missing emitter or peer is a `  FAIL:`
