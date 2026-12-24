@@ -8807,25 +8807,29 @@ and `struct Q { y; } var w = zz;` after `#derive(accessors)` is `2:25`. A token 
 reported at the call (or just past the declaration's `}`). Through 6.7.16 the column was the expanded line's — `2:39`
 and `2:258` — and the excerpt showed the expansion.
 
-⛔ **And an invocation opened in a `#` comment used to delete your code.** A `#define` body
-stops at the newline, but that covers only what an expansion *writes*. What it *reads* ran to the
-matching `)` wherever that was, so with `#define M(a) 0` in scope the comment
+**Nothing in a `#` comment is a macro call (6.8.2).** `# M(a, b) adds` above `#define M(a) a` is prose, whatever its
+brackets do. Through 6.8.1 a call in a comment that closed on its line was expanded, and that line stopped the compile
+(`takes 1 argument, given 2`); before 6.6.6 a `(` left open in a comment took the code below it, down to the next `)`,
+with exit 0 and no message. A comment inside a call's arguments is a comment too, and so is one at the end of a body:
 
 ```
-# TODO: fix M(
-var r = 42;
-var t = 1;
-syscall(60, r + t);
+#define SET2(a, b) a; b   # two statements
+var x = 0;
+var y = 7;
+SET2(x = 1   # first, x
+, y = 2);
+syscall(60, y);
 ```
 
-expanded `M(` against the `)` of the `syscall` and swallowed everything between them — the program
-body was gone, and it exited 0 with nothing on stderr. Since v6.6.6 an invocation that *starts*
-inside a comment must also *close* on that line; if it does not, it is not an invocation and the
-bytes stay comment. A single-line `# see M(1)` is still expanded, and still changes nothing. An
-ATTRIBUTE line (`#inline fn f(): i64 { return N(5); }`) is not a comment, to the preprocessor
-any more than to the lexer (v6.6.20), so a macro call there expands like anywhere else in code —
-including one whose arguments wrap onto the next line, which from v6.6.6 to v6.6.19 failed with
-`undefined function` because the preprocessor read the line as a comment.
+exits with 2. Through 6.8.1 the comment's text went into the expansion: `y` kept its old value, silently. An ATTRIBUTE line
+(`#inline fn f(): i64 { return N(5); }`) is not a comment, to the preprocessor any more than to the lexer (v6.6.20), so a
+macro call there expands like anywhere else in code, one whose arguments wrap onto the next line included.
+
+**What an expansion writes (6.8.2).** A parameter's name in the body is replaced where it is a whole word: with
+`#define M(a) (xa + a + 0xa)` only the middle one is. Through 6.8.1 the end of a longer name, of a keyword and of a number
+was replaced as well (`M(1)` read `x1` and `0x1`). A string or char literal in an argument keeps its bytes, a newline or a
+CR in it included; through 6.8.1 each was a blank. The result is not read for macros again: a macro named in an argument
+or in another macro's body is an `undefined function`.
 
 ⚠ **A `#` is not always a comment.** `#naked`, `#inline`, `#pure`, `#io`, `#alloc`,
 `#must_use`, `#regalloc`, `#deprecated`, `#assert` and `#pe_import` are attribute TOKENS, and
