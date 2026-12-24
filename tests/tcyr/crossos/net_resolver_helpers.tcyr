@@ -316,8 +316,12 @@ fn _rh_conf_rows(): i64 {
 # The writer sends the signal every 50 ms until this process has its answer. One signal, sent once, was spent before
 # a slow reader (an emulator beside other jobs) was back in read(): the writer then left, and R1 saw a true end.
 fn _rh_read_error_rows(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    println("  skip: R — cx catches no signal, so no read can be made to fail");
+    #endif
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
     test_group("6.8.3 — R: a read that fails drops the half line in hand");
     assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
     var path = test_scratch("cy683_fifo");
@@ -347,6 +351,7 @@ fn _rh_read_error_rows(): i64 {
         cut = cut - 1;
     }
     xunlink(path);
+    #endif
     #endif
     #endif
     return 0;
