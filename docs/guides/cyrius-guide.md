@@ -11455,6 +11455,25 @@ memoised (`await f` again) or reactor-driven force read whatever the last call l
 undeclared fn whose every `return` is `(a, b)`, a method or a generic instance, parentheses
 around the call transparent — is the same loss and is refused the same way, at the call (6.7.13,
 the user's decision of 2026-10-15); `return callptr(fp, ..);` (its callee unknown) is not judged.
+A **`: stack` enum's value** is two words as well, its tag and its payload, and is refused in the
+same words (6.8.4): `return Ok(x);`, `Err(x)`, `Some(x)` or a program's own variant with a payload,
+and `return h(..);` of a fn, a method or a generic instance that returns one, declared `: Result` or
+not. Through 6.8.3 the Future kept the tag, so `await` of a `return Err(7);` gave 1 and the 7 was gone
+with no message. A variant without a payload (`return None();`) is one word and is returned as before.
+Bind both halves and return what the caller needs, through a pointer when that is both:
+
+```
+struct Res { tag; val; }
+async fn fetch(a, b) {
+    var t, v = safe_div(a, b);
+    var r: Res = alloc(sizeof(Res));
+    r.tag = t;
+    r.val = v;
+    return r;                        # one word: the record's address
+}
+```
+
+`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`.
 
 ## Global Initializers
 

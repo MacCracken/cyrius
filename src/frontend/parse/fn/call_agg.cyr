@@ -1616,9 +1616,24 @@ fn _ret_mv_fwd(S, st): i64 {
     if (asy == 0) { if (_ret_small_cls(S) == 0) { return 0; } }
     var k = _pw_lead(S, st);   # 6.7.16: up to a parenthesised chain head
     var fi = _ret_whole_call(S, st, k);
+    if (asy == 1) { if (_ret_stk_pair(S, fi) == 1) { return st + k; } }
     if (_mv_callee(S, fi) == 0) { return 0; }
     if (asy == 1) { return _refuse_async_mv_body(S, st + k, _mv_count(S, fi)); }
-    return _ret_mv_small(S, st + k, fi);
+    _ret_mv_small(S, st + k, fi);
+    return 0;
+}
+# ⛔ 6.8.4 (a22, an agent default that completes D25 and D24 above) — ... AND A `: stack` ENUM'S VALUE: `return
+# Ok(x);`, `Err`, `Some`, a program's own constructor with a payload, and `return h(..);` of a fn, a method or a generic
+# instance that returns one. It is two words, the tag and the payload, and the Future kept the tag: `await` of a `return
+# Err(7);` gave 1, and the 7 was gone with no message. 1 = the whole call's fn `fi` (-1: unknown, as through
+# `callptr(..)`) gives one, by the flag that every other pair check reads. A constructor without a payload is one word
+# and has no flag. `_ret_mv_fwd` answers the call's token, and PARSE_RETURN refuses it there once the arms have parsed
+# the value: an error of the value's own (`return Ok(zz);`), or of the return type's, comes alone. CHANGELOG [6.8.4]
+fn _ret_stk_pair(S, fi): i64 {
+    if (fi < 0) { return 0; }
+    _ensure_pair_flags(S);
+    if ((GFLG(S, fi) & 256) == 0) { return 0; }
+    return 1;
 }
 # ... the small-struct report at the call `ct` (a method's hint `x.mk(..)`; 6.7.16 a chain's `w.p.mk(..)`).
 fn _ret_mv_small(S, ct, fi): i64 {

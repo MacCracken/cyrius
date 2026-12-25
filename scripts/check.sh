@@ -1720,6 +1720,10 @@ _chk_gate "$ROOT/tests/gates/codegen/coroutine_vector_operands.sh"
 # value was dropped (`rethi()` after a memoised force read a stale register). Mutation ledger in
 # the header.
 _chk_gate "$ROOT/tests/gates/frontend/async_multi_value_return_refused.sh"
+# 6.8.4 — and so is a `: stack` enum's value, a tag and a payload: `return Ok(x);`, and a forwarded call that gives
+# one. The Future kept the tag, and the payload was gone with no message. Every target; one word (`None()`, a pointer
+# to a record) is returned as before. Its mutants are its `# mutant:` lines.
+_chk_gate "$ROOT/tests/gates/frontend/async_stack_enum_return_refused.sh"
 
 # v6.5.71: `#derive(accessors)` getters/setters reach the inline-replay path — a measured 3.45x
 # on the accessor shape, for generated code nobody hand-tunes. ⛔ Axis 2 is the load-bearing

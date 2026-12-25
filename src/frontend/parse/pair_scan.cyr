@@ -1672,6 +1672,13 @@ fn _tok_gen_bind(S, a, t, fi): i64 {
     return 1;
 }
 
+# 1 = the `fn` token i is an `async fn`'s. Its name is the constructor of a Future, one word, whatever its body returns:
+# the walk below flagged it by that body, and `var f = g(3);` was "bind both". CHANGELOG [6.8.4]
+fn _tok_async_fn(S, i): i64 {
+    if (i < 1) { return 0; }
+    if (TOKTYP(S, i - 1) != 134) { return 0; }
+    return 1;
+}
 fn _pair_prescan(S): i64 {
     var n = GTCNT(S);
     var round = 0;
@@ -1691,7 +1698,7 @@ fn _pair_prescan(S): i64 {
                 # method (whose registered name is mangled), and registering a bare name for
                 # either would mint a spurious fn-table entry.
                 if (d == 0) {
-                    if (TOKTYP(S, i + 1) == 2) {
+                    if (TOKTYP(S, i + 1) == 2 && _tok_async_fn(S, i) == 0) {
                         # ⛔ THIS PASS MUST NEVER REGISTER A FN, and an earlier cut of it did.
                         # `REGFN` here mints a fn-table entry that no definition ever fills in
                         # (a fn defined AFTER a top-level expression statement is registered by a
