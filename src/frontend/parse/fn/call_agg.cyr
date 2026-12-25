@@ -1638,11 +1638,11 @@ fn _ret_mv_late(S, ct, fi): i64 {
     if (_ret_stk_pair(S, fi) == 1) { return _refuse_async_mv_body(S, ct, 2); }
     return _refuse_async_mv_body(S, ct, _mv_count(S, fi));
 }
-# ⛔ 6.8.4 (a22) — A CALLEE WRITTEN `&f` IS KNOWN: `return callptr(&d, a, 0);` and `return fncall2(&d, a, 0);` are d's own
-# call (6.7.17's D26, the user's), and the `async fn` kept the first of its two values in silence, where `callptr(&d, a,
-# 0)?` and `var x = callptr(&d, a, 0);` are refused. The fn when the value at `st` is that call alone, inside its `k`
-# parentheses, then `;`; -1 for a callee held in a variable, and for a chain on the call's result, which its last method
-# judges (`callptr(&at).div(a)`, `_ret_whole_call`). CHANGELOG [6.8.4]
+# ⛔ 6.8.4 (a22) — A CALLEE WRITTEN `&f` IS KNOWN: `return callptr(&d, a, 0);` and `return fncall2(&d, a, 0);` are d's
+# own call (6.7.17's D26, the user's), and the `async fn` kept the first of its two values in silence, where
+# `callptr(&d, a, 0)?` and `var x = callptr(&d, a, 0);` are refused. The fn when the value at `st` is that call alone,
+# inside its `k` parentheses, then `;`; -1 for a callee held in a variable, and for a chain on the call's result, which
+# its last method judges (`callptr(&at).div(a)`, `_ret_whole_call`). CHANGELOG [6.8.4]
 fn _ret_ic_fn(S, st, k): i64 {
     var o = _icall_open_at(S, st + k);
     if (o < 0) { return 0 - 1; }
@@ -1651,12 +1651,12 @@ fn _ret_ic_fn(S, st, k): i64 {
     if (TOKTYP(S, e + k) != 5) { return 0 - 1; }
     return _hl_ic_fi(S, st + k);
 }
-# ⛔ 6.8.4 (a22, an agent default that completes D25 and D24 above) — ... AND A `: stack` ENUM'S VALUE: `return
-# Ok(x);`, `Err`, `Some`, a program's own constructor with a payload, and `return h(..);` of a fn, a method or a generic
-# instance that returns one. It is two words, the tag and the payload, and the Future kept the tag: `await` of a `return
-# Err(7);` gave 1, and the 7 was gone with no message. 1 = the whole call's fn `fi` (-1: unknown, as through
-# `callptr(fp, ..)`) gives one, by the flag that every other pair check reads. A constructor without a payload is one word
-# and has no flag. An error of the value's own (`return Ok(zz);`), or of the return type's, comes alone. CHANGELOG [6.8.4]
+# ⛔ 6.8.4 (a22, an agent default that completes D25 and D24 above) — ... AND A `: stack` ENUM'S VALUE: `return Ok(x);`,
+# `Err`, `Some`, a program's own constructor with a payload, and `return h(..);` of a fn, a method or a generic instance
+# that returns one. It is two words, the tag and the payload, and the Future kept the tag: `await` of a `return Err(7);`
+# gave 1, and the 7 was gone with no message. 1 = the whole call's fn `fi` (-1: unknown, as through `callptr(fp, ..)`)
+# gives one, by the flag that every other pair check reads. A constructor without a payload is one word and has no flag.
+# An error of the value's own (`return Ok(zz);`), or of the return type's, comes alone. CHANGELOG [6.8.4]
 fn _ret_stk_pair(S, fi): i64 {
     if (fi < 0) { return 0; }
     _ensure_pair_flags(S);
