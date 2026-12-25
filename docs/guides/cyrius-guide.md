@@ -11126,6 +11126,9 @@ async_spawn_future(rt, fetch(url));   # schedule a Future as a task
 async_run(rt);                        # drives spawned Futures to completion
 ```
 
+`async_new()` is 0 when no runtime can be made: no memory, or no fd left for its
+epoll set (6.8.3). Test it before you schedule anything on it.
+
 **Lowering.** An `async fn f(args)` compiles to a constructor that allocates a
 heap Future and returns its pointer; the body is emitted as a hidden `f$impl`.
 The Future reuses the same heap construction as a closure env. Requires
