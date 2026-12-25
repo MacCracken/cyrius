@@ -81,7 +81,7 @@ fn _cm_child(what): i64 {
         if (_si_catch(14) != 0) { return 99; }              # SIGALRM
         var me = sys_getpid();
         if (sys_fork() == 0) {
-            while (sys_getppid() == me) {                   # until that child is gone
+            while (me > 1 && sys_getppid() == me) {         # until that child is gone
                 sys_kill(me, 14);
                 sleep_ms(20);
             }
