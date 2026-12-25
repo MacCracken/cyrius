@@ -29,13 +29,15 @@
 # `_inst_parse` gives it back for each instance, and for nothing else. Rows, on every compiler whose programs this box
 # runs: the report's program verbatim; an instance made above and below the template, at several types, of a method,
 # from a generic's body; the modes that treat a `#naked` fn by name; whose attribute it is (a statement or a block
-# between, a plain generic's instance, a redefinition, one dropped); the checks of a `#naked` body, once each.
+# between, a plain generic's instance, a redefinition, one dropped); the checks of a `#naked` body, once each; six
+# parameters at most.
 # mutant: naked_instance_framed src/frontend/parse/fn/generic.cyr _inst_parse "{ _naked_pending = 1; }" => "{ }" -> "F report [main]"
 # mutant: naked_unarmed_in_block src/frontend/parse/fn/def.cyr _pss_attr "|| t == 127 || t == 133" => "|| t == 127" -> "F a generic in a top-level block"
 # mutant: naked_past_its_block src/frontend/parse/fn/def.cyr _pre_drop_from "if (_pre_naked_dp >= d) { _pre_naked_pending = 0; }" => "" -> "F dropped at its block's end"
 # mutant: naked_past_a_declaration src/frontend/parse/fn/sig.cyr _pre_attr_drop "_pre_naked_pending = 0;" => "" -> "F dropped at a declaration"
 # mutant: naked_of_an_earlier_definition src/frontend/parse/fn/sig.cyr _prescan_eff_take "GFLG(S, fi) & (0 - 8388609)" => "GFLG(S, fi)" -> "F a redefinition without it"
 # mutant: naked_kept_for_the_next src/frontend/parse/fn/sig.cyr _prescan_eff_take "_pre_naked_pending = 0;" => "" -> "F a plain generic below a #naked one"
+# mutant: naked_takes_seven src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if (pc > 6) {" => "if (pc > 7) {" -> "F seven parameters"
 # mutant: naked_on_cx src/frontend/parse/fn/def.cyr _tl_arm1 "if (_TARGET_CX == 0) { _pre_naked_pending" => "if (1 == 1) { _pre_naked_pending" -> "F ways to an instance [main_cx]"
 #
 # Each row asserts the EXACT set of warning lines, so a missing, a doubled and a misplaced warning
@@ -1094,6 +1096,18 @@ crc=0; CYRIUS_BOUNDS=1 "$T/x86" < "$T/fx/nk_chk.cyr" > "$T/nk.bin" 2> "$T/nk.err
 { grep '^error\|^warning' "$T/nk.err" || true; } > "$T/nk.got"
 if [ "$crc" -ne 0 ] && [ ! -s "$T/nk.bin" ] && cmp -s "$T/nk.got" "$T/fx/nk_chk.want"; then pass=$((pass + 1))
 else echo "  FAIL: F checks in an instance's body: rc $crc:"; diff "$T/nk.got" "$T/fx/nk_chk.want" | head -6 | sed 's/^/      /'; fail=$((fail + 1)); fi
+
+# F5. Six parameters at most, of a plain fn and of a generic, at the list's `)`. The message says no more than that: it
+# said "register-passed", and Windows passes the 5th and the 6th on the stack (tests/tcyr/crossos/
+# naked_fn_argument_places.tcyr reads each).
+for nkt in '' '<T>'; do
+    nkp='a'; nkcol=26; if [ -n "$nkt" ]; then nkp='a: T'; nkcol=32; fi
+    printf '#naked\nfn s%s(%s, b, c, d, e, f, g): i64 { asm { 0xC3; } }\nsyscall(60, 0);\n' "$nkt" "$nkp" > "$T/fx/nk7.cyr"
+    crc=0; "$T/x86" < "$T/fx/nk7.cyr" > "$T/nk.bin" 2> "$T/nk.err" || crc=$?
+    nkgot=$(grep '^error\|^warning' "$T/nk.err" || true)
+    if [ "$crc" -ne 0 ] && [ ! -s "$T/nk.bin" ] && [ "$nkgot" = "error:<source>:2:$nkcol: a #naked fn can have at most 6 parameters" ]; then pass=$((pass + 1))
+    else echo "  FAIL: F seven parameters, fn s$nkt: rc $crc: $nkgot"; fail=$((fail + 1)); fi
+done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL attribute_lands_on_its_item: $fail failed, $pass passed"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: attribute_lands_on_its_item — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

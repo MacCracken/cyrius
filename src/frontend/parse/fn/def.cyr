@@ -5519,10 +5519,11 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (_b3_pl_bound == 1) { _tp_clear(S); }   # v6.3.39 (B3): end the param-loop binding
     # v6.2.x: a #naked fn may take up to 6 params (the arg-home stores are gated
     # above, so they stay where the call put them for the asm body — e.g.
-    # dl_setjmp(buf) / dl_longjmp(buf,val)); 7 or more are refused.
+    # dl_setjmp(buf) / dl_longjmp(buf,val)); 7 or more are refused. The message said "register-passed"
+    # until 6.8.4: Win64's 5th and 6th are not. CHANGELOG [6.8.4]
     if (_cur_fn_naked == 1) {
         if (pc > 6) {
-            ERR_MSG(S, "a #naked fn can have at most 6 register-passed parameters", 57);
+            ERR_MSG(S, "a #naked fn can have at most 6 parameters", 41);
         }
     }
     # Store Str param mask — bit N set = param N is : Str
