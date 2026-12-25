@@ -17,7 +17,9 @@
 #   image    file(1) names the output, a static executable and with --pie a position-independent one; `li tp, 0` stands
 #            right before the landing's first instruction in both, and once: Linux starts a riscv64 program with the tp
 #            of the process that called execve, and qemu with 0, so no run under it shows this (6.8.2;
-#            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board)
+#            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board). (6.8.4) A kernel image has one `li tp, 0`
+#            too, in an entry of its own, reads no argc, and holds no `ecall`: the firmware would take it. Neither its
+#            system calls (by a literal, by a variable, an exit) nor its end write one
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
 #            constants; frames up to 70,000 bytes, nought to twenty parameters; branches, loops, a deep tail call; jumps,
 #            calls and conditions over more than 1 MiB) print what the same source prints on x86_64: as built, with --pie, and with
@@ -56,6 +58,9 @@
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
 # mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "    _dce_undef_check(S, &live, fcnt_pre, fnc);\n" => "" -> "refused: a call of an undefined fn"
 # mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"
+# mutant: kernel_thread_pointer_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: a kernel image:"
+# mutant: kernel_end_calls_the_firmware src/backend/riscv64/emit.cyr EEXIT "    if (L64(S + 0x18FCA0) == 1) { return _rv_halt(S); }" => "" -> "image: a kernel image:"
+# mutant: kernel_entry_reads_the_stack src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    if (L64(S + 0x18FCA0) != 0) { return 0; }" => "" -> "image: a kernel image:"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no qemu-riscv64, no file(1), no llvm-mc), named.
@@ -196,14 +201,19 @@ make_() {   # make_ <program> <mode>: $T/<program>.<mode>
 }
 make_ exit plain || true
 make_ exit pie || true
-# The landing starts by reading argc, `ld t0, 0(sp)`. An executable is the only image there is here (riscv64 refuses
-# `kernel;`, `shared;` and `object;` by name); one a host loads into its own process would have to keep the host's tp.
+# The landing starts by reading argc, `ld t0, 0(sp)`. (`shared;` and `object;` are refused by name: an image a host loads
+# into its own process would have to keep the host's tp.)
 for m in plain pie; do
     od -An -v -tx4 -w4 "$T/exit.$m" | tr -d ' ' | awk '$1 == "00000213" { n++ } $1 == "00013283" && !at { at = NR; b = p } { p = $1 }
         END { print (at ? b : "no landing"), n + 0 }' > "$T/tp"
     [ "$(cat "$T/tp")" = "00000213 1" ] && ok "image: the thread pointer starts 0 ($m)" \
         || bad "image: the thread pointer ($m): before the landing's first instruction, and how many 'li tp, 0' in all: $(cat "$T/tp"), want 00000213 1"
 done
+printf 'kernel;\nvar n = 0;\nfn f(a): i64 { return syscall(a, 1, 2); }\nsyscall(1, 1, 2, 3);\nsyscall(7, 1, 2, 3);\nn = f(8);\nsyscall(60, n);\n' > "$T/kern.cyr"
+make_ kern plain || true
+od -An -v -tx4 -w4 "$T/kern.plain" | tr -d ' ' | awk '{ n[$1]++ } END { print n["00000213"] + 0, n["00013283"] + 0, n["00000073"] + 0, n["00100073"] + 0 }' > "$T/kw"
+[ "$(cat "$T/kw")" = "1 0 0 4" ] && ok "image: a kernel image: tp starts 0, no argc is read, four ebreaks and no ecall" \
+    || bad "image: a kernel image: how many 'li tp, 0', 'ld t0, 0(sp)', ecall and ebreak: $(cat "$T/kw"), want 1 0 0 4 (two literal numbers, a variable one, and the stub's own for poll)"
 if command -v file > /dev/null 2>&1; then
     d=$(file -b "$T/exit.plain")
     case $d in "ELF 64-bit LSB executable, "*RISC-V*"double-float ABI"*"statically linked"*) ok "image: $d" ;; *) bad "image: file(1) says '$d'" ;; esac

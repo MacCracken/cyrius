@@ -9076,6 +9076,45 @@ error:lib/dd.cyr:1:1: `shared;` must sit in the build's entry file - it switches
     ^
 ```
 
+### A riscv64 kernel image (6.8.4)
+
+`cycc_riscv64` writes a kernel image for a `kernel;` source, and for any source under `CYRIUS_KERNEL=1`. It runs in
+supervisor mode on a machine whose firmware is under it (OpenSBI, on QEMU's `virt` machine and on the boards).
+
+**What starts it.** The image begins with the 64-byte boot header that U-Boot's `booti` and Linux's own images have, and
+the header's first word jumps over the rest. The ELF has that image as its one segment; `CYRIUS_KERNEL_FLAT=1` writes the
+image alone, for a loader that reads no ELF. No address in the code is absolute, so the flat image runs wherever it is
+loaded, and `--pie` changes nothing. The load base (`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF
+tells its loader. It is `0x80200000` when nothing sets it: there QEMU's firmware starts a program. A base that is no
+multiple of 4096 above 0 is refused:
+
+```text
+error: CYRIUS_KERNEL_BASE=0x80200100 (`[sections] base`) is no load address for a riscv64 kernel image: write a multiple of 4096 above 0, as 0x80200000
+```
+
+**What the program finds.** Paging and interrupts are off (`satp`, `sstatus.SIE` and `sie` are 0). `sp` is the top of a
+64 KiB stack behind the globals, with nothing that catches an overflow. Every zero global is 0, the float registers work,
+and `tp` is 0. The trap vector is a loop that stops the core, so a trap before the program sets `stvec` ends the run. The
+globals' initializers run first and then the top level, as on aarch64; `fn main` is not called in a kernel image, on any
+target. The end of the top level stops the core: it waits with its interrupts off, for good.
+
+**`syscall(..)` takes a trap**, as in an x86_64 or aarch64 kernel image: there is no Linux to answer it. It never calls the
+firmware. The registers are the ones a Linux call has: the arguments in `a0` to `a5` and the number in `a7`. The instruction
+is the 4-byte `ebreak`, so `scause` is 3. A trap handler of the program's own can serve it: it reads those registers,
+writes the answer to `a0`, moves `sepc` on by 4 and returns with `sret`. Without a handler the core stops at the first call.
+The number is translated as for Linux, so `syscall(1, ..)` and `syscall(SYS_WRITE, ..)` both arrive as 64, and it is the
+number an aarch64 image has in `x8` for the same source (`rename` and `SYS_RENAMEAT` are 38 there and here). A number
+nothing translates arrives as it is written; one of x86_64's, as a literal, is warned of:
+
+```text
+warning:<source>:4:1: syscall 231 is x86_64's `exit_group`, which is not translated for riscv64: the trap has 231 as it is. Use SYS_EXIT_GROUP from lib/syscalls.cyr. (riscv64's own 231, `munlockall`, is written 1231.)
+```
+
+**An exit stops the core**, without a trap: `syscall(60, ..)`, 1093 and 1094, the numbers that end a riscv64 Linux program,
+by a literal or in a variable. So `sys_exit`, `panic` and the stdlib's aborts do.
+
+### Dead code
+
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
 NOP-filled them); a `--pie` kernel still declines (its data is reached through rip-relative
@@ -9138,7 +9177,7 @@ every address of them is patched again. With the flag unset nothing is dropped, 
 (`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`); with it set the
 advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory, a PE's
 `SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
-`CYRIUS_WX=0` too), PE and Mach-O, and on riscv64 ELF (6.8.1: `--pie` and `CYRIUS_WX=0` too); `object;` and
+`CYRIUS_WX=0` too), PE and Mach-O, and on riscv64 ELF (6.8.1: `--pie`, `CYRIUS_WX=0` and, since 6.8.4, `kernel;` too); `object;` and
 cx have no dead-code pass. Until 6.7.21 every global
 was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
 
@@ -11417,7 +11456,7 @@ var host = hostname();     # warning: in a kernel build the initializer of 'host
 ```
 
 It is a warning, not an error, and it is only issued where it is true: not by a host build,
-not by an aarch64 kernel build (it runs the initializers before the program), and not by an
+not by an aarch64 or riscv64 kernel build (they run the initializers before the program), and not by an
 EFI application that defines `efi_main` (`CYRIUS_TARGET_EFI=1`: they run before `efi_main` is
 called). The fix is a constant, an assignment in the program, or a function that returns the
 value (a string literal inside a fn is an address baked into its code).
@@ -12294,14 +12333,16 @@ its per-target compiles; a knob exported in the shell now stops a direct run, a 
 ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
 environment, knobs included) with the line — unset it.
 
-`cycc_riscv64` (6.8.1) writes a riscv64 ELF executable alone and refuses the same knobs before the compile,
-rc 1, no output, naming the first one set, `CYRIUS_MACHO_ARM=1` before the others and `CYRIUS_KERNEL=1` last:
+`cycc_riscv64` (6.8.1) writes riscv64 ELF, and refuses the same knobs before the compile, rc 1, no output, naming the
+first one set, `CYRIUS_MACHO_ARM=1` before the others:
 
 ```text
 error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.
 error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.
-error: CYRIUS_KERNEL=1 is not supported for riscv64 ELF output: this backend writes no kernel image
 ```
+
+`CYRIUS_KERNEL=1` gives a kernel image since 6.8.4 ([A riscv64 kernel image](#a-riscv64-kernel-image-684)); through 6.8.3
+it was refused by name.
 
 PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
 `CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
@@ -13910,7 +13951,7 @@ and riscv64 is one since 6.8.2. These are the exceptions:
 | A program with | on riscv64 |
 |---|---|
 | an `async fn` that awaits in its own body | refused by name, as on aarch64 and cx. An `async fn` that does not, and an `await` outside one, work |
-| `kernel;` or `shared;` | refused: `` error: `kernel;` is not supported for riscv64 ELF output `` |
+| `shared;` | refused: `` error: `shared;` is not supported for riscv64 ELF output `` |
 | `object;` | refused, as on aarch64: `unexpected object` |
 | `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan`, and no `include "lib/math.cyr"` | refused, naming the include, as on aarch64 |
 | one of those five, with the include | the last bit can differ from x86_64's, which computes them on its x87 unit; riscv64 gives aarch64's bits. Both are within 1 ulp. `_f64_exp_polyfill` and its four kin give the same bits on every target ([Math Builtins](#math-builtins)) |
@@ -13935,7 +13976,7 @@ With the last two in one directory on the machine, `cyrius build` there makes ri
 `--aarch64`, `--win`, `--agnos` and the bare-metal targets by name.
 
 In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
-or a `dyn`.
+or a `dyn`. Through 6.8.3 it refused `kernel;` too.
 
 ## Position-Independent Executables (PIE) (v6.1.6)
 

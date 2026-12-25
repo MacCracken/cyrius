@@ -90,6 +90,10 @@
 #              byte for byte: cycc, the PE host stage, cycc.exe (CYRIUS_MACHO=1) and cycc_aarch64
 #              (CYRIUS_MACHO_ARM=1) here; the two native Mach-O compilers on ach / ecb (static rows:
 #              machoknobs). Those read neither knob and wrote the plain userland Mach-O, rc 0.
+#              (6.8.4) The riscv64 compiler honours both, and CYRIUS_KERNEL_FLAT=1, the image with no ELF
+#              round it: one image, whichever of the knob and the `kernel;` line asked for it, --pie or not;
+#              the flat file is the ELF's one segment byte for byte, at any base; a base that is no page's
+#              address is refused by name, rc 1, no output.
 #   machoknobs — (6.7.21's a40, static) src/main_x86_macho.cyr reads every knob src/main.cyr reads and
 #              src/main_aarch64_macho.cyr every knob src/main_aarch64.cyr reads (derived), --pie too;
 #              exempt by name only the knob selecting the fork's own format (CYRIUS_MACHO / CYRIUS_MACHO_ARM),
@@ -291,12 +295,17 @@
 #                                                         ...); CYRIUS_KERNEL ...; ..." (+ the strict row's arm count)
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
-#   rvfmt    — (6.8.1) the riscv64 compiler refuses the six knobs that name an image it does not write
+#   rvfmt    — (6.8.1) the riscv64 compiler refuses the five knobs that name an image it does not write
 #              (`_rv_format_refused`), before the compile and in cycc's order; what names no format leaves its image
 #              alone; --pie / CYRIUS_PIE=1 write one ET_DYN that runs. What a fork's target has not got yet is said
 #              by name, `NOT YET` (`won` below), its diagnostics held to all the same
-# mutant: rv_refusal_unread src/main_riscv64.cyr - "_env_var_is_1(\"CYRIUS_KERNEL\")) == 1) { syscall(SYS_EXIT, 1); }" => "_env_var_is_1(\"CYRIUS_KERNEL\")) == 2) { syscall(SYS_EXIT, 1); }" -> "rvfmt rv64 CYRIUS_TARGET_WIN=1"
-# mutant: rv_kernel_first src/backend/riscv64/fixup.cyr _rv_format_refused "elif (kernel == 1) {" => "if (kernel == 1) {" -> "rvfmt rv64 CYRIUS_KERNEL=1 CYRIUS_TARGET_AGNOS=1"
+# mutant: rv_refusal_unread src/main_riscv64.cyr - "_env_var_is_1(\"CYRIUS_TARGET_AGNOS\")) == 1) { syscall(SYS_EXIT, 1); }" => "_env_var_is_1(\"CYRIUS_TARGET_AGNOS\")) == 2) { syscall(SYS_EXIT, 1); }" -> "rvfmt rv64 CYRIUS_TARGET_WIN=1"
+# mutant: rv_agnos_first src/backend/riscv64/fixup.cyr _rv_format_refused "elif (agnos == 1) {" => "if (agnos == 1) {" -> "rvfmt rv64 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1"
+# mutant: rv_kernel_unread src/main_riscv64.cyr - "if (_env_var_is_1(\"CYRIUS_KERNEL\") == 1)" => "if (_env_var_is_1(\"CYRIUS_KERNEL\") == 2)" -> "kernel rv64 CYRIUS_KERNEL=1:"
+# mutant: rv_kernel_base_unread src/main_riscv64.cyr - "if (_kb != 0) {" => "if (_kb == 0) {" -> "kernel rv64 CYRIUS_KERNEL_BASE=0x200000:"
+# mutant: rv_kernel_flat_unread src/main_riscv64.cyr - "{ _rv_k_flat = 1; }" => "{ _rv_k_flat = 0; }" -> "kernel rv64 CYRIUS_KERNEL_FLAT=1:"
+# mutant: rv_kernel_base_unjudged src/backend/riscv64/fixup.cyr _rv_k_base_refused "(b & 4095) == 0" => "(b & 255) == 0" -> "kernel rv64 CYRIUS_KERNEL_BASE=0x80200100:"
+# mutant: rv_kernel_base_no_number src/backend/riscv64/fixup.cyr _rv_k_base_refused "if (b != 0 && " => "if (" -> "kernel rv64 CYRIUS_KERNEL_BASE=80200000:"
 # mutant: rv_pie_env_unread src/main_riscv64.cyr - "if (_env_var_is_1(\"CYRIUS_PIE\") == 1) { _pie_mode = 1; }" => "var _mu = _env_var_is_1(\"CYRIUS_PIE\");" -> "rvfmt rv64 CYRIUS_PIE=1 / --pie"
 set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
@@ -547,8 +556,14 @@ src/main_aarch64_native.cyr|CYRIUS_ELF64_KERNEL|honoured|an aarch64 kernel image
 src/main_aarch64_macho.cyr|CYRIUS_ELF64_KERNEL|honoured|it shapes a kernel image only, and a Mach-O kernel is refused (6.7.21's a40); its twin cycc_aarch64 reads none either
 src/main_cx.cyr|CYRIUS_ELF64_KERNEL|honoured|it shapes a kernel image only, and cx refuses kernel mode (CYRIUS_KERNEL=1, `kernel;`); alone it leaves the .cyx as it leaves cycc's image (the cxfmt rows)
 src/main_cx.cyr|CYRIUS_KERNEL_BASE|honoured|a kernel image's load base only, as CYRIUS_ELF64_KERNEL (the cxfmt rows)
-src/main_riscv64.cyr|CYRIUS_ELF64_KERNEL|honoured|it shapes a kernel image only, and riscv64 refuses kernel mode (CYRIUS_KERNEL=1, `kernel;`); alone it leaves the image byte for byte (the rvfmt rows)
-src/main_riscv64.cyr|CYRIUS_KERNEL_BASE|honoured|a kernel image's load base only, as CYRIUS_ELF64_KERNEL (the rvfmt rows)
+src/main_riscv64.cyr|CYRIUS_ELF64_KERNEL|honoured|a riscv64 kernel image is ELF64 always; alone it leaves the image byte for byte (the rvfmt rows)
+src/main.cyr|CYRIUS_KERNEL_FLAT|honoured|it takes the ELF off a riscv64 kernel image, which has a boot header of its own; an x86_64 one has none, and a loader finds it by its multiboot header
+src/main_win.cyr|CYRIUS_KERNEL_FLAT|honoured|riscv64's alone, as for src/main.cyr
+src/main_x86_macho.cyr|CYRIUS_KERNEL_FLAT|honoured|it shapes a kernel image only, and a Mach-O kernel is refused
+src/main_aarch64.cyr|CYRIUS_KERNEL_FLAT|honoured|riscv64's alone: an aarch64 kernel image has no boot header of its own, and its ELF says where it starts
+src/main_aarch64_native.cyr|CYRIUS_KERNEL_FLAT|honoured|riscv64's alone, as for src/main_aarch64.cyr
+src/main_aarch64_macho.cyr|CYRIUS_KERNEL_FLAT|honoured|it shapes a kernel image only, and a Mach-O kernel is refused
+src/main_cx.cyr|CYRIUS_KERNEL_FLAT|honoured|it shapes a kernel image only, and cx refuses kernel mode
 XE
 : > "$T/cs.all"
 : > "$T/cs.pie"
@@ -966,14 +981,15 @@ for ev in CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000; do
         || bad "cxfmt x86 $ev: rc $rc (plain rc $r0) — cycc's image is not its plain one byte for byte (the census's honoured rows for cx assume it)"
 done
 
-# ── rvfmt: the riscv64 compiler refuses the six format / mode knobs before the compile (6.8.1) ─────────
-# It writes riscv64 Linux ELF only (`_rv_format_refused`, src/backend/riscv64/fixup.cyr). Each knob alone and the
-# pairs that fix the order (cycc's: CYRIUS_MACHO_ARM=1, the PE by EFI over WIN, CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1,
-# then CYRIUS_KERNEL=1): rc 1, no output, stderr exactly the one line. Before the compile: rw.cyr's `#ifdef` warns
-# once it is preprocessed (anti-vacuous: checked on the plain run); `--syntax-only` under a knob is refused too.
-# Controls: the six `=0`, CYRIUS_TARGET_WIN=yes, CYRIUS_ELF64_KERNEL=1 / CYRIUS_KERNEL_BASE alone (the census's
-# `honoured` rows) leave the image byte for byte; `--version` and `--emit-js` answer under a knob; CYRIUS_PIE=1 and
-# --pie write the same ET_DYN, which runs to the exit code the plain ET_EXEC gives.
+# ── rvfmt: the riscv64 compiler refuses the five format knobs before the compile (6.8.1) ─────────
+# It writes riscv64 ELF only, for Linux and bare (`_rv_format_refused`, src/backend/riscv64/fixup.cyr). Each knob alone
+# and the pairs that fix the order (cycc's: CYRIUS_MACHO_ARM=1, the PE by EFI over WIN, CYRIUS_MACHO=1, then
+# CYRIUS_TARGET_AGNOS=1), CYRIUS_KERNEL=1 beside one too: rc 1, no output, stderr exactly the one line. Before the
+# compile: rw.cyr's `#ifdef` warns once it is preprocessed (anti-vacuous: checked on the plain run); `--syntax-only`
+# under a knob is refused too. Controls: the five and CYRIUS_KERNEL `=0`, CYRIUS_TARGET_WIN=yes, and what shapes a
+# kernel image only, alone (CYRIUS_ELF64_KERNEL=1, CYRIUS_KERNEL_BASE, CYRIUS_KERNEL_FLAT=1), leave the image byte for
+# byte; `--version` and `--emit-js` answer under a knob; CYRIUS_PIE=1 and --pie write the same ET_DYN, which runs to the
+# exit code the plain ET_EXEC gives. The `kernel` rows below hold what CYRIUS_KERNEL=1 writes.
 printf '#ifdef AA;\nvar zz = 1;\n#endif\nvar x = 42;\nsyscall(60, x);\n' > "$T/rw.cyr"
 RVE=" requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc."
 nrv=0
@@ -988,7 +1004,6 @@ while IFS='|' read -r l c d; do
         [ -n "$named" ] || continue
         case $named in
             CYRIUS_MACHO_ARM=1) want="error: $named requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64." ;;
-            CYRIUS_KERNEL=1) want="error: $named is not supported for riscv64 ELF output: this backend writes no kernel image" ;;
             *) want="error: $named$RVE" ;;
         esac
         rc=0; env $ev $c $av < "$T/rw.cyr" > "$T/rwk" 2> "$T/rwk.err" || rc=$?
@@ -1002,17 +1017,15 @@ CYRIUS_TARGET_WIN=1||CYRIUS_TARGET_WIN=1
 CYRIUS_TARGET_EFI=1||CYRIUS_TARGET_EFI=1
 CYRIUS_MACHO=1||CYRIUS_MACHO=1
 CYRIUS_TARGET_AGNOS=1||CYRIUS_TARGET_AGNOS=1
-CYRIUS_KERNEL=1||CYRIUS_KERNEL=1
 CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_EFI=1||CYRIUS_MACHO_ARM=1
 CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1||CYRIUS_TARGET_EFI=1
 CYRIUS_MACHO=1 CYRIUS_TARGET_WIN=1||CYRIUS_TARGET_WIN=1
 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1||CYRIUS_MACHO=1
 CYRIUS_KERNEL=1 CYRIUS_TARGET_AGNOS=1||CYRIUS_TARGET_AGNOS=1
-CYRIUS_KERNEL=1 CYRIUS_PIE=1|--pie|CYRIUS_KERNEL=1
 CYRIUS_TARGET_WIN=1|--syntax-only|CYRIUS_TARGET_WIN=1
 XR
     for ev in "CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_MACHO_ARM=0 CYRIUS_TARGET_AGNOS=0 CYRIUS_KERNEL=0" \
-              CYRIUS_TARGET_WIN=yes CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000; do
+              CYRIUS_TARGET_WIN=yes CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000 CYRIUS_KERNEL_BASE=0x200100 CYRIUS_KERNEL_FLAT=1; do
         rc=0; env $ev $c < "$T/rw.cyr" > "$T/rw1" 2> /dev/null || rc=$?
         rows=$((rows + 1))
         { [ "$rc" = 0 ] && cmp -s "$T/rw0" "$T/rw1"; } || bad "rvfmt $l $ev: rc $rc — the image is not the plain build's byte for byte (it names no format)"
@@ -1268,6 +1281,39 @@ printf '%s\n' "$AFORKS" | while IFS='|' read -r l c d; do
         fi
     done
 done
+# The riscv64 compiler (6.8.4): e_entry is the base, for QEMU starts an image at its first byte, a jump over the boot
+# header; the ELF's one segment is at offset 4096 of the file.
+rvk() { rc=0; env "$@" $c $av < "$src" > "$T/ri" 2> "$T/ri.err" || rc=$?; rows=$((rows + 1)); }   # rvk <env>..
+nrk=0
+while IFS='|' read -r l c d; do
+    [ "$(drv "$d" backend)" = riscv64 ] || continue
+    nrk=$((nrk + 1)); av=; src=$T/k.cyr
+    rvk CYRIUS_KERNEL=1
+    if [ "$rc" = 0 ] && [ "$(etype "$T/ri")" = 0200 ] && [ "$(entry "$T/ri")" = 0000000080200000 ]; then cp "$T/ri" "$T/rk"
+    else bad "kernel $l CYRIUS_KERNEL=1: rc $rc, entry $(entry "$T/ri"), $(wc -c < "$T/ri" | tr -d ' ') bytes: $(head -1 "$T/ri.err") (want a kernel image at 0x80200000)"; continue; fi
+    n=$(od -An -j96 -N8 -tu8 "$T/rk" | tr -d ' ')
+    tail -c +4097 "$T/rk" | head -c "$n" > "$T/rseg"
+    { echo 'kernel;'; cat "$T/k.cyr"; } > "$T/kl.cyr"
+    src=$T/kl.cyr; rvk CYRIUS_KERNEL=0
+    { [ "$rc" = 0 ] && cmp -s "$T/ri" "$T/rk"; } || bad "kernel $l a \`kernel;\` source: rc $rc, not the image CYRIUS_KERNEL=1 gives: $(head -1 "$T/ri.err")"
+    src=$T/k.cyr
+    av=--pie; rvk CYRIUS_KERNEL=1 CYRIUS_PIE=1; av=
+    { [ "$rc" = 0 ] && cmp -s "$T/ri" "$T/rk"; } || bad "kernel $l CYRIUS_KERNEL=1 --pie: rc $rc, not the image without it: the code has no absolute address either way"
+    rvk CYRIUS_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000
+    { [ "$rc" = 0 ] && [ "$(entry "$T/ri")" = 0000000000200000 ]; } || bad "kernel $l CYRIUS_KERNEL_BASE=0x200000: rc $rc, entry $(entry "$T/ri"): $(head -1 "$T/ri.err")"
+    rvk CYRIUS_KERNEL=1 CYRIUS_KERNEL_FLAT=1
+    { [ "$rc" = 0 ] && [ "$n" -gt 64 ] && cmp -s "$T/ri" "$T/rseg"; } || bad "kernel $l CYRIUS_KERNEL_FLAT=1: rc $rc, $(wc -c < "$T/ri" | tr -d ' ') bytes, not the ELF's segment of $n: $(head -1 "$T/ri.err")"
+    rvk CYRIUS_KERNEL=1 CYRIUS_KERNEL_FLAT=1 CYRIUS_KERNEL_BASE=0x200000
+    { [ "$rc" = 0 ] && cmp -s "$T/ri" "$T/rseg"; } || bad "kernel $l CYRIUS_KERNEL_FLAT=1 at 0x200000: rc $rc, not the image at 0x80200000: it says no address"
+    for b in 0x80200100 80200000 0x0; do
+        rvk CYRIUS_KERNEL=1 CYRIUS_KERNEL_BASE=$b
+        { [ "$rc" = 1 ] && [ ! -s "$T/ri" ] && [ "$(cat "$T/ri.err")" = "error: CYRIUS_KERNEL_BASE=$b (\`[sections] base\`) is no load address for a riscv64 kernel image: write a multiple of 4096 above 0, as 0x80200000" ]; } \
+            || bad "kernel $l CYRIUS_KERNEL_BASE=$b: rc $rc, $(wc -c < "$T/ri" | tr -d ' ') bytes out, $(head -1 "$T/ri.err") (want rc 1, no output, the one line that names it)"
+    done
+done <<XK
+$FORKS
+XK
+[ "$nrk" -ge 1 ] || { rows=$((rows + 1)); bad "kernel: no riscv64 compiler ran (floor 1)"; }
 # The compilers that write Mach-O (6.7.21's a40) — cycc, the PE host stage and cycc.exe under CYRIUS_MACHO=1,
 # cycc_aarch64 under CYRIUS_MACHO_ARM=1 — answer CYRIUS_KERNEL=1 as they answer a `kernel;` source: the
 # Mach-O writer's refusal, rc 1, no output, stderr exactly the one line; with CYRIUS_KERNEL_BASE (and, x86,
@@ -1302,7 +1348,7 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
         aarch64) fmt=CYRIUS_MACHO_ARM=1; arch=arm64; kb=0x40200000; e64= ;;
         *) continue ;;
     esac
-    want="error: \`kernel;\` is not supported for $arch Mach-O output (no emitter for it on this target: x86_64 ELF implements kernel;/shared;/object;, aarch64 ELF kernel;, PE kernel; only)"
+    want="error: \`kernel;\` is not supported for $arch Mach-O output (no emitter for it on this target: x86_64 ELF implements kernel;/shared;/object;, aarch64 and riscv64 ELF kernel;, PE kernel; only)"
     r0=0; env $fmt $c < "$T/hc.cyr" > "$T/mk0" 2> "$T/mk0.err" || r0=$?
     echo x >> "$T/nrows"
     if [ "$r0" != 0 ] || [ "$(head -c 4 "$T/mk0" | od -An -tx1 | tr -d ' \n')" != cffaedfe ]; then
@@ -1387,5 +1433,5 @@ if [ -f "$T/notyet" ]; then DRV_NOTYET_SAID="; $((DRV_NOTYET + $(wc -l < "$T/not
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: fork_flag_parity — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs but their own format selector and the stderr-only CYRIUS_PROF / CYRIUS_DEBUG_PHASES (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler answers every output knob another fork reads, refusing before the compile the seven that name a format or mode it cannot write and leaving the .cyx alone under CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE, as cycc leaves its image (cxfmt); the riscv64 compiler refuses the six it cannot write before the compile (rvfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork$DRV_NOTYET_SAID"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 and riscv64 CYRIUS_KERNEL(_BASE), riscv64 _FLAT too; CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs but their own format selector and the stderr-only CYRIUS_PROF / CYRIUS_DEBUG_PHASES (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler answers every output knob another fork reads, refusing before the compile the seven that name a format or mode it cannot write and leaving the .cyx alone under CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE, as cycc leaves its image (cxfmt); the riscv64 compiler refuses the five it cannot write before the compile (rvfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork$DRV_NOTYET_SAID"
 exit 0

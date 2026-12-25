@@ -66,7 +66,7 @@ fn _emit_fmt(S): i64 {
 }
 
 # 6.6.10 — `kernel;` / `shared;` / `object;` are refused BY NAME where no emitter exists.
-# Only the ELF emitters implement them (x86: EMITELF_KERNEL/_SHARED/_OBJ; aarch64: KERNEL),
+# Only the ELF emitters implement them (x86: EMITELF_KERNEL/_SHARED/_OBJ; aarch64, riscv64: KERNEL),
 # but every fork's pass 1 accepted the directives unconditionally, and both EMITELF
 # ladders dispatch Mach-O/PE before consulting the mode — so the request was dropped or
 # half-applied, silently: PE `object;` wrote 0 bytes with rc 0 (FIXUP's object early
@@ -102,7 +102,7 @@ fn _mode_unsupported(S): i64 {
     PRSTR(_mode_word(km));
     _ew("` is not supported for ", 23);
     PRSTR(_fmt_word(fmt));
-    _ew(" output (no emitter for it on this target: x86_64 ELF implements kernel;/shared;/object;, aarch64 ELF kernel;, PE kernel; only)\n", 128);
+    _ew(" output (no emitter for it on this target: x86_64 ELF implements kernel;/shared;/object;, aarch64 and riscv64 ELF kernel;, PE kernel; only)\n", 140);
     return 1;
 }
 

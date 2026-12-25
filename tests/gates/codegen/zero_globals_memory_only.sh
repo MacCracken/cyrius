@@ -21,7 +21,7 @@
 #      .rdata's VirtualSize - SizeOfRawData. Targets: x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, CYRIUS_DCE=1,
 #      CYRIUS_WX=0 + CYRIUS_DCE=1 (the code and data move down), aarch64 ELF, aarch64 CYRIUS_WX=0 and --pie, PE,
 #      EFI, x86 Mach-O, arm64 Mach-O, riscv64 ELF, CYRIUS_WX=0 and --pie (6.8.2), `kernel;` (multiboot1, ELF32), CYRIUS_ELF64_KERNEL=1 (multiboot2), aarch64
-#      `kernel;`, `shared;`.
+#      and (6.8.4) riscv64 `kernel;`, `shared;`.
 #   R  the probe P runs and exits 42 where this host runs the target (x86 ELF x5, aarch64 and riscv64 under qemu x3,
 #      PE under wine): its first zero global — right after the strings, so in the file's last page, over the
 #      section table on ELF — reads zero (the loader zeroes the page past p_filesz); a 64 KiB zero global reads
@@ -38,7 +38,7 @@
 #      whose code and globals reach 2 GiB of memory is refused — two 1.5 GB zero arrays and a zero scalar exit 1
 #      with no output, `error: globals too large (N/2147483647 bytes of memory)` (PE and EFI: `N/1996488704`, their
 #      SizeOfImage limit) and both arrays named, on x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, `shared;`, `object;`, PE,
-#      EFI, x86 Mach-O, both x86 kernels, aarch64 and riscv64 ELF / CYRIUS_WX=0 / --pie, arm64 Mach-O and the aarch64 kernel.
+#      EFI, x86 Mach-O, both x86 kernels, aarch64 and riscv64 ELF / CYRIUS_WX=0 / --pie, arm64 Mach-O and the aarch64 and riscv64 kernels.
 #      Before the bound the --pie image built and crashed (rip-relative disp32 truncated), aarch64 --pie too, and
 #      the PE's .rdata VirtualSize wrapped (4.5 GB -> 205 MB, .reloc on the globals). The same program with a
 #      syntax error prints only its error (a failed compile writes no image).
@@ -248,6 +248,7 @@ echo 'kernel;' > "$T/kmode"
 srow x86-kernel-mb1 "$CC" elf "$T/kmode"
 srow x86-kernel-mb2 "$CC" elf "$T/kmode" CYRIUS_ELF64_KERNEL=1
 srow aarch64-kernel "$T/a64" elf "$T/kmode"
+srow riscv64-kernel "$RV" elf "$T/kmode"
 # multiboot1 enters in 32-bit protected mode: the long-mode shim of dce_kernel_compaction_boots.sh. The globals
 # are declared above it, in the declaration block, so the two values are baked into the image (.data) — below the
 # shim's asm statement they would be run-time stores.
@@ -538,6 +539,7 @@ mrow riscv64-ELF-WX0 "$RV" - CYRIUS_WX=0
 mrow riscv64-ELF-PIE "$RV" - CYRIUS_PIE=1
 mrow arm64-Mach-O "$T/a64" - CYRIUS_MACHO_ARM=1
 mrow aarch64-kernel "$T/a64" "$T/kmode"
+mrow riscv64-kernel "$RV" "$T/kmode"
 # a failed compile prints its error, not the bound
 { cat "$T/huge.cyr"; echo 'fn bad( { return 1; }'; } > "$T/merr.cyr"
 comp "$T/merr.bin" "$CC" "$T/merr.cyr" || true
@@ -621,6 +623,6 @@ else skip="$skip wine(1 G row)"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL zero_globals_memory_only: $fail of $((fail + pass)) rows"; exit 1; fi
 if [ -n "$skip" ]; then echo "SKIP zero_globals_memory_only: $pass rows green; not run (tool absent):$skip"; exit 77; fi
-[ "$pass" -eq 69 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 69"; exit 1; }
-echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 / riscv64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer (PE / EFI: SizeOfImage over 0x77000000), 2.0 GB builds and runs; the guide's adjacency examples hold"
+[ "$pass" -eq 71 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 71"; exit 1; }
+echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 / riscv64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the four kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer (PE / EFI: SizeOfImage over 0x77000000), 2.0 GB builds and runs; the guide's adjacency examples hold"
 exit 0
