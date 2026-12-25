@@ -3512,6 +3512,7 @@ sandhi::sandhi_http_patch_auto/5
 sandhi::sandhi_http_patch_auto_a/6
 sandhi::sandhi_http_pool_close/1
 sandhi::sandhi_http_pool_close_h2_conns/1
+sandhi::sandhi_http_pool_free/1
 sandhi::sandhi_http_pool_idle_count/1
 sandhi::sandhi_http_pool_idle_timeout_ms/1
 sandhi::sandhi_http_pool_max_per_host/1

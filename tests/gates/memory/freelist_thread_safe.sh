@@ -268,6 +268,8 @@ gr=0; run_bounded "$TMP/good" || gr=$?
 # none. One run proves nothing by exiting 0 — the scheduler may serialize all of its rounds: the large-cache probe
 # below missed its race in 6 of 40 runs on two CPUs (38 of 40 on one), and once in a pool at load 40, where the
 # gate read that as its own blindness. The SHIPPED freelist above is still judged on every run. CHANGELOG [6.7.23]
+# And each unlocked copy yields between the load of the head and its store (`# widened`): with its threads on one
+# processor nothing falls into that window without it, and all 20 runs could miss. CHANGELOG [6.8.4]
 race_shown() {
     mr=0
     _try=0
@@ -284,7 +286,9 @@ mkdir -p "$TMP/mut/lib" || exit 2
 cp lib/*.cyr "$TMP/mut/lib/" || exit 2
 sed -e 's/^\( *\)if (_threads_active != 0) { _fl_lock_acquire(); }/\1# stripped/' \
     -e 's/^\( *\)if (_threads_active != 0) { _fl_lock_release(); }/\1# stripped/' \
+    -e '/^fn fl_alloc(/,/^}/s/^    var head = load64(&_fl_heads + cls \* 8);$/&  sys_sched_yield();  # widened/' \
     lib/freelist.cyr > "$TMP/mut/lib/freelist.cyr" || exit 2
+[ "$(grep -c '# widened' "$TMP/mut/lib/freelist.cyr")" = 1 ] || fail "the class pop's window was not widened: the sed no longer matches fl_alloc"
 nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
 [ "$nstrip" -ge 6 ] || fail "the mutant strip matched only $nstrip lock call sites (expected >= 6) — the sed no longer matches the source, so axis D would pass vacuously"
 cp "$TMP/probe.cyr" "$TMP/mut/probe.cyr"
@@ -299,7 +303,9 @@ race_shown "$TMP/mut/mut.bin"
 # the next link and followed it).
 sed -e '/^fn _fl_big_/,/^}/s/^\( *\)if (_threads_active != 0) { _fl_lock_acquire(); }/\1# stripped/' \
     -e '/^fn _fl_big_/,/^}/s/^\( *\)if (_threads_active != 0) { _fl_lock_release(); }/\1# stripped/' \
+    -e '/^fn _fl_big_take(/,/^}/s/^    var blk = load64(&_fl_big + pg \* 8);$/&  sys_sched_yield();  # widened/' \
     lib/freelist.cyr > "$TMP/mut/lib/freelist.cyr" || exit 2
+[ "$(grep -c '# widened' "$TMP/mut/lib/freelist.cyr")" = 1 ] || fail "the large cache's window was not widened: the sed no longer matches _fl_big_take"
 nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
 [ "$nstrip" = 4 ] || fail "the large-cache strip matched $nstrip lock call sites (expected 4: _fl_big_take 2, _fl_big_give 2)"
 ( cd "$TMP/mut" && "$CC" < probe.cyr > mut2.bin 2> mut2.err ) || fail "probe build against the stdlib with the large cache unlocked"
