@@ -524,7 +524,7 @@ fi
 
 # 6.8.0 (B4): an operator and a method replayed in a coroutine body — results over 16 bytes received, a struct operand
 # read in place (its coroutine frame slot, by address). (A 9-16 B operator result received there is refused today,
-# "a struct local in an `async fn` is not supported yet", replayed or not.)
+# "a 9 to 16 byte struct from a call in an `async fn` is not supported yet", replayed or not.)
 sed -n '1,6p' "$T/coro.cyr" > "$T/coro3.cyr"
 cat >> "$T/coro3.cyr" <<'PROBE'
 struct I3 { a: i64; b: i64; c: i64; }

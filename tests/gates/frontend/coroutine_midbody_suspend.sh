@@ -40,6 +40,9 @@
 # mutant: name_writes_last_word src/frontend/parse/decl/gvar.cyr _fl_word0_to "if (GLSPAN(S, li) > 1) {" => "if (0 == 1) {" -> "axis13"
 # mutant: call_result_last_word src/frontend/parse/fn/call.cyr _fnc_agg "_fl_word0(S, t);" => "EFLLOAD(S, t);" -> "axis13"
 # mutant: operator_result_last_word src/frontend/parse/fn/call_agg.cyr _sc_post "_fl_word0(S, t);" => "EFLLOAD(S, t);" -> "axis13"
+# mutant: pair_store_unrefused src/backend/x86/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (stage1)"
+# mutant: a64_pair_store_unrefused src/backend/aarch64/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (cc_aarch64)"
+# mutant: rv64_pair_store_unrefused src/backend/riscv64/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (cc_riscv64)"
 # mutant: slice_pointer_over_length src/frontend/parse/decl/gvar.cyr _w16_local_init "_fl_word0_to(S, lc);" => "EFLSTORE(S, lc);" -> "axis13"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -191,6 +194,19 @@ fn main(): i64 { alloc_init(); syscall(60, 0); return 0; }
 var e = main();
 EOF
 refuse "a SIMD local in a coroutine" "SIMD local"
+# 6.8.4 — a struct of 9 to 16 bytes that a call gives back comes in two registers, and the fn that stores the pair writes
+# the stack frame, which is gone after a suspend: without the refusal the program below computes a wrong value, silently.
+cat > "$T/r.cyr" <<EOF
+${PRE}
+struct P2 { x; y; }
+fn mk(k): P2 { var r: P2; r.x = k; r.y = 5; return r; }
+fn one(): i64 { return 1; }
+async fn pr(k): i64 { var p: P2 = mk(k); var z = await one(); return p.x + p.y * z; }
+fn main(): i64 { alloc_init(); var C = pr(1); future_force(C); return future_force(C); }
+var e = main();
+syscall(60, e);
+EOF
+refuse "a 9 to 16 byte struct from a call in a coroutine" 'a 9 to 16 byte struct from a call in an `async fn` is not supported yet'
 # 6.6.6 — a value-form VECTOR PARAMETER, in a coroutine AND in a plain (no-await) async fn. The
 # constructor captures every parameter as one 8-byte int, so the vector (XMM/V, or by pointer on
 # Win64; 2-4 slots) was never captured: the filing's `c2(v, 5)` gave 50 and `a2(v, 5)` 35 for 95,

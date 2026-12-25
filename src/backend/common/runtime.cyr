@@ -1592,5 +1592,5 @@ fn _ECORO_NO_VEC(S): i64 {
 }
 fn _ECORO_NO_PAIR(S): i64 {
     return _ECORO_REFUSE(S,
-      "a struct local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 93);
+      "a 9 to 16 byte struct from a call in an `async fn` is not supported yet (its locals live in the coroutine frame)", 112);
 }
