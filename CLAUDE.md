@@ -59,7 +59,7 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
 - **Test after EVERY change. ONE change at a time. Research before implementation** — a vidya entry before code.
 - **When stuck, ASK the user** — never decide to defer, slip, re-slot or split work mid-execution. Splits are planned
   before starting; a reactive scope change is deferment. Report findings and wait
-  ([*Micro-Work and Agent Deferment*](https://github.com/MacCracken/agnosticos/blob/main/docs/articles/micro-work-and-agent-deferment.md)).
+  (*Micro-Work and Agent Deferment*).
 - **Cross-OS self-host is non-negotiable, on REAL hardware.** "Self-hosting" means cycc reproduces itself byte-identical
   on every target it claims: after ANY compiler-backend or stdlib change, verify on **ecb** (macOS arm64), **ach**
   (Intel Mac), **cass** (Windows PE), **pi** (aarch64) and **rv** (riscv64) — one `ssh` away each. **A green CI
@@ -103,8 +103,8 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
 
 ### Verification habits (beyond the Release Gate)
 - **LOOK at live artifacts; don't parrot verdicts** — run the binary on the host yourself.
-- check.sh's summary can mask `.tcyr` segfaults and exit-code failures — run a per-file exit-code loop before claiming
-  green. **A check that shares a defect with what it checks reads GREEN.**
+- check.sh's closing summary shows a failed `.tcyr` only as the check binary's one row, not by name — run a per-file
+  exit-code loop before claiming green. **A check that shares a defect with what it checks reads GREEN.**
 - **Never edit the tree while check.sh or release-gate runs** — gates rebuild from the tree. **Wait on a PID**
   (`kill -0 $PID` loops), never `pgrep -f` / `pkill -f` a pattern (it matches the waiting shell itself).
 - CI shell-loop gates (SKIP / XFAIL) must be tested under `bash -eo pipefail` — `var=$(failing_cmd)` trips `set -e`.
@@ -119,7 +119,7 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
   falsely reports 0 (use `cmd /v /c … !errorlevel!` or a `.bat`). `prog < in > out 2>nul &` corrupts the redirect — use
   `2> err & exit`. Wrap multi-host SSH chains in `if … else exit 1`, never a bare `&&` chain under `set -e`.
 - A helper that compiles is not a helper that works — verify new helpers end to end before commit.
-- A gate that cannot run (a missing sibling checkout, an unreachable host) says so BY NAME — never a silent SKIP read
+- A gate that cannot run (a missing tool, an unreachable host) says so BY NAME — never a silent SKIP read
   as coverage.
 - Hardware-only bugs (GPU / COM, no debugger): exit-code probes over SSH.
 - Logic-preserving refactors are proven by byte-identical self-host + a differential corpus (refresh stale includes
@@ -155,7 +155,8 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
 
 ### Docs & issues hygiene
 - The CHANGELOG is canonical history; `state.md` is volatile state only; this file is rules only.
-- **Archive docs, don't delete** — first grep `.github/workflows/`, `scripts/` and `tests/gates/` for hard-coded paths.
+- **Archive docs, don't delete** — first grep `.github/workflows/`, `scripts/`, `programs/` and `tests/gates/` for
+  hard-coded paths.
 - **The backlog IS `docs/development/issues/`** (user, 2026-10-08: "issues that are backlogged should have issue/ filed,
   not sit in the roadmap"). Every backlogged bug, gap or stdlib ask is its own issue file with a repro and a
   `**Placement:**` line; the roadmap carries only placements and links, never the item's text. Resolved files archive
@@ -197,7 +198,8 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
   ESYSXLAT chain.
 - **A wrapper that compiles on five targets is not a wrapper that runs.** Every new syscall wrapper needs a companion
   test in `tests/tcyr/crossos/` — the cross-host bucket; every cross-OS leg runs it (the whole corpus runs on all five
-  hosts, and `CYRIUS_CROSS_OS_FULL=0` runs only this directory).
+  hosts, and `CYRIUS_CROSS_OS_FULL=0` runs only this directory). The exception (user, 2026-10-15): an agnos-only wrapper
+  has no host to run on, so its companion is `tests/gates/platform/agnos_peer_fake_kernel.sh`.
 
 ### Downstream repo setup (`lib/` is never a symlink)
 
@@ -415,7 +417,7 @@ next minor's first patch.
 - **Push or tag** — the user does (the agent commits bites).
 - **Use the `gh` CLI** — use `curl` against the GitHub API.
 - Add language features without updating vidya, or skip self-host verification after a compiler change.
-- Modify `parse.cyr`'s arch-specific functions — they live in the emit files.
+- Modify the parser's arch-specific functions — they live in the emit files.
 - Remove `build/cycc-native-aarch64` — ARM self-host needs it (`cyrius pulsar` regenerates it).
 - Write into `~/.cyrius/deps` — it is resolver-owned; `cyrius deps` refuses hand-staged content as a tampered cache.
 
