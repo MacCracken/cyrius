@@ -982,7 +982,8 @@ fn ts_parse_test_whole_expressions() {
     assert_eq(TS_AST_KIND(ts_base, _ts_parse_p23_parse_expr("(() => {})(x)")), TS_AST_EXPR_CALL, "one in parentheses is");
     assert_eq(_ts_parse_p23_parse_expr("a || x => x"), 0 - 1, "nor on the right");
     assert_eq(TS_PARSE_IDX(ts_base), 2, "refused where it begins");
-    assert_eq(_ts_parse_p23_parse_expr("a + yield b"), 0 - 1, "nor is a yield");
+    assert(_ts_parse_p23_parse_first_stmt("function* g() { a + yield b }") < 0, "nor is a yield");
+    assert(_ts_parse_p23_parse_first_stmt("function g() { a + yield }") >= 0, "outside a generator it is a name");
     return 0;
 }
 

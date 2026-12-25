@@ -603,6 +603,7 @@ fn TS_PARSE_INIT(ts_base): i64 {
     _ts_unsup_line = 0;
     _ts_bad_end = 0 - 1;
     _ts_ctor_params = 0;
+    _ts_gen = 0;
     return 0;
 }
 
@@ -874,12 +875,16 @@ fn TS_PARSE_OBJECT_LITERAL(ts_base): i64 {
                     var mtp_o = TS_PARSE_TYPE_PARAMS(ts_base);
                     if (mtp_o < 0) { return 0 - 1; }
                     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
+                    var gen = _ts_gen;
+                    _ts_gen = 0;
+                    if ((mo_flags & TS_ASTF_GEN) != 0) { _ts_gen = 1; }
                     var mp_o = TS_PARSE_ARROW_PARAMS(ts_base);
                     if (mp_o < 0) { return 0 - 1; }
                     var mr_o = TS_PARSE_TYPE_ANNOT(ts_base);
                     if (mr_o < 0) { return 0 - 1; }
                     var mb_o = TS_PARSE_BLOCK(ts_base);
                     if (mb_o < 0) { return 0 - 1; }
+                    _ts_gen = gen;
                     var mn_o = TS_AST_PUSH(ts_base, TS_AST_DECL_METHOD, key_span);
                     if (mn_o < 0) { return 0 - 1; }
                     TS_AST_SET_FLAG(ts_base, mn_o, mo_flags);
@@ -1394,13 +1399,14 @@ fn TS_PARSE_PRIMARY(ts_base): i64 {
     return 0 - 1;
 }
 
-# 1 for an arrow function and for a `yield`, which are no operand of anything: what follows on the next line begins a
-# statement of its own. Read on as a call's, `() => a as T` + line break + `(b)` came out as `() => a(b)`. One in
-# parentheses is an EXPR_PAREN, and goes on as any other. CHANGELOG [6.8.4]
+# 1 for an arrow function and for a generator's `yield`, which are no operand of anything: what follows on the next
+# line begins a statement of its own. Read on as a call's, `() => a as T` + line break + `(b)` came out as `() => a(b)`.
+# One in parentheses is an EXPR_PAREN, and goes on as any other. CHANGELOG [6.8.4]
+var _ts_gen = 0;               # 1 in a generator: outside one a script may have a variable named `yield`
 fn TS_IS_NO_OPERAND(ts_base, e): i64 {
     var k = TS_AST_KIND(ts_base, e);
     if (k == TS_AST_EXPR_ARROW) { return 1; }
-    if (k == TS_AST_EXPR_UNARY && TS_AST_PAYLOAD(ts_base, e, 0) == TS_TOK_KW_YIELD) { return 1; }
+    if (k == TS_AST_EXPR_UNARY && TS_AST_PAYLOAD(ts_base, e, 0) == TS_TOK_KW_YIELD) { return _ts_gen; }
     return 0;
 }
 
@@ -2887,10 +2893,13 @@ fn TS_PARSE_TYPE(ts_base): i64 {
 
 # Parse arrow body: expression OR block.
 fn TS_PARSE_ARROW_BODY(ts_base): i64 {
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACE) {
-        return TS_PARSE_BLOCK(ts_base);
-    }
-    return TS_PARSE_ASSIGN(ts_base);
+    var gen = _ts_gen;
+    _ts_gen = 0;
+    var body = 0;
+    if (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACE) { body = TS_PARSE_BLOCK(ts_base); }
+    else { body = TS_PARSE_ASSIGN(ts_base); }
+    _ts_gen = gen;
+    return body;
 }
 
 # Paren arrow: `(params) => body` or `(params): T => body`. Caller
@@ -3664,6 +3673,8 @@ fn TS_PARSE_DECL_FUNCTION(ts_base, name_required): i64 {
     var tp = TS_PARSE_TYPE_PARAMS(ts_base);
     if (tp < 0) { return 0 - 1; }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
+    var gen = _ts_gen;
+    _ts_gen = fn_gen;
     var params_off = TS_PARSE_ARROW_PARAMS(ts_base);
     if (params_off < 0) { return 0 - 1; }
     var ret_t = TS_PARSE_TYPE_ANNOT(ts_base);
@@ -3672,6 +3683,7 @@ fn TS_PARSE_DECL_FUNCTION(ts_base, name_required): i64 {
     # and declares a type: it has no JavaScript.
     var body = TS_PARSE_OPT_BODY(ts_base);
     if (body < 0) { return 0 - 1; }
+    _ts_gen = gen;
     var n = TS_AST_PUSH(ts_base, TS_AST_DECL_FUNCTION, name_v);
     if (n < 0) { return 0 - 1; }
     if (body == 0) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_ERASED); }
@@ -3939,10 +3951,13 @@ fn TS_PARSE_CLASS_MEMBER_IN(ts_base): i64 {
         TS_PARSE_CONSUME(ts_base);
         TS_PARSE_CONSUME(ts_base);
         _ts_ctor_params = 1;
+        var c_gen = _ts_gen;
+        _ts_gen = 0;
         var cp = TS_PARSE_ARROW_PARAMS(ts_base);
         if (cp < 0) { return 0 - 1; }
         var cb = TS_PARSE_OPT_BODY(ts_base);
         if (cb < 0) { return 0 - 1; }
+        _ts_gen = c_gen;
         if (cb == 0) {
             flags = flags | TS_ASTF_ERASED;
             if (TS_HAS_PARAM_PROP(ts_base, cp) == 1 && _ts_unsup == 0) {
@@ -3980,6 +3995,9 @@ fn TS_PARSE_CLASS_MEMBER_IN(ts_base): i64 {
         var mtp = TS_PARSE_TYPE_PARAMS(ts_base);
         if (mtp < 0) { return 0 - 1; }
         if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
+        var gen = _ts_gen;
+        _ts_gen = 0;
+        if ((flags & TS_ASTF_GEN) != 0) { _ts_gen = 1; }
         var mp = TS_PARSE_ARROW_PARAMS(ts_base);
         if (mp < 0) { return 0 - 1; }
         var mr = TS_PARSE_TYPE_ANNOT(ts_base);
@@ -3987,6 +4005,7 @@ fn TS_PARSE_CLASS_MEMBER_IN(ts_base): i64 {
         # An abstract method, an overload signature and an ambient one have no body.
         var mb = TS_PARSE_OPT_BODY(ts_base);
         if (mb < 0) { return 0 - 1; }
+        _ts_gen = gen;
         if (mb == 0) { flags = flags | TS_ASTF_ERASED; }
         var mn = TS_AST_PUSH(ts_base, TS_AST_DECL_METHOD, name_v);
         if (mn < 0) { return 0 - 1; }

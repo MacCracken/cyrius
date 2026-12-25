@@ -218,7 +218,7 @@
 # mutant: arrow_counts src/frontend/ts/parse.cyr TS_PARSE_POSTFIX "    if (TS_IS_NO_OPERAND(ts_base, expr) == 1) { return expr; }\n" => "" -> "B arrow-counted"
 # mutant: arrow_operates src/frontend/ts/parse.cyr TS_PARSE_BINARY "    if (TS_IS_NO_OPERAND(ts_base, lhs) == 1) { return lhs; }\n" => "" -> "N arrow-line-sign"
 # mutant: arrow_decides src/frontend/ts/parse.cyr TS_PARSE_TERNARY "    if (TS_IS_NO_OPERAND(ts_base, cond) == 1) { return cond; }\n" => "" -> "B arrow-chosen"
-# mutant: yield_operates src/frontend/ts/parse.cyr TS_IS_NO_OPERAND "{ return 1; }\n    return 0;" => "{ }\n    return 0;" -> "N yield-line"
+# mutant: yield_operates src/frontend/ts/parse.cyr TS_IS_NO_OPERAND "{ return _ts_gen; }" => "{ }" -> "N yield-line"
 # mutant: arrow_on_the_right src/frontend/ts/parse.cyr TS_PARSE_BINARY "TS_PARSE_OPERAND(ts_base, TS_PARSE_BINARY(ts_base, next_min), at)" => "TS_PARSE_BINARY(ts_base, next_min)" -> "B arrow-operand"
 # mutant: arrow_prefixed src/frontend/ts/parse.cyr TS_PARSE_UNARY "TS_PARSE_OPERAND(ts_base, TS_PARSE_UNARY(ts_base), at)" => "TS_PARSE_UNARY(ts_base)" -> "B arrow-prefixed"
 # mutant: arrow_constructed src/frontend/ts/parse.cyr TS_PARSE_NEW "TS_PARSE_OPERAND(ts_base, TS_PARSE_NEW(ts_base), ctor_at)" => "TS_PARSE_NEW(ts_base)" -> "B arrow-constructed"
@@ -250,6 +250,13 @@
 # mutant: any_word_varies src/frontend/ts/parse.cyr TS_PARSE_TYPE_PARAMS "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_OUT) == 1) {" => "if (n >= 0) {" -> "B type-parameter-run-on"
 # mutant: unique_ends_with_its_line src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "        if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base) + 1, TS_TOKF_SYMBOL) == 1) { goes_on = 1; }\n" => "" -> "N as-of-unique"
 # mutant: unique_takes_any_name src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "var goes_on = 1 - TS_PARSE_NL(ts_base, 1);" => "var goes_on = 1;" -> "N as-of-unique"
+# mutant: yield_is_never_a_name src/frontend/ts/parse.cyr TS_IS_NO_OPERAND "{ return _ts_gen; }" => "{ return 1; }" -> "N yield-the-name"
+# mutant: function_keeps_the_generator src/frontend/ts/parse.cyr TS_PARSE_DECL_FUNCTION "_ts_gen = fn_gen;" => "_ts_gen = fn_gen | gen;" -> "N yield-the-name"
+# mutant: object_method_generates src/frontend/ts/parse.cyr TS_PARSE_OBJECT_LITERAL "{ _ts_gen = 1; }" => "{ }" -> "N yield-by-kind"
+# mutant: object_method_keeps_the_generator src/frontend/ts/parse.cyr TS_PARSE_OBJECT_LITERAL "_ts_gen = 0;" => "" -> "N yield-the-name"
+# mutant: class_method_generates src/frontend/ts/parse.cyr TS_PARSE_CLASS_MEMBER_IN "{ _ts_gen = 1; }" => "{ }" -> "N yield-by-kind"
+# mutant: arrow_keeps_the_generator src/frontend/ts/parse.cyr TS_PARSE_ARROW_BODY "    _ts_gen = 0;\n" => "" -> "N yield-the-name"
+# mutant: arrow_ends_the_generator src/frontend/ts/parse.cyr TS_PARSE_ARROW_BODY "    _ts_gen = gen;\n" => "" -> "B yield-operand-inner"
 set -u
 CC=${CYCC:-}
 case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
@@ -443,8 +450,9 @@ import-reserved|import { a, delete } from "m";|line 1: cannot parse 'delete' her
 export-reserved|export { a, delete };\nf();|line 1: cannot parse 'delete' here
 type-parameter-run-on|type A<foo T> = T;|line 1: cannot parse 'T' here
 variance-order|type A<out in T> = T;|line 1: cannot parse 'in' here
+yield-operand-inner|function* g() {\n  f = () => 1;\n  !yield b;\n}|line 3: cannot parse 'yield' here
 ROWS
-[ "$nb" -ge 153 ] || bad "B: $nb rows (floor 153)"
+[ "$nb" -ge 154 ] || bad "B: $nb rows (floor 154)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -738,8 +746,10 @@ yield-line|function* g() {\n  yield\n  +1\n  a = yield () => {}\n  (b)\n  c = 1 
 placed|if (a) function f() {}\nl: function g() {}\nif (a) type T = 1;\n{ export type T = 1; import type { U } from "m"; }\nfor (let a;;) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C { static constructor() {} static get constructor() { return 1 } prototype = 1; prototype() {} declare constructor: any; ['constructor'] = 2; a = { get constructor() { return 1 } } }\n|if (a) function f() {\n}\nl: function g() {\n}\nif (a) ;\n{\n}\nfor (let a; ; ) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C {\n  static constructor() {\n  }\n  static get constructor() {\n    return 1;\n  }\n  prototype = 1;\n  prototype() {\n  }\n  ['constructor'] = 2;\n  a = { get constructor() {\n    return 1;\n  } };\n}\n
 specifiers|import d, { a\n, b as c, } from "m";\nimport e, * as f from "m";\nimport { default as g, delete as h, type T, } from "m";\nexport { a, c, };\nexport { delete, default as i } from "m";|import d, { a, b as c } from "m";\nimport e, * as f from "m";\nimport { default as g, delete as h } from "m";\nexport { a, c };\nexport { delete, default as i } from "m";\n
 variance-class|class A<in T, out U extends V = W> {}\nf = <out T>(a: T) => a;\nf = <out,>(a: out) => a;|class A {\n}\nf = (a) => a;\nf = (a) => a;\n
+yield-by-kind|class C {\n  *a() {\n    yield\n    -1\n  }\n}\no = { *b(c = yield) {\n  yield\n  -1\n} }\n|class C {\n  *a() {\n    yield;\n    -1;\n  }\n}\no = { *b(c = yield) {\n  yield;\n  -1;\n} };\n
+yield-the-name|a = b ** yield;\nfunction* g() {\n  function f() { return !yield }\n  o = { m() { return typeof yield } };\n  h = () => 1 + yield;\n  yield\n  +1\n}\n|a = b ** yield;\nfunction* g() {\n  function f() {\n    return !yield;\n  }\n  o = { m() {\n    return typeof yield;\n  } };\n  h = () => 1 + yield;\n  yield;\n  +1;\n}\n
 ROWS
-[ "$nn" -ge 137 ] || bad "N: $nn rows (floor 137)"
+[ "$nn" -ge 139 ] || bad "N: $nn rows (floor 139)"
 
 # ── J — JSX: `label | what stands in f(..) | what it is written as`; a source that begins with @ is a whole file ──
 nj=0
