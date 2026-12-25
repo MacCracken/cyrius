@@ -49,3 +49,5 @@ chan_recv_wakes_nobody lib/thread_chan.cyr _chan_recv_rt "if (w == 1) { _chan_wa
 chan_send_into_a_closed_one lib/thread_chan.cyr _chan_send_rt "        if (load64(ch + 48) != 0) { mutex_unlock(mtx); return 0 - 1; }\n" => "" -> crossos/chan_blocking_threads.tcyr "chan_send on the closed channel answers -1"
 chan_full_said_closed lib/thread_chan.cyr _chan_try_send_rt "return 0 - 2;" => "return 0 - 1;" -> crossos/chan_try_send.tcyr "second try_send returns -2 (FULL), does not block"
 chan_try_recv_of_nothing lib/thread_chan.cyr _chan_try_recv_rt "    if (load64(ch + 32) == 0) { mutex_unlock(mtx); return 0; }\n" => "" -> crossos/chan_try_send.tcyr "channel is now empty (try_recv returns 0)"
+# lib/sync.cyr: mutex_new, of all five backends.
+mutex_from_no_memory lib/sync.cyr _mutex_new_cell "    if (m == 0) { return 0; }\n" => "" -> tests/gates/memory/stdlib_alloc_refusal_sentinels.sh "probe exited 139"
