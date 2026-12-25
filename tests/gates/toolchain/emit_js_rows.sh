@@ -26,7 +26,8 @@
 #      what an enum is: which member has a reverse entry, whose value counts on, which block it belongs to; and
 #      what `constructor(private x)` is: a field that stands first, set first in the body or behind `super(...)`
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
-#   R  a reserved word where a name has to be bound: refused, nothing written
+#   R  a reserved word where a name has to be bound: refused, nothing written; and every word JavaScript
+#      reserves (the list is this gate's own), one by one, in each place a variable is named
 # Every expected text is this gate's, never the compiler's.
 #
 # mutant: kw_span_cleared src/frontend/ts/lex.cyr TS_EMIT_IDENT_FINISH "    TS_ADDTOK(ts_base, tok, val);" => "    if (tok != TS_TOK_IDENT) { val = 0; }\n    TS_ADDTOK(ts_base, tok, val);" -> "C member"
@@ -40,7 +41,7 @@
 # mutant: as_past_a_line src/frontend/ts/parse.cyr TS_AT_ASSERTION "return 1 - TS_PARSE_NL(ts_base, 0);" => "return 1;" -> "N as-line"
 # mutant: abstract_names_a_type src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "if (t == TS_TOK_KW_ABSTRACT && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_NEW) {" => "if (t == 0) {" -> "N abstract-new"
 # mutant: type_specifier_kept src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (sp_type == 1) { TS_AST_SET_FLAG(ts_base, spec, TS_ASTF_ERASED); TS_PARSE_ERASE(ts_base, sp_from); }" => "" -> "N import-type-T"
-# mutant: name_at_offset_0 src/backend/js/emit.cyr _TS_JS "if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }" => "if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }" -> "N first-byte"
+# mutant: name_at_offset_0 src/backend/js/emit.cyr _TS_JS "if (_span_len(span) == 0) {" => "if (_is_node_ref(p0) == 1) {" -> "N first-byte"
 # mutant: readonly_never_a_name src/frontend/ts/parse.cyr TS_PARSE_SKIP_READONLY "    if (TS_IS_NAME_TOK(a) == 1 || a == TS_TOK_STRING || a == TS_TOK_INT || a == TS_TOK_LBRACKET) {" => "    if (a >= 0) {" -> "N type-members"
 # mutant: predicate_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_IS) == 1 && TS_PARSE_NL(ts_base, 0) == 0) {" => "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_IS) == 1) {" -> "N predicate-line"
 # mutant: any_word_predicates src/frontend/ts/parse.cyr TS_PARSE_TYPE "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_IS) == 1 && TS_PARSE_NL(ts_base, 0) == 0) {" => "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 0) == 0) {" -> "B type-then-call"
@@ -124,6 +125,18 @@
 # mutant: slot_not_kept src/backend/js/emit.cyr _ej_enum_member "if (_enum_keeps(src, nm) == 0) {" => "if (en == 0) {" -> "B enum-proto"
 # mutant: function_in_a_value src/backend/js/emit.cyr _TS_JS "if (_enum_refuses(k, p0) == 1) {" => "if (k < 0) {" -> "B enum-function"
 # mutant: enum_as_a_body src/backend/js/emit.cyr _ej_sub "if (_enum_of(ts_base, s) > 0) {" => "if (s < 0) {" -> "B enum-no-block"
+# mutant: reserved_is_a_variable src/backend/js/emit.cyr _ej_var_name "var no = TS_IS_RESERVED_KW(t);" => "var no = 0;" -> "R variable"
+# mutant: reserved_is_shorthand src/backend/js/emit.cyr _TS_JS "        if (TS_IS_RESERVED_KW(_tk_peek(ts_base)) == 1) { return _ej_no_parse(ts_base); }\n" => "" -> "R shorthand"
+# mutant: class_is_not_strict src/backend/js/emit.cyr _ej_var_name "    if (_js_class > 0) { no = no | TS_IS_STRICT_KW(t); }\n" => "" -> "B param-prop-strict"
+# mutant: script_is_strict src/backend/js/emit.cyr _ej_var_name "if (_js_class > 0) {" => "if (span > 0) {" -> "N strict-divided"
+# mutant: rest_anywhere src/backend/js/emit.cyr _ej_list "if (rest == 1 && c != 0 - 1) { return _ej_no_parse(ts_base); }" => "" -> "B rest-first"
+# mutant: rest_has_a_value src/backend/js/emit.cyr _TS_JS "if (p3 == 1 && p2 > 0) { return _ej_no_parse(ts_base); }" => "" -> "B rest-with-value"
+# mutant: const_needs_nothing src/backend/js/emit.cyr _needs_value "if (kind == TS_TOK_KW_CONST || " => "if (" -> "B const-no-value"
+# mutant: pattern_needs_nothing src/backend/js/emit.cyr _needs_value " || nk == TS_AST_PATTERN_OBJECT || " => " || " -> "B pattern-no-value"
+# mutant: loop_needs_a_value src/backend/js/emit.cyr _TS_JS "if (in_head == 0 && _needs_value(ts_base, p0, p1) == 1) {" => "if (_needs_value(ts_base, p0, p1) == 1) {" -> "N no-value-needed"
+# mutant: two_constructors src/backend/js/emit.cyr _props_of "if (n == 2) { _ej_unsupported(ts_base, \"a second constructor\"); }" => "" -> "B second-constructor"
+# mutant: anything_is_assigned src/backend/js/emit.cyr _TS_JS "if (_is_target(ts_base, p1, plain) == 0) { return _ej_no_parse(ts_base); }" => "" -> "B assigned-number"
+# mutant: types_hide_the_target src/backend/js/emit.cyr _is_target "TS_AST_KIND(ts_base, _bare(ts_base, e))" => "TS_AST_KIND(ts_base, e)" -> "N targets"
 # mutant: with_is_a_name src/frontend/ts/lex.cyr TS_KW_LOOKUP "        if (_ts_memeq(name, \"with\", 4) == 1) { return TS_TOK_KW_WITH; }\n" => "" -> "N attributes-line"
 # mutant: assert_past_a_line src/frontend/ts/parse.cyr TS_AT_ATTRIBUTES "return 1 - TS_TOK_HAS(ts_base, i, TS_TOKF_NL);" => "return 1;" -> "N attributes-line"
 # mutant: attributes_unwritten src/backend/js/emit.cyr _ej_module "if (_js_bad >= 0 || TS_AT_ATTRIBUTES(ts_base, _tk_next(ts_base)) == 0) { return 0; }" => "if (_js_bad < 0) { return 0; }" -> "N attributes-exported"
@@ -243,6 +256,20 @@ field-reads-by-name|class C { a = this!["x"]; constructor(private x) {} }|line 1
 field-reads-maybe|class C { a = [(this as any)?.x]; constructor(private x) {} }|line 1: a field's value that reads a parameter property of its class is not supported
 attribute-number|import a from "m"\n  with { type: 1 };|line 2: cannot parse '1' here
 with-statement|with (a) b;|line 1: cannot parse 'with' here
+param-prop-strict|class C { constructor(private static) {} }|line 1: cannot parse 'static' here
+param-strict|class C {\n  m() { return (private) => 1; }\n}|line 2: cannot parse 'private' here
+rest-first|function f(...a, b) {}|line 1: cannot parse ',' here
+rest-first-in-list|let [...a, b] = o;|line 1: cannot parse ',' here
+rest-with-value|f = (...a = 1) => 2;|line 1: cannot parse '=' here
+const-no-value|let a;\nconst b = 1, c;|line 2: a `const` or a pattern with no value is not supported
+pattern-no-value|let a, { b };|line 1: a `const` or a pattern with no value is not supported
+second-constructor|class C { constructor() {} constructor(a) {} }|line 1: a second constructor is not supported
+assigned-number|a = 5 = b;|line 1: cannot parse '=' here
+assigned-call|f() += 1;|line 1: cannot parse '+=' here
+assigned-pattern|[a, b] += c;|line 1: cannot parse '+=' here
+assigned-maybe|a?.b = 1;|line 1: cannot parse '=' here
+counted-call|f()++;|line 1: cannot parse '++' here
+counted-first|--5;|line 1: cannot parse '5' here
 private-method|class C {\n  static async #m() {}\n}|line 2: a private name is not supported
 private-member|class C { m() { return this.#p; } }|line 1: a private name is not supported
 private-in|class C { static m(o) { return #p in o; } }|line 1: a private name is not supported
@@ -270,7 +297,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 82 ] || bad "B: $nb rows (floor 82)"
+[ "$nb" -ge 96 ] || bad "B: $nb rows (floor 96)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -443,7 +470,7 @@ abstract-new|type F = abstract new (a: 1) => void;\nlet b: abstract;|let b;\n
 undefined-arrow|f = undefined => 1;|f = (undefined) => 1;\n
 first-byte|x => x;|(x) => x;\n
 first-byte-word|type => type;|(type) => type;\n
-strict-divided|var public = 8;\na = public / 2 / b;|var public = 8;\na = public / 2 / b;\n
+strict-divided|class C {}\nvar public = 8;\na = public / 2 / b;|class C {\n}\nvar public = 8;\na = public / 2 / b;\n
 this-parameter|function f(this: any, a) {\n}|function f(a) {\n}\n
 this-alone|function f(this: any) {\n}|function f() {\n}\n
 import-type-T|import { type T, a } from "m";|import { a } from "m";\n
@@ -495,6 +522,8 @@ overloads|function f(a: 1): 2\nfunction f(a: 3): 4;\nfunction f(a) {}\nclass C {
 return-line|function f() {\n  return\n  a\n}|function f() {\n  return;\n  a;\n}\n
 postfix-line|a\n++b\nc\n--d|a;\n++b;\nc;\n--d;\n
 operators|a = b ** c % d / e;\na **= b;\na %= b;\na /= b;\na >>>= b >>> c;\na <<= b << c;\na >>= b >> c;\na \0174= b \0174 c;\na &= b & c;\na ^= b ^ c;\na ??= b ?? c;\na \0174\0174= b \0174\0174 c;\na &&= b && !c;\na = ~b != c !== d == e === f;\na -= typeof b * void c;\na += b <= c;|a = b ** c % d / e;\na **= b;\na %= b;\na /= b;\na >>>= b >>> c;\na <<= b << c;\na >>= b >> c;\na \0174= b \0174 c;\na &= b & c;\na ^= b ^ c;\na ??= b ?? c;\na \0174\0174= b \0174\0174 c;\na &&= b && !c;\na = ~b != c !== d == e === f;\na -= typeof b * void c;\na += b <= c;\n
+targets|(a as any) = 1;\na! += 2;\n(a.b as any)++;\n--a![1];\n[a, b.c] = d;\n({ a } = b);\na = b = c;\nlet undefined;\nundefined = 2;|(a) = 1;\na += 2;\n(a.b)++;\n--a[1];\n[a, b.c] = d;\n({ a } = b);\na = b = c;\nlet undefined;\nundefined = 2;\n
+no-value-needed|for (const a of b) for (const [c] in d) f();\nlet a, b: number;\nvar c;\nfunction f(a, ...[b]) {}|for (const a of b) for (const [c] in d) f();\nlet a, b;\nvar c;\nfunction f(a, ...[b]) {\n}\n
 signs|a = - -b;\na = + +b;\na = - --b;\na = b - -c;|a = - -b;\na = + +b;\na = - --b;\na = b - -c;\n
 yields|function* g() {\n  yield\n  a\n  b = [yield, yield* c];\n}|function* g() {\n  yield;\n  a;\n  b = [yield, yield* c];\n}\n
 meta|a = import.meta.url;\nb = import("m");\nfunction f() { return new.target }|a = import.meta.url;\nb = import("m");\nfunction f() {\n  return new.target;\n}\n
@@ -532,7 +561,7 @@ enum-lines|f()\nenum E { A }\n(1)\nenum F\n{ B = E.A };|f();\nvar E;\n(function 
 const-enum-first|"use strict"\nf(K.A)\nexport const enum K { A = 1 }\ng()\nconst enum L { B = K.A, C }\nenum E { D = L.B }|"use strict";\nexport var K;\n(function (K) {\n  K[K["A"] = 1] = "A";\n})(K \0174\0174 (K = {}));\nvar L;\n(function (L) {\n  L[L["B"] = K.A] = "B";\n  L[L["C"] = L["B"] + 1] = "C";\n})(L \0174\0174 (L = {}));\nf(K.A);\ng();\nvar E;\n(function (E) {\n  E[E["D"] = L.B] = "D";\n})(E \0174\0174 (E = {}));\n
 const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A }\n  if (a) { g(K.B); const enum K { B } }\n  const enum K { C = 2 }\n}|function f() {\n  "use strict";\n  let K;\n  (function (K) {\n    K[K["A"] = 0] = "A";\n  })(K \0174\0174 (K = {}));\n  (function (K) {\n    K[K["C"] = 2] = "C";\n  })(K \0174\0174 (K = {}));\n  g(K.A);\n  if (a) {\n    let K;\n    (function (K) {\n      K[K["B"] = 0] = "B";\n    })(K \0174\0174 (K = {}));\n    g(K.B);\n  }\n}\n
 ROWS
-[ "$nn" -ge 124 ] || bad "N: $nn rows (floor 124)"
+[ "$nn" -ge 126 ] || bad "N: $nn rows (floor 126)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
@@ -576,7 +605,32 @@ _refused default  'import delete from "m";'
 _refused export   'export { delete };'
 _refused function 'function delete() { }'
 _refused caught   'try { } catch (delete) { }'
+nr=0
+_no_name() {   # _no_name LABEL 'source with @': refused with each reserved word for the @, whatever is said
+    nr=$((nr + 1)); took=
+    for w in break case catch class const continue debugger default delete do else enum export extends false finally for \
+        function if import in instanceof new null return super switch this throw true try typeof var void while with; do
+        printf '%s\n' "$2" | sed "s/@/$w/g" > "$T/r.ts"
+        rc=0; "$CC" --emit-js "$T/r.ts" > "$T/r.js" 2> "$T/r.err" || rc=$?
+        if [ "$rc" != 1 ] || [ -s "$T/r.js" ] || [ ! -s "$T/r.err" ]; then took="$took $w"; fi
+    done
+    if [ -z "$took" ]; then ok; else bad "R $1: not refused:$took"; fi
+}
+_no_name variable  'let a, @ = 1;'
+_no_name parameter 'function f(a, @) { }'
+_no_name arrow     'f = (a, @: any) => 1;'
+_no_name method    'class C { m(a, @ = 1) { } }'
+_no_name pattern   'const { @ } = o;'
+_no_name renamed-to 'const { a: @ } = o;'
+_no_name listed    'const [@] = o;'
+_no_name rest      'const { a, ...@ } = o;'
+_no_name rest-of   'function f(...@) { }'
+_no_name loop      'for (const @ of a) { }'
+_no_name shorthand 'o = { @ };'
+_no_name label     '@: for (;;) { }'
+_no_name property  'class C { constructor(private @) { } }'
+[ "$nr" -eq 13 ] || bad "R: $nr places (13)"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G ($fail failed, $pass passed)"; exit 1; fi
-echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 23 places, $nc contextual words in 27; $nf filed rows; $nn single shapes, $nt of the members of a type"
+echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 23 places, $nc contextual words in 27; $nf filed rows; $nn single shapes, reserved words in $nr places, $nt of the members of a type"
 exit 0

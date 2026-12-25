@@ -517,6 +517,14 @@ fn TS_IS_STRICT_KW(t): i64 {
     return 0;
 }
 
+# 1 for a word JavaScript reserves everywhere: it names a property, and nothing else.
+fn TS_IS_RESERVED_KW(t): i64 {
+    if (t == TS_TOK_KW_ENUM || t == TS_TOK_KW_DEBUGGER || t == TS_TOK_KW_WITH) { return 1; }
+    if (t < TS_TOK_KW_VAR || t > TS_TOK_KW_EXPORT) { return 0; }
+    if (t == TS_TOK_KW_LET || t == TS_TOK_KW_OF || t == TS_TOK_KW_UNDEFINED) { return 0; }
+    return 1;
+}
+
 # ================================================================
 # Lex helpers — token-shape-specific
 # ================================================================

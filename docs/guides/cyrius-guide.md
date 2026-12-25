@@ -14194,6 +14194,8 @@ and one line that names the construct and where it stands. These have no JavaScr
 | `constructor(private constructor)` | ``a parameter property named `constructor` is not supported`` |
 | `constructor(static x)` | `` `static`, `async`, `abstract` or `declare` on a parameter is not supported`` |
 | `constructor(this: T)` | ``a `this` parameter in a constructor is not supported`` |
+| `constructor() {}` twice in a class | `a second constructor is not supported` |
+| `const a;`, `let { b };` | ``a `const` or a pattern with no value is not supported`` |
 | `namespace N { export const a = 1; }` | `a namespace that holds values is not supported` |
 | `declare const enum E { A }` | ``a `declare const enum` is not supported`` |
 | `@dec class C {}` | `a decorator is not supported` |
@@ -14208,10 +14210,13 @@ error: --emit-js: line 2: a decorator is not supported; nothing written
 ```
 
 Anything else the front end does not read is refused by the token it stops at: `cannot parse ','
-here`, `expected ';' before 'x'`. Before 6.8.4 the emitter left out what it had no text for and
-exited 0: `static foo() {}` came out as `foo() {}`, a getter as a method, `class D extends B` with
-no base, an enum as nothing. Pinned by `tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG
-[6.8.4].
+here`, `expected ';' before 'x'`. So is what no JavaScript engine would load: a reserved word as a variable's
+name (`function f(delete)`), a value given to what holds none (`f() = 1`), a rest parameter that
+is not the last.
+
+Before 6.8.4 the emitter left out what it had no text for and exited 0: `static foo() {}` came out
+as `foo() {}`, a getter as a method, `class D extends B` with no base, an enum as nothing. Pinned by
+`tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
 
 ### JSX Lowering
 

@@ -401,10 +401,15 @@ fn _ej_list(ts_base, src, off, sep): i64 {
         first = 0;
         _TS_JS(ts_base, src, c);
         hole = 0;
-        if (TS_AST_KIND(ts_base, c) == TS_AST_NONE) { hole = 1; }
+        var ck = TS_AST_KIND(ts_base, c);
+        if (ck == TS_AST_NONE) { hole = 1; }
+        var rest = 0;
+        if (ck == TS_AST_PATTERN_REST) { rest = 1; }
+        if (ck == TS_AST_DECL_PARAM) { rest = TS_AST_PAYLOAD(ts_base, c, 3); }
         at = at + 1;
         guard = guard + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
+        if (rest == 1 && c != 0 - 1) { return _ej_no_parse(ts_base); }       # `...a` is the last of its list
     }
     # A trailing comma means nothing, except after a hole (`[a, , ]` skips two).
     if (_tk_if(ts_base, TS_TOK_COMMA) == 1 && hole == 1) { _ej(44); }
@@ -495,6 +500,31 @@ fn _ej_params(ts_base, src, off): i64 {
 fn _ej_name(ts_base, src, span): i64 {
     _tk_span(ts_base, span);
     _ej_span(src, span);
+    return 0;
+}
+
+# The parser took what stands here and JavaScript does not: the file is refused by the next token.
+fn _ej_no_parse(ts_base): i64 {
+    if (_js_bad < 0) { _js_bad = _tk_next(ts_base); _js_bad_parse = 1; }
+    return 0;
+}
+
+# Take a name that is bound, or read as a variable's, and write it. A reserved word is none; a class is strict
+# code, and reserves some more.
+fn _ej_var_name(ts_base, src, span): i64 {
+    var t = _tk_peek(ts_base);
+    var no = TS_IS_RESERVED_KW(t);
+    if (_js_class > 0) { no = no | TS_IS_STRICT_KW(t); }
+    if (no != 0) { return _ej_no_parse(ts_base); }
+    return _ej_name(ts_base, src, span);
+}
+
+# 1 when `e` can be assigned to. `pattern`: an array or an object literal can, too.
+fn _is_target(ts_base, e, pattern): i64 {
+    var k = TS_AST_KIND(ts_base, _bare(ts_base, e));
+    if (k == TS_AST_EXPR_IDENT || k == TS_AST_EXPR_MEMBER || k == TS_AST_EXPR_INDEX) { return 1; }
+    if (k == TS_AST_EXPR_UNDEFINED) { return 1; }           # a module may have a variable of that name
+    if (k == TS_AST_EXPR_ARRAY || k == TS_AST_EXPR_OBJECT) { return pattern; }
     return 0;
 }
 
@@ -857,11 +887,20 @@ fn _TS_JS(ts_base, src, idx): i64 {
             if (p1 > 0) { _ej(32); _TS_JS(ts_base, src, p1); }
             return 0;
         }
-        _tw_op(ts_base, p0); _TS_JS(ts_base, src, p1);
+        _tw_op(ts_base, p0);
+        if (p0 == TS_TOK_PLUS_PLUS || p0 == TS_TOK_MINUS_MINUS) {
+            if (_is_target(ts_base, p1, 0) == 0) { return _ej_no_parse(ts_base); }
+        }
+        _TS_JS(ts_base, src, p1);
         return 0;
     }
     if (k == TS_AST_EXPR_BINARY || k == TS_AST_EXPR_ASSIGN) {
         _TS_JS(ts_base, src, p1);
+        if (k == TS_AST_EXPR_ASSIGN) {
+            var plain = 0;
+            if (p0 == TS_TOK_EQ) { plain = 1; }
+            if (_is_target(ts_base, p1, plain) == 0) { return _ej_no_parse(ts_base); }
+        }
         _ej(32); _tw_op(ts_base, p0); _ej(32);
         _TS_JS(ts_base, src, p2);
         return 0;
@@ -905,7 +944,11 @@ fn _TS_JS(ts_base, src, idx): i64 {
     }
     if (k == TS_AST_EXPR_SPREAD) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); _TS_JS(ts_base, src, p0); return 0; }
     if (k == TS_AST_EXPR_TYPE_ASSERT || k == TS_AST_EXPR_NON_NULL) { _TS_JS(ts_base, src, p0); return 0; }
-    if (k == TS_AST_EXPR_POSTFIX) { _TS_JS(ts_base, src, p1); return _tw_op(ts_base, p0); }
+    if (k == TS_AST_EXPR_POSTFIX) {
+        _TS_JS(ts_base, src, p1);
+        if (_is_target(ts_base, p1, 0) == 0) { return _ej_no_parse(ts_base); }
+        return _tw_op(ts_base, p0);
+    }
     if (k == TS_AST_EXPR_PAREN) {
         _tw(ts_base, TS_TOK_LPAREN, "(");
         _TS_JS(ts_base, src, p0);
@@ -921,17 +964,20 @@ fn _TS_JS(ts_base, src, idx): i64 {
         return 0;
     }
     if (k == TS_AST_SHORTHAND_PROP) {
+        if (TS_IS_RESERVED_KW(_tk_peek(ts_base)) == 1) { return _ej_no_parse(ts_base); }
         if (_enum_names(ts_base, src, p0) == 1) { _ej_span(src, p0); _ejs(": "); }
         return _ej_ref(ts_base, src, p0);
     }
 
     # ---- patterns ----
     if (k == TS_AST_PATTERN_IDENT) {
-        _ej_key(ts_base, src, p0);
-        if (_is_node_ref(p1) == 1) { _tw(ts_base, TS_TOK_COLON, ": "); _TS_JS(ts_base, src, p1); }   # rename {a: b}
+        if (_is_node_ref(p1) == 1) {
+            _ej_key(ts_base, src, p0);
+            _tw(ts_base, TS_TOK_COLON, ": "); _TS_JS(ts_base, src, p1);     # rename {a: b}
+        } else { _ej_var_name(ts_base, src, p0); }
         return _ej_init(ts_base, src, p2);
     }
-    if (k == TS_AST_PATTERN_REST) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); return _ej_name(ts_base, src, p0); }
+    if (k == TS_AST_PATTERN_REST) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); return _ej_var_name(ts_base, src, p0); }
     if (k == TS_AST_NONE) { return 0; }   # array hole
 
     # ---- declarations ----
@@ -939,11 +985,12 @@ fn _TS_JS(ts_base, src, idx): i64 {
         if (p3 == 1) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); }
         # A pattern's node carries no span. The payload cannot tell: `x => x` may open the file, and a
         # name at offset 0 is a span as small as a node index. CHANGELOG [6.8.4]
-        if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }
+        if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_var_name(ts_base, src, p0); }
+        if (p3 == 1 && p2 > 0) { return _ej_no_parse(ts_base); }            # `...a = 1`
         return _ej_init(ts_base, src, p2);
     }
     if (k == TS_AST_DECL_VAR_BINDING) {
-        if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }
+        if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_var_name(ts_base, src, p0); }
         return _ej_init(ts_base, src, p2);
     }
     if (k == TS_AST_DECL_FUNCTION) {
@@ -984,7 +1031,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_STMT_BLOCK) { return _ej_body(ts_base, src, p0); }
     if (k == TS_AST_STMT_EMPTY) { _tw(ts_base, TS_TOK_SEMI, ";"); return 0; }
     if (k == TS_AST_STMT_LABELED) {
-        _ej_name(ts_base, src, p0);
+        _ej_var_name(ts_base, src, p0);
         _tw(ts_base, TS_TOK_COLON, ": ");
         return _ej_sub(ts_base, src, p1);
     }
@@ -1088,6 +1135,9 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_STMT_VAR_DECL) {
         var in_head = _js_omit_semi;     # v6.1.12: a loop header's binding has no `;` of its own
         _js_omit_semi = 0;
+        if (in_head == 0 && _needs_value(ts_base, p0, p1) == 1) {
+            return _ej_unsupported(ts_base, "a `const` or a pattern with no value");
+        }
         _ej_varkind(ts_base, p0); _ej_list(ts_base, src, p1, ", ");
         if (in_head == 0) { _ej_semi(ts_base); }
         return 0;
@@ -1163,6 +1213,22 @@ fn _TS_JS(ts_base, src, idx): i64 {
     return 0;
 }
 
+# 1 when the declaration `kind` of the bindings at `at` leaves one without the value it has to have.
+fn _needs_value(ts_base, kind, at): i64 {
+    var r = 0;
+    var b = TS_AST_CHILDREN_GET(ts_base, at);
+    while (b != 0 - 1) {
+        if (TS_AST_PAYLOAD(ts_base, b, 2) == 0) {
+            var nk = 0;
+            if (_is_node_ref(TS_AST_PAYLOAD(ts_base, b, 0)) == 1) { nk = TS_AST_KIND(ts_base, TS_AST_PAYLOAD(ts_base, b, 0)); }
+            if (kind == TS_TOK_KW_CONST || nk == TS_AST_PATTERN_OBJECT || nk == TS_AST_PATTERN_ARRAY) { r = 1; }
+        }
+        at = at + 1;
+        b = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return r;
+}
+
 # `(expr)`, the head of an `if`, a loop or a `switch`.
 fn _ej_cond(ts_base, src, e): i64 {
     _tw(ts_base, TS_TOK_LPAREN, "(");
@@ -1176,6 +1242,7 @@ fn _ej_cond(ts_base, src, e): i64 {
 # `this.x = x;` first in the constructor: in a derived class behind its `super(...)`, for there is no `this`
 # before. TypeScript writes the same for ES2022 and later, where a field's value is computed before the
 # constructor's body runs. CHANGELOG [6.8.4]
+var _js_class = 0;             # how many classes stand around what is being written
 var _js_props = 0;             # the constructor's parameters in the class being written, when one is a property
 var _js_derived = 0;           # ... and 1 when that class extends another
 var _js_super = 0 - 1;         # the statement `super(...)` the properties are set behind, until it is written; or -1
@@ -1208,13 +1275,17 @@ fn _ej_param_props(ts_base, src, off, set): i64 {
     return 0;
 }
 
-# The parameters of the constructor among `members`, when one of them is a property; 0 for none.
+# The parameters of the constructor among `members`, when one of them is a property; 0 for none. A class has one
+# constructor with a body.
 fn _props_of(ts_base, members): i64 {
     var r = 0;
+    var n = 0;
     var c = TS_AST_CHILDREN_GET(ts_base, members);
     while (c != 0 - 1) {
         if (TS_AST_KIND(ts_base, c) == TS_AST_DECL_CONSTRUCTOR && TS_AST_HAS(ts_base, c, TS_ASTF_ERASED) == 0) {
             if (TS_HAS_PARAM_PROP(ts_base, TS_AST_PAYLOAD(ts_base, c, 1)) == 1) { r = TS_AST_PAYLOAD(ts_base, c, 1); }
+            n = n + 1;
+            if (n == 2) { _ej_unsupported(ts_base, "a second constructor"); }
         }
         members = members + 1;
         c = TS_AST_CHILDREN_GET(ts_base, members);
@@ -1299,10 +1370,12 @@ fn _ej_class(ts_base, src, name, members, base): i64 {
     _ej(32);
     var props = _js_props;
     var derived = _js_derived;
+    _js_class = _js_class + 1;
     _js_props = _props_of(ts_base, members);
     _js_derived = 0;
     if (base > 0) { _js_derived = 1; }
     _ej_body_of(ts_base, src, members, _js_props, 0);
+    _js_class = _js_class - 1;
     _js_props = props;
     _js_derived = derived;
     return 0;
@@ -2064,6 +2137,7 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     _js_walk_err = 0;
     _js_ti = 0;
     _js_bad = _ts_bad_end;
+    _js_bad_parse = 0;
     _js_bad_semi = 0;
     if (_js_bad >= 0) { _js_bad_semi = 1; }
     # What the parser met and has no JavaScript (a decorator, a namespace of values).
@@ -2120,6 +2194,7 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     _js_scope = off;
     _js_top = off;
     _js_enum = 0;
+    _js_class = 0;
     _js_props = 0;
     _js_super = 0 - 1;
     _js_unset = 0;
