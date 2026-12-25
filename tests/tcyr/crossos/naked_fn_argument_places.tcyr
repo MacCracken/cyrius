@@ -1,0 +1,408 @@
+# naked_fn_argument_places.tcyr — 6.8.4: where the `asm` of a `#naked` fn finds its arguments, on every target.
+#
+# A `#naked` fn homes nothing, so its `asm` reads each argument where the call put it. The guide's table (*`#naked` — a
+# body with no frame*) is what an author writes that `asm` from, and a wrong place in it is a wrong register read at rc
+# 0. Its first text said "in the registers", 6 of them. That is false on Windows, which has four, and wherever the
+# hidden pointer of a struct result takes the first one: x86_64, riscv64 and Windows. Each place is read here.
+#
+# The bodies are their target's own bytes, "return the argument at this place" (`np_r*`: write it through the hidden
+# pointer). cx has no `#naked`: its fns are ordinary there and say the same in cyrius. CHANGELOG [6.8.4]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/simd.cyr"
+
+struct NpP1 { a: i64; }
+struct NpP2 { a: i64; b: i64; }
+struct NpP3 { a: i64; b: i64; c: i64; }
+
+#ifdef CYRIUS_ARCH_X86
+#ifndef CYRIUS_TARGET_WIN
+#naked
+fn np_1(a, b, c, d, e, f): i64 {   # mov rax, rdi; ret
+    asm { 0x48; 0x89; 0xF8; 0xC3; }
+}
+#naked
+fn np_4(a, b, c, d, e, f): i64 {   # mov rax, rcx; ret
+    asm { 0x48; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_5(a, b, c, d, e, f): i64 {   # mov rax, r8; ret
+    asm { 0x4C; 0x89; 0xC0; 0xC3; }
+}
+#naked
+fn np_6(a, b, c, d, e, f): i64 {   # mov rax, r9; ret
+    asm { 0x4C; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_r1(a, b, c, d, e, f): NpP3 {   # mov [rdi], rsi; mov rax, rdi; ret
+    asm { 0x48; 0x89; 0x37; 0x48; 0x89; 0xF8; 0xC3; }
+}
+#naked
+fn np_r3(a, b, c, d, e, f): NpP3 {   # mov [rdi], rcx; mov rax, rdi; ret
+    asm { 0x48; 0x89; 0x0F; 0x48; 0x89; 0xF8; 0xC3; }
+}
+#naked
+fn np_r4(a, b, c, d, e, f): NpP3 {   # mov [rdi], r8; mov rax, rdi; ret
+    asm { 0x4C; 0x89; 0x07; 0x48; 0x89; 0xF8; 0xC3; }
+}
+#naked
+fn np_r5(a, b, c, d, e, f): NpP3 {   # mov [rdi], r9; mov rax, rdi; ret
+    asm { 0x4C; 0x89; 0x0F; 0x48; 0x89; 0xF8; 0xC3; }
+}
+#naked
+fn np_r6(a, b, c, d, e, f): NpP3 {   # mov rdx, [rsp + 8]; mov [rdi], rdx; mov rax, rdi; ret
+    asm { 0x48; 0x8B; 0x54; 0x24; 0x08; 0x48; 0x89; 0x17; 0x48; 0x89; 0xF8; 0xC3; }
+}
+#naked
+fn np_pair(a, b, c, d, e, f): NpP2 {   # mov rax, r9; ret
+    asm { 0x4C; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_big(n, p: NpP3): i64 {   # mov rax, [rsi + 8]; ret
+    asm { 0x48; 0x8B; 0x46; 0x08; 0xC3; }
+}
+#naked
+fn np_small(n, p: NpP1): i64 {   # mov rax, rsi; ret
+    asm { 0x48; 0x89; 0xF0; 0xC3; }
+}
+#naked
+fn np_float(n, x: f64): i64 {   # mov rax, rsi; ret
+    asm { 0x48; 0x89; 0xF0; 0xC3; }
+}
+#naked
+fn np_v2(n, v: f64v2, m): i64 {   # unpckhpd xmm0, xmm0; movq rax, xmm0; ret
+    asm { 0x66; 0x0F; 0x15; 0xC0; 0x66; 0x48; 0x0F; 0x7E; 0xC0; 0xC3; }
+}
+#naked
+fn np_v2m(n, v: f64v2, m): i64 {   # mov rax, rsi; ret
+    asm { 0x48; 0x89; 0xF0; 0xC3; }
+}
+#naked
+fn np_v4(v: f64v4, w: f64v2): i64 {   # movq rax, xmm1; ret
+    asm { 0x66; 0x48; 0x0F; 0x7E; 0xC8; 0xC3; }
+}
+#naked
+fn np_v4w(v: f64v4, w: f64v2): i64 {   # movq rax, xmm2; ret
+    asm { 0x66; 0x48; 0x0F; 0x7E; 0xD0; 0xC3; }
+}
+#naked
+fn np_rv(n): f64v2 {   # movq xmm0, rdi; punpcklqdq xmm0, xmm0; ret
+    asm { 0x66; 0x48; 0x0F; 0x6E; 0xC7; 0x66; 0x0F; 0x6C; 0xC0; 0xC3; }
+}
+#endif
+#ifdef CYRIUS_TARGET_WIN
+#naked
+fn np_1(a, b, c, d, e, f): i64 {   # mov rax, rcx; ret
+    asm { 0x48; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_4(a, b, c, d, e, f): i64 {   # mov rax, r9; ret
+    asm { 0x4C; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_5(a, b, c, d, e, f): i64 {   # mov rax, [rsp + 0x28]; ret
+    asm { 0x48; 0x8B; 0x44; 0x24; 0x28; 0xC3; }
+}
+#naked
+fn np_6(a, b, c, d, e, f): i64 {   # mov rax, [rsp + 0x30]; ret
+    asm { 0x48; 0x8B; 0x44; 0x24; 0x30; 0xC3; }
+}
+#naked
+fn np_r1(a, b, c, d, e, f): NpP3 {   # mov [rcx], rdx; mov rax, rcx; ret
+    asm { 0x48; 0x89; 0x11; 0x48; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_r3(a, b, c, d, e, f): NpP3 {   # mov [rcx], r9; mov rax, rcx; ret
+    asm { 0x4C; 0x89; 0x09; 0x48; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_r4(a, b, c, d, e, f): NpP3 {   # mov rdx, [rsp + 0x28]; mov [rcx], rdx; mov rax, rcx; ret
+    asm { 0x48; 0x8B; 0x54; 0x24; 0x28; 0x48; 0x89; 0x11; 0x48; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_r5(a, b, c, d, e, f): NpP3 {   # mov rdx, [rsp + 0x30]; mov [rcx], rdx; mov rax, rcx; ret
+    asm { 0x48; 0x8B; 0x54; 0x24; 0x30; 0x48; 0x89; 0x11; 0x48; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_r6(a, b, c, d, e, f): NpP3 {   # mov rdx, [rsp + 0x38]; mov [rcx], rdx; mov rax, rcx; ret
+    asm { 0x48; 0x8B; 0x54; 0x24; 0x38; 0x48; 0x89; 0x11; 0x48; 0x89; 0xC8; 0xC3; }
+}
+#naked
+fn np_pair(a, b, c, d, e, f): NpP2 {   # mov rax, [rsp + 0x30]; ret
+    asm { 0x48; 0x8B; 0x44; 0x24; 0x30; 0xC3; }
+}
+#naked
+fn np_big(n, p: NpP3): i64 {   # mov rax, [rdx + 8]; ret
+    asm { 0x48; 0x8B; 0x42; 0x08; 0xC3; }
+}
+#naked
+fn np_small(n, p: NpP1): i64 {   # mov rax, rdx; ret
+    asm { 0x48; 0x89; 0xD0; 0xC3; }
+}
+#naked
+fn np_float(n, x: f64): i64 {   # mov rax, rdx; ret
+    asm { 0x48; 0x89; 0xD0; 0xC3; }
+}
+#naked
+fn np_v2(n, v: f64v2, m): i64 {   # mov rax, [rdx + 8]; ret
+    asm { 0x48; 0x8B; 0x42; 0x08; 0xC3; }
+}
+#naked
+fn np_v2m(n, v: f64v2, m): i64 {   # mov rax, r8; ret
+    asm { 0x4C; 0x89; 0xC0; 0xC3; }
+}
+#naked
+fn np_v4(v: f64v4, w: f64v2): i64 {   # mov rax, [rcx + 16]; ret
+    asm { 0x48; 0x8B; 0x41; 0x10; 0xC3; }
+}
+#naked
+fn np_v4w(v: f64v4, w: f64v2): i64 {   # mov rax, [rdx]; ret
+    asm { 0x48; 0x8B; 0x02; 0xC3; }
+}
+#naked
+fn np_rv(n): f64v2 {   # mov [rcx], rdx; mov [rcx + 8], rdx; mov rax, rcx; ret
+    asm { 0x48; 0x89; 0x11; 0x48; 0x89; 0x51; 0x08; 0x48; 0x89; 0xC8; 0xC3; }
+}
+#endif
+#endif
+
+#ifdef CYRIUS_ARCH_AARCH64
+#naked
+fn np_1(a, b, c, d, e, f): i64 {   # ret
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_4(a, b, c, d, e, f): i64 {   # mov x0, x3; ret
+    asm { 0xE0; 0x03; 0x03; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_5(a, b, c, d, e, f): i64 {   # mov x0, x4; ret
+    asm { 0xE0; 0x03; 0x04; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_6(a, b, c, d, e, f): i64 {   # mov x0, x5; ret
+    asm { 0xE0; 0x03; 0x05; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_r1(a, b, c, d, e, f): NpP3 {   # str x0, [x8]; ret
+    asm { 0x00; 0x01; 0x00; 0xF9; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_r3(a, b, c, d, e, f): NpP3 {   # str x2, [x8]; ret
+    asm { 0x02; 0x01; 0x00; 0xF9; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_r4(a, b, c, d, e, f): NpP3 {   # str x3, [x8]; ret
+    asm { 0x03; 0x01; 0x00; 0xF9; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_r5(a, b, c, d, e, f): NpP3 {   # str x4, [x8]; ret
+    asm { 0x04; 0x01; 0x00; 0xF9; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_r6(a, b, c, d, e, f): NpP3 {   # str x5, [x8]; ret
+    asm { 0x05; 0x01; 0x00; 0xF9; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_pair(a, b, c, d, e, f): NpP2 {   # mov x0, x5; ret
+    asm { 0xE0; 0x03; 0x05; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_big(n, p: NpP3): i64 {   # ldr x0, [x1, #8]; ret
+    asm { 0x20; 0x04; 0x40; 0xF9; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_small(n, p: NpP1): i64 {   # mov x0, x1; ret
+    asm { 0xE0; 0x03; 0x01; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_float(n, x: f64): i64 {   # mov x0, x1; ret
+    asm { 0xE0; 0x03; 0x01; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_v2(n, v: f64v2, m): i64 {   # mov x0, v0.d[1]; ret
+    asm { 0x00; 0x3C; 0x18; 0x4E; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_v2m(n, v: f64v2, m): i64 {   # mov x0, x1; ret
+    asm { 0xE0; 0x03; 0x01; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_v4(v: f64v4, w: f64v2): i64 {   # fmov x0, d1; ret
+    asm { 0x20; 0x00; 0x66; 0x9E; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_v4w(v: f64v4, w: f64v2): i64 {   # fmov x0, d2; ret
+    asm { 0x40; 0x00; 0x66; 0x9E; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#naked
+fn np_rv(n): f64v2 {   # dup v0.2d, x0; ret
+    asm { 0x00; 0x0C; 0x08; 0x4E; 0xC0; 0x03; 0x5F; 0xD6; }
+}
+#endif
+
+#ifdef CYRIUS_ARCH_RISCV64
+#naked
+fn np_1(a, b, c, d, e, f): i64 {   # ret
+    asm { 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_4(a, b, c, d, e, f): i64 {   # mv a0, a3; ret
+    asm { 0x13; 0x85; 0x06; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_5(a, b, c, d, e, f): i64 {   # mv a0, a4; ret
+    asm { 0x13; 0x05; 0x07; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_6(a, b, c, d, e, f): i64 {   # mv a0, a5; ret
+    asm { 0x13; 0x85; 0x07; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_r1(a, b, c, d, e, f): NpP3 {   # sd a1, 0(a0); ret
+    asm { 0x23; 0x30; 0xB5; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_r3(a, b, c, d, e, f): NpP3 {   # sd a3, 0(a0); ret
+    asm { 0x23; 0x30; 0xD5; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_r4(a, b, c, d, e, f): NpP3 {   # sd a4, 0(a0); ret
+    asm { 0x23; 0x30; 0xE5; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_r5(a, b, c, d, e, f): NpP3 {   # sd a5, 0(a0); ret
+    asm { 0x23; 0x30; 0xF5; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_r6(a, b, c, d, e, f): NpP3 {   # ld t0, 0(sp); sd t0, 0(a0); ret
+    asm { 0x83; 0x32; 0x01; 0x00; 0x23; 0x30; 0x55; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_pair(a, b, c, d, e, f): NpP2 {   # mv a0, a5; ret
+    asm { 0x13; 0x85; 0x07; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_big(n, p: NpP3): i64 {   # ld a0, 8(a1); ret
+    asm { 0x03; 0xB5; 0x85; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_small(n, p: NpP1): i64 {   # mv a0, a1; ret
+    asm { 0x13; 0x85; 0x05; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_float(n, x: f64): i64 {   # mv a0, a1; ret
+    asm { 0x13; 0x85; 0x05; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_v2(n, v: f64v2, m): i64 {   # fmv.x.d a0, fa1; ret
+    asm { 0x53; 0x85; 0x05; 0xE2; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_v2m(n, v: f64v2, m): i64 {   # mv a0, a1; ret
+    asm { 0x13; 0x85; 0x05; 0x00; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_v4(v: f64v4, w: f64v2): i64 {   # fmv.x.d a0, fa2; ret
+    asm { 0x53; 0x05; 0x06; 0xE2; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_v4w(v: f64v4, w: f64v2): i64 {   # fmv.x.d a0, fa4; ret
+    asm { 0x53; 0x05; 0x07; 0xE2; 0x67; 0x80; 0x00; 0x00; }
+}
+#naked
+fn np_rv(n): f64v2 {   # fmv.d.x fa0, a0; fmv.d.x fa1, a0; ret
+    asm { 0x53; 0x05; 0x05; 0xF2; 0xD3; 0x05; 0x05; 0xF2; 0x67; 0x80; 0x00; 0x00; }
+}
+#endif
+
+#ifdef CYRIUS_TARGET_CX
+#naked
+fn np_1(a, b, c, d, e, f): i64 { return a; }
+#naked
+fn np_4(a, b, c, d, e, f): i64 { return d; }
+#naked
+fn np_5(a, b, c, d, e, f): i64 { return e; }
+#naked
+fn np_6(a, b, c, d, e, f): i64 { return f; }
+#naked
+fn np_r1(a, b, c, d, e, f): NpP3 { var p: NpP3 = NpP3 { a, 0, 0 }; return p; }
+#naked
+fn np_r3(a, b, c, d, e, f): NpP3 { var p: NpP3 = NpP3 { c, 0, 0 }; return p; }
+#naked
+fn np_r4(a, b, c, d, e, f): NpP3 { var p: NpP3 = NpP3 { d, 0, 0 }; return p; }
+#naked
+fn np_r5(a, b, c, d, e, f): NpP3 { var p: NpP3 = NpP3 { e, 0, 0 }; return p; }
+#naked
+fn np_r6(a, b, c, d, e, f): NpP3 { var p: NpP3 = NpP3 { f, 0, 0 }; return p; }
+#naked
+fn np_pair(a, b, c, d, e, f): NpP2 { var p: NpP2 = NpP2 { f, 0 }; return p; }
+#naked
+fn np_big(n, p: NpP3): i64 { return p.b; }
+#naked
+fn np_small(n, p: NpP1): i64 { return p.a; }
+#naked
+fn np_float(n, x: f64): i64 { var y: f64 = x; return load64(&y); }
+#naked
+fn np_v2(n, v: f64v2, m): i64 { return load64(&v + 8); }
+#naked
+fn np_v2m(n, v: f64v2, m): i64 { return m; }
+#naked
+fn np_v4(v: f64v4, w: f64v2): i64 { return load64(&v + 16); }
+#naked
+fn np_v4w(v: f64v4, w: f64v2): i64 { return load64(&w); }
+#naked
+fn np_rv(n): f64v2 { return f64v2_make(n, n); }
+#endif
+
+# A struct result is received in a fn: its hidden pointer is the address of `p`.
+fn np_r1_a(): i64 { var p: NpP3 = np_r1(11, 12, 13, 14, 15, 16); return p.a; }
+fn np_r3_a(): i64 { var p: NpP3 = np_r3(11, 12, 13, 14, 15, 16); return p.a; }
+fn np_r4_a(): i64 { var p: NpP3 = np_r4(11, 12, 13, 14, 15, 16); return p.a; }
+fn np_r5_a(): i64 { var p: NpP3 = np_r5(11, 12, 13, 14, 15, 16); return p.a; }
+fn np_r6_a(): i64 { var p: NpP3 = np_r6(11, 12, 13, 14, 15, 16); return p.a; }
+fn np_pair_a(): i64 { var p: NpP2 = np_pair(11, 12, 13, 14, 15, 16); return p.a; }
+fn np_big_b(): i64 { var p: NpP3 = NpP3 { 21, 22, 23 }; return np_big(1, p); }
+fn np_small_a(): i64 { var p: NpP1 = NpP1 { 24 }; return np_small(1, p); }
+fn np_v2_hi(): i64 { var v: f64v2 = f64v2_make(31, 32); return np_v2(1, v, 33); }
+fn np_v2_m(): i64 { var v: f64v2 = f64v2_make(31, 32); return np_v2m(1, v, 33); }
+fn np_v4_2(): i64 {
+    var v: f64v4 = f64v4_make(41, 42, 43, 44);
+    var w: f64v2 = f64v2_make(45, 46);
+    return np_v4(v, w);
+}
+fn np_v4_w(): i64 {
+    var v: f64v4 = f64v4_make(41, 42, 43, 44);
+    var w: f64v2 = f64v2_make(45, 46);
+    return np_v4w(v, w);
+}
+fn np_rv_sum(): i64 { var v: f64v2 = np_rv(51); return load64(&v) * 100 + load64(&v + 8); }
+
+test_group("where a #naked fn finds its arguments");
+assert_eq(np_1(11, 12, 13, 14, 15, 16), 11, "the 1st argument");
+assert_eq(np_4(11, 12, 13, 14, 15, 16), 14, "the 4th: the last register on Windows");
+assert_eq(np_5(11, 12, 13, 14, 15, 16), 15, "the 5th: on the stack on Windows");
+assert_eq(np_6(11, 12, 13, 14, 15, 16), 16, "the 6th: on the stack on Windows");
+assert_eq(np_float(1, 1.5), 4609434218613702656, "an f64 is its bits, in an integer argument's place");
+assert_eq(np_small_a(), 24, "a struct of 8 bytes is its value");
+assert_eq(np_big_b(), 22, "a struct over 8 bytes is its address");
+
+test_group("past the hidden pointer of a struct result");
+assert_eq(np_r1_a(), 11, "the 1st argument, and the pointer itself");
+assert_eq(np_r3_a(), 13, "the 3rd: the last register on Windows");
+assert_eq(np_r4_a(), 14, "the 4th: the first on the stack on Windows");
+assert_eq(np_r5_a(), 15, "the 5th: the last register on x86_64 and riscv64");
+assert_eq(np_r6_a(), 16, "the 6th: on the stack everywhere but aarch64");
+assert_eq(np_pair_a(), 16, "a result of 16 bytes has none: the 6th stays where it was");
+
+test_group("vectors");
+assert_eq(np_v2_hi(), 32, "an f64v2 past an integer: the first vector register, on Windows its address");
+assert_eq(np_v2_m(), 33, "an integer past it: the 2nd integer register, on Windows the 3rd");
+assert_eq(np_v4_2(), 43, "an f64v4's third lane: the second vector register");
+assert_eq(np_v4_w(), 45, "a vector past an f64v4: the third vector register");
+assert_eq(np_rv_sum(), 5151, "a vector result: in registers, on Windows through the hidden pointer");
+
+var r = assert_summary();

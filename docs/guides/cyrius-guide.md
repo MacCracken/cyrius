@@ -7187,12 +7187,23 @@ fn first(x): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }            # x86_64: mov ra
 fn same<T>(x: T): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }       # every instance: same<i8>(1), same<i32>(2)
 ```
 
-The arguments are in the registers the call put them in, 6 at most, and stay there: a struct over 8 bytes is its
-address, a vector its vector registers (riscv64: float registers; Windows: its address), and a struct result over 16
-bytes has its hidden pointer where the target's calls pass it. Refused by name in such a body: `return`, `defer`,
-`secret var`, a `dyn` type, a named call that reorders its arguments, and under the bounds-checked mode a checked
-subscript. ⚠ A `var` or a parameter read by its name is not refused, and there is no frame for it: it is a slot of the
-caller's. cx takes no `#naked`: the fn is an ordinary one there.
+The arguments are where the call put them, 6 at most. `[rsp+..]` and `0(sp)` are read before the body moves the stack
+pointer:
+
+| | x86_64 (Linux, macOS) | Windows | aarch64 | riscv64 |
+|---|---|---|---|---|
+| the arguments, in order | `rdi` `rsi` `rdx` `rcx` `r8` `r9` | `rcx` `rdx` `r8` `r9` `[rsp+0x28]` `[rsp+0x30]` | `x0` .. `x5` | `a0` .. `a5` |
+| the vectors, counted apart | `xmm0` .. | none: a vector is its address, an argument like the others | `v0` .. | `fa0` .., one for each 8 bytes |
+| the hidden pointer, if there is one | `rdi` | `rcx` | `x8` | `a0` |
+| the arguments behind that pointer | `rsi` `rdx` `rcx` `r8` `r9` `[rsp+8]` | `rdx` `r8` `r9` `[rsp+0x28]` `[rsp+0x30]` `[rsp+0x38]` | `x0` .. `x5` | `a1` .. `a5` `0(sp)` |
+
+A struct over 8 bytes is its address, a smaller one its value, a float its bits, each in an argument's place. A vector
+of 32 bytes takes two `xmm` / `v` registers. A struct result over 16 bytes has a hidden pointer, the address the `asm`
+writes it to; on Windows a vector result has one too.
+
+Refused by name in such a body: `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments,
+and under the bounds-checked mode a checked subscript. ⚠ A `var` or a parameter read by its name is not refused, and
+there is no frame for it: it is a slot of the caller's. cx takes no `#naked`: the fn is an ordinary one there.
 
 On a generic it holds for every instance, whether the call is above the fn or below it (6.8.4). Through 6.8.3 only the
 template's own body was `#naked`: an instance had a frame, and the `ret` in its `asm` left with it open (SIGSEGV on
@@ -9084,7 +9095,8 @@ whole, `rax` to `r15`: `param_load(rax, 0)` is 48 8B 45 F8. Any other operand is
 decided, so those loaded `rax` and a 64-bit `r8`.)
 Whatever else has a slot does not count: the hidden pointer of a struct result, a vector parameter's other slots, a closure's
 environment (6.8.1; the index was the slot's through 6.8.0). ⚠ Two uses are not refused and do not load a parameter: in a
-`#naked` fn, which has no frame, read the argument registers instead; an index past the last parameter reads a local.
+`#naked` fn, which has no frame, read the argument where the call put it (the table under `#naked`, a body with no
+frame); an index past the last parameter reads a local.
 
 `idx` counts parameters, not frame slots: a struct over 8 bytes passed by value
 is one (its address is loaded), and so is a vector (its first 8 bytes are). In a closure it counts the closure's
