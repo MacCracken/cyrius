@@ -14,6 +14,8 @@
 #      those: the order of the arguments is seen, and no group is left over from before
 #   B  then the way back: sys_setuid(0), sys_setresuid(0, 0, 0), sys_setgid(0) and sys_setgroups are -1 each
 #   T  tests/tcyr/crossos/privilege_wrappers.tcyr as that root: green, and its rows for root run
+#   U  the same file as an ordinary user in a namespace that has that user's id alone (a rootless container), and in one
+#      with no id at all: green. An id the namespace does not have is refused with -22 there, not with -1
 #   M  what D reads with nothing dropped is root: 0 0 0 0. So D can be red
 # The same calls without a namespace: the rows A and W of that .tcyr. CHANGELOG [6.8.3]
 # mutant: resuid_swaps_real_and_effective lib/syscalls_linux_common.cyr sys_setresuid "SYS_SETRESUID, ruid, euid, suid" => "SYS_SETRESUID, euid, ruid, suid" -> "D the kernel's Uid line"
@@ -137,6 +139,18 @@ grep -a 'FAIL' "$D/tout" | sed 's/^/  /' || true
 check "T it is green as that root" 0 "$rc"
 check "T it reached its rows for root" 1 "$(grep -c '^=== .* R: from root' "$D/tout")"
 check "T ...and ran them" 0 "$(grep -c 'not run: R' "$D/tout")"
+
+# ---- U -------------------------------------------------------------------------------------------
+# $1 what the namespace has, $2 what the file names as not run there about its own id (a count); the rest: unshare's options.
+in_small() {
+    what=$1; named=$2; shift 2
+    rc=0; ( cd "$D" && unshare --user "$@" ./t ) > "$D/uout" 2>&1 || rc=$?
+    grep -a 'FAIL' "$D/uout" | sed 's/^/  /' || true
+    check "U it is green in a namespace with $what" 0 "$rc"
+    check "U ...where its rows about its own id are named as not run $named time(s)" "$named" "$(grep -c "not run: A one's own id" "$D/uout")"
+}
+in_small "the caller's id alone" 0 --map-user="$(id -u)" --map-group="$(id -g)"
+in_small "no id at all" 1
 
 # ---- M -------------------------------------------------------------------------------------------
 check "M with nothing dropped the Uid line is root's" "0 0 0 0" "$(line stay Uid)"
