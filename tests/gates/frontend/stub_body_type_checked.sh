@@ -139,6 +139,7 @@
 # mutant: M-B24 src/frontend/parse/decl/static_init.cyr _gai_local "    _unp_syn = 1;\n" => "" -> "B13 "
 # mutant: M-B25 src/frontend/parse/types/dyn.cyr _dyn_ebeg "    _unp_syn_say();\n" => "" -> "B14 "
 # mutant: M-B26 src/frontend/parse/decl/tuple_lit.cyr _tup_r9 "if (_lit_ann_open(S, ann, 0 - 1) == 0) { _unp_syn = 1; }" => "_unp_syn = 1;" -> "B15 "
+# mutant: M-B27 src/frontend/parse/fn/stub_copy.cyr _gk_asg "_gk_app(_gk_pre, b, b0, _gk_len(b));" => "_gk_cat(_gk_pre, b);" -> "B16 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -862,6 +863,11 @@ ok B15 "a tuple literal under a bare T" 'struct TT { a; b; }
 fn f<T>(x: T): i64 { var y: T = (1, 2); return x.a; }
 syscall(60, 9);
 ' 9
+# a `for` header's init that breaks after a value of T: what was whole of it is checked, without the `for (` before it
+tt B16 'for (n = x.a 5; n < 2; n = n + 1) { n = 3; }
+var g: bool = 5;
+for (n = x.a; n < 2; n = x.a 5) { n = 4; }
+var h: bool = 5;'
 ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
 const fn kf(m: i64, n: i64): i64 { return n; }
 struct Bx<U> { v: U; n; }
@@ -1084,7 +1090,7 @@ for leg in $LEGS; do
 done
 
 # The corpus floor (CLAUDE.md: every gate carries one): a row or a leg lost reads RED.
-if [ "$rows" -lt 665 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 665)"; fail=$((fail + 1)); fi
+if [ "$rows" -lt 670 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 670)"; fail=$((fail + 1)); fi
 if [ "$fail" != 0 ]; then
     echo "FAIL: stub-body-type-checked — $fail of $rows row-legs failed"
     exit 1

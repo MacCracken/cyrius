@@ -1550,6 +1550,7 @@ fn _gk_asg(S, b, cl): i64 {
     var d = _gk_buf();
     var r = _gk_buf();
     var p0 = _gk_len(_gk_pre);
+    var b0 = _gk_len(b);   # 6.8.4: a `for` header's init stands after its `for (`
     if (_gk_t(S, i) == 2) { if (_gk_t(S, i + 1) == 31) { return _gk_masg(S, b, cl); } }
     var k = _gk_opd(S, d);
     var t = _gk_t(S, _gk_i);
@@ -1611,7 +1612,7 @@ fn _gk_asg(S, b, cl): i64 {
         if (k == 0) { _gk_cat(b, d); if (_gk_bt(d, 0) == 169 && TOKTYP(S, i) != 169) { _gk_bad = 1; } }   # `x.a && 1;`
     }
     if (_gk_t(S, _gk_i) != cl) {
-        if (k == 0 && _gk_bad == 0) { _gk_cat(_gk_pre, b); _gk_put(_gk_pre, 5, 0, _gk_i); }   # what is whole before the token it breaks at
+        if (k == 0 && _gk_bad == 0) { _gk_app(_gk_pre, b, b0, _gk_len(b)); _gk_put(_gk_pre, 5, 0, _gk_i); }   # what is whole before the token it breaks at
         _gk_bad = 1;
     }
     if (k == 0 || _gk_bad == 1) { return 1; }
