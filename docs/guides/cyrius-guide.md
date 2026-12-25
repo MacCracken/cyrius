@@ -687,7 +687,8 @@ var r = add(20, 22);   # r = 42
               ^
   ```
 
-  A closure's and a trait member's end at `is declared twice`. Two type parameters of one name (`fn f<T, T>(y: T)`)
+  A closure's and a trait member's end at `is declared twice` (a default that an impl inherits is said as that impl's
+  method: `in 'S.m'`). Two type parameters of one name (`fn f<T, T>(y: T)`)
   still compile.
 - Forward calls work (functions can call functions defined later). The call reads the callee's whole
   signature wherever the structs it names are declared (6.7.15): a struct parameter (by value or `*S`)
