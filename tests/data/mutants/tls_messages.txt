@@ -76,3 +76,4 @@ second_client_hello_after_a_ccs lib/tls_native_conn.cyr _tn_accept_hs "_TN_CCS_M
 cookie_past_the_block lib/tls_native_hs13.cyr _tn_client_hello_write "    if (ext_block > 0xFFFF) { return TLS_ERR_BUFFER_FULL; }\n" => "" -> crypto/tls_hello_split_records.tcyr "K6 one byte more is refused"
 cookie_that_fits lib/tls_native_hs13.cyr _tn_client_hello_write "if (ext_block > 0xFFFF)" => "if (ext_block >= 0xFFFF)" -> crypto/tls_hello_split_records.tcyr "K5 the longest that fits the second ClientHello, 65,403 bytes"
 cookie_refusal_unsaid lib/tls_native_hs13.cyr tls_native_client_process_hrr "_tn_hs_refuse(ctx, TLS_AD_INTERNAL_ERROR, total)" => "_tn_ctx_fail(ctx, total)" -> crypto/tls_hello_split_records.tcyr "K6 with internal_error"
+flight_looked_at_again lib/tls_native_hs13.cyr _tn_flight_complete "        store64(posp, pos);\n" => "" -> crypto/tls_hello_split_records.tcyr "Q2 at the cost of one, about"

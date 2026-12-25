@@ -573,6 +573,54 @@ _sh_alloc = _m_new(131072);
 assert_eq(_m_server(131396, 131400, 5), TLS_ERR_OOM, "M4 an arena of 128 KiB has no room for the longest one");
 _sh_alloc = 0;
 
+# ================================================================
+test_group("a server's flight, a byte to a record");
+# ================================================================
+# What the TLS 1.2 client makes of 16,384 records of one byte: messages with nothing in them (`kind` 0), or the first
+# part of one long ServerHello (1). Each is looked at once, so the many cost it about what the one does. They cost it
+# 130 times as much. A bound of 10 leaves room for a slow or a busy machine.
+var _q_kind = 0;
+var _q_at = 0;
+fn _q_read(h, b, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var q = _q_at % 6;
+        var r = _q_at / 6;
+        if (r >= 16384) { return i; }
+        var v = 0;                                   # each record is 16 03 03 00 01, and its byte
+        if (q == 0) { v = 0x16; } elif (q == 1 || q == 2) { v = 3; } elif (q == 4) { v = 1; }
+        if (q == 5 && _q_kind == 1 && r < 2) { v = 2 - r; }      # 02 01 00 00: 65,536 bytes
+        store8(b + i, v);
+        _q_at = _q_at + 1;
+        i = i + 1;
+    }
+    return n;
+}
+fn _q_write(h, b, n): i64 { return n; }
+# The least time of three, in ns; -1 when the client did not read to the end.
+fn _q_time(kind): i64 {
+    var least = 0 - 1;
+    var i = 0;
+    while (i < 3) {
+        _q_kind = kind;
+        _q_at = 0;
+        var cl = tls_native_new_client("localhost", 9);
+        tls_native_set_version_range(cl, TLS_VERSION_1_2, TLS_VERSION_1_2);
+        var t = clock_now_ns();
+        if (tls_native_connect(cl, 0) != TLS_ERR_IO) { return 0 - 1; }
+        t = clock_now_ns() - t;
+        if (least < 0 || t < least) { least = t; }
+        i = i + 1;
+    }
+    return least;
+}
+tls_native_set_transport(&_q_read, &_q_write, &_sh_now);
+var _q_one = _q_time(1);
+var _q_many = _q_time(0);
+assert_gt(_q_one, 0, "Q1 one long message is read to the end");
+assert_gt(_q_many, 0, "Q2 so are the many");
+assert_lt(_q_many, 10 * _q_one, "Q2 at the cost of one, about");
+
 tls_native_set_transport(0, 0, 0);
 tls_native_set_entropy(0);
 var rc = assert_summary();

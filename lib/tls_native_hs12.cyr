@@ -1717,6 +1717,7 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
     if (fbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     var flen = 0;
     var fdone = 0;
+    var looked = 0;
     while (fdone == 0) {
         var rl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_REFUSE);
         if (rl < 0) { return _tn_read_fail(ctx, rl); }
@@ -1729,7 +1730,7 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
         if (flen + paylen > 65536) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
         memcpy(fbuf + flen, inbuf + TLS_RECORD_HEADER_LEN, paylen);
         flen = flen + paylen;
-        fdone = _tn_flight_complete(fbuf, flen, TLS_HS_SERVER_HELLO_DONE);
+        fdone = _tn_flight_complete(fbuf, flen, TLS_HS_SERVER_HELLO_DONE, &looked);
     }
     var cf = _tn_12_client_consume_flight(ctx, fbuf, flen);
     if (cf < 0) {

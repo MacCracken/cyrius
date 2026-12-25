@@ -767,13 +767,17 @@ fn _tn_verify_sig_scheme(scheme, leaf, msg, msg_len, sig, sig_len): i64 {
 # (Finished/20 for the 1.3 encrypted flight; ServerHelloDone/14 for the 1.2
 # plaintext flight). 0 = more record bytes still needed. Drives both clients'
 # reassembly of a flight a real server fragments across TLS records.
-fn _tn_flight_complete(buf, len, end_type): i64 {
-    var pos = 0;
+# *posp is where the first message that was not whole yet begins, 0 before the first call: each call goes on from there.
+# Every message was looked at again for every record: 64 KiB of messages with nothing in them, a byte to a record, cost
+# a client 40 G instructions, before any certificate was looked at. They cost 75 M. CHANGELOG [6.8.3]
+fn _tn_flight_complete(buf, len, end_type, posp): i64 {
+    var pos = load64(posp);
     while (pos + _TLS_HANDSHAKE_HEADER_LEN <= len) {
         var ml = _tn_be24_r(buf + pos + 1);
         if (pos + _TLS_HANDSHAKE_HEADER_LEN + ml > len) { return 0; }
         var mt = load8(buf + pos) & 0xFF;
         pos = pos + _TLS_HANDSHAKE_HEADER_LEN + ml;
+        store64(posp, pos);
         if (mt == end_type) { return 1; }
     }
     return 0;
@@ -829,7 +833,8 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     if (plen == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
     var fd = load64(ctx + TLS_CTX_OFF_SOCK_FD);
     var rcap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
-    var rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED);
+    var looked = 0;
+    var rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED, &looked);
     var inbuf = 0;                                     # one record buffer for every further record
     while (rdone == 0) {
         if (plen >= pcap) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }   # flight too large
@@ -846,7 +851,7 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
         if (hx_ct2 != TLS_OK) { return hx_ct2; }
         if (more == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
         plen = plen + more;
-        rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED);
+        rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED, &looked);
     }
     var pos = 0;
     var mt = 0;
