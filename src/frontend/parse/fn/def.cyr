@@ -2235,7 +2235,6 @@ fn _tl_decl1(S, t): i64 {
     elif (t == 40) { PARSE_STRUCT_DEF(S); }
     else { PARSE_UNION_DEF(S); }
     _tl_decl_end(S, p0, ti);
-    _sll_decl(S, ti);   # 6.8.2: the global literals above it that name it
     return 1;
 }
 # ... and a `var`'s, where the refusal is made in sync (`_refuse_in_sync`: the declaration is registered and stepped
@@ -2243,7 +2242,7 @@ fn _tl_decl1(S, t): i64 {
 fn _tl_var1(S): i64 {
     var p0 = _panic;
     var ti = GTI(S);
-    PARSE_GVAR_REG(S);
+    if (_zw_hold(S) == 0) { PARSE_GVAR_REG(S); }   # 6.8.4: it names a struct declared below it: read later
     if (p0 == 0) { if (_ended_in_sync(S, ti) == 1) { _panic = 0; } }
     _dep_decl_end();   # 6.7.20: its `#deprecated` taken
     return 1;

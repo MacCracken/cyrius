@@ -522,7 +522,7 @@ fn _gai_cx_blobs(S): i64 {
     while (gi < gc) {
         var graw = L64(_gvt(S) + gi * 8);
         var sti = _gv_tok(graw);
-        if ((_gv_sup(graw) & 1) == 0) {
+        if ((_gv_sup(graw) & 1) == 0 && _gv_ent_none(gi) == 0) {
             if (_gai_is_list(S, sti) == 1) { _gai_cx_blob(S, gi, TOKVAL(S, sti + 1)); }
         }
         gi = gi + 1;

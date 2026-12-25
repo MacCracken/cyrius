@@ -232,7 +232,7 @@ fn _findvar_raw(S, noff): i64 {
         # meaning after an intervening `switch`. They are marked dead at registration and
         # skipped here; inside a fn they are anonymous frame slots and never reach this table.
         if (GVDEAD(S, vi) == 0) { if (_fv_hidden(vi) == 1) {
-                if (hid < 0) { hid = vi; }
+                if (hid < 0 && _zw_on == 0) { hid = vi; }   # 6.8.4: below the declaration being read (`_zw_read`)
             } else {
                 return vi;
             } }

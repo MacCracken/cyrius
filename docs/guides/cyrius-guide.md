@@ -1828,14 +1828,27 @@ fields — use positional*), but a `Str` field is one handle slot, not a nested 
 `V { a, 1 }` does, with the same `Str` field checks (6.7.17, the user's decision D21, 2026-10-22; through 6.7.16 it
 was refused as a nested field).
 
-**A literal may stand above its struct (6.8.2).** In the declaration section `var g = Foo { 1, 2, 3 };` may come before
-`struct Foo { a: i64; b: i64; c: i64; }` — in the same file, or in one included further down — as a literal in a fn may.
-`g` is that struct for everything that reads it. So for a struct the literal's type arguments name: `var b = Box<Pt> { 5, 6,
-2 };` may stand above `Box`, `Pt` or both. A type named anywhere else in the declaration section is still declared above
-its use: `var g: Foo = Foo { 1, 2, 3 };` and `var p: *Foo = 0;` above the struct are `type 'Foo' is declared after its use;
-declare it above the first use`, and so is an array of it (`var a: Foo[2];`), in its own words. ⚠ Through 6.8.1 such a
-global was one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed element
-was stored over the globals beside it, and `g.b` was *no struct type in scope for 'g'*.
+**A global may stand above the struct it names (its literal since 6.8.2, its type since 6.8.4).** In the declaration
+section a global may come before the struct, in the same file or in one included further down, as a literal in a fn may:
+
+```cyrius
+var g = Foo { 1, 2, 3 };
+var h: Foo = g;
+var p: *Foo = &g;
+var a: Foo[2];
+struct Foo { a: i64; b: i64; c: i64; }
+```
+
+Each is what it is below the struct, for everything that reads it: its size, the step of `p + 1`, its fields and its errors;
+and the initializers run in the order they are written. So for any type that holds the name: `**Foo`, `Box<Pt>` above `Box`,
+`Pt` or both, `Vec<Foo>`, `*fn(Foo): i64`, and an inline enum with its constructor (`var e: E = V(3);` above
+`enum E: union { V(i64); W(); }`; the user's decision D8, 2026-12-25). A name that is a type where it stands keeps that
+meaning: above the program's own `struct Result`, `*Result` points at the built-in one (`p + 1` steps 8), and
+`var g: f64v2 = 5;` above a `struct f64v2` is a vector global, refused. Two uses still need the struct above them: a
+by-value struct field (`struct H { f: Foo; }`) and `sizeof(Foo)` in an array's size. ⚠ Through 6.8.3 such a type was `type
+'Foo' is declared after its use; declare it above the first use`, an array's in its own words. Through 6.8.1 such a literal
+made a global of one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed
+element was stored over the globals beside it, and `g.b` was *no struct type in scope for 'g'*.
 
 The elements are separated by commas; a trailing comma is allowed (`Point { 10, 20, }`). A missing
 comma is one error at the second element, in either form and every position (6.7.15, the user's

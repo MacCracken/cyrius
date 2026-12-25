@@ -1220,8 +1220,8 @@ syscall(60, g(0) + h(0) + f());
 ' "error:<source>:1:10: unknown type 'Zq' for parameter 'q'
 error:<source>:2:30: unknown field 'w' on struct 'Q'
 error:<source>:3:15: a \`struct\` declaration $IR a fn body"
-row5 UI9 "exact: a zone declaration after its use is still reported" "$(printf 'var g: Late = 0;\nstruct Late { a; b; }\nfn f(): i64 { struct Q { y; } return 1; }\nsyscall(60, f());\n')
-" "error:<source>:1:8: type 'Late' is declared after its use; declare it above the first use
+row5 UI9 "exact: a zone declaration after its use is still reported" "$(printf 'var g: i64[sizeof(Late)];\nstruct Late { a; b; }\nfn f(): i64 { struct Q { y; } return 1; }\nsyscall(60, f());\n')
+" "error:<source>:1:19: type 'Late' is declared after its use; declare it above the first use
 error:<source>:3:15: a \`struct\` declaration $IR a fn body"
 row5 UI8 "--syntax-only: UI3's shape" "$(printf 'fn f(): i64 { trait Tr { fn m(self): i64; } return 1; }\nfn g<T: Tr>(x: T): i64 { return 1; }\nsyscall(60, g<i64>(1) + f());\n')
 " "error:<source>:1:15: a \`trait\` declaration $IR a fn body" --syntax-only

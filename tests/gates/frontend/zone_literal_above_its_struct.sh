@@ -1,15 +1,18 @@
 #!/bin/sh
-# Gate: a struct literal in the declaration zone may stand above the struct it names, and gives what it gives below it
-# (6.8.2; met while 6.8.2 was planned, on 6.7.24, 6.8.0 and 6.8.1; there is no issue file).
+# Gate: a declaration in the declaration zone may stand above the struct it names, in its literal (6.8.2) or in its
+# annotation (6.8.4, row 6 of issues/2026-12-24-six-shapes-wait-for-a-language-answer.md; the user's D8, 2026-12-25), and
+# gives what it gives below it.
 #
 # THE DEFECT. `var GL = Foo { 1, 2, 3 };` above `struct Foo { a: i64; b: i64; c: i64; }` ended the compiler with SIGSEGV
-# and no message. Pass 1 registers a global where it stands and knew only the structs above it, so GL was an 8-byte word
-# and the replay, which knows every struct, wrote the whole literal into it: a literal of constants past the end of its
-# blob in the compiler's own heap, a computed one past GL into the globals beside it (the program compiled). `GL.b` was
-# "no struct type in scope for 'GL'", and GL declared a second time as a number was taken.
+# and no message: pass 1 registers a global where it stands and knew only the structs above it, so GL was an 8-byte word
+# and the whole literal was written into it. 6.8.2 took the literal's struct later, and refused the annotation:
+# `var GL: Foo = Foo { 1, 2, 3 };`, `var p: *Foo = 0;` and `var a: Foo[2];` there were "type 'Foo' is declared after its
+# use". Now a declaration that names a struct declared below it keeps its slot and its place in the start-up order, and is
+# read at the end of pass 1 (`_zw_*`, src/frontend/parse/decl/gvar.cyr). What names such a global waits with it.
 #
-# Each program is run with the struct below the literal on every target this box can run, compiled for the two Macs, and
-# compiled and run once more on x86_64 with the struct first: the exit status and every error and warning are the same.
+# Each program is run with the struct below on every target this box can run, compiled for the two Macs, and compiled and
+# run once more on x86_64 with the struct first: the exit status and every error and warning are the same. A program with
+# a literal, an exit status and no diagnostic is run again with the literal's type as its annotation (its id and an `a`).
 # ROWS
 #   R  the program that was met, as it was met, and with a use of each kind of GL
 #   S  the struct's size and fields: one word to 80 bytes, narrow, float, bool, nested, an array, a tuple, none; the named
@@ -17,26 +20,45 @@
 #   N  the globals beside it keep their values, the literal computed at startup or not
 #   G  a generic struct: a scalar and a struct argument, each of the two declared below, nested, bounded
 #   U  uses: by value, returned by value, a method's self, an operator, a dyn, a pointer, copies in both zones, a store
+#   A  the annotation: the filed program; a pointer, its step, `**`; an array, its size, the globals beside it; a handle; a
+#      list's and a fn type's; an inline enum
+#   O  the start-up order, and the program's last declaration
+#   M  what reads a waiting global waits: a copy of its field, a list of names, a chain of them
+#   B  a name that is a built-in type where it stands is that type, whatever the program declares below
 #   D  two declarations of one name: the last literal wins, another type is refused once, at the later one
 #   E  a bad literal, annotation or struct says what it says with the struct first, and nothing more
-#   K  what stays: a literal in a fn, a const, an annotation above its struct, a struct after the first statement
+#   K  what stays: a literal in a fn, a const, a size, a by-value field, a struct after the first statement
 #   F  the struct in a file included below, a private file, a file with a mod
-#   I  in a kernel build the program sees the literal: it is in the image
+#   I  in a kernel build the program sees the literal: it is in the image; on cx an array with no list is not
 # The values on real hardware: tests/tcyr/crossos/global_literal_above_struct.tcyr.
 #
-# mutant: never_waits src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "late = _sll_wait(S, lh_ti);" => "" -> "R2 "
-# mutant: struct_not_told src/frontend/parse/fn/def.cyr _tl_decl1 "_sll_decl(S, ti);" => "" -> "R2 "
-# mutant: size_not_taken src/frontend/parse/decl/gvar.cyr _sll_set "S64(_vars_base + gvi * 8, STRUCTSZ(S, sid - 1));" => "" -> "N1 "
-# mutant: head_alone_waits src/frontend/parse/decl/gvar.cyr _sll_wait "while (ti < o) {" => "o = ti + 1; while (ti < o) {" -> "G3 "
+# mutant: never_waits src/frontend/parse/fn/def.cyr _tl_var1 "if (_zw_hold(S) == 0) { PARSE_GVAR_REG(S); }" => "PARSE_GVAR_REG(S);" -> "R2 "
+# mutant: never_read src/frontend/parse/decl/handle.cyr _gz_sweep "_zw_read(S);" => "" -> "R2 "
+# mutant: literal_not_asked src/frontend/parse/decl/gvar.cyr _zw_late "if (nm < 0) { nm = _sll_wait(S, _zw_rhs(S, sti)); }" => "" -> "R2 "
+# mutant: annotation_not_asked src/frontend/parse/decl/gvar.cyr _zw_late "nm = _zw_ann(S, sti + 2);" => "" -> "A2 "
+# mutant: first_name_alone src/frontend/parse/decl/gvar.cyr _zw_ann "while (i < e) {" => "e = k + 2; while (i < e) {" -> "A20 "
+# mutant: size_is_type src/frontend/parse/decl/gvar.cyr _zw_ann "if (t == 28 && d == 0) { return 0 - 1; }" => "" -> "K3 "
+# mutant: head_alone_waits src/frontend/parse/decl/gvar.cyr _sll_wait "while (ti < o) {" => "o = ti + 1; while (ti < o) {" -> "G5 "
 # mutant: wrap_not_read src/frontend/parse/decl/gvar.cyr _sll_wait "ti = ti + k;" => "return 0 - 1;" -> "S12 "
-# mutant: small_not_swept src/frontend/parse/decl/gvar.cyr _sll_set "return _gz_reg(S, gvi, 1, sid, 0, vec_get(_sll_v, i + 1));" => "return 0;" -> "D6 "
-# mutant: annotation_unread src/frontend/parse/decl/gvar.cyr _sll_take "else { _lit_ann_check(S, 0 - ann, sid, 0); }" => "" -> "E5 "
-# mutant: bool_unread src/frontend/parse/decl/gvar.cyr _sll_take "if (ann < 0) { _lit_ann_check(S, 0, sid, 1); }" => "if (ann < 0) { ann = 0; }" -> "E6 "
-# mutant: two_structs_one_name src/frontend/parse/decl/gvar.cyr _sll_set "return _gv_shape_err(S, L64(_varn_base + gvi * 8));" => "return 0;" -> "D4 "
-# mutant: said_at_the_first src/frontend/parse/decl/gvar.cyr _sll_set "STI(S, at - 1);" => "STI(S, vec_get(_sll_v, i + 1) - 1);" -> "D5 "
-# mutant: blob_runs_over src/frontend/parse/decl/gvar_init.cyr _spc_try "if (L64(_vars_base + idx * 8) < STRUCTSZ(S, sid - 1)) { return 0; }" => "" -> "D9 "
-# mutant: said_for_each src/frontend/parse/decl/gvar.cyr _sll_set "vec_set(_sll_v, i + 2, 0 - 2);" => "" -> "D9 "
-# mutant: latch_kept src/frontend/parse/decl/gvar.cyr _sll_take "if (p0 == 0) { _panic = 0; }" => "" -> "E10 "
+# mutant: reader_reads_now src/frontend/parse/decl/gvar.cyr _zw_waits "if (_nm_get(S, _zw_nm, TOKVAL(S, k)) != 0) { return 1; }" => "" -> "M1 "
+# mutant: out_of_order src/frontend/parse/decl/gvar.cyr _zw_read1 "S64(S + 0x19A000, vec_get(_zw_v, i + 2));" => "" -> "O1 "
+# mutant: below_in_sight src/frontend/parse/decl/gvar.cyr _zw_read "_fv_hide_hi = nv;" => "" -> "M5 "
+# mutant: hidden_answers src/frontend/parse/types/lookup.cyr _findvar_raw "if (hid < 0 && _zw_on == 0) { hid = vi; }" => "if (hid < 0) { hid = vi; }" -> "M5 "
+# mutant: word_not_retired src/frontend/parse/decl/gvar.cyr _gv_fold "if (_zw_on == 1) { SVDEAD(S, vi, 1); SVCNT(S, vi + 1); }" => "" -> "M4 "
+# mutant: constant_stored_again src/frontend/parse/decl/gvar.cyr _gv_ent_none "if (load64(_gv_ent_base + gi * 8) == 0) { return 1; }" => "" -> "O2 "
+# mutant: last_read_is_last src/frontend/parse/decl/gvar.cyr _gv_slvar_at "if (sti < _gv_lv_ti) { return 0; }" => "" -> "O4 "
+# mutant: compared_out_of_order src/frontend/parse/decl/gvar.cyr _gvc_add "while (r > _gvc_rec && load64(r - 24) > L64(S + 0x19A000)) {" => "while (0 == 1) {" -> "D17 "
+# mutant: constant_unknown src/frontend/parse/decl/gvar.cyr _zw_hold "if (_cf_ok == 1) {" => "if (0 == 1) {" -> "D18 "
+# mutant: builtin_lost src/frontend/parse/decl/gvar.cyr _zw_read1 "_zw_bi_hide(S, sti);" => "" -> "B3 "
+# mutant: builtin_has_literal src/frontend/parse/decl/gvar.cyr _zw_head "_zw_bi_hide(S, 0 - 1);" => "" -> "B5 "
+# mutant: uses_reported src/frontend/parse/decl/gvar.cyr _zw_refd "_ann_refd_mark(S, TOKVAL(S, sti + 1));" => "" -> "K5 "
+# mutant: refused_is_read src/frontend/parse/decl/gvar.cyr _zw_read1 "if (_zw_refd(S, sti) == 0) { PARSE_GVAR_REG(S); }" => "PARSE_GVAR_REG(S);" -> "K9 "
+# mutant: silent_for_none src/frontend/parse/decl/gvar.cyr _zw_refd "if (_dl_refd_at(S, nm) == 0) { return 0; }" => "" -> "K10 "
+# mutant: latch_kept src/frontend/parse/decl/gvar.cyr _zw_read1 "_panic = 0;" => "" -> "E11 "
+# mutant: public_lost src/frontend/parse/decl/gvar.cyr _zw_read1 "_pub_pending = vec_get(_zw_v, i + 3);" => "" -> "F4 "
+# mutant: public_leaks src/frontend/parse/decl/gvar.cyr _zw_hold "_pub_pending = 0;" => "" -> "F5 "
+# mutant: deprecated_lost src/frontend/parse/decl/gvar.cyr _zw_read1 "_pre_dep_pending = vec_get(_zw_v, i + 4);" => "" -> "E12 "
+# mutant: blob_for_none src/frontend/parse/decl/static_init.cyr _gai_cx_blobs "if ((_gv_sup(graw) & 1) == 0 && _gv_ent_none(gi) == 0) {" => "if ((_gv_sup(graw) & 1) == 0) {" -> "I3 "
 set -u
 G=zone_literal_above_its_struct
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -90,6 +112,11 @@ late() {
     says "$4"
     printf '%b' "$5" > p.cyr
     for d in $LEGS; do leg "$1" "$2" "$3" "$d" p.cyr; done
+    [ "$ANN" = 1 ] && [ "$4" = - ] || return 0
+    sed -E 's/var ([A-Z][A-Z0-9]*) = (\(*)([A-Z][A-Za-z0-9]*(<[^{]*>)?) \{/var \1: \3 = \2\3 {/g' p.cyr > a.cyr
+    cmp -s p.cyr a.cyr && return 0
+    ANNS=$((ANNS + 1))
+    for d in $LEGS; do leg "${1}a" "$2, annotated" "$3" "$d" a.cyr; done
 }
 # both <id> <what> <exit status, or no> <lines wanted> <above> <the structs, on one line> <rest>: line 1 is empty and the
 # structs stand below <above>; then, on x86_64, the structs are line 1 and leave an empty line: every line keeps its number.
@@ -104,6 +131,8 @@ F2='struct Foo { a: i64; b: i64; }'
 L3='var GL = Foo { 1, 2, 3 };\n'
 W='fn w(): i64 { return 4; }\n'
 Q="error:<source>"
+ANN=1    # 1: a literal's program is run with its annotation too
+ANNS=0
 
 echo "R. the program that was met"
 late R1 "as it was met" 0 - 'var GL = Foo { 1, 2, 3 };\nstruct Foo { a: i64; b: i64; c: i64; }\nfn g(x: Foo): i64 { return x.b; }\nsyscall(60, 0);\n'
@@ -166,6 +195,62 @@ both U12 "stored whole after the first statement" 5 - "${L3}var GN = Foo { 4, 5,
 both U13 "a const and an enum constant below as elements" 54 - 'var GL = Foo { K, EB, 3 };\n' "$F3" 'const K = 5;\nenum E { EA; EB = 4; }\nsyscall(60, GL.a * 10 + GL.b);\n'
 both U14 "the program's last declaration" 9 - 'var GL = Foo { 9 };\n' 'struct Foo { a: i64; }' ''
 
+ANN=0
+FP='struct Foo { n: In; z: i64; }'
+PI='struct In { p: i64; q: i64; }\n'
+echo "A. the annotation"
+late A1 "as it was filed" 2 - "var GL: Foo = Foo { 1, 2, 3 };\n$F3\nsyscall(60, GL.b);\n"
+both A2 "a pointer" 5 - 'var GP: *Foo = 0;\n' "$F3" 'var G2: Foo = Foo { 4, 5, 6 };\nfn m(): i64 { GP = &G2; return GP.b; }\nsyscall(60, m());\n'
+both A3 "a pointer to a global above it" 53 - 'var G2 = Foo { 4, 5, 6 };\nvar GP: *Foo = &G2;\nvar Z = 3;\n' "$F3" 'syscall(60, GP.b * 10 + Z);\n'
+both A4 "a pointer's step" 24 - 'var GP: *Foo = 0;\n' "$F3" 'GP = GP + 1;\nsyscall(60, GP);\n'
+both A5 "a pointer to a pointer" 8 - 'var GP: **Foo = 0;\n' "$F3" 'GP = GP + 1;\nsyscall(60, GP);\n'
+both A6 "a pointer to a generic: its step" 24 - 'var GP: *Box<Pt> = 0;\n' "$PT $BX" 'GP = GP + 1;\nsyscall(60, GP);\n'
+both A7 "a pointer to a union" 9 - 'var GP: *Foo = 0;\n' 'union Foo { a: i64; b: u8; }' 'var w = 9;\nfn m(): i64 { GP = &w; return GP.b; }\nsyscall(60, m());\n'
+FL='fn fl(n): i64 { var i = 0; while (i < n) { store8(&GA + i, 255); i = i + 1; } return 0; }\n'
+both A8 "an array: every byte of it is its own" 47 - "${W}var Y = w();\nvar GA: Foo[2];\nvar Z = w() + 3;\n" "$F3" "${FL}fl(48);\nsyscall(60, Y * 10 + Z);\n"
+both A9 "an array of a narrow struct" 47 - "${W}var Y = w();\nvar GA: Foo[9];\nvar Z = w() + 3;\n" 'struct Foo { a: u8; b: u16; }' "${FL}fl(9 * sizeof(Foo));\nsyscall(60, Y * 10 + Z);\n"
+both A10 "an array of a const's size, declared below" 47 - "${W}var Y = w();\nvar GA: Foo[N];\nvar Z = w() + 3;\n" "$F3 const N = 4;" "${FL}fl(96);\nsyscall(60, Y * 10 + Z);\n"
+both A11 "an array of a generic" 47 - "${W}var Y = w();\nvar GA: Box<Pt>[2];\nvar Z = w() + 3;\n" "$PT $BX" "${FL}fl(48);\nsyscall(60, Y * 10 + Z);\n"
+both A12 "an array of pointers" 23 "warning:<source>:7:20: assigning non-pointer to typed pointer" 'var GA: *Foo[2];\nvar G2: Foo = Foo { 1, 2, 3 };\n' "$F3" 'store64(&GA + 8, &G2);\nvar p: *Foo = 0;\np = load64(&GA + 8);\nsyscall(60, p.b * 10 + p.c);\n'
+both A13 "a handle" 2 - 'var GH: Foo = 0;\n' "$F3" 'var G2 = Foo { 1, 2, 3 };\nfn m(): i64 { GH = &G2; return GH.b; }\nsyscall(60, m());\n'
+both A14 "a word in a struct of 8 bytes" 7 - 'var GH: Foo = 7;\n' 'struct Foo { a: i64; }' 'syscall(60, GH);\n'
+both A15 "a small struct from a call" 7 - 'var GL: Foo = mk();\n' 'struct Foo { a: i64; }' 'fn mk(): Foo { var s = Foo { 7 }; return s; }\nsyscall(60, GL.a);\n'
+both A16 "two structs, declared the other way round" 24 - 'var G1: Foo = Foo { 1, 2 };\nvar G2: Bar = Bar { 3, 4 };\n' "struct Bar { a: i64; b: i64; } $F2" 'syscall(60, G1.b * 10 + G2.b);\n'
+both A17 "the elements of a list" 85 - 'var GV: Vec<Foo> = 0;\nvar GW: *Vec<Foo> = 0;\nvar Z = 5;\n' "$F3" 'GV = 80;\nsyscall(60, GV + load64(&GW) + Z);\n'
+both A18 "a fn type: a parameter by value" 6 - 'var CB: *fn(Foo): i64 = 0;\n' "$F3" 'syscall(60, load64(&CB) + 6);\n'
+both A19 "a fn type: a pointer" 2 - 'var CB: *fn(*Foo): i64 = 0;\n' "$F3" 'fn h(x: *Foo): i64 { return x.b; }\nfn m(): i64 { var s = Foo { 1, 2, 3 }; CB = &h; return callptr(CB, &s); }\nsyscall(60, m());\n'
+both A20 "a fn type: its return" 4 - 'var CB: *fn(i64): Foo = 0;\nvar CC: *fn(i64, Foo) = 0;\n' "$F3" 'syscall(60, load64(&CB) + load64(&CC) + 4);\n'
+EU='enum E: union { V(i64); W(); }'
+MT='fn t(x: E): i64 { match (x) { V(a) => { return a; } W => { return 9; } } return 1; }\n'
+both A21 "an inline enum: its constructor" 39 - 'var GE: E = V(3);\nvar GF: E = W();\n' "$EU" "${MT}syscall(60, t(GE) * 10 + t(GF));\n"
+both A22 "an inline enum: a copy, a pointer, an array" 51 - 'var GE: E = V(3);\nvar GF: E = GE;\nvar GP: *E = &GE;\nvar GA: E[2];\n' "$EU" "${MT}GF = V(5);\nvar b = load64(&GP);\nGP = GP + 1;\nsyscall(60, t(GE) * 10 + t(GF) + load64(&GP) - b);\n"
+
+echo "O. the start-up order"
+SG='var CT = 0;\nfn nx(): i64 { CT = CT + 1; return CT; }\nfn sg(): i64 { store64(&GP, 70); return 1; }\n'
+both O1 "computed ones run where they stand" 123 - "${SG}var N1 = nx();\nvar GP = nx();\nvar GL: Foo = Foo { nx(), 0, 0 };\nvar N2 = nx();\n" "$F3" 'syscall(60, N1 * 100 + GP * 10 + GL.a);\n'
+both O2 "a constant is not stored over a call above it" 70 "warning:<source>:6:17: assigning non-pointer to typed pointer" "${SG}var N1 = sg();\nvar GP: *Foo = 8;\n" "$F3" 'syscall(60, GP);\n'
+both O3 "a call below it stores over a constant" 70 "warning:<source>:5:17: assigning non-pointer to typed pointer" "${SG}var GP: *Foo = 8;\nvar N1 = sg();\n" "$F3" 'syscall(60, GP);\n'
+both O4 "the last declaration is the program's exit status" 7 "warning:<source>:2:17: assigning non-pointer to typed pointer" 'var GP: *Foo = 5;\nvar Z = 7;\n' "$F3" ''
+both O5 "it is the last" 9 "warning:<source>:3:17: assigning non-pointer to typed pointer" 'var Z = 7;\nvar GP: *Foo = 9;\n' "$F3" ''
+
+echo "M. what reads a waiting global"
+late M1 "a copy of its struct field" 72 - "${PI}var GL: Foo = Foo { 1, 2, 3 };\nvar H: In = GL.n;\n$FP\n"'H.q = 7;\nsyscall(60, H.q * 10 + GL.n.q);\n'
+late M2 "of a literal's, and a copy of the copy" 78 - "${PI}var GL = Foo { 1, 2, 3 };\nvar H: In = GL.n;\nvar J: In = H;\nvar Z = 6;\n$FP\n"'J.q = 7;\nsyscall(60, J.q * 10 + H.q + Z);\n'
+both M3 "its f64 field" 8 - 'var GL: Foo = Foo { 1.5, 2.5 };\nvar H = GL.x;\n' 'struct Foo { x: f64; y: f64; }' 'syscall(60, f64_to(H * 2.0 + GL.y * 2.0));\n'
+both M4 "a list of names, declared twice" 128 - "fn tr(x: *Foo): (i64, i64, i64) { return (x.a, x.b, x.c); }\n${L3}var p, q, r = tr(&GL);\nvar p, q, r = tr(&GL);\nvar Z = 5;\n" "$F3" 'syscall(60, p * 100 + q * 10 + r + Z);\n'
+both M5 "a source declared below is refused as below the struct" no "$Q:2:15: cannot copy-init 'T1' from a global declared below it (declare the source first): 'SR'" 'var T1: Foo = SR;\n' "$F3" 'var SR: Foo = Foo { 1, 2, 3 };\nsyscall(60, T1.b);\n'
+both M6 "a closure over it" 55 - "${L3}var CL = |x| { return GL.b + x; };\nvar Z = 5;\n" "$F3" 'syscall(60, callptr(CL, 3) * 10 + Z);\n'
+
+echo "B. a built-in type's name"
+RT='struct Result { a: i64; b: i64; c: i64; }'
+late B1 "*Result above the program's own" 8 - "var GP: *Result = 0;\n$RT\nGP = GP + 1;\nsyscall(60, GP);\n"
+late B2 "*f64v2 above the program's own" 16 - "var GP: *f64v2 = 0;\nstruct f64v2 { a: i64; b: i64; c: i64; }\nGP = GP + 1;\nsyscall(60, GP);\n"
+late B3 "one that waits with another global" 8 - "var GW: *Foo = 0;\nvar GP: *Result = GW;\n$F3 $RT\nGP = GP + 1;\nsyscall(60, GP);\n"
+late B4 "a vector global takes no value" no "$Q:1:15: vector global 'GV' takes no initializer but 0; set it through its address (\`&g\` with a \`*_ptr\` form)" "var GV: f64v2 = 5;\nstruct f64v2 { a: i64; b: i64; c: i64; }\nsyscall(60, 0);\n"
+late B5 "in a literal it is the struct" 2 - "var GL = Result { 1, 2, 3 };\n$RT\nsyscall(60, GL.b);\n"
+late B6 "below the struct it is the struct" 24 - "$RT\nvar GW: *Foo = 0;\nvar GP: *Result = GW;\n$F3\nGP = GP + 1;\nsyscall(60, GP);\n"
+
+ANN=1
 echo "D. two declarations of one name"
 RD="global 'GL' redeclared with a different type or size (a global has one definition; rename one)"
 both D1 "two literals: the last" 5 - "${L3}var GL = Foo { 4, 5, 6 };\n" "$F3" 'syscall(60, GL.b);\n'
@@ -177,6 +262,18 @@ both D5 "a large struct, then a small one" no "$Q:3:8: $RD" 'var GL = B6 { 1, 2,
 both D6 "one of 8 bytes, then a handle" no "$Q:2:10: $RD" 'var GL = Foo { 1 };\n' 'struct Foo { a: i64; }' 'var GL: Foo = 5;\nsyscall(60, 0);\n'
 both D7 "a literal, then a number" no "$Q:3:8: $RD" "${L3}var GL = 5;\n" "$F3" 'syscall(60, 0);\n'
 both D8 "an enum constant's name" no "$Q:3:8: variable 'GL' shadows an enum constant (rename the variable)" "enum E { GL = 5; }\n$L3" "$F3" 'syscall(60, 0);\n'
+both D10 "a literal, then an annotated one" 5 - "${L3}var GL: Foo = Foo { 4, 5, 6 };\n" "$F3" 'syscall(60, GL.b);\n'
+both D11 "an annotated one, then a literal" 5 - "var GL: Foo = Foo { 4, 4, 4 };\nvar GL = Foo { 4, 5, 6 };\nvar Z = 0;\n" "$F3" 'syscall(60, GL.b + Z);\n'
+both D12 "a pointer, then the struct" no "$Q:3:13: $RD" "var GL: *Foo = 0;\nvar GL: Foo = Foo { 1, 2, 3 };\n" "$F3" 'syscall(60, GL.b);\n'
+both D13 "an array, then a number" no "$Q:3:8: $RD" "var GL: Foo[2];\nvar GL = 5;\n" "$F3" 'syscall(60, GL);\n'
+both D14 "a number, then the struct" no "$Q:3:13: $RD" "var GL = 5;\nvar GL: Foo = Foo { 1, 2, 3 };\n" "$F3" 'syscall(60, GL.b);\n'
+both D15 "a pointer to another struct" no "$Q:3:14: $RD" "var GL: *Foo = 0;\nvar GL: *Bar = 0;\n" "$F3 struct Bar { a; b; c; }" 'syscall(60, 0);\n'
+both D16 "an enum constant's name, annotated" no "$Q:3:13: variable 'GL' shadows an enum constant (rename the variable)" "enum E { GL = 5; }\nvar GL: Foo = Foo { 1, 2, 3 };\n" "$F3" 'syscall(60, 0);\n'
+CF="redefined with conflicting value (last definition wins)"
+NP="assigning non-pointer to typed pointer"
+both D17 "constants of two names, each compared in its order" 73 "warning:<source>:4:14: duplicate symbol 'GP' $CF^warning:<source>:4:18: $NP^warning:<source>:5:14: duplicate symbol 'GP' $CF^warning:<source>:7:7: duplicate symbol 'Z' $CF^warning:<source>:8:7: duplicate symbol 'Z' $CF" 'const KK = 6;\nvar GP: *Foo = 0;\nvar GP: *Foo = KK;\nvar GP: *Foo = 0;\nvar Z = 5;\nvar Z = KK;\nvar Z = 7;\n' "$F3" 'syscall(60, Z * 10 + load64(&GP) + 3);\n'
+both D18 "an enum constant of its name below it, and its value" 5 "warning:<source>:2:17: $NP" 'var GP: *Foo = 5;\nenum E { GP = 5; }\n' "$F3" 'syscall(60, GP);\n'
+both D19 "a computed one, then a constant: the constant from program start" 67 "warning:<source>:3:19: $NP^warning:<source>:5:17: $NP" "${W}var GP: *Foo = w();\nvar H = load64(&GP);\nvar GP: *Foo = 6;\n" "$F3" 'syscall(60, H * 10 + load64(&GP) + 1);\n'
 both D9 "a small struct, then two large ones: once" no "$Q:3:8: $RD" 'var GL = A2 { 1, 2 };\nvar GL = B6 { 1, 2, 3, 4, 5, 6 };\nvar GL = B6 { 1, 2, 3, 4, 5, 6 };\n' "$B6" 'syscall(60, 0);\n'
 
 echo "E. what is wrong is said as with the struct first"
@@ -191,12 +288,26 @@ late E8 "a struct with a missing ;: its error alone" no "$Q:2:21: expected ';' b
 late E9 "a struct defined twice: the first" 3 "warning:<source>:3:8: struct 'Foo' redefined with a different layout — the FIRST definition is the one used (sizeof, field offsets, every access)" "$L3$F3\nstruct Foo { a: i64; }\nsyscall(60, GL.c);\n"
 late E10 "its error does not hide the next declaration's" no "$Q:2:15: struct literal type does not match the declared type of this variable^$Q:4:15: unknown type 'Zork' for struct field 'a'" "struct Bar { a; b; c; }\nvar GL: Bar = Foo { 1, 2, 3 };\n$F3\nstruct Q { a: Zork; }\nsyscall(60, 0);\n"
 
+late E11 "nor does an annotated one's" no "$Q:1:15: struct literal type does not match the declared type of this variable^$Q:3:15: unknown type 'Zork' for struct field 'a'^$Q:4:15: struct literal type does not match the declared type of this variable" "var GL: Foo = Bar { 1, 2, 3 };\n$F3 struct Bar { a; b; c; }\nstruct Q { a: Zork; }\nvar GM: Foo = Bar { 1, 2, 3 };\nsyscall(60, 0);\n"
+both E12 "a deprecated one is told at its use, not at the fn below it" 3 "warning:<source>:5:36: 'GP' is deprecated: old" '#deprecated("old")\nvar GP: *Foo = 0;\n' "$F3" 'fn nd(): i64 { return 3; } var u = GP;\nsyscall(60, nd());\n'
+both E13 "an annotation with no value" no "$Q:2:12: uninitialized variable not allowed; use \`var X = 0;\` or initial value" 'var GL: Foo;\n' "$F3" 'syscall(60, 0);\n'
+both E14 "a struct result at top level" no "$Q:2:15: 'mk' returns a struct by value, and a struct result needs storage in a fn's frame — call it inside a fn" 'var GL: Foo = mk();\n' "$F3" 'fn mk(): Foo { var s = Foo { 1, 2, 3 }; return s; }\nsyscall(60, GL.b);\n'
+both E15 "a list for an array of structs" no "$Q:2:9: an initializer list for an array of 'Foo' is not supported; store the elements explicitly (a list fills integer, bool, enum, pointer, u128, f64 and f32 elements)" 'var GA: Foo[2] = { 1, 2 };\n' "$F3" 'syscall(60, 0);\n'
+both E16 "an unknown name in a fn type, a list on no generic" no "$Q:2:18: unknown type 'Zork' for variable 'CB'^$Q:3:10: 'Foo' is not a generic struct: it takes no type arguments" 'var CB: *fn(Foo, Zork): i64 = 0;\nvar GP: *Foo<i64> = 0;\n' "$F3" 'syscall(60, 0);\n'
+both E17 "a tuple's element" no "$Q:2:10: a tuple element is i64, f64 or bool, not struct 'Foo'" 'var GT: (Foo, i64) = (0, 1);\n' "$F3" 'syscall(60, 0);\n'
+late E18 "a struct with an unknown field type: its error alone" no "$Q:3:17: unknown type 'Zork' for struct field 'a'" 'var GL: Foo = Foo { 1, 2 };\nvar GP: *Foo = &GL;\nstruct Foo { a: Zork; b: i64; }\nsyscall(60, GL.b + GP.b);\n'
+
 echo "K. what stays"
 both K1 "a literal in a fn above the struct" 23 - 'fn m(): i64 { var t = Foo { 1, 2, 3 }; return t.b * 10 + t.c; }\n' "$F3" 'syscall(60, m());\n'
 both K2 "a const is no struct" no "$Q:2:11: unknown name 'Foo' in a const context" 'const K = Foo { 1, 2, 3 };\n' "$F3" 'syscall(60, 0);\n'
-late K3 "an annotation above its struct" no "$Q:1:9: type 'Foo' is declared after its use; declare it above the first use" "var GL: Foo = Foo { 1, 2, 3 };\n$F3\nsyscall(60, 0);\n"
-late K4 "an array of a struct below" no "$Q:1:9: array element type 'Foo' is declared after the array; declare it above the array" "var GL: Foo[2];\n$F3\nsyscall(60, 0);\n"
+late K3 "a size that names a struct below" no "$Q:1:20: type 'Foo' is declared after its use; declare it above the first use" "var GA: i64[sizeof(Foo)];\n$F3\nsyscall(60, 0);\n"
+late K4 "a by-value field above its struct" no "$Q:1:15: struct field type 'Foo' is declared after its use; declare it before 'H'" "struct H { a: Foo; }\n$F3\nsyscall(60, 0);\n"
 late K5 "a struct after the first statement: its error alone" no "$Q:5:1: a \`struct\` declaration must come before the first top-level statement (line 4)" "${L3}fn f(): i64 { GL.a = 3; var t = GL; return GL.b + t.c; }\nvar q = 0;\nq = 1;\n$F3\nsyscall(60, GL.b);\n"
+late K8 "an annotation and a pointer, the struct after the first statement: its error alone" no "$Q:5:1: a \`struct\` declaration must come before the first top-level statement (line 4)" "var GL: Foo = 0;\nvar GP: *Foo = 0;\nvar q = 0;\nq = 1;\n$F3\nsyscall(60, GL.b + GP.b);\n"
+late K9 "a generic's argument, an array, a field of each: its error alone" no "$Q:7:1: a \`struct\` declaration must come before the first top-level statement (line 6)" "$BX\nvar GM = Box<Foo> { 1, 2 };\nvar GN: Box<Foo> = 0;\nvar GA: Foo[2];\nvar q = 0;\nq = 1;\n$F3\nsyscall(60, GM.v.a + GN.v.a + GA[1]);\n"
+says "$Q:1:9: type 'Foo' is declared after its use; declare it above the first use^$Q:1026:12: too many struct definitions (max 1024)"
+{ echo 'var GL: Foo = 0;'; i=0; while [ "$i" -lt 1024 ]; do echo "struct S$i { a; }"; i=$((i + 1)); done; echo 'struct Foo { a; }'; } > p.cyr
+leg K10 "a struct past the table's end: the annotation's own error too" no main p.cyr
 late K6 "a struct no file declares" no "$Q:1:10: undefined variable 'Foo' (missing include or enum?)" "${L3}syscall(60, 0);\n"
 late K7 "a struct in a fn's body: its error alone" no "$Q:2:15: a \`struct\` declaration belongs to the declaration section at top level, not inside a fn body" "${L3}fn f(): i64 { $F3 return GL.b; }\nsyscall(60, f());\n"
 
@@ -207,6 +318,12 @@ printf '%b' "mod us;\n${L3}include \"foo.cyr\"\nfn md(): i64 { return GL.b * 10 
 late F1 "the struct in a file included below" 23 - "${L3}include \"foo.cyr\"\nsyscall(60, GL.b * 10 + GL.c);\n"
 late F2 "a private file's literal" 23 - 'include "pv.cyr"\nsyscall(60, pv());\n'
 late F3 "a literal under a mod" 25 - 'include "md.cyr"\nsyscall(60, us_md() + us_GL.b);\n'
+
+printf '%b' "private\npublic ${L3}var GP: *Foo = 0;\ninclude \"foo.cyr\"\n" > pb.cyr
+late F4 "a public one in a private file" 2 - 'include "pb.cyr"\nsyscall(60, GL.b);\n'
+late F5 "its \`public\` is not the next one's" no "$Q:2:13: 'GP' is private to its file" 'include "pb.cyr"\nsyscall(60, GP);\n'
+printf '%b' "mod us;\nvar GP: *Foo = 0;\nenum E { GP = 3; }\ninclude \"foo.cyr\"\nfn mg(): i64 { return GP; }\n" > me.cyr
+late F6 "under a mod, an enum constant of its name below it" 34 "warning:me.cyr:3:16: duplicate symbol 'GP' redefined with conflicting value (last definition wins)^warning:<source>:2:10: assigning non-pointer to typed pointer" 'include "me.cyr"\nus_GP = 4;\nsyscall(60, us_mg() * 10 + load64(&us_GP));\n'
 
 echo "I. a kernel build"
 # kern <id> <what> <exit status> <late-initializer warnings> <source>
@@ -225,7 +342,18 @@ kern() {
 kern I1 "a literal of constants is in the image" 23 0 "kernel;\n$L3$F3\nsyscall(60, GL.b * 10 + GL.c);\n"
 kern I2 "a computed one is named as late" 0 1 "kernel;\n${W}var GL = Foo { 1, w(), 3 };\n$F3\nsyscall(60, GL.b);\n"
 
-if [ "$GATE_ROWS" -lt 500 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 500)"; fi
+kern I4 "annotated ones too" 23 0 "kernel;\nvar GL: Foo = Foo { 1, 2, 3 };\nvar GP: *Foo = 0;\n$F3\nsyscall(60, GL.b * 10 + GL.c + load64(&GP));\n"
+# An array with no list is no bytes of cx's var data, above its struct as below it.
+printf '%b' "var GA: Foo[9000];\n$F3\nsyscall(60, 0);\n" > p.cyr
+for d in $LEGS; do
+    [ "$(drv "$d" label)" = cx ] || continue
+    "$T/cc/$d.emit" < p.cyr > p.cx 2> err || true
+    n=$(wc -c < p.cx)
+    if [ "$n" -gt 0 ] && [ "$n" -lt 100000 ]; then ok "I3 (cx): an array with no list: $n bytes"; else bad "I3 (cx): an array with no list: $n bytes, want under 100000"; fi
+done
+
+if [ "$ANNS" -lt 48 ]; then bad "only $ANNS programs ran annotated (floor 48)"; fi
+if [ "$GATE_ROWS" -lt 1200 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 1200)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — $GATE_ROWS rows: a struct literal above its struct is the global it is below it, on every target$DRV_NOTYET_SAID"
+echo "PASS: $G — $GATE_ROWS rows: a declaration above the struct its literal or its annotation names is what it is below it, on every target$DRV_NOTYET_SAID"

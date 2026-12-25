@@ -123,7 +123,9 @@ runs loc_f32_write 'fn f(): i64 {\n    var x = 3;\n    var a: f32[4];\n    var y
 runs loc_bool      'fn f(): i64 {\n    var a: bool[4];\n    a[1] = true;\n    a[3] = false;\n    if (a[1]) { return 8 + a[3]; }\n    return 1;\n}\nsyscall(60, f());\n' 8
 
 echo "axis 2 - an element type that names nothing is refused by name:"
-refused dz_forward_struct "var g: P3[2];\nvar s = 1;\n${P3}syscall(60, s);\n" \
+FL='fn fl(p, n): i64 { var i = 0; while (i < n) { store8(p + i, 255); i = i + 1; } return 0; }\n'
+runs dz_forward_struct "var g: P3[2];\nvar s = 0;\n${P3}${FL}fl(&g, 48);\nsyscall(60, s + 7);\n" 7   # 6.8.4 (D8): its own 48 bytes
+refused loc_late_struct "fn f(): i64 {\n    var a: P3[2];\n    return 0;\n}\nvar q = 0;\nq = 1;\n${P3}syscall(60, f());\n" \
     "array element type 'P3' is declared after the array"
 refused dz_unknown     'var g: Nope[3];\nsyscall(60, 0);\n' "unknown array element type 'Nope'"
 refused pp_unknown     'syscall(0, 0, 0, 0);\nvar g: Nope[3];\nsyscall(60, 0);\n' "unknown array element type 'Nope'"
@@ -131,8 +133,7 @@ refused loc_unknown    'fn f(): i64 {\n    var a: Nope[3];\n    return 0;\n}\nsy
     "error:<source>:2:12: unknown array element type 'Nope'"
 refused loc_unknown_note 'fn f(): i64 {\n    var a: Nope[3];\n    return 0;\n}\nsyscall(60, f());\n' \
     "note: an element is i8..i64, u8..u64, u128, f32, f64, bool, cstring, an enum"
-refused dz_forward_u8   "var g: u8late[2];\nvar s = 1;\nstruct u8late { a; b; }\nsyscall(60, s);\n" \
-    "array element type 'u8late' is declared after the array"
+runs dz_forward_u8   "var g: u8late[2];\nvar s = 0;\nstruct u8late { a; b; }\n${FL}fl(&g, 32);\nsyscall(60, s + 7);\n" 7
 refused dz_prefix_unknown 'var g: i8x[3];\nsyscall(60, 0);\n' "unknown array element type 'i8x'"
 refused loc_prefix_unknown 'fn f(): i64 {\n    var a: f64thing[3];\n    return 0;\n}\nsyscall(60, f());\n' \
     "unknown array element type 'f64thing'"

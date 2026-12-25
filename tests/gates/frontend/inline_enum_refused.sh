@@ -237,7 +237,7 @@ AB="struct field type 'E' is declared after its use; declare it before 'H'"
 ref P7 "a field of it above it" "$(e 1:23 "$AB")" "struct H { c: i64; e: E; }\n$U"
 ref P8 "... a union's" "$(e 1:22 "$AB")" "union H { c: i64; e: E; }\n$U"
 ref P9 "... a Vec's" "$(e 1:19 "$AB")" "struct H { v: Vec<E>; }\n$U"
-ref P10 "an array of it above it" "$(e 1:8 "array element type 'E' is declared after the array; declare it above the array")" "var g: E[2];\n$U"
+refused P10 "an array of it above it: taken (6.8.4, D8), the next error alone" "$(e 3:15 "expected ')', got number 2")" "var g: E[2];\n$U\nsyscall(60, 1 2);\n"
 ref P11 "declared again, the second's own variant and the first's used" "$(e 2:6 "$AG")" "$U\nenum E: union { V(f64); X(); }\n$FE\nfn g(): i64 { var e: E = V(1); e = X(); return f(&e); }"
 ref P12 "a struct of its name above, a variant used" "$(e 2:6 "'E' is already declared as a struct or a union")" "struct E { a: i64; }\n$U\n$FE\nfn g(): i64 { var e: E = V(1); return f(&e); }"
 
