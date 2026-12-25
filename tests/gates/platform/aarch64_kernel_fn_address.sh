@@ -1,5 +1,6 @@
 #!/bin/sh
-# aarch64_kernel_fn_address.sh — 6.8.4. In an aarch64 kernel image the address of a fn is the fn's.
+# aarch64_kernel_fn_address.sh — 6.8.4. In an aarch64 kernel image the address of a fn is the fn's, and a global's page
+# is counted from where the reading instruction stands.
 #
 # WHY. The writer of the image puts 16 bytes that set sp in front of the code. They were counted for the globals and
 # the strings, and not for a fn: `&f` was 16 bytes below f. A call through it ran the last four instructions of the fn
@@ -11,11 +12,16 @@
 #   map    CYRIUS_SYMS names f at an address where the image has a fn's first instruction (stp x29, x30, [sp, #-16]!)
 #   boots  the image reads that word through `&f`, calls f through the pointer and a closure through its own, and
 #          powers the machine off
+#   globals (CYRIUS_PIE=1) every read of a global is the global's. There an address is a page and an offset, the page counted
+#          from the reading instruction's own; counted 16 bytes low, an `adrp` in the first 16 bytes of a page read 4096
+#          bytes too high. 1,500 reads a program, over a dozen pages, at four places of the code: 16 bytes apart, so that
+#          at two of them each page begins with one
 #
 # mutant: entry_before_the_stack_setup src/backend/aarch64/fixup.cyr _entry_base "return _kernel_load_base(S) + 0x78 + 16;" => "return _kernel_load_base(S) + 0x78;" -> "map: (CYRIUS_PIE=0"
 # mutant: map_not_written_again src/backend/common/dce_words.cyr _dce_word_compact "    _emit_sym_dump(S, _entry_base(S), sw);" => "" -> "map: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: strings_left_behind src/backend/aarch64/fixup.cyr _a64_data "        sc = 1;\n" => "" -> "boots: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: pie_entry_first src/backend/aarch64/fixup.cyr _entry_base "    if (L64(S + 0x18FCA0) == 1) {" => "    if (_pie_mode == 1) { return 0x78; }\n    if (L64(S + 0x18FCA0) == 1) {" -> "boots: (CYRIUS_PIE=1"
+# mutant: page_of_a_global_16_low src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc = _entry_base(S) + coff;" => "var pc = _entry_base(S) + coff - 16;" -> "globals: (CYRIUS_PIE=1"
 # CHANGELOG [6.8.4]
 #
 # Exit 77 without qemu-system-aarch64, once the map rows are green; a FAIL under CYRIUS_REQUIRE_BOOT=1.
@@ -78,10 +84,27 @@ for m in "CYRIUS_PIE=0 CYRIUS_DCE=0" "CYRIUS_PIE=0 CYRIUS_DCE=1" "CYRIUS_PIE=1 C
     [ "$rc" = 0 ] && [ "$out" = ABCDEF ] && ok "boots: ($m) f runs through its address, and so does a closure" \
         || bad "boots: ($m) the image wrote '$out' (QEMU exit $rc), want 'ABCDEF'"
 done
+if [ -n "$QEMU" ]; then
+    reads=$(i=0; while [ "$i" -lt 1500 ]; do echo 'n = n + g;'; i=$((i + 1)); done)
+    for k in 0 4 8 12; do
+        {   printf '%s\n' 'kernel;' 'fn putc(c): i64 { store32(0x09000000, c); return 0; }' \
+                'fn power_off(): i64 { asm { 0x00; 0x01; 0x80; 0xD2; 0x00; 0x80; 0xB0; 0xF2; 0x02; 0x00; 0x00; 0xD4; } return 0; }' 'var g = 3;'
+            printf 'fn pad(): i64 { asm { '; i=0; while [ "$i" -le "$k" ]; do printf '0x1F; 0x20; 0x03; 0xD5; '; i=$((i + 1)); done; echo '} return 0; }'
+            printf '%s\n' 'fn sum(): i64 { var n = 0;' "$reads" 'return n; }' 'pad();' 'if (sum() == 4500) { putc(71); } else { putc(120); }' 'power_off();'
+        } > "$T/g.cyr"
+        rc=0; CYRIUS_PIE=1 "$T/main_aarch64" < "$T/g.cyr" > "$T/g" 2> "$T/e" || rc=$?
+        if [ "$rc" != 0 ] || [ ! -s "$T/g" ]; then bad "globals: (CYRIUS_PIE=1, $k instructions in front) the image does not build, rc $rc: $(grep -m1 '^error' "$T/e" || true)"; continue; fi
+        rc=0; timeout 30 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
+            -serial "file:$T/serial" -kernel "$T/g" > "$T/o" 2>&1 < /dev/null || rc=$?
+        out=$(cat "$T/serial" 2> /dev/null || true)
+        [ "$rc" = 0 ] && [ "$out" = G ] && ok "globals: (CYRIUS_PIE=1, $k instructions in front) 1500 reads of a global are the global's" \
+            || bad "globals: (CYRIUS_PIE=1, $k instructions in front) the image wrote '$out' (QEMU exit $rc), want 'G': a read of a global was not the global's"
+    done
+fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 if [ -z "$QEMU" ]; then
     [ "${CYRIUS_REQUIRE_BOOT:-0}" != 1 ] || { echo "FAIL: $G: qemu-system-aarch64 absent but CYRIUS_REQUIRE_BOOT=1"; exit 1; }
     echo "SKIP: $G: no qemu-system-aarch64, so no image was started; the $GATE_ROWS map rows are green (exit 77: a SKIP, not a PASS)"; exit 77
 fi
-echo "PASS: $G: $GATE_ROWS rows: the address of a fn in an aarch64 kernel image is where the fn is, and a call through it runs the fn"
+echo "PASS: $G: $GATE_ROWS rows: the address of a fn in an aarch64 kernel image is where the fn is, a call through it runs the fn, and a --pie image reads its globals and no other word"
 exit 0
