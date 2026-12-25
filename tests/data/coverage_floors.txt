@@ -10,7 +10,7 @@
 # pass. Raise it when the gate's note says the module does better. A module under 60 % says why on its line.
 #
 # `core`: the percentage of all of them together, to a tenth.
-core 98.0
+core 98.1
 lib/alloc.cyr 37/38
 lib/args.cyr 3/3
 lib/assert.cyr 16/16
