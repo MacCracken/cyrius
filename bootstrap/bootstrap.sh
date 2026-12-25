@@ -1,6 +1,6 @@
 #!/bin/sh
 # Bootstrap the Cyrius toolchain from the committed asm binary.
-# Requires: Linux x86_64, sh, chmod. Nothing else.
+# Requires: a machine that starts x86_64 Linux programs, sh, and cat, chmod, cmp, mkdir, od, tr, uname and wc. Nothing else.
 #
 # Produces: build/cybs (bootstrap compiler) and build/asm (assembler)
 # After this, compile any .cyr program with:
@@ -34,8 +34,31 @@ if [ ! -f "$DIR/cybs.cyr" ]; then
     exit 1
 fi
 
+# The seed is a program for x86_64 Linux, and everything built below is too. It is started to find out whether this machine
+# can: `uname` is not asked, for a machine with an x86_64 emulator can bootstrap. The question is scripts/install.sh's, word
+# for word (its comment says why it looks for the ELF header). Through 6.8.3 this ended in "Exec format error" and left an
+# empty build/cybs. The sources named are the ones `_self_host_src()` (cbt/build.cyr) gives those machines; the gate
+# tests/gates/toolchain/self_host_src_per_target.sh compares them. CHANGELOG [6.8.4]
+_seed_starts() {   # _seed_starts <the seed>
+    [ -f "$1" ] || return 0
+    chmod +x "$1" 2>/dev/null || true
+    [ "$("$1" < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ]
+}
+if ! _seed_starts "$DIR/asm"; then
+    _on="$(uname -s) $(uname -m)"
+    echo "ERROR: bootstrap/asm, the seed, is an x86_64 Linux program, and this machine ($_on) cannot start it. Nothing was built" >&2
+    echo "  Install a release instead: sh scripts/install.sh" >&2
+    case "$_on" in
+        "Linux riscv64") _own=src/main_riscv64.cyr ;;
+        "Linux aarch64") _own=src/main_aarch64_native.cyr ;;
+        "Darwin arm64")  _own=src/main_aarch64_macho.cyr ;;
+        "Darwin x86_64") _own=src/main_x86_macho.cyr ;;
+        *) _own="" ;;
+    esac
+    [ -z "$_own" ] || echo "  The compiler it installs builds this checkout's: \"${CYRIUS_HOME:-$HOME/.cyrius}/bin/cycc\" < $_own > cycc.new" >&2
+    exit 1
+fi
 mkdir -p "$ROOT/build"
-chmod +x "$DIR/asm"
 
 echo "=== Cyrius Bootstrap ==="
 echo "Seed: $DIR/asm ($(wc -c < "$DIR/asm") bytes)"

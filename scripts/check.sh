@@ -2999,6 +2999,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyriusly_version_operand_refused.sh"
 # cross_bins (its `cc5_` loop never matched; install.sh owns them), and installs the default build
 # whatever compile-mode switch the shell holds (an inherited CYRIUS_BOUNDS=1 installed a bounds
 # cyrfmt). A git-archive copy, throwaway HOME / CYRIUS_HOME.
+# 6.8.4: on a machine that cannot start the seed, both setups and bootstrap.sh refuse in one line and build nothing.
 _chk_gate "$ROOT/tests/gates/toolchain/cyriusly_setup_bootstrap_and_env.sh"
 # 6.7.12 — `cyrius package` refuses a missing [build] entry by name (rc 1, `error: no such file:
 # <entry>`, no build/ created): it skipped the compile, printed `package ready: build/<out>` and

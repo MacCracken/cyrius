@@ -12139,6 +12139,16 @@ sh tests/gates/memory/heapmap.sh              # Heap map overlap detection
 qemu-system-x86_64 -kernel build/kernel -serial stdio -display none
 ```
 
+The seed, and everything that is built from it, is an x86_64 Linux program. On a machine that cannot start one,
+`bootstrap/bootstrap.sh`, `cyriusly setup` and `scripts/install.sh --refresh-only` refuse in one line, build nothing and
+name what works there: install a release (6.8.4; they ended in `Exec format error`, bootstrap.sh with an empty
+`build/cybs` left). They start the seed to find out, so a machine with an x86_64 emulator builds as an x86_64 one does. The
+installed compiler builds the checkout's own compiler for that machine:
+
+```sh
+~/.cyrius/bin/cycc < src/main_riscv64.cyr > cycc.new      # riscv64 Linux; which source is whose: see `self` and `soak` above
+```
+
 ### Executable size and W^X
 
 A Linux executable is W^X by default (v6.3.12): the code is one `R E` `PT_LOAD` and the data

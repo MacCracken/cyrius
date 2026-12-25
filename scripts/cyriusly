@@ -150,9 +150,22 @@ case "${1:-help}" in
         # v6.6.4: if VERSION is a CUT RELEASE and the checkout has moved past its tag,
         # install.sh refuses (a released slot is written from the tag only) — check out
         # the tag, bump VERSION, or point CYRIUS_HOME at a throwaway.
+        # 6.8.4: refused before anything is built where the seed cannot start. All that setup builds with is an x86_64
+        # Linux program: elsewhere it printed "Exec format error" for each tool, said `built 0 tool(s)` and failed in
+        # install.sh. The question is scripts/install.sh's, word for word. CHANGELOG [6.8.4]
         if [ ! -f "VERSION" ] || [ ! -f "cyrius.cyml" ] || [ ! -f "scripts/install.sh" ]; then
             echo "error: cyriusly setup must run from a Cyrius repo checkout"
             echo "       (expected VERSION, cyrius.cyml, and scripts/install.sh in cwd)"
+            exit 1
+        fi
+        _seed_starts() {   # _seed_starts <the seed>
+            [ -f "$1" ] || return 0
+            chmod +x "$1" 2>/dev/null || true
+            [ "$("$1" < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ]
+        }
+        if ! _seed_starts bootstrap/asm; then
+            echo "error: cyriusly setup builds this checkout with bootstrap/asm and build/cycc, which are x86_64 Linux programs, and this machine cannot start them" >&2
+            echo "  install a release instead: cyriusly install <version>" >&2
             exit 1
         fi
         # 6.7.9 — the tools and cross-bins this arm builds from the checkout are INSTALLED (install.sh

@@ -1343,6 +1343,14 @@ fn _cmd_update(): i64 {
     return _cy_run_argv(up);
 }
 
+# Can this machine build a checkout? Everything `setup` builds with is an x86_64 Linux program: elsewhere it printed
+# "Exec format error" for each tool, said `built 0 tool(s)` and failed in install.sh. This is the question of
+# scripts/install.sh's `_seed_starts`: the seed is started and `uname` is not asked, so a machine with an x86_64
+# emulator has its setup. Status 3 is "no"; a checkout with no seed, and a shell that did not run, go on to the step
+# that names it. CHANGELOG [6.8.4]
+var _CY_SEED_SH = "[ -f bootstrap/asm ] || exit 0; chmod +x bootstrap/asm 2>/dev/null; " +
+    "s=$(bootstrap/asm < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \\n'); [ \"$s\" = 7f454c46 ] || exit 3";
+
 # `cyriusly setup` — install from current repo checkout.
 # Heaviest verb: REFUSES without build/cycc — it runs bootstrap/bootstrap.sh, which assembles cybs
 # and asm from the seed but builds no cycc, then stops by name and builds nothing (restore the
@@ -1362,6 +1370,7 @@ fn _cmd_update(): i64 {
 # past the tag is REFUSED by install.sh unless the checkout is at the tag — installing
 # in-progress content under a released name is what corrupted the 6.6.1/6.6.2 slots.
 # Check out the tag, or bump VERSION, or use a throwaway CYRIUS_HOME.
+# 6.8.4: refused before anything is built where the seed cannot start (`_CY_SEED_SH`). CHANGELOG [6.8.4]
 fn _cmd_setup(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     _cy_win_refuse("setup", "it builds and installs a checkout through /bin/sh, awk and scripts/install.sh\n");
@@ -1382,6 +1391,12 @@ fn _cmd_setup(): i64 {
     }
     if (file_exists("scripts/install.sh") == 0) {
         syscall(1, 2, "error: scripts/install.sh not found in cwd\n", 43);
+        return 1;
+    }
+    if (_exec_shell(_CY_SEED_SH) == 3) {
+        _cy_err_s("error: cyriusly setup builds this checkout with bootstrap/asm and build/cycc, which are x86_64 ");
+        _cy_err_s("Linux programs, and this machine cannot start them\n");
+        _cy_err_s("  install a release instead: cyriusly install <version>\n");
         return 1;
     }
     # Bootstrap if needed.
