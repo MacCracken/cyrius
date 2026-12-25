@@ -208,6 +208,8 @@
 # mutant: attribute_is_a_constraint src/frontend/ts/lex.cyr TS_JSX_IS_GENERIC "    if (c == 61 || c == 62 || c == 47) { return 0; }  " => "      " -> "J attribute-extends"
 # mutant: braces_never_counted src/frontend/ts/lex.cyr TS_JSX_BRACES "    var depth = 1;" => "    return 0 - 1;\n    var depth = 1;" -> "J type-in-braces"
 # mutant: attribute_string_unseen src/frontend/ts/lex.cyr TS_JSX_END "elif (t == 34 || t == 39) { p = TS_JSX_STRING(src, src_len, p, 1); }" => "elif (t == 34 || t == 39) { p = p + 1; }" -> "J braces-in-attributes"
+# mutant: any_tag_ends_it src/frontend/ts/lex.cyr TS_JSX_END "{ len = 0; }" => "{ len = 0; }\n len = 0;" -> "J generic-before-markup"
+# mutant: constraint_is_a_tag src/frontend/ts/lex.cyr TS_LEX_JSX "    if (TS_JSX_IS_GENERIC(src, src_len, start) == 1) { return start; }\n" => "" -> "J constrained-before-markup"
 # mutant: last_tag_unseen src/frontend/ts/lex.cyr TS_JSX_FIND_LAST "if (load8(src + p) == 62 && load8(src + p - 1) == 47) { return p; }" => "" -> "J tag-member-word"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -693,6 +695,8 @@ generics-in-braces|<b>{f(<T,>(x: T) => "}", <T,U>(x) => x)}</b>|h("b", null, f((
 constraint-in-braces|<b>{f(<T extends "}">(x: T) => x, <T extends {}>(x) => x)}</b>|h("b", null, f((x) => x, (x) => x))
 attribute-extends|<b>{f(<i extends>'</i>, <i extends="}"/>, "}")}</b>|h("b", null, f(h("i", { extends: true }, "'"), h("i", { extends: "}" }), "}"))
 type-in-braces|<b>{(f: <T>(x: T) => T) => { f(1); }}</b>|h("b", null, (f) => {\n  f(1);\n})
+generic-before-markup|@f = <T>(x: T) => x;\ns = "</b>" + g(<b>(1)</b>);|f = (x) => x;\ns = "</b>" + g(h("b", null, "(1)"));
+constrained-before-markup|@f = <T extends U>(x: T) => x;\ns = "</T>";|f = (x) => x;\ns = "</T>";
 attribute-spread|<i a {...p} b {...q} c={1}/>|h("i", { a: true, ...p, b: true, ...q, c: 1 })
 attribute-spaced|<i a =\n "x" b= {1} c ='y'\n d\n/>|h("i", { a: "x", b: 1, c: 'y', d: true })
 attribute-element|<i a=<b/> c=<b d="1">x{2}</b> e=<> y </>>z</i>|h("i", { a: h("b", null), c: h("b", { d: "1" }, "x", 2), e: h(null, null, " y ") }, "z")
@@ -706,7 +710,7 @@ tag-later|@class C { a = () => <this.x/>; b = <this.z.x/>; constructor(private x
 tag-enum|@enum E { A = 1, B = f(<A/>, <A.b/>, <c.A/>, <C/>) }|var E;\n(function (E) {\n  E[E["A"] = 1] = "A";\n  E[E["B"] = f(h(E.A, null), h(E.A.b, null), h(c.A, null), h(C, null))] = "B";\n})(E \0174\0174 (E = {}));
 ROWS
 unset CYRIUS_JSX_PRAGMA
-[ "$nj" -ge 48 ] || bad "J: $nj rows (floor 48)"
+[ "$nj" -ge 50 ] || bad "J: $nj rows (floor 50)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.

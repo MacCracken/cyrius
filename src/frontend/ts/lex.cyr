@@ -1557,11 +1557,15 @@ fn TS_JSX_BRACES(src, src_len, p): i64 {
     return p;
 }
 
-# The element or the fragment whose `<` is at `p`.
+# The element or the fragment whose `<` is at `p`. `<T>(x: T) => x` in front of a `"</b>"` is no element: where a `(`
+# follows the tag, only an end tag of its own name ends it.
 fn TS_JSX_END(src, src_len, p): i64 {
+    var name = p + 1;
+    var len = 0;
     if (TS_PEEK_CHAR(src, src_len, p, 1) == 62) { p = p + 2; }
     else {
-        p = TS_LEX_JSX_SCAN_NAME(src, src_len, p + 1);
+        p = TS_LEX_JSX_SCAN_NAME(src, src_len, name);
+        len = p - name;
         var in_tag = 1;
         while (in_tag == 1) {
             p = TS_JSX_BLANKS(src, src_len, p);
@@ -1580,11 +1584,15 @@ fn TS_JSX_END(src, src_len, p): i64 {
             else { return 0 - 1; }
             if (p < 0) { return 0 - 1; }
         }
+        if (TS_PEEK_CHAR(src, src_len, p, 0) != 40) { len = 0; }
     }
     while (p >= 0 && p < src_len) {
         var c = load8(src + p);
         if (c == 125) { return 0 - 1; }      # no text holds one: this `<` began type arguments
         if (c == 60 && TS_PEEK_CHAR(src, src_len, p, 1) == 47) {
+            p = TS_JSX_BLANKS(src, src_len, p + 2);
+            if (p + len >= src_len) { return 0 - 1; }
+            if (_ts_memeq(src + p, src + name, len) == 0) { return 0 - 1; }
             while (p < src_len && load8(src + p) != 62) { p = p + 1; }
             if (p >= src_len) { return 0 - 1; }
             return p + 1;
@@ -1791,11 +1799,12 @@ fn TS_LEX_JSX_TEXT(ts_base, src, src_len, p): i64 {
 # expressions) is driven by the main TS_LEX loop dispatching to
 # TS_LEX_JSX_TAG / TS_LEX_JSX_TEXT based on stack top.
 #
-# TS_JSX_CHILD walks the bytes first: a `<` that begins no JSX is an operator's, and tokens cannot be taken back.
+# TS_JSX_END walks the bytes first: a `<` that begins no JSX is an operator's, and tokens cannot be taken back.
 # `start` when it is none.
 fn TS_LEX_JSX(ts_base, src, src_len, start): i64 {
     if (start > _ts_jsx_last) { return start; }
-    if (TS_JSX_CHILD(src, src_len, start) < 0) { return start; }
+    if (TS_JSX_IS_GENERIC(src, src_len, start) == 1) { return start; }
+    if (TS_JSX_END(src, src_len, start) < 0) { return start; }
     return TS_LEX_JSX_OPEN(ts_base, src, src_len, start);
 }
 
