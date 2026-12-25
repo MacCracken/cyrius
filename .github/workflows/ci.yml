@@ -532,7 +532,8 @@ jobs:
 
   # ── riscv64 ──
   # Under qemu only: GitHub has no riscv64 runner. scripts/cross-os-selfhost.sh runs the compiler and the corpus on the
-  # board. The gates are check.sh's own, and each exits 77 where it cannot run: a red step here.
+  # board, and installs the release archive there. The gates are check.sh's own, and each exits 77 where it cannot run: a red
+  # step here.
   riscv64:
     name: riscv64 Cross
     needs: [build]
@@ -596,6 +597,22 @@ jobs:
           cat run.out
           grep -qx "hello from small" run.out
           "$CYRIUS_HOME/bin/cyrius" test --riscv64
+      - name: The riscv64 release archive installs and works, under qemu
+        # What release.yml's build-riscv64 job ships, from the same builder. The programs start each other, so the kernel must
+        # know qemu: qemu-user-binfmt, above. install.sh asks `uname -m`, which is this runner's: a uname that answers riscv64
+        # goes first on PATH. On the board: the rv leg of scripts/cross-os-selfhost.sh. CHANGELOG [6.8.4]
+        run: |
+          sh scripts/build-linux-riscv64-tarball.sh /tmp/rv_dist
+          V=$(tr -d '[:space:]' < VERSION)
+          TARBALL="/tmp/rv_dist/cyrius-$V-riscv64-linux.tar.gz"
+          mkdir -p /tmp/rv_uname /tmp/rv_user
+          printf '#!/bin/sh\n[ "${1:-}" = -m ] && { echo riscv64; exit 0; }\nexec /usr/bin/uname "$@"\n' > /tmp/rv_uname/uname
+          chmod +x /tmp/rv_uname/uname
+          export HOME=/tmp/rv_user CYRIUS_HOME=/tmp/rv_user/.cyrius PATH="/tmp/rv_uname:$PATH"
+          test -f "$TARBALL.sha256" || { echo "ERROR: checksum sidecar missing: $TARBALL.sha256 — refusing to install an unverified tarball"; exit 1; }
+          CYRIUS_VERSION="$V" CYRIUS_INSTALL_TARBALL="$TARBALL" sh scripts/install.sh
+          file "$CYRIUS_HOME/bin/cycc" | grep "RISC-V"
+          sh scripts/funcgate-posix.sh "$CYRIUS_HOME/bin/cyrius" /tmp/rv_flow "$CYRIUS_HOME"
       - name: a riscv64 cxvm runs a .cyx
         run: |
           ./build/cycc_riscv64 < programs/cxvm.cyr > /tmp/rv_cxvm

@@ -56,6 +56,7 @@
 #     unverifiable tarball to a real host instead of failing locally).
 #   * install.ps1's "refusing to install unverified tarball" throw deleted -> axis 0 RED.
 # mutant: ecb_sidecar_unsent scripts/cross-os-selfhost.sh - " \"$CO_TMP/_co_dist/cyrius-$V-aarch64-macos.tar.gz.sha256\" \"ecb:" => " \"ecb:" -> "scp-a-release-tarball site(s) ship no sidecar"
+# mutant: rv_sidecar_unsent scripts/cross-os-selfhost.sh - "\"$_id/$TB\" \"$_id/$TB.sha256\" \"$_id/$TB.sha256.sig\"" => "\"$_id/$TB\" \"$_id/$TB.sha256.sig\"" -> "scp-a-release-tarball site(s) ship no sidecar"
 # mutant: audit_ach_sidecar_unsent cbt/commands/audit.cyr - " $_T/distx/cyrius-$V-x86_64-macos.tar.gz.sha256 ach:" => " ach:" -> "scp-a-release-tarball site(s) ship no sidecar"
 set -u
 
@@ -245,7 +246,7 @@ _shape "OK " "$(printf 'scp -q i.sh \\\n    "$T/${TB}" "$T/${TB}%s" "cass:$RD/" 
 for f in scripts/*.sh $(find cbt -name '*.cyr' | LC_ALL=C sort); do _sites "$f"; done > "$D/sweep.log"
 SITES=$(grep -c . "$D/sweep.log" || true)
 BAD=$(grep -c '^BAD ' "$D/sweep.log" || true)
-[ "$SITES" -ge 4 ] || _fail "the sweep found only $SITES scp-a-release-tarball site(s) (expected >= 4: 2 in scripts/, 2 cbt/ install pillars) — the scan is not seeing them"
+[ "$SITES" -ge 5 ] || _fail "the sweep found only $SITES scp-a-release-tarball site(s) (expected >= 5: cass-install-gate.sh and cross-os-selfhost.sh's ecb-install and rv in scripts/, the 2 install pillars in cbt/) — the scan is not seeing them"
 if [ "$BAD" != "0" ]; then
     _fail "$BAD of $SITES scp-a-release-tarball site(s) ship no sidecar:"
     grep '^BAD ' "$D/sweep.log" | sed 's/^/    /'

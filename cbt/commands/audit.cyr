@@ -17,6 +17,7 @@
 # Each per-host sequence lives in scripts/cross-os-selfhost.sh and runs via
 # _co_run_sh (real environment so ssh/scp have HOME + agent). The install-path
 # pillars (ecb, ach, cass) stay inline here — they are not part of the release gate.
+# rv's is part of its leg, so the gate runs it too: CI has no riscv64 machine to install on. CHANGELOG [6.8.4]
 #
 # ⛔ 6.6.20 (CLN-05) — EVERY HOST'S LEG IS RELEASE-GATE STEP 4, VERBATIM. Only ach was given the
 # `crossos` selector, so the platform libtest (tests/tcyr/crossos/ on the native compiler) ran on
@@ -130,7 +131,7 @@ fn _cross_os_selfhost(): i64 {
     fails = fails + _co_selfhost_leg("pi", "pi (Linux aarch64)");
 
     # rv (Linux riscv64, an Orange Pi RV2) — the fifth host, 6.8.1: one compiler source for both hosts, so the
-    # x86_64-built r0 and the board's r1 and r2 are the same bytes.
+    # x86_64-built r0 and the board's r1 and r2 are the same bytes. The leg installs the release archive as well (6.8.4).
     fails = fails + _co_selfhost_leg("rv", "rv (Linux riscv64)");
 
     # cass (Windows x86_64, PE32+) — added v6.0.45, replacing the v6.0.34

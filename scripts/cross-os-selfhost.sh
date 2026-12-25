@@ -27,7 +27,8 @@
 #   pi           Linux aarch64 (real ARM)      — NATIVE self-host (NOT the cross-compiler;
 #                                                release.yml's "QEMU-only codegen diff"
 #                                                excuse hid a real bug on real silicon)
-#   rv           Linux riscv64 (Orange Pi RV2) — native self-host, since 6.8.1; the whole corpus since 6.8.2
+#   rv           Linux riscv64 (Orange Pi RV2) — native self-host, since 6.8.1; the whole corpus since 6.8.2; since 6.8.4
+#                                                it installs the release archive and works with it (GitHub has no such machine)
 #   cass         Windows x86_64 (PE32+)        — self-host via cmd.exe (the default ssh
 #                                                shell is PowerShell, which lacks `<`)
 #   ecb-install  macOS arm64 packaging gate    — real install.sh -> cyrius build -> exit 42
@@ -1302,6 +1303,41 @@ case "$HOST" in
       || { echo "SELFHOST_FAIL: rv — coverage --exec (X1: rc 0 and 5/7 executed; X2: rc 1, bad_test's exit 1 and asm_test's missing record named; the temp dir left empty) FAILED (~/$RD/_cov1.*, _cov2.*). NOT SELFHOST_OK."; exit 1; }
     _co_js rv cyrius_native r1 \
       || { echo "JS_FAIL: rv — cyrius build --target=js with no selector did not emit (J1), or --aarch64 --target=js was not refused by D20's line (J2) (~/$RD/_js*.out). NOT SELFHOST_OK."; exit 1; }
+    # 6.8.4 — the release archive, installed here as a user installs it. GitHub has no riscv64 machine, so this leg is where a
+    # broken package stops a tag. The archive comes from the release job's own builder. install.sh runs with a HOME of its own,
+    # and the archive's .sha256 must be there: without one it installs a local archive unchecked. Then what a user does next,
+    # each step named when it fails. The signature is made here, by this tree's cyrsign with a key of this run. CHANGELOG [6.8.4]
+    V=$(tr -d '[:space:]' < VERSION); TB="cyrius-$V-riscv64-linux.tar.gz"; _id="$CO_TMP/_co_dist"
+    sh scripts/build-linux-riscv64-tarball.sh "$_id" > "$CO_TMP"/_co_dist.out 2>&1 \
+      || { tail -3 "$CO_TMP"/_co_dist.out; echo "INSTALL_FAIL: rv — scripts/build-linux-riscv64-tarball.sh failed. NOT SELFHOST_OK."; exit 1; }
+    cat programs/cyrsign.cyr | "$CO_TMP"/_co_l > "$CO_TMP"/_co_sign 2> /dev/null && chmod +x "$CO_TMP"/_co_sign \
+      && "$CO_TMP"/_co_sign keygen > "$_id/key" && sed -n 's/^pub *//p' "$_id/key" > "$_id/t.pub" \
+      && CYRIUS_RELEASE_SK=$(sed -n 's/^seed *//p' "$_id/key") "$CO_TMP"/_co_sign sign "$_id/$TB.sha256" > /dev/null \
+      || { echo "INSTALL_FAIL: rv — the archive's .sha256 could not be signed here. NOT SELFHOST_OK."; exit 1; }
+    cat > "$_id/_co_inst.sh" <<'INST'
+# sh _co_inst.sh <version> <archive>, in the directory that holds the archive
+V=$1; TB=$2; D=$(pwd)
+no() { echo "  install on rv: $1$([ -z "${2:-}" ] || echo ": $(grep . "$D/$2" | tail -1 | cut -c1-200)") ($D)"; exit 1; }
+export HOME="$D/h" CYRIUS_HOME="$D/ih" PATH="$D/ih/bin:$PATH"
+mkdir "$HOME" || no "its HOME could not be made"
+[ -f "$TB.sha256" ] || no "the archive came without its .sha256"
+CYRIUS_VERSION=$V CYRIUS_INSTALL_TARBALL="$D/$TB" sh install.sh > inst.out 2>&1 || no "install.sh failed" inst.out
+grep -q "checksum verified" inst.out || no "install.sh did not check the archive against its .sha256" inst.out
+cyrius version > ver.out 2>&1; [ "$(cat ver.out)" = "cyrius $V" ] || no "cyrius version is not cyrius $V" ver.out
+cmp ih/bin/cycc ../_co_r0 > cmp.out 2>&1 || no "bin/cycc is not the compiler that this leg proved" cmp.out
+cyrsign verify "$TB.sha256" "$TB.sha256.sig" t.pub > sig.out 2>&1 || no "cyrsign refuses a signature made on x86_64" sig.out
+if cyrsign verify install.sh "$TB.sha256.sig" t.pub > sig2.out 2>&1; then no "cyrsign takes a signature for another file" sig2.out; fi
+sh funcgate-posix.sh "$D/ih/bin/cyrius" "$D/flow" "$D/ih" > flow.out 2>&1 && grep -q "^FUNCGATE_OK" flow.out || no "the consumer flow (funcgate-posix.sh)" flow.out
+cyrius init small > init.out 2>&1 && cd small || no "cyrius init" init.out
+cyrius test > ../test.out 2>&1 && grep -q "^[1-9][0-9]* passed, 0 failed" ../test.out || no "cyrius test in a new project" test.out
+cyrius build --target=cx src/main.cyr a.cyx > ../cx.out 2>&1 || no "cyrius build --target=cx" cx.out
+cyrius run a.cyx > ../run.out 2>&1 && grep -qx "hello from small" ../run.out || no "cyrius run a.cyx" run.out
+echo "  the release archive on rv: install.sh checks and installs it; bin/cycc is r0; init, deps, build, test, a .cyx and cyrsign work"
+INST
+    ssh $SSHO rv "mkdir ~/$RD/inst"
+    scp -q $SSHO scripts/install.sh scripts/funcgate-posix.sh "$_id/_co_inst.sh" "$_id/t.pub" "$_id/$TB" "$_id/$TB.sha256" "$_id/$TB.sha256.sig" "rv:~/$RD/inst/"
+    ssh $SSHO rv "cd ~/$RD/inst && sh _co_inst.sh $V $TB" \
+      || { echo "INSTALL_FAIL: rv — the release archive did not install on the board, or what it installed does not work (~/$RD/inst). NOT SELFHOST_OK."; exit 1; }
     ;;
   cass)
     # x86 ELF -> PE-emitting cross-compiler (cycc_win) -> native PE cycc.exe.

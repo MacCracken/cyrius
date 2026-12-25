@@ -28,7 +28,7 @@
 #   2. STATIC: every pillar that runs install.sh with `CYRIUS_INSTALL_TARBALL=` first tests
 #      that the sidecar is THERE — in `cbt/**/*.cyr` (same-line, inside the remote command
 #      string), in `.github/workflows/*.yml` (`run: |` blocks, the test a line of its own above
-#      it) and, since 6.8.4, in `scripts/*.sh`. Floor: 5 sites, scan self-tested on 6 shapes.
+#      it) and, since 6.8.4, in `scripts/*.sh`. Floor: 7 sites, scan self-tested on 6 shapes.
 #      And (6.8.4) every pillar gives install.sh a HOME of its own, on the line or in the 10 lines above: the installer
 #      adds a PATH line to the shell profiles it finds in $HOME. The pillars set CYRIUS_HOME alone, and ach, a
 #      Mac with no ~/.cyrius, has that line in its user's profiles.
@@ -89,6 +89,9 @@
 # Real tree -> PASS.
 #
 # mutant: ecb_install_sidecar_unasked scripts/cross-os-selfhost.sh - "[ -f \\$D/cyrius-$V-aarch64-macos.tar.gz.sha256 ] && " => "" -> "axis 2: the install pillar at scripts/cross-os-selfhost.sh"
+# mutant: rv_sidecar_unasked scripts/cross-os-selfhost.sh - "[ -f \"$TB.sha256\" ] || no \"the archive came without its .sha256\"\n" => "" -> "axis 2: the install pillar at scripts/cross-os-selfhost.sh"
+# mutant: rv_installs_nothing scripts/cross-os-selfhost.sh - "CYRIUS_VERSION=$V CYRIUS_INSTALL_TARBALL=\"$D/$TB\" sh install.sh > inst.out 2>&1 || no \"install.sh failed\" inst.out\n" => "" -> "axis 2: found 6 install-pillar line(s)"
+# mutant: ci_rv_sidecar_unasked .github/workflows/ci.yml - "PATH=\"/tmp/rv_uname:$PATH\"\n          test -f \"$TARBALL.sha256\"" => "PATH=\"/tmp/rv_uname:$PATH\"\n          test -f \"$TARBALL\"" -> "axis 2: the install pillar at .github/workflows/ci.yml"
 # mutant: ach_installs_into_the_users_home cbt/commands/audit.cyr - "x86_64-macos.tar.gz.sha256 ] && mkdir $D/h && HOME=$D/h " => "x86_64-macos.tar.gz.sha256 ] && " -> "axis 2: the install pillar at cbt/commands/audit.cyr"
 # mutant: ci_installs_into_the_users_home .github/workflows/ci.yml - "HOME=\"$CYRIUS_HOME.user\" CYRIUS_VERSION=\"$V\" CYRIUS_INSTALL_TARBALL=\"$TARBALL\" sh scripts/install.sh\n          sh scripts/funcgate-posix.sh \"$CYRIUS_HOME/bin/cyrius\" \"$HOME/_cifg_x86\"" => "CYRIUS_VERSION=\"$V\" CYRIUS_INSTALL_TARBALL=\"$TARBALL\" sh scripts/install.sh\n          sh scripts/funcgate-posix.sh \"$CYRIUS_HOME/bin/cyrius\" \"$HOME/_cifg_x86\"" -> "axis 2: the install pillar at .github/workflows/ci.yml"
 #
@@ -161,7 +164,7 @@ _pillar_scan() {   # <file> -> "<file>:<line>:<0|1 guarded>:<0|1 a HOME of its o
             g = ($0 ~ /\.tar\.gz\.sha256[ \t]*\]/) ? 1 : 0     # same-line test (the cbt shape)
             h = ($0 ~ /(^|[^A-Za-z0-9_])HOME=/) ? 1 : 0
             for (i = (NR > 10) ? NR - 10 : 1; i < NR; i++) {   # …or in the 10 lines above (the YAML shape)
-                if (prev[i] ~ /\.sha256/ && prev[i] ~ /(test -[fs]|\[ -[fs])/) g = 1
+                if (prev[i] ~ /(test|\[) -[fs] "?[^ "]*\.sha256"?([ \t]|$)/) g = 1
                 if (prev[i] ~ /(^|[^A-Za-z0-9_])HOME=/) h = 1
             }
             printf "%s:%d:%d:%d\n", F, NR, g, h
@@ -170,6 +173,7 @@ _pillar_scan() {   # <file> -> "<file>:<line>:<0|1 guarded>:<0|1 a HOME of its o
         # TEST beside the name. The first cut matched any .sha256 in the preceding lines, so
         # deleting the test -f from a pillar left the explanatory COMMENT above it standing
         # and the gate still read green (measured; that is ledger row h).
+        # And the file tested must be the .sha256 itself: a test of the archive, whose message names the sidecar, is none (6.8.4).
         { c = $0; sub(/^[ \t]*/, "", c); prev[NR] = (substr(c, 1, 1) == "#") ? "" : $0 }
     ' "$1"
 }
@@ -193,7 +197,7 @@ printf 'export HOME=$PWD/h CYRIUS_HOME=$PWD/ih\n[ -f "$T.sha256" ] || exit 1\nCY
 printf 'CYRIUS_HOME=$PWD/ih CYRIUS_INSTALL_TARBALL=$T sh install.sh\n' > "$D/fx/p_cyhome.yml"
 [ "$(_pillar_scan "$D/fx/p_cyhome.yml")" = "$D/fx/p_cyhome.yml:1:0:0" ] || { fail "axis 2 self-test: CYRIUS_HOME was taken for HOME: '$(_pillar_scan "$D/fx/p_cyhome.yml")'"; a2=1; }
 ninst=$(grep -c . "$D/pillars"); ninst=${ninst:-0}
-[ "$ninst" -ge 5 ] || { fail "axis 2: found $ninst install-pillar line(s) (floor 5 — ecb + ach in cbt/, the hosted macOS arm64 runner + ach in ci.yml, ecb-install in scripts/cross-os-selfhost.sh) — the scan read nothing, or a pillar was deleted"; a2=1; }
+[ "$ninst" -ge 7 ] || { fail "axis 2: found $ninst install-pillar line(s) (floor 7 — ecb + ach in cbt/, the hosted macOS arm64 runner, ach and riscv64 under qemu in ci.yml, ecb-install and rv in scripts/cross-os-selfhost.sh) — the scan read nothing, or a pillar was deleted"; a2=1; }
 nguard=0
 while IFS=: read -r f ln g h; do
     [ -n "$f" ] || continue
