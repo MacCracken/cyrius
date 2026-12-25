@@ -1501,7 +1501,7 @@ var _cc_stderr_to = 0;
 # 6.6.11 — the distlib sidecar verify compiles ONE unit for every target, so it needs to pick
 # the compiler and the target per compile. When `_cc_override` is non-zero compile() runs that
 # binary instead of current_cc(); when `_cc_target_env` is non-zero the child's environment is
-# ours MINUS every target selector (CYRIUS_TARGET_WIN/EFI/AGNOS, CYRIUS_MACHO, CYRIUS_MACHO_ARM),
+# ours MINUS every target selector (CYRIUS_TARGET_WIN/EFI/AGNOS, CYRIUS_MACHO, CYRIUS_MACHO_ARM, CYRIUS_KERNEL_FLAT),
 # with `_cc_target_env` itself FIRST unless it is "" (`_cc_child_envp`; 6.6.20 — it was appended,
 # so past 8 KiB of environment every target verified as Linux). Stripping is the point: B09 made every child
 # inherit the whole environment, so a CYRIUS_TARGET_WIN=1 left in a shell would otherwise turn
@@ -1524,6 +1524,7 @@ fn _cc_env_is_target(e): i64 {
     if (_cc_pfx(e, "CYRIUS_TARGET_AGNOS=") == 1) { return 1; }
     if (_cc_pfx(e, "CYRIUS_MACHO=") == 1) { return 1; }
     if (_cc_pfx(e, "CYRIUS_MACHO_ARM=") == 1) { return 1; }
+    if (_cc_pfx(e, "CYRIUS_KERNEL_FLAT=") == 1) { return 1; }     # `-elf` is an ELF, whatever the shell has
     return 0;
 }
 
@@ -1535,7 +1536,7 @@ fn _cc_env_is_target(e): i64 {
 #   --agnos       CYRIUS_TARGET_AGNOS=1 (v6.0.49);  --win  CYRIUS_TARGET_WIN=1, a PE32+ (v6.0.52).
 #                 Distinct emit targets — the CLI refuses two at once (_cli_targets_exclusive, 6.7.12).
 #   bare metal    CYRIUS_KERNEL=1 + CYRIUS_ELF64_KERNEL=1, and CYRIUS_KERNEL_BASE from
-#                 `[sections] base` (v6.3.3 #5).
+#                 `[sections] base` (v6.3.3 #5); CYRIUS_KERNEL_FLAT=1 for `riscv64-bare-metal-bin` (6.8.4).
 fn _cc_child_inject(inj): i64 {
     var tgt = 0;
     _cc_flag_inject(inj);
@@ -1544,6 +1545,7 @@ fn _cc_child_inject(inj): i64 {
     if (_baremetal_target == 1) {
         vec_push(inj, "CYRIUS_KERNEL=1");
         vec_push(inj, "CYRIUS_ELF64_KERNEL=1");
+        if (_baremetal_flat == 1) { vec_push(inj, "CYRIUS_KERNEL_FLAT=1"); }
         if (_section_base_env_ptr != 0) { vec_push(inj, _section_base_env_ptr); }
         tgt = 1;
     }

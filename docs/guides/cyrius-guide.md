@@ -6663,7 +6663,7 @@ many modules you declare.
 ### Kernel-mode module restriction — `#host_only` (v6.5.24)
 
 A stdlib module that depends on a host OS marks itself with `#host_only` in column 0. A
-bare-metal build — `--target=<arch>-bare-metal-elf` (which sets `CYRIUS_KERNEL=1`) or a
+bare-metal build — a bare-metal `--target` (which sets `CYRIUS_KERNEL=1`) or a
 source `kernel;` declaration — that **includes** such a module now fails with a message
 naming it, instead of compiling silently and faulting at runtime inside the kernel:
 
@@ -9076,17 +9076,36 @@ error:lib/dd.cyr:1:1: `shared;` must sit in the build's entry file - it switches
     ^
 ```
 
+A bare-metal `--target` makes a kernel image of any source, with a `kernel;` line or without one:
+`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's two below. `[sections] base` in
+cyrius.cyml is where the image is loaded. The build says where it is entered, as the file it wrote says it:
+
+```text
+compile src/kernel.cyr -> build/kernel [x86_64] OK (664 bytes)
+  kernel: entry 0x1000a8, load base 0x100000 (x86_64 ELF64 multiboot2)
+```
+
+Through 6.8.3 that line was worked out from cyrius.cyml alone, so it was wrong when the base came from the shell's
+`CYRIUS_KERNEL_BASE`, when the compiler did not take the base (`"0X200000"`), and with `--pie`.
+
 ### A riscv64 kernel image (6.8.4)
 
-`cycc_riscv64` writes a kernel image for a `kernel;` source, and for any source under `CYRIUS_KERNEL=1`. It runs in
-supervisor mode on a machine whose firmware is under it (OpenSBI, on QEMU's `virt` machine and on the boards).
+```sh
+cyrius build --target=riscv64-bare-metal-elf src/kernel.cyr build/kernel.elf    # for a loader that reads an ELF
+cyrius build --target=riscv64-bare-metal-bin src/kernel.cyr build/kernel.bin    # the image alone: U-Boot's `booti`
+qemu-system-riscv64 -M virt -nographic -kernel build/kernel.elf                 # QEMU takes either one
+```
+
+`cycc_riscv64` writes a kernel image for a `kernel;` source, and for any source under `CYRIUS_KERNEL=1`, which both targets
+set. It runs in supervisor mode on a machine whose firmware is under it (OpenSBI, on QEMU's `virt` machine and on the
+boards).
 
 **What starts it.** The image begins with the 64-byte boot header that U-Boot's `booti` and Linux's own images have, and
-the header's first word jumps over the rest. The ELF has that image as its one segment; `CYRIUS_KERNEL_FLAT=1` writes the
-image alone, for a loader that reads no ELF. No address in the code is absolute, so the flat image runs wherever it is
-loaded, and `--pie` changes nothing. The load base (`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF
-tells its loader. It is `0x80200000` when nothing sets it: there QEMU's firmware starts a program. A base that is no
-multiple of 4096 above 0 is refused:
+the header's first word jumps over the rest. The ELF has that image as its one segment; `riscv64-bare-metal-bin`
+(`CYRIUS_KERNEL_FLAT=1` for the compiler itself) writes the image alone, for a loader that reads no ELF. No address in
+the code is absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base
+(`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF tells its loader. It is `0x80200000` when nothing sets
+it: there QEMU's firmware starts a program. A base that is no multiple of 4096 above 0 is refused:
 
 ```text
 error: CYRIUS_KERNEL_BASE=0x80200100 (`[sections] base`) is no load address for a riscv64 kernel image: write a multiple of 4096 above 0, as 0x80200000
@@ -12249,8 +12268,9 @@ userspace target), `--aarch64` (ARM64 cross-compile), `--riscv64` (riscv64 Linux
 triple) each select a different emit target, and since 6.7.12 two of them are refused by name
 before anything resolves or compiles — `error: --win and --aarch64 select two emit targets; pass
 one`, rc 1, no output — on every verb that takes the target block (`build`, `run`, `test`, …). The
-one consistent pair, `--aarch64 --target=aarch64-bare-metal-elf`, is accepted and builds exactly
-what the `--target` alone does (decision D20). Through 6.7.11 a combination silently kept one:
+consistent pairs are accepted and build exactly what the `--target` alone does:
+`--aarch64 --target=aarch64-bare-metal-elf` (decision D20), and `--riscv64` with either riscv64
+bare-metal target (6.8.4). Through 6.7.11 a combination silently kept one:
 `--win --aarch64` built the aarch64 ELF, `--win --agnos` a PE matching neither, and
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
@@ -12287,7 +12307,7 @@ meant (`--target=aarch64`, `--target=win`, `--target=CX`, `--cx`):
 ```text
 error: cyrius build: unknown --target 'aarch64'
   for that target pass --aarch64
-  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf and --target=aarch64-bare-metal-elf
+  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf, --target=aarch64-bare-metal-elf, --target=riscv64-bare-metal-elf and --target=riscv64-bare-metal-bin
 ```
 
 The compiler takes ONE output format from its own environment by the same rule. `CYRIUS_TARGET_WIN=1`
@@ -13350,11 +13370,11 @@ cyrius build --agnos src/main.cyr build/myapp
 CYRIUS_TARGET_AGNOS=1 cycc < ...
 ```
 
-The Windows and macOS CLIs **refuse** `--agnos` and both bare-metal targets
-(`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`) by name, rc 1, before
-anything compiles: their compilers emit PE or Mach-O only. The aarch64 Linux CLI refuses
-`--agnos` and `--target=x86_64-bare-metal-elf` the same way (6.7.12): its compiler emits aarch64
-only (since 6.7.21's a43 it refuses `CYRIUS_TARGET_AGNOS=1` itself: *Cross-Building for Windows*)
+The Windows and macOS CLIs **refuse** `--agnos` and every bare-metal target
+(`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's `-elf` and
+`-bin`) by name, rc 1, before anything compiles: their compilers emit PE or Mach-O only. The
+aarch64 Linux CLI refuses `--agnos`, `--target=x86_64-bare-metal-elf` (6.7.12) and the two
+riscv64 ones (6.8.4) the same way: its compiler emits aarch64 only (since 6.7.21's a43 it refuses `CYRIUS_TARGET_AGNOS=1` itself: *Cross-Building for Windows*)
 — through 6.7.11 it wrote a plain aarch64 binary (or an aarch64 image under an x86_64 kernel line)
 at rc 0 — while `--target=aarch64-bare-metal-elf` stays allowed
 there. Build agnos and x86_64 kernel images on an x86_64 Linux host. On the aarch64 Linux CLI
@@ -13363,14 +13383,16 @@ honours `CYRIUS_KERNEL` (6.7.13): `--aarch64` is a no-op there, and the bare-met
 aarch64 kernel image. Through 6.7.12 both looked for `cycc_aarch64` — the x86_64-hosted cross
 compiler, which no aarch64 host can run — and failed with `compiler not found`.
 
-The riscv64 Linux CLI refuses `--agnos`, `--win`, `--aarch64` and both bare-metal targets the same way (6.8.2):
-its compiler emits riscv64 only, and `--riscv64` is a no-op there. `--riscv64` runs `cycc_riscv64`, a program for
-x86_64 Linux, so the Windows, macOS and aarch64 Linux CLIs refuse it.
+The riscv64 Linux CLI refuses `--agnos`, `--win`, `--aarch64` and the x86_64 and aarch64 bare-metal targets the same
+way (6.8.2): its compiler emits riscv64 only, and `--riscv64` is a no-op there. It builds both riscv64 kernel images
+(6.8.4). `--riscv64` runs `cycc_riscv64`, a program for x86_64 Linux, so the Windows, macOS and aarch64 Linux CLIs
+refuse it, and those two images with it.
 
 ```
 error: --agnos is not available from the Windows CLI: cycc.exe emits PE only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the macOS CLI: cycc emits Mach-O only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build agnos / x86_64 bare-metal images on x86_64 Linux)
+error: --target=riscv64-bare-metal-elf is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 bare-metal images on x86_64 or riscv64 Linux)
 error: --aarch64 is not available from the riscv64 Linux CLI: its cycc emits riscv64 only (build aarch64 programs on x86_64 or aarch64 Linux)
 error: --riscv64 is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 programs on x86_64 Linux)
 ```
@@ -13990,7 +14012,7 @@ cat cbt/cyrius.cyr | build/cycc_riscv64 > cyrius && chmod +x cyrius             
 ```
 
 With the last two in one directory on the machine, `cyrius build` there makes riscv64 programs with no option. It refuses
-`--aarch64`, `--win`, `--agnos` and the bare-metal targets by name.
+`--aarch64`, `--win`, `--agnos` and the x86_64 and aarch64 bare-metal targets by name; riscv64's own two build there.
 
 In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
 or a `dyn`. Through 6.8.3 it refused `kernel;` too.

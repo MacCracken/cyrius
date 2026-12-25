@@ -56,6 +56,11 @@ fn _pb_is_cc(output): i64 {
 # Linux hosts only: the Windows and macOS CLIs refuse every bare-metal target (`_cli_foreign_target`).
 # CHANGELOG [6.8.4]
 fn _kernel_line(output): i64 {
+    if (_baremetal_flat == 1) {
+        _ow("  kernel: a flat riscv64 image with the 64-byte boot header, entered at its first byte, ");
+        _ow("wherever it is loaded\n");
+        return 1;
+    }
     var h = alloc(120);     # the ELF64 header, 64 bytes, and the first program header behind it
     if (file_read_all(output, h, 120) != 120) { return 0; }
     if (load32(h) != 0x464C457F || load8(h + 4) != 2 || load64(h + 32) != 64) { return 0; }

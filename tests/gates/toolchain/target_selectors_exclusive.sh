@@ -37,6 +37,7 @@
 #   K (6.8.4)  the kernel line of a bare-metal build says what the file's own header says: K1 the manifest's base, K2 a base
 #           the compiler does not take, K3 a base from the shell, K4 --pie, K5 aarch64's; K6 an `object;` and a `shared;`
 #           source, which write no kernel, have no line. Through 6.8.3 the CLI worked the line out itself: K2 - K6 were wrong.
+#           K7 riscv64's, entered at its first byte (--riscv64 and its two --targets are cli_riscv64_target.sh's K rows).
 # mutant: line_of_the_manifest cbt/commands/build_run.cyr _kernel_line "    var entry = load64(h + 24);\n" => "    var entry = 0x1000A8;\n" -> "K1"
 # mutant: base_is_the_entry cbt/commands/build_run.cyr _kernel_line "load64(h + 88)" => "load64(h + 24)" -> "K1"
 # mutant: any_file_is_a_kernel cbt/commands/build_run.cyr _kernel_line "    if (entry == 0) { return 0; }\n" => "" -> "K6"
@@ -49,7 +50,7 @@
 #       kernel line — the line now follows the compiler that ran)
 #   M2  M1 plus `_js_cc_is_host` always 1 (the 6.7.11 js arm)           RED P1-P10, J (t.js an
 #       aarch64 ELF, rc 0), V
-#   M3  the consistent pair refused too (no `a64_named` exception)      RED C
+#   M3  the consistent pair refused too (no `same` exception)            RED C
 set -u
 G=target_selectors_exclusive
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -162,12 +163,14 @@ kline K3 x86_64 0x3000a8 0x300000 - CYRIUS_KERNEL_BASE=0x300000
 kline K4 x86_64 0xa8 0x0 - --pie
 kline K5 aarch64 0x200078 0x200000 0x200000
 kline K5 aarch64 0x300078 0x300000 - CYRIUS_KERNEL_BASE=0x300000
+kline K7 riscv64 0x80200000 0x80200000 -
+kline K7 riscv64 0x200000 0x200000 0x200000
 for m in object shared; do
     printf '%s;\nfn f(): i64 { return 1; }\n' "$m" > "$W/p/$m.cyr"
     cy build --target=x86_64-bare-metal-elf $m.cyr k
     if [ "$RC" = 0 ] && ! grep -q 'kernel:' "$W/out"; then nk=$((nk + 1)); else fail "K6: a '$m;' source: rc $RC, or a kernel line for a file that is no kernel"; show; fi
 done
-[ "$nk" = 9 ] && echo "  ok K1-K6: the kernel line has the entry and the load base of the file, whatever set them; an object; or shared; source has none"
+[ "$nk" = 11 ] && echo "  ok K1-K7: the kernel line has the entry and the load base of the file, whatever set them; an object; or shared; source has none"
 
 # ── C: the consistent pair (D20) ──
 rm -f "$W/p/s_kc"

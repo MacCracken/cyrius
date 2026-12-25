@@ -2,6 +2,8 @@
 # (cbt/cli_args.cyr `_cli_host_refuses_riscv64` / `_cli_host_refuses_aarch64`), answered by each host's own compiler.
 # cycc_riscv64 is an x86_64 Linux program, so only that release has it: the Windows (cass), macOS (ecb, ach) and aarch64
 # Linux (pi) CLIs refuse `--riscv64` by name; x86_64 Linux builds it and on riscv64 Linux (rv) it is the host's own.
+# `--target=riscv64-bare-metal-elf` and `-bin` are that compiler's kernel images: the same CLIs refuse them, asked here
+# through the block every verb asks first (`_cli_foreign_target`). CHANGELOG [6.8.4]
 # The riscv64 host's cycc emits riscv64 only, so `--aarch64` is refused there and nowhere else. The refusal lines the
 # answers print on stderr are expected. CHANGELOG [6.8.2]
 include "lib/assert.cyr"
@@ -35,6 +37,20 @@ no_a64 = 1;
 #endif
 assert_eq(_cli_host_refuses_riscv64(), no_rv,
     "--riscv64 refused on the Windows, macOS and aarch64 Linux CLIs, accepted elsewhere");
+# 1 when this CLI refuses `--target=<tgt>` before anything compiles
+fn _chr_target(tgt): i64 {
+    _cli_names = vec_new();
+    _cli_vals = vec_new();
+    vec_push(_cli_names, "--target");
+    vec_push(_cli_vals, tgt);
+    var r = _cli_foreign_target();
+    _cli_names = vec_new();
+    _cli_vals = vec_new();
+    return r;
+}
+assert_eq(_chr_target("riscv64-bare-metal-elf"), no_rv, "--target=riscv64-bare-metal-elf: refused where --riscv64 is");
+assert_eq(_chr_target("riscv64-bare-metal-bin"), no_rv, "--target=riscv64-bare-metal-bin: the same");
+assert_eq(_chr_target("cx"), 0, "--target=cx: refused by none of them");
 assert_eq(_cli_host_refuses_aarch64(), 0, "no --aarch64 given: nothing is refused");
 vec_push(_cli_names, "--aarch64");
 assert_eq(_cli_host_refuses_aarch64(), no_a64, "--aarch64 refused on the riscv64 Linux CLI only");
