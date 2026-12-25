@@ -529,6 +529,17 @@ fn _fr_accept_no_look(): i64 {
     return task_join(rt, h) >= 0;
 }
 
+# The same sandbox, and async_timeout: 7 for a body that ends in time, and 1, timed out, for one that does not.
+fn _fr_sleeps_on_a_timer(ms): i64 { async_sleep_ms(ms); return 77; }    # sleep_ms is poll(2)
+fn _fr_tm_no_poll(): i64 {
+    if (_fr_fails(_FR_NR_POLL, 0 - 1, 1) != 0) { return 9; }
+    return _fr_limit(&_fr_seven, 0, 60000);
+}
+fn _fr_tm_no_poll_late(): i64 {
+    if (_fr_fails(_FR_NR_POLL, 0 - 1, 1) != 0) { return 9; }
+    return _fr_limit(&_fr_sleeps_on_a_timer, 3000, 200);
+}
+
 # No fd may be looked at: poll(2) is -EINVAL under a limit of 0. What async_recv answers for the 5 bytes async_send sent
 # it. 2: the send's answer was another. 8: poll works all the same.
 fn _fr_no_look(): i64 {
@@ -579,6 +590,8 @@ fn test_calls_that_fail(): i64 {
     assert_eq(_fr_child(&_fr_recv_eagain), 1, "a read that is -EAGAIN after all: the task waits on");
     assert_eq(_fr_child(&_fr_accept_no_look), 1, "poll(2) refused: the accept is made (-1: it waits for ever)");
     assert_eq(_fr_child(&_fr_look_eintr), 1, "a look that a signal cut short: the task looks again (2: it read)");
+    assert_eq(_fr_child(&_fr_tm_no_poll), 7, "poll(2) refused: async_timeout gives its body's 7 (1: it was timed out)");
+    assert_eq(_fr_child(&_fr_tm_no_poll_late), 1, "... and ends a body of 3 s at its limit of 200 ms (77: it did not)");
     assert_eq(_fr_child(&_fr_late_unwatched), 1,
       "a pidfd the reactor refuses, a program that outlasts its limit: -2, and it is ended (2: the wait ran past it)");
     return 0;

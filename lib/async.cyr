@@ -1602,18 +1602,25 @@ fn async_await_readable(fd): i64 {
 }
 
 # Wait until async_timeout's child has written its result down the pipe `rfd`, or has ended without one,
-# for at most `ms` milliseconds (< 0: no limit; 0: one look). 1: read it; 0: the time is over; else
-# poll's error.
+# for at most `ms` milliseconds (< 0: no limit; 0: one look), and read it into `buf`: the read's answer, 8
+# for a whole result, or -EAGAIN when the time is over.
 # ⛔ A signal, or a stop and continue of the process, interrupts the wait and does not end it: the wait goes on
 # for what is left on the monotonic clock. One epoll_wait's -EINTR read as "timed out", and the body was
 # killed; and it took `ms` as an int, so 2^32 + 5 was 5 ms. CHANGELOG [6.8.3]
-fn _async_timeout_wait(rfd, ms): i64 {
+# So a wait that fails says nothing: the read itself is tried, on a pipe that does not block, and tried again after
+# 10 ms. In a sandbox without poll(2) that is the whole wait. The naps are a timerfd's, for sleep_ms is poll(2) too.
+fn _async_timeout_wait(rfd, buf, ms): i64 {
     var until = _async_deadline_ns(ms);
     loop {
         var left = _async_ms_left(until);
         var r = fd_wait_ready(rfd, 0, left);
-        if (r != 0 && r != 0 - 4) { return r; }
-        if (left == 0) { return 0; }
+        if (r != 0) {
+            if (r < 0) { if (fd_set_nonblocking(rfd) < 0) { return r; } }
+            var n = syscall(SYS_READ, rfd, buf, 8);
+            if (n != 0 - 11) { return n; }                  # EAGAIN: no result yet
+            async_sleep_ms(10);
+        }
+        if (left == 0) { return 0 - 11; }
     }
 }
 
@@ -1650,10 +1657,9 @@ fn async_timeout(fp, arg, ms): i64 {
         syscall(SYS_EXIT, 0);
     }
     syscall(SYS_CLOSE, wfd);
-    var got = 0 - 1;
     var rbuf[8];
     # Child finished in time — or died: only a whole 8-byte result counts.
-    if (_async_timeout_wait(rfd, ms) == 1) { got = syscall(SYS_READ, rfd, &rbuf, 8); }
+    var got = _async_timeout_wait(rfd, &rbuf, ms);
     # Timed out, or no result: end the body AND whatever it started. 6.6.11 — this SIGKILLed the
     # body's pid alone, so a child the body had forked (measured: `/bin/sleep 8`) kept running
     # at PPID 1 past the deadline. proc_kill_tree (TERM the tree, grace, KILL) reaps `pid` itself.
