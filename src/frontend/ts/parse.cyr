@@ -2045,10 +2045,6 @@ fn TS_PARSE_TYPE_ANNOT(ts_base): i64 {
     return t;
 }
 
-# Parse arrow params: `(x, y: T, z = init, ...rest)`. Caller has
-# already consumed the LPAREN. Type annotations and defaults are
-# parsed loosely — captured in the param node's payloads but not
-# semantically validated. Returns children-array offset, or -1.
 # v5.7.26: TS 5.0 stage-3 decorators. Parse-acceptance only —
 # consumes `@<member-call-chain>` repeatedly, discards the
 # parsed expression(s). AST attachment is a future polish slot
@@ -2104,6 +2100,12 @@ fn TS_HAS_PARAM_PROP(ts_base, off): i64 {
     return r;
 }
 
+# Parse arrow params: `(x, y: T, z = init, ...rest)`. Caller has
+# already consumed the LPAREN. Type annotations and defaults are
+# parsed loosely — captured in the param node's payloads but not
+# semantically validated. Returns children-array offset, or -1.
+# Every function's list is read here. A constructor's may hold parameter
+# properties: its caller sets _ts_ctor_params.
 fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
     var base = TS_CST_TOP();
     var ctor = _ts_ctor_params;
@@ -4312,7 +4314,7 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
                 si = si + 1;
                 have_specs = 1;
                 if (TS_PARSE_SPEC_END(ts_base) < 0) { return 0 - 1; }
-                # The JavaScript imports no type, and exports none this file imports (_type_name_of).
+                # The JavaScript imports no type, and exports none this file imports (_type_names_of).
                 if (sp_type == 1) { TS_AST_SET_FLAG(ts_base, spec, TS_ASTF_ERASED); TS_PARSE_ERASE(ts_base, sp_from); }
             }
             if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
