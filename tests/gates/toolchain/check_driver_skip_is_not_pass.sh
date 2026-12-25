@@ -69,7 +69,8 @@
 #      sweep): sign-efi-gate with no openssl exits 77; none prints SKIP then exits 0. 6.8.4: qemu-boot-gate runs here
 #      too, on a PATH with no emulator: 77 with each emulator named, a FAIL under CYRIUS_REQUIRE_BOOT=1; an emulator
 #      without its firmware, no cross compiler: 77 with its name; and a cross compiler that is there and fails is a FAIL. That one was a SKIP,
-#      "cycc_aarch64 not built", so a broken aarch64 kernel build was one more tool to install
+#      "cycc_aarch64 not built", so a broken aarch64 kernel build was one more tool to install. And its verdict is about
+#      the tree, not about the shell: with every compile mode and target selector set there it says the same, line for line
 # MUTATIONS (6.6.11, each RED; measured):
 #   M6 `_gate_score` drops its 77 branch (77 -> `_check` -> FAIL)          -> axis 6 RED
 #   M7 `_gate` calls `_check` directly again (bypasses `_gate_score`)      -> axis 6 RED
@@ -84,6 +85,8 @@
 # mutant: boot_skip_is_0 scripts/qemu-boot-gate.sh - "    exit 77\nfi\necho \"PASS: qemu boot gate\"" => "    exit 0\nfi\necho \"PASS: qemu boot gate\"" -> "axis 10: qemu-boot-gate.sh with no emulator"
 # mutant: boot_not_required scripts/qemu-boot-gate.sh no_boot "= \"1\" ]; then" => "= \"2\" ]; then" -> "axis 10: qemu-boot-gate.sh with no emulator under CYRIUS_REQUIRE_BOOT=1"
 # mutant: boot_no_firmware_is_red scripts/qemu-boot-gate.sh rv_boot "    if grep 'Unable to find the RISC-V BIOS' \"$T/rv.qemu\" > /dev/null; then return 1; fi\n" => "" -> "axis 10: qemu-boot-gate.sh with a qemu-system-riscv64 that has no firmware"
+# mutant: boot_takes_the_shells_target scripts/qemu-boot-gate.sh - "unset CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI" => "unset CYRIUS_TARGET_EFI" -> "axis 10: qemu-boot-gate.sh with a mode and a target in the shell"
+# mutant: boot_takes_the_shells_mode scripts/qemu-boot-gate.sh - "unset CYRIUS_BOUNDS CYRIUS_POISON" => "unset CYRIUS_POISON" -> "axis 10: qemu-boot-gate.sh with a mode and a target in the shell"
 # mutant: boot_broken_compiler_skips scripts/qemu-boot-gate.sh cross "    if grep -E \"not found.*$4\\$\" \"$T/build.out\" > /dev/null; then return 1; fi\n" => "    return 1\n" -> "axis 10: qemu-boot-gate.sh with a cycc_aarch64 that fails"
 #
 #  12  (6.8.2) no tests/gates script says PASS over a leg that did not run. 97 did, exit 0, on a box without an emulator, a
@@ -391,13 +394,13 @@ for _a in aarch64 riscv64; do
     ( cd "$ROOT" && "$CC" < "src/main_$_a.cyr" > "$B/build/cycc_$_a" 2> "$D/b10.err" ) || _fail "axis 10: src/main_$_a.cyr does not build: $(grep -m1 '^error' "$D/b10.err")"
 done
 chmod +x "$B"/build/*
-# boot10 <row> <exit code> <text of the output> [<variable>=<value>]
+# boot10 <row> <exit code> <text of the output> [<variable>=<value>]..
 boot10() {
-    _rc=0
-    env -u CYRIUS_REQUIRE_BOOT PATH="$D/pq" HOME="$D/home10" CYRIUS_HOME="$D/home10" CYRIUS_RESOLVED=1 ${4:+"$4"} \
+    _rc=0; _row=$1; _want=$2; _text=$3; shift 3
+    env -u CYRIUS_REQUIRE_BOOT PATH="$D/pq" HOME="$D/home10" CYRIUS_HOME="$D/home10" CYRIUS_RESOLVED=1 "$@" \
         /bin/sh "$B/scripts/qemu-boot-gate.sh" > "$D/a10b" 2>&1 || _rc=$?
-    [ "$_rc" = "$2" ] && grep -qF -- "$3" "$D/a10b" \
-        || { _fail "axis 10: qemu-boot-gate.sh $1 exited $_rc, expected $2 and '$3':"; sed 's/^/      /' "$D/a10b" | tail -4; }
+    [ "$_rc" = "$_want" ] && grep -qF -- "$_text" "$D/a10b" \
+        || { _fail "axis 10: qemu-boot-gate.sh $_row exited $_rc, expected $_want and '$_text':"; sed 's/^/      /' "$D/a10b" | tail -4; }
 }
 boot10 "with no emulator" 77 "x86_64's kernel was NOT booted: no qemu-system-x86_64 (package qemu-system-x86)"
 grep -qF "riscv64's kernel was NOT booted: no qemu-system-riscv64 (package qemu-system-riscv)" "$D/a10b" \
@@ -407,6 +410,25 @@ printf '#!/bin/sh\necho "qemu-system-riscv64: Unable to find the RISC-V BIOS \\"
 chmod +x "$D/pq/qemu-system-riscv64"
 boot10 "with a qemu-system-riscv64 that has no firmware" 77 "riscv64's kernel was NOT booted: no firmware for qemu-system-riscv64"
 rm "$D/pq/qemu-system-riscv64"
+# A machine that says the kernel's word for what QEMU's own loader takes, an ELF32. Each of CYRIUS_KERNEL_BASE, _ELF64_KERNEL,
+# _BOUNDS, _COVERAGE, _PIE and of the targets but agnos's, left in the environment alone, turned the script red.
+cat > "$D/pq/qemu-system-x86_64" <<'EOQ'
+#!/bin/sh
+while [ $# -gt 1 ]; do
+    case $1 in -kernel) k=$2 ;; -serial) s=${2#file:} ;; esac
+    shift
+done
+[ "$(head -c 5 "$k" | tail -c 4)" = "$(printf 'ELF\001')" ] && echo AGNOS > "$s"
+EOQ
+chmod +x "$D/pq/qemu-system-x86_64"
+boot10 "with an x86_64 emulator alone" 77 "BOOT OK: kernel executed, serial emitted 'AGNOS'"
+cp "$D/a10b" "$D/a10plain"
+boot10 "with a mode and a target in the shell" 77 "BOOT OK: kernel executed, serial emitted 'AGNOS'" \
+    CYRIUS_KERNEL=1 CYRIUS_KERNEL_BASE=0x300000 CYRIUS_KERNEL_FLAT=1 CYRIUS_ELF64_KERNEL=1 \
+    CYRIUS_BOUNDS=1 CYRIUS_POISON=1 CYRIUS_COVERAGE=1 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_WX=0 \
+    CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1 CYRIUS_MACHO_ARM=1
+cmp -s "$D/a10plain" "$D/a10b" || { _fail "axis 10: qemu-boot-gate.sh with a mode and a target in the shell does not say what it says without:"; diff "$D/a10plain" "$D/a10b" | sed 's/^/      /' | head -6; }
+rm "$D/pq/qemu-system-x86_64"
 # driver-names: the two cross compilers whose bare-metal targets the boot gate builds
 for _a in aarch64 riscv64; do
     mv "$B/build/cycc_$_a" "$D/cc10"
