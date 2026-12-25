@@ -27,13 +27,19 @@ shadow_record_not_compared lib/shadow.cyr _shadow_parse_line "if (_io_span_is(f_
 passwd_record_not_compared lib/pwd.cyr _pwd_parse_line "if (fncall4(matcher, f0_s, f0_e - f0_s, uid, ctx) != 1) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R pwd_getpwnam: no such user is 0"
 group_record_not_compared lib/grp.cyr _grp_parse_header "if (fncall4(matcher, f0_s, f0_e - f0_s, gid, ctx) != 1) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R grp_getgrnam: no such group is 0"
 name_end_not_compared lib/io.cyr _io_span_is "if (load8(s + n) != 0) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R nor is a name and a letter"
-# 6.8.3: a number past the range of an id is no id, and one past a day's no day.
-uid_range_not_checked lib/pwd.cyr _pwd_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the user of uid 2^64"
-gid_range_not_checked lib/grp.cyr _grp_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the group of gid 2^64"
-uid_low_end_not_checked lib/pwd.cyr _pwd_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
-gid_low_end_not_checked lib/grp.cyr _grp_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
+# 6.8.3: a number past the range of an id is no id, and one past a day's no day. (Since 6.8.4 lib/pwd.cyr and lib/grp.cyr
+# read an id in one place, lib/io.cyr: the first two are one change, and each asks for its own module's row.)
+uid_range_not_checked lib/io.cyr _io_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the user of uid 2^64"
+gid_range_not_checked lib/io.cyr _io_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the group of gid 2^64"
+id_low_end_not_checked lib/io.cyr _io_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
 day_range_not_checked lib/shadow.cyr _shadow_day_field "if (v > 2147483647) { return 0 - 1; }" => "" -> crossos/identity_files_whole.tcyr "I 2^32 is unset, not day 0"
 # 6.8.3: a compare stops at the first byte that differs (the mutant looks at the byte the field's length away as well).
 member_compare_runs_on lib/io.cyr _io_span_is "if (c == 0 || c != load8(p + i)) { return 0; }" => "if (c != load8(p + i) && load8(s + n) >= 0) { return 0; }" -> crossos/identity_files_whole.tcyr "M four lookups of a name that ends at a closed page read no byte past it"
 # 6.8.3: one thread at a time reads a file into a slot.
 kept_lock_not_taken lib/io.cyr _io_keep_enter "while (atomic_cas(&_io_keep_lock, 0, 1) == 0) { sys_sched_yield(); }" => "" -> crossos/identity_files_whole.tcyr "T four threads make 1,000 first lookups together: each thread finds root each time"
+# 6.8.4: what the readers of the three files do alike is in lib/io.cyr, once.
+id_field_takes_no_digit lib/io.cyr _io_id_field "if (nd == 0) { return 0; }" => "" -> crossos/pwd_grp_negative_id.tcyr "an empty uid (was uid 0)"
+stash_has_no_room_for_the_nul lib/io.cyr _io_stash "if (soff + n + 1 > strbufsz) { return 0 - 1; }" => "if (soff + n > strbufsz) { return 0 - 1; }" -> crossos/identity_files_whole.tcyr "R ...and is -2 in 8"
+stash_offset_not_moved lib/io.cyr _io_stash "store64(soff_ptr, soff + n + 1);" => "store64(soff_ptr, soff);" -> crossos/identity_files_whole.tcyr "R ...its name is whole beside the hash"
+record_id_not_compared lib/io.cyr _io_match_id "if (id == ctx) { return 1; }\n    return 0;" => "return 1;" -> crossos/identity_files_whole.tcyr "R pwd_getpwuid: the same"
+record_name_not_compared lib/io.cyr _io_match_name "return _io_span_is(name, n, ctx);" => "return 1;" -> crossos/identity_files_whole.tcyr "R grp_getgrnam: no such group is 0"

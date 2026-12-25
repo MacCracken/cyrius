@@ -2115,6 +2115,67 @@ fn _io_span_is(p, n, s): i64 {
     return 1;
 }
 
+# What the three readers do alike with a field. Each of lib/pwd.cyr, grp.cyr and shadow.cyr had its own copy until
+# 6.8.4. CHANGELOG [6.8.4]
+
+# Parse a uid or gid field [p, end): one optional '-', then decimal digits that run to `end`.
+# Writes the value to `out` and returns 1; returns 0 — `out` untouched — for a field that is not
+# one number end to end (empty, a lone '-', any other byte), and the caller skips the line.
+# ⛔ 6.7.12 — this read a digit run and stopped at the first non-digit, unchecked, so Darwin's
+# first record `nobody:*:-2:-2:…` parsed as uid 0 gid 0 and answered `pwd_getpwuid(0)` on both
+# Macs, and its group `nobody:*:-2:` answered `grp_getgrgid(0)` ahead of `wheel`; nobody keeps its
+# own -2 now (`id -u nobody` there). The value travels through `out`: the old packed
+# `(v << 32) | span` return could not carry a negative value. CHANGELOG [6.7.12]
+# ⛔ 6.8.3 — a number that is no id is no field either: an id is 0 .. 4294967295, or down to -2147483648 in the signed
+# form. 18446744073709551616 (2^64) wrapped to 0, so the user of such a line was who pwd_getpwuid(0) answered, and
+# 4294967296 is what a 32-bit id of 0 reads as. CHANGELOG [6.8.3]
+fn _io_id_field(p, end, out): i64 {
+    var i = 0;
+    var neg = 0;
+    if (p < end) {
+        if (load8(p) == 45) { neg = 1; i = 1; }     # '-'
+    }
+    var v = 0;
+    var nd = 0;
+    while (p + i < end) {
+        var c = load8(p + i);
+        if (c < 48) { return 0; }                   # '0'
+        if (c > 57) { return 0; }                   # '9'
+        v = v * 10 + (c - 48);
+        if (v > 4294967295) { return 0; }
+        nd = nd + 1;
+        i = i + 1;
+    }
+    if (nd == 0) { return 0; }
+    if (neg == 1) {
+        if (v > 2147483648) { return 0; }
+        v = 0 - v;
+    }
+    store64(out, v);
+    return 1;
+}
+
+# Copy the `n` bytes at `p` into the caller's `strbuf` at the offset in `soff_ptr`, end them with a NUL and move the
+# offset past it. The copy's address, or -1 when it does not fit in `strbufsz` bytes.
+fn _io_stash(p, n, strbuf, soff_ptr, strbufsz): i64 {
+    var soff = load64(soff_ptr);
+    if (soff + n + 1 > strbufsz) { return 0 - 1; }
+    var dst = strbuf + soff;
+    memcpy(dst, p, n);
+    store8(dst + n, 0);
+    store64(soff_ptr, soff + n + 1);
+    return dst;
+}
+
+# A lookup's test of one record, lib/pwd.cyr's and grp.cyr's: 1 when the record's id is `ctx` ...
+fn _io_match_id(name, n, id, ctx): i64 {
+    if (id == ctx) { return 1; }
+    return 0;
+}
+
+# ... and 1 when its name, the `n` bytes at `name`, is the C string `ctx`.
+fn _io_match_name(name, n, id, ctx): i64 { return _io_span_is(name, n, ctx); }
+
 # `n` bytes for the environment block.
 fn _env_map(n): i64 { return _io_keep(n); }
 
