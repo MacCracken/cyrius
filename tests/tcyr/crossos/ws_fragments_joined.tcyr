@@ -1,0 +1,439 @@
+# ws_fragments_joined.tcyr — 6.8.3 (D1, the user's): a WebSocket message sent in several frames comes out of
+# lib/ws.cyr's ws_recv and lib/ws_server.cyr's ws_server_recv once and whole, on every host target.
+#
+# ⛔ WHY. Each frame was returned as if it were a message. For "hel" + "lo" ws_server_recv gave "hel", then
+# "lo"; ws_recv gave "hel", then 0 for the rest, with the connection OPEN. A peer may cut a message where
+# it likes (RFC 6455 §5.4), so a program that worked in every test lost text in the field. Both join the
+# parts now, up to the size limit each side has; a PING between the parts is answered; and a part with no
+# message begun, or a new message inside one, ends the read. CHANGELOG [6.8.3]
+#
+# Every row runs on both sides: the same frames, unmasked to the client, masked to the server. The peer
+# is a loopback socket in this process and its frames are queued before the reader starts. It then ends
+# its stream, so a reader that waits for more than it was sent fails its row at once.
+# The parts are gathered in a lib/freelist.cyr block. The rows run with the freelist's poison mode on: a
+# block that is not given back, on any way out, is counted by fl_live_count.
+#
+# Mutants: tests/data/mutants/ws.txt.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/bayan.cyr"
+include "lib/freelist.cyr"
+include "lib/thread.cyr"
+include "lib/ws_server.cyr"
+include "lib/assert.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+var _fj_lfd = 0;          # the listener every connection is made from
+var _fj_srv = 0;          # the side that reads: 0 the client (ws_recv), 1 the server (ws_server_recv)
+var _fj_ws = 0;           # its handle
+var _fj_fd = 0;           # its socket
+var _fj_peer = 0;         # the peer's socket
+var _fj_buf = 0;          # the peer's frames, not sent yet
+var _fj_n = 0;
+
+# `what` with the side in front: an assertion's label.
+fn _fj_l(what): i64 {
+    var n = strlen(what);
+    var p = alloc(n + 9);
+    memcpy(p, "client: ", 8);
+    if (_fj_srv == 1) { memcpy(p, "server: ", 8); }
+    memcpy(p + 8, what, n + 1);
+    return p;
+}
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _fj_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A fresh connection, its reading side an OPEN handle. 1 on success. Each socket has a 5 s receive
+# timeout: a regression fails a row instead of hanging the suite.
+fn _fj_open(): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _fj_port(_fj_lfd));
+    if (is_err_result(kt) == 1) { return 0; }
+    var at, afd = sock_accept(_fj_lfd);
+    if (is_err_result(at) == 1) { return 0; }
+    _fj_n = 0;
+    if (_fj_srv == 1) {
+        _fj_fd = afd;
+        _fj_peer = cfd;
+        _fj_ws = ws_server_new(afd);
+    } else {
+        _fj_fd = cfd;
+        _fj_peer = afd;
+        _fj_ws = ws_new(cfd);
+        store64(_fj_ws + 8, WS_OPEN);           # skip the handshake: the messages are what is tested
+    }
+    sock_set_recv_timeout(_fj_fd, 5, 0);
+    sock_set_recv_timeout(_fj_peer, 5, 0);
+    return 1;
+}
+
+fn _fj_close(): i64 {
+    sock_close(_fj_peer);
+    sock_close(_fj_fd);
+    return 0;
+}
+
+# The peer's next frame: first byte `b0` (FIN and the opcode), the n < 126 bytes at `p`, masked when
+# `masked` is 1. It is queued: _fj_send sends all that are.
+fn _fj_raw(b0, p, n, masked): i64 {
+    var out = _fj_buf + _fj_n;
+    store8(out, b0);
+    store8(out + 1, n);
+    var h = 2;
+    if (masked == 1) {
+        store8(out + 1, 0x80 | n);
+        store8(out + 2, 0x5A); store8(out + 3, 0xA5); store8(out + 4, 0x3C); store8(out + 5, 0xC3);
+        h = 6;
+    }
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (masked == 1) { c = c ^ load8(out + 2 + i % 4); }
+        store8(out + h + i, c);
+        i += 1;
+    }
+    _fj_n += h + n;
+    return 0;
+}
+
+# _fj_raw with the masking this side must be sent, and a cstr.
+fn _fj_put(b0, s): i64 { return _fj_raw(b0, s, strlen(s), _fj_srv); }
+
+# Send the queued frames and end the peer's stream.
+fn _fj_send(): i64 {
+    var ok = sock_send_all(_fj_peer, _fj_buf, _fj_n) == _fj_n;
+    sock_shutdown(_fj_peer, 1);
+    return ok;
+}
+
+fn _fj_recv(): i64 {
+    if (_fj_srv == 1) { return ws_server_recv(_fj_ws); }
+    return ws_recv(_fj_ws);
+}
+
+fn _fj_state(): i64 {
+    if (_fj_srv == 1) { return ws_server_state(_fj_ws); }
+    return ws_state(_fj_ws);
+}
+
+# Whether the next message is the cstr `s`.
+fn _fj_got(s): i64 {
+    var m = _fj_recv();
+    if (m == 0) { return 0; }
+    return streq(m, s);
+}
+
+# Whether the next frame the peer reads is FIN | `op` with the n < 126 bytes of `s`, masked when the
+# client sent it. The reader wrote its answers before its call returned, so its sending side is ended
+# first: an answer that is missing is the end of the stream here, not a wait.
+fn _fj_answer(op, s, n): i64 {
+    var b[160];
+    sock_shutdown(_fj_fd, 1);
+    var h = 6;
+    if (_fj_srv == 1) { h = 2; }
+    if (_ws_recv_exact(_fj_peer, &b, h + n) != 0) { return 0; }
+    if (load8(&b) != (0x80 | op) || (load8(&b + 1) & 0x7F) != n) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var c = load8(&b + h + i);
+        if (h == 6) { c = c ^ load8(&b + 2 + i % 4); }
+        if (c != load8(s + i)) { return 0; }
+        i += 1;
+    }
+    return 1;
+}
+
+# Whether the reader wrote nothing more: once its end is closed, the peer is at the end of the stream.
+fn _fj_quiet(): i64 {
+    var b[8];
+    sock_shutdown(_fj_fd, 1);
+    return _net_os_recv(_fj_peer, &b, 1) == 0;
+}
+
+# The connection as the queued frames make it, on which the next message must be refused: 0 (not one of
+# the frames, and not the "after" that follows them), the client CLOSED, and nothing answered.
+fn _fj_refused(what): i64 {
+    _fj_put(0x81, "after");
+    assert_eq(_fj_send(), 1, _fj_l("the peer sends its frames"));
+    assert_eq(_fj_recv(), 0, _fj_l(what));
+    if (_fj_srv == 0) { assert_eq(_fj_state(), WS_CLOSED, _fj_l("... the connection is CLOSED")); }
+    assert_eq(_fj_quiet(), 1, _fj_l("... and nothing was answered"));
+    return _fj_close();
+}
+
+# One side's joining.
+fn _fj_joined(): i64 {
+    test_group(_fj_l("a message in parts comes out whole"));
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_put(0x01, "hel");
+    _fj_put(0x80, "lo");
+    _fj_put(0x01, "a");
+    _fj_put(0x89, "ping 1");
+    _fj_put(0x8A, "pong");
+    _fj_put(0x00, "b");
+    _fj_put(0x89, "");
+    _fj_put(0x00, "");
+    _fj_put(0x80, "c");
+    _fj_put(0x81, "one frame");
+    assert_eq(_fj_send(), 1, _fj_l("the peer sends hel + lo, a + b + c with two pings inside, and one frame"));
+    assert_eq(_fj_got("hello"), 1, _fj_l("hel + lo is one hello"));
+    assert_eq(_fj_got("abc"), 1, _fj_l("a, a ping, a pong, b, an empty ping, an empty part, c is one abc"));
+    assert_eq(_fj_answer(WS_OP_PONG, "ping 1", 6), 1, _fj_l("... the first ping inside it was answered"));
+    assert_eq(_fj_answer(WS_OP_PONG, "", 0), 1, _fj_l("... and the empty one"));
+    assert_eq(_fj_got("one frame"), 1, _fj_l("a message in one frame after them"));
+    assert_eq(_fj_state(), WS_OPEN, _fj_l("the connection is still OPEN"));
+    assert_eq(_fj_recv(), 0, _fj_l("the end of the stream is 0"));
+    _fj_close();
+
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_put(0x01, "");
+    _fj_put(0x80, "");
+    _fj_put(0x01, "");
+    _fj_put(0x80, "x");
+    _fj_raw(0x02, "a\x00b", 3, _fj_srv);
+    _fj_raw(0x80, "\x00c", 2, _fj_srv);
+    assert_eq(_fj_send(), 1, _fj_l("the peer sends two empty parts, an empty part + x, and a BINARY with zeros"));
+    var m = _fj_recv();
+    assert(m != 0, _fj_l("two empty parts are a message"));
+    if (m != 0) { assert_eq(strlen(m), 0, _fj_l("... the empty one")); }
+    assert_eq(_fj_got("x"), 1, _fj_l("an empty part + x is x"));
+    m = _fj_recv();
+    assert(m != 0, _fj_l("a BINARY in two parts"));
+    if (m != 0) { assert_eq(memeq(m, "a\x00b\x00c\x00", 6), 1, _fj_l("... its five bytes, the zeros too, and a NUL")); }
+    _fj_close();
+    return 0;
+}
+
+# The two limits, WS_RECV_MAX_PAYLOAD and WS_MAX_PAYLOAD, set to n.
+fn _fj_limit(n): i64 {
+    WS_RECV_MAX_PAYLOAD = n;
+    WS_MAX_PAYLOAD = n;
+    return 0;
+}
+
+fn _fj_bounded(): i64 {
+    test_group(_fj_l("the size limit is the whole message's"));
+    var was_c = WS_RECV_MAX_PAYLOAD;
+    var was_s = WS_MAX_PAYLOAD;
+    _fj_limit(10);
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_put(0x01, "123456");
+    _fj_put(0x89, "ping 1234");
+    _fj_put(0x80, "7890");
+    assert_eq(_fj_send(), 1, _fj_l("the peer sends 6 bytes, a ping of 9, and 4 more"));
+    assert_eq(_fj_got("1234567890"), 1, _fj_l("ten bytes at a limit of ten; the ping does not count"));
+    _fj_close();
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_put(0x01, "123456");
+    _fj_put(0x80, "78901");
+    _fj_refused("eleven bytes in two parts at a limit of ten: 0");
+    _fj_limit(was_c);
+    WS_MAX_PAYLOAD = was_s;
+    return 0;
+}
+
+fn _fj_forbidden(): i64 {
+    test_group(_fj_l("what RFC 6455 forbids inside a message, or where one must begin, ends the read"));
+    var one = 0;
+    while (one < 9) {
+        assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+        if (one > 1) { _fj_put(0x01, "hel"); }
+        if (one == 0) { _fj_put(0x80, "lo"); _fj_refused("a CONTINUATION with no message begun: 0"); }
+        if (one == 1) { _fj_put(0x00, "lo"); _fj_refused("the same with FIN clear: 0"); }
+        if (one == 2) { _fj_put(0x81, "new"); _fj_refused("a new TEXT inside a message: 0"); }
+        if (one == 3) { _fj_put(0x02, "new"); _fj_refused("a new BINARY inside a message, FIN clear: 0"); }
+        if (one == 4) { _fj_put(0xC0, "lo"); _fj_refused("a part with RSV1 set: 0"); }
+        if (one == 5) { _fj_raw(0x80, "lo", 2, 1 - _fj_srv); _fj_refused("a part with the wrong masking: 0"); }
+        if (one == 6) { _fj_put(0x83, "lo"); _fj_refused("opcode 3 inside a message: 0"); }
+        if (one == 7) { _fj_put(0x8B, "lo"); _fj_refused("opcode 0xB inside a message: 0"); }
+        if (one == 8) { _fj_put(0x09, "p"); _fj_refused("a PING with FIN clear inside a message: 0"); }
+        one += 1;
+    }
+
+    test_group(_fj_l("a message that does not end"));
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_put(0x01, "hel");
+    _fj_put(0x88, "\x03\xE8");
+    _fj_put(0x80, "lo");
+    assert_eq(_fj_send(), 1, _fj_l("the peer sends hel, a CLOSE, and lo"));
+    assert_eq(_fj_recv(), 0, _fj_l("a CLOSE inside a message: 0"));
+    if (_fj_srv == 1) {
+        assert_eq(_fj_state(), WS_CLOSING, "server: ... the state is CLOSING");
+        assert_eq(_fj_answer(WS_OP_CLOSE, "\x03\xE8", 2), 1, "server: ... the CLOSE was answered with one, code 1000");
+    } else {
+        assert_eq(_fj_state(), WS_CLOSED, "client: ... the state is CLOSED");
+        assert_eq(_fj_answer(WS_OP_CLOSE, "", 0), 1, "client: ... the CLOSE was answered with an empty one");
+    }
+    _fj_close();
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_put(0x01, "hel");
+    _fj_put(0x00, "l");
+    assert_eq(_fj_send(), 1, _fj_l("the peer sends hel, l, and ends its stream"));
+    assert_eq(_fj_recv(), 0, _fj_l("the stream ends inside a message: 0"));
+    _fj_close();
+    return 0;
+}
+
+# The gathering block refused: a message in parts ends the read, one in a single frame does not need it.
+fn _fj_no_block(): i64 {
+    test_group(_fj_l("the parts' block refused"));
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_put(0x81, "whole");
+    _fj_put(0x01, "hel");
+    _fj_put(0x80, "lo");
+    assert_eq(_fj_send(), 1, _fj_l("the peer sends one frame, then hel + lo"));
+    fl_fail_after(0);
+    var one = _fj_got("whole");
+    var two = _fj_recv();
+    fl_fail_after(0 - 1);
+    assert_eq(one, 1, _fj_l("a message in one frame needs no block"));
+    assert_eq(two, 0, _fj_l("a message in parts is 0"));
+    _fj_close();
+    return 0;
+}
+
+const _FJ_MANY = 100000;
+var _fj_flood = 0;        # the peer's stream: _FJ_MANY parts of one byte
+var _fj_flood_n = 0;
+
+fn _fj_writer(fd): i64 {
+    sock_send_all(fd, _fj_flood, _fj_flood_n);
+    return 0;
+}
+
+# 100,000 parts of one byte: the heap keeps the message, not an allocation for each part. A second thread
+# sends them (they do not fit the socket's buffers).
+fn _fj_many(): i64 {
+    test_group(_fj_l("100,000 parts of one byte"));
+    assert_eq(_fj_open(), 1, _fj_l("a loopback connection"));
+    _fj_flood = alloc(_FJ_MANY * 7);
+    var small = _fj_buf;
+    _fj_buf = _fj_flood;
+    var i = 0;
+    while (i < _FJ_MANY) {
+        var c[8];
+        store8(&c, 97 + i % 26);
+        var b0 = 0;                             # CONTINUATION, more to come
+        if (i == 0) { b0 = 1; }
+        if (i == _FJ_MANY - 1) { b0 = 0x80; }
+        _fj_raw(b0, &c, 1, _fj_srv);
+        i += 1;
+    }
+    _fj_flood_n = _fj_n;
+    _fj_buf = small;
+    var whole = _fj_l("... whole");
+    var kept_l = _fj_l("... and the heap keeps its 100,001 bytes, nothing for the parts");
+    var back = _fj_l("... every byte in its place");
+    var th = thread_create(&_fj_writer, _fj_peer);
+    assert(th != 0, _fj_l("the peer's thread"));
+    var at = alloc_used();
+    var m = _fj_recv();
+    var kept = alloc_used() - at;
+    sock_close(_fj_fd);                         # a reader that stopped early leaves the thread sending: end it
+    thread_join(th);
+    sock_close(_fj_peer);
+    assert(m != 0, whole);
+    assert(kept > _FJ_MANY && kept <= _FJ_MANY + 64, kept_l);
+    var bad = 0;
+    if (m != 0) {
+        i = 0;
+        while (i < _FJ_MANY) {
+            if (load8(m + i) != 97 + i % 26) { bad += 1; }
+            i += 1;
+        }
+        if (strlen(m) != _FJ_MANY) { bad += 1; }
+    } else { bad = 1; }
+    assert_eq(bad, 0, back);
+    return 0;
+}
+
+# What is the client's alone: a PING or PONG between two messages is a 0 with the connection OPEN, as it
+# always was, and the bytes ws_connect read past the 101 can be the parts of a message.
+fn _fj_client_only(): i64 {
+    test_group("client: a PING between two messages returns 0 and leaves the connection OPEN");
+    assert_eq(_fj_open(), 1, "client: a loopback connection");
+    _fj_put(0x89, "hey");
+    _fj_put(0x8A, "");
+    _fj_put(0x01, "aft");
+    _fj_put(0x80, "er");
+    assert_eq(_fj_send(), 1, "client: the peer sends a PING, a PONG, and after in two parts");
+    assert_eq(_fj_recv(), 0, "client: the PING is a 0");
+    assert_eq(_fj_state(), WS_OPEN, "client: ... with the connection OPEN");
+    assert_eq(_fj_answer(WS_OP_PONG, "hey", 3), 1, "client: ... and was answered");
+    assert_eq(_fj_recv(), 0, "client: the PONG is a 0");
+    assert_eq(_fj_state(), WS_OPEN, "client: ... with the connection OPEN");
+    assert_eq(_fj_got("after"), 1, "client: then the message, whole");
+    _fj_close();
+
+    test_group("client: parts that came with the 101");
+    assert_eq(_fj_open(), 1, "client: a loopback connection");
+    var head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+    memcpy(_fj_buf, head, strlen(head));
+    _fj_n = strlen(head);
+    _fj_put(0x01, "hel");
+    store8(_fj_buf + _fj_n, 0x80);              # half of the last part's header
+    _fj_n += 1;
+    assert_eq(sock_send_all(_fj_peer, _fj_buf, _fj_n), _fj_n, "client: the peer sends its 101, hel, and one byte more");
+    _fj_ws = _ws_connect_key(_fj_fd, "/", "localhost", "the sample nonce");
+    assert_eq(_fj_state(), WS_OPEN, "client: the handshake is OPEN");
+    _fj_n = 0;
+    _fj_put(0x80, "lo");
+    assert_eq(sock_send_all(_fj_peer, _fj_buf + 1, _fj_n - 1), _fj_n - 1, "client: then the rest of the last part");
+    assert_eq(_fj_got("hello"), 1, "client: hello, from the kept bytes and the socket");
+    _fj_close();
+    return 0;
+}
+
+fn _fj_all(): i64 {
+    var lt, lfd = tcp_socket();
+    assert_eq(is_err_result(lt), 0, "listener tcp_socket");
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(bt), 0, "bind 127.0.0.1:0");
+    var st, sv = sock_listen(lfd, 8);
+    assert_eq(is_err_result(st), 0, "listen");
+    _fj_lfd = lfd;
+    _fj_buf = alloc(4096);
+    while (_fj_srv < 2) {
+        fl_poison_enable();
+        var live = fl_live_count();
+        _fj_joined();
+        _fj_bounded();
+        _fj_forbidden();
+        _fj_no_block();
+        assert_eq(fl_live_count() - live, 0, _fj_l("every block the parts were gathered in was given back"));
+        assert_eq(fl_poison_violations(), 0, _fj_l("... and nothing was written past one"));
+        fl_poison_disable();
+        _fj_many();
+        _fj_srv += 1;
+    }
+    _fj_srv = 0;
+    _fj_client_only();
+    sock_close(lfd);
+    return 0;
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    #ifndef CYRIUS_TARGET_AGNOS
+    _fj_all();
+    #endif
+    return assert_summary();
+}
+var ec = main();
+syscall(60, ec);

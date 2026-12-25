@@ -14,7 +14,7 @@
 # THE ROWS
 #   F   the two filed patterns, and 36 of their kind
 #   R   300 random patterns with such a repeat; 6.7.22 answered 200 of them otherwise
-#   E   a repeat of nothing at all, (?:)*, is nothing (it was refused)
+#   E   a repeat of nothing at all, (?:)*, is nothing (it was refused); (?:)?, (?:){2} and (?:){0,3} too (6.8.3)
 #   Z   a pattern with no such repeat is the same program: the blocks below are 6.7.22's, to the byte
 #   C   the loop's two marks are not held against the instruction cap: what fitted still does
 #   D   loops inside loops: 250 deep is answered and 251 refused, as PCRE2's groups are, and no run writes past
@@ -542,6 +542,14 @@ _ei("(?:)*", "a", 1, "0,0", "1,1", "0,0");
 _ei("(?:)+", "a", 1, "0,0", "1,1", "0,0");
 _ei("(?:){2,}?", "a", 1, "0,0", "1,1", "0,0");
 _ei("(?:(a){0})*(b)", "ab", 1, "1,2 - 1,2", "1,2 - 1,2", "none");
+# ... with an upper bound too: these were refused until 6.8.3
+_ei("(?:)?b", "ab", 1, "1,2", "1,2", "none");
+_ei("((?:)??)a", "ba", 0, "1,2 1,1", "1,2 1,1", "none");
+_ei("(?:){2}b", "ab", 2, "1,2", "none", "none");
+_ei("((?:){0,3})b", "ab", 0, "1,2 1,1", "1,2 1,1", "none");
+_ei("(?:a{0}){3}?", "a", 1, "0,0", "1,1", "0,0");
+_ei("((?:(?:a|b){0}){1,2})(b)", "b", 0, "0,1 0,0 0,1", "0,1 0,0 0,1", "0,1 0,0 0,1");
+assert_eq(regex_compile("(?:){1001}"), 0, "E: a count past 1000 is refused, of nothing too");
 
 test_group("Z: a pattern with no such repeat is the same program");
 _ei_al = allocator_new(&_ei_ga, &_ei_gr, &_ei_gf, &_ei_gs, 0);

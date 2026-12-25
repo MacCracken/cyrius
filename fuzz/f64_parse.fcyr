@@ -1,0 +1,440 @@
+# Fuzz: decimal text from outside through lib/math.cyr's number parser: f64_parse, f64_parse_n, f64_parse_ok and the
+# three f32 forms, with lib/float_text.cyr's writers on the way back.
+#
+# A case is one text of every kind below. All of them are read as a span that ends at a closed page, as a C string
+# whose NUL does, and inside a larger buffer whose next bytes are more digits.
+#   words     blanks, a sign, up to 40 digits before and after a point, an exponent of up to 40 digits, now and then
+#             nan, inf or half of one, bytes after it; one in three then damaged
+#   floats    a random finite f64 and f32, written by the shortest writers and at 17 and more digits
+#   integers  up to 63 bits, over 1, 2, 4 or 8: exact halfway cases for an f64 and an f32 among them
+#   halfway   the exact value between two neighbouring f32s or f64s, and a digit far down to each side of it
+#
+# Properties:
+#   (a) no fault, no read past the text, and the bytes after a span do not change the answer.
+#   (b) the span, the C string and the _ok forms give the same bits. An _ok form answers 1 exactly when the text starts
+#       with a number, and leaves *out alone when it does not.
+#   (c) a value past the largest float is an infinity and one far below the smallest is a zero, with the text's sign,
+#       however long the exponent. The same digits with the point elsewhere and the exponent to match are the same bits.
+#   (d) a written float reads back to its own bits.
+#   (e) an integer over a power of two is rounded to nearest, ties to even: worked out here with integers alone.
+#   (f) of the texts around a halfway point the exact one goes to the even float and the others to the nearer one.
+# CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/math.cyr"
+include "lib/float_text.cyr"
+include "fuzz/fz_driver.cyr"
+
+const FP_CASES = 30000;
+const FP_ROOM = 1024;
+
+var fp_name = "f64 parse fuzz";
+var fp_text = 0;             # the text and its length
+var fp_n = 0;
+var fp_ar = 0;               # the case's arena
+var fp_bits = 0;             # what the last fp_read answered
+var fp_bits32 = 0;
+
+fn fp_fail(what): i64 {
+    print(fp_name, strlen(fp_name));
+    print(": ", 2);
+    print(what, strlen(what));
+    print("\n  text ", 8);
+    print(fp_text, fp_n);
+    print("\n  f64 ", 7);
+    fmt_hex(fp_bits);
+    print("  f32 ", 6);
+    fmt_hex(fp_bits32);
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+fn fp_put(c): i64 {
+    if (fp_n + 1 < FP_ROOM) { store8(fp_text + fp_n, c); fp_n = fp_n + 1; }
+    return 0;
+}
+
+fn fp_puts(s): i64 {
+    while (load8(s) != 0) { fp_put(load8(s)); s = s + 1; }
+    return 0;
+}
+
+fn fp_putn(v): i64 {
+    fp_n = fp_n + fmt_int_buf(v, fp_text + fp_n);
+    return 0;
+}
+
+# Does the C string s start with a number? Blanks, one sign, then a digit, a point and a digit, or nan or inf.
+fn fp_starts(s): i64 {
+    while (load8(s) == 32 || load8(s) == 9) { s = s + 1; }
+    if (load8(s) == 43 || load8(s) == 45) { s = s + 1; }
+    var word = 0;
+    var i = 0;
+    while (i < 3 && load8(s + i) != 0) { word = (word << 8) | (load8(s + i) | 32); i = i + 1; }
+    if (word == 0x6E616E || word == 0x696E66) { return 1; }
+    if (load8(s) == 46) { s = s + 1; }
+    return load8(s) >= 48 && load8(s) <= 57;
+}
+
+# The text read in every way there is: its bits in fp_bits and fp_bits32.
+fn fp_read(): i64 {
+    var p = fz_edge(fp_ar, fp_text, fp_n);
+    fp_bits = f64_parse_n(p, fp_n);
+    fp_bits32 = f32_parse_n(p, fp_n);
+    store8(fp_text + fp_n, 0);
+    p = fz_edge(fp_ar, fp_text, fp_n + 1);
+    if (f64_parse(p) != fp_bits) { fp_fail("f64_parse is not f64_parse_n"); }
+    if (f32_parse(p) != fp_bits32) { fp_fail("f32_parse is not f32_parse_n"); }
+    var starts = fp_starts(p);
+    var out = 0x5A5A5A5A5A5A5A5A;
+    if (f64_parse_ok(p, &out) != starts) { fp_fail("f64_parse_ok is not 1 exactly for a number"); }
+    var want = 0x5A5A5A5A5A5A5A5A;
+    if (starts == 1) { want = fp_bits; }
+    if (out != want) { fp_fail("f64_parse_ok's number is not f64_parse's"); }
+    out = 0x5A5A5A5A5A5A5A5A;
+    if (f32_parse_ok(p, &out) != starts) { fp_fail("f32_parse_ok is not 1 exactly for a number"); }
+    if (starts == 1) { want = fp_bits32; }
+    if (out != want) { fp_fail("f32_parse_ok's number is not f32_parse's"); }
+    if (starts == 0 && (fp_bits != 0 || fp_bits32 != 0)) {
+        if ((fp_bits << 1) != 0 || (fp_bits32 & 0x7FFFFFFF) != 0) { fp_fail("a text that is no number is not 0"); }
+    }
+    # inside a larger buffer, more of a number after it
+    var big = alloc_via(fp_ar, fp_n + 8);
+    memcpy(big, fp_text, fp_n);
+    memcpy(big + fp_n, "7e9nf.5e", 8);
+    if (f64_parse_n(big, fp_n) != fp_bits) { fp_fail("the bytes after a span change its f64"); }
+    if (f32_parse_n(big, fp_n) != fp_bits32) { fp_fail("the bytes after a span change its f32"); }
+    # no text at all, nor a length below 0
+    p = fz_edge(fp_ar, fp_text, 0);
+    if (f64_parse_n(p, 0 - fz_below(3)) != 0 || f32_parse_n(p, 0 - fz_below(3)) != 0) { fp_fail("no text is not 0"); }
+    fz_mix(fp_bits);
+    fz_mix(fp_bits32);
+    return 0;
+}
+
+fn fp_is(f64, f32, what): i64 {
+    fp_read();
+    if (fp_bits != f64 || fp_bits32 != f32) { fp_fail(what); }
+    return 0;
+}
+
+# ── words ──────────────────────────────────────────────────────────────────────────────────────────
+
+var fp_digits: i64[80];      # the digits before and after the point
+var fp_ints = 0;
+var fp_nd = 0;
+
+fn fp_exponent(v): i64 {
+    if (fz_one_in(2) == 1) { fp_put(101); } else { fp_put(69); }
+    if (v >= 0 && fz_one_in(2) == 1) { fp_put(43); }
+    fp_putn(v);
+    return 0;
+}
+
+# The digits with the point after the first `at` of them; no point when that is all of them.
+fn fp_write_digits(at): i64 {
+    var i = 0;
+    while (i < fp_nd) {
+        if (i == at) { fp_put(46); }
+        fp_put(fp_digits[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fp_words(): i64 {
+    fp_n = 0;
+    while (fz_one_in(4) == 1) { if (fz_one_in(2) == 1) { fp_put(32); } else { fp_put(9); } }
+    var neg = 0;
+    var s = fz_below(4);
+    if (s == 0) { fp_put(45); neg = 1; }
+    if (s == 1) { fp_put(43); }
+    if (fz_one_in(8) == 1) {
+        var words = "nan\0NaN\0inf\0INF\0na\0\0in\0\0nul\0i\0\0\0n\0\0\0";
+        fp_puts(words + fz_below(9) * 4);
+        if (fz_one_in(2) == 1) { fp_puts("inity"); }
+        return fp_read();
+    }
+    # the digits: some leading zeros, up to 40 on each side
+    fp_ints = fz_below(6);
+    if (fz_one_in(4) == 1) { fp_ints = fz_below(41); }
+    var after = fz_below(6);
+    if (fz_one_in(4) == 1) { after = fz_below(41); }
+    if (fp_ints + after == 0) { fp_ints = 1; }
+    fp_nd = fp_ints + after;
+    var zeros = 0;
+    if (fz_one_in(3) == 1) { zeros = fz_below(fp_nd + 1); }
+    var lead = fp_nd;                             # the first digit that is no zero
+    var i = 0;
+    while (i < fp_nd) {
+        fp_digits[i] = 48;
+        if (i >= zeros && fz_one_in(5) == 0) { fp_digits[i] = 48 + fz_below(10); }
+        if (fp_digits[i] != 48 && lead == fp_nd) { lead = i; }
+        i = i + 1;
+    }
+    var start = fp_n;
+    fp_write_digits(fp_ints);
+    # the exponent: near what a float holds, or up to 40 digits of anything
+    var e = 0;
+    var kind = fz_below(4);
+    if (kind == 1) { e = fz_below(40) - 20; fp_exponent(e); }
+    elif (kind == 2) { e = fz_below(800) - 400; fp_exponent(e); }
+    elif (kind == 3) {
+        var up = 1 - fz_below(2) * 2;
+        fp_put(101);
+        if (up < 0) { fp_put(45); }
+        var len = 1 + fz_below(40);
+        while (len > 0) {
+            var d = fz_below(10);
+            if (e < 100000000) { e = e * 10 + d; }
+            fp_put(48 + d);
+            len = len - 1;
+        }
+        e = e * up;
+    }
+    fp_read();
+    # (c) the first digit that counts stands for 10^top
+    var top = fp_ints - 1 - lead + e;
+    var sign = neg << 63;
+    var sign32 = neg << 31;
+    var want = fp_bits;
+    var want32 = fp_bits32;
+    if (lead == fp_nd || top < 0 - 325) { want = sign; }
+    elif (top > 308) { want = sign | 0x7FF0000000000000; }
+    if (lead == fp_nd || top < 0 - 46) { want32 = sign32; }
+    elif (top > 38) { want32 = sign32 | 0x7F800000; }
+    if (fp_bits != want || fp_bits32 != want32) { fp_fail("a value out of range is not a zero or an infinity"); }
+    if (e > 0 - 100000 && e < 100000) {
+        fp_n = start;
+        var at = fz_below(fp_nd + 1);
+        fp_write_digits(at);
+        fp_exponent(e + fp_ints - at);
+        fp_is(want, want32, "the same digits with the point elsewhere are another number");
+    }
+    if (fz_one_in(3) == 1) {
+        fp_n = fz_mutate(fp_text, fp_n, FP_ROOM - 1);
+        fp_read();
+    }
+    return 0;
+}
+
+# ── floats ─────────────────────────────────────────────────────────────────────────────────────────
+
+# 64 random bits. (fz_rand draws 15.)
+fn fp_word(): i64 { return (fz_rand() << 60) ^ (fz_rand() << 45) ^ (fz_rand() << 30) ^ (fz_rand() << 15) ^ fz_rand(); }
+
+# A finite float's bits, `mant` mantissa bits under `expo` exponent bits: any, or one near the ends, a power of two,
+# a subnormal, or a short mantissa.
+fn fp_float(mant, expo): i64 {
+    var top = (1 << expo) - 1;                    # the exponent of an infinity
+    var m = fp_word() & ((1 << mant) - 1);
+    var e = fz_below(top);
+    var k = fz_below(8);
+    if (k == 0) { e = 0; }
+    if (k == 1) { e = top - 1 - fz_below(3); }
+    if (k == 2) { e = fz_below(3); }
+    if (k == 3) { m = 0; }
+    if (k == 4) { m = m & ~((1 << (mant - 4)) - 1); }
+    if (k == 5) { m = (1 << mant) - 1 - fz_below(2); }
+    return (fz_below(2) << (mant + expo)) | (e << mant) | m;
+}
+
+fn fp_floats(): i64 {
+    var x = fp_float(52, 11);
+    fp_n = fmt_float_debug_buf(x, fp_text);
+    fp_read();
+    if (fp_bits != x) { fp_fail("the shortest text does not read back"); }
+    fp_n = fmt_float_serde_buf(x, fp_text);
+    fp_read();
+    if (fp_bits != x) { fp_fail("serde_json's text does not read back"); }
+    if (fz_one_in(4) == 1) {
+        fp_n = fmt_float_display_buf(x, fp_text);
+        fp_read();
+        if (fp_bits != x) { fp_fail("the positional text does not read back"); }
+    }
+    fp_n = fmt_float_exp_buf(x, fp_text, 16 + fz_below(40));
+    fp_read();
+    if (fp_bits != x) { fp_fail("17 digits and more do not read back"); }
+    x = fp_float(23, 8);
+    fp_n = fmt_f32_debug_buf(x, fp_text);
+    fp_read();
+    if (fp_bits32 != x) { fp_fail("an f32's shortest text does not read back"); }
+    fp_n = fmt_f32_serde_buf(x, fp_text);
+    fp_read();
+    if (fp_bits32 != x) { fp_fail("an f32's serde_json text does not read back"); }
+    fp_n = fmt_f32_exp_buf(x, fp_text, 8 + fz_below(40));
+    fp_read();
+    if (fp_bits32 != x) { fp_fail("an f32's 9 digits and more do not read back"); }
+    return 0;
+}
+
+# ── integers over a power of two ───────────────────────────────────────────────────────────────────
+
+# v / 2^down (v > 0) as a float of `bits` mantissa bits, the hidden one counted, and the exponent bias `bias`: rounded
+# to nearest, ties to even.
+fn fp_round(v, down, bits, bias): i64 {
+    var len = 0;
+    while (len < 63 && (v >> len) != 0) { len = len + 1; }
+    var e = len - 1 - down;
+    if (len <= bits) { v = v << (bits - len); }
+    else {
+        var cut = len - bits;
+        var rest = v & ((1 << cut) - 1);
+        var half = 1 << (cut - 1);
+        v = v >> cut;
+        if (rest > half || (rest == half && (v & 1) == 1)) { v = v + 1; }
+        if ((v >> bits) != 0) { v = v >> 1; e = e + 1; }
+    }
+    return ((e + bias) << (bits - 1)) | (v & ((1 << (bits - 1)) - 1));
+}
+
+fn fp_integers(): i64 {
+    var down = fz_below(4);
+    var five = 1;
+    var i = 0;
+    while (i < down) { five = five * 5; i = i + 1; }
+    # an odd number of 54 or 25 bits and zeros after it is halfway between two floats
+    var v = fp_word() & 0x7FFFFFFFFFFFFFFF;
+    var len = 1 + fz_below(63);
+    if (fz_one_in(2) == 1) { len = 54 - fz_below(2) * 29; }
+    v = (v >> (63 - len)) | (1 << (len - 1)) | 1;
+    if (len < 60) { v = v << fz_below(63 - len); }
+    if (fz_one_in(3) == 1) { v = v + fz_below(3) - 1; }
+    while (v > 0x7FFFFFFFFFFFFFFF / five) { v = v >> 1; }
+    if (v < 1) { v = 1; }
+    # v / 2^down is v * 5^down / 10^down
+    fp_n = 0;
+    fp_nd = 0;
+    var b[24];
+    fp_nd = fmt_int_buf(v * five, &b);
+    i = 0;
+    while (i < fp_nd) { fp_digits[i] = load8(&b + i); i = i + 1; }
+    var at = fz_below(fp_nd + 1);
+    fp_write_digits(at);
+    if (fp_nd - at != down || fz_one_in(2) == 1) { fp_exponent(fp_nd - at - down); }
+    var f64 = fp_round(v, down, 53, 1023);
+    return fp_is(f64, fp_round(v, down, 24, 127), "an integer over a power of two is not rounded to nearest");
+}
+
+# ── halfway between two f32s ───────────────────────────────────────────────────────────────────────
+
+fn fp_halfway(): i64 {
+    var x = fp_float(23, 8) & 0x7FFFFFFF;
+    if (x == 0x7F7FFFFF) { x = x - 1; }
+    var mid = 0x3690000000000000;                 # 2^-150, between 0 and the smallest f32
+    if (x != 0) {
+        var below: i64 = f32_to(x);               # as bit patterns: a sum of the two f64s would be a float's
+        var above: i64 = f32_to(x + 1);
+        mid = below + ((above - below) >> 1);
+    }
+    # its 113 digits at most, all of them and zeros after them
+    var all = fmt_float_exp_buf(mid, fp_text, 130);
+    var e = all - 1;                              # where its `e` is
+    while (load8(fp_text + e) != 101) { e = e - 1; }
+    var exp[8];
+    var en = all - e;
+    memcpy(&exp, fp_text + e, en);
+    var last = e - 1;                             # the last digit that is no zero
+    while (load8(fp_text + last) == 48) { last = last - 1; }
+    var kind = fz_below(3);
+    var want = x + (x & 1);
+    fp_n = last + 1;
+    # the change is past the 14th digit, so it is less than the way to the next f32
+    var from = 16;
+    if (last + 1 > from) { from = last + 1; }
+    if (kind == 1) { fp_n = from + fz_below(e - from); fp_put(49 + fz_below(9)); want = x + 1; }
+    if (kind == 2) {
+        store8(fp_text + last, load8(fp_text + last) - 1);
+        var to = from + 1 + fz_below(30);
+        while (fp_n < to) { fp_put(57); }
+        want = x;
+    }
+    var i = 0;
+    while (i < en) { fp_put(load8(&exp + i)); i = i + 1; }
+    fp_read();
+    if (fp_bits32 != want) { fp_fail("a text at or beside a halfway point goes to the wrong f32"); }
+    return 0;
+}
+
+# The same for two f64s, x from 2^-150 to 2^250: the exact texts of x and of half its last bit, added digit by digit.
+fn fp_halfway64(): i64 {
+    var e = fz_below(400) - 150;
+    var x = ((e + 1023) << 52) | (fp_float(52, 11) & 0x000FFFFFFFFFFFFF);
+    var places = 1;                               # as many decimals as that half needs
+    if (e < 53) { places = 53 - e; }
+    fp_n = 1 + fmt_float_fixed_buf(x, fp_text + 1, places);
+    store8(fp_text, 48);                          # room for a carry
+    var add = alloc_via(fp_ar, FP_ROOM);
+    var i = fmt_float_fixed_buf((e + 1023 - 53) << 52, add, places) - 1;
+    var j = fp_n - 1;
+    var carry = 0;
+    while (j >= 0) {
+        if (load8(fp_text + j) != 46) {
+            var d = load8(fp_text + j) + carry;
+            if (i >= 0) { d = d + load8(add + i) - 48; }
+            carry = d > 57;
+            store8(fp_text + j, d - carry * 10);
+        }
+        i = i - 1;
+        j = j - 1;
+    }
+    var want = x + (x & 1);
+    var kind = fz_below(3);
+    if (kind == 1) {                              # above: zeros, now and then more digits than the parser keeps
+        var to = fp_n + fz_below(40);
+        if (fz_one_in(8) == 1) { to = 790 + fz_below(40); }
+        while (fp_n < to) { fp_put(48); }
+        fp_put(49 + fz_below(9));
+        want = x + 1;
+    }
+    if (kind == 2) {                              # below
+        j = fp_n - 1;
+        while (load8(fp_text + j) == 48 || load8(fp_text + j) == 46) {
+            if (load8(fp_text + j) == 48) { store8(fp_text + j, 57); }
+            j = j - 1;
+        }
+        store8(fp_text + j, load8(fp_text + j) - 1);
+        var nines = 3 + fz_below(40);
+        while (nines > 0) { fp_put(57); nines = nines - 1; }
+        want = x;
+    }
+    if (fz_one_in(2) == 1) {                      # no point, all of them before it
+        i = 0;
+        while (load8(fp_text + i) != 46) { i = i + 1; }
+        var tail = fp_n - i - 1;
+        memcpy(add, fp_text + i + 1, tail);
+        memcpy(fp_text + i, add, tail);
+        fp_n = fp_n - 1;
+        fp_exponent(0 - tail);
+    }
+    fp_read();
+    if (fp_bits != want) { fp_fail("a text at or beside a halfway point goes to the wrong f64"); }
+    return 0;
+}
+
+fn fp_case(k): i64 {
+    fp_ar = fz_arena();
+    fp_words();
+    fp_floats();
+    fp_integers();
+    fp_halfway();
+    fp_halfway64();
+    return 0;
+}
+
+alloc_init();
+fp_text = alloc(FP_ROOM);
+memset(fp_text, 0, FP_ROOM);
+fz_edge(fz_arena(), "x", 1);
+if (fz_edge_closed() == 0) {
+    println("f64 parse fuzz: this host closes no page: only --poison sees a read past an input");
+}
+var _ec = fz_run(fp_name, FP_CASES, &fp_case);
+sys_exit(_ec);

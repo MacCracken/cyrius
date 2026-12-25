@@ -973,6 +973,8 @@ answer the groups in the caller's `caps`; every call takes a program of either c
 whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit; the two marks of a
 repeat whose body can match empty are not counted).
 
+Inside `[...]`, `\b` is the backspace character, U+0008 (6.8.3: it was the letter `b`); outside, a word boundary.
+
 A capture group's number is the position of its `(` in the pattern, 1 to 9, however often the group
 is repeated (6.7.22, the user's decision f6, 2026-12-18). In `(a){2}(b)` the `b` is group 2, and the
 copies `{n}`, `{n,}` and `{n,m}` make of a group are one group, which holds the last copy that matched,
@@ -987,7 +989,8 @@ user's decision D8, 2026-12-19; PCRE2's rule). `(a??)*` over `"a"` matches 0-0, 
 nothing, and `(a*)*` over `""` has group 1 at 0-0; they were 0-1 and unset. `(a*)*b` over `"aab"` leaves group 1 at
 2-2, the last iteration, which took nothing. Only a repeat with no upper bound over something that can match empty
 is concerned. Such repeats may stand inside each other 250 deep, as deep as PCRE2 nests groups; a deeper pattern
-is refused. The matcher's buffers and its time for a byte grow with that depth.
+is refused. The matcher's buffers and its time for a byte grow with that depth. A repeat of nothing at all is
+nothing: `(?:)*`, and since 6.8.3 `(?:)?`, `(?:){2}` and `(?:){0,3}`, which were refused as syntax errors.
 
 A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
 Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
@@ -2395,25 +2398,26 @@ parser changes a public verb.
 
 ### ws.cyr
 
-WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), and the bayan fold (`base64_encode`).
+WebSocket client (RFC 6455): handshake upgrade, frame masking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), slice, sha1, freelist (the parts of a message), and the bayan fold (`bayan_base64_encode_into`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `ws_new` | `ws_new(fd) → ws` | WebSocket handle from a connected socket |
-| `ws_connect` | `ws_connect(sock, path, host) → ws` | Perform the upgrade handshake: reads the 101's whole header block (up to 8 KiB; longer is CLOSED) and keeps any bytes after it for the frame reader (6.7.18) |
+| `ws_connect` | `ws_connect(sock, path, host) → ws` | Perform the upgrade handshake: reads the 101's whole header block (up to 8 KiB; longer is CLOSED) and keeps any bytes after it for the frame reader (6.7.18). OPEN only when the answer proves the handshake (RFC 6455 §4.1, 6.8.3): status line `HTTP/1.1 101`, `Upgrade: websocket`, a `Connection` with the token `upgrade`, the one `Sec-WebSocket-Accept` made from our key, no extension and no subprotocol (none is offered); anything else is CLOSED ("101" at bytes 9 to 11 was the whole check). A `path` or `host` with a control byte, a blank or DEL is CLOSED with nothing sent |
 | `ws_fd` | `ws_fd(ws) → fd` | Underlying socket fd |
 | `ws_state` | `ws_state(ws) → state` | `WS_CONNECTING`/`OPEN`/`CLOSING`/`CLOSED` |
 | `ws_send_text` | `ws_send_text(ws, msg) → n` | Send a masked text message |
 | `ws_send_binary` | `ws_send_binary(ws, data, len) → n` | Send a masked binary message |
 | `ws_ping` | `ws_ping(ws) → 0/-1` | Send an empty ping frame |
-| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). A control frame over 125 bytes or fragmented (FIN clear) — RFC 6455 §5.5 forbids both — fails the connection: 0, CLOSED, its payload unread and nothing answered (6.7.19). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
+| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). A frame RFC 6455 forbids fails the connection: 0, CLOSED, its payload unread, `opcode_out` left as it was (6.8.3; read it only when a payload came back) and nothing answered — a control frame over 125 bytes or fragmented (6.7.19), and since 6.8.3 a reserved bit (no extension is ever agreed), a masked frame, an opcode 3-7 or 0xB-0xF. One frame is not always one message: `ws_frame_fin` says. Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
 | `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, it ended mid-read, or `ws_recv_frame` refused the frame), `WS_RECV_ERROR` (the wait failed — an agnos kernel before 1.57.18 has none; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
-| `ws_recv` | `ws_recv(ws) → payload` | Receive a text/binary message (0 on close) |
+| `ws_frame_fin` | `ws_frame_fin(ws) → 1/0` | After a TEXT, BINARY or CONTINUATION frame: 1 when it was its message's last, 0 when CONTINUATION frames follow (6.8.3). A control frame always answers 1 and may stand between the parts |
+| `ws_recv` | `ws_recv(ws) → payload/0` | Receive a text or binary message, whole however many frames it came in (6.8.3: each frame was returned as a message), up to `WS_RECV_MAX_PAYLOAD` bytes in all. A PING between the parts is answered. 0 with the connection still OPEN: a PING or PONG came between two messages, call again. 0 with it CLOSED: a CLOSE, the end of the stream, a read error, the size limit, or a peer that broke RFC 6455 — a CONTINUATION with no message begun or a new message inside one among it. The parts are gathered in a freelist block, so the heap keeps only the message. On cx, whose freelist has no memory, a message in parts ends the connection |
 | `ws_close` | `ws_close(ws) → 0` | Send close frame + shut down |
 
 ### ws_server.cyr
 
-WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name), sha1, and the bayan (`bayan_base64_encode_into`) and sandhi (`_hsv_header_span`, the in-place header reader under `sandhi_server_find_header`) folds.
+WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name; since 6.8.3 the accept value and the header lines are read there for both sides), slice, and the sandhi fold (`_hsv_header_span`, the in-place header reader under `sandhi_server_find_header`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -2421,10 +2425,11 @@ WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects 
 | `ws_server_new_a` | `ws_server_new_a(a, fd) → ws/0` | The same, the handle taken from the Allocator `a` (6.7.19) |
 | `ws_server_fd` | `ws_server_fd(ws) → fd` | Extract socket file descriptor |
 | `ws_server_state` | `ws_server_state(ws) → state` | Get connection state |
-| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18). The headers are judged in place: a refused upgrade keeps nothing on the heap, a completed one only its 24-byte handle (6.7.19; they were heap copies, a refused 60 KB header kept 60 KB) |
+| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18), `Upgrade` must be `websocket` and a `Connection` must hold the token `upgrade`, both in any case (6.8.3: `Connection`'s value was not read, so `Connection: close` was upgraded). The headers are judged in place: a refused upgrade keeps nothing on the heap, a completed one only its 24-byte handle (6.7.19; they were heap copies, a refused 60 KB header kept 60 KB) |
 | `ws_server_handshake_a` | `ws_server_handshake_a(a, cfd, req_buf, req_len) → ws/0` | The same, the handle taken from the Allocator `a` before the 101 is sent (a refused handle sends nothing) — nothing of the global heap (6.7.19) |
-| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask. -1 on a socket error / close or a frame that breaks a bound — over `max` or `WS_MAX_PAYLOAD`, or a control frame over 125 bytes or fragmented (FIN clear; RFC 6455 §5.5, 6.7.19), refused before its payload is read; the caller then closes the connection |
-| `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive text/binary, handle ping/close. Each frame has its own buffer — a data frame the allocation returned, a control frame (125 bytes at most and unfragmented, RFC 6455 §5.5: one over 125 bytes or with FIN clear fails the call, nothing answered, 6.7.19) the call's stack — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
+| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask. -1 on a socket error / close, a frame over `max` or `WS_MAX_PAYLOAD`, or one RFC 6455 forbids — a control frame over 125 bytes or fragmented (6.7.19), and since 6.8.3 a reserved bit, a frame with no mask, an opcode 3-7 or 0xB-0xF — refused before its payload is read; the caller then closes the connection. `ws_server_frame_fin` says whether the frame ends its message |
+| `ws_server_frame_fin` | `ws_server_frame_fin(ws) → 1/0` | `ws_frame_fin` for the server's handle: 1 when the frame `ws_server_recv_frame` returned was its message's last (6.8.3) |
+| `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive a text or binary message, whole however many frames it came in (6.8.3: each frame was returned as a message), up to `WS_MAX_PAYLOAD` bytes in all; handles ping and close, between the parts too. 0 ends the connection: a CLOSE, the end of the stream, a read error or a receive timeout (inside a message its parts are lost), the size limit, or a frame `ws_server_recv_frame` refuses, a CONTINUATION with no message begun, a new message inside one — none of them answered (6.7.19, 6.8.3). Each call has its own buffers — a message in one frame the allocation returned, a control frame the call's stack, parts a freelist block that is given back — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
 | `ws_server_send_text` | `ws_server_send_text(ws, msg)` | Send text message |
 | `ws_server_send_binary` | `ws_server_send_binary(ws, data, len) → 0/-errno` | Send binary message; a negative `len` is -EINVAL (-22), nothing sent (6.7.19) |
 | `ws_server_send_ping` | `ws_server_send_ping(ws) → 0/-errno` | Send an empty ping frame (one with a payload: `ws_server_send_frame(ws, WS_OP_PING, data, len)`, 125 bytes at most) |

@@ -11,7 +11,7 @@
 #   T2  two threads searching with ONE program at once through regex_search_a and regex_match_a, each
 #       with its own groups: every answer is right, and no byte of the program changed
 #   A   the three _a calls on one thread: the groups in caps (untouched without a match, and 0 for
-#       none asked), -1 / 0 for no match, a length that ends before a NUL, `from`, an unknown flag
+#       none asked), -1 / 0 for no match, a length that ends before a NUL or lies below 0, `from`, an unknown flag
 #       refused, the scratch and the program given back to a freeing Allocator, and the plain calls
 #       answering on a program regex_compile_a made
 # cx has no threads: there each worker runs to its end in turn.
@@ -163,6 +163,10 @@ assert_eq(regex_search_a(_sp_al, _sp_prog, "a=1", 3, 0 - 5, 0), 0, "A: from belo
 assert_eq(regex_search_a(_sp_al, _sp_prog, "a=1", 3, 4, 0), 0 - 1, "A: from past the end is -1");
 assert_eq(regex_search_a(_sp_al, 0, "a=1", 3, 0, 0), 0 - 1, "A: no program: -1");
 assert_eq(regex_match_a(_sp_al, 0, "a=1", 3, 0), 0, "A: no program: 0");
+var none = regex_compile("a*");
+assert_eq(regex_search_a(_sp_al, none, "a=1", 0 - 1, 0, 0), 0 - 1, "A: a length below 0 is no text");
+assert_eq(regex_match_a(_sp_al, none, "a=1", 0 - 1, 0), 0, "A: ... for a match at 0 too (6.8.3)");
+assert_eq(regex_match_a(_sp_al, regex_compile("$"), "\n", 0 - 1, 0), 0, "A: ... and none of it is read");
 assert_eq(regex_compile_a(_sp_al, "a", 0x100), 0, "A: an unknown flag is refused");
 assert_eq(regex_compile_a(_sp_al, "(a", 0), 0, "A: a syntax error is 0");
 var ct = allocator_new(&_sp_ct_alloc, &_sp_ct_realloc, &_sp_ct_free, &_sp_ct_reset, 0);

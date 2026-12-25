@@ -68,9 +68,11 @@ fn _wc_group(): i64 {
     sock_set_recv_timeout(cfd, 5, 0);
     sock_set_recv_timeout(afd, 5, 0);
 
-    var r101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
+    # The accept value is the sample nonce's, which the client is given (6.8.3: ws_connect checks it).
+    var r101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
     assert_eq(sock_send_all(afd, r101, strlen(r101)), strlen(r101), "the peer's 101 is queued");
-    var ws = ws_connect(cfd, "/ws", "localhost");
+    var ws = _ws_connect_key(cfd, "/ws", "localhost", "the sample nonce");
     assert(ws != 0, "ws_connect returns a handle");
     assert_eq(ws_state(ws), WS_OPEN, "ws_connect read the 101: OPEN (it read a false EOF on Windows)");
     assert_eq(_wc_drain_request(afd), 1, "the peer received the upgrade request");

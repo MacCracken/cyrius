@@ -17,6 +17,6 @@ N3 lib/net.cyr _net_dns_answer "if (off + 10 > n) { return 0 - 1; }" => "" -> te
 N4 lib/net.cyr _net_dns_skip "while (off < n) {" => "while (off < n + 64) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M net dns name: control"
 N5 lib/http.cyr _http_parse_into "while (pi < len - 3) {" => "while (pi < len) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M http blank-line scan: control"
 N6 lib/http.cyr _http_parse_into "if (len < 12) { return result; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M http status line: control"
-N7 lib/ws.cyr ws_recv_frame "while (i < plen) {" => "while (i <= plen) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws client unmask: control"
+N7 lib/ws.cyr _ws_head_line "while (e < n && s[e] != 10) { e += 1; }" => "while (s[e] != 10) { e += 1; }" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws client header line: control"
 N8 lib/ws_server.cyr _wss_recv_payload "while (pi < len) {" => "while (pi <= len) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws server unmask: control"
 N9 lib/ws_server.cyr ws_server_handshake_a "if (klen != 24) { return 0; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws handshake key: control"

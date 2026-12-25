@@ -397,6 +397,16 @@ fn _frame_ws(n): i64 {
     return ws;
 }
 
+# The same handle reading "ab" + "c", one message in two frames.
+fn _parts_ws(): i64 {
+    var wfd = sys_open("wsparts.bin", 577, 420);
+    sys_write(wfd, "\x01\x02ab\x80\x01c", 7);
+    sys_close(wfd);
+    var ws = ws_new(sys_open("wsparts.bin", 0, 0));
+    store64(ws + 8, WS_OPEN);
+    return ws;
+}
+
 # 1 iff ws_recv_frame refused the frame the documented way: 0, len_out 0, connection CLOSED.
 fn _recv_refused(ws): i64 {
     var op[8];
@@ -420,14 +430,16 @@ fn _recv_served(ws, n): i64 {
     return 1;
 }
 
-# A socketpair with a 101 and the frame FIN|TEXT "hi" queued on its server end. Returns the
-# client end (sv[0]); the server end is sv[4]. Allocates nothing.
+# A socketpair with a 101 (129 bytes, the answer to RFC 6455's sample nonce, which _hs_connect gives the
+# client) and the frame FIN|TEXT "hi" queued on its server end. Returns the client end (sv[0]); the
+# server end is sv[4]. Allocates nothing.
+var _HS_101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n\x81\x02hi";
 fn _hs_pair(sv): i64 {
     syscall(53, 1, 1, 0, sv);                    # socketpair(AF_UNIX, SOCK_STREAM)
-    var r = "HTTP/1.1 101 Switching Protocols\r\n\r\n\x81\x02hi";
-    syscall(1, load32(sv + 4), r, 40);
+    syscall(1, load32(sv + 4), _HS_101, 133);
     return load32(sv);
 }
+fn _hs_connect(sv): i64 { return _ws_connect_key(_hs_pair(sv), "/p", "h", "the sample nonce"); }
 
 # ws_connect's state, or -1 when it returned no handle.
 fn _connect_state(r): i64 {
@@ -437,29 +449,28 @@ fn _connect_state(r): i64 {
 
 fn main(): i64 {
     alloc_init();
-    var key[32];
+    var key = "dGhlIHNhbXBsZSBub25jZQ==";
 
     _fi_arm(1); _refused("ws_new", 1, ws_new(3), 0);
     _fi_arm(2); _served("ws_new", 2, ws_new(3) != 0);
 
-    # the Sec-WebSocket-Key base64 (k=1), then the request buffer sized from its inputs (k=2).
-    # ⚠ k=1 is NOT armed: bayan_base64_encode (the lib/bayan.cyr fold) stores through its own
-    # refused alloc — a bayan defect, reported for bayan's next release, not a lib/ws.cyr site.
-    _fi_arm(2); _refused("_ws_handshake_request buf", 2, _ws_handshake_request("/p", "h", &key), 0);
-    _fi_arm(3); _served("_ws_handshake_request", 3, _ws_handshake_request("/p", "h", &key) != 0);
+    # the request buffer sized from its inputs. (6.8.3: the key and the accept value are stack buffers;
+    # the key was a heap one, taken first.)
+    _fi_arm(1); _refused("_ws_handshake_request buf", 1, _ws_handshake_request("/p", "h", key), 0);
+    _fi_arm(2); _served("_ws_handshake_request", 2, _ws_handshake_request("/p", "h", key) != 0);
     # ws_connect: no handle at all, or a CLOSED one when the request could not be built (fd -1:
     # the refusal must come before any I/O)
     _fi_arm(1); _refused("ws_connect ws_new", 1, ws_connect(0 - 1, "/p", "h"), 0);
-    _fi_arm(3); _refused("ws_connect request buf", 3, _connect_state(ws_connect(0 - 1, "/p", "h")), WS_CLOSED);
+    _fi_arm(2); _refused("ws_connect request buf", 2, _connect_state(ws_connect(0 - 1, "/p", "h")), WS_CLOSED);
 
     # 6.7.18 (audit finding 19): bytes the server sent past the 101's header block are kept in a
-    # buffer of their own (k=4, after ws_new, the key and the request) — a refused one is a CLOSED
+    # buffer of their own (k=3, after ws_new and the request) — a refused one is a CLOSED
     # handle, never a copy into address 0. A socketpair: the 101 and a frame are queued first.
     var sp[8];
-    _fi_arm(4); _refused("ws_connect pending bytes", 4, _connect_state(ws_connect(_hs_pair(&sp), "/p", "h")), WS_CLOSED);
+    _fi_arm(3); _refused("ws_connect pending bytes", 3, _connect_state(_hs_connect(&sp)), WS_CLOSED);
     var wc = 0;
-    _fi_arm(5); wc = ws_connect(_hs_pair(&sp), "/p", "h");
-    _served("ws_connect pending bytes", 5, _connect_state(wc) == WS_OPEN);
+    _fi_arm(4); wc = _hs_connect(&sp);
+    _served("ws_connect pending bytes", 4, _connect_state(wc) == WS_OPEN);
     _fi_arm(2);
     var hi = ws_recv(wc);
     _served("ws_recv of the kept frame", 2, hi != 0 && streq(hi, "hi") == 1);
@@ -482,6 +493,15 @@ fn main(): i64 {
     _fi_arm(2); _served("ws_recv_frame (empty frame)", 2, _recv_served(w0b, 0));
     var w3b = _frame_ws(3);
     _fi_arm(2); _served("ws_recv_frame (3 bytes)", 2, _recv_served(w3b, 3));
+
+    # 6.8.3: a message in parts takes ONE alloc, for the whole (its parts are gathered in a freelist block)
+    var wp = _parts_ws();
+    _fi_arm(1); _refused("ws_recv message in parts", 1, ws_recv(wp), 0);
+    if (ws_state(wp) != WS_CLOSED) { return _bad("ws_recv message in parts", 1, "left the connection OPEN"); }
+    var wpb = _parts_ws();
+    _fi_arm(2);
+    var abc = ws_recv(wpb);
+    _served("ws_recv message in parts", 2, abc != 0 && streq(abc, "abc") == 1);
     return _rows_done();
 }
 var ec = main();
@@ -515,17 +535,26 @@ var _WSS_BAD = "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nS
 fn _wss_bad(fd): i64 { return ws_server_handshake(fd, _WSS_BAD, strlen(_WSS_BAD)); }
 include "rows.cyr"
 
-# A server handle reading one unmasked FIN|TEXT frame of `n` <= 3 bytes. Allocates — call it
-# BEFORE arming.
+# A server handle reading one FIN|TEXT frame of `n` <= 3 bytes, masked with a zero key. Allocates —
+# call it BEFORE arming.
 fn _frame_wss(n): i64 {
-    var fb[8];
+    var fb[16];
+    memset(&fb, 0, 16);
     store8(&fb, 0x81);
-    store8(&fb + 1, n);
-    memcpy(&fb + 2, "abc", 3);
+    store8(&fb + 1, 0x80 | n);
+    memcpy(&fb + 6, "abc", 3);
     var wfd = sys_open("wssframe.bin", 577, 420);
-    sys_write(wfd, &fb, 2 + n);
+    sys_write(wfd, &fb, 6 + n);
     sys_close(wfd);
     return ws_server_new(sys_open("wssframe.bin", 0, 0));
+}
+
+# A server handle reading "ab" + "c", one message in two frames, each masked with a zero key.
+fn _parts_wss(): i64 {
+    var wfd = sys_open("wssparts.bin", 577, 420);
+    sys_write(wfd, "\x01\x82\x00\x00\x00\x00ab\x80\x81\x00\x00\x00\x00c", 15);
+    sys_close(wfd);
+    return ws_server_new(sys_open("wssparts.bin", 0, 0));
 }
 
 fn main(): i64 {
@@ -558,6 +587,13 @@ fn main(): i64 {
     _fi_arm(1); _refused("ws_server_recv message (3 bytes)", 1, ws_server_recv(r3), 0);
     var r3b = _frame_wss(3);
     _fi_arm(2); _served("ws_server_recv", 2, ws_server_recv(r3b) != 0);
+    # 6.8.3: a message in parts takes ONE alloc, for the whole
+    var rp = _parts_wss();
+    _fi_arm(1); _refused("ws_server_recv message in parts", 1, ws_server_recv(rp), 0);
+    var rpb = _parts_wss();
+    _fi_arm(2);
+    var abc = ws_server_recv(rpb);
+    _served("ws_server_recv message in parts", 2, abc != 0 && streq(abc, "abc") == 1);
     return _rows_done();
 }
 var ec = main();

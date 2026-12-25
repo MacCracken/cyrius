@@ -1,0 +1,34 @@
+# ws.txt — 6.8.3: what lib/ws.cyr and lib/ws_server.cyr hold a peer to (RFC 6455), as declared mutants. The syntax and
+# what the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# H1 to H8 each take one thing the client asks of the server's answer away (H8: of its own path and host); H9 the
+# server's reading of Connection. F1 to F4 are the one frame rule, both readers' (_ws_frame_bad),
+# F5 and F6 the FIN bit each reader keeps, F7 and F8 that a refused frame leaves opcode_out as it was. M1 to M7 are
+# the joining of a message's parts: where one may begin, how much one may hold, and the block they are gathered in.
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+H1 lib/ws.cyr _ws_handshake_proven "if (proof || vl != 28 || memeq(v, accept, 28) != 1) { return false; }" => "if (proof) { return false; }" -> crossos/ws_client_accept_checked.tcyr "the accept value of another key"
+H2 lib/ws.cyr _ws_handshake_proven "memeq(resp, \"HTTP/1.1 101\", 12) != 1 || " => "" -> crossos/ws_client_accept_checked.tcyr "no HTTP/1.1, the rest right"
+H3 lib/ws.cyr _ws_handshake_proven " || (s[12] != 32 && s[12] != 13)" => "" -> crossos/ws_client_accept_checked.tcyr "status 1015, the rest right"
+H4 lib/ws.cyr _ws_handshake_proven "proof || vl" => "vl" -> crossos/ws_client_accept_checked.tcyr "two accept values"
+H5 lib/ws.cyr _ws_handshake_proven "if (!_ws_is(v, vl, \"websocket\")) { return false; }" => "" -> crossos/ws_client_accept_checked.tcyr "Upgrade: h2c"
+H6 lib/ws.cyr _ws_handshake_proven "if (_ws_has_token(v, vl, \"upgrade\")) { conn = true; }" => "conn = true;" -> crossos/ws_client_accept_checked.tcyr "Connection: keep-alive"
+H7 lib/ws.cyr _ws_handshake_proven "_ws_is(name, nl, \"Sec-WebSocket-Extensions\") || " => "" -> crossos/ws_client_accept_checked.tcyr "an extension we did not offer"
+H8 lib/ws.cyr _ws_connect_key "    if (_ws_target_bad(path) || _ws_target_bad(host)) { return _ws_hs_fail(ws); }\n" => "" -> crossos/ws_client_accept_checked.tcyr "a path with CR LF"
+H9 lib/ws_server.cyr ws_server_handshake_a "    if (!_wss_wants_upgrade(req_buf, req_len)) { return 0; }\n" => "" -> formats/ws_server_handshake.tcyr "Connection: close is refused"
+F1 lib/ws.cyr _ws_frame_bad "    if ((b0 & 0x70) != 0) { return true; }\n" => "" -> crossos/ws_control_frame_limit.tcyr "client: ws_recv_frame returns 0 (it returned the frame)"
+F2 lib/ws.cyr _ws_frame_bad "(b1 >> 7) != want_mask" => "(b1 >> 7) == want_mask" -> stdlib/ws_recv_frame_short_reads.tcyr "a 5-byte text frame is returned"
+F3 lib/ws.cyr _ws_frame_bad " || (op > WS_OP_BINARY && op < WS_OP_CLOSE)" => "" -> crossos/ws_control_frame_limit.tcyr "ws_server_recv_frame: -1 (it returned the length)"
+F4 lib/ws.cyr _ws_frame_bad "op > WS_OP_PONG || " => "" -> crossos/ws_control_frame_limit.tcyr "ws_server_recv_frame: -1 (it returned the length)"
+F5 lib/ws.cyr _ws_recv_header "store64(ws + 24, b[0] >> 7);" => "store64(ws + 24, 1);" -> crossos/ws_control_frame_limit.tcyr "... ws_frame_fin is 0: more of its message follows"
+F6 lib/ws_server.cyr _wss_recv_header "store64(ws + 16, hs[0] >> 7);" => "store64(ws + 16, 1);" -> crossos/ws_control_frame_limit.tcyr "... ws_server_frame_fin is 0: more of its message follows"
+F7 lib/ws.cyr ws_recv_frame "if (_ws_recv_header(ws, &h) != 0) { return" => "if (_ws_recv_header(ws, &h) != 0) { store64(opcode_out, 0); return" -> crossos/ws_control_frame_limit.tcyr "client: ... opcode_out is as it was (it held the refused frame's opcode)"
+F8 lib/ws_server.cyr ws_server_recv_frame "if (_wss_recv_header(ws, max, &h) != 0) { return" => "if (_wss_recv_header(ws, max, &h) != 0) { store64(opcode_out, 0); return" -> crossos/ws_control_frame_limit.tcyr "ws_server_recv_frame: ... opcode_out is as it was"
+M1 lib/ws.cyr ws_recv "        if (op != WS_OP_CONTINUATION && begun == 1) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "client: a new TEXT inside a message: 0"
+M2 lib/ws_server.cyr ws_server_recv "        if (op != WS_OP_CONTINUATION && begun == 1) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "server: a new TEXT inside a message: 0"
+M3 lib/ws.cyr ws_recv "        if (op == WS_OP_CONTINUATION && begun == 0) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "client: a CONTINUATION with no message begun: 0"
+M4 lib/ws_server.cyr ws_server_recv "        if (op == WS_OP_CONTINUATION && begun == 0) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "server: a CONTINUATION with no message begun: 0"
+M5 lib/ws.cyr ws_recv "        if (load64(&m + 16) + n > WS_RECV_MAX_PAYLOAD) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "client: eleven bytes in two parts at a limit of ten: 0"
+M6 lib/ws_server.cyr ws_server_recv "        if (load64(&m + 16) + n > WS_MAX_PAYLOAD) { break; }\n" => "" -> crossos/ws_fragments_joined.tcyr "server: eleven bytes in two parts at a limit of ten: 0"
+M7 lib/ws.cyr _ws_parts_drop "    fl_free(load64(m));\n" => "" -> crossos/ws_fragments_joined.tcyr "client: every block the parts were gathered in was given back"

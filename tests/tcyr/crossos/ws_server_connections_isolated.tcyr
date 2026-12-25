@@ -34,21 +34,29 @@ fn _wi_port(fd): i64 {
     return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
 }
 
-# A MASKED client frame (FIN | `op`, mask key m0..m3) carrying `n` < 126 bytes of `data`, at out.
-# Returns its size.
+# A MASKED client frame (FIN | `op`, mask key m0..m3) carrying `n` < 65536 bytes of `data`, at out
+# (the 16-bit length form from 126 on). Returns its size.
 fn _wi_masked(out, op, data, n, m0, m1, m2, m3): i64 {
     store8(out, 0x80 | op);
-    store8(out + 1, 0x80 | n);
-    store8(out + 2, m0);
-    store8(out + 3, m1);
-    store8(out + 4, m2);
-    store8(out + 5, m3);
+    var h = 2;
+    if (n < 126) {
+        store8(out + 1, 0x80 | n);
+    } else {
+        store8(out + 1, 0x80 | 126);
+        store8(out + 2, (n >> 8) & 0xFF);
+        store8(out + 3, n & 0xFF);
+        h = 4;
+    }
+    store8(out + h, m0);
+    store8(out + h + 1, m1);
+    store8(out + h + 2, m2);
+    store8(out + h + 3, m3);
     var i = 0;
     while (i < n) {
-        store8(out + 6 + i, load8(data + i) ^ load8(out + 2 + i % 4));
+        store8(out + h + 4 + i, load8(data + i) ^ load8(out + h + i % 4));
         i = i + 1;
     }
-    return 6 + n;
+    return h + 4 + n;
 }
 
 # A connected loopback pair: slot[0] the client fd, slot[8] the accepted server fd. 1 on success.
@@ -137,27 +145,28 @@ fn _wi_group(): i64 {
     test_group("frames ws_server_recv reads into buffers of their own");
     var big = alloc(300);
     memset(big, 0x7A, 300);
-    # A 200-byte TEXT (16-bit length form), unmasked: returned whole.
-    store8(fb, 0x81); store8(fb + 1, 126); store8(fb + 2, 0); store8(fb + 3, 200);
-    assert_eq(sock_send_all(b_peer, fb, 4), 4, "B's peer: a 200-byte text header");
-    assert_eq(sock_send_all(b_peer, big, 200), 200, "… and its payload");
+    var fl = alloc(320);
+    # A 200-byte TEXT (16-bit length form): returned whole.
+    nb = _wi_masked(fl, WS_OP_TEXT, big, 200, 5, 6, 7, 8);
+    assert_eq(sock_send_all(b_peer, fl, nb), nb, "B's peer: a 200-byte text");
     var m2 = ws_server_recv(ws_b);
     assert(m2 != 0, "ws_server_recv returns it");
     if (m2 != 0) { assert_eq(strlen(m2), 200, "… 200 bytes"); assert_eq(load8(m2 + 199), 0x7A, "… intact to its end"); }
-    # A reserved opcode (3) with a 300-byte payload is drained and dropped; the next frame is read.
-    store8(fb, 0x83); store8(fb + 1, 126); store8(fb + 2, 1); store8(fb + 3, 44);
-    assert_eq(sock_send_all(b_peer, fb, 4), 4, "B's peer: a reserved-opcode header (300 bytes)");
-    assert_eq(sock_send_all(b_peer, big, 300), 300, "… and its payload");
+    # A reserved opcode (3) with a 300-byte payload fails the call. (Through 6.8.2 it was drained and
+    # the frame after it returned.)
+    nb = _wi_masked(fl, 3, big, 300, 5, 6, 7, 8);
+    assert_eq(sock_send_all(b_peer, fl, nb), nb, "B's peer: a 300-byte frame of reserved opcode 3");
     nb = _wi_masked(fb, WS_OP_TEXT, "after", 5, 1, 1, 1, 1);
     assert_eq(sock_send_all(b_peer, fb, nb), nb, "… then a text frame");
-    var m3 = ws_server_recv(ws_b);
-    assert(m3 != 0, "the reserved frame is skipped");
-    if (m3 != 0) { assert_eq(streq(m3, "after"), 1, "… and the next frame read"); }
-    # A PING over RFC 6455 §5.5's 125-byte control cap fails the call.
-    store8(fb, 0x89); store8(fb + 1, 126); store8(fb + 2, 0); store8(fb + 3, 126);
-    assert_eq(sock_send_all(b_peer, fb, 4), 4, "B's peer: a 126-byte PING header");
-    assert_eq(sock_send_all(b_peer, big, 126), 126, "… and its payload");
-    assert_eq(ws_server_recv(ws_b), 0, "a 126-byte control frame: 0");
+    assert_eq(ws_server_recv(ws_b), 0, "a reserved opcode: 0, not the frame after it");
+    # A PING over RFC 6455 §5.5's 125-byte control cap fails the call, on a connection of its own.
+    var pc[16];
+    assert_eq(_wi_pair(lfd, &pc), 1, "connection C");
+    nb = _wi_masked(fl, WS_OP_PING, big, 126, 5, 6, 7, 8);
+    assert_eq(sock_send_all(load64(&pc), fl, nb), nb, "C's peer: a 126-byte PING");
+    assert_eq(ws_server_recv(ws_server_new(load64(&pc + 8))), 0, "a 126-byte control frame: 0");
+    sock_close(load64(&pc));
+    sock_close(load64(&pc + 8));
 
     sock_close(a_peer);
     sock_close(b_peer);

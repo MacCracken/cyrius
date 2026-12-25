@@ -73,7 +73,8 @@ fn _hh_pair(lfd, slot): i64 {
 }
 
 # An upgrade request for the RFC 6455 sample key: `up` after "websocket" in Upgrade, `conn` after
-# "Upgrade" in Connection, `ver` the version and `key` the key. Allocates — call it before measuring.
+# "Upgrade" in Connection (what follows starts with a comma: the token stands alone, 6.8.3), `ver`
+# the version and `key` the key. Allocates — call it before measuring.
 fn _hh_req(up, conn, ver, key): i64 {
     var b = str_builder_new();
     str_builder_add_cstr(b, "GET /chat HTTP/1.1\r\nHost: x\r\nUpgrade: websocket");
@@ -122,9 +123,12 @@ fn _hh_group(): i64 {
     var big = alloc(60001);
     memset(big, 120, 60000);
     store8(big + 60000, 0);
+    var big_list = alloc(60003);
+    memcpy(big_list, ", ", 2);
+    memcpy(big_list + 2, big, 60001);
     var key = "dGhlIHNhbXBsZSBub25jZQ==";
     var ordinary = _hh_req("", "", "13", key);
-    var bigconn = _hh_req("", big, "13", key);
+    var bigconn = _hh_req("", big_list, "13", key);
     var bigup = _hh_req(big, "", "13", key);
     var badver = _hh_req("", "", "8", key);
     var bigkey = _hh_req("", "", "13", big);

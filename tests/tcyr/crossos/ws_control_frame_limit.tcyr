@@ -25,7 +25,7 @@
 # lib/ws_server.cyr's ws_server_recv_frame returns -1 and ws_server_recv 0. The readers returned
 # such a frame (the client: the PING with len 126, the connection still OPEN), and ws_server_recv
 # answered a fragmented PING with a pong and a fragmented CLOSE with a close. The one rule is
-# lib/ws.cyr's _ws_control_frame_bad, checked as soon as the length is known: each refused case's
+# lib/ws.cyr's _ws_frame_bad, checked as soon as the length is known: each refused case's
 # rows read the mask, the payload and a TEXT "k" sent after it straight off the reader's socket
 # (so the reader took none of them) and then EOF off the peer's (so it wrote nothing back).
 # ws_recv_frame_timeout reads through ws_recv_frame: its rows give WS_RECV_CLOSED.
@@ -36,6 +36,13 @@
 # over-125 rows (44), the `< 8` early return removed the FIN-clear TEXT rows (8), and the server
 # check moved after the mask read the server readers' leftover rows (18). The 6.7.19 a7 lib
 # (5710513b1): 85 of 287 failed.
+#
+# 6.8.3 (a2): the same readers, the same way, on the other frames RFC 6455 forbids: a reserved bit
+# (§5.2, no extension is ever agreed), a reserved opcode (3-7, 0xB-0xF), a masked frame to the client
+# and an unmasked one to the server (§5.1). All of them were read: the client unmasked a masked
+# frame, ws_server_recv drained an opcode 3-7 and dropped a 0xB. A refused frame leaves opcode_out as
+# it was in both frame readers: ws_recv_frame stored the opcode before it looked at the length.
+# Mutants: tests/data/mutants/ws.txt.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -360,69 +367,79 @@ fn _cf_group(): i64 {
     return 0;
 }
 
-# 6.7.19 (a11): the client reads the refused frame (b0, form, n, p as _cf_put takes them) on a
-# connection of its own off listener `lfd`.
-fn _cf_bad_client(lfd, b0, form, n, p): i64 {
+# 6.7.19 (a11): the client reads the refused frame (b0, form, n, p, masked as _cf_put takes them) on
+# a connection of its own off listener `lfd`.
+fn _cf_bad_client(lfd, b0, form, n, p, masked): i64 {
     var pr[16];
     assert_eq(_cf_pair(lfd, &pr), 1, "client: a loopback connection of its own");
     var cfd = load64(&pr);
     var sfd = load64(&pr + 8);
     var cws = ws_new(cfd);
     store64(cws + 8, WS_OPEN);                  # skip the handshake: framing is what is tested
-    assert_eq(_cf_put(sfd, b0, form, n, p, 0), 1, "client: the peer sends the frame, then a TEXT \"k\"");
+    assert_eq(_cf_put(sfd, b0, form, n, p, masked), 1, "client: the peer sends the frame, then a TEXT \"k\"");
+    sock_shutdown(sfd, 1);                       # its stream ends there: a reader that goes on fails at once
     var op[8];
     var ln[8];
+    store64(&op, 77);
     store64(&ln, 99);
     assert_eq(ws_recv_frame(cws, &op, &ln), 0, "client: ws_recv_frame returns 0 (it returned the frame)");
     assert_eq(load64(&ln), 0, "client: ... len_out 0");
+    assert_eq(load64(&op), 77, "client: ... opcode_out is as it was (it held the refused frame's opcode)");
     assert_eq(ws_state(cws), WS_CLOSED, "client: ... the connection is CLOSED (it stayed OPEN)");
     assert_eq(ws_recv_frame(cws, &op, &ln), 0, "client: ... the next call returns 0 too (the TEXT is not read)");
-    assert_eq(_cf_left(cfd, n, p, 0), 1, "client: ... none of the payload was read (it and the TEXT are still there)");
+    var left = _cf_left(cfd, n, p, masked);
+    assert_eq(left, 1, "client: ... none of the payload was read (it and the TEXT are still there)");
     ws_close(cws);
     assert_eq(_cf_eof(sfd), 1, "client: ... and wrote nothing back (no pong, no close: the peer reads EOF)");
     sock_close(sfd);
     return 0;
 }
 
-# ws_server_recv_frame reads the refused frame (masked, as a client sends it).
-fn _cf_bad_srv_frame(lfd, b0, form, n, p): i64 {
+# ws_server_recv_frame reads the refused frame (masked 1: as a client sends it).
+fn _cf_bad_srv_frame(lfd, b0, form, n, p, masked): i64 {
     var pr[16];
     assert_eq(_cf_pair(lfd, &pr), 1, "ws_server_recv_frame: a loopback connection of its own");
     var cfd = load64(&pr);
     var sfd = load64(&pr + 8);
     var sws = ws_server_new(sfd);
-    assert_eq(_cf_put(cfd, b0, form, n, p, 1), 1, "ws_server_recv_frame: the peer sends the frame, then a TEXT \"k\"");
+    var put = _cf_put(cfd, b0, form, n, p, masked);
+    assert_eq(put, 1, "ws_server_recv_frame: the peer sends the frame, then a TEXT \"k\"");
+    sock_shutdown(cfd, 1);
     var buf = alloc(512);
     var op[8];
+    store64(&op, 77);
     assert_eq(ws_server_recv_frame(sws, buf, 512, &op), 0 - 1, "ws_server_recv_frame: -1 (it returned the length)");
-    assert_eq(_cf_left(sfd, n, p, 1), 1, "ws_server_recv_frame: ... none of the mask or payload was read");
+    assert_eq(load64(&op), 77, "ws_server_recv_frame: ... opcode_out is as it was");
+    assert_eq(_cf_left(sfd, n, p, masked), 1, "ws_server_recv_frame: ... none of the mask or payload was read");
     sock_close(sfd);
     sock_close(cfd);
     return 0;
 }
 
-# ws_server_recv reads the refused frame (masked).
-fn _cf_bad_srv_recv(lfd, b0, form, n, p): i64 {
+# ws_server_recv reads the refused frame.
+fn _cf_bad_srv_recv(lfd, b0, form, n, p, masked): i64 {
     var pr[16];
     assert_eq(_cf_pair(lfd, &pr), 1, "ws_server_recv: a loopback connection of its own");
     var cfd = load64(&pr);
     var sfd = load64(&pr + 8);
     var sws = ws_server_new(sfd);
-    assert_eq(_cf_put(cfd, b0, form, n, p, 1), 1, "ws_server_recv: the peer sends the frame, then a TEXT \"k\"");
+    var put = _cf_put(cfd, b0, form, n, p, masked);
+    assert_eq(put, 1, "ws_server_recv: the peer sends the frame, then a TEXT \"k\"");
+    sock_shutdown(cfd, 1);
     assert_eq(ws_server_recv(sws), 0, "ws_server_recv returns 0 (not the TEXT after the frame)");
-    assert_eq(_cf_left(sfd, n, p, 1), 1, "ws_server_recv: ... none of the mask or payload was read");
+    assert_eq(_cf_left(sfd, n, p, masked), 1, "ws_server_recv: ... none of the mask or payload was read");
     sock_close(sfd);
     assert_eq(_cf_eof(cfd), 1, "ws_server_recv: ... and wrote nothing back (no pong, no close: the peer reads EOF)");
     sock_close(cfd);
     return 0;
 }
 
-# One refused control frame through all three readers.
+# One refused frame through all three readers, masked the way each is sent its frames.
 fn _cf_bad(lfd, title, b0, form, n, p): i64 {
     test_group(title);
-    _cf_bad_client(lfd, b0, form, n, p);
-    _cf_bad_srv_frame(lfd, b0, form, n, p);
-    _cf_bad_srv_recv(lfd, b0, form, n, p);
+    _cf_bad_client(lfd, b0, form, n, p, 0);
+    _cf_bad_srv_frame(lfd, b0, form, n, p, 1);
+    _cf_bad_srv_recv(lfd, b0, form, n, p, 1);
     return 0;
 }
 
@@ -450,12 +467,14 @@ fn _cf_recv_groups(): i64 {
     assert_eq(_cf_pair(lfd, &pr), 1, "a loopback connection");
     var cws = ws_new(load64(&pr));
     store64(cws + 8, WS_OPEN);
+    assert_eq(ws_frame_fin(cws), 0, "before any frame ws_frame_fin is 0");
     var sfd = load64(&pr + 8);
     assert_eq(_cf_put(sfd, 0x8A, 7, 125, p125, 0), 1, "the peer sends a 125-byte PONG (8A 7D), then a TEXT \"k\"");
     var d = ws_recv_frame(cws, &op, &ln);
     assert_neq(d, 0, "ws_recv_frame returns the PONG");
     assert_eq(load64(&op), WS_OP_PONG, "... opcode PONG");
     assert_eq(load64(&ln), 125, "... 125 bytes");
+    assert_eq(ws_frame_fin(cws), 1, "... ws_frame_fin is 1 for it");
     d = ws_recv_frame(cws, &op, &ln);
     assert_neq(d, 0, "... then the TEXT");
     assert_eq(load64(&ln), 1, "... 1 byte");
@@ -464,8 +483,10 @@ fn _cf_recv_groups(): i64 {
     assert_neq(d, 0, "ws_recv_frame returns it");
     assert_eq(load64(&op), WS_OP_TEXT, "... opcode TEXT");
     assert_eq(load64(&ln), 5, "... 5 bytes");
+    assert_eq(ws_frame_fin(cws), 0, "... ws_frame_fin is 0: more of its message follows");
     d = ws_recv_frame(cws, &op, &ln);
     assert_eq(load64(&ln), 1, "... then the TEXT \"k\"");
+    assert_eq(ws_frame_fin(cws), 1, "... ws_frame_fin is 1 again");
     assert_eq(ws_state(cws), WS_OPEN, "the connection is still OPEN");
     ws_close(cws);
     sock_close(sfd);
@@ -474,6 +495,7 @@ fn _cf_recv_groups(): i64 {
     assert_eq(_cf_pair(lfd, &pr), 1, "a loopback connection");
     var cfd = load64(&pr);
     var sws = ws_server_new(load64(&pr + 8));
+    assert_eq(ws_server_frame_fin(sws), 0, "before any frame ws_server_frame_fin is 0");
     assert_eq(_cf_put(cfd, 0x89, 7, 125, p125, 1), 1, "the peer sends a masked 125-byte PING (89 FD), then \"k\"");
     assert_eq(ws_server_recv_frame(sws, buf, 512, &op), 125, "ws_server_recv_frame returns 125");
     assert_eq(load64(&op), WS_OP_PING, "... opcode PING");
@@ -486,11 +508,13 @@ fn _cf_recv_groups(): i64 {
     assert_eq(_cf_put(cfd, 0x01, 7, 5, "hello", 1), 1, "the peer sends a masked TEXT, FIN clear, then \"k\"");
     assert_eq(ws_server_recv_frame(sws, buf, 512, &op), 5, "ws_server_recv_frame returns 5");
     assert_eq(load64(&op), WS_OP_TEXT, "... opcode TEXT");
+    assert_eq(ws_server_frame_fin(sws), 0, "... ws_server_frame_fin is 0: more of its message follows");
     assert_eq(ws_server_recv_frame(sws, buf, 512, &op), 1, "... then the TEXT \"k\"");
+    assert_eq(ws_server_frame_fin(sws), 1, "... ws_server_frame_fin is 1 again");
     sock_close(cfd);
     sock_close(ws_server_fd(sws));
 
-    test_group("ws_server_recv: a 125-byte PING is answered, and a TEXT with FIN clear is returned");
+    test_group("ws_server_recv: a 125-byte PING is answered, and a TEXT with FIN clear is read on from");
     assert_eq(_cf_pair(lfd, &pr), 1, "a loopback connection");
     cfd = load64(&pr);
     sws = ws_server_new(load64(&pr + 8));
@@ -499,12 +523,12 @@ fn _cf_recv_groups(): i64 {
     assert_neq(m, 0, "ws_server_recv returns the TEXT after the PING");
     if (m != 0) { assert_eq(streq(m, "k"), 1, "... \"k\""); }
     assert_eq(_cf_srv_frame(cfd, WS_OP_PONG, 0 - 1, p125, 125), 1, "... the peer reads the pong: 8A 7D, 125 bytes");
-    assert_eq(_cf_put(cfd, 0x01, 7, 5, "hello", 1), 1, "the peer sends a masked TEXT, FIN clear, then \"k\"");
+    # (Through 6.8.2 the TEXT was returned at once, as a message of its own: ws_fragments_joined.tcyr.)
+    var two = "\x01\x85\x00\x00\x00\x00hello\x80\x81\x00\x00\x00\x00k";
+    assert_eq(sock_send_all(cfd, two, 18), 18, "the peer sends a masked TEXT, FIN clear, then its last part \"k\"");
     m = ws_server_recv(sws);
-    assert_neq(m, 0, "ws_server_recv returns it");
-    if (m != 0) { assert_eq(streq(m, "hello"), 1, "... \"hello\""); }
-    m = ws_server_recv(sws);
-    assert_neq(m, 0, "... then the TEXT \"k\"");
+    assert_neq(m, 0, "ws_server_recv returns the message");
+    if (m != 0) { assert_eq(streq(m, "hellok"), 1, "... \"hellok\""); }
     assert_eq(ws_server_state(sws), WS_OPEN, "the connection is still OPEN");
     sock_close(cfd);
     sock_close(ws_server_fd(sws));
@@ -518,6 +542,29 @@ fn _cf_recv_groups(): i64 {
     _cf_bad(lfd, "a fragmented PONG (FIN clear, 5 bytes) fails the connection", 0x0A, 7, 5, p125);
     _cf_bad(lfd, "a fragmented CLOSE (FIN clear, code 1000) fails the connection", 0x08, 7, 2, cc);
     _cf_bad(lfd, "a fragmented reserved control opcode 0xF (FIN clear, empty) fails the connection", 0x0F, 7, 0, p125);
+
+    # 6.8.3: the other frames RFC 6455 forbids.
+    _cf_bad(lfd, "a TEXT with RSV1 set (a compressed one) fails the connection", 0xC1, 7, 5, p125);
+    _cf_bad(lfd, "a TEXT with RSV2 set fails the connection", 0xA1, 7, 5, p125);
+    _cf_bad(lfd, "a BINARY with RSV3 set (16-bit length) fails the connection", 0x92, 16, 126, p126);
+    _cf_bad(lfd, "a PING with RSV1 set fails the connection", 0xC9, 7, 5, p125);
+    _cf_bad(lfd, "reserved opcode 3 fails the connection", 0x83, 7, 5, p125);
+    _cf_bad(lfd, "reserved opcode 7, FIN clear, fails the connection", 0x07, 7, 5, p125);
+    _cf_bad(lfd, "reserved control opcode 0xB, 5 bytes, fails the connection", 0x8B, 7, 5, p125);
+    _cf_bad(lfd, "reserved control opcode 0xF, empty, fails the connection", 0x8F, 7, 0, p125);
+    var shape = 0;
+    while (shape < 3) {
+        test_group("the wrong masking fails the connection: masked to the client, unmasked to the server");
+        var first = 0x81;                       # a TEXT, an empty PING, a BINARY of 200 bytes
+        var form = 7;
+        var len = 5;
+        if (shape == 1) { first = 0x89; len = 0; }
+        if (shape == 2) { first = 0x82; form = 16; len = 200; }
+        _cf_bad_client(lfd, first, form, len, p200, 1);
+        _cf_bad_srv_frame(lfd, first, form, len, p200, 0);
+        _cf_bad_srv_recv(lfd, first, form, len, p200, 0);
+        shape += 1;
+    }
 
     test_group("client: ws_recv_frame_timeout reads through the same rule (WS_RECV_CLOSED)");
     var stt[8];

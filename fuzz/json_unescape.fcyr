@@ -1,0 +1,277 @@
+# Fuzz: a JSON string's body, from outside, through lib/str.cyr str_json_unescape and str_json_unescape_cstr
+# (#derive(Serialize) and every reader of a JSON string decode with them), and back from the escaper,
+# str_builder_add_json_str and str_builder_add_json_cstr.
+#
+# A case is a body written piece by piece beside the bytes it must decode to: plain bytes, the named escapes,
+# `\uHHHH` in both cases of the hex, surrogate pairs, halves of one, `\u` with a digit missing or wrong, a backslash
+# before any other byte, and at the end one of a cut escape or a lone backslash. One case in three then has bytes
+# damaged, and says nothing about the answer but (a), (b) and (d).
+#
+# Properties:
+#   (a) no fault, and no read past the body: it ends at a closed page (fz_edge). The same body inside a larger buffer,
+#       followed by the rest of an escape, decodes the same.
+#   (b) the answer is no longer than the body, with a NUL after it.
+#   (c) the answer is the bytes the pieces stand for.
+#   (d) the C string is the Str's bytes up to the first NUL.
+#   (e) any bytes, escaped and decoded again, are the same bytes, and what the escaper writes is a JSON string: quotes
+#       around it, no control byte and no quote inside that is not escaped, each byte in its shortest escape.
+# CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "fuzz/fz_driver.cyr"
+
+const FJ_CASES = 60000;
+const FJ_ROOM = 1024;
+
+var fj_name = "json unescape fuzz";
+var fj_body = 0;             # the body as written, and its length
+var fj_n = 0;
+var fj_want = 0;             # the bytes it stands for
+var fj_wn = 0;
+var fj_high = 0;             # the high surrogate the last piece was, or 0
+
+fn fj_show(p, n): i64 {
+    var hex = "0123456789abcdef";
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c >= 32 && c < 127) { print(p + i, 1); }
+        else {
+            print("<", 1);
+            print(hex + (c >> 4), 1);
+            print(hex + (c & 15), 1);
+            print(">", 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fj_fail(what): i64 {
+    print(fj_name, strlen(fj_name));
+    print(": ", 2);
+    print(what, strlen(what));
+    print("\n  body ", 8);
+    fj_show(fj_body, fj_n);
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+fn fj_put(c): i64 {
+    store8(fj_body + fj_n, c);
+    fj_n = fj_n + 1;
+    return 0;
+}
+
+# A byte the body stands for. It parts a high surrogate from what comes next.
+fn fj_mean(c): i64 {
+    store8(fj_want + fj_wn, c);
+    fj_wn = fj_wn + 1;
+    fj_high = 0;
+    return 0;
+}
+
+# Code point c, as UTF-8.
+fn fj_mean_cp(c): i64 {
+    if (c < 0x80) { return fj_mean(c); }
+    if (c < 0x800) { fj_mean(0xC0 | (c >> 6)); return fj_mean(0x80 | (c & 63)); }
+    if (c < 0x10000) { fj_mean(0xE0 | (c >> 12)); }
+    else { fj_mean(0xF0 | (c >> 18)); fj_mean(0x80 | ((c >> 12) & 63)); }
+    fj_mean(0x80 | ((c >> 6) & 63));
+    return fj_mean(0x80 | (c & 63));
+}
+
+# The low `digits` hex digits of v, each in either case.
+fn fj_hex(v, digits): i64 {
+    while (digits > 0) {
+        digits = digits - 1;
+        var set = "0123456789abcdef";
+        if (fz_one_in(2) == 1) { set = "0123456789ABCDEF"; }
+        fj_put(load8(set + ((v >> (digits * 4)) & 15)));
+    }
+    return 0;
+}
+
+# `\uHHHH` for the UTF-16 unit u: a character, half of a pair, or the second half after the first.
+fn fj_unit(u): i64 {
+    var high = fj_high;
+    fj_put(92);
+    fj_put(117);
+    fj_hex(u, 4);
+    if (u >= 0xDC00 && u <= 0xDFFF && high != 0) {
+        fj_wn = fj_wn - 3;                        # the U+FFFD the first half was
+        return fj_mean_cp(0x10000 + ((high - 0xD800) << 10) + (u - 0xDC00));
+    }
+    if (u < 0xD800 || u > 0xDFFF) { return fj_mean_cp(u); }
+    fj_mean_cp(0xFFFD);
+    if (u < 0xDC00) { fj_high = u; }
+    return 0;
+}
+
+# A byte for itself: any but a backslash.
+fn fj_plain(): i64 {
+    var c = fz_below(256);
+    if (fz_one_in(2) == 1) { c = load8("uDd8bfnrt\"/0a" + fz_below(13)); }
+    if (c == 92) { c = 0; }
+    fj_put(c);
+    return fj_mean(c);
+}
+
+fn fj_piece(): i64 {
+    var r = fz_below(12);
+    if (r < 3) { return fj_plain(); }
+    if (r == 3) {
+        var i = fz_below(8);
+        fj_put(92);
+        fj_put(load8("\"\\/bfnrt" + i));
+        return fj_mean(load8("\"\\/\b\f\n\r\t" + i));
+    }
+    if (r == 4) { return fj_unit(fz_below(0x100)); }
+    if (r == 5) { return fj_unit(fz_below(0x10000)); }
+    if (r == 6) { return fj_unit(0xD800 + fz_below(0x400)); }
+    if (r == 7) { return fj_unit(0xDC00 + fz_below(0x400)); }
+    if (r < 10) { fj_unit(0xD800 + fz_below(0x400)); return fj_unit(0xDC00 + fz_below(0x400)); }
+    if (r == 10) {                                # `\u` and up to three digits, then a byte that is none
+        var k = fz_below(4);
+        fj_put(92);
+        fj_put(117);
+        fj_mean(117);
+        while (k > 0) {
+            var from = fj_n;
+            fj_hex(fz_below(16), 1);
+            fj_mean(load8(fj_body + from));
+            k = k - 1;
+        }
+        var no = load8("gG:@`/ \"" + fz_below(8));
+        fj_put(no);
+        return fj_mean(no);
+    }
+    var c = fz_below(256);                        # a backslash before any byte that names no escape
+    var named = "bfnrtu";
+    while (load8(named) != 0) { if (load8(named) == c) { c = 120; } named = named + 1; }
+    fj_put(92);
+    fj_put(c);
+    return fj_mean(c);
+}
+
+# The end of a body cut short: `\`, or `\u` and up to three digits.
+fn fj_tail(): i64 {
+    if (fz_one_in(3) == 0) { return 0; }
+    fj_put(92);
+    if (fz_one_in(3) == 1) { return fj_mean(92); }
+    fj_put(117);
+    fj_mean(117);
+    var k = fz_below(4);
+    while (k > 0) {
+        var from = fj_n;
+        fj_hex(fz_below(16), 1);
+        fj_mean(load8(fj_body + from));
+        k = k - 1;
+    }
+    return 0;
+}
+
+# The decode of the n bytes at p, checked against the bytes it must be when `known`; its Str.
+fn fj_decode(p, n, known): i64 {
+    var s = str_json_unescape(p, n);
+    var c = str_json_unescape_cstr(p, n);
+    if (s == 0 || c == 0) { fj_fail("an allocation was refused"); }
+    var len = str_len(s);
+    var d = str_data(s);
+    if (len < 0 || len > n) { fj_fail("the answer is longer than the body"); }
+    if (load8(d + len) != 0) { fj_fail("the answer has no NUL after it"); }
+    if (known == 1) {
+        if (len != fj_wn) { fj_fail("the answer is not as long as what the body stands for"); }
+        if (memeq(d, fj_want, len) != 1) { fj_fail("the answer is not what the body stands for"); }
+    }
+    var i = 0;
+    while (load8(d + i) != 0) {
+        if (load8(c + i) != load8(d + i)) { fj_fail("the C string is not the Str"); }
+        i = i + 1;
+    }
+    if (load8(c + i) != 0) { fj_fail("the C string goes on after the Str's first NUL"); }
+    return s;
+}
+
+# The bytes of fj_want through the escaper and back.
+fn fj_back(ar): i64 {
+    var sb = str_builder_new();
+    var src = str_new(fz_edge(ar, fj_want, fj_wn), fj_wn);
+    str_builder_add_json_str(sb, src);
+    var out = str_builder_build(sb);
+    var p = str_data(out);
+    var n = str_len(out);
+    if (n < 2 || load8(p) != 34 || load8(p + n - 1) != 34) { fj_fail("the escaped text has no quotes around it"); }
+    # RFC 8259: the two-byte form where there is one, \u00HH for the other control bytes, else the byte
+    var room = 2;
+    var i = 0;
+    while (i < fj_wn) {
+        var b = load8(fj_want + i);
+        if (b == 34 || b == 92 || (b >= 8 && b <= 13 && b != 11)) { room = room + 2; }
+        elif (b < 32) { room = room + 6; }
+        else { room = room + 1; }
+        i = i + 1;
+    }
+    if (n != room) { fj_fail("the escaped text is not as long as its bytes' escapes"); }
+    i = 1;
+    while (i < n - 1) {
+        var c = load8(p + i);
+        if (c < 32 || c == 34) { fj_fail("the escaped text holds a byte that ends or breaks a JSON string"); }
+        if (c == 92) { i = i + 1; }
+        i = i + 1;
+    }
+    if (i != n - 1) { fj_fail("the escaped text ends in the middle of an escape"); }
+    fz_mix_bytes(p, n);
+    fj_decode(fz_edge(ar, p + 1, n - 2), n - 2, 1);
+    # the C string form: the bytes up to the first NUL
+    store8(fj_want + fj_wn, 0);
+    fj_wn = strlen(fj_want);
+    var sb2 = str_builder_new();
+    str_builder_add_json_cstr(sb2, fz_edge(ar, fj_want, fj_wn + 1));
+    out = str_builder_build(sb2);
+    p = str_data(out);
+    n = str_len(out);
+    if (n < 2 || load8(p) != 34 || load8(p + n - 1) != 34) { fj_fail("the escaped C string has no quotes around it"); }
+    fj_decode(fz_edge(ar, p + 1, n - 2), n - 2, 1);
+    return 0;
+}
+
+fn fj_case(k): i64 {
+    var ar = fz_arena();
+    alloc_push(ar);
+    fj_n = 0;
+    fj_wn = 0;
+    fj_high = 0;
+    var pieces = fz_below(12);
+    while (pieces > 0) { fj_piece(); pieces = pieces - 1; }
+    fj_tail();
+    var known = 1;
+    if (fz_one_in(3) == 1) { known = 0; fj_n = fz_mutate(fj_body, fj_n, FJ_ROOM); }
+    var s = fj_decode(fz_edge(ar, fj_body, fj_n), fj_n, known);
+    fz_mix_bytes(str_data(s), str_len(s));
+    # inside a larger buffer: the bytes after it would finish an escape it cut
+    var big = alloc_via(ar, fj_n + 16);
+    memcpy(big, fj_body, fj_n);
+    memcpy(big + fj_n, "0041\\uDC00\\uDC00", 16);
+    if (str_eq(fj_decode(big, fj_n, known), s) != 1) { fj_fail("the bytes after a body change its answer"); }
+    fj_back(ar);
+    alloc_pop();
+    return 0;
+}
+
+alloc_init();
+fj_body = alloc(FJ_ROOM);
+fj_want = alloc(FJ_ROOM);
+fz_edge(fz_arena(), "x", 1);
+if (fz_edge_closed() == 0) {
+    println("json unescape fuzz: this host closes no page: only --poison sees a read past an input");
+}
+var _ec = fz_run(fj_name, FJ_CASES, &fj_case);
+sys_exit(_ec);

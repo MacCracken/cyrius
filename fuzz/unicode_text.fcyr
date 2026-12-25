@@ -1,0 +1,433 @@
+# Fuzz: text from outside through lib/unicode: the UTF-8 decoder and the validity check (utf8.cyr), the four
+# normal forms (normalize.cyr), str_lower_unicode and str_upper_unicode (casefold.cyr).
+#
+# A case is a text of up to some 500 characters: words of several scripts, Hangul as letters and as syllables,
+# characters that decompose far (U+FDFA is 18 code points), now and then a run of 20 to 100 combining marks, which
+# is past the 32 code points str_normalize keeps on its stack. One case in three then has bytes damaged.
+#
+# Properties:
+#   (a) no fault, and no read past the text: it ends at a closed page (fz_edge), or stands in a larger buffer whose
+#       next bytes would change the answer.
+#   (b) unicode_decode_utf8 answers what a table of the lead bytes says at every offset, moves on by 1 to 4 bytes and
+#       never past the end; unicode_utf8_valid is 1 exactly when no step was bad.
+#   (c) each normal form is what the definition gives, done the slow way over the whole text at once: every code
+#       point decomposed all the way, the marks sorted by class, the pairs composed. It shares the public one-step
+#       functions with the module, not its segments, its table of what may change or its sorts.
+#   (d) each form of a text in that form is the text itself. NFC of the NFD is the NFC, NFD of the NFC the NFD, and
+#       so for the K forms, also from the plain ones.
+#   (e) the lower and the upper case are each character's own; a sigma's from the characters around it.
+#   (f) every answer is UTF-8 with a NUL after it, and a one-step decomposition writes inside the slots it was given.
+# Lowering a text twice is not claimed to change nothing: U+0130 becomes two characters, and a sigma its neighbours'.
+# CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/unicode/utf8.cyr"
+include "lib/unicode/normalize.cyr"
+include "lib/unicode/casefold.cyr"
+include "lib/unicode/properties.cyr"
+include "fuzz/fz_driver.cyr"
+
+const FU_CASES = 6000;
+const FU_BYTES = 2048;       # the text's room
+const FU_OUT = 65536;        # the slow way's: U+FDFA is 33 bytes for 3
+const FU_CPS = 20000;
+
+var fu_name = "unicode text fuzz";
+var fu_text = 0;             # the case's bytes
+var fu_n = 0;
+var fu_cp = 0;               # its code points, a bad sequence one U+FFFD
+var fu_cn = 0;
+var fu_all = 0;              # the slow way's code points, and their count
+var fu_an = 0;
+var fu_out = 0;              # the bytes an answer must have
+var fu_on = 0;
+var fu_changed = 0;          # texts that a form changed
+
+fn fu_fail(what): i64 {
+    var hex = "0123456789abcdef";
+    print(fu_name, strlen(fu_name));
+    print(": ", 2);
+    print(what, strlen(what));
+    print("\n  text ", 8);
+    var i = 0;
+    while (i < fu_n) {
+        print(hex + (load8(fu_text + i) >> 4), 1);
+        print(hex + (load8(fu_text + i) & 15), 1);
+        i = i + 1;
+    }
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# ── a text ─────────────────────────────────────────────────────────────────────────────────────────
+
+fn fu_encode(d, c): i64 {
+    if (c < 0x80) { store8(d, c); return 1; }
+    if (c < 0x800) { store8(d, 0xC0 | (c >> 6)); store8(d + 1, 0x80 | (c & 63)); return 2; }
+    var n = 3;
+    if (c < 0x10000) { store8(d, 0xE0 | (c >> 12)); }
+    else {
+        store8(d, 0xF0 | (c >> 18));
+        store8(d + 1, 0x80 | ((c >> 12) & 63));
+        n = 4;
+    }
+    store8(d + n - 2, 0x80 | ((c >> 6) & 63));
+    store8(d + n - 1, 0x80 | (c & 63));
+    return n;
+}
+
+fn fu_put(c): i64 {
+    if (fu_n + 4 <= FU_BYTES) { fu_n = fu_n + fu_encode(fu_text + fu_n, c); }
+    return 0;
+}
+
+# The ranges a word is drawn from.
+const FU_SCRIPTS = 26;
+var fu_scripts: i64[52] = {
+    0x20, 0x7E,            0xA0, 0xFF,            0x100, 0x24F,          0x370, 0x3FF,
+    0x400, 0x45F,          0x5B0, 0x5EA,          0x620, 0x65F,          0x928, 0x94D,
+    0x9C7, 0x9DD,          0xBC6, 0xBD7,          0xDCF, 0xDDF,          0xE40, 0xE4B,
+    0xF71, 0xF81,          0x1E00, 0x1EFF,        0x1F00, 0x1FFF,        0x2000, 0x206F,
+    0x2100, 0x218F,        0x3041, 0x30FF,        0x3131, 0x318E,        0x3300, 0x33FF,
+    0xF900, 0xFAFF,        0xFB00, 0xFB4F,        0xFDF0, 0xFDFC,        0xFF01, 0xFFEE,
+    0x1D15E, 0x1D1C0,      0x1D400, 0x1D7FF
+};
+# Characters a word is spiked with: those the module has a rule for, and the ends of ranges.
+const FU_ODD = 24;
+var fu_odd: i64[24] = {
+    0x130, 0x3A3, 0x3C2, 0x3C3, 0xDF, 0x1E9E, 0x2BC, 0x2B0, 0x345, 0x340, 0x344, 0x200D,
+    0x212B, 0x1D6, 0x1D5, 0xFDFA, 0xFFFD, 0xD7FF, 0xE000, 0xFFFF, 0x10000, 0x10FFFF, 0x110BA, 0x2F800
+};
+# Marks of many classes, one of them past the first plane.
+const FU_MARKS = 16;
+var fu_marks: i64[16] = {
+    0x300, 0x301, 0x308, 0x323, 0x327, 0x31B, 0x345, 0x5B0, 0x64B, 0x93C, 0x94D, 0x3099, 0x302A, 0x1DCE, 0x1D165, 0x30A
+};
+
+fn fu_words(): i64 {
+    fu_n = 0;
+    var words = fz_below(8);
+    while (words > 0) {
+        var kind = fz_below(10);
+        var len = 1 + fz_below(6);
+        var i = 0;
+        if (kind < 5) {
+            var s = fz_below(FU_SCRIPTS) * 2;
+            while (i < len) {
+                fu_put(fu_scripts[s] + fz_below(fu_scripts[s + 1] - fu_scripts[s] + 1));
+                if (fz_one_in(3) == 1) { fu_put(fu_marks[fz_below(FU_MARKS)]); }
+                i = i + 1;
+            }
+        } elif (kind == 5) {                      # Hangul: letters that compose, syllables with a last letter to come
+            while (i < len) {
+                if (fz_one_in(2) == 1) { fu_put(0x1100 + fz_below(20)); fu_put(0x1160 + fz_below(23)); }
+                elif (fz_one_in(4) == 1) { fu_put(0xAC00 + fz_below(11172)); }
+                else { fu_put(0xAC00 + fz_below(399) * 28); }
+                if (fz_one_in(2) == 1) { fu_put(0x11A6 + fz_below(30)); }
+                i = i + 1;
+            }
+        } elif (kind == 6) {                      # one letter under many marks
+            if (fz_one_in(4) == 0) { fu_put(97 + fz_below(26)); }
+            len = 20 + fz_below(81);
+            while (i < len) { fu_put(fu_marks[fz_below(FU_MARKS)]); i = i + 1; }
+        } elif (kind == 7) {                      # sigmas
+            while (i < len) {
+                var g = fz_below(4);
+                if (g == 0) { fu_put(0x391 + fz_below(17)); }
+                elif (g == 1) { fu_put(fu_odd[6 + fz_below(6)]); }
+                else { fu_put(0x3A3); }
+                i = i + 1;
+            }
+        } elif (kind == 8) { while (i < len) { fu_put(fu_odd[fz_below(FU_ODD)]); i = i + 1; } }
+        else {                                    # anywhere
+            while (i < len) {
+                var c = fz_below(0x110000);
+                if (c < 0xD800 || c > 0xDFFF) { fu_put(c); }
+                i = i + 1;
+            }
+        }
+        if (fz_one_in(2) == 1) { fu_put(32); }
+        words = words - 1;
+    }
+    return 0;
+}
+
+# ── the slow way ───────────────────────────────────────────────────────────────────────────────────
+
+# The second byte's range for a lead: lead from, to, the character's bytes, second from, to.
+var fu_leads: i64[45] = {
+    0x00, 0x7F, 1, 0, 0,          0xC2, 0xDF, 2, 0x80, 0xBF,    0xE0, 0xE0, 3, 0xA0, 0xBF,
+    0xE1, 0xEC, 3, 0x80, 0xBF,    0xED, 0xED, 3, 0x80, 0x9F,    0xEE, 0xEF, 3, 0x80, 0xBF,
+    0xF0, 0xF0, 4, 0x90, 0xBF,    0xF1, 0xF3, 4, 0x80, 0xBF,    0xF4, 0xF4, 4, 0x80, 0x8F
+};
+
+# The step at the text's byte i: the bytes of the character there with the character in fu_seen, or 0 - the
+# bytes that could still have begun one, at least 1, with U+FFFD.
+var fu_seen = 0;
+fn fu_step(i): i64 {
+    var b = load8(fu_text + i);
+    var r = 0;
+    fu_seen = 0xFFFD;
+    while (r < 45) {
+        if (b >= fu_leads[r] && b <= fu_leads[r + 1]) {
+            var need = fu_leads[r + 2];
+            var c = b;
+            if (need > 1) { c = b & (0xFF >> (need + 1)); }
+            var k = 1;
+            while (k < need) {
+                var lo = 0x80;
+                var hi = 0xBF;
+                if (k == 1) { lo = fu_leads[r + 3]; hi = fu_leads[r + 4]; }
+                if (i + k >= fu_n) { return 0 - k; }
+                var x = load8(fu_text + i + k);
+                if (x < lo || x > hi) { return 0 - k; }
+                c = (c << 6) | (x & 63);
+                k = k + 1;
+            }
+            fu_seen = c;
+            return need;
+        }
+        r = r + 5;
+    }
+    return 0 - 1;
+}
+
+fn fu_expand(c, compat): i64 {
+    var one: i64[19];
+    var k = 0;
+    if (compat == 1) { k = unicode_compat_decomp(c, &one, 18); } else { k = unicode_canonical_decomp(c, &one, 18); }
+    if (k < 1) { fu_fail("a code point has no decomposition, not even itself"); }
+    if (k == 1 && one[0] == c) {
+        if (fu_an >= FU_CPS) { fu_fail("the harness's room for code points is too small"); }
+        store64(fu_all + fu_an * 8, (unicode_canonical_combining_class(c) << 32) | c);
+        fu_an = fu_an + 1;
+        return 0;
+    }
+    var i = 0;
+    while (i < k) { fu_expand(one[i], compat); i = i + 1; }
+    return 0;
+}
+
+# A slot of fu_all is a code point, its combining class from bit 32 up.
+fn fu_all_at(i): i64 { return load64(fu_all + i * 8); }
+
+# The text in `form`, into fu_out.
+fn fu_normal(form): i64 {
+    var i = 0;
+    fu_an = 0;
+    while (i < fu_cn) { fu_expand(load64(fu_cp + i * 8), form >= NFKC); i = i + 1; }
+    # each mark back past those of a higher class
+    i = 1;
+    while (i < fu_an) {
+        var c = fu_all_at(i);
+        var j = i;
+        while ((c >> 32) > 0 && j > 0 && (fu_all_at(j - 1) >> 32) > (c >> 32)) {
+            store64(fu_all + j * 8, fu_all_at(j - 1));
+            j = j - 1;
+        }
+        store64(fu_all + j * 8, c);
+        i = i + 1;
+    }
+    if (form == NFC || form == NFKC) {
+        # each code point onto the last starter, unless one of its class or a higher one, or a starter, is between
+        var n = 0;
+        var last = 0 - 1;                         # the starter's slot
+        i = 0;
+        while (i < fu_an) {
+            var c2 = fu_all_at(i);
+            var joined = 0;
+            if (last >= 0) {
+                var free = last == n - 1;
+                if (free == 0) { free = (fu_all_at(n - 1) >> 32) < (c2 >> 32); }
+                if (free == 1) { joined = unicode_compose(fu_all_at(last), c2 & 0x1FFFFF); }
+            }
+            if (joined != 0) { store64(fu_all + last * 8, joined); }
+            else {
+                store64(fu_all + n * 8, c2);
+                if ((c2 >> 32) == 0) { last = n; }
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        fu_an = n;
+    }
+    fu_on = 0;
+    i = 0;
+    while (i < fu_an) { fu_on = fu_on + fu_encode(fu_out + fu_on, fu_all_at(i) & 0x1FFFFF); i = i + 1; }
+    return 0;
+}
+
+# What stands beside a sigma at slot `i`, going by `by`: 1 when the first character that is not case-ignorable is
+# cased.
+fn fu_beside(i, by): i64 {
+    i = i + by;
+    while (i >= 0 && i < fu_cn) {
+        var c = load64(fu_cp + i * 8);
+        if (unicode_is_case_ignorable(c) == 0) { return unicode_is_cased(c); }
+        i = i + by;
+    }
+    return 0;
+}
+
+# The text in lower case (`up` 0) or upper case, into fu_out.
+fn fu_case_of(up): i64 {
+    var i = 0;
+    fu_on = 0;
+    while (i < fu_cn) {
+        var c = load64(fu_cp + i * 8);
+        if (up == 1) { c = unicode_to_upper(c); }
+        elif (c == 0x130) { fu_on = fu_on + fu_encode(fu_out + fu_on, 0x69); c = 0x307; }
+        elif (c == 0x3A3) {
+            c = 0x3C3;
+            if (fu_beside(i, 0 - 1) == 1 && fu_beside(i, 1) == 0) { c = 0x3C2; }
+        }
+        else { c = unicode_to_lower(c); }
+        fu_on = fu_on + fu_encode(fu_out + fu_on, c);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── a case ─────────────────────────────────────────────────────────────────────────────────────────
+
+# `s` is the answer: the bytes of fu_out, a NUL after them, all of it UTF-8.
+fn fu_is(s, what): i64 {
+    if (s == 0) { fu_fail("an allocation was refused"); }
+    if (str_len(s) != fu_on) { fu_fail(what); }
+    if (memeq(str_data(s), fu_out, fu_on) != 1) { fu_fail(what); }
+    if (load8(str_data(s) + fu_on) != 0) { fu_fail("an answer has no NUL after it"); }
+    if (unicode_utf8_valid(str_data(s), fu_on) != 1) { fu_fail("an answer is not UTF-8"); }
+    fz_mix_bytes(str_data(s), fu_on);
+    return 0;
+}
+
+# The n bytes at p as an input: at a closed page, or with a letter, a mark or the rest of a character after them.
+fn fu_place(ar, p, n): i64 {
+    if (fz_one_in(2) == 1) { return fz_edge(ar, p, n); }
+    var after = "abcdefgh\xCC\x81\xCC\x81\xCC\x81\xCC\x81\x80\x80\x80\x80\x80\x80\x80\x80";
+    var at = fz_below(8);
+    var b = alloc_via(ar, at + n + 8);
+    if (b == 0) { fu_fail("an allocation was refused"); }
+    memcpy(b + at, p, n);
+    memcpy(b + at + n, after + fz_below(3) * 8, 8);
+    return b + at;
+}
+
+fn fu_str(ar, p, n): i64 { return str_new(fu_place(ar, p, n), n); }
+
+fn fu_decode(p): i64 {
+    var cp = 0;
+    var i = 0;
+    var bad = 0;
+    fu_cn = 0;
+    while (i < fu_n) {
+        var want = fu_step(i);
+        var got = unicode_decode_utf8(p, i, fu_n, &cp);
+        if (got != want || cp != fu_seen) { fu_fail("unicode_decode_utf8 is not the table's answer"); }
+        if (got < 0) { got = 0 - got; bad = 1; }
+        store64(fu_cp + fu_cn * 8, cp);
+        fu_cn = fu_cn + 1;
+        i = i + got;
+    }
+    if (i != fu_n) { fu_fail("a step went past the end"); }
+    if (unicode_utf8_valid(p, fu_n) != 1 - bad) { fu_fail("unicode_utf8_valid is not what the steps say"); }
+    # from inside a character too, and outside the text
+    if (fu_n > 0) {
+        i = fz_below(fu_n);
+        if (unicode_decode_utf8(p, i, fu_n, &cp) != fu_step(i)) { fu_fail("a step from inside is not the table's"); }
+    }
+    var off = fu_n + fz_below(3);
+    if (fz_one_in(2) == 1) { off = 0 - 1 - fz_below(3); }
+    if (unicode_decode_utf8(p, off, fu_n, &cp) != 0 || cp != 0xFFFD) { fu_fail("a step outside the text is not 0"); }
+    return 0;
+}
+
+# The one-step functions given fewer slots than they may need write in none past them, and a value that is no code
+# point is mapped to itself.
+fn fu_small_room(): i64 {
+    if (fu_cn == 0) { return 0; }
+    var c = load64(fu_cp + fz_below(fu_cn) * 8);
+    if (fz_one_in(8) == 1) {
+        c = 0x110000 + fz_rand() * 65537 * fz_rand();
+        if (fz_one_in(2) == 1) { c = 0 - c; }
+        if (unicode_to_upper(c) != c || unicode_to_lower(c) != c) { fu_fail("a value past U+10FFFF has a case"); }
+        if (unicode_canonical_combining_class(c) != 0) { fu_fail("a value past U+10FFFF has a combining class"); }
+        if (unicode_compose(c, 0x301) != 0 || unicode_compose(97, c) != 0) { fu_fail("such a value composes"); }
+    }
+    var slots: i64[20];
+    var cap = fz_below(20);
+    if (fz_one_in(2) == 1) { cap = fz_below(4); }
+    var which = fz_below(3);
+    var i = 0;
+    while (i < 20) { slots[i] = 0 - 7; i = i + 1; }
+    var n = 0;
+    if (which == 0) { n = unicode_canonical_decomp(c, &slots, cap); }
+    elif (which == 1) { n = unicode_compat_decomp(c, &slots, cap); }
+    else { n = unicode_fold(c, &slots, cap); }
+    if (n < 0 || n > cap) { fu_fail("a one-step function counts more than its slots"); }
+    i = cap;
+    while (i < 20) {
+        if (slots[i] != 0 - 7) { fu_fail("a one-step function wrote past its slots"); }
+        i = i + 1;
+    }
+    fz_mix(n);
+    return 0;
+}
+
+fn fu_case(k): i64 {
+    var ar = fz_arena();
+    alloc_push(ar);
+    fu_words();
+    if (fz_one_in(3) == 1) { fu_n = fz_mutate(fu_text, fu_n, FU_BYTES); }
+    fu_decode(fu_place(ar, fu_text, fu_n));
+    var f = 0;
+    while (f < 4) { fu_small_room(); f = f + 1; }
+    var forms: i64[4];
+    f = 0;
+    while (f < 4) {
+        fu_normal(f);
+        var s = fu_str(ar, fu_text, fu_n);
+        forms[f] = str_normalize(s, f);
+        fu_is(forms[f], "str_normalize is not what the definition gives");
+        if (str_eq_normalized(s, s, f) != 1) { fu_fail("a text is not equal to itself in a form"); }
+        if (fu_on != fu_n) { fu_changed = fu_changed + 1; }
+        f = f + 1;
+    }
+    fu_case_of(0);
+    fu_is(str_lower_unicode(fu_str(ar, fu_text, fu_n)), "str_lower_unicode is not its characters' lower case");
+    fu_case_of(1);
+    fu_is(str_upper_unicode(fu_str(ar, fu_text, fu_n)), "str_upper_unicode is not its characters' upper case");
+    # a form of a form is that form: a plain one of a plain one, a K form of any
+    f = 0;
+    while (f < 4) {
+        var from = fz_below(4);
+        if (f < NFKC) { from = from & 1; }
+        var again = str_normalize(fu_str(ar, str_data(forms[from]), str_len(forms[from])), f);
+        if (str_eq(again, forms[f]) != 1) { fu_fail("a form of a form is not the form"); }
+        f = f + 1;
+    }
+    alloc_pop();
+    if (k == FU_CASES - 1 && getenv("FZ_CASE") == 0) {
+        if (fu_changed < FU_CASES) { fu_fail("too few texts were changed by a form"); }
+    }
+    return 0;
+}
+
+alloc_init();
+fu_text = alloc(FU_BYTES);
+fu_cp = alloc(FU_BYTES * 8);
+fu_all = alloc(FU_CPS * 8);
+fu_out = alloc(FU_OUT);
+fz_edge(fz_arena(), "x", 1);
+if (fz_edge_closed() == 0) {
+    println("unicode text fuzz: this host closes no page: only --poison sees a read past an input");
+}
+var _ec = fz_run(fu_name, FU_CASES, &fu_case);
+sys_exit(_ec);

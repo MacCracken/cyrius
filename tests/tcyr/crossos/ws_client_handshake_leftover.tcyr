@@ -9,7 +9,9 @@
 # CHANGELOG [6.7.18]
 #
 # The peer is a plain loopback socket in this process: everything it sends is queued in the
-# kernel before the client reads, so the 101 and the frames arrive together.
+# kernel before the client reads, so the 101 and the frames arrive together. It cannot know the
+# client's key then, so the client is given RFC 6455's sample nonce (_ws_connect_key), whose accept
+# value the 101 carries (6.8.3: ws_connect checks it).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -69,7 +71,9 @@ fn _wl_group(): i64 {
     assert_eq(is_err_result(bt), 0, "bind 127.0.0.1:0");
     var st, sv = sock_listen(lfd, 8);
     assert_eq(is_err_result(st), 0, "listen");
-    var r101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n";
+    var r101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+    var nonce = "the sample nonce";
     var rl = strlen(r101);
     var w = alloc(16384);
     var pr[16];
@@ -81,7 +85,7 @@ fn _wl_group(): i64 {
     memcpy(w, r101, rl);
     var n = rl + _wl_text(w + rl, "hi", 2);
     assert_eq(sock_send_all(afd, w, n), n, "the peer queues its 101 and frame 'hi' together");
-    var ws = ws_connect(cfd, "/", "localhost");
+    var ws = _ws_connect_key(cfd, "/", "localhost", nonce);
     assert(ws != 0, "ws_connect returns a handle");
     assert_eq(ws_state(ws), WS_OPEN, "… OPEN");
     n = _wl_text(w, "yo", 2);
@@ -99,7 +103,8 @@ fn _wl_group(): i64 {
     assert_eq(_wl_pair(lfd, &pr), 1, "connection 2");
     cfd = load64(&pr);
     afd = load64(&pr + 8);
-    var head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Pad: ";
+    var head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nX-Pad: ";
     var hl = strlen(head);
     memcpy(w, head, hl);
     memset(w + hl, 0x7A, 600);
@@ -109,8 +114,8 @@ fn _wl_group(): i64 {
     n = n + _wl_text(w + n, "two", 3);
     store8(w + n, 0x81);                          # the third frame's first byte only
     n = n + 1;
-    assert_eq(sock_send_all(afd, w, n), n, "the peer queues a 690-byte 101, two frames and one byte of a third");
-    ws = ws_connect(cfd, "/", "localhost");
+    assert_eq(sock_send_all(afd, w, n), n, "the peer queues a 740-byte 101, two frames and one byte of a third");
+    ws = _ws_connect_key(cfd, "/", "localhost", nonce);
     assert_eq(ws_state(ws), WS_OPEN, "… OPEN");
     store8(w, 5);
     memcpy(w + 1, "three", 5);
@@ -133,7 +138,7 @@ fn _wl_group(): i64 {
     memcpy(w + hl + 9000, "\r\n\r\n", 4);
     n = hl + 9004;
     assert_eq(sock_send_all(afd, w, n), n, "the peer queues a 9 KiB header block");
-    ws = ws_connect(cfd, "/", "localhost");
+    ws = _ws_connect_key(cfd, "/", "localhost", nonce);
     assert(ws != 0, "ws_connect returns a handle");
     assert_eq(ws_state(ws), WS_CLOSED, "… CLOSED");
     sock_close(afd);
@@ -144,7 +149,7 @@ fn _wl_group(): i64 {
     cfd = load64(&pr);
     afd = load64(&pr + 8);
     assert_eq(sock_send_all(afd, r101, rl), rl, "the peer queues its 101");
-    ws = ws_connect(cfd, "/", "localhost");
+    ws = _ws_connect_key(cfd, "/", "localhost", nonce);
     assert_eq(ws_state(ws), WS_OPEN, "… OPEN");
     n = _wl_text(w, "solo", 4);
     assert_eq(sock_send_all(afd, w, n), n, "the peer sends 'solo'");

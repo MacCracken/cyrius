@@ -19,7 +19,8 @@
 #      exit 134 and `slice bounds violation` on stderr. The same probe on the real lib/ is the
 #      control: the graceful answer, exit 0.
 # Families: the async DNS answer parser and the judge before it (lib/async.cyr), the HTTP/1 response
-# parser (lib/http.cyr), the WebSocket client's frame reader (lib/ws.cyr), the WebSocket server's frame reader and its
+# parser (lib/http.cyr), the WebSocket client's frame reader and its reader of the server's 101
+# (lib/ws.cyr), the WebSocket server's frame reader and its
 # upgrade handshake's key (lib/ws_server.cyr), and the blocking resolver's DNS reply parser
 # (lib/net.cyr's _net_dns_answer / _net_dns_skip: a datagram from whoever answers the query,
 # brought under D1 by the 6.7.18 lib review).
@@ -215,36 +216,36 @@ caught "http status line" lib/http.cyr 'if (len < 12) { return result; }' '# (re
 
 # ── the WebSocket client's frame reader (lib/ws.cyr) ──
 echo "the WebSocket client's frame reader:"
-no_raw lib/ws.cyr ws_recv_frame _ws_header_end
-cat > "$T/wsc.cyr" <<'EOF'
+# Static only: a server's frame carries no mask (6.8.3), so the client walks no payload byte any more and
+# there is no bound of its own to take away. The unmask loop, and its M row, are the server's.
+no_raw lib/ws.cyr ws_recv_frame _ws_recv_header _ws_header_end ws_recv
+
+# ── the WebSocket client's reader of the answer to its upgrade (lib/ws.cyr) ──
+echo "the WebSocket client's handshake reader:"
+no_raw lib/ws.cyr _ws_is _ws_has_token _ws_head_line _ws_handshake_proven
+cat > "$T/wsl.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
-include "lib/str.cyr"
-include "lib/net.cyr"
-include "lib/bayan.cyr"
+include "lib/fmt.cyr"
 include "lib/ws.cyr"
-# a masked TEXT frame "abc" through a pipe (no file in the tree, no socket)
+# a header line the block ends in the middle of, on the heap with more bytes after it
 fn main(): i64 {
     alloc_init();
-    var fds[16];
-    sys_pipe(&fds);
-    var f[16];
-    store8(&f, 0x81); store8(&f + 1, 0x80 | 3);
-    store8(&f + 2, 1); store8(&f + 3, 2); store8(&f + 4, 3); store8(&f + 5, 4);
-    store8(&f + 6, 97 ^ 1); store8(&f + 7, 98 ^ 2); store8(&f + 8, 99 ^ 3);
-    sys_write(load32(&fds + 4), &f, 9);
-    sys_close(load32(&fds + 4));
-    var ws = ws_new(load32(&fds));
-    store64(ws + 8, WS_OPEN);
-    var m = ws_recv(ws);
-    if (m == 0) { syscall(1, 1, "(null)", 6); } else { syscall(1, 1, m, strlen(m)); }
+    var b = alloc(64);
+    memset(b, 120, 64);
+    memcpy(b, "Name: v", 7);
+    var f: i64[4];
+    _ws_head_line(b, 7, 0, &f);
+    fmt_int(load64(&f + 8));                  # the name's length, then the value's
+    syscall(1, 1, " ", 1);
+    fmt_int(load64(&f + 24));
     return 0;
 }
 var r = main();
 syscall(60, r);
 EOF
-caught "ws client unmask" lib/ws.cyr 'while (i < plen) {' 'while (i <= plen) {' wsc.cyr 'abc'
+caught "ws client header line" lib/ws.cyr 'while (e < n && s[e] != 10) { e += 1; }' 'while (s[e] != 10) { e += 1; }' wsl.cyr '4 1'
 
 # ── the WebSocket server's frame reader (lib/ws_server.cyr) ──
 echo "the WebSocket server's frame reader:"
@@ -284,7 +285,7 @@ caught "ws server unmask" lib/ws_server.cyr 'while (pi < len) {' 'while (pi <= l
 echo "the WebSocket server's upgrade handshake:"
 # 6.7.19: the handshake's body is ws_server_handshake_a, and its headers are judged in place
 # through _wss_header (bote's filing: they were heap copies).
-no_raw lib/ws_server.cyr ws_server_handshake ws_server_handshake_a _wss_header _wss_b64_char
+no_raw lib/ws_server.cyr ws_server_handshake ws_server_handshake_a _wss_header _wss_b64_char _wss_wants_upgrade
 cat > "$T/wsh.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

@@ -242,7 +242,7 @@
 #   R62 (6.7.23) tests/tcyr/crossos/derive_tagged_variants.tcyr — an inline enum's tagged JSON. Floors 95, 95.
 #   R63 (6.7.23) tests/tcyr/crossos/derive_debug.tcyr — #derive(Debug)'s text. Floors 47, 47.
 #   R64 - R66 (6.7.23) unicode_decode_strict (37 each), unicode_lower_full (37), unicode_properties (29); R67
-#       regex_empty_iteration.tcyr (3,411 native, 2,084 cx).
+#       regex_empty_iteration.tcyr (3,484 native, 2,121 cx since 6.8.3).
 #   R68 (6.8.1; the sankoch 2.10.3 refold) tests/tcyr/crossos/sankoch_outlives_an_alloc_scope.tcyr — the folded
 #       sankoch keeps its tables and its contexts' blocks out of a caller's alloc_push scope: 45 on each leg.
 #   R69 (6.8.1) tests/tcyr/crossos/tailcall_struct_ptr_params.tcyr — 157 on each leg; a by-value callee declared BELOW its
@@ -1176,7 +1176,7 @@ wrote_pair R65 tests/tcyr/crossos/unicode_lower_full.tcyr 37 37
 echo "R66 — unicode_properties.tcyr (Alphabetic, Cased, White_Space, N; 6.7.23):"
 wrote_pair R66 tests/tcyr/crossos/unicode_properties.tcyr 29 29
 echo "R67 — regex_empty_iteration.tcyr (a repeat over a body that can match empty, PCRE2's answers; 6.7.23):"
-wrote_pair R67 tests/tcyr/crossos/regex_empty_iteration.tcyr 3411 2084
+wrote_pair R67 tests/tcyr/crossos/regex_empty_iteration.tcyr 3484 2121
 
 # ── R68 — sankoch_outlives_an_alloc_scope (6.8.1): what the sankoch fold keeps is not a caller's scope's on cx ──
 echo "R68 — sankoch_outlives_an_alloc_scope.tcyr (the sankoch fold in an alloc_push step loop; 6.8.1):"

@@ -1,9 +1,9 @@
 # ws_recv_frame_short_reads.tcyr — 6.6.10 (CYRIUS-2026-0011): lib/ws.cyr's ws_recv_frame reads every
 # frame part EXACTLY and bounds the length a peer declares.
 #
-# ⛔ THE DEFECT. The extended-length, mask and payload reads were single unchecked sys_read
-# calls. A short read — routine for any frame larger than one TCP segment — left stale stack
-# bytes as the length or the mask, and the payload was reported complete when it was not; a
+# ⛔ THE DEFECT. The extended-length and payload reads were single unchecked sys_read calls. A
+# short read — routine for any frame larger than one TCP segment — left stale stack bytes as the
+# length, and the payload was reported complete when it was not; a
 # 1-byte header read closed the connection. The 64-bit length dropped its high 32 bits, and
 # `alloc(plen + 1)` took the peer's length unchecked, so a remote peer chose this process's
 # allocation size and a failed alloc was written through at `payload + plen`.
@@ -13,6 +13,9 @@
 # 32 bits set, a length above the cap. Group 2 (Linux / macOS) has a forked child write one valid
 # frame to a socketpair in pieces, with a pause between each, so every read the parent makes
 # returns short — the old reader closed the connection at the 1-byte header. CHANGELOG [6.6.10]
+# (Every frame here is a server's, so none is masked: a masked one ends the connection since 6.8.3,
+# crossos/ws_control_frame_limit.tcyr. The server's reader takes the mask in pieces in
+# ws_server_recv_frame_exact.tcyr.)
 include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/syscalls.cyr"
@@ -95,14 +98,14 @@ fn _wr_hdr(buf, op, len7): i64 {
 # Child: write `n` bytes of `buf` to `fd` in the given cut points, pausing between pieces so
 # the reader's sys_read returns each piece on its own.
 # The end offset of piece i: half the 2-byte header, the rest, half the 16-bit extended length,
-# the rest, half the mask, the rest, one payload byte, then the payload in two parts.
+# the rest, one payload byte, the next, three more, then the payload in two parts.
 fn _wr_cut(i, n): i64 {
     if (i == 0) { return 1; }
     if (i == 1) { return 2; }
     if (i == 2) { return 3; }
     if (i == 3) { return 4; }
-    if (i == 4) { return 6; }
-    if (i == 5) { return 8; }
+    if (i == 4) { return 5; }
+    if (i == 5) { return 6; }
     if (i == 6) { return 9; }
     if (i == 7) { return 150; }
     return n;
@@ -131,17 +134,15 @@ fn main(): i64 {
     var ln[8];
 
     test_group("6.6.10 — a complete frame still reads");
-    var p = _wr_hdr(buf, 1, 0x80 | 5);         # masked TEXT, 5 bytes
-    store8(buf + 2, 1); store8(buf + 3, 2); store8(buf + 4, 3); store8(buf + 5, 4);
-    var hi = "hello";
+    var p = _wr_hdr(buf, 1, 5);                # TEXT, 5 bytes
+    memcpy(buf + 2, "hello", 5);
     var k = 0;
-    while (k < 5) { store8(buf + 6 + k, load8(hi + k) ^ ((k & 3) + 1)); k = k + 1; }
-    var ws = _wr_ws(buf, 11);
+    var ws = _wr_ws(buf, 7);
     var d = ws_recv_frame(ws, &op, &ln);
-    assert(d != 0, "a masked 5-byte text frame is returned");
+    assert(d != 0, "a 5-byte text frame is returned");
     assert_eq(load64(&ln), 5, "len_out = 5");
     assert_eq(load64(&op), 1, "opcode TEXT");
-    assert_eq(streq(d, "hello"), 1, "unmasked to \"hello\"");
+    assert_eq(streq(d, "hello"), 1, "its payload is \"hello\"");
     assert_eq(ws_state(ws), WS_OPEN, "the connection stays OPEN");
     _wr_done(ws);
 
@@ -173,10 +174,10 @@ fn main(): i64 {
     assert_eq(ws_state(ws), WS_CLOSED, "CLOSED");
     _wr_done(ws);
 
-    p = _wr_hdr(buf, 2, 0x80 | 3);             # masked, but the mask is cut after 2 bytes
-    store8(buf + 2, 9); store8(buf + 3, 9);
+    p = _wr_hdr(buf, 2, 127);                  # the 64-bit length is cut after 2 bytes
+    store8(buf + 2, 0); store8(buf + 3, 0);
     ws = _wr_ws(buf, 4);
-    assert_eq(ws_recv_frame(ws, &op, &ln), 0, "a truncated mask returns 0");
+    assert_eq(ws_recv_frame(ws, &op, &ln), 0, "a truncated 64-bit length returns 0");
     _wr_done(ws);
 
     store8(buf, 0x82);                         # only 1 header byte, then EOF
@@ -233,10 +234,10 @@ fn main(): i64 {
     memset(lp, 0x61, 2048);
     store8(lp, 47);
     store8(lp + 2048, 0);
-    var key[32];
-    var req = _ws_handshake_request(lp, "example.test", &key);
+    var key = "dGhlIHNhbXBsZSBub25jZQ==";
+    var req = _ws_handshake_request(lp, "example.test", key);
     assert(req != 0, "a 2048-byte path builds a request (it overran a fixed 512-byte buffer)");
-    assert_eq(strlen(req), 114 + 2048 + 12 + strlen(&key), "the request is complete: fixed text + path + host + key");
+    assert_eq(strlen(req), 114 + 2048 + 12 + strlen(key), "the request is complete: fixed text + path + host + key");
     # The overrun wrote into memory the allocator had not handed out yet, so the NEXT allocation
     # came back already holding path bytes (0x61) — memory cyrius code treats as fresh.
     var nx = alloc(64);
@@ -256,22 +257,14 @@ fn main(): i64 {
     var sa = load32(&sp);
     var sb = load32(&sp + 4);
     var fr = alloc(512);
-    _wr_hdr(fr, 2, 0x80 | 126);                # masked BINARY, 16-bit length 300
+    _wr_hdr(fr, 2, 126);                       # BINARY, 16-bit length 300
     store8(fr + 2, 1); store8(fr + 3, 44);
-    store8(fr + 4, 0x11); store8(fr + 5, 0x22); store8(fr + 6, 0x33); store8(fr + 7, 0x44);
     k = 0;
-    while (k < 300) {
-        var mb = 0x11;
-        if ((k & 3) == 1) { mb = 0x22; }
-        if ((k & 3) == 2) { mb = 0x33; }
-        if ((k & 3) == 3) { mb = 0x44; }
-        store8(fr + 8 + k, (k & 0xFF) ^ mb);
-        k = k + 1;
-    }
+    while (k < 300) { store8(fr + 4 + k, k & 0xFF); k = k + 1; }
     var pid = sys_fork();
     if (pid == 0) {
         sys_close(sa);
-        var rc = _wr_trickle(sb, fr, 308);
+        var rc = _wr_trickle(sb, fr, 304);
         syscall(60, rc);
     }
     sys_close(sb);
@@ -289,7 +282,7 @@ fn main(): i64 {
             k = k + 1;
         }
     }
-    assert_eq(okb, 1, "every byte unmasked correctly — no stale mask or length byte");
+    assert_eq(okb, 1, "every byte is the byte sent — no stale length byte");
     assert_eq(ws_state(wt), WS_OPEN, "the connection stays OPEN");
     var st[8];
     store64(&st, 0);
