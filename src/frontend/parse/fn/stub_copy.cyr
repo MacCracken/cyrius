@@ -1816,6 +1816,7 @@ fn _gk_var(S, b): i64 {
     var x = e;   # past an array's count
     if (_gk_t(S, x) == 28) {
         while (_gk_t(S, x) != 29 && _gk_t(S, x) != 12) { x = x + 1; }
+        _gk_cplace(S, e + 1, x);
         x = x + 1;
     }
     var d = _gk_buf();
@@ -1931,26 +1932,36 @@ fn _gk_const(S, b): i64 {
     }
     var k = _gk_ck(S, x + 1, e);
     _gk_toks(S, b, i, x + 1);
-    if (k == 1) { _gk_cnames(S, x + 1, e); _gk_num(b, 1, x); }
+    if (k == 1 && _ce_extent(S, x + 1) == e) { _gk_cnames(S, x + 1, e); _gk_num(b, 1, x); }
     else { _gk_toks(S, b, x + 1, e); }
     _gk_i = e;
     _gk_semi(S, b);
     if (k != 0) { return _gk_add(TOKVAL(S, i + 1), 2, 0 - 2); }
     return _gk_add(TOKVAL(S, i + 1), 0, 0);
 }
-# What the const expression [a, e) has of T: 2 a value of it (a variable is no constant, whatever T is), 1 its size or a
-# const that follows it, 0 nothing.
+# What the const expression [a, e) has of T: 1 its size or a const that follows it, 2 a value of it alone (a variable is no
+# constant, whatever T is), 0 nothing. 6.8.4: a size beside a value is a size: refused first and quietly in the copy, it hid
+# what stood after it, and in `const K = if (c) { offsetof(T, a) } else { zz };` below a `var a = x.b;` the `zz`. CHANGELOG
+# [6.8.4]
 fn _gk_ck(S, a, e): i64 {
     var r = 0;
     while (a < e) {
         if (TOKTYP(S, a) == 2) {
             if (_gk_istp(S, TOKVAL(S, a)) == 1) { r = 1; }
             var v = _gk_find(S, TOKVAL(S, a));
-            if (v >= 0) { if (vec_get(_gk_env, v + 1) != 0) { if (vec_get(_gk_env, v + 2) != 0 - 2) { return 2; } r = 1; } }
+            if (v >= 0) { if (vec_get(_gk_env, v + 1) != 0) {
+                    if (vec_get(_gk_env, v + 2) == 0 - 2) { r = 1; } elif (r == 0) { r = 2; }
+                } }
         }
         a = a + 1;
     }
     return r;
+}
+# ... in a place that keeps its tokens, a `case` label or an array's size: the names of one that has a size of T are read
+# apart, in front of the statement, for the same reason. CHANGELOG [6.8.4]
+fn _gk_cplace(S, a, e): i64 {
+    if (_gk_ck(S, a, e) != 1 || _ce_extent(S, a) != e) { return 0; }
+    return _gk_cnames(S, a, e);
 }
 # The const expression [a, e) as it stands (a T's own field offset a 0) behind a `0 &&`, which reads its names and
 # computes nothing, in front of the statement.
@@ -1982,7 +1993,7 @@ fn _gk_asrt(S, b): i64 {
     STI(S, sv);
     _asrt_impl = im;
     if (_gk_i > _gk_e || x > _gk_i) { _gk_bad = 1; return 0; }
-    if (_gk_ck(S, i, x) != 1) { return _gk_toks(S, b, i, _gk_i); }
+    if (_gk_ck(S, i, x) != 1 || _ce_extent(S, i + 1) != x) { return _gk_toks(S, b, i, _gk_i); }
     _gk_cnames(S, i + 1, x);
     _gk_tok(S, b, i);
     _gk_num(b, 1, x - 1);
@@ -2087,6 +2098,7 @@ fn _gk_sw(S, b): i64 {
         i = _gk_i;
         _gk_i = _gk_colon(S, i);
         if (_gk_i < 0) { _gk_i = i; _gk_bad = 1; return 0; }
+        if (_gk_t(S, i) == 58) { _gk_cplace(S, i + 1, _gk_i); }
         _gk_i = _gk_i + 1;
         _gk_toks(S, b, i, _gk_i);
         _gk_stmts(S, b);

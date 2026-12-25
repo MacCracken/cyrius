@@ -117,10 +117,10 @@
 # mutant: M-B2 src/frontend/parse/pair_check.cyr _unp_unlatch "if (_pair_sync_sd == _unp_said) { _panic = 0; }" => "" -> "B5 "
 # mutant: M-B3 src/frontend/parse/pair_check.cyr _unp_unlatch "if (_pair_sync_sd == _unp_said) { _panic = 0; }" => "_panic = 0;" -> "B6 "
 # mutant: M-B4 src/frontend/parse/fn/stub_copy.cyr _gk_sync "if (_gk_t(S, he + 1) == 13) { i = he + 1; }" => "" -> "B4 "
-# mutant: M-B5 src/frontend/parse/fn/const_eval.cyr _ce_shape "    _ie_shape(S);\n" => "" -> "B7 "
+# mutant: M-B5 src/frontend/parse/fn/const_eval.cyr _ce_shape "    _ie_shape(S);\n" => "" -> "B8 "
 # mutant: M-B6 src/frontend/parse/fn/const_eval.cyr _ce_xarm "    if (t != 5) {" => "    if (1 == 1) {" -> "B7 "
 # mutant: M-B7 src/frontend/parse/fn/const_eval.cyr _ce_xarm "if (_ie_has_assign(S, bt) == 1) {" => "if (0 == 1) {" -> "B7 "
-# mutant: M-B8 src/frontend/parse/types/slice_type.cyr _ofs_sid "    if (_unp_on == 1 && sid != 0) { return 0 - 1; }\n" => "" -> "B7 "
+# mutant: M-B8 src/frontend/parse/types/slice_type.cyr _ofs_sid "    if (_unp_on == 1 && sid != 0) { return 0 - 1; }\n" => "" -> "B8 "
 # mutant: M-B9 src/frontend/parse/ctrl.cyr _ie_arm "    if (PEEKT(S) != 11) { _unp_unlatch(S); }" => "" -> "B5 "
 # mutant: M-B10 src/frontend/parse/ctrl.cyr _ie_branch "if (PEEKT(S) != 13) { _unp_unlatch(S); ERR_EXPECT" => "if (PEEKT(S) != 13) { ERR_EXPECT" -> "B5 "
 # mutant: M-B11 src/frontend/parse/ctrl.cyr _ie_arm "if (PEEKT(S) != 10) { _unp_unlatch(S); ERR_EXPECT" => "if (PEEKT(S) != 10) { ERR_EXPECT" -> "B5 "
@@ -131,6 +131,11 @@
 # mutant: M-B16 src/frontend/parse/fn/stub_copy.cyr _gk_arm "{ _gk_bad = 0; _gk_put(b, 2, _gk_name1(S), i); }" => "{ _gk_bad = 1; return 0; }" -> "B10 "
 # mutant: M-B17 src/frontend/parse/fn/stub_copy.cyr _gk_arm "_gk_put(b, 2, _gk_name1(S), i);" => "_gk_num(b, 0, i);" -> "B10 "
 # mutant: M-B18 src/frontend/parse/fn/stub_copy.cyr _gk_colon "if (c < 0) { c = i; }" => "" -> "B10 "
+# mutant: M-B19 src/frontend/parse/fn/const_eval.cyr _ce_eval_here "if (_ce_err == 1) { _ce_ti = _ce_past(S, GTI(S)); }" => "" -> "B12 "
+# mutant: M-B20 src/frontend/parse/fn/stub_copy.cyr _gk_sw "if (_gk_t(S, i) == 58) { _gk_cplace(S, i + 1, _gk_i); }" => "" -> "B11 "
+# mutant: M-B21 src/frontend/parse/fn/stub_copy.cyr _gk_var "_gk_cplace(S, e + 1, x);" => "" -> "B12 "
+# mutant: M-B22 src/frontend/parse/fn/stub_copy.cyr _gk_ck "elif (r == 0) { r = 2; }" => "else { return 2; }" -> "B11 "
+# mutant: M-B23 src/frontend/parse/fn/stub_copy.cyr _gk_const "if (k == 1 && _ce_extent(S, x + 1) == e) {" => "if (k == 1) {" -> "B11 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -803,13 +808,17 @@ trait Dt { fn d(self): i64 { return if (self.a) { self.b ; } else { 2 }; } }
 impl Q { fn m<T>(self, x: T): i64 { return if (self.k) { x.b ; } else { 2 }; } }
 fn b<T: Sh>(x: T): i64 { return if (x.show()) { x.show() ; } else { 2 }; }
 fn e<T>(x: T): i64 { return if (x.a) { } else { x.b }; }
+fn k<T>(x: T): i64 { const C = if (1 == 1) { sizeof(T) ; } else { 1 }; #assert if (1 == 1) { offsetof(T, a) x.a } else { 1 }, "m"
+    return x.a; }
 fn c<T>(x: T): i64 { return if (x.a) { x.a ; } else { 2 }; }
 fn t(): i64 { var q = S1 { 1 }; var r = R { 1, 2 }; return c(q) + c(r); }
-'"$MN" "${E}9:44: $BS
+'"$MN" "${E}11:44: $BS
 ${E}5:58: $BS
 ${E}6:62: $BS
 ${E}7:58: $BS
-${E}8:40: $BX needs a value"
+${E}8:40: $BX needs a value
+${E}9:56: $BS
+${E}9:109: expected '}', got identifier 'x'"
 # a `match` arm's and a `case` label's own `if` value: its braces are not the body's
 tt B10 'switch (x.a) { case if (1 == 1) { dfl(1, b: 2) } else { 2 }: n = GL; default: n = 1; }
 match n { if (n) { x.a } else { 2 } => { n = GL; } _ => { n = GL; } }
@@ -817,6 +826,22 @@ match n { if (n) { x.b ; } else { 2 } => { n = GL; } x.a x.b => { n = GL; } _ =>
 switch (n) { case (1: n = GL; case 2: n = x.a; default: n = GL; }
 var e: Sh = Ci(1);
 match e { if (n) { x.a ; } else { 2 } => { n = GL; } Ci(k) => { n = GL; } _ => { n = 1; } }'
+# a refused const expression is stepped whole, and a T's size, refused quietly, hides nothing else in it
+tt B11 'var a = x.b;
+const K = if (sizeof(@T) == 8) { offsetof(@T, a) } else { 2 };
+var c: bool = 5;
+const L = if (sizeof(@T) == 8) { offsetof(@T, a) } else { zz };
+const M = offsetof(@T, a) + dfl(1, b: a);
+#assert offsetof(@T, a) >= x.a, "m";
+switch (n) { case offsetof(@T, a) + zz: n = 1; case 70: n = 2; }
+const P = offsetof(@T, a) + x.b;
+const N = offsetof(@T, a) 5;
+var d: bool = 5;'
+tt B12 'var a: i64[if (sizeof(@T) == 8) { offsetof(@T, b) } else { 2 }];
+var c: bool = 5;
+const K = if (sizeof(@T) == 8) { zz } else { 2 };
+var d: i64[8 + offsetof(@T, b) + n];
+var e: bool = 5;'
 ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
 const fn kf(m: i64, n: i64): i64 { return n; }
 struct Bx<U> { v: U; n; }
@@ -831,7 +856,9 @@ fn f<T>(x: T, h: *T, b: Bx<T>, n: i64): i64 {
     match n { if (n) { x.a } else { 2 } => { n = 1; } 1 + if (x.a) { 1 } elif (n) { x.b } else { 3 } => { n = 2; } (if (n) { x.a } else { 2 }) => { n = 3; } x.m(if (n) { x.a } else { 3 }) => { n = 4; } _ => { n = 5; } }
     return x.a + (if (n) { |k| k + x.b } else { 2 });
 }
-fn u<T>(x: T, n: i64): i64 { switch (n) { case kf(1, n: 2): n = x.a; default: n = 1; } return 3; }
+fn u<T>(x: T, n: i64): i64 { switch (n) { case kf(1, n: 2): n = x.a; default: n = 1; }
+    var a = x.b; const K = kf(m: offsetof(T, a), n: 1); var c: i64[8 + kf(m: sizeof(T), n: K)];
+    switch (n) { case 90 + sizeof(T) * K: const M = 2; n = M + x.b; } return 3; }
 trait Dn { fn dn(self, n: i64): i64 { match n { if (n) { self.a } else { 2 } => { return 1; } _ => { return 2; } } return 3; } }
 fn w<T>(x: T, n: i64): i64 {
     var a = if (n) { x.gm<i64>(1) } else { 2 }; for (var k = if (n) { x.a } else { 2 }; k < 3; k = k + 1) { a = a + 1; }
@@ -1037,7 +1064,7 @@ for leg in $LEGS; do
 done
 
 # The corpus floor (CLAUDE.md: every gate carries one): a row or a leg lost reads RED.
-if [ "$rows" -lt 640 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 640)"; fail=$((fail + 1)); fi
+if [ "$rows" -lt 650 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 650)"; fail=$((fail + 1)); fi
 if [ "$fail" != 0 ]; then
     echo "FAIL: stub-body-type-checked — $fail of $rows row-legs failed"
     exit 1
