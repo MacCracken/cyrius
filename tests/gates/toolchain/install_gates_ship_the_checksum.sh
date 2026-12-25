@@ -21,18 +21,10 @@
 # root cause, opposite symptom, which is why axis 3 sweeps rather than pinning the one that
 # shouted.
 #
-# ⛔ WHAT AXIS 3 ENFORCES, EXACTLY: every scp-a-release-tarball site in `scripts/`. That is
-# TWO of the FOUR such sites in the tree, and the claim is written down narrowly because the
-# other two are the LIVE ones. `cbt/commands/audit.cyr`'s `_cross_os_selfhost()` — what
-# `cyrius audit` actually runs — carries its own inline ecb and ach install pillars as shell
-# strings (the `ecb-install` mode of `cross-os-selfhost.sh` is reachable by hand and is
-# invoked by nothing in the repo, and there is no `ach-install` mode at all), and BOTH of
-# those strings stage a macOS tarball with no sidecar. So the Intel-Mac install pillar has
-# never verified a hash. They are not fixed here because `cbt/` belongs to another lane's
-# bite this release; they are carried below as a RATCHET, not a tolerated list: axis 3
-# requires the count of uncovered cbt sites to be exactly the 2 known ones and goes RED both
-# if a third appears AND if they are fixed — in which case its message is "fold cbt into the
-# enforced sweep and delete this carve-out". A carve-out that cannot outlive the defect.
+# WHAT AXIS 3 ENFORCES: every scp in scripts/ and cbt/ (cbt/commands/audit.cyr holds the ecb and ach install pillars as shell
+# strings) that sends a release archive sends the archive's sidecar in the same command. It reads the command's words. Until
+# 6.8.4 it looked for the text `.sha256` anywhere on the line: a dropped sidecar was not seen where the line also has the
+# signature `<archive>.sha256.sig`, as the rv leg's, or the far side's test of the sidecar, as the two in cbt/. CHANGELOG [6.8.4]
 #
 # ANTI-VACUOUS: axis 0 proves the premise the whole gate rests on — that install.ps1 really
 # is fail-closed and really does look for `<tarball>.sha256` — and DERIVES the sidecar
@@ -54,11 +46,6 @@
 #     and axis 3 RED (1 of 2 scp-tarball sites ship no sidecar).
 #   * the sidecar dropped from cross-os-selfhost.sh's ecb-install scp -> axis 3 RED alone;
 #     axes 0/1/2 GREEN. That is the silent instance, and it is the reason axis 3 exists.
-#   * a sidecar ADDED to one of the two cbt strings -> axis 3 RED ("2 -> 1 ... fix the other
-#     and retire this carve-out"); added to BOTH -> axis 3 RED telling you to fold cbt into
-#     the enforced sweep. A third sidecar-less cbt scp site added -> axis 3 RED ("2 -> 3").
-#     The carve-out is a ratchet in both directions; it cannot outlive the defect.
-#   * the cbt scan's `.tar.gz` filter broken -> the >= 2 blindness floor RED.
 #   * `sha256sum "$STAGE.tar.gz" > "$STAGE.tar.gz.sha256"` removed from
 #     build-windows-tarball.sh -> axis 1 RED twice: no sidecar in the builder's out dir,
 #     AND the OUT_DIR rot-guard that covers the two macOS builders this gate does not run.
@@ -68,6 +55,8 @@
 #     the stub builder told not to write a sidecar -> axis 2b RED (the gate scp'd an
 #     unverifiable tarball to a real host instead of failing locally).
 #   * install.ps1's "refusing to install unverified tarball" throw deleted -> axis 0 RED.
+# mutant: ecb_sidecar_unsent scripts/cross-os-selfhost.sh - " \"$CO_TMP/_co_dist/cyrius-$V-aarch64-macos.tar.gz.sha256\" \"ecb:" => " \"ecb:" -> "scp-a-release-tarball site(s) ship no sidecar"
+# mutant: audit_ach_sidecar_unsent cbt/commands/audit.cyr - " $_T/distx/cyrius-$V-x86_64-macos.tar.gz.sha256 ach:" => " ach:" -> "scp-a-release-tarball site(s) ship no sidecar"
 set -u
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -129,7 +118,7 @@ fi
 # pass of its own). Derived from the filesystem, not a hand-written list.
 BLDRS=$(ls scripts/build-*-tarball.sh 2>/dev/null)
 NB=$(printf '%s\n' "$BLDRS" | grep -c . || true)
-[ "$NB" -ge 3 ] || _fail "found only $NB release tarball builders (expected >= 3) — is the glob still right?"
+[ "$NB" -ge 4 ] || _fail "found only $NB release tarball builders (expected >= 4) — is the glob still right?"
 for b in $BLDRS; do
     grep -q 'STAGE.tar.gz'"$SUF"'" "$OUT_DIR/"' "$b" \
         || _fail "$b does not place its <tarball>$SUF alongside the tarball in OUT_DIR"
@@ -215,29 +204,45 @@ if grep -q '^scp ' "$D/calls.log"; then
     _fail "cass-install-gate.sh scp'd an unverifiable tarball to a real host instead of failing locally"
 fi
 
-# ── axis 3 — the SWEEP: every scp of a release tarball in scripts/ carries its sidecar ─
+# ── axis 3 — the SWEEP: every scp of a release archive in scripts/ and cbt/ carries its sidecar ─
 echo "axis 3: every scp site in scripts/ AND cbt/ that stages a release tarball stages its sidecar"
-SITES=0
-BAD=0
-# v6.6.6 INTEGRATION: cbt/*.cyr is in the ENFORCED sweep now. It sat in a separate
-# ratchet (axis 3b) only because the two install pillars lived in another lane this
-# release; bite 26a fixed them, the ratchet went red the way it was built to, and the
-# two halves are one claim again. CHANGELOG [6.6.6]
-for f in scripts/*.sh $(find cbt -name '*.cyr' | LC_ALL=C sort); do
-    # Join backslash continuations so a multi-line scp is one record. `{ grep … || true; }`: most
-    # files hold no scp at all, and under `bash -eo pipefail` grep's exit 1 failed the pipeline and
-    # ended the gate at the first such file (rc 1, no verdict). CHANGELOG [6.7.18]
-    sed -e 's/^[[:space:]]*#.*$//' -e :a -e '/\\$/N; s/\\\n//; ta' "$f" | { grep -E '(^|[;&|"[:space:]])scp ' || true; } | while IFS= read -r line; do
-        case "$line" in
-            *.tar.gz*|*'${TB}'*|*'$TB'*) ;;
-            *) continue ;;
-        esac
-        case "$line" in
-            *"$SUF"*) echo "OK $f" ;;
-            *) echo "BAD $f :: $line" ;;
-        esac
-    done
-done > "$D/sweep.log"
+# _sites <file>: "OK <file> :: <command>" or "BAD ..." for each scp that sends an archive. The command ends at the first
+# `;`, `&` or `|`. Among its words an archive is one that ends in .tar.gz or $TB, a sidecar an archive's name with $SUF at its end;
+# any other word is neither, and the destination (<host>:...) is not read.
+cat > "$D/sites.awk" <<'AWK'
+function arch(x) { return x ~ /(\.tar\.gz|\$TB|\$\{TB\})$/ }
+{
+    s = " " $0
+    while (match(s, /[^A-Za-z0-9_.\/-]scp /)) {
+        s = substr(s, RSTART + 1); c = s; s = substr(s, 5)
+        if (match(c, /[;&|]/)) c = substr(c, 1, RSTART - 1)
+        gsub(/["\047\\]/, "", c); n = split(c, w, /[ \t]+/); na = 0; ns = 0
+        for (i = 2; i <= n; i++) {
+            k = length(w[i]) - length(SUF)
+            if (w[i] ~ /^[^\/]*:/) continue
+            if (arch(w[i])) na++
+            else if (k > 0 && substr(w[i], k + 1) == SUF && arch(substr(w[i], 1, k))) ns++
+        }
+        if (na > 0) print (ns >= na ? "OK " : "BAD ") F " :: " c
+    }
+}
+AWK
+# Join backslash continuations, so an scp over several lines is one record.
+_sites() { sed -e 's/^[[:space:]]*#.*$//' -e :a -e '/\\$/N; s/\\\n//; ta' "$1" | awk -v SUF="$SUF" -v F="$1" -f "$D/sites.awk"; }
+# The reader on shapes of its own: <want: OK, BAD or nothing> <command>
+_shape() {
+    printf '%s\n' "$2" > "$D/shape"
+    _got=$(_sites "$D/shape" | cut -d' ' -f1 | tr '\n' ' ')
+    [ "$_got" = "$1" ] || _fail "axis 3's reader says [$_got] for [$2], want [$1]"
+}
+_shape "BAD " "scp -q \"\$T/\$TB\" \"rv:~/\$RD/\""
+_shape "OK " "scp -q \"\$T/\$TB\" \"\$T/\$TB$SUF\" \"rv:~/\$RD/\""
+_shape "BAD " "scp -q \"\$T/\$TB\" \"\$T/\$TB$SUF.sig\" \"rv:~/\$RD/\""
+_shape "" "scp -q \"\$T/\$TB$SUF.sig\" t.pub \"rv:~/\$RD/\""
+_shape "BAD " "scp -q \$_T/a.tar.gz \$_T/b.tar.gz \$_T/b.tar.gz$SUF ecb:~/"
+_shape "BAD " "x = \"set -e; scp -q i.sh \$_T/a.tar.gz ecb:~/; ssh ecb '[ -f a.tar.gz$SUF ]'\";"
+_shape "OK " "$(printf 'scp -q i.sh \\\n    "$T/${TB}" "$T/${TB}%s" "cass:$RD/" \\\n    || exit 3' "$SUF")"
+for f in scripts/*.sh $(find cbt -name '*.cyr' | LC_ALL=C sort); do _sites "$f"; done > "$D/sweep.log"
 SITES=$(grep -c . "$D/sweep.log" || true)
 BAD=$(grep -c '^BAD ' "$D/sweep.log" || true)
 [ "$SITES" -ge 4 ] || _fail "the sweep found only $SITES scp-a-release-tarball site(s) (expected >= 4: 2 in scripts/, 2 cbt/ install pillars) — the scan is not seeing them"
@@ -245,7 +250,7 @@ if [ "$BAD" != "0" ]; then
     _fail "$BAD of $SITES scp-a-release-tarball site(s) ship no sidecar:"
     grep '^BAD ' "$D/sweep.log" | sed 's/^/    /'
 else
-    echo "  $SITES scripts/ + cbt/ site(s), all shipping a$SUF sidecar"
+    echo "  $SITES scripts/ + cbt/ site(s), all shipping a $SUF sidecar"
 fi
 
 echo ""
