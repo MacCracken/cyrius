@@ -503,6 +503,7 @@ fn TS_PARSE_INIT(ts_base): i64 {
     store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ROOT_NODE, 0);
     _ts_cst_top = 0;
     _ts_cst_overflow = 0;
+    _ts_for_in = 0 - 1;
     return 0;
 }
 
@@ -1629,6 +1630,7 @@ fn TS_PARSE_BINARY(ts_base, min_prec): i64 {
     while (go == 1) {
         var op = TS_PARSE_PEEK(ts_base);
         var prec = TS_BINARY_PREC(op);
+        if (op == TS_TOK_KW_IN && TS_PARSE_IDX(ts_base) == _ts_for_in) { prec = 0; }
         if (prec < min_prec || prec == 0) {
             go = 0;
         } else {
@@ -2927,6 +2929,36 @@ fn TS_PARSE_IF(ts_base): i64 {
     return n;
 }
 
+# The token index of a `for (x in o)` loop's own `in`, or -1. It is no operator: TS_PARSE_BINARY stops at it.
+var _ts_for_in = 0 - 1;
+
+# With the `(` of a `for` just consumed: the index of the `in` that stands outside every bracket before the
+# first `;`, or -1. Nothing but the loop's own can stand there: JavaScript forbids an `in` operator in the
+# first clause unless it is inside brackets.
+fn TS_LOOKAHEAD_FOR_IN(ts_base): i64 {
+    var i = TS_PARSE_IDX(ts_base);
+    var depth = 0;
+    while (depth >= 0) {
+        var t = TS_PEEKT(ts_base, i);
+        if (t == TS_TOK_EOF) { return 0 - 1; }
+        if (t == TS_TOK_LPAREN || t == TS_TOK_LBRACKET || t == TS_TOK_LBRACE || t == TS_TOK_TEMPLATE_HEAD
+          || t == TS_TOK_JSX_EXPR_OPEN) { depth = depth + 1; }
+        elif (t == TS_TOK_RPAREN || t == TS_TOK_RBRACKET || t == TS_TOK_RBRACE || t == TS_TOK_TEMPLATE_TAIL
+          || t == TS_TOK_JSX_EXPR_CLOSE) { depth = depth - 1; }
+        elif (depth == 0) {
+            if (t == TS_TOK_SEMI) { return 0 - 1; }
+            if (t == TS_TOK_KW_OF) {
+                if (TS_OF_IS_LOOP(ts_base, i) == 1) { return 0 - 1; }
+            } elif (t == TS_TOK_KW_IN) {
+                var before = TS_PEEKT(ts_base, i - 1);
+                if (before != TS_TOK_DOT && before != TS_TOK_Q_DOT) { return i; }
+            }
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
 # for (init; cond; update) body
 # for (decl of expr) body
 # for (decl in expr) body
@@ -2938,6 +2970,8 @@ fn TS_PARSE_FOR(ts_base): i64 {
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
 
+    var outer_in = _ts_for_in;       # a fn inside the first clause may hold a loop of its own
+    _ts_for_in = TS_LOOKAHEAD_FOR_IN(ts_base);
     # Detect for-of / for-in vs C-style. The init slot can be a
     # decl OR an expression. Detect by peek + first-token-after-decl.
     # Strategy: parse the init clause; then peek for `of` / `in` /
@@ -2964,6 +2998,8 @@ fn TS_PARSE_FOR(ts_base): i64 {
         init = TS_PARSE_EXPR(ts_base);
         if (init < 0) { return 0 - 1; }
     }
+
+    _ts_for_in = outer_in;
 
     # Now peek: of / in / ;
     var pk = TS_PARSE_PEEK(ts_base);

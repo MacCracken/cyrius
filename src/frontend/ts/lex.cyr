@@ -1008,6 +1008,19 @@ fn TS_LEX_BLOCK_COMMENT(ts_base, src, src_len, p): i64 {
     return p;
 }
 
+# 1 when the `of` at token index `i` is a loop's keyword: it stands after the end of what the loop assigns to,
+# a name, a member or a pattern. An `of` that IS a name stands after an operator, an opening bracket, `const`.
+fn TS_OF_IS_LOOP(ts_base, i): i64 {
+    if (i == 0) { return 0; }
+    var t = TS_PEEKT(ts_base, i - 1);
+    if (t == TS_TOK_IDENT || t == TS_TOK_RBRACKET || t == TS_TOK_RBRACE || t == TS_TOK_RPAREN) { return 1; }
+    if (TS_IS_CONTEXTUAL_KW(t) == 1) { return 1; }
+    if (t < 100 || i == 1) { return 0; }
+    var d = TS_PEEKT(ts_base, i - 2);
+    if (d == TS_TOK_DOT || d == TS_TOK_Q_DOT) { return 1; }      # `p.default of`
+    return 0;
+}
+
 # Returns 1 if the last emitted token leaves us in "primary context"
 # where a following / means division. Returns 0 if we are in
 # "expression context" where / starts a regex literal.
@@ -1057,12 +1070,9 @@ fn TS_IS_PRIMARY_CONTEXT(ts_base): i64 {
             if (typ == TS_TOK_KW_FALSE)         { return 1; }
             if (typ == TS_TOK_KW_NULL)          { return 1; }
             if (typ == TS_TOK_KW_UNDEFINED)     { return 1; }
-            # The `of` of `for (const m of /re/g ...)` stands after a name or a pattern on its own line; an
-            # `of` that IS the name stands after an operator, a bracket or a line break.
-            if (typ == TS_TOK_KW_OF && i > 0 && TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) {
-                var bof = TS_PEEKT(ts_base, i - 1);
-                if (bof == TS_TOK_IDENT || bof == TS_TOK_RBRACKET || bof == TS_TOK_RBRACE
-                  || TS_IS_CONTEXTUAL_KW(bof) == 1) { return 0; }
+            # `for (const m of /re/g ...)`; past a line break an `of` begins a statement: it is a name.
+            if (typ == TS_TOK_KW_OF && TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) {
+                if (TS_OF_IS_LOOP(ts_base, i) == 1) { return 0; }
             }
             # Any other contextual keyword before a `/` is an identifier's value (`from / 2`): where it
             # is the keyword (`import x from "m"`), a `/` never follows in valid TS.

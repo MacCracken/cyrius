@@ -22,7 +22,7 @@
 # mutant: kw_span_cleared src/frontend/ts/lex.cyr TS_EMIT_IDENT_FINISH "    TS_ADDTOK(ts_base, tok, val);" => "    if (tok != TS_TOK_IDENT) { val = 0; }\n    TS_ADDTOK(ts_base, tok, val);" -> "C member"
 # mutant: kw_member_divides src/frontend/ts/lex.cyr TS_IS_PRIMARY_CONTEXT "if (prv == TS_TOK_DOT || prv == TS_TOK_Q_DOT) { return 1; }" => "" -> "C divided"
 # mutant: word_not_contextual src/frontend/ts/lex.cyr TS_IS_CONTEXTUAL_KW "    if (t == TS_TOK_KW_KEYOF)       { return 1; }\n" => "" -> "D function"
-# mutant: loop_of_divides src/frontend/ts/lex.cyr TS_IS_PRIMARY_CONTEXT "|| TS_IS_CONTEXTUAL_KW(bof) == 1) { return 0; }" => "|| TS_IS_CONTEXTUAL_KW(bof) == 1) { }" -> "N for-of-regex"
+# mutant: loop_of_divides src/frontend/ts/lex.cyr TS_IS_PRIMARY_CONTEXT "if (TS_OF_IS_LOOP(ts_base, i) == 1) { return 0; }" => "" -> "N for-of-regex"
 # mutant: line_break_unseen src/frontend/ts/lex.cyr TS_ADDTOK "{ lw = lw | TS_TOKF_NL; }" => "{ }" -> "N break-line"
 # mutant: async_call_is_arrow src/frontend/ts/parse.cyr TS_PARSE_PRIMARY "if (TS_LOOKAHEAD_IS_ARROW_AT(ts_base, TS_PARSE_IDX(ts_base) + 1) == 1) {" => "if (ahead == TS_TOK_LPAREN) {" -> "N async-call"
 # mutant: async_stolen src/frontend/ts/parse.cyr TS_PARSE_PRIMARY "                var atp = TS_PARSE_TYPE_PARAMS(ts_base);\n                if (atp < 0) { return 0 - 1; }\n                store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_PENDING_ASYNC, 1);\n" => "                store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_PENDING_ASYNC, 1);\n                var atp = TS_PARSE_TYPE_PARAMS(ts_base);\n                if (atp < 0) { return 0 - 1; }\n" -> "N async-constraint"
@@ -38,6 +38,7 @@
 # mutant: no_accessor_signature src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBER "if (accessor == 1) { TS_PARSE_CONSUME(ts_base); }" => "accessor = 0;" -> "T accessors"
 # mutant: comma_ends_the_body src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBERS "if (TS_PARSE_MATCH(ts_base, TS_TOK_COMMA) == 0) { TS_PARSE_MATCH(ts_base, TS_TOK_SEMI); }" => "TS_PARSE_MATCH(ts_base, TS_TOK_SEMI);" -> "T commas"
 # mutant: catch_name_only src/frontend/ts/parse.cyr TS_PARSE_TRY "if (pt == TS_TOK_LBRACE || pt == TS_TOK_LBRACKET) {" => "if (pt == 0) {" -> "N catch-pattern"
+# mutant: loop_in_operates src/frontend/ts/parse.cyr TS_PARSE_BINARY "if (op == TS_TOK_KW_IN && TS_PARSE_IDX(ts_base) == _ts_for_in) { prec = 0; }" => "" -> "N for-in-name"
 # mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {" => "if (local_name < 0) {" -> "R import"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -172,6 +173,10 @@ as-line|a\nas = 1\nb\nsatisfies = 1|a;\nas = 1;\nb;\nsatisfies = 1;\n
 call-after-type|let a: number\nf(1)|let a;\nf(1);\n
 array-after-type|let a: B\n[1].map(f)|let a;\n[1].map(f);\n
 catch-pattern|try {\n} catch ({ type, m: [a = 1] }: any) {\n}\ntry {\n} catch ([b, ...c]) {\n}|try {\n} catch({ type, m: [a = 1] }) {\n}\ntry {\n} catch([b, ...c]) {\n}\n
+for-in-name|for (x in o) f(x);\nfor (o.in in o) f(o);\nfor (o["a" in o] in "b" in o) f(o);|for (x in o) f(x);\nfor (o.in in o) f(o);\nfor (o["a"  in  o] in "b"  in  o) f(o);\n
+for-in-of|for (of in o) f(of);\nfor (p.of in o) f(p);\nfor (x of "a" in o ? p : q) f(x);\nfor (p.default of /a/.x) f(p);|for (of in o) f(of);\nfor (p.of in o) f(p);\nfor (x of "a"  in  o ? p : q) f(x);\nfor (p.default of /a/.x) f(p);\n
+for-in-nested|for (o[(() => {\n  for (x in p) f(x);\n})()] in o) f(o);|for (o[(() => {\n  for (x in p) f(x);\n})()] in o) f(o);\n
+for-in-operand|for (x = ("a" in o); "b" in o; "c" in o) for (y in o) f(x in y);|for (x = ("a"  in  o); "b"  in  o; "c"  in  o) for (y in o) f(x  in  y);\n
 abstract-new|type F = abstract new (a: 1) => void;\nlet b: abstract;|let b;\n
 undefined-arrow|f = undefined => 1;|f = (undefined) => 1;\n
 first-byte|x => x;|(x) => x;\n
@@ -193,7 +198,7 @@ export-type-as|export { type as q, type as as, type };|export { type as q, type 
 export-type-reserved|export { type default as T, a } from "m";|export { a } from "m";\n
 type-members|interface I { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4; new(): I }\ntype T = { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4 };|
 ROWS
-[ "$nn" -ge 41 ] || bad "N: $nn rows (floor 41)"
+[ "$nn" -ge 45 ] || bad "N: $nn rows (floor 45)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
