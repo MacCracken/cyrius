@@ -396,9 +396,13 @@ assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_BAD_RECORD, "empty: betwe
 
 # TLS 1.2 lets a peer put application data between the fragments of a handshake message (RFC 5246 §6.2.1). The pair's
 # keys serve its record layer as well: both sides hold the same ones.
-assert_eq(_ku_pair(), 0, "between: a pair whose records are TLS 1.2's");
-store64(_ku_srv + TLS_CTX_OFF_VERSION, TLS_VERSION_1_2);
-store64(_ku_cl + TLS_CTX_OFF_VERSION, TLS_VERSION_1_2);
+fn _ks_pair12(): i64 {
+    var r = _ku_pair();
+    store64(_ku_srv + TLS_CTX_OFF_VERSION, TLS_VERSION_1_2);
+    store64(_ku_cl + TLS_CTX_OFF_VERSION, TLS_VERSION_1_2);
+    return r;
+}
+assert_eq(_ks_pair12(), 0, "between: a pair whose records are TLS 1.2's");
 _ks_n = _ks_ticket(_ku_msg, 40);
 store8(_ku_msg, TLS_HS_HELLO_REQUEST);
 _ku_queue(TLS_CT_HANDSHAKE, _ku_msg, 20);
@@ -407,6 +411,11 @@ _ku_queue(TLS_CT_HANDSHAKE, _ku_msg + 20, _ks_n - 20);
 _ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
 assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 4, "between: TLS 1.2 delivers it");
 assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 5, "between: and passes over the rest of the message");
+# But no empty fragment of one (the same section): it ends the connection, as in TLS 1.3.
+assert_eq(_ks_pair12(), 0, "empty: a pair whose records are TLS 1.2's");
+_ku_queue(TLS_CT_HANDSHAKE, "", 0);
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_BAD_RECORD, "empty: TLS 1.2 refuses it too");
 
 # A write that failed looks for the peer's alert among the records it had sent (_tn_queued_app): one inside a split
 # message is no better there. The record is handed over; no fd holds more.

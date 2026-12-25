@@ -1411,8 +1411,8 @@ fn _tn_handle_post_handshake(ctx, msg, msg_len): i64 {
 # _tn_handle_post_handshake, answering an update_requested KeyUpdate only when `answer` is 1: a caller whose
 # write side is gone (_tn_queued_alert) still rotates the receive keys, or could open nothing after it.
 fn _tn_post_handshake(ctx, msg, msg_len, answer): i64 {
-    # A handshake record with nothing in it is no part of a message (RFC 8446 §5.4: such a record ends the
-    # connection). It was passed over. CHANGELOG [6.8.3]
+    # A handshake record with nothing in it is no part of a message, and ends the connection (RFC 8446 §5.4; TLS 1.2,
+    # whose records come here too, forbids sending one: RFC 5246 §6.2.1). It was passed over. CHANGELOG [6.8.3]
     if (msg_len == 0) { return TLS_ERR_BAD_RECORD; }
     var split = load64(ctx + TLS_CTX_OFF_HS_SPLIT);
     var hdr = split & 0xFFFFFFFF;                      # the message's header bytes, the first in the low byte
