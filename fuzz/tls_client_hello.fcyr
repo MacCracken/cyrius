@@ -5,7 +5,8 @@
 # Each case takes a real ClientHello — the library's own TLS 1.3 and TLS 1.2 ones, a TLS 1.3 one as a browser sends
 # it (a session id, a key share on two groups), and the second one that answers a HelloRetryRequest — changes it
 # (fuzz/fz_tls.cyr: bytes, a length, or a vector with the lengths around it put right) and parses it where it ends at
-# a page no access is allowed to. fuzz/fz_tls.cyr's checks hold for every answer; a refusal records its alert.
+# a page no access is allowed to. fuzz/fz_tls.cyr's checks hold for every answer; a refusal records its alert. The probe
+# refuses a supported_versions whose lengths do not add up, and no ClientHello whose lengths all do.
 # Until 6.8.2 this parsed 120 bodies of random bytes, nearly all refused at the first length. CHANGELOG [6.8.3]
 
 include "lib/syscalls.cyr"
@@ -74,6 +75,18 @@ fn _ch_setup(): i64 {
     return 0;
 }
 
+# The probe's answer `v` to the `n` bytes at ft_w. It is -1 for a supported_versions whose lengths do not add up, and
+# never for a ClientHello whose lengths all do. What else is wrong with one is the parser's to say.
+fn _ch_probe(kind, n, v): i64 {
+    fz_mix(v);
+    if (ft_frames_versions(kind, ft_w, n, 1) == 1) {
+        if (v < 0) { ft_fail("the version probe", "refuses a ClientHello whose lengths add up"); }
+    } elif (v >= 0 && ft_frames(kind, ft_w, n, 1) == 1) {
+        ft_fail("the version probe", "answers for a supported_versions whose lengths do not add up");
+    }
+    return 0;
+}
+
 fn _ch_case(k): i64 {
     var s = k % _CH_SEEDS;
     ft_count(s, _ch_parse(s), _CH_CASES, _CH_SEEDS);
@@ -91,7 +104,7 @@ fn _ch_parse(s): i64 {
     memcpy(ft_w, _ch_p[s], n);
     # the probe reads the whole message, a parser the body its driver found the length of
     n = ft_mutate(kind, 1, ft_w, n, FT_CAP);
-    fz_mix(_tn_ch_is_tls13(fz_edge(a, ft_w, n), n));
+    _ch_probe(kind, n, _tn_ch_is_tls13(fz_edge(a, ft_w, n), n));
     n = _ch_n[s] - 4;
     memcpy(ft_w, _ch_p[s] + 4, n);
     n = ft_mutate(kind, 0, ft_w, n, FT_CAP);

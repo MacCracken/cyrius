@@ -5,7 +5,9 @@
 #
 # THE READER (`ft_frames`) says whether a message's lengths add up: every vector inside the one that holds it, each one
 # used up by what is in it, and the message filled. It is written from RFC 5246's and RFC 8446's grammars, not from the
-# library, so that the two can disagree. It reads the extensions the library reads, and says nothing of values.
+# library, so that the two can disagree. It reads the extensions the library reads, and says nothing of values. A
+# ClientHello's supported_versions is read by the version probe and by neither body parser, so it counts only for
+# `ft_frames_versions`.
 #
 # THE CHECKS (`ft_answer`), each a FAIL that names the message:
 #   - a message that is taken has lengths that add up. Its refusal may have any reason;
@@ -135,6 +137,7 @@ var _ft_b = 0;
 var _ft_at = 0;
 var _ft_end = 0;
 var _ft_bad = 0;
+var _ft_versions = 0;   # 1: a ClientHello's supported_versions is still to be read
 
 fn _ft_need(c): i64 {
     if (c == 0) { _ft_bad = 1; }
@@ -182,9 +185,9 @@ fn _ft_vec(k, lo): i64 {
     _ft_at = _ft_end;
     return _ft_leave(back);
 }
-# A vector of 2-byte values, one or more.
-fn _ft_pairs(): i64 {
-    var back = _ft_enter(2);
+# A vector of 2-byte values, one or more, whose length has `k` bytes.
+fn _ft_pairs(k): i64 {
+    var back = _ft_enter(k);
     _ft_need(_ft_left() >= 2 && (_ft_left() & 1) == 0);
     _ft_at = _ft_end;
     return _ft_leave(back);
@@ -192,7 +195,17 @@ fn _ft_pairs(): i64 {
 
 # What is in an extension of type `t` in message `kind`, when the library reads it.
 fn _ft_extension(kind, t): i64 {
-    if (t == TLS_EXT_SUPPORTED_GROUPS && (kind == FT_CH12 || kind == FT_CH13)) { return _ft_pairs(); }
+    if (t == TLS_EXT_SUPPORTED_GROUPS && (kind == FT_CH12 || kind == FT_CH13)) { return _ft_pairs(2); }
+    if (t == TLS_EXT_ALPN && (kind == FT_CH12 || kind == FT_CH13)) {    # names, one or more
+        var names = _ft_enter(2);
+        _ft_need(_ft_left() >= 2);
+        while (_ft_left() > 0) { _ft_vec(1, 1); }
+        return _ft_leave(names);
+    }
+    if (t == TLS_EXT_SUPPORTED_VERSIONS && _ft_versions == 1 && (kind == FT_CH12 || kind == FT_CH13)) {
+        _ft_versions = 0;                             # the first one, as the probe
+        return _ft_pairs(1);
+    }
     if (t == TLS_EXT_EXTENDED_MASTER_SECRET && (kind == FT_CH12 || kind == FT_SH12)) { return 0; }    # nothing
     if (t == TLS_EXT_RENEGOTIATION_INFO && kind == FT_SH12) { return _ft_vec(1, 0); }
     if (t == TLS_EXT_SUPPORTED_VERSIONS && (kind == FT_SH13 || kind == FT_HRR)) { return _ft_skip(2); }
@@ -244,7 +257,7 @@ fn _ft_body(kind): i64 {
     if (kind == FT_CH12 || kind == FT_CH13) {
         _ft_skip(34);
         _ft_session_id();
-        _ft_pairs();
+        _ft_pairs(2);
         _ft_vec(1, 1);
         if (kind == FT_CH13 || _ft_left() > 0) { _ft_extensions(kind); }
     } elif (kind == FT_SH12 || kind == FT_SH13 || kind == FT_HRR) {
@@ -259,7 +272,7 @@ fn _ft_body(kind): i64 {
         _ft_extensions(kind);
     } elif (kind == FT_CR12) {
         _ft_vec(1, 1);
-        _ft_pairs();
+        _ft_pairs(2);
         _ft_vec(2, 0);
     } elif (kind == FT_CERT12) {
         _ft_certificates(kind);
@@ -309,7 +322,13 @@ fn _ft_is_next(type): i64 {
 # header; 0: the body alone, which is all `n` bytes. A flight is its messages in order. More bytes may stand behind a
 # message or a flight: `ft_span` says where it ended. `ft_vo` / `ft_vw` / `ft_vl` then hold the `ft_nv` vectors the
 # reader went through.
-fn ft_frames(kind, b, n, hdr): i64 {
+fn ft_frames(kind, b, n, hdr): i64 { return _ft_read_all(kind, b, n, hdr, 0); }
+
+# ft_frames, and a ClientHello's supported_versions adds up too: the first one, when there are several.
+fn ft_frames_versions(kind, b, n, hdr): i64 { return _ft_read_all(kind, b, n, hdr, 1); }
+
+fn _ft_read_all(kind, b, n, hdr, versions): i64 {
+    _ft_versions = versions;
     _ft_b = b;
     _ft_at = 0;
     _ft_end = n;
@@ -475,7 +494,7 @@ fn ft_mutate(kind, hdr, b, n, cap): i64 {
     if (how < 4) { return _ft_mut_bytes(b, n, cap); }
     var r = 1 + fz_below(2);
     while (r > 0) {
-        ft_frames(kind, b, n, hdr);
+        ft_frames_versions(kind, b, n, hdr);
         n = _ft_mut_vector(b, n, cap);
         r = r - 1;
     }

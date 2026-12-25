@@ -3,6 +3,8 @@
 # answer with a reader of the messages' framing; each row here is a message the two disagreed on: the parser took it.
 #   H1-H3  a ClientHello whose cipher_suites hold half a suite (both servers), or whose extended_master_secret has
 #          something in it
+#   P1-P7  a ClientHello's ALPN list that does not add up: the hello was taken, and in most of them h2 picked
+#   S1-S3  a supported_versions that does not add up: the version was read out of it, or taken for TLS 1.2
 #   V1     a TLS 1.3 ServerHello whose supported_versions holds more than its one version
 #   B1-B4  bytes behind a TLS 1.3 ServerHello, HelloRetryRequest or server Finished in its record (RFC 8446 §5.1: the
 #          keys change there, so it ends its record): they were dropped
@@ -110,6 +112,74 @@ _h_srv = _mf_server();
 assert_eq(_mf_parse(_h_srv, 0), TLS_ERR_BAD_HANDSHAKE, "H3: an extended_master_secret with a byte in it is refused");
 assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H3: decode_error");
 assert_eq(load64(_h_srv + TLS_CTX_OFF_USE_EMS), 0, "H3: and not taken");
+
+# ================================================================
+test_group("P: the ClientHello's application_layer_protocol_negotiation");
+# ================================================================
+fn _mf_hello_block(): i64 { return _H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES) + 2; }
+# An extension of type `t` with the bytes `hex` for its data, behind the hello's others.
+fn _mf_add_ext(t, hex): i64 {
+    var d = strlen(hex) / 2;
+    _tn_be16_w(_mf_m + _mf_n, t);
+    _tn_be16_w(_mf_m + _mf_n + 2, d);
+    if (d > 0) { memcpy(_mf_m + _mf_n + 4, hex_decode(hex, 2 * d), d); }
+    _mf_n = _mf_n + 4 + d;
+    _mf_grow16(_mf_hello_block(), 4 + d);
+    _tn_be24_w(_mf_m + 1, _mf_n - 4);
+    return 0;
+}
+# What the server answers to a hello whose ALPN extension holds `hex`. `own` 1: it has a list itself, h2.
+var _p_srv = 0;
+fn _mf_alpn(v13, own, hex): i64 {
+    _mf_hello(v13);
+    _mf_add_ext(TLS_EXT_ALPN, hex);
+    _p_srv = _mf_server();
+    if (own == 1) { tls_native_set_alpn(_p_srv, "\x02h2", 3); }
+    return _mf_parse(_p_srv, v13);
+}
+# 1 when it is refused with decode_error, and no protocol was picked.
+fn _mf_alpn_refused(v13, own, hex): i64 {
+    if (_mf_alpn(v13, own, hex) != TLS_ERR_BAD_HANDSHAKE) { return 0; }
+    if (_mf_alert(_p_srv) != TLS_AD_DECODE_ERROR) { return 0; }
+    return load64(_p_srv + TLS_CTX_OFF_ALPN_SEL) == 0;
+}
+fn _mf_picked(): i64 {
+    var b[16];
+    if (tls_native_get_alpn_selected(_p_srv, &b, 16) != 2) { return 0; }
+    return _tn_ct_eq(&b, "h2", 2);
+}
+assert_eq(_mf_alpn(1, 1, "0006026832026878"), 1, "P0: TLS 1.3, a list of h2 and hx is taken");
+assert_eq(_mf_picked(), 1, "P0: and h2 is picked");
+assert_gt(_mf_alpn(0, 1, "0006026832026878"), 0, "P0: TLS 1.2, a list of h2 and hx is taken");
+assert_eq(_mf_picked(), 1, "P0: and h2 is picked");
+assert_eq(_mf_alpn_refused(1, 1, "00030268320168"), 1, "P1: a name behind the list is refused");
+assert_eq(_mf_alpn_refused(1, 1, "0005026832"), 1, "P2: a list longer than its extension is refused");
+assert_eq(_mf_alpn_refused(1, 1, "0006026832c86878"), 1, "P3: a name longer than what is left of the list is refused");
+assert_eq(_mf_alpn_refused(1, 1, "000402683200"), 1, "P4: a name of no bytes behind h2 is refused");
+assert_eq(_mf_alpn_refused(1, 1, "0000"), 1, "P5: a list with no name in it is refused");
+assert_eq(_mf_alpn_refused(1, 1, ""), 1, "P5: and an extension with no list");
+assert_eq(_mf_alpn_refused(0, 1, "000402683200"), 1, "P6: TLS 1.2 refuses one too");
+assert_eq(_mf_alpn_refused(1, 0, "000402683200"), 1, "P7: so does a server that has no list itself");
+
+# ================================================================
+test_group("S: the ClientHello's supported_versions, which picks the server's version");
+# ================================================================
+# The version probe's answer to a TLS 1.3 hello whose supported_versions holds `hex`: 1 for TLS 1.3, 0 for TLS 1.2, -1
+# for a malformed one.
+fn _mf_versions(hex): i64 {
+    _mf_hello(1);
+    var at = _mf_ext(_mf_hello_block(), TLS_EXT_SUPPORTED_VERSIONS);
+    var d = 4 + _tn_be16_r(_mf_m + at + 2);
+    _mf_cut(at, d);
+    _mf_grow16(_mf_hello_block(), 0 - d);
+    _mf_add_ext(TLS_EXT_SUPPORTED_VERSIONS, hex);
+    return _tn_ch_is_tls13(_mf_m, _mf_n);
+}
+assert_eq(_mf_versions("0403030304"), 1, "S0: TLS 1.2 and 1.3 is a TLS 1.3 hello");
+assert_eq(_mf_versions("020303"), 0, "S0: TLS 1.2 alone is not");
+assert_eq(_mf_versions("02030400"), 0 - 1, "S1: a byte behind the list is malformed");
+assert_eq(_mf_versions("03030403"), 0 - 1, "S2: half a version at the end is malformed");
+assert_eq(_mf_versions("00"), 0 - 1, "S3: a list with no version in it is malformed");
 
 # ================================================================
 test_group("V, B: the TLS 1.3 client's ServerHello and HelloRetryRequest");

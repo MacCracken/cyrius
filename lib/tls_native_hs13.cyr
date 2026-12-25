@@ -1926,20 +1926,29 @@ fn _tn_select_alpn(ctx, server_list, server_len, client_list, client_len): i64 {
 # `application_layer_protocol_negotiation` extension, intersect the two and
 # stash the selected protocol at TLS_CTX_OFF_ALPN_SEL (read back by the EE /
 # ServerHello builder, and by tls_native_get_alpn_selected). `ext_ptr`/
-# `ext_total` is the ClientHello's extension block. Lenient: no server config,
-# no client offer, or a malformed ALPN ext → no selection (TLS_OK), exactly as
-# the client-side ALPN path is lenient. The client offer's `[be16 list-len]`
-# prefix is stripped before intersection; the server offer's matching `[be16]`
-# (set_alpn's stored prefix) is stripped too.
+# `ext_total` is the ClientHello's extension block. No server config, no client
+# offer, or no protocol in common → no selection (TLS_OK). The client offer's
+# `[be16 list-len]` prefix is stripped before intersection; the server offer's
+# matching `[be16]` (set_alpn's stored prefix) is stripped too.
+# An offer that does not add up is decode_error (TLS_ERR_BAD_HANDSHAKE), whether or not the server has a list: one or
+# more names of 1 to 255 bytes fill the list, and the list fills its extension (RFC 7301 §3.1). A protocol was picked
+# out of what could be read of it, or none. CHANGELOG [6.8.3]
 fn _tn_server_negotiate_alpn(ctx, ext_ptr, ext_total): i64 {
-    var off = load64(ctx + TLS_CTX_OFF_ALPN_OFFER);
-    if (off == 0) { return TLS_OK; }                      # server didn't configure ALPN
     var cdp = 0;
     var cdl = 0;
     if (_tn_find_ext(ext_ptr, ext_total, TLS_EXT_ALPN, &cdp, &cdl) != 1) { return TLS_OK; }
-    if (cdl < 2) { return TLS_OK; }                       # no ProtocolNameList length
+    if (cdl < 4) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var clist_len = _tn_be16_r(cdp);
-    if (clist_len + 2 > cdl) { return TLS_OK; }           # malformed → no negotiation
+    if (2 + clist_len != cdl) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    var at = 2;
+    while (at < cdl) {
+        var nl = load8(cdp + at) & 0xFF;
+        if (nl == 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+        at = at + 1 + nl;
+    }
+    if (at != cdl) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }   # the last ends past it
+    var off = load64(ctx + TLS_CTX_OFF_ALPN_OFFER);
+    if (off == 0) { return TLS_OK; }                      # server didn't configure ALPN
     var sel = _tn_select_alpn(ctx, off + 2, _tn_be16_r(off), cdp + 2, clist_len);
     if (sel != 0) { store64(ctx + TLS_CTX_OFF_ALPN_SEL, sel); }
     return TLS_OK;
@@ -2037,7 +2046,8 @@ fn _tn_parse_client_hello(ctx, body, body_len, server_prefs, n_prefs): i64 {
     # ALPN (RFC 7301): negotiate now, before the key_share early-returns below —
     # this is the only point we hold the client's full extension block. Stores
     # the chosen protocol at TLS_CTX_OFF_ALPN_SEL for _tn_build_ee to emit.
-    _tn_server_negotiate_alpn(ctx, ext_ptr, ext_total);
+    var ar = _tn_server_negotiate_alpn(ctx, ext_ptr, ext_total);
+    if (ar != TLS_OK) { return ar; }
     var sg = 0;
     var sgl = 0;
     var fsg = _tn_find_ext(ext_ptr, ext_total, TLS_EXT_SUPPORTED_GROUPS, &sg, &sgl);
