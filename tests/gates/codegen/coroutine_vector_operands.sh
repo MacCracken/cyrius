@@ -358,18 +358,19 @@ refused() {
     else bad "R $1 $2: compile rc $xrc, said '$(grep -m1 '^error' "$T/$2.err" || true)' (want a refusal: '$NOVEC')"; fi
 }
 ROW=F
-# filed <leg> <name> <want exit> <want stdout, blanks for newlines> <runner> [ENV=V]
+# filed <leg> <name> <want exit> <want stdout, blanks for newlines> <runner> [ENV=V]. A FAIL line shows the start of what
+# the program printed: wine writes a whole crash dump there.
 filed() {
     if ! compile "$2" "$2.bin" "${6:-}"; then bad "$ROW $1 $2: $WHY"; return; fi
     frc=0; out=$( (timeout 60 $5 "$T/$2.bin") 2>/dev/null) || frc=$?
     out=$(printf '%s' "$out" | tr -d '\r' | tr '\n' ' ')
     if [ "$frc" -eq "$3" ] && [ "$out" = "$4" ]; then ok "$ROW $1 $2: exit $frc${out:+, printed $out}"
-    else bad "$ROW $1 $2: exit $frc, printed '$out' (want exit $3, '$4')"; fi
+    else bad "$ROW $1 $2: exit $frc, printed '$(printf '%.120s' "$out")' (want exit $3, '$4')"; fi
 }
 # rows <leg> <runner> [ENV=V]: one line a row; the row the program died in is the last one it named
 rows() {
     if ! compile rowsprog "rows.bin" "${3:-}"; then bad "L $1: $WHY"; return; fi
-    rrc=0; (timeout 120 $2 "$T/rows.bin") 2>/dev/null > "$T/rows.raw" || rrc=$?
+    rrc=0; { (timeout 120 $2 "$T/rows.bin") > "$T/rows.raw"; } 2>/dev/null || rrc=$?
     tr -d '\r' < "$T/rows.raw" | grep '^[-+=?.] ' > "$T/rows.out" || true
     seen=0
     while read -r mark name; do
