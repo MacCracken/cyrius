@@ -14206,7 +14206,13 @@ and one line that names the construct and where it stands. These have no JavaScr
 | `constructor(static x)` | `` `static`, `async`, `abstract` or `declare` on a parameter is not supported`` |
 | `constructor(this: T)` | ``a `this` parameter in a constructor is not supported`` |
 | `constructor() {}` twice in a class | `a second constructor is not supported` |
-| `const a;`, `let { b };` | ``a `const` or a pattern with no value is not supported`` |
+| `const a;`, `let { b };`, also in `for (…; …; …)` | ``a `const` or a pattern with no value is not supported`` |
+| `for (const x = 1 of xs)` | ``a `for..of` or a `for..in` whose variable has a value is not supported`` |
+| `let let = 1` | ``a `let` or a `const` named `let` is not supported`` |
+| `constructor;`, `get constructor() {}` in a class | ``a field or an accessor named `constructor` is not supported`` |
+| `static prototype = 1` | ``a static member named `prototype` is not supported`` |
+| `if (a) let b;`, `while (a) class B {}`, `l: function* f() {}` | `a declaration that stands in no block is not supported` |
+| `if (a) import "m";`, `{ export { a }; }` | ``an `import` or an `export` inside a block or another statement is not supported`` |
 | `namespace N { export const a = 1; }` | `a namespace that holds values is not supported` |
 | `declare const enum E { A }` | ``a `declare const enum` is not supported`` |
 | `@dec class C {}` | `a decorator is not supported` |
@@ -14236,8 +14242,11 @@ here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
 
 A few of them end in the lexer, which names the line and a number (`line 1: ts lex error, code 11`).
 
-What no JavaScript engine would load is refused in the same way: a reserved word as a variable's name
-(`function f(delete)`), a value given to what holds none (`f() = 1`), a rest parameter that is not the last.
+Also refused by the token, for no JavaScript engine would load them: a reserved word as a variable's name
+(`function f(delete)`, and in a class `static`, `let` and the others strict code reserves), a value given to what holds
+none (`f() = 1`, `f()++`), a rest parameter that is not the last, `-a ** b`, and an arrow function or a `yield` where an
+operand has to stand (`a || () => {}`, `() => {} as T`; put it in parentheses). The emitter does not look for every
+such error: `let a, a;` and `get a(b) {}` are written as they stand.
 
 Before 6.8.4 the emitter left out what it had no text for and exited 0: `static foo() {}` came out
 as `foo() {}`, a getter as a method, `class D extends B` with no base, an enum as nothing. Pinned by

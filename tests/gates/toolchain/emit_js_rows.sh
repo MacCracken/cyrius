@@ -89,7 +89,7 @@
 # mutant: type_by_default_kept src/backend/js/emit.cyr _TS_JS "{ _js_len = before; }" => "{ }" -> "N type-by-default"
 # mutant: value_is_a_type src/backend/js/emit.cyr _is_only_type "if (_value_decl(ts_base, src, span) == 0) { return 1; }" => "return 1;" -> "N type-and-value"
 # mutant: type_only_body_dropped src/backend/js/emit.cyr _ej_sub "{ _ej(59); return 0; }" => "{ return 0; }" -> "N type-only-body"
-# mutant: loop_head_leaks src/backend/js/emit.cyr _ej_for_head "if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = 1; }" => "_js_omit_semi = 1;" -> "N loop-head-closure"
+# mutant: loop_head_leaks src/backend/js/emit.cyr _ej_for_head "if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = head; }" => "_js_omit_semi = head;" -> "N loop-head-closure"
 # mutant: postfix_past_a_line src/frontend/ts/parse.cyr TS_PARSE_POSTFIX "if (TS_PARSE_NL(ts_base, 0) == 1) { return expr; }" => "" -> "N postfix-line"
 # mutant: return_past_a_line src/frontend/ts/parse.cyr TS_PARSE_RETURN " && TS_PARSE_NL(ts_base, 0) == 0" => "" -> "N return-line"
 # mutant: one_list_a_token src/frontend/ts/parse.cyr TS_LOOKAHEAD_IS_ARROW_AT "depth2 = depth2 - 2;" => "" -> "N return-types"
@@ -131,13 +131,13 @@
 # mutant: enum_as_a_body src/backend/js/emit.cyr _ej_sub "if (_enum_of(ts_base, s) > 0) {" => "if (s < 0) {" -> "B enum-no-block"
 # mutant: reserved_is_a_variable src/backend/js/emit.cyr _ej_var_name "var no = TS_IS_RESERVED_KW(t);" => "var no = 0;" -> "R variable"
 # mutant: reserved_is_shorthand src/backend/js/emit.cyr _TS_JS "        if (TS_IS_RESERVED_KW(_tk_peek(ts_base)) == 1) { return _ej_no_parse(ts_base); }\n" => "" -> "R shorthand"
-# mutant: class_is_not_strict src/backend/js/emit.cyr _ej_var_name "    if (_js_class > 0) { no = no | TS_IS_STRICT_KW(t); }\n" => "" -> "B param-prop-strict"
+# mutant: class_is_not_strict src/backend/js/emit.cyr _ej_var_name "    if (_js_class > 0) { no = no | _is_strict_word(t); }\n" => "" -> "B param-prop-strict"
 # mutant: script_is_strict src/backend/js/emit.cyr _ej_var_name "if (_js_class > 0) {" => "if (span > 0) {" -> "N strict-divided"
 # mutant: rest_anywhere src/backend/js/emit.cyr _ej_list "if (rest == 1 && c != 0 - 1) { return _ej_no_parse(ts_base); }" => "" -> "B rest-first"
 # mutant: rest_has_a_value src/backend/js/emit.cyr _TS_JS "if (p3 == 1 && p2 > 0) { return _ej_no_parse(ts_base); }" => "" -> "B rest-with-value"
 # mutant: const_needs_nothing src/backend/js/emit.cyr _needs_value "if (kind == TS_TOK_KW_CONST || " => "if (" -> "B const-no-value"
 # mutant: pattern_needs_nothing src/backend/js/emit.cyr _needs_value " || nk == TS_AST_PATTERN_OBJECT || " => " || " -> "B pattern-no-value"
-# mutant: loop_needs_a_value src/backend/js/emit.cyr _TS_JS "if (in_head == 0 && _needs_value(ts_base, p0, p1) == 1) {" => "if (_needs_value(ts_base, p0, p1) == 1) {" -> "N no-value-needed"
+# mutant: loop_needs_a_value src/backend/js/emit.cyr _TS_JS "if (in_head != 2 && _needs_value(ts_base, p0, p1) == 1) {" => "if (_needs_value(ts_base, p0, p1) == 1) {" -> "N no-value-needed"
 # mutant: two_constructors src/backend/js/emit.cyr _props_of "if (n == 2) { _ej_unsupported(ts_base, \"a second constructor\"); }" => "" -> "B second-constructor"
 # mutant: anything_is_assigned src/backend/js/emit.cyr _TS_JS "if (_is_target(ts_base, p1, plain) == 0) { return _ej_no_parse(ts_base); }" => "" -> "B assigned-number"
 # mutant: types_hide_the_target src/backend/js/emit.cyr _is_target "TS_AST_KIND(ts_base, _bare(ts_base, e))" => "TS_AST_KIND(ts_base, e)" -> "N targets"
@@ -188,7 +188,7 @@
 # mutant: dashed_tag_is_a_value src/backend/js/emit.cyr _ej_jsx_tag " || _span_to(src, span, 45) < ln" => "" -> "J tag-strings"
 # mutant: tag_of_three_names src/backend/js/emit.cyr _ej_jsx_tag "{ return _ej_no_parse(ts_base); } }" => "{ } }" -> "B tag-two-colons"
 # mutant: tag_reserved src/backend/js/emit.cyr _ej_jsx_tag "{ no = no | TS_IS_RESERVED_KW(word); }" => "{ }" -> "B tag-reserved"
-# mutant: tag_not_strict src/backend/js/emit.cyr _ej_jsx_tag "{ no = no | TS_IS_STRICT_KW(word); }" => "{ }" -> "B tag-strict"
+# mutant: tag_not_strict src/backend/js/emit.cyr _ej_jsx_tag "{ no = no | _is_strict_word(word); }" => "{ }" -> "B tag-strict"
 # mutant: tag_reads_before_set src/backend/js/emit.cyr _ej_jsx_tag "if (_is_unset(ts_base, src, key) == 1) {" => "if (key == 0) {" -> "B tag-reads-it"
 # mutant: tag_this_in_an_enum src/backend/js/emit.cyr _ej_jsx_tag "if (_js_enum != 0) {" => "if (st < 0) {" -> "B tag-enum-this"
 # mutant: tag_member_bare src/backend/js/emit.cyr _ej_jsx_tag "{ _ej_span(src, _js_enum); _ej(46); }" => "{ }" -> "J tag-enum"
@@ -223,6 +223,23 @@
 # mutant: arrow_prefixed src/frontend/ts/parse.cyr TS_PARSE_UNARY "TS_PARSE_OPERAND(ts_base, TS_PARSE_UNARY(ts_base), at)" => "TS_PARSE_UNARY(ts_base)" -> "B arrow-prefixed"
 # mutant: arrow_constructed src/frontend/ts/parse.cyr TS_PARSE_NEW "TS_PARSE_OPERAND(ts_base, TS_PARSE_NEW(ts_base), ctor_at)" => "TS_PARSE_NEW(ts_base)" -> "B arrow-constructed"
 # mutant: arrow_extended src/frontend/ts/parse.cyr TS_PARSE_DECL_CLASS "TS_PARSE_OPERAND(ts_base, TS_PARSE_CALL_MEMBER(ts_base), base_at)" => "TS_PARSE_CALL_MEMBER(ts_base)" -> "B arrow-extended"
+# mutant: for_head_needs_nothing src/backend/js/emit.cyr _TS_JS "if (in_head != 2 && _needs_value(" => "if (in_head == 0 && _needs_value(" -> "B for-no-value"
+# mutant: loop_variable_valued src/backend/js/emit.cyr _TS_JS "if (in_head == 2 && TS_AST_PAYLOAD(ts_base, TS_AST_CHILDREN_GET(ts_base, p1), 2) > 0) {" => "if (in_head > 2) {" -> "B for-of-value"
+# mutant: let_is_bound src/backend/js/emit.cyr _names_it "{ return _span_is(src, nm, \"let\", 3); }" => "{ return 0; }" -> "B let-let"
+# mutant: var_let_refused src/backend/js/emit.cyr _TS_JS "if (p0 != TS_TOK_KW_VAR && _list_binds(" => "if (_list_binds(" -> "N placed"
+# mutant: class_takes_let src/backend/js/emit.cyr _is_strict_word "t == TS_TOK_KW_LET || " => "" -> "B class-let"
+# mutant: field_is_the_constructor src/backend/js/emit.cyr _is_misplaced "    _ej_unsupported(ts_base, \"a field or an accessor named `constructor`\");\n    return 1;" => "    return 0;" -> "B field-constructor"
+# mutant: static_constructor_refused src/backend/js/emit.cyr _is_misplaced "    if (k == TS_AST_DECL_METHOD && stat == 1) { return 0; }\n" => "" -> "N placed"
+# mutant: static_prototype_written src/backend/js/emit.cyr _is_misplaced "if (stat == 1 && _key_is(src, key, \"prototype\", 9) == 1) {" => "if (k == 0) {" -> "B static-prototype"
+# mutant: any_prototype_refused src/backend/js/emit.cyr _is_misplaced "if (stat == 1 && _key_is(" => "if (_key_is(" -> "N placed"
+# mutant: import_in_a_block src/backend/js/emit.cyr _ej_list_nl "if (_is_misplaced(ts_base, src, c) == 0) {" => "if (c >= 0) {" -> "B import-in-block"
+# mutant: import_in_an_if src/backend/js/emit.cyr _ej_sub "    if (_is_misplaced(ts_base, src, s) == 1) { return 0; }\n" => "" -> "B import-in-if"
+# mutant: lexical_in_an_if src/backend/js/emit.cyr _ej_sub "!= TS_TOK_KW_VAR) { alone = 1; }" => "!= TS_TOK_KW_VAR) { }" -> "B lexical-in-if"
+# mutant: class_in_an_if src/backend/js/emit.cyr _ej_sub "if (k == TS_AST_DECL_CLASS) { alone = 1; }" => "" -> "B class-in-if"
+# mutant: generator_in_an_if src/backend/js/emit.cyr _ej_sub "TS_ASTF_GEN)) != 0) { alone = 1; }" => "TS_ASTF_GEN)) != 0) { }" -> "B generator-in-if"
+# mutant: label_hides_a_function src/backend/js/emit.cyr _ej_loop_body "while (TS_AST_KIND(ts_base, b) == TS_AST_STMT_LABELED) {" => "while (b < 0) {" -> "B function-in-loop"
+# mutant: strict_word_is_read src/backend/js/emit.cyr _ej_ref "    if (_js_class > 0 && _is_strict_word(_tk_peek(ts_base)) == 1) { return _ej_no_parse(ts_base); }\n" => "" -> "B class-reads-strict"
+# mutant: second_error_wins src/backend/js/emit.cyr _ej_unsupported " && _js_bad < 0" => "" -> "B module"
 set -u
 CC=${CYCC:-}
 case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
@@ -385,8 +402,30 @@ arrow-prefixed|!x => x;|line 1: cannot parse 'x' here
 arrow-constructed|new () => {};|line 1: cannot parse '(' here
 arrow-extended|class A extends x => x {}|line 1: cannot parse 'x' here
 yield-operand|function* g() {\n  a + yield b;\n}|line 2: cannot parse 'yield' here
+for-no-value|for (const a; ;) {}|line 1: a `const` or a pattern with no value is not supported
+for-pattern-no-value|a;\nfor (let { a }; ;) {}|line 2: a `const` or a pattern with no value is not supported
+for-of-value|for (var x = 1 of a) ;|line 1: a `for..of` or a `for..in` whose variable has a value is not supported
+for-in-value|for (let { x } = 1 in a) ;|line 1: a `for..of` or a `for..in` whose variable has a value is not supported
+field-constructor|class C {\n  a;\n  constructor;\n}|line 3: a field or an accessor named `constructor` is not supported
+field-constructor-quoted|class C { static 'constructor' = 1 }|line 1: a field or an accessor named `constructor` is not supported
+getter-constructor|class C { get constructor() { return 1 } }|line 1: a field or an accessor named `constructor` is not supported
+static-prototype|class C {\n  static get prototype() { return 1 }\n}|line 2: a static member named `prototype` is not supported
+let-let|let let = 1;|line 1: a `let` or a `const` named `let` is not supported
+let-in-pattern|let a, { b: [let] } = c;|line 1: a `let` or a `const` named `let` is not supported
+let-in-loop|for (const let of a) ;|line 1: a `let` or a `const` named `let` is not supported
+class-let|class C {\n  m(let) {}\n}|line 2: cannot parse 'let' here
+lexical-in-if|if (a)\n  let b = 1;|line 2: a declaration that stands in no block is not supported
+lexical-labelled|a: const b = 1;|line 1: a declaration that stands in no block is not supported
+class-in-if|if (a) b;\nelse class B {}|line 2: a declaration that stands in no block is not supported
+generator-in-if|if (a) function* f() {}|line 1: a declaration that stands in no block is not supported
+function-in-loop|while (a) l: function f() {}|line 1: a declaration that stands in no block is not supported
+import-in-if|if (a) import "m";|line 1: an `import` or an `export` inside a block or another statement is not supported
+import-in-block|{\n  import a from "m";\n}|line 2: an `import` or an `export` inside a block or another statement is not supported
+export-in-function|function f() { export const a = 1; }|line 1: an `import` or an `export` inside a block or another statement is not supported
+export-in-case|switch (a) {\n  default: export { a };\n}|line 2: an `import` or an `export` inside a block or another statement is not supported
+class-reads-strict|class C {\n  a = [{ private }];\n}|line 2: cannot parse 'private' here
 ROWS
-[ "$nb" -ge 122 ] || bad "B: $nb rows (floor 122)"
+[ "$nb" -ge 144 ] || bad "B: $nb rows (floor 144)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -414,9 +453,10 @@ _place C words method     'class C { @(a) { } }'        'class C {\n  @(a) {\n  
 _place C words getter-key 'o = { get @() { } };'        'o = { get @() {\n} };'
 _place C words setter-key 'o = { set @(a) { } };'       'o = { set @(a) {\n} };'
 _place C words gen-key    'o = { async *@() { } };'     'o = { async *@() {\n} };'
-_place C words field      'class C { static @ = 1; }'   'class C {\n  static @ = 1;\n}'
-_place C words typed      'class C { @: any; }'         'class C {\n  @;\n}'
-_place C words getter     'class C { get @() { } }'     'class C {\n  get @() {\n  }\n}'
+grep -vx constructor "$T/words" > "$T/wordsf"                                # no field and no accessor has that name
+_place C wordsf field     'class C { static @ = 1; }'   'class C {\n  static @ = 1;\n}'
+_place C wordsf typed     'class C { @: any; }'         'class C {\n  @;\n}'
+_place C wordsf getter    'class C { get @() { } }'     'class C {\n  get @() {\n  }\n}'
 _place C words static-fn  'class C { static @(k) { } }' 'class C {\n  static @(k) {\n  }\n}'
 _place C words declared   'class C { declare static @: any; abstract get @(): any; }' 'class C {\n}'
 _place C words enum-member '{ enum E { @ = 1 } }'       '{\n  let E;\n  (function (E) {\n    E[E["@"] = 1] = "@";\n  })(E || (E = {}));\n}'
@@ -676,8 +716,9 @@ arrow-line-default|export default () => {}\n(x)|export default () => {\n};\n(x);
 arrow-line-sign|f = () => {}\n+1\nf = () => {}\n--a|f = () => {\n};\n+1;\nf = () => {\n};\n--a;\n
 arrow-in-brackets|(() => {})\n(x);\na = (x => x) \0174\0174 (() => {});\nf(() => {}, x => x);|(() => {\n})(x);\na = ((x) => x) \0174\0174 (() => {\n});\nf(() => {\n}, (x) => x);\n
 yield-line|function* g() {\n  yield\n  +1\n  a = yield () => {}\n  (b)\n  c = 1 + (yield) + (yield a) + 1\n}|function* g() {\n  yield;\n  +1;\n  a = yield () => {\n  };\n  (b);\n  c = 1 + (yield) + (yield a) + 1;\n}\n
+placed|if (a) function f() {}\nl: function g() {}\nif (a) type T = 1;\n{ export type T = 1; import type { U } from "m"; }\nfor (let a;;) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C { static constructor() {} static get constructor() { return 1 } prototype = 1; prototype() {} declare constructor: any; ['constructor'] = 2; a = { get constructor() { return 1 } } }\n|if (a) function f() {\n}\nl: function g() {\n}\nif (a) ;\n{\n}\nfor (let a; ; ) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C {\n  static constructor() {\n  }\n  static get constructor() {\n    return 1;\n  }\n  prototype = 1;\n  prototype() {\n  }\n  ['constructor'] = 2;\n  a = { get constructor() {\n    return 1;\n  } };\n}\n
 ROWS
-[ "$nn" -ge 134 ] || bad "N: $nn rows (floor 134)"
+[ "$nn" -ge 135 ] || bad "N: $nn rows (floor 135)"
 
 # ── J — JSX: `label | what stands in f(..) | what it is written as`; a source that begins with @ is a whole file ──
 nj=0

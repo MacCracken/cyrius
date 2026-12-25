@@ -31,7 +31,8 @@ var _js_walk_err = 0;          # revisit / out-of-range → non-zero exit
 # _ej_nl, never inside verbatim string/template content (_ej_raw), so template
 # literals carrying their own newlines are never re-indented. See CHANGELOG [6.1.12].
 var _js_ind = 0;
-# v6.1.12: when set, a STMT_VAR_DECL emits its binding WITHOUT the trailing `;`.
+# v6.1.12: when set, a STMT_VAR_DECL emits its binding WITHOUT the trailing `;`: 1 in `for (a; b; c)`, 2 in the head
+# of a `for..of` or a `for..in`.
 # Used for loop headers: a for-init / for-of / for-in binding is a var-decl node
 # but must not carry its own statement semicolon (`for (let i = 0;; …)` /
 # `for (const x; of …)` were invalid JS — the var-decl's `;` plus the header
@@ -150,9 +151,9 @@ fn _tk_semi(ts_base): i64 {
 # The end of a statement, and the `;` it is written with.
 fn _ej_semi(ts_base): i64 { _tk_semi(ts_base); _ej(59); return 0; }
 
-# A construct this emitter has no JavaScript for: the file is refused by `what`.
+# A construct this emitter has no JavaScript for: the file is refused by `what`, or by what was met before it.
 fn _ej_unsupported(ts_base, what): i64 {
-    if (_js_unsup == 0) {
+    if (_js_unsup == 0 && _js_bad < 0) {
         _js_unsup = what;
         _js_unsup_line = TS_PEEKLINE(ts_base, _tk_next(ts_base));
     }
@@ -205,9 +206,9 @@ fn _ej_nl(): i64 {
 # v6.1.12: emit a for-loop-header binding (init / for-of / for-in target). If it
 # is a var-decl it must drop its statement `;` (the header supplies separators).
 # A plain expression target (`for (x of …)`) is emitted unchanged: a declaration in a
-# fn of its own keeps its `;`.
-fn _ej_for_head(ts_base, src, p): i64 {
-    if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = 1; }
+# fn of its own keeps its `;`. `head`: _js_omit_semi's.
+fn _ej_for_head(ts_base, src, p, head): i64 {
+    if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = head; }
     _TS_JS(ts_base, src, p);
     return 0;
 }
@@ -427,7 +428,7 @@ fn _ej_list_nl(ts_base, src, off): i64 {
         var save = _js_len;
         _ej_nl();
         var at0 = _js_len;
-        _ej_item(ts_base, src, c);
+        if (_is_misplaced(ts_base, src, c) == 0) { _ej_item(ts_base, src, c); }
         if (_js_len == at0) { _js_len = save; }     # an item with no JavaScript leaves no line
         at = at + 1;
         guard = guard + 1;
@@ -457,8 +458,55 @@ fn _ej_sub(ts_base, src, s): i64 {
     if (_enum_of(ts_base, s) > 0) {
         return _ej_unsupported(ts_base, "an enum that stands in no block");
     }
+    if (_is_misplaced(ts_base, src, s) == 1) { return 0; }
+    var k = TS_AST_KIND(ts_base, s);
+    var alone = 0;
+    if (k == TS_AST_DECL_CLASS) { alone = 1; }
+    if (k == TS_AST_STMT_VAR_DECL && TS_AST_PAYLOAD(ts_base, s, 0) != TS_TOK_KW_VAR) { alone = 1; }
+    # a plain function may stand there, in a script
+    if (k == TS_AST_DECL_FUNCTION && (TS_AST_SPAN(ts_base, s) & (0x1000000000000 | TS_ASTF_GEN)) != 0) { alone = 1; }
+    if (alone == 1) { return _ej_unsupported(ts_base, "a declaration that stands in no block"); }
     _TS_JS(ts_base, src, s);
     return 0;
+}
+
+# A loop's body, where no function is declared either, under a label or not.
+fn _ej_loop_body(ts_base, src, s): i64 {
+    var b = s;
+    while (TS_AST_KIND(ts_base, b) == TS_AST_STMT_LABELED) { b = TS_AST_PAYLOAD(ts_base, b, 1); }
+    if (TS_AST_KIND(ts_base, b) == TS_AST_DECL_FUNCTION && TS_AST_HAS(ts_base, b, TS_ASTF_ERASED) == 0) {
+        return _ej_unsupported(ts_base, "a declaration that stands in no block");
+    }
+    return _ej_sub(ts_base, src, s);
+}
+
+# 1 when the member key `key` is the word `s` of `n` bytes, in quotes or not.
+fn _key_is(src, key, s, n): i64 {
+    if (_is_node_ref(key) == 1) { return 0; }
+    return _span_is(src, key, s, n);
+}
+
+# 1 when `c`, a statement or a member inside a block, a class or a statement, is one that no engine takes there: the
+# file is refused by its name.
+fn _is_misplaced(ts_base, src, c): i64 {
+    if (TS_STMT_IS_ERASED(ts_base, c) == 1) { return 0; }
+    var k = TS_AST_KIND(ts_base, c);
+    if (k == TS_AST_IMPORT || k == TS_AST_EXPORT || k == TS_AST_EXPORT_DEFAULT || k == TS_AST_EXPORT_ALL) {
+        _ej_unsupported(ts_base, "an `import` or an `export` inside a block or another statement");
+        return 1;
+    }
+    if (k != TS_AST_DECL_PROPERTY && k != TS_AST_DECL_METHOD) { return 0; }
+    var key = TS_AST_PAYLOAD(ts_base, c, 0);
+    var stat = TS_AST_HAS(ts_base, c, TS_ASTF_STATIC);
+    if (stat == 1 && _key_is(src, key, "prototype", 9) == 1) {
+        _ej_unsupported(ts_base, "a static member named `prototype`");
+        return 1;
+    }
+    if (_key_is(src, key, "constructor", 11) == 0) { return 0; }
+    # a method that is not `static` is an accessor here: the constructor is no DECL_METHOD
+    if (k == TS_AST_DECL_METHOD && stat == 1) { return 0; }
+    _ej_unsupported(ts_base, "a field or an accessor named `constructor`");
+    return 1;
 }
 
 # A block's or a class's `{`, its items one a line, and its `}`.
@@ -501,12 +549,18 @@ fn _ej_no_parse(ts_base): i64 {
     return 0;
 }
 
+# 1 for a word that strict code, as a class is, reserves beside TS_IS_RESERVED_KW's.
+fn _is_strict_word(t): i64 {
+    if (t == TS_TOK_KW_LET || t == TS_TOK_KW_PACKAGE || t == TS_TOK_KW_INTERFACE || t == TS_TOK_KW_YIELD) { return 1; }
+    return TS_IS_STRICT_KW(t);
+}
+
 # Take a name that is bound, or read as a variable's, and write it. A reserved word is none; a class is strict
 # code, and reserves some more.
 fn _ej_var_name(ts_base, src, span): i64 {
     var t = _tk_peek(ts_base);
     var no = TS_IS_RESERVED_KW(t);
-    if (_js_class > 0) { no = no | TS_IS_STRICT_KW(t); }
+    if (_js_class > 0) { no = no | _is_strict_word(t); }
     if (no != 0) { return _ej_no_parse(ts_base); }
     return _ej_name(ts_base, src, span);
 }
@@ -813,7 +867,7 @@ fn _ej_jsx_tag(ts_base, src, span): i64 {
     # `a-b.c` and `a.b-c` are no names, and a reserved word is no variable
     var no = marks;
     if (word != TS_TOK_KW_THIS) { no = no | TS_IS_RESERVED_KW(word); }
-    if (_js_class > 0) { no = no | TS_IS_STRICT_KW(word); }
+    if (_js_class > 0) { no = no | _is_strict_word(word); }
     if (no != 0) { return _ej_no_parse(ts_base); }
     if (word == TS_TOK_KW_THIS) {
         if (_js_enum != 0) { return _ej_unsupported(ts_base, "a function, `this`, `await` or `yield` in an enum member's value"); }
@@ -1270,33 +1324,33 @@ fn _TS_JS(ts_base, src, idx): i64 {
     }
     if (k == TS_AST_STMT_FOR) {
         _tw(ts_base, TS_TOK_KW_FOR, "for "); _tw(ts_base, TS_TOK_LPAREN, "(");
-        if (_is_node_ref(p0) == 1) { _ej_for_head(ts_base, src, p0); }
+        if (_is_node_ref(p0) == 1) { _ej_for_head(ts_base, src, p0, 1); }
         _tw(ts_base, TS_TOK_SEMI, "; ");
         if (_is_node_ref(p1) == 1) { _TS_JS(ts_base, src, p1); }
         _tw(ts_base, TS_TOK_SEMI, "; ");
         if (_is_node_ref(p2) == 1) { _TS_JS(ts_base, src, p2); }
         _tw(ts_base, TS_TOK_RPAREN, ") ");
-        return _ej_sub(ts_base, src, p3);
+        return _ej_loop_body(ts_base, src, p3);
     }
     if (k == TS_AST_STMT_FOR_OF || k == TS_AST_STMT_FOR_IN) {
         _tw(ts_base, TS_TOK_KW_FOR, "for ");
         if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _tw(ts_base, TS_TOK_KW_AWAIT, "await "); }
         _tw(ts_base, TS_TOK_LPAREN, "(");
-        _ej_for_head(ts_base, src, p0);
+        _ej_for_head(ts_base, src, p0, 2);
         if (k == TS_AST_STMT_FOR_OF) { _tw(ts_base, TS_TOK_KW_OF, " of "); }
         else { _tw(ts_base, TS_TOK_KW_IN, " in "); }
         _TS_JS(ts_base, src, p1);
         _tw(ts_base, TS_TOK_RPAREN, ") ");
-        return _ej_sub(ts_base, src, p2);
+        return _ej_loop_body(ts_base, src, p2);
     }
     if (k == TS_AST_STMT_WHILE) {
         _tw(ts_base, TS_TOK_KW_WHILE, "while ");
         _ej_cond(ts_base, src, p0);
         _ej(32);
-        return _ej_sub(ts_base, src, p1);
+        return _ej_loop_body(ts_base, src, p1);
     }
     if (k == TS_AST_STMT_DO_WHILE) {
-        _tw(ts_base, TS_TOK_KW_DO, "do "); _ej_sub(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_KW_DO, "do "); _ej_loop_body(ts_base, src, p0);
         _tw(ts_base, TS_TOK_KW_WHILE, " while ");
         _ej_cond(ts_base, src, p1);
         _tk_own_semi(ts_base); _ej(59);     # JavaScript supplies this one on the same line too
@@ -1353,8 +1407,14 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_STMT_VAR_DECL) {
         var in_head = _js_omit_semi;     # v6.1.12: a loop header's binding has no `;` of its own
         _js_omit_semi = 0;
-        if (in_head == 0 && _needs_value(ts_base, p0, p1) == 1) {
+        if (in_head != 2 && _needs_value(ts_base, p0, p1) == 1) {
             return _ej_unsupported(ts_base, "a `const` or a pattern with no value");
+        }
+        if (in_head == 2 && TS_AST_PAYLOAD(ts_base, TS_AST_CHILDREN_GET(ts_base, p1), 2) > 0) {
+            return _ej_unsupported(ts_base, "a `for..of` or a `for..in` whose variable has a value");
+        }
+        if (p0 != TS_TOK_KW_VAR && _list_binds(ts_base, src, idx, 0) == 1) {
+            return _ej_unsupported(ts_base, "a `let` or a `const` named `let`");
         }
         _ej_varkind(ts_base, p0); _ej_list(ts_base, src, p1, ", ");
         if (in_head == 0) { _ej_semi(ts_base); }
@@ -1698,6 +1758,7 @@ fn _enum_names(ts_base, src, span): i64 {
 
 # Take the name `span` where it is read, and write it.
 fn _ej_ref(ts_base, src, span): i64 {
+    if (_js_class > 0 && _is_strict_word(_tk_peek(ts_base)) == 1) { return _ej_no_parse(ts_base); }
     if (_enum_names(ts_base, src, span) == 1) { _ej_span(src, _js_enum); _ej(46); }
     return _ej_name(ts_base, src, span);
 }
@@ -2095,17 +2156,23 @@ fn _ej_import_specs(ts_base, src, off): i64 {
 # Setup + entry
 # ================================================================
 
-# 1 when binding pattern `p` (a node, or a name's span) binds the name `span`.
+# 1 when the name `nm` is that of `span`, or `let` when `span` is 0.
+fn _names_it(src, nm, span): i64 {
+    if (span == 0) { return _span_is(src, nm, "let", 3); }
+    return _span_eq(src, nm, span);
+}
+
+# 1 when binding pattern `p` (a node, or a name's span) binds the name `span` (0: the word `let`).
 fn _pat_binds(ts_base, src, p, span): i64 {
-    if (_is_node_ref(p) == 0) { return _span_eq(src, p, span); }
+    if (_is_node_ref(p) == 0) { return _names_it(src, p, span); }
     var k = TS_AST_KIND(ts_base, p);
     if (k == TS_AST_PATTERN_IDENT) {
         if (_is_node_ref(TS_AST_PAYLOAD(ts_base, p, 1)) == 1) {
             return _pat_binds(ts_base, src, TS_AST_PAYLOAD(ts_base, p, 1), span);
         }
-        return _span_eq(src, TS_AST_PAYLOAD(ts_base, p, 0), span);
+        return _names_it(src, TS_AST_PAYLOAD(ts_base, p, 0), span);
     }
-    if (k == TS_AST_PATTERN_REST) { return _span_eq(src, TS_AST_PAYLOAD(ts_base, p, 0), span); }
+    if (k == TS_AST_PATTERN_REST) { return _names_it(src, TS_AST_PAYLOAD(ts_base, p, 0), span); }
     if (k == TS_AST_PATTERN_OBJECT || k == TS_AST_PATTERN_ARRAY) {
         var at = TS_AST_PAYLOAD(ts_base, p, 0);
         var c = TS_AST_CHILDREN_GET(ts_base, at);
