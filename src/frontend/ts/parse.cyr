@@ -1894,6 +1894,11 @@ fn TS_LOOKAHEAD_IS_ARROW_AT(ts_base, start): i64 {
               || jt == TS_TOK_GT || jt == TS_TOK_RBRACE) {
                 depth2 = depth2 - 1;
                 if (depth2 < 0) { return 0; }
+            } elif (jt == TS_TOK_GT_GT || jt == TS_TOK_GT_GT_GT) {
+                # `Promise<Array<T>>`: one token closes two lists, or three
+                depth2 = depth2 - 2;
+                if (jt == TS_TOK_GT_GT_GT) { depth2 = depth2 - 1; }
+                if (depth2 < 0) { return 0; }
             } elif (depth2 == 0) {
                 if (jt == TS_TOK_ARROW) {
                     if (owner == 0) { return 1; }
@@ -2107,27 +2112,26 @@ fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
 # (T extends U ? V : W) are deferred to v5.7.3 — they're not blocking
 # SY parse acceptance.
 
-# Lookahead: in TYPE context, scan past LPAREN to its matching RPAREN
-# and check whether the following token is `=>`. If so, this LPAREN
-# starts a function-type parameter list.
+# Whether the `(` at the current token opens the parameters of a function type or puts a type in parentheses:
+# TypeScript's own rule (isUnambiguouslyStartOfFunctionType), by what follows the first name or pattern. The
+# `=>` after the `)` does not tell: in `(): (A | B) => x` it is the arrow's.
 fn TS_TYPE_LOOKAHEAD_IS_FN(ts_base): i64 {
-    var start = load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX);
-    var i = start + 1;
-    var depth = 1;
-    var max_scan = start + 4096;
-    var done = 0;
-    while (done == 0) {
-        if (i >= max_scan) { return 0; }
-        var t = TS_PEEKT(ts_base, i);
-        if (t == TS_TOK_EOF) { return 0; }
-        if (t == TS_TOK_LPAREN) { depth = depth + 1; }
-        elif (t == TS_TOK_RPAREN) {
-            depth = depth - 1;
-            if (depth == 0) { done = 1; }
+    var i = TS_PARSE_IDX(ts_base) + 1;
+    var t = TS_PEEKT(ts_base, i);
+    if (t == TS_TOK_RPAREN || t == TS_TOK_ELLIPSIS) { return 1; }
+    if (t == TS_TOK_LBRACE || t == TS_TOK_LBRACKET) {
+        # a pattern: past its closing bracket
+        var depth = 1;
+        while (depth > 0) {
+            i = i + 1;
+            t = TS_PEEKT(ts_base, i);
+            if (t == TS_TOK_EOF) { return 0; }
+            depth = depth + TS_BRACKET_STEP(t);
         }
-        i = i + 1;
-    }
-    if (TS_PEEKT(ts_base, i) == TS_TOK_ARROW) { return 1; }
+    } elif (TS_IS_BINDING_NAME_TOK(t) == 0 && TS_IS_STRICT_KW(t) == 0 && t != TS_TOK_KW_THIS) { return 0; }
+    t = TS_PEEKT(ts_base, i + 1);
+    if (t == TS_TOK_COLON || t == TS_TOK_COMMA || t == TS_TOK_QUESTION || t == TS_TOK_EQ) { return 1; }
+    if (t == TS_TOK_RPAREN && TS_PEEKT(ts_base, i + 2) == TS_TOK_ARROW) { return 1; }
     return 0;
 }
 
@@ -2177,6 +2181,7 @@ fn TS_PARSE_EXPECT_TYPE_GT(ts_base): i64 {
 fn TS_PARSE_TYPE_REF(ts_base): i64 {
     var name_v = TS_PARSE_TOK_VAL(ts_base);
     var head_t = TS_PARSE_PEEK(ts_base);
+    var prim = TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_PRIM);
     if (TS_IS_NAME_TOK(head_t) == 0) {
         store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 3);
         store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_TOK_IDX,
@@ -2185,6 +2190,7 @@ fn TS_PARSE_TYPE_REF(ts_base): i64 {
     }
     TS_PARSE_CONSUME(ts_base);
     while (TS_PARSE_PEEK(ts_base) == TS_TOK_DOT) {
+        prim = 0;      # `number.T`: a namespace of that name
         TS_PARSE_CONSUME(ts_base);
         var seg_t = TS_PARSE_PEEK(ts_base);
         if (TS_IS_NAME_TOK(seg_t) == 0) {
@@ -2198,6 +2204,9 @@ fn TS_PARSE_TYPE_REF(ts_base): i64 {
     var ref = TS_AST_PUSH(ts_base, TS_AST_TYPE_REF, name_v);
     if (ref < 0) { return 0 - 1; }
     TS_AST_SET_PAYLOAD(ts_base, ref, 0, name_v);
+    # `number` takes no type arguments: in `x as number < 3` the `<` compares. Nor does a name before a line
+    # break: the `<` there begins the next statement.
+    if (prim == 1 || TS_PARSE_NL(ts_base, 0) == 1) { return ref; }
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_LT) {
         TS_PARSE_CONSUME(ts_base);
         var args_off = TS_AST_CHILDREN_RESERVE(ts_base, 16);

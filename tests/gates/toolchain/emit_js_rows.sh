@@ -65,7 +65,7 @@
 # mutant: bigint_is_two_tokens src/frontend/ts/lex.cyr TS_EMIT_INT "if (load8(src + end) == 110) { end = end + 1; }" => "" -> "F const n = 1_000n;"
 # mutant: glued_name_splits src/frontend/ts/lex.cyr TS_EMIT_INT "{ TS_SETERR(ts_base, 20); return 0 - 1; }" => "{ }" -> "B glued-name"
 # mutant: no_negative_type src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "if (t == TS_TOK_MINUS) {" => "if (t < 0) {" -> "N type-args"
-# mutant: no_unique_symbol src/frontend/ts/lex.cyr TS_EMIT_IDENT_FINISH "store64(lw, load64(lw) | TS_TOKF_UNIQUE);" => "" -> "N as-of-unique"
+# mutant: no_unique_symbol src/frontend/ts/lex.cyr _ts_type_word "{ return TS_TOKF_UNIQUE; }" => "{ return 0; }" -> "N as-of-unique"
 # mutant: args_before_a_value src/frontend/ts/parse.cyr TS_AFTER_TYPE_ARGS "return 1 - TS_BEGINS_EXPR(t);" => "return 1;" -> "N comparisons"
 # mutant: attempt_left_behind src/frontend/ts/parse.cyr TS_TRY_TYPE_ARGS "while (i >= at) { TS_TOK_RESTORE(ts_base, i); i = i - 1; }" => "" -> "N comparison-gives-back"
 # mutant: split_not_undone src/frontend/ts/parse.cyr TS_TOK_RESTORE "if (kind != 0) { store64(ts_base + TS_TOK_TYPES_OFF + i * 8, kind); }" => "" -> "N comparison-gives-back"
@@ -84,6 +84,10 @@
 # mutant: loop_head_leaks src/backend/js/emit.cyr _ej_for_head "if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = 1; }" => "_js_omit_semi = 1;" -> "N loop-head-closure"
 # mutant: postfix_past_a_line src/frontend/ts/parse.cyr TS_PARSE_POSTFIX "if (TS_PARSE_NL(ts_base, 0) == 1) { return expr; }" => "" -> "N postfix-line"
 # mutant: return_past_a_line src/frontend/ts/parse.cyr TS_PARSE_RETURN " && TS_PARSE_NL(ts_base, 0) == 0" => "" -> "N return-line"
+# mutant: one_list_a_token src/frontend/ts/parse.cyr TS_LOOKAHEAD_IS_ARROW_AT "depth2 = depth2 - 2;" => "" -> "N return-types"
+# mutant: arrow_makes_the_type src/frontend/ts/parse.cyr TS_TYPE_LOOKAHEAD_IS_FN "&& t != TS_TOK_KW_THIS) { return 0; }" => "&& t != TS_TOK_KW_THIS) { return 1; }" -> "N return-types"
+# mutant: number_takes_arguments src/frontend/ts/lex.cyr _ts_type_word "return prim * TS_TOKF_PRIM;" => "return 0;" -> "N as-compared"
+# mutant: arguments_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE_REF "if (prim == 1 || TS_PARSE_NL(ts_base, 0) == 1) { return ref; }" => "if (prim == 1) { return ref; }" -> "N as-line-compared"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -364,9 +368,13 @@ meta|a = import.meta.url;\nb = import("m");\nfunction f() { return new.target }|
 attributes|import a from "m" with { type: "json" };\nimport "m" with { "a": "b", };|import a from "m" with { type: "json" };\nimport "m" with { "a": "b", };\n
 continue-label|a: for (;;) { continue a }|a: for (; ; ) {\n  continue a;\n}\n
 pattern-keys|const { "a": b, [c]: d = 1, 2: e } = o, [, f, , ] = p;|const { "a": b, [c]: d = 1, 2: e } = o, [, f, ,] = p;\n
+return-types|f = (a): P<Q<number>> => a;\nf = (a): P<Q<R<S>>> => a;\nf = (): (string \0174 null) => a;\nf = (): (true extends A ? B : C) => a;\nf = (): ((b: 1) => 2) => a;\nf = (): (b: 1) => 2 => a;\nf = c ? (a): P<Q<R>> => a : b >> d;|f = (a) => a;\nf = (a) => a;\nf = () => a;\nf = () => a;\nf = () => a;\nf = () => a;\nf = c ? (a) => a : b >> d;\n
+function-types|let a: (a) => 1, b: ({ a, b: [c] }: T) => 1, c: (...a) => 1, d: () => 1, e: (this: A) => 1, f: ([a]) => 1, g: (a?) => 1, h: (public: 1) => 2, i: (A \0174 B)[], j: (A);|let a, b, c, d, e, f, g, h, i, j;\n
+as-compared|f(a as number < 3, b as any as unknown <= 4);\nif (a as string < b) f();|f(a < 3, b <= 4);\nif (a < b) f();\n
+as-line-compared|let a: Foo\n<T>(x) => x;|let a;\n(x) => x;\n
 bases|class A extends b.C<T> {}\nclass B extends f(C) implements I, J<K> {}\nclass D extends (E as any) {}\nx = class extends null {}|class A extends b.C {\n}\nclass B extends f(C) {\n}\nclass D extends (E) {\n}\nx = class extends null {\n};\n
 ROWS
-[ "$nn" -ge 84 ] || bad "N: $nn rows (floor 84)"
+[ "$nn" -ge 88 ] || bad "N: $nn rows (floor 88)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.

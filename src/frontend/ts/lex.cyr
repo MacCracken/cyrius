@@ -80,8 +80,9 @@ var TS_LS_PREV_END_LINE   = 72;        # the line the previous token ended on
 # A ts_tok_lines entry is `line | flags`: the line in the low 32 bits, and above it
 var TS_TOKF_NL            = 0x100000000;   # a line break stands between this token and the one before it
 var TS_TOKF_UNIQUE        = 0x200000000;   # the word `unique`
-var TS_TOKF_ERASED        = 0x400000000;   # type-only: the parser consumed it and the JavaScript has none of it
-var TS_TOKF_KIND1         = 0x800000000;   # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
+var TS_TOKF_PRIM          = 0x400000000;   # the name of a primitive type: `number`, `any`, ...
+var TS_TOKF_ERASED        = 0x800000000;   # type-only: the parser consumed it and the JavaScript has none of it
+var TS_TOKF_KIND1         = 0x1000000000;  # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
 
 # ================================================================
 # Token type enum — TypeScript
@@ -527,6 +528,20 @@ fn TS_SCAN_IDENT(src, src_len, start): i64 {
     return p;
 }
 
+# The TS_TOKF_* flag of the `n` bytes at `s`, an identifier that names something in a type; else 0.
+fn _ts_type_word(s, n): i64 {
+    var prim = 0;
+    if (n == 3) { prim = _ts_memeq(s, "any", 3); }
+    if (n == 5) { prim = _ts_memeq(s, "never", 5); }
+    if (n == 7) { prim = _ts_memeq(s, "unknown", 7) + _ts_memeq(s, "boolean", 7); }
+    if (n == 6) {
+        if (_ts_memeq(s, "unique", 6) == 1) { return TS_TOKF_UNIQUE; }
+        prim = _ts_memeq(s, "number", 6) + _ts_memeq(s, "string", 6) + _ts_memeq(s, "bigint", 6);
+        prim = prim + _ts_memeq(s, "symbol", 6) + _ts_memeq(s, "object", 6);
+    }
+    return prim * TS_TOKF_PRIM;
+}
+
 # Emit identifier or keyword token. Value packs (offset << 24) | length —
 # 24-bit offset supports up to 16 MB source files; 8-bit length caps
 # identifiers at 255 chars. A keyword token keeps its span too: a keyword is a legal property name, and the
@@ -536,11 +551,9 @@ fn TS_EMIT_IDENT_FINISH(ts_base, src, start, end): i64 {
     var tok = TS_KW_LOOKUP(src, start, name_len);
     var val = (start * 16777216) + name_len;
     TS_ADDTOK(ts_base, tok, val);
-    if (tok == TS_TOK_IDENT && name_len == 6) {
-        if (_ts_memeq(src + start, "unique", 6) == 1) {
-            var lw = ts_base + TS_TOK_LINES_OFF + (TS_GTCNT(ts_base) - 1) * 8;
-            store64(lw, load64(lw) | TS_TOKF_UNIQUE);
-        }
+    if (tok == TS_TOK_IDENT) {
+        var lw = ts_base + TS_TOK_LINES_OFF + (TS_GTCNT(ts_base) - 1) * 8;
+        store64(lw, load64(lw) | _ts_type_word(src + start, name_len));
     }
     return end;
 }
