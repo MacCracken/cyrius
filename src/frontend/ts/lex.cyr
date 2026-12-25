@@ -2032,6 +2032,8 @@ fn TS_LEX(ts_base, src, src_len): i64 {
     # Emit EOF terminator
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, TS_GLINE(ts_base));
     TS_ADDTOK(ts_base, TS_TOK_EOF, 0);
+    # A token past the table's end was left out, and nobody asked: the file was cut there, exit 0. CHANGELOG [6.8.4]
+    if (TS_GETERR(ts_base) != 0) { return 0 - 1; }
     return TS_GTCNT(ts_base);
 }
 

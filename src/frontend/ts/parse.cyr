@@ -335,8 +335,11 @@ fn TS_AST_CHILDREN_RESERVE(ts_base, count): i64 {
     return used;
 }
 
-# Write child index `child_idx` at children[at]. Returns 0.
+# Write child index `child_idx` at children[at]. Returns 0, or -1 past the region: a list that is written as it is
+# read (an import's names) asked for room for 16 and may be longer, and what stands behind the region is the parser's
+# own state. The COMMIT behind such a list passes the cap, so the next FLUSH refuses the file. CHANGELOG [6.8.4]
 fn TS_AST_CHILDREN_SET(ts_base, at, child_idx): i64 {
+    if (at >= TS_AST_CHILDREN_CAP) { return 0 - 1; }
     store64(ts_base + TS_AST_CHILDREN_OFF + at * 8, child_idx);
     return 0;
 }

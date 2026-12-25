@@ -2435,6 +2435,11 @@ fn TS_JS_REFUSE_PARSE(ts_base, src): i64 {
     if (TS_PEEKT(ts_base, _js_bad) == TS_TOK_HASH) { TS_PARSE_UNSUPPORTED(ts_base, "a private name"); }
     _js_unsup = _ts_unsup;
     _js_unsup_line = _ts_unsup_line;
+    var full = TS_PARSE_GETERR(ts_base);
+    if (full == 1 || full == 2) {
+        _js_unsup = "a file with more syntax than the front end's tables hold";
+        _js_unsup_line = TS_PEEKLINE(ts_base, _js_bad);
+    }
     return _ej_refuse(ts_base, src);
 }
 

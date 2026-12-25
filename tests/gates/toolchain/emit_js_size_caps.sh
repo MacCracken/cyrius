@@ -37,7 +37,15 @@
 #       span and keep the 24 MiB cap): 16,777,215 bytes ending in that tail -> whole, the fn plain
 #       and both names right (R5a); one byte more -> rc 1, nothing written, the message (R5b);
 #       the tail again past 16 MiB (the measured shape) -> refused the same way (R5c).
+#   R6  (6.8.4, met) the tables between the source and the output. A token past the 262,144th was dropped and
+#       nobody asked: a file whose statement ended right there lost what followed, exit 0. 262,143 tokens and
+#       the end are written whole (R6a), one more is refused (R6b). An import list is written as it is read, and
+#       one that passed the end of the child table went on into the parser's own state behind it: 5,000 names in
+#       front of that end are written (R6c), 8,000 across it are refused by name (R6d).
 #
+# mutant: token_table_cuts src/frontend/ts/lex.cyr TS_LEX "    if (TS_GETERR(ts_base) != 0) { return 0 - 1; }\n" => "" -> "R6b"
+# mutant: child_table_runs_over src/frontend/ts/parse.cyr TS_AST_CHILDREN_SET "    if (at >= TS_AST_CHILDREN_CAP) { return 0 - 1; }\n" => "" -> "R6d"
+# mutant: full_table_unnamed src/backend/js/emit.cyr TS_JS_REFUSE_PARSE "if (full == 1 || full == 2) {" => "if (full < 0) {" -> "R6d"
 # MUTATION LEDGER (6.7.20, each a scratch copy of src/ + this gate, build/cycc rebuilt from it):
 #   M1  `_ej` back to `if (_js_len >= 2097152) { return 0; }`            -> RED R1, R2a
 #   M2  TS_JS_EMIT's `if (_js_full == 1)` refusal deleted                -> RED R2b (rc 0, 4 MiB out)
@@ -229,6 +237,38 @@ for row in b c; do
     fi
 done
 rm -f "$T/r5.ts" "$T/r5.js"
+
+# ── R6 — a file that fills the token table, or the table of lists, is whole or refused ──────
+# `;class C {;;;..}`: a token each, and next to no node.
+for row in a:262138 b:262139; do
+    { printf ';class C {'; head -c "${row#*:}" /dev/zero | tr '\0' ';'; printf '}'; [ "${row%:*}" = a ] || printf '\nf();'; } > "$T/r6.ts"
+    _emit "$CC" "$T/r6.ts" r6
+    if [ "${row%:*}" = a ]; then rc=0; js='class C {
+}'; err=; else rc=1; js=; err='error: --emit-js: line 2: ts lex error, code 2; nothing written'; fi
+    if [ "$_rc" = "$rc" ] && [ "$(cat "$T/r6.js")" = "$js" ] && [ "$(cat "$T/r6.err")" = "$err" ]; then
+        _ok "R6${row%:*} — ${row#*:} lone \`;\` in a class: rc $rc${err:+, $err}"
+    else
+        _bad "R6${row%:*} — ${row#*:} lone \`;\` in a class: rc $_rc, JS '$(tr '\n' '|' < "$T/r6.js" | head -c 80)', stderr '$(head -c 160 "$T/r6.err")' (want rc $rc, '$js', '$err')"
+    fi
+done
+# Nine blocks of 7,000 empty ones take two places each of the 131,072 in the table; the names follow.
+for row in c:5000 d:8000; do
+    n=${row#*:}
+    awk -v n="$n" 'BEGIN {
+        for (b = 0; b < 9; b++) { print "{"; for (i = 0; i < 7000; i++) print "{}"; print "}" }
+        printf "import { a0"; for (i = 1; i < n; i++) printf ", a%d", i; print " } from \"m\";\nf();" }' > "$T/r6.ts"
+    _emit "$CC" "$T/r6.ts" r6
+    tail -n 2 "$T/r6.ts" > "$T/r6.want"
+    err='error: --emit-js: line 63020: a file with more syntax than the front end'"'"'s tables hold is not supported; nothing written'
+    if [ "${row%:*}" = c ] && [ "$_rc" = 0 ] && tail -n 2 "$T/r6.js" | cmp -s "$T/r6.want" -; then
+        _ok "R6c — an import of $n names in front of the table's end: rc 0, whole"
+    elif [ "${row%:*}" = d ] && [ "$_rc" = 1 ] && [ ! -s "$T/r6.js" ] && [ "$(cat "$T/r6.err")" = "$err" ]; then
+        _ok "R6d — an import of $n names across it: rc 1, nothing written, refused by name"
+    else
+        _bad "R6${row%:*} — an import of $n names: rc $_rc, $(wc -c < "$T/r6.js") bytes, stderr '$(head -c 200 "$T/r6.err")'"
+    fi
+done
+rm -f "$T"/r6.*
 
 if [ "$fail" = 0 ]; then echo "PASS $G"; exit 0; fi
 echo "FAIL $G"

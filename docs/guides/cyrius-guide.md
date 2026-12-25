@@ -14449,8 +14449,12 @@ The source `--emit-js` reads is at most 16,777,215 bytes: the emitter decodes ea
 --emit-js: the source is N bytes, over the 16777215 that 24-bit token spans address; nothing
 written`, exit 1. Before 6.7.20 a span past 16 MiB wrapped: text came from the wrong offset and a
 plain function read as `async`, at exit 0. `--lex-ts` and `--parse-ts` decode no span and keep
-the 24 MiB source cap. Pinned by `tests/gates/toolchain/emit_js_size_caps.sh`. See CHANGELOG
-[6.7.20].
+the 24 MiB source cap. See CHANGELOG [6.7.20].
+
+A file has at most 262,143 tokens (`line N: ts lex error, code 2`), and 87,381 names, literals, operators and other
+nodes, 131,072 places in lists and 8,192 items in the lists open at one time (`line N: a file with more syntax than the
+front end's tables hold is not supported`). Before 6.8.4 the tokens past the first cap were left out, and a file whose
+statement ended there was written without the rest, exit 0. Pinned by `tests/gates/toolchain/emit_js_size_caps.sh`.
 
 ### Platform & Build Support
 
