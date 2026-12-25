@@ -17,8 +17,8 @@ alloc_init();
 args_init();
 
 var _ic_buf: i64[4];
-# Where the reads go: _ic_buf, or on Windows 1 GiB of memory, for ReadFile looks at the whole buffer it is told of
-# before it reads.
+# Where the reads go: _ic_buf, or memory of the size that is asked for where the whole range is looked at before the
+# read: 1 GiB on Windows (ReadFile), and on Linux a reservation of 4 GiB and a page, for qemu-user does so (-14).
 var _ic_at = 0;
 
 # A read of `count` bytes from the start of the ten-byte file: 10, or macOS's -22 for one its kernel refuses.
@@ -43,6 +43,12 @@ fn main() {
     #ifdef CYRIUS_TARGET_WIN
     _ic_at = sys_mmap(0, 0x40000000, 3, 34, 0 - 1, 0);
     assert(_ic_at > 0, "... and 1 GiB of memory");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifndef CYRIUS_TARGET_CX
+    var room = syscall(9, 0, 0x100001000, 3, 0x4022, 0 - 1, 0);     # private, anonymous, nothing reserved for it
+    if (room > 0) { _ic_at = room; }
+    #endif
     #endif
     test_group("a read into more room than 32 bits count");
     #ifndef CYRIUS_TARGET_CX
