@@ -539,6 +539,14 @@ fn _F64V_DISP(idx): i64 {
 fn _EMIT_LOAD_RDX_FROM_LOCAL(S, idx): i64 {
     # v6.5.66 — the batch kernel reading a param slot keeps its inline copy alive.
     _prov_read(idx);
+    # 6.8.4 — in a coroutine the operand is where EFLSTORE put it, in the heap frame. The rbp form read a dead stack
+    # slot there: every pointer+count verb in an `async fn` that suspends crashed. CHANGELOG [6.8.4]
+    if (_ECORO_SLOT(S, idx) == 1) {
+        _ECORO_BASE_R11(S);
+        E3(S, 0x938B49);                # mov rdx, [r11 + disp32]
+        EDISP32(S, _ECORO_OFF(S, idx));
+        return 0;
+    }
     # mov rdx, [rbp + disp32]: 48 8B 95 disp32
     var disp = _F64V_DISP(idx);
     EB(S, 0x48); EB(S, 0x8B); EB(S, 0x95);
@@ -738,6 +746,7 @@ fn EMIT_F64V_LOOP(S, op, vbase): i64 {
 # op: 0 add, 1 sub, 2 mul, 3 div (div is f64v only; the f32v builtin has no div arm).
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
+    if (_ECORO_SLOT(S, dst_li) == 1) { return _ECORO_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl, 16); }
     var da = _F64V_DISP(a_li);
     var db = _F64V_DISP(b_li);
     var dr = _F64V_DISP(dst_li);
@@ -769,6 +778,7 @@ fn _vmov_bp(S, opc, x, disp): i64 {
 # ymm: see simd_valueform_no_avx_transition.sh. xmm0-xmm3 only (Win64 keeps xmm6 up). CHANGELOG [6.7.23]
 fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
+    if (_ECORO_SLOT(S, dst_li) == 1) { return _ECORO_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl, 32); }
     var da = _F64V_DISP(a_li);
     var db = _F64V_DISP(b_li);
     var dr = _F64V_DISP(dst_li);
@@ -782,6 +792,27 @@ fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 {
     _VK_OP(S, pfx, _VK_ARITH(op), 0xCB);   # xmm1 OP= xmm3
     _vmov_bp(S, 0x11, 0, dr);
     _vmov_bp(S, 0x11, 1, dr + 16);
+    _flags_reflect_rax = 0;
+    return 0;
+}
+
+# ⛔ 6.8.4 — THE TWO ABOVE IN A COROUTINE, whose vector locals are in its heap frame: `f64v_add(&r, &a, &b, 2)` in an
+# `async fn` that suspends added two dead stack slots into a third and left `r` as it was, silently. `by` bytes, 16 or
+# 32; every operand is loaded before the first store, so `dst` may be one. CHANGELOG [6.8.4]
+fn _ECORO_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl, by): i64 {
+    var pfx = 0;
+    if (dbl == 1) { pfx = 0x66; }
+    _ECORO_BASE_R11(S);
+    _ECORO_XMM(S, 0x10, 0, a_li, 0);
+    _ECORO_XMM(S, 0x10, 2, b_li, 0);
+    if (by == 32) {
+        _ECORO_XMM(S, 0x10, 1, a_li, 16);
+        _ECORO_XMM(S, 0x10, 3, b_li, 16);
+        _VK_OP(S, pfx, _VK_ARITH(op), 0xCB);   # xmm1 OP= xmm3
+    }
+    _VK_OP(S, pfx, _VK_ARITH(op), 0xC2);       # xmm0 OP= xmm2
+    _ECORO_XMM(S, 0x11, 0, dst_li, 0);
+    if (by == 32) { _ECORO_XMM(S, 0x11, 1, dst_li, 16); }
     _flags_reflect_rax = 0;
     return 0;
 }

@@ -1681,6 +1681,9 @@ fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
     # body could name having a name of its own (`_tpn_fold`: a struct / union / enum's, 6.7.23; a builtin's, 6.8.0's a14).
     # CHANGELOG [6.8.0]
     _bind_inl_generic(S, fi, g0, g1);   # 6.6.17 (a3): an instance binds its own
+    var cti = _inl_cti;   # 6.8.4: put back at the end; an argument read in place is parsed inside its call's replay
+    var cen = _inl_cen;
+    if (GIDEP(S) == 0) { _inl_cti = GTI(S); _inl_cen = _flt_en; }
     store64(&_inl_stk + GIDEP(S) * 8, fi);
     SIDEP(S, GIDEP(S) + 1);
     # v6.5.52 — the body is a NESTED SCOPE: the duplicate-variable check is same-scope, and only the INLINE depth was
@@ -1714,6 +1717,8 @@ fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
     vec_truncate(rp_vec, rpc);
     SIDEP(S, GIDEP(S) - 1);
     if (GIDEP(S) == 0) { _jie_push(S, cp, jt); }
+    _inl_cti = cti;
+    _inl_cen = cen;
     _tp_n0 = n0;
     _tp_c0 = c0;
     _tp_n1 = n1;

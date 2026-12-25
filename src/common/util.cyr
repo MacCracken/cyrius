@@ -415,6 +415,8 @@ var _ASYNC_OK = 0;
 var _cur_fn_coro = 0;       # 1 while emitting a coroutine body
 var _coro_base = 0;         # stack slot holding the heap frame base (always 0)
 var _coro_lo = 0;           # locals with idx >= this live in the heap frame
+var _inl_cti = 0;           # the token after the outermost call being replayed (`_inl_body`): what `_ECORO_REFUSE` names,
+var _inl_cen = 0;           # and `_flt_en` of the statement that call is in
 var _coro_nsusp = 0;        # suspend points seen so far in this fn
 var _coro_top_jmp = 0;      # the fn-top `jmp DISPATCH` placeholder
 var _coro_entry_cp = 0;     # state 0 landing pad (top of the real body)
