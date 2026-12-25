@@ -10315,6 +10315,16 @@ expression** in braces — no statements, no `;` — and **`else` is required** 
 value). Only the taken branch runs. At the **start of a statement** `if` is still the if statement,
 and a closure's `{ block }` body is statements as before.
 
+A branch that holds anything but its one expression is refused in a generic too, where the generic is written, called or
+not (6.8.4, the user's D7 of 2026-12-25): a `;`, more after the expression, an assignment, a statement, or nothing.
+
+```
+fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; return v; }
+# error: an if expression branch holds one expression, without ';' - an if statement runs statements
+```
+
+Through 6.8.3 this compiled until something called `m` with a struct.
+
 **Every branch is the same kind** — an integer (pointers and bools included), an `f64`, an `f32`, or
 one struct type of 8 bytes or less, whose type the result keeps (so `var z: S = if ..`, struct
 arguments and operator overloads see it). Mixing kinds is refused by name (`if expression branches
@@ -10856,7 +10866,8 @@ impl overrides — is still read once for its syntax (6.7.17; every fn body is p
 it is refused at its token in a plain fn's words (`return 1 +;` is *unexpected ';'*), so is a statement its shape
 alone refuses — `(s).a = 1;`, `(n) = 7;`, `(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a
 defer body, a destructure with no call (`var a, b = 5;`), a typed or defaulted closure parameter (`|a: i64|`,
-`|a = 1|`), an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
+`|a = 1|`), an if expression with no else or with a branch that is not one expression (6.8.4), `a[i][j]`, `a[i].x`,
+`&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
 and a subscript of a local the body declares (or a closure's parameter) that is no typed array, `*T` or slice — each
 refused under `--syntax-only` too (6.8.0; through 6.7.24 they compiled there; a parameter's subscript is judged in each
 instance, its type being `T`'s) — and so is a name undefined in

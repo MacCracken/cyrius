@@ -817,7 +817,15 @@ fn _pair_refuse_in_sync(S): i64 {
 # operand on (`_arr_sub_addr`, `_sub_err`, `_psub_err`, `_deref_u128_err`) — `y = pa[0]; y = zz9;` lost
 # `zz9`'s error. CHANGELOG [6.7.16]
 fn _refuse_in_sync(S): i64 {
-    if (_panic == 0) { _pair_sync_ti = GTI(S); }
+    if (_panic == 0) { _pair_sync_ti = GTI(S); _pair_sync_sd = _unp_said; }
+    return 0;
+}
+# 6.8.4 — ONE THE READ OF A NEVER-PARSED BODY KEEPS SILENT (`_unp_run`: `h[0]` of an `h: *T` is each instance's to judge)
+# latches all the same, and an `if` value's `{ h[0] ; }` compiled: the `;` was lost with it. The latch is cleared for that
+# report (`_ie_shape`, parse/ctrl.cyr) when the read has said nothing since the refusal. CHANGELOG [6.8.4]
+var _pair_sync_sd = 0;   # `_unp_said` as the refusal was made
+fn _unp_unlatch(S): i64 {
+    if (_unp_on == 1) { if (_pair_sync_sd == _unp_said) { _panic = 0; } }
     return 0;
 }
 # 1 = the statement or declaration from token `before` to the cursor holds such a refusal and ended at its own `;` / `}`,

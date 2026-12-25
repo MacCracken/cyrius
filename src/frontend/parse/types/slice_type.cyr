@@ -475,12 +475,14 @@ fn _ofs_exp(S, t): i64 {
 }
 # T at the cursor: its struct (1-based; a generic instance for `T<..>`, the `<..>` consumed), the cursor past it; 0 after
 # the refusal — "unknown type 'Nope' in offsetof" (sizeof's words), or a type that is no struct or union; -1 for an
-# unbound type parameter, a generic's i64 base: quietly 0 there, judged at each instance.
+# unbound type parameter, a generic's i64 base: quietly 0 there, judged at each instance. 6.8.4: and for one in the read of
+# a body nothing calls, where the silent refusal hid a syntax error after it in an `#assert`. CHANGELOG [6.8.4]
 fn _ofs_sid(S, asrt): i64 {
     var ti = GTI(S);
     if (PEEKT(S) == 105) { return _ofs_say(S, ti, "offsetof: 'u128'", 0 - 1, _ofs_nsw(), 0 - 1, 0); }
     var noff = PEEKV(S);
     var sid = _tp_resolve(S, noff);
+    if (_unp_on == 1 && sid != 0) { return 0 - 1; }
     if (sid == 0) {
         var c = _tn_resolve_at(S, ti);
         if (c == 0) {

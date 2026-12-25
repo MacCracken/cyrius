@@ -21,6 +21,9 @@
 #   M*       a generic method; a trait default no impl inherits (its return, its bool, its names)
 #   E*       an error is said once: per statement, over instances, beside the syntax read's and the parse's, in source
 #            order; a malformed statement's whole parts; the fn and its types named as the source spells them
+#   B*       6.8.4 (the user's D7, 2026-12-25): the branch of an if value holds one expression whatever T is, so a `;`, more
+#            past it, an assignment, a statement or nothing is refused where the generic is written, not at its first call
+#            (B1 the filed program; B2 - B4 twins, by shape and by place; B5 - B8 what hid one; B9 the branches that stay)
 #   V*       ANTI-VACUOUS: what an instance may satisfy is not refused — every construct on a T, a local whose shape
 #            follows T, an overloaded callee, a pointer-form vector call, a comparison that looks like a type list, a
 #            `: stack` pair, a rule about T itself
@@ -109,6 +112,17 @@
 # mutant: M-GK78 src/frontend/parse/fn/stub_copy.cyr _gk_htup "s = _gk_tl(S, d, s + 1);" => "s = s + 1;" -> "V17 "
 # mutant: M-GK79 src/frontend/parse/fn/stub_copy.cyr _gk_wrap "        s = _gk_tl(S, d, s);" => "" -> "TT37 "
 # mutant: M-GK80 src/frontend/parse/fn/stub_copy.cyr _gk_istup "if (c > a) { a = c; }" => "" -> "TT37 "
+# mutant: M-B1 src/frontend/parse/ctrl.cyr _ie_shape "    _unp_syn = 1;\n" => "" -> "B1 "
+# mutant: M-B2 src/frontend/parse/pair_check.cyr _unp_unlatch "if (_pair_sync_sd == _unp_said) { _panic = 0; }" => "" -> "B5 "
+# mutant: M-B3 src/frontend/parse/pair_check.cyr _unp_unlatch "if (_pair_sync_sd == _unp_said) { _panic = 0; }" => "_panic = 0;" -> "B6 "
+# mutant: M-B4 src/frontend/parse/fn/stub_copy.cyr _gk_sync "if (_gk_t(S, he + 1) == 13) { i = he + 1; }" => "" -> "B4 "
+# mutant: M-B5 src/frontend/parse/fn/const_eval.cyr _ce_shape "    _ie_shape(S);\n" => "" -> "B7 "
+# mutant: M-B6 src/frontend/parse/fn/const_eval.cyr _ce_xarm "    if (t != 5) {" => "    if (1 == 1) {" -> "B7 "
+# mutant: M-B7 src/frontend/parse/fn/const_eval.cyr _ce_xarm "if (_ie_has_assign(S, bt) == 1) {" => "if (0 == 1) {" -> "B7 "
+# mutant: M-B8 src/frontend/parse/types/slice_type.cyr _ofs_sid "    if (_unp_on == 1 && sid != 0) { return 0 - 1; }\n" => "" -> "B7 "
+# mutant: M-B9 src/frontend/parse/ctrl.cyr _ie_arm "    if (PEEKT(S) != 11) { _unp_unlatch(S); }" => "" -> "B5 "
+# mutant: M-B10 src/frontend/parse/ctrl.cyr _ie_branch "if (PEEKT(S) != 13) { _unp_unlatch(S); ERR_EXPECT" => "if (PEEKT(S) != 13) { ERR_EXPECT" -> "B5 "
+# mutant: M-B11 src/frontend/parse/ctrl.cyr _ie_arm "if (PEEKT(S) != 10) { _unp_unlatch(S); ERR_EXPECT" => "if (PEEKT(S) != 10) { ERR_EXPECT" -> "B5 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -681,6 +695,133 @@ no E11 "a match arm with no brace: that alone (it ran on to the file's end, and 
     return x.a;
 }
 $MN" "${E}7:22: expected '{', got identifier 'n'"
+
+echo "=== B: an if value's branch holds one expression, whatever T is (6.8.4, the user's D7) ==="
+BX="an if expression branch"
+BS="$BX holds one expression, without ';' - an if statement runs statements"
+BP="$BX holds one expression - this one goes on past it"
+no B1 "filed (issues/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 4)" 'fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; return 0; }
+syscall(60, 0);
+' "${E}1:50: $BS"
+tt B2 'var a = if (n) { x.b ; } else { 2 };
+var c = if (x.a == 1) { x.m() ; } else { 2 };
+var d = if (x.a == 1) { 2 } else { (x.b) ; };
+var e = if (n) { 1 } elif (x.a) { x.b + 1 ; } else { 2 };
+var f = if (n) { x.b ; 5 } else { 2 };
+var h = if (n) { x.b ; ; } else { 2 };
+var i = if (n) { ; x.b } else { 2 };'
+tt B3 'var a = if (n) { x.b 5 } else { 2 };
+var c = if (n) { x.b, 5 } else { 2 };
+var d = if (n) { x.b = 3 } else { 2 };
+var e = if (n) { x.b += 1 } else { 2 };
+var f = if (n) { return x.b; } else { 2 };
+var h = if (n) { var k = x.b; } else { 2 };
+var i = if (n) { { x.b } } else { 2 };
+var j = if (x.a) { } else { x.b };
+var k = if (x.a) { x.b };
+var l = if (n) { x.b as i64 } else { 2 };'
+tt B4 'n = if (n) { x.b ; } else { 2 };
+two(if (n) { x.b ; } else { 2 }, 1);
+n = 1 + if (n) { if (x.a) { x.b ; } else { 3 } } else { 2 };
+if (if (n) { x.b ; } else { 2 }) { n = 1; }
+while (if (n) { x.b ; } else { 2 }) { n = 1; }
+for (var i = if (n) { x.b ; } else { 2 }; i < 2; i = i + 1) { n = i; }
+for (var i = 1; i < if (n) { x.b 5 } else { 2 }; i = i + 1) { n = i; }
+for (var i = 1; i < 2; i = if (n) { x.b ; } else { 2 }) { n = i; }
+for i in 0..if (n) { x.b ; } else { 2 } { n = i; }
+match if (n) { x.b ; } else { 2 } { 1 => { n = 1; } _ => { n = 2; } }
+switch (n) { case 1: n = if (n) { x.b ; } else { 2 }; }
+match n { 1 => { n = if (n) { x.b ; } else { 2 }; } _ => { n = 1; } }
+defer { n = if (n) { x.b ; } else { 2 }; }
+n = GA[if (n) { x.b ; } else { 2 }];
+x.a = if (n) { x.b ; } else { 2 };
+var s = P2 { if (n) { x.b ; } else { 2 }, 1 };
+return if (n) { x.b ; } else { 2 };'
+# `h[0]` of an `h: *T` is an instance's to judge: the read's refusal of it is not said, and hid what stands after it.
+no B5 "after a refusal the body's reading keeps silent" 'fn f<T>(x: T, h: *T, n: i64): i64 {
+    var a = if (n) { h[0] ; } else { 1 };
+    var b = if (n) { h[0] 5 } else { 1 };
+    var c = if (h[0]) { x.a ; } else { 1 };
+    var d = if (n) { h[0] } else { x.a = 1 };
+    var e = x.m(h[0], if (n) { return 1; } else { 1 });
+    var g = if (h[0]) { } else { 1 };
+    var i = if (n) { h[0] };
+    var j = if (n) { h[0] } else 5;
+    var k = if (h[0]) { 1 } elif n n) { 3 } else { 2 };
+    var l = if (h[0] 5) { 1 } else { 2 };
+    return x.a;
+}
+'"$MN" "${E}2:27: $BS
+${E}3:27: $BP
+${E}4:29: $BS
+${E}5:36: $BX holds a value, not an assignment
+${E}6:32: $BX takes one expression, not a statement - an if statement runs statements
+${E}7:25: $BX needs a value
+${E}8:28: an if expression needs an else - its value must come from every path
+${E}9:34: expected '{', got number 5
+${E}10:34: expected '(', got identifier 'n'
+${E}11:22: expected ')', got number 5"
+no B6 "a branch with an error of its own has that one" 'fn f<T>(x: T, n: i64): i64 { var a = if (n) { [x.a, 2] ; } else { 1 }; return x.a; }
+'"$MN" "${E}1:47: unexpected '['"
+no B7 "a const context's: a case label, a const, an array's size, an #assert" 'const KK = 2;
+fn f<T>(x: T, n: i64): i64 {
+    switch (n) { case if (sizeof(T) == 8) { 1 ; } else { 2 }: n = 1; }
+    switch (n) { case if (KK == 1) { 1 } else { ; sizeof(T) }: n = 1; }
+    switch (n) { case if (KK == 1) { sizeof(T) += 1 } else { 1 }: n = 1; }
+    switch (n) { case if (KK == 1) { return 1; } else { sizeof(T) }: n = 1; }
+    switch (n) { case if (sizeof(T) == 1) { } else { 1 }: n = 1; }
+    switch (n) { case if (sizeof(T) == 1) { 1 }: n = 1; }
+    return x.a;
+}
+fn g<T>(x: T): i64 { const C = if (KK == 1) { 1 } else { sizeof(T) ; }; return x.a; }
+fn h<T>(x: T): i64 { var a: i64[if (KK == 1) { sizeof(T) ; } else { 1 }]; return x.a; }
+fn k<T>(x: T): i64 {
+    #assert if (KK == 1) { offsetof(T, a) x.a } else { 1 }, "m"
+    return x.a;
+}
+'"$MN" "${E}3:47: $BS
+${E}4:49: $BS
+${E}5:38: $BX holds a value, not an assignment
+${E}6:38: $BX takes one expression, not a statement - an if statement runs statements
+${E}7:45: $BX needs a value
+${E}8:48: an if expression needs an else - its value must come from every path
+${E}11:68: $BS
+${E}12:58: $BS
+${E}14:43: expected '}', got identifier 'x'"
+no B8 "a trait default, a generic method, a bounded generic, a generic called at two types: once each; a full struct table" "$(awk 'BEGIN { for (i = 0; i < 1010; i++) printf "struct S%d { a; } ", i }')
+"'struct Q { k; }
+struct R { a; b; }
+trait Sh { fn show(self): i64; }
+trait Dt { fn d(self): i64 { return if (self.a) { self.b ; } else { 2 }; } }
+impl Q { fn m<T>(self, x: T): i64 { return if (self.k) { x.b ; } else { 2 }; } }
+fn b<T: Sh>(x: T): i64 { return if (x.show()) { x.show() ; } else { 2 }; }
+fn e<T>(x: T): i64 { return if (x.a) { } else { x.b }; }
+fn c<T>(x: T): i64 { return if (x.a) { x.a ; } else { 2 }; }
+fn t(): i64 { var q = S1 { 1 }; var r = R { 1, 2 }; return c(q) + c(r); }
+'"$MN" "${E}9:44: $BS
+${E}5:58: $BS
+${E}6:62: $BS
+${E}7:58: $BS
+${E}8:40: $BX needs a value"
+ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
+struct Bx<U> { v: U; n; }
+impl TT { fn m(self, k: i64): i64 { return k; } fn gm<U>(self, k: U): i64 { return 5; } }
+fn idv<U>(x: U): U { return x; }
+fn f<T>(x: T, h: *T, b: Bx<T>, n: i64): i64 {
+    var a = if (n) { x.gm<i64>(1) } else { h.a }; var c = if (h[0]) { h[1] } elif (h[n]) { h[2] } else { h[3] + 1 };
+    var d = if (n) { x.m(if (n) { x.a } else { 3 }) } else { x.o(1).z }; var e = if (x.a) { b.v.a } else { idv<T>(x).a };
+    var g = if (n) { x.a < x.b && n > (x.b) } else { !x.a }; var i = if (n) { x } else { *h }; var j = if (n) { x.gm<Bx<i64>>(b) } else { x.ar[x.a] };
+    const K = if (sizeof(T) == 8) { offsetof(T, a) } else { sizeof(T) + 1 }; switch (n) { case if (sizeof(T) == 8) { 1 } else { 2 }: n = 1; }
+    for (var k = if (n) { x.a } else { 2 }; k < if (n) { x.b } else { 2 }; k = if (n) { k + 1 } else { 9 }) { n = k; }
+    return x.a + (if (n) { |k| k + x.b } else { 2 });
+}
+fn w<T>(x: T, n: i64): i64 {
+    var a = if (n) { x.gm<i64>(1) } else { 2 }; for (var k = if (n) { x.a } else { 2 }; k < 3; k = k + 1) { a = a + 1; }
+    return a + if (x.a == 1) { x.b } else { 9 } + if (x.a == 2) { 9 } else { x.m(x.b) };
+}
+fn main(): i64 { var t: TT; t.a = 1; t.b = 20; return w(t, 1); }
+syscall(60, main());
+' 47
 
 echo "=== V: what an instance may satisfy compiles ==="
 VH='include "lib/syscalls.cyr"

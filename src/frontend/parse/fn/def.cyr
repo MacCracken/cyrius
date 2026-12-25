@@ -1888,7 +1888,7 @@ fn _unp_run(S): i64 {
     return 0;
 }
 # ⛔ 6.8.2 — A PROGRAM WITH A `{` LEFT OPEN IS REFUSED, whatever read it. A generic nothing calls is read for its syntax alone,
-# and that reading stands down where a value is T's: once its walk ended at its own `}`, `var v = if (x.a == 1) { x.b ;` in one
+# and that reading stands down where a value is T's: once its walk ended at its own `}`, `var p = P { h[0] ;` (`h: *T`) in one
 # would have compiled. Said here when nothing else was: at the first `_br_left`, else at the file's end. CHANGELOG [6.8.2]
 fn _br_unsaid(S): i64 {
     if (_lx_br <= 0 || _had_error != 0) { return 0; }

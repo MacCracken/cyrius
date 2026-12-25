@@ -1418,8 +1418,17 @@ fn _gk_sync(S, st): i64 {
     var bl = 0;
     if (t == 13 || t == 15 || t == 16 || t == 55 || t == 57 || t == 75 || t == 106 || t == 123 || t == 32 || t == 48) { bl = 1; }
     if (_TOK_IS_LOOP(S, st) == 1) { bl = 1; }
+    # 6.8.4: the braces of an `if` value in a head are not the body's: what stood after them was read as statements of its
+    # own (*expected '=', got '<'*). A `for` header whose `(` closes before a `{` is stepped whole; in a head with no `(`
+    # (`for i in 0..if (c) { a } else { b } {`) the value ends at its last branch (`iv`). CHANGELOG [6.8.4]
+    if (t == 55 && TOKTYP(S, st + 1) == 10) {
+        var he = _call_close(S, st + 1);
+        if (_gk_t(S, he + 1) == 13) { i = he + 1; }
+    }
+    var iv = 0;
     while (i < _gk_e) {
         t = TOKTYP(S, i);
+        if (t == 15 && d == 0 && i > st) { iv = 1; }
         if (t == 13) { d = d + 1; p = 0; }
         if (d == 0 && bl == 1) {
             if (t == 10) { p = p + 1; }
@@ -1432,7 +1441,10 @@ fn _gk_sync(S, st): i64 {
         i = i + 1;
         if (d == 0) {
             if (t == 5 && p == 0) { _gk_i = i; return 0; }
-            if (t == 14 && bl == 1) { if (_gk_t(S, i) != 23) { if (_gk_t(S, i) != 50) { _gk_i = i; return 0; } } }
+            if (t == 14 && bl == 1) { if (_gk_t(S, i) != 23) { if (_gk_t(S, i) != 50) {
+                        if (iv == 0) { _gk_i = i; return 0; }
+                        iv = 0;
+                    } } }
         }
     }
     _gk_i = _gk_e;

@@ -106,6 +106,11 @@ refused r23 "$MIX: an integer here, a string before it" "R23: a const mixing a s
 refused r24 "$MIX: an f64 here, an integer before it" "R24: an untaken arm's forward f64 const (re-checked when every const is known)" 'const A = if (true) { 1 } else { B };\nconst B = 2.5;\nsyscall(60, A);\n'
 refused r25 "$MIX: an integer here, an f64 before it" "R25: a const fn body's mix is reported once (by the parser)" 'const fn g(x) { return if (x) { 1.5 } else { 2 }; }\nsyscall(60, 0);\n'
 refused r26 "holds one expression, without ';'" "R26: a ';' in a const's branch" 'const X = if (1) { 1; } else { 2 };\nsyscall(60, 0);\n'
+# 6.8.4 (the user's D7): a const context's branch with an assignment, or a `;` first, in the words of any other branch. A
+# branch in a generic nothing calls: stub_body_type_checked.sh B. RED before: R27 *expected '}', got '='*, R28 *not a
+# compile-time expression*.
+refused r27 "holds a value, not an assignment" "R27: an assignment in a const's branch" 'const X = if (1) { 1 = 2 } else { 2 };\nsyscall(60, 0);\n'
+refused r28 "holds one expression, without ';'" "R28: a ';' first in a const's branch" 'const X = if (0) { 1 } else { ; 2 };\nsyscall(60, 0);\n'
 # Fixed in this feature's one review round (2026-10-08):
 refused v01 "$MIX: an integer here, a string before it" "V1: a const fn body's string / integer mix (the parser never reports it)" 'const fn g(x) { return if (x) { "abc" } else { 7 }; }\nconst Q = g(0);\nsyscall(60, Q);\n'
 refused v02 "cannot be a vector, u128 or slice value" "V2: a u128 local" "fn f(c): i64 { var u: u128 = 0; var x = if (c) { u } else { 0 }; return x; }$E"
