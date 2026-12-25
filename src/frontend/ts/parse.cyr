@@ -203,9 +203,9 @@ var TS_AST_JSX_ELEMENT          = 700;      # payload[0] = name span (0 if membe
 var TS_AST_JSX_FRAGMENT         = 701;      # payload[0] = body children-off
 var TS_AST_JSX_OPENING          = 702;      # reserved (P4.3b emits flat ELEMENT; keep slot)
 var TS_AST_JSX_CLOSING          = 703;      # reserved
-var TS_AST_JSX_ATTRIBUTE        = 704;      # payload[0] = name span, [1] = value-kind (0=none, 1=string, 2=expr), [2] = value-span-or-expr-idx
+var TS_AST_JSX_ATTRIBUTE        = 704;      # payload[0] = name span, [1] = value-kind (0=none, 1=string, 2=`{expr}`, 3=an element), [2] = value-span-or-expr-idx
 var TS_AST_JSX_SPREAD_ATTR      = 705;      # payload[0] = expr idx (or 0 in P4.3b, body byte-balanced)
-var TS_AST_JSX_EXPR_CONTAINER   = 706;      # payload[0] = expr idx (or 0 in P4.3b, body byte-balanced)
+var TS_AST_JSX_EXPR_CONTAINER   = 706;      # payload[0] = expr idx (0: `{}`), [1] = 1 for `{...expr}`
 var TS_AST_JSX_TEXT             = 707;      # payload[0] = text span
 var TS_AST_JSX_NAME             = 708;      # reserved
 # ================================================================
@@ -1013,6 +1013,7 @@ fn TS_PARSE_JSX_CHILD(ts_base): i64 {
         # Empty {} is valid JSX (renders nothing). Otherwise parse the
         # inner expression. v5.7.6 P4.3d: lex now tokenizes the body.
         if (TS_PARSE_PEEK(ts_base) != TS_TOK_JSX_EXPR_CLOSE) {
+            TS_AST_SET_PAYLOAD(ts_base, node, 1, TS_PARSE_MATCH(ts_base, TS_TOK_ELLIPSIS));
             var expr = TS_PARSE_EXPR(ts_base);
             if (expr < 0) { return 0 - 1; }
             TS_AST_SET_PAYLOAD(ts_base, node, 0, expr);
@@ -1072,7 +1073,12 @@ fn TS_PARSE_JSX_ATTRS(ts_base): i64 {
                 TS_PARSE_CONSUME(ts_base);
                 TS_AST_SET_PAYLOAD(ts_base, attr, 1, 1);
                 TS_AST_SET_PAYLOAD(ts_base, attr, 2, sv);
-            } elif (t2 == TS_TOK_JSX_EXPR_OPEN) {
+            } elif (t2 == TS_TOK_JSX_OPEN_START || t2 == TS_TOK_JSX_FRAGMENT_OPEN) {
+                var av_el = TS_PARSE_JSX_ELEMENT(ts_base);
+                if (av_el < 0) { return 0 - 1; }
+                TS_AST_SET_PAYLOAD(ts_base, attr, 1, 3);
+                TS_AST_SET_PAYLOAD(ts_base, attr, 2, av_el);
+            } elif (t2 == TS_TOK_JSX_EXPR_OPEN && TS_PARSE_TOK_VAL(ts_base) != 0) {
                 TS_PARSE_CONSUME(ts_base);
                 TS_AST_SET_PAYLOAD(ts_base, attr, 1, 2);
                 if (TS_PARSE_PEEK(ts_base) != TS_TOK_JSX_EXPR_CLOSE) {

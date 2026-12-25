@@ -27,7 +27,7 @@
 #      what `constructor(private x)` is: a field that stands first, set first in the body or behind `super(...)`
 #   J  JSX, which is lowered and not copied: the blanks of a text (a line's edge loses them where the text breaks
 #      there, and nowhere else: `Hi {name}` was written `"Hi", name`), character references, an attribute's
-#      string, which has no escapes, and which tag is a value (`a.b`, `_a`, `this`) and which a string (`a:b`, `A-b`)
+#      string, which has no escapes, what else an attribute may be, and which tag is a value (`a.b`, `_a`, `this`) and which a string (`a:b`, `A-b`)
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written; and every word JavaScript
 #      reserves (the list is this gate's own), one by one, in each place a variable is named
@@ -191,6 +191,10 @@
 # mutant: tag_reads_before_set src/backend/js/emit.cyr _ej_jsx_tag "if (_is_unset(ts_base, src, key) == 1) {" => "if (key == 0) {" -> "B tag-reads-it"
 # mutant: tag_this_in_an_enum src/backend/js/emit.cyr _ej_jsx_tag "if (_js_enum != 0) {" => "if (st < 0) {" -> "B tag-enum-this"
 # mutant: tag_member_bare src/backend/js/emit.cyr _ej_jsx_tag "{ _ej_span(src, _js_enum); _ej(46); }" => "{ }" -> "J tag-enum"
+# mutant: braces_are_the_value src/frontend/ts/parse.cyr TS_PARSE_JSX_ATTRS " && TS_PARSE_TOK_VAL(ts_base) != 0" => "" -> "J attribute-spread"
+# mutant: equals_stands_tight src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "p = TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, an_e);" => "p = an_e;" -> "J attribute-spaced"
+# mutant: no_element_as_a_value src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "if (av == 60) {" => "if (av < 0) {" -> "J attribute-element"
+# mutant: child_spread_refused src/frontend/ts/parse.cyr TS_PARSE_JSX_CHILD "TS_PARSE_MATCH(ts_base, TS_TOK_ELLIPSIS)" => "0" -> "J child-spread"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -329,6 +333,7 @@ tag-reserved|a = <class.x/>;|line 1: cannot parse 'class.x' here
 tag-strict|class C { m() { return <static.x/>; } }|line 1: cannot parse 'static.x' here
 tag-reads-it|class C {\n  a = <this.x.y/>;\n  constructor(private x) {}\n}|line 2: a field's value that reads a parameter property of its class is not supported
 tag-enum-this|enum E { A = f(<this/>) }|line 1: a function, `this`, `await` or `yield` in an enum member's value is not supported
+attribute-braces|a = <i b {c}/>;|line 1: no JavaScript for 'c' here
 reference-name|a = <p>AT&T; b</p>;|line 1: the character reference `&T;` is not supported
 reference-line|a = <p>\n  a\n  &foo; b\n  c\n</p>;|line 3: the character reference `&foo;` is not supported
 reference-attribute|a = <p t="\n&Amp;\n"/>;|line 2: the character reference `&Amp;` is not supported
@@ -340,7 +345,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 110 ] || bad "B: $nb rows (floor 110)"
+[ "$nb" -ge 111 ] || bad "B: $nb rows (floor 111)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -661,6 +666,10 @@ names-unseen|<p>&macr;&shy;&emsp;&thinsp;&zwnj;&rlm;</p>|h("p", null, "¯\\u00ad
 attribute-quotes|<p a="&quot;'" b='&apos;"' c="" d='&#39;'/>|h("p", { a: "\\"'", b: '\\'"', c: "", d: '\\'' })
 attribute-backslash|<p a="\\" b='\\n'/>|h("p", { a: "\\\\", b: '\\\\n' })
 attribute-lines|<p a=" x\n  y\tz "/>|h("p", { a: " x\\n  y\\tz " })
+attribute-spread|<i a {...p} b {...q} c={1}/>|h("i", { a: true, ...p, b: true, ...q, c: 1 })
+attribute-spaced|<i a =\n "x" b= {1} c ='y'\n d\n/>|h("i", { a: "x", b: 1, c: 'y', d: true })
+attribute-element|<i a=<b/> c=<b d="1">x{2}</b> e=<> y </>>z</i>|h("i", { a: h("b", null), c: h("b", { d: "1" }, "x", 2), e: h(null, null, " y ") }, "z")
+child-spread|<i>a{...b}{...c.d()}</i>|h("i", null, "a", ...b, ...c.d())
 tag-member|<a.b x={1}>t<c.d.e/></a.b>|h(a.b, { x: 1 }, "t", h(c.d.e, null))
 tag-member-word|<a.class.this/>|h(a.class.this, null)
 tag-this|<this.x><this/></this.x>|h(this.x, null, h(this, null))
@@ -670,7 +679,7 @@ tag-later|@class C { a = () => <this.x/>; b = <this.z.x/>; constructor(private x
 tag-enum|@enum E { A = 1, B = f(<A/>, <A.b/>, <c.A/>, <C/>) }|var E;\n(function (E) {\n  E[E["A"] = 1] = "A";\n  E[E["B"] = f(h(E.A, null), h(E.A.b, null), h(c.A, null), h(C, null))] = "B";\n})(E \0174\0174 (E = {}));
 ROWS
 unset CYRIUS_JSX_PRAGMA
-[ "$nj" -ge 31 ] || bad "J: $nj rows (floor 31)"
+[ "$nj" -ge 35 ] || bad "J: $nj rows (floor 35)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.

@@ -906,6 +906,7 @@ fn _ej_jsx_props(ts_base, src, off): i64 {
                 if (vval > 0) { _TS_JS(ts_base, src, vval); } else { _ejs("true"); }
                 _tk(ts_base, TS_TOK_JSX_EXPR_CLOSE);
             }
+            elif (vkind == 3) { _ej_jsx(ts_base, src, vval); }
             else { _ejs("true"); }
         }
         at = at + 1;
@@ -934,7 +935,11 @@ fn _ej_jsx_children(ts_base, src, off): i64 {
         } elif (ck == TS_AST_JSX_EXPR_CONTAINER) {
             var ex = TS_AST_PAYLOAD(ts_base, c, 0);
             _tk(ts_base, TS_TOK_JSX_EXPR_OPEN);
-            if (ex > 0) { _ejs(", "); _TS_JS(ts_base, src, ex); }
+            if (ex > 0) {
+                _ejs(", ");
+                if (TS_AST_PAYLOAD(ts_base, c, 1) == 1) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); }
+                _TS_JS(ts_base, src, ex);
+            }
             _tk(ts_base, TS_TOK_JSX_EXPR_CLOSE);
         } else {
             _ejs(", ");

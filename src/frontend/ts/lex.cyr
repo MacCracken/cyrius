@@ -1558,6 +1558,23 @@ fn TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, start): i64 {
 # template body 0/1). Marker 8 is handled by the existing
 # `{`/`}` operators (JSX_EXPR_CLOSE on matching `}`).
 
+# The `<` at `p` begins an element or a fragment: emit what opens it, push its mode and return the byte after it.
+# `p` when it begins neither.
+fn TS_LEX_JSX_OPEN(ts_base, src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 == 62) {
+        TS_ADDTOK(ts_base, TS_TOK_JSX_FRAGMENT_OPEN, 0);
+        TS_TEMPLATE_PUSH(ts_base, 5);
+        return p + 2;
+    }
+    if (TS_ISIDSTART(c1) == 0) { return p; }
+    TS_ADDTOK(ts_base, TS_TOK_JSX_OPEN_START, 0);
+    var end = TS_LEX_JSX_SCAN_NAME(src, src_len, p + 1);
+    TS_ADDTOK(ts_base, TS_TOK_JSX_TAG_NAME, TS_PACK_SPAN(p + 1, end - p - 1));
+    TS_TEMPLATE_PUSH(ts_base, 4);
+    return end;
+}
+
 # Mode 4 (JSX_TAG) — emits one attr / transition per call.
 # Caller has cursor positioned somewhere inside the open or close tag
 # (after the tag name, between attrs, or just after an attr value).
@@ -1593,10 +1610,10 @@ fn TS_LEX_JSX_TAG(ts_base, src, src_len, p): i64 {
         var an_s = p;
         var an_e = TS_LEX_JSX_SCAN_NAME(src, src_len, p);
         TS_ADDTOK(ts_base, TS_TOK_JSX_ATTR_NAME, TS_PACK_SPAN(an_s, an_e - an_s));
-        p = an_e;
+        p = TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, an_e);
         if (p < src_len && load8(src + p) == 61) {
-            # `=value`
-            p = p + 1;
+            # `=value`, with blanks around the `=` or none
+            p = TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, p + 1);
             if (p >= src_len) { TS_SETERR(ts_base, 14); return 0 - 1; }
             var av = load8(src + p);
             if (av == 34 || av == 39) {
@@ -1612,9 +1629,14 @@ fn TS_LEX_JSX_TAG(ts_base, src, src_len, p): i64 {
                 return p + 1;
             }
             if (av == 123) {
-                TS_ADDTOK(ts_base, TS_TOK_JSX_EXPR_OPEN, 0);
+                # An attribute's own `{` has a span, so `a {...p}` is told from `a={p}`.
+                TS_ADDTOK(ts_base, TS_TOK_JSX_EXPR_OPEN, TS_PACK_SPAN(p, 1));
                 TS_TEMPLATE_PUSH(ts_base, 8);
                 return p + 1;
+            }
+            if (av == 60) {                  # `a=<b/>`
+                var el = TS_LEX_JSX_OPEN(ts_base, src, src_len, p);
+                if (el > p) { return el; }
             }
             TS_SETERR(ts_base, 14);
             return 0 - 1;
@@ -1669,22 +1691,8 @@ fn TS_LEX_JSX_TEXT(ts_base, src, src_len, p): i64 {
                 TS_TEMPLATE_POP(ts_base);
                 return p + 1;
             }
-            if (c1 == 62) {
-                # nested `<>` fragment
-                TS_ADDTOK(ts_base, TS_TOK_JSX_FRAGMENT_OPEN, 0);
-                TS_TEMPLATE_PUSH(ts_base, 5);
-                return p + 2;
-            }
-            if (TS_ISIDSTART(c1) == 1) {
-                # nested `<TAG` element
-                TS_ADDTOK(ts_base, TS_TOK_JSX_OPEN_START, 0);
-                p = p + 1;
-                var tn_s = p;
-                var tn_e = TS_LEX_JSX_SCAN_NAME(src, src_len, p);
-                TS_ADDTOK(ts_base, TS_TOK_JSX_TAG_NAME, TS_PACK_SPAN(tn_s, tn_e - tn_s));
-                TS_TEMPLATE_PUSH(ts_base, 4);
-                return tn_e;
-            }
+            var el = TS_LEX_JSX_OPEN(ts_base, src, src_len, p);
+            if (el > p) { return el; }
             TS_SETERR(ts_base, 18);
             return 0 - 1;
         }
@@ -1727,18 +1735,7 @@ fn TS_LEX_JSX(ts_base, src, src_len, start): i64 {
     if (endpos == start) { return start; }
 
     # Pre-flight passed — emit entry + push mode.
-    if (n == 62) {
-        TS_ADDTOK(ts_base, TS_TOK_JSX_FRAGMENT_OPEN, 0);
-        TS_TEMPLATE_PUSH(ts_base, 5);
-        return start + 2;
-    }
-    if (n == 47) { return start; }
-    TS_ADDTOK(ts_base, TS_TOK_JSX_OPEN_START, 0);
-    var p = start + 1;
-    var tn_e = TS_LEX_JSX_SCAN_NAME(src, src_len, p);
-    TS_ADDTOK(ts_base, TS_TOK_JSX_TAG_NAME, TS_PACK_SPAN(p, tn_e - p));
-    TS_TEMPLATE_PUSH(ts_base, 4);
-    return tn_e;
+    return TS_LEX_JSX_OPEN(ts_base, src, src_len, start);
 }
 
 fn TS_LEX(ts_base, src, src_len): i64 {
