@@ -1569,6 +1569,7 @@ fn PARSE_GVAR_REG(S): i64 {
     var cf_val = 0;
     var chk_lit = 0;    # v6.2.11: `= NUM ;` literal for the collision guardrail
     var chk_has = 0;
+    var tr9 = 0;        # 6.8.4: a tuple literal under a type that is no tuple: refused by the replay (`_tup_r9`), below its uses
     # 6.6.6: _findvar_core, not FINDVAR — "does this name already exist?" asked while
     # REGISTERING this global is not a reference to the prior one, and running the cross-file
     # `private` check here refused a file its own re-declaration. See _findvar_core.
@@ -1591,6 +1592,7 @@ fn PARSE_GVAR_REG(S): i64 {
         } else {
             ssid = _gci_inline(S, ann_sid, ann_ti);   # 6.6.12: `var G: T = A;` / `= X.f;` — inline; 6.7.7: a tuple literal
             if (ssid > 0) { is_struct = 1; }
+            elif (ann_ti > 0) { if (_tup_lit_at(S, lh_ti) >= 0) { tr9 = 1; } }
         }
         # Static-init detection: shape is exactly `= NUM ;`. Negative
         # literals (`= - NUM ;`), hex-as-expr, parenthesized literals,
@@ -1643,6 +1645,7 @@ fn PARSE_GVAR_REG(S): i64 {
     # Register
     var vcnt = GVCNT(S);
     S64(_varn_base + vcnt * 8, rn);
+    if (tr9 == 1) { _ann_refd_mark(S, _mod_wname(S, rn)); _ann_refd_bind_g(S, vcnt); }
     if (late >= 0) {   # 6.8.2: inline, its size and type when the struct is declared (`_sll_take`)
         S64(_vars_base + vcnt * 8, 8);
         SVPM(S, vcnt, 2);

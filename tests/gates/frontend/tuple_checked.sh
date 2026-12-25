@@ -1329,6 +1329,11 @@ cascade cs9o 2 "CS9o: control — \`var b: i64<u8> = (1, 2);\`: its type argumen
 cascade cs9p 1 "CS9p: R9 on \`var b: *i64 = (1, 2);\`: no typed-pointer warning beside it" 'fn f(): i64 {\n    var b: *i64 = (1, 2);\n    return 0;\n}\nsyscall(60, f());\n' "2:19: a tuple literal cannot initialize 'b' - its declared type is not a tuple"
 cascade cs9q 2 "CS9q: \`var b: *Nope = (1, 2);\`: the target's refusal and R9 (a pointer), no warning" 'fn f(): i64 {\n    var b: *Nope = (1, 2);\n    return 0;\n}\nsyscall(60, f());\n' "2:13: unknown type 'Nope' as the target of pointer 'b'" "2:20: a tuple literal cannot initialize 'b' - its declared type is not a tuple"
 cascade cs9r 1 "CS9r: after the first statement, \`var b: *i64 = (1, 2);\`" 'syscall(39);\nvar b: *i64 = (1, 2);\nsyscall(60, 0);\n' "2:15: a tuple literal cannot initialize 'b' - its declared type is not a tuple"
+# CS9t-CS9v (6.8.4, met beside the struct literal's refusal): R9 was followed by "no struct type in scope for 'b'" at a `b.1`.
+# MUTATION: `_tup_r9` without its `_ann_refd_mark` -> CS9t CS9u RED; the zone's `tr9` never 1 -> CS9v RED.
+cascade cs9t 1 "CS9t: R9, then \`b.1\`, \`b.a\`: nothing more" 'fn f(): i64 {\n    var b: i64 = (1, 2);\n    var c = b.1;\n    return b.a + c;\n}\nsyscall(60, f());\n' "2:18: a tuple literal cannot initialize 'b' - its declared type is not a tuple"
+cascade cs9u 1 "CS9u: ... after the first statement" 'syscall(39);\nvar b: f64 = (1, 2);\nsyscall(60, b.1);\n' "2:14: a tuple literal cannot initialize 'b' - its declared type is not a tuple"
+cascade cs9v 1 "CS9v: ... the zone's, read in a fn" 'var G: i64 = (1, 2);\nfn f(): i64 { return G.1; }\nsyscall(60, f());\n' "1:14: a tuple literal cannot initialize 'G' - its declared type is not a tuple"
 printf 'fn f(): i64 {\n    var b: *i64 = (1, 2);\n    var c: *i64 = 5;\n    return 0;\n}\nsyscall(60, f());\n' > "$T/cs9s.cyr"
 build cs9s
 if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$T/cs9s.err")" -eq 1 ] && [ "$(grep -c '^warning' "$T/cs9s.err")" -eq 1 ] && grep -q "^warning:<source>:3:20: assigning non-pointer to typed pointer" "$T/cs9s.err"; then ok "CS9s: control — the next declaration's own warning (3:20) is still given"

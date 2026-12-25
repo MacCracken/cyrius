@@ -321,7 +321,7 @@ fn _tup_r9(S, lp, noff, ann): i64 {
     _tup_err(S, lp, "a tuple literal cannot initialize ", noff, " - its declared type is not a tuple");
     _unp_syn_off();
     _tp_refd_at = lp;   # 6.7.16: and a `*T` declaration's "assigning non-pointer to typed pointer" is not said about it
-    return 0;
+    return _ann_refd_mark(S, noff);   # 6.8.4: nor "no struct type in scope" at an `x.1`, as after a struct literal's
 }
 # 1 = the annotation whose first token is `ann` was refused and names no type: a name no type answers that was
 # reported (`_tn_seen_at`) or that a refused declaration declared (`_dl_refd_at`), or a token that is no type at all
