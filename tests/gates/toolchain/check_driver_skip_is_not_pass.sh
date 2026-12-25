@@ -67,8 +67,8 @@
 #      the gate script, and says GREEN-with-SKIPPED, never ALL GREEN; strict = FAIL, 0 skips
 #  10  the scripts/ gates check.sh registers (sign-efi, qemu-boot — outside the tests/gates
 #      sweep): sign-efi-gate with no openssl exits 77; none prints SKIP then exits 0. 6.8.4: qemu-boot-gate runs here
-#      too, on a PATH with no emulator: 77 with the emulator named, a FAIL under CYRIUS_REQUIRE_BOOT=1; no cross
-#      compiler, 77 with its name; and a cross compiler that is there and fails is a FAIL. That one was a SKIP,
+#      too, on a PATH with no emulator: 77 with each emulator named, a FAIL under CYRIUS_REQUIRE_BOOT=1; an emulator
+#      without its firmware, no cross compiler: 77 with its name; and a cross compiler that is there and fails is a FAIL. That one was a SKIP,
 #      "cycc_aarch64 not built", so a broken aarch64 kernel build was one more tool to install
 # MUTATIONS (6.6.11, each RED; measured):
 #   M6 `_gate_score` drops its 77 branch (77 -> `_check` -> FAIL)          -> axis 6 RED
@@ -83,6 +83,7 @@
 #   M15 qemu-boot-gate.sh's qemu-absent skip back to `exit 0`              -> axis 10 RED
 # mutant: boot_skip_is_0 scripts/qemu-boot-gate.sh - "    exit 77\nfi\necho \"PASS: qemu boot gate\"" => "    exit 0\nfi\necho \"PASS: qemu boot gate\"" -> "axis 10: qemu-boot-gate.sh with no emulator"
 # mutant: boot_not_required scripts/qemu-boot-gate.sh no_boot "= \"1\" ]; then" => "= \"2\" ]; then" -> "axis 10: qemu-boot-gate.sh with no emulator under CYRIUS_REQUIRE_BOOT=1"
+# mutant: boot_no_firmware_is_red scripts/qemu-boot-gate.sh rv_boot "    if grep 'Unable to find the RISC-V BIOS' \"$T/rv.qemu\" > /dev/null; then return 1; fi\n" => "" -> "axis 10: qemu-boot-gate.sh with a qemu-system-riscv64 that has no firmware"
 # mutant: boot_broken_compiler_skips scripts/qemu-boot-gate.sh cross "    if grep -E \"not found.*$4\\$\" \"$T/build.out\" > /dev/null; then return 1; fi\n" => "    return 1\n" -> "axis 10: qemu-boot-gate.sh with a cycc_aarch64 that fails"
 #
 #  12  (6.8.2) no tests/gates script says PASS over a leg that did not run. 97 did, exit 0, on a box without an emulator, a
@@ -384,7 +385,9 @@ for _t in dirname mktemp rm sed grep tail head tr cat cmp sleep timeout python3;
 done
 cp "$CC" "$B/build/cycc"
 ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$B/build/cyrius" 2> "$D/b10.err" ) || _fail "axis 10: cbt/cyrius.cyr does not build: $(grep -m1 '^error' "$D/b10.err")"
-( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$B/build/cycc_aarch64" 2> "$D/b10.err" ) || _fail "axis 10: src/main_aarch64.cyr does not build: $(grep -m1 '^error' "$D/b10.err")"
+for _a in aarch64 riscv64; do
+    ( cd "$ROOT" && "$CC" < "src/main_$_a.cyr" > "$B/build/cycc_$_a" 2> "$D/b10.err" ) || _fail "axis 10: src/main_$_a.cyr does not build: $(grep -m1 '^error' "$D/b10.err")"
+done
 chmod +x "$B"/build/*
 # boot10 <row> <exit code> <text of the output> [<variable>=<value>]
 boot10() {
@@ -395,12 +398,20 @@ boot10() {
         || { _fail "axis 10: qemu-boot-gate.sh $1 exited $_rc, expected $2 and '$3':"; sed 's/^/      /' "$D/a10b" | tail -4; }
 }
 boot10 "with no emulator" 77 "x86_64's kernel was NOT booted: no qemu-system-x86_64 (package qemu-system-x86)"
+grep -qF "riscv64's kernel was NOT booted: no qemu-system-riscv64 (package qemu-system-riscv)" "$D/a10b" \
+    || _fail "axis 10: qemu-boot-gate.sh with no emulator names x86_64's alone"
 boot10 "with no emulator under CYRIUS_REQUIRE_BOOT=1" 1 "FAIL: qemu-system-x86_64 absent" CYRIUS_REQUIRE_BOOT=1
-mv "$B/build/cycc_aarch64" "$D/a64"
-boot10 "with no cycc_aarch64" 77 "SKIP aarch64 shape-check: no cycc_aarch64"
-printf '#!/bin/sh\necho "error: refused" >&2\nexit 1\n' > "$B/build/cycc_aarch64"; chmod +x "$B/build/cycc_aarch64"
-boot10 "with a cycc_aarch64 that fails" 1 "FAIL: --target=aarch64-bare-metal-elf build:"
-mv -f "$D/a64" "$B/build/cycc_aarch64"
+printf '#!/bin/sh\necho "qemu-system-riscv64: Unable to find the RISC-V BIOS \\"opensbi\\"" >&2\nexit 1\n' > "$D/pq/qemu-system-riscv64"
+chmod +x "$D/pq/qemu-system-riscv64"
+boot10 "with a qemu-system-riscv64 that has no firmware" 77 "riscv64's kernel was NOT booted: no firmware for qemu-system-riscv64"
+rm "$D/pq/qemu-system-riscv64"
+for _a in aarch64 riscv64; do
+    mv "$B/build/cycc_$_a" "$D/cc10"
+    boot10 "with no cycc_$_a" 77 "SKIP $_a shape-check"
+    printf '#!/bin/sh\necho "error: refused" >&2\nexit 1\n' > "$B/build/cycc_$_a"; chmod +x "$B/build/cycc_$_a"
+    boot10 "with a cycc_$_a that fails" 1 "FAIL: --target=$_a-bare-metal-elf build:"
+    mv -f "$D/cc10" "$B/build/cycc_$_a"
+done
 
 # 6.6.11 (B11 part 2): the same rule over EVERY tests/gates script, now that each owner converted
 # its whole-gate skips to exit 77. Two line shapes are not gate control flow and are skipped by

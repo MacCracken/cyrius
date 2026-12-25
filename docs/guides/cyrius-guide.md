@@ -9149,6 +9149,9 @@ A firmware may have neither. Then `sbi_puts` answers an error and the screen sta
 of the device tree. `sbi_call(ext, fid, x0, x1, x2)` makes any other call. Outside a riscv64 kernel image, in a riscv64
 Linux program too, these calls ask nobody and answer -2 (`sbi_has` and `sbi_boot_dtb` 0).
 
+`programs/boot_sbi.cyr` is a whole program for QEMU and for a board. It takes a trap in a handler of its own and returns
+from it with `sret`, says which core it runs on and which of the two calls carries its text, and powers the machine off.
+
 ### Dead code
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
@@ -14390,8 +14393,9 @@ See `programs/` for example programs (beside the toolchain's own tools and targe
 - **Algorithms**: fizzbuzz, primes, sieve, collatz, ackermann, gcd, brainfuck, life, xor
 - **Data structures**: struct_list (linked list), alloctest (heap), strtype (fat strings)
 - **Systems**: bitfield (PTE/GDT/IDT), asmtest (18 mnemonics), points (nested structs + typed ptrs)
-- **Kernel**: kernel_hello (VGA), isr_stub (interrupt patterns), boot_serial (the `kernel;`
-  program `scripts/qemu-boot-gate.sh` really boots under QEMU)
+- **Kernel**: kernel_hello (VGA), isr_stub (interrupt patterns), boot_serial and
+  boot_sbi (the x86_64 and the riscv64 `kernel;` program `scripts/qemu-boot-gate.sh` really boots
+  under QEMU)
 
 The AGNOS kernel itself is **not** in this repo — it lives in the separate `agnos` repo and
 is built with this toolchain.
