@@ -37,7 +37,7 @@
 # mutant: any_depth src/frontend/parse/decl/receive.cyr _dt_scope_has "if (GLDEP(S, li) != GSDEP(S)) { return 0; }" => "" -> "O1 "
 # mutant: const_unasked src/frontend/parse/decl/receive.cyr _dt_scope_has "if (_lc_dup_ix(S, noff) >= 0) { return 1; }" => "" -> "D6 "
 # mutant: no_value_said_twice src/frontend/parse/decl/receive.cyr _dt_dup "if (PEEKT(S) != 4) { return 0; }" => "" -> "Z8 "
-# mutant: not_in_sync src/frontend/parse/decl/receive.cyr _dt_dup_say "if (p0 == 0) { _pair_sync_ti = sv; }" => "_pair_sync_ti = 0 - 1;" -> "N1 "
+# mutant: not_in_sync src/frontend/parse/decl/receive.cyr _dt_dup_say "if (p0 == 0) { _pair_sync_ti = sv; }" => "_pair_sync_ti = 0 - 1;" -> "N7 "
 # mutant: stack_unasked src/frontend/parse/stmt.cyr _stmt_stack_var "_lc_var_dup(S, stk_noff);" => "" -> "F3 "
 # mutant: zone_unasked src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "_dt_dup_say(S, _dt_dup(S, noff));" => "" -> "Z1 "
 # mutant: zone_latch_kept src/frontend/parse/fn/def.cyr _tl_var1 "if (_ended_in_sync(S, ti) == 1) { _panic = 0; }" => "" -> "Z7 "
@@ -196,6 +196,7 @@ row N3 "a for header's step, body and the statement after it" no "2:50 dup|2:71 
 row N4 "a block in a closure of the right-hand side" no "3:47 dup|3:125 zz" "${AL}fn ap(g): (i64, i64) { return (callptr(g, 1), 2); }\nfn f(): i64 { var n = 0; var aa = 1; var bbb, aa = ap(|x| { var c = 1; if (x > 0) { return c; } return 2; }); n = 2; return zz; }\n$R"
 row N5 "no right-hand side: that is the error" no "error:<source>:1:34: expected '=', got ';'" "fn f(): i64 { var a = 1; var b, a; return a; }\n$R"
 row N6 "no call on the right: that is the error" no "error:<source>:1:37: multi-value destructure needs a call on the right-hand side" "fn f(): i64 { var a = 1; var b, a = 5; return a; }\n$R"
+row N7 "... in a statement that begins with a (" no "4:47 dup|5:7 zz" "${P}struct M { q; }\nimpl M { fn o(self, x: i64): i64 { return x; } }\nfn f(): i64 { var m = M { 1 }; var a = 1; var a, c = pr();\n(m).o(zz); return c; }\n$R"
 
 echo "Z. top level: the declaration zone, after the first statement, a block"
 row Z1 "one list in the zone" no "2:8 dup" "${P}var z, z = pr();\nsyscall(60, z);\n"

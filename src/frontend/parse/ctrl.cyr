@@ -238,7 +238,8 @@ fn _blk_close(S, bb): i64 {
     return 0;
 }
 # A `switch` / `match` with no `{` (reported): skipped to its statement's end — a depth-0 `;`, or the `}` that closes
-# a `{` it opened — leaving an enclosing `}` alone.
+# a `{` it opened — leaving an enclosing `}` alone. 6.8.4: a `;` before a `{` is one written in the header (`match (q; {
+# .. }`), and the braces are the statement's: left behind, they closed the fn. CHANGELOG [6.8.4]
 fn _blk_skip_body(S): i64 {
     var d = 0;
     while (PEEKT(S) != 12) {
@@ -249,7 +250,7 @@ fn _blk_skip_body(S): i64 {
             d = d - 1;
             if (d == 0) { STI(S, GTI(S) + 1); return 0; }
         }
-        if (t == 5) { if (d == 0) { STI(S, GTI(S) + 1); return 0; } }
+        if (t == 5) { if (d == 0) { if (TOKTYP(S, GTI(S) + 1) != 13) { STI(S, GTI(S) + 1); return 0; } } }
         STI(S, GTI(S) + 1);
     }
     return 0;

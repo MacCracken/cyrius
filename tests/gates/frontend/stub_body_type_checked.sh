@@ -602,6 +602,7 @@ no E2 "beside syntax errors and another body, in source order" "${DH}fn g<T>(x: 
 fn h<T>(x: T): i64 { x.a = two(2); return zz; }
 $MN" "${E}7: $W
 ${E}8:13: unexpected ';'
+${E}9:13: unknown field 'nope' on struct 'P3'
 ${E}10:15: unexpected ';'
 ${E}12: $W
 ${E}12:43: undefined variable 'zz' (missing include or enum?)"

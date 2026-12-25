@@ -1210,6 +1210,10 @@ invented *expected '}', got end of file* followed — as it did after a header l
 `defer`, `@unsafe` or `asm` with no `{` (`defer y = 4;`, `asm ) ..`) is refused once the same way and its one
 statement is skipped (6.7.20; through 6.7.19 the rest of the fn was read as its body).
 
+A statement refused inside itself ends at its own `;`: the statement after it is parsed and reports its own error (6.8.4;
+through 6.8.3 `var y = ;` hid the error of a `q = zz;` below it, and the `}` of a `{ .. }` block below it ended the fn: *return
+outside a fn body*).
+
 ### `loop` and `do … while` (6.7.5)
 
 `loop { … }` is `while (1) { … }` written plainly: no condition is emitted or tested at its

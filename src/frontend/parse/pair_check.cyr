@@ -835,8 +835,45 @@ fn _ended_in_sync(S, before): i64 {
 # made inside this statement, which ended at its own `;` / `}`: then only the latch is cleared.
 fn _stmt_resync(S, before): i64 {
     if (_ended_in_sync(S, before) == 1) { _panic = 0; return 0; }
+    if (_ended_at_semi(S, before) == 1) { _panic = 0; return 0; }
     _resync_close(S, before);
     _sync_skip(S);
+    return 0;
+}
+# ⛔ 6.8.4 — A STATEMENT THAT STOPPED AT ITS OWN `;` IS OVER, whatever its error was. The skip to the next `;` ran from
+# there through the statement after it: `var y = ; q = zz;` lost `zz`'s error, and after `var y = ; { q = 3; }` the
+# block's `}` ended the fn ("return outside a fn body"). 1 = the last token of the statement [`before`, cursor) is a `;`
+# and what follows begins a statement. Not for one written in another token's place, `q = 1 ; + 2;` or `f(a; b);`: the
+# skip steps the rest of those. CHANGELOG [6.8.4]
+fn _ended_at_semi(S, before): i64 {
+    var e = GTI(S) - 1;
+    if (e <= before) { return 0; }
+    if (TOKTYP(S, e) != 5) { return 0; }
+    if (_stmt_begins(TOKTYP(S, e + 1)) == 0) { return 0; }
+    if (_closes_after(S, e + 1) == 1) { return 0; }
+    return 1;
+}
+# 1 = a statement may begin with a token of type `t`, or the block or the file end at it.
+fn _stmt_begins(t): i64 {
+    if (t == 2 || t == 8 || t == 12 || t == 13 || t == 14 || t == 107) { return 1; }
+    return IS_KEYWORD_TOK(t);
+}
+# A token's step of the nesting of `(..)` and `[..]`.
+fn _nest_step(t): i64 {
+    if (t == 10 || t == 28) { return 1; }
+    if (t == 11 || t == 29) { return 0 - 1; }
+    return 0;
+}
+# 1 = the tokens from `k` to the next `;`, brace or the end close a parenthesis they did not open.
+fn _closes_after(S, k): i64 {
+    var p = 0;
+    while (k < GTCNT(S)) {
+        var t = TOKTYP(S, k);
+        if (t == 5 || t == 12 || t == 13 || t == 14) { return 0; }
+        p = p + _nest_step(t);
+        if (p < 0) { return 1; }
+        k = k + 1;
+    }
     return 0;
 }
 # ... first through the `}` of each `{` the statement opened (tokens [before, cursor)) and left unclosed: an error

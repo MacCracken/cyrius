@@ -42,10 +42,10 @@
 #   `_arr_sub_addr`'s u128 arm without it                   -> RED F1 B7 B9 B10 B11 B12 (30)
 #   `_arr_sub_addr`'s undefined arm without it              -> RED B3 (5)
 #   `_deref_u128_err` without its `_refuse_in_sync`         -> RED F2 B8 (10)
-# mutant: M-DV1 src/common/util.cyr ERRDUPVAR "    _refuse_in_sync(S);" => "" -> "DV1 "
+# mutant: M-DV1 src/common/util.cyr ERRDUPVAR "    _refuse_in_sync(S);" => "" -> "DV8 "
 # mutant: M-DV2 src/common/util.cyr ERRDUPVAR "    if (TOKTYP(S, GTI(S) - 1) == 5) {" => "    if (1 == 2) {" -> "DV3 "
-# mutant: M-DV3 src/frontend/parse/fn/const_eval.cyr _lc_dup_check "        _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV5 "
-# mutant: M-DV4 src/frontend/parse/fn/const_eval.cyr _lc_var_dup "    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV6 "
+# mutant: M-DV3 src/frontend/parse/fn/const_eval.cyr _lc_dup_check "        _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV9 "
+# mutant: M-DV4 src/frontend/parse/fn/const_eval.cyr _lc_var_dup "    _refuse_in_sync(S);   # 6.8.1: as `ERRDUPVAR`" => "" -> "DV10 "
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -u
@@ -504,7 +504,8 @@ error:<source>:3:15: $ZZ"
 # statement ended latched, PARSE_STMT's resync skipped the SECOND statement, and that statement's error was never
 # reported. `_blk_open` (src/frontend/parse/ctrl.cyr) clears the latch when it was clear as the head began and the
 # cursor's `{` is exactly the header's end. H1 is the filing's program verbatim. Controls: H9 a header left mid-way
-# (`if (y b) {`) keeps the latch; H10 a header inside a closure argument parsed under a statement's own latch keeps it.
+# (`if (y b) {`) keeps the latch; H10 a header inside a closure argument parsed under a statement's own latch keeps it:
+# the first statement's own `1 +;` is not said, the second's error is (6.8.4: that statement ended at its own `;`).
 # MUTATION (2026-10-20, f16, the scratch-copy procedure above): `_blk_open` never clearing -> RED H1-H8 and H11-H16 on
 # every leg (70); H9 H10 green.
 row H1 "the filing's program verbatim: an if header's u128 subscript" "${PA}    if (pa[0] == 1) {
@@ -547,19 +548,21 @@ syscall(60, 0);
 ' "error:<source>:3:5: undefined variable 'qq' (missing include or enum?)
 error:<source>:3:30: undefined variable 'zz8' (missing include or enum?)"
 
-row H9 "control: a header left mid-way keeps the latch" "${PA}    if (y b) { y = 1; y = zz8; }
-${TAIL}" "error:<source>:5:11: expected ')', got identifier 'b'"
+row H9 "control: a header left mid-way keeps the latch, to the end of the first statement" "${PA}    if (y b) { y = 1 +; y = zz8; }
+${TAIL}" "error:<source>:5:11: expected ')', got identifier 'b'
+error:<source>:5:29: undefined variable 'zz8' (missing include or enum?)"
 
 row H10 "control: a header in a closure parsed under the statement's latch" 'fn g(f): i64 { return 0; }
 fn main(): i64 {
     var a: u128 = 0;
     var pa: *u128 = &a;
-    var y = pa[0] + g(|x| { if (qq[0] == 1) { var w = 1; w = zz8; } return x; });
+    var y = pa[0] + g(|x| { if (qq[0] == 1) { var w = 1 +; w = zz8; } return x; });
     y = zz7;
     return 0;
 }
 syscall(60, main());
 ' "error:<source>:5:15: cannot subscript 'pa$U
+error:<source>:5:64: undefined variable 'zz8' (missing include or enum?)
 error:<source>:6:9: undefined variable 'zz7' (missing include or enum?)"
 
 row H11 "match (qq[0])" "${PA}    match (qq[0]) { 1 => { y = 1; y = zz8; } _ => { y = 2; } }
@@ -1119,10 +1122,28 @@ dv DV4 "a tuple" 'var y = 1; var y = (1, 2);' '24: duplicate variable'
 dv DV5 "a const named like a local" 'var y = 1; const y = 2;' "22: 'y' is already declared in this scope"
 dv DV6 "a local named like a const" 'const y = 1; var y = 2;' "22: 'y' is already declared in this scope (a const)"
 dv DV7 "a value that goes on past its end" 'var y = 1; var y = 2 qq1 qq2;' '26: duplicate variable'
+# dp <id> <what> <the two declarations> <the refusal>: then a statement that begins with a `(`. One that begins as most do is
+# read whatever the refusal marked, since 6.8.4 (`_ended_at_semi`, src/frontend/parse/pair_check.cyr).
+dp() {
+    row "$1" "$2" "struct A { x: i64; y: i64; }
+impl A { fn m(self, k: i64): i64 { return k; } }
+fn main(): i64 {
+    var a = A { 1, 2 };
+    $3
+    (a).m(zz9);
+    return 0;
+}
+syscall(60, main());
+" "error:<source>:5:$4
+error:<source>:6:11: $Z"
+}
+dp DV8 "a local declared twice, then a (a).m()" 'var y = 1; var y = 2;' '25: duplicate variable'
+dp DV9 "a const named like a local, then one" 'var y = 1; const y = 2;' "22: 'y' is already declared in this scope"
+dp DV10 "a local named like a const, then one" 'const y = 1; var y = 2;' "22: 'y' is already declared in this scope (a const)"
 
 # The corpus floor (6.7.16): 89 rows on five legs, 90 with 6.7.17's AS21, 96 with 6.7.19's UZ rows. The gate had none,
-# so a row lost from the list, or a leg that stopped running, read green. 127 with 6.8.1's DV rows.
-FLOOR=635
+# so a row lost from the list, or a leg that stopped running, read green. 127 with 6.8.1's DV rows, 130 with 6.8.4's.
+FLOOR=650
 if [ $((pass + fail)) -lt "$FLOOR" ]; then bad "$G ran $((pass + fail)) row-legs (floor $FLOOR) - rows or legs were lost"; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

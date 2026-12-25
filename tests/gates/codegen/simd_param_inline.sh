@@ -42,14 +42,14 @@
 # packing — not swap the compiler.
 #
 # ── axis 5 (6.7.15): A REFUSED ARGUMENT'S PANIC LATCH SURVIVES THE REPLAY ──
-# A refusal latches (`_panic`) and the next statement is skipped, so a refused call prints one error. The replay
-# re-parses the callee's body as statements, whose ends cleared the latch, so on x86_64 / aarch64 / cx an `#inline`
-# vector fn's refused call went on to print the next statement's refusal too, where Win64 (a real call: its vector
-# arm) and a non-inline callee print one (`_inl_replay_body`). L1 the filed repro, verbatim: exactly 1 error
-# (10:16) on x86_64 / aarch64 / cx / PE; L2 its non-inline control (`lanesn`): exactly 1. Compile-only, so no
-# runner is needed; the aarch64 / cx compilers are built from this tree.
-# MUTATION (2026-10-18, measured: `_inl_replay_body` without its `_panic` restore, two-stage mutant, CYCC=<it>):
-#   M-L1 -> RED 3: L1 on x86_64 / aarch64 / cx (2 errors: 10:16 and 11:12); L1 PE and L2 green (the controls).
+# A refusal latches (`_panic`), so the statement it is in prints one error. The replay re-parses the callee's body as
+# statements, whose ends cleared the latch, so on x86_64 / aarch64 / cx an `#inline` vector fn's refused call went on to
+# print a further refusal, where Win64 (a real call: its vector arm) and a non-inline callee printed none
+# (`_inl_replay_body`). L1 the filed repro, verbatim, and L2 its non-inline control (`lanesn`): its two statements'
+# errors, one each (since 6.8.4 the statement after a refused one is read: through 6.8.3 the second was lost). L3 L4 the
+# two calls in ONE statement: exactly 1. On x86_64 / aarch64 / cx / PE. Compile-only, so no runner is needed; the
+# aarch64 / cx compilers are built from this tree.
+# mutant: latch_cleared src/frontend/parse/fn/inline.cyr _inl_replay_body "    if (pn == 1) { _panic = 1; }\n" => "" -> "axis 5 L3 x86"
 #
 # ⚠ NO `set -e`: exit codes are DATA. Each status is still read as `rc=0; cmd || rc=$?` and each
 # zero-able grep carries `|| true`, so under `bash -eo pipefail` (GitHub's run shell) the gate reaches
@@ -180,12 +180,14 @@ fn main(): i64 {
 var rc = main(); syscall(60, rc);
 EOF
 sed 's/var r = li(mk4/var r = lanesn(mk4/; s/r = li(v + 1)/r = lanesn(v + 1)/' "$D/l1.cyr" > "$D/l2.cyr"
+sed 's/var r = li(mk4(1,2,3,4));/var r = li(mk4(1,2,3,4)) + li(v + 1);/; /^    r = li(v + 1);$/d' "$D/l1.cyr" > "$D/l3.cyr"
+sed 's/li(mk4/lanesn(mk4/; s/li(v + 1)/lanesn(v + 1)/' "$D/l3.cyr" > "$D/l4.cyr"
 A64=""; CXC=""
 if "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null && [ -s "$D/cc_a64" ]; then chmod +x "$D/cc_a64"; A64="$D/cc_a64"
 else echo "FAIL: axis 5: src/main_aarch64.cyr did not build"; FAIL=1; fi
 if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ]; then chmod +x "$D/cc_cx"; CXC="$D/cc_cx"
 else echo "FAIL: axis 5: src/main_cx.cyr did not build"; FAIL=1; fi
-# latch_row <row> <src> <line:col>: rc 1 and exactly one error, at <line:col>, on every target
+# latch_row <row> <src> <line:col>..: rc 1 and exactly these errors, one at each <line:col>, on every target
 latch_row() {
     for leg in x86 a64 cx pe; do
         rc=0
@@ -195,18 +197,20 @@ latch_row() {
             cx)  [ -n "$CXC" ] || continue; "$CXC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err" || rc=$? ;;
             pe)  CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err" || rc=$? ;;
         esac
-        n=$(grep -c '^error' "$D/$1.$leg.err" || true)
-        if [ "$rc" = 1 ] && [ "$n" = 1 ] && grep -q "^error:<source>:$3:" "$D/$1.$leg.err"; then
-            echo "  ok: axis 5 $1 $leg: exactly one refusal ($3)"
+        n=$(sed -n 's/^error:<source>:\([0-9]*:[0-9]*\):.*/\1/p' "$D/$1.$leg.err" | tr '\n' ' ')
+        if [ "$rc" = 1 ] && [ "$n" = "$3 " ]; then
+            echo "  ok: axis 5 $1 $leg: refused at $3"
         else
-            echo "FAIL: axis 5 $1 $leg: rc $rc, $n error(s), want rc 1 and one at $3:"
+            echo "FAIL: axis 5 $1 $leg: rc $rc, errors at $n, want rc 1 and $3:"
             sed -n 's/^error/        error/p' "$D/$1.$leg.err"
             FAIL=1
         fi
     done
 }
-latch_row L1 "$D/l1.cyr" 10:16
-latch_row L2 "$D/l2.cyr" 10:20
+latch_row L1 "$D/l1.cyr" "10:16 11:12"
+latch_row L2 "$D/l2.cyr" "10:20 11:16"
+latch_row L3 "$D/l3.cyr" 10:16
+latch_row L4 "$D/l4.cyr" 10:20
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: simd_param_inline"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: simd_param_inline — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

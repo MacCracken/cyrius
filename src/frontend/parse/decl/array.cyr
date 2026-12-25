@@ -494,8 +494,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
     var _pa_em = eb;   # 6.6.13 (M2): the bytes per element the size below multiplies by
     if (_pa_em < 1) { if (GINFN(S) != 1) { _pa_em = 8; } }
     asz = _arr_size_ok(S, asz, _pa_em);
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-    STI(S, GTI(S) + 1);  # consume ]
+    _expect_step(S, 29);   # `]`; 6.8.4: `var b[3 ;` leaves the statement's `;`
     # ⛔ 6.6.16 (C1): `= { .. }` after the first top-level statement means what it means before it
     # (it was `expected ';'`); refused by name inside a top-level block, and (6.7.22) in a fn.
     var _pa_init = 0;
