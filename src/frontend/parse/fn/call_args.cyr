@@ -100,6 +100,7 @@ fn _fn_src_name(S, fi, noff): i64 {
 # The fn being parsed (`_cur_fn_ix`) as the source spells it — inside a generic instance's body, whose own records
 # (GFIC, GFMETH) are written only once its parse returns (`_gen_inst_record`), from the instance being parsed:
 # `mt<f64>`, `P.gm<f64>` (a refusal there printed `mt$f64`, `P_gm$f64`). CHANGELOG [6.7.16]
+# 6.8.4 — an `async fn g`'s body is the table's `g$impl`, which no source writes: `g`. CHANGELOG [6.8.4]
 fn _cur_fn_src(S): i64 {
     var fi = _cur_fn_ix;
     var nm = L64(_fnt_names + fi * 8);
@@ -107,6 +108,12 @@ fn _cur_fn_src(S): i64 {
     if (_inst_base_fi >= 0) { if (_gen_inst_of(S, fi, _inst_base_fi) == 1) {
             return _fsn_spell(S, nm, GFMETH(S, _inst_base_fi), _inst_conc0, _inst_conc1);
         } }
+    if (_fn_async_impl(S, fi) == 1) {
+        NPOS_GUARD(S, 1024);
+        var b = GNPOS(S);
+        store8(S + 0xEC00000 + _fsn_put(S, b, _mod_site_name(S, nm), b + 960, 1), 0);
+        return b;
+    }
     return _fn_src_name(S, fi, nm);
 }
 # Type `c` (a scalar code, a vector sentinel, a 1-based struct id) as the source spells it — a struct instance

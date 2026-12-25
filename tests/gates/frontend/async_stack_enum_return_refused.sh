@@ -22,6 +22,7 @@
 #   B  a coroutine (not on cx, which has none), a loop, a switch, a match arm, a fn with a `defer`, a declared return type
 #   Q  `?` on a call that gives such a value: in an expression, as a statement, in a condition, after an await
 #   O  one mistake is one error: the value's own error, the return type's, a caller that keeps the Future
+#   N  the fn is named as its source spells it: below a `mod`, and in a bool `async fn`'s refusals
 #   K  what still compiles, with its value: a constructor without a payload, a pointer to a record, a value stored
 #      through a parameter, both halves bound and one returned, a callee held in a variable, a closure's own return, a
 #      callee written `&f` that gives one word
@@ -39,6 +40,8 @@
 # mutant: question_mark_beside_an_error src/frontend/parse/fn/call_agg.cyr _async_q_pair "    if (_err_n != _flt_en) { return 0; }\n" => "" -> "O4 "
 # mutant: question_mark_in_a_defer src/frontend/parse/fn/call_agg.cyr _async_q_pair "    if (_in_defer == 1) { return 0; }\n" => "" -> "O7 "
 # mutant: return_in_a_defer src/frontend/parse/fn/call_agg.cyr _refuse_async_mv_body "    if (_in_defer == 1) { return 0; }\n" => "" -> "O8 "
+# mutant: named_as_the_table_does src/frontend/parse/fn/call_agg.cyr _async_name "_mod_site_name(S, noff)" => "noff" -> "N1 "
+# mutant: named_with_its_impl src/frontend/parse/fn/call_args.cyr _cur_fn_src "if (_fn_async_impl(S, fi) == 1) {" => "if (0 == 1) {" -> "N2 "
 # mutant: question_mark_uncounted src/frontend/parse/fn/call_agg.cyr _async_q_pair "    _err_n = _err_n + 1;\n" => "" -> "O5 "
 set -u
 G=async_stack_enum_return_refused
@@ -334,6 +337,25 @@ async fn g4(a) { defer { return callptr(&d, a, 1); } return a; }
 async fn g5(a) { defer { ret2(a, 1); } return a; }
 fn main(): i64 { return 0; }
 syscall(60, main());
+EOP
+
+echo "N. the fn as its source spells it"
+said N1 "below a \`mod\`, in the return's refusal, the \`?\`'s, a declared tuple's, a struct's and a vector's" "\`async fn g1\` $M2\n\`?\` returns 2 values from \`async fn g2\`, $MQ\n\`async fn g3\` $M2\n\`async fn g4\` returns a struct by value\n\`async fn g5\` returns a value-form vector\n" <<'EOP'
+struct P3 { a; b; c; }
+mod mm;
+async fn g1(a) { return d(a, 1); }
+async fn g2(a) { var v = d(a, 1)?; return v; }
+async fn g3(a): (i64, i64) { return (a, 1); }
+async fn g4(a): P3 { var p = P3 { a, 2, 3 }; return p; }
+async fn g5(p: *f64v2): f64v2 { var v = *p; return v; }
+EOP
+NB="bool from bool fn"
+said N2 "a bool \`async fn\`, below a \`mod\` too" "$NB 'g1'\nfrom bool fn 'g2'\nin bool fn 'g3' returns 0\n$NB 'g4'\n" <<'EOP'
+async fn g1(a): bool { return a; }
+async fn g2(a): bool { return Ok(a); }
+async fn g3(a): bool { return; }
+mod mm;
+async fn g4(a): bool { return a; }
 EOP
 
 echo "K. what still compiles"

@@ -1528,7 +1528,7 @@ fn _refuse_async_struct_return(S, fnoff, fi): i64 {
     _ew("error:", 6);
     _err_head(S);
     _ew(": `async fn ", 12);
-    PRSTR(S + 0xEC00000 + fnoff);
+    _async_name(S, fnoff, 0);
     _ew("` returns a struct by value, and a Future carries one i64 — return a pointer to it\n", 85);
     _had_error = 1;
     return 0;
@@ -1550,7 +1550,7 @@ fn _refuse_async_vec_return(S, fnoff, fi): i64 {
     _ew("error:", 6);
     _err_head(S);
     _ew(": `async fn ", 12);
-    PRSTR(S + 0xEC00000 + fnoff);
+    _async_name(S, fnoff, 0);
     _ew("` returns a value-form vector, which an `async fn` does not capture yet — return a pointer to it\n", 99);
     _had_error = 1;
     return 0;
@@ -1694,9 +1694,10 @@ fn _async_q_pair(S, q): i64 {
     STI(S, sv);
     return 0;
 }
-# The name at pool offset `noff`, without the last `cut` bytes (5: the body's `$impl`).
+# The name at pool offset `noff`, without the last `cut` bytes (5: the body's `$impl`), as the source spells it at the
+# cursor: `g` below a `mod mm;`, where the table holds `mm_g`.
 fn _async_name(S, noff, cut): i64 {
-    var nm = S + 0xEC00000 + noff;
+    var nm = S + 0xEC00000 + _mod_site_name(S, noff);
     var len = 0;
     while (load8(nm + len) != 0) { len = len + 1; }
     _ew(nm, len - cut);
