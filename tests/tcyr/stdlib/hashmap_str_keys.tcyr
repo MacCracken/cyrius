@@ -7,7 +7,7 @@
 # at counts from 50 to 5000.
 #
 # v5.4.14 added `map_new_str()` + `hash_str_v` + key_type branching
-# in `_map_find` / `_map_grow`. A Str-keyed map now hashes the
+# in `_map_find`. A Str-keyed map now hashes the
 # key's *content* (str_data bytes over str_len), so 500 distinct
 # str_from_int(1..500) entries must all survive. The cstr path is
 # unchanged — regression here too.
