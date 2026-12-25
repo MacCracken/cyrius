@@ -118,7 +118,9 @@
 #       W5 the control, one that ends nowhere its context does. The branch's `}` ended the fn. W6 W7 an array's list: a `;` in
 #       the braces of an `if` value ends no list (`_gai_skip`, src/frontend/parse/decl/static_init.cyr)
 #   X   6.8.4: a head refused mid-way ends where it is written to: an if value's (X1: *unexpected else*, and nothing below was
-#       read), a `for`'s condition and step (X2: the block after it ended the fn); X5 a `for` header with a `(` left open ends at its body's `{` (it ran to the end of the file), X6 or at a `;`
+#       read), a `for`'s condition and step (X2: the block after it ended the fn); X3 a `match` or a `switch` written as a value
+#       is stepped whole (`_pf_blk_past`, src/frontend/parse/expr/factor.cyr), X4 the control, one that is the next statement;
+#       X5 a `for` header with a `(` left open ends at its body's `{` (it ran to the end of the file), X6 or at a `;`
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
 #   O   6.8.4: a statement with no `=` and an open `(` ends (`_stmt_rest_skip`, src/frontend/parse/assign.cyr): it ran to the
 #       end of the file, every fn below it with it; O3 the control
@@ -244,6 +246,8 @@
 # mutant: for_paren_runs_on src/frontend/parse/ctrl.cyr PARSE_FOR "(tok == 13 || tok == 14 || tok == 5)" => "(tok == 14 || tok == 5)" -> "X5 "
 # mutant: for_semi_runs_on src/frontend/parse/ctrl.cyr PARSE_FOR "(tok == 13 || tok == 14 || tok == 5)" => "(tok == 13 || tok == 14)" -> "X6 "
 # mutant: for_stops_at_a_value src/frontend/parse/ctrl.cyr PARSE_FOR " && TOKTYP(S, he) != 13) { skg = 0; }" => ") { skg = 0; }" -> "X7 "
+# mutant: match_value_left src/frontend/parse/expr/factor.cyr - "    if (typ == 75 || typ == 57) { _pf_blk_past(S); }\n" => "" -> "X3 "
+# mutant: match_statement_stepped src/frontend/parse/expr/factor.cyr _pf_blk_past "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 0; }" => "" -> "X4 "
 # mutant: bracket_steps_semi src/frontend/parse/decl/array.cyr PARSE_ARRAY "_expect_step(S, 29);" => "if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); } STI(S, GTI(S) + 1);" -> "L1 "
 # mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "if (_expect_step(S, 1) == 0) {" => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }\n    STI(S, GTI(S) + 1);\n    if (nt < 0) {" -> "L2 "
 # mutant: rest_in_a_paren src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p <= 0) {" -> "O2 "
@@ -1821,6 +1825,28 @@ error:<source>:5:31: unexpected ')'
 error:<source>:5:39: $UY
 error:<source>:6:11: $UY
 error:<source>:9:22: $UZ"
+row X3 "a match and a switch as a value" 'fn f(): i64 {
+    var q = 2;
+    var v = match (q) { 1 => { 2 } _ => { 3 } };
+    q = yy;
+    if (1 + switch (q) { case 1: 2; default: 3; }) { q = yy; }
+    return match q { 1 => 2, _ => 3 };
+}
+'"$UGF" "error:<source>:3:13: unexpected match
+error:<source>:4:9: $UY
+error:<source>:5:13: unexpected switch
+error:<source>:5:58: $UY
+error:<source>:6:12: unexpected match
+error:<source>:8:22: $UZ"
+row X4 "control: a value missing before a match statement" 'fn f(): i64 {
+    var q = 2;
+    q = 1 +
+    match (q) { 1 => { q = yy; } _ => { q = 3; } }
+    return q;
+}
+'"$UGF" "error:<source>:4:5: unexpected match
+error:<source>:4:28: $UY
+error:<source>:7:22: $UZ"
 row X5 "a for's header with a \`(\` left open" 'fn f(q: i64): i64 {
     for (q = 1; q < 2; q = f(q) { q = yy; }
     { q = yy; }
@@ -1907,8 +1933,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 204 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 817 ] || bad "floor: $((pass + fail)) row-legs ran (floor 817) - rows or legs were lost"
+# The corpus floor: 206 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 825 ] || bad "floor: $((pass + fail)) row-legs ran (floor 825) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
