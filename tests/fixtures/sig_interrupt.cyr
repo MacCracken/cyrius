@@ -107,6 +107,20 @@ fn _si_nap(ms): i64 {
     return 0;
 }
 
+# In a forked child: send `sig` to `me`, the process that forked it, for as long as it is this child's parent. A
+# child whose test has died is adopted by somebody else, init or the check driver's supervisor, and a SIGALRM sent
+# there ends that: lib_mutants_killed.sh stopped with exit 142 when a mutant killed a test with such a child. `me`
+# is sys_getpid() from before the fork. CHANGELOG [6.8.3]
+fn _si_to_parent(me, sig): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0 - 38;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    if (me > 1 && sys_getppid() == me) { return sys_kill(me, sig); }
+    return 0;
+    #endif
+}
+
 # Fork a child that sends `sig` to this process after `ms` milliseconds and exits 0. Its pid, or
 # a negative error (no fork). agnos raises no signals and has no getppid: -38, nothing forked
 # (its rows are compiled out; this keeps the file compiling there — the corpus cross-compile
@@ -116,10 +130,11 @@ fn _si_send_after(sig, ms): i64 {
     return 0 - 38;
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
+    var me = sys_getpid();
     var pid = sys_fork();
     if (pid == 0) {
         _si_nap(ms);
-        sys_kill(sys_getppid(), sig);
+        _si_to_parent(me, sig);
         sys_exit(0);
     }
     return pid;

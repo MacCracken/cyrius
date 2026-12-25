@@ -228,15 +228,16 @@ fn _rd_signal_rows(): i64 {
     assert(_rd_fd >= 0, "Q8 a socket on 127.0.0.1");
     if (_rd_fd < 0) { return 0; }
     assert_eq(_si_catch(14), 0, "Q8 SIGALRM is caught, without SA_RESTART");
+    var me = sys_getpid();
     var pid = sys_fork();
     if (pid == 0) {
         var q[1024];
         var sa[16];
         var n = _rd_recvfrom(_rd_fd, &q, &sa);
         _si_nap(60);
-        sys_kill(sys_getppid(), 14);
+        _si_to_parent(me, 14);
         _si_nap(60);
-        sys_kill(sys_getppid(), 14);
+        _si_to_parent(me, 14);
         _si_nap(180);
         if (n >= 12) { _rd_reply(_rd_fd, &q, _rd_answer(&q, n), &sa); }
         sys_exit(0);

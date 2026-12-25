@@ -9,8 +9,12 @@
 # (EPERM is -1). Seven more tests and two gates held that shape. In a CI container, as root, it ends
 # the container.
 #
-# THE RULE, over every tests/tcyr/**/*.tcyr and every probe inside tests/gates/**/*.sh: a
-# `sys_kill(P, S)` whose S is not the literal 0 has for P either `sys_getpid()` / `sys_getppid()`, or
+# 6.8.3: a child that sleeps and then does `sys_kill(sys_getppid(), 14)` signals whoever has adopted it when its test has
+# died in between. A mutant did that to a test under lib_mutants_killed.sh: the check driver's supervisor took the
+# SIGALRM, and the gate stopped with exit 142. tests/fixtures/sig_interrupt.cyr's _si_to_parent asks first.
+#
+# THE RULE, over every tests/tcyr/**/*.tcyr, every tests/fixtures/**/*.cyr and every probe inside tests/gates/**/*.sh: a
+# `sys_kill(P, S)` whose S is not the literal 0 has for P either `sys_getpid()` (never `sys_getppid()`), or
 # a plain variable that the same fn (or, at top level, the file) has compared before or on that line:
 # `P > 0`, `P > 1`, `P < 0`, `P < 1`, `P <= 0`, `P <= 1`, or `P = sys_getppid()`. Anything else
 # (a load, a call, a negated pid) is named: put it in a variable and check that.
@@ -62,7 +66,8 @@ FNR == 1 { delete ok }
         gsub(/^[ \t]+|[ \t]+$/, "", a); gsub(/^[ \t]+|[ \t]+$/, "", b)
         if (b == "0") continue
         calls++
-        if (a == "sys_getpid()" || a == "sys_getppid()") continue
+        if (a == "sys_getpid()") continue
+        if (a == "sys_getppid()") { print FILENAME ":" FNR ": `sys_getppid()` is whoever has adopted this child: use _si_to_parent"; continue }
         if (a !~ /^[A-Za-z_][A-Za-z0-9_]*$/) { print FILENAME ":" FNR ": the pid `" a "` is not a checked variable"; continue }
         if (!(a in ok)) print FILENAME ":" FNR ": `" a "` is signalled and never compared with 0 or 1"
     }
@@ -75,11 +80,13 @@ lint() { awk "$1" "$2"; }
 echo "axis 1 — the corpus:"
 floor=$(head -1 "$ROOT/tests/tcyr/CORPUS_FLOOR")
 find "$ROOT/tests/tcyr" -name '*.tcyr' -type f > "$D/tcyr.lst"
+find "$ROOT/tests/fixtures" -name '*.cyr' -type f > "$D/fix.lst"
 find "$ROOT/tests/gates" -name '*.sh' -type f ! -name "$NAME.sh" > "$D/sh.lst"
 nf=$(wc -l < "$D/tcyr.lst")
 [ "$nf" -ge "$floor" ] || _fail "only $nf .tcyr files walked, the floor is $floor"
 [ "$(wc -l < "$D/sh.lst")" -ge 400 ] || _fail "only $(wc -l < "$D/sh.lst") gates walked"
-cat "$D/tcyr.lst" "$D/sh.lst" | tr '\n' '\0' | xargs -0 grep -lZ 'sys_kill(' > "$D/kill.lst" || true
+[ "$(wc -l < "$D/fix.lst")" -ge 100 ] || _fail "only $(wc -l < "$D/fix.lst") fixtures walked"
+cat "$D/tcyr.lst" "$D/fix.lst" "$D/sh.lst" | tr '\n' '\0' | xargs -0 grep -lZ 'sys_kill(' > "$D/kill.lst" || true
 xargs -0 awk "$LINT" < "$D/kill.lst" > "$D/live" || _fail "the lint did not run over the corpus"
 calls=$(sed -n 's/^#calls //p' "$D/live" | awk '{ n += $1 } END { print n + 0 }')
 [ "$calls" -ge 20 ] || _fail "only $calls calls walked: the lint reads nothing"
@@ -127,6 +134,13 @@ F
 bad negated_pid 1 <<'F'
 if (pid > 0) { sys_kill(0 - pid, 9); }
 F
+bad whoever_adopted_it 4 <<'F'
+var pid = sys_fork();
+if (pid == 0) {
+    sleep_ms(100);
+    sys_kill(sys_getppid(), 14);
+}
+F
 good checked <<'F'
 fn r(pid, sig): i64 {
     if (pid <= 1) { return 0; }
@@ -149,6 +163,7 @@ mut() {   # mut <clause> <text to delete> <fixture>
 mut per_fn '/^(public |private )?fn / { delete ok }' checked_elsewhere
 mut comments '/^[ \t]*#/ { next }' parsed_pid
 mut variables 'print FILENAME ":" FNR ": the pid `" a "` is not a checked variable"; ' negated_pid
+mut adopted 'print FILENAME ":" FNR ": `sys_getppid()` is whoever has adopted this child: use _si_to_parent"; ' whoever_adopted_it
 mut compared 'if (!(a in ok)) print FILENAME ":" FNR ": `" a "` is signalled and never compared with 0 or 1"' unchecked_fork
 
 if [ "$NFAIL" -ne 0 ]; then echo "FAIL: $NAME — $NFAIL check(s) failed"; exit 1; fi

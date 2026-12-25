@@ -73,12 +73,12 @@ fn _ie_interrupt(how): i64 {
     var pp = sys_getppid();
     _si_nap(200);
     if (how == 0) {
-        sys_kill(pp, SIGSTOP);
+        _si_to_parent(pp, SIGSTOP);
         _si_nap(50);
-        sys_kill(pp, SIGCONT);
+        _si_to_parent(pp, SIGCONT);
         _si_nap(250);
     } else {
-        sys_kill(pp, 14);                            # SIGALRM, on Linux and Darwin
+        _si_to_parent(pp, 14);                       # SIGALRM, on Linux and Darwin
         _si_nap(300);
     }
     return 0;

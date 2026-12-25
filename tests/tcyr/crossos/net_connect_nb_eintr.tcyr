@@ -97,10 +97,11 @@ fn _ce_close_listener(): i64 {
 # 1 and, when `free_ms` > 0, accepts one held connection at `free_ms` (freeing a queue slot),
 # then exits 0.
 fn _ce_fork(free_ms, sig): i64 {
+    var me = sys_getpid();
     var pid = sys_fork();
     if (pid == 0) {
         _si_nap(100);
-        if (sig == 1) { sys_kill(sys_getppid(), 14); }
+        if (sig == 1) { _si_to_parent(me, 14); }
         if (free_ms > 0) {
             _si_nap(free_ms - 100);
             var at, afd = sock_accept(_ce_lfd);
@@ -136,10 +137,11 @@ fn _ce_setup_pair(): i64 {
 # Fork a child that sends SIGALRM to the parent at 100 ms and, when `send_ms` > 0, one byte to
 # the client end at `send_ms`; then exits 0.
 fn _ce_fork_pair(send_ms): i64 {
+    var me = sys_getpid();
     var pid = sys_fork();
     if (pid == 0) {
         _si_nap(100);
-        sys_kill(sys_getppid(), 14);
+        _si_to_parent(me, 14);
         if (send_ms > 0) {
             _si_nap(send_ms - 100);
             sock_send_all(_ce_pair_s, "x", 1);

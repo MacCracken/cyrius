@@ -82,6 +82,7 @@ fn _hb_reset(fd): i64 {
 }
 
 # Answer one connection as _hb_text .. _hb_end say.
+var _hb_parent = 0;                      # the test, for the forked server that signals it
 fn _hb_answer(): i64 {
     var at, fd = sock_accept(_hb_lfd);
     if (is_err_result(at) == 1) { return 0; }
@@ -111,7 +112,7 @@ fn _hb_answer(): i64 {
     #ifndef CYRIUS_TARGET_WIN
     if (_hb_signal == 1) {
         _si_nap(150);
-        sys_kill(sys_getppid(), 14);
+        _si_to_parent(_hb_parent, 14);
         _si_nap(150);
         sock_send_all(fd, "world", 5);
     }
@@ -233,6 +234,7 @@ fn _hb_listen(): i64 {
 fn _hb_signal_row(): i64 {
     test_group("W: a signal during the read is no end of the response");
     assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
+    _hb_parent = sys_getpid();
     var kid = sys_fork();
     if (kid == 0) {
         _hb_text = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello";
