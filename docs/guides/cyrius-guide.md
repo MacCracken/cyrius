@@ -14191,6 +14191,28 @@ import { setup } from "./util";
 since they have no runtime meaning. Every interface and type alias the module declares is
 pruned, however many there are — before 6.7.20 only the first 512 were recorded, so a 513th
 named in `export { … }` reached the JS and the module failed to load. See CHANGELOG [6.7.20].
+A specifier marked `type` is dropped alone: `import { type Config, setup }` gives
+`import { setup }`, and a list of nothing else gives `import "./config";`. `{ type }`,
+`{ type as q }` and `{ type as as }` name a value called `type`. Before 6.8.4 the `type` was
+dropped and the name kept.
+
+### Names Spelled Like Keywords
+
+A keyword is a legal property name, and TypeScript's contextual keywords (`from`, `type`, `get`,
+`set`, `of`, `as`, `async`, `declare`, `namespace`, …) are ordinary identifiers. Both are written
+as they stand:
+
+```typescript
+promise.finally(done);
+const { from, type: kind, default: first } = Array.from(items)[0];
+import { delete as remove } from "./store.js";
+```
+
+Such a word may also name a function, a class, a parameter, a type or an interface. Where a line
+break follows it, it is the name and not the keyword (`type` + line break + `from = 1` is two
+statements), as in TypeScript. A reserved word binds nothing: `import { delete }` with no `as` is
+refused. Before 6.8.4 the emitter wrote nothing where the name was, at exit 0: `p.finally(1)` came
+out as `p.(1)`. Pinned by `tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
 
 ### String / Template Literals
 

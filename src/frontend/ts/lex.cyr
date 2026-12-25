@@ -74,6 +74,11 @@ var TS_LS_TEMPLATE_DEPTH  = 32;        # P1.4
 var TS_LS_NAME_BUF_USED   = 40;        # P1.x interning
 var TS_LS_STR_POOL_USED   = 48;
 var TS_LS_ERR_CODE        = 56;        # 0=ok, non-zero=lex error code (P1.2 sets to 1 on bad byte)
+var TS_LS_TOK_LINE0       = 64;        # the line the token being lexed began on
+var TS_LS_PREV_END_LINE   = 72;        # the line the previous token ended on
+
+# A ts_tok_lines entry is `line | flags`: the line in the low 32 bits, and above it
+var TS_TOKF_NL            = 0x100000000;   # a line break stands between this token and the one before it
 
 # ================================================================
 # Token type enum — TypeScript
@@ -295,7 +300,11 @@ fn TS_ADDTOK(ts_base, typ, val): i64 {
     }
     store64(ts_base + TS_TOK_TYPES_OFF  + tc * 8, typ);
     store64(ts_base + TS_TOK_VALUES_OFF + tc * 8, val);
-    store64(ts_base + TS_TOK_LINES_OFF  + tc * 8, TS_GLINE(ts_base));
+    var lw = TS_GLINE(ts_base);
+    var st = ts_base + TS_LEX_STATE_OFF;
+    if (load64(st + TS_LS_TOK_LINE0) > load64(st + TS_LS_PREV_END_LINE)) { lw = lw | TS_TOKF_NL; }
+    store64(st + TS_LS_PREV_END_LINE, TS_GLINE(ts_base));
+    store64(ts_base + TS_TOK_LINES_OFF  + tc * 8, lw);
     TS_STCNT(ts_base, tc + 1);
     return 0;
 }
@@ -306,7 +315,13 @@ fn TS_PEEKT(ts_base, idx): i64 {
 }
 
 fn TS_PEEKLINE(ts_base, idx): i64 {
-    return load64(ts_base + TS_TOK_LINES_OFF + idx * 8);
+    return load64(ts_base + TS_TOK_LINES_OFF + idx * 8) & 0xFFFFFFFF;
+}
+
+# 1 when token `idx` carries TS_TOKF_* `flag`.
+fn TS_TOK_HAS(ts_base, idx, flag): i64 {
+    if ((load64(ts_base + TS_TOK_LINES_OFF + idx * 8) & flag) != 0) { return 1; }
+    return 0;
 }
 
 # ================================================================
@@ -460,6 +475,40 @@ fn TS_KW_LOOKUP(src, off, len): i64 {
     return TS_TOK_IDENT;
 }
 
+# 1 for a keyword that is an ordinary identifier wherever its own construct does not read it: `from`, `type`,
+# `async` ... name a variable, a function, a class, a type. This is the ONE list of them — the lexer's `/`
+# rule, the expression and type parsers and TS_IS_BINDING_NAME_TOK all ask here.
+fn TS_IS_CONTEXTUAL_KW(t): i64 {
+    if (t == TS_TOK_KW_FROM)        { return 1; }
+    if (t == TS_TOK_KW_AS)          { return 1; }
+    if (t == TS_TOK_KW_OF)          { return 1; }
+    if (t == TS_TOK_KW_GET)         { return 1; }
+    if (t == TS_TOK_KW_SET)         { return 1; }
+    if (t == TS_TOK_KW_TYPE)        { return 1; }
+    if (t == TS_TOK_KW_ABSTRACT)    { return 1; }
+    if (t == TS_TOK_KW_ASSERTS)     { return 1; }
+    if (t == TS_TOK_KW_ASYNC)       { return 1; }
+    if (t == TS_TOK_KW_CONSTRUCTOR) { return 1; }
+    if (t == TS_TOK_KW_DECLARE)     { return 1; }
+    if (t == TS_TOK_KW_INFER)       { return 1; }
+    if (t == TS_TOK_KW_KEYOF)       { return 1; }
+    if (t == TS_TOK_KW_NAMESPACE)   { return 1; }
+    if (t == TS_TOK_KW_OVERRIDE)    { return 1; }
+    if (t == TS_TOK_KW_READONLY)    { return 1; }
+    if (t == TS_TOK_KW_SATISFIES)   { return 1; }
+    return 0;
+}
+
+# 1 for a word that strict code (every module) reserves and a script may still use as a variable's name.
+fn TS_IS_STRICT_KW(t): i64 {
+    if (t == TS_TOK_KW_PUBLIC)      { return 1; }
+    if (t == TS_TOK_KW_PRIVATE)     { return 1; }
+    if (t == TS_TOK_KW_PROTECTED)   { return 1; }
+    if (t == TS_TOK_KW_STATIC)      { return 1; }
+    if (t == TS_TOK_KW_IMPLEMENTS)  { return 1; }
+    return 0;
+}
+
 # ================================================================
 # Lex helpers — token-shape-specific
 # ================================================================
@@ -477,12 +526,12 @@ fn TS_SCAN_IDENT(src, src_len, start): i64 {
 
 # Emit identifier or keyword token. Value packs (offset << 24) | length —
 # 24-bit offset supports up to 16 MB source files; 8-bit length caps
-# identifiers at 255 chars. Keywords carry no payload (val = 0).
+# identifiers at 255 chars. A keyword token keeps its span too: a keyword is a legal property name, and the
+# contextual ones are legal identifiers — the parser takes this value as the name in both places.
 fn TS_EMIT_IDENT_FINISH(ts_base, src, start, end): i64 {
     var name_len = end - start;
     var tok = TS_KW_LOOKUP(src, start, name_len);
     var val = (start * 16777216) + name_len;
-    if (tok != TS_TOK_IDENT) { val = 0; }
     TS_ADDTOK(ts_base, tok, val);
     return end;
 }
@@ -986,6 +1035,11 @@ fn TS_IS_PRIMARY_CONTEXT(ts_base): i64 {
         var typ = TS_PEEKT(ts_base, i);
         if (typ == TS_TOK_BANG) { i = i - 1; }
         else {
+            # A keyword after `.` or `?.` is a member name: `o.delete / 2` divides.
+            if (typ >= 100 && typ < 300 && i > 0) {
+                var prv = TS_PEEKT(ts_base, i - 1);
+                if (prv == TS_TOK_DOT || prv == TS_TOK_Q_DOT) { return 1; }
+            }
             if (typ == TS_TOK_IDENT)            { return 1; }
             if (typ == TS_TOK_INT)              { return 1; }
             if (typ == TS_TOK_FLOAT)            { return 1; }
@@ -1003,19 +1057,16 @@ fn TS_IS_PRIMARY_CONTEXT(ts_base): i64 {
             if (typ == TS_TOK_KW_FALSE)         { return 1; }
             if (typ == TS_TOK_KW_NULL)          { return 1; }
             if (typ == TS_TOK_KW_UNDEFINED)     { return 1; }
-            # Contextual keywords that can appear as property names
-            # (obj.from, obj.as, obj.of, obj.get, obj.set, obj.type).
-            # When used in property position, they act like idents
-            # for context purposes — next `/` is division, not regex.
-            # When used as actual keywords (e.g., `import x from "..."`),
-            # the next token is never `/` in valid TS, so this whitelist
-            # is safe.
-            if (typ == TS_TOK_KW_FROM)          { return 1; }
-            if (typ == TS_TOK_KW_AS)            { return 1; }
-            if (typ == TS_TOK_KW_OF)            { return 1; }
-            if (typ == TS_TOK_KW_GET)           { return 1; }
-            if (typ == TS_TOK_KW_SET)           { return 1; }
-            if (typ == TS_TOK_KW_TYPE)          { return 1; }
+            # The `of` of `for (const m of /re/g ...)` stands after a name or a pattern on its own line; an
+            # `of` that IS the name stands after an operator, a bracket or a line break.
+            if (typ == TS_TOK_KW_OF && i > 0 && TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) {
+                var bof = TS_PEEKT(ts_base, i - 1);
+                if (bof == TS_TOK_IDENT || bof == TS_TOK_RBRACKET || bof == TS_TOK_RBRACE
+                  || TS_IS_CONTEXTUAL_KW(bof) == 1) { return 0; }
+            }
+            # Any other contextual keyword before a `/` is an identifier's value (`from / 2`): where it
+            # is the keyword (`import x from "m"`), a `/` never follows in valid TS.
+            if (TS_IS_CONTEXTUAL_KW(typ) == 1 || TS_IS_STRICT_KW(typ) == 1) { return 1; }
             # JSX value-context tokens — a closed JSX expression IS a value
             if (typ == TS_TOK_JSX_CLOSE_END)    { return 1; }
             if (typ == TS_TOK_JSX_SELF_CLOSE)   { return 1; }
@@ -1644,6 +1695,8 @@ fn TS_LEX(ts_base, src, src_len): i64 {
     TS_SETERR(ts_base, 0);
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_LAST_TOK_CLASS, 0);
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TEMPLATE_DEPTH, 0);
+    store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, 1);
+    store64(ts_base + TS_LEX_STATE_OFF + TS_LS_PREV_END_LINE, 1);
 
     var p = 0;
 
@@ -1671,6 +1724,7 @@ fn TS_LEX(ts_base, src, src_len): i64 {
     }
 
     while (p < src_len) {
+        store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, TS_GLINE(ts_base));
         # ─── Template body mode (P1.4) ─────────────────────────────
         # If the template stack has a 0/1 (template-body) slot at
         # top, the next chunk to lex is template content (between
@@ -1841,6 +1895,7 @@ fn TS_LEX(ts_base, src, src_len): i64 {
     }
 
     # Emit EOF terminator
+    store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, TS_GLINE(ts_base));
     TS_ADDTOK(ts_base, TS_TOK_EOF, 0);
     return TS_GTCNT(ts_base);
 }

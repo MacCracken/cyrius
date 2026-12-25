@@ -655,11 +655,49 @@ fn ts_parse_test_ts_parse_p47() {
     return 0;
 }
 
+# ── keywords as names ─────────────────────────────────────
+# The kind of the first statement, or the parser's error code below zero.
+fn _ts_parse_kw_kind(src) {
+    var s = _ts_parse_p25_parse_first_stmt(src);
+    if (s < 0) { return 0 - TS_PARSE_GETERR(ts_base); }
+    return TS_AST_KIND(ts_base, s);
+}
+fn ts_parse_test_keyword_names() {
+    test_group("a contextual keyword names a declaration");
+    assert_eq(_ts_parse_kw_kind("function get(set, of) { }"), TS_AST_DECL_FUNCTION, "a function and its parameters");
+    assert_eq(_ts_parse_kw_kind("class of<type> { }"), TS_AST_DECL_CLASS, "a class and its type parameter");
+    assert_eq(_ts_parse_kw_kind("interface from { a: async; }"), TS_AST_DECL_INTERFACE, "an interface, and a type of a member");
+    assert_eq(_ts_parse_kw_kind("type type = { [type: string]: namespace.type };"), TS_AST_DECL_TYPE_ALIAS, "an alias, an index key");
+    assert_eq(_ts_parse_kw_kind("type T<U> = U extends Array<infer type> ? 1 : 2;"), TS_AST_DECL_TYPE_ALIAS, "an inferred type");
+    assert_eq(_ts_parse_kw_kind("declare function from(a: number): void;"), TS_AST_DECL_FUNCTION, "an ambient function");
+    assert_eq(_ts_parse_kw_kind("namespace from.type { type T = 1 }"), TS_AST_DECL_INTERFACE, "a namespace path");
+
+    test_group("the same word is a variable elsewhere");
+    assert_eq(_ts_parse_kw_kind("type = 1;"), TS_AST_STMT_EXPR, "type = 1");
+    assert_eq(_ts_parse_kw_kind("declare = 1;"), TS_AST_STMT_EXPR, "declare = 1");
+    assert_eq(_ts_parse_kw_kind("declare instanceof C;"), TS_AST_STMT_EXPR, "declare instanceof C");
+    assert_eq(_ts_parse_kw_kind("namespace(1);"), TS_AST_STMT_EXPR, "namespace(1)");
+    assert_eq(_ts_parse_kw_kind("type\nT = 1;"), TS_AST_STMT_EXPR, "a line break after type");
+    assert_eq(_ts_parse_kw_kind("declare\nfunction f() { }"), TS_AST_STMT_EXPR, "a line break after declare");
+    assert_eq(_ts_parse_kw_kind("namespace\nN\n{ }"), TS_AST_STMT_EXPR, "a line break after namespace");
+    assert_eq(_ts_parse_kw_kind("async(1);"), TS_AST_STMT_EXPR, "a call of async");
+
+    test_group("a reserved word binds nothing");
+    assert_eq(_ts_parse_kw_kind("import { delete } from \"m\";"), 0 - 9, "imported under its own name");
+    assert_eq(_ts_parse_kw_kind("import { a as delete } from \"m\";"), 0 - 9, "imported as");
+    assert_eq(_ts_parse_kw_kind("import { delete as d } from \"m\";"), TS_AST_IMPORT, "renamed it is legal");
+    assert_eq(_ts_parse_kw_kind("export { delete };"), 0 - 7, "exported");
+    assert_eq(_ts_parse_kw_kind("export { delete } from \"m\";"), TS_AST_EXPORT, "re-exported it is legal");
+    assert_eq(_ts_parse_kw_kind("function delete() { }"), 0 - 4, "a function");
+    return 0;
+}
+
 ts_parse_test_ts_parse_p25();
 ts_parse_test_ts_parse_p26();
 ts_parse_test_ts_parse_p44();
 ts_parse_test_ts_parse_p45();
 ts_parse_test_ts_parse_p47();
+ts_parse_test_keyword_names();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

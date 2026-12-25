@@ -10,7 +10,7 @@
 #   rv64 = src/main_riscv64.cyr
 #   cx = src/main_cx.cyr
 # Each is live in another fork that compiles the same file (IR passes only the x86 backend drives, PE- or
-# Mach-O-only emitters, ...) — except TS_PEEKLINE, which tests/tcyr/frontend/ts_lex_combined.tcyr calls.
+# Mach-O-only emitters, ...).
 EADD_RSP_IMM8 x86m
 EMOV_RCX_R14 x86m
 EMOV_RDX_R15 x86m
@@ -30,7 +30,6 @@ IR_SCURBB a64 a64m a64n cx rv64
 IR_SENABLE a64 a64m a64n cx rv64
 IR_SLIVEIN a64 a64m a64n cx rv64
 IR_SLIVEOUT a64 a64m a64n cx rv64
-TS_PEEKLINE a64 a64m a64n rv64 win x86 x86m
 _EMIT_GVAR_STATIC_INITS cx
 _IR_REC a64 a64m a64n cx rv64
 _IR_REC1 a64 a64m a64n cx rv64

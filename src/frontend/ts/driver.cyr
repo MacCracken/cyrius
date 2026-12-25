@@ -105,7 +105,7 @@ if (_ts_parse_only_mode == 1) {
         # 0x100000, inside the token-TYPE table, so it printed 0 for every error.
         # CHANGELOG [6.7.17]
         var _tp_cur = load64(_ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX);
-        var _tp_line = load64(_ts_base + TS_TOK_LINES_OFF + _tp_cur * 8);
+        var _tp_line = TS_PEEKLINE(_ts_base, _tp_cur);
         var _tp_type = load64(_ts_base + TS_TOK_TYPES_OFF + _tp_cur * 8);
         syscall(SYS_WRITE, 2, "ts parse error: code=", 21);
         _emit_decimal(_tp_err);

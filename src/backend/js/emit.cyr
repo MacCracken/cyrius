@@ -252,8 +252,9 @@ fn _ej_pragma(): i64 {
 }
 
 # True if payload `p` is a child-node reference (small) rather than a packed
-# span/token/flag. Param/binding name spans always have start>0 (a name never
-# sits at source offset 0), so a packed span is >= 1<<24; a node index is not.
+# span/token/flag. A packed span is >= 1<<24 unless it starts at source offset 0, where
+# a property or a binding name never sits (the one parameter of a bare arrow can:
+# TS_AST_DECL_PARAM asks its node's span instead); a node index is not.
 fn _is_node_ref(p): i64 {
     if (p > 0 && p < 16777216) { return 1; }
     return 0;
@@ -624,7 +625,9 @@ fn _TS_JS(ts_base, src, idx): i64 {
     # ---- declarations ----
     if (k == TS_AST_DECL_PARAM) {
         if (p3 == 1) { _ejs("..."); }
-        if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }
+        # A pattern's node carries no span. The payload cannot tell: `x => x` may open the file, and a
+        # name at offset 0 is a span as small as a node index. CHANGELOG [6.8.4]
+        if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }
         if (p2 > 0 && _is_node_ref(p2) == 1) { _ejs(" = "); _TS_JS(ts_base, src, p2); }
         return 0;
     }
