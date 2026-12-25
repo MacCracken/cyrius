@@ -37,6 +37,8 @@
 # mutant: question_mark_statement src/frontend/parse/stmt.cyr _stmt_qmark "            _async_q_pair(S, GTI(S) - 1);" => "" -> "Q2 "
 # mutant: question_mark_of_any_fn src/frontend/parse/fn/call_agg.cyr _async_q_pair "    if (_fn_async_impl(S, _cur_fn_ix) == 0) { return 0; }\n" => "" -> "K5 "
 # mutant: question_mark_beside_an_error src/frontend/parse/fn/call_agg.cyr _async_q_pair "    if (_err_n != _flt_en) { return 0; }\n" => "" -> "O4 "
+# mutant: question_mark_in_a_defer src/frontend/parse/fn/call_agg.cyr _async_q_pair "    if (_in_defer == 1) { return 0; }\n" => "" -> "O7 "
+# mutant: return_in_a_defer src/frontend/parse/fn/call_agg.cyr _refuse_async_mv_body "    if (_in_defer == 1) { return 0; }\n" => "" -> "O8 "
 # mutant: question_mark_uncounted src/frontend/parse/fn/call_agg.cyr _async_q_pair "    _err_n = _err_n + 1;\n" => "" -> "O5 "
 set -u
 G=async_stack_enum_return_refused
@@ -312,6 +314,24 @@ EOP
 said O6 "a \`ret2\` beside its arguments' own error is silent" "undefined variable 'zz'\nundefined variable 'yy'\n" <<'EOP'
 async fn g1(a) { ret2(zz, 1); }
 async fn g2(a) { return ret2(a, yy); }
+fn main(): i64 { return 0; }
+syscall(60, main());
+EOP
+D="return inside a defer body (a defer block cannot leave its function)"
+said O7 "a \`?\` in a defer block is the block's error alone" ":11:44: $D\n:12:36: $D\n:13:46: $D\n" <<'EOP'
+async fn g1(a) { defer { var v = d(a, 1)?; } return a; }
+async fn g2(a) { defer { d(a, 1)?; } return a; }
+async fn g3(a) { defer { callptr(&d, a, 1)?; } return a; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+EOP
+said O8 "a two-value return in a defer block is the block's error alone" "$D\n$D\n$D\n$D\n$D\n" <<'EOP'
+fn mv(a) { return (a, 2); }
+async fn g1(a) { defer { return Ok(a); } return a; }
+async fn g2(a) { defer { return (a, 1); } return a; }
+async fn g3(a) { defer { return mv(a); } return a; }
+async fn g4(a) { defer { return callptr(&d, a, 1); } return a; }
+async fn g5(a) { defer { ret2(a, 1); } return a; }
 fn main(): i64 { return 0; }
 syscall(60, main());
 EOP

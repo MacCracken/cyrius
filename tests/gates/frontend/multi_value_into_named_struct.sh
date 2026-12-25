@@ -77,6 +77,8 @@
 # `: P1` callee and a one-value callee still run.
 #   N17 `_ret_mv_fwd` without its small-struct arm       -> RED RT1 RT2 RT3 RT4 RT7 RT8 (BUILT), every leg
 #   N17a PARSE_RETURN refusing beside the value's error  -> RED RT11 (two lines), every leg (6.8.4)
+#   N17b `_ret_mv_fwd` without its `_in_defer` test       -> RED RT12 (two lines), every leg (6.8.4)
+#   N17c `_ret2_late` without its `_in_defer` test        -> RED RT13 (two lines), every leg (6.8.4)
 #
 # 6.7.13 — AXIS DP: `*p = mk(..);` THROUGH A `p: *S` copies what `G = mk(..);` copies (D4), so a multi-value call is
 # refused into it as into `G` (D26 A, the user's decision, 2026-10-15;
@@ -551,6 +553,14 @@ row RT11 'fn g(): P1 { return mk(nosuch); }
 fn f(): i64 { var p: P1 = g(); return p.a; }
 syscall(60, f());'
 refused RT11 "undefined variable 'nosuch'" "the argument's own error, alone (6.8.4)"
+row RT12 'fn g(): P1 { var p = P1 { 3 }; defer { return mk(3); } return p; }
+fn f(): i64 { var p: P1 = g(); return p.a; }
+syscall(60, f());'
+refused RT12 "return inside a defer body" "in a defer block, which may return nothing: that error alone (6.8.4)"
+row RT13 'fn g(): P1 { var p = P1 { 3 }; defer { ret2(3, 4); } return p; }
+fn f(): i64 { var p: P1 = g(); return p.a; }
+syscall(60, f());'
+refused RT13 "return inside a defer body" "\`ret2\` in a defer block: that error alone (6.8.4)"
 row RT5 'fn mk1(a): P1 { var p = P1 { a }; return p; }
 fn g(): P1 { return mk1(7); }
 fn f(): i64 { var p: P1 = g(); return p.a; }

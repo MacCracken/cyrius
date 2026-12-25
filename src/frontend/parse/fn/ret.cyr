@@ -406,6 +406,7 @@ fn _ret2_ctx(S, ti): i64 {
 fn _ret2_late(S, ti, en): i64 {
     if (_err_n != en) { return 0; }
     if (GINFN(S) == 1) {
+        if (_in_defer == 1) { return 0; }   # 6.8.4: a defer block may return nothing, and says so
         _ret2_in_struct(S, ti);
         _ret2_in_vector(S, ti);   # 6.7.14 (D43)
         return _ret2_in3(S, ti);
