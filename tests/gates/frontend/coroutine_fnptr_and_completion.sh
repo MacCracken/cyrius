@@ -15,8 +15,9 @@
 # entry with it and runs nothing.
 #
 # ⚠ `async`/`await` are gated behind CYRIUS_ASYNC=1, which is why this is a SHELL gate and not a
-# `.tcyr` (the tcyr runner cannot set an env var). The coroutine rows are x86 family only, like
-# the transform itself; the plain-Future rows also run on aarch64 (qemu) and cx (cxvm).
+# `.tcyr` (the tcyr runner cannot set an env var). Every row that `run` compiles for x86_64 runs on
+# aarch64 and riscv64 too (qemu; since 6.8.4, which gave both a coroutine frame), the ones that decide
+# something of Win64 on PE, and the plain-Future rows on cx (cxvm), which refuses a coroutine.
 #
 #   A  fncall1(&fn, 10) between two awaits            -> 132 (was SIGSEGV)
 #   B  a fn pointer taken BEFORE an await, called after with fncall2, and callptr -> 1030
@@ -39,6 +40,8 @@
 #      what the expression had pushed (was 5 for 105 .. and a SIGSEGV for store64)         6.6.10
 #   J5 `await (inner(3))` forces like `await inner(3)` (was the raw Future pointer); a vec_get
 #      Future bound to a variable forces                                                    6.6.10
+#   J6 `await` as the right operand of a float operation and of a float comparison: the left operand,
+#      pushed or waiting in a float register, is there again after the suspend                 6.8.4
 #   K  a plain Future forced 3 times runs its body once (was 103 203 303)                 6.6.10
 #   L  a plain async fn with 9 parameters is refused by name; 8 compiles                  6.6.10
 #   N1-N3 the coroutine's slot 0 (SELF) carries no name, flags or type of the previous fn's
@@ -47,7 +50,13 @@
 #   O  `param_load` in a coroutine's inline asm, before its first await and after it: a parameter into
 #      r9 and r12 (as a base it takes a SIB byte), the cell's address into rcx -> 42 43 (was a SIGSEGV:
 #      it read a stack slot, and a coroutine's parameters live in the heap frame)         6.8.1
-#   PE (wine) G H I1 J3 J4 K N1 N2 O, aarch64 (qemu) K, cx (cxvm) K + L + the coroutine refusal.
+#      aarch64 loads x9 first and riscv64 t1, the registers their emitters reach the frame through: the
+#      load after it leaves them alone                                                     6.8.4
+#   O2 the same for parameters 598 and 599 of 600: past what one instruction's offset holds  6.8.4
+#   Q  a frame of more than 4 KiB: behind a 5,600-byte array that is filled and read back, a local of
+#      every width, a struct that a call returns, a fn pointer called, `&local` and an f64, against a
+#      plain fn with the same body                                                         6.8.4
+#   PE (wine) G H I1 J3 J4 K N1 N2 O, aarch64 and riscv64 (qemu) all but M, cx (cxvm) K + L + the refusal.
 #
 # Mutations: remove the coroutine branch of ECALLIND -> A, B, C RED (139). Remove
 # `_coro_mark_done` -> D, E, F RED (the tail and the defer re-run). Remove `_coro_done_check` ->
@@ -62,6 +71,21 @@
 # RED; its SLDEP -> N3 RED (a pointer reason); its SLTYPE -> N3 RED (a struct reason).
 # mutant: param_load_stack src/backend/x86/emit.cyr ASM_PARAM_LOAD "var coro = _ECORO_SLOT(S, idx);" => "var coro = 0;" -> "O: param_load"
 # mutant: param_load_no_sib src/backend/x86/emit.cyr ASM_PARAM_LOAD "if (rl == 4) { EB(S, 0x24); }" => "" -> "O: param_load"
+# mutant: a64_indirect_from_stack src/backend/aarch64/emit.cyr ECALLIND "if (_ECORO_SLOT(S, idx) == 1) {" => "if (0 == 1) {" -> "aarch64 A:"
+# mutant: a64_param_load_stack src/backend/aarch64/emit.cyr ASM_PARAM_LOAD "if (_ECORO_SLOT(S, slot) == 1) {" => "if (0 == 1) {" -> "aarch64 O:"
+# mutant: a64_param_load_through_x9 src/backend/aarch64/emit.cyr ASM_PARAM_LOAD "var lo = _a64_coro(S, reg, _ECORO_OFF(S, slot));\n        EW(S, 0xF9400000 | ((lo / 8) << 10) | (reg << 5) | reg);" => "var lo = _a64_coro(S, 9, _ECORO_OFF(S, slot));\n        EW(S, 0xF9400000 | ((lo / 8) << 10) | (9 << 5) | reg);" -> "aarch64 O:"
+# mutant: a64_far_slot_cut src/backend/aarch64/emit.cyr _a64_coro "    if (off > 4095) { EW(S, 0x91400000 | ((off >> 12) << 10) | (rb << 5) | rb); }" => "" -> "aarch64 Q:"
+# mutant: a64_push_uncounted src/backend/aarch64/emit.cyr EPUSHR "_xdepth = _xdepth + 1; " => "" -> "aarch64 J4:"
+# mutant: a64_argument_uncounted src/backend/aarch64/emit.cyr EPOPARG "    _xdepth = _xdepth - 1;\n" => "" -> "aarch64 J4:"
+# mutant: a64_stack_arguments_uncounted src/backend/aarch64/emit.cyr ECALLCLEAN "        _xdepth = _xdepth - (n - 6);\n" => "" -> "aarch64 J4:"
+# mutant: a64_float_operand_uncounted src/backend/aarch64/emit.cyr _fx_opnds "    _xdepth = _xdepth - 1;" => "" -> "aarch64 J6:"
+# mutant: rv64_indirect_from_stack src/backend/riscv64/emit.cyr ECALLIND "var b = _rv_sbase(S, idx);" => "var b = 8; _rv_so = _rv_slot(idx);" -> "riscv64 A:"
+# mutant: rv64_param_load_stack src/backend/riscv64/emit.cyr _asm_rv_param_load "if (_ECORO_SLOT(S, slot) == 1) {" => "if (0 == 1) {" -> "riscv64 O:"
+# mutant: rv64_far_param_load_cut src/backend/riscv64/emit.cyr _asm_rv_param_load "off = off - 2047;" => "off = 0;" -> "riscv64 O2:"
+# mutant: rv64_push_uncounted src/backend/riscv64/emit.cyr EPUSHR "_xdepth = _xdepth + 1; " => "" -> "riscv64 J4:"
+# mutant: rv64_arguments_uncounted src/backend/riscv64/emit.cyr ECALLPOPS "    _xdepth = _xdepth - regs;\n" => "" -> "riscv64 J4:"
+# mutant: rv64_stack_arguments_uncounted src/backend/riscv64/emit.cyr ECALLCLEAN "    _xdepth = _xdepth - (n - 6);\n" => "" -> "riscv64 J4:"
+# mutant: rv64_float_operand_uncounted src/backend/riscv64/float.cyr _rv_fopnds "    _xdepth = _xdepth - 1;\n" => "" -> "riscv64 J6:"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -74,6 +98,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: coroutine_fnptr_and_completion: m
 WP="$T/wp"
 WHM="$T/whome"
 . "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 cd "$ROOT"
 fails=0
@@ -87,10 +112,16 @@ include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
 include "lib/async.cyr"
 fn nopark(): i64 { return 0; }'
-run() {     # <name> <want stdout> <what>
+: > "$T/rowlist"
+# A suspend saves what the expression around it has pushed, by the compiler's own count (`_xdepth`). An emitter that
+# does not count its push or pop is told by `internal: expression-stack depth desync`, and the count is set right where it
+# is found: the program may still run, so a row is red for the message alone.
+run() {     # <name> <want stdout> <what>; the row runs on the word machines too (`word_leg`)
+    printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$T/rowlist"
     rc=0
     CYRIUS_ASYNC=1 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$?
     if [ "$rc" -ne 0 ]; then bad "$3: rc $rc: $(grep '^error' "$T/$1.err" | head -1)"; return; fi
+    if grep -q '^internal:' "$T/$1.err"; then bad "$3: $(grep -m1 '^internal:' "$T/$1.err")"; return; fi
     chmod +x "$T/$1.bin"
     e=0; got=$( (ulimit -c 0; timeout 30 "$T/$1.bin") 2>/dev/null) || e=$?
     if [ "$e" -ne 0 ]; then bad "$3: exit $e (output '$got')"
@@ -444,6 +475,21 @@ syscall(60, 0);
 EOF
 run j5 '6 8 10 ' "J5: a parenthesised Future operand forces; a vec_get Future forces once bound to a variable"
 
+cat > "$T/j6.cyr" <<EOF
+$PRE
+fn five(): i64 { return 5; }
+async fn c_add(a): i64 { var x: f64 = 1.5; var s: f64 = x + f64_from(await five()); return f64_to(s * 2.0); }
+async fn c_chain(a): i64 { var x: f64 = 0.5; var s: f64 = (x + 1.0) * (x + f64_from(await five())) - x; return f64_to(s * 4.0); }
+async fn c_lt(a): i64 { var x: f64 = 4.5; var k = 0; if (x < f64_from(await five())) { k = 1; } if (x + 1.0 < f64_from(await five())) { k = k + 2; } return k; }
+async fn c_f32(a): i64 { var x: f32 = f32_from(2.5); var s: f32 = x * f32_from(f64_from(await five())); return f64_to(f32_to(s) * 2.0); }
+async fn c_deep(a): i64 { var x: f64 = 2.0; return 1000 + a * f64_to(x * f64_from(await five())) + await five(); }
+fn drain(C): i64 { var r = 0; var n = 0; while (n < 4) { r = future_force(C); n = n + 1; } fmt_int(r); syscall(1, 1, " ", 1); return 0; }
+fn main(): i64 { alloc_init(); drain(c_add(0)); drain(c_chain(0)); drain(c_lt(0)); drain(c_f32(0)); drain(c_deep(3)); return 0; }
+var e = main();
+syscall(60, 0);
+EOF
+run j6 '13 31 1 25 1035 ' "J6: await as a float operation's right operand"
+
 # K — a PLAIN (no-await) async fn's Future runs its body ONCE however often it is forced (it
 # re-ran on every force), a 0-parameter one too.
 cat > "$T/k.cyr" <<EOF
@@ -601,14 +647,30 @@ else ok "N3: no stale *T / struct parameter reason for a coroutine that has neit
 cat > "$T/o.cyr" <<EOF
 $PRE
 async fn steps(a, b, out): i64 {
+    #ifdef CYRIUS_ARCH_X86
     asm {
         0x41; 0x54;                                  # push r12
         param_load(r12, 0); param_load(rcx, 2);
         0x4C; 0x89; 0x21;                            # mov [rcx], r12
         0x41; 0x5C;                                  # pop r12
     }
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x9, 0); param_load(x10, 2); 0x49; 0x01; 0x00; 0xF9; }   # str x9, [x10]
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(t1, 0); param_load(t3, 2); 0x23; 0x30; 0x6E; 0x00; }    # sd t1, 0(t3)
+    #endif
     var s1 = await nopark();
+    #ifdef CYRIUS_ARCH_X86
     asm { param_load(rcx, 2); param_load(r9, 1); 0x4C; 0x89; 0x49; 0x08; }   # mov [rcx + 8], r9
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x9, 1); param_load(x10, 2); 0x49; 0x05; 0x00; 0xF9; }   # str x9, [x10, #8]
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(t1, 1); param_load(t3, 2); 0x23; 0x34; 0x6E; 0x00; }    # sd t1, 8(t3)
+    #endif
     return a + b;
 }
 fn main(): i64 {
@@ -624,13 +686,75 @@ syscall(60, 0);
 EOF
 run o '42 43 85' "O: param_load in a coroutine"
 
-# ── the same rows on PE (wine) and, for the plain-Future row, aarch64 (qemu) ──────────────────
+{
+    printf '%s\nasync fn steps(' "$PRE"
+    awk 'BEGIN { for (i = 0; i < 600; i++) printf "%sp%d", (i ? ", " : ""), i }'
+    cat <<'EOF'
+): i64 {
+    var s1 = await nopark();
+    #ifdef CYRIUS_ARCH_X86
+    asm { param_load(r9, 598); param_load(rcx, 599); 0x4C; 0x89; 0x09; }     # mov [rcx], r9
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { param_load(x9, 598); param_load(x10, 599); 0x49; 0x01; 0x00; 0xF9; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { param_load(t1, 598); param_load(t3, 599); 0x23; 0x30; 0x6E; 0x00; }
+    #endif
+    return p598 + p0;
+}
+fn main(): i64 {
+    alloc_init();
+    var cell = 7;
+EOF
+    printf '    var C = steps('
+    awk 'BEGIN { for (i = 0; i < 599; i++) printf "%d, ", i + 1000 }'
+    printf '&cell);\n    var r1 = future_force(C); var r2 = future_force(C);\n'
+    printf '    fmt_int(cell); syscall(1, 1, " ", 1); fmt_int(r2);\n    return 0;\n}\nvar e = main();\nsyscall(60, 0);\n'
+} > "$T/o2.cyr"
+run o2 '1598 2598' "O2: param_load of parameters 598 and 599 of a coroutine"
+
+# Q (6.8.4): the locals behind a big array are further from the frame's base than the offset one instruction holds
+# (4 KiB on aarch64, 2 KiB on riscv64). The same body in a plain fn is the control.
+QBODY='    var pad: i64[700]; var i = 0; var sum = 0;
+    var a8: i8 = 0 - 3; var b8: u8 = 250; var a16: i16 = 0 - 300; var b16: u16 = 65000; var a32: i32 = 0 - 70000; var b32: u32 = 4000000000;
+    var w = 5; var p: P3 = mk3(k); var f = &tri; var x: f64 = 2.5; var h = &w;
+    while (i < 700) { pad[i] = i * k + 1; i = i + 1; }
+    @
+    a8 -= 126; b8 += 10; a16 -= 32700; b16 += 1000; a32 += 1; b32 += 400000000;
+    store64(h, load64(h) + 1); p.y = p.y + 100; x = x * 2.0;
+    while (i > 0) { i = i - 1; sum = sum * 3 + pad[i]; }
+    return a8 + b8 * 3 + a16 * 5 + b16 * 7 + a32 * 11 + b32 * 13 + w * 1000003 + p.x * 17 + p.y * 19 + p.z * 23 + fncall1(f, 9) * 29 + f64_to(x) * 31 + sum;'
+{
+    printf '%s\nstruct P3 { x; y; z; }\nfn mk3(k): P3 { var r = P3 { k, k + 1, k + 2 }; return r; }\nfn tri(y): i64 { return y * 3; }\n' "$PRE"
+    printf 'async fn co(k): i64 {\n%s\n}\n' "$QBODY" | sed 's/^    @$/    var zz = await nopark();/'
+    printf 'fn pl(k): i64 {\n%s\n}\n' "$QBODY" | sed 's/^    @$/    var zz = nopark();/'
+    cat <<'EOF'
+fn trash(n) { var t[512]; store64(&t, 123456789); if (n > 0) { trash(n - 1); } return load64(&t); }
+fn main(): i64 {
+    alloc_init();
+    var A = co(40); var B = co(90);
+    future_force(A); future_force(B); trash(40);
+    var ra = future_force(A); var rb = future_force(B);
+    if (ra == pl(40)) { fmt_int(1); } else { fmt_int(ra - pl(40)); }
+    syscall(1, 1, " ", 1);
+    if (rb == pl(90)) { fmt_int(1); } else { fmt_int(rb - pl(90)); }
+    return 0;
+}
+var e = main();
+syscall(60, 0);
+EOF
+} > "$T/q.cyr"
+run q '1 1' "Q: locals past 4 KiB of a coroutine's frame"
+
+# ── the same rows on PE (wine), aarch64 and riscv64 (qemu) ─────────────────────────────────────
 # CYRIUS_ASYNC is a compiler env knob, so async rows exist only as shell gates; these legs are what
 # exercises the lockstep lib/async.cyr + constructor off the x86_64-Linux path.
 xrun() {    # <runner> <compiler> <tag> <want> <what>
     rc=0
     CYRIUS_ASYNC=1 "$2" < "$T/$3.cyr" > "$T/$3.x" 2> "$T/$3.xerr" || rc=$?
     if [ "$rc" -ne 0 ]; then bad "$5: rc $rc: $(grep '^error' "$T/$3.xerr" | head -1)"; return; fi
+    if grep -q '^internal:' "$T/$3.xerr"; then bad "$5: $(grep -m1 '^internal:' "$T/$3.xerr")"; return; fi
     chmod +x "$T/$3.x"
     e=0; got=$( (ulimit -c 0; timeout 60 "$1" "$T/$3.x") 2>/dev/null) || e=$?
     if [ "$e" -ne 0 ]; then bad "$5: exit $e (output '$got')"
@@ -651,11 +775,18 @@ if command -v wine > /dev/null 2>&1; then
     xrun "$WRUN" "$WCC" n2 '3 42' "PE N2: a coroutine local named like the previous fn's parameter 0"
     xrun "$WRUN" "$WCC" o '42 43 85' "PE O: param_load in a coroutine"
 else echo "  SKIP: PE leg (wine not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
-if command -v qemu-aarch64 > /dev/null 2>&1; then
-    if "$CC" < "$ROOT/src/main_aarch64.cyr" > "$T/cc_a64" 2>/dev/null && chmod +x "$T/cc_a64"; then
-        xrun qemu-aarch64 "$T/cc_a64" k '103 103 103 7 7 11' "aarch64 K: a plain Future runs once"
-    else bad "aarch64 leg: src/main_aarch64.cyr did not build"; fi
-else echo "  SKIP: aarch64 leg (qemu-aarch64 not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
+word_leg() {    # <driver>: every row `run` took, named by its backend
+    b=$(drv "$1" backend); q=$(drv "$1" runs)
+    if ! command -v "$q" > /dev/null 2>&1; then
+        echo "  SKIP: $b leg ($q not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); return
+    fi
+    if "$CC" < "$ROOT/src/$1.cyr" > "$T/$1" 2>/dev/null && chmod +x "$T/$1"; then
+        while IFS='|' read -r wname wwant wwhat; do
+            xrun "$q" "$T/$1" "$wname" "$wwant" "$b $wwhat"
+        done < "$T/rowlist"
+    else bad "$b leg: src/$1.cyr did not build"; fi
+}
+for d in $(drivers here=direct 'backend!=x86' 'backend!=cx'); do word_leg "$d"; done
 
 # ── cx: the plain-Future memo runs under cxvm, and the 9-parameter and coroutine refusals name
 # themselves. (Until 6.6.10 the cx compiler did not read CYRIUS_ASYNC, and the leg said PENDING; it reads it, so a
@@ -680,4 +811,4 @@ else bad "cx leg: could not build src/main_cx.cyr / programs/cxvm.cyr"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: coroutine_fnptr_and_completion — $fails axis(es) red"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: coroutine_fnptr_and_completion — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: coroutine_fnptr_and_completion — fncallN / callptr / closure calls inside a coroutine reach their callee (A-C); a completed coroutine answers with its value and runs nothing again (D-F); 0- and 9-parameter coroutines (G-H); a fall-off completes (I1-I4); await yields its value and forces Futures, inside any expression (J1-J5); a plain Future runs once (K); 9+ plain parameters refused (L); no dead jmp after the resume dispatch (M); slot 0 (SELF) keeps no previous fn's local name, flags or type (N1-N3); param_load reads a coroutine parameter from the heap frame (O); PE / aarch64 / cx legs"
+echo "PASS: coroutine_fnptr_and_completion — fncallN / callptr / closure calls inside a coroutine reach their callee (A-C); a completed coroutine answers with its value and runs nothing again (D-F); 0- and 9-parameter coroutines (G-H); a fall-off completes (I1-I4); await yields its value and forces Futures, inside any expression, a float one too (J1-J6); a plain Future runs once (K); 9+ plain parameters refused (L); no dead jmp after the resume dispatch (M); slot 0 (SELF) keeps no previous fn's local name, flags or type (N1-N3); param_load reads a coroutine parameter from the heap frame, near and far (O, O2); a frame past 4 KiB (Q); PE / aarch64 / riscv64 / cx legs"

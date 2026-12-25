@@ -524,7 +524,7 @@ fi
 
 # 6.8.0 (B4): an operator and a method replayed in a coroutine body — results over 16 bytes received, a struct operand
 # read in place (its coroutine frame slot, by address). (A 9-16 B operator result received there is refused today,
-# "a struct local in an `async fn` is not supported yet", replayed or not.)
+# "a 9 to 16 byte struct from a call in an `async fn` is not supported yet", replayed or not.)
 sed -n '1,6p' "$T/coro.cyr" > "$T/coro3.cyr"
 cat >> "$T/coro3.cyr" <<'PROBE'
 struct I3 { a: i64; b: i64; c: i64; }
@@ -569,8 +569,8 @@ fi
 # around a suspend, in a loop, against its twin with the struct's address taken (`var kp: *H3 = &a;`, read through kp).
 # A coroutine body is off for both register classes (`_cur_fn_has_closure`) and its fields keep the heap frame's address
 # form (`_fld_slot`), so B6's bar must change neither: the same 69112000. Here, not in inline_struct_values.tcyr with
-# the other B6 shapes, because an `async fn` needs CYRIUS_ASYNC=1, which a .tcyr cannot set; x86 only (aarch64 has no
-# coroutine frame: "`async fn` mid-body suspend is x86-only so far").
+# the other B6 shapes, because an `async fn` needs CYRIUS_ASYNC=1, which a .tcyr cannot set. x86_64 here: the frames of
+# aarch64 and riscv64 are coroutine_midbody_suspend.sh's (6.8.4).
 sed -n '1,6p' "$T/coro.cyr" > "$T/coro4.cyr"
 cat >> "$T/coro4.cyr" <<'PROBE'
 struct H3 { k: i64; v: f64; w: f64; }

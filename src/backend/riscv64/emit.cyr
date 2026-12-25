@@ -35,7 +35,7 @@ var _BACKEND_VEC_IN_PLACE = 1;
 var _BACKEND_VEC_BUILD = 1;
 var _BACKEND_JUMP_TABLE = 0;
 var _BACKEND_REGALLOC = 0;
-var _BACKEND_CORO = 0;
+var _BACKEND_CORO = 1;           # t1 reaches its frame (_rv_sbase below)
 var _BACKEND_SC_ARITY = 1;       # a raw number under 1000 is x86_64's (syscalls.cyr), so its table judges it
 fn _backend_exit_nr(n): i64 {    # its own exit and exit_group; x86_64's 231 has no row (common/syscall_rows.cyr)
     if (n == 1093 || n == 1094) { return 1; }
@@ -216,11 +216,13 @@ fn _rv_swidth(width): i64 {
 # ================================================================
 # The stack, and moves
 # ================================================================
+# Every push and pop of an expression's value counts in `_xdepth` (common/util.cyr), one whatever its 16 bytes: an
+# `await` in the middle of an expression saves what is pending in the coroutine's frame. CHANGELOG [6.8.4]
 # addi sp, sp, -16; sd a0, 0(sp)
-fn EPUSHR(S): i64 { _rv_addi(S, 2, 2, 0 - 16); return _rv_sd(S, 10, 2, 0); }
+fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; _rv_addi(S, 2, 2, 0 - 16); return _rv_sd(S, 10, 2, 0); }
 # ld a0, 0(sp); addi sp, sp, 16
-fn EPOPR(S): i64 { _rv_ld(S, 10, 2, 0); return _rv_addi(S, 2, 2, 16); }
-fn EPOPC(S): i64 { _rv_ld(S, 11, 2, 0); return _rv_addi(S, 2, 2, 16); }     # into a1
+fn EPOPR(S): i64 { _xdepth = _xdepth - 1; _rv_ld(S, 10, 2, 0); return _rv_addi(S, 2, 2, 16); }
+fn EPOPC(S): i64 { _xdepth = _xdepth - 1; _rv_ld(S, 11, 2, 0); return _rv_addi(S, 2, 2, 16); }     # into a1
 fn ESPILL(S): i64 { return EPUSHR(S); }
 fn EUNSPILL(S): i64 { return EPOPR(S); }
 fn EMOVCA(S): i64 { return _rv_mv(S, 11, 10); }       # a1 = a0
@@ -467,23 +469,53 @@ fn _rv_slot(idx): i64 {
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     return disp;
 }
-fn EFLLOAD(S, idx): i64 { _prov_read(idx); return _rv_ld(S, 10, 8, _rv_slot(idx)); }
-fn EFLSTORE(S, idx): i64 { _prov_kill(idx); return _rv_sd(S, 10, 8, _rv_slot(idx)); }
-fn EFLLOAD_W(S, idx, width): i64 { _prov_read(idx); return _rv_load(S, _rv_width(width), 10, 8, _rv_slot(idx)); }
-fn EFLSTORE_W(S, idx, width): i64 { _prov_kill(idx); return _rv_store(S, _rv_swidth(width), 10, 8, _rv_slot(idx)); }
-fn EFLADDR(S, lli): i64 { _prov_read(lli); return _rv_add(S, 10, 8, _rv_slot(lli)); }
-fn EFLADDR_X1(S, lli): i64 { _prov_read(lli); return _rv_add(S, 11, 8, _rv_slot(lli)); }
-fn ELOAD_LOCAL_ADDR(S, adisp): i64 { return _rv_add(S, 10, 8, adisp); }   # by its distance from s0
+# The register slot `idx` is reached from, and in `_rv_so` how far it is from there: s0, or in a coroutine t1, which
+# gets the address of the heap object its locals are in (THE COROUTINE FRAME, backend/common/runtime.cyr). `_rv_abase`
+# is the same for the first byte of what is named there, a struct, an array or a vector. CHANGELOG [6.8.4]
+var _rv_so = 0;
+fn _rv_sbase(S, idx): i64 {
+    if (_ECORO_SLOT(S, idx) == 0) { _rv_so = _rv_slot(idx); return 8; }
+    _rv_ld(S, 6, 8, _rv_slot(_coro_base));
+    _rv_so = _ECORO_OFF(S, idx);
+    return 6;
+}
+fn _rv_abase(S, idx): i64 {
+    var b = _rv_sbase(S, idx);
+    if (b == 6) { _rv_so = _ECORO_AGG_OFF(S, idx); }
+    return b;
+}
+fn EFLLOAD(S, idx): i64 { _prov_read(idx); var b = _rv_sbase(S, idx); return _rv_ld(S, 10, b, _rv_so); }
+fn EFLSTORE(S, idx): i64 { _prov_kill(idx); var b = _rv_sbase(S, idx); return _rv_sd(S, 10, b, _rv_so); }
+fn EFLLOAD_W(S, idx, width): i64 {
+    _prov_read(idx);
+    var b = _rv_sbase(S, idx);
+    return _rv_load(S, _rv_width(width), 10, b, _rv_so);
+}
+fn EFLSTORE_W(S, idx, width): i64 {
+    _prov_kill(idx);
+    var b = _rv_sbase(S, idx);
+    return _rv_store(S, _rv_swidth(width), 10, b, _rv_so);
+}
+fn EFLADDR(S, lli): i64 { _prov_read(lli); var b = _rv_abase(S, lli); return _rv_add(S, 10, b, _rv_so); }
+fn EFLADDR_X1(S, lli): i64 { _prov_read(lli); var b = _rv_abase(S, lli); return _rv_add(S, 11, b, _rv_so); }
+fn ELOAD_LOCAL_ADDR(S, adisp): i64 {   # by its distance from s0
+    var fo = _ECORO_DISP_OFF(S, adisp);
+    if (fo < 0) { return _rv_add(S, 10, 8, adisp); }
+    _rv_ld(S, 6, 8, _rv_slot(_coro_base));
+    return _rv_add(S, 10, 6, fo);
+}
 # A pair that a fn returns in a0 and a1 (a struct of 9 to 16 bytes, a `Str`, a `dyn`) from slot `idx`, its low word
 # there and its high one at +8, and into it. The high word goes to a2 as well: `var a, b = f();` and `rethi()` read a
 # second value there (EMOVRA_RDX). CHANGELOG [6.8.2]
 fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
+    _ECORO_NO_PAIR(S);
     _prov_read(idx);
     _rv_ld(S, 10, 8, _rv_slot(idx));
     _rv_ld(S, 11, 8, _rv_slot(idx) + 8);
     return _rv_mv(S, 12, 11);
 }
 fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 {
+    _ECORO_NO_PAIR(S);
     _prov_kill(idx);
     _rv_sd(S, 10, 8, _rv_slot(idx));
     return _rv_sd(S, 11, 8, _rv_slot(idx) + 8);
@@ -626,6 +658,7 @@ fn ECALLPOPS(S, n): i64 {
     if (n == 0) { return 0; }
     var regs = n;
     if (n > 6) { regs = 6; }
+    _xdepth = _xdepth - regs;
     var k = regs - 1;
     while (k >= 0) { _rv_ld(S, 10 + k, 2, (n - 1 - k) * 16); k = k - 1; }
     var i = n - 7;
@@ -639,6 +672,7 @@ fn ECALLPOPS(S, n): i64 {
 # The arguments the caller left on the stack.
 fn ECALLCLEAN(S, n): i64 {
     if (n <= 6) { return 0; }
+    _xdepth = _xdepth - (n - 6);
     return _rv_add(S, 2, 2, (n - 6) * 16);
 }
 # A call of a fn already compiled, and of one that may not be: FIXUP knows where it starts. ra is the far pair's
@@ -667,7 +701,8 @@ fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 { RECFIX(S, (3 << 56) | fni); return _
 # The fn whose address is in slot `idx`. In t1: a0-a5 hold the arguments, and a jump through t0 would tell the core's
 # return-address stack that this is a return.
 fn ECALLIND(S, idx): i64 {
-    _rv_ld(S, 6, 8, _rv_slot(idx));
+    var b = _rv_sbase(S, idx);
+    _rv_ld(S, 6, b, _rv_so);
     EW(S, 0x000300E7);   # jalr ra, 0(t1)
     return 0;
 }
@@ -1003,7 +1038,8 @@ fn _asm_rv_reg(n): i64 {
     return 0 - 1;
 }
 # `param_load(reg, idx)`, past its name: parameter `idx` from the slot the prologue stored it in. A slot past a load's
-# 2 KiB is reached through the register itself, so no other one is written. 1 when refused.
+# 2 KiB is reached through the register itself, and so is a coroutine's, in its heap frame: no other one is written. 1
+# when refused.
 fn _asm_rv_param_load(S): i64 {
     if (PEEKT(S) != 10) { ERR(S); }                                # (
     STI(S, GTI(S) + 1);
@@ -1016,11 +1052,21 @@ fn _asm_rv_param_load(S): i64 {
     if (PEEKT(S) != 31) { ERR(S); }                                # ,
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 1) { ERR(S); }                                 # idx (integer literal)
-    var off = _rv_slot(_asm_param_slot(S, PEEKV(S)));
+    var slot = _asm_param_slot(S, PEEKV(S));
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 11) { ERR(S); }                                # )
     STI(S, GTI(S) + 1);
     var from = 8;
+    var off = _rv_slot(slot);
+    if (_ECORO_SLOT(S, slot) == 1) {
+        _asm_rv_put(S, _rv_i(0x03, 3, rd, 8, _rv_slot(_coro_base)));   # ld rd, the object's address
+        from = rd;
+        off = _ECORO_OFF(S, slot);
+        while (off > 2047) {
+            _asm_rv_put(S, _rv_i(0x13, 0, rd, rd, 2047));          # addi rd, rd, 2047
+            off = off - 2047;
+        }
+    }
     while (off < 0 - 2048) {
         _asm_rv_put(S, _rv_i(0x13, 0, rd, from, 0 - 2048));        # addi rd, from, -2048
         from = rd;

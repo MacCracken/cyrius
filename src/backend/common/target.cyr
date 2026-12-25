@@ -26,7 +26,8 @@
 #   _BACKEND_JUMP_TABLE    1: a dense `switch` may be a jump table (ESWITCH_DISPATCH_PRE / _TABLE); 0: the compares
 #   _BACKEND_REGALLOC      1: a fn's frame reserves the general register class's save slots (what the register picker
 #                          fills, where _BACKEND_X86_CODE lets it run); 0: no general class, the float class is alone
-#   _BACKEND_CORO          1: an `async fn` may suspend in mid-body; 0: refused by name
+#   _BACKEND_CORO          1: an `async fn` may suspend in mid-body: the slot emitters ask `_ECORO_SLOT` (runtime.cyr),
+#                          and every push and pop counts in `_xdepth` (common/util.cyr); 0: refused by name
 #   _BACKEND_SC_ARITY      1: a raw syscall number's argument count is checked against the x86_64 table
 #   _backend_exit_nr(n)    1: raw syscall `n` ends the process here (60 does everywhere and is not asked)
 #

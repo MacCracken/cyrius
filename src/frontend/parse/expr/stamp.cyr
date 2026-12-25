@@ -66,9 +66,9 @@ fn _await_paren_wraps(S, ti, te): i64 {
 # the await was reached — `b` in `b + await f()`, `1000` in `add(1000, await f())`, the address
 # in `store64(m + 8, await f())` — was gone at the landing, and the parser's pending pop took
 # whatever sat at the new rsp: `b + await five()` gave 5, and the store64 form SIGSEGV'd.
-# `_xdepth` is exact on the x86 family, the only one with a coroutine frame (parse/fn/def.cyr
-# refuses aarch64 and cx), so those `_xdepth` words are popped into coroutine-frame words
-# before the suspend and pushed back, in order, at the landing. CHANGELOG [6.6.10]
+# `_xdepth` is exact on every backend with a coroutine frame (parse/fn/def.cyr refuses cx, the
+# one without), so those `_xdepth` words are popped into coroutine-frame words before the
+# suspend and pushed back, in order, at the landing. CHANGELOG [6.6.10], [6.8.4]
 fn _await_coro_suspend(S, sk, fut): i64 {
     var ff = 0;
     var fpend = 0;

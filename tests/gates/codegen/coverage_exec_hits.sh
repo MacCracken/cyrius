@@ -561,6 +561,9 @@ if [ "$HAVE_QEMU" = 1 ]; then
     if [ -x "$T/cc_a64" ]; then ax "A4 aarch64 (qemu)" "$T/a4.cyr" qemu "$T/a4.want" "$T/cc_a64"
     else bad "A4 aarch64: src/main_aarch64.cyr did not build"; fi
 fi
+if [ "$HAVE_QEMU" = 1 ] && [ -x "$T/cc_a64" ]; then
+    ax "A4 coroutine, aarch64 (qemu)" "$T/a5.cyr" qemu "$T/a5.want" "$T/cc_a64" CYRIUS_ASYNC=1
+fi
 if [ "$HAVE_WINE" = 1 ]; then
     ax "A4 PE (wine; Win64's four argument registers)" "$T/a4.cyr" pe "$T/a4.want" "$CC" CYRIUS_TARGET_WIN=1
     ax "A4 coroutine, PE (wine; SELF in rcx)" "$T/a5.cyr" pe "$T/a5.want" "$CC" CYRIUS_TARGET_WIN=1 CYRIUS_ASYNC=1
@@ -1021,18 +1024,22 @@ fn main(): i64 {
 EOF
 printf '%s\n2 <source>:8 job$impl\n1 <source>:9 outer$impl\n1 <source>:17 main\n' "$HDR" > "$T/f5.want"
 ax "F5 x86 (CYRIUS_ASYNC=1): outer\$impl once across four forces, job\$impl 2, no constructor record" "$T/f5.cyr" x86 "$T/f5.want" "$CC" CYRIUS_ASYNC=1
-# (F5 runs on x86 and PE only: a mid-body `await` is refused by name on aarch64 — "`async fn`
-# mid-body suspend is x86-only so far" — and cx)
+# (F5 runs on every target but cx, which refuses a mid-body `await` by name)
+f5() { ax "F5 $1 (CYRIUS_ASYNC=1)" "$T/f5.cyr" "$2" "$T/f5.want" "$3" CYRIUS_ASYNC=1; }
 
 # ── F on the other targets ────────────────────────────────────────────────────────────────────
 if [ "$HAVE_QEMU" = 1 ]; then
     if [ -x "$T/cc_a64" ]; then
         fleg "aarch64 (qemu)" qemu "$T/cc_a64"
+        f5 "aarch64 (qemu)" qemu "$T/cc_a64"
     else bad "F aarch64: src/main_aarch64.cyr did not build"; fi
     if [ -x "$T/cc_a64n" ]; then fleg "the native aarch64 fork (qemu)" qemu "qemu-aarch64 $T/cc_a64n"
     else bad "F src/main_aarch64_native.cyr did not build"; fi
 fi
-if [ "$HAVE_RV" = 1 ]; then fleg "riscv64 (qemu)" rv "$T/cc/main_riscv64"; fi
+if [ "$HAVE_RV" = 1 ]; then
+    fleg "riscv64 (qemu)" rv "$T/cc/main_riscv64"
+    f5 "riscv64 (qemu)" rv "$T/cc/main_riscv64"
+fi
 if [ "$HAVE_WINE" = 1 ]; then
     fleg "PE through main.cyr (wine)" pe "$CC" CYRIUS_TARGET_WIN=1
     ax "F5 PE through main.cyr (wine; CYRIUS_ASYNC=1)" "$T/f5.cyr" pe "$T/f5.want" "$CC" CYRIUS_TARGET_WIN=1 CYRIUS_ASYNC=1

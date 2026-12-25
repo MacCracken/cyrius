@@ -21,6 +21,7 @@ include "lib/io.cyr"
 # ── the backend the file under test is written against ──
 var _codebuf_base = 0;
 var _cp = 0;
+var _xdepth = 0;     # the compiler's count of pending pushes, which ESCPOPS lowers by a call's operands
 var _trap = 1;       # 1: the trap is written as the call of `capture`
 var _tw = 0x73;      # .. which is an ecall, and an ebreak in a kernel image
 var _km = 0;

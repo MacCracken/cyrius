@@ -11305,8 +11305,10 @@ at its declaration, naming the fn (6.6.10; it used to compile and exit 70 at its
 first force). A coroutine (below) takes any number.
 
 **Coroutines.** An `async fn` that `await`s in its own body is a **coroutine**
-(v6.5.69) — on x86_64 only (Linux, macOS, Windows and agnos); the aarch64, riscv64 and
-cx backends refuse it at compile time, naming the backend. It is a stackless
+(v6.5.69) — on x86_64 (Linux, macOS, Windows and agnos), and since 6.8.4 on aarch64
+(Linux and macOS) and riscv64 with the same answers. The cx backend refuses it at
+compile time by name ("`async fn` mid-body suspend is not supported here"), as aarch64
+and riscv64 did through 6.8.3. It is a stackless
 state machine: its locals live in a heap frame, each force resumes it at the
 `await` where it last stopped and runs to the next `await` (answering 0) or to
 its end. Once its body has returned — by `return`, or by falling off its end,
@@ -11397,13 +11399,21 @@ enum's `*E`, and every pointer to a pointer (`**T`, `***T`) — in a coroutine (
 or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) those compile too, and `p += 1` /
 `q = q + 2` step by the pointee as they do in any fn.
 
+**A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
+the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. A slice declared
+with a pointer (`var s: [u8] = &buf;`) and a `*i64` assigned to a struct local write that word too (the slice's length
+word gets the same value, as in any fn: set it with `slice_set`). ⚠ Through 6.8.3 a coroutine read and wrote the LAST
+word there, with no message: `100 - s` with `var s = K3 { 5, 6, 7 };` gave 93, and a slice declared with a pointer kept
+its pointer word unset. A field, an element and `&s` were right.
+
 **Vectors.** A vector verb in a coroutine works on pointers (`f64v_add(d, a, b, n)`, and every other
 `f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals
 (`f64v_add(&r, &a, &b, 2)`), before an `await` and after it, and a vector local can be passed to a fn. ⚠ Through
-6.8.3 the pointer form crashed, `r` kept its old value, and everywhere but on Windows the callee was passed whatever
-the stack held. Everywhere but on Windows a call's vector result (`var v: f64v2 = f64v2_make(..)`), and a vector
-passed to a fn short enough to be compiled in place of its call, are still refused by name: "a SIMD local in an
-`async fn` is not supported yet". Fill the local lane by lane (`store64(&v + 8, x)`), or keep the vector in an
+6.8.3, on x86_64, the pointer form crashed, `r` kept its old value, and everywhere but on Windows the callee was passed
+whatever the stack held. Everywhere but on Windows a call's vector result (`var v: f64v2 = f64v2_make(..)`), and a vector
+passed to a fn short enough to be compiled in place of its call, are still refused by name: "a vector from a call, or
+one passed to a fn compiled in place, in an `async fn` is not supported yet" (through 6.8.3 it read "a SIMD local in an
+`async fn`"). Fill the local lane by lane (`store64(&v + 8, x)`), or keep the vector in an
 array and pass pointers.
 
 **Other limits.** `async` generic fns are not yet supported, nor is a value-form vector
@@ -11422,7 +11432,12 @@ v6.6.6, a compile error naming the fn: a Future carries one i64, so a
 >16 B return (hidden retptr) came back as garbage and a 9–16 B one (rax:rdx) lost
 its high half — both silently, exit 0, before v6.6.6. A struct of 8 bytes or less
 IS one i64 and works, as does `Str` (a heap handle); for anything wider, return a
-pointer. A **value-form vector RETURN** (`async fn f(): f64v2`) is refused for the
+pointer. A **struct of 9 to 16 bytes that a call gives back** (a fn's, a method's or an
+operator's result, a `: union` enum's constructor) cannot be kept in a coroutine:
+`var p: P2 = mk(k);`, `mk(k).y` and `take(mk(k))` are refused by name on every target that has
+coroutines ("a 9 to 16 byte struct from a call in an `async fn` is not supported yet"); have the
+fn return a pointer, or fill the struct field by field. One of 8 bytes or less or of more than 16
+can be kept. A **value-form vector RETURN** (`async fn f(): f64v2`) is refused for the
 same reason and in the same words — a vector travels in XMM/V, or by pointer on
 Win64, never in rax — so it too yielded 0 with no diagnostic before v6.6.6. Every
 16-byte and 32-byte class is covered, `f64v2`/`f32v4`/`f64v4`/`i32v4` alike;
@@ -14104,7 +14119,6 @@ and riscv64 is one since 6.8.2. These are the exceptions:
 
 | A program with | on riscv64 |
 |---|---|
-| an `async fn` that awaits in its own body | refused by name, as on aarch64 and cx. An `async fn` that does not, and an `await` outside one, work |
 | `shared;` | refused: `` error: `shared;` is not supported for riscv64 ELF output `` |
 | `object;` | refused, as on aarch64: `unexpected object` |
 | `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan`, and no `include "lib/math.cyr"` | refused, naming the include, as on aarch64 |

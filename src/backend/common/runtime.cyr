@@ -1543,3 +1543,65 @@ fn _fx_fixed(S, at): i64 {
     }
     return 0;
 }
+
+# ================================================================
+# THE COROUTINE FRAME — where every native backend's slot emitters find a local (6.8.4)
+# ================================================================
+# An `async fn` that awaits in its own body keeps its locals in a heap object, for its stack frame dies at every
+# suspend. Stack slot `_coro_base` holds the object's address, and slot `idx` from `_coro_lo` up is `_ECORO_OFF` bytes
+# into it. Each backend loads that address into a scratch register (x86 r11, aarch64 x9, riscv64 t1) and goes on from
+# there.
+# ⛔ AN EMITTER THAT WORKS OUT A SLOT'S PLACE IN THE STACK FRAME ITSELF ASKS `_ECORO_SLOT` FIRST. One that does not
+# reads what a dead frame held, and nothing says so: x86's vector verbs did until 6.8.4. CHANGELOG [6.5.69], [6.8.4]
+fn _ECORO_SLOT(S, idx): i64 {
+    if (_cur_fn_coro == 0) { return 0; }
+    if (idx < _coro_lo) { return 0; }
+    return 1;
+}
+fn _ECORO_OFF(S, idx): i64 { return _CORO_LOCAL_OFF + (idx - _coro_lo) * 8; }
+# ⚠ A MULTI-WORD AGGREGATE NEEDS ITS *LOW* WORD, NOT ITS NAMED SLOT. The two frames run in OPPOSITE directions: on the
+# stack a higher slot index is a LOWER address, so an aggregate named at its deepest slot has word k at `&base + k*8`
+# (slot named-k); in the object `_ECORO_OFF` ASCENDS with the index, so basing at the named slot puts word k on slot
+# named+k, a DIFFERENT LOCAL. The block starts at the aggregate's LOWEST-INDEX slot instead, so its `n` words are the
+# `n` heap slots it owns. The word ORDER inside is reversed relative to the stack, which is invisible: every consumer
+# either addresses the block through this one base (field load/store, method self, by-value push, zero-fill, `&name`, a
+# vector's bytes, a closure's capture copy, `_cl_emit_cap_word`) or walks BOTH sides by slot index
+# (`_try_aggregate_copy_assign`, `_try_struct_copy_init`), and the same permutation of source and destination copies
+# each word to itself. A walk of ONE side by slot index reverses the block. CHANGELOG [6.6.5]
+fn _ECORO_AGG_OFF(S, idx): i64 {
+    var b = idx;
+    var sp = GLSPAN(S, idx);
+    if (sp > 1) { b = idx - sp + 1; }
+    return _ECORO_OFF(S, b);
+}
+# The same for an emitter that is handed the local's stack displacement (`&local`, ELOAD_LOCAL_ADDR): its offset in the
+# object, or -1 when it is a stack slot. The displacement is `-((idx + 1) * 8)` shifted by the callee-saved slots and by
+# the hidden result pointer, so BOTH come off before it is a slot index. CHANGELOG [6.6.5]
+fn _ECORO_DISP_OFF(S, adisp): i64 {
+    if (_cur_fn_coro == 0) { return 0 - 1; }
+    var idx = (0 - adisp - _cur_fn_regalloc * 8 - _cur_fn_ret_stash) / 8 - 1;
+    if (_ECORO_SLOT(S, idx) == 0) { return 0 - 1; }
+    return _ECORO_AGG_OFF(S, idx);
+}
+# What a coroutine's frame does not take yet is refused by name: the emitter behind it moves a vector or a pair, and the
+# stack form of it reads a frame destroyed at the last suspend. In a replayed body it is said at the call the user
+# wrote, and once a statement: it was said at the callee's own line (`f64v2_make`'s is in lib/simd.cyr), and again at
+# the call when that stored the value returned. CHANGELOG [6.8.4]
+fn _ECORO_REFUSE(S, what, wlen): i64 {
+    if (_cur_fn_coro != 1) { return 0; }
+    var ti = GTI(S);
+    var en = _flt_en;
+    if (GIDEP(S) > 0) { en = _inl_cen; STI(S, _inl_cti); }
+    if (_err_n == en) { ERR_MSG(S, what, wlen); }
+    _had_error = 1;
+    STI(S, ti);
+    return 0;
+}
+fn _ECORO_NO_VEC(S): i64 {
+    return _ECORO_REFUSE(S,
+      "a vector from a call, or one passed to a fn compiled in place, in an `async fn` is not supported yet (its locals live in the coroutine frame)", 141);
+}
+fn _ECORO_NO_PAIR(S): i64 {
+    return _ECORO_REFUSE(S,
+      "a 9 to 16 byte struct from a call in an `async fn` is not supported yet (its locals live in the coroutine frame)", 112);
+}

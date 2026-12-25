@@ -49,6 +49,7 @@ fn _rv_zx32(S): i64 {
 fn EFSPILL(S, k): i64 { return EPUSHR(S); }
 fn EFARG(S, k): i64 { return _rv_fin(S, k, 11); }
 fn _rv_fopnds(S, k): i64 {
+    _xdepth = _xdepth - 1;
     _rv_fin(S, k, 12);
     _rv_fload(S, 4 - k, 11, 2, 0);
     return _rv_addi(S, 2, 2, 16);

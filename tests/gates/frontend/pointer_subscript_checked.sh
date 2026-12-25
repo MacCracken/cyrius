@@ -337,10 +337,10 @@
 # `(await f) + 1` was 9 (5 + 1 * sizeof(i32)), on x86_64 and aarch64, in a coroutine too (6.6.17-6.7.10).
 #   AW1 the issue's repro VERBATIM: 6 (it was 9); AW2 `f: *u8`; AW2d `((await f) + 1) - q32` with
 #       `f: *u8` is `n - p` (it was refused "pointer difference ... different element sizes");
-#   AW3 / AW4 / AW4d the same inside a coroutine (an async fn driven by future_force / future_pending;
-#       x86 only — aarch64 refuses a mid-body suspend by name); AWc1 / AWc2 the untyped control
-#       `var f = five();`, outside and inside; AWc3 the Future pointer `f: *i32` itself still steps
-#   (x86 plain and CYRIUS_IR=3; aarch64 (qemu) for the rows outside a coroutine)
+#   AW3 / AW4 / AW4d the same inside a coroutine (an async fn driven by future_force / future_pending);
+#       AWc1 / AWc2 the untyped control `var f = five();`, outside and inside; AWc3 the Future pointer
+#       `f: *i32` itself still steps
+#   (x86 plain and CYRIUS_IR=3; aarch64 (qemu) for every row, the coroutine ones since 6.8.4)
 # MUTATION LEDGER (6.7.11, scratch trees, each its 2-stage mutant cycc, this gate as CYCC=<mutant>):
 #   MAW1 `_await_force` without its `SPSC(S, 0)`        -> RED AW1a AW1b AW2da AW2db (its aarch64
 #                                                          compiler: the repro exits 9)
@@ -581,7 +581,7 @@ legs() {
 }
 # xrow <env> <name> <row> <want> <what> [a64]: $T/<name>.cyr (compiled under <env>, `-` for none)
 # exits <want> on x86 (plain, CYRIUS_IR=3) and, with `a64`, aarch64 (qemu). awx: under CYRIUS_ASYNC=1
-# — the coroutine rows are x86 only: aarch64 refuses a mid-body suspend by name ("x86-only so far").
+# — the coroutine rows too, since 6.8.4 gave aarch64 a coroutine frame.
 xrow() {
     xe=$1; shift
     [ "$xe" = - ] && xe=""
@@ -1285,15 +1285,15 @@ awx aw2 AW2 6 "(await f) + 1 with f: *u8" a64
 printf 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/async.cyr"\nvar B: i64[2];\nasync fn five(): i64 { return 5; }\nfn main(): i64 {\n    alloc_init();\n    var f: *u8 = five();\n    var q: *u32 = &B;\n    var qa: i64 = q;\n    return ((await f) + 1) - q + qa;\n}\nsyscall(60, main());\n' > "$T/aw2d.cyr"
 awx aw2d AW2d 6 "((await f) + 1) - q32 with f: *u8 is n - p (it was refused as a different-sizes difference)" a64
 aw_src ': *i32' 1 '(await f) + 1' > "$T/aw3.cyr"
-awx aw3 AW3 6 "inside a coroutine, (await f) + 1 with f: *i32 (it was 9)"
+awx aw3 AW3 6 "inside a coroutine, (await f) + 1 with f: *i32 (it was 9)" a64
 aw_src ': *u8' 1 '(await f) + 1' > "$T/aw4.cyr"
-awx aw4 AW4 6 "inside a coroutine, (await f) + 1 with f: *u8"
+awx aw4 AW4 6 "inside a coroutine, (await f) + 1 with f: *u8" a64
 printf 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/async.cyr"\nvar B: i64[2];\nasync fn five(): i64 { return 5; }\nasync fn outer(): i64 {\n    var f: *u8 = five();\n    var q: *u32 = &B;\n    var qa: i64 = q;\n    return ((await f) + 1) - q + qa;\n}\nfn main(): i64 {\n    alloc_init();\n    var C = outer();\n    var r = future_force(C);\n    while (future_pending(C)) { r = future_force(C); }\n    return r;\n}\nsyscall(60, main());\n' > "$T/aw4d.cyr"
-awx aw4d AW4d 6 "inside a coroutine, ((await f) + 1) - q32 with f: *u8 is n - p (it was refused)"
+awx aw4d AW4d 6 "inside a coroutine, ((await f) + 1) - q32 with f: *u8 is n - p (it was refused)" a64
 aw_src '' 0 '(await f) + 1' > "$T/awc1.cyr"
 awx awc1 AWc1 6 "the untyped control var f = five(); (await f) + 1" a64
 aw_src '' 1 '(await f) + 1' > "$T/awc2.cyr"
-awx awc2 AWc2 6 "the untyped control inside a coroutine"
+awx awc2 AWc2 6 "the untyped control inside a coroutine" a64
 aw_src ': *i32' 0 'f + 1 - f' > "$T/awc3.cyr"
 awx awc3 AWc3 1 "the control: the Future pointer f: *i32 itself still steps (f + 1 - f is 1)" a64
 

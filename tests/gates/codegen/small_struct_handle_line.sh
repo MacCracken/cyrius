@@ -65,7 +65,7 @@
 #   FP (every leg — x86 x4, aarch64, cx, PE; 6.7.13) the same uses of a 1..7 B field whose following bytes are
 #      0xFF, through an inline local, a `*W`, a chain `a.b.s`, a returned field, a value global and at top level
 #      (a typed `var G: S = GV.s` too): the word's bytes past the field are 0 (through 6.7.12 the next bytes)
-#   AS (x86_64, CYRIUS_ASYNC=1 — a mid-body suspend is x86-only so far) an `async fn` body: a
+#   AS (CYRIUS_ASYNC=1; x86_64, and since 6.8.4 aarch64 and riscv64) an `async fn` body: a
 #      handle, a bind, a by-value argument, a copy into the object and a returned handle across two
 #      awaits — exit 0
 #
@@ -2345,14 +2345,16 @@ fn main(): i64 {
 }
 var e = main();
 EOF
-echo "AS. an async fn body across two awaits (CYRIUS_ASYNC=1; x86_64)"
-for leg in x86:CYRIUS_ASYNC=1; do
+echo "AS. an async fn body across two awaits (CYRIUS_ASYNC=1)"
+export CYRIUS_ASYNC=1
+for leg in x86 $QEMUS; do
     n=$(printf '%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
     run_leg "$leg" "$D/as.cyr" "$D/as_$n"
     if [ "$RC" -eq -1 ]; then bad "AS $leg: did not build: $(grep '^error' "$D/as_$n.err" | head -1)"
     elif [ "$RC" -eq 0 ]; then ok "AS $leg: exit 0"
     else bad "AS $leg: exit $RC, want 0"; fi
 done
+unset CYRIUS_ASYNC
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

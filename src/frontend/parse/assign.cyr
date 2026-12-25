@@ -678,7 +678,7 @@ fn _asg_store_slot(S, idx, g): i64 {
                 EFLSTORE_W(S, idx, lt);
                 return 0;
             } }
-        EFLSTORE(S, idx);
+        _fl_word0_to(S, idx);
         return 0;
     }
     _vecg_refuse(S, idx);   # 6.6.17 (a3)

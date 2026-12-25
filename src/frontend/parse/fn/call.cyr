@@ -519,7 +519,7 @@ fn _fnc_agg(S, fi, noff): i64 {
     var o = GTI(S) - 1;
     var t = _agg_temp(S, GFRS(S, fi));
     _struct_call_emit(S, fi, noff, t);
-    EFLLOAD(S, t);
+    _fl_word0(S, t);
     SESTYPE(S, 0);
     if (want == 1) {
         _sc_beg = _sc_fcw;
