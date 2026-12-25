@@ -4,7 +4,7 @@
 # THE DEFECT, Linux arm only. The body opened with
 # `if (async_wait_fd(rt, rfd) < 0) { return 0 - 1; }`. That call does NOT wait:
 # `_async_wait_events` marks the current task TASK_WAITING, registers the fd with the
-# reactor, and RETURNS 0 — because cyrius has no mid-body suspend (an open arc). Execution
+# reactor, and RETURNS 0 — because a plain fn has no mid-body suspend. Execution
 # fell straight into a blocking `sys_read` while the task was already parked.
 #
 # ⭐ IT DEADLOCKED EVEN WHEN THE DATA WAS ALREADY THERE, which is what this test pins and

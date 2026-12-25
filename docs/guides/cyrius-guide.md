@@ -9259,7 +9259,7 @@ NOP-filled them: a host's call into one returned garbage).
 
 On aarch64 and riscv64 `CYRIUS_DCE=1` removes the dead bodies too, since 6.8.4: from an executable, with `--pie` and
 `CYRIUS_WX=0` as well, from a `kernel;` image, and from an arm64 Mach-O. Until then it filled them with `nop`s and the
-file kept its size. The data moves up behind the code that stays. A dead fn that is kept, for a live one lies inside it,
+code kept its size. The data moves up behind the code that stays. A dead fn that is kept, for a live one lies inside it,
 has a word of zeros where it called a fn that went, which no core executes. An aarch64 executable's data begins
 on a multiple of 64 KiB in the file, so that file gets smaller in steps of 64 KiB, or not at all: read the change from
 `.text`. PE, x86_64 Mach-O, `shared;` and x86_64 `--pie` output still fill, and the note says why.
@@ -11401,10 +11401,12 @@ or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) th
 
 **A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
 the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. A slice declared
-with a pointer (`var s: [u8] = &buf;`) and a `*i64` assigned to a struct local write that word too (the slice's length
-word gets the same value, as in any fn: set it with `slice_set`). ⚠ Through 6.8.3 a coroutine read and wrote the LAST
-word there, with no message: `100 - s` with `var s = K3 { 5, 6, 7 };` gave 93, and a slice declared with a pointer kept
-its pointer word unset. A field, an element and `&s` were right.
+with a pointer (`var s: [u8] = &buf;`) and a word assigned by the name (a `*i64` to a struct, `s = 0;` or `u = s;` on a
+slice) write that word too, and that word alone: the length of a slice stays as it was. (The declaration puts its value in
+the length as well, as in any fn.) So write a slice with `slice_set(&u, slice_ptr(&s), slice_len(&s))`, and empty one with
+`slice_set(&s, 0, 0)`. ⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
+`var s = K3 { 5, 6, 7 };` gave 93, a slice declared with a pointer kept its pointer word unset, and `s = 0;` cleared the
+length alone. A field, an element and `&s` were right.
 
 **Vectors.** A vector verb in a coroutine works on pointers (`f64v_add(d, a, b, n)`, and every other
 `f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals

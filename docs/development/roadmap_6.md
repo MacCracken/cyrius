@@ -57,21 +57,18 @@ says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19
 
 ### The DCE compaction arc
 
-Order: **aarch64 and riscv64 first, one repair model for both** (riscv64 exists since 6.8.1 and fills with no-ops as
-aarch64 does, so the model is written once: [roadmap.md](roadmap.md) § *The line after 6.8.1*, item 4; cheaper after
-6.6.18's ESYSXLAT fold), then PE / x86 Mach-O (no consumer today). Every target is correct today — the unsupported ones
-only skip the shrink, and since 6.6.18 each names itself and its reason in the "compaction declined: <why>" note.
+**aarch64 ELF, riscv64 ELF and arm64 Mach-O shipped in 6.8.4**, `kernel;`, `--pie` and `CYRIUS_WX=0` images with them: one pass
+for the word backends (`src/backend/common/dce_words.cyr`) reads each word that stays and writes it again for where its two
+ends are, the `bl <ESYSXLAT stub>` sites included. What is left is PE and x86_64 Mach-O (no consumer today), x86_64 `--pie`
+and `shared;`. Each is correct today and only skips the shrink: it fills with no-ops, and since 6.6.18 names itself and its
+reason in the "compaction declined: <why>" note.
 
-- ⚠ **aarch64 compaction must repair the resolved `bl <ESYSXLAT stub>` sites** (6.6.18 XLAT-2): a variable syscall
-  number calls a shared per-class stub through a `bl` with no fixup-table entry and no position registry, and
-  `ESYSX_STUBS`'s site list is drained before FIXUP — a code-moving pass must find them itself. `wp_compact` returns 0
-  for EVERY aarch64 target today (`src/common/ir.cyr`), so arm64 Mach-O and aarch64 ELF never compact.
 - **`kernel;` layouts decline since 6.6.20** (REVBE-01: FIXUP patches data addresses against the PRE-compaction
   code size while the kernel emitters place `.bss` / `.rodata` after the POST-compaction size, so every string and
   global address pointed 162 KB high on agnos — [issue](issues/archived/2026-10-10-agnos-kernel-dce-compaction-moves-data.md),
   agnos-filed, with real image-room pressure). The arc's kernel bite repairs the data base after compaction (or
   freezes it, as `_wx_dbase_frozen` does for EMITELF_USER) so a kernel image shrinks again — **shipped in 6.7.11** (INF-5: a `kernel;` image and a `CYRIUS_WX=0`
-  executable compact, the data moving with the code; a `--pie` kernel and aarch64 still decline / NOP-fill), with the
+  executable compact, the data moving with the code; an x86_64 `--pie` kernel still declines), with the
   kept-dead-body call retarget the agnos review found.
 - **PE and x86 Mach-O decline** (since v6.6.1) because both reach a live import / stub table through a rip-relative
   disp32 the compaction pass does not repair, and both compute file geometry before elimination runs. Declining was the
