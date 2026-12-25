@@ -1,0 +1,158 @@
+# boot_sbi — a riscv64 kernel image that says, through the firmware, that it runs. It prints a line, takes one trap on
+# purpose and goes on behind it, says which core it is on, and powers the machine off. It has no driver and no address
+# of its own, so one flat image runs on QEMU's `virt` machine and on a board.
+#   cyrius build --target=riscv64-bare-metal-elf programs/boot_sbi.cyr boot_sbi.elf
+#   cyrius build --target=riscv64-bare-metal-bin programs/boot_sbi.cyr boot_sbi.bin      # for U-Boot's `booti`
+#   qemu-system-riscv64 -M virt -nographic -kernel boot_sbi.elf                          # or boot_sbi.bin
+# Each line is printed when its step is done, so the last one says how far the image came. scripts/qemu-boot-gate.sh
+# boots both files and reads every line. CHANGELOG [6.8.4]
+
+kernel;
+
+include "lib/sbi.cyr"
+
+# A number, and an address.
+fn dec(n): i64 {
+    if (n < 0) { sbi_putc(45); n = 0 - n; }
+    if (n > 9) { dec(n / 10); }
+    sbi_putc(48 + n % 10);
+    return 0;
+}
+fn hex(n): i64 {
+    sbi_puts("0x");
+    var i = 60;
+    while (i > 0 && (n >> i) == 0) { i = i - 4; }
+    while (i >= 0) {
+        var d = (n >> i) & 15;
+        if (d < 10) { sbi_putc(48 + d); } else { sbi_putc(87 + d); }
+        i = i - 4;
+    }
+    return 0;
+}
+
+# The control registers a trap handler needs. The assembler has no name for them, so each is its word's four bytes.
+#naked
+fn scause(): i64 {
+    asm {
+        0x73; 0x25; 0x20; 0x14;    # csrr a0, scause
+        ret;
+    }
+}
+#naked
+fn sepc(): i64 {
+    asm {
+        0x73; 0x25; 0x10; 0x14;    # csrr a0, sepc
+        ret;
+    }
+}
+#naked
+fn set_sepc(at): i64 {
+    asm {
+        0x73; 0x10; 0x15; 0x14;    # csrw sepc, a0
+        ret;
+    }
+}
+#naked
+fn set_stvec(at): i64 {
+    asm {
+        0x73; 0x10; 0x55; 0x10;    # csrw stvec, a0
+        ret;
+    }
+}
+
+# What the handler saw.
+var trap_cause = 0 - 1;
+var trap_at = 0;
+
+# Cause 3 is an `ebreak`: the return is behind it. The instruction is 4 bytes long, and the core does not step over it.
+# Nothing here should take another trap. One that comes is named, and the machine goes off.
+fn on_trap(): i64 {
+    trap_cause = scause();
+    trap_at = sepc();
+    if (trap_cause == 3) { set_sepc(trap_at + 4); return 0; }
+    sbi_puts("a trap that was not asked for: cause ");
+    dec(trap_cause);
+    sbi_puts(" at ");
+    hex(trap_at);
+    sbi_puts("\n");
+    sbi_shutdown();
+    syscall(60, 1);                # the core stops here when the firmware has no power off
+    return 0;
+}
+# The core jumps here with every register as the program had it. The ones a fn may change are kept on the stack.
+#naked
+fn trap(): i64 {
+    asm {
+        0x13; 0x01; 0x01; 0xf8;    # addi sp, sp, -128
+        0x23; 0x30; 0x11; 0x00;    # sd ra, 0(sp)
+        0x23; 0x34; 0x51; 0x00;    # sd t0, 8(sp)
+        0x23; 0x38; 0x61; 0x00;    # sd t1, 16(sp)
+        0x23; 0x3c; 0x71; 0x00;    # sd t2, 24(sp)
+        0x23; 0x30; 0xa1; 0x02;    # sd a0, 32(sp)
+        0x23; 0x34; 0xb1; 0x02;    # sd a1, 40(sp)
+        0x23; 0x38; 0xc1; 0x02;    # sd a2, 48(sp)
+        0x23; 0x3c; 0xd1; 0x02;    # sd a3, 56(sp)
+        0x23; 0x30; 0xe1; 0x04;    # sd a4, 64(sp)
+        0x23; 0x34; 0xf1; 0x04;    # sd a5, 72(sp)
+        0x23; 0x38; 0x01; 0x05;    # sd a6, 80(sp)
+        0x23; 0x3c; 0x11; 0x05;    # sd a7, 88(sp)
+        0x23; 0x30; 0xc1; 0x07;    # sd t3, 96(sp)
+        0x23; 0x34; 0xd1; 0x07;    # sd t4, 104(sp)
+        0x23; 0x38; 0xe1; 0x07;    # sd t5, 112(sp)
+        0x23; 0x3c; 0xf1; 0x07;    # sd t6, 120(sp)
+    }
+    on_trap();
+    asm {
+        0x83; 0x30; 0x01; 0x00;    # ld ra, 0(sp)
+        0x83; 0x32; 0x81; 0x00;    # ld t0, 8(sp)
+        0x03; 0x33; 0x01; 0x01;    # ld t1, 16(sp)
+        0x83; 0x33; 0x81; 0x01;    # ld t2, 24(sp)
+        0x03; 0x35; 0x01; 0x02;    # ld a0, 32(sp)
+        0x83; 0x35; 0x81; 0x02;    # ld a1, 40(sp)
+        0x03; 0x36; 0x01; 0x03;    # ld a2, 48(sp)
+        0x83; 0x36; 0x81; 0x03;    # ld a3, 56(sp)
+        0x03; 0x37; 0x01; 0x04;    # ld a4, 64(sp)
+        0x83; 0x37; 0x81; 0x04;    # ld a5, 72(sp)
+        0x03; 0x38; 0x01; 0x05;    # ld a6, 80(sp)
+        0x83; 0x38; 0x81; 0x05;    # ld a7, 88(sp)
+        0x03; 0x3e; 0x01; 0x06;    # ld t3, 96(sp)
+        0x83; 0x3e; 0x81; 0x06;    # ld t4, 104(sp)
+        0x03; 0x3f; 0x01; 0x07;    # ld t5, 112(sp)
+        0x83; 0x3f; 0x81; 0x07;    # ld t6, 120(sp)
+        0x13; 0x01; 0x01; 0x08;    # addi sp, sp, 128
+        sret;
+    }
+}
+
+sbi_puts("boot_sbi: a cyrius kernel image on riscv64\n");
+
+# A trap that is one on every machine. A load from an address with no memory behind it is not: QEMU has none at
+# 0x200000, and a board has this image there.
+set_stvec(&trap);
+asm { ebreak; }
+sbi_puts("trap: cause ");
+dec(trap_cause);
+sbi_puts(" at ");
+hex(trap_at);
+sbi_puts(", and back\n");
+
+sbi_puts("hart: ");
+dec(sbi_boot_hart());
+
+# The tree is big-endian: its first word, 0xD00DFEED, reads the other way round.
+sbi_puts("\ndevice tree: ");
+if (sbi_boot_dtb() == 0) { sbi_puts("none"); }
+else { if (load32(sbi_boot_dtb()) == 0xEDFE0DD0) { hex(sbi_boot_dtb()); } else { sbi_puts("not one"); } }
+
+# Which of the firmware's calls carried this text, and which one ends the run: a board's firmware may lack the new ones.
+# With the old shutdown call the board may stay on: a firmware that has no power off stops the core there. So this line
+# comes before the call.
+sbi_puts("\nconsole: ");
+if (sbi_has(0x4442434E) == 1) { sbi_puts("the debug console extension"); } else { sbi_puts("the old console call"); }
+sbi_puts("\npower off: ");
+if (sbi_has(0x53525354) == 1) { sbi_puts("the system reset extension"); } else { sbi_puts("the old shutdown call"); }
+sbi_puts("\n");
+var refused = sbi_shutdown();
+sbi_puts("still on, the answer was ");
+dec(refused);
+sbi_puts("\n");

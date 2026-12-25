@@ -17,6 +17,7 @@
 #   G5  a `# mutant:` line below a gate's header, which the driver does not read: RED
 #   G6  a tree that does not exist: a usage error, exit 2
 #   G8  a caller's $CYCC is not used: the tree's own build/cycc is the compiler
+#   G9  a gate in scripts/ that declares a mutant is one of them (6.8.4)
 #   G7  the tree is not written: every file is the same afterwards
 #   S1  `_rg_stop` ends a process, what it started and what runs under a `timeout` of its own, and no other
 #   W1  the step is wired: run once in each arm and not under --quick; the background run waited for and
@@ -28,6 +29,7 @@
 # mutant: skip_passes scripts/release-gate.sh _rg_gate_mutants "if [ \"$_rg_mrc\" != 0 ]; then" => "if [ \"$_rg_mrc\" != 0 ] && [ \"$_rg_mrc\" != 77 ]; then" -> "G3 a gate that could not run"
 # mutant: blind_ok scripts/release-gate.sh _rg_gate_mutants "echo \"$_RG_WHY\" > \"$2\"; return 1\n    fi\n    _rg_mj" => "echo \"$_RG_WHY\" > \"$2\"; return 0\n    fi\n    _rg_mj" -> "G4 no gate declares a mutant"
 # mutant: callers_cc scripts/release-gate.sh _rg_gate_mutants " --cc \"$1/build/cycc\"" => "" -> "G8 a caller's compiler is not used"
+# mutant: scripts_unread scripts/release-gate.sh _rg_gate_mutants "_rg_ml=$(cd \"$1\" && find tests/gates scripts " => "_rg_ml=$(cd \"$1\" && find tests/gates " -> "G9 a gate in scripts/"
 # mutant: parent_only scripts/release-gate.sh _rg_stop "kill -TERM $_rg_sl" => "kill -TERM $1" -> "S1 what it started is gone"
 # mutant: not_judged scripts/release-gate.sh - "_RG_MUT_PID=\"\"\n    _rg_mut_verdict \"$_rg_mv\"" => "_RG_MUT_PID=\"\"" -> "W1 the background run is judged"
 # mutant: serial_unjudged scripts/release-gate.sh - "|| _rg_mv=$?\n        _rg_mut_verdict \"$_rg_mv\"" => "|| _rg_mv=$?" -> "W1 the foreground run is judged"
@@ -85,6 +87,10 @@ printf "syscall(60, 7);\n" | "$CYCC" > "$P/p" 2> /dev/null; chmod +x "$P/p"
 printf '#!/bin/sh\necho "error: refused" >&2\nexit 1\n' > "$W/refuse"; chmod +x "$W/refuse"
 RC=0; ( cd "$ROOT" && CYCC="$W/refuse" TMPDIR="$W" RG_MUTATE_JOBS=1 sh "$RG" --gate-mutants "$W/owncc" ) > "$W/owncc.out" 2>&1 || RC=$?
 if [ "$RC" = 0 ] && said owncc '^STEP 3c: GREEN$'; then ok "G8 a caller's compiler is not used"; else bad "G8 a caller's compiler is not used $(got owncc)"; fi
+tree beside "$M" "$SEES"
+mkdir "$W/beside/scripts" && sed 's/^\(# mutant: six\) /\1ty /' "$W/beside/tests/gates/fx/g.sh" > "$W/beside/scripts/s-gate.sh"
+step beside
+if [ "$RC" = 0 ] && said beside '^mutate: GREEN - 2 of 2 ' && said beside 'killed sixty '; then ok "G9 a gate in scripts/"; else bad "G9 a gate in scripts/ $(got beside)"; fi
 tree silent '# its proof is prose' "$SEES"
 step silent
 if [ "$RC" = 1 ] && said silent 'no gate under .* declares a mutant'; then ok "G4 no gate declares a mutant"; else bad "G4 no gate declares a mutant $(got silent)"; fi

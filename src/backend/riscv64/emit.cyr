@@ -709,7 +709,66 @@ fn EFNREDIRECT(S, old_off, old_end, new_off): i64 {
 # ================================================================
 # A `syscall(n, ..)` is syscalls.cyr's.
 # exit(a0)
-fn EEXIT(S): i64 { _rv_li(S, 17, 93); return EW(S, 0x73); }
+fn EEXIT(S): i64 {
+    if (L64(S + 0x18FCA0) == 1) { return _rv_halt(S); }   # a kernel image: there is no one to exit to
+    _rv_li(S, 17, 93);
+    return EW(S, 0x73);
+}
+# The core stops for good: no interrupt it could wake for, and round again when it wakes all the same.
+fn _rv_halt(S): i64 {
+    EW(S, 0x10401073);   # csrw sie, zero
+    EW(S, 0x10500073);   # wfi
+    EW(S, 0xFFDFF06F);   # j -4
+    return 0;
+}
+
+# A KERNEL IMAGE'S ENTRY, the first code of its landing. The firmware starts it in supervisor mode with a0 the hart (the
+# core), a1 the device tree, paging and sstatus.SIE off (the SBI specification); the rest is as the firmware or a loader
+# left it, so the entry makes it:
+#   sie     0: a loader may have enabled an interrupt of its own, which would arrive when the program sets sstatus.SIE
+#   stvec   the loop in front: OpenSBI's points at the image's start, where a trap with no handler ran the program
+#           again, for ever
+#   FPU     on: a fn with a `defer` stores float registers
+#   tp      0, no thread block: OpenSBI leaves an address of its own there, and lib/thread_local.cyr would use it
+#   sp      the top of the image's own stack
+#   .bss    zero: a loader of the image alone reserves the room and clears nothing
+# Then a0 and a1 go into `_sbi_a0` and `_sbi_a1`, when the program declares them (lib/sbi.cyr does): behind the
+# clearing, for a global may be in .bss, and in front of everything that could read them. A declaration below the
+# program's first statement has not been read yet when this is written, so the two stores are left without an address
+# here, and FIXUP gives each its global (`_rv_k_park`).
+#
+# ⛔ `_rv_k_la` is the code offset of the first of three address pairs that belong to no global. They have no entry in
+# the fixup table: FIXUP fills them in from this offset once the data is laid out (`_rv_k_patch`). So a pass that moves
+# code must move this offset too, or the entry's own words are written over. CHANGELOG [6.8.4]
+var _rv_k_la = 0;
+var _rv_k_regs = 0;   # the code offset of the two stores; read as FIXUP begins, before a pass could move code
+fn EKERNEL_START(S): i64 {
+    if (L64(S + 0x18FCA0) != 1) { return 0; }
+    EW(S, 0x0100006F);   # j 16                          over the loop
+    _rv_halt(S);
+    EW(S, 0x10401073);   # csrw sie, zero
+    EW(S, 0x00000297);   # auipc t0, 0
+    EW(S, 0xFF028293);   # addi t0, t0, -16              the loop
+    EW(S, 0x10529073);   # csrw stvec, t0
+    EW(S, 0x000022B7);   # lui t0, 2                     sstatus.FS = Initial
+    EW(S, 0x1002A073);   # csrs sstatus, t0
+    EW(S, 0x00301073);   # csrw fcsr, zero
+    EW(S, 0x00000213);   # li tp, 0
+    _rv_k_la = GCP(S);
+    _rv_la(S, 2);        # sp: the stack's top
+    _rv_la(S, 5);        # t0: .bss
+    _rv_la(S, 6);        # t1: its end
+    EW(S, 0x0062F863);   # bgeu t0, t1, 16
+    EW(S, 0x0002B023);   # sd zero, 0(t0)
+    EW(S, 0x00828293);   # addi t0, t0, 8
+    EW(S, 0xFF5FF06F);   # j -12
+    _rv_k_regs = GCP(S);
+    EW(S, 0x00000297);   # auipc t0, 0
+    EW(S, 0x00A2B023);   # sd a0, 0(t0)
+    EW(S, 0x00000297);   # auipc t0, 0
+    EW(S, 0x00B2B023);   # sd a1, 0(t0)
+    return 0;
+}
 
 # The entry sp ([sp] = argc, argv, NULL, envp) into the stdlib's anchor `_args_sp0`, as a Linux executable's first
 # landing code: lib/args.cyr and getenv read the initial stack through it. Only in a program that declares the anchor.
@@ -857,6 +916,7 @@ fn _asm_rv_word(n): i64 {
     if (m == 0x706F6E) { return 0x00000013; }                      # nop
     if (m == 0x746572) { return 0x00008067; }                      # ret
     if (m == 0x696677) { return 0x10500073; }                      # wfi
+    if ((n & 0xFFFFFFFFFF) == 0x74657273) { return 0x10200073; }   # sret: back from a trap, a kernel image's own
     m = n & 0xFFFFFFFFFFFF;
     if (m == 0x6C6C616365) { return 0x00000073; }                  # ecall
     if (m == 0x65636E6566) { return 0x0FF0000F; }                  # fence iorw, iorw

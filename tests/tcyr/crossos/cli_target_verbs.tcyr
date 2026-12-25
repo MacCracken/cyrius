@@ -115,6 +115,8 @@ assert_eq(_ctv("run", "--target=js"), 1, "run refuses js: nothing runs it");
 assert_eq(_ctv("test", "--agnos"), 1, "test refuses agnos: nothing runs it here");
 assert_eq(_ctv("run", "--target=x86_64-bare-metal-elf"), 1, "run refuses a kernel image");
 assert_eq(_ctv("run", "--target=aarch64-bare-metal-elf"), 1, "run refuses the aarch64 one too");
+assert_eq(_ctv("run", "--target=riscv64-bare-metal-elf"), 1, "run refuses the riscv64 one");
+assert_eq(_ctv("run", "--target=riscv64-bare-metal-bin"), 1, "run refuses its flat form");
 assert_eq(_ctv("run", "--win"), 0, "run takes --win: the system starts it");
 
 test_group("a verb that runs nothing");
@@ -137,6 +139,7 @@ assert_eq(_tgt_by_word("cxx"), 0 - 1, "and no hint is given for it");
 assert_eq(_tgt_by_word("arm64"), _tgt_find("--aarch64"), "arm64 is told --aarch64");
 assert_eq(_tgt_by_word("Windows"), _tgt_find("--win"), "Windows is told --win");
 assert_eq(_tgt_by_word("--cx"), _tgt_find("--target=cx"), "--cx is told --target=cx");
+assert_eq(_tgt_by_word("riscv64-bare-metal"), _tgt_find("--target=riscv64-bare-metal-elf"), "a bare-metal word too");
 #endif
 #endif
 #ifdef CYRIUS_TARGET_CX

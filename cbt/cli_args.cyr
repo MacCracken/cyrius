@@ -91,6 +91,8 @@ fn _tgt_row(i): i64 {
     if (i == 5) { return "--target=js|-|js,javascript|<file.ts> <out.js>"; }
     if (i == 6) { return "--target=x86_64-bare-metal-elf|-|x86_64-bare-metal|<source> <output>"; }
     if (i == 7) { return "--target=aarch64-bare-metal-elf|-|aarch64-bare-metal|<source> <output>"; }
+    if (i == 8) { return "--target=riscv64-bare-metal-elf|-|riscv64-bare-metal|<source> <output>"; }
+    if (i == 9) { return "--target=riscv64-bare-metal-bin|-|riscv64-bare-metal-flat|<source> <output>"; }
     return 0;
 }
 
@@ -854,8 +856,8 @@ fn _cli_host_emits_only(): i64 {
 # and `--target=x86_64-bare-metal-elf` an aarch64 image under an x86_64 multiboot2 entry line, both
 # OK at rc 0 (pi, 6.7.11). What it cannot emit is an x86_64 image; `--target=aarch64-bare-metal-elf`
 # stays (the forks honour CYRIUS_KERNEL). 0 on every other host. CHANGELOG [6.7.12] [6.7.21]
-# 6.8.2 — the riscv64 Linux CLI is the same case, and its compiler has no kernel image either, so it
-# refuses the aarch64 bare-metal target too: its CLI let all of them reach a cycc that refuses them.
+# 6.8.2 — the riscv64 Linux CLI is the same case. The kernel image its compiler writes is a riscv64 one (6.8.4), so it
+# refuses the aarch64 bare-metal target too.
 fn _cli_host_emits_no_x86(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_AARCH64
@@ -959,19 +961,40 @@ fn _cli_host_refuses_win(): i64 {
     return 0;
 }
 
+# Whose CLI this is, when its release has no compiler that writes riscv64; 0 on x86_64 and riscv64 Linux.
+fn _cli_host_has_no_riscv64(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_AARCH64
+    return _cli_host_emits_no_x86();
+    #endif
+    #endif
+    return _cli_host_emits_only();
+}
+
 # 6.8.2 — `--riscv64` runs cycc_riscv64, an x86_64 Linux program that only the x86_64 Linux release has
 # (and on a riscv64 Linux host the host's own cycc). The Windows, macOS and aarch64 Linux CLIs refuse it by
 # name, as they refuse the other targets they have no compiler for. 1 after naming it, else 0.
 fn _cli_host_refuses_riscv64(): i64 {
-    var why = _cli_host_emits_only();
-    #ifdef CYRIUS_TARGET_LINUX
-    #ifdef CYRIUS_ARCH_AARCH64
-    why = _cli_host_emits_no_x86();
-    #endif
-    #endif
+    var why = _cli_host_has_no_riscv64();
     if (why == 0) { return 0; }
     return _cli_refuse_target("error: --riscv64 is not available from ", why,
       " (build riscv64 programs on x86_64 or riscv64 Linux)\n");
+}
+
+# 1 for the two names of a riscv64 kernel image: `-elf`, and `-bin`, the image alone with its 64-byte boot header.
+fn _cli_is_rv_metal(tgt): i64 {
+    if (streq(tgt, "riscv64-bare-metal-elf") == 1) { return 1; }
+    return streq(tgt, "riscv64-bare-metal-bin");
+}
+
+# 6.8.4 — both are cycc_riscv64's work, so the CLIs that refuse `--riscv64` refuse them by name too. Not through
+# `_cli_host_refuses`: its lines send the user to "Linux", and an aarch64 Linux does not write this image either.
+# 1 after naming it, else 0.
+fn _cli_host_refuses_rv_metal(tgt): i64 {
+    var why = _cli_host_has_no_riscv64();
+    if (why == 0) { return 0; }
+    return _cli_refuse_target(_cat2(_cat2("error: --target=", tgt), " is not available from "), why,
+      " (build riscv64 bare-metal images on x86_64 or riscv64 Linux)\n");
 }
 
 # The early block: before any selector is applied, so nothing compiles and nothing is written.
@@ -997,6 +1020,7 @@ fn _cli_foreign_target(): i64 {
     if (streq(tgt, "aarch64-bare-metal-elf") == 1) {
         return _cli_host_refuses("--target=aarch64-bare-metal-elf", 0);
     }
+    if (_cli_is_rv_metal(tgt) == 1) { return _cli_host_refuses_rv_metal(tgt); }
     return 0;
 }
 
@@ -1005,15 +1029,17 @@ fn _cli_foreign_target(): i64 {
 # `--win --aarch64` built the plain aarch64 ELF, `--win --agnos` a PE matching neither,
 # `--aarch64 --target=x86_64-bare-metal-elf` an aarch64 ELF reported with the x86 kernel line, and
 # `--aarch64 --target=js` an aarch64 ELF named .js — each rc 0 with an OK. Two of them are refused
-# by name here, before anything resolves or compiles (rule 5). The one consistent pair, `--aarch64`
-# with `--target=aarch64-bare-metal-elf`, names ONE target and builds it exactly as the --target
-# alone does. 0, or 1 after naming the selectors, in the order given. CHANGELOG [6.7.12]
+# by name here, before anything resolves or compiles (rule 5). A pair that names ONE target is
+# consistent, and builds it exactly as the --target alone does: `--aarch64` with
+# `--target=aarch64-bare-metal-elf`, `--riscv64` with a riscv64 kernel image (6.8.4). 0, or 1 after
+# naming the selectors, in the order given. CHANGELOG [6.7.12] [6.8.4]
 # 6.8.2: `--riscv64` is the fifth.
 fn _cli_targets_exclusive(): i64 {
     var tgt = _cli_val("--target");
-    var a64_named = 1;     # 0: --aarch64 restates --target=aarch64-bare-metal-elf (D20)
+    var same = "";     # the selector that says again what the --target says (6.7.12's D20)
     if (tgt != 0) {
-        if (streq(tgt, "aarch64-bare-metal-elf") == 1) { a64_named = 0; }
+        if (streq(tgt, "aarch64-bare-metal-elf") == 1) { same = "--aarch64"; }
+        elif (_cli_is_rv_metal(tgt) == 1) { same = "--riscv64"; }
     }
     var names = vec_new();
     var i = 0;
@@ -1021,7 +1047,7 @@ fn _cli_targets_exclusive(): i64 {
         var shown = 0;
         var r = _tgt_at(i);
         if (r >= 0) { shown = _tgt_sel(r); }
-        if (shown != 0 && a64_named == 0 && streq(shown, "--aarch64") == 1) { shown = 0; }
+        if (shown != 0 && streq(shown, same) == 1) { shown = 0; }
         if (shown != 0) {
             # a bool selector may repeat (`--win --win` is one target)
             var j = 0;
@@ -1056,11 +1082,11 @@ fn _cli_targets_exclusive(): i64 {
 }
 
 # The selector that named another architecture than the host's, as it was typed. For a run that is one
-# (`_build_is_cross`): the emulator's error (cbt/build.cyr). CHANGELOG [6.8.2]
+# (`_build_is_cross`): the emulator's error (cbt/build.cyr). A bare-metal --target names one as well, and no verb runs
+# its image (`_cli_verb_refuses`). CHANGELOG [6.8.2]
 fn _cli_arch_selector(): i64 {
-    if (_cli_has("--aarch64") == 1) { return "--aarch64"; }
     if (_cli_has("--riscv64") == 1) { return "--riscv64"; }
-    return "--target=aarch64-bare-metal-elf";
+    return "--aarch64";
 }
 
 # 6.8.2 — `--aarch64` from the riscv64 Linux CLI, whose cycc emits riscv64 only. Asked after
@@ -1186,6 +1212,12 @@ fn _cli_apply_target(verb): i64 {
             set_arch(ARCH_AARCH64);
             _baremetal_target = 1;
             _baremetal_aa = 1;
+            _skip_deps = 1;
+        }
+        elif (_cli_is_rv_metal(tgt) == 1) {
+            set_arch(ARCH_RISCV64);
+            _baremetal_target = 1;
+            _baremetal_flat = streq(tgt, "riscv64-bare-metal-bin");
             _skip_deps = 1;
         }
     }

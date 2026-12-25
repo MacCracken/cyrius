@@ -1,7 +1,7 @@
 # Standard Library — Module Index
 
-> Categorized inventory of the Cyrius standard library: **115 `lib/*.cyr`
-> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.8.1 —
+> Categorized inventory of the Cyrius standard library: **116 `lib/*.cyr`
+> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.8.4 —
 > the twelve folded stdlibs vendored byte-identical among them (sandhi-pattern), with **0 git
 > deps**. Every module appears once in the category table below, the per-OS / per-target peers
 > and the `tls_native_*` splits in a row of their own (their public surface IS the parent's).
@@ -87,6 +87,8 @@ the category table is the *initial* fold, not the current pin (see
 - **6.8.0** — `lib/fatal.cyr`, a leaf with no public fn: `_fatal_exit(code)`, the one fatal exit (agnos's exit 0,
   every other target's 60) that the aborts of `vec`, `hashmap`, `str`, `tagged`, `result`, `overflow`, `bounds` and
   `alloc`'s `ARENA_FULL_ABORT` call, each including it.
+- **6.8.4** — `lib/sbi.cyr`, opt-in: the firmware calls of a riscv64 kernel image (console, power off, restart, what the
+  firmware passed at the start).
 
 ## Categories
 
@@ -116,7 +118,7 @@ the category table is the *initial* fold, not the current pin (see
 | Tracing | **sakshi** (folded v5.8.65) |
 | Database | **patra** (folded v5.8.65) |
 | Security | **sigil** (folded v5.8.65) |
-| Hardware | **yukti** (folded v5.8.65), **dxgi** (Windows DXGI GPU/adapter enumeration) |
+| Hardware | **yukti** (folded v5.8.65), **dxgi** (Windows DXGI GPU/adapter enumeration), **sbi** (the firmware calls of a riscv64 kernel image; opt-in, 6.8.4) |
 | UI / E2E testing | **yantra** (folded v6.2.26; UI + end-to-end test framework) |
 | Compression | **sankoch** (folded v5.8.65) |
 | GPU | **mabda** (folded v6.0.x; opt-in `include "lib/mabda.cyr"`; current pin in [ecosystem.md](ecosystem.md)) |

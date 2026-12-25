@@ -8,7 +8,10 @@
 
 # What the shared half (runtime.cyr) asks of this FIXUP; the questions are in backend/common/target.cyr. Fixup types:
 # 0 a global, 1 a string, 2 a call, 3 a fn's address, 4 a tail call.
-fn _backend_elf_mode(km): i64 { return 0; }   # `kernel;`, `shared;`, `object;`: no writer yet, refused by name
+fn _backend_elf_mode(km): i64 {   # EMITELF_KERNEL; `shared;` and `object;` have no writer yet, refused by name
+    if (km == 1) { return 1; }
+    return 0;
+}
 fn _backend_ft_fn(ft): i64 {
     if (ft >= 2 && ft <= 4) { return 1; }
     return 0;
@@ -21,10 +24,9 @@ fn _backend_ft_var(ft): i64 {
 # THE KNOBS THAT NAME ANOTHER IMAGE FORMAT, refused before the compile: one line, exit 1, no output. The driver passes
 # each read (exactly "1", as cycc reads them); the first one set is named, in the order cycc's own refusals check them
 # — CYRIUS_MACHO_ARM=1 (an arm64 Mach-O: aarch64's), the PE by CYRIUS_TARGET_EFI=1 over CYRIUS_TARGET_WIN=1,
-# CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1 (x86_64's) — and CYRIUS_KERNEL=1 last, which asks for a kernel image, as a
-# `kernel;` source does (FIXUP's refusal, `_mode_unsupported`). One text for the cross compiler and the one that runs
-# on riscv64: one driver builds both. 0 when none is set. CHANGELOG [6.8.1]
-fn _rv_format_refused(macho_arm, win, efi, macho, agnos, kernel): i64 {
+# CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1 (x86_64's). One text for the cross compiler and the one that runs on riscv64:
+# one driver builds both. 0 when none is set. CHANGELOG [6.8.1]
+fn _rv_format_refused(macho_arm, win, efi, macho, agnos): i64 {
     var k = 0;
     var who = " requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.\n";
     if (macho_arm == 1) {
@@ -35,10 +37,6 @@ fn _rv_format_refused(macho_arm, win, efi, macho, agnos, kernel): i64 {
     elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; }
     elif (macho == 1) { k = "CYRIUS_MACHO=1"; }
     elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; }
-    elif (kernel == 1) {
-        k = "CYRIUS_KERNEL=1";
-        who = " is not supported for riscv64 ELF output: this backend writes no kernel image\n";
-    }
     if (k == 0) { return 0; }
     _ew("error: ", 7);
     PRSTR(k);
@@ -60,7 +58,35 @@ fn _rv_text_foff(S): i64 {
     return 120;
 }
 # The first instruction's address.
-fn _entry_base(S): i64 { return _rv_base() + _rv_text_foff(S); }
+fn _entry_base(S): i64 {
+    if (L64(S + 0x18FCA0) == 1) { return _kernel_load_base(S) + _RV_K_HEAD; }
+    return _rv_base() + _rv_text_foff(S);
+}
+# A kernel image: where it is linked (`[sections] base`, CYRIUS_KERNEL_BASE). The default is where OpenSBI enters a
+# supervisor-mode program on QEMU's `virt` machine. Only the ELF says it: the image itself runs where it is loaded.
+# CHANGELOG [6.8.4]
+var _RV_K_HEAD = 64;       # the boot header; the code follows it
+var _rv_k_flat = 0;        # 1: the image alone, no ELF round it (CYRIUS_KERNEL_FLAT=1)
+fn _kernel_load_base(S): i64 {
+    var b = L64(S + 0x18FCE8);
+    if (b != 0) { return b; }
+    return 0x80200000;
+}
+# 1, said by name, for a base the image cannot have: its segment starts on a page. A text that is no number is refused
+# too, for the default would stand in for it without a word. Read again here, where a source's own `kernel;` is known.
+fn _rv_k_base_refused(S): i64 {
+    if (L64(S + 0x18FCA0) != 1) { return 0; }
+    var p = _read_env("CYRIUS_KERNEL_BASE");
+    if (p == 0) { return 0; }
+    if (load8(p) == 0) { return 0; }
+    var b = _parse_hex_env(p);
+    if (b != 0 && (b & 4095) == 0) { return 0; }
+    _ew("error: CYRIUS_KERNEL_BASE=", 26);
+    PRSTR(p);
+    PRSTR(" (`[sections] base`) is no load address for a riscv64 kernel image: ");
+    PRSTR("write a multiple of 4096 above 0, as 0x80200000\n");
+    return 1;
+}
 # The data's file offset: riscv64's pages are 4 KiB (Sv39 / Sv48), and a segment starts on one.
 fn _rv_data_foff(S, cp): i64 {
     var end = _rv_text_foff(S) + cp;
@@ -176,8 +202,9 @@ fn _rv_patch_data(S, fcnt, data, swept): i64 {
 # counting what is kept; an auipc pair would not reach over globals that are about to go. Without the flag the drops
 # are only the advisory's hint. aarch64/fixup.cyr's FIXUP keeps the why of each step both take. CHANGELOG [6.8.1]
 fn FIXUP(S): i64 {
-    # `kernel;` / `shared;` / `object;`, refused by name (runtime.cyr).
+    # `shared;` / `object;`, refused by name (runtime.cyr).
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
+    if (_rv_k_base_refused(S) == 1) { syscall(SYS_EXIT, 1); }
     _rvs_stubs_drained();   # the driver wrote the stub every variable-number syscall calls (syscalls.cyr)
     _rv_nan_drained();      # ... and the ones a NaN is made by (float.cyr)
     # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back. The word
@@ -185,6 +212,10 @@ fn FIXUP(S): i64 {
     if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop
     var cp = (GCP(S) + 7) & (0 - 8);
     SCP(S, cp);
+    if (L64(S + 0x18FCA0) == 1) {
+        _rv_k_park(S, _rv_k_regs, "_sbi_a0", 7);
+        _rv_k_park(S, _rv_k_regs + 8, "_sbi_a1", 7);
+    }
     var entry = _entry_base(S);
     var dbase = _rv_dbase(S, cp);
     _wx_dbase_frozen = dbase;   # EMITELF writes the segment at the address patched here, never a re-derived one
@@ -218,7 +249,7 @@ fn FIXUP(S): i64 {
         if (_had_error == 0) { _dce_str_compact(S); }
         totvar = _rv_layout(S, data);
     }
-    if (_had_error == 0) { _rv_patch_data(S, fcnt_pre, data, dce_enabled); }
+    if (_had_error == 0) { _rv_patch_data(S, fcnt_pre, data, dce_enabled); _rv_k_patch(S, data); }
     _dce_dead_note(S, _dce_compact_why(S), dce_bytes, dce_enabled, _env_var_is_1("CYRIUS_DCE_VERBOSE"), &live, fnc);
     S64(S + 0x18FCD0, totvar);
     return 0;
@@ -241,6 +272,7 @@ fn _rv_phdr(O, op, flags, foff, va, fsz, msz): i64 {
 # The image into _output_base, its length into S + 0x1903F8: 0 for a failed compile.
 fn EMITELF(S): i64 {
     if (_had_error == 1) { S64(S + 0x1903F8, 0); return 0; }
+    if (L64(S + 0x18FCA0) == 1) { return EMITELF_KERNEL(S); }
     _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
     var cp = GCP(S);
     var wx = _wx_active(S);
@@ -273,6 +305,79 @@ fn EMITELF(S): i64 {
     op = _data_file_part(S, O, op);
     op = _wzero_to(O, op, filesz);
     op = _elf64_shdr_tail(O, op, base + text, text, cp, dbase, dfoff, filesz);
+    S64(S + 0x1903F8, op);
+    return 0;
+}
+
+# ================================================================
+# A KERNEL IMAGE
+# ================================================================
+# In the order a loader has it, each a multiple of 8 from the image's start: the header, the code and the data, which
+# are the bytes of the file; .bss; the stack's 64 KiB. These three count as the code's offsets do, from behind the
+# header.
+fn _rv_k_file(data): i64 { return data + ((_gv_fend + 7) & (0 - 8)); }
+fn _rv_k_bss_end(data): i64 { return data + ((_gv_zend + 7) & (0 - 8)); }
+fn _rv_k_top(data): i64 { return (_rv_k_bss_end(data) + 65536 + 15) & (0 - 16); }
+# The entry's three addresses (EKERNEL_START, emit.cyr), which are no global's: known here, once the data is laid out.
+# From `_rv_k_la`, a code offset no table holds: a pass that moves code moves it too.
+fn _rv_k_patch(S, data): i64 {
+    if (L64(S + 0x18FCA0) != 1) { return 0; }
+    _rv_patch_la(_rv_k_la, _rv_k_top(data) - _rv_k_la);
+    _rv_patch_la(_rv_k_la + 8, _rv_k_file(data) - _rv_k_la - 8);
+    return _rv_patch_la(_rv_k_la + 16, _rv_k_bss_end(data) - _rv_k_la - 16);
+}
+# The entry's store at code offset `coff` gets the global `name`, now that every declaration has been read. A program
+# that has no such global gets two nops there. CHANGELOG [6.8.4]
+fn _rv_k_park(S, coff, name, n): i64 {
+    var vi = _find_gvar_by_name(S, name, n);
+    if (vi < 0) {
+        store32(_codebuf_base + coff, 0x00000013);
+        store32(_codebuf_base + coff + 4, 0x00000013);
+        return 0;
+    }
+    var cp = GCP(S);
+    SCP(S, coff);
+    RECFIX(S, vi);
+    return SCP(S, cp);
+}
+# Firmware and U-Boot jump to the first byte loaded, and QEMU too: it reads an ELF's lowest load address and not its
+# e_entry. So the image starts with an instruction, and what an ELF needs in front stays out of its segment. The
+# instruction is the first word of the 64-byte header U-Boot's `booti` and Linux's own images have
+# (Documentation/arch/riscv/boot-image-header.rst), so one image is right for each of the three. CHANGELOG [6.8.4]
+fn EMITELF_KERNEL(S): i64 {
+    var cp = GCP(S);
+    var base = _kernel_load_base(S);
+    var isz = _RV_K_HEAD + _rv_k_file(cp);
+    var msz = _RV_K_HEAD + _rv_k_top(cp);
+    var at = 4096;
+    if (_rv_k_flat == 1) { at = 0; }
+    var shdr = at + isz + 40;                           # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
+    _check_output_cap(S, shdr + 6 * 64, _gv_isz);
+    var O = _output_base + at;
+    _wzero(_output_base, at + _RV_K_HEAD);
+    store32(O, _rv_j(0, _RV_K_HEAD));                   # code0: over the header
+    store32(O + 4, 0x00000013);                         # code1: nop
+    S64(O + 8, 0x200000);                               # text_offset, from the start of RAM
+    S64(O + 16, msz);                                   # image_size: .bss and the stack too
+    S64(O + 24, 0);                                     # flags: little-endian
+    store32(O + 32, 2);                                 # version 0.2
+    S64(O + 48, 0x5643534952);                          # "RISCV"
+    store32(O + 56, 0x05435352);                        # "RSC\x05"
+    _wcopy(O + _RV_K_HEAD, _codebuf_base, cp);
+    var op = _data_file_part(S, O, _RV_K_HEAD + cp);
+    op = _wzero_to(O, op, isz);
+    if (_rv_k_flat == 1) { S64(S + 0x1903F8, op); return 0; }
+    O = _output_base;
+    S64(O, 0x00010102464C457F);
+    S64(O + 16, 0x0000000100F30002);
+    S64(O + 24, base);                                  # e_entry
+    S64(O + 32, 64);
+    S64(O + 40, shdr);
+    S64(O + 48, 0x0038004000000004);
+    S64(O + 56, 0x0005000600400001);
+    _rv_phdr(O, 64, 7, at, base, isz, msz);
+    var code = _RV_K_HEAD + cp;                         # .text: the header too
+    op = _elf64_shdr_tail(O, at + isz, base, at, code, base + code, at + code, at + isz);
     S64(S + 0x1903F8, op);
     return 0;
 }

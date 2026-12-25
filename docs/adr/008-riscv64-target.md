@@ -65,7 +65,7 @@ without asking, which the user can turn.
 | Missing | What happens | Until |
 |---|---|---|
 | An `async fn` that awaits in its own body | refused by name, as on aarch64 and cx | v6.8.x, with aarch64's |
-| `kernel;` | refused by name | v6.8.x ([a bare-metal target](../development/proposals/2026-12-23-a-bare-metal-riscv64-target.md)) |
+| `kernel;` | refused by name through 6.8.3 | shipped in 6.8.4: a kernel image, where a `syscall` takes a trap ([guide](../guides/cyrius-guide.md#a-riscv64-kernel-image-684)) |
 | `shared;` and `object;` | refused | no release named |
 | Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s; the note says so | v6.8.x after 6.8.2, with aarch64's (user, 2026-12-23) |
 | A release for a riscv64 machine: an archive, the installer | `install.sh` says so there; the native compiler and CLI are built from the tree | v6.8.x (user, 2026-12-23) |

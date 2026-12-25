@@ -188,8 +188,11 @@ var _cxvm = 0;   # the cx bytecode VM (built from programs/cxvm.cyr); runs .cyx 
 # CYRIUS_ELF64_KERNEL env knobs: build.cyr injects CYRIUS_KERNEL=1 (forces
 # kernel_mode so no source `kernel;` is needed) + CYRIUS_ELF64_KERNEL=1. The
 # `_aa` variant routes to the aarch64 cross-compiler. See roadmap .27 (D1).
+# `_flat`: --target=riscv64-bare-metal-bin, the image with no ELF round it
+# (CYRIUS_KERNEL_FLAT=1), for a loader that reads none. CHANGELOG [6.8.4]
 var _baremetal_target = 0;
 var _baremetal_aa = 0;
+var _baremetal_flat = 0;
 # v6.3.3 #5: a `[sections] base = "0x.."` key in cyrius.cyml sets the kernel ELF
 # load/link base. compile() parses it (bare-metal builds only) into this env-string
 # pointer ("CYRIUS_KERNEL_BASE=0x..", or 0 when absent) and appends it to the cycc
@@ -197,11 +200,6 @@ var _baremetal_aa = 0;
 # Absent block -> 0 -> built-in base -> byte-identical. The manifest surface of
 # issues/archived/2026-06-19-kernel-load-base-settable.md.
 var _section_base_env_ptr = 0;
-# v6.3.3 #5: the numeric kernel base parsed from `[sections] base` (0 = default /
-# absent). Drives the D6 build-report line so an overridden build prints its REAL
-# entry/base instead of the canonical literal — the whole point of the D6 report
-# (surface the true e_entry, no drift).
-var _section_base_val = 0;
 # v6.3.1 (dependency-model arc, lever 2 — required vs optional deps):
 # `cyrius build --features a,b` populates _cli_features (vec<cstr> of requested
 # feature names); `--no-default-features` sets _cli_no_default. The dep resolver

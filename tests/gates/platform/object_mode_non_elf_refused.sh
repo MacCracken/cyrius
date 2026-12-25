@@ -4,7 +4,7 @@
 # one exists.
 #
 # THE BUG. Only the ELF emitters implement the modes (x86: EMITELF_KERNEL / _SHARED / _OBJ;
-# aarch64: EMITELF_KERNEL). Every fork's pass 1 accepted the directives unconditionally and both
+# aarch64, and riscv64 since 6.8.4: EMITELF_KERNEL). Every fork's pass 1 accepted the directives unconditionally and both
 # EMITELF ladders dispatch Mach-O / PE before reading the mode, so — silently, measured at 6.6.9:
 #   PE           `object;` rc 0 and ZERO bytes; `shared;` an exe that access-violates
 #                (0xC0000005 on real cass); `kernel;` identical to no mode (that one is FINE)
@@ -98,8 +98,8 @@ refused "arm64 Mach-O" object CYRIUS_MACHO_ARM=1 aarch64 'object'
 refused cx kernel - cx '`kernel;` is not supported by the cx bytecode backend'
 refused cx shared - cx '`shared;` is not supported by the cx bytecode backend'
 refused cx object - cx 'object'
-# riscv64 ELF — none (the kernel image mode is not in 6.8.x's port; `object;` is no directive there)
-refused "riscv64 ELF" kernel - riscv64 '`kernel;` is not supported for riscv64 ELF output'
+# riscv64 ELF — as aarch64's: kernel; has an emitter (6.8.4), shared; does not, object; is no directive there
+ok "riscv64 ELF" kernel - riscv64
 refused "riscv64 ELF" shared - riscv64 '`shared;` is not supported for riscv64 ELF output'
 refused "riscv64 ELF" object - riscv64 'object'
 
@@ -118,5 +118,5 @@ for p in programs/efi_probe.cyr programs/efi_fn_exit_probe.cyr; do
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL object_mode_non_elf_refused: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS object_mode_non_elf_refused: $pass rows — kernel;/shared;/object; refused by name on PE (kernel; kept), EFI (kernel; kept), x86 Mach-O, aarch64 ELF (shared;), arm64 Mach-O, cx and riscv64 ELF; every mode still builds on x86 ELF; the EFI kernel; programs build"
+echo "PASS object_mode_non_elf_refused: $pass rows — kernel;/shared;/object; refused by name on PE (kernel; kept), EFI (kernel; kept), x86 Mach-O, aarch64 and riscv64 ELF (shared;, object;), arm64 Mach-O and cx; every mode still builds on x86 ELF, kernel; on aarch64 and riscv64 ELF; the EFI kernel; programs build"
 exit 0

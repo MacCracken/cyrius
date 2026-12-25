@@ -2,6 +2,8 @@
 # Cyrius Compiler — the riscv64 driver
 # ================================================================
 # Writes riscv64 Linux ELF executables: RV64GC, the double-float ABI (src/backend/riscv64/). Named cycc_riscv64.
+# With `kernel;` or CYRIUS_KERNEL=1, a bare-metal image: an ELF or, with CYRIUS_KERNEL_FLAT=1, the image alone.
+# CHANGELOG [6.8.4]
 # One file for both hosts. On x86_64 it is the cross compiler:
 #   cat src/main_riscv64.cyr | ./build/cycc > build/cycc_riscv64
 # and the same source, compiled by that, is the compiler that runs on riscv64 (there is no _native twin, as aarch64's
@@ -120,8 +122,17 @@ include "src/frontend/ts/driver.cyr"
 _init_cyrius_lib();
 PP_PREDEFINE(S, "CYRIUS_ARCH_RISCV64");
 # A knob that names another image format is refused before the compile: rc 1, no output.
-if (_rv_format_refused(_env_var_is_1("CYRIUS_MACHO_ARM"), _env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), _env_var_is_1("CYRIUS_KERNEL")) == 1) { syscall(SYS_EXIT, 1); }
+if (_rv_format_refused(_env_var_is_1("CYRIUS_MACHO_ARM"), _env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
+# A kernel image without a `kernel;` line; where it is linked (`_rv_k_base_refused` judges the text, fixup.cyr); and the
+# image with no ELF round it, for a loader that reads none. CHANGELOG [6.8.4]
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
+var _kbase_env = _read_env("CYRIUS_KERNEL_BASE");
+if (_kbase_env != 0) {
+    var _kb = _parse_hex_env(_kbase_env);
+    if (_kb != 0) { S64(S + 0x18FCE8, _kb); }
+}
+if (_env_var_is_1("CYRIUS_KERNEL_FLAT") == 1) { _rv_k_flat = 1; }
 PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
 # A vector is passed by value on every target but Windows.
 PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
@@ -141,6 +152,7 @@ _tl_pass2(S, 0);   # the fn bodies
 
 # The landing of the initial jump: the start of main code
 EPATCH(S, jmp_patch);
+EKERNEL_START(S);    # a kernel image's entry (emit.cyr), before all else. The next two are a Linux program's
 EPARK_ARGS_SP0(S);   # the entry sp into the stdlib's anchor
 ESECURE_STD_FDS(S);  # a set-id start's closed fd 0 / 1 / 2 -> /dev/null
 

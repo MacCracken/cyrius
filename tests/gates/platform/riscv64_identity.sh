@@ -109,7 +109,6 @@ fi
 
 # ── nothing ──────────────────────────────────────────────────────────────────────────────────
 cat > "$T/may" <<'LIST'
-_backend_elf_mode     no kernel;, shared; or object; writer: refused by name
 _SYSX_MEANT           a number under 1000 is translated, so no raw number is some other call here
 _SYSX_USE             the same
 _SYSX_ACTUALLY        the same
