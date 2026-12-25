@@ -2749,19 +2749,20 @@ documented separately** — their public surface is the parent module's (above):
 
 ---
 
-> **Coverage note** (re-derived at 6.8.1; `thread_chan` added at 6.8.4): **67 of the 116 `lib/*.cyr` modules** have their
+> **Coverage note** (re-derived at 6.8.1; `thread_chan` and `utf16` added at 6.8.4): **67 of the 117 `lib/*.cyr` modules** have their
 > own section here, plus the five public `lib/unicode/` modules (whose six data / decoder
 > sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
 > into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
-> not `lib/*.cyr` files. The 49 modules without a section are so by design:
+> not `lib/*.cyr` files. The 50 modules without a section are so by design:
 > - **Folded sibling distfiles** — all **12** folds, in 13 files (listed above; bayan has two); the
 >   canonical API for each lives in its own repo.
 > - **Platform sub-modules** — 28 per-OS / per-target peers plus the six `tls_native_*` splits
 >   (listed above); their public surface is the parent module's.
-> - **Two internal leaves**, no public fn of their own — `cpuid` (6.7.23), the CPUID probes `simd` and `math` share;
+> - **Three internal leaves**, no public fn of their own — `cpuid` (6.7.23), the CPUID probes `simd` and `math` share;
 >   `fatal` (6.8.0), the one fatal exit (`_fatal_exit(code)`: agnos's exit 0, every other target's 60) that the
->   aborts of `vec`, `hashmap`, `str`, `tagged`, `result`, `overflow`, `bounds` and `alloc`'s `ARENA_FULL_ABORT` call.
+>   aborts of `vec`, `hashmap`, `str`, `tagged`, `result`, `overflow`, `bounds` and `alloc`'s `ARENA_FULL_ABORT` call;
+>   `utf16` (6.8.4), a Windows string as UTF-8 (`_utf16_to_utf8`), for `args` and `fs_win`.
 >
 > Re-derive with `ls lib/*.cyr | wc -l` and `grep -c '^### ' docs/stdlib-reference.md`.
 >

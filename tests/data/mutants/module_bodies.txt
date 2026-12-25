@@ -16,3 +16,8 @@ thread_slots_on_the_heap lib/thread_local.cyr thread_local_init "_mmap_anon_upto
 # lib/syscalls.cyr: the length of a C string, for lib/args.cyr and lib/sys.cyr.
 length_counts_the_nul lib/syscalls.cyr _sys_cstr_len "return n;" => "return n + 1;" -> crossos/shared_module_helpers.tcyr "S the empty string is 0"
 length_stops_early lib/syscalls.cyr _sys_cstr_len "load8(s + n)" => "load8(s + n + 1)" -> crossos/shared_module_helpers.tcyr "S its bytes up to the NUL"
+# lib/utf16.cyr: a Windows string as UTF-8, for lib/args.cyr and lib/fs_win.cyr.
+pair_is_two_characters lib/utf16.cyr _utf16_to_utf8 "if (cu2 <= 0xDFFF) {" => "if (cu2 < 0) {" -> platform/args_win_utf8.tcyr "len = 5 (4 bytes + NUL)"
+any_unit_ends_a_pair lib/utf16.cyr _utf16_to_utf8 "if (cu2 >= 0xDC00) {" => "if (cu2 >= 0) {" -> platform/args_win_utf8.tcyr "a lone surrogate: ED A0 BD"
+narrowed_past_the_bound lib/utf16.cyr _utf16_to_utf8 "if (o + 5 < cap) {" => "if (o + 5 < cap + 1) {" -> platform/args_win_utf8.tcyr "8 bytes hold three letters and the NUL"
+argument_without_its_nul lib/args.cyr _args_w2u8 "return _utf16_to_utf8(w, dst, cap) + 1;" => "return _utf16_to_utf8(w, dst, cap);" -> platform/args_win_utf8.tcyr "len = 5 (prog + NUL)"

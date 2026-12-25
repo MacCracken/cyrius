@@ -240,7 +240,7 @@ fn _win_cwd_read(buf, cap): i64 {
     var n = callptr(gcd, 1024, wb) & 0xFFFFFFFF;                     # DWORD: WCHARs, NUL excluded
     if (n == 0 || n >= 1024) { return 0 - 1; }                       # failed, or did not fit
     store16(wb + n * 2, 0);
-    var m = _fs_narrow(wb, buf, cap);
+    var m = _utf16_to_utf8(wb, buf, cap);
     if (m <= 0 || m + 5 >= cap) { return 0 - 1; }                    # empty, or may have been cut
     return m;
 }
