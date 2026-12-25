@@ -64,12 +64,19 @@ fn _cm_dirty(): i64 {
 #   1  a 100 ms wait for a lock its own thread holds: 0 when it was given up
 #   2  a 100 ms wait for a byte in an empty pipe: 0 when its time ran out
 #   3, 4  the same two while a handled signal comes in every 20 ms
+#   5, 6  the same two for 400 ms, with one signal after 50 ms
 # 97: no seccomp here. 99: the filter did not take.
 fn _cm_child(what): i64 {
     var fds[8];
     if (sys_pipe(&fds) != 0) { return 99; }
     var m = mutex_new();
     mutex_lock(m);
+    var ms = 100;
+    if (what > 4) {
+        ms = 400;
+        what = what - 4;
+        if (_si_catch(14) != 0 || _si_send_after(14, 50) < 0) { return 99; }
+    }
     if (what > 2) {
         if (_si_catch(14) != 0) { return 99; }              # SIGALRM
         var me = sys_getpid();
@@ -86,8 +93,8 @@ fn _cm_child(what): i64 {
     if (r == 0 - 38) { return 97; }
     var ts[16];
     if (r != 0 || sys_clock_gettime(CLOCK_MONOTONIC, &ts) != 0 - 1) { return 99; }
-    if (what == 1) { return mutex_timedlock(m, clock_now_ns() + 100000000); }
-    if (what == 2) { return _net_wait_ms(load32(&fds), 0, 100); }
+    if (what == 1) { return mutex_timedlock(m, clock_now_ns() + ms * 1000000); }
+    if (what == 2) { return _net_wait_ms(load32(&fds), 0, ms); }
     var bad = 0;
     _cm_dirty();
     if (sys_clock_monotonic_ns() != 0) { bad = bad | 1; }
@@ -130,10 +137,23 @@ fn _cm_refused_rows(): i64 {
     assert_eq(code & 1, 0, "sys_clock_monotonic_ns is 0 when clock_gettime is refused");
     assert_eq(code & 2, 0, "...and so is clock_now_ns");
     assert_eq(code & 4, 0, "...and clock_now_ms");
+    # This process can read its clock: neither child may be back before its 100 ms.
+    var t0 = clock_now_ns();
     assert_eq(_cm_run(1), 0, "mutex_timedlock gives a held lock up after its time (98: it never ended)");
+    assert(clock_now_ns() - t0 >= 100000000, "...and mutex_timedlock waited its 100 ms first");
+    t0 = clock_now_ns();
     assert_eq(_cm_run(2), 0, "_net_wait_ms ends after its time on a silent pipe (98: it never ended)");
+    assert(clock_now_ns() - t0 >= 100000000, "...and _net_wait_ms waited its 100 ms first");
     assert_eq(_cm_run(3), 0, "mutex_timedlock ends while signals keep coming (98: it never ended)");
     assert_eq(_cm_run(4), 0, "_net_wait_ms ends while signals keep coming (98: it never ended)");
+    # One signal is not the end: half of the 400 ms is still to come. (A signal that a slow box brings before the wait
+    # leaves it the whole time.)
+    t0 = clock_now_ns();
+    assert_eq(_cm_run(5), 0, "mutex_timedlock with one early signal gives the lock up");
+    assert(clock_now_ns() - t0 >= 200000000, "...and mutex_timedlock went on for half its time");
+    t0 = clock_now_ns();
+    assert_eq(_cm_run(6), 0, "_net_wait_ms with one early signal ends");
+    assert(clock_now_ns() - t0 >= 200000000, "...and _net_wait_ms went on for half its time");
     #else
     assert_skip("a refused clock: Linux alone has seccomp to refuse it with");
     #endif
