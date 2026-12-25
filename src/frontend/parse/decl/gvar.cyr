@@ -1015,6 +1015,7 @@ fn _lit_ann_open(S, a, lit): i64 {
     STI(S, h);
     if (sl == 1) { return 0; }
     if (_tn_resolve(S, nm) == 0) { return 1; }   # a type parameter, whatever type has its name (`_tpn_fold`), or unknown
+    if (lit < 0) { return 0; }   # a tuple literal has no name (`_tup_r9`)
     return STREQ(S, nm, lit);
 }
 # An annotated `var p: T = U { .. }` must agree (`pscale` = `0 - sid` for a struct annotation).

@@ -137,6 +137,8 @@
 # mutant: M-B22 src/frontend/parse/fn/stub_copy.cyr _gk_ck "elif (r == 0) { r = 2; }" => "else { return 2; }" -> "B11 "
 # mutant: M-B23 src/frontend/parse/fn/stub_copy.cyr _gk_const "if (k == 1 && _ce_extent(S, x + 1) == e) {" => "if (k == 1) {" -> "B11 "
 # mutant: M-B24 src/frontend/parse/decl/static_init.cyr _gai_local "    _unp_syn = 1;\n" => "" -> "B13 "
+# mutant: M-B25 src/frontend/parse/types/dyn.cyr _dyn_ebeg "    _unp_syn_say();\n" => "" -> "B14 "
+# mutant: M-B26 src/frontend/parse/decl/tuple_lit.cyr _tup_r9 "if (_lit_ann_open(S, ann, 0 - 1) == 0) { _unp_syn = 1; }" => "_unp_syn = 1;" -> "B15 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -849,6 +851,17 @@ var c[2] = { if (n) { x.a ; } else { x.b } };
 var d: i64[2] = x.a +;
 var e: @T[2] = { x.a = 3 };
 var f: i64[2] = { x.a };'
+# a tuple literal under a type that is no tuple whatever T is; under a bare T it is each instance's
+tt B14 'var g: *@T = (1, 2);
+var h: [@T] = ((1, 2, 3));
+var i: Vec<@T> = (x.a, 2);
+var j: slice<@T> = (1, 2);
+var k: i64 = (x.a, 2);
+var l: *fn(@T): i64 = (1, 2);'
+ok B15 "a tuple literal under a bare T" 'struct TT { a; b; }
+fn f<T>(x: T): i64 { var y: T = (1, 2); return x.a; }
+syscall(60, 9);
+' 9
 ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
 const fn kf(m: i64, n: i64): i64 { return n; }
 struct Bx<U> { v: U; n; }
@@ -1071,7 +1084,7 @@ for leg in $LEGS; do
 done
 
 # The corpus floor (CLAUDE.md: every gate carries one): a row or a leg lost reads RED.
-if [ "$rows" -lt 655 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 655)"; fail=$((fail + 1)); fi
+if [ "$rows" -lt 665 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 665)"; fail=$((fail + 1)); fi
 if [ "$fail" != 0 ]; then
     echo "FAIL: stub-body-type-checked — $fail of $rows row-legs failed"
     exit 1

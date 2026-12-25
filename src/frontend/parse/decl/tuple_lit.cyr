@@ -317,7 +317,9 @@ fn _tup_r9(S, lp, noff, ann): i64 {
         _had_error = 1;
         return 0;
     }
+    if (_lit_ann_open(S, ann, 0 - 1) == 0) { _unp_syn = 1; }   # 6.8.4: whatever T is, as a struct literal's (`_lit_ann_word`)
     _tup_err(S, lp, "a tuple literal cannot initialize ", noff, " - its declared type is not a tuple");
+    _unp_syn_off();
     _tp_refd_at = lp;   # 6.7.16: and a `*T` declaration's "assigning non-pointer to typed pointer" is not said about it
     return 0;
 }
