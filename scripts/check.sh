@@ -1976,6 +1976,11 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh"
 # (it must refuse its own image), the compacted aarch64 compiler and 175 corpus files (exit 77 without qemu-user).
 _chk_gate "$ROOT/tests/gates/codegen/dce_word_compaction.sh"
 
+# 6.8.4 — with --allow-undef the address of a fn that nothing defines is 0 in every x86_64 image; it was the first
+# instruction's minus 1, so `if (p != 0)` took it for a fn. ELF, --pie and PE run; `shared;`, `kernel;`, agnos, Mach-O and
+# UEFI are read, a PE's relocations with them; an `object;` still leaves the name to the linker (exit 77 without wine).
+_chk_gate "$ROOT/tests/gates/codegen/x86_undefined_fn_address.sh"
+
 # ⛔ v6.6.1 — `cyrius install`/`cyriusly install` copied binaries IN PLACE, so reinstalling the
 # version you are running overwrote the running image and died with ETXTBSY. v6.5.3 fixed exactly
 # this in ONE of THREE copy paths; the tarball path (what `cyriusly install` uses) survived and

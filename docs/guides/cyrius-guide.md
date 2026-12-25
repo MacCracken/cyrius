@@ -10072,6 +10072,12 @@ fn run(fp): i64 { var a: Pt = Pt { 3, 4 }; return callptr(fp, &a); }   # run(&no
 
 A known callee's `p: *Pt` parameter takes `a` as `norm(a)` does: `callptr(&norm, a)` passes `&a` (6.8.0).
 
+**The address of a fn that nothing defines is 0 (6.8.4).** `--allow-undef` builds a program that calls a fn no file
+defines. The call is a trap, and `&f` is 0 on x86_64, aarch64 and riscv64, `--pie` and `shared;` included, so
+`if (p != 0) { callptr(p, 1); }` leaves it alone. Through 6.8.3 it was the address of the program's first instruction
+minus 1 on x86_64 and aarch64: not 0, and no fn. An `object;` leaves the name to the linker, with the flag and without.
+cx refuses the program.
+
 A parameter that holds a fn pointer can say so (6.7.11): `fn ap(cb: *fn(i64): i64, x: i64)`, or a
 bare `cb: *fn`. It is one word; `fncall1(cb, x)` / `callptr(cb, x)` call through it, and the
 signature is not checked against the fn a caller passes (see *Type names*). So can a local, a global, a

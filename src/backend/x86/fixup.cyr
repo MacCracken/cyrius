@@ -475,15 +475,7 @@ fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
             if (ftype == 2) {
                 _fx_patch_call(coff, L64(_fnt_offsets + idx * 8));
             } elif (ftype == 3) {
-                # Function address. Shared: LEA [rip+disp32]; else MOV imm64 (_fx_patch_addr).
-                # PE32+ (v5.5.5): function bodies live at ImageBase + _pe_text_rva + fn_offset
-                # instead of the ELF `entry + fn_offset`. Without this the address-of-fn operator
-                # (`&fn`) emits an ELF-style VA that Windows rejects with error 216 at load time.
-                var tgt3 = entry + L64(_fnt_offsets + idx * 8);
-                if (_TARGET_PE == 1) {
-                    tgt3 = 0x140000000 + _pe_text_rva + L64(_fnt_offsets + idx * 8);
-                }
-                _fx_patch_addr(coff, tgt3, entry, kmode);
+                _fx_patch_fn(coff, idx, entry, kmode);
             } elif (ftype == 1) {
                 _fx_patch_addr(coff, _fx_str_va(dbase, soff, idx), entry, kmode);
             } elif (ftype == 4) {
@@ -629,6 +621,34 @@ fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
     if (kmode == 2 || _pie_mode == 1) { return _fx_rel32(coff, tgt - (entry + coff + 4)); }
     S64(_codebuf_base + coff, tgt);
     return 0;
+}
+
+# 1 when fn idx has the address 0: nothing defines it (it has no start: -1, or -2 once it is reported) and --allow-undef
+# lets the program through. Without the flag only a dead body can name one, and its bytes are what they were. A PE asks
+# too (pe/emit.cyr _pe_layout): such an address takes no base relocation. CHANGELOG [6.8.4]
+fn _fx_fn_is_zero(idx): i64 {
+    if (_allow_undef == 0) { return 0; }
+    if (L64(_fnt_offsets + idx * 8) < 0) { return 1; }
+    return 0;
+}
+# Fn idx's address (`&f`, a closure, a dyn's slot, an async fn's body) at coff.
+# PE32+ (v5.5.5): function bodies live at ImageBase + _pe_text_rva + fn_offset instead of the ELF `entry + fn_offset`.
+# Without this the address-of-fn operator (`&fn`) emits an ELF-style VA that Windows rejects with error 216 at load time.
+# The address 0 of a fn nothing defines was the first instruction's minus 1. The movabs form takes the 0 as its imm64.
+# `shared;` and --pie load a fn's address with ELOAD_FN_ADDR's `lea rax, [rip+disp32]` (48 8D 05, then the disp32 at
+# coff), which gives 0 in no image that moves: it becomes `mov rax, 0` in the same 7 bytes (48 C7 C0, then an imm32 of
+# 0), which leaves the flags alone as the lea does. An `object;` leaves the name to the linker: FIXUP returns before the
+# patch walk and EMITELF_OBJ writes the relocation. CHANGELOG [6.8.4]
+fn _fx_patch_fn(coff, idx, entry, kmode): i64 {
+    if (_fx_fn_is_zero(idx) == 1) {
+        if (kmode != 2 && _pie_mode == 0) { S64(_codebuf_base + coff, 0); return 0; }
+        store8(_codebuf_base + coff - 2, 0xC7);
+        store8(_codebuf_base + coff - 1, 0xC0);
+        return _fx_rel32(coff, 0);
+    }
+    var base = entry;
+    if (_TARGET_PE == 1) { base = 0x140000000 + _pe_text_rva; }
+    return _fx_patch_addr(coff, base + L64(_fnt_offsets + idx * 8), entry, kmode);
 }
 
 # Dead-code elimination — mark-and-sweep reachability from entry.
