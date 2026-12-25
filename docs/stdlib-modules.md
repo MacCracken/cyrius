@@ -1,7 +1,7 @@
 # Standard Library — Module Index
 
-> Categorized inventory of the Cyrius standard library: **115 `lib/*.cyr`
-> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.8.1 —
+> Categorized inventory of the Cyrius standard library: **116 `lib/*.cyr`
+> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.8.4 —
 > the twelve folded stdlibs vendored byte-identical among them (sandhi-pattern), with **0 git
 > deps**. Every module appears once in the category table below, the per-OS / per-target peers
 > and the `tls_native_*` splits in a row of their own (their public surface IS the parent's).
@@ -87,6 +87,8 @@ the category table is the *initial* fold, not the current pin (see
 - **6.8.0** — `lib/fatal.cyr`, a leaf with no public fn: `_fatal_exit(code)`, the one fatal exit (agnos's exit 0,
   every other target's 60) that the aborts of `vec`, `hashmap`, `str`, `tagged`, `result`, `overflow`, `bounds` and
   `alloc`'s `ARENA_FULL_ABORT` call, each including it.
+- **6.8.4** — `lib/thread_chan.cyr`, a platform sub-module of `thread`: the channel's block, its ring and its blocking
+  calls, which `thread`, `thread_macos` and `thread_win` each had a copy of.
 
 ## Categories
 
@@ -120,7 +122,7 @@ the category table is the *initial* fold, not the current pin (see
 | UI / E2E testing | **yantra** (folded v6.2.26; UI + end-to-end test framework) |
 | Compression | **sankoch** (folded v5.8.65) |
 | GPU | **mabda** (folded v6.0.x; opt-in `include "lib/mabda.cyr"`; current pin in [ecosystem.md](ecosystem.md)) |
-| Platform sub-modules (included by their parent, never directly) | alloc_windows / alloc_macos / alloc_agnos / alloc_cx / alloc_scope (alloc) · args_win / args_macos / args_agnos (args) · async_win / async_macos / async_agnos (async) · fs_win (fs) · process_win / process_agnos (process) · regression_agnos (regression) · sync_windows / sync_macos (sync) · syscalls_x86_64_linux / syscalls_aarch64_linux / syscalls_riscv64_linux / syscalls_linux_common / syscalls_macos / syscalls_windows / syscalls_x86_64_agnos (syscalls) · thread_win / thread_macos / thread_agnos (thread) |
+| Platform sub-modules (included by their parent, never directly) | alloc_windows / alloc_macos / alloc_agnos / alloc_cx / alloc_scope (alloc) · args_win / args_macos / args_agnos (args) · async_win / async_macos / async_agnos (async) · fs_win (fs) · process_win / process_agnos (process) · regression_agnos (regression) · sync_windows / sync_macos (sync) · syscalls_x86_64_linux / syscalls_aarch64_linux / syscalls_riscv64_linux / syscalls_linux_common / syscalls_macos / syscalls_windows / syscalls_x86_64_agnos (syscalls) · thread_win / thread_macos / thread_agnos / thread_chan (thread) |
 
 ## See also
 
