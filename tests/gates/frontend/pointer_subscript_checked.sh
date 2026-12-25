@@ -337,10 +337,10 @@
 # `(await f) + 1` was 9 (5 + 1 * sizeof(i32)), on x86_64 and aarch64, in a coroutine too (6.6.17-6.7.10).
 #   AW1 the issue's repro VERBATIM: 6 (it was 9); AW2 `f: *u8`; AW2d `((await f) + 1) - q32` with
 #       `f: *u8` is `n - p` (it was refused "pointer difference ... different element sizes");
-#   AW3 / AW4 / AW4d the same inside a coroutine (an async fn driven by future_force / future_pending;
-#       x86 only — aarch64 refuses a mid-body suspend by name); AWc1 / AWc2 the untyped control
-#       `var f = five();`, outside and inside; AWc3 the Future pointer `f: *i32` itself still steps
-#   (x86 plain and CYRIUS_IR=3; aarch64 (qemu) for the rows outside a coroutine)
+#   AW3 / AW4 / AW4d the same inside a coroutine (an async fn driven by future_force / future_pending);
+#       AWc1 / AWc2 the untyped control `var f = five();`, outside and inside; AWc3 the Future pointer
+#       `f: *i32` itself still steps
+#   (x86 plain and CYRIUS_IR=3; aarch64 (qemu) for every row, the coroutine ones since 6.8.4)
 # MUTATION LEDGER (6.7.11, scratch trees, each its 2-stage mutant cycc, this gate as CYCC=<mutant>):
 #   MAW1 `_await_force` without its `SPSC(S, 0)`        -> RED AW1a AW1b AW2da AW2db (its aarch64
 #                                                          compiler: the repro exits 9)
