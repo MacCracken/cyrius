@@ -1570,7 +1570,7 @@ jobs:
           echo "all documentation present"
 
   # ── Bare-metal Kernel Boot (D7, v6.2.28) ──
-  # A REAL QEMU boot of the kernel built via the bare-metal triple. This is the
+  # A REAL QEMU boot of the kernels built via the bare-metal triples (x86_64, and riscv64 since 6.8.4). This is the
   # anti-rot gate the macho port never had: a green checkmark must mean the kernel
   # actually executed, not merely that it compiled. CYRIUS_REQUIRE_BOOT=1 makes a
   # qemu-less runner FAIL rather than skip-as-green (the placebo this gate kills).
@@ -1578,19 +1578,28 @@ jobs:
     name: Bare-metal Kernel Boot
     needs: [build]
     runs-on: ubuntu-26.04
+    env:
+      CYRIUS_REQUIRE_BOOT: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned 2026-10-07, latest stable)
-      - name: Install qemu-system-x86
+      - name: Install qemu-system-x86 and qemu-system-riscv
         timeout-minutes: 8   # a dead mirror is a red step, never the 6h default
-        # full-system emulation (qemu-system-x86_64) — NOT qemu-user. HTTPS mirrors only,
+        # full-system emulation (qemu-system-x86_64, qemu-system-riscv64) — NOT qemu-user. The firmware a
+        # riscv64 image starts under, opensbi, is a dependency of qemu-system-riscv. HTTPS mirrors only,
         # bounded: see scripts/ci-apt-install.sh.
-        run: sh scripts/ci-apt-install.sh qemu-system-x86
-      - name: Build cycc + aarch64 cross + cyrius CLI
+        run: sh scripts/ci-apt-install.sh qemu-system-x86 qemu-system-riscv
+      - name: Build cycc + aarch64 and riscv64 cross + cyrius CLI
         run: |
           chmod +x build/cycc
-          cat src/main_aarch64.cyr | ./build/cycc > ./build/cycc_aarch64 && chmod +x ./build/cycc_aarch64
-          cat cbt/cyrius.cyr | ./build/cycc > ./build/cyrius && chmod +x ./build/cyrius
-      - name: Boot the kernel under QEMU
-        env:
-          CYRIUS_REQUIRE_BOOT: 1
+          ./build/cycc < src/main_aarch64.cyr > ./build/cycc_aarch64
+          ./build/cycc < src/main_riscv64.cyr > ./build/cycc_riscv64
+          ./build/cycc < cbt/cyrius.cyr > ./build/cyrius
+          chmod +x ./build/cycc_aarch64 ./build/cycc_riscv64 ./build/cyrius
+          qemu-system-riscv64 --version
+      - name: Boot the kernels under QEMU
         run: sh scripts/qemu-boot-gate.sh
+      # riscv64's own gates: what the compiler puts in the image, and lib/string.cyr in one. CHANGELOG [6.8.4]
+      - name: riscv64 kernel image gate
+        run: sh tests/gates/platform/riscv64_kernel_boots.sh
+      - name: riscv64 kernel image copies and compares
+        run: sh tests/gates/platform/mem_chunks_bare_metal_riscv64.sh

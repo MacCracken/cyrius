@@ -27,9 +27,9 @@ When these were missing, platform debugging stalled — install them first.
 
 ```sh
 sudo pacman -S --needed \
-  qemu-user qemu-system-x86 qemu-system-aarch64 wine llvm binutils gcc clang gdb lldb openssh \
-  python python-yaml tinyxxd file coreutils diffutils cpio parted mtools edk2-ovmf openssl curl \
-  git tar gzip rustup
+  qemu-user qemu-system-x86 qemu-system-aarch64 qemu-system-riscv wine llvm binutils gcc clang gdb \
+  lldb openssh python python-yaml tinyxxd file coreutils diffutils cpio parted mtools edk2-ovmf \
+  openssl curl git tar gzip rustup
 rustup default stable
 ```
 
@@ -39,9 +39,9 @@ Ubuntu/Debian (`pi`, CI images):
 
 ```sh
 sudo apt-get install -y \
-  qemu-user qemu-system-x86 qemu-system-arm wine llvm binutils gcc clang gdb lldb openssh-client \
-  python3 python3-yaml xxd file coreutils diffutils cpio parted mtools ovmf openssl curl git tar \
-  gzip rustup
+  qemu-user qemu-system-x86 qemu-system-arm qemu-system-riscv wine llvm binutils gcc clang gdb lldb \
+  openssh-client python3 python3-yaml xxd file coreutils diffutils cpio parted mtools ovmf openssl \
+  curl git tar gzip rustup
 rustup default stable
 ```
 
@@ -62,6 +62,7 @@ do not call.
 | `qemu-aarch64` | `qemu-user` | `qemu-user` | Run the **aarch64 ELF** cycc locally — reproduce/bisect the native-aarch64 self-host without SSHing to `pi`. ⚠ A test that runs ITSELF as a child (`argv(0)` or `/proc/self/exe`) runs under it only with an aarch64 `binfmt_misc` entry — `qemu-user-binfmt` (Arch, Debian / Ubuntu): without one the child's `execve` fails `ENOEXEC`, the spawn answers 127, and those rows read as false aarch64 defects (see *Local self-host repro*). ⚠ qemu-user implements no `process_vm_readv` / `process_vm_writev` (-38): `crossos/ns_rootfs_syscalls.tcyr` reads 14 passed / 5 failed under it and is green on `pi` (6.7.16's D75) | `qemu-aarch64 --version`; the entry: `ls /proc/sys/fs/binfmt_misc/qemu-aarch64` |
 | `qemu-riscv64` | `qemu-user` | `qemu-user` | Run the **riscv64 ELF** output and `cycc_riscv64` built for riscv64 (6.8.1). See *riscv64* below: some tests fail under it and pass on the board, and a crash under it leaves a core file | `qemu-riscv64 --version` |
 | `qemu-system-x86_64` | `qemu-system-x86` | `qemu-system-x86` | **`check.sh` gate** — `scripts/qemu-boot-gate.sh` really BOOTS the `kernel;` build and asserts it writes `AGNOS` to serial. **Absent → the gate exits 77, a SKIP: check.sh still exits 0** (`GREEN, with N gate(s) SKIPPED`), while `release-gate.sh` step 3 fails on it; CI sets `CYRIUS_REQUIRE_BOOT=1` to make it a hard FAIL | `qemu-system-x86_64 --version` |
+| `qemu-system-riscv64` | `qemu-system-riscv` | `qemu-system-riscv` | Boot a **riscv64 kernel image** (6.8.4): `qemu-system-riscv64 -M virt -nographic -kernel <image>`, for the ELF of `--target=riscv64-bare-metal-elf` and for the flat file of `-bin`. The machine starts under OpenSBI, which comes in a package of its own that this one pulls in: `qemu-system-riscv-firmware` on Arch, `opensbi` on Ubuntu. Three `check.sh` gates boot with it; absent, or without the firmware → exit 77, as above. Ctrl-A X ends a machine that does not power off | `qemu-system-riscv64 --version`; `ls /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin` |
 | `wine` | `wine` | `wine` | Run the **Windows PE** `cycc.exe` locally — reproduce/bisect the Windows self-host without SSHing to `cass` | `wine --version` |
 | `llvm-objdump` | `llvm` | `llvm` | Disassemble **x86-64 / aarch64 / riscv64 / PE / Mach-O** — read codegen out of any emitted target binary (binutils' x86-64 `objdump` refuses riscv64: "can't disassemble for architecture UNKNOWN") | `llvm-objdump --version` |
 | `llvm-mc` | `llvm` | `llvm` | Assemble one riscv64 instruction to its word: what the riscv64 gates compare the backend's words with (6.8.1; see *riscv64* below) | `llvm-mc --version` |
@@ -79,7 +80,7 @@ do not call.
 
 \* `tar`, `getent`, `cmp`, `printf` ship in the base system.
 
-> ⚠ **A gate whose tool is missing SKIPs** (exit 77) — the two above, and the rows marked SKIP in
+> ⚠ **A gate whose tool is missing SKIPs** (exit 77) — the `qemu-system-*` and `openssl` ones above, and the rows marked SKIP in
 > *What the gates need* below. check.sh still exits 0, its summary `GREEN, with N gate(s) SKIPPED`
 > listing them. That is the same green-checkmark-over-nothing shape the cross-OS principle exists
 > to stop, and `release-gate.sh` refuses it: step 3 fails on any SKIP not named in
@@ -104,6 +105,7 @@ exits 77 (a red row in the rest is still exit 1). No gate ends in PASS over a le
 | `qemu-user` | `qemu-riscv64` | the `tests/gates/platform/riscv64_*.sh` gates that run a program, and the `rv64` row of the gates that read `tests/gates/drivers.inc` (6.8.1). 6.8.2: `qemu_corpus_runs.sh`; `cli_riscv64_target.sh` (`cyrius --riscv64`; it reads `/usr/bin/qemu-riscv64`, as the CLI does); the gates that run the riscv64 CLI: `win_cli_refuses_foreign_targets.sh` (rows R), `capacity_meters_host_fork.sh`, `emit_js_per_host_fork.sh`, `pulsar_is_x86_linux_host_verb.sh`; `ci_installs_the_release_tarball.sh` axis 10 (the installed CLI's riscv64 program) | SKIP; `qemu_corpus_runs.sh` and `cli_riscv64_target.sh` run nothing |
 | `qemu-system-x86` | `qemu-system-x86_64` | `scripts/qemu-boot-gate.sh`, `tests/gates/codegen/dce_kernel_compaction_boots.sh`, the driver's EFI rows (`programs/checks/platform_efi.cyr`); the opt-in row 4 of `tests/gates/memory/alloc_first_chunk_small_board.sh` | SKIP (the two shell gates FAIL under `CYRIUS_REQUIRE_BOOT=1`) |
 | `qemu-system-aarch64` / `qemu-system-arm` | `qemu-system-aarch64` | `tests/gates/platform/mem_chunks_bare_metal_aarch64.sh` (boots a bare-metal aarch64 image) | SKIP |
+| `qemu-system-riscv` | `qemu-system-riscv64`, OpenSBI | `scripts/qemu-boot-gate.sh` (`programs/boot_sbi.cyr` through the CLI, both files), `tests/gates/platform/riscv64_kernel_boots.sh`, `tests/gates/platform/mem_chunks_bare_metal_riscv64.sh` (6.8.4; CI's `bare-metal-boot` job runs the three) | SKIP; the shapes and headers are still checked. FAIL under `CYRIUS_REQUIRE_BOOT=1` |
 | `wine` | `wine`, `winepath`, `wineserver` | ~100 gates (PE builds run locally) | SKIP |
 | `llvm` | `llvm-objdump` | 9 gates (e.g. `ir_nop_harvest.sh`, `lazy_init_release_fence.sh`) | FAIL or SKIP, per gate |
 | `llvm` | `llvm-mc` | `riscv64_identity.sh`, `riscv64_core.sh`, `riscv64_asm_arms.sh` (6.8.1) | SKIP; the last two run their other rows |
@@ -252,8 +254,9 @@ whole corpus, as every host in the script's `CO_FULL_HOSTS` does (6.8.2): half a
 ## Verify your env
 
 ```sh
-for t in qemu-aarch64 qemu-riscv64 qemu-system-x86_64 wine llvm-objdump llvm-mc objdump nm readelf gcc cc \
-         clang gdb lldb ssh scp tar gzip xxd file sha256sum diff cmp cpio parted mformat python3 openssl curl git; do
+for t in qemu-aarch64 qemu-riscv64 qemu-system-x86_64 qemu-system-aarch64 qemu-system-riscv64 wine \
+         llvm-objdump llvm-mc objdump nm readelf gcc cc clang gdb lldb ssh scp tar gzip xxd file sha256sum \
+         diff cmp cpio parted mformat python3 openssl curl git; do
   command -v "$t" >/dev/null 2>&1 && echo "✅ $t" || echo "❌ $t  (install per table above)"
 done
 python3 -c "import yaml" 2>/dev/null && echo "✅ pyyaml" || echo "❌ pyyaml"
@@ -262,7 +265,7 @@ python3 -c "import yaml" 2>/dev/null && echo "✅ pyyaml" || echo "❌ pyyaml"
 
 A `❌` on `qemu-aarch64`, `qemu-riscv64` or `wine` means platform self-host bugs can only be
 reproduced by SSHing to `pi`/`rv`/`cass` — install them before any cross-target
-codegen work. A `❌` on `qemu-system-x86_64` or `openssl` is worse in kind: those
-two gates do not fail, they **SKIP**, so check.sh comes back `GREEN, with N gate(s)
+codegen work. A `❌` on a `qemu-system-*` or on `openssl` is worse in kind: those
+gates do not fail, they **SKIP**, so check.sh comes back `GREEN, with N gate(s)
 SKIPPED` over untested kernel boot and untested EFI signing — and the release gate
 then fails. The same holds for every row marked SKIP in *What the gates need*.
