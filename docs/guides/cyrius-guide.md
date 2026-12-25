@@ -1170,9 +1170,10 @@ for x in v { ... }              # x = vec_get(v, 0), vec_get(v, 1), ...
 #   enclosing loop/switch/match, or a `continue` with no enclosing loop, is a compile
 #   error ("break outside a loop or switch" / "continue outside a loop") — including one
 #   inside a closure body whose only loop is the ENCLOSING fn's, or in a fn defined
-#   inside a top-level loop (6.8.4: that crashed the compiler). Before v6.6.7 both
-#   compiled clean: `break` became a wild jump and `continue` jumped to the loop top of
-#   whichever fn last had a loop.
+#   inside a top-level loop, `switch` or `match` (6.8.4). Through 6.8.3 a `break` there,
+#   and in a loop a `continue`, compiled to a jump out of the fn, or the `break` crashed
+#   the compiler. Before v6.6.7 both compiled clean everywhere: `break` became a wild
+#   jump and `continue` jumped to the loop top of whichever fn last had a loop.
 loop {
     if (done == 1) { break; }
     if (skip == 1) { continue; }
