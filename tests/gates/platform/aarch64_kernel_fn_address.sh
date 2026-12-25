@@ -29,6 +29,7 @@ cd "$ROOT" || exit 1
 . "$ROOT/tests/gates/gate.inc"
 . "$ROOT/tests/gates/drivers.inc"
 unset CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_DCE CYRIUS_PIE CYRIUS_WX CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_POISON
+unset CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_TARGET_AGNOS CYRIUS_MACHO CYRIUS_MACHO_ARM
 ulimit -c 0
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
