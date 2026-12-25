@@ -97,6 +97,7 @@
 # mutant: semicolon_past_a_type src/frontend/ts/parse.cyr TS_PARSE_ERASE_OWN "store64(at, load64(at) | TS_TOKF_OWN);" => "" -> "N type-between"
 # mutant: string_becomes_directive src/backend/js/emit.cyr _ej_item "{ _ej(59); }" => "{ }" -> "N no-directive"
 # mutant: operator_with_no_text src/backend/js/emit.cyr _ej_op "    if (op == TS_TOK_CARET_EQ)    { _ejs(\"^=\"); return 0; }\n" => "" -> "N operators"
+# mutant: enum_named_by_a_word src/frontend/ts/parse.cyr TS_PARSE_DECL_ENUM "var name_v = TS_PARSE_BINDING_NAME(ts_base);" => "var name_v = TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT);" -> "B enum"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -143,6 +144,7 @@ nested-namespace|namespace A.B { export function f() {} }|line 1: a namespace th
 inner-namespace|namespace A { namespace B { let x; } }|line 1: a namespace that holds values is not supported
 ambient-in-namespace|namespace N { export declare const a: 1; }|line 1: a namespace that holds values is not supported
 module|module N { export const a = 1; }|line 1: expected ';' before 'N'
+enum|enum type { default, "a b" = 2, }|line 1: an enum is not supported
 declare-const-enum|declare const enum E { A }|line 1: a `declare const enum` is not supported
 private-method|class C {\n  static async #m() {}\n}|line 2: a private name is not supported
 private-member|class C { m() { return this.#p; } }|line 1: a private name is not supported
@@ -169,7 +171,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 33 ] || bad "B: $nb rows (floor 33)"
+[ "$nb" -ge 34 ] || bad "B: $nb rows (floor 34)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"

@@ -4446,11 +4446,10 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
 # Ambient + namespace + enum declarations (P2.7 SY acceptance)
 # ================================================================
 
-# `enum Foo { A, B = 2, C = "literal" }`. The emitter writes the object TypeScript builds, and refuses
-# a member whose value is no constant.
+# `enum Foo { A, B = 2, C = "literal" }`. The emitter refuses it by name.
 fn TS_PARSE_DECL_ENUM(ts_base): i64 {
-    var name_v = TS_PARSE_TOK_VAL(ts_base);
-    if (TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT) < 0) { return 0 - 1; }
+    var name_v = TS_PARSE_BINDING_NAME(ts_base);
+    if (name_v < 0) { return 0 - 1; }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
     var base = TS_CST_TOP();
     while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
