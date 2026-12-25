@@ -2,7 +2,8 @@
 # attribute_lands_on_its_item.sh — 6.6.17 (rows A-C) and 6.7.20's D9 (section D). A fn attribute (`#must_use`,
 # `#pure`, `#io`, `#alloc`, `#inline`, `#regalloc`, `#naked`, `#deprecated`) belongs to the definition it precedes —
 # including an `impl` method — and does what it does on a top-level fn; one that no fn takes is reported at its own
-# token and dropped (section D).
+# token and dropped (section D). 6.8.4: `#naked` leaves no byte before the body (E) and is every instance's of a
+# generic (F).
 #
 # ⛔ THE DEFECTS (measured on the 6.6.17-open compiler):
 #   A. an attribute armed before a top-level STATEMENT that first instantiates a generic
@@ -15,16 +16,42 @@
 # `#deprecated`'s rows (an impl method, the generic-instance case) are in
 # deprecated_every_call_path.sh fixtures `impl_attr` and `geninst`.
 #
+# E. ⛔ 6.8.4 — A `#naked` FN STORES NOTHING IN ITS CALLER'S FRAME. It has no prologue, but two stores were emitted
+# ahead of its body: the hidden pointer of a struct it returns and a vector parameter's register(s). With no frame of
+# its own they went into a slot of its caller. Every image this tree writes, by offset: no byte before the body. What
+# the caller then holds: tests/tcyr/crossos/naked_fn_caller_frame.tcyr.
+# mutant: naked_stores_retptr src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if (_cur_fn_ret_stash > 0 && _cur_fn_naked == 0) {" => "if (_cur_fn_ret_stash > 0) {" -> "E bytes before a #naked body [main]"
+# mutant: naked_stores_vector src/frontend/parse/fn/def.cyr _fn_vparm_home "if (_cur_fn_naked == 1) { return 0; }" => "" -> "E bytes before a #naked body [main_aarch64]"
+#
+# F. ⛔ 6.8.4 — `#naked` ON A GENERIC FN HOLDS FOR ITS INSTANCES. It reached the template's own body alone: an instance
+# had a frame, and the `ret` in its `asm` left with the frame open (rc 139 on x86_64, a wrong value on aarch64 and
+# riscv64), rc 0 and not a word from the compiler. Pass 1 notes the attribute on the fn (`_prescan_eff_take`) and
+# `_inst_parse` gives it back for each instance, and for nothing else. Rows, on every compiler whose programs this box
+# runs: the report's program verbatim; an instance made above and below the template, at several types, of a method,
+# from a generic's body; the modes that treat a `#naked` fn by name; whose attribute it is (a statement or a block
+# between, a plain generic's instance, a redefinition, one dropped); the checks of a `#naked` body, once each; six
+# parameters at most.
+# mutant: naked_instance_framed src/frontend/parse/fn/generic.cyr _inst_parse "{ _naked_pending = 1; }" => "{ }" -> "F report [main]"
+# mutant: naked_unarmed_in_block src/frontend/parse/fn/def.cyr _pss_attr "|| t == 127 || t == 133" => "|| t == 127" -> "F a generic in a top-level block"
+# mutant: naked_past_its_block src/frontend/parse/fn/def.cyr _pre_drop_from "if (_pre_naked_dp >= d) { _pre_naked_pending = 0; }" => "" -> "F dropped at its block's end"
+# mutant: naked_past_a_declaration src/frontend/parse/fn/sig.cyr _pre_attr_drop "_pre_naked_pending = 0;" => "" -> "F dropped at a declaration"
+# mutant: naked_of_an_earlier_definition src/frontend/parse/fn/sig.cyr _prescan_eff_take "GFLG(S, fi) & (0 - 8388609)" => "GFLG(S, fi)" -> "F a redefinition without it"
+# mutant: naked_kept_for_the_next src/frontend/parse/fn/sig.cyr _prescan_eff_take "_pre_naked_pending = 0;" => "" -> "F a plain generic below a #naked one"
+# mutant: naked_takes_seven src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if (pc > 6) {" => "if (pc > 7) {" -> "F seven parameters"
+# mutant: naked_on_cx src/frontend/parse/fn/def.cyr _tl_arm1 "if (_TARGET_CX == 0) { _pre_naked_pending" => "if (1 == 1) { _pre_naked_pending" -> "F ways to an instance [main_cx]"
+#
 # Each row asserts the EXACT set of warning lines, so a missing, a doubled and a misplaced warning
 # are all red, plus the run's exit code where the program runs. Exit 77 = could not run.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 77
+. "$ROOT/tests/gates/gate.inc"
 . "$ROOT/tests/gates/drivers.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: attribute_lands_on_its_item: no compiler at $CC"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "SKIP: attribute_lands_on_its_item: mktemp -d failed"; exit 77; }
-trap 'rm -rf "$T"' EXIT
+export WINEPREFIX="$T/wp"   # section F's runs of a PE
+trap '_wine_down "$T/wp"; rm -rf "$T"' EXIT
 
 pass=0
 fail=0
@@ -816,7 +843,273 @@ if [ "$crc" -ne 0 ] && cmp -s "$T/m.got" "$T/fx/refused.want"; then pass=$((pass
 else echo "  FAIL: D9 refused declarations: rc $crc:"; diff "$T/m.got" "$T/fx/refused.want" | head -4 | sed 's/^/      /'; fail=$((fail + 1))
 fi
 
+# ── E. 6.8.4: a `#naked` fn has no byte before its body, in every image this tree writes ──
+# Each body opens with a mark, and every mark must lie as far from its fn's address (CYRIUS_SYMS) as nkraw's does. The
+# struct returned and the vector parameters are the two stores that went into the caller's frame.
+cat > "$T/fx/nk_mark.cyr" <<'EOF'
+struct P3 { a: i64; b: i64; c: i64; }
+#naked
+fn nkraw<T>(x: T): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x30; 0x21; 0x21; } }
+#naked
+fn nkret<T>(x: i64): T { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x31; 0x21; 0x21; } }
+#naked
+fn nkpl(): P3 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x32; 0x21; 0x21; } }
+#naked
+fn nkv2(n, v: f64v2): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x33; 0x21; 0x21; } }
+#naked
+fn nkv4(v: f64v4): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x34; 0x21; 0x21; } }
+struct Bx { v: i64; }
+impl Bx {
+    #naked
+    fn nkm<T>(self, x: T): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x35; 0x21; 0x21; } }
+}
+fn makes(x): i64 {
+    var b: Bx = Bx { 1 };
+    var p: P3 = nkret<P3>(x);
+    return nkraw<i8>(x) + nkraw<P3>(p) + b.nkm<i16>(x);
+}
+syscall(60, makes(1));
+EOF
+for f in $(drivers target!=cyx); do
+    erc=0; drv_emit "$f" "$T" || erc=$?
+    if [ "$erc" = 77 ]; then echo "  SKIP (named): E offsets [$f]: $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); continue; fi
+    rm -f "$T/nk.syms"
+    crc=0; CYRIUS_SYMS="$T/nk.syms" "$T/$f.emit" < "$T/fx/nk_mark.cyr" > "$T/nk.bin" 2> "$T/nk.err" || crc=$?
+    { grep ' \(Bx_\)\{0,1\}nk' "$T/nk.syms" 2> /dev/null || true; } | sort > "$T/nk.at"
+    { LC_ALL=C grep -abo 'NKMRK[0-5]!!' "$T/nk.bin" || true; } | sort -n > "$T/nk.marks"
+    while read -r nka nkfn && IFS=: read -r nko _ <&3; do
+        echo "$nkfn $((nko - 0x$nka))"
+    done < "$T/nk.at" 3< "$T/nk.marks" > "$T/nk.off"
+    nk0=$(sed -n 's/^nkraw //p' "$T/nk.off")
+    nkbad=$(awk -v z="$nk0" '$2 != z { printf " %s(%+d)", $1, $2 - z }' "$T/nk.off")
+    nkn=$(wc -l < "$T/nk.off")
+    if [ "$crc" = 0 ] && [ "$nkn" = 10 ] && [ "$(wc -l < "$T/nk.marks")" = 10 ] && [ -z "$nkbad" ]; then pass=$((pass + 1))
+    else echo "  FAIL: E bytes before a #naked body [$f]: compile rc $crc, $nkn of 10 bodies found, off by:$nkbad"; fail=$((fail + 1)); fi
+done
+
+# ── F. 6.8.4: `#naked` on a generic fn is its instances' (the header) ──
+# nk_body <driver> <n>: what a body that returns its argument n is there: an `asm` of the target's own bytes (each 5 or
+# more long, so a redefinition can be redirected), or cyrius on cx, which has no `#naked`
+nk_body() {
+    case "$(drv "$1" target)/$2" in
+        elf-x86_64/1) echo 'asm { 0x48; 0x89; 0xF8; 0xC3; 0x90; }' ;;
+        elf-x86_64/2) echo 'asm { 0x48; 0x89; 0xF0; 0xC3; 0x90; }' ;;
+        pe-x86_64/1) echo 'asm { 0x48; 0x89; 0xC8; 0xC3; 0x90; }' ;;
+        pe-x86_64/2) echo 'asm { 0x48; 0x89; 0xD0; 0xC3; 0x90; }' ;;
+        elf-aarch64/1) echo 'asm { 0xC0; 0x03; 0x5F; 0xD6; 0x1F; 0x20; 0x03; 0xD5; }' ;;
+        elf-aarch64/2) echo 'asm { 0xE0; 0x03; 0x01; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }' ;;
+        elf-riscv64/1) echo 'asm { 0x67; 0x80; 0x00; 0x00; 0x13; 0x00; 0x00; 0x00; }' ;;
+        elf-riscv64/2) echo 'asm { 0x13; 0x85; 0x05; 0x00; 0x67; 0x80; 0x00; 0x00; }' ;;
+        cyx/*) echo 'return x;' ;;
+    esac
+}
+# The drivers whose programs this box runs (the Macs': section E's offsets, and tests/tcyr/crossos/ on the machines).
+NKRUN=""
+for f in main $(drivers here!=none driver!=main); do
+    [ -x "$T/$f" ] || [ "$f" = main ] || continue   # named above
+    if drv_leg "$f" "$T"; then NKRUN="$NKRUN $f"
+    else echo "  SKIP (named): section F's runs on $f: $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
+done
+# A framed instance may loop for ever (aarch64, riscv64); the first PE waits for wine to make the prefix.
+nk_secs() { if [ "$(drv "$1" runs)" = wine ]; then echo 90; else echo 10; fi; }
+# nk_run <row> <want exit code> <want stderr, notes aside, or -> [ENV=value...]: the fixture on stdin, @1@ / @2@ the
+# bodies, compiled with no diagnostic but the want's and run
+nk_run() {
+    nkrow=$1; nkrc=$2; nkwant=$3; shift 3
+    cat > "$T/fx/nk.in"
+    for nkd in $NKRUN; do
+        sed -e "s/@1@/$(nk_body "$nkd" 1)/g" -e "s/@2@/$(nk_body "$nkd" 2)/g" "$T/fx/nk.in" > "$T/fx/nk.cyr"
+        crc=0; env "$@" "$T/$nkd" < "$T/fx/nk.cyr" > "$T/nk.bin" 2> "$T/nk.err" || crc=$?
+        nkgot=0
+        { grep '^error\|^warning' "$T/nk.err" || true; } > "$T/nk.got"
+        if [ "$nkwant" = - ]; then : > "$T/nk.want"; else printf '%s\n' "$nkwant" > "$T/nk.want"; fi
+        if [ "$crc" -ne 0 ] || [ ! -s "$T/nk.bin" ]; then nkgot="no binary (compile rc $crc: $(grep -m1 '^error' "$T/nk.err" || true))"
+        elif ! cmp -s "$T/nk.got" "$T/nk.want"; then nkgot="a diagnostic: $(diff "$T/nk.got" "$T/nk.want" | sed -n 2p)"
+        else ( ulimit -c 0; DRV_TIMEOUT=$(nk_secs "$nkd") drv_run "$nkd" "$T" "$T/nk.bin" ) > "$T/nk.out" 2>&1 || nkgot=$?
+        fi
+        if [ "$nkgot" = "$nkrc" ]; then pass=$((pass + 1))
+        else echo "  FAIL: F $nkrow [$nkd]: $nkgot, want exit $nkrc"; fail=$((fail + 1)); fi
+    done
+}
+
+# F1. The report's program, verbatim, with each target's own `ret`.
+for nkd in $NKRUN; do
+    case $(drv "$nkd" target) in
+        *-x86_64) nkb='0x90; 0xC3;' ;; elf-aarch64) nkb='0xC0; 0x03; 0x5F; 0xD6;' ;;
+        elf-riscv64) nkb='0x67; 0x80; 0x00; 0x00;' ;; *) continue ;;
+    esac
+    for nkt in '<T>' ''; do
+        nka=''; nkp='x'; if [ -n "$nkt" ]; then nka='<i8>'; nkp='x: T'; fi
+        printf '#naked\nfn raw%s(%s): i64 { asm { %s } }\nfn live(x): i64 { return raw%s(x) + 2; }\nfn after(x): i64 { return x; }\nsyscall(60, live(40) + after(0));\n' \
+            "$nkt" "$nkp" "$nkb" "$nka" > "$T/fx/nk1.cyr"
+        crc=0; "$T/$nkd" < "$T/fx/nk1.cyr" > "$T/nk.bin" 2> /dev/null || crc=$?
+        nkgot=0
+        if [ "$crc" -ne 0 ] || [ ! -s "$T/nk.bin" ]; then nkgot="no binary (compile rc $crc)"
+        else ( ulimit -c 0; DRV_TIMEOUT=$(nk_secs "$nkd") drv_run "$nkd" "$T" "$T/nk.bin" ) > /dev/null 2>&1 || nkgot=$?; fi
+        if [ "$nkgot" = 42 ]; then pass=$((pass + 1))
+        else echo "  FAIL: F report [$nkd]: raw$nkt called as raw$nka(40) + 2: $nkgot, want exit 42"; fail=$((fail + 1)); fi
+    done
+done
+
+# F2. Every way to an instance: above the template and below it, at several types, a method, from a generic's body, two
+# type parameters; and in each mode that treats a `#naked` fn by name.
+cat > "$T/fx/nk_ways.in" <<'EOF'
+fn above(x): i64 { return raw<i16>(x) + 1; }
+#naked
+fn raw<T>(x: T): i64 { @1@ }
+struct Bx { v: i64; w: i64; }
+impl Bx {
+    #naked
+    fn sec<T>(self, x: T): i64 { @2@ }
+}
+#naked
+fn two<T, U>(y: T, x: U): i64 { @2@ }
+fn outer<U>(x: U): i64 { var k = 1; return raw<U>(x) + k; }
+fn below(x): i64 { return raw<i8>(x) + raw<i32>(1) + raw<f64>(x); }
+fn meth(x): i64 { var b: Bx = Bx { 7, 8 }; return b.sec<i8>(x) + b.v - b.w; }
+fn all(x): i64 { return above(x) * 1 + below(x) * 2 + meth(x) * 3 + outer<i8>(x) * 4 + outer<i32>(x) * 5 + two<i8, i16>(9, x) * 6; }
+syscall(60, all(3));
+EOF
+# 4 + 2 * 7 + 3 * 2 + 4 * 4 + 5 * 4 + 6 * 3
+nk_run "ways to an instance" 78 - < "$T/fx/nk_ways.in"
+nk_run "ways to an instance, CYRIUS_DCE=1" 78 - CYRIUS_DCE=1 < "$T/fx/nk_ways.in"
+nk_run "ways to an instance, CYRIUS_BOUNDS=1" 78 - CYRIUS_BOUNDS=1 < "$T/fx/nk_ways.in"
+nk_run "ways to an instance, no register picker" 78 - CYRIUS_REGALLOC_AUTO_CAP=0 < "$T/fx/nk_ways.in"
+NKRUN_ALL=$NKRUN
+for nkd in $NKRUN_ALL; do   # the coverage mode lists an instance as `-`, never as a count (cx counts it)
+    NKRUN=$nkd
+    rm -f "$T/nk.cov"
+    nk_run "ways to an instance, coverage" 78 - CYRIUS_COVERAGE=1 "CYRIUS_COVERAGE_FILE=$T/nk.cov" < "$T/fx/nk_ways.in"
+    nkc=$(grep -c '^- <source>:[0-9]* \(raw\$i8\|raw\$i16\|raw\$i32\|raw\$f64\|Bx_sec\$i8\|two\$.*\)$' "$T/nk.cov" 2> /dev/null || true)
+    nkw=6; if [ "$(drv "$nkd" target)" = cyx ]; then nkw=0; fi
+    if [ "$nkc" = "$nkw" ]; then pass=$((pass + 1))
+    else echo "  FAIL: F coverage [$nkd]: $nkc instances listed as not instrumented, want $nkw:"; sed 's/^/      /' "$T/nk.cov"; fail=$((fail + 1)); fi
+done
+NKRUN=$NKRUN_ALL
+
+# F3. Whose attribute it is.
+nk_run "over a statement, then the generic" 42 - <<'EOF'
+var g = 0;
+fn up(x): i64 { return raw<i16>(x) + 1; }
+#naked
+g = 1;
+fn raw<T>(x: T): i64 { @1@ }
+fn dn(x): i64 { return raw<i8>(x) + g; }
+syscall(60, up(20) + dn(20));
+EOF
+nk_run "a generic in a top-level block" 42 - <<'EOF'
+fn up(x): i64 { return raw<i16>(x) + 1; }
+if (1 == 1) {
+    #naked
+    fn raw<T>(x: T): i64 { @1@ }
+}
+fn dn(x): i64 { return raw<i8>(x) + 1; }
+syscall(60, up(20) + dn(20));
+EOF
+nk_run "waiting for the next fn while a plain generic's instance is made" 42 - <<'EOF'
+var g = 0;
+fn idv<T>(x: T): i64 { var k = x; return k; }
+#naked
+g = idv<i8>(40);
+fn raw(x): i64 { @1@ }
+fn dn(x): i64 { return raw(x) + 2; }
+syscall(60, dn(g));
+EOF
+nk_run "the fn after a statement that made an instance" 42 - <<'EOF'
+var g = 0;
+#naked
+fn raw<T>(x: T): i64 { @1@ }
+g = raw<i8>(20);
+fn fr(x): i64 { var k = x; var m = k + 2; return k + m; }
+syscall(60, fr(g));
+EOF
+nk_run "a plain generic below a #naked one" 42 - <<'EOF'
+fn up(x): i64 { return raw<i8>(x) + pl<i8>(x); }
+#naked
+fn raw<T>(x: T): i64 { @1@ }
+fn pl<T>(x: T): i64 { var k = x; return k + 1; }
+syscall(60, up(20) + pl<i16>(0));
+EOF
+nk_run "dropped at its block's end" 42 "warning:<source>:3:5: #naked applies to a fn; it is followed by the end of its block (line 4), so it is dropped" <<'EOF'
+fn up(x): i64 { return pl<i16>(x) + 1; }
+if (1 == 1) {
+    #naked
+}
+fn pl<T>(x: T): i64 { var k = x; return k; }
+fn dn(x): i64 { return pl<i8>(x) + 1; }
+syscall(60, up(20) + dn(20));
+EOF
+nk_run "dropped at a declaration" 42 "warning:<source>:2:1: #naked applies to a fn; it is followed by var 'v' (line 3), so it is dropped" <<'EOF'
+fn up(x): i64 { return pl<i16>(x) + 1; }
+#naked
+var v = 1;
+fn pl<T>(x: T): i64 { var k = x; return k; }
+fn dn(x): i64 { return pl<i8>(x) + v; }
+syscall(60, up(20) + dn(20));
+EOF
+# A name's last definition is every call's: the attribute is that one's.
+nk_run "a redefinition without it" 42 "warning:<source>:4:1: duplicate fn 'raw' (last definition wins; first defined in <source>)" <<'EOF'
+fn up(x): i64 { return raw<i16>(x); }
+#naked
+fn raw<T>(x: T): i64 { @1@ }
+fn raw<T>(x: T): i64 { var k = x; return k + 1; }
+fn dn(x): i64 { return raw<i8>(x); }
+syscall(60, up(20) + dn(20));
+EOF
+nk_run "a redefinition with it" 42 "warning:<source>:4:1: duplicate fn 'raw' (last definition wins; first defined in <source>)" <<'EOF'
+fn up(x): i64 { return raw<i16>(x); }
+fn raw<T>(x: T): i64 { var k = x; return k + 1; }
+#naked
+fn raw<T>(x: T): i64 { @1@ }
+fn dn(x): i64 { return raw<i8>(x) + 1; }
+syscall(60, up(20) + dn(20) + 1);
+EOF
+
+# F4. What a #naked body may not hold is refused in an instance's too, once and at the template's line. The template's
+# own body is not parsed here: it uses T as a struct, which i64 is not.
+cat > "$T/fx/nk_chk.cyr" <<'EOF'
+struct P3 { a: i64; b: i64; c: i64; }
+struct P2 { a: i64; b: i64; }
+var G3 = P3 { 1, 2, 3 };
+var G2 = P2 { 1, 2 };
+var A: i64[4];
+fn sub2(a, b): i64 { return a - b; }
+#naked
+fn raw<T>(x: T): i64 {
+    var k = x.a;
+    defer { k = 1; }
+    secret var z = 1;
+    k = A[k];
+    k = sub2(b: 1, a: 2);
+    return 3;
+}
+syscall(60, raw<P3>(G3) + raw<P2>(G2));
+EOF
+cat > "$T/fx/nk_chk.want" <<'EOF'
+error:<source>:10:5: defer is not allowed in a #naked fn (it has no epilogue to run the block)
+error:<source>:11:5: secret var is not allowed in a #naked fn (it has no epilogue to zeroise it)
+error:<source>:12:10: the bounds check is a call, which a #naked fn cannot make - wrap the access in @unsafe { }
+error:<source>:13:14: a reordered named call needs a frame: not inside #naked fn 'raw<P3>'
+error:<source>:14:5: return is not allowed in a #naked fn (body must end in asm: iretq/eret)
+EOF
+crc=0; CYRIUS_BOUNDS=1 "$T/x86" < "$T/fx/nk_chk.cyr" > "$T/nk.bin" 2> "$T/nk.err" || crc=$?
+{ grep '^error\|^warning' "$T/nk.err" || true; } > "$T/nk.got"
+if [ "$crc" -ne 0 ] && [ ! -s "$T/nk.bin" ] && cmp -s "$T/nk.got" "$T/fx/nk_chk.want"; then pass=$((pass + 1))
+else echo "  FAIL: F checks in an instance's body: rc $crc:"; diff "$T/nk.got" "$T/fx/nk_chk.want" | head -6 | sed 's/^/      /'; fail=$((fail + 1)); fi
+
+# F5. Six parameters at most, of a plain fn and of a generic, at the list's `)`. The message says no more than that: it
+# said "register-passed", and Windows passes the 5th and the 6th on the stack (tests/tcyr/crossos/
+# naked_fn_argument_places.tcyr reads each).
+for nkt in '' '<T>'; do
+    nkp='a'; nkcol=26; if [ -n "$nkt" ]; then nkp='a: T'; nkcol=32; fi
+    printf '#naked\nfn s%s(%s, b, c, d, e, f, g): i64 { asm { 0xC3; } }\nsyscall(60, 0);\n' "$nkt" "$nkp" > "$T/fx/nk7.cyr"
+    crc=0; "$T/x86" < "$T/fx/nk7.cyr" > "$T/nk.bin" 2> "$T/nk.err" || crc=$?
+    nkgot=$(grep '^error\|^warning' "$T/nk.err" || true)
+    if [ "$crc" -ne 0 ] && [ ! -s "$T/nk.bin" ] && [ "$nkgot" = "error:<source>:2:$nkcol: a #naked fn can have at most 6 parameters" ]; then pass=$((pass + 1))
+    else echo "  FAIL: F seven parameters, fn s$nkt: rc $crc: $nkgot"; fail=$((fail + 1)); fi
+done
+
 if [ "$fail" -ne 0 ]; then echo "FAIL attribute_lands_on_its_item: $fail failed, $pass passed"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: attribute_lands_on_its_item — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS attribute_lands_on_its_item: $pass rows — a pending attribute skips a generic instance; impl methods take every directive; #must_use and #pure checks reach the dot call; an attribute no fn takes — before an impl too (D11) — is reported at its token and dropped (D9) on [$COMPILERS]$DRV_NOTYET_SAID"
+echo "PASS attribute_lands_on_its_item: $pass rows — a pending attribute skips a generic instance; impl methods take every directive; #must_use and #pure checks reach the dot call; an attribute no fn takes — before an impl too (D11) — is reported at its token and dropped (D9); a #naked fn has no byte before its body, a generic's instance too, on [$COMPILERS]$DRV_NOTYET_SAID"
 exit 0

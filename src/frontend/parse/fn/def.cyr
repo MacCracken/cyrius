@@ -55,7 +55,7 @@ fn _tl_directive(S, arm): i64 {
     if (_tl_flag_tok(t) == 0) { return 0; }
     STI(S, GTI(S) + 1);
     if (arm == 1) { _tl_arm2(S, t, GTI(S) - 1); }
-    else { _tl_arm1(t); }   # 6.7.14: pass 1's own `#io` / `#alloc` pair
+    else { _tl_arm1(t); }   # 6.7.14: pass 1's own `#io` / `#alloc`; 6.8.4: and `#naked`
     return 1;
 }
 
@@ -97,11 +97,13 @@ fn _tl_arm(t): i64 {
     return 0;
 }
 
-# Pass 1's arm: only `#io` / `#alloc`, into the pass-1 pair (`_prescan_eff_take`), never the
-# pass-2 flags above — a flag carried across the pass boundary is the `_pub_pending` defect.
+# Pass 1's arm: only `#io` / `#alloc` / `#naked`, into pass 1's own flags (`_prescan_eff_take`), never the
+# pass-2 flags above — a flag carried across the pass boundary is the `_pub_pending` defect. `#naked` is not armed on
+# cx, as in `_tl_arm`.
 fn _tl_arm1(t): i64 {
     if (t == 126) { _pre_io_pending = 1; _pre_io_dp = _pre_dp_now; }
     if (t == 127) { _pre_alloc_pending = 1; _pre_alloc_dp = _pre_dp_now; }
+    if (t == 133) { if (_TARGET_CX == 0) { _pre_naked_pending = 1; _pre_naked_dp = _pre_dp_now; } }
     return 0;
 }
 
@@ -392,6 +394,7 @@ fn _attr_end(S): i64 {
 fn _pre_drop_from(d): i64 {
     if (_pre_io_dp >= d) { _pre_io_pending = 0; }
     if (_pre_alloc_dp >= d) { _pre_alloc_pending = 0; }
+    if (_pre_naked_dp >= d) { _pre_naked_pending = 0; }
     if (_pre_dep_dp >= d) { _pre_dep_pending = 0; _pre_dep_msg = 0; }
     return 0;
 }
@@ -401,7 +404,7 @@ fn _pre_drop_from(d): i64 {
 # D9). The cursor is not moved otherwise.
 fn _pss_attr(S, t, dep): i64 {
     if (t == 174) { _pre_dp_now = dep; _tl_deprecated(S, 0); _pre_dp_now = 0; return 1; }
-    if (t == 126 || t == 127) { _pre_dp_now = dep; _tl_arm1(t); _pre_dp_now = 0; return 0; }
+    if (t == 126 || t == 127 || t == 133) { _pre_dp_now = dep; _tl_arm1(t); _pre_dp_now = 0; return 0; }
     if (t == 3 || t == 168 || t == 14) { _pre_drop_from(dep); return 0; }
     if (_attr_decl_kind(t) == 1) { _pre_drop_from(dep); }
     return 0;
@@ -749,7 +752,8 @@ fn _prescan_skip_stmt(S): i64 {
         }
         # An attribute group before such a fn: `#deprecated("…")` is RECORDED for it, as the
         # top-level loop does, so a call parsed before the definition still warns; so are `#io` /
-        # `#alloc` (6.7.14). The other one-token attributes need nothing in pass 1. 6.7.20 (D9): one the
+        # `#alloc` (6.7.14) and `#naked`, for a generic's instances (6.8.4). The other one-token attributes
+        # (#must_use, #pure, #inline, #regalloc) need nothing in pass 1. 6.7.20 (D9): one the
         # block's own var, declaration or `}` meets first is dropped there (`_pss_attr`). CHANGELOG [6.7.20]
         if (dep >= 1) { if (_pss_attr(S, t, dep) == 1) { continue; } }
         if (t == 10 || t == 13 || t == 28) { dep = dep + 1; }
@@ -4787,6 +4791,15 @@ fn _fn_coro_dispatch(S): i64 {
     }
     return 0;
 }
+# A value-form vector parameter (`cls` 1: 16 bytes, one register; 2: 32 bytes, two), homed from vector argument
+# register `ord` to frame slot `slot` (SysV, aarch64, riscv64, cx; Win64 passes its address). A `#naked` fn has no
+# frame, so the value stays in its register for the `asm`: the store went into the caller's frame. CHANGELOG [6.8.4]
+fn _fn_vparm_home(S, cls, ord, slot): i64 {
+    if (_cur_fn_naked == 1) { return 0; }
+    if (cls == 1) { ESTOREPARM_F64V2(S, ord, slot); }
+    else { ESTOREPARM_F64V4(S, ord, slot); }
+    return 0;
+}
 fn _PARSE_FN_DEF_IMPL(S): i64 {
     var _is_async = 0;
     var _async_noff_f = 0;
@@ -5115,7 +5128,9 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     #   arg reg — v5.9.26 fix); cx bytecode → r3 (first arg slot;
     #   v5.9.40 Phase 2c — caller-side asv path pushes retptr as
     #   first arg, ECALLPOPS lands it in r3).
-    if (_cur_fn_ret_stash > 0) {
+    # 6.8.4: not in a `#naked` fn: with no frame of its own it was the CALLER's slot that took the pointer (as
+    # `_fn_vparm_home`). CHANGELOG [6.8.4]
+    if (_cur_fn_ret_stash > 0 && _cur_fn_naked == 0) {
         var _rs_stash_disp = 0 - (_cur_fn_regalloc * 8 + 8);
         ESTOREREGPARM(S, _BACKEND_RETPTR_REG, _rs_stash_disp);
     }
@@ -5363,15 +5378,9 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                     if (simd_pc + pt_simd_class > 8) {
                         ERR_MSG(S, "too many f64v2/f64v4 params (SIMD arg-reg budget XMM0..XMM7 exceeded)", 69);
                     }
-                    # Emit register-pair store at fn entry. ESTOREPARM_F64V2
-                    # / F64V4 takes the SIMD ordinal + named slot's local idx.
-                    if (pt_simd_class == 1) {
-                        ESTOREPARM_F64V2(S, simd_pc, simd_named);
-                        simd_pc = simd_pc + 1;
-                    } else {
-                        ESTOREPARM_F64V4(S, simd_pc, simd_named);
-                        simd_pc = simd_pc + 2;
-                    }
+                    # Emit register-pair store at fn entry: one register for 16 bytes, two for 32.
+                    _fn_vparm_home(S, pt_simd_class, simd_pc, simd_named);
+                    simd_pc = simd_pc + pt_simd_class;
                 } else {
                     # v6.4.31 Win64 PE: MS x64 passes __m128 / any >8B vector BY
                     # POINTER in a positional int arg reg (rcx/rdx/r8/r9, then
@@ -5444,8 +5453,9 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 if (_cur_fn_ret_stash > 0) {
                     if (_BACKEND_RETPTR_REG == 0) { _pp_shift = 1; }
                 }
-                # v6.2.x: a #naked fn takes args in registers only — there is no
-                # rbp frame to home them into (the asm body reads x0../rdi.. directly).
+                # v6.2.x: a #naked fn homes none — there is no rbp frame to home them
+                # into (the asm body reads each where the call put it: x0../rdi.., or past
+                # Win64's four registers and an x86 / riscv64 retptr the caller's stack).
                 # v6.5.70: a COROUTINE's impl is re-entered as `fncall1(fp, SELF)`, so its
                 # declared parameters do NOT arrive in registers — the constructor has already
                 # placed them in the coroutine frame. Homing a register here would overwrite
@@ -5517,13 +5527,13 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # a stdlib fn at a different arity is precisely the hazard this now refuses.
     _fn_dup_arity(S, noff, pc, _defstart_ti);
     if (_b3_pl_bound == 1) { _tp_clear(S); }   # v6.3.39 (B3): end the param-loop binding
-    # v6.2.x: a #naked fn may take up to 6 register-passed params (the arg-home
-    # stores are gated above, so they stay in x0../rdi.. for the asm body — e.g.
-    # dl_setjmp(buf) / dl_longjmp(buf,val)). 7+ params spill to the stack, which a
-    # frameless fn can't reach, so reject those.
+    # v6.2.x: a #naked fn may take up to 6 params (the arg-home stores are gated
+    # above, so they stay where the call put them for the asm body — e.g.
+    # dl_setjmp(buf) / dl_longjmp(buf,val)); 7 or more are refused. The message said "register-passed"
+    # until 6.8.4: Win64's 5th and 6th are not. CHANGELOG [6.8.4]
     if (_cur_fn_naked == 1) {
         if (pc > 6) {
-            ERR_MSG(S, "a #naked fn can have at most 6 register-passed parameters", 57);
+            ERR_MSG(S, "a #naked fn can have at most 6 parameters", 41);
         }
     }
     # Store Str param mask — bit N set = param N is : Str

@@ -15,9 +15,10 @@
 #     the DCE bitmap would normally stub. v6.2.28 forces a #naked fn reachable so
 #     its real body emits AND its safety guards run.
 #  4. The safety guards (verified manually + by negative probes at the cut): a
-#     #naked fn with a parameter -> hard error "a #naked fn cannot have parameters";
-#     a `return` in a #naked fn -> hard error "return is not allowed in a #naked fn".
-#     A valid naked ISR is paramless, returns nothing, ends in asm.
+#     #naked fn with more than 6 parameters -> hard error "a #naked fn can have at most
+#     6 parameters" (any parameter, until 6.2.x); a `return` in a #naked fn -> hard
+#     error "return is not allowed in a #naked fn". An ISR takes no parameter, returns
+#     nothing and ends in asm.
 
 include "lib/assert.cyr"
 

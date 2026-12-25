@@ -1234,6 +1234,8 @@ fn _pe_layout(S): i64 {
         rl_ft = rl_raw >> 56;
         # A site wp_compact's stage 0 voided (CP -1) has no address to relocate (_fx_patch skips it). CHANGELOG [6.8.0]
         if (L64(_fixup_base + rl_fi * 16) < 0) { rl_ft = 2; }
+        # An address that is 0 wherever the image loads (x86/fixup.cyr): a relocation would add the move to it. CHANGELOG [6.8.4]
+        if (rl_ft == 3) { if (_fx_fn_is_zero(rl_raw & 0x00FFFFFFFFFFFFFF) == 1) { rl_ft = 2; } }
         if (rl_ft == 0 || rl_ft == 1 || rl_ft == 3) {
             rl_coff = L64(_fixup_base + rl_fi * 16);
             # The insertion index is the first slot holding a greater coff, so equal coffs keep their

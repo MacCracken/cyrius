@@ -1039,7 +1039,7 @@ fn _prescan_fn_sig(S): i64 {
         # 1". The v6.5.38 identity rule now runs in BOTH passes, from one place.
         var fi = _fn_def_slot(S, noff, _pfid, _ppriv);
         _prescan_dep_take(S, fi);               # 6.6.16: a pending `#deprecated`, for forward calls
-        _prescan_eff_take(S, fi);               # 6.7.14: and `#io` / `#alloc`, for #pure's check
+        _prescan_eff_take(S, fi);               # 6.7.14: and `#io` / `#alloc`, for #pure's check; 6.8.4: `#naked`
         _prescan_meth_note(S, fi, start_ti + 1);   # 6.7.14: an impl method's `T.m`, for the diagnostics
         if (_ptp != 0) { SFTP(S, fi, _ptp); }   # v6.3.9: forward-ref generic sig
         if (_pcfn == 1) { SFCFN(S, fi, 1); }    # 6.7.2 (C1): a const context may call it
@@ -1461,7 +1461,13 @@ fn _prescan_dep_take(S, fi): i64 {
 # 6.7.14 — the same hand-over for `#io` / `#alloc` (bits 16 / 32, armed by `_tl_arm1`), which
 # PARSE_FN_DEF ORs again: #pure's check read them at the call, so a callee defined BELOW its
 # `#pure` caller (a plain call, a tail call, an impl method) warned nothing. CHANGELOG [6.7.14]
+# 6.8.4: and for `#naked` (fn flag 8388608), which only a generic's instances read (`_inst_parse`). An instance is made
+# from the name's LAST definition, so a later one without the attribute clears it. CHANGELOG [6.8.4]
 fn _prescan_eff_take(S, fi): i64 {
+    var fl = GFLG(S, fi) & (0 - 8388609);
+    if (_pre_naked_pending == 1) { fl = fl | 8388608; }
+    SFLG(S, fi, fl);
+    _pre_naked_pending = 0;
     if (_pre_io_pending == 1) { SFLG(S, fi, GFLG(S, fi) | 16); }
     if (_pre_alloc_pending == 1) { SFLG(S, fi, GFLG(S, fi) | 32); }
     _pre_io_pending = 0;
@@ -1474,6 +1480,7 @@ fn _pre_attr_drop(): i64 {
     _pre_dep_pending = 0;
     _pre_io_pending = 0;
     _pre_alloc_pending = 0;
+    _pre_naked_pending = 0;
     return 0;
 }
 

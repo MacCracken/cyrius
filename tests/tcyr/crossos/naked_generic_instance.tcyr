@@ -1,0 +1,237 @@
+# naked_generic_instance.tcyr — 6.8.4: `#naked` on a generic fn holds for its instances.
+#
+# `#naked` says that a fn has no prologue, no frame and no epilogue: its `asm` returns by itself. On a generic fn it
+# reached the template's own body and none of its instances. An instance had a frame, and the `ret` in its `asm` left
+# with that frame open: rc 139 on x86_64 (5 on Windows), a wrong value on aarch64 and riscv64.
+#
+# Every body below is its target's own bytes: "return the first argument", "the second", "return". cx has no `#naked`
+# (its fns are ordinary there), so it takes the plain-cyrius arm and leaves out what only an `asm` body can say. The
+# diagnostics, the frame's bytes and the mutants are in tests/gates/diagnostics/attribute_lands_on_its_item.sh, F.
+# CHANGELOG [6.8.4]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+
+struct NgP3 { a: i64; b: i64; c: i64; }
+
+# Called above its template: the instance is made before pass 2 has met the attribute.
+fn ng_above(x): i64 { return ng_first<i16>(x) + 1; }
+
+#naked
+fn ng_first<T>(x: T): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return x;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    #ifdef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xC8; 0xC3; }                 # mov rax, rcx; ret
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xF8; 0xC3; }                 # mov rax, rdi; ret
+    #endif
+    #endif
+}
+
+struct NgBox { v: i64; w: i64; }
+impl NgBox {
+    # The receiver is the first argument, x the second.
+    #naked
+    fn second<T>(self, x: T): i64 {
+        #ifdef CYRIUS_TARGET_CX
+        return x;
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { 0xE0; 0x03; 0x01; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }   # mov x0, x1; ret
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { 0x13; 0x85; 0x05; 0x00; 0x67; 0x80; 0x00; 0x00; }   # mv a0, a1; ret
+        #endif
+        #ifdef CYRIUS_ARCH_X86
+        #ifdef CYRIUS_TARGET_WIN
+        asm { 0x48; 0x89; 0xD0; 0xC3; }             # mov rax, rdx; ret
+        #endif
+        #ifndef CYRIUS_TARGET_WIN
+        asm { 0x48; 0x89; 0xF0; 0xC3; }             # mov rax, rsi; ret
+        #endif
+        #endif
+    }
+}
+
+# Two type parameters, another attribute beside it, the second argument.
+#pure #naked
+fn ng_second<T, U>(x: T, y: U): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return y;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xE0; 0x03; 0x01; 0xAA; 0xC0; 0x03; 0x5F; 0xD6; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x13; 0x85; 0x05; 0x00; 0x67; 0x80; 0x00; 0x00; }
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    #ifdef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xD0; 0xC3; }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xF0; 0xC3; }
+    #endif
+    #endif
+}
+
+fn ng_same<T>(x: T): i64 { var k = x; return k; }
+
+# From another generic's body: the instance is made inside an instance.
+fn ng_outer<U>(x: U): i64 { var k = 1; var m = ng_first<U>(x); return m + k; }
+
+# A struct returned through the hidden pointer: the body returns at once and the caller's frame is as it was.
+#ifndef CYRIUS_TARGET_CX
+#naked
+fn ng_struct<T>(): T {
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0xC3; }
+    #endif
+}
+# The callers keep values across the call: in parameters (`_p`), and in locals the register picker takes (`_l`, whose
+# saved registers are its own caller's values).
+fn ng_struct_p(x, z): i64 { var p: NgP3 = ng_struct<NgP3>(); return x * 10 + z; }
+fn ng_struct_l(x, z): i64 { var k = x + z; var m = k + 1; var p: NgP3 = ng_struct<NgP3>(); return k * m + k - m; }
+# a = 5, b = 9: a + 3 b + a b = 77.
+fn ng_held_struct(x): i64 {
+    var a = x + 1;
+    var b = a + x;
+    var c = ng_struct_l(a, b);
+    return a + b * 3 + a * b + c * 1000;
+}
+fn ng_struct_arg(): i64 { var p: NgP3 = NgP3 { 11, 12, 13 }; return load64(ng_first<NgP3>(p)) + p.c; }
+#endif
+
+fn ng_below(x): i64 { return ng_first<i8>(x) + 2; }
+fn ng_loop(n): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) { s = s + ng_first<i32>(i); i = i + 1; }
+    return s;
+}
+fn ng_args(x): i64 { return ng_same<i8>(ng_first<i8>(x) + ng_first<i64>(1)) + ng_first<i8>(ng_first<i16>(3)); }
+fn ng_method(x): i64 { var b: NgBox = NgBox { 7, 8 }; var m = b.second<i8>(x); return m * 100 + b.v * 10 + b.w; }
+
+test_group("#naked holds for a generic's instances");
+assert_eq(ng_below(40), 42, "an instance made below the template");
+assert_eq(ng_above(40), 41, "an instance made above the template");
+assert_eq(ng_loop(1000), 499500, "1000 calls of one instance");
+assert_eq(ng_args(5), 9, "instances as arguments of instances");
+assert_eq(ng_first<i8>(6) + ng_first<i64>(7), 13, "called at top level");
+assert_eq(ng_first<f64>(1.5), 1.5, "at f64: the bits");
+#ifndef CYRIUS_TARGET_CX
+assert_eq(ng_struct_arg(), 24, "at a struct: its address");
+#endif
+assert_eq(ng_method(9), 978, "a generic method");
+assert_eq(ng_second<i8, i16>(3, 4), 4, "two type parameters, beside #pure");
+assert_eq(ng_outer<i8>(40), 41, "from a generic's instance");
+assert_eq(ng_outer<i32>(50), 51, "from a second one");
+
+test_group("the attribute is the template's, not the instance's neighbours'");
+var ng_g = 0;
+# The statement makes an instance of a plain generic: it has its frame, and the attribute is the next fn's.
+#naked
+ng_g = ng_same<i8>(40);
+fn ng_after_stmt(x): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return x;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    #ifdef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xC8; 0xC3; }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xF8; 0xC3; }
+    #endif
+    #endif
+}
+fn ng_call_after(x): i64 { return ng_after_stmt(x) + 2; }
+assert_eq(ng_g, 40, "a plain generic's instance under a waiting #naked has its frame");
+assert_eq(ng_call_after(40), 42, "and the fn after the statement is #naked");
+# The statement makes a #naked instance: the next fn is an ordinary one.
+ng_g = ng_first<i32>(30);
+fn ng_ordinary(x): i64 { var k = x; var m = k + 1; return k + m; }
+assert_eq(ng_g, 30, "a #naked instance made by a statement");
+assert_eq(ng_ordinary(20), 41, "the fn after it has its frame");
+# The attribute above a statement, the generic below it; and a generic defined in a block.
+fn ng_up_late(x): i64 { return ng_late<i16>(x) + 1; }
+#naked
+ng_g = 1;
+fn ng_late<T>(x: T): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return x;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    #ifdef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xC8; 0xC3; }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    asm { 0x48; 0x89; 0xF8; 0xC3; }
+    #endif
+    #endif
+}
+fn ng_down_late(x): i64 { return ng_late<i8>(x) + 2; }
+assert_eq(ng_up_late(40), 41, "#naked over a statement, the instance made above the generic");
+assert_eq(ng_down_late(40), 42, "and one made below it");
+if (ng_g == 1) {
+    #naked
+    fn ng_block<T>(x: T): i64 {
+        #ifdef CYRIUS_TARGET_CX
+        return x;
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { 0xC0; 0x03; 0x5F; 0xD6; }
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { 0x67; 0x80; 0x00; 0x00; }
+        #endif
+        #ifdef CYRIUS_ARCH_X86
+        #ifdef CYRIUS_TARGET_WIN
+        asm { 0x48; 0x89; 0xC8; 0xC3; }
+        #endif
+        #ifndef CYRIUS_TARGET_WIN
+        asm { 0x48; 0x89; 0xF8; 0xC3; }
+        #endif
+        #endif
+    }
+}
+fn ng_in_block(x): i64 { return ng_block<i8>(x) + 2; }
+assert_eq(ng_in_block(40), 42, "a #naked generic defined in a top-level block");
+
+#ifndef CYRIUS_TARGET_CX
+test_group("an instance that returns a struct stores nothing in its caller's frame");
+assert_eq(ng_struct_p(4, 2), 42, "the caller's parameters");
+assert_eq(ng_held_struct(4) % 1000, 77, "the caller's caller's locals");
+#endif
+
+var r = assert_summary();

@@ -1,0 +1,150 @@
+# naked_fn_caller_frame.tcyr — 6.8.4: a `#naked` fn stores nothing in its caller's frame.
+#
+# `#naked` says that a fn has no prologue and no frame: its arguments stay in their registers for the `asm`. Two stores
+# were still emitted ahead of the body: the hidden pointer of a struct it returns, and the register(s) of a vector
+# parameter. With no frame of its own, both went into a slot of its CALLER: a parameter or a local of it (aarch64,
+# riscv64), or on x86_64 the place where it had saved a register for its own caller. Every program compiled at rc 0.
+#
+# Each body is one `ret`; cx has no `#naked` (its fns are ordinary there) and returns in cyrius. Windows passes a
+# vector's address, and stored none of them. A generic's instance: naked_generic_instance.tcyr. CHANGELOG [6.8.4]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/simd.cyr"
+
+struct NfP3 { a: i64; b: i64; c: i64; }
+
+#naked
+fn nf_struct(): NfP3 {
+    #ifdef CYRIUS_TARGET_CX
+    var p: NfP3 = NfP3 { 1, 2, 3 };
+    return p;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0xC3; }                                   # ret
+    #endif
+}
+#naked
+fn nf_vec2(v: f64v2): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0xC3; }                                   # ret
+    #endif
+}
+#naked
+fn nf_vec4(v: f64v4): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0xC3; }                                   # ret
+    #endif
+}
+# The second vector parameter, past an integer one.
+#naked
+fn nf_mixed(n, v: f64v2, w: f64v2): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xC0; 0x03; 0x5F; 0xD6; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x67; 0x80; 0x00; 0x00; }                 # ret
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0xC3; }                                   # ret
+    #endif
+}
+
+# The callers keep values across the call: in parameters (`_p`), and in locals the register picker takes (`_l`, whose
+# saved registers are its own caller's values: `_held`, a = 5 and b = 9, a + 3 b + a b = 77).
+fn nf_struct_p(x, z): i64 { var p: NfP3 = nf_struct(); return x * 10 + z; }
+fn nf_struct_l(x, z): i64 {
+    var k = x + z;
+    var m = k + 1;
+    var p: NfP3 = nf_struct();
+    return k * m + k - m;
+}
+fn nf_struct_held(x): i64 {
+    var a = x + 1;
+    var b = a + x;
+    var c = nf_struct_l(a, b);
+    return a + b * 3 + a * b + c * 1000;
+}
+fn nf_vec2_p(x, z): i64 { var v: f64v2 = f64v2_make(1.5, 2.5); nf_vec2(v); return x * 10 + z; }
+fn nf_vec2_l(x, z): i64 {
+    var k = x + z;
+    var m = k + 1;
+    var v: f64v2 = f64v2_make(1.5, 2.5);
+    nf_vec2(v);
+    return k * m + k - m;
+}
+fn nf_vec2_held(x): i64 {
+    var a = x + 1;
+    var b = a + x;
+    var c = nf_vec2_l(a, b);
+    return a + b * 3 + a * b + c * 1000;
+}
+fn nf_vec4_p(x, z): i64 { var v: f64v4 = f64v4_splat(1.5); nf_vec4(v); return x * 10 + z; }
+fn nf_vec4_l(x, z): i64 {
+    var k = x + z;
+    var m = k + 1;
+    var v: f64v4 = f64v4_splat(1.5);
+    nf_vec4(v);
+    return k * m + k - m;
+}
+fn nf_vec4_held(x): i64 {
+    var a = x + 1;
+    var b = a + x;
+    var c = nf_vec4_l(a, b);
+    return a + b * 3 + a * b + c * 1000;
+}
+fn nf_mixed_p(x, z): i64 { var v: f64v2 = f64v2_make(1.5, 2.5); nf_mixed(1, v, v); return x * 10 + z; }
+fn nf_mixed_l(x, z): i64 {
+    var k = x + z;
+    var m = k + 1;
+    var v: f64v2 = f64v2_make(1.5, 2.5);
+    nf_mixed(1, v, v);
+    return k * m + k - m;
+}
+fn nf_mixed_held(x): i64 {
+    var a = x + 1;
+    var b = a + x;
+    var c = nf_mixed_l(a, b);
+    return a + b * 3 + a * b + c * 1000;
+}
+
+test_group("a #naked fn stores nothing in its caller's frame");
+assert_eq(nf_struct_p(4, 2), 42, "a returned struct: the caller's parameters");
+assert_eq(nf_struct_held(4) % 1000, 77, "a returned struct: the caller's caller's locals");
+assert_eq(nf_vec2_p(4, 2), 42, "an f64v2 parameter: the caller's parameters");
+assert_eq(nf_vec2_held(4) % 1000, 77, "an f64v2 parameter: the caller's caller's locals");
+assert_eq(nf_vec4_p(4, 2), 42, "an f64v4 parameter: the caller's parameters");
+assert_eq(nf_vec4_held(4) % 1000, 77, "an f64v4 parameter: the caller's caller's locals");
+assert_eq(nf_mixed_p(4, 2), 42, "two f64v2 parameters past an integer: the caller's parameters");
+assert_eq(nf_mixed_held(4) % 1000, 77, "two f64v2 parameters past an integer: the caller's caller's locals");
+
+var r = assert_summary();

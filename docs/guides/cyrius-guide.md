@@ -7200,6 +7200,41 @@ defined anywhere below — an unrelated fn warned `#must_use result of 'f' is di
 deprecated: <the var's message>`, took `#inline` silently, or failed the build as `#naked` — and one
 before an `impl` marked the impl's FIRST method alone.
 
+### `#naked` — a body with no frame
+
+`#naked` before a fn or a method takes away its prologue, its frame and its epilogue. The body is `asm` that returns by
+itself, with `ret` or, in an interrupt handler, `iretq` (aarch64 `eret`, riscv64 `sret`):
+
+```
+#naked
+fn first(x): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }            # x86_64: mov rax, rdi; ret
+#naked
+fn same<T>(x: T): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }       # every instance: same<i8>(1), same<i32>(2)
+```
+
+The arguments are where the call put them, 6 at most. `[rsp+..]` and `0(sp)` are read before the body moves the stack
+pointer:
+
+| | x86_64 (Linux, macOS) | Windows | aarch64 | riscv64 |
+|---|---|---|---|---|
+| the arguments, in order | `rdi` `rsi` `rdx` `rcx` `r8` `r9` | `rcx` `rdx` `r8` `r9` `[rsp+0x28]` `[rsp+0x30]` | `x0` .. `x5` | `a0` .. `a5` |
+| the vectors, counted apart | `xmm0` .. | none: a vector is its address, an argument like the others | `v0` .. | `fa0` .., one for each 8 bytes |
+| the hidden pointer, if there is one | `rdi` | `rcx` | `x8` | `a0` |
+| the arguments behind that pointer | `rsi` `rdx` `rcx` `r8` `r9` `[rsp+8]` | `rdx` `r8` `r9` `[rsp+0x28]` `[rsp+0x30]` `[rsp+0x38]` | `x0` .. `x5` | `a1` .. `a5` `0(sp)` |
+
+A struct over 8 bytes is its address, a smaller one its value, a float its bits, each in an argument's place. A vector
+of 32 bytes takes two `xmm` / `v` registers. A struct result over 16 bytes has a hidden pointer, the address the `asm`
+writes it to; on Windows a vector result has one too.
+
+Refused by name in such a body: `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments,
+and under the bounds-checked mode a checked subscript. ⚠ A `var` or a parameter read by its name is not refused, and
+there is no frame for it: it is a slot of the caller's. cx takes no `#naked`: the fn is an ordinary one there.
+
+On a generic it holds for every instance, whether the call is above the fn or below it (6.8.4). Through 6.8.3 only the
+template's own body was `#naked`: an instance had a frame, and the `ret` in its `asm` left with it open (SIGSEGV on
+x86_64, a wrong value on aarch64 and riscv64). A `#naked` fn that returned a struct through the hidden pointer, or took
+a vector parameter, also stored it in a slot of its caller before the body ran.
+
 ### `#inline` — a call replaced by the fn's body
 
 `#inline` before a fn asks for its body to be copied to each call inside a fn, so a small helper costs what its
@@ -9085,7 +9120,8 @@ whole, `rax` to `r15`: `param_load(rax, 0)` is 48 8B 45 F8. Any other operand is
 decided, so those loaded `rax` and a 64-bit `r8`.)
 Whatever else has a slot does not count: the hidden pointer of a struct result, a vector parameter's other slots, a closure's
 environment (6.8.1; the index was the slot's through 6.8.0). ⚠ Two uses are not refused and do not load a parameter: in a
-`#naked` fn, which has no frame, read the argument registers instead; an index past the last parameter reads a local.
+`#naked` fn, which has no frame, read the argument where the call put it (the table under `#naked`, a body with no
+frame); an index past the last parameter reads a local.
 
 `idx` counts parameters, not frame slots: a struct over 8 bytes passed by value
 is one (its address is loaded), and so is a vector (its first 8 bytes are). In a closure it counts the closure's
@@ -10073,6 +10109,12 @@ fn run(fp): i64 { var a: Pt = Pt { 3, 4 }; return callptr(fp, &a); }   # run(&no
 ```
 
 A known callee's `p: *Pt` parameter takes `a` as `norm(a)` does: `callptr(&norm, a)` passes `&a` (6.8.0).
+
+**The address of a fn that nothing defines is 0 (6.8.4).** `--allow-undef` builds a program that calls a fn no file
+defines. The call is a trap, and `&f` is 0 on x86_64, aarch64 and riscv64, `--pie` and `shared;` included, so
+`if (p != 0) { callptr(p, 1); }` leaves it alone. Through 6.8.3 it was the address of the program's first instruction
+minus 1 on x86_64 and aarch64: not 0, and no fn. An `object;` leaves the name to the linker, with the flag and without.
+cx refuses the program.
 
 A parameter that holds a fn pointer can say so (6.7.11): `fn ap(cb: *fn(i64): i64, x: i64)`, or a
 bare `cb: *fn`. It is one word; `fncall1(cb, x)` / `callptr(cb, x)` call through it, and the
