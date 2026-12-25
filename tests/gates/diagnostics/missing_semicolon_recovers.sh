@@ -109,6 +109,8 @@
 #       H7 - H11 an arm whose `=>` is misspelt has its `{` all the same (`_arm_brace`): `_ -> {`, `1: {`, `2 => => {`, a word of
 #       another language (`default: {`, `else {`, `case 1: {`), a guard (`_ if (q) -> {`); H12 a one-statement arm refused
 #       inside itself, a number's arm after it (`_ended_at_semi`)
+#       H13 - H17 a match, or its last arm, with no `}` ends where a statement stands (`_arm_none`): each statement below was an
+#       arm with an error; H18 the control, arms with values in a program with a `{` left open elsewhere
 #   J   6.8.4: a head with no body before its block's `}` leaves that brace (`_blk_body`, src/frontend/parse/ctrl.cyr): the
 #       file ran out of them ("expected '}', got end of file")
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
@@ -213,6 +215,15 @@
 # mutant: arm_of_a_word src/frontend/parse/switch.cyr _arm_stmt_tok "if (t == 23 || t == 50 || t == 58 || t == 59 || t == 76) { return 0; }" => "" -> "H10 "
 # mutant: arm_of_a_guard src/frontend/parse/switch.cyr _arm_brace "if (TOKTYP(S, k) == 15) {" => "if (k < 0) {" -> "H11 "
 # mutant: arm_after_a_number src/frontend/parse/pair_check.cyr _ended_at_semi "if (_arm_arrow(S, e + 1) == e + 1) { return 0; }" => "return 0;" -> "H12 "
+# mutant: match_runs_on src/frontend/parse/switch.cyr PARSE_MATCH "elif (_arm_none(S, GTI(S)) == 1) { _arm_no_close(S); mgo = 0; }" => "" -> "H13 "
+# mutant: match_end_latched src/frontend/parse/switch.cyr _arm_no_close "if (pb == 0) { _panic = 0; }" => "" -> "H16 "
+# mutant: match_ends_at_an_if src/frontend/parse/switch.cyr _arm_none "if (t == 15) { f = 1; } elif" => "if" -> "H18 "
+# mutant: match_if_unread src/frontend/parse/switch.cyr _arm_none "if (t == 15) { f = 1; }" => "if (t == 15) { return 0; }" -> "H15 "
+# mutant: match_assignment src/frontend/parse/switch.cyr _arm_none "            return 1;\n" => "            return 0;\n" -> "H16 "
+# mutant: match_arrow src/frontend/parse/switch.cyr _arm_none "if (TOKTYP(S, k + 1) == 20) { return 0; }" => "" -> "H18 "
+# mutant: match_call src/frontend/parse/switch.cyr _arm_none "if (t == 5) { return 1; }" => "if (t == 5) { return 0; }" -> "H16 "
+# mutant: match_block src/frontend/parse/switch.cyr _arm_none "if (t == 13 || t == 48 || t == 106 || t == 123) { return 1; }" => "" -> "H17 "
+# mutant: match_own_braces src/frontend/parse/switch.cyr _arm_none "if (_lx_br <= 0) { return 0; }" => "" -> "H19 "
 # mutant: arm_arrow_unsought src/frontend/parse/switch.cyr _arm_open "STI(S, _arm_arrow(S, GTI(S)));" => "" -> "H4 "
 # mutant: body_takes_the_brace src/frontend/parse/ctrl.cyr _blk_body "if (PEEKT(S) == 14) { return 0; }" => "" -> "J1 "
 # mutant: do_said_twice src/frontend/parse/ctrl.cyr PARSE_DO "elif (GTI(S) != bt) {" => "else {" -> "J3 "
@@ -1565,6 +1576,92 @@ row H12 "a one-statement arm refused inside itself, then \`3 =>\`" 'fn f(): i64 
 error:<source>:3:26: unexpected ';'
 error:<source>:3:39: $UY
 error:<source>:7:22: $UZ"
+row H13 "a match with no \`}\`, the statements after it" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 1 => { q = 5; } _ => { q = 1; }
+    var y = q;
+    var b = yy;
+    while (y > 100) { y = y - 1; }
+    if (y == 2) { y = 3; }
+    return y;
+}
+'"$UGF" "error:<source>:4:5: expected '}', got var
+error:<source>:5:13: $UY
+error:<source>:10:22: $UZ"
+row H14 "... its last arm with none" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 1 => { q = 5; } _ => { q = 1; }
+    for (var i = 0; i < 2; i = i + 1) { q = yy; }
+    return q;
+}
+'"$UGF" "error:<source>:4:5: expected '}', got for
+error:<source>:4:45: $UY
+error:<source>:7:22: $UZ"
+row H15 "... an if statement first, with an else, and the fn's last" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 1 => { q = 5; }
+    if (q == 2) { q = 3; } else { q = 4; }
+    q = yy;
+    return q;
+}
+fn h(q: i64): i64 {
+    match (q) { 1 => { q = 5; }
+    if (q == 2) { return 3; }
+}
+'"$UGF" "error:<source>:4:5: expected '}', got if
+error:<source>:5:9: $UY
+error:<source>:10:5: expected '}', got if
+error:<source>:12:22: $UZ"
+row H16 "... an assignment, and a call" 'fn f(): i64 { var q = 2;
+    match (q) { 1 => { q = 5; }
+    q = if (q) { 1 } else { 2 };
+    q = yy;
+    return q;
+}
+fn h(q: i64): i64 {
+    match (q) { 1 => { q = 5; }
+    f();
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:3:5: expected '}', got identifier 'q'
+error:<source>:4:9: $UY
+error:<source>:9:5: expected '}', got identifier 'f'
+error:<source>:10:9: $UY
+error:<source>:13:22: $UZ"
+row H17 "... a block, a defer" 'fn f(): i64 { var q = 2;
+    match (q) { 1 => { q = 5; }
+    { q = 3; }
+    q = yy;
+    return q;
+}
+fn h(q: i64): i64 {
+    match (q) { 1 => { q = 5; }
+    defer { q = 3; }
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:3:5: expected '}', got '{'
+error:<source>:4:9: $UY
+error:<source>:9:5: expected '}', got defer
+error:<source>:10:9: $UY
+error:<source>:13:22: $UZ"
+row H18 "control: arms with values, a \`{\` open elsewhere" 'fn f(): i64 { var q = 2;
+    match (q) { if (q) { 1 } else { 2 } => { q = 5; } f() => { q = yy; } 3 : { q = 6; } _ => { q = 1; } }
+    return q;
+}
+fn g(): i64 { if (1 == 1) { return zz; }
+' "error:<source>:2:68: $UY
+error:<source>:2:76: expected '=', got ':'
+error:<source>:5:36: $UZ
+error:<source>:5:41: expected '}', got end of file"
+row H19 "control: a statement in a match with its \`}\`" 'fn f(): i64 { var q = 2;
+    match (q) { 1 => { q = 5; } var y = 2; _ => { q = yy; } }
+    return q;
+}
+'"$UGF" "error:<source>:2:33: unexpected var
+error:<source>:2:55: $UY
+error:<source>:5:22: $UZ"
 row J1 "an if with no body before the \`}\`" 'fn f(): i64 {
     var q = 2;
     { if (q) }
@@ -1654,8 +1751,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 185 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 741 ] || bad "floor: $((pass + fail)) row-legs ran (floor 741) - rows or legs were lost"
+# The corpus floor: 192 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 769 ] || bad "floor: $((pass + fail)) row-legs ran (floor 769) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

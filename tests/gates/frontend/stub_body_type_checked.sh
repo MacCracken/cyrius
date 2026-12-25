@@ -689,7 +689,7 @@ no E10 "a body left open: the file's end, and nothing of the check's own tokens 
 }
 $MN" "${E}10:1: fn 'main' is defined inside fn 'g'; define it at top level
 ${E}11:21: expected '}', got end of file
-${E}8:5: unexpected return"
+${E}8:5: expected '}', got return"
 no E11 "a match arm with no brace: that alone (it ran on to the file's end, and into the check's own tokens)" "${DH}fn g<T>(x: T, n: i64): i64 {
     match x.a { 1 => n = 2; }
     return x.a;
