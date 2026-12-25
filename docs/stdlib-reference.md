@@ -2634,7 +2634,7 @@ every other fn is -2, on riscv64 Linux as on every other target (`sbi_write` and
 | `sbi_putc` | `sbi_putc(c) → 0/error` | The low byte of `c` to the firmware's console: by the debug console extension, or by the old console call where the firmware lacks it or refuses the byte. A firmware may have neither: an error, and nothing printed |
 | `sbi_write` | `sbi_write(p, n) → 0/error` | The `n` bytes at `p`; stops at the first that does not go out |
 | `sbi_puts` | `sbi_puts(s) → 0/error` | The NUL-terminated string `s` |
-| `sbi_shutdown` | `sbi_shutdown() → error` | The machine off, by the system reset extension or, where that is missing, the old shutdown call. Comes back only when it fails |
+| `sbi_shutdown` | `sbi_shutdown() → error` | The machine off, by the system reset extension or, where that is missing, the old shutdown call. Comes back only when it fails; a firmware that cannot power its machine off stops the core |
 | `sbi_reboot` | `sbi_reboot() → error` | A cold reboot, by the system reset extension. Comes back only when it fails |
 | `sbi_boot_hart` | `sbi_boot_hart() → hart` | The number of the core the image runs on, as the firmware passed it; not always 0 |
 | `sbi_boot_dtb` | `sbi_boot_dtb() → addr/0` | The device tree the firmware passed (big-endian, 0xD00DFEED first) |

@@ -145,6 +145,8 @@ if (sbi_boot_dtb() == 0) { sbi_puts("none"); }
 else { if (load32(sbi_boot_dtb()) == 0xEDFE0DD0) { hex(sbi_boot_dtb()); } else { sbi_puts("not one"); } }
 
 # Which of the firmware's calls carried this text, and which one ends the run: a board's firmware may lack the new ones.
+# With the old shutdown call the board may stay on: a firmware that has no power off stops the core there. So this line
+# comes before the call.
 sbi_puts("\nconsole: ");
 if (sbi_has(0x4442434E) == 1) { sbi_puts("the debug console extension"); } else { sbi_puts("the old console call"); }
 sbi_puts("\npower off: ");

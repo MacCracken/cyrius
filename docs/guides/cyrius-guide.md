@@ -9149,6 +9149,9 @@ A firmware may have neither. Then `sbi_puts` answers an error and the screen sta
 of the device tree. `sbi_call(ext, fid, x0, x1, x2)` makes any other call. Outside a riscv64 kernel image, in a riscv64
 Linux program too, these calls ask nobody and answer -2 (`sbi_has` and `sbi_boot_dtb` 0).
 
+Some firmware cannot power its machine off. There `sbi_shutdown()` stops the core and does not come back, and the machine
+stays on.
+
 `programs/boot_sbi.cyr` is a whole program for QEMU and for a board. It takes a trap in a handler of its own and returns
 from it with `sret`, says which core it runs on and which of the two calls carries its text, and powers the machine off.
 

@@ -92,7 +92,8 @@ fn sbi_puts(s: cstring): i64 {
 }
 
 # The machine off. It does not come back when it works; the answer is the error. A firmware without the system reset
-# extension is asked by the old shutdown call.
+# extension is asked by the old shutdown call. Where the firmware cannot power its machine off, that call does not come
+# back either: OpenSBI stops the core and the machine stays on. So nothing that must still run goes behind this one.
 fn sbi_shutdown(): i64 {
     if (sbi_has(_SBI_SRST) == 1) { return sbi_call(_SBI_SRST, 0, 0, 0, 0); }
     return sbi_call(8, 0, 0, 0, 0);
