@@ -22,13 +22,20 @@
 #   SOURCE_COMMIT   (written by install.sh since 6.6.4) must be the tag's commit and clean
 # Untagged slots (an in-flight bump) are reported, not judged.
 #
+# ANOTHER MACHINE'S SLOT (6.8.4). The tag tracks x86_64 Linux programs, and an install on another machine unpacked that
+# machine's archive. When bin/cycc is an ELF for another processor, or a Mach-O, the programs are named and not judged;
+# lib/, the shell twin and the stamp are judged as in any slot; and --restore refuses. Through 6.8.3 the report called
+# such a slot BAD, and --restore wrote the x86_64 cycc and cross-bins over its programs and said OK. Everything else in
+# bin/cycc (a damaged file, a text file, none) is judged, and so is a slot that has an x86_64 Linux program beside a
+# foreign bin/cycc: it is an x86_64 slot with a wrong file in it. CHANGELOG [6.8.4]
+#
 #   sh scripts/verify-store.sh                 # report; exit 1 on any mismatch
 #   sh scripts/verify-store.sh --restore 6.6.2 # rewrite lib/ + tracked bins (+ the twin) of that slot
 #                                               #   from the tag, re-assemble its cybs, and
 #                                               #   rebuild its cross-bins from the tag's
 #                                               #   sources with the tag's cycc
 # CYRIUS_HOME overrides the store (default $HOME/.cyrius). --restore never touches a slot
-# whose tag does not exist, and prints every file it changes.
+# whose tag does not exist, or whose programs are another machine's, and prints every file it changes.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -68,10 +75,17 @@ _tag_release_bins() {
 # script reported them OK.
 # $1 = version, $2 = out. 0 = built · 2 = cannot judge here (not at the tag, or this host
 # cannot run the x86-64 Linux seed) · 1 = the tag's seed failed on its own source.
+# 6.8.4: whether the host can run it is asked by starting it, as scripts/install.sh asks (the same words); `uname` was
+# asked, and a machine with an x86_64 emulator judged no cybs. An x86_64 Linux host that cannot start it is a failure.
+_seed_starts() {   # _seed_starts <the seed>
+    [ -f "$1" ] || return 0
+    chmod +x "$1" 2>/dev/null || true
+    [ "$("$1" < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ]
+}
 _tag_cybs() {
     git cat-file -e "refs/tags/$1:bootstrap/cybs.cyr" 2>/dev/null && git cat-file -e "refs/tags/$1:bootstrap/asm" 2>/dev/null || return 2
-    [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || return 2
-    git show "refs/tags/$1:bootstrap/asm" > "$WK/seed" && chmod +x "$WK/seed" || return 1
+    git show "refs/tags/$1:bootstrap/asm" > "$WK/seed" || return 1
+    _seed_starts "$WK/seed" || { [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] && return 1; return 2; }
     git show "refs/tags/$1:bootstrap/cybs.cyr" | "$WK/seed" > "$2" 2>/dev/null && [ -s "$2" ] || return 1
     chmod +x "$2"
 }
@@ -80,22 +94,32 @@ _tag_cybs() {
 _TWIN_SINCE=6.7.3
 _twin_shipped() { [ "$(printf '%s\n%s\n' "$1" "$_TWIN_SINCE" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$_TWIN_SINCE" ]; }
 
-verify_slot() {   # $1 = version
-    v=$1; slot="$STORE/versions/$v"; slots=$((slots+1))
-    if ! git rev-parse -q --verify "refs/tags/$v" >/dev/null 2>&1; then
-        printf '  %-8s untagged (in flight) — not judged\n' "$v"; return 0
-    fi
-    judged=$((judged+1)); n_lib=0; n_bad=0; n_missing=0; n_extra=0; n_bin_bad=0
-    # lib: every file at the tag must be in the slot and identical; every slot file must be at the tag
-    for rel in $(git ls-tree -r --name-only "refs/tags/$v" lib/ 2>/dev/null | grep '\.cyr$'); do
-        n_lib=$((n_lib+1)); f="$slot/${rel}"
-        if [ ! -f "$f" ]; then n_missing=$((n_missing+1)); [ "$MODE" = report ] && printf '    MISSING   %s\n' "$rel"; continue; fi
-        if ! git show "refs/tags/$v:$rel" | cmp -s - "$f"; then n_bad=$((n_bad+1)); [ "$MODE" = report ] && printf '    DIFFERS   %s\n' "$rel"; fi
-    done
-    for f in $(find "$slot/lib" -type f -name '*.cyr' 2>/dev/null); do
-        rel="lib/${f#$slot/lib/}"
-        git cat-file -e "refs/tags/$v:$rel" 2>/dev/null || { n_extra=$((n_extra+1)); [ "$MODE" = report ] && printf '    NOT-AT-TAG %s\n' "$rel"; }
-    done
+# What program image the file $1 is: "an x86_64 ELF", "a riscv64 ELF", "a Mach-O" ..., nothing when it is none.
+_image() {
+    _ih=$(od -An -tx1 -N20 "$1" 2>/dev/null | tr -d ' \n')
+    case "$_ih" in
+        7f454c46*) ;;
+        cffaedfe*) echo "a Mach-O"; return ;;
+        *) return ;;
+    esac
+    _im=$(printf '%s' "$_ih" | cut -c37-40)   # e_machine, bytes 18 and 19
+    case "$_im" in
+        3e00) echo "an x86_64 ELF" ;;
+        b700) echo "an aarch64 ELF" ;;
+        f300) echo "a riscv64 ELF" ;;
+        ????) echo "an ELF for machine 0x$(printf '%s' "$_im" | cut -c3-4)$(printf '%s' "$_im" | cut -c1-2)" ;;
+    esac
+}
+# What the programs of slot $1 are when they are another machine's (see the header), nothing when they are judged here.
+_foreign_programs() {
+    _fp=$(_image "$1/bin/cycc")
+    case "$_fp" in ""|"an x86_64 ELF") return ;; esac
+    for _ff in "$1"/bin/*; do [ "$(_image "$_ff")" = "an x86_64 ELF" ] && return; done
+    echo "$_fp"
+}
+
+# The tracked programs, the seed and cybs of slot $slot against tag $v: counts in n_bin_bad, sets cybs_judged.
+_judge_bins() {
     # tracked bins
     for b in $(_tag_tracked_bins "$v"); do
         [ -f "$slot/bin/$b" ] || continue
@@ -106,7 +130,6 @@ verify_slot() {   # $1 = version
         if ! git show "refs/tags/$v:bootstrap/asm" | cmp -s - "$slot/bin/asm"; then n_bin_bad=$((n_bin_bad+1)); [ "$MODE" = report ] && printf '    DIFFERS   bin/asm (tracked at the tag as bootstrap/asm)\n'; fi
     fi
     # cybs — rebuilt from the tag and compared (see _tag_cybs)
-    cybs_judged=0
     if [ -f "$slot/bin/cybs" ]; then
         _tag_cybs "$v" "$WK/cybs"; crc=$?
         if [ "$crc" -eq 0 ]; then
@@ -116,6 +139,27 @@ verify_slot() {   # $1 = version
             cybs_judged=1; n_bin_bad=$((n_bin_bad+1)); printf '    FAIL      bin/cybs: the tag'"'"'s seed did not assemble the tag'"'"'s bootstrap/cybs.cyr\n'
         fi
     fi
+}
+
+verify_slot() {   # $1 = version
+    v=$1; slot="$STORE/versions/$v"; slots=$((slots+1))
+    if ! git rev-parse -q --verify "refs/tags/$v" >/dev/null 2>&1; then
+        printf '  %-8s untagged (in flight) — not judged\n' "$v"; return 0
+    fi
+    judged=$((judged+1)); n_lib=0; n_bad=0; n_missing=0; n_extra=0; n_bin_bad=0
+    cybs_judged=0; bins_word="verified bins ok"
+    foreign=$(_foreign_programs "$slot")
+    # lib: every file at the tag must be in the slot and identical; every slot file must be at the tag
+    for rel in $(git ls-tree -r --name-only "refs/tags/$v" lib/ 2>/dev/null | grep '\.cyr$'); do
+        n_lib=$((n_lib+1)); f="$slot/${rel}"
+        if [ ! -f "$f" ]; then n_missing=$((n_missing+1)); [ "$MODE" = report ] && printf '    MISSING   %s\n' "$rel"; continue; fi
+        if ! git show "refs/tags/$v:$rel" | cmp -s - "$f"; then n_bad=$((n_bad+1)); [ "$MODE" = report ] && printf '    DIFFERS   %s\n' "$rel"; fi
+    done
+    for f in $(find "$slot/lib" -type f -name '*.cyr' 2>/dev/null); do
+        rel="lib/${f#$slot/lib/}"
+        git cat-file -e "refs/tags/$v:$rel" 2>/dev/null || { n_extra=$((n_extra+1)); [ "$MODE" = report ] && printf '    NOT-AT-TAG %s\n' "$rel"; }
+    done
+    if [ -n "$foreign" ]; then bins_word="no program judged"; else _judge_bins; fi
     # the shell twin (6.7.3, the cyriusly cmdtools CWD-script bug) — what the compiled cyriusly's `cmdtools` runs
     if git cat-file -e "refs/tags/$v:scripts/cyriusly" 2>/dev/null; then
         if [ -f "$slot/scripts/cyriusly" ]; then
@@ -139,26 +183,27 @@ verify_slot() {   # $1 = version
             *)             stamp="commit ${sc%% *}"; [ "$tm" = "yes" ] && stamp="$stamp (inputs == tag)" || { stamp="$stamp (inputs DRIFTED)"; stamp_bad=1; } ;;
         esac
     else
-        stamp="no-stamp(pre-6.6.4: cross-bins unverifiable)"
+        stamp="none (install.sh --refresh-only writes one, since 6.6.4)"
     fi
     # every installed bin NOT verified above, by name — bins as well as cross-bins. This line
     # used to name the cross-bins only, so 15 untracked `bins` (cybs among them) were neither
     # checked nor mentioned and an OK read as if they had been. CHANGELOG [6.6.20]
-    cross_note=""
+    cross_note=""; why="untracked, judged by the stamp only"
+    [ -z "$foreign" ] || why="no x86_64 Linux programs: bin/cycc is $foreign"
     for cb in $(_tag_release_bins "$v"); do
         [ -f "$slot/bin/$cb" ] || continue
-        git cat-file -e "refs/tags/$v:build/$cb" 2>/dev/null && continue   # tracked at the tag: verified above
+        [ -z "$foreign" ] && git cat-file -e "refs/tags/$v:build/$cb" 2>/dev/null && continue   # tracked at the tag: verified above
         [ "$cb" = cybs ] && [ "$cybs_judged" = 1 ] && continue              # rebuilt + compared above
         cross_note="$cross_note $cb"
     done
     total_bad=$((n_bad+n_missing+n_extra+n_bin_bad+stamp_bad))
     if [ "$total_bad" -eq 0 ]; then
-        printf '  %-8s OK   lib %d/%d · verified bins ok · stamp %s' "$v" "$n_lib" "$n_lib" "$stamp"
+        printf '  %-8s OK   lib %d/%d · %s · stamp %s' "$v" "$n_lib" "$n_lib" "$bins_word" "$stamp"
     else
         printf '  %-8s BAD  lib differs %d, missing %d, not-at-tag %d · bins differ %d · stamp %s' "$v" "$n_bad" "$n_missing" "$n_extra" "$n_bin_bad" "$stamp"
         bad=$((bad+1))
     fi
-    [ -n "$cross_note" ] && printf ' · NOT verified (untracked, judged by the stamp only):%s' "$cross_note"
+    [ -n "$cross_note" ] && printf ' · NOT verified (%s):%s' "$why" "$cross_note"
     printf '\n'
     return 0
 }
@@ -167,6 +212,11 @@ restore_slot() {   # $1 = version
     v=$1; slot="$STORE/versions/$v"
     git rev-parse -q --verify "refs/tags/$v" >/dev/null 2>&1 || { echo "error: no tag $v — refusing to restore" >&2; exit 2; }
     [ -d "$slot" ] || { echo "error: no slot $slot" >&2; exit 2; }
+    foreign=$(_foreign_programs "$slot")
+    if [ -n "$foreign" ]; then
+        echo "error: the programs of $slot are no x86_64 Linux ones (bin/cycc is $foreign), and --restore writes only those: refusing to restore, nothing was changed. On the machine they are for: cyriusly install $v" >&2
+        exit 2
+    fi
     echo "restoring $slot from tag $v"
     changed=0
     for rel in $(git ls-tree -r --name-only "refs/tags/$v" lib/ 2>/dev/null | grep '\.cyr$'); do

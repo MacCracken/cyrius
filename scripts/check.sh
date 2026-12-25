@@ -2133,6 +2133,7 @@ _chk_gate "$ROOT/tests/gates/concurrency/thread_stack_no_huge_page.sh"
 # "6.6.2" stdlib was 6.6.3's byte for byte and "6.6.3"'s cross-compilers were built two
 # commits before the tag. The guard refuses when tag exists ∧ tree drifted ∧ destination
 # live; `scripts/verify-store.sh` audits every tagged slot against its tag (+ `--restore`).
+# 6.8.4: a slot of another machine's programs (an ELF that is not x86_64, a Mach-O) is not judged by them, and not restored.
 # ⚠ Runs entirely in a mktemp mini-repo against a mktemp store — never the live ~/.cyrius.
 _chk_gate "$ROOT/tests/gates/toolchain/released_slot_written_from_tag.sh"
 

@@ -175,7 +175,7 @@ check "D3 bootstrap.sh: rc 1, one error line that names the machine, the install
 # D4: every shell script that asks the question asks it in the same words (indentation aside)
 ASK=$(grep -rlE '^ *_seed_starts\(\) \{' bootstrap scripts | LC_ALL=C sort | tr '\n' ' ')
 for f in $ASK; do sed -n '/^ *_seed_starts() {/,/^ *}$/p' "$f" | sed 's/^ *//' | cksum; done | sort -u > "$T/asks"
-check "D4 _seed_starts has one text in the scripts that ask" "bootstrap/bootstrap.sh scripts/cyriusly scripts/install.sh : 1" "$ASK: $(wc -l < "$T/asks" | tr -d ' ')"
+check "D4 _seed_starts has one text in the scripts that ask" "bootstrap/bootstrap.sh scripts/cyriusly scripts/install.sh scripts/verify-store.sh : 1" "$ASK: $(wc -l < "$T/asks" | tr -d ' ')"
 
 echo ""
 if [ "$fails" -gt 0 ]; then

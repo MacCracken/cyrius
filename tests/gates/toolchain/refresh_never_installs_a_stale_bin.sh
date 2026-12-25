@@ -23,6 +23,9 @@
 #           tag's bootstrap/asm, is BAD with both named; untracked bins are NAMED as unverified
 #           (and cybs is not among them); --restore re-assembles cybs + restores asm; the report
 #           is then clean (anti-vacuous: a correct slot verifies OK)
+#   axis 4u 6.8.4: whether this machine can rebuild cybs is asked by starting the tag's seed, not of `uname`: with a
+#           `uname` that says aarch64 (a machine with an x86_64 emulator) the foreign cybs is still BAD; a seed that does
+#           not start leaves cybs named as not verified there, and is a FAIL on x86_64 Linux
 #
 # 6.6.20 (RS-03). `_rebuild_stale`'s dependency roots were per-bin — "lib" for programs/<bin>,
 # "lib cbt" for `cyrius` — while programs/cyrius-lsp.cyr includes cbt/srcscan.cyr (6.6.10),
@@ -66,6 +69,8 @@
 # mutant: rv_no_refresh_rule scripts/install.sh - "            cycc_riscv64) _rebuild_stale \"cycc_riscv64\" \"src/main_riscv64.cyr\" ;;" => "           " -> "axis 15: scripts/install.sh --refresh-only"
 # mutant: rv_no_source_install scripts/install.sh - "        _build_tool \"cycc_riscv64\" \"src/main_riscv64.cyr\"\n" => "        :\n" -> "axis 15: scripts/install.sh's source install"
 # mutant: rv_no_restore scripts/verify-store.sh restore_slot "            cycc_riscv64) srcf=src/main_riscv64.cyr ;;\n" => "" -> "axis 15: scripts/verify-store.sh --restore"
+# mutant: cybs_asks_uname scripts/verify-store.sh _tag_cybs "    _seed_starts \"$WK/seed\" || {" => "    chmod +x \"$WK/seed\"; [ \"$(uname -m)\" = x86_64 ] || {" -> "axis 4u"
+# mutant: dead_seed_passes scripts/verify-store.sh _tag_cybs "[ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ] && return 1; return 2;" => "return 2;" -> "axis 4u"
 # mutant: slot_before_the_bins scripts/install.sh - "    _R_BINS=$(_parse_release_array bins)\n" => "    _R_BINS=$(_parse_release_array bins)\n    mkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n" -> "axis 2"
 #
 # Mutation ledger (MEASURED in a scratch ROOT at 6.6.20 — re-run, don't trust):
@@ -181,6 +186,16 @@ if [ "$rc" -ne 0 ] && grep -q 'DIFFERS   bin/cybs' "$W/a4.out" && grep -q 'DIFFE
    && ! grep -q 'NOT verified.* cybs' "$W/a4.out"; then
     ok "verify-store: a slot with a foreign cybs and seed is BAD, both named; the untracked cyrfmt is named as unverified"
 else bad "axis 4 (rc=$rc): $(cat "$W/a4.out")"; fi
+mkdir -p "$W/ustub"; printf '#!/bin/sh\n[ "${1:-}" = -m ] && { echo aarch64; exit 0; }\nexec "%s" "$@"\n' "$(command -v uname)" > "$W/ustub/uname"; chmod +x "$W/ustub/uname"
+rc=0; ( cd "$R" && PATH="$W/ustub:$PATH" CYRIUS_HOME="$H4" sh scripts/verify-store.sh > "$W/a4u.out" 2>&1 ) || rc=$?
+R4="$W/repo4"; git clone -q "$R" "$R4"; printf '\376\377' | dd of="$R4/bootstrap/asm" bs=1 seek=18 conv=notrunc 2> /dev/null
+( cd "$R4" && git -c user.email=t@t -c user.name=t commit -qam "a seed for no machine" && git tag -f 9.9.9 > /dev/null )
+( cd "$R4" && PATH="$W/ustub:$PATH" CYRIUS_HOME="$H4" sh scripts/verify-store.sh > "$W/a4v.out" 2>&1 ) || true
+( cd "$R4" && CYRIUS_HOME="$H4" sh scripts/verify-store.sh > "$W/a4w.out" 2>&1 ) || true
+if [ "$rc" -ne 0 ] && grep -q 'DIFFERS   bin/cybs' "$W/a4u.out" && ! grep -q 'bin/cybs' "$W/a4v.out" && grep -q 'NOT verified.* cybs' "$W/a4v.out" \
+   && grep -q 'FAIL      bin/cybs' "$W/a4w.out"; then
+    ok "verify-store: the seed is started to find out whether cybs can be rebuilt, whatever uname says; one that does not start is named, and a FAIL on x86_64 Linux"
+else bad "axis 4u (rc=$rc): $(tail -2 "$W/a4u.out" | tr '\n' '|') / $(tail -2 "$W/a4v.out" | tr '\n' '|') / $(grep cybs "$W/a4w.out" | tr '\n' '|')"; fi
 rc=0; ( cd "$R" && CYRIUS_HOME="$H4" sh scripts/verify-store.sh --restore 9.9.9 > "$W/a4r.out" 2>&1 ) || rc=$?
 rc2=0; ( cd "$R" && CYRIUS_HOME="$H4" sh scripts/verify-store.sh > "$W/a4b.out" 2>&1 ) || rc2=$?
 if [ "$rc" -eq 0 ] && cmp -s "$S4/bin/cybs" "$W/cybs.expected" && cmp -s "$S4/bin/asm" "$ROOT/bootstrap/asm" \
