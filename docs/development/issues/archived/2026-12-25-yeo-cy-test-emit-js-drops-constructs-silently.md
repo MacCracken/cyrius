@@ -1,6 +1,8 @@
-# `--emit-js` drops or breaks constructs it has parsed (`static`, `get` / `set`, `function*`, `extends`, `enum`, …) and exits 0 — OPEN
+# `--emit-js` drops or breaks constructs it has parsed (`static`, `get` / `set`, `function*`, `extends`, `enum`, …) and exits 0 — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed 2026-12-25; every row below was run that day on the released 6.8.3 (`cycc --emit-js`,
+> ✅ **RESOLVED in v6.8.4** (the user's D1). Each filed row comes out right or is refused by name with exit 1 and nothing on stdout. Rows: `emit_js_rows.sh`, and what is written is run by `emit_js_runs_under_node.sh`. CHANGELOG [6.8.4])
+
+**Status:** ✅ **RESOLVED in v6.8.4** (see the banner). Was: 🟡 **OPEN** — filed 2026-12-25; every row below was run that day on the released 6.8.3 (`cycc --emit-js`,
 exit 0 and nothing on stderr for each).
 **Placement:** 6.8.4 — the TypeScript lane, with [its sibling](2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md) (placed at the 6.8.4 open, 2026-12-25) — never 7.x.
 **Decision (user, 2026-12-25, at the 6.8.4 open):** D1 — each filed row comes out right or is refused by name.

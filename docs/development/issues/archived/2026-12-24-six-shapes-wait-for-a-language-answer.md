@@ -1,6 +1,8 @@
-# Six shapes one rule refuses and the shape beside it takes: each waits for a language answer — OPEN
+# Six shapes one rule refuses and the shape beside it takes: each waits for a language answer — RESOLVED
 
-**Status:** 🟡 **OPEN** — each row reproduced 2026-12-24 on 6.8.1 and on 6.8.2's compiler, x86_64 Linux: the same on both.
+> ✅ **RESOLVED in v6.8.4** (the user's D3 – D8, one round, 2026-12-25). Rows 1 to 5 are refused, each once, at its place and in the words of the shape beside it: a second `var` in a top-level block, a struct over 8 bytes into an enum, `cstring`, `Vec`, `Result`, `Option` or `Tagged` parameter, a struct literal under a declared type that is no struct, a parameter named twice, and a stray `;` in an if value's branch of a generic that nothing calls. Row 6 compiles: a global's type may name a struct below it. Rows: `one_declaration_per_scope.sh`, `struct_and_word_arguments.tcyr`, `struct_literal_type_refused.sh`, `parameter_named_once.sh`, `stub_body_type_checked.sh`, `zone_literal_above_its_struct.sh`. CHANGELOG [6.8.4])
+
+**Status:** ✅ **RESOLVED in v6.8.4** (see the banner). Was: 🟡 **OPEN** — each row reproduced 2026-12-24 on 6.8.1 and on 6.8.2's compiler, x86_64 Linux: the same on both.
 **Placement:** 6.8.4 — the language lane (placed at the 6.8.4 open, 2026-12-25) — never 7.x.
 **Decision (user, 2026-12-25, at the 6.8.4 open):** D3 - D8 — rows 1, 2, 3, 4 and 5 are refused, as the shape beside each is; row 6 is accepted.
 **Discovered:** 2026-12-23 and 24, lane lang of 6.8.2 and its review, beside D2, D4 and the literal above its struct.

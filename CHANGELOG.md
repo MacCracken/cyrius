@@ -4,6 +4,544 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — 6.8.4 in flight
+
+**riscv64 is finished as a platform, and aarch64 and riscv64 have what only x86_64 had.** A riscv64 Linux machine installs cyrius from a release of
+its own, and the compiler writes a riscv64 kernel image. On both processors an `async fn` may await in its own body, and `CYRIUS_DCE=1` takes out the
+code that nothing calls. Five shapes that the language took although a rule beside them refuses their like are refused now, and one that it refused is
+taken. `cycc --emit-js` writes every token of a TypeScript file or refuses the file by name. In four folded libraries the waits that never ended where
+the clock cannot be read end. The library's modules have once what they had copies of.
+
+Decisions, the user's of 2026-12-25 (one round, at the open):
+- **D1** what 6.8.4 holds: the native riscv64 release, the bare-metal target, the four fold releases, the six shapes, the `--emit-js` filings (each
+  filed row comes out right or is refused by name), dead code taken out for aarch64 and riscv64, coroutines there, and what changes no behaviour of
+  the stdlib review's S2. Not in it: the error conventions, the allocator files, the removal of a public name.
+- **D2** `syscall(..)` in a riscv64 kernel image takes a trap, as on x86_64 and aarch64: the program's own handler can serve it, and without one the
+  image stops there. It never reaches the firmware. An exit stops the core.
+- **D3** a second `var y` in a block written outside every fn is `duplicate variable`, as in a fn. An inner block may use the name again, and outside
+  every block nothing changes.
+- **D4** a struct over 8 bytes passed to a parameter typed as an enum, `cstring`, `Vec`, `Result`, `Option` or `Tagged` is refused.
+- **D5** `var x: i64 = Foo { .. }` is refused, for every declared type that is not a struct.
+- **D6** one parameter name used twice is refused, `_` included: functions, methods, closures, traits. `fn f<T, T>` stays as it is.
+- **D7** a stray `;`, or anything past the one expression, in an if-expression's branch is refused where a generic is written, not at its first call.
+- **D8** a struct's type may be named above it in a global's declaration. Nothing that compiled changes meaning.
+- **D9** `asm { sret; }` is a riscv64 mnemonic, as `eret` is aarch64's.
+- **D10** sigil's `key_version_new` answers 0 where the clock cannot be read, and a rotation is refused with the old key as it was.
+- **D11** the agent pushes and tags the four fold releases. It changes no program.
+- After the round: a captured struct's bare name in a closure stays what it is, the address of the closure's copy ("Leave it out"). How it should work
+  is open.
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- **riscv64 ships:** the archive has what aarch64's has, `cycc_cx` and no other cross compiler, and one script writes it, on x86_64 (a1) · a machine
+  where the seed cannot start has no source install and is told so; the seed is started to find out (a2) · the board installs the archive in the
+  release gate (a3) · an install makes `versions/<v>` only when the archive holds a `bin/` and a `lib/` (a4) · `verify-store.sh` neither judges nor
+  restores another machine's programs (a5); a slot with no compiler is BAD.
+- **riscv64 boots:** the target has two names, `-elf` and `-bin`, and one flat image for QEMU and for a board (a15) · D2 in detail: a Linux call's
+  registers, the 4-byte `ebreak`, for a call by its name the number aarch64's image has; 60, 1093, 1094 and the end stop the core (a16) · the run on
+  a board is one manual run of the user's (a17) · outside a kernel image every call of `lib/sbi.cyr` fails without asking · a load base that is no
+  multiple of 4096 above 0 is refused · `--riscv64` beside such a target names the same target.
+- **aarch64 and riscv64:** one pass takes the dead code out for both, and arm64 macOS programs and aarch64 kernel images shrink with it; x86_64 keeps
+  its own pass (a19) · cx keeps refusing an `async fn` that awaits in its own body (a19) · in such a fn aarch64 and riscv64 refuse what x86_64 does.
+- **Folds:** each release is a patch on pin 6.8.3 (a12) · `sandhi_server_run_async` without a descriptor for its next runtime waits and asks again,
+  and stops only when its arena is what refused (a7) · `sandhi_http_pool_free` is new (a8) · `ganita_mat_print` answers the failed write's errno
+  (a9) · without a clock yantra's waits share one count (a10), and a deadline that a peer keeps alive by sending is not repaired (a11) ·
+  `keyring_add_key(kr, 0)` adds nothing (a14).
+- **Library:** without a clock a wait of the reactor that ran its whole time is taken off every parked deadline (a6) · the refactor takes the threads
+  family, the per-platform files and the helpers copied between modules, and no public name goes (a20) · a write to `CHAN_SIZE` changes nothing.
+- **Language:** a name that is a built-in type where it stands keeps that meaning above a struct of the same name (a18) · the crash of a vector verb
+  in a coroutine is repaired here (a13) · an assignment and a statement in an if value's branch go with D7's `;`.
+- **Beyond a decision's text**, each refuses programs that compiled:
+  - `return Ok(x);`, any other call that gives a `: stack` enum's tag and payload, and a `?` on one, in an `async fn` (a22). It completes the user's
+    D25 of 6.7.11 and D24 of 6.7.13, that an `async fn` returns one value. `return callptr(&f, ..);` and `return fncallN(&f, ..);` go with it, for an
+    f that gives `(a, b)` too: by the user's D26 of 6.7.17 they are f's own call.
+  - `break` and `continue` in a fn written inside a top-level loop, and `break` in one inside a top-level `switch` or `match`: the guide's rule since
+    6.6.7.
+  - More of what no call could make right in a generic that nothing calls: a syntax error behind an element of an `h: *T`, an error behind
+    `offsetof(T, f)`, a tuple literal under a type that is no tuple.
+  - `return` and what else a `#naked` body may not hold, in the instances of a `#naked` generic (a23).
+- **`--emit-js`:** a `const enum` is written as an object, first in its block · a character reference that TypeScript leaves as text is refused · a
+  field's value that reads a parameter property is refused, as for ES2022 · an import used only as a type and not marked `type` stays · `--lex-ts` and
+  `--parse-ts` refuse forms they took and TypeScript does not · what is nested or chained is bounded by the stack it uses.
+
+**⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.4 says how to migrate each.
+
+*Is refused now:*
+- A second declaration of one name in a top-level block (D3), a struct over 8 bytes into a parameter of one of the six types (D4), a struct literal
+  under a type that is no struct (D5), a parameter named twice (D6).
+- `break` or `continue` in a fn written inside a top-level loop, and `break` in one inside a top-level `switch` or `match`.
+- In a generic that nothing calls, or a trait default that no impl inherits: an if value's branch that is not one expression (D7), and an error that
+  could hide there.
+- In an `async fn`: `return Ok(x);` and every other return of a `: stack` enum's tag and payload, a `?` on a call that gives them, and
+  `return callptr(&f, ..);` or `return fncallN(&f, ..);` of an f that gives them or an `(a, b)` (a22).
+- In a `#naked` generic that uses its `T` as a struct: `return`, `defer`, `secret var` and what else a `#naked` body may not hold (a23).
+- By `--emit-js`: decorators, namespaces that hold values, tagged templates, `using`, an enum's value whose kind cannot be told, and what no
+  JavaScript engine loads; all of it was written wrong, or left out, at exit 0. Also two statements on one line with no `;` between them, `throw` with
+  its value on the next line, and very long chains, though their output ran. By `--lex-ts` and `--parse-ts`: the forms under *TypeScript* below.
+- `CYRIUS_INSTALL_TARBALL` with a path that is not there, an archive with an empty `bin/` or `lib/`, `scripts/ci.sh` on a machine that cannot start
+  x86_64 Linux programs, `verify-store.sh --restore` over another machine's slot, `cyrius self` and `cyrius soak` in a checkout whose `build/cycc` is
+  not this machine's.
+- A call of one of the 46 private (`_`) fns that are gone from `lib/`, and a program's own fn that has a new private one's name and other parameters.
+- A key and a rotation in sigil where the clock cannot be read (D10).
+
+*Answers something else:*
+- `--emit-js`: a file that came out wrong at exit 0 is right now, or refused. JSX text keeps its blanks, `&amp;` is `&`, `<menu.item/>` is the value.
+- With `CYRIUS_DCE=1` on aarch64 Linux, riscv64 Linux and arm64 macOS the program is smaller and its fns are at other addresses. The words of the
+  `N unreachable fns` note are new there.
+- In an aarch64 kernel image `&f`, a closure's address and `CYRIUS_SYMS` are the fn's own address, 16 higher than before.
+- The instances of a `#naked` generic have no frame (a23). A `#naked` fn that returns a struct over 16 bytes, or takes an `f64v2` or `f64v4`, finds
+  the result's address and the vector where the call put them, and nowhere else.
+- With `--allow-undef` the address of a fn that nothing defines is 0 on x86_64 and aarch64 (a24).
+- x86_64: in an `async fn` that awaits in its own body, a struct, an array, a `u128` or a slice named where a word is wanted is its first word, read
+  and written; it was the last one. A vector verb on the fn's own vector locals writes them, and a vector passed to a fn arrives whole.
+- `ganita_mat_print` and `mat_print` are 0 or a negative errno, -2 for a null matrix. `sandhi_server_run_async` goes on where it returned
+  `SANDHI_SERVER_FAIL_ALLOC` for want of a descriptor. On Safari a selector that does not parse is `YANTRA_ERR_ACTION` at once.
+- Where the clock cannot be read, waits of sandhi, sigil, yantra and `lib/async.cyr` that went on for ever end as a timeout.
+- `verify-store.sh` exits with 1 for any number of BAD slots; it was the number. `install.sh` on a riscv64 machine installs. `cycc_riscv64` gives an
+  image for `kernel;` and `CYRIUS_KERNEL=1`.
+- `CHAN_SIZE = n;` before `chan_new` changes nothing.
+- A program that is refused can list other errors than before.
+
+*Is accepted now:*
+- A global whose type names a struct, a union or an inline enum declared below it (D8). `asm { sret; }` for riscv64 (D9).
+
+### Added: riscv64 ships and boots
+
+- **There is a release for riscv64 Linux** (D1, a1): `cyrius-<v>-riscv64-linux.tar.gz`, with the 17 programs the aarch64 archive has. `install.sh` and
+  `cyriusly install` work on such a machine, and `cyrius build` there makes riscv64 programs with no option. It also builds `--target=cx`,
+  `--target=js` and the two bare-metal targets below. Through 6.8.3 `install.sh` refused there. It refuses a version before 6.8.4 in one line that
+  names 6.8.4. There is no source install: the seed is an x86_64 program.
+- **`cyrius build --target=riscv64-bare-metal-elf` makes a riscv64 kernel image, and `--target=riscv64-bare-metal-bin` the image alone** with its
+  64-byte boot header, for a loader that reads no ELF, as U-Boot's `booti` (D1, a15). It runs in supervisor mode above the firmware (OpenSBI). No
+  address in its code is absolute, so one flat file is for QEMU and for a board. x86_64 and riscv64 Linux build both; the Windows, macOS and aarch64
+  Linux CLIs refuse both by name. The gates boot both files under QEMU. **Nobody has run an image on a board yet** (a17).
+- **`cycc_riscv64` takes `kernel;` and `CYRIUS_KERNEL=1`**, which it refused by name. The program finds a 64 KiB stack, its zero globals cleared, the
+  float unit on and a trap vector that stops the core. `[sections] base`, or `CYRIUS_KERNEL_BASE`, is the address its ELF names, 0x80200000 when
+  nothing is set; one that is no multiple of 4096 above 0 is refused. `CYRIUS_KERNEL_FLAT=1` leaves the ELF out. A host-only module (`lib/fs.cyr`) is
+  refused by name, as in the other kernels.
+- **A `syscall(..)` in a riscv64 kernel image takes a trap** (D2, a16). The registers are a Linux call's and the instruction is the 4-byte `ebreak`,
+  so a trap handler of the program's own can serve it and return with `asm { sret; }` (D9; it had to be written as four raw bytes). Without a handler
+  the core stops at the first call, and the message of a `panic` is lost with it. Each call has, by its name, the number aarch64's image has.
+  `syscall(60, ..)`, 1093, 1094 and the end of the program stop the core with no trap. An `ecall` would call the firmware, which powers the machine
+  off for 8, Linux's `getxattr`.
+- **`lib/sbi.cyr`** (opt-in): the firmware's calls, for an image that has no driver yet. A console (`sbi_putc`, `sbi_write`, `sbi_puts`), power off
+  and restart (`sbi_shutdown`, `sbi_reboot`), what the firmware passed at the start (`sbi_boot_hart`, `sbi_boot_dtb`), and any other call (`sbi_has`,
+  `sbi_call`). In every other program, a riscv64 Linux one too, they ask nobody: the answer is -2, or 0 from `sbi_has` and `sbi_boot_dtb`. Where the
+  firmware cannot power its machine off, `sbi_shutdown` stops the core and the machine stays on.
+- **`programs/boot_sbi.cyr`**, a whole kernel image to begin with, on QEMU or on a board. It prints through the firmware, takes a trap and returns
+  from it, says which core it is on and which firmware calls it uses, and powers the machine off. Each line is printed when its step is done.
+
+### Added: coroutines on aarch64 and riscv64
+
+- **An `async fn` that awaits in its own body compiles for aarch64 (Linux and macOS) and riscv64** (D1). Both refused it by name, "mid-body suspend is
+  x86-only so far"; only an `async fn` that awaits nothing itself worked there. It gives x86_64's answers now, with narrow, struct, array, tuple and
+  vector locals, `defer`, closures, an `await` in the middle of an expression, and the reactor: the 94 coroutine programs of the gates print and exit
+  alike on all three machines (pi, rv, ecb). What x86_64 refuses in such a fn they refuse in the same words. The cx backend still refuses the fn
+  itself (a19), and says "is not supported here". `async` needs `CYRIUS_ASYNC=1`, as before. The frame
+  changes no byte of a program that has no such fn.
+
+### Added: smaller aarch64 and riscv64 programs
+
+- **`CYRIUS_DCE=1` takes the fns that nothing calls out of aarch64 Linux, riscv64 Linux and arm64 macOS programs** (D1, a19), with `--pie` and
+  `CYRIUS_WX=0` too. `cyrius build --dce` and `[build] dce = true` set the same flag. Through 6.8.3 it wrote `nop`s over them there, and the code kept
+  its size. `cyrlint` built with the flag is 199,968 B for aarch64 Linux (331,040 at 6.8.3), 285,984 for riscv64 (449,824) and 229,944 for arm64 macOS
+  (328,248). An aarch64 Linux file gets smaller in steps of 64 KiB, so one that loses less code than that can keep its size. Programs for Windows and
+  Intel macOS, `shared;` objects and x86_64 `--pie` still get `nop`s, and the note says why.
+- **An aarch64 `kernel;` image gets smaller with the flag too** (a19), and so does riscv64's, which is new in this release. An aarch64 image that
+  includes `lib/fmt.cyr` and calls nothing of it is 664 B; it was 49,688. The data follows the code, so it moves to lower addresses with it.
+- **The `N unreachable fns` note promises on these targets what the flag does.** Without it the note says `set CYRIUS_DCE=1 to eliminate`, where it
+  said `to NOP-fill them; no compaction on ..` and named the format. With it a second line says how much went: `note: 99448 bytes of dead code
+  eliminated`. In a build without the flag the note is all that this changes: `cyrlint` for each of the three is the same file, byte for byte.
+- **The `cyrius` CLI for aarch64 Linux, riscv64 Linux (D1) and arm64 macOS (a19) is built with the flag**, as x86_64 Linux's is since 6.7.20. The 383
+  fns that it never reaches (399 on macOS), nearly all of them the stdlib's, are not in it: 80 KB of code on aarch64 Linux, 136 KB on riscv64, 81 KB
+  on arm64 macOS. The files are 739,768 B (805,928 without the flag), 1,124,792 (1,260,584) and 754,232 (836,152). Every verb answers as before. The
+  CLIs for Windows and Intel macOS, and every other tool, are built without it.
+
+### Changed: the language
+
+- **A block written outside every fn declares a name once**
+  ([issue](docs/development/issues/archived/2026-12-24-six-shapes-wait-for-a-language-answer.md), D3). `if (q == 2) { var y = 7; var y = 3; q = y; }`
+  compiled there, and every later `y` was a second variable. It is *duplicate variable* now, at the name, as in a fn. So is a name of a destructure,
+  `_` too, a `var` in a `for (var i ..)` body over the header's, and one over a match arm's payload. A `switch` and an `@unsafe { }` are no scope of
+  their own, so two unbraced `case` bodies in such a block may not declare one name. An inner block may use the name again, and outside every block
+  nothing changes.
+- **A struct over 8 bytes is refused by every parameter of one word** (D4). With `fn h(x: Color)` for an enum, `h(s)` compiled and x was the struct's
+  first word; so it was for `cstring`, `Vec`, `Result`, `Option` and `Tagged`. From an operator, and for a struct that a closure captured, x was an
+  address. It is *a struct value cannot be passed to an integer parameter - 's' is the struct 'P3', passed to parameter 'x' of 'h'* now, as for an
+  `i64`: in a plain call, a generic, a method, through a `dyn` and `callptr(&h, s)`, and on the right of an operator. A union and an inline enum over
+  8 bytes are structs here. A struct of 8 bytes or less still passes its word, a pointer and a `Str` theirs.
+- **A struct literal needs a declared type that is a struct** (D5). `var x: i64 = Foo { 1, 2, 3 };` compiled, x was a Foo, and in a fn `x.b` read 2.
+  So it was under every type of number, an enum, `cstring`, `Vec`, `Result`, `Option`, `Tagged`, a pointer (`*Foo` too), a vector and a slice. It is
+  *a struct literal cannot initialize 'x' - its declared type is not a struct: declare it as 'Foo'* now. With no type written, x is the same Foo, but
+  its bare name is no number any more: `return x;` and `h(x)` into an `i64` gave the first field under `i64`, and want `x.a`.
+- **A parameter list names each parameter once** (D6). `fn f(y, y)`, a method's `(self, self)`, the closure `|y, y|` and a trait member's
+  `(self, k, k)` compiled, and the last one was read. The second one is *parameter 'y' is declared twice in 'f'* now; a closure's and a trait member's
+  message ends at *twice*. `_` is a name like any other, so `fn f(_, _)` is refused and `fn f(_a, _b)` is not. Two type parameters of one name still
+  compile.
+- **An if value's branch is checked where the generic is written** (D7). `fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; ..
+  }` compiled until something called `m`. It is *an if expression branch holds one expression, without ';'* now, called or not. So are `{ x.b 5 }`,
+  `{ x.b = 3 }` and `{ return x.b; }`, each in a plain fn's words, and the same in a generic method, a trait default and a `case` label. In a
+  const, an array's size and an `#assert` it was said before, but for one behind `offsetof(T, f)`.
+- **A global may stand above the struct its type names** (D8). `var g: Foo = Foo { 1, 2, 3 };`, `var p: *Foo = 0;` and `var a: Foo[2];` above
+  `struct Foo` were *type 'Foo' is declared after its use*, an array's in its own words. They compile, and are what they are below the struct, as a
+  literal with no type is since 6.8.2. So are `Box<Pt>`, `Vec<Foo>`, `*fn(Foo): i64`, a union, and an inline enum with its constructor. A by-value
+  struct field still needs its struct above it, and so does `sizeof(Foo)` in the size of an array of another type (`i64[sizeof(Foo)]`).
+- **`break` and `continue` in a fn written inside a top-level loop are refused**, *break outside a loop or switch* and *continue outside a loop*; so
+  is `break` in one inside a top-level `switch` or `match`. Nobody decided this: it is the guide's rule since 6.6.7, held here too. The `break`
+  crashed the compiler or compiled to a jump out of the fn, and the `continue` compiled to such a jump. The program went on by luck, or crashed. A
+  loop inside the fn has both, as before.
+- **A generic that nothing calls is refused for more of what no call could make right.** This goes beyond D7 too. One that reads a field of a `T`
+  compiled with a syntax error behind an element of an `h: *T` (`var v = h[0] 5;`, `h[0] = x.a 5;`), with `var t: i64 = (x.a, 2);`, with a list for a
+  fn-local array that has a second mistake in it (`var a: i64[2] = x.a 5;`), with `case if (x.a) { 1 } else { 2 }:`, and with an error that stood
+  behind `offsetof(T, f)` in a const, a `case` label, an array's size or an `#assert`. Each is said where it is written, in a plain fn's words.
+- **An `async fn` returns one value, a `: stack` enum's too** (a22, an agent default that completes the user's D25 of 6.7.11 and D24 of 6.7.13).
+  `return Ok(x);` compiled, and a Future carries one i64: it kept the tag. `await` of a `return Err(7);` gave 1, and the 7 was gone with no message,
+  on every target. It is *`async fn d` returns 2 values, and a Future carries one i64 - return a pointer to a struct holding them* now, for `Err`,
+  `Some`, a program's own variant with a payload, and `return h(..);` of a fn, a method or a generic that gives one. `return None();` and a boxed
+  value are one word and stay.
+- **A `?` on such a call in an `async fn` is refused too** (a22): *`?` returns 2 values from `async fn g`, and a Future carries one i64 - bind both:
+  `var tag, val = f();`*. On its error path the caller took the tag, 1, for the value. 6.8.3 gave a warning at the fn's `return v;`, and the variant
+  that it advised is refused now.
+- **`return callptr(&f, ..);` and `return fncallN(&f, ..);` in an `async fn` are f's own call** (a22, with the user's D26 of 6.7.17). Where f gives
+  such a value or an `(a, b)`, they are refused in the words of `return f(..);`. They compiled, the Future kept the first value, and the second was
+  gone with no message, on every target. A callee held in a variable is not judged.
+- **`#naked` on a generic fn holds for its instances** (a23). `#naked fn raw<T>(x: T): i64 { asm { .. } }` reached only the fn as it is written:
+  `raw<i8>` had a frame, and the `ret` in its `asm` left with the frame open. It compiled without a word and ended by a segmentation fault on x86_64,
+  or computed a wrong value on aarch64 and riscv64. What a `#naked` body may not hold is refused in an instance too, once: `{ return x.a; }` with an
+  `x: *T` compiled and worked, and is *return is not allowed in a #naked fn (body must end in asm: iretq/eret)*.
+
+### Fixed: the compiler
+
+- **A vector verb works in an `async fn` that awaits in its own body** (x86_64, every system; a13). Such a fn, which only x86_64 had before 6.8.4,
+  keeps its locals in a heap object, and the vector code read them from the stack. `f64v_add(d, a, b, n)` and every other verb on pointers (`f32v_*`,
+  `iv_*`, `f64v256_*`, `f32v8_*`) ended the program with a segmentation fault, before the first `await` as after it, and through an `#inline` fn too;
+  that dates from 6.5.69. Two more were wrong in silence, from 6.6.5 on: `f64v_add(&r, &a, &b, 2)` on the fn's own vector locals left `r` as it was,
+  and a vector local passed to a fn arrived as garbage, but for Windows. Each now gives what the same body gives in a plain fn.
+- **A vector that such a fn cannot take is one error, at the line of your program.** `var v: f64v2 = f64v2_make(..);` gave two, the first of them in
+  `lib/simd.cyr`, and `f64v2_make(..);` by itself only that one. What is refused has not changed, and aarch64 and riscv64 refuse the same: everywhere
+  but on Windows, a call's vector result, and a vector passed to a fn short enough to be compiled in place of its call. The guide's *Vectors*, under
+  *Coroutines*, has the way round.
+- **In an `async fn` that awaits in its own body, the bare name of a struct, an array, a `u128` or a slice is its first word** where a word is wanted,
+  as in any fn. On x86_64, every system, it was the last one from 6.6.5 on, with no message. With `var s = K3 { 5, 6, 7 };`, `100 - s` gave 93 and
+  gives 95; `word(a)` passed an array's last element, `var n: i64 = w;` took a `u128`'s high half, and a slice gave its length for its pointer. From
+  6.6.6 on the struct that a call or an operator gives back was its last field as an operand too: `1 + mk(5)`. A field, an element and `&s` were
+  right.
+- **A word assigned to a struct, a slice or a `var a[24]` there goes into its first word**, as in any fn: `s = 0;`, `s = n;`, `s = p` with a `*i64`.
+  It went into the last one, from 6.6.5 on. ⚠ A slice's last word is its length: `s = 0;` made it 0, and now clears the pointer and leaves the length,
+  so `s[0]` after it is a segmentation fault where it was a bounds violation. `u = s;` copied the length alone and copies the pointer alone.
+  `var s: [u8] = &buf;` never set the slice's pointer, and does. `slice_set` was right and is.
+- **Two refusals in such a fn say what they refuse.** "a struct local in an `async fn` is not supported yet" is now "a 9 to 16 byte struct from a call
+  in an `async fn` is not supported yet", and "a SIMD local ..." is "a vector from a call, or one passed to a fn compiled in place, in an `async fn`
+  is not supported yet". Every other struct or vector local works there. What is refused has not changed: the struct everywhere, the vector everywhere
+  but on Windows.
+- **A `#naked` fn stores nothing in its caller's frame.** One that returned a struct over 16 bytes, or took an `f64v2` or `f64v4`, stored the result's
+  address or the vector before its body ran, and with no frame of its own that was a slot of its caller: a local or a parameter there held another
+  value (aarch64, riscv64, macOS), or a register that the caller had saved (x86_64 Linux, and Windows for the struct alone). The `asm` finds both
+  where the call put them, and the guide has a table of where a `#naked` fn's arguments are on each target.
+- **In a closure, `var p: *S = s;` of a captured struct of 8 bytes or less points at the closure's copy**, as for a larger one, and so does `W { s }`
+  for a field `p: *S`. Each held the struct's word, and `p.x` crashed, or on cx read something else.
+- **In an aarch64 `kernel;` image the address of a fn is the fn's.** `&f`, a closure, a vtable and `CYRIUS_SYMS` were 16 bytes below it. A call
+  through such a pointer ran the last four instructions of the fn before, as a rule without a fault, and `f` never ran. That was so from
+  5.3.16 on. With `--pie` the map counted from 0 besides; it counts from the image's base now, as without `--pie`.
+- **An aarch64 `kernel;` image built with `--pie` reads the global it names.** Where the instruction that makes the address stood in the first 16
+  bytes of a 4 KiB page, the address was 4 KiB too high, a string's too, and nothing said so: a test program got 31 of its 4,000 reads wrong, or none,
+  by where its code began.
+- **With `--allow-undef` the address of a fn that nothing defines is 0 on x86_64 and aarch64 too** (a24), as on riscv64, so a program can test for it.
+  It was the address of the program's first instruction minus 1 (`4000af` on Linux), and `if (p != 0)` took it for a fn. It is 0 in ELF, `--pie`,
+  `shared;` and `kernel;` images, for agnos, Windows, UEFI and macOS, with `CYRIUS_DCE=1` and without. A call of such a fn still stops the program,
+  and an `object;` leaves the name to the linker.
+
+### Fixed: what the compiler says
+
+- **A refused program says more of its own errors, and invents fewer.** Behind an error the compiler skipped too much or too little: the next
+  statement's own error was lost, or a `}` ended the fn, *return outside a fn body*, and invented errors followed. No program that compiled is
+  touched. What is right now:
+  - `var y = ;`, `var a: i64[3 ;` and `q = p[0 ;` end at their `;`. The next statement was skipped with its error, and a `{ .. }` behind the first
+    ended the fn.
+  - A `match` arm with no braces, `2 => q = 5;`, was up to five errors, the last at the end of the file. It is *expected '{'* alone, and the next arm
+    is read.
+  - A `match` with no `}` took what follows for arms, with an error each. It is *expected '}', got var*, once, at the statement behind it.
+  - A head with no body, `{ if (c) }`, took the `}` of the block around it, and the next fn was "defined inside" this one.
+  - A `for` header with no `)` was *unexpected end of input* at the end of the file and nothing else. It is *expected ')', got '{'* in its own line.
+    An error in the header's condition or step is one; it could bring a second.
+  - One error each: `if (n 5) { 1 } else { 2 }` as a value, a `match` or a `switch` written as a value (it was four), and a const or an array's size
+    whose if value is refused. A `;` in an if value of an array's list was *unmatched '}' at module scope*, and has the branch's own words.
+  - A refused tuple literal's `x.1` adds no *no struct type in scope for 'x'*.
+- **A generic that nothing calls is no longer refused for two forms that are right:** `match n { if (n) { x.a } else { 2 } => { .. } .. }`, which was
+  *an if expression branch needs a value*, and `case kf(1, n: 2): n = x.a;`, which was *not a compile-time expression*. Both compiled once something
+  called the generic.
+- **A struct field of a literal may be copied above the struct.** `var g = Foo { .. }; var h: In = g.n;` before `struct Foo` was *cannot copy-init 'h'
+  from a global declared below it*, with `g` one line above.
+- **A wrong name in a return of several values is one error.** In an `async fn`, `return (zz, 1);`, `return mv(zz);` and `ret2(zz, 1);` were refused
+  for their values and for *undefined variable 'zz'*, and so was `return mv(zz);` in a fn that returns a struct of 8 bytes or less. The name comes
+  alone. In a `defer` block, which no `return` may leave, each of the four with a right value was two errors, and is *return inside a defer body (a
+  defer block cannot leave its function)* alone.
+- **`var f = g(3);`, which keeps the Future of an `async fn` g, is not refused for what g returns.** With a `return Ok(x);` in g it was *a `: stack`
+  enum returns two values — bind both: `var tag, val = f();`*. That `return` is refused, and it alone.
+- **What is refused in an `async fn` names the fn as its source spells it:** `g` below a `mod mm;`, where it was `mm_g`, and `g` where one that
+  returns a bool was `g$impl`. One declared `: (i64, i64)`, which is refused for that, is no longer told at its `return a;` to *return (a, b)*.
+- **The refusal of a `#naked` fn's 7th parameter is *a #naked fn can have at most 6 parameters*.** It said *6 register-passed parameters*, and Windows
+  passes the 5th and the 6th on the stack.
+- **Two malformed sources end the compile with their error.** A struct, union or inline enum with no `{` behind its name and a field of a generic
+  struct's type (`struct HP = p: Box<Pt>; k: i32; }`), and `match (Bx<T> { x, 1 }) { .. }` in a generic that nothing calls, crashed the compiler.
+
+### Fixed: TypeScript to JavaScript
+
+- **`cycc --emit-js` writes every token of the source that is not a type's, or refuses the file** (D1). The parser took more than the emitter wrote,
+  and what was left out was gone at exit 0 with nothing on stderr. Of 570 real files (node's own 453 built-in modules, vidya's TypeScript, the
+  fixtures of this tree) 6.8.3 wrote 156 right and 235 wrong. Now 429 are right and none is wrong; 113 are refused, 89 of them for a private name
+  (`#p`). The other 28 node's own type stripping does not read. A refusal is exit 1, an empty stdout and one line:
+  `error: --emit-js: line 2: a decorator is not supported; nothing written`. The guide's *Type Stripping* and *What Is Refused* list both sides.
+- **A name spelled like a keyword is written**
+  ([issue](docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md)). `p.finally(1)` came out as `p.(1)`,
+  `{ default: 1 }` as `{ : 1 }`, and `export { x as default }` as `export { x }`; 63 words were lost as a property's name. `from`, `type`, `get`,
+  `async` and the other contextual words also name variables and parameters, where they were lost too (`let from = 1` was `let  = 1`), and functions,
+  classes and types, where they refused the file.
+- **Members and declarations keep what they say**
+  ([issue](docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-constructs-silently.md)). `static foo() {}` came out as `foo() {}`,
+  `get v()` as `v()`, `function*` as `function`, `class D extends B` with no base, `[k]()` as `()`, `1_000n` as `1_000; n;`, `declare const g` as
+  `const g;`; a label and the `await` of `for await` were gone. All are right now. A namespace that holds values and a decorator, which were left out,
+  and a tagged template, which came out as two statements, are refused by name; so are a class's `#p` and `static { }`, whose refusal named nothing.
+- **`enum` and `const enum` are written.** An enum came out as nothing, and `const enum E { A }` as `const ; E; { A; }`. It is the object TypeScript
+  builds: a number has a reverse entry and a string has none, a member named in a value is `E.A`, and two enums of one name in a block are one. A
+  `const enum` is the same object, first in its block, so a use above it works. A value whose kind cannot be told, an imported name for one, refuses
+  the file; the guide's *Enums* has the rules.
+- **A constructor's parameter properties are written.** `constructor(private x: number)` came out as `constructor(x)`, and `this.x` was never set. The
+  field stands first in the class now, and `this.x = x;` first in the constructor, or behind `super(...)` in a derived class. A field's value that
+  reads such a property is refused, for it would be `undefined`, and so is a `super(...)` inside an `if` or an expression.
+- **JSX text is what JSX means by it**
+  ([issue](docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-spaces-in-jsx-text.md)). Both ends of every text were trimmed, so
+  `<p>Hi {name}</p>` read "HiAnn". Blanks go only where the text breaks across lines, and one blank joins its lines. `&amp;`, `&copy;`, `&#65;` and
+  `&#x1F600;` are characters, in texts and in attribute strings: 253 names, those of HTML 4 and `&apos;`. The page showed `&amp;`. An attribute's
+  string has no escapes and may hold a line break.
+- **A JSX tag is a value or a string by TypeScript's rule.** `<a.b/>` and `<this.x/>` were the strings "a.b" and "this.x", `<_a/>` was "_a", `<A-b/>`
+  the subtraction `A-b`, and `<A:b/>` no JavaScript. `<b>x</c>` was written as if it ended in `</b>`, and is refused.
+- **A type no longer takes or joins what stands behind it.**
+  - `let a: number` + line break + `f(1)` lost the call, and `let a: unique symbol` left a statement `symbol;`.
+  - `b as any` + line break + `(w)` called `b`. `const g = () => ({}) as any` + line break + `(f())` put the call into the arrow function, so `f` did
+    not run; behind an arrow function with a block the output was no JavaScript.
+  - `1 + 2 as number * 2` came out as `1 + 2 * 2`, which is 5; it is `(1 + 2) * 2`, 6.
+  - `type T = A f(1);`, with its `;` missing, lost the call and is refused.
+- **These came out as something else, at exit 0, and are right now:** `new Map<K, V>()` as `new Map()()` · `new ns.C(1)` as `new ns().C(1)` ·
+  `useState<-1 | 0>(0)` as two comparisons · `import("m")` as `("m")` · `import.meta.url` as `.url` · `- -y` as `--y` · `1. + 2` as `1.; 2;` ·
+  `continue l` with no label · `function f(this: T, a)` as `f(, a)` · `async <T extends { m(): void }>(a) => ..` with no `async`.
+- **A statement ends where it does in TypeScript.** `while (f());` took the next statement as its body, a value on the line after `return` was
+  returned, and `a` + line break + `++b` came out as `a++; b;`. `private` or `async` alone on a line of a class is a member of that name; it was read
+  as
+  a modifier of the next one.
+- **Imports and exports name what is there.** `import { type T, a }` and `export { type T, a }` kept `T`, and so did `export { T }` with a `T`
+  imported
+  as a type and `export default I` of an interface: such a module does not load. An import lost its `with { type: "json" }`.
+- **Read now, and refused before:** `for (x in o)`, `catch ({ message })`, `c ? (a) : x => x`, `for (const m of /re/g)`, `p.delete / 2`, `.5`,
+  `f<T>` and `new C<T>` with no call, `new.target`, overloads of a constructor, `in` and `out` on a type parameter, a negative number as a type,
+  `Promise<Array<T>>` as an arrow's return type, import attributes on a re-export; accessors, computed names, members with no type and commas in an
+  interface, and parameters with no type in a function type; in JSX `<i a {...p}/>`, blanks around an attribute's `=`, `a=<b/>`, `{...xs}` as a child
+  and `<b>{"}"}</b>`; and `<T>(x: T) => x` in a file that holds the text `"</b>"` further down.
+- **What no JavaScript engine loads is refused**, and was written at exit 0: a reserved word as a variable's name, `f() = 1`, `-a ** b`,
+  `a || () => {}`, a rest parameter that is not the last, a `const` or a pattern with no value, a second constructor, an accessor named `constructor`,
+  a `let` or a class as the body of an `if` or a loop, an `import` or an `export` inside a block. Not every such error is looked for: `let a, a;` is
+  written as it stands.
+- **A file that is too large for the front end is refused, neither cut nor a crash.** One of more than 262,143 tokens lost what stood behind them, at
+  exit 0, when a statement could end there; `--lex-ts` and `--parse-ts` answered 0 for it. About 9,000 brackets or objects in one another, or 2,900
+  templates, ended the compiler by a signal, under `--parse-ts` too, and so did a chain of 40,000 members or 20,000 calls under `--emit-js`.
+- **`--lex-ts` and `--parse-ts` refuse what they took and TypeScript does not:** a name glued to a number (`1abc`, `1.5n`, `1.toString()`, `0x1g`),
+  both; `--parse-ts` alone: `throw` + line break, a string behind a `.`, an enum, an import or an export list with a missing comma,
+  `import d, from "m"`, `import { default } from "m"`, `export { default }`, `+readonly` on a member that is not mapped, `with (a) b`, an import
+  attribute whose value is no string, an `in` operator outside brackets in the first clause of a `for (..; ..; ..)`, and an arrow function or a
+  generator's `yield` where an operand has to stand.
+
+### Fixed: installing and the release archives
+
+- **An install that cannot be done says why** (a2). On aarch64 Linux without an x86_64 emulator, an install that found no archive went on to a source
+  install, and that and `--refresh-only` failed with `Exec format error`. Both are refused by name now, with the command that works there. An archive
+  of another version or another machine is named as that; it was called a packaging bug to report.
+- **An install that stops leaves no version behind** (a4). `install.sh` made `versions/<v>` before the download: when that or the source build failed
+  it stayed, empty, and `cyriusly list` showed the version as installed. An archive without a `lib/` had already replaced the programs of an installed
+  version, and `install.ps1` left a directory behind for one.
+- **`CYRIUS_INSTALL_TARBALL` with a path that is not there is refused.** It was passed over without a word, and the release was downloaded, or cloned
+  and built.
+- **`scripts/ci.sh` refuses a machine that cannot start the x86_64 Linux archive it installs.** On aarch64 Linux it ended in `cyrius: ok`, exit 0,
+  with a CLI that could not start. It names `scripts/install.sh`, which takes each machine's own archive.
+- **No installer takes an archive with an empty `bin/` or `lib/`.** `scripts/ci.sh` and `install.ps1` took both, and `install.sh` one with an empty
+  `bin/`. With `ci.sh` and `install.ps1` such an archive was "installed" over an earlier version, and the earlier compiler still answered.
+- **`install.ps1` removes the archive that it unpacked.** Every install left one in `%TEMP%`; the Windows test machine had 129 of them, 1.9 GB.
+
+### Fixed: the command line, a checkout and the store
+
+- **In a cyrius checkout on a machine that is not x86_64 Linux, what needs its programs says what works there** (a2). `bootstrap/bootstrap.sh` ended
+  in `Exec format error` with an empty `build/cybs` left, and `cyriusly setup` printed that error for each tool: both name the install of a release
+  now. `cyrius build`, `run`, `test`, `self` and `soak` said `could not start ./build/cycc (error 8)`, and `pulsar` told the reader to run that same
+  file: they name the command that builds this machine's compiler with the installed one, as `bootstrap.sh` does too. On Apple Silicon every verb that
+  compiles said `compiler not found: ./build/cycc_aarch64`, with the right compiler in place too.
+- **The `kernel: entry .., load base ..` line of a bare-metal build is read from the file.** It was worked out from `cyrius.cyml` alone, and named a
+  wrong address when the base came from the shell's `CYRIUS_KERNEL_BASE`, when the compiler does not take the base (`"0X200000"`), and with `--pie` on
+  x86_64. An `object;` or `shared;` source is no kernel and had the line too.
+- **`scripts/verify-store.sh` leaves another machine's programs alone** (a5). It called a slot of aarch64 Linux's or macOS' programs BAD, and
+  `--restore` wrote the x86_64 compiler over that slot's own and said OK. The programs are named and not judged now, the rest of the slot is, and
+  `--restore` is refused.
+- **`verify-store.sh --restore` marks a slot as the tag's only when every file it answers for is.** It marked one after a write or a rebuild that had
+  failed, and one whose tools (`cyrius`, `cyrfmt`, ..), scripts and templates it had not looked at. It rebuilds or restores each of them now. What it
+  could not do is named, and the slot stays unmarked. The report looks at the scripts and templates too, and a slot with no compiler is BAD; it was
+  OK.
+
+### Folded libraries
+
+- **Four folds are vendored, each byte-identical to its tag, a patch on pin 6.8.3: sigil 3.16.2, ganita 1.5.3, sandhi 1.14.13, yantra 1.3.5** (a12).
+  One public name is new, `sandhi_http_pool_free`; none is gone.
+- **The folds' waits end where the clock cannot be read**: a Linux host whose seccomp filter refuses `clock_gettime`
+  ([issue](docs/development/issues/archived/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md)). On 6.8.3 no deadline passed
+  there, so each of these went on for ever:
+  - sandhi: `sandhi_conn_recv_all_deadline`, a stream with idle turns, and a server's wait for a silent client where `idle_ms` is 0 or `request_ms`
+    is not longer than it. `sandhi_server_run_opts` and `sandhi_server_run_pooled` answer that client 408 at its limit; a TLS server closes the
+    connection, as elsewhere. Signals that keep coming no longer hold a plaintext request or a DNS or mDNS lookup. `sandhi_http_pool_close` left
+    every connection open there that was put while the clock could be read; it closes them.
+  - sigil: a tool that is run with a time limit (`agnosys_run_checked_timeout`, `agnosys_run_capture_timeout`, `agnosys_run_checked_stdin`). A
+    `sleep 60` with a limit of 300 ms ran for its 60 s and counted as a success; it is stopped after 0.3 s and is an `Err`.
+  - yantra: a verb whose element never comes, a click that stays covered, a page that never finishes loading, a CDP command without its reply.
+
+  Not covered (a11): a peer that keeps sending is not ended by `total_ms` or `request_ms` there, and browser events that keep coming hold a CDP
+  command whose reply does not come. The limits are less exact than with a clock ([ecosystem-migration.md](docs/development/ecosystem-migration.md)
+  § 6.8.4). Where the clock can be read nothing changes.
+- **sigil makes no key from a time it does not know** (D10). Where the clock cannot be read, on agnos too while its clock chip does not answer,
+  `key_version_new` made a key valid since 1970, and `keyring_rotate_key` retired the good key for such a one. Both answer 0 now, and the keyring
+  stays as it was. `keyring_add_key(kr, 0)` adds nothing and answers `kr` (a14); it ended the program with a segmentation fault.
+- **`ganita_mat_print` (`mat_print`) says when its text did not go out** (a9), as the stdlib's print helpers do since 6.8.3: the first failed
+  write's negative errno, -28 on a full disk, -9 on a closed stdout, and nothing is written after it. It answered 0. A write that a signal ended is
+  made again, and one that took a part goes on with the rest; the text was cut there.
+- **`sandhi_server_run_async` outlasts a process that has no file descriptor left** (a7). It makes a new runtime each time its last connection has
+  ended, and on 6.8.3 it returned with `SANDHI_SERVER_FAIL_ALLOC` when there was no descriptor for it. It waits, 1 ms doubling to 250, and asks
+  again for as long as that lasts; the stop flag is read between two tries. A start that gets no descriptor still fails, and a refused arena still
+  ends the server.
+- **`sandhi_http_pool_free(p)` ends a connection pool** (asked for by agnosai; a8). It closes the pool and gives back its routes, its maps, its lock
+  and the HTTP/2 connections it built. There was no such call, and a pool that was closed and dropped left three blocks an HTTP/1.1
+  route for the life of the process: 300 after 100 jobs with a pool each, none with the call. The pool must be the caller's alone, as with any free.
+- **An HTTP/2 connection whose table of header fields outgrows 16 entries gives its old buffers back.** Before the program's first thread each growth
+  left two behind in the table's allocator; after it the lists stayed on the global heap for good. `SANDHI_HPACK_TABLE_STRUCT_SIZE` is 72 (48).
+- **yantra: Safari refuses a selector that does not parse at once**, with `YANTRA_ERR_ACTION`, as the other browsers do. Its driver answers "timeout"
+  there, which yantra took for an element that has not come yet: `click`, `type`, `text` and `attr` waited 5 s and said `YANTRA_ERR_NO_ELEMENT`. A
+  click on `div[` fails after 5 to 9 ms on Safari 18.6. An XPath that parses and gives no elements, such as `//a|1`, is still waited for.
+
+### Fixed: the async runtime
+
+- **A task parked with a deadline ends beside one that parks for less, where the clock cannot be read** (`lib/async.cyr`, Linux; a6). The end of the
+  reactor's own wait is the only clock there. It ended the park due first and left the others where they were: one of 300 ms beside one of 100 ms
+  that was made again and again never ended. A wait that a ready descriptor ended tells no time and takes nothing off: on a busy runtime such a park
+  lasts longer, and beside an `async_interval` shorter than itself it still does not end. Where the clock can be read nothing changes.
+- **`sandhi_server_run_async` lets a silent client go there** for the same reason: it looks at its listener every 100 ms beside each client. A client
+  that said nothing was held for ever when its limit was longer than that and `max_conns` more than 1; it gets 408 at the limit now, or a closed
+  connection where `request_ms` is 0. While other requests come less than 100 ms apart it is still held: with one every 50 ms, until they stopped.
+
+### Changed: the standard library
+
+- **Code that several of its modules had a copy of is there once** (D1, a20), and `lib/` is 896 lines shorter for it. No public name goes, and nothing
+  that a program computes changes, but for a write to `CHAN_SIZE` (below): each test file that runs printed the same with the old and the new `lib/`,
+  except addresses and times, on x86_64, aarch64, riscv64, Windows and cx. What has one body now:
+  - the async runtime's task list, its loop, its deadlines and `async_relay_once`; the channel (on Windows its memory alone); `mutex_new`;
+  - `argc` and `argv` of Linux and Windows; the signal-set, epoll-event and timer helpers of the Linux and macOS system-call files;
+  - how `pwd`, `grp` and `shadow` read a field, and how `process` and `regression` redirect a child and read how it ended;
+  - the memory that a module keeps through `alloc_reset()`; Windows' socket errors and UTF-16 text; `fmt_int`, which is `print_num`.
+- **`lib/thread_chan.cyr` and `lib/utf16.cyr` are new**, with no public name. `thread` includes the first; `args`, and `fs` on Windows, the second.
+  `cyrius build`, `cyrius deps` and `cyrius lib sync --full` bring them. `lib sync` without `--full` copies what `[deps] stdlib` lists and its
+  platform files: for `args` or `fs` it leaves `utf16.cyr` out, and the next `build` brings it. A `lib/` that is kept by hand needs them copied.
+  Without them a compiler that runs on Linux reads those of its own installed version, silently in a project with no `[deps]`. With no such version,
+  and always for a compiler that runs on Windows or macOS, the build stops with `cannot open include file: lib/utf16.cyr`, or `lib/thread_chan.cyr`.
+- **46 private fns are gone.** Nothing reached ten of them: `_map_grow`, `_map_u64_grow` and their `_a` forms, `_fhm_grow`, `_tn_be32_r`,
+  `_agnos_listen_stash_port`, and `_wrap_add_i64`, `_wrap_sub_i64` and `_wrap_mul_i64`, which `+%`, `-%` and `*%` never used. The others were copies,
+  or the one body under its old name. A name with a leading `_` is not the library's API: a program that called one is refused with
+  `undefined function`.
+- **A write to `CHAN_SIZE` changes nothing**, as with the library's other public sizes since 6.7.12. On Linux, agnos and cx, which alone have the
+  name, `chan_new` read it: after `CHAN_SIZE = 48;` a channel's lock lay on the word that says whether it is closed, and each `chan_send` answered -1.
+  It is 56, as before.
+- **What it costs in size.** On x86_64 and riscv64 a file grows by whole pages, so most programs keep their size and some are 4 KB larger or smaller.
+  One with `thread` and `async` is 191,072 B on x86_64 (186,976 at 6.8.3), and keeps its size on aarch64, riscv64 and Windows. One with `io` is 4 KB
+  larger on x86_64 and riscv64, and 1 KB on Windows; one with `hashmap` is 4 KB smaller on x86_64, and 1.5 KB on Windows. Intel macOS moves by 4 KB
+  too, arm64 macOS by 16. With `CYRIUS_DCE=1` no program measured, one for each of 26 modules, is larger on Linux than at 6.8.3. A cx program holds
+  every fn of what it includes: 4.0 KB more with `thread` and `async` (459,292 B, now 463,324; 216 B of it are another repair's), 3.1 KB with `io`,
+  1.3 KB less with `hashmap`, 1.0 KB less with `fmt` alone.
+- **What it costs in time: a call more for a public fn whose body is shared now.** In user instructions on x86_64, the loop around them counted,
+  `chan_send` and `chan_recv` take 12 more each when nobody waits (520 for the pair, 496 before), and `fmt_int` 23 more (229). An async runtime made,
+  given one task, joined and run takes 126 more (994). `mutex_lock` and `mutex_unlock` are as they were.
+- **The guide says how a checked overflow (`+?`, `-?`, `*?`) ends the program**: with exit code 57, on every target. It still showed
+  `syscall(60, 57)`, which has not been the call since 6.8.0 and is another one on agnos.
+
+### Changed: the documents
+
+- The guide, [ADR-008](docs/adr/008-riscv64-target.md) (decisions 11 to 14) and the platform table say what riscv64 has now. The guide's *Kernel PIE*
+  says that `--pie` changes an x86_64 kernel image alone: aarch64's and riscv64's stay fixed-address ELFs.
+
+### Tests and gates
+
+- **The release gate installs the riscv64 archive on the board** (a3), for GitHub has no riscv64 machine: `install.sh` must check the archive,
+  `bin/cycc` must be the compiler that machine has just reproduced, and a new project is built, run and tested with it. A failure prints
+  `INSTALL_FAIL: rv` and stops the tag. CI installs the same archive under qemu.
+- **Riscv64 kernel images are booted under QEMU**, in the gates and in CI: the ELF and the flat file, a start from a loader, four harts, traps taken
+  and returned, a `syscall(..)` that a handler answers, and what stops the core. `lib/string.cyr`'s copies, compares and scans run in one.
+- **An install check gives the installer a HOME of its own and requires the archive's `.sha256`.** `cyrius audit --internal=platform-check` and
+  `cross-os-selfhost.sh ecb-install` wrote a PATH line into the shell profiles of whoever owns the Mac.
+- **`scripts/qemu-boot-gate.sh` is red when the aarch64 kernel does not build.** It said that the compiler was not there, and skipped. It builds in
+  the default mode whatever the shell has set, and no longer waits 12 s for a kernel that never ends.
+- **The release gate applies the mutants that a gate in `scripts/` declares**, not only those of `tests/gates`.
+- **`coroutine_midbody_suspend.sh` and `coroutine_fnptr_and_completion.sh` run their programs for aarch64 and riscv64 too**, under qemu. New in them:
+  an aggregate's name read or written as a word, seven shapes, each against a plain fn with the same body; an `await` inside a float expression;
+  `param_load` of the last two of 600 parameters; a frame of more than 4 KiB; and the refusal of a 9 to 16 byte struct from a call, which no gate
+  asked
+  for. A `.tcyr` cannot set `CYRIUS_ASYNC=1`, so the release gate's cross-OS leg runs no coroutine.
+- **`coroutine_vector_operands.sh`** runs 32 vector shapes in a coroutine and in a plain fn, which must write the same bytes, with the stack
+  overwritten before each step: on x86_64 Linux, with `CYRIUS_IR=3`, with `CYRIUS_DCE=1`, as Windows programs under wine, and as aarch64 and riscv64
+  programs under qemu. It also holds each refusal to one error at a line of the program, for both macOS targets and agnos too.
+- **`dce_word_compaction.sh`** holds each jump, call and branch that is written again to the word llvm-mc makes, at the edges of its field. It runs a
+  program with one of each kind of place that holds a distance or an address, with the flag and without, with `--pie` and `CYRIUS_WX=0`, on aarch64
+  and
+  riscv64 under qemu, and the aarch64 compiler, with its dead code out, reproduces itself. An arm64 Mach-O is read there, not run. The whole test
+  corpus
+  ran once with the flag under qemu, on both: of 1,013 files 1,002 pass, 8 skip and 3 are listed as failing under qemu. On real hardware it has not.
+- **`aarch64_kernel_fn_address.sh`** boots the kernel image under QEMU, plain and `--pie`, with the flag and without: the symbol map, `&f`, a call
+  through it and a closure, and 1,500 reads of a global in each of four `--pie` images. **`x86_undefined_fn_address.sh`** reads the 0 in every kind of
+  x86_64 image and runs what can be run here.
+- **`cli_ships_dce.sh`** measures for each format whether the flag makes the CLI's code smaller, asks each builder for the flag where it does, and
+  runs
+  every verb of both CLIs on x86_64, and on aarch64 and riscv64 under qemu.
+- **`parameter_named_once.sh`** is new: a parameter named twice in a fn, a method, a closure and a trait, on every target, and the lists that stay as
+  they were.
+- **`zone_literal_above_its_struct.sh` writes the type above the struct as well** (1,546 rows, 604 before). As before, each program is compiled once
+  more with the struct on top, and the exit code and every message have to be the same.
+- **`async_stack_enum_return_refused.sh`** is new: what an `async fn` may not return and what it may. Its programs run on five targets and are
+  compiled for both Macs. **`attribute_lands_on_its_item.sh`** runs the instances of `#naked` generics, above and below the fn, and looks for a byte
+  in front of a `#naked` body in what each compiler but cx's writes. `naked_fn_argument_places.tcyr` asks for each place in the guide's table.
+- **`dce_seed_pass_linear.sh`** no longer fails by one tick of a clock that counts whole milliseconds, and still reads 38x where it has to be red.
+- **`emit_js_rows.sh`** holds what `--emit-js` writes and refuses, in 493 rows: the three filings word for word, every keyword in every place of a
+  name, and each refusal by its whole line. **`emit_js_runs_under_node.sh`** runs what is written for eight fixtures and compares what it prints; on a
+  machine without node it says so and is a named skip. `emit_js_size_caps.sh` has the full tables and the nesting.
+- **`freelist_thread_safe.sh` sees its planted race when all its threads run on one processor**; it was red every time there. `tls_cred_files.tcyr`
+  passes in a `CYRIUS_POISON=1` build: the test had loaded a key into a ctx whose memory it had already given back.
+- **62 more library mutants**, each killed by its named row, hold the shared bodies to what each module needs of them. New rows look at the ends of
+  their ranges: `shared_module_helpers.tcyr`, a record of `/etc/passwd` that fits its buffer exactly, a lone surrogate, and a park of 2^64 ns.
+- **`async_wait_fd_deadline.tcyr` no longer fails now and then on macOS.** It took a socket for full 50 ms after the last send that would block. An
+  acknowledgement can come later: there was room again in 3 of 600 runs. It looks a second time after 250 ms. The library was right.
+
+### Filed
+
+- [A slice declared from a pointer or from another slice takes that pointer as its
+  length](docs/development/issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), in any fn; a plain fn did so on 6.8.3.
+  After `var r: [i64] = s;` the read `r[9000]` is not stopped by the bounds check, `u = s;` copies the pointer alone, and `s = 0;` leaves the length.
+  Copying both words, or refusing the forms, is the user's to decide.
+- [An `async fn` called, or a capturing closure made, when the heap refuses writes at address
+  0](docs/development/issues/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md) and ends the program (exit 139), as on 6.8.3.
+  Whether it answers 0 there or stops by name is the user's to decide.
+- [A JSX fragment with the emitter's own `h` becomes an element named
+  `<null>`](docs/development/issues/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md), as on 6.8.3. A `DocumentFragment` is what the
+  syntax means, but a page that keeps the wrapper and calls `.remove()` on it would stop working. The user's to decide.
+- [`async_timeout` on macOS ends the body's process
+  alone](docs/development/issues/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md): what the body had started lives on past
+  the limit. Linux and agnos end the whole tree. It was so before this release. Whether macOS does the same is the user's to decide.
+- [The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler, and CI tests
+  `src/main_aarch64_native.cyr`'s as the one that
+  ships](docs/development/issues/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md). Both write the same programs for
+  Linux. Which one it is to be is the user's to decide.
+
+### Metrics
+
+@@METRICS@@
+
 ## [6.8.3] — 2026-12-24
 
 **The standard library says when something failed** (the user, 2026-12-23: "yeah I am fine with splitting out stdlib hardening into its own release").
@@ -226,7 +764,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 ### Filed
 
 - [Three folds wait for ever where the clock cannot be
-  read](docs/development/issues/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md) (sandhi, sigil, yantra), placed at 6.8.4 with
+  read](docs/development/issues/archived/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md) (sandhi, sigil, yantra), placed at 6.8.4 with
   a tested patch for the first two. On 6.8.2 it was luck of the build whether such a wait ended: sandhi's did not, sigil's did. Since the clock
   answers 0 there, none does.
 
@@ -482,7 +1020,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 
 - [`mmap_file` answers zeros on Windows](docs/development/issues/archived/2026-12-23-mmap-file-answers-zeros-on-windows.md), placed at 6.8.3, and [`cyrius package`
   compiles without the build keys](docs/development/issues/2026-12-23-cyrius-package-compiles-without-the-build-keys.md), ark's.
-- [Six shapes one rule refuses and the shape beside it takes](docs/development/issues/2026-12-24-six-shapes-wait-for-a-language-answer.md): a second `var` of a
+- [Six shapes one rule refuses and the shape beside it takes](docs/development/issues/archived/2026-12-24-six-shapes-wait-for-a-language-answer.md): a second `var` of a
   name in a top-level block, a struct into a parameter declared an enum, and four more. Each answer changes what compiles, so each is the
   user's.
 

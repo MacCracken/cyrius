@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — measured 2026-12-25 on the 6.8.4 integration tree (`a8a28a3d1`), x86_64 Linux. Tried in
 private copies of `lib/`; nothing of it is in the tree.
-**Placement:** the release after 6.8.4 (the user, 2026-12-25: "put all three speed changes in the next release")
+**Placement:** 6.8.5 — the release after 6.8.4 (the user, 2026-12-25: "put all three speed changes in the next release")
 — never 7.x.
 **Discovered:** 2026-12-25, in a review of where the libraries spend their time (the language Blood's source was read
 for ideas; none of its code is used).

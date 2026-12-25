@@ -35,7 +35,7 @@
 #       as 'Foo'". Every type in a fn, in the declaration zone and after the first statement (DT), every place a
 #       declaration can stand and every form of the literal (DP), what follows the refusal (DU), and what stays: no type, the
 #       struct's own, a type parameter's, a type refused already or unknown to --syntax-only (DK).
-#       (issues/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 3)
+#       (issues/archived/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 3)
 #
 # Refusal rows are checked on the MESSAGE (and that no binary was written), so a row cannot pass
 # on an unrelated syntax error. Acceptance rows are checked against the exit code AND a CONTROL

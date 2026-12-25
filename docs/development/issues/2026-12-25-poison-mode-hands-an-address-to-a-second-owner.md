@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-25 on the 6.8.4 integration branch (`a8a28a3d1`), x86_64 Linux; the same
 eight lines from aarch64 and riscv64 under qemu-user, and from the PE build under wine.
-**Placement:** the release after 6.8.4 (the user, 2026-12-25: "and the Making --poison never reuse an address would
+**Placement:** 6.8.5 — the release after 6.8.4 (the user, 2026-12-25: "and the Making --poison never reuse an address would
 catch the same bugs more cheaply") — never 7.x.
 **Discovered:** 2026-12-25, while weighing generation-checked pointers (the idea came from a look at the language
 Blood). An address that is never issued twice finds the same bugs, with no change to a pointer or to the compiler.

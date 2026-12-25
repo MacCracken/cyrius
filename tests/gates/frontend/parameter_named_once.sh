@@ -1,6 +1,6 @@
 #!/bin/sh
 # Gate: a parameter list names each parameter once: a fn's, a method's, a closure's and a trait member's (the user's D6
-# of 6.8.4, 2026-12-25; row 5 of docs/development/issues/2026-12-24-six-shapes-wait-for-a-language-answer.md).
+# of 6.8.4, 2026-12-25; row 5 of docs/development/issues/archived/2026-12-24-six-shapes-wait-for-a-language-answer.md).
 #
 # THE DEFECT. `fn f(y, y)`, `|y, y|` and `fn m(self, self)` compiled with no message and the last one was read, where a
 # second `var y` in the body is `duplicate variable`. With two types the check of a value read the first one's and the

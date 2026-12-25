@@ -1,6 +1,8 @@
-# `--emit-js` drops the space between JSX text and what stands next to it: `Hi {name}` becomes `"Hi", name`, exit 0 — OPEN
+# `--emit-js` drops the space between JSX text and what stands next to it: `Hi {name}` becomes `"Hi", name`, exit 0 — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed 2026-12-25; every row below was run that day on the released 6.7.24 and 6.8.3
+> ✅ **RESOLVED in v6.8.4** (held to the user's D1). JSX text keeps its blanks, a character reference is its character, and an attribute's string has no escapes; every filed row comes out right. Rows: `emit_js_rows.sh`. CHANGELOG [6.8.4])
+
+**Status:** ✅ **RESOLVED in v6.8.4** (see the banner). Was: 🟡 **OPEN** — filed 2026-12-25; every row below was run that day on the released 6.7.24 and 6.8.3
 (`cycc --emit-js`, exit 0 and nothing on stderr for each), and the cause read in the source at `c7995c869`.
 **Placement:** 6.8.4 — the TypeScript lane, with [the keyword names](2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md) and [the constructs](2026-12-25-yeo-cy-test-emit-js-drops-constructs-silently.md) (2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, in secureyeoman's `yeo-cy-test` (`web/app.tsx`): the page read "Sign into add notes" where the

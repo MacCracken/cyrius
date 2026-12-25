@@ -282,13 +282,12 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.4** (5)
+**6.8.5** (4)
 
-- [Six shapes one rule refuses and the shape beside it takes: each waits for a language answer](2026-12-24-six-shapes-wait-for-a-language-answer.md)
-- [Three folds wait for ever where the clock cannot be read](2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md)
-- [`--emit-js` drops or breaks constructs it has parsed (`static`, `get` / `set`, `function*`, `extends`, `enum`, …) and exits 0](2026-12-25-yeo-cy-test-emit-js-drops-constructs-silently.md)
-- [`--emit-js` drops every name spelled like a TypeScript keyword: `p.finally(1)` becomes `p.(1)`, exit 0](2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md)
-- [`--emit-js` drops the space between JSX text and what stands next to it: `Hi {name}` becomes `"Hi", name`, exit 0](2026-12-25-yeo-cy-test-emit-js-drops-spaces-in-jsx-text.md)
+- [Every slice element is a function call: `s[i]` costs about twice what its check needs](2026-12-25-a-slice-element-is-a-function-call.md)
+- [Decimal text is read a digit at a time, and a wide product is built from four multiplies](2026-12-25-decimal-text-is-read-a-digit-at-a-time.md)
+- [niyama looks for its literals a byte at a time](2026-12-25-niyama-looks-for-its-literals-a-byte-at-a-time.md)
+- [`--poison` gives an address a second owner, and a stale pointer to it goes unseen](2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md)
 
 **Open by design — placed arcs, not bugs** (6)
 
@@ -299,11 +298,17 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (3)
+**Unplaced** (9)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
 - [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
 - [`cyrius package` compiles the entry without `[build] defines`, `strict` or `bounds`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
+- [Calling an `async fn`, or making a closure that captures, writes through address 0 when the heap refuses](2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md)
+- [A slice declared from a pointer or from another slice takes that pointer as its length, and `u = s;` copies the pointer alone](2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md)
+- [The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler; CI and the pi leg test `src/main_aarch64_native.cyr`'s as "the one that ships"](2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md)
+- [`async_timeout` on macOS ends the body's process alone: what the body had started lives on](2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md)
+- [`cycc --emit-js`: with the emitter's own `h`, a JSX fragment becomes an element named `<null>`](2026-12-25-emit-js-fragment-becomes-an-element-named-null.md)
+- [`cyrius deps` vendors a thin profile beside its fold when its `[deps.*]` table comes first](2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md)
 
 ## Recommended security floor
 

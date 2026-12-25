@@ -1,6 +1,8 @@
-# `--emit-js` drops every name spelled like a TypeScript keyword: `p.finally(1)` becomes `p.(1)`, exit 0 — OPEN
+# `--emit-js` drops every name spelled like a TypeScript keyword: `p.finally(1)` becomes `p.(1)`, exit 0 — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed 2026-12-25; reproduced that day on the released 6.7.24 and 6.8.3 (`cycc --emit-js`), and
+> ✅ **RESOLVED in v6.8.4** (the user's D1). All eleven filed rows come out right: a name spelled like a keyword is written wherever a name may stand. Rows: `emit_js_rows.sh`. CHANGELOG [6.8.4])
+
+**Status:** ✅ **RESOLVED in v6.8.4** (see the banner). Was: 🟡 **OPEN** — filed 2026-12-25; reproduced that day on the released 6.7.24 and 6.8.3 (`cycc --emit-js`), and
 the cause read in the source at `077f881ac`.
 **Placement:** 6.8.4 — the TypeScript lane, with [its sibling](2026-12-25-yeo-cy-test-emit-js-drops-constructs-silently.md) (placed at the 6.8.4 open, 2026-12-25) — never 7.x.
 **Decision (user, 2026-12-25, at the 6.8.4 open):** D1 — each filed row comes out right or is refused by name.

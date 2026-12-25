@@ -726,7 +726,7 @@ echo "=== B: an if value's branch holds one expression, whatever T is (6.8.4, th
 BX="an if expression branch"
 BS="$BX holds one expression, without ';' - an if statement runs statements"
 BP="$BX holds one expression - this one goes on past it"
-no B1 "filed (issues/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 4)" 'fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; return 0; }
+no B1 "filed (issues/archived/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 4)" 'fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; return 0; }
 syscall(60, 0);
 ' "${E}1:50: $BS"
 tt B2 'var a = if (n) { x.b ; } else { 2 };

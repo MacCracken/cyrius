@@ -116,7 +116,7 @@ the register picker the rv64 emitters are written against, so the port starts af
   Record: CHANGELOG [6.8.2]. Not in it: dead-code compaction for riscv64 (the user, 2026-12-23: "can go later in 6.8.3+"). It
   came with aarch64's in 6.8.4.
 - **6.8.3** — ✅ the stdlib review's S1 (below), and nothing of the port. The next fold wave carries [three folds' waits on a clock that
-  cannot be read](issues/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md) (6.8.4).
+  cannot be read](issues/archived/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md) (6.8.4).
 - **6.8.4** — ✅ rv64 finished: a release archive that a riscv64 machine installs, a bare-metal target with a flat image, dead code taken out and
   coroutines on aarch64 and riscv64. Beside it four folds, the round's six language shapes, `--emit-js`, and S2's parts that change no behaviour.
   Record: CHANGELOG [6.8.4]. Not run: a kernel image on a board (6.8.4's a17, one manual run of the user's).

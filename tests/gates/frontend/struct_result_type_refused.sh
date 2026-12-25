@@ -3146,7 +3146,7 @@ syscall(60, m());
 ' 36 'syscall(60, 36);'
 
 echo "=== 6.8.4 (D4): a struct over 8 B into a parameter of another type of one word ==="
-# SWW (6.8.4, issues/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 2; the user's D4, 2026-12-25: "refuse it") -
+# SWW (6.8.4, issues/archived/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 2; the user's D4, 2026-12-25: "refuse it") -
 # A PARAMETER DECLARED AN ENUM, `cstring`, `Vec`, `Result`, `Option` OR `Tagged` IS ONE WORD, AS AN INTEGER IS. An argument
 # was the one place that let the struct through: `h(s)` with `x: C` compiled and x was s's first word, where `var x: C =
 # s;`, `x = s;` and a field of type C refuse it. SWW0 the filed program verbatim; SWW <type> ten calls each, one error a

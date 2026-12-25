@@ -1,6 +1,8 @@
-# Three folds wait for ever where the clock cannot be read — OPEN
+# Three folds wait for ever where the clock cannot be read — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-24 on x86_64 Linux, with 6.8.2's `lib/` and with 6.8.3's.
+> ✅ **RESOLVED in v6.8.4** (the user's D10 for sigil's keys). The waits of sandhi 1.14.13, sigil 3.16.2 and yantra 1.3.5 end where the clock cannot be read, and ganita 1.5.3's `mat_print` answers a failed write; the four are vendored byte-identical. The program below answers -11 after 305 ms. Rows: `waits_on_a_refused_clock.tcyr`. Not covered: a peer that keeps sending (agent default a11). CHANGELOG [6.8.4])
+
+**Status:** ✅ **RESOLVED in v6.8.4** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-24 on x86_64 Linux, with 6.8.2's `lib/` and with 6.8.3's.
 **Placement:** 6.8.4 — the next fold wave: sandhi, sigil and yantra, each in its own source and release — never 7.x.
 **Discovered:** 2026-12-24, unit S3 of the stdlib review's S1 and its review.
 **Severity:** Low. It needs a host that refuses `clock_gettime` (a seccomp filter that does not list it); there a deadline never ends a wait.

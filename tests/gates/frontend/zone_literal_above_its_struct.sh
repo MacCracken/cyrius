@@ -1,6 +1,6 @@
 #!/bin/sh
 # Gate: a declaration in the declaration zone may stand above the struct it names, in its literal (6.8.2) or in its
-# annotation (6.8.4, row 6 of issues/2026-12-24-six-shapes-wait-for-a-language-answer.md; the user's D8, 2026-12-25), and
+# annotation (6.8.4, row 6 of issues/archived/2026-12-24-six-shapes-wait-for-a-language-answer.md; the user's D8, 2026-12-25), and
 # gives what it gives below it.
 #
 # THE DEFECT. `var GL = Foo { 1, 2, 3 };` above `struct Foo { a: i64; b: i64; c: i64; }` ended the compiler with SIGSEGV
