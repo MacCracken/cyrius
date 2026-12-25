@@ -111,6 +111,7 @@ if (there == 0) {
     assert_eq(_cc_elf(62), 64, "the fixture is written");
     find_tools();
     assert(streq(_cc, "./build/cycc") == 1, "a cyrius checkout takes ./build/cycc");
+    assert(streq(current_cc(), "./build/cycc") == 1, "and so does every verb that compiles");
     assert_eq(_cc_is_foreign(_cc), foreign, "it is no program of this host's, unless this is x86_64 Linux");
     assert_eq(_self_cc_refused("self-host", _cc), foreign, "`self` refuses it there and nowhere else");
 

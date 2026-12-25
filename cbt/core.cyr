@@ -1276,6 +1276,14 @@ fn find_tools(): i64 {
     # The cross compilers: tools dir, then ./build/.
     _cc_arm = _tool_or_build(_tool_path(_tools_dir, "cycc_aarch64"), "./build/cycc_aarch64");
     _cc_rv = _tool_or_build(_tool_path(_tools_dir, "cycc_riscv64"), "./build/cycc_riscv64");
+    # The arm64 macOS release has its one compiler under two names, cycc and cycc_aarch64, and current_cc() answers the
+    # second. A cyrius checkout has build/cycc alone: every verb there said "compiler not found: ./build/cycc_aarch64",
+    # with the right compiler in place too. CHANGELOG [6.8.4]
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    if (_cc != 0 && file_exists(_cc_arm) == 0) { _cc_arm = _cc; }
+    #endif
+    #endif
     # On an aarch64 Linux host the host's own cycc emits aarch64 and honours CYRIUS_KERNEL, while
     # cycc_aarch64 is the x86_64-hosted cross compiler no aarch64 host can run: `--aarch64` and
     # `--target=aarch64-bare-metal-elf` looked for it and failed (pi). They run `_cc` there —

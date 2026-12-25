@@ -96,6 +96,9 @@ fn _exec_say(e): i64 {
     str_builder_add_int(sb, e);
     str_builder_add_cstr(sb, ")");
     _err(str_data(str_builder_build(sb)));
+    # In a cyrius checkout every verb takes the tracked build/cycc, an x86_64 Linux program: name the command that builds
+    # this host's own (cbt/pulsar.cyr). CHANGELOG [6.8.4]
+    if (_cc_is_foreign(_exec_path) == 1) { _own_cc_hint(); }
     return 0;
 }
 

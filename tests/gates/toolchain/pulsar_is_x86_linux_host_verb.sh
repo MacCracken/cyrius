@@ -60,6 +60,9 @@
 # that source. With no compiler installed it says to install one. `cyrius self` and `cyrius soak` in a checkout take the
 # tracked build/cycc too: they said "could not start ./build/cycc (error 8)", soak once an iteration. They name it once,
 # with the same command. The x86-64 Linux CLI starts it, as before, and so does another host's CLI once build/cycc is its own.
+# `cyrius build` there says it too, under "could not start": the build/cycc of that row has the ELF header of an x86_64
+# program and nothing behind it, for under qemu-user a whole one is started by the x86_64 host.
+# mutant: build_unhinted cbt/build.cyr _exec_say "    if (_cc_is_foreign(_exec_path) == 1) { _own_cc_hint(); }\n" => "" -> "axis5: riscv64 build"
 # mutant: names_build_cc cbt/pulsar.cyr _own_cc_command "    var cc = make_path(_home, \"bin/cycc\");" => "    var cc = \"./build/cycc\";" -> "axis5: aarch64 pulsar"
 # mutant: unquoted_home cbt/pulsar.cyr _own_cc_command "    _ew(\"    \\\"\");\n    _ew(cc);\n    _ew(\"\\\" < \");" => "    _ew(\"    \");\n    _ew(cc);\n    _ew(\" < \");" -> "axis5: aarch64 pulsar"
 # mutant: none_there_unsaid cbt/pulsar.cyr _own_cc_command "if (file_exists(cc) == 0) {" => "if (file_exists(cc) == 9) {" -> "axis5: riscv64 pulsar, nothing installed"
@@ -241,6 +244,11 @@ for h in $EMU; do
   if hint "$a" pulsar "error: pulsar is an x86-64 Linux-host verb and this is not an x86-64 Linux host" "$D/none" \
      && grep -qxF '  no compiler is installed there yet: install a release first' "$D/a5"; then echo "  ok axis5: $a pulsar, nothing installed: it says so"
   else echo "FAIL axis5: $a pulsar, nothing installed: $(tail -1 "$D/a5")"; fail=1; fi
+  mv "$W/build/cycc" "$D/x86cc"; head -c 64 "$D/x86cc" > "$W/build/cycc"; chmod +x "$W/build/cycc"
+  if hint "$a" "build src/main.cyr out" "error: could not start ./build/cycc (error 8)" "$H" && [ "$line" = "\"$H/.cyrius/bin/cycc\" < src/$n > cycc.new" ]; then
+    echo "  ok axis5: $a build: it could not start build/cycc, and names the command"
+  else echo "FAIL axis5: $a build: rc $rc, $cmds command line(s) [$line]"; sed 's/^/    /' "$D/a5" | head -6; fail=1; fi
+  mv -f "$D/x86cc" "$W/build/cycc"
   # its own compiler as build/cycc: self starts it (here a program for that host, which writes nothing)
   mv "$W/build/cycc" "$D/x86cc"; cp "$D/want" "$W/build/cycc"; chmod +x "$W/build/cycc"
   hint "$a" self none "$H" || true
