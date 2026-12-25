@@ -8,7 +8,8 @@
 # environment it is a program that does not end. On Windows it is started through lib/process.cyr, the verbs of
 # lib/regression.cyr having no fork there. A cx guest starts no program and agnos's verbs have their own gate, so the
 # captured rows are named as not run on those two.
-# The ssh rows reach no host: `-V` prints ssh's version and `-oBogusOption=1` is refused before any network.
+# The ssh rows reach no host: `-V` prints ssh's version and `-oBogusOption=1` is refused before any network. ssh looks
+# its user up before it reads an option, so where the uid has no name `-V` is 255 too: ssh itself is asked what it says.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -137,10 +138,13 @@ fn _rr_posix(): i64 {
     test_group("C regression_codesign_remote");
     assert_streq(_regression_codesign_cmd("/x/prog"), "chmod +x /x/prog && codesign -s - /x/prog 2>/dev/null",
       "C what the remote shell is given");
-    if (file_exists("/usr/bin/ssh") == 0 && file_exists("/bin/ssh") == 0) {
+    var ssh = "/usr/bin/ssh";
+    if (file_exists(ssh) == 0) { ssh = "/bin/ssh"; }
+    if (file_exists(ssh) == 0) {
         assert_eq(regression_codesign_remote("-V", "/x/prog", &_env), 127, "C no ssh here: 127");
     } else {
-        assert_eq(regression_codesign_remote("-V", "/x/prog", &_env), 0, "C ssh -V: its exit 0");
+        regression_exec_with_arg_capture_both_status(ssh, "-V", _buf, 4095, &_env, &_st);
+        assert_eq(regression_codesign_remote("-V", "/x/prog", &_env), _st[0], "C ssh -V: ssh's own answer");
         assert_eq(regression_codesign_remote("-oBogusOption=1", "/x/prog", &_env), 255, "C ssh refuses an option: 255");
     }
     return 0;
