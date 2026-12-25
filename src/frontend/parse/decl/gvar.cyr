@@ -954,6 +954,62 @@ fn _slit_unwrap(S): i64 {
     if (k > 0) { _pw_close(S, k); }
     return 0;
 }
+# ⛔ 6.8.4 (the user's D5, 2026-12-25) — A DECLARED TYPE THAT IS NO STRUCT AGREES WITH NO STRUCT LITERAL. `var x: i64 = Foo {
+# 1, 2, 3 };` compiled and x was a Foo, its `x.b` 2, whatever that type was: an integer, a float, an enum, a `*Foo`, a
+# vector, a slice. A tuple literal has the same refusal (`_tup_r9`). The cursor is on the literal's head, in a
+# declaration that names no struct. That is right with no type, with a type parameter's (the instance's own) and with the
+# literal's own name: above the program's own `struct Result`, `Result` still is the built-in type. A type that was
+# refused is not judged again, nor one --syntax-only does not know. The variable is the literal's struct all the same, so
+# its uses add no error, and those of a global stand down (`_ann_refd_mark`). CHANGELOG [6.8.4]
+fn _lit_ann_word(S): i64 {
+    var h = GTI(S);
+    var a = h;
+    var eq = 0;
+    while (TOKTYP(S, a) != 3) {
+        var t = TOKTYP(S, a);
+        if (a <= 0 || t == 5) { return 0; }
+        if (t == 4) { eq = a; }
+        a = a - 1;
+    }
+    if (eq == 0 || TOKTYP(S, a + 2) != 49) { return 0; }   # no `=` (said already), or no type
+    a = a + 3;   # the type's first token
+    if (_ann_said(S, a, eq + 1) == 1) { return 0; }
+    var l = eq + 1;
+    while (TOKTYP(S, l) == 10) { l = l + 1; }
+    if (_lit_ann_open(S, a, TOKVAL(S, l)) == 1) { return 0; }
+    STI(S, l);   # at the literal's name, in a wrap and before a `<..>` too
+    _lit_ann_err(S, TOKVAL(S, a - 2));
+    STI(S, h);
+    return _ann_refd_mark(S, TOKVAL(S, a - 2));
+}
+# The report, the cursor on the literal's name: once, a generic's instances included, the literal's type as it is written.
+fn _lit_ann_err(S, noff): i64 {
+    if (_err_once(S, noff * 8 + 7) == 0) { return 0; }
+    _unp_syn_say();
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": a struct literal cannot initialize '");
+    _ei_pr(S, noff);
+    PRSTR("' - its declared type is not a struct: declare it as '");
+    _slit_ptype(S, GTI(S), _slit_brace(S, GTI(S)));
+    PRSTR("'\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    _panic = 1;
+    return 0;
+}
+# 1 = the type at token `a` is a name that says no type of its own here, or is `lit`, the literal's.
+fn _lit_ann_open(S, a, lit): i64 {
+    if (TOKTYP(S, a) != 2) { return 0; }
+    var nm = TOKVAL(S, a);
+    var h = GTI(S);
+    STI(S, a);
+    var sl = _sl_word_builtin(S);   # `slice<u8>`, which `_tn_resolve` does not know
+    STI(S, h);
+    if (sl == 1) { return 0; }
+    if (_tn_resolve(S, nm) == 0) { return 1; }   # a type parameter, whatever type has its name (`_tpn_fold`), or unknown
+    return STREQ(S, nm, lit);
+}
 # An annotated `var p: T = U { .. }` must agree (`pscale` = `0 - sid` for a struct annotation).
 # 6.6.5 in PARSE_VAR; 6.6.12 the declaration-zone global too, which ignored the annotation.
 fn _lit_ann_check(S, pscale, sid, isbool): i64 {
@@ -961,8 +1017,7 @@ fn _lit_ann_check(S, pscale, sid, isbool): i64 {
         ERR_MSG(S, "a struct literal cannot initialize a bool (a bool takes true / false, a comparison, !x, && / || or another bool)", 112);
         return 0;
     }
-    if (pscale >= 0) { return 0; }
-    if (pscale <= 0 - 2048) { return 0; }
+    if (pscale >= 0 || pscale <= 0 - 2048) { return _lit_ann_word(S); }
     if ((0 - pscale) == sid) { return 0; }
     ERR_MSG(S, "struct literal type does not match the declared type of this variable", 69);
     return 0;

@@ -1875,6 +1875,20 @@ A literal whose name is nothing — no struct, variable or fn (`var x = Q { 1 };
 error `undefined variable 'Q' (missing include or enum?)` at its name, the literal stepped and `x.a` adding none;
 through 6.7.15 the `{` added "expected ';', got '{'", and in a fn up to three more (6.7.16).
 
+The declaration's type is the literal's struct, or is left out. A type that is no struct is refused (6.8.4, the user's
+decision D5, 2026-12-25) — an integer, a float, an enum, `cstring`, `Vec`, `Result`, `Option`, `Tagged`, a pointer
+(`*Foo` too), a vector or a slice — in a fn, in the declaration section and after the first statement. `var x: i64 =
+Foo { 1, 2, 3 };` is
+
+```text
+error:<source>:2:28: a struct literal cannot initialize 'x' - its declared type is not a struct: declare it as 'Foo'
+```
+
+For a pointer, declare the struct and take its address: `var f = Foo { 1, 2, 3 }; var p: *Foo = &f;`. A `bool` has its own
+sentence, and another struct is *struct literal type does not match the declared type of this variable*. In a generic,
+`var x: T = Foo { .. }` is right where `T` is `Foo` and refused where it is another struct; at a `T` that is no struct it
+still compiles, and x is a `Foo`. ⚠ Through 6.8.3 the declared type was ignored: x was a `Foo`, and `x.b` was 2.
+
 A tuple (`(i64, f64)`, 6.7.7) is an anonymous struct of 8-byte slots named `0`, `1`, …: what this
 section says about a struct value holds for it. See [Tuples](#tuples).
 
