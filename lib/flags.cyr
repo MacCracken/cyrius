@@ -1,6 +1,6 @@
 # flags.cyr — getopt-long-shaped CLI flag parser
 # Usage: include "lib/flags.cyr"
-# Includes its own definers: alloc.cyr, string.cyr, syscalls.cyr (sys_write/STDERR_FD).
+# Includes its own definers: alloc.cyr, string.cyr, syscalls.cyr (STDERR_FD).
 #
 # A parser for PROGRAMS built on `lib/args.cyr`'s bare argc/argv
 # surface, so each one need not hand-roll a `streq("--foo", argv(i))`
@@ -58,7 +58,7 @@
 
 include "lib/alloc.cyr"
 include "lib/string.cyr"
-include "lib/syscalls.cyr"  # sys_write / STDERR_FD for flags_print_help (v6.6.5)
+include "lib/syscalls.cyr"  # STDERR_FD for flags_print_help (v6.6.5)
 
 enum FlagType {
     FLAG_BOOL = 0;
@@ -525,59 +525,53 @@ fn flags_parse(h, argc, argv): i64 {
     return 0;
 }
 
+# The next piece of the help on stderr, unless one before it failed (`e`).
+fn _flags_put(e, p, n): i64 {
+    if (e != 0) { return e; }
+    return _out_all(STDERR_FD, p, n);
+}
+
 # Print usage to stderr, iterating registered flags.
-# v6.6.5 — `sys_write(STDERR_FD, …)` rather than a raw `syscall(1, 2, …)`, for
-# CONSISTENCY with the rest of the stdlib: the number is not spelled twice and the
-# arch dispatch lives in one place (lib/syscalls.cyr).
-# ⚠ The first cut of this comment claimed the raw form "printed nothing on three of
-# the five targets — 1 is io_destroy on aarch64 and unrouted on PE". THAT WAS FALSE
-# and is recorded here rather than deleted, because it is the kind of plausible
-# rationale that gets copied. The compiler REWRITES the source syscall number per
-# target (ESYSXLAT): `src/backend/common/syscall_rows.cyr` carries `write: 1→64`,
-# the Mach-O arm of ESYSXLAT in `src/backend/aarch64/emit.cyr` the Darwin `1→4`,
-# the `_msx` rows of `src/backend/x86/emit.cyr` the Mach-O `1→0x2000004`, and
-# `.github/workflows/ci.yml`'s "Run hello-world on Windows" is an ON-HARDWARE gate
-# whose whole body is `syscall(1, 1, "hi\n", 3)`. Measured at 6.6.5: a
-# `syscall(1, 2, …)` probe prints on x86-64 Linux, under qemu-aarch64 and under wine
-# on PE. Taken at face value the old claim condemned ~170 other in-tree sites.
-# CHANGELOG [6.6.5].
+# Each piece goes through _out_all (6.8.3), so a write that a signal cut is finished and one that failed is the answer.
 # Format (one line per flag):
 #   -x, --long   help text     (type)
 # Callers typically print their own "Usage: prog ..." first, then
 # call flags_print_help for the auto-enumerated flag list.
+# 0, or a negative errno when a write failed (_out_all, lib/string.cyr); nothing is written after it. CHANGELOG [6.8.3]
 fn flags_print_help(h): i64 {
     var count = load64(h + 16);
+    var e = 0;
     var i = 0;
-    while (i < count) {
+    while (i < count && e == 0) {
         var ep = _flags_entry(h, i);
         var short_ch = load64(ep);
         var long_name = load64(ep + 8);
         var type = load64(ep + 16);
         var help = load64(ep + 40);
-        sys_write(STDERR_FD, "  ", 2);
+        e = _flags_put(e, "  ", 2);
         if (short_ch != 0) {
             var sbuf[8];
             store8(&sbuf, short_ch);
             store8(&sbuf + 1, 0);
-            sys_write(STDERR_FD, "-", 1);
-            sys_write(STDERR_FD, &sbuf, 1);
-            if (long_name != 0) { sys_write(STDERR_FD, ", ", 2); }
+            e = _flags_put(e, "-", 1);
+            e = _flags_put(e, &sbuf, 1);
+            if (long_name != 0) { e = _flags_put(e, ", ", 2); }
         } else {
-            sys_write(STDERR_FD, "    ", 4);
+            e = _flags_put(e, "    ", 4);
         }
         if (long_name != 0) {
-            sys_write(STDERR_FD, "--", 2);
-            sys_write(STDERR_FD, long_name, strlen(long_name));
+            e = _flags_put(e, "--", 2);
+            e = _flags_put(e, long_name, strlen(long_name));
         }
-        if (type == FLAG_INT)     { sys_write(STDERR_FD, " <int>", 6); }
-        elif (type == FLAG_STR)   { sys_write(STDERR_FD, " <str>", 6); }
-        elif (type == FLAG_LIST)  { sys_write(STDERR_FD, " <str> (repeatable)", 19); }
+        if (type == FLAG_INT)     { e = _flags_put(e, " <int>", 6); }
+        elif (type == FLAG_STR)   { e = _flags_put(e, " <str>", 6); }
+        elif (type == FLAG_LIST)  { e = _flags_put(e, " <str> (repeatable)", 19); }
         if (help != 0) {
-            sys_write(STDERR_FD, "\t", 1);
-            sys_write(STDERR_FD, help, strlen(help));
+            e = _flags_put(e, "\t", 1);
+            e = _flags_put(e, help, strlen(help));
         }
-        sys_write(STDERR_FD, "\n", 1);
+        e = _flags_put(e, "\n", 1);
         i = i + 1;
     }
-    return 0;
+    return e;
 }

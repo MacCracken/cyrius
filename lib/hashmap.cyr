@@ -917,29 +917,29 @@ fn map_u64_clear(m): i64 {
 # Print map contents as {key: value, ...}.
 # Key rendering branches on the map's key_type: cstr uses strlen,
 # Str uses str_data + str_len.
+# 0, or a negative errno when a write failed (_out_all, lib/string.cyr); nothing is written after it. CHANGELOG [6.8.3]
 fn map_print(m): i64 {
     var entries = load64(m);
     var cap = load64(m + 8);
     var is_str = load64(m + 24);
-    syscall(1, 1, "{", 1);
+    var e = _out_all(1, "{", 1);
     var first = 1;
     var pi = 0;
-    while (pi < cap) {
+    while (pi < cap && e == 0) {
         var ep = entries + pi * 24;
         if (load64(ep + 16) == 1) {
-            if (first == 0) { syscall(1, 1, ", ", 2); }
+            if (first == 0) { e = _out_all(1, ", ", 2); }
             var pk = load64(ep);
-            if (is_str == KeyTypeStr) {
-                syscall(1, 1, str_data(pk), str_len(pk));
-            } else {
-                syscall(1, 1, pk, strlen(pk));
-            }
-            syscall(1, 1, ": ", 2);
-            fmt_int(load64(ep + 8));
+            var kp = pk;
+            var kn = 0;
+            if (is_str == KeyTypeStr) { kp = str_data(pk); kn = str_len(pk); } else { kn = strlen(pk); }
+            if (e == 0) { e = _out_all(1, kp, kn); }
+            if (e == 0) { e = _out_all(1, ": ", 2); }
+            if (e == 0) { e = fmt_int(load64(ep + 8)); }
             first = 0;
         }
         pi = pi + 1;
     }
-    syscall(1, 1, "}", 1);
-    return 0;
+    if (e == 0) { e = _out_all(1, "}", 1); }
+    return e;
 }

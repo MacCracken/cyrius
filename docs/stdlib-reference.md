@@ -437,7 +437,7 @@ box's POINTER would be worse than the compile error. For a box use `boxed_payloa
 | `Right` | `Right(val) → (tag, val)` | Create Right variant |
 | `is_left` | `is_left(t) → 0/1` | Check if Left (takes the TAG) |
 | `is_right` | `is_right(t) → 0/1` | Check if Right (takes the TAG) |
-| `option_print` | `option_print(t, v)` | Print "Some(N)" or "None" |
+| `option_print` | `option_print(t, v)` | Print "Some(N)" or "None". 0, or a negative errno when it did not go out (6.8.3) |
 | `is_tag` | `is_tag(t, expected) → 0/1` | Tag-equals check. ⚠ Takes a value-form TAG. On a BOX it compares a pointer to a small integer and is therefore ALWAYS 0 — use `boxed_is` |
 
 ### `boxed.cyr` — runtime-tagged BOX primitives (v6.6.2)
@@ -483,7 +483,7 @@ tag, so `is_ok(t)` and even `is_ok(f())` are both correct.
 | `result_unwrap` | `result_unwrap(t, v) → val` | Get value or abort (one argument before 6.6.0) |
 | `result_unwrap_or` | `result_unwrap_or(t, v, fb) → val` | Get value or fallback (two arguments before 6.6.0) |
 | `err_code_of` | `err_code_of(t, v) → code` | 0 if Ok, payload if Err (one argument before 6.6.0) |
-| `result_print` | `result_print(t, v)` | Print "Ok(N)" or "Err(N)" (one argument before 6.6.0) |
+| `result_print` | `result_print(t, v)` | Print "Ok(N)" or "Err(N)" (one argument before 6.6.0). 0, or a negative errno when it did not go out (6.8.3) |
 | `ok_via` / `err_via` | `ok_via(a, v) → (tag, val)` | Unchanged signature; allocates nothing now, and the allocator argument is ignored |
 
 The `?` propagation operator (v5.8.29 / v5.8.31) is the language-
@@ -506,7 +506,7 @@ Hash table with string keys and i64 values. FNV-1a hash, seeded per process and 
 | `map_count` | `map_count(m) → n` | Number of entries |
 | `map_keys` / `map_values` | `map_keys(m) → vec/0` | All keys / all values as a vec, both in one order; 0 when the vec, or its growth, is refused (6.8.3) |
 | `map_iter` / `map_iter_ctx` | `map_iter(m, fp)` / `map_iter_ctx(m, fp, ctx) → 0` | Call `fp(key, value)` / `fp(ctx, key, value)` once for each live entry (a deleted one is skipped). cstr and Str maps; `map_iter_ctx` walks a u64 map over nothing (6.7.21). The slot layout `map_entries` points at is not a contract: walk with `map_iter_ctx`, read a stored key with `map_get_key` |
-| `map_print` | `map_print(m)` | Print {key: val, ...} |
+| `map_print` | `map_print(m)` | Print {key: val, ...}. 0, or a negative errno when it did not go out (6.8.3) |
 
 ### assert.cyr
 
@@ -657,7 +657,7 @@ static since 6.8.3: the next `display()` called a garbage address before).
 | `trait_obj_new` | `trait_obj_new(vtable, data) → obj` | Create trait object |
 | `trait_call0` | `trait_call0(obj, slot) → ret` | Call method (0 extra args) |
 | `trait_call1` | `trait_call1(obj, slot, arg) → ret` | Call method (1 extra arg) |
-| `display` | `display(obj)` | Print via Display trait |
+| `display` | `display(obj)` | Print via Display trait; answers what the object's print fn does (an int, a Str: 0, or a negative errno, 6.8.3) |
 | `to_string` | `to_string(obj) → Str` | String via Display trait |
 | `int_as_display` | `int_as_display(n) → obj/0` | Wrap int as Display (16 bytes of the heap; 0 when refused) |
 | `str_as_display` | `str_as_display(s) → obj/0` | Wrap Str as Display (16 bytes of the heap; 0 when refused) |
@@ -2030,7 +2030,7 @@ aarch64 and riscv64, `1 → 4` / `0x2000004` on Darwin, and PE routes it).
 | `flags_error` | `flags_error(h) → code` | Last parse error code (FlagErr enum) |
 | `flags_error_arg` | `flags_error_arg(h) → ptr` | The argv token that caused the last error, or 0 (v6.6.5) |
 | `flags_error_str` | `flags_error_str(code) → ptr` | Human-readable name for a FlagErr code (v6.6.5) |
-| `flags_print_help` | `flags_print_help(h)` | Print usage to stderr |
+| `flags_print_help` | `flags_print_help(h)` | Print usage to stderr. 0, or a negative errno when it did not go out (6.8.3) |
 
 ### log.cyr
 

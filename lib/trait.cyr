@@ -81,7 +81,8 @@ fn display_vtable(print_fn, to_string_fn): i64 {
     return vt;
 }
 
-# Print a trait object using its Display implementation
+# Print a trait object using its Display implementation, and answer what that does: for an int and a Str 0, or a
+# negative errno when a write failed. CHANGELOG [6.8.3]
 fn display(obj): i64 {
     return trait_call0(obj, DISPLAY_PRINT);
 }
@@ -146,8 +147,7 @@ fn from_vtable(from_fn): i64 {
 # ================================================================
 
 fn _int_print(n): i64 {
-    fmt_int(n);
-    return 0;
+    return fmt_int(n);
 }
 
 fn _int_to_string(n): i64 {
@@ -175,8 +175,7 @@ fn int_as_display(n): i64 {
 # ================================================================
 
 fn _str_print(s): i64 {
-    str_print(s);
-    return 0;
+    return str_print(s);
 }
 
 fn _str_to_string(s): i64 {

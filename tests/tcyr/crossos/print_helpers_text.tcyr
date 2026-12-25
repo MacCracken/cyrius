@@ -2,7 +2,8 @@
 #
 # What the print helpers of the collections write, byte for byte: map_print (lib/hashmap.cyr), option_print
 # (lib/tagged.cyr), result_print (lib/result.cyr) and display() of an int and of a Str (lib/trait.cyr). No test called
-# the first three.
+# the first three. And what they and flags_print_help (lib/flags.cyr) answer: 0 when it went out, -9 with the fd
+# closed, where each answered 0 whatever happened.
 #
 # HOW. Each case prints with fd 1 pointed at a file of its own, which is read back. Windows and agnos have no dup2:
 # there the program runs itself again with the case's number and reads the child's output. A map prints in its
@@ -22,6 +23,7 @@ include "lib/hashmap.cyr"
 include "lib/tagged.cyr"
 include "lib/result.cyr"
 include "lib/trait.cyr"
+include "lib/flags.cyr"
 
 const PHT_CASES = 15;
 
@@ -85,6 +87,8 @@ fn _pht_what(c): i64 {
 }
 
 var _pht_name = 0;            # the file fd 1 is pointed at
+var _pht_said = 0;            # what the helper answered there
+var _pht_closed = 0;          # ... and with fd 1 closed
 
 # Print case `c` and read what it wrote into `out` (`cap` bytes); returns how many, or a negative errno.
 #ifdef CYRIUS_TARGET_WIN
@@ -100,7 +104,9 @@ fn _pht_capture(c, out, cap): i64 {
     if (fd < 0) { return fd; }
     var save = sys_dup(1);
     sys_dup2(fd, 1);
-    _pht_emit(c);
+    _pht_said = _pht_emit(c);
+    sys_close(1);
+    _pht_closed = _pht_emit(c);
     sys_dup2(save, 1);
     sys_close(save);
     sys_close(fd);
@@ -135,7 +141,34 @@ for (var c = 0; c < PHT_CASES; c += 1) {
     store8(&out + n, 0);
     if (c == 2 && load8(&out + 1) == 98) { assert_streq(&out, "{b: 2, a: -1}", _pht_what(c)); }
     else { assert_streq(&out, _pht_want(c), _pht_what(c)); }
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    assert_eq(_pht_said, 0, "... and it answers 0");
+    var gone = 0 - 9;
+    if (n == 0) { gone = 0; }                     # no bytes are no write
+    assert_eq(_pht_closed, gone, "... with fd 1 closed, -9");
+    #endif
+    #endif
 }
+#ifdef CYRIUS_TARGET_WIN
+assert_skip("what each answers with its fd closed: Windows has no dup2");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+assert_skip("what each answers with its fd closed: agnos has no dup2");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+test_group("flags_print_help with stderr closed");
+var fs = flags_new();
+flags_add_int(fs, 110, "num", 3, "how many");
+var err = sys_dup(2);
+sys_close(2);
+var help = flags_print_help(fs);
+sys_dup2(err, 2);
+sys_close(err);
+assert_eq(help, 0 - 9, "flags_print_help answers -9");
+#endif
+#endif
 xunlink(_pht_name);
 var r = assert_summary();
 sys_exit(r);
