@@ -1039,7 +1039,7 @@ fn _prescan_fn_sig(S): i64 {
         # 1". The v6.5.38 identity rule now runs in BOTH passes, from one place.
         var fi = _fn_def_slot(S, noff, _pfid, _ppriv);
         _prescan_dep_take(S, fi);               # 6.6.16: a pending `#deprecated`, for forward calls
-        _prescan_eff_take(S, fi);               # 6.7.14: and `#io` / `#alloc`, for #pure's check
+        _prescan_eff_take(S, fi);               # 6.7.14: and `#io` / `#alloc`, for #pure's check; 6.8.4: `#naked`
         _prescan_meth_note(S, fi, start_ti + 1);   # 6.7.14: an impl method's `T.m`, for the diagnostics
         if (_ptp != 0) { SFTP(S, fi, _ptp); }   # v6.3.9: forward-ref generic sig
         if (_pcfn == 1) { SFCFN(S, fi, 1); }    # 6.7.2 (C1): a const context may call it

@@ -55,7 +55,7 @@ fn _tl_directive(S, arm): i64 {
     if (_tl_flag_tok(t) == 0) { return 0; }
     STI(S, GTI(S) + 1);
     if (arm == 1) { _tl_arm2(S, t, GTI(S) - 1); }
-    else { _tl_arm1(t); }   # 6.7.14: pass 1's own `#io` / `#alloc` pair
+    else { _tl_arm1(t); }   # 6.7.14: pass 1's own `#io` / `#alloc`; 6.8.4: and `#naked`
     return 1;
 }
 
@@ -752,7 +752,8 @@ fn _prescan_skip_stmt(S): i64 {
         }
         # An attribute group before such a fn: `#deprecated("…")` is RECORDED for it, as the
         # top-level loop does, so a call parsed before the definition still warns; so are `#io` /
-        # `#alloc` (6.7.14). The other one-token attributes need nothing in pass 1. 6.7.20 (D9): one the
+        # `#alloc` (6.7.14) and `#naked`, for a generic's instances (6.8.4). The other one-token attributes
+        # (#must_use, #pure, #inline, #regalloc) need nothing in pass 1. 6.7.20 (D9): one the
         # block's own var, declaration or `}` meets first is dropped there (`_pss_attr`). CHANGELOG [6.7.20]
         if (dep >= 1) { if (_pss_attr(S, t, dep) == 1) { continue; } }
         if (t == 10 || t == 13 || t == 28) { dep = dep + 1; }
@@ -5442,8 +5443,9 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 if (_cur_fn_ret_stash > 0) {
                     if (_BACKEND_RETPTR_REG == 0) { _pp_shift = 1; }
                 }
-                # v6.2.x: a #naked fn takes args in registers only — there is no
-                # rbp frame to home them into (the asm body reads x0../rdi.. directly).
+                # v6.2.x: a #naked fn homes none — there is no rbp frame to home them
+                # into (the asm body reads each where the call put it: x0../rdi.., or past
+                # Win64's four registers and an x86 / riscv64 retptr the caller's stack).
                 # v6.5.70: a COROUTINE's impl is re-entered as `fncall1(fp, SELF)`, so its
                 # declared parameters do NOT arrive in registers — the constructor has already
                 # placed them in the coroutine frame. Homing a register here would overwrite
@@ -5515,10 +5517,9 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # a stdlib fn at a different arity is precisely the hazard this now refuses.
     _fn_dup_arity(S, noff, pc, _defstart_ti);
     if (_b3_pl_bound == 1) { _tp_clear(S); }   # v6.3.39 (B3): end the param-loop binding
-    # v6.2.x: a #naked fn may take up to 6 register-passed params (the arg-home
-    # stores are gated above, so they stay in x0../rdi.. for the asm body — e.g.
-    # dl_setjmp(buf) / dl_longjmp(buf,val)). 7+ params spill to the stack, which a
-    # frameless fn can't reach, so reject those.
+    # v6.2.x: a #naked fn may take up to 6 params (the arg-home stores are gated
+    # above, so they stay where the call put them for the asm body — e.g.
+    # dl_setjmp(buf) / dl_longjmp(buf,val)); 7 or more are refused.
     if (_cur_fn_naked == 1) {
         if (pc > 6) {
             ERR_MSG(S, "a #naked fn can have at most 6 register-passed parameters", 57);

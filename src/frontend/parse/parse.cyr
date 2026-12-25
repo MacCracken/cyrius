@@ -72,7 +72,7 @@ var _attr_n = 0;
 var _pure_pending = 0;
 var _io_pending = 0;
 var _alloc_pending = 0;
-# v6.2.27: #naked (token 128) — the next fn def is an interrupt-handler /
+# v6.2.27: #naked (token 133) — the next fn def is an interrupt-handler /
 # naked fn: PARSE_FN_DEF emits NO prologue/epilogue/frame (skip EFNPRO /
 # ESUBRSP+frame_patch / regalloc save-restore / EFNEPI). `_cur_fn_naked`
 # mirrors it for the duration of the fn body (reset at fn end).

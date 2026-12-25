@@ -364,6 +364,11 @@
 #                                        bit16 (65536) / bit17 (131072) an UNDECLARED fn
 #                                                   provably returns 2 / 3 values (6.7.11,
 #                                                   _prescan_ret_arity)
+#                                        bits18-20 _fn_nowrite's memo (parse/fn/def.cyr):
+#                                                   262144 computed, 524288 writes
+#                                                   nothing, 1048576 in progress
+#                                        bit22 (4194304) a variant constructor (6.7.21,
+#                                                   parse/types/enum.cyr)
 #                                        bit23 (8388608) #naked, noted by pass 1 for a
 #                                                   generic's instances (6.8.4,
 #                                                   _prescan_eff_take)
