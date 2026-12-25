@@ -14121,6 +14121,7 @@ and one line that names the construct and where it stands. These have no JavaScr
 | `#p`, in a class or after a `.` | `a private name is not supported` |
 | `static { … }` | `a static block is not supported` |
 | `` tag`text` `` | `a tagged template is not supported` |
+| `f<T> / b` | `a division after type arguments is not supported` |
 
 ```sh
 $ printf '%s\n' 'let a;' '@dec class C {}' | cycc --emit-js
